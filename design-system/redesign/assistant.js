@@ -442,7 +442,7 @@
       case "stale": s1.stale = "AI 服务商或接口地址已变更，当前会话已失效"; break;
       case "long": s1.long = true; break;
       case "attach": { const s = sess("s9", "分析「原版快照测试」的问题", "原版快照测试", nowHM(), [], { attach: (PV_LEAD + "\n\n" + PV_DATA).length }); S.sessions.unshift(s); S.sid = "s9"; S.attach = true; break; }
-      // 11-29 加：附件。接着「朋友连不进来怎么办？」那个会话（AI 最后一句是「请将对方客户端显示的完整报错发给我」），输入框上面排着三张：截图、日志、被拦下的压缩包
+      // 11-29 加：附件。接着「朋友连不进来怎么办？」那个会话（AI 最后一句是「请将对方客户端显示的完整报错发给我」），输入框上面排着三张：截图、日志、被拦下的压缩包（11-29 晚多一张归档的旧日志 .log.gz，共四张）
       case "files": { const s = S.sessions.find(x => x.id === "s4"); s.files = demoFiles(); S.sid = "s4"; break; }
       // 11-29 加：AI 要读 MineDeck 文件夹以外的文件。照 ?read= 那一档：每次询问出卡片；总是允许直接读；不允许不读、AI 说明
       case "read": {
@@ -1222,7 +1222,7 @@
   const CANNED = s => s.inst
     ? `好的，已再次检查「${s.inst}」最近的控制台日志，近几分钟内未出现新的报错。如仍有异常，请告知发生时间点，我再核对对应时段的日志。`
     : "好的，请补充更多信息（例如服务器名称、核心与版本），我再查阅对应的日志与配置。";
-  function send(override) {
+  function send(override, viaKey) {
     const s = cur(); if (!s || S.gate) return;
     if (s.busy) return;
     const text = (override ?? P.ta.value).trim(), att = S.attach && s.attach > 0;
@@ -1230,7 +1230,8 @@
     if (s.stale || over()) { shake(P.cb); return; }
     if (!text && !att && !files.length) { P.ta.focus(); return; }
     // 超过剩余额度（11-29 晚加）：回车发送也要拦，走发送键同一下（kit.js 第 9 条在捕获阶段接住这次点击，不会再进到这里）
-    if (override == null && P.snd.dataset.hold) { if (!send._hold) { send._hold = true; P.snd.click(); send._hold = false; } return; }
+    // 回车来的：拦完光标回到输入框（kit 把光标放到第一颗 × 上，再按一下回车就把那张删了）
+    if (override == null && P.snd.dataset.hold) { if (!send._hold) { send._hold = true; send._key = !!viaKey; P.snd.click(); send._key = false; send._hold = false; } return; }
     cancelPending(s);
     const estFiles = estTok(s, att); // 附件和输入框里的字估算的 token，回答的用量照它编
     const fx2 = files.length ? composeSent(att ? PV_LEAD + "\n\n" + PV_DATA : text, files) : null;
@@ -1663,7 +1664,13 @@
       if (!PAGE && S.open) closeDrawer();
     });
     P.ta.addEventListener("input", () => { autosize(); paintFoot(); });
-    P.ta.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } });
+    P.ta.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(undefined, true); } });
+    // 超过剩余额度时发送键被 kit.js 第 9 条拦下（11-29 晚加）：kit 把光标落到那一处里第一个能聚焦的。要描红的是输入框（没有附件、只是字太长）时，
+    // 那一处第一个能聚焦的是回形针，不对，改落到输入框里；回车发送来的也落回输入框。这个监听挂在 window 的捕获阶段，比 kit 挂在 document 上的先跑
+    addEventListener("click", e => {
+      if (!e.target.closest?.("#as-snd") || !P.snd.dataset.hold) return;
+      if (P.snd.dataset.holdTarget === "#as-cb" || send._key) setTimeout(() => P.ta.focus({ preventScroll: true }), 0);
+    }, true);
     P.snd.addEventListener("click", () => { const s = cur(); if (!s) return; if (s.busy) stop(); else send(); });
     P.pn.addEventListener("keydown", e => { const inp = e.target.closest?.(".as-rs input"); if (inp && e.key === "Enter" && !e.isComposing) { e.preventDefault(); decide(inp.closest(".as-cd"), false); } });
     addEventListener("resize", () => { closeMenu(); placeHl(true); bars(); });
@@ -1864,7 +1871,7 @@
      - 超过今天剩下的：输入框上面一行黄字「本次约 2.7 万 token，超出今日剩余的 2 万」（会拦住下一步，所以摆在页面上），悬停写具体数和怎么办
        （「按字数粗估：附件与消息合计约 26,614 token（图片每张按约 1,600 token 计，不含对话记录），今日剩余 20,000 token。可移除部分附件后再发送，或在「设置 → AI」调高 AI 助手每日额度。」）。
        发送键看着灰、还能点（规范第九节，kit.js 第 9 条）：点了附件那一排晃一下、要发的那几张卡片描红 1.6 秒（kit 给整排的方框描红改成描每一张，圆角跟着卡片；被拦下的本来就红、不再描），光标落到这一排第一颗 ×，键上弹出「本次发送约 2.7 万 token，超出今日剩余额度（2 万 token）」；
-       没有附件、只是字太长时描红的是输入框。回车发送也一样拦。拿掉一个日志（约 1.4 万，够了）黄字收起、发送键亮起来。打字时这一行的数就地换，不整行淡掉再浮上来。
+       没有附件、只是字太长时描红的是输入框，光标落在输入框里（kit 默认落到那一处第一个能聚焦的，是回形针，这一页改了）。回车发送也一样拦，拦完光标留在输入框里（不落到 ×，免得再按一下回车把附件删了）。拿掉一个日志（约 1.4 万，够了）黄字收起、发送键亮起来。打字时这一行的数就地换，不整行淡掉再浮上来。
      - 额度已经用完的照原来那一行（「今日额度已用完，次日 0 点恢复」+「调高额度」），不再出这一行。
      - 顺手改的：发出去以后回答的用量照估算编（输入 = 估算 + 约 1,500），「今日已用」和估算对得上；「今日已用」原来把缓存命中也加进去了，
        和「设置 → AI」每日额度的说明（缓存不计入）对不上，改成只加输入和输出。
