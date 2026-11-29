@@ -95,6 +95,39 @@ function instPendingOf(state, name) {
   return state.instPending[name];
 }
 
+/* 一个任务的快照（同 GET /api/tasks/{id}；只读，不推进取消）：taskList 里那一项盖在按 taskStage 算的建服任务上，
+   那一项没写的字段（ended、steps、error、title……）都按 taskStage 算。单个任务的接口、任务列表和取消都从这里取，
+   同一个任务在这几处「结束没结束」说法一样 */
+function taskSnapshotOf(state, id) {
+  const st = state.taskStage;
+  const names = ["下载 Java 21 运行时", "下载 Paper 1.21.4 核心", "同意 EULA 并生成配置", "生成启动脚本"];
+  const steps = names.map((name, i) => ({ name, status: st === "error" ? (i < 1 ? "done" : i === 1 ? "error" : "pending") : i < st ? "done" : i === st ? "running" : "pending" }));
+  const ended = st === "error" || st >= names.length;
+  return { id, title: "创建 Paper 服务器", steps, label: ended ? "" : "下载 paper-1.21.4-232.jar", done: 31457280, total: 52428800, error: st === "error" ? "下载 paper-1.21.4-232.jar 失败：所有下载源均不可用（BMCLAPI 超时、官方源 403）" : "", ...(st === "error" ? { errHint: "网络请求超时，请检查网络或代理后再试" } : {}), warnings: [], log: ["[1/4] 检测到本机 Java 21，复用", "[2/4] 正在从 api.papermc.io 下载核心…", "  已下载 30.0 MB / 50.0 MB"], ended, result: "生存服 · 朋友", net: !ended && state.taskNet ? state.taskNet : undefined, ...state.taskList.find(t => t.id === id) };
+}
+
+/* 任务列表里的一项（同 tasks.Summary）：从任务的快照（taskSnapshotOf）取认出任务、看出状态的几样，不带步骤、日志和告警的内容；
+   没有的项不写。step、label 只在没结束时有；cancelled 只算结束了的，cancelling 只算没结束的；
+   warnKinds 同一类只写一次，没写 kind 的告警记成一个空串（有告警就一定有一项） */
+function taskSummary(t) {
+  const s = { id: t.id, title: t.title || "" };
+  if (t.kind) s.kind = t.kind;
+  if (t.inst) s.inst = t.inst;
+  if (!t.ended) {
+    const run = (t.steps || []).find(x => x.status === "running");
+    if (run) s.step = run.name;
+    if (t.label) s.label = t.label;
+  }
+  s.ended = !!t.ended;
+  if (t.error) s.error = t.error;
+  if (t.ended && t.cancelled) s.cancelled = true;
+  if (!t.ended && t.cancelling) s.cancelling = true;
+  if ((t.pending || []).length) s.pendingCount = t.pending.length;
+  const kinds = [...new Set((t.warnings || []).map(w => w.kind || ""))];
+  if (kinds.length) s.warnKinds = kinds;
+  return s;
+}
+
 /* 各台服务器用的端口（同 inst.PortsInUse：朋友连的那个，代理端是它自己配置里的；connectPort 设成 0 的代理端不算），except 那台不算 */
 function portsInUse(state, except) {
   return state.instances.filter(i => i.name !== except).map(i => ({ port: i.connectPort ?? i.port, instance: i.name, status: i.status }))
@@ -2657,6 +2690,9 @@ function handler(state, ui, portOf) {
     //   lanSet: 是否已设局域网访问密码；lanActive: 单独改「这次启动是否已监听在局域网上」（模拟改了开关还没重启）
     //   taskStage: 部署任务进行到第几步（0–4，4 = 完成），"error" = 第 2 步失败
     //   taskList: 后台任务快照数组；同时覆盖对应任务详情里的字段，模拟并行任务及离开期间完成的任务。
+    //     数组按建的先后排，GET /api/tasks 新建的在前、每项是列表摘要（见 taskSummary）。
+    //     项里没写的字段按 taskStage 算（见 taskSnapshotOf），单个任务、列表和取消三处一样：没写 ended 的，
+    //     taskStage 是 "error" 或到了 4 算已结束，否则算没结束（初始的 taskStage 是 2，所以默认算没结束）
     //     带 canCancel 的可以点「取消」（POST /api/tasks/{id}/cancel）：先是 cancelling，再查两次就按「已取消」结束（cancelled、error 是那句中文、正在做的那一步 cancelled）
     //     失败以后半成品没清干净的带 cleanupFailed: true（同 tasks.Snapshot.CleanupFailed，error 后面接着「；清理半成品失败：…」）：
     //     只在单个任务的快照里，列表摘要不带（同真后端）
@@ -3116,11 +3152,13 @@ function handler(state, ui, portOf) {
       }
       // 地图导入、换回旧地图的任务（kind "world"）：按查询次数往前走，见 worldTask
       if (p.startsWith("/api/tasks/task-world-")) { const t = worldTask(state, seg[3]); return t ? ok(res, t) : err(res, 404, "任务不存在"); }
+      // 后台任务列表（同 GET /api/tasks，操作 task.list）：state.taskList 里的任务，新建的在前；一个都没有时是 []
+      if (p === "/api/tasks" && m === "GET") return ok(res, state.taskList.slice().reverse().map(t => taskSummary(taskSnapshotOf(state, t.id))));
       // 取消（同 POST /api/tasks/{id}/cancel）：收下以后先是 cancelling，再查两次清理完，按「已取消」结束（同 tasks.EndCancelled）
       if (m === "POST" && seg[2] === "tasks" && seg[4] === "cancel") {
         const t = state.taskList.find(x => x.id === seg[3]);
         if (!t) return err(res, 404, "任务不存在");
-        if (t.ended || !t.canCancel) return err(res, 409, "这个任务已经不能取消了");
+        if (taskSnapshotOf(state, t.id).ended || !t.canCancel) return err(res, 409, "这个任务已经不能取消了");
         Object.assign(t, { cancelling: true, canCancel: false, cancelPolls: 0 });
         return ok(res, "正在取消");
       }
@@ -3131,11 +3169,7 @@ function handler(state, ui, portOf) {
             .map(x => x.status === "running" ? { ...x, status: "cancelled" } : x);
           Object.assign(ce, { cancelling: false, ended: true, cancelled: true, error: "已取消，没有创建服务器", steps, label: "", log: [...(ce.log || []), "已取消，没有创建服务器"] });
         }
-        const st = state.taskStage;
-        const names = ["下载 Java 21 运行时", "下载 Paper 1.21.4 核心", "同意 EULA 并生成配置", "生成启动脚本"];
-        const steps = names.map((name, i) => ({ name, status: st === "error" ? (i < 1 ? "done" : i === 1 ? "error" : "pending") : i < st ? "done" : i === st ? "running" : "pending" }));
-        const ended = st === "error" || st >= names.length;
-        return ok(res, { id: seg[3], title: "创建 Paper 服务器", steps, label: ended ? "" : "下载 paper-1.21.4-232.jar", done: 31457280, total: 52428800, error: st === "error" ? "下载 paper-1.21.4-232.jar 失败：所有下载源均不可用（BMCLAPI 超时、官方源 403）" : "", ...(st === "error" ? { errHint: "网络请求超时，请检查网络或代理后再试" } : {}), warnings: [], log: ["[1/4] 检测到本机 Java 21，复用", "[2/4] 正在从 api.papermc.io 下载核心…", "  已下载 30.0 MB / 50.0 MB"], ended, result: "生存服 · 朋友", net: !ended && state.taskNet ? state.taskNet : undefined, ...state.taskList.find(t => t.id === seg[3]) });
+        return ok(res, taskSnapshotOf(state, seg[3]));
       }
       // connectPort（同 instance.list）：朋友连进来的端口。仿真里的代理端 port 写的就是它自己的端口；没生成配置的代理端用 inst 设成 0
       // lastStartError：上一次启动没起来的原因（startFail 那台点启动时记下，成功启动清掉）

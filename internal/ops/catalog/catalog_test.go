@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -54,7 +55,7 @@ func newCatalog(t *testing.T) (*ops.Registry, string) {
 func TestLevelsFollowDesign(t *testing.T) {
 	reg, _ := newCatalog(t)
 	want := map[ops.Level][]string{
-		ops.Read: {"app.info", "app.update.check", "instance.list", "task.get", "instance.props.get", "instance.policies.get",
+		ops.Read: {"app.info", "app.update.check", "instance.list", "task.get", "task.list", "instance.props.get", "instance.policies.get",
 			"instance.backups.list", "instance.players.get", "instance.resources.search", "mc.cores", "mc.versions", "mc.builds",
 			"java.list", "java.scan", "tunnel.list", "ops.log",
 			// 第三阶段：排错用的读能力
@@ -169,14 +170,56 @@ func TestAIToolLists(t *testing.T) {
 	}
 	// +4：音乐共享（第五阶段）的读 1 + 写 3；+1：game.info（第四阶段，助手的工具清单里另外去掉了）；+6：AI 伙伴（第七阶段）的读 1 + 写 5；
 	// +2：交接包的读摘要 + 写导出（导入是仅人工）；+8：自选模组 + 购物车的读 7 + 写 1；+1：地图导入只有世界状态（读）
-	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 23+13+11+4+1+6+2+8+1 {
-		t.Errorf("助手能用 %d 个操作，应为读 23 + 写 13 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1", n)
+	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 24+13+11+4+1+6+2+8+1 {
+		t.Errorf("助手能用 %d 个操作，应为读 24 + 写 13 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1", n)
 	}
 	if l := reg.Available(ops.Caller{Source: ops.SrcGameChat, Actor: "Steve"}); len(l) != 1 || l[0].Name != "game.info" {
 		t.Errorf("游戏内 AI 只能调 game.info：%v", l)
 	}
 	if l := reg.Available(ops.Caller{Source: ops.SrcCompanion, Actor: "伙伴"}); len(l) != 1 || l[0].Name != "game.info" {
 		t.Errorf("AI 伙伴也只放行 InGame 的读操作：%v", l)
+	}
+}
+
+// 后台任务列表是读操作：界面、局域网设备、应用内助手和外部 AI（MCP）都能直接查，游戏里不能；
+// 一个任务都没有时是 []，有了以后新建的在前，每项是列表摘要（不带日志）。
+func TestTaskList(t *testing.T) {
+	reg, mgr := newCatalogMgr(t)
+	ctx := context.Background()
+	list := func(c ops.Caller) string {
+		t.Helper()
+		res, err := reg.Do(ctx, c, "task.list", nil)
+		if err != nil {
+			t.Fatalf("%s 查任务列表：%v", c.Source, err)
+		}
+		b, err := json.Marshal(res)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	ui := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
+	if got := list(ui); got != "[]" {
+		t.Fatalf("没有任务时应是 []：%s", got)
+	}
+	first, _ := mgr.Tasks.New("创建服务器 测试服（paper 1.21.4）", []string{"下载服务端核心"})
+	first.Logf("这行日志不该进列表")
+	first.Fail(errors.New("下载失败"))
+	second, _ := mgr.Tasks.New("导出交接包 生存服（paper 1.21.4）", []string{"收集清单"})
+	second.SetKind("transfer-out")
+	second.StartStep(0)
+	want := `[{"id":"` + second.ID() + `","title":"导出交接包 生存服（paper 1.21.4）","kind":"transfer-out","step":"收集清单","ended":false},` +
+		`{"id":"` + first.ID() + `","title":"创建服务器 测试服（paper 1.21.4）","ended":true,"error":"下载失败"}]`
+	for _, c := range []ops.Caller{ui, {Source: ops.SrcLAN, Actor: "192.168.1.23"}, {Source: ops.SrcAssistant, Actor: "本机", Session: "s1", Local: true}, {Source: ops.SrcMCP, Actor: "外部 AI"}} {
+		if got := list(c); got != want {
+			t.Errorf("%s 查到的列表：\n%s\n应为：\n%s", c.Source, got, want)
+		}
+	}
+	if _, err := reg.Do(ctx, ops.Caller{Source: ops.SrcGameChat, Actor: "Steve"}, "task.list", nil); ops.CodeOf(err) != 403 {
+		t.Errorf("游戏内 AI 不能查任务列表：%v", err)
+	}
+	if recs, _ := reg.Log.Query(ops.Query{Op: "task.list"}); len(recs) != 0 {
+		t.Errorf("读操作不写操作记录：%+v", recs)
 	}
 }
 
