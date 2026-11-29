@@ -1135,7 +1135,7 @@ func parseProxyID(s string) (int, bool) {
 	return id, err == nil && id > 0 && !strings.ContainsAny(s, "+-")
 }
 
-// checkProxyID OpenFrp、樱花的隧道 ID 只收数字，存成十进制形式（同 ImportTunnel）。编号原样交给 frpc（樱花拼成 -f 凭据:编号），
+// checkProxyID OpenFrp、樱花的隧道 ID 只收数字，存成十进制形式。编号原样交给 frpc（樱花拼成 -f 凭据:编号），
 // 以前什么都收：局域网会话沿用存着的凭据时能把它改成「8,9」这种，frpc 自己怎么解析逗号、冒号没查清（A60）。
 // old 是改之前存着的那份（新增时为 nil）：编号和服务商都没变的不查，以前存下的不是数字的编号照常能改别的、能启动。
 func checkProxyID(t, old *Tunnel) error {

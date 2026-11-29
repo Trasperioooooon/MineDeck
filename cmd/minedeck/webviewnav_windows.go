@@ -101,7 +101,7 @@ func effectiveURLPort(u *url.URL) string {
 func currentUIThreadID() uint32 { return windows.GetCurrentThreadId() }
 
 // --- WebView2 ICoreWebView2NavigationStartingEventHandler COM 桥接 ---
-// go-webview2 只封装了 NavigationCompleted 等少量事件；这里沿用 webviewsettings_windows.go 的做法，
+// go-webview2 只封装了 NavigationCompleted 等少量事件；这里
 // 通过反射取其内部 *edge.Chromium -> *edge.ICoreWebView2 及 vtbl.AddNavigationStarting / RemoveNavigationStarting。
 
 const (

@@ -1674,7 +1674,7 @@ const OF_NODES = [
   OF(3, "香港-3", "尽力优化", 1, "vip", "30 Mbps", "uhrf"), OF(29, "香港-4", "无优化，大陆最好别用", 1, "", "1 Gbps", "uh"), OF(30, "香港-5", "线路看运气", 1, "", "30 Mbps", "uhr"),
   OF(4, "韩国-首尔", "拔线喽", 2, "", "4 Gbps × 5", "uh"), OF(5, "韩国-春川", "移动还行", 2, "", "4 Gbps × 10", "uh"), OF(42, "日本-东京", "", 2, "", "1 Gbps", "uh"),
 ];
-// 樱花的节点：照作者 11-26 截的樱花官网「选择节点」抄的名字、说明和标签（顺序同截图）。标记：p 公开游戏（同程序 sakuraPublicGameNode）、u 不支持 UDP、b BETA、i 内地
+// 樱花的节点：照作者 11-26 截的樱花官网「选择节点」抄的名字、说明和标签（顺序同截图）。标记：p 公开游戏（平台标了能开公开服的节点）、u 不支持 UDP、b BETA、i 内地
 const SK_USER = { name: "steve", level: 0 };
 const SK_SECS = [["普通节点（内地）", true], ["普通节点（其他）", false]];
 const SK = (n, d, f = "") => ({ key: n, n, d, vip: 0, pub: f.includes("p"), noudp: f.includes("u"), beta: f.includes("b"), inland: f.includes("i"), full: false, off: false });
