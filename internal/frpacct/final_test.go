@@ -89,7 +89,7 @@ func TestDisconnectDropsLegacyFirst(t *testing.T) {
 func TestLegacyOnlyDroppedAfterAccountChanged(t *testing.T) {
 	k := newMemKeys()
 	k.m[keyNatFrp], k.m[oldNatFrpKey] = fakeKey, fakeKey2
-	k.failSet[oldNatFrpKey] = 2 // 启动时挪的那一次、认定失效时一起删的那一次，都删不掉旧的
+	k.failSet[oldNatFrpKey] = 1000 // 存储一时出故障：启动时挪、认定失效时一起删，都删不掉旧的
 	s, f := newSvcWith(t, k)
 	f.mu.Lock()
 	f.nfKey = "fake-sakura-access-key-other" // 平台不再认现在的这把
@@ -97,6 +97,9 @@ func TestLegacyOnlyDroppedAfterAccountChanged(t *testing.T) {
 	if _, err := s.Overview(context.Background(), NatFrp, false); codeOf(err) != 409 {
 		t.Fatalf("认定失效：%v", err)
 	}
+	k.mu.Lock()
+	k.failSet[oldNatFrpKey] = 0 // 存储好了
+	k.mu.Unlock()
 	if st := s.PlatformStatus(NatFrp); st.State != "none" || st.Reason != ReasonExpired || k.get(keyNatFrp) != "" {
 		t.Fatalf("认定失效以后不该又连回旧的那份：%+v %v", st, k.m)
 	}
