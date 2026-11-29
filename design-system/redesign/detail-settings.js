@@ -1111,7 +1111,7 @@
     }
   }
   // 「保存」灰着时悬停的那一句：有一行参数正改着、标着红（回车或点别处时查出来的），说那一行的原因；只看页面上标没标红，jvCheck 拦的也是这一种
-  const jvWhy = () => { const el = jvRoot()?.querySelector(".st-jr.bad"); return el ? `JVM 参数：${el.dataset.why || "填写有误"}` : ""; };
+  const jvWhy = () => { const el = jvRoot()?.querySelector(".st-jr.bad"); return el ? `JVM 参数：${el.dataset.why}` : ""; }; // 标红的那一下（commitRow）同时记下 data-why
   // 保存前：有一行参数正改着、填得不对（标着红）就拦下——那一行晃一下、光标落回去（同「常用」保存时的拦法）
   function jvCheck() {
     const el = jvRoot()?.querySelector(".st-jr.bad"); if (!el) return true;
