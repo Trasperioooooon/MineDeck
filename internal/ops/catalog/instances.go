@@ -363,7 +363,7 @@ func (c *cat) instanceOps() {
 		Desc: "本次运行里建过的全部后台任务（进行中、做完、失败、取消的都在，程序重开后清空），新建的在前。每项 id、title、kind（同 task.get）、" +
 			"inst（任务操作的服务器，有才写）；进行中的另有 step（正在做的那一步）和 label（这一步里正在下的那一项）；ended 是否结束，" +
 			"error 失败或取消时的原因，cancelling 收下取消、正在清理，cancelled 已取消（不是失败）；pendingCount 整合包导入还剩几个没装上的文件，" +
-			"warnKinds 结果里有哪几类告警。步骤、日志、告警内容用 task.get 按编号查。",
+			"warnKinds 结果里有哪几类告警（空串是没写类别的告警）。步骤、日志、告警内容用 task.get 按编号查。",
 		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
 			return c.Mgr.Tasks.List(), nil
 		},

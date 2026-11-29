@@ -108,7 +108,7 @@ function taskSnapshotOf(state, id) {
 
 /* 任务列表里的一项（同 tasks.Summary）：从任务的快照（taskSnapshotOf）取认出任务、看出状态的几样，不带步骤、日志和告警的内容；
    没有的项不写。step、label 只在没结束时有；cancelled 只算结束了的，cancelling 只算没结束的；
-   warnKinds 同一类只写一次，没写 kind 的告警不算（不会有空串） */
+   warnKinds 同一类只写一次，没写 kind 的告警记成一个空串（有告警就一定有一项） */
 function taskSummary(t) {
   const s = { id: t.id, title: t.title || "" };
   if (t.kind) s.kind = t.kind;
@@ -123,7 +123,7 @@ function taskSummary(t) {
   if (t.ended && t.cancelled) s.cancelled = true;
   if (!t.ended && t.cancelling) s.cancelling = true;
   if ((t.pending || []).length) s.pendingCount = t.pending.length;
-  const kinds = [...new Set((t.warnings || []).map(w => w.kind).filter(k => k))];
+  const kinds = [...new Set((t.warnings || []).map(w => w.kind || ""))];
   if (kinds.length) s.warnKinds = kinds;
   return s;
 }

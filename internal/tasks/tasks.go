@@ -134,7 +134,8 @@ type Summary struct {
 	Cancelling bool   `json:"cancelling,omitempty"`
 	// PendingCount 待决文件还剩几个（Snapshot.Pending 的条数）
 	PendingCount int `json:"pendingCount,omitempty"`
-	// WarnKinds 结果里有哪几类告警（Warning.Kind，按加进来的先后，同一类只写一次；没写类别的告警不算进来，所以不会有空串）：
+	// WarnKinds 结果里有哪几类告警（Warning.Kind，按加进来的先后，同一类只写一次）。没写类别的告警记成一个空串：
+	// 有告警就一定有一项，界面照样看得出这个任务有提示（空串不属于下面要并掉的那几类，算一般的提示）。
 	// 界面据此决定已结束的任务要不要单独列出来，
 	// 和「没装上的文件」说同一件事的几类（cf-unresolved、import-pending）由界面自己并掉
 	WarnKinds []string `json:"warnKinds,omitempty"`
@@ -454,10 +455,11 @@ func (t *Task) EndCancelled(err error) {
 func (t *Task) Summary() Summary {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	cancelled, cancelling := t.cancelState()
 	s := Summary{
 		ID: t.id, Title: t.title, Kind: t.kind, Inst: t.inst,
 		Ended: t.ended, Err: t.err,
-		Cancelled: t.ended && t.endCancel, Cancelling: t.cancelled && !t.ended,
+		Cancelled: cancelled, Cancelling: cancelling,
 		PendingCount: len(t.pending),
 	}
 	if !t.ended {
@@ -470,21 +472,28 @@ func (t *Task) Summary() Summary {
 		}
 	}
 	for _, w := range t.warnings {
-		if w.Kind != "" && !slices.Contains(s.WarnKinds, w.Kind) {
+		if !slices.Contains(s.WarnKinds, w.Kind) { // 没写类别的记成空串，见 Summary.WarnKinds
 			s.WarnKinds = append(s.WarnKinds, w.Kind)
 		}
 	}
 	return s
 }
 
+// cancelState 「已取消」「正在取消」从任务里怎么推出来，快照和列表摘要共用这一处。调用方持有 t.mu。
+// 已取消：按「已取消」结束的（EndCancelled，见 Snapshot.Cancelled）；正在取消：收下了取消请求、任务还没结束。
+func (t *Task) cancelState() (cancelled, cancelling bool) {
+	return t.ended && t.endCancel, t.cancelled && !t.ended
+}
+
 func (t *Task) Snapshot() Snapshot {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	cancelled, cancelling := t.cancelState()
 	s := Snapshot{
 		ID: t.id, Title: t.title, Kind: t.kind, Inst: t.inst, Label: t.label,
 		Done: t.done, Total: t.total,
 		Ended: t.ended, CanCancel: t.canCancel && !t.ended, Err: t.err, ErrHint: t.errHint, Result: t.result,
-		Cancelled: t.ended && t.endCancel, Cancelling: t.cancelled && !t.ended, CleanupFailed: t.cleanupFailed,
+		Cancelled: cancelled, Cancelling: cancelling, CleanupFailed: t.cleanupFailed,
 	}
 	s.Steps = append(s.Steps, t.steps...)
 	s.Log = t.logLines()
