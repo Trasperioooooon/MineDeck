@@ -84,6 +84,10 @@ func TestLevelsFollowDesign(t *testing.T) {
 			// A28：界面「启动与内存」页实时试算保存参数结果。只读且不记操作记录，不进 AI 工具清单
 			"instance.settings.preview"},
 	}
+	// 穿透平台账户：一律只许人操作；除了看连接状态，都只许在本机（要用到或改动平台凭据）
+	want[ops.HumanOnly] = append(want[ops.HumanOnly], "account.status", "account.overview", "account.nodes", "account.tunnels",
+		"account.openfrp.authorize", "account.openfrp.cancel", "account.natfrp.connect", "account.disconnect",
+		"account.tunnel.create", "account.tunnel.import", "account.tunnel.delete")
 
 	// 音乐共享（第五阶段）：开始、停止广播这类操作只能由人来（§8.6）
 	for level, names := range map[ops.Level][]string{
@@ -150,7 +154,9 @@ func TestLevelsFollowDesign(t *testing.T) {
 		}
 	}
 	slices.Sort(local)
-	if strings.Join(local, ",") != "ai.assistant.set,ai.models.list,ai.prices.refresh,ai.prices.set,ai.provider.set,ai.quota.set,ai.test,"+
+	if strings.Join(local, ",") != "account.disconnect,account.natfrp.connect,account.nodes,account.openfrp.authorize,account.openfrp.cancel,"+
+		"account.overview,account.tunnel.create,account.tunnel.delete,account.tunnel.import,account.tunnels,"+ // 穿透平台账户
+		"ai.assistant.set,ai.models.list,ai.prices.refresh,ai.prices.set,ai.provider.set,ai.quota.set,ai.test,"+
 		"gameai.set,gameai.whitelist,"+ // 第四阶段：授权名单和命令模板只能在本机改（§3.3）
 		"host.openpath,host.pickdir,instance.adopt,instance.adopt.scan,instance.creating.discard,instance.creating.list,instance.import.pending,instance.import.pending.resolve,instance.opendir,java.add,java.remove"+
 		",music.sources,music.start,music.system.confirm"+ // 第五阶段

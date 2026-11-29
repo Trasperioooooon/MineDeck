@@ -1,0 +1,144 @@
+package frpacct
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"minedeck/internal/app"
+)
+
+// 两家平台的接口地址（官方文档，见接口笔记）。只用 https。
+const (
+	openfrpAPI    = "https://api.openfrp.net/frp/api/"
+	openfrpAccess = "https://access.openfrp.net/argoAccess/"
+	natfrpAPI     = "https://api.natfrp.com/v4"
+)
+
+// 官方域名：发请求、交给浏览器打开的地址，主机名要么就是它，要么以「.它」结尾。
+var (
+	apiDomains = map[string][]string{OpenFrp: {"openfrp.net"}, NatFrp: {"natfrp.com"}}
+	// 授权页、签到、购买这些给浏览器的地址：OpenFrp 的账户中心在 naids.com（官方文档里统一登录用的 account.naids.com）
+	pageDomains = map[string][]string{OpenFrp: {"openfrp.net", "naids.com"}, NatFrp: {"natfrp.com"}}
+)
+
+// officialURL raw 是不是这几个域名之一下面的 https 地址，是就返回解析好的。一律不认：不是 https、带账号密码段
+// （https://官方域名@别处/）、带非默认端口、主机名是 IP、主机名只是「看着像」（openfrp.net.evil.example、evilopenfrp.net）。
+func officialURL(raw string, domains []string) (*url.URL, error) {
+	bad := func(why string) error { return fmt.Errorf("不是官方网址（%s）", why) }
+	if len(raw) > 2048 {
+		return nil, bad("太长")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, bad("格式不对")
+	}
+	switch {
+	case u.Scheme != "https":
+		return nil, bad("不是 https")
+	case u.User != nil:
+		return nil, bad("带账号")
+	case u.Opaque != "":
+		return nil, bad("格式不对")
+	case u.Port() != "" && u.Port() != "443":
+		return nil, bad("端口不对")
+	}
+	host := u.Hostname()
+	if host == "" || net.ParseIP(strings.Trim(host, "[]")) != nil {
+		return nil, bad("主机名不对")
+	}
+	host = strings.ToLower(host)
+	for _, d := range domains {
+		if host == d || strings.HasSuffix(host, "."+d) {
+			return u, nil
+		}
+	}
+	return nil, bad("域名不对")
+}
+
+// maxResponse 平台的响应最多读多少字节（节点、隧道列表远到不了）。
+const maxResponse = 4 << 20
+
+// defaultTransport 没给 Options.HTTP 时用的连接设置（测试里换成拨不出去的）。
+var defaultTransport http.RoundTripper = &http.Transport{
+	Proxy:                 http.ProxyFromEnvironment,
+	TLSHandshakeTimeout:   15 * time.Second,
+	ResponseHeaderTimeout: requestTimeout,
+	MaxIdleConnsPerHost:   4,
+	ForceAttemptHTTP2:     true,
+}
+
+// newClient 发往平台的客户端：不跟任何跳转（3xx 当作平台没有正常响应）。凭据在请求头里，跟着跳转走就可能带到别处。
+func newClient(c *http.Client) *http.Client {
+	out := &http.Client{Transport: defaultTransport}
+	if c != nil {
+		cp := *c
+		out = &cp
+	}
+	out.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return out
+}
+
+// userAgent OpenFrp 的使用条款要求请求带上应用程序的 User-Agent。
+func userAgent() string { return "MineDeck/" + app.Version }
+
+// reply 平台的一次响应。
+type reply struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+// send 发一个请求。地址先过官方域名那一道；body 不为 nil 时编成 JSON。连不上、读不完返回 unreachable。
+// 凭据只放在 hdr 里，不进地址（Go 的网络错误会把整个地址写进原文）。
+func (s *Service) send(ctx context.Context, p, method, raw string, hdr http.Header, body any) (*reply, error) {
+	if _, err := officialURL(raw, apiDomains[p]); err != nil {
+		return nil, newErr(500, "MineDeck 不往这个地址发请求："+err.Error(), nil)
+	}
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, newErr(500, "请求编不成 JSON", err)
+		}
+		rd = bytes.NewReader(b)
+	}
+	ctx, cancel := withTimeout(ctx)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, raw, rd)
+	if err != nil {
+		return nil, newErr(500, "请求建不起来", err)
+	}
+	for k, v := range hdr {
+		req.Header[k] = v
+	}
+	req.Header.Set("User-Agent", userAgent())
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, unreachable(p, err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	if err != nil {
+		return nil, unreachable(p, err)
+	}
+	if len(b) > maxResponse {
+		return nil, platformBroken(p, resp.StatusCode)
+	}
+	return &reply{status: resp.StatusCode, header: resp.Header, body: b}, nil
+}
+
+// isCanceled 调用方取消了（界面关掉、程序退出）。
+func isCanceled(err error) bool { return errors.Is(err, context.Canceled) }

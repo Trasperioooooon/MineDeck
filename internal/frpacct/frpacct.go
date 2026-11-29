@@ -1,0 +1,373 @@
+// Package frpacct 穿透平台账户：OpenFrp 和樱花穿透（SakuraFrp）两家的账户连接、账户概览、节点、平台上的隧道，
+// 在平台上新建隧道并落进本机的隧道列表、导入平台上已有的隧道、连平台上的那条一起删除，以及签到、购买的官方入口。
+//
+// 依据两家官方公开的 API 文档（OpenFrp：github.com/ZGIT-Network/OPENFRP-APIDOC；樱花：api.natfrp.com/docs），
+// 每个接口的用途、参数和文档与实际不一致的地方记在 docs/设计与参考/穿透平台官方接口笔记.md（2026-11-29 查阅）。
+//
+// 本机的 frpc 进程和隧道列表归 internal/tunnel 管，这个包只用它（新建、导入落进它的列表，删除也经过它），反过来不引用。
+//
+// 凭据（OpenFrp 远程授权得到的 Authorization、樱花访问密钥）只进密钥存储（secrets.json，DPAPI 加密），不进 config.json，
+// 不出现在任何返回值、日志、操作记录和报错原文里；平台在报错里回显凭据时也遮掉（见 scrub）。
+// 樱花选了「不记住」的访问密钥只留在进程内存里，断开、更换、退出时清掉。
+//
+// 凭据写回（授权轮询成功、业务接口响应头带回新的 Authorization）和认定凭据失效后删掉，都要过同一道闸：
+// 每家平台有一个代际号，连接、断开、更换、取消授权时加一；请求出发时记下代际号和当时的凭据，回来时两样都没变才算数。
+package frpacct
+
+import (
+	"context"
+	"net/http"
+	"sync"
+	"time"
+
+	"minedeck/internal/tunnel"
+)
+
+// 两家平台的编号，同 internal/tunnel 里隧道的 provider。
+const (
+	OpenFrp = "openfrp"
+	NatFrp  = "natfrp"
+)
+
+// 密钥存储里的键名。
+const (
+	keyOpenFrp = "frp.openfrp.authorization"
+	keyNatFrp  = "frp.natfrp.accesskey"
+)
+
+// KeyStore 密钥的存放处（产品里是 app.Secrets()，见 internal/secret）。State 不解出明文，只说有没有、解不解得开。
+type KeyStore interface {
+	Get(name string) (string, error)
+	Set(name, plain string) error
+	State(name string) (set, unreadable bool)
+}
+
+// Options New 的参数。
+type Options struct {
+	Keys KeyStore
+	Tun  *tunnel.Manager
+	// HTTP 发往平台的请求用的客户端；nil 时用默认的。不管传哪个，都不跟跳转（见 newClient）。
+	HTTP *http.Client
+	// WebPort MineDeck 这次的网页端口：新建、导入时拒绝本地端口是它的隧道（映射到公网就等于把管理界面摆上公网）。
+	WebPort int
+
+	// 下面几项给测试调小，零值用默认。
+	PollEvery   time.Duration // OpenFrp 授权的轮询间隔，默认 5 秒（官方文档推荐 1 次 / 5 秒）
+	AuthTimeout time.Duration // 授权最多等多久，默认 5 分钟（request_uuid 的有效期）
+	Now         func() time.Time
+}
+
+// Service 两家平台的账户。零值不能用，用 New 建。
+type Service struct {
+	keys        KeyStore
+	tun         *tunnel.Manager
+	client      *http.Client
+	webPort     int
+	pollEvery   time.Duration
+	authTimeout time.Duration
+	now         func() time.Time
+
+	mu     sync.Mutex
+	closed bool
+	acct   map[string]*account // OpenFrp、NatFrp 各一份
+	busy   map[string]bool     // 正在新建或导入的平台：同一平台同时只许一个
+	cache  map[string]*cacheEntry
+	polls  sync.WaitGroup // 在等的授权轮询
+}
+
+// account 一家平台在内存里的状态。只有不导出的字段，不会被编成 JSON。
+type account struct {
+	gen     uint64       // 代际号：连接、断开、更换、取消授权、认定失效时加一
+	pending *authRequest // OpenFrp 正在等的授权（同一时间最多一个）
+	session string       // 樱花「不记住」的访问密钥：只在内存里
+	reason  string       // 上一次为什么断开或没连上（机器认的短代码，见 Reason*）
+	lastErr string       // 给人看的那一句（已遮蔽、限长）
+	seen    []string     // 从平台拿到的另几份凭据（OpenFrp 的用户密钥）：报错里一律遮掉，见 learnSecret
+}
+
+// New 建好账户服务。只读密钥存储，不联网。
+func New(o Options) *Service {
+	s := &Service{
+		keys: o.Keys, tun: o.Tun, client: newClient(o.HTTP), webPort: o.WebPort,
+		pollEvery: o.PollEvery, authTimeout: o.AuthTimeout, now: o.Now,
+		acct:  map[string]*account{OpenFrp: {}, NatFrp: {}},
+		busy:  map[string]bool{},
+		cache: map[string]*cacheEntry{},
+	}
+	if s.pollEvery <= 0 {
+		s.pollEvery = 5 * time.Second
+	}
+	if s.authTimeout <= 0 {
+		s.authTimeout = 5 * time.Minute
+	}
+	if s.now == nil {
+		s.now = time.Now
+	}
+	return s
+}
+
+// Close 程序退出时调：停掉在等的授权，清掉只在内存里的访问密钥和缓存。最多等 2 秒让轮询退出。
+func (s *Service) Close() {
+	s.mu.Lock()
+	s.closed = true
+	for _, a := range s.acct {
+		if a.pending != nil {
+			a.pending.cancel()
+			a.pending = nil
+		}
+		a.session = ""
+		a.seen = nil
+		a.gen++
+	}
+	clear(s.cache)
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() { s.polls.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
+}
+
+func knownProvider(p string) bool { return p == OpenFrp || p == NatFrp }
+
+func keyName(p string) string {
+	if p == OpenFrp {
+		return keyOpenFrp
+	}
+	return keyNatFrp
+}
+
+func platformName(p string) string {
+	if p == OpenFrp {
+		return "OpenFrp"
+	}
+	return "樱花穿透"
+}
+
+// cred 一次请求出发时拍下的凭据：代际号和凭据本身。
+type cred struct {
+	provider string
+	gen      uint64
+	value    string
+}
+
+// currentLocked 这家平台现在用的凭据（调用方持有 s.mu）：没连上返回空串；存着的解不开时 unreadable 为 true。
+func (s *Service) currentLocked(p string) (value string, unreadable bool, err error) {
+	a := s.acct[p]
+	if p == NatFrp && a.session != "" {
+		return a.session, false, nil
+	}
+	set, bad := s.keys.State(keyName(p))
+	if bad {
+		return "", true, nil
+	}
+	if !set {
+		return "", false, nil
+	}
+	v, err := s.keys.Get(keyName(p))
+	return v, false, err
+}
+
+// credOf 拍下这家平台现在的凭据；没连上、读不出来时报 409。
+func (s *Service) credOf(p string) (cred, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.credLocked(p)
+}
+
+func (s *Service) credLocked(p string) (cred, error) {
+	if s.closed {
+		return cred{}, errClosed
+	}
+	if s.acct[p].pending != nil {
+		return cred{}, newErr(409, platformName(p)+" 正在等待授权，完成后再试", nil)
+	}
+	v, bad, err := s.currentLocked(p)
+	switch {
+	case err != nil:
+		return cred{}, newErr(409, "读不出保存的 "+platformName(p)+" 凭据，请重新连接", err)
+	case bad:
+		return cred{}, newErrHint(409, "保存的 "+platformName(p)+" 凭据在这台电脑上解不开，请重新连接", hintUnreadable, nil)
+	case v == "":
+		return cred{}, newErr(409, platformName(p)+" 账户未连接", nil)
+	}
+	return cred{provider: p, gen: s.acct[p].gen, value: v}, nil
+}
+
+// sameAccountLocked 拍下凭据以后账户没变（没断开、没更换、没认定失效）。OpenFrp 续期换了 Authorization 不算换账户。
+// 调用方持有 s.mu。
+func (s *Service) sameAccountLocked(c cred) bool {
+	return !s.closed && s.acct[c.provider].gen == c.gen
+}
+
+// stillLocked 同 sameAccountLocked，而且现在用的还是拍下的那份凭据（中途续期换过的也不算）：
+// 写回续期的新值、认定失效删凭据，都只认这一种。调用方持有 s.mu。
+func (s *Service) stillLocked(c cred) bool {
+	if !s.sameAccountLocked(c) {
+		return false
+	}
+	v, _, err := s.currentLocked(c.provider)
+	return err == nil && v == c.value
+}
+
+// bumpLocked 账户换了：代际号加一，缓存里这家的东西作废（里面可能有 OpenFrp 的用户密钥）。调用方持有 s.mu。
+func (s *Service) bumpLocked(p string) {
+	s.acct[p].gen++
+	s.acct[p].seen = nil
+	s.dropCacheLocked(p)
+}
+
+// Disconnect 断开：删掉存着的凭据（樱花连同只在内存里的那份），取消在等的授权，在途请求的结果作废。
+// 已导入本机的隧道不动（它们各自存着自己的凭据）。
+func (s *Service) Disconnect(p string) error {
+	if !knownProvider(p) {
+		return errUnknownProvider(p)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.acct[p]
+	if a.pending != nil {
+		a.pending.cancel()
+		a.pending = nil
+	}
+	a.session = ""
+	a.reason, a.lastErr = "", ""
+	s.bumpLocked(p)
+	if set, bad := s.keys.State(keyName(p)); set || bad {
+		if err := s.keys.Set(keyName(p), ""); err != nil {
+			return newErr(500, "没能删掉保存的 "+platformName(p)+" 凭据", err)
+		}
+	}
+	return nil
+}
+
+// expire 平台明确说这份凭据不认了：只有拍下它以后账户没变时才删（旧凭据晚到的「无效」不能删掉刚换上的新凭据）。
+// 返回这次请求该报的错误。
+func (s *Service) expire(c cred) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	text := platformName(c.provider) + " 授权已失效，请重新连接"
+	if c.provider == NatFrp {
+		text = "樱花穿透访问密钥无效或已重置，请重新连接"
+	}
+	if s.stillLocked(c) {
+		a := s.acct[c.provider]
+		if a.session != "" {
+			a.session = ""
+		} else if err := s.keys.Set(keyName(c.provider), ""); err != nil {
+			return newErr(500, text+"（没能删掉保存的凭据）", err)
+		}
+		a.reason, a.lastErr = ReasonExpired, text
+		s.bumpLocked(c.provider)
+	}
+	return newErrHint(409, text, hintReconnect, nil).withReason(ReasonExpired)
+}
+
+// 上一次为什么断开或没连上（状态里的 reason，界面按它写字）。
+const (
+	ReasonExpired     = "expired"     // 平台明确说凭据不认了（过期、被重置），已删掉
+	ReasonAuthTimeout = "authTimeout" // 授权等了 5 分钟没完成
+	ReasonAuthFailed  = "authFailed"  // 授权被平台拒绝，或拿到的结果用不了
+)
+
+// PlatformStatus 一家平台的连接状态（不联网、不带凭据，局域网里也看得到）。
+type PlatformStatus struct {
+	// State none 未连接、pending 等待在浏览器中授权（只有 OpenFrp）、connected 已连接、unreadable 存着的凭据在这台电脑上解不开
+	State string `json:"state"`
+	// Session 樱花的访问密钥只记在这次运行里（连接时选了不记住），重启以后要重新连接
+	Session      bool   `json:"session,omitempty"`
+	PendingUntil string `json:"pendingUntil,omitempty"` // 授权最晚等到什么时候（RFC 3339）
+	Reason       string `json:"reason,omitempty"`       // 见 Reason*
+	LastError    string `json:"lastError,omitempty"`    // 给人看的那一句：已遮蔽、限长，不带授权地址
+}
+
+// Status 两家的连接状态和官方入口。
+type Status struct {
+	OpenFrp PlatformStatus `json:"openfrp"`
+	NatFrp  PlatformStatus `json:"natfrp"`
+	Links   Links          `json:"links"`
+}
+
+// Status 只看本机：不联网。
+func (s *Service) Status() Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return Status{OpenFrp: s.statusLocked(OpenFrp), NatFrp: s.statusLocked(NatFrp), Links: officialLinks}
+}
+
+// PlatformStatus 一家平台的连接状态。
+func (s *Service) PlatformStatus(p string) PlatformStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.statusLocked(p)
+}
+
+func (s *Service) statusLocked(p string) PlatformStatus {
+	a := s.acct[p]
+	st := PlatformStatus{State: "none", Reason: a.reason, LastError: a.lastErr}
+	switch v, bad, err := s.currentLocked(p); {
+	case a.pending != nil:
+		st.State = "pending"
+		st.PendingUntil = a.pending.until.Format(time.RFC3339)
+	case bad || err != nil:
+		st.State = "unreadable"
+	case v != "":
+		st.State = "connected"
+		st.Session = p == NatFrp && a.session != ""
+	}
+	if st.State == "connected" || st.State == "pending" {
+		st.Reason, st.LastError = "", ""
+	}
+	return st
+}
+
+// Link 一个官方页面。
+type Link struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
+// Links 签到、购买这些只打开官方页面，由界面交给系统浏览器；MineDeck 不代签到、不代下单。
+type Links struct {
+	OpenFrp struct {
+		Console string `json:"console"` // 「在 OpenFrp 控制台打开」：平台没有单条隧道的页面，给控制台首页
+		Sign    string `json:"sign"`    // 签到在官方控制台完成（要人机验证）
+		Buy     []Link `json:"buy"`
+	} `json:"openfrp"`
+	NatFrp struct {
+		Console string `json:"console"` // 「在樱花穿透控制台打开」：官网的隧道列表
+		Sign    string `json:"sign"`    // 签到在官网管理面板完成
+		GetKey  string `json:"getKey"`  // 能看到访问密钥的那一页：官方文档说在管理面板里点「查看访问密钥」
+		Buy     []Link `json:"buy"`
+	} `json:"natfrp"`
+}
+
+// officialLinks 都是两家官方域名下的 https 地址（测试里逐个查）。每一条的出处、哪几条没法核实，见接口笔记「官方页面」一节。
+var officialLinks = func() Links {
+	var l Links
+	l.OpenFrp.Console = "https://console.openfrp.net/"
+	l.OpenFrp.Sign = "https://console.openfrp.net/"
+	l.OpenFrp.Buy = []Link{
+		{"增值服务 / 会员与加量", "https://console.openfrp.net/premium"},
+		{"账户中心", "https://account.naids.com/dashboard"},
+	}
+	l.NatFrp.Console = "https://www.natfrp.com/tunnel/"
+	l.NatFrp.Sign = "https://www.natfrp.com/user/"
+	l.NatFrp.GetKey = "https://www.natfrp.com/user/"
+	l.NatFrp.Buy = []Link{
+		{"SakuraFrp 商店", "https://www.natfrp.com/shop"},
+		{"隧道套餐", "https://www.natfrp.com/tunnel/shop"},
+		{"用户中心", "https://www.natfrp.com/user/"},
+		{"获取访问密钥", "https://www.natfrp.com/user/"},
+		{"付款说明", "https://doc.natfrp.com/faq/payment.html"},
+	}
+	return l
+}()
+
+// withTimeout 发往平台的每个请求最多等多久。
+const requestTimeout = 20 * time.Second
+
+func withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, requestTimeout)
+}

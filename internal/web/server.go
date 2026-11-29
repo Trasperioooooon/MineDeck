@@ -116,6 +116,7 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	s.modcartRoutes(mux)   // 自选模组 + 购物车，见 modcart.go
 	s.worldRoutes(mux)     // 地图导入，见 worldimport.go
 	s.toolboxRoutes(mux)   // 工具箱，见 toolbox.go
+	s.accountRoutes(mux)   // 穿透平台账户（OpenFrp、樱花穿透），见 accounts.go
 
 	mux.HandleFunc("POST /api/instances/{name}/start", s.handleInstStart)
 	mux.HandleFunc("DELETE /api/instances/{name}/start-error", s.instOp("instance.starterr.clear"))

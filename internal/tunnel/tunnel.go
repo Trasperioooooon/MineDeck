@@ -55,6 +55,12 @@ type Tunnel struct {
 	Purpose string `json:"purpose,omitempty"`
 	// Proto 自定义 frps 的协议：tcp（默认）或 udp（语音隧道用）。樱花、OpenFrp 的协议在服务商后台定，这一项不用。
 	Proto string `json:"proto,omitempty"`
+	// PlatformName、NodeID、NodeName 樱花、OpenFrp 的隧道在平台上的名字、所在节点的编号和名字：在平台上新建或导入时
+	// 由 internal/frpacct 记下，账户没连着、在局域网里打开时界面照样写得出「平台 · 节点 · 隧道名」。只是给人看的，
+	// 启动时不用；以前存下的没有这几项也照常能读、能存。自定义 frps 的隧道没有这几项（见 validateKeep）。
+	PlatformName string `json:"platformName,omitempty"`
+	NodeID       int    `json:"nodeId,omitempty"`
+	NodeName     string `json:"nodeName,omitempty"`
 }
 
 const (
@@ -1184,7 +1190,10 @@ func validateKeep(t *Tunnel, keepCred bool) error {
 			return errNeedCredential
 		}
 		clearUnusedPorts(t)
+		t.PlatformName, t.NodeName = clipRunes(strings.TrimSpace(t.PlatformName), 64), clipRunes(strings.TrimSpace(t.NodeName), 64)
+		t.NodeID = max(t.NodeID, 0)
 	case "custom":
+		t.PlatformName, t.NodeID, t.NodeName = "", 0, "" // 平台上的名字和节点只有樱花、OpenFrp 有
 		t.ServerAddr = normServerAddr(t.ServerAddr)
 		if t.ServerAddr == "" || t.ServerPort <= 0 || t.RemotePort <= 0 {
 			return fmt.Errorf("自定义 frps 需填写服务器地址、端口与公网远程端口")
@@ -1209,6 +1218,14 @@ func clearUnusedPorts(t *Tunnel) bool {
 	}
 	t.ServerAddr, t.ServerPort, t.RemotePort, t.LocalPort = "", 0, 0, 0
 	return true
+}
+
+// clipRunes 按字符截到 n 个。平台上的隧道名、节点名是平台给的，存之前限个长。
+func clipRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 // Start 启动隧道的 frpc 进程。
