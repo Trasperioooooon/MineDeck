@@ -103,6 +103,67 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 
 `tunnels.json` 里以前撞了号的隧道（两条编号一样），读进来时靠前的那条留着原编号，后面的换新编号，先在同一文件夹里留一份备份（`tunnels.json.bak-年月日-时分秒`）再写回。这件事记一条操作记录：`op` 为 `tunnel.renumber`，`src` 为 `schedule`，`actor` 为「读取隧道配置」，`args` 里 `renamed` 是换了号的几条（`[{tunnel, from, to}]`：隧道名、原编号、新编号），`backup` 是备份的文件名（只有文件名；没留下备份时没有这一项），`backupSealed` 为 `true` 表示原文件里有旧版明文凭据，备份里的凭据已经加密，不是原文件逐字节的样子；`backupSealFailed`（有才写）是其中加密失败、备份里还是明文的条数。写不回去时记为失败并带上原因，这次运行照新编号用；之后某次保存把换好的编号写进去了，再补一条成功的。别处记着的旧编号（以前的操作记录、AI 的提案）一律算靠前那条的。
 
+### 穿透平台账户（OpenFrp、樱花穿透）
+
+在 MineDeck 里连上 OpenFrp 或樱花穿透（SakuraFrp）的账户以后，可以看账户概览、节点和平台上已有的隧道，在平台上新建隧道、导入已有的隧道，删除时连平台上的那条一起删。路径里的 `{provider}` 是 `openfrp` 或 `natfrp`（樱花），同隧道的 `provider`，别的值回 400。两家官方接口怎么调、文档和实际哪里不一致，见 [穿透平台官方接口笔记](穿透平台官方接口笔记.md)。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/accounts` | 两家的连接状态和官方页面：`{openfrp, natfrp, links}`（`openfrp`、`natfrp` 见下面「连接状态」，`links` 见「官方页面」）。不联网、不带凭据，**局域网会话也能看** |
+| GET | `/api/accounts/{provider}/overview` | 账户概览，见「概览」。没连上回 409 |
+| GET | `/api/accounts/{provider}/nodes` | 节点：`{provider, nodes: [...]}`，见「节点」 |
+| GET | `/api/accounts/{provider}/tunnels` | 平台上已有的隧道：`{provider, tunnels: [...]}`，见「平台上的隧道」。这三个读接口都可以带 `?refresh=1`，见「多久问一次平台」 |
+| POST | `/api/accounts/openfrp/authorize` | 发起 OpenFrp 浏览器授权：返回 `{authorizationUrl, expiresAt}`，界面把 `authorizationUrl` 交给系统浏览器打开，用户在 OpenFrp 控制台上点同意以后，后台轮询拿到结果、存好凭据，连接状态从 `pending` 变成 `connected`。已经连着时回 409（要换账户先断开）；还在等上一次时，上一次作废、重新发起。`authorizationUrl` 只回给本机的调用方，不进操作记录和日志 |
+| POST | `/api/accounts/openfrp/authorize/cancel` | 取消等待授权（轮询停下，之后晚到的结果不存）；返回 OpenFrp 的连接状态 |
+| PUT | `/api/accounts/natfrp/key` | 用访问密钥连接樱花：`{accessKey, remember}`，先向平台核对能用再存（不认回 400「樱花穿透不认这个访问密钥…」）。已经连着时就是更换访问密钥。`remember` 默认为 `true`；为 `false` 时只记在这次运行里（状态里 `session: true`），重启以后要重新连接。返回樱花的连接状态 |
+| DELETE | `/api/accounts/{provider}` | 断开：删掉这台电脑上存的平台凭据，取消在等的授权，在途请求的结果作废。已导入 MineDeck 的隧道不动；返回这一家的连接状态 |
+| POST | `/api/accounts/{provider}/tunnels` | 在平台上新建一条隧道并存进本机的隧道列表，见「新建」 |
+| POST | `/api/accounts/{provider}/tunnels/import` | 把平台上已有的一条导入本机的隧道列表，见「导入」 |
+| DELETE | `/api/tunnels/{id}/with-platform` | 删除本机的一条 OpenFrp 或樱花隧道，连平台上的那条一起删，见「连平台一起删」。只删本机记录用 `DELETE /api/tunnels/{id}` |
+
+**谁能调**：除了 `GET /api/accounts`，全部仅本机，局域网会话回 403「穿透平台账户的连接、节点和平台上的隧道只能在运行 MineDeck 的电脑上操作」，不会去动平台。全部只许人操作：应用内 AI 助手、游戏内 AI、AI 伙伴和 MCP 都调不到（403，也不在它们的工具清单里）。对应的操作名是 `account.status`、`account.overview`、`account.nodes`、`account.tunnels`、`account.openfrp.authorize`、`account.openfrp.cancel`、`account.natfrp.connect`、`account.disconnect`、`account.tunnel.create`、`account.tunnel.import`、`account.tunnel.delete`；前四个只读、界面会轮询，不写操作记录，其余的照常记，记录里访问密钥写成 `***`。
+
+**凭据**：OpenFrp 授权得到的 Authorization 和樱花的访问密钥只存进 `secrets.json`（DPAPI 加密），不进 `config.json`，任何响应、日志、操作记录和报错原文里都没有；平台在报错里把凭据回显出来时也遮成 `***`（原样的、网址转义过的、JSON 转义过的都算）。选了不记住的樱花访问密钥只在内存里，断开、更换、退出时清掉。另外，在 MineDeck 里新建或导入的每条隧道各自存一份 frpc 凭据（OpenFrp 是用户信息里的用户密钥，樱花是访问密钥本身），和手动添加的隧道一样加密存进 `tunnels.json`、不下发；断开账户不动它们，这些隧道照常能启动。这份凭据也在遮蔽名单里。只有平台明确说凭据不认了（OpenFrp 回「登入凭证无效」，樱花回 `code` 401）才删掉存着的凭据；连不上、平台 5xx、看不懂的返回都不删。请求出发以后账户被断开或换过的，回来的「无效」不会删掉新的凭据，回来的结果也不采用（409「…账户在这期间被断开或更换了，这次的结果没有采用，请重试」）。
+
+**连接状态**：每家一个对象，没有的项不带。
+
+- `state`：`none` 未连接、`pending` 等待在浏览器中授权（只有 OpenFrp）、`connected` 已连接、`unreadable` 存着的凭据在这台电脑上解不开（多半是换了电脑或 Windows 用户）。`unreadable` 时可以直接重新授权、重新填访问密钥，成功就盖掉旧的，不用先断开；只有 `connected` 时发起授权要先断开。
+- `session`：`true` 表示樱花的访问密钥只记在这次运行里。
+- `pendingUntil`：授权最晚等到什么时候（RFC 3339），只在 `pending` 时有。
+- `reason`：上一次为什么断开或没连上，给程序认的短代码：`expired` 平台明确说凭据不认了（过期、被重置，已经删掉）；`authTimeout` 授权等了 5 分钟没完成；`authFailed` 授权被平台拒绝，或者拿到的结果用不了。
+- `lastError`：给人看的那一句，已遮蔽，最长 120 个字，不带授权地址。
+
+`connected`、`pending` 时不带 `reason`、`lastError`。授权超时以后，`state` 回到 `none`（存着的凭据解不开时是 `unreadable`），`reason` 为 `authTimeout`，`lastError` 为「授权已超时，请重新点击「浏览器授权」」。平台说凭据失效时，那次请求回 409，响应体里另带 `reason: "expired"`，之后连接状态是 `none` 加上 `reason: "expired"`。
+
+**官方页面**（`links`）：签到、购买、去官网复制访问密钥这些只给两家官方域名下的 https 地址，由界面交给系统浏览器打开，MineDeck 不代签到、不代下单。`links.openfrp` 有 `console`（「在 OpenFrp 控制台打开」，平台没有单条隧道的页面，给控制台首页）、`sign`（签到在控制台完成）、`buy`；`links.natfrp` 有 `console`（官网的隧道列表）、`sign`、`getKey`（能看到访问密钥的管理面板）、`buy`。`buy` 是 `[{title, url}]`。每个地址的出处、哪几个没法核实，见接口笔记「交给浏览器打开的官方页面」。
+
+**概览**：`provider`、`name`（账户名）、`group`（用户组名）、`tunnelLimit`（隧道上限），以及：
+
+- OpenFrp：`tier`（`vip`、`svip`，普通用户不带）、`trafficLeftMiB`（剩余流量，单位 MiB；官方两份文档对这几个数的说法不一，换算方式和没核实的地方见接口笔记）。
+- 樱花：`traffic`（`{today, left}`：本日消耗、总剩余，文档没写单位，原样给）、`sign`（`{enabled, signed, days}`：签到系统开着、今日已签、连续天数，只看）、`frozen`（账户被冻结时才有：`{title, reason, until}`，`until` 是解冻时间的 Unix 秒）。
+- `tunnelsLocal`：本机隧道列表里这一家有几条；`tunnels.json` 读不出来时为 `null`。
+- `tunnelsOnPlatform`：平台上现在有几条（和「平台上的隧道」共用缓存，取概览不会每次多问一次平台）；这次没取到时为 `null`，概览本身照常返回。
+
+邮箱、手机号、实名信息、QQ 这些不下发；OpenFrp 的实名状态只在节点判断里用。
+
+**节点**：每项有 `id`、`name`、`description`、`udp`（能不能建语音隧道）、`block`。`block` 不为空表示这个用户不能在上面新建隧道，同时有几种原因时只给最先的一种，先后是：`offline` 离线、`full` 满载、然后是权限不够——OpenFrp 的 `tier`（用户组不够）和 `realname`（要先实名），樱花的 `vip`（VIP 等级不够）。另外 OpenFrp 有 `comments`、`region`（`1` 中国大陆、`2` 港澳台、`3` 海外）、`tier`（节点最低要的用户组：`vip`、`svip`、`other`）、`bandwidth`、`bandwidthMul`、`https`、`needRealname`、`extAddress`（这个节点有扩展地址）、`portRange`（允许的远程端口范围 `[起, 止]`，不限时没有）；樱花有 `vip`（节点要求的 VIP 等级）、`inland`（内地节点）、`beta`、`publicGame`（能给公开招人的服务器用）。
+
+**平台上的隧道**：每项有 `proxyId`（平台上的隧道 ID）、`name`、`type`（`tcp`、`udp`……）、`nodeId`、`nodeName`、`localPort`、`address`（连接地址：OpenFrp 是平台给的 `connectAddress`，樱花是节点地址加远程端口，拼不出来时没有）、`banned`（樱花：被平台封禁时的原因）、`imported`（已经导入本机的话是本机那条的编号，没导入是空串，本机隧道列表读不出来时为 `null`）。OpenFrp 另有 `extAddresses`（扩展地址列表）：官方文档没说游戏、语音隧道各该用哪个地址，MineDeck 两种隧道都用 `address`，`extAddresses` 只给界面看，未核实。
+
+**新建**（`POST /api/accounts/{provider}/tunnels`）：请求体 `{node, localPort, purpose, boundInstance, nameHint, publicGame}`。`node` 是节点 ID（必填），`localPort` 是服务器的端口（必填；语音隧道是 Simple Voice Chat 的端口），`purpose` 是 `game`（默认，TCP 隧道）或 `voice`（UDP 隧道），`boundInstance` 绑定到哪台服务器（可以不填），`nameHint` 隧道名的提示（只取其中的字母和数字，平台的隧道名不支持中文），`publicGame` 樱花专用：公开招人的服务器，平台规定只能用公开游戏节点。隧道名由 MineDeck 起（提示 + 本地端口 + 4 位随机字符，语音的带 `_voice`），远程端口由平台分配（OpenFrp 在节点允许的范围里挑）。
+
+- 先在本机查：`localPort` 是 MineDeck 这次的网页端口回 400；`tunnels.json` 读不出来回 503（这时不去动平台）；没连上回 409；同一家平台同时只许一个新建或导入在途，另一个回 409。再向平台查节点：节点不存在、`block` 不为空、语音隧道选了不支持 UDP 的节点、公开招人的服务器选了樱花的非公开游戏节点，都回 400。
+- 成功返回 `{tunnel}`，同 `GET /api/tunnels` 的一项：「跟随服务器启动」关着，`publicAddr` 预先填上平台给的连接地址（启动以后照旧以 frpc 的输出为准），另有 `platformName`（平台上的隧道名）、`nodeId`、`nodeName`。
+- **平台上已经建好、却没存进本机**时，报错响应在 `{ok: false, error, hint}` 之外另带 `alreadyOnPlatform: {kind, provider, proxyId, name, nodeId}`，界面靠它提示用户到「已有隧道」里选它，不要再点一次又建一条。`kind` 有三种，各有固定的状态码：`created` 确定建好了、也知道编号，是本机没存上（`tunnels.json` 写不进去 500、读不出来 503、途中账户被断开或换了 409）；`createdNoId` 平台说建好了，但没能取回编号（`proxyId` 为空串）：502；`maybe` 新建请求没有确定的回音（超时、连不上、平台没有正常响应），回头去列也没列出来，平台上可能已经有了（`proxyId` 为空串）：504。平台明确拒绝（比如隧道数量到了上限，原因在 `error` 里）是普通的 502，不带 `alreadyOnPlatform`。
+
+**导入**（`POST /api/accounts/{provider}/tunnels/import`）：请求体 `{proxyId, purpose, boundInstance, localPort}`。`proxyId` 是平台上的隧道 ID（必填，只收数字）；`purpose` 同新建，游戏要 TCP 隧道、语音要 UDP 隧道，对不上回 400；`localPort` 给了就核对平台上这条的本地端口和它一样，不一样回 400（提示先在平台改）。`tunnels.json` 读不出来回 503，没连上 409，本机已经导入过同一条 409，平台上没有这条（或者属于别的账户）404，被平台封禁 400，平台上这条的本地端口是 MineDeck 的网页端口 400。成功返回 `{tunnel}`，同新建：名字取平台上的隧道名（最长 30 字，没有名字时是「平台名 编号」），`publicAddr` 预先填上平台给的连接地址，「跟随服务器启动」关着。
+
+**连平台一起删**（`DELETE /api/tunnels/{id}/with-platform`）：先查本机这条能不能删——`tunnels.json` 读不出来 503、不存在 404、不是 OpenFrp 或樱花的隧道 400、正在运行 400、这一家没连上 409（只删本机记录走 `DELETE /api/tunnels/{id}`）。再确认它在当前连接的账户下：在就先删平台上的（平台上删不掉就停，本机记录不动），不在就只删本机记录。成功返回 `{platform}`：`deleted` 平台上的那条也删了，`missing` 当前账户下没有这条、只删了本机记录。平台上已经删了、本机记录却没删掉时，报错响应另带 `platformDeleted: true`，这时再删本机记录用 `DELETE /api/tunnels/{id}`，不用连平台。
+
+**多久问一次平台**：界面会轮询、用户会连点刷新，同一样东西在一段时间里只向平台要一次：用户信息（概览）30 秒、节点 60 秒、平台上的隧道 15 秒；同一时刻的几个相同请求只发一个。带 `?refresh=1`（或 `true`）的读请求把时限缩到 5 秒：刷新按钮点了有用，连点也打不到平台上去。新建、导入、连平台一起删每次都问平台现在的样子，做完把这一家的缓存作废。账户连接、断开、更换以后缓存全部作废。OpenFrp 授权的轮询照官方文档推荐 5 秒一次（平台回 429 时放慢，最慢 30 秒一次），最多等 5 分钟，同一时间只有一个授权在等，程序退出时停下。
+
+**本机隧道列表里多出的几项**：`GET /api/tunnels` 的每项可能多 `platformName`（平台上的隧道名，和本机的 `name` 分开存，改本机名字不动它）、`nodeId`、`nodeName`，在 MineDeck 里新建或导入时存下，自定义 frps 的隧道没有；节点的标签不存。旧版的 `tunnels.json` 没有这几项，照常读写。
+
 ### 音乐共享（第五阶段）
 
 把主机这台电脑上一个程序（Win11）或整机（只能录整机时）的声音，经服务器上的 Simple Voice Chat（SVC）播给玩家（设计文档 §8）。只有 NeoForge 1.20.5 以上、Forge 1.20.1 以上（Mohist 也算，还没实测）的实例能用；服务器上要有 SVC 和 MineDeck 内置的桥接模组。开始广播、列音源、确认整机录音都**仅本机**（录的是主机的声音），局域网会话调用返回 403；局域网会话可以看状态、停止广播、改设置。这几个接口都经过操作层：开始、停止广播和设置类是「仅人工」，AI 永远调不了；看状态是读操作；装桥接模组、改 voice_host 是写操作，AI 发起的要人确认。

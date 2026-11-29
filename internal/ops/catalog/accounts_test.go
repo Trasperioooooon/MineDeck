@@ -120,6 +120,18 @@ func TestAccountOpsHumanAndLocalOnly(t *testing.T) {
 	}
 }
 
+// 用途填错时报「未知的用途」（不是 schema 那句带空串的可选值），不联网。
+func TestAccountTunnelPurposeError(t *testing.T) {
+	reg, _ := newAccountCatalog(t)
+	ui := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
+	for _, n := range []string{"account.tunnel.create", "account.tunnel.import"} {
+		_, err := reg.Do(context.Background(), ui, n, ops.Args(`{"provider":"natfrp","node":1,"localPort":25565,"proxyId":"1","purpose":"music"}`))
+		if ops.CodeOf(err) != 400 || !strings.Contains(err.Error(), "未知的用途") {
+			t.Errorf("%s：%v", n, err)
+		}
+	}
+}
+
 // 操作记录里访问密钥写成 ***（实际去读操作记录，不只靠「应该会」）；报错原文里也没有它。
 // OpenFrp 授权地址只回给调用方，不进操作记录。
 func TestAccountOpLogMasksSecrets(t *testing.T) {

@@ -145,7 +145,8 @@ func (c *cat) accountOps() {
 		},
 	})
 
-	purpose := ops.String("用途：game 游戏（默认，TCP 隧道）、voice 语音（Simple Voice Chat，UDP 隧道）").OneOf("", tunnel.PurposeGame, tunnel.PurposeVoice)
+	// 用途不在 schema 里列可选值（可选值里有空串，报错会写成「只能是 、game、voice 之一」），由 frpacct 报「未知的用途」
+	purpose := ops.String("用途：game 游戏（默认，TCP 隧道）、voice 语音（Simple Voice Chat，UDP 隧道）").Len(0, 10)
 	bound := ops.String("绑定到哪台服务器（实例名），可以不填").Len(0, 100)
 	reg(&ops.Op{
 		Name: "account.tunnel.create", Title: "在穿透平台上新建隧道",

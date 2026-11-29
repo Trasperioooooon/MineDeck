@@ -237,7 +237,9 @@ func (s *Service) store(c cred, t tunnel.Tunnel, created *OnPlatformError) (tunn
 			return st, nil
 		}
 	}
-	return tunnel.Status{Tunnel: *added}, nil
+	st := tunnel.Status{Tunnel: *added, HasCredential: added.Credential != ""}
+	st.Credential = "" // 同 tunnel.List：凭据不下发
+	return st, nil
 }
 
 // tunnelErrCode 隧道包报的错用什么状态码：读不出来 503、写不进去 500，别的（填错了）400。
