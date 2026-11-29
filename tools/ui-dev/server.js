@@ -3618,7 +3618,10 @@ function handler(state, ui, portOf) {
             return err(res, 400, "换了服务商或 frps 地址、端口，要重新填一次凭据");
           if (!had && n.provider !== "custom") return err(res, 400, "请填写凭据与隧道 ID（在服务商官网创建隧道后获取）");
         }
+        // 平台上的名字、节点跟着平台隧道编号走（同 tunnel.Manager.replaceLocked）：换了服务商或编号，记着的那几项就不是这条的了
+        const moved = n.provider !== t.provider || n.proxyId !== t.proxyId;
         Object.assign(t, n, { name: String(n.name).trim() });
+        if (moved) { delete t.platformName; delete t.nodeId; delete t.nodeName; }
         if (b.clearCredential) { t.hasCredential = false; t.credBroken = false; } else if (String(b.credential || "").trim()) { t.hasCredential = true; t.credBroken = false; }
         return ok(res, "ok");
       }
