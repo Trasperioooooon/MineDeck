@@ -128,7 +128,7 @@ const ntg = (key, t, on, tip = "", cls = "", dis = "") => `<button class="ntg${o
 const FRPS = () => C.QS.get("frps") === "set" ? { host: "frp.example.com", port: "7000" } : null;
 const FRPS_OFF = "适用于自有 frps 服务端，点击开启";
 const FRPS_NONE = "需先在「设置 → 内网穿透」中填写自建 frps 的地址与端口";
-const FRPS_BAD = "请输入 1～65535 之间的整数";
+const FRPS_BAD = "公网端口需为 1～65535 的整数"; // 同向导第四步、悬停那句（11-29 主会话审时统一成一种说法）
 const remoteOk = s => { s = s.trim(); return !s || (/^\d+$/.test(s) && +s >= 1 && +s <= 65535); }; // 公网端口：空着算对（用本地端口），填了要是 1～65535 的整数
 function frpsAddr() {
   const N = net(), cfg = FRPS(), h = cfg ? cfg.host : "", port = N.frps.remote.trim() || PORT();

@@ -557,7 +557,8 @@
   // 改过的项里第一个填错的（键名），没有是 undefined。只看数据、不动页面；cmCheck 拦不拦、「保存」灰不灰都用它
   const cmBad = D => cmDirty(D).find(k => badOf(itemOf(D, k), D.cur[k]));
   // 「保存」灰着时悬停的那一句：哪一项、红字悬停里的整句（如「服务器端口：端口需为 1～65535 的整数」）
-  const cmWhy = D => { const k = cmBad(D); if (!k) return ""; const p = itemOf(D, k); return `${p.label}：${badOf(p, D.cur[k])[1]}`; };
+  // 原因里已经说了是哪一项（「端口需为…」之于「服务器端口」）就不再加项名，免得「服务器端口：端口需为…」重复（11-29 主会话审时改）
+  const cmWhy = D => { const k = cmBad(D); if (!k) return ""; const p = itemOf(D, k), r = badOf(p, D.cur[k])[1]; return r.includes(p.label.replace(/^(服务器|游戏)/, "")) ? r : `${p.label}：${r}`; };
   // 保存前：有不对的框就拦下——滚过去、框晃一下、光标落过去（规范第七节「反馈」）
   function cmCheck(D) {
     const bad = cmBad(D); if (!bad) return true;
@@ -1111,7 +1112,7 @@
     }
   }
   // 「保存」灰着时悬停的那一句：有一行参数正改着、标着红（回车或点别处时查出来的），说那一行的原因；只看页面上标没标红，jvCheck 拦的也是这一种
-  const jvWhy = () => { const el = jvRoot()?.querySelector(".st-jr.bad"); return el ? `JVM 参数：${el.dataset.why}` : ""; }; // 标红的那一下（commitRow）同时记下 data-why
+  const jvWhy = () => { const el = jvRoot()?.querySelector(".st-jr.bad"), w = el?.dataset.why || ""; return !el ? "" : w.startsWith("JVM 参数") ? w : `JVM 参数：${w}`; }; // 标红的那一下（commitRow）同时记下 data-why
   // 保存前：有一行参数正改着、填得不对（标着红）就拦下——那一行晃一下、光标落回去（同「常用」保存时的拦法）
   function jvCheck() {
     const el = jvRoot()?.querySelector(".st-jr.bad"); if (!el) return true;
