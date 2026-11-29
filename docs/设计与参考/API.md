@@ -118,14 +118,14 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 | POST | `/api/accounts/openfrp/authorize` | 发起 OpenFrp 浏览器授权：返回 `{authorizationUrl, expiresAt}`，界面把 `authorizationUrl` 交给系统浏览器打开，用户在 OpenFrp 控制台上点同意以后，后台轮询拿到结果、存好凭据，连接状态从 `pending` 变成 `connected`。已经连着时回 409（要换账户先断开）；还在等上一次时，上一次作废、重新发起。`authorizationUrl` 只回给本机的调用方，不进操作记录和日志 |
 | POST | `/api/accounts/openfrp/authorize/cancel` | 取消等待授权（轮询停下，之后晚到的结果不存）；返回 OpenFrp 的连接状态 |
 | PUT | `/api/accounts/natfrp/key` | 用访问密钥连接樱花：`{accessKey, remember}`，先向平台核对能用再存（不认回 400「樱花穿透不认这个访问密钥…」）。已经连着时就是更换访问密钥。`remember` 默认为 `true`；为 `false` 时只记在这次运行里（状态里 `session: true`），重启以后要重新连接。返回樱花的连接状态 |
-| DELETE | `/api/accounts/{provider}` | 断开：删掉这台电脑上存的平台凭据，取消在等的授权，在途请求的结果作废。已导入 MineDeck 的隧道不动；返回这一家的连接状态 |
+| DELETE | `/api/accounts/{provider}` | 断开：删掉这台电脑上存的平台凭据，取消在等的授权，在途请求的结果作废。已导入 MineDeck 的隧道不动；返回这一家的连接状态。保存的凭据删不掉时回 500 |
 | POST | `/api/accounts/{provider}/tunnels` | 在平台上新建一条隧道并存进本机的隧道列表，见「新建」 |
 | POST | `/api/accounts/{provider}/tunnels/import` | 把平台上已有的一条导入本机的隧道列表，见「导入」 |
 | DELETE | `/api/tunnels/{id}/with-platform` | 删除本机的一条 OpenFrp 或樱花隧道，连平台上的那条一起删，见「连平台一起删」。只删本机记录用 `DELETE /api/tunnels/{id}` |
 
 **谁能调**：除了 `GET /api/accounts`，全部仅本机，局域网会话回 403「穿透平台账户的连接、节点和平台上的隧道只能在运行 MineDeck 的电脑上操作」，不会去动平台。全部只许人操作：应用内 AI 助手、游戏内 AI、AI 伙伴和 MCP 都调不到（403，也不在它们的工具清单里）。对应的操作名是 `account.status`、`account.overview`、`account.nodes`、`account.tunnels`、`account.openfrp.authorize`、`account.openfrp.cancel`、`account.natfrp.connect`、`account.disconnect`、`account.tunnel.create`、`account.tunnel.import`、`account.tunnel.delete`；前四个只读、界面会轮询，不写操作记录，其余的照常记，记录里访问密钥写成 `***`。
 
-**凭据**：OpenFrp 授权得到的 Authorization 和樱花的访问密钥只存进 `secrets.json`（DPAPI 加密），不进 `config.json`，任何响应、日志、操作记录和报错原文里都没有；平台在报错里把凭据回显出来时也遮成 `***`（原样的、网址转义过的、JSON 转义过的都算）。选了不记住的樱花访问密钥只在内存里，断开、更换、退出时清掉。另外，在 MineDeck 里新建或导入的每条隧道各自存一份 frpc 凭据（OpenFrp 是用户信息里的用户密钥，樱花是访问密钥本身），和手动添加的隧道一样加密存进 `tunnels.json`、不下发；断开账户不动它们，这些隧道照常能启动。这份凭据也在遮蔽名单里。只有平台明确说凭据不认了（OpenFrp 回「登入凭证无效」，樱花回 `code` 401）才删掉存着的凭据；连不上、平台 5xx、看不懂的返回都不删。请求出发以后账户被断开或换过的，回来的「无效」不会删掉新的凭据，回来的结果也不采用（409「…账户在这期间被断开或更换了，这次的结果没有采用，请重试」）。老版本把这两样凭据存在 `tunnel.openfrp.authorization`、`tunnel.sakura.token` 两个键名下（值的写法一样）：MineDeck 启动时把它们挪到现在的键名下、删掉旧的，不联网、不向平台核对，升级上来的用户不用重新连接；现在的键名下已经有值时以现在的为准，旧的照样删掉；旧的解不开时直接删掉，状态是 `none`（不报成 `unreadable`）；密钥存储读不了、写不进去时旧的留着，之后每次用到凭据（包括局域网里看连接状态）时再挪，这期间读得出来的旧凭据照已连接算。断开时旧的一起删。
+**凭据**：OpenFrp 授权得到的 Authorization 和樱花的访问密钥只存进 `secrets.json`（DPAPI 加密），不进 `config.json`，任何响应、日志、操作记录和报错原文里都没有；平台在报错里把凭据回显出来时也遮成 `***`（原样的、网址转义过的、JSON 转义过的都算）。选了不记住的樱花访问密钥只在内存里，断开、更换、退出时清掉。另外，在 MineDeck 里新建或导入的每条隧道各自存一份 frpc 凭据（OpenFrp 是用户信息里的用户密钥，樱花是访问密钥本身），和手动添加的隧道一样加密存进 `tunnels.json`、不下发；断开账户不动它们，这些隧道照常能启动。这份凭据也在遮蔽名单里。只有平台明确说凭据不认了（OpenFrp 回「登入凭证无效」，樱花回 `code` 401）才删掉存着的凭据；连不上、平台 5xx、看不懂的返回都不删。请求出发以后账户被断开或换过的，回来的「无效」不会删掉新的凭据，回来的结果也不采用（409「…账户在这期间被断开或更换了，这次的结果没有采用，请重试」）。老版本把这两样凭据存在 `tunnel.openfrp.authorization`、`tunnel.sakura.token` 两个键名下（值的写法一样）：MineDeck 启动时把它们挪到现在的键名下、删掉旧的，不联网、不向平台核对，升级上来的用户不用重新连接；现在的键名下已经有值时以现在的为准，旧的照样删掉；旧的解不开时直接删掉，状态是 `none`（不报成 `unreadable`）；密钥存储读不了、写不进去时旧的留着，之后每次用到凭据（包括局域网里看连接状态）时再挪，这期间读得出来的旧凭据照已连接算。但这次运行里账户变过以后（连上了新的、断开、平台认定失效），旧键名下的那份只删、不再挪过来、也不再照已连接算。断开时先删旧的那份：删不掉就回 500，这次断开整个不算，现在的凭据和在等的授权都不动；平台认定失效时也顺带删旧的。
 
 **连接状态**：每家一个对象，没有的项不带。
 
@@ -150,7 +150,7 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 
 **节点**：每项有 `id`、`name`、`description`、`udp`（能不能建语音隧道）、`block`。`block` 不为空表示这个用户不能在上面新建隧道，同时有几种原因时只给最先的一种，先后是：`offline` 离线、`full` 满载、然后是权限不够——OpenFrp 的 `tier`（用户组不够）和 `realname`（要先实名），樱花的 `vip`（VIP 等级不够）。另外 OpenFrp 有 `comments`、`region`（`1` 中国大陆、`2` 港澳台、`3` 海外）、`tier`（节点最低要的用户组：`vip`、`svip`、`other`）、`bandwidth`、`bandwidthMul`、`https`、`needRealname`、`extAddress`（这个节点有扩展地址）、`portRange`（允许的远程端口范围 `[起, 止]`，不限时没有）；樱花有 `vip`（节点要求的 VIP 等级）、`inland`（内地节点）、`beta`、`publicGame`（能给公开招人的服务器用）。
 
-**平台上的隧道**：每项有 `proxyId`（平台上的隧道 ID）、`name`、`type`（`tcp`、`udp`……）、`nodeId`、`nodeName`、`localPort`、`address`（连接地址：OpenFrp 是平台给的 `connectAddress`，樱花是节点地址加远程端口，拼不出来时没有；樱花的节点列表这次没取到时，`nodeName` 和 `address` 留空，隧道照样列出来）、`banned`（樱花：被平台封禁时的原因）、`imported`（已经导入本机的话是本机那条的编号，没导入是空串，本机隧道列表读不出来时为 `null`）。OpenFrp 另有 `extAddresses`（扩展地址列表）：官方文档没说游戏、语音隧道各该用哪个地址，MineDeck 两种隧道都用 `address`，`extAddresses` 只给界面看，未核实。
+**平台上的隧道**：每项有 `proxyId`（平台上的隧道 ID）、`name`、`type`（`tcp`、`udp`……）、`nodeId`、`nodeName`、`localPort`、`address`（连接地址：OpenFrp 是平台给的 `connectAddress`，樱花是节点地址加远程端口，拼不出来时没有；樱花的节点列表这次没取到时，不带 `nodeName` 和 `address` 这两项，隧道照样列出来）、`banned`（樱花：被平台封禁时的原因）、`imported`（已经导入本机的话是本机那条的编号，没导入是空串，本机隧道列表读不出来时为 `null`）。OpenFrp 另有 `extAddresses`（扩展地址列表）：官方文档没说游戏、语音隧道各该用哪个地址，MineDeck 两种隧道都用 `address`，`extAddresses` 只给界面看，未核实。
 
 **新建**（`POST /api/accounts/{provider}/tunnels`）：请求体 `{node, localPort, purpose, boundInstance, nameHint, publicGame}`。`node` 是节点 ID（必填），`localPort` 是服务器的端口（必填；语音隧道是 Simple Voice Chat 的端口），`purpose` 是 `game`（默认，TCP 隧道）或 `voice`（UDP 隧道），`boundInstance` 绑定到哪台服务器（可以不填），`nameHint` 隧道名的提示（只取其中的字母和数字，平台的隧道名不支持中文），`publicGame` 樱花专用：公开招人的服务器，平台规定只能用公开游戏节点。隧道名由 MineDeck 起：总长不超过 20 个字符，以字母开头，只用小写字母、数字和下划线，写法是「提示_本地端口_4 位随机字符」，语音的在提示后面加 `_voice`，提示放不下的截掉、没有时用 `mc`（两家文档都没写名字的规矩，见接口笔记）；远程端口由平台分配（OpenFrp 在节点允许的范围里挑）。
 
