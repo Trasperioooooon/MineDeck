@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -117,6 +118,7 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	s.modcartRoutes(mux)   // 自选模组 + 购物车，见 modcart.go
 	s.worldRoutes(mux)     // 地图导入，见 worldimport.go
 	s.toolboxRoutes(mux)   // 工具箱，见 toolbox.go
+	s.accountRoutes(mux)   // 穿透平台账户（OpenFrp、樱花穿透），见 accounts.go
 
 	mux.HandleFunc("POST /api/instances/{name}/start", s.handleInstStart)
 	mux.HandleFunc("DELETE /api/instances/{name}/start-error", s.instOp("instance.starterr.clear"))
@@ -246,8 +248,16 @@ func writeJSON(w http.ResponseWriter, v any) {
 
 // writeErr 报错：error 是完整原文。报错链上有错误另给了一句给人看的话（Hint()，例如 AI 服务商的「Key 不对或已失效」）时，
 // 放进 hint：原文带着状态码和服务商的英文原话，界面的报错正文整句接不上，就接这一句（app.js 的 errSummary），原文照旧进「详情」。
+// 报错链上有错误另带了几项（ErrorFields()，比如穿透平台账户「平台上已经有了」的 alreadyOnPlatform）时一并合进来，
+// 界面靠它们分辨该怎么说；ok、error、hint 三项不被它盖掉。没有这几项的错误，响应和以前一字不差。
 func writeErr(w http.ResponseWriter, code int, err error) {
-	body := map[string]any{"ok": false, "error": err.Error()}
+	body := map[string]any{}
+	var f interface{ ErrorFields() map[string]any }
+	if errors.As(err, &f) {
+		maps.Copy(body, f.ErrorFields())
+	}
+	body["ok"], body["error"] = false, err.Error()
+	delete(body, "hint")
 	if hint := errhint.FromError(err); hint != "" {
 		body["hint"] = hint
 	}

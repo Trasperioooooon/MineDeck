@@ -17,6 +17,7 @@ import (
 	"minedeck/internal/chatai"
 	"minedeck/internal/companion"
 	"minedeck/internal/dl"
+	"minedeck/internal/frpacct"
 	"minedeck/internal/inst"
 	"minedeck/internal/modcart"
 	"minedeck/internal/musicshare"
@@ -53,6 +54,9 @@ type Env struct {
 
 	// Toolbox 工具箱（离线皮肤包、导出 Modrinth 整合包）；nil 时按程序目录自动建一个。
 	Toolbox *toolbox.Service
+
+	// Accounts 穿透平台账户（OpenFrp、樱花穿透）；nil 时建一个（见 NewAccounts）。main 自己建好传进来，退出时调 Close。
+	Accounts *frpacct.Service
 }
 
 // NewAI 按程序目录建 AI 接入层：设置、价格缓存和用量放在 <程序目录>/data/ai/，Key 用 DPAPI 加密存进
@@ -121,6 +125,9 @@ func New(env Env) *ops.Registry {
 	if env.Toolbox == nil {
 		env.Toolbox = toolbox.New(toolbox.Options{Mgr: env.Mgr, Cart: env.ModCart})
 	}
+	if env.Accounts == nil {
+		env.Accounts = NewAccounts(env.Tun, env.Port)
+	}
 	c := &cat{Env: env, reg: reg}
 	c.appOps()
 	c.instanceOps()
@@ -131,6 +138,7 @@ func New(env Env) *ops.Registry {
 	c.mcOps()
 	c.creatingOps()
 	c.tunnelOps()
+	c.accountOps() // 穿透平台账户（OpenFrp、樱花穿透）
 	c.logOps()
 	c.aiOps()
 	c.troubleshootOps()

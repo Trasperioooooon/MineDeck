@@ -96,8 +96,10 @@ func main() {
 	addr := ln.Addr().(*net.TCPAddr)
 	app.LANListening = bindHost == "0.0.0.0" // 「允许局域网访问」改了要重启才生效，界面拿它和配置比（须在开始服务之前设好）
 	url := fmt.Sprintf("http://127.0.0.1:%d/?token=%s", addr.Port, web.Token)
+	// 穿透平台账户（OpenFrp、樱花穿透）：退出时要停掉在等的授权、清掉只记在内存里的访问密钥
+	accounts := catalog.NewAccounts(tun, addr.Port)
 	// 操作层的注册表在这里建好：网页接口和应用内助手共用同一个（AI 的提案存在里面）
-	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: addr.Port, Token: web.Token, Shutdown: func() {
+	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: addr.Port, Token: web.Token, Accounts: accounts, Shutdown: func() {
 		if web.OnShutdown != nil { // OnShutdown 在下面才注入，用到时再取
 			web.OnShutdown()
 		}
@@ -159,6 +161,7 @@ func main() {
 	log.Println("正在停止所有运行中的服务器与隧道...")
 	// 先删掉 MCP 的运行时文件：stdio 桥马上知道 MineDeck 关了
 	mcpSvc.Stop()
+	accounts.Close()
 	musicshare.ShutdownAll("MineDeck 已退出") // 音乐共享（第五阶段）：先停广播（给桥接模组发 END、停采集），再关服
 	companion.ShutdownAll("MineDeck 已退出")  // AI 伙伴（第七阶段）：给伙伴模组发 END 断开（伙伴和任务留在游戏里）
 	tun.StopAll()
