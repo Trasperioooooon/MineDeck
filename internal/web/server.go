@@ -192,8 +192,25 @@ func noCache(next http.Handler) http.Handler {
 	})
 }
 
-// Go 内置的扩展名表没有 .woff2（Windows 上还会去查注册表，结果因机器而异），显式登记。
-func init() { _ = mime.AddExtensionType(".woff2", "font/woff2") }
+// staticTypes 内嵌网页文件按扩展名下发的类型，一律显式登记，不靠 Go 的内置表：内置表里没有 .woff2，
+// 而且 Windows 上 Go 会拿注册表里的值盖掉内置的，结果因机器而异。脚本按模块加载（<script type="module">、import）时，
+// 类型不是 JavaScript 的浏览器直接拒绝执行，样式表的类型不对也不会生效，所以这两样尤其不能交给系统决定。
+var staticTypes = map[string]string{
+	".html":  "text/html; charset=utf-8",
+	".css":   "text/css; charset=utf-8",
+	".js":    "text/javascript; charset=utf-8",
+	".mjs":   "text/javascript; charset=utf-8",
+	".json":  "application/json",
+	".svg":   "image/svg+xml",
+	".png":   "image/png",
+	".woff2": "font/woff2",
+}
+
+func init() {
+	for ext, typ := range staticTypes {
+		_ = mime.AddExtensionType(ext, typ)
+	}
+}
 
 // revalidate 给体积较大的内嵌静态文件（字体）加强 ETag（内容的 SHA-256）与 Cache-Control: no-cache：
 // 浏览器可以缓存，但每次使用前先带 If-None-Match 询问，内容没变就回 304，不重新下载；

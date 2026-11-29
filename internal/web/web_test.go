@@ -2,9 +2,12 @@ package web
 
 import (
 	"encoding/json"
+	"io/fs"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -111,6 +114,62 @@ func TestFontsServedWithETag(t *testing.T) {
 	}
 	if cc := get("/app.css", "").Header().Get("Cache-Control"); cc != "no-store" {
 		t.Errorf("页面应保持 no-store，实际 %q", cc)
+	}
+}
+
+// 内嵌的网页文件按登记的类型下发（staticTypes）：脚本必须是 JavaScript 的类型，不然按模块加载时浏览器拒绝执行；
+// 样式表必须是 text/css。ui 文件夹里每一种登记过的扩展名都抽一个文件请求一遍，没登记的扩展名也要报出来，免得以后加了新类型的文件忘了登记。
+func TestStaticFilesServedWithRegisteredTypes(t *testing.T) {
+	app.Base = t.TempDir()
+	h := bareServer()
+	seen := map[string]string{} // 扩展名 → 抽到的那个文件
+	if err := fs.WalkDir(uiFS, "ui", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		ext := strings.ToLower(path.Ext(p))
+		if _, ok := seen[ext]; !ok {
+			seen[ext] = strings.TrimPrefix(p, "ui")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for ext, file := range seen {
+		want, ok := staticTypes[ext]
+		if !ok {
+			if ext == ".txt" { // 字体的许可原文，浏览器不加载
+				continue
+			}
+			t.Errorf("ui 里有 %s 文件（%s），但 staticTypes 没登记这种扩展名", ext, file)
+			continue
+		}
+		req := httptest.NewRequest("GET", file, nil)
+		req.Host = "127.0.0.1"
+		req.RemoteAddr = "127.0.0.1:52000"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK && rec.Code != http.StatusMovedPermanently {
+			t.Errorf("%s: HTTP %d", file, rec.Code)
+			continue
+		}
+		if rec.Code == http.StatusMovedPermanently { // /index.html 会被文件服务改写到 /
+			continue
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != want {
+			t.Errorf("%s: Content-Type = %q，应为 %q", file, ct, want)
+		}
+	}
+	for _, ext := range []string{".js", ".css"} {
+		if _, ok := seen[ext]; !ok {
+			t.Errorf("没有抽到 %s 文件，这条测试没有验到它", ext)
+		}
+	}
+	// 登记的值本身也要对：上面只验了「下发的和登记的一致」
+	for ext, want := range map[string]string{".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"} {
+		if got := mime.TypeByExtension(ext); got != want {
+			t.Errorf("%s 的类型是 %q，应为 %q", ext, got, want)
+		}
 	}
 }
 
