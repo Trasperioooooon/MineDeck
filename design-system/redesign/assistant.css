@@ -372,6 +372,11 @@
           background: var(--overlay); color: var(--muted); box-shadow: 0 0 0 1px var(--border), var(--elev-1); cursor: pointer; transition: background .15s, color .15s; }
 .as-fcx:hover { background: var(--control-hov); color: var(--text); }
 .as-fcx .ico { width: 11px; height: 11px; }
+/* 估算超过今天剩余额度时点了发送（11-29 晚加）：kit.js 第 9 条给这一排加 kit-held-bad（描红 1.6 秒、晃一下）。整排外面画一圈方框不好看（这一排上面还留着放 × 的 6），
+   改成描红每一张要发的卡片（圆角跟着卡片），被拦下的那几张本来就是红的、不发，不再描 */
+.as-fl.kit-held-bad { outline: none !important; }
+.as-fl.kit-held-bad .as-fc:not(.bad):not(.img) { box-shadow: inset 0 0 0 1.5px var(--danger); }
+.as-fl.kit-held-bad .as-fc.img:not(.bad)::after { box-shadow: inset 0 0 0 1.5px var(--danger); }
 /* 发出去的：小一号、能点 */
 .as-ufs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 100%; }
 .as-fc.sm { height: 40px; max-width: 168px; gap: 6px; padding: 6px 10px 6px 6px; cursor: pointer; transition: box-shadow .15s; }
