@@ -153,6 +153,9 @@
            background: var(--accent-subtle); color: var(--accent-text); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; transition: background .15s; }
 .tk-addb:hover { background: color-mix(in srgb, var(--accent) 22%, var(--accent-subtle)); }
 .tk-addb .ico { width: 15px; height: 15px; }
+/* 11-29 晚：时刻认不出来、命令没写时「添加」灰着也能点，点了那个框标红、晃一下（规范第九节「表单里填错的」）；灰得同这一页别的灰键（预设、保存） */
+.tk-addb[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.tk-addb[aria-disabled="true"]:hover { background: var(--accent-subtle); }
 
 /* ---- 保存条：52 高、圆角 18（同向导第三步 EULA 那条），左边开关、右边保存；大小干净和有改动时一样 ---- */
 .tk-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 20px; }

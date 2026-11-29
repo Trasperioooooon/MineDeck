@@ -79,7 +79,9 @@
 .pl-add input { flex: 1; min-width: 0; height: 28px; border: 0; outline: 0; padding: 0; background: none; font: inherit; font-size: 13px; color: var(--text); }
 .pl-add input::placeholder { color: var(--faint); }
 .pl-add .pl-plus { border-radius: 4px; color: var(--faint); }
-.pl-add.has .pl-plus { color: var(--accent-text); }
+.pl-add.has .pl-plus:not([aria-disabled="true"]) { color: var(--accent-text); }
+/* 11-29 晚：空着、名字不合法时 ＋ 灰着也能点，点了框标红、晃一下（规范第九节「表单里填错的」）；灰得同原来空着时那颗淡色的 ＋，不再叠一层透明 */
+.pl-add .pl-plus[aria-disabled="true"], .pl-add .pl-plus[aria-disabled="true"]:hover { color: var(--faint); background: none; opacity: 1; cursor: default; }
 .pl-add .pl-msg { display: none; flex: none; padding-right: 7px; font-size: 12px; color: var(--danger-text); white-space: nowrap; cursor: default; }
 .pl-add.bad { border-color: color-mix(in srgb, var(--danger-text) 70%, var(--border)); }
 .pl-add.bad:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger-text) 14%, transparent); }

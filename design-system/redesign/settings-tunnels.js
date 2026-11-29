@@ -17,7 +17,8 @@
 //       OpenFrp 没连：一块虚线框，中间一颗「浏览器授权」；点了框里换成「正在等待你在浏览器里完成授权…」和「取消等待」，草图里等 2.6 秒就算授权好了。
 //       樱花没连：「樱花访问密钥」「去官网复制」、40 高的框加「连接」（同向导第四步）；空着点「连接」框标红、晃一下、光标落过去，名字后面一句红字。
 //               最下面一行淡字「第一次用樱花：先把 frpc 放好」，几步做法进悬停（程序原话，只是不再用 <details> 折叠）。
-//       自建 frps：服务器地址、端口（同一行，端口 88 宽）、认证令牌（选填），都是 40 高、圆角 10，最下面「保存」（改了才亮）。存过令牌以后框里占位字是
+//       自建 frps：服务器地址、端口（同一行，端口 88 宽）、认证令牌（选填），都是 40 高、圆角 10，最下面「保存」（改了才亮；11-29 晚起地址空着、端口不对时
+//               灰着、悬停说原因，点了那一格标红、晃一下、光标落过去，见 fGate）。存过令牌以后框里占位字是
 //               「已设置（留空不修改）」，框里右边一颗清除（垃圾桶，危险确认框），同「下载与网络」的 API Key。
 //   · 下面一栏「全部隧道」（圆角 18、内边距 14 / 20）：标题和条数；同一行右边三颗平台筛选片（OpenFrp、樱花穿透、自建 frps，后面带条数，28 高胶囊，
 //     样子同联机页节点面板的筛选片）。作者 11-29 定：点一家只显示那一家，再点同一家回到全部（没有「全部」那一颗）；选中块滑过去，取消时淡掉；
@@ -254,15 +255,26 @@
   // 自建 frps：地址、端口、令牌，底下「保存」
   const fDirtyN = f => (f.h.trim() !== f.host) + (f.p.trim() !== f.port) + (f.tk !== ""); // 改了几项（离开前拦要报数）
   const fDirty = f => fDirtyN(f) > 0;
+  // 地址、端口填得对不对：返回 [哪一格, 那句红字]，没问题返回 null。只看状态、不动页面，saveFrps 拦不拦、「保存」灰不灰都用它（令牌是选填，不查）
+  const fBad = f => {
+    const host = f.h.trim(), port = f.p.trim();
+    if (!host) return ["host", "请填写 frps 地址"];
+    if (!/^\d+$/.test(port) || +port < 1 || +port > 65535) return ["port", "端口需在 1～65535 之间"];
+    return null;
+  };
+  // 11-29 晚作者定：表单里填错的也照规范第九节「条件没满足的键」——改过了、但地址空着或端口不对时「保存」看着灰（不亮强调色）、悬停说第一条原因，
+  // 点了照旧由 saveFrps 就地拦下（那一格标红、晃一下、光标落过去、标题右边一句红字），不标 data-hold（标了 kit.js 会截走这一下）。
+  // 没改动时照旧灰着、点了没反应；局域网里打开、正在存时也一样。fGate：灰着但点了要拦一下的那一种
+  const fGate = () => { const d = data(); return !d.ro && !d.frps.saving && fDirty(d.frps) && !!fBad(d.frps); };
   function frpsBody() {
     const d = data(), f = d.frps, ro = d.ro, dis = ro ? " readonly tabindex=\"-1\"" : "";
-    const dirty = fDirty(f) && !ro;
+    const dirty = fDirty(f) && !ro, why = dirty && fBad(f);
     return `<div class="stn-fr"><div class="stn-iw${f.bad === "host" ? " bad" : ""}"><input class="stn-fin" data-f="h" placeholder="frps 地址" value="${esc(f.h)}" autocomplete="off" spellcheck="false" aria-label="frps 地址"${dis}></div>`
       + `<div class="stn-iw port${f.bad === "port" ? " bad" : ""}"><input class="stn-fin" data-f="p" placeholder="端口" value="${esc(f.p)}" inputmode="numeric" autocomplete="off" aria-label="frps 端口"${dis}></div></div>`
       + `<div class="stn-iw"><input class="stn-fin" data-f="tk" type="password" placeholder="${f.tokenSet ? "已设置（留空不修改）" : "认证令牌（选填）"}" value="${esc(f.tk)}" autocomplete="off" spellcheck="false" aria-label="frps 认证令牌"${dis}>`
       + `<button type="button" class="stn-ib" data-a="tclear"${ro ? roAttr() : ` title="清除已保存的认证令牌"`} aria-label="清除已保存的认证令牌"${f.tokenSet ? "" : " hidden"}><i data-ic="trash"></i></button></div>`
-      + `<div class="stn-acts"><span class="stn-sp"></span><button type="button" class="stn-b sv${dirty ? " on" : ""}" data-a="fsave" aria-disabled="${!dirty || f.saving}"`
-      + `${ro ? ` title="${esc(TIP.ro)}"` : dirty ? "" : ` title="暂无未保存的修改"`}>${f.saving ? `<i data-ic="spinner" class="stn-spin"></i>` : ""}保存</button></div>`;
+      + `<div class="stn-acts"><span class="stn-sp"></span><button type="button" class="stn-b sv${dirty && !why ? " on" : ""}" data-a="fsave" aria-disabled="${!dirty || f.saving || !!why}"`
+      + `${ro ? ` title="${esc(TIP.ro)}"` : !dirty ? ` title="暂无未保存的修改"` : why ? ` title="${esc(why[1])}"` : ""}>${f.saving ? `<i data-ic="spinner" class="stn-spin"></i>` : ""}保存</button></div>`;
   }
   function accBody(k) {
     const d = data();
@@ -415,8 +427,8 @@
     if (tk.value !== f.tk) tk.value = f.tk;
     b.querySelectorAll('[data-f="h"], [data-f="p"]').forEach(i => { const v = f[i.dataset.f]; if (i.value !== v) i.value = v; });
     cl.hidden = !f.tokenSet;
-    const dirty = fDirty(f) && !d.ro;
-    sv.classList.toggle("on", dirty); setAttr(sv, "aria-disabled", !dirty || f.saving); setTip(sv, d.ro ? TIP.ro : dirty ? "" : "暂无未保存的修改");
+    const dirty = fDirty(f) && !d.ro, why = dirty && fBad(f); // 填错了：灰着、悬停说原因（见 fGate）
+    sv.classList.toggle("on", dirty && !why); setAttr(sv, "aria-disabled", !dirty || f.saving || !!why); setTip(sv, d.ro ? TIP.ro : !dirty ? "暂无未保存的修改" : why ? why[1] : "");
     const want = `${f.saving ? C.KIT.icon("spinner", "stn-spin") : ""}保存`; if (sv._h !== want) { sv._h = want; sv.innerHTML = want; }
     const m = b.querySelector("[data-fmsg]"); if (m.textContent !== f.msg) m.textContent = f.msg;
   }
@@ -811,9 +823,8 @@
   let frpsP = null;
   function saveFrps() {
     const f = data().frps, bk = block("frps"); if (f.saving) return frpsP;
-    const host = f.h.trim(), port = f.p.trim(), pn = +port;
-    if (!host) { f.bad = "host"; f.msg = "请填写 frps 地址"; paintFrps(); const w = bk.querySelectorAll(".stn-fr .stn-iw")[0]; shake(w); w.querySelector("input").focus(); return false; }
-    if (!/^\d+$/.test(port) || pn < 1 || pn > 65535) { f.bad = "port"; f.msg = "端口需在 1～65535 之间"; paintFrps(); const w = bk.querySelectorAll(".stn-fr .stn-iw")[1]; shake(w); w.querySelector("input").focus(); return false; }
+    const host = f.h.trim(), port = f.p.trim(), bad = fBad(f);
+    if (bad) { [f.bad, f.msg] = bad; paintFrps(); const w = bk.querySelectorAll(".stn-fr .stn-iw")[bad[0] === "host" ? 0 : 1]; shake(w); w.querySelector("input").focus(); return false; }
     f.bad = ""; f.msg = ""; f.saving = true; paintFrps();
     return frpsP = new Promise(ok => setTimeout(() => {
       f.saving = false; f.host = host; f.port = port; f.h = host; f.p = port; if (f.tk) { f.tokenSet = true; f.tk = ""; } paintFrps(); ok(true);
@@ -914,9 +925,10 @@
   // =====================================================================================================
   function onClick(e) {
     const b = e.target.closest("[data-a]");
-    // 灰着的一律不动；只有没粘密钥时的「连接」点了要拦一下（act 里框标红、晃一下），局域网里打开、正在连接时照旧不动
+    // 灰着的一律不动；只有没粘密钥时的「连接」、自建 frps 填错时的「保存」点了要拦一下（act 里框标红、晃一下），局域网里打开、正在连接或保存时照旧不动
     const keyGate = b && b.dataset.a === "skconnect" && !data().ro && !data().sakura.busy;
-    if (b) { if (b.getAttribute("aria-disabled") === "true" && !keyGate) return; act(b.dataset.a, b); return; }
+    const gate = keyGate || (b && b.dataset.a === "fsave" && fGate());
+    if (b) { if (b.getAttribute("aria-disabled") === "true" && !gate) return; act(b.dataset.a, b); return; }
     const iw = e.target.closest(".stn-iw"); if (iw && e.target === iw) { iw.querySelector("input")?.focus(); return; }
     const row = e.target.closest(".stn-row.go"); if (row && row.dataset.href) C.go(row.dataset.href); // 跳到别的页走外壳的 go：有没存的改动先问
   }
@@ -931,7 +943,7 @@
     if ((e.key === "Enter" || e.key === " ") && e.target.dataset?.a === "ren") { e.preventDefault(); act("ren", e.target); return; } // 名字：键盘也能改
     if (e.key !== "Enter" || e.isComposing) return;
     if (e.target.classList?.contains("stn-kin")) { e.preventDefault(); block("sakura")?.querySelector('[data-a="skconnect"]')?.click(); return; }
-    if (e.target.dataset?.f) { e.preventDefault(); const sv = block("frps")?.querySelector('[data-a="fsave"]'); if (sv && sv.getAttribute("aria-disabled") !== "true") sv.click(); return; }
+    if (e.target.dataset?.f) { e.preventDefault(); const sv = block("frps")?.querySelector('[data-a="fsave"]'); if (sv && (sv.getAttribute("aria-disabled") !== "true" || fGate())) sv.click(); return; } // 回车同点「保存」：填错的照样拦一下
     if (e.target.matches?.(".stn-row.go")) { e.preventDefault(); C.go(e.target.dataset.href); }
   }
   // 点到菜单和它的按钮以外就收起；Esc 收菜单、确认框，都没有时日志开着就返回列表；滚动、改窗口大小也收菜单（菜单是固定在窗口上的）

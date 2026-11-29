@@ -21,7 +21,8 @@
 //   · 添加任务：最上面两颗预设（28 高胶囊）「每小时存档」「每小时扫地」，点一下就加进列表（同程序：先进草稿，保存以后生效）；
 //     同样的已经有了（类型、间隔、命令一样，不管在哪个文件夹）就不再加，胶囊上的 ＋ 换成勾，点它是那一行闪一下（同「玩家」加重复名字）。
 //     下面是表单（同向导第三步：字 18 + 6 + 框 40）：类型（分段：重启、命令、备份）、时间（分段：每天、每隔；每天是「时:分」框，
-//     每隔是步进，一下一档）、命令（不是「命令」类型时灰着、悬停说只有命令要填）、文件夹（自己画的下拉，同「···」那张菜单），右下「添加」。
+//     每隔是步进，一下一档）、命令（不是「命令」类型时灰着、悬停说只有命令要填）、文件夹（自己画的下拉，同「···」那张菜单），右下「添加」
+//     （11-29 晚起时刻认不出来、命令类型没写命令时灰着、悬停说原因，点了那个框标红、晃一下、光标落过去，见 addWhy）。
 //   · 保存条：左边「崩溃自动重启」（说明进悬停）；右边有改动时淡进来「N 项修改未保存」「放弃修改」，「保存」亮起来。干净时只有灰着的「保存」，
 //     保存条和列表的大小一像素不变。改动的那几行有个强调色小点（程序是「未保存」标签）。
 // 程序的「5 分钟后」那三颗（作者以前的清单 A72：意思不清）这里拿掉了：它们只是把「每天」的时刻填成几分钟后，加出来的是一条天天执行的任务。
@@ -187,9 +188,10 @@
     const had = D.list.find(t => same(t, p.task));
     return had ? { has: true, tip: `已存在该任务${had.group ? `（位于「${had.group}」文件夹）` : ""}` } : { tip: p.tip() };
   }
+  // 代理端用不了的那颗：11-29 作者定条件没满足的键灰着也能点（规范第九节），没有能当场改的，标 data-hold，点了在键上弹出原因（kit.js 第 9 条）
   const chip = (D, p) => {
     const s = presetState(D, p);
-    return `<button type="button" class="tk-chip${s.has ? " has" : ""}" data-tk="preset" data-pre="${p.id}"${s.off ? ' aria-disabled="true"' : ""} title="${esc(s.tip)}"><i data-ic="${s.has ? "check" : "plus"}"></i>${p.label}</button>`;
+    return `<button type="button" class="tk-chip${s.has ? " has" : ""}" data-tk="preset" data-pre="${p.id}"${s.off ? ` aria-disabled="true" data-hold="${esc(s.tip)}"` : ""} title="${esc(s.tip)}"><i data-ic="${s.has ? "check" : "plus"}"></i>${p.label}</button>`;
   };
   // 分段选（同向导第三步：40 高、圆角 10，选中块离外框 4、圆角 6，滑过去）
   const seg = (name, opts, on) => `<div class="tk-seg" data-seg="${name}" role="radiogroup"><i class="tk-sgl"></i>${opts.map(([v, l, tip, off]) =>
@@ -198,13 +200,18 @@
   function whenCtl(D) {
     const F = D.form;
     if (F.mode === "at") return `<label class="tk-iw tk-at" title="24 小时制，如 04:00、21:30"><input class="tk-in" value="${esc(F.at)}" maxlength="5" inputmode="numeric" placeholder="时:分" autocomplete="off" spellcheck="false" aria-label="每日执行时间（时:分）">`
-      + `<span class="tk-msg" title="请按 24 小时制填写时:分，如 04:00 或 21:30">时间无效</span></label>`;
+      + `<span class="tk-msg" title="${AT_BAD}">时间无效</span></label>`;
     return `<div class="tk-stp"><button type="button" data-tk="ev-"><i data-ic="minus"></i></button><b class="tk-sv">${dur(F.every)}</b><button type="button" data-tk="ev+"><i data-ic="plus"></i></button></div>`;
   }
   const cmdOff = D => D.form.type !== "command";
+  // 「添加」前要填对的两样（同下面两个框里红字的悬停）：「每天」的时刻要认得出来，「命令」类型要写命令。
+  // 「每隔」是步进（就地打字也只收范围里的数，填错放回原样），文件夹是从菜单里挑的（新建时空名字回车就拦下），点「添加」时都不会是错的，不用查
+  const AT_BAD = "请按 24 小时制填写时:分，如 04:00 或 21:30", CMD_NEED = "定时命令需要填写命令内容";
+  // 只看状态、不动页面；addFromForm 拦不拦、「添加」灰不灰都用它，返回第一条原因（同表单从上往下的先后），没问题返回空串
+  const addWhy = D => (D.form.mode === "at" && !parseHM(D.form.at) ? AT_BAD : D.form.type === "command" && !D.form.args.trim() ? CMD_NEED : "");
   const cmdBox = D => `<label class="tk-iw tk-cmd${cmdOff(D) ? " off" : ""}"${cmdOff(D) ? ' title="仅「命令」类型需要填写"' : ""}>`
     + `<input class="tk-in mono" value="${esc(D.form.args)}" placeholder="${C.S.proxy ? "如 velocity reload" : "如 say 大家好"}" autocomplete="off" spellcheck="false" aria-label="命令内容"${cmdOff(D) ? " disabled" : ""}>`
-    + `<span class="tk-msg" title="定时命令需要填写命令内容">请填写命令</span></label>`;
+    + `<span class="tk-msg" title="${CMD_NEED}">请填写命令</span></label>`;
   const folderBtn = D => `<button type="button" class="tk-sel" data-tk="fsel" aria-haspopup="menu"><i data-ic="folder"></i>`
     + `<span class="tk-selv${D.form.group ? "" : " ph"}">${D.form.group ? esc(D.form.group) : "无文件夹"}</span><i data-ic="chevronDown" class="tk-chev"></i></button>`;
   function addForm(D) {
@@ -213,7 +220,16 @@
       + fld("类型", seg("type", [["restart", "重启"], ["command", "命令"], ["backup", "备份", noBackup, !!noBackup]], F.type))
       + fld("时间", `<div class="tk-wrow">${seg("mode", [["at", "每天", AT_TIP], ["every", "每隔", EVERY_TIP]], F.mode)}<div class="tk-whenv">${whenCtl(D)}</div></div>`)
       + fld("命令", cmdBox(D)) + fld("文件夹", folderBtn(D))
-      + `<div class="tk-foot"><button type="button" class="tk-addb" data-tk="add"><i data-ic="plus"></i>添加</button></div></section>`;
+      + `<div class="tk-foot">${addBtn(D)}</div></section>`;
+  }
+  // 11-29 晚作者定：表单里填错的也照规范第九节「条件没满足的键」——时刻认不出来、命令类型没写命令时「添加」看着灰、悬停说第一条原因，
+  // 点了照旧由 addFromForm 就地拦下（那个框标红、晃一下、光标落过去、框里一句红字），不标 data-hold（标了 kit.js 会截走这一下）
+  const addBtn = D => { const why = addWhy(D);
+    return `<button type="button" class="tk-addb" data-tk="add"${why ? ` aria-disabled="true" title="${esc(why)}"` : ""}><i data-ic="plus"></i>添加</button>`; };
+  function paintAdd(D) {
+    const b = root()?.querySelector(".tk-addb"); if (!b) return;
+    const why = addWhy(D); if (why) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled");
+    if ((b.getAttribute("title") ?? b.dataset.tip ?? "") !== why) setTip(b, why);
   }
   function bar(D) {
     const n = dirtyCount(D), on = n ? " on" : "";
@@ -383,19 +399,15 @@
     return true;
   }
   function addFromForm(D) {
-    const r = root(), F = D.form, t = { type: F.type };
-    if (F.mode === "at") {
-      const inp = r.querySelector(".tk-at input"), v = parseHM(inp.value);
-      if (!v) { const w = inp.closest(".tk-iw"); w.classList.add("bad"); shake(w); inp.focus(); return; }
-      inp.value = F.at = t.at = v;
-    } else t.every = Math.max(F.every, MIN_EVERY[F.type]);
-    if (F.type === "command") {
-      const inp = r.querySelector(".tk-cmd input"), v = inp.value.trim();
-      if (!v) { const w = inp.closest(".tk-iw"); w.classList.add("bad"); shake(w); inp.focus(); return; }
-      t.args = v;
+    const r = root(), F = D.form, t = { type: F.type }, why = addWhy(D);
+    if (why) { // 填错的那个框标红、晃一下、光标落过去，框里换成一句红字（「添加」这时本来就灰着，见 addBtn）
+      const w = r.querySelector(why === AT_BAD ? ".tk-at" : ".tk-cmd"); w.classList.add("bad"); shake(w); w.querySelector("input").focus(); return;
     }
+    if (F.mode === "at") { r.querySelector(".tk-at input").value = F.at = t.at = parseHM(F.at); }
+    else t.every = Math.max(F.every, MIN_EVERY[F.type]);
+    if (F.type === "command") t.args = F.args.trim();
     if (F.group) t.group = F.group;
-    if (insert(D, t) && t.args) { r.querySelector(".tk-cmd input").value = F.args = ""; } // 加好以后命令框清空（同程序），别的留着方便接着加
+    if (insert(D, t) && t.args) { r.querySelector(".tk-cmd input").value = F.args = ""; paintAdd(D); } // 加好以后命令框清空（同程序），别的留着方便接着加；「添加」跟着灰回去
   }
   function move(D, t, g) {
     if ((t.group || "") === g) return;
@@ -455,6 +467,7 @@
     const F = D.form;
     if (box.dataset.seg === "type") { F.type = btn.dataset.v; F.every = Math.max(F.every, MIN_EVERY[F.type]); paintCmd(D); paintStepper(D); }
     else { F.mode = btn.dataset.v; swapWhen(D, dir); }
+    paintAdd(D); // 换成「命令」、换成「每天」：要填的跟着变，「添加」灰不灰跟着变
   }
   // 每天 ↔ 每隔：时刻框和步进逐项换（旧的往反方向挪 5 像素淡掉 0.09 秒，新的从点的那一侧挪进来 0.22 秒）；连着点时上一次的作废
   function swapWhen(D, dir) {
@@ -537,7 +550,8 @@
   function onClick(e) {
     const D = data();
     const sb = e.target.closest(".tk-seg button"); if (sb) { pickSeg(D, sb); return; }
-    const b = e.target.closest("[data-tk]"); if (!b || b.getAttribute("aria-disabled") === "true") return;
+    // 灰着的一律不动；只有填错时的「添加」点了要拦一下（addFromForm 里那个框标红、晃一下）
+    const b = e.target.closest("[data-tk]"); if (!b || (b.getAttribute("aria-disabled") === "true" && b.dataset.tk !== "add")) return;
     switch (b.dataset.tk) {
       case "preset": { const p = PRESETS.find(x => x.id === b.dataset.pre); insert(D, { ...p.task }); break; }
       case "add": addFromForm(D); break;
@@ -570,8 +584,9 @@
   function onInput(e) {
     const fe = e.target.closest(".tk-fe"); if (fe) { fe.classList.remove("bad"); return; }
     const w = e.target.closest(".tk-iw"); if (!w) return;
-    const F = data().form; w.classList.remove("bad");
+    const D = data(), F = D.form; w.classList.remove("bad");
     if (w.classList.contains("tk-at")) F.at = e.target.value; else if (w.classList.contains("tk-cmd")) F.args = e.target.value;
+    paintAdd(D);
   }
   function onKey(e) {
     if (e.target.closest(".tk-fe")) { // 文件夹重命名：回车确定（输入法选字的回车不算），Esc 不改
@@ -584,7 +599,7 @@
   function onBlur(e) { // 离开时刻框时补齐成 HH:MM（同程序）；文件夹重命名的框点了别处算确定
     if (e.target.closest?.(".tk-fe")) { renameEnd(data(), e.target, "blur"); return; }
     if (!e.target.closest(".tk-at")) return;
-    const v = parseHM(e.target.value); if (v) e.target.value = data().form.at = v;
+    const v = parseHM(e.target.value); if (v) { e.target.value = data().form.at = v; paintAdd(data()); }
   }
 
   // dirty / save / discard：外壳离开这一页之前用（kit.js 第 6 条）。项数就是保存条上的那个数；还没画过（C 是空的）算干净

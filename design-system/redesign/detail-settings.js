@@ -16,6 +16,7 @@
 //   · 控件（规范第九节）：程序的 <select> 换成分段（四项以内）或自己画的下拉（世界类型五项）；数字：范围小的用步进加档位（视距 3~32、最大人数、出生点保护……，
 //     现有值不在档位上时照样显示，一动落到相邻的档），两项权限等级用 1~4 的分段，范围大、要能填 -1 的（端口、卡死超时、压缩阈值、世界边界、连锁更新上限、发包限速）
 //     用向导端口那样能打字、不带箭头的框，单位写在框里右边；不是整数、端口越界时框标红、右边一句红字，点保存时拦下（滚过去、晃一下、光标落过去）。
+//     11-29 晚起（规范第九节「表单里填错的」）改过的项里有这种框时「保存」先就灰着、悬停说是哪一项，点了照旧拦下（见 cmWhy）。
 //   · MOTD：左边是两行的输入框（游戏的服务器列表最多显示两行；回车换行，第三行进不去；存进 server.properties 时换行要写成 \n，改程序时注意），
 //     框里右上角的调色板按钮点开 16 色和 5 种样式：没选中字时把 § 码插在光标处（同程序），选中一段时只改这一段（作者 11-28 要的，做法见调色板那段）；
 //     右边是两行的预览（恒深底，同程序 motd-preview）。
@@ -36,6 +37,7 @@
 //   · 右栏是自定义 JVM 参数：一行一个（程序是一个文本框，「每行一个，或用空格分隔」），点一行就地改，悬停出 ×，最下面一个框加（空格隔开的一次加几个）；
 //     右上角「Aikar's Flags」（28 高胶囊，同「定时任务」的预设：已经是这一套时 ＋ 换成勾）、实际启动参数（点开一块浮层看后端会用的整行，
 //     平时不摆在页上，免得 -Xmx 和左边的步进各写一遍）、清空。参数里有双引号、或者写了 -Xmx 这类内存参数时框标红（请在左侧设置内存）。
+//     11-29 晚起那个框空着、有一项不对时 ＋ 先就灰着、悬停说原因；改着的那一行标着红时保存条的「保存」也灰着（见 jaddErr、jvWhy），点了照旧拦下。
 //   · 内存（计划书挂着的问题）：上限和向导一样是「当前可用的内存按 0.5 GB 往下取整」，但「系统已占」不算这台服务器自己（开着时它自己占的那份不能再算一遍），
 //     所以开着、停着画出来一样。以前建的服务器内存不是 0.5 GB 的整数倍（比如 3000 MB）时：照原样显示（步进里写「3000 MB」，格子按比例涂，把手停在准确的位置），
 //     打开页面不算修改；一动才落到 0.5 GB 的档上——减号落到下面最近的一档、加号落到上面最近的一档，拖和点按落点四舍五入，预设就是预设的数；「放弃修改」回到原来的 3000 MB。
@@ -89,11 +91,14 @@
   // =====================================================================================================
   // 保存条：两页一样（同「全部配置」「定时任务」）。pg 是这一页的几样：root、数据、改了几项、存、放弃
   // =====================================================================================================
-  function barHTML(n) {
+  // 11-29 晚作者定：表单里填错的也照规范第九节「条件没满足的键」——有改动、但有框填错（pg.why 返回第一条原因）时「保存」看着灰（不亮强调色）、
+  // 悬停说那一条，点了照旧由 pg.check 拦下（滚过去、那一格晃一下、光标落过去，红框和红字本来就在），不标 data-hold（标了 kit.js 会截走这一下）。
+  // 没改动时照旧灰着、点了没反应（saveGate 放过的只有「有改动」的那一种）
+  function barHTML(n, why = "") {
     const on = n ? " on" : "";
     return `<div class="st-bar"><span class="st-note" data-mode=""></span><span class="st-sp"></span><span class="st-n${on}" aria-live="polite"><i></i><span>${n} 项修改未保存</span></span>`
       + `<button type="button" class="st-discard${on}" data-st="discard"${n ? "" : ' tabindex="-1"'}>放弃修改</button>`
-      + `<button type="button" class="st-save${on}" data-st="save"${n ? "" : ' aria-disabled="true" title="暂无未保存的修改"'}>保存</button></div>`;
+      + `<button type="button" class="st-save${n && !why ? " on" : ""}" data-st="save"${!n ? ' aria-disabled="true" title="暂无未保存的修改"' : why ? ` aria-disabled="true" title="${esc(why)}"` : ""}>保存</button></div>`;
   }
   // 只换数字、两样淡进淡出、「保存」亮不亮；保存条本身的大小不变
   function paintBar(pg) {
@@ -102,11 +107,14 @@
     if (on) setText(t.lastElementChild, `${n} 项修改未保存`); // 变回 0 时旧的数跟着淡掉，不先换成 0
     t.classList.toggle("on", on); x.classList.toggle("on", on); if (x.tabIndex !== (on ? 0 : -1)) x.tabIndex = on ? 0 : -1;
     if (!D.saving) {
-      s.classList.toggle("on", on);
-      if (on) { s.removeAttribute("aria-disabled"); setTip(s, ""); } else { s.setAttribute("aria-disabled", "true"); setTip(s, "暂无未保存的修改"); }
+      const why = on ? pg.why?.(D) || "" : "";
+      s.classList.toggle("on", on && !why);
+      if (on && !why) { s.removeAttribute("aria-disabled"); setTip(s, ""); } else { s.setAttribute("aria-disabled", "true"); setTip(s, on ? why : "暂无未保存的修改"); }
     }
     paintNote(pg);
   }
+  // 「保存」灰着时点了要不要拦一下：有改动（灰是因为填错）就走 save → pg.check 拦下；没改动的照旧不动
+  const saveGate = (pg, b) => b.dataset.st === "save" && pg.count(pg.D()) > 0;
   // 左边那句：开着、有改动时「保存后要重启才生效」；存过、服务器还开着时「已保存，重启服务器以后生效」加「立即重启」（同程序 wireLiveBar）
   function noteMode(pg, D) {
     if (D.pending && live()) return "pending";
@@ -313,7 +321,7 @@
   const PG_CM = {
     root: cmRoot, D: () => cmData(), count: D => cmDirty(D).length,
     idleNote: () => (C.QS.get("raw") === "none" ? "nofile" : ""),
-    check: D => cmCheck(D), discard: D => cmDiscard(D),
+    check: D => cmCheck(D), why: D => cmWhy(D), discard: D => cmDiscard(D),
     commit: D => { D.base = { ...D.cur }; cmRoot()?.querySelectorAll(".mod").forEach(el => el.classList.remove("mod")); },
   };
 
@@ -408,7 +416,7 @@
       + `</div><span class="st-sp"></span><label class="st-cs${D.q ? " has" : ""}" title="中文名或键名，如 视距、rcon；Esc 清空"><i data-ic="search"></i>`
       + `<input class="st-q" placeholder="搜索配置项" value="${esc(D.q)}" autocomplete="off" spellcheck="false" aria-label="搜索配置项"><button type="button" class="st-cx" title="清空"><i data-ic="x"></i></button></label></div>`
       + `<section class="st-box" aria-label="常用设置"><div class="st-lw"><div class="list">${whoHTML(D)}${G.map(g => groupHTML(D, g)).join("")}</div><span class="thumb"></span>`
-      + `<div class="st-none">没有匹配的配置项</div></div></section>${barHTML(cmDirty(D).length)}</div>`;
+      + `<div class="st-none">没有匹配的配置项</div></div></section>${barHTML(cmDirty(D).length, cmWhy(D))}</div>`;
   }
 
   // ---- 挂上去 ----
@@ -546,9 +554,13 @@
     }
     mark(D, k);
   }
+  // 改过的项里第一个填错的（键名），没有是 undefined。只看数据、不动页面；cmCheck 拦不拦、「保存」灰不灰都用它
+  const cmBad = D => cmDirty(D).find(k => badOf(itemOf(D, k), D.cur[k]));
+  // 「保存」灰着时悬停的那一句：哪一项、红字悬停里的整句（如「服务器端口：端口需为 1～65535 的整数」）
+  const cmWhy = D => { const k = cmBad(D); if (!k) return ""; const p = itemOf(D, k); return `${p.label}：${badOf(p, D.cur[k])[1]}`; };
   // 保存前：有不对的框就拦下——滚过去、框晃一下、光标落过去（规范第七节「反馈」）
   function cmCheck(D) {
-    const bad = cmDirty(D).find(k => badOf(itemOf(D, k), D.cur[k])); if (!bad) return true;
+    const bad = cmBad(D); if (!bad) return true;
     const el = fieldEl(bad), list = cmList();
     if (D.q && el?.hidden) clearQ(D, cmRoot().querySelector(".st-q"));
     setTimeout(() => {
@@ -582,7 +594,7 @@
       }
       const k = sw.dataset.k, v = D.cur[k] === "true" ? "false" : "true"; paintSwitch(sw, v === "true"); setVal(D, k, v); return;
     }
-    const b = e.target.closest("[data-st]"); if (!b || b.getAttribute("aria-disabled") === "true" || b.disabled) return;
+    const b = e.target.closest("[data-st]"); if (!b || (b.getAttribute("aria-disabled") === "true" && !saveGate(PG_CM, b)) || b.disabled) return;
     const el = b.closest(".st-f"), p = el && itemOf(D, el.dataset.k);
     switch (b.dataset.st) {
       case "chip": if (!b.classList.contains("off")) goGroup(+b.dataset.g); break;
@@ -741,7 +753,7 @@
   const jvRoot = () => document.querySelector(".cp > .st-jv:not(.fade-out)");
   const PG_JV = {
     root: jvRoot, D: () => jvData(), count: jvDirty,
-    check: () => jvCheck(), discard: D => jvDiscard(D),
+    check: () => jvCheck(), why: () => jvWhy(), discard: D => jvDiscard(D),
     commit: D => {
       const dl = D.java !== D.base.java && D.javas[D.java].download;
       D.base = { xmx: D.xmx, java: D.java, build: D.build, args: jvArgs(D) };
@@ -799,7 +811,7 @@
       + `<button type="button" class="st-hb" data-st="clear" title="清空"><i data-ic="trash"></i></button></div>`
       + `<div class="st-jlw"><div class="list" role="list">${D.args.map(a => argRow(D, a)).join("")}</div><span class="thumb"></span><div class="st-jnone">暂无自定义参数</div></div>`
       + `<label class="st-iw mono st-jadd"><input class="st-in" value="${esc(D.form)}" placeholder="如 -XX:+UseG1GC" autocomplete="off" spellcheck="false" aria-label="添加 JVM 参数">`
-      + `<span class="st-msg"></span><button type="button" class="st-ib" data-st="jadd" title="添加参数（以空格分隔可一次添加多项）"><i data-ic="plus"></i></button></label></section>`;
+      + `<span class="st-msg"></span>${jaddBtn(D)}</label></section>`;
     return `<div class="st-jv">${left}${right}${barHTML(jvDirty(D))}</div>`;
   }
   const isNewArg = (D, t) => !D.base.args.includes(t);
@@ -1007,12 +1019,21 @@
   // 参数对不对：不能有双引号（同后端 validateJVMArgs）；内存参数不在这里填（后端会照收，但会盖掉左边的内存，所以这里拦下）
   const argBad = t => (t.includes('"') ? ["不可含双引号", "JVM 参数不可包含双引号"] : MEM_FLAG.test(t) ? ["请在左侧设置内存", "-Xmx、-Xms 由左侧内存分配自动生成，无需在此填写"] : "");
   const splitArgs = v => v.split(/\s+/).map(s => s.trim()).filter(Boolean);
+  // 下面那个框能不能加：空着、有一项不对都不行，返回 [框里的短话, 悬停里的整句]，没问题返回 null。只看字、不动页面；addFromBox 拦不拦、＋ 灰不灰都用它
+  const jaddErr = v => { const list = splitArgs(v); return !list.length ? ["请填写参数", "请输入 JVM 参数，如 -XX:+UseG1GC"] : list.map(argBad).find(Boolean) || null; };
+  // 11-29 晚作者定：表单里填错的也照规范第九节「条件没满足的键」——空着、有一项不对时 ＋ 看着灰、悬停说原因，点了（或回车）照旧由 addFromBox
+  // 就地拦下（框标红、晃一下、光标落过去、框里一句红字），不标 data-hold（标了 kit.js 会截走这一下）
+  const JADD_TIP = "添加参数（以空格分隔可一次添加多项）";
+  const jaddBtn = D => { const err = jaddErr(D.form);
+    return `<button type="button" class="st-ib" data-st="jadd" aria-label="添加参数"${err ? ` aria-disabled="true"` : ""} title="${esc(err ? err[1] : JADD_TIP)}"><i data-ic="plus"></i></button>`; };
+  function paintJadd(D) {
+    const b = jvRoot()?.querySelector('[data-st="jadd"]'); if (!b) return;
+    const err = jaddErr(D.form); setAttr(b, "aria-disabled", !!err); setTip(b, err ? err[1] : JADD_TIP);
+  }
   function addFromBox(D) {
-    const r = jvRoot(), iw = r.querySelector(".st-jadd"), inp = iw.querySelector("input"), list = splitArgs(inp.value);
-    if (!list.length) { iw.classList.add("bad"); setMsg(iw, ["请填写参数", "请输入 JVM 参数，如 -XX:+UseG1GC"]); shake(iw); inp.focus(); return; }
-    const bad = list.map(argBad).find(Boolean);
-    if (bad) { iw.classList.add("bad"); setMsg(iw, bad); shake(iw); inp.focus(); return; }
-    inp.value = D.form = ""; addArgs(D, list);
+    const r = jvRoot(), iw = r.querySelector(".st-jadd"), inp = iw.querySelector("input"), list = splitArgs(inp.value), err = jaddErr(inp.value);
+    if (err) { iw.classList.add("bad"); setMsg(iw, err); shake(iw); inp.focus(); return; }
+    inp.value = D.form = ""; paintJadd(D); addArgs(D, list);
   }
   const setMsg = (iw, m) => { const s = iw.querySelector(".st-msg"); s.textContent = m ? m[0] : ""; setTip(s, m ? m[1] : ""); };
   // 点一行就地改：那一行变成框（同「全部配置」的值：平时是字、点进去出框）；回车或离开时存这一行，清空了就是删掉，Esc 不改
@@ -1026,8 +1047,8 @@
     const el = inp.closest(".st-jr"); if (!el || el._done) return;
     const a = D.args.find(x => x.id === +el.dataset.id); if (!a) return;
     const list = cancel ? [a.t] : splitArgs(inp.value), bad = list.map(argBad).find(Boolean);
-    if (bad) { el.classList.add("bad"); setTip(inp, bad[1]); shake(el); inp.focus(); return false; }
-    el._done = true;
+    if (bad) { el.classList.add("bad"); el.dataset.why = bad[1]; setTip(inp, bad[1]); shake(el); inp.focus(); paintBar(PG_JV); return false; } // 标着红：「保存」跟着灰（见 jvWhy）
+    el._done = true; el.classList.remove("bad"); delete el.dataset.why; // 填对了（或清空了要删）：红收掉，「保存」跟着亮（argsChanged 里重画保存条）
     if (!list.length) { D.args = D.args.filter(x => x !== a); dropRow(el); argsChanged(D); return; }
     a.t = list[0];
     const span = document.createElement("span"); span.className = "st-jt"; span.textContent = a.t; span.title = a.t;
@@ -1058,7 +1079,9 @@
   function jvClick(e) {
     const D = jvData();
     const t = e.target.closest(".st-jt"); if (t) { editRow(D, t.closest(".st-jr")); return; }
-    const b = e.target.closest("[data-st]"); if (!b || b.getAttribute("aria-disabled") === "true" || b.disabled) return;
+    // 灰着的一律不动；只有填错时的 ＋、有改动但有一行标着红时的「保存」点了要拦一下（addFromBox、jvCheck 里标红、晃一下）
+    const gate = b && (b.dataset.st === "jadd" || saveGate(PG_JV, b));
+    if (!b || (b.getAttribute("aria-disabled") === "true" && !gate) || b.disabled) return;
     switch (b.dataset.st) {
       case "m-": case "m+": setMem(D, memStep(D.xmx, b.dataset.st === "m+" ? 1 : -1)); break;
       case "mp": setMem(D, +b.dataset.v); break;
@@ -1087,6 +1110,8 @@
       case "restart": restart(PG_JV); break;
     }
   }
+  // 「保存」灰着时悬停的那一句：有一行参数正改着、标着红（回车或点别处时查出来的），说那一行的原因；只看页面上标没标红，jvCheck 拦的也是这一种
+  const jvWhy = () => { const el = jvRoot()?.querySelector(".st-jr.bad"); return el ? `JVM 参数：${el.dataset.why || "填写有误"}` : ""; };
   // 保存前：有一行参数正改着、填得不对（标着红）就拦下——那一行晃一下、光标落回去（同「常用」保存时的拦法）
   function jvCheck() {
     const el = jvRoot()?.querySelector(".st-jr.bad"); if (!el) return true;
@@ -1104,8 +1129,8 @@
   }
   function jvInput(e) {
     const iw = e.target.closest(".st-jadd");
-    if (iw) { jvData().form = e.target.value; if (iw.classList.contains("bad")) { iw.classList.remove("bad"); setMsg(iw, ""); } return; }
-    if (e.target.classList.contains("st-jin")) { const el = e.target.closest(".st-jr"); if (el.classList.contains("bad")) { el.classList.remove("bad"); setTip(e.target, ""); } }
+    if (iw) { const D = jvData(); D.form = e.target.value; if (iw.classList.contains("bad")) { iw.classList.remove("bad"); setMsg(iw, ""); } paintJadd(D); return; }
+    if (e.target.classList.contains("st-jin")) { const el = e.target.closest(".st-jr"); if (el.classList.contains("bad")) { el.classList.remove("bad"); delete el.dataset.why; setTip(e.target, ""); paintBar(PG_JV); } }
   }
   function jvKey(e) {
     const D = jvData();

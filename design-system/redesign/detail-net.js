@@ -9,11 +9,11 @@
 //   · 「谁能进」不在这一页：白名单在「玩家」，正版验证在「设置 → 常用」（一个值只在一处改）。
 //   · 11-29 作者定：自建 frps 的地址、端口、令牌只在「设置 → 内网穿透」里填，这里只留开关和公网端口。设置里存过时，开关打开后大字拼出公网地址、
 //     下面一个「公网端口」框；框下面一行淡字写用的是哪个服务端，后面一颗齿轮去设置。没存过时开关灰着拨不动，框下面一句「尚未配置自建 frps」和「前往设置」。
-//     「保存并连接」照旧在右下角，只管开关和公网端口：第一次存之前开着就亮，存过以后公网端口改了才亮；公网端口填错（不是 1～65535 的整数）就地拦下。
+//     「保存并连接」照旧在右下角，只管开关和公网端口：第一次存之前开着就亮，存过以后公网端口改了才亮；公网端口填错（不是 1～65535 的整数）时看着灰、悬停说原因，点了就地拦下（11-29 晚，规范第九节「表单里填错的」）。
 //     去设置走 ctx.go（经过外壳的离开前拦），地址带上配色参数和 frps，设置页看到的是同一个状态。
 //   · 11-29 加「在局域网列表中显示」（局域网那块标题行右边的小开关，默认开；向导第四步、导入那页同一个样子）：MineDeck 替服务器往局域网里发单人游戏
 //     「对局域网开放」用的那种广播，同一局域网（包括 Radmin、ZeroTier 这类虚拟局域网）里的人打开「多人游戏」，在「局域网世界」里就看得到它，不用填地址；
-//     只在服务器运行时广播，传不出局域网，看到了能不能进照旧由白名单、正版验证管。这一页拨了马上生效（同「跟随服务器启动」，不走保存键）。
+//     只在服务器运行时广播，传不出局域网，看到了能不能进照旧由白名单、正版验证管（代理端由它自己的配置管，悬停照这个说）。这一页拨了马上生效（同「跟随服务器启动」，不走保存键）。
 //     程序要做的：服务器开着时按约 1.5 秒一次往 224.0.2.60:4445 发 UDP「[MOTD]服务器简介[/MOTD][AD]端口[/AD]」，停服就停；每块网卡（含虚拟局域网的网卡）各发一份，
 //     只从默认网卡发的话 Radmin、ZeroTier 那边收不到。开关存在每台服务器自己的配置里。默认开是主会话替作者定的：局域网里本来就连得上这台服务器，列出来只是省得填地址。
 //     代理端照样显示（局域网列表里该出现的是代理本身）；在代理后面的子服应灰着、点了说原因，草图里认不出子服，留给程序。Radmin、ZeroTier 转不转发这种广播要实测。
@@ -137,7 +137,16 @@ function frpsAddr() {
 }
 // 「保存并连接」/「保存」：第一次存之前开着就亮；存过以后公网端口改了才亮（同设置页的「保存」）
 const frpsLit = () => { const N = net(); return !!FRPS() && N.frpsOn && (!N.frpsSaved || N.frps.remote.trim() !== N.frps.saved); };
-const saveBtn = () => `<button class="nb pri" data-act="frpsave"${frpsLit() ? "" : " disabled"} title="保存配置，并跟随服务器启动">${net().frpsSaved ? "保存" : "保存并连接"}</button>`;
+// 11-29 晚作者定：表单里填错的也照规范第九节「条件没满足的键」——公网端口填错时「保存」看着灰、悬停说原因（同向导第四步那一句），
+// 点了照旧由 saveFrps 就地拦下（框标红、晃一下、光标落过去、右边一句红字），不标 data-hold（标了 kit.js 会截走这一下）。
+// 没东西可存（frpsLit 为假）照旧是 disabled、点了没反应。frpsBad 只看状态、不动页面，saveFrps 也用它，灰不灰和拦不拦是同一个判断
+const FRPS_WHY = "公网端口需为 1～65535 的整数";
+const SAVE_TIP = "保存配置，并跟随服务器启动";
+const frpsBad = () => remoteOk(net().frps.remote) ? "" : FRPS_WHY;
+const saveBtn = () => { const lit = frpsLit(), why = lit ? frpsBad() : "";
+  return `<button class="nb pri" data-act="frpsave"${!lit ? " disabled" : why ? ` aria-disabled="true"` : ""} title="${esc(why || SAVE_TIP)}">${net().frpsSaved ? "保存" : "保存并连接"}</button>`; };
+// kit.js 把 title 挪进 data-tip（悬停时才挪），改悬停要两处一起看（同设置页）
+const setTip = (el, t) => { if ((el.getAttribute("title") ?? el.dataset.tip ?? "") === (t || "")) return; if (t) el.title = t; else el.removeAttribute("title"); delete el.dataset.tip; };
 // 公网端口框下面一行淡字：存过时写用的是哪个服务端，后面一颗齿轮去设置；没存过时一句「尚未配置自建 frps」，后面一颗「前往设置」。开关关着时这一行不淡、照常能点
 function frpsSrv() {
   const cfg = FRPS();
@@ -145,11 +154,13 @@ function frpsSrv() {
   return `<div class="fsrv" title="在「设置 → 内网穿透」中修改"><span class="t">frps 服务端：<span class="mono">${esc(cfg.host)}:${esc(cfg.port)}</span></span>`
     + ib("tosettings", "gear", "前往「设置 → 内网穿透」") + `</div>`;
 }
-// 「在局域网列表中显示」的悬停（同向导、导入）。代理端照样显示；在代理后面的子服应灰着、点了说原因，草图里认不出子服，留给程序
-const LAN_LIST_TIP = "服务器运行时，在局域网内广播本服务器（同单人游戏「对局域网开放」）。同一局域网及 Radmin、ZeroTier 等虚拟局域网中的玩家，可在「多人游戏」的「局域网世界」中直接看到本服务器，无需输入地址。广播不会传出局域网，能否加入仍由白名单与正版验证决定";
+// 「在局域网列表中显示」的悬停（同向导、导入）。代理端照样显示；在代理后面的子服应灰着、点了说原因，草图里认不出子服，留给程序。
+// 最后半句：普通服务器能不能进由白名单、正版验证管；代理端（Velocity、Waterfall）这两样在它自己的配置里，所以换成「由代理端自身的配置决定」（11-29 晚作者定）
+const LAN_LIST_TIP = "服务器运行时，在局域网内广播本服务器（同单人游戏「对局域网开放」）。同一局域网及 Radmin、ZeroTier 等虚拟局域网中的玩家，可在「多人游戏」的「局域网世界」中直接看到本服务器，无需输入地址。广播不会传出局域网，";
+const lanListTip = () => LAN_LIST_TIP + (C.S.proxy ? "能否加入由代理端自身的配置决定" : "能否加入仍由白名单与正版验证决定");
 function lanPage() {
   const N = net(), cfg = FRPS(), on = N.frpsOn && !!cfg, fd = on ? "" : ` tabindex="-1"`;
-  const lan = `<div class="lanp"><div class="lh"><i data-ic="wifi"></i><span class="t">局域网</span>${ntg("lanList", "在局域网列表中显示", N.lanList, LAN_LIST_TIP, "lanl")}</div>`
+  const lan = `<div class="lanp"><div class="lh"><i data-ic="wifi"></i><span class="t">局域网</span>${ntg("lanList", "在局域网列表中显示", N.lanList, lanListTip(), "lanl")}</div>`
     + `<div class="lbody"><span class="lb" title="同一局域网内的玩家在多人游戏中添加服务器时使用此地址">局域网联机地址</span>`
     + `<div class="bigaddr"><span class="mono">${LAN_IP}:${PORT()}</span>${ib("copy", "copy", "复制", ` data-copy="${LAN_IP}:${PORT()}"`)}</div>`
     + `<div class="vlan"><div class="vlh"><span class="lb" title="已启动并加入同一虚拟局域网（如 Radmin VPN、ZeroTier）时，使用对应地址联机；MineDeck 仅自动列出本机网卡地址">虚拟局域网</span>`
@@ -399,11 +410,15 @@ function markRemote(bad) {
 }
 function paintSave() {
   const b = $(".netv [data-act=frpsave]"); if (!b) return;
-  b.disabled = !frpsLit(); b.textContent = net().frpsSaved ? "保存" : "保存并连接";
+  const lit = frpsLit(), why = lit ? frpsBad() : ""; // 灰的两种：没东西可存（disabled）、公网端口填错（aria-disabled，点了拦下），见 saveBtn
+  b.disabled = !lit;
+  if (why) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled");
+  setTip(b, why || SAVE_TIP);
+  b.textContent = net().frpsSaved ? "保存" : "保存并连接";
 }
 function saveFrps() {
   const N = net(); if (!frpsLit()) return;
-  if (!remoteOk(N.frps.remote)) { markRemote(true); const i = $(".netv [data-f=remote]"); shake(i); i?.focus(); return; }
+  if (frpsBad()) { markRemote(true); const i = $(".netv [data-f=remote]"); shake(i); i?.focus(); return; }
   const first = !N.frpsSaved; N.frpsSaved = true; N.frps.saved = N.frps.remote.trim(); paintSave();
   if (first) {
     $(".netv .frpp .lh").insertAdjacentHTML("beforeend", C.st === "running" ? `<span class="npill ok"><i></i>运行中</span>` : C.st === "starting" ? `<span class="npill warm"><i></i>连接中</span>` : `<span class="npill off"><i></i>已停止</span>`);

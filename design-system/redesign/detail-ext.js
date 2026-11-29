@@ -18,6 +18,9 @@
 //   · 不进草稿、照旧点了就生效的（主会话定）：两个总开关（程序就是即时的，像开关机；总开关关着时「设置」那一段蒙暗色、点不动，保存条在外面照样能存、能放弃）；
 //     开启白名单、刷出 / 停止 / 移除伙伴、安装模组这些动作；音乐共享整页（音量程序是边广播边立刻生效、要边听边调；我在游戏里的名字、voice_host 照程序单字段保存）。
 //   · 步进中间的数字点进去能就地打字（kit.js 第 7 条，作者 11-28 定凡是步进都这样）。
+//   · 填错的拦法（11-29 晚作者定，规范第九节「表单里填错的」）：保存条的「保存」（前缀、别名、正则填错）、框里的 ＋ 和保存（按名称授权、禁止攻击的生物、
+//     我在游戏里的名字、voice_host）、「识别」（日志空着、正则填错）、两个表单弹窗的主键（刷出伙伴、禁挖区域），填错或必填的空着时都看着灰、悬停说第一条原因，
+//     点了照旧就地拦下（框标红、晃一下、光标落过去、一句红字）。灰不灰和拦不拦用同一个查法（IN_ERR、gaBad、runErr、spawnErr、zoneErr），不标 data-hold。
 //
 // ---- 游戏内 AI ----
 // 程序（gamechat.js）从上到下：AI 没配置 / 局域网只能看的提示；打开开关、触发前缀、别名、「提问会发给 X（模型）」和今天的用量；能让 AI 执行命令的玩家（没开白名单时的提醒，
@@ -179,13 +182,25 @@
   // 现在只有音乐共享用（我在游戏里的名字、voice_host）；游戏内 AI 的几个框进草稿，用下面的 draftIn
   const saveIn = ({ key, val = "", ph = "", mono = false, max = 64, label }) => `<label class="ex-in${mono ? " mono" : ""}" data-ex-in="${key}" data-saved="${esc(val)}">`
     + `<input value="${esc(val)}" placeholder="${esc(ph)}" maxlength="${max}" spellcheck="false" autocomplete="off" aria-label="${esc(label)}"><span class="ex-msg"></span>`
-    + `<button type="button" class="ex-ib r4 ex-save" title="保存" disabled><i data-ic="save"></i></button></label>`;
+    + `<button type="button" class="ex-ib r4 ex-save" title="保存" aria-label="保存" disabled><i data-ic="save"></i></button></label>`;
   // 进草稿的框（触发前缀、别名、自定义正则）：样子同上，没有自己的保存键，边打边进草稿，跟最下面的保存条一起存；填错了保存时拦下
   const draftIn = ({ key, val = "", ph = "", mono = false, max = 64, label }) => `<label class="ex-in${mono ? " mono" : ""}" data-ex-in="${key}">`
     + `<input value="${esc(val)}" placeholder="${esc(ph)}" maxlength="${max}" spellcheck="false" autocomplete="off" aria-label="${esc(label)}"><span class="ex-msg"></span></label>`;
-  // 加名字、加生物的框：同「玩家」页的输入框，回车或点框里的 ＋
+  // 加名字、加生物的框：同「玩家」页的输入框，回车或点框里的 ＋。plusTip 是能加时的悬停，记在 data-okt 上（填错时悬停换成原因，见 paintInBtn）
   const addBox = (key, ph, plusTip, max, label) => `<label class="ex-in ex-add" data-ex-in="${key}"><input maxlength="${max}" placeholder="${esc(ph)}" spellcheck="false" autocomplete="off" aria-label="${esc(label)}">`
-    + `<span class="ex-msg"></span><button type="button" class="ex-ib r4 ex-plus" title="${esc(plusTip)}"><i data-ic="plus"></i></button></label>`;
+    + `<span class="ex-msg"></span><button type="button" class="ex-ib r4 ex-plus" aria-label="${esc(plusTip)}" data-okt="${esc(plusTip)}"${IN_ERR[key]?.("") ? ` aria-disabled="true" title="${esc(errTip(IN_ERR[key]("")))}"` : ` title="${esc(plusTip)}"`}><i data-ic="plus"></i></button></label>`;
+  // 11-29 晚作者定：表单里填错的也照规范第九节「条件没满足的键」——框里自带 ＋ 或保存的那几个框（按名称授权、禁止攻击的生物、我在游戏里的名字、voice_host），
+  // 空着（＋ 的框）、填错时那颗键看着灰（同原来空着时的淡色）、悬停说原因，点了（或回车）照旧由各自的 addXxx / saveXxx 就地拦下（框标红、晃一下、
+  // 光标落过去、键的位置换成一句红字），不标 data-hold（标了 kit.js 会截走这一下）。保存那种没改时照旧 disabled、点了没反应。
+  // IN_ERR：框的 data-ex-in → 查框里的字，返回 [框里的短话, 悬停里的整句（可缺）]，没问题返回 null；各自的 addXxx / saveXxx 拦不拦也用同一个（定义在各页那一段）
+  const IN_ERR = {};
+  const errTip = e => e[1] || e[0];
+  function paintInBtn(box) {
+    const f = IN_ERR[box?.dataset.exIn]; if (!f) return;
+    const v = $("input", box).value, plus = $(".ex-plus", box), sv = $(".ex-save", box);
+    if (plus) { const e = f(v); if (e) plus.setAttribute("aria-disabled", "true"); else plus.removeAttribute("aria-disabled"); setTip(plus, e ? errTip(e) : plus.dataset.okt); }
+    if (sv) { const e = !sv.disabled && f(v); if (e) sv.setAttribute("aria-disabled", "true"); else sv.removeAttribute("aria-disabled"); setTip(sv, e ? errTip(e) : "保存"); }
+  }
   // 拦下来：框标红、晃一下，框里右边换成一句短的红字（全文进悬停），光标落过去（规范第七节「反馈」）
   // 弹窗里的框不写在框里，栏底一行红字说全文（同共用件页「就地拦下」）
   function bad(box, msg, tip = "") {
@@ -199,14 +214,16 @@
   function savedOK(box) {
     const inp = $("input", box), b = $(".ex-save", box);
     box.dataset.saved = inp.value; box.classList.remove("dirty", "bad"); if (b) { b.disabled = true; doneTick(b); }
+    paintInBtn(box);
   }
-  // 框里打字：去掉红框；改过了保存亮起来
+  // 框里打字：去掉红框；改过了保存亮起来，填错了保存、＋ 灰着（paintInBtn）
   function onInput(e) {
     const box = e.target.closest?.(".ex-in"); if (!box) return;
     box.classList.remove("bad");
     const fe = box.closest(".ex-md")?.querySelector(".ex-ferr"); if (fe && !box.closest(".ex-md").querySelector(".ex-in.bad")) fe.classList.remove("on");
     const b = $(".ex-save", box); if (b) { const dirty = e.target.value !== box.dataset.saved; box.classList.toggle("dirty", dirty); b.disabled = !dirty; }
     if (box.classList.contains("ex-add")) box.classList.toggle("has", !!e.target.value.trim());
+    paintInBtn(box);
   }
   // 名字放不下被截断时，全名进悬停
   const fitTitle = el => { if (!el) return; if (el.scrollWidth > el.clientWidth + 1) el.title = el.textContent; else el.removeAttribute("title"); };
@@ -217,7 +234,10 @@
 
   // ---- 确认框、表单弹窗：同共用件页（commons.html）、「世界与备份」的 .wd-mask 那一套（深浅两套遮罩和投影在 css 里），挂在 body 上 ----
   let mask = null;
-  function ask({ ic, tone = "dgr", title, tip = "", body = "", ok, okTip = "", no = "取消", w = 400, onOk, setup, focusInput = false }) {
+  // why(mk)：可缺，表单弹窗用——返回眼下还不能提交的第一条原因（空串是能提交）。11-29 晚作者定表单里填错的也照规范第九节「条件没满足的键」：
+  // 有原因时主键看着灰、悬停说原因，点了（或在框里回车）照旧走 onOk 就地拦下（框标红、晃一下、光标落过去、栏底一行红字），不标 data-hold。
+  // 框里打字时跟着重算；改了框以外的东西（菜单里挑的、点名字填进去的）由页面调 mk._paintOk()
+  function ask({ ic, tone = "dgr", title, tip = "", body = "", ok, okTip = "", no = "取消", w = 400, onOk, setup, focusInput = false, why }) {
     closeAsk(true); closeDD(); closePop();
     const mk = mask = Object.assign(document.createElement("div"), { className: "ex-mask enter" });
     mk.innerHTML = `<div class="ex-md" role="dialog" aria-modal="true" style="--w:${w}px"><div class="ex-mc"><div class="ex-mh"><span class="ex-mi ${tone}"><i data-ic="${ic}"></i></span><h3>${title}</h3>`
@@ -225,6 +245,11 @@
       + `<div class="ex-ma"><button type="button" class="ex-b" data-x="no">${no}</button><button type="button" class="ex-b ${tone}" data-x="ok"${okTip ? ` title="${esc(okTip)}"` : ""}>${ok}</button></div></div>`;
     document.body.appendChild(hy(mk));
     setup?.(mk);
+    if (why) {
+      const okB = $("[data-x=ok]", mk);
+      mk._paintOk = () => { const t = why(mk); if (t) okB.setAttribute("aria-disabled", "true"); else okB.removeAttribute("aria-disabled"); setTip(okB, t || okTip); };
+      mk._paintOk(); mk.addEventListener("input", mk._paintOk);
+    }
     // 默认聚焦（同共用件页）：危险的落在「取消」，别的落在主键，有要填的落在第一个框；鼠标点开时浏览器不画焦点框，所以画一圈细框，一动别的就收
     const first = focusInput && $("input", mk), fk = first || $(tone === "dgr" ? "[data-x=no]" : "[data-x=ok]", mk);
     if (!first) fk.classList.add("fk");
@@ -329,11 +354,15 @@
   function dirtyKeys(pg, D) { const a = pg.items(D.base), b = pg.items(D); return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => a[k] !== b[k]); }
   // 保存条：内容面板最下面一条，在 .ex-pane 外面（总开关关着、「设置」蒙着时照样能存、能放弃）。样子和数值同「定时任务」「设置」的保存条：
   // 干净时只有灰着的「保存」；有改动时淡进来「N 项修改未保存」「放弃修改」，「保存」亮起来；条本身的大小不变。换分段时它不动，草稿跨分段留着
+  // 11-29 晚作者定：表单里填错的也照规范第九节「条件没满足的键」——有改动、但有框填错（pg.why 返回第一条原因，和 pg.check 查的是同一套）时
+  // 「保存」看着灰（不亮强调色）、悬停说那一条，点了照旧走 saveDraft → pg.check 拦下（框标红、晃一下、说原因，框不在眼下这一段就先换过去）。
+  // 没改动时照旧灰着、点了没反应
+  const barWhy = (pg, D, n) => (n ? pg.why?.(D) || "" : "");
   function barHTML(pg) {
-    const n = dirtyKeys(pg, pg.D()).length, on = n ? " on" : "";
+    const D = pg.D(), n = dirtyKeys(pg, D).length, on = n ? " on" : "", why = barWhy(pg, D, n);
     return `<div class="ex-bar"><span class="ex-sp"></span><span class="ex-bn${on}" aria-live="polite"><i></i><span>${n} 项修改未保存</span></span>`
       + `<button type="button" class="ex-bdis${on}" data-ex-bar="discard"${n ? "" : ' tabindex="-1"'}>放弃修改</button>`
-      + `<button type="button" class="ex-bsave${on}" data-ex-bar="save"${n ? "" : ' aria-disabled="true" title="暂无未保存的修改"'}>保存</button></div>`;
+      + `<button type="button" class="ex-bsave${n && !why ? " on" : ""}" data-ex-bar="save"${!n ? ' aria-disabled="true" title="暂无未保存的修改"' : why ? ` aria-disabled="true" title="${esc(why)}"` : ""}>保存</button></div>`;
   }
   // 草稿变了、存了、放弃了、换了分段都调：改过的项标小点，保存条的数字和两颗按钮跟着变
   function paintDraft(pg, r) {
@@ -345,8 +374,9 @@
     if (on) t.lastElementChild.textContent = `${n} 项修改未保存`; // 变回 0 时旧的数跟着淡掉，不先换成 0
     t.classList.toggle("on", on); x.classList.toggle("on", on); x.tabIndex = on ? 0 : -1;
     if (D.saving) return;
-    s.classList.toggle("on", on);
-    if (on) { s.removeAttribute("aria-disabled"); setTip(s, ""); } else { s.setAttribute("aria-disabled", "true"); setTip(s, "暂无未保存的修改"); }
+    const why = barWhy(pg, D, n);
+    s.classList.toggle("on", on && !why);
+    if (on && !why) { s.removeAttribute("aria-disabled"); setTip(s, ""); } else { s.setAttribute("aria-disabled", "true"); setTip(s, on ? why : "暂无未保存的修改"); }
   }
   // 存：先查填错的，再把草稿记成存过的样子（这一步是同步的：外壳「离开前拦未保存」里选「保存」时 now = true，存完马上换页）；
   // 点保存条时草图装作等了一下请求，「保存」里转一下再回到干净的样子。返回 false 表示没存成（有框填错了，已经标红、晃过），外壳就留在这一页
@@ -369,7 +399,11 @@
     Object.assign(D, snap(pg, D.base)); pg.tidy?.(D);
     const r = rootOf(pg.cls); if (r) { pg.sync(r, D, was); paintDraft(pg, r); }
   }
-  const barClick = (pg, b) => { if (b.getAttribute("aria-disabled") !== "true") b.dataset.exBar === "save" ? saveDraft(pg) : discardDraft(pg); };
+  // 灰着的不动；只有「有改动、但有框填错」那样灰着的「保存」点了要拦一下（saveDraft 里 pg.check 标红、晃一下）
+  const barClick = (pg, b) => {
+    const gate = b.dataset.exBar === "save" && !pg.D().saving && dirtyKeys(pg, pg.D()).length > 0;
+    if (b.getAttribute("aria-disabled") !== "true" || gate) b.dataset.exBar === "save" ? saveDraft(pg) : discardDraft(pg);
+  };
   // 登记给外壳的三样（kit.js 第 6 条）：换标签、换子页、刷新、跳页之前，外壳照它们问「有未保存的修改：取消 / 不保存 / 保存」
   const guardOf = pg => ({ dirty: () => (C ? dirtyKeys(pg, pg.D()).length : 0), save: () => saveDraft(pg, true), discard: () => discardDraft(pg) });
 
@@ -454,7 +488,10 @@
     },
   };
   // 这一页的草稿（见「草稿和保存条」）。项名：prefix、alias、pattern、adv:loose、adv:thread、lim:<哪一项>、tpl:<模板>、allow:<玩家名小写>（授了权的才有这一项）
+  // 三个框里第一个填错的（项名），没有是 undefined；gaCheck 拦哪一个、保存条「保存」灰着时悬停说哪一句（GA_PG.why）都用它
+  const gaBad = G => ["prefix", "alias", "pattern"].find(x => gaErr[x](G));
   const GA_PG = { cls: "ex-gai", D: ga, fields: ["prefix", "alias", "lim", "tpl", "allowed", "adv"], check: gaCheck, sync: gaSync, saved: gaSaved,
+    why: G => { const k = gaBad(G); return k ? gaErr[k](G)[1] : ""; },
     items: s => ({ prefix: s.prefix.trim(), alias: aliasList(s.alias).join(), pattern: s.adv.pattern.trim(), "adv:loose": s.adv.loose, "adv:thread": s.adv.thread,
       ...Object.fromEntries(LIMS.map(l => ["lim:" + l.k, s.lim[l.k]])), ...Object.fromEntries(TPL.map(t => ["tpl:" + t.id, !!s.tpl[t.id]])),
       ...Object.fromEntries(s.allowed.map(n => ["allow:" + n.toLowerCase(), true])) }),
@@ -565,7 +602,8 @@
     if (G.res) G.res = judge(G, G.line.trim()); // 上次认过以后，前缀、别名、授权可能在「设置」里改过（没保存的也算）：换回来时照眼下的重认
     return `<section class="ex-col ex-testc"><div class="ex-hd"><span class="ex-t" title="${esc(TEST_TIP)}">识别测试</span></div>`
       + `<div class="ex-trow"><label class="ex-in mono" data-ex-in="line"><input value="${esc(G.line)}" placeholder="${esc(SAMPLE)}" spellcheck="false" autocomplete="off" aria-label="一行服务器日志"><span class="ex-msg"></span></label>`
-      + `<button type="button" class="ex-btn big" data-ex-act="sample" title="填入一行 Forge 格式的玩家聊天日志">填入示例</button><button type="button" class="ex-btn big pri" data-ex-act="run"><i data-ic="search"></i>识别</button></div>`
+      + `<button type="button" class="ex-btn big" data-ex-act="sample" title="填入一行 Forge 格式的玩家聊天日志">填入示例</button>`
+      + `<button type="button" class="ex-btn big pri" data-ex-act="run"${runErr(G, G.line) ? ` aria-disabled="true" title="${esc(runErr(G, G.line)[2])}"` : ""}><i data-ic="search"></i>识别</button></div>`
       + `<div class="ex-lw" data-lw="res"><div class="list ex-res" data-k="res">${G.res ? resHTML(G.res) : ""}</div><span class="thumb"></span></div></section>`
       // 高级识别：两个开关放在栏的标题行右边（同「玩家」页白名单的开关在栏头），下面自定义正则
       + `<section class="ex-col ex-advc"><div class="ex-hd"><span class="ex-t" title="无法识别聊天日志时可调整以下选项；修改后上方已测试的日志会立即按新规则重新识别">高级识别</span><span class="ex-sp"></span>`
@@ -679,13 +717,19 @@
     h.online = !!h.player && has(C.online || [], h.player); h.authorized = !!h.player && has(G.allowed, h.player); h.result = describe(h, G);
     return h;
   }
+  // 「识别」能不能点：日志那一行空着、自定义正则填错时不行，返回 [哪个框, 短话, 悬停里的整句]；只看状态、不动页面，runTest 拦不拦也用它。
+  // 11-29 晚作者定表单里填错的也照规范第九节：这两种时「识别」看着灰、悬停说原因，点了（或回车）照旧由 runTest 就地拦下，不标 data-hold
+  const runErr = (G, line) => (!line.trim() ? ["line", "请粘贴一行日志", "请粘贴一行日志"] : gaErr.pattern(G) ? ["pattern", ...gaErr.pattern(G)] : null);
+  function paintRun(r) {
+    const b = $("[data-ex-act=run]", r), inp = $("[data-ex-in=line] input", r); if (!b || !inp) return;
+    const e = runErr(ga(), inp.value); if (e) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled"); setTip(b, e ? e[2] : "");
+  }
   function runTest(r, quiet) {
     const G = ga(), box = $("[data-ex-in=line]", r); if (!box) return;
     G.line = $("input", box).value;
-    const line = G.line.trim(), out = $("[data-k=res]", r), w = $("[data-lw=res]", r), fit = () => repaint(w);
-    if (!line) { if (!quiet) bad(box, "请粘贴一行日志"); if (G.res) { G.res = null; swapIn(out, "", 1, "Y", fit); } return; }
-    const pe = gaErr.pattern(G); // 自定义正则填错了：先指出来，不拿错的去认（跟着改动悄悄重认时，等它填对再认）
-    if (pe) { if (!quiet) bad($("[data-ex-in=pattern]", r), ...pe); return; }
+    const line = G.line.trim(), out = $("[data-k=res]", r), w = $("[data-lw=res]", r), fit = () => repaint(w), e = runErr(G, line);
+    if (e?.[0] === "line") { if (!quiet) bad(box, e[1]); if (G.res) { G.res = null; swapIn(out, "", 1, "Y", fit); } return; }
+    if (e) { if (!quiet) bad($("[data-ex-in=pattern]", r), e[1], e[2]); return; } // 自定义正则填错了：先指出来，不拿错的去认（跟着改动悄悄重认时，等它填对再认）
     const h = judge(G, line);
     const first = !G.res; G.res = h;
     if (first) { out.innerHTML = resHTML(h); hy(out); fit(); [...out.children].forEach((c, i) => c.animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, delay: i * 22, easing: E_OUT, fill: "backwards" })); }
@@ -701,6 +745,7 @@
     if (/[^\x21-\x7e]|[<>]/.test(n)) return ["格式无效", "玩家名仅支持英文字母、数字及半角符号（不含中文、空格和 < >）"];
     return null;
   };
+  IN_ERR.allow = v => nameErr(v.trim()); // 按名称授权那个框的 ＋（addAllowed 拦的也是 nameErr），见 paintInBtn
 
   // ---- 挂上去 ----
   function gaMount(ctx) {
@@ -711,7 +756,7 @@
     r.addEventListener("click", gaClick); r.addEventListener("keydown", gaKey); r.addEventListener("input", onInput); r.addEventListener("input", gaInput);
   }
   // 每次画出新的一段（挂上去、换分段）都跑：细滚动条、截断的名字、步进接上就地打字、总开关关着时蒙上、未保存的小点。步进要先接好再蒙（蒙的时候把能点的都设成 inert）
-  const gaPane = r => { bars(r); fitNames(r); gaNums(r); gaOff(r); paintDraft(GA_PG, r); };
+  const gaPane = r => { bars(r); fitNames(r); gaNums(r); gaOff(r); paintDraft(GA_PG, r); paintRun(r); };
   const gaOff = r => { const G = ga(); paintOff(r, !G.on && G.seg === "set", "游戏内 AI 未开启，开启后才能修改"); };
   const paintCount = (r, k, text) => { const el = $(`[data-k=${k}]`, r); if (el && el.textContent !== text) swapIn(el, esc(text), 1); };
   // 限流的步进：只换中间的字、两头灰不灰（token 那一项的估价在悬停里，跟着换）
@@ -742,8 +787,9 @@
   // 进草稿的三个框：边打边进草稿；正则改了、上面有识别结果时，停手 0.18 秒照新的重认
   function gaInput(e) {
     const r = e.currentTarget, G = ga(), k = e.target.closest?.(".ex-in")?.dataset.exIn;
+    if (k === "line") { paintRun(r); return; } // 日志那一行不进草稿，只管「识别」灰不灰
     if (k === "prefix" || k === "alias") G[k] = e.target.value;
-    else if (k === "pattern") { G.adv.pattern = e.target.value; clearTimeout(G.patT); G.patT = setTimeout(() => { if (r.isConnected && G.res) runTest(r, true); }, 180); }
+    else if (k === "pattern") { G.adv.pattern = e.target.value; clearTimeout(G.patT); G.patT = setTimeout(() => { if (r.isConnected && G.res) runTest(r, true); }, 180); paintRun(r); }
     else return;
     paintDraft(GA_PG, r);
   }
@@ -773,7 +819,7 @@
     if (a) {
       const act = a.dataset.exAct;
       if (act === "wlOn") wlDialog(r);
-      else if (act === "sample") { const inp = $("[data-ex-in=line] input", r); inp.value = SAMPLE; inp.closest(".ex-in").classList.remove("bad"); inp.focus(); }
+      else if (act === "sample") { const inp = $("[data-ex-in=line] input", r); inp.value = SAMPLE; inp.closest(".ex-in").classList.remove("bad"); inp.focus(); paintRun(r); }
       else if (act === "run") runTest(r);
       // aiset：去「设置 → AI」，草图里没有那一页，不跳
     }
@@ -790,7 +836,7 @@
   }
   // 保存前查那三个框（GA_PG.check）：有填错的就拦下，框标红、晃一下、说原因；框不在眼下这一段（正则在「识别测试」，前缀、别名在「设置」）就先换过去
   function gaCheck(r, G) {
-    const k = ["prefix", "alias", "pattern"].find(x => gaErr[x](G)); if (!k) return true;
+    const k = gaBad(G); if (!k) return true;
     const seg = k === "pattern" ? "test" : "set", show = () => bad($(`[data-ex-in=${k}]`, r), ...gaErr[k](G));
     if (!r) return false;
     if (G.seg === seg) show(); else goSeg(r, G, seg, gaView, x => { gaPane(x); show(); });
@@ -813,6 +859,7 @@
     paintCount(r, "nAllow", String(G.allowed.length || ""));
     paintWl(r);
     ["loose", "thread"].forEach(k => setTgl($(`[data-ex-tg=${k}]`, r), G.adv[k]));
+    paintRun(r); // 正则换回存过的：「识别」灰不灰跟着变
     if (G.res) runTest(r, true);
   }
   // 存好以后（GA_PG.saved）：页头开关的说明里写着生效中的前缀，跟着换
@@ -835,10 +882,10 @@
     else rowOut(slot.firstElementChild, () => repaint($("[data-lw=auth]", r)));
   }
   function addAllowed(r, box) {
-    const G = ga(), inp = $("input", box), n = inp.value.trim(), err = nameErr(n);
+    const G = ga(), inp = $("input", box), n = inp.value.trim(), err = IN_ERR.allow(n);
     if (err) return bad(box, err[0], err[1]);
-    if (has(G.allowed, n)) { flash($$(".ex-pr", r).find(x => same(x.dataset.name, n))); inp.value = ""; box.classList.remove("has"); return; }
-    inp.value = ""; box.classList.remove("has");
+    if (has(G.allowed, n)) { flash($$(".ex-pr", r).find(x => same(x.dataset.name, n))); inp.value = ""; box.classList.remove("has"); paintInBtn(box); return; }
+    inp.value = ""; box.classList.remove("has"); paintInBtn(box); // 框清空了：＋ 跟着灰回去
     let p = G.players.find(x => same(x.name, n));
     if (!p) { // 列表里没有的人（还没进过服的好友）：加在最后，从下面淡进来。extra：只因为按名字授权才列出来的，放弃修改、或最后没授权就存了，这一行撤掉
       p = { name: n, online: false, wl: false, op: false, seen: false, extra: true }; G.players.push(p);
@@ -1172,11 +1219,14 @@
     chip.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(16px)" }], { duration: 180, easing: E_IN, fill: "forwards" }).onfinish = () => { chip.remove(); done?.(); };
   }
   const entityOK = id => id.length <= 100 && /^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$/.test(id); // 同 companion.js
+  // 禁止攻击的生物那个框的 ＋：空着、ID 写法不对时灰着（见 paintInBtn），addDeny 拦的也是这两样
+  IN_ERR.deny = v => { const raw = v.trim();
+    return !raw ? ["请填写生物 ID"] : entityOK(raw) ? null : ["格式无效", `「${raw}」不是有效的生物 ID（仅支持小写字母、数字及 _ . - / :，如 minecraft:villager）`]; };
   function addDeny(r, box) {
-    const D = cp(), inp = $("input", box), raw = inp.value.trim(); if (!raw) return bad(box, "请填写生物 ID");
-    if (!entityOK(raw)) return bad(box, "格式无效", `「${raw}」不是有效的生物 ID（仅支持小写字母、数字及 _ . - / :，如 minecraft:villager）`);
+    const D = cp(), inp = $("input", box), raw = inp.value.trim(), err = IN_ERR.deny(raw);
+    if (err) return bad(box, ...err);
     const id = raw.includes(":") ? raw : "minecraft:" + raw; // 没写命名空间的按原版的算（NormalizeEntityID）
-    inp.value = ""; box.classList.remove("has");
+    inp.value = ""; box.classList.remove("has"); paintInBtn(box); // 框清空了：＋ 跟着灰回去
     const w = $("[data-lw=deny]", r), list = $(".list", w);
     if (D.deny.includes(id)) { flash($(`.ex-chip[data-id="${CSS.escape(id)}"]`, list)); return; }
     D.deny.push(id); list.insertAdjacentHTML("beforeend", denyChip(id)); rowIn(list.lastElementChild); noneOf(w);
@@ -1205,8 +1255,16 @@
     if (/[\s@＠/／、:：,，<>"\\§]/.test(n) || /[\u0000-\u001f]/.test(n)) return ["含禁用字符", "名称不可包含空格、@、/、顿号、冒号、逗号、< > \" \\ §（聊天中需通过「@伙伴名」呼叫）"];
     return null;
   };
+  // 「刷出」能不能点：返回 [哪个框, 短话, 悬停里的整句]，没问题返回 null。只看框里的字，onOk 拦不拦、「刷出」灰不灰（ask 的 why）都用它
+  const spawnErr = (D, n, owner) => {
+    const err = compNameErr(n); if (err) return ["sname", ...err];
+    if (D.comps.some(c => same(c.name, n))) return ["sname", "名称重复", `已存在名为「${n}」的伙伴`];
+    if (owner && !/^[A-Za-z0-9_.]{1,20}$/.test(owner)) return ["owner", "格式无效", "主人游戏名仅支持 1～20 个字母、数字、_ 及 ."];
+    return null;
+  };
   function spawnDialog(r) {
     const D = cp(), on = C.online || [];
+    const val = (mk, k) => $(`[data-ex-in=${k}] input`, mk).value.trim();
     let near = "";
     const body = `<div class="ex-fgrid">`
       + fld("名字", "玩家在聊天中通过「@伙伴名」呼叫该伙伴", `<label class="ex-in" data-ex-in="sname"><input maxlength="16" placeholder="如 小方" spellcheck="false" autocomplete="off" aria-label="名字"><span class="ex-msg"></span></label>`)
@@ -1214,16 +1272,15 @@
         + (on.length ? `<div class="ex-picks">${on.map(n => `<button type="button" class="ex-pk" data-pk="${esc(n)}" title="填入「主人」">${esc(n)}</button>`).join("")}</div>` : ""))
       + fld("出生位置", "也可指定出生在某位在线玩家身旁", ddField("near", "主人身旁", "出生位置")) + `</div>`;
     ask({ ic: "exBot", tone: "acc", title: "刷出伙伴", tip: "伙伴默认出生在主人身旁（主人离线时出生在世界出生点），也可指定出生在某位在线玩家身旁。\n伙伴不占用在线玩家名额，也不显示在 Tab 列表中。", body, ok: "刷出", w: 420, focusInput: true,
+      why: mk => spawnErr(D, val(mk, "sname"), val(mk, "owner"))?.[2] || "",
       setup: mk => mk.addEventListener("click", e => {
-        const pk = e.target.closest("[data-pk]"); if (pk) { const i = $("[data-ex-in=owner] input", mk); i.value = pk.dataset.pk; i.closest(".ex-in").classList.remove("bad"); i.focus(); return; }
+        const pk = e.target.closest("[data-pk]"); if (pk) { const i = $("[data-ex-in=owner] input", mk); i.value = pk.dataset.pk; i.closest(".ex-in").classList.remove("bad"); i.focus(); mk._paintOk?.(); return; }
         const f = e.target.closest("[data-ex-dd=near]");
         if (f) openDD(f, [{ v: "", l: "主人身旁" }, ...on.map(n => ({ v: n, l: `${n} 身旁` }))], near, v => { near = v; swapIn($("span", f), esc(v ? `${v} 身旁` : "主人身旁"), 1); });
       }),
       onOk: mk => {
-        const nb = $("[data-ex-in=sname]", mk), ob = $("[data-ex-in=owner]", mk), n = $("input", nb).value.trim(), owner = $("input", ob).value.trim();
-        const err = compNameErr(n); if (err) { bad(nb, err[0], err[1]); return false; }
-        if (D.comps.some(c => same(c.name, n))) { bad(nb, "名称重复", `已存在名为「${n}」的伙伴`); return false; }
-        if (owner && !/^[A-Za-z0-9_.]{1,20}$/.test(owner)) { bad(ob, "格式无效", "主人游戏名仅支持 1～20 个字母、数字、_ 及 ."); return false; }
+        const n = val(mk, "sname"), owner = val(mk, "owner"), err = spawnErr(D, n, owner);
+        if (err) { bad($(`[data-ex-in=${err[0]}]`, mk), err[1], err[2]); return false; }
         const c = { id: D.nextId++, name: n, owner, state: "starting", hp: 20, max: 20, dim: "minecraft:overworld", xyz: near === "Alex" ? [14, 64, 201] : [-86, 71, 259], task: null, last: null };
         D.comps.push(c);
         const w = $("[data-lw=comps]", r), list = w && $(".list", w);
@@ -1258,27 +1315,32 @@
       + fld("维度", "", ddField("dim", dimLabel(dim), "维度"))
       + `<div class="ex-dimid${dim ? "" : " on"}">${fld("维度 ID", "模组维度需填写完整 ID", `<label class="ex-in mono" data-ex-in="dimid"><input value="${dim ? "" : esc(cur.dim)}" placeholder="如 twilightforest:twilight_forest" spellcheck="false" autocomplete="off" aria-label="维度 ID"><span class="ex-msg"></span></label>`)}</div>`
       + `<div class="ex-full">${fld("角 1", "", xyz("a", cur.min))}</div><div class="ex-full">${fld("角 2", "", xyz("b", cur.max))}</div></div>`;
+    // 能不能提交：返回 [哪个框, 短话, 悬停里的整句]，没问题返回 null。只看框里的字和选的维度，onOk 拦不拦、主键灰不灰（ask 的 why）都用它
+    const zoneErr = mk => {
+      const q = k => $(`[data-ex-in=${k}] input`, mk).value, n = q("zname").trim();
+      if (!/^[A-Za-z0-9_-]{1,32}$/.test(n)) return ["zname", "格式无效", "名称仅支持 1～32 个字母、数字、_ 及 -"];
+      if (D.zones.some(x => same(x.name, n) && (!z || x.name !== z.name))) return ["zname", "名称重复", `已存在名为「${n}」的区域`];
+      const d = dim || q("dimid").trim();
+      if (!(d.length <= 100 && /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(d))) return ["dimid", "需填写完整 ID", "维度需填写完整 ID，如 minecraft:overworld"];
+      for (const id of ["a", "b"]) for (const k of ["x", "y", "z"]) { const er = coordErr(k, q(id + k)); if (er) return [id + k, "", `${id === "a" ? "角 1" : "角 2"} 的 ${k}：${er}`]; }
+      return null;
+    };
     ask({ ic: "exPick", tone: "acc", title: z ? `编辑禁挖区域「${esc(z.name)}」` : "添加禁挖区域", ok: z ? "确定" : "添加", w: 460, focusInput: true,
       tip: "填写区域对角两端的方块坐标（含端点），例如基地东北角与西南角。若不确定 y 范围，可填 -64 至 320 覆盖全部高度。", body,
+      why: mk => zoneErr(mk)?.[2] || "",
       setup: mk => mk.addEventListener("click", e => {
         const f = e.target.closest("[data-ex-dd=dim]"); if (!f) return;
         openDD(f, [...DIMS.map(([v, l]) => ({ v, l: `${l}（${v}）` })), { v: "", l: "其他（模组维度）" }], dim, v => {
           dim = v; swapIn($("span", f), esc(dimLabel(v)), 1);
           $(".ex-dimid", mk).classList.toggle("on", !v); if (!v) setTimeout(() => $("[data-ex-in=dimid] input", mk).focus(), 60);
+          mk._paintOk?.(); // 换成「其他」要填维度 ID，换回原版的就不用：主键灰不灰跟着变
         });
       }),
       onOk: mk => {
-        const q = k => $(`[data-ex-in=${k}]`, mk), n = $("input", q("zname")).value.trim();
-        if (!/^[A-Za-z0-9_-]{1,32}$/.test(n)) { bad(q("zname"), "格式无效", "名称仅支持 1～32 个字母、数字、_ 及 -"); return false; }
-        if (D.zones.some(x => same(x.name, n) && (!z || x.name !== z.name))) { bad(q("zname"), "名称重复", `已存在名为「${n}」的区域`); return false; }
-        const d = dim || $("input", q("dimid")).value.trim();
-        if (!(d.length <= 100 && /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(d))) { bad(q("dimid"), "需填写完整 ID", "维度需填写完整 ID，如 minecraft:overworld"); return false; }
-        const pts = [];
-        for (const id of ["a", "b"]) {
-          const c = [];
-          for (const k of ["x", "y", "z"]) { const b = q(id + k), v = $("input", b).value, er = coordErr(k, v); if (er) { bad(b, "", `${id === "a" ? "角 1" : "角 2"} 的 ${k}：${er}`); return false; } c.push(+v.trim()); }
-          pts.push(c);
-        }
+        const q = k => $(`[data-ex-in=${k}]`, mk), err = zoneErr(mk);
+        if (err) { bad(q(err[0]), err[1], err[2]); return false; }
+        const n = $("input", q("zname")).value.trim(), d = dim || $("input", q("dimid")).value.trim();
+        const pts = ["a", "b"].map(id => ["x", "y", "z"].map(k => +$("input", q(id + k)).value.trim()));
         const nz = { id: z ? z.id : D.nextZone++, name: n, dim: d, min: pts[0], max: pts[1] }, w = $("[data-lw=zones]", r), list = w && $(".list", w);
         if (z) { // 编辑：只换那一行
           D.zones = D.zones.map(x => x === z ? nz : x);
@@ -1660,8 +1722,8 @@
       + saveIn({ key: "vh", val: M.voice.host, ph: "如 frp-abc.example.com:34567（留空清除）", mono: true, max: 200, label: "voice_host" }), p => {
       const inp = $("input", p); inp.focus(); inp.select();
       const save = () => {
-        const box = $(".ex-in", p), v = inp.value.trim();
-        if (v && !/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(v)) return bad(box, "格式无效", "voice_host 需为「主机名」或「主机名:端口」格式");
+        const box = $(".ex-in", p), v = inp.value.trim(), err = IN_ERR.vh(v);
+        if (err) return bad(box, ...err);
         M.voice.host = v; savedOK(box); paintCheck(r, "remote");
         setTip($("[data-ex-act=copyGuide]", r), "复制发给好友的说明：\n" + guideMU(M));
         setTimeout(closePop, 500);
@@ -1670,13 +1732,20 @@
       p.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); if ($(".ex-in", p).classList.contains("dirty")) save(); } });
     });
   }
-  // 我在游戏里的名字：同 music.js 的 checkNames；存了以后听众那一栏跟着变
-  function saveExclude(r, box) {
-    const M = mu(), v = $("input", box).value;
+  // voice_host、我在游戏里的名字这两个框的保存：改过了、但写法不对时灰着（见 paintInBtn），下面两个保存拦的也是同一个
+  IN_ERR.vh = v => (v.trim() && !/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(v.trim()) ? ["格式无效", "voice_host 需为「主机名」或「主机名:端口」格式"] : null);
+  // 我在游戏里的名字：同 music.js 的 checkNames
+  IN_ERR.exclude = v => {
     for (const n of v.split(/[,，;；\s]+/).filter(Boolean)) {
-      if ([...n].length > 36) return bad(box, "名称过长", `「${n.slice(0, 12)}…」超出限制，每个名称最多 36 个字符`);
-      if (/[\\=#!:\u0000-\u001f]/.test(n)) return bad(box, "含禁用字符", `「${n}」包含不支持的字符（\\ = # ! :）`);
+      if ([...n].length > 36) return ["名称过长", `「${n.slice(0, 12)}…」超出限制，每个名称最多 36 个字符`];
+      if (/[\\=#!:\u0000-\u001f]/.test(n)) return ["含禁用字符", `「${n}」包含不支持的字符（\\ = # ! :）`];
     }
+    return null;
+  };
+  // 存了以后听众那一栏跟着变
+  function saveExclude(r, box) {
+    const M = mu(), v = $("input", box).value, err = IN_ERR.exclude(v);
+    if (err) return bad(box, ...err);
     M.exclude = v.trim(); $("input", box).value = M.exclude; savedOK(box);
     if (listeners(M)) paintGroups(r);
     if (M.live && M.live.phase === "live") swapIn($("[data-k=lis]", r), esc(lisText(M)), 1);

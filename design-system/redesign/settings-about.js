@@ -35,6 +35,7 @@
 //     5. 「Webhook 事件推送（选填）」，从「通知与集成」搬来：名字一行（程序页顶那句、那一行的说明进它的悬停），下面地址框占满栏宽（等宽字），
 //        框里右边一颗保存（同详情页「扩展」单字段的框：没改时灰着，改过了亮起来，回车也能存，存好了换成勾 1.2 秒，不弹提示）。
 //        后端不收的照规范第七节「反馈」就地拦下：框标红、晃一下、光标落过去，保存的位置换成一句短的红字，后端的原话进悬停。
+//        11-29 晚起（规范第九节「表单里填错的」）：这几道草图里照后端先查，写法不对时保存先就灰着、悬停说那句原话，点了照旧拦下（见 hookErr）。
 //     6. 最下面一颗「退出 MineDeck」贴底（危险色浅底红字，同首页大卡的停止），点了是确认框，确认了整窗口一层「正在停止服务器并退出」（同共用件页的整页状态）。
 //   · 右栏「关于」：程序那段字一条一块，原文照留（字体许可、AGPL、Mojang 声明是义务，不收进悬停）；外链只放图标（规范第十节），地址在悬停里。
 // 任务单要的、程序没有的两种状态（要改后端，写进清单）：「正在下载」「下载好了等重启」。有服务器开着时点「重启并更新」：程序是拒绝，
@@ -109,18 +110,31 @@
   function maskOf(u) { if (!u) return ""; try { const p = new URL(u); return p.protocol + "//" + p.host + "/" + MASK; } catch { return MASK; } }
   const hookDirty = () => !!N && N.draft !== null && N.draft !== N.saved;
   const hookBox = () => root()?.querySelector(".sab-in");
+  // 地址填得对不对（照后端 appops.go 那几道，见 saveHook）：返回 [框里的短话, 悬停里的整句]，没问题返回 null。只看字、不动页面，
+  // saveHook 拦不拦、保存灰不灰都用它
+  function hookErr(u) {
+    if (N.lan && u.includes(MASK)) return ["请填写完整地址", "地址中的 *** 为隐藏部分，修改时请重新填写完整地址"];
+    if (u && !/^https?:\/\//.test(u)) return ["需以 http(s):// 开头", "Webhook 地址需以 http(s):// 开头"];
+    if (u && (!hostOf(u) || /\s/.test(hostOf(u)))) return ["地址格式无效", "Webhook 地址格式无效，请按 https://主机名/路径 格式填写"];
+    return null;
+  }
+  // 11-29 晚作者定：表单里填错的也照规范第九节「条件没满足的键」——改过了、但地址写法不对时保存看着灰（同没改时的淡色）、悬停说原因，
+  // 点了（或回车）照旧由 saveHook 就地拦下（框标红、晃一下、光标落过去，保存的位置换成一句红字）。没改时照旧 disabled、点了没反应
+  const hookWhy = () => (hookDirty() ? hookErr((N.draft ?? "").trim()) : null);
   function hookHTML() {
-    const v = N.draft ?? N.saved, dirty = hookDirty();
+    const v = N.draft ?? N.saved, dirty = hookDirty(), err = hookWhy();
     return `<div class="sab-f"><div class="sab-lb"><span title="${esc(HOOK_TIP + (N.lan ? HOOK_TIP_LAN : ""))}">Webhook 事件推送（选填）</span></div>`
       + `<label class="sab-in${dirty ? " dirty" : ""}"><input value="${esc(v)}" placeholder="https://example.com/hook（留空关闭）" spellcheck="false" autocomplete="off" aria-label="Webhook 地址">`
-      + `<span class="sab-ie"></span><button type="button" class="sab-ib" data-sab="hook" title="保存"${dirty ? "" : " disabled"}><i data-ic="save"></i></button></label></div>`;
+      + `<span class="sab-ie"></span><button type="button" class="sab-ib" data-sab="hook" aria-label="保存" title="${esc(err ? err[1] : "保存")}"${!dirty ? " disabled" : err ? ` aria-disabled="true"` : ""}><i data-ic="save"></i></button></label></div>`;
   }
   function paintHook() {
     const box = hookBox(); if (!box) return;
-    const dirty = hookDirty(), b = box.querySelector(".sab-ib");
+    const dirty = hookDirty(), b = box.querySelector(".sab-ib"), err = hookWhy();
     box.classList.remove("bad"); box.classList.toggle("dirty", dirty);
     if (dirty) untick(b); // 勾还没收、又改了：马上换回保存
     b.disabled = !dirty;
+    if (err) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled");
+    setTip(b, err ? err[1] : "保存");
   }
   // 存好了：保存图标换成勾 1.2 秒（规范第七节）
   function tick(b) {
@@ -148,9 +162,7 @@
     const box = hookBox(); if (!box) return true;
     const inp = box.querySelector("input"), u = inp.value.trim();
     if (N.draft === null || inp.value === N.saved) return true; // 没改：保存灰着，回车也不存（同 bindSaveInput）
-    if (N.lan && u.includes(MASK)) { hookBad(box, "请填写完整地址", "地址中的 *** 为隐藏部分，修改时请重新填写完整地址"); return false; }
-    if (u && !/^https?:\/\//.test(u)) { hookBad(box, "需以 http(s):// 开头", "Webhook 地址需以 http(s):// 开头"); return false; }
-    if (u && (!hostOf(u) || /\s/.test(hostOf(u)))) { hookBad(box, "地址格式无效", "Webhook 地址格式无效，请按 https://主机名/路径 格式填写"); return false; }
+    const err = hookErr(u); if (err) { hookBad(box, ...err); return false; }
     N.saved = N.lan ? maskOf(u) : u; N.draft = null; // 存空的就是关掉推送（程序提示「已关闭 Webhook 推送」，这里框空着、占位字写着「留空关闭」）
     if (inp.value !== N.saved) inp.value = N.saved;
     const b = box.querySelector(".sab-ib");

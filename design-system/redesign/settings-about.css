@@ -90,8 +90,10 @@
           transition: background .15s, color .15s, opacity .15s; }
 .sab-ib .ico { width: 15px; height: 15px; }
 .sab-ib:disabled { opacity: .55; cursor: default; }
-.sab-ib:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-.sab-in.dirty .sab-ib { color: var(--accent-text); }
+.sab-ib:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--hover); color: var(--text); }
+.sab-in.dirty .sab-ib:not([aria-disabled="true"]) { color: var(--accent-text); }
+/* 11-29 晚：改过了、但地址写法不对时保存灰着也能点，点了框标红、晃一下（规范第九节「表单里填错的」）；灰得同上面没改时的样子 */
+.sab-ib[aria-disabled="true"]:not(.done) { color: var(--faint); opacity: .55; cursor: default; }
 .sab-ib.done, .sab-ib.done:disabled { color: var(--success-text); opacity: 1; }
 .sab-ie { display: none; flex: none; padding-right: 7px; font-size: 12px; color: var(--danger-text); white-space: nowrap; cursor: default; }
 .sab-in.bad { border-color: color-mix(in srgb, var(--danger-text) 70%, var(--border)); }

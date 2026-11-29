@@ -179,7 +179,11 @@
 .ex-in .ex-save, .ex-in .ex-plus { color: var(--faint); }
 .ex-in .ex-save:disabled { opacity: .55; cursor: default; }
 .ex-in .ex-save:disabled:hover { background: none; }
-.ex-in.dirty .ex-save, .ex-in.has .ex-plus { color: var(--accent-text); opacity: 1; }
+.ex-in.dirty .ex-save:not([aria-disabled="true"]), .ex-in.has .ex-plus:not([aria-disabled="true"]) { color: var(--accent-text); opacity: 1; }
+/* 11-29 晚：空着（＋ 的框）、填错时 ＋ 和保存灰着也能点，点了框标红、晃一下（规范第九节「表单里填错的」）。灰得同原来的样子：
+   ＋ 同空着时那颗淡色的，保存同没改时 disabled 的那颗；悬停不出底色 */
+.ex-in .ex-plus[aria-disabled="true"], .ex-in .ex-plus[aria-disabled="true"]:hover { color: var(--faint); background: none; cursor: default; }
+.ex-in .ex-save[aria-disabled="true"]:not(.done), .ex-in .ex-save[aria-disabled="true"]:not(.done):hover { color: var(--faint); background: none; opacity: .55; cursor: default; }
 .ex-in .ex-save.done { color: var(--success-text); opacity: 1; }
 .ex-msg { display: none; flex: none; padding-right: 7px; font-size: 12px; color: var(--danger-text); white-space: nowrap; cursor: default; }
 .ex-in.bad { border-color: color-mix(in srgb, var(--danger-text) 70%, var(--border)); }
@@ -461,6 +465,10 @@
 .ex-b.dgr:hover { background: var(--danger-solid-hov); }
 .ex-b.acc { background: var(--accent-solid); color: var(--on-accent); border-color: transparent; font-weight: 600; }
 .ex-b.acc:hover { background: var(--accent-solid-hov); }
+/* 11-29 晚：表单弹窗（刷出伙伴、禁挖区域）有框空着、填错时主键灰着也能点，点了那个框标红、晃一下、栏底一行红字（规范第九节「表单里填错的」）；
+   灰得同共用件页弹窗里灰着的主键（commons.html .b[aria-disabled]） */
+.ex-b[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.ex-b.acc[aria-disabled="true"]:hover { background: var(--accent-solid); }
 .ex-b.fk { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* 弹窗里的表单：字 + 6 + 框 40，两栏时栏间 10、行间 12 */
 .ex-fgrid { display: grid; gap: 12px; }

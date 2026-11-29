@@ -301,9 +301,11 @@
   const countHTML = () => `<span class="k">手动</span>${dat().backups.filter(b => !isSched(b)).length}<small> / ${keepN()}</small>`;
   // 「自动备份」开关：有定时备份就是开着。开 = 照预设加一条，关 = 定时备份都拿掉（程序没有「停用」，只能增删）；说明进悬停。
   // 每天定时的备份服务器停着也照做（detail-tasks.js 开头），所以不写「服务器未运行时不执行」（11-29 改掉了原来那句）
-  const autoTip = n => n ? `关闭后移除${n > 1 ? `全部 ${n} 条` : ""}定时备份，已有的备份不受影响`
+  // 末尾一句（11-29 晚作者定，自动备份维持每天 04:00）：要更勤的去「定时任务」加「每小时存档」那颗预设；已经有每隔多久的定时备份时不再说
+  const autoTip = n => (n ? `关闭后移除${n > 1 ? `全部 ${n} 条` : ""}定时备份，已有的备份不受影响`
     : `开启后${whenText(AUTO)} 自动备份一次存档，时刻可在「定时任务」中修改。定时备份保留最近 ${skeepN()} 份（约为最近 ${span(skeepN() * 1440)}，所有服务器共用），`
-      + "超出时自动删除最旧的定时备份；手动备份单独计数，不受影响";
+      + "超出时自动删除最旧的定时备份；手动备份单独计数，不受影响")
+    + (dat().scheds.some(s => s.every) ? "" : "。如需更频繁地备份，可在「定时任务」中添加「每小时存档」");
   function autoSw() {
     const n = dat().scheds.length;
     return `<button type="button" class="wd-tg${n ? " on" : ""}" data-wd-act="auto" role="switch" aria-checked="${n > 0}" title="${esc(autoTip(n))}"><span class="wd-sw"></span><span class="t">自动备份</span></button>`;

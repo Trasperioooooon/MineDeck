@@ -14,7 +14,7 @@
 //   · 每人「OP」改成一颗王冠：是管理员时填实、强调色，点了取消；不是时空心淡色，点了设为管理员（程序只能设、不显示是不是）；「踢」换成图标。
 //     名单里的 × 平时藏着、悬停那一行才出来（同向导的待装清单），在线玩家那两颗一直在。图标按钮的字都进悬停（规范第十节）。
 //   · 加名字：回车或点框里的 ＋。名字照程序的规矩（mclog.ValidName：1~16 位字母、数字、下划线），不合法时框标红、晃一下（0.36 秒），
-//     ＋ 的位置换成红字「玩家名不合法」；已经在名单里的不重复加，那一行闪一下。新加的从下面淡进来、名单滚到底；拿掉的往右划 32 像素淡掉再收起（规范第七节）。
+//     ＋ 的位置换成红字「玩家名不合法」（11-29 晚起空着、不合法时 ＋ 先就灰着、悬停说原因，空着点了红字是「请输入玩家名」）；已经在名单里的不重复加，那一行闪一下。新加的从下面淡进来、名单滚到底；拿掉的往右划 32 像素淡掉再收起（规范第七节）。
 //   · 程序每做一件事在右上角出一条提示（「已把 X 加入白名单」，开着时还带「名单文件稍后由服务器刷新」）；这里名单自己就变了，不再另出提示。
 //   · 停着、启动中时没有在线的人，在线那一栏是程序的原话「暂无玩家在线」；踢人只出现在在线的人那一行，所以没有要灰掉的踢人键（写进了汇报，等作者定）。
 //     别的（加、删、设管理员、封、解封、白名单开关）照程序，三种状态都能用。
@@ -80,8 +80,14 @@
   const rowOf = (k, n) => k === "online" ? onlineRow(n) : listRow(k, n);
   const listBox = (k, none) => `<div class="pl-lw${P[k].length ? "" : " is-none"}" data-pl-lw="${k}"><div class="list">${P[k].map(n => rowOf(k, n)).join("")}</div>`
     + `<span class="thumb"></span><div class="pl-none">${none}</div></div>`;
+  // 11-29 晚作者定：表单里填错的也照规范第九节「条件没满足的键」——框里空着、名字不合法时 ＋ 看着灰（淡色，同原来空着时的样子）、悬停说原因，
+  // 点了（或回车）照旧由 submit 就地拦下：框标红、晃一下、光标落过去，＋ 的位置换成一句红字；不标 data-hold（标了 kit.js 会截走这一下）。
+  // 原来空着点 ＋ 只把光标放进框里，现在也照「必填没填」拦一下，红字是「请输入玩家名」（同「扩展」页按名称授权那个框）
+  const NAME_NEED = "请输入玩家名", NAME_BAD = "玩家名需为 1～16 位字母、数字或下划线";
+  const nameWhy = v => (!v ? NAME_NEED : NAME_OK.test(v) ? "" : NAME_BAD); // 只看框里的字，submit 拦不拦、＋ 灰不灰都用它
   const addBox = k => `<label class="pl-add" data-pl-add="${k}"><input maxlength="16" placeholder="${PH}" autocomplete="off" spellcheck="false" aria-label="${L[k].add}（输入玩家名）">`
-    + `<span class="pl-msg" title="1～16 位字母、数字或下划线">玩家名不合法</span><button type="button" class="pl-ib pl-plus" title="${L[k].add}"><i data-ic="plus"></i></button></label>`;
+    + `<span class="pl-msg" title="1～16 位字母、数字或下划线">玩家名不合法</span>`
+    + `<button type="button" class="pl-ib pl-plus" aria-label="${L[k].add}" aria-disabled="true" title="${NAME_NEED}"><i data-ic="plus"></i></button></label>`;
   function html(ctx) {
     seed(ctx); C = ctx;
     const online = `<section class="pl-col" data-pl-col="online"><div class="pl-hd"><span class="pl-t">在线玩家</span>`
@@ -183,20 +189,30 @@
   }
   const shake = el => el.animate([{ transform: "none" }, { transform: "translateX(-6px)" }, { transform: "translateX(5px)" }, { transform: "translateX(-3px)" }, { transform: "none" }],
     { duration: 360, easing: "cubic-bezier(.3, .7, .2, 1)" });
+  // kit.js 把 title 挪进 data-tip（悬停时才挪），改悬停要两处一起看
+  const setTip = (el, t) => { if ((el.getAttribute("title") ?? el.dataset.tip ?? "") === (t || "")) return; if (t) el.title = t; else el.removeAttribute("title"); delete el.dataset.tip; };
+  // ＋ 灰不灰、悬停说什么：跟着框里的字（见 addBox 上面的说明）；能加时悬停是动作名
+  function paintPlus(box) {
+    const b = box.querySelector(".pl-plus"), why = nameWhy(box.querySelector("input").value.trim());
+    if (why) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled");
+    setTip(b, why || L[box.dataset.plAdd].add);
+  }
   function submit(box) {
-    const inp = box.querySelector("input"), v = inp.value.trim(), k = box.dataset.plAdd;
+    const inp = box.querySelector("input"), v = inp.value.trim(), k = box.dataset.plAdd, why = nameWhy(v);
     inp.focus();
-    if (!v) return;
-    if (!NAME_OK.test(v)) { box.classList.add("bad"); shake(box); return; }
-    inp.value = ""; box.classList.remove("has");
+    if (why) { // 空着是「请输入玩家名」，不合法是「玩家名不合法」（规矩进悬停）
+      const m = box.querySelector(".pl-msg"); m.textContent = v ? "玩家名不合法" : NAME_NEED; setTip(m, v ? "1～16 位字母、数字或下划线" : "");
+      box.classList.add("bad"); shake(box); return;
+    }
+    inp.value = ""; box.classList.remove("has"); paintPlus(box);
     if (k === "ban" && !has(P.ban, v)) confirmAct("ban", v); else act(L[k].addAct, v); // 已经封了的照旧只闪一下，不弹框
   }
 
   // ---- 事件（绑在这一页的根上，换标签时跟着内容一起扔掉） ----
   function onClick(e) {
     const b = e.target.closest("button"); if (!b) return;
+    if (b.classList.contains("pl-plus")) { e.preventDefault(); submit(b.closest(".pl-add")); return; } // 灰着也走 submit：空着、不合法时就地拦一下
     if (b.getAttribute("aria-disabled") === "true") return;
-    if (b.classList.contains("pl-plus")) { e.preventDefault(); submit(b.closest(".pl-add")); return; }
     if (b.classList.contains("pl-tg")) {
       P.wlOn = !P.wlOn; P.wlSet = true; // 程序把 white-list 写进 server.properties，开着时再发 whitelist on / off
       b.classList.toggle("on", P.wlOn); b.setAttribute("aria-checked", P.wlOn); b.title = wlTip(); delete b.dataset.tip;
@@ -220,7 +236,7 @@
   }
   function onInput(e) {
     const box = e.target.closest?.(".pl-add"); if (!box) return;
-    box.classList.remove("bad"); box.classList.toggle("has", !!e.target.value.trim());
+    box.classList.remove("bad"); box.classList.toggle("has", !!e.target.value.trim()); paintPlus(box);
   }
 
   window.DETAIL_TABS.players = { html, mount };
