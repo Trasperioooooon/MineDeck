@@ -66,7 +66,7 @@
 .sai-unit { flex: none; padding-right: 4px; font-size: 12px; color: var(--faint); white-space: nowrap; }
 .sai-msg { display: none; flex: none; padding-right: 7px; font-size: 12px; color: var(--danger-text); white-space: nowrap; cursor: default; }
 .sai-in.bad .sai-msg:not(:empty) { display: block; }
-.sai-in.bad .sai-msg:not(:empty) ~ .sai-ib, .sai-in.bad .sai-unit { display: none; }
+.sai-in.bad .sai-unit { display: none; } /* 11-29 晚：填错时额度框里的保存键不再藏起来，看着灰、点了拦（规范第九节「表单里填错的」） */
 .sai-ib { width: 28px; height: 28px; border-radius: 4px; border: 0; padding: 0; flex: none; display: grid; place-items: center; background: none; color: var(--muted); cursor: pointer;
           transition: background .15s, color .15s, opacity .15s; }
 .sai-ib .ico { width: 15px; height: 15px; }
@@ -77,6 +77,8 @@
 .sai-ib:disabled { opacity: .55; cursor: default; }
 .sai-in.dirty .sai-ib.sv { color: var(--accent-text); }
 .sai-ib.done, .sai-ib.done:disabled { color: var(--success-text); opacity: 1; }
+.sai-ib.sv[aria-disabled="true"] { color: var(--faint); opacity: .55; cursor: not-allowed; }
+.sai-ib.sv[aria-disabled="true"]:hover { background: none; color: var(--faint); }
 /* Key 前缀和地址对不上：框里一个黄色警告（不拦，同程序） */
 .sai-kw { width: 28px; height: 28px; flex: none; display: grid; place-items: center; color: var(--warning-text); cursor: default; }
 .sai-kw .ico { width: 15px; height: 15px; }
@@ -264,6 +266,9 @@
 .sai-b.dgr:hover { background: var(--danger-solid-hov); }
 .sai-b.pri { background: var(--accent-solid); color: var(--on-accent); border-color: transparent; font-weight: 600; }
 .sai-b.pri:hover { background: var(--accent-solid-hov); }
+/* 自填单价的「添加」：必填项空着、有标红的格时看着灰（同引导页灰着的主键：次要按钮的灰底、淡字），还能点，点了第一处不对的描红晃一下 */
+.sai-b.pri[aria-disabled="true"] { background: var(--control); color: var(--muted); border-color: var(--border); opacity: .6; cursor: not-allowed; }
+.sai-b.pri[aria-disabled="true"]:hover { background: var(--control); }
 .sai-b.fk { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* MCP 配置预览：恒深底等宽（同控制台），长了在里面滚 */
 .sai-pre { margin: 12px 0 0; max-height: 240px; overflow: auto; scrollbar-width: none; padding: 12px 14px; border-radius: 10px; background: var(--term-bg); color: var(--term-fg);

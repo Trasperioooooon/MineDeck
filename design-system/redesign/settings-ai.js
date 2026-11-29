@@ -36,6 +36,12 @@
 // 11-29 加（作者要 AI 助手能读用户别的文件，要用户允许或配置成总是允许）：右边「AI 助手」一段多一项「读取本机其他文件」，三档分段「每次询问 / 总是允许 / 不允许」，
 //   默认每次询问（子代理替作者定的）；同这一块别的开关点了就生效，选「总是允许」先确认一次（共用确认框，默认落在「取消」），取消了选中块不动。
 //   草图专用：&read=always|deny 看初始在那一档。助手面板里这几档的样子：assistant.html?st=read&read=…（说明在 assistant.js 的 NOTES 末尾）。
+// 11-29 晚作者定的，这页跟着改了三处：
+//   · 「总是允许」仍挡住存放密钥与密码的文件：确认框改成「以后 AI 读取本机文件不再询问（存放密钥与密码的文件除外）」，「总是允许」那一档的悬停也写上例外。
+//   · 手机等局域网设备、外部 AI（MCP）都不能读本机其他文件：不加开关，只在「读取本机其他文件」的悬停里写明。
+//   · 额度和自填单价照规范第九节「表单里填错的」：额度框边打边查，填的不是不小于 0 的数就地标红、出「需大于等于 0」，框里的保存键看着灰（还能点），
+//     点了、回车，框晃一下、光标落回框里；改对了红收回去、保存键亮起来。自填单价弹窗里格式不对的那一格边打边标红（「无效」），空着的必填项不标红，
+//     只让「添加」看着灰、悬停说第一处的原因；点灰着的「添加」，第一处不对的那一格描红（空着的写「必填」）、晃一下、光标落过去（照这一页原来的就地报错样子）。
 (() => {
   window.SETTINGS_SECS = window.SETTINGS_SECS || {};
   const EASE_IN = "cubic-bezier(.4, 0, 1, 1)", EASE_OUT = "cubic-bezier(.2, .7, .2, 1)", SLIDE = "cubic-bezier(.3, .7, .2, 1)";
@@ -99,9 +105,16 @@
     ];
   })();
   // 读取本机其他文件（11-29 加）：三档，悬停说清每一档；名字的悬停说这一项管什么、不管什么
-  const READS = [["ask", "每次询问", "每次读取前在对话中询问，可选择允许本次、总是允许或拒绝"], ["always", "总是允许", "AI 可直接读取本机任何文件，不再询问"],
+  // 11-29 晚作者定：「总是允许」仍挡住存放密钥和密码的文件；手机等局域网设备上的助手、外部 AI（MCP）都不能读，这里不加开关，只在悬停里写明
+  const READS = [["ask", "每次询问", "每次读取前在对话中询问，可选择允许本次、总是允许或拒绝"],
+    ["always", "总是允许", "AI 读取本机文件时不再询问；存放密钥与密码的文件（MineDeck 的密钥文件、.ssh、浏览器配置、密码库等）始终不读取"],
     ["deny", "不允许", "AI 不读取 MineDeck 文件夹以外的文件，需要时会在回答中说明"]];
-  const READ_TIP = "AI 回答时需要读取 MineDeck 文件夹以外的文件（如客户端日志）时如何处理。MineDeck 文件夹里的服务器日志与配置不受此项限制；读取的内容发送前同样会替换 Windows 用户名、局域网 IP、API Key 与令牌。";
+  const READ_TIP = "AI 回答时需要读取 MineDeck 文件夹以外的文件（如客户端日志）时如何处理。MineDeck 文件夹里的服务器日志与配置不受此项限制；读取的内容发送前同样会替换 Windows 用户名、局域网 IP、API Key 与令牌。"
+    + "\n仅对在本机使用的 AI 助手生效：从手机等局域网设备使用时，以及外部 AI（MCP），均不能读取本机其他文件。";
+  const READ_ALWAYS_BODY = "以后 AI 读取本机文件不再询问（存放密钥与密码的文件除外）。可在此处改回「每次询问」。";
+  // 额度、自填单价填错（11-29 晚作者定，规范第九节「表单里填错的」）：格式不对的就地标红，保存、添加键看着灰、点了那一格描红晃一下、光标落过去
+  const Q_BAD = ["需大于等于 0", "请填写不小于 0 的数值（单位：万 token）"]; // 额度框里的短句、整句（同原来点保存时的那两句）
+  const quotaErr = raw => { raw = raw.trim(); if (raw === "") return ""; const n = +raw; return !(n >= 0) || n > 1e8 ? Q_BAD : ""; };
   const mcpTip = () => (V.mcp ? "已开启。写操作与危险操作需在 MineDeck 中确认后执行。" : "关闭时外部 AI 无法连接 MineDeck；开启时将自动生成访问令牌。"); // 程序还写着工具数，这里没画（不编数）
   const snipLabel = s => /（(HTTP|stdio)）$/.test(s.name) ? s.name : s.name + (s.t === "stdio" ? "（stdio）" : "（HTTP）"); // 同 mcp.js menuLabel
 
@@ -482,13 +495,22 @@
     modal({ ic: "trash", danger: true, title: "清除 API Key？", ok: "清除", body: "清除后 AI 功能将停用，需要时可重新填写。",
       onOk: () => { V.keySet = false; V.test = null; paintAll(true); } });
   }
+  // 额度框的样子跟着框里的字：格式不对就地标红、出短句，保存键看着灰（aria-disabled，还能点，点了拦）；对了照旧，没改动时保存键 disabled（没东西可做，点了没反应）
+  function paintQuota(row) {
+    const id = row.dataset.q, box = row.querySelector(".sai-in"), inp = box.querySelector("input"), b = box.querySelector(".sai-ib"), m = box.querySelector(".sai-msg");
+    const err = quotaErr(inp.value), dirty = V.qd[id] !== undefined && V.qd[id] !== V.quota[id];
+    box.classList.toggle("dirty", dirty); box.classList.toggle("bad", !!err);
+    setText(m, err ? err[0] : ""); setTip(m, err ? err[1] : "");
+    if (err) { b.disabled = false; b.setAttribute("aria-disabled", "true"); setTip(b, err[1]); }
+    else { b.removeAttribute("aria-disabled"); setTip(b, "保存"); if (!b._done) b.disabled = !dirty; }
+  }
   function saveQuota(row) { // 返回存成了没有（填错被拦下是 false）
     const id = row.dataset.q, box = row.querySelector(".sai-in"), inp = box.querySelector("input"), b = box.querySelector(".sai-ib"), raw = inp.value.trim();
     if (V.qd[id] === undefined || V.qd[id] === V.quota[id]) return true;
+    if (quotaErr(raw)) { paintQuota(row); shake(box); inp.focus(); return false; } // 灰着的保存键点了、回车、离开前选了保存，都是这一下
     const n = raw === "" ? 0 : +raw;
-    if (!(n >= 0) || n > 1e8) { box.classList.add("bad"); const m = box.querySelector(".sai-msg"); m.textContent = "需大于等于 0"; m.title = "请填写不小于 0 的数值（单位：万 token）"; shake(box); inp.focus(); return false; }
     V.quota[id] = n ? String(n) : ""; delete V.qd[id]; if (inp.value !== V.quota[id]) inp.value = V.quota[id]; // 0 就是不限：框空着，占位写着「不限」
-    box.classList.remove("dirty", "bad"); b.disabled = true; done(b);
+    box.classList.remove("dirty", "bad"); b.removeAttribute("aria-disabled"); b.disabled = true; done(b);
     return true;
   }
   // ---- 离开前拦（kit.js 第 6 条）：左栏表单改了的几项，加右栏额度框里改了没存的 ----
@@ -501,8 +523,8 @@
   function discardAll() { // 表单走「放弃修改」；额度框的草稿丢掉、框里换回存过的
     discard(); V.qd = {};
     root()?.querySelectorAll(".sai-f[data-q]").forEach(row => {
-      const box = row.querySelector(".sai-in"), inp = box.querySelector("input"), b = box.querySelector(".sai-ib"), v = V.quota[row.dataset.q];
-      if (inp.value !== v) inp.value = v; box.classList.remove("dirty", "bad"); if (!b._done) b.disabled = true;
+      const inp = row.querySelector(".sai-in input"), v = V.quota[row.dataset.q];
+      if (inp.value !== v) inp.value = v; paintQuota(row); // 标红、灰着的保存键一起收回去
     });
   }
   function delPrice(row) { // 往右划 32 像素淡掉（0.18 秒）再收起（规范第七节「清单加减」）
@@ -512,6 +534,20 @@
       const h = row.offsetHeight;
       row.animate([{ height: h + "px", marginTop: "0px" }, { height: "0px", marginTop: "-2px" }], { duration: 180, easing: SLIDE, fill: "forwards" }).onfinish = () => { row.remove(); paintPrices(); root()?.querySelector(".sai-lw")._paint?.(); };
     };
+  }
+  // 自填单价每一格对不对：s 是框里的短句，t 是整句（悬停），fmt 表示是格式不对（边打边标红），否则是必填项空着（点「添加」时才标红）
+  const PF = ["model", "in", "out", "cache"];
+  const PF_NAME = { in: "输入单价", out: "输出单价", cache: "缓存命中单价" };
+  function priceErr(mk, k) {
+    const v = mk.querySelector(`[data-pf="${k}"] input`).value.trim();
+    if (k === "model") return v ? null : { s: "必填", t: "请填写模型名" };
+    if (v === "") return k === "cache" ? null : { s: "必填", t: `请填写不小于 0 的${PF_NAME[k]}` };
+    return +v >= 0 ? null : { s: "无效", t: `${PF_NAME[k]}需为不小于 0 的数值`, fmt: true };
+  }
+  // 「添加」：有空着的必填项、有标红的格时看着灰（还能点），悬停说第一处的原因
+  function paintAdd(mk) {
+    const ok = mk.querySelector("[data-x=ok]"), e = PF.map(k => priceErr(mk, k)).find(Boolean);
+    if (e) { ok.setAttribute("aria-disabled", "true"); setTip(ok, e.t); } else { ok.removeAttribute("aria-disabled"); setTip(ok, ""); }
   }
   function addPrice() { // 表单弹窗：模型名、币种、输入 / 输出 / 缓存命中（每百万 token）；不对的就地拦下（同程序的三句）
     const ib = (k, ph, v = "", mono) => `<label class="sai-in${mono ? " mono" : ""}" data-pf="${k}"><input value="${esc(v)}" placeholder="${ph}" autocomplete="off" spellcheck="false"${k === "model" ? "" : ' inputmode="decimal"'}><span class="sai-msg"></span></label>`;
@@ -523,17 +559,21 @@
       wire: mk => {
         const seg = mk.querySelector(".sai-seg"); seg.querySelector('[data-v="CNY"]').classList.add("on"); requestAnimationFrame(() => placeSeg(seg, false));
         seg.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; seg.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); placeSeg(seg, true); });
-        mk.addEventListener("input", e => e.target.closest(".sai-in")?.classList.remove("bad"));
+        // 边打边查（11-29 晚，规范第九节「表单里填错的」）：格式不对的那一格就地标红；空着的必填项不标红（一打开就满屏红），只让「添加」看着灰；
+        // 改对了、清空了，那一格的红收回去。点灰着的「添加」照旧走 onOk：第一处不对的描红、晃一下、光标落过去
+        mk.addEventListener("input", e => {
+          const box = e.target.closest("[data-pf]"); if (!box) return;
+          const k = box.dataset.pf, err = priceErr(mk, k), m = box.querySelector(".sai-msg");
+          const show = err && err.fmt; box.classList.toggle("bad", !!show); setText(m, show ? err.s : ""); setTip(m, show ? err.t : "");
+          paintAdd(mk);
+        });
+        paintAdd(mk);
         mk.querySelector('[data-pf="in"] input').focus();
       },
       onOk: mk => {
-        const g = k => mk.querySelector(`[data-pf="${k}"]`), val = k => g(k).querySelector("input").value.trim();
-        const bad = (k, short, full) => { const b = g(k), m = b.querySelector(".sai-msg"); b.classList.add("bad"); m.textContent = short; m.title = full; shake(b); b.querySelector("input").focus(); return false; };
-        const num = x => x !== "" && +x >= 0;
-        if (!val("model")) return bad("model", "必填", "请填写模型名");
-        if (!num(val("in"))) return bad("in", "必填", "请填写不小于 0 的输入单价");
-        if (!num(val("out"))) return bad("out", "必填", "请填写不小于 0 的输出单价");
-        if (val("cache") !== "" && !num(val("cache"))) return bad("cache", "无效", "缓存命中单价需为不小于 0 的数值");
+        const bad = (k, e) => { const b = mk.querySelector(`[data-pf="${k}"]`), m = b.querySelector(".sai-msg"); b.classList.add("bad"); setText(m, e.s); setTip(m, e.t); shake(b); b.querySelector("input").focus(); return false; };
+        for (const k of PF) { const e = priceErr(mk, k); if (e) return bad(k, e); }
+        const val = k => mk.querySelector(`[data-pf="${k}"] input`).value.trim();
         const it = { model: val("model"), cur: mk.querySelector(".sai-seg button.on").dataset.v, in: +val("in"), out: +val("out"), cache: val("cache") === "" ? null : +val("cache") };
         const list = root().querySelector(".sai-pl"), old = list.querySelector(`.sai-pr[data-m="${CSS.escape(it.model)}"]`);
         const i = V.prices.findIndex(x => x.model === it.model); if (i >= 0) V.prices[i] = it; else V.prices.push(it); // 同一个模型已经有的，换成这一份（同后端）
@@ -554,7 +594,7 @@
   async function pickRead(v) {
     if (v === V.read) return;
     if (v === "always") {
-      const k = await C.KIT.confirm({ ic: "lock", tone: "dgr", title: "总是允许 AI 读取本机文件？", body: "以后 AI 读取本机任何文件都不再询问。可在此处改回「每次询问」。",
+      const k = await C.KIT.confirm({ ic: "lock", tone: "dgr", title: "总是允许 AI 读取本机文件？", body: READ_ALWAYS_BODY,
         btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: "总是允许", tone: "dgr" }] });
       if (k !== "ok") return;
     }
@@ -586,7 +626,7 @@
       if (rb) { pickRead(rb.dataset.v); return; }
       const sb = e.target.closest(".sai-f:not(.off) .sai-seg button");
       if (sb && !sb.classList.contains("on")) { const k = sb.closest(".sai-seg").dataset.seg; V.cur[k] = sb.dataset.v; paintField(k); if (k === "proto") { paintField("auth"); paintField("effort"); } paintBar(); return; }
-      const b = e.target.closest("[data-sai]"); if (!b || b.disabled || b.getAttribute("aria-disabled") === "true" || b.closest(".sai-f.off")) return;
+      const b = e.target.closest("[data-sai]"); if (!b || b.disabled || (b.getAttribute("aria-disabled") === "true" && b.dataset.sai !== "q") || b.closest(".sai-f.off")) return; // 额度框灰着的保存键照样接住，saveQuota 里拦
       const a = b.dataset.sai;
       if (a === "sel") {
         const k = b.dataset.sel, c = V.cur;
@@ -620,8 +660,7 @@
     });
     r.addEventListener("input", e => {
       const i = e.target, k = i.dataset.in; if (!k) return;
-      if (k === "q") { const row = i.closest(".sai-f"), id = row.dataset.q, box = i.closest(".sai-in"); V.qd[id] = i.value; const d = i.value !== V.quota[id];
-        box.classList.toggle("dirty", d); box.classList.remove("bad"); const b = box.querySelector(".sai-ib"); if (!b._done) b.disabled = !d; return; }
+      if (k === "q") { const row = i.closest(".sai-f"); V.qd[row.dataset.q] = i.value; paintQuota(row); return; } // 边打边查：格式不对就地标红，保存键看着灰
       V.cur[k] = i.value;
       if (k === "url") { paintField("url"); paintField("key"); paintField("proto"); paintField("auth"); paintField("effort"); }
       else paintField(k);
