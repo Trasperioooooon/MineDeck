@@ -925,12 +925,6 @@
   .rdm .list { margin: 0; padding: 0 14px 0 14px; }
   .rdm .thumb { right: 2px; }
   .rdm pre { margin: 0; font-family: var(--mono); font-size: 12.5px; line-height: 20px; white-space: pre-wrap; color: var(--text); }
-  /* 接管认不出核心时：核心片（同第二步分类片，选中框滑过去）和版本框 */
-  .pickc { display: flex; flex-direction: column; gap: 8px; padding: 0 6px; margin-bottom: 14px; }
-  .pickc .lb { font-size: 12.5px; color: var(--muted); font-weight: 500; line-height: 18px; display: flex; gap: 8px; }
-  .pickc .chips { padding: 0; margin: 0 -6px; padding: 0 6px; border-radius: 14px; }
-  .pickc .chips.bad .chip:not(.on) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger-text) 60%, transparent); }
-  .pickc .inp { width: 160px; font-family: var(--mono); font-size: 13px; }
   /* 接管的核心片（11-29 作者要「正常显示」）：十二种一行放不下，右栏放宽（c2：左 1 右 1.3）、片折成两行全摆出来，不再横着滑；
      选中框跟着换行（placeChipHL 连 offsetTop 一起挪） */
   #achips { flex-wrap: wrap; row-gap: 6px; overflow: visible; -webkit-mask-image: none; mask-image: none; }
@@ -2558,7 +2552,7 @@ const DISK = { drive: "D", ok: "120 GB", low: "1.6 GB" };
 let DISK_LOW = QS.get("disk") === "low";
 const A_COPY = "复制到 MineDeck 的服务器文件夹（原文件夹保持不变）", A_INPLACE = "在原位置接管";
 const A_COPY_TIP = "先将整个文件夹复制到 MineDeck 的服务器文件夹，再在副本上接管，存放位置可在下一步修改。原文件夹不做任何改动；之后删除这台服务器时，只删除 MineDeck 中的副本";
-const A_INPLACE_TIP = "直接在原文件夹上接管，不占用额外空间。MineDeck 会在其中写入 instance.json、启动脚本 run.bat 等少量文件（原有同名文件先另存备份），接管失败时恢复原样；存档、模组与插件保持不变";
+const A_INPLACE_TIP = "直接在原文件夹上接管，不占用额外空间。MineDeck 会在其中写入 instance.json、启动脚本 run.bat 等少量文件（原有的 run.bat 先另存一份），接管失败时恢复原样；存档、模组与插件保持不变";
 const aLowWhy = () => `${DISK.drive} 盘剩余 ${DISK.low}，不足以存放该文件夹的副本（${AD().size}），仅可在原位置接管`;
 // 第二步存储路径点了「更改」：草图里不真弹选文件夹的窗口，当作选了这个文件夹（之后改名称不再跟着变）
 const A_PICKED = "D:\\Games\\Servers\\MyServer";

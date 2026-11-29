@@ -289,7 +289,7 @@
   if (PLACE === "copy") Object.assign(KINDS.adopt, {
     cancel: true,
     T: { title: "正在接管服务器", sub: "正在复制服务器文件并准备 Java，原文件夹保持不变。", done: "服务器已接管", doneSub: "已复制至服务器存放文件夹并添加至 MineDeck，可直接启动和管理",
-      fail: "服务器接管失败", cx: "已取消接管", cxBtn: "取消接管", cxSub: "已删除已复制的部分，原文件夹保持不变。",
+      fail: "服务器接管失败", cx: "已取消接管", cxBtn: "取消接管", cxSub: "已删除复制的部分，原文件夹保持不变。",
       failHint: "已清理复制的文件，原文件夹未被改动，可重试。", go: "完成，进入控制台" },
     ask: { title: s => `取消接管<span class="nw">「${esc(s.name)}」？</span>`, body: "将删除已复制的部分，原文件夹不受影响。", keep: "继续接管" },
     steps: ["复制服务器文件", "检查服务器文件夹", "准备 Java 运行时", "登记到 MineDeck"], cxText: "已取消，已删除复制的文件，原文件夹未改动",
