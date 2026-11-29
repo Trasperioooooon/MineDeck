@@ -973,7 +973,7 @@
          color: var(--text); cursor: pointer; white-space: nowrap; transition: background .15s; }
   .vit:hover { background: var(--hover); }
   .vit .tag { font-family: var(--font); }
-  .vit .ck { width: 15px; height: 15px; margin-left: auto; color: var(--accent-text); flex: none; }
+  .vit .vck { width: 15px; height: 15px; margin-left: auto; color: var(--accent-text); flex: none; }
   /* 底部「放在」（作者 11-29 定）：同 EULA、整合包那一条（圆角 18，底色同栏）；里面的分段选 40 高，离条边 6，圆角 12（18 − 6，同心优先），
      选中块离外框 4、圆角 8。两项字一长一短，按字宽排（不等分）。右边写文件夹多大、目标盘还剩多少；空间不够时下面多一行原因（条跟着高 24） */
   .astrip { flex: none; border-radius: 18px; background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); padding: 6px 20px; box-sizing: border-box;
@@ -2866,7 +2866,7 @@ function acoreHTML() {
   if (!SRC.aopen) {
     const t = AD().targets[SRC.tgt];
     return `<dt data-k="acdt">核心</dt><dd data-k="acore"><span>${aTargetText(t)}</span>`
-      + `<a class="achg" data-src="aedit" role="button" tabindex="0" title="识别结果仅决定 MineDeck 选用的 Java、日志防护配置与插件和模组推荐，不会更换启动文件">识别有误？更改</a></dd>`;
+      + `<a class="achg" data-src="aedit" role="button" tabindex="0" title="识别结果用于选择 Java、日志防护配置以及插件和模组推荐；更改识别结果不会更换启动文件">识别有误？更改</a></dd>`;
   }
   const k = SRC.acore, noCore = !k;
   return `<dd class="apick" data-k="acore"><span class="lb">核心</span><div class="chips" id="achips"><i class="chl"></i>`
@@ -2899,6 +2899,8 @@ function afterSrc() {
 function openACore() {
   if (SRC.aopen) return;
   const dl = document.getElementById("afacts"); if (!dl) return;
+  // 刚换过启动文件、那一行字还在逐项换：先摆成换完的样子（同 swapKeyed 连着点的做法），再展开
+  if (dl._until > performance.now() && dl._html != null) { dl.getAnimations({ subtree: true }).forEach(a => a.cancel()); dl.innerHTML = dl._html; KIT.hydrate(dl); dl._until = 0; }
   const dt = dl.querySelector('dt[data-k="acdt"]'), dd = dl.querySelector('dd[data-k="acore"]');
   SRC.aopen = true;
   const easeIn = "cubic-bezier(.4, 0, 1, 1)", easeOut = "cubic-bezier(.2, .7, .2, 1)", slide = "cubic-bezier(.3, .7, .2, 1)";
@@ -2930,7 +2932,7 @@ function openVMenu(btn) {
   const cur = SRC.amc.trim(), vs = aVers(k), box = document.getElementById("amcw");
   const m = document.createElement("div"); m.className = "vdm enter"; m.setAttribute("role", "menu");
   m.innerHTML = `<div class="lwrap"><div class="list">${vs.map(v => `<div class="vit" role="menuitem" data-v="${v}">${v}${v.includes("snapshot") ? `<span class="tag">快照</span>` : ""}`
-    + `${v === cur ? `<i data-ic="check" class="ck"></i>` : ""}</div>`).join("")}</div><i class="thumb"></i></div>`;
+    + `${v === cur ? `<i data-ic="check" class="vck"></i>` : ""}</div>`).join("")}</div><i class="thumb"></i></div>`;
   document.body.appendChild(m); KIT.hydrate(m);
   const r = box.getBoundingClientRect();
   m.style.width = r.width + "px";
