@@ -38,6 +38,28 @@
     · 没同意时主键灰着、点了也拦一下、同意条晃一下：这种做法全程序统一（规范第九节）。
     · 左下角加「不同意并退出」（程序原来只能关窗口）：点了直接退出，不保存任何设置，下次打开再出这一页；草图里盖一层「MineDeck 已退出」，点一下回来。
       分两步时只在第一步有，第二步那个位置是「上一步」。
+
+  作者 11-29 晚定的：建议把 MineDeck 放进专门的文件夹（主会话的打算，作者说照着来）。程序那边要做两件，草图只演示第二件：
+    一、同意协议以前 exe 旁边什么都不建、什么都不写。现在 app.Init 一启动就在 exe 旁边建 runtimes、cache、servers、backups 四个文件夹，改成同意以后才建；
+        点「不同意并退出」、或者在这一页直接关窗口，exe 旁边什么都不留（WebView2 的数据本来就在 AppData 里，不在 exe 旁边）。
+    二、同意以后，exe 在明显不合适的地方时，先不写配置，多一张「建议将 MineDeck 移至专门的文件夹」：
+        · 什么时候出：exe 直接放在桌面、下载、文档、盘根里；或者在临时目录（从压缩包里直接双击就在这里）、OneDrive 同步的文件夹之下（哪一层都算）。
+          桌面、下载、文档按系统的已知文件夹认（被 OneDrive 接管、改过位置的也认得出），临时目录按 %TEMP%，OneDrive 按 OneDrive 的环境变量。
+          别的位置不出；exe 所在的文件夹里已经有 MineDeck 的配置（用过一段时间、可能已经有服务器）的不出——老用户（&user=old）就是这种。
+          下载、桌面里的子文件夹（比如解压出来的「下载\MineDeck-3.3.0\」）算不算专门的文件夹：子代理按不算、不出卡片画的，作者定。
+        · 写清现在在哪（当前位置的路径框，悬停是 exe 的完整路径）、为什么建议搬（框下一行一句，提醒色；悬停里是长的：服务器、备份、Java 都建在程序旁边，再加这一种位置的原因），
+          搬到哪：默认 D:\MineDeck；D 盘不存在、不是本机硬盘（U 盘、移动硬盘、网络位置）、或剩余空间不够时默认 C:\MineDeck，框下一行写为什么（悬停写具体的）。
+          「空间不够」草图按剩余少于 10 GB 算（子代理定的数，作者可改）。「更改位置…」弹系统的选文件夹窗口，选的文件夹里新建 MineDeck 再放进去（草图装作选了 E:\Games，轮着换）。
+          选到的地方本身也不合适（比如又选了桌面）时怎么办，程序里再定，草图没画。
+        · 「移动并重新打开」：把 exe 复制到新文件夹，配置（同意协议、下载源）写在新文件夹里，在桌面建快捷方式，从新位置启动新的进程，旧的进程退出，
+          新的再把旧 exe 删掉（同软件更新换 exe 的做法）；旧位置什么都不留。第一次从新位置打开时 Windows 可能再提示一次「来自网络」，是系统正常的保护，不去绕过。
+          草图里键上转圈，下面那一条三步一步一步亮，最后盖一层「正在从新位置重新打开…」，再进首页（同这一页原来完成后的去向）。复制失败（没权限、盘满了）的样子没画。
+        · 「留在这里」：照原来的完成流程，配置写在 exe 旁边、建文件夹、进首页（&save=fail 时照样弹报错进首页）。以后再打开不再出这张（文件夹里已经有配置了）。
+        · 位置合适（不出卡片）的照原来：点了「同意并开始使用」就写配置、建文件夹、进首页。
+    「服务器存放文件夹」那一格跟着 exe 走：给了 &loc= 时写的是 exe 所在的文件夹下的 servers（服务器建在程序旁边），搬过去以后才是 D:\MineDeck\servers。
+  草图参数（11-29 晚加，左上角第二条切换条能点）：
+    &loc=desktop|downloads|documents|root|temp|onedrive   exe 放在哪（不给就是位置合适、不出卡片）；路径都是编的，用户名 steve
+    &dd=none|usb|low     D 盘没有 / 不是本机硬盘 / 空间不足（默认放 C 盘，旁边一句为什么）；不给就是 D 盘正常
 -->
 <script>
 // 窗口三键（程序图标里没有，照 home.html、settings.html）
@@ -65,12 +87,15 @@ window.EXTRA_ICONS = {
   .sk a:hover { color: var(--text); background: var(--hover); }
   .sk a.on { color: var(--accent-text); background: var(--accent-subtle); }
   .sk i { width: 1px; height: 12px; background: var(--border); margin: 0 4px; }
+  /* 第二条（11-29 晚加：程序放在哪、D 盘的情况）：标题栏下面左边，不压页头 */
+  .sk2 { position: fixed; left: 16px; top: 46px; z-index: 6; }
 </style>
 </head>
 <body class="wl-hide">
 <header class="tb">
   <span class="brand"><img src="../../internal/web/ui/img/logo-16.png" alt=""></span>
   <div class="sk" id="sk"></div>
+  <div class="sk sk2" id="sk2"></div>
   <span class="sp"></span>
   <div class="win"><span><i data-ic="winMin"></i></span><span><i data-ic="winMax"></i></span><span><i data-ic="winClose"></i></span></div>
 </header>
@@ -78,6 +103,7 @@ window.EXTRA_ICONS = {
 <div class="wl-nav"><div class="wl-in">
   <button type="button" class="wl-b back off" id="wl-back"><i data-ic="chevronRight"></i>上一步</button>
   <button type="button" class="wl-b quit" id="wl-quit" title="不同意本协议时直接退出 MineDeck，不保存任何设置；下次打开时将再次显示本协议">不同意并退出</button>
+  <button type="button" class="wl-b quit off" id="wl-stay" title="MineDeck 保留在当前位置，服务器与备份将建在此文件夹中">留在这里</button>
   <span class="wl-sp"></span><span class="wl-dots" id="wl-dots"></span><span class="wl-sp"></span>
   <button type="button" class="wl-b next" id="wl-next"></button>
 </div></div>

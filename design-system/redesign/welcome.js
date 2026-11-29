@@ -1,6 +1,7 @@
 // 第一次打开：引导和用户协议（11-27 夜里第一稿）。页面结构、草图参数、和程序不一样的地方写在 welcome.html 开头的注释里；样式在 welcome.css（.wl- 前缀）。
 // 做法：状态都在 S 里；拨开关、换下载源、点灰着的主键只改变了的那一处（开关的类、主键的 aria-disabled 和悬停、选中块的位置），不重写面板；
 // 只有「分两步」换步时整页按向导的换步动画换一遍（往走的方向挪 16 像素淡掉 0.14 秒，新的一步从另一边进来 0.26 秒）。
+// 11-29 晚加：同意以后 exe 在不合适的地方（&loc=）时，同一种换法换到搬家那张（S.move）；那张上只动变了的（路径那一格、三步的图标、底下两颗键）。
 (() => {
   const QS = new URLSearchParams(location.search);
   const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -35,12 +36,53 @@
     { v: "official", t: "仅官方源", d: "仅使用官方源（Mojang、Forge、Adoptium、Modrinth、GitHub 等），海外网络适用" },
   ];
   const SRC_TIP = "下载服务端核心、Java、模组与插件以及 MineDeck 更新时使用的线路，此处的选择同时应用于全部下载。\n之后可在「设置 → 下载与网络」中分别调整。";
+  // ---- 程序放在不合适的地方时（11-29 晚加，&loc=）：exe 在哪、那里叫什么、为什么建议搬（页面上一句，悬停里长的）。用户名 steve 是编的 ----
+  const LOCS = {
+    desktop: { dir: "C:\\Users\\steve\\Desktop", why: "桌面上的文件容易在整理时被移走或误删",
+      tip: "桌面上会直接多出这几个文件夹，整理桌面时容易被一并移走或删除。" },
+    downloads: { dir: "C:\\Users\\steve\\Downloads", why: "「下载」文件夹常被定期清理",
+      tip: "Windows 的存储感知和各类清理软件常会清空「下载」文件夹，服务器与备份可能被一并删除。" },
+    documents: { dir: "C:\\Users\\steve\\Documents", why: "「文档」文件夹易与其他文件混放",
+      tip: "「文档」文件夹常被同步或整体备份，体积较大的服务器文件会一并占用空间，也容易与其他文件混在一起。" },
+    root: { dir: "E:\\", why: "盘根目录下的文件易与其他文件混放",
+      tip: "盘根目录下会直接多出这几个文件夹，容易与其他程序的文件混在一起。" },
+    temp: { dir: "C:\\Users\\steve\\AppData\\Local\\Temp\\Temp1_MineDeck.zip", why: "正从压缩包中直接运行，关闭后文件可能被删除",
+      tip: "从压缩包中直接双击打开时，程序运行在解压软件的临时文件夹中，关闭后该文件夹可能被删除，服务器与备份会一起丢失。" },
+    onedrive: { dir: "C:\\Users\\steve\\OneDrive\\文档", why: "此文件夹由 OneDrive 同步，服务器文件会被持续上传",
+      tip: "OneDrive 会持续上传服务器存档与备份，占用网络和云空间；服务器运行时文件不断变化，也容易产生同步冲突。" },
+  };
+  const LOC_TIP = "MineDeck 会在程序所在的文件夹中建立 servers、backups、runtimes、cache 等文件夹，服务器存档、备份与 Java 都保存在其中，体积较大且需要长期保留。";
+  // 搬到哪：默认 D 盘的 MineDeck；D 盘没有、不是本机硬盘、空间不够时改成 C 盘，旁边一句为什么（&dd=none|usb|low）。「空间不够」草图按剩余少于 10 GB 算（子代理定的数）
+  const DEST_D = "D:\\MineDeck", DEST_C = "C:\\MineDeck";
+  const DDS = {
+    none: { t: "未找到 D 盘，默认放在 C 盘", tip: "这台电脑没有 D 盘，默认放在 C 盘的 MineDeck 文件夹，可点「更改位置…」选择其他位置。" },
+    usb: { t: "D 盘不是本机硬盘，默认放在 C 盘", tip: "D 盘是 U 盘、移动硬盘或网络位置，拔出或断开后服务器将无法使用，因此默认放在 C 盘。" },
+    low: { t: "D 盘空间不足，默认放在 C 盘", tip: "D 盘剩余 6.4 GB，少于 10 GB，因此默认放在 C 盘。" }, // 6.4 GB 是编的
+  };
+  const PICKS = ["E:\\Games\\MineDeck", "C:\\Games\\MineDeck"]; // 草图里「更改位置…」装作选了这两个文件夹（轮着来），选的是 E:\Games，在里面建 MineDeck
+  const MV = {
+    head: "建议将 MineDeck 移至专门的文件夹",
+    from: "当前位置", to: "移动到", pick: "更改位置…",
+    pickTip: "选择其他文件夹，将在其中新建 MineDeck 文件夹",
+    destTip: d => `MineDeck.exe 将复制到 ${d}（文件夹不存在时自动新建）`,
+    steps: [["copy", "复制程序"], ["link", "在桌面创建快捷方式"], ["open", "从新位置重新打开"]],
+    stepsTip: "原位置的 MineDeck.exe 将在新位置打开后删除。\n第一次从新位置打开时，Windows 可能再次提示该文件来自网络，这是系统的正常保护，确认运行即可。",
+    go: "移动并重新打开", stay: "留在这里",
+    stayTip: "MineDeck 保留在当前位置，服务器与备份将建在此文件夹中",
+    reopen: "正在从新位置重新打开…",
+  };
+  const loc = () => LOCS[S.loc] || null;
+  const exeDir = () => (loc() ? loc().dir : "C:\\MineDeck"); // 没给 loc 时当作已经在 C:\MineDeck（位置合适）
+  const withSep = d => (/\\$/.test(d) ? d : d + "\\");
+  // 路径拆成「上级（淡、放不下先省）+ 最后一级」，同「设置 → 存储位置」的路径框
+  const parts = p => { const m = /^(.*\\)([^\\]+)\\?$/.exec(p); return m ? [m[1], m[2]] : ["", p]; };
+  const pathHTML = p => { const [hd, tl] = parts(p); return `<span class="hd">${esc(hd)}</span><span class="tl">${esc(tl)}</span>`; };
   // 存放位置：示例路径放在 C 盘（「设置 → 存储位置」草图用的是 D:\MineDeck，可那句说明说「想放到 D 盘……」，放 D 盘读着别扭）；
-  // 说明是程序原话，「左下角软件」那个位置已经没有了，改指底部导航
-  const PATH = { hd: "C:\\MineDeck\\", tl: "servers" };
+  // 说明是程序原话，「左下角软件」那个位置已经没有了，改指底部导航。11-29 晚：服务器建在程序旁边，给了 loc 时跟着 exe 所在的文件夹走
+  const PATH = () => ({ hd: withSep(exeDir()), tl: "servers" });
   const PATH_TIP = "每台服务器独立占用一个子文件夹。如需存放至 D 盘等大容量分区，可在底部导航「设置 → 存储位置」中更改。";
-  // 保存失败时「详情」里的原文：编的（程序里是后端写 config.json 时报的错）
-  const RAW = "open C:\\MineDeck\\config.json: Access is denied.";
+  // 保存失败时「详情」里的原文：编的（程序里是后端写 config.json 时报的错）；写在 exe 旁边
+  const RAW = () => `open ${withSep(exeDir())}config.json: Access is denied.`;
 
   // ---- 状态 ----
   const S = {
@@ -50,18 +92,42 @@
     src: OPTS.some(o => o.v === QS.get("src")) ? QS.get("src") : "auto",
     fail: QS.get("save") === "fail",
     step: 0, saving: false, leaving: false,
+    // 11-29 晚加：exe 在不合适的地方（&loc=）时，同意以后多一张「建议将 MineDeck 移至专门的文件夹」（move）；老用户（文件夹里已经有配置）不出
+    loc: LOCS[QS.get("loc")] ? QS.get("loc") : "",
+    dd: DDS[QS.get("dd")] ? QS.get("dd") : "",
+    move: false, moving: false, pick: -1,
   };
-  // 有哪几步：老用户只补协议；新用户一页放完（all），或者分两步（协议 terms → 下载源和存放位置 setup）
+  const wantMove = () => !!S.loc && !S.old;
+  const dest = () => (S.pick >= 0 ? PICKS[S.pick] : S.dd ? DEST_C : DEST_D);
+  // 有哪几步：老用户只补协议；新用户一页放完（all），或者分两步（协议 terms → 下载源和存放位置 setup）。搬家那张不算一步（不出小点），走完最后一步才出
   const STEPS = () => (S.old ? ["terms"] : S.flow === "steps" ? ["terms", "setup"] : ["all"]);
   if (QS.get("step") === "2" && STEPS().length > 1) { S.step = 1; S.agree = true; }
-  const kind = () => STEPS()[S.step];
+  const kind = () => (S.move ? "move" : STEPS()[S.step]);
   const isLast = () => S.step === STEPS().length - 1;
-  const needAgree = () => kind() !== "setup" && !S.agree;
+  const needAgree = () => kind() !== "setup" && kind() !== "move" && !S.agree;
 
   // ---- 画 ----
-  const headHTML = k => k === "setup"
-    ? `<div class="wl-head"><h1 class="wl-q">确认下载源与存储位置</h1></div>`
+  const headHTML = k => k === "setup" || k === "move"
+    ? `<div class="wl-head"><h1 class="wl-q">${k === "move" ? esc(MV.head) : "确认下载源与存储位置"}</h1></div>`
     : `<div class="wl-head"><img class="wl-logo" src="../../internal/web/ui/img/logo-16.png" alt=""><div class="wl-ht"><h1>欢迎使用 MineDeck</h1><p>Minecraft 开服工具</p></div></div>`;
+  // 搬家那张（11-29 晚加）：一栏里「当前位置 → 移动到」左右两格（字 18 + 6 + 框 40，下面一行小字：左边为什么建议搬，黄；右边为什么默认放 C 盘，淡），
+  // 下面一条（同同意条，52 高）是移动的三步，平时是淡的预告，点了「移动并重新打开」一步一步亮起来；最右一颗说明图标，悬停说旧文件怎么办、Windows 会不会再提示
+  const stepIc = st => `<span class="wl-sti" data-s="${st}">${st === "on" ? KIT.icon("spinner", "wl-spin") : st === "ok" ? KIT.icon("check") : ""}</span>`;
+  function moveHTML() {
+    const L = loc(), d = dest(), dd = S.pick < 0 && S.dd ? DDS[S.dd] : null;
+    return `<div class="wl-col wl-mvc">`
+      + `<div class="wl-lb"><span>${MV.from}</span></div><i></i><div class="wl-lb"><span>${MV.to}</span></div>`
+      + `<div class="wl-pb" title="${esc(withSep(L.dir) + "MineDeck.exe")}"><i data-ic="folder"></i><span class="wl-pt">${pathHTML(L.dir)}</span></div>`
+      + `<span class="wl-arr"><i data-ic="arrowRight"></i></span>`
+      + `<div class="wl-pb wl-dst" title="${esc(MV.destTip(d))}"><i data-ic="folder"></i><span class="wl-pt" id="wl-dpt">${pathHTML(d)}</span>`
+      + `<button type="button" class="wl-chg" data-a="pick" title="${esc(MV.pickTip)}">${MV.pick}</button></div>`
+      + `<div class="wl-nt warn" title="${esc(LOC_TIP + "\n" + L.tip)}"><i data-ic="warn"></i><span>${esc(L.why)}</span></div><i></i>`
+      + `<div class="wl-nt" id="wl-dd"${dd ? ` title="${esc(dd.tip)}"` : ""}>${dd ? `${KIT.icon("info")}<span>${esc(dd.t)}</span>` : ""}</div>`
+      + `</div>`
+      + `<div class="wl-steps" role="list" aria-label="移动步骤" aria-live="polite">`
+      + MV.steps.map(([k, t], i) => `${i ? KIT.icon("chevronRight", "wl-sep") : ""}<span class="wl-st" role="listitem" data-k="${k}">${stepIc("")}<span>${t}</span></span>`).join("")
+      + `<span class="wl-sp"></span><span class="wl-sinfo" title="${esc(MV.stepsTip)}"><i data-ic="info"></i></span></div>`;
+  }
   const termsHTML = () => `<div class="wl-col wl-terms"><h2 class="wl-h">用户服务协议与免责声明</h2>`
     + `<div class="wl-lw"><div class="list wl-tx" tabindex="0" aria-label="用户服务协议与免责声明">${TERMS}</div><i class="thumb"></i></div></div>`;
   const segHTML = () => `<div class="wl-seg" role="radiogroup" aria-label="下载源"><span class="wl-sgl"></span>${OPTS.map(o =>
@@ -69,18 +135,20 @@
   const fieldsHTML = () => `<div class="wl-col wl-fields">`
     + `<div class="wl-f"><div class="wl-lb"><span title="${esc(SRC_TIP)}">下载源</span></div>${segHTML()}</div>`
     + `<div class="wl-f" title="${esc(PATH_TIP)}"><div class="wl-lb"><span>服务器存放文件夹</span></div>`
-    + `<div class="wl-pb"><i data-ic="folder"></i><span class="wl-pt"><span class="hd">${esc(PATH.hd)}</span><span class="tl">${esc(PATH.tl)}</span></span></div></div>`
+    + `<div class="wl-pb"><i data-ic="folder"></i><span class="wl-pt"><span class="hd">${esc(PATH().hd)}</span><span class="tl">${esc(PATH().tl)}</span></span></div></div>`
     + `</div>`;
   const agreeHTML = () => `<div class="wl-agree${S.agree ? " on" : ""}" role="switch" tabindex="0" aria-checked="${S.agree}">`
     + `<span class="wl-sw"></span><span class="wl-at">${AGREE}</span><span class="wl-msg">请先同意上述协议</span></div>`;
   function pageHTML() {
     const k = kind();
-    const body = k === "all" ? termsHTML() + fieldsHTML() + agreeHTML() : k === "terms" ? termsHTML() + agreeHTML() : fieldsHTML();
-    return headHTML(k) + `<section class="wl-pnl${k === "setup" ? " fit" : ""}" aria-label="${k === "setup" ? "下载源与存储位置" : "用户服务协议与免责声明"}">${body}</section>`;
+    const body = k === "move" ? moveHTML() : k === "all" ? termsHTML() + fieldsHTML() + agreeHTML() : k === "terms" ? termsHTML() + agreeHTML() : fieldsHTML();
+    const label = k === "move" ? MV.head : k === "setup" ? "下载源与存储位置" : "用户服务协议与免责声明";
+    return headHTML(k) + `<section class="wl-pnl${k === "setup" || k === "move" ? " fit" : ""}${k === "move" ? " wl-mv" : ""}" aria-label="${esc(label)}">${body}</section>`;
   }
   function mountPage() {
     const p = $("#wl-page");
     p.innerHTML = pageHTML(); KIT.hydrate(p);
+    p.classList.toggle("mv", kind() === "move");
     placeSeg(false);
     const lw = $(".wl-lw", p); if (lw) thinBar(lw);
   }
@@ -132,7 +200,8 @@
 
   // ---- 底下的按钮 ----
   // 主键的字：一页放完和老用户「同意并开始使用」（程序原话）；分两步时第一步「下一步」、第二步「开始使用」（同意已经在第一步拨过了）
-  const NEXT = () => !isLast() ? { k: "next", html: `下一步<i data-ic="chevronRight"></i>`, arrow: true }
+  // 11-29 晚加：搬家那张上是「移动并重新打开」（同一颗键，宽度跟着字按整像素变）
+  const NEXT = () => S.move ? { k: "move", html: esc(MV.go) } : !isLast() ? { k: "next", html: `下一步<i data-ic="chevronRight"></i>`, arrow: true }
     : S.flow === "steps" && !S.old ? { k: "go", html: "开始使用" } : { k: "agree", html: "同意并开始使用" };
   // 字换了时（下一步 ↔ 开始使用）按钮宽度按整像素平滑变，旧字 0.09 秒淡掉、新字淡进来（同向导「下一步」变「创建服务器」）
   let navTok = 0;
@@ -164,8 +233,10 @@
     navLabel();
   }
   function paintNav() {
-    $("#wl-back").classList.toggle("off", S.step === 0); // 「上一步」只在分两步的第二步有，从下面浮上来
-    $("#wl-quit").classList.toggle("off", S.step !== 0); // 「不同意并退出」只在要同意的那一步有（同一个位置）
+    $("#wl-back").classList.toggle("off", S.step === 0 || S.move); // 「上一步」只在分两步的第二步有，从下面浮上来
+    $("#wl-quit").classList.toggle("off", S.step !== 0 || S.move); // 「不同意并退出」只在要同意的那一步有（同一个位置）
+    $("#wl-stay").classList.toggle("off", !S.move || S.moving); // 「留在这里」只在搬家那张有（同一个位置）；开始移动以后沉下去
+    $("#wl-dots").classList.toggle("off", S.move); // 搬家那张不算一步，小点淡掉（只有分两步才有小点）
     paintNext();
   }
   function initDots() {
@@ -187,15 +258,60 @@
   let stepping = false;
   function goStep(n) {
     if (stepping || n === S.step || n < 0 || n >= STEPS().length) return;
-    stepping = true;
-    const p = $("#wl-page"), dir = n > S.step ? 1 : -1;
+    const dir = n > S.step ? 1 : -1;
     S.step = n;
-    paintNav(); stepDots();
+    swapPage(dir); stepDots();
+  }
+  // 整页换一遍（同向导换步）：往走的方向挪 16 像素淡掉（0.14 秒），新的从另一边进来（0.26 秒）；底下的按钮同时换（paintNav）
+  function swapPage(dir) {
+    stepping = true;
+    const p = $("#wl-page");
+    paintNav();
     const out = p.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-16 * dir}px)` }], { duration: 140, easing: EASE_IN, fill: "forwards" });
     out.onfinish = () => {
       mountPage(); out.cancel();
       p.animate([{ opacity: 0, transform: `translateX(${16 * dir}px)` }, { opacity: 1, transform: "none" }], { duration: 260, easing: EASE_OUT }).onfinish = () => { stepping = false; };
     };
+  }
+
+  // ---- 搬家（11-29 晚加）：同意以后、exe 在不合适的地方时出这一张；程序那边要做的写在 welcome.html 开头 ----
+  // 进来：同换步往前走一步（主键「同意并开始使用」换字成「移动并重新打开」，左下「不同意并退出」沉下去、「留在这里」浮上来）
+  function goMove() { if (stepping) return; S.move = true; swapPage(1); }
+  // 更改位置…：程序里弹系统的选文件夹窗口；草图里装作选了一个（轮着换），路径那一格逐项换，默认放 C 盘的那句淡掉
+  function pickDir() {
+    if (S.moving || S.saving) return;
+    S.pick = (S.pick + 1) % PICKS.length;
+    const pt = $("#wl-dpt"), dd = $("#wl-dd"), box = pt.closest(".wl-dst");
+    pt.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-5px)" }], { duration: 90, easing: EASE_IN, fill: "forwards" }).onfinish = () => {
+      pt.innerHTML = pathHTML(dest()); pt.getAnimations().forEach(a => a.cancel());
+      pt.animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: EASE_OUT });
+    };
+    setTip(box, MV.destTip(dest()));
+    if (dd.firstChild) { setTip(dd, ""); dd.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90, easing: EASE_IN, fill: "forwards" }).onfinish = () => { dd.innerHTML = ""; dd.getAnimations().forEach(a => a.cancel()); }; }
+  }
+  // 移动并重新打开：主键里转着（正在进行中的那颗，点了没反应），「留在这里」沉下去；下面那一条三步一步一步亮（转圈 → 勾），
+  // 最后一步时盖一层「正在从新位置重新打开…」，再进首页（同这一页原来完成后的去向）。时长是草图编的
+  function setStep(k, st) { const el = $(`.wl-st[data-k="${k}"]`); if (!el) return; el.dataset.s = st; el.querySelector(".wl-sti").outerHTML = stepIc(st); }
+  function startMove() {
+    if (S.moving) return;
+    S.moving = true;
+    const b = $("#wl-next"), chg = $(".wl-chg");
+    b.style.width = b.offsetWidth + "px"; b.classList.add("busy"); b.setAttribute("aria-busy", "true"); b.innerHTML = KIT.icon("spinner", "wl-spin");
+    if (chg) chg.disabled = true;
+    paintNav();
+    const plan = [["copy", 700], ["link", 450], ["open", 380]];
+    let t = 0;
+    plan.forEach(([k, ms], i) => {
+      setTimeout(() => { setStep(k, "on"); if (i) setStep(plan[i - 1][0], "ok"); }, t);
+      t += ms;
+    });
+    setTimeout(() => {
+      const ov = document.createElement("div"); ov.className = "wl-ov wait";
+      ov.innerHTML = `<img src="../../internal/web/ui/img/logo-32.png" alt="">${KIT.icon("spinner", "wl-spin wl-ovs")}<div class="wl-o1">${esc(MV.reopen)}</div>`
+        + `<div class="wl-o2 mono">${esc(withSep(dest()) + "MineDeck.exe")}</div><div class="wl-o3">草图：稍后进入首页</div>`;
+      document.body.appendChild(ov);
+      setTimeout(() => { S.leaving = true; location.href = homeURL(); }, 1400);
+    }, t);
   }
 
   // ---- 同意 ----
@@ -230,9 +346,9 @@
     $("#wl-page").animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-5px)" }], { duration: 140, easing: EASE_IN, fill: "forwards" });
   }
   // 点了以后：主键里转一下（草图装作等了一下请求），写 source、onboarded、tosAccepted
-  function save() {
+  // 11-29 晚：搬家那张上点「留在这里」也走这里（转圈的是「留在这里」那颗），写在 exe 旁边
+  function save(b = $("#wl-next")) {
     S.saving = true;
-    const b = $("#wl-next");
     b.style.width = b.offsetWidth + "px"; b.classList.add("busy"); b.setAttribute("aria-busy", "true");
     b.innerHTML = KIT.icon("spinner", "wl-spin");
     setTimeout(() => {
@@ -276,7 +392,7 @@
     mk.className = "wl-mask enter"; mk._done = onClose;
     mk.innerHTML = `<div class="wl-md" role="dialog" aria-modal="true" aria-label="报错信息"><div class="wl-mc">`
       + `<h3><span>报错信息</span><button type="button" class="wl-ib" data-copy title="复制报错信息" aria-label="复制报错信息"><i data-ic="copy"></i></button></h3>`
-      + `<div class="wl-raw" tabindex="0">${esc(RAW)}</div></div>`
+      + `<div class="wl-raw" tabindex="0">${esc(RAW())}</div></div>`
       + `<div class="wl-ma"><button type="button" class="wl-mb fk" data-close>关闭</button></div></div>`;
     KIT.hydrate(mk); document.body.appendChild(mk);
     const close = mk.querySelector("[data-close]"); close.focus({ focusVisible: false });
@@ -286,7 +402,7 @@
       if (mask !== mk) return;
       const cp = e.target.closest("[data-copy]");
       if (cp) {
-        try { navigator.clipboard?.writeText(RAW).catch(() => {}); } catch {}
+        try { navigator.clipboard?.writeText(RAW()).catch(() => {}); } catch {}
         cp.innerHTML = KIT.icon("check"); setTip(cp, "已复制");
         clearTimeout(cp._t); cp._t = setTimeout(() => { cp.innerHTML = KIT.icon("copy"); setTip(cp, "复制报错信息"); }, 1200);
         return;
@@ -306,6 +422,7 @@
   const page = $("#wl-page");
   page.addEventListener("click", e => {
     if (S.saving || S.leaving) return;
+    if (e.target.closest('[data-a="pick"]')) { pickDir(); return; }
     if (e.target.closest(".wl-agree a")) { e.preventDefault(); return; } // 草图里不打开外部网页；点链接也不拨开关（同向导）
     if (e.target.closest(".wl-agree")) { toggleAgree(); return; }
     const s = e.target.closest("[data-src]");
@@ -319,12 +436,15 @@
     if (e.target.classList?.contains("wl-agree") && (e.key === " " || e.key === "Enter") && !S.saving && !S.leaving) { e.preventDefault(); toggleAgree(); }
   });
   $("#wl-next").addEventListener("click", () => {
-    if (S.saving || S.leaving || stepping) return;
+    if (S.saving || S.leaving || stepping || S.moving) return;
+    if (S.move) { startMove(); return; }
     if (needAgree()) { block(); return; }
     if (!isLast()) { goStep(S.step + 1); return; }
+    if (wantMove()) { goMove(); return; } // 11-29 晚：exe 在不合适的地方时先出搬家那张，还不写配置
     save();
   });
   $("#wl-back").addEventListener("click", () => { if (!S.saving && !S.leaving) goStep(S.step - 1); });
+  $("#wl-stay").addEventListener("click", () => { if (S.move && !S.moving && !S.saving && !S.leaving && !stepping) save($("#wl-stay")); });
   // 不同意并退出（作者 11-29 要加）：程序里是直接退出、不写配置，下次打开还是这一页；草图里盖一层说明，点一下回来
   $("#wl-quit").addEventListener("click", () => {
     if (S.saving || S.leaving || document.querySelector(".wl-ov")) return;
@@ -351,6 +471,12 @@
       + `${link("flow", "steps", "分两步", S.flow === "steps", "① 协议和同意 → ② 下载源和存放位置。老用户两种一样，只有协议")}<i></i>`
       + `<b>用户</b>${link("user", null, "新用户", !S.old)}${link("user", "old", "老用户", S.old, "已经用过、没同意过协议的老用户：只补协议这一步")}<i></i>`
       + `<b>保存</b>${link("save", null, "成功", !S.fail)}${link("save", "fail", "失败", S.fail, "写配置失败：照程序，弹报错、照样进首页，下次打开再弹")}`;
+    // 11-29 晚加：程序放在哪（不合适的地方同意以后多一张搬家）、D 盘的情况；放在标题栏下面左边第二条，第一条放不下
+    const LOCN = [["desktop", "桌面"], ["downloads", "下载"], ["documents", "文档"], ["root", "盘根"], ["temp", "临时"], ["onedrive", "OneDrive"]];
+    $("#sk2").innerHTML = `<b title="MineDeck.exe 放在哪；放在不合适的地方时，同意以后多一张「建议将 MineDeck 移至专门的文件夹」（老用户不出）">位置</b>${link("loc", null, "合适", !S.loc)}`
+      + LOCN.map(([v, l]) => link("loc", v, l, S.loc === v)).join("") + `<i></i>`
+      + `<b title="默认移到 D:\\MineDeck；D 盘没有、不是本机硬盘、空间不够时默认 C:\\MineDeck">D 盘</b>${link("dd", null, "正常", !S.dd)}${link("dd", "none", "没有", S.dd === "none")}`
+      + `${link("dd", "usb", "移动盘", S.dd === "usb")}${link("dd", "low", "空间不足", S.dd === "low")}`;
   }
 
   KIT_READY.then(() => {

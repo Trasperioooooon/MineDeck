@@ -89,6 +89,44 @@
 .wl-agree.on .wl-sw { background: var(--accent-solid); }
 .wl-agree.on .wl-sw::after { transform: translateX(16px); background: var(--on-accent); }
 
+/* ---- 搬家那张（11-29 晚加）：同意以后、exe 在不合适的地方时出。面板同上（外 26 / 内边距 8），只放两样：
+   一栏「当前位置 → 移动到」左右两格（字 18 + 6 + 框 40，框下一行 18 的小字），中间一个箭头；一条 52 高的移动三步（同同意条：圆角 18，字 13）。
+   内容少，整页（页头 + 面板）在标题栏和底下按钮之间竖着居中 ---- */
+.wl-page.mv { justify-content: center; padding-top: 0; }
+.wl-page.mv .wl-head { margin-bottom: 24px; }
+.wl-mvc { padding: 16px 20px; display: grid; grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr); grid-template-rows: 18px 40px 18px; column-gap: 8px; row-gap: 6px; }
+.wl-arr { display: grid; place-items: center; color: var(--faint); }
+.wl-arr .ico { width: 16px; height: 16px; }
+/* 「移动到」的框：右边一颗 28 高的胶囊「更改位置…」（离框边 6） */
+.wl-dst { padding-right: 5px; }
+.wl-chg { flex: none; height: 28px; padding: 0 11px; border-radius: 14px; border: 1px solid var(--border); background: var(--control); color: var(--text); box-sizing: border-box;
+          font: inherit; font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background .15s, opacity .15s; }
+.wl-chg:hover:not(:disabled) { background: var(--control-hov); }
+.wl-chg:disabled { opacity: .5; cursor: default; }
+/* 框下一行：左边为什么建议搬（提醒色），右边为什么默认放 C 盘（淡）；悬停是长的说明 */
+.wl-nt { min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 18px; color: var(--muted); white-space: nowrap; cursor: default; }
+.wl-nt .ico { width: 13px; height: 13px; flex: none; }
+.wl-nt span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wl-nt.warn { color: var(--warning-text); }
+/* 移动的三步：平时淡（预告会发生什么），移动时当前那一步转圈、做完的打勾 */
+.wl-steps { flex: none; height: 52px; border-radius: 18px; padding: 0 14px 0 20px; box-sizing: border-box; display: flex; align-items: center; gap: 10px;
+            background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); font-size: 13px; line-height: 20px; }
+.wl-steps .wl-sp { flex: 1; }
+.wl-st { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); white-space: nowrap; transition: color .2s; }
+.wl-st[data-s="on"], .wl-st[data-s="ok"] { color: var(--text); }
+.wl-sti { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
+.wl-sti .ico { width: 15px; height: 15px; }
+.wl-sti[data-s=""]::before { content: ""; width: 6px; height: 6px; border-radius: 3px; box-shadow: inset 0 0 0 1.3px var(--faint); }
+.wl-sti[data-s="on"] { color: var(--accent-text); }
+.wl-sti[data-s="ok"] { color: var(--success-text); }
+.wl-sep { width: 14px; height: 14px; flex: none; color: var(--faint); }
+.wl-sinfo { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 4px; color: var(--muted); cursor: default; }
+.wl-sinfo .ico { width: 15px; height: 15px; }
+/* 移动的最后一步：盖一层「正在从新位置重新打开…」（草图里不能点回来，过一下进首页） */
+.wl-ov.wait { cursor: default; }
+.wl-ov .wl-ovs { width: 18px; height: 18px; color: var(--accent-text); margin: -2px 0 2px; }
+.wl-o2.mono { font-family: var(--mono); font-size: 12.5px; }
+
 /* ---- 底下的按钮：同向导（44 高胶囊，中线离底 44）；这页没有胶囊导航，按钮的左右和面板的边对齐（760） ---- */
 .wl-nav { position: fixed; left: 0; right: 0; bottom: 18px; z-index: 10; pointer-events: none; }
 .wl-in { width: 760px; margin: 0 auto; height: 52px; display: flex; align-items: center; position: relative; }
@@ -130,7 +168,7 @@
 .wl-dots { display: flex; gap: 8px; position: absolute; left: 50%; transform: translateX(-50%); transition: opacity .32s; }
 .wl-dots i { width: 8px; height: 8px; border-radius: 3px; background: color-mix(in srgb, var(--text) 18%, transparent); transition: background .32s; }
 .wl-dots i.on { width: 22px; background: var(--accent); }
-body.wl-hide .wl-dots { opacity: 0; }
+body.wl-hide .wl-dots, .wl-dots.off { opacity: 0; }
 
 /* ================= 右上角的提示（保存失败时那一条）：同共用件页 commons.html 的报错提示 =================
    标题栏下面 12、离右边 16、360 宽；外 18、边 1 + 内边距 7，状态块 28 见方圆角 10；「详情」是 28 高胶囊，排在字下面一行 */
