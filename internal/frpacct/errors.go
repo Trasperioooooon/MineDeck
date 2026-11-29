@@ -162,7 +162,8 @@ const (
 // reURL 网址：协议名、「://」和后面不带空白的一串。前面紧挨着字母、数字、下划线的也认（url_https://…、redirect2https://…）。
 var reURL = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://\S+`)
 
-// maskSecrets 把凭据遮成 ***。一份凭据认这几种写法：原样的；放进网址里转义过的（十六进制大写、小写都算）；
+// maskSecrets 把凭据遮成 ***。一份凭据认这几种写法：原样的；放进网址里转义过的（查询串、路径两种写法，
+// 以及空格写成 %20、保留字符也都转掉的那种；十六进制大写、小写都算）；
 // JSON 里转义过的（只去掉最外面那一对引号；斜杠写成 \/ 的、不转义 <>& 的也算）；HTML 转义过的；
 // 以「Bearer 」开头的，再加上去掉这个前缀的那一段。几份凭据之间有包含关系时先遮长的，短的那份遮不出两头的残段。
 // 太短的（不到 4 个字符）不当作凭据，免得把正文里的普通字遮掉。
@@ -183,7 +184,7 @@ func maskSecrets(s string, secrets ...string) string {
 		}
 		for _, v := range vs {
 			add(v)
-			for _, e := range []string{url.QueryEscape(v), url.PathEscape(v)} {
+			for _, e := range []string{url.QueryEscape(v), url.PathEscape(v), percentAll(v)} {
 				add(e)
 				add(lowerHexEscapes(e))
 			}
@@ -201,6 +202,20 @@ func maskSecrets(s string, secrets ...string) string {
 		s = strings.ReplaceAll(s, f, "***")
 	}
 	return s
+}
+
+// percentAll 除了字母、数字和 -_.~ 以外的字节全转成 %XX（空格是 %20，保留字符也都转）：有的地方回显是这种写法。
+func percentAll(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || c == '~' {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
 }
 
 // lowerHexEscapes 把 %2F 这种百分号转义里的十六进制换成小写（%2f）。

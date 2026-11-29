@@ -41,6 +41,10 @@ func officialURL(raw string, domains []string) (*url.URL, error) {
 	if len(raw) > 2048 {
 		return nil, bad("太长")
 	}
+	// 正常的官方地址里不会有这些：查询串、片段里的也拒（授权地址最后交给系统去打开）
+	if strings.ContainsFunc(raw, func(r rune) bool { return r <= 0x20 || r == 0x7f || strings.ContainsRune("\"'\\<>", r) }) {
+		return nil, bad("带了不该有的字符")
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return nil, bad("格式不对")

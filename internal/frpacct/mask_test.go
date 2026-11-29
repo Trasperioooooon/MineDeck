@@ -38,6 +38,12 @@ func TestMaskSecretsForms(t *testing.T) {
 			t.Errorf("%s → %q", form, got)
 		}
 	}
+	// 空格写成 %20、保留字符也都转成百分号的那种（大小写十六进制都算）
+	for _, form := range []string{"fa%20ke%2Bk%2Fe%3Dy%3A1%40", "fa%20ke%2bk%2fe%3dy%3a1%40"} {
+		if got := maskSecrets("[["+form+"]]", "fa ke+k/e=y:1@"); got != "[[***]]" {
+			t.Errorf("%s → %q", form, got)
+		}
+	}
 	// Bearer 开头的：去掉前缀以后的那一段也遮
 	if got := maskSecrets("token=fake-bearer-value-01", "Bearer fake-bearer-value-01"); strings.Contains(got, "fake-bearer") {
 		t.Errorf("Bearer：%q", got)

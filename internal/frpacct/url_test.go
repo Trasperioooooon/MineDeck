@@ -31,6 +31,10 @@ func TestOfficialURL(t *testing.T) {
 		"https://evil.example%25.openfrp.net/", "https://.openfrp.net/", "https://a..openfrp.net/", "https://api.openfrp.net:/x",
 		"https://-a.openfrp.net/", "https://a-.openfrp.net/", "https://a_b.openfrp.net/", "https://é.openfrp.net/",
 		"https://" + strings.Repeat("a", 64) + ".openfrp.net/", "https://api.openfrp.net:443:443/", "https://api.openfrp.net:0443/",
+		// 查询串、片段里的空格、引号、反斜杠、尖括号、控制字符
+		"https://console.openfrp.net/?a=b c", `https://console.openfrp.net/?a="x"`, "https://console.openfrp.net/?a='x'",
+		`https://console.openfrp.net/x\y`, "https://console.openfrp.net/?q=<script>", "https://console.openfrp.net/#a>b",
+		"https://console.openfrp.net/?a=\x01", "https://console.openfrp.net/\t", "https://console.openfrp.net/?a=\x7f",
 	} {
 		if _, err := officialURL(bad, of); err == nil {
 			t.Errorf("%q 不该当作 OpenFrp 的官方网址", bad)

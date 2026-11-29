@@ -434,9 +434,12 @@ type memKeys struct {
 	setErr  error
 	loadErr error
 	sealErr error
+	failSet map[string]int // 这个名字接下来的几次 Set 失败（一时的故障：比如文件被别的程序锁了一下）
 }
 
-func newMemKeys() *memKeys { return &memKeys{m: map[string]string{}, bad: map[string]bool{}} }
+func newMemKeys() *memKeys {
+	return &memKeys{m: map[string]string{}, bad: map[string]bool{}, failSet: map[string]int{}}
+}
 
 func (k *memKeys) Get(n string) (string, error) {
 	k.mu.Lock()
@@ -461,6 +464,10 @@ func (k *memKeys) Set(n, v string) error {
 	}
 	if k.sealErr != nil && v != "" {
 		return k.sealErr
+	}
+	if k.failSet[n] > 0 {
+		k.failSet[n]--
+		return errors.New("测试：这一次写不进去")
 	}
 	delete(k.bad, n)
 	if v == "" {

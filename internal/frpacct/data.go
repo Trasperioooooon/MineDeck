@@ -209,6 +209,9 @@ type cacheEntry struct {
 // 取数用的上下文不随哪一个调用方取消：几个调用方合用一次取时，头一个页面关掉不连累后面的（每个请求仍有自己的时限）。
 // 每个调用方各自等，自己的 ctx 取消了就先回去。取失败的不留（下次再取）。
 func (s *Service) cached(ctx context.Context, c cred, what string, ttl time.Duration, fetch func(context.Context) (any, error)) (any, error) {
+	if err := ctx.Err(); err != nil { // 调用方已经取消：不换缓存里的条目、不白发请求
+		return nil, err
+	}
 	key := c.provider + "/" + what
 	s.mu.Lock()
 	e := s.cache[key]

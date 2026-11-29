@@ -103,6 +103,8 @@ type account struct {
 	seen    []string     // 从平台拿到的另几份凭据（OpenFrp 的用户密钥）：报错里一律遮掉，见 learnSecret
 	// migrated 老版本键名下的那份已经处理完（挪过来了、删掉了，或者本来就没有），之后不再查
 	migrated bool
+	// changed 这次运行里这家的账户变过（连上了新的、断开、平台认定失效）：老版本键名下的那份之后只删、不挪、不顶上
+	changed bool
 }
 
 // New 建好账户服务。不联网；只动密钥存储：把老版本键名下的凭据挪过来（见 migrateLocked）。
@@ -136,7 +138,8 @@ func New(o Options) *Service {
 //   - 现在的键名下已经有值（解不开的也算；樱花还包括只记在这次运行里的那把）时以现在的为准，旧的照样删掉；
 //   - 旧的解不开时直接删掉，状态照「未连接」，不报成「凭据解不开」（那不是这一版存坏的）；
 //   - 密钥存储读不了、写不进去时什么都不删，旧的留着，下次用到凭据时再试。这时旧的读得出来、又没能挪过去，
-//     就返回它，这次先照「已连接」用它（currentLocked）。
+//     就返回它，这次先照「已连接」用它（currentLocked）；
+//   - 这次运行里账户变过（account.changed）以后，旧的那份只删、不挪、不顶上：不能让它把用户刚断开的、换掉的凭据带回来。
 //
 // 调用方持有 s.mu。
 func (s *Service) migrateLocked(p string) (fallback string) {
@@ -147,6 +150,12 @@ func (s *Service) migrateLocked(p string) (fallback string) {
 	old := legacyKeys[p]
 	if set, bad := s.keys.State(old); !set && !bad {
 		a.migrated = true
+		return ""
+	}
+	if a.changed { // 账户变过了：旧的那份不是这家现在的凭据，删掉就是（删不掉下次再删）
+		if s.keys.Set(old, "") == nil {
+			a.migrated = true
+		}
 		return ""
 	}
 	v, err := s.keys.Get(old)
@@ -291,6 +300,7 @@ func (s *Service) stillLocked(c cred) bool {
 // invalidateAccountLocked 账户换了（连接、断开、更换、认定失效）：这家平台现在的一切作废——代际号加一（在途请求的结果不再采用）、
 // 清掉从平台记下的另几份凭据（learnSecret）、缓存全部丢掉（里面可能有 OpenFrp 的用户密钥）。调用方持有 s.mu。
 func (s *Service) invalidateAccountLocked(p string) {
+	s.acct[p].changed = true
 	s.acct[p].gen++
 	s.acct[p].seen = nil
 	s.dropCacheLocked(p)
@@ -304,6 +314,10 @@ func (s *Service) Disconnect(p string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// 先删老版本键名下的那份：删不掉就整个不算断开、现在的凭据不动（不然它下次又被挪回来，账户自己连回去）
+	if err := s.dropLegacyLocked(p); err != nil {
+		return newErr(500, "没能删掉保存的 "+platformName(p)+" 凭据", err)
+	}
 	a := s.acct[p]
 	if a.pending != nil {
 		a.pending.cancel()
@@ -316,9 +330,6 @@ func (s *Service) Disconnect(p string) error {
 		if err := s.keys.Set(keyName(p), ""); err != nil {
 			return newErr(500, "没能删掉保存的 "+platformName(p)+" 凭据", err)
 		}
-	}
-	if err := s.dropLegacyLocked(p); err != nil {
-		return newErr(500, "没能删掉保存的 "+platformName(p)+" 凭据", err)
 	}
 	return nil
 }

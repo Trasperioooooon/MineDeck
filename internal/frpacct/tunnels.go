@@ -206,8 +206,9 @@ func (s *Service) findCreated(ctx context.Context, c cred, name string, nodeID i
 	e := &OnPlatformError{Provider: c.provider, Name: name, NodeID: nodeID, cause: err}
 	switch {
 	case sure && err != nil:
+		// 同 maybe：不接底层那句「请检查网络后重试」，平台上已经有了，引到「已有隧道」（见 hintOnPlatform）
 		e.Code, e.Kind = 502, OnPlatformCreatedNoID
-		e.msg = "隧道已经在 " + platformName(c.provider) + " 上建好，但没能取回它的编号（" + err.Error() + "）"
+		e.msg = "隧道已经在 " + platformName(c.provider) + " 上建好，但回头去列平台上的隧道没列出来，没能取回它的编号"
 	case sure:
 		e.Code, e.Kind = 502, OnPlatformCreatedNoID
 		e.msg = "隧道已经在 " + platformName(c.provider) + " 上建好，但平台的隧道列表里暂时找不到它"
@@ -393,41 +394,49 @@ func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResu
 	}
 	defer done()
 	res := DeleteResult{Platform: "missing"}
-	if pid, ok := tunnel.ParseProxyID(st.ProxyID); ok {
+	pid, hasID := tunnel.ParseProxyID(st.ProxyID)
+	onPlatform := false
+	if hasID {
 		ts, err := s.tunnels(ctx, c, 0)
 		if err != nil {
 			return DeleteResult{}, orCanceled(ctx, err, what)
 		}
 		for _, t := range ts {
-			if t.ProxyID != st.ProxyID {
-				continue
+			// 按解析出来的数字比：老版本留下的记录可能带前导零或空白，原样比会对不上
+			if tid, ok := tunnel.ParseProxyID(t.ProxyID); ok && tid == pid {
+				onPlatform = true
+				break
 			}
-			if err := orCanceled(ctx, nil, what); err != nil {
-				return DeleteResult{}, err
-			}
-			wctx := context.WithoutCancel(ctx) // 从这里起向平台发出了删除请求：页面关掉也做完
-			if p == OpenFrp {
-				err = s.ofRemove(wctx, c, int64(pid))
-			} else {
-				err = s.nfDelete(wctx, c, int64(pid))
-			}
-			s.dropCache(p) // 平台上可能已经变了：不管成没成，都重新取
-			// 删除的请求发出去了却没有确定的回音：不能当成确定没删
-			if uncertainErr(err) {
-				return DeleteResult{}, newErrHint(504, "没能确认 "+platformName(p)+" 上的这条隧道删掉没有（删除的请求发出去了，没有等到确定的回音）："+
-					"平台上那条可能已经删了，MineDeck 里的记录还在", hintMaybeDeleted, err)
-			}
-			if err != nil {
-				return DeleteResult{}, err
-			}
-			res.Platform = "deleted"
-			break
 		}
 	}
-	if res.Platform == "missing" {
-		if err := orCanceled(ctx, nil, what); err != nil {
+	// 平台列表回来以后、动平台或本机之前再看一次：调用方没取消；账户还是拍下的那个（这期间断开、换了的，
+	// 拿着旧凭据去删不对，「平台上没有」也说明不了新账户下有没有）；隧道没被启动
+	if err := orCanceled(ctx, nil, what); err != nil {
+		return DeleteResult{}, err
+	}
+	if err := s.settle(c); err != nil {
+		return DeleteResult{}, err
+	}
+	if s.tunnelRunning(id) {
+		return DeleteResult{}, newErr(400, "请先停止隧道再删除", nil)
+	}
+	if onPlatform {
+		wctx := context.WithoutCancel(ctx) // 从这里起向平台发出了删除请求：页面关掉也做完
+		if p == OpenFrp {
+			err = s.ofRemove(wctx, c, int64(pid))
+		} else {
+			err = s.nfDelete(wctx, c, int64(pid))
+		}
+		s.dropCache(p) // 平台上可能已经变了：不管成没成，都重新取
+		// 删除的请求发出去了却没有确定的回音：不能当成确定没删
+		if uncertainErr(err) {
+			return DeleteResult{}, newErrHint(504, "没能确认 "+platformName(p)+" 上的这条隧道删掉没有（删除的请求发出去了，没有等到确定的回音）："+
+				"平台上那条可能已经删了，MineDeck 里的记录还在", hintMaybeDeleted, err)
+		}
+		if err != nil {
 			return DeleteResult{}, err
 		}
+		res.Platform = "deleted"
 	}
 	if err := s.tun.Delete(id); err != nil {
 		if res.Platform == "deleted" {
@@ -438,6 +447,16 @@ func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResu
 	}
 	s.dropCache(p)
 	return res, nil
+}
+
+// tunnelRunning 本机的这条隧道现在在不在运行。
+func (s *Service) tunnelRunning(id string) bool {
+	for _, t := range s.tun.List() {
+		if t.ID == id {
+			return t.Running
+		}
+	}
+	return false
 }
 
 // dropCache 同 dropCacheLocked，自己拿锁。
