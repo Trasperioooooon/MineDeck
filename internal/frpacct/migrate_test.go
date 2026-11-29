@@ -198,3 +198,24 @@ func TestLegacyKeysMigratedRealStore(t *testing.T) {
 		t.Fatalf("新的键名下：%q %v", v, err)
 	}
 }
+
+// 认定失效时连老版本键名下的那份一起删。摆的是真存储上会有的情形：新值要先加密、加密写不进去（挪不过来），删除却做得成。
+// 这时旧凭据先照已连接用；平台说它无效以后状态回到未连接、旧的也删掉，不会下次又被挪回来当成好的用。
+func TestExpireDropsLegacy(t *testing.T) {
+	k := newMemKeys()
+	k.m[oldNatFrpKey] = fakeKey2 // 假平台只认 fakeKey
+	k.sealErr = errors.New("测试：加密失败")
+	s, _ := newSvcWith(t, k)
+	if st := s.PlatformStatus(NatFrp); st.State != "connected" {
+		t.Fatalf("旧凭据挪不过来时先照已连接用：%+v", st)
+	}
+	if _, err := s.Overview(context.Background(), NatFrp, false); codeOf(err) != 409 {
+		t.Fatalf("平台说凭据无效：%v", err)
+	}
+	if st := s.PlatformStatus(NatFrp); st.State != "none" || st.Reason != ReasonExpired {
+		t.Fatalf("认定失效以后：%+v", st)
+	}
+	if _, ok := k.m[oldNatFrpKey]; ok {
+		t.Fatalf("旧的应一起删掉：%v", k.m)
+	}
+}

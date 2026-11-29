@@ -1,11 +1,14 @@
 package frpacct
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -157,32 +160,91 @@ const (
 	maxLastErr     = 120
 )
 
-var reURL = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://\S+`)
+// reURL 网址：协议名、「://」和后面不带空白的一串。前面紧挨着字母、数字、下划线的也认（url_https://…、redirect2https://…）。
+var reURL = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://\S+`)
 
-// scrub 把凭据遮成 ***：原样的、放进网址查询串里转义过的、JSON 里转义过的都算。太短的（不到 4 个字符）不当作凭据，
-// 免得把正文里的普通字遮掉。
-func scrub(s string, secrets ...string) string {
+// maskSecrets 把凭据遮成 ***。一份凭据认这几种写法：原样的；放进网址里转义过的（十六进制大写、小写都算）；
+// JSON 里转义过的（只去掉最外面那一对引号；斜杠写成 \/ 的、不转义 <>& 的也算）；HTML 转义过的；
+// 以「Bearer 」开头的，再加上去掉这个前缀的那一段。几份凭据之间有包含关系时先遮长的，短的那份遮不出两头的残段。
+// 太短的（不到 4 个字符）不当作凭据，免得把正文里的普通字遮掉。
+func maskSecrets(s string, secrets ...string) string {
+	var forms []string
+	add := func(v string) {
+		if len(v) >= 4 {
+			forms = append(forms, v)
+		}
+	}
 	for _, v := range secrets {
 		if len(v) < 4 {
 			continue
 		}
-		forms := []string{v, url.QueryEscape(v), url.PathEscape(v)}
-		if b, err := json.Marshal(v); err == nil {
-			forms = append(forms, strings.Trim(string(b), `"`))
+		vs := []string{v}
+		if len(v) > 7 && strings.EqualFold(v[:7], "bearer ") {
+			vs = append(vs, v[7:])
 		}
-		for _, f := range forms {
-			if f != "" {
-				s = strings.ReplaceAll(s, f, "***")
+		for _, v := range vs {
+			add(v)
+			for _, e := range []string{url.QueryEscape(v), url.PathEscape(v)} {
+				add(e)
+				add(lowerHexEscapes(e))
 			}
+			for _, j := range jsonForms(v) {
+				add(j)
+				add(strings.ReplaceAll(j, "/", `\/`))
+			}
+			h := html.EscapeString(v) // & < > 和 &#34; &#39;
+			add(h)
+			add(strings.NewReplacer("&#34;", "&quot;", "&#39;", "&apos;").Replace(h))
 		}
 	}
+	slices.SortFunc(forms, func(a, b string) int { return len(b) - len(a) })
+	for _, f := range forms {
+		s = strings.ReplaceAll(s, f, "***")
+	}
 	return s
+}
+
+// lowerHexEscapes 把 %2F 这种百分号转义里的十六进制换成小写（%2f）。
+func lowerHexEscapes(s string) string {
+	b := []byte(s)
+	for i := 0; i+2 < len(b); i++ {
+		if b[i] == '%' {
+			b[i+1], b[i+2] = lowerHex(b[i+1]), lowerHex(b[i+2])
+			i += 2
+		}
+	}
+	return string(b)
+}
+
+func lowerHex(c byte) byte {
+	if c >= 'A' && c <= 'F' {
+		return c + ('a' - 'A')
+	}
+	return c
+}
+
+// jsonForms v 编进 JSON 字符串以后引号里面的那一段：转义 <>& 的（Go 默认）和不转义的两种。只去掉最外面那一对引号。
+func jsonForms(v string) []string {
+	var out []string
+	for _, escHTML := range []bool{true, false} {
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(escHTML)
+		if enc.Encode(v) != nil {
+			continue
+		}
+		j := strings.TrimSuffix(b.String(), "\n")
+		if len(j) >= 2 && j[0] == '"' && j[len(j)-1] == '"' {
+			out = append(out, j[1:len(j)-1])
+		}
+	}
+	return out
 }
 
 // platformSays 平台给的一句话（msg）拼进报错之前的整理：遮掉凭据、去掉网址（平台回显的地址里可能带着授权编号）、
 // 控制字符换成空格、连续空白合成一个、限长；空的返回空串。
 func platformSays(msg string, secrets ...string) string {
-	msg = scrub(msg, secrets...)
+	msg = maskSecrets(msg, secrets...)
 	msg = reURL.ReplaceAllString(msg, "（网址已略去）")
 	msg = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || r == utf8.RuneError {
@@ -221,11 +283,28 @@ func platformBroken(p string, status int) *Error {
 	return e
 }
 
-// unreachable 连不上平台（网络、超时）。原文不往外说（里面有请求地址），提示按网络错误的种类给。
+// unreachable 连不上平台（网络、超时）。原文不往外说，提示按网络错误的种类给。
+// 错误链上也不留带完整请求地址的那一层（见 withoutURL）。
 func unreachable(p string, cause error) *Error {
+	cause = withoutURL(cause)
 	e := newErr(502, "连不上 "+platformName(p)+"，请检查网络后重试", cause)
 	e.uncertain = !isCanceled(cause)
 	return e
+}
+
+// withoutURL 错误链上的 *url.Error 换成只带协议和主机名的一份：Go 的网络错误把整个请求地址带在里面，
+// 授权轮询的地址里有授权编号。Op 和里面的错误不动，按网络错误的种类给提示（errhint）、认取消照常。
+// 链上 *url.Error 外面包着的几层一并丢掉（这个包里只有 http.Client.Do 直接返回的那一层）。
+func withoutURL(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	base := ""
+	if u, perr := url.Parse(ue.URL); perr == nil && u.Host != "" {
+		base = u.Scheme + "://" + u.Host
+	}
+	return &url.Error{Op: ue.Op, URL: base, Err: ue.Err}
 }
 
 // uncertainErr 请求发出去了、结果不明（见 Error.uncertain）。

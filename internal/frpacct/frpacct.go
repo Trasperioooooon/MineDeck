@@ -7,7 +7,7 @@
 // 本机的 frpc 进程和隧道列表归 internal/tunnel 管，这个包只用它（新建、导入落进它的列表，删除也经过它），反过来不引用。
 //
 // 凭据（OpenFrp 远程授权得到的 Authorization、樱花访问密钥）只进密钥存储（secrets.json，DPAPI 加密），不进 config.json，
-// 不出现在任何返回值、日志、操作记录和报错原文里；平台在报错里回显凭据时也遮掉（见 scrub）。
+// 不出现在任何返回值、日志、操作记录和报错原文里；平台在报错里回显凭据时也遮掉（见 maskSecrets）。
 // 樱花选了「不记住」的访问密钥只留在进程内存里，断开、更换、退出时清掉。
 //
 // 凭据写回（授权轮询成功、业务接口响应头带回新的 Authorization）和认定凭据失效后删掉，都要过同一道闸：
@@ -367,8 +367,17 @@ func (s *Service) Status() Status {
 	return Status{OpenFrp: s.statusLocked(OpenFrp), NatFrp: s.statusLocked(NatFrp), Links: officialLinks}
 }
 
-// PlatformStatus 一家平台的连接状态。
+// ForLAN 局域网里看的那一份：不带 lastError（那句话里可能有平台说的原话），state、reason 这些照给。
+func (st Status) ForLAN() Status {
+	st.OpenFrp.LastError, st.NatFrp.LastError = "", ""
+	return st
+}
+
+// PlatformStatus 一家平台的连接状态；不认识的平台名回未连接。
 func (s *Service) PlatformStatus(p string) PlatformStatus {
+	if !knownProvider(p) {
+		return PlatformStatus{State: "none"}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.statusLocked(p)

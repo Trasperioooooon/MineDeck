@@ -211,3 +211,35 @@ func TestReadsNeedConnection(t *testing.T) {
 		t.Fatalf("不该有请求：%v", e.hits)
 	}
 }
+
+// 每个带平台名参数的导出入口，不认识的平台名都有确定的结果：看状态回未连接，别的报「未知的穿透平台」，不崩。
+func TestUnknownProviderNoPanic(t *testing.T) {
+	e := newEnv(t).connected()
+	ctx := context.Background()
+	if st := e.svc.PlatformStatus("bogus"); st != (PlatformStatus{State: "none"}) {
+		t.Fatalf("看状态：%+v", st)
+	}
+	_, err1 := e.svc.Overview(ctx, "bogus", false)
+	_, err2 := e.svc.Nodes(ctx, "bogus", true)
+	_, err3 := e.svc.PlatformTunnels(ctx, "bogus", false)
+	_, err4 := e.svc.CreateTunnel(ctx, CreateRequest{Provider: "bogus", Node: 1, LocalPort: 25565})
+	_, err5 := e.svc.ImportTunnel(ctx, ImportRequest{Provider: "bogus", ProxyID: "1"})
+	for i, err := range []error{err1, err2, err3, err4, err5, e.svc.Disconnect("bogus")} {
+		if codeOf(err) != 400 || !strings.Contains(err.Error(), "未知的穿透平台") {
+			t.Errorf("第 %d 个：%v", i+1, err)
+		}
+	}
+}
+
+// 局域网里看的那一份不带 lastError，state、reason 照给。
+func TestStatusForLAN(t *testing.T) {
+	st := Status{NatFrp: PlatformStatus{State: "none", Reason: ReasonExpired, LastError: "樱花穿透访问密钥无效或已重置，请重新连接"},
+		OpenFrp: PlatformStatus{State: "none", Reason: ReasonAuthFailed, LastError: "OpenFrp 没有完成授权：平台的话"}}
+	lan := st.ForLAN()
+	if lan.NatFrp != (PlatformStatus{State: "none", Reason: ReasonExpired}) || lan.OpenFrp != (PlatformStatus{State: "none", Reason: ReasonAuthFailed}) {
+		t.Fatalf("%+v", lan)
+	}
+	if st.NatFrp.LastError == "" {
+		t.Fatal("本机那一份不该被改掉")
+	}
+}

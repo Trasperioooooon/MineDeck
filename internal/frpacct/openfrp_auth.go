@@ -56,10 +56,16 @@ func (s *Service) AuthorizeOpenFrp(ctx context.Context) (*AuthStart, error) {
 	a.reason, a.lastErr = "", ""
 	s.mu.Unlock()
 
-	pub, priv, err := box.GenerateKey(rand.Reader)
+	pub, priv, err := newAuthKey()
 	if err != nil {
 		return nil, newErr(500, "生成授权用的临时密钥失败", err)
 	}
+	handed := false // 私钥交给了轮询（由它用完清零）；没交出去就返回的路，返回前清零
+	defer func() {
+		if !handed {
+			clear(priv[:])
+		}
+	}()
 	r, err := s.send(ctx, OpenFrp, http.MethodPost, openfrpAccess+"requestLogin", nil,
 		map[string]string{"public_key": base64.URLEncoding.EncodeToString(pub[:])})
 	if err != nil {
@@ -85,7 +91,8 @@ func (s *Service) AuthorizeOpenFrp(ctx context.Context) (*AuthStart, error) {
 	if !reRequestUUID.MatchString(rep.Data.UUID) {
 		return nil, newErrHint(502, "OpenFrp 没有给出可用的授权编号", hintPlatformBad, nil)
 	}
-	if _, err := officialURL(rep.Data.URL, pageDomains[OpenFrp]); err != nil {
+	authURL, err := officialURL(rep.Data.URL, pageDomains[OpenFrp])
+	if err != nil {
 		return nil, newErrHint(502, "OpenFrp 给的授权地址不是官方网址，没有打开", hintPlatformBad, nil)
 	}
 
@@ -99,9 +106,13 @@ func (s *Service) AuthorizeOpenFrp(ctx context.Context) (*AuthStart, error) {
 	req := &authRequest{cancel: cancel, until: s.now().Add(s.authTimeout)}
 	a.pending = req
 	s.polls.Add(1)
+	handed = true
 	go s.pollAuth(pctx, req, rep.Data.UUID, priv)
-	return &AuthStart{AuthorizationURL: rep.Data.URL, ExpiresAt: req.until.Format(time.RFC3339)}, nil
+	return &AuthStart{AuthorizationURL: authURL.String(), ExpiresAt: req.until.Format(time.RFC3339)}, nil
 }
+
+// newAuthKey 生成授权用的临时 Curve25519 密钥对（测试里换掉，好看私钥最后有没有清零）。
+var newAuthKey = func() (pub, priv *[32]byte, err error) { return box.GenerateKey(rand.Reader) }
 
 // CancelOpenFrpAuth 取消在等的授权：轮询停下，之后晚到的结果不存。没有在等的也照样作废正在发起的那一次。
 func (s *Service) CancelOpenFrpAuth() PlatformStatus {
@@ -131,11 +142,15 @@ func (s *Service) pollAuth(ctx context.Context, req *authRequest, uuid string, p
 	for {
 		select {
 		case <-ctx.Done():
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		case <-t.C:
+		}
+		// 到点和超时一起来时不再多发一次：两样同时就绪时 select 随便挑一个，所以这里按时间再看一次
+		dl, _ := ctx.Deadline()
+		if err := ctx.Err(); err != nil || !time.Now().Before(dl) {
+			if !errors.Is(err, context.Canceled) {
 				s.finishAuth(req, "", ReasonAuthTimeout, "授权已超时，请重新点击「浏览器授权」")
 			}
 			return
-		case <-t.C:
 		}
 		auth, reason, msg, slow := s.pollOnce(ctx, uuid, priv)
 		if auth != "" || reason != "" {
@@ -157,14 +172,6 @@ func (s *Service) pollOnce(ctx context.Context, uuid string, priv *[32]byte) (au
 	if err != nil {
 		return "", "", "", false
 	}
-	switch {
-	case r.status == http.StatusNoContent:
-		return "", "", "", false
-	case r.status == http.StatusTooManyRequests:
-		return "", "", "", true
-	case r.status >= 500:
-		return "", "", "", false
-	}
 	var rep struct {
 		Code flexInt `json:"code"`
 		Msg  string  `json:"msg"`
@@ -172,8 +179,21 @@ func (s *Service) pollOnce(ctx context.Context, uuid string, priv *[32]byte) (au
 			Data string `json:"authorization_data"`
 		} `json:"data"`
 	}
-	parsed := json.Unmarshal(r.body, &rep) == nil
-	if r.status != http.StatusOK {
+	parsed := r.status != http.StatusNoContent && json.Unmarshal(r.body, &rep) == nil
+	// HTTP 200、体里的 code 却是 4xx（README 列了 400、404、429）：照 HTTP 4xx 处理
+	status := r.status
+	if status == http.StatusOK && parsed && rep.Code >= 400 && rep.Code < 500 {
+		status = int(rep.Code)
+	}
+	switch {
+	case status == http.StatusNoContent:
+		return "", "", "", false
+	case status == http.StatusTooManyRequests:
+		return "", "", "", true
+	case status >= 500:
+		return "", "", "", false
+	}
+	if status != http.StatusOK {
 		text := "OpenFrp 没有完成授权"
 		if m := platformSays(rep.Msg, append(s.secretsOf(cred{provider: OpenFrp}), uuid)...); parsed && m != "" {
 			text += "：" + m

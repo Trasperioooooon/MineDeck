@@ -49,8 +49,13 @@ func (c *cat) accountOps() {
 
 	reg(&ops.Op{
 		Name: "account.status", Title: "查看穿透平台账户的连接状态", NoLog: true,
-		Desc: "两家平台连没连上（不联网、不带凭据），以及签到、购买这些官方页面的地址。局域网里打开时也能看。",
-		Run:  func(context.Context, ops.Caller, ops.Args) (any, error) { return acc.Status(), nil },
+		Desc: "两家平台连没连上（不联网、不带凭据），以及签到、购买这些官方页面的地址。局域网里打开时也能看，只是不带 lastError。",
+		Run: func(_ context.Context, caller ops.Caller, _ ops.Args) (any, error) {
+			if !caller.Local {
+				return acc.Status().ForLAN(), nil // 上次没连上的那句话里可能有平台说的原话
+			}
+			return acc.Status(), nil
+		},
 	})
 	reg(&ops.Op{
 		Name: "account.overview", Title: "查看穿透平台账户概览", NoLog: true, Params: readParams,

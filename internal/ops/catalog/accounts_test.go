@@ -183,3 +183,62 @@ func TestAccountOpLogMasksSecrets(t *testing.T) {
 		t.Fatalf("读的操作不该写记录：%d 条", len(recs))
 	}
 }
+
+// expiringPlatform 假的樱花：/user/info 先认 acctFakeKey，reject 以后回「访问密钥无效」（HTTP 500、code 401，同实测）。
+type expiringPlatform struct {
+	mu     sync.Mutex
+	reject bool
+}
+
+func (p *expiringPlatform) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Host != "api.natfrp.com" || r.URL.Path != "/v4/user/info" {
+		return nil, errors.New("测试里不许联网：" + r.URL.Host)
+	}
+	p.mu.Lock()
+	reject := p.reject
+	p.mu.Unlock()
+	code, body := 200, `{"name":"steve","tunnels":2,"group":{"name":"普通用户","level":0},"traffic":[0,1]}`
+	if reject || r.Header.Get("Authorization") != "Bearer "+acctFakeKey {
+		code, body = 500, `{"code":401,"msg":"访问密钥无效"}`
+	}
+	return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
+
+// 局域网里看连接状态不带 lastError（那句话里可能有平台说的原话），state、reason 照给；本机看照旧带。
+func TestAccountStatusLANWithoutLastError(t *testing.T) {
+	newCatalog(t)
+	mgr, err := inst.NewManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tun := tunnel.NewManager()
+	plat := &expiringPlatform{}
+	acc := frpacct.New(frpacct.Options{Keys: &acctKeys{m: map[string]string{}}, Tun: tun, WebPort: 27333, HTTP: &http.Client{Transport: plat}})
+	t.Cleanup(acc.Close)
+	reg := New(Env{Mgr: mgr, Tun: tun, Port: 27333, Accounts: acc})
+	ctx := context.Background()
+	ui := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
+	if _, err := reg.Do(ctx, ui, "account.natfrp.connect", ops.Args(`{"accessKey":"`+acctFakeKey+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	plat.mu.Lock()
+	plat.reject = true
+	plat.mu.Unlock()
+	if _, err := reg.Do(ctx, ui, "account.overview", ops.Args(`{"provider":"natfrp"}`)); ops.CodeOf(err) != 409 {
+		t.Fatalf("凭据失效：%v", err)
+	}
+	local, err := reg.Do(ctx, ui, "account.status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := local.(frpacct.Status).NatFrp; st.State != "none" || st.Reason != frpacct.ReasonExpired || st.LastError == "" {
+		t.Fatalf("本机看：%+v", st)
+	}
+	lan, err := reg.Do(ctx, ops.Caller{Source: ops.SrcLAN, Actor: "192.168.1.23"}, "account.status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := lan.(frpacct.Status).NatFrp; st.State != "none" || st.Reason != frpacct.ReasonExpired || st.LastError != "" {
+		t.Fatalf("局域网里看：%+v", st)
+	}
+}

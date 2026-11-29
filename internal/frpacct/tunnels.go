@@ -81,12 +81,13 @@ func (s *Service) localReady() error {
 	return nil
 }
 
-// beginWrite 拍下凭据，占住这家平台：同一平台同时只许一个新建或导入在途（连点不会建出两条）。
+// beginWrite 拍下凭据，占住这家平台：同一平台同时只许一个新建、导入或连平台一起删在途
+// （连点不会建出两条，同一条连点两次删除也不会两个都走到平台）。
 func (s *Service) beginWrite(p string) (cred, func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.busy[p] {
-		return cred{}, nil, newErr(409, "正在新建或导入另一条 "+platformName(p)+" 隧道，请等它完成", nil)
+		return cred{}, nil, newErr(409, "正在处理另一条 "+platformName(p)+" 隧道（新建、导入或删除），请等它完成", nil)
 	}
 	c, err := s.credLocked(p)
 	if err != nil {
@@ -103,8 +104,10 @@ func (s *Service) beginWrite(p string) (cred, func(), error) {
 // CreateTunnel 在平台上新建一条隧道，落进本机的隧道列表（凭据和平台的隧道编号按 internal/tunnel 现在认的方式存：
 // OpenFrp 存用户密钥，樱花存访问密钥；「跟随服务器启动」一律关）。返回本机列表里的那一条（不带凭据）。
 // 平台上建好了却没落进本机时返回 *OnPlatformError。不经 HTTP 的调用方（比如新建服务器的任务）也用它。
+// 取消：向平台发出新建请求之前（校验、取用户信息和节点），ctx 取消了就停下、什么都不建；发出以后这个请求和后面的
+// 找回编号、存进本机不随 ctx 取消，做完为止（每个请求仍有自己的时限）。
 func (s *Service) CreateTunnel(ctx context.Context, r CreateRequest) (tunnel.Status, error) {
-	ctx = context.WithoutCancel(ctx) // 发出去就做完：页面关掉、请求断开也不半途而废（每个请求仍有自己的时限）
+	const what = "没有在平台上新建隧道"
 	p := r.Provider
 	if !knownProvider(p) {
 		return tunnel.Status{}, errUnknownProvider(p)
@@ -134,11 +137,11 @@ func (s *Service) CreateTunnel(ctx context.Context, r CreateRequest) (tunnel.Sta
 
 	u, err := s.user(ctx, c, 0)
 	if err != nil {
-		return tunnel.Status{}, err
+		return tunnel.Status{}, orCanceled(ctx, err, what)
 	}
 	nodes, err := s.nodes(ctx, c, 0)
 	if err != nil {
-		return tunnel.Status{}, err
+		return tunnel.Status{}, orCanceled(ctx, err, what)
 	}
 	var node Node
 	found := false
@@ -167,13 +170,18 @@ func (s *Service) CreateTunnel(ctx context.Context, r CreateRequest) (tunnel.Sta
 		}
 	}
 
+	if err := orCanceled(ctx, nil, what); err != nil {
+		return tunnel.Status{}, err
+	}
+	wctx := context.WithoutCancel(ctx) // 从这里起向平台发出了写请求：页面关掉、任务取消也做完
 	name := tunnelName(r.NameHint, r.LocalPort, purpose)
 	var m made
 	if p == OpenFrp {
-		m, err = s.ofCreate(ctx, c, node, name, proto, r.LocalPort)
+		m, err = s.ofCreate(wctx, c, node, name, proto, r.LocalPort)
 	} else {
-		m, err = s.nfCreate(ctx, c, node, name, proto, r.LocalPort)
+		m, err = s.nfCreate(wctx, c, node, name, proto, r.LocalPort)
 	}
+	s.dropCache(p) // 平台上可能已经变了：不管本机那一步成没成，「已有隧道」和概览都要重新取
 	if err != nil {
 		return tunnel.Status{}, err
 	}
@@ -226,10 +234,10 @@ func (s *Service) store(c cred, t tunnel.Tunnel, created *OnPlatformError) (tunn
 	if err != nil {
 		if created != nil {
 			created.Code, created.cause = tunnelErrCode(err), err
-			created.msg = "隧道已经在 " + platformName(c.provider) + " 上建好，但没能存进 MineDeck：" + scrub(err.Error(), t.Credential, c.value)
+			created.msg = "隧道已经在 " + platformName(c.provider) + " 上建好，但没能存进 MineDeck：" + maskSecrets(err.Error(), t.Credential, c.value)
 			return tunnel.Status{}, created
 		}
-		return tunnel.Status{}, newErr(tunnelErrCode(err), scrub(err.Error(), t.Credential, c.value), err)
+		return tunnel.Status{}, newErr(tunnelErrCode(err), maskSecrets(err.Error(), t.Credential, c.value), err)
 	}
 	s.dropCacheLocked(c.provider) // 「已有隧道」里的已导入标记、概览里的已用条数跟着变
 	for _, st := range s.tun.List() {
@@ -257,8 +265,9 @@ func tunnelErrCode(err error) int {
 
 // ImportTunnel 把平台上已经建好的一条隧道导入本机的隧道列表。核对：在当前连接的账户下、类型和用途对得上、
 // 本地端口对得上（给了的话）、不是 MineDeck 的网页端口、本机还没导入过。「跟随服务器启动」一律关。
+// 导入不改平台：存进本机之前 ctx 取消了都停下。
 func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Status, error) {
-	ctx = context.WithoutCancel(ctx) // 发出去就做完：页面关掉、请求断开也不半途而废（每个请求仍有自己的时限）
+	const what = "没有导入"
 	p := r.Provider
 	if !knownProvider(p) {
 		return tunnel.Status{}, errUnknownProvider(p)
@@ -271,8 +280,10 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 	if !ok {
 		return tunnel.Status{}, newErr(400, "隧道 ID 只能是数字", nil)
 	}
-	if r.LocalPort != 0 && (r.LocalPort < 1 || r.LocalPort > 65535) {
-		return tunnel.Status{}, newErr(400, "本地端口要在 1 到 65535 之间", nil)
+	if r.LocalPort != 0 {
+		if err := s.checkLocalPort(r.LocalPort); err != nil { // 同新建：合法、不是 MineDeck 自己的网页端口
+			return tunnel.Status{}, err
+		}
 	}
 	bound, err := checkBound(r.Bound)
 	if err != nil {
@@ -294,7 +305,7 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 	}
 	ts, err := s.tunnels(ctx, c, 0)
 	if err != nil {
-		return tunnel.Status{}, err
+		return tunnel.Status{}, orCanceled(ctx, err, what)
 	}
 	var pt *PlatformTunnel
 	for i := range ts {
@@ -321,9 +332,9 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 	}
 	credential := c.value
 	if p == OpenFrp {
-		u, err := s.user(ctx, c, ttlUser)
+		u, err := s.user(ctx, c, 0) // 同新建：用户密钥现取，不用缓存里的
 		if err != nil {
-			return tunnel.Status{}, err
+			return tunnel.Status{}, orCanceled(ctx, err, what)
 		}
 		if credential = u.token; credential == "" {
 			return tunnel.Status{}, newErrHint(502, "OpenFrp 没有给出用户密钥，导入不了隧道", hintPlatformBad, nil)
@@ -333,6 +344,9 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 	if name == "" {
 		name = platformName(p) + " " + pid
 	}
+	if err := orCanceled(ctx, nil, what); err != nil {
+		return tunnel.Status{}, err
+	}
 	return s.store(c, tunnel.Tunnel{Provider: p, Name: name, Credential: credential, ProxyID: pid, Bound: bound,
 		PublicAddr: pt.Address, Purpose: purpose, PlatformName: pt.Name, NodeID: pt.NodeID, NodeName: pt.NodeName}, nil)
 }
@@ -340,13 +354,12 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 // DeleteWithPlatform 删除本机的一条隧道，连平台上的那条一起删。先查本机这条能不能删（列表读得出来、在、不在运行），
 // 再确认它在当前连接的账户下：在就先删平台上的（失败就停，本机记录不动），不在就只删本机记录（Platform 为 missing）。
 // 平台上删了、本机却没删掉时返回 *PartialDeleteError。账户没连着时回 409，只删本机记录走 tunnel.delete。
+// 和新建、导入共用「同一平台同时只许一个」（beginWrite）。取消：向平台发出删除请求之前 ctx 取消了就停下、什么都不删；
+// 发出以后这个请求和后面的删本机记录不随 ctx 取消。
 func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResult, error) {
-	ctx = context.WithoutCancel(ctx) // 发出去就做完：页面关掉、请求断开也不半途而废（每个请求仍有自己的时限）
-	if s.tun == nil {
-		return DeleteResult{}, newErr(500, "隧道管理还没准备好", nil)
-	}
-	if err := s.tun.LoadErr(); err != nil {
-		return DeleteResult{}, newErr(503, err.Error(), err)
+	const what = "什么都没有删"
+	if err := s.localReady(); err != nil {
+		return DeleteResult{}, err
 	}
 	var st *tunnel.Status
 	for _, t := range s.tun.List() {
@@ -364,30 +377,41 @@ func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResu
 		return DeleteResult{}, newErr(400, "请先停止隧道再删除", nil)
 	}
 	p := st.Provider
-	c, err := s.credOf(p)
+	c, done, err := s.beginWrite(p)
 	if err != nil {
 		return DeleteResult{}, err
 	}
+	defer done()
 	res := DeleteResult{Platform: "missing"}
 	if pid, ok := parseID(st.ProxyID); ok {
 		ts, err := s.tunnels(ctx, c, 0)
 		if err != nil {
-			return DeleteResult{}, err
+			return DeleteResult{}, orCanceled(ctx, err, what)
 		}
 		for _, t := range ts {
 			if t.ProxyID != st.ProxyID {
 				continue
 			}
-			if p == OpenFrp {
-				err = s.ofRemove(ctx, c, pid)
-			} else {
-				err = s.nfDelete(ctx, c, pid)
+			if err := orCanceled(ctx, nil, what); err != nil {
+				return DeleteResult{}, err
 			}
+			wctx := context.WithoutCancel(ctx) // 从这里起向平台发出了删除请求：页面关掉也做完
+			if p == OpenFrp {
+				err = s.ofRemove(wctx, c, pid)
+			} else {
+				err = s.nfDelete(wctx, c, pid)
+			}
+			s.dropCache(p) // 平台上可能已经变了：不管成没成，都重新取
 			if err != nil {
 				return DeleteResult{}, err
 			}
 			res.Platform = "deleted"
 			break
+		}
+	}
+	if res.Platform == "missing" {
+		if err := orCanceled(ctx, nil, what); err != nil {
+			return DeleteResult{}, err
 		}
 	}
 	if err := s.tun.Delete(id); err != nil {
@@ -397,10 +421,23 @@ func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResu
 		}
 		return DeleteResult{}, newErr(tunnelErrCode(err), err.Error(), err)
 	}
+	s.dropCache(p)
+	return res, nil
+}
+
+// dropCache 同 dropCacheLocked，自己拿锁。
+func (s *Service) dropCache(p string) {
 	s.mu.Lock()
 	s.dropCacheLocked(p)
 	s.mu.Unlock()
-	return res, nil
+}
+
+// orCanceled 还没向平台发出写请求时用：ctx 取消了就报「已取消，…」（错误链上认得出 context.Canceled），没取消就原样返回 err。
+func orCanceled(ctx context.Context, err error, what string) error {
+	if cerr := ctx.Err(); cerr != nil {
+		return newErr(400, "已取消，"+what, cerr)
+	}
+	return err
 }
 
 // parseID 平台的隧道编号：正整数，不带正负号（同 internal/tunnel 存的写法）。
@@ -410,33 +447,37 @@ func parseID(s string) (int64, bool) {
 	return n, err == nil && n > 0 && !strings.ContainsAny(s, "+-")
 }
 
-// tunnelName 新建隧道的名字：提示里的字母、数字（最多 16 个，其余换成下划线），没有就用 mc；语音的加 _voice；
-// 后面是本地端口和 4 位随机字符。OpenFrp 新建以后要按名字找回编号，名字不能和账户里已有的撞上；
-// 两家文档都没写名字的规矩，只说 OpenFrp 不支持中文，这里只用小写字母、数字和下划线。
+// maxTunnelName 新建隧道的名字最长几个字符。两家文档都没写名字的规矩（只说 OpenFrp 不支持中文），名字越长越可能被拒，
+// 而名字是 MineDeck 拼的、用户改不了，所以取得短一些（要真账号核对，见接口笔记）。
+const maxTunnelName = 20
+
+// tunnelName 新建隧道的名字：总长不超过 maxTunnelName，以字母开头，只用小写字母、数字和下划线。
+// 写法是「提示_本地端口_4 位随机字符」，语音的在提示后面加 _voice；提示取 hint 里的字母和数字（别的换成下划线、
+// 去掉开头的数字和下划线），放不下的截掉，没有就用 mc。OpenFrp 新建以后要按名字找回编号，所以带上随机字符，免得和账户里已有的撞上。
 func tunnelName(hint string, port int, purpose string) string {
+	suffix := fmt.Sprintf("_%d_%s", port, randSuffix(4)) // 端口最多 5 位：最长 11 个字符
+	tag := ""
+	if purpose == tunnel.PurposeVoice {
+		tag = "_voice"
+	}
+	room := maxTunnelName - len(suffix) - len(tag) // 最少还有 3 个字符，放得下 mc
 	var b strings.Builder
 	for _, r := range strings.ToLower(hint) {
 		switch {
-		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+		case r >= 'a' && r <= 'z' || (r >= '0' && r <= '9') && b.Len() > 0:
 			b.WriteRune(r)
 		case b.Len() > 0 && !strings.HasSuffix(b.String(), "_"):
 			b.WriteByte('_')
 		}
-		if b.Len() >= 16 {
-			break
-		}
 	}
-	base := strings.Trim(b.String(), "_")
-	if len(base) > 16 {
-		base = strings.Trim(base[:16], "_")
+	base := b.String()
+	if len(base) > room {
+		base = base[:room]
 	}
-	if base == "" {
+	if base = strings.Trim(base, "_"); base == "" {
 		base = "mc"
 	}
-	if purpose == tunnel.PurposeVoice {
-		base += "_voice"
-	}
-	return fmt.Sprintf("%s_%d_%s", base, port, randSuffix(4))
+	return base + tag + suffix
 }
 
 const suffixChars = "abcdefghijkmnpqrstuvwxyz23456789"

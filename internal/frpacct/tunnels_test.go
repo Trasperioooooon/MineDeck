@@ -80,7 +80,7 @@ func TestCreateOpenFrp(t *testing.T) {
 		t.Fatalf("不支持 UDP 的节点建语音隧道：%v", err)
 	}
 	v, err := e.svc.CreateTunnel(context.Background(), CreateRequest{Provider: OpenFrp, Node: 2, LocalPort: 24454, Purpose: "voice", NameHint: "survival"})
-	if err != nil || v.Purpose != tunnel.PurposeVoice || e.ofNewBodies[1]["type"] != "udp" || !strings.HasPrefix(v.Name, "survival_voice_24454_") {
+	if err != nil || v.Purpose != tunnel.PurposeVoice || e.ofNewBodies[1]["type"] != "udp" || !strings.HasPrefix(v.Name, "sur_voice_24454_") || len(v.Name) > 20 {
 		t.Fatalf("语音隧道：%+v %v", v, err)
 	}
 }

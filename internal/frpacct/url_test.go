@@ -26,9 +26,25 @@ func TestOfficialURL(t *testing.T) {
 		"https://console.openfrp.net:8443/", "https://1.2.3.4/", "https://[::1]/", "https://console.openfrp.net./",
 		"javascript:alert(1)", "//console.openfrp.net/", "console.openfrp.net", "https:console.openfrp.net", "https://", "",
 		"https://www.natfrp.com/user/", "https://naids.com.evil.example/",
+		// 转小写以后才像（U+0130 带点的大写 I）、带 zone 的 IPv6、主机名里有 %、有空段、写了冒号没端口号
+		"https://account.naİds.com/", "https://console.openfrp.nİet/", "https://[::1%25.openfrp.net]/", "https://[2001:db8::1%25.openfrp.net]/x",
+		"https://evil.example%25.openfrp.net/", "https://.openfrp.net/", "https://a..openfrp.net/", "https://api.openfrp.net:/x",
+		"https://-a.openfrp.net/", "https://a-.openfrp.net/", "https://a_b.openfrp.net/", "https://é.openfrp.net/",
+		"https://" + strings.Repeat("a", 64) + ".openfrp.net/", "https://api.openfrp.net:443:443/", "https://api.openfrp.net:0443/",
 	} {
 		if _, err := officialURL(bad, of); err == nil {
 			t.Errorf("%q 不该当作 OpenFrp 的官方网址", bad)
+		}
+	}
+	// 认下来的，往后用的是重新拼出来的那个：主机名小写、写明的 443 去掉
+	for raw, want := range map[string]string{
+		"https://Console.OpenFrp.NET:443/usercenter?argoaccess=" + fakeUUID: "https://console.openfrp.net/usercenter?argoaccess=" + fakeUUID,
+		"https://a.b-c.Console.openfrp.net/x/y?z=1#f":                       "https://a.b-c.console.openfrp.net/x/y?z=1#f",
+		"https://ACCOUNT.naids.com/dashboard":                               "https://account.naids.com/dashboard",
+	} {
+		u, err := officialURL(raw, of)
+		if err != nil || u.String() != want {
+			t.Errorf("%s → %v %v（应为 %s）", raw, u, err, want)
 		}
 	}
 	if _, err := officialURL("https://account.naids.com/", nf); err == nil {

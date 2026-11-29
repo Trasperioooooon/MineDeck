@@ -204,3 +204,62 @@ func TestUnreadableCanReconnect(t *testing.T) {
 		t.Fatalf("樱花：%+v", st)
 	}
 }
+
+// 轮询回 HTTP 200、体里的 code 却是 4xx：照 HTTP 4xx 处理。404 马上结束、报平台的话；429 只是放慢，接着等。
+func TestOpenFrpPollBodyCode4xx(t *testing.T) {
+	e := newEnv(t)
+	e.reply["/argoAccess/pollLogin"] = `{"code":404,"msg":"授权不存在","data":null}`
+	if _, err := e.svc.AuthorizeOpenFrp(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	st := e.waitState(t, OpenFrp, "none")
+	if st.Reason != ReasonAuthFailed || !strings.Contains(st.LastError, "授权不存在") {
+		t.Fatalf("体里 code 404：%+v", st)
+	}
+
+	e2 := newEnv(t)
+	e2.reply["/argoAccess/pollLogin"] = `{"code":429,"msg":"请求过多","data":null}`
+	if _, err := e2.svc.AuthorizeOpenFrp(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if st := e2.svc.PlatformStatus(OpenFrp); st.State != "pending" || e2.hit("/argoAccess/pollLogin") == 0 {
+		t.Fatalf("体里 code 429 应接着等：%+v（轮询 %d 次）", st, e2.hit("/argoAccess/pollLogin"))
+	}
+}
+
+// 发起授权没交给轮询就返回的路（请求失败、授权地址不是官方的），临时私钥返回前清零。
+func TestAuthKeyZeroedWhenNotHanded(t *testing.T) {
+	old := newAuthKey
+	t.Cleanup(func() { newAuthKey = old })
+	var last *[32]byte
+	newAuthKey = func() (*[32]byte, *[32]byte, error) {
+		pub, priv, err := old()
+		last = priv
+		return pub, priv, err
+	}
+	zero := func(k *[32]byte) bool { return *k == [32]byte{} }
+	for name, set := range map[string]func(e *env){
+		"授权地址不是官方的": func(e *env) { e.authURL = "https://console.openfrp.net.evil.example/" },
+		"请求失败":      func(e *env) { e.status["/argoAccess/requestLogin"] = 502 },
+		"返回看不懂":     func(e *env) { e.reply["/argoAccess/requestLogin"] = "not json" },
+	} {
+		e := newEnv(t)
+		set(e)
+		last = nil
+		if _, err := e.svc.AuthorizeOpenFrp(context.Background()); err == nil {
+			t.Fatalf("%s：应当报错", name)
+		}
+		if last == nil || !zero(last) {
+			t.Errorf("%s：私钥没有清零", name)
+		}
+	}
+	// 交给了轮询的：返回时还在用，不清
+	e := newEnv(t)
+	if _, err := e.svc.AuthorizeOpenFrp(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if zero(last) {
+		t.Error("交给轮询的私钥不该在返回时清零")
+	}
+}

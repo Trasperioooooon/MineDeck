@@ -2697,15 +2697,20 @@ const acctPlatformTunnels = (state, p) => {
   return state.accounts[p].tunnels.map(t => ({ ...t, imported: m ? (m.get(String(t.proxyId)) || "") : null }));
 };
 
-// 同 frpacct.tunnelName：提示里的字母、数字（最多 16 个），没有就用 mc；语音的加 _voice；后面是本地端口和 4 位随机字符
+// 同 frpacct.tunnelName：总长不超过 20，以字母开头，只用小写字母、数字、下划线：「提示_本地端口_4 位随机字符」，
+// 语音的在提示后面加 _voice；提示取字母和数字（开头的数字不要），放不下的截掉，没有就用 mc
 function acctTunnelName(hint, port, purpose) {
-  let base = String(hint || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 16).replace(/_+$/, "");
-  if (!base) base = "mc";
-  if (purpose === "voice") base += "_voice";
   const chars = "abcdefghijkmnpqrstuvwxyz23456789";
   let suf = "";
   for (let i = 0; i < 4; i++) suf += chars[Math.floor(Math.random() * chars.length)];
-  return `${base}_${port}_${suf}`;
+  const suffix = `_${port}_${suf}`, tag = purpose === "voice" ? "_voice" : "";
+  let b = "";
+  for (const ch of String(hint || "").toLowerCase()) {
+    if ((ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9" && b)) b += ch;
+    else if (b && !b.endsWith("_")) b += "_";
+  }
+  const base = b.slice(0, 20 - suffix.length - tag.length).replace(/^_+|_+$/g, "") || "mc";
+  return base + tag + suffix;
 }
 
 // 参数校验的说法同 ops 的 schema（缺少参数 x、参数 x 应为整数、参数 x 应在 a 到 b 之间）
@@ -2724,7 +2729,11 @@ const acctPurpose = v => {
 
 async function accountsHandler(state, req, res, p, m, seg, portOf) {
   const acc = state.accounts;
-  if (p === "/api/accounts" && m === "GET") return ok(res, { openfrp: acctStatus(acc.openfrp), natfrp: acctStatus(acc.natfrp), links: ACCT_LINKS });
+  if (p === "/api/accounts" && m === "GET") {
+    // 局域网里看不带 lastError（同 frpacct.Status.ForLAN：那句话里可能有平台说的原话），state、reason 照给
+    const view = a => { const st = acctStatus(a); if (!state.local) delete st.lastError; return st; };
+    return ok(res, { openfrp: view(acc.openfrp), natfrp: view(acc.natfrp), links: ACCT_LINKS });
+  }
   if (!state.local) return err(res, 403, ACCT_LOCAL_MSG);
 
   // ---- 连平台一起删（DELETE /api/tunnels/{id}/with-platform，同 frpacct.DeleteWithPlatform）----
@@ -3052,7 +3061,7 @@ function handler(state, ui, portOf) {
     //       createFail: createdNoId（502）| maybe（504）| switched（途中被断开，409）| rejected（平台拒绝，502）, deleteFail: platform 平台上删不掉,
     //       overview: {…} 合进概览, nodes / tunnels: [...] 整份换掉平台上的节点、隧道（字段同 API.md） }；
     //     新建时本机存不进去用 tunnelsSaveFail（报 alreadyOnPlatform 的 created，500；连平台一起删时带 platformDeleted），本机列表读不出来用 tunnelsLoadFail
-    //     （新建、导入、连平台一起删回 503，概览的 tunnelsLocal 和「已有隧道」的 imported 为 null）；local: false 时只能看连接状态。
+    //     （新建、导入、连平台一起删回 503，概览的 tunnelsLocal 和「已有隧道」的 imported 为 null）；local: false 时只能看连接状态（不带 lastError）。
     //     响应里的 accounts.lastCreate / lastImport / lastDelete 是上一次新建、导入、连平台一起删的请求体（不含凭据：访问密钥不进 state）
     if (p === "/__mock/state" && m === "POST") {
       const b = await readBody(req);

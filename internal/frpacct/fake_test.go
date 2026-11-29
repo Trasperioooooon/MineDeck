@@ -375,13 +375,15 @@ func (f *fakePlat) serveNatFrp(w http.ResponseWriter, r *http.Request, path stri
 }
 
 // memKeys 内存里的密钥存储，行为同 internal/secret.Store：bad 里的名字算「存着、却解不开」（Get 报 secret.ErrUnreadable）；
-// loadErr 不为空时整个存储读不了（State 报解不开，Get、Set 都报这个错）；setErr 不为空时写不进去。
+// loadErr 不为空时整个存储读不了（State 报解不开，Get、Set 都报这个错）；setErr 不为空时写不进去；
+// sealErr 不为空时只有存新值写不进去（真存储上新值要先加密，删除不用），删除照常。
 type memKeys struct {
 	mu      sync.Mutex
 	m       map[string]string
 	bad     map[string]bool
 	setErr  error
 	loadErr error
+	sealErr error
 }
 
 func newMemKeys() *memKeys { return &memKeys{m: map[string]string{}, bad: map[string]bool{}} }
@@ -406,6 +408,9 @@ func (k *memKeys) Set(n, v string) error {
 	}
 	if k.setErr != nil {
 		return k.setErr
+	}
+	if k.sealErr != nil && v != "" {
+		return k.sealErr
 	}
 	delete(k.bad, n)
 	if v == "" {
