@@ -23,7 +23,7 @@ async function api(path, opts = {}) {
   try { j = await res.json(); } catch { throw new Error(`服务异常 (HTTP ${res.status})`); }
   // needLogin 标记：让 boot() 区分「需要登录」与真正的后端故障
   if (res.status === 401) { showLogin(); throw Object.assign(new Error(j.error || "需要登录"), { needLogin: true }); }
-  if (!j.ok) throw Object.assign(new Error(j.error || "未知错误"), { status: res.status, hint: j.hint, portBusy: j.portBusy, created: j.created }); // hint：后端另给的一句人话，见 errSummary；created：平台上的隧道已建好（见 createPlatTunnel）
+  if (!j.ok) throw Object.assign(new Error(j.error || "未知错误"), { status: res.status, hint: j.hint, portBusy: j.portBusy }); // hint：后端另给的一句人话，见 errSummary
   return opts.full ? j : j.data;
 }
 
@@ -1078,7 +1078,7 @@ function keepTyped(specs, root = document) {
     }
     if (btnSel) {
       const btn = nextRoot ? nextRoot.querySelector(btnSel) : $(btnSel);
-      if (btn) btn.disabled = false;
+      if (btn) btn.removeAttribute("disabled");
     }
     if (st.activeSel) {
       const ae = nextRoot ? nextRoot.querySelector(st.activeSel) : $(st.activeSel);
@@ -1223,64 +1223,6 @@ function startPoll(fn, ms, gen) {
   if (stale(gen)) return;
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(() => { if (!stale(gen)) fn(); }, ms);
-}
-
-// 向导与导入页也会在同一路由内切换，异步响应必须归属于具体的那一次页面。
-function beginCreateView() {
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-  return ++viewGen;
-}
-
-/* 后台任务记录（服务器列表页和新建页共用，可用性走查 R13）：只把要人看一眼的摆出来——进行中的、还有没装上的文件的、
-   失败或带提示还没收起的；顺利完成的、取消的、点过「收起」的折成一行「另外 N 个已结束的任务」，点开才列出来，
-   不再占服务器列表的首屏（A10：5 条已完成的记录把列表挤到了第二屏）。「收起」只记在这一次打开的窗口里（sessionStorage） */
-const TASK_HIDE_KEY = "md_task_hidden";
-const taskHidden = (() => { try { return new Set(JSON.parse(sessionStorage.getItem(TASK_HIDE_KEY) || "[]")); } catch { return new Set(); } })();
-const taskHideKey = t => t.id + "|" + t.title; // 程序重开以后任务编号从 t1 重新数：带上标题，免得把新任务当成收起过的
-const taskState = t => !t.ended ? (t.cancelling ? "正在取消，清理半成品…" : t.label || "进行中")
-  : t.cancelled ? "已取消" : t.error ? "失败"
-  : t.pendingCount ? `已完成，${t.pendingCount} 个文件待处理`
-  : t.warningCount ? `已完成，${t.warningCount} 条提示` : "已完成";
-const taskNeedsLook = t => !t.ended || t.pendingCount > 0 || (!t.cancelled && (!!t.error || t.warningCount > 0) && !taskHidden.has(taskHideKey(t)));
-async function refreshTaskList(slot, gen) {
-  if (stale(gen) || !slot.isConnected || slot._loading) return;
-  slot._loading = true;
-  try {
-    const list = await api("/api/tasks");
-    if (stale(gen) || !slot.isConnected) return;
-    const row = t => {
-      const go = !t.ended ? "查看进度" : t.pendingCount ? "去处理" : "查看结果";
-      const goLabel = !t.ended ? "查看进度" : t.pendingCount ? "去处理没装上的文件" : "查看结果";
-      const canHide = t.ended && !t.pendingCount && taskNeedsLook(t);
-      return `<div class="java-row task-row${t.cancelled ? " cancelled" : ""}" data-task="${esc(t.id)}"><div style="flex:1;min-width:0"><b>${esc(t.title)}</b><div class="sub">${esc(taskState(t))}</div></div>
-        <a class="btn sm" href="#/task/${encodeURIComponent(t.id)}" aria-label="${goLabel} ${esc(t.title)} ${esc(t.id)}">${go}</a>${canHide
-          ? `<button type="button" class="btn sm ghost icon-only" data-hide-task="${esc(taskHideKey(t))}" title="收起这条记录" aria-label="收起 ${esc(t.title)} ${esc(t.id)}">${icon("x")}</button>` : ""}</div>`;
-    };
-    const shown = list.filter(taskNeedsLook), folded = list.filter(t => !taskNeedsLook(t));
-    const cnt = (f, w) => { const n = folded.filter(f).length; return n ? `${n} 个${w}` : ""; };
-    const parts = [cnt(t => !t.error, "已完成"), cnt(t => t.cancelled, "已取消"), cnt(t => t.error && !t.cancelled, "失败")].filter(Boolean);
-    const html = list.length ? `<h2>后台任务</h2>` + shown.map(row).join("") + (folded.length
-      ? `<details class="task-fold"${slot._foldOpen ? " open" : ""}><summary>${shown.length ? "另外 " : ""}${parts.length === 1 ? parts[0] + "的任务" : `${folded.length} 个已结束的任务（${parts.join("，")}）`}</summary>
-        <div class="task-fold-body">${folded.map(row).join("")}</div></details>` : "") : "";
-    if (slot._html !== html) {
-      slot.innerHTML = html; slot._html = html;
-      const fold = slot.querySelector(".task-fold");
-      if (fold) fold.ontoggle = () => { slot._foldOpen = fold.open; };
-      slot.querySelectorAll("[data-hide-task]").forEach(b => b.onclick = () => {
-        taskHidden.add(b.dataset.hideTask);
-        try { sessionStorage.setItem(TASK_HIDE_KEY, JSON.stringify([...taskHidden])); } catch { /* 存不了就只在这一页记着 */ }
-        refreshTaskList(slot, gen);
-      });
-    }
-    slot.hidden = !list.length;
-  } catch (e) {
-    if (!stale(gen) && slot.isConnected && slot._html === undefined) {
-      slot.hidden = false;
-      slot.innerHTML = `暂时无法获取后台任务，稍后自动重试 <button class="btn sm ghost" data-copy-task-err>${icon("copy")} 复制报错信息</button>`;
-      const b = slot.querySelector("[data-copy-task-err]");
-      if (b) b.onclick = () => copy(String((e && e.message) || e), "已复制报错信息");
-    }
-  } finally { slot._loading = false; }
 }
 
 /* 未保存修改与进行中操作守卫：表单类视图登记 dirtyCheck（切页 / 切 tab / 刷新前确认），分批提交登记到 leaveChecks（只拦站内切页，不拦关窗口和刷新） */
@@ -1607,7 +1549,6 @@ async function renderInstances() {
       <select id="inst-sort" aria-label="排序方式"><option value="recent">排序：最近创建</option><option value="running">排序：运行中优先</option><option value="name">排序：名称</option></select>
     </div></div>
     <section id="dup-dirs" hidden style="margin-bottom:24px"></section>
-    <section id="task-list" hidden style="margin-bottom:24px"></section>
     <section id="creating-left" hidden style="margin-bottom:24px"></section>
     <div id="inst-cards">${skeletonCards(4)}</div>`;
   const paintDuplicates = dups => renderDupDirsCard($("#dup-dirs"), dups);
@@ -1645,7 +1586,6 @@ async function renderInstances() {
     });
   };
   paintLeftovers();
-  const taskList = $("#task-list");
   let lastSig = "", curList = [], curBroken = [], curLocal = true, prevByName = null; // prevByName：上次渲染时各实例的数据（判定状态切换、播切换动效）
   // 连接地址用的本机局域网 IP（见 pickLanIP）。列表不等 /api/app：拿到之前、或者拿不到时，卡片上只写端口、不给复制，拿到了再重画
   let lanIP = pickLanIP(knownIPs || []);
@@ -1718,7 +1658,6 @@ async function renderInstances() {
   };
   let first = true;
   const draw = async () => {
-    refreshTaskList(taskList, gen);
     let list, dups = [], broken = [], isLocal = true;
     try {
       const resp = await api("/api/instances", { full: true });
@@ -1814,7 +1753,6 @@ const CREATE_MODES = { new: () => drawWizard(), import: () => drawImport(), tran
 const goCreateHome = () => { if ((location.hash || "") === "#/create") navigate(); else location.hash = "#/create"; };
 
 async function renderCreate(mode) {
-  const gen = beginCreateView();
   wiz.step = 0; wiz.core = null; wiz.mc = null; wiz.build = null; wiz.root = ""; wiz.skipMods = false; wiz.fill = null;
   if (window.MDWorldImport) MDWorldImport.wizardReset(); // 用已有地图开服：上一次选的地图不带进这一次
   // 「返回修改」：向导直接回到最后一步（基本设置），核心、版本、构建、选的地图和填过的设置都照原样；导入整合包、接管交给各自的表单去填
@@ -1832,7 +1770,6 @@ async function renderCreate(mode) {
   // 五张卡片两组（可用性走查 R14）：「新建」是开一台新的，「搬过来」是把别处现成的一整台服务器收进来。
   // 「用已有地图开服」原来是卡片下面的一行小字，走查员翻到页底才看到（B7）
   Main().innerHTML = pageHead("新建服务器", "选一种方式开始。", "", "", `五种方式`) + `
-    <section id="task-list" hidden style="margin-bottom:24px"></section>
     <div class="recipe-groups">
       <div class="core-group">
         <div class="cg-title">新建</div>
@@ -1855,9 +1792,6 @@ async function renderCreate(mode) {
     c.onclick = () => { location.hash = "#/create/" + c.dataset.mode; };
     c.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } };
   });
-  const taskList = $("#task-list");
-  await refreshTaskList(taskList, gen);
-  startPoll(() => refreshTaskList(taskList, gen), 3000, gen);
 }
 
 /* ---------- 端口默认值（可用性走查 R08）----------
@@ -1955,7 +1889,7 @@ function wirePortField(input, note, sug, { base = 25565, keep = false, extra = n
 /* 没有时可以下载便携版的 Java 版本（清华镜像 / Adoptium / Mojang 运行时里有的） */
 const JAVA_DOWNLOADABLE = [8, 11, 16, 17, 21, 25];
 async function drawAdopt() {
-  const gen = beginCreateView();
+  const gen = ++viewGen; // 向导换步、换导入方式都不换地址：自己把视图代号加一，之前没回来的请求作废
   const [app, cores, javas, sug] = await Promise.all([
     api("/api/app").catch(() => ({ ramMb: 8192, availRamMb: 4096, config: {} })),
     api("/api/cores").catch(() => []),
@@ -2129,7 +2063,7 @@ async function drawAdopt() {
         },
       });
       formDrafts.set(r.taskId, { mode: "adopt", data: draft }); // 先按任务号记下，再看页面还在不在
-      if (!stale(gen)) location.hash = `#/task/${r.taskId}`;
+      if (gen === viewGen) location.hash = `#/task/${r.taskId}`;
       else toast("已开始接管，可在新建服务器页查看进度");
     } catch (e) { toastErr("无法接管服务器", e); if (!stale(gen)) $("#ad-go").disabled = false; }
   };
@@ -2139,9 +2073,9 @@ async function drawAdopt() {
 
 /* ---------- 视图：整合包导入 ---------- */
 async function drawImport() {
-  const gen = beginCreateView();
+  const gen = ++viewGen; // 向导换步、换导入方式都不换地址：自己把视图代号加一，之前没回来的请求作废
   const [app, sug] = await Promise.all([api("/api/app").catch(() => ({ ramMb: 8192, availRamMb: 4096, config: {} })), suggestPort()]);
-  if (stale(gen)) return;
+  if (gen !== viewGen) return;
   const maxMem = Math.max(2048, app.ramMb - 2048);
   const defMem = Math.min(6144, maxMem);
   const fill = takeFill("import"); // 「返回修改」：上次填的（连选的文件）
@@ -2191,7 +2125,7 @@ async function drawImport() {
   const imUpdateRoot = () => { $("#im-root").value = imRoot || app.serversRoot || "程序文件夹\\servers"; };
   imUpdateRoot();
   $("#im-browse").onclick = async () => {
-    try { const r = await api("/api/pickdir", { method: "POST" }); if (!stale(gen) && r.path) { imRoot = r.path; imUpdateRoot(); toast("已选择：" + r.path); } }
+    try { const r = await api("/api/pickdir", { method: "POST" }); if (gen === viewGen && r.path) { imRoot = r.path; imUpdateRoot(); toast("已选择：" + r.path); } }
     catch (e) { toastErr("无法选择存放位置", e); }
   };
   $("#im-src-browse").onclick = async () => {
@@ -2238,12 +2172,14 @@ async function drawImport() {
       } else {
         toast(`已识别 ${pack.core} ${pack.mc}（${pack.files} 个组件）` + (pending ? "；其中" + pack.pending + " 项待处理，导入后到任务页逐个处理" : ""));
       }
-      if (!stale(gen)) location.hash = `#/task/${j.data.taskId}`;
-    } catch (e) {
-      if (!stale(gen) && e.portBusy) imPortCtl.onSubmitBusy(e.portBusy);
-      toastErr("无法导入整合包", e);
-      if (!stale(gen)) { $("#im-go").disabled = false; $("#im-go").innerHTML = icon("bolt") + " 导入并创建"; }
-    }
+      if (gen === viewGen) location.hash = `#/task/${j.data.taskId}`;
+    } catch (e) { importFailed(e); }
+  };
+  // 没导成：端口被占的交给端口那一栏去说，其余的弹报错；页面还在的话把按钮放开
+  const importFailed = e => {
+    if (!stale(gen) && e.portBusy) imPortCtl.onSubmitBusy(e.portBusy);
+    toastErr("无法导入整合包", e);
+    if (!stale(gen)) { $("#im-go").disabled = false; $("#im-go").innerHTML = icon("bolt") + " 导入并创建"; }
   };
 }
 
@@ -2357,9 +2293,9 @@ function transferExportModal(info) {
 
 /* 导入交接包向导：选 .mdpack → 上传（顺便出摘要）→ 摘要展示 + 填名称 / 内存 / 端口 / EULA → 后台导入 */
 async function drawTransfer() {
-  const gen = beginCreateView();
+  const gen = ++viewGen; // 向导换步、换导入方式都不换地址：自己把视图代号加一，之前没回来的请求作废
   const app = await api("/api/app").catch(() => ({ ramMb: 8192, availRamMb: 4096, config: {} }));
-  if (stale(gen)) return;
+  if (gen !== viewGen) return;
   const maxMem = Math.max(2048, app.ramMb - 2048);
   let trapRoot = "", pack = null, packFile = ""; // pack：上传后拿到的摘要；packFile：后端缓存里的包路径
   // 「返回修改」（A49，同导入整合包）：上次选的包和填的都在。上传的那份导入结束时已经删了，选回来的包要重新上传一遍，
@@ -2574,7 +2510,7 @@ function paintWizSum() {
 }
 
 async function drawWizard() {
-  const gen = beginCreateView();
+  const gen = ++viewGen; // 向导换步、换导入方式都不换地址：自己把视图代号加一，之前没回来的请求作废
   if (wiz.step === 0) {
     wizardShell(`<div id="core-grid">${skeletonRows(6)}</div>
       ${wizFoot("wback0", "返回", `<button class="btn primary" id="wnext" disabled>下一步 ${icon("arrowRight")}</button>`, true)}`);
@@ -2582,7 +2518,7 @@ async function drawWizard() {
     paintWizSum();
     let cores;
     try { cores = await api("/api/cores"); } catch (e) { if (!stale(gen)) $("#core-grid").innerHTML = errBox("无法获取服务端核心列表", e); return; }
-    if (stale(gen)) return;
+    if (gen !== viewGen) return;
     cores.forEach(c => CORES[c.id] = c);
     const CORE_GROUPS = [
       { title: "原版与轻量", ids: ["vanilla"] },
@@ -2671,16 +2607,11 @@ async function drawWizard() {
         $("#wnext").disabled = false;
       });
     };
-    let versionReq = 0;
     const loadVersions = async () => {
-      const req = ++versionReq;
-      const outdated = () => stale(gen) || req !== versionReq;
       $("#ver-list").innerHTML = skeletonRows(8);
-      $("#wnext").disabled = true;
       try {
-        const versions = await api(`/api/mcversions?core=${wiz.core}&snapshots=${wiz.snapshots ? 1 : 0}`);
-        if (outdated()) return;
-        all = versions;
+        all = await api(`/api/mcversions?core=${wiz.core}&snapshots=${wiz.snapshots ? 1 : 0}`);
+        if (!$("#ver-list")) return; // 等待期间已离开本步
         // 合理默认：没选过（或换核心后原选择不在列表里）就预选最新正式版，直接「下一步」即可
         // 用已有地图开服时预选地图保存的那个版本；列表里没有它就不预选，让人自己挑，不悄悄换成最新版（mapVer：没在用地图是 undefined）
         const mapVer = window.MDWorldImport ? MDWorldImport.wizardVersion(all) : undefined;
@@ -2690,7 +2621,7 @@ async function drawWizard() {
         paintWizSum();
         drawList();
         $("#ver-list .ver-item.sel")?.scrollIntoView({ block: "nearest" });
-      } catch (e) { if (!outdated()) $("#ver-list").innerHTML = errBox("无法获取版本清单", e, { hint: "可在「设置 → 下载与网络」换一个下载源后重试。" }); }
+      } catch (e) { if ($("#ver-list")) $("#ver-list").innerHTML = errBox("无法获取版本清单", e, { hint: "可在「设置 → 下载与网络」换一个下载源后重试。" }); }
     };
     $("#ver-search").oninput = drawList;
     // 委托在列表容器上（drawList 每次重建条目）：单击后刷新底栏回显，双击 = 选中并下一步
@@ -2715,7 +2646,7 @@ async function drawWizard() {
     paintWizSum();
     try {
       const builds = await api(`/api/builds?core=${wiz.core}&mc=${encodeURIComponent(wiz.mc)}`);
-      if (stale(gen)) return;
+      if (gen !== viewGen) return;
       if (!builds.length) throw new Error(`${wiz.mc} 暂无 ${coreName(wiz.core)} 构建，请换个版本或核心`);
       const rec = builds.find(b => b.recommended) || builds[0];
       if (!wiz.build) wiz.build = rec.id;
@@ -2785,7 +2716,7 @@ async function drawWizard() {
     const isProxy = coreKind(wiz.core) === "proxy";
     // 端口默认值避开 MineDeck 里别的服务器在用的（R08）；代理端的端口在它自己的配置文件里，不问
     const [app, sug] = await Promise.all([api("/api/app").catch(() => ({ ramMb: 8192, availRamMb: 4096 })), isProxy ? null : suggestPort()]);
-    if (stale(gen)) return;
+    if (gen !== viewGen) return;
     const maxMem = Math.max(2048, app.ramMb - 2048);
     const defMem = isProxy ? 1024 : Math.min(4096, maxMem);
     wizardShell(`
@@ -2868,7 +2799,7 @@ async function drawWizard() {
     };
     $("#f-name").oninput = updateRoot;
     $("#f-browse").onclick = async () => {
-      try { const r = await api("/api/pickdir", { method: "POST" }); if (!stale(gen) && r.path) { wiz.root = r.path; updateRoot(); toast("已选择：" + r.path); } }
+      try { const r = await api("/api/pickdir", { method: "POST" }); if (gen === viewGen && r.path) { wiz.root = r.path; updateRoot(); toast("已选择：" + r.path); } }
       catch (e) { toastErr("无法选择存放位置", e); }
     };
     if (fill) {
@@ -3308,14 +3239,13 @@ function pendingModal(inst, gen, onChange, addonsLabel = "") {
 async function renderTaskPage(taskId) {
   const gen = viewGen;
   Main().innerHTML = pageHead("正在创建服务器", "正在下载 Java 和服务端。", "", "", "", "task-eyebrow") + `
-    <div id="t-fetch-error" role="status" hidden></div>
     <div id="task-box"><div class="sub">加载中…</div></div>`;
   // 骨架只建一次，之后每轮轮询只改变化的部分：新完成的步骤对勾弹出，经验条只点亮新增的格子（逐格错峰），不整块重绘重播
   const CELLS = 30;
   // 进度和日志多久没变就提示「下载慢或者在重试」（测试报告 B-01：安装器连不上时进度条长时间不动）；测试里用 __MD_STALL_MS 调短
   const STALL_MS = window.__MD_STALL_MS || 30000;
   let ended = false; // 已结束就不再轮询 / 重复提示（首轮即结束时旧逻辑仍会挂上轮询，成功提示弹两次）
-  let built = false, loading = false, label = null, lit = 0, stepState = [], lastSig = "", lastChange = Date.now();
+  let built = false, label = null, lit = 0, stepState = [], lastSig = "", lastChange = Date.now();
   let panel = null; // 没装上的文件的处理面板（整合包导入完成后才有）
   let lastT = null, isLocal = false; // 「打开所在文件夹」只在本机给（后端也只认本机）：/api/app 回来以后按最后一次的任务重画底栏
   api("/api/app").then(a => { isLocal = a.local === true; if (isLocal && lastT && !stale(gen) && $("#t-foot")) paintFoot(lastT); }).catch(() => {});
@@ -3383,23 +3313,10 @@ async function renderTaskPage(taskId) {
     };
   };
   const draw = async () => {
-    if (stale(gen) || ended || loading) return;
-    loading = true;
     let t;
-    try { t = await api(`/api/tasks/${encodeURIComponent(taskId)}`); }
-    catch (e) {
-      if (stale(gen) || ended) return;
-      if (e.status === 404) { ended = true; stopPoll(); }
-      const err = $("#t-fetch-error");
-      err.hidden = false;
-      // 每轮轮询失败都会走到这里：内容没变就不重画，免得「复制报错信息」正要点时被换掉、读屏一遍遍重念
-      const html = errBox("无法刷新任务进度", e, ended ? {} : { hint: "正在自动重试" });
-      if (err.dataset.html !== html) { err.innerHTML = html; err.dataset.html = html; }
-      if (ended && !built) $("#task-box").innerHTML = `<a class="btn" href="#/create">返回新建服务器</a>`;
-      return;
-    } finally { loading = false; }
+    try { t = await api(`/api/tasks/${taskId}`); }
+    catch (e) { if (stale(gen) || ended) return; ended = true; stopPoll(); $("#task-box").innerHTML = errBox("无法读取任务进度", e); return; }
     if (stale(gen) || ended) return;
-    $("#t-fetch-error").hidden = true;
     const K = kindOf(t);
     const h1 = Main().querySelector(".page-head h1"), sub = Main().querySelector(".page-head .sub");
     if (!built) {
@@ -4057,11 +3974,11 @@ async function renderDetail(name, path = "console") {
       } catch (e) { toastErr(({ "whitelist-add": `无法把 ${player} 加入白名单`, "whitelist-remove": `无法把 ${player} 移出白名单`, op: `无法把 ${player} 设为管理员`, deop: `无法取消 ${player} 的管理员`, kick: `无法踢出 ${player}`, ban: `无法封禁 ${player}`, pardon: `无法解除 ${player} 的封禁` }[action] || `无法执行 ${action} ${player}`), e); }
     };
     const draw = async () => {
-      if (stale(gen)) return;
+      if (gen !== viewGen) return;
       let pl;
       try { pl = await api(`/api/instances/${encodeURIComponent(name)}/players`); }
       catch (e) { if (!stale(gen)) body.innerHTML = errBox("无法读取玩家列表", e); return; }
-      if (stale(gen)) return;
+      if (gen !== viewGen) return;
       // 三个名单的输入框、每个人名后面的「移除」「OP」「踢」都同名：可访问名称带上名单和玩家名
       const section = (title, items, addAction, removeAction, hint, extra = "") => `
         <div class="p-sec">
@@ -4114,7 +4031,7 @@ async function renderDetail(name, path = "console") {
     // 世界与备份 → 备份（可用性走查 R11、R15）：页顶写当前世界从哪来；备份放在哪、留几份写在这里（份数是全局设置，到「设置 → 存储位置」改）；
     // 运行中的「还原」旁边写明会先停服（以前写「要先停服」，回访走查 11-16 读成要自己先停），确认框里直接给「停止并还原」，一次确认做完
     const appInfo = await api("/api/app").catch(() => ({ config: {} }));
-    if (stale(gen)) return;
+    if (gen !== viewGen) return;
     const keep = (appInfo.config && appInfo.config.backupKeep) || 10, local = appInfo.local !== false;
     // 定时备份单独计数（后端 pruneBackups）：份数取 /api/app 顶层生效的值，没设过时 config 里没有这一项
     const skeep = appInfo.scheduledBackupKeep || 24;
@@ -4122,14 +4039,14 @@ async function renderDetail(name, path = "console") {
     // 有「换地图」的服务器：页顶还要看换地图的记录（恢复点），才说得清现在的世界是不是导入的
     const hasMap = !!(window.MDWorldImport && MDWorldImport.applies(info));
     const draw = async () => {
-      if (stale(gen)) return;
+      if (gen !== viewGen) return;
       let list, cur = info, ws = null;
       try {
         [list, cur, ws] = await Promise.all([api(`/api/instances/${enc}/backups`),
           api("/api/instances").then(l => l.find(i => i.name === name) || info).catch(() => info),
           hasMap ? api(`/api/instances/${enc}/world`).catch(() => null) : null]);
       } catch (e) { if (!stale(gen)) body.innerHTML = errBox("无法读取备份列表", e); return; }
-      if (stale(gen)) return;
+      if (gen !== viewGen) return;
       info.worldFrom = cur.worldFrom; info.backupDir = cur.backupDir || info.backupDir;
       const wf = cur.worldFrom, running = info.status !== "stopped";
       const label = $("#bk-label") ? $("#bk-label").value : ""; // 重画时留住正在填的标签
@@ -4342,7 +4259,7 @@ async function renderDetail(name, path = "console") {
     }
     let data;
     try { data = await api(`/api/instances/${encodeURIComponent(name)}/properties`); } catch (e) { if (!stale(gen)) body.innerHTML = errBox("无法读取服务器配置", e); return; }
-    if (stale(gen)) return;
+    if (gen !== viewGen) return;
     const cur = Object.fromEntries(data.pairs.map(p => [p.key, p.value]));
     const diskRules = data.gamerules && typeof data.gamerules === "object" ? data.gamerules : {};
     const mc = info.mc, running = data.running;
@@ -4503,7 +4420,7 @@ async function renderDetail(name, path = "console") {
   } else if (view === "raw") {
     let data;
     try { data = await api(`/api/instances/${encodeURIComponent(name)}/properties`); } catch (e) { if (!stale(gen)) body.innerHTML = errBox("无法读取服务器配置", e); return; }
-    if (stale(gen)) return;
+    if (gen !== viewGen) return;
     if (!data.pairs.length) { body.innerHTML = `<div class="sub">配置文件暂未生成；首次启动服务器后，服务端会自动生成全部配置项。</div>`; return; }
     const LABELS = Object.fromEntries((window.PROPS_CATALOG || []).map(p => [p.key, p.label]));
     const total = data.pairs.length;
@@ -4548,7 +4465,7 @@ async function renderDetail(name, path = "console") {
 
   } else if (view === "jvm") {
     const appInfo = await api("/api/app").catch(() => ({ ramMb: 8192, availRamMb: 4096 }));
-    if (stale(gen)) return;
+    if (gen !== viewGen) return;
     const maxMem = Math.max(2048, appInfo.ramMb - 2048), local = appInfo.local !== false;
     const aikarsFlags = xmxMb => {
       const big = xmxMb >= 12288;
@@ -4717,7 +4634,7 @@ async function renderPolicyTab(body, name, gen, appInfo) {
   let pol;
   try { pol = await api(`/api/instances/${encodeURIComponent(name)}/policies`); }
   catch (e) { if (!stale(gen)) body.innerHTML = errBox("无法读取定时任务", e); return; }
-  if (stale(gen)) return;
+  if (gen !== viewGen) return;
   let scheds = pol.schedules || [];
   const TYPE_NAMES = { restart: "定时重启", command: "定时命令", backup: "定时备份" };
   // 每隔多久：同后端 inst.Schedule.Every，单位分钟，按钟点对齐——从每天 0 点起，0 点、N 分钟、2N 分钟……到点执行
@@ -4999,19 +4916,11 @@ async function renderTunnels() {
   if (stale(gen)) return;
   if (!Array.isArray(insts)) insts = [];
   const base = (appInfo && appInfo.base) || "";
-  const ACC_NAMES = { openfrp: "OpenFrp", natfrp: "樱花frp" };
-  const openExt = (u) => { if (u) try { window.open(u, "_blank", "noopener"); } catch {} };
-  // OpenFrp 授权轮询间隔（≥5s）；测试可设 window.__MD_TUNNEL_POLL_MS 缩短
-  const pollMs = () => {
-    const n = +window.__MD_TUNNEL_POLL_MS;
-    return Number.isFinite(n) && n > 0 ? Math.max(200, n) : 5000;
-  };
   Main().innerHTML = pageHead("内网穿透",
     "把这台电脑上的服务器映射到公网，不在同一网络的朋友也能连。服务商可选 OpenFrp、樱花穿透（SakuraFrp），或自己的 frps。",
     `<button class="btn primary" id="tn-toggle" aria-expanded="false" aria-controls="tn-form">${icon("plus")} 添加隧道</button>`, "", "", "tun-summary") + `
     <div class="hint tun-lan-tip" id="tn-lan-tip" style="margin:-6px 0 14px">${icon("info")} 同一局域网的朋友不用隧道：把服务器页上的「连接地址」发给他们就能进。隧道是给不在同一网络的朋友用的。</div>
-    <div class="hint tun-how" id="tn-how">加隧道有两种办法：在「添加隧道」里把服务商网站上建好的隧道 ID 和密钥填进来（自己的 frps 也走这里）；
-      或者在页面下方「平台账户」里连上 OpenFrp、樱花的账户，直接在平台上新建隧道，或者把平台上已有的导入进来，不用自己抄密钥。</div>
+    <div class="hint tun-how" id="tn-how">在「添加隧道」里把服务商网站上建好的隧道 ID 和密钥填进来；自己的 frps 也在这里添加。</div>
     <div id="tn-form" class="card tun-form" hidden>
     <h3>添加隧道</h3>
     <div class="hint tun-help" id="tn-help" aria-live="polite"></div>
@@ -5038,15 +4947,6 @@ async function renderTunnels() {
     <section id="tn-mine" class="tun-mine" aria-labelledby="tn-mine-title">
       <h3 id="tn-mine-title">我的隧道</h3>
       <div id="tun-list">${skeletonRows(4)}</div>
-    </section>
-    <section id="tn-accounts" class="tun-accounts" aria-label="平台账户">
-      <div class="tun-accounts-head">
-        <h3>平台账户</h3>
-      <p class="hint">OpenFrp 部分基于 <a href="https://github.com/ZGIT-Network/OPENFRP-APIDOC" target="_blank" rel="noopener">OpenFrp OPENAPI</a>。此项目由社区开发，OpenFrp 官方不负责除节点问题以外的技术支持，MineDeck 本身的问题请到 <a href="https://github.com/Trasperioooooon/MineDeck/issues" target="_blank" rel="noopener">GitHub Issues</a> 反馈。签到和购买都只打开官网，MineDeck 不代签、不代下单。</p>
-      </div>
-      <div id="tn-acc-ro" class="hint" style="margin:0 0 10px" hidden>在局域网里打开时只能看连接状态，连接、签到、创建和导入隧道请在运行 MineDeck 的这台电脑上操作。</div>
-      <div id="tn-acc-cards" class="tun-accounts-grid">${skeletonRows(2)}</div>
-      <div id="tn-acc-panel" hidden></div>
     </section>`;
 
   const PROV_NAMES = { openfrp: "OpenFrp", natfrp: "樱花frp", custom: "自定义" };
@@ -5107,533 +5007,12 @@ async function renderTunnels() {
     if (formOpen) { $("#tn-form").scrollIntoView({ behavior: "smooth", block: "nearest" }); $("#tn-name").focus({ preventScroll: true }); }
   };
 
-  /* —— 平台账户：状态卡 / 概览 / 连接 / 签到 / 购买 / 创建导入 —— */
-  let accStatus = { openfrp: false, natfrp: false, local: true };
-  // local 不为 true 是局域网设备在看：账户区只读（只显示连接状态，不出按钮，也不拉概览；后端对这些接口本来就回 403）。
-  // 响应里没有 local 这一项时也按只读算（同 AI 设置页的 !v.local）
-  const accRO = () => !accStatus.local;
-  // 「已连接」：凭据解不开（openfrpUnreadable / natfrpUnreadable）的那家按未连接算
-  const accOn = provider => !!accStatus[provider] && !accStatus[provider + "Unreadable"];
-  let accPanel = null; // { provider, overview }
-  // 概览请求的序号：每发一次加一（收起、断开时也加一），回来时不是最新的一次、页面已经换了、或者那家已经不算连着，
-  // 成功的结果丢掉不画，失败的也不报错（返回 null）；只有当前这一次的失败才往外抛
-  let ovSeq = 0;
-  const fetchOverview = async provider => {
-    const seq = ++ovSeq;
-    const current = () => seq === ovSeq && !stale(gen);
-    let ov;
-    try { ov = await api(`/api/tunnel-accounts/${provider}/overview`); }
-    catch (e) { if (current()) throw e; return null; }
-    return current() && accOn(provider) ? ov : null;
-  };
-  // 连接状态请求的序号：先发后到的旧响应不能盖掉后发先到的新状态
-  let stSeq = 0;
-  let openFrpPoll = null; // { id, timer, stop }
-  const stopOpenFrpPoll = () => {
-    if (!openFrpPoll) return;
-    clearTimeout(openFrpPoll.timer);
-    openFrpPoll.stop = true;
-    openFrpPoll = null;
-  };
   /* 绑定服务器的下拉。当前绑着的服务器不在列表里（已经移出列表，或者这次没取到服务器列表）时也列出来、选中它，
      写明列表里没有这台：不然下拉落到「不绑定」，编辑时只改个名字也会把绑定悄悄清掉 */
   const boundSelect = (id, val = "", k = "") =>
     `<select id="${id}"${k ? ` data-k="${k}"` : ""} aria-label="绑定服务器"><option value="">不绑定</option>${insts.map(i =>
       `<option value="${esc(i.name)}"${i.name === val ? " selected" : ""}>${esc(i.name)}（端口 ${i.port}）</option>`).join("")}${val && !insts.some(i => i.name === val)
       ? `<option value="${esc(val)}" selected>${esc(val)}（列表里没有这台）</option>` : ""}</select>`;
-
-  const paintAccCards = () => {
-    const box = $("#tn-acc-cards");
-    if (!box || stale(gen)) return;
-    const ro = accRO();
-    const roTip = $("#tn-acc-ro");
-    if (roTip) roTip.hidden = !ro;
-    const card = (provider) => {
-      const on = accOn(provider);
-      const name = ACC_NAMES[provider];
-      const polling = !ro && openFrpPoll && provider === "openfrp";
-      // 本机存过凭据但解不开（多半换了电脑或 Windows 用户）：按未连接显示，多一句提示
-      const lost = accStatus[provider + "Unreadable"]
-        ? `<div class="hint" style="margin:0 0 8px;color:var(--warning-text)" data-acc-unreadable="${provider}">之前保存的凭据在这台电脑上读不出来（可能换了电脑或 Windows 用户），请重新连接。</div>` : "";
-      let body, actions;
-      if (ro) {
-        // 局域网打开：只留名称和连接状态，不出输入框和任何按钮
-        body = lost;
-        actions = "";
-      } else if (provider === "openfrp" && !on) {
-        body = lost + (polling
-          ? `<div class="hint">已打开授权页，正在等待你在浏览器里完成授权…</div>`
-          : `<div class="hint">通过 OpenFrp 远程授权连接。MineDeck 不会接收或保存账号密码。</div>`);
-        actions = polling
-          ? `<button class="btn sm" data-acc-cancel-login="openfrp">取消等待</button>`
-          : `<button class="btn sm primary" data-acc-connect="openfrp" aria-label="浏览器授权连接 OpenFrp">${icon("link")} 浏览器授权</button>`;
-      } else if (provider === "natfrp" && !on) {
-        body = lost + `<div class="hint" style="margin-bottom:8px">在樱花官网的用户信息页复制访问密钥，粘贴到这里连接。连上以后能直接在平台上建隧道、导入已有的。</div>${natfrpFrpcSteps(base)}
-          <label class="field" style="margin:0">
-            <input type="password" id="tn-sakura-token" placeholder="粘贴访问密钥" aria-label="SakuraFrp 访问密钥" autocomplete="off"></label>`;
-        actions = `<button class="btn sm" data-acc-get-token="natfrp" title="在浏览器里打开樱花官网的用户信息页">获取访问密钥</button>
-          <button class="btn sm primary" data-acc-connect="natfrp" aria-label="连接樱花frp">${icon("link")} 连接</button>`;
-      } else {
-        const ov = accPanel && accPanel.provider === provider ? accPanel.overview : null;
-        const a = ov && ov.account;
-        const signTxt = a && a.signedToday != null ? (a.signedToday ? "今日已签" : "今日未签") : "";
-        body = a
-          ? `<div style="font-size:var(--fs-sm);line-height:1.7">
-              <b>${esc(a.name || name)}</b>${a.group ? ` · ${esc(a.group)}` : ""}
-              ${a.trafficSummary ? `<div class="hint" style="margin:2px 0 0">${esc(a.trafficSummary)}</div>` : ""}
-              <div class="hint" style="margin:2px 0 0">隧道 ${a.tunnelCount ?? "—"}${a.tunnelLimit ? ` / ${a.tunnelLimit}` : ""}${signTxt ? ` · ${signTxt}` : ""}${a.consecutiveDays ? ` · 连续 ${a.consecutiveDays} 天` : ""}</div>
-            </div>`
-          : `<div class="hint">已连接。点「概览」查看流量、签到与平台隧道。</div>`;
-        actions = `
-          <button class="btn sm" data-acc-overview="${provider}">${accPanel && accPanel.provider === provider ? "收起概览" : "概览"}</button>
-          <button class="btn sm" data-acc-sign="${provider}">签到</button>
-          <button class="btn sm" data-acc-buy="${provider}">购买</button>
-          <button class="btn sm danger" data-acc-disconnect="${provider}">断开</button>`;
-      }
-      return `<div class="java-row" style="max-width:none;align-items:flex-start;flex-direction:column;gap:10px" data-acc="${provider}">
-        <div style="display:flex;align-items:center;gap:8px;width:100%">
-          <b>${esc(name)}</b>
-          <span class="badge ${on ? "core" : ""}">${on ? "已连接" : (polling ? "授权中" : "未连接")}</span>
-          <span class="grow"></span>
-        </div>
-        ${body ? `<div style="width:100%">${body}</div>` : ""}
-        ${actions ? `<div style="display:flex;flex-wrap:wrap;gap:6px;width:100%">${actions}</div>` : ""}
-      </div>`;
-    };
-    box.innerHTML = card("openfrp") + card("natfrp");
-    box.querySelectorAll("[data-acc-connect]").forEach(b => b.onclick = () => connectAccount(b.dataset.accConnect, b));
-    box.querySelectorAll("[data-acc-get-token]").forEach(b => b.onclick = () => openExt("https://www.natfrp.com/user/profile"));
-    box.querySelectorAll("[data-acc-cancel-login]").forEach(b => b.onclick = async () => {
-      const id = openFrpPoll && openFrpPoll.id;
-      stopOpenFrpPoll();
-      paintAccCards();
-      if (!id) { toast("已取消等待授权"); return; }
-      // 后端那边也作废：已经发出去的轮询就算拿到授权也不保存。等它回话再说结果
-      try {
-        const r = await api(`/api/tunnel-accounts/openfrp/login/${encodeURIComponent(id)}/cancel`, { method: "POST" });
-        if (stale(gen)) return;
-        if (r && r.cancelled === false) {
-          // 这次授权已经不在等了：多半是取消前刚好授权成功，也可能过期了。以后端的连接状态为准，查不到就不下结论
-          const known = await refreshAccounts("openfrp");
-          if (stale(gen)) return;
-          if (!known) toast("这次授权在取消前已经结束，但没能确认现在的连接状态，请稍后刷新页面看看", true);
-          else toast(accOn("openfrp") ? "这次授权在取消前已经完成，OpenFrp 已连接" : "这次授权已经结束，OpenFrp 没有连上");
-          return;
-        }
-        toast("已取消等待授权");
-      } catch (e) {
-        if (stale(gen)) return;
-        toast("取消授权没有成功：" + e.message + "。如果之后在浏览器里完成了授权，账户仍可能连上。", true);
-        await refreshAccounts();
-      }
-    });
-    box.querySelectorAll("[data-acc-disconnect]").forEach(b => b.onclick = () => disconnectAccount(b.dataset.accDisconnect));
-    box.querySelectorAll("[data-acc-overview]").forEach(b => b.onclick = () => toggleOverview(b.dataset.accOverview));
-    box.querySelectorAll("[data-acc-sign]").forEach(b => b.onclick = () => signAccount(b.dataset.accSign));
-    box.querySelectorAll("[data-acc-buy]").forEach(b => b.onclick = () => buyAccount(b.dataset.accBuy));
-  };
-
-  const paintAccPanel = () => {
-    const el = $("#tn-acc-panel");
-    if (!el || stale(gen)) return;
-    if (!accPanel || !accPanel.overview) { el.hidden = true; el.innerHTML = ""; return; }
-    const { provider, overview: ov } = accPanel;
-    const tunnels = ov.tunnels || [];
-    const nodes = (ov.nodes || []).filter(n => n.canCreate);
-    el.hidden = false;
-    el.innerHTML = `
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-        <b>${esc(ACC_NAMES[provider])} 概览</b>
-        <span class="hint" style="margin:0">平台上的隧道可导入到本机；也可在可用节点上创建并导入。</span>
-        <span class="grow"></span>
-        <button class="btn sm primary" data-acc-create="${esc(provider)}">${icon("plus")} 创建隧道并导入</button>
-      </div>
-      <div style="margin-bottom:10px">
-        ${tunnels.length ? tunnels.map(t => `
-          <div class="java-row" style="max-width:none" data-plat-tun="${esc(t.id)}">
-            <b style="min-width:90px">${esc(t.name)}</b>
-            <span class="badge">${esc((t.type || "").toUpperCase() || "?")}</span>
-            ${t.nodeName ? `<span class="badge">${esc(t.nodeName)}</span>` : ""}
-            ${t.remote ? `<span class="jv" style="font-family:var(--mono)">${esc(t.remote)}</span>` : ""}
-            <span class="jp">${t.online ? "在线" : "离线"}${t.enabled === false ? " · 已禁用" : ""}</span>
-            <span class="grow"></span>
-            ${t.canImport ? `<button class="btn sm" data-acc-import="${esc(provider)}" data-proxy="${esc(t.id)}" data-type="${esc(t.type || "")}" aria-label="导入 ${esc(t.name)}">导入到 MineDeck</button>` : `<span class="hint" style="margin:0">不可导入</span>`}
-          </div>`).join("") : `<div class="hint">平台上还没有隧道</div>`}
-      </div>
-      ${nodes.length ? `<div class="hint">可创建节点：${nodes.map(n => esc(n.name)).join("、")}</div>` : `<div class="hint">当前没有可创建隧道的节点</div>`}`;
-    el.querySelectorAll("[data-acc-import]").forEach(b => b.onclick = () => importPlatTunnel(b.dataset.accImport, b.dataset.proxy, b.dataset.type, b));
-    const createBtn = el.querySelector("[data-acc-create]");
-    if (createBtn) createBtn.onclick = () => createPlatTunnel(provider, ov);
-  };
-
-  // 返回是否拿到了当前的连接状态（失败、被后一次刷新盖过、页面已经换了都算没拿到）
-  const refreshAccounts = async (preferProvider) => {
-    const seq = ++stSeq;
-    const ov0 = ovSeq; // 发状态请求时的概览版本：等状态的这段时间用户收起、切换或断开过，就不再按这次的意图动面板
-    let st;
-    try { st = await api("/api/tunnel-accounts"); }
-    catch (e) { if (seq === stSeq && !stale(gen)) toast(e.message, true); return false; }
-    if (stale(gen) || seq !== stSeq) return false;
-    accStatus = st || { openfrp: false, natfrp: false, local: true };
-    if (accRO()) {
-      // 局域网打开：概览是仅本机的接口，不去拉
-      stopOpenFrpPoll();
-      accPanel = null;
-    } else if (ovSeq !== ov0) {
-      // 等状态的时候用户已经动过概览：以用户的操作为准，这次刷新不展开、不换面板，只清掉已经断开的那家
-      if (accPanel && !accOn(accPanel.provider)) accPanel = null;
-    } else if (preferProvider && accOn(preferProvider)) {
-      try {
-        const ov = await fetchOverview(preferProvider);
-        if (ov) accPanel = { provider: preferProvider, overview: ov };
-      } catch (e) {
-        // fetchOverview 只在这次仍是最新的概览请求时才抛，抛了才清面板
-        if (!stale(gen)) toast(e.message, true);
-        accPanel = null;
-      }
-    } else if (accPanel && !accOn(accPanel.provider)) {
-      accPanel = null;
-    } else if (accPanel && accOn(accPanel.provider)) {
-      const p = accPanel.provider;
-      try {
-        const ov = await fetchOverview(p);
-        if (ov && accPanel && accPanel.provider === p) accPanel.overview = ov;
-      } catch { /* 保留旧概览 */ }
-    }
-    if (stale(gen)) return false;
-    paintAccCards();
-    paintAccPanel();
-    return seq === stSeq; // 等概览的时候又开始了一次刷新：这次拿到的不算最新
-  };
-
-  const beginOpenFrpBrowserLogin = async (btn) => {
-    if (btn) btn.disabled = true;
-    try {
-      const login = await api("/api/tunnel-accounts/openfrp/login", { method: "POST" });
-      if (stale(gen)) {
-        if (login && login.id) api(`/api/tunnel-accounts/openfrp/login/${encodeURIComponent(login.id)}/cancel`, { method: "POST" }).catch(() => {});
-        return;
-      }
-      if (!login || !login.id || !login.url) throw new Error("未返回授权链接");
-      openExt(login.url);
-      stopOpenFrpPoll();
-      const state = { id: login.id, stop: false, timer: null };
-      openFrpPoll = state;
-      paintAccCards();
-      toast("已打开 OpenFrp 授权页，请在浏览器完成授权");
-      const tick = async () => {
-        if (state.stop || stale(gen) || openFrpPoll !== state) return;
-        try {
-          const r = await api(`/api/tunnel-accounts/openfrp/login/${encodeURIComponent(state.id)}/poll`, { method: "POST" });
-          if (state.stop || stale(gen) || openFrpPoll !== state) return;
-          if (r && r.pending === false) {
-            stopOpenFrpPoll();
-            toast("OpenFrp 已连接");
-            await refreshAccounts("openfrp");
-            return;
-          }
-          if (state.stop || stale(gen) || openFrpPoll !== state) return;
-        } catch (e) {
-          if (state.stop || stale(gen)) return;
-          stopOpenFrpPoll();
-          paintAccCards();
-          toast(e.message, true);
-          return;
-        }
-        state.timer = setTimeout(tick, pollMs());
-      };
-      state.timer = setTimeout(tick, pollMs());
-    } catch (e) { if (!stale(gen)) toast(e.message, true); }
-    if (btn) btn.disabled = false;
-  };
-
-  const connectAccount = async (provider, btn) => {
-    if (provider === "openfrp") {
-      await beginOpenFrpBrowserLogin(btn);
-      return;
-    }
-    if (provider === "natfrp") {
-      const token = ($("#tn-sakura-token") || {}).value;
-      if (!token || !String(token).trim()) { toast("请先粘贴 SakuraFrp 访问密钥", true); return; }
-      if (btn) btn.disabled = true;
-      try {
-        await api("/api/tunnel-accounts/natfrp/connect", { method: "POST", body: { token: String(token).trim() } });
-        if (stale(gen)) return;
-        toast("樱花frp 已连接");
-        await refreshAccounts("natfrp");
-      } catch (e) { if (!stale(gen)) toast(e.message, true); }
-      if (btn) btn.disabled = false;
-    }
-  };
-
-  const disconnectAccount = async (provider) => {
-    const r = await confirmModal({
-      title: `断开 ${ACC_NAMES[provider]}？`,
-      body: provider === "natfrp"
-        ? "会清除本机保存的樱花访问密钥。已导入到 MineDeck 的樱花隧道里仍保存着同一把访问密钥，要彻底清除请删除这些隧道，必要时到樱花官网重置访问密钥。"
-        : "会清除本机保存的平台凭据。已导入到 MineDeck 的隧道不会删除。",
-      okText: "断开", danger: true, icon: "warn",
-    });
-    if (!r || stale(gen)) return;
-    try {
-      await api(`/api/tunnel-accounts/${provider}`, { method: "DELETE" });
-      if (stale(gen)) return;
-      if (provider === "openfrp") stopOpenFrpPoll();
-      if (accPanel && accPanel.provider === provider) accPanel = null;
-      ovSeq++; // 断开前发出的概览请求回来也不再画
-      toast("已断开 " + ACC_NAMES[provider]);
-      await refreshAccounts();
-    } catch (e) { if (!stale(gen)) toast(e.message, true); }
-  };
-
-  const toggleOverview = async (provider) => {
-    if (accPanel && accPanel.provider === provider) {
-      accPanel = null;
-      ovSeq++; // 收起以后，在途的概览请求回来也不再把它展开
-      paintAccCards();
-      paintAccPanel();
-      return;
-    }
-    try {
-      const overview = await fetchOverview(provider);
-      if (!overview) return; // 期间点了别的、或者账户已经断开：这份过期了
-      accPanel = { provider, overview };
-      paintAccCards();
-      paintAccPanel();
-    } catch (e) { if (!stale(gen)) toast(e.message, true); }
-  };
-
-  // 签到：两家都不代签。后端只回官网入口（openURL）和一句说明，确认后在浏览器里打开，签到在官网完成
-  const signAccount = async (provider) => {
-    let r;
-    try { r = await api(`/api/tunnel-accounts/${provider}/sign`, { method: "POST", body: {} }); }
-    catch (e) { if (!stale(gen)) toast(e.message, true); return; }
-    if (stale(gen)) return;
-    const openURL = r && typeof r.openURL === "string" && /^https:\/\//i.test(r.openURL) ? r.openURL : "";
-    if (!openURL) { toast((r && r.message) || "没有拿到官网的签到入口", true); return; }
-    const go = await confirmModal({
-      title: "去官网签到",
-      body: esc(r.message || `${ACC_NAMES[provider]} 的签到要在官网完成。`) + `<div class="hint" style="margin-top:8px">将打开 ${esc(openURL)}</div>`,
-      okText: "打开官网", cancelText: "取消",
-    });
-    if (go) openExt(openURL);
-  };
-
-  const buyAccount = async (provider) => {
-    let data;
-    try { data = await api(`/api/tunnel-accounts/${provider}/purchase`); }
-    catch (e) { if (!stale(gen)) toast(e.message, true); return; }
-    if (stale(gen)) return; // 已经切到别的页面：不在那里弹购买窗
-    const opts = (data && data.options) || [];
-    if (!opts.length) { toast("暂无购买入口", true); return; }
-    const prev = document.activeElement;
-    // 叠一层（modalLayer），不整个换掉 #modal-root：下面开着的弹窗和填的东西都还在（可用性走查 R04 留下的）
-    const tid = layerId("tn-buy-title");
-    const mask = modalLayer(`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="${tid}" style="max-width:440px">
-      <h3 id="${tid}">${esc(ACC_NAMES[provider])} 购买 / 充值</h3>
-      <div class="m-body">
-        <div class="hint" style="margin-bottom:10px">只打开官方页面，MineDeck 不代下单、不代收。</div>
-        <div style="display:flex;flex-direction:column;gap:8px">
-          ${opts.map((o, i) => `<button class="btn" data-buy="${i}" style="justify-content:space-between">${esc(o.title)} ${icon("arrowRight")}</button>`).join("")}
-        </div>
-      </div>
-      <div class="m-actions"><button class="btn" data-x="cancel">关闭</button></div>
-    </div>`);
-    const close = () => { document.removeEventListener("keydown", onKey); dismiss(mask); if (prev && prev.focus && prev.isConnected) prev.focus(); };
-    const onKey = e => { if (e.key === "Escape" && topLayer(mask)) close(); }; // 只关最上面这一层
-    document.addEventListener("keydown", onKey);
-    mask.addEventListener("mousedown", e => { if (e.target === e.currentTarget) close(); });
-    mask.querySelector('[data-x="cancel"]').onclick = close;
-    mask.querySelectorAll("[data-buy]").forEach(b => b.onclick = () => {
-      const o = opts[+b.dataset.buy];
-      if (o && o.url) openExt(o.url);
-    });
-    mask.querySelector('[data-x="cancel"]').focus();
-  };
-
-  // 用途跟着平台隧道的类型走：udp 是语音，其余是游戏
-  const importPlatTunnel = async (provider, proxyId, type, btn) => {
-    const r = await confirmModal({
-      title: "导入到 MineDeck？",
-      body: `将平台隧道 <b>${esc(proxyId)}</b> 写入本机隧道列表（凭据由账户密钥填充）。`,
-      okText: "导入",
-      extra: `<div class="form-grid" style="margin-top:12px">
-        <label class="field full"><span>绑定服务器</span>${boundSelect("tn-imp-bound", "", "bound")}</label>
-        <div class="field full"><label class="switch"><input type="checkbox" id="tn-imp-auto" data-k="auto"><span class="sw"></span>
-          <span class="sw-label">跟随服务器启动</span></label></div>
-      </div>`,
-    });
-    if (!r || stale(gen)) return;
-    if (btn) btn.disabled = true;
-    try {
-      await api(`/api/tunnel-accounts/${provider}/import`, {
-        method: "POST",
-        body: {
-          proxyId,
-          boundInstance: r.bound || "",
-          autoStart: !!r.auto,
-          purpose: String(type || "").toLowerCase() === "udp" ? "voice" : "game",
-        },
-      });
-      if (stale(gen)) return;
-      toast("已导入到 MineDeck");
-      await drawList();
-      if (stale(gen)) return;
-      await refreshAccounts(provider);
-    } catch (e) {
-      // 后端另给了一句人话（tunnels.json 写不进去时那句）就显示它，原文进「详情」；没有就和以前一样显示原文
-      if (!stale(gen)) toast(e.hint || e.message, true, e.message);
-    }
-    if (btn) btn.disabled = false;
-  };
-
-  // OpenFrp 的隧道名规则（同后端）；两家的默认名都给英文：minedeck_ 加 4 位随机小写字母或数字
-  const OPENFRP_NAME_RE = /^[A-Za-z0-9_-]{1,30}$/;
-  const defaultPlatTunName = () => {
-    const abc = "abcdefghijklmnopqrstuvwxyz0123456789";
-    let s = "minedeck_";
-    for (let i = 0; i < 4; i++) s += abc[Math.floor(Math.random() * abc.length)];
-    return s;
-  };
-  const createPlatTunnel = async (provider, overview) => {
-    const nodes = (overview.nodes || []).filter(n => n.canCreate);
-    if (!nodes.length) { toast("没有可创建的节点", true); return; }
-    const prev = document.activeElement;
-    const isOpenFrp = provider === "openfrp", isSakura = provider === "natfrp";
-    const nodeOpts = list => list.map(n =>
-      `<option value="${esc(n.id)}">${esc(n.name)}${n.udp ? "" : "（无 UDP）"}</option>`).join("");
-    // 叠一层（modalLayer），不整个换掉 #modal-root；框里的东西都从这一层里找（可用性走查 R04 留下的）
-    const tid = layerId("tn-create-title");
-    const mask = modalLayer(`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="${tid}" style="max-width:520px">
-      <h3 id="${tid}">在 ${esc(ACC_NAMES[provider])} 创建并导入</h3>
-      <div class="m-body">
-        <div class="form-grid">
-          <label class="field"><span>隧道名称</span><input type="text" id="tn-cr-name" value="${esc(defaultPlatTunName())}" maxlength="30" autocomplete="off" spellcheck="false">
-            ${isOpenFrp ? `<small class="hint" id="tn-cr-name-hint" style="display:block">OpenFrp 的隧道名只能用英文字母、数字、下划线和连字符</small>` : ""}</label>
-          <label class="field"><span>节点</span><select id="tn-cr-node">${nodeOpts(nodes)}</select></label>
-          <label class="field"><span>类型</span><select id="tn-cr-type"><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
-          <label class="field"><span>本地端口</span><input type="number" id="tn-cr-lport" value="25565" min="1" max="65535"></label>
-          <label class="field"${isOpenFrp ? "" : " hidden"}><span>公网端口</span><input type="number" id="tn-cr-rport" value="25566" min="1" max="65535"></label>
-          ${isSakura ? `<div class="field full"><label class="switch"><input type="checkbox" id="tn-cr-public"><span class="sw"></span>
-            <span class="sw-label">这是公开服务器</span></label>
-            <div class="hint" id="tn-cr-public-desc">公开服务器指把连接方式发到论坛、服务器列表、QQ 大群，或在 B 站、抖音、小红书等公开平台宣传招人的服务器。樱花规定公开服务器只能用公开服专用节点（名称含「多线」或带公开游戏标记），用错节点会被封号且不退款。只和熟人小范围联机可以不勾。</div></div>` : ""}
-          <label class="field full"><span>绑定服务器</span>${boundSelect("tn-cr-bound")}</label>
-          <div class="field full"><label class="switch"><input type="checkbox" id="tn-cr-auto"><span class="sw"></span>
-            <span class="sw-label">跟随服务器启动</span></label></div>
-        </div>
-        <div class="field-err" id="tn-cr-err" role="alert"></div>
-      </div>
-      <div class="m-actions">
-        <button class="btn" data-x="cancel">取消</button>
-        <button class="btn primary" data-x="ok">创建并导入</button>
-        <button class="btn primary" data-x="go-import" hidden>关闭，去导入</button>
-      </div>
-    </div>`);
-    let closed = false;
-    // busy：请求途中，或者平台上已经建好、本机没导入成。两种都不能再发创建：后一种再点一次，平台上就多一条（A57）
-    let busy = false;
-    const close = () => {
-      if (closed) return;
-      closed = true;
-      document.removeEventListener("keydown", onKey);
-      dismiss(mask);
-      if (prev && prev.focus && prev.isConnected) prev.focus();
-    };
-    const onKey = e => { if (e.key === "Escape" && topLayer(mask)) close(); }; // 只关最上面这一层（上面叠着「报错信息」时先关那个）
-    document.addEventListener("keydown", onKey);
-    // 框里有要填的东西：点遮罩不关（同交接弹窗，可用性走查 U04）
-    mask.querySelector('[data-x="cancel"]').onclick = close;
-    const okBtn = mask.querySelector('[data-x="ok"]');
-    const q = sel => mask.querySelector(sel);
-    const nameIn = q("#tn-cr-name"), nodeSel = q("#tn-cr-node"), pub = q("#tn-cr-public"), errEl = q("#tn-cr-err");
-    // 本地端口随绑定的服务器填（同添加表单）：TCP 才填，UDP 是语音隧道，端口是 SVC 的；自己改过就不再替人改
-    let lportTyped = false;
-    q("#tn-cr-lport").addEventListener("input", () => { lportTyped = true; });
-    q("#tn-cr-bound").addEventListener("change", () => {
-      const i = insts.find(x => x.name === q("#tn-cr-bound").value), port = i ? connectPortOf(i) : 0;
-      if (!lportTyped && port && q("#tn-cr-type").value === "tcp") q("#tn-cr-lport").value = port;
-    });
-    // 对话框里的提示：kind 记下是哪一类（name 名称不合规 / node 没有可用节点 / server 后端报的错），改了对应的地方才清掉
-    const showErr = (msg, kind = "") => { errEl.textContent = msg || ""; errEl.dataset.kind = msg ? kind : ""; };
-    const showServerErr = e => { errEl.innerHTML = errInline("没能创建隧道", e, { label: "创建隧道" }); errEl.dataset.kind = "server"; };
-    nameIn.oninput = () => { if (errEl.dataset.kind === "name") showErr(""); };
-    // 樱花勾了「这是公开服务器」：节点只列公开服专用的（publicGameAllowed）；一个都没有就不让创建
-    const paintNodes = () => {
-      const list = pub && pub.checked ? nodes.filter(n => n.publicGameAllowed === true) : nodes;
-      const keep = nodeSel.value;
-      nodeSel.innerHTML = nodeOpts(list);
-      if (list.some(n => String(n.id) === keep)) nodeSel.value = keep;
-      nodeSel.disabled = !list.length;
-      okBtn.disabled = busy || !list.length; // 请求途中切开关也不能把按钮放开
-      if (!list.length) showErr("没有可用的公开服专用节点，公开服务器暂时不能在这里创建隧道。", "node");
-      else if (errEl.dataset.kind === "node") showErr("");
-    };
-    if (pub) pub.onchange = paintNodes;
-    // 平台上已经建好、本机没导入成：主按钮换成「关闭，去导入」。关掉以后等后面的概览拉完，平台隧道列表里同名的只有一条时
-    // 滚过去、焦点放到它的「导入到 MineDeck」上；认不准就只关掉
-    const goBtn = q('[data-x="go-import"]');
-    const showGoImport = (name, reload) => {
-      okBtn.hidden = true;
-      goBtn.hidden = false;
-      goBtn.focus();
-      goBtn.onclick = async () => {
-        close();
-        await reload;
-        if (stale(gen)) return;
-        const rows = [...document.querySelectorAll("#tn-acc-panel [data-plat-tun]")].filter(r => (r.querySelector("b") || {}).textContent === name);
-        const imp = rows.length === 1 && rows[0].querySelector("[data-acc-import]");
-        if (!imp) return;
-        rows[0].scrollIntoView({ block: "center" });
-        imp.focus();
-      };
-    };
-    okBtn.onclick = async () => {
-      if (busy) return;
-      const name = nameIn.value.trim();
-      if (isOpenFrp && !OPENFRP_NAME_RE.test(name)) {
-        showErr("OpenFrp 的隧道名只能用英文字母、数字、下划线和连字符，最长 30 个字符", "name");
-        nameIn.focus();
-        return;
-      }
-      if (!name) { showErr("请填写隧道名称", "name"); nameIn.focus(); return; }
-      showErr("");
-      const body = {
-        name,
-        nodeId: +nodeSel.value,
-        type: q("#tn-cr-type").value,
-        localPort: +q("#tn-cr-lport").value || 0,
-        remotePort: isOpenFrp ? (+(q("#tn-cr-rport") || {}).value || 0) : 0, // 樱花不填公网端口，由平台分配
-        boundInstance: q("#tn-cr-bound").value,
-        autoStart: q("#tn-cr-auto").checked,
-        purpose: q("#tn-cr-type").value === "udp" ? "voice" : "game",
-      };
-      if (isSakura) body.publicServer = !!(pub && pub.checked);
-      busy = okBtn.disabled = true;
-      if (pub) pub.disabled = true; // 切它会重画节点、改写下面那句报错（paintNodes）：请求途中和建成以后都不让动
-      try {
-        await api(`/api/tunnel-accounts/${provider}/tunnels`, { method: "POST", body });
-        close();
-        if (stale(gen)) return;
-        toast("已创建并导入");
-        await drawList();
-        if (stale(gen)) return;
-        await refreshAccounts(provider);
-      } catch (e) {
-        if (stale(gen)) { close(); return; }
-        /* 原因写在对话框里（以前只弹一下提示），填的东西都留着；正文接后端另给的那句人话，原文在复制键里。
-           后面的概览一律重新拉（后端已丢掉概览缓存）：平台上可能已经建好了，关掉对话框就能看到那一条。
-           平台上没建成的，按钮恢复，改了再试（没有可用节点时仍点不了，同 paintNodes）；后端说平台上已经建好了的（created），
-           按钮不再放开、换成「关闭，去导入」（A57）。等的时候对话框已经被关掉的，照旧弹提示 */
-        const reload = refreshAccounts(provider);
-        if (closed) { toastErr("没能创建隧道", e); return; }
-        showServerErr(e);
-        if (e.created) showGoImport(name, reload);
-        else { busy = false; okBtn.disabled = nodeSel.disabled; if (pub) pub.disabled = false; }
-      }
-    };
-    nameIn.focus();
-  };
-
   // 日志展开着的隧道：列表照常刷新（以前日志一展开整个列表就停刷，点了「启动」卡片也不变，测试报告第五轮），
   // 重绘时把那个日志框摘下来再放回原位，SSE 不断。
   let logId = null;
@@ -5820,10 +5199,9 @@ async function renderTunnels() {
         <div class="hint" style="margin-top:10px">服务商、地址、端口和凭据不在这里改：要换的话，删掉这条隧道，重新添加。</div>
         ${t.running ? `<div class="hint" id="tn-ed-running" style="margin-top:6px;color:var(--warning-text)">${icon("warn")} 这条隧道正在运行，先停止才能保存修改。</div>` : ""}
         <div class="field-err" id="tn-ed-err" role="alert"></div>
-      </div>
-      <div class="m-actions">
-        <button class="btn" data-x="cancel">取消</button>
-        <button class="btn primary" data-x="ok">保存</button>
+      </div><div class="m-actions">
+        <button type="button" class="btn" data-x="cancel">取消</button>
+        <button type="button" class="btn primary" data-x="ok">保存</button>
       </div></div>`);
     let closed = false;
     const close = () => {
@@ -5836,7 +5214,7 @@ async function renderTunnels() {
     const onKey = e => { if (e.key === "Escape" && topLayer(mask)) close(); };
     document.addEventListener("keydown", onKey);
     // 有要填的东西：点遮罩不关（同交接弹窗）
-    mask.querySelector('[data-x="cancel"]').onclick = close;
+    mask.querySelector('[data-x="cancel"]').addEventListener("click", close);
     const nameIn = mask.querySelector("#tn-ed-name"), errEl = mask.querySelector("#tn-ed-err"), okBtn = mask.querySelector('[data-x="ok"]');
     const showErr = html => { errEl.innerHTML = html || ""; };
     nameIn.addEventListener("input", () => showErr(""));
@@ -5854,7 +5232,7 @@ async function renderTunnels() {
       if (bound !== (curT.boundInstance || "")) change.boundInstance = bound;
       if (auto !== !!curT.autoStart) change.autoStart = auto;
       if (!Object.keys(change).length) { close(); return; }
-      okBtn.disabled = true;
+      okBtn.disabled = true; // 请求回来以前不许再点
       try {
         await api(`/api/tunnels/${encodeURIComponent(curT.id)}`, { method: "PUT", body: change });
         if (!closed && kt.anyChanged(mask)) {
@@ -5897,7 +5275,6 @@ async function renderTunnels() {
     if (burstT) clearTimeout(burstT);
     burstT = setTimeout(burst, 0);
   };
-  await refreshAccounts();
   if (stale(gen)) return;
   await drawList();
   if (stale(gen)) return; // 等的时候已经切走：不再给（可能是另一个页面的）按钮挂事件、也不起轮询
@@ -6141,8 +5518,7 @@ function storageRow(ico, title, path, desc, pick) { // 三行都有「打开」�
    - 服务器和备份设成同一个文件夹时提示，R20；备份那一行写「所有备份都放在这里」，U29 */
 const sameDir = (a, b) => !!a && !!b && a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
 function setStorage(body, info) {
-  const gen = viewGen;
-  const cfg = info.config || (info.config = {});
+  const gen = viewGen, cfg = info.config || (info.config = {});
   const KEY = { servers: "serversDir", backups: "backupsDir" };
   const ROOT = { servers: "serversRoot", backups: "backupsRoot" };
   const NAME = { servers: "服务器存放文件夹", backups: "备份存放文件夹" };
@@ -6179,7 +5555,7 @@ function setStorage(body, info) {
     } }] });
   };
   const draw = () => {
-    if (stale(gen)) return;
+    if (gen !== viewGen) return;
     const same = sameDir(info.serversRoot, info.backupsRoot);
     body.innerHTML = settingsHead("存储位置", "服务器和备份放在哪个文件夹。改了马上生效，只对之后新建的服务器和新做的备份起作用，已经有的不会搬过去，照常能用。") +
       group(
@@ -6234,12 +5610,11 @@ function setStorage(body, info) {
 
 /* — Java 运行时 — */
 async function setJava(body, info) {
-  const gen = viewGen;
-  const head = settingsHead("Java 运行时", "新建服务器时优先用本机已装的 Java；没有合适的，则使用 MineDeck 下载过的或自动新下一份。");
+  const gen = viewGen, head = settingsHead("Java 运行时", "新建服务器时优先用本机已装的 Java；没有合适的，则使用 MineDeck 下载过的或自动新下一份。");
   body.innerHTML = head + `<div class="sub">加载中…</div>`;
   let javas = { portable: [], scanned: [], incomplete: [] };
   try { javas = await api("/api/javas"); } catch {}
-  if (stale(gen)) return;
+  if (gen !== viewGen) return;
   const isLocal = !info || info.local !== false;
   const portList = javas.portable || [];
   const incList = (javas.incomplete || []).filter(m => !portList.some(j => j.major === m));
@@ -6280,12 +5655,12 @@ async function setJava(body, info) {
   });
   $("#java-scan").onclick = async () => {
     $("#java-scan").disabled = true; $("#java-scan").textContent = "扫描中…（约数秒）";
-    try { const list = await api("/api/javas/scan", { method: "POST" }); toast(`扫描完成，发现 ${list.length} 个 Java`); if (!stale(gen)) setJava(body, info); }
+    try { const list = await api("/api/javas/scan", { method: "POST" }); toast(`扫描完成，发现 ${list.length} 个 Java`); if (gen === viewGen) setJava(body, info); }
     catch (e) { toastErr("无法扫描本机 Java", e); if (!stale(gen)) { $("#java-scan").disabled = false; $("#java-scan").innerHTML = icon("refresh") + " 重新扫描本机 Java"; } }
   };
   $("#java-add").onclick = async () => {
     const p = $("#java-path").value.trim(); if (!p) return;
-    try { const j = await api("/api/javas/add", { method: "POST", body: { path: p } }); toast(`已添加 Java ${j.major}（${j.version}）`); if (!stale(gen)) setJava(body, info); }
+    try { const j = await api("/api/javas/add", { method: "POST", body: { path: p } }); toast(`已添加 Java ${j.major}（${j.version}）`); if (gen === viewGen) setJava(body, info); }
     catch (e) { toastErr("无法添加这个 Java", e); }
   };
 }

@@ -57,18 +57,6 @@ func TestCancelledImportEndsAsCancelled(t *testing.T) {
 	if cancelledSteps != 1 {
 		t.Errorf("正在做的那一步应标成 cancelled：%+v", s.Steps)
 	}
-	found := false
-	for _, sum := range e.m.Tasks.List() {
-		if sum.ID == id {
-			found = true
-			if !sum.Cancelled || sum.Err != msg {
-				t.Errorf("列表摘要也要带 cancelled：%+v", sum)
-			}
-		}
-	}
-	if !found {
-		t.Error("任务列表里没有这个任务")
-	}
 	if got := e.marker("world/region/r.0.0.mca"); got != "MARK:minecraft:overworld:OLD" {
 		t.Errorf("取消以后原来的世界不该动：%s", got)
 	}

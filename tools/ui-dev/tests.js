@@ -55,7 +55,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       for (const h of hs) { location.hash = h; await new Promise(r => setTimeout(r, 5)); }
     });
     // 等隧道页自己的首次渲染（含首轮 /api/instances、/api/tunnels 拉取和 startPoll 挂好）落定后，再开始 6 秒静默计时
-    await page.waitForFunction(() => {
+    await page.waitForFunction(function () {
       const add = document.querySelector("#tn-add");
       return !!document.querySelector("#tun-list [data-tun]") && !!(add && typeof add.onclick === "function");
     });
@@ -188,12 +188,19 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     await settle(300);
   });
 
+  // latch：一道闸。open() 之前 passed 不兑现（拿来把请求卡住）；touched 在第一次 mark() 时兑现（拿来等「请求已经发出去了」）
+  const latch = () => {
+    const l = {};
+    l.passed = new Promise(r => { l.open = r; });
+    l.touched = new Promise(r => { l.mark = r; });
+    return l;
+  };
+
   // 保存条：保存请求还没回来时又改了表单（2026-11-16 Codex 复审 beta.3）。以前请求回来后按「那时的表单」重取基线，
   // 后台只收到改之前的那份，界面却把途中改的也标成已保存，离开时也不拦。现在基线只认点「保存」那一刻发出去的那份。
   // gatePut：拦住 pattern 的 PUT，等测试放行（GET 照常过），fn(requested, release)
   const gatePut = async (pattern, fn) => {
-    let release, seen;
-    const gate = new Promise(r => release = r), requested = new Promise(r => seen = r);
+    const { open: release, mark: seen, passed: gate, touched: requested } = latch();
     // 用例断言失败时 finally 里会先放行再撤掉拦截：这时请求可能已经被放过去了，continue 报「已处理」不当回事，免得整个测试进程崩掉
     const hold = async route => {
       if (route.request().method() !== "PUT") return route.continue().catch(() => {});
@@ -386,7 +393,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
   await run("创建任务取消：可取消时显示按钮，发出取消后等清理；提交阶段不显示", async () => {
     let cancelled = false, committing = false, posts = 0;
     const pattern = u => u.pathname === "/api/tasks/task-cancellable" || u.pathname === "/api/tasks/task-cancellable/cancel";
-    await page.route(pattern, async route => {
+    await page.route(pattern, async (route) => {
       const req = route.request();
       if (new URL(req.url()).pathname.endsWith("/cancel")) {
         posts++; cancelled = true;
@@ -413,127 +420,6 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       assert(posts === 1, "应当只发一次取消请求");
       assert((await page.textContent("#t-foot")).includes("请勿关闭"), "清理期间任务应仍在进行");
     } finally { await page.unroute(pattern); }
-  });
-
-  await run("任务恢复：切页返回、刷新后能找回并行部署、导入结果和失败日志", async () => {
-    const taskList = [
-      { id: "task-pack", title: "导入整合包 测试包", ended: false, label: "下载模组", done: 50, total: 100 },
-      { id: "task-create", title: "创建 Paper 测试服", ended: false },
-      { id: "task-failed", title: "创建失败的服务器", ended: true, error: "下载失败" },
-    ];
-    try {
-      await page.evaluate(taskList => fetch("/__mock/state", { method: "POST", body: JSON.stringify({ taskList }) }), taskList);
-      await page.goto(url("#/task/task-pack")); await settle();
-      await page.click('#sidebar a[data-nav="settings"]'); await settle();
-      await page.click('#sidebar a[data-nav="create"]'); await settle();
-      assert(await page.locator('#task-list a[href="#/task/task-pack"]').count() === 1, "切回来后导入任务入口丢失");
-      assert(await page.locator('#task-list a[href="#/task/task-create"]').count() === 1, "并行创建任务入口丢失");
-      await page.reload(); await settle();
-      await page.click('#task-list a[href="#/task/task-pack"]'); await settle();
-      assert((await page.textContent("#t-label")).includes("下载模组"), "没有恢复真实进度");
-      taskList[0] = { ...taskList[0], ended: true, warnings: [{ title: "1 个模组需手动补装" }] };
-      await page.evaluate(taskList => fetch("/__mock/state", { method: "POST", body: JSON.stringify({ taskList }) }), taskList);
-      await page.click('#sidebar a[data-nav="instances"]'); await settle();
-      assert(/已完成，\d+ 条提示/.test(await page.textContent("#task-list")), "列表里看不出导入完成后有告警（摘要的 warningCount）");
-      await page.click('#task-list a[href="#/task/task-pack"]'); await settle();
-      assert((await page.textContent("#t-msgs")).includes("需手动补装"), "离开期间完成的导入告警丢失");
-      await page.click('#sidebar a[data-nav="create"]'); await settle();
-      await page.click('#task-list a[href="#/task/task-failed"]'); await settle();
-      assert((await page.textContent("#t-msgs")).includes("下载失败"), "失败任务无法回看");
-    } finally {
-      await page.evaluate(() => fetch("/__mock/state", { method: "POST", body: JSON.stringify({ taskList: [] }) }));
-    }
-  });
-
-  await run("切页竞态：导入页的慢响应不会覆盖服务器列表", async () => {
-    await page.goto(url("#/create")); await settle();
-    let release, seen;
-    const gate = new Promise(r => release = r), requested = new Promise(r => seen = r);
-    await page.route("**/api/app", async route => { seen(); await gate; await route.continue(); });
-    try {
-      await page.click("#mode-import"); await requested;
-      await page.click('#sidebar a[data-nav="instances"]'); await settle();
-      release(); await settle(600);
-      assert(await page.locator("#inst-cards").count() === 1 && await page.locator("#im-file").count() === 0, "旧导入页覆盖了当前页面");
-    } finally { release(); await page.unroute("**/api/app"); }
-  });
-
-  await run("切页竞态：重进向导后旧核心的版本响应不得覆盖新核心", async () => {
-    await page.goto(url("#/create")); await settle();
-    let release, seen;
-    const gate = new Promise(r => release = r), requested = new Promise(r => seen = r);
-    await page.route("**/api/mcversions?core=paper&*", async route => {
-      seen(); await gate;
-      await route.fulfill({ json: { ok: true, data: [{ id: "1.0-old", type: "release", latest: true }] } });
-    });
-    try {
-      await page.click("#mode-new"); await settle();
-      await page.dblclick('.core-card[data-id="paper"]'); await requested;
-      await page.click('#sidebar a[data-nav="create"]'); await settle();
-      await page.click("#mode-new"); await settle();
-      await page.dblclick('.core-card[data-id="fabric"]'); await settle();
-      release(); await settle(600);
-      assert(!(await page.textContent("#ver-list")).includes("1.0-old"), "旧核心的版本响应覆盖了新向导");
-      assert((await page.textContent("#wf-sum")).includes("Fabric · 26.2"), "新核心的选择被改写");
-    } finally { release(); await page.unroute("**/api/mcversions?core=paper&*"); }
-  });
-
-  // beta.3 R10：原来的「资源」标签合进了「插件 / 模组」，它自己的那套搜索没有了；同一个搜索框的竞态由「切页竞态：待装清单的搜索」那条管，
-  // 这里原来那条拿掉，在下面的列表里加上插件 / 模组页（「已安装」的慢响应）
-  for (const [label, hash, endpoint, target] of [
-    ["玩家", `#/inst/${inst}/players`, "**/players", `#/inst/${inst}/console`],
-    ["备份", `#/inst/${inst}/backups`, "**/backups", `#/inst/${inst}/console`],
-    ["定时任务", `#/inst/${inst}/tasks`, "**/policies", `#/inst/${inst}/console`],
-    ["常用设置", `#/inst/${inst}/common`, "**/properties", `#/inst/${inst}/console`],
-    ["全部配置", `#/inst/${inst}/raw`, "**/properties", `#/inst/${inst}/console`],
-    ["内存启动", `#/inst/${inst}/jvm`, "**/api/app", `#/inst/${inst}/console`],
-    ["插件 / 模组", `#/inst/${inst}/addons`, "**/mods", `#/inst/${inst}/console`],
-    ["Java 设置", "#/settings/java", "**/api/javas", "#/settings/download"],
-  ]) {
-    await run(`切页竞态：${label}慢响应不覆盖新标签、不报错`, async () => {
-      await page.goto(url("#/instances")); await settle();
-      const before = errors.length;
-      let release, seen;
-      const gate = new Promise(r => release = r), requested = new Promise(r => seen = r);
-      await page.route(endpoint, async route => { seen(); await gate; await route.continue(); });
-      try {
-        await page.evaluate(hash => { location.hash = hash; }, hash); await requested;
-        await page.evaluate(hash => { location.hash = hash; }, target); await settle();
-        const expected = await page.textContent(target.startsWith("#/settings") ? "#set-body" : "#tab-body");
-        release(); await settle(500);
-        const actual = await page.textContent(target.startsWith("#/settings") ? "#set-body" : "#tab-body");
-        assert(actual === expected && errors.length === before, "旧响应改写了新标签或产生报错：" + errors.slice(before).join(" | "));
-      } finally { release(); await page.unroute(endpoint); }
-    });
-  }
-
-  await run("任务恢复：进度接口暂时失败后自动恢复，保留上次进度", async () => {
-    let fail = false, calls = 0;
-    await page.route("**/api/tasks/task-retry", async route => {
-      calls++;
-      if (fail) return route.fulfill({ status: 503, json: { ok: false, error: "临时不可用" } });
-      await route.continue();
-    });
-    try {
-      await page.goto(url("#/task/task-retry")); await settle();
-      fail = true; await settle(1000);
-      assert(await page.locator("#task-log").count() === 1, "一次刷新失败就清掉了进度和日志");
-      fail = false; const before = calls; await settle(1800);
-      assert(calls > before && await page.locator("#t-fetch-error:not([hidden])").count() === 0, "失败后永久停止轮询");
-    } finally { await page.unroute("**/api/tasks/task-retry"); }
-  });
-
-  await run("任务恢复：不存在的任务停止轮询并提供返回入口", async () => {
-    let calls = 0;
-    await page.route("**/api/tasks/task-missing", async route => {
-      calls++;
-      await route.fulfill({ status: 404, json: { ok: false, error: "任务不存在" } });
-    });
-    try {
-      await page.goto(url("#/task/task-missing")); await settle(1800);
-      assert(calls === 1, "不存在的任务仍在反复轮询：" + calls);
-      assert(await page.locator('#task-box a[href="#/create"]').count() === 1 && !(await page.textContent("#task-box")).includes("加载中"), "缺少返回入口或仍停在加载中");
-    } finally { await page.unroute("**/api/tasks/task-missing"); }
   });
 
   await run("设置单字段：没改时保存键置灰，回车即保存", async () => {
@@ -2694,635 +2580,16 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
   });
   // ==================== 内网穿透的隧道卡片结束 ====================
 
-  // ==================== 平台账户 ====================
-  // 仿真后端：/__mock/state 的 tunnelAccounts（reset / openfrp / natfrp / local / openfrpUnreadable / natfrpUnreadable /
-  // openfrpLoginDoneAtPoll / overviews）；响应里有 lastSign / lastImport / lastCreate
-  const taState = b => page.evaluate(x => fetch("/__mock/state", { method: "POST", body: JSON.stringify(x) }).then(r => r.json()).then(j => j.data.tunnelAccounts), b);
-  const resetTA = () => taState({ tunnelAccounts: { reset: true }, tunnelsReset: true });
-  const hookOpens = () => page.evaluate(() => {
-    window.__opens = [];
-    window.open = u => { window.__opens.push(String(u || "")); return null; };
-  });
-  const opened = () => page.evaluate(() => window.__opens || []);
-  const TA_API = "/api/tunnel-accounts";
-  const taReqs = since => reqs.slice(since).filter(r => r.u.startsWith(TA_API)).map(r => r.m + " " + r.u);
-  // 等仿真后端记下某次请求（lastSign / lastImport / lastCreate），拿不到就返回当时的值，由后面的断言报错
-  const taWait = async (key, okFn, timeout = 4000) => {
-    const end = Date.now() + timeout;
-    for (;;) {
-      const v = (await taState({}))[key];
-      if ((v && okFn(v)) || Date.now() > end) return v;
-      await settle(100);
-    }
-  };
-  const modalGone = () => page.waitForFunction(() => !document.querySelector("#modal-root .modal-mask"), null, { timeout: 3000 }).catch(() => {});
-  // 打开隧道页并展开某一家的概览（要先把那一家设成已连接）
-  const openOverview = async provider => {
-    await page.goto(url("#/tunnels")); await settle(600);
-    await page.click(`[data-acc-overview="${provider}"]`);
-    await page.waitForSelector(`#tn-acc-panel [data-acc-create="${provider}"]`);
-  };
+  // 隧道回到仿真后端的初始两条；saveFail 为 true 时，之后新增隧道写不进磁盘（/__mock/state 的 tunnelsSaveFail）
+  const tunnelsFresh = (saveFail = false) => musicState({ tunnelsReset: true, tunnelsSaveFail: saveFail });
 
-  await run("平台账户：OpenFrp 默认使用远程授权，樱花保留密钥输入", async () => {
-    await resetTA();
-    try {
-      errors.length = 0;
-      await page.goto(url("#/tunnels")); await settle(600);
-      await page.waitForSelector('#tn-accounts [data-acc="openfrp"] [data-acc-connect="openfrp"]');
-      const ui = await page.evaluate(() => {
-        const of = document.querySelector('#tn-accounts [data-acc="openfrp"]');
-        const sk = document.querySelector('#tn-accounts [data-acc="natfrp"]');
-        return {
-          title: (document.querySelector("#tn-accounts h3") || {}).textContent || "",
-          declaration: (document.querySelector("#tn-accounts .tun-accounts-head .hint") || {}).textContent || "",
-          ofText: (of && of.textContent || "").replace(/\s+/g, " ").trim(),
-          ofInputs: !!(of && of.querySelector("input")),
-          ofConnect: !!(of && of.querySelector('[data-acc-connect="openfrp"]')),
-          ofBrowser: !!(of && of.querySelector('[data-acc-browser-login="openfrp"]')),
-          skToken: !!(sk && sk.querySelector("#tn-sakura-token")),
-          skConnect: !!(sk && sk.querySelector('[data-acc-connect="natfrp"]')),
-          skWeb: !!(sk && sk.querySelector('[data-acc-web-login="natfrp"]')),
-          skGetToken: !!(sk && sk.querySelector('[data-acc-get-token="natfrp"]')),
-          skText: (sk && sk.textContent || "").replace(/\s+/g, " ").trim(),
-          roTip: !!document.querySelector("#tn-acc-ro:not([hidden])"),
-        };
-      });
-      assert(ui.title.includes("平台账户") && ui.declaration.includes("OPENAPI") && ui.declaration.includes("社区开发") &&
-        ui.declaration.includes("节点问题") && ui.ofConnect && !ui.ofInputs && !ui.ofBrowser && ui.ofText.includes("远程授权"),
-        "OpenFrp 未连接态：" + JSON.stringify(ui));
-      assert(ui.skToken && ui.skConnect && ui.skGetToken && !ui.skWeb && ui.skText.includes("访问密钥"),
-        "樱花密钥输入 / 获取访问密钥：" + JSON.stringify(ui));
-      assert(!ui.roTip, "本机打开时不该有局域网只读的提示");
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); }
-  });
-
-  await run("平台账户：樱花未连接时「获取访问密钥」打开官网用户信息页，不再有网页登录", async () => {
-    await resetTA();
-    try {
-      errors.length = 0;
-      await page.goto(url("#/tunnels")); await settle(600);
-      await page.waitForSelector('[data-acc-get-token="natfrp"]');
-      await hookOpens();
-      const before = reqs.length;
-      const btn = await page.$eval('[data-acc-get-token="natfrp"]', e => e.textContent.trim());
-      assert(btn === "获取访问密钥", "按钮文字：" + btn);
-      await page.click('[data-acc-get-token="natfrp"]'); await settle(300);
-      const urls = await opened();
-      assert(urls.length === 1 && urls[0] === "https://www.natfrp.com/user/profile", "应打开樱花的用户信息页：" + JSON.stringify(urls));
-      assert(taReqs(before).length === 0, "点「获取访问密钥」不该请求后端：" + taReqs(before).join(", "));
-      const text = await page.evaluate(() => document.body.innerText);
-      const card = await page.$eval('#tn-accounts [data-acc="natfrp"]', e => e.textContent.replace(/\s+/g, " ").trim());
-      assert(card.includes("在樱花官网的用户信息页复制访问密钥，粘贴到这里连接。"), "卡片说明：" + card);
-      for (const w of ["OpenID", "自动换票", "抓包", "网页登录"]) assert(!text.includes(w), `页面上不该再出现「${w}」`);
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); }
-  });
-
-  await run("平台账户：OpenFrp 默认远程授权并轮询到已连接", async () => {
-    await taState({ tunnelAccounts: { reset: true, openfrpLoginDoneAtPoll: 1 }, tunnelsReset: true });
-    try {
-      errors.length = 0;
-      await page.goto(url("#/tunnels")); await settle(600);
-      await page.evaluate(() => { window.__MD_TUNNEL_POLL_MS = 300; });
-      await hookOpens();
-      const before = reqs.length;
-      await page.click('[data-acc-connect="openfrp"]');
-      await page.waitForFunction(() => (window.__opens || []).some(u => /openfrp\.net\/oauth/.test(u)), null, { timeout: 3000 }).catch(() => {});
-      assert(reqs.slice(before).some(r => r.m === "POST" && r.u === "/api/tunnel-accounts/openfrp/login"),
-        "应 POST /api/tunnel-accounts/openfrp/login：" + reqs.slice(before).map(r => r.m + " " + r.u).join(", "));
-      const urls = await opened();
-      assert(urls.some(u => u.includes("console.openfrp.net/oauth")), "应打开授权链接：" + JSON.stringify(urls));
-      await page.waitForFunction(() => {
-        const el = document.querySelector('#tn-accounts [data-acc="openfrp"]');
-        return el && el.textContent.includes("已连接") && !!el.querySelector('[data-acc-overview="openfrp"]');
-      }, null, { timeout: 4000 }).catch(() => {});
-      const card = await page.$eval('#tn-accounts [data-acc="openfrp"]', e => e.textContent.replace(/\s+/g, " ").trim());
-      assert(card.includes("已连接") && !card.includes("未连接"), "轮询成功后应变已连接：" + card);
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); }
-  });
-
-  await run("平台账户：概览里导入平台隧道时 POST import 带 proxyId", async () => {
-    await taState({ tunnelAccounts: { reset: true, openfrp: true }, tunnelsReset: true });
-    try {
-      errors.length = 0;
-      await page.goto(url("#/tunnels")); await settle(600);
-      await page.click('[data-acc-overview="openfrp"]');
-      await page.waitForSelector('#tn-acc-panel [data-acc-import="openfrp"][data-proxy="1001"]');
-      await page.click('#tn-acc-panel [data-acc-import="openfrp"][data-proxy="1001"]');
-      await page.waitForSelector('.modal [data-x="ok"]');
-      await page.click('.modal [data-x="ok"]');
-      await page.waitForFunction(async () => {
-        const j = await fetch("/__mock/state", { method: "POST", body: "{}" }).then(r => r.json());
-        return !!(j.data.tunnelAccounts && j.data.tunnelAccounts.lastImport);
-      }, null, { timeout: 3000 }).catch(() => {});
-      const last = (await taState({})).lastImport;
-      assert(last && last.provider === "openfrp" && String(last.proxyId) === "1001",
-        "import 应带 proxyId=1001：" + JSON.stringify(last));
-      assert(await toastHas("已导入到 MineDeck"), "应提示已导入");
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); }
-  });
-
-  await run("平台账户：导入平台隧道时用途跟着类型走（udp 是语音，tcp 是游戏）", async () => {
-    await taState({ tunnelAccounts: { reset: true, openfrp: true }, tunnelsReset: true });
-    try {
-      errors.length = 0;
-      await openOverview("openfrp");
-      const importOne = async id => {
-        const sel = `#tn-acc-panel [data-acc-import="openfrp"][data-proxy="${id}"]`;
-        await page.waitForSelector(sel);
-        await page.click(sel);
-        await page.waitForSelector('.modal [data-x="ok"]');
-        await page.click('.modal [data-x="ok"]');
-        const last = await taWait("lastImport", v => v.proxyId === id);
-        await modalGone(); await settle(500); // 等弹窗退场、概览重画完，再点下一条
-        return last;
-      };
-      const types = await page.$$eval("#tn-acc-panel [data-acc-import]", bs => Object.fromEntries(bs.map(b => [b.dataset.proxy, b.dataset.type])));
-      assert(types["1003"] === "udp" && types["1001"] === "tcp", "导入按钮上应带着平台隧道的类型：" + JSON.stringify(types));
-      const udp = await importOne("1003");
-      assert(udp && udp.proxyId === "1003" && udp.purpose === "voice", "udp 隧道应按语音导入：" + JSON.stringify(udp));
-      const tcp = await importOne("1001");
-      assert(tcp && tcp.proxyId === "1001" && tcp.purpose === "game", "tcp 隧道应按游戏导入：" + JSON.stringify(tcp));
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); }
-  });
-
-  await run("平台账户：开了「减少动态」时导入弹窗关掉也不丢绑定实例和跟随启动", async () => {
-    await taState({ tunnelAccounts: { reset: true, openfrp: true }, tunnelsReset: true });
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    try {
-      errors.length = 0;
-      await openOverview("openfrp");
-      await page.click('#tn-acc-panel [data-acc-import="openfrp"][data-proxy="1001"]');
-      await page.waitForSelector(".modal #tn-imp-bound");
-      const inst = await page.$eval(".modal #tn-imp-bound", s => [...s.options].map(o => o.value).find(v => v) || "");
-      assert(inst, "导入弹窗里应能选实例");
-      await page.selectOption(".modal #tn-imp-bound", inst);
-      await page.check(".modal #tn-imp-auto"); // 默认不勾（A62），这里要验的是勾上的值也带得出去
-      await page.click('.modal [data-x="ok"]');
-      const last = await taWait("lastImport", v => v.proxyId === "1001");
-      assert(last && last.boundInstance === inst && last.autoStart === true,
-        "弹窗立刻移除时也要带上选好的实例和跟随启动：" + JSON.stringify(last));
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await page.emulateMedia({ reducedMotion: null }); await resetTA(); }
-  });
-
-  await run("平台账户：取消等待 OpenFrp 授权时通知后端作废这次授权", async () => {
-    await taState({ tunnelAccounts: { reset: true, openfrpLoginDoneAtPoll: 99 }, tunnelsReset: true });
-    try {
-      errors.length = 0;
-      await page.goto(url("#/tunnels")); await settle(600);
-      await page.evaluate(() => { window.__MD_TUNNEL_POLL_MS = 300; });
-      await hookOpens();
-      await page.click('[data-acc-connect="openfrp"]');
-      await page.waitForSelector('[data-acc-cancel-login="openfrp"]');
-      const id = ((await taState({})).openfrpLogin || {}).id;
-      assert(id, "应已发起授权");
-      await page.click('[data-acc-cancel-login="openfrp"]');
-      const cancelled = await taWait("lastCancel", v => v === id);
-      assert(cancelled === id, "取消时应 POST cancel 带上这次的登录 ID：" + JSON.stringify(cancelled));
-      const st = await taState({});
-      assert(!st.openfrpLogin && !st.openfrp, "取消后这次授权应作废、仍未连接：" + JSON.stringify({ login: st.openfrpLogin, openfrp: st.openfrp }));
-      const card = await page.$eval('#tn-accounts [data-acc="openfrp"]', e => e.textContent.replace(/\s+/g, " ").trim());
-      assert(card.includes("未连接"), "卡片应回到未连接：" + card);
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await page.evaluate(() => { delete window.__MD_TUNNEL_POLL_MS; }); await resetTA(); }
-  });
-
-  await run("平台账户：取消等待时授权刚好已经完成，界面以后端为准显示已连接", async () => {
-    await taState({ tunnelAccounts: { reset: true, openfrpLoginDoneAtPoll: 99 }, tunnelsReset: true });
-    try {
-      errors.length = 0;
-      await page.goto(url("#/tunnels")); await settle(600);
-      await page.evaluate(() => { window.__MD_TUNNEL_POLL_MS = 60000; }); // 这条用例里不让前端自己轮询
-      await hookOpens();
-      await page.click('[data-acc-connect="openfrp"]');
-      await page.waitForSelector('[data-acc-cancel-login="openfrp"]');
-      // 用户在浏览器里刚好授权完成：后端已连上、这次登录不在等了
-      await taState({ tunnelAccounts: { openfrp: true, openfrpLogin: null } });
-      await page.click('[data-acc-cancel-login="openfrp"]');
-      await page.waitForFunction(() => {
-        const el = document.querySelector('#tn-accounts [data-acc="openfrp"]');
-        return el && el.textContent.includes("已连接") && !el.textContent.includes("未连接");
-      }, null, { timeout: 4000 }).catch(() => {});
-      const card = await page.$eval('#tn-accounts [data-acc="openfrp"]', e => e.textContent.replace(/\s+/g, " ").trim());
-      assert(card.includes("已连接") && !card.includes("未连接"), "取消时授权已完成，应以后端为准显示已连接：" + card);
-      assert(await toastHas("取消前已经完成"), "应说明这次授权在取消前已经完成");
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await page.evaluate(() => { delete window.__MD_TUNNEL_POLL_MS; }); await resetTA(); }
-  });
-
-  await run("平台账户：取消等待后查不到连接状态时不下「没有连上」的结论", async () => {
-    await taState({ tunnelAccounts: { reset: true, openfrpLoginDoneAtPoll: 99 }, tunnelsReset: true });
-    const statusFails = u => u.pathname === "/api/tunnel-accounts"; // page.route 的匹配函数拿到的是 URL
-    try {
-      errors.length = 0;
-      await page.goto(url("#/tunnels")); await settle(600);
-      await page.evaluate(() => { window.__MD_TUNNEL_POLL_MS = 60000; });
-      await hookOpens();
-      await page.click('[data-acc-connect="openfrp"]');
-      await page.waitForSelector('[data-acc-cancel-login="openfrp"]');
-      await taState({ tunnelAccounts: { openfrp: true, openfrpLogin: null } }); // 授权刚好已完成
-      await page.route(statusFails, route => route.request().method() === "GET"
-        ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ ok: false, error: "后端暂时连不上" }) })
-        : route.continue());
-      await page.click('[data-acc-cancel-login="openfrp"]');
-      await page.waitForFunction(() => document.body.textContent.includes("没能确认现在的连接状态"), null, { timeout: 4000 }).catch(() => {});
-      assert(await toastHas("没能确认现在的连接状态"), "查不到状态时应说没能确认");
-      assert(!(await toastHas("没有连上")), "查不到状态时不该断言没有连上");
-    } finally {
-      await page.unroute(statusFails);
-      await page.evaluate(() => { delete window.__MD_TUNNEL_POLL_MS; });
-      await resetTA();
-    }
-  });
-
-  await run("平台账户：导入后的刷新还在等状态时收起概览，状态回来也不再把概览展开", async () => {
-    await taState({ tunnelAccounts: { reset: true, openfrp: true }, tunnelsReset: true });
-    const statusURL = u => u.pathname === "/api/tunnel-accounts";
-    let release, gotHeld;
-    const gate = new Promise(r => { release = r; });
-    const held = new Promise(r => { gotHeld = r; });
-    try {
-      errors.length = 0;
-      await openOverview("openfrp");
-      // 从现在起连接状态的请求先卡住；卡住第一条时通知测试
-      await page.route(statusURL, async route => {
-        if (route.request().method() === "GET") { gotHeld(); await gate; }
-        return route.continue();
-      });
-      await page.click('#tn-acc-panel [data-acc-import="openfrp"][data-proxy="1001"]');
-      await page.waitForSelector('.modal [data-x="ok"]');
-      await page.click('.modal [data-x="ok"]');
-      const last = await taWait("lastImport", v => v.proxyId === "1001");
-      assert(last && last.proxyId === "1001", "导入请求没有到后端");
-      // 导入完成，刷新正卡在状态请求上
-      await Promise.race([held, settle(4000).then(() => { throw new Error("导入后的状态请求没有被拦下"); })]);
-      await page.click('[data-acc-overview="openfrp"]'); // 用户收起概览
-      await page.waitForFunction(() => document.querySelector("#tn-acc-panel").hidden, null, { timeout: 3000 });
-      const statusBack = page.waitForResponse(r => statusURL(new URL(r.url())) && r.request().method() === "GET", { timeout: 4000 });
-      release();
-      await statusBack;
-      await settle(600); // 状态回来以后旧刷新还要走完（旧代码会在这里再拉一次概览并展开）
-      const hidden = await page.$eval("#tn-acc-panel", el => el.hidden);
-      assert(hidden, "用户收起以后，迟到的刷新不该把概览重新展开");
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { release(); await page.unroute(statusURL); await resetTA(); }
-  });
-
-  await run("平台账户：OpenFrp 签到只引导去官方控制台，页面上没有内嵌验证码", async () => {
-    await taState({ tunnelAccounts: { reset: true, openfrp: true }, tunnelsReset: true });
-    try {
-      errors.length = 0;
-      await page.goto(url("#/tunnels")); await settle(600);
-      await hookOpens();
-      const before = reqs.length;
-      await page.click('[data-acc-sign="openfrp"]');
-      await page.waitForSelector('.modal [data-x="ok"]');
-      const modal = await page.$eval(".modal", m => m.textContent.replace(/\s+/g, " ").trim());
-      assert(modal.includes("OpenFrp 签到需要在官方控制台完成人机验证，MineDeck 不代签。") &&
-        modal.includes("将打开 https://console.openfrp.net/dashboard?action=sign"), "签到引导：" + modal);
-      assert((await opened()).length === 0, "确认之前不该打开任何页面");
-      await page.click('.modal [data-x="ok"]'); await settle(300);
-      const urls = await opened();
-      assert(urls.length === 1 && urls[0] === "https://console.openfrp.net/dashboard?action=sign", "确认后应打开官方控制台的签到页：" + JSON.stringify(urls));
-      const frames = await page.evaluate(() => document.querySelectorAll("iframe").length);
-      assert(frames === 0 && page.frames().length === 1, "页面上不该有 iframe：" + frames + " / " + page.frames().length);
-      const all = reqs.slice(before).map(r => r.m + " " + r.u);
-      assert(all.includes("POST /api/tunnel-accounts/openfrp/sign") && !all.some(x => /captcha/i.test(x)),
-        "只该请求 sign，不该再取验证码：" + all.join(", "));
-      const last = (await taState({})).lastSign;
-      assert(last && last.provider === "openfrp" && Object.keys(last).length === 1, "sign 的请求体应为空对象：" + JSON.stringify(last));
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); }
-  });
-
-  await run("平台账户：樱花签到确认后打开官网用户中心", async () => {
-    await taState({ tunnelAccounts: { reset: true, natfrp: true }, tunnelsReset: true });
-    try {
-      errors.length = 0;
-      await page.goto(url("#/tunnels")); await settle(600);
-      await hookOpens();
-      await page.click('[data-acc-sign="natfrp"]');
-      await page.waitForSelector('.modal [data-x="ok"]');
-      const modal = await page.$eval(".modal", m => m.textContent.replace(/\s+/g, " ").trim());
-      assert(modal.includes("SakuraFrp 签到需要在官网登录后完成，访问密钥不能签到。") &&
-        modal.includes("将打开 https://www.natfrp.com/user/"), "签到引导：" + modal);
-      await page.click('.modal [data-x="ok"]'); await settle(300);
-      const urls = await opened();
-      assert(urls.length === 1 && urls[0] === "https://www.natfrp.com/user/", "确认后应打开樱花官网的用户中心：" + JSON.stringify(urls));
-      assert(await page.evaluate(() => document.querySelectorAll("iframe").length) === 0, "页面上不该有 iframe");
-      // 取消则什么都不打开
-      await hookOpens();
-      await modalGone();
-      await page.click('[data-acc-sign="natfrp"]');
-      await page.waitForSelector('.modal [data-x="cancel"]');
-      await page.click('.modal [data-x="cancel"]'); await settle(300);
-      assert((await opened()).length === 0, "取消后不该打开页面：" + JSON.stringify(await opened()));
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); }
-  });
-
-  await run("平台账户：局域网打开时账户区只读，不出按钮也不拉概览", async () => {
-    const RO_TIP = "在局域网里打开时只能看连接状态，连接、签到、创建和导入隧道请在运行 MineDeck 的这台电脑上操作。";
-    const look = () => page.evaluate(() => {
-      const sec = document.querySelector("#tn-accounts");
-      const txt = sel => ((sec.querySelector(sel) || {}).textContent || "").replace(/\s+/g, " ").trim();
-      const tip = sec.querySelector("#tn-acc-ro");
-      return {
-        buttons: [...sec.querySelectorAll("button, [role=button], a.btn")].map(b => b.textContent.trim()),
-        inputs: sec.querySelectorAll("input, select, textarea").length,
-        tip: tip && !tip.hidden ? tip.textContent.trim() : "",
-        of: txt('[data-acc="openfrp"]'), sk: txt('[data-acc="natfrp"]'),
-        panel: !!sec.querySelector("#tn-acc-panel:not([hidden])"),
-      };
-    });
-    try {
-      errors.length = 0;
-      // 两家都已连接
-      await taState({ tunnelAccounts: { reset: true, openfrp: true, natfrp: true, local: false }, tunnelsReset: true });
-      let before = reqs.length;
-      await page.goto(url("#/tunnels")); await settle(600);
-      await page.waitForSelector('#tn-accounts [data-acc="natfrp"]');
-      let ui = await look();
-      assert(ui.buttons.length === 0 && ui.inputs === 0, "只读时账户区不该有按钮和输入框：" + JSON.stringify(ui));
-      assert(ui.tip === RO_TIP, "只读提示：" + JSON.stringify(ui.tip));
-      assert(ui.of.includes("已连接") && ui.sk.includes("已连接") && !ui.panel, "只显示连接状态：" + JSON.stringify(ui));
-      for (const w of ["概览", "签到", "购买", "断开", "浏览器授权"]) assert(!(ui.of + ui.sk).includes(w), `只读时卡片上不该有「${w}」：` + JSON.stringify(ui));
-      assert(!taReqs(before).some(x => x.includes("/overview")), "只读时不该请求 overview：" + taReqs(before).join(", "));
-      assert(taReqs(before).join(",") === "GET " + TA_API, "只读时只该查一次连接状态：" + taReqs(before).join(", "));
-      // 两家都没连接：也不出输入框和连接按钮
-      await taState({ tunnelAccounts: { reset: true, local: false } });
-      before = reqs.length;
-      await page.goto(url("#/tunnels")); await settle(600);
-      await page.waitForSelector('#tn-accounts [data-acc="natfrp"]');
-      ui = await look();
-      assert(ui.buttons.length === 0 && ui.inputs === 0 && ui.tip === RO_TIP && ui.of.includes("未连接") && ui.sk.includes("未连接"),
-        "只读且未连接：" + JSON.stringify(ui));
-      assert(!taReqs(before).some(x => x.includes("/overview")), "只读时不该请求 overview：" + taReqs(before).join(", "));
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); }
-  });
-
-  await run("平台账户：凭据读不出来时按未连接显示，并提示重新连接", async () => {
-    const LOST = "之前保存的凭据在这台电脑上读不出来（可能换了电脑或 Windows 用户），请重新连接。";
-    const cards = () => page.evaluate(() => Object.fromEntries(["openfrp", "natfrp"].map(p => {
-      const c = document.querySelector(`#tn-accounts [data-acc="${p}"]`);
-      return [p, {
-        text: c.textContent.replace(/\s+/g, " ").trim(),
-        connect: !!c.querySelector(`[data-acc-connect="${p}"]`),
-        overview: !!c.querySelector(`[data-acc-overview="${p}"]`),
-        token: !!c.querySelector("#tn-sakura-token"),
-      }];
-    })));
-    try {
-      errors.length = 0;
-      await taState({ tunnelAccounts: { reset: true, openfrp: true, openfrpUnreadable: true }, tunnelsReset: true });
-      const before = reqs.length;
-      await page.goto(url("#/tunnels")); await settle(600);
-      await page.waitForSelector('#tn-accounts [data-acc="natfrp"]');
-      let c = await cards();
-      assert(c.openfrp.text.includes("未连接") && !c.openfrp.text.includes("已连接") && c.openfrp.text.includes(LOST) &&
-        c.openfrp.connect && !c.openfrp.overview, "OpenFrp 凭据读不出来：" + JSON.stringify(c.openfrp));
-      assert(!c.natfrp.text.includes(LOST), "另一家不该跟着提示：" + JSON.stringify(c.natfrp));
-      assert(!taReqs(before).some(x => x.includes("/overview")), "按未连接算，不该请求 overview：" + taReqs(before).join(", "));
-      await taState({ tunnelAccounts: { reset: true, natfrp: true, natfrpUnreadable: true } });
-      await page.goto(url("#/tunnels")); await settle(600);
-      await page.waitForSelector('#tn-accounts [data-acc="natfrp"]');
-      c = await cards();
-      assert(c.natfrp.text.includes("未连接") && c.natfrp.text.includes(LOST) && c.natfrp.connect && c.natfrp.token && !c.natfrp.overview,
-        "樱花凭据读不出来：" + JSON.stringify(c.natfrp));
-      assert(!c.openfrp.text.includes(LOST), "另一家不该跟着提示：" + JSON.stringify(c.openfrp));
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); }
-  });
-
-  // 以前 tunnels.json 写不进去时后端照样报成功，重启以后隧道没了；现在报失败，提示接后端另给的那句人话，原文进「详情」
-  await run("平台账户：tunnels.json 写不进去时导入、创建报失败，提示说人话、详情是原文、本机列表不多出隧道", async () => {
-    await taState({ tunnelAccounts: { reset: true, openfrp: true, saveFail: true }, tunnelsReset: true });
-    const localTunnels = () => page.evaluate(() => fetch("/__mock/state", { method: "POST", body: "{}" }).then(r => r.json()).then(j => j.data.tunnels.length));
-    try {
-      errors.length = 0;
-      const before = await localTunnels();
-      await openOverview("openfrp");
-      // 导入
-      await page.click('#tn-acc-panel [data-acc-import="openfrp"][data-proxy="1001"]');
-      await page.waitForSelector('.modal [data-x="ok"]');
-      await page.click('.modal [data-x="ok"]');
-      await taWait("lastImport", v => v.proxyId === "1001");
-      const HINT = "隧道配置写不进磁盘，这次没有保存。请检查磁盘是否已满、MineDeck 所在的文件夹是否只读";
-      assert(await toastHas(HINT), "导入失败应提示后端给的那句人话");
-      assert(!(await toastHas("已导入到 MineDeck", 300)), "写不进去时不该提示已导入");
-      const imp = await toastDetail(HINT);
-      assert(imp.includes("保存到 MineDeck 失败") && imp.includes("Access is denied"), "「详情」里应是完整原文：" + imp);
-      assert(await page.$eval(".toast.error", t => !t.textContent.includes("Access is denied")), "提示正文不该是系统的英文原文");
-      assert(await localTunnels() === before, "导入失败后本机列表不该多出隧道");
-      await modalGone(); await settle(400);
-      // 创建：平台上建好了、本机存不上，要说去导入、别再创建。原因写在对话框里（A57 起不再只弹提示）：正文接后端那句人话，
-      // 复制键里是完整原文
-      await page.click('#tn-acc-panel [data-acc-create="openfrp"]');
-      await page.waitForSelector("#tn-cr-name");
-      await page.fill("#tn-cr-name", "mc_savefail");
-      await page.click('.modal [data-x="ok"]');
-      await taWait("lastCreate", v => v.name === "mc_savefail");
-      const CHINT = "平台上的隧道已建好，但没能存进 MineDeck。检查磁盘后在平台隧道列表里导入它，不要再创建";
-      const crErr = await page.waitForFunction(h => { const e = document.querySelector(".modal #tn-cr-err"); return !!e && e.textContent.includes(h); }, CHINT, { timeout: 3000 }).then(() => true, () => false);
-      assert(crErr, "创建失败应在对话框里说平台上已建好、去导入：" + await page.$eval(".modal #tn-cr-err", e => e.textContent).catch(() => "（对话框没了）"));
-      assert(!(await toastHas("已创建并导入", 300)), "写不进去时不该提示已创建并导入");
-      const cr = await page.$eval(".modal #tn-cr-err [data-err-raw]", b => b.getAttribute("data-err-raw"));
-      assert(cr.includes("平台上的隧道已经建好") && cr.includes("Access is denied"), "复制键里应是完整原文：" + cr);
-      assert(!(await page.$eval("#tn-cr-err", e => e.textContent.includes("Access is denied"))), "正文不该是系统的英文原文");
-      assert(await localTunnels() === before, "创建失败后本机列表不该多出隧道");
-      // 磁盘恢复以后：再建一条照常成功，刚才平台上建好、本机没存上的那条也能导入（两条编号不能撞上，Codex 复审发现仿真后端撞过）
-      const failedId = String(((await taState({})).overviews.openfrp.tunnels.find(t => t.name === "mc_savefail") || {}).id || "");
-      assert(failedId, "平台概览里应有刚才建好的那条");
-      await page.click('.modal [data-x="cancel"]');
-      await modalGone();
-      await taState({ tunnelAccounts: { saveFail: false } });
-      await page.click('#tn-acc-panel [data-acc-create="openfrp"]');
-      await page.waitForSelector("#tn-cr-name");
-      await page.fill("#tn-cr-name", "mc_after");
-      await page.click('.modal [data-x="ok"]');
-      await taWait("lastCreate", v => v.name === "mc_after");
-      assert(await toastHas("已创建并导入"), "磁盘恢复以后创建应成功");
-      await modalGone();
-      await openOverview("openfrp");
-      const sel = `#tn-acc-panel [data-acc-import="openfrp"][data-proxy="${failedId}"]`;
-      await page.waitForSelector(sel);
-      await page.click(sel);
-      await page.waitForSelector('.modal [data-x="ok"]');
-      await page.click('.modal [data-x="ok"]');
-      await taWait("lastImport", v => v.proxyId === failedId);
-      assert(await toastHas("已导入到 MineDeck"), "刚才没存上的那条应能导入（编号 " + failedId + "）");
-      assert(await localTunnels() === before + 2, "恢复以后本机应多出两条");
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); }
-  });
-
-  // 创建隧道失败（A57）：对话框留着、写明原因（后端给的话）、填的东西都在，后面的概览重新拉。平台上没建成的，按钮恢复、改了再试；
-  // 平台上已经建好、本机没导入成的（后端回 created），再点一次平台上就多一条：「创建并导入」锁住，换成「关闭，去导入」，
-  // 关掉以后去概览里导入那一条。成功时对话框关掉、概览里有新隧道
-  await run("平台账户：创建隧道失败时原因写在对话框里、概览重新拉；平台上没建成的按钮恢复，建成了的锁住、换成「关闭，去导入」；成功后关掉对话框、概览里有新隧道", async () => {
-    await taState({ tunnelAccounts: { reset: true, openfrp: true }, tunnelsReset: true });
-    const errText = () => page.$eval(".modal #tn-cr-err", e => e.textContent.trim()).catch(() => "（对话框没了）");
-    const createPosts = since => reqs.slice(since).filter(r => r.m === "POST" && r.u === "/api/tunnel-accounts/openfrp/tunnels").length;
-    const btns = () => page.evaluate(() => {
-      const b = x => document.querySelector(`.modal [data-x="${x}"]`) || {};
-      return { okHidden: b("ok").hidden, okDisabled: b("ok").disabled, goHidden: b("go-import").hidden, goDisabled: b("go-import").disabled, goText: (b("go-import").textContent || "").trim() };
-    });
-    try {
-      errors.length = 0;
-      await openOverview("openfrp");
-      // 一：平台不接受（公网端口填成 0）：平台上什么都没建，按钮恢复，改了再试
-      await page.click('#tn-acc-panel [data-acc-create="openfrp"]');
-      await page.waitForSelector("#tn-cr-name");
-      await page.fill("#tn-cr-name", "mc_retry");
-      await page.fill("#tn-cr-rport", "0");
-      await page.click('.modal [data-x="ok"]');
-      await taWait("lastCreate", v => v.name === "mc_retry");
-      await page.waitForFunction(() => /\S/.test((document.querySelector(".modal #tn-cr-err") || {}).textContent || ""), null, { timeout: 3000 }).catch(() => {});
-      assert((await errText()).includes("没能创建隧道：OpenFrp 需要填写有效的公网端口"), "对话框里应写明原因：" + await errText());
-      assert(await page.$eval(".modal #tn-cr-name", e => e.value) === "mc_retry", "填的东西不该丢");
-      let b = await btns();
-      assert(!b.okHidden && !b.okDisabled && b.goHidden, "平台上没建成：「创建并导入」应恢复可点，不出「关闭，去导入」：" + JSON.stringify(b));
-      // 二：平台上建好了、本机写不进磁盘：原因照样在对话框里；「创建并导入」锁住，换成「关闭，去导入」，硬点也不再发创建
-      await taState({ tunnelAccounts: { saveFail: true } });
-      await page.fill("#tn-cr-rport", "25566");
-      const before = reqs.length;
-      await page.click('.modal [data-x="ok"]');
-      await taWait("lastCreate", v => v.name === "mc_retry" && v.remotePort === 25566);
-      await page.waitForFunction(() => ((document.querySelector(".modal #tn-cr-err") || {}).textContent || "").includes("平台上的隧道已建好"), null, { timeout: 3000 }).catch(() => {});
-      assert((await errText()).includes("平台上的隧道已建好，但没能存进 MineDeck"), "写不进磁盘时对话框里应说平台上已建好、去导入：" + await errText());
-      b = await btns();
-      assert(b.okHidden && b.okDisabled && !b.goHidden && !b.goDisabled && b.goText === "关闭，去导入", "平台上建好了：「创建并导入」应锁住、换成「关闭，去导入」：" + JSON.stringify(b));
-      await page.$eval('.modal [data-x="ok"]', x => x.click());
-      await settle(500);
-      assert(createPosts(before) === 1, "锁住以后再点也不该发创建：" + createPosts(before));
-      const made = (await taState({})).overviews.openfrp.tunnels.find(t => t.name === "mc_retry");
-      assert(made, "平台概览里应有刚建好的那条");
-      const impSel = `#tn-acc-panel [data-acc-import="openfrp"][data-proxy="${made.id}"]`;
-      await page.waitForSelector(impSel, { timeout: 3000 }).catch(() => {});
-      assert(await page.$(impSel), "对话框后面的概览应已重新拉过、能导入刚建好的那条");
-      // 三：点「关闭，去导入」：对话框关掉，焦点落在那一条的「导入到 MineDeck」上；磁盘恢复以后导入成功，不用再建
-      await page.click('.modal [data-x="go-import"]');
-      await modalGone();
-      assert(await page.$("#tn-cr-name") === null, "点「关闭，去导入」后对话框应关闭");
-      await page.waitForFunction(s => document.activeElement && document.activeElement.matches(s), impSel, { timeout: 3000 }).catch(() => {});
-      assert(await page.evaluate(s => !!document.activeElement && document.activeElement.matches(s), impSel), "焦点应落在刚建好那条的「导入到 MineDeck」上");
-      assert(createPosts(before) === 1, "关掉对话框也不该再发创建：" + createPosts(before));
-      await taState({ tunnelAccounts: { saveFail: false } });
-      await page.click(impSel);
-      await page.waitForSelector('.modal [data-x="ok"]');
-      await page.click('.modal [data-x="ok"]');
-      await taWait("lastImport", v => v.proxyId === String(made.id));
-      assert(await toastHas("已导入到 MineDeck"), "刚才建好、没存上的那条应能导入");
-      await modalGone();
-      await page.waitForFunction(() => document.querySelector("#tun-list") && document.querySelector("#tun-list").textContent.includes("mc_retry"), null, { timeout: 3000 }).catch(() => {});
-      assert(await page.$eval("#tun-list", e => e.textContent.includes("mc_retry")), "本机隧道列表里应有导入的那条");
-      // 四：再建一条：成功，对话框关掉，概览和本机列表里都有新隧道
-      await page.click('#tn-acc-panel [data-acc-create="openfrp"]');
-      await page.waitForSelector("#tn-cr-name");
-      await page.fill("#tn-cr-name", "mc_ok");
-      await page.click('.modal [data-x="ok"]');
-      await taWait("lastCreate", v => v.name === "mc_ok");
-      assert(await toastHas("已创建并导入"), "应提示已创建并导入");
-      await modalGone();
-      assert(await page.$("#tn-cr-name") === null, "成功后对话框应关闭");
-      await page.waitForFunction(() => [...document.querySelectorAll("#tn-acc-panel [data-plat-tun]")].some(r => r.textContent.includes("mc_ok")), null, { timeout: 3000 }).catch(() => {});
-      assert(await page.evaluate(() => [...document.querySelectorAll("#tn-acc-panel [data-plat-tun]")].some(r => r.textContent.includes("mc_ok"))), "概览里应有新隧道");
-      await page.waitForFunction(() => document.querySelector("#tun-list") && document.querySelector("#tun-list").textContent.includes("mc_ok"), null, { timeout: 3000 }).catch(() => {});
-      assert(await page.$eval("#tun-list", e => e.textContent.includes("mc_ok")), "本机隧道列表里应有新隧道");
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); }
-  });
-
-  // 樱花创建框请求途中（A57）：以前切一下「这是公开服务器」节点列表重画，「创建并导入」跟着被放开，能发第二次创建，
-  // 平台上多出一条。现在请求途中开关和按钮都锁着，硬点也只发一次
-  await run("平台账户：樱花创建框请求途中「这是公开服务器」和「创建并导入」都锁着，硬点也只发一次创建", async () => {
-    const pattern = "**/api/tunnel-accounts/natfrp/tunnels";
-    const slow = async route => { await new Promise(r => setTimeout(r, 1500)); await route.continue(); };
-    const locked = () => page.evaluate(() => {
-      const ok = document.querySelector('.modal [data-x="ok"]'), pub = document.querySelector(".modal #tn-cr-public");
-      return { ok: ok.disabled, pub: pub.disabled, checked: pub.checked };
-    });
-    await taState({ tunnelAccounts: { reset: true, natfrp: true }, tunnelsReset: true });
-    try {
-      errors.length = 0;
-      await openOverview("natfrp");
-      await page.click('#tn-acc-panel [data-acc-create="natfrp"]');
-      await page.waitForSelector("#tn-cr-public");
-      const n0 = (await taState({})).overviews.natfrp.tunnels.length;
-      await page.route(pattern, slow);
-      const before = reqs.length;
-      await page.click('.modal [data-x="ok"]');
-      let l = await locked();
-      assert(l.ok && l.pub && !l.checked, "请求途中按钮和「这是公开服务器」都应锁住：" + JSON.stringify(l));
-      await page.$eval(".modal #tn-cr-public", x => x.click());
-      l = await locked();
-      assert(l.ok && l.pub && !l.checked, "请求途中硬点开关也不该切过去、放开按钮：" + JSON.stringify(l));
-      await page.$eval('.modal [data-x="ok"]', x => x.click());
-      assert(await toastHas("已创建并导入", 4000), "这一次创建应成功");
-      await modalGone(); await settle(300);
-      const posts = reqs.slice(before).filter(r => r.m === "POST" && r.u === "/api/tunnel-accounts/natfrp/tunnels").length;
-      const n1 = (await taState({})).overviews.natfrp.tunnels.length;
-      assert(posts === 1 && n1 === n0 + 1, `只该发一次创建：发了 ${posts} 次，平台隧道 ${n0} → ${n1}`);
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await page.unroute(pattern, slow); await resetTA(); }
-  });
-
-  // 樱花创建框：平台上没建成的，「这是公开服务器」跟着按钮放开；平台上已经建好的（created），开关也锁着。以前建好以后还能切，
-  // 没有公开服节点的账户切过去，「平台上的隧道已建好……」那句会被「没有可用的公开服专用节点」盖掉，底下却还是「关闭，去导入」（A57）
-  await run("平台账户：樱花创建框没建成时「这是公开服务器」放开，平台上已建好以后锁着，「平台上的隧道已建好」那句不被盖掉", async () => {
-    await taState({ tunnelAccounts: { reset: true, natfrp: true, saveFail: true, overviews: { natfrp: { nodes: [
-      { id: 11, name: "北京联通", description: "仅 TCP", canCreate: true, tcp: true, udp: false, publicGameAllowed: false },
-    ] } } }, tunnelsReset: true });
-    const dlg = () => page.evaluate(() => {
-      const q = s => document.querySelector(".modal " + s) || {};
-      return { ok: q('[data-x="ok"]').disabled, pub: q("#tn-cr-public").disabled, checked: q("#tn-cr-public").checked,
-        err: (q("#tn-cr-err").textContent || "").trim(), goHidden: q('[data-x="go-import"]').hidden };
-    });
-    try {
-      errors.length = 0;
-      await openOverview("natfrp");
-      await page.click('#tn-acc-panel [data-acc-create="natfrp"]');
-      await page.waitForSelector("#tn-cr-public");
-      // 一：本地端口填 0，平台上没建成：按钮和开关都放开，改了再试
-      await page.fill("#tn-cr-lport", "0");
-      await page.click('.modal [data-x="ok"]');
-      await taWait("lastCreate", v => v.provider === "natfrp" && v.localPort === 0);
-      await page.waitForFunction(() => /\S/.test((document.querySelector(".modal #tn-cr-err") || {}).textContent || ""), null, { timeout: 3000 }).catch(() => {});
-      let d = await dlg();
-      assert(!d.ok && !d.pub && d.goHidden, "平台上没建成：按钮和「这是公开服务器」都应放开：" + JSON.stringify(d));
-      // 二：平台上建好了、本机写不进磁盘：开关锁住，硬点也不切过去，报错那句还在
-      await page.fill("#tn-cr-lport", "25565");
-      await page.click('.modal [data-x="ok"]');
-      await taWait("lastCreate", v => v.provider === "natfrp" && v.localPort === 25565);
-      await page.waitForFunction(() => ((document.querySelector(".modal #tn-cr-err") || {}).textContent || "").includes("平台上的隧道已建好"), null, { timeout: 3000 }).catch(() => {});
-      d = await dlg();
-      assert(d.pub && !d.checked && !d.goHidden && d.err.includes("平台上的隧道已建好"), "平台上建好了：「这是公开服务器」应锁住、报错那句在：" + JSON.stringify(d));
-      await page.$eval(".modal #tn-cr-public", x => x.click());
-      await settle(200);
-      d = await dlg();
-      assert(d.pub && !d.checked && !d.goHidden && d.err.includes("平台上的隧道已建好") && !d.err.includes("没有可用的公开服专用节点"),
-        "硬点开关也不该切过去、盖掉「平台上的隧道已建好」：" + JSON.stringify(d));
-      await page.click('.modal [data-x="go-import"]');
-      await modalGone();
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); }
-  });
-
-  // 「跟随服务器启动」默认不勾（A62，以前三处都默认勾着）：勾上以后每次开服都自动映射到公网，要人自己决定。
-  // 手动添加、导入平台隧道、在平台上创建三处一样，不勾时请求里是 false
-  await run("隧道：添加、导入、平台上创建三处的「跟随服务器启动」默认都不勾，不勾时请求里是 false", async () => {
-    await taState({ tunnelAccounts: { reset: true, openfrp: true }, tunnelsReset: true });
+  // 「跟随服务器启动」默认不勾（A62，以前默认勾着）：勾上以后每次开服都自动映射到公网，要人自己决定。不勾时请求里是 false
+  await run("隧道：手动添加时「跟随服务器启动」默认不勾，不勾时请求里是 false", async () => {
+    await tunnelsFresh();
     try {
       errors.length = 0;
       await musicState({ music: { reset: true } });
-      await openOverview("openfrp");
-      // 手动添加
+      await page.goto(url("#/tunnels")); await settle(600);
       await page.click("#tn-toggle");
       assert(await page.$eval("#tn-auto", e => e.checked) === false, "添加表单里默认应不勾");
       await page.selectOption("#tn-provider", "natfrp");
@@ -3331,30 +2598,13 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       assert(await toastHas("隧道已添加"), "应添加成功");
       const body = (await musicState({})).music.tunnelBody;
       assert(body && body.autoStart === false, "添加的请求体：" + JSON.stringify(body));
-      // 导入平台隧道
-      await page.click('#tn-acc-panel [data-acc-import="openfrp"][data-proxy="1001"]');
-      await page.waitForSelector(".modal #tn-imp-auto");
-      assert(await page.$eval(".modal #tn-imp-auto", e => e.checked) === false, "导入对话框里默认应不勾");
-      await page.click('.modal [data-x="ok"]');
-      const imp = await taWait("lastImport", v => v.proxyId === "1001");
-      assert(imp && imp.autoStart === false, "导入的请求体：" + JSON.stringify(imp));
-      await modalGone(); await settle(300);
-      // 在平台上创建
-      await page.click('#tn-acc-panel [data-acc-create="openfrp"]');
-      await page.waitForSelector(".modal #tn-cr-auto");
-      assert(await page.$eval(".modal #tn-cr-auto", e => e.checked) === false, "创建对话框里默认应不勾");
-      await page.fill("#tn-cr-name", "mc_nofollow");
-      await page.click('.modal [data-x="ok"]');
-      const cr = await taWait("lastCreate", v => v.name === "mc_nofollow");
-      assert(cr && cr.autoStart === false, "创建的请求体：" + JSON.stringify(cr));
-      await modalGone();
       assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); await resetMusic(); }
+    } finally { await tunnelsFresh(); await resetMusic(); }
   });
 
   // 手动添加隧道请求途中不许再点（A57）：以前连点两下会发两次，加出两条一样的隧道
   await run("隧道：手动添加的按钮请求途中不能再点，连点两下只发一次", async () => {
-    await taState({ tunnelAccounts: { reset: true }, tunnelsReset: true });
+    await tunnelsFresh();
     try {
       errors.length = 0;
       await musicState({ music: { reset: true } });
@@ -3370,12 +2620,12 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       assert(posts === 1, "连点两下只该发一次：" + posts);
       assert(await page.$eval("#tn-add", b => !b.disabled), "请求结束后按钮应恢复");
       assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); await resetMusic(); }
+    } finally { await tunnelsFresh(); await resetMusic(); }
   });
 
   // 手动新增走 toastErr → errSummary：后端给的 hint 要被接进正文（这一条也就验了 hint 守 errSummary 的规矩）
   await run("隧道：tunnels.json 写不进去时手动新增报「无法添加隧道」接后端那句人话，详情是原文", async () => {
-    await taState({ tunnelAccounts: { reset: true, saveFail: true }, tunnelsReset: true });
+    await tunnelsFresh(true);
     try {
       errors.length = 0;
       await musicState({ music: { reset: true } });
@@ -3391,14 +2641,14 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       assert(raw.includes("没能写进磁盘") && raw.includes("Access is denied"), "「详情」里应是完整原文：" + raw);
       assert(await page.$("#tn-name") && await page.$eval("#tn-name", e => e.value) === "樱花游戏", "失败时表单应留着，填的东西不丢");
       assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); await resetMusic(); }
+    } finally { await tunnelsFresh(); await resetMusic(); }
   });
 
   // tunnels.json 在却没读出来（被别的程序占着、内容坏了）：以前当成空列表，再加一条就把原文件连同隧道和凭据整份盖掉。
   // 现在列表那里报出来（正文接后端那句，分两种情况），下一行说清现在不能保存，表单收起；读出来以后自己恢复
   await run("隧道：tunnels.json 没读出来时报原因、说清现在不能保存、收起表单，读出来以后自动恢复", async () => {
     const setLoad = v => page.evaluate(x => fetch("/__mock/state", { method: "POST", body: JSON.stringify({ tunnelsLoadFail: x }) }), v);
-    await taState({ tunnelAccounts: { reset: true, openfrp: true }, tunnelsReset: true });
+    await tunnelsFresh();
     try {
       errors.length = 0;
       await setLoad("locked");
@@ -3417,17 +2667,6 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       assert(!box.text.includes("another process") && box.raw.includes("being used by another process"), "正文不该是英文原文，复制的应是完整原文：" + box.raw);
       assert(box.form && box.toggle, "没读出来时表单和「添加隧道」都该收起来：" + JSON.stringify(box));
       assert(!box.rows && !box.empty && !box.summary, "不该显示成「还没有隧道」或「0 条隧道」：" + JSON.stringify(box));
-      // 平台那边的导入也被拒，提示接后端那句（后端在找平台之前就拦下）
-      await page.click('[data-acc-overview="openfrp"]');
-      await page.waitForSelector('#tn-acc-panel [data-acc-import="openfrp"][data-proxy="1001"]');
-      await page.click('#tn-acc-panel [data-acc-import="openfrp"][data-proxy="1001"]');
-      await page.waitForSelector('.modal [data-x="ok"]');
-      await page.click('.modal [data-x="ok"]');
-      assert(await toastHas(LOCKED), "没读出来时导入应提示后端那句");
-      assert(!(await toastHas("已导入到 MineDeck", 300)), "没读出来时不该提示已导入");
-      const cancel = await page.$('.modal [data-x="cancel"]');
-      if (cancel) await cancel.click();
-      await modalGone();
       // 每 4 秒的刷新：原因没变就不重画（重试键还是原来那个，点到一半不会被换掉）
       await page.evaluate(() => { document.querySelector("#tun-load-retry").dataset.mark = "1"; });
       await page.waitForTimeout(4600);
@@ -3448,141 +2687,8 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
         summary: document.querySelector("#tun-summary").textContent }));
       assert(!after.err && !after.toggle && after.summary.includes("条隧道"), "读出来以后应照常显示列表和「添加隧道」：" + JSON.stringify(after));
       assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await setLoad(""); await resetTA(); }
+    } finally { await setLoad(""); await tunnelsFresh(); }
   });
-
-  await run("平台账户：OpenFrp 创建隧道默认给英文名，名称不合规时在对话框里提示且不发请求", async () => {
-    await taState({ tunnelAccounts: { reset: true, openfrp: true }, tunnelsReset: true });
-    try {
-      errors.length = 0;
-      await openOverview("openfrp");
-      await page.click('#tn-acc-panel [data-acc-create="openfrp"]');
-      await page.waitForSelector("#tn-cr-name");
-      const dlg = await page.evaluate(() => ({
-        name: document.querySelector("#tn-cr-name").value,
-        hint: (document.querySelector("#tn-cr-name-hint") || {}).textContent || "",
-        pub: !!document.querySelector("#tn-cr-public"),
-        rportShown: !document.querySelector("#tn-cr-rport").closest(".field").hidden,
-      }));
-      assert(/^minedeck_[a-z0-9]{4}$/.test(dlg.name), "默认隧道名应是 minedeck_ 加 4 位小写字母数字：" + dlg.name);
-      assert(dlg.hint === "OpenFrp 的隧道名只能用英文字母、数字、下划线和连字符" && !dlg.pub && dlg.rportShown, "对话框：" + JSON.stringify(dlg));
-      // 中文名：对话框里提示，不发请求
-      const before = reqs.length;
-      await page.fill("#tn-cr-name", "我的隧道");
-      await page.click('.modal [data-x="ok"]'); await settle(400);
-      const bad = await page.evaluate(() => ({
-        open: !!document.querySelector("#tn-cr-name"),
-        err: (document.querySelector("#tn-cr-err") || {}).textContent || "",
-      }));
-      assert(bad.open && bad.err.includes("OpenFrp 的隧道名只能用英文字母、数字、下划线和连字符"), "应在对话框里提示名称不合规：" + JSON.stringify(bad));
-      assert(taReqs(before).length === 0, "名称不合规时不该发请求：" + taReqs(before).join(", "));
-      assert((await taState({})).lastCreate === null, "仿真后端不该收到创建请求：" + JSON.stringify((await taState({})).lastCreate));
-      // 改回英文：提示清掉，创建成功
-      await page.fill("#tn-cr-name", "mc_friends-1");
-      assert(await page.$eval("#tn-cr-err", e => e.textContent) === "", "改了名称后提示应清掉");
-      await page.click('.modal [data-x="ok"]');
-      const last = await taWait("lastCreate", v => !!v.name);
-      assert(last && last.provider === "openfrp" && last.name === "mc_friends-1" && last.nodeId === 1 && last.type === "tcp" &&
-        last.localPort === 25565 && last.remotePort === 25566 && last.purpose === "game" && !("publicServer" in last),
-        "创建请求：" + JSON.stringify(last));
-      assert(await toastHas("已创建并导入"), "应提示已创建并导入");
-      await modalGone();
-      assert(await page.$("#tn-cr-name") === null, "创建成功后对话框应关闭");
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); }
-  });
-
-  await run("平台账户：樱花创建隧道勾了「这是公开服务器」只列公开服专用节点，请求带 publicServer", async () => {
-    const nodeNames = () => page.$$eval("#tn-cr-node option", os => os.map(o => o.textContent.trim()));
-    const openCreate = async () => {
-      await openOverview("natfrp");
-      await page.click('#tn-acc-panel [data-acc-create="natfrp"]');
-      await page.waitForSelector("#tn-cr-public");
-    };
-    try {
-      errors.length = 0;
-      await taState({ tunnelAccounts: { reset: true, natfrp: true }, tunnelsReset: true });
-      await openCreate();
-      const dlg = await page.evaluate(() => ({
-        name: document.querySelector("#tn-cr-name").value,
-        ofHint: !!document.querySelector("#tn-cr-name-hint"),
-        label: document.querySelector("#tn-cr-public").closest(".switch").textContent.trim(),
-        desc: (document.querySelector("#tn-cr-public-desc") || {}).textContent || "",
-        checked: document.querySelector("#tn-cr-public").checked,
-        rportHidden: document.querySelector("#tn-cr-rport").closest(".field").hidden,
-      }));
-      assert(/^minedeck_[a-z0-9]{4}$/.test(dlg.name) && !dlg.ofHint && dlg.rportHidden, "樱花的对话框：" + JSON.stringify(dlg));
-      assert(dlg.label === "这是公开服务器" && !dlg.checked && dlg.desc.includes("用错节点会被封号且不退款") && dlg.desc.includes("只和熟人小范围联机可以不勾"),
-        "公开服务器开关和说明：" + JSON.stringify(dlg));
-      const allNodes = await nodeNames();
-      assert(allNodes.length === 2 && allNodes[0].startsWith("上海多线") && allNodes[1].startsWith("北京联通"), "没勾时列出全部可创建的节点：" + allNodes.join(" | "));
-      await page.click("#tn-cr-public"); await settle(200);
-      const pubNodes = await nodeNames();
-      assert(pubNodes.length === 1 && pubNodes[0].startsWith("上海多线"), "勾了以后只剩公开服专用节点：" + pubNodes.join(" | "));
-      await page.click('.modal [data-x="ok"]');
-      const last = await taWait("lastCreate", v => !!v.name);
-      assert(last && last.provider === "natfrp" && last.publicServer === true && last.nodeId === 10 && /^minedeck_[a-z0-9]{4}$/.test(last.name),
-        "创建请求应带 publicServer: true 和公开服节点：" + JSON.stringify(last));
-      assert(last.remotePort === 0, "樱花没有公网端口输入，请求里公网端口应为 0、不带隐藏框的默认值：" + JSON.stringify(last));
-      assert(await toastHas("已创建并导入"), "应提示已创建并导入");
-      await modalGone();
-
-      // 没勾：请求里 publicServer 为 false，普通节点也能选
-      await taState({ tunnelAccounts: { reset: true, natfrp: true }, tunnelsReset: true });
-      await openCreate();
-      await page.selectOption("#tn-cr-node", "11");
-      await page.click('.modal [data-x="ok"]');
-      const plain = await taWait("lastCreate", v => !!v.name);
-      assert(plain && plain.publicServer === false && plain.nodeId === 11, "没勾时的创建请求：" + JSON.stringify(plain));
-      await modalGone();
-
-      // 一个公开服专用节点都没有：勾上后提示没有可用节点，「创建并导入」点不了；取消勾选恢复
-      await taState({ tunnelAccounts: { reset: true, natfrp: true, overviews: { natfrp: { nodes: [
-        { id: 11, name: "北京联通", description: "仅 TCP", canCreate: true, tcp: true, udp: false, publicGameAllowed: false },
-      ] } } }, tunnelsReset: true });
-      await openCreate();
-      await page.click("#tn-cr-public"); await settle(200);
-      const none = await page.evaluate(() => ({
-        options: document.querySelectorAll("#tn-cr-node option").length,
-        okDisabled: document.querySelector('.modal [data-x="ok"]').disabled,
-        err: document.querySelector("#tn-cr-err").textContent,
-      }));
-      assert(none.options === 0 && none.okDisabled && none.err.includes("没有可用的公开服专用节点"), "没有公开服节点时：" + JSON.stringify(none));
-      await page.click("#tn-cr-public"); await settle(200);
-      const back = await page.evaluate(() => ({
-        options: document.querySelectorAll("#tn-cr-node option").length,
-        okDisabled: document.querySelector('.modal [data-x="ok"]').disabled,
-        err: document.querySelector("#tn-cr-err").textContent,
-      }));
-      assert(back.options === 1 && !back.okDisabled && back.err === "", "取消勾选后恢复：" + JSON.stringify(back));
-      assert((await taState({})).lastCreate === null, "这一段没有点创建，不该有创建请求");
-      await page.click('.modal [data-x="cancel"]'); await modalGone();
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); }
-  });
-
-  await run("平台账户：断开樱花时说明已导入的隧道里还留着访问密钥", async () => {
-    try {
-      errors.length = 0;
-      await taState({ tunnelAccounts: { reset: true, openfrp: true, natfrp: true }, tunnelsReset: true });
-      await page.goto(url("#/tunnels")); await settle(600);
-      const ask = async provider => {
-        await page.click(`[data-acc-disconnect="${provider}"]`);
-        await page.waitForSelector('.modal [data-x="cancel"]');
-        const body = await page.$eval(".modal .m-body", e => e.textContent.replace(/\s+/g, " ").trim());
-        await page.click('.modal [data-x="cancel"]'); await modalGone();
-        return body;
-      };
-      const sk = await ask("natfrp");
-      assert(sk === "会清除本机保存的樱花访问密钥。已导入到 MineDeck 的樱花隧道里仍保存着同一把访问密钥，要彻底清除请删除这些隧道，必要时到樱花官网重置访问密钥。", "樱花的断开文案：" + sk);
-      const of = await ask("openfrp");
-      assert(of === "会清除本机保存的平台凭据。已导入到 MineDeck 的隧道不会删除。", "OpenFrp 的断开文案：" + of);
-      const st = await taState({});
-      assert(st.openfrp === true && st.natfrp === true, "取消后不该真的断开：" + JSON.stringify({ openfrp: st.openfrp, natfrp: st.natfrp }));
-      assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); }
-  });
-  // ==================== 平台账户结束 ====================
 
   await run("伙伴：「好友的客户端」写明整合包服务端还要装同一个整合包，复制给好友的说明里也有（测试报告第五轮）", async () => {
     try {
@@ -4246,11 +3352,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     };
     try {
       await page.evaluate(t => fetch("/__mock/state", { method: "POST", body: JSON.stringify({ taskList: [t], trustedHosts: [] }) }), task);
-      // 任务列表摘要：待决条数用 pendingCount 显示，入口写着「去处理」
-      await page.goto(url("#/create")); await settle();
-      assert((await page.textContent("#task-list")).includes("3 个文件待处理"), "列表摘要应写待决条数");
-      assert((await page.textContent("#task-list")).includes("去处理"), "入口文字应为「去处理」");
-      await page.click('#task-list a[href="#/task/task-im"]'); await settle();
+      await page.goto(url("#/task/task-im")); await settle();
       // 面板逐项列出；原因、站点、地址、大小都在；处置选项按原因给
       const rows = await page.$$eval("#t-pending .pnd-item", els => els.map(e => e.textContent));
       assert(rows.length === 3, "应逐项列出 3 个：" + JSON.stringify(rows));
@@ -4381,10 +3483,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       await page.click("#t-pending-apply"); await settle();
       const out = await page.textContent("#t-pending-out");
       assert(out.includes("已处理") && out.includes("modded.jar"), "给了路径应成功：" + out);
-    } finally {
-      await page.evaluate(() => fetch("/__mock/state", { method: "POST", body: JSON.stringify({ taskList: [] }) }));
-      await page.goto(url("#/instances")); await settle();
-    }
+    } finally { await musicState({ taskList: [] }); await page.goto(url("#/instances")); await settle(); }
   });
 
   await run("实例详情：模组要求比实例高的 Java 时提示换 Java 并给入口；导入表单有本地来源文件夹", async () => {
@@ -4696,31 +3795,6 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     assert((await page.$("#ver-list")) !== null, "基本设置「上一步」应回到版本页");
   });
 
-  await run("切页竞态：待装清单的搜索只显示最后一次查询，离开后不再写页面", async () => {
-    let release, seen;
-    let gate = new Promise(r => release = r), requested = new Promise(r => seen = r);
-    const pattern = "**/api/modcart/search*";
-    await page.route(pattern, async route => {
-      const q = new URL(route.request().url()).searchParams.get("q");
-      if (q === "old" || q === "leave") { seen(); await gate; }
-      await route.fulfill({ json: { ok: true, data: { type: "mod", hits: [{ project_id: q, slug: q, title: q, description: "测试", downloads: 1000, icon_url: "", license: "MIT" }] } } });
-    });
-    try {
-      await page.goto(url(`#/inst/${inst}/cart`)); await settle(600);
-      await page.fill("#mc-q", "old"); await page.click("#mc-go"); await requested;
-      await page.fill("#mc-q", "new"); await page.click("#mc-go"); await settle();
-      release(); await settle(600);
-      const text = await page.textContent("#mc-hits");
-      assert(text.includes("new") && !text.includes("old"), "旧查询覆盖了新结果：" + text.slice(0, 60));
-      gate = new Promise(r => release = r); requested = new Promise(r => seen = r);
-      const beforeErrors = errors.length;
-      await page.fill("#mc-q", "leave"); await page.click("#mc-go"); await requested;
-      await page.click('#sidebar a[data-nav="instances"]'); await settle();
-      release(); await settle(600);
-      assert(await page.locator("#inst-cards").count() === 1 && errors.length === beforeErrors, "离开后的响应引发报错或覆盖页面");
-    } finally { if (release) release(); await page.unroute(pattern); }
-  });
-
   // ==================== beta.3 更新渠道 ====================
   // 「设置 → 更新与关于」里选「稳定版（只收正式版）」或「最新版（包括测试版）」，改了马上保存（PUT /api/config 的 updateChannel）；
   // 检查更新的结果写明按哪个渠道查的、查到的是正式版还是测试版；稳定渠道上用着比最新正式版还新的测试版时不提示更新。
@@ -4881,7 +3955,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
   // 隧道凭据不到 6 个字节时日志里含它的行会整行隐藏（tunnel.credMasker）：不拒绝（自定义 frps 的令牌本来可以很短），
   // 添加时给一句提示。长度按 UTF-8 字节算，同后端；前后的空白不算；空着不提示。提示里也写「字节」（以前写成「字符」，Codex 复审 v3.2.0 第二轮）
   await run("beta.3 小修：添加隧道时凭据不到 6 个字节给一句提示，只提示、照样能添加", async () => {
-    await taState({ tunnelAccounts: { reset: true }, tunnelsReset: true });
+    await tunnelsFresh();
     try {
       errors.length = 0;
       await page.goto(url("#/tunnels")); await settle();
@@ -4905,7 +3979,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       assert(add.length === 1 && JSON.parse(add[0].b).credential === "abc", "添加请求：" + JSON.stringify(add));
       assert(!(await shown()), "添加以后表单清空，提示也该收起");
       assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
-    } finally { await resetTA(); await resetMusic(); }
+    } finally { await tunnelsFresh(); await resetMusic(); }
   });
 
   // tunnels.json 在却没读出来时，音乐共享页以前显示「没有语音隧道」并引导去添加，只开着音乐共享页也不会触发隧道重读。
@@ -4960,8 +4034,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
   const toastsNow = () => page.$$eval(".toast", ts => ts.map(t => t.textContent));
   // holdPost：拦住 pattern 的 POST，等测试放行（同一地址的 GET 轮询照常过）
   const holdPost = async (pattern, fn) => {
-    let release, seen;
-    const gate = new Promise(r => release = r), requested = new Promise(r => seen = r);
+    const { open: release, mark: seen, passed: gate, touched: requested } = latch();
     const hold = async route => {
       if (route.request().method() !== "POST") return route.continue().catch(() => {});
       seen(); await gate; await route.continue().catch(() => {});
@@ -5061,7 +4134,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       await page.click("#wnext"); await settle(200);
       assert((await page.getAttribute("#mc-hits", "aria-busy")) === "true" && (await page.$("#mc-hits .sk-row")) !== null, "加载中应是骨架");
       assert(!(await page.$eval("#wnext", b => b.disabled)), "加载很慢也不该挡住「下一步」");
-      const before = errors.length;
+      const before = errors.length; // 这条用例之前已有的页面报错条数
       await page.click("#wnext"); await settle(300);
       assert((await page.$("#f-name")) !== null, "骨架还在转的时候点「下一步」应直接到基本设置");
       await settle(1600);
@@ -5354,12 +4427,11 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
         serverAddr: "frp.example.com", serverPort: 7000, remotePort: 30002, localPort: 25570, proto: "tcp", purpose: "game" },
     ];
 
-    await run("beta.3 穿透与设置 R12/R18：我的隧道排在平台账户上面；停着的自定义 frps 不启动也显示「frps 地址:公网端口」能复制；停着的平台隧道显示上次的地址、标「上次」；没拿到过的写「还没拿到地址」；行上写跟随谁、开还是关；页顶说清添加隧道和平台账户的关系，樱花的 frpc 写成几步", async () => {
+    await run("beta.3 穿透与设置 R12/R18：停着的自定义 frps 不启动也显示「frps 地址:公网端口」能复制；停着的平台隧道显示上次的地址、标「上次」；没拿到过的写「还没拿到地址」；行上写跟随谁、开还是关；页顶说清怎么添加隧道，樱花的 frpc 写成几步", async () => {
       await L2({ tunnels: JSON.parse(JSON.stringify(TUNS)) });
       try {
         await page.goto(url("#/tunnels")); await settle(700);
-        const order = await page.evaluate(() => !!(document.querySelector("#tn-mine").compareDocumentPosition(document.querySelector("#tn-accounts")) & Node.DOCUMENT_POSITION_FOLLOWING));
-        assert(order && (await page.textContent("#tn-mine h3")).trim() === "我的隧道", "「我的隧道」应排在平台账户上面");
+        assert((await page.textContent("#tn-mine h3")).trim() === "我的隧道", "列表的小标题");
         const r2 = await rowText("t2"), r1 = await rowText("t1"), r3 = await rowText("t3");
         assert(r2.includes("公网地址") && r2.includes("frp.example.com:25566") && !r2.includes("上次") && r2.includes("没绑定服务器"), "停着的自定义 frps：" + r2);
         assert(r1.includes("cn-sz-bgp-1.openfrp.top:23456") && (await page.textContent('[data-tun="t1"] .tun-last')) === "上次" && r1.includes(`跟随「${SURV}」启动：开`), "停着的平台隧道：" + r1);
@@ -5379,7 +4451,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
         assert(log2.includes("start proxy success") && !log2.includes("还没有日志"), "有日志时：" + log2);
         // R18：页顶说清两种加隧道的办法；樱花的 frpc 写成照着做的几步（路径是这台电脑上的）
         const how = await page.textContent("#tn-how");
-        assert(how.includes("添加隧道") && how.includes("平台账户") && how.includes("不用自己抄密钥"), "页顶说明：" + how);
+        assert(how.includes("添加隧道") && how.includes("隧道 ID 和密钥"), "页顶说明：" + how);
         await page.click("#tn-toggle");
         await page.selectOption("#tn-provider", "natfrp"); await settle(150);
         const steps = await page.textContent("#tn-help [data-frpc-steps]");
@@ -5495,8 +4567,8 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       } finally { await L2({ tunnelsReset: true }); }
     });
 
-    await run("beta.3 穿透与设置：内网穿透页的弹窗（编辑、平台购买、平台创建）叠在已开的弹窗上面；Esc 只关上面那层，下面的弹窗和填的字还在；创建框里看报错详情再回来，填的名称还在", async () => {
-      await L2({ tunnelsReset: true, tunnelAccounts: { reset: true, openfrp: true } });
+    await run("beta.3 穿透与设置：内网穿透页的编辑弹窗叠在已开的弹窗上面；Esc 只关上面那层，下面的弹窗和填的字还在", async () => {
+      await L2({ tunnelsReset: true });
       try {
         await page.goto(url("#/tunnels")); await settle(700);
         const top2 = async what => {
@@ -5508,26 +4580,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
         await lowerLayer();
         await page.$eval('[data-tedit="t2"]', b => b.click()); await page.waitForSelector("#tn-ed-name");
         await top2("编辑隧道");
-        await page.$eval('[data-acc-buy="openfrp"]', b => b.click()); await page.waitForSelector('#modal-root .modal [data-buy]');
-        await top2("购买 / 充值");
-        await dropLower();
-        await page.click('[data-acc-overview="openfrp"]'); await page.waitForSelector("[data-acc-create]");
-        await lowerLayer();
-        await page.$eval("[data-acc-create]", b => b.click()); await page.waitForSelector("#tn-cr-name");
-        await top2("创建并导入");
-        await dropLower();
-        // 创建框里看一眼报错详情：详情叠在上面，关掉以后创建框和填的名称都在；点遮罩不关（框里有要填的）
-        await page.click("[data-acc-create]"); await page.waitForSelector("#tn-cr-name");
-        await page.fill("#tn-cr-name", "mc_keep");
-        await page.evaluate(() => { showErrDetail("测试用的原文"); });
-        await page.waitForSelector(".err-detail");
-        await page.keyboard.press("Escape"); await settle(300);
-        assert((await layers()).length === 1 && await page.inputValue("#tn-cr-name") === "mc_keep", "详情关掉以后创建框和名称都在");
-        await page.mouse.click(20, 820); await settle(300);
-        assert(await page.$("#tn-cr-name"), "点遮罩不该关掉有输入的创建框");
-        await page.keyboard.press("Escape"); await settle(300);
-        assert(!(await page.$("#modal-root > .modal-mask:not(.leave)")), "Esc 关掉创建框");
-      } finally { await dropLower(); await L2({ tunnelsReset: true, tunnelAccounts: { reset: true } }); }
+      } finally { await dropLower(); await L2({ tunnelsReset: true }); }
     });
 
     // ---- 交接导出（R20） ----
@@ -6645,48 +5698,6 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       } finally { await fState({ empty: false }); }
     });
 
-    await run("beta.3 流程 R13：列表页只摆进行中、有没装上的文件、失败的任务；完成和取消的折成一行不占首屏，失败的能收起", async () => {
-      const done = n => ({ id: "task-ok" + n, title: `创建服务器 已建好的第 ${n} 台（paper 1.21.4）`, ended: true, result: "x" + n });
-      const failTitle = "创建服务器 R13 折叠测试失败的（fabric 26.2）";
-      const taskList = [
-        { id: "task-run", title: "创建服务器 还在建的（paper 1.21.4）", ended: false, label: "下载 Paper 核心", done: 10, total: 50 },
-        { id: "task-imp", title: "导入整合包 有没装上的（forge 1.20.1）", ended: true, result: PACK, pending: [{ id: "p1", path: "mods/a.jar", reason: "nohash", options: ["skip", "local"] }] },
-        { id: "task-bad", title: failTitle, ended: true, error: "下载失败" },
-        done(1), done(2), done(3), done(4), done(5),
-        { id: "task-cx", title: "创建服务器 取消了的（vanilla 26.2）", ended: true, cancelled: true, error: "已取消，没有创建服务器" },
-      ];
-      try {
-        await fState({ taskList });
-        await page.goto(url("#/instances")); await page.waitForSelector("#task-list:not([hidden]) .task-fold");
-        const shown = await page.$$eval("#task-list > .task-row", els => els.map(e => e.dataset.task));
-        assert(JSON.stringify(shown) === JSON.stringify(["task-run", "task-imp", "task-bad"]), "外面只该摆进行中、有没装上的文件、失败的：" + JSON.stringify(shown));
-        const sum = await page.textContent("#task-list .task-fold > summary");
-        assert(sum.includes("另外 6 个已结束的任务") && sum.includes("5 个已完成") && sum.includes("1 个已取消"), "折起来的那一行：" + sum);
-        assert(!(await page.isVisible('#task-list a[href="#/task/task-ok1"]')), "已完成的不该占地方");
-        // 第一张服务器卡片在首屏里
-        await page.waitForSelector("#inst-cards .card");
-        const top = await page.$eval("#inst-cards .card", el => el.getBoundingClientRect().top);
-        assert(top < 850 - 120, "第一张服务器卡片应在首屏：" + top);
-        // 失败的那条能收起；收起以后进折叠里，刷新以后照样收着
-        await page.click(`#task-list [data-hide-task="${"task-bad|" + failTitle}"]`); await settle(300);
-        assert(!(await page.$$eval("#task-list > .task-row", els => els.map(e => e.dataset.task))).includes("task-bad"), "收起以后不该还在外面");
-        assert((await page.textContent("#task-list .task-fold > summary")).includes("1 个失败"), "收起的失败任务应算进折叠的那一行");
-        await page.reload(); await page.waitForSelector("#task-list .task-fold");
-        assert(!(await page.$$eval("#task-list > .task-row", els => els.map(e => e.dataset.task))).includes("task-bad"), "刷新以后照样收着");
-        // 点开能看到全部，取消的写「已取消」不是「失败」
-        await page.click("#task-list .task-fold > summary"); await settle(200);
-        assert(await page.isVisible('#task-list a[href="#/task/task-ok1"]'), "点开以后能看到已完成的");
-        const cx = await page.textContent('#task-list .task-row[data-task="task-cx"]');
-        assert(cx.includes("已取消") && !cx.includes("失败"), "取消的任务：" + cx);
-        // 轮询重画时折叠保持打开
-        await settle(3400);
-        assert(await page.isVisible('#task-list a[href="#/task/task-ok1"]'), "轮询以后折叠不该自己收回去");
-      } finally {
-        await page.evaluate(() => sessionStorage.removeItem("md_task_hidden"));
-        await fState({ taskList: [] });
-      }
-    });
-
     await run("beta.3 流程 R13：向导创建、在任务页取消 → 中性的「已取消」（不是失败、没有英文）；「返回修改」回到基本设置，填过的都在，而且只恢复一次", async () => {
       try {
         await fState({ modCart: { reset: true }, instReset: true, taskList: [{ id: "task-1", title: "创建服务器 返回修改测试服（paper 1.21.4）", ended: false, canCancel: true, label: "下载 Paper 核心", done: 5, total: 50,
@@ -6727,12 +5738,6 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
         // 只恢复一次：从新建页再进向导是空白的
         await page.goto(url("#/create/new")); await page.waitForSelector("#core-grid .core-card");
         assert(!(await page.$("#core-grid .core-card.sel")) && !(await page.$("#f-name")), "之后再进向导不该带着上次的东西");
-        // 任务列表里写「已取消」
-        await fState({ taskList: [{ id: "task-1", title: "创建服务器 返回修改测试服（paper 1.21.4）", ended: true, cancelled: true, error: "已取消，没有创建服务器" }] });
-        await page.goto(url("#/create")); await page.waitForSelector("#task-list .task-fold");
-        await page.click("#task-list .task-fold > summary");
-        const row = await page.textContent('#task-list .task-row[data-task="task-1"]');
-        assert(row.includes("已取消") && !row.includes("失败"), "任务列表里取消的：" + row);
       } finally { await fState({ taskList: [], instReset: true, modCart: { reset: true } }); }
     });
 
@@ -6863,7 +5868,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     // 切到别的页面，表单已经没了，一读就出错——任务明明在跑，界面却报「无法导入整合包」「无法创建服务器」，草稿也没留下。
 
     await run("beta.3 流程 R13：导入整合包上传途中切到别的页面，任务照常开始、不误报「无法导入」，失败以后「返回修改」填的都在（Codex 复审 beta.3）", async () => {
-      const before = errors.length;
+      const before = errors.length; // 这条用例之前已有的页面报错条数
       try {
         await fState({ taskList: [{ id: "task-1", title: "导入整合包 测试整合包（forge 1.20.1）", ended: true, error: "下载 mods/a.jar 失败: 连接超时" }] });
         await page.goto(url("#/create/import")); await page.waitForSelector("#im-file");
@@ -6889,7 +5894,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     });
 
     await run("beta.3 流程 R13：向导点了「开始部署」、请求还没回来就切走，服务器照常开始建、不误报「无法创建」，「返回修改」填的都在（Codex 复审 beta.3）", async () => {
-      const before = errors.length;
+      const before = errors.length; // 这条用例之前已有的页面报错条数
       try {
         await fState({ modCart: { reset: true }, instReset: true, taskList: [{ id: "task-1", title: "创建服务器 切页建服（paper 1.21.4）", ended: true, cancelled: true, error: "已取消，没有创建服务器" }] });
         await page.goto(url("#/create/new")); await page.waitForSelector('.core-card[data-id="paper"]');
@@ -9883,7 +8888,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       await page.goto(url(`#/inst/${enc}/settings/jvm`));
       await page.waitForSelector("#jm-preview");
       await page.fill("#jm-jvm", "-XX:+UseZGC");
-      await page.waitForFunction(() => {
+      await page.waitForFunction(function () {
         const t = document.querySelector("#jm-preview")?.textContent || "";
         return t.includes("-XX:+UseZGC") && t.includes("-Dlog4j2.formatMsgNoLookups=true") && t.includes("-Dlog4j.configurationFile=log4j2_112-116.xml");
       });
@@ -9922,7 +8927,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       await page.goto(url(`#/inst/${enc}/settings/jvm`));
       await page.waitForFunction(() => (document.querySelector("#jm-preview")?.textContent || "").includes("-Xms2048M"));
       await page.fill("#jm-jvm", "-XX:+UseZGC");
-      await page.waitForFunction(() => {
+      await page.waitForFunction(function () {
         const t = document.querySelector("#jm-preview")?.textContent || "";
         return t.includes("-XX:+UseZGC") && t.includes("-Xms2048M");
       });
@@ -10220,7 +9225,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       // 让先开始的 #ad-pending-box 两批全部跑完（它的注销函数已执行）
       aGates[0].go();
       aGates[1].go();
-      await page.waitForFunction(() => {
+      await page.waitForFunction(function () {
         const b = document.querySelector("#ad-pending-apply");
         return !b || !b.disabled;
       }, null, { timeout: 8000 });

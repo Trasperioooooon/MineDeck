@@ -34,7 +34,6 @@ type fullEnv struct {
 	mgr     *inst.Manager
 	secrets []string // 任何响应里都不能出现的东西
 	tunID   string
-	acc     *tunnel.Accounts
 	dials   *noDial
 	asst    *assistant.Service
 	mcp     *mcp.Service // MCP 接口（默认关着）
@@ -124,12 +123,11 @@ func newFullEnv(t *testing.T) *fullEnv {
 	}
 	nd := &noDial{}
 	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: app.Secrets(), HTTP: nd.client(), Mirrors: dl.GHMirrors})
-	accounts := tunnel.NewAccounts(tun, app.Secrets())
-	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, Accounts: accounts, AI: aiSvc, Port: 27333})
+	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: 27333})
 	asst := catalog.NewAssistant(reg, aiSvc, Token)
 	mcpSvc := catalog.NewMCP(reg, Token)
 	mcpSvc.Start(27333, 27333)
-	e := &fullEnv{h: New(mgr, tun, reg, asst, WithMCP(mcpSvc)), mgr: mgr, tunID: tt.ID, acc: accounts, dials: nd, asst: asst, mcp: mcpSvc}
+	e := &fullEnv{h: New(mgr, tun, reg, asst, WithMCP(mcpSvc)), mgr: mgr, tunID: tt.ID, dials: nd, asst: asst, mcp: mcpSvc}
 	e.call(t, "PUT", "/api/config", `{"lanPassword":"`+lanPass+`","listenLan":true,"webhookUrl":"https://hook.example/x?access_token=`+hookToken+`"}`, 200)
 	e.secrets = []string{cfKey, lanPass, sakuraKey, frpsToken, app.GetConfig().AccessPasswordHash}
 	return e
@@ -239,7 +237,6 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"POST", "/api/adopt/scan", `{}`, 400, "", nil},
 		{"POST", "/api/adopt", `{"dir":"relative","name":"x","core":"paper","mc":"1.21.4","launchTarget":"jar:server.jar"}`, 400, "请填完整的路径", nil},
 		{"GET", "/api/tasks/t999", "", 404, "任务不存在", nil},
-		{"GET", "/api/tasks", "", 200, "", nil},
 		{"GET", ip + "/backups", "", 200, "", nil},
 		{"POST", ip + "/backups", "", 200, "", nil}, // 请求体可省略
 		{"POST", ip + "/backups", `{"label":"定时"}`, 400, "标签「定时」留给定时任务做的备份使用", nil},
@@ -328,8 +325,8 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		t.Errorf("GET /bg/x.png：HTTP %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 	seen["GET "+pattern("/bg/x.png")] = true
-	if n := len(seen); n != 47+1+7+1+2+1+3 { // 47 个旧接口 + /api/ops/log + 7 个 /api/ai/* + 后台任务列表 + 接管已有服务器的 2 个 /api/adopt* + 导入待决处置 + 卸载便携 Java 和没建完文件夹的查看、删除
-		t.Errorf("覆盖了 %d 个接口，应为 62", n)
+	if n := len(seen); n != 47+1+7+2+1+3 { // 47 个旧接口 + /api/ops/log + 7 个 /api/ai/* + 接管已有服务器的 2 个 /api/adopt* + 导入待决处置 + 卸载便携 Java 和没建完文件夹的查看、删除
+		t.Errorf("覆盖了 %d 个接口，应为 61", n)
 	}
 	if d := e.dials.list(); len(d) != 0 {
 		t.Errorf("只配了 Ollama，不该有任何对外连接：%v", d)

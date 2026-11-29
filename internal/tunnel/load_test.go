@@ -1,7 +1,6 @@
 package tunnel
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,7 +11,7 @@ import (
 	"time"
 
 	"minedeck/internal/app"
-	"minedeck/internal/secret"
+	"minedeck/internal/secret" // 隧道凭据加密存盘用的钥匙
 )
 
 // 这一组测的是 tunnels.json 没读成的时候。以前读不出来、解析不了都当成空列表，之后任何一次保存都把原文件整份盖掉，
@@ -359,24 +358,6 @@ func TestRecoveredLoadStillMigratesPlaintext(t *testing.T) {
 	if disk := readFile(t, tunnelsPath()); strings.Contains(disk, "sakura-access-key") || !strings.Contains(disk, `"dpapi:`) {
 		t.Fatalf("读成以后应把明文凭据加密写回：%s", disk)
 	}
-}
-
-// 平台账户的创建、导入：没读成时在找平台之前就拦下（不然平台上建好一条、本机存不进去），报的是 LoadError 本身，
-// 不是「平台上的隧道已经建好」。
-func TestAccountsRefuseWhileTunnelsUnread(t *testing.T) {
-	tempBase(t)
-	if err := os.WriteFile(tunnelsPath(), []byte(`{"tunnels":[`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	m := NewManager()
-	a := NewAccounts(m, secret.NewStore(filepath.Join(app.Base, "secrets.json")))
-	_, err := a.CreateTunnel(context.Background(), AccountTunnelOptions{Provider: "openfrp", Name: "mc", NodeID: 1, LocalPort: 25565, Type: "tcp", RemotePort: 30000})
-	wantLoadError(t, err, true)
-	if platformCreated(err) {
-		t.Fatalf("还没去平台上建，不该说已经建好：%v", err)
-	}
-	_, err = a.ImportTunnel(context.Background(), AccountTunnelImport{Provider: "openfrp", ProxyID: "1001"})
-	wantLoadError(t, err, true)
 }
 
 // 跟随实例启动：开机时没读成、之后又没人打开隧道页，服务器启动时 StartBound 自己再读一次；

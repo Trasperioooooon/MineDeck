@@ -1,7 +1,6 @@
 package tunnel
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"minedeck/internal/app"
-	"minedeck/internal/secret"
+	"minedeck/internal/secret" // 隧道凭据加密存盘用的钥匙
 )
 
 // 这一组测的是 tunnels.json 写不进去的时候：以前 save 吞掉写盘错误，新增、导入照样报成功，重启以后隧道没了。
@@ -321,102 +320,11 @@ func TestLoadMigrationSurvivesSaveFailure(t *testing.T) {
 
 // 报错提示接的那句话要守界面的规矩（app.js 的 errSummary）：60 字以内、有中文、不带「: 」和路径，不然界面不用它。
 func TestSaveHintsFitErrorToast(t *testing.T) {
-	for _, h := range []string{(&SaveError{Err: os.ErrPermission}).Hint(),
-		(&createdNotImportedError{err: &SaveError{Err: os.ErrPermission}}).Hint(), (&createdNotImportedError{err: errAccountChanged}).Hint(),
-		(&createdNotImportedError{err: &unconfirmedError{err: errAccountChanged}}).Hint()} {
-		if n := utf8.RuneCountInString(h); n == 0 || n > 60 {
-			t.Errorf("提示 %d 字，要在 1–60 字之间：%s", n, h)
-		}
-		if strings.Contains(h, ": ") || strings.ContainsAny(h, `\/`) {
-			t.Errorf("提示里有「: 」或路径符号，界面不会用它：%s", h)
-		}
+	h := (&SaveError{Err: os.ErrPermission}).Hint()
+	if n := utf8.RuneCountInString(h); n == 0 || n > 60 {
+		t.Errorf("提示 %d 字，要在 1–60 字之间：%s", n, h)
 	}
-}
-
-// 平台账户的导入和创建：写不进磁盘时报失败，本机列表里不多出隧道；创建的报错要说清平台上已经建好、去导入，
-// 不然再点一次创建就在平台上多建一条。磁盘恢复以后，导入照常能成（查重没有被失败的那次挡住）。
-func TestAccountImportAndCreateReportSaveFailure(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
-	}
-	f := newOpenFrpServer(t)
-	a, _ := testAccounts(t, f.srv.URL, f.srv.URL, f.srv.URL)
-	loginOpenFrp(t, a)
-	ctx := context.Background()
-
-	restore := blockSave(t)
-	_, err := a.ImportTunnel(ctx, AccountTunnelImport{Provider: "openfrp", ProxyID: "7"})
-	wantSaveError(t, err)
-	if !strings.Contains(err.Error(), "保存到 MineDeck 失败") {
-		t.Fatalf("导入失败的说法：%v", err)
-	}
-	if n := len(a.tunnels.List()); n != 0 {
-		t.Fatalf("导入写盘失败后本机多了 %d 条隧道", n)
-	}
-
-	_, err = a.CreateTunnel(ctx, AccountTunnelOptions{
-		Provider: "openfrp", Name: "minedeck_ab12", NodeID: 3, Type: "tcp", LocalPort: 25565, RemotePort: 10002,
-	})
-	wantSaveError(t, err)
-	if !f.created {
-		t.Fatal("平台上应已建好（测的就是建好以后本机存不上）")
-	}
-	if !strings.Contains(err.Error(), "平台上的隧道已经建好") || !strings.Contains(err.Error(), "导入") {
-		t.Fatalf("创建失败的说法要讲清平台上已建好、去导入：%v", err)
-	}
-	var h interface{ Hint() string }
-	if !errors.As(err, &h) || !strings.Contains(h.Hint(), "导入") || !strings.Contains(h.Hint(), "检查磁盘") {
-		t.Fatalf("创建失败的提示要说查磁盘、去导入：%v", err)
-	}
-	if !platformCreated(err) {
-		t.Fatalf("平台上已建好，要让界面认出来锁住创建（PlatformCreated）：%v", err)
-	}
-	if n := len(a.tunnels.List()); n != 0 {
-		t.Fatalf("创建写盘失败后本机多了 %d 条隧道", n)
-	}
-	restore()
-
-	for _, id := range []string{"7", "8"} { // 8 是刚才在平台上建好、没存上的那条
-		st, err := a.ImportTunnel(ctx, AccountTunnelImport{Provider: "openfrp", ProxyID: id})
-		if err != nil || st.ProxyID != id {
-			t.Fatalf("磁盘恢复以后导入 %s 应成功：%+v %v", id, st, err)
-		}
-	}
-	if n := len(NewManager().List()); n != 2 {
-		t.Fatalf("重启后应有 2 条隧道，实际 %d", n)
-	}
-}
-
-// 樱花同理（创建、导入的前几步和 OpenFrp 不一样，写本机那一步是同一条路）。
-func TestSakuraImportAndCreateReportSaveFailure(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
-	}
-	srv, lastCreate := sakuraServer(t, nil)
-	a, _ := testAccounts(t, srv.URL, srv.URL, srv.URL)
-	ctx := context.Background()
-	if _, err := a.ConnectSakura(ctx, "sakura-access-key"); err != nil {
-		t.Fatal(err)
-	}
-
-	restore := blockSave(t)
-	_, err := a.ImportTunnel(ctx, AccountTunnelImport{Provider: "natfrp", ProxyID: "9"})
-	wantSaveError(t, err)
-	_, err = a.CreateTunnel(ctx, AccountTunnelOptions{Provider: "natfrp", Name: "mc", NodeID: 1, Type: "tcp", LocalPort: 25565})
-	wantSaveError(t, err)
-	if *lastCreate == nil {
-		t.Fatal("樱花上应已建好（测的就是建好以后本机存不上）")
-	}
-	var h interface{ Hint() string }
-	if !strings.Contains(err.Error(), "平台上的隧道已经建好") || !errors.As(err, &h) || !strings.Contains(h.Hint(), "导入") || !platformCreated(err) {
-		t.Fatalf("创建失败的说法要讲清平台上已建好、去导入，并带 PlatformCreated：%v", err)
-	}
-	if n := len(a.tunnels.List()); n != 0 {
-		t.Fatalf("写盘失败后本机多了 %d 条隧道", n)
-	}
-	restore()
-
-	if st, err := a.ImportTunnel(ctx, AccountTunnelImport{Provider: "natfrp", ProxyID: "9"}); err != nil || st.ProxyID != "9" {
-		t.Fatalf("磁盘恢复以后导入应成功：%+v %v", st, err)
+	if strings.Contains(h, ": ") || strings.ContainsAny(h, `\/`) {
+		t.Errorf("提示里有「: 」或路径符号，界面不会用它：%s", h)
 	}
 }

@@ -73,9 +73,7 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 
 `POST /api/adopt` 的请求体：`dir`、`name`、`core`、`mc`、`launchTarget`（必须是识别出来的候选之一）必填；`port`（选填，可用性走查 R08）：不给、给 0 或者和文件夹里 `server.properties` 写的一样就不动这个文件，不一样就只把 `server-port` 改成它（界面在识别出来的端口和 MineDeck 里别的服务器撞了时默认换一个），代理端不看；`build`、`xmxMb`（低于 512 按 2048 算）、`javaMajor`（0 = 按 Minecraft 版本自动选，本机没有就下载便携版）、`javaPath`（指定用哪一个 java.exe，必须是 `GET /api/javas` 里列出来的，同时要给 `javaMajor`；指的是 MineDeck 的便携 Java、而那一套已经卸了的，通常在请求时就回 400（请求先按 `GET /api/javas` 列出的那些核对）；接管任务失败的只是校验过后才开始卸的那种，和卸载不会两边都成）、`eula`（eula.txt 里没同意过时必须为 true，代理端不用）选填。后端会重新识别一遍文件夹，不信请求里带来的事实。任务成功后往文件夹里写的只有：`instance.json`；`run.bat`（原来有的先另存为 `run.before-minedeck.bat`，备份已存在就不覆盖）；Forge / NeoForge 的 `user_jvm_args.txt`（原来的另存为 `user_jvm_args.before-minedeck.txt`，里面除内存以外的 JVM 参数带到 `extraJvm`）；`eula.txt`（原来没同意过时）；1.12 ~ 1.16.5 的 `log4j2_112-116.xml`、1.7 ~ 1.11.2 的 `log4j2_17-111.xml`（log4shell 缓解，和新建时一样；服务端 jar 自带的 log4j 看得出是修过的版本时不下载、不引用）；给了不一样的 `port` 时还有 `server.properties` 的 `server-port` 这一行。任务失败不删任何东西，并且把这次动过的这几个文件恢复原样，文件夹和接管之前一模一样。
 
-`GET /api/tasks` 返回本次程序运行的任务摘要数组，按创建时间从新到旧排列，包括进行中、已完成、失败和已取消的任务；没有任务时返回 `[]`。每项是 `{id, title, kind?, inst?, label, done, total, ended, canCancel, error?, result?, warningCount, pendingCount, cancelled?, cancelling?}`，同名字段的含义和单个任务的快照一样（`kind` 见下一段，`cancelled`、`cancelling` 见取消那一段），`warningCount` 是告警条数，`pendingCount` 是待决文件数（整合包导入的任务才会有，明细看那个任务的快照）；步骤、日志和告警明细不在列表里，要看就用 `GET /api/tasks/{id}` 查那一个任务。界面切页或刷新后可据此恢复进度入口，程序重启后任务记录清空。
-
-`POST /api/tasks/{id}/cancel` 取消可取消的新建或整合包导入任务（仅人工调用）；成功表示已收下取消，任务在清理完成后结束。开始最终登记或已经结束返回 409，不存在返回 404。任务列表和快照都有 `canCancel`；地图替换仍使用地图自己的取消入口。
+`POST /api/tasks/{id}/cancel` 取消可取消的新建或整合包导入任务（仅人工调用）；成功表示已收下取消，任务在清理完成后结束。开始最终登记或已经结束返回 409，不存在返回 404。任务快照里有 `canCancel`；地图替换仍使用地图自己的取消入口。
 
 取消的任务有单独的状态，快照和列表摘要里都带：收下取消、还在清理半成品时 `cancelling: true`（`ended` 仍是 false）；清理干净以后任务结束，`cancelled: true`，正在做的那一步的 `status` 是 `cancelled`（不是 `error`），界面显示中性的「已取消」。这时 `error` 里仍有一句中文说明（如「已取消，没有创建服务器」，不会是 `context canceled` 这类英文），只看 `error` 判断成败的调用方照旧不会把它当成功；要区分「已取消」和「失败」看 `cancelled`。取消以后半成品没清干净的不算已取消：`cancelled` 为 false，`error` 里写着清理失败的原因。新建、导入整合包、导入现成服务端、导入交接包失败（包括取消）以后半成品没清干净的，单个任务的快照里另有 `cleanupFailed: true`（列表摘要里没有）：界面按它不再说「已经清理干净」，改说去「没建完的文件夹」里处理，不按 `error` 里的字认。任务页的「取消」（`/api/tasks/{id}/cancel`）能取消的只有新建、导入整合包、导入现成服务端这三种任务；地图导入的取消走它自己的 `/api/world/cancel`（只有发起的人能取消、有不能取消的边界，`canCancel` 一直是 false），收下以后任务同样是先 `cancelling`、再按 `cancelled: true` 结束，`error` 是「已取消，没有替换任何文件」，正在做的那一步是 `cancelled`。
 
@@ -90,26 +88,6 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 | PUT/DELETE | `/api/tunnels/{id}` | 修改 / 删除。修改只改传了的项（字段同新增；运行中不能改）：凭据不传或留空表示不改，要删掉存着的凭据传 `clearCredential: true`（只有自定义 frps 能这样）；换服务商、换 frps 地址或端口要同时重填凭据；OpenFrp、樱花改了 `proxyId` 或换了服务商时，`proxyId` 同新增只收数字，没改的旧数据（以前什么都收）照常保存、启动；公网地址 `publicAddr` 是运行中记下的，不从请求里取。界面的「编辑」只发改了的名称、绑定、跟随启动，「清除凭据」只发 `clearCredential`（2026-11-17 以前是整份替换） |
 | POST | `/api/tunnels/{id}/start` \| `/stop` | 启停 frpc |
 | GET | `/api/tunnels/{id}/console` | SSE frpc 日志 |
-
-#### 穿透平台账户（OpenFrp / SakuraFrp）
-
-经操作层登记，全部 **HumanOnly**（AI 调不到）。会用到或改动平台凭据的操作（连接、轮询授权、断开、概览、创建、导入）都是 **LocalOnly**，局域网会话调用回 403；状态、签到入口、购买入口三个不碰凭据，局域网也能调。凭据用 DPAPI 存进 `secrets.json`（`tunnel.openfrp.authorization` / `tunnel.sakura.token`），任何响应都不下发。签到和购买都只返回官方页面地址，MineDeck 不发签到请求、不代下单。平台报错原文里如果出现了本次请求带的凭据，会先换成 `***` 再返回和写记录。
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/api/tunnel-accounts` | `{ openfrp, natfrp, local, openfrpUnreadable?, natfrpUnreadable? }`：是否已连接；`local` 为 false 表示调用方在局域网，界面只读；`*Unreadable` 表示存过凭据但解不开（换了电脑或 Windows 用户），要重新连接 |
-| POST | `/api/tunnel-accounts/openfrp/login` | 开始 OpenFrp 浏览器远程授权，返回 `{ id, url }`；`url` 只会是 `https://console.openfrp.net` 下的地址 |
-| POST | `/api/tunnel-accounts/openfrp/login/{id}/poll` | `{ pending }`；前端 5 秒一次，服务端也按 5 秒节流，5 分钟过期；成功后保存 Authorization。授权途中断开过、点过取消，或者别的授权先成功了，这次授权作废 |
-| POST | `/api/tunnel-accounts/openfrp/login/{id}/cancel` | 取消等待：这次授权作废，之后即使在途的轮询拿到授权也不保存。返回 `{ cancelled }`：false 表示这次授权已经不在等了（多半刚好授权成功，也可能过期），要重新查连接状态 |
-| POST | `/api/tunnel-accounts/natfrp/connect` | `{ token }`：校验并保存樱花访问密钥 |
-| DELETE | `/api/tunnel-accounts/{provider}` | 断开：只清 `secrets.json` 里的这一项。已导入的隧道各自存着 frpc 用的密钥，不动；平台那边的授权也不会作废 |
-| GET | `/api/tunnel-accounts/{provider}/overview` | 账户信息、节点、平台隧道列表，按平台缓存 30 秒；连接、断开、创建、导入后作废 |
-| POST | `/api/tunnel-accounts/{provider}/sign` | 签到入口，不签到：返回 `{ ok:false, openURL, message }`。OpenFrp 是控制台的签到深链（控制台自己拉起人机验证），樱花是用户中心 |
-| GET | `/api/tunnel-accounts/{provider}/purchase` | `{ options:[{ title, url, kind }] }`，全是官方页面 |
-| POST | `/api/tunnel-accounts/{provider}/tunnels` | 在平台创建隧道并导入本机：`{ name, nodeId, type, localPort, remotePort?, boundInstance?, autoStart?, purpose?, publicServer? }`。OpenFrp 的 `name` 只能是英文字母、数字、下划线和连字符（最长 30），`remotePort` 必填；樱花 `publicServer:true` 时只能用公开服专用节点，不填公网端口时由平台分配。`localPort` 不能是 MineDeck 自己的网页端口。平台的创建请求已经回了成功（HTTP 2xx）、之后没能导入本机的（响应读不出来或看不懂、认不出新建的那条、取 frpc 密钥出错、途中账户被断开或换了、`tunnels.json` 写不进去；OpenFrp 回的 `flag` 明说是 false、樱花回的 `code` 是 400 以上的算没建成），报错里说平台上已经建好或多半已经建好、去平台隧道列表里看一下有就导入，响应另带 `created: true`（意思是「已建好或多半已建好」）：界面据此锁住「创建并导入」、换成「关闭，去导入」，再点一次平台上就会多一条 |
-| POST | `/api/tunnel-accounts/{provider}/import` | 导入已有平台隧道：`{ proxyId, boundInstance?, autoStart?, purpose? }`，`proxyId` 只收纯数字，按平台的编号存；平台隧道的本地端口是 MineDeck 自己的网页端口时拒绝导入 |
-
-接口来源、对方的使用要求和还没用真实账号核实的事项见 [`docs/设计与参考/frp-account-api-notes.md`](frp-account-api-notes.md)。
 
 凭据 `credential` 只写不读：用 Windows DPAPI 加密后存进 `tunnels.json`（`"dpapi:…"`），任何响应都不下发；`PUT` 时留空表示不修改。旧版的明文凭据在启动时自动加密写回。自定义 frps 的 token 不再写进 frpc 的配置文件，而是经环境变量交给 frpc 进程（配置里只有 `{{ .Envs.… }}` 模板）。OpenFrp 和樱花的 frpc 仍然只能从命令行参数接收凭据。
 

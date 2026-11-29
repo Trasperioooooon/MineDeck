@@ -49,9 +49,6 @@ func TestFailCreateEndsAsCancelled(t *testing.T) {
 			t.Fatalf("日志里不该有英文的取消原因、也不该像失败：%q", line)
 		}
 	}
-	if s := mg.List()[0]; !s.Cancelled || s.Err == "" {
-		t.Fatalf("列表摘要也要带上「已取消」，error 照旧有那句中文：%+v", s)
-	}
 
 	// 取消了、但半成品没清干净：是失败
 	tk2, ctx2 := mg.New("创建服务器 测试2", []string{"下载"})

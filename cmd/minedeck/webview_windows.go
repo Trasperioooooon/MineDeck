@@ -46,9 +46,6 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 		return false
 	}
 	defer w.Destroy()
-	if err := disableWebViewStatusBar(w); err != nil {
-		log.Println("关闭 WebView2 链接状态栏失败:", err)
-	}
 	hwnd := uintptr(w.Window())
 	hostdlg.SetOwner(hwnd) // 「选择文件夹」挂在主窗口上：开着的时候主窗口点不动，也不会盖住它
 	defer hostdlg.SetOwner(0)

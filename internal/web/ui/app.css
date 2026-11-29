@@ -683,13 +683,6 @@ a.inst-name:hover { text-decoration: underline; text-decoration-color: color-mix
 .form-grid.tun-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); max-width: none; }
 .tun-grid > div.field { align-self: end; }
 .tun-form .mu-tip { max-width: none; }
-.tun-accounts { margin: 16px 0; padding: 16px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.tun-accounts-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 20px; flex-wrap: wrap; margin-bottom: 10px; }
-.tun-accounts-head h3 { margin: 0; }
-.tun-accounts-head .hint { margin: 0; }
-.tun-accounts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px; }
-.tun-accounts-grid .java-row { min-width: 0; }
-.tun-accounts-grid .java-row > div { min-width: 0; }
 .java-row.tun-row { max-width: none; }
 .empty.tun-empty { padding-top: 20px; }
 /* beta.3（可用性走查 R12、R18）：「我的隧道」排在平台账户上面；隧道行第二行写公网地址（停着也写）和跟随状态 */
@@ -759,13 +752,6 @@ a.inst-name:hover { text-decoration: underline; text-decoration-color: color-mix
   font-size: var(--fs-sm); line-height: 1.7; color: var(--text);
 }
 .task-note > .ico { flex: none; margin-top: 4px; color: var(--muted); }
-/* 后台任务记录：要看一眼的一行一条，已结束的折成一行「另外 N 个已结束的任务」（R13） */
-.task-row .btn.icon-only { --btn-h: 28px; }
-.task-row.cancelled .sub { color: var(--muted); }
-.task-fold { max-width: 800px; margin: 2px 0 8px; }
-.task-fold > summary { cursor: pointer; padding: 6px 2px; font-size: var(--fs-sm); color: var(--muted); border-radius: var(--r-sm); }
-.task-fold > summary:hover { color: var(--text); }
-.task-fold-body { margin-top: 6px; }
 /* 没装上的文件（R09）：任务页的处理面板，一项一块；跳过的收在下面「已跳过的 N 个」里 */
 .pnd-item, .pnd-skipped { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; overflow-wrap: anywhere; }
 .pnd-acts { flex-wrap: wrap; margin-top: 4px; }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -122,15 +123,18 @@ func TestJavaSetReusesRunningDownload(t *testing.T) {
 	}
 }
 
-// javaTasks 任务列表里换 Java 的那些。
-func javaTasks(mgr *inst.Manager) []tasks.Summary {
-	var out []tasks.Summary
-	for _, s := range mgr.Tasks.List() {
-		if s.Kind == "java" {
+// javaTasks 本次测试里建过的换 Java 的任务。任务编号从 t1 起连着往后数，数到查不到为止。
+func javaTasks(mgr *inst.Manager) []tasks.Snapshot {
+	var out []tasks.Snapshot
+	for n := 1; ; n++ {
+		tk := mgr.Tasks.Get("t" + strconv.Itoa(n))
+		if tk == nil {
+			return out
+		}
+		if s := tk.Snapshot(); s.Kind == "java" {
 			out = append(out, s)
 		}
 	}
-	return out
 }
 
 // waitJavaTasks 等换 Java 的任务都结束（最多 5 秒）。

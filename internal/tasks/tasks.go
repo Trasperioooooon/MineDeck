@@ -85,27 +85,6 @@ type Snapshot struct {
 	CleanupFailed bool `json:"cleanupFailed,omitempty"`
 }
 
-// Summary 任务列表里的一项：只带认出任务、看出状态要用的字段，和 Snapshot 里的同名字段含义相同。
-// 步骤、日志、告警明细不在这里：一个任务的日志最多 400 行，任务又不清理，界面每隔几秒就查一次列表，
-// AI 助手也能查（task.list），全带上的话列表会越来越大。要看明细再查单个任务。
-type Summary struct {
-	ID           string `json:"id"`
-	Title        string `json:"title"`
-	Kind         string `json:"kind,omitempty"` // 同 Snapshot.Kind：空 = 部署，adopt = 接管已有服务器，java = 换 Java
-	Inst         string `json:"inst,omitempty"` // 同 Snapshot.Inst
-	Label        string `json:"label"`
-	Done         int64  `json:"done"`
-	Total        int64  `json:"total"`
-	Ended        bool   `json:"ended"`
-	CanCancel    bool   `json:"canCancel"`
-	Err          string `json:"error,omitempty"`
-	Result       string `json:"result,omitempty"`
-	WarningCount int    `json:"warningCount"`         // 告警条数，明细在 Snapshot.Warnings
-	PendingCount int    `json:"pendingCount"`         // 待处置的文件数，明细在 Snapshot.Pending（只有整合包导入的任务会有）
-	Cancelled    bool   `json:"cancelled,omitempty"`  // 同 Snapshot.Cancelled
-	Cancelling   bool   `json:"cancelling,omitempty"` // 同 Snapshot.Cancelling
-}
-
 type Task struct {
 	id        string
 	title     string
@@ -215,38 +194,6 @@ func (mg *Manager) Cancel(id string) bool {
 	t.cancelled, t.canCancel = true, false
 	t.cancel()
 	return true
-}
-
-// List 按创建时间从新到旧返回本次运行的任务摘要，切页或刷新后仍能找回进度入口；步骤、日志和告警明细用 Get 查单个任务。
-func (mg *Manager) List() []Summary {
-	mg.mu.Lock()
-	ts := make([]*Task, 0, len(mg.m))
-	for n := mg.seq; n > 0; n-- {
-		// 现在任务建了就不删；以后要是清理旧任务，编号中间会缺，缺的跳过
-		if t := mg.m["t"+strconv.Itoa(n)]; t != nil {
-			ts = append(ts, t)
-		}
-	}
-	mg.mu.Unlock()
-	out := make([]Summary, 0, len(ts)) // 没有任务时也是 []，不是 null
-	for _, t := range ts {
-		out = append(out, t.summary())
-	}
-	return out
-}
-
-func (t *Task) summary() Summary {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return Summary{
-		ID: t.id, Title: t.title, Kind: t.kind, Inst: t.inst, Label: t.label,
-		Done: t.done, Total: t.total,
-		Ended: t.ended, CanCancel: t.canCancel && !t.ended, Err: t.err, Result: t.result,
-		WarningCount: len(t.warnings),
-		PendingCount: len(t.pending),
-		Cancelled:    t.ended && t.endCancel,
-		Cancelling:   t.cancelled && !t.ended,
-	}
 }
 
 func (t *Task) ID() string { return t.id }

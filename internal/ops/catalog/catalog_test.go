@@ -54,7 +54,7 @@ func newCatalog(t *testing.T) (*ops.Registry, string) {
 func TestLevelsFollowDesign(t *testing.T) {
 	reg, _ := newCatalog(t)
 	want := map[ops.Level][]string{
-		ops.Read: {"app.info", "app.update.check", "instance.list", "task.list", "task.get", "instance.props.get", "instance.policies.get",
+		ops.Read: {"app.info", "app.update.check", "instance.list", "task.get", "instance.props.get", "instance.policies.get",
 			"instance.backups.list", "instance.players.get", "instance.resources.search", "mc.cores", "mc.versions", "mc.builds",
 			"java.list", "java.scan", "tunnel.list", "ops.log",
 			// 第三阶段：排错用的读能力
@@ -84,7 +84,6 @@ func TestLevelsFollowDesign(t *testing.T) {
 			// A28：界面「启动与内存」页实时试算保存参数结果。只读且不记操作记录，不进 AI 工具清单
 			"instance.settings.preview"},
 	}
-	// 穿透平台账户操作由 Accounts 注入后才登记；本测试 Env 不传 Accounts，故不列入 want。
 
 	// 音乐共享（第五阶段）：开始、停止广播这类操作只能由人来（§8.6）
 	for level, names := range map[ops.Level][]string{
@@ -111,7 +110,6 @@ func TestLevelsFollowDesign(t *testing.T) {
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "modcart.local.add", "modcart.local.remove")
 	// 草稿清单记下是给哪台新服务器挑的：只有向导在人点了「创建」以后记，AI 记了能把详情页的提示挂到任意服务器上（A31）
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "modcart.draft.target")
-	// 穿透平台账户：Env.Accounts 非空时才登记；本测试不传，故不列入 want（见 accounts.go）。
 	// 地图导入：世界状态（恢复点列表）是读；读本机文件夹的检测只许人在本机；检测上传、预览、导入、换回、删恢复点都仅人工
 	want[ops.Read] = append(want[ops.Read], "world.status")
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "world.import.scanpath", "world.import.scan", "world.import.readme", "world.import.plan",
@@ -171,8 +169,8 @@ func TestAIToolLists(t *testing.T) {
 	}
 	// +4：音乐共享（第五阶段）的读 1 + 写 3；+1：game.info（第四阶段，助手的工具清单里另外去掉了）；+6：AI 伙伴（第七阶段）的读 1 + 写 5；
 	// +2：交接包的读摘要 + 写导出（导入是仅人工）；+8：自选模组 + 购物车的读 7 + 写 1；+1：地图导入只有世界状态（读）
-	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 24+13+11+4+1+6+2+8+1 {
-		t.Errorf("助手能用 %d 个操作，应为读 24 + 写 13 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1", n)
+	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 23+13+11+4+1+6+2+8+1 {
+		t.Errorf("助手能用 %d 个操作，应为读 23 + 写 13 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1", n)
 	}
 	if l := reg.Available(ops.Caller{Source: ops.SrcGameChat, Actor: "Steve"}); len(l) != 1 || l[0].Name != "game.info" {
 		t.Errorf("游戏内 AI 只能调 game.info：%v", l)
