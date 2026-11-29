@@ -89,8 +89,8 @@ func headerSafe(v string) bool {
 
 // ---------- 用户信息（getUserInfo） ----------
 
-// ofUser getUserInfo 里用到的几项。邮箱、注册时间、带宽这些不解出来。
-type ofUser struct {
+// ofUserInfo getUserInfo 里用到的几项。邮箱、注册时间、带宽这些不解出来。
+type ofUserInfo struct {
 	Username      string    `json:"username"`
 	FriendlyGroup string    `json:"friendlyGroup"`
 	Group         string    `json:"group"`
@@ -104,7 +104,7 @@ type ofUser struct {
 // openfrpUsage OpenFrp 用户信息里的流量和隧道上限换算成概览的两项。traffic、used、proxies 的含义两份官方文档说法不一
 // （见接口笔记）：这里照较新的 api.markdown——traffic 是总流量、used 是已用流量、proxies 是隧道数量（当上限用），
 // 单位照 README 按 MiB。没有经过真账号核实，以后改只动这里。照 README 的解释（used 是已用隧道条数）算，剩余流量也只差几 MiB。
-func openfrpUsage(u ofUser) (leftMiB int64, limit int) {
+func openfrpUsage(u ofUserInfo) (leftMiB int64, limit int) {
 	left := float64(u.Traffic)
 	if used := float64(u.Used); used > 0 && used <= left {
 		left -= used
@@ -122,7 +122,7 @@ func openfrpTier(group string) string {
 }
 
 func (s *Service) ofUser(ctx context.Context, c cred) (*userInfo, error) {
-	var u ofUser
+	var u ofUserInfo
 	if err := s.ofCall(ctx, c, "getUserInfo", nil, &u); err != nil {
 		return nil, err
 	}
@@ -292,7 +292,8 @@ type ofNewProxy struct {
 
 // ofCreate 在 OpenFrp 上新建一条隧道。newProxy 成功时不回隧道编号（官方文档），建完再列一次、按名字和节点找回编号和连接地址。
 // 远程端口在节点允许的范围里随机挑；平台以端口被占拒绝时换一个，最多 3 次，别的失败不重发。
-// 结果不明（连不上、超时、平台没有正常响应）时先列一次：找到了照常往下走，列不出来就按「平台上可能已经有了」报。
+// 结果不明（请求发出去了却没等到回音、平台没有正常响应，见 send）时不重发，先列一次：找到了照常往下走，
+// 列不出来、列得出来却没有，都按「平台上可能已经有了」报（findCreated）。
 func (s *Service) ofCreate(ctx context.Context, c cred, n Node, name, proto string, localPort int) (made, error) {
 	body := ofNewProxy{Name: name, NodeID: n.ID, Type: proto, LocalAddr: "127.0.0.1", LocalPort: localPort, AutoTLS: "false"}
 	var err error
@@ -300,17 +301,10 @@ func (s *Service) ofCreate(ctx context.Context, c cred, n Node, name, proto stri
 		body.RemotePort = pickPort(n.PortRange)
 		err = s.ofCall(ctx, c, "newProxy", body, nil)
 		if err == nil {
-			return s.findCreated(ctx, c, name, n.ID, true)
+			return s.findCreated(ctx, c, name, n.ID, true, nil)
 		}
 		if uncertainErr(err) {
-			m, ferr := s.findCreated(ctx, c, name, n.ID, false)
-			if ferr == nil && m.id != "" {
-				return m, nil
-			}
-			if ferr != nil {
-				return made{}, ferr
-			}
-			return made{}, err // 列得出来，里面没有：确实没建成
+			return s.findCreated(ctx, c, name, n.ID, false, err)
 		}
 		if !portTaken(err) {
 			return made{}, err

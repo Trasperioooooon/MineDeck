@@ -95,7 +95,7 @@ func TestSendRefusesUnofficialURL(t *testing.T) {
 
 // 给界面的提示合 errhint 的规矩（60 字以内，不带路径、网址、英文句子）。
 func TestHintsValidForUI(t *testing.T) {
-	for _, h := range []string{hintReconnect, hintUnreadable, hintPlatformBad, hintOnPlatform, hintMaybeOnPlatform} {
+	for _, h := range []string{hintReconnect, hintUnreadable, hintPlatformBad, hintOnPlatform, hintMaybeOnPlatform, hintMaybeDeleted} {
 		if err := hintcheck.CheckUIHint(h); err != nil {
 			t.Error(err)
 		}

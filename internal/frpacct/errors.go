@@ -44,9 +44,6 @@ func (e *Error) Hint() string {
 	return ""
 }
 
-// Reason 机器认的短代码（见 Reason*），没有时为空。
-func (e *Error) Reason() string { return e.reason }
-
 // ErrorFields 报错响应里多带的一项：有机器认的原因（凭据失效）时带上 reason。
 func (e *Error) ErrorFields() map[string]any {
 	if e.reason == "" {
@@ -88,7 +85,8 @@ const (
 	hintUnreadable      = "保存的凭据解不开，可能换了电脑或系统账户，请重新连接"
 	hintPlatformBad     = "平台暂时没有正常响应，请稍后再试"
 	hintOnPlatform      = "平台上已经建好，可在「已有隧道」里选用，不要再新建一条"
-	hintMaybeOnPlatform = "平台上可能已经建好，请先到「已有隧道」里查看，不要直接再建"
+	hintMaybeOnPlatform = "平台上可能已经建好，请稍后到「已有隧道」里查看，没有再重建"
+	hintMaybeDeleted    = "平台上那条可能已经删了；再点一次删除，平台上没有时只删本机记录"
 )
 
 var errClosed = newErr(503, "MineDeck 正在退出", nil)
@@ -101,7 +99,8 @@ func errUnknownProvider(p string) error {
 // alreadyOnPlatform 分辨出来，提示用户到「已有隧道」里选它，不要再点一次又建一条。三种（Kind）各有确定的状态码：
 //   - created：确定建好了、也知道编号，是本机没存上（tunnels.json 写不进去 500、读不出来 503、途中账户被断开或换了 409）；
 //   - createdNoId：平台说建好了，但没能从平台取回它的编号（列表取不出来，或里面暂时找不到它）：502；
-//   - maybe：新建的请求没有确定的回音（超时、连不上、平台没有正常响应），回头去列也没列出来：平台上可能已经有了，504。
+//   - maybe：新建的请求发出去了却没有确定的回音（没等到响应、平台回了看不懂的东西），回头去列，列不出来或者列得出来却没有：
+//     平台上可能已经有了（平台慢的时候可能稍后才处理完），504。请求确定没发出去的（连不上）不算，照普通的报错。
 type OnPlatformError struct {
 	Code     int
 	Kind     string
@@ -284,11 +283,11 @@ func platformBroken(p string, status int) *Error {
 }
 
 // unreachable 连不上平台（网络、超时）。原文不往外说，提示按网络错误的种类给。
-// 错误链上也不留带完整请求地址的那一层（见 withoutURL）。
-func unreachable(p string, cause error) *Error {
+// 错误链上也不留带完整请求地址的那一层（见 withoutURL）。sent 为 true 表示请求已经写出去了：这时算结果不明（见 send）。
+func unreachable(p string, cause error, sent bool) *Error {
 	cause = withoutURL(cause)
 	e := newErr(502, "连不上 "+platformName(p)+"，请检查网络后重试", cause)
-	e.uncertain = !isCanceled(cause)
+	e.uncertain = sent && !isCanceled(cause)
 	return e
 }
 

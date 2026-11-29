@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -78,19 +79,24 @@ type fakePlat struct {
 	nfNextID  int
 	nfReject  map[string]any // 不为空时樱花的业务接口一律回这个（HTTP 500）
 	// 通用
-	hits    map[string]int
-	holds   map[string]chan struct{} // 路径的下一个请求收到以后先等这个通道
-	arrived map[string]chan struct{} // 被扣住的请求到了
-	status  map[string]int           // 路径一律回这个 HTTP 状态和一段网页
-	drop    map[string]bool          // 路径照常处理，然后把连接掐掉（结果不明）
-	reply   map[string]string        // 路径一律回这段原文（HTTP 200）
+	hits     map[string]int
+	holds    map[string]chan struct{} // 路径的下一个请求收到以后先等这个通道
+	arrived  map[string]chan struct{} // 被扣住的请求到了
+	status   map[string]int           // 路径一律回这个 HTTP 状态和一段网页
+	drop     map[string]bool          // 路径照常处理，然后把连接掐掉（结果不明）
+	cut      map[string]bool          // 路径收到请求就把连接掐掉、不处理（发出去了、平台没做）
+	reply    map[string]string        // 路径一律回这段原文（HTTP 200）
+	redirect map[string]string        // 路径一律回 302、跳到这个路径（同一个假平台上）
+	stale    map[string]chan struct{} // 路径的下一个请求先按现在的样子算好响应，等这个通道关了才回（一次早先发出、晚回来的读）
+	served   map[string]int           // 路径处理完（算好响应）的次数
 }
 
 func newFakePlat(t *testing.T) *fakePlat {
 	f := &fakePlat{
 		t: t, ofAuth: fakeAuth, authURL: consoleURL, nfKey: fakeKey, ofNextID: 300000, nfNextID: 700000,
 		hits: map[string]int{}, holds: map[string]chan struct{}{}, arrived: map[string]chan struct{}{},
-		status: map[string]int{}, drop: map[string]bool{}, reply: map[string]string{},
+		status: map[string]int{}, drop: map[string]bool{}, cut: map[string]bool{}, reply: map[string]string{}, redirect: map[string]string{},
+		stale: map[string]chan struct{}{}, served: map[string]int{},
 		ofUser: map[string]any{"username": "steve", "friendlyGroup": "VIP", "group": "vip", "realname": true, "token": fakeToken,
 			"traffic": 20480, "used": 1600, "proxies": 10, "email": "steve@example.invalid", "regTime": "2022-04-06 11:39:01", "id": 4,
 			"inLimit": 1536, "outLimit": 1536},
@@ -153,6 +159,16 @@ func (r rewrite) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r2)
 }
 
+// holdStale 路径的下一个请求先按现在的样子算好响应，扣住，等 release 才回（摆一次早先发出、还没回来的读）。
+func (f *fakePlat) holdStale(path string) (release func()) {
+	f.mu.Lock()
+	ch := make(chan struct{})
+	f.stale[path], f.arrived[path] = ch, make(chan struct{})
+	f.mu.Unlock()
+	var once sync.Once
+	return func() { once.Do(func() { close(ch) }) }
+}
+
 func (f *fakePlat) hold(path string) (release func()) {
 	f.mu.Lock()
 	ch, arr := make(chan struct{}), make(chan struct{})
@@ -192,13 +208,47 @@ func (f *fakePlat) serve(w http.ResponseWriter, r *http.Request) {
 	f.hits[path]++
 	hold, arr := f.holds[path], f.arrived[path]
 	delete(f.holds, path)
+	stale := f.stale[path]
+	delete(f.stale, path)
+	cut := f.cut[path]
 	f.mu.Unlock()
+	if cut {
+		if hj, ok := w.(http.Hijacker); ok {
+			c, _, _ := hj.Hijack()
+			_ = c.Close()
+		}
+		return
+	}
+	if stale != nil { // 先按现在的样子算好，过一会儿才回
+		rec := httptest.NewRecorder()
+		f.respond(rec, r, path, body)
+		f.mu.Lock()
+		arr := f.arrived[path]
+		f.mu.Unlock()
+		close(arr)
+		<-stale
+		maps.Copy(w.Header(), rec.Header())
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(rec.Body.Bytes())
+		return
+	}
 	if hold != nil {
 		close(arr)
 		<-hold
 	}
+	f.respond(w, r, path, body)
+}
+
+// respond 照官方文档的样子回一个请求（serve 处理完扣住、掐断这些以后调）。
+func (f *fakePlat) respond(w http.ResponseWriter, r *http.Request, path string, body []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.served[path]++
+	if to := f.redirect[path]; to != "" {
+		w.Header().Set("Location", to)
+		w.WriteHeader(http.StatusFound)
+		return
+	}
 	if code := f.status[path]; code != 0 {
 		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(code)
@@ -509,3 +559,22 @@ func (e *env) waitState(t *testing.T, p, want string) PlatformStatus {
 }
 
 func codeOf(err error) int { return StatusCode(err) }
+
+// waitUntil 等 cond 成立（后台在轮询、在取数时用），最多等 5 秒。不赌固定的时长。
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("一直等不到：%s", what)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// pollCount 授权轮询到达假平台的次数。
+func (f *fakePlat) pollCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.polls)
+}

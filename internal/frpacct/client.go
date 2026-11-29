@@ -9,11 +9,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
-	"minedeck/internal/app"
+	"minedeck/internal/dl"
 )
 
 // 两家平台的接口地址（官方文档，见接口笔记）。只用 https。
@@ -124,9 +126,6 @@ func newClient(c *http.Client) *http.Client {
 	return out
 }
 
-// userAgent OpenFrp 的使用条款要求请求带上应用程序的 User-Agent。
-func userAgent() string { return "MineDeck/" + app.Version }
-
 // reply 平台的一次响应。
 type reply struct {
 	status int
@@ -135,7 +134,11 @@ type reply struct {
 }
 
 // send 发一个请求。地址先过官方域名那一道；body 不为 nil 时编成 JSON。连不上、读不完返回 unreachable。
-// 凭据只放在 hdr 里，不进地址（Go 的网络错误会把整个地址写进原文）。
+// 凭据只放在 hdr 里，不进地址（Go 的网络错误会把整个地址写进原文）。User-Agent 用仓库共用的 dl.UA
+// （OpenFrp 的使用条款要求带上应用程序的 User-Agent；internal/tunnel 访问 OpenFrp 时也用它）。
+//
+// 「结果不明」只算请求确实发出去了的：用 httptrace 看请求头有没有写出去。域名解析失败、连接没建起来、TLS 握手没完成、
+// 代理连不上，都还没写出请求，照普通的「连不上」报；写出去以后没等到回音（等响应头超时、读到一半断了、连接被重置）才算。
 func (s *Service) send(ctx context.Context, p, method, raw string, hdr http.Header, body any) (*reply, error) {
 	target, err := officialURL(raw, apiDomains[p])
 	if err != nil {
@@ -158,19 +161,21 @@ func (s *Service) send(ctx context.Context, p, method, raw string, hdr http.Head
 	for k, v := range hdr {
 		req.Header[k] = v
 	}
-	req.Header.Set("User-Agent", userAgent())
+	req.Header.Set("User-Agent", dl.UA)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	var sent atomic.Bool
+	req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }}))
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, unreachable(p, err)
+		return nil, unreachable(p, err, sent.Load())
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
-		return nil, unreachable(p, err)
+		return nil, unreachable(p, err, true)
 	}
 	if len(b) > maxResponse {
 		return nil, platformBroken(p, resp.StatusCode)

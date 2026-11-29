@@ -1,5 +1,6 @@
 // Package tunnel 内网穿透：托管各服务商的 frpc 客户端进程，
-// 把本地 MC 服务器端口映射到公网。隧道的创建/删除在服务商官网完成，
+// 把本地 MC 服务器端口映射到公网。OpenFrp、樱花穿透的隧道可以在服务商官网建好后手动添加，
+// 连着平台账户时也可以在 MineDeck 里新建、导入、连平台上的一起删（那一块在 internal/frpacct，经本包落进列表）。
 // 本包负责凭据保存、frpc 下载、一键启动、公网地址提取与状态管理。
 // 凭据用 DPAPI 加密后存进 tunnels.json（"dpapi:…"），只在启动 frpc 时解开。
 package tunnel
@@ -180,7 +181,8 @@ func (m *Manager) sayToInstance(instance, line string) {
 
 // SetGuardPort 告诉隧道层 MineDeck 自己的网页端口：新增、修改、启动（包括跟随实例启动）时，拒绝本地端口是它的自定义
 // frps 隧道。经 frpc 转发进来的请求在 MineDeck 看来都来自 127.0.0.1，网页端口映射到公网，就等于把管理界面摆到了公网上。
-// 樱花、OpenFrp 的本地端口在服务商后台填，MineDeck 看不到，这里查不了；「仅本机」靠的是本机令牌（web.callerOf），不靠这一条。
+// 樱花、OpenFrp 的本地端口在服务商后台填，这里看不到：在 MineDeck 里新建、导入时由 internal/frpacct 向平台查过，
+// 之后在服务商后台改了 MineDeck 不知道；「仅本机」靠的是本机令牌（web.callerOf），不靠这一条。
 func (m *Manager) SetGuardPort(port int) {
 	m.mu.Lock()
 	m.guardPort = port
@@ -1024,6 +1026,10 @@ func (m *Manager) replaceLocked(id string, t Tunnel, sealed string, opt UpdateOp
 	if err := checkProxyID(&t, old); err != nil {
 		return err
 	}
+	// 平台上的名字、节点跟着平台隧道编号走：换了服务商或编号，记着的那几项就不是这条的了
+	if t.Provider != old.Provider || t.ProxyID != old.ProxyID {
+		t.PlatformName, t.NodeID, t.NodeName = "", 0, ""
+	}
 	t.ID = id
 	fixed := false // 换掉了存着的凭据：解不开的标记要清掉。等写进磁盘以后再清，写不进去时这条隧道仍是解不开的那份凭据
 	if opt.ClearCredential {
@@ -1133,9 +1139,9 @@ var errNeedCredential = errors.New("请填写凭据与隧道 ID（在服务商�
 
 var errBadProxyID = errors.New("隧道 ID 只能是数字（在服务商官网的隧道列表里看）")
 
-// parseProxyID 平台的隧道编号（OpenFrp、樱花都是正整数）。「007」「+7」都能被 Atoi 认成 7，带正负号的另外拒掉；
-// 调用方按 strconv.Itoa(id) 存，同一条隧道只有一种写法，查重才查得出来。
-func parseProxyID(s string) (int, bool) {
+// ParseProxyID 平台的隧道编号（OpenFrp、樱花都是正整数）。「007」「+7」都能被 Atoi 认成 7，带正负号的另外拒掉；
+// 调用方按 strconv.Itoa(id) 存，同一条隧道只有一种写法，查重才查得出来。internal/frpacct 也用它。
+func ParseProxyID(s string) (int, bool) {
 	s = strings.TrimSpace(s)
 	id, err := strconv.Atoi(s)
 	return id, err == nil && id > 0 && !strings.ContainsAny(s, "+-")
@@ -1148,7 +1154,7 @@ func checkProxyID(t, old *Tunnel) error {
 	if !needsCredential(t.Provider) || old != nil && t.ProxyID == old.ProxyID && t.Provider == old.Provider {
 		return nil
 	}
-	id, ok := parseProxyID(t.ProxyID)
+	id, ok := ParseProxyID(t.ProxyID)
 	if !ok {
 		return errBadProxyID
 	}

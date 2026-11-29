@@ -103,7 +103,7 @@ func (s *Service) beginWrite(p string) (cred, func(), error) {
 
 // CreateTunnel 在平台上新建一条隧道，落进本机的隧道列表（凭据和平台的隧道编号按 internal/tunnel 现在认的方式存：
 // OpenFrp 存用户密钥，樱花存访问密钥；「跟随服务器启动」一律关）。返回本机列表里的那一条（不带凭据）。
-// 平台上建好了却没落进本机时返回 *OnPlatformError。不经 HTTP 的调用方（比如新建服务器的任务）也用它。
+// 平台上建好了却没落进本机时返回 *OnPlatformError。不依赖 HTTP：以后新建服务器的任务这类调用方也会直接用它。
 // 取消：向平台发出新建请求之前（校验、取用户信息和节点），ctx 取消了就停下、什么都不建；发出以后这个请求和后面的
 // 找回编号、存进本机不随 ctx 取消，做完为止（每个请求仍有自己的时限）。
 func (s *Service) CreateTunnel(ctx context.Context, r CreateRequest) (tunnel.Status, error) {
@@ -190,31 +190,43 @@ func (s *Service) CreateTunnel(ctx context.Context, r CreateRequest) (tunnel.Sta
 		PublicAddr: m.addr, Purpose: purpose, PlatformName: name, NodeID: node.ID, NodeName: node.Name}, created)
 }
 
-// findCreated 新建以后按名字和节点在平台的隧道列表里找回编号和连接地址。sure 为 true 表示平台说建成了：
-// 这时列不出来、找不到都按「平台上已经有了」报。sure 为 false（结果不明）时找不到返回零值、不报错。
-func (s *Service) findCreated(ctx context.Context, c cred, name string, nodeID int, sure bool) (made, error) {
+// findCreated 新建以后按名字和节点在平台的隧道列表里找回编号和连接地址。列表是这次才向平台要的（时限 0，见 cached），
+// 不是新建之前就发出去的那一次。sure 为 true 表示平台说建成了：列不出来、找不到都按「建好了、取不回编号」报。
+// sure 为 false 表示新建的结果不明：列不出来、列得出来却没有，都按「平台上可能已经有了」报——平台慢的时候可能稍后才处理完，
+// 一次立刻的列表下不了「没建成」的结论。找到了就照常返回。
+func (s *Service) findCreated(ctx context.Context, c cred, name string, nodeID int, sure bool, cause error) (made, error) {
 	ts, err := s.tunnels(ctx, c, 0)
-	if err != nil {
-		e := &OnPlatformError{Provider: c.provider, Name: name, NodeID: nodeID, cause: err}
-		if sure {
-			e.Code, e.Kind = 502, OnPlatformCreatedNoID
-			e.msg = "隧道已经在 " + platformName(c.provider) + " 上建好，但没能取回它的编号（" + err.Error() + "）"
-		} else {
-			e.Code, e.Kind = 504, OnPlatformMaybe
-			e.msg = "没能确认隧道有没有在 " + platformName(c.provider) + " 上建好（" + err.Error() + "），请先到「已有隧道」里查看，不要直接再建"
-		}
-		return made{}, e
-	}
-	for _, t := range ts {
-		if t.Name == name && t.NodeID == nodeID {
-			return made{id: t.ProxyID, addr: t.Address}, nil // 编号和平台给的连接地址
+	if err == nil {
+		for _, t := range ts {
+			if t.Name == name && t.NodeID == nodeID {
+				return made{id: t.ProxyID, addr: t.Address}, nil // 编号和平台给的连接地址
+			}
 		}
 	}
-	if sure {
-		return made{}, &OnPlatformError{Code: 502, Kind: OnPlatformCreatedNoID, Provider: c.provider, Name: name, NodeID: nodeID,
-			msg: "隧道已经在 " + platformName(c.provider) + " 上建好，但平台的隧道列表里暂时找不到它"}
+	e := &OnPlatformError{Provider: c.provider, Name: name, NodeID: nodeID, cause: err}
+	switch {
+	case sure && err != nil:
+		e.Code, e.Kind = 502, OnPlatformCreatedNoID
+		e.msg = "隧道已经在 " + platformName(c.provider) + " 上建好，但没能取回它的编号（" + err.Error() + "）"
+	case sure:
+		e.Code, e.Kind = 502, OnPlatformCreatedNoID
+		e.msg = "隧道已经在 " + platformName(c.provider) + " 上建好，但平台的隧道列表里暂时找不到它"
+	default:
+		e.Code, e.Kind = 504, OnPlatformMaybe
+		why := cause
+		if why == nil {
+			why = err
+		}
+		e.msg = "没能确认隧道有没有在 " + platformName(c.provider) + " 上建好"
+		if why != nil {
+			e.msg += "（" + why.Error() + "）"
+		}
+		e.msg += "：请稍后到「已有隧道」里查看，没有再重建"
+		if e.cause == nil {
+			e.cause = cause
+		}
 	}
-	return made{}, nil
+	return made{}, e
 }
 
 // store 把隧道落进本机列表。拍下凭据以后账户被断开或换了时不存（不把用户刚断开的凭据又存回去）。
@@ -245,9 +257,8 @@ func (s *Service) store(c cred, t tunnel.Tunnel, created *OnPlatformError) (tunn
 			return st, nil
 		}
 	}
-	st := tunnel.Status{Tunnel: *added, HasCredential: added.Credential != ""}
-	st.Credential = "" // 同 tunnel.List：凭据不下发
-	return st, nil
+	// 刚存进去、列表里一时找不到（被别处删了）：照 Add 返回的那份给（它已经清掉了凭据），凭据是这次存的那份
+	return tunnel.Status{Tunnel: *added, HasCredential: t.Credential != ""}, nil
 }
 
 // tunnelErrCode 隧道包报的错用什么状态码：读不出来 503、写不进去 500，别的（填错了）400。
@@ -276,7 +287,7 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 	if err != nil {
 		return tunnel.Status{}, err
 	}
-	id, ok := parseID(r.ProxyID)
+	id, ok := tunnel.ParseProxyID(r.ProxyID) // 同 internal/tunnel 认的写法
 	if !ok {
 		return tunnel.Status{}, newErr(400, "隧道 ID 只能是数字", nil)
 	}
@@ -297,7 +308,7 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 		return tunnel.Status{}, err
 	}
 	defer done()
-	pid := strconv.FormatInt(id, 10)
+	pid := strconv.Itoa(id)
 	for _, st := range s.tun.List() {
 		if st.Provider == p && st.ProxyID == pid {
 			return tunnel.Status{}, newErr(409, fmt.Sprintf("这条隧道已经导入过了（MineDeck 里叫「%s」）", st.Name), nil)
@@ -383,7 +394,7 @@ func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResu
 	}
 	defer done()
 	res := DeleteResult{Platform: "missing"}
-	if pid, ok := parseID(st.ProxyID); ok {
+	if pid, ok := tunnel.ParseProxyID(st.ProxyID); ok {
 		ts, err := s.tunnels(ctx, c, 0)
 		if err != nil {
 			return DeleteResult{}, orCanceled(ctx, err, what)
@@ -397,11 +408,16 @@ func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResu
 			}
 			wctx := context.WithoutCancel(ctx) // 从这里起向平台发出了删除请求：页面关掉也做完
 			if p == OpenFrp {
-				err = s.ofRemove(wctx, c, pid)
+				err = s.ofRemove(wctx, c, int64(pid))
 			} else {
-				err = s.nfDelete(wctx, c, pid)
+				err = s.nfDelete(wctx, c, int64(pid))
 			}
 			s.dropCache(p) // 平台上可能已经变了：不管成没成，都重新取
+			// 删除的请求发出去了却没有确定的回音：不能当成确定没删
+			if uncertainErr(err) {
+				return DeleteResult{}, newErrHint(504, "没能确认 "+platformName(p)+" 上的这条隧道删掉没有："+
+					"平台上那条可能已经删了，MineDeck 里的记录还在（"+err.Error()+"）", hintMaybeDeleted, err)
+			}
 			if err != nil {
 				return DeleteResult{}, err
 			}
@@ -438,13 +454,6 @@ func orCanceled(ctx context.Context, err error, what string) error {
 		return newErr(400, "已取消，"+what, cerr)
 	}
 	return err
-}
-
-// parseID 平台的隧道编号：正整数，不带正负号（同 internal/tunnel 存的写法）。
-func parseID(s string) (int64, bool) {
-	s = strings.TrimSpace(s)
-	n, err := strconv.ParseInt(s, 10, 64)
-	return n, err == nil && n > 0 && !strings.ContainsAny(s, "+-")
 }
 
 // maxTunnelName 新建隧道的名字最长几个字符。两家文档都没写名字的规矩（只说 OpenFrp 不支持中文），名字越长越可能被拒，

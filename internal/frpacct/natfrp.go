@@ -25,17 +25,19 @@ type errKeyRejected struct{}
 func (errKeyRejected) Error() string { return "访问密钥无效" }
 
 // nfRaw 发一个带访问密钥的请求（Authorization: Bearer，规格里的 UserToken；不用查询参数 token，见接口笔记），
-// 2xx 时把响应体解进 out（可为 nil）。访问密钥被拒返回 errKeyRejected，由调用方决定是「这把钥匙不对」还是「存着的失效了」。
+// 2xx 时把响应体解进 out（为 nil 时不看响应体；不为 nil 时响应体不能是空的）。访问密钥被拒返回 errKeyRejected，由调用方决定是「这把钥匙不对」还是「存着的失效了」。
 func (s *Service) nfRaw(ctx context.Context, key, method, path string, body, out any) error {
 	r, err := s.send(ctx, NatFrp, method, natfrpAPI+path, http.Header{"Authorization": {"Bearer " + key}}, body)
 	if err != nil {
 		return err
 	}
 	if r.status >= 200 && r.status < 300 {
-		if out != nil && len(strings.TrimSpace(string(r.body))) > 0 {
-			if json.Unmarshal(r.body, out) != nil {
-				return platformBroken(NatFrp, r.status)
-			}
+		if out == nil {
+			return nil
+		}
+		// 这个包调的樱花接口成功时都该有内容：2xx 却是空的，按没有正常响应处理（不当成空列表、不当成核对过了）
+		if len(strings.TrimSpace(string(r.body))) == 0 || json.Unmarshal(r.body, out) != nil {
+			return platformBroken(NatFrp, r.status)
 		}
 		return nil
 	}
@@ -79,7 +81,7 @@ func (s *Service) ConnectNatFrp(ctx context.Context, key string, remember bool) 
 	gen := s.acct[NatFrp].gen
 	s.mu.Unlock()
 
-	var u nfUser
+	var u nfUserInfo
 	if err := s.nfRaw(ctx, key, http.MethodGet, "/user/info", nil, &u); err != nil {
 		if _, ok := err.(errKeyRejected); ok {
 			return PlatformStatus{}, newErr(400, "樱花穿透不认这个访问密钥，请从官网重新复制", nil)
@@ -105,14 +107,14 @@ func (s *Service) ConnectNatFrp(ctx context.Context, key string, remember bool) 
 		}
 	}
 	a.reason, a.lastErr = "", ""
-	s.bumpLocked(NatFrp)
+	s.invalidateAccountLocked(NatFrp)
 	return s.statusLocked(NatFrp), nil
 }
 
 // ---------- 用户信息（/user/info） ----------
 
-// nfUser /user/info 里用到的几项（schemas/UserInfo.yaml）。账户被冻结时只有 name 和 ban。
-type nfUser struct {
+// nfUserInfo /user/info 里用到的几项（schemas/UserInfo.yaml）。账户被冻结时只有 name 和 ban。
+type nfUserInfo struct {
 	Name    string  `json:"name"`
 	Token   string  `json:"token"` // 就是访问密钥本身
 	Tunnels flexInt `json:"tunnels"`
@@ -134,7 +136,7 @@ type nfUser struct {
 }
 
 func (s *Service) nfUser(ctx context.Context, c cred) (*userInfo, error) {
-	var u nfUser
+	var u nfUserInfo
 	if err := s.nfCall(ctx, c, http.MethodGet, "/user/info", nil, &u); err != nil {
 		return nil, err
 	}
@@ -197,6 +199,9 @@ func (s *Service) nfNodes(ctx context.Context, c cred) ([]Node, error) {
 			Inland: f&nfInland != 0, UDP: f&nfUDP != 0, Beta: f&nfBeta != 0, PublicGame: natfrpPublicGame(n.Name, f),
 			tcp: true, host: strings.TrimSpace(n.Host), offline: f&nfOffline != 0, full: f&nfCanCreate == 0,
 		})
+	}
+	if len(m) > 0 && len(out) == 0 { // 回了节点，键却一个也转不成节点编号：看不懂，不悄悄给空列表
+		return nil, platformBroken(NatFrp, http.StatusOK)
 	}
 	slices.SortFunc(out, func(a, b Node) int { return a.ID - b.ID })
 	return out, nil
@@ -269,12 +274,9 @@ func (s *Service) nfCreate(ctx context.Context, c cred, n Node, name, proto stri
 	case err == nil && got.ID > 0:
 		return made{id: strconv.FormatInt(int64(got.ID), 10), addr: natfrpAddr(n.host, string(got.Remote))}, nil
 	case err == nil:
-		return s.findCreated(ctx, c, name, n.ID, true) // 说成了却没给编号：照新建成功、按名字找
+		return s.findCreated(ctx, c, name, n.ID, true, nil) // 说成了却没给编号：照新建成功、按名字找
 	case uncertainErr(err):
-		m, ferr := s.findCreated(ctx, c, name, n.ID, false)
-		if ferr != nil || m.id != "" {
-			return m, ferr
-		}
+		return s.findCreated(ctx, c, name, n.ID, false, err)
 	}
 	return made{}, err
 }

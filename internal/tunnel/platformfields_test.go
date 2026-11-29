@@ -63,4 +63,14 @@ func TestPlatformFieldsSavedAndOldFileStillWorks(t *testing.T) {
 			t.Fatalf("改名以后：%+v", st)
 		}
 	}
+	// 改了平台隧道编号：平台上的名字和节点不再是这条的，跟着清掉
+	pid := "300002"
+	if err := m2.PatchOpt(n.ID, Patch{ProxyID: &pid}, UpdateOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range m2.List() {
+		if st.ID == n.ID && (st.ProxyID != pid || st.PlatformName != "" || st.NodeID != 0 || st.NodeName != "") {
+			t.Fatalf("改编号以后：%+v", st)
+		}
+	}
 }

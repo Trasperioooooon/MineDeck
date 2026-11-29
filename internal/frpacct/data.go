@@ -150,7 +150,7 @@ func blockText(b string) string {
 // ---------- 凭据遮蔽用的名单 ----------
 
 // learnSecret 记下从平台拿到的另一份凭据（OpenFrp 的用户密钥、樱花 /user/info 里的 token），之后这家平台的报错都遮掉它。
-// 账户换了（bumpLocked）就清掉。
+// 账户换了（invalidateAccountLocked）就清掉。
 func (s *Service) learnSecret(c cred, v string) {
 	if v == "" {
 		return
@@ -185,7 +185,8 @@ func (s *Service) secretsOf(c cred) []string {
 
 // 界面会轮询、用户会连点刷新，同一样东西在这么久里只向平台要一次（同一时刻的几个请求也只发一个）。
 // 带 refresh 的请求把时限缩到 refreshFloor：刷新按钮点了有用，连点也打不到平台上去。
-// 新建、导入、连平台一起删要看平台现在的样子，时限为 0（每次都取；同一平台同时只许一个在途，见 beginWrite）。
+// 新建、导入、连平台一起删要看平台现在的样子，时限为 0：结果一定来自这次调用开始以后才向平台发出的请求，
+// 不用缓存里的，也不等更早发出、还没回来的那一次（同一平台同时只许一个写在途，见 beginWrite）。
 const (
 	ttlUser      = 30 * time.Second
 	ttlNodes     = 60 * time.Second
@@ -201,42 +202,48 @@ type cacheEntry struct {
 	err  error
 }
 
-// cached 取缓存里这家平台的 what（user、nodes、tunnels）：代际号对得上、没过 ttl 就直接用；正在取就等它；
-// 否则调 fetch 取一次。取失败的不留（下次再取）。
-func (s *Service) cached(ctx context.Context, c cred, what string, ttl time.Duration, fetch func() (any, error)) (any, error) {
+// cached 取这家平台的 what（user、nodes、tunnels）。
+//   - ttl > 0（界面的读）：代际号对得上、没过 ttl 的直接用；正在取的就等它，合用这一次在途的读；都没有就取一次。
+//   - ttl == 0（要看平台现在的样子）：自己取一次，不用缓存里的、不等更早发出去的；取到的照样放进缓存给后面的读用。
+//
+// 取数用的上下文不随哪一个调用方取消：几个调用方合用一次取时，头一个页面关掉不连累后面的（每个请求仍有自己的时限）。
+// 每个调用方各自等，自己的 ctx 取消了就先回去。取失败的不留（下次再取）。
+func (s *Service) cached(ctx context.Context, c cred, what string, ttl time.Duration, fetch func(context.Context) (any, error)) (any, error) {
 	key := c.provider + "/" + what
 	s.mu.Lock()
 	e := s.cache[key]
-	if e != nil && e.gen == c.gen {
+	reuse := ttl > 0 && e != nil && e.gen == c.gen
+	if reuse {
 		select {
 		case <-e.done:
-			if e.err == nil && s.now().Sub(e.at) < ttl {
-				s.mu.Unlock()
-				return e.val, nil
-			}
-		default:
-			s.mu.Unlock()
-			select {
-			case <-e.done:
-				return e.val, e.err
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
+			reuse = e.err == nil && s.now().Sub(e.at) < ttl
+		default: // 还在取：等它
 		}
 	}
-	e = &cacheEntry{gen: c.gen, done: make(chan struct{})}
-	s.cache[key] = e
+	if !reuse {
+		e = &cacheEntry{gen: c.gen, done: make(chan struct{})}
+		s.cache[key] = e
+		go s.fill(key, e, context.WithoutCancel(ctx), fetch)
+	}
 	s.mu.Unlock()
+	select {
+	case <-e.done:
+		return e.val, e.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
 
-	v, err := fetch()
+// fill 取一次，结果记进 e、通知等着的调用方。
+func (s *Service) fill(key string, e *cacheEntry, ctx context.Context, fetch func(context.Context) (any, error)) {
+	v, err := fetch(ctx)
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	e.val, e.err, e.at = v, err, s.now()
 	close(e.done)
 	if err != nil && s.cache[key] == e {
 		delete(s.cache, key)
 	}
-	s.mu.Unlock()
-	return v, err
 }
 
 // dropCacheLocked 这家平台的缓存全部作废（账户换了、隧道列表变了）。调用方持有 s.mu。
@@ -256,7 +263,7 @@ func ttlOf(ttl time.Duration, refresh bool) time.Duration {
 }
 
 func (s *Service) user(ctx context.Context, c cred, ttl time.Duration) (*userInfo, error) {
-	v, err := s.cached(ctx, c, "user", ttl, func() (any, error) {
+	v, err := s.cached(ctx, c, "user", ttl, func(ctx context.Context) (any, error) {
 		if c.provider == OpenFrp {
 			return s.ofUser(ctx, c)
 		}
@@ -269,7 +276,7 @@ func (s *Service) user(ctx context.Context, c cred, ttl time.Duration) (*userInf
 }
 
 func (s *Service) nodes(ctx context.Context, c cred, ttl time.Duration) ([]Node, error) {
-	v, err := s.cached(ctx, c, "nodes", ttl, func() (any, error) {
+	v, err := s.cached(ctx, c, "nodes", ttl, func(ctx context.Context) (any, error) {
 		if c.provider == OpenFrp {
 			return s.ofNodes(ctx, c)
 		}
@@ -282,13 +289,14 @@ func (s *Service) nodes(ctx context.Context, c cred, ttl time.Duration) ([]Node,
 }
 
 func (s *Service) tunnels(ctx context.Context, c cred, ttl time.Duration) ([]PlatformTunnel, error) {
-	v, err := s.cached(ctx, c, "tunnels", ttl, func() (any, error) {
+	v, err := s.cached(ctx, c, "tunnels", ttl, func(ctx context.Context) (any, error) {
 		if c.provider == OpenFrp {
 			return s.ofProxies(ctx, c)
 		}
-		n, err := s.nodes(ctx, c, ttlNodes) // 只用来拼节点名和连接地址
+		// 樱花的节点只用来拼节点名和连接地址：取不到时隧道照样给，这两项留空
+		n, err := s.nodes(ctx, c, ttlNodes)
 		if err != nil {
-			return nil, err
+			n = nil
 		}
 		return s.nfTunnels(ctx, c, n)
 	})
@@ -300,7 +308,7 @@ func (s *Service) tunnels(ctx context.Context, c cred, ttl time.Duration) ([]Pla
 
 // ---------- 给界面的三样读 ----------
 
-// begin 拍下凭据，准备一次要联网的读。
+// beginRead 拍下凭据，准备一次要联网的读。
 func (s *Service) beginRead(p string) (cred, error) {
 	if !knownProvider(p) {
 		return cred{}, errUnknownProvider(p)

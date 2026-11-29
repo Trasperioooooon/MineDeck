@@ -75,7 +75,7 @@ func TestExpireOnlyOnExplicitSignal(t *testing.T) {
 		e.ofAuth = "别的"
 		_, err := e.svc.Overview(ctx, OpenFrp, false)
 		var fe *Error
-		if codeOf(err) != 409 || !errors.As(err, &fe) || fe.Reason() != ReasonExpired {
+		if codeOf(err) != 409 || !errors.As(err, &fe) || fe.reason != ReasonExpired {
 			t.Fatalf("凭证无效应回 409、reason expired：%v", err)
 		}
 		st := e.svc.PlatformStatus(OpenFrp)

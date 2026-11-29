@@ -82,6 +82,15 @@ type Service struct {
 	busy   map[string]bool     // 正在新建或导入的平台：同一平台同时只许一个
 	cache  map[string]*cacheEntry
 	polls  sync.WaitGroup // 在等的授权轮询
+
+	hooks testHooks
+}
+
+// testHooks 只给测试换的几处（New 里填好默认的，测试在用之前改）。
+type testHooks struct {
+	beforeAuthSave func()                                  // 授权轮询拿到结果、写回之前（在这里取消、断开，看晚到的结果有没有被存下）
+	newAuthKey     func() (pub, priv *[32]byte, err error) // 生成授权用的临时密钥对（看私钥最后有没有清零）
+	pollWait       func(time.Duration)                     // 授权轮询下一次要等多久（看 429 有没有放慢）
 }
 
 // account 一家平台在内存里的状态。只有不导出的字段，不会被编成 JSON。
@@ -104,6 +113,7 @@ func New(o Options) *Service {
 		acct:  map[string]*account{OpenFrp: {}, NatFrp: {}},
 		busy:  map[string]bool{},
 		cache: map[string]*cacheEntry{},
+		hooks: testHooks{beforeAuthSave: func() {}, newAuthKey: newAuthKey, pollWait: func(time.Duration) {}},
 	}
 	if s.pollEvery <= 0 {
 		s.pollEvery = 5 * time.Second
@@ -278,8 +288,9 @@ func (s *Service) stillLocked(c cred) bool {
 	return err == nil && v == c.value
 }
 
-// bumpLocked 账户换了：代际号加一，缓存里这家的东西作废（里面可能有 OpenFrp 的用户密钥）。调用方持有 s.mu。
-func (s *Service) bumpLocked(p string) {
+// invalidateAccountLocked 账户换了（连接、断开、更换、认定失效）：这家平台现在的一切作废——代际号加一（在途请求的结果不再采用）、
+// 清掉从平台记下的另几份凭据（learnSecret）、缓存全部丢掉（里面可能有 OpenFrp 的用户密钥）。调用方持有 s.mu。
+func (s *Service) invalidateAccountLocked(p string) {
 	s.acct[p].gen++
 	s.acct[p].seen = nil
 	s.dropCacheLocked(p)
@@ -300,7 +311,7 @@ func (s *Service) Disconnect(p string) error {
 	}
 	a.session = ""
 	a.reason, a.lastErr = "", ""
-	s.bumpLocked(p)
+	s.invalidateAccountLocked(p)
 	if set, bad := s.keys.State(keyName(p)); set || bad {
 		if err := s.keys.Set(keyName(p), ""); err != nil {
 			return newErr(500, "没能删掉保存的 "+platformName(p)+" 凭据", err)
@@ -330,7 +341,7 @@ func (s *Service) expire(c cred) error {
 		}
 		_ = s.dropLegacyLocked(c.provider) // 删不掉的话下次还会挪回来、再认定一次失效，不会当成好的用
 		a.reason, a.lastErr = ReasonExpired, text
-		s.bumpLocked(c.provider)
+		s.invalidateAccountLocked(c.provider)
 	}
 	return newErrHint(409, text, hintReconnect, nil).withReason(ReasonExpired)
 }
@@ -423,7 +434,7 @@ type Links struct {
 	} `json:"natfrp"`
 }
 
-// officialLinks 都是两家官方域名下的 https 地址（测试里逐个查）。每一条的出处、哪几条没法核实，见接口笔记「官方页面」一节。
+// officialLinks 都是两家官方域名下的 https 地址（测试里逐个查）。每一条的出处、哪几条没法核实，见接口笔记「交给浏览器打开的官方页面」一节。
 var officialLinks = func() Links {
 	var l Links
 	l.OpenFrp.Console = "https://console.openfrp.net/"
@@ -445,9 +456,10 @@ var officialLinks = func() Links {
 	return l
 }()
 
-// withTimeout 发往平台的每个请求最多等多久。
+// requestTimeout 发往平台的每个请求最多等多久。
 const requestTimeout = 20 * time.Second
 
+// withTimeout 给一个请求套上 requestTimeout。
 func withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, requestTimeout)
 }

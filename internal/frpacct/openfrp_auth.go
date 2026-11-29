@@ -56,7 +56,7 @@ func (s *Service) AuthorizeOpenFrp(ctx context.Context) (*AuthStart, error) {
 	a.reason, a.lastErr = "", ""
 	s.mu.Unlock()
 
-	pub, priv, err := newAuthKey()
+	pub, priv, err := s.hooks.newAuthKey()
 	if err != nil {
 		return nil, newErr(500, "生成授权用的临时密钥失败", err)
 	}
@@ -111,8 +111,8 @@ func (s *Service) AuthorizeOpenFrp(ctx context.Context) (*AuthStart, error) {
 	return &AuthStart{AuthorizationURL: authURL.String(), ExpiresAt: req.until.Format(time.RFC3339)}, nil
 }
 
-// newAuthKey 生成授权用的临时 Curve25519 密钥对（测试里换掉，好看私钥最后有没有清零）。
-var newAuthKey = func() (pub, priv *[32]byte, err error) { return box.GenerateKey(rand.Reader) }
+// newAuthKey 生成授权用的临时 Curve25519 密钥对。
+func newAuthKey() (pub, priv *[32]byte, err error) { return box.GenerateKey(rand.Reader) }
 
 // CancelOpenFrpAuth 取消在等的授权：轮询停下，之后晚到的结果不存。没有在等的也照样作废正在发起的那一次。
 func (s *Service) CancelOpenFrpAuth() PlatformStatus {
@@ -160,6 +160,7 @@ func (s *Service) pollAuth(ctx context.Context, req *authRequest, uuid string, p
 		if slow {
 			wait = min(wait*2, maxPollEvery)
 		}
+		s.hooks.pollWait(wait)
 		t.Reset(wait)
 	}
 }
@@ -210,14 +211,11 @@ func (s *Service) pollOnce(ctx context.Context, uuid string, priv *[32]byte) (au
 	return a, "", "", false
 }
 
-// beforeAuthSave 测试用：拿到授权结果、写回之前调一下（在这里取消、断开，看晚到的结果有没有被存下）。
-var beforeAuthSave = func() {}
-
 // finishAuth 一次授权有了结果。只有它还是那个在等的授权（没被取消、断开、重新发起，程序没在退出）才算数；
 // 否则拿到的 Authorization 直接丢掉。
 func (s *Service) finishAuth(req *authRequest, auth, reason, msg string) {
 	if auth != "" {
-		beforeAuthSave()
+		s.hooks.beforeAuthSave()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -238,7 +236,7 @@ func (s *Service) finishAuth(req *authRequest, auth, reason, msg string) {
 		return
 	}
 	a.reason, a.lastErr = "", ""
-	s.bumpLocked(OpenFrp)
+	s.invalidateAccountLocked(OpenFrp)
 }
 
 // openAuthData 解开 authorization_data。密文和服务器公钥的 base64 写法文档没明说（示例里密文是标准的、公钥是 URL 安全的），

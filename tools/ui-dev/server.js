@@ -13,7 +13,8 @@ const UI_DEFAULT = path.resolve(__dirname, "..", "..", "internal", "web", "ui");
 const PORT_DEFAULT = 27390; // 避开 MineDeck 自己的默认端口 27333，本机同时开着程序也不冲突
 
 const ok = (res, data) => { if (!res.headersSent) res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify({ ok: true, data })); };
-// hint：同后端 writeErr，报错链上另给的一句人话（没有就不带）；extra 是另外几项，比如平台上已经建好时的 { created: true }
+// hint：同后端 writeErr，报错链上另给的一句人话（没有就不带）；extra 是错误自己另带的几项（同后端 ErrorFields），
+// 比如穿透平台账户的 { alreadyOnPlatform: {…} }、{ platformDeleted: true }、{ reason: "expired" }
 const err = (res, code, msg, hint, extra) => { res.writeHead(code, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify({ ok: false, error: msg, ...(hint ? { hint } : {}), ...extra })); };
 const readBody = req => req._bodyPromise || (req._bodyPromise = new Promise(r => { let b = ""; req.on("data", c => b += c); req.on("end", () => { try { r(JSON.parse(b || "{}")); } catch { r({}); } }); }));
 // 同 ops/catalog 的 maskWebhook：只留协议和主机（含端口），后面常带着令牌，换成 ***；解析不了的整个遮掉，空串还是空串
@@ -2623,7 +2624,8 @@ function newAcctPlatform(p) {
         extAddresses: ["cn-zj-bgp-1-ext.openfrp.top:34567"] },
     ] };
   return { ...base, keyReject: false,
-    overview: { name: "steve", group: "普通用户", traffic: { today: 0.35, left: 11.2 }, tunnelLimit: 4, sign: { enabled: true, signed: false, days: 3 } },
+    // traffic 同真后端：把 /user/info 的两个数原样给（本日消耗、总剩余；单位文档没写，量级像字节），不换算
+    overview: { name: "steve", group: "普通用户", traffic: { today: 157286400, left: 5368709120 }, tunnelLimit: 4, sign: { enabled: true, signed: false, days: 3 } },
     nodes: [
       { id: 5, name: "浙江移动PLUS1", udp: true, inland: true },
       { id: 9, name: "江苏多线", udp: true, inland: true, publicGame: true },
@@ -2939,7 +2941,8 @@ const tunnelTimers = new WeakMap(); // 隧道 → 「过一会儿拿到公网地
 const SAVE_FAIL_RAW = "隧道配置没能写进磁盘（tunnels.json），这次的改动没有保存：替换文件失败：Access is denied.";
 const SAVE_FAIL_HINT = "隧道配置写不进磁盘，这次没有保存。请检查磁盘是否已满、MineDeck 所在的文件夹是否只读";
 // tunnels.json 在、却没读出来时后端的说法（同 tunnel.LoadError 的 Error 和 Hint）：locked 被别的程序占着，corrupt 内容坏了。
-// 由 /__mock/state 的 tunnelsLoadFail 打开：隧道列表回 503，新增、修改、删除、启动、平台导入和创建都报这句（400）
+// 由 /__mock/state 的 tunnelsLoadFail 打开：隧道列表回 503，新增、修改、删除、启动都报这句（400）；穿透平台账户那边的
+// 新建、导入、连平台一起删回 503（见「穿透平台账户」那一节），概览的 tunnelsLocal 和「已有隧道」的 imported 为 null
 const LOAD_FAIL = {
   locked: {
     raw: "隧道配置文件 tunnels.json 读不出来（可能被别的程序占着，或者没有读取权限）。为了不盖掉原来的隧道和凭据，读出来之前不能添加、修改、删除或启动隧道：open D:\\MineDeck\\tunnels.json: The process cannot access the file because it is being used by another process.",
@@ -3038,7 +3041,7 @@ function handler(state, ui, portOf) {
     //     nextAddr：启动后过 addrDelay 毫秒拿到的公网地址）；tunnelsReset: true 隧道回到初始的两条（t2 是存着凭据的自定义 frps）；
     //     响应里的 lastTunnelPut 是上一次修改隧道的请求体（「清除凭据」带 clearCredential）
     //   tunnelsLoadFail: "locked" | "corrupt" 模拟 tunnels.json 在却没读出来（被占着 / 内容坏了，说法见 LOAD_FAIL）：
-    //     列表回 503，新增、修改、删除、启停、平台导入和创建都报那句；空串还原
+    //     列表回 503，新增、修改、删除、启停都报那句（400），穿透平台账户的新建、导入、连平台一起删回 503；空串还原
     //   ai: { reset: true 回到没配置, local: false 模拟局域网打开（只能看）, keyBroken, testFail, priceUpdated, 以及 preset/baseUrl/model/key 等直接写入 }
     //   gc（第四阶段）: { reset: true 回到初始数据, inst: { 名称: { whitelistOn, seen, log, settings… } } }；响应里的 gc.whitelistReq 是上一次一键开白名单加的人
     //   cp（第七阶段）: 见 cpMockState；响应里的 cp.installs 是点过几次安装、cp.lastDespawn 是上一次移除的请求体

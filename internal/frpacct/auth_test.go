@@ -24,7 +24,7 @@ func TestOpenFrpAuthorize(t *testing.T) {
 	if st.State != "pending" || st.PendingUntil == "" {
 		t.Fatalf("发起以后应是授权中：%+v", st)
 	}
-	time.Sleep(30 * time.Millisecond) // 让它空轮询几次（204）
+	waitUntil(t, "空轮询两次（204）", func() bool { return e.pollCount() >= 2 })
 	e.mu.Lock()
 	e.approved = fakeAuth
 	e.mu.Unlock()
@@ -71,7 +71,7 @@ func TestOpenFrpAuthorizeRejectsUnofficialURL(t *testing.T) {
 }
 
 // 授权结果晚到：用户已经取消、断开或者重新发起，拿到的 Authorization 不能存下来。
-// beforeAuthSave 在轮询拿到结果、写回之前调，这里在那一刻取消 / 断开 / 重新发起。
+// hooks.beforeAuthSave 在轮询拿到结果、写回之前调，这里在那一刻取消 / 断开 / 重新发起。
 func TestOpenFrpLateAuthDiscarded(t *testing.T) {
 	cases := map[string]func(e *env){
 		"取消":   func(e *env) { e.svc.CancelOpenFrpAuth() },
@@ -83,8 +83,7 @@ func TestOpenFrpLateAuthDiscarded(t *testing.T) {
 			e := newEnv(t)
 			var once sync.Once
 			hooked := make(chan struct{})
-			old := beforeAuthSave
-			beforeAuthSave = func() {
+			e.svc.hooks.beforeAuthSave = func() {
 				once.Do(func() {
 					e.mu.Lock()
 					e.approved = "" // 重新发起的那一次不会马上拿到结果
@@ -93,7 +92,6 @@ func TestOpenFrpLateAuthDiscarded(t *testing.T) {
 					close(hooked)
 				})
 			}
-			t.Cleanup(func() { beforeAuthSave = old })
 			if _, err := e.svc.AuthorizeOpenFrp(context.Background()); err != nil {
 				t.Fatal(err)
 			}
@@ -222,7 +220,7 @@ func TestOpenFrpPollBodyCode4xx(t *testing.T) {
 	if _, err := e2.svc.AuthorizeOpenFrp(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(100 * time.Millisecond)
+	waitUntil(t, "轮询两次", func() bool { return e2.hit("/argoAccess/pollLogin") >= 2 })
 	if st := e2.svc.PlatformStatus(OpenFrp); st.State != "pending" || e2.hit("/argoAccess/pollLogin") == 0 {
 		t.Fatalf("体里 code 429 应接着等：%+v（轮询 %d 次）", st, e2.hit("/argoAccess/pollLogin"))
 	}
@@ -230,13 +228,13 @@ func TestOpenFrpPollBodyCode4xx(t *testing.T) {
 
 // 发起授权没交给轮询就返回的路（请求失败、授权地址不是官方的），临时私钥返回前清零。
 func TestAuthKeyZeroedWhenNotHanded(t *testing.T) {
-	old := newAuthKey
-	t.Cleanup(func() { newAuthKey = old })
 	var last *[32]byte
-	newAuthKey = func() (*[32]byte, *[32]byte, error) {
-		pub, priv, err := old()
-		last = priv
-		return pub, priv, err
+	capture := func(e *env) {
+		e.svc.hooks.newAuthKey = func() (*[32]byte, *[32]byte, error) {
+			pub, priv, err := newAuthKey()
+			last = priv
+			return pub, priv, err
+		}
 	}
 	zero := func(k *[32]byte) bool { return *k == [32]byte{} }
 	for name, set := range map[string]func(e *env){
@@ -245,6 +243,7 @@ func TestAuthKeyZeroedWhenNotHanded(t *testing.T) {
 		"返回看不懂":     func(e *env) { e.reply["/argoAccess/requestLogin"] = "not json" },
 	} {
 		e := newEnv(t)
+		capture(e)
 		set(e)
 		last = nil
 		if _, err := e.svc.AuthorizeOpenFrp(context.Background()); err == nil {
@@ -256,6 +255,7 @@ func TestAuthKeyZeroedWhenNotHanded(t *testing.T) {
 	}
 	// 交给了轮询的：返回时还在用，不清
 	e := newEnv(t)
+	capture(e)
 	if _, err := e.svc.AuthorizeOpenFrp(context.Background()); err != nil {
 		t.Fatal(err)
 	}

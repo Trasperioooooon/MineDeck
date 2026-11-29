@@ -217,7 +217,7 @@ func TestCreateUncertainOutcomes(t *testing.T) {
 	ctx := context.Background()
 	t.Run("建好了取不回编号", func(t *testing.T) {
 		e := newEnv(t).connected()
-		e.svc.Nodes(ctx, OpenFrp, false) // 先把节点和用户信息取好
+		e.svc.Nodes(ctx, OpenFrp, false) // 界面先看过节点（新建时还会重新取）
 		e.status["/frp/api/getUserProxies"] = 502
 		_, err := e.svc.CreateTunnel(ctx, CreateRequest{Provider: OpenFrp, Node: 2, LocalPort: 25565})
 		op := onPlatform(t, err)

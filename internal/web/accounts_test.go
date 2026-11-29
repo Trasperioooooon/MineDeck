@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"minedeck/internal/ai"
 	"minedeck/internal/app"
 	"minedeck/internal/dl"
+	"minedeck/internal/errhint"
 	"minedeck/internal/frpacct"
 	"minedeck/internal/inst"
 	"minedeck/internal/ops/catalog"
@@ -165,5 +167,30 @@ func TestAccountCreateAlreadyOnPlatform(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), acctKey) {
 		t.Fatalf("响应里有访问密钥：%s", rec.Body)
+	}
+}
+
+type fieldsErr struct{ fields map[string]any }
+
+func (fieldsErr) Error() string                 { return "平台上已经建好了" }
+func (e fieldsErr) ErrorFields() map[string]any { return e.fields }
+func (fieldsErr) Hint() string                  { return "可在「已有隧道」里选用" }
+
+// writeErr：没有附加字段的错误，响应和以前一字不差；有附加字段的合进来，ok、error、hint 不被它们盖掉。
+func TestWriteErrFields(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{errors.New("隧道不存在"), `{"error":"隧道不存在","ok":false}` + "\n"},
+		{errhint.Wrap(errors.New("dial tcp: i/o timeout"), "请检查网络后重试"), `{"error":"dial tcp: i/o timeout","hint":"请检查网络后重试","ok":false}` + "\n"},
+		{fmt.Errorf("外层：%w", fieldsErr{map[string]any{"alreadyOnPlatform": map[string]any{"kind": "created"}, "ok": true, "error": "盖掉", "hint": "盖掉"}}),
+			`{"alreadyOnPlatform":{"kind":"created"},"error":"外层：平台上已经建好了","hint":"可在「已有隧道」里选用","ok":false}` + "\n"},
+	} {
+		rec := httptest.NewRecorder()
+		writeErr(rec, 500, c.err)
+		if rec.Code != 500 || rec.Body.String() != c.want || rec.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+			t.Errorf("%v → %d %q", c.err, rec.Code, rec.Body.String())
+		}
 	}
 }
