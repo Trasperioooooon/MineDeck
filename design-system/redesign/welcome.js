@@ -40,7 +40,7 @@
   const LOCS = {
     desktop: { dir: "C:\\Users\\steve\\Desktop", why: "桌面上的文件容易在整理时被移走或误删",
       tip: "桌面上会直接多出这几个文件夹，整理桌面时容易被一并移走或删除。" },
-    downloads: { dir: "C:\\Users\\steve\\Downloads", why: "「下载」文件夹常被定期清理",
+    downloads: { dir: "C:\\Users\\steve\\Downloads\\MineDeck-3.3.0", why: "「下载」文件夹常被定期清理",
       tip: "Windows 的存储感知和各类清理软件常会清空「下载」文件夹，服务器与备份可能被一并删除。" },
     documents: { dir: "C:\\Users\\steve\\Documents", why: "「文档」文件夹易与其他文件混放",
       tip: "「文档」文件夹常被同步或整体备份，体积较大的服务器文件会一并占用空间，也容易与其他文件混在一起。" },
