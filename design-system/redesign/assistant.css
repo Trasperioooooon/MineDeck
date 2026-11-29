@@ -400,7 +400,7 @@
 .as-acts.as-rf { flex-wrap: wrap; gap: 6px; }
 .as-rf .as-pill { padding: 0 12px; } /* 三颗在 320 宽的抽屉里也排得下一行（卡片里 252） */
 .as-rdn { padding: 0 10px 8px 32px; margin-top: -4px; font-size: 12px; line-height: 18px; }
-.as-tr:is(.rejected, .blocked, .canceled) .as-trh > .ico:first-child { color: var(--muted); }
+.as-tr:is(.rejected, .blocked, .canceled, .secret) .as-trh > .ico:first-child { color: var(--muted); } /* secret（11-29 晚加）：存放密钥与密码的文件，始终不读 */
 .as-meta > span { cursor: default; }
 .as-meta .warn { color: var(--warning-text); }
 
