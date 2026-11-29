@@ -236,6 +236,8 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"POST", "/api/adopt/scan", `{"dir":"C:\\"}`, 400, "不能选整个磁盘", nil},
 		{"POST", "/api/adopt/scan", `{}`, 400, "", nil},
 		{"POST", "/api/adopt", `{"dir":"relative","name":"x","core":"paper","mc":"1.21.4","launchTarget":"jar:server.jar"}`, 400, "请填完整的路径", nil},
+		{"GET", "/api/tasks", "", 200, "", nil},
+		{"GET", "/api/tasks", "", 200, "", []reqOpt{fromLAN}}, // 只读，局域网设备也能看
 		{"GET", "/api/tasks/t999", "", 404, "任务不存在", nil},
 		{"GET", ip + "/backups", "", 200, "", nil},
 		{"POST", ip + "/backups", "", 200, "", nil}, // 请求体可省略
@@ -325,8 +327,8 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		t.Errorf("GET /bg/x.png：HTTP %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 	seen["GET "+pattern("/bg/x.png")] = true
-	if n := len(seen); n != 47+1+7+2+1+3 { // 47 个旧接口 + /api/ops/log + 7 个 /api/ai/* + 接管已有服务器的 2 个 /api/adopt* + 导入待决处置 + 卸载便携 Java 和没建完文件夹的查看、删除
-		t.Errorf("覆盖了 %d 个接口，应为 61", n)
+	if n := len(seen); n != 47+1+7+2+1+3+1 { // 47 个旧接口 + /api/ops/log + 7 个 /api/ai/* + 接管已有服务器的 2 个 /api/adopt* + 导入待决处置 + 卸载便携 Java 和没建完文件夹的查看、删除 + 后台任务列表
+		t.Errorf("覆盖了 %d 个接口，应为 62", n)
 	}
 	if d := e.dials.list(); len(d) != 0 {
 		t.Errorf("只配了 Ollama，不该有任何对外连接：%v", d)
@@ -350,6 +352,46 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(app.ServersDir, "s1", "whitelist.json")); !strings.Contains(string(b), `"Steve"`) {
 		t.Errorf("白名单没写上：%s", b)
+	}
+}
+
+// 后台任务列表：一个任务都没有时 data 是 []（不是 null）；有了以后新建的在前，每项是列表摘要。
+func TestTaskListRoute(t *testing.T) {
+	e := newFullEnv(t)
+	type item struct {
+		ID    string `json:"id"`
+		Title string `json:"title"`
+		Kind  string `json:"kind"`
+		Ended bool   `json:"ended"`
+		Err   string `json:"error"`
+	}
+	get := func() (raw string, items []item) {
+		t.Helper()
+		var resp struct {
+			Data json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(e.call(t, "GET", "/api/tasks", "", 200).Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(resp.Data, &items); err != nil {
+			t.Fatal(err)
+		}
+		return string(resp.Data), items
+	}
+	if raw, _ := get(); raw != "[]" {
+		t.Fatalf("没有任务时 data 应是 []：%s", raw)
+	}
+	old, _ := e.mgr.Tasks.New("创建服务器 测试服（paper 1.21.4）", nil)
+	old.Fail(errors.New("下载失败"))
+	cur, _ := e.mgr.Tasks.New("导出交接包 生存服（vanilla 1.21.1）", []string{"收集清单"})
+	cur.SetKind("transfer-out")
+	raw, items := get()
+	if len(items) != 2 || items[0] != (item{ID: cur.ID(), Title: "导出交接包 生存服（vanilla 1.21.1）", Kind: "transfer-out"}) ||
+		items[1] != (item{ID: old.ID(), Title: "创建服务器 测试服（paper 1.21.4）", Ended: true, Err: "下载失败"}) {
+		t.Fatalf("任务列表：%s", raw)
+	}
+	if strings.Contains(raw, `"log"`) || strings.Contains(raw, `"steps"`) {
+		t.Fatalf("列表里不该带日志和步骤：%s", raw)
 	}
 }
 

@@ -95,6 +95,27 @@ function instPendingOf(state, name) {
   return state.instPending[name];
 }
 
+/* 任务列表里的一项（同 tasks.Summary）：从 taskList 里的快照取认出任务、看出状态的几样，不带步骤、日志和告警的内容；
+   没有的项不写。step、label 只在没结束时有；cancelled 只算结束了的，cancelling 只算没结束的；warnKinds 同一类只写一次 */
+function taskSummary(t) {
+  const s = { id: t.id, title: t.title || "" };
+  if (t.kind) s.kind = t.kind;
+  if (t.inst) s.inst = t.inst;
+  if (!t.ended) {
+    const run = (t.steps || []).find(x => x.status === "running");
+    if (run) s.step = run.name;
+    if (t.label) s.label = t.label;
+  }
+  s.ended = !!t.ended;
+  if (t.error) s.error = t.error;
+  if (t.ended && t.cancelled) s.cancelled = true;
+  if (!t.ended && t.cancelling) s.cancelling = true;
+  if ((t.pending || []).length) s.pendingCount = t.pending.length;
+  const kinds = [...new Set((t.warnings || []).map(w => w.kind))];
+  if (kinds.length) s.warnKinds = kinds;
+  return s;
+}
+
 /* 各台服务器用的端口（同 inst.PortsInUse：朋友连的那个，代理端是它自己配置里的；connectPort 设成 0 的代理端不算），except 那台不算 */
 function portsInUse(state, except) {
   return state.instances.filter(i => i.name !== except).map(i => ({ port: i.connectPort ?? i.port, instance: i.name, status: i.status }))
@@ -2657,6 +2678,7 @@ function handler(state, ui, portOf) {
     //   lanSet: 是否已设局域网访问密码；lanActive: 单独改「这次启动是否已监听在局域网上」（模拟改了开关还没重启）
     //   taskStage: 部署任务进行到第几步（0–4，4 = 完成），"error" = 第 2 步失败
     //   taskList: 后台任务快照数组；同时覆盖对应任务详情里的字段，模拟并行任务及离开期间完成的任务。
+    //     数组按建的先后排，GET /api/tasks 新建的在前、每项是列表摘要（见 taskSummary）
     //     带 canCancel 的可以点「取消」（POST /api/tasks/{id}/cancel）：先是 cancelling，再查两次就按「已取消」结束（cancelled、error 是那句中文、正在做的那一步 cancelled）
     //     失败以后半成品没清干净的带 cleanupFailed: true（同 tasks.Snapshot.CleanupFailed，error 后面接着「；清理半成品失败：…」）：
     //     只在单个任务的快照里，列表摘要不带（同真后端）
@@ -3116,6 +3138,8 @@ function handler(state, ui, portOf) {
       }
       // 地图导入、换回旧地图的任务（kind "world"）：按查询次数往前走，见 worldTask
       if (p.startsWith("/api/tasks/task-world-")) { const t = worldTask(state, seg[3]); return t ? ok(res, t) : err(res, 404, "任务不存在"); }
+      // 后台任务列表（同 GET /api/tasks，操作 task.list）：state.taskList 里的任务，新建的在前；一个都没有时是 []
+      if (p === "/api/tasks" && m === "GET") return ok(res, state.taskList.slice().reverse().map(taskSummary));
       // 取消（同 POST /api/tasks/{id}/cancel）：收下以后先是 cancelling，再查两次清理完，按「已取消」结束（同 tasks.EndCancelled）
       if (m === "POST" && seg[2] === "tasks" && seg[4] === "cancel") {
         const t = state.taskList.find(x => x.id === seg[3]);

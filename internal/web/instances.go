@@ -209,6 +209,11 @@ func (s *Server) handleTask(w http.ResponseWriter, r *http.Request) {
 	s.do(w, r, "task.get", args(map[string]any{"id": r.PathValue("id")}))
 }
 
+// handleListTasks 本次运行里的全部后台任务（列表摘要，新建的在前）：首页的「后台任务」一栏、刷新以后找回进度页用。
+func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
+	s.do(w, r, "task.list", nil)
+}
+
 // instOp 只带实例名的操作（停止、强杀）。
 func (s *Server) instOp(name string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) { s.do(w, r, name, instArg(r)) }

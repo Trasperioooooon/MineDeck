@@ -72,6 +72,9 @@ func TestPendingList(t *testing.T) {
 	if len(sn.Pending) != 2 || sn.Pending[0].Host != "files.example.net" || sn.Pending[1].ID != "p2" {
 		t.Fatalf("快照应逐项带出: %+v", sn.Pending)
 	}
+	if b, _ := json.Marshal(mg.List()); !strings.Contains(string(b), `"pendingCount":2`) || strings.Contains(string(b), "files.example.net") {
+		t.Fatalf("列表摘要只给条数，不带清单的内容: %s", b)
+	}
 	removed := tk.ResolvePending([]string{"p1", "p9"})
 	if len(removed) != 1 || removed[0].ID != "p1" {
 		t.Fatalf("只应移走存在的: %+v", removed)
@@ -137,6 +140,12 @@ func TestSetInst(t *testing.T) {
 	b, _ := json.Marshal(other.Snapshot())
 	if strings.Contains(string(b), `"inst"`) {
 		t.Fatalf("没设服务器的任务不该带 inst：%s", b)
+	}
+	if s := world.Summary(); s.Inst != "生存服" {
+		t.Fatalf("列表摘要里的 inst：%q", s.Inst)
+	}
+	if b, _ := json.Marshal(other.Summary()); strings.Contains(string(b), `"inst"`) {
+		t.Fatalf("没设服务器的任务，列表摘要里也不该带 inst：%s", b)
 	}
 }
 

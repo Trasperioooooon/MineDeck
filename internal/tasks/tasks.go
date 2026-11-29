@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -116,10 +117,33 @@ type Task struct {
 	netAt    time.Time // 最近一次的时间；零值表示之后已经有了新进度（或者还没出过问题）
 }
 
+// Summary 任务列表里的一项：只够认出是哪个任务、看出它眼下是什么状态（首页提示浮层的「后台任务」一栏、
+// 刷新或重开窗口以后找回进度页用）。步骤、日志、进度数字和告警的内容不在这里，要看按编号取 Snapshot。
+// 和 Snapshot 重名的字段意思一样。
+type Summary struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Kind  string `json:"kind,omitempty"`
+	Inst  string `json:"inst,omitempty"`
+	// Step 正在做的是哪一步，Label 这一步里正在下的那一项（ProgressFn 给的，可能是空的）：任务结束以后两个都没有
+	Step       string `json:"step,omitempty"`
+	Label      string `json:"label,omitempty"`
+	Ended      bool   `json:"ended"`
+	Err        string `json:"error,omitempty"`
+	Cancelled  bool   `json:"cancelled,omitempty"`
+	Cancelling bool   `json:"cancelling,omitempty"`
+	// PendingCount 待决文件还剩几个（Snapshot.Pending 的条数）
+	PendingCount int `json:"pendingCount,omitempty"`
+	// WarnKinds 结果里有哪几类告警（Warning.Kind，按加进来的先后，同一类只写一次）：界面据此决定已结束的任务要不要单独列出来，
+	// 和「没装上的文件」说同一件事的几类（cf-unresolved、import-pending）由界面自己并掉
+	WarnKinds []string `json:"warnKinds,omitempty"`
+}
+
 type Manager struct {
-	mu  sync.Mutex
-	seq int
-	m   map[string]*Task
+	mu    sync.Mutex
+	seq   int
+	m     map[string]*Task
+	order []*Task // 按建的先后，给 List 排序用（编号是字符串，t10 按字面排在 t2 前面）
 }
 
 func NewManager() *Manager { return &Manager{m: map[string]*Task{}} }
@@ -136,6 +160,7 @@ func (mg *Manager) New(title string, steps []string) (*Task, context.Context) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.cancel = cancel
 	mg.m[t.id] = t
+	mg.order = append(mg.order, t)
 	return t, ctx
 }
 
@@ -143,6 +168,19 @@ func (mg *Manager) Get(id string) *Task {
 	mg.mu.Lock()
 	defer mg.mu.Unlock()
 	return mg.m[id]
+}
+
+// List 本次运行里建过的全部任务（进行中、做完、失败、取消的都在），新建的在前。一个都没有时是空切片，不是 nil。
+// 先在管理器的锁里取出任务、放开锁，再逐个读任务自己的锁：不会和 Cancel（先管理器后任务）交叉等待。
+func (mg *Manager) List() []Summary {
+	mg.mu.Lock()
+	all := append([]*Task(nil), mg.order...)
+	mg.mu.Unlock()
+	out := make([]Summary, 0, len(all))
+	for i := len(all) - 1; i >= 0; i-- {
+		out = append(out, all[i].Summary())
+	}
+	return out
 }
 
 // EnableCancel 只给能清理半成品的任务开放取消；换图等有自己提交边界的任务不自动开放。
@@ -409,6 +447,33 @@ func (t *Task) EndCancelled(err error) {
 	t.err = err.Error()
 	t.appendLog(err.Error())
 	t.cancel()
+}
+
+// Summary 列表里这个任务的那一项（见 Summary 类型）。不拷日志和步骤清单，任务多、日志长时也便宜。
+func (t *Task) Summary() Summary {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s := Summary{
+		ID: t.id, Title: t.title, Kind: t.kind, Inst: t.inst,
+		Ended: t.ended, Err: t.err,
+		Cancelled: t.ended && t.endCancel, Cancelling: t.cancelled && !t.ended,
+		PendingCount: len(t.pending),
+	}
+	if !t.ended {
+		s.Label = t.label
+		for _, st := range t.steps {
+			if st.Status == "running" {
+				s.Step = st.Name
+				break
+			}
+		}
+	}
+	for _, w := range t.warnings {
+		if !slices.Contains(s.WarnKinds, w.Kind) {
+			s.WarnKinds = append(s.WarnKinds, w.Kind)
+		}
+	}
+	return s
 }
 
 func (t *Task) Snapshot() Snapshot {
