@@ -965,10 +965,13 @@ const PARTS = [
   { id: "toast", t: "提示", html: () => `<div class="rowx" style="width:1080px;justify-content:flex-start;margin-top:10px"><div class="pnl demo"><div class="col">`
       + `<h3>点一下出一条真的提示（草图专用）</h3><div class="btns">${btn("普通提示", "auto", 'data-toast="ok"')}${btn("报错提示", "auto", 'data-toast="err"')}${btn("带「撤销」", "auto", 'data-toast="undo"')}${btn("带「打开文件夹」", "auto", 'data-toast="open"')}${btn("连着来三条", "auto", 'data-toast="three"')}</div>`
       + `<div class="tg on" data-act="pin" style="margin-top:4px"><span class="sw"></span><div class="m"><div class="t">右上角那四条钉住不走（草图专用）</div></div></div>`
-      + `<div class="note">普通的 <b>3.5 秒</b>自己走，点一下就关。报错的、带按钮的停 <b>20 秒</b>（程序现在的数；MASTER 第 11 节写的是 8 秒），鼠标停在上面、或者「详情」开着时不走，移开以后至少再留 4 秒；`
-      + `报错的点一下是看「详情」。进来 0.22 秒从上面落下 8 像素，走 0.14 秒往右 16 像素淡掉，下面的 0.32 秒补上去。</div></div></div></div>` },
-  { id: "menu", t: "菜单", html: () => `<div class="cap" style="width:1079px"><span>服务器卡片的「···」：停着的、开着的（导出、删除灰掉，悬停看原因）两张的菜单开着；点「···」收起再打开看进出场，点「导出交接包…」「删除服务器…」接着弹对应的弹窗</span></div>`
-      + `<div class="lcs" style="margin-top:4px">${CARDS.map(bigCard).join("")}</div>` },
+      + `</div></div></div>` },
+  // 提示停多久（11-29 作者定照草图；原来写在页面上的说明字作者要删，挪到这里）：普通的 3.5 秒自己走，点一下就关。报错的、带按钮的停 20 秒（程序现在的数；
+  // MASTER 第 11 节写的是 8 秒），鼠标停在上面、或者「详情」开着时不走，移开以后至少再留 4 秒；报错的点一下是看「详情」。
+  // 进来 0.22 秒从上面落下 8 像素，走 0.14 秒往右 16 像素淡掉，下面的 0.32 秒补上去。
+  // 菜单：服务器卡片的「···」，停着的、开着的（导出、删除灰掉，点了说原因）两张的菜单开着；点「···」收起再打开看进出场，点「导出交接包…」「删除服务器…」接着弹对应的弹窗。
+  // 原来顶上一行这样的说明字，11-29 作者要删，挪到这里
+  { id: "menu", t: "菜单", html: () => `<div class="lcs" style="margin-top:4px">${CARDS.map(bigCard).join("")}</div>` },
   { id: "states", t: "三态", html: () => `<div class="rowx" style="gap:16px">`
       + `<div class="colx" style="gap:10px">${cap("加载 · 首页大卡和列表行的骨架", "", `<button class="ib" data-act="reload" title="再加载一次：骨架 0.9 秒后换成内容"><i data-ic="refresh"></i></button>`)}<div data-k="ld1">${skelCard()}</div>`
       + `<div class="pnl"><div class="col"><h3>游戏版本</h3><div data-k="ld2">${skelRows()}</div></div></div></div>`
