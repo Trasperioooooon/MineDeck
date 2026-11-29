@@ -2688,8 +2688,8 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       assert(!after.err && !after.toggle && after.summary.includes("条隧道"), "读出来以后应照常显示列表和「添加隧道」：" + JSON.stringify(after));
       assert(errors.length === 0, "页面报错：" + errors.slice(0, 2).join(" | "));
     } finally { await setLoad(""); await tunnelsFresh(); }
-  });
-
+  }); // 内网穿透页的用例到这里
+  // ==================== AI 伙伴 ====================
   await run("伙伴：「好友的客户端」写明整合包服务端还要装同一个整合包，复制给好友的说明里也有（测试报告第五轮）", async () => {
     try {
       await resetCP();
