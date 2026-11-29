@@ -28,6 +28,7 @@ func TestListStatesAndOrder(t *testing.T) {
 	done.StartStep(0)
 	done.ProgressFn("下载 purpur-1.21.4.jar")(10, 20)
 	done.Logf("服务器创建完成")
+	done.AddWarning(Warning{Title: "只有标题、没写类别"}) // 只有这种告警时没有 warnKinds
 	done.Finish("空岛")
 
 	failed, _ := mg.New("创建服务器 测试服（paper 1.21.4）", []string{"下载服务端核心"})
@@ -48,6 +49,7 @@ func TestListStatesAndOrder(t *testing.T) {
 	partial.AddWarning(Warning{Kind: "cf-unresolved", Title: "1 个文件需手动补装"})
 	partial.AddWarning(Warning{Kind: "import-pending", Title: "2 个文件待处理"})
 	partial.AddWarning(Warning{Kind: "cf-unresolved", Title: "同一类又来一条"})
+	partial.AddWarning(Warning{Title: "没写类别的一条"}) // 列表里不出现空串
 	partial.Finish("匠魂整合")
 
 	cancelling, _ := mg.New("导入服务端 空岛服务端", []string{"解压"})
@@ -93,7 +95,7 @@ func TestListStatesAndOrder(t *testing.T) {
 		t.Errorf("收下取消、还在清理：%+v", s)
 	}
 	if s := at(partial.ID()); !s.Ended || s.Err != "" || s.PendingCount != 2 || !slices.Equal(s.WarnKinds, []string{"cf-unresolved", "import-pending"}) {
-		t.Errorf("做完、有待决文件和告警（告警的类别同一类只写一次）：%+v", s)
+		t.Errorf("做完、有待决文件和告警（告警的类别同一类只写一次，没写类别的不算）：%+v", s)
 	}
 	if s := at(cancelled.ID()); !s.Ended || !s.Cancelled || s.Cancelling || s.Err != "已取消，没有创建服务器" {
 		t.Errorf("已取消：%+v", s)

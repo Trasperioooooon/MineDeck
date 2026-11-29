@@ -134,7 +134,8 @@ type Summary struct {
 	Cancelling bool   `json:"cancelling,omitempty"`
 	// PendingCount 待决文件还剩几个（Snapshot.Pending 的条数）
 	PendingCount int `json:"pendingCount,omitempty"`
-	// WarnKinds 结果里有哪几类告警（Warning.Kind，按加进来的先后，同一类只写一次）：界面据此决定已结束的任务要不要单独列出来，
+	// WarnKinds 结果里有哪几类告警（Warning.Kind，按加进来的先后，同一类只写一次；没写类别的告警不算进来，所以不会有空串）：
+	// 界面据此决定已结束的任务要不要单独列出来，
 	// 和「没装上的文件」说同一件事的几类（cf-unresolved、import-pending）由界面自己并掉
 	WarnKinds []string `json:"warnKinds,omitempty"`
 }
@@ -469,7 +470,7 @@ func (t *Task) Summary() Summary {
 		}
 	}
 	for _, w := range t.warnings {
-		if !slices.Contains(s.WarnKinds, w.Kind) {
+		if w.Kind != "" && !slices.Contains(s.WarnKinds, w.Kind) {
 			s.WarnKinds = append(s.WarnKinds, w.Kind)
 		}
 	}

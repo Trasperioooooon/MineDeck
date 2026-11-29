@@ -14,8 +14,9 @@ package main
 // 这里用反射读它实现类型里未导出的 browser 字段：这是唯一依赖库内部结构的一处，库改了结构时返回错误，窗口照常打开。
 //
 // 库里这些方法拿系统调用的 last-error 当结果，不看 COM 返回的 HRESULT；它的 GetIsStatusBarEnabled 还把 4 字节的 BOOL
-// 写进 1 字节的 Go bool。所以设完以后按 COM 虚函数表自己调 get_IsStatusBarEnabled 读回来核对（看 HRESULT，结果写进 4 字节的整数），
-// 读回来还开着就算没关掉。
+// 写进 1 字节的 Go bool。所以 PutIsStatusBarEnabled 的返回值不作数（不单凭它判成功，也不单凭它判失败），
+// 关没关掉只看设完以后按 COM 虚函数表自己调 get_IsStatusBarEnabled 读回来的结果（看 HRESULT，结果写进 4 字节的整数）：
+// 读回来是关的就是关掉了；读不出来，或者读回来还开着，就算没关掉。
 
 import (
 	"errors"
@@ -27,7 +28,7 @@ import (
 	"github.com/jchv/go-webview2/pkg/edge"
 )
 
-// disableStatusBar 关掉 WebView2 的链接状态栏，并读回来核对。出了任何问题都只返回错误、不往外抛 panic：
+// disableStatusBar 关掉 WebView2 的链接状态栏，成没成以读回来的结果为准（见文件开头）。出了任何问题都只返回错误、不往外抛 panic：
 // openWebView 开头的 recover 接到 panic 会退回浏览器模式，关不掉状态栏不值得这样。
 func disableStatusBar(w webview2.WebView) (err error) {
 	defer func() {
@@ -39,17 +40,15 @@ func disableStatusBar(w webview2.WebView) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := s.PutIsStatusBarEnabled(false); err != nil {
-		return fmt.Errorf("put_IsStatusBarEnabled 失败：%w", err)
-	}
+	putErr := s.PutIsStatusBarEnabled(false) // 不作数，只在没关掉时附进报错里
 	on, err := statusBarEnabled(s)
-	if err != nil {
-		return err
+	if err == nil && on {
+		err = errors.New("设置以后读回来仍是开着的")
 	}
-	if on {
-		return errors.New("设置以后读回来仍是开着的")
+	if err != nil && putErr != nil {
+		err = fmt.Errorf("%w（put_IsStatusBarEnabled 报的是：%v）", err, putErr)
 	}
-	return nil
+	return err
 }
 
 // webviewChromium 取出 go-webview2 窗口里面的 *edge.Chromium（实现类型未导出的 browser 字段）。
