@@ -8,6 +8,13 @@
 <script src="modrinth-sample.js"></script>
 <link rel="stylesheet" href="kit.css">
 <style>
+  /* 新建向导（玩法和核心 → 预装 → 配置服务器参数 → 配置联机与访问）。各步的来历写在脚本里各步前面的注释里。
+     11-29 加「在局域网列表中显示」（第四步「局域网 / 自建 frps」那张卡，局域网那块标题行右边的小开关，默认开）：
+       MineDeck 替服务器往局域网里发单人游戏「对局域网开放」用的那种广播，同一局域网（包括 Radmin、ZeroTier 这类虚拟局域网）里的人打开「多人游戏」，
+       在「局域网世界」里就看得到这台服务器，不用填地址；只在服务器运行时广播，传不出局域网，看到了能不能进照旧由白名单、正版验证管。
+       程序要做的：服务器开着时按约 1.5 秒一次往 224.0.2.60:4445 发 UDP「[MOTD]服务器简介[/MOTD][AD]端口[/AD]」，停服就停；每块网卡（含虚拟局域网的网卡）各发一份，
+       只从默认网卡发的话 Radmin、ZeroTier 那边收不到。开关存在每台服务器自己的配置里，向导里随表单一起交给后端（新建接口要加这一项）。
+       默认开是主会话替作者定的：局域网里本来就连得上这台服务器，列出来只是省得填地址。Radmin、ZeroTier 转不转发这种广播要实测。 */
   body { background: var(--bg); overflow-x: hidden; }
   .tb { height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 0 0 16px; position: sticky; top: 0; z-index: 5;
         background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(12px); }
@@ -460,6 +467,10 @@
   .lanp .lh .t { font-size: 13.5px; font-weight: 600; }
   .lanp .lh .tg { flex: none; gap: 10px; margin: 0; }
   .lanp .lh .tg .m { flex: none; }
+  /* 「在局域网列表中显示」（11-29）：局域网那块标题行的右边，不另占一行（左右两块的地址标签、大字、分隔线照旧对齐，左下角那句「未检测到虚拟局域网…」也不被挤）。
+     字比块标题轻一档（500），免得和「局域网」抢；开关在字的左边、只认开关本身（kit.js 第 8 条）。详情页「联机」、导入那页同一个样子 */
+  .lanp .lh .tg.lanl { margin-left: auto; }
+  .lanp .lh .tg.lanl .t { font-weight: 500; }
   .lanp .lbody { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-start; gap: 8px; padding-top: 56px; }
   .lanp .lb { font-size: 12.5px; color: var(--muted); font-weight: 500; }
   .bigaddr { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -1201,7 +1212,7 @@ function paintNext() {
 // 草图参数 &frps=set 表示设置里存过（示例同设置页：frp.example.com、7000、令牌已设置），不带就是没配置；这一步右上角的草图条「自建 frps」就地换，地址栏跟着改
 const LINK = { via: "lan", sakura: false, connecting: false, key: "", saveKey: true, pub: false, tab: { openfrp: "new", sakura: "new" }, filter: "all", q: "",
   show: { full: false, off: false, perm: false }, node: { openfrp: "", sakura: "" }, use: { openfrp: "", sakura: "" },
-  frpsOn: false, frps: { remote: "" }, names: [] };
+  frpsOn: false, frps: { remote: "" }, names: [], lanList: true };
 const FRPS_SET = { host: "frp.example.com", port: "7000" };
 let FRPS = new URLSearchParams(location.search).get("frps") === "set" ? FRPS_SET : null;
 const LAN_IP = "192.168.1.5";
@@ -1294,7 +1305,7 @@ const PLAT_TUNS = {
 };
 const nodesOf = k => k === "openfrp" ? OF_NODES : SK_NODES;
 // dis：拨不动的原因（空串是能拨）。11-29 作者定：条件没满足的键灰着也能点，点了拦一下（规范第九节）——拨不动时标 data-hold，点了在开关上弹出原因（kit.js 第 9 条），悬停也说原因
-const ltg = (key, t, tip, on = LINK[key], dis = "") => `<div class="tg sm${on ? " on" : ""}" data-ltg="${key}"${dis ? ` aria-disabled="true" data-hold="${esc(dis)}"` : ""} title="${esc(dis || tip)}"><div class="m"><div class="t">${t}</div></div><span class="sw"></span></div>`;
+const ltg = (key, t, tip, on = LINK[key], dis = "", cls = "") => `<div class="tg sm${cls ? " " + cls : ""}${on ? " on" : ""}" data-ltg="${key}"${dis ? ` aria-disabled="true" data-hold="${esc(dis)}"` : ""} title="${esc(dis || tip)}"><div class="m"><div class="t">${t}</div></div><span class="sw"></span></div>`;
 const nchip = n => `<span class="nchip" data-name="${esc(n)}">${esc(n)}<span class="nx" data-unname="${esc(n)}" title="移除"><i data-ic="x"></i></span></span>`;
 const shakeEl = el => el?.animate([{ transform: "none" }, { transform: "translateX(-6px)" }, { transform: "translateX(5px)" }, { transform: "translateX(-3px)" }, { transform: "none" }],
   { duration: 360, easing: "cubic-bezier(.3, .7, .2, 1)" });
@@ -1410,9 +1421,12 @@ const FRPS_OFF = "适用于自有 frps 服务端，点击开启";
 const FRPS_NONE = "需先在「设置 → 内网穿透」中填写自建 frps 的地址与端口";
 const FRPS_PROXY = "代理端端口需在首次启动生成配置文件后确定，启动后可在服务器的「联机」页开启自建 frps";
 const remoteOk = s => { s = s.trim(); return !s || (/^\d+$/.test(s) && +s >= 1 && +s <= 65535); }; // 公网端口：空着算对（用本地端口），填了要是 1～65535 的整数
+// 「在局域网列表中显示」（11-29 作者点头加的，默认开是主会话替作者定的）：见文件开头的注释。这里是表单的一项，点「创建服务器」时随表单一起交给后端。
+// 代理端照样显示（局域网列表里该出现的是代理本身）；在代理后面的子服这项应灰着、点了说原因，草图里认不出哪台是子服，留给程序
+const LAN_LIST_TIP = "服务器运行时，在局域网内广播本服务器（同单人游戏「对局域网开放」）。同一局域网及 Radmin、ZeroTier 等虚拟局域网中的玩家，可在「多人游戏」的「局域网世界」中直接看到本服务器，无需输入地址。广播不会传出局域网，能否加入仍由白名单与正版验证决定";
 function lanPage() {
   const proxy = isProxyCore(), on = LINK.frpsOn && !proxy && !!FRPS, fd = on ? "" : " tabindex=\"-1\"";
-  const lan = `<div class="lanp"><div class="lh"><i data-ic="wifi"></i><span class="t">局域网</span></div>`
+  const lan = `<div class="lanp"><div class="lh"><i data-ic="wifi"></i><span class="t">局域网</span>${ltg("lanList", "在局域网列表中显示", LAN_LIST_TIP, LINK.lanList, "", "lanl")}</div>`
     + `<div class="lbody"><span class="lb" title="同一局域网内的玩家在多人游戏中添加服务器时使用此地址">局域网联机地址</span>`
     + `<div class="bigaddr"><span class="mono">${LAN_IP}:${proxy ? "" : esc(SET.port)}</span>`
     + (proxy ? `<span class="unk" title="代理端监听端口写入自身配置文件，将于首次启动时生成">端口启动后才知道</span>`

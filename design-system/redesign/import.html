@@ -43,6 +43,33 @@
            下面世界、EULA、白名单和识别时注意到的。认不出核心或版本时那一样空着，没选没填不让往下走（描红、晃一下）。
        「一个值只说一次」：后面第三步能改的（内存、端口）第一步不写；同一块里列表的行和封面条不写同一样东西。
 
+     导入地图第一步「从启动器中查找」（11-29 作者点头加的；为了用 Radmin、ZeroTier、蓝盾这类虚拟局域网联机的人：房主其实开着单人存档点了「对局域网开放」，存档在启动器里）：
+       填路径那一行右边一颗键（40 高、圆角 10，样子同整合包的「本地来源文件夹」）。点了面板里就地换成「启动器中的存档」一栏（同空着 → 识别好，不另弹窗）：
+         上面一行列名（存档、游戏版本、最后游玩、大小），下面按来源分组，一行一个存档（图标是存档里的 icon.png，草图用 img/save-*.svg 占位；没有图标的用地图图标）：
+           「官方启动器」：自动列出 %APPDATA%\.minecraft\saves 里的存档（示例 C:\Users\steve\AppData\Roaming\.minecraft\saves）。
+             程序还可以读 launcher_profiles.json 里各个配置的 gameDir，改过游戏目录的也一起列（草图没画）。
+           HMCL、PCL 这类：.minecraft 跟着启动器放在各自的文件夹里，找不到固定位置，最下面一条「添加启动器文件夹…」选一次（草图里装作选了 D:\Games\HMCL\.minecraft，
+             再点一次是 D:\Games\PCL\.minecraft），以后记住（存在 MineDeck 的全局设置里），组名右边 × 移除（只是不再列出，不删文件，所以不弹确认）。
+             组名写启动器名：程序可以按 .minecraft 旁边的文件认 HMCL、PCL，认不出就写上一级文件夹的名字。选的是启动器所在的文件夹也行，程序往下找 .minecraft。
+             开了版本隔离的，versions\<版本名>\saves 里的存档也列出来，名字后面标版本文件夹名（「1.20.1-Forge」）。
+         存档版本比可用的最高版本还新（示例 26.3-snapshot-3，表里最新是 26.3-snapshot-2）、或者 level.dat 读不出来的，行灰着，悬停和点了都说原因（规范第九节，kit.js 第 9 条）。
+         点一个存档：同选了那个存档文件夹，「正在识别…」以后进识别好；封面条写「官方启动器 · 存档名」，下面一行是 saves 文件夹，头像换成存档的 icon.png，× 回到存档列表。
+           候选只有它一张，单人存档那条提示照常出（原玩家的背包要看进服账号）。名称、版本、难度、模式照这个存档填（同别的来源，见 applyMapPick）。
+         一个都没找到：一句「未找到存档」，下面写查了哪个文件夹、HMCL、PCL 要添加启动器文件夹；「添加启动器文件夹…」照样在最下面。
+         存档列表开着时点「下一步」：列表描红、晃一下，键上说「请选择一个存档」。
+       从别的设备（手机远程管理）打开时这颗键灰着，点了说原因（读不到这台电脑上的启动器文件夹）；正在上传、识别时也灰着，点了说「请稍候」。
+       草图参数：?flow=map&state=saves 直接打开存档列表；&saves=none 官方启动器里一个存档都没有；&lf=hmcl,pcl 已经记住的启动器文件夹；&remote=1 从别的设备打开。
+         地图那条路第一步时，左上角的切换条多「启动器存档」一个状态和「启动器：有存档 / 一个都没有」「打开方：本机 / 其他设备」两组，就地换。
+       要后端补的：列启动器存档的接口（读 level.dat 的 LevelName、Version.Name、LastPlayed，icon.png，文件夹大小），记住的启动器文件夹存进全局设置；
+         点了存档以后照「填路径」那条走 /api/world/scan（候选一张）。正开着游戏的存档（session.lock 被占着）要不要拦，见汇报。
+
+     「在局域网列表中显示」（11-29，第四步「局域网 / 自建 frps」那张卡里，局域网那块标题行右边的小开关，默认开；wizard.html、detail-net.js 同一个样子）：
+       MineDeck 替服务器往局域网里发单人游戏「对局域网开放」用的那种广播，同一局域网（包括 Radmin、ZeroTier 这类虚拟局域网）里的人打开「多人游戏」，
+       在「局域网世界」里就看得到这台服务器，不用填地址；只在服务器运行时广播，传不出局域网，看到了能不能进照旧由白名单、正版验证管。这里是表单的一项，随表单交给后端。
+       程序要做的：服务器开着时按约 1.5 秒一次往 224.0.2.60:4445 发 UDP「[MOTD]服务器简介[/MOTD][AD]端口[/AD]」，停服就停；每块网卡（含虚拟局域网的网卡）各发一份，
+       只从默认网卡发的话 Radmin、ZeroTier 那边收不到。开关存在每台服务器自己的配置里。默认开是主会话替作者定的：局域网里本来就连得上这台服务器，列出来只是省得填地址。
+       代理端照样显示（局域网列表里该出现的是代理本身）；在代理后面的子服应灰着、点了说原因，草图里认不出子服，留给程序。Radmin、ZeroTier 转不转发这种广播要实测。
+
      「选择核心」（只在地图那条路）：照抄向导第一步，改三处：
        版本列表里地图保存的那个版本标「地图」；比地图旧的版本灰掉、点不了（地图比服务器新时程序会拦，挪到这里直接不让选，悬停说原因）；
        代理端（Velocity、Waterfall）灰掉——没有世界，程序也不让用地图开代理端；版本列表里最新的都比地图旧的核心也灰掉（比如 1.20.4 的地图，
@@ -75,10 +102,11 @@
           11-29 作者定：难度和默认游戏模式照草图，直接按地图的填（程序要跟着改，去掉「按地图的填」那一步）。
           版本不在表里那一处也照草图：先挑比地图新的版本里最旧的那个，用「我已了解：地图会升级到 X」开关要人确认（程序要跟着改，不再让人自己挑）。
        8. 接管：程序里核心和版本是下拉加输入框，这里换成核心片加版本框（作用一样）；程序提交时才查的几项（名称、核心、版本、端口、EULA）分到了两步里拦。
-     没画的状态：现成服务端格式的整合包（正版验证、允许飞行沿用包里的，第四步那两项该灰掉）、代理端核心（接管、交接包）、从别的设备打开（地图只能传 ZIP、接管不能用）、
+     没画的状态：现成服务端格式的整合包（正版验证、允许飞行沿用包里的，第四步那两项该灰掉）、代理端核心（接管、交接包）、
+       从别的设备打开（地图只能传 ZIP、接管不能用；11-29 只画了地图那颗「从启动器中查找」灰着，填路径那一行、接管还没画）、
        MineDeck 管过的文件夹（接管时原来的名称、内存恢复）、极限模式的地图、端口被占的提示、1024×576 的最小窗口。
 
-     草图专用，定了就删：左上角的切换条（流程、第一步的状态），网址参数 ?flow=、?state=empty|busy|done|error、?v=cf（整合包：CurseForge 没配 Key）|unknown（接管：认不出核心）、?step=（直接到第几步，0 起），
+     草图专用，定了就删：左上角的切换条（流程、第一步的状态），网址参数 ?flow=、?state=empty|busy|done|error|saves（saves 只在地图那条路）、&saves=none、&lf=、&remote=1（见上面「从启动器中查找」）、?v=cf（整合包：CurseForge 没配 Key）|unknown（接管：认不出核心）、?step=（直接到第几步，0 起），
      还有给量尺寸的脚本用的 window.SKETCH.jump(flow, step, state, v)。数据全是假的：包名、地图名、文件名、路径是示例，玩家名用 steve、alex。
      下面先原样抄 wizard.html 的全部样式（11-26 a1c9b15 那一版），再接这一页自己的。
      =================================================================================================================== */
@@ -533,6 +561,9 @@
   .lanp .lh .t { font-size: 13.5px; font-weight: 600; }
   .lanp .lh .tg { flex: none; gap: 10px; margin: 0; }
   .lanp .lh .tg .m { flex: none; }
+  /* 「在局域网列表中显示」（11-29，同 wizard.html）：局域网那块标题行的右边，不另占一行；字比块标题轻一档 */
+  .lanp .lh .tg.lanl { margin-left: auto; }
+  .lanp .lh .tg.lanl .t { font-weight: 500; }
   .lanp .lbody { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-start; gap: 8px; padding-top: 56px; }
   .lanp .lb { font-size: 12.5px; color: var(--muted); font-weight: 500; }
   .bigaddr { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -886,6 +917,50 @@
   .mchk .tg .t { font-size: 13px; font-weight: 500; }
   .mchk .tg .t b { font-weight: 400; color: var(--warning-text); }
   .mchk.bad .tg .t, .mchk.bad .tg .t b { color: var(--danger-text); }
+  /* ---- 导入地图第一步：从启动器中查找（11-29）----
+     填路径那一行右边一颗键：40 高、圆角 10（离栏边 8，同心 18 − 8），样子同整合包那颗「本地来源文件夹」（输入框的底和细边、图标加字）。
+     从别的设备打开、正在上传或识别时灰着，点了在键上说原因（规范第九节，kit.js 第 9 条） */
+  .srow { flex: none; display: flex; gap: 8px; min-width: 0; }
+  .srow .prow { flex: 1; min-width: 0; }
+  .lfind { flex: none; height: 40px; box-sizing: border-box; border-radius: 10px; background: var(--field); border: 1px solid var(--border); padding: 0 14px 0 12px;
+           display: inline-flex; align-items: center; gap: 8px; font: inherit; font-size: 13px; font-weight: 500; color: var(--text); cursor: pointer; white-space: nowrap;
+           transition: border-color .2s, opacity .2s; }
+  .lfind:hover:not([aria-disabled="true"]), .lfind:focus-visible { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); outline: none; }
+  .lfind .ico { width: 15px; height: 15px; color: var(--muted); }
+  .lfind[aria-disabled="true"] { opacity: .45; cursor: default; }
+  /* 启动器里的存档：面板里就地换成一栏（同「识别好」的栏：圆角 18，行离栏边 8、圆角 10）。上面一行列名，下面按来源分组、一行一个存档（44 高，同核心那一列的行，
+     图标 32 离行边 6、圆角 4），最下面一条虚线「添加启动器文件夹…」（同第二步「拖入 .jar 文件」那条）。导入不了的行灰着，点了在行上说原因 */
+  .svcol h3 .cnt { font-family: var(--mono); font-weight: 400; color: var(--accent-text); }
+  .svcol h3 .ib { margin: -6px -2px -6px -6px; } /* 左边「返回」：28 见方，不把标题行撑高；和组名右边的 ×（移除）分开，免得两颗 × 摞在一列 */
+  .svbody { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .svh, .svr { display: grid; grid-template-columns: minmax(0, 1fr) 132px 104px 72px; column-gap: 12px; align-items: center; }
+  .svh { flex: none; height: 20px; padding: 0 12px 0 48px; margin-bottom: 2px; font-size: 12px; color: var(--faint); }
+  .svh > :last-child, .svr .sz { text-align: right; }
+  .sgrp { flex: none; display: flex; flex-direction: column; }
+  .sgrp + .sgrp { margin-top: 6px; }
+  .sgh { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 2px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); min-width: 0; }
+  .sgh .src { font-family: var(--mono); font-weight: 400; color: var(--faint); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sgh .sp { flex: 1; }
+  .sgrp.flash .sgh { color: var(--accent-text); transition: color .2s; }
+  .svr { height: 44px; padding: 0 12px 0 6px; border-radius: 10px; cursor: pointer; flex: none; font-size: 13px; outline: none; }
+  .svr:hover:not(.dis), .svr:focus-visible { background: var(--hover); }
+  .svr .nm { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .svr .nm b { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .svr .nm .tag { font-family: var(--mono); }
+  .svr .ic { width: 32px; height: 32px; border-radius: 4px; flex: none; display: grid; place-items: center; image-rendering: pixelated;
+             background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--muted); }
+  .svr .ic .ico { width: 16px; height: 16px; }
+  .svr .v, .svr .sz { font-family: var(--mono); font-size: 12.5px; }
+  .svr .t { font-size: 12.5px; color: var(--muted); }
+  .svr .f { color: var(--faint); }
+  .svr.dis { opacity: .45; cursor: default; }
+  .svr0 { height: 36px; display: flex; align-items: center; padding: 0 6px 0 48px; font-size: 12.5px; color: var(--faint); }
+  .svcol .drop { margin-top: 8px; }
+  .svcol .drop:focus-visible { outline: none; color: var(--text); border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
+  .svnone { flex: 1; min-height: 0; display: grid; place-items: center; }
+  .svnone .dzs .mono { font-size: 12px; }
+  /* 从启动器里点进来的存档：封面条的头像换成存档自己的 icon.png（没有的照旧用核心头像） */
+  .cov .svic { width: 44px; height: 44px; border-radius: 10px; display: block; image-rendering: pixelated; }
   .row.dis { opacity: .4; cursor: default; }
   .row.dis:hover { background: none; }
   .play.dis { opacity: .45; cursor: default; }
@@ -953,6 +1028,8 @@ window.EXTRA_ICONS = {
   winMin: '<path d="M4 8h8"/>', winMax: '<rect x="4" y="4" width="8" height="8" rx="1"/>', winClose: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
   // 这一页补的：接管时端口改了的那支笔（会改 server.properties）
   pencil: '<path d="M10.6 2.8l2.6 2.6-7.6 7.6-3.2.6.6-3.2z"/><path d="M9.2 4.2l2.6 2.6"/>',
+  // 11-29 补的：导入地图第一步「从启动器中查找」（一个圆角方块里一个播放三角，像启动器的图标）
+  launcher: '<rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2.6"/><path d="M6.6 5.6v4.8L10.4 8z"/>',
 };
 // 玩法四块（问题 U05 定的方向）：每块下面只列这一类的核心，推荐的预先选好
 const PLAYS = [
@@ -1450,7 +1527,7 @@ function checkSettings() {
 // 草图参数 &frps=set 表示设置里存过（示例同设置页：frp.example.com、7000、令牌已设置），不带就是没配置；这一步顶上的草图条「自建 frps」就地换，地址栏跟着改
 const LINK = { via: "lan", sakura: false, connecting: false, key: "", saveKey: true, pub: false, tab: { openfrp: "new", sakura: "new" }, filter: "all", q: "",
   show: { full: false, off: false, perm: false }, node: { openfrp: "", sakura: "" }, use: { openfrp: "", sakura: "" },
-  frpsOn: false, frps: { remote: "" }, names: [] };
+  frpsOn: false, frps: { remote: "" }, names: [], lanList: true };
 const FRPS_SET = { host: "frp.example.com", port: "7000" };
 let FRPS = new URLSearchParams(location.search).get("frps") === "set" ? FRPS_SET : null;
 const LAN_IP = "192.168.1.5";
@@ -1543,7 +1620,7 @@ const PLAT_TUNS = {
 };
 const nodesOf = k => k === "openfrp" ? OF_NODES : SK_NODES;
 // dis：拨不动的原因（空串是能拨）。11-29 作者定：条件没满足的键灰着也能点，点了拦一下（规范第九节）——拨不动时标 data-hold，点了在开关上弹出原因（kit.js 第 9 条），悬停也说原因
-const ltg = (key, t, tip, on = LINK[key], dis = "") => `<div class="tg sm${on ? " on" : ""}" data-ltg="${key}"${dis ? ` aria-disabled="true" data-hold="${esc(dis)}"` : ""} title="${esc(dis || tip)}"><div class="m"><div class="t">${t}</div></div><span class="sw"></span></div>`;
+const ltg = (key, t, tip, on = LINK[key], dis = "", cls = "") => `<div class="tg sm${cls ? " " + cls : ""}${on ? " on" : ""}" data-ltg="${key}"${dis ? ` aria-disabled="true" data-hold="${esc(dis)}"` : ""} title="${esc(dis || tip)}"><div class="m"><div class="t">${t}</div></div><span class="sw"></span></div>`;
 const nchip = n => `<span class="nchip" data-name="${esc(n)}">${esc(n)}<span class="nx" data-unname="${esc(n)}" title="移除"><i data-ic="x"></i></span></span>`;
 const shakeEl = el => el?.animate([{ transform: "none" }, { transform: "translateX(-6px)" }, { transform: "translateX(5px)" }, { transform: "translateX(-3px)" }, { transform: "none" }],
   { duration: 360, easing: "cubic-bezier(.3, .7, .2, 1)" });
@@ -1659,9 +1736,12 @@ const FRPS_OFF = "适用于自有 frps 服务端，点击开启";
 const FRPS_NONE = "需先在「设置 → 内网穿透」中填写自建 frps 的地址与端口";
 const FRPS_PROXY = "代理端端口需在首次启动生成配置文件后确定，启动后可在服务器的「联机」页开启自建 frps";
 const remoteOk = s => { s = s.trim(); return !s || (/^\d+$/.test(s) && +s >= 1 && +s <= 65535); }; // 公网端口：空着算对（用本地端口），填了要是 1～65535 的整数
+// 「在局域网列表中显示」（11-29 作者点头加的，默认开是主会话替作者定的）：见文件开头的注释。这里是表单的一项，点「创建服务器」「导入并创建」时随表单一起交给后端。
+// 代理端照样显示（局域网列表里该出现的是代理本身）；在代理后面的子服这项应灰着、点了说原因，草图里认不出哪台是子服，留给程序
+const LAN_LIST_TIP = "服务器运行时，在局域网内广播本服务器（同单人游戏「对局域网开放」）。同一局域网及 Radmin、ZeroTier 等虚拟局域网中的玩家，可在「多人游戏」的「局域网世界」中直接看到本服务器，无需输入地址。广播不会传出局域网，能否加入仍由白名单与正版验证决定";
 function lanPage() {
   const proxy = isProxyCore(), on = LINK.frpsOn && !proxy && !!FRPS, fd = on ? "" : " tabindex=\"-1\"";
-  const lan = `<div class="lanp"><div class="lh"><i data-ic="wifi"></i><span class="t">局域网</span></div>`
+  const lan = `<div class="lanp"><div class="lh"><i data-ic="wifi"></i><span class="t">局域网</span>${ltg("lanList", "在局域网列表中显示", LAN_LIST_TIP, LINK.lanList, "", "lanl")}</div>`
     + `<div class="lbody"><span class="lb" title="同一局域网内的玩家在多人游戏中添加服务器时使用此地址">局域网联机地址</span>`
     + `<div class="bigaddr"><span class="mono">${LAN_IP}:${proxy ? "" : esc(SET.port)}</span>`
     + (proxy ? `<span class="unk" title="代理端监听端口写入自身配置文件，将于首次启动时生成">端口启动后才知道</span>`
@@ -2376,7 +2456,44 @@ const AD_UNK = { dir: "D:\\MyServer", name: "MyServer", xmx: 4096, port: 25566, 
   targets: [{ file: "server-custom.jar", core: "", mc: "" }],
   notes: [["warn", "未识别到核心与版本，请手动选择核心并填写版本号", "未能识别服务端类型，请选择最接近的核心：插件服选 Paper，模组服按加载器选 Forge、NeoForge 或 Fabric；版本号请手动填写"]] };
 const AD = () => SRC.v === "unknown" ? AD_UNK : AD_OK;
-const MAPC = () => MAPSRC.cands[SRC.cand];
+// 地图从哪来：拖进来、选的、填路径的是 MAPSRC；从启动器里点了一个存档时是那一个存档（只有一张，见下面 pickSave）
+const mapSrc = () => SRC.save ? SRC.save.src : MAPSRC;
+const MAPC = () => mapSrc().cands[SRC.cand];
+
+// ---- 从启动器中查找（11-29 作者点头加的，见开头注释）----
+// 官方启动器的存档自动列出；HMCL、PCL 这类跟着启动器放的 .minecraft 要人选一次文件夹，以后记住（LF）。示例全是假的，用户名用 steve。
+// 每个存档的字段照 level.dat（LevelName、Version.Name、LastPlayed）、存档里的 icon.png（img/save-*.svg 是自己画的占位）、存档文件夹的大小；
+// iso 是开了版本隔离时所在的版本文件夹（versions\<版本名>\saves）；bad 是导入不了的原因（行灰着，点了在行上说原因）。
+// c 是点了以后识别出来的样子（补在 svCand 的默认值上，字段同 MAPSRC.cands）；单人存档都带程序原来那条「单人存档」提示（同 MAPSRC 第二张）
+const SP_NOTE = MAPSRC.cands[1].notes[0];
+const svCand = (s, root) => Object.assign({ id: s.id, name: s.name, root, ver: s.ver, size: s.size, layout: "旧版布局", layoutFull: "旧版布局（26.1 以前的原版）",
+  dims: [["主世界", 64]], missing: ["下界", "末地"], dps: [], rp: false, players: 1, readme: "", hints: [], diff: "normal", mode: "survival", core: "vanilla", notes: [SP_NOTE] }, s.c || {});
+const L_OFFICIAL = { key: "official", name: "官方启动器", dir: "C:\\Users\\steve\\AppData\\Roaming\\.minecraft\\saves", saves: [
+  { id: "o1", name: "我们的生存世界", ver: "1.21.4", played: "今天 21:40", size: "1.4 GB", icon: "plains", c: { dims: [["主世界", 412], ["下界", 38], ["末地", 6]], missing: [], players: 3 } },
+  { id: "o2", name: "新的世界", ver: "26.3-snapshot-3", played: "昨天 23:12", size: "12 MB", icon: "", bad: "该存档保存于 26.3-snapshot-3，高于目前可用的最高版本 26.3-snapshot-2，暂无法导入" },
+  { id: "o3", name: "空岛挑战", ver: "1.20.4", played: "11-24 22:31", size: "96 MB", icon: "island", c: { dps: ["skyblock_core"], diff: "easy" } },
+  { id: "o4", name: "创造测试", ver: "1.21.1", played: "11-20 18:05", size: "38 MB", icon: "", c: { diff: "peaceful", mode: "creative" } },
+  { id: "o5", name: "旧存档备份", ver: "", played: "2025-08-03", size: "640 MB", icon: "", bad: "无法读取该存档的 level.dat，文件可能已损坏或缺失" },
+] };
+// 「添加启动器文件夹…」草图里依次装作选了这两个（任务单给的 D:\Games\HMCL\.minecraft，再一个 PCL）
+const L_DIRS = [
+  { key: "hmcl", name: "HMCL", dir: "D:\\Games\\HMCL\\.minecraft", saves: [
+    { id: "h1", name: "机械动力生存", ver: "1.20.1", iso: "1.20.1-Forge", played: "11-26 20:15", size: "2.3 GB", icon: "cave",
+      c: { core: "forge", clues: ["forge"], dims: [["主世界", 230], ["下界", 21], ["末地", 2]], missing: [], players: 2 } },
+    { id: "h2", name: "原版生存", ver: "1.21.4", iso: "1.21.4", played: "10-02 19:48", size: "410 MB", icon: "snow", c: { dims: [["主世界", 120], ["下界", 9]], missing: ["末地"] } },
+    { id: "h3", name: "PVP 练习", ver: "1.20.4", played: "2025-12-30", size: "22 MB", icon: "", c: { mode: "adventure" } },
+  ] },
+  { key: "pcl", name: "PCL", dir: "D:\\Games\\PCL\\.minecraft", saves: [
+    { id: "p1", name: "红石实验室", ver: "1.21.1", iso: "1.21.1-Fabric", played: "11-18 22:07", size: "64 MB", icon: "", c: { core: "fabric", clues: ["fabric"], diff: "peaceful", mode: "creative" } },
+  ] },
+];
+// 草图参数：&saves=none 官方启动器里一个存档都没有；&remote=1 从别的设备打开；&lf=hmcl,pcl 已经记住的启动器文件夹（不带就是还没加过）
+let SAVES_NONE = QS.get("saves") === "none", REMOTE = QS.get("remote") === "1";
+let LF = (QS.get("lf") || "").split(",").filter((k, i, a) => L_DIRS.some(d => d.key === k) && a.indexOf(k) === i);
+const launchers = () => [...(SAVES_NONE ? [] : [L_OFFICIAL]), ...LF.map(k => L_DIRS.find(d => d.key === k))];
+// 存档在哪：官方启动器 <saves>\<名字>；别的 <.minecraft>\[versions\<版本>\]saves\<名字>。rel 是相对 .minecraft 的那一段（候选那一行的小字）
+const svRel = (L, s) => `${s.iso ? `versions\\${s.iso}\\` : ""}saves\\${s.name}`;
+const svPath = (L, s) => L.key === "official" ? `${L.dir}\\${s.name}` : `${L.dir}\\${svRel(L, s)}`;
 const ALL_CORES = ["vanilla", "paper", "purpur", "leaves", "folia", "fabric", "forge", "neoforge", "mohist", "banner", "velocity", "waterfall"];
 const playOf = k => Math.max(0, PLAYS.findIndex(p => p.cores.includes(k)));
 const fmtB = n => n >= 1024 ** 3 ? (n / 1024 ** 3).toFixed(1) + " GB" : n >= 1024 ** 2 ? (n / 1024 ** 2).toFixed(1) + " MB" : Math.round(n / 1024) + " KB";
@@ -2384,8 +2501,9 @@ const fmtB = n => n >= 1024 ** 3 ? (n / 1024 ** 3).toFixed(1) + " GB" : n >= 102
 const verKey = v => { const m = String(v).match(/^(\d+)\.(\d+)(?:\.(\d+))?(?:-snapshot-(\d+))?/); return m ? [+m[1], +m[2], +(m[3] || 0), m[4] != null ? -1000 + +m[4] : 0] : [0, 0, 0, 0]; };
 const cmpVer = (a, b) => { const x = verKey(a), y = verKey(b); for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
 
-// 第一步的状态：phase 是 empty / busy / done / error；busy 时 busy 是 up（上传）或 scan（识别）。v 是草图里的变体（cf、unknown）
-const freshSrc = () => ({ phase: "empty", busy: "", pct: 0, tok: 0, v: "", path: "", cand: 0, mapApplied: null, autoName: "", tgt: 0, lsrc: "", acore: "", amc: "", java: "0", ack: false, ackKey: "" });
+// 第一步的状态：phase 是 empty / busy / done / error，地图那条路还有 saves（启动器里的存档列表）；busy 时 busy 是 up（上传）或 scan（识别）。v 是草图里的变体（cf、unknown）
+// phase 多一种 saves：地图那条路点了「从启动器中查找」，面板里是启动器里的存档；save 是从那里点了的存档（{ L, s, src }），没有就是 null
+const freshSrc = () => ({ phase: "empty", busy: "", pct: 0, tok: 0, v: "", path: "", cand: 0, mapApplied: null, autoName: "", tgt: 0, lsrc: "", acore: "", amc: "", java: "0", ack: false, ackKey: "", save: null });
 let SRC = freshSrc();
 const SET0 = JSON.parse(JSON.stringify(SET)), LINK0 = JSON.parse(JSON.stringify(LINK));
 
@@ -2398,6 +2516,7 @@ STEPS = () => FLOW === "modpack" ? [SRCF.modpack.title, "配置服务器参数",
 function srcStep() { return `<div class="srcp${FLOW === "map" ? " tall" : ""}" id="srcp">${srcInner()}</div>`; }
 function srcInner() {
   if (SRC.phase === "done") return doneHTML();
+  if (SRC.phase === "saves") return savesHTML();
   const F = SRCF[FLOW], cls = SRC.phase === "busy" ? " busy" : SRC.phase === "error" ? " bad" : "";
   return `<div class="zone"><div class="dz${cls}" data-dz tabindex="0" role="button" aria-label="${esc(F.drop)}" title="${esc(F.tip)}"><div class="dzc" id="dzc">${dzInner()}</div></div>${prowHTML()}</div>`;
 }
@@ -2424,19 +2543,21 @@ function dzInner() {
 const srcFile = () => FLOW === "modpack" ? (SRC.v === "cf" ? PACK.cfFile : PACK.file) : FLOW === "map" ? MAPSRC.file : FLOW === "transfer" ? TP.file : AD().dir;
 const srcBytes = () => FLOW === "modpack" ? PACK.bytes : FLOW === "map" ? MAPSRC.bytes : TP.bytes;
 const upText = () => `已上传 ${fmtB(srcBytes() * SRC.pct / 100)} / ${fmtB(srcBytes())} · ${Math.floor(SRC.pct)}%`;
-// 地图、接管下面一行填路径（程序：这台电脑上的人可以选文件夹或填路径；别的设备上地图只能传 ZIP、接管不能用，草图没画那一种）
+// 地图、接管下面一行填路径（程序：这台电脑上的人可以选文件夹或填路径；别的设备上地图只能传 ZIP、接管不能用，填路径这一行草图没画那一种）。
+// 地图那一行右边多一颗「从启动器中查找」（11-29）
 function prowHTML() {
   const bad = SRC.phase === "error" && FLOW === "adopt" ? " bad" : "";
-  if (FLOW === "map") return `<label class="prow${bad}" id="prow"><input id="srcpath" spellcheck="false" autocomplete="off" value="${esc(SRC.path)}" aria-label="地图文件夹或 ZIP 文件的路径" placeholder="或输入本机文件夹或 ZIP 路径，如 D:\\Maps\\SkyCity">`
-    + `<button class="ib" data-src="browse" title="选择地图文件夹（包含 level.dat 的存档文件夹或其上一级文件夹）"><i data-ic="folder"></i></button><button class="ib" data-src="scan" title="识别"><i data-ic="search"></i></button></label>`;
+  if (FLOW === "map") return `<div class="srow"><label class="prow${bad}" id="prow"><input id="srcpath" spellcheck="false" autocomplete="off" value="${esc(SRC.path)}" aria-label="地图文件夹或 ZIP 文件的路径" placeholder="或输入本机文件夹或 ZIP 路径，如 D:\\Maps\\SkyCity">`
+    + `<button class="ib" data-src="browse" title="选择地图文件夹（包含 level.dat 的存档文件夹或其上一级文件夹）"><i data-ic="folder"></i></button><button class="ib" data-src="scan" title="识别"><i data-ic="search"></i></button></label>${lfindHTML()}</div>`;
   if (FLOW === "adopt") return `<label class="prow${bad}" id="prow"><input id="srcpath" spellcheck="false" autocomplete="off" value="${esc(SRC.path)}" aria-label="服务器文件夹路径" placeholder="或输入文件夹完整路径，如 D:\\MyServer">`
     + `<button class="ib" data-src="scan" title="识别"><i data-ic="search"></i></button></label>`;
   return "";
 }
 // 封面条：头像、名字、一行小字，右边「换一个」。cava、cn、cs 带 data-k，换的时候只换变了的那几样
-function covHTML(k, name, sub, again) {
+// ava：换掉头像的那一块（从启动器里点进来的存档用存档自己的 icon.png），不给就是核心头像
+function covHTML(k, name, sub, again, ava = "") {
   const c = MDPixel16.CORE_COLORS[k] || "#7a8aa0";
-  return `<div class="cov" style="--c:${c}"><span class="cava" data-k="ava"><span class="sav" style="--c:${c}">${MDPixel16.svg(k, 32)}</span></span>`
+  return `<div class="cov" style="--c:${c}"><span class="cava" data-k="ava">${ava || `<span class="sav" style="--c:${c}">${MDPixel16.svg(k, 32)}</span>`}</span>`
     + `<div class="ct"><div class="cn" data-k="cn">${name}</div><div class="cs" data-k="cs">${sub}</div></div>`
     + `<button class="ib" data-src="change" title="${again}"><i data-ic="x"></i></button></div>`;
 }
@@ -2463,14 +2584,17 @@ function modpackDone() {
 }
 
 // 地图：封面条（来源）+ 左栏候选（挑一张）+ 右栏这张地图里有什么，最下面要留意的
+// 从启动器里点进来的（11-29）：封面条写「启动器 · 存档名」，下面一行是存档所在的 saves 文件夹，头像换成存档的 icon.png；右边的 × 回到启动器的存档列表。
+// 左栏那一行也写着存档名（候选的名字取自 level.dat），和「封面条、列表行不写同一样东西」有出入：任务单要封面条写「来源 · 存档名」，照做了，交作者定
 function mapDone() {
-  const S = MAPSRC, fromPath = !!SRC.path;
-  const name = fromPath ? esc(SRC.path.split("\\").pop()) : m(S.file);
-  const sub = fromPath ? `文件夹 · ${m(SRC.path)}` : `压缩包 · ${fmtB(S.bytes)}`;
+  const S = mapSrc(), sv = SRC.save, fromPath = !!SRC.path && !sv;
+  const name = sv ? `${esc(sv.L.name)} · ${esc(sv.s.name)}` : fromPath ? esc(SRC.path.split("\\").pop()) : m(S.file);
+  const sub = sv ? m(svPath(sv.L, sv.s).replace(/\\[^\\]+$/, "")) : fromPath ? `文件夹 · ${m(SRC.path)}` : `压缩包 · ${fmtB(S.bytes)}`;
+  const ava = sv && sv.s.icon ? `<img class="svic" src="img/save-${sv.s.icon}.svg" alt="">` : "";
   const rows = S.cands.map((c, i) => `<div class="row cand${i === SRC.cand ? " on" : ""}${c.block ? " off" : ""}" data-cand="${i}"${c.block ? ` title="${esc(c.blockFull)}"` : ""}>`
     + `<span class="ci"><i data-ic="map"></i></span><div class="m"><div class="n">${esc(c.name)}</div><div class="s">${m(c.root)} · ${c.size}</div></div>`
     + (c.block ? `<span class="tag bad">无法导入</span>` : "") + `</div>`).join("");
-  return covHTML("vanilla", name, sub, "重新选择来源")
+  return covHTML("vanilla", name, sub, sv ? "重新选择存档" : "重新选择来源", ava)
     + `<div class="scols c2"><div class="col"><h3>地图<span class="cnt" style="font-family:var(--mono);color:var(--accent-text)">· ${S.cands.length}</span></h3>`
     + `<div class="lwrap"><div class="list" id="clist"><i class="hl"></i>${rows}</div><i class="thumb"></i></div></div>`
     + `<div class="col" id="mcol"><h3>地图详情</h3><div class="mdet" id="mdet" style="display:flex;flex-direction:column;flex:1;min-height:0">${mapDetInner()}</div></div></div>`;
@@ -2490,6 +2614,98 @@ function mapDetInner(c = MAPC()) {
     + `<dt>说明书</dt>${dd("rd", c.readme ? `${m(c.readme)}<button class="ib" data-src="readme" title="查看说明书（仅以纯文本显示，请勿随意访问其中链接）"><i data-ic="doc"></i></button>` : `<span class="f">无</span>`)}`
     + `<dt>不会导入</dt>${dd("hint", c.hints.length ? `<span title="位于地图同文件夹的附带文件，导入时将忽略">${c.hints.map(m).join("、")}</span>` : `<span class="f">无</span>`)}</dl>`
     + `<div class="notes" data-k="notes">${notes}</div>`;
+}
+
+// ---- 从启动器中查找（11-29）：填路径那一行右边的键、面板里的存档列表、添加和移除启动器文件夹、点一个存档 ----
+const LFIND_TIP = "列出官方启动器及已添加的启动器文件夹中的单人存档";
+const LFIND_REMOTE = "从其他设备访问时无法读取这台电脑上的启动器文件夹，请在运行 MineDeck 的电脑上操作";
+const LF_ADD_TIP = "选择 HMCL、PCL 等启动器的 .minecraft 文件夹或启动器所在的文件夹，添加后将记住并列出其中的存档；开启版本隔离时，各版本文件夹内的存档会一并列出";
+const LF_RM_TIP = "不再列出此文件夹中的存档（不会删除任何文件）";
+// 键为什么灰着：从别的设备打开时不能用；正在上传、识别时等一等（同主键的那句）。空串是能点
+const lfindWhy = () => REMOTE ? LFIND_REMOTE : SRC.phase === "busy" ? (SRC.busy === "up" ? "正在上传，请稍候" : "正在识别，请稍候") : "";
+const lfindHTML = () => { const why = lfindWhy();
+  return `<button class="lfind" id="lfind" data-src="launcher"${why ? ` aria-disabled="true" data-hold="${esc(why)}"` : ""} title="${esc(why || LFIND_TIP)}"><i data-ic="launcher"></i>从启动器中查找</button>`; };
+function paintLfind() {
+  const b = document.getElementById("lfind"); if (!b) return;
+  const why = lfindWhy();
+  if (why) { b.setAttribute("aria-disabled", "true"); b.dataset.hold = why; } else { b.removeAttribute("aria-disabled"); delete b.dataset.hold; }
+  setTipW(b, why || LFIND_TIP);
+}
+const svCount = () => launchers().reduce((a, L) => a + L.saves.length, 0);
+// 面板里一栏：标题行（左边 ← 回到空着），列名，按来源分组的存档；一个都没有时换成一句说清找了哪儿。最下面一条「添加启动器文件夹…」一直在
+function savesHTML() {
+  const n = svCount();
+  return `<div class="scols c1"><div class="col svcol"><h3><button class="ib" data-src="svclose" title="返回"><i data-ic="arrowLeft"></i></button>启动器中的存档<span class="cnt" id="svcnt">${n ? `· ${n}` : ""}</span></h3>`
+    + `<div class="svbody" id="svbody">${svBody()}</div>`
+    + `<div class="drop" data-src="lfadd" role="button" tabindex="0" title="${esc(LF_ADD_TIP)}"><i data-ic="plus"></i>添加启动器文件夹…</div></div></div>`;
+}
+const svBody = () => svCount()
+  ? `<div class="svh"><span>存档</span><span>游戏版本</span><span>最后游玩</span><span>大小</span></div>`
+    + `<div class="lwrap"><div class="list" id="svlist">${launchers().map(sgrpHTML).join("")}</div><i class="thumb"></i></div>`
+  : `<div class="svnone"><div class="dzc"><span class="dzi"><i data-ic="search"></i></span><b>未找到存档</b>`
+    + `<span class="dzs">已查找官方启动器的存档文件夹 <span class="mono">${esc(L_OFFICIAL.dir)}</span></span>`
+    + `<span class="dzs">使用 HMCL、PCL 等启动器时，请添加启动器文件夹</span></div></div>`;
+// 一组：组名（启动器名 + 文件夹），记住的文件夹右边一个 × 移除；下面一行一个存档。记住的文件夹里一个存档都没有时写一行淡字（草图里碰不到）
+const sgrpHTML = L => `<div class="sgrp" data-lf="${L.key}"><div class="sgh"><span>${esc(L.name)}</span><span class="src">${esc(L.dir)}</span><span class="sp"></span>`
+  + (L.key === "official" ? "" : `<button class="ib" data-src="lfrm" data-lf="${L.key}" title="${esc(LF_RM_TIP)}"><i data-ic="x"></i></button>`) + `</div>`
+  + (L.saves.length ? L.saves.map(s => svRow(L, s)).join("") : `<div class="svr0">该文件夹中未找到存档</div>`) + `</div>`;
+// 一行：图标（存档里的 icon.png，没有就是地图图标）、名字（开了版本隔离的后面标版本文件夹名）、游戏版本、最后游玩、大小。悬停是存档的完整路径；导入不了的灰着，悬停和点了都说原因
+function svRow(L, s) {
+  const ic = s.icon ? `<img class="ic" src="img/save-${s.icon}.svg" alt="">` : `<span class="ic"><i data-ic="map"></i></span>`;
+  const why = s.bad ? ` aria-disabled="true" data-hold="${esc(s.bad)}" title="${esc(s.bad)}"` : ` title="${esc(svPath(L, s))}"`;
+  return `<div class="svr${s.bad ? " dis" : ""}" data-sv="${s.id}" role="button" tabindex="0"${why}>`
+    + `<span class="nm">${ic}<b>${esc(s.name)}</b>${s.iso ? `<span class="tag plain" title="${esc(`版本隔离：该存档位于游戏版本「${s.iso}」的独立文件夹中`)}">${esc(s.iso)}</span>` : ""}</span>`
+    + `<span class="v">${s.ver ? esc(s.ver) : `<span class="f">—</span>`}</span><span class="t">${esc(s.played)}</span><span class="sz">${esc(s.size)}</span></div>`;
+}
+// 打开存档列表（空着时点键、识别好以后点封面条的 ×）：面板里就地换（同空着 → 识别好）
+function openSaves(dir = 1) {
+  if (REMOTE) return; // 键灰着时已被 kit.js 拦下；这里只防脚本点到
+  SRC = Object.assign(freshSrc(), { tok: SRC.tok + 1, phase: "saves" });
+  swapItems(document.getElementById("srcp"), srcInner(), dir, "Y", afterSrc);
+  paintSk(); paintNext();
+}
+// 点一个存档：同选了那个存档文件夹（「正在识别…」0.7 秒，再到识别好），候选只有它一张
+function pickSave(id) {
+  const L = launchers().find(x => x.saves.some(s => s.id === id)), s = L && L.saves.find(x => x.id === id);
+  if (!s || s.bad || SRC.phase !== "saves") return;
+  const tok = SRC.tok + 1;
+  SRC = Object.assign(freshSrc(), { tok, phase: "busy", busy: "scan", path: svPath(L, s), save: { L, s, src: { cands: [svCand(s, svRel(L, s))] } } });
+  swapItems(document.getElementById("srcp"), srcInner(), 1, "Y", afterSrc);
+  paintSk(); paintNext(); finishScan(tok);
+}
+function syncLf() { const q = new URLSearchParams(location.search); if (LF.length) q.set("lf", LF.join(",")); else q.delete("lf"); history.replaceState(null, "", "?" + q); }
+function paintSvCount() { const c = document.getElementById("svcnt"); if (c) { const n = svCount(); c.textContent = n ? `· ${n}` : ""; } }
+// 添加启动器文件夹（草图里不真弹选文件夹的窗口，依次装作选了 L_DIRS 里的）：新的一组加在最后，从下面淡进来（规范第七节「清单加减」），列表滚到底。
+// 原来一个都没有时，空着的那句换成列表。两个示例都加过以后再点：当作又选了已在列表里的文件夹，不重复添加，滚到那一组、组名闪一下
+function addLauncherDir() {
+  const d = L_DIRS.find(x => !LF.includes(x.key));
+  if (!d) {
+    const g = document.querySelector(`.sgrp[data-lf="${L_DIRS[0].key}"]`); if (!g) return;
+    g.scrollIntoView({ block: "nearest", behavior: "smooth" }); g.classList.add("flash"); setTimeout(() => g.classList.remove("flash"), 1200); return;
+  }
+  LF.push(d.key); syncLf(); paintSvCount();
+  const list = document.getElementById("svlist");
+  if (!list) { swapItems(document.getElementById("svbody"), svBody(), 1, "Y", () => { const w = document.querySelector("#svbody .lwrap"); if (w) scrollbar(w); }); return; }
+  list.insertAdjacentHTML("beforeend", sgrpHTML(d));
+  const g = list.lastElementChild; KIT.hydrate(g);
+  list.scrollTop = list.scrollHeight;
+  [...g.children].forEach((c, i) => c.animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, delay: i * 22, easing: "cubic-bezier(.2, .7, .2, 1)", fill: "backwards" }));
+  list.closest(".lwrap")._paint?.();
+}
+// 移除记住的文件夹（只是不再列出，不删文件，所以不弹确认）：那一组往右划 32 像素淡掉（0.18 秒）再收起（规范第七节「清单加减」）；拿掉以后一个存档都不剩就换成空着的那句
+function removeLauncherDir(k) {
+  const g = document.querySelector(`.sgrp[data-lf="${k}"]`);
+  if (!LF.includes(k) || g?.dataset.out) return;
+  LF = LF.filter(x => x !== k); syncLf(); paintSvCount();
+  if (!g) return;
+  if (!svCount()) { swapItems(document.getElementById("svbody"), svBody(), -1, "Y"); return; }
+  g.dataset.out = "1";
+  const h = g.offsetHeight, mt = getComputedStyle(g).marginTop;
+  g.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(32px)" }], { duration: 180, easing: "cubic-bezier(.4, 0, 1, 1)", fill: "forwards" }).onfinish = () => {
+    g.style.overflow = "hidden";
+    g.animate([{ height: h + "px", marginTop: mt }, { height: "0px", marginTop: "0px" }], { duration: 180, easing: "cubic-bezier(.4, 0, .2, 1)", fill: "forwards" })
+      .onfinish = () => { const w = g.closest(".lwrap"); g.remove(); w?._paint?.(); };
+  };
 }
 
 // 交接包：封面条（原名；核心、版本、文件）+ 左栏包里的情况 + 右栏模组清单 + 底部一条「只导入信得过的人给的包」
@@ -2844,6 +3060,7 @@ function goStep(n) {
 }
 // 第一步能不能往下走：要识别好；接管认不出核心时要选了核心、填了版本。不行就标出来、晃一下、写一句
 function checkSrc() {
+  if (SRC.phase === "saves") return false; // 启动器的存档列表开着：主键标了 data-hold，kit.js 已拦下（列表描红、晃一下、键上说「请选择一个存档」，见 paintNext）
   if (SRC.phase === "done") {
     if (FLOW !== "adopt" || (SRC.acore && SRC.amc.trim())) return true;
     let ok = true;
@@ -2867,6 +3084,7 @@ function nextWhy() {
   const nm = STEPS()[step];
   if (step === 0) {
     if (SRC.phase === "busy") return SRC.busy === "up" ? "正在上传，请稍候" : "正在识别，请稍候";
+    if (SRC.phase === "saves") return "请选择一个存档";
     if (SRC.phase !== "done") return SRCF[FLOW].need;
     if (FLOW === "adopt" && !SRC.acore) return SRC.amc.trim() ? "请选择核心" : "请选择核心并填写版本号";
     if (FLOW === "adopt" && !SRC.amc.trim()) return "请填写版本号";
@@ -2891,6 +3109,9 @@ function paintNext() {
   const b = document.getElementById("next"), why = nextWhy();
   if (why) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled");
   setTipW(b, why);
+  // 启动器的存档列表开着时（11-29）：没有能当场标红的框，交给 kit.js 第 9 条——列表描红、晃一下、光标落到第一个存档，键上弹出「请选择一个存档」
+  if (step === 0 && SRC.phase === "saves") { b.dataset.hold = why; b.dataset.holdTarget = "#svbody"; } else { delete b.dataset.hold; delete b.dataset.holdTarget; }
+  paintLfind();
 }
 document.getElementById("next").addEventListener("click", () => {
   if (stepping) return;
@@ -2917,7 +3138,7 @@ document.getElementById("back").addEventListener("click", () => {
   if (stepping) return;
   if (step > 0) { goStep(step - 1); return; }
   // 第一步再往回：回到向导第一步（草图里是另一页 wizard.html，带上配色这些参数）
-  const q = new URLSearchParams(location.search); ["flow", "state", "v", "step"].forEach(k => q.delete(k));
+  const q = new URLSearchParams(location.search); ["flow", "state", "v", "step", "saves", "remote", "lf"].forEach(k => q.delete(k));
   location.href = "wizard.html" + (q.toString() ? "?" + q : "");
 });
 let toastT = 0;
@@ -2933,6 +3154,7 @@ document.getElementById("page").addEventListener("click", e => {
   const a = e.target.closest("[data-src]");
   if (a) { srcAct(a.dataset.src, a); return; }
   if (e.target.closest("[data-dz]")) { if (SRC.phase !== "busy") startSrc(false); return; }
+  const sv = e.target.closest("[data-sv]"); if (sv) { pickSave(sv.dataset.sv); return; } // 导入不了的那几行标了 data-hold，kit.js 在这之前就拦下了
   const ca = e.target.closest("[data-cand]"); if (ca) { pickCand(+ca.dataset.cand); return; }
   const tg = e.target.closest("[data-tgt]"); if (tg) { pickTarget(+tg.dataset.tgt); return; }
   const ac = e.target.closest("[data-acore]"); if (ac) { pickACore(ac.dataset.acore); return; }
@@ -2942,7 +3164,11 @@ document.getElementById("page").addEventListener("click", e => {
 function srcAct(k, el) {
   if (k.startsWith("flow:")) { switchFlow(k.slice(5)); return; }
   if (k === "cancel") { resetSrc(); return; }
-  if (k === "change") { resetSrc(); return; }
+  if (k === "change") { if (FLOW === "map" && SRC.save) openSaves(-1); else resetSrc(); return; } // 从启动器里点进来的：× 回到启动器的存档列表
+  if (k === "launcher") { if (SRC.phase !== "busy") openSaves(1); return; } // 灰着（别的设备、正在上传或识别）时 kit.js 已拦下
+  if (k === "svclose") { resetSrc(); return; }
+  if (k === "lfadd") { addLauncherDir(); return; }
+  if (k === "lfrm") { removeLauncherDir(el.dataset.lf); return; }
   if (k === "browse") { const i = document.getElementById("srcpath"); i.value = SRC.path = MAPSRC.path; startSrc(true); return; } // 草图里不真弹选文件夹的窗口
   if (k === "scan") {
     const i = document.getElementById("srcpath"), v = i.value.trim();
@@ -2970,7 +3196,7 @@ function openReadme() {
 }
 // 挑一张地图：选中框滑过去，右栏只换变了的那几格；不能用的那张点不了（悬停说原因）
 function pickCand(i) {
-  const c = MAPSRC.cands[i]; if (c.block || i === SRC.cand) return;
+  const c = mapSrc().cands[i]; if (c.block || i === SRC.cand) return;
   const dir = i > SRC.cand ? 1 : -1; SRC.cand = i;
   const p0 = play; core = c.core; play = playOf(core); ver = mapVerFor(core); if (play !== p0) updateDots(); // 预选的核心换了一类，步数可能跟着变
   const list = document.getElementById("clist");
@@ -3020,6 +3246,8 @@ document.getElementById("page").addEventListener("input", e => {
 document.getElementById("page").addEventListener("keydown", e => {
   if (e.target.id === "srcpath" && e.key === "Enter" && !e.isComposing) { e.preventDefault(); srcAct("scan"); }
   if (e.target.matches?.("[data-dz]") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); if (SRC.phase !== "busy") startSrc(false); }
+  // 启动器的存档行、「添加启动器文件夹…」：键盘回车、空格同点一下（导入不了的行照样由 kit.js 拦下、说原因）
+  if (e.target.matches?.("[data-sv], .drop[data-src]") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.target.click(); }
 });
 // 拖文件进来：框整块换强调色；松手当作选了这个文件（草图里照样用示例数据）。接管只能选文件夹，不接拖放
 addEventListener("dragover", e => {
@@ -3053,7 +3281,7 @@ function jump(f, n = 0, st = "empty", v = "") {
   picked = []; addonNoun = ""; play = 1; core = "paper"; ver = DEF.paper;
   if (FLOW === "map") { play = 0; core = "vanilla"; ver = DEF.vanilla; } // 还没选地图时按最少的步数（原版没有预装那一步）画小点
   if (n > 0 || v) st = "done";
-  SRC.phase = ["empty", "busy", "done", "error"].includes(st) ? st : "empty";
+  SRC.phase = ["empty", "busy", "done", "error", ...(FLOW === "map" && !REMOTE ? ["saves"] : [])].includes(st) ? st : "empty"; // saves：启动器的存档列表（别的设备上打不开）
   if (SRC.phase === "busy") { SRC.busy = FLOW === "adopt" ? "scan" : "up"; SRC.pct = 52; if (FLOW === "adopt") SRC.path = AD().dir; }
   if (SRC.phase === "error" && FLOW === "adopt") SRC.path = AD().dir;
   if (SRC.phase === "done") { applyRecognized(); if (FLOW === "adopt") SRC.path = AD().dir; }
@@ -3071,9 +3299,13 @@ function paintSk() {
   const sk = document.getElementById("sk");
   const cur = SRC.v || SRC.phase;
   const states = [["empty", "空着"], ["busy", FLOW === "adopt" ? "识别中" : "上传中"], ["done", "识别好"], ["error", "出错"],
-    ...(FLOW === "modpack" ? [["cf", "CurseForge 没配 Key"]] : FLOW === "adopt" ? [["unknown", "认不出核心"]] : [])];
+    ...(FLOW === "modpack" ? [["cf", "CurseForge 没配 Key"]] : FLOW === "adopt" ? [["unknown", "认不出核心"]] : FLOW === "map" ? [["saves", "启动器存档"]] : [])];
+  // 地图那条路多两组（11-29）：启动器里有没有存档（&saves=none）、从哪打开（&remote=1）。就地换，地址栏跟着改
+  const opt = (g, k, n, on) => `<span data-sk="${g}:${k}" class="${on ? "on" : ""}">${n}</span>`;
+  const mapx = FLOW !== "map" ? "" : `<i class="sep"></i><span class="k">启动器</span>${opt("lsv", "some", "有存档", !SAVES_NONE)}${opt("lsv", "none", "一个都没有", SAVES_NONE)}`
+    + `<i class="sep"></i><span class="k">打开方</span>${opt("dev", "local", "本机", !REMOTE)}${opt("dev", "remote", "其他设备", REMOTE)}`;
   sk.innerHTML = `<span class="k">草图</span>` + Object.entries(FLOW_NAMES).map(([k, n]) => `<span data-sk="flow:${k}" class="${k === FLOW ? "on" : ""}">${n}</span>`).join("")
-    + `<span class="st"><i class="sep"></i>` + states.map(([k, n]) => `<span data-sk="st:${k}" class="${k === cur ? "on" : ""}">${n}</span>`).join("") + `</span>`
+    + `<span class="st"><i class="sep"></i>` + states.map(([k, n]) => `<span data-sk="st:${k}" class="${k === cur ? "on" : ""}">${n}</span>`).join("") + mapx + `</span>`
     + `<span class="fx"><i class="sep"></i><span class="k">自建 frps</span>` + [["none", "未配置"], ["set", "已配置"]].map(([k, n]) => `<span data-sk="frps:${k}" class="${(k === "set") === !!FRPS ? "on" : ""}">${n}</span>`).join("") + `</span>`;
 }
 document.getElementById("sk").addEventListener("click", e => {
@@ -3084,6 +3316,15 @@ document.getElementById("sk").addEventListener("click", e => {
     if ((v === "set") === !!FRPS) return;
     FRPS = v === "set" ? FRPS_SET : null; if (!FRPS) LINK.frpsOn = false;
     const q = new URLSearchParams(location.search); if (FRPS) q.set("frps", "set"); else q.delete("frps");
+    history.replaceState(null, "", "?" + q); render(); return;
+  }
+  if (k === "lsv" || k === "dev") { // 启动器里有没有存档、从哪打开（11-29）：就地重画这一步（不走 jump），地址栏跟着改；换到「其他设备」时存档列表关掉、回到空着
+    if (k === "lsv") { if ((v === "none") === SAVES_NONE) return; SAVES_NONE = v === "none"; }
+    else { if ((v === "remote") === REMOTE) return; REMOTE = v === "remote"; if (REMOTE && SRC.phase === "saves") SRC = Object.assign(freshSrc(), { tok: SRC.tok + 1 }); }
+    const q = new URLSearchParams(location.search);
+    if (SAVES_NONE) q.set("saves", "none"); else q.delete("saves");
+    if (REMOTE) q.set("remote", "1"); else q.delete("remote");
+    if (SRC.phase === "empty") q.delete("state");
     history.replaceState(null, "", "?" + q); render(); return;
   }
   if (v === "cf" || v === "unknown") jump(FLOW, 0, "done", v); else jump(FLOW, 0, v);

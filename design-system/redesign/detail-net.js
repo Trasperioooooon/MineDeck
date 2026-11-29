@@ -11,6 +11,12 @@
 //     下面一个「公网端口」框；框下面一行淡字写用的是哪个服务端，后面一颗齿轮去设置。没存过时开关灰着拨不动，框下面一句「尚未配置自建 frps」和「前往设置」。
 //     「保存并连接」照旧在右下角，只管开关和公网端口：第一次存之前开着就亮，存过以后公网端口改了才亮；公网端口填错（不是 1～65535 的整数）就地拦下。
 //     去设置走 ctx.go（经过外壳的离开前拦），地址带上配色参数和 frps，设置页看到的是同一个状态。
+//   · 11-29 加「在局域网列表中显示」（局域网那块标题行右边的小开关，默认开；向导第四步、导入那页同一个样子）：MineDeck 替服务器往局域网里发单人游戏
+//     「对局域网开放」用的那种广播，同一局域网（包括 Radmin、ZeroTier 这类虚拟局域网）里的人打开「多人游戏」，在「局域网世界」里就看得到它，不用填地址；
+//     只在服务器运行时广播，传不出局域网，看到了能不能进照旧由白名单、正版验证管。这一页拨了马上生效（同「跟随服务器启动」，不走保存键）。
+//     程序要做的：服务器开着时按约 1.5 秒一次往 224.0.2.60:4445 发 UDP「[MOTD]服务器简介[/MOTD][AD]端口[/AD]」，停服就停；每块网卡（含虚拟局域网的网卡）各发一份，
+//     只从默认网卡发的话 Radmin、ZeroTier 那边收不到。开关存在每台服务器自己的配置里。默认开是主会话替作者定的：局域网里本来就连得上这台服务器，列出来只是省得填地址。
+//     代理端照样显示（局域网列表里该出现的是代理本身）；在代理后面的子服应灰着、点了说原因，草图里认不出子服，留给程序。Radmin、ZeroTier 转不转发这种广播要实测。
 // 草图参数（左下角第二条「自建 frps」切换）：&frps=set 表示设置里存过（示例同设置页：frp.example.com、7000、令牌已设置）；不带就是没配置。
 // 平台账户、节点、平台上的隧道、公网地址都是假的（节点名照两家官网抄，同向导）；Paper 那台有一条 OpenFrp 的游戏隧道，和页头的地址对得上。
 (() => {
@@ -74,7 +80,8 @@ function net() {
     const st = C.st, paper = k === "paper";
     NETS[k] = {
       // 自建 frps：服务端（地址、端口、令牌）从设置里读（FRPS()），这里只记开关和公网端口；saved 是上次点「保存」时的公网端口，fbad 是公网端口填错被拦着
-      via: paper ? "openfrp" : "lan", vlan: 0, frpsOn: false, frps: { remote: "", saved: "", fbad: false }, frpsSaved: false,
+      // lanList：「在局域网列表中显示」，默认开（11-29，见文件开头）
+      via: paper ? "openfrp" : "lan", vlan: 0, lanList: true, frpsOn: false, frps: { remote: "", saved: "", fbad: false }, frpsSaved: false,
       sakura: false, connecting: false, key: "", saveKey: true, tab: { openfrp: "new", sakura: "new" }, filter: "all", q: "", show: { full: false, off: false, perm: false },
       pick: { openfrp: "", sakura: "" }, use: { openfrp: "", sakura: "" }, swap: false, busy: false,
       // Paper 这台：一条 OpenFrp 的游戏隧道（和页头的地址对得上），装了 Simple Voice Chat、语音隧道还没建
@@ -138,9 +145,11 @@ function frpsSrv() {
   return `<div class="fsrv" title="在「设置 → 内网穿透」中修改"><span class="t">frps 服务端：<span class="mono">${esc(cfg.host)}:${esc(cfg.port)}</span></span>`
     + ib("tosettings", "gear", "前往「设置 → 内网穿透」") + `</div>`;
 }
+// 「在局域网列表中显示」的悬停（同向导、导入）。代理端照样显示；在代理后面的子服应灰着、点了说原因，草图里认不出子服，留给程序
+const LAN_LIST_TIP = "服务器运行时，在局域网内广播本服务器（同单人游戏「对局域网开放」）。同一局域网及 Radmin、ZeroTier 等虚拟局域网中的玩家，可在「多人游戏」的「局域网世界」中直接看到本服务器，无需输入地址。广播不会传出局域网，能否加入仍由白名单与正版验证决定";
 function lanPage() {
   const N = net(), cfg = FRPS(), on = N.frpsOn && !!cfg, fd = on ? "" : ` tabindex="-1"`;
-  const lan = `<div class="lanp"><div class="lh"><i data-ic="wifi"></i><span class="t">局域网</span></div>`
+  const lan = `<div class="lanp"><div class="lh"><i data-ic="wifi"></i><span class="t">局域网</span>${ntg("lanList", "在局域网列表中显示", N.lanList, LAN_LIST_TIP, "lanl")}</div>`
     + `<div class="lbody"><span class="lb" title="同一局域网内的玩家在多人游戏中添加服务器时使用此地址">局域网联机地址</span>`
     + `<div class="bigaddr"><span class="mono">${LAN_IP}:${PORT()}</span>${ib("copy", "copy", "复制", ` data-copy="${LAN_IP}:${PORT()}"`)}</div>`
     + `<div class="vlan"><div class="vlh"><span class="lb" title="已启动并加入同一虚拟局域网（如 Radmin VPN、ZeroTier）时，使用对应地址联机；MineDeck 仅自动列出本机网卡地址">虚拟局域网</span>`
@@ -476,6 +485,8 @@ document.addEventListener("click", e => {
       paintSave(); // 公网端口是选填的，打开时不把光标塞进去
       return;
     }
+    // 「在局域网列表中显示」：拨了马上生效（同「跟随服务器启动」，不走右下角的保存）；服务器开着时随即开始或停止广播
+    if (key === "lanList") { N.lanList = !N.lanList; tgl.classList.toggle("on", N.lanList); tgl.setAttribute("aria-checked", N.lanList); return; }
     if (key === "follow") { const w = tgl.closest(".tunp").dataset.tun, t = w === "voice" ? N.voice : N.game; t.follow = !t.follow; tgl.classList.toggle("on", t.follow); tgl.setAttribute("aria-checked", t.follow); return; }
     if (key === "saveKey") { N.saveKey = !N.saveKey; tgl.classList.toggle("on", N.saveKey); tgl.setAttribute("aria-checked", N.saveKey); return; }
     return;
