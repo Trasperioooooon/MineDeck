@@ -3,8 +3,12 @@
 //   进行中、下载慢、连不上停在 m 标记那里；失败在 fail 标记那里出错；取消在 cancel 标记那里收下取消；完成、部分完成跑到底。
 //   ?play=1 不是直接画出来，而是从第一步起照这份过程一样一样往下走，走到这个 st 的结尾（失败就在那一步出错，下载慢就在那里卡一会儿再接着走）。
 // 页面骨架只建一次（build），之后每一处一个小函数（paintHead、paintSteps、paintProg……），只改变了的那一处。
+// 接管分两种（作者 11-29 定，import.html 第一步「放在」）：&place=copy（默认，不带也是）复制一份再接管，多第一步「复制服务器文件」、能取消；
+//   &place=inplace 在原位置接管，同原来（不能取消）。复制那一套见 KINDS 后面的 Object.assign(KINDS.adopt, …)。
 (() => {
   const QS = new URLSearchParams(location.search);
+  // 接管放在哪（作者 11-29 定，import.html 第一步「放在」带过来）：不带或 place=copy 是复制一份再接管（默认），place=inplace 是在原位置接管
+  const PLACE = QS.get("place") === "inplace" ? "inplace" : "copy";
   const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const IN = "cubic-bezier(.4, 0, 1, 1)", OUT = "cubic-bezier(.2, .7, .2, 1)", SLIDE = "cubic-bezier(.3, .7, .2, 1)", SINK = "cubic-bezier(.4, 0, .2, 1)";
@@ -40,6 +44,7 @@
     export: "要打包的文件较多或体积较大时，打包耗时较长，请耐心等待。",
     map: "地图文件较多或体积较大时，复制至暂存区耗时较长，请耐心等待。",
     adopt: "服务器文件夹中的文件较多时，检查与登记耗时较长，请耐心等待。",
+    adoptCopy: "服务器文件较多或体积较大时，复制耗时较长，请耐心等待。", // 接管选了复制、卡在「复制服务器文件」（11-29）
     import: "交接包中的文件较多或体积较大时，解包耗时较长，请耐心等待。",
     "": "当前步骤耗时较长，请耐心等待。",
   };
@@ -276,14 +281,44 @@
   var LOG4J_TITLE = "log4shell 防护未生效：此 1.16.5 服务器未应用 Mojang 官方日志配置";
   var LOG4J_NOTE = "服务器文件夹中已存在非官方的 log4j2_112-116.xml，MineDeck 未覆盖也未自动引用。如需使用官方配置，请重命名或移走该文件后重启 MineDeck；如需使用自定义配置，请在「设置 → 启动与内存」添加 -Dlog4j.configurationFile=log4j2_112-116.xml。";
   Object.assign(KINDS.adopt.partial.warnings[0], { title: LOG4J_TITLE, note: LOG4J_NOTE });
+  // 接管选了「复制到 MineDeck 的服务器文件夹」（作者 11-29 定的默认；&place=inplace 是原位接管，即上面 KINDS.adopt 原来那一套）：
+  // 多第一步「复制服务器文件」，带已复制 / 总大小（同导出的「已打包 N 个文件」，括号里那半句写在进度上）；整个过程能取消，确认框写清只删已复制的部分；
+  // 之后的检查、登记都在副本里做。做完标题下面一句提醒原文件夹还在、和这台互不相干（整句进悬停）。
+  // 副本的文件夹名照新建的规矩：名称「怀旧服」里没有英文字母和数字，按创建时间起名（同 import.html 第二步的存储路径）
+  const COPY_DIR = "MineDeck\\servers\\server-20261129-213012";
+  if (PLACE === "copy") Object.assign(KINDS.adopt, {
+    cancel: true,
+    T: { title: "正在接管服务器", sub: "正在复制服务器文件并准备 Java，原文件夹保持不变。", done: "服务器已接管", doneSub: "已复制至服务器存放文件夹并添加至 MineDeck，可直接启动和管理",
+      fail: "服务器接管失败", cx: "已取消接管", cxBtn: "取消接管", cxSub: "已删除已复制的部分，原文件夹保持不变。",
+      failHint: "已清理复制的文件，原文件夹未被改动，可重试。", go: "完成，进入控制台" },
+    ask: { title: s => `取消接管<span class="nw">「${esc(s.name)}」？</span>`, body: "将删除已复制的部分，原文件夹不受影响。", keep: "继续接管" },
+    steps: ["复制服务器文件", "检查服务器文件夹", "准备 Java 运行时", "登记到 MineDeck"], cxText: "已取消，已删除复制的文件，原文件夹未改动",
+    doneLine: { text: "原文件夹仍保留，与接管后的服务器互不相干",
+      tip: "原文件夹未做任何改动。原来的开服工具若继续运行它，两边是两台互不相干的服务器：存档、配置与玩家数据各自独立，互不同步。" },
+    coverTip: `原文件夹；副本存放于 ${COPY_DIR}`,
+    ops: (s, st) => [
+      { s: 0 }, { l: "原文件夹：D:\\MC\\怀旧服（2.1 GB，3846 个文件）" }, { l: `复制到：${COPY_DIR}` },
+      { m: "cancel", f: .45 }, { m: "run", f: .58 }, { m: "slow", f: .41 }, { p: "复制服务器文件（已复制 {n} 个文件）", b: 2.1 * 1024 * MB, files: 3846 },
+      { l: "已复制 3846 个文件（2.1 GB），原文件夹未改动" },
+      { s: 1 }, { l: `服务器文件夹：${COPY_DIR}` }, { l: "启动方式：paper-1.16.5-794.jar" },
+      { s: 2 }, { l: "MC 1.16.5 需要 Java 8（来自官方元数据）" }, { l: "需要 Java 8，开始下载便携式运行时（不影响系统环境）" },
+      { l: "按 Adoptium 公布的 SHA-256 从清华镜像下载 OpenJDK8U-jdk_x64_windows_hotspot_8u432b06.zip" },
+      { m: "fail", f: .58 }, { p: "下载 Java 8", b: 102.3 * MB }, { l: "Java 就绪：MineDeck\\runtimes\\java\\jdk8u432-b06\\bin\\java.exe" },
+      { s: 3 }, st === "partial" ? { l: "⚠ " + LOG4J_TITLE + "。" + LOG4J_NOTE } : { l: "已启用 log4shell 漏洞缓解（Mojang 官方方案，log4j2_112-116.xml）" },
+      { l: "已写入 eula.txt（已在上一步同意 Minecraft EULA）" }, { l: "接管完成 ✔ 原文件夹 D:\\MC\\怀旧服 未做任何改动" },
+    ],
+    fail: { pre: ["清华镜像下载失败（读取超时），切换至 Adoptium 官方源"], err: "多次尝试后仍下载失败（github.com: 读取超时；objects.githubusercontent.com: 读取超时）", hint: NET_HINT,
+      leftover: `remove ${COPY_DIR}\\world\\session.lock: The process cannot access the file because it is being used by another process.` },
+  });
   // 并进「没装上的文件」那一块的两条告警（同一件事程序说了三遍：「N 个文件需手动补装」「N 个文件待处理」和处理面板），说明进那一格分段的悬停
   const PEND_TIP = "这些文件无法自动下载，需逐项选择处理方式：用本地文件代替、跳过，或在确认第三方站点可信后下载。已跳过的文件后续仍可在服务器详情页处理。";
   const ACT = { skip: "跳过", local: "用本地文件代替", trust: "信任站点并下载" };
 
   // ================= 草图参数 =================
-  // 每种任务哪几种状态程序里真会出现：取消只有新建、导入整合包、导入服务端（程序里有取消键）和换地图（取消键在换地图那页，这页上只看得到结果）；
+  // 每种任务哪几种状态程序里真会出现：取消只有新建、导入整合包、导入服务端（程序里有取消键）和换地图（取消键在换地图那页，这页上只看得到结果），
+  // 加上复制一份再接管（11-29，取消只删复制的那份；原位接管照旧不能取消）；
   // 部分完成只有导入整合包（没装上的文件）、接管（log4j）、导入服务端（版本号、JVM 参数）、待装清单（没下载成的）。切不出来的组合在切换条上灰掉，硬写进地址时落到「进行中」
-  const CAN_CX = ["create", "pack", "server", "map"], CAN_PART = ["pack", "adopt", "server", "cart"];
+  const CAN_CX = ["create", "pack", "server", "map", ...(PLACE === "copy" ? ["adopt"] : [])], CAN_PART = ["pack", "adopt", "server", "cart"];
   const NET_SLOW = ["create", "import"]; // 只有下载服务端核心（inst.fetchToInstance，导入交接包经 FetchArtifact 也走它）和 Forge 安装器报 NetRetry；这两种的「慢」停在下核心那里，别的卡住只会是「多久没有新进度」
   const STATES = { running: "进行中", slow: "慢", done: "完成", failed: "失败", cancelled: "取消", partial: "部分", lost: "连不上", gone: "不存在" };
   const legal = (k, s) => s === "cancelled" ? CAN_CX.includes(k) : s === "partial" ? CAN_PART.includes(k) : true;
@@ -351,7 +386,7 @@
   const V = {}; // 已经画在页面上的样子（每一处比较这个，变了才动）
   const coverSub = (T) => {
     const s = T.srv, K = T.K, base = `${esc(s.label)} · <span class="mono">${esc(s.mc)}</span>`;
-    if (T.kind === "adopt") return `${base} · <span class="mono">${esc(s.dir)}</span>`;
+    if (T.kind === "adopt") return `${base} · <span class="mono"${K.coverTip ? ` title="${esc(K.coverTip)}"` : ""}>${esc(s.dir)}</span>`; // 复制时悬停说副本在哪（11-29）
     if (T.kind === "import") return `${base} · <span class="mono">${esc(s.pack)}</span>`;
     if (T.kind === "server") return `${base} · <span class="mono">${esc(s.zip)}</span>`;
     return K.cover ? `${base} · ${esc(K.cover)}` : base;
@@ -408,6 +443,8 @@
     if (T.kind === "export") return `<span><span class="mono">${esc(T.result)}</span><button type="button" class="tk2-ib" data-act="copypath" title="复制路径">${icon("copy")}</button>`
       + (LOCAL ? `<button type="button" class="tk2-ib" data-act="opendir" title="打开所在文件夹">${icon("folder")}</button>` : "") + `</span>`;
     if (T.kind === "map") return esc(T.result);
+    // 复制一份再接管做完（11-29）：原文件夹还在、和这台互不相干（原来的开服工具接着开它时会以为两边同步），一句短的，整句进悬停
+    if (K.doneLine) return `<span title="${esc(K.doneLine.tip)}">${esc(K.doneLine.text)}</span>`;
     if (K.showDoneSub) return esc(typeof K.showDoneSub === "function" ? K.showDoneSub() : K.T.doneSub);
     return "";
   }
@@ -475,7 +512,7 @@
     return null;
   }
   // 悬停用哪一句：见 SLOW_TIP_OF 上面的说明
-  const slowTip = () => T.net || /^下载/.test(T.label) ? SLOW_TIP : SLOW_TIP_OF[T.kind] || SLOW_TIP_OF[""];
+  const slowTip = () => T.net || /^下载/.test(T.label) ? SLOW_TIP : T.kind === "adopt" && /^复制/.test(T.label) ? SLOW_TIP_OF.adoptCopy : SLOW_TIP_OF[T.kind] || SLOW_TIP_OF[""];
   function noteHTML(m) {
     if (m.key === "slow") return `<div class="tk2-slow" title="${esc(slowTip())}">${icon("clock")}<span class="tk2-slt">${esc(m.text)}</span></div>`;
     // 「创建失败：」这类前缀不写（标题已经说没建好）；failHint 进右下「重试」的悬停，没删干净时换成 LEFTOVER_HINT 写在这里（要人去处理）
@@ -937,13 +974,16 @@
     const th = document.documentElement.dataset.theme;
     const kinds = Object.entries(KINDS).map(([k, K]) => a(href(q => { q.set("kind", k); if (!legal(k, ST)) q.delete("st"); }), K.label, k === KIND, "",
       k === "pack" ? "导入整合包（Go 里现在和新建是同一类任务、多两步，作者 11-29 定后端给它自己的种类；有文件没装上的「部分」只在这一种）" : ""));
-    const naTip = s => s === "cancelled" ? "这类任务程序里不能取消（没有取消键），切过去会落到「进行中」" : s === "partial" ? (KIND === "create" ? "从零创建不会有没装上的文件；看「整合包」" : "这类任务没有要单独处理的结果（要留意的只写在日志里）") : "";
+    const naTip = s => s === "cancelled" ? (KIND === "adopt" ? "在原位置接管不能取消（没有取消键），切过去会落到「进行中」；复制一份再接管的能取消" : "这类任务程序里不能取消（没有取消键），切过去会落到「进行中」") : s === "partial" ? (KIND === "create" ? "从零创建不会有没装上的文件；看「整合包」" : "这类任务没有要单独处理的结果（要留意的只写在日志里）") : "";
     const sts = Object.entries(STATES).map(([s, label]) => a(href(q => q.set("st", s)), label, s === ST, legal(KIND, s) ? "" : "na", legal(KIND, s) ? "" : naTip(s)));
     $("#tk2-sk").innerHTML = `<b>草图</b><b>主题</b>${a(href(q => q.delete("theme")), "深", th === "dark")}${a(href(q => q.set("theme", "light")), "浅", th === "light")}<i></i>`
       + `<b>任务</b>${kinds.join("")}<i></i><b>状态</b>${sts.join("")}`;
     // 右上角第二条：跟着状态变的几样
     const ex = [];
     ex.push(`<b>底部</b>${a(href(q => q.delete("dock")), "浮起", DOCK === "float", "", "胶囊浮起来，左右两颗按钮（推荐）")}${a(href(q => q.set("dock", "sink")), "沉下", DOCK === "sink", "", "胶囊沉着（同向导），进行中右下多一颗「回到主页」当出路")}`);
+    // 接管放在哪（11-29）：复制一份再接管（默认）/ 在原位置接管。原位不能取消，停在「取消」时换过去落回「进行中」
+    if (KIND === "adopt") ex.push(`<b>放在</b>${a(href(q => q.set("place", "copy")), "复制", PLACE === "copy", "", "复制到 MineDeck 的服务器文件夹再接管：多「复制服务器文件」一步，能取消")}`
+      + `${a(href(q => { q.set("place", "inplace"); if (ST === "cancelled") q.delete("st"); }), "原位", PLACE === "inplace", "", "在原位置接管：不复制，不能取消")}`);
     if (ST !== "gone" && ST !== "lost") ex.push(`<a href="${href(q => q.set("play", "1"))}" title="从第一步自动走到这个状态的结尾（失败就在出错那一步停下，慢就在那里卡一会儿再接着走）">▶ 跑一遍</a>`);
     if (KIND === "create" && ["running", "done"].includes(ST)) ex.push(`<a href="${href(q => { q.set("play", "1"); q.set("cart", "1"); q.set("st", "done"); q.set("enter", "1"); })}" title="从向导的「创建服务器」进来，第二步挑过插件：建好以后接着装待装清单">从向导进来 · 带清单</a>`);
     if (ST === "slow" && NET_SLOW.includes(KIND)) ex.push(`<b>慢</b>${a(href(q => q.delete("why")), "在重试", WHY === "net")}${a(href(q => q.set("why", "idle")), "没进度", WHY === "idle")}`);

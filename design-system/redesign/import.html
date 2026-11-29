@@ -9,7 +9,8 @@
 <link rel="stylesheet" href="kit.css">
 <style>
   /* ===================================================================================================================
-     新建服务器的另外四条路（11-26 子代理照临时规范画的第一稿，作者还没逐处审过）。
+     新建服务器的另外四条路（11-26 子代理照临时规范画的第一稿。11-29 作者看过：整合包、导入地图、交接包三条没问题；
+     接管的核心和版本、「放在」、核心加「其他」，整合包「需处理」那句，启动器存档识别好以后的写法，代理端局域网开关的悬停，作者 11-29 定了改法，已照改，见各段）。
      向导第一步最下面那行「导入整合包」「导入地图存档」「导入交接包」「接管本地服」点了以后的流程，用 ?flow=modpack|map|transfer|adopt 切。
 
      外壳照 wizard.html：居中一句陈述式标题、1080 宽的大面板、底部左「上一步」右「下一步 / 最后一步的动作名」、小点钉在窗口正中、换步整页横移。
@@ -26,7 +27,7 @@
          后两条是把别处现成的一整台收进来（程序里在「搬过来」一组）：正版验证、白名单、难度这些沿用包里或文件夹里的 server.properties，接口也不收，
          所以不问「谁能进」，也不走第四步。联机方式（局域网、穿透）同样等建好以后在服务器的「联机」里开：为了它多一步不值（见汇报里的建议）。
 
-     第一步是这次真正新画的，四条路一个样子（面板 460 高定死，地图右栏那张表长、500 高；同一条路里状态变了不跳，换内容一律逐项换，不整块重画）：
+     第一步是这次真正新画的，四条路一个样子（面板 460 高定死，地图右栏那张表长、500 高，接管底部多「放在」一条、544 高；同一条路里状态变了不跳，换内容一律逐项换，不整块重画）：
        空着：面板里一个栏，栏里一块虚线框（圆角 10，离栏边 8，同心 18 − 8）。整合包、交接包、地图压缩包可以拖进来或点了选文件；
          地图另有一行填这台电脑上的文件夹或 ZIP 路径（右边两个 28 见方的图标：选文件夹、检测）；接管只能选文件夹，框里不写「拖入」——
          浏览器拿不到拖进来的文件夹在哪，要宿主帮忙（见汇报的建议），所以框只是个大按钮，下面一行同样能填路径。
@@ -34,13 +35,27 @@
        出错：框描红，一句结论、一句该去哪（能换路的给链接直接换过去：超过 4 GB 的现成服务端去「接管本地服」，拖进地图框的整合包去「导入整合包」）。
        识别好：上面一条封面条（同首页卡片、向导第三步：核心色 30% 底加棋盘格，头像 44 离边 8、圆角 10），下面一到两栏，有要留意的再加底部一条（52 高、圆角 18，同 EULA）。
          整合包：封面条写包名、核心、版本、文件名；下面一栏是包里的文件（两列，分「需处理」「模组」「仅客户端，不装」三组）；
-           有不能自动下载的文件时底部一条：多少个 + 「本地来源文件夹（选填）」（程序表单里一直摆着，这里只在用得上时出现）。
+           有不能自动下载的文件时底部一条：页面上写「N 个文件无法自动下载，导入完成后可逐项处理」（作者 11-29 定，N 是「需处理」那一组的个数，
+           原来页面上只写「需处理的文件无法自动下载」），为什么下载不了、去哪处理的长说明照旧在悬停里；右边「本地来源文件夹（选填）」（程序表单里一直摆着，这里只在用得上时出现）。
            CurseForge 包没配 API Key 时那一条说清要 Key、给「去设置」（会改变结果：不配的话文件要自己补）。
          地图：封面条写来源（压缩包或文件夹）；左栏「找到几张地图」挑一张（选中框滑，不能用的灰掉、悬停说原因）；右栏这张地图里有什么，最下面是要留意的。
          交接包：封面条写原名、核心、版本、文件；左栏包里的情况，右栏模组清单；底部一条「只导入信得过的人给的包」（短句，全文进悬停）。
          接管：封面条写建议的名称和文件夹；左栏「启动文件」挑一个（同程序「启动文件」下拉，换了文件核心和版本跟着换）；
-           右栏顶上核心片（同第二步分类片，选中框滑）和版本框，一直能改（同程序的「服务端类型」「Minecraft 版本」），认出来的预先选好、填好；
-           下面世界、EULA、白名单和识别时注意到的。认不出核心或版本时那一样空着，没选没填不让往下走（描红、晃一下）。
+           右栏「识别结果」一张小表：核心、存档、EULA、白名单，下面是识别时注意到的。作者 11-29 定：
+           · 核心和版本认出来时只写一行字（小表第一行「核心」：「Paper 1.20.4 · 构建 499」，照启动文件那一行认出来的写），旁边一个小的「识别有误？更改」（链接样子），
+             点了才在原位展开成核心片（同第二步分类片，选中框滑，折两行全摆出来）和版本框（逐项换：那一行淡掉，片和框一样一样淡进来，下面几行滑下去）。
+             还收着时换启动文件，这一行字跟着换（逐项换）；展开以后不收回。改的只是 MineDeck 记下的「这是什么服务器」，不换启动文件（悬停说清）。
+           · 认不出（核心或版本有一样空着，?v=unknown）直接展开。版本框是下拉加手填：右边的展开键（框里按 ↓ 也行）弹出这个核心有的版本（同向导第一步的版本表），
+             现在填的打勾；列表里没有的直接打字。没选核心时展开键灰着，点了核心片描红、晃一下，键上说「请先选择核心」（规范第九节，kit.js 第 9 条）。
+             没选核心、没填版本时「下一步」灰着，点了核心片、版本框描红晃一下（同原来）。认不出的示例当作一台 Arclight 那样的混合端，悬停指到「其他」。
+           · 核心片最后加「其他（按原样启动）」：给 Arclight、CatServer、Youer 这类不在列表里的混合端。选它时版本框的名字改成「游戏版本（用于选择 Java）」，
+             能选的版本是原版那一串；悬停「MineDeck 只管理启停、内存与 Java，按原启动文件运行；插件和模组页不提供推荐与安装」。
+           · 底部一条「放在」，两项：「复制到 MineDeck 的服务器文件夹（原文件夹保持不变）」（默认）、「在原位置接管」，右边写文件夹多大、目标盘还剩多少
+             （「文件夹 6.8 GB · D 盘剩余 120 GB」）。两种的区别写在各自的悬停里（复制：原文件夹不做任何改动，删除这台服务器时只删 MineDeck 中的副本；
+             原位：会往原文件夹写 instance.json、run.bat 等几样，失败时恢复原样，照 internal/inst/adopt.go 开头注释收短）。
+             目标盘放不下时复制那项灰着、点了说原因（规范第九节），自动选「在原位置接管」，这一行下面写一句「目标盘空间不足，已改为在原位置接管」（条跟着高 24）。
+             草图参数 &disk=low 是放不下的那一种（D 盘剩余 1.6 GB）；接管那条路第一步时，左上角的切换条多一组「目标盘：空间够 / 空间不够」，就地换。
+             选复制时第二步的存储路径能改（见第三步那段），点「接管服务器」跳进度页时带 place=copy|inplace（进度页复制多一步「复制服务器文件」、能取消）。
        「一个值只说一次」：后面第三步能改的（内存、端口）第一步不写；同一块里列表的行和封面条不写同一样东西。
 
      导入地图第一步「从启动器中查找」（11-29 作者点头加的；为了用 Radmin、ZeroTier、蓝盾这类虚拟局域网联机的人：房主其实开着单人存档点了「对局域网开放」，存档在启动器里）：
@@ -54,7 +69,9 @@
              开了版本隔离的，versions\<版本名>\saves 里的存档也列出来，名字后面标版本文件夹名（「1.20.1-Forge」）。
          存档版本比可用的最高版本还新（示例 26.3-snapshot-3，表里最新是 26.3-snapshot-2）、或者 level.dat 读不出来的，行灰着，悬停和点了都说原因（规范第九节，kit.js 第 9 条）。
          正在游戏里开着的（session.lock 被锁着，程序扫描时本来就拦，worldimport 的 source-in-use）同样灰着，「最后游玩」写「正在游玩」，原因是先退出该世界再导入（主会话 11-29 补的）。
-         点一个存档：同选了那个存档文件夹，「正在识别…」以后进识别好；封面条写「官方启动器 · 存档名」，下面一行是 saves 文件夹，头像换成存档的 icon.png，× 回到存档列表。
+         点一个存档：同选了那个存档文件夹，「正在识别…」以后进识别好；头像换成存档的 icon.png，× 回到存档列表。作者 11-29 定：
+           封面条只写存档名，下面一行「官方启动器 · 存档所在的 saves 文件夹」（HMCL、PCL 同理，开了版本隔离的是 versions\<版本名>\saves）；
+           左栏候选那一行不再重复存档名，写这个存档有哪几个维度（「主世界 · 下界 · 末地」）和多大。拖进来、选的、填路径的地图照旧。
            候选只有它一张，单人存档那条提示照常出（原玩家的背包要看进服账号）。名称、版本、难度、模式照这个存档填（同别的来源，见 applyMapPick）。
          一个都没找到：一句「未找到存档」，下面写查了哪个文件夹、HMCL、PCL 要添加启动器文件夹；「添加启动器文件夹…」照样在最下面。
          存档列表开着时点「下一步」：列表描红、晃一下，键上说「请选择一个存档」。
@@ -67,6 +84,8 @@
      「在局域网列表中显示」（11-29，第四步「局域网 / 自建 frps」那张卡里，局域网那块标题行右边的小开关，默认开；wizard.html、detail-net.js 同一个样子）：
        MineDeck 替服务器往局域网里发单人游戏「对局域网开放」用的那种广播，同一局域网（包括 Radmin、ZeroTier 这类虚拟局域网）里的人打开「多人游戏」，
        在「局域网世界」里就看得到这台服务器，不用填地址；只在服务器运行时广播，传不出局域网，看到了能不能进照旧由白名单、正版验证管。这里是表单的一项，随表单交给后端。
+       代理端（Velocity、Waterfall）时悬停最后半句写「能否加入由代理端自身的配置决定」（作者 11-29 定，同「谁能进」对代理端的说法）；这一页的两条路走不到代理端，
+       lanPage() 和 wizard.html 的保持逐字相同。
        程序要做的：服务器开着时按约 1.5 秒一次往 224.0.2.60:4445 发 UDP「[MOTD]服务器简介[/MOTD][AD]端口[/AD]」，停服就停；每块网卡（含虚拟局域网的网卡）各发一份，
        只从默认网卡发的话 Radmin、ZeroTier 那边收不到。开关存在每台服务器自己的配置里。默认开是主会话替作者定的：局域网里本来就连得上这台服务器，列出来只是省得填地址。
        代理端照样显示（局域网列表里该出现的是代理本身）；在代理后面的子服应灰着、点了说原因，草图里认不出子服，留给程序。Radmin、ZeroTier 转不转发这种广播要实测。
@@ -83,7 +102,9 @@
        地图：名称用地图名；难度、默认游戏模式照地图里的填（程序是保留表单的值、另给一个「按地图的填」）。
        交接包：名称、内存、端口用包里的；没有服务器介绍那一行（包里有，摘要不给，不编）；右栏换成「Java」列表（默认「跟原来一样」）。
        交接包、接管的头像不能点：接口不收图标，沿用包里、文件夹里自己的 server-icon.png（要后端在摘要、识别结果里给出来；草图里先用核心头像）。
-       接管：名称用建议的；内存用原启动脚本里的；存储路径就是那个文件夹，不能改（灰底，悬停说接管只写哪几个文件）；
+       接管：名称用建议的；内存用原启动脚本里的；存储路径看第一步「放在」选的哪一种（作者 11-29 定）：
+         选复制时同向导第三步的存储路径，能改，默认「服务器存放文件夹\名字」，名字改了跟着变，点过「更改」（草图里当作选了 D:\Games\Servers\MyServer）以后就不再跟；
+         选原位时就是那个文件夹，不能改（灰底，悬停说接管只写哪几个文件、失败时恢复原样）；
          端口改得和原来不一样时右边的勾换成黄色的笔（会改 server.properties，悬停说清）；右栏「Java」（默认「自动」）。EULA 原来同意过就没有那一条。
      第四步「配置联机与访问」：整合包、地图两条照抄向导第四步，一点没改。
        11-29 作者定：自建 frps 的地址、端口、令牌只在「设置 → 内网穿透」里填，这里同向导只留开关和公网端口（服务端从设置里读，没配置时开关灰着拨不动，
@@ -103,11 +124,14 @@
           11-29 作者定：难度和默认游戏模式照草图，直接按地图的填（程序要跟着改，去掉「按地图的填」那一步）。
           版本不在表里那一处也照草图：先挑比地图新的版本里最旧的那个，用「我已了解：地图会升级到 X」开关要人确认（程序要跟着改，不再让人自己挑）。
        8. 接管：程序里核心和版本是下拉加输入框，这里换成核心片加版本框（作用一样）；程序提交时才查的几项（名称、核心、版本、端口、EULA）分到了两步里拦。
+          作者 11-29 定的几样要后端补：识别结果给文件夹多大、服务器存放文件夹所在的盘还剩多少（第二步改到别的盘时重新核对）；复制一份再接管（进度页第一步
+          「复制服务器文件」带已复制 / 总大小、能取消，取消只删复制了一半的那份；之后 instance.json、run.bat 等只写进副本）；核心「其他（按原样启动）」
+          （只管启停、内存、Java，按原启动文件跑，插件和模组页不给推荐与安装，诊断规则不按核心认）。
      没画的状态：现成服务端格式的整合包（正版验证、允许飞行沿用包里的，第四步那两项该灰掉）、代理端核心（接管、交接包）、
        从别的设备打开（地图只能传 ZIP、接管不能用；11-29 只画了地图那颗「从启动器中查找」灰着，填路径那一行、接管还没画）、
        MineDeck 管过的文件夹（接管时原来的名称、内存恢复）、极限模式的地图、端口被占的提示、1024×576 的最小窗口。
 
-     草图专用，定了就删：左上角的切换条（流程、第一步的状态），网址参数 ?flow=、?state=empty|busy|done|error|saves（saves 只在地图那条路）、&saves=none、&lf=、&remote=1（见上面「从启动器中查找」）、?v=cf（整合包：CurseForge 没配 Key）|unknown（接管：认不出核心）、?step=（直接到第几步，0 起），
+     草图专用，定了就删：左上角的切换条（流程、第一步的状态），网址参数 ?flow=、?state=empty|busy|done|error|saves（saves 只在地图那条路）、&saves=none、&lf=、&remote=1（见上面「从启动器中查找」）、?v=cf（整合包：CurseForge 没配 Key）|unknown（接管：认不出核心）、&disk=low（接管：目标盘放不下副本）、?step=（直接到第几步，0 起），
      还有给量尺寸的脚本用的 window.SKETCH.jump(flow, step, state, v)。数据全是假的：包名、地图名、文件名、路径是示例，玩家名用 steve、alex。
      下面先原样抄 wizard.html 的全部样式（11-26 a1c9b15 那一版），再接这一页自己的。
      =================================================================================================================== */
@@ -910,6 +934,65 @@
   /* 接管的核心片（11-29 作者要「正常显示」）：十二种一行放不下，右栏放宽（c2：左 1 右 1.3）、片折成两行全摆出来，不再横着滑；
      选中框跟着换行（placeChipHL 连 offsetTop 一起挪） */
   #achips { flex-wrap: wrap; row-gap: 6px; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+  /* ---- 接管（作者 11-29 定）：识别好以后右栏小表第一行「核心」，认出来时是一行字加「识别有误？更改」，点了才在原位展开核心片和版本框；
+     认不出时直接展开。底部一条「放在」：复制一份再接管（默认）或在原位置接管。
+     面板 544 高（170 到 714，1280×800 下不滚动，同进度页的面板）：底部多了「放在」一条，核心片展开、两条提示、空间不够那句都在时右栏要放得下；
+     这条路的空着、识别中、出错也是 544，状态变了不跳 */
+  .srcp.adopt { height: 544px; }
+  .facts .achg { flex: none; font-size: 12px; color: var(--accent-text); cursor: pointer; margin-left: 4px; outline: none; border-radius: 4px; }
+  .facts .achg:hover, .facts .achg:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+  /* 展开以后：占满小表两列，「核心」两个字留在原来 dt 的位置（字号、颜色同 dt），下面核心片（折两行）、版本名、版本框 */
+  .facts dd.apick { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 2px; }
+  .apick .lb { font-size: 12.5px; color: var(--faint); line-height: 18px; }
+  .apick .chips { margin: 0 -6px; padding: 0 6px; border-radius: 14px; }
+  .apick .chips.bad .chip:not(.on) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger-text) 60%, transparent); }
+  /* 版本框：下拉加手填（作者 11-29 定）。40 高、圆角 10，右边 28 见方的展开键离框外沿 6、圆角 4（同填路径那一行）；菜单自己画（规范第一节：不用系统自带的下拉） */
+  .vcb { width: 220px; height: 40px; display: flex; align-items: center; gap: 4px; padding: 0 5px 0 12px; border-radius: 10px; box-sizing: border-box;
+         background: var(--field); border: 1px solid var(--border); transition: border-color .2s, box-shadow .2s; }
+  .vcb:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+  .vcb.bad { border-color: color-mix(in srgb, var(--danger-text) 70%, var(--border)); }
+  .vcb input { flex: 1; min-width: 0; border: 0; background: none; outline: none; padding: 0; font: inherit; font-family: var(--mono); font-size: 13px; color: var(--text); }
+  .vcb input::placeholder { font-family: var(--font); font-size: 13px; color: var(--faint); }
+  .vcb .ib { flex: none; }
+  .vcb .ib .ico { transition: transform .32s cubic-bezier(.3, .7, .2, 1); }
+  .vcb .ib.open { background: var(--hover); color: var(--text); }
+  .vcb .ib.open .ico { transform: rotate(180deg); }
+  .vcb .ib[aria-disabled="true"] { opacity: .45; cursor: default; }
+  .vcb .ib[aria-disabled="true"]:hover { background: none; }
+  /* 版本菜单：同设置页 AI 那页的菜单（外圆角 16、细边 1 加内边距 5，项 36 高、圆角 10 = 16 − 6），挂在 body 上；多了在里面滚（同一套细滚动条），最多露 8 项 */
+  .vdm { position: fixed; z-index: 50; padding: 5px; box-sizing: border-box; border-radius: 16px; border: 1px solid var(--border); background: var(--overlay); box-shadow: var(--elev-3); }
+  .vdm.enter { animation: vdm-in .22s cubic-bezier(.2, .7, .2, 1) both; }
+  .vdm.leave { animation: vdm-out .09s cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }
+  .vdm.up.enter { animation-name: vdm-in-up; } .vdm.up.leave { animation-name: vdm-out-up; }
+  @keyframes vdm-in { from { opacity: 0; transform: translateY(-5px); } } @keyframes vdm-out { to { opacity: 0; transform: translateY(-5px); } }
+  @keyframes vdm-in-up { from { opacity: 0; transform: translateY(5px); } } @keyframes vdm-out-up { to { opacity: 0; transform: translateY(5px); } }
+  .vdm .lwrap { flex: none; }
+  .vdm .list { gap: 1px; margin: 0; padding: 0; max-height: 302px; }
+  .vdm .thumb { right: -3px; }
+  .vit { flex: none; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 10px; box-sizing: border-box; font-family: var(--mono); font-size: 13px;
+         color: var(--text); cursor: pointer; white-space: nowrap; transition: background .15s; }
+  .vit:hover { background: var(--hover); }
+  .vit .tag { font-family: var(--font); }
+  .vit .ck { width: 15px; height: 15px; margin-left: auto; color: var(--accent-text); flex: none; }
+  /* 底部「放在」（作者 11-29 定）：同 EULA、整合包那一条（圆角 18，底色同栏）；里面的分段选 40 高，离条边 6，圆角 12（18 − 6，同心优先），
+     选中块离外框 4、圆角 8。两项字一长一短，按字宽排（不等分）。右边写文件夹多大、目标盘还剩多少；空间不够时下面多一行原因（条跟着高 24） */
+  .astrip { flex: none; border-radius: 18px; background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); padding: 6px 20px; box-sizing: border-box;
+            display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; column-gap: 14px; min-width: 0; }
+  .astrip .at { font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+  .aseg { position: relative; display: flex; padding: 3px; border-radius: 12px; background: var(--field); border: 1px solid var(--border); box-sizing: border-box; height: 40px; }
+  .aseg span { flex: none; position: relative; z-index: 1; display: grid; place-items: center; padding: 0 16px; font-size: 13px; color: var(--muted); border-radius: 8px; cursor: pointer;
+               white-space: nowrap; transition: color .2s, opacity .2s; }
+  .aseg span:hover { color: var(--text); }
+  .aseg span.on { color: var(--accent-text); font-weight: 500; }
+  .aseg span[aria-disabled="true"] { opacity: .45; cursor: default; }
+  .aseg span[aria-disabled="true"]:hover { color: var(--muted); }
+  .aseg .sgl { position: absolute; left: 0; top: 3px; bottom: 3px; border-radius: 8px; background: var(--accent-subtle); z-index: 0; pointer-events: none;
+               box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+               transition: transform .32s cubic-bezier(.3, .7, .2, 1), width .32s cubic-bezier(.3, .7, .2, 1); }
+  .astrip .asz { justify-self: end; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .astrip .asz .lo { color: var(--warning-text); }
+  .astrip .awhy { grid-column: 2 / -1; display: flex; align-items: center; gap: 6px; margin: 2px 0 4px; font-size: 12px; line-height: 18px; color: var(--warning-text); }
+  .astrip .awhy .ico { width: 14px; height: 14px; flex: none; }
 
   /* ---- 「选择核心」（地图那条路）：向导原来放四条路入口的那一行换成「核对地图」----
      和 .alt 一样高（上面 16 + 一行 28），不出东西时也占着，换版本时下面不跳 */
@@ -1738,11 +1821,14 @@ const FRPS_NONE = "需先在「设置 → 内网穿透」中填写自建 frps �
 const FRPS_PROXY = "代理端端口需在首次启动生成配置文件后确定，启动后可在服务器的「联机」页开启自建 frps";
 const remoteOk = s => { s = s.trim(); return !s || (/^\d+$/.test(s) && +s >= 1 && +s <= 65535); }; // 公网端口：空着算对（用本地端口），填了要是 1～65535 的整数
 // 「在局域网列表中显示」（11-29 作者点头加的，默认开是主会话替作者定的）：见文件开头的注释。这里是表单的一项，点「创建服务器」「导入并创建」时随表单一起交给后端。
-// 代理端照样显示（局域网列表里该出现的是代理本身）；在代理后面的子服这项应灰着、点了说原因，草图里认不出哪台是子服，留给程序
+// 代理端照样显示（局域网列表里该出现的是代理本身）；在代理后面的子服这项应灰着、点了说原因，草图里认不出哪台是子服，留给程序。
+// 代理端的悬停最后半句换成「能否加入由代理端自身的配置决定」（作者 11-29 定：同一页「谁能进」对代理端说的是在自身配置中设置，口径对齐）。
+// 这一页的地图、整合包两条路走不到代理端（地图不让选代理端，整合包核心是包里定的），这一句和 wizard.html 的 lanPage 保持逐字相同
 const LAN_LIST_TIP = "服务器运行时，在局域网内广播本服务器（同单人游戏「对局域网开放」）。同一局域网及 Radmin、ZeroTier 等虚拟局域网中的玩家，可在「多人游戏」的「局域网世界」中直接看到本服务器，无需输入地址。广播不会传出局域网，能否加入仍由白名单与正版验证决定";
+const LAN_LIST_TIP_PROXY = "服务器运行时，在局域网内广播本服务器（同单人游戏「对局域网开放」）。同一局域网及 Radmin、ZeroTier 等虚拟局域网中的玩家，可在「多人游戏」的「局域网世界」中直接看到本服务器，无需输入地址。广播不会传出局域网，能否加入由代理端自身的配置决定";
 function lanPage() {
   const proxy = isProxyCore(), on = LINK.frpsOn && !proxy && !!FRPS, fd = on ? "" : " tabindex=\"-1\"";
-  const lan = `<div class="lanp"><div class="lh"><i data-ic="wifi"></i><span class="t">局域网</span>${ltg("lanList", "在局域网列表中显示", LAN_LIST_TIP, LINK.lanList, "", "lanl")}</div>`
+  const lan = `<div class="lanp"><div class="lh"><i data-ic="wifi"></i><span class="t">局域网</span>${ltg("lanList", "在局域网列表中显示", proxy ? LAN_LIST_TIP_PROXY : LAN_LIST_TIP, LINK.lanList, "", "lanl")}</div>`
     + `<div class="lbody"><span class="lb" title="同一局域网内的玩家在多人游戏中添加服务器时使用此地址">局域网联机地址</span>`
     + `<div class="bigaddr"><span class="mono">${LAN_IP}:${proxy ? "" : esc(SET.port)}</span>`
     + (proxy ? `<span class="unk" title="代理端监听端口写入自身配置文件，将于首次启动时生成">端口启动后才知道</span>`
@@ -2411,7 +2497,7 @@ const SRCF = {
   transfer: { title: "选择交接包以进行下一步", ico: "archiveRestore", drop: "拖入交接包，或点击选择", fmt: ".mdpack · 最大 8 GB", need: "请先选择交接包",
     tip: "MineDeck 导出的 .mdpack 交接包：包含存档、配置、模组与插件，导入后可直接启动。若文件扩展名被修改，请在文件选择窗口中切换为「所有文件」" },
   adopt: { title: "选择服务器文件夹以进行下一步", ico: "folderInput", drop: "选择服务器文件夹", fmt: "", need: "请先选择服务器文件夹",
-    tip: "包含服务端核心或启动文件的文件夹。文件保留在原路径，不会改动原有存档、模组、插件与配置。仅支持在运行 MineDeck 的本机操作" },
+    tip: "包含服务端核心或启动文件的文件夹。默认先复制一份至 MineDeck 的服务器文件夹再接管，原文件夹保持不变；也可选择在原位置接管。仅支持在运行 MineDeck 的本机操作" },
 };
 
 // ---- 假数据（都是示例：包名、地图名、文件名、路径编的，玩家名用 steve、alex）----
@@ -2448,15 +2534,34 @@ const TP = { file: "alex-survival.mdpack", bytes: 2.6 * 1024 ** 3, name: "alex �
   mods: [["Fabric API", "0.110.0+1.21.1"], ["Lithium", "0.14.3"], ["FerriteCore", "7.0.2"], ["Krypton", "0.2.8"], ["C2ME", "0.3.0"], ["Carpet", "1.4.147"],
     ["Chunky", "1.4.16"], ["spark", "1.10.109"], ["LuckPerms", "5.4.141"], ["Ledger", "1.3.5"], ["Styled Chat", "2.6.1"], ["Fabric Language Kotlin", "1.12.3"],
     ["Cloth Config API", "15.0.140"], ["Architectury API", "13.0.8"], ["Balm", "21.0.31"], ["Waystones", "21.1.9"], ["Farmer's Delight Refabricated", "2.2.3"], ["Jade", "15.8.3"]] };
-// 接管：识别结果照 /api/adopt/scan（targets、xmxMb、port、eula、hasWorld、whitelistOn、notes）。unknown 是认不出核心和版本的那一种
-const AD_OK = { dir: "D:\\MyServer", name: "MyServer", xmx: 6144, port: 25565, eula: true, worlds: ["world", "world_nether", "world_the_end"], wl: true,
+// 接管：识别结果照 /api/adopt/scan（targets、xmxMb、port、eula、hasWorld、whitelistOn、notes）。unknown 是认不出核心和版本的那一种。
+// size 是文件夹多大（11-29「放在」那一行要写，scan 现在不给，要后端补；目标盘还剩多少见下面 DISK）
+const AD_OK = { dir: "D:\\MyServer", name: "MyServer", size: "6.8 GB", xmx: 6144, port: 25565, eula: true, worlds: ["world", "world_nether", "world_the_end"], wl: true,
   targets: [{ file: "paper-1.20.4-499.jar", core: "paper", mc: "1.20.4", build: "499" }, { file: "server.jar", core: "vanilla", mc: "1.20.4" }],
   notes: [["info", "已忽略同文件夹内的原版 server.jar", "该文件夹中除 Paper 外还存在原版 server.jar，已按启动脚本与文件名预选 Paper；如需调整可在「启动文件」中切换。原配置未被改动"],
     ["info", "原启动脚本中的其他 JVM 参数不会自动带入", "原启动脚本包含其他 JVM 参数，接管时不会自动继承。如需保留（如外置登录所用的 -javaagent），接管后可在「设置 → 启动与内存」中补充"]] };
-const AD_UNK = { dir: "D:\\MyServer", name: "MyServer", xmx: 4096, port: 25566, eula: false, worlds: ["world"], wl: null,
+// 认不出的示例（11-29）：一台 Arclight 那样的混合端（Forge 模组加插件），不在核心列表里，文件名也看不出版本；照实说认不出，悬停里指到「其他（按原样启动）」
+const AD_UNK = { dir: "D:\\MyServer", name: "MyServer", size: "2.3 GB", xmx: 4096, port: 25566, eula: false, worlds: ["world"], wl: null,
   targets: [{ file: "server-custom.jar", core: "", mc: "" }],
-  notes: [["warn", "未识别到核心与版本，请手动选择核心并填写版本号", "未能识别服务端类型，请选择最接近的核心：插件服选 Paper，模组服按加载器选 Forge、NeoForge 或 Fabric；版本号请手动填写"]] };
+  notes: [["warn", "未识别到核心与版本，请手动选择核心并填写版本号", "未能识别服务端类型，请选择对应的核心：插件服选 Paper，模组服按加载器选 Forge、NeoForge 或 Fabric；Arclight、CatServer、Youer 等不在列表中的混合端选「其他（按原样启动）」。版本号可从列表中选择，列表中没有的可直接填写"]] };
 const AD = () => SRC.v === "unknown" ? AD_UNK : AD_OK;
+// 核心片最后一个「其他（按原样启动）」（作者 11-29 定）：给 Arclight、CatServer、Youer 这类不在列表里的混合端。不进照抄区的 CORE、PLAYS，
+// 全局的 core 记成 "unknown"（同认不出时），只有 SRC.acore 是 "other"；名字、版本框的名字、能选哪些版本在下面单独处理
+const A_OTHER = "其他（按原样启动）";
+const A_OTHER_TIP = "MineDeck 只管理启停、内存与 Java，按原启动文件运行；插件和模组页不提供推荐与安装";
+const aName = k => k === "other" ? A_OTHER : CORE[k][0];
+const aVerLabel = k => k === "velocity" || k === "waterfall" ? "版本" : k === "other" ? "游戏版本（用于选择 Java）" : "游戏版本";
+const aVers = k => k === "other" ? VERS.vanilla : versOf(k); // 「其他」用原版那一串（游戏版本只拿来挑 Java）
+// 「放在」（作者 11-29 定，默认复制一份再接管）：目标盘还剩多少（服务器存放文件夹所在的盘，草图当作 D 盘）。&disk=low 是空间不够的那一种，
+// 复制那项灰着、自动改成在原位置接管。scan 现在不给剩余空间，要后端补；第二步改了存储路径到别的盘时也要重新核对（草图没画）
+const DISK = { drive: "D", ok: "120 GB", low: "1.6 GB" };
+let DISK_LOW = QS.get("disk") === "low";
+const A_COPY = "复制到 MineDeck 的服务器文件夹（原文件夹保持不变）", A_INPLACE = "在原位置接管";
+const A_COPY_TIP = "先将整个文件夹复制到 MineDeck 的服务器文件夹，再在副本上接管，存放位置可在下一步修改。原文件夹不做任何改动；之后删除这台服务器时，只删除 MineDeck 中的副本";
+const A_INPLACE_TIP = "直接在原文件夹上接管，不占用额外空间。MineDeck 会在其中写入 instance.json、启动脚本 run.bat 等少量文件（原有同名文件先另存备份），接管失败时恢复原样；存档、模组与插件保持不变";
+const aLowWhy = () => `${DISK.drive} 盘剩余 ${DISK.low}，不足以存放该文件夹的副本（${AD().size}），仅可在原位置接管`;
+// 第二步存储路径点了「更改」：草图里不真弹选文件夹的窗口，当作选了这个文件夹（之后改名称不再跟着变）
+const A_PICKED = "D:\\Games\\Servers\\MyServer";
 // 地图从哪来：拖进来、选的、填路径的是 MAPSRC；从启动器里点了一个存档时是那一个存档（只有一张，见下面 pickSave）
 const mapSrc = () => SRC.save ? SRC.save.src : MAPSRC;
 const MAPC = () => mapSrc().cands[SRC.cand];
@@ -2506,7 +2611,9 @@ const cmpVer = (a, b) => { const x = verKey(a), y = verKey(b); for (let i = 0; i
 
 // 第一步的状态：phase 是 empty / busy / done / error，地图那条路还有 saves（启动器里的存档列表）；busy 时 busy 是 up（上传）或 scan（识别）。v 是草图里的变体（cf、unknown）
 // phase 多一种 saves：地图那条路点了「从启动器中查找」，面板里是启动器里的存档；save 是从那里点了的存档（{ L, s, src }），没有就是 null
-const freshSrc = () => ({ phase: "empty", busy: "", pct: 0, tok: 0, v: "", path: "", cand: 0, mapApplied: null, autoName: "", tgt: 0, lsrc: "", acore: "", amc: "", java: "0", ack: false, ackKey: "", save: null });
+// 接管（11-29）：aopen 核心和版本展开着没有（认不出时一开始就展开）；amode 放在哪（copy 复制一份再接管 / inplace 在原位置接管）；apath 第二步手改过的存储路径（空着就跟名称走）
+const freshSrc = () => ({ phase: "empty", busy: "", pct: 0, tok: 0, v: "", path: "", cand: 0, mapApplied: null, autoName: "", tgt: 0, lsrc: "", acore: "", amc: "", java: "0", ack: false, ackKey: "", save: null,
+  aopen: false, amode: "copy", apath: "" });
 let SRC = freshSrc();
 const SET0 = JSON.parse(JSON.stringify(SET)), LINK0 = JSON.parse(JSON.stringify(LINK));
 
@@ -2516,7 +2623,7 @@ STEPS = () => FLOW === "modpack" ? [SRCF.modpack.title, "配置服务器参数",
   : [SRCF[FLOW].title, "配置服务器参数"];
 
 // ---------------- 第一步 ----------------
-function srcStep() { return `<div class="srcp${FLOW === "map" ? " tall" : ""}" id="srcp">${srcInner()}</div>`; }
+function srcStep() { return `<div class="srcp${FLOW === "map" ? " tall" : FLOW === "adopt" ? " adopt" : ""}" id="srcp">${srcInner()}</div>`; }
 function srcInner() {
   if (SRC.phase === "done") return doneHTML();
   if (SRC.phase === "saves") return savesHTML();
@@ -2581,21 +2688,23 @@ function modpackDone() {
     + (SRC.lsrc ? `<span class="v">${esc(SRC.lsrc)}</span><button class="ib" data-src="lsrcx" title="清除"><i data-ic="x"></i></button>` : `<span class="ph">本地来源文件夹（选填）</span>`) + `</div>`;
   const strip = cf
     ? `<div class="bstrip"><i data-ic="warn"></i><span class="msg" title="解析 CurseForge 整合包需配置个人 API Key（可免费申请，在「设置 → 下载与网络」中配置）。未配置仍可导入，相关文件需手动补全：导入后将列于「没装上的文件」，同时写入服务器文件夹内的「未解析模组清单.txt」。Modrinth 整合包无此限制">未配置 CurseForge API Key，${P.cfRefs} 个文件无法自动下载<a data-src="cfkey">去设置</a></span>${lsrc}</div>`
-    : P.pending.length ? `<div class="bstrip"><i data-ic="warn"></i><span class="msg" title="下载地址不在允许站点列表内、缺少校验值或未使用 HTTPS，不会导致整体导入失败。导入完成后可在任务页或服务器详情页逐项处理：跳过、使用本地文件，或阅读风险提示后下载">需处理的文件无法自动下载</span>${lsrc}</div>` : "";
+    : P.pending.length ? `<div class="bstrip"><i data-ic="warn"></i><span class="msg" title="下载地址不在允许站点列表内、缺少校验值或未使用 HTTPS，不会导致整体导入失败。导入完成后可在任务页或服务器详情页逐项处理：跳过、使用本地文件，或阅读风险提示后下载">${P.pending.length} 个文件无法自动下载，导入完成后可逐项处理</span>${lsrc}</div>` : "";
   return covHTML(P.core, esc(P.name), sub, "重新选择整合包")
     + `<div class="scols c1"><div class="col"><h3>整合包文件</h3><div class="lwrap"><div class="list flist">${list}</div><i class="thumb"></i></div></div></div>` + strip;
 }
 
 // 地图：封面条（来源）+ 左栏候选（挑一张）+ 右栏这张地图里有什么，最下面要留意的
-// 从启动器里点进来的（11-29）：封面条写「启动器 · 存档名」，下面一行是存档所在的 saves 文件夹，头像换成存档的 icon.png；右边的 × 回到启动器的存档列表。
-// 左栏那一行也写着存档名（候选的名字取自 level.dat），和「封面条、列表行不写同一样东西」有出入：任务单要封面条写「来源 · 存档名」，照做了，交作者定
+// 从启动器里点进来的（作者 11-29 定）：封面条只写存档名，下面一行「启动器 · 存档所在的 saves 文件夹」，头像换成存档的 icon.png；右边的 × 回到启动器的存档列表。
+// 左栏那一行不再重复存档名，写这个存档有哪几个维度和多大（同一张表右栏「维度」那一行也写着维度，作者定的写法，照做）。拖进来、选的、填路径的照旧
 function mapDone() {
   const S = mapSrc(), sv = SRC.save, fromPath = !!SRC.path && !sv;
-  const name = sv ? `${esc(sv.L.name)} · ${esc(sv.s.name)}` : fromPath ? esc(SRC.path.split("\\").pop()) : m(S.file);
-  const sub = sv ? m(svPath(sv.L, sv.s).replace(/\\[^\\]+$/, "")) : fromPath ? `文件夹 · ${m(SRC.path)}` : `压缩包 · ${fmtB(S.bytes)}`;
+  const name = sv ? esc(sv.s.name) : fromPath ? esc(SRC.path.split("\\").pop()) : m(S.file);
+  const sub = sv ? `${esc(sv.L.name)} · ${m(svPath(sv.L, sv.s).replace(/\\[^\\]+$/, ""))}` : fromPath ? `文件夹 · ${m(SRC.path)}` : `压缩包 · ${fmtB(S.bytes)}`;
   const ava = sv && sv.s.icon ? `<img class="svic" src="img/save-${sv.s.icon}.svg" alt="">` : "";
+  const rowText = c => sv ? `<div class="n">${c.dims.map(d => d[0]).join(" · ")}</div><div class="s">${c.size}</div>`
+    : `<div class="n">${esc(c.name)}</div><div class="s">${m(c.root)} · ${c.size}</div>`;
   const rows = S.cands.map((c, i) => `<div class="row cand${i === SRC.cand ? " on" : ""}${c.block ? " off" : ""}" data-cand="${i}"${c.block ? ` title="${esc(c.blockFull)}"` : ""}>`
-    + `<span class="ci"><i data-ic="map"></i></span><div class="m"><div class="n">${esc(c.name)}</div><div class="s">${m(c.root)} · ${c.size}</div></div>`
+    + `<span class="ci"><i data-ic="map"></i></span><div class="m">${rowText(c)}</div>`
     + (c.block ? `<span class="tag bad">无法导入</span>` : "") + `</div>`).join("");
   return covHTML("vanilla", name, sub, sv ? "重新选择存档" : "重新选择来源", ava)
     + `<div class="scols c2"><div class="col"><h3>地图<span class="cnt" style="font-family:var(--mono);color:var(--accent-text)">· ${S.cands.length}</span></h3>`
@@ -2730,37 +2839,125 @@ function transferDone() {
     + `<div class="bstrip one"><i data-ic="warn"></i><span class="msg" title="包内${ext}${T.full ? "及服务端核心" : ""}来自导出方设备，启动服务器时将在本机运行，请仅导入可信来源提供的交接包">包内${ext}将在本机运行，请仅导入来自可信来源的交接包</span></div>`;
 }
 
-// 接管：封面条（建议的名称、文件夹）+ 左栏启动文件（挑一个，核心跟着换）+ 右栏识别结果。认不出核心时右栏顶上是核心片和版本框
+// 接管：封面条（建议的名称、文件夹）+ 左栏启动文件（挑一个，核心跟着换）+ 右栏识别结果 + 底部「放在」
 function adoptDone() {
-  const A = AD(), t = A.targets[SRC.tgt];
+  const A = AD();
   // 一行两行字：文件名，下面是认出来的核心、版本、构建（同程序 targetLabel；认不出就照实说）
   const rows = A.targets.map((x, i) => `<div class="row cand tgt${i === SRC.tgt ? " on" : ""}" data-tgt="${i}"><span class="ci"><i data-ic="doc"></i></span>`
     + `<div class="m"><div class="n">${esc(x.file)}</div>`
-    + (x.core ? `<div class="s">${CORE[x.core][0]} ${m(x.mc)}${x.build ? ` · 构建 ${m(x.build)}` : ""}</div>` : `<div class="s warn">未识别到服务端类型</div>`) + `</div></div>`).join("");
-  // 核心和版本一直能改（同程序的「服务端类型」下拉和「Minecraft 版本」框）：认出来的预先选好、填好；换启动文件时跟着换；认不出的空着，没选没填不让往下走
-  const pick = `<div class="pickc"><span class="lb">核心</span><div class="chips" id="achips"><i class="chl"></i>`
-    + ALL_CORES.map(k => `<span class="chip${SRC.acore === k ? " on" : ""}" data-acore="${k}">${CORE[k][0]}</span>`).join("") + `</div>`
-    + `<span class="lb" id="amclb">${SRC.acore === "velocity" || SRC.acore === "waterfall" ? "版本" : "游戏版本"}</span><input class="inp" id="amc" maxlength="40" spellcheck="false" placeholder="如 1.20.1" value="${esc(SRC.amc)}" aria-label="版本"></div>`;
+    + (x.core ? `<div class="s">${aTargetText(x)}</div>` : `<div class="s warn">未识别到服务端类型</div>`) + `</div></div>`).join("");
   const wl = A.wl === true ? ["开启（沿用原配置）", "沿用原配置：仅允许名单内的玩家加入，接管后可在「玩家」页管理或关闭"]
     : A.wl === false ? ["关闭（沿用原配置）", "沿用原配置：知晓地址的任意玩家均可加入，如需限制可在接管后于「玩家」页开启"]
     : ["未配置（按服务端默认）", "原 server.properties 未配置此项，将按服务端默认值生效：26.3 及以上默认开启（空名单将拦截所有玩家），更早版本默认关闭；接管后可在「玩家」页调整"];
-  const facts = `<dl class="facts"><dt>存档</dt><dd>${A.worlds.length ? A.worlds.map(m).join("、") : `<span class="nt warn" title="该文件夹中未检测到存档（world），首次启动将自动生成新存档。若存档位于其他路径，请确认已选择正确文件夹">无，启动后新建</span>`}</dd>`
+  const facts = `<dl class="facts" id="afacts">${acoreHTML()}<dt>存档</dt><dd>${A.worlds.length ? A.worlds.map(m).join("、") : `<span class="nt warn" title="该文件夹中未检测到存档（world），首次启动将自动生成新存档。若存档位于其他路径，请确认已选择正确文件夹">无，启动后新建</span>`}</dd>`
     + `<dt>EULA</dt><dd>${A.eula ? "已同意" : `<span class="f">未同意</span>`}</dd><dt>白名单</dt><dd title="${esc(wl[1])}">${wl[0]}</dd></dl>`;
   const notes = A.notes.map(([k, s, full]) => `<div class="nt ${k}" title="${esc(full)}"><i data-ic="${k === "warn" ? "warn" : "info"}"></i><span>${s}</span></div>`).join("");
   const k = SRC.acore || "unknown";
-  return covHTML(k, esc(A.name), `<span title="文件保留在原路径。接管前请先停止原服务器，避免启动时发生端口冲突">${m(A.dir)}</span>`, "重新选择文件夹")
+  return covHTML(k, esc(A.name), `<span title="接管前请先停止原服务器，以免复制到未保存完整的存档，或启动时发生端口冲突">${m(A.dir)}</span>`, "重新选择文件夹")
     + `<div class="scols c2"><div class="col"><h3>启动文件<span class="cnt" style="font-family:var(--mono);color:var(--accent-text)">· ${A.targets.length}</span></h3>`
     + `<div class="lwrap"><div class="list" id="tlist"><i class="hl"></i>${rows}</div><i class="thumb"></i></div></div>`
-    + `<div class="col"><h3>识别结果</h3>${pick}${facts}<div class="notes">${notes}</div></div></div>`;
+    + `<div class="col" id="acol"><h3>识别结果</h3>${facts}<div class="notes">${notes}</div></div></div>` + astripHTML();
 }
-// 第一步画好以后：列表的细滚动条、选中框放到位，核心片的选中框
+const aTargetText = x => `${aName(x.core)} ${m(x.mc)}${x.build ? ` · 构建 ${m(x.build)}` : ""}`;
+// 小表第一行「核心」（作者 11-29 定）：认出来时一行字（照启动文件那一行认出来的写，「Paper 1.20.4 · 构建 499」），旁边一个小的「识别有误？更改」，点了才在原位展开；
+// 认不出（核心或版本有一样空着）时直接展开。展开以后是核心片（同第二步分类片，选中框滑过去，折两行全摆出来）和版本框（下拉加手填），
+// 一直能改（同程序的「服务端类型」「Minecraft 版本」）；换启动文件时跟着换。没选没填不让往下走（「下一步」灰着，点了核心片、版本框描红晃一下）
+function acoreHTML() {
+  if (!SRC.aopen) {
+    const t = AD().targets[SRC.tgt];
+    return `<dt data-k="acdt">核心</dt><dd data-k="acore"><span>${aTargetText(t)}</span>`
+      + `<a class="achg" data-src="aedit" role="button" tabindex="0" title="识别结果仅决定 MineDeck 选用的 Java、日志防护配置与插件和模组推荐，不会更换启动文件">识别有误？更改</a></dd>`;
+  }
+  const k = SRC.acore, noCore = !k;
+  return `<dd class="apick" data-k="acore"><span class="lb">核心</span><div class="chips" id="achips"><i class="chl"></i>`
+    + [...ALL_CORES, "other"].map(x => `<span class="chip${k === x ? " on" : ""}" data-acore="${x}"${x === "other" ? ` title="${esc(A_OTHER_TIP)}"` : ""}>${aName(x)}</span>`).join("") + `</div>`
+    + `<span class="lb" id="amclb">${aVerLabel(k)}</span>`
+    + `<label class="vcb" id="amcw"><input id="amc" maxlength="40" spellcheck="false" autocomplete="off" placeholder="选择或填写，如 1.20.1" value="${esc(SRC.amc)}" aria-label="版本">`
+    + `<button type="button" class="ib" id="amenu" data-src="amenu" aria-haspopup="menu" aria-expanded="false"${noCore ? ` aria-disabled="true" data-hold="请先选择核心" data-hold-target="#achips"` : ""} title="${noCore ? "请先选择核心" : "选择版本"}"><i data-ic="chevronDown"></i></button></label></dd>`;
+}
+// 底部「放在」（作者 11-29 定）：两项，默认复制一份再接管；写出文件夹多大、目标盘还剩多少。空间不够时复制那项灰着、点了说原因（规范第九节，kit.js 第 9 条），
+// 自动选「在原位置接管」，这一行下面写一句原因。两种的区别在各自的悬停里
+function astripHTML() {
+  const low = DISK_LOW, mode = SRC.amode;
+  const opt = (v, t, tip, dis) => `<span data-amode="${v}"${mode === v ? ` class="on"` : ""}${dis ? ` aria-disabled="true" data-hold="${esc(dis)}"` : ""} title="${esc(dis || tip)}">${t}</span>`;
+  return `<div class="astrip" id="astrip"><span class="at">放在</span>`
+    + `<div class="aseg" id="aseg"><i class="sgl"></i>${opt("copy", A_COPY, A_COPY_TIP, low ? aLowWhy() : "")}${opt("inplace", A_INPLACE, A_INPLACE_TIP, "")}</div>`
+    + `<span class="asz" title="副本将存放在服务器存放文件夹所在的 ${DISK.drive} 盘">文件夹 ${AD().size} · <span${low ? ` class="lo"` : ""}>${DISK.drive} 盘剩余 ${low ? DISK.low : DISK.ok}</span></span>`
+    + (low ? `<div class="awhy"><i data-ic="warn"></i><span>目标盘空间不足，已改为在原位置接管</span></div>` : "") + `</div>`;
+}
+// 第一步画好以后：列表的细滚动条、选中框放到位，核心片的选中框、「放在」的选中块
 function afterSrc() {
   const p = document.getElementById("srcp"); if (!p) return;
   KIT.hydrate(p);
   p.querySelectorAll(".lwrap").forEach(scrollbar);
   p.querySelectorAll(".list").forEach(l => { if (l.querySelector(".hl")) placeHL(l, false); });
   const ch = document.getElementById("achips"); if (ch) { chipScroll(ch); placeChipHL(false); }
+  const sg = document.getElementById("aseg"); if (sg) placeSeg(sg, false);
 }
+// 点「识别有误？更改」：那一行原位展开成核心片和版本框。照这一页的逐项换：那一行往上淡掉（0.09 秒），换上核心片、版本名、版本框，一样一样从下面淡进来
+// （0.22 秒、错开 22 毫秒）；下面几行跟着往下挪（只动 transform，从原来的位置滑到新位置，0.32 秒），不做高度过渡。展开以后不收回（一个值只说一次：小表里不再留那行字）
+function openACore() {
+  if (SRC.aopen) return;
+  const dl = document.getElementById("afacts"); if (!dl) return;
+  const dt = dl.querySelector('dt[data-k="acdt"]'), dd = dl.querySelector('dd[data-k="acore"]');
+  SRC.aopen = true;
+  const easeIn = "cubic-bezier(.4, 0, 1, 1)", easeOut = "cubic-bezier(.2, .7, .2, 1)", slide = "cubic-bezier(.3, .7, .2, 1)";
+  const out = [dt, dd].map(el => el.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-5px)" }], { duration: 90, easing: easeIn, fill: "forwards" }));
+  out[1].onfinish = () => {
+    if (!dd.isConnected) return;
+    const rest = [...dl.children].filter(x => x !== dt && x !== dd), tops = rest.map(x => x.getBoundingClientRect().top);
+    const tmp = document.createElement("div"); tmp.innerHTML = `<dl>${acoreHTML()}</dl>`; const n = tmp.querySelector("dd");
+    KIT.hydrate(n); dt.remove(); dd.replaceWith(n);
+    placeChipHL(false);
+    rest.forEach((x, i) => { const d = tops[i] - x.getBoundingClientRect().top; if (d) x.animate([{ transform: `translateY(${d}px)` }, { transform: "none" }], { duration: 320, easing: slide }); });
+    [...n.children].forEach((c, i) => c.animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, delay: i * 22, easing: easeOut, fill: "backwards" }));
+    paintNext();
+  };
+}
+// 「放在」换一项：选中块滑过去（灰着的复制那项由 kit.js 拦下、说原因，到不了这里）
+function pickAMode(v) {
+  if (SRC.amode === v) return;
+  SRC.amode = v;
+  const s = document.getElementById("aseg"); if (!s) return;
+  s.querySelectorAll("[data-amode]").forEach(x => x.classList.toggle("on", x.dataset.amode === v));
+  placeSeg(s, true);
+}
+// 版本菜单：下拉里是选中核心有的版本（数据同向导第一步的版本表），现在填的那个打勾；列表里没有的直接在框里打字。挂在 body 上，点外面、Esc 就收
+let vmenu = null;
+function openVMenu(btn) {
+  if (vmenu) { closeVMenu(); return; }
+  const k = SRC.acore; if (!k) return; // 没选核心时键灰着，kit.js 已拦下
+  const cur = SRC.amc.trim(), vs = aVers(k), box = document.getElementById("amcw");
+  const m = document.createElement("div"); m.className = "vdm enter"; m.setAttribute("role", "menu");
+  m.innerHTML = `<div class="lwrap"><div class="list">${vs.map(v => `<div class="vit" role="menuitem" data-v="${v}">${v}${v.includes("snapshot") ? `<span class="tag">快照</span>` : ""}`
+    + `${v === cur ? `<i data-ic="check" class="ck"></i>` : ""}</div>`).join("")}</div><i class="thumb"></i></div>`;
+  document.body.appendChild(m); KIT.hydrate(m);
+  const r = box.getBoundingClientRect();
+  m.style.width = r.width + "px";
+  const h = m.offsetHeight, up = r.bottom + 4 + h > innerHeight - 8;
+  m.classList.toggle("up", up);
+  m.style.left = Math.round(r.left) + "px"; m.style.top = Math.round(up ? r.top - h - 4 : r.bottom + 4) + "px";
+  const w = m.querySelector(".lwrap"), l = w.querySelector(".list"), on = [...l.children].find(x => x.dataset.v === cur);
+  if (on) l.scrollTop = on.offsetTop - l.clientHeight / 2 + on.offsetHeight / 2;
+  scrollbar(w);
+  m.addEventListener("click", e => { const it = e.target.closest(".vit"); if (it) pickVer(it.dataset.v); });
+  btn.classList.add("open"); btn.setAttribute("aria-expanded", "true"); m._btn = btn; vmenu = m;
+}
+function closeVMenu() {
+  if (!vmenu) return; const m = vmenu; vmenu = null;
+  m._btn.classList.remove("open"); m._btn.setAttribute("aria-expanded", "false");
+  m.classList.remove("enter"); m.classList.add("leave"); setTimeout(() => m.remove(), 90);
+}
+function pickVer(v) {
+  closeVMenu();
+  SRC.amc = v;
+  const inp = document.getElementById("amc"); if (inp) inp.value = v;
+  document.getElementById("amcw")?.classList.remove("bad");
+  paintNext(); // 菜单挂在 body 上，#page 的点击不会替它重算主键
+}
+addEventListener("pointerdown", e => { if (vmenu && !e.composedPath().some(n => n === vmenu || n === vmenu._btn)) closeVMenu(); }, true);
+addEventListener("keydown", e => { if (e.key === "Escape" && vmenu) { e.preventDefault(); closeVMenu(); document.getElementById("amc")?.focus(); } });
+addEventListener("resize", closeVMenu);
 // 只换变了的那几样（带 data-k 的）：没变的不动，变了的一样一样淡出、淡进（同向导的逐项换）。连着点：上一次没换完的先摆好，再接着换
 function swapKeyed(box, html, dir) {
   const now = performance.now(), easeIn = "cubic-bezier(.4, 0, 1, 1)", easeOut = "cubic-bezier(.2, .7, .2, 1)", d = 5 * dir;
@@ -2823,6 +3020,7 @@ function applyRecognized() {
   if (FLOW === "modpack") { core = PACK.core; play = playOf(core); Object.assign(SET, { name: PACK.name, nameTouched: true, mem: mem(6144), memTouched: true, port: "25565", flight: "1", diff: "easy", mode: "survival", eula: false }); }
   if (FLOW === "transfer") { core = TP.core; play = playOf(core); Object.assign(SET, { name: TP.name, nameTouched: true, mem: mem(TP.xmx), memTouched: true, port: String(TP.port), eula: false }); }
   if (FLOW === "adopt") { const A = AD(), t = A.targets[0]; core = t.core || "unknown"; play = playOf(core); SRC.acore = t.core; SRC.amc = t.mc;
+    SRC.aopen = !(t.core && t.mc); SRC.amode = DISK_LOW ? "inplace" : "copy"; SRC.apath = ""; // 认不出才展开；默认复制一份，目标盘放不下时改成原位
     Object.assign(SET, { name: A.name, nameTouched: true, mem: mem(A.xmx), memTouched: true, port: String(A.port), eula: false }); }
   if (FLOW === "map") { SET.nameTouched = false; core = MAPC().core; play = playOf(core); ver = mapVerFor(core); } // 小点的个数先跟着第一张的预选走
 }
@@ -2953,8 +3151,20 @@ function memLow(proxy) {
 }
 // 端口：接管时改得和原来不一样，勾换成黄色的笔（会改 server.properties，改变结果，要看得见）
 portState = () => !portOk() ? `<span class="st bad" title="端口需为 1～65535 的整数">1～65535</span>`
-  : FLOW === "adopt" && +SET.port !== AD().port ? `<span class="st chg" title="接管时将把 server.properties 中的端口由 ${AD().port} 修改为 ${esc(SET.port)}（其余配置保持不变），联机时需使用新端口"><i data-ic="pencil"></i></span>`
+  : FLOW === "adopt" && +SET.port !== AD().port ? `<span class="st chg" title="接管时将把${SRC.amode === "copy" ? "副本的" : ""} server.properties 中的端口由 ${AD().port} 修改为 ${esc(SET.port)}（其余配置保持不变），联机时需使用新端口"><i data-ic="pencil"></i></span>`
   : `<span class="st" title="端口可用"><i data-ic="check"></i></span>`;
+// 照 wizard.html 的 pathNote、pathTip，多接管的两种（11-29）：原位接管是原文件夹本身（灰着）；复制时默认「服务器存放文件夹\名字」，
+// 点了「更改」（草图里当作选了 A_PICKED）以后就是那个文件夹，再改名称也不跟着变。别的路照向导
+function pathNote() {
+  const p = FLOW === "adopt" && SRC.amode !== "copy" ? AD().dir : FLOW === "adopt" && SRC.apath ? SRC.apath : `${ROOT}\\${pathDir()}`, i = p.lastIndexOf("\\");
+  return `<i data-ic="folder"></i><b><span class="hd">${esc(p.slice(0, i))}</span><span class="tl">\\${esc(p.slice(i + 1))}</span></b>`;
+}
+function pathTip() {
+  if (FLOW === "adopt" && SRC.amode !== "copy") return "在原位置接管：文件保留在原路径，接管不会移动文件。MineDeck 仅在此写入 instance.json 与启动脚本 run.bat（原 run.bat 会备份为 run.before-minedeck.bat；Forge / NeoForge 还会更新并备份 user_jvm_args.txt），其余文件保持不变；接管失败时恢复原样";
+  if (FLOW === "adopt" && SRC.apath) return `存储路径：${SRC.apath}\n点击更改存储路径`;
+  const slug = slugOf(SET.name);
+  return `存储路径：${ROOT}\\${pathDir()}` + (slug ? "" : "（名称不含英文字母或数字，将按创建时间命名文件夹）") + (FLOW === "adopt" ? "\n原文件夹将复制至此，原文件夹保持不变" : "") + "\n点击更改存储路径";
+}
 function step3i() {
   if (FLOW === "map") return step3(); // 地图那条路就是向导，第三步一点不改（值在 applyMapPick 里填好了）
   const mp = FLOW === "modpack", ad = FLOW === "adopt";
@@ -2965,9 +3175,10 @@ function step3i() {
       <input class="ie title" id="sname" maxlength="40" value="${esc(SET.name)}" aria-label="服务器名称" placeholder="服务器名称">
       ${mp ? `<input class="ie sub" id="smotd" maxlength="59" value="${esc(SET.motd)}" aria-label="服务器简介" placeholder="服务器简介" title="服务器简介（MOTD），显示在多人游戏服务器列表中">` : ""}
     </div><span class="idhint" data-act="editname">${mp ? "单击以修改服务器名称/简介" : "单击以修改服务器名称"}</span></div></div>`;
-  const path = ad ? `<div class="pathf ro" id="apath" title="文件保留在原路径，接管不会移动文件。MineDeck 仅在此写入 instance.json 与启动脚本 run.bat（原 run.bat 会备份为 run.before-minedeck.bat；Forge / NeoForge 还会更新并备份 user_jvm_args.txt），其余文件保持不变">`
-      + `<i data-ic="folder"></i><b><span class="hd">D:</span><span class="tl">\\MyServer</span></b></div>`
-    : `<div class="pathf" id="spath" data-act="root" title="${esc(pathTip())}">${pathNote()}</div>`;
+  // 存储路径：接管选了复制时同向导（能改，默认「服务器存放文件夹\名字」，名字改了跟着变，手改过就不再跟）；原位接管时就是原文件夹，灰着不能改。
+  // 两种都由下面重新声明的 pathNote、pathTip 出字（照抄区敲名字时也用这两个重写 #spath）
+  const ro = ad && SRC.amode !== "copy";
+  const path = `<div class="pathf${ro ? " ro" : ""}" id="spath"${ro ? "" : ` data-act="root"`} title="${esc(pathTip())}">${pathNote()}</div>`;
   const left = `<div class="col"><h3>服务器配置</h3><div class="lgrid">${memCtl(false)}
       <div class="fld g-path"><span class="lb">存储路径</span>${path}</div>
       <div class="fld g-port"${ad ? ` title="原 server.properties 中的端口为 ${AD().port}"` : ""}><span class="lb">端口配置</span><div class="iwrap${portOk() ? "" : " bad"}" id="pwrap">`
@@ -2996,6 +3207,7 @@ function javaCol() {
 
 // ---------------- 外壳：照 wizard.html 的 render、navLabel、goStep ----------------
 function render() {
+  closeVMenu(); // 接管的版本菜单挂在 body 上，整页重画时收掉
   const names = STEPS(), nm = names[step];
   const body = step === 0 ? srcStep() : nm === "选择核心以进行下一步" ? step1() : nm.startsWith("选择预装") ? step2() : nm === "配置服务器参数" ? step3i() : step4();
   const sub = nm.startsWith("选择预装") ? "暂不预装可直接进入下一步" : "";
@@ -3067,9 +3279,9 @@ function checkSrc() {
   if (SRC.phase === "done") {
     if (FLOW !== "adopt" || (SRC.acore && SRC.amc.trim())) return true;
     let ok = true;
-    const ch = document.getElementById("achips"), inp = document.getElementById("amc");
+    const ch = document.getElementById("achips"), inp = document.getElementById("amc"), box = document.getElementById("amcw");
     if (!SRC.acore) { ch?.classList.add("bad"); shakeEl(ch); ok = false; }
-    if (!SRC.amc.trim()) { inp?.classList.add("bad"); if (ok) inp?.focus(); shakeEl(inp); ok = false; }
+    if (!SRC.amc.trim()) { box?.classList.add("bad"); if (ok) inp?.focus(); shakeEl(box); ok = false; }
     return ok;
   }
   const dz = document.querySelector(".dz"), s = document.getElementById("dzs");
@@ -3132,6 +3344,7 @@ document.getElementById("next").addEventListener("click", () => {
   // 现成服务端压缩包（task.html?kind=server）这里没画那一种识别结果（见开头「没画的状态」），整合包这条路一律当整合包。地址里只带配色参数
   if (document.body.classList.contains("hidden-nav")) return;
   const q = new URLSearchParams({ kind: { modpack: "pack", map: "create", transfer: "import", adopt: "adopt" }[FLOW], play: "1", enter: "1" });
+  if (FLOW === "adopt") q.set("place", SRC.amode === "copy" ? "copy" : "inplace"); // 接管：复制一份再接管（进度页多「复制服务器文件」一步、能取消）还是原位（11-29）
   ["theme", "scheme", "accent"].forEach(k => QS.get(k) && q.set(k, QS.get(k)));
   document.body.classList.add("hidden-nav");
   document.getElementById("page").animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(-16px)" }], { duration: 140, easing: "cubic-bezier(.4, 0, 1, 1)", fill: "forwards" });
@@ -3141,7 +3354,7 @@ document.getElementById("back").addEventListener("click", () => {
   if (stepping) return;
   if (step > 0) { goStep(step - 1); return; }
   // 第一步再往回：回到向导第一步（草图里是另一页 wizard.html，带上配色这些参数）
-  const q = new URLSearchParams(location.search); ["flow", "state", "v", "step", "saves", "remote", "lf"].forEach(k => q.delete(k));
+  const q = new URLSearchParams(location.search); ["flow", "state", "v", "step", "saves", "remote", "lf", "disk"].forEach(k => q.delete(k));
   location.href = "wizard.html" + (q.toString() ? "?" + q : "");
 });
 let toastT = 0;
@@ -3161,7 +3374,11 @@ document.getElementById("page").addEventListener("click", e => {
   const ca = e.target.closest("[data-cand]"); if (ca) { pickCand(+ca.dataset.cand); return; }
   const tg = e.target.closest("[data-tgt]"); if (tg) { pickTarget(+tg.dataset.tgt); return; }
   const ac = e.target.closest("[data-acore]"); if (ac) { pickACore(ac.dataset.acore); return; }
+  const am = e.target.closest("[data-amode]"); if (am) { pickAMode(am.dataset.amode); return; } // 灰着的复制那项标了 data-hold，kit.js 在这之前就拦下了
   const jv = e.target.closest("[data-java]"); if (jv) { pickJava(jv.dataset.java); return; }
+  // 接管选了复制时第二步的存储路径（照抄区的点击只是 return）：草图里不真弹选文件夹的窗口，当作选了 A_PICKED，之后改名称不再跟着变
+  const rp = FLOW === "adopt" && e.target.closest('#spath[data-act="root"]');
+  if (rp) { SRC.apath = A_PICKED; rp.innerHTML = pathNote(); rp.title = pathTip(); delete rp.dataset.tip; KIT.hydrate(rp); rp.querySelector("b")?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: "cubic-bezier(.2, .7, .2, 1)" }); return; }
   if (e.target.closest("[data-mack]")) { SRC.ack = !SRC.ack; e.target.closest("[data-mack]").classList.toggle("on", SRC.ack); if (SRC.ack) document.getElementById("mchk")?.classList.remove("bad"); }
 });
 function srcAct(k, el) {
@@ -3169,6 +3386,8 @@ function srcAct(k, el) {
   if (k === "cancel") { resetSrc(); return; }
   if (k === "change") { if (FLOW === "map" && SRC.save) openSaves(-1); else resetSrc(); return; } // 从启动器里点进来的：× 回到启动器的存档列表
   if (k === "launcher") { if (SRC.phase !== "busy") openSaves(1); return; } // 灰着（别的设备、正在上传或识别）时 kit.js 已拦下
+  if (k === "aedit") { openACore(); return; }
+  if (k === "amenu") { openVMenu(el); return; } // 没选核心时灰着，kit.js 已拦下（核心片描红、晃一下，键上说「请先选择核心」）
   if (k === "svclose") { resetSrc(); return; }
   if (k === "lfadd") { addLauncherDir(); return; }
   if (k === "lfrm") { removeLauncherDir(el.dataset.lf); return; }
@@ -3216,8 +3435,18 @@ function pickTarget(i) {
   const list = document.getElementById("tlist");
   list.querySelectorAll(".cand").forEach(r => r.classList.toggle("on", +r.dataset.tgt === i));
   placeHL(list, true);
+  // 还收着（认出来、没点「更改」）：小表「核心」那一行字跟着换（逐项换），封面条跟着换；这个文件认不出时直接展开
+  if (!SRC.aopen) {
+    if (t.core) { SRC.acore = t.core; core = t.core; play = playOf(core); }
+    if (t.mc) SRC.amc = t.mc;
+    if (!t.core || !t.mc) { repaintCover(dir); openACore(); return; }
+    const tmp = document.createElement("div"); tmp.innerHTML = adoptDone();
+    swapKeyed(document.getElementById("afacts"), tmp.querySelector("#afacts").innerHTML, dir);
+    repaintCover(dir);
+    return;
+  }
   // 同程序：换了启动文件，核心和版本换成那个文件认出来的（认不出的那一项不动）
-  if (t.mc) { SRC.amc = t.mc; const inp = document.getElementById("amc"); if (inp) { inp.value = t.mc; inp.classList.remove("bad"); inp.animate([{ opacity: .3 }, { opacity: 1 }], { duration: 220 }); } }
+  if (t.mc) { SRC.amc = t.mc; const inp = document.getElementById("amc"); if (inp) { inp.value = t.mc; document.getElementById("amcw")?.classList.remove("bad"); inp.animate([{ opacity: .3 }, { opacity: 1 }], { duration: 220 }); } }
   if (t.core) pickACore(t.core, dir); else repaintCover(dir);
 }
 function repaintCover(dir) {
@@ -3226,14 +3455,21 @@ function repaintCover(dir) {
   cov.style.setProperty("--c", n.style.getPropertyValue("--c"));
   swapKeyed(cov, n.innerHTML, dir);
 }
+// 选核心片：选中框滑过去；版本框的名字跟着变（代理端「版本」、「其他」写「游戏版本（用于选择 Java）」）；版本菜单开着就收（能选的版本换了）。
+// 「其他」不在 CORE 里：全局的 core 记成 "unknown"（同认不出），封面条用认不出的头像
 function pickACore(k, dir = 1) {
   if (SRC.acore === k) return;
-  SRC.acore = k; core = k; play = playOf(k);
-  document.querySelectorAll("#achips .chip").forEach(c => c.classList.toggle("on", c.dataset.acore === k));
-  const ch = document.getElementById("achips"); ch.classList.remove("bad");
-  placeChipHL(true);
-  document.querySelector(`#achips [data-acore="${k}"]`)?.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
-  const lb = document.getElementById("amclb"); if (lb) lb.textContent = k === "velocity" || k === "waterfall" ? "版本" : "游戏版本";
+  SRC.acore = k; core = k === "other" ? "unknown" : k; play = playOf(core);
+  const ch = document.getElementById("achips");
+  if (ch) {
+    ch.querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c.dataset.acore === k));
+    ch.classList.remove("bad");
+    placeChipHL(true);
+  }
+  const lb = document.getElementById("amclb"); if (lb && lb.textContent !== aVerLabel(k)) lb.textContent = aVerLabel(k);
+  const mb = document.getElementById("amenu");
+  if (mb) { mb.removeAttribute("aria-disabled"); delete mb.dataset.hold; delete mb.dataset.holdTarget; setTipW(mb, "选择版本"); }
+  closeVMenu();
   repaintCover(dir);
 }
 function pickJava(v) {
@@ -3243,14 +3479,16 @@ function pickJava(v) {
   placeHL(l, true);
 }
 document.getElementById("page").addEventListener("input", e => {
-  if (e.target.id === "amc") { SRC.amc = e.target.value; e.target.classList.remove("bad"); }
+  if (e.target.id === "amc") { SRC.amc = e.target.value; document.getElementById("amcw")?.classList.remove("bad"); }
   if (e.target.id === "srcpath") { document.getElementById("prow")?.classList.remove("bad"); }
 });
 document.getElementById("page").addEventListener("keydown", e => {
   if (e.target.id === "srcpath" && e.key === "Enter" && !e.isComposing) { e.preventDefault(); srcAct("scan"); }
   if (e.target.matches?.("[data-dz]") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); if (SRC.phase !== "busy") startSrc(false); }
   // 启动器的存档行、「添加启动器文件夹…」：键盘回车、空格同点一下（导入不了的行照样由 kit.js 拦下、说原因）
-  if (e.target.matches?.("[data-sv], .drop[data-src]") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.target.click(); }
+  if (e.target.matches?.("[data-sv], .drop[data-src], .achg") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.target.click(); }
+  // 版本框里按 ↓：打开版本菜单（同点右边的展开键；没选核心时照样由 kit.js 拦下说原因）
+  if (e.target.id === "amc" && e.key === "ArrowDown" && !vmenu) { e.preventDefault(); document.getElementById("amenu")?.click(); }
 });
 // 拖文件进来：框整块换强调色；松手当作选了这个文件（草图里照样用示例数据）。接管只能选文件夹，不接拖放
 addEventListener("dragover", e => {
@@ -3307,8 +3545,10 @@ function paintSk() {
   const opt = (g, k, n, on) => `<span data-sk="${g}:${k}" class="${on ? "on" : ""}">${n}</span>`;
   const mapx = FLOW !== "map" ? "" : `<i class="sep"></i><span class="k">启动器</span>${opt("lsv", "some", "有存档", !SAVES_NONE)}${opt("lsv", "none", "一个都没有", SAVES_NONE)}`
     + `<i class="sep"></i><span class="k">打开方</span>${opt("dev", "local", "本机", !REMOTE)}${opt("dev", "remote", "其他设备", REMOTE)}`;
+  // 接管那条路多一组（11-29）：目标盘放不放得下副本（&disk=low）。就地换，地址栏跟着改
+  const adx = FLOW !== "adopt" ? "" : `<i class="sep"></i><span class="k">目标盘</span>${opt("disk", "ok", "空间够", !DISK_LOW)}${opt("disk", "low", "空间不够", DISK_LOW)}`;
   sk.innerHTML = `<span class="k">草图</span>` + Object.entries(FLOW_NAMES).map(([k, n]) => `<span data-sk="flow:${k}" class="${k === FLOW ? "on" : ""}">${n}</span>`).join("")
-    + `<span class="st"><i class="sep"></i>` + states.map(([k, n]) => `<span data-sk="st:${k}" class="${k === cur ? "on" : ""}">${n}</span>`).join("") + mapx + `</span>`
+    + `<span class="st"><i class="sep"></i>` + states.map(([k, n]) => `<span data-sk="st:${k}" class="${k === cur ? "on" : ""}">${n}</span>`).join("") + mapx + adx + `</span>`
     + `<span class="fx"><i class="sep"></i><span class="k">自建 frps</span>` + [["none", "未配置"], ["set", "已配置"]].map(([k, n]) => `<span data-sk="frps:${k}" class="${(k === "set") === !!FRPS ? "on" : ""}">${n}</span>`).join("") + `</span>`;
 }
 document.getElementById("sk").addEventListener("click", e => {
@@ -3328,6 +3568,12 @@ document.getElementById("sk").addEventListener("click", e => {
     if (SAVES_NONE) q.set("saves", "none"); else q.delete("saves");
     if (REMOTE) q.set("remote", "1"); else q.delete("remote");
     if (SRC.phase === "empty") q.delete("state");
+    history.replaceState(null, "", "?" + q); render(); return;
+  }
+  if (k === "disk") { // 目标盘放不放得下副本（11-29）：就地重画这一步，「放在」回到这种情况下的默认（够：复制；不够：原位），地址栏跟着改
+    if ((v === "low") === DISK_LOW) return;
+    DISK_LOW = v === "low"; SRC.amode = DISK_LOW ? "inplace" : "copy";
+    const q = new URLSearchParams(location.search); if (DISK_LOW) q.set("disk", "low"); else q.delete("disk");
     history.replaceState(null, "", "?" + q); render(); return;
   }
   if (v === "cf" || v === "unknown") jump(FLOW, 0, "done", v); else jump(FLOW, 0, v);
