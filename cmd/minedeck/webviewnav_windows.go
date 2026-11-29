@@ -101,8 +101,8 @@ func effectiveURLPort(u *url.URL) string {
 func currentUIThreadID() uint32 { return windows.GetCurrentThreadId() }
 
 // --- WebView2 ICoreWebView2NavigationStartingEventHandler COM 桥接 ---
-// go-webview2 只封装了 NavigationCompleted 等少量事件；这里
-// 通过反射取其内部 *edge.Chromium -> *edge.ICoreWebView2 及 vtbl.AddNavigationStarting / RemoveNavigationStarting。
+// go-webview2 只封装了 NavigationCompleted 等少量事件；这里通过反射取其内部的
+// *edge.Chromium（webviewChromium）-> *edge.ICoreWebView2 及 vtbl.AddNavigationStarting / RemoveNavigationStarting。
 
 const (
 	comSOK         uintptr = 0
@@ -266,22 +266,11 @@ func extractCoreWebView2(w webview2.WebView) (coreObj uintptr, addProc, remProc 
 			err = fmt.Errorf("反射读取 WebView2 对象失败：%v", r)
 		}
 	}()
-	if w == nil {
-		return 0, 0, 0, errors.New("WebView 实例为空")
+	c, err := webviewChromium(w) // 取窗口里面的 *edge.Chromium，各种不认得的结构在那里挡下（webviewstatusbar_windows.go）
+	if err != nil {
+		return 0, 0, 0, err
 	}
-	wv := reflect.ValueOf(w)
-	if wv.Kind() != reflect.Pointer || wv.IsNil() || wv.Elem().Kind() != reflect.Struct {
-		return 0, 0, 0, errors.New("意外的 WebView 实现类型")
-	}
-	bf := wv.Elem().FieldByName("browser")
-	if !bf.IsValid() || bf.Kind() != reflect.Interface || bf.IsNil() {
-		return 0, 0, 0, errors.New("找不到 browser 字段")
-	}
-	chromium := bf.Elem()
-	if chromium.Type() != reflect.TypeFor[*edge.Chromium]() || chromium.IsNil() {
-		return 0, 0, 0, errors.New("go-webview2 browser 类型不兼容")
-	}
-	wf := chromium.Elem().FieldByName("webview")
+	wf := reflect.ValueOf(c).Elem().FieldByName("webview")
 	if !wf.IsValid() || wf.Type() != reflect.TypeFor[*edge.ICoreWebView2]() || wf.IsNil() {
 		return 0, 0, 0, errors.New("找不到 *edge.ICoreWebView2 指针")
 	}
