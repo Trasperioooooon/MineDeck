@@ -10,7 +10,7 @@ import (
 )
 
 // NewAccounts 穿透平台账户（OpenFrp、樱花穿透）：凭据用 DPAPI 加密存进 secrets.json，port 是 MineDeck 这次的网页端口
-// （拒绝指向它的隧道）。只读密钥存储，不联网。main 自己建好传进来，退出时调 Close。
+// （拒绝指向它的隧道）。不联网；建的时候把老版本键名下的凭据挪过来（只动密钥存储）。main 自己建好传进来，退出时调 Close。
 func NewAccounts(tun *tunnel.Manager, port int) *frpacct.Service {
 	return frpacct.New(frpacct.Options{Keys: app.Secrets(), Tun: tun, WebPort: port})
 }

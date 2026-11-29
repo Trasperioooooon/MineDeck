@@ -16,10 +16,13 @@ package frpacct
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
+	"minedeck/internal/secret"
 	"minedeck/internal/tunnel"
 )
 
@@ -35,7 +38,13 @@ const (
 	keyNatFrp  = "frp.natfrp.accesskey"
 )
 
-// KeyStore 密钥的存放处（产品里是 app.Secrets()，见 internal/secret）。State 不解出明文，只说有没有、解不解得开。
+// legacyKeys 老版本存这两样凭据的键名，值的写法和现在一样（OpenFrp 是放进 Authorization 请求头的那一串，
+// 樱花是访问密钥本身）。升级上来的挪到现在的键名下，见 migrateLocked。
+var legacyKeys = map[string]string{OpenFrp: "tunnel.openfrp.authorization", NatFrp: "tunnel.sakura.token"}
+
+// KeyStore 密钥的存放处（产品里是 app.Secrets()，见 internal/secret）。State 不解出明文，只说有没有、解不解得开
+// （存储文件读不了时也算解不开）；Get 遇到存着却解不开的，返回的错误 errors.Is secret.ErrUnreadable，
+// 存储本身读不了时返回别的错误。
 type KeyStore interface {
 	Get(name string) (string, error)
 	Set(name, plain string) error
@@ -83,9 +92,11 @@ type account struct {
 	reason  string       // 上一次为什么断开或没连上（机器认的短代码，见 Reason*）
 	lastErr string       // 给人看的那一句（已遮蔽、限长）
 	seen    []string     // 从平台拿到的另几份凭据（OpenFrp 的用户密钥）：报错里一律遮掉，见 learnSecret
+	// migrated 老版本键名下的那份已经处理完（挪过来了、删掉了，或者本来就没有），之后不再查
+	migrated bool
 }
 
-// New 建好账户服务。只读密钥存储，不联网。
+// New 建好账户服务。不联网；只动密钥存储：把老版本键名下的凭据挪过来（见 migrateLocked）。
 func New(o Options) *Service {
 	s := &Service{
 		keys: o.Keys, tun: o.Tun, client: newClient(o.HTTP), webPort: o.WebPort,
@@ -103,7 +114,62 @@ func New(o Options) *Service {
 	if s.now == nil {
 		s.now = time.Now
 	}
+	s.mu.Lock()
+	for _, p := range []string{OpenFrp, NatFrp} {
+		s.migrateLocked(p) // 挪不成的（存储读不了、写不进去）以后每次用到凭据时再试
+	}
+	s.mu.Unlock()
 	return s
+}
+
+// migrateLocked 把老版本键名下的凭据挪到现在的键名下，再删掉旧的；不联网、不向平台核对，升级上来的用户不用重新连接。
+//   - 现在的键名下已经有值（解不开的也算；樱花还包括只记在这次运行里的那把）时以现在的为准，旧的照样删掉；
+//   - 旧的解不开时直接删掉，状态照「未连接」，不报成「凭据解不开」（那不是这一版存坏的）；
+//   - 密钥存储读不了、写不进去时什么都不删，旧的留着，下次用到凭据时再试。这时旧的读得出来、又没能挪过去，
+//     就返回它，这次先照「已连接」用它（currentLocked）。
+//
+// 调用方持有 s.mu。
+func (s *Service) migrateLocked(p string) (fallback string) {
+	a := s.acct[p]
+	if a.migrated {
+		return ""
+	}
+	old := legacyKeys[p]
+	if set, bad := s.keys.State(old); !set && !bad {
+		a.migrated = true
+		return ""
+	}
+	v, err := s.keys.Get(old)
+	if err != nil && !errors.Is(err, secret.ErrUnreadable) {
+		return "" // 存储本身读不了
+	}
+	if v = strings.TrimSpace(v); v != "" { // 解不开的 v 是空的：不挪，下面直接删
+		cur, err := s.keys.Get(keyName(p))
+		switch {
+		case err != nil && !errors.Is(err, secret.ErrUnreadable):
+			return ""
+		case err == nil && cur == "" && !(p == NatFrp && a.session != ""):
+			if err := s.keys.Set(keyName(p), v); err != nil {
+				return v
+			}
+		}
+	}
+	if err := s.keys.Set(old, ""); err != nil {
+		return "" // 删不掉：下次再删（现在的键名下已经有值，到时以它为准）
+	}
+	a.migrated = true
+	return ""
+}
+
+// dropLegacyLocked 删掉老版本键名下的那份：断开、认定失效时连它一起删，免得没挪完的旧凭据下次又被挪回来。调用方持有 s.mu。
+func (s *Service) dropLegacyLocked(p string) error {
+	if set, bad := s.keys.State(legacyKeys[p]); set || bad {
+		if err := s.keys.Set(legacyKeys[p], ""); err != nil {
+			return err
+		}
+	}
+	s.acct[p].migrated = true
+	return nil
 }
 
 // Close 程序退出时调：停掉在等的授权，清掉只在内存里的访问密钥和缓存。最多等 2 秒让轮询退出。
@@ -154,6 +220,7 @@ type cred struct {
 
 // currentLocked 这家平台现在用的凭据（调用方持有 s.mu）：没连上返回空串；存着的解不开时 unreadable 为 true。
 func (s *Service) currentLocked(p string) (value string, unreadable bool, err error) {
+	legacy := s.migrateLocked(p)
 	a := s.acct[p]
 	if p == NatFrp && a.session != "" {
 		return a.session, false, nil
@@ -163,7 +230,7 @@ func (s *Service) currentLocked(p string) (value string, unreadable bool, err er
 		return "", true, nil
 	}
 	if !set {
-		return "", false, nil
+		return legacy, false, nil // 老版本存的还没能挪过来时，先用它
 	}
 	v, err := s.keys.Get(keyName(p))
 	return v, false, err
@@ -239,6 +306,9 @@ func (s *Service) Disconnect(p string) error {
 			return newErr(500, "没能删掉保存的 "+platformName(p)+" 凭据", err)
 		}
 	}
+	if err := s.dropLegacyLocked(p); err != nil {
+		return newErr(500, "没能删掉保存的 "+platformName(p)+" 凭据", err)
+	}
 	return nil
 }
 
@@ -258,6 +328,7 @@ func (s *Service) expire(c cred) error {
 		} else if err := s.keys.Set(keyName(c.provider), ""); err != nil {
 			return newErr(500, text+"（没能删掉保存的凭据）", err)
 		}
+		_ = s.dropLegacyLocked(c.provider) // 删不掉的话下次还会挪回来、再认定一次失效，不会当成好的用
 		a.reason, a.lastErr = ReasonExpired, text
 		s.bumpLocked(c.provider)
 	}

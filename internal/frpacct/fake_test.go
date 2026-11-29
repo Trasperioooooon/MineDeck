@@ -24,6 +24,7 @@ import (
 	"golang.org/x/crypto/nacl/box"
 
 	"minedeck/internal/app"
+	"minedeck/internal/secret"
 	"minedeck/internal/tunnel"
 )
 
@@ -373,12 +374,14 @@ func (f *fakePlat) serveNatFrp(w http.ResponseWriter, r *http.Request, path stri
 	}
 }
 
-// memKeys 内存里的密钥存储。bad 里的名字算「存着、却解不开」。
+// memKeys 内存里的密钥存储，行为同 internal/secret.Store：bad 里的名字算「存着、却解不开」（Get 报 secret.ErrUnreadable）；
+// loadErr 不为空时整个存储读不了（State 报解不开，Get、Set 都报这个错）；setErr 不为空时写不进去。
 type memKeys struct {
-	mu     sync.Mutex
-	m      map[string]string
-	bad    map[string]bool
-	setErr error
+	mu      sync.Mutex
+	m       map[string]string
+	bad     map[string]bool
+	setErr  error
+	loadErr error
 }
 
 func newMemKeys() *memKeys { return &memKeys{m: map[string]string{}, bad: map[string]bool{}} }
@@ -386,8 +389,11 @@ func newMemKeys() *memKeys { return &memKeys{m: map[string]string{}, bad: map[st
 func (k *memKeys) Get(n string) (string, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.loadErr != nil {
+		return "", k.loadErr
+	}
 	if k.bad[n] {
-		return "", errors.New("解不开")
+		return "", fmt.Errorf("%w（测试里摆的解不开）", secret.ErrUnreadable)
 	}
 	return k.m[n], nil
 }
@@ -395,6 +401,9 @@ func (k *memKeys) Get(n string) (string, error) {
 func (k *memKeys) Set(n, v string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.loadErr != nil {
+		return k.loadErr
+	}
 	if k.setErr != nil {
 		return k.setErr
 	}
@@ -410,7 +419,7 @@ func (k *memKeys) Set(n, v string) error {
 func (k *memKeys) State(n string) (bool, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.bad[n] {
+	if k.loadErr != nil || k.bad[n] {
 		return false, true
 	}
 	return k.m[n] != "", false
