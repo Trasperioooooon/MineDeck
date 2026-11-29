@@ -212,14 +212,13 @@ func (s *Service) findCreated(ctx context.Context, c cred, name string, nodeID i
 		e.Code, e.Kind = 502, OnPlatformCreatedNoID
 		e.msg = "隧道已经在 " + platformName(c.provider) + " 上建好，但平台的隧道列表里暂时找不到它"
 	default:
+		// 不接底层那句「请检查网络后重试」：这时不该让人直接再建一次
 		e.Code, e.Kind = 504, OnPlatformMaybe
-		why := cause
-		if why == nil {
-			why = err
-		}
-		e.msg = "没能确认隧道有没有在 " + platformName(c.provider) + " 上建好"
-		if why != nil {
-			e.msg += "（" + why.Error() + "）"
+		e.msg = "没能确认隧道有没有在 " + platformName(c.provider) + " 上建好（新建的请求发出去了，没有等到确定的回音，"
+		if err != nil {
+			e.msg += "回头去列平台上的隧道也没列出来）"
+		} else {
+			e.msg += "回头去列，列表里暂时没有它）"
 		}
 		e.msg += "：请稍后到「已有隧道」里查看，没有再重建"
 		if e.cause == nil {
@@ -415,8 +414,8 @@ func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResu
 			s.dropCache(p) // 平台上可能已经变了：不管成没成，都重新取
 			// 删除的请求发出去了却没有确定的回音：不能当成确定没删
 			if uncertainErr(err) {
-				return DeleteResult{}, newErrHint(504, "没能确认 "+platformName(p)+" 上的这条隧道删掉没有："+
-					"平台上那条可能已经删了，MineDeck 里的记录还在（"+err.Error()+"）", hintMaybeDeleted, err)
+				return DeleteResult{}, newErrHint(504, "没能确认 "+platformName(p)+" 上的这条隧道删掉没有（删除的请求发出去了，没有等到确定的回音）："+
+					"平台上那条可能已经删了，MineDeck 里的记录还在", hintMaybeDeleted, err)
 			}
 			if err != nil {
 				return DeleteResult{}, err

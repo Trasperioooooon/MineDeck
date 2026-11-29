@@ -96,7 +96,7 @@ func TestUncertainOutcomeRules(t *testing.T) {
 		_, err := e.svc.CreateTunnel(ctx, CreateRequest{Provider: OpenFrp, Node: 2, LocalPort: 25565})
 		op := onPlatform(t, err)
 		if op.Code != 504 || op.Kind != OnPlatformMaybe || op.ProxyID != "" || !strings.Contains(err.Error(), "稍后到「已有隧道」里查看") ||
-			op.Hint() != hintMaybeOnPlatform {
+			op.Hint() != hintMaybeOnPlatform || strings.Contains(err.Error()+op.Hint(), "重试") {
 			t.Fatalf("%+v：%v", op, err)
 		}
 		if len(e.ofNewBodies) != 0 || e.hit("/frp/api/newProxy") != 1 {

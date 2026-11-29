@@ -231,7 +231,7 @@ func TestCreateUncertainOutcomes(t *testing.T) {
 		e.status["/frp/api/getUserProxies"] = 502
 		_, err := e.svc.CreateTunnel(ctx, CreateRequest{Provider: OpenFrp, Node: 2, LocalPort: 25565})
 		op := onPlatform(t, err)
-		if op.Code != 504 || op.Kind != OnPlatformMaybe || op.Hint() != hintMaybeOnPlatform {
+		if op.Code != 504 || op.Kind != OnPlatformMaybe || op.Hint() != hintMaybeOnPlatform || strings.Contains(err.Error(), "重试") {
 			t.Fatalf("%+v", op)
 		}
 	})
@@ -251,7 +251,7 @@ func TestCreateUncertainOutcomes(t *testing.T) {
 		e.svc.Nodes(ctx, NatFrp, false)
 		e.drop["/v4/tunnels"] = true // 新建和列表是同一个路径：两个都掐掉
 		_, err := e.svc.CreateTunnel(ctx, CreateRequest{Provider: NatFrp, Node: 5, LocalPort: 25565})
-		if op := onPlatform(t, err); op.Code != 504 || op.Kind != OnPlatformMaybe {
+		if op := onPlatform(t, err); op.Code != 504 || op.Kind != OnPlatformMaybe || strings.Contains(err.Error(), "重试") {
 			t.Fatalf("%+v", op)
 		}
 	})

@@ -2583,7 +2583,8 @@ const ACCT_HINT = {
   unreadable: "保存的凭据解不开，可能换了电脑或系统账户，请重新连接",
   platformBad: "平台暂时没有正常响应，请稍后再试",
   onPlatform: "平台上已经建好，可在「已有隧道」里选用，不要再新建一条",
-  maybeOnPlatform: "平台上可能已经建好，请先到「已有隧道」里查看，不要直接再建",
+  maybeOnPlatform: "平台上可能已经建好，请稍后到「已有隧道」里查看，没有再重建",
+  maybeDeleted: "平台上那条可能已经删了；再点一次删除，平台上没有时只删本机记录",
   network: "连不上远端服务器，请检查网络、代理或稍后再试",
 };
 // 同 frpacct.officialLinks：签到、购买只给官方页面，由界面交给系统浏览器
@@ -2756,6 +2757,10 @@ async function accountsHandler(state, req, res, p, m, seg, portOf) {
       const i = a.tunnels.findIndex(x => String(x.proxyId) === String(t.proxyId));
       if (i >= 0) {
         if (a.deleteFail === "platform") return err(res, 502, `${ACCT_NAME[t.provider]} 拒绝了这次请求：隧道删除失败`);
+        if (a.deleteFail === "maybe") { // 删除的请求发出去了、没等到回音：平台上其实删了，本机记录留着（同 frpacct 的 504）
+          a.tunnels.splice(i, 1);
+          return err(res, 504, `没能确认 ${ACCT_NAME[t.provider]} 上的这条隧道删掉没有（删除的请求发出去了，没有等到确定的回音）：平台上那条可能已经删了，MineDeck 里的记录还在`, ACCT_HINT.maybeDeleted);
+        }
         a.tunnels.splice(i, 1);
         platform = "deleted";
       }
@@ -2863,7 +2868,7 @@ async function accountsHandler(state, req, res, p, m, seg, portOf) {
     a.tunnels.push(pt); // 平台上建好了（下面几种失败也都已经在平台上，maybe 是「可能」）
     const onPlat = (code, kind, msg, hint, id) => err(res, code, msg, hint, { alreadyOnPlatform: { kind, provider: prov, proxyId: id, name, nodeId: node.id } });
     if (a.createFail === "createdNoId") return onPlat(502, "createdNoId", `隧道已经在 ${ACCT_NAME[prov]} 上建好，但平台的隧道列表里暂时找不到它`, ACCT_HINT.onPlatform, "");
-    if (a.createFail === "maybe") return onPlat(504, "maybe", `没能确认隧道有没有在 ${ACCT_NAME[prov]} 上建好（连不上 ${ACCT_NAME[prov]}，请检查网络后重试），请先到「已有隧道」里查看，不要直接再建`, ACCT_HINT.maybeOnPlatform, "");
+    if (a.createFail === "maybe") return onPlat(504, "maybe", `没能确认隧道有没有在 ${ACCT_NAME[prov]} 上建好（新建的请求发出去了，没有等到确定的回音，回头去列，列表里暂时没有它）：请稍后到「已有隧道」里查看，没有再重建`, ACCT_HINT.maybeOnPlatform, "");
     if (a.createFail === "switched") {
       Object.assign(a, { state: "none", session: false, reason: "", lastError: "" }); // 途中被断开了
       return onPlat(409, "created", `${ACCT_NAME[prov]} 账户在这期间被断开或更换了：隧道已经在平台上建好，没有存进 MineDeck`, ACCT_HINT.onPlatform, pt.proxyId);
@@ -3061,7 +3066,7 @@ function handler(state, ui, portOf) {
     //         wait 一直等、unreachable 发起时就连不上（502）; keyReject（只有樱花）: true 不认粘贴的访问密钥,
     //       readFail: expired（凭据失效：状态回到 none，只生效一次）| network | platform 读概览、节点、隧道和新建、导入、连平台一起删时报错,
     //       tunnelsFail: true 只有平台的隧道列表取不出来（概览的 tunnelsOnPlatform 为 null）,
-    //       createFail: createdNoId（502）| maybe（504）| switched（途中被断开，409）| rejected（平台拒绝，502）, deleteFail: platform 平台上删不掉,
+    //       createFail: createdNoId（502）| maybe（504）| switched（途中被断开，409）| rejected（平台拒绝，502）, deleteFail: platform 平台上删不掉（502）| maybe 删除结果不明（504：平台上其实删了，本机记录留着）,
     //       overview: {…} 合进概览, nodes / tunnels: [...] 整份换掉平台上的节点、隧道（字段同 API.md） }；
     //     新建时本机存不进去用 tunnelsSaveFail（报 alreadyOnPlatform 的 created，500；连平台一起删时带 platformDeleted），本机列表读不出来用 tunnelsLoadFail
     //     （新建、导入、连平台一起删回 503，概览的 tunnelsLocal 和「已有隧道」的 imported 为 null）；local: false 时只能看连接状态（不带 lastError）。
