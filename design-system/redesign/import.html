@@ -53,6 +53,7 @@
              组名写启动器名：程序可以按 .minecraft 旁边的文件认 HMCL、PCL，认不出就写上一级文件夹的名字。选的是启动器所在的文件夹也行，程序往下找 .minecraft。
              开了版本隔离的，versions\<版本名>\saves 里的存档也列出来，名字后面标版本文件夹名（「1.20.1-Forge」）。
          存档版本比可用的最高版本还新（示例 26.3-snapshot-3，表里最新是 26.3-snapshot-2）、或者 level.dat 读不出来的，行灰着，悬停和点了都说原因（规范第九节，kit.js 第 9 条）。
+         正在游戏里开着的（session.lock 被锁着，程序扫描时本来就拦，worldimport 的 source-in-use）同样灰着，「最后游玩」写「正在游玩」，原因是先退出该世界再导入（主会话 11-29 补的）。
          点一个存档：同选了那个存档文件夹，「正在识别…」以后进识别好；封面条写「官方启动器 · 存档名」，下面一行是 saves 文件夹，头像换成存档的 icon.png，× 回到存档列表。
            候选只有它一张，单人存档那条提示照常出（原玩家的背包要看进服账号）。名称、版本、难度、模式照这个存档填（同别的来源，见 applyMapPick）。
          一个都没找到：一句「未找到存档」，下面写查了哪个文件夹、HMCL、PCL 要添加启动器文件夹；「添加启动器文件夹…」照样在最下面。
@@ -2469,6 +2470,8 @@ const SP_NOTE = MAPSRC.cands[1].notes[0];
 const svCand = (s, root) => Object.assign({ id: s.id, name: s.name, root, ver: s.ver, size: s.size, layout: "旧版布局", layoutFull: "旧版布局（26.1 以前的原版）",
   dims: [["主世界", 64]], missing: ["下界", "末地"], dps: [], rp: false, players: 1, readme: "", hints: [], diff: "normal", mode: "survival", core: "vanilla", notes: [SP_NOTE] }, s.c || {});
 const L_OFFICIAL = { key: "official", name: "官方启动器", dir: "C:\\Users\\steve\\AppData\\Roaming\\.minecraft\\saves", saves: [
+  // 正在游戏里开着的（用 Radmin、ZeroTier 联机的人多半是开着存档来导入的）：程序扫描时试锁 session.lock，锁不上就整张拦下（worldimport source-in-use），这里同样灰着说原因
+  { id: "o0", name: "周末联机", ver: "1.21.4", played: "正在游玩", size: "860 MB", icon: "", bad: "该存档正在被 Minecraft 使用，请先在游戏中退出该世界（返回标题界面）后再导入" },
   { id: "o1", name: "我们的生存世界", ver: "1.21.4", played: "今天 21:40", size: "1.4 GB", icon: "plains", c: { dims: [["主世界", 412], ["下界", 38], ["末地", 6]], missing: [], players: 3 } },
   { id: "o2", name: "新的世界", ver: "26.3-snapshot-3", played: "昨天 23:12", size: "12 MB", icon: "", bad: "该存档保存于 26.3-snapshot-3，高于目前可用的最高版本 26.3-snapshot-2，暂无法导入" },
   { id: "o3", name: "空岛挑战", ver: "1.20.4", played: "11-24 22:31", size: "96 MB", icon: "island", c: { dps: ["skyblock_core"], diff: "easy" } },
