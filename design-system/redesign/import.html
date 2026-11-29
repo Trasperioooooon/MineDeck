@@ -71,7 +71,7 @@
          正在游戏里开着的（session.lock 被锁着，程序扫描时本来就拦，worldimport 的 source-in-use）同样灰着，「最后游玩」写「正在游玩」，原因是先退出该世界再导入（主会话 11-29 补的）。
          点一个存档：同选了那个存档文件夹，「正在识别…」以后进识别好；头像换成存档的 icon.png，× 回到存档列表。作者 11-29 定：
            封面条只写存档名，下面一行「官方启动器 · 存档所在的 saves 文件夹」（HMCL、PCL 同理，开了版本隔离的是 versions\<版本名>\saves）；
-           左栏候选那一行不再重复存档名，写这个存档有哪几个维度（「主世界 · 下界 · 末地」）和多大。拖进来、选的、填路径的地图照旧。
+           左栏候选那一行不再重复存档名，写最后游玩和大小（维度右栏「维度」那行已经写了，主会话审时从维度改成这样）。拖进来、选的、填路径的地图照旧。
            候选只有它一张，单人存档那条提示照常出（原玩家的背包要看进服账号）。名称、版本、难度、模式照这个存档填（同别的来源，见 applyMapPick）。
          一个都没找到：一句「未找到存档」，下面写查了哪个文件夹、HMCL、PCL 要添加启动器文件夹；「添加启动器文件夹…」照样在最下面。
          存档列表开着时点「下一步」：列表描红、晃一下，键上说「请选择一个存档」。
@@ -2695,7 +2695,8 @@ function mapDone() {
   const name = sv ? esc(sv.s.name) : fromPath ? esc(SRC.path.split("\\").pop()) : m(S.file);
   const sub = sv ? `${esc(sv.L.name)} · ${m(svPath(sv.L, sv.s).replace(/\\[^\\]+$/, ""))}` : fromPath ? `文件夹 · ${m(SRC.path)}` : `压缩包 · ${fmtB(S.bytes)}`;
   const ava = sv && sv.s.icon ? `<img class="svic" src="img/save-${sv.s.icon}.svg" alt="">` : "";
-  const rowText = c => sv ? `<div class="n">${c.dims.map(d => d[0]).join(" · ")}</div><div class="s">${c.size}</div>`
+  // 从启动器选的：左栏那行不写存档名（封面条写了）、也不写维度（右栏「维度」那行写了），写最后游玩和大小（11-29 主会话审时改，免得一个值说两遍）
+  const rowText = c => sv ? `<div class="n">最后游玩 ${esc(sv.s.played)}</div><div class="s">${c.size}</div>`
     : `<div class="n">${esc(c.name)}</div><div class="s">${m(c.root)} · ${c.size}</div>`;
   const rows = S.cands.map((c, i) => `<div class="row cand${i === SRC.cand ? " on" : ""}${c.block ? " off" : ""}" data-cand="${i}"${c.block ? ` title="${esc(c.blockFull)}"` : ""}>`
     + `<span class="ci"><i data-ic="map"></i></span><div class="m">${rowText(c)}</div>`
