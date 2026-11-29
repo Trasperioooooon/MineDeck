@@ -74,7 +74,7 @@
   const PFS = ["openfrp", "sakura", "custom"]; // 筛选片的先后，同上面三块
   // 平台名拼进句子里：英文开头、结尾的那一头和旁边的汉字之间带空格（OpenFrp 两头、自建 frps 后头），中文的不带；挨着标点的那一边传 ""
   const platIn = (k, l = " ", r = " ") => (/^[A-Za-z0-9]/.test(PLAT[k]) ? l : "") + PLAT[k] + (/[A-Za-z0-9]$/.test(PLAT[k]) ? r : "");
-  // ---- 程序原话（app.js renderTunnels、accounts.go），收进悬停 ----
+  // ---- 收进悬停的说明 ----
   const TIP = {
     openfrp: "OpenFrp 部分基于 OpenFrp OPENAPI（github.com/ZGIT-Network/OPENFRP-APIDOC）。此项目由社区开发，OpenFrp 官方不负责除节点问题以外的技术支持，"
       + "MineDeck 本身的问题请到 GitHub Issues 反馈。\n签到与购买仅打开官方网页，MineDeck 不代签、不代下单。",
@@ -103,7 +103,7 @@
       + "4. 返回服务器「联机」页启动隧道。若文件无故消失，多为杀毒软件误删，可在 Windows 安全中心的「保护历史记录」中恢复。\n"
       + "OpenFrp 与自建 frps 所需的 frpc 由 MineDeck 自动下载，无需手动配置。",
   };
-  // 购买：照 accounts.go PurchaseOptions 的标题（两家都只给官网页面）
+  // 购买：两家都只给官网页面
   const BUY = {
     openfrp: [["增值服务 / 会员与加量", "console.openfrp.net/premium"], ["账户中心", "account.naids.com/dashboard"]],
     sakura: [["SakuraFrp 商店", "www.natfrp.com/shop"], ["隧道套餐", "www.natfrp.com/tunnel/shop"], ["用户中心", "www.natfrp.com/user/"],
