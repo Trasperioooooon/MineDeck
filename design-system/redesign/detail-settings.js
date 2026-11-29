@@ -1080,7 +1080,7 @@
     const D = jvData();
     const t = e.target.closest(".st-jt"); if (t) { editRow(D, t.closest(".st-jr")); return; }
     // 灰着的一律不动；只有填错时的 ＋、有改动但有一行标着红时的「保存」点了要拦一下（addFromBox、jvCheck 里标红、晃一下）
-    const gate = b && (b.dataset.st === "jadd" || saveGate(PG_JV, b));
+    const b = e.target.closest("[data-st]"), gate = b && (b.dataset.st === "jadd" || saveGate(PG_JV, b));
     if (!b || (b.getAttribute("aria-disabled") === "true" && !gate) || b.disabled) return;
     switch (b.dataset.st) {
       case "m-": case "m+": setMem(D, memStep(D.xmx, b.dataset.st === "m+" ? 1 : -1)); break;
