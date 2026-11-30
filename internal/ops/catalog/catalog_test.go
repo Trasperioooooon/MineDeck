@@ -55,6 +55,9 @@ func newCatalog(t *testing.T) (*ops.Registry, string) {
 // 省得几个阶段同时改下面这张大表（并行约定第四节）。
 var stageLevels []map[ops.Level][]string
 
+// stageLocalOnly 同上，各阶段新加的「仅本机」操作名，由 stageN_levels_test.go 的 init 加进来。
+var stageLocalOnly []string
+
 // 风险等级和「仅本机」按设计文档 §3.3、§5.2 定。
 func TestLevelsFollowDesign(t *testing.T) {
 	reg, _ := newCatalog(t)
@@ -165,14 +168,17 @@ func TestLevelsFollowDesign(t *testing.T) {
 		}
 	}
 	slices.Sort(local)
-	if strings.Join(local, ",") != "account.disconnect,account.natfrp.connect,account.nodes,account.openfrp.authorize,account.openfrp.cancel,"+
+	wantLocal := strings.Split("account.disconnect,account.natfrp.connect,account.nodes,account.openfrp.authorize,account.openfrp.cancel,"+
 		"account.overview,account.tunnel.create,account.tunnel.delete,account.tunnel.import,account.tunnels,"+ // 穿透平台账户
 		"ai.assistant.set,ai.models.list,ai.prices.refresh,ai.prices.set,ai.provider.set,ai.quota.set,ai.test,"+
 		"gameai.set,gameai.whitelist,"+ // 第四阶段：授权名单和命令模板只能在本机改（§3.3）
 		"host.openpath,host.pickdir,instance.adopt,instance.adopt.scan,instance.creating.discard,instance.creating.list,instance.import.pending,instance.import.pending.resolve,instance.opendir,java.add,java.remove"+
 		",music.sources,music.start,music.system.confirm"+ // 第五阶段
-		",world.import.scanpath" { // 地图导入：读本机文件夹
-		t.Errorf("仅本机的操作：%v", local)
+		",world.import.scanpath", ",") // 地图导入：读本机文件夹
+	wantLocal = append(wantLocal, stageLocalOnly...)
+	slices.Sort(wantLocal)
+	if !slices.Equal(local, wantLocal) {
+		t.Errorf("仅本机的操作：%v，应为 %v", local, wantLocal)
 	}
 }
 
