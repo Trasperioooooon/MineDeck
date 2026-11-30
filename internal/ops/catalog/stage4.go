@@ -90,4 +90,5 @@ func (c *cat) stage4Ops() {
 			return map[string]any{"saved": true, "path": dst}, nil
 		},
 	})
+	c.registerTunnelMoveOp()
 }

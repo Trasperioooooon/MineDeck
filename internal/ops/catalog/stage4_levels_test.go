@@ -7,7 +7,8 @@ func init() {
 	stageLevels = append(stageLevels, map[ops.Level][]string{
 		ops.HumanOnly: {
 			"instance.backup.saveas",
+			"tunnel.move",
 		},
 	})
-	stageLocalOnly = append(stageLocalOnly, "instance.backup.saveas")
+	stageLocalOnly = append(stageLocalOnly, "instance.backup.saveas", "tunnel.move")
 }
