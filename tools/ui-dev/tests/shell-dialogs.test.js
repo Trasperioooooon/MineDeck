@@ -69,7 +69,7 @@ module.exports = {
     t.eq(await page.evaluate(() => window.__p3), "cancel", "Esc 返回 cancel");
   },
 
-  "关窗确认（tray: true）：hostCloseAck 立刻回执、不叠二层、记住开关同步 appInfo 与保存失败兜底": async t => {
+  "关窗确认（tray: true）：框弹出来就回 hostCloseAck、不叠二层、记住开关同步 appInfo 与保存失败兜底": async t => {
     const page = await t.open("#/", { host: true, theme: "dark" });
     await ready(page);
     await t.until(() => page.evaluate(() => typeof window.__mdCloseAsk === "function"), "__mdCloseAsk 已挂载");
@@ -104,7 +104,7 @@ module.exports = {
         hasFk: document.activeElement?.classList.contains("k-fk"),
       };
     });
-    t.eq(snap.host, ["hostCloseAck"], "收到 __mdCloseAsk 立刻先回 hostCloseAck");
+    t.eq(snap.host, ["hostCloseAck"], "关窗确认弹出来时已回 hostCloseAck");
     t.eq(snap.w, 460, "关窗确认框宽 460");
     t.eq(snap.title, "有 2 台服务器正在运行", "标题");
     t.eq(snap.body, "退出 MineDeck 会先停止它们并保存世界。", "多台正文");
@@ -201,10 +201,21 @@ module.exports = {
     await t.until(() => page.evaluate(() => window.__host.includes("hostWinQuit")), "应调 hostWinQuit");
     await t.until(() => page.evaluate(() => document.querySelectorAll(".k-mask").length === 0), "弹窗关闭");
 
-    // 2. running <= 0：回 hostCloseAck 后直接 hostWinQuit，不弹确认框
+    // 2. running <= 0：没有框要弹，直接 hostWinQuit（不回 hostCloseAck：回执只表示「框弹出来了」）
     await page.evaluate(() => { window.__host.length = 0; window.__mdCloseAsk({ tray: true, running: 0 }); });
     await t.until(() => page.evaluate(() => window.__host.includes("hostWinQuit")), "无运行服直接 hostWinQuit");
-    t.eq(await page.evaluate(() => [window.__host, document.querySelectorAll(".k-dlg").length]), [["hostCloseAck", "hostWinQuit"], 0], "无运行服不弹关窗确认框");
+    t.eq(await page.evaluate(() => [window.__host, document.querySelectorAll(".k-dlg").length]), [["hostWinQuit"], 0], "无运行服不弹关窗确认框");
+
+    // 3. 页面上原来就开着别的框、又没有没存的修改：那个框不算这次弹出来的，照样不回执
+    await page.evaluate(async () => {
+      const { confirm } = await import("./js/kit/confirm.js");
+      window.__other = confirm({ title: "别的框", okText: "好" });
+      window.__host.length = 0;
+      window.__mdCloseAsk({ tray: true, running: 0 });
+    });
+    await t.until(() => page.evaluate(() => window.__host.includes("hostWinQuit")), "照样直接 hostWinQuit");
+    t.eq(await page.evaluate(() => window.__host), ["hostWinQuit"], "原来开着的框不算这次的，不回 hostCloseAck");
+    await page.keyboard.press("Escape");
   },
 
   "标题栏关闭键与 __mdCloseAsk 的未保存修改拦截（受 minimizeToTray 控制）": async t => {
@@ -265,11 +276,11 @@ module.exports = {
     await t.until(() => page.evaluate(() => window.__host.includes("hostWinClose")), "开着最小化到托盘直接调 hostWinClose");
     t.eq(await page.evaluate(() => document.querySelectorAll(".k-dlg").length), 0, "开着最小化到托盘时不弹离开前拦");
 
-    // 3. __mdCloseAsk 路径：先 hostCloseAck → 离开前拦 → 取消则止步；保存通过后再弹关窗确认
+    // 3. __mdCloseAsk 路径：先弹离开前拦（弹出来就回 hostCloseAck）→ 取消则止步；保存通过后再弹关窗确认
     await page.evaluate(() => { window.__host.length = 0; window.__mdCloseAsk({ tray: true, running: 2 }); });
     await page.waitForSelector(".k-dlg");
     t.eq(await page.evaluate(() => [window.__host, document.querySelector(".k-dlg-title")?.textContent]),
-      [["hostCloseAck"], "有未保存的修改"], "__mdCloseAsk 立刻应答宿主，再先弹离开前拦");
+      [["hostCloseAck"], "有未保存的修改"], "__mdCloseAsk 先弹离开前拦，弹出来就应答宿主");
     await page.click('[data-key="cancel"]');
     await t.until(() => page.evaluate(() => document.querySelectorAll(".k-mask").length === 0), "取消后收起");
     t.eq(await page.evaluate(() => [window.__host, document.querySelectorAll(".k-dlg").length]), [["hostCloseAck"], 0], "取消未保存弹窗后不再弹关窗确认");
@@ -283,7 +294,7 @@ module.exports = {
     await page.click('[data-key="cancel"]');
   },
 
-  "局域网 401 登录框：并发去重、无取消键、点遮罩不关、空/错/429 就地报错不弹 toast、正确密码登录恢复": async t => {
+  "局域网 401 登录框：照草图的样子、并发去重、无取消键、点遮罩和 Esc 不关、空/错/429 就地报错不弹 toast、正确密码登录恢复": async t => {
     await t.state({ requireLogin: true, lanPassword: "secret" });
     // 首页启动即发起并发 GET /api/instances，与 main.js 的 GET /api/app 同时遇到 401
     const lanHome = `let mounts = 0;
@@ -315,27 +326,35 @@ module.exports = {
       const dlg = dlgs[0];
       const inp = dlg.querySelector("input");
       const btns = [...dlg.querySelectorAll(".k-dlg-acts .k-btn")];
+      const logo = dlg.querySelector(".k-dlg-title .lg-brand-logo");
       return {
         dlgCount: dlgs.length,
         w: Math.round(dlg.getBoundingClientRect().width),
         title: dlg.querySelector(".k-dlg-title")?.textContent,
-        body: dlg.querySelector(".k-dlg-body")?.textContent,
+        logo: logo ? [Math.round(logo.getBoundingClientRect().width), logo.getAttribute("src").endsWith("img/logo-48.png")] : null,
+        hasBody: !!dlg.querySelector(".k-dlg-body"),
+        label: dlg.querySelector(".k-field-lb")?.textContent.trim() || "",
+        note: dlg.querySelector(".k-field-note")?.textContent,
         inputType: inp?.type,
         placeholder: inp?.placeholder,
+        autocomplete: inp?.getAttribute("autocomplete"),
         focused: document.activeElement === inp,
         btns: btns.map(b => [b.dataset.key, b.textContent]),
       };
     });
     t.eq(init.dlgCount, 1, "并发 401 只弹一个登录框");
-    t.eq(init.w, 400, "登录框宽 400");
-    t.eq(init.title, "输入访问密码", "登录框标题");
-    t.eq(init.body, "请输入访问密码（在主机的「设置 → 手机远程管理」中设置）。", "登录框正文");
-    t.eq([init.inputType, init.placeholder, init.focused], ["password", "输入访问密码", true], "密码框类型、占位字与自动聚焦");
+    t.eq(init.w, 360, "登录框宽 360（草图 commons.html）");
+    t.eq([init.title, init.logo, init.hasBody], ["MineDeck 手机远程管理", [48, true], false], "栏里第一行是 48 的应用图标加名字，没有别的标题和正文");
+    t.eq([init.label, init.note], ["访问密码", "在主机的「设置 → 手机远程管理」里设置"], "「访问密码」和输入框下一行淡字照草图");
+    t.eq([init.inputType, init.placeholder, init.autocomplete, init.focused], ["password", "", "current-password", true], "密码框类型、无占位字、current-password 与自动聚焦");
     t.eq(init.btns, [["ok", "登录"]], "隐藏取消键，仅有「登录」主键");
 
-    // 点遮罩不关
+    // 点遮罩、按 Esc 都不关（没有取消键的框）
     await page.mouse.click(20, 120);
     t.eq(await page.evaluate(() => document.querySelectorAll(".k-dlg").length), 1, "点遮罩不关登录框");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
+    t.eq(await page.evaluate(() => document.querySelectorAll(".k-dlg").length), 1, "按 Esc 不关登录框");
 
     // 空密码提交：就地报错，不弹 toast
     await page.click('[data-key="ok"]');

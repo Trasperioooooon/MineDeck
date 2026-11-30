@@ -5,13 +5,9 @@
 //   3. attachStrip：小的横排框（两头 28px 淡出 + 滚轮横滚 + 可选两头 44px 鼠标悬边自动滑）
 // 拖拽差值与悬边坐标全部除以 zoomK() 换算为设计像素。
 
-import { h } from "../core/dom.js";
+import { h, zoomK } from "../core/dom.js";
 import { reduced } from "../core/motion.js";
 import { icon } from "../lib/icons.js";
-
-const zoomK = () => (document.body && document.body.offsetWidth > 0
-  ? document.body.getBoundingClientRect().width / document.body.offsetWidth
-  : 1) || 1;
 
 /**
  * 竖向细滚动条（兼容普通列表容器、代码块与 <textarea>）。

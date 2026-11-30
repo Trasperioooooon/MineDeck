@@ -121,18 +121,20 @@ type Instance struct {
 	Dir     string
 	Console *Console
 
-	backupMu   sync.Mutex // 同实例备份串行，热备 save-off/save-on 不互相穿插
-	procMu     sync.Mutex
-	proc       *proc
-	state      string // stopped | starting | running | stopping
-	userStop   bool   // 本次退出是否用户主动触发（区分崩溃）
-	startedAt  time.Time
-	crashCount int
-	runGen     int64     // 每次 Start 自增，用于让崩溃重启只作用于其对应的那次运行
-	killing    bool      // 这次运行是被强制结束的（Kill、停止超时）
-	lastExit   string    // 上一次进程怎么结束的，见 LastExit
-	startErr   string    // 上一次启动没起来的原因，见 LastStartError；下一次进程起来了就清掉
-	startBusy  *PortBusy // 上一次没起来是因为端口被占着：哪个端口、谁占着、能改成哪个（见 LastStartPortBusy），跟着 startErr 一起清
+	backupMu  sync.Mutex // 同实例备份串行，热备 save-off/save-on 不互相穿插
+	procMu    sync.Mutex
+	proc      *proc
+	state     string // stopped | starting | running | stopping
+	userStop  bool   // 本次退出是否用户主动触发（区分崩溃）
+	startedAt time.Time
+	// worldLoading 这次启动已经开始加载存档（控制台出现了 Preparing level 那一行），见 StartStep；每次 Start 清掉
+	worldLoading bool
+	crashCount   int
+	runGen       int64     // 每次 Start 自增，用于让崩溃重启只作用于其对应的那次运行
+	killing      bool      // 这次运行是被强制结束的（Kill、停止超时）
+	lastExit     string    // 上一次进程怎么结束的，见 LastExit
+	startErr     string    // 上一次启动没起来的原因，见 LastStartError；下一次进程起来了就清掉
+	startBusy    *PortBusy // 上一次没起来是因为端口被占着：哪个端口、谁占着、能改成哪个（见 LastStartPortBusy），跟着 startErr 一起清
 
 	onlineMu sync.Mutex
 	online   map[string]bool
@@ -826,14 +828,26 @@ func (i *Instance) OnlineCount() int {
 	return len(i.online)
 }
 
-// UptimeSec 返回运行时长（秒）；非运行态返回 0。
+// UptimeSec 返回这次启动以来过了多少秒：启动中、运行中、停止中都算（startedAt 是进程起来那一刻记的，
+// 运行时间本来就从这一刻算起，首页「启动中」那张卡的秒数也靠它）；停着返回 0。
 func (i *Instance) UptimeSec() int {
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
-	if i.state == "running" && !i.startedAt.IsZero() {
+	if i.state != "" && i.state != "stopped" && !i.startedAt.IsZero() {
 		return int(time.Since(i.startedAt).Seconds())
 	}
 	return 0
+}
+
+// StartStep 启动中走到了哪一步：控制台出现 Preparing level（开始加载存档）以后是 "world"，之前和不在启动中时是空串。
+// 进了「启动中」时 Java 已经找好、进程已经起来，所以首页那张卡「准备 Java」一步总是打勾，「加载存档」看这一项；代理端没有存档，一直是空串。
+func (i *Instance) StartStep() string {
+	i.procMu.Lock()
+	defer i.procMu.Unlock()
+	if i.state == "starting" && i.worldLoading {
+		return "world"
+	}
+	return ""
 }
 
 // PlayStats 返回上次启动时间（RFC3339，从未启动过为空串）和累计运行时长（秒；非 stopped 时加上本次已经过的秒数）。

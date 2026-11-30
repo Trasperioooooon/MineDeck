@@ -294,7 +294,7 @@ function land(w, target) {
       return;
     }
     pos = now ?? pos;
-  } else if (w.how === "replace") {
+  } else if (w.how === "replace" || w.how === "reload") {
     pos = now ?? pos;
   } else {
     pos = now ?? pos + 1; // 后退、前进、手打来的：游标已经在这一条上了；没序号的当它是新加的一条
@@ -318,7 +318,7 @@ function restore() {
 // 换页的请求排着一个一个办，最后一个说了算：问「有未保存的修改」的时候、新页的脚本或样式表还在加载时、旧页还在淡出时
 // 又来了新的，这一次就不落地了（地址也不写），原页留着交给下一轮，直接去最后要去的那一页。
 
-let want = null; // 最近一次要去的 { path, how: "push" | "replace" | "url" }
+let want = null; // 最近一次要去的 { path, how: "push" | "replace" | "url" | "reload" }
 let busy = false;
 let wake = null; // 等加载、等淡出时，来了新的就叫醒
 
@@ -354,14 +354,17 @@ async function visit(w) {
   const target = resolve(normalize(w.path));
   if (cur && w.how === "url" && target.path === cur.path) { land(w, target); cur.idx = pos; return; } // 转过来正好是这一页
   const again = !!cur && target.path === cur.path;
-  if (cur) {
+  const reloading = w.how === "reload"; // reload()：不问离开前拦、不走 update()，整页重装
+  // 排队等着的时候已经换了页、或者这一页有了没存的修改：这次重装作废（reload() 进队时查过一次，这里再查一次）
+  if (reloading && (!cur || cur.path !== target.path || dirtyOf(cur.life).length)) return;
+  if (cur && !reloading) {
     const ok = await mayLeave(cur.life);
     if (want) return; // 问的时候又来了新的：这一页留给下一轮
     if (!ok) { restore(); return; }
   }
 
   // 同一页，只是参数变了（或者再点一次），页面给了 update：只换里面那一块
-  if (cur && cur.route === target.route && cur.inst && typeof cur.inst.update === "function") {
+  if (!reloading && cur && cur.route === target.route && cur.inst && typeof cur.inst.update === "function") {
     land(w, target);
     const c = cur;
     c.path = target.path;
@@ -492,6 +495,15 @@ export function go(path, { replace = false } = {}) {
  */
 export function confirmLeave() {
   return cur ? mayLeave(cur.life) : Promise.resolve(true);
+}
+
+/**
+ * 把现在这一页整页重装一遍、数据重取（局域网里重新登录以后用）：不问离开前拦、不走页面的 update()。
+ * 这一页有没存的修改时什么都不做——修改留着，数据本来就是登录前取到的，用户再点一次保存就能存上。
+ */
+export function reload() {
+  if (!cur || dirtyOf(cur.life).length) return;
+  request(cur.path, "reload");
 }
 
 /** 现在这一页的地址和参数（还没装上时是 null）。 */

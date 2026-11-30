@@ -5,7 +5,7 @@
 // A66 限高：最多同时显示 4 条且不超出可用视口高度（底边给底部胶囊留 86px），超出的入队等待并在底部汇总。
 
 import { isLeft } from "../core/api.js";
-import { h } from "../core/dom.js";
+import { h, viewH, zoomK } from "../core/dom.js";
 import { curve, ms, reduced } from "../core/motion.js";
 import { icon } from "../lib/icons.js";
 import { openModal } from "./confirm.js";
@@ -16,11 +16,6 @@ const NORMAL_MS = 3500;
 const LINGER_MS = 20000;
 const RESUME_MIN_MS = 4000;
 const MAX_VISIBLE = 4;
-
-const zoomK = () => (document.body && document.body.offsetWidth > 0
-  ? document.body.getBoundingClientRect().width / document.body.offsetWidth
-  : 1) || 1;
-const viewH = () => document.documentElement.offsetHeight || innerHeight;
 
 // ---------- 报错正文汇总（照旧界面 app.js 规则并适配 ApiError 的 raw / hint / offline） ----------
 const ERR_INLINE_MAX = 60;
@@ -272,9 +267,16 @@ export function toast(msg, opts = {}) {
     if (a.close) kill();
   };
 
+  // 详情开着时这条提示还盖在遮罩上面、还能点：再点不叠第二个一样的框
+  let detailOpen = false;
   const openDetail = () => {
+    if (detailOpen) return;
+    detailOpen = true;
     hold();
-    errDetail(detailText, actions.map(a => ({ ...a, onClick: () => runAction(a) }))).then(release);
+    errDetail(detailText, actions.map(a => ({ ...a, onClick: () => runAction(a) }))).then(() => {
+      detailOpen = false;
+      release();
+    });
   };
 
   const actsNode = (err || actions.length)

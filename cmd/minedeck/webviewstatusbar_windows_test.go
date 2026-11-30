@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"reflect"
 	"runtime"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/jchv/go-webview2"
 	"github.com/jchv/go-webview2/pkg/edge"
+	"github.com/jchv/go-webview2/webviewloader"
 )
 
 // browser 字段在、但不是接口的假窗口
@@ -23,9 +25,9 @@ type fakeWebViewPtrBrowser struct {
 }
 
 // 认不得的窗口结构（依赖库改了、或者根本不是 go-webview2 的窗口）：只返回错误，不 panic，窗口照常打开；报的原因和实际情况对得上。
-// 状态栏和用户缩放两项走的是同一条路，两项都试。fakeWebViewNoBrowser、fakeWebViewOddBrowser 定义在 webviewnav_windows_test.go。
+// 状态栏、用户缩放、捏合缩放几项走的是同一条路，每项都试。fakeWebViewNoBrowser、fakeWebViewOddBrowser 定义在 webviewnav_windows_test.go。
 func TestDisableSettingRejectsMalformed(t *testing.T) {
-	for _, bs := range []boolSetting{statusBarSetting, zoomControlSetting} {
+	for _, bs := range hostSettings {
 		for _, tc := range []struct {
 			name string
 			w    webview2.WebView
@@ -154,10 +156,54 @@ func TestReadBoolSettingChecksLayout(t *testing.T) {
 	if n := fakeGetZoomControlCalls.Load() - before; n != 0 {
 		t.Errorf("用户缩放的布局对不上，不该调用（调了 %d 次）", n)
 	}
+	// 要关的每一项，格子都和库里声明的对得上（捏合那一项在第 29 格，库把 Settings 到 Settings9 接成一张表）
+	for _, bs := range hostSettings {
+		if err := checkVtblSlot(reflect.TypeFor[edge.ICoreWebViewSettings](), "Get"+bs.name, bs.getSlot); err != nil {
+			t.Errorf("%s 的格子和库里的对不上：%v", bs.name, err)
+		}
+	}
+}
+
+// 基础接口以外的项先看运行时版本：太旧、取不到、比不了都不动，不往下调虚函数表；本机装着的真运行时够新
+func TestRuntimeAtLeast(t *testing.T) {
+	fake := func(v1, v2 string) (int, error) {
+		switch {
+		case v1 == "bad":
+			return 0, errors.New("格式不对")
+		case v1 < v2: // 测试里的几个版本号按字面比就对
+			return -1, nil
+		case v1 > v2:
+			return 1, nil
+		}
+		return 0, nil
+	}
+	for _, c := range []struct {
+		ver    string
+		verErr error
+		ok     bool
+	}{
+		{"131.0.2903.40", nil, true},
+		{"100.0.0.0", nil, true},
+		{"099.0.1150.39", nil, false},
+		{"", nil, false},
+		{"131.0.2903.40", errors.New("没装"), false},
+		{"bad", nil, false},
+	} {
+		if err := runtimeAtLeast(c.ver, c.verErr, "100.0.0.0", fake); (err == nil) != c.ok {
+			t.Errorf("版本 %q（取的时候出错 %v）应 ok=%v，得到 %v", c.ver, c.verErr, c.ok, err)
+		}
+	}
+	ver, err := webviewloader.GetInstalledVersion()
+	if err != nil || ver == "" {
+		t.Skipf("本机取不到 WebView2 运行时版本：%q %v", ver, err)
+	}
+	if err := runtimeAtLeast(ver, nil, pinchZoomSetting.minRuntime, webviewloader.CompareBrowserVersions); err != nil {
+		t.Errorf("本机的运行时 %s 应够新、能关捏合缩放：%v", ver, err)
+	}
 }
 
 // 用真实的 WebView2 隐藏窗口，核对窗口版打开页面之前做的那一步（applyHostSettings）：
-// 状态栏、用户缩放默认都开着；只关状态栏时用户缩放不受影响；applyHostSettings 以后两项读回来都是关的。
+// 状态栏、用户缩放、捏合缩放默认都开着；只关状态栏时另外两项不受影响；applyHostSettings 以后几项读回来都是关的。
 func TestHostSettingsLive(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -191,7 +237,7 @@ func TestHostSettingsLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("取设置对象失败：%v", err)
 	}
-	for _, bs := range []boolSetting{statusBarSetting, zoomControlSetting} {
+	for _, bs := range hostSettings {
 		if on, err := settingEnabled(s, bs); err != nil || !on {
 			t.Fatalf("新建的窗口 %s 应是开着的（WebView2 的默认值）：on=%v err=%v", bs.name, on, err)
 		}
@@ -199,12 +245,14 @@ func TestHostSettingsLive(t *testing.T) {
 	if err := disableSetting(w, statusBarSetting); err != nil {
 		t.Fatalf("关闭状态栏失败：%v", err)
 	}
-	if on, err := settingEnabled(s, zoomControlSetting); err != nil || !on {
-		t.Fatalf("只关状态栏，用户缩放应还开着（两项是不同的格子）：on=%v err=%v", on, err)
+	for _, bs := range []boolSetting{zoomControlSetting, pinchZoomSetting} {
+		if on, err := settingEnabled(s, bs); err != nil || !on {
+			t.Fatalf("只关状态栏，%s 应还开着（是不同的格子）：on=%v err=%v", bs.name, on, err)
+		}
 	}
 
 	applyHostSettings(w)
-	for _, bs := range []boolSetting{statusBarSetting, zoomControlSetting} {
+	for _, bs := range hostSettings {
 		if on, err := settingEnabled(s, bs); err != nil || on {
 			t.Fatalf("applyHostSettings 以后 %s 读回来应是关的：on=%v err=%v", bs.name, on, err)
 		}

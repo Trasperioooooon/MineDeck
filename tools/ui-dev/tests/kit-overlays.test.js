@@ -320,4 +320,81 @@ module.exports = {
     });
     await t.until(() => page.evaluate(() => [...document.querySelectorAll("#toasts .k-toast-msg")].some(el => el.textContent === "操作失败：磁盘空间不足")), "离开后写请求失败经 main.js 弹出报错提示");
   },
+
+  // 阶段 2 复审（11-30）：提交中按 Esc、点取消能把弹窗关掉，结果和报错没处放；没有取消键的框 Esc 照样能关；
+  // 输入法组字时的回车会提交；报错提示开着详情时再点会叠出第二个一样的框
+  "弹窗忙着时 Esc、取消键、再回车都不起作用；没有取消键的表单 Esc 不关；组字的回车不提交；报错提示连点只开一个详情": async t => {
+    const page = await openHarness(t);
+    const dlgs = () => page.evaluate(() => document.querySelectorAll("#dialogs .k-mask:not(.is-leave)").length);
+
+    // 1) onSubmit 跑着：Esc、点取消、在框里再回车都不关、不再提交
+    await page.evaluate(() => {
+      window.__sub = 0;
+      window.__release = null;
+      const f = window.K.createField({ label: "名字", value: "x" });
+      window.__fd = window.K.formDialog({
+        title: "表单", content: f.el, fields: [f], okText: "保存",
+        onSubmit: () => { window.__sub++; return new Promise(r => { window.__release = r; }); },
+      });
+    });
+    await page.waitForSelector("#dialogs .k-dlg");
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(() => page.evaluate(() => !!window.__release), "onSubmit 已经在跑");
+    await page.keyboard.press("Escape");
+    await page.click('#dialogs [data-key="cancel"]');
+    await page.focus("#dialogs input");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    t.eq([await dlgs(), await page.evaluate(() => window.__sub)], [1, 1], "忙着时关不掉、也不会提交第二次");
+    await page.evaluate(() => window.__release());
+    t.eq(await page.evaluate(() => window.__fd), true, "提交完成照常关窗");
+
+    // 2) 没有取消键的表单：Esc 不关；组字的回车不提交，正常回车提交
+    await page.evaluate(() => {
+      const f = window.K.createField({ label: "密码", value: "abc" });
+      window.__fd2 = window.K.formDialog({ title: "登录", content: f.el, fields: [f], cancelText: "", okText: "登录", onSubmit: () => true });
+    });
+    await page.waitForSelector("#dialogs .k-dlg");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
+    t.eq(await dlgs(), 1, "没有取消键的表单 Esc 不关");
+    await page.evaluate(() => {
+      document.querySelector("#dialogs input").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+    });
+    await page.waitForTimeout(200);
+    t.eq(await dlgs(), 1, "输入法组字时的回车不提交");
+    await page.focus("#dialogs input");
+    await page.keyboard.press("Enter");
+    t.eq(await page.evaluate(() => window.__fd2), true, "正常回车提交");
+    await t.until(async () => (await dlgs()) === 0, "提交以后关窗");
+
+    // 2b) 组字时的 Esc 是给输入法的，不关框；框里的件自己接了的回车（onEnter）不当成提交
+    await page.evaluate(() => {
+      window.__sub3 = 0;
+      window.__enter3 = 0;
+      const f = window.K.createField({ label: "名字", value: "x", onEnter: () => { window.__enter3++; } });
+      window.__fd3 = window.K.formDialog({ title: "表单", content: f.el, fields: [f], okText: "保存", onSubmit: () => { window.__sub3++; return true; } });
+    });
+    await page.waitForSelector("#dialogs .k-dlg");
+    await page.evaluate(() => {
+      document.querySelector("#dialogs input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }));
+    });
+    await page.waitForTimeout(200);
+    t.eq(await dlgs(), 1, "输入法组字时的 Esc 不关框");
+    await page.focus("#dialogs input");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    t.eq(await page.evaluate(() => [window.__enter3, window.__sub3, document.querySelectorAll("#dialogs .k-mask:not(.is-leave)").length]), [1, 0, 1], "字段自己接了的回车不提交整张表");
+    await page.keyboard.press("Escape");
+    t.eq(await page.evaluate(() => window.__fd3), null, "正常的 Esc 照样关");
+
+    // 3) 报错提示：点开详情以后再点这条提示，不叠第二个框
+    await page.evaluate(() => { window.K.toastErr("无法启动服务器", new Error("exit status 1: something")); });
+    await page.waitForSelector("#toasts .k-toast.is-err");
+    await page.click("#toasts .k-toast.is-err .k-toast-msg");
+    await page.waitForSelector("#dialogs .k-dlg");
+    await page.click("#toasts .k-toast.is-err .k-toast-msg");
+    await page.waitForTimeout(200);
+    t.eq(await dlgs(), 1, "报错详情只开一个");
+  },
 };

@@ -18,29 +18,31 @@ import (
 )
 
 type instSummary struct {
-	Name            string   `json:"name"`
-	Core            string   `json:"core"`
-	Kind            string   `json:"kind"`
-	MC              string   `json:"mc"`
-	Build           string   `json:"build"`
-	JavaMajor       int      `json:"javaMajor"`
-	JavaSource      string   `json:"javaSource"` // portable：MineDeck 的便携版；local：本机装的 Java
-	JavaPath        string   `json:"javaPath"`   // 现在用的 java.exe（「设置 → 启动与内存」里换 Java 时标出当前这一个）
-	Adopted         bool     `json:"adopted"`    // 接管进来的：目录是用户原来的文件夹（删除时默认不删文件）
-	XmxMB           int      `json:"xmxMb"`
-	XmsMB           int      `json:"xmsMb"`
-	Port            int      `json:"port"`
-	Status          string   `json:"status"`
-	MOTD            string   `json:"motd"`
-	Dir             string   `json:"dir"`
-	CreatedAt       string   `json:"createdAt"`
-	ConsoleEncoding string   `json:"consoleEncoding"`
-	OnlineCount     int      `json:"onlineCount"`
-	UptimeSec       int      `json:"uptimeSec"`
-	LastStartedAt   string   `json:"lastStartedAt,omitempty"`
-	TotalUptimeSec  int64    `json:"totalUptimeSec,omitempty"`
-	MaxPlayers      int      `json:"maxPlayers"`
-	ExtraJVM        []string `json:"extraJvm"`
+	Name            string `json:"name"`
+	Core            string `json:"core"`
+	Kind            string `json:"kind"`
+	MC              string `json:"mc"`
+	Build           string `json:"build"`
+	JavaMajor       int    `json:"javaMajor"`
+	JavaSource      string `json:"javaSource"` // portable：MineDeck 的便携版；local：本机装的 Java
+	JavaPath        string `json:"javaPath"`   // 现在用的 java.exe（「设置 → 启动与内存」里换 Java 时标出当前这一个）
+	Adopted         bool   `json:"adopted"`    // 接管进来的：目录是用户原来的文件夹（删除时默认不删文件）
+	XmxMB           int    `json:"xmxMb"`
+	XmsMB           int    `json:"xmsMb"`
+	Port            int    `json:"port"`
+	Status          string `json:"status"`
+	MOTD            string `json:"motd"`
+	Dir             string `json:"dir"`
+	CreatedAt       string `json:"createdAt"`
+	ConsoleEncoding string `json:"consoleEncoding"`
+	OnlineCount     int    `json:"onlineCount"`
+	UptimeSec       int    `json:"uptimeSec"`
+	LastStartedAt   string `json:"lastStartedAt,omitempty"`
+	TotalUptimeSec  int64  `json:"totalUptimeSec,omitempty"`
+	// StartStep 启动中走到哪一步：开始加载存档（控制台出现 Preparing level）以后是 world，别的时候省略
+	StartStep  string   `json:"startStep,omitempty"`
+	MaxPlayers int      `json:"maxPlayers"`
+	ExtraJVM   []string `json:"extraJvm"`
 	// ConnectPort 朋友在游戏里连这台服务器用的端口（界面上的「连接地址」）：游戏服务器同 port；
 	// 代理端是它自己配置文件里的监听端口（port 对代理端恒为 25565，不是它监听的），配置文件还没生成时为 0
 	ConnectPort int `json:"connectPort"`
@@ -99,7 +101,7 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 		Port: i.Port(), Status: i.Status(), MOTD: motd, Dir: i.Dir,
 		CreatedAt:       i.CreatedAt.Format("2006-01-02 15:04"),
 		ConsoleEncoding: enc,
-		OnlineCount:     i.OnlineCount(), UptimeSec: i.UptimeSec(), LastStartedAt: lastStartedAt, TotalUptimeSec: totalUptimeSec, MaxPlayers: maxP,
+		OnlineCount:     i.OnlineCount(), UptimeSec: i.UptimeSec(), StartStep: i.StartStep(), LastStartedAt: lastStartedAt, TotalUptimeSec: totalUptimeSec, MaxPlayers: maxP,
 		ExtraJVM:    i.ExtraJVMSnapshot(),
 		ConnectPort: i.ConnectPort(), LastStartError: i.LastStartError(), StartPortBusy: i.LastStartPortBusy(), MineDeckFiles: i.MineDeckFiles(),
 		JavaMissing: i.JavaMissing(), BackupDir: i.BackupDir(), WorldFrom: i.WorldFromSnapshot(),
@@ -136,7 +138,9 @@ func (c *cat) instanceOps() {
 			"占着它的是哪台服务器（owner，空是别的程序）、可以改成的端口（suggest）；javaMissing 为 true 表示配的 java.exe 现在找不到了；" +
 			"worldFrom 是现在的世界从哪份备份还原来的（没有就是没还原过，或者还原以后换过地图）；" +
 			"其中 carried 为 true 的是随交接包带来的：还原是在交出服务器的那台电脑上做的，那份备份不在这台电脑的备份列表里；" +
-			"importPending 是导入整合包时没装上的文件个数（还没处理的加上跳过了的，没有时省略）。",
+			"importPending 是导入整合包时没装上的文件个数（还没处理的加上跳过了的，没有时省略）；" +
+			"uptimeSec 是这次启动以来过了多少秒（启动中、运行中、停止中都算，停着为 0）；startStep 为 world 表示启动中已经开始加载存档；" +
+			"lastStartedAt 是上次启动的时间（从没启动过时省略），totalUptimeSec 是历史累计运行秒数（没停着时含这一次已经过的，为 0 时省略）。",
 		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
 			out := []instSummary{}
 			for _, i := range c.Mgr.List() {

@@ -657,6 +657,9 @@ function big(s, i) {
     st = `<span class="stbr ok"><i></i>运行中</span>`;
     acts = `${console_}${st}<span class="sp"></span>${stopBtn}${link}`;
   } else if (s.st === "starting") {
+    // 11-30 作者定（程序照这个做）：进度条是来回走的不定进度，不画百分比（这里静止画成一截只是示意）；「准备 Java」进了启动中总是打勾；
+    // 「加载存档」等后端看到控制台开始准备世界（instance.list 的 startStep 是 world）才加粗，之前不加粗；代理端没有存档，只有「准备 Java ✓ · 就绪」两步；
+    // 秒数是这次启动以来过了多少秒。停止中草图没画：照运行中那张卡（在线人数、运行时间照常），状态写「停止中」，停止键灰着
     body = `<div class="boot"><div class="bar"><i></i></div><div class="steps"><span>准备 Java ✓</span><span>·</span><b>加载存档</b><span>·</span><span>就绪</span><span style="margin-left:auto">12 秒</span></div></div>`;
     st = `<span class="stbr warm"><i></i>启动中</span>`;
     acts = `${console_}${st}<span class="sp"></span>${stopBtn}${link}`;
@@ -853,7 +856,7 @@ function panelHTML() {
   const left = NT.left.length ? `<div class="ncol"><h3>未建完的文件夹<span class="n">${NT.left.length}</span><span class="ib" title="创建过程中断而残留的文件夹（如程序关闭、崩溃、断电或失败后未清理）。\n已接管或手动放入的文件夹不会列出，也不会自动删除。"><i data-ic="info"></i></span></h3>`
     + NT.left.map(l => `<div class="nrow"><div class="m"><div class="t mono">${ntEsc(l.name)}</div><div class="s">${l.world ? "含存档文件 · " : ""}<span class="mono">${ntEsc(l.root)}</span></div></div>`
       + `<button class="ib del" data-left="${ntEsc(l.name)}" title="删除文件夹"><i data-ic="trash"></i></button></div>`).join("") + `</div>` : "";
-  const dups = NT.dups.length ? `<div class="ncol"><h3>因重名未列出的文件夹<span class="n">${NT.dups.length}</span><span class="ib" title="如需同时显示两台服务器，请修改其中一台的名称：打开未列出文件夹中的 instance.json，修改 &quot;name&quot; 后重启 MineDeck；\n或先将列表中的服务器移出列表，再以新名称重新接管并重启 MineDeck。"><i data-ic="info"></i></span></h3>`
+  const dups = NT.dups.length ? `<div class="ncol"><h3>因重名未列出的文件夹<span class="n">${NT.dups.length}</span><span class="ib" title="如需同时显示两台服务器，请修改其中一台的名称：打开未列出文件夹中的 instance.json，修改 &quot;name&quot; 后重启 MineDeck。"><i data-ic="info"></i></span></h3>`
     + NT.dups.map(d => `<div class="nrow"><div class="m"><div class="t mono">${ntEsc(d.dir)}</div><div class="s">与「${ntEsc(d.name)}」重名（<span class="mono">${ntEsc(d.kept)}</span>）</div></div></div>`).join("") + `</div>` : "";
   return `<div class="lwrap"><div class="list">${tasks}${left}${dups}</div><i class="thumb"></i></div>`;
 }

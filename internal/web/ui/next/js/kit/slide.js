@@ -1,11 +1,8 @@
 // 滑动选中框（MASTER 第 5 节、前端结构第五节）：用于分段选、左侧分类/标签、卡片与列表选中指示。
 // 用 getBoundingClientRect() 差值除以 zoomK() 换算设计像素，小数等分宽与整页缩放下均准确贴合。
 
+import { zoomK } from "../core/dom.js";
 import { reduced } from "../core/motion.js";
-
-const zoomK = () => (document.body && document.body.offsetWidth > 0
-  ? document.body.getBoundingClientRect().width / document.body.offsetWidth
-  : 1) || 1;
 
 /**
  * 在容器 box 内挂一个滑动选中框。

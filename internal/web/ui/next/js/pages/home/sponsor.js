@@ -2,6 +2,7 @@
 // - 上行 136×136 支付宝（2:3）、微信（1:1）；下行按金额数值从小到大排 9.9、33、99、299、520（2:3）。
 // - FLIP 坐标换算除以 zoomK() 以适配局域网整页缩放；读不到图片时显示同尺寸文件名占位。
 // - Esc 逐层关闭（大图 -> 赞赏浮层），若上层 #dialogs / #menus 有弹层则先让它们处理；离开页面自动清理。
+// - 键盘：打开浮层焦点落到第一颗收款码键、Tab 关在最上面那一层里转；大图打开聚焦它的 ×，关掉还给原来那颗键。
 
 import { h } from "../../core/dom.js";
 import { curve, ms, reduced } from "../../core/motion.js";
@@ -31,8 +32,10 @@ export function createSponsor(ctx, { onToggle = null } = {}) {
   let spz = null;
   let closeTimer = 0;
   let prevFocus = null;
+  let zoomFrom = null; // 打开大图的那颗收款码键，大图关掉以后焦点还给它
 
   const isOpen = () => !!(spm && !spm.hidden && !spm.classList.contains("is-leave"));
+  const isZoomOpen = () => !!(spz && !spz.classList.contains("is-leave")); // 正在退场的大图不算开着
 
   function notify() {
     if (typeof onToggle === "function") onToggle(isOpen() || !!spz);
@@ -44,7 +47,11 @@ export function createSponsor(ctx, { onToggle = null } = {}) {
     z.classList.add("is-leave");
     const done = () => {
       z.remove();
-      if (spz === z) spz = null;
+      if (spz === z) {
+        spz = null;
+        if (zoomFrom && zoomFrom.isConnected && isOpen()) zoomFrom.focus({ preventScroll: true });
+        zoomFrom = null;
+      }
       notify();
     };
     if (reduced() || typeof z.animate !== "function") {
@@ -155,6 +162,8 @@ export function createSponsor(ctx, { onToggle = null } = {}) {
     }
 
     spz.addEventListener("click", () => closeZoom());
+    zoomFrom = btn;
+    closeBtn.focus({ preventScroll: true });
     notify();
   }
 
@@ -241,13 +250,35 @@ export function createSponsor(ctx, { onToggle = null } = {}) {
       void el.offsetWidth;
       el.classList.add("is-enter");
     }
+    const first = el.querySelector(".hm-qb");
+    if (first) first.focus({ preventScroll: true });
     notify();
   }
 
+  // Tab 关在最上面那一层（大图或浮层）里转，不走到遮罩后面的页面上
+  function trapTab(e) {
+    const layer = isZoomOpen() ? spz : (isOpen() ? spm : null);
+    if (!layer) return;
+    const list = [...layer.querySelectorAll("button:not([disabled])")].filter(b => b.offsetWidth || b.offsetHeight);
+    if (!list.length) return;
+    const first = list[0];
+    const last = list[list.length - 1];
+    const curEl = document.activeElement;
+    // 焦点不在这一层的键上（落在遮罩后面、落在层本身或空白处）时也收回来
+    if (e.shiftKey ? (curEl === first || !list.includes(curEl)) : (curEl === last || !list.includes(curEl))) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus({ preventScroll: true });
+    }
+  }
+
   ctx.on(document, "keydown", e => {
+    if (e.key === "Tab") {
+      if (!e.ctrlKey && !e.altKey && !e.metaKey && !hasHigherOverlay()) trapTab(e);
+      return;
+    }
     if (e.key !== "Escape") return;
     if (hasHigherOverlay()) return;
-    if (spz) {
+    if (isZoomOpen()) {
       e.preventDefault();
       e.stopPropagation();
       closeZoom();

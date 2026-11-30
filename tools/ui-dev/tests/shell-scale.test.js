@@ -57,9 +57,9 @@ module.exports = {
     await page.mouse.click(aiBox.x + aiBox.width / 2, aiBox.y + aiBox.height / 2);
     t.eq(await page.evaluate(() => window.__hit), 1, "缩放后用真鼠标点按钮应准确命中");
 
-    // 真鼠标拖动测试：按 zoomFactor 折算拖动位移，与 CSS 像素一一对应
+    // 真鼠标拖动测试：按 core/dom.js 的 zoomK 折算拖动位移，与 CSS 像素一一对应
     const drag = await page.evaluate(async () => {
-      const { zoomFactor } = await import("./js/shell/scale.js");
+      const { zoomK } = await import("./js/core/dom.js");
       const pg = document.querySelector("#pages > .pg");
       const box = document.createElement("div");
       box.id = "scale-drag";
@@ -68,12 +68,12 @@ module.exports = {
       let x0 = 0;
       window.__dragDx = 0;
       box.addEventListener("pointerdown", e => { x0 = e.clientX; });
-      window.addEventListener("pointermove", e => { if (x0) window.__dragDx = (e.clientX - x0) / zoomFactor(); });
+      window.addEventListener("pointermove", e => { if (x0) window.__dragDx = (e.clientX - x0) / zoomK(); });
       window.addEventListener("pointerup", () => { x0 = 0; });
       const r = box.getBoundingClientRect();
-      return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, k: zoomFactor() };
+      return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, k: zoomK() };
     });
-    t.ok(Math.abs(drag.k - 0.8) < 0.01, "zoomFactor 应反映 0.8 缩放：" + drag.k);
+    t.ok(Math.abs(drag.k - 0.8) < 0.01, "zoomK 应反映 0.8 缩放：" + drag.k);
     await page.mouse.move(drag.cx, drag.cy);
     await page.mouse.down();
     await page.mouse.move(drag.cx + 80, drag.cy);

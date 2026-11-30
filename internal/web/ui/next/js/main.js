@@ -23,11 +23,11 @@ import { mountTitlebar } from "./shell/titlebar.js";
 
 configure({
   // 回了 401（局域网里没登录或会话过期）：弹局域网登录框，成功后刷新程序信息并重装当前页
+  // （router.reload：不问离开前拦；这一页有没存的修改时不重装，修改留着，再点保存就能存上）
   login: () => openLogin({
     onSuccess: () => {
       appInfo.refresh().then(() => host.reportBg(), e => { if (!e.needLogin) reportError(e); });
-      const cur = router.current();
-      router.go(cur ? cur.path : "/", { replace: true });
+      router.reload(); // 第一页还没装上时什么都不做：它正在装，装的时候带着刚拿到的登录
     },
   }),
   // 页面已经离开、保存这类写请求才回来说失败：经右上角报错提示报出来（收到 PageLeft 一律不出声）
@@ -58,12 +58,37 @@ const shell = mountDock({
 
 router.start({
   el: pages,
+  // 阶段 3 到 6 并行开发：各阶段的路由和旧地址只加在自己的分区里（docs/计划/2026-11-30-v3.3.0-阶段3到6并行约定.md 第四节）
   routes: [
     { path: "/", page: () => import("./pages/home/index.js") },
+    // ---- 阶段 3：新建、导入、任务页 ----
+
+    // ---- 阶段 3 结束 ----
+    // ---- 阶段 4：服务器详情页 ----
+
+    // ---- 阶段 4 结束 ----
+    // ---- 阶段 5：全局设置、引导页、下载与更新 ----
+
+    // ---- 阶段 5 结束 ----
+    // ---- 阶段 6：AI 助手面板、工具箱 ----
+
+    // ---- 阶段 6 结束 ----
   ],
   // 旧地址对照表（前端结构第四节）：目标页有了才登记，其余的跟着各页加
   aliases: [
     { from: "/instances", to: "/" },
+    // ---- 阶段 3 ----
+
+    // ---- 阶段 3 结束 ----
+    // ---- 阶段 4 ----
+
+    // ---- 阶段 4 结束 ----
+    // ---- 阶段 5 ----
+
+    // ---- 阶段 5 结束 ----
+    // ---- 阶段 6 ----
+
+    // ---- 阶段 6 结束 ----
   ],
   fallback: "/",
   shell,

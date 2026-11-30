@@ -45,6 +45,7 @@ export function createCheck({ label = "", checked = false, tip = "", onChange = 
  *   fields          字段控制器数组（createField 实例或 { el, validate(), focus(), shake() }）
  *   okText / okIcon / okTone（默认 danger ? "danger" : "primary"）/ cancelText（默认 "取消"，传 "" 或 null 隐藏取消键）
  *   backdropClose   点遮罩是否关闭（默认 false）
+ *   escClose        按 Esc 是否关闭（默认有取消键时关，没有取消键时不关）
  *   extraButtons    额外按钮（排在取消与主键之间）
  *   scrollable      内容超长时启用细滚动条（传最大高度数字像素，如 320）
  *   validate        (api) => boolean | string（可选整表附加校验，返回字符串时在栏底显示错误）
@@ -52,6 +53,7 @@ export function createCheck({ label = "", checked = false, tip = "", onChange = 
  *   onErrorDetail   (raw) => void（可选，点栏底错误块「详情」时调用）
  *   onMount         (api) => void
  * 返回 Promise：提交成功 resolve onSubmit 的返回值（undefined 时为 true）；取消 / Esc 永远 resolve null。
+ * onSubmit 跑着的时候弹窗「忙」着（Esc、点遮罩、取消键都不关），一次只跑一个提交。
  */
 export function formDialog(opts = {}) {
   const {
@@ -68,6 +70,7 @@ export function formDialog(opts = {}) {
     okTone = danger ? "danger" : "primary",
     cancelText = "取消",
     backdropClose = false,
+    escClose = !!cancelText,
     extraButtons = [],
     scrollable = 0,
     validate = null,
@@ -110,54 +113,65 @@ export function formDialog(opts = {}) {
   }
 
   async function runSubmit() {
-    if (submitting || !modalApi) return false;
-    setError("");
+    // 已经关了（取消、提交成功以后的退场动画里）：再回车也不提交
+    if (submitting || !modalApi || modalApi.closed) return false;
+    // 一进来就占住：整表校验是异步的时候，校验期间再回车、再点也不会发第二次
+    submitting = true;
+    let okBtn = null;
+    let prevLabel = okText;
+    let busyShown = false;
+    try {
+      setError("");
 
-    // 提交时全部检查，光标落到第一个错误上，错误就地显示在字段旁（MASTER 第 11 节第 3 条）
-    let firstBad = null;
-    for (const f of fields) {
-      if (!f || typeof f.validate !== "function") continue;
-      const ok = f.validate({ doShake: false, doFocus: false });
-      if (!ok && !firstBad) firstBad = f;
-    }
-    if (firstBad) {
-      if (firstBad.el && typeof firstBad.el.scrollIntoView === "function") {
-        firstBad.el.scrollIntoView({ block: "nearest" });
+      // 提交时全部检查，光标落到第一个错误上，错误就地显示在字段旁（MASTER 第 11 节第 3 条）
+      let firstBad = null;
+      for (const f of fields) {
+        if (!f || typeof f.validate !== "function") continue;
+        const ok = f.validate({ doShake: false, doFocus: false });
+        if (!ok && !firstBad) firstBad = f;
       }
-      if (typeof firstBad.focus === "function") firstBad.focus();
-      if (typeof firstBad.shake === "function") firstBad.shake();
-      else if (firstBad.el) shake(firstBad.el);
-      return false;
-    }
-
-    if (typeof validate === "function") {
-      const res = await validate(formApi);
-      if (res === false) return false;
-      if (typeof res === "string" && res) {
-        setError(res);
-        shake(errBox);
+      if (firstBad) {
+        if (firstBad.el && typeof firstBad.el.scrollIntoView === "function") {
+          firstBad.el.scrollIntoView({ block: "nearest" });
+        }
+        if (typeof firstBad.focus === "function") firstBad.focus();
+        if (typeof firstBad.shake === "function") firstBad.shake();
+        else if (firstBad.el) shake(firstBad.el);
         return false;
       }
-    }
 
-    if (typeof onSubmit !== "function") {
-      modalApi.close(true);
-      return true;
-    }
+      if (typeof validate === "function") {
+        const res = await validate(formApi);
+        if (modalApi.closed) return false; // 校验的时候用户把框关了：不提交
+        if (res === false) return false;
+        if (typeof res === "string" && res) {
+          setError(res);
+          shake(errBox);
+          return false;
+        }
+      }
 
-    submitting = true;
-    const okBtn = modalApi.button("ok");
-    const prevLabel = okBtn ? okBtn.querySelector(".k-btn-lbl")?.textContent : okText;
-    if (okBtn) {
-      okBtn.setAttribute("aria-busy", "true");
-      okBtn.disabled = true;
-      const lbl = okBtn.querySelector(".k-btn-lbl");
-      if (lbl) lbl.innerHTML = `${icon("spinner", "k-spin")}提交中…`;
-    }
+      if (typeof onSubmit !== "function") {
+        modalApi.close(true);
+        return true;
+      }
 
-    try {
+      // 请求发出去以后弹窗「忙」着：Esc、点遮罩、取消键都不关，结果和报错回来时弹窗还在
+      okBtn = modalApi.button("ok");
+      prevLabel = okBtn ? okBtn.querySelector(".k-btn-lbl")?.textContent : okText;
+      if (okBtn) {
+        okBtn.setAttribute("aria-busy", "true");
+        okBtn.disabled = true;
+        const lbl = okBtn.querySelector(".k-btn-lbl");
+        if (lbl) lbl.innerHTML = `${icon("spinner", "k-spin")}提交中…`;
+      }
+      modalApi.setBusy(true);
+      busyShown = true;
+
       const out = await onSubmit(formApi);
       if (out === false) return false;
+      modalApi.setBusy(false);
+      busyShown = false;
       modalApi.close(out === undefined ? true : out);
       return true;
     } catch (e) {
@@ -169,7 +183,8 @@ export function formDialog(opts = {}) {
       return false;
     } finally {
       submitting = false;
-      if (okBtn && okBtn.isConnected) {
+      if (busyShown) modalApi.setBusy(false);
+      if (okBtn && okBtn.isConnected && !modalApi.closed) { // 关了的在退场：主键别闪回原来的字
         okBtn.removeAttribute("aria-busy");
         okBtn.disabled = false;
         const lbl = okBtn.querySelector(".k-btn-lbl");
@@ -187,9 +202,10 @@ export function formDialog(opts = {}) {
     runSubmit();
   });
 
-  // 单行输入框按回车直接提交表单（多行 textarea 回车照常换行）
+  // 单行输入框按回车直接提交表单（多行 textarea 回车照常换行）；输入法正在组字时的回车是选字，不算
   form.addEventListener("keydown", e => {
-    if (e.key === "Enter" && e.target instanceof HTMLInputElement && e.target.type !== "button") {
+    // 框里的件自己接了回车的（步进确认数字、字段的 onEnter）不再当成提交
+    if (e.key === "Enter" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && e.target instanceof HTMLInputElement && e.target.type !== "button") {
       e.preventDefault();
       runSubmit();
     }
@@ -240,6 +256,7 @@ export function formDialog(opts = {}) {
     focus,
     focusEl,
     backdropClose,
+    escClose,
     cancelValue: null,
     extra: mApi => {
       modalApi = mApi;

@@ -13,7 +13,10 @@ import { icon } from "../../lib/icons.js";
 import { viewH, viewW, zoomK } from "./util.js";
 
 const LEFTOVER_TIP = "创建过程中断而残留的文件夹（如程序关闭、崩溃、断电或失败后未清理）。\n已接管或手动放入的文件夹不会列出，也不会自动删除。";
-const DUP_TIP = '如需同时显示两台服务器，请修改其中一台的名称：打开未列出文件夹中的 instance.json，修改 "name" 后重启 MineDeck；\n或先在磁盘上将未列出文件夹移出扫描目录，改名后再重新接管。';
+// 草图第二句「或先将列表中的服务器移出列表……」随方案 1（新界面没有「移出列表」）去掉，只留改名这一个办法（11-30 定）
+const DUP_TIP = '如需同时显示两台服务器，请修改其中一台的名称：打开未列出文件夹中的 instance.json，修改 "name" 后重启 MineDeck。';
+// 这两类告警和「没装上的文件」说的是同一件事（后端 tasks.Summary 的约定由界面并掉）：文件处理完了，任务不再算「含提示」
+const PENDING_WARN_KINDS = new Set(["cf-unresolved", "import-pending"]);
 
 /** 按 GET /api/tasks 摘要字段将后台任务分为三组：进行中、需关注、可折叠的已结束任务。 */
 function partitionTasks(tasks, dismissed) {
@@ -37,7 +40,7 @@ function partitionTasks(tasks, dismissed) {
       continue;
     }
     const pending = Math.floor(Number(raw.pendingCount) || 0);
-    const hasWarn = Array.isArray(raw.warnKinds) && raw.warnKinds.length > 0;
+    const hasWarn = Array.isArray(raw.warnKinds) && raw.warnKinds.some(k => !PENDING_WARN_KINDS.has(k));
     const failed = !raw.cancelled && !!raw.error;
     const isDismissed = dismissed.has(raw.id);
 
@@ -127,6 +130,7 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
   let vscroll = null;
   let foldOpen = false;
   let closeTimer = 0;
+  let lastBodySig = ""; // 浮层里现在画着的结构；轮询时结构没变只改进行中任务那一行的字（MASTER 第 8 节）
 
   const isOpen = () => !!(panel && !panel.classList.contains("is-leave"));
 
@@ -245,6 +249,7 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
       }
     }
 
+    lastBodySig = bodySig(data);
     await removeRow(row, { slide: 32, gap: 6 });
     if (vscroll) vscroll.paint();
   }
@@ -266,6 +271,7 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
       btn.classList.toggle("is-open", foldOpen);
       btn.setAttribute("aria-expanded", String(foldOpen));
       const cur = computed();
+      lastBodySig = bodySig(cur);
       if (foldOpen) {
         col.querySelectorAll(".hm-nrow.is-folded").forEach(el => el.remove());
         const rows = cur.done.map(t => buildTaskRow(t, true));
@@ -340,7 +346,35 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
     }
   }
 
+  /** 浮层的结构：这些变了才重画浮层；进行中任务第二行的字（正在下的那一项）不算，轮询时就地改。 */
+  function bodySig(data) {
+    return JSON.stringify([
+      foldOpen,
+      data.run.map(t => [t.id, t.title]),
+      data.look.map(t => [t.id, t.title, t.state, t.tone, t.go, t.canHide]),
+      data.done.map(t => [t.id, t.title, t.kindLabel]),
+      data.leftovers.map(l => [l.id, l.name, !!l.hasWorld, l.root || ""]),
+      data.duplicates.map(d => [d.dir, d.name, d.keptDir || ""]),
+    ]);
+  }
+
+  /** 只改进行中任务那几行的第二行字。 */
+  function patchRunStates(listEl, data) {
+    for (const t of data.run) {
+      const row = listEl.querySelector(`.hm-nrow[data-task-id="${CSS.escape(t.id)}"] .hm-nrow-s`);
+      if (!row) continue;
+      const text = String(t.state);
+      const last = row.lastChild;
+      if (last && last.nodeType === Node.TEXT_NODE) {
+        if (last.data !== text) last.data = text; // 只改字，前面那颗小方点不动
+      } else {
+        row.append(document.createTextNode(text));
+      }
+    }
+  }
+
   function renderPanelBody(listEl, data) {
+    lastBodySig = bodySig(data);
     const cols = [];
     if (data.run.length || data.look.length || data.done.length) {
       const col = h("div", { class: "hm-ncol hm-ncol-tasks" },
@@ -441,7 +475,11 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
       return;
     }
     pill.hidden = false;
-    pill.innerHTML = buildPillHTML(data);
+    const html = buildPillHTML(data);
+    if (pill._html !== html) {
+      pill.innerHTML = html;
+      pill._html = html;
+    }
   }
 
   function ensurePill() {
@@ -474,8 +512,12 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
         closePanel({ instant: true });
       } else {
         const listEl = panel.querySelector(".hm-nlist");
-        if (listEl) renderPanelBody(listEl, data);
-        placePanel();
+        if (listEl && bodySig(data) !== lastBodySig) {
+          renderPanelBody(listEl, data);
+          placePanel();
+        } else if (listEl) {
+          patchRunStates(listEl, data);
+        }
       }
     }
   }

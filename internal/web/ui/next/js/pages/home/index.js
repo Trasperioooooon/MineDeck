@@ -6,6 +6,7 @@ import { h } from "../../core/dom.js";
 import { SHARED } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
+import { closeMenu } from "../../kit/menu.js";
 import { attachRail } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { errorState, skeletonCard } from "../../kit/states.js";
@@ -58,7 +59,9 @@ export function mount(ctx) {
   let lastViewKey = "";
   let lastNoticesSig = "";
   let lastStatsSig = "";
-  let lastListSig = "";
+  // 两排卡片按服务器名记着节点：结构签名不变的复用、只改会变的字（cards.js 的 _sig / _patch），不整排重建
+  let bigCache = new Map();
+  let smallCache = new Map();
 
   // 常驻节点引用（正常态视图复用，避免重绘破坏搜索框焦点与轨道滚动位置）
   let readyNodes = null;
@@ -105,8 +108,51 @@ export function mount(ctx) {
     if (restRail) { restRail.destroy(); restRail = null; }
     readyNodes = null;
     lastStatsSig = "";
-    lastListSig = "";
+    bigCache = new Map();
+    smallCache = new Map();
   }
+
+  /**
+   * 把 track 里的卡片摆成 items 的样子：签名没变的节点原样留着（经 _patch 改会变的字），变了的才换掉这一张，
+   * 已经在对的位置上的不挪（挪动会让里面的焦点丢掉）。返回有没有增删或挪动，有才重算长排的箭头。
+   */
+  function reconcile(track, items, cache) {
+    let changed = false;
+    const next = new Map();
+    const els = items.map(it => {
+      let el = cache.get(it.key);
+      if (el && el._sig === it.sig) {
+        if (el._patch) el._patch(it.data, it.opts);
+      } else {
+        el = it.build();
+        el._sig = it.sig;
+        changed = true;
+      }
+      next.set(it.key, el);
+      return el;
+    });
+    for (const [key, el] of cache) {
+      if (next.get(key) !== el) {
+        // 这张卡上的「···」菜单还开着（锚点在它里面）：卡没了菜单跟着收，不留一个挂空的菜单
+        if (el.querySelector(".is-open[aria-expanded=\"true\"]")) closeMenu({ instant: true });
+        el.remove();
+        changed = true;
+      }
+    }
+    els.forEach((el, idx) => {
+      const at = track.children[idx];
+      if (at !== el) {
+        track.insertBefore(el, at || null);
+        changed = true;
+      }
+    });
+    cache.clear();
+    for (const [key, el] of next) cache.set(key, el);
+    return changed;
+  }
+
+  const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+  const setHidden = (el, on) => { if (el.hidden !== on) el.hidden = on; };
 
   /** 按设计像素量出像素心与外挂「点击赞赏」标签，画弯曲虚线箭头（坐标除以 zoomK()）。 */
   function placeTipCall() {
@@ -435,63 +481,53 @@ export function mount(ctx) {
       ui.totalNum.textContent = String(instances.length);
     }
 
-    // 3) 过滤、排序与列表区签名比对：不变绝不重绘 DOM
+    // 3) 过滤、排序，两排卡片按服务器名复用：数据不变时一个节点都不动；运行时间、在线人数这类每次轮询都在变的，
+    //    只改那几处文字（MASTER 第 0、8 节）。服务器开着时 uptimeSec、totalUptimeSec 每秒在涨，不能拿整份数据比
     const q = query.trim().toLowerCase();
     const filteredInsts = q ? instances.filter(s => String(s.name || "").toLowerCase().includes(q)) : instances;
     const filteredBroken = q ? broken.filter(b => String(b.folder || "").toLowerCase().includes(q)) : broken;
 
-    const listSig = JSON.stringify({
-      mode,
-      q,
-      lanIP,
-      local,
-      pins: [...pins].sort(),
-      filteredInsts,
-      filteredBroken,
-      tunnels: tunnels.map(t => [t.id, t.boundInstance, t.purpose || "game", t.running, t.online, t.publicAddr]),
-    });
-    if (listSig === lastListSig) return;
-    lastListSig = listSig;
-
     const meta = MODE_META[mode] || MODE_META.recent;
-    ui.topTitle.textContent = meta.title;
+    setText(ui.topTitle, meta.title);
 
     if (q && filteredInsts.length === 0 && filteredBroken.length === 0) {
-      ui.topHint.textContent = "";
-      ui.topCar.hidden = true;
-      ui.noMatchEl.hidden = false;
-      ui.noMatchEl.textContent = `没有名称包含「${query.trim()}」的服务器`;
-      ui.restSec.hidden = true;
-      ui.restCar.hidden = true;
+      setText(ui.topHint, "");
+      setHidden(ui.topCar, true);
+      setHidden(ui.noMatchEl, false);
+      setText(ui.noMatchEl, `没有名称包含「${query.trim()}」的服务器`);
+      setHidden(ui.restSec, true);
+      setHidden(ui.restCar, true);
       return;
     }
 
-    ui.noMatchEl.hidden = true;
+    setHidden(ui.noMatchEl, true);
     const { top, rest, manyPinned, pinnedCount } = partitionInstances(filteredInsts, mode, pins);
-    ui.topHint.textContent = !q && mode === "pin" && pinnedCount < 3
+    setText(ui.topHint, !q && mode === "pin" && pinnedCount < 3
       ? (pinnedCount > 0 ? "不足 3 台时按最近启动补齐" : "点击卡片星标收藏")
-      : "";
+      : "");
 
-    ui.topCar.hidden = top.length === 0;
+    setHidden(ui.topCar, top.length === 0);
     ui.topCar.classList.toggle("is-scroll", manyPinned);
-    ui.liveTrack.replaceChildren(
-      ...top.map(s => actions.renderBigCard(s, { pinned: pins.has(s.name), tunnels, lanIP, local })),
-    );
+    const topChanged = reconcile(ui.liveTrack, top.map(s => {
+      const opts = { pinned: pins.has(s.name), tunnels, lanIP, local };
+      return { key: s.name, sig: actions.bigSig(s, opts), data: s, opts, build: () => actions.renderBigCard(s, opts) };
+    }), bigCache);
 
     const hasRest = filteredBroken.length > 0 || rest.length > 0;
-    ui.restSec.hidden = !hasRest;
-    ui.restCar.hidden = !hasRest;
-    if (hasRest) {
-      ui.restTrack.replaceChildren(
-        ...filteredBroken.map(b => actions.renderBrokenTile(b, { local })),
-        ...rest.map(s => actions.renderSmallTile(s, { pinned: pins.has(s.name) })),
-      );
-    } else {
-      ui.restTrack.replaceChildren();
-    }
+    setHidden(ui.restSec, !hasRest);
+    setHidden(ui.restCar, !hasRest);
+    const restChanged = reconcile(ui.restTrack, [
+      ...filteredBroken.map(b => ({
+        key: `broken:${b.id}`, sig: actions.brokenSig(b, { local }), data: b, opts: {}, build: () => actions.renderBrokenTile(b, { local }),
+      })),
+      ...rest.map(s => {
+        const opts = { pinned: pins.has(s.name) };
+        return { key: s.name, sig: actions.smallSig(s), data: s, opts, build: () => actions.renderSmallTile(s, opts) };
+      }),
+    ], smallCache);
 
-    if (topRail) topRail.paint();
-    if (restRail) restRail.paint();
+    if (topChanged && topRail) topRail.paint();
+    if (restChanged && restRail) restRail.paint();
   }
 
   let fetchSeq = 0;

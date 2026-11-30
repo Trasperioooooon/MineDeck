@@ -51,6 +51,10 @@ func newCatalog(t *testing.T) (*ops.Registry, string) {
 	return New(Env{Mgr: mgr, Tun: tunnel.NewManager(), Port: 27333}), props
 }
 
+// stageLevels v3.3.0 阶段 3 到 6 并行开发时各阶段新操作的风险等级，由 stageN_levels_test.go 的 init 加进来，
+// 省得几个阶段同时改下面这张大表（并行约定第四节）。
+var stageLevels []map[ops.Level][]string
+
 // 风险等级和「仅本机」按设计文档 §3.3、§5.2 定。
 func TestLevelsFollowDesign(t *testing.T) {
 	reg, _ := newCatalog(t)
@@ -122,6 +126,12 @@ func TestLevelsFollowDesign(t *testing.T) {
 	// 工具箱：皮肤包与整合包导出只通过界面使用，仅人工
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "toolbox.skinpack.preview", "toolbox.skinpack.build",
 		"toolbox.mrpack.draft.get", "toolbox.mrpack.draft.save", "toolbox.mrpack.preview", "toolbox.mrpack.build", "toolbox.download")
+	// v3.3.0 阶段 3 到 6：各阶段的等级写在 stageN_levels_test.go 里
+	for _, extra := range stageLevels {
+		for level, names := range extra {
+			want[level] = append(want[level], names...)
+		}
+	}
 
 	n := 0
 	for level, names := range want {

@@ -91,6 +91,8 @@ export async function openDeleteDialog(ctx, inst, onDeleted) {
     }
     clearSubmitError();
     submitting = true;
+    // 请求发出去以后弹窗「忙」着：Esc、点遮罩都关不掉，删成了、删失败了都在这个框里有交代（不然后台照删、报错没处放）
+    dlgApi.setBusy(true);
     dlgApi.setButton("ok", { disabled: true, label: "正在删除…" }, false);
     dlgApi.setButton("cancel", { disabled: true }, false);
     field.setDisabled(true);
@@ -98,11 +100,15 @@ export async function openDeleteDialog(ctx, inst, onDeleted) {
       const res = await ctx.api.del(`/api/instances/${encodeURIComponent(name)}?files=1`);
       removePin(name);
       if (res && typeof res === "object" && res.note) toast(res.note);
-      if (typeof onDeleted === "function") await onDeleted();
+      // 已经删掉了：刷新列表出了错也不能算「无法删除」（不然框里报错、再点一次就对删掉的服务器又发一遍）
+      if (typeof onDeleted === "function") {
+        try { await onDeleted(); } catch (err) { if (isLeft(err)) throw err; }
+      }
       return true;
     } catch (e) {
       if (isLeft(e)) return true;
       submitting = false;
+      dlgApi.setBusy(false);
       field.setDisabled(false);
       dlgApi.setButton("cancel", { disabled: false }, false);
       dlgApi.setButton("ok", { disabled: false, label: "删除服务器和文件夹" }, false);

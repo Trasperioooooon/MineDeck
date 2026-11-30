@@ -38,3 +38,15 @@ export function delegate(root, type, selector, fn, opts) {
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 /** 拼进 HTML 的字一律先过它（用户的服务器名、后端的原文都算）。 */
 export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ESC[c]);
+
+// ---- 整页缩放下的坐标换算（局域网的浏览器放不下 1280×800 时 html 上有 zoom，见 shell/scale.js）----
+// 浮层、悬停提示、拖动这类按视口坐标摆的东西，量出来的 getBoundingClientRect() 要除以 zoomK() 换回设计像素。
+
+/** 整页缩放比：body 量出来的宽 ÷ 它的布局宽（没缩放时是 1）。 */
+export const zoomK = () => (document.body && document.body.offsetWidth > 0
+  ? document.body.getBoundingClientRect().width / document.body.offsetWidth
+  : 1) || 1;
+/** 设计像素下的视口宽。 */
+export const viewW = () => document.documentElement.offsetWidth || innerWidth;
+/** 设计像素下的视口高。 */
+export const viewH = () => document.documentElement.offsetHeight || innerHeight;

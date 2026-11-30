@@ -719,4 +719,152 @@ module.exports = {
     });
     t.eq(res, { sameCard: true, mutations: 0, stillFocused: true }, "轮询数据未变时绝不应重绘 DOM 或丢焦点");
   },
+
+  // 阶段 2 复审（11-30）：真后端运行中 uptimeSec、totalUptimeSec 每秒在涨，以前整排重建，焦点、开着的菜单、复制键的对勾都会丢
+  "运行时间、在线人数在涨：卡片节点复用、只改那几个字，焦点、开着的菜单和复制键的对勾都留着": async t => {
+    const page = await t.open("#/", { theme: "dark" });
+    await waitReady(page);
+    const card = '.hm-lc[data-inst="生存服 · 朋友"]';
+    const stats = () => page.$$eval(`${card} .hm-stats-v`, els => els.map(e => e.textContent.trim()));
+    t.eq(await stats(), ["3/20", "2:13"], "运行中的大卡：在线人数与运行时间");
+    await page.evaluate(sel => { window.__card = document.querySelector(sel); }, card);
+
+    // 1) 键盘焦点停在卡片里的「停止」键上时，人数和秒数涨了
+    await page.focus(`${card} .hm-act-btn.k-btn-sdg`);
+    await t.state({ inst: { name: "生存服 · 朋友", uptimeSec: 7980 + 120, totalUptimeSec: 460800 + 120, onlineCount: 4 } });
+    await t.until(async () => (await stats()).join() === "4/20,2:15", "轮询以后在线人数、运行时间应就地更新");
+    t.eq(await page.evaluate(sel => ({
+      same: document.querySelector(sel) === window.__card,
+      focus: document.activeElement === document.querySelector(sel + " .hm-act-btn.k-btn-sdg"),
+    }), card), { same: true, focus: true }, "卡片节点不换、焦点还在「停止」键上");
+
+    // 2) 「···」菜单开着时秒数又涨了：菜单还开着，锚点还是同一颗键
+    await page.click(`${card} .hm-more`);
+    await page.waitForSelector("#menus .k-menu");
+    await t.state({ inst: { name: "生存服 · 朋友", uptimeSec: 7980 + 180, totalUptimeSec: 460800 + 180 } });
+    await t.until(async () => (await stats())[1] === "2:16", "菜单开着时运行时间照样更新");
+    t.eq(await page.evaluate(sel => ({
+      menu: !!document.querySelector("#menus .k-menu:not(.is-leave)"),
+      expanded: document.querySelector(sel + " .hm-more").getAttribute("aria-expanded"),
+      same: document.querySelector(sel) === window.__card,
+    }), card), { menu: true, expanded: "true", same: true }, "开着的菜单不被轮询打断");
+    await page.keyboard.press("Escape");
+
+    // 3) 复制以后秒数又涨：复制键还是同一个节点（对勾的 1.2 秒计时挂在它身上，以前整排重建时新键上没有勾）
+    await page.evaluate(sel => {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => {} } });
+      window.__copyBtn = document.querySelector(sel + " .hm-act-copy");
+    }, card);
+    await page.click(`${card} .hm-act-copy`);
+    await t.until(() => page.$eval(`${card} .hm-act-copy`, el => el.classList.contains("is-copied")), "复制成功图标换勾");
+    await t.state({ inst: { name: "生存服 · 朋友", uptimeSec: 7980 + 240, totalUptimeSec: 460800 + 240 } });
+    await t.until(async () => (await stats())[1] === "2:17", "运行时间又更新了");
+    t.eq(await page.evaluate(sel => document.querySelector(sel + " .hm-act-copy") === window.__copyBtn, card), true, "复制键不被轮询换掉");
+  },
+
+  // 阶段 2 复审（11-30）：启动中的进度条以前恒为 62%、「加载存档」恒加粗，秒数在真后端上恒为 0；停止中那张卡草图里没有
+  "启动中、停止中大卡：不定进度条、步骤照后端（加载存档、代理端两步）、停止中照运行中的卡": async t => {
+    await t.state({ inst: { name: "群组代理", status: "starting", uptimeSec: 3 } });
+    const page = await t.open("#/", { theme: "dark" });
+    await waitReady(page);
+    const steps = name => page.$eval(`.hm-lc[data-inst="${name}"] .hm-steps`, el => ({
+      text: el.textContent.replace(/\s+/g, ""),
+      bold: [...el.querySelectorAll(".is-cur")].map(b => b.textContent),
+      ck: !!el.querySelector(".hm-steps-done .hm-steps-ck"),
+    }));
+    t.eq(await steps("原版快照测试"), { text: "准备Java·加载存档·就绪12秒", bold: ["加载存档"], ck: true }, "开始加载存档以后「加载存档」加粗，「准备 Java」打勾");
+    t.eq(await steps("群组代理"), { text: "准备Java·就绪3秒", bold: [], ck: true }, "代理端没有存档这一步");
+    t.eq(await page.$eval('.hm-lc[data-inst="原版快照测试"] .hm-bar i', el => getComputedStyle(el).animationName), "hm-bar-run", "进度条是来回走的不定进度");
+
+    // 还没开始加载存档、秒数在走
+    await t.state({ inst: { name: "原版快照测试", startStep: "", uptimeSec: 20 } });
+    await t.until(async () => (await steps("原版快照测试")).text.endsWith("20秒"), "启动秒数照后端更新");
+    t.eq((await steps("原版快照测试")).bold, [], "还没开始加载存档时不加粗");
+    // 走到加载存档：就地标出来，不为它重建卡片
+    await page.evaluate(() => { window.__bootCard = document.querySelector('.hm-lc[data-inst="原版快照测试"]'); });
+    await t.state({ inst: { name: "原版快照测试", startStep: "world", uptimeSec: 26 } });
+    await t.until(async () => (await steps("原版快照测试")).bold.join() === "加载存档", "开始加载存档以后就地加粗");
+    t.eq(await page.evaluate(() => document.querySelector('.hm-lc[data-inst="原版快照测试"]') === window.__bootCard), true, "走到加载存档不重建卡片");
+
+    // 停止中：照运行中那张卡画，状态写「停止中」，停止键灰着
+    const sel = '.hm-lc[data-inst="生存服 · 朋友"]';
+    await t.state({ inst: { name: "生存服 · 朋友", status: "stopping" } });
+    await t.until(async () => (await page.$eval(`${sel} .hm-stbr`, el => el.textContent.trim())) === "停止中", "状态胶囊写「停止中」");
+    t.eq(await page.evaluate(s => {
+      const c = document.querySelector(s);
+      const stop = c.querySelector(".hm-act-btn.k-btn-sdg");
+      return {
+        keys: [...c.querySelectorAll(".hm-stats-k")].map(e => e.textContent),
+        vals: [...c.querySelectorAll(".hm-stats-v")].map(e => e.textContent.trim()),
+        boot: !!c.querySelector(".hm-boot"),
+        stop: [stop.textContent.trim(), stop.getAttribute("aria-disabled"), stop.dataset.tip],
+      };
+    }, sel), { keys: ["在线人数", "运行时间"], vals: ["3/20", "2:13"], boot: false, stop: ["停止", "true", "服务器正在停止中"] }, "停止中照运行中的卡画，停止键灰着");
+  },
+
+  // 阶段 2 复审（11-30）：cf-unresolved、import-pending 两类告警由界面并掉（后端 tasks.Summary 的约定）；浮层开着时不整栏重画
+  "提示浮层：没装上的文件处理完了的任务并进折叠；进行中任务换下载项时只改那一行的字": async t => {
+    const done = { id: "t-done-pend", title: "导入整合包 匠魂", ended: true, error: "",
+      warnings: [{ kind: "import-pending", title: "3 个文件没装上" }, { kind: "cf-unresolved", title: "CurseForge 上找不到" }] };
+    await t.state({ taskList: [done, { id: "t-run", title: "导入整合包 机械动力", ended: false, label: "下载整合包文件" }] });
+    const page = await t.open("#/", { theme: "dark" });
+    await waitReady(page);
+    await page.waitForSelector(".hm-ntc:not([hidden])");
+    const pill = await page.textContent(".hm-ntc");
+    t.ok(pill.includes("1 个任务进行中") && !pill.includes("待处理"), "处理完的不算待处理：" + pill);
+    await page.click(".hm-ntc");
+    await page.waitForSelector("#menus .hm-npanel");
+    t.eq(await page.evaluate(() => ({
+      ids: [...document.querySelectorAll("#menus .hm-ncol-tasks .hm-nrow")].map(e => e.dataset.taskId),
+      fold: document.querySelector("#menus .hm-nfold")?.textContent.trim(),
+    })), { ids: ["t-run"], fold: "另外 1 个已完成的任务" }, "只剩这两类告警的已完成任务折进折叠行");
+
+    await page.evaluate(() => {
+      window.__row = document.querySelector('#menus [data-task-id="t-run"]');
+      window.__fold = document.querySelector("#menus .hm-nfold");
+    });
+    await t.state({ taskList: [done, { id: "t-run", title: "导入整合包 机械动力", ended: false, label: "下载模组 create-0.5.jar" }] });
+    await t.until(() => page.evaluate(() => document.querySelector('#menus [data-task-id="t-run"] .hm-nrow-s')?.textContent === "下载模组 create-0.5.jar"),
+      "进行中任务的第二行就地更新");
+    t.eq(await page.evaluate(() => [
+      document.querySelector('#menus [data-task-id="t-run"]') === window.__row,
+      document.querySelector("#menus .hm-nfold") === window.__fold,
+    ]), [true, true], "浮层不整栏重画");
+  },
+
+  // 阶段 2 复审（11-30）：以前请求发出去以后按 Esc 能关掉弹窗，后台照删，删失败了报错挂在已经拆掉的弹窗上
+  "删除服务器：删失败了报错留在框里；请求没回来时 Esc 关不掉弹窗": async t => {
+    await t.state({ instDeleteFail: "文件正被占用，删不掉" });
+    const page = await t.open("#/", { theme: "dark" });
+    await waitReady(page);
+    const openDel = async () => {
+      await page.click('.hm-lc[data-inst="机械动力整合包"] .hm-more');
+      await page.waitForSelector("#menus .k-menu");
+      await page.click('#menus .k-menu-it:has-text("删除服务器…")');
+      await page.waitForSelector("#dialogs .k-dlg");
+      await page.fill("#dialogs .k-field-in", "机械动力整合包");
+      await page.keyboard.press("Enter");
+    };
+    const dlgCount = () => page.evaluate(() => document.querySelectorAll("#dialogs .k-mask:not(.is-leave)").length);
+
+    // 1) 删失败：报错就在框里，框还开着；这时不忙了，Esc 能关
+    await openDel();
+    await page.waitForSelector("#dialogs .k-dlg-err");
+    t.ok((await page.textContent("#dialogs .k-dlg-err")).includes("无法删除服务器：文件正被占用，删不掉"), "报错留在框里");
+    t.eq(await dlgCount(), 1, "删失败了框还开着");
+    await page.keyboard.press("Escape");
+    await t.until(async () => (await dlgCount()) === 0, "不忙的时候 Esc 照常关");
+    t.allowErrors = true; // 删失败的 400 会进控制台
+
+    // 2) 请求扣着没回来：Esc 关不掉，主键写「正在删除…」；放行以后删掉、框关掉
+    await t.state({ instDeleteFail: "", holdReq: [{ method: "DELETE", path: "/api/instances/机械动力整合包", once: true }] });
+    await openDel();
+    await t.until(() => (t.mock.state.heldReqs || []).length === 1, "删除请求已经发出、被扣着");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(250);
+    t.eq([await dlgCount(), (await page.textContent('#dialogs [data-key="ok"]')).trim()], [1, "正在删除…"], "请求没回来时 Esc 关不掉");
+    await t.state({ releaseHold: true });
+    await t.until(async () => (await dlgCount()) === 0, "删成以后框关掉");
+    t.eq(t.mock.state.lastDelete, { inst: "机械动力整合包", files: true }, "照样删的是 ?files=1");
+  },
 };
