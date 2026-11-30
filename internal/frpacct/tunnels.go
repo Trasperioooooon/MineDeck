@@ -310,7 +310,8 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 	defer done()
 	pid := strconv.Itoa(id)
 	for _, st := range s.tun.List() {
-		if st.Provider == p && st.ProxyID == pid {
+		// 按解析出来的数字比：老版本留下的记录可能带前导零或空白
+		if lid, ok := tunnel.ParseProxyID(st.ProxyID); st.Provider == p && ok && lid == id {
 			return tunnel.Status{}, newErr(409, fmt.Sprintf("这条隧道已经导入过了（MineDeck 里叫「%s」）", st.Name), nil)
 		}
 	}
@@ -384,8 +385,9 @@ func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResu
 		return DeleteResult{}, newErr(404, "隧道不存在", nil)
 	case !knownProvider(st.Provider):
 		return DeleteResult{}, newErr(400, "这条隧道不在 OpenFrp 或樱花穿透上，没有平台上的那一条可删", nil)
-	case st.Running:
-		return DeleteResult{}, newErr(400, "请先停止隧道再删除", nil)
+	}
+	if err := s.busyLocally(id); err != nil {
+		return DeleteResult{}, err
 	}
 	p := st.Provider
 	c, done, err := s.beginWrite(p)
@@ -417,8 +419,8 @@ func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResu
 	if err := s.settle(c); err != nil {
 		return DeleteResult{}, err
 	}
-	if s.tunnelRunning(id) {
-		return DeleteResult{}, newErr(400, "请先停止隧道再删除", nil)
+	if err := s.busyLocally(id); err != nil {
+		return DeleteResult{}, err
 	}
 	if onPlatform {
 		wctx := context.WithoutCancel(ctx) // 从这里起向平台发出了删除请求：页面关掉也做完
@@ -449,14 +451,14 @@ func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResu
 	return res, nil
 }
 
-// tunnelRunning 本机的这条隧道现在在不在运行。
-func (s *Service) tunnelRunning(id string) bool {
-	for _, t := range s.tun.List() {
-		if t.ID == id {
-			return t.Running
-		}
+// busyLocally 本机这条隧道在运行或正在启动时删不掉（说法就是 tunnel.Manager.Delete 的那两句）：连平台一起删之前查，
+// 免得平台上的删了、本机的删不掉，稍后 frpc 又照着一条平台上已经没有的隧道起来。都不是时返回 nil。
+// 两样由 CheckDelete 在同一次加锁里查，不分开问（见它的说明）。
+func (s *Service) busyLocally(id string) error {
+	if err := s.tun.CheckDelete(id); err != nil {
+		return newErr(400, err.Error(), nil)
 	}
-	return false
+	return nil
 }
 
 // dropCache 同 dropCacheLocked，自己拿锁。

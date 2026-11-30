@@ -82,6 +82,23 @@ func TestOfficialLinks(t *testing.T) {
 	if len(l.OpenFrp.Buy) == 0 || len(l.NatFrp.Buy) == 0 {
 		t.Fatal("购买入口是空的")
 	}
+	// 「去官网复制」访问密钥打开用户信息页（作者 11-30 定，同草图）
+	if l.NatFrp.GetKey != "https://www.natfrp.com/user/profile" {
+		t.Fatalf("getKey：%s", l.NatFrp.GetKey)
+	}
+	found := false
+	for _, b := range l.NatFrp.Buy {
+		if b.Title != "获取访问密钥" {
+			continue
+		}
+		found = true
+		if b.URL != l.NatFrp.GetKey {
+			t.Fatalf("购买入口里的「获取访问密钥」和 getKey 不一致：%s", b.URL)
+		}
+	}
+	if !found {
+		t.Fatal("樱花的购买入口里没有「获取访问密钥」")
+	}
 }
 
 // send 不往官方域名以外的地址发：连拨号都不拨。
