@@ -125,7 +125,8 @@ func updatePageZoom(hwnd uintptr) {
 	}
 }
 
-// applyPageZoom 设页面缩放。头一次设完读回来核对一遍：double 参数传错了的话这里能看出来。
+// applyPageZoom 设页面缩放。头一次设完读回来核对一遍，对不上只记日志：double 参数要是传错了，日志里看得出来；
+// 设完马上读是不是一定读到新值，没在真窗口里确认过，所以不因为这个停掉缩放。
 func applyPageZoom(z float64) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -140,12 +141,10 @@ func applyPageZoom(z float64) (err error) {
 		return nil
 	}
 	zoomChecked = true
-	got, err := getZoomFactor(zoomCtl)
-	if err != nil {
-		return err
-	}
-	if math.Abs(got-z) > 1e-9 {
-		return fmt.Errorf("设的是 %g，读回来是 %g", z, got)
+	if got, err := getZoomFactor(zoomCtl); err != nil {
+		log.Println("页面缩放设完以后读不回来:", err)
+	} else if math.Abs(got-z) > 1e-9 {
+		log.Printf("页面缩放设的是 %g，读回来是 %g", z, got)
 	}
 	return nil
 }
