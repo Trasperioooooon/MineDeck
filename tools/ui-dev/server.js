@@ -4247,9 +4247,391 @@ async function stage3Handler(state, req, res, p, m, seg, u) { return false; }
 // stage4InitState 在 newState 末尾调，往 state 上挂这个阶段要的默认数据；
 // stage4MockState 收 /__mock/state 里 { stage4: {...} } 那一块；
 // stage4Handler 处理这个阶段新加的接口，处理了回 true。
-function stage4InitState(state, ui) {}
-function stage4MockState(state, b) {}
-async function stage4Handler(state, req, res, p, m, seg, u) { return false; }
+function stage4InitState(state, ui) {
+  state.stage4 = {
+    active: false,
+    hasWindow: true,
+    saveAsPath: null, // null = 默认路径，"" = 取消，string = 指定保存路径
+    failTunnelMove: false,
+    consoleLines: {}, // instName -> string[]
+    diag: {},         // instName -> { findings, crashed, exit, lines }
+    lastSaveAs: null,
+    lastDownload: null,
+    lastPlayerOp: null,
+    lastTunnelMove: null,
+    moveSeq: 0,
+  };
+}
+function stage4MockState(state, b) {
+  if (!b || typeof b !== "object") return;
+  const s4 = state.stage4 || (state.stage4 = {});
+  if ("active" in b) s4.active = !!b.active;
+  if ("hasWindow" in b) s4.hasWindow = !!b.hasWindow;
+  if ("saveAsPath" in b) s4.saveAsPath = b.saveAsPath;
+  if ("failTunnelMove" in b) s4.failTunnelMove = !!b.failTunnelMove;
+  if (b.consoleLines && typeof b.consoleLines === "object") Object.assign(s4.consoleLines || (s4.consoleLines = {}), b.consoleLines);
+  if (b.diag && typeof b.diag === "object") Object.assign(s4.diag || (s4.diag = {}), b.diag);
+  if (b.props && typeof b.props === "object") {
+    for (const [instName, pairs] of Object.entries(b.props)) {
+      const it = state.instances.find(x => x.name === instName);
+      if (it && Array.isArray(pairs)) it._s4Props = pairs.map(x => ({ key: String(x.key), value: String(x.value ?? "") }));
+    }
+  }
+  if (b.players && typeof b.players === "object") {
+    for (const [instName, pl] of Object.entries(b.players)) {
+      const it = state.instances.find(x => x.name === instName);
+      if (it && pl && typeof pl === "object") it._s4Players = JSON.parse(JSON.stringify(pl));
+    }
+  }
+}
+function stage4ExpandMore(lines, tagged) {
+  const levels = [];
+  const out = [];
+  const countTabs = s => { let n = 0; while (n < s.length && s[n] === "\t") n++; return n; };
+  for (const line of lines) {
+    let m = line.match(/^(\t*)Caused by: /);
+    if (m) {
+      const d = m[1].length;
+      while (levels.length <= d) levels.push({ parent: [], cur: [] });
+      const prev = levels[d].cur.slice();
+      levels.length = d + 1;
+      levels[d] = { parent: prev, cur: [] };
+      out.push(line); continue;
+    }
+    m = line.match(/^(\t*)Suppressed: /);
+    if (m) {
+      const d = m[1].length;
+      const parent = d > 0 && levels[d - 1] ? levels[d - 1].cur.slice() : (levels.length ? levels[levels.length - 1].cur.slice() : []);
+      while (levels.length <= d) levels.push({ parent: [], cur: [] });
+      levels.length = d + 1;
+      levels[d] = { parent, cur: [] };
+      out.push(line); continue;
+    }
+    m = line.match(/^(\s*)\.\.\. (\d+) more\s*$/);
+    if (m) {
+      const indent = m[1], n = +m[2];
+      if (n > 0 && n <= 2000 && levels.length) {
+        let d = levels.length - 1;
+        const tabs = countTabs(indent);
+        if (tabs > 0 && tabs - 1 < levels.length) d = tabs - 1;
+        const lv = levels[d];
+        if (lv.parent.length >= n) {
+          for (const frame of lv.parent.slice(lv.parent.length - n)) {
+            lv.cur.push(frame);
+            out.push((tagged ? "\x01" : "") + indent + frame);
+          }
+          continue;
+        }
+      }
+      out.push(line); continue;
+    }
+    m = line.match(/^(\t+| {2,})(at .+)$/);
+    if (m) {
+      if (!levels.length) levels.push({ parent: [], cur: [] });
+      let d = levels.length - 1;
+      const tabs = countTabs(m[1]);
+      if (tabs > 0 && tabs - 1 < levels.length) d = tabs - 1;
+      levels[d].cur.push(m[2]);
+      out.push(line); continue;
+    }
+    if (!line.startsWith("\t")) {
+      if (!levels.length || levels[levels.length - 1].cur.length > 0) levels.splice(0, levels.length, { parent: [], cur: [] });
+    }
+    out.push(line);
+  }
+  return out;
+}
+function stage4PlayersOf(i) {
+  if (!i._s4Players) {
+    i._s4Players = {
+      online: i.status === "running" ? ["Steve", "Alex", "Notch_CN"] : [],
+      whitelist: [{ name: "Steve" }, { name: "Alex" }],
+      ops: [{ name: "Steve" }],
+      banned: [{ name: "Griefer233" }],
+    };
+  }
+  return i._s4Players;
+}
+function stage4PropsOf(state, i) {
+  if (!i._s4Props) {
+    i._s4Props = (state.props || []).map(x => ({ key: x.key, value: x.value }));
+    const set = (k, v) => { const f = i._s4Props.find(x => x.key === k); if (f) f.value = String(v); else i._s4Props.push({ key: k, value: String(v) }); };
+    if (i.port) set("server-port", i.port);
+    if (i.maxPlayers) set("max-players", i.maxPlayers);
+    if (i.motd != null) set("motd", i.motd);
+    if (typeof i.whitelistOn === "boolean") set("white-list", i.whitelistOn ? "true" : "false");
+  }
+  return i._s4Props;
+}
+function stage4ConsoleRaw(state, i) {
+  const s4 = state.stage4 || {};
+  if (s4.consoleLines && Array.isArray(s4.consoleLines[i.name])) return s4.consoleLines[i.name];
+  if (i.status === "stopped") {
+    return ["[MineDeck] 服务器未运行，点击「启动」开服", ...(i.lastStartError ? ["[MineDeck] 无法启动：" + i.lastStartError] : [])];
+  }
+  return CONSOLE;
+}
+async function stage4Handler(state, req, res, p, m, seg, u) {
+  const s4 = state.stage4 || (state.stage4 = {});
+
+  // 1. 隧道原子迁移 C9（POST /api/tunnels/{id}/move）
+  if (seg[2] === "tunnels" && seg[3] && seg[4] === "move" && m === "POST") {
+    if (!state.local) { err(res, 403, "穿透平台账户的连接、节点和平台上的隧道只能在运行 MineDeck 的电脑上操作"); return true; }
+    const b = await readBody(req);
+    const id = seg[3];
+    const old = state.tunnels.find(x => x.id === id);
+    if (!old) { err(res, 404, "隧道不存在：" + id); return true; }
+    const prov = String(b.provider || "").toLowerCase() === "sakura" ? "natfrp" : String(b.provider || "").toLowerCase();
+    if (prov !== "openfrp" && prov !== "natfrp") { err(res, 400, "不支持的目标平台"); return true; }
+    const tid = `task-tunnel-move-${++s4.moveSeq}`;
+    s4.lastTunnelMove = { id, ...b, provider: prov, taskId: tid };
+    const failed = !!s4.failTunnelMove;
+    if (!failed) {
+      const nextId = `tun-moved-${s4.moveSeq}`;
+      const nextTun = {
+        ...old,
+        id: nextId,
+        provider: prov,
+        nodeId: b.node || old.nodeId || 42,
+        nodeName: `新节点 #${b.node || 42}`,
+        publicAddr: `${prov}-n${b.node || 42}.example.com:25565`,
+        running: true,
+        online: true,
+      };
+      state.tunnels = state.tunnels.filter(x => x.id !== id).concat([nextTun]);
+    }
+    state.taskList.push({
+      id: tid,
+      title: `迁移隧道「${old.name}」到 ${prov === "openfrp" ? "OpenFrp" : "樱花穿透"}`,
+      kind: "tunnel-move",
+      inst: old.boundInstance || "",
+      steps: [
+        { name: b.proxyId ? "导入已有隧道" : "创建新隧道", status: "done" },
+        { name: "启动并验证连接", status: failed ? "error" : "done" },
+        { name: "切换并清理旧隧道", status: failed ? "pending" : "done" },
+      ],
+      log: failed ? ["新隧道连接超时，已清理新隧道，原隧道保持不变"] : ["新隧道已上线并完成无中断切换"],
+      ended: true,
+      error: failed ? "新隧道未能成功上线（原隧道未受影响）：等待新隧道连接超时" : "",
+      result: failed ? "" : `${prov}-n${b.node || 42}.example.com:25565`,
+    });
+    ok(res, { taskId: tid });
+    return true;
+  }
+  if (seg[2] === "tasks" && seg[3] && seg[3].startsWith("task-tunnel-move-") && m === "GET") {
+    const t = state.taskList.find(x => x.id === seg[3]);
+    if (!t) { err(res, 404, "任务不存在"); return true; }
+    ok(res, t);
+    return true;
+  }
+
+  // 以下均为 /api/instances/{name}/...
+  if (seg[2] !== "instances" || !seg[3]) return false;
+  const name = seg[3], sub = seg[4] || "";
+  const i = state.instances.find(x => x.name === name);
+  if (!i) return false;
+
+  // 2. 备份下载（GET /api/instances/{name}/backups/download?file=...）
+  if (sub === "backups" && seg[5] === "download" && m === "GET") {
+    const file = String(u.searchParams.get("file") || "");
+    if (!file || file.includes("/") || file.includes("\\") || !file.endsWith(".zip")) { err(res, 400, "非法备份文件名"); return true; }
+    const bk = backupsOf(i).find(x => x.file === file);
+    if (!bk) { err(res, 404, "备份文件不存在: " + file); return true; }
+    s4.lastDownload = { inst: name, file };
+    // 最小合法空 ZIP（22 字节 EOCD）
+    const zipBytes = Buffer.from([0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    const dlName = `${name}-${file}`;
+    res.writeHead(200, {
+      "Content-Type": "application/zip",
+      "Content-Disposition": `attachment; filename="backup.zip"; filename*=UTF-8''${encodeURIComponent(dlName)}`,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "no-store",
+    });
+    res.end(zipBytes);
+    return true;
+  }
+
+  // 3. 备份原生另存为（POST /api/instances/{name}/backups/save-as）
+  if (sub === "backups" && seg[5] === "save-as" && m === "POST") {
+    if (!state.local) { err(res, 403, "另存为对话框仅支持在本机桌面窗口使用，请改用浏览器下载"); return true; }
+    const b = await readBody(req);
+    const file = String(b.file || "");
+    if (!file || file.includes("/") || file.includes("\\") || !file.endsWith(".zip")) { err(res, 400, "非法备份文件名"); return true; }
+    if (!backupsOf(i).some(x => x.file === file)) { err(res, 404, "备份文件不存在: " + file); return true; }
+    s4.lastSaveAs = { inst: name, file };
+    if (s4.hasWindow === false) { ok(res, { saved: false, fallback: true }); return true; }
+    if (s4.saveAsPath === "") { ok(res, { saved: false, cancelled: true }); return true; }
+    ok(res, { saved: true, path: s4.saveAsPath || `D:\\Downloads\\${name}-${file}` });
+    return true;
+  }
+
+  // 4. 删除备份（DELETE /api/instances/{name}/backups?file=...）
+  if (sub === "backups" && !seg[5] && m === "DELETE") {
+    const file = String(u.searchParams.get("file") || "");
+    const list = backupsOf(i);
+    const idx = list.findIndex(x => x.file === file);
+    if (idx < 0) { err(res, 404, "备份文件不存在: " + file); return true; }
+    list.splice(idx, 1);
+    ok(res, "ok");
+    return true;
+  }
+
+  // 5. 玩家操作（POST /api/instances/{name}/players）
+  if (sub === "players" && !seg[5] && m === "POST") {
+    const b = await readBody(req);
+    const pl = stage4PlayersOf(i);
+    const act = String(b.action || ""), player = String(b.player || "").trim();
+    if (!player) { err(res, 400, "请填写玩家名"); return true; }
+    const has = (arr, n) => arr.some(x => String(x.name || x).toLowerCase() === n.toLowerCase());
+    const rem = (arr, n) => arr.filter(x => String(x.name || x).toLowerCase() !== n.toLowerCase());
+    s4.lastPlayerOp = { inst: name, action: act, player };
+    if (act === "whitelist-add") { if (!has(pl.whitelist, player)) pl.whitelist.push({ name: player }); }
+    else if (act === "whitelist-remove") pl.whitelist = rem(pl.whitelist, player);
+    else if (act === "op") { if (!has(pl.ops, player)) pl.ops.push({ name: player }); }
+    else if (act === "deop") pl.ops = rem(pl.ops, player);
+    else if (act === "ban") {
+      if (!has(pl.banned, player)) pl.banned.push({ name: player });
+      pl.online = rem(pl.online, player);
+    } else if (act === "unban") pl.banned = rem(pl.banned, player);
+    else if (act === "kick") pl.online = rem(pl.online, player);
+    else { err(res, 400, "未知玩家操作: " + act); return true; }
+    ok(res, "ok");
+    return true;
+  }
+
+  // 6. 控制台完整纯文本（GET /api/instances/{name}/console/text）
+  if (sub === "console" && seg[5] === "text" && m === "GET") {
+    const raw = stage4ConsoleRaw(state, i);
+    const expanded = stage4ExpandMore(raw, false);
+    const text = expanded.length ? expanded.join("\n") + "\n" : "";
+    const hdrs = { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+    if (u.searchParams.get("download") === "1") {
+      hdrs["Content-Disposition"] = `attachment; filename="console.txt"; filename*=UTF-8''${encodeURIComponent(name + "-console.txt")}`;
+    }
+    res.writeHead(200, hdrs);
+    res.end(text);
+    return true;
+  }
+
+  // 7. 控制台 SSE 带 ?expand=1（不带时交回原 handler，旧测试零影响）
+  if (sub === "console" && !seg[5] && m === "GET" && u.searchParams.get("expand") === "1") {
+    const raw = stage4ConsoleRaw(state, i);
+    sse(res, stage4ExpandMore(raw, true));
+    return true;
+  }
+
+  // 8. 仅当测试显式开启 stage4.active 时生效的有状态增强（不影响旧 tests.js）
+  if (!s4.active) return false;
+
+  if (sub === "players" && !seg[5] && m === "GET") {
+    const pl = stage4PlayersOf(i);
+    ok(res, { ...pl, whitelistOn: i.whitelistOn === undefined ? false : i.whitelistOn });
+    return true;
+  }
+  if (sub === "properties" && m === "GET") {
+    const pairs = stage4PropsOf(state, i);
+    ok(res, { pairs: pairs.map(x => ({ ...x })), running: i.status === "running", ...(i.gamerules ? { gamerules: { ...i.gamerules } } : {}) });
+    return true;
+  }
+  if (sub === "properties" && m === "PUT") {
+    const b = await readBody(req);
+    const pairs = stage4PropsOf(state, i);
+    state.lastPropsPut = { inst: name, pairs: b.pairs || [] };
+    for (const kv of b.pairs || []) {
+      const k = String(kv.key || "").trim();
+      const v = k === "motd" ? String(kv.value ?? "").replace(/\r\n?/g, "\n") : String(kv.value ?? "").replace(/[\r\n]+/g, " ");
+      const cur = pairs.find(x => x.key === k);
+      if (cur) cur.value = v; else pairs.push({ key: k, value: v });
+      if (k === "white-list") i.whitelistOn = v === "true";
+      if (k === "server-port" && +v > 0 && i.kind !== "proxy") i.port = +v;
+      if (k === "max-players" && +v > 0) i.maxPlayers = +v;
+      if (k === "motd") i.motd = v;
+    }
+    ok(res, "ok");
+    return true;
+  }
+  if (sub === "command" && m === "POST") {
+    const b = await readBody(req);
+    const cmd = String(b.cmd || "").trim();
+    (state.commands || (state.commands = [])).push({ inst: name, cmd });
+    const gm = cmd.match(/^\/?gamerule\s+([a-zA-Z_]+)\s+(true|false)$/i);
+    if (gm) {
+      const ruleToProp = { pvp: "pvp", allowNether: "allow-nether", commandBlocksEnabled: "enable-command-block", doMobSpawning: "spawn-monsters", spawnMonsters: "spawn-monsters" };
+      const propKey = ruleToProp[gm[1]];
+      if (propKey) {
+        if (!i.gamerules) i.gamerules = {};
+        i.gamerules[propKey] = gm[2].toLowerCase();
+      }
+    }
+    if (/^\/?whitelist\s+on$/i.test(cmd)) i.whitelistOn = true;
+    if (/^\/?whitelist\s+off$/i.test(cmd)) i.whitelistOn = false;
+    ok(res, "ok");
+    return true;
+  }
+  if (sub === "policies" && m === "PUT" && i.kind === "proxy") {
+    const b = await readBody(req);
+    const incoming = [...(Array.isArray(b.schedules) ? b.schedules : []), ...(b.addSchedules || [])];
+    if (incoming.some(s => s && s.type === "backup")) {
+      err(res, 400, "代理端没有世界存档，不支持定时备份");
+      return true;
+    }
+    // 未含备份时将请求交回原 handler（但 req body 已读，直接更新）
+    const pol = i.policies || (i.policies = { crashRestart: true, schedules: [] });
+    if (typeof b.crashRestart === "boolean") pol.crashRestart = b.crashRestart;
+    if (Array.isArray(b.schedules)) pol.schedules = b.schedules.slice();
+    for (const r of b.removeSchedules || []) {
+      const k = pol.schedules.findIndex(s => s.type === r.type && (s.at || "") === (r.at || "") && (+s.every || 0) === (+r.every || 0) && (s.args || "") === (r.args || "") && (s.group || "") === (r.group || ""));
+      if (k >= 0) pol.schedules.splice(k, 1);
+    }
+    for (const a of b.addSchedules || []) pol.schedules.push({ ...a });
+    ok(res, "ok");
+    return true;
+  }
+  if (sub === "settings" && (m === "PUT" || (seg[5] === "preview" && m === "POST"))) {
+    const b = await readBody(req);
+    if (Array.isArray(b.extraJvm)) {
+      const oldArr = i.extraJvm || [];
+      const changed = b.extraJvm.length !== oldArr.length || b.extraJvm.some((v, idx) => v !== oldArr[idx]);
+      if (changed) {
+        const bad = b.extraJvm.find(a => /^-xmx|^-xms|^-xx:(max|initial|min)heapsize(=|$)/i.test(String(a || "").trim()));
+        if (bad) { err(res, 400, `JVM 参数无需填写 ${bad}：请在左侧设置内存`); return true; }
+      }
+      if (m === "PUT" && !seg[5]) i.extraJvm = b.extraJvm.slice();
+    }
+    const nextXmx = b.xmxMb > 0 ? +b.xmxMb : i.xmxMb;
+    const nextXms = b.xmxMb > 0 ? (b.xmsMb >= 128 && b.xmsMb <= nextXmx ? +b.xmsMb : Math.min(1024, nextXmx)) : (i.xmsMb || 1024);
+    const nextEnc = b.consoleEncoding || i.consoleEncoding || "auto";
+    if (m === "PUT" && !seg[5]) { if (b.xmxMb > 0) { i.xmxMb = nextXmx; i.xmsMb = nextXms; } if (b.consoleEncoding) i.consoleEncoding = nextEnc; }
+    const nextJvm = Array.isArray(b.extraJvm) ? b.extraJvm : (i.extraJvm || []);
+    ok(res, {
+      xmxMb: nextXmx, xmsMb: nextXms, extraJvm: nextJvm,
+      launchArgs: [`-Xms${nextXms}M`, `-Xmx${nextXmx}M`, "-Dfile.encoding=UTF-8", ...(nextEnc !== "gbk" ? ["-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"] : []), "-XX:-OmitStackTraceInFastThrow", ...nextJvm, "-jar", "server.jar", "nogui"],
+    });
+    return true;
+  }
+  if (sub === "gameai" && seg[5] === "test" && m === "POST") {
+    const b = await readBody(req);
+    const sample = String(b.sample || "");
+    const pat = String(b.pattern || "").trim();
+    const loose = !!b.looseNames;
+    let re = null;
+    if (pat) {
+      try { re = new RegExp(pat); } catch (e) { err(res, 400, "正则表达式语法错误: " + e.message); return true; }
+    } else {
+      re = loose ? /<([^>]+)>\s*(.+)$/ : /<([A-Za-z0-9_]{3,16})>\s*(.+)$/;
+    }
+    const hm = sample.match(re);
+    const player = hm ? (hm.groups?.player || hm[1] || "") : "";
+    const msg = hm ? (hm.groups?.msg || hm[2] || "") : "";
+    ok(res, { matched: !!hm, player, message: msg, draftUsed: { pattern: pat, looseNames: loose, anyThread: !!b.anyThread } });
+    return true;
+  }
+  if (sub === "diag" && m === "GET" && s4.diag && s4.diag[name]) {
+    ok(res, s4.diag[name]);
+    return true;
+  }
+  return false;
+}
 // ==================== 阶段 4 结束 ====================
 
 // ==================== 阶段 5：全局设置、引导页、下载与更新 ====================
