@@ -24,6 +24,7 @@ type instSummary struct {
 	MC              string `json:"mc"`
 	Build           string `json:"build"`
 	JavaMajor       int    `json:"javaMajor"`
+	MinJava         int    `json:"minJava"`    // 该核心与 MC 版本要求的最低 Java 大版本（第 23 条 / B4-21）
 	JavaSource      string `json:"javaSource"` // portable：MineDeck 的便携版；local：本机装的 Java
 	JavaPath        string `json:"javaPath"`   // 现在用的 java.exe（「设置 → 启动与内存」里换 Java 时标出当前这一个）
 	Adopted         bool   `json:"adopted"`    // 接管进来的：目录是用户原来的文件夹（删除时默认不删文件）
@@ -97,7 +98,7 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 	return instSummary{
 		Name: i.Name, Core: string(i.Core), Kind: string(mcsrc.KindOf(i.Core)),
 		MC: i.MC, Build: i.Build,
-		JavaMajor: javaMajor, JavaSource: javaSource, JavaPath: javaPath, Adopted: i.Adopted, XmxMB: xmx, XmsMB: xms,
+		JavaMajor: javaMajor, MinJava: mcsrc.MinJavaCached(i.Core, i.MC), JavaSource: javaSource, JavaPath: javaPath, Adopted: i.Adopted, XmxMB: xmx, XmsMB: xms,
 		Port: i.Port(), Status: i.Status(), MOTD: motd, Dir: i.Dir,
 		CreatedAt:       i.CreatedAt.Format("2006-01-02 15:04"),
 		ConsoleEncoding: enc,

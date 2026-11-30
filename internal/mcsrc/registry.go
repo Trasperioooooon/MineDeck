@@ -197,6 +197,13 @@ func init() {
 		Builds:    WaterfallBuilds,
 		Artifact:  WaterfallArtifact,
 	})
+	// ---- 其他（按原样启动，仅用于接管已有服务器或导入现成服务端，见 B3-16 / C5） ----
+	register(&coreImpl{
+		Info: CoreInfo{CoreOther, "其他（按原样启动）", "按原样", "只管理启停、内存与 Java，按原启动文件运行；插件和模组页不提供推荐与安装", KindGame},
+		Versions: func(ctx context.Context, snapshots bool) ([]MCVersion, error) {
+			return vanillaVersions(ctx, snapshots)
+		},
+	})
 }
 
 // wrapIDVersions 将 []string 版本列表适配为 []MCVersion。
@@ -211,10 +218,20 @@ func wrapIDVersions(fn func(ctx context.Context) ([]string, error)) func(context
 }
 
 func wrapIDs(ctx context.Context, ids []string) []MCVersion {
-	latest, _ := LatestRelease(ctx)
+	m, idx, err := getManifest(ctx)
+	latest := ""
+	if err == nil && m != nil {
+		latest = m.Latest.Release
+	}
 	out := make([]MCVersion, 0, len(ids))
 	for _, id := range ids {
-		out = append(out, MCVersion{ID: id, Type: "release", Latest: id == latest})
+		order := 0
+		if idx != nil {
+			if pos, ok := idx[id]; ok {
+				order = pos + 1
+			}
+		}
+		out = append(out, MCVersion{ID: id, Type: "release", Latest: id == latest, Order: order})
 	}
 	return out
 }

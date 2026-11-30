@@ -226,6 +226,11 @@ func (s *Service) scan(ctx context.Context, owner, p, display string, uploaded b
 	if r.Candidates == nil {
 		r.Candidates = []Candidate{}
 	}
+	for i := range r.Candidates {
+		if v := r.Candidates[i].Meta.VersionName; v != "" {
+			r.Candidates[i].Meta.VersionOrder = mcsrc.VersionOrderCached(v)
+		}
+	}
 	s.mu.Lock()
 	if err := ctx.Err(); err != nil {
 		s.mu.Unlock()
@@ -448,6 +453,9 @@ func (s *Service) MakePlan(ctx context.Context, owner string, req PlanReq) (*Pla
 		}
 		if mcsrc.KindOf(req.Core) == mcsrc.KindProxy {
 			return nil, fmt.Errorf("代理端（Velocity / Waterfall）没有世界，不能用地图开服")
+		}
+		if req.Core == mcsrc.CoreOther {
+			return nil, fmt.Errorf("核心「其他（按原样启动）」仅用于接管已有服务器，不能用于新建服务器")
 		}
 		t = &Target{New: true, Core: req.Core, MC: req.MC, LevelName: "world",
 			Props: map[string]string{"online-mode": "true"}}

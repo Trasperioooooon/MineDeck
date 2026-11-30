@@ -52,6 +52,9 @@ func ImportAsync(m *inst.Manager, path string, req ImportReq) (string, error) {
 	if err := mf.check(); err != nil {
 		return "", err
 	}
+	if mf.Core.Core == mcsrc.CoreOther && !mf.Full {
+		return "", fmt.Errorf("这个交接包的核心是「其他（按原样启动）」，不支持瘦身导入（缺少服务端核心文件）")
+	}
 	if req.JavaMajor != 0 && (req.JavaMajor < 8 || req.JavaMajor > 40) {
 		return "", fmt.Errorf("Java 版本应在 8 到 40 之间")
 	}

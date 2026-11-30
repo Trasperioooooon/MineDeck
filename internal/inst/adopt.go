@@ -491,7 +491,7 @@ func (m *Manager) writeAdoptFiles(ctx context.Context, t *tasks.Task, inst *Inst
 		if err := ensureAdoptedEULA(t, inst.Dir, req.EULA); err != nil {
 			return err
 		}
-		if known { // log4shell 防护（老版本），和新建时一样；已有的同名参数以这里的为准
+		if known && inst.Core != mcsrc.CoreOther { // log4shell 防护（老版本），和新建时一样；「其他（按原样启动）」不注入原版日志配置（B3-16）
 			own := len(inst.ExtraJVM)
 			if err := applyLog4jMitigation(ctx, t, inst); err != nil {
 				t.Logf("没能判断要不要加 log4shell 防护（%v），先跳过", err)

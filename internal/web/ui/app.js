@@ -2544,7 +2544,7 @@ async function drawWizard() {
       items.forEach(c => used.add(c.id));
       return items.length ? `<div class="core-group"><div class="cg-title">${g.title}</div><div class="core-grid">${items.map(coreCard).join("")}</div></div>` : "";
     }).join("");
-    const rest = cores.filter(c => !used.has(c.id));
+    const rest = cores.filter(c => !used.has(c.id) && c.id !== "other");
     if (rest.length) coreHtml += `<div class="core-group"><div class="cg-title">其它</div><div class="core-grid">${rest.map(coreCard).join("")}</div></div>`;
     $("#core-grid").innerHTML = coreHtml;
     $("#core-grid").setAttribute("role", "radiogroup");

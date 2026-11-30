@@ -179,6 +179,9 @@ func slugify(name string) string {
 
 // CreateAsync 校验请求并启动后台创建任务，返回任务 ID。
 func (m *Manager) CreateAsync(req CreateReq) (string, error) {
+	if req.Core == mcsrc.CoreOther {
+		return "", fmt.Errorf("核心「其他（按原样启动）」仅用于接管已有服务器或导入现成服务端，不能从零新建")
+	}
 	dir, err := m.validateCreate(&req)
 	if err != nil {
 		return "", err

@@ -159,21 +159,28 @@ func KnownVersion(ctx context.Context, id string) (bool, error) {
 	return ok, nil
 }
 
+// cachedManifestIndex 返回本地已有的版本清单索引（内存快照或磁盘缓存），绝不联网。
+func cachedManifestIndex() (map[string]int, bool) {
+	if p := maniSnap.Load(); p != nil {
+		return *p, true
+	}
+	var m manifest
+	cb, err := os.ReadFile(manifestCachePath())
+	if err != nil || json.Unmarshal(cb, &m) != nil || len(m.Versions) == 0 {
+		return nil, false
+	}
+	idx := indexVersions(&m)
+	maniSnap.CompareAndSwap(nil, &idx) // 仅省去后续调用重复解析；不碰 maniData，联网刷新节奏不受影响
+	return idx, true
+}
+
 // NewerOrEqualCached 同 NewerOrEqual，但只用本地已有的清单（本次运行已加载的，否则读磁盘缓存）、绝不联网，
 // 供保存设置等须即时返回的路径——联网刷新最坏要等约两分钟，而历史版本的先后顺序不会变，旧清单足以判定。
 // 无本地清单或任一版本不在其中时 ok=false（不像 NewerOrEqual 那样把未知版本当作较旧），由调用方兜底。
 func NewerOrEqualCached(a, b string) (newer, ok bool) {
-	var idx map[string]int
-	if p := maniSnap.Load(); p != nil {
-		idx = *p
-	} else {
-		var m manifest
-		cb, err := os.ReadFile(manifestCachePath())
-		if err != nil || json.Unmarshal(cb, &m) != nil {
-			return false, false
-		}
-		idx = indexVersions(&m)
-		maniSnap.CompareAndSwap(nil, &idx) // 仅省去后续调用重复解析；不碰 maniData，联网刷新节奏不受影响
+	idx, ok := cachedManifestIndex()
+	if !ok {
+		return false, false
 	}
 	_, oka := idx[a]
 	_, okb := idx[b]
@@ -183,7 +190,88 @@ func NewerOrEqualCached(a, b string) (newer, ok bool) {
 	return newerOrEqualIdx(idx, a, b), true
 }
 
-// vanillaVersions 返回不老于 FloorVersion 的版本（正式版，可选快照），附官方发布时间。
+// VersionOrderCached 返回版本在 Mojang 官方清单中的顺序号（从 1 起，数字越小越新），只读本地缓存、不联网；未知返回 0。
+func VersionOrderCached(id string) int {
+	if id == "" {
+		return 0
+	}
+	idx, ok := cachedManifestIndex()
+	if !ok {
+		return 0
+	}
+	if i, exists := idx[id]; exists {
+		return i + 1
+	}
+	return 0
+}
+
+// VersionOrder 返回版本在 Mojang 官方清单中的顺序号（从 1 起，数字越小越新）；联网失败时回退本地缓存，未知返回 0。
+func VersionOrder(ctx context.Context, id string) int {
+	if id == "" {
+		return 0
+	}
+	if _, idx, err := getManifest(ctx); err == nil {
+		if i, exists := idx[id]; exists {
+			return i + 1
+		}
+		return 0
+	}
+	return VersionOrderCached(id)
+}
+
+// MinJavaCached 返回指定核心与 MC 版本的最低 Java 大版本（不联网，供 GET /api/instances 等即时路径）。
+// 代理端返回其固定 Java 版本；其余核心优先按本地清单索引推算，无缓存或自定义版本按版本号规则兜底。
+func MinJavaCached(core Core, mc string) int {
+	if fixed := FixedJavaOf(core); fixed > 0 {
+		return fixed
+	}
+	mc = strings.TrimSpace(mc)
+	if mc == "" {
+		return 8
+	}
+	if idx, ok := cachedManifestIndex(); ok {
+		if _, exists := idx[mc]; exists {
+			return staticJavaFor(idx, mc)
+		}
+	}
+	return fallbackJavaForVersion(mc)
+}
+
+// fallbackJavaForVersion 本地尚无 Mojang 清单缓存（或未知版本号）时的兜底推算。
+func fallbackJavaForVersion(mc string) int {
+	// 去掉快照/构型后缀，按点分数字解析主次修订号
+	s := mc
+	if cut := strings.IndexAny(s, "-+ "); cut >= 0 {
+		s = s[:cut]
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) < 2 {
+		return 8
+	}
+	var nums [3]int
+	for k := 0; k < len(parts) && k < 3; k++ {
+		if _, err := fmt.Sscanf(parts[k], "%d", &nums[k]); err != nil {
+			return 8
+		}
+	}
+	major, minor, patch := nums[0], nums[1], nums[2]
+	switch {
+	case major >= 26:
+		return 25
+	case major > 1:
+		return 21
+	case major == 1 && (minor >= 21 || (minor == 20 && patch >= 5)):
+		return 21
+	case major == 1 && minor >= 18:
+		return 17
+	case major == 1 && minor == 17:
+		return 16
+	default:
+		return 8
+	}
+}
+
+// vanillaVersions 返回不老于 FloorVersion 的版本（正式版，可选快照），附官方发布时间与清单顺序号。
 func vanillaVersions(ctx context.Context, snapshots bool) ([]MCVersion, error) {
 	m, idx, err := getManifest(ctx)
 	if err != nil {
@@ -201,6 +289,7 @@ func vanillaVersions(ctx context.Context, snapshots bool) ([]MCVersion, error) {
 				Type:        v.Type,
 				Latest:      v.ID == m.Latest.Release || v.ID == m.Latest.Snapshot,
 				ReleaseTime: v.ReleaseTime,
+				Order:       i + 1,
 			})
 		}
 	}

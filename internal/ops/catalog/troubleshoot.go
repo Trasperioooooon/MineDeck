@@ -233,13 +233,22 @@ func diagnoseWith(i *inst.Instance, lastStartError string) diag.Report {
 	return diag.Analyze(in)
 }
 
-// modsDir 实例装模组或插件的目录（mods / plugins）；代理端和原版没有，返回空串。
+// modsDir 实例装模组或插件的目录（mods / plugins）；代理端按 plugins；「其他（按原样启动）」按磁盘已有目录推断；原版返回空串。
 func modsDir(i *inst.Instance) string {
 	if _, _, dir, ok := resourceSpec(i.Core); ok {
 		return dir
 	}
 	if mcsrc.KindOf(i.Core) == mcsrc.KindProxy {
 		return "plugins"
+	}
+	if i.Core == mcsrc.CoreOther {
+		if st, err := os.Stat(filepath.Join(i.Dir, "mods")); err == nil && st.IsDir() {
+			return "mods"
+		}
+		if st, err := os.Stat(filepath.Join(i.Dir, "plugins")); err == nil && st.IsDir() {
+			return "plugins"
+		}
+		return "mods"
 	}
 	return ""
 }

@@ -21,6 +21,7 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/diskguard"
 	"minedeck/internal/dl"
+	"minedeck/internal/mcsrc"
 	"minedeck/internal/modinfo"
 	"minedeck/internal/modpack"
 	"minedeck/internal/tasks"
@@ -52,6 +53,9 @@ func knownDownloadHost(host string) bool {
 func (m *Manager) ImportModpackAsync(pack *modpack.Pack, req CreateReq, cfKey string) (string, error) {
 	if pack.Format == modpack.FormatServer {
 		return m.importServerAsync(pack, req)
+	}
+	if pack.Core == mcsrc.CoreOther {
+		return "", fmt.Errorf("核心「其他（按原样启动）」仅用于接管已有服务器或导入现成服务端，不能用于整合包下载建服")
 	}
 	req.Core, req.MC, req.Build = pack.Core, pack.MC, pack.Loader
 	// 之前逐个确认过的自定义站点直接用（记忆存 app.Config.TrustedHosts，作用域 modpack）：
