@@ -2,19 +2,22 @@ package main
 
 // 页面缩放（后端改动清单 B2-01）：屏幕放不下 1280×800 时窗口收到工作区那么大（minsize_windows.go），
 // 页面仍按 1280×800 排，用 WebView2 自带的页面缩放（ICoreWebView2Controller 的 ZoomFactor）整页等比缩小。
+// 用户自己改不了缩放：Ctrl+滚轮、Ctrl+加减号在打开页面之前就关掉了（IsZoomControlEnabled，见 webviewstatusbar_windows.go 的 applyHostSettings）。
 //
 // 缩放跟着窗口的客户区算：客户区（逻辑像素）不小于 1280×800 时是 1，不放大；小了就取 min(宽 ÷ 1280, 高 ÷ 800)，
-// 再往下留一点余量（见 pageZoom）。WebView2 的控制器铺满客户区（物理像素），渲染时先按显示器缩放（RasterizationScale，
-// 默认跟着窗口所在显示器走）、再按 ZoomFactor 缩放，所以网页里的 CSS 像素 = 逻辑像素 ÷ ZoomFactor：网页量到的视口
-// 不会小于 1280×800，新界面里网页自己那份缩放（给局域网里的浏览器用的）在窗口里不会再缩一次。
+// 再往下留一点余量（见 pageZoom）。这样网页量到的视口不会小于 1280×800，新界面里网页自己那份缩放（给局域网里的浏览器用的）
+// 在窗口里不会再缩一次。这一步的推算：go-webview2 把客户区的物理像素矩形交给 put_Bounds；按微软的文档，「逻辑大小 × RasterizationScale
+// = 物理像素大小」，ShouldDetectMonitorScaleChanges 为真时 WebView2 让 RasterizationScale 跟着显示器的 DPI 缩放走
+// （ICoreWebView2Controller3 的文档），Bounds 和 ZoomFactor 按同一个比例变时 window.innerWidth、innerHeight 不变
+// （ICoreWebView2Controller 的 SetBoundsAndZoomFactor），所以 CSS 像素 = 逻辑像素 ÷ ZoomFactor。没在真窗口里量过。
+// 同一页文档还说 RasterizationScale 是显示器缩放和用户设的文本缩放合起来的；Windows「文本大小」调大时 WebView2 自己会不会乘进去，文档没说清，没处理。
 //
 // 什么时候算：WM_SIZE（拖大拖小、最大化和还原、换 DPI 以后挪窗口）和 WM_DPICHANGED（DPI 变了、物理大小可能没变）之后，
-// 见 tray_windows.go；还有打开页面之前一次，见 webview_windows.go。算出来和现在设着的一样就不设：屏幕放得下时从头到尾是 1，
-// 一次都不调，页面上 Ctrl+滚轮、Ctrl+加减号照旧能改缩放（WebView2 的文档：用户自己改的缩放只管当前页面，刷新、跳转以后
-// 回到宿主设的那个；Ctrl+0 也回到宿主设的那个）。屏幕放不下时，窗口大小一变就按算出来的重设，盖掉用户自己改的。
+// 见 tray_windows.go；还有打开页面之前一次，见 webview_windows.go。算出来和现在设着的一样就不设：屏幕放得下时从头到尾是 1，一次都不调。
+// 按 ICoreWebView2Controller 的文档，宿主经 ZoomFactor 设的缩放会成为这个 WebView 的默认缩放，跳转以后照样有效。
 //
 // go-webview2 没封装 ZoomFactor。库里的控制器 edge.ICoreWebView2Controller 就是 COM 接口指针（库自己调方法时把它原样当 this 传），
-// 这里照 WebView2.h 里 ICoreWebView2Controller 的声明顺序，从它的虚函数表取 get_ZoomFactor、put_ZoomFactor（ctlGetZoomFactor 那几行）。
+// 这里从它的虚函数表取 get_ZoomFactor、put_ZoomFactor（ctlGetZoomFactor 那几行）。
 // put_ZoomFactor 的参数是 double：Windows x64 的调用约定里，第二个参数是浮点数时放在 XMM1。Go 在 amd64 上发系统调用时
 // 把前四个参数同时放进整数寄存器和 XMM0～XMM3（Go 源码 internal/runtime/syscall/windows/asm_windows_amd64.s），
 // 所以把 double 的位当 uintptr 传就行（float64Arg，TestFloatArgReachesNative 拿 C 运行库的 pow 核对）。
@@ -35,13 +38,14 @@ import (
 )
 
 const (
-	// get_ZoomFactor、put_ZoomFactor 在 ICoreWebView2Controller 虚函数表里的位置：IUnknown 占 0..2，
-	// 之后按 WebView2.h 的声明顺序是 get_IsVisible、put_IsVisible、get_Bounds、put_Bounds（3..6），接着就是这两个。
+	// get_ZoomFactor、put_ZoomFactor 在 ICoreWebView2Controller 虚函数表里的位置，按库里 _ICoreWebView2ControllerVtbl 的声明顺序数
+	// （官方文档网页上的成员表按字母排，对不了格子；checkControllerLayout 核对库里就是这两格）：IUnknown 占 0..2，
+	// 之后是 get_IsVisible、put_IsVisible、get_Bounds、put_Bounds（3..6），接着就是这两个。
 	ctlGetZoomFactor = 7
 	ctlPutZoomFactor = 8
 
-	// minPageZoom 缩放的下限。WebView2 的文档只说内部有一个支持的范围、超出的会被拉回范围，没写数；
-	// 这里不让它低于 0.25（Chromium 缩放菜单的最小一档），要工作区小到 320×200 逻辑像素以下才会碰到。
+	// minPageZoom 缩放的下限。ICoreWebView2Controller 的文档只说内部有一个支持的范围、超出的会被拉回范围，没写数；
+	// 0.25 是这里自己定的，要工作区小到 320×200 逻辑像素以下才会碰到。
 	minPageZoom = 0.25
 )
 
@@ -125,8 +129,8 @@ func updatePageZoom(hwnd uintptr) {
 	}
 }
 
-// applyPageZoom 设页面缩放。头一次设完读回来核对一遍，对不上只记日志：double 参数要是传错了，日志里看得出来；
-// 设完马上读是不是一定读到新值，没在真窗口里确认过，所以不因为这个停掉缩放。
+// applyPageZoom 设页面缩放。头一次设完读回来核对一遍，对不上只记日志：double 参数要是传错了，日志里看得出来。
+// ICoreWebView2Controller 的文档说经 ZoomFactor 改的时候内部的缩放马上就更新；没在真窗口里确认过，所以对不上也不停掉缩放。
 func applyPageZoom(z float64) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -149,42 +153,13 @@ func applyPageZoom(z float64) (err error) {
 	return nil
 }
 
-// checkControllerLayout 核对库的控制器类型 t 是不是假定的样子：只有一个字，是指向虚函数表结构的 vtbl，
-// 虚函数表结构里 GetZoomFactor、PutZoomFactor 在 ctlGetZoomFactor、ctlPutZoomFactor 那两格（库也照 WebView2.h 排，两边对得上）。
-// 只看类型，不碰内存。
+// checkControllerLayout 核对库的控制器类型 t 是不是假定的样子：一个字的 vtbl，虚函数表结构里 GetZoomFactor、PutZoomFactor
+// 在 ctlGetZoomFactor、ctlPutZoomFactor 那两格（checkVtblSlot、comMethod 在 webviewstatusbar_windows.go，设置对象也用它们）。
 func checkControllerLayout(t reflect.Type) error {
-	word := unsafe.Sizeof(uintptr(0))
-	if t.Kind() != reflect.Struct || t.Size() != word || t.NumField() != 1 {
-		return fmt.Errorf("go-webview2 的控制器 %s 不是只有一个字的结构", t)
+	if err := checkVtblSlot(t, "GetZoomFactor", ctlGetZoomFactor); err != nil {
+		return err
 	}
-	f := t.Field(0)
-	if f.Name != "vtbl" || f.Offset != 0 || f.Type.Kind() != reflect.Pointer || f.Type.Elem().Kind() != reflect.Struct {
-		return fmt.Errorf("go-webview2 的控制器 %s 的第一个字不是虚函数表指针 vtbl", t)
-	}
-	vt := f.Type.Elem()
-	for name, slot := range map[string]uintptr{"GetZoomFactor": ctlGetZoomFactor, "PutZoomFactor": ctlPutZoomFactor} {
-		m, ok := vt.FieldByName(name)
-		if !ok || len(m.Index) != 1 || m.Type != reflect.TypeFor[edge.ComProc]() || m.Offset != slot*word {
-			return fmt.Errorf("go-webview2 的虚函数表 %s 里 %s 不在第 %d 格", vt, name, slot)
-		}
-	}
-	return nil
-}
-
-// comMethod 取 COM 对象 obj 的虚函数表第 slot 格的函数地址。
-func comMethod(obj unsafe.Pointer, slot uintptr) (uintptr, error) {
-	if obj == nil {
-		return 0, errors.New("COM 对象为空")
-	}
-	vtbl := *(*unsafe.Pointer)(obj) // COM 对象的第一个字是虚函数表的地址
-	if vtbl == nil {
-		return 0, errors.New("COM 对象没有虚函数表")
-	}
-	fn := *(*uintptr)(unsafe.Add(vtbl, slot*unsafe.Sizeof(uintptr(0))))
-	if fn == 0 {
-		return 0, fmt.Errorf("虚函数表第 %d 格是空的", slot)
-	}
-	return fn, nil
+	return checkVtblSlot(t, "PutZoomFactor", ctlPutZoomFactor)
 }
 
 // getZoomFactor 调 HRESULT get_ZoomFactor(double*)。

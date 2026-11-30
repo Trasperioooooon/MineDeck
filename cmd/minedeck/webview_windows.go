@@ -86,11 +86,9 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 	w.Bind("hostOpenURL", func(raw string) error {
 		return openExternalURL(raw, func(err error) { w.Dispatch(func() { w.Eval(openURLFailedJS(err)) }) })
 	})
-	// 鼠标停在链接上时窗口左下角冒出的那条网址（WebView2 的状态栏）关掉：要在下面打开页面之前设（见 webviewstatusbar_windows.go）。
-	// 关不掉只记一行日志，窗口照常打开
-	if err := disableStatusBar(w); err != nil {
-		log.Println("关闭 WebView2 的链接状态栏失败:", err)
-	}
+	// 鼠标停在链接上时窗口左下角冒出的那条网址（WebView2 的状态栏）关掉，用户的 Ctrl+滚轮、Ctrl+加减号缩放也关掉（作者 2026-11-30 定）：
+	// 要在下面打开页面之前设（见 webviewstatusbar_windows.go）。关不掉只记一行日志，窗口照常打开
+	applyHostSettings(w)
 	// 主窗口导航兜底（A89）：页面绕开上面的外链拦截、让主窗口自己跳走时（脚本改 location、file:// 之类），在 NavigationStarting 里取消，
 	// 外部 http/https 交给默认浏览器，别的协议只取消。挡的是主窗口换成别的页面，挡不住请求：取消以后那一笔 GET 照样发到了对方（实测），
 	// 所以走到这里的外部地址会被请求两次。iframe 不归它管，新开的窗口也不归它管（读代码得出）；拖进来的文件管不管没验证过。

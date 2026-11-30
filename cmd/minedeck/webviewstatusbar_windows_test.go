@@ -23,42 +23,45 @@ type fakeWebViewPtrBrowser struct {
 }
 
 // 认不得的窗口结构（依赖库改了、或者根本不是 go-webview2 的窗口）：只返回错误，不 panic，窗口照常打开；报的原因和实际情况对得上。
-// fakeWebViewNoBrowser、fakeWebViewOddBrowser 定义在 webviewnav_windows_test.go。
-func TestDisableStatusBarRejectsMalformed(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		w    webview2.WebView
-		why  string // 报错里应有的原因
-	}{
-		{"nil", nil, "WebView 实例为空"},
-		{"带类型的空指针", (*fakeWebViewNoBrowser)(nil), "意外的 WebView 实现类型"},
-		{"不是指针", fakeWebViewNoBrowser{}, "意外的 WebView 实现类型"},
-		{"没有 browser 字段", &fakeWebViewNoBrowser{}, "找不到 browser 字段"},
-		{"browser 不是接口", &fakeWebViewPtrBrowser{browser: &edge.Chromium{}}, "browser 字段不是接口"},
-		{"browser 是空的", &fakeWebViewOddBrowser{}, "browser 字段是空的"},
-		{"browser 类型不对", &fakeWebViewOddBrowser{browser: "not chromium"}, "不是 *edge.Chromium，是 string"},
-		{"browser 是空的 Chromium 指针", &fakeWebViewOddBrowser{browser: (*edge.Chromium)(nil)}, "空的 *edge.Chromium 指针"},
-		{"Chromium 还没初始化", &fakeWebViewOddBrowser{browser: &edge.Chromium{}}, "还没有初始化好"},
-	} {
-		err := disableStatusBar(tc.w)
-		if err == nil {
-			t.Errorf("%s：应当返回错误", tc.name)
-			continue
+// 状态栏和用户缩放两项走的是同一条路，两项都试。fakeWebViewNoBrowser、fakeWebViewOddBrowser 定义在 webviewnav_windows_test.go。
+func TestDisableSettingRejectsMalformed(t *testing.T) {
+	for _, bs := range []boolSetting{statusBarSetting, zoomControlSetting} {
+		for _, tc := range []struct {
+			name string
+			w    webview2.WebView
+			why  string // 报错里应有的原因
+		}{
+			{"nil", nil, "WebView 实例为空"},
+			{"带类型的空指针", (*fakeWebViewNoBrowser)(nil), "意外的 WebView 实现类型"},
+			{"不是指针", fakeWebViewNoBrowser{}, "意外的 WebView 实现类型"},
+			{"没有 browser 字段", &fakeWebViewNoBrowser{}, "找不到 browser 字段"},
+			{"browser 不是接口", &fakeWebViewPtrBrowser{browser: &edge.Chromium{}}, "browser 字段不是接口"},
+			{"browser 是空的", &fakeWebViewOddBrowser{}, "browser 字段是空的"},
+			{"browser 类型不对", &fakeWebViewOddBrowser{browser: "not chromium"}, "不是 *edge.Chromium，是 string"},
+			{"browser 是空的 Chromium 指针", &fakeWebViewOddBrowser{browser: (*edge.Chromium)(nil)}, "空的 *edge.Chromium 指针"},
+			{"Chromium 还没初始化", &fakeWebViewOddBrowser{browser: &edge.Chromium{}}, "还没有初始化好"},
+		} {
+			err := disableSetting(tc.w, bs)
+			if err == nil {
+				t.Errorf("%s、%s：应当返回错误", bs.name, tc.name)
+				continue
+			}
+			// 每种畸形输入都该由前面的检查挡下，而不是靠 recover 兜底
+			if strings.Contains(err.Error(), "关闭"+bs.label+"时出错") {
+				t.Errorf("%s、%s：走到了 panic 兜底：%v", bs.name, tc.name, err)
+			}
+			if !strings.Contains(err.Error(), tc.why) {
+				t.Errorf("%s、%s：报错应说「%s」，实际：%v", bs.name, tc.name, tc.why, err)
+			}
 		}
-		// 每种畸形输入都该由前面的检查挡下，而不是靠 recover 兜底
-		if strings.Contains(err.Error(), "关闭状态栏时出错") {
-			t.Errorf("%s：走到了 panic 兜底：%v", tc.name, err)
+		if _, err := settingEnabled(nil, bs); err == nil {
+			t.Errorf("%s：设置对象为空时读回应当返回错误", bs.name)
 		}
-		if !strings.Contains(err.Error(), tc.why) {
-			t.Errorf("%s：报错应说「%s」，实际：%v", tc.name, tc.why, err)
-		}
-	}
-	if _, err := statusBarEnabled(nil); err == nil {
-		t.Error("设置对象为空时读回应当返回错误")
 	}
 }
 
-// 读回用的假 COM 对象：虚函数表第 9 格是记账的 get_IsStatusBarEnabled（写回 TRUE）。回调只建一次，-count 多跑几遍也不多占系统回调槽位。
+// 读回用的假 COM 对象：虚函数表第 9 格是记账的 get_IsStatusBarEnabled（写回 TRUE），第 17 格是 get_IsZoomControlEnabled（写回 FALSE）。
+// 回调只建一次，-count 多跑几遍也不多占系统回调槽位。
 var (
 	fakeGetStatusBarCalls atomic.Int32
 	fakeGetStatusBar      = edge.NewComProc(func(_ uintptr, out *int32) uintptr {
@@ -66,9 +69,13 @@ var (
 		*out = 1
 		return comSOK
 	})
+	fakeGetZoomControl = edge.NewComProc(func(_ uintptr, out *int32) uintptr {
+		*out = 0
+		return comSOK
+	})
 )
 
-type fakeSettingsObject struct{ vtbl *[12]uintptr }
+type fakeSettingsObject struct{ vtbl *[20]uintptr }
 
 // 和库的布局一样（一个字的 vtbl，第 9 格是 GetIsStatusBarEnabled）、别的都不一样的几种类型，用来核对布局检查
 type (
@@ -100,14 +107,15 @@ type (
 )
 
 // 布局对不上时不调用、只返回错误；对得上时（库的真实类型，和布局相同的另一个类型）照常调用、读回结果。
-func TestReadStatusBarChecksLayout(t *testing.T) {
-	var table [12]uintptr
-	table[settingsGetIsStatusBarEnabled] = uintptr(fakeGetStatusBar)
+func TestReadBoolSettingChecksLayout(t *testing.T) {
+	var table [20]uintptr
+	table[statusBarSetting.getSlot] = uintptr(fakeGetStatusBar)
+	table[zoomControlSetting.getSlot] = uintptr(fakeGetZoomControl)
 	obj := unsafe.Pointer(&fakeSettingsObject{vtbl: &table})
 
 	for _, ok := range []reflect.Type{reflect.TypeFor[edge.ICoreWebViewSettings](), reflect.TypeFor[settingsSame]()} {
 		before := fakeGetStatusBarCalls.Load()
-		on, err := readStatusBar(obj, ok)
+		on, err := readBoolSetting(obj, ok, statusBarSetting)
 		if err != nil || !on || fakeGetStatusBarCalls.Load() != before+1 {
 			t.Errorf("%s 的布局对得上，应调一次并读回开着：on=%v err=%v 调了 %d 次", ok, on, err, fakeGetStatusBarCalls.Load()-before)
 		}
@@ -118,20 +126,30 @@ func TestReadStatusBarChecksLayout(t *testing.T) {
 		reflect.TypeFor[settingsNotPtr](), reflect.TypeFor[uintptr](),
 	} {
 		before := fakeGetStatusBarCalls.Load()
-		if _, err := readStatusBar(obj, bad); err == nil {
+		if _, err := readBoolSetting(obj, bad, statusBarSetting); err == nil {
 			t.Errorf("%s 的布局对不上，应返回错误", bad)
 		}
 		if n := fakeGetStatusBarCalls.Load() - before; n != 0 {
 			t.Errorf("%s 的布局对不上，不该调用（调了 %d 次）", bad, n)
 		}
 	}
-	if _, err := readStatusBar(nil, reflect.TypeFor[edge.ICoreWebViewSettings]()); err == nil {
+	if _, err := readBoolSetting(nil, reflect.TypeFor[edge.ICoreWebViewSettings](), statusBarSetting); err == nil {
 		t.Error("对象为空时应返回错误")
+	}
+
+	// 用户缩放那一项：库的真实类型里 GetIsZoomControlEnabled 在第 17 格，读的是那一格（写回 FALSE），不是状态栏那一格
+	if on, err := readBoolSetting(obj, reflect.TypeFor[edge.ICoreWebViewSettings](), zoomControlSetting); err != nil || on {
+		t.Errorf("用户缩放应读第 %d 格、读回关着：on=%v err=%v", zoomControlSetting.getSlot, on, err)
+	}
+	// 只有状态栏那一格对得上的类型：问用户缩放要报错、不调用
+	if _, err := readBoolSetting(obj, reflect.TypeFor[settingsSame](), zoomControlSetting); err == nil {
+		t.Error("类型里没有 GetIsZoomControlEnabled，应返回错误")
 	}
 }
 
-// 用真实的 WebView2 隐藏窗口：状态栏默认开着，disableStatusBar 以后读回来是关的。
-func TestDisableStatusBarLive(t *testing.T) {
+// 用真实的 WebView2 隐藏窗口，核对窗口版打开页面之前做的那一步（applyHostSettings）：
+// 状态栏、用户缩放默认都开着；只关状态栏时用户缩放不受影响；applyHostSettings 以后两项读回来都是关的。
+func TestHostSettingsLive(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	endHidden := beginHiddenCreate("webview", true, true)
@@ -164,16 +182,25 @@ func TestDisableStatusBarLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("取设置对象失败：%v", err)
 	}
-	if on, err := statusBarEnabled(s); err != nil || !on {
-		t.Fatalf("新建的窗口状态栏应是开着的（WebView2 的默认值）：on=%v err=%v", on, err)
+	for _, bs := range []boolSetting{statusBarSetting, zoomControlSetting} {
+		if on, err := settingEnabled(s, bs); err != nil || !on {
+			t.Fatalf("新建的窗口 %s 应是开着的（WebView2 的默认值）：on=%v err=%v", bs.name, on, err)
+		}
 	}
-	if err := disableStatusBar(w); err != nil {
+	if err := disableSetting(w, statusBarSetting); err != nil {
 		t.Fatalf("关闭状态栏失败：%v", err)
 	}
-	if on, err := statusBarEnabled(s); err != nil || on {
-		t.Fatalf("关闭以后读回来应是关的：on=%v err=%v", on, err)
+	if on, err := settingEnabled(s, zoomControlSetting); err != nil || !on {
+		t.Fatalf("只关状态栏，用户缩放应还开着（两项是不同的格子）：on=%v err=%v", on, err)
 	}
-	if err := disableStatusBar(w); err != nil { // 已经关了的再关一次照样成功
-		t.Fatalf("再关一次失败：%v", err)
+
+	applyHostSettings(w)
+	for _, bs := range []boolSetting{statusBarSetting, zoomControlSetting} {
+		if on, err := settingEnabled(s, bs); err != nil || on {
+			t.Fatalf("applyHostSettings 以后 %s 读回来应是关的：on=%v err=%v", bs.name, on, err)
+		}
+		if err := disableSetting(w, bs); err != nil { // 已经关了的再关一次照样成功
+			t.Fatalf("%s 再关一次失败：%v", bs.name, err)
+		}
 	}
 }
