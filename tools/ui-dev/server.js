@@ -184,7 +184,7 @@ function newState(ui) {
       { name: "群组代理", core: "velocity", kind: "proxy", mc: "3.4.0", build: "450", javaMajor: 21, xmxMb: 1024, xmsMb: 0, port: 25577, status: "stopped", motd: "", dir: "D:\\MineDeck\\servers\\velocity", createdAt: "2026-10-10T09:00:00+08:00", consoleEncoding: "auto", onlineCount: 0, uptimeSec: 0, maxPlayers: 0, extraJvm: [] },
     ],
     tunnels: [
-      { id: "t1", name: "朋友联机", provider: "openfrp", running: true, boundInstance: "生存服 · 朋友", autoStart: true, publicAddr: "cn-sz-bgp-1.openfrp.top:23456" },
+      { id: "t1", name: "朋友联机", provider: "openfrp", proxyId: "246810", running: true, boundInstance: "生存服 · 朋友", autoStart: true, publicAddr: "cn-sz-bgp-1.openfrp.top:23456", hasCredential: true },
       { id: "t2", name: "自建备用线", provider: "custom", running: false, autoStart: false, lastError: "login to the server failed: authorization failed. With auth = token, the token is incorrect",
         serverAddr: "frp.example.com", serverPort: 7000, remotePort: 25566, localPort: 25565, proto: "tcp", purpose: "game", hasCredential: true },
     ],
@@ -636,7 +636,7 @@ const MUSIC_SOURCES = [
 ];
 const MUSIC_DEVICES = [{ id: "{dev-1}", name: "扬声器（Realtek）", default: true }, { id: "{dev-2}", name: "CABLE Input（虚拟声卡）", default: false }];
 const MUSIC_LOCAL_START = "音乐广播录的是这台电脑的声音，只能在这台电脑上开始";
-const VOICE_TUNNEL = { id: "t-voice", name: "语音线", provider: "natfrp", purpose: "voice", running: true, boundInstance: "机械动力整合包", autoStart: true, publicAddr: "frp-abc.natfrp.cloud:34567", lastError: "", localPort: 0 };
+const VOICE_TUNNEL = { id: "t-voice", name: "语音线", provider: "natfrp", proxyId: "35791", purpose: "voice", running: true, boundInstance: "机械动力整合包", autoStart: true, publicAddr: "frp-abc.natfrp.cloud:34567", lastError: "", localPort: 0, hasCredential: true };
 function newMusicState() {
   return {
     cap: "win11", local: true, systemConfirmed: false, device: "",
@@ -713,7 +713,11 @@ async function musicHandler(state, req, res, p, m, seg) {
   musicSync(state);
   if (p === "/api/tunnels" && m === "POST") { // 隧道表单带上了用途、协议没有
     ms.tunnelBody = await readBody(req);
-    if (badProxyId(ms.tunnelBody.provider, ms.tunnelBody.proxyId)) return err(res, 400, BAD_PROXY_ID); // 同后端：先于读写 tunnels.json 查
+    const tb = ms.tunnelBody;
+    // 先后同 tunnel.Manager.Add：validate（名字；OpenFrp、樱花要有凭据和编号）、编号只收数字，都先于读写 tunnels.json
+    if (!String(tb.name || "").trim()) return err(res, 400, "请填写隧道名称");
+    if ((tb.provider === "openfrp" || tb.provider === "natfrp") && (!String(tb.credential || "").trim() || !String(tb.proxyId ?? "").trim())) return err(res, 400, NEED_CREDENTIAL);
+    if (badProxyId(tb.provider, tb.proxyId)) return err(res, 400, BAD_PROXY_ID);
     if (loadFail(state, res, 400)) return; // tunnels.json 没读出来：读出来之前什么都不存
     if (state.tunnelsSaveFail) return err(res, 400, SAVE_FAIL_RAW, SAVE_FAIL_HINT); // tunnels.json 写不进去
     return ok(res, { id: "t9" });
@@ -3037,13 +3041,21 @@ const CONSOLE = [
 
 const tunnelTimers = new WeakMap(); // 隧道 → 「过一会儿拿到公网地址」的定时器（不挂在隧道对象上：会被编进 JSON）
 
-// 交出去的隧道对象照真后端的 JSON（internal/tunnel 的 Tunnel、Status 的标签）：下面这几项是 omitempty，空串、0、false 的时候
-// 不带这个键；purpose 空时按游戏算（同 Manager.List）。state 里存的照旧（可以带空串、0），只在交出去的时候过这一道：
-// GET /api/tunnels、穿透平台账户的新建和导入都经过它。仿真自己的开关（startError、nextAddr、starting 这些）原样留着
+// 交出去的隧道对象照真后端的 JSON（internal/tunnel 的 Tunnel、Status 的标签）。state 里存的照旧，只在交出去的时候过这一道：
+// GET /api/tunnels、穿透平台账户的新建和导入都经过它。
+// - 只交真后端有的键（TUNNEL_KEYS）：仿真自己的开关（starting、startError、nextAddr、addrDelay、noLog 这些）只留在 state 里，
+//   新界面不能去读真后端从来不给的字段
+// - credential 总在、值是空串（同 Manager.List：键不是 omitempty，只清掉值）；id、provider、name、autoStart、running 也总在
+// - TUNNEL_OMITEMPTY 这几项是 omitempty：空串、0、false 的时候不带这个键；purpose 空时按游戏算（同 Manager.List）
+const TUNNEL_KEYS = ["id", "provider", "name", "credential", "proxyId", "serverAddr", "serverPort", "remotePort", "localPort", "boundInstance", "autoStart",
+  "publicAddr", "purpose", "proto", "platformName", "nodeId", "nodeName", "running", "lastError", "credBroken", "online", "hasCredential"];
 const TUNNEL_OMITEMPTY = ["proxyId", "serverAddr", "serverPort", "remotePort", "localPort", "boundInstance", "publicAddr", "purpose", "proto",
   "platformName", "nodeId", "nodeName", "lastError", "credBroken", "online", "hasCredential"];
 function tunnelView(t) {
-  const o = { ...t, purpose: t.purpose || "game" };
+  const o = {};
+  for (const k of TUNNEL_KEYS) if (k in t) o[k] = t[k];
+  Object.assign(o, { id: t.id ?? "", provider: t.provider ?? "", name: t.name ?? "", credential: "", autoStart: !!t.autoStart, running: !!t.running,
+    purpose: t.purpose || "game" });
   for (const k of TUNNEL_OMITEMPTY) if (o[k] === "" || o[k] === 0 || o[k] === false || o[k] == null) delete o[k];
   return o;
 }
@@ -3066,6 +3078,8 @@ const LOAD_FAIL = {
 };
 // OpenFrp、樱花的隧道 ID 只收数字（同 tunnel.checkProxyID）：新增时、修改改了编号或服务商时查，不是数字回 400
 const BAD_PROXY_ID = "隧道 ID 只能是数字（在服务商官网的隧道列表里看）";
+// OpenFrp、樱花的隧道没有凭据或没有编号时的说法（同 tunnel.errNeedCredential）：新增、修改都用
+const NEED_CREDENTIAL = "请填写凭据与隧道 ID（在服务商官网创建隧道后获取）";
 const badProxyId = (provider, id) => (provider === "openfrp" || provider === "natfrp") && !(/^\d+$/.test(String(id ?? "").trim()) && +String(id).trim() > 0);
 const loadFail = (state, res, code) => {
   const f = LOAD_FAIL[state.tunnelsLoadFail];
@@ -3152,7 +3166,8 @@ function handler(state, ui, portOf) {
     //   tunnel 的 noLog: true 这条隧道还没有任何日志输出（日志接口什么也不推）；修改隧道（PUT）同后端只改传了的项，拦网页端口、凭据留空时沿用存着的那份
     //   tunnels: [...] 把隧道整份换掉（空数组 = 一条都没有）
     //   tunnel: { id, …字段 } 改某条隧道（running、lastError、publicAddr，以及仿真用的 startError：点「启动」时报这个错、
-    //     nextAddr：启动后过 addrDelay 毫秒拿到的公网地址，starting：true 摆成正在启动，删除、修改都拒绝）；tunnelsReset: true 隧道回到初始的两条（t2 是存着凭据的自定义 frps）；
+    //     nextAddr：启动后过 addrDelay 毫秒拿到的公网地址，starting：true 摆成正在启动，删除、修改都拒绝；这些仿真用的开关只留在 state 里，
+    //     隧道列表和新建、导入的返回里不给，见 tunnelView）；tunnelsReset: true 隧道回到初始的两条（t2 是存着凭据的自定义 frps）；
     //     响应里的 lastTunnelPut 是上一次修改隧道的请求体（「清除凭据」带 clearCredential）
     //   tunnelsLoadFail: "locked" | "corrupt" 模拟 tunnels.json 在却没读出来（被占着 / 内容坏了，说法见 LOAD_FAIL）：
     //     列表回 503，新增、修改、删除、启停都报那句（400），穿透平台账户的新建、导入、连平台一起删回 503；空串还原
@@ -3255,7 +3270,7 @@ function handler(state, ui, portOf) {
       if ("credBroken" in b) for (const t of state.tunnels) t.credBroken = t.id === b.credBroken;
       if (b.tunnelsReset) { state.tunnels = newState(ui).tunnels; state.lastTunnelPut = null; } // 隧道回到初始的两条
       if ("tunnelsLoadFail" in b) state.tunnelsLoadFail = b.tunnelsLoadFail || ""; // "locked" | "corrupt" | ""（读出来了）
-      if ("tunnelsSaveFail" in b) state.tunnelsSaveFail = !!b.tunnelsSaveFail; // true：tunnels.json 写不进去（新增隧道、只删本机记录，以及穿透平台账户的新建、导入、连平台一起删）
+      if ("tunnelsSaveFail" in b) state.tunnelsSaveFail = !!b.tunnelsSaveFail; // true：tunnels.json 写不进去（新增、修改隧道、只删本机记录，以及穿透平台账户的新建、导入、连平台一起删）
       if (Array.isArray(b.tunnels)) state.tunnels = b.tunnels; // 整份换掉（空数组 = 一条隧道都没有，看空状态用）
       if (b.tunnel) { const t = state.tunnels.find(x => x.id === b.tunnel.id); if (t) Object.assign(t, b.tunnel); }
       if (b.ai) { if (b.ai.reset) state.ai = newAIState(); const { reset, ...rest } = b.ai; Object.assign(state.ai, rest); }
@@ -3683,8 +3698,12 @@ function handler(state, ui, portOf) {
         for (const k of FIELDS) if (k in b && b[k] !== null) n[k] = b[k]; // 值为 null 的当没传（同 ops 的 schema 跳过 null、Patch 里是 nil）
         if (b.clearCredential && n.provider !== "custom") return err(res, 400, "只有自定义 frps 的隧道能清除凭据，OpenFrp 和樱花穿透启动时必须带凭据");
         if (b.clearCredential && String(b.credential || "").trim()) return err(res, 400, "要清除凭据，就不要同时填新的凭据");
+        // 合好以后先照 tunnel.checkEdit：清除凭据那两道（上面）、validateKeep（名字；OpenFrp、樱花要有编号，凭据留空算沿用、下面再查）
         if (!String(n.name || "").trim()) return err(res, 400, "请填写隧道名称");
-        // 下面几道的先后同 tunnel.Manager.replaceLocked：网页端口、运行中、正在启动、编号
+        if ((n.provider === "openfrp" || n.provider === "natfrp") && !String(n.proxyId ?? "").trim()) return err(res, 400, NEED_CREDENTIAL);
+        if (n.provider === "openfrp" || n.provider === "natfrp") { n.proto = ""; n.serverAddr = ""; n.serverPort = 0; n.remotePort = 0; n.localPort = 0; }
+        else if (n.provider === "custom") { n.platformName = ""; n.nodeId = 0; n.nodeName = ""; }
+        // 下面几道的先后同 tunnel.Manager.replaceLocked：网页端口、运行中、正在启动、编号、凭据能不能沿用、写进 tunnels.json
         // 自定义 frps 不许指向 MineDeck 自己的网页端口（同 tunnel.checkGuardPort，PR #20）：按合起来的那份查，只改名字也拦
         if (n.provider === "custom" && +n.localPort === portOf()) return err(res, 400, `本地端口 ${portOf()} 是 MineDeck 自己的网页端口，不能映射到公网：要填的是 Minecraft 服务器的端口`);
         if (t.running) return err(res, 400, "请先停止隧道再修改");
@@ -3703,8 +3722,10 @@ function handler(state, ui, portOf) {
           const had = t.provider === "custom" ? !!t.hasCredential : t.hasCredential !== false;
           if (had && (n.provider !== t.provider || (n.provider === "custom" && (n.serverAddr !== t.serverAddr || +n.serverPort !== +t.serverPort))))
             return err(res, 400, "换了服务商或 frps 地址、端口，要重新填一次凭据");
-          if (!had && n.provider !== "custom") return err(res, 400, "请填写凭据与隧道 ID（在服务商官网创建隧道后获取）");
+          if (!had && n.provider !== "custom") return err(res, 400, NEED_CREDENTIAL);
         }
+        // tunnels.json 写不进去（tunnelsSaveFail）：同 replaceLocked 把旧内容放回去、报 SaveError（经 web 层是 400，原话加提示），这里就是不改
+        if (state.tunnelsSaveFail) return err(res, 400, SAVE_FAIL_RAW, SAVE_FAIL_HINT);
         // 平台上的名字、节点跟着平台隧道编号走（同 tunnel.Manager.replaceLocked）：换了服务商或编号，记着的那几项就不是这条的了
         const moved = n.provider !== t.provider || pidOf(n.proxyId) !== pidOf(t.proxyId);
         Object.assign(t, n, { name: String(n.name).trim() });

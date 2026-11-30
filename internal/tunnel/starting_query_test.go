@@ -72,3 +72,29 @@ func TestCheckDeleteWhileStarting(t *testing.T) {
 		t.Errorf("启动结束以后应能删：%v", err)
 	}
 }
+
+// 运行中：CheckDelete 和 Delete 回同一句「请先停止隧道再删除」，被拒绝的删除不动列表。
+// 不起真的 frpc，直接在 m.running 里摆一条（同一个包里的测试才能这样），测完拿掉。
+func TestCheckDeleteWhileRunning(t *testing.T) {
+	tempBase(t)
+	m := NewManager()
+	tun, err := m.Add(Tunnel{Provider: "custom", Name: "MC", ServerAddr: "frp.example.com", ServerPort: 7000, RemotePort: 30001, LocalPort: 25565})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.running[tun.ID] = &runState{}
+	m.mu.Unlock()
+	t.Cleanup(func() { m.mu.Lock(); delete(m.running, tun.ID); m.mu.Unlock() })
+
+	const want = "请先停止隧道再删除"
+	if err := m.CheckDelete(tun.ID); err == nil || err.Error() != want {
+		t.Errorf("CheckDelete：%v", err)
+	}
+	if err := m.Delete(tun.ID); err == nil || err.Error() != want {
+		t.Errorf("Delete：%v", err)
+	}
+	if l := m.List(); len(l) != 1 || !l[0].Running {
+		t.Errorf("被拒绝的删除不该动列表：%+v", l)
+	}
+}
