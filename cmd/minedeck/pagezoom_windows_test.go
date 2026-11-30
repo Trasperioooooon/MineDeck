@@ -100,17 +100,25 @@ func TestPageZoomLive(t *testing.T) {
 		w, h      int
 		dpr, zoom float64
 	}
-	var loaded, resized *sample
+	near := func(got int, exact float64) bool { return math.Abs(float64(got)-exact) <= 2 }
+	var loadSeen bool
+	var loaded, resized, last *sample
 	var synced float64
 	w.Bind("report", func(tag string, iw, ih int, dpr float64) {
 		z, _ := getZoomFactor(zoomCtl)
 		s := &sample{iw, ih, dpr, z}
+		last = s
+		if tag == "load" {
+			loadSeen = true
+		}
 		switch {
-		case tag == "load" && loaded == nil:
+		case loadSeen && loaded == nil && z > 0 && near(iw, float64(cw)/z) && near(ih, float64(ch)/z):
+			// put_ZoomFactor 在宿主线程上立等可读，但传到渲染进程改视口是异步的；
+			// 机器忙时极简测试页的 load 可能先到（视口还是未缩放的客户区），紧接着那次 resize 才落到客户区 ÷ z
 			loaded = s
 			resyncPageZoom(hwnd)
 			synced, _ = getZoomFactor(zoomCtl)
-		case tag == "resize" && loaded != nil && resized == nil && (iw != loaded.w || ih != loaded.h):
+		case tag == "resize" && loaded != nil && resized == nil && synced > 0 && near(iw, float64(cw)/synced) && near(ih, float64(ch)/synced):
 			resized = s
 			w.Terminate()
 		}
@@ -121,11 +129,10 @@ func TestPageZoomLive(t *testing.T) {
 	w.Run()
 
 	if loaded == nil {
-		t.Fatal("20 秒内页面没报加载完")
+		t.Fatalf("20 秒内页面视口没落到打开后的缩放（最后一次上报：%#v）", last)
 	}
 	t.Logf("客户区 %d×%d（DPI %d）；打开页面之前设 %v，加载完读回 %v，页面量到 innerWidth=%d innerHeight=%d devicePixelRatio=%v",
 		cw, ch, dpi, preset, loaded.zoom, loaded.w, loaded.h, loaded.dpr)
-	near := func(got int, exact float64) bool { return math.Abs(float64(got)-exact) <= 2 }
 	if !near(loaded.w, float64(cw)/loaded.zoom) || !near(loaded.h, float64(ch)/loaded.zoom) {
 		t.Errorf("加载完：视口 %d×%d 应约等于客户区 ÷ 缩放 = %.1f×%.1f", loaded.w, loaded.h, float64(cw)/loaded.zoom, float64(ch)/loaded.zoom)
 	}
@@ -133,7 +140,7 @@ func TestPageZoomLive(t *testing.T) {
 		t.Errorf("resyncPageZoom 以后缩放读回 %v、宿主记着 %v，应为按客户区算的 %v", synced, zoomApplied, want)
 	}
 	if resized == nil {
-		t.Fatal("重算缩放以后 20 秒内页面没报视口变化")
+		t.Fatalf("重算缩放（%v）以后 20 秒内页面视口没跟上（最后一次上报：%#v）", synced, last)
 	}
 	t.Logf("resyncPageZoom 设成 %v 以后：innerWidth=%d innerHeight=%d devicePixelRatio=%v", synced, resized.w, resized.h, resized.dpr)
 	if resized.w < designW || resized.h < designH {
