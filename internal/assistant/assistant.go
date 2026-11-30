@@ -113,6 +113,7 @@ type Item struct {
 	Think     string      `json:"think,omitempty"`     // 思考内容（可折叠）。流式时先一段段推，结束时以服务商给的全文为准
 	Sent      string      `json:"sent,omitempty"`      // 用户的话：实际发给 AI 的内容（脱敏后、带上附加的排错资料），和 Text 一样时为空
 	Attach    int         `json:"attach,omitempty"`    // 用户的话：附加了多少字的排错资料
+	Files     []ItemFile  `json:"files,omitempty"`     // 用户的话：附带的图片与文本附件（图片仅存小缩略图）
 	Masked    bool        `json:"masked,omitempty"`    // 用户的话：里面的隐私信息（路径里的用户名、局域网 IP、Key 等）发送前替换掉了
 	Withdrawn bool        `json:"withdrawn,omitempty"` // 用户的话：没得到回复，已经从历史里撤回
 	Tools     []*ToolItem `json:"tools,omitempty"`     // AI 的回复：这次调用的工具
@@ -214,6 +215,7 @@ type Status struct {
 	Missing string `json:"missing,omitempty"` // 还差什么
 	Preset  string `json:"preset,omitempty"`
 	Model   string `json:"model,omitempty"`
+	Vision  bool   `json:"vision"` // 当前模型是否支持图片输入
 	Quota   Quota  `json:"quota"`
 }
 
@@ -231,7 +233,7 @@ func (s *Service) quota() Quota {
 // Status 见 Status 类型。
 func (s *Service) Status(who ops.Caller) Status {
 	v := s.ai.View()
-	st := Status{Enabled: v.Enabled, Local: who.Local, LAN: v.LANAssistant, Missing: v.Missing, Quota: s.quota()}
+	st := Status{Enabled: v.Enabled, Local: who.Local, LAN: v.LANAssistant, Missing: v.Missing, Vision: s.ai.SupportsVision(), Quota: s.quota()}
 	st.Allowed = st.Enabled && (who.Local || st.LAN)
 	if st.Enabled {
 		st.Preset, st.Model = v.Provider.Preset, v.Provider.Model
@@ -439,6 +441,33 @@ func (s *Service) Delete(who ops.Caller, id string) error {
 	return nil
 }
 
+// Rename 修改会话标题（B6-06）。
+func (s *Service) Rename(who ops.Caller, id, rawTitle string) (*View, error) {
+	sess, err := s.get(who, id)
+	if err != nil {
+		return nil, err
+	}
+	clean := strings.Join(strings.Fields(rawTitle), " ")
+	n := len([]rune(clean))
+	if n == 0 {
+		return nil, ops.Errorf(400, "会话名称不能为空")
+	}
+	if n > 60 {
+		return nil, ops.Errorf(400, "会话名称不能超过 60 个字")
+	}
+	sess.mu.Lock()
+	sess.Title = clean
+	sess.Updated = s.now()
+	err = s.saveLocked(sess)
+	v := s.viewLocked(sess)
+	sess.mu.Unlock()
+	if err != nil {
+		return nil, ops.Wrap(500, err)
+	}
+	s.publishState(sess)
+	return v, nil
+}
+
 // Clear 清空会话：本机清空全部，局域网的设备只清空局域网开的。返回删了几个。
 func (s *Service) Clear(who ops.Caller) (int, error) {
 	if err := s.allowView(who); err != nil {
@@ -478,6 +507,7 @@ type View struct {
 	Stale     string    `json:"stale,omitempty"`  // AI 设置改过了，这个会话不能接着用（写明原因）
 	Long      bool      `json:"long,omitempty"`   // 会话很长了，建议开新会话
 	Attach    int       `json:"attach,omitempty"` // 打包好的排错资料有多少字（发送时会附上）
+	Vision    bool      `json:"vision"`           // 当前模型是否支持图片输入
 	Quota     Quota     `json:"quota"`
 }
 
@@ -499,7 +529,7 @@ func (s *Service) stale(sess *Session) string {
 func (s *Service) viewLocked(sess *Session) *View {
 	v := &View{ID: sess.ID, Title: sess.Title, Inst: sess.Inst, Created: sess.Created, Updated: sess.Updated, Origin: origin(sess.Origin),
 		Actor: sess.Origin.Actor, Model: s.ai.Current().Model, Preset: sess.AI.Preset, Busy: sess.busy, Waiting: sess.Wait != nil,
-		Stale: s.stale(sess), Long: sess.Long, Quota: s.quota()}
+		Stale: s.stale(sess), Long: sess.Long, Vision: s.ai.SupportsVision(), Quota: s.quota()}
 	if v.Model == "" {
 		v.Model = sess.AI.Model
 	}
@@ -555,6 +585,17 @@ func (s *Service) Sent(who ops.Caller, id, item, tool string) (string, error) {
 	if tool == "" {
 		if it.Sent != "" {
 			return it.Sent, nil
+		}
+		if it.Text == "" && len(it.Files) > 0 {
+			imgs := 0
+			for _, f := range it.Files {
+				if f.Kind == "image" {
+					imgs++
+				}
+			}
+			if imgs > 0 {
+				return fmt.Sprintf("（本条消息包含 %d 张图片附件，图片不作文字替换，按压缩后的尺寸原样发给服务商）", imgs), nil
+			}
 		}
 		return it.Text, nil
 	}

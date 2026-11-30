@@ -173,7 +173,7 @@ func (s *Service) proposalText(p *ops.Proposal) string {
 		fmt.Fprintf(&b, "确认时要用户本人勾选「%s」，你不能替用户同意。\n", p.Consent.Text)
 	}
 	mins := int(p.Expires.Sub(p.Created).Round(time.Minute) / time.Minute)
-	fmt.Fprintf(&b, "要用户在 MineDeck 的界面上确认：标题栏右上角「AI 助手」里会出现这张确认卡片。提案 %d 分钟内有效，过期或被拒绝就不会执行。\n", mins)
+	fmt.Fprintf(&b, "要用户在 MineDeck 的界面上确认：底部导航里的「AI 助手」里会出现这张确认卡片。提案 %d 分钟内有效，过期或被拒绝就不会执行。\n", mins)
 	fmt.Fprintf(&b, "请告诉用户去 MineDeck 里确认，之后用 %s（id 填 %s）查结果；没收到执行结果之前，不要说已经改好了。", StatusTool, p.ID)
 	return b.String()
 }
