@@ -16,7 +16,7 @@ import { swapBatch, swapItems } from "../kit/swap.js";
 import { createSwitch } from "../kit/switch.js";
 import { setTip } from "../kit/tip.js";
 
-export const styles = ["./styles/parts/net-panel.css"];
+export const styles = ["parts/net-panel.css"];
 
 const VIAS = [
   ["lan", "局域网 / 自建 frps"],
@@ -1301,7 +1301,12 @@ export function createNetPanel(opts = {}) {
   function onWindowFocus() {
     if (!destroyed && effectiveVia() === "lan") fetchInterfaces(false);
   }
-  window.addEventListener("focus", onWindowFocus);
+  const offFocus = opts.ctx?.on
+    ? opts.ctx.on(window, "focus", onWindowFocus)
+    : (() => {
+        window.addEventListener("focus", onWindowFocus);
+        return () => window.removeEventListener("focus", onWindowFocus);
+      })();
   netPollTimer = setInterval(() => {
     if (!destroyed && !document.hidden && effectiveVia() === "lan") fetchInterfaces(false);
   }, 5000);
@@ -1385,12 +1390,42 @@ export function createNetPanel(opts = {}) {
     return { ok: true, why: "" };
   }
 
+  let offCtx = null;
+  function destroy() {
+    if (destroyed) return;
+    destroyed = true;
+    const off = offCtx;
+    offCtx = null;
+    if (off) off();
+    stopAuthPoll();
+    clearInterval(netPollTimer);
+    clearTimeout(searchTimer);
+    offFocus();
+    viaSlider.destroy();
+    clearDetailHelpers();
+  }
+  if (opts.ctx?.sub) {
+    let ctxAlive = false;
+    offCtx = opts.ctx.sub({
+      subscribe: () => {
+        ctxAlive = true;
+        return () => {
+          offCtx = null;
+          destroy();
+        };
+      },
+    }, () => {});
+    if (!ctxAlive) destroy();
+  }
+
   // 初始渲染 + 后台拉取账户与网卡
   paintViaMeta();
   vdetEl.replaceChildren(buildDetailNode());
-  requestAnimationFrame(() => viaSlider.place(false));
-  fetchAccounts();
-  if (!st.lanIps.length) fetchInterfaces(false);
+  if (!destroyed) {
+    requestAnimationFrame(() => { if (!destroyed) viaSlider.place(false); });
+    fetchAccounts();
+    if (!st.lanIps.length) fetchInterfaces(false);
+  }
 
   return {
     el: rootEl,
@@ -1442,14 +1477,6 @@ export function createNetPanel(opts = {}) {
       if (st.accounts[v]?.state === "connected") return loadPlatformData(v, true);
       return fetchAccounts();
     },
-    destroy() {
-      destroyed = true;
-      stopAuthPoll();
-      clearInterval(netPollTimer);
-      clearTimeout(searchTimer);
-      window.removeEventListener("focus", onWindowFocus);
-      viaSlider.destroy();
-      clearDetailHelpers();
-    },
+    destroy,
   };
 }

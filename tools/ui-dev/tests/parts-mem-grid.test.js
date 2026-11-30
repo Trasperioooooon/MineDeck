@@ -9,18 +9,19 @@ const HARNESS = `<!DOCTYPE html>
 <link rel="stylesheet" href="styles/base.css">
 <link rel="stylesheet" href="styles/kit.css">
 <link rel="stylesheet" href="styles/shell.css">
-<link rel="stylesheet" href="styles/parts/mem-grid.css">
 </head><body>
 <header class="tb" id="titlebar"></header>
 <main class="pages" id="pages"><section class="pg" id="root" style="padding:24px;max-width:560px;display:flex;flex-direction:column;gap:20px"></section></main>
 <div id="dialogs"></div><div id="menus"></div><div id="toasts" aria-live="polite"></div><div id="tips"></div>
 <script type="module">
 import { api } from "./js/core/api.js";
+import { loadStyles } from "./js/core/router.js";
 import { installHold } from "./js/kit/hold.js";
 import { installTip } from "./js/kit/tip.js";
-import { createMemGrid } from "./js/parts/mem-grid.js";
+import { createMemGrid, styles } from "./js/parts/mem-grid.js";
 installTip();
 installHold();
+await loadStyles(styles);
 
 const root = document.getElementById("root");
 window.__log = [];

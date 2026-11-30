@@ -9,7 +9,7 @@ import { icon } from "../lib/icons.js";
 import { createStepper } from "../kit/stepper.js";
 import { setTip } from "../kit/tip.js";
 
-export const styles = ["./styles/parts/mem-grid.css"];
+export const styles = ["parts/mem-grid.css"];
 
 const DEFAULT_PRESETS = [2048, 4096, 8192, 16384];
 const PROXY_PRESETS = [512, 1024, 2048];
@@ -346,6 +346,33 @@ export function createMemGrid(opts = {}) {
   rebuildPresets();
   paintValue();
 
+  let offCtx = null;
+  function destroy() {
+    if (destroyed) return;
+    destroyed = true;
+    const off = offCtx;
+    offCtx = null;
+    if (off) off();
+    barEl.removeEventListener("pointerdown", onPointerDown);
+    barEl.removeEventListener("pointermove", onPointerMove);
+    barEl.removeEventListener("pointerup", onPointerUp);
+    barEl.removeEventListener("pointercancel", onPointerUp);
+    barEl.removeEventListener("keydown", onKeyDown);
+  }
+  if (opts.ctx?.sub) {
+    let ctxAlive = false;
+    offCtx = opts.ctx.sub({
+      subscribe: () => {
+        ctxAlive = true;
+        return () => {
+          offCtx = null;
+          destroy();
+        };
+      },
+    }, () => {});
+    if (!ctxAlive) destroy();
+  }
+
   return {
     el: rootEl,
     get value() { return cur; },
@@ -373,13 +400,6 @@ export function createMemGrid(opts = {}) {
     setModified(on) {
       rootEl.classList.toggle("is-modified", !!on);
     },
-    destroy() {
-      destroyed = true;
-      barEl.removeEventListener("pointerdown", onPointerDown);
-      barEl.removeEventListener("pointermove", onPointerMove);
-      barEl.removeEventListener("pointerup", onPointerUp);
-      barEl.removeEventListener("pointercancel", onPointerUp);
-      barEl.removeEventListener("keydown", onKeyDown);
-    },
+    destroy,
   };
 }

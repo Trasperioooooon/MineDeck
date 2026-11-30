@@ -9,17 +9,18 @@ const HARNESS = `<!DOCTYPE html>
 <link rel="stylesheet" href="styles/base.css">
 <link rel="stylesheet" href="styles/kit.css">
 <link rel="stylesheet" href="styles/shell.css">
-<link rel="stylesheet" href="styles/parts/mod-cart.css">
 </head><body>
 <header class="tb" id="titlebar"></header>
 <main class="pages" id="pages"><section class="pg" id="root" style="padding:20px;height:560px;max-width:1040px;display:flex;flex-direction:column"></section></main>
 <div id="dialogs"></div><div id="menus"></div><div id="toasts" aria-live="polite"></div><div id="tips"></div>
 <script type="module">
+import { loadStyles } from "./js/core/router.js";
 import { installHold } from "./js/kit/hold.js";
 import { installTip } from "./js/kit/tip.js";
-import { createModCart } from "./js/parts/mod-cart.js";
+import { createModCart, styles } from "./js/parts/mod-cart.js";
 installTip();
 installHold();
+await loadStyles(styles);
 
 const qs = new URLSearchParams(location.search);
 const mode = qs.get("mode") || "draft";

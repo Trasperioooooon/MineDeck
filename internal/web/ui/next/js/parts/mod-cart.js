@@ -14,7 +14,7 @@ import { removeRow, swapBatch } from "../kit/swap.js";
 import { setTip } from "../kit/tip.js";
 import { toastErr } from "../kit/toast.js";
 
-export const styles = ["./styles/parts/mod-cart.css"];
+export const styles = ["parts/mod-cart.css"];
 
 const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]);
 const PAGE_SIZE = 20;
@@ -937,7 +937,36 @@ export function createModCart(opts = {}) {
   paintEmptyHint();
   rebuildChips();
   loadCart();
-  runSearch(0);
+  let offCtx = null;
+  function destroy() {
+    if (destroyed) return;
+    destroyed = true;
+    const off = offCtx;
+    offCtx = null;
+    if (off) off();
+    clearTimeout(searchTimer);
+    chipsStrip.destroy();
+    chipsSlider.destroy();
+    gridScroll.destroy();
+    cartScroll.destroy();
+  }
+  if (opts.ctx?.sub) {
+    let ctxAlive = false;
+    offCtx = opts.ctx.sub({
+      subscribe: () => {
+        ctxAlive = true;
+        return () => {
+          offCtx = null;
+          destroy();
+        };
+      },
+    }, () => {});
+    if (!ctxAlive) destroy();
+  }
+
+  if (!destroyed) {
+    runSearch(0);
+  }
 
   return {
     el: rootEl,
@@ -988,13 +1017,6 @@ export function createModCart(opts = {}) {
       runSearch(0);
     },
     clear: clearCart,
-    destroy() {
-      destroyed = true;
-      clearTimeout(searchTimer);
-      chipsStrip.destroy();
-      chipsSlider.destroy();
-      gridScroll.destroy();
-      cartScroll.destroy();
-    },
+    destroy,
   };
 }

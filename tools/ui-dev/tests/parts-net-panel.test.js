@@ -9,41 +9,72 @@ const HARNESS = `<!DOCTYPE html>
 <link rel="stylesheet" href="styles/base.css">
 <link rel="stylesheet" href="styles/kit.css">
 <link rel="stylesheet" href="styles/shell.css">
-<link rel="stylesheet" href="styles/parts/net-panel.css">
 </head><body>
 <header class="tb" id="titlebar"></header>
 <main class="pages" id="pages"><section class="pg" id="root" style="padding:20px;height:540px;max-width:1040px;display:flex;flex-direction:column"></section></main>
 <div id="dialogs"></div><div id="menus"></div><div id="toasts" aria-live="polite"></div><div id="tips"></div>
 <script type="module">
 import { api } from "./js/core/api.js";
+import { loadStyles, start } from "./js/core/router.js";
 import { installHold } from "./js/kit/hold.js";
 import { installTip } from "./js/kit/tip.js";
-import { createNetPanel } from "./js/parts/net-panel.js";
+import { createNetPanel, styles } from "./js/parts/net-panel.js";
 installTip();
 installHold();
 
-const root = document.getElementById("root");
-const appInfo = await api.get("/api/app");
-const cfg = appInfo.config || {};
-const frps = cfg.frpsAddr ? { addr: cfg.frpsAddr, port: cfg.frpsPort || 7000, tokenSet: !!cfg.frpsTokenSet } : null;
-const panel = createNetPanel({
-  port: 25565,
-  local: appInfo.local !== false,
-  lanIps: appInfo.lanIps || [],
-  vlans: appInfo.vlans || [],
-  frps,
-});
-root.appendChild(panel.el);
-window.NP = { panel, appInfo };
+const qs = new URLSearchParams(location.search);
+if (qs.get("router") === "1") {
+  const pages = document.getElementById("pages");
+  pages.replaceChildren();
+  start({
+    el: pages,
+    fallback: "/",
+    routes: [{
+      path: "/",
+      page: async () => ({
+        styles,
+        async mount(ctx) {
+          const appInfo = await ctx.api.get("/api/app");
+          const kid = ctx.child();
+          const panel = createNetPanel({
+            ctx: kid,
+            port: 25565,
+            local: appInfo.local !== false,
+            lanIps: appInfo.lanIps || [],
+            vlans: appInfo.vlans || [],
+          });
+          ctx.el.appendChild(panel.el);
+          window.NP = { panel, kid, ctx, appInfo };
+        },
+      }),
+    }],
+  });
+} else {
+  await loadStyles(styles);
+  const root = document.getElementById("root");
+  const appInfo = await api.get("/api/app");
+  const cfg = appInfo.config || {};
+  const frps = cfg.frpsAddr ? { addr: cfg.frpsAddr, port: cfg.frpsPort || 7000, tokenSet: !!cfg.frpsTokenSet } : null;
+  const panel = createNetPanel({
+    port: 25565,
+    local: appInfo.local !== false,
+    lanIps: appInfo.lanIps || [],
+    vlans: appInfo.vlans || [],
+    frps,
+  });
+  root.appendChild(panel.el);
+  window.NP = { panel, appInfo };
+}
 </script></body></html>`;
 
-async function openHarness(t, { theme = "dark", host = true } = {}) {
+async function openHarness(t, { theme = "dark", host = true, query = "" } = {}) {
   const page = await t.open("#/", {
     theme,
     host,
     path: "/next/parts-net-panel.html",
+    query,
     setup: async ctx => {
-      await ctx.route("**/next/parts-net-panel.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+      await ctx.route("**/next/parts-net-panel.html*", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
     },
   });
   await page.waitForFunction(() => !!window.NP);
@@ -150,5 +181,29 @@ module.exports = {
     const lanPage = await openHarness(t, { theme: "dark" });
     await lanPage.click('[data-via="openfrp"]');
     await t.until(() => lanPage.evaluate(() => document.querySelector(".np-nph")?.textContent.includes("本机")), "局域网打开时穿透平台页应给出仅本机提示");
+  },
+
+  "经路由 styles 加载且 opts.ctx 结束自动停止 focus 监听与轮询": async t => {
+    await t.state({ stage3: { lanIps: ["192.168.1.23"], vlans: [] } });
+    const page = await openHarness(t, { query: "?router=1" });
+
+    // 验证路由按 export const styles 自动注入了 /next/styles/parts/net-panel.css
+    const hasSheet = await page.evaluate(() => [...document.querySelectorAll('link[rel="stylesheet"]')].some(l => l.href.endsWith("/next/styles/parts/net-panel.css")));
+    t.ok(hasSheet, "router 应加载 /next/styles/parts/net-panel.css");
+
+    // 先确认 child ctx 存活期间 window focus 会触发 /api/net/interfaces
+    let ifaceReqs = 0;
+    page.on("request", req => {
+      if (new URL(req.url()).pathname === "/api/net/interfaces") ifaceReqs++;
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await t.until(() => ifaceReqs >= 1, "ctx 存活时 window focus 应触发网卡刷新");
+
+    // 仅结束子生命周期 kid.end()（不手动调 panel.destroy()），再触发 focus 并等待，确认不再发请求
+    await page.evaluate(() => window.NP.kid.end());
+    const afterEnd = ifaceReqs;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.waitForTimeout(300);
+    t.eq(ifaceReqs, afterEnd, "opts.ctx 结束后不应再响应 window focus 发起 /api/net/interfaces");
   },
 };
