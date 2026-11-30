@@ -43,7 +43,8 @@ export function createCheck({ label = "", checked = false, tip = "", onChange = 
  *   title / body / icon / danger / tone / width（默认 460）
  *   content         Node | Node[] | (api) => Node | Node[]（表单内容）
  *   fields          字段控制器数组（createField 实例或 { el, validate(), focus(), shake() }）
- *   okText / okIcon / okTone（默认 danger ? "danger" : "primary"）/ cancelText（默认 "取消"）
+ *   okText / okIcon / okTone（默认 danger ? "danger" : "primary"）/ cancelText（默认 "取消"，传 "" 或 null 隐藏取消键）
+ *   backdropClose   点遮罩是否关闭（默认 false）
  *   extraButtons    额外按钮（排在取消与主键之间）
  *   scrollable      内容超长时启用细滚动条（传最大高度数字像素，如 320）
  *   validate        (api) => boolean | string（可选整表附加校验，返回字符串时在栏底显示错误）
@@ -66,6 +67,7 @@ export function formDialog(opts = {}) {
     okIcon = "",
     okTone = danger ? "danger" : "primary",
     cancelText = "取消",
+    backdropClose = false,
     extraButtons = [],
     scrollable = 0,
     validate = null,
@@ -213,7 +215,7 @@ export function formDialog(opts = {}) {
   };
 
   const buttons = [
-    { key: "cancel", label: cancelText },
+    ...(cancelText ? [{ key: "cancel", label: cancelText }] : []),
     ...extraButtons,
     {
       key: "ok",
@@ -237,7 +239,7 @@ export function formDialog(opts = {}) {
     buttons,
     focus,
     focusEl,
-    backdropClose: false,
+    backdropClose,
     cancelValue: null,
     extra: mApi => {
       modalApi = mApi;

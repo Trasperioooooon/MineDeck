@@ -1,0 +1,84 @@
+// 局域网登录框（前端结构第二节与第七节）：请求返回 401 时弹出，并发 401 复用同一个弹窗。
+
+import { setToken } from "../core/api.js";
+import { createField } from "../kit/field.js";
+import { formDialog } from "../kit/form-dialog.js";
+import { shake } from "../kit/shake.js";
+
+let pending = null;
+
+/**
+ * 打开局域网访问密码登录框。已打开时复用同一 Promise，不叠第二个。
+ * onSuccess：登录成功并关窗后调用。返回 Promise<boolean>（true 表示登录成功）。
+ */
+export function openLogin({ onSuccess } = {}) {
+  if (pending) return pending;
+
+  const pwField = createField({
+    label: "访问密码",
+    type: "password",
+    placeholder: "输入访问密码",
+    validate: v => (v ? "" : "请输入访问密码"),
+  });
+
+  const p = formDialog({
+    width: 400,
+    title: "输入访问密码",
+    body: "请输入访问密码（在主机的「设置 → 手机远程管理」中设置）。",
+    content: pwField.el,
+    fields: [pwField],
+    okText: "登录",
+    cancelText: "",
+    backdropClose: false,
+    focusEl: pwField.input,
+    async onSubmit(formApi) {
+      let res, j = null;
+      try {
+        res = await fetch("/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: pwField.value }),
+        });
+        try { j = await res.json(); } catch { j = null; }
+      } catch {
+        formApi.setError("无法连接到 MineDeck，请检查网络或确认主机已启动。");
+        const errEl = formApi.dlg && formApi.dlg.querySelector(".k-dlg-err");
+        if (errEl) shake(errEl);
+        return false;
+      }
+
+      if (res.status === 401) {
+        pwField.setError((j && j.error) || "密码错误");
+        pwField.focus();
+        pwField.shake();
+        return false;
+      }
+
+      if (!res.ok || !j || !j.ok) {
+        const msg = (j && (j.hint || j.error))
+          || (res.status === 429 ? "请求太频繁，稍等几秒再试" : `登录失败（HTTP ${res.status}）`);
+        formApi.setError(msg);
+        const errEl = formApi.dlg && formApi.dlg.querySelector(".k-dlg-err");
+        if (errEl) shake(errEl);
+        return false;
+      }
+
+      const tok = (j && j.token) || (j && j.data && typeof j.data === "object" ? j.data.token : "");
+      if (tok) setToken(tok);
+      return true;
+    },
+  }).then(
+    ok => {
+      pending = null;
+      if (ok && typeof onSuccess === "function") onSuccess();
+      return !!ok;
+    },
+    e => {
+      pending = null;
+      throw e;
+    },
+  );
+
+  pending = p;
+  return p;
+}

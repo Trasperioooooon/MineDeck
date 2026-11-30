@@ -1,9 +1,6 @@
 // 和窗口宿主打交道（前端结构第八节）。宿主给页面的函数（window.host…）、宿主调页面的入口（window.__md…）只在这里碰。
 // 局域网的浏览器里这些都不存在：这里给出同样的接口，什么都不做，或者退回网页自己的做法。
 // 宿主那边的实现在 cmd/minedeck（hiddenstart、openurl、webviewbg、tray 这几个文件）。
-//
-// 这一批还没接的：关窗确认（宿主调 window.__mdCloseAsk、页面弹出确认框以后回 hostCloseAck）。页面接了这个入口却弹不出确认框，
-// 宿主就一直等页面，窗口关不掉；所以等有了确认框（kit/confirm.js）那一批再接。没接时宿主等不到回音，下一次关窗直接退出。
 
 import { api } from "./api.js";
 import { appInfo } from "./data.js";
@@ -19,6 +16,9 @@ const call = (name, ...args) => {
 export const winMin = () => { call("hostWinMin"); };
 export const winMaxToggle = () => { call("hostWinMaxToggle"); };
 export const winClose = () => { call("hostWinClose"); };
+export const closeAck = () => { call("hostCloseAck"); };
+export const winHide = () => { call("hostWinHide"); };
+export const winQuit = () => { call("hostWinQuit"); };
 /** 标题栏空白处按下：交给系统的拖动循环（松开键被它收走，网页收不到这一下的 mouseup 和 dblclick）。 */
 export const winDrag = () => { call("hostWinDrag"); };
 /** 窗口现在是不是最大化的。浏览器里永远是 false。 */
@@ -38,6 +38,36 @@ export const bootId = () => String(window.__MD_BOOT || "");
 export function ready() {
   if (typeof window.hostReady !== "function") return;
   requestAnimationFrame(() => requestAnimationFrame(() => call("hostReady")));
+}
+
+let closeAsk = () => {};
+/** 窗口版里关窗确认入口：宿主在关窗前调 window.__mdCloseAsk({ tray, running })。浏览器里不挂全局回调。 */
+export function onCloseAsk(fn) {
+  closeAsk = typeof fn === "function" ? fn : () => {};
+  if (isWindow) window.__mdCloseAsk = opts => closeAsk(opts || {});
+}
+
+let dropsGuarded = false;
+/**
+ * 窗口版里防拖放另开小窗：没地方接的文件和链接一律拦下并标为不可放置，避免 WebView2 另开窗口。
+ * 局部拖放区先 e.preventDefault() 的放行；非文件拖入文本输入区（input / textarea / contenteditable）放行。非窗口版空操作。
+ */
+export function guardDrops() {
+  if (!isWindow || dropsGuarded) return;
+  dropsGuarded = true;
+  const intoText = e => {
+    const types = e.dataTransfer && e.dataTransfer.types ? Array.from(e.dataTransfer.types) : [];
+    if (types.includes("Files")) return false;
+    const el = e.target instanceof Element ? e.target : e.target && e.target.parentElement;
+    return !!(el && el.closest('input, textarea, [contenteditable]:not([contenteditable="false"])'));
+  };
+  const guard = e => {
+    if (e.defaultPrevented || intoText(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+  };
+  window.addEventListener("dragover", guard);
+  window.addEventListener("drop", guard);
 }
 
 // ---- 外链交给系统默认浏览器（只在窗口版里）----
