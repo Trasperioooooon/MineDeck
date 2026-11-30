@@ -5,9 +5,11 @@
 // 这一批还没接的：关窗确认（宿主调 window.__mdCloseAsk、页面弹出确认框以后回 hostCloseAck）。页面接了这个入口却弹不出确认框，
 // 宿主就一直等页面，窗口关不掉；所以等有了确认框（kit/confirm.js）那一批再接。没接时宿主等不到回音，下一次关窗直接退出。
 
-import { inWindow } from "./env.js";
 import { api } from "./api.js";
 import { appInfo } from "./data.js";
+
+/** 窗口版：宿主注入了 hostWin… 那几个函数（同旧界面的判断）。别处经 core/env.js 的 env.isWindow 读，不直接碰 window.host…。 */
+export const isWindow = typeof window.hostWinClose === "function";
 
 const call = (name, ...args) => {
   try { return typeof window[name] === "function" ? window[name](...args) : undefined; } catch { return undefined; }
@@ -46,7 +48,7 @@ let openFailed = () => {};
 /** 宿主在后台打开浏览器、打不开时（很少见）回头调的回调。main.js 交进来，弹提示是共用件那一批的事。 */
 export function onOpenURLFailed(fn) {
   openFailed = fn;
-  if (inWindow) window.__mdOpenURLFailed = e => openFailed(e);
+  if (isWindow) window.__mdOpenURLFailed = e => openFailed(e);
 }
 
 // 交给宿主的是浏览器整理过的绝对地址；不是别的网站的 http / https 地址时给空串
@@ -114,7 +116,7 @@ const hex = v => {
 
 /** 外观变了（或者刚读到配置）以后调：值没变不重复写，连着变的合成一次。 */
 export function reportBg() {
-  if (!inWindow) return;
+  if (!isWindow) return;
   if (lastBg === null) {
     const cfg = appInfo.value && appInfo.value.config;
     if (!cfg) return;

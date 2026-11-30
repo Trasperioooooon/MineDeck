@@ -6,15 +6,22 @@
 //   update(params, { again })：同一页只是地址里的参数变了时调，页面自己换里面那一块；没给的，参数变了整页重装。
 //                              点了指向当前地址的入口也调它，again 为 true，页面把那一块换回起点。
 //   unmount()：离开时调。轮询、定时器、事件、订阅都经 ctx 挂，路由会收，unmount 只管它们以外的事。
-// ctx 的成员见 makeCtx。
+// mount、update、unmount 都可以是 async 的；抛的错（「已离开」以外）报出来，不卡住路由。ctx 的成员见 makeCtx。
 
-import { bindApi, isLeft, PageLeft, streamURL } from "./api.js";
+import { bindApi, isLeft, streamURL, untilLeft } from "./api.js";
 import { delegate } from "./dom.js";
-import { inWindow } from "./env.js";
+import { env } from "./env.js";
 import { play } from "./motion.js";
 
+// 调页面给的函数（同步、异步都行）：「已离开」以外的错报出来
+function call(fn) {
+  let r;
+  try { r = fn(); } catch (e) { if (!isLeft(e)) reportError(e); return; }
+  if (r && typeof r.then === "function") r.then(null, e => { if (!isLeft(e)) reportError(e); });
+}
+
 // ---------- 页面自己的样式表 ----------
-// 第一次进这一页时插进 <head>，等加载完再装页面；之后留着不撤。加载失败的不留，下次进来再试。
+// 第一次进这一页、确定要装它时插进 <head>，等加载完再装页面；之后留着不撤。加载失败的不留，下次进来再试。
 
 const STYLE_BASE = new URL("../../styles/", import.meta.url);
 const sheets = new Map(); // 名字 → 加载完的 Promise
@@ -40,14 +47,13 @@ export function loadStyles(list = []) {
 
 // ---------- 生命周期 ----------
 // 一页一个 life；ctx.child() 在它下面再开小的。end() 以后：没回来的请求和等待抛「已离开」，轮询、日志流、定时器、事件、订阅全部收掉，
-// 登记的离开前拦也一起拿掉。结束一个 life 先结束它下面的。
+// 登记的离开前拦也一起拿掉。结束一个 life 先结束它下面的。外面已经结束了再开的，一开出来就是结束的。
 
 function newLife(parent) {
   const ac = new AbortController();
   const life = {
     dead: false,
     signal: ac.signal,
-    left: null, // 结束时 reject 成 PageLeft 的 Promise，ctx.wait 拿它赛跑
     cleanups: new Set(),
     guards: new Set(),
     kids: new Set(),
@@ -64,19 +70,18 @@ function newLife(parent) {
       if (parent) parent.kids.delete(life);
     },
   };
-  life.left = new Promise((_, reject) => ac.signal.addEventListener("abort", () => reject(new PageLeft()), { once: true }));
-  life.left.catch(() => {});
-  if (parent) parent.kids.add(life);
+  if (parent && parent.dead) life.end();
+  else if (parent) parent.kids.add(life);
   return life;
 }
 
 /**
  * 交给页面的 ctx。页面里所有会「晚到」的事情都经它办，页面不自己留 setInterval 和全局监听：
  *   el              这一页（或这一块）的容器
- *   params          地址里拆出来的参数（update 以后是新的）
+ *   params          地址里拆出来的参数（update 以后读到的是新的，子块里也一样）
  *   shell           页面能对外壳做的几件事（main.js 交进来，底部胶囊那一批补上）
  *   api             get(path, opts) / post(path, body, opts) / put(path, body, opts) / del(path, opts) / upload(path, FormData, opts)，
- *                   同 core/api.js；离开以后没回来的在调用的地方抛 PageLeft。读的请求连网络一起断，写的不断、只是结果不要了
+ *                   同 core/api.js 的 bindApi：离开以后没回来的在调用的地方抛 PageLeft；读和上传连网络一起断，写的不断、只是结果不要了
  *   run(fn)         页面里的异步过程都包在里面跑：吞掉 PageLeft，别的错误照常往外报。已经离开了就不跑
  *   wait(promise)   等的不是请求（等确认框、等动效）时包一下，离开了同样抛 PageLeft
  *   poll(fn, ms)    马上跑一轮，每一轮跑完隔 ms 再跑下一轮（不叠着跑）；fn 包在 run 里，出错报出来、下一轮照常
@@ -87,69 +92,71 @@ function newLife(parent) {
  *   guard({ dirty, save, discard })  登记没保存的修改：dirty() 返回没存的项数（0 是干净的）；save() 存下，返回 false 表示没存成、留在这页；
  *                   discard() 丢掉草稿。一页可以登记好几处，问的时候项数加在一起
  *   child(el)       给页里换来换去的一块（详情页的标签、向导的步）单开一个小的生命周期，返回同样一套成员，另加 end()；el 不给就沿用外面的
- * poll、stream、timer、on、sub、guard 都返回提前收掉它的函数。
+ * poll、stream、timer、on、sub、guard 都返回提前收掉它的函数；收掉以后已经排着的回调也不再进来。
  */
-function makeCtx(life, base) {
+function makeCtx(life, { el, params, shell }) {
+  const own = stop => { life.cleanups.add(stop); return stop; };
   const ctx = {
-    el: base.el,
-    params: base.params,
-    shell: base.shell,
+    el,
+    get params() { return params(); },
+    shell,
     api: bindApi(life.signal),
     run(fn) {
       if (life.dead) return Promise.resolve();
       return (async () => fn())().catch(e => { if (!isLeft(e)) throw e; });
     },
     wait(p) {
-      if (life.dead) return Promise.reject(new PageLeft());
-      return Promise.race([Promise.resolve(p), life.left]);
+      return untilLeft(life.signal, p);
     },
     poll(fn, ms) {
+      if (life.dead) return () => {};
       let t = 0, stopped = false;
-      const stop = () => { stopped = true; clearTimeout(t); life.cleanups.delete(stop); };
+      const stop = own(() => { stopped = true; clearTimeout(t); life.cleanups.delete(stop); });
       const round = async () => {
         if (stopped || life.dead) return;
         try { await ctx.run(fn); } catch (e) { reportError(e); }
         if (!stopped && !life.dead) t = setTimeout(round, ms);
       };
-      if (life.dead) return () => {};
-      life.cleanups.add(stop);
       round();
       return stop;
     },
     stream(path, onData, { onError } = {}) {
       if (life.dead) return () => {};
+      let stopped = false;
       const es = new EventSource(streamURL(path));
       es.onmessage = e => {
-        if (life.dead) return;
+        if (stopped || life.dead) return;
         let d;
         try { d = JSON.parse(e.data); } catch { d = e.data; }
         try { onData(d, e); } catch (x) { reportError(x); }
       };
-      if (onError) es.onerror = e => { if (!life.dead) onError(e, es); };
-      const stop = () => { es.close(); life.cleanups.delete(stop); };
-      life.cleanups.add(stop);
+      es.onerror = e => {
+        if (stopped || life.dead || !onError) return;
+        try { onError(e, es); } catch (x) { reportError(x); }
+      };
+      const stop = own(() => { stopped = true; es.onmessage = es.onerror = null; es.close(); life.cleanups.delete(stop); });
       return stop;
     },
     timer(fn, ms) {
       if (life.dead) return () => {};
-      const stop = () => { clearTimeout(id); life.cleanups.delete(stop); };
-      const id = setTimeout(() => { stop(); ctx.run(fn).catch(reportError); }, ms);
-      life.cleanups.add(stop);
+      let id = 0;
+      const stop = own(() => { clearTimeout(id); life.cleanups.delete(stop); });
+      id = setTimeout(() => { stop(); ctx.run(fn).catch(reportError); }, ms);
       return stop;
     },
     on(target, type, fn, opts) {
       if (life.dead) return () => {};
       const f = e => { if (!life.dead) fn(e); };
       target.addEventListener(type, f, opts);
-      const stop = () => { target.removeEventListener(type, f, opts); life.cleanups.delete(stop); };
-      life.cleanups.add(stop);
+      const stop = own(() => { target.removeEventListener(type, f, opts); life.cleanups.delete(stop); });
       return stop;
     },
     sub(store, fn) {
       if (life.dead) return () => {};
-      const off = store.subscribe(v => { if (!life.dead) fn(v); });
-      const stop = () => { off(); life.cleanups.delete(stop); };
-      life.cleanups.add(stop);
+      let stopped = false, off = () => {};
+      const stop = own(() => { stopped = true; off(); life.cleanups.delete(stop); });
+      off = store.subscribe(v => { if (!stopped && !life.dead) fn(v); });
+      if (stopped) off(); // 头一下的回调里就收掉了
       return stop;
     },
     guard(g) {
@@ -157,9 +164,9 @@ function makeCtx(life, base) {
       life.guards.add(g);
       return () => { life.guards.delete(g); };
     },
-    child(el) {
+    child(childEl) {
       const kid = newLife(life);
-      const c = makeCtx(kid, { el: el || ctx.el, params: ctx.params, shell: ctx.shell });
+      const c = makeCtx(kid, { el: childEl || el, params: () => ctx.params, shell });
       c.end = () => kid.end();
       return c;
     },
@@ -169,13 +176,15 @@ function makeCtx(life, base) {
 
 // ---------- 离开前拦 ----------
 
+const dirtyNow = g => {
+  try { return Number(g.dirty && g.dirty()) || 0; } catch (e) { reportError(e); return 0; }
+};
 const dirtyOf = life => {
   const out = [];
   const walk = l => {
     for (const g of l.guards) {
-      let n = 0;
-      try { n = Number(g.dirty && g.dirty()) || 0; } catch (e) { reportError(e); }
-      if (n > 0) out.push([g, n]);
+      const n = dirtyNow(g);
+      if (n > 0) out.push([g, n, l]);
     }
     for (const k of l.kids) walk(k);
   };
@@ -184,31 +193,36 @@ const dirtyOf = life => {
 };
 
 let opts = null; // start 交进来的：el、routes、aliases、fallback、shell、ask
-let cur = null; // 现在这一页：{ route, path, params, life, ctx, el, inst }
+let cur = null; // 现在这一页：{ route, path, params, idx, life, ctx, el, inst }
 let bypass = false; // 问过了、要刷新时不让 beforeunload 再问一遍
+let leaving = null; // 正在问（或者正在存、正在丢）的那一次
 
-// 有没保存的修改时问 main.js 交进来的 ask({ count })，它回 "cancel" | "discard" | "save"。返回能不能走
-async function mayLeave(life) {
+// 有没保存的修改时问 main.js 交进来的 ask({ count })，它回 "cancel" | "discard" | "save"。返回能不能走。
+// 选完以后再核对一遍：问的时候那一块可能已经换走了、注销了，或者已经存过了，这些跳过
+async function ask(life) {
   const dirty = dirtyOf(life);
   if (!dirty.length) return true;
   const count = dirty.reduce((s, [, n]) => s + n, 0);
   let choice;
   try { choice = await opts.ask({ count }); } catch (e) { reportError(e); return false; }
-  if (choice === "discard") {
-    for (const [g] of dirty) {
+  if (choice !== "discard" && choice !== "save") return false;
+  for (const [g, , l] of dirty) {
+    if (l.dead || !l.guards.has(g) || dirtyNow(g) <= 0) continue;
+    if (choice === "discard") {
       try { await (g.discard && g.discard()); } catch (e) { reportError(e); }
-    }
-    return true;
-  }
-  if (choice === "save") {
-    for (const [g] of dirty) {
+    } else {
       let ok;
       try { ok = await (g.save && g.save()); } catch (e) { reportError(e); ok = false; }
       if (ok === false) return false;
     }
-    return true;
   }
-  return false;
+  return true;
+}
+
+// 同时只问一次：正在问、正在存的时候又要问（又按了刷新、宿主又来问关窗），拿到的是同一次的结果
+function mayLeave(life) {
+  if (!leaving) leaving = ask(life).finally(() => { leaving = null; });
+  return leaving;
 }
 
 // ---------- 地址 ----------
@@ -259,15 +273,58 @@ function resolve(path) {
   return resolve(normalize(opts.fallback));
 }
 
+// ---------- 历史记录 ----------
+// 路由写的每一条历史都在 history.state 里记一个序号（同一个标签页里一条比一条大）。后退、前进来的换页被「取消」时，
+// 浏览器的游标已经挪到别的那一条上了，用 history.go(差) 挪回原处，那一下引起的 hashchange 认出来不再处理；
+// 没有序号的（地址栏里手打的、页面自己写 location.hash 的）不知道是新加的还是替换的，用 replaceState 写回原来那页。
+
+const IDX = "mdIdx";
+const at = () => { const s = history.state; return s && Number.isInteger(s[IDX]) ? s[IDX] : null; };
+let pos = -1; // 游标所在那一条的序号（我们知道的）
+let restoring = null; // history.go 挪回去时要回到的序号
+
+// 确定要落到 target 这一页时才写地址
+function land(w, target) {
+  const url = "#" + target.path;
+  const now = at();
+  if (w.how === "push") {
+    if (location.hash !== url) {
+      pos = (now ?? pos) + 1;
+      history.pushState({ [IDX]: pos }, "", url);
+      return;
+    }
+    pos = now ?? pos;
+  } else if (w.how === "replace") {
+    pos = now ?? pos;
+  } else {
+    pos = now ?? pos + 1; // 后退、前进、手打来的：游标已经在这一条上了；没序号的当它是新加的一条
+  }
+  if (now !== pos || location.hash !== url) history.replaceState({ [IDX]: pos }, "", url);
+}
+
+// 取消：地址和游标回到现在这一页
+function restore() {
+  const now = at();
+  if (now !== null && now !== cur.idx) {
+    restoring = cur.idx;
+    history.go(cur.idx - now);
+  } else if (now === null || location.hash !== "#" + cur.path) {
+    history.replaceState({ [IDX]: cur.idx }, "", "#" + cur.path);
+  }
+  pos = cur.idx;
+}
+
 // ---------- 换页 ----------
-// 换页的请求排着一个一个办：问「有未保存的修改」的时候又来了新的，等问完再办；
-// 页面的脚本或样式表还在加载时又要去别处，这一页就不装了，直接去最后要去的那一页。
+// 换页的请求排着一个一个办，最后一个说了算：问「有未保存的修改」的时候、新页的脚本或样式表还在加载时、旧页还在淡出时
+// 又来了新的，这一次就不落地了（地址也不写），原页留着交给下一轮，直接去最后要去的那一页。
 
 let want = null; // 最近一次要去的 { path, how: "push" | "replace" | "url" }
 let busy = false;
+let wake = null; // 等加载、等淡出时，来了新的就叫醒
 
 function request(path, how) {
   want = { path, how };
+  if (wake) { const w = wake; wake = null; w(); }
   if (!busy) pump();
 }
 
@@ -282,76 +339,92 @@ async function pump() {
   } finally { busy = false; }
 }
 
-// 地址已经是这一页的不再写：旧页淡出那一下里又点了同一个入口（双击胶囊），不多留一条一样的历史
-const writeURL = (path, push) => {
-  if (location.hash === "#" + path) return;
-  if (push) history.pushState(null, "", "#" + path);
-  else history.replaceState(null, "", "#" + path);
-};
+// 等 p，或者等到来了新的换页（先到哪个算哪个）。返回 { ok, v, e }，被新的打断时 ok 为 false、没有 e
+function upTo(p) {
+  const settled = Promise.resolve(p).then(v => ({ ok: true, v }), e => ({ ok: false, e }));
+  if (want) return Promise.resolve({ ok: false });
+  return Promise.race([settled, new Promise(r => { wake = () => r({ ok: false }); })]);
+}
 
-async function visit({ path, how }) {
-  const target = resolve(normalize(path));
+// 拆掉旧页以后、装上新页以前要记着的：焦点原来在不在旧页里、拆没拆过（要不要淡入）、旧页的淡出播完没有。跨好几轮也留着
+const freshCarry = () => ({ focus: false, faded: false, fade: Promise.resolve() });
+let carry = freshCarry();
+
+async function visit(w) {
+  const target = resolve(normalize(w.path));
+  if (cur && w.how === "url" && target.path === cur.path) { land(w, target); cur.idx = pos; return; } // 转过来正好是这一页
   const again = !!cur && target.path === cur.path;
-  if (again && how === "url") { writeURL(target.path, false); return; } // 地址栏里写的就是这一页（或者转过来正好是这一页）
-  if (cur && !(await mayLeave(cur.life))) {
-    if (how === "url") writeURL(cur.path, false); // 取消：地址退回原来那一页（后退、改地址栏来的；点链接来的地址还没动）
-    return;
+  if (cur) {
+    const ok = await mayLeave(cur.life);
+    if (want) return; // 问的时候又来了新的：这一页留给下一轮
+    if (!ok) { restore(); return; }
   }
-  writeURL(target.path, how === "push" && !again);
 
   // 同一页，只是参数变了（或者再点一次），页面给了 update：只换里面那一块
   if (cur && cur.route === target.route && cur.inst && typeof cur.inst.update === "function") {
-    cur.path = target.path;
-    cur.params = cur.ctx.params = target.params;
-    try { cur.inst.update(target.params, { again }); } catch (e) { reportError(e); }
+    land(w, target);
+    const c = cur;
+    c.path = target.path;
+    c.params = target.params;
+    c.idx = pos;
+    call(() => c.inst.update(target.params, { again }));
     return;
   }
 
   // 整页换：旧的马上结束（请求作废、轮询停掉），淡出的同时加载新的
-  const old = cur;
-  cur = null;
-  const hadFocus = !!old && old.el.contains(document.activeElement);
-  let fade = Promise.resolve();
-  if (old) {
-    try { old.inst && typeof old.inst.unmount === "function" && old.inst.unmount(); } catch (e) { reportError(e); }
+  if (cur) {
+    const old = cur;
+    cur = null;
+    carry.focus = carry.focus || old.el.contains(document.activeElement);
+    call(() => old.inst && typeof old.inst.unmount === "function" && old.inst.unmount());
     old.life.end();
     old.el.inert = true;
-    fade = play(old.el, [{ opacity: 1 }, { opacity: 0 }], { dur: "--dur-page-out", ease: "--ease-in", fill: "forwards" });
+    carry.faded = true;
+    const fade = play(old.el, [{ opacity: 1 }, { opacity: 0 }], { dur: "--dur-page-out", ease: "--ease-in", fill: "forwards" }).then(() => old.el.remove());
+    carry.fade = Promise.all([carry.fade, fade]);
   }
-  let mod = null;
-  const loading = load(target.route).then(m => { mod = m; }, e => { reportError(e); });
-  await Promise.all([fade, loading]);
-  if (old) old.el.remove();
-  if (want) return; // 又要去别处了：这一页不装
+  const mod = await upTo(load(target.route));
+  if (want) return; // 又要去别处了：这一页不装，样式表也不插
+  if (!mod.ok) reportError(mod.e);
+  else {
+    const st = await upTo(loadStyles(mod.v.styles || []));
+    if (want) return;
+    if (!st.ok) reportError(st.e); // 样式表没加载上：报出来，页面照样装
+  }
+  await upTo(carry.fade);
+  if (want) return;
+  land(w, target);
+  mountPage(target, mod.ok ? mod.v : null);
+}
 
+function mountPage(target, mod) {
   const life = newLife(null);
   const el = document.createElement("section");
   el.className = "pg";
   el.tabIndex = -1;
   opts.el.append(el);
-  const ctx = makeCtx(life, { el, params: target.params, shell: opts.shell });
-  const entry = { route: target.route, path: target.path, params: target.params, life, ctx, el, inst: null };
+  const entry = { route: target.route, path: target.path, params: target.params, idx: pos, life, ctx: null, el, inst: null };
+  entry.ctx = makeCtx(life, { el, params: () => entry.params, shell: opts.shell });
   cur = entry;
-  if (hadFocus) el.focus({ preventScroll: true }); // 焦点原来在旧页面里：落到新页面上，不掉到 body 上
-  if (old) play(el, [{ opacity: 0 }, { opacity: 1 }], { dur: "--dur-page-in", ease: "--ease-out" });
+  const { focus, faded } = carry;
+  carry = freshCarry();
+  if (focus) el.focus({ preventScroll: true }); // 焦点原来在旧页面里：落到新页面上，不掉到 body 上
+  if (faded) play(el, [{ opacity: 0 }, { opacity: 1 }], { dur: "--dur-page-in", ease: "--ease-out" });
   if (!mod || typeof mod.mount !== "function") return; // 没加载上（已经报过了）：留一页空的，地址照样算到这一页
   let r;
-  try { r = mod.mount(ctx); } catch (e) { if (!isLeft(e)) reportError(e); return; }
+  try { r = mod.mount(entry.ctx); } catch (e) { if (!isLeft(e)) reportError(e); return; }
   if (r && typeof r.then === "function") {
     r.then(v => {
       if (!life.dead) entry.inst = v || null;
-      else if (v && typeof v.unmount === "function") v.unmount(); // 还没装完就离开了
+      else if (v && typeof v.unmount === "function") call(() => v.unmount()); // 还没装完就离开了
     }, e => { if (!isLeft(e)) reportError(e); });
   } else entry.inst = r || null;
 }
 
-// 页面的脚本和样式表；加载失败的不留，下次进来再试
+// 页面的脚本；加载失败的不留，下次进来再试
 function load(route) {
   if (!route.loading) {
-    route.loading = Promise.resolve().then(route.page).then(async m => {
-      await loadStyles(m.styles || []);
-      return m;
-    });
+    route.loading = Promise.resolve().then(route.page);
     route.loading.catch(() => { route.loading = null; });
   }
   return route.loading;
@@ -374,22 +447,31 @@ export function start(o) {
     routes: o.routes.map(r => ({ ...r, match: compile(r.path) })),
     aliases: (o.aliases || []).map(a => ({ ...a, match: compile(a.from) })),
   };
-  addEventListener("hashchange", () => request(hashPath(), "url"));
+  pos = at() ?? -1;
+  addEventListener("hashchange", () => {
+    const back = restoring;
+    restoring = null;
+    if (back !== null && at() === back && cur && hashPath() === cur.path) return; // 取消以后自己挪回来的那一下
+    request(hashPath(), "url");
+  });
   // 页面里指向本程序地址的链接（href="#/…"）：在地址变以前先问离开前拦；指向当前地址的，回到这一页的起点
   delegate(document, "click", 'a[href^="#/"]', (e, a) => {
     if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || a.target === "_blank") return;
     e.preventDefault();
     request(a.getAttribute("href"), "push");
   });
-  // 刷新（F5、Ctrl+R）以前也问；关窗口在窗口版里由宿主先问页面（共用件那一批接），局域网的浏览器里靠 beforeunload 兜底
+  // 刷新（F5、Ctrl+R；带 Alt 的不算）以前也问。按住不放的连发、正在问或正在存、正在换页时再按，只拦下、不再问。
+  // 关窗口在窗口版里由宿主先问页面（共用件那一批接，用 confirmLeave），局域网的浏览器里靠 beforeunload 兜底
   addEventListener("keydown", e => {
-    const reload = e.key === "F5" || ((e.ctrlKey || e.metaKey) && (e.key === "r" || e.key === "R"));
-    if (!reload || !cur || !dirtyOf(cur.life).length) return;
+    if (!(e.key === "F5" || ((e.ctrlKey || e.metaKey) && (e.key === "r" || e.key === "R"))) || e.altKey) return;
+    const held = !!leaving || busy;
+    if (!held && !(cur && dirtyOf(cur.life).length)) return; // 没什么要问的：照常刷新
     e.preventDefault();
     e.stopPropagation();
-    mayLeave(cur.life).then(ok => { if (ok) { bypass = true; location.reload(); } });
+    if (held || e.repeat) return;
+    confirmLeave().then(ok => { if (ok) { bypass = true; location.reload(); } });
   }, true);
-  if (!inWindow) {
+  if (!env.isWindow) {
     addEventListener("beforeunload", e => {
       if (bypass || !cur || !dirtyOf(cur.life).length) return;
       e.preventDefault();
@@ -402,6 +484,14 @@ export function start(o) {
 /** 用脚本换页（按钮、胶囊里的入口）：同点链接，先问离开前拦；replace 为 true 时不留历史。指向当前地址的回到这一页的起点。 */
 export function go(path, { replace = false } = {}) {
   request(path, replace ? "replace" : "push");
+}
+
+/**
+ * 离开以前问一次：现在这一页有没保存的修改就问用户（同换页），返回 Promise<能不能走>。
+ * 刷新键用它；窗口版的关窗确认（宿主调 __mdCloseAsk）那一批也用它。同时只问一次，正在问的时候再调拿到的是同一次的结果。
+ */
+export function confirmLeave() {
+  return cur ? mayLeave(cur.life) : Promise.resolve(true);
 }
 
 /** 现在这一页的地址和参数（还没装上时是 null）。 */

@@ -6,9 +6,12 @@ const root = document.documentElement;
 const reduce = matchMedia("(prefers-reduced-motion: reduce)");
 const cache = new Map();
 
+// 读 token 的值。读到空串（样式表还没加载上）不记，下次再读
 const token = name => {
-  if (!cache.has(name)) cache.set(name, getComputedStyle(root).getPropertyValue(name).trim());
-  return cache.get(name);
+  if (cache.has(name)) return cache.get(name);
+  const v = getComputedStyle(root).getPropertyValue(name).trim();
+  if (v) cache.set(name, v);
+  return v;
 };
 
 /** 「减少动态」开着没有。脚本里的动效先问它，开着就直接落到终点。 */
@@ -25,24 +28,27 @@ export function ms(t) {
 export const curve = name => token(name) || "ease";
 
 /**
- * 播一段 Web Animations。o：dur、delay（token 名或毫秒）、ease（token 名）、fill。
- * 返回播完的 Promise（被打断、元素被拿掉也算播完）；「减少动态」开着时不播、马上算完。
+ * 播一段 Web Animations。o：dur、delay（token 名或毫秒，0 也算给了）、ease（token 名）、fill。
+ * 返回播完的 Promise（被打断、元素被拿掉也算播完）。「减少动态」开着时不播，直接落到最后一帧（fill 是 forwards / both 的停在那里）。
  */
 export function play(el, keyframes, o = {}) {
-  if (reduced() || typeof el.animate !== "function") return Promise.resolve();
+  if (typeof el.animate !== "function") return Promise.resolve();
+  const still = reduced();
   const a = el.animate(keyframes, {
-    duration: ms(o.dur || "--dur-state"),
-    delay: o.delay ? ms(o.delay) : 0,
-    easing: curve(o.ease || "--ease-std"),
-    fill: o.fill || "none",
+    duration: still ? 0 : ms(o.dur ?? "--dur-state"),
+    delay: still ? 0 : ms(o.delay ?? 0),
+    easing: curve(o.ease ?? "--ease-std"),
+    fill: o.fill ?? "none",
   });
   return a.finished.then(() => {}, () => {});
 }
 
-/** 换外观：fn 里改 <html> 的属性，这一帧暂停全部过渡，整页一次换色（base.css 的 .md-instant），两帧以后恢复。 */
+let freezes = 0;
+/** 换外观：fn 里改 <html> 的属性，这一帧暂停全部过渡，整页一次换色（base.css 的 .md-instant），两帧以后恢复。连着调时等最后一次的两帧。 */
 export function instant(fn) {
+  const mine = ++freezes;
   root.classList.add("md-instant");
   try { fn(); } finally {
-    requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove("md-instant")));
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (mine === freezes) root.classList.remove("md-instant"); }));
   }
 }

@@ -18,7 +18,7 @@ body {
 button, input, select, textarea { font: inherit; color: inherit; }
 button { background: none; border: 0; }
 img, svg { display: block; }
-.ico { width: 16px; height: 16px; flex: none; }
+.ico { width: var(--ico); height: var(--ico); flex: none; }
 
 /* 键盘焦点环只有一种（MASTER 第 6 节）：外面一圈底色、再一圈七成强调色。鼠标点的不画 */
 :focus { outline: none; }

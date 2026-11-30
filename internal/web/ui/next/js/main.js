@@ -11,8 +11,12 @@ import { instant } from "./core/motion.js";
 import * as router from "./core/router.js";
 import { mountTitlebar } from "./shell/titlebar.js";
 
-// 回了 401（局域网里没登录或会话过期）：下一批换成 shell/login.js 的登录框
-configure({ login: () => {} });
+configure({
+  // 回了 401（局域网里没登录或会话过期）：下一批换成 shell/login.js 的登录框（登录以后用 core/api.js 的 setToken 写令牌）
+  login: () => {},
+  // 页面已经离开、保存这类写请求才回来说失败：下一批换成 kit/toast.js 的报错提示，不让它悄悄没了
+  failedAfterLeave: () => {},
+});
 // 窗口版里打开外链失败：下一批换成 kit/toast.js 的报错提示
 host.onOpenURLFailed(() => {});
 host.handOffLinks();

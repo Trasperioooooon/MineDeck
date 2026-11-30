@@ -3,36 +3,51 @@
 
 import { api } from "./api.js";
 
+const tell = (fn, v) => { try { fn(v); } catch (e) { reportError(e); } };
+
 /**
  * 一份共用数据。load 是取数据的函数。
  * value：现在的值（还没取过是 undefined）；refresh()：重新取一次（同时只发一个请求），返回新值；
  * load()：有值就用现成的，没有才取；set(v)：直接放进一份（比如改完以后后端回了新的）；
- * subscribe(fn)：值变了调 fn(新值)，已经有值时马上先调一次；返回退订的函数。
+ * subscribe(fn)：值变了调 fn(新值)，已经有值时马上先调一次；返回退订的函数。fn 抛的错报出来，不影响别的订阅。
+ * set 以后，之前发出去、还没回来的请求作废（回来也不写，免得旧数据盖掉新的）；set 以后的 refresh() 一定发新请求。
  */
 function store(load) {
-  let value, json, pending = null;
+  let value, json, pending = null, ver = 0;
   const subs = new Set();
+  const apply = v => {
+    const j = JSON.stringify(v);
+    if (j === json) return;
+    json = j;
+    value = v;
+    for (const fn of [...subs]) tell(fn, v);
+  };
   const s = {
     get value() { return value; },
     refresh() {
       if (!pending) {
-        pending = load().then(v => { pending = null; s.set(v); return v; }, e => { pending = null; throw e; });
+        const mine = ++ver;
+        const p = load().then(v => {
+          if (pending === p) pending = null;
+          if (mine === ver) apply(v);
+          return value;
+        }, e => {
+          if (pending === p) pending = null;
+          throw e;
+        });
+        pending = p;
       }
       return pending;
     },
     load() { return value !== undefined ? Promise.resolve(value) : s.refresh(); },
     set(v) {
-      const j = JSON.stringify(v);
-      if (j === json) return;
-      json = j;
-      value = v;
-      for (const fn of [...subs]) {
-        try { fn(v); } catch (e) { reportError(e); }
-      }
+      ver++;
+      pending = null;
+      apply(v);
     },
     subscribe(fn) {
       subs.add(fn);
-      if (value !== undefined) fn(value);
+      if (value !== undefined) tell(fn, value);
       return () => { subs.delete(fn); };
     },
   };

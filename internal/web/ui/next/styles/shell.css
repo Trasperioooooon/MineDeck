@@ -5,10 +5,10 @@ body { display: flex; flex-direction: column; }
 /* 标题栏（MASTER 第 4.2 节）：40 高，和页面同一张底（自己不画底色），左边只有小图标，右边窗口三键。
    空白处按下拖动窗口、双击最大化，由 js/shell/titlebar.js 接；局域网的浏览器里没有三键，也不拖 */
 .tb { flex: none; display: flex; align-items: center; height: var(--h-titlebar); padding-left: var(--sp-16); -webkit-user-select: none; user-select: none; }
-.tb-logo { width: 16px; height: 16px; image-rendering: pixelated; }
+.tb-logo { width: var(--ico); height: var(--ico); image-rendering: pixelated; }
 .tb-sp { flex: 1; align-self: stretch; }
 .tb-win { display: flex; align-self: stretch; }
-.tb-wc { width: 46px; display: grid; place-items: center; color: var(--muted);
+.tb-wc { width: var(--w-winkey); display: grid; place-items: center; color: var(--muted);
   transition: background-color var(--dur-hover) var(--ease-std), color var(--dur-hover) var(--ease-std); }
 .tb-wc:hover { background: var(--hover); color: var(--text); }
 .tb-wc.tb-close:hover { background: var(--win-close); color: var(--on-win-close); }

@@ -3,28 +3,40 @@
 // 局域网的浏览器里没有宿主：同旧界面，只留左边的小图标，不画三键，也不拖。
 
 import { h } from "../core/dom.js";
-import { inWindow, SHARED } from "../core/env.js";
+import { env, SHARED } from "../core/env.js";
 import * as host from "../core/host.js";
 import { icon } from "../lib/icons.js";
 
 export function mountTitlebar(bar) {
-  // 应用图标是逐尺寸画的像素画：按显示缩放取最接近的一张，最近邻放大（同旧界面）
+  // 应用图标是逐尺寸画的像素画：按显示缩放取最接近的一张，最近邻放大（同旧界面）。不让拖（浏览器里按住会拖出图片的残影）
   const img = name => SHARED + "img/" + name;
   bar.append(h("img", {
-    class: "tb-logo", alt: "", width: 16, height: 16, src: img("logo-16.png"),
+    class: "tb-logo", alt: "", width: 16, height: 16, draggable: "false", src: img("logo-16.png"),
     srcset: `${img("logo-16.png")} 1x, ${img("logo-20.png")} 1.25x, ${img("logo-24.png")} 1.5x, ${img("logo-32.png")} 2x, ${img("logo-48.png")} 3x`,
   }));
-  if (!inWindow) return;
+  if (!env.isWindow) return;
 
-  const key = (cls, label, ic, onclick) => h("button", { type: "button", class: "tb-wc " + cls, "aria-label": label, "data-tip": label, html: icon(ic), onclick });
+  // 三键不进 Tab 的顺序（同 Windows 程序的标题栏；键盘关窗有 Alt+F4），读屏名称照样有
+  const key = (cls, label, ic, onclick) => h("button", { type: "button", class: "tb-wc " + cls, tabindex: "-1", "aria-label": label, "data-tip": label, html: icon(ic), onclick });
   const max = key("tb-max", "最大化", "winMax", () => { host.winMaxToggle(); });
-  const paintMax = async () => {
-    const on = await host.winIsMax();
+  const show = on => {
     const label = on ? "还原" : "最大化";
     if (max.getAttribute("aria-label") === label) return;
     max.setAttribute("aria-label", label);
     max.dataset.tip = label;
     max.innerHTML = icon(on ? "winRestore" : "winMax");
+  };
+  // 拖窗口边框时 resize 一秒几十次：同时只问宿主一次，问的期间又变了就问完再补一次，免得晚到的旧结果把图标刷反
+  let asking = false, again = false;
+  const paintMax = async () => {
+    if (asking) { again = true; return; }
+    asking = true;
+    try {
+      do {
+        again = false;
+        show(await host.winIsMax());
+      } while (again);
+    } catch (e) { reportError(e); } finally { asking = false; }
   };
   bar.append(
     h("span", { class: "tb-sp" }),
