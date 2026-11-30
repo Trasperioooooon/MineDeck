@@ -109,7 +109,9 @@ function avatarHTML(inst) {
 }
 
 // 各标签按需加载注册表（前端结构第三节：每个标签自带 styles 清单，经 loadStyles 一次加载）
-const TAB_LOADERS = {};
+const TAB_LOADERS = {
+  players: () => import("./players.js"),
+};
 
 const TAB_PLACEHOLDERS = {
   net: { icon: "globe", title: "联机配置", subtitle: "将在阶段 3 联机部件与阶段 5 全局自建 frps 合并后接入。" },

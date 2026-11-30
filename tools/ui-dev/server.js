@@ -4492,7 +4492,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     else if (act === "ban") {
       if (!has(pl.banned, player)) pl.banned.push({ name: player });
       pl.online = rem(pl.online, player);
-    } else if (act === "unban") pl.banned = rem(pl.banned, player);
+    } else if (act === "pardon" || act === "unban") pl.banned = rem(pl.banned, player);
     else if (act === "kick") pl.online = rem(pl.online, player);
     else { err(res, 400, "未知玩家操作: " + act); return true; }
     ok(res, "ok");
