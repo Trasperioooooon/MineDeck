@@ -1,0 +1,871 @@
+// 服务器详情页壳层（#/inst/:name/:tab/:sub?）。
+// 负责：120px 页头（封面条、核心像素头像、KPI、收藏、更多菜单、状态、重启、启停、联机地址、常驻提示胶囊与浮层），
+// 200px 左侧滑动标签与子页导航（按核心过滤），以及右侧内容面板的 ctx.child 切换与 3 秒轮询防抖刷新。
+
+import { isLeft } from "../../core/api.js";
+import { appInfo, servers } from "../../core/data.js";
+import { esc, h, viewW, zoomK } from "../../core/dom.js";
+import { ms, reduced } from "../../core/motion.js";
+import * as router from "../../core/router.js";
+import { confirm } from "../../kit/confirm.js";
+import { copyText, createCopyButton } from "../../kit/copy.js";
+import { setHold } from "../../kit/hold.js";
+import { closeMenu, openMenu } from "../../kit/menu.js";
+import { attachVScroll } from "../../kit/scroll.js";
+import { createSlider } from "../../kit/slide.js";
+import { emptyState, errorState, pageState, skeletonRows } from "../../kit/states.js";
+import { setTip } from "../../kit/tip.js";
+import { toast, toastErr } from "../../kit/toast.js";
+import { icon } from "../../lib/icons.js";
+import { avatar, CORE_COLORS } from "../../lib/pixel16.js";
+import { openDeleteDialog } from "../../parts/delete-dialog.js";
+import { openExportDialog } from "../../parts/export-dialog.js";
+import {
+  coreLabel,
+  formatRelativeTime,
+  formatTotalHours,
+  formatUptime,
+  getAddrInfo,
+  getPins,
+  pickLanIP,
+  togglePin,
+} from "../../parts/inst-util.js";
+import { openPendingDialog } from "../../parts/pending-dialog.js";
+import { mountConsole } from "./console.js";
+
+export const styles = ["pages/inst.css"];
+
+const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]);
+const HYBRID_CORES = new Set(["mohist", "banner"]);
+const COMPANION_CORES = new Set(["forge", "neoforge"]);
+const MUSIC_CORES = new Set(["forge", "neoforge", "mohist"]);
+
+/** 根据核心与类型计算左侧可用标签及子页列表（detail.html tabsOf）。 */
+export function tabsOf(inst) {
+  const proxy = inst.kind === "proxy";
+  const core = inst.core || "";
+  const plug = PLUGIN_CORES.has(core);
+  const hybrid = HYBRID_CORES.has(core);
+  const list = [{ id: "console", label: "控制台", ic: "console" }];
+  if (!proxy) list.push({ id: "players", label: "玩家", ic: "player" });
+  list.push({ id: "net", label: "联机", ic: "globe" });
+  if (!proxy) {
+    list.push({ id: "world", label: "世界与备份", ic: "map", subs: [["backups", "备份"], ["map", "换地图"]] });
+  }
+  if (core !== "vanilla") {
+    list.push({
+      id: "addons",
+      label: hybrid ? "插件和模组" : plug ? "插件" : "模组",
+      ic: plug ? "plug" : "package",
+    });
+  }
+  list.push({ id: "tasks", label: "定时任务", ic: "clock" });
+  list.push({
+    id: "settings",
+    label: "设置",
+    ic: "gear",
+    subs: proxy
+      ? [["jvm", "启动与内存"]]
+      : [["common", "常用"], ["jvm", "启动与内存"], ["raw", "全部配置"]],
+  });
+  const ext = [];
+  if (!proxy) ext.push(["gameai", "游戏内 AI"]);
+  if (COMPANION_CORES.has(core)) ext.push(["companion", "AI 伙伴"]);
+  if (MUSIC_CORES.has(core)) ext.push(["music", "音乐共享"]);
+  if (ext.length) list.push({ id: "ext", label: "扩展", ic: "sparkle", subs: ext });
+  return list;
+}
+
+function resolveTab(tabs, reqTab, reqSub) {
+  let t = tabs.find(x => x.id === reqTab);
+  let redirected = false;
+  if (!t) {
+    t = tabs[0];
+    redirected = true;
+  }
+  let sub = "";
+  if (t.subs && t.subs.length) {
+    if (reqSub && t.subs.some(x => x[0] === reqSub)) {
+      sub = reqSub;
+    } else {
+      sub = t.subs[0][0];
+      if (reqSub) redirected = true;
+    }
+  } else if (reqSub) {
+    redirected = true;
+  }
+  return { tab: t.id, sub, redirected };
+}
+
+function coreKeyOf(core) {
+  return Object.prototype.hasOwnProperty.call(CORE_COLORS, core) ? core : "unknown";
+}
+
+function avatarHTML(inst) {
+  if (inst.iconUrl) {
+    return `<span class="px-avatar is-icon" aria-hidden="true"><img src="${esc(inst.iconUrl)}" alt="" draggable="false"></span>`;
+  }
+  return avatar(coreKeyOf(inst.core), "", 32);
+}
+
+// 各标签按需加载注册表（前端结构第三节：每个标签自带 styles 清单，经 loadStyles 一次加载）
+const TAB_LOADERS = {};
+
+const TAB_PLACEHOLDERS = {
+  net: { icon: "globe", title: "联机配置", subtitle: "将在阶段 3 联机部件与阶段 5 全局自建 frps 合并后接入。" },
+  addons: { icon: "package", title: "插件与模组", subtitle: "将在阶段 3 待装清单部件合并后接入。" },
+  "settings/jvm": { icon: "gear", title: "启动与内存", subtitle: "将在阶段 3 内存网格部件与阶段 5 Java 检查接口合并后接入。" },
+};
+
+export function mount(ctx) {
+  const page = h("div", { class: "in-page" });
+  ctx.el.replaceChildren(page);
+
+  let instName = ctx.params.name || "";
+  let reqTab = ctx.params.tab || "console";
+  let reqSub = ctx.params.sub || "";
+
+  let inst = null;
+  let tunnels = [];
+  let pendingData = { pending: [], skipped: [] };
+  let local = true;
+  let lanIP = pickLanIP(appInfo.value && appInfo.value.ips);
+  let pins = getPins();
+  let firstLoaded = false;
+  let actionBusy = false;
+
+  // 壳层常驻节点
+  let shellNodes = null;
+  let navSlider = null;
+  let activeTabKey = "";
+  let activeTabCtx = null;
+  let activeTabHandle = null;
+  let tabMountSeq = 0;
+  let lastHeadSig = "";
+  let lastNavSig = "";
+
+  // 常驻提示浮层
+  let ntpEl = null;
+  let ntpScroll = null;
+  let ntpCloseTimer = 0;
+
+  const instPath = (tab, sub = "") => {
+    const base = `/inst/${encodeURIComponent(instName)}/${encodeURIComponent(tab)}`;
+    return sub ? `${base}/${encodeURIComponent(sub)}` : base;
+  };
+
+  function closeNtp({ instant = false } = {}) {
+    if (!ntpEl) return;
+    const m = ntpEl;
+    ntpEl = null;
+    clearTimeout(ntpCloseTimer);
+    if (ntpScroll) { ntpScroll.destroy(); ntpScroll = null; }
+    page.querySelectorAll(".in-ntc-more.is-open").forEach(b => b.classList.remove("is-open"));
+    if (instant || reduced()) {
+      m.remove();
+    } else {
+      m.classList.remove("is-enter");
+      m.classList.add("is-leave");
+      ntpCloseTimer = setTimeout(() => m.remove(), ms("--dur-out") || 90);
+    }
+  }
+
+  function destroyTab() {
+    if (activeTabHandle && typeof activeTabHandle.destroy === "function") {
+      try { activeTabHandle.destroy(); } catch (e) { reportError(e); }
+    }
+    activeTabHandle = null;
+    if (activeTabCtx) {
+      activeTabCtx.end();
+      activeTabCtx = null;
+    }
+    activeTabKey = "";
+  }
+
+  function destroyShell() {
+    closeNtp({ instant: true });
+    closeMenu({ instant: true });
+    destroyTab();
+    if (navSlider) { navSlider.destroy(); navSlider = null; }
+    shellNodes = null;
+    lastHeadSig = "";
+    lastNavSig = "";
+  }
+
+  function renderLoading() {
+    destroyShell();
+    page.replaceChildren(h("div", { class: "in-skel" },
+      h("div", { class: "in-skel-head" }, skeletonRows({ count: 2, widths: [48, 72] })),
+      h("div", { class: "in-skel-body" },
+        h("div", { class: "in-skel-side" }, skeletonRows({ count: 6, widths: [64, 52, 58, 70, 56, 48] })),
+        h("div", { class: "in-skel-cp" }, skeletonRows({ count: 6, widths: [80, 62, 74, 58, 66, 44] })),
+      ),
+    ));
+  }
+
+  function renderMissing() {
+    destroyShell();
+    page.replaceChildren(pageState("missing", {
+      name: instName,
+      action: { label: "返回主页", onClick: () => router.go("/") },
+    }));
+  }
+
+  function renderError(err) {
+    destroyShell();
+    const node = errorState("无法加载服务器信息", err, {
+      onRetry: async () => {
+        renderLoading();
+        await fetchAll();
+      },
+    });
+    if (node) page.replaceChildren(h("div", { class: "in-err" }, node));
+  }
+
+  // ---- 服务器操作 ----
+  async function startServer() {
+    if (actionBusy || !inst) return;
+    actionBusy = true;
+    try {
+      await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/start`);
+      await fetchAll();
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      toastErr("无法启动服务器", e);
+      await fetchAll().catch(err => { if (isLeft(err)) throw err; });
+    } finally {
+      actionBusy = false;
+    }
+  }
+
+  async function stopServer() {
+    if (actionBusy || !inst) return;
+    const online = Math.floor(Number(inst.onlineCount) || 0);
+    if (online > 0) {
+      const choice = await ctx.wait(confirm({
+        title: `停止「${inst.name}」？`,
+        body: `当前有 ${online} 名玩家在线，停止前会先保存存档。`,
+        icon: "warn",
+        danger: true,
+        width: 400,
+        okText: "停止服务器",
+        cancelText: "取消",
+      }));
+      if (choice !== "ok") return;
+    }
+    actionBusy = true;
+    try {
+      await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/stop`);
+      await fetchAll();
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      toastErr("无法停止服务器", e);
+    } finally {
+      actionBusy = false;
+    }
+  }
+
+  async function restartServer() {
+    if (actionBusy || !inst) return;
+    actionBusy = true;
+    try {
+      await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/restart`);
+      toast("正在重启服务器…");
+      await fetchAll();
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      toastErr("无法重启服务器", e);
+    } finally {
+      actionBusy = false;
+    }
+  }
+
+  async function fixPortAndStart(nextPort) {
+    if (actionBusy || !inst || !nextPort) return;
+    actionBusy = true;
+    closeNtp({ instant: true });
+    try {
+      await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/properties`, {
+        pairs: [{ key: "server-port", value: String(nextPort) }],
+      });
+      await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/start`);
+      toast(`端口已改为 ${nextPort} 并开始启动`);
+      await fetchAll();
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      toastErr("无法更换端口并启动", e);
+    } finally {
+      actionBusy = false;
+    }
+  }
+
+  async function dismissStartError() {
+    if (!inst) return;
+    try {
+      await ctx.api.del(`/api/instances/${encodeURIComponent(inst.name)}/start-error`);
+      await fetchAll();
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      toastErr("无法关闭启动报错提示", e);
+    }
+  }
+
+  // ---- 常驻提示计算（决策 A3：importPending 全核心生效） ----
+  function computeNotices() {
+    if (!inst) return [];
+    const list = [];
+    if (inst.status === "stopped" && inst.lastStartError) {
+      const busy = inst.startPortBusy || null;
+      const nextPort = busy && (busy.suggest || busy.suggested) > 0 ? (busy.suggest || busy.suggested) : 0;
+      const fixLabel = nextPort
+        ? `改为 ${nextPort} 并启动`
+        : (busy && busy.port > 0 && inst.kind !== "proxy" ? "改端口" : "");
+      const onFix = nextPort
+        ? () => ctx.run(() => fixPortAndStart(nextPort))
+        : (busy && busy.port > 0 && inst.kind !== "proxy"
+            ? () => { closeNtp({ instant: true }); router.go(instPath("settings", "common")); }
+            : null);
+      list.push({
+        id: "start-error",
+        short: `上次启动失败：${inst.lastStartError}`,
+        full: `上次启动失败：${inst.lastStartError}`,
+        raw: inst.lastStartError,
+        fixLabel,
+        onFix,
+        copy: true,
+        close: true,
+        onClose: () => ctx.run(dismissStartError),
+      });
+    }
+    if (inst.javaMissing) {
+      const jp = inst.javaPath ? `（${inst.javaPath}）` : "";
+      list.push({
+        id: "java-missing",
+        short: "未找到该服务器配置的 Java",
+        full: `未找到该服务器配置的 Java${jp}，当前无法启动。可能已被卸载或移动。`,
+        fixLabel: "更换 Java",
+        onFix: () => { closeNtp({ instant: true }); router.go(instPath("settings", "jvm")); },
+        copy: false,
+        close: false,
+      });
+    }
+    const pCount = pendingData.pending.length;
+    const sCount = pendingData.skipped.length;
+    const fallbackPending = Math.floor(Number(inst.importPending) || 0);
+    const totalPending = pCount + sCount > 0 ? (pCount + sCount) : fallbackPending;
+    if (totalPending > 0) {
+      const short = pCount > 0
+        ? `有 ${pCount} 个整合包文件没装上`
+        : sCount > 0
+          ? `有 ${sCount} 个整合包文件已跳过`
+          : `有 ${totalPending} 个整合包文件没装上`;
+      list.push({
+        id: "import-pending",
+        short,
+        full: `${short}，缺失可能导致无法启动或玩家无法进入。`,
+        fixLabel: "处理",
+        onFix: () => {
+          closeNtp({ instant: true });
+          ctx.run(() => openPendingDialog(ctx, inst.name, {
+            local,
+            onChanged: next => {
+              pendingData = next;
+              paintHeader();
+            },
+          }));
+        },
+        copy: false,
+        close: false,
+      });
+    }
+    return list;
+  }
+
+  function openNtp(anchor, notices) {
+    if (ntpEl) { closeNtp(); return; }
+    if (!notices.length) return;
+    const listEl = h("div", { class: "in-ntp-list" }, ...notices.map(n => h("div", { class: "in-ntp-row" },
+      h("span", { html: icon("warn") }).firstElementChild,
+      h("div", { class: "in-ntp-txt", text: n.full }),
+      h("div", { class: "in-ntp-acts" },
+        n.fixLabel ? h("button", { type: "button", class: "k-btn k-btn-sm", text: n.fixLabel, onclick: n.onFix }) : null,
+        n.copy ? createCopyButton({ text: n.raw || n.full, label: "复制报错信息", tip: "复制报错信息" }) : null,
+        n.close ? h("button", {
+          type: "button",
+          class: "k-btn-ico",
+          "aria-label": "关闭提示",
+          "data-tip": "关闭提示",
+          html: icon("x"),
+          onclick: () => { closeNtp({ instant: true }); n.onClose(); },
+        }) : null,
+      ),
+    )));
+    ntpEl = h("div", {
+      class: "in-ntp" + (reduced() ? "" : " is-enter"),
+      role: "dialog",
+      "aria-label": "常驻提示",
+    }, listEl);
+    document.body.appendChild(ntpEl);
+    ntpScroll = attachVScroll(listEl);
+
+    const k = zoomK();
+    const r = anchor.getBoundingClientRect();
+    const w = ntpEl.offsetWidth || 460;
+    const left = Math.min(Math.max(8, Math.round(r.left / k)), Math.max(8, viewW() - w - 8));
+    ntpEl.style.left = `${left}px`;
+    ntpEl.style.top = `${Math.round(r.bottom / k + 6)}px`;
+    anchor.querySelectorAll(".in-ntc-more").forEach(b => b.classList.add("is-open"));
+    ntpScroll.paint();
+  }
+
+  // ---- 壳层渲染与局部更新 ----
+  function ensureShell() {
+    if (shellNodes) return shellNodes;
+    const head = h("section", { class: "in-head" });
+    const snav = h("aside", { class: "in-snav", "aria-label": "服务器功能导航" });
+    const cp = h("div", { class: "in-cp" });
+    const body = h("div", { class: "in-body" }, snav, cp);
+    page.replaceChildren(head, body);
+    navSlider = createSlider(snav, { itemSelector: ".in-tab.is-on", axis: "y" });
+    shellNodes = { head, snav, cp };
+    return shellNodes;
+  }
+
+  let headLiveNodes = null;
+
+  function patchHeaderLive() {
+    if (!inst || !headLiveNodes) return;
+    const st = inst.status || "stopped";
+    if ((st === "running" || st === "stopping") && headLiveNodes.playersV && headLiveNodes.upV) {
+      const max = Math.floor(Number(inst.maxPlayers) || 0);
+      const online = Math.floor(Number(inst.onlineCount) || 0);
+      const up = formatUptime(inst.uptimeSec);
+      const pHtml = `${online}${max > 0 ? `<small>/${max}</small>` : ""}`;
+      const uHtml = `${esc(up.main)}${up.unit ? `<small>${esc(up.unit)}</small>` : ""}`;
+      if (headLiveNodes.playersV.innerHTML !== pHtml) headLiveNodes.playersV.innerHTML = pHtml;
+      if (headLiveNodes.upV.innerHTML !== uHtml) headLiveNodes.upV.innerHTML = uHtml;
+    } else if (st === "starting" && headLiveNodes.bootSec) {
+      const sec = `${Math.max(0, Math.floor(Number(inst.uptimeSec) || 0))} 秒`;
+      if (headLiveNodes.bootSec.textContent !== sec) headLiveNodes.bootSec.textContent = sec;
+    } else if (headLiveNodes.lastV && headLiveNodes.totalV) {
+      const last = formatRelativeTime(inst.lastStartedAt);
+      const total = formatTotalHours(inst.totalUptimeSec);
+      const tHtml = `${esc(total.main)}<small>${esc(total.unit)}</small>`;
+      if (headLiveNodes.lastV.textContent !== last) headLiveNodes.lastV.textContent = last;
+      if (headLiveNodes.totalV.innerHTML !== tHtml) headLiveNodes.totalV.innerHTML = tHtml;
+    }
+  }
+
+  function paintHeader() {
+    if (!inst || !shellNodes) return;
+    const pinned = pins.has(inst.name);
+    const addr = getAddrInfo(inst, tunnels, lanIP);
+    const notices = computeNotices();
+    const sig = JSON.stringify([
+      inst.name, inst.core, inst.mc || "", inst.kind || "", inst.status, inst.iconUrl || "",
+      inst.startStep || "", pinned, local, addr.kind, addr.addr, addr.reason,
+      notices.map(n => [n.id, n.short, n.fixLabel]),
+    ]);
+    if (sig === lastHeadSig) {
+      patchHeaderLive();
+      return;
+    }
+    lastHeadSig = sig;
+    headLiveNodes = {};
+
+    const st = inst.status || "stopped";
+    const cover = h("div", { class: "in-cover", "data-core": coreKeyOf(inst.core) });
+    cover.insertAdjacentHTML("beforeend", avatarHTML(inst));
+    cover.appendChild(h("div", { class: "in-title" },
+      h("div", { class: "in-nm", text: inst.name }),
+      h("div", { class: "in-meta", text: `${coreLabel(inst.core)} · ${inst.mc || ""}` }),
+    ));
+
+    if (st === "running" || st === "stopping") {
+      const max = Math.floor(Number(inst.maxPlayers) || 0);
+      const online = Math.floor(Number(inst.onlineCount) || 0);
+      const up = formatUptime(inst.uptimeSec);
+      const playersV = h("div", { class: "in-kv-v is-ok", html: `${online}${max > 0 ? `<small>/${max}</small>` : ""}` });
+      const upV = h("div", { class: "in-kv-v", html: `${esc(up.main)}${up.unit ? `<small>${esc(up.unit)}</small>` : ""}` });
+      headLiveNodes = { playersV, upV };
+      const playerBlk = h(inst.kind === "proxy" ? "div" : "button", {
+        type: inst.kind === "proxy" ? undefined : "button",
+        class: "in-cb in-kv" + (inst.kind === "proxy" ? "" : " is-go"),
+        "data-tip": inst.kind === "proxy" ? undefined : "前往「玩家」",
+        onclick: inst.kind === "proxy" ? undefined : () => router.go(instPath("players")),
+      },
+        h("div", { class: "in-kv-k", text: "在线人数" }),
+        playersV,
+      );
+      const upBlk = h("div", { class: "in-cb in-kv" },
+        h("div", { class: "in-kv-k", text: "运行时间" }),
+        upV,
+      );
+      cover.append(playerBlk, upBlk);
+    } else if (st === "starting") {
+      const worldStep = inst.startStep === "world";
+      const sec = `${Math.max(0, Math.floor(Number(inst.uptimeSec) || 0))} 秒`;
+      const bootSec = h("span", { class: "in-boot-sec", text: sec });
+      headLiveNodes = { bootSec };
+      cover.appendChild(h("div", { class: "in-cb in-boot" },
+        h("div", { class: "in-boot-bar" }, h("i")),
+        h("div", { class: "in-boot-steps" },
+          h("span", { class: worldStep ? "in-boot-done" : "is-cur" },
+            document.createTextNode("准备 Java"),
+            worldStep ? h("span", { html: icon("check") }).firstElementChild : null,
+          ),
+          h("span", { text: "·" }),
+          h("span", { class: worldStep ? "is-cur" : "", text: "加载存档" }),
+          h("span", { text: "·" }),
+          h("span", { text: "就绪" }),
+          bootSec,
+        ),
+      ));
+    } else {
+      const total = formatTotalHours(inst.totalUptimeSec);
+      const lastV = h("div", { class: "in-kv-v", text: formatRelativeTime(inst.lastStartedAt) });
+      const totalV = h("div", { class: "in-kv-v", html: `${esc(total.main)}<small>${esc(total.unit)}</small>` });
+      headLiveNodes = { lastV, totalV };
+      cover.append(
+        h("div", { class: "in-cb in-kv" },
+          h("div", { class: "in-kv-k", text: "上次启动" }),
+          lastV,
+        ),
+        h("div", { class: "in-cb in-kv" },
+          h("div", { class: "in-kv-k", text: "时长总计" }),
+          totalV,
+        ),
+      );
+    }
+
+    const pinBtn = h("button", {
+      type: "button",
+      class: "in-rb is-pin" + (pinned ? " is-on" : ""),
+      "aria-pressed": String(pinned),
+      "aria-label": pinned ? "取消收藏" : "收藏",
+      "data-tip": pinned ? "取消收藏" : "收藏",
+      html: icon(pinned ? "starOn" : "star"),
+      onclick: () => {
+        pins = togglePin(inst.name);
+        lastHeadSig = "";
+        paintHeader();
+      },
+    });
+    const moreBtn = h("button", {
+      type: "button",
+      class: "in-rb",
+      "aria-label": "更多操作",
+      "data-tip": "更多",
+      html: icon("more"),
+      onclick: e => {
+        e.stopPropagation();
+        const stopped = inst.status === "stopped";
+        openMenu(moreBtn, [
+          {
+            label: "打开服务器文件夹",
+            icon: "folder",
+            disabled: !local,
+            reason: !local ? "仅支持在运行 MineDeck 的电脑上打开文件夹" : "",
+            onSelect: () => ctx.run(async () => {
+              try {
+                await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/opendir`);
+              } catch (err) {
+                if (isLeft(err)) throw err;
+                toastErr("无法打开文件夹", err);
+              }
+            }),
+          },
+          {
+            label: "导出交接包…",
+            icon: "share",
+            disabled: !stopped,
+            reason: !stopped ? "需先停止服务器" : "",
+            onSelect: () => ctx.run(() => openExportDialog(ctx, inst, { local })),
+          },
+          { sep: true },
+          {
+            label: "删除服务器…",
+            icon: "trash",
+            danger: true,
+            disabled: !stopped,
+            reason: !stopped ? "需先停止服务器" : "",
+            onSelect: () => ctx.run(() => openDeleteDialog(ctx, inst, () => router.go("/"))),
+          },
+        ], { align: "right", minWidth: 208 });
+      },
+    });
+    cover.appendChild(h("div", { class: "in-cb in-tools" }, pinBtn, moreBtn));
+
+    // 第二排操作条
+    const stCls = st === "running" ? "is-ok" : (st === "starting" || st === "stopping") ? "is-warm" : "is-off";
+    const stLabel = st === "running" ? "运行中" : st === "starting" ? "启动中" : st === "stopping" ? "停止中" : "已停止";
+    const stBadge = h("span", { class: `in-stbr ${stCls}` }, h("i", { "aria-hidden": "true" }), document.createTextNode(stLabel));
+
+    const restartBtn = h("button", {
+      type: "button",
+      class: "k-btn",
+      onclick: () => ctx.run(restartServer),
+    }, h("span", { class: "k-btn-lbl", html: icon("refresh") }, "重启"));
+    if (st !== "running") setHold(restartBtn, "服务器运行中才能重启");
+
+    const mainBtn = st === "stopped"
+      ? h("button", {
+          type: "button",
+          class: "k-btn in-btn-go",
+          onclick: () => ctx.run(startServer),
+        }, h("span", { class: "k-btn-lbl", html: icon("play") }, "启动"))
+      : h("button", {
+          type: "button",
+          class: "k-btn k-btn-sdg",
+          onclick: () => ctx.run(stopServer),
+        }, h("span", { class: "k-btn-lbl", html: icon("stop") }, "停止"));
+
+    const addrGo = h("button", {
+      type: "button",
+      class: "in-addr-go",
+      "data-tip": st === "running" ? "前往「联机」查看全部地址" : "启动后可用此地址连接，前往「联机」查看全部地址",
+      onclick: () => router.go(instPath("net")),
+    },
+      h("span", { html: icon(addr.kind === "public" ? "globe" : "link") }).firstElementChild,
+      h("span", { class: "in-addr-v", text: addr.addr || addr.label }),
+    );
+    const addrCopy = addr.addr
+      ? createCopyButton({ text: addr.addr, label: addr.label, tip: addr.tip })
+      : null;
+    const addrPill = h("span", { class: "in-addr" + (st === "running" && addr.addr ? "" : " is-off") }, addrGo, addrCopy);
+
+    let ntcPill = null;
+    if (notices.length) {
+      const top = notices[0];
+      const more = notices.length - 1;
+      ntcPill = h("span", { class: "in-ntc" },
+        h("span", { html: icon("warn") }).firstElementChild,
+        h("button", {
+          type: "button",
+          class: "in-ntc-t",
+          "data-tip": "查看全文",
+          text: top.short,
+          onclick: e => { e.stopPropagation(); openNtp(ntcPill, notices); },
+        }),
+        top.fixLabel ? h("button", { type: "button", class: "k-btn k-btn-sm", text: top.fixLabel, onclick: top.onFix }) : null,
+        more > 0 ? h("button", {
+          type: "button",
+          class: "in-ntc-more",
+          "data-tip": `还有 ${more} 条提示`,
+          text: `+${more}`,
+          onclick: e => { e.stopPropagation(); openNtp(ntcPill, notices); },
+        }) : null,
+        top.close ? h("button", {
+          type: "button",
+          class: "in-rb",
+          "aria-label": "关闭提示",
+          "data-tip": "关闭提示",
+          html: icon("x"),
+          onclick: top.onClose,
+        }) : null,
+      );
+    }
+
+    const acts = h("div", { class: "in-acts" }, stBadge, restartBtn, mainBtn, addrPill, ntcPill, h("span", { class: "k-sp" }));
+    shellNodes.head.replaceChildren(cover, acts);
+  }
+
+  function paintNavAndTab({ animateSlide = true } = {}) {
+    if (!inst || !shellNodes) return;
+    const tabs = tabsOf(inst);
+    const { tab, sub, redirected } = resolveTab(tabs, reqTab, reqSub);
+    if (redirected) {
+      reqTab = tab;
+      reqSub = sub;
+      router.go(instPath(tab, sub), { replace: true });
+      return;
+    }
+
+    const navSig = JSON.stringify([tabs.map(t => [t.id, t.label, t.subs || null]), tab, sub]);
+    if (navSig !== lastNavSig) {
+      lastNavSig = navSig;
+      const hl = navSlider ? navSlider.el : null;
+      const items = [];
+      for (const t of tabs) {
+        const on = t.id === tab;
+        items.push(h("button", {
+          type: "button",
+          class: "in-tab" + (on ? " is-on" : ""),
+          "data-tab": t.id,
+          "aria-current": on ? "page" : undefined,
+          onclick: () => {
+            const defSub = t.subs && t.subs.length ? t.subs[0][0] : "";
+            router.go(instPath(t.id, defSub));
+          },
+        }, h("span", { html: icon(t.ic) }).firstElementChild, document.createTextNode(t.label)));
+
+        // 仅展开当前选中、且多于 1 个子页的分组（detail.html subsOf）
+        if (on && t.subs && t.subs.length > 1) {
+          items.push(h("div", { class: "in-subs" }, ...t.subs.map(([sid, slbl]) => h("button", {
+            type: "button",
+            class: "in-sub" + (sid === sub ? " is-on" : ""),
+            "data-sub": sid,
+            "aria-current": sid === sub ? "page" : undefined,
+            text: slbl,
+            onclick: () => router.go(instPath(t.id, sid)),
+          }))));
+        }
+      }
+      shellNodes.snav.replaceChildren(...(hl ? [hl] : []), ...items);
+      if (navSlider) requestAnimationFrame(() => { if (navSlider) navSlider.place(animateSlide); });
+    }
+
+    const tabKey = sub ? `${tab}/${sub}` : tab;
+    if (tabKey === activeTabKey) {
+      if (activeTabHandle && typeof activeTabHandle.onInstUpdate === "function") {
+        activeTabHandle.onInstUpdate(inst, local);
+      }
+      return;
+    }
+
+    destroyTab();
+    activeTabKey = tabKey;
+    const mySeq = ++tabMountSeq;
+    const childCtx = ctx.child(shellNodes.cp);
+    activeTabCtx = childCtx;
+    const tabShell = {
+      name: inst.name,
+      getInst: () => inst,
+      isLocal: () => local,
+      getTunnels: () => tunnels,
+      getLanIP: () => lanIP,
+      getPending: () => pendingData,
+      refresh: () => fetchAll(),
+      goTab: (t, s = "") => router.go(instPath(t, s)),
+      openPending: () => openPendingDialog(ctx, inst.name, {
+        local,
+        onChanged: next => { pendingData = next; paintHeader(); },
+      }),
+    };
+
+    if (tabKey === "console") {
+      activeTabHandle = mountConsole(childCtx, tabShell);
+    } else if (TAB_LOADERS[tabKey]) {
+      shellNodes.cp.replaceChildren(skeletonRows({ count: 6, widths: [72, 54, 66, 48, 60, 42] }));
+      childCtx.run(async () => {
+        const mod = await TAB_LOADERS[tabKey]();
+        if (mySeq !== tabMountSeq || activeTabCtx !== childCtx) return;
+        if (mod && Array.isArray(mod.styles) && mod.styles.length) {
+          await router.loadStyles(mod.styles);
+        }
+        if (mySeq !== tabMountSeq || activeTabCtx !== childCtx) return;
+        if (mod && typeof mod.mount === "function") {
+          activeTabHandle = await mod.mount(childCtx, tabShell);
+        }
+      });
+    } else {
+      const ph = TAB_PLACEHOLDERS[tabKey] || {
+        icon: "info",
+        title: "页面开发中",
+        subtitle: "当前功能将在后续步骤接入。",
+      };
+      shellNodes.cp.replaceChildren(h("div", { class: "in-cp-ph" }, emptyState({
+        icon: ph.icon,
+        title: ph.title,
+        subtitle: ph.subtitle,
+      })));
+    }
+  }
+
+  let fetchSeq = 0;
+
+  async function fetchAll() {
+    const seq = ++fetchSeq;
+    const targetName = instName;
+    let instRes;
+    try {
+      const [ir, tu, pend] = await Promise.all([
+        ctx.api.get("/api/instances", { full: true }),
+        ctx.api.get("/api/tunnels").catch(e => { if (isLeft(e)) throw e; return null; }),
+        ctx.api.get(`/api/instances/${encodeURIComponent(targetName)}/import-pending`).catch(e => { if (isLeft(e)) throw e; return null; }),
+      ]);
+      instRes = ir;
+      if (seq !== fetchSeq || targetName !== instName) return;
+      if (Array.isArray(tu)) tunnels = tu;
+      if (pend && typeof pend === "object") {
+        pendingData = {
+          pending: Array.isArray(pend.pending) ? pend.pending : [],
+          skipped: Array.isArray(pend.skipped) ? pend.skipped : [],
+        };
+      }
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      if (e && e.needLogin) return;
+      if (!firstLoaded) renderError(e);
+      return;
+    }
+
+    const list = Array.isArray(instRes && instRes.data) ? instRes.data : [];
+    local = instRes.local !== false;
+    servers.set(list);
+    const found = list.find(x => x && x.name === instName) || null;
+    firstLoaded = true;
+
+    if (!found) {
+      inst = null;
+      renderMissing();
+      return;
+    }
+
+    inst = found;
+    ensureShell();
+    paintHeader();
+    paintNavAndTab({ animateSlide: false });
+  }
+
+  ctx.sub(appInfo, info => {
+    const nextIP = pickLanIP(info && info.ips);
+    if (nextIP !== lanIP) {
+      lanIP = nextIP;
+      if (inst) paintHeader();
+    }
+  });
+
+  ctx.on(document, "click", e => {
+    if (ntpEl && !ntpEl.contains(e.target) && !(e.target instanceof Element && e.target.closest(".in-ntc"))) {
+      closeNtp();
+    }
+  });
+
+  ctx.on(document, "keydown", e => {
+    if (e.key === "Escape" && ntpEl) closeNtp();
+  });
+
+  renderLoading();
+  ctx.poll(fetchAll, 3000);
+
+  return {
+    update(params, { again } = {}) {
+      const nextName = params.name || "";
+      const nextTab = params.tab || "console";
+      const nextSub = params.sub || "";
+      if (nextName !== instName) {
+        instName = nextName;
+        reqTab = nextTab;
+        reqSub = nextSub;
+        inst = null;
+        pendingData = { pending: [], skipped: [] };
+        firstLoaded = false;
+        renderLoading();
+        ctx.run(fetchAll);
+        return;
+      }
+      if (again) {
+        reqTab = "console";
+        reqSub = "";
+      } else {
+        reqTab = nextTab;
+        reqSub = nextSub;
+      }
+      if (inst && shellNodes) paintNavAndTab({ animateSlide: true });
+    },
+    unmount() {
+      destroyShell();
+    },
+  };
+}

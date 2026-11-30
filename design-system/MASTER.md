@@ -459,6 +459,24 @@
 | token | 值 | 用在哪 |
 |---|---|---|
 | `--pane-dim` | 浅色 `rgb(var(--shadow-rgb) / .2)`；深色 `rgb(0 0 0 / .42)` | 扩展子页（游戏内 AI、AI 伙伴）总开关关闭时覆盖下方 `inert` 设置区的半透明暗罩 |
+| `--cover-kv-hov` | `--surface` 85% | 详情页封面条可点击数字块（如在线人数）悬停底色 |
+| `--term-field` | `--term-fg` 8% 混进 `--term-bg` | 终端内命令行与报错横幅按钮底色 |
+| `--term-field-hov` | `--term-fg` 13% 混进 `--term-bg` | 终端内按钮悬停与命令补全浮层底色 |
+| `--term-field-off` | `--term-fg` 4% 混进 `--term-bg` | 停服时终端命令行禁用底色 |
+| `--term-border` | `--term-fg` 16% | 终端内分割线与补全浮层描边 |
+| `--term-muted` | `--term-fg` 86% 混进 `--term-bg` | 终端内次要文字、报错摘要与证据文字 |
+| `--term-cmd-bg` | `--term-cmd` 20% 混进 `--term-bg` | 终端发送键与补全选中项底色 |
+| `--term-cmd-hov` | `--term-cmd` 32% 混进 `--term-bg` | 终端发送键悬停底色 |
+| `--term-err-bg` | `--term-err` 13% 混进 `--term-bg` | 终端内报错横幅底色 |
+| `--term-warn-bg` | `--term-warn` 13% 混进 `--term-bg` | 终端内提醒横幅底色 |
+| `--term-pre-bg` | 黑 32% 混进 `--term-bg` | 终端内报错证据代码块底色 |
+| `--term-err-ring` | 内描边 `--term-err` 26% | 终端内报错横幅内描边 |
+| `--term-warn-ring` | 内描边 `--term-warn` 26% | 终端内提醒横幅内描边 |
+| `--term-focus` | 内描边 1.5px `--term-cmd` 55% | 终端命令行聚焦内描边 |
+| `--term-thumb` | `--term-fg` 34% | 终端内细滚动条滑块 |
+| `--term-thumb-hov` | `--term-fg` 55% | 终端内细滚动条滑块悬停与拖拽 |
+| `--warn-badge-bg` | `--warning` 22% 混进 `--warning-subtle` | 详情页常驻提示「+N」计数与报错横幅多问题计数底色 |
+| `--warn-badge-hov` | `--warning` 34% 混进 `--warning-subtle` | 同上悬停与展开底色 |
 
 #### 阶段 5：全局设置、引导页、下载与更新
 

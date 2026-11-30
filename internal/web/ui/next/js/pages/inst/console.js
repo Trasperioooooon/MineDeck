@@ -1,0 +1,675 @@
+// 服务器详情页 · 控制台标签（design-system/redesign/detail.html、B4-04）。
+// - 实时 SSE：GET /api/instances/{name}/console?expand=1，\x01 前缀行按补全省略堆栈淡色渲染；
+// - 工具栏：Aa 字号与编码浮层（PUT .../settings consoleEncoding）、复制全部、导出 TXT（GET .../console/text?download=1）、
+//   打开日志与崩溃报告文件夹、自动滚动开关、实时过滤框（Esc 清空）；
+// - 终端内本地诊断横幅（GET .../diag，页头已有启动失败提示时过滤 start-failed）；
+// - 命令行（停服灰掉不能输入，支持 Tab/上下键命令与在线玩家补全、历史翻页、T / / 全局聚焦）。
+
+import { isLeft, streamURL } from "../../core/api.js";
+import { h, viewW, zoomK } from "../../core/dom.js";
+import { ms, reduced } from "../../core/motion.js";
+import * as router from "../../core/router.js";
+import { copyText } from "../../kit/copy.js";
+import { createField } from "../../kit/field.js";
+import { setHold } from "../../kit/hold.js";
+import { attachVScroll } from "../../kit/scroll.js";
+import { createSeg } from "../../kit/seg.js";
+import { createStepper } from "../../kit/stepper.js";
+import { createSwitch } from "../../kit/switch.js";
+import { toast, toastErr } from "../../kit/toast.js";
+import { icon } from "../../lib/icons.js";
+import { readStorage, writeStorage } from "../../parts/inst-util.js";
+
+const FS_KEY = "amh_console_fs";
+const COMMON_CMDS = [
+  "say ", "tell ", "op ", "deop ", "kick ", "ban ", "ban-ip ", "pardon ",
+  "tp ", "give ", "gamemode ", "defaultgamemode ", "difficulty ",
+  "time set day", "time set night", "weather clear", "weather rain",
+  "whitelist ", "gamerule ", "kill ", "xp ", "effect ", "title ",
+  "setworldspawn", "list", "save-all", "save-off", "save-on", "seed", "reload", "stop",
+];
+const PLAYER_CMDS = new Set([
+  "op", "deop", "kick", "ban", "ban-ip", "pardon", "tp", "kill", "give",
+  "gamemode", "xp", "effect", "tell", "title",
+]);
+const WL_SUB = ["add", "remove", "on", "off", "list", "reload"];
+
+function lineClass(line) {
+  if (line.startsWith(">") || line.startsWith("[MineDeck]")) return "cmd-echo";
+  if (/ERROR|SEVERE|FATAL|Exception|^\tat |^Caused by/.test(line)) return "lv-err";
+  if (/WARN/.test(line)) return "lv-warn";
+  return "";
+}
+
+function makeLineEl(raw) {
+  const expanded = raw.length > 0 && raw.charCodeAt(0) === 1;
+  const text = expanded ? raw.slice(1) : raw;
+  const cls = expanded ? "in-ln lv-err xp" : ("in-ln " + lineClass(text)).trim();
+  const el = h("div", {
+    class: cls,
+    "data-tip": expanded ? "已按外层异常堆栈补全省略帧" : undefined,
+    text,
+  });
+  return { el, text };
+}
+
+export function mountConsole(ctx, shell) {
+  const instName = shell.name;
+  const encName = encodeURIComponent(instName);
+  let inst = shell.getInst();
+  let local = shell.isLocal();
+  let aiConfigured = false;
+  let onlinePlayers = [];
+
+  let fontSize = Math.min(22, Math.max(9, Number(readStorage(FS_KEY, "12.5")) || 12.5));
+  let encoding = (inst && inst.consoleEncoding) || "auto";
+  let autoScroll = true;
+  let filterQ = "";
+  const lines = []; // { el, text }
+  const hist = [];
+  let hi = -1;
+  let draft = "";
+  let sugg = [];
+  let si = -1;
+
+  let diagData = null;
+  let diagOpen = false;
+  let diagClosed = false;
+  let diagVScroll = null;
+
+  let cpop = null;
+  let cpopSeg = null;
+  let cpopCloseTimer = 0;
+
+  // ---- 工具栏 ----
+  const aaBtn = h("button", {
+    type: "button",
+    class: "k-btn-ico",
+    "aria-label": "字号和编码",
+    "aria-expanded": "false",
+    "data-tip": "字号和编码",
+    html: icon("textSize"),
+  });
+  const copyBtn = h("button", {
+    type: "button",
+    class: "k-btn-ico",
+    "aria-label": "复制全部日志",
+    "data-tip": "复制全部",
+    html: icon("copy"),
+    onclick: () => {
+      const full = lines.map(x => x.text).join("\n");
+      copyText(full, { trigger: copyBtn });
+    },
+  });
+  const exportBtn = h("button", {
+    type: "button",
+    class: "k-btn-ico",
+    "aria-label": "导出为 TXT",
+    "data-tip": "导出为 TXT",
+    html: icon("download"),
+    onclick: () => {
+      const a = h("a", {
+        href: streamURL(`/api/instances/${encName}/console/text?download=1`),
+        download: `${instName}-console.txt`,
+      });
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    },
+  });
+
+  function openSubDir(sub) {
+    return ctx.run(async () => {
+      try {
+        await ctx.api.post(`/api/instances/${encName}/opendir?sub=${encodeURIComponent(sub)}`);
+      } catch (e) {
+        if (isLeft(e)) throw e;
+        toastErr("无法打开文件夹", e);
+      }
+    });
+  }
+
+  const crashDirBtn = inst && inst.kind === "proxy"
+    ? null
+    : h("button", {
+        type: "button",
+        class: "k-btn-ico",
+        "aria-label": "打开崩溃报告文件夹",
+        "data-tip": "打开崩溃报告文件夹",
+        html: icon("warn"),
+        onclick: () => openSubDir("crash-reports"),
+      });
+  const logsDirBtn = h("button", {
+    type: "button",
+    class: "k-btn-ico",
+    "aria-label": "打开日志文件夹",
+    "data-tip": "打开日志文件夹",
+    html: icon("folder"),
+    onclick: () => openSubDir("logs"),
+  });
+
+  function syncLocalButtons() {
+    const why = local ? "" : "仅支持在运行 MineDeck 的电脑上打开文件夹";
+    if (crashDirBtn) setHold(crashDirBtn, why);
+    setHold(logsDirBtn, why);
+  }
+  syncLocalButtons();
+
+  const autoSw = createSwitch({
+    label: "自动滚动",
+    checked: autoScroll,
+    className: "in-ctb-sw",
+    onChange: on => {
+      autoScroll = on;
+      if (autoScroll) stickBottom();
+    },
+  });
+
+  const searchField = createField({
+    variant: "search",
+    placeholder: "过滤日志",
+    ariaLabel: "过滤控制台日志",
+    tip: "如 ERROR / 玩家名",
+    debounce: 0,
+    onInput: val => {
+      filterQ = val;
+      applyFilter();
+    },
+    onClear: () => {
+      filterQ = "";
+      applyFilter();
+    },
+  });
+  searchField.el.classList.add("in-cs");
+  searchField.input.addEventListener("keydown", e => {
+    if (e.key === "Escape" && searchField.value) {
+      e.preventDefault();
+      e.stopPropagation();
+      searchField.setValue("");
+      filterQ = "";
+      applyFilter();
+    }
+  });
+
+  const toolbar = h("div", { class: "in-ctb" },
+    aaBtn,
+    copyBtn,
+    exportBtn,
+    h("span", { class: "in-ctb-sep", "aria-hidden": "true" }),
+    crashDirBtn,
+    logsDirBtn,
+    autoSw.el,
+    h("span", { class: "k-sp" }),
+    searchField.el,
+  );
+
+  // ---- 终端 ----
+  const diagSlot = h("div", { class: "in-dg-slot" });
+  const filler = h("span", { class: "in-ofill", "aria-hidden": "true" });
+  const outEl = h("div", { class: "in-out", role: "log", "aria-live": "off" }, filler);
+  outEl.style.fontSize = `${fontSize}px`;
+  const nomatchEl = h("div", { class: "in-nomatch", hidden: true });
+  const olw = h("div", { class: "in-olw" }, outEl, nomatchEl);
+  const vscroll = attachVScroll({ wrap: olw, list: outEl });
+
+  const cmdInput = h("input", {
+    type: "text",
+    autocomplete: "off",
+    spellcheck: "false",
+    "aria-label": "控制台命令输入框",
+  });
+  const sendBtn = h("button", {
+    type: "button",
+    class: "in-snd",
+    "aria-label": "发送命令",
+    "data-tip": "发送",
+    html: icon("arrowRight"),
+  });
+  const cinBar = h("div", { class: "in-cin" },
+    h("b", { text: ">" }),
+    cmdInput,
+    sendBtn,
+  );
+  const sgBox = h("div", { class: "in-sg", role: "listbox", hidden: true });
+
+  const term = h("div", { class: "in-term" }, diagSlot, olw, cinBar, sgBox);
+  const root = h("div", { class: "in-con" }, toolbar, term);
+  ctx.el.replaceChildren(root);
+
+  function stickBottom() {
+    if (!outEl.isConnected) return;
+    if (autoScroll) outEl.scrollTop = outEl.scrollHeight;
+    vscroll.paint();
+  }
+
+  function applyFilter() {
+    const q = filterQ.trim().toLowerCase();
+    let visible = 0;
+    for (const item of lines) {
+      const ok = !q || item.text.toLowerCase().includes(q);
+      item.el.hidden = !ok;
+      if (ok) visible++;
+    }
+    if (q && visible === 0) {
+      nomatchEl.textContent = `没有包含「${filterQ.trim()}」的日志`;
+      nomatchEl.hidden = false;
+    } else {
+      nomatchEl.hidden = true;
+    }
+    vscroll.paint();
+  }
+
+  function pushLine(raw) {
+    const item = makeLineEl(String(raw ?? ""));
+    const q = filterQ.trim().toLowerCase();
+    if (q && !item.text.toLowerCase().includes(q)) item.el.hidden = true;
+    lines.push(item);
+    outEl.appendChild(item.el);
+    if (lines.length > 50000) {
+      const drop = lines.shift();
+      if (drop) drop.el.remove();
+    }
+    if (q) applyFilter();
+    else stickBottom();
+  }
+
+  function syncStoppedState() {
+    const stopped = !inst || inst.status === "stopped";
+    cinBar.classList.toggle("is-off", stopped);
+    cmdInput.disabled = stopped;
+    sendBtn.disabled = stopped;
+    cmdInput.placeholder = stopped ? "开服后才能发命令" : "如 op 玩家名 / say 大家好";
+    cinBar.setAttribute("data-tip", stopped ? "" : "回车发送 · Tab 补全 · 上下键切换历史 · Esc 关闭补全 · 按 T 或 / 聚焦");
+    if (stopped) closeSugg();
+  }
+  syncStoppedState();
+
+  // ---- 诊断横幅 ----
+  function renderDiag() {
+    if (diagVScroll) { diagVScroll.destroy(); diagVScroll = null; }
+    diagSlot.replaceChildren();
+    if (diagClosed || !diagData || !Array.isArray(diagData.findings)) return;
+    const hideStartFailed = inst && inst.status === "stopped" && !!inst.lastStartError;
+    const findings = diagData.findings.filter(f => !(hideStartFailed && f && f.id === "start-failed"));
+    if (!findings.length) return;
+
+    const top = findings[0];
+    const allWarn = findings.every(f => f.severity === "warn" || f.warn);
+    const n = findings.length;
+
+    const dg = h("div", {
+      class: "in-dg" + (allWarn ? " is-warn" : "") + (diagOpen ? " is-open" : ""),
+      role: "status",
+    });
+
+    const toggleExpand = () => {
+      diagOpen = !diagOpen;
+      dg.classList.toggle("is-open", diagOpen);
+      moreBtn.setAttribute("aria-expanded", String(diagOpen));
+      if (diagOpen && diagVScroll) diagVScroll.paint();
+      stickBottom();
+    };
+
+    const moreBtn = h("button", {
+      type: "button",
+      class: "in-dgm",
+      "aria-expanded": String(diagOpen),
+      "data-tip": "查看详情与修复建议",
+      onclick: toggleExpand,
+    }, document.createTextNode("修复建议"), h("span", { html: icon("chevronDown") }).firstElementChild);
+
+    const head = h("div", { class: "in-dgh" },
+      h("span", { class: "in-dgi", "data-tip": "由本地规则离线分析，未联网", html: icon("warn") }),
+      h("div", { class: "in-dgt" },
+        h("b", { text: top.title || "检测到异常" }),
+        h("span", { text: top.summary || "" }),
+      ),
+      n > 1 ? h("button", {
+        type: "button",
+        class: "in-dgk",
+        "data-tip": `共检测到 ${n} 个问题`,
+        text: `+${n - 1}`,
+        onclick: toggleExpand,
+      }) : null,
+      moreBtn,
+      aiConfigured ? h("button", {
+        type: "button",
+        class: "in-dga",
+        onclick: () => {
+          if (ctx.shell && typeof ctx.shell.openAI === "function") {
+            ctx.shell.openAI({ inst: instName, prompt: `请结合控制台日志和崩溃报告帮我分析「${instName}」遇到的问题。` });
+          } else {
+            router.go(`/settings/ai`);
+          }
+        },
+      }, h("span", { html: icon("sparkle") }).firstElementChild, document.createTextNode("让 AI 分析")) : null,
+      h("button", {
+        type: "button",
+        class: "in-dgx",
+        "aria-label": "忽略本次提示",
+        "data-tip": "忽略本次提示",
+        html: icon("x"),
+        onclick: () => {
+          diagClosed = true;
+          renderDiag();
+          stickBottom();
+        },
+      }),
+    );
+
+    const listEl = h("div", { class: "in-dgb-list" });
+    findings.forEach((f, idx) => {
+      const fNode = h("div", { class: "in-dgf" },
+        idx > 0 ? h("div", { class: "in-dgf-t" },
+          h("span", { text: f.title || "" }),
+          (f.severity === "warn" || f.warn) ? h("span", { class: "in-dgf-tag", text: "提醒" }) : null,
+        ) : null,
+        h("div", { text: f.summary || "" }),
+        Array.isArray(f.details) && f.details.length
+          ? h("ul", null, ...f.details.map(d => h("li", { text: d })))
+          : null,
+        Array.isArray(f.fixes) && f.fixes.length ? h("div", { class: "in-dgf-fx", text: "修复步骤" }) : null,
+        Array.isArray(f.fixes) && f.fixes.length
+          ? h("ol", null, ...f.fixes.map(d => h("li", { text: d })))
+          : null,
+        Array.isArray(f.evidence) && f.evidence.length
+          ? h("pre", { text: f.evidence.join("\n") })
+          : null,
+      );
+      listEl.appendChild(fNode);
+    });
+
+    const dgb = h("div", { class: "in-dgb" }, listEl);
+    const dgc = h("div", { class: "in-dgc" }, dgb);
+    dg.append(head, dgc);
+    diagSlot.appendChild(dg);
+    diagVScroll = attachVScroll({ wrap: dgb, list: listEl });
+  }
+
+  // ---- 字号与编码浮层 ----
+  function closeCpop({ instant = false } = {}) {
+    if (!cpop) return;
+    const m = cpop;
+    cpop = null;
+    clearTimeout(cpopCloseTimer);
+    if (cpopSeg) { cpopSeg.destroy(); cpopSeg = null; }
+    aaBtn.classList.remove("is-open");
+    aaBtn.setAttribute("aria-expanded", "false");
+    if (instant || reduced()) {
+      m.remove();
+    } else {
+      m.classList.remove("is-enter");
+      m.classList.add("is-leave");
+      cpopCloseTimer = setTimeout(() => m.remove(), ms("--dur-out") || 90);
+    }
+  }
+
+  function openCpop() {
+    if (cpop) { closeCpop(); return; }
+    const stp = createStepper({
+      value: Math.round(fontSize),
+      min: 9,
+      max: 22,
+      step: 1,
+      label: "控制台字号",
+      format: v => `${v} px`,
+      onChange: v => {
+        fontSize = v;
+        writeStorage(FS_KEY, String(v));
+        outEl.style.fontSize = `${v}px`;
+        stickBottom();
+      },
+    });
+    stp.el.classList.add("in-cpop-ctrl");
+
+    cpopSeg = createSeg({
+      options: [
+        { value: "auto", label: "自动" },
+        { value: "utf-8", label: "UTF-8" },
+        { value: "gbk", label: "GBK" },
+      ],
+      value: encoding,
+      label: "控制台编码",
+      onChange: v => {
+        encoding = v;
+        ctx.run(async () => {
+          try {
+            await ctx.api.put(`/api/instances/${encName}/settings`, { consoleEncoding: v });
+            toast("已保存编码设置，对后续输出生效");
+            shell.refresh();
+          } catch (e) {
+            if (isLeft(e)) throw e;
+            toastErr("无法保存编码设置", e);
+          }
+        });
+      },
+    });
+    cpopSeg.el.classList.add("in-cpop-ctrl");
+    cpopSeg.el.setAttribute("data-tip", "保存至当前服务器设置，对后续输出生效；中文乱码时可切换为 GBK");
+
+    cpop = h("div", {
+      class: "in-cpop" + (reduced() ? "" : " is-enter"),
+      role: "dialog",
+      "aria-label": "字号和编码",
+    },
+      h("div", { class: "in-cpop-r" }, h("span", { text: "字号" }), stp.el),
+      h("div", { class: "in-cpop-r" }, h("span", { text: "编码" }), cpopSeg.el),
+    );
+    document.body.appendChild(cpop);
+
+    const k = zoomK();
+    const r = aaBtn.getBoundingClientRect();
+    const w = cpop.offsetWidth || 296;
+    const left = Math.min(Math.max(8, Math.round(r.left / k)), Math.max(8, viewW() - w - 8));
+    cpop.style.left = `${left}px`;
+    cpop.style.top = `${Math.round(r.bottom / k + 6)}px`;
+    aaBtn.classList.add("is-open");
+    aaBtn.setAttribute("aria-expanded", "true");
+    cpopSeg.place(false);
+  }
+
+  aaBtn.addEventListener("click", e => {
+    e.stopPropagation();
+    openCpop();
+  });
+
+  // ---- 自动补全与发命令 ----
+  function computeSugg(val) {
+    if (!val) return [];
+    const words = val.split(/\s+/).filter(Boolean);
+    const trailing = /\s$/.test(val);
+    const first = (words[0] || "").toLowerCase();
+    const lastSpace = val.lastIndexOf(" ");
+    const head = val.slice(0, lastSpace + 1);
+    const token = val.slice(lastSpace + 1).toLowerCase();
+    const matchPlayers = t => onlinePlayers
+      .filter(n => n.toLowerCase().startsWith(t))
+      .slice(0, 8)
+      .map(n => ({ label: n, insert: head + n }));
+
+    if (words.length <= 1 && !trailing) {
+      const p = val.toLowerCase();
+      return COMMON_CMDS
+        .filter(c => c.toLowerCase().startsWith(p) && c.trim().toLowerCase() !== p)
+        .slice(0, 8)
+        .map(c => ({ label: c.trim(), insert: c }));
+    }
+    if (first === "whitelist") {
+      if (words.length === 1 || (words.length === 2 && !trailing)) {
+        return WL_SUB.filter(s => s.startsWith(token)).map(s => ({ label: s, insert: head + s + " " }));
+      }
+      if (words[1] === "add" || words[1] === "remove") return matchPlayers(token);
+      return [];
+    }
+    if (PLAYER_CMDS.has(first)) return matchPlayers(token);
+    return [];
+  }
+
+  function renderSugg() {
+    if (!sugg.length) {
+      sgBox.hidden = true;
+      sgBox.replaceChildren();
+      return;
+    }
+    sgBox.hidden = false;
+    sgBox.replaceChildren(...sugg.map((s, idx) => h("div", {
+      class: "in-si" + (idx === si ? " is-sel" : ""),
+      role: "option",
+      "aria-selected": String(idx === si),
+      text: s.label,
+      onmousedown: e => {
+        e.preventDefault();
+        applySugg(idx);
+      },
+    })));
+  }
+
+  function closeSugg() {
+    sugg = [];
+    si = -1;
+    renderSugg();
+  }
+
+  function updateSugg() {
+    if (cmdInput.disabled) { closeSugg(); return; }
+    sugg = computeSugg(cmdInput.value);
+    si = -1;
+    renderSugg();
+  }
+
+  function applySugg(idx) {
+    const s = sugg[idx];
+    if (!s) return;
+    cmdInput.value = s.insert;
+    cmdInput.focus();
+    updateSugg();
+  }
+
+  async function sendCmd() {
+    if (cmdInput.disabled) return;
+    const v = cmdInput.value.trim();
+    if (!v) return;
+    cmdInput.value = "";
+    closeSugg();
+    if (hist[0] !== v) {
+      hist.unshift(v);
+      if (hist.length > 50) hist.length = 50;
+    }
+    hi = -1;
+    pushLine(`> ${v}`);
+    try {
+      await ctx.api.post(`/api/instances/${encName}/command`, { cmd: v });
+    } catch (e) {
+      if (isLeft(e)) return;
+      toastErr("无法发送命令", e);
+    }
+  }
+
+  cmdInput.addEventListener("input", updateSugg);
+  cmdInput.addEventListener("blur", () => {
+    ctx.timer(() => {
+      if (document.activeElement !== cmdInput) closeSugg();
+    }, 120);
+  });
+  sendBtn.addEventListener("click", () => {
+    ctx.run(sendCmd);
+    cmdInput.focus();
+  });
+
+  ctx.on(document, "click", e => {
+    if (cpop && !cpop.contains(e.target) && !aaBtn.contains(e.target)) closeCpop();
+  });
+
+  ctx.on(document, "keydown", e => {
+    if (e.key === "Escape" && cpop) {
+      closeCpop();
+      return;
+    }
+    const inCin = e.target === cmdInput;
+    if (!inCin) {
+      const typing = e.target instanceof Element && e.target.closest("input, textarea, [contenteditable]");
+      const hasDialog = !!document.querySelector("#dialogs .k-mask:not(.is-leave)");
+      if (!typing && !hasDialog && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "t" || e.key === "T" || e.key === "/") && !cmdInput.disabled) {
+        e.preventDefault();
+        cmdInput.focus();
+      }
+      return;
+    }
+    if (e.isComposing || e.keyCode === 229) return;
+    const open = sugg.length > 0;
+    if (open && e.key === "Tab") { e.preventDefault(); applySugg(si < 0 ? 0 : si); return; }
+    if (open && e.key === "ArrowDown") { e.preventDefault(); si = (si + 1) % sugg.length; renderSugg(); return; }
+    if (open && e.key === "ArrowUp") { e.preventDefault(); si = (si - 1 + sugg.length) % sugg.length; renderSugg(); return; }
+    if (open && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSugg(); return; }
+    if (open && e.key === "Enter" && si >= 0) { e.preventDefault(); applySugg(si); return; }
+    if (e.key === "Enter") { e.preventDefault(); ctx.run(sendCmd); return; }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (hi < hist.length - 1) {
+        if (hi === -1) draft = cmdInput.value;
+        hi++;
+        cmdInput.value = hist[hi];
+      }
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (hi > -1) {
+        hi--;
+        cmdInput.value = hi === -1 ? draft : hist[hi];
+      }
+    }
+  }, true);
+
+  // ---- 数据加载与 SSE ----
+  let ro = null;
+  if (typeof ResizeObserver === "function") {
+    ro = new ResizeObserver(stickBottom);
+    ro.observe(outEl);
+  }
+
+  ctx.stream(`/api/instances/${encName}/console?expand=1`, data => {
+    if (typeof data === "string") pushLine(data);
+    else if (data && typeof data.line === "string") pushLine(data.line);
+  });
+
+  async function loadExtras() {
+    const [dRes, aiRes, plRes] = await Promise.all([
+      ctx.api.get(`/api/instances/${encName}/diag`).catch(e => { if (isLeft(e)) throw e; return null; }),
+      ctx.api.get("/api/ai/settings").catch(e => { if (isLeft(e)) throw e; return null; }),
+      inst && inst.kind !== "proxy"
+        ? ctx.api.get(`/api/instances/${encName}/players`).catch(e => { if (isLeft(e)) throw e; return null; })
+        : Promise.resolve(null),
+    ]);
+    aiConfigured = !!(aiRes && aiRes.configured);
+    if (plRes && Array.isArray(plRes.online)) {
+      onlinePlayers = plRes.online.map(p => (typeof p === "string" ? p : p && p.name)).filter(Boolean);
+    }
+    if (dRes) {
+      diagData = dRes;
+      renderDiag();
+    }
+  }
+  ctx.run(loadExtras);
+
+  return {
+    onInstUpdate(nextInst, nextLocal) {
+      const prevStatus = inst ? inst.status : "";
+      const prevErr = inst ? inst.lastStartError : "";
+      inst = nextInst;
+      local = nextLocal;
+      if (inst && inst.consoleEncoding && !cpop) encoding = inst.consoleEncoding;
+      syncLocalButtons();
+      syncStoppedState();
+      if ((inst && inst.status) !== prevStatus || (inst && inst.lastStartError) !== prevErr) {
+        diagClosed = false;
+        ctx.run(loadExtras);
+      }
+    },
+    destroy() {
+      closeCpop({ instant: true });
+      if (ro) ro.disconnect();
+      if (diagVScroll) diagVScroll.destroy();
+      vscroll.destroy();
+      searchField.destroy();
+    },
+  };
+}
