@@ -30,6 +30,8 @@ var LANListening bool
 
 type Config struct {
 	Source             string `json:"source"`                       // auto | mirror | official
+	ModSource          string `json:"modSource,omitempty"`          // auto | mirror | official（模组与插件下载线路，默认 auto）
+	UpdateSource       string `json:"updateSource,omitempty"`       // auto | site | github（软件更新线路，默认 auto）
 	CFApiKey           string `json:"cfApiKey,omitempty"`           // 旧版明文 CurseForge API Key：启动时加密挪进 secrets.json 后清空，只有迁移失败时才留着（读写走 CFKey / SetCFKey）
 	WebhookURL         string `json:"webhookUrl,omitempty"`         // 事件推送地址（选填）
 	UpdateRepo         string `json:"updateRepo,omitempty"`         // GitHub 更新仓库，如 user/MineDeck
@@ -213,6 +215,12 @@ func UpdateConfig(mutate func(*Config) error) (Config, error) {
 	}
 	if c.Source != "mirror" && c.Source != "official" {
 		c.Source = "auto"
+	}
+	if c.ModSource != "" && c.ModSource != "auto" && c.ModSource != "mirror" && c.ModSource != "official" {
+		c.ModSource = "auto"
+	}
+	if c.UpdateSource != "" && c.UpdateSource != "auto" && c.UpdateSource != "site" && c.UpdateSource != "github" {
+		c.UpdateSource = "auto"
 	}
 	// 默认存放根被改掉（含恢复默认）时旧根并入 Roots：其中的实例重启后仍被扫描，原地可用
 	if c.ServersDir != cfg.ServersDir {

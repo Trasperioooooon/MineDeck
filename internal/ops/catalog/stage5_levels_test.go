@@ -10,6 +10,11 @@ func init() {
 			"java.check",
 			"java.redownload",
 			"ai.readfiles.set",
+			"app.trustedhost.remove",
+			"app.cache.get",
+			"app.cache.clean",
+			"app.update.status",
+			"app.update.download",
 		},
 	})
 }

@@ -36,7 +36,7 @@ import (
 var modpackHTTP = func() *http.Client { return dl.GuardedClient(knownDownloadHost) }
 
 func knownDownloadHost(host string) bool {
-	if modpack.IsAllowedHost(host, nil) {
+	if modpack.IsAllowedHost(host, nil) || app.IsModrinthCDNHost(host) {
 		return true
 	}
 	for _, suf := range []string{".githubusercontent.com", ".forgecdn.net", ".modrinth.com"} {
@@ -45,6 +45,21 @@ func knownDownloadHost(host string) bool {
 		}
 	}
 	return false
+}
+
+func expandModpackURLs(urls []string) []string {
+	out := make([]string, 0, len(urls)*2)
+	seen := make(map[string]struct{}, len(urls)*2)
+	for _, raw := range urls {
+		for _, cand := range app.ModrinthCDNURLs(raw) {
+			if _, ok := seen[cand]; ok {
+				continue
+			}
+			seen[cand] = struct{}{}
+			out = append(out, cand)
+		}
+	}
+	return out
 }
 
 // ImportModpackAsync 从解析好的整合包创建实例（核心/版本/加载器由整合包决定）。
@@ -234,7 +249,7 @@ func (m *Manager) applyModpack(ctx context.Context, t *tasks.Task, pack *modpack
 			defer wg.Done()
 			defer func() { <-sem }()
 			dest := filepath.Join(dir, filepath.FromSlash(f.Path))
-			if err := dl.Fetch(ctx, dl.Request{URLs: f.URLs, Dest: dest, SHA1: f.SHA1, Client: client}, nil); err != nil {
+			if err := dl.Fetch(ctx, dl.Request{URLs: expandModpackURLs(f.URLs), Dest: dest, SHA1: f.SHA1, Client: client}, nil); err != nil {
 				if errors.Is(err, dl.ErrVerify) {
 					_ = os.Remove(dest + ".part")
 					job.add(pendingJob{

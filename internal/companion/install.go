@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
 	companionjar "minedeck/internal/companion/jar"
 	"minedeck/internal/diskguard"
@@ -591,9 +592,19 @@ func (s *Service) pickFallback(ctx context.Context, d companionjar.Dependency) (
 	}
 	lj, _ := json.Marshal(r.Loaders)
 	gj, _ := json.Marshal(r.GameVersions)
-	u := fmt.Sprintf("%s/project/%s/version?loaders=%s&game_versions=%s", strings.TrimRight(s.api(), "/"), url.PathEscape(r.ProjectID),
+	sub := fmt.Sprintf("/project/%s/version?loaders=%s&game_versions=%s", url.PathEscape(r.ProjectID),
 		url.QueryEscape(string(lj)), url.QueryEscape(string(gj)))
-	body, err := s.get(ctx, u, 8<<20)
+	apiURLs := []string{strings.TrimRight(s.api(), "/") + sub}
+	if s.d.API == "" && s.d.HTTP == nil {
+		apiURLs = app.ModrinthAPIURLs(sub)
+	}
+	var body []byte
+	for _, u := range apiURLs {
+		body, err = s.get(ctx, u, 8<<20)
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
 		return mrVersion{}, mrFile{}, err
 	}
@@ -625,7 +636,7 @@ func (s *Service) pickFallback(ctx context.Context, d companionjar.Dependency) (
 		}
 	}
 	fu, err := url.Parse(f.URL)
-	if err != nil || fu.Scheme != "https" || fu.Hostname() != "cdn.modrinth.com" || !jarNameRe.MatchString(filepath.Base(f.Filename)) ||
+	if err != nil || fu.Scheme != "https" || !app.IsModrinthCDNHost(fu.Hostname()) || !jarNameRe.MatchString(filepath.Base(f.Filename)) ||
 		len(f.Hashes.SHA512) != 128 || f.Size <= 0 {
 		return mrVersion{}, mrFile{}, fmt.Errorf("Modrinth 给的 %s 的文件信息不对（地址、文件名、大小或 sha512）", best.VersionNumber)
 	}
@@ -707,15 +718,26 @@ func (s *Service) download(ctx context.Context, u string, size int64, sum string
 	if size <= 0 || size > 256<<20 {
 		return nil, fmt.Errorf("文件大小不对：%d", size)
 	}
-	b, err := s.get(ctx, u, size)
-	if err != nil {
-		return nil, err
+	urls := []string{u}
+	if s.d.API == "" && s.d.HTTP == nil {
+		urls = app.ModrinthCDNURLs(u)
 	}
-	if int64(len(b)) != size {
-		return nil, fmt.Errorf("下载的文件大小是 %d 字节，应为 %d（可能没下完，或者被网络改过）", len(b), size)
+	var lastErr error
+	for _, cand := range urls {
+		b, err := s.get(ctx, cand, size)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if int64(len(b)) != size {
+			lastErr = fmt.Errorf("下载的文件大小是 %d 字节，应为 %d（可能没下完，或者被网络改过）", len(b), size)
+			continue
+		}
+		if !strings.EqualFold(sha512Hex(b), sum) {
+			lastErr = errors.New("下载的文件校验对不上（可能被网络改过），没有安装。")
+			continue
+		}
+		return b, nil
 	}
-	if !strings.EqualFold(sha512Hex(b), sum) {
-		return nil, errors.New("下载的文件校验对不上（可能被网络改过），没有安装。")
-	}
-	return b, nil
+	return nil, lastErr
 }

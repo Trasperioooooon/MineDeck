@@ -447,10 +447,16 @@ func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPat
 		if err := inst.FetchArtifact(ctx, t, art, "forge", dir, art.FileName); err != nil {
 			return "", "", err
 		}
-		// 传统 Forge（<=1.16.5）安装器要直连 Mojang 下原版服务端：预放置让它校验后跳过
+		// 传统 Forge（<=1.16.5）和现代 Forge（>=1.17）安装器都会直连 Mojang 下原版服务端：预放置让它校验后跳过
 		if newer117, err := mcsrc.NewerOrEqual(ctx, mc, "1.17"); err == nil && !newer117 {
 			t.Logf("预放置原版服务端（加速安装器）")
 			if err := inst.FetchArtifact(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+mc, dir, "minecraft_server."+mc+".jar"); err != nil {
+				return "", "", err
+			}
+		} else {
+			t.Logf("预放置原版服务端（加速安装器）")
+			preDest := inst.ForgeVanillaRelPath(filepath.Join(dir, art.FileName), mc)
+			if err := inst.FetchArtifact(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+mc, dir, preDest); err != nil {
 				return "", "", err
 			}
 		}

@@ -48,6 +48,8 @@ func RedownloadPortable(ctx context.Context, major int, beforeSwap func(dir stri
 	}
 	ensureMu.Lock()
 	defer ensureMu.Unlock()
+	activeDownloads.Add(1)
+	defer activeDownloads.Add(-1)
 
 	if Removing(major) {
 		return fmt.Errorf("Java %d 正在卸载，请稍后再试", major)

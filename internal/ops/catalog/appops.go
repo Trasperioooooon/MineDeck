@@ -83,7 +83,9 @@ func localIPs() []string {
 // configPatch 修改全局配置的参数：只更新传了的键（指针为 nil 表示没传）。
 type configPatch struct {
 	Source             *string `json:"source"`
-	CFApiKey           *string `json:"cfApiKey"` // 只写：DPAPI 加密存进 secrets.json；空串清除
+	ModSource          *string `json:"modSource"`    // auto | mirror | official（模组与插件下载线路）
+	UpdateSource       *string `json:"updateSource"` // auto | site | github（软件更新线路）
+	CFApiKey           *string `json:"cfApiKey"`     // 只写：DPAPI 加密存进 secrets.json；空串清除
 	WebhookURL         *string `json:"webhookUrl"`
 	UpdateRepo         *string `json:"updateRepo"`
 	CheckUpdateOnStart *bool   `json:"checkUpdateOnStart"`
@@ -168,6 +170,8 @@ func (c *cat) appOps() {
 		Desc: "只更新传了的键。存放目录、备份目录只能在本机改。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"source":             ops.String("下载源：auto（国内镜像优先）、mirror（只用国内镜像）、official（只用官方源）"),
+			"modSource":          ops.String("模组与插件下载线路：auto（国内镜像优先）、mirror（只用 MCIM 镜像）、official（只用 Modrinth 官方）").OneOf("", "auto", "mirror", "official"),
+			"updateSource":       ops.String("软件更新线路：auto（官网与 GitHub 均检查）、site（仅官网）、github（仅 GitHub）").OneOf("", "auto", "site", "github"),
 			"cfApiKey":           ops.String("CurseForge API Key（只写不读；空串清除）"),
 			"webhookUrl":         ops.String("事件推送地址，以 http(s):// 开头；空串关闭"),
 			"updateRepo":         ops.String("检查更新用的 GitHub 仓库，如 user/MineDeck"),
@@ -258,6 +262,12 @@ func (c *cat) appOps() {
 			if _, err := app.UpdateConfig(func(c *app.Config) error {
 				if body.Source != nil {
 					c.Source = *body.Source
+				}
+				if body.ModSource != nil {
+					c.ModSource = *body.ModSource
+				}
+				if body.UpdateSource != nil {
+					c.UpdateSource = *body.UpdateSource
 				}
 				if body.WebhookURL != nil {
 					u := strings.TrimSpace(*body.WebhookURL)
@@ -369,8 +379,9 @@ func (c *cat) appOps() {
 					return nil, ops.Errorf(500, "设置开机自启失败: %w", err)
 				}
 			}
-			if body.UpdateChannel != nil || body.UpdateRepo != nil {
+			if body.UpdateChannel != nil || body.UpdateRepo != nil || body.UpdateSource != nil {
 				update.ClearStartupUpdate()
+				update.ResetDownload()
 			}
 			return publicConfig(caller), nil
 		},
@@ -400,30 +411,58 @@ func (c *cat) appOps() {
 			if err != nil {
 				return nil, ops.Wrap(502, err)
 			}
-			update.ClearStartupUpdate()
+			if has {
+				update.SetStartupUpdate(rel)
+			} else {
+				update.ClearStartupUpdate()
+			}
 			return checkResult(app.Version, rel, has), nil
 		},
 	})
 
 	c.reg.Register(&ops.Op{
 		Name: "app.update.apply", Title: "更新并重启 MineDeck", Level: ops.HumanOnly,
-		Desc: "下载新版本、校验后替换程序并重启。所有服务器都停止后才能更新。",
-		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
+		Desc: "安装已下载的新版本（若未提前下载则直接下载）、校验后替换程序并重启。传 stopRunning=true 时会先优雅停止运行中的服务器。",
+		Params: ops.Object(map[string]*ops.Schema{
+			"stopRunning": ops.Boolean("有运行中的服务器时是否先优雅停止后再更新并重启"),
+		}),
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			var p struct {
+				StopRunning bool `json:"stopRunning"`
+			}
+			if len(a) > 0 {
+				var err error
+				p, err = bind[struct {
+					StopRunning bool `json:"stopRunning"`
+				}](a)
+				if err != nil {
+					return nil, err
+				}
+			}
 			// 防止换血期间新旧进程并发管理同一存档
+			runningName := ""
 			for _, i := range c.Mgr.List() {
 				if i.Status() != "stopped" {
-					return nil, fmt.Errorf("服务器「%s」仍在运行，请先停止所有服务器再更新", i.Name)
+					runningName = i.Name
+					break
+				}
+			}
+			if runningName != "" {
+				if !p.StopRunning {
+					return nil, fmt.Errorf("服务器「%s」仍在运行，请先停止所有服务器再更新", runningName)
+				}
+				c.Mgr.ShutdownAll(40 * time.Second)
+				for _, i := range c.Mgr.List() {
+					if i.Status() != "stopped" {
+						return nil, fmt.Errorf("服务器「%s」未能及时停止，已取消更新", i.Name)
+					}
 				}
 			}
 			ctx := context.Background() // 独立于请求生命周期
-			rel, has, err := update.Check(ctx, app.GetConfig().UpdateRepo)
-			if err != nil {
-				return nil, ops.Wrap(502, err)
-			}
-			if !has {
-				return nil, fmt.Errorf("已是最新版本")
-			}
-			if err := update.Apply(ctx, rel); err != nil {
+			if err := update.ApplyReady(ctx, app.GetConfig().UpdateRepo); err != nil {
+				if err.Error() == "已是最新版本" {
+					return nil, err
+				}
 				return nil, ops.Wrap(502, err)
 			}
 			if c.Shutdown != nil {
