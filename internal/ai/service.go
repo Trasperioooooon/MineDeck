@@ -1003,6 +1003,23 @@ func (s *Service) modelPrice(st Settings, p Preset) *ModelPrice {
 	return mp
 }
 
+// SupportsVision 当前模型是否支持图片输入：只在公开价格数据里查得到且明确标了 supports_vision=false 时返回 false；
+// 自定义服务商、本机模型、刚出的新模型或还没取到价格数据时默认当作支持（真不支持由服务商报错兜底）。
+func (s *Service) SupportsVision() bool {
+	st := s.snapshot()
+	if st.Preset == "" || st.Model == "" || s.prices == nil {
+		return true
+	}
+	p, ok := PresetByID(st.Preset)
+	if !ok {
+		return true
+	}
+	if pr, found := s.prices.Lookup(p.litellm, st.Model); found && pr.Vision != nil && !*pr.Vision {
+		return false
+	}
+	return true
+}
+
 // ---------- 模型列表、测试连接 ----------
 
 // ModelsRequest 取模型列表：可以用设置页里还没保存的服务商和地址。Key 不传时，只有服务商没换、地址还是同一个网站

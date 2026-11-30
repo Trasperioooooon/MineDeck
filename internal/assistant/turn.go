@@ -85,7 +85,7 @@ func (s *Service) publishState(sess *Session) {
 	v := s.viewLocked(sess)
 	sess.mu.Unlock()
 	sess.hub.publish(event{"type": "state", "busy": v.Busy, "waiting": v.Waiting, "needReply": v.NeedReply, "stale": v.Stale,
-		"long": v.Long, "attach": v.Attach, "title": v.Title, "quota": v.Quota})
+		"long": v.Long, "attach": v.Attach, "title": v.Title, "vision": v.Vision, "quota": v.Quota})
 }
 
 // Subscribe 订阅会话的事件：先给一份完整的会话，之后是增量。cancel 取消订阅。
@@ -108,6 +108,11 @@ func (s *Service) Subscribe(who ops.Caller, id string) (*View, <-chan []byte, fu
 // Send 用户发一条消息，在后台开始这一轮（结果经事件推给界面）。attach 为 true 时附上之前预览过的排错资料。
 // 有确认卡片还没处理时，没处理的提案作废（「用户没有处理就发了新消息」），结果一起交还给 AI。
 func (s *Service) Send(who ops.Caller, id, text string, attach bool) error {
+	return s.SendWithFiles(who, id, text, attach, nil)
+}
+
+// SendWithFiles 发消息并可附带图片、文本或 .log.gz 附件（B6-01、B6-02）。
+func (s *Service) SendWithFiles(who ops.Caller, id, text string, attach bool, uploads []UploadFile) error {
 	sess, err := s.get(who, id)
 	if err != nil {
 		return err
@@ -115,6 +120,10 @@ func (s *Service) Send(who ops.Caller, id, text string, attach bool) error {
 	text = strings.TrimSpace(text)
 	if utf8.RuneCountInString(text) > 20000 {
 		return ops.Errorf(400, "消息太长了（最多 2 万字）")
+	}
+	prep, err := s.prepareFiles(uploads)
+	if err != nil {
+		return err
 	}
 	sess.mu.Lock()
 	var pack string
@@ -124,15 +133,29 @@ func (s *Service) Send(who ops.Caller, id, text string, attach bool) error {
 			return ops.Errorf(409, "排错资料已经过期，请重新点「让 AI 分析」生成预览")
 		}
 		pack = sess.attach.text
-		if text == "" {
+		if text == "" && len(prep.items) == 0 {
 			text = "请帮我分析这台服务器的问题。"
 		}
 	}
 	sess.mu.Unlock()
-	if text == "" {
+	if text == "" && len(prep.items) == 0 {
 		return ops.Errorf(400, "消息是空的")
 	}
-	return s.start(who, sess, func(ctx context.Context) bool { return s.addUser(sess, text, pack) })
+	// B6-02：带附件或排错资料时，发送前按估算 token 对照今日剩余额度，超了直接拦下
+	if len(prep.items) > 0 || pack != "" {
+		q := s.quota()
+		if q.Limit > 0 && q.Used < q.Limit {
+			est := estimateTokens(text) + estimateTokens(pack) + len(prep.images)*imageTokenFallback
+			for _, blk := range prep.textBlocks {
+				est += estimateTokens(blk)
+			}
+			rem := q.Limit - q.Used
+			if int64(est) > rem {
+				return ops.Errorf(429, "本次内容预计约 %d token，超出今日剩余额度（%d token）", est, rem)
+			}
+		}
+	}
+	return s.start(who, sess, func(ctx context.Context) bool { return s.addUser(sess, text, pack, prep) })
 }
 
 // Continue 上一次回复没完成（停止、出错、空回复），或者确认卡片都处理完了：接着让 AI 回复。
@@ -298,15 +321,24 @@ func orderedResults(w *Wait) []ai.ToolResult {
 	return out
 }
 
-// addUser 追加用户的话：脱敏后发给 AI（附上排错资料的话一起）；界面上显示原话。
-func (s *Service) addUser(sess *Session, text, pack string) bool {
-	masked := s.redact.Text(text)
-	sent := masked
-	if pack != "" {
-		sent += "\n\n" + pack
+// addUser 追加用户的话：脱敏后发给 AI（附上排错资料和文本/图片附件）；界面上显示原话和附件卡片。
+func (s *Service) addUser(sess *Session, text, pack string, prep *preparedFiles) bool {
+	if prep == nil {
+		prep = &preparedFiles{}
 	}
+	masked := s.redact.Text(text)
+	var parts []string
+	if masked != "" {
+		parts = append(parts, masked)
+	}
+	if pack != "" {
+		parts = append(parts, pack)
+	}
+	parts = append(parts, prep.textBlocks...)
+	sent := strings.Join(parts, "\n\n")
+
 	sess.mu.Lock()
-	if err := sess.conv.AddUser(sent); err != nil {
+	if err := sess.conv.AddUserMessage(sent, prep.images); err != nil {
 		s.noticeLocked(sess, "error", "发不出去："+err.Error())
 		sess.mu.Unlock()
 		return false
@@ -316,13 +348,20 @@ func (s *Service) addUser(sess *Session, text, pack string) bool {
 	if sent != text {
 		it.Sent = sent
 	}
-	it.Masked = masked != text
+	it.Masked = (masked != text) || prep.anyMasked
+	if len(prep.items) > 0 {
+		it.Files = prep.items
+	}
 	if pack != "" {
 		it.Attach = utf8.RuneCountInString(pack)
 		sess.attach = nil
 	}
 	if sess.Title == "新会话" || strings.HasPrefix(sess.Title, "新会话 · ") {
-		sess.Title = title(text, sess.Inst, pack != "")
+		fallbackName := ""
+		if len(prep.items) > 0 {
+			fallbackName = prep.items[0].Name
+		}
+		sess.Title = title(text, sess.Inst, pack != "", fallbackName)
 	}
 	_ = s.saveLocked(sess)
 	sess.mu.Unlock()
@@ -330,11 +369,14 @@ func (s *Service) addUser(sess *Session, text, pack string) bool {
 	return true
 }
 
-func title(text, inst string, analyze bool) string {
+func title(text, inst string, analyze bool, firstFile string) string {
 	if analyze && inst != "" {
 		return "分析「" + inst + "」的问题"
 	}
 	t := strings.Join(strings.Fields(text), " ")
+	if t == "" && firstFile != "" {
+		t = firstFile
+	}
 	if r := []rune(t); len(r) > 30 {
 		t = string(r[:30]) + "…"
 	}

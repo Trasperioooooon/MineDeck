@@ -278,12 +278,12 @@ AI 是可选功能。没配置时（`enabled` 为 false）MineDeck 不连接任�
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/assistant` | 状态：`enabled`（AI 配好了）、`allowed`（这个请求能用助手）、`local`、`lan`（「局域网可用 AI 助手」开关）、`missing`、`preset`、`model`、`quota {used, limit}`（助手今天的用量和每日额度，单位 token，`limit` 为 0 表示不限） |
+| GET | `/api/assistant` | 状态：`enabled`（AI 配好了）、`allowed`（这个请求能用助手）、`local`、`lan`（「局域网可用 AI 助手」开关）、`missing`、`preset`、`model`、`vision`（当前模型是否支持图片输入：仅在公开价格数据里查到且明确标了 `supports_vision: false` 时为 false，其余默认 true）、`quota {used, limit}`（助手今天的用量和每日额度，单位 token，`limit` 为 0 表示不限） |
 | GET | `/api/assistant/sessions` | 会话列表，最近动过的在前：`[{id, title, inst, updated, origin: local/lan, actor, busy?, waiting?}]` |
 | POST | `/api/assistant/sessions` | 开新会话 `{inst}`（可以不关联实例），返回会话。系统提示和工具清单此时定下，之后不变 |
 | DELETE | `/api/assistant/sessions` | 清空：本机清空全部，局域网只清空局域网开的。返回 `{deleted}` |
-| GET / DELETE | `/api/assistant/sessions/{id}` | 取会话 / 删掉（正在进行的回复停掉，没处理的提案作废） |
-| POST | `/api/assistant/sessions/{id}/messages` | 发消息 `{text, attach}`：在后台开始回复，立刻返回，结果经事件推送。<br>• `attach` 为 true 时附上之前预览过的排错资料（30 分钟内有效，过期返回 409）；只附资料时 `text` 可以空。<br>• 正在回复时返回 409，额度用完返回 429，消息超过 2 万字返回 400。<br>• 有确认卡片没处理就发新消息时，没处理的提案作废，结果一起交还给 AI |
+| GET / PATCH / PUT / DELETE | `/api/assistant/sessions/{id}` | 取会话 / 改标题（`{title}`，1–60 字，通过 SSE `state` 推送新标题，局域网仅可改局域网会话）/ 删掉（正在进行的回复停掉，没处理的提案作废） |
+| POST | `/api/assistant/sessions/{id}/messages` | 发消息，支持 JSON `{text, attach}` 或 `multipart/form-data`（字段 `text`、`attach`、`thumbs` 可选缩略图 JSON 映射、`file_0`…`file_5` 或 `files`，单次最多 6 个附件）：在后台开始回复，立刻返回，结果经事件推送。<br>• `attach` 为 true 时附上之前预览过的排错资料（30 分钟内有效，过期返回 409）；只附资料或只附附件时 `text` 可以空（首条无文字消息的自动标题取首个附件名）。<br>• 图片收 PNG / JPG / WebP / GIF（单张 ≤ 10 MB），发给服务商前按长边 ≤ 1568 缩放、原样发送不脱敏；会话记录里仅保留小缩略图（`files[].thumb`）。模型 `vision` 为 false 时拒收图片（400）。<br>• 文本收 `txt / log / json / json5 / toml / yml / yaml / properties / cfg / conf / ini / md / csv / xml`（单个 ≤ 5 MB），以及 Minecraft 归档日志 `.log.gz`（流式解压并计数，解压后超过 5 MB 立刻中止）；每个最多发 2 万字（`log`、`txt`、`.log.gz` 留末尾，其余留开头），经 `Redactor.Text` 脱敏并套数据边界。其它压缩包、可执行文件、jar、PDF 返回 400。<br>• 正在回复时返回 409，额度用完或带附件/排错资料估算 token 超出今日剩余额度返回 429，消息超过 2 万字返回 400。<br>• 有确认卡片没处理就发新消息时，没处理的提案作废，结果一起交还给 AI |
 | POST | `/api/assistant/sessions/{id}/context` | 生成发送预览（「让 AI 分析」）：按关联的实例打包排错资料（实例信息、本地规则的结论、本次启动以来精简过的控制台、本次启动之后的崩溃报告和 hs_err 摘要、相关模组，约 2 万 token 以内），脱敏后返回 `{lead, text, chars, tokens}`。`lead` 是默认的提问，`text` 是将要发送的全文。会话没关联实例时返回 400 |
 | POST | `/api/assistant/sessions/{id}/stop` | 停止正在进行的回复（已经执行的工具不撤回） |
 | POST | `/api/assistant/sessions/{id}/continue` | 上次的回复没完成（停止、出错、空回复），或者确认卡片都处理完了：接着回复。没有要继续的返回 409 |
@@ -292,8 +292,9 @@ AI 是可选功能。没配置时（`enabled` 为 false）MineDeck 不连接任�
 | PUT | `/api/ai/assistant` | 「局域网可用 AI 助手」开关 `{lan}`，返回同 `GET /api/ai/settings`。**仅本机**，仅人工 |
 | PUT | `/api/ai/read-files` | 「读取本机其他文件」权限档位 `{mode}`（`ask` 每次询问［默认］ / `always` 总是允许 / `never` 不允许；操作 `ai.readfiles.set`），返回同 `GET /api/ai/settings`（含 `readFiles` 字段）。**仅本机**，仅人工 |
 
-- **会话**：`{id, title, inst, created, updated, origin, actor, model, preset, items[], busy, waiting, needReply, stale?, long?, attach?, quota}`。`waiting` 表示有确认卡片在等；`stale` 不为空表示 AI 设置改过（换了服务商、协议或地址，或者 Claude 换了模型），这个会话不能接着用；`long` 表示会话很长了，建议开新会话；`attach` 是打包好、等着发送的排错资料的字数。`GET /api/ai/settings` 多了 `lanAssistant` 字段。
-- **会话里的一条**（`items[]`）：`{id, kind: user/assistant/notice, t, text, attach?, masked?, withdrawn?, tools?, usage?, cost?, model?, partial?, level?}`。
+- **会话**：`{id, title, inst, created, updated, origin, actor, model, preset, items[], busy, waiting, needReply, stale?, long?, attach?, vision, quota}`。`waiting` 表示有确认卡片在等；`stale` 不为空表示 AI 设置改过（换了服务商、协议或地址，或者 Claude 换了模型），这个会话不能接着用；`long` 表示会话很长了，建议开新会话；`attach` 是打包好、等着发送的排错资料的字数；`vision` 表示当前模型是否支持图片输入。`GET /api/ai/settings` 多了 `lanAssistant` 字段。
+- **会话里的一条**（`items[]`）：`{id, kind: user/assistant/notice, t, text, attach?, files?, masked?, withdrawn?, tools?, usage?, cost?, model?, partial?, level?}`。
+  - `files[]`：用户附带的文件元数据 `[{name, kind: image/text, size, note?, masked?, thumb?}]`（图片只存不超过 96×96 的缩略图 data URL，不含原图）。
   - `masked`：用户的话里的隐私信息发送前被替换了。`withdrawn`：这句没得到回复，已从对话里撤回。
   - `partial`：回复没说完就停了（不在历史里）。`notice` 是提示（已停止、请求失败、空回复等），`level` 为 info / warn / error。
   - `tools[]`：`{id, name, op, title, level: R/W/D, args, status, error?, proposal?}`。`status` 是 running、done、error、skipped、pending（等确认）、confirmed、failed、rejected、expired、invalid、canceled（没处理就发了新消息）。`proposal` 是确认卡片要显示的内容，处理完后多了 `outcome`、`reason`、`by`、`error`。

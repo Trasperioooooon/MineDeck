@@ -80,7 +80,7 @@ func (s *Service) pack(ctx context.Context, c ops.Caller, inst string) (string, 
 		build = " " + i.Build
 	}
 	fmt.Fprintf(&b, "名称：%s；核心：%s%s（Minecraft %s）；状态：%s\n", i.Name, i.Core, build, i.MC, i.Status)
-	src := map[string]string{"portable": "MineDeck 便携版", "local": "本机安装的"}[i.JavaSource]
+	src := map[string]string{"portable": "MineDeck 下载的 Java", "local": "本机安装的"}[i.JavaSource]
 	fmt.Fprintf(&b, "Java：%d（%s）；内存：最大 %d MB、最小 %d MB；本机内存 %d MB，可用 %d MB\n", i.JavaMajor, src, i.XmxMB, i.XmsMB, app.Ram, app.Avail)
 	if len(i.ExtraJVM) > 0 {
 		fmt.Fprintf(&b, "JVM 参数：%s\n", strings.Join(i.ExtraJVM, " "))

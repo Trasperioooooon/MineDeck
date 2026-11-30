@@ -2,6 +2,8 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { render, parts, maxInput } = require("./md.js");
 
 const has = (html, s) => assert.ok(html.includes(s), `缺少 ${s}\n${html}`);
@@ -361,4 +363,24 @@ test("整段输入先限长，继续增长的尾部不会增加解析内容或�
   const emoji = render("a".repeat(maxInput - 1) + "😀" + "tail");
   assert.ok(!/[\uD800-\uDFFF]/.test(emoji), "不能留下半个代理对");
   lacks(render("a".repeat(maxInput)), "已省略后面的显示");
+});
+
+test("新界面 next/js/lib/md.js 与旧版 ui/md.js 行为逐字一致（前端结构第十节）", async () => {
+  const nextMd = await import(pathToFileURL(path.join(__dirname, "next/js/lib/md.js")).href);
+  assert.equal(nextMd.maxInput, maxInput);
+  const samples = [
+    "",
+    "<script>alert(1)</script>\n![x](https://evil.test/a.png)\n[ok](https://ex.com/a)\n[no](javascript:alert(1))",
+    "# 一\n## 二\n**粗** *斜* _斜二_ __不是粗__ ~~删~~\n*x **y** z* 和 *.jar 与 server_properties_file",
+    "前面\n```js\nconst a = 1\n```\n~~~py\nprint(1)\n~~~\n> 引用 & <x>\n> > 嵌套\n后面\n```sh\necho hi",
+    "| 左 | 中 | 右 |\n| :--- | :---: | ---: |\n| `a|b` | c\\|d | e |",
+    "- 甲\n还是甲\n- [ ] 待办\n- [x] 完成\n- 乙\n  ```\n  code\n  ```\n  尾",
+    "[**x** ~~y~~](https://ex.com/a__b)\n[](https://x.y/a_b_c?d=1&e=*2*)",
+    "x\u00010\u0001y **粗**",
+    "a".repeat(maxInput + 100),
+  ];
+  for (const s of samples) {
+    assert.deepEqual(nextMd.parts(s), parts(s), `parts 输出不一致：${s.slice(0, 40)}`);
+    assert.equal(nextMd.render(s), render(s), `render 输出不一致：${s.slice(0, 40)}`);
+  }
 });
