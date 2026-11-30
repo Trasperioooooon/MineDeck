@@ -1,0 +1,154 @@
+// C8 跨页部件测试：parts/net-panel.js（局域网/虚拟局域网/自建 frps、OpenFrp 授权与节点面板、樱花密钥与公开招人、代理端与局域网只读态）
+"use strict";
+
+const HARNESS = `<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-theme-pref="dark" data-scheme="craft" data-accent="auto">
+<head><meta charset="utf-8"><title>net-panel 夹具</title>
+<link rel="stylesheet" href="../themes.css">
+<link rel="stylesheet" href="styles/tokens.css">
+<link rel="stylesheet" href="styles/base.css">
+<link rel="stylesheet" href="styles/kit.css">
+<link rel="stylesheet" href="styles/shell.css">
+<link rel="stylesheet" href="styles/parts/net-panel.css">
+</head><body>
+<header class="tb" id="titlebar"></header>
+<main class="pages" id="pages"><section class="pg" id="root" style="padding:20px;height:540px;max-width:1040px;display:flex;flex-direction:column"></section></main>
+<div id="dialogs"></div><div id="menus"></div><div id="toasts" aria-live="polite"></div><div id="tips"></div>
+<script type="module">
+import { api } from "./js/core/api.js";
+import { installHold } from "./js/kit/hold.js";
+import { installTip } from "./js/kit/tip.js";
+import { createNetPanel } from "./js/parts/net-panel.js";
+installTip();
+installHold();
+
+const root = document.getElementById("root");
+const appInfo = await api.get("/api/app");
+const cfg = appInfo.config || {};
+const frps = cfg.frpsAddr ? { addr: cfg.frpsAddr, port: cfg.frpsPort || 7000, tokenSet: !!cfg.frpsTokenSet } : null;
+const panel = createNetPanel({
+  port: 25565,
+  local: appInfo.local !== false,
+  lanIps: appInfo.lanIps || [],
+  vlans: appInfo.vlans || [],
+  frps,
+});
+root.appendChild(panel.el);
+window.NP = { panel, appInfo };
+</script></body></html>`;
+
+async function openHarness(t, { theme = "dark", host = true } = {}) {
+  const page = await t.open("#/", {
+    theme,
+    host,
+    path: "/next/parts-net-panel.html",
+    setup: async ctx => {
+      await ctx.route("**/next/parts-net-panel.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+    },
+  });
+  await page.waitForFunction(() => !!window.NP);
+  return page;
+}
+
+module.exports = {
+  "局域网与自建 frps：VLAN 检测刷新、局域网广播开关、frps 端口校验与代理端锁定": async t => {
+    await t.state({ stage3: { lanIps: ["192.168.1.23"], vlans: [], frps: { addr: "frp.example.com", port: 7000, tokenSet: true } } });
+    const page = await openHarness(t);
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight);
+    t.ok(!overflow, "1280x800 下不应出现竖向滚动条");
+
+    // 初始无虚拟局域网时显示左下提示；后端出现 Radmin + ZeroTier 后点刷新即刻出现
+    t.ok(await page.evaluate(() => !document.querySelector(".np-vnone").classList.contains("is-gone")), "未检测到 VLAN 时提示可见");
+    await t.state({ stage3: { vlans: [{ name: "Radmin VPN", ip: "26.18.4.77" }, { name: "ZeroTier", ip: "10.147.20.3" }] } });
+    await page.click('.np-vlh button[aria-label="重新检测"]');
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".np-netrow").length === 2), "刷新后应列出 2 条虚拟局域网地址");
+    t.ok(await page.evaluate(() => document.querySelector(".np-vnone").classList.contains("is-gone")), "检测到 VLAN 后空提示应隐去");
+
+    // 开启自建 frps，填非法公网端口被 validate() 拦截，填合法 30000 拼出公网地址
+    await page.click('.np-frpp .k-sw');
+    await page.fill('.np-frps-sec .np-inp', '99999');
+    const badRes = await page.evaluate(() => window.NP.panel.validate());
+    t.eq(badRes.ok, false, "99999 应被判定为非法公网端口");
+    t.ok(await page.evaluate(() => document.querySelector(".np-fmsg").textContent.includes("65535")), "应就地显示端口范围报错");
+
+    await page.fill('.np-frps-sec .np-inp', '30000');
+    const okRes = await page.evaluate(() => ({ v: window.NP.panel.validate(), val: window.NP.panel.getValue(), addr: document.querySelector(".np-frpp .np-bigaddr-mono").textContent }));
+    t.eq(okRes.v.ok, true, "30000 应校验通过");
+    t.eq(okRes.addr, "frp.example.com:30000", "公网联机地址应实时拼接");
+    t.eq(okRes.val.tunnel, { provider: "custom", remotePort: 30000 }, "getValue().tunnel 应返回自建 frps 配置");
+
+    // 切到代理端：非局域网卡片灰掉、局域网显示「端口启动后才知道」
+    await page.evaluate(() => window.NP.panel.setProxy(true));
+    await t.until(() => page.evaluate(() => document.querySelector(".np-bigaddr-unk")?.textContent === "端口启动后才知道"), "代理端应显示端口启动后才知道");
+    t.ok(await page.evaluate(() => document.querySelector('[data-via="openfrp"]').classList.contains("is-off")), "代理端应禁用 OpenFrp 卡");
+  },
+
+  "OpenFrp 授权连接、节点筛选与已有隧道切换（含 ?refresh=1）": async t => {
+    await t.state({ accounts: { openfrp: { state: "none", authDelay: 250, authResult: "ok" } } });
+    const page = await openHarness(t);
+
+    await page.click('[data-via="openfrp"]');
+    await t.until(() => page.evaluate(() => document.querySelector(".np-kbtn")?.textContent.includes("前往 OpenFrp 授权连接")), "未连接时应显示 OpenFrp 授权按钮");
+    await page.click(".np-kbtn");
+
+    // 宿主打开 https://console.openfrp.net/... 授权页，随后自动轮询完成连接并加载节点
+    await t.until(() => page.evaluate(() => (window.__host || []).some(x => x.includes("console.openfrp.net"))), "应通过宿主打开 OpenFrp 官方授权地址");
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".np-nd").length >= 2), "授权完成后应自动加载 OpenFrp 节点卡片");
+
+    // 默认隐藏满载/离线/无权限（mock 共 5 个节点，仅 2 个可用）
+    t.eq(await page.evaluate(() => document.querySelectorAll(".np-nd").length), 2, "默认只展示可用节点");
+    await page.click('[data-ck="full"]');
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".np-nd").length === 3), "勾选满载后应多出满载节点");
+
+    // 选中节点 #12
+    await page.click('.np-nd[data-node="12"]');
+    const picked = await page.evaluate(() => window.NP.panel.getValue());
+    t.eq(picked.tunnel, { provider: "openfrp", node: 12 }, "选中 #12 节点后 getValue 应给出 node: 12");
+
+    // 点手动刷新按钮应向后端带 ?refresh=1
+    await page.click('.np-nbar button[aria-label="刷新节点列表"]');
+    await t.until(() => !!t.mock.state.accounts.lastRefresh.openfrp.nodes, "点击刷新节点列表应传 ?refresh=1");
+
+    // 切到「已有隧道」：TCP 25565 可选，UDP 24454 禁用
+    await page.click('.np-nbar .k-seg button:nth-of-type(2)');
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".np-trow").length === 2), "已有隧道应列出 2 条");
+    const rowStates = await page.evaluate(() => [...document.querySelectorAll(".np-trow")].map(r => [r.dataset.proxy, r.classList.contains("is-off")]));
+    t.eq(rowStates, [["203117", false], ["203150", true]], "TCP 同端口可选、UDP 隧道禁用");
+    await page.click('.np-trow[data-proxy="203117"]');
+    t.eq(await page.evaluate(() => window.NP.panel.getValue().tunnel), { provider: "openfrp", proxyId: "203117" }, "选中已有隧道后应返回 proxyId");
+  },
+
+  "樱花穿透密钥连接、公开招人过滤与局域网只读提示（浅色主题）": async t => {
+    await t.state({ accounts: { natfrp: { state: "none" } } });
+    const page = await openHarness(t, { theme: "light" });
+
+    await page.click('[data-via="natfrp"]');
+    await t.until(() => page.evaluate(() => !!document.querySelector('.np-keyrow input[type="password"]')), "未连接樱花时应展示访问密钥框");
+
+    // 空密钥点连接应拦截不提交（aria-disabled 拦停态按钮需 force 点击，同用户真实点击）
+    await page.click(".np-kbtn", { force: true });
+    t.ok(await page.evaluate(() => document.querySelector('.np-keyrow input').classList.contains("is-bad")), "空密钥点连接应标红拦截");
+
+    // 粘贴密钥连接成功后自动加载樱花节点
+    await page.fill('.np-keyrow input[type="password"]', "sakura-demo-access-key");
+    await page.click(".np-kbtn");
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".np-nd").length >= 2), "连接樱花后应加载节点列表");
+
+    // 先选非公开节点 #5，再打开「公开招人」开关：应取消 #5 选中并把 #5 灰掉，再选公开游戏节点 #9
+    await page.click('.np-nd[data-node="5"]');
+    t.eq(await page.evaluate(() => window.NP.panel.getValue().tunnel), { provider: "natfrp", node: 5 }, "应能选中普通节点 #5");
+    await page.click(".np-pub-wrap .k-sw");
+    await t.until(() => page.evaluate(() => document.querySelector('.np-nd[data-node="5"]').classList.contains("is-off")), "开启公开招人后非公开节点应置灰");
+    t.eq(await page.evaluate(() => window.NP.panel.getValue().tunnel), null, "开启公开招人后原非公开节点选择应清空");
+
+    await page.click('.np-nd[data-node="9"]');
+    t.eq(await page.evaluate(() => window.NP.panel.getValue().tunnel), { provider: "natfrp", node: 9, publicGame: true }, "公开招人下选中公开游戏节点应带 publicGame: true");
+
+    // 局域网浏览器只读态（local: false）
+    await t.state({ local: false });
+    const lanPage = await openHarness(t, { theme: "dark" });
+    await lanPage.click('[data-via="openfrp"]');
+    await t.until(() => lanPage.evaluate(() => document.querySelector(".np-nph")?.textContent.includes("本机")), "局域网打开时穿透平台页应给出仅本机提示");
+  },
+};

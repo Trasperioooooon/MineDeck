@@ -1,0 +1,280 @@
+/* 内存分配网格与步进部件（C8：向导第三步、导入第三步、详情页「启动与内存」共用） */
+
+.mg-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+
+.mg-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-8);
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+}
+
+.mg-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+}
+
+.mg-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity var(--dur-hover) var(--ease-std);
+}
+
+.mg-root.is-modified .mg-dot {
+  opacity: 1;
+}
+
+.mg-leg {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-14);
+  font-size: var(--fs-small);
+  font-weight: var(--fw-regular);
+  color: var(--muted);
+}
+
+.mg-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  white-space: nowrap;
+}
+
+.mg-leg-item b {
+  color: var(--text);
+  font-weight: var(--fw-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.mg-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-hair);
+  flex: none;
+}
+
+.mg-swatch-used {
+  background: var(--mem-used);
+}
+
+.mg-swatch-alloc {
+  background: var(--accent);
+}
+
+.mg-swatch-free {
+  background: var(--mem-free);
+  box-shadow: var(--mem-free-ring);
+}
+
+.mg-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-14);
+  min-width: 0;
+}
+
+.mg-bar {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: var(--h-field);
+  padding: 0 var(--sp-5);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+  outline: none;
+  border-radius: var(--r-block);
+  corner-shape: var(--corner);
+  box-sizing: border-box;
+  background: var(--field);
+  border: 1px solid var(--border);
+  transition: border-color var(--dur-state) var(--ease-std), box-shadow var(--dur-state) var(--ease-std);
+}
+
+.mg-bar:focus-visible {
+  border-color: var(--line-focus);
+  box-shadow: var(--ring-focus);
+}
+
+.mg-bar.is-drag {
+  cursor: grabbing;
+}
+
+.mg-cells {
+  position: relative;
+  display: flex;
+  gap: var(--sp-2);
+  width: 100%;
+  height: var(--h-chip);
+}
+
+.mg-cell {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--r-hair);
+  background: var(--mem-free);
+}
+
+.mg-cell:first-child {
+  border-radius: var(--r-mini) var(--r-hair) var(--r-hair) var(--r-mini);
+}
+
+.mg-cell:last-of-type {
+  border-radius: var(--r-hair) var(--r-mini) var(--r-mini) var(--r-hair);
+}
+
+.mg-u,
+.mg-a {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  pointer-events: none;
+}
+
+.mg-u {
+  background: var(--mem-used);
+}
+
+.mg-a {
+  background: var(--accent);
+  box-shadow: var(--mem-bevel);
+}
+
+.mg-cells.is-blk .mg-bu,
+.mg-cells.is-blk .mg-ba {
+  position: relative;
+  border-radius: var(--r-mini);
+  flex: 1 1 0;
+  min-width: 4px;
+}
+
+.mg-cells.is-blk .mg-bu {
+  background: var(--mem-used);
+}
+
+.mg-cells.is-blk .mg-ba {
+  background: var(--mem-free);
+}
+
+.mg-ba-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: var(--r-mini);
+}
+
+.mg-ba-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  background: var(--accent);
+  box-shadow: var(--mem-bevel);
+}
+
+.mg-bar:not(.is-drag) .mg-ba-fill {
+  transition: width var(--dur-mem) var(--ease-slide);
+}
+
+.mg-knob {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  left: 0;
+  width: 4px;
+  transform: translateX(-50%);
+  border-radius: var(--r-hair);
+  background: var(--text);
+  pointer-events: none;
+  box-shadow: var(--mem-knob-ring);
+  z-index: var(--z-raised);
+}
+
+.mg-bar:not(.is-drag) .mg-knob {
+  transition: left var(--dur-mem) var(--ease-slide);
+}
+
+.mg-step-wrap {
+  flex: none;
+  width: 132px;
+}
+
+.mg-step-wrap .k-step {
+  width: 100%;
+}
+
+.mg-pre {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  margin-top: var(--sp-2);
+}
+
+.mg-mp {
+  height: var(--h-chip);
+  padding: 0 var(--sp-12);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: var(--fs-small);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  transition: background var(--dur-hover) var(--ease-std), color var(--dur-hover) var(--ease-std), border-color var(--dur-hover) var(--ease-std);
+}
+
+.mg-mp:hover:not(:disabled):not(.is-on) {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.mg-mp.is-on {
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+  border-color: var(--line-accent);
+}
+
+.mg-mp:disabled {
+  opacity: var(--op-disabled);
+  cursor: default;
+}
+
+.mg-low {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-5);
+  font-size: var(--fs-small);
+  color: var(--warning-text);
+  cursor: default;
+}
+
+.mg-low:empty {
+  display: none;
+}
+
+.mg-low .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}

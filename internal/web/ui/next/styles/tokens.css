@@ -138,7 +138,21 @@
 
   /* 阶段 3 到 6 并行开发：新 token 只加在自己的分区里，起名前先搜一遍别撞名（并行约定第四节） */
   /* ---- 阶段 3：新建、导入、任务页 ---- */
-
+  --fs-tag: 10.5px;
+  --sp-3: 3px;
+  --sp-5: 5px;
+  --dur-mem: .16s;
+  --on-mod-tile: #ffffff;
+  --mod-hue-0: #804c3d;
+  --mod-hue-1: #78623a;
+  --mod-hue-2: #546b3b;
+  --mod-hue-3: #3b6e4c;
+  --mod-hue-4: #386b64;
+  --mod-hue-5: #386070;
+  --mod-hue-6: #3d5378;
+  --mod-hue-7: #574478;
+  --mod-hue-8: #704070;
+  --mod-hue-9: #783d5b;
   /* ---- 阶段 3 结束 ---- */
   /* ---- 阶段 4：服务器详情页 ---- */
 
@@ -226,7 +240,15 @@
   --ring-av-cover: inset 0 1px 0 color-mix(in srgb, #ffffff 8%, transparent);
 
   /* ---- 阶段 3：新建、导入、任务页 ---- */
-
+  --mem-used: color-mix(in srgb, var(--text) 30%, transparent);
+  --mem-free: color-mix(in srgb, var(--text) 9%, transparent);
+  --mem-free-ring: inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent);
+  --mem-bevel: inset 0 2px 0 color-mix(in srgb, #ffffff 30%, transparent), inset 0 -2px 0 color-mix(in srgb, #000000 16%, transparent);
+  --mem-knob-ring: 0 0 0 2px var(--field);
+  --card-sub: color-mix(in srgb, var(--surface) 70%, var(--col));
+  --tag-plain-bg: color-mix(in srgb, var(--text) 7%, var(--card-sub));
+  --line-selected-strong: color-mix(in srgb, var(--accent) 45%, transparent);
+  --line-dashed: color-mix(in srgb, var(--text) 18%, transparent);
   /* ---- 阶段 3 结束 ---- */
   /* ---- 阶段 4：服务器详情页 ---- */
 
