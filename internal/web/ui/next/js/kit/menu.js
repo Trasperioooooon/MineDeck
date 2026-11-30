@@ -3,7 +3,7 @@
 // 暂时不能点的项灰着、原因进悬停（弹在菜单旁边）；键盘上下选、回车点、Esc 收（不误关下层弹窗）。
 // 锚点下面放不下就往上开，左右不出窗口；整页缩放下经 zoomK() 精确对齐。
 
-import { h } from "../core/dom.js";
+import { h, viewH, viewW, zoomK } from "../core/dom.js";
 import { ms, reduced } from "../core/motion.js";
 import { icon } from "../lib/icons.js";
 import { attachVScroll } from "./scroll.js";
@@ -11,12 +11,6 @@ import { hideTip, setTip, showTip } from "./tip.js";
 
 const GAP = 4;
 const PAD = 8;
-
-const zoomK = () => (document.body && document.body.offsetWidth > 0
-  ? document.body.getBoundingClientRect().width / document.body.offsetWidth
-  : 1) || 1;
-const viewW = () => document.documentElement.offsetWidth || innerWidth;
-const viewH = () => document.documentElement.offsetHeight || innerHeight;
 
 let active = null;
 

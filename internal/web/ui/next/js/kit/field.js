@@ -211,7 +211,8 @@ export function createField(opts = {}) {
 
   if (typeof onEnter === "function" && !multiline) {
     input.addEventListener("keydown", e => {
-      if (e.key === "Enter") {
+      // 输入法正在组字时的回车是选字（中文服务器名就是这么输的），不算提交
+      if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
         onEnter(input.value, e);
       }

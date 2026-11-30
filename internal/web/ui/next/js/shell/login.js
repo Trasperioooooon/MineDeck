@@ -1,6 +1,10 @@
 // 局域网登录框（前端结构第二节与第七节）：请求返回 401 时弹出，并发 401 复用同一个弹窗。
+// 样子照草图 commons.html 的登录框：宽 360，没有标题，栏里第一行是 48 的应用图标加「MineDeck 手机远程管理」，
+// 下面「访问密码」和输入框，输入框下一行淡字说在哪设置；只有「登录」一颗键，Esc、点遮罩都关不掉。
 
 import { setToken } from "../core/api.js";
+import { h } from "../core/dom.js";
+import { SHARED } from "../core/env.js";
 import { createField } from "../kit/field.js";
 import { formDialog } from "../kit/form-dialog.js";
 import { shake } from "../kit/shake.js";
@@ -17,14 +21,20 @@ export function openLogin({ onSuccess } = {}) {
   const pwField = createField({
     label: "访问密码",
     type: "password",
-    placeholder: "输入访问密码",
+    autocomplete: "current-password",
+    note: "在主机的「设置 → 手机远程管理」里设置",
     validate: v => (v ? "" : "请输入访问密码"),
   });
 
+  // 品牌行当弹窗的标题（读屏念「MineDeck 手机远程管理」），图标是装饰
+  const brand = h("span", { class: "lg-brand" },
+    h("img", { class: "lg-brand-logo", src: `${SHARED}img/logo-48.png`, alt: "", width: 48, height: 48, draggable: "false" }),
+    h("span", { text: "MineDeck 手机远程管理" }),
+  );
+
   const p = formDialog({
-    width: 400,
-    title: "输入访问密码",
-    body: "请输入访问密码（在主机的「设置 → 手机远程管理」中设置）。",
+    width: 360,
+    title: brand,
     content: pwField.el,
     fields: [pwField],
     okText: "登录",

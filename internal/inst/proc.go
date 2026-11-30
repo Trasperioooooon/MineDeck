@@ -148,6 +148,7 @@ func (m *Manager) startInstance(i *Instance) error {
 	i.state = "starting"
 	i.userStop = false
 	i.killing = false
+	i.worldLoading = false
 	i.startedAt = time.Now()
 	i.LastStartedAt = i.startedAt
 	if err := m.saveInstance(i); err != nil {
@@ -160,9 +161,18 @@ func (m *Manager) startInstance(i *Instance) error {
 	go func() {
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		sawLevel := false
 		for sc.Scan() {
 			line := strings.TrimRight(decodeConsole(sc.Bytes(), i.consoleEnc()), "\r")
 			i.Console.Append(line)
+			if !sawLevel && preparingLevel(line) {
+				sawLevel = true
+				i.procMu.Lock()
+				if i.proc == pr && i.state == "starting" {
+					i.worldLoading = true
+				}
+				i.procMu.Unlock()
+			}
 			if stoppingLineRe.MatchString(line) && !i.markUserStop(pr) {
 				// 游戏里的管理员或 RCON 发了 stop（控制台发的在 CommandEcho 里已经记过）
 				i.Console.Append("[MineDeck] 服务器正在关闭（有人执行了 stop）")
@@ -638,6 +648,17 @@ func serverReady(line string) bool {
 		return true
 	}
 	return false
+}
+
+// preparingLevel 认出服务端开始加载存档的那一行（原版和 Paper、Forge、Fabric 这类都由原版的 DedicatedServer 打印
+// `Preparing level "world"`），首页「启动中」那张卡据此把「加载存档」标成正在做（见 StartStep）。
+// 启动中玩家还连不进来，不用像 serverReady 那样防人在聊天里冒充。
+func preparingLevel(line string) bool {
+	s := mclog.Clean(strings.TrimRight(line, "\r\n"))
+	if strings.HasPrefix(s, "> ") || strings.HasPrefix(s, "[MineDeck]") {
+		return false
+	}
+	return strings.Contains(s, `Preparing level "`)
 }
 
 // decodeConsole 按实例配置解码服务器输出（解决老 Forge 包 GBK 中文乱码）。

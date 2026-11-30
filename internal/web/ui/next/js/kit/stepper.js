@@ -193,6 +193,7 @@ export function createStepper(opts = {}) {
     };
 
     inp.addEventListener("keydown", e => {
+      if (e.isComposing || e.keyCode === 229) return; // 输入法正在组字：回车、Esc 都是给输入法的
       if (e.key === "Enter") {
         e.preventDefault();
         commit(false);

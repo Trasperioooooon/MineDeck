@@ -36,6 +36,8 @@ function btnClass(tone) {
 /**
  * 底层模态弹层原语（供 confirm、formDialog、errDetail、showCopyFallback 共用）。
  * 保证共享同一套层叠栈、遮罩、焦点陷阱、Esc 顶层关闭与焦点还原。
+ * escClose 为 false 时 Esc 不关（没有取消键、必须做完的框，比如登录框）；api.setBusy(true) 期间 Esc、点遮罩、点键都不关，
+ * 请求发出去以后用它，等结果回来再 setBusy(false)。
  */
 export function openModal(opts = {}) {
   const {
@@ -51,6 +53,7 @@ export function openModal(opts = {}) {
     focus = "",
     focusEl = null,
     backdropClose = null,
+    escClose = true,
     cancelValue = "cancel",
     onMount = null,
   } = opts;
@@ -99,6 +102,9 @@ export function openModal(opts = {}) {
 
   const btnMap = new Map();
   let closing = false;
+  // 正在提交（setBusy(true)）：Esc、点遮罩、点任何一颗键都不关、不再触发，免得请求还在跑、弹窗先没了，
+  // 结果和报错没处放（删除服务器这类）。调用方自己的 close() 不受影响
+  let busy = false;
 
   const entry = { mask, dlg, close };
 
@@ -137,6 +143,13 @@ export function openModal(opts = {}) {
     extra: extraEl,
     acts: actsEl,
     button(key) { return btnMap.get(key) || null; },
+    setBusy(on) {
+      busy = !!on;
+      if (busy) dlg.setAttribute("aria-busy", "true");
+      else dlg.removeAttribute("aria-busy");
+    },
+    get busy() { return busy; },
+    get closed() { return closing; },
     setTitle(next, animate = true) {
       if (!animate) { applyContent(titleEl, next); return Promise.resolve(); }
       return swapEl(titleEl, el => applyContent(el, next));
@@ -196,7 +209,7 @@ export function openModal(opts = {}) {
     else if (cfg.disabled) setIdle(b, true, cfg.tip || "");
 
     b.addEventListener("click", async () => {
-      if (closing) return;
+      if (closing || busy) return;
       if (typeof cfg.onClick === "function") {
         const res = await cfg.onClick(api, b);
         if (res === false) return;
@@ -215,10 +228,12 @@ export function openModal(opts = {}) {
   // Esc 只关最上面这一层；Tab 焦点关在当前顶层弹窗里循环
   const onKeyDown = e => {
     if (closing || stack[stack.length - 1] !== entry) return;
+    if (e.isComposing || e.keyCode === 229) return; // 输入法正在组字：Esc 是取消候选字，不是关弹窗
     if (e.key === "Escape") {
+      // 忙着或者这个框不让 Esc 关（登录框这类没有取消键的）：照样吞掉，不让它落到下面那一层
       e.preventDefault();
       e.stopPropagation();
-      close(cancelValue);
+      if (!busy && escClose) close(cancelValue);
       return;
     }
     if (e.key === "Tab") {
@@ -246,7 +261,7 @@ export function openModal(opts = {}) {
   // 点遮罩：有表单输入项时默认不关（防误触丢输入），纯确认框允许点遮罩取消
   const allowBackdrop = () => (backdropClose !== null ? !!backdropClose : !dlg.querySelector(FIELD_SEL));
   mask.addEventListener("pointerdown", e => {
-    if (e.target === mask && allowBackdrop()) {
+    if (e.target === mask && !busy && allowBackdrop()) {
       close(cancelValue);
     }
   });

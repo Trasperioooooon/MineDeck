@@ -595,12 +595,21 @@
   background: var(--bar-track);
   overflow: hidden;
 }
+/* 不定进度：后端不知道还要多久，一截来回走，不画假的百分比（MASTER 第 0 节「不编数据」）；减少动态下整条淡着、不动 */
 .hm-bar i {
   display: block;
   height: 100%;
-  width: 62%;
+  width: 40%;
   border-radius: var(--r-hair);
   background: var(--warning);
+  animation: hm-bar-run var(--dur-skeleton) var(--ease-inout) infinite alternate;
+}
+@keyframes hm-bar-run {
+  from { transform: translateX(0); }
+  to { transform: translateX(150%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hm-bar i { width: 100%; opacity: var(--op-dim); animation: none; }
 }
 .hm-steps {
   display: flex;
@@ -611,10 +620,16 @@
   color: var(--faint);
   white-space: nowrap;
 }
-.hm-steps b {
+.hm-steps .is-cur {
   color: var(--warning-text);
   font-weight: var(--fw-medium);
 }
+.hm-steps-done {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.hm-steps-ck { width: 12px; height: 12px; }
 .hm-steps-sec {
   margin-left: auto;
   font-family: var(--mono);

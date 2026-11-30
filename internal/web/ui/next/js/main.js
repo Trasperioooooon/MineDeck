@@ -23,11 +23,11 @@ import { mountTitlebar } from "./shell/titlebar.js";
 
 configure({
   // 回了 401（局域网里没登录或会话过期）：弹局域网登录框，成功后刷新程序信息并重装当前页
+  // （router.reload：不问离开前拦；这一页有没存的修改时不重装，修改留着，再点保存就能存上）
   login: () => openLogin({
     onSuccess: () => {
       appInfo.refresh().then(() => host.reportBg(), e => { if (!e.needLogin) reportError(e); });
-      const cur = router.current();
-      router.go(cur ? cur.path : "/", { replace: true });
+      router.reload(); // 第一页还没装上时什么都不做：它正在装，装的时候带着刚拿到的登录
     },
   }),
   // 页面已经离开、保存这类写请求才回来说失败：经右上角报错提示报出来（收到 PageLeft 一律不出声）

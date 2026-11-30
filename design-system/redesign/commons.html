@@ -501,7 +501,10 @@ const M_quit = () => md({ id: "quit", icon: "power", title: "退出 MineDeck？"
   acts: btn("取消", "fk", 'data-x="close"') + btn("退出 MineDeck", "dgr", 'data-x="close"') });
 
 // ---- 删除服务器（程序 deleteInstance 约 1424 行）----
-// 默认只移出列表：「同时删除服务器文件夹」默认关，关着时主键「移出列表」（不是红的），文件全留着；打开才是删除，主键「删除服务器和文件夹」实底红，
+// 11-30 作者定方案 1（A69）：菜单项叫「删除服务器…」，弹窗去掉「同时删除服务器文件夹」开关和「只移出列表」，点进来一律连文件夹一起删
+// （DELETE /api/instances/{name}?files=1），留着路径、接管服的黄字和输服务器名确认。下面 M_delete 照这个画（on 恒为真）；
+// 下面这几段讲开关、移出列表的注释和 delToggle 是方案 1 以前的写法，作废，留着备查。
+// （方案 1 以前）默认只移出列表：「同时删除服务器文件夹」默认关，关着时主键「移出列表」（不是红的），文件全留着；打开才是删除，主键「删除服务器和文件夹」实底红，
 // 还要输一遍服务器名，对上了才能点。程序是打开开关时才把输名字那一栏露出来（弹窗跟着变高）；这里一直摆着、关着时整块 0.45 淡着（同向导第四步自建 frps 关着时的框），
 // 弹窗高度不跳。名字没对上时点主键：框标红、晃一下、光标落过去、栏右边一句「服务器名对不上」（规范第七节「反馈」），程序是键灰着点不动。
 // 11-29 作者定：条件没满足的键灰着也能点，点了拦一下（规范第九节）——这一颗就是这样：名字没对上时主键灰着（delCheck 标 aria-disabled），点了照旧由 delOk 拦下。
@@ -519,11 +522,10 @@ const delBody = (s, on) => on ? `文件夹和里面的世界会一起删掉，<b
 const delNote = (s, on) => on ? `<i data-ic="warn"></i>这台是接管进来的，删掉的是你原来的那个文件夹`
   : `<i data-ic="info"></i><span title="${esc(`移出后，原文件夹里会留下 MineDeck 写的这些文件：${s.left.join("、")}（instance.json.bak 是 MineDeck 的设置，以后接管时会读回来）。\n原来的启动脚本在 run.before-minedeck.bat 里，想换回去就删掉 run.bat、把它改回这个名字。不想要的可以自己删掉。`)}">原文件夹里会留下 MineDeck 写的 ${s.left.length} 个文件</span>`;
 function M_delete(id, st) {
-  const s = DEL[id], on = !!st.on;
+  const s = DEL[id], on = true; // 方案 1：一律删除，没有开关（st.on 不再用）
   return md({ id, w: 440, icon: "trash", title: delTitle(s, on), body: delBody(s, on),
     extra: `<div class="pathf" title="${esc(s.root + "\\" + s.dir)}"><i data-ic="folder"></i><b><span class="hd">${esc(s.root)}</span><span class="tl">\\${esc(s.dir)}</span></b></div>`
       + (s.adopted ? `<div class="mnote${on ? " warn" : ""}" data-k="note">${delNote(s, on)}</div>` : "")
-      + `<div class="tg${on ? " on" : ""}" data-act="files" role="switch" aria-checked="${on}" style="margin-top:4px"><span class="sw"></span><div class="m"><div class="t">同时删除服务器文件夹</div></div></div>`
       + `<div class="fld dconf${on ? "" : " off"}"><span class="lb">输入服务器名以确认删除<span class="msg" data-k="nmsg">服务器名对不上</span></span>`
       + `<input class="inp" data-k="name" autocomplete="off" spellcheck="false" aria-label="输入服务器名确认删除" value="${esc(st.typed || "")}"${on ? "" : " disabled"}></div>`,
     acts: btn("取消", "fk", 'data-x="close"') + (on ? btn("删除服务器和文件夹", "dgr", `data-x="ok" aria-disabled="${(st.typed || "").trim() !== s.name}"`) : btn("移出列表", "pri", 'data-x="ok"')) });
@@ -545,13 +547,13 @@ function delToggle(m) {
 function delCheck(m) {
   const st = m._st, s = DEL[m.dataset.md], ok = $('[data-x="ok"]', m), inp = $('[data-k="name"]', m);
   st.typed = inp.value;
-  const bad = st.on && inp.value.trim() !== s.name;
+  const bad = inp.value.trim() !== s.name; // 方案 1：一律要输对名字
   ok.setAttribute("aria-disabled", bad); ok.title = bad ? "输入的服务器名对上了才能删" : "";
 }
 // 主键：开着开关、名字没对上，拦下来（框标红、晃一下、光标落过去、看得见的一句话）
 function delOk(m) {
   const st = m._st, inp = $('[data-k="name"]', m);
-  if (st.on && inp.value.trim() !== DEL[m.dataset.md].name) { inp.classList.add("bad"); $('[data-k="nmsg"]', m).classList.add("show"); inp.focus({ preventScroll: true }); shakeEl(inp); return false; }
+  if (inp.value.trim() !== DEL[m.dataset.md].name) { inp.classList.add("bad"); $('[data-k="nmsg"]', m).classList.add("show"); inp.focus({ preventScroll: true }); shakeEl(inp); return false; }
   return true;
 }
 
@@ -795,6 +797,7 @@ const TOAST = {
   ok: { msg: "「生存服 · 朋友」正在启动" },
   err: { msg: "无法启动服务器", err: true, raw: RAW_SHORT, acts: [["去换 Java", true]] },
   undo: { msg: "已更改服务器存放文件夹，马上生效", acts: [["撤销", "undo"]] },
+  // 下面这条的字随方案 1 作废（新界面没有「移出列表」了，11-30），只当「带按钮的提示」的样子看
   open: { msg: `已把「红石教学」移出列表。文件夹还在：<span class="mono">MineDeck\\servers\\redstone-class</span>`, acts: [["打开文件夹", false]] },
 };
 function toast(kind, { pinned = false } = {}) {

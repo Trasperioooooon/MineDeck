@@ -2,19 +2,26 @@
 
 package main
 
-// 宿主在打开页面之前改 WebView2 的两项设置（ICoreWebView2Settings），都是关掉，见 applyHostSettings：
+// 宿主在打开页面之前改 WebView2 的三项设置（ICoreWebView2Settings），都是关掉，见 applyHostSettings：
 //   - IsStatusBarEnabled（默认 TRUE）：鼠标停在链接上时，WebView2 会在窗口左下角冒出一条网址（它的「状态栏」）。
 //     MineDeck 是一个程序窗口，不是浏览器：这条网址对用户没有用，还会盖住界面左下角。
 //   - IsZoomControlEnabled（默认 TRUE）：用户用 Ctrl+加号、Ctrl+减号、Ctrl+滚轮改页面缩放。作者 2026-11-30 定窗口版关掉：
 //     新界面固定按 1280×800 排，放大以后视口不够，会被网页自己那份缩放再缩回去，等于白放大；嫌字小的用 Windows 的显示缩放。
 //     关掉以后宿主照样能经 ZoomFactor 设缩放（屏幕放不下时整页缩小，见 pagezoom_windows.go）。
+//   - IsPinchZoomEnabled（ICoreWebView2Settings5，1.0.902.49 起有，默认 TRUE）：触摸屏、精确式触摸板上双指捏合放大页面。
+//     它是另一种缩放（页面比例，画完以后再放大、裁掉视口外的部分，不改排版），和 IsZoomControlEnabled、ZoomFactor 互不相干，
+//     关了上面那项它照样能捏。作者 2026-11-30 定一起关掉，理由同上。
 //
 // 出处是微软的文档 https://learn.microsoft.com/microsoft-edge/webview2/reference/win32/icorewebview2settings ：
-// 两项的默认值；IsZoomControlEnabled 关掉以后用户不能用 Ctrl++、Ctrl+-、Ctrl+鼠标滚轮缩放，缩放由 ZoomFactor 接口设；
-// 在 NavigationStarting 之后改的设置要到下一次顶层导航才生效，所以要在 Navigate 之前调。
+// 几项的默认值；IsZoomControlEnabled 关掉以后用户不能用 Ctrl++、Ctrl+-、Ctrl+鼠标滚轮缩放，缩放由 ZoomFactor 接口设；
+// 在 NavigationStarting 之后改的设置要到下一次顶层导航才生效，所以要在 Navigate 之前调。捏合那一项见
+// https://learn.microsoft.com/microsoft-edge/webview2/reference/win32/icorewebview2settings5 ，同样是关了以后下一次导航起生效。
 //
 // go-webview2 把这个设置对象封装成 edge.ICoreWebViewSettings，用导出的 (*edge.Chromium).GetSettings 取得，
-// 上面有导出的 PutIsStatusBarEnabled、PutIsZoomControlEnabled。
+// 上面有导出的 PutIsStatusBarEnabled、PutIsZoomControlEnabled、PutIsPinchZoomEnabled。库把 ICoreWebView2Settings 到
+// ICoreWebView2Settings9 当成一张接在一起的虚函数表（各版本的接口一个接一个往后加格子），捏合那一项也按这张表调。
+// 运行时太旧时表里没有这几格，调到就是访问违例、整个程序崩掉（recover 兜不住），所以基础接口以外的项先查装着的运行时版本
+// （go-webview2 的 webviewloader.GetInstalledVersion、CompareBrowserVersions），够新才动（boolSetting.minRuntime）。
 //
 // 库里这些方法拿系统调用的 last-error 当结果，不看 COM 返回的 HRESULT；它的 Get 方法还把 4 字节的 BOOL
 // 写进 1 字节的 Go bool。所以库的 Put 方法的返回值不作数（不单凭它判成功，也不单凭它判失败），
@@ -37,32 +44,42 @@ import (
 
 	"github.com/jchv/go-webview2"
 	"github.com/jchv/go-webview2/pkg/edge"
+	"github.com/jchv/go-webview2/webviewloader"
 )
 
 // boolSetting ICoreWebView2Settings 上的一个 BOOL 属性。
 type boolSetting struct {
 	label   string                                       // 报错里的叫法
+	desc    string                                       // 没关掉时日志里的说法
 	name    string                                       // 属性名，库的虚函数表结构里 get_ 那一格叫 "Get"+name
 	getSlot uintptr                                      // get_ 在虚函数表里的格子
 	put     func(*edge.ICoreWebViewSettings, bool) error // 库的 Put 方法，返回值不作数（见文件开头）
+	// minRuntime 不在基础接口 ICoreWebView2Settings 里的项：装着的 WebView2 运行时至少要这个版本才动它（见文件开头），空的不查
+	minRuntime string
 }
 
 // 格子按库里 _ICoreWebViewSettingsVtbl 的声明顺序数（官方文档网页上的成员表按字母排，对不了格子；读回之前 checkVtblSlot 核对库里就是这一格）：
 // IUnknown 占 0..2，之后 IsScriptEnabled、IsWebMessageEnabled、AreDefaultScriptDialogsEnabled 各占一读一写（3..8），
 // IsStatusBarEnabled 的读在 9；IsStatusBarEnabled、AreDevToolsEnabled、AreDefaultContextMenusEnabled、AreHostObjectsAllowed
-// 各占一读一写（9..16），IsZoomControlEnabled 的读在 17。
+// 各占一读一写（9..16），IsZoomControlEnabled 的读在 17；之后 IsZoomControlEnabled、IsBuiltInErrorPageEnabled、UserAgent、
+// AreBrowserAcceleratorKeysEnabled、IsPasswordAutosaveEnabled、IsGeneralAutofillEnabled 各占一读一写（17..28），IsPinchZoomEnabled 的读在 29。
 var (
-	statusBarSetting   = boolSetting{"状态栏", "IsStatusBarEnabled", 9, (*edge.ICoreWebViewSettings).PutIsStatusBarEnabled}
-	zoomControlSetting = boolSetting{"用户缩放", "IsZoomControlEnabled", 17, (*edge.ICoreWebViewSettings).PutIsZoomControlEnabled}
+	statusBarSetting   = boolSetting{"状态栏", "链接状态栏", "IsStatusBarEnabled", 9, (*edge.ICoreWebViewSettings).PutIsStatusBarEnabled, ""}
+	zoomControlSetting = boolSetting{"用户缩放", "用户缩放（Ctrl+滚轮、Ctrl+加减号）", "IsZoomControlEnabled", 17, (*edge.ICoreWebViewSettings).PutIsZoomControlEnabled, ""}
+	// 捏合那一项在 ICoreWebView2Settings5 里（文档说 1.0.902.49 起有）。门槛保守取 100（2022 年初的版本），
+	// 比它旧又真有这一项的运行时只是不关捏合，不会崩；常青版运行时自己会更新，正常用碰不到门槛
+	pinchZoomSetting = boolSetting{"捏合缩放", "双指捏合缩放", "IsPinchZoomEnabled", 29, (*edge.ICoreWebViewSettings).PutIsPinchZoomEnabled, "100.0.0.0"}
+
+	// hostSettings 打开页面之前要关掉的几项，按这个顺序关
+	hostSettings = []boolSetting{statusBarSetting, zoomControlSetting, pinchZoomSetting}
 )
 
-// applyHostSettings 打开页面之前关掉状态栏和用户缩放（见文件开头）。哪一项没关掉只记一行日志，另一项照做，窗口照常打开。
+// applyHostSettings 打开页面之前关掉状态栏、用户缩放和捏合缩放（见文件开头）。哪一项没关掉只记一行日志，别的照做，窗口照常打开。
 func applyHostSettings(w webview2.WebView) {
-	if err := disableSetting(w, statusBarSetting); err != nil {
-		log.Println("关闭 WebView2 的链接状态栏失败:", err)
-	}
-	if err := disableSetting(w, zoomControlSetting); err != nil {
-		log.Println("关闭 WebView2 的用户缩放（Ctrl+滚轮、Ctrl+加减号）失败:", err)
+	for _, bs := range hostSettings {
+		if err := disableSetting(w, bs); err != nil {
+			log.Println("关闭 WebView2 的"+bs.desc+"失败:", err)
+		}
 	}
 }
 
@@ -74,6 +91,12 @@ func disableSetting(w webview2.WebView, bs boolSetting) (err error) {
 			err = fmt.Errorf("关闭%s时出错：%v", bs.label, r)
 		}
 	}()
+	if bs.minRuntime != "" {
+		ver, verErr := webviewloader.GetInstalledVersion()
+		if err := runtimeAtLeast(ver, verErr, bs.minRuntime, webviewloader.CompareBrowserVersions); err != nil {
+			return fmt.Errorf("%s：%w", bs.label, err)
+		}
+	}
 	s, err := webviewSettings(w)
 	if err != nil {
 		return err
@@ -87,6 +110,25 @@ func disableSetting(w webview2.WebView, bs boolSetting) (err error) {
 		err = fmt.Errorf("%w（put_%s 报的是：%v）", err, bs.name, putErr)
 	}
 	return err
+}
+
+// runtimeAtLeast 装着的 WebView2 运行时版本 ver（取的时候出的错是 verErr）是不是不旧于 min；不是、或者说不准，都返回错误。
+// compare 是 webviewloader.CompareBrowserVersions（测试里换成假的）：v1 < v2 回 -1，相等 0，大于 1。
+func runtimeAtLeast(ver string, verErr error, min string, compare func(v1, v2 string) (int, error)) error {
+	if verErr != nil {
+		return fmt.Errorf("取不到 WebView2 运行时的版本，不动这一项：%w", verErr)
+	}
+	if ver == "" {
+		return errors.New("找不到装着的 WebView2 运行时版本，不动这一项")
+	}
+	c, err := compare(ver, min)
+	if err != nil {
+		return fmt.Errorf("比不了 WebView2 运行时的版本 %s，不动这一项：%w", ver, err)
+	}
+	if c < 0 {
+		return fmt.Errorf("WebView2 运行时 %s 早于 %s，可能没有这一项，不动它", ver, min)
+	}
+	return nil
 }
 
 // webviewChromium 取出 go-webview2 窗口里面的 *edge.Chromium（实现类型未导出的 browser 字段）。

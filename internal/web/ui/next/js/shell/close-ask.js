@@ -1,5 +1,6 @@
 // 窗口版关窗确认（commons.html M_closeask、前端结构第八节）。
-// 收到宿主 __mdCloseAsk 后立刻回 host.closeAck()，再依次过未保存修改检查与关窗确认，不叠第二个弹窗。
+// 收到宿主 __mdCloseAsk 后依次过未保存修改检查与关窗确认，不叠第二个弹窗；框真弹出来了才回 host.closeAck()
+// （同旧界面、后端改动清单 B2-14：宿主据此知道页面活着，3 秒等不到回音，下一次关窗直接退出，不把窗口困住）。
 
 import { api } from "../core/api.js";
 import { appInfo } from "../core/data.js";
@@ -102,18 +103,30 @@ export function openCloseAsk({ tray = true, running = 0 } = {}) {
  * confirmLeave：关窗前先核对未保存修改的回调，返回 Promise<boolean>（false 表示留在当前页）。
  */
 export function installCloseAsk({ confirmLeave } = {}) {
+  const masks = () => [...document.querySelectorAll("#dialogs .k-mask:not(.is-leave)")];
+  let leaveMask = null; // 这一次关窗弹出来的「有未保存的修改」那个框
+  const leaveUp = () => !!(leaveMask && leaveMask.isConnected && !leaveMask.classList.contains("is-leave"));
   host.onCloseAsk(async (opts = {}) => {
-    // 收到后立刻应答宿主，避免等待用户操作期间触发 3 秒超时
-    host.closeAck();
+    // 回执只表示「框弹出来了、页面活着」：屏幕上真有这次的框才回，别的情况不回，宿主的 3 秒兜底照样起作用
     if (active) {
       active.focusSafe();
+      host.closeAck();
       return;
     }
-    if (asking) return;
+    if (asking) { // 上一次还没走完：只有「有未保存的修改」那个框正开着时才回
+      if (leaveUp()) host.closeAck();
+      return;
+    }
     asking = true;
     try {
       if (typeof confirmLeave === "function") {
-        const ok = await confirmLeave();
+        // 有没存的修改时，confirmLeave 当场把「有未保存的修改」弹出来：认这次新出现的那个遮罩，页面上原来开着的别的框不算
+        const before = new Set(masks());
+        const leave = confirmLeave();
+        leaveMask = masks().find(m => !before.has(m)) || null;
+        if (leaveMask) host.closeAck();
+        const ok = await leave;
+        leaveMask = null;
         if (!ok) return;
       }
       const tray = opts.tray !== false;
@@ -122,9 +135,12 @@ export function installCloseAsk({ confirmLeave } = {}) {
         host.winQuit();
         return;
       }
-      await openCloseAsk({ tray, running });
+      const shown = openCloseAsk({ tray, running });
+      if (active) host.closeAck();
+      await shown;
     } finally {
       asking = false;
+      leaveMask = null;
     }
   });
 }

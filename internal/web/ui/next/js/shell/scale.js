@@ -14,16 +14,6 @@ let scale = 1;
 /** 当前整页缩放比例（窗口版和视口够大时为 1）。 */
 export const currentScale = () => scale;
 
-/** 视口像素相对 CSS 布局像素的实际倍率（供需要把 clientX/clientY 折算回 CSS 像素的浮层或拖动逻辑使用）。 */
-export function zoomFactor() {
-  const b = document.body;
-  if (b && b.offsetWidth > 0) {
-    const k = b.getBoundingClientRect().width / b.offsetWidth;
-    if (k > 0) return k;
-  }
-  return scale || 1;
-}
-
 function apply() {
   const root = document.documentElement;
   if (env.isWindow) return;

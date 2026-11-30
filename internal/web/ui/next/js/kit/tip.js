@@ -3,18 +3,13 @@
 // 鼠标停 400ms 出来；刚看过一个、300ms 内移到下一个马上出；菜单里的项弹在菜单旁边。
 // 坐标除以 zoomK() 换算回逻辑设计像素，整页等比缩放（document.documentElement.style.zoom）下位置仍准确。
 
+import { viewH, viewW, zoomK } from "../core/dom.js";
 import { reduced } from "../core/motion.js";
 
 const DELAY_MS = 400;
 const WARM_MS = 300;
 const GAP = 8;
 const PAD = 8;
-
-const zoomK = () => (document.body && document.body.offsetWidth > 0
-  ? document.body.getBoundingClientRect().width / document.body.offsetWidth
-  : 1) || 1;
-const viewW = () => document.documentElement.offsetWidth || innerWidth;
-const viewH = () => document.documentElement.offsetHeight || innerHeight;
 
 let tipNode = null;
 let curEl = null;

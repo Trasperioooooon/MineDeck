@@ -1,5 +1,4 @@
-// 首页工具函数：整页缩放比、局域网 IP 排序、时间与游玩时长格式化、本地偏好读写与联机地址计算。
-// 不引用 shell/ 模块，整页缩放比按 kit/scroll.js 同款算法从 body 尺寸反算。
+// 首页工具函数：局域网 IP 排序、时间与游玩时长格式化、本地偏好读写与联机地址计算；整页缩放比转出 core/dom.js 的那一份。
 
 const PINS_KEY = "amh_pins";
 const MODE_KEY = "amh_home_mode";
@@ -25,16 +24,8 @@ export function coreLabel(core) {
   return CORE_LABELS[core] || core || "未知";
 }
 
-/** 整页缩放比（与 kit/scroll.js、kit/tip.js 相同算法，用于坐标换算回设计像素）。 */
-export function zoomK() {
-  return (document.body && document.body.offsetWidth > 0
-    ? document.body.getBoundingClientRect().width / document.body.offsetWidth
-    : 1) || 1;
-}
-
-/** 设计坐标系下的视口宽与高。 */
-export const viewW = () => document.documentElement.offsetWidth || innerWidth;
-export const viewH = () => document.documentElement.offsetHeight || innerHeight;
+// 整页缩放比和设计像素下的视口宽高用 core/dom.js 那一份（全程序只此一份）
+export { viewH, viewW, zoomK } from "../../core/dom.js";
 
 export function readStorage(key, fallback = "") {
   try {

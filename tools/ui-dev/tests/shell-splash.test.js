@@ -24,6 +24,7 @@ const hookReadySnapshot = () => {
       hasWordmark: !!sp.querySelector(".splash-word svg"),
       barCells: sp.querySelectorAll(".splash-bar i").length,
       row7Delay: sp.querySelector('.splash-blk[data-row="7"]')?.style.animationDelay || "",
+      top: Math.round(sp.getBoundingClientRect().top),
     } : null;
     if (orig) orig();
   };
@@ -45,6 +46,7 @@ module.exports = {
     t.ok(snap.solidBlocks > 40, "应包含非空像素方块：" + snap.solidBlocks);
     t.eq(snap.bg, hexToRgb(snap.tokenBg), "启动画面底色应等于 --bg");
     t.ok(snap.row7Delay.endsWith("ms"), "底行方块应排好进场延迟：" + snap.row7Delay);
+    t.eq(snap.top, 40, "启动画面从标题栏下面盖起（作者 11-30 定），标题栏照样能拖、能点");
 
     // 等待启动画面播完并淡出收起
     await t.until(() => page.evaluate(() => document.getElementById("splash").hidden && !document.documentElement.dataset.splash), "启动画面应自动淡出收起", 2500);

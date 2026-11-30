@@ -4,12 +4,14 @@ import (
 	"archive/zip"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"minedeck/internal/app"
 	"minedeck/internal/inst"
@@ -265,6 +267,7 @@ func TestImportDropsRuntimeSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	playedAt := time.Date(2026, 11, 1, 20, 0, 0, 0, time.UTC)
 	manifest := func(build, launch string) string {
 		mf := Manifest{FormatVersion: 1, Mode: ModeHandover, Full: true,
 			Core: CoreRef{Core: mcsrc.CorePaper, MC: "1.20.1", Build: build},
@@ -274,6 +277,8 @@ func TestImportDropsRuntimeSettings(t *testing.T) {
 				ExtraJVM:        []string{`-Dx=1" & calc & "`, "-javaagent:world/x.jar"},
 				ConsoleEncoding: "奇怪的值",
 				Policies:        inst.Policies{CrashRestart: true, Schedules: []inst.Schedule{{}}},
+				LastStartedAt:   playedAt,
+				TotalUptimeSec:  7200,
 			}}
 		b, _ := json.Marshal(mf)
 		return string(b)
@@ -325,6 +330,10 @@ func TestImportDropsRuntimeSettings(t *testing.T) {
 	}
 	if len(i.ExtraJVM) != 0 || i.Policies.CrashRestart || len(i.Policies.Schedules) != 0 || i.ConsoleEncoding != "" {
 		t.Errorf("包里的 JVM 参数、定时任务、崩溃自动重启、奇怪的编码都不该带过来：%+v", i.Settings)
+	}
+	// 游玩记录跟着服务器走（作者 11-30 定）
+	if last, total := i.PlayStats(); last != playedAt.Format(time.RFC3339) || total != 7200 {
+		t.Errorf("上次启动时间和累计运行时长应照包里的带过来：%q、%d", last, total)
 	}
 	if i.JavaPath != testJava17 {
 		t.Errorf("Java 应按本机解析，不用包里写的：%s", i.JavaPath)
@@ -556,5 +565,52 @@ func TestImportFailureFreesNameAtOnce(t *testing.T) {
 	defer mu.Unlock()
 	if len(problems) != 0 {
 		t.Fatal(strings.Join(problems, "；"))
+	}
+}
+
+// TestImportPlayStatsOnlyForHandover 游玩记录（上次启动、累计运行时长）只在「交接」时跟着服务器走（作者 11-30 定）；
+// 「发给朋友」的一份是朋友另开一台，从零算。包是别人给的文件：时长卡在上限以内，比现在晚一天以上的上次启动时间不要。
+func TestImportPlayStatsOnlyForHandover(t *testing.T) {
+	newEnv(t)
+	m, err := inst.NewManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	played := time.Date(2026, 11, 1, 20, 0, 0, 0, time.UTC)
+	pack := func(mode string, last time.Time, total int64) string {
+		mf := Manifest{FormatVersion: 1, Mode: mode, Full: true,
+			Core: CoreRef{Core: mcsrc.CorePaper, MC: "1.20.1", Build: "100"},
+			Instance: inst.Settings{Name: "A 的服", Core: mcsrc.CorePaper, MC: "1.20.1", JavaMajor: 17, XmxMB: 2048,
+				LaunchTarget: "jar:server.jar", LastStartedAt: last, TotalUptimeSec: total}}
+		b, _ := json.Marshal(mf)
+		return rawPack(t, string(b), [][2]string{{"instance/server.jar", "fake"}, {"instance/eula.txt", "eula=true\n"}})
+	}
+	for _, c := range []struct {
+		name      string
+		mode      string
+		last      time.Time
+		total     int64
+		wantLast  string
+		wantTotal int64
+	}{
+		{"交接服", ModeHandover, played, 7200, played.Format(time.RFC3339), 7200},
+		{"朋友服", ModeDistributable, played, 7200, "", 0},
+		{"超大时长", ModeHandover, played, math.MaxInt64, played.Format(time.RFC3339), maxCarriedUptimeSec},
+		{"未来时间", ModeHandover, time.Now().Add(72 * time.Hour), 60, "", 60},
+	} {
+		id, err := ImportAsync(m, pack(c.mode, c.last, c.total), ImportReq{Name: c.name, EULA: true})
+		if err != nil {
+			t.Fatalf("%s：%v", c.name, err)
+		}
+		if snap, _, _, _ := waitTask(t, m, id); snap.Err != "" {
+			t.Fatalf("%s 导入失败：%s", c.name, snap.Err)
+		}
+		i, err := m.Get(c.name)
+		if err != nil {
+			t.Fatalf("%s 没登记：%v", c.name, err)
+		}
+		if last, total := i.PlayStats(); last != c.wantLast || total != c.wantTotal {
+			t.Errorf("%s：上次启动 %q、累计 %d，应为 %q、%d", c.name, last, total, c.wantLast, c.wantTotal)
+		}
 	}
 }

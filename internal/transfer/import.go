@@ -278,7 +278,7 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 	if n := len(old.Policies.Schedules); n > 0 || old.Policies.CrashRestart {
 		t.Logf("原来的定时任务（%d 条）和崩溃自动重启的设置没有带过来，需要的话在这台服务器的设置里重新加", n)
 	}
-	// 这台服务器的设置从头填，只从包里取三样：分了多少内存、控制台用什么编码、现在的世界从哪份备份还原来的（核对过才收）。
+	// 这台服务器的设置从头填，只从包里取几样：分了多少内存、控制台用什么编码、现在的世界从哪份备份还原来的（核对过才收）、游玩记录。
 	// 不拿包里那份整个改：以后 Settings 加了新字段，不会不知不觉地跟着包进来。
 	s := inst.Settings{
 		Name: req.Name, Core: mf.Core.Core, MC: mf.Core.MC, Build: build,
@@ -289,6 +289,16 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 		s.ConsoleEncoding = old.ConsoleEncoding
 	}
 	s.WorldFrom = carriedWorldFrom(t, old.WorldFrom, dir)
+	// 游玩记录跟着服务器走（作者 11-30 定）：交接是同一台服务器换了电脑，上次启动的时间和累计运行时长照包里的，
+	// 首页「最近启动」「游玩时长」两种排法和停机卡上的两个数接得上。「发给朋友」的一份是朋友另开一台，从零算。
+	// 老版本打的包里没有这两项，就是零值（首页写「从未」「0 小时」）。包是别人给的文件：时长卡在 0 到 100 年之间
+	// （太大的话这边开服以后一加就溢出成负数），上次启动的时间比现在晚一天以上的不要（两台电脑的钟差一点没关系）。
+	if mf.Mode == ModeHandover {
+		s.TotalUptimeSec = min(max(old.TotalUptimeSec, 0), maxCarriedUptimeSec)
+		if !old.LastStartedAt.After(time.Now().Add(24 * time.Hour)) {
+			s.LastStartedAt = old.LastStartedAt
+		}
+	}
 	if req.XmxMB > 0 {
 		s.XmxMB = req.XmxMB
 	}
@@ -354,6 +364,9 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 	t.Logf("交接完成 ✔ 世界、配置、模组和插件都带过来了（没带过来的东西见上面几行）")
 	return nil
 }
+
+// maxCarriedUptimeSec 交接包带来的累计运行时长的上限（100 年），见 runImport 里带游玩记录那一段。
+const maxCarriedUptimeSec = 100 * 365 * 24 * 3600
 
 // carriedWorldFrom 包里记着「现在的世界是从哪份备份还原来的」时，B 这边沿用它，备份页页顶照样说得出来源（A52）。
 // 只在世界确实是包里带来的时候：解包以后 level-name 指的文件夹里有 level.dat。包里没带世界的，

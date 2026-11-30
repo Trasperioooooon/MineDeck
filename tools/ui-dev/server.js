@@ -8,6 +8,7 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const { URL } = require("url");
+const { isIP } = require("net");
 
 const UI_DEFAULT = path.resolve(__dirname, "..", "..", "internal", "web", "ui");
 const PORT_DEFAULT = 27390; // 避开 MineDeck 自己的默认端口 27333，本机同时开着程序也不冲突
@@ -183,7 +184,7 @@ function newState(ui) {
     instances: [
       { name: "生存服 · 朋友", core: "paper", kind: "game", mc: "1.21.4", build: "232", javaMajor: 21, xmxMb: 4096, xmsMb: 0, port: 25565, status: "running", motd: "§a生存服 §7· §e一起来玩！", dir: "D:\\MineDeck\\servers\\server-20261020-2130", createdAt: "2026-10-20T21:30:00+08:00", consoleEncoding: "auto", onlineCount: 3, uptimeSec: 7980, lastStartedAt: isoAgo(7980), totalUptimeSec: 460800, maxPlayers: 20, extraJvm: [] },
       { name: "机械动力整合包", core: "forge", kind: "game", mc: "1.20.1", build: "47.3.0", javaMajor: 17, xmxMb: 8192, xmsMb: 0, port: 25566, status: "stopped", motd: "§6Create 机械动力 §f整合包", dir: "D:\\MineDeck\\servers\\create-pack", createdAt: "2026-10-18T10:00:00+08:00", consoleEncoding: "gbk", onlineCount: 0, uptimeSec: 0, lastStartedAt: isoAgo(26 * 3600), totalUptimeSec: 129600, maxPlayers: 20, extraJvm: ["-XX:+UseG1GC"], importPending: 3 },
-      { name: "原版快照测试", core: "vanilla", kind: "game", mc: "26.2", build: "", javaMajor: 25, xmxMb: 2048, xmsMb: 0, port: 25567, status: "starting", motd: "A Minecraft Server", dir: "D:\\MineDeck\\servers\\vanilla-test", createdAt: "2026-10-25T09:00:00+08:00", consoleEncoding: "auto", onlineCount: 0, uptimeSec: 12, lastStartedAt: isoAgo(12), totalUptimeSec: 10800, maxPlayers: 20, extraJvm: [],
+      { name: "原版快照测试", core: "vanilla", kind: "game", mc: "26.2", build: "", javaMajor: 25, xmxMb: 2048, xmsMb: 0, port: 25567, status: "starting", motd: "A Minecraft Server", dir: "D:\\MineDeck\\servers\\vanilla-test", createdAt: "2026-10-25T09:00:00+08:00", consoleEncoding: "auto", onlineCount: 0, uptimeSec: 12, startStep: "world", lastStartedAt: isoAgo(12), totalUptimeSec: 10800, maxPlayers: 20, extraJvm: [],
         gamerules: { pvp: "true", "allow-nether": "true", "enable-command-block": "true", "spawn-monsters": "true" } },
       { name: "群组代理", core: "velocity", kind: "proxy", mc: "3.4.0", build: "450", javaMajor: 21, xmxMb: 1024, xmsMb: 0, port: 25577, status: "stopped", motd: "", dir: "D:\\MineDeck\\servers\\velocity", createdAt: "2026-10-10T09:00:00+08:00", consoleEncoding: "auto", onlineCount: 0, uptimeSec: 0, lastStartedAt: isoAgo(35 * 86400), totalUptimeSec: 7200, maxPlayers: 0, extraJvm: [] },
     ],
@@ -720,11 +721,17 @@ async function musicHandler(state, req, res, p, m, seg) {
     const tb = ms.tunnelBody;
     // 先后同 tunnel.Manager.Add：validate（名字；OpenFrp、樱花要有凭据和编号）、编号只收数字，都先于读写 tunnels.json
     if (!String(tb.name || "").trim()) return err(res, 400, "请填写隧道名称");
+    const n = { ...tb, name: String(tb.name).trim() };
+    const bad = tunnelRules(n);
+    if (bad) return err(res, 400, bad);
     if ((tb.provider === "openfrp" || tb.provider === "natfrp") && (!String(tb.credential || "").trim() || !String(tb.proxyId ?? "").trim())) return err(res, 400, NEED_CREDENTIAL);
     if (badProxyId(tb.provider, tb.proxyId)) return err(res, 400, BAD_PROXY_ID);
     if (loadFail(state, res, 400)) return; // tunnels.json 没读出来：读出来之前什么都不存
     if (state.tunnelsSaveFail) return err(res, 400, SAVE_FAIL_RAW, SAVE_FAIL_HINT); // tunnels.json 写不进去
-    return ok(res, { id: "t9" });
+    // 回的是新加的那一条（同 Manager.Add：整条隧道、编号 tun 开头、凭据清空，没有运行状态那几项）。
+    // 仿真不把它加进列表：老界面的几条测试靠这一点互不干扰；新界面做到向导第四步、「设置 → 内网穿透」时照真后端加进列表
+    const { running, online, lastError, credBroken, hasCredential, ...added } = tunnelView({ ...n, id: "tun9" });
+    return ok(res, added);
   }
   if (p === "/api/music/sources" && m === "GET") {
     if (!ms.local) return err(res, 403, MUSIC_LOCAL_START);
@@ -3063,6 +3070,30 @@ function tunnelView(t) {
   for (const k of TUNNEL_OMITEMPTY) if (o[k] === "" || o[k] === 0 || o[k] === false || o[k] == null) delete o[k];
   return o;
 }
+// 同 tunnel.validateKeep 里名字以后的几道（OpenFrp、樱花的凭据和编号由调用处查）：用途只认 game / voice（空的当 game）；
+// 协议只有自定义 frps 有，空的当 tcp、只认 tcp / udp；自定义 frps 要有服务器地址（同 normServerAddr：去掉前后空格和前后的方括号；
+// 同 checkServerAddr：是 IP，或者是域名的写法）、端口、公网远程端口和本地端口，平台上的名字和节点清掉；OpenFrp、樱花清掉
+// frps 地址和几个端口（同 clearUnusedPorts）；别的服务商不认。n 原地规整，返回错误原话，没错返回空串
+const TUNNEL_HOSTNAME = /^[\p{L}\p{M}\p{N}_-]+(\.[\p{L}\p{M}\p{N}_-]+)*\.?$/u; // 同 tunnel 的 reHostname
+function tunnelRules(n) {
+  if (!n.purpose || n.purpose === "game") n.purpose = "game";
+  else if (n.purpose !== "voice") return `未知的用途：${n.purpose}（可选 game 游戏、voice 语音）`;
+  if (n.provider !== "custom") n.proto = "";
+  else if (!n.proto) n.proto = "tcp";
+  else if (n.proto !== "tcp" && n.proto !== "udp") return "自定义 frps 的协议只能是 tcp 或 udp";
+  if (n.provider === "custom") {
+    n.platformName = ""; n.nodeId = 0; n.nodeName = ""; // 平台上的名字和节点只有樱花、OpenFrp 有
+    n.serverAddr = String(n.serverAddr || "").trim().replace(/^[[\]]+|[[\]]+$/g, "");
+    if (!n.serverAddr || !(+n.serverPort > 0) || !(+n.remotePort > 0)) return "自定义 frps 需填写服务器地址、端口与公网远程端口";
+    if (!isIP(n.serverAddr) && !([...n.serverAddr].length <= 253 && TUNNEL_HOSTNAME.test(n.serverAddr))) return "frps 地址只能填域名或 IP，比如 frp.example.com，不要带 http:// 和端口";
+    if (!(+n.localPort > 0)) return "请填写本地端口（MC 服务器端口）";
+  } else if (n.provider === "openfrp" || n.provider === "natfrp") {
+    n.serverAddr = ""; n.serverPort = 0; n.remotePort = 0; n.localPort = 0;
+  } else {
+    return `未知服务商: ${n.provider}`;
+  }
+  return "";
+}
 
 // tunnels.json 写不进去时后端的说法（同 tunnel.SaveError 的 Error 和 Hint）
 const SAVE_FAIL_RAW = "隧道配置没能写进磁盘（tunnels.json），这次的改动没有保存：替换文件失败：Access is denied.";
@@ -3246,6 +3277,7 @@ function handler(state, ui, portOf) {
       if ("adoptScan" in b) state.adoptScan = b.adoptScan; // 接管：下一次识别返回的结果（null 还原成默认的 NeoForge 整合包）
       if ("commands" in b) state.commands = b.commands || []; // 发过的控制台命令（见 POST …/command），传空数组清掉
       if ("starts" in b) state.starts = b.starts || []; // 点过的启动 { inst, port }（beta.3 R08），传空数组清掉
+      if ("instDeleteFail" in b) state.instDeleteFail = b.instDeleteFail || ""; // 删除服务器（DELETE /api/instances/{name}）回 400 和这句话，空串还原
       if ("portBusy" in b) state.portBusy = b.portBusy; // 交接包向导：端口号等于这个值的端口查询按「被占用」回
       if ("otherPorts" in b) state.otherPorts = b.otherPorts || {}; // { 端口: 程序名 } 被别的程序占着的端口（程序名可以是空串）：推荐端口时跳过、端口查询按别的程序占着回
       if (Array.isArray(b.madeDirs)) { state.madeDirs = b.madeDirs; state.lastTransferMkdir = null; }
@@ -3311,7 +3343,7 @@ function handler(state, ui, portOf) {
       if (b.world) worldMockState(state, b.world); // 地图导入
       if (b.toolbox) toolboxMockState(state, b.toolbox); // 工具箱
       if (b.accounts) accountsMockState(state, b.accounts); // 穿透平台账户
-      if (b.status) for (const [n, st] of Object.entries(b.status)) { const i = state.instances.find(x => x.name === n); if (i) { i.status = st; i.uptimeSec = st === "stopped" ? 0 : st === "starting" ? 9 : Math.max(i.uptimeSec, 7980); i.onlineCount = st === "running" ? (i.onlineCount || 3) : 0; if (st === "running" || st === "starting") i.lastStartedAt = new Date().toISOString(); } }
+      if (b.status) for (const [n, st] of Object.entries(b.status)) { const i = state.instances.find(x => x.name === n); if (i) { i.status = st; i.uptimeSec = st === "stopped" ? 0 : st === "starting" ? 9 : Math.max(i.uptimeSec, 7980); i.onlineCount = st === "running" ? (i.onlineCount || 3) : 0; delete i.startStep; if (st === "running" || st === "starting") i.lastStartedAt = new Date().toISOString(); } }
       return ok(res, state);
     }
     // ---- 静态 ----
@@ -3763,11 +3795,12 @@ function handler(state, ui, portOf) {
         for (const k of FIELDS) if (k in b && b[k] !== null) n[k] = b[k]; // 值为 null 的当没传（同 ops 的 schema 跳过 null、Patch 里是 nil）
         if (b.clearCredential && n.provider !== "custom") return err(res, 400, "只有自定义 frps 的隧道能清除凭据，OpenFrp 和樱花穿透启动时必须带凭据");
         if (b.clearCredential && String(b.credential || "").trim()) return err(res, 400, "要清除凭据，就不要同时填新的凭据");
-        // 合好以后先照 tunnel.checkEdit：清除凭据那两道（上面）、validateKeep（名字；OpenFrp、樱花要有编号，凭据留空算沿用、下面再查）
+        // 合好以后先照 tunnel.checkEdit：清除凭据那两道（上面）、validateKeep（名字、tunnelRules 里那几道并按服务商清掉用不上的字段；
+        // OpenFrp、樱花要有编号，凭据留空算沿用、下面再查）
         if (!String(n.name || "").trim()) return err(res, 400, "请填写隧道名称");
+        const bad = tunnelRules(n);
+        if (bad) return err(res, 400, bad);
         if ((n.provider === "openfrp" || n.provider === "natfrp") && !String(n.proxyId ?? "").trim()) return err(res, 400, NEED_CREDENTIAL);
-        if (n.provider === "openfrp" || n.provider === "natfrp") { n.proto = ""; n.serverAddr = ""; n.serverPort = 0; n.remotePort = 0; n.localPort = 0; }
-        else if (n.provider === "custom") { n.platformName = ""; n.nodeId = 0; n.nodeName = ""; }
         // 下面几道的先后同 tunnel.Manager.replaceLocked：网页端口、运行中、正在启动、编号、凭据能不能沿用、写进 tunnels.json
         // 自定义 frps 不许指向 MineDeck 自己的网页端口（同 tunnel.checkGuardPort，PR #20）：按合起来的那份查，只改名字也拦
         if (n.provider === "custom" && +n.localPort === portOf()) return err(res, 400, `本地端口 ${portOf()} 是 MineDeck 自己的网页端口，不能映射到公网：要填的是 Minecraft 服务器的端口`);
@@ -3817,6 +3850,7 @@ function handler(state, ui, portOf) {
         if (!i) return err(res, 404, "服务器不存在");
         // 删除（同 inst.Manager.Delete）：files=0 只移出列表。这台的待装清单跟着清（见 forgetCartOf）
         if (!sub && m === "DELETE") {
+          if (state.instDeleteFail) return err(res, 400, state.instDeleteFail);
           state.lastDelete = { inst: name, files: u.searchParams.get("files") === "1" };
           state.instances = state.instances.filter(x => x !== i);
           const note = forgetCartOf(state, name);
