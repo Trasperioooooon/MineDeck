@@ -9,17 +9,23 @@ import { appInfo } from "./core/data.js";
 import * as host from "./core/host.js";
 import { instant } from "./core/motion.js";
 import * as router from "./core/router.js";
+import { installHold } from "./kit/hold.js";
+import { installTip } from "./kit/tip.js";
+import { toastErr } from "./kit/toast.js";
 import { mountTitlebar } from "./shell/titlebar.js";
 
 configure({
   // 回了 401（局域网里没登录或会话过期）：下一批换成 shell/login.js 的登录框（登录以后用 core/api.js 的 setToken 写令牌）
   login: () => {},
-  // 页面已经离开、保存这类写请求才回来说失败：下一批换成 kit/toast.js 的报错提示，不让它悄悄没了
-  failedAfterLeave: () => {},
+  // 页面已经离开、保存这类写请求才回来说失败：经右上角报错提示报出来（收到 PageLeft 一律不出声）
+  failedAfterLeave: e => { toastErr("操作失败", e); },
 });
-// 窗口版里打开外链失败：下一批换成 kit/toast.js 的报错提示
-host.onOpenURLFailed(() => {});
+// 窗口版里打开外链失败：经右上角报错提示报出来
+host.onOpenURLFailed(e => { toastErr("无法打开链接", e); });
 host.handOffLinks();
+
+installTip();
+installHold();
 
 mountTitlebar(document.getElementById("titlebar"));
 host.ready(); // 冷启动：画出两帧再叫窗口现身，不等后端的数据

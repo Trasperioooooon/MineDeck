@@ -1,0 +1,307 @@
+// 共用件测试：菜单与自绘下拉（menu）、悬停提示（tip）、条件没满足（hold）、CSS zoom 缩放定位对齐
+"use strict";
+
+const HARNESS = `<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-theme-pref="dark" data-scheme="craft" data-accent="auto">
+<head><meta charset="utf-8"><title>菜单提示与缩放夹具</title>
+<link rel="stylesheet" href="../themes.css">
+<link rel="stylesheet" href="styles/tokens.css">
+<link rel="stylesheet" href="styles/base.css">
+<link rel="stylesheet" href="styles/kit.css">
+<link rel="stylesheet" href="styles/shell.css">
+</head><body>
+<header class="tb" id="titlebar"></header>
+<main class="pages" id="pages"><section class="pg" id="playground">
+  <button type="button" class="k-btn" id="tip-mid" data-tip="普通悬停提示" style="position:absolute;left:300px;top:200px">中间按钮</button>
+  <button type="button" class="k-btn" id="tip-next" data-tip="第二个悬停提示" style="position:absolute;left:440px;top:200px">相邻按钮</button>
+  <button type="button" class="k-btn" id="tip-top" data-tip="顶边向下翻转" style="position:absolute;left:300px;top:4px">顶边按钮</button>
+  <button type="button" class="k-btn" id="menu-mid" style="position:absolute;left:500px;top:200px">打开菜单</button>
+  <button type="button" class="k-btn" id="menu-bot" style="position:absolute;left:1120px;top:690px">右下菜单</button>
+  <div id="sel-slot" style="position:absolute;left:300px;top:300px;width:240px"></div>
+  <input class="k-field-in" id="hold-inp" style="position:absolute;left:300px;top:400px;width:180px;height:40px;border:1px solid var(--border);border-radius:10px;padding:0 12px" placeholder="待改框">
+  <button type="button" class="k-btn k-btn-pri" id="hold-with" style="position:absolute;left:500px;top:400px">有目标条件键</button>
+  <button type="button" class="k-btn k-btn-pri" id="hold-plain" style="position:absolute;left:660px;top:400px">无目标条件键</button>
+  <button type="button" class="k-btn k-btn-pri" id="idle-btn" style="position:absolute;left:820px;top:400px">无事可做键</button>
+</section></main>
+<nav id="dock"><button type="button" id="dock-item" data-tip="不应由全局tip接管" style="position:fixed;left:600px;bottom:20px;width:40px;height:40px">D</button></nav>
+<div id="dialogs"></div>
+<div id="menus"></div>
+<div id="toasts" aria-live="polite"></div>
+<div id="tips"></div>
+<script type="module">
+import { confirm } from "./js/kit/confirm.js";
+import { installHold, setHold, setIdle } from "./js/kit/hold.js";
+import { closeMenu, createSelect, openMenu } from "./js/kit/menu.js";
+import { hideTip, installTip, showTip } from "./js/kit/tip.js";
+installTip();
+installHold();
+window.K = { confirm, setHold, setIdle, closeMenu, createSelect, openMenu, hideTip, showTip };
+window.__picked = [];
+window.__clicks = { with: 0, plain: 0, idle: 0 };
+
+const items = [
+  { header: "操作" },
+  { label: "打开文件夹", value: "dir", icon: "info" },
+  { sep: true },
+  { label: "导出交接包…", value: "export", disabled: true, reason: "需先停止服务器" },
+  { label: "删除服务器…", value: "delete", danger: true },
+];
+document.getElementById("menu-mid").addEventListener("click", e => {
+  openMenu(e.currentTarget, items, { onSelect: it => window.__picked.push(it.value) });
+});
+document.getElementById("menu-bot").addEventListener("click", e => {
+  openMenu(e.currentTarget, items, { onSelect: it => window.__picked.push(it.value) });
+});
+
+const sel = createSelect({
+  label: "世界类型",
+  value: "default",
+  options: [
+    { value: "default", label: "默认" },
+    { value: "flat", label: "超平坦" },
+    { value: "large", label: "巨型生物群系" },
+  ],
+  onChange: v => window.__picked.push("sel:" + v),
+});
+window.__sel = sel;
+document.getElementById("sel-slot").appendChild(sel.el);
+
+const bWith = document.getElementById("hold-with");
+const bPlain = document.getElementById("hold-plain");
+const bIdle = document.getElementById("idle-btn");
+setHold(bWith, "请先填好名称", { target: "#hold-inp" });
+setHold(bPlain, "服务器运行中无法执行");
+setIdle(bIdle, true, "暂无修改");
+bWith.addEventListener("click", () => { window.__clicks.with++; });
+bPlain.addEventListener("click", () => { window.__clicks.plain++; });
+bIdle.addEventListener("click", () => { window.__clicks.idle++; });
+</script></body></html>`;
+
+async function openHarness(t, { theme = "dark" } = {}) {
+  const page = await t.open("#/", {
+    theme,
+    path: "/next/kit-menus-tips.html",
+    setup: async ctx => {
+      await ctx.route("**/next/kit-menus-tips.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+    },
+  });
+  await page.waitForFunction(() => !!window.K);
+  return page;
+}
+
+module.exports = {
+  "菜单与下拉：尺寸圆角、禁用项悬停在菜单旁、键盘上下回车与弹窗之上叠层": async t => {
+    const page = await openHarness(t);
+
+    // 1. 打开普通菜单并量尺寸圆角
+    await page.click("#menu-mid");
+    await page.waitForSelector(".k-menu");
+    const geo = await page.evaluate(() => {
+      const m = document.querySelector(".k-menu");
+      const it = document.querySelector(".k-menu-it");
+      const dis = document.querySelector('.k-menu-it[aria-disabled="true"]');
+      return {
+        mr: parseFloat(getComputedStyle(m).borderRadius),
+        ih: Math.round(it.getBoundingClientRect().height),
+        ir: parseFloat(getComputedStyle(it).borderRadius),
+        disOp: getComputedStyle(dis).opacity,
+      };
+    });
+    t.eq([geo.mr, geo.ih, geo.ir, geo.disOp], [16, 36, 10, "0.45"], "菜单圆角 16、项高 36 圆角 10、禁用透明度 0.45");
+
+    // 禁用项点击（真实鼠标点击，因带 aria-disabled="true"）：不关菜单、提示弹在菜单旁边
+    const disBox = await page.locator('.k-menu-it[aria-disabled="true"]').boundingBox();
+    await page.mouse.click(disBox.x + disBox.width / 2, disBox.y + disBox.height / 2);
+    await page.waitForSelector(".k-tip.is-on");
+    await t.until(() => page.evaluate(() => getComputedStyle(document.querySelector(".k-tip")).transform === "none"), "提示过渡到终点");
+    const sideTip = await page.evaluate(() => {
+      const mr = document.querySelector(".k-menu").getBoundingClientRect();
+      const tr = document.querySelector(".k-tip").getBoundingClientRect();
+      return {
+        text: document.querySelector(".k-tip").textContent,
+        menuStillOpen: !!document.querySelector(".k-menu"),
+        atSide: tr.left >= mr.right + 4 || tr.right <= mr.left - 4,
+      };
+    });
+    t.eq(sideTip, { text: "需先停止服务器", menuStillOpen: true, atSide: true }, "禁用项原因弹在菜单旁且不关菜单");
+
+    // 键盘上下选、回车点（当前指针在第 2 项 export 上，ArrowDown 到 delete，再 ArrowUp 两次回到第一项 dir）
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    t.eq(await page.evaluate(() => window.__picked), ["dir"], "键盘上下移动选中第一项并回车触发");
+
+    // 右下角锚点：向上展开且不超出右沿
+    await page.click("#menu-bot");
+    await page.waitForSelector(".k-menu");
+    const upCheck = await page.evaluate(() => {
+      const m = document.querySelector(".k-menu");
+      const r = m.getBoundingClientRect();
+      return { isUp: m.classList.contains("is-up"), inRight: r.right <= innerWidth - 4, inTop: r.top >= 4 };
+    });
+    t.eq(upCheck, { isUp: true, inRight: true, inTop: true }, "下面放不下自动向上开、左右不出窗口");
+    await page.keyboard.press("Escape");
+
+    // 弹窗内部打开自绘下拉：菜单在弹窗之上，按一次 Esc 只关下拉不关弹窗
+    await page.evaluate(() => {
+      const s = window.K.createSelect({
+        value: "a",
+        options: [{ value: "a", label: "选项甲" }, { value: "b", label: "选项乙" }],
+      });
+      window.__innerSel = s;
+      window.__dlgP = window.K.confirm({ title: "弹窗带下拉", extra: s.el, okText: "好" });
+    });
+    await page.waitForSelector(".k-dlg .k-select");
+    await page.click(".k-dlg .k-select");
+    await page.waitForSelector(".k-menu");
+    const hitMenu = await page.evaluate(() => {
+      const opt = document.querySelector(".k-menu .k-menu-it");
+      const r = opt.getBoundingClientRect();
+      const topEl = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return opt.contains(topEl);
+    });
+    t.ok(hitMenu, "弹窗里开的下拉菜单层叠次序必须在弹窗之上且可命中");
+
+    await page.keyboard.press("Escape");
+    await t.until(() => page.evaluate(() => !document.querySelector(".k-menu")), "按 Esc 收起下拉");
+    t.eq(await page.evaluate(() => document.querySelectorAll(".k-dlg").length), 1, "收起下拉的 Esc 不得把下层弹窗一并关掉");
+    await page.keyboard.press("Escape");
+  },
+
+  "悬停提示：400ms 出现、300ms 续热、顶边翻转、忽略 #dock": async t => {
+    const page = await openHarness(t);
+
+    // 停 400ms 出现
+    await page.hover("#tip-mid");
+    await page.waitForTimeout(150);
+    t.eq(await page.evaluate(() => !!document.querySelector(".k-tip.is-on")), false, "150ms 时还不该出现");
+    await t.until(() => page.evaluate(() => document.querySelector(".k-tip.is-on")?.textContent === "普通悬停提示"), "400ms 后弹出悬停提示");
+
+    // 300ms 内移到相邻元素马上出
+    await page.hover("#tip-next");
+    await page.waitForTimeout(80);
+    t.eq(await page.evaluate(() => document.querySelector(".k-tip.is-on")?.textContent), "第二个悬停提示", "300ms 内移到下一个立即出现");
+
+    // 顶边元素自动翻到下方
+    await page.hover("#tip-top");
+    await t.until(() => page.evaluate(() => document.querySelector(".k-tip.is-on")?.classList.contains("is-below")), "上方放不下自动翻到下方");
+
+    // 按下立即收
+    await page.mouse.down();
+    await page.mouse.up();
+    t.eq(await page.evaluate(() => !!document.querySelector(".k-tip.is-on")), false, "按下即收悬停提示");
+
+    // #dock 内的元素不归全局 tip.js 管
+    await page.hover("#dock-item");
+    await page.waitForTimeout(500);
+    t.eq(await page.evaluate(() => !!document.querySelector(".k-tip.is-on")), false, "应忽略 #dock 内由胶囊自管的项");
+  },
+
+  "整页缩放 zoom=0.8 下 tip.js 与 menu.js 坐标定位精确对齐": async t => {
+    const page = await openHarness(t);
+    await page.evaluate(() => { document.documentElement.style.zoom = "0.8"; });
+
+    // 1. 缩放下验证 tip.js 位置：等淡入位移完成，紧贴锚点上方 8 设计像素且水平居中对齐
+    await page.evaluate(() => { window.K.showTip(document.getElementById("tip-mid"), "缩放定位校验"); });
+    await t.until(() => page.evaluate(() => {
+      const el = document.querySelector(".k-tip.is-on");
+      return el && getComputedStyle(el).transform === "none";
+    }), "zoom 下 tip 落定");
+    const tipDiff = await page.evaluate(() => {
+      const k = document.body.getBoundingClientRect().width / document.body.offsetWidth;
+      const a = document.getElementById("tip-mid").getBoundingClientRect();
+      const tip = document.querySelector(".k-tip").getBoundingClientRect();
+      const dx = Math.abs((tip.left + tip.width / 2) - (a.left + a.width / 2));
+      const gap = a.top - tip.bottom;
+      return { k: Number(k.toFixed(2)), dx: Math.round(dx), gap: Math.round(gap / k) };
+    });
+    t.eq(tipDiff.k, 0.8, "当前缩放系数应为 0.8");
+    t.ok(tipDiff.dx <= 3, `zoom=0.8 下 tip 水平中心偏差过大：${tipDiff.dx}px`);
+    t.ok(Math.abs(tipDiff.gap - 8) <= 3, `zoom=0.8 下 tip 与锚点间距应约 8 设计像素，实测 ${tipDiff.gap}`);
+
+    // 2. 缩放下验证 menu.js 位置：等进场动画完成，菜单右沿与锚点右沿对齐、顶边紧贴锚点底边 + 4 设计像素
+    await page.evaluate(() => { document.getElementById("menu-mid").click(); });
+    await page.waitForSelector(".k-menu");
+    await page.waitForTimeout(260);
+    const menuDiff = await page.evaluate(() => {
+      const k = document.body.getBoundingClientRect().width / document.body.offsetWidth;
+      const a = document.getElementById("menu-mid").getBoundingClientRect();
+      const m = document.querySelector(".k-menu").getBoundingClientRect();
+      return {
+        rightDiff: Math.round(Math.abs(m.right - a.right) / k),
+        gap: Math.round((m.top - a.bottom) / k),
+      };
+    });
+    t.ok(menuDiff.rightDiff <= 3, `zoom=0.8 下菜单右对齐偏差过大：${menuDiff.rightDiff}`);
+    t.ok(Math.abs(menuDiff.gap - 4) <= 3, `zoom=0.8 下菜单与锚点竖距应约 4 设计像素，实测 ${menuDiff.gap}`);
+
+    // 3. 缩放下菜单项旁边的提示对齐
+    await page.evaluate(() => {
+      const dis = document.querySelector('.k-menu-it[aria-disabled="true"]');
+      window.K.showTip(dis, "需先停止服务器");
+    });
+    await t.until(() => page.evaluate(() => {
+      const el = document.querySelector(".k-tip.is-on");
+      return el && getComputedStyle(el).transform === "none";
+    }), "zoom 下菜单旁提示落定");
+    const sideDiff = await page.evaluate(() => {
+      const k = document.body.getBoundingClientRect().width / document.body.offsetWidth;
+      const m = document.querySelector(".k-menu").getBoundingClientRect();
+      const it = document.querySelector('.k-menu-it[aria-disabled="true"]').getBoundingClientRect();
+      const tip = document.querySelector(".k-tip").getBoundingClientRect();
+      return {
+        gapX: Math.round((tip.left - m.right) / k),
+        dy: Math.round(Math.abs((tip.top + tip.height / 2) - (it.top + it.height / 2)) / k),
+      };
+    });
+    t.ok(Math.abs(sideDiff.gapX - 8) <= 3, `zoom=0.8 下菜单旁提示横距应约 8 设计像素，实测 ${sideDiff.gapX}`);
+    t.ok(sideDiff.dy <= 3, `zoom=0.8 下菜单旁提示竖向居中偏差过大：${sideDiff.dy}`);
+  },
+
+  "条件没满足的键与无事可做的键：外观一致，点后分别标红聚焦 / 弹原因 / 静默无反应": async t => {
+    const page = await openHarness(t);
+
+    // 外观一致（中性灰 + 0.45 透明度，等透明度过渡完成）
+    await t.until(() => page.evaluate(() => getComputedStyle(document.getElementById("hold-with")).opacity === "0.45"), "条件键透明度过渡到 0.45");
+    const styles = await page.evaluate(() => {
+      return ["hold-with", "hold-plain", "idle-btn"].map(id => {
+        const cs = getComputedStyle(document.getElementById(id));
+        return [cs.backgroundColor, cs.color, cs.opacity];
+      });
+    });
+    t.eq(styles[0], styles[1], "两种条件键外观完全一致");
+    t.eq(styles[1], styles[2], "条件没满足的键与无事可做的键外观完全一致");
+    t.eq(styles[0][2], "0.45", "透明度统一为 --op-disabled (0.45)");
+
+    const clickCenter = async sel => {
+      const b = await page.locator(sel).boundingBox();
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    };
+
+    // 有目标的条件键：拦原点击、目标标红、光标落过去、弹出原因
+    await clickCenter("#hold-with");
+    await t.until(() => page.evaluate(() => !!document.querySelector(".k-tip.is-on")), "有目标条件键弹出原因");
+    const r1 = await page.evaluate(() => ({
+      clicks: window.__clicks.with,
+      bad: document.getElementById("hold-inp").classList.contains("k-held-bad"),
+      focused: document.activeElement?.id === "hold-inp",
+      tip: document.querySelector(".k-tip.is-on")?.textContent,
+    }));
+    t.eq(r1, { clicks: 0, bad: true, focused: true, tip: "请先填好名称" }, "有目标条件键点击反馈");
+
+    // 无目标的条件键：拦原点击、在键上弹出原因
+    await clickCenter("#hold-plain");
+    await t.until(() => page.evaluate(() => document.querySelector(".k-tip.is-on")?.textContent === "服务器运行中无法执行"), "无目标条件键弹出原因");
+    t.eq(await page.evaluate(() => window.__clicks.plain), 0, "无目标条件键拦截原点击");
+
+    // 无事可做的键：点击完全无反应也不出提示
+    await page.evaluate(() => window.K.hideTip());
+    await clickCenter("#idle-btn");
+    const r3 = await page.evaluate(() => ({
+      clicks: window.__clicks.idle,
+      tip: !!document.querySelector(".k-tip.is-on"),
+    }));
+    t.eq(r3, { clicks: 0, tip: false }, "无事可做的键点击静默无反应");
+  },
+};
