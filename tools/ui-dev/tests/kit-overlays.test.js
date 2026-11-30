@@ -1,0 +1,323 @@
+// 共用件测试：确认框（confirm）、表单弹窗（form-dialog）、右上角提示（toast）与 main.js 全局报错接线
+"use strict";
+
+const HARNESS = `<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-theme-pref="dark" data-scheme="craft" data-accent="auto">
+<head><meta charset="utf-8"><title>弹层与提示夹具</title>
+<link rel="stylesheet" href="../themes.css">
+<link rel="stylesheet" href="styles/tokens.css">
+<link rel="stylesheet" href="styles/base.css">
+<link rel="stylesheet" href="styles/kit.css">
+<link rel="stylesheet" href="styles/shell.css">
+</head><body>
+<header class="tb" id="titlebar">
+  <span class="tb-sp"></span>
+  <div class="tb-win"><button type="button" class="tb-wc tb-close" id="fake-close" aria-label="关闭">×</button></div>
+</header>
+<main class="pages" id="pages"><section class="pg" style="padding:24px"><button type="button" class="k-btn" id="trigger">打开</button></section></main>
+<div id="dialogs"></div>
+<div id="menus"></div>
+<div id="toasts" aria-live="polite"></div>
+<div id="tips"></div>
+<script type="module">
+import { ApiError, PageLeft } from "./js/core/api.js";
+import { h } from "./js/core/dom.js";
+import { confirm } from "./js/kit/confirm.js";
+import { createField } from "./js/kit/field.js";
+import { createCheck, formDialog } from "./js/kit/form-dialog.js";
+import { installHold } from "./js/kit/hold.js";
+import { createSwitch } from "./js/kit/switch.js";
+import { installTip } from "./js/kit/tip.js";
+import { clearToasts, errDetail, errSummary, toast, toastErr } from "./js/kit/toast.js";
+installTip();
+installHold();
+window.K = { ApiError, PageLeft, h, confirm, createField, createCheck, formDialog, createSwitch, clearToasts, errDetail, errSummary, toast, toastErr };
+window.__tbHits = 0;
+document.getElementById("fake-close").addEventListener("click", () => { window.__tbHits++; });
+</script></body></html>`;
+
+async function openHarness(t, { theme = "dark", reducedMotion = "no-preference" } = {}) {
+  const page = await t.open("#/", {
+    theme,
+    path: "/next/kit-overlays.html",
+    setup: async ctx => {
+      await ctx.route("**/next/kit-overlays.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+    },
+  });
+  await page.emulateMedia({ reducedMotion });
+  await page.waitForFunction(() => !!window.K);
+  return page;
+}
+
+module.exports = {
+  "确认框：尺寸圆角、危险默认聚焦取消、遮罩不盖标题栏、Esc 顶层关闭与焦点还原": async t => {
+    const page = await openHarness(t);
+    await page.focus("#trigger");
+
+    // 1. 危险确认框：量几何、默认聚焦取消、常显细框、标题栏仍可点
+    await page.evaluate(() => {
+      window.__res1 = window.K.confirm({
+        title: "删除备份「更新模组前」？",
+        body: "删除后无法恢复。",
+        danger: true,
+        okText: "删除备份",
+        cancelText: "取消",
+      });
+    });
+    await page.waitForSelector(".k-dlg");
+
+    const geo = await page.evaluate(() => {
+      const mask = document.querySelector(".k-mask");
+      const dlg = document.querySelector(".k-dlg");
+      const col = document.querySelector(".k-dlg-col");
+      const ico = document.querySelector(".k-dlg-ico");
+      const btns = [...document.querySelectorAll(".k-dlg-acts .k-btn")];
+      const cs = el => getComputedStyle(el);
+      return {
+        maskTop: Math.round(mask.getBoundingClientRect().top),
+        dlgR: parseFloat(cs(dlg).borderRadius),
+        colR: parseFloat(cs(col).borderRadius),
+        icoW: Math.round(ico.getBoundingClientRect().width),
+        icoH: Math.round(ico.getBoundingClientRect().height),
+        icoR: parseFloat(cs(ico).borderRadius),
+        btnHs: btns.map(b => Math.round(b.getBoundingClientRect().height)),
+        btnWs: btns.map(b => Math.round(b.getBoundingClientRect().width)),
+        focusedKey: document.activeElement?.dataset.key,
+        hasFk: document.activeElement?.classList.contains("k-fk"),
+      };
+    });
+    t.eq(geo.maskTop, 40, "遮罩应从标题栏下方 40px 盖起");
+    t.eq([geo.dlgR, geo.colR, geo.icoW, geo.icoH, geo.icoR], [26, 18, 40, 40, 10], "弹窗面板/栏/图标块尺寸圆角");
+    t.eq(geo.btnHs, [36, 36], "底部按钮高 36");
+    t.ok(Math.abs(geo.btnWs[0] - geo.btnWs[1]) <= 1, `底部按钮应等宽：${geo.btnWs}`);
+    t.eq([geo.focusedKey, geo.hasFk], ["cancel", true], "危险确认框默认聚焦「取消」且带常显细框");
+
+    // 标题栏上的关闭键在遮罩之上，应能直接点到
+    await page.click("#fake-close");
+    t.eq(await page.evaluate(() => window.__tbHits), 1, "弹窗打开时标题栏按钮必须始终可点");
+
+    // 焦点陷阱：刚点过标题栏后按 Tab 立刻回到弹窗第一颗键，再 Tab 移到第二颗键，再 Tab 循环回第一颗键
+    await page.keyboard.press("Tab");
+    t.eq(await page.evaluate(() => document.activeElement?.dataset.key), "cancel", "从标题栏按 Tab 回到弹窗第一颗键");
+    await page.keyboard.press("Tab");
+    t.eq(await page.evaluate(() => document.activeElement?.dataset.key), "ok", "Tab 移到第二颗键");
+    t.eq(await page.evaluate(() => document.querySelectorAll(".k-fk").length), 0, "焦移后收掉默认常显细框");
+    await page.keyboard.press("Tab");
+    t.eq(await page.evaluate(() => document.activeElement?.dataset.key), "cancel", "Tab 循环回第一颗键");
+
+    // 叠开第二层普通确认框（默认聚焦主键），按一次 Esc 只关第二层
+    await page.evaluate(() => {
+      window.__res2 = window.K.confirm({ title: "二层确认", okText: "继续", cancelText: "先不" });
+    });
+    await page.waitForFunction(() => document.querySelectorAll(".k-mask").length === 2);
+    t.eq(await page.evaluate(() => document.activeElement?.dataset.key), "ok", "普通确认框默认聚焦主键");
+
+    await page.keyboard.press("Escape");
+    t.eq(await page.evaluate(() => window.__res2), "cancel", "Esc 关掉二层并 resolve 为 cancel");
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".k-mask").length === 1), "二层移除后一层仍在");
+
+    // 再按一次 Esc 关第一层，焦点回到原触发按钮 #trigger
+    await page.keyboard.press("Escape");
+    t.eq(await page.evaluate(() => window.__res1), "cancel", "Esc 关掉一层并 resolve 为 cancel");
+    t.eq(await page.evaluate(() => document.activeElement?.id), "trigger", "关闭后焦点回到打开它的元素");
+  },
+
+  "确认框：三键、带开关与逐项换（不重画弹窗 DOM）": async t => {
+    const page = await openHarness(t);
+    await page.evaluate(() => {
+      const sw = window.K.createSwitch({ label: "以后关窗都最小化到托盘", checked: false });
+      window.__sw = sw;
+      window.__p = window.K.confirm({
+        title: "有 2 台服务器正在运行",
+        body: "退出前会先保存世界。",
+        width: 460,
+        extra: sw.el,
+        buttons: [
+          { key: "cancel", label: "取消" },
+          { key: "quit", label: "停止服务器并退出", tone: "soft-danger" },
+          { key: "tray", label: "最小化到托盘", tone: "primary" },
+        ],
+        onMount(api) {
+          window.__dlgNode = api.dlg;
+          sw.btn.addEventListener("click", () => {
+            api.setTitle(sw.checked ? "以后直接缩到托盘" : "有 2 台服务器正在运行", false);
+            api.setButton("tray", { label: sw.checked ? "记住并缩到托盘" : "最小化到托盘" }, false);
+          });
+        },
+      });
+    });
+    await page.waitForSelector(".k-dlg");
+    t.eq(await page.evaluate(() => document.activeElement?.dataset.key), "tray", "三键非实底红时默认聚焦主键");
+    await page.click(".k-sw");
+    const after = await page.evaluate(() => ({
+      sameNode: document.querySelector(".k-dlg") === window.__dlgNode,
+      title: document.querySelector(".k-dlg-title").textContent,
+      trayTxt: document.querySelector('[data-key="tray"]').textContent,
+      checked: window.__sw.checked,
+    }));
+    t.eq(after, { sameNode: true, title: "以后直接缩到托盘", trayTxt: "记住并缩到托盘", checked: true }, "拨开关逐项换字且不重画弹窗");
+
+    await page.click('[data-key="tray"]');
+    t.eq(await page.evaluate(() => window.__p), "tray", "选了哪颗键就 resolve 哪个 key");
+  },
+
+  "表单弹窗：提交全量检查、光标落第一个错框、中性灰主键可点拦下、遮罩不误关": async t => {
+    const page = await openHarness(t);
+    await page.evaluate(() => {
+      const f1 = window.K.createField({
+        label: "服务器名",
+        validate: v => (v.trim() === "生存服" ? "" : "服务器名对不上"),
+      });
+      const f2 = window.K.createField({
+        label: "端口",
+        value: "99999",
+        validate: v => (/^\d+$/.test(v) && +v >= 1 && +v <= 65535 ? "" : "端口需在 1～65535"),
+      });
+      window.__f1 = f1;
+      window.__f2 = f2;
+      window.__submitted = 0;
+      window.__fp = window.K.formDialog({
+        title: "删除服务器",
+        danger: true,
+        okText: "删除服务器和文件夹",
+        fields: [f1, f2],
+        content: [f1.el, f2.el],
+        onMount(api) {
+          api.setSubmitHold("输入服务器名对上了才能删");
+          f1.input.addEventListener("input", () => {
+            api.setSubmitHold(f1.value.trim() === "生存服" ? "" : "输入服务器名对上了才能删");
+          });
+        },
+        onSubmit() {
+          window.__submitted++;
+          return { name: f1.value.trim(), port: +f2.value };
+        },
+      });
+    });
+    await page.waitForSelector(".k-dlg");
+
+    // 点遮罩不应关闭带表单的弹窗
+    await page.mouse.click(20, 120);
+    t.eq(await page.evaluate(() => document.querySelectorAll(".k-dlg").length), 1, "表单弹窗点遮罩不关");
+
+    // 主键是中性灰（aria-disabled="true"，背景为 --control 而非 --danger-solid）但仍可点
+    await t.until(() => page.evaluate(() => getComputedStyle(document.querySelector('[data-key="ok"]')).opacity === "0.45"), "条件没满足时主键透明度过渡到 0.45");
+    t.eq(await page.getAttribute('[data-key="ok"]', "aria-disabled"), "true", "条件没满足时主键标 aria-disabled");
+
+    // 用真实鼠标点击灰着的主键：两个错框同时标红、光标落到第一个错框、不出 toast
+    const okBox = await page.locator('[data-key="ok"]').boundingBox();
+    await page.mouse.click(okBox.x + okBox.width / 2, okBox.y + okBox.height / 2);
+    const badState = await page.evaluate(() => ({
+      e1: window.__f1.error,
+      e2: window.__f2.error,
+      focusedIsF1: document.activeElement === window.__f1.input,
+      toasts: document.querySelectorAll("#toasts .k-toast").length,
+      submitted: window.__submitted,
+    }));
+    t.eq(badState, { e1: "服务器名对不上", e2: "端口需在 1～65535", focusedIsF1: true, toasts: 0, submitted: 0 }, "全量校验且光标落第一个错误、不用 toast");
+
+    // 改正确并提交
+    await page.fill(`#${await page.evaluate(() => window.__f1.input.id)}`, "生存服");
+    await page.fill(`#${await page.evaluate(() => window.__f2.input.id)}`, "25565");
+    t.eq(await page.evaluate(() => document.querySelector('[data-key="ok"]').getAttribute("aria-disabled")), null, "条件满足后主键恢复可点");
+    await page.click('[data-key="ok"]');
+    t.eq(await page.evaluate(() => window.__fp), { name: "生存服", port: 25565 }, "提交通过后关闭并 resolve 返回值");
+  },
+
+  "右上角提示：停留、报错详情、忽略 PageLeft、A66 限高排队与全部关闭": async t => {
+    const page = await openHarness(t);
+
+    // 1. PageLeft 一律不出声
+    const leftNull = await page.evaluate(() => {
+      const r1 = window.K.toast(new window.K.PageLeft());
+      const r2 = window.K.toastErr("保存失败", new window.K.PageLeft());
+      return [r1, r2, document.querySelectorAll(".k-toast").length];
+    });
+    t.eq(leftNull, [null, null, 0], "收到 PageLeft 不出任何提示");
+
+    // 2. 普通提示点击即关；报错提示带详情与复制
+    await page.evaluate(() => {
+      window.K.toast("已启动服务器", { duration: 10000 });
+    });
+    await page.waitForSelector(".k-toast");
+    await page.click(".k-toast");
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".k-toast").length === 0), "普通提示点一下关闭");
+
+    await page.evaluate(() => {
+      const err = new window.K.ApiError({ raw: "fork/exec java.exe: not found", hint: "找不到 Java" });
+      window.K.toastErr("无法启动服务器", err, { actions: [{ label: "去换 Java", close: true, onClick: () => { window.__fixed = true; } }] });
+    });
+    await page.waitForSelector(".k-toast.is-err");
+    t.eq(await page.textContent(".k-toast-msg"), "无法启动服务器：找不到 Java", "报错摘要拼上后端中文 hint");
+
+    // 点「详情」弹出 520 宽只读框，含完整英文原文
+    await page.click('.k-toast-acts button:has-text("详情")');
+    await page.waitForSelector(".k-raw-text");
+    const detailCheck = await page.evaluate(() => {
+      const dlg = document.querySelector(".k-dlg").getBoundingClientRect();
+      const toasts = document.getElementById("toasts").getBoundingClientRect();
+      return {
+        raw: document.querySelector(".k-raw-text").textContent,
+        dlgRight: Math.round(dlg.right),
+        toastLeft: Math.round(toasts.left),
+      };
+    });
+    t.eq(detailCheck.raw, "fork/exec java.exe: not found", "详情里保留完整原文");
+    t.ok(detailCheck.dlgRight < detailCheck.toastLeft, `A66：1280 宽下详情弹窗右边(${detailCheck.dlgRight})不应与右上角提示左边(${detailCheck.toastLeft})重叠`);
+    await page.keyboard.press("Escape");
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".k-dlg").length === 0), "Esc 关详情");
+    await page.evaluate(() => window.K.clearToasts());
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".k-toast").length === 0), "清空提示");
+
+    // 3. A66 限高：连发 6 条提示，最多显示 4 条、不压底部胶囊（bottom <= 714）、出现汇总条，关掉一条自动补位
+    await page.evaluate(() => {
+      for (let i = 1; i <= 6; i++) window.K.toast(`报错消息 ${i}`, { err: true, raw: `raw ${i}`, pinned: true });
+    });
+    const stack = await page.evaluate(() => {
+      const box = document.getElementById("toasts").getBoundingClientRect();
+      return {
+        shown: document.querySelectorAll(".k-toast").length,
+        more: document.querySelector(".k-toast-more-txt")?.textContent,
+        bottom: Math.round(box.bottom),
+      };
+    });
+    t.eq([stack.shown, stack.more], [4, "还有 2 条提示"], "超过 4 条入队并汇总");
+    t.ok(stack.bottom <= 714, `提示叠高底边(${stack.bottom})不应压进底部胶囊留白(<=714)`);
+
+    // 关掉第一条，队列第 5 条补上，汇总变「还有 1 条提示」
+    await page.click(".k-toast:first-child .k-toast-x");
+    await t.until(() => page.evaluate(() => document.querySelector(".k-toast-more-txt")?.textContent === "还有 1 条提示"), "关一条后队首自动补入");
+
+    // 点「全部关闭」一次性清空
+    await page.click('.k-toast-more button:has-text("全部关闭")');
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".k-toast, .k-toast-more").length === 0), "全部关闭清空所有可见与排队提示");
+  },
+
+  "main.js 接线：打开外链失败（onOpenURLFailed）与离开后写请求失败（failedAfterLeave）均弹出报错提示": async t => {
+    const page = await t.open("#/", {
+      host: true,
+      setup: async ctx => {
+        await ctx.route("**/api/config", r => r.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: false, error: "模拟写入磁盘失败", hint: "磁盘空间不足" }),
+        }));
+      },
+    });
+    await page.waitForSelector("#pages > .pg", { state: "attached" });
+    await page.evaluate(() => { window.__mdOpenURLFailed(new Error("shell open failed")); });
+    await page.waitForSelector("#toasts .k-toast.is-err");
+    t.eq(await page.textContent("#toasts .k-toast-msg"), "无法打开链接", "外链打开失败弹出报错提示");
+
+    // 离开后写请求失败：用真 core/api.js 的 bindApi 发写请求，请求返回前中止 signal（模拟离开页面），回失败后走 main.js 登记的 failedAfterLeave 弹报错提示
+    await page.evaluate(async () => {
+      const { bindApi } = await import("./js/core/api.js");
+      const ac = new AbortController();
+      const bound = bindApi(ac.signal);
+      const p = bound.put("/api/config", { chromeColor: "#112233" });
+      ac.abort();
+      await p.catch(() => {});
+    });
+    await t.until(() => page.evaluate(() => [...document.querySelectorAll("#toasts .k-toast-msg")].some(el => el.textContent === "操作失败：磁盘空间不足")), "离开后写请求失败经 main.js 弹出报错提示");
+  },
+};

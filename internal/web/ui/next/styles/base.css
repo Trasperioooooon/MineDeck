@@ -17,12 +17,49 @@ body {
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { background: none; border: 0; }
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+input[type="number"] { appearance: textfield; }
 img, svg { display: block; }
 .ico { width: var(--ico); height: var(--ico); flex: none; }
 
-/* 键盘焦点环只有一种（MASTER 第 6 节）：外面一圈底色、再一圈七成强调色。鼠标点的不画 */
+/* 键盘焦点环只有一种（MASTER 第 6 节）：2 像素底色缝隙加 1.5 像素七成强调色。
+   用 outline 不占 box-shadow，组件自己的投影和描边不会被盖掉；
+   文本输入框聚焦另有强调色描边加 3 像素光晕（鼠标点击文本框也不画键盘环）；路由落焦点的 .pg 不画焦点环。 */
 :focus { outline: none; }
-:focus-visible { box-shadow: var(--ring-key); }
+:focus-visible {
+  outline: 1.5px solid var(--key-ring-color);
+  outline-offset: var(--sp-2);
+}
+input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="range"]):focus-visible,
+textarea:focus-visible,
+[contenteditable="true"]:focus-visible,
+.pg:focus-visible {
+  outline: none;
+}
+
+/* 弹层的根脱离文档流，不挤占页面高度；层叠次序照 MASTER 第 12 节。
+   弹窗遮罩从标题栏下面盖起，标题栏的拖动和窗口三键始终可用；只有 --z-block 的整页状态连标题栏一起盖。 */
+#dialogs, #menus, #tips {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+#dialogs { z-index: var(--z-mask); }
+#menus { z-index: var(--z-menu); }
+#tips { z-index: var(--z-tip); }
+#toasts {
+  position: fixed;
+  top: calc(var(--h-titlebar) + var(--sp-12));
+  right: var(--sp-16);
+  z-index: var(--z-toast);
+  width: 360px;
+  max-height: calc(100vh - var(--h-titlebar) - var(--sp-12) - var(--pad-page-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  pointer-events: none;
+}
 
 /* 系统滚动条一律藏掉：要滚的地方用自己画的细条（共用件 kit/scroll.js） */
 * { scrollbar-width: none; }
@@ -31,7 +68,8 @@ img, svg { display: block; }
 /* 换外观的那一帧暂停全部过渡，整页一次换色（core/motion.js 的 instant 加这个类，两帧以后拿掉） */
 .md-instant *, .md-instant *::before, .md-instant *::after { transition: none !important; }
 
-/* 「减少动态」：CSS 的动画和过渡全局关停；脚本里的动效先问 core/motion.js 再播 */
+/* 「减少动态」：CSS 的动画和过渡全局关停；脚本里的动效先问 core/motion.js 再播。
+   共用件基础样式均直接为终点状态，不依赖动画到达可见态；加载与刷新类指示由 kit.css 提供静态文字/高亮替代。 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

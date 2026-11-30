@@ -392,6 +392,12 @@ func nextChecks() []check {
 	return []check{
 		check{fg: "--text", bg: "--col", base: "--surface", min: 4.5},  // 面板里的栏：正文
 		check{fg: "--muted", bg: "--col", base: "--surface", min: 4.5}, // 面板里的栏：次要字
+		// 阶段 2 第二批：共用件
+		check{fg: "--text", bg: "--hover-act", base: "--surface", min: 4.5},        // 透明底行、图标按钮按下（面板上）
+		check{fg: "--text", bg: "--hover-act", base: "--overlay", min: 4.5},        // 菜单项按下（浮层上）
+		check{fg: "--text", bg: "--hover-act", base: "--bg", min: 4.5},             // 透明底按钮按下（页面底上）
+		check{fg: "--danger-text", bg: "--hover-act", base: "--overlay", min: 4.5}, // 菜单危险项按下
+		check{fg: "--danger-text", bg: "--danger-subtle-hov", base: "--surface", min: 4.5},
 	}
 }
 
@@ -414,6 +420,13 @@ var nextExempt = map[string]string{
 	"--elev-3":        "投影",
 	"--elev-4":        "投影",
 	"--scrim":         "弹窗的遮罩",
+	// 阶段 2 第二批：共用件
+	"--line-hover":     "下拉触发框等悬停与展开时的描边，不承载字",
+	"--line-check":     "自绘勾选框未勾时的边框，不承载字",
+	"--skeleton":       "骨架占位块，不承载字",
+	"--skeleton-soft":  "骨架卡片底色，不承载字",
+	"--key-ring-color": "键盘焦点环外圈描边，图形，不承载字",
+	"--ring-held":      "条件没满足时的标红反馈框，图形，不承载字",
 }
 
 type cssRule struct{ sel, body string }

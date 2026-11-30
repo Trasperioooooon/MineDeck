@@ -121,6 +121,12 @@
   /* 不随方案变的固定色：窗口关闭键悬停时的系统红和上面的叉（同旧界面、同 Windows 11） */
   --win-close: #c42b1c;
   --on-win-close: #ffffff;
+
+  /* ---- 阶段 2 第二批：共用件 ---- */
+  --sp-28: 28px;
+  --fade-scroll: 28px;
+  --fade-rail: 40px;
+  --mask: #000000;
 }
 
 /* 不支持 corner-shape 的浏览器：换成视觉半径相同的普通圆角（数约为曲线起点的三分之二）。胶囊不变 */
@@ -152,6 +158,14 @@
   --ring-focus: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
   --ring-danger: 0 0 0 3px color-mix(in srgb, var(--danger) 14%, transparent);
   --ring-key: 0 0 0 2px var(--surface), 0 0 0 3.5px color-mix(in srgb, var(--accent) 70%, transparent);
+
+  /* ---- 阶段 2 第二批：共用件 ---- */
+  --line-hover: color-mix(in srgb, var(--accent) 50%, var(--border));
+  --line-check: color-mix(in srgb, var(--text) 35%, transparent);
+  --skeleton: color-mix(in srgb, var(--text) 9%, transparent);
+  --skeleton-soft: color-mix(in srgb, var(--text) 6%, var(--surface));
+  --key-ring-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  --ring-held: inset 0 0 0 1.5px var(--danger), 0 0 0 3px color-mix(in srgb, var(--danger) 14%, transparent);
 }
 
 /* 按明暗分的：浅色投影取方案的 --shadow-rgb 色相，深色一律用黑 */
@@ -162,6 +176,10 @@
   --elev-3: 0 14px 32px -10px rgb(var(--shadow-rgb) / .22), 0 4px 12px -2px rgb(var(--shadow-rgb) / .08);
   --elev-4: 0 28px 64px -16px rgb(var(--shadow-rgb) / .32), 0 8px 20px -4px rgb(var(--shadow-rgb) / .10);
   --scrim: rgb(var(--shadow-rgb) / .32);
+
+  /* ---- 阶段 2 第二批：共用件 ---- */
+  --hover-act: color-mix(in srgb, var(--text) 7.5%, transparent);
+  --danger-subtle-hov: color-mix(in srgb, var(--danger-subtle) 99%, var(--danger-solid));
 }
 [data-theme="dark"] {
   color-scheme: dark;
@@ -170,4 +188,8 @@
   --elev-3: 0 16px 36px -10px rgb(0 0 0 / .62), 0 4px 12px -2px rgb(0 0 0 / .34);
   --elev-4: 0 32px 72px -16px rgb(0 0 0 / .72), 0 8px 24px -4px rgb(0 0 0 / .40);
   --scrim: rgb(0 0 0 / .56);
+
+  /* ---- 阶段 2 第二批：共用件 ---- */
+  --hover-act: color-mix(in srgb, #000000 18%, transparent);
+  --danger-subtle-hov: color-mix(in srgb, var(--danger) 20%, var(--bg));
 }
