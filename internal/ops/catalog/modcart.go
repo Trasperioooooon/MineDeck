@@ -751,6 +751,27 @@ func (c *cat) modcartOps() {
 			task, tctx := c.Mgr.Tasks.New(fmt.Sprintf("给「%s」安装待装清单里的 %d 项", t.inst.Name, len(items)+len(locals)),
 				[]string{"挑版本、补前置", "下载文件", "放入本地文件", "核对本地依赖"})
 			task.SetKind("mods")
+			task.SetInst(t.inst.Name)
+			expIDs := make([]string, 0, len(items))
+			for _, it := range items {
+				expIDs = append(expIDs, it.ProjectID)
+			}
+			expLocals := make([]string, 0, len(locals))
+			for _, lf := range locals {
+				expLocals = append(expLocals, lf.SHA1)
+			}
+			retryPayload := map[string]any{
+				"inst":         t.inst.Name,
+				"withDeps":     withDeps(p),
+				"includeDraft": p.IncludeDraft,
+				"expect":       expIDs,
+			}
+			if len(expLocals) > 0 {
+				retryPayload["expectLocal"] = expLocals
+			}
+			if rb, err := json.Marshal(retryPayload); err == nil {
+				task.SetRetry(tasks.RetrySpec{Op: "modcart.install", Args: rb, Persist: true})
+			}
 			go func() {
 				defer done()
 				c.installCart(tctx, task, t, p, items, locals, wantFiles)

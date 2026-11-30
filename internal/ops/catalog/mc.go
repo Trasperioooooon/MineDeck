@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -320,6 +321,10 @@ func (d *javaDownloads) start(c *cat, name string, major int) string {
 	}
 	t, ctx := c.Mgr.Tasks.New(fmt.Sprintf("为「%s」准备 Java %d", name, major), []string{"准备 Java 运行时", "换上新的 Java"})
 	t.SetKind("java")
+	t.SetInst(name)
+	if retryArgs, err := json.Marshal(map[string]any{"inst": name, "major": major}); err == nil {
+		t.SetRetry(tasks.RetrySpec{Op: "instance.java.set", Args: retryArgs, Persist: true})
+	}
 	if d.running == nil {
 		d.running = map[javaDownloadKey]string{}
 	}

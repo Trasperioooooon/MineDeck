@@ -3,12 +3,21 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/dl"
+	"minedeck/internal/inst"
+	"minedeck/internal/java"
 	"minedeck/internal/ops"
+	"minedeck/internal/tasks"
+	"minedeck/internal/tunnel"
 )
 
 func TestGlobalFrpsConfigOps(t *testing.T) {
@@ -94,5 +103,99 @@ func TestGlobalFrpsConfigOps(t *testing.T) {
 	}
 	if c := app.GetConfig(); c.FrpsAddr != "" || c.FrpsPort != 0 {
 		t.Fatalf("清空后应归零：%+v", c)
+	}
+}
+
+func TestStage5TaskRetryOpAndRestart(t *testing.T) {
+	reg, mgr := newCatalogMgr(t)
+	ctx := context.Background()
+	local := ops.Caller{Source: ops.SrcUI, Local: true}
+
+	// 1. 不存在的任务 404
+	if _, err := reg.Do(ctx, local, "task.retry", ops.Args(`{"id":"t999"}`)); ops.CodeOf(err) != 404 {
+		t.Fatalf("不存在的任务应回 404，实际：%v", err)
+	}
+
+	// 2. 不可重试的换地图任务失败后 409
+	wt, _ := mgr.Tasks.New("导入地图到 生存服", []string{"核对地图"})
+	wt.SetKind("world")
+	wt.Fail(errors.New("存档无效"))
+	if _, err := reg.Do(ctx, local, "task.retry", ops.ArgsOf(map[string]string{"id": wt.ID()})); ops.CodeOf(err) != 409 {
+		t.Fatalf("换地图失败任务不可重试应回 409，实际：%v", err)
+	}
+
+	// 3. instance.java.set 首次下载失败，重启后仍可一键重试并成功
+	oldEnsure := ensureJava
+	t.Cleanup(func() { ensureJava = oldEnsure })
+	failFirst := true
+	fakeExe := java.Exe(17)
+	ensureJava = func(_ context.Context, major int, _ func(string, ...any), _ dl.Progress) (string, error) {
+		if failFirst {
+			return "", errors.New("模拟下载超时")
+		}
+		if err := os.MkdirAll(filepath.Dir(fakeExe), 0o755); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(fakeExe, []byte("fake-java"), 0o644); err != nil {
+			return "", err
+		}
+		return fakeExe, nil
+	}
+
+	v, err := reg.Do(ctx, local, "instance.java.set", ops.Args(`{"inst":"生存服","major":17}`))
+	if err != nil {
+		t.Fatalf("发起换 Java 失败：%v", err)
+	}
+	t1ID := v.(map[string]string)["taskId"]
+	waitEnded := func(m *tasks.Manager, id string) tasks.Snapshot {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if tk := m.Get(id); tk != nil {
+				if sn := tk.Snapshot(); sn.Ended {
+					return sn
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("等待任务 %s 结束超时", id)
+		return tasks.Snapshot{}
+	}
+	sn1 := waitEnded(mgr.Tasks, t1ID)
+	if sn1.Err == "" || !sn1.CanRetry {
+		t.Fatalf("首次失败任务应可重试：%+v", sn1)
+	}
+
+	// 模拟程序重启：重新创建 inst.Manager 和 catalog
+	mgr2, err := inst.NewManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg2 := New(Env{Mgr: mgr2, Tun: tunnel.NewManager(), Port: 27333})
+
+	gotV, err := reg2.Do(ctx, local, "task.get", ops.ArgsOf(map[string]string{"id": t1ID}))
+	if err != nil {
+		t.Fatalf("重启后查不到失败任务：%v", err)
+	}
+	if sn := gotV.(tasks.Snapshot); !sn.CanRetry {
+		t.Fatalf("重启后快照应仍带 canRetry=true：%+v", sn)
+	}
+
+	failFirst = false
+	retryV, err := reg2.Do(ctx, local, "task.retry", ops.ArgsOf(map[string]string{"id": t1ID}))
+	if err != nil {
+		t.Fatalf("重启后重试失败：%v", err)
+	}
+	t2ID := retryV.(map[string]string)["taskId"]
+	if t2ID == "" || t2ID == t1ID {
+		t.Fatalf("重试应生成新任务编号：t1=%s t2=%s", t1ID, t2ID)
+	}
+	sn2 := waitEnded(mgr2.Tasks, t2ID)
+	if sn2.Err != "" || sn2.CanRetry {
+		t.Fatalf("重试任务应成功且不可再重试：%+v", sn2)
+	}
+	// 旧失败任务已消费，再次重试应 409
+	if _, err := reg2.Do(ctx, local, "task.retry", ops.ArgsOf(map[string]string{"id": t1ID})); ops.CodeOf(err) != 409 {
+		t.Fatalf("已重试过的旧任务再试应回 409，实际：%v", err)
 	}
 }
