@@ -178,7 +178,7 @@ function newState(ui) {
     local: true, // false 模拟从局域网打开：/api/app 的 local 为 false，config 里的 Webhook 地址是遮掉的（同 ops/catalog 的 publicConfig）
     instances: [
       { name: "生存服 · 朋友", core: "paper", kind: "game", mc: "1.21.4", build: "232", javaMajor: 21, xmxMb: 4096, xmsMb: 0, port: 25565, status: "running", motd: "§a生存服 §7· §e一起来玩！", dir: "D:\\MineDeck\\servers\\server-20261020-2130", createdAt: "2026-10-20T21:30:00+08:00", consoleEncoding: "auto", onlineCount: 3, uptimeSec: 7980, maxPlayers: 20, extraJvm: [] },
-      { name: "机械动力整合包", core: "forge", kind: "game", mc: "1.20.1", build: "47.3.0", javaMajor: 17, xmxMb: 8192, xmsMb: 0, port: 25566, status: "stopped", motd: "§6Create 机械动力 §f整合包", dir: "D:\\MineDeck\\servers\\create-pack", createdAt: "2026-10-18T10:00:00+08:00", consoleEncoding: "gbk", onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: ["-XX:+UseG1GC"] },
+      { name: "机械动力整合包", core: "forge", kind: "game", mc: "1.20.1", build: "47.3.0", javaMajor: 17, xmxMb: 8192, xmsMb: 0, port: 25566, status: "stopped", motd: "§6Create 机械动力 §f整合包", dir: "D:\\MineDeck\\servers\\create-pack", createdAt: "2026-10-18T10:00:00+08:00", consoleEncoding: "gbk", onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: ["-XX:+UseG1GC"], importPending: 3 },
       { name: "原版快照测试", core: "vanilla", kind: "game", mc: "26.2", build: "", javaMajor: 25, xmxMb: 2048, xmsMb: 0, port: 25567, status: "starting", motd: "A Minecraft Server", dir: "D:\\MineDeck\\servers\\vanilla-test", createdAt: "2026-10-25T09:00:00+08:00", consoleEncoding: "auto", onlineCount: 0, uptimeSec: 12, maxPlayers: 20, extraJvm: [],
         gamerules: { pvp: "true", "allow-nether": "true", "enable-command-block": "true", "spawn-monsters": "true" } },
       { name: "群组代理", core: "velocity", kind: "proxy", mc: "3.4.0", build: "450", javaMajor: 21, xmxMb: 1024, xmsMb: 0, port: 25577, status: "stopped", motd: "", dir: "D:\\MineDeck\\servers\\velocity", createdAt: "2026-10-10T09:00:00+08:00", consoleEncoding: "auto", onlineCount: 0, uptimeSec: 0, maxPlayers: 0, extraJvm: [] },
@@ -3134,6 +3134,7 @@ function handler(state, ui, portOf) {
     //     只在单个任务的快照里，列表摘要不带（同真后端）
     //     设 taskList 时没装上的文件（instPending）一起清掉，下次按新的任务重新生成
     //   instPending: { 服务器名: { pending, skipped } } 直接摆好某台服务器没装上的文件（不经导入任务，程序重开以后的样子）
+    //   importPending: { 服务器名: 个数 } 直接改 GET /api/instances 每项带的 importPending（<= 0 时不带这个键；也可用 inst: { name, importPending } 改，或由 instPending 的 pending + skipped 长度自动算出）
     //   restart: true 模拟程序重开：任务记录、上次启动失败（lastStartError、startPortBusy）清掉，没装上的文件清单留着
     //   beta.3 R08：GET /api/ports/suggest 按各台服务器的端口算（响应里的 portSuggests 是问过几次）；otherPorts（{ 端口: 程序名 }）是被别的程序占着的，
     //     推荐时跳过、from 被占着时回 fromBusy / fromProcess，GET /api/ports/{端口} 按别的程序占着回（响应里的 portChecks 是查过几次）；启动时端口和另一台没停着的服务器一样就报
@@ -3216,7 +3217,26 @@ function handler(state, ui, portOf) {
       if ("taskNet" in b) state.taskNet = b.taskNet;
       if ("importPack" in b) state.importPack = b.importPack; // 导入整合包回的 pack 摘要里要改的几项（format、mcFromLog…），null 还原
       if (Array.isArray(b.instances)) state.instances = b.instances;
-      if (b.inst) { const i = state.instances.find(x => x.name === b.inst.name); if (i) Object.assign(i, b.inst); } // 改某台服务器的字段（adopted、javaMajor…）
+      if (b.inst) {
+        const i = state.instances.find(x => x.name === b.inst.name);
+        if (i) {
+          Object.assign(i, b.inst);
+          if ("importPending" in b.inst) {
+            delete state.instPending[b.inst.name];
+            const n = Math.floor(Number(b.inst.importPending) || 0);
+            if (n > 0) i.importPending = n; else delete i.importPending;
+          }
+        }
+      } // 改某台服务器的字段（adopted、javaMajor、importPending…）
+      if (b.importPending && typeof b.importPending === "object") {
+        for (const [name, val] of Object.entries(b.importPending)) {
+          const i = state.instances.find(x => x.name === name);
+          if (!i) continue;
+          delete state.instPending[name];
+          const n = Math.floor(Number(val) || 0);
+          if (n > 0) i.importPending = n; else delete i.importPending;
+        }
+      }
       if ("adoptScan" in b) state.adoptScan = b.adoptScan; // 接管：下一次识别返回的结果（null 还原成默认的 NeoForge 整合包）
       if ("commands" in b) state.commands = b.commands || []; // 发过的控制台命令（见 POST …/command），传空数组清掉
       if ("starts" in b) state.starts = b.starts || []; // 点过的启动 { inst, port }（beta.3 R08），传空数组清掉
@@ -3650,7 +3670,11 @@ function handler(state, ui, portOf) {
       // lastStartError：上一次启动没起来的原因（startFail 那台点启动时记下，成功启动清掉）
       // backupDir 同真后端（当前备份根下面按服务器名）；mods、backups 是仿真自己存的插件 / 模组和备份清单，不在列表里
       if (p === "/api/instances" && m === "GET") {
-        const data = insts().map(({ mods, backups, ...i }) => ({ ...i, connectPort: i.connectPort ?? i.port, backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name }));
+        const data = insts().map(({ mods, backups, importPending, ...i }) => {
+          const lp = state.instPending[i.name];
+          const pend = lp ? (lp.pending || []).length + (lp.skipped || []).length : Math.floor(Number(importPending) || 0);
+          return { ...i, connectPort: i.connectPort ?? i.port, backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name, ...(pend > 0 ? { importPending: pend } : {}) };
+        });
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         return res.end(JSON.stringify({ ok: true, data, duplicates: state.empty ? [] : (state.duplicateDirs || []), broken: state.empty ? [] : (state.brokenInstances || []), local: state.local !== false }));
       }

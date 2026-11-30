@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -592,10 +593,11 @@ func (m *Manager) finishImportPack(t *tasks.Task, i *Instance, packName string, 
 		items = append(items, pi)
 	}
 	if len(items) > 0 {
-		for i := range items {
-			items[i].ID = fmt.Sprintf("p%d", i+1)
+		for k := range items {
+			items[k].ID = fmt.Sprintf("p%d", k+1)
 		}
 		t.SetPending(items)
+		m.forgetPendingOf(i)
 		m.rememberPendingInstance(t.ID(), i)
 		t.AddWarning(pendingWarning(len(items)))
 		// 清单存进服务器文件夹（.minedeck/import-pending.json 和给人看的 txt）：程序重开以后还能在这台服务器上接着处理（R09）
@@ -604,8 +606,26 @@ func (m *Manager) finishImportPack(t *tasks.Task, i *Instance, packName string, 
 			l.Items = append(l.Items, pendingRecord{PendingItem: it})
 		}
 		if err := writePendingList(dir, l); err != nil {
+			i.invalidatePendingCache()
 			t.Logf("⚠ 没装上的文件的清单没能存进服务器文件夹（%v）：这次运行里还能在这一页处理，程序重开以后就找不到了", err)
+		} else {
+			i.syncPendingCache(true, l.sanitizedCount())
 		}
+	} else {
+		if p := i.pendingFilePath(); p != "" {
+			if _, err := os.Stat(p); err == nil {
+				if err := writePendingList(dir, nil); err != nil {
+					i.invalidatePendingCache()
+				} else {
+					i.syncPendingCache(false, 0)
+				}
+			} else if errors.Is(err, fs.ErrNotExist) {
+				i.syncPendingCache(false, 0)
+			} else {
+				i.invalidatePendingCache()
+			}
+		}
+		m.syncPendingTasks(i, nil)
 	}
 	// Java 要求：魔改模组常声明比实例新的 Java（1.20.1 实例是 17，模组可能要 25）。
 	// 只提示不阻断：1.20.1 + Java 25 的组合允许存在，到「设置 → 启动与内存」换。
@@ -877,8 +897,11 @@ func (m *Manager) resolvePending(ctx context.Context, inst *Instance, acts []Pen
 		l.Items = keep
 		if err := writePendingList(inst.Dir, l); err != nil {
 			// 文件已经放进去了，只是清单没更新：下次读出来这几项还在，再处理一次也不会出错
+			inst.invalidatePendingCache()
 			log.Printf("没能更新「%s」没装上的文件的清单：%v", inst.Name, err)
 			m.pendingLog(inst, "⚠ 没能更新服务器文件夹里没装上的文件的清单：%v", err)
+		} else {
+			inst.syncPendingCache(len(l.Items) > 0, l.sanitizedCount())
 		}
 		m.syncPendingTasks(inst, l)
 	}

@@ -160,13 +160,13 @@ func TestStaticFilesServedWithRegisteredTypes(t *testing.T) {
 			t.Errorf("%s: Content-Type = %q，应为 %q", file, ct, want)
 		}
 	}
-	for _, ext := range []string{".js", ".css"} {
+	for _, ext := range []string{".js", ".css", ".jpg"} {
 		if _, ok := seen[ext]; !ok {
 			t.Errorf("没有抽到 %s 文件，这条测试没有验到它", ext)
 		}
 	}
 	// 登记的值本身也要对：上面只验了「下发的和登记的一致」
-	for ext, want := range map[string]string{".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"} {
+	for ext, want := range map[string]string{".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".jpg": "image/jpeg"} {
 		if got := mime.TypeByExtension(ext); got != want {
 			t.Errorf("%s 的类型是 %q，应为 %q", ext, got, want)
 		}

@@ -55,7 +55,21 @@ var (
 	sha1HexRe   = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 	// pendingReasons 认得的原因；别的一律当成说不清的原因（只能跳过或用本地文件代替）
 	pendingReasons = map[string]bool{modpack.ReasonHost: true, modpack.ReasonNoHash: true, modpack.ReasonBadURL: true, "hash": true, "cf": true}
+	// pendingReadHook 测试用：每次从磁盘打开并解析清单文件时调一次，用来核对轮询命中缓存时不重复读盘。
+	pendingReadHook func()
 )
+
+// pendingCountCache 缓存磁盘上 .minedeck/import-pending.json 里的没装上的文件总数（pending + skipped）。
+// 首页每几秒轮询 GET /api/instances，命中缓存时只做一次 os.Stat 核对大小和修改时间，不打开文件、不解析 JSON；
+// 写入、处置、清空清单后同步刷新并递增 gen，防止并发读把旧结果写回覆盖新值。
+type pendingCountCache struct {
+	gen     uint64
+	valid   bool
+	exists  bool
+	size    int64
+	modTime time.Time
+	count   int
+}
 
 // pendingRecord 清单里的一项：tasks.PendingItem 加上「跳过了没有」。跳过的照样留在清单里（还没装上），以后还能改成别的处理。
 type pendingRecord struct {
@@ -126,6 +140,21 @@ func (l *pendingList) counts() (open, skipped int) {
 		}
 	}
 	return
+}
+
+// sanitizedCount 不改 l 本身，算出它经 sanitize 整理后会留下多少项（空路径丢弃、上限 pendingItemsMax）。
+func (l *pendingList) sanitizedCount() int {
+	if l == nil {
+		return 0
+	}
+	limit := min(len(l.Items), pendingItemsMax)
+	n := 0
+	for _, r := range l.Items[:limit] {
+		if strings.TrimSpace(r.Path) != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // clipRunes 截到 n 个字符（按字符不按字节，不切坏汉字）。
@@ -256,34 +285,44 @@ func pendingListPath(dir string) (string, error) {
 
 // readPendingList 读回一台服务器的清单。没有清单文件返回 nil, nil。
 func readPendingList(dir string) (*pendingList, error) {
+	l, _, err := readPendingListStat(dir)
+	return l, err
+}
+
+// readPendingListStat 同 readPendingList，并一并返回打开的文件句柄的元数据，供实例缓存大小与修改时间。
+func readPendingListStat(dir string) (*pendingList, fs.FileInfo, error) {
 	p, err := pendingListPath(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	f, err := os.Open(p)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("读不了这台服务器的「没装上的文件」清单：%w", err)
+		return nil, nil, fmt.Errorf("读不了这台服务器的「没装上的文件」清单：%w", err)
 	}
 	defer f.Close()
-	if st, err := f.Stat(); err == nil && !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("「没装上的文件」清单不是普通文件，没有读")
+	if pendingReadHook != nil {
+		pendingReadHook()
+	}
+	st, statErr := f.Stat()
+	if statErr == nil && !st.Mode().IsRegular() {
+		return nil, st, fmt.Errorf("「没装上的文件」清单不是普通文件，没有读")
 	}
 	b, err := io.ReadAll(io.LimitReader(f, pendingFileMax+1))
 	if err != nil {
-		return nil, fmt.Errorf("读不了这台服务器的「没装上的文件」清单：%w", err)
+		return nil, st, fmt.Errorf("读不了这台服务器的「没装上的文件」清单：%w", err)
 	}
 	if len(b) > pendingFileMax {
-		return nil, fmt.Errorf("「没装上的文件」清单太大（超过 1 MB），不像是 MineDeck 写的，没有读")
+		return nil, st, fmt.Errorf("「没装上的文件」清单太大（超过 1 MB），不像是 MineDeck 写的，没有读")
 	}
 	var l pendingList
 	if err := json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &l); err != nil {
-		return nil, errhint.Wrap(fmt.Errorf("「没装上的文件」清单的内容坏了，读不出来（%s）：%v", PendingListFile, err), "「没装上的文件」清单格式坏了，可删除该清单后按需手动补装")
+		return nil, st, errhint.Wrap(fmt.Errorf("「没装上的文件」清单的内容坏了，读不出来（%s）：%v", PendingListFile, err), "「没装上的文件」清单格式坏了，可删除该清单后按需手动补装")
 	}
 	l.sanitize()
-	return &l, nil
+	return &l, st, nil
 }
 
 // writePendingList 把清单写回服务器文件夹（先写临时文件再换上去），给人看的 txt 跟着重写；一项都不剩时两份都删掉。
@@ -362,10 +401,214 @@ func pendingWarning(n int) tasks.Warning {
 	}
 }
 
+func (i *Instance) pendingFilePath() string {
+	if i == nil || i.Dir == "" {
+		return ""
+	}
+	return filepath.Join(i.Dir, filepath.FromSlash(PendingListFile))
+}
+
+func (i *Instance) hasPendingCache() bool {
+	if i == nil {
+		return false
+	}
+	i.pendCacheMu.Lock()
+	defer i.pendCacheMu.Unlock()
+	return i.pendCache.valid
+}
+
+func (i *Instance) initPendingCount() {
+	if i == nil {
+		return
+	}
+	_, _ = i.importPendingDiskCount()
+}
+
+// syncPendingCache 在 writePendingList 成功后同步更新内存缓存（fileExists=false 表示清单已清空删除）。
+func (i *Instance) syncPendingCache(fileExists bool, count int) {
+	if i == nil {
+		return
+	}
+	p := i.pendingFilePath()
+	if !fileExists || p == "" {
+		i.pendCacheMu.Lock()
+		i.pendCache.gen++
+		i.pendCache.valid = true
+		i.pendCache.exists = false
+		i.pendCache.size = 0
+		i.pendCache.modTime = time.Time{}
+		i.pendCache.count = 0
+		i.pendCacheMu.Unlock()
+		return
+	}
+	st, err := os.Stat(p)
+	i.pendCacheMu.Lock()
+	i.pendCache.gen++
+	if err == nil && st.Mode().IsRegular() {
+		i.pendCache.valid = true
+		i.pendCache.exists = true
+		i.pendCache.size = st.Size()
+		i.pendCache.modTime = st.ModTime()
+		i.pendCache.count = count
+	} else {
+		i.pendCache.valid = false
+	}
+	i.pendCacheMu.Unlock()
+}
+
+// invalidatePendingCache 在清单落盘失败时令缓存失效，下次查询重新核对磁盘与内存兜底。
+func (i *Instance) invalidatePendingCache() {
+	if i == nil {
+		return
+	}
+	i.pendCacheMu.Lock()
+	i.pendCache.gen++
+	i.pendCache.valid = false
+	i.pendCacheMu.Unlock()
+}
+
+func (i *Instance) storePendingCacheIfGen(gen uint64, exists bool, st fs.FileInfo, count int) {
+	if i == nil {
+		return
+	}
+	i.pendCacheMu.Lock()
+	defer i.pendCacheMu.Unlock()
+	if i.pendCache.gen != gen {
+		return
+	}
+	i.pendCache.valid = true
+	i.pendCache.exists = exists
+	if exists && st != nil {
+		i.pendCache.size = st.Size()
+		i.pendCache.modTime = st.ModTime()
+		i.pendCache.count = count
+	} else {
+		i.pendCache.size = 0
+		i.pendCache.modTime = time.Time{}
+		i.pendCache.count = 0
+	}
+}
+
+// importPendingDiskCount 返回磁盘清单里没装上的文件总数，hasFile 表示磁盘上有该清单文件（或查不清/异常而不应回退到内存任务）。
+// 文件大小和修改时间未变时直接命中内存缓存，不打开文件、不解析 JSON。
+func (i *Instance) importPendingDiskCount() (count int, hasFile bool) {
+	p := i.pendingFilePath()
+	if p == "" {
+		return 0, false
+	}
+	i.pendCacheMu.Lock()
+	gen := i.pendCache.gen
+	cached := i.pendCache
+	i.pendCacheMu.Unlock()
+
+	st, err := os.Stat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		if !cached.valid || cached.exists || cached.count != 0 {
+			i.storePendingCacheIfGen(gen, false, nil, 0)
+		}
+		return 0, false
+	}
+	if err != nil {
+		return 0, true
+	}
+	if cached.valid && cached.exists && cached.size == st.Size() && cached.modTime.Equal(st.ModTime()) {
+		return cached.count, true
+	}
+	if !st.Mode().IsRegular() || st.Size() > pendingFileMax {
+		i.storePendingCacheIfGen(gen, true, st, 0)
+		return 0, true
+	}
+	l, readSt, readErr := readPendingListStat(i.Dir)
+	if readErr == nil && l == nil {
+		i.storePendingCacheIfGen(gen, false, nil, 0)
+		return 0, false
+	}
+	n := 0
+	if readErr == nil && l != nil {
+		n = len(l.Items)
+	}
+	cacheSt := readSt
+	if cacheSt == nil {
+		cacheSt = st
+	}
+	i.pendCacheMu.Lock()
+	if i.pendCache.gen == gen {
+		i.pendCache.valid = true
+		i.pendCache.exists = true
+		i.pendCache.size = cacheSt.Size()
+		i.pendCache.modTime = cacheSt.ModTime()
+		i.pendCache.count = n
+		i.pendCacheMu.Unlock()
+		return n, true
+	}
+	if i.pendCache.valid {
+		n = i.pendCache.count
+		hasFile = i.pendCache.exists
+		i.pendCacheMu.Unlock()
+		return n, hasFile
+	}
+	i.pendCacheMu.Unlock()
+	return n, true
+}
+
+// ImportPendingCount 返回磁盘清单里这台服务器没装上的文件个数（还没处理的加上跳过了的）。
+// 文件没变时命中内存缓存，不重新读盘、不解析 JSON。
+func (i *Instance) ImportPendingCount() int {
+	if i == nil {
+		return 0
+	}
+	n, _ := i.importPendingDiskCount()
+	return n
+}
+
+// ImportPendingCount 返回一台服务器上整合包导入时没装上的文件个数（还没处理的加上跳过了的），
+// 口径与 ImportPending 完全一致：先看磁盘清单缓存，磁盘上没有清单文件时兜底看本次运行里的导入任务（m.pendingInst）。
+func (m *Manager) ImportPendingCount(i *Instance) int {
+	if i == nil {
+		return 0
+	}
+	n, hasFile := i.importPendingDiskCount()
+	if hasFile {
+		return n
+	}
+	if m == nil || m.Tasks == nil {
+		return 0
+	}
+	ids := m.pendingTasksOf(i)
+	if len(ids) == 0 {
+		return 0
+	}
+	if _, err := pendingListPath(i.Dir); err != nil {
+		return 0
+	}
+	for _, id := range ids {
+		t := m.Tasks.Get(id)
+		if t == nil {
+			continue
+		}
+		if items := t.PendingItems(); len(items) > 0 {
+			return len(items)
+		}
+	}
+	return 0
+}
+
 // loadPending 一台服务器现在的清单。清单文件不在、而这次运行里的导入任务还记着待决项（比如收尾时文件没写成）时，
 // 用任务上的那份（这次运行自己生成的，可信）。
 func (m *Manager) loadPending(i *Instance) (*pendingList, error) {
-	l, err := readPendingList(i.Dir)
+	i.pendCacheMu.Lock()
+	gen := i.pendCache.gen
+	i.pendCacheMu.Unlock()
+	l, st, err := readPendingListStat(i.Dir)
+	if err == nil {
+		if l == nil {
+			i.storePendingCacheIfGen(gen, false, nil, 0)
+		} else if st != nil {
+			i.storePendingCacheIfGen(gen, true, st, len(l.Items))
+		}
+	} else if st != nil {
+		i.storePendingCacheIfGen(gen, true, st, 0)
+	}
 	if err != nil || l != nil {
 		return l, err
 	}
@@ -394,6 +637,10 @@ func (i *Instance) ImportPendingFiles() (ImportPendingView, error) {
 // pendingTasksOf 这次运行里，待决清单记在这台服务器上的导入任务。
 func (m *Manager) pendingTasksOf(i *Instance) []string {
 	m.pendMu.Lock()
+	if len(m.pendingInst) == 0 {
+		m.pendMu.Unlock()
+		return nil
+	}
 	defer m.pendMu.Unlock()
 	var ids []string
 	for id, ref := range m.pendingInst {
@@ -402,6 +649,20 @@ func (m *Manager) pendingTasksOf(i *Instance) []string {
 		}
 	}
 	return ids
+}
+
+// forgetPendingOf 解除这台服务器先前挂着的导入待决任务关联（重新导入时替换旧记录）。
+func (m *Manager) forgetPendingOf(i *Instance) {
+	if i == nil {
+		return
+	}
+	m.pendMu.Lock()
+	for id, ref := range m.pendingInst {
+		if ref.name == i.Name && ref.created.Equal(i.CreatedAt) {
+			delete(m.pendingInst, id)
+		}
+	}
+	m.pendMu.Unlock()
 }
 
 // syncPendingTasks 清单变了以后，这次运行里对应的导入任务跟着变：任务上的待决清单只列还没处理的，

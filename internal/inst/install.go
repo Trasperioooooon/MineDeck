@@ -484,6 +484,9 @@ func (m *Manager) completeCreate(ctx context.Context, t *tasks.Task, i *Instance
 	if err := markCreated(i.Dir); err != nil {
 		t.Logf("服务器已创建。创建记号没能去掉（%v），不影响使用", err)
 	}
+	if !i.hasPendingCache() {
+		i.initPendingCount()
+	}
 	m.mu.Lock()
 	m.insts[i.Name] = i
 	m.mu.Unlock()
