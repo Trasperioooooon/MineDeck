@@ -22,8 +22,9 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 	}()
 	// Win32 窗口线程亲和：建窗与消息循环须固定在同一 OS 线程
 	runtime.LockOSThread()
-	scale := systemDPIScale() // 窗口尺寸按 DPI 放大，保持高分屏上的视觉大小
-	setWebViewBackground()    // 页面画出来之前的底色取界面标题栏色，冷启动不白闪（须在创建 WebView2 之前）
+	// 建窗时只能按主屏的系统 DPI 给个大概的尺寸：建好以后按窗口实际所在显示器的 DPI 和工作区重摆（下面的 placeInitialWindow）
+	scale := systemDPIScale()
+	setWebViewBackground() // 页面画出来之前的底色取界面标题栏色，冷启动不白闪（须在创建 WebView2 之前）
 	// NewWithOptions 建完窗口就显示、再花几百毫秒初始化 WebView2，这段时间窗口是白的（见 hiddenstart_windows.go）：
 	// 挂钩子让窗口照常显示但先隐身，页面画出头两帧后再现身（下面的 ready）。随开机自启静默进托盘时，那次显示也不激活窗口。
 	// 静默启动以前是干脆拦掉那次显示，可 WebView 在从没显示过的窗口里不出画面，之后从托盘恢复一直是白的（2026-11 实测）
@@ -35,8 +36,8 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 		DataPath:  webviewDataDir(), // 固定数据目录，界面偏好不随 exe 改名丢失
 		WindowOptions: webview2.WindowOptions{
 			Title:  "MineDeck · MC 一键开服",
-			Width:  uint(float64(1280) * scale),
-			Height: uint(float64(850) * scale),
+			Width:  uint(float64(designW) * scale),
+			Height: uint(float64(designH) * scale),
 			Center: true,
 		},
 	})
@@ -53,13 +54,20 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 	defer clearPickerDispatch()
 	applyDarkTitleBar(hwnd) // DWM 边框深色化，匹配深色主题
 	applyWindowIcon(hwnd)   // 任务栏 / Alt-Tab / 托盘图标
-	setupTray(hwnd)         // 子类化窗口过程（含去标题栏）+ 挂托盘图标（关窗最小化 / 右键菜单）
+	// 屏幕放不下 1280×800 时整页缩小（见 pagezoom_windows.go）：要在子类化之前取好控制器，下面摆窗口引起的 WM_SIZE 就会跟着算缩放
+	if err := setupPageZoom(w); err != nil {
+		log.Println("页面缩放用不了，屏幕放不下 1280×800 时不会整页缩小:", err)
+	}
+	defer stopPageZoom()
+	setupTray(hwnd)          // 子类化窗口过程（含去标题栏、最小尺寸、页面缩放）+ 挂托盘图标（关窗最小化 / 右键菜单）
+	placeInitialWindow(hwnd) // 默认窗口：客户区 1280×800，放不下时铺满工作区，在窗口所在显示器的工作区里居中（见 minsize_windows.go）
 	if minimized && !trayActive {
 		// 静默启动却没登记上托盘图标（开机时外壳还没就绪最常见）：窗口一直藏着就再也找不回来，退到任务栏最小化；
 		// 用 SHOWMINNOACTIVE，开机时不改动前台窗口（独立评审发现）
 		pShowWindow.Call(hwnd, _SW_SHOWMINNOACTIVE)
 	}
 	applyFrameless(hwnd)      // 触发边框重算，让去标题栏立即生效（须在子类化之后）
+	updatePageZoom(hwnd)      // 客户区定下来了，按它设一次页面缩放：要在打开页面之前；客户区没变时 WM_SIZE 不会来
 	paintHostBackground(hwnd) // 整窗铺上启动画面的底色：现身时 WebView 还没上屏的那一两帧不露白
 	// 无边框后原生标题栏没了，窗口拖动/最小化/最大化/关闭由前端标题栏经 Bind 桥接驱动
 	w.Bind("hostWinDrag", func() { hostStartDrag(hwnd) })

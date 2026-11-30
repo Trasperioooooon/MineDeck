@@ -135,9 +135,24 @@ func trayWndProc(hwnd, msg, wparam, lparam uintptr) (ret uintptr) {
 		if ret, handled := framelessNCCalcSize(hwnd, wparam, lparam); handled {
 			return ret // 去掉标题栏；未接管（wparam==0）则落到默认过程
 		}
-	case _WM_GETMINMAXINFO: // 最小窗口 1024×576（见 minsize_windows.go）：先让原过程填默认值，再改最小可拖动尺寸
+	case _WM_GETMINMAXINFO: // 最小窗口：客户区 1280×800，屏幕放不下时收到工作区那么大（见 minsize_windows.go）。先让原过程填默认值，再改最小可拖动尺寸
 		r, _, _ := pCallWindowProc.Call(origWndProc, hwnd, msg, wparam, lparam)
 		applyMinTrackSize(hwnd, lparam)
+		return r
+	case _WM_SIZE: // 客户区变了（拖大拖小、最大化和还原、换 DPI 以后挪窗口）：原过程让 WebView 铺满新的客户区，再跟着改页面缩放（见 pagezoom_windows.go）
+		r, _, _ := pCallWindowProc.Call(origWndProc, hwnd, msg, wparam, lparam)
+		updatePageZoom(hwnd)
+		return r
+	case _WM_DPICHANGED: // 挪到 DPI 不同的显示器上、改了显示器缩放：照建议矩形挪窗口；物理大小没变时 WM_SIZE 不来，这里补算一次缩放
+		pCallWindowProc.Call(origWndProc, hwnd, msg, wparam, lparam)
+		applyDPIChange(hwnd, lparam)
+		updatePageZoom(hwnd)
+		return 0
+	case _WM_DISPLAYCHANGE, _WM_SETTINGCHANGE: // 换分辨率、接拔显示器、挪任务栏：窗口大小不在范围里了就收一次（见 minsize_windows.go 的 refitWindow）
+		r, _, _ := pCallWindowProc.Call(origWndProc, hwnd, msg, wparam, lparam)
+		if msg == _WM_DISPLAYCHANGE || wparam == _SPI_SETWORKAREA {
+			refitWindow(hwnd)
+		}
 		return r
 	case _WM_CLOSE: // 窗口的 ×（前端经 hostWinClose 投递）、Alt+F4、任务栏「关闭窗口」都到这里
 		switch onClose(time.Now(), isWindowVisible(hwnd)) {

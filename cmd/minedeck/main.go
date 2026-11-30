@@ -37,6 +37,7 @@ func main() {
 	minimized := flag.Bool("minimized", false, "启动后隐藏窗口到托盘（配合开机自启）")
 	port := flag.Int("port", 27333, "本地 Web 端口（被占用时自动改用随机端口）")
 	mcpBridge := flag.Bool("mcp", false, "MCP 的 stdio 桥：由 AI 工具当子进程启动，把消息转给同一目录下运行着的 MineDeck（不打开窗口）")
+	nextUI := flag.Bool("next", false, nextUIUsage) // 只在开发时用（见 nextui.go）
 	flag.Parse()
 	if *mcpBridge { // 不建窗口、不初始化数据目录，只做 stdio ↔ 本机 HTTP 的转发（见 mcpbridge.go）
 		os.Exit(runMCPBridge())
@@ -95,7 +96,7 @@ func main() {
 	}
 	addr := ln.Addr().(*net.TCPAddr)
 	app.LANListening = bindHost == "0.0.0.0" // 「允许局域网访问」改了要重启才生效，界面拿它和配置比（须在开始服务之前设好）
-	url := fmt.Sprintf("http://127.0.0.1:%d/?token=%s", addr.Port, web.Token)
+	url := uiURL(addr.Port, web.Token, *nextUI)
 	// 穿透平台账户（OpenFrp、樱花穿透）：退出时要停掉在等的授权、清掉只记在内存里的访问密钥
 	accounts := catalog.NewAccounts(tun, addr.Port)
 	// 操作层的注册表在这里建好：网页接口和应用内助手共用同一个（AI 的提案存在里面）
