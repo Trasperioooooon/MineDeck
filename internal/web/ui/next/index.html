@@ -45,8 +45,10 @@
 <body>
 <header class="tb" id="titlebar"></header>
 <main class="pages" id="pages"></main>
-<!-- 下面几个根节点这一批空着：底部胶囊（js/shell/dock.js）、弹窗和遮罩、菜单和下拉、右上角提示（js/kit/ 下的共用件） -->
-<nav id="dock" aria-label="主导航" hidden></nav>
+<!-- 底部胶囊、向导底栏、冷启动画面与共用弹层的根节点 -->
+<nav class="dock" id="dock" aria-label="主导航" hidden></nav>
+<div class="wnav wnav-hidden" id="wnav" aria-label="向导操作" hidden></div>
+<div class="splash" id="splash" role="status" aria-label="MineDeck 正在启动" hidden></div>
 <div id="dialogs"></div>
 <div id="menus"></div>
 <div id="toasts" aria-live="polite"></div>
