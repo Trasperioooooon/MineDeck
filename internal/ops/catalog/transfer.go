@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/ops"
+	"minedeck/internal/tasks"
 	"minedeck/internal/transfer"
 )
 
@@ -91,6 +93,11 @@ func (c *cat) transferOps() {
 			if err != nil {
 				return nil, err
 			}
+			c.Mgr.Tasks.SetRetry(id, tasks.RetrySpec{
+				Op:      "instance.transfer.export",
+				Args:    json.RawMessage(a),
+				Persist: true,
+			})
 			return map[string]string{"taskId": id}, nil
 		},
 	})
@@ -124,12 +131,21 @@ func (c *cat) transferOps() {
 			if err != nil {
 				return nil, err
 			}
+			stash, _ := c.Mgr.Tasks.StashUpload(p.File)
 			id, err := transfer.ImportAsync(c.Mgr, p.File, transfer.ImportReq{
 				Name: p.Name, XmxMB: p.XmxMB, Port: p.Port, EULA: p.EULA, Root: root, JavaMajor: p.JavaMajor,
 			})
 			if err != nil {
+				c.Mgr.Tasks.RemoveStash(stash)
 				return nil, err
 			}
+			c.Mgr.Tasks.SetRetry(id, tasks.RetrySpec{
+				Op:         "instance.transfer.import",
+				Args:       json.RawMessage(a),
+				StashFile:  stash,
+				RestoreRel: filepath.ToSlash(filepath.Join("transfer", "import", filepath.Base(p.File))),
+				Persist:    true,
+			})
 			return map[string]any{
 				"taskId": id,
 				"pack": map[string]any{

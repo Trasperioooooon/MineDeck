@@ -256,7 +256,13 @@ func brokenSettingsReason(err error) string {
 }
 
 func NewManager() (*Manager, error) {
-	m := &Manager{insts: map[string]*Instance{}, creating: map[string]bool{}, Tasks: tasks.NewManager()}
+	var taskMgr *tasks.Manager
+	if app.Base != "" {
+		taskMgr = tasks.NewManagerAt(filepath.Join(app.Base, "data", "tasks"))
+	} else {
+		taskMgr = tasks.NewManager()
+	}
+	m := &Manager{insts: map[string]*Instance{}, creating: map[string]bool{}, Tasks: taskMgr}
 	seen := map[string]bool{}          // 已经登记过的目录（真实路径）：同一个文件夹从两条路都能找到时只算一次
 	fromDirs := map[string]*Instance{} // 从 InstanceDirs 加载的实例（按真实路径记）：后面若在存放根下面扫到同一个真实文件夹，把 Dir 改成存放根下的路径
 	load := func(dir string, fromRoot bool) {

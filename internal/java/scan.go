@@ -20,9 +20,10 @@ import (
 
 // ScannedJava 本机已安装（非本工具便携部署）的 Java。
 type ScannedJava struct {
-	Path    string `json:"path"`
-	Major   int    `json:"major"`
-	Version string `json:"version"`
+	Path    string       `json:"path"`
+	Major   int          `json:"major"`
+	Version string       `json:"version"`
+	Check   *CheckResult `json:"check,omitempty"`
 }
 
 var (
@@ -45,14 +46,22 @@ func Cached() []ScannedJava {
 	}
 	out := make([]ScannedJava, len(cached))
 	copy(out, cached)
+	for i := range out {
+		out[i].Check = cachedCheck(out[i].Path)
+	}
 	return out
 }
 
 func saveCache(list []ScannedJava) {
+	clean := make([]ScannedJava, len(list))
+	copy(clean, list)
+	for i := range clean {
+		clean[i].Check = nil // 检查结果只留内存，重启后重新检查
+	}
 	scanMu.Lock()
-	cached, loaded = list, true
+	cached, loaded = clean, true
 	scanMu.Unlock()
-	if b, err := json.MarshalIndent(list, "", "  "); err == nil {
+	if b, err := json.MarshalIndent(clean, "", "  "); err == nil {
 		_ = os.WriteFile(cacheFile(), b, 0o644)
 	}
 }

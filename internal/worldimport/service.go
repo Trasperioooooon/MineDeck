@@ -1216,6 +1216,21 @@ func (s *Service) ReleaseCreate(owner, planID string) {
 	s.unpin(c.r)
 }
 
+// CanReuseCreatePlan 判断新建服务器所用的地图导入计划是否仍在有效期且未被消耗，供任务重试检查。
+func (s *Service) CanReuseCreatePlan(owner, planID string) bool {
+	p, err := s.getPlan(owner, planID)
+	if err != nil || !p.NewInst {
+		return false
+	}
+	r, err := s.getScan(owner, p.ScanID)
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.plans[planID] == p && s.claims[planID] == nil && !r.dropped
+}
+
 func checkCreate(p *Plan, core mcsrc.Core, mc string, ack bool) error {
 	if !p.NewInst {
 		return fmt.Errorf("这份计划不是给新建服务器用的")

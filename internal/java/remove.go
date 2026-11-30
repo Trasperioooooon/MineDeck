@@ -172,7 +172,13 @@ func RemovePortable(major int, inUse func(dir string) error) error {
 	if err := os.Remove(mark); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("Java %d 的文件夹已经删掉，但未完成记号还在：%w", major, err)
 	}
+	clearCheck(Exe(major))
 	return nil
+}
+
+// Removing 指定大版本的便携 Java 当前是否正在卸载。
+func Removing(major int) bool {
+	return major > 0 && removing.Load() == int32(major)
 }
 
 func plainDir(p string) bool {

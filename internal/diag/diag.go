@@ -20,6 +20,7 @@ type Input struct {
 	Core      string   // neoforge / forge / fabric / paper …
 	MC        string   // Minecraft 版本
 	JavaMajor int
+	JavaPath  string // 实例配置的 java 可执行文件路径（可选，用来区分便携 Java 与本机 Java）
 	XmxMB     int
 	RAMMB     int // 本机内存总量
 	AvailMB   int // 本机可用内存
@@ -32,17 +33,23 @@ type Input struct {
 	LastStartError string
 }
 
+// JavaBroken 认出便携 Java 损坏或无法启动时附带的大版本号，供控制台横幅直接挂「重新下载 Java N」。
+type JavaBroken struct {
+	Major int `json:"major"`
+}
+
 // Finding 一条结论。
 type Finding struct {
-	Rule     string   `json:"rule"`               // 规则编号，如 missing-deps
-	Title    string   `json:"title"`              // 「缺少前置模组」
-	Summary  string   `json:"summary"`            // 一句话结论
-	Details  []string `json:"details,omitempty"`  // 逐项说明
-	Fixes    []string `json:"fixes,omitempty"`    // 怎么修
-	Evidence []string `json:"evidence,omitempty"` // 认出来的那几行原文（最多 5 行）
-	Mods     []string `json:"mods,omitempty"`     // 相关的模组 ID
-	Files    []string `json:"files,omitempty"`    // 相关的 jar 文件名
-	Severity string   `json:"severity"`           // error：起不来或崩了；warn：还能跑，但有问题
+	Rule       string      `json:"rule"`                 // 规则编号，如 missing-deps
+	Title      string      `json:"title"`                // 「缺少前置模组」
+	Summary    string      `json:"summary"`              // 一句话结论
+	Details    []string    `json:"details,omitempty"`    // 逐项说明
+	Fixes      []string    `json:"fixes,omitempty"`      // 怎么修
+	Evidence   []string    `json:"evidence,omitempty"`   // 认出来的那几行原文（最多 5 行）
+	Mods       []string    `json:"mods,omitempty"`       // 相关的模组 ID
+	Files      []string    `json:"files,omitempty"`      // 相关的 jar 文件名
+	Severity   string      `json:"severity"`             // error：起不来或崩了；warn：还能跑，但有问题
+	JavaBroken *JavaBroken `json:"javaBroken,omitempty"` // 便携 Java 无法启动时附带 {major}
 }
 
 // Report 一次分析的结果。
