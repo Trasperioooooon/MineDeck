@@ -9,7 +9,7 @@ const hexToRgb = h => {
 };
 
 module.exports = {
-  "深浅两色打开 /next/：经路由装上空首页，没有报错，1280×800 不出竖向滚动条，字体和配色都挂上了": async t => {
+  "深浅两色打开 /next/：经路由装上首页，没有报错，1280×800 不出竖向滚动条，字体和配色都挂上了": async t => {
     const bgs = {};
     for (const theme of ["dark", "light"]) {
       const page = await t.open("#/", { theme });
@@ -28,7 +28,7 @@ module.exports = {
         };
       });
       t.eq(r.theme, theme, theme + "：<html> 的 data-theme");
-      t.eq([r.pages, r.kids, r.hash], [1, 0, "#/"], theme + "：页面容器里应只有一页空的首页");
+      t.ok(r.pages === 1 && r.kids > 0 && r.hash === "#/", `${theme}：页面容器里应装上首页（pages=${r.pages}, kids=${r.kids}, hash=${r.hash}）`);
       t.ok(r.sh <= r.ch && r.sw <= r.cw, `${theme}：出了滚动条（${r.sw}×${r.sh} 放在 ${r.cw}×${r.ch} 里）`);
       t.eq(r.font, '"MD Geist"', theme + "：正文字体");
       t.ok(Object.values(r.loaded).every(Boolean), theme + "：内嵌字体没挂上：" + JSON.stringify(r.loaded));

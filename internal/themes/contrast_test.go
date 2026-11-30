@@ -389,7 +389,7 @@ func TestDefaultWindowBackground(t *testing.T) {
 
 // nextChecks 新界面要核对的几对（MASTER 第 2.4 节）。派生色的混法不在这里抄，从 tokens.css 读出来算，改了 tokens.css 这里跟着变。
 func nextChecks() []check {
-	return []check{
+	cs := []check{
 		check{fg: "--text", bg: "--col", base: "--surface", min: 4.5},  // 面板里的栏：正文
 		check{fg: "--muted", bg: "--col", base: "--surface", min: 4.5}, // 面板里的栏：次要字
 		// 阶段 2 第二批：共用件
@@ -398,7 +398,26 @@ func nextChecks() []check {
 		check{fg: "--text", bg: "--hover-act", base: "--bg", min: 4.5},             // 透明底按钮按下（页面底上）
 		check{fg: "--danger-text", bg: "--hover-act", base: "--overlay", min: 4.5}, // 菜单危险项按下
 		check{fg: "--danger-text", bg: "--danger-subtle-hov", base: "--surface", min: 4.5},
+		// 阶段 2 第三批：首页
+		check{fg: "--text", bg: "--tile-bg", base: "--bg", min: 4.5},          // 「其他」小块：正文
+		check{fg: "--muted", bg: "--tile-bg", base: "--bg", min: 4.5},         // 「其他」小块：次要字
+		check{fg: "--text", bg: "--nrow-bg", base: "--col", min: 4.5},         // 提示行与赞赏按钮：正文
+		check{fg: "--muted", bg: "--nrow-bg", base: "--col", min: 4.5},        // 提示行：次要字
+		check{fg: "--warning-text", bg: "--nrow-bg", base: "--col", min: 4.5}, // 提示行：警告字
+		check{fg: "--danger-text", bg: "--nrow-bg", base: "--col", min: 4.5},  // 提示行：失败字
+		check{fg: "--accent-text", bg: "--nrow-bg", base: "--col", min: 4.5},  // 提示行：进行中字
 	}
+	for _, core := range []string{
+		"vanilla", "paper", "purpur", "leaves", "folia", "fabric",
+		"forge", "neoforge", "mohist", "banner", "velocity", "waterfall", "unknown",
+	} {
+		bg := "--cover-" + core
+		cs = append(cs,
+			check{fg: "--text", bg: bg, base: "--surface", min: 4.5},
+			check{fg: "--cover-meta", bg: bg, base: "--surface", min: 4.5},
+		)
+	}
+	return cs
 }
 
 // nextExempt tokens.css 里带 data-theme 的选择器上、不进对比度检查的令牌，各写一句为什么。
@@ -427,6 +446,26 @@ var nextExempt = map[string]string{
 	"--skeleton-soft":  "骨架卡片底色，不承载字",
 	"--key-ring-color": "键盘焦点环外圈描边，图形，不承载字",
 	"--ring-held":      "条件没满足时的标红反馈框，图形，不承载字",
+	// 阶段 2 第三批：首页
+	"--av-vanilla":    "像素头像底色，纯图形瓦片，不承载字",
+	"--av-paper":      "像素头像底色，纯图形瓦片，不承载字",
+	"--av-purpur":     "像素头像底色，纯图形瓦片，不承载字",
+	"--av-leaves":     "像素头像底色，纯图形瓦片，不承载字",
+	"--av-folia":      "像素头像底色，纯图形瓦片，不承载字",
+	"--av-fabric":     "像素头像底色，纯图形瓦片，不承载字",
+	"--av-forge":      "像素头像底色，纯图形瓦片，不承载字",
+	"--av-neoforge":   "像素头像底色，纯图形瓦片，不承载字",
+	"--av-mohist":     "像素头像底色，纯图形瓦片，不承载字",
+	"--av-banner":     "像素头像底色，纯图形瓦片，不承载字",
+	"--av-velocity":   "像素头像底色，纯图形瓦片，不承载字",
+	"--av-waterfall":  "像素头像底色，纯图形瓦片，不承载字",
+	"--av-unknown":    "像素头像底色，纯图形瓦片，不承载字",
+	"--cover-tools":   "封面条右上星标与更多图标槽半透明底，只放图标按钮，不承载正文",
+	"--cover-checker": "封面条棋盘格暗纹，纯装饰，不承载字",
+	"--bar-track":     "启动进度条底轨，图形，不承载字",
+	"--line-accent":   "强调色浅边框，描边，不承载字",
+	"--ring-av":       "像素头像细边与顶光，纯装饰，不承载字",
+	"--ring-av-cover": "封面像素头像顶光，纯装饰，不承载字",
 }
 
 type cssRule struct{ sel, body string }

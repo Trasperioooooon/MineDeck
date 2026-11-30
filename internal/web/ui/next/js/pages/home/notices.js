@@ -1,0 +1,506 @@
+// 顶部提示胶囊与三栏浮层（B2-07）：后台任务（干净室实现）、未建完的文件夹、因重名未列出的文件夹。
+// 严格依据 design-system/redesign/home.html（第 792–959 行）与 docs/设计与参考/API.md 独立编写。
+
+import { isLeft } from "../../core/api.js";
+import { esc, h } from "../../core/dom.js";
+import { curve, ms, reduced } from "../../core/motion.js";
+import * as router from "../../core/router.js";
+import { confirm } from "../../kit/confirm.js";
+import { attachVScroll } from "../../kit/scroll.js";
+import { removeRow, swapEl } from "../../kit/swap.js";
+import { toastErr } from "../../kit/toast.js";
+import { icon } from "../../lib/icons.js";
+import { viewH, viewW, zoomK } from "./util.js";
+
+const LEFTOVER_TIP = "创建过程中断而残留的文件夹（如程序关闭、崩溃、断电或失败后未清理）。\n已接管或手动放入的文件夹不会列出，也不会自动删除。";
+const DUP_TIP = '如需同时显示两台服务器，请修改其中一台的名称：打开未列出文件夹中的 instance.json，修改 "name" 后重启 MineDeck；\n或先在磁盘上将未列出文件夹移出扫描目录，改名后再重新接管。';
+
+/** 按 GET /api/tasks 摘要字段将后台任务分为三组：进行中、需关注、可折叠的已结束任务。 */
+function partitionTasks(tasks, dismissed) {
+  const run = [];
+  const look = [];
+  const done = [];
+  for (const raw of Array.isArray(tasks) ? tasks : []) {
+    if (!raw || !raw.id) continue;
+    const title = raw.title || raw.id;
+    if (!raw.ended) {
+      run.push({
+        id: raw.id,
+        title,
+        state: raw.cancelling ? "正在取消…" : (raw.label || raw.step || "正在进行"),
+        tone: "run",
+        go: "查看进度",
+        goAccent: false,
+        canHide: false,
+        kindLabel: "",
+      });
+      continue;
+    }
+    const pending = Math.floor(Number(raw.pendingCount) || 0);
+    const hasWarn = Array.isArray(raw.warnKinds) && raw.warnKinds.length > 0;
+    const failed = !raw.cancelled && !!raw.error;
+    const isDismissed = dismissed.has(raw.id);
+
+    if (pending > 0) {
+      look.push({
+        id: raw.id,
+        title,
+        state: `已完成，${pending} 个文件待处理`,
+        tone: "warn",
+        go: "前往处理",
+        goAccent: true,
+        canHide: false,
+        kindLabel: "已完成",
+      });
+    } else if (failed && !isDismissed) {
+      look.push({
+        id: raw.id,
+        title,
+        state: "失败",
+        tone: "bad",
+        go: "查看结果",
+        goAccent: false,
+        canHide: true,
+        kindLabel: "失败",
+      });
+    } else if (hasWarn && !isDismissed) {
+      look.push({
+        id: raw.id,
+        title,
+        state: "已完成，含提示",
+        tone: "warn",
+        go: "查看结果",
+        goAccent: false,
+        canHide: true,
+        kindLabel: "已完成",
+      });
+    } else {
+      const kindLabel = raw.cancelled ? "已取消" : failed ? "失败" : "已完成";
+      done.push({
+        id: raw.id,
+        title,
+        state: kindLabel,
+        tone: "",
+        go: "查看结果",
+        goAccent: false,
+        canHide: false,
+        kindLabel,
+      });
+    }
+  }
+  return { run, look, done };
+}
+
+function foldLabel(runCount, lookCount, done) {
+  const counts = ["已完成", "已取消", "失败"]
+    .map(k => [k, done.filter(t => t.kindLabel === k).length])
+    .filter(([, n]) => n > 0);
+  const parts = counts.map(([k, n]) => `${n} 个${k}`);
+  const lead = runCount + lookCount > 0 ? "另外 " : "";
+  if (parts.length === 1) return `${lead}${parts[0]}的任务`;
+  return `${lead}${done.length} 个已结束的任务（${parts.join("，")}）`;
+}
+
+function buildPillHTML({ run, look, done, leftovers, duplicates }) {
+  const need = look.length + leftovers.length + duplicates.length;
+  const parts = [];
+  if (run.length) parts.push(`<span class="hm-nseg is-run">${icon("spinner")}${run.length} 个任务进行中</span>`);
+  if (need) parts.push(`<span class="hm-nseg is-need">${icon("warn")}${need} 项待处理</span>`);
+  if (!parts.length && done.length) parts.push(`<span class="hm-nseg is-done">${done.length} 个已结束的任务</span>`);
+  return parts.join('<i class="hm-ndiv" aria-hidden="true"></i>') + `<span class="hm-nchev">${icon("chevronDown")}</span>`;
+}
+
+function hasBlockingDialog() {
+  const dialogs = document.getElementById("dialogs");
+  const menus = document.getElementById("menus");
+  if (dialogs && dialogs.querySelector(".k-mask:not(.is-leave)")) return true;
+  if (menus && menus.querySelector(".k-menu:not(.is-leave)")) return true;
+  return false;
+}
+
+/** 创建首页提示胶囊与三栏浮层控制器。 */
+export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
+  const dismissed = new Set();
+  let state = { tasks: [], leftovers: [], duplicates: [], local: true };
+  let pill = null;
+  let panel = null;
+  let vscroll = null;
+  let foldOpen = false;
+  let closeTimer = 0;
+
+  const isOpen = () => !!(panel && !panel.classList.contains("is-leave"));
+
+  function notify() {
+    if (typeof onToggle === "function") onToggle(isOpen());
+  }
+
+  function computed() {
+    const groups = partitionTasks(state.tasks, dismissed);
+    return {
+      ...groups,
+      leftovers: Array.isArray(state.leftovers) ? state.leftovers : [],
+      duplicates: Array.isArray(state.duplicates) ? state.duplicates : [],
+    };
+  }
+
+  function totalCount(data) {
+    return data.run.length + data.look.length + data.done.length + data.leftovers.length + data.duplicates.length;
+  }
+
+  function placePanel() {
+    if (!panel || !pill || !pill.isConnected) return;
+    const k = zoomK();
+    const r = pill.getBoundingClientRect();
+    const top = Math.round(r.bottom / k + 8);
+    const centerX = (r.left + r.width / 2) / k;
+    const w = panel.offsetWidth || 460;
+    const vw = viewW();
+    const vh = viewH();
+    const left = Math.min(Math.max(8, Math.round(centerX - w / 2)), Math.max(8, vw - w - 8));
+    panel.style.left = `${left}px`;
+    panel.style.top = `${top}px`;
+    panel.style.maxHeight = `${Math.max(120, vh - top - 86)}px`;
+    if (vscroll) vscroll.paint();
+  }
+
+  function closePanel({ restoreFocus = false, instant = false } = {}) {
+    const p = panel;
+    if (!p) return;
+    panel = null;
+    clearTimeout(closeTimer);
+    if (vscroll) { vscroll.destroy(); vscroll = null; }
+    if (pill) {
+      pill.classList.remove("is-open");
+      pill.setAttribute("aria-expanded", "false");
+      if (restoreFocus && pill.isConnected) pill.focus({ preventScroll: true });
+    }
+    if (instant || reduced()) {
+      p.remove();
+    } else {
+      p.classList.remove("is-enter");
+      p.classList.add("is-leave");
+      closeTimer = setTimeout(() => p.remove(), ms("--dur-out") || 90);
+    }
+    notify();
+  }
+
+  function buildTaskRow(t, isFolded = false) {
+    const cls = "hm-nrow" + (isFolded ? " is-folded" : "");
+    const stateCls = "hm-nrow-s" + (t.tone ? ` is-${t.tone}` : "");
+    const goBtn = h("button", {
+      type: "button",
+      class: "hm-nbtn" + (t.goAccent ? " is-go" : ""),
+      text: t.go,
+      onclick: () => {
+        closePanel({ instant: true });
+        router.go(`/task/${encodeURIComponent(t.id)}`);
+      },
+    });
+    const hideBtn = t.canHide
+      ? h("button", {
+          type: "button",
+          class: "k-btn-ico",
+          "data-hide-task": t.id,
+          "aria-label": "收起此记录",
+          "data-tip": "收起此记录",
+          html: icon("x"),
+          onclick: () => handleDismiss(t.id),
+        })
+      : null;
+
+    return h("div", { class: cls, "data-task-id": t.id },
+      h("div", { class: "hm-nrow-m" },
+        h("div", { class: "hm-nrow-t", "data-tip": t.title, text: t.title }),
+        h("div", { class: stateCls, html: `${t.tone ? '<i aria-hidden="true"></i>' : ""}${esc(t.state)}` }),
+      ),
+      goBtn,
+      hideBtn,
+    );
+  }
+
+  async function handleDismiss(id) {
+    if (!panel) return;
+    const row = panel.querySelector(`.hm-nrow[data-task-id="${CSS.escape(id)}"]`);
+    if (!row || row.dataset.removing === "1") return;
+    row.dataset.removing = "1";
+    dismissed.add(id);
+
+    const data = computed();
+    updatePillContent(data);
+
+    const col = panel.querySelector(".hm-ncol-tasks");
+    let foldBtn = col && col.querySelector(".hm-nfold");
+    if (col && data.done.length) {
+      const nextText = foldLabel(data.run.length, data.look.length, data.done);
+      if (foldBtn) {
+        const span = foldBtn.querySelector("span");
+        if (span) swapEl(span, nextText);
+        if (foldOpen) {
+          const moved = data.done.find(x => x.id === id);
+          if (moved) foldBtn.after(buildTaskRow(moved, true));
+        }
+      } else {
+        foldBtn = buildFoldButton(data);
+        col.appendChild(foldBtn);
+      }
+    }
+
+    await removeRow(row, { slide: 32, gap: 6 });
+    if (vscroll) vscroll.paint();
+  }
+
+  function buildFoldButton(data) {
+    const btn = h("button", {
+      type: "button",
+      class: "hm-nfold" + (foldOpen ? " is-open" : ""),
+      "aria-expanded": String(foldOpen),
+    },
+      h("span", { text: foldLabel(data.run.length, data.look.length, data.done) }),
+      h("span", { html: icon("chevronDown") }).firstElementChild,
+    );
+    btn.addEventListener("click", () => {
+      if (!panel) return;
+      const col = btn.parentElement;
+      if (!col) return;
+      foldOpen = !foldOpen;
+      btn.classList.toggle("is-open", foldOpen);
+      btn.setAttribute("aria-expanded", String(foldOpen));
+      const cur = computed();
+      if (foldOpen) {
+        col.querySelectorAll(".hm-nrow.is-folded").forEach(el => el.remove());
+        const rows = cur.done.map(t => buildTaskRow(t, true));
+        for (let i = rows.length - 1; i >= 0; i--) btn.after(rows[i]);
+        if (!reduced()) {
+          const dur = ms("--dur-in") || 220;
+          const step = ms("--stagger") || 22;
+          const ease = curve("--ease-out");
+          rows.forEach((r, i) => {
+            if (typeof r.animate === "function") {
+              r.animate(
+                [{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }],
+                { duration: dur, delay: i * step, easing: ease, fill: "backwards" },
+              );
+            }
+          });
+        }
+        if (vscroll) vscroll.paint();
+      } else {
+        const rows = [...col.querySelectorAll(".hm-nrow.is-folded")];
+        if (reduced()) {
+          rows.forEach(r => r.remove());
+          if (vscroll) vscroll.paint();
+        } else {
+          const dur = ms("--dur-out") || 90;
+          const ease = curve("--ease-in");
+          Promise.all(rows.map(r => (typeof r.animate === "function"
+            ? r.animate([{ opacity: 1 }, { opacity: 0 }], { duration: dur, easing: ease, fill: "forwards" }).finished.then(() => {}, () => {})
+            : Promise.resolve()))).then(() => {
+            rows.forEach(r => r.remove());
+            if (vscroll) vscroll.paint();
+          });
+        }
+      }
+    });
+    return btn;
+  }
+
+  async function handleDiscardLeftover(item) {
+    closePanel({ instant: true });
+    const bodyFrag = document.createDocumentFragment();
+    bodyFrag.append(
+      document.createTextNode("位于 "),
+      h("span", { class: "k-mono", text: item.root || "" }),
+      document.createTextNode(item.hasWorld ? "。里面的存档文件会一起删掉，" : "。文件夹内的内容会一起删掉，"),
+      h("span", { class: "k-danger-text", text: "无法恢复" }),
+      h("span", {
+        class: "hm-tipi",
+        "data-tip": "已建好的服务器和其他文件夹不会受影响。",
+        "aria-label": "已建好的服务器和其他文件夹不会受影响。",
+        html: icon("info"),
+      }),
+    );
+
+    const choice = await ctx.wait(confirm({
+      title: `删除没建完的文件夹「${item.name}」？`,
+      body: bodyFrag,
+      icon: "trash",
+      danger: true,
+      width: 420,
+      okText: "删除文件夹",
+      cancelText: "取消",
+    }));
+    if (choice !== "ok") return;
+
+    try {
+      await ctx.api.post("/api/creating-leftovers/discard", { id: item.id, confirm: true });
+      if (typeof onRefresh === "function") await onRefresh();
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      toastErr("无法删除文件夹", e);
+    }
+  }
+
+  function renderPanelBody(listEl, data) {
+    const cols = [];
+    if (data.run.length || data.look.length || data.done.length) {
+      const col = h("div", { class: "hm-ncol hm-ncol-tasks" },
+        h("h3", { class: "hm-ncol-h", text: "后台任务" }),
+        ...data.run.map(t => buildTaskRow(t, false)),
+        ...data.look.map(t => buildTaskRow(t, false)),
+      );
+      if (data.done.length) {
+        col.appendChild(buildFoldButton(data));
+        if (foldOpen) {
+          for (const t of data.done) col.appendChild(buildTaskRow(t, true));
+        }
+      }
+      cols.push(col);
+    }
+
+    if (data.leftovers.length) {
+      cols.push(h("div", { class: "hm-ncol hm-ncol-left" },
+        h("h3", { class: "hm-ncol-h" },
+          document.createTextNode("未建完的文件夹"),
+          h("span", { class: "hm-ncol-n", text: String(data.leftovers.length) }),
+          h("span", { class: "hm-ncol-info", "data-tip": LEFTOVER_TIP, "aria-label": LEFTOVER_TIP, html: icon("info") }),
+        ),
+        ...data.leftovers.map(item => h("div", { class: "hm-nrow", "data-leftover-id": item.id },
+          h("div", { class: "hm-nrow-m" },
+            h("div", { class: "hm-nrow-t is-mono", "data-tip": item.name, text: item.name }),
+            h("div", {
+              class: "hm-nrow-s",
+              html: `${item.hasWorld ? "含存档文件 · " : ""}<span class="hm-mono">${esc(item.root || "")}</span>`,
+            }),
+          ),
+          h("button", {
+            type: "button",
+            class: "k-btn-ico hm-ndel",
+            "aria-label": `删除文件夹 ${item.name}`,
+            "data-tip": "删除文件夹",
+            html: icon("trash"),
+            onclick: () => ctx.run(() => handleDiscardLeftover(item)),
+          }),
+        )),
+      ));
+    }
+
+    if (data.duplicates.length) {
+      cols.push(h("div", { class: "hm-ncol hm-ncol-dups" },
+        h("h3", { class: "hm-ncol-h" },
+          document.createTextNode("因重名未列出的文件夹"),
+          h("span", { class: "hm-ncol-n", text: String(data.duplicates.length) }),
+          h("span", { class: "hm-ncol-info", "data-tip": DUP_TIP, "aria-label": DUP_TIP, html: icon("info") }),
+        ),
+        ...data.duplicates.map(d => h("div", { class: "hm-nrow" },
+          h("div", { class: "hm-nrow-m" },
+            h("div", { class: "hm-nrow-t is-mono", "data-tip": d.dir, text: d.dir }),
+            h("div", {
+              class: "hm-nrow-s",
+              html: `与「${esc(d.name)}」重名（<span class="hm-mono">${esc(d.keptDir || "")}</span>）`,
+            }),
+          ),
+        )),
+      ));
+    }
+
+    listEl.replaceChildren(...cols);
+  }
+
+  function openPanel() {
+    if (isOpen()) {
+      closePanel();
+      return;
+    }
+    const data = computed();
+    if (totalCount(data) === 0 || !pill) return;
+
+    const host = document.getElementById("menus") || document.body;
+    host.querySelectorAll(".hm-npanel.is-leave").forEach(el => el.remove());
+
+    const listEl = h("div", { class: "hm-nlist" });
+    renderPanelBody(listEl, data);
+    panel = h("div", {
+      class: "hm-npanel" + (reduced() ? "" : " is-enter"),
+      role: "dialog",
+      "aria-label": "后台任务与待处理文件夹",
+    }, listEl);
+    host.appendChild(panel);
+    vscroll = attachVScroll(listEl);
+
+    pill.classList.add("is-open");
+    pill.setAttribute("aria-expanded", "true");
+    placePanel();
+    notify();
+  }
+
+  function updatePillContent(data) {
+    if (!pill) return;
+    if (totalCount(data) === 0) {
+      pill.hidden = true;
+      closePanel({ instant: true });
+      return;
+    }
+    pill.hidden = false;
+    pill.innerHTML = buildPillHTML(data);
+  }
+
+  function ensurePill() {
+    if (pill) return pill;
+    pill = h("button", {
+      type: "button",
+      class: "hm-ntc",
+      "aria-haspopup": "dialog",
+      "aria-expanded": "false",
+      hidden: true,
+      onclick: () => openPanel(),
+    });
+    return pill;
+  }
+
+  function attach(host, { emptyPos = false } = {}) {
+    const el = ensurePill();
+    el.classList.toggle("is-empty-pos", !!emptyPos);
+    if (el.parentElement !== host) host.appendChild(el);
+    updatePillContent(computed());
+    if (isOpen()) placePanel();
+  }
+
+  function update(next) {
+    state = { ...state, ...next };
+    const data = computed();
+    updatePillContent(data);
+    if (panel) {
+      if (totalCount(data) === 0) {
+        closePanel({ instant: true });
+      } else {
+        const listEl = panel.querySelector(".hm-nlist");
+        if (listEl) renderPanelBody(listEl, data);
+        placePanel();
+      }
+    }
+  }
+
+  ctx.on(document, "pointerdown", e => {
+    if (!isOpen()) return;
+    if (e.target instanceof Node && (panel.contains(e.target) || (pill && pill.contains(e.target)))) return;
+    closePanel();
+  }, true);
+
+  ctx.on(document, "keydown", e => {
+    if (e.key !== "Escape" || !isOpen() || hasBlockingDialog()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closePanel({ restoreFocus: true });
+  });
+
+  ctx.on(window, "resize", () => {
+    if (isOpen()) placePanel();
+  });
+
+  function destroy() {
+    closePanel({ instant: true });
+    if (pill) { pill.remove(); pill = null; }
+  }
+
+  return { attach, update, close: closePanel, isOpen, destroy };
+}
