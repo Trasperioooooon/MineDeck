@@ -1,4 +1,4 @@
-/* 外壳：标题栏、页面容器。底部胶囊、整页缩放下一批加。数值一律引用 tokens.css */
+/* 外壳：标题栏、页面容器、底部导航胶囊、向导底栏、启动画面。数值一律引用 tokens.css */
 
 body { display: flex; flex-direction: column; }
 
@@ -13,7 +13,269 @@ body { display: flex; flex-direction: column; }
 .tb-wc:hover { background: var(--hover); color: var(--text); }
 .tb-wc.tb-close:hover { background: var(--win-close); color: var(--on-win-close); }
 
-/* 页面容器：标题栏下面剩下的整块。路由每装一页放一个 .pg，换页时旧的淡出、新的淡入，两个叠在同一个位置 */
+/* 页面容器：标题栏下面剩下的整块。路由每装一页放一个 .pg，换页时旧的淡出、新的淡入，两个叠在同一个位置。
+   底边留出 86 给底部胶囊和向导按钮（MASTER 第 4.2 节） */
 .pages { flex: 1; min-height: 0; position: relative; }
-.pg { position: absolute; inset: 0; overflow: hidden; }
+.pg { position: absolute; inset: 0; overflow: hidden; padding-bottom: var(--pad-page-bottom); }
 .pg:focus-visible { box-shadow: none; } /* 键盘换页以后焦点落在新页上（不掉到 body 上），整页不画焦点环 */
+
+/* ---------- 底部导航胶囊（MASTER 第 4.2 节，草图 home.html 的 .cap） ---------- */
+.dock {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: var(--z-dock);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: var(--h-bar);
+  padding: calc(var(--sp-6) - 1px);
+  border-radius: var(--r-pill);
+  background: var(--glass);
+  backdrop-filter: blur(16px) saturate(1.2);
+  border: 1px solid var(--border);
+  box-shadow: var(--elev-3);
+  -webkit-user-select: none;
+  user-select: none;
+  transition: transform var(--dur-slide) var(--ease-inout), opacity var(--dur-slide) var(--ease-inout);
+}
+.dock.dock-sunk {
+  transform: translate(-50%, 160%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dock-item {
+  position: relative;
+  width: var(--h-field);
+  height: var(--h-field);
+  border-radius: var(--r-pill);
+  corner-shape: round;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--muted);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--dur-hover) var(--ease-std), color var(--dur-hover) var(--ease-std);
+}
+.dock-item:hover { color: var(--text); background: var(--hover); }
+.dock-item:active { background: var(--control-act); }
+.dock-item.on { color: var(--accent-text); background: var(--accent-subtle); }
+.dock-ic { display: grid; place-items: center; }
+.dock-ic .ico { width: 18px; height: 18px; }
+.dock-logo { width: 20px; height: 20px; image-rendering: pixelated; }
+
+.dock-ai { color: var(--text); background: var(--surface-2); box-shadow: var(--ring-border); }
+.dock-ai .dock-ic { color: var(--accent-text); }
+.dock-ai:hover { background: var(--control-hov); }
+.dock-ai:active { background: var(--control-act); }
+.dock-ai.on { color: var(--accent-text); background: var(--accent-subtle); box-shadow: var(--ring-selected); }
+
+.dock-new { background: var(--accent-solid); color: var(--on-accent); }
+.dock-new:hover, .dock-new:active { background: var(--accent-solid-hov); color: var(--on-accent); }
+.dock-new.on { background: var(--accent-solid); color: var(--on-accent); }
+
+.dock-item:focus-visible { box-shadow: var(--ring-key); }
+
+/* 胶囊自带的悬停提示：紧贴按钮上方弹出，随整页缩放自动对齐，不用 data-tip 以防与全局提示重复 */
+.dock-tip {
+  position: absolute;
+  bottom: calc(100% + var(--sp-10));
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  padding: calc(var(--sp-6) - 1px) var(--sp-10);
+  border-radius: var(--r-tip);
+  background: var(--overlay);
+  border: 1px solid var(--border);
+  box-shadow: var(--elev-2);
+  color: var(--text);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  z-index: var(--z-tip);
+  transition: opacity var(--dur-tip) var(--ease-out), transform var(--dur-tip) var(--ease-out);
+}
+.dock-item:hover .dock-tip,
+.dock-item:focus-visible .dock-tip {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+.dock-sunk .dock-tip { opacity: 0; }
+
+/* ---------- 向导底栏（MASTER 第 4.2、6 节，草图 wizard.html 的 .wnav） ---------- */
+.wnav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 18px;
+  z-index: var(--z-dock);
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.wnav-in {
+  position: relative;
+  width: var(--w-page);
+  max-width: calc(100% - var(--sp-40) * 2);
+  margin: 0 auto;
+  height: var(--h-bar);
+  display: flex;
+  align-items: center;
+}
+.wbtn {
+  pointer-events: auto;
+  height: var(--h-nav);
+  padding: 0 var(--sp-18);
+  border-radius: var(--r-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-6);
+  cursor: pointer;
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  font-weight: var(--fw-bold);
+  white-space: nowrap;
+  overflow: hidden;
+  box-shadow: var(--elev-3);
+  transition: transform var(--dur-slide) var(--ease-inout), opacity var(--dur-slide) var(--ease-inout),
+    background-color var(--dur-hover) var(--ease-std), color var(--dur-hover) var(--ease-std);
+}
+.wbtn-lbl { display: inline-flex; align-items: center; gap: var(--sp-6); }
+.wbtn-back {
+  padding-left: var(--sp-14);
+  color: var(--text);
+  border: 1px solid var(--border);
+  background: var(--glass);
+  backdrop-filter: blur(16px) saturate(1.2);
+}
+.wbtn-back.wbtn-plain { padding-left: var(--sp-18); }
+.wbtn-back:hover:not([aria-disabled="true"]) { background: var(--overlay); }
+.wbtn-back:active:not([aria-disabled="true"]) { background: var(--control-act); }
+.wbtn-back .ico { transform: rotate(180deg); }
+
+.wbtn-next {
+  margin-left: auto;
+  padding-right: var(--sp-14);
+  border: 0;
+  color: var(--on-accent);
+  background: var(--accent-solid);
+}
+.wbtn-next.wbtn-plain { padding-right: var(--sp-18); }
+.wbtn-next:hover:not([aria-disabled="true"]),
+.wbtn-next:active:not([aria-disabled="true"]) { background: var(--accent-solid-hov); }
+
+/* 条件没满足的键：中性灰（次要按钮底 + 淡字），仍可点击交给页面去标红（MASTER 第 6 节） */
+.wbtn-next[aria-disabled="true"] {
+  background: var(--control);
+  color: var(--muted);
+  box-shadow: var(--ring-border), var(--elev-3);
+  opacity: var(--op-dim);
+  cursor: not-allowed;
+}
+.wbtn-back[aria-disabled="true"] {
+  background: var(--control);
+  color: var(--muted);
+  opacity: var(--op-dim);
+  cursor: not-allowed;
+}
+.wbtn:focus-visible { box-shadow: var(--ring-key); }
+
+/* 步骤小点钉在窗口正中；宽度由脚本按整像素补间，不用 CSS 过渡宽度 */
+.wnav-dots {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  pointer-events: auto;
+  transition: opacity var(--dur-slide) var(--ease-inout);
+}
+.wnav-dot {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-mini);
+  background: var(--track-off);
+  cursor: default;
+  transition: background-color var(--dur-slide) var(--ease-std);
+}
+.wnav-dot.wnav-dot-pick { cursor: pointer; }
+.wnav-dot.on { width: 22px; background: var(--accent); }
+
+.wnav-hidden .wbtn,
+.wnav-hidden .wbtn[aria-disabled="true"] {
+  transform: translateY(180%);
+  opacity: 0;
+  pointer-events: none;
+}
+.wnav-hidden .wnav-dots { opacity: 0; pointer-events: none; }
+
+/* ---------- 启动画面（MASTER 第 5 节，只在窗口版冷启动时出现） ---------- */
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-block);
+  display: grid;
+  place-items: center;
+  align-content: center;
+  background: var(--bg);
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.splash-inner {
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-16);
+}
+.splash-logo {
+  display: grid;
+  grid-template-columns: repeat(8, 12px);
+  grid-auto-rows: 12px;
+}
+.splash-blk {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 0;
+}
+.splash-blk svg { width: 12px; height: 12px; display: block; }
+html[data-splash="play"] .splash-blk:not(.splash-empty) {
+  animation: splash-blk-in var(--dur-state) var(--ease-out) both;
+}
+@keyframes splash-blk-in {
+  from { opacity: 0; transform: translateY(-10px) scale(.6); }
+}
+.splash-word svg { display: block; }
+html[data-splash="play"] .splash-word {
+  animation: splash-word-in var(--dur-in) var(--ease-out) var(--dur-slide) both;
+}
+@keyframes splash-word-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+.splash-bar { display: flex; gap: calc(var(--sp-4) - 1px); }
+.splash-bar i { display: block; width: 10px; height: 4px; border-radius: 0; background: var(--track-off); }
+.splash-bar i.on { background: var(--accent); }
+.splash-skip {
+  position: absolute;
+  bottom: 18px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--muted);
+}
+.splash.splash-leave { animation: splash-out var(--dur-state) var(--ease-in) both; pointer-events: none; }
+.splash.splash-leave .splash-inner { transition: transform var(--dur-state) var(--ease-in); transform: scale(.96); }
+.splash.splash-fast { animation-duration: var(--dur-tip); }
+.splash.splash-fast .splash-inner { transition-duration: var(--dur-tip); }
+@keyframes splash-out { to { opacity: 0; } }

@@ -9,6 +9,9 @@ import { appInfo } from "./core/data.js";
 import * as host from "./core/host.js";
 import { instant } from "./core/motion.js";
 import * as router from "./core/router.js";
+import { mountDock } from "./shell/dock.js";
+import { mountScale } from "./shell/scale.js";
+import { mountSplash } from "./shell/splash.js";
 import { mountTitlebar } from "./shell/titlebar.js";
 
 configure({
@@ -21,11 +24,20 @@ configure({
 host.onOpenURLFailed(() => {});
 host.handOffLinks();
 
+const pages = document.getElementById("pages");
+mountScale();
 mountTitlebar(document.getElementById("titlebar"));
+// 启动画面（窗口版冷启动）：先挂上第一帧（--bg 底色和第一行方块）再调 host.ready()，避免窗口现身时先闪空页面
+mountSplash(document.getElementById("splash"), { pages });
 host.ready(); // 冷启动：画出两帧再叫窗口现身，不等后端的数据
+const shell = mountDock({
+  dock: document.getElementById("dock"),
+  wnav: document.getElementById("wnav"),
+  pages,
+});
 
 router.start({
-  el: document.getElementById("pages"),
+  el: pages,
   routes: [
     { path: "/", page: () => import("./pages/home/index.js") },
   ],
@@ -34,7 +46,7 @@ router.start({
     { from: "/instances", to: "/" },
   ],
   fallback: "/",
-  shell: {}, // 底部胶囊那一批补上：沉下去、浮上来、摆向导的上一步下一步
+  shell,
   // 离开前拦：下一批换成 shell/guard.js 的「有未保存的修改」（取消 / 不保存 / 保存）。这一批没有页面登记 guard，走不到这里
   ask: async () => "save",
 });

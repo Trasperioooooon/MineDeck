@@ -44,20 +44,28 @@ class Case {
    *   theme   开之前记下的外观偏好（amh_theme），默认 dark；null 不写
    *   token   开之前记下的令牌（amh_token），默认 "mock"；null 不写（测不带令牌的情况）
    *   host    true 时模拟窗口版（注入宿主函数，见 hostStub）；dbl 是宿主给的双击间隔（毫秒），默认 500
+   *   boot    可选，注入 window.__MD_BOOT（窗口版冷启动编号）
+   *   reducedMotion  可选，"reduce" | "no-preference"（模拟系统「减少动态」）
    *   path    默认 "/next/"；query 是查询串（"?theme=light"）
    *   setup   async (浏览器上下文) => {}：开页以前再做的事（比如用 route 托管夹具页）
    * 每次开都换一个全新的浏览器上下文。令牌和外观只在开之前写一次（页面里改了、清了再刷新，不会被刷回去）。
    */
   async open(hash = "#/", o = {}) {
-    const { theme = "dark", token = "mock", host = false, dbl = 500, path = "/next/", query = "", setup = null, viewport = VIEWPORT } = o;
+    const { theme = "dark", token = "mock", host = false, dbl = 500, boot = "", reducedMotion = undefined, path = "/next/", query = "", setup = null, viewport = VIEWPORT } = o;
     await this.startMock();
     if (this.ctx) await this.ctx.close();
     const origin = new URL(this.mock.url).origin;
     const localStorage = [];
     if (token != null) localStorage.push({ name: "amh_token", value: token });
     if (theme != null) localStorage.push({ name: "amh_theme", value: theme });
-    this.ctx = await this.browser.newContext({ viewport, locale: "zh-CN", storageState: { cookies: [], origins: [{ origin, localStorage }] } });
+    this.ctx = await this.browser.newContext({
+      viewport,
+      locale: "zh-CN",
+      ...(reducedMotion ? { reducedMotion } : {}),
+      storageState: { cookies: [], origins: [{ origin, localStorage }] },
+    });
     if (host) await this.ctx.addInitScript(hostStub, dbl);
+    if (boot) await this.ctx.addInitScript(b => { window.__MD_BOOT = b; }, boot);
     if (setup) await setup(this.ctx);
     const page = this.page = await this.ctx.newPage();
     page.setDefaultTimeout(5000);
