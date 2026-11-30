@@ -199,3 +199,90 @@ func TestStage5TaskRetryOpAndRestart(t *testing.T) {
 		t.Fatalf("已重试过的旧任务再试应回 409，实际：%v", err)
 	}
 }
+
+func TestStage5JavaCheckAndRedownloadOps(t *testing.T) {
+	reg, mgr := newCatalogMgr(t)
+	ctx := context.Background()
+	local := ops.Caller{Source: ops.SrcUI, Local: true}
+	lan := ops.Caller{Source: ops.SrcLAN, Actor: "192.168.1.9"}
+
+	// 局域网即使发空体也必须先被 403 拦下
+	if _, err := reg.Do(ctx, lan, "java.check", ops.Args(`{}`)); ops.CodeOf(err) != 403 {
+		t.Fatalf("局域网调用 java.check 应回 403，实际：%v", err)
+	}
+	if _, err := reg.Do(ctx, lan, "java.redownload", ops.Args(`{}`)); ops.CodeOf(err) != 403 {
+		t.Fatalf("局域网调用 java.redownload 应回 403，实际：%v", err)
+	}
+
+	// 本机缺参回 400
+	if _, err := reg.Do(ctx, local, "java.check", ops.Args(`{}`)); ops.CodeOf(err) != 400 {
+		t.Fatalf("缺少 path 应回 400，实际：%v", err)
+	}
+	if _, err := reg.Do(ctx, local, "java.redownload", ops.Args(`{"major":7}`)); ops.CodeOf(err) != 400 {
+		t.Fatalf("越界 major 应回 400，实际：%v", err)
+	}
+
+	// java.check 调 checkKnownJava
+	oldCheck := checkKnownJava
+	t.Cleanup(func() { checkKnownJava = oldCheck })
+	checkKnownJava = func(_ context.Context, p string) (java.CheckResponse, error) {
+		return java.CheckResponse{OK: true, Major: 17}, nil
+	}
+	v, err := reg.Do(ctx, local, "java.check", ops.Args(`{"path":"D:\\MineDeck\\runtimes\\java-17\\bin\\java.exe"}`))
+	if err != nil {
+		t.Fatalf("java.check 失败：%v", err)
+	}
+	if r := v.(java.CheckResponse); !r.OK || r.Major != 17 {
+		t.Fatalf("java.check 回包不对：%+v", r)
+	}
+
+	// java.redownload 走后台任务且支持 C2 重试
+	oldRedl := redownloadJava
+	t.Cleanup(func() { redownloadJava = oldRedl })
+	failOnce := true
+	redownloadJava = func(_ context.Context, major int, _ func(string) error, onCheck func(), _ func(string, ...any), _ dl.Progress) error {
+		if failOnce {
+			return errors.New("网络超时")
+		}
+		if onCheck != nil {
+			onCheck()
+		}
+		return nil
+	}
+	rv, err := reg.Do(ctx, local, "java.redownload", ops.Args(`{"major":17}`))
+	if err != nil {
+		t.Fatalf("java.redownload 失败：%v", err)
+	}
+	tid := rv.(map[string]string)["taskId"]
+	deadline := time.Now().Add(3 * time.Second)
+	var sn tasks.Snapshot
+	for time.Now().Before(deadline) {
+		if tk := mgr.Tasks.Get(tid); tk != nil {
+			if sn = tk.Snapshot(); sn.Ended {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !sn.Ended || sn.Kind != "java" || sn.Err == "" || !sn.CanRetry {
+		t.Fatalf("首次重新下载失败应支持重试：%+v", sn)
+	}
+	failOnce = false
+	rv2, err := reg.Do(ctx, local, "task.retry", ops.ArgsOf(map[string]string{"id": tid}))
+	if err != nil {
+		t.Fatalf("重试重新下载失败：%v", err)
+	}
+	tid2 := rv2.(map[string]string)["taskId"]
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if tk := mgr.Tasks.Get(tid2); tk != nil {
+			if sn = tk.Snapshot(); sn.Ended {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !sn.Ended || sn.Err != "" {
+		t.Fatalf("重试重新下载应成功：%+v", sn)
+	}
+}

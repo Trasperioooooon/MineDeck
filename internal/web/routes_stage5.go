@@ -8,4 +8,10 @@ func (s *Server) stage5Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/tasks/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
 		s.do(w, r, "task.retry", args(map[string]any{"id": r.PathValue("id")}))
 	})
+	mux.HandleFunc("POST /api/javas/check", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "java.check", bodyArgs(r))
+	})
+	mux.HandleFunc("POST /api/javas/redownload", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "java.redownload", bodyArgs(r))
+	})
 }

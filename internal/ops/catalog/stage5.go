@@ -6,8 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 
 	"minedeck/internal/app"
+	"minedeck/internal/inst"
+	"minedeck/internal/java"
 	"minedeck/internal/ops"
 	"minedeck/internal/tasks"
 )
@@ -16,6 +21,7 @@ import (
 // 见 docs/计划/2026-11-30-v3.3.0-阶段3到6并行约定.md 第四节。
 func (c *cat) stage5Ops() {
 	c.taskRetryOp()
+	c.javaStage5Ops()
 }
 
 func (c *cat) taskRetryOp() {
@@ -75,6 +81,123 @@ func (c *cat) taskRetryOp() {
 			}
 			commit()
 			return map[string]string{"taskId": newID}, nil
+		},
+	})
+}
+
+var (
+	checkKnownJava = java.CheckKnown
+	redownloadJava = java.RedownloadPortable
+)
+
+func (c *cat) javaStage5Ops() {
+	c.reg.Register(&ops.Op{
+		Name: "java.check", Title: "检查 Java 是否可启动", Level: ops.HumanOnly, NoLog: true,
+		Desc:   "对列表里已知的一套 Java 跑一次 java -version，核对是否能正常启动、大版本是否正确，并把结果记入内存缓存（仅本机）。",
+		Params: ops.Object(map[string]*ops.Schema{"path": ops.String("java.exe 或 JDK 目录的路径").Len(0, 500)}),
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			if !caller.Local {
+				return nil, ops.Errorf(403, "检查 Java 仅支持在本机操作")
+			}
+			p, err := bind[struct {
+				Path string `json:"path"`
+			}](a)
+			if err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(p.Path) == "" {
+				return nil, ops.Errorf(400, "缺少参数 path")
+			}
+			resp, err := checkKnownJava(ctx, p.Path)
+			if err != nil {
+				return nil, ops.Errorf(400, "%s", err.Error())
+			}
+			return resp, nil
+		},
+	})
+
+	var (
+		redlMu      sync.Mutex
+		redlRunning = map[int]string{}
+	)
+	runningUsersOfJava := func(dir string) []string {
+		var running []string
+		for _, i := range c.Mgr.List() {
+			_, cfgPath := i.JavaSnapshot()
+			runPath := i.RunningJavaPath()
+			cfgMatch := inst.JavaPathInside(cfgPath, dir)
+			runMatch := inst.JavaPathInside(runPath, dir)
+			if runMatch || (cfgMatch && slices.Contains([]string{"starting", "running", "stopping"}, i.Status())) {
+				running = append(running, i.Name)
+			}
+		}
+		return running
+	}
+
+	c.reg.Register(&ops.Op{
+		Name: "java.redownload", Title: "重新下载便携 Java", Level: ops.HumanOnly,
+		Desc:   "启动后台任务重新下载并校验 MineDeck 的便携 Java（先下到临时目录、检查通过后再替换，有开着的服务器正在用它时回 409；仅本机）。",
+		Params: ops.Object(map[string]*ops.Schema{"major": ops.Integer("要重新下载的 Java 大版本，如 8、17、21")}),
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			if !caller.Local {
+				return nil, ops.Errorf(403, "重新下载 Java 仅支持在本机操作")
+			}
+			p, err := bind[struct {
+				Major int `json:"major"`
+			}](a)
+			if err != nil {
+				return nil, err
+			}
+			if p.Major < 8 || p.Major > 64 {
+				return nil, ops.Errorf(400, "参数 major 应在 8 到 64 之间")
+			}
+			dir := java.Dir(p.Major)
+			if running := runningUsersOfJava(dir); len(running) > 0 {
+				return nil, ops.Errorf(409, "服务器正在使用 Java %d 运行（%s），请先停止服务器再重新下载", p.Major, strings.Join(running, "、"))
+			}
+			if java.Removing(p.Major) {
+				return nil, ops.Errorf(409, "Java %d 正在卸载，请稍后再试", p.Major)
+			}
+
+			redlMu.Lock()
+			if id, ok := redlRunning[p.Major]; ok {
+				redlMu.Unlock()
+				return map[string]string{"taskId": id}, nil
+			}
+			t, tctx := c.Mgr.Tasks.New(fmt.Sprintf("重新下载 Java %d", p.Major), []string{"重新下载 Java 运行时", "检查并替换"})
+			t.SetKind("java")
+			if rb, merr := json.Marshal(map[string]any{"major": p.Major}); merr == nil {
+				t.SetRetry(tasks.RetrySpec{Op: "java.redownload", Args: rb, Persist: true})
+			}
+			redlRunning[p.Major] = t.ID()
+			redlMu.Unlock()
+
+			major := p.Major
+			go func() {
+				t.StartStep(0)
+				err := redownloadJava(
+					tctx,
+					major,
+					func(targetDir string) error {
+						if running := runningUsersOfJava(targetDir); len(running) > 0 {
+							return ops.Errorf(409, "服务器正在使用 Java %d 运行（%s），请先停止服务器再重新下载", major, strings.Join(running, "、"))
+						}
+						return nil
+					},
+					func() { t.StartStep(1) },
+					t.Logf,
+					t.ProgressFn(fmt.Sprintf("重新下载 Java %d", major)),
+				)
+				redlMu.Lock()
+				delete(redlRunning, major)
+				redlMu.Unlock()
+				if err != nil {
+					t.Fail(err)
+					return
+				}
+				t.Finish(fmt.Sprintf("java-%d", major))
+			}()
+			return map[string]string{"taskId": t.ID()}, nil
 		},
 	})
 }

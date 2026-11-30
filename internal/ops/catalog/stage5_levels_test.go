@@ -7,6 +7,8 @@ func init() {
 	stageLevels = append(stageLevels, map[ops.Level][]string{
 		ops.HumanOnly: {
 			"task.retry",
+			"java.check",
+			"java.redownload",
 		},
 	})
 }

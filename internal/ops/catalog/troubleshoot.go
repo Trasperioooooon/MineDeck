@@ -223,8 +223,8 @@ func diagnose(i *inst.Instance) diag.Report { return diagnoseWith(i, "") }
 // diagnoseWith 同 diagnose，lastStartError 非空时结论最前面加一条「上次没能启动」（见 diag.Input.LastStartError）。
 func diagnoseWith(i *inst.Instance, lastStartError string) diag.Report {
 	xmx, _, _ := i.MemSnapshot()
-	major, _ := i.JavaSnapshot()
-	in := diag.Input{Lines: diag.SinceStart(i.Console.Lines()), Core: string(i.Core), MC: i.MC, JavaMajor: major, XmxMB: xmx,
+	major, javaPath := i.JavaSnapshot()
+	in := diag.Input{Lines: diag.SinceStart(i.Console.Lines()), Core: string(i.Core), MC: i.MC, JavaMajor: major, JavaPath: javaPath, XmxMB: xmx,
 		RAMMB: app.TotalRAMMB(), AvailMB: app.AvailRAMMB(), Port: i.Port(), LastStartError: lastStartError}
 	if dir := modsDir(i); dir == "mods" {
 		in.Mods, _ = modinfo.ReadDir(filepath.Join(i.Dir, dir))
