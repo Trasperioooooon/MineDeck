@@ -208,7 +208,7 @@ func (c *cat) aiStage5Ops() {
 	const localMsg = "AI 设置仅支持在本机修改（含 Key 和接口地址）"
 	c.reg.Register(&ops.Op{
 		Name: "ai.readfiles.set", Title: "设置 AI 读取本机文件权限", Level: ops.HumanOnly,
-		Desc:   "设置本机 AI 助手读取 MineDeck 文件夹以外本机文件的权限档位：ask（每次询问，默认）、always（总是允许）、never（不允许）；仅本机可改。",
+		Desc: "设置本机 AI 助手读取 MineDeck 文件夹以外本机文件的权限档位：ask（每次询问，默认）、always（总是允许）、never（不允许）；仅本机可改。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"mode": ops.String("权限档位：ask、always、never").OneOf("", "ask", "always", "never"),
 		}),
