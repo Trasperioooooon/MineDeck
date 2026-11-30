@@ -72,6 +72,13 @@ type Config struct {
 	// TrustedHosts 用户逐个确认过「可以下载」的自定义站点（整合包里白名单外的魔改模组直链）。
 	// 只由处置流程在用户确认后写入（host 校验过 https、公网），PUT /api/config 不收这个键。
 	TrustedHosts []TrustedHost `json:"trustedHosts,omitempty"`
+
+	// 全局自建 frps 服务端设置（v3.3.0 B5-02）：认证令牌加密存在 secrets.json（frps.token），不落 config.json。
+	FrpsAddr        string `json:"frpsAddr"`
+	FrpsPort        int    `json:"frpsPort"`
+	FrpsTokenSet    *bool  `json:"frpsTokenSet,omitempty"`    // 仅在对外下发的配置副本里填充，不落 config.json
+	FrpsTokenBroken bool   `json:"frpsTokenBroken,omitempty"` // 仅在对外下发的配置副本里填充，不落 config.json
+	FrpsMigrated    bool   `json:"frpsMigrated,omitempty"`    // 老自建隧道的服务端迁移是否已执行
 }
 
 // TrustedHost 一条已确认的自定义下载站点。Host 是小写主机名（不带协议和端口：协议永远 https，不进配置放松；
@@ -234,7 +241,10 @@ func TrayHintOnce(show func() bool) bool {
 
 // saveLocked 持久化当前配置，调用方须已持有 cfgMu。
 func saveLocked() {
-	b, _ := json.MarshalIndent(cfg, "", "  ")
+	out := cfg
+	out.FrpsTokenSet = nil
+	out.FrpsTokenBroken = false
+	b, _ := json.MarshalIndent(out, "", "  ")
 	_ = os.WriteFile(configPath(), b, 0o644)
 }
 
@@ -272,10 +282,29 @@ func TrustHost(host, scope string) {
 
 // ---------- 密钥（secrets.json，DPAPI 加密） ----------
 
-const cfKeyName = "cf.key" // secrets.json 里 CurseForge API Key 的键名（AI 的 Key 叫 ai.key，见 internal/ai）
+const (
+	cfKeyName     = "cf.key"     // secrets.json 里 CurseForge API Key 的键名（AI 的 Key 叫 ai.key，见 internal/ai）
+	frpsTokenName = "frps.token" // secrets.json 里全局自建 frps 认证令牌的键名
+)
 
 // Secrets 程序目录下的 secrets.json（DPAPI 加密的密钥都放这里）。
 func Secrets() *secret.Store { return secret.NewStore(filepath.Join(Base, "secrets.json")) }
+
+// FrpsToken 返回全局自建 frps 的认证令牌明文；没设置或解不开时返回空串。
+func FrpsToken() string {
+	k, _ := Secrets().Get(frpsTokenName)
+	return k
+}
+
+// FrpsTokenState 返回全局自建 frps 的认证令牌是否已设置，以及是否解不开（换了电脑或 Windows 用户）。
+func FrpsTokenState() (set, unreadable bool) {
+	return Secrets().State(frpsTokenName)
+}
+
+// SetFrpsToken 加密保存全局自建 frps 的认证令牌（空串表示清除）。
+func SetFrpsToken(plain string) error {
+	return Secrets().Set(frpsTokenName, strings.TrimSpace(plain))
+}
 
 // CFKey 返回 CurseForge API Key 的明文；没设置或解不开时返回空串。
 // config.json 里的旧明文只在迁移没成功时才会还在，这时照旧用它。
