@@ -139,8 +139,9 @@ func trayWndProc(hwnd, msg, wparam, lparam uintptr) (ret uintptr) {
 		r, _, _ := pCallWindowProc.Call(origWndProc, hwnd, msg, wparam, lparam)
 		applyMinTrackSize(hwnd, lparam)
 		return r
-	case _WM_SIZE: // 客户区变了（拖大拖小、最大化和还原、换 DPI 以后挪窗口）：原过程让 WebView 铺满新的客户区，再跟着改页面缩放（见 pagezoom_windows.go）
+	case _WM_SIZE: // 客户区变了（拖大拖小、最大化和还原、换 DPI 以后挪窗口）：原过程让 WebView 铺满新的客户区，最大/最小化还原时按需收进当前工作区，再跟着改页面缩放
 		r, _, _ := pCallWindowProc.Call(origWndProc, hwnd, msg, wparam, lparam)
+		onWindowSize(hwnd, wparam)
 		updatePageZoom(hwnd)
 		return r
 	case _WM_DPICHANGED: // 挪到 DPI 不同的显示器上、改了显示器缩放：照建议矩形挪窗口、收进那块屏的工作区（最大化的交给系统）；物理大小没变时 WM_SIZE 不来，这里补算一次缩放

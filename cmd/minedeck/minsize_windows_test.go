@@ -241,3 +241,42 @@ func TestApplyMinTrackSizeOverride(t *testing.T) {
 		t.Errorf("1920×1200 的最小客户区应收到工作区那么高：最小窗口高 %d", h)
 	}
 }
+
+// 最大化或最小化以后还原时要不要把位置也挪进当前工作区（restoreNeedsPlace），以及配合 fitWindowRect 还原到更小或换了任务栏位置的显示器。
+func TestRestoreNeedsPlace(t *testing.T) {
+	cases := []struct {
+		name            string
+		dirty           bool
+		prevMon, curMon uintptr
+		want            bool
+	}{
+		{"同一块屏且期间没变化：只检查大小，不挪用户原位", false, 1, 1, false},
+		{"同一块屏但期间换过 DPI 或工作区变过：挪进工作区", true, 1, 1, true},
+		{"最大化期间挪到了另一块屏（如 Win+Shift+方向键）：挪进新屏工作区", false, 1, 2, true},
+		{"显示器句柄取不到且没标记变化：不强挪", false, 0, 2, false},
+		{"显示器句柄取不到但标记了变化：仍挪进工作区", true, 0, 0, true},
+	}
+	for _, c := range cases {
+		if got := restoreNeedsPlace(c.dirty, c.prevMon, c.curMon); got != c.want {
+			t.Errorf("%s：得到 %v，应为 %v", c.name, got, c.want)
+		}
+	}
+
+	// 外接 100% 屏上最大化后挪到 150% 笔记本屏（工作区 1920×1008），还原出 1920×1200 物理客户区：收高并落在工作区里
+	in12 := frameInsets{12, 12, 12}
+	laptop := nccRect{0, 0, 1920, 1008}
+	got, changed := fitWindowRect(windowForClient(100, 60, 1920, 1200, in12), 144, laptop, in12, restoreNeedsPlace(true, 1, 2))
+	want := windowForClient(0, 0, 1920, 1008, in12)
+	if !changed || got != want {
+		t.Errorf("150%% 笔记本屏还原后应收到 %+v，实际 %+v（changed=%v）", want, got, changed)
+	}
+
+	// 同 100% DPI 跨屏（Win+Shift+方向键到任务栏在顶上的副屏），大小未超但顶边压到任务栏：place 为真，挪进工作区
+	in8 := frameInsets{8, 8, 8}
+	topBarMon := nccRect{1920, 48, 3840, 1080}
+	got2, changed2 := fitWindowRect(windowForClient(2020, 10, 1280, 800, in8), 96, topBarMon, in8, restoreNeedsPlace(false, 1, 2))
+	want2 := windowForClient(2020, 48, 1280, 800, in8)
+	if !changed2 || got2 != want2 {
+		t.Errorf("跨到顶任务栏副屏还原后应挪到 %+v，实际 %+v（changed=%v）", want2, got2, changed2)
+	}
+}

@@ -25,6 +25,8 @@ package main
 //     最大化的窗口不照建议矩形摆，交给系统铺满，只按新 DPI 重算一次顶边的缩进。
 //   - 拖动、拖边结束（WM_EXITSIZEMOVE）：按窗口现在所在显示器的工作区把大小收进范围；大小改了，或者这一路换过 DPI，
 //     再把位置挪进工作区（fitAfterMoveSize）。DPI 相同、大小不同的两块屏之间拖也靠这一步：拖到小屏上收小、整页缩小，拖回大屏放回 1280×800。
+//   - 最大化或最小化以后还原（WM_SIZE 的 SIZE_RESTORED）：期间如果换过 DPI、工作区变过，或换了显示器（如 Win+Shift+方向键），
+//     还原时把大小和位置一并收进当前显示器的工作区（onWindowSize）；用户拖标题栏拉出最大化时推迟到拖完（WM_EXITSIZEMOVE）再收。
 
 import "unsafe"
 
@@ -35,6 +37,10 @@ const (
 	_WM_DISPLAYCHANGE = 0x007E
 	_WM_EXITSIZEMOVE  = 0x0232
 	_WM_DPICHANGED    = 0x02E0
+
+	_SIZE_RESTORED  = 0
+	_SIZE_MINIMIZED = 1
+	_SIZE_MAXIMIZED = 2
 
 	_SPI_SETWORKAREA = 0x002F // WM_SETTINGCHANGE 的 wparam：工作区变了
 
@@ -59,6 +65,9 @@ var (
 
 	// 只在窗口线程上读写。
 	dpiChangedInMove bool           // 这一次拖动的路上换过 DPI：拖完要把位置也挪进工作区
+	zoomedOrIconic   bool           // 窗口正处在最大化或最小化里
+	zoomedMon        uintptr        // 进最大化或最小化那一刻所在的显示器
+	dirtyWhileZoomed bool           // 最大化或最小化期间换过 DPI 或工作区变过：还原时要把位置也收进工作区
 	minTrackOverride *minTrackBasis // 换 DPI 那一下摆窗口时，最小尺寸按建议矩形所在的显示器量（见 applyDPIChange）
 )
 
@@ -279,8 +288,15 @@ func placeInitialWindow(hwnd uintptr) {
 	setWindowRect(hwnd, defaultWindowRect(dpi, work, windowFrameInsets(dpi)))
 }
 
-// refitWindow 工作区变了（WM_DISPLAYCHANGE、WM_SETTINGCHANGE 的 SPI_SETWORKAREA）以后调：大小不在范围里了才收、才挪。
-func refitWindow(hwnd uintptr) { fitToWorkArea(hwnd, false) }
+// refitWindow 工作区变了（WM_DISPLAYCHANGE、WM_SETTINGCHANGE 的 SPI_SETWORKAREA）以后调：大小不在范围里了才收、才挪；
+// 正最大化或最小化着时先记下，等还原回来再把窗口收进当时的工作区。
+func refitWindow(hwnd uintptr) {
+	if isIconic(hwnd) || isZoomed(hwnd) {
+		dirtyWhileZoomed = true
+		return
+	}
+	fitToWorkArea(hwnd, false)
+}
 
 // fitAfterMoveSize 拖动、拖边结束（WM_EXITSIZEMOVE）以后调：大小收进窗口现在所在显示器的范围；大小改了，
 // 或者这一路换过 DPI（applyDPIChange 拖着的时候只改了大小），再把位置挪进工作区。
@@ -290,10 +306,44 @@ func fitAfterMoveSize(hwnd uintptr) {
 	fitToWorkArea(hwnd, place)
 }
 
+// restoreNeedsPlace 最大化或最小化以后还原时，要不要顺带把窗口位置也收进当前显示器的工作区
+// （大小无论如何都会收进「最小客户区到工作区」）：期间换过 DPI 或工作区变过，或者还原时已不在原来的显示器上，都要收。
+func restoreNeedsPlace(dirty bool, prevMon, curMon uintptr) bool {
+	return dirty || (prevMon != 0 && curMon != 0 && curMon != prevMon)
+}
+
+// onWindowSize 处理 WM_SIZE 里的最大化、最小化和还原：记下进最大/最小化时的显示器，还原时把窗口收进当前显示器的工作区。
+func onWindowSize(hwnd, wparam uintptr) {
+	switch wparam {
+	case _SIZE_MAXIMIZED, _SIZE_MINIMIZED:
+		if !zoomedOrIconic {
+			zoomedOrIconic = true
+			zoomedMon, _, _ = pMonitorFromWindow.Call(hwnd, _MONITOR_DEFAULTTONEAREST)
+		}
+	case _SIZE_RESTORED:
+		if !zoomedOrIconic && !dirtyWhileZoomed {
+			return
+		}
+		curMon, _, _ := pMonitorFromWindow.Call(hwnd, _MONITOR_DEFAULTTONEAREST)
+		place := restoreNeedsPlace(dirtyWhileZoomed, zoomedMon, curMon)
+		zoomedOrIconic, dirtyWhileZoomed, zoomedMon = false, false, 0
+		if inMoveSizeLoop(hwnd) {
+			if place {
+				dpiChangedInMove = true
+			}
+			return
+		}
+		fitToWorkArea(hwnd, place)
+	}
+}
+
 // fitToWorkArea 按窗口所在显示器的工作区和 DPI 摆一次窗口（fitWindowRect）。
-// 最大化的不管，由系统铺满工作区；最小化的也不管，这时取到的窗口矩形不是还原以后的大小。
+// 最大化的不管，由系统铺满工作区；最小化的也不管，这时取到的窗口矩形不是还原以后的大小；若要求重摆位置则记下来等还原时做。
 func fitToWorkArea(hwnd uintptr, place bool) {
 	if isIconic(hwnd) || isZoomed(hwnd) {
+		if place {
+			dirtyWhileZoomed = true
+		}
 		return
 	}
 	work, ok := monitorWorkArea(hwnd)
@@ -312,17 +362,22 @@ func fitToWorkArea(hwnd uintptr, place bool) {
 
 // applyDPIChange 处理 WM_DPICHANGED（挪到 DPI 不同的显示器上、改了显示器缩放）。微软的文档要 Per-Monitor 感知的程序自己按 lparam 给的
 // 建议矩形挪窗口（ICoreWebView2Controller3 的文档里，示例程序也是这样接这条消息的）；以前程序里和 go-webview2 里都没接，直接交给默认过程。
-//   - 最小化的不动。
+//   - 最小化的先记下，等还原回来再收进当时的工作区。
 //   - 最大化的不照建议矩形摆：建议矩形是照旧窗口按比例缩放出来的，套上以后窗口还挂着最大化的样式，大小却不铺满。交给系统铺满新的工作区，
-//     这里只触发一次边框重算，让顶边的缩进（frameless_windows.go 的 maximizedTopInset）按新 DPI 重算。
+//     这里只记下供还原时收进工作区，再触发一次边框重算，让顶边的缩进（frameless_windows.go 的 maximizedTopInset）按新 DPI 重算。
 //   - 别的：大小收进建议矩形所在那块显示器的工作区（用建议矩形去找，不用窗口眼下还在的那块），用户正拖着时不改位置（dpiChangeRect）。
 //     这次 SetWindowPos 要过默认过程的 WM_WINDOWPOSCHANGING，它会再问一次 WM_GETMINMAXINFO；那时窗口还在旧位置上，
 //     按窗口量会量到旧的那块显示器，所以这一下的最小尺寸临时按建议矩形那块显示器和新 DPI 量（minTrackOverride）。
 func applyDPIChange(hwnd, wparam, lparam uintptr) {
-	if lparam == 0 || isIconic(hwnd) {
+	if lparam == 0 {
+		return
+	}
+	if isIconic(hwnd) {
+		dirtyWhileZoomed = true
 		return
 	}
 	if isZoomed(hwnd) {
+		dirtyWhileZoomed = true
 		recalcFrame(hwnd)
 		return
 	}
