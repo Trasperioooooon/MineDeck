@@ -1,0 +1,232 @@
+package java
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"minedeck/internal/app"
+	"minedeck/internal/procutil"
+)
+
+// CheckResult 单套 Java 的检查结果（仅保存在内存中，未检查时不返回）。
+type CheckResult struct {
+	OK     bool   `json:"ok"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// CheckResponse POST /api/javas/check 的回包。
+type CheckResponse struct {
+	OK     bool   `json:"ok"`
+	Major  int    `json:"major,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// ErrUnknownJavaPath 要检查的路径不在 MineDeck 已知的便携或本机 Java 列表里。
+var ErrUnknownJavaPath = errors.New("只能检查列表中已有的 Java")
+
+var (
+	checkMu    sync.RWMutex
+	checkCache = map[string]CheckResult{}
+)
+
+func checkKey(path string) string {
+	return strings.ToLower(filepath.Clean(path))
+}
+
+func cachedCheck(path string) *CheckResult {
+	checkMu.RLock()
+	r, ok := checkCache[checkKey(path)]
+	checkMu.RUnlock()
+	if !ok {
+		return nil
+	}
+	cp := r
+	return &cp
+}
+
+func storeCheck(path string, r CheckResult) {
+	checkMu.Lock()
+	checkCache[checkKey(path)] = r
+	checkMu.Unlock()
+}
+
+func clearCheck(path string) {
+	checkMu.Lock()
+	delete(checkCache, checkKey(path))
+	checkMu.Unlock()
+}
+
+// runJavaVersion 执行 java -version（测试可替换为假实现）。
+var runJavaVersion = defaultRunJavaVersion
+
+func defaultRunJavaVersion(ctx context.Context, exePath string) ([]byte, error) {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, exePath, "-version")
+	cmd.Env = procutil.CleanEnv()
+	procutil.HideWindow(cmd)
+	return cmd.CombinedOutput()
+}
+
+var (
+	missingJVMRe  = regexp.MustCompile("(?i)missing\\s+`[^']+'\\s+JVM\\s+at\\s+`([^']+)'")
+	missingFileRe = regexp.MustCompile(`(?i)(bin[\\/]server[\\/]jvm\.dll|bin[\\/]java\.dll|lib[\\/]jvm\.cfg|lib[\\/]modules|jvm\.dll|java\.dll)`)
+)
+
+// portableMajorOf 若 p 是 runtimes/java-N 下的可执行文件或目录，返回 N。
+func portableMajorOf(p string) int {
+	if app.RuntimesDir == "" {
+		return 0
+	}
+	cleanRoot := filepath.Clean(app.RuntimesDir)
+	cleanP := filepath.Clean(p)
+	rel, err := filepath.Rel(cleanRoot, cleanP)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return 0
+	}
+	first := strings.Split(filepath.ToSlash(rel), "/")[0]
+	rest, ok := strings.CutPrefix(first, "java-")
+	if !ok {
+		return 0
+	}
+	n, err := strconv.Atoi(rest)
+	if err != nil || n < 8 || n > maxPortableMajor {
+		return 0
+	}
+	return n
+}
+
+// CheckKnown 检查列表中已知的一套 Java（便携或本机扫描/添加的），把结果写进内存缓存。
+func CheckKnown(ctx context.Context, rawPath string) (CheckResponse, error) {
+	p := strings.TrimSpace(rawPath)
+	if p == "" {
+		return CheckResponse{}, fmt.Errorf("请提供 Java 路径")
+	}
+	p = filepath.Clean(p)
+	if st, err := os.Stat(p); err == nil && st.IsDir() {
+		p = homeExe(p)
+	}
+	if !IsExeName(filepath.Base(p)) {
+		return CheckResponse{}, fmt.Errorf("%w（仅支持检查 %s）", ErrUnknownJavaPath, exeName)
+	}
+
+	known := false
+	expectedMajor := 0
+	if pm := portableMajorOf(p); pm > 0 && strings.EqualFold(filepath.Clean(Exe(pm)), p) {
+		known = true
+		expectedMajor = pm
+	}
+	if !known {
+		for _, j := range Installed() {
+			if strings.EqualFold(filepath.Clean(j.Path), p) {
+				known = true
+				expectedMajor = j.Major
+				p = j.Path
+				break
+			}
+		}
+	}
+	if !known {
+		for _, j := range Cached() {
+			if strings.EqualFold(filepath.Clean(j.Path), p) {
+				known = true
+				expectedMajor = j.Major
+				p = j.Path
+				break
+			}
+		}
+	}
+	if !known {
+		return CheckResponse{}, ErrUnknownJavaPath
+	}
+
+	resp := checkExe(ctx, p, expectedMajor, portableMajorOf(p) > 0)
+	storeCheck(p, CheckResult{OK: resp.OK, Reason: resp.Reason})
+	return resp, nil
+}
+
+// checkExe 跑一次 java -version 并核对退出码和大版本（strictMajor 为真时要求报出的大版本等于 expectedMajor）。
+func checkExe(ctx context.Context, exePath string, expectedMajor int, strictMajor bool) CheckResponse {
+	st, err := os.Stat(exePath)
+	if err != nil || st.IsDir() {
+		return CheckResponse{
+			OK:     false,
+			Major:  expectedMajor,
+			Reason: fmt.Sprintf("找不到可执行文件 %s（文件可能已被删除或移动）", filepath.Base(exePath)),
+		}
+	}
+	out, err := runJavaVersion(ctx, exePath)
+	if err != nil {
+		return CheckResponse{
+			OK:     false,
+			Major:  expectedMajor,
+			Reason: formatJavaCheckErr(out, err),
+		}
+	}
+	m := verRe.FindSubmatch(out)
+	if m == nil {
+		return CheckResponse{
+			OK:     false,
+			Major:  expectedMajor,
+			Reason: "运行 java -version 未输出可识别的版本号",
+		}
+	}
+	gotMajor := runtimeMajor(string(m[1]))
+	if gotMajor <= 0 {
+		return CheckResponse{
+			OK:     false,
+			Major:  expectedMajor,
+			Reason: fmt.Sprintf("无法识别 java -version 输出的版本号：%s", string(m[1])),
+		}
+	}
+	if strictMajor && expectedMajor > 0 && gotMajor != expectedMajor {
+		return CheckResponse{
+			OK:     false,
+			Major:  gotMajor,
+			Reason: fmt.Sprintf("报出的版本是 Java %d，与目录预期的 Java %d 不一致", gotMajor, expectedMajor),
+		}
+	}
+	return CheckResponse{OK: true, Major: gotMajor}
+}
+
+func formatJavaCheckErr(out []byte, err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "运行 java -version 超时（超过 5 秒未响应）"
+	}
+	text := strings.TrimSpace(string(out))
+	if m := missingJVMRe.FindStringSubmatch(text); m != nil {
+		part := extractMissingRel(m[1])
+		return fmt.Sprintf("运行 java -version 失败：缺少 %s（文件可能已被杀毒软件删除或磁盘异常）", part)
+	}
+	if m := missingFileRe.FindStringSubmatch(text); m != nil {
+		return fmt.Sprintf("运行 java -version 失败：缺少 %s（文件可能已被杀毒软件删除或磁盘异常）", m[1])
+	}
+	if text != "" {
+		first := strings.TrimSpace(strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")[0])
+		if r := []rune(first); len(r) > 140 {
+			first = string(r[:140]) + "…"
+		}
+		return "运行 java -version 失败：" + first
+	}
+	return fmt.Sprintf("运行 java -version 失败：%v", err)
+}
+
+func extractMissingRel(full string) string {
+	norm := strings.ReplaceAll(full, "/", `\`)
+	low := strings.ToLower(norm)
+	for _, anchor := range []string{`\bin\`, `\lib\`} {
+		if idx := strings.LastIndex(low, anchor); idx >= 0 {
+			return norm[idx+1:]
+		}
+	}
+	return filepath.Base(norm)
+}

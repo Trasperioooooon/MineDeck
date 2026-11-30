@@ -79,7 +79,7 @@ func TestPositiveSamples(t *testing.T) {
 		covered[want] = true
 	}
 	for _, r := range []string{"missing-deps", "client-only", "wrong-loader", "duplicate-mods", "incompatible-mods", "mixin",
-		"java-version", "jvm-option", "port-in-use", "out-of-memory", "watchdog", "eula", "client-mismatch", "broken-config"} {
+		"java-broken", "java-version", "jvm-option", "port-in-use", "out-of-memory", "watchdog", "eula", "client-mismatch", "broken-config"} {
 		if !covered[r] {
 			t.Errorf("规则 %s 没有样本", r)
 		}
@@ -213,6 +213,20 @@ func TestFindingDetails(t *testing.T) {
 	}
 	if f = get("broken-config@neoforge-1.21.1.log", "broken-config"); !slices.Equal(f.Details, []string{"config/farmersdelight-common.toml"}) {
 		t.Errorf("配置坏了（NeoForge）：%+v", f)
+	}
+	// Java 无法启动（缺 jvm.dll）：便携版给 javaBroken={major:17}，本机 Java 不给 javaBroken
+	f = get("java-broken@forge-1.20.1.log", "java-broken")
+	if f.JavaBroken == nil || f.JavaBroken.Major != 17 || !strings.Contains(f.Summary, `bin\server\jvm.dll`) || !strings.Contains(f.Fixes[0], "重新下载 Java 17") {
+		t.Errorf("便携 Java 无法启动：%+v", f)
+	}
+	sysRep := Analyze(Input{
+		Lines:     []string{"Error: could not find java.dll"},
+		Core:      "paper",
+		JavaMajor: 21,
+		JavaPath:  `C:\Program Files\Java\jdk-21\bin\java.exe`,
+	})
+	if sf := find(sysRep, "java-broken"); sf == nil || sf.JavaBroken != nil || !strings.Contains(sf.Summary, "本机 Java") {
+		t.Errorf("本机 Java 无法启动不应挂 javaBroken：%+v", sf)
 	}
 }
 

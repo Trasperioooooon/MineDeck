@@ -68,6 +68,7 @@ type Snapshot struct {
 	Total     int64         `json:"total"`
 	Ended     bool          `json:"ended"`
 	CanCancel bool          `json:"canCancel"`
+	CanRetry  bool          `json:"canRetry"`
 	Err       string        `json:"error,omitempty"`
 	ErrHint   string        `json:"errHint,omitempty"`
 	Result    string        `json:"result,omitempty"`
@@ -87,6 +88,7 @@ type Snapshot struct {
 }
 
 type Task struct {
+	mgr       *Manager
 	id        string
 	title     string
 	kind      string
@@ -110,6 +112,9 @@ type Task struct {
 	endCancel bool // 按「已取消」结束的（EndCancelled），见 Snapshot.Cancelled
 
 	cleanupFailed bool // 失败以后半成品没清干净（MarkCleanupFailed），见 Snapshot.CleanupFailed
+
+	retry    *RetrySpec // 失败后一键重试所需的原操作与参数（nil 表示不可重试）
+	retrying bool       // 正在发起重试（防并发连点重入）
 
 	netCount int       // 这一步里出过几次网络问题
 	netHost  string    // 最近一次的地址
@@ -142,20 +147,22 @@ type Summary struct {
 }
 
 type Manager struct {
-	mu    sync.Mutex
-	seq   int
-	m     map[string]*Task
-	order []*Task // 按建的先后，给 List 排序用（编号是字符串，t10 按字面排在 t2 前面）
+	mu        sync.Mutex
+	seq       int
+	m         map[string]*Task
+	order     []*Task // 按建的先后，给 List 排序用（编号是字符串，t10 按字面排在 t2 前面）
+	storeDir  string  // 失败任务持久化目录（<Base>/data/tasks）；空串表示纯内存模式
+	persistMu sync.Mutex
 }
 
-func NewManager() *Manager { return &Manager{m: map[string]*Task{}} }
+func NewManager() *Manager { return NewManagerAt("") }
 
 // New 创建任务并返回其生命周期 context。
 func (mg *Manager) New(title string, steps []string) (*Task, context.Context) {
 	mg.mu.Lock()
 	defer mg.mu.Unlock()
 	mg.seq++
-	t := &Task{id: "t" + strconv.Itoa(mg.seq), title: title}
+	t := &Task{mgr: mg, id: "t" + strconv.Itoa(mg.seq), title: title}
 	for _, s := range steps {
 		t.steps = append(t.steps, Step{Name: s, Status: "pending"})
 	}
@@ -396,14 +403,22 @@ func (t *Task) ProgressFn(label string) func(done, total int64) {
 
 func (t *Task) Finish(result string) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	for j := range t.steps {
 		if t.steps[j].Status == "running" || t.steps[j].Status == "pending" {
 			t.steps[j].Status = "done"
 		}
 	}
 	t.ended, t.result = true, result
+	var stash string
+	if t.retry != nil {
+		stash = t.retry.StashFile
+		t.retry = nil
+	}
 	t.cancel()
+	t.mu.Unlock()
+	if t.mgr != nil && stash != "" {
+		t.mgr.RemoveStash(stash)
+	}
 }
 
 // MarkCleanupFailed 记下这个任务失败以后半成品没清干净（见 Snapshot.CleanupFailed）。在 Fail 之前调：
@@ -416,17 +431,23 @@ func (t *Task) MarkCleanupFailed() {
 
 func (t *Task) Fail(err error) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	for j := range t.steps {
 		if t.steps[j].Status == "running" {
 			t.steps[j].Status = "error"
 		}
 	}
-	t.ended = true
 	t.err = err.Error()
 	t.errHint = errhint.FromError(err)
 	t.appendLog("❌ " + err.Error())
+	shouldPersist := t.retry != nil && t.retry.Persist
+	t.mu.Unlock()
+	if shouldPersist && t.mgr != nil {
+		t.mgr.saveFailed(t)
+	}
+	t.mu.Lock()
+	t.ended = true
 	t.cancel()
+	t.mu.Unlock()
 }
 
 // EndCancelled 用户取消、半成品也清理干净以后结束任务：状态是「已取消」（Snapshot.Cancelled），不是失败。
@@ -439,7 +460,6 @@ func (t *Task) EndCancelled(err error) {
 		t.Fail(err)
 		return
 	}
-	defer t.mu.Unlock()
 	for j := range t.steps {
 		if t.steps[j].Status == "running" {
 			t.steps[j].Status = "cancelled"
@@ -448,7 +468,16 @@ func (t *Task) EndCancelled(err error) {
 	t.ended, t.endCancel = true, true
 	t.err = err.Error()
 	t.appendLog(err.Error())
+	var stash string
+	if t.retry != nil {
+		stash = t.retry.StashFile
+		t.retry = nil
+	}
 	t.cancel()
+	t.mu.Unlock()
+	if t.mgr != nil && stash != "" {
+		t.mgr.RemoveStash(stash)
+	}
 }
 
 // Summary 列表里这个任务的那一项（见 Summary 类型）。不拷日志和步骤清单，任务多、日志长时也便宜。
@@ -492,7 +521,8 @@ func (t *Task) Snapshot() Snapshot {
 	s := Snapshot{
 		ID: t.id, Title: t.title, Kind: t.kind, Inst: t.inst, Label: t.label,
 		Done: t.done, Total: t.total,
-		Ended: t.ended, CanCancel: t.canCancel && !t.ended, Err: t.err, ErrHint: t.errHint, Result: t.result,
+		Ended: t.ended, CanCancel: t.canCancel && !t.ended, CanRetry: t.canRetryLocked(),
+		Err: t.err, ErrHint: t.errHint, Result: t.result,
 		Cancelled: cancelled, Cancelling: cancelling, CleanupFailed: t.cleanupFailed,
 	}
 	s.Steps = append(s.Steps, t.steps...)

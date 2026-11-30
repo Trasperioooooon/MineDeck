@@ -72,10 +72,17 @@ const (
 // IsVoice 是不是语音隧道。
 func (t Tunnel) IsVoice() bool { return t.Purpose == PurposeVoice }
 
+// UsesGlobalFrps 这条自建 frps 隧道是否使用「全局设置 → 内网穿透」里配的 frps 服务端（地址为空、端口为 0）。
+func (t Tunnel) UsesGlobalFrps() bool {
+	return t.Provider == "custom" && strings.TrimSpace(t.ServerAddr) == "" && t.ServerPort == 0
+}
+
 type runState struct {
 	cmd     *exec.Cmd
 	stdin   *bufio.Writer
 	stopped bool // 用户主动停止
+	// serverAddr 本次启动实际连接的 frps 地址（用全局设置时 t.ServerAddr 为空，这里记下解析出来的那份，供拼公网地址）
+	serverAddr string
 	// sawDomain 这次运行已经抓到过域名形式的公网地址：之后再出现的 IP 形式不覆盖它（只在读输出的那个 goroutine 里用）
 	sawDomain bool
 	// online 这次运行报过成功或拿到过公网地址（在 m.mu 下读写）。PublicAddr 跨次保存着，
@@ -779,6 +786,8 @@ type Status struct {
 	Online     bool   `json:"online,omitempty"`     // 运行中，而且这次运行已经连上（报过成功或拿到过公网地址）
 	// HasCredential 存着凭据（凭据本身不下发）。界面靠它决定给不给自定义 frps 的隧道显示「清除凭据」
 	HasCredential bool `json:"hasCredential,omitempty"`
+	// ServerFromSettings 自建 frps 隧道是否使用全局设置里的服务端（serverAddr 为空且 serverPort 为 0）。
+	ServerFromSettings bool `json:"serverFromSettings"`
 }
 
 func (m *Manager) List() []Status {
@@ -788,7 +797,7 @@ func (m *Manager) List() []Status {
 	for _, t := range m.tunnels {
 		rs := m.running[t.ID]
 		st := Status{Tunnel: *t, Running: rs != nil, Online: rs != nil && rs.online, LastError: m.lastErr[t.ID], CredBroken: m.broken[t.ID],
-			HasCredential: t.Credential != ""}
+			HasCredential: t.Credential != "", ServerFromSettings: t.UsesGlobalFrps()}
 		st.Credential = "" // 凭据绝不下发（前端无需回显）
 		if st.Purpose == "" {
 			st.Purpose = PurposeGame
@@ -1032,7 +1041,11 @@ func (m *Manager) replaceLocked(id string, t Tunnel, sealed string, opt UpdateOp
 	}
 	t.ID = id
 	fixed := false // 换掉了存着的凭据：解不开的标记要清掉。等写进磁盘以后再清，写不进去时这条隧道仍是解不开的那份凭据
-	if opt.ClearCredential {
+	if t.UsesGlobalFrps() {
+		// 改用全局设置里的 frps 服务端：不保留单条隧道自己的凭据，启动时读全局设置
+		t.Credential = ""
+		fixed = true
+	} else if opt.ClearCredential {
 		// 明说了不要凭据：换了地址、端口也放行（没有凭据可带走）。存着的密文只在 tunnels.json 和内存里这一份，
 		// 下面 save 写回去就没了；frpc 的配置文件里从来只有模板，下次启动时重写，不带 auth.token
 		t.Credential = ""
@@ -1145,6 +1158,12 @@ func checkServerAddr(addr string) error {
 	return fmt.Errorf("frps 地址只能填域名或 IP，比如 frp.example.com，不要带 http:// 和端口")
 }
 
+// CheckServerAddr 校验自定义 frps 的服务器地址（域名或 IP），供操作层全局设置复用。
+func CheckServerAddr(addr string) error { return checkServerAddr(addr) }
+
+// NormServerAddr 规范化自定义 frps 的服务器地址（去首尾空白与 IPv6 方括号），供操作层全局设置复用。
+func NormServerAddr(addr string) string { return normServerAddr(addr) }
+
 // normServerAddr 去掉前后空格和 IPv6 的方括号（frpc 自己会加）。保存时和启动时用同一个写法。
 func normServerAddr(addr string) string {
 	return strings.Trim(strings.TrimSpace(addr), "[]")
@@ -1219,6 +1238,17 @@ func validateKeep(t *Tunnel, keepCred bool) error {
 	case "custom":
 		t.PlatformName, t.NodeID, t.NodeName = "", 0, "" // 平台上的名字和节点只有樱花、OpenFrp 有
 		t.ServerAddr = normServerAddr(t.ServerAddr)
+		if t.ServerAddr == "" && t.ServerPort == 0 {
+			// 使用全局设置里的自建 frps 服务端：单条隧道只需公网远程端口和本地端口，凭据清空
+			if t.RemotePort <= 0 || t.RemotePort > 65535 {
+				return fmt.Errorf("自定义 frps 需填写服务器地址、端口与公网远程端口")
+			}
+			if t.LocalPort <= 0 {
+				return fmt.Errorf("请填写本地端口（MC 服务器端口）")
+			}
+			t.Credential = ""
+			break
+		}
 		if t.ServerAddr == "" || t.ServerPort <= 0 || t.RemotePort <= 0 {
 			return fmt.Errorf("自定义 frps 需填写服务器地址、端口与公网远程端口")
 		}
@@ -1301,11 +1331,31 @@ func (m *Manager) start(id, why string) error {
 		return fail(err)
 	}
 	// 先解凭据再准备 frpc：解不开就不必下载 frpc
-	cred, err := secret.Unseal(snap.Credential)
-	if err != nil {
-		return fail(fmt.Errorf("这条隧道的凭据读不出来（可能换了电脑或 Windows 用户）。请重新填写。也可以删掉这条隧道再加一次。"))
+	var cred string
+	if snap.UsesGlobalFrps() {
+		cfg := app.GetConfig()
+		addr := normServerAddr(cfg.FrpsAddr)
+		if addr == "" || cfg.FrpsPort < 1 || cfg.FrpsPort > 65535 {
+			return fail(fmt.Errorf("还未配置自建 frps 服务器，请先到「全局设置 → 内网穿透」填写服务器地址与端口"))
+		}
+		if err := checkServerAddr(addr); err != nil {
+			return fail(err)
+		}
+		if _, broken := app.FrpsTokenState(); broken {
+			return fail(fmt.Errorf("自建 frps 的连接密钥读不出来（可能换了电脑或 Windows 用户），请到「全局设置 → 内网穿透」重新填写"))
+		}
+		snap.ServerAddr = addr
+		snap.ServerPort = cfg.FrpsPort
+		cred = app.FrpsToken()
+		snap.Credential = cred
+	} else {
+		var err error
+		cred, err = secret.Unseal(snap.Credential)
+		if err != nil {
+			return fail(fmt.Errorf("这条隧道的凭据读不出来（可能换了电脑或 Windows 用户）。请重新填写。也可以删掉这条隧道再加一次。"))
+		}
+		snap.Credential = cred
 	}
-	snap.Credential = cred
 	p := providerOf(snap.Provider)
 	if p == nil {
 		return fail(fmt.Errorf("未知服务商: %s", snap.Provider))
@@ -1343,7 +1393,7 @@ func (m *Manager) start(id, why string) error {
 		return failFrpc(errhint.Wrap(fmt.Errorf("frpc 启动失败: %w", err), "可能被安全软件拦截，请点「详情」或查看日志确认"), filepath.Dir(exe))
 	}
 	procutil.AssignToJob(cmd.Process)
-	rs := &runState{cmd: cmd, stdin: bufio.NewWriter(stdin)}
+	rs := &runState{cmd: cmd, stdin: bufio.NewWriter(stdin), serverAddr: snap.ServerAddr}
 	m.mu.Lock()
 	// 准备期间改、删都被拦着（见 errStarting），这里再核对一遍：隧道还在、还是启动时拍下的那份配置，才登记成运行中。
 	// 对不上就把刚起来的 frpc 结束掉——它照着旧配置在跑，登记上的话卡片、跟随关系说的都是新的那份
@@ -1589,7 +1639,11 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 		m.mu.Unlock()
 	}
 	if t.Provider == "custom" && success {
-		m.setPublicAddr(t, fmt.Sprintf("%s:%d", t.ServerAddr, t.RemotePort))
+		host := rs.serverAddr
+		if host == "" {
+			host = t.ServerAddr
+		}
+		m.setPublicAddr(t, net.JoinHostPort(host, strconv.Itoa(t.RemotePort)))
 		return
 	}
 	if len(addrs) > 0 && (success || strings.Contains(line, "连接") || strings.Contains(low, "remote")) {
@@ -1891,5 +1945,118 @@ func (m *Manager) StopAll() {
 	m.mu.Unlock()
 	for _, id := range ids {
 		_ = m.Stop(id)
+	}
+}
+
+// MigrateGlobalFrps 把旧版各条自建 frps 隧道里的服务端迁到全局设置（v3.3.0 B5-02）：
+//   - 全局自建 frps 空着时，拿第一条可解密凭据的自建隧道的服务器地址、端口和令牌填进全局设置；
+//   - 与全局设置一致（地址、端口、令牌均相同）的自建隧道转为「用设置里的」（serverAddr=""、serverPort=0、credential=""）；
+//   - 与全局设置不同的老自建隧道照旧保留自己那份，不动它；
+//   - 没有老自建隧道时不写 config.json（守住同意协议前不建任何文件的约定）。
+//
+// 只由 main 在启动时调用一次，不放在 NewManager 里，避免影响直接测 NewManager 的单测。
+func (m *Manager) MigrateGlobalFrps() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.loadErr != nil {
+		return
+	}
+	cfg := app.GetConfig()
+	if cfg.FrpsMigrated {
+		return
+	}
+	hasLegacy := false
+	for _, t := range m.tunnels {
+		if t.Provider == "custom" && normServerAddr(t.ServerAddr) != "" && t.ServerPort > 0 {
+			hasLegacy = true
+			break
+		}
+	}
+	if !hasLegacy {
+		return
+	}
+
+	gAddr := normServerAddr(cfg.FrpsAddr)
+	gPort := cfg.FrpsPort
+	var gToken string
+	if gAddr == "" && gPort == 0 {
+		found := false
+		for _, t := range m.tunnels {
+			if t.Provider != "custom" || t.ServerPort < 1 || t.ServerPort > 65535 {
+				continue
+			}
+			addr := normServerAddr(t.ServerAddr)
+			if addr == "" || checkServerAddr(addr) != nil {
+				continue
+			}
+			plain, err := secret.Unseal(t.Credential)
+			if err != nil {
+				continue
+			}
+			gAddr, gPort, gToken = addr, t.ServerPort, plain
+			found = true
+			break
+		}
+		if !found {
+			return
+		}
+		if gToken != "" {
+			if err := app.SetFrpsToken(gToken); err != nil {
+				log.Println("迁移自建 frps 认证令牌到全局设置失败:", err)
+				return
+			}
+		}
+		if _, err := app.UpdateConfig(func(c *app.Config) error {
+			c.FrpsAddr = gAddr
+			c.FrpsPort = gPort
+			c.FrpsMigrated = true
+			return nil
+		}); err != nil {
+			log.Println("迁移自建 frps 服务端到全局设置失败:", err)
+			return
+		}
+	} else {
+		if _, broken := app.FrpsTokenState(); broken {
+			return
+		}
+		gToken = app.FrpsToken()
+		if _, err := app.UpdateConfig(func(c *app.Config) error {
+			c.FrpsMigrated = true
+			return nil
+		}); err != nil {
+			log.Println("记录自建 frps 迁移状态失败:", err)
+			return
+		}
+	}
+
+	type saved struct {
+		t    *Tunnel
+		prev Tunnel
+	}
+	var changed []saved
+	for _, t := range m.tunnels {
+		if t.Provider != "custom" || m.running[t.ID] != nil || m.starting[t.ID] {
+			continue
+		}
+		if normServerAddr(t.ServerAddr) != gAddr || t.ServerPort != gPort {
+			continue
+		}
+		plain, err := secret.Unseal(t.Credential)
+		if err != nil || plain != gToken {
+			continue
+		}
+		changed = append(changed, saved{t: t, prev: *t})
+		t.ServerAddr = ""
+		t.ServerPort = 0
+		t.Credential = ""
+	}
+	if len(changed) == 0 {
+		return
+	}
+	if err := m.save(); err != nil {
+		for _, s := range changed {
+			*s.t = s.prev
+		}
+		log.Println("保存已迁移的自建 frps 隧道失败:", err)
 	}
 }

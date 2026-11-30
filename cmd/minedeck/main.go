@@ -69,6 +69,7 @@ func main() {
 	go mgr.MigrateLog4j(context.Background()) // 已经建好的服务器，log4shell 防护整理成现在的做法：换、补、摘（见 inst/log4j_migrate.go）
 	go sweepStaleTemps(mgr)                   // 以前被强退、断电时没写完留下的临时文件，后台清一遍
 	tun := tunnel.NewManager()
+	tun.MigrateGlobalFrps()                        // 老自建 frps 隧道迁移到全局服务端设置（仅首次且存在自建隧道时写盘）
 	tun.FollowInstances(func(name string) string { // 开了跟随启动的隧道跟着实例启停
 		i, err := mgr.Get(name)
 		if err != nil {

@@ -19,6 +19,7 @@ import (
 	"minedeck/internal/hostdlg"
 	"minedeck/internal/ops"
 	"minedeck/internal/procutil"
+	"minedeck/internal/tunnel"
 	"minedeck/internal/update"
 )
 
@@ -29,9 +30,14 @@ func publicConfig(caller ops.Caller) app.Config {
 	cfg := app.GetConfig()
 	cfg.AccessPasswordHash = "" // 不下发哈希
 	cfg.CFApiKey = ""           // Key 只能写、不能读（迁移没成功时这里还留着明文）
+	cfg.FrpsMigrated = false    // 内部标记不下发
 	if !caller.Local {
 		cfg.WebhookURL = maskWebhook(cfg.WebhookURL)
 	}
+	frpsSet, frpsBroken := app.FrpsTokenState()
+	tokenSet := frpsSet && !frpsBroken
+	cfg.FrpsTokenSet = &tokenSet
+	cfg.FrpsTokenBroken = frpsBroken
 	return cfg
 }
 
@@ -95,6 +101,12 @@ type configPatch struct {
 
 	// ScheduledBackupKeep 定时备份的保留份数（定时任务做的备份单独计数，不占 backupKeep）
 	ScheduledBackupKeep *int `json:"scheduledBackupKeep"`
+
+	// 全局自建 frps 服务端设置（仅本机；frpsToken 空串表示不改，frpsTokenClear=true 清除）
+	FrpsAddr       *string `json:"frpsAddr"`
+	FrpsPort       *int    `json:"frpsPort"`
+	FrpsToken      *string `json:"frpsToken"`
+	FrpsTokenClear *bool   `json:"frpsTokenClear"`
 }
 
 // checkResult 检查更新的回包：查到的版本、有没有更新，加上按哪个渠道查的、查到的是不是测试版。
@@ -117,6 +129,7 @@ func (c *cat) appOps() {
 		Desc: "MineDeck 的版本、本机内存总量和可用量、实际监听端口、实例和备份的存放目录、全局配置（不含任何密钥）、本机的局域网 IP、局域网访问这次启动是否已生效。",
 		Run: func(_ context.Context, caller ops.Caller, _ ops.Args) (any, error) {
 			cfSet, cfBroken := app.CFKeyState()
+			frpsSet, frpsBroken := app.FrpsTokenState()
 			out := map[string]any{
 				"version":     app.Version,
 				"os":          app.OSVersion(),
@@ -132,6 +145,9 @@ func (c *cat) appOps() {
 				"lanActive":   app.LANListening, // 局域网访问这次启动是否已生效（listenLan 改了要重启才变）
 				"cfKeySet":    cfSet,            // CurseForge API Key 是否已设置（Key 本身从不下发）
 				"cfKeyBroken": cfBroken,         // 已存的 Key 解不开（换了电脑或 Windows 用户），要重填
+				// 全局自建 frps 认证令牌状态（令牌本身从不下发）
+				"frpsTokenSet":    frpsSet && !frpsBroken,
+				"frpsTokenBroken": frpsBroken,
 				// 生效的更新渠道：config.updateChannel 为空（没选过）时按正在用的版本定，测试版按 latest、正式版按 stable
 				"updateChannel": app.UpdateChannel(),
 				"autoStart":     autostart.Enabled(), // 开机自启真值以注册表为准
@@ -171,6 +187,10 @@ func (c *cat) appOps() {
 			"chromeColor":        ops.String("界面标题栏底色 #rrggbb；空串清除"),
 
 			"scheduledBackupKeep": ops.Integer("每个实例保留的定时备份份数（只算定时任务做的备份），1–1000（超出按边界算）；没设过时取 24 和 backupKeep 里大的"),
+			"frpsAddr":            ops.String("全局自建 frps 服务器地址（域名或 IP，仅本机；空串清除）"),
+			"frpsPort":            ops.Integer("全局自建 frps 连接端口（1–65535，仅本机；0 表示清除）"),
+			"frpsToken":           ops.String("全局自建 frps 认证令牌（只写不读，仅本机；空串表示不改）"),
+			"frpsTokenClear":      ops.Boolean("为 true 时清除已保存的全局自建 frps 认证令牌（仅本机）"),
 		}),
 		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			body, err := bind[configPatch](a)
@@ -181,6 +201,28 @@ func (c *cat) appOps() {
 			// 远程 / 局域网请求带这两个键（含置空恢复默认）即整次拒绝，其余键不受影响
 			if (body.ServersDir != nil || body.BackupsDir != nil) && !caller.Local {
 				return nil, ops.Errorf(403, "存放文件夹仅支持在本机修改")
+			}
+			touchFrps := body.FrpsAddr != nil || body.FrpsPort != nil || body.FrpsToken != nil || body.FrpsTokenClear != nil
+			if touchFrps && !caller.Local {
+				return nil, ops.Errorf(403, "自建 frps 设置仅支持在本机修改")
+			}
+			if body.FrpsTokenClear != nil && *body.FrpsTokenClear && body.FrpsToken != nil && strings.TrimSpace(*body.FrpsToken) != "" {
+				return nil, ops.Errorf(400, "要清除认证令牌，就不要同时填新的认证令牌")
+			}
+			if body.FrpsToken != nil && strings.ContainsAny(*body.FrpsToken, "\r\n") {
+				return nil, ops.Errorf(400, "frps 认证令牌不能包含换行")
+			}
+			var frpsAddr string
+			if body.FrpsAddr != nil {
+				frpsAddr = tunnel.NormServerAddr(*body.FrpsAddr)
+				if frpsAddr != "" {
+					if err := tunnel.CheckServerAddr(frpsAddr); err != nil {
+						return nil, ops.Errorf(400, "%s", err.Error())
+					}
+				}
+			}
+			if body.FrpsPort != nil && (*body.FrpsPort < 0 || *body.FrpsPort > 65535) {
+				return nil, ops.Errorf(400, "frps 端口需在 1–65535 之间")
 			}
 			// 可失败的校验与 I/O（建目录、算哈希）在锁外先做完，锁内只做字段套用。
 			// Webhook 地址例外，在锁里查：局域网那边原样传回遮掉的地址算不算「没改」，要拿当时存着的那个比
@@ -282,6 +324,26 @@ func (c *cat) appOps() {
 					}
 					c.ListenLAN = *body.ListenLAN
 				}
+				if body.FrpsAddr != nil || body.FrpsPort != nil {
+					if body.FrpsAddr != nil {
+						c.FrpsAddr = frpsAddr
+						if frpsAddr == "" && body.FrpsPort == nil {
+							c.FrpsPort = 0
+						}
+					}
+					if body.FrpsPort != nil {
+						c.FrpsPort = *body.FrpsPort
+					}
+					if c.FrpsAddr != "" && c.FrpsPort == 0 {
+						return fmt.Errorf("填写 frps 服务器地址时需一并填写连接端口（1–65535）")
+					}
+					if c.FrpsAddr == "" && c.FrpsPort != 0 {
+						return fmt.Errorf("填写 frps 连接端口时需一并填写服务器地址")
+					}
+				}
+				if touchFrps {
+					c.FrpsMigrated = true
+				}
 				return nil
 			}); err != nil {
 				return nil, err
@@ -290,6 +352,16 @@ func (c *cat) appOps() {
 			if body.CFApiKey != nil {
 				if err := app.SetCFKey(*body.CFApiKey); err != nil {
 					return nil, ops.Errorf(500, "保存 CurseForge API Key 失败: %w", err)
+				}
+			}
+			// 全局自建 frps 认证令牌存在 secrets.json（frps.token）：空串表示不改，frpsTokenClear=true 清除
+			if body.FrpsTokenClear != nil && *body.FrpsTokenClear {
+				if err := app.SetFrpsToken(""); err != nil {
+					return nil, ops.Errorf(500, "清除 frps 认证令牌失败: %w", err)
+				}
+			} else if body.FrpsToken != nil && strings.TrimSpace(*body.FrpsToken) != "" {
+				if err := app.SetFrpsToken(*body.FrpsToken); err != nil {
+					return nil, ops.Errorf(500, "保存 frps 认证令牌失败: %w", err)
 				}
 			}
 			// 开机自启是注册表副作用（不落 config.json）：放在所有校验与配置保存成功之后再执行，

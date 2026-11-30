@@ -15,7 +15,8 @@ var rules = []func(*ruleCtx) *Finding{
 	ruleDuplicate,      // 4 重复模组
 	ruleIncompatible,   // 5 模组之间声明不兼容
 	ruleMixin,          // 6 Mixin 冲突
-	ruleJava,           // 7 Java 版本不对 / JVM 参数不被支持
+	ruleJavaBroken,     // 7a Java 无法启动（缺 jvm.dll / java.dll / 运行时损坏）
+	ruleJava,           // 7b Java 版本不对 / JVM 参数不被支持
 	rulePort,           // 8 端口被占
 	ruleMemory,         // 9 内存不够
 	ruleWatchdog,       // 10 卡死被看门狗关掉
@@ -437,7 +438,138 @@ func ruleMixin(c *ruleCtx) *Finding {
 	return f
 }
 
-// ---------- 7 Java 版本不对 / JVM 参数不被支持 ----------
+// ---------- 7a Java 无法启动（缺 jvm.dll / java.dll / 运行时损坏） ----------
+
+var (
+	javaMissingJVMRe   = regexp.MustCompile("(?i)Error:\\s*missing\\s+`[^']+'\\s+JVM\\s+at\\s+`([^']+)'")
+	javaMissingDLLRe   = regexp.MustCompile(`(?i)Error:\s*(?:could not find|Failed to load|loading:).*?(jvm\.dll|java\.dll|jvm\.cfg)`)
+	javaMissingCfgRe   = regexp.MustCompile("(?i)Error:\\s*could not open\\s+`([^']*jvm\\.cfg)'")
+	javaVMInitRe       = regexp.MustCompile(`Error occurred during initialization of VM`)
+	javaVMCorruptRe    = regexp.MustCompile(`(?i)Unable to load native library|Failed setting boot class path|java/lang/NoClassDefFoundError:\s*java/lang/Object|jimage|lib[\\/]modules`)
+	javaPortablePathRe = regexp.MustCompile(`(?i)runtimes[\\/]java-(\d+)`)
+)
+
+func ruleJavaBroken(c *ruleCtx) *Finding {
+	var hit []int
+	missingPart := ""
+	portableFromLog := 0
+
+	if idx := c.find(javaMissingJVMRe); len(idx) > 0 {
+		hit = append(hit, idx...)
+		if m := javaMissingJVMRe.FindStringSubmatch(c.ls[idx[0]].text); m != nil {
+			missingPart = extractDiagRelPath(m[1])
+			if pm := javaPortablePathRe.FindStringSubmatch(m[1]); pm != nil {
+				portableFromLog, _ = strconv.Atoi(pm[1])
+			}
+		}
+		// 紧随其后的提示行（Please install or use the JRE or JDK...）一并收入证据
+		if idx[0]+1 < len(c.ls) && !c.ls[idx[0]+1].skip && strings.Contains(c.ls[idx[0]+1].text, "JRE or JDK") {
+			hit = append(hit, idx[0]+1)
+		}
+	}
+	if len(hit) == 0 {
+		if idx := c.find(javaMissingDLLRe); len(idx) > 0 {
+			hit = append(hit, idx...)
+			if m := javaMissingDLLRe.FindStringSubmatch(c.ls[idx[0]].text); m != nil {
+				missingPart = m[1]
+			}
+		}
+	}
+	if len(hit) == 0 {
+		if idx := c.find(javaMissingCfgRe); len(idx) > 0 {
+			hit = append(hit, idx...)
+			if m := javaMissingCfgRe.FindStringSubmatch(c.ls[idx[0]].text); m != nil {
+				missingPart = extractDiagRelPath(m[1])
+				if pm := javaPortablePathRe.FindStringSubmatch(m[1]); pm != nil {
+					portableFromLog, _ = strconv.Atoi(pm[1])
+				}
+			}
+		}
+	}
+	if len(hit) == 0 {
+		for _, i := range c.find(javaVMInitRe) {
+			for j := i + 1; j <= i+2 && j < len(c.ls); j++ {
+				if !c.ls[j].skip && javaVMCorruptRe.MatchString(c.ls[j].text) {
+					hit = append(hit, i, j)
+					break
+				}
+			}
+			if len(hit) > 0 {
+				break
+			}
+		}
+	}
+	if len(hit) == 0 {
+		return nil
+	}
+
+	// 启动行里如果有 runtimes/java-N 也能识别出便携大版本（即使 c.in.JavaMajor 未传）
+	if portableFromLog == 0 {
+		for _, raw := range c.in.Lines {
+			if pm := javaPortablePathRe.FindStringSubmatch(raw); pm != nil {
+				portableFromLog, _ = strconv.Atoi(pm[1])
+				break
+			}
+		}
+	}
+
+	major := c.in.JavaMajor
+	if major <= 0 {
+		major = portableFromLog
+	}
+	portable := false
+	if c.in.JavaPath != "" {
+		if pm := javaPortablePathRe.FindStringSubmatch(c.in.JavaPath); pm != nil {
+			portable = true
+			if major <= 0 {
+				major, _ = strconv.Atoi(pm[1])
+			}
+		}
+	} else if portableFromLog > 0 || major > 0 {
+		portable = true
+	}
+
+	f := &Finding{
+		Rule:     "java-broken",
+		Title:    "Java 无法启动",
+		Evidence: c.evidence(hit),
+	}
+	if portable && major > 0 {
+		f.JavaBroken = &JavaBroken{Major: major}
+		if missingPart != "" {
+			f.Summary = fmt.Sprintf("MineDeck 下载的 Java %d 缺少 %s，文件可能已被杀毒软件删除或磁盘异常", major, missingPart)
+		} else {
+			f.Summary = fmt.Sprintf("MineDeck 下载的 Java %d 无法启动，文件可能已被杀毒软件删除或磁盘异常", major)
+		}
+		f.Fixes = []string{
+			fmt.Sprintf("重新下载 Java %d：先下载至临时位置，检查通过后再替换，服务器设置无需修改", major),
+			"或在「设置 → 启动与内存」中更换其他 Java",
+		}
+	} else {
+		if missingPart != "" {
+			f.Summary = fmt.Sprintf("这台服务器配置的本机 Java 缺少 %s，文件可能已被杀毒软件删除或损坏", missingPart)
+		} else {
+			f.Summary = "这台服务器配置的本机 Java 无法启动，运行时文件可能已损坏或被删除"
+		}
+		f.Fixes = []string{
+			"在「设置 → 启动与内存」中更换其他 Java（可选用或自动下载 MineDeck 的 Java 运行时）",
+		}
+	}
+	return f
+}
+
+func extractDiagRelPath(full string) string {
+	norm := strings.ReplaceAll(full, "/", `\`)
+	low := strings.ToLower(norm)
+	for _, anchor := range []string{`\bin\`, `\lib\`} {
+		if idx := strings.LastIndex(low, anchor); idx >= 0 {
+			return norm[idx+1:]
+		}
+	}
+	return norm
+}
+
+// ---------- 7b Java 版本不对 / JVM 参数不被支持 ----------
 
 var (
 	classVerRe  = regexp.MustCompile(`UnsupportedClassVersionError: (\S+) has been compiled by a more recent version of the Java Runtime \(class file version (\d+)\.\d+\), this version of the Java Runtime only recognizes class file versions up to (\d+)\.\d+`)

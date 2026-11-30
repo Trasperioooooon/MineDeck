@@ -15,6 +15,7 @@ import (
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/ops"
+	"minedeck/internal/tasks"
 )
 
 type instSummary struct {
@@ -210,6 +211,18 @@ func (c *cat) instanceOps() {
 				}
 				return nil, err
 			}
+			spec := tasks.RetrySpec{
+				Op:      "instance.create",
+				Args:    json.RawMessage(a),
+				Persist: req.WorldPlan == "",
+			}
+			if req.WorldPlan != "" {
+				owner, planID := req.WorldOwner, req.WorldPlan
+				spec.CanRetryFn = func() bool {
+					return c.World != nil && c.World.CanReuseCreatePlan(owner, planID)
+				}
+			}
+			c.Mgr.Tasks.SetRetry(id, spec)
 			return map[string]string{"taskId": id}, nil
 		},
 	})
@@ -263,11 +276,20 @@ func (c *cat) instanceOps() {
 				// 同 instance.create：远程 / 局域网请求不得指定主机任意路径（存放根、本地来源目录）
 				req.Root, req.LocalSource = "", ""
 			}
+			stash, _ := c.Mgr.Tasks.StashUpload(p.File)
 			id, err := c.Mgr.ImportModpackAsync(pack, req, app.CFKey())
 			if err != nil {
+				c.Mgr.Tasks.RemoveStash(stash)
 				os.Remove(p.File)
 				return nil, err
 			}
+			c.Mgr.Tasks.SetRetry(id, tasks.RetrySpec{
+				Op:         "instance.import",
+				Args:       json.RawMessage(a),
+				StashFile:  stash,
+				RestoreRel: filepath.ToSlash(filepath.Join("import", filepath.Base(p.File))),
+				Persist:    true,
+			})
 			return map[string]any{
 				"taskId": id,
 				"pack": map[string]any{
@@ -944,6 +966,11 @@ func (c *cat) adoptOps() {
 			if err != nil {
 				return nil, err
 			}
+			c.Mgr.Tasks.SetRetry(id, tasks.RetrySpec{
+				Op:      "instance.adopt",
+				Args:    json.RawMessage(a),
+				Persist: true,
+			})
 			return map[string]string{"taskId": id}, nil
 		},
 	})

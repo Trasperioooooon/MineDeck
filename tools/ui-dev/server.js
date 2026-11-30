@@ -23,7 +23,11 @@ const maskWebhook = u => { if (!u) return ""; try { const x = new URL(u); return
 // 生效的定时备份保留份数（同 app.ScheduledBackupKeepOf）：设过就按设的；没设过取 24 和 backupKeep 里大的
 const schedKeepOf = c => Math.min(1000, c.scheduledBackupKeep > 0 ? c.scheduledBackupKeep : Math.max(24, c.backupKeep > 0 ? c.backupKeep : 10));
 // 同 publicConfig：从局域网打开时（state.local 为 false）Webhook 地址只给遮掉的
-const publicCfg = state => (state.local ? state.config : { ...state.config, webhookUrl: maskWebhook(state.config.webhookUrl) });
+const publicCfg = state => {
+  const base = state.local ? { ...state.config } : { ...state.config, webhookUrl: maskWebhook(state.config.webhookUrl) };
+  const s5 = state.stage5 || {};
+  return { ...base, frpsAddr: base.frpsAddr || "", frpsPort: base.frpsPort || 0, frpsTokenSet: !!s5.frpsToken && !s5.frpsTokenBroken, ...(s5.frpsTokenBroken ? { frpsTokenBroken: true } : {}) };
+};
 
 // ---- 更新渠道（同 internal/update 和 app.UpdateChannelFor）----
 // 版本比较照严格的语义化版本（A84）：先比三段数字；数字相同时正式版比预发布版新；都是预发布时逐段比后缀（纯数字按数字比，
@@ -106,7 +110,9 @@ function taskSnapshotOf(state, id) {
   const names = ["下载 Java 21 运行时", "下载 Paper 1.21.4 核心", "同意 EULA 并生成配置", "生成启动脚本"];
   const steps = names.map((name, i) => ({ name, status: st === "error" ? (i < 1 ? "done" : i === 1 ? "error" : "pending") : i < st ? "done" : i === st ? "running" : "pending" }));
   const ended = st === "error" || st >= names.length;
-  return { id, title: "创建 Paper 服务器", steps, label: ended ? "" : "下载 paper-1.21.4-232.jar", done: 31457280, total: 52428800, error: st === "error" ? "下载 paper-1.21.4-232.jar 失败：所有下载源均不可用（BMCLAPI 超时、官方源 403）" : "", ...(st === "error" ? { errHint: "网络请求超时，请检查网络或代理后再试" } : {}), warnings: [], log: ["[1/4] 检测到本机 Java 21，复用", "[2/4] 正在从 api.papermc.io 下载核心…", "  已下载 30.0 MB / 50.0 MB"], ended, result: "生存服 · 朋友", net: !ended && state.taskNet ? state.taskNet : undefined, ...state.taskList.find(t => t.id === id) };
+  const sn = { id, title: "创建 Paper 服务器", steps, label: ended ? "" : "下载 paper-1.21.4-232.jar", done: 31457280, total: 52428800, error: st === "error" ? "下载 paper-1.21.4-232.jar 失败：所有下载源均不可用（BMCLAPI 超时、官方源 403）" : "", ...(st === "error" ? { errHint: "网络请求超时，请检查网络或代理后再试" } : {}), warnings: [], log: ["[1/4] 检测到本机 Java 21，复用", "[2/4] 正在从 api.papermc.io 下载核心…", "  已下载 30.0 MB / 50.0 MB"], ended, result: "生存服 · 朋友", net: !ended && state.taskNet ? state.taskNet : undefined, ...state.taskList.find(t => t.id === id) };
+  sn.canRetry = sn.canRetry !== undefined ? !!sn.canRetry : !!(sn.ended && sn.error && !sn.cancelled && sn.kind !== "world");
+  return sn;
 }
 
 /* 任务列表里的一项（同 tasks.Summary）：从任务的快照（taskSnapshotOf）取认出任务、看出状态的几样，不带步骤、日志和告警的内容；
@@ -736,7 +742,7 @@ async function musicHandler(state, req, res, p, m, seg) {
     if (state.tunnelsSaveFail) return err(res, 400, SAVE_FAIL_RAW, SAVE_FAIL_HINT); // tunnels.json 写不进去
     // 回的是新加的那一条（同 Manager.Add：整条隧道、编号 tun 开头、凭据清空，没有运行状态那几项）。
     // 仿真不把它加进列表：老界面的几条测试靠这一点互不干扰；新界面做到向导第四步、「设置 → 内网穿透」时照真后端加进列表
-    const { running, online, lastError, credBroken, hasCredential, ...added } = tunnelView({ ...n, id: "tun9" });
+    const { running, online, lastError, credBroken, hasCredential, serverFromSettings, ...added } = tunnelView({ ...n, id: "tun9" });
     return ok(res, added);
   }
   if (p === "/api/music/sources" && m === "GET") {
@@ -1016,7 +1022,7 @@ function asstResolve(state, s, t, outcome, by, reason) {
 }
 async function asstHandler(state, req, res, p, m, u) {
   const S = state.asst, st = asstStatus(state);
-  const aiSettings = () => ({ ...aiView(state.ai), lanAssistant: S.lan });
+  const aiSettings = () => ({ ...aiView(state.ai), lanAssistant: S.lan, readFiles: (state.stage5 && state.stage5.readFiles) || "ask" });
   if (p === "/api/ai/settings" && m === "GET") return ok(res, aiSettings()), true;
   if (p === "/api/ai/assistant" && m === "PUT") {
     if (!state.ai.local) return err(res, 403, AI_LOCAL_MSG), true;
@@ -3070,14 +3076,14 @@ const tunnelTimers = new WeakMap(); // 隧道 → 「过一会儿拿到公网地
 // - credential 总在、值是空串（同 Manager.List：键不是 omitempty，只清掉值）；id、provider、name、autoStart、running 也总在
 // - TUNNEL_OMITEMPTY 这几项是 omitempty：空串、0、false 的时候不带这个键；purpose 空时按游戏算（同 Manager.List）
 const TUNNEL_KEYS = ["id", "provider", "name", "credential", "proxyId", "serverAddr", "serverPort", "remotePort", "localPort", "boundInstance", "autoStart",
-  "publicAddr", "purpose", "proto", "platformName", "nodeId", "nodeName", "running", "lastError", "credBroken", "online", "hasCredential"];
+  "publicAddr", "purpose", "proto", "platformName", "nodeId", "nodeName", "running", "lastError", "credBroken", "online", "hasCredential", "serverFromSettings"];
 const TUNNEL_OMITEMPTY = ["proxyId", "serverAddr", "serverPort", "remotePort", "localPort", "boundInstance", "publicAddr", "purpose", "proto",
   "platformName", "nodeId", "nodeName", "lastError", "credBroken", "online", "hasCredential"];
 function tunnelView(t) {
   const o = {};
   for (const k of TUNNEL_KEYS) if (k in t) o[k] = t[k];
   Object.assign(o, { id: t.id ?? "", provider: t.provider ?? "", name: t.name ?? "", credential: "", autoStart: !!t.autoStart, running: !!t.running,
-    purpose: t.purpose || "game" });
+    purpose: t.purpose || "game", serverFromSettings: t.provider === "custom" && !String(t.serverAddr || "").trim() && !(+t.serverPort > 0) });
   for (const k of TUNNEL_OMITEMPTY) if (o[k] === "" || o[k] === 0 || o[k] === false || o[k] == null) delete o[k];
   return o;
 }
@@ -3095,9 +3101,15 @@ function tunnelRules(n) {
   if (n.provider === "custom") {
     n.platformName = ""; n.nodeId = 0; n.nodeName = ""; // 平台上的名字和节点只有樱花、OpenFrp 有
     n.serverAddr = String(n.serverAddr || "").trim().replace(/^[[\]]+|[[\]]+$/g, "");
-    if (!n.serverAddr || !(+n.serverPort > 0) || !(+n.remotePort > 0)) return "自定义 frps 需填写服务器地址、端口与公网远程端口";
-    if (!isIP(n.serverAddr) && !([...n.serverAddr].length <= 253 && TUNNEL_HOSTNAME.test(n.serverAddr))) return "frps 地址只能填域名或 IP，比如 frp.example.com，不要带 http:// 和端口";
-    if (!(+n.localPort > 0)) return "请填写本地端口（MC 服务器端口）";
+    if (!n.serverAddr && !(+n.serverPort > 0)) {
+      n.serverPort = 0;
+      if (!(+n.remotePort > 0 && +n.remotePort <= 65535)) return "自定义 frps 需填写服务器地址、端口与公网远程端口";
+      if (!(+n.localPort > 0)) return "请填写本地端口（MC 服务器端口）";
+    } else {
+      if (!n.serverAddr || !(+n.serverPort > 0) || !(+n.remotePort > 0)) return "自定义 frps 需填写服务器地址、端口与公网远程端口";
+      if (!isIP(n.serverAddr) && !([...n.serverAddr].length <= 253 && TUNNEL_HOSTNAME.test(n.serverAddr))) return "frps 地址只能填域名或 IP，比如 frp.example.com，不要带 http:// 和端口";
+      if (!(+n.localPort > 0)) return "请填写本地端口（MC 服务器端口）";
+    }
   } else if (n.provider === "openfrp" || n.provider === "natfrp") {
     n.serverAddr = ""; n.serverPort = 0; n.remotePort = 0; n.localPort = 0;
   } else {
@@ -3441,7 +3453,7 @@ function handler(state, ui, portOf) {
       if (await stage4Handler(state, req, res, p, m, seg, u)) return;
       if (await stage5Handler(state, req, res, p, m, seg, u)) return;
       if (await stage6Handler(state, req, res, p, m, seg, u)) return;
-      if (p === "/api/app") return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), base: "D:\\MineDeck", ramMb: state.stage3.ramMb, availRamMb: state.stage3.availMb, port: portOf(), serversRoot: state.config.serversDir || "D:\\MineDeck\\servers", backupsRoot: state.config.backupsDir || "D:\\MineDeck\\backups", config: stage3PublicCfg(state, publicCfg(state)), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, autoStart: state.autoStart, ips: ["172.22.48.1", "192.168.1.23", "10.0.0.5"], lanIps: state.stage3.lanIps, vlans: state.stage3.vlans });
+      if (p === "/api/app") return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), base: "D:\\MineDeck", ramMb: state.stage3.ramMb, availRamMb: state.stage3.availMb, port: portOf(), serversRoot: state.config.serversDir || "D:\\MineDeck\\servers", backupsRoot: state.config.backupsDir || "D:\\MineDeck\\backups", config: stage3PublicCfg(state, publicCfg(state)), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, frpsTokenSet: !!(state.stage5 && state.stage5.frpsToken) && !(state.stage5 && state.stage5.frpsTokenBroken), frpsTokenBroken: !!(state.stage5 && state.stage5.frpsTokenBroken), autoStart: state.autoStart, ips: ["172.22.48.1", "192.168.1.23", "10.0.0.5"], lanIps: state.stage3.lanIps, vlans: state.stage3.vlans });
       if (p === "/api/bg") return ok(res, { images: [] });
       if (p === "/api/ops/log") {
         const q = u.searchParams, lim = Math.min(+q.get("limit") || 100, 1000);
@@ -3461,6 +3473,27 @@ function handler(state, ui, portOf) {
       if (p === "/api/cores") return ok(res, CORES);
       if (p === "/api/config" && m === "PUT") {
         const b = await readBody(req);
+        const touchFrps = ("frpsAddr" in b) || ("frpsPort" in b) || ("frpsToken" in b) || ("frpsTokenClear" in b);
+        if (touchFrps && !state.local) return err(res, 403, "自建 frps 设置仅支持在本机修改");
+        if (b.frpsTokenClear && String(b.frpsToken || "").trim()) return err(res, 400, "要清除认证令牌，就不要同时填新的认证令牌");
+        if ("frpsToken" in b && /[\r\n]/.test(String(b.frpsToken || ""))) return err(res, 400, "frps 认证令牌不能包含换行");
+        if ("frpsAddr" in b) {
+          const a = String(b.frpsAddr || "").trim().replace(/^[[\]]+|[[\]]+$/g, "");
+          if (a && !isIP(a) && !([...a].length <= 253 && TUNNEL_HOSTNAME.test(a))) return err(res, 400, "frps 地址只能填域名或 IP，比如 frp.example.com，不要带 http:// 和端口");
+          b.frpsAddr = a;
+        }
+        if ("frpsPort" in b && b.frpsPort != null) {
+          const fp = Number(b.frpsPort);
+          if (!Number.isInteger(fp) || fp < 0 || fp > 65535) return err(res, 400, "frps 端口需在 1–65535 之间");
+          b.frpsPort = fp;
+        } else if ("frpsPort" in b) delete b.frpsPort;
+        if ("frpsAddr" in b || "frpsPort" in b) {
+          const nextAddr = "frpsAddr" in b ? b.frpsAddr : (state.config.frpsAddr || "");
+          let nextPort = "frpsPort" in b ? b.frpsPort : (state.config.frpsPort || 0);
+          if ("frpsAddr" in b && nextAddr === "" && !("frpsPort" in b)) { nextPort = 0; b.frpsPort = 0; }
+          if (nextAddr && !nextPort) return err(res, 400, "填写 frps 服务器地址时需一并填写连接端口（1–65535）");
+          if (!nextAddr && nextPort) return err(res, 400, "填写 frps 连接端口时需一并填写服务器地址");
+        }
         // 同 app.config.set 的参数说明：更新渠道收空串（跟随当前版本）、stable、latest，别的整次拒绝（局域网也能改，同 updateRepo）
         if ("updateChannel" in b && !["", "stable", "latest"].includes(b.updateChannel)) return err(res, 400, "参数 updateChannel 只能是 \"\"、stable、latest 之一");
         if ("updateChannel" in b || "updateRepo" in b) state.startupUpdate = null;
@@ -3495,6 +3528,10 @@ function handler(state, ui, portOf) {
         delete b.lanPassword;
         // 同 web：Key 加密另存、不进 config，传空串清除；响应里永远没有 Key
         if ("cfApiKey" in b) { state.cfKey = String(b.cfApiKey || "").trim(); state.cfKeyBroken = false; delete b.cfApiKey; }
+        // 全局自建 frps 令牌：空串不改，frpsTokenClear=true 清除
+        if (b.frpsTokenClear) { state.stage5.frpsToken = ""; state.stage5.frpsTokenBroken = false; }
+        else if (typeof b.frpsToken === "string" && b.frpsToken.trim()) { state.stage5.frpsToken = b.frpsToken.trim(); state.stage5.frpsTokenBroken = false; }
+        delete b.frpsToken; delete b.frpsTokenClear;
         Object.assign(state.config, b); delete state.config.autoStart; return ok(res, publicCfg(state));
       }
       if (p === "/api/mcversions") {
@@ -3504,7 +3541,15 @@ function handler(state, ui, portOf) {
         return ok(res, list);
       }
       if (p === "/api/builds") return ok(res, [232, 231, 230, 229, 228, 225, 220].map((n, i) => ({ id: String(n), label: `2026-10-${String(20 - i * 2).padStart(2, "0")}`, recommended: i === 0 })));
-      if (p === "/api/javas") return ok(res, { portable: state.portableJavas || [], incomplete: state.incompleteJavas || [], scanned: [{ major: 21, version: "21.0.4", path: "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.4.7-hotspot\\bin\\java.exe" }, { major: 8, version: "1.8.0_421", path: "C:\\Program Files\\Java\\jre1.8.0_421\\bin\\java.exe" }] });
+      if (p === "/api/javas") {
+        const checks = (state.stage5 && state.stage5.javaChecks) || {};
+        const addChk = j => { const c = checks[String(j.path || "").toLowerCase()]; return c ? { ...j, check: c } : j; };
+        const scanned = (state.stage5 && state.stage5.scannedJavas) || [
+          { major: 21, version: "21.0.4", path: "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.4.7-hotspot\\bin\\java.exe" },
+          { major: 8, version: "1.8.0_421", path: "C:\\Program Files\\Java\\jre1.8.0_421\\bin\\java.exe" },
+        ];
+        return ok(res, { portable: (state.portableJavas || []).map(addChk), incomplete: state.incompleteJavas || [], scanned: scanned.map(addChk) });
+      }
       if (p === "/api/javas/remove" && m === "POST") {
         if (!state.local) return err(res, 403, "卸载便携 Java 仅支持在本机操作");
         const b = await readBody(req);
@@ -3676,7 +3721,7 @@ function handler(state, ui, portOf) {
           steps: names.map(name => ({ name, status: "done" })), label: "", done: 0, total: 0, warnings: [],
           log: isOut ? ["待打包 128 个文件、2.1 GB", "交接包已生成: " + resultOut, "把整个文件发给接手的人，对方在「新建服务器」页选「交接包」导入即可"]
             : ["交接包：A 的服（paper 1.20.1）", "Java 就绪", "解出 2.0 GB", "交接完成 ✔ 世界、配置、模组和插件都带过来了（没带过来的东西见上面几行）"],
-          ended: true, result: isOut ? resultOut : resultIn });
+          ended: true, canRetry: false, result: isOut ? resultOut : resultIn });
       }
       // 端口默认值（同 web：GET /api/ports/suggest，操作 port.suggest，beta.3 R08）：从 from（默认 25565）起没人用的最小端口，
       // usedBy 是 from 被哪台用着，used 是各台用的端口
@@ -3709,7 +3754,7 @@ function handler(state, ui, portOf) {
         const extra = adopt && state.adoptTask ? state.adoptTask : {};
         return ok(res, { id: p.split("/").pop(), kind: adopt ? "adopt" : "java", steps: names.map(name => ({ name, status: "done" })), label: "", done: 0, total: 0, warnings: extra.warnings || [],
           log: adopt ? (extra.log || ["服务器文件夹：" + ((state.lastAdopt || {}).dir || ""), "原来的 run.bat 另存为 run.before-minedeck.bat", "接管完成 ✔ 世界、模组、插件和配置文件都没有动"]) : ["已换成 Java 25（下次启动生效）"],
-          ended: true, result: adopt ? (state.lastAdopt || {}).name || "create-pack" : (state.lastJava || {}).inst || "机械动力整合包" });
+          ended: true, canRetry: false, result: adopt ? (state.lastAdopt || {}).name || "create-pack" : (state.lastJava || {}).inst || "机械动力整合包" });
       }
       // 购物车安装模组的任务（kind "mods"，任务页的说法跟着换）：第 3 次查询后完成，result = 实例名
       if (p === "/api/tasks/task-cart") {
@@ -3721,7 +3766,7 @@ function handler(state, ui, portOf) {
           steps: names.map((name, i) => ({ name, status: ended || i < n ? "done" : i === n ? "running" : "pending" })),
           label: ended ? "" : "下载 jei-1.20.1-forge.jar", done: ended ? 21 * 1024 * 1024 : 12582912, total: 21 * 1024 * 1024, error: "", warnings: [],
           log: ["待装清单共 1 项", "命中 Modrinth 缓存，直接复用", "安装完成后重启服务器才会生效"],
-          ended, result: (mc.lastInstall || {}).inst || "生存服 · 朋友" });
+          ended, canRetry: false, result: (mc.lastInstall || {}).inst || "生存服 · 朋友" });
       }
       // 地图导入、换回旧地图的任务（kind "world"）：按查询次数往前走，见 worldTask
       if (p.startsWith("/api/tasks/task-world-")) { const t = worldTask(state, seg[3]); return t ? ok(res, t) : err(res, 404, "任务不存在"); }
@@ -3844,7 +3889,8 @@ function handler(state, ui, portOf) {
           n.proxyId = id;
         }
         // 凭据留空表示沿用存着的那份（可用性走查 R12 的「编辑」）：换服务商、换 frps 地址端口要重填；没有存着的、又是要凭据的服务商时要填
-        if (!b.clearCredential && !String(b.credential || "").trim()) {
+        const useGlobal = n.provider === "custom" && !n.serverAddr && !(+n.serverPort > 0);
+        if (!useGlobal && !b.clearCredential && !String(b.credential || "").trim()) {
           const had = t.provider === "custom" ? !!t.hasCredential : t.hasCredential !== false;
           if (had && (n.provider !== t.provider || (n.provider === "custom" && (n.serverAddr !== t.serverAddr || +n.serverPort !== +t.serverPort))))
             return err(res, 400, "换了服务商或 frps 地址、端口，要重新填一次凭据");
@@ -3856,7 +3902,7 @@ function handler(state, ui, portOf) {
         const moved = n.provider !== t.provider || pidOf(n.proxyId) !== pidOf(t.proxyId);
         Object.assign(t, n, { name: String(n.name).trim() });
         if (moved) { delete t.platformName; delete t.nodeId; delete t.nodeName; }
-        if (b.clearCredential) { t.hasCredential = false; t.credBroken = false; } else if (String(b.credential || "").trim()) { t.hasCredential = true; t.credBroken = false; }
+        if (useGlobal || b.clearCredential) { t.hasCredential = false; t.credBroken = false; } else if (String(b.credential || "").trim()) { t.hasCredential = true; t.credBroken = false; }
         return ok(res, "ok");
       }
       // 只删本机记录（同 tunnel.Manager.Delete）：tunnels.json 读不出来（tunnelsLoadFail）时由上面 /api/tunnels 那一行先回 400、不删
@@ -4374,9 +4420,114 @@ async function stage4Handler(state, req, res, p, m, seg, u) { return false; }
 // stage5InitState 在 newState 末尾调，往 state 上挂这个阶段要的默认数据；
 // stage5MockState 收 /__mock/state 里 { stage5: {...} } 那一块；
 // stage5Handler 处理这个阶段新加的接口，处理了回 true。
-function stage5InitState(state, ui) {}
-function stage5MockState(state, b) {}
-async function stage5Handler(state, req, res, p, m, seg, u) { return false; }
+function stage5InitState(state, ui) {
+  state.stage5 = {
+    frpsToken: "",
+    frpsTokenBroken: false,
+    readFiles: "ask",
+    javaChecks: {},       // lower(path) -> { ok, reason? }
+    javaBrokenPaths: {},  // lower(path) -> reason（模拟检查不通过的 Java）
+    javaRedlSeq: 0,
+    retrySeq: 0,
+    diag: {},             // 实例名 -> diag 覆写结果（含 javaBroken）
+    scannedJavas: [
+      { major: 21, version: "21.0.4", path: "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.4.7-hotspot\\bin\\java.exe" },
+      { major: 8, version: "1.8.0_421", path: "C:\\Program Files\\Java\\jre1.8.0_421\\bin\\java.exe" },
+    ],
+  };
+}
+function stage5MockState(state, b) {
+  if (!b || typeof b !== "object") return;
+  const s5 = state.stage5;
+  if ("frpsAddr" in b) state.config.frpsAddr = String(b.frpsAddr || "");
+  if ("frpsPort" in b) state.config.frpsPort = Number(b.frpsPort) || 0;
+  if ("frpsToken" in b) s5.frpsToken = String(b.frpsToken || "");
+  if ("frpsTokenBroken" in b) s5.frpsTokenBroken = !!b.frpsTokenBroken;
+  if ("readFiles" in b && ["ask", "always", "never"].includes(b.readFiles)) s5.readFiles = b.readFiles;
+  if (b.javaChecks && typeof b.javaChecks === "object") {
+    s5.javaChecks = {};
+    for (const [k, v] of Object.entries(b.javaChecks)) s5.javaChecks[k.toLowerCase()] = v;
+  }
+  if (b.javaBrokenPaths && typeof b.javaBrokenPaths === "object") {
+    s5.javaBrokenPaths = {};
+    for (const [k, v] of Object.entries(b.javaBrokenPaths)) s5.javaBrokenPaths[k.toLowerCase()] = String(v || "运行 java -version 失败");
+  }
+  if (b.diag && typeof b.diag === "object") s5.diag = { ...s5.diag, ...b.diag };
+  if (Array.isArray(b.scannedJavas)) s5.scannedJavas = b.scannedJavas;
+}
+async function stage5Handler(state, req, res, p, m, seg, u) {
+  const s5 = state.stage5;
+  // C2: POST /api/tasks/{id}/retry
+  if (m === "POST" && seg[2] === "tasks" && seg[3] && seg[4] === "retry") {
+    const id = seg[3];
+    const entry = state.taskList.find(t => t.id === id);
+    if (!entry && id !== "task-1") return err(res, 404, "任务不存在"), true;
+    const sn = taskSnapshotOf(state, id);
+    if (!sn.ended || !sn.error || sn.cancelled || !sn.canRetry) return err(res, 409, "该任务不支持重试"), true;
+    if (entry) entry.canRetry = false;
+    const newId = "task-retry-" + (++s5.retrySeq);
+    const steps = (sn.steps || [{ name: "重新执行", status: "pending" }]).map((st, idx) => ({ name: st.name, status: idx === 0 ? "running" : "pending" }));
+    state.taskList.push({
+      id: newId, title: sn.title || "重试任务", kind: sn.kind || "", inst: sn.inst || "",
+      steps, label: "正在重试…", done: 0, total: 0, ended: false, error: "", warnings: [], log: ["[MineDeck] 正在按原请求重试…"], canRetry: false,
+    });
+    return ok(res, { taskId: newId }), true;
+  }
+  // C3: POST /api/javas/check
+  if (p === "/api/javas/check" && m === "POST") {
+    if (!state.local) return err(res, 403, "检查 Java 仅支持在本机操作"), true;
+    const b = await readBody(req);
+    const raw = String((b && b.path) || "").trim();
+    if (!raw) return err(res, 400, "缺少参数 path"), true;
+    const key = raw.toLowerCase();
+    const all = [...(state.portableJavas || []), ...(s5.scannedJavas || [])];
+    const hit = all.find(j => String(j.path || "").toLowerCase() === key);
+    if (!hit) return err(res, 400, "只能检查列表中已有的 Java"), true;
+    const why = s5.javaBrokenPaths[key];
+    const resObj = why ? { ok: false, major: hit.major, reason: why } : { ok: true, major: hit.major };
+    s5.javaChecks[key] = why ? { ok: false, reason: why } : { ok: true };
+    return ok(res, resObj), true;
+  }
+  // C3: POST /api/javas/redownload
+  if (p === "/api/javas/redownload" && m === "POST") {
+    if (!state.local) return err(res, 403, "重新下载 Java 仅支持在本机操作"), true;
+    const b = await readBody(req);
+    const major = b && b.major;
+    if (!Number.isInteger(major) || major < 8 || major > 64) return err(res, 400, "参数 major 应在 8 到 64 之间"), true;
+    const running = state.instances.filter(i => i.javaSource === "portable" && i.javaMajor === major && i.status !== "stopped").map(i => i.name);
+    if (running.length) return err(res, 409, `服务器正在使用 Java ${major} 运行（${running.join("、")}），请先停止服务器再重新下载`), true;
+    const exePath = `D:\\MineDeck\\runtimes\\java-${major}\\bin\\java.exe`;
+    if (!(state.portableJavas || []).some(j => j.major === major)) {
+      state.portableJavas = [...(state.portableJavas || []), { major, path: exePath }];
+    }
+    delete s5.javaBrokenPaths[exePath.toLowerCase()];
+    s5.javaChecks[exePath.toLowerCase()] = { ok: true };
+    const tid = "task-java-redl-" + (++s5.javaRedlSeq);
+    state.taskList.push({
+      id: tid, title: `重新下载 Java ${major}`, kind: "java",
+      steps: [{ name: "重新下载 Java 运行时", status: "done" }, { name: "检查并替换", status: "done" }],
+      label: "", done: 0, total: 0, ended: true, error: "", warnings: [],
+      log: [`Java ${major} 已重新下载并通过检查：${exePath}`], result: `java-${major}`, canRetry: false,
+    });
+    return ok(res, { taskId: tid }), true;
+  }
+  // C3: GET /api/instances/{name}/diag（仅当 stage5.diag 里为该实例设了覆写时接管，否则交给 asstHandler）
+  const dm = p.match(/^\/api\/instances\/([^/]+)\/diag$/);
+  if (dm && m === "GET") {
+    const name = decodeURIComponent(dm[1]);
+    if (s5.diag && name in s5.diag) return ok(res, s5.diag[name]), true;
+  }
+  // C4: PUT /api/ai/read-files
+  if (p === "/api/ai/read-files" && m === "PUT") {
+    if (!state.local || !state.ai.local) return err(res, 403, AI_LOCAL_MSG), true;
+    const b = await readBody(req);
+    const mode = b && b.mode;
+    if (!["ask", "always", "never"].includes(mode)) return err(res, 400, "参数 mode 只能是 ask、always、never 之一"), true;
+    s5.readFiles = mode;
+    return ok(res, { ...aiView(state.ai), lanAssistant: state.asst.lan, readFiles: s5.readFiles }), true;
+  }
+  return false;
+}
 // ==================== 阶段 5 结束 ====================
 
 // ==================== 阶段 6：AI 助手面板、工具箱 ====================

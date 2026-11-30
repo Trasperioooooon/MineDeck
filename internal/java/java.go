@@ -30,8 +30,9 @@ import (
 )
 
 type Info struct {
-	Major int    `json:"major"`
-	Path  string `json:"path"` // java.exe 绝对路径
+	Major int          `json:"major"`
+	Path  string       `json:"path"` // java.exe 绝对路径
+	Check *CheckResult `json:"check,omitempty"`
 }
 
 func Dir(major int) string {
@@ -77,7 +78,8 @@ func Installed() []Info {
 			continue
 		}
 		if IsInstalled(major) {
-			out = append(out, Info{Major: major, Path: Exe(major)})
+			p := Exe(major)
+			out = append(out, Info{Major: major, Path: p, Check: cachedCheck(p)})
 		}
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Major < out[b].Major })
@@ -129,8 +131,12 @@ func Ensure(ctx context.Context, major int, logf func(string, ...any), prog dl.P
 // （清华那条要官方校验值），前面已经确认接口连不上，后面那条就不再走、直接改用 Mojang 运行时，免得同一个主机再空等一轮（A35）。
 // 装好了返回 ok；没装成返回每条路没走通的原因。
 func fromAdoptiumBuilds(ctx context.Context, major int, logf func(string, ...any), prog dl.Progress) (errs []error, ok bool) {
+	return fromAdoptiumBuildsTo(ctx, major, Dir(major), logf, prog)
+}
+
+func fromAdoptiumBuildsTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) (errs []error, ok bool) {
 	if !app.OfficialOnly() {
-		err := fromTUNA(ctx, major, logf, prog)
+		err := fromTUNATo(ctx, major, dest, logf, prog)
 		if err == nil {
 			return nil, true
 		}
@@ -141,7 +147,7 @@ func fromAdoptiumBuilds(ctx context.Context, major int, logf func(string, ...any
 		}
 		logf("清华镜像这条路没走通（%v），切换 Adoptium 官方源", err)
 	}
-	err := fromAdoptium(ctx, major, logf, prog)
+	err := fromAdoptiumTo(ctx, major, dest, logf, prog)
 	if err == nil {
 		return nil, true
 	}
@@ -240,6 +246,10 @@ func extractNums(s string) []int {
 }
 
 func fromTUNA(ctx context.Context, major int, logf func(string, ...any), prog dl.Progress) error {
+	return fromTUNATo(ctx, major, Dir(major), logf, prog)
+}
+
+func fromTUNATo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) error {
 	base := fmt.Sprintf("%s/%d/jre/x64/windows/", strings.TrimRight(tunaAdoptiumBase, "/"), major)
 	b, err := dl.FetchBytes(ctx, []string{base})
 	if err != nil {
@@ -286,12 +296,16 @@ func fromTUNA(ctx context.Context, major int, logf func(string, ...any), prog dl
 	}, prog); err != nil {
 		return err
 	}
-	return extractZipCtx(ctx, zipPath, Dir(major), logf)
+	return extractZipCtx(ctx, zipPath, dest, logf)
 }
 
 // ---------- 来源 2：Adoptium 官方 API ----------
 
 func fromAdoptium(ctx context.Context, major int, logf func(string, ...any), prog dl.Progress) error {
+	return fromAdoptiumTo(ctx, major, Dir(major), logf, prog)
+}
+
+func fromAdoptiumTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) error {
 	apiRoot := strings.TrimRight(adoptiumAPIBase, "/")
 	tunaRoot := strings.TrimRight(tunaAdoptiumBase, "/")
 	for _, imageType := range []string{"jre", "jdk"} {
@@ -340,7 +354,7 @@ func fromAdoptium(ctx context.Context, major int, logf func(string, ...any), pro
 			}, prog); err != nil {
 				return err
 			}
-			return extractZipCtx(ctx, zipPath, Dir(major), logf)
+			return extractZipCtx(ctx, zipPath, dest, logf)
 		}
 	}
 	return fmt.Errorf("Adoptium 没有 Java %d 的 Windows 64 位版本", major)
@@ -457,6 +471,10 @@ func adoptiumChecksums(ctx context.Context, major int) (map[string]string, error
 const mojangRuntimeAll = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json"
 
 func fromMojang(ctx context.Context, major int, logf func(string, ...any), prog dl.Progress) error {
+	return fromMojangTo(ctx, major, Dir(major), logf, prog)
+}
+
+func fromMojangTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) error {
 	var all map[string]map[string][]struct {
 		Manifest struct {
 			URL string `json:"url"`
@@ -500,7 +518,6 @@ func fromMojang(ctx context.Context, major int, logf func(string, ...any), prog 
 	if err := dl.FetchJSON(ctx, mcsrc.URLPair(manifestURL), &mf); err != nil {
 		return err
 	}
-	dest := Dir(major)
 	type job struct {
 		rel, url, sha1 string
 		size           int64
