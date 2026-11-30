@@ -119,7 +119,8 @@ func webviewChromium(w webview2.WebView) (*edge.Chromium, error) {
 	return (*edge.Chromium)(cv.UnsafePointer()), nil
 }
 
-// webviewSettings 取窗口的 WebView2 设置对象。WebView2 还没建好（没有控制器）时返回错误：这时库的 GetSettings 会空指针。
+// webviewSettings 取窗口的 WebView2 设置对象。库的 GetSettings 取的是库里的 WebView 对象（ICoreWebView2），没建好时它是空的、会空指针；
+// 库在同一个回调里先填控制器、再填 WebView 对象，这里借 GetController() == nil 判断初始化好没有，没好就返回错误。
 func webviewSettings(w webview2.WebView) (*edge.ICoreWebViewSettings, error) {
 	c, err := webviewChromium(w)
 	if err != nil {
@@ -175,6 +176,10 @@ func checkVtblSlot(obj reflect.Type, method string, slot uintptr) error {
 	f := obj.Field(0)
 	if f.Name != "vtbl" || f.Offset != 0 || f.Type.Kind() != reflect.Pointer || f.Type.Elem().Kind() != reflect.Struct {
 		return fmt.Errorf("go-webview2 的 %s 的第一个字不是虚函数表指针 vtbl", obj)
+	}
+	// 格子按字数，要求库的 ComProc 本身就是一个字的整数（现在是 uintptr），只比类型名不够
+	if cp := reflect.TypeFor[edge.ComProc](); cp.Kind() != reflect.Uintptr || cp.Size() != word {
+		return fmt.Errorf("go-webview2 的 edge.ComProc 不是一个字的整数，是 %s", cp.Kind())
 	}
 	vt := f.Type.Elem()
 	m, ok := vt.FieldByName(method)

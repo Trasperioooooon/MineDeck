@@ -19,7 +19,12 @@ package main
 //   - 默认窗口：go-webview2 建窗时只能给个大小、在整块主屏（连任务栏在内）上居中，屏幕放不下时会压到任务栏上。
 //     建好以后按窗口实际所在显示器的 DPI 和工作区重摆一次（placeInitialWindow），这时窗口还隐身着（hiddenstart_windows.go），看不见这一下。
 //   - 工作区变了（换分辨率、接拔显示器、挪任务栏）：窗口大小不在「最小客户区到工作区」这个范围里了就收一次（refitWindow）。
-//   - 换 DPI（挪到 DPI 不同的显示器上、改了显示器缩放）：照系统给的建议矩形挪窗口，逻辑大小不变（applyDPIChange）。
+//   - 换 DPI（挪到 DPI 不同的显示器上、改了显示器缩放）：照系统给的建议矩形挪窗口，逻辑大小不变，但大小收进建议矩形所在那块
+//     显示器的工作区（applyDPIChange）。外接屏 100%、笔记本 150% 最常见：1280×800 逻辑像素在笔记本上是 1920×1200 物理像素，
+//     比它的工作区还高，照搬的话底下两百多像素伸到任务栏后面。用户正拖着窗口时只改大小、不改位置，免得和拖动打架。
+//     最大化的窗口不照建议矩形摆，交给系统铺满，只按新 DPI 重算一次顶边的缩进。
+//   - 拖动、拖边结束（WM_EXITSIZEMOVE）：按窗口现在所在显示器的工作区把大小收进范围；大小改了，或者这一路换过 DPI，
+//     再把位置挪进工作区（fitAfterMoveSize）。DPI 相同、大小不同的两块屏之间拖也靠这一步：拖到小屏上收小、整页缩小，拖回大屏放回 1280×800。
 
 import "unsafe"
 
@@ -28,6 +33,7 @@ const (
 	_WM_SETTINGCHANGE = 0x001A
 	_WM_GETMINMAXINFO = 0x0024
 	_WM_DISPLAYCHANGE = 0x007E
+	_WM_EXITSIZEMOVE  = 0x0232
 	_WM_DPICHANGED    = 0x02E0
 
 	_SPI_SETWORKAREA = 0x002F // WM_SETTINGCHANGE 的 wparam：工作区变了
@@ -36,6 +42,8 @@ const (
 
 	_MONITOR_DEFAULTTONEAREST = 2
 
+	_GUI_INMOVESIZE = 0x0002 // GUITHREADINFO.flags：线程的活动窗口正在移动或改大小的循环里
+
 	// 页面的设计尺寸，也是默认和最小的客户区（逻辑像素）。
 	designW = 1280
 	designH = 800
@@ -43,10 +51,30 @@ const (
 
 var (
 	pMonitorFromWindow = user32t.NewProc("MonitorFromWindow")
+	pMonitorFromRect   = user32t.NewProc("MonitorFromRect")
 	pGetMonitorInfo    = user32t.NewProc("GetMonitorInfoW")
 	pGetWindowRect     = user32t.NewProc("GetWindowRect")
 	pGetClientRect     = user32t.NewProc("GetClientRect")
+	pGetGUIThreadInfo  = user32t.NewProc("GetGUIThreadInfo")
+
+	// 只在窗口线程上读写。
+	dpiChangedInMove bool           // 这一次拖动的路上换过 DPI：拖完要把位置也挪进工作区
+	minTrackOverride *minTrackBasis // 换 DPI 那一下摆窗口时，最小尺寸按建议矩形所在的显示器量（见 applyDPIChange）
 )
+
+// minTrackBasis 量最小尺寸用的 DPI 和工作区。
+type minTrackBasis struct {
+	dpi  uint32
+	work nccRect
+}
+
+// guiThreadInfo 即 Win32 的 GUITHREADINFO（64 位布局）。
+type guiThreadInfo struct {
+	CbSize                                                                     uint32
+	Flags                                                                      uint32
+	HwndActive, HwndFocus, HwndCapture, HwndMenuOwner, HwndMoveSize, HwndCaret uintptr
+	RcCaret                                                                    nccRect
+}
 
 // minMaxInfo 即 Win32 的 MINMAXINFO。
 type minMaxInfo struct {
@@ -109,23 +137,60 @@ func defaultWindowRect(dpi uint32, work nccRect, in frameInsets) nccRect {
 	return windowForClient(work.Left+(workW-w)/2, work.Top+(workH-h)/2, w, h, in)
 }
 
-// fitWindowRect 工作区变了以后窗口该怎么摆：客户区比最小客户区小（工作区又变大了）就放大到最小客户区，
-// 比工作区大就收到工作区那么大，大小改了再挪进工作区。大小本来就在范围里的不动，返回 false：用户自己摆的位置不去改。
-func fitWindowRect(win nccRect, dpi uint32, work nccRect, in frameInsets) (nccRect, bool) {
+// clientOf 窗口矩形 win 的客户区：左上角和大小。
+func clientOf(win nccRect, in frameInsets) (x, y, w, h int32) {
+	x, y = win.Left+in.Left, win.Top
+	return x, y, win.Right - in.Right - x, win.Bottom - in.Bottom - y
+}
+
+// emptyRect 矩形是不是空的（工作区取不到时是零值）。
+func emptyRect(r nccRect) bool { return r.Right <= r.Left || r.Bottom <= r.Top }
+
+// clampWindowSize 把窗口大小收进「最小客户区到工作区」：比最小客户区小就放大，比工作区大就收小，客户区左上角不动。
+// 工作区是空的就不动。
+func clampWindowSize(win nccRect, dpi uint32, work nccRect, in frameInsets) nccRect {
+	if emptyRect(work) {
+		return win
+	}
 	workW, workH := work.Right-work.Left, work.Bottom-work.Top
-	if workW <= 0 || workH <= 0 {
-		return win, false
-	}
-	x, y := win.Left+in.Left, win.Top
-	w, h := win.Right-in.Right-x, win.Bottom-in.Bottom-y
+	x, y, w, h := clientOf(win, in)
 	minW, minH := minClientSize(dpi, workW, workH) // 收过，不会比工作区大
-	tw, th := min(max(w, minW), workW), min(max(h, minH), workH)
-	if tw == w && th == h {
+	return windowForClient(x, y, min(max(w, minW), workW), min(max(h, minH), workH), in)
+}
+
+// moveIntoWorkArea 大小不变，把窗口挪到客户区整个落在工作区里，已经在里面的不动。客户区比工作区还大的那一边贴着工作区的左边、上边。
+// 工作区是空的就不动。
+func moveIntoWorkArea(win nccRect, work nccRect, in frameInsets) nccRect {
+	if emptyRect(work) {
+		return win
+	}
+	x, y, w, h := clientOf(win, in)
+	x = max(min(x, work.Right-w), work.Left)
+	y = max(min(y, work.Bottom-h), work.Top)
+	return windowForClient(x, y, w, h, in)
+}
+
+// fitWindowRect 窗口该怎么摆：大小先收进「最小客户区到工作区」；大小改了，或者 place 为真，再挪进工作区。
+// place 为假、大小本来就在范围里的不动，返回 false：用户自己摆的位置不去改。
+func fitWindowRect(win nccRect, dpi uint32, work nccRect, in frameInsets, place bool) (nccRect, bool) {
+	if emptyRect(work) {
 		return win, false
 	}
-	x = min(max(x, work.Left), work.Right-tw)
-	y = min(max(y, work.Top), work.Bottom-th)
-	return windowForClient(x, y, tw, th, in), true
+	r := clampWindowSize(win, dpi, work, in)
+	if r != win || place {
+		r = moveIntoWorkArea(r, work, in)
+	}
+	return r, r != win
+}
+
+// dpiChangeRect 换 DPI 时窗口该摆在哪：suggested 是系统给的建议矩形，work 是它所在那块显示器的工作区，dpi 是新 DPI。
+// 大小收进新 DPI 下的「最小客户区到工作区」。moving（用户正拖着窗口）时不改位置，拖完由 fitAfterMoveSize 再挪；别的时候顺带挪进工作区。
+func dpiChangeRect(suggested nccRect, dpi uint32, work nccRect, in frameInsets, moving bool) nccRect {
+	if moving {
+		return clampWindowSize(suggested, dpi, work, in)
+	}
+	r, _ := fitWindowRect(suggested, dpi, work, in, true)
+	return r
 }
 
 // windowDPI 窗口所在显示器的 DPI（Win10 1607+）；取不到返回 0。
@@ -140,6 +205,16 @@ func windowDPI(hwnd uintptr) uint32 {
 // monitorWorkArea 窗口所在显示器（和窗口重叠最多的那块）的工作区，去掉了任务栏，虚拟屏幕坐标；取不到时 ok 为 false。
 func monitorWorkArea(hwnd uintptr) (work nccRect, ok bool) {
 	mon, _, _ := pMonitorFromWindow.Call(hwnd, _MONITOR_DEFAULTTONEAREST)
+	return workAreaOf(mon)
+}
+
+// workAreaForRect 和矩形 r 重叠最多的那块显示器的工作区；取不到时 ok 为 false。
+func workAreaForRect(r nccRect) (work nccRect, ok bool) {
+	mon, _, _ := pMonitorFromRect.Call(uintptr(unsafe.Pointer(&r)), _MONITOR_DEFAULTTONEAREST)
+	return workAreaOf(mon)
+}
+
+func workAreaOf(mon uintptr) (work nccRect, ok bool) {
 	if mon == 0 {
 		return nccRect{}, false
 	}
@@ -148,7 +223,17 @@ func monitorWorkArea(hwnd uintptr) (work nccRect, ok bool) {
 	if r, _, _ := pGetMonitorInfo.Call(mon, uintptr(unsafe.Pointer(&mi))); r == 0 {
 		return nccRect{}, false
 	}
-	return mi.Work, mi.Work.Right > mi.Work.Left && mi.Work.Bottom > mi.Work.Top
+	return mi.Work, !emptyRect(mi.Work)
+}
+
+// inMoveSizeLoop 窗口这会儿是不是在用户拖动、拖边的循环里（GetGUIThreadInfo 的 GUI_INMOVESIZE，看的是本线程）。取不到按不在算。
+func inMoveSizeLoop(hwnd uintptr) bool {
+	var gti guiThreadInfo
+	gti.CbSize = uint32(unsafe.Sizeof(gti))
+	if r, _, _ := pGetGUIThreadInfo.Call(uintptr(currentUIThreadID()), uintptr(unsafe.Pointer(&gti))); r == 0 {
+		return false
+	}
+	return gti.Flags&_GUI_INMOVESIZE != 0 && gti.HwndMoveSize == hwnd
 }
 
 // windowFrameInsets dpi 下的三条缩放边框：缩放边框加附加边框，默认过程处理 WM_NCCALCSIZE 时就按这两样收
@@ -174,9 +259,12 @@ func applyMinTrackSize(hwnd, lparam uintptr) {
 	// lparam 由系统指向一个 MINMAXINFO，本次消息处理期间有效。经 &lparam 取指针，免得 go vet 报
 	// 「possible misuse of unsafe.Pointer」（同 frameless_windows.go 里对 WM_NCCALCSIZE 的写法，缘由写在那里）。
 	mmi := *(**minMaxInfo)(unsafe.Pointer(&lparam))
-	work, _ := monitorWorkArea(hwnd) // 取不到是零值，就不收
-	dpi := windowDPI(hwnd)
-	w, h := minTrackSize(dpi, work.Right-work.Left, work.Bottom-work.Top, windowFrameInsets(dpi))
+	basis := minTrackBasis{dpi: windowDPI(hwnd)}
+	basis.work, _ = monitorWorkArea(hwnd) // 取不到是零值，就不收
+	if minTrackOverride != nil {
+		basis = *minTrackOverride
+	}
+	w, h := minTrackSize(basis.dpi, basis.work.Right-basis.work.Left, basis.work.Bottom-basis.work.Top, windowFrameInsets(basis.dpi))
 	mmi.MinTrackSize = point{X: w, Y: h}
 }
 
@@ -191,9 +279,20 @@ func placeInitialWindow(hwnd uintptr) {
 	setWindowRect(hwnd, defaultWindowRect(dpi, work, windowFrameInsets(dpi)))
 }
 
-// refitWindow 工作区变了（WM_DISPLAYCHANGE、WM_SETTINGCHANGE 的 SPI_SETWORKAREA）以后调。
-// 最大化的不管，由系统铺满新的工作区；最小化的也不管，这时取到的窗口矩形不是还原以后的大小。
-func refitWindow(hwnd uintptr) {
+// refitWindow 工作区变了（WM_DISPLAYCHANGE、WM_SETTINGCHANGE 的 SPI_SETWORKAREA）以后调：大小不在范围里了才收、才挪。
+func refitWindow(hwnd uintptr) { fitToWorkArea(hwnd, false) }
+
+// fitAfterMoveSize 拖动、拖边结束（WM_EXITSIZEMOVE）以后调：大小收进窗口现在所在显示器的范围；大小改了，
+// 或者这一路换过 DPI（applyDPIChange 拖着的时候只改了大小），再把位置挪进工作区。
+func fitAfterMoveSize(hwnd uintptr) {
+	place := dpiChangedInMove
+	dpiChangedInMove = false
+	fitToWorkArea(hwnd, place)
+}
+
+// fitToWorkArea 按窗口所在显示器的工作区和 DPI 摆一次窗口（fitWindowRect）。
+// 最大化的不管，由系统铺满工作区；最小化的也不管，这时取到的窗口矩形不是还原以后的大小。
+func fitToWorkArea(hwnd uintptr, place bool) {
 	if isIconic(hwnd) || isZoomed(hwnd) {
 		return
 	}
@@ -206,20 +305,48 @@ func refitWindow(hwnd uintptr) {
 		return
 	}
 	dpi := windowDPI(hwnd)
-	if r, changed := fitWindowRect(win, dpi, work, windowFrameInsets(dpi)); changed {
+	if r, changed := fitWindowRect(win, dpi, work, windowFrameInsets(dpi), place); changed {
 		setWindowRect(hwnd, r)
 	}
 }
 
-// applyDPIChange 处理 WM_DPICHANGED：照 lparam 给的建议矩形（新 DPI 下、逻辑大小不变）挪窗口。
-// 微软的文档要 Per-Monitor 感知的程序自己这样做；以前程序里和 go-webview2 里都没接这条消息，直接交给默认过程。
-// 建议矩形按比例缩放，客户区要是因为舍入比新 DPI 下的最小客户区小一两像素：SetWindowPos 改大小要过默认过程的
-// WM_WINDOWPOSCHANGING，它会再问一次 WM_GETMINMAXINFO，把大小拉回最小尺寸。最小化的窗口不动。
-func applyDPIChange(hwnd, lparam uintptr) {
+// applyDPIChange 处理 WM_DPICHANGED（挪到 DPI 不同的显示器上、改了显示器缩放）。微软的文档要 Per-Monitor 感知的程序自己按 lparam 给的
+// 建议矩形挪窗口（ICoreWebView2Controller3 的文档里，示例程序也是这样接这条消息的）；以前程序里和 go-webview2 里都没接，直接交给默认过程。
+//   - 最小化的不动。
+//   - 最大化的不照建议矩形摆：建议矩形是照旧窗口按比例缩放出来的，套上以后窗口还挂着最大化的样式，大小却不铺满。交给系统铺满新的工作区，
+//     这里只触发一次边框重算，让顶边的缩进（frameless_windows.go 的 maximizedTopInset）按新 DPI 重算。
+//   - 别的：大小收进建议矩形所在那块显示器的工作区（用建议矩形去找，不用窗口眼下还在的那块），用户正拖着时不改位置（dpiChangeRect）。
+//     这次 SetWindowPos 要过默认过程的 WM_WINDOWPOSCHANGING，它会再问一次 WM_GETMINMAXINFO；那时窗口还在旧位置上，
+//     按窗口量会量到旧的那块显示器，所以这一下的最小尺寸临时按建议矩形那块显示器和新 DPI 量（minTrackOverride）。
+func applyDPIChange(hwnd, wparam, lparam uintptr) {
 	if lparam == 0 || isIconic(hwnd) {
 		return
 	}
+	if isZoomed(hwnd) {
+		recalcFrame(hwnd)
+		return
+	}
 	// lparam 由系统指向一个 RECT，本次消息处理期间有效（经 &lparam 取指针的缘由同上）；先抄一份再用
-	r := **(**nccRect)(unsafe.Pointer(&lparam))
-	setWindowRect(hwnd, r)
+	suggested := **(**nccRect)(unsafe.Pointer(&lparam))
+	dpi := uint32(wparam & 0xFFFF) // wparam 的低 16 位是新的横向 DPI（横竖一样）
+	if dpi == 0 {
+		dpi = windowDPI(hwnd)
+	}
+	work, ok := workAreaForRect(suggested)
+	if !ok {
+		setWindowRect(hwnd, suggested)
+		return
+	}
+	moving := inMoveSizeLoop(hwnd)
+	if moving {
+		dpiChangedInMove = true
+	}
+	minTrackOverride = &minTrackBasis{dpi: dpi, work: work}
+	setWindowRect(hwnd, dpiChangeRect(suggested, dpi, work, windowFrameInsets(dpi), moving))
+	minTrackOverride = nil
+}
+
+// recalcFrame 大小、位置、层次都不变，只让系统重算一次边框（WM_NCCALCSIZE），不激活窗口。
+func recalcFrame(hwnd uintptr) {
+	pSetWindowPos.Call(hwnd, 0, 0, 0, 0, 0, _SWP_NOMOVE|_SWP_NOSIZE|_SWP_NOZORDER|_SWP_NOACTIVATE|_SWP_FRAMECHANGED)
 }

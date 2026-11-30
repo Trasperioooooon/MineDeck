@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"unsafe"
+)
 
 // 工作区、DPI → 最小客户区（也是默认窗口的客户区）、最小可拖动的窗口、默认窗口、最小窗口下的页面缩放。
 // 工作区按常见的任务栏估（Windows 11 的任务栏 48 逻辑像素高，在底边）；三条缩放边框按 4+4 逻辑像素随 DPI 放大，
@@ -121,35 +124,120 @@ func TestPageZoomViewport(t *testing.T) {
 	if _, ok := pageZoom(1280, -1, 96); ok {
 		t.Error("客户区高是负的时不该改缩放")
 	}
+	if _, ok := pageZoom(1280, 0, 96); ok {
+		t.Error("客户区高是 0 时不该改缩放")
+	}
+	if _, ok := pageZoom(-1, 800, 96); ok {
+		t.Error("客户区宽是负的时不该改缩放")
+	}
 	if z, ok := pageZoom(1280, 800, 0); !ok || z != 1 {
 		t.Errorf("取不到 DPI 按 96 算，1280×800 应不缩：%v %v", z, ok)
 	}
+	// 下限用字面量钉住：100×100 按比例只有 0.078，拉到 0.25
+	if z, ok := pageZoom(100, 100, 96); !ok || z != 0.25 {
+		t.Errorf("客户区 100×100 的缩放应拉到下限 0.25，实际 %v（ok=%v）", z, ok)
+	}
 }
 
-// 工作区变了以后：大小在「最小客户区到工作区」之间的窗口不动（用户摆的位置不改）；不在的收进范围、挪进工作区。
+// 窗口该怎么摆（fitWindowRect）：大小收进「最小客户区到工作区」；大小改了，或者 place 为真（拖动的路上换过 DPI），再挪进工作区；
+// place 为假、大小合适的不动。包括非 96 的 DPI，和工作区左上角不在 (0, 0) 的：左边副屏的负坐标、顶上的任务栏、上面的副屏。
 func TestFitWindowRect(t *testing.T) {
-	in := frameInsets{Left: 8, Right: 8, Bottom: 8}
+	in8, in10, in12 := frameInsets{8, 8, 8}, frameInsets{10, 10, 10}, frameInsets{12, 12, 12}
 	big := nccRect{0, 0, 1920, 1032}
 	small := nccRect{0, 0, 1366, 720}
 	cases := []struct {
 		name    string
+		dpi     uint32
+		in      frameInsets
 		win     nccRect
 		work    nccRect
+		place   bool
 		want    nccRect
 		changed bool
 	}{
-		{"大小在范围里：不动", windowForClient(100, 50, 1400, 900, in), big, windowForClient(100, 50, 1400, 900, in), false},
-		{"大小在范围里、一半拖出了屏幕：也不动", windowForClient(1800, 900, 1280, 800, in), big, windowForClient(1800, 900, 1280, 800, in), false},
-		{"工作区变矮了：收到工作区那么高，挪进工作区", windowForClient(40, 100, 1280, 800, in), small, windowForClient(40, 0, 1280, 720, in), true},
-		{"工作区又变大了：放大到最小客户区", windowForClient(0, 0, 1366, 720, in), big, windowForClient(0, 0, 1366, 800, in), true},
-		{"比工作区还宽：收到工作区那么宽，挪进来", windowForClient(-100, 50, 2000, 900, in), big, windowForClient(0, 50, 1920, 900, in), true},
-		{"挪到右下角放不下的地方：大小改了顺带挪回来", windowForClient(1700, 700, 1280, 700, in), big, windowForClient(640, 232, 1280, 800, in), true},
-		{"工作区取不到：不动", windowForClient(0, 0, 800, 600, in), nccRect{}, windowForClient(0, 0, 800, 600, in), false},
+		{"大小在范围里：不动", 96, in8, windowForClient(100, 50, 1400, 900, in8), big, false, windowForClient(100, 50, 1400, 900, in8), false},
+		{"大小在范围里、一半拖出了屏幕：也不动", 96, in8, windowForClient(1800, 900, 1280, 800, in8), big, false, windowForClient(1800, 900, 1280, 800, in8), false},
+		{"同上，但这一路换过 DPI：挪回来", 96, in8, windowForClient(1800, 900, 1280, 800, in8), big, true, windowForClient(640, 232, 1280, 800, in8), true},
+		{"换过 DPI、本来就在工作区里：不动", 96, in8, windowForClient(100, 50, 1400, 900, in8), big, true, windowForClient(100, 50, 1400, 900, in8), false},
+		{"工作区变矮了：收到工作区那么高，挪进工作区", 96, in8, windowForClient(40, 100, 1280, 800, in8), small, false, windowForClient(40, 0, 1280, 720, in8), true},
+		{"工作区又变大了：放大到最小客户区", 96, in8, windowForClient(0, 0, 1366, 720, in8), big, false, windowForClient(0, 0, 1366, 800, in8), true},
+		{"比工作区还宽：收到工作区那么宽，挪进来", 96, in8, windowForClient(-100, 50, 2000, 900, in8), big, false, windowForClient(0, 50, 1920, 900, in8), true},
+		{"挪到右下角放不下的地方：大小改了顺带挪回来", 96, in8, windowForClient(1700, 700, 1280, 700, in8), big, false, windowForClient(640, 232, 1280, 800, in8), true},
+		{"工作区取不到：不动", 96, in8, windowForClient(0, 0, 800, 600, in8), nccRect{}, true, windowForClient(0, 0, 800, 600, in8), false},
+		{"150% 的笔记本：1920×1200 的客户区收到工作区那么高", 144, in12, windowForClient(0, 0, 1920, 1200, in12), nccRect{0, 0, 1920, 1008}, false,
+			windowForClient(0, 0, 1920, 1008, in12), true},
+		{"150% 的 2560×1440：从小屏来的 1920×1008 长回 1920×1200", 144, in12, windowForClient(100, 100, 1920, 1008, in12), nccRect{0, 0, 2560, 1368}, false,
+			windowForClient(100, 100, 1920, 1200, in12), true},
+		{"任务栏在顶上、窗口压着它，换过 DPI：挪到任务栏下面", 96, in8, windowForClient(100, 10, 1280, 800, in8), nccRect{0, 48, 1920, 1080}, true,
+			windowForClient(100, 48, 1280, 800, in8), true},
+		{"任务栏在顶上、窗口压着它，大小合适没换 DPI：不动", 96, in8, windowForClient(100, 10, 1280, 800, in8), nccRect{0, 48, 1920, 1080}, false,
+			windowForClient(100, 10, 1280, 800, in8), false},
+		{"任务栏在顶上的 1366×768：收矮，贴着任务栏下沿", 96, in8, windowForClient(50, 60, 1280, 800, in8), nccRect{0, 48, 1366, 768}, false,
+			windowForClient(50, 48, 1280, 720, in8), true},
+		{"左边的副屏（负坐标）、1366×768 的 100%", 96, in8, windowForClient(-1300, 20, 1280, 800, in8), nccRect{-1366, 0, 0, 728}, false,
+			windowForClient(-1300, 0, 1280, 728, in8), true},
+		{"左边的副屏（负坐标）、150%：宽高都收到工作区、贴左上", 144, in12, windowForClient(-1900, 30, 1920, 1200, in12), nccRect{-1920, 0, 0, 1008}, false,
+			windowForClient(-1920, 0, 1920, 1008, in12), true},
+		{"上面的副屏（负坐标）、125%，换过 DPI：挪进来", 120, in10, windowForClient(100, -50, 1600, 1000, in10), nccRect{0, -1080, 1920, 0}, true,
+			windowForClient(100, -1000, 1600, 1000, in10), true},
 	}
 	for _, c := range cases {
-		got, changed := fitWindowRect(c.win, 96, c.work, in)
+		got, changed := fitWindowRect(c.win, c.dpi, c.work, c.in, c.place)
 		if got != c.want || changed != c.changed {
 			t.Errorf("%s：得到 %+v（changed=%v），应为 %+v（changed=%v）", c.name, got, changed, c.want, c.changed)
 		}
+	}
+}
+
+// 换 DPI 时（dpiChangeRect）：大小收进建议矩形所在那块屏的「最小客户区到工作区」；用户正拖着时只改大小、不挪，别的时候挪进工作区。
+// 场景是笔记本 1920×1080、150%（主屏，工作区 1920×1008）在左，外接屏 1920×1080、100%（工作区 1920×1032）在右。
+func TestDPIChangeRect(t *testing.T) {
+	in8, in10, in12 := frameInsets{8, 8, 8}, frameInsets{10, 10, 10}, frameInsets{12, 12, 12}
+	laptop := nccRect{0, 0, 1920, 1008}
+	external := nccRect{1920, 0, 3840, 1032}
+	cases := []struct {
+		name      string
+		suggested nccRect
+		dpi       uint32
+		work      nccRect
+		in        frameInsets
+		moving    bool
+		want      nccRect
+	}{
+		{"外接屏拖到笔记本上（拖着）：逻辑 1280×800 是 1920×1200 物理像素，只收高、不挪", windowForClient(200, 50, 1920, 1200, in12), 144, laptop, in12, true,
+			windowForClient(200, 50, 1920, 1008, in12)},
+		{"同上但没在拖（Win+Shift+方向键、改了缩放）：收高再挪进工作区", windowForClient(200, 50, 1920, 1200, in12), 144, laptop, in12, false,
+			windowForClient(0, 0, 1920, 1008, in12)},
+		{"笔记本拖回外接屏（拖着）：逻辑 1280×672 长回 1280×800、不挪", windowForClient(2000, 100, 1280, 672, in8), 96, external, in8, true,
+			windowForClient(2000, 100, 1280, 800, in8)},
+		{"放得下、在工作区里：照建议矩形", windowForClient(2100, 100, 1280, 800, in8), 96, external, in8, false,
+			windowForClient(2100, 100, 1280, 800, in8)},
+		{"建议矩形按比例缩、舍入少了一像素：拉回最小客户区", windowForClient(10, 10, 1599, 999, in10), 120, nccRect{0, 0, 2400, 1400}, in10, false,
+			windowForClient(10, 10, 1600, 1000, in10)},
+		{"工作区取不到：照建议矩形", windowForClient(200, 50, 1920, 1200, in12), 144, nccRect{}, in12, false,
+			windowForClient(200, 50, 1920, 1200, in12)},
+	}
+	for _, c := range cases {
+		if got := dpiChangeRect(c.suggested, c.dpi, c.work, c.in, c.moving); got != c.want {
+			t.Errorf("%s：得到 %+v，应为 %+v", c.name, got, c.want)
+		}
+	}
+}
+
+var testMinMaxOverride minMaxInfo // 冒充系统给的 MINMAXINFO（放在包级变量里的缘由见 frameless_windows_test.go）
+
+// 换 DPI 那一下摆窗口时（minTrackOverride 设着），最小尺寸按建议矩形那块屏和新 DPI 量，不按窗口眼下所在的屏。
+func TestApplyMinTrackSizeOverride(t *testing.T) {
+	work := nccRect{0, 0, 1920, 1008}
+	minTrackOverride = &minTrackBasis{dpi: 144, work: work}
+	defer func() { minTrackOverride = nil }()
+	testMinMaxOverride = minMaxInfo{}
+	applyMinTrackSize(0, uintptr(unsafe.Pointer(&testMinMaxOverride)))
+	w, h := minTrackSize(144, 1920, 1008, windowFrameInsets(144))
+	if got := testMinMaxOverride.MinTrackSize; got != (point{X: w, Y: h}) {
+		t.Errorf("按 144 DPI、1920×1008 的工作区量，最小尺寸应为 %d×%d，实际 %+v", w, h, got)
+	}
+	if h != 1008+windowFrameInsets(144).Bottom {
+		t.Errorf("1920×1200 的最小客户区应收到工作区那么高：最小窗口高 %d", h)
 	}
 }

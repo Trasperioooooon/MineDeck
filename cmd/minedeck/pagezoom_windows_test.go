@@ -1,16 +1,148 @@
 package main
 
 import (
+	"io"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"reflect"
 	"runtime"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 
+	"github.com/jchv/go-webview2"
 	"github.com/jchv/go-webview2/pkg/edge"
 	"golang.org/x/sys/windows"
 )
+
+// 测试页：加载完、视口变了各报一次 innerWidth、innerHeight、devicePixelRatio（report 由宿主经 Bind 注入）。
+const zoomProbePage = `<!doctype html><meta charset="utf-8"><title>zoom</title><script>
+function send(tag) { window.report(tag, window.innerWidth, window.innerHeight, window.devicePixelRatio); }
+addEventListener("load", function () { send("load"); });
+addEventListener("resize", function () { send("resize"); });
+</script>`
+
+// 页面缩放在真的 WebView2 上（复审意见第 3 条）。窗口版的做法照搬：先关用户缩放（applyHostSettings）、取控制器（setupPageZoom），
+// 在打开页面之前设一个缩放，然后：
+//  1. 设了马上读回：0.839 读回 0.839，虚函数表的格子、double 参数的传法在真 WebView2 上对得上；
+//  2. 打开一个本机页面，加载完以后读回缩放、在页面里量视口，记进日志（结论写在 pagezoom_windows.go 开头），
+//     并核对视口 = 客户区 ÷ 缩放（测试进程不感知 DPI，按 96 算，逻辑像素就是物理像素）；
+//  3. 这时调 resyncPageZoom（窗口版在页面调 hostReady 时做的那一步）：按客户区重算、设上，页面量到的视口不小于 1280×800。
+func TestPageZoomLive(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		t.Skip("页面缩放只在 amd64 上做")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	endHidden := beginHiddenCreate("webview", true, true)
+	defer endHidden()
+
+	dataDir, err := os.MkdirTemp("", "minedeck-zoom-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for i := 0; i < 50; i++ {
+			if os.RemoveAll(dataDir) == nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Logf("临时的 WebView2 数据目录没删掉：%s", dataDir)
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, zoomProbePage)
+	}))
+	defer srv.Close()
+
+	w := webview2.NewWithOptions(webview2.WebViewOptions{DataPath: dataDir})
+	if w == nil {
+		t.Fatal("WebView2 创建失败")
+	}
+	defer func() {
+		w.Destroy()
+		w.Run() // 处理完关窗的消息再走，WebView2 的进程跟着退出
+	}()
+	hwnd := uintptr(w.Window())
+	applyHostSettings(w)
+	if err := setupPageZoom(w); err != nil {
+		t.Fatalf("取控制器失败：%v", err)
+	}
+	defer stopPageZoom()
+	if zoomApplied != 1 {
+		t.Errorf("新建的 WebView2 缩放应是 1，读到 %v", zoomApplied)
+	}
+
+	const preset = 0.839
+	if err := putZoomFactor(zoomCtl, preset); err != nil {
+		t.Fatalf("设缩放失败：%v", err)
+	}
+	if got, err := getZoomFactor(zoomCtl); err != nil || got != preset {
+		t.Fatalf("设了 %v 马上读回：%v（err=%v）", preset, got, err)
+	}
+	var rc nccRect
+	pGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&rc)))
+	cw, ch := rc.Right-rc.Left, rc.Bottom-rc.Top
+	dpi := windowDPI(hwnd)
+	want, ok := pageZoom(cw, ch, dpi)
+	if !ok || want >= 1 || want == preset {
+		t.Fatalf("测试窗口的客户区 %d×%d（DPI %d）算出来的缩放 %v，应小于 1、和 %v 不同", cw, ch, dpi, want, preset)
+	}
+	// 宿主以为已经设好了按客户区算的那个数，实际是 0.839：就是换页以后缩放被改掉、宿主不知道的样子。
+	// resyncPageZoom 要以读回来的为准，不然它看 zoomApplied 和算出来的一样就不设了
+	zoomApplied = want
+
+	type sample struct {
+		w, h      int
+		dpr, zoom float64
+	}
+	var loaded, resized *sample
+	var synced float64
+	w.Bind("report", func(tag string, iw, ih int, dpr float64) {
+		z, _ := getZoomFactor(zoomCtl)
+		s := &sample{iw, ih, dpr, z}
+		switch {
+		case tag == "load" && loaded == nil:
+			loaded = s
+			resyncPageZoom(hwnd)
+			synced, _ = getZoomFactor(zoomCtl)
+		case tag == "resize" && loaded != nil && resized == nil && (iw != loaded.w || ih != loaded.h):
+			resized = s
+			w.Terminate()
+		}
+	})
+	timer := time.AfterFunc(20*time.Second, func() { w.Dispatch(w.Terminate) })
+	defer timer.Stop()
+	w.Navigate(srv.URL)
+	w.Run()
+
+	if loaded == nil {
+		t.Fatal("20 秒内页面没报加载完")
+	}
+	t.Logf("客户区 %d×%d（DPI %d）；打开页面之前设 %v，加载完读回 %v，页面量到 innerWidth=%d innerHeight=%d devicePixelRatio=%v",
+		cw, ch, dpi, preset, loaded.zoom, loaded.w, loaded.h, loaded.dpr)
+	near := func(got int, exact float64) bool { return math.Abs(float64(got)-exact) <= 2 }
+	if !near(loaded.w, float64(cw)/loaded.zoom) || !near(loaded.h, float64(ch)/loaded.zoom) {
+		t.Errorf("加载完：视口 %d×%d 应约等于客户区 ÷ 缩放 = %.1f×%.1f", loaded.w, loaded.h, float64(cw)/loaded.zoom, float64(ch)/loaded.zoom)
+	}
+	if synced != want || zoomApplied != want {
+		t.Errorf("resyncPageZoom 以后缩放读回 %v、宿主记着 %v，应为按客户区算的 %v", synced, zoomApplied, want)
+	}
+	if resized == nil {
+		t.Fatal("重算缩放以后 20 秒内页面没报视口变化")
+	}
+	t.Logf("resyncPageZoom 设成 %v 以后：innerWidth=%d innerHeight=%d devicePixelRatio=%v", synced, resized.w, resized.h, resized.dpr)
+	if resized.w < designW || resized.h < designH {
+		t.Errorf("重算以后视口 %d×%d，应不小于 %d×%d", resized.w, resized.h, designW, designH)
+	}
+	if !near(resized.w, float64(cw)/want) || !near(resized.h, float64(ch)/want) {
+		t.Errorf("重算以后：视口 %d×%d 应约等于客户区 ÷ 缩放 = %.1f×%.1f", resized.w, resized.h, float64(cw)/want, float64(ch)/want)
+	}
+}
 
 // put_ZoomFactor 的参数是 double，靠 Go 在 amd64 上把系统调用的前四个参数也放进 XMM 寄存器（见 pagezoom_windows.go 开头）。
 // 拿 C 运行库的 pow(double, double) 核对：两个参数分别在 XMM0、XMM1（put_ZoomFactor 的 double 是第二个参数，也在 XMM1），

@@ -104,6 +104,9 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 	// 页面没调（加载失败、脚本出错）也不能一直隐身，3 秒兜底。只做一次：以后刷新页面也会调 hostReady。
 	readyDone := false
 	ready := func() {
+		// 每次页面调 hostReady（冷启动、刷新）都按客户区重算一次页面缩放，以读回来的实际缩放为准（见 pagezoom_windows.go 开头）：
+		// 这时页面已经画出来了，冷启动时窗口还藏着
+		resyncPageZoom(hwnd)
 		if readyDone {
 			return
 		}

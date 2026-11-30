@@ -69,7 +69,9 @@ var (
 		*out = 1
 		return comSOK
 	})
-	fakeGetZoomControl = edge.NewComProc(func(_ uintptr, out *int32) uintptr {
+	fakeGetZoomControlCalls atomic.Int32
+	fakeGetZoomControl      = edge.NewComProc(func(_ uintptr, out *int32) uintptr {
+		fakeGetZoomControlCalls.Add(1)
 		*out = 0
 		return comSOK
 	})
@@ -138,12 +140,19 @@ func TestReadBoolSettingChecksLayout(t *testing.T) {
 	}
 
 	// 用户缩放那一项：库的真实类型里 GetIsZoomControlEnabled 在第 17 格，读的是那一格（写回 FALSE），不是状态栏那一格
-	if on, err := readBoolSetting(obj, reflect.TypeFor[edge.ICoreWebViewSettings](), zoomControlSetting); err != nil || on {
-		t.Errorf("用户缩放应读第 %d 格、读回关着：on=%v err=%v", zoomControlSetting.getSlot, on, err)
+	before, sbBefore := fakeGetZoomControlCalls.Load(), fakeGetStatusBarCalls.Load()
+	if on, err := readBoolSetting(obj, reflect.TypeFor[edge.ICoreWebViewSettings](), zoomControlSetting); err != nil || on ||
+		fakeGetZoomControlCalls.Load() != before+1 || fakeGetStatusBarCalls.Load() != sbBefore {
+		t.Errorf("用户缩放应读第 %d 格一次、读回关着、不碰状态栏那一格：on=%v err=%v 调了 %d 次（状态栏那一格 %d 次）", zoomControlSetting.getSlot, on, err,
+			fakeGetZoomControlCalls.Load()-before, fakeGetStatusBarCalls.Load()-sbBefore)
 	}
 	// 只有状态栏那一格对得上的类型：问用户缩放要报错、不调用
+	before = fakeGetZoomControlCalls.Load()
 	if _, err := readBoolSetting(obj, reflect.TypeFor[settingsSame](), zoomControlSetting); err == nil {
 		t.Error("类型里没有 GetIsZoomControlEnabled，应返回错误")
+	}
+	if n := fakeGetZoomControlCalls.Load() - before; n != 0 {
+		t.Errorf("用户缩放的布局对不上，不该调用（调了 %d 次）", n)
 	}
 }
 
