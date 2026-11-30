@@ -16,3 +16,4 @@ body { display: flex; flex-direction: column; }
 /* 页面容器：标题栏下面剩下的整块。路由每装一页放一个 .pg，换页时旧的淡出、新的淡入，两个叠在同一个位置 */
 .pages { flex: 1; min-height: 0; position: relative; }
 .pg { position: absolute; inset: 0; overflow: hidden; }
+.pg:focus-visible { box-shadow: none; } /* 键盘换页以后焦点落在新页上（不掉到 body 上），整页不画焦点环 */

@@ -282,9 +282,11 @@ async function pump() {
   } finally { busy = false; }
 }
 
+// 地址已经是这一页的不再写：旧页淡出那一下里又点了同一个入口（双击胶囊），不多留一条一样的历史
 const writeURL = (path, push) => {
+  if (location.hash === "#" + path) return;
   if (push) history.pushState(null, "", "#" + path);
-  else if (location.hash !== "#" + path) history.replaceState(null, "", "#" + path);
+  else history.replaceState(null, "", "#" + path);
 };
 
 async function visit({ path, how }) {

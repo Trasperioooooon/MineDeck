@@ -48,8 +48,15 @@ export function mount(ctx) {
   });
   return { unmount() { s.unmounted = true; } };
 }`;
+// B：页里有一个回 A 的链接（没有字，不影响 textContent），测键盘换页
 const PAGE_B = `let n = 0;
-export function mount(ctx) { window.T.pages.b = { id: ++n }; ctx.el.textContent = "B" + n; }`;
+export function mount(ctx) {
+  window.T.pages.b = { id: ++n };
+  ctx.el.textContent = "B" + n;
+  const a = document.createElement("a");
+  a.id = "b-to-a"; a.href = "#/a"; a.setAttribute("aria-label", "去 A");
+  ctx.el.append(a);
+}`;
 // C：参数变了走 update，换掉的那一块用 ctx.child() 单开一个生命周期
 const PAGE_C = `let n = 0;
 export function mount(ctx) {
@@ -197,6 +204,28 @@ module.exports = {
     await page.waitForFunction(() => window.T.pages.a.id === 2);
     t.eq(await at(page), ["#/a", "A2"], "整页重装回到起点");
     await t.state({ holdReq: null });
+  },
+
+  "旧页淡出时又点了同一个入口：不多留一条历史、新页只装一次": async t => {
+    const page = await harness(t, "#/a");
+    const len = await page.evaluate(() => history.length);
+    await page.evaluate(() => { document.getElementById("to-b").click(); document.getElementById("to-b").click(); });
+    await page.waitForFunction(() => window.T.pages.b);
+    await page.waitForTimeout(400);
+    t.eq(await page.evaluate(() => [history.length, window.T.pages.b.id, document.querySelectorAll("#pages > .pg").length]), [len + 1, 1, 1], "历史条数、B 装了几次、页面容器里几页");
+  },
+
+  "键盘换页：焦点落到新页上，整页不画焦点环": async t => {
+    const page = await harness(t, "#/b");
+    await page.focus("#b-to-a");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => window.T.pages.a && document.querySelectorAll("#pages > .pg").length === 1);
+    const r = await page.evaluate(() => {
+      const pg = document.querySelector("#pages > .pg");
+      return [document.activeElement === pg, pg.matches(":focus-visible"), getComputedStyle(pg).boxShadow];
+    });
+    t.eq(r.slice(0, 1), [true], "焦点落在新页上");
+    t.eq(r[2], "none", "新页上不该画焦点环（:focus-visible " + r[1] + "）");
   },
 
   "旧地址转过去不留历史，认不出的地址去 fallback": async t => {
