@@ -961,7 +961,7 @@ if (document.body.classList.contains("notices")) KIT_READY.then(() => {
 <script>
 // ---- 点爱心弹出的赞赏浮层（作者 11-26）：样式那段的注释写了怎么排 ----
 // 程序里是读收款码那个文件夹：alipay、wechatpay 是上面两个，其余的文件名就是金额，按数值从小到大排在下面（按字符串排 299 会跑到 33 前面）
-const QR_DIR = "QR_code/";
+const QR_DIR = "../../internal/web/ui/next/img/donate/";
 const QR_MAIN = [{ f: "alipay.jpg", t: "支付宝", ic: "alipay", cls: "ic-ali", ar: 2 / 3 }, { f: "wechatpay.png", t: "微信", ic: "wechat", cls: "ic-wx", ar: 1 }];
 const QR_AMT = ["520", "33", "9.9", "299", "99"].sort((a, b) => a - b).map(n => ({ f: n + ".jpg", t: n, ar: 2 / 3 }));
 const qrBig = q => `<button class="qb" data-qr="${q.f}" data-ar="${q.ar}" title="显示收款码"><i data-ic="${q.ic}" class="${q.cls}"></i>${q.t}</button>`;

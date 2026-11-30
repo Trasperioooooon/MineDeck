@@ -55,9 +55,15 @@ type instSummary struct {
 	BackupDir string `json:"backupDir"`
 	// WorldFrom 现在的世界是从哪份备份还原来的（R11）；没还原过、还原以后换过地图时没有这一项
 	WorldFrom *inst.WorldFrom `json:"worldFrom,omitempty"`
+	// ImportPending 导入整合包时没装上的文件个数（还没处理的加上跳过了的，口径同 GET /api/instances/{name}/import-pending）；没有时省略
+	ImportPending int `json:"importPending,omitempty"`
 }
 
 func summarize(i *inst.Instance) instSummary {
+	return summarizeWith(nil, i)
+}
+
+func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 	motd := ""
 	maxP := 20
 	if p, err := inst.LoadProps(i.PropsPath()); err == nil {
@@ -77,6 +83,12 @@ func summarize(i *inst.Instance) instSummary {
 	if enc == "" {
 		enc = "auto"
 	}
+	importPending := 0
+	if mgr != nil {
+		importPending = mgr.ImportPendingCount(i)
+	} else {
+		importPending = i.ImportPendingCount()
+	}
 	return instSummary{
 		Name: i.Name, Core: string(i.Core), Kind: string(mcsrc.KindOf(i.Core)),
 		MC: i.MC, Build: i.Build,
@@ -88,6 +100,7 @@ func summarize(i *inst.Instance) instSummary {
 		ExtraJVM:    i.ExtraJVMSnapshot(),
 		ConnectPort: i.ConnectPort(), LastStartError: i.LastStartError(), StartPortBusy: i.LastStartPortBusy(), MineDeckFiles: i.MineDeckFiles(),
 		JavaMissing: i.JavaMissing(), BackupDir: i.BackupDir(), WorldFrom: i.WorldFromSnapshot(),
+		ImportPending: importPending,
 	}
 }
 
@@ -119,11 +132,12 @@ func (c *cat) instanceOps() {
 			"lastStartError 是上一次没启动起来的原因（端口被占、找不到 Java 等，下次启动成功后清空），端口被占时 startPortBusy 写着端口、" +
 			"占着它的是哪台服务器（owner，空是别的程序）、可以改成的端口（suggest）；javaMissing 为 true 表示配的 java.exe 现在找不到了；" +
 			"worldFrom 是现在的世界从哪份备份还原来的（没有就是没还原过，或者还原以后换过地图）；" +
-			"其中 carried 为 true 的是随交接包带来的：还原是在交出服务器的那台电脑上做的，那份备份不在这台电脑的备份列表里。",
+			"其中 carried 为 true 的是随交接包带来的：还原是在交出服务器的那台电脑上做的，那份备份不在这台电脑的备份列表里；" +
+			"importPending 是导入整合包时没装上的文件个数（还没处理的加上跳过了的，没有时省略）。",
 		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
 			out := []instSummary{}
 			for _, i := range c.Mgr.List() {
-				out = append(out, summarize(i))
+				out = append(out, summarizeWith(c.Mgr, i))
 			}
 			return out, nil
 		},

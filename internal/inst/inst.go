@@ -133,6 +133,9 @@ type Instance struct {
 
 	onlineMu sync.Mutex
 	online   map[string]bool
+
+	pendCacheMu sync.Mutex
+	pendCache   pendingCountCache
 }
 
 func (i *Instance) Status() string {
@@ -285,6 +288,7 @@ func NewManager() (*Manager, error) {
 		}
 		startErr, startBusy := loadStartFail(dir)
 		inst := &Instance{Settings: s, Dir: dir, Console: newConsole(), startErr: startErr, startBusy: startBusy}
+		inst.initPendingCount()
 		m.insts[s.Name] = inst
 		if !fromRoot {
 			fromDirs[key] = inst

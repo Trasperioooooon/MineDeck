@@ -58,6 +58,7 @@ func (m *Manager) FinalizeCreate(s Settings, dir string) (*Instance, error) {
 		return nil, err
 	}
 	_ = markCreated(dir) // 先记扫描根、再去记号（理由见 markCreated）；记号删不掉也不失败
+	i.initPendingCount()
 	m.mu.Lock()
 	m.insts[s.Name] = i
 	m.mu.Unlock()
