@@ -1,0 +1,8 @@
+package catalog
+
+import "minedeck/internal/ops"
+
+// 阶段 5（全局设置、引导页、下载与更新）新加的操作的风险等级：TestLevelsFollowDesign 会把这里的并进它的总表。
+func init() {
+	stageLevels = append(stageLevels, map[ops.Level][]string{})
+}

@@ -225,6 +225,11 @@ function newState(ui) {
   state.adoptScan = state.lastAdopt = state.lastJava = state.lastDelete = null; // 接管、换 Java、删除：见 /__mock/state 的说明
   state.lastTunnelPut = null; // 上一次修改隧道（PUT /api/tunnels/{id}）的请求体，见 /__mock/state 的说明
   state.tunnelsLoadFail = ""; // "locked" | "corrupt"：tunnels.json 没读出来，见 LOAD_FAIL
+  // v3.3.0 阶段 3 到 6 各自的默认数据（文件末尾各阶段的分区，并行约定第四节）
+  stage3InitState(state, ui);
+  stage4InitState(state, ui);
+  stage5InitState(state, ui);
+  stage6InitState(state, ui);
   return state;
 }
 
@@ -3343,6 +3348,11 @@ function handler(state, ui, portOf) {
       if (b.world) worldMockState(state, b.world); // 地图导入
       if (b.toolbox) toolboxMockState(state, b.toolbox); // 工具箱
       if (b.accounts) accountsMockState(state, b.accounts); // 穿透平台账户
+      // v3.3.0 阶段 3 到 6 各自的测试开关：{ stage3: {...} } 这样传（文件末尾各阶段的分区）
+      if (b.stage3) stage3MockState(state, b.stage3);
+      if (b.stage4) stage4MockState(state, b.stage4);
+      if (b.stage5) stage5MockState(state, b.stage5);
+      if (b.stage6) stage6MockState(state, b.stage6);
       if (b.status) for (const [n, st] of Object.entries(b.status)) { const i = state.instances.find(x => x.name === n); if (i) { i.status = st; i.uptimeSec = st === "stopped" ? 0 : st === "starting" ? 9 : Math.max(i.uptimeSec, 7980); i.onlineCount = st === "running" ? (i.onlineCount || 3) : 0; delete i.startStep; if (st === "running" || st === "starting") i.lastStartedAt = new Date().toISOString(); } }
       return ok(res, state);
     }
@@ -3432,6 +3442,12 @@ function handler(state, ui, portOf) {
       if (p.startsWith("/api/modcart")) return modcartHandler(state, req, res, p, m, u); // 自选模组 + 购物车（草稿车与各实例的车分开存）
       if (p.startsWith("/api/world/") && await worldHandler(state, req, res, p, m)) return; // 地图导入：检测、说明书、计划、导入、取消、放弃
       if (p.startsWith("/api/toolbox/")) return toolboxHandler(state, req, res, p, m); // 工具箱：皮肤包 + .mrpack 整合包导出
+      // v3.3.0 阶段 3 到 6 各自新加的接口（文件末尾各阶段的分区）：认得的请求处理完回 true，不认得的回 false 往下走。
+      // 要改上面、下面已有的处理（比如隧道要认全局 frps），改动集中、尽量小（并行约定第四节）
+      if (await stage3Handler(state, req, res, p, m, seg, u)) return;
+      if (await stage4Handler(state, req, res, p, m, seg, u)) return;
+      if (await stage5Handler(state, req, res, p, m, seg, u)) return;
+      if (await stage6Handler(state, req, res, p, m, seg, u)) return;
       // 穿透平台账户（连平台一起删的 DELETE /api/tunnels/{id}/with-platform 也在这里，先于下面 /api/tunnels 的几条）
       if (p === "/api/accounts" || p.startsWith("/api/accounts/") || (seg[2] === "tunnels" && seg[4] === "with-platform")) return accountsHandler(state, req, res, p, m, seg, portOf);
       if (p === "/api/cores") return ok(res, CORES);
@@ -4213,6 +4229,46 @@ function start({ port = 0, ui = UI_DEFAULT, before = null } = {}) {
     });
   });
 }
+
+// ==================== 阶段 3：新建、导入、任务页 ====================
+// 这个阶段新加的接口、默认数据、测试开关都写在这一段里（并行约定第四节）。
+// stage3InitState 在 newState 末尾调，往 state 上挂这个阶段要的默认数据；
+// stage3MockState 收 /__mock/state 里 { stage3: {...} } 那一块；
+// stage3Handler 处理这个阶段新加的接口，处理了回 true。
+function stage3InitState(state, ui) {}
+function stage3MockState(state, b) {}
+async function stage3Handler(state, req, res, p, m, seg, u) { return false; }
+// ==================== 阶段 3 结束 ====================
+
+// ==================== 阶段 4：服务器详情页 ====================
+// 这个阶段新加的接口、默认数据、测试开关都写在这一段里（并行约定第四节）。
+// stage4InitState 在 newState 末尾调，往 state 上挂这个阶段要的默认数据；
+// stage4MockState 收 /__mock/state 里 { stage4: {...} } 那一块；
+// stage4Handler 处理这个阶段新加的接口，处理了回 true。
+function stage4InitState(state, ui) {}
+function stage4MockState(state, b) {}
+async function stage4Handler(state, req, res, p, m, seg, u) { return false; }
+// ==================== 阶段 4 结束 ====================
+
+// ==================== 阶段 5：全局设置、引导页、下载与更新 ====================
+// 这个阶段新加的接口、默认数据、测试开关都写在这一段里（并行约定第四节）。
+// stage5InitState 在 newState 末尾调，往 state 上挂这个阶段要的默认数据；
+// stage5MockState 收 /__mock/state 里 { stage5: {...} } 那一块；
+// stage5Handler 处理这个阶段新加的接口，处理了回 true。
+function stage5InitState(state, ui) {}
+function stage5MockState(state, b) {}
+async function stage5Handler(state, req, res, p, m, seg, u) { return false; }
+// ==================== 阶段 5 结束 ====================
+
+// ==================== 阶段 6：AI 助手面板、工具箱 ====================
+// 这个阶段新加的接口、默认数据、测试开关都写在这一段里（并行约定第四节）。
+// stage6InitState 在 newState 末尾调，往 state 上挂这个阶段要的默认数据；
+// stage6MockState 收 /__mock/state 里 { stage6: {...} } 那一块；
+// stage6Handler 处理这个阶段新加的接口，处理了回 true。
+function stage6InitState(state, ui) {}
+function stage6MockState(state, b) {}
+async function stage6Handler(state, req, res, p, m, seg, u) { return false; }
+// ==================== 阶段 6 结束 ====================
 
 module.exports = { start, newState, UI_DEFAULT, MOD_CATALOG, PLUGIN_CATALOG };
 
