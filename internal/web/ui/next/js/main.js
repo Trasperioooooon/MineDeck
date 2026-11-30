@@ -71,7 +71,9 @@ router.start({
 
     // ---- 阶段 5 结束 ----
     // ---- 阶段 6：AI 助手面板、工具箱 ----
-
+    ...(import("./shell/assistant.js").then(m => m.mountAssistant(shell), reportError), [
+      { path: "/toolbox/:tool?", page: () => import("./pages/toolbox/index.js") },
+    ]),
     // ---- 阶段 6 结束 ----
   ],
   // 旧地址对照表（前端结构第四节）：目标页有了才登记，其余的跟着各页加
@@ -87,7 +89,8 @@ router.start({
 
     // ---- 阶段 5 结束 ----
     // ---- 阶段 6 ----
-
+    { from: "/toolbox/skin-pack", to: "/toolbox/skin" },
+    { from: "/toolbox/mrpack-export", to: "/toolbox/mrpack" },
     // ---- 阶段 6 结束 ----
   ],
   fallback: "/",
