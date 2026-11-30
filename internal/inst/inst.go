@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -737,6 +738,13 @@ func computeSettingsUpdate(cur Settings, dir string, xmxMB, xmsMB int, consoleEn
 	var note string
 	if extraJVM != nil {
 		next.ExtraJVM, note = completeExtraJVM(next, dir, *extraJVM)
+		// B4-19：若用户未改动原 extraJvm（只改内存或编码），保留历史遗留参数不误拦；
+		// 一旦修改了 extraJvm 且含 -Xmx/-Xms/-XX:MaxHeapSize 等内存参数，拦截并提示在左侧设置内存。
+		if !slices.Equal(next.ExtraJVM, cur.ExtraJVM) {
+			if bad := findMemoryJVMArg(next.ExtraJVM); bad != "" {
+				return Settings{}, SettingsSaveResult{}, fmt.Errorf("JVM 参数无需填写 %s：请在左侧设置内存", bad)
+			}
+		}
 	}
 	tmp := Instance{Settings: next, Dir: dir}
 	return next, SettingsSaveResult{
@@ -899,6 +907,21 @@ func validateJVMArgs(args, keep []string) error {
 		}
 	}
 	return nil
+}
+
+// findMemoryJVMArg 检查自定义 JVM 参数中是否包含应由左侧内存分配管理的堆内存参数（B4-19）。
+func findMemoryJVMArg(args []string) string {
+	for _, raw := range args {
+		a := strings.TrimSpace(raw)
+		low := strings.ToLower(a)
+		if strings.HasPrefix(low, "-xmx") || strings.HasPrefix(low, "-xms") ||
+			strings.HasPrefix(low, "-xx:maxheapsize=") || low == "-xx:maxheapsize" ||
+			strings.HasPrefix(low, "-xx:initialheapsize=") || low == "-xx:initialheapsize" ||
+			strings.HasPrefix(low, "-xx:minheapsize=") || low == "-xx:minheapsize" {
+			return a
+		}
+	}
+	return ""
 }
 
 func validateName(name string) error {

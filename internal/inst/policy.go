@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"minedeck/internal/mcsrc"
 )
 
 // Schedule 定时任务：每天 At（HH:MM）执行一次，或者每隔 Every 分钟执行一次，两样只填一样
@@ -205,6 +207,25 @@ func (p PolicyPatch) Apply(cur Policies) (Policies, error) {
 	return out, nil
 }
 
+// ApplyForCore 与 Apply 相同，额外按服务器核心类型拦截不支持的任务（代理端没有存档，不支持新增或设置定时备份，B4-14）。
+// 不重查 cur.Schedules 存量项，避免代理端老数据挡住修改崩溃重启、增删其他任务或删除历史备份任务。
+func (p PolicyPatch) ApplyForCore(cur Policies, core mcsrc.Core) (Policies, error) {
+	if mcsrc.KindOf(core) == mcsrc.KindProxy {
+		hasBackup := func(list []Schedule) bool {
+			for _, s := range list {
+				if strings.TrimSpace(s.Type) == "backup" {
+					return true
+				}
+			}
+			return false
+		}
+		if (p.Schedules != nil && hasBackup(*p.Schedules)) || hasBackup(p.Add) {
+			return cur, fmt.Errorf("代理端没有存档，不支持定时备份")
+		}
+	}
+	return p.Apply(cur)
+}
+
 // PatchPolicies 改实例策略（见 PolicyPatch），返回改完以后的样子。读当前的、合并、存盘在 procMu 里一次做完：
 // 两个窗口差不多同时保存，后到的那次合在先到的那次存好的结果上。存盘失败时内存里的也不改。
 func (m *Manager) PatchPolicies(name string, p PolicyPatch) (Policies, error) {
@@ -212,8 +233,8 @@ func (m *Manager) PatchPolicies(name string, p PolicyPatch) (Policies, error) {
 	if err != nil {
 		return Policies{}, err
 	}
-	// 不看现状就能查出来的错（类型、时刻、命令为空）先报，和以前一样不必先去登记「保存实例设置」
-	if _, err := p.Apply(Policies{}); err != nil {
+	// 不看现状就能查出来的错（类型、时刻、命令为空、代理端定时备份）先报，和以前一样不必先去登记「保存实例设置」
+	if _, err := p.ApplyForCore(Policies{}, i.Core); err != nil {
 		return Policies{}, err
 	}
 	release, err := m.UseWorldInstance(i, "保存实例设置")
@@ -223,7 +244,7 @@ func (m *Manager) PatchPolicies(name string, p PolicyPatch) (Policies, error) {
 	defer release()
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
-	next, err := p.Apply(i.Policies)
+	next, err := p.ApplyForCore(i.Policies, i.Core)
 	if err != nil {
 		return Policies{}, err
 	}
@@ -424,6 +445,9 @@ func (m *Manager) schedTick(st *schedState, now time.Time) {
 			nth[id]++
 			key := fmt.Sprintf("%s#%d", id, nth[id])
 			if !dueAt(s, now) || st.fired[key] == stamp {
+				continue
+			}
+			if s.Type == "backup" && mcsrc.KindOf(i.Core) == mcsrc.KindProxy {
 				continue
 			}
 			st.fired[key] = stamp
