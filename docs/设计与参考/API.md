@@ -23,6 +23,7 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/app` | 版本、内存（`ramMb`/`availRamMb`）、实际监听端口 `port`、`serversRoot`/`backupsRoot`、`autoStart`（开机自启真值，查注册表）、`config`、本机 IP；`lanSet`（是否已设访问密码）、`cfKeySet`（是否已设 CurseForge API Key）、`cfKeyBroken`（已存的 Key 解不开，多半是换了电脑或 Windows 用户，需要重填）；`lanActive`：这次启动是否已经监听在局域网上（打开「手机远程管理」后要重启程序才为真；关掉即时生效）；`local`：请求是不是来自本机（不是本机时 `config.webhookUrl` 是遮掉的，见下方配置键）；`updateChannel`：生效的更新渠道 `stable` 或 `latest`（`config.updateChannel` 为空、没选过时按正在用的版本定，见下方配置键）；`scheduledBackupKeep`：生效的定时备份保留份数（`config.scheduledBackupKeep` 没设过时 config 里没有这一项，按 24 和 `backupKeep` 里大的算，见下方配置键）；`startupUpdate`（可选）：启动时后台检查（`checkUpdateOnStart`）发现有新版本时暂存在内存里的 `{tag, notes?, sizeBytes?, prerelease?, channel}` |
+| GET | `/api/memcap?inst=` | 当前可分配内存硬上限（操作 `app.memcap`，只读不记日志）：`{capMb, ramMb, availMb, selfMb?, availUnknown?}`。`capMb` 为当前可用物理内存按 512 MB 向下取整（最少 512）；传 `inst` 且该服务器正在运行时，先将其进程自身占用的物理内存（`selfMb`）加回可用内存再算（不超过 `ramMb`）；读不到系统可用内存时 `availUnknown` 为 true，按 `max(512, ramMb - 2048)` 兜底。新建、导入、接管以及修改 `xmxMb` 超过 `capMb` 返回 400；已有超上限实例仅修改其他参数（未改 `xmxMb`）时放行 |
 | PUT | `/api/config` | 局部更新配置（见下方「配置键」；仅传要改的键） |
 | POST | `/api/pickdir` | 弹系统文件夹选择框，返回 `{path}`（取消为空）。对话框关掉之前请求不返回；已经开着一个时再调返回 409；对话框打不开时返回 500（原因在日志里）。**仅本机** |
 | POST | `/api/openpath` | 在资源管理器打开 `{path}` 目录。**仅本机** |

@@ -168,6 +168,9 @@ func (c *cat) instanceOps() {
 			if err != nil {
 				return nil, err
 			}
+			if _, err := c.defaultOrCheckMem(req.XmxMB); err != nil {
+				return nil, err
+			}
 			taken := "未占用"
 			if _, err := c.Mgr.Get(strings.TrimSpace(req.Name)); err == nil {
 				taken = "已占用"
@@ -180,6 +183,11 @@ func (c *cat) instanceOps() {
 			if err != nil {
 				return nil, err
 			}
+			xmx, err := c.defaultOrCheckMem(req.XmxMB)
+			if err != nil {
+				return nil, err
+			}
+			req.XmxMB = xmx
 			if !caller.Local || caller.Source.AI() {
 				req.Root = "" // 远程 / 局域网请求和 AI 都不得指定主机任意路径，强制落到默认根，防越界写入
 			}
@@ -229,6 +237,10 @@ func (c *cat) instanceOps() {
 			if filepath.Dir(filepath.Clean(p.File)) != filepath.Join(app.CacheDir, "import") {
 				return nil, fmt.Errorf("整合包文件不在上传文件夹里")
 			}
+			xmx, err := c.defaultOrCheckMem(p.CreateReq.XmxMB)
+			if err != nil {
+				return nil, err
+			}
 			pack, err := modpack.Parse(p.File)
 			if err != nil {
 				os.Remove(p.File)
@@ -240,6 +252,7 @@ func (c *cat) instanceOps() {
 				}
 			}
 			req := p.CreateReq
+			req.XmxMB = xmx
 			if !caller.Local {
 				// 同 instance.create：远程 / 局域网请求不得指定主机任意路径（存放根、本地来源目录）
 				req.Root, req.LocalSource = "", ""
@@ -598,6 +611,11 @@ func (c *cat) instanceOps() {
 				return nil, err
 			}
 			xmx, xms, enc := i.MemSnapshot()
+			if p.XmxMB > 0 && p.XmxMB != xmx {
+				if err := c.checkMemCap(p.Inst, p.XmxMB); err != nil {
+					return nil, err
+				}
+			}
 			jvm := i.ExtraJVMSnapshot()
 			prev, err := i.PreviewSettings(p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM)
 			if err != nil {
@@ -623,6 +641,16 @@ func (c *cat) instanceOps() {
 			p, err := bind[settingsArgs](a)
 			if err != nil {
 				return nil, err
+			}
+			i, err := c.get(p.Inst)
+			if err != nil {
+				return nil, err
+			}
+			curXmx, _, _ := i.MemSnapshot()
+			if p.XmxMB > 0 && p.XmxMB != curXmx {
+				if err := c.checkMemCap(p.Inst, p.XmxMB); err != nil {
+					return nil, err
+				}
 			}
 			res, err := c.Mgr.UpdateSettingsWithResult(p.Inst, p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM)
 			if err != nil {
@@ -650,6 +678,12 @@ func (c *cat) instanceOps() {
 			i, err := c.get(p.Inst)
 			if err != nil {
 				return nil, err
+			}
+			curXmx, _, _ := i.MemSnapshot()
+			if p.XmxMB > 0 && p.XmxMB != curXmx {
+				if err := c.checkMemCap(p.Inst, p.XmxMB); err != nil {
+					return nil, err
+				}
 			}
 			res, err := i.PreviewSettings(p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM)
 			if err != nil {
@@ -887,6 +921,11 @@ func (c *cat) adoptOps() {
 			if err != nil {
 				return nil, err
 			}
+			xmx, err := c.defaultOrCheckMem(req.XmxMB)
+			if err != nil {
+				return nil, err
+			}
+			req.XmxMB = xmx
 			if req.JavaPath != "" { // 只认已知的 Java，不能借这里让程序去执行任意一个 exe
 				jp, ok := knownJava(req.JavaMajor, req.JavaPath)
 				if !ok {

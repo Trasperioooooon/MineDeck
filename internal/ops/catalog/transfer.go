@@ -124,8 +124,23 @@ func (c *cat) transferOps() {
 			if err != nil {
 				return nil, err
 			}
+			xmx := p.XmxMB
+			if xmx > 0 {
+				if err := c.checkMemCap("", xmx); err != nil {
+					return nil, err
+				}
+			} else {
+				capMb := c.memCapFor("").CapMB
+				want := sum.XmxMB
+				if want < 512 {
+					want = 2048
+				}
+				if want > capMb {
+					xmx = capMb
+				}
+			}
 			id, err := transfer.ImportAsync(c.Mgr, p.File, transfer.ImportReq{
-				Name: p.Name, XmxMB: p.XmxMB, Port: p.Port, EULA: p.EULA, Root: root, JavaMajor: p.JavaMajor,
+				Name: p.Name, XmxMB: xmx, Port: p.Port, EULA: p.EULA, Root: root, JavaMajor: p.JavaMajor,
 			})
 			if err != nil {
 				return nil, err
