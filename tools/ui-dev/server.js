@@ -3427,6 +3427,14 @@ function handler(state, ui, portOf) {
         const hasSession = cookie.split(";").some(c => c.trim() === "amh_session=mock-session");
         if (tok !== "mock" && qTok !== "mock" && !hasSession) return err(res, 401, "需要登录");
       }
+      // v3.3.0 阶段 3 到 6 各自新加的接口（文件末尾各阶段的分区）：排在所有已有的分发前面（下面有整段前缀的，
+      // 比如 /api/ai/ 整段交给 aiHandler，排在它后面就走不到），认得的请求处理完回 true，不认得的回 false 往下走。
+      // 只认自己新加的路径；要改已有接口的行为（比如 /api/app 加全局 frps、隧道认「用设置里的」），去改下面那个处理，
+      // 改动集中、尽量小；已有接口先查的那几道（tunnels.json 读不出来之类）新接口要的话自己调（并行约定第四节）
+      if (await stage3Handler(state, req, res, p, m, seg, u)) return;
+      if (await stage4Handler(state, req, res, p, m, seg, u)) return;
+      if (await stage5Handler(state, req, res, p, m, seg, u)) return;
+      if (await stage6Handler(state, req, res, p, m, seg, u)) return;
       if (p === "/api/app") return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), base: "D:\\MineDeck", ramMb: 16384, availRamMb: 9216, port: portOf(), serversRoot: state.config.serversDir || "D:\\MineDeck\\servers", backupsRoot: state.config.backupsDir || "D:\\MineDeck\\backups", config: publicCfg(state), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, autoStart: state.autoStart, ips: ["172.22.48.1", "192.168.1.23", "10.0.0.5"] });
       if (p === "/api/bg") return ok(res, { images: [] });
       if (p === "/api/ops/log") {
@@ -3442,12 +3450,6 @@ function handler(state, ui, portOf) {
       if (p.startsWith("/api/modcart")) return modcartHandler(state, req, res, p, m, u); // 自选模组 + 购物车（草稿车与各实例的车分开存）
       if (p.startsWith("/api/world/") && await worldHandler(state, req, res, p, m)) return; // 地图导入：检测、说明书、计划、导入、取消、放弃
       if (p.startsWith("/api/toolbox/")) return toolboxHandler(state, req, res, p, m); // 工具箱：皮肤包 + .mrpack 整合包导出
-      // v3.3.0 阶段 3 到 6 各自新加的接口（文件末尾各阶段的分区）：认得的请求处理完回 true，不认得的回 false 往下走。
-      // 要改上面、下面已有的处理（比如隧道要认全局 frps），改动集中、尽量小（并行约定第四节）
-      if (await stage3Handler(state, req, res, p, m, seg, u)) return;
-      if (await stage4Handler(state, req, res, p, m, seg, u)) return;
-      if (await stage5Handler(state, req, res, p, m, seg, u)) return;
-      if (await stage6Handler(state, req, res, p, m, seg, u)) return;
       // 穿透平台账户（连平台一起删的 DELETE /api/tunnels/{id}/with-platform 也在这里，先于下面 /api/tunnels 的几条）
       if (p === "/api/accounts" || p.startsWith("/api/accounts/") || (seg[2] === "tunnels" && seg[4] === "with-platform")) return accountsHandler(state, req, res, p, m, seg, portOf);
       if (p === "/api/cores") return ok(res, CORES);
