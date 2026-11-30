@@ -162,6 +162,8 @@ function checkMockFormPort(state, rawPort) {
 }
 
 function newState(ui) {
+  const now = Date.now();
+  const isoAgo = sec => new Date(now - sec * 1000).toISOString();
   const state = {
     config: { source: "auto", onboarded: true, tosAccepted: true, backupKeep: 10, listenLan: false, webhookUrl: "", updateRepo: "Trasperioooooon/MineDeck", checkUpdateOnStart: true, minimizeToTray: true, chromeColor: "" },
     autoStart: false,
@@ -173,15 +175,17 @@ function newState(ui) {
     heldReqs: [], // 界面测试：当前被 holdReq 扣住的请求 [{ id, method, path, body }]
     lanSet: false, // 是否已设局域网访问密码（同 web：密码只写不读，/api/app 只给 lanSet）
     lanActive: false, // 这次「启动」是否已监听在局域网上：改 listenLan 不变（真机要重启），/__mock/state 的 listenLan 模拟重启后
+    requireLogin: false, // true 时模拟局域网登录拦截：除 /api/login 外，无有效 X-Token 或会话 Cookie 的 /api/* 回 401
+    lanPassword: "123456", // 局域网登录仿真校验密码（POST /api/login）
     cfKey: "", // 同 web：CurseForge API Key 只写不读，不放进 config，/api/app 只给 cfKeySet
     cfKeyBroken: false,
     local: true, // false 模拟从局域网打开：/api/app 的 local 为 false，config 里的 Webhook 地址是遮掉的（同 ops/catalog 的 publicConfig）
     instances: [
-      { name: "生存服 · 朋友", core: "paper", kind: "game", mc: "1.21.4", build: "232", javaMajor: 21, xmxMb: 4096, xmsMb: 0, port: 25565, status: "running", motd: "§a生存服 §7· §e一起来玩！", dir: "D:\\MineDeck\\servers\\server-20261020-2130", createdAt: "2026-10-20T21:30:00+08:00", consoleEncoding: "auto", onlineCount: 3, uptimeSec: 7980, maxPlayers: 20, extraJvm: [] },
-      { name: "机械动力整合包", core: "forge", kind: "game", mc: "1.20.1", build: "47.3.0", javaMajor: 17, xmxMb: 8192, xmsMb: 0, port: 25566, status: "stopped", motd: "§6Create 机械动力 §f整合包", dir: "D:\\MineDeck\\servers\\create-pack", createdAt: "2026-10-18T10:00:00+08:00", consoleEncoding: "gbk", onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: ["-XX:+UseG1GC"], importPending: 3 },
-      { name: "原版快照测试", core: "vanilla", kind: "game", mc: "26.2", build: "", javaMajor: 25, xmxMb: 2048, xmsMb: 0, port: 25567, status: "starting", motd: "A Minecraft Server", dir: "D:\\MineDeck\\servers\\vanilla-test", createdAt: "2026-10-25T09:00:00+08:00", consoleEncoding: "auto", onlineCount: 0, uptimeSec: 12, maxPlayers: 20, extraJvm: [],
+      { name: "生存服 · 朋友", core: "paper", kind: "game", mc: "1.21.4", build: "232", javaMajor: 21, xmxMb: 4096, xmsMb: 0, port: 25565, status: "running", motd: "§a生存服 §7· §e一起来玩！", dir: "D:\\MineDeck\\servers\\server-20261020-2130", createdAt: "2026-10-20T21:30:00+08:00", consoleEncoding: "auto", onlineCount: 3, uptimeSec: 7980, lastStartedAt: isoAgo(7980), totalUptimeSec: 460800, maxPlayers: 20, extraJvm: [] },
+      { name: "机械动力整合包", core: "forge", kind: "game", mc: "1.20.1", build: "47.3.0", javaMajor: 17, xmxMb: 8192, xmsMb: 0, port: 25566, status: "stopped", motd: "§6Create 机械动力 §f整合包", dir: "D:\\MineDeck\\servers\\create-pack", createdAt: "2026-10-18T10:00:00+08:00", consoleEncoding: "gbk", onlineCount: 0, uptimeSec: 0, lastStartedAt: isoAgo(26 * 3600), totalUptimeSec: 129600, maxPlayers: 20, extraJvm: ["-XX:+UseG1GC"], importPending: 3 },
+      { name: "原版快照测试", core: "vanilla", kind: "game", mc: "26.2", build: "", javaMajor: 25, xmxMb: 2048, xmsMb: 0, port: 25567, status: "starting", motd: "A Minecraft Server", dir: "D:\\MineDeck\\servers\\vanilla-test", createdAt: "2026-10-25T09:00:00+08:00", consoleEncoding: "auto", onlineCount: 0, uptimeSec: 12, lastStartedAt: isoAgo(12), totalUptimeSec: 10800, maxPlayers: 20, extraJvm: [],
         gamerules: { pvp: "true", "allow-nether": "true", "enable-command-block": "true", "spawn-monsters": "true" } },
-      { name: "群组代理", core: "velocity", kind: "proxy", mc: "3.4.0", build: "450", javaMajor: 21, xmxMb: 1024, xmsMb: 0, port: 25577, status: "stopped", motd: "", dir: "D:\\MineDeck\\servers\\velocity", createdAt: "2026-10-10T09:00:00+08:00", consoleEncoding: "auto", onlineCount: 0, uptimeSec: 0, maxPlayers: 0, extraJvm: [] },
+      { name: "群组代理", core: "velocity", kind: "proxy", mc: "3.4.0", build: "450", javaMajor: 21, xmxMb: 1024, xmsMb: 0, port: 25577, status: "stopped", motd: "", dir: "D:\\MineDeck\\servers\\velocity", createdAt: "2026-10-10T09:00:00+08:00", consoleEncoding: "auto", onlineCount: 0, uptimeSec: 0, lastStartedAt: isoAgo(35 * 86400), totalUptimeSec: 7200, maxPlayers: 0, extraJvm: [] },
     ],
     tunnels: [
       { id: "t1", name: "朋友联机", provider: "openfrp", proxyId: "246810", running: true, boundInstance: "生存服 · 朋友", autoStart: true, publicAddr: "cn-sz-bgp-1.openfrp.top:23456", hasCredential: true },
@@ -3124,6 +3128,8 @@ function handler(state, ui, portOf) {
     // ---- 仿真控制端点：测试与截图脚本切换场景用，POST 的 JSON 可含 ----
     //   empty: true 时服务器列表为空；onboarded: false 时弹首启引导；listenLan: 远程访问开关，且当作已重启生效（开启后设置页显示二维码，并视为已设密码）
     //   lanSet: 是否已设局域网访问密码；lanActive: 单独改「这次启动是否已监听在局域网上」（模拟改了开关还没重启）
+    //   requireLogin: true 时对 /api/*（除 /api/login 外）校验 X-Token="mock" 或 Cookie 含 amh_session=mock-session，未通过回 401；
+    //   lanPassword: 局域网登录仿真密码（默认 "123456"，POST /api/login 校验并下发会话 Cookie）
     //   taskStage: 部署任务进行到第几步（0–4，4 = 完成），"error" = 第 2 步失败
     //   taskList: 后台任务快照数组；同时覆盖对应任务详情里的字段，模拟并行任务及离开期间完成的任务。
     //     数组按建的先后排，GET /api/tasks 新建的在前、每项是列表摘要（见 taskSummary）。
@@ -3263,6 +3269,8 @@ function handler(state, ui, portOf) {
       if ("listenLan" in b) { state.config.listenLan = state.lanActive = !!b.listenLan; if (b.listenLan) state.lanSet = true; }
       if ("lanSet" in b) state.lanSet = !!b.lanSet;
       if ("lanActive" in b) state.lanActive = !!b.lanActive;
+      if ("requireLogin" in b) state.requireLogin = !!b.requireLogin;
+      if ("lanPassword" in b) state.lanPassword = String(b.lanPassword ?? "");
       // 模拟老版本实例：保存 / 预览 JVM 参数时后端强制补回 log4shell 缓解参数（同 inst.UpdateSettingsWithResult / PreviewSettings）
       if (b.legacy) {
         const i = state.instances.find(x => x.name === b.legacy.name);
@@ -3303,7 +3311,7 @@ function handler(state, ui, portOf) {
       if (b.world) worldMockState(state, b.world); // 地图导入
       if (b.toolbox) toolboxMockState(state, b.toolbox); // 工具箱
       if (b.accounts) accountsMockState(state, b.accounts); // 穿透平台账户
-      if (b.status) for (const [n, st] of Object.entries(b.status)) { const i = state.instances.find(x => x.name === n); if (i) { i.status = st; i.uptimeSec = st === "stopped" ? 0 : st === "starting" ? 9 : Math.max(i.uptimeSec, 7980); i.onlineCount = st === "running" ? (i.onlineCount || 3) : 0; } }
+      if (b.status) for (const [n, st] of Object.entries(b.status)) { const i = state.instances.find(x => x.name === n); if (i) { i.status = st; i.uptimeSec = st === "stopped" ? 0 : st === "starting" ? 9 : Math.max(i.uptimeSec, 7980); i.onlineCount = st === "running" ? (i.onlineCount || 3) : 0; if (st === "running" || st === "starting") i.lastStartedAt = new Date().toISOString(); } }
       return ok(res, state);
     }
     // ---- 静态 ----
@@ -3331,7 +3339,7 @@ function handler(state, ui, portOf) {
         fp = index;
       } else if (p.endsWith("/")) return moved("../" + path.posix.basename(p));
       const type = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
-        ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" }[path.extname(fp)] || "application/octet-stream";
+        ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" }[path.extname(fp)] || "application/octet-stream";
       res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" });
       return res.end(fs.readFileSync(fp));
     }
@@ -3363,6 +3371,19 @@ function handler(state, ui, portOf) {
           await gate;
           clearTimeout(timer);
         }
+      }
+      if (p === "/api/login" && m === "POST") {
+        const b = await readBody(req);
+        if (b.password !== state.lanPassword) return err(res, 401, "密码错误");
+        res.setHeader("Set-Cookie", "amh_session=mock-session; Path=/; HttpOnly");
+        return ok(res, "ok");
+      }
+      if (state.requireLogin && p.startsWith("/api/") && p !== "/api/login") {
+        const tok = String(req.headers["x-token"] || "");
+        const qTok = u.searchParams.get("token") || "";
+        const cookie = String(req.headers.cookie || "");
+        const hasSession = cookie.split(";").some(c => c.trim() === "amh_session=mock-session");
+        if (tok !== "mock" && qTok !== "mock" && !hasSession) return err(res, 401, "需要登录");
       }
       if (p === "/api/app") return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), base: "D:\\MineDeck", ramMb: 16384, availRamMb: 9216, port: portOf(), serversRoot: state.config.serversDir || "D:\\MineDeck\\servers", backupsRoot: state.config.backupsDir || "D:\\MineDeck\\backups", config: publicCfg(state), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, autoStart: state.autoStart, ips: ["172.22.48.1", "192.168.1.23", "10.0.0.5"] });
       if (p === "/api/bg") return ok(res, { images: [] });
@@ -3986,6 +4007,7 @@ function handler(state, ui, portOf) {
           }
           if (i.startFail) { i.lastStartError = i.startFail; if (i.startPortBusyFail) i.startPortBusy = i.startPortBusyFail; else delete i.startPortBusy; return err(res, 400, i.startFail); }
           delete i.lastStartError; delete i.startPortBusy;
+          i.lastStartedAt = new Date().toISOString();
           return ok(res, "ok");
         }
         if (sub === "console") return sse(res, i.status === "stopped" ? ["[MineDeck] 服务器未运行，点击「启动」开服", ...(i.lastStartError ? ["[MineDeck] 没能启动：" + i.lastStartError] : [])] : CONSOLE);

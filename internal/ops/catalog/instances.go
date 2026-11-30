@@ -37,6 +37,8 @@ type instSummary struct {
 	ConsoleEncoding string   `json:"consoleEncoding"`
 	OnlineCount     int      `json:"onlineCount"`
 	UptimeSec       int      `json:"uptimeSec"`
+	LastStartedAt   string   `json:"lastStartedAt,omitempty"`
+	TotalUptimeSec  int64    `json:"totalUptimeSec,omitempty"`
 	MaxPlayers      int      `json:"maxPlayers"`
 	ExtraJVM        []string `json:"extraJvm"`
 	// ConnectPort 朋友在游戏里连这台服务器用的端口（界面上的「连接地址」）：游戏服务器同 port；
@@ -89,6 +91,7 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 	} else {
 		importPending = i.ImportPendingCount()
 	}
+	lastStartedAt, totalUptimeSec := i.PlayStats()
 	return instSummary{
 		Name: i.Name, Core: string(i.Core), Kind: string(mcsrc.KindOf(i.Core)),
 		MC: i.MC, Build: i.Build,
@@ -96,7 +99,7 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 		Port: i.Port(), Status: i.Status(), MOTD: motd, Dir: i.Dir,
 		CreatedAt:       i.CreatedAt.Format("2006-01-02 15:04"),
 		ConsoleEncoding: enc,
-		OnlineCount:     i.OnlineCount(), UptimeSec: i.UptimeSec(), MaxPlayers: maxP,
+		OnlineCount:     i.OnlineCount(), UptimeSec: i.UptimeSec(), LastStartedAt: lastStartedAt, TotalUptimeSec: totalUptimeSec, MaxPlayers: maxP,
 		ExtraJVM:    i.ExtraJVMSnapshot(),
 		ConnectPort: i.ConnectPort(), LastStartError: i.LastStartError(), StartPortBusy: i.LastStartPortBusy(), MineDeckFiles: i.MineDeckFiles(),
 		JavaMissing: i.JavaMissing(), BackupDir: i.BackupDir(), WorldFrom: i.WorldFromSnapshot(),

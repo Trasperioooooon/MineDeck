@@ -7,7 +7,7 @@ import { env, SHARED } from "../core/env.js";
 import * as host from "../core/host.js";
 import { icon } from "../lib/icons.js";
 
-export function mountTitlebar(bar) {
+export function mountTitlebar(bar, { beforeClose } = {}) {
   // 应用图标是逐尺寸画的像素画：按显示缩放取最接近的一张，最近邻放大（同旧界面）。不让拖（浏览器里按住会拖出图片的残影）
   const img = name => SHARED + "img/" + name;
   bar.append(h("img", {
@@ -38,12 +38,32 @@ export function mountTitlebar(bar) {
       } while (again);
     } catch (e) { reportError(e); } finally { asking = false; }
   };
+  let closing = false;
+  const onClose = () => {
+    if (closing) return;
+    if (typeof beforeClose !== "function") {
+      host.winClose();
+      return;
+    }
+    let res;
+    try { res = beforeClose(); } catch (e) { reportError(e); return; }
+    if (res === false) return;
+    if (res && typeof res.then === "function") {
+      closing = true;
+      res.then(
+        ok => { closing = false; if (ok !== false) host.winClose(); },
+        e => { closing = false; reportError(e); },
+      );
+      return;
+    }
+    host.winClose();
+  };
   bar.append(
     h("span", { class: "tb-sp" }),
     h("div", { class: "tb-win" },
       key("tb-min", "最小化", "winMin", () => { host.winMin(); }),
       max,
-      key("tb-close", "关闭", "winClose", () => { host.winClose(); })),
+      key("tb-close", "关闭", "winClose", onClose)),
   );
   // 最大化、还原以后（点了键、双击了标题栏、Win+↑ 这类系统操作）窗口大小会变，跟着换图标
   addEventListener("resize", paintMax);

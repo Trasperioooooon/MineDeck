@@ -149,6 +149,10 @@ func (m *Manager) startInstance(i *Instance) error {
 	i.userStop = false
 	i.killing = false
 	i.startedAt = time.Now()
+	i.LastStartedAt = i.startedAt
+	if err := m.saveInstance(i); err != nil {
+		i.Console.Append("[MineDeck] 没能把启动时间记进 instance.json：" + err.Error())
+	}
 	i.runGen++
 	gen := i.runGen // 本次运行的代号：崩溃重启只在无更新的运行发生时才生效
 	i.clearOnline()
@@ -200,8 +204,16 @@ func (m *Manager) startInstance(i *Instance) error {
 		default:
 			i.lastExit = "crash"
 		}
+		if !i.startedAt.IsZero() {
+			if sec := int64(time.Since(i.startedAt).Seconds()); sec > 0 {
+				i.TotalUptimeSec += sec
+			}
+		}
 		i.state = "stopped"
 		i.proc = nil
+		if saveErr := m.saveInstance(i); saveErr != nil {
+			i.Console.Append("[MineDeck] 没能把累计运行时长记进 instance.json：" + saveErr.Error())
+		}
 		i.procMu.Unlock()
 		i.clearOnline()
 		switch {

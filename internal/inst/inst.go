@@ -45,6 +45,9 @@ type Settings struct {
 	Adopted bool `json:"adopted,omitempty"`
 	// WorldFrom 现在的世界是从哪份备份还原来的，见 WorldFrom；没还原过、或者还原以后换过地图时没有
 	WorldFrom *WorldFrom `json:"worldFrom,omitempty"`
+	// LastStartedAt 上次成功启动的时间（没启动过时为零值，写盘省略）；TotalUptimeSec 历史累计运行时长（秒）
+	LastStartedAt  time.Time `json:"lastStartedAt,omitzero"`
+	TotalUptimeSec int64     `json:"totalUptimeSec,omitempty"`
 }
 
 // WorldFrom 现在的世界是从哪份备份还原来的（可用性走查 R11）：详情页「世界与备份」页顶据此写「当前世界：从 某某时间 的备份还原」。
@@ -831,6 +834,22 @@ func (i *Instance) UptimeSec() int {
 		return int(time.Since(i.startedAt).Seconds())
 	}
 	return 0
+}
+
+// PlayStats 返回上次启动时间（RFC3339，从未启动过为空串）和累计运行时长（秒；非 stopped 时加上本次已经过的秒数）。
+func (i *Instance) PlayStats() (lastStartedAt string, totalUptimeSec int64) {
+	i.procMu.Lock()
+	defer i.procMu.Unlock()
+	if !i.LastStartedAt.IsZero() {
+		lastStartedAt = i.LastStartedAt.Format(time.RFC3339)
+	}
+	totalUptimeSec = i.TotalUptimeSec
+	if i.state != "" && i.state != "stopped" && !i.startedAt.IsZero() {
+		if sec := int64(time.Since(i.startedAt).Seconds()); sec > 0 {
+			totalUptimeSec += sec
+		}
+	}
+	return lastStartedAt, totalUptimeSec
 }
 
 // ExtraJVMSnapshot 加锁快照自定义 JVM 参数（供 API 读取）。
