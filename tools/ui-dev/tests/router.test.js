@@ -1,0 +1,473 @@
+// 路由和页面的生命周期（js/core/router.js）。
+// 产品代码里不加只有测试才走的分支：测试用 Playwright 的 route 在 /next/ 下托管一张夹具页（router-harness.html）和几个夹具页面，
+// 夹具页照 main.js 的写法直接引真的 js/core/router.js 另起一个路由，自己登记路由表、旧地址和「离开前拦」的回调。
+// 这些夹具只在浏览器里出现，不落进仓库的 internal/web/ui。
+"use strict";
+
+const HARNESS = `<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-theme-pref="dark" data-scheme="craft" data-accent="auto">
+<head><meta charset="utf-8"><title>路由夹具</title>
+<link rel="stylesheet" href="../themes.css"><link rel="stylesheet" href="styles/tokens.css"><link rel="stylesheet" href="styles/base.css"><link rel="stylesheet" href="styles/shell.css">
+</head><body>
+<main class="pages" id="pages"></main>
+<nav><a id="to-a" href="#/a">A</a> <a id="to-b" href="#/b">B</a> <a id="to-old" href="#/old">旧</a> <a id="to-c2" href="#/c/2">C2</a></nav>
+<script type="module">
+import { configure } from "./js/core/api.js";
+import * as router from "./js/core/router.js";
+const T = window.T = {
+  asks: [], answer: "cancel", askWait: null, failedAfterLeave: [], pages: {}, prevA: null,
+  go: router.go, current: router.current, confirmLeave: router.confirmLeave,
+};
+configure({ failedAfterLeave: e => T.failedAfterLeave.push({ name: e.name, status: e.status, raw: e.raw }) });
+router.start({
+  el: document.getElementById("pages"),
+  routes: [
+    { path: "/a", page: () => import("./fixture/a.js") },
+    { path: "/b", page: () => import("./fixture/b.js") },
+    { path: "/c/:x", page: () => import("./fixture/c.js") },
+  ],
+  aliases: [{ from: "/old", to: "/a" }, { from: "/c-old/:x", to: p => "/c/" + p.x }],
+  fallback: "/b",
+  shell: { tag: "外壳" },
+  ask: async ({ count }) => {
+    T.asks.push(count);
+    if (T.askWait) await T.askWait;
+    return T.answer;
+  },
+});
+</script></body></html>`;
+
+// A：请求、等待、轮询、定时器、外面的事件、离开前拦都挂上；样式表经 styles 声明
+const PAGE_A = `export const styles = ["fixture/a.css"];
+let n = 0;
+export function mount(ctx) {
+  window.T.prevA = window.T.pages.a || null;
+  const s = window.T.pages.a = {
+    id: ++n, styled: getComputedStyle(ctx.el).getPropertyValue("--fx-a").trim(), shell: ctx.shell.tag,
+    get: [], put: [], waited: "", polls: 0, timer: false, pings: 0,
+    dirty: 0, saveOK: true, saveThrow: false, saved: 0, discarded: 0, unmounted: false,
+    runThrow: () => ctx.run(() => { throw new Error("普通错误"); }),
+    putBad: () => ctx.run(async () => { await ctx.api.put("/api/config", { chromeColor: "not-hex" }); }),
+    armTimer: ms => { ctx.timer(() => { s.timer = true; }, ms); },
+    loopWaitGet: async count => {
+      for (let i = 0; i < count; i++) {
+        await ctx.wait(Promise.resolve(i));
+        await ctx.api.get("/api/cores");
+      }
+    },
+  };
+  ctx.el.textContent = "A" + s.id;
+  ctx.run(async () => { try { await ctx.api.get("/api/instances"); s.get.push("ok"); } catch (e) { s.get.push(e.name); throw e; } });
+  ctx.run(async () => { try { await ctx.api.put("/api/config", { chromeColor: "#112233" }); s.put.push("ok"); } catch (e) { s.put.push(e.name); throw e; } });
+  ctx.run(async () => { try { await ctx.wait(new Promise(r => setTimeout(r, 4000))); s.waited = "ok"; } catch (e) { s.waited = e.name; throw e; } });
+  ctx.poll(() => { s.polls++; }, 30);
+  ctx.on(window, "fx-ping", () => { s.pings++; });
+  ctx.guard({
+    dirty: () => s.dirty,
+    save: async () => {
+      s.saved++;
+      if (s.saveThrow) throw new Error("保存炸了");
+      if (s.saveOK) s.dirty = 0;
+      return s.saveOK;
+    },
+    discard: () => { s.discarded++; s.dirty = 0; },
+  });
+  return { unmount() { s.unmounted = true; } };
+}`;
+
+// B：页里有一个回 A 的链接（测键盘换页），也挂 guard（测后退取消保住历史）
+const PAGE_B = `let n = 0;
+export function mount(ctx) {
+  const s = window.T.pages.b = { id: ++n, dirty: 0, polls: 0, unmounted: false };
+  ctx.el.textContent = "B" + s.id;
+  ctx.poll(() => { s.polls++; }, 30);
+  ctx.guard({ dirty: () => s.dirty, save: () => { s.dirty = 0; return true; }, discard: () => { s.dirty = 0; } });
+  const a = document.createElement("a");
+  a.id = "b-to-a"; a.href = "#/a"; a.setAttribute("aria-label", "去 A");
+  ctx.el.append(a);
+  return { unmount() { s.unmounted = true; } };
+}`;
+
+// C：参数变了走 update，换掉的那一块用 ctx.child() 单开一个生命周期；子块读取 ctx.params 确认跟着 update 变
+const PAGE_C = `let n = 0;
+export function mount(ctx) {
+  const s = window.T.pages.c = { id: ++n, updates: [], kid: [], kidPolls: {}, kidParams: [], pagePolls: 0, param: ctx.params.x };
+  ctx.poll(() => { s.pagePolls++; }, 30);
+  let kid = null;
+  const show = x => {
+    if (kid) kid.end();
+    const k = kid = ctx.child();
+    s.param = ctx.params.x;
+    s.kidParams.push(k.params.x);
+    s.kidPolls[x] = 0;
+    k.run(async () => { try { await k.api.get("/api/tunnels"); s.kid.push(x + ":ok"); } catch (e) { s.kid.push(x + ":" + e.name); throw e; } });
+    k.poll(() => { s.kidPolls[x]++; }, 30);
+    ctx.el.textContent = "C" + x;
+  };
+  show(ctx.params.x);
+  return { update(p, o) { s.updates.push(p.x + (o.again ? "!" : "")); show(p.x); } };
+}`;
+
+async function harness(t, hash, extraSetup) {
+  const page = await t.open(hash, {
+    path: "/next/router-harness.html",
+    setup: async ctx => {
+      await ctx.route("**/next/router-harness.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+      const js = { "a.js": PAGE_A, "b.js": PAGE_B, "c.js": PAGE_C };
+      await ctx.route("**/next/fixture/*.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: js[r.request().url().split("/").pop()] || "" }));
+      await ctx.route("**/next/styles/fixture/a.css", r => r.fulfill({ contentType: "text/css; charset=utf-8", body: ".pg { --fx-a: 1; }" }));
+      if (extraSetup) await extraSetup(ctx);
+    },
+  });
+  await page.waitForFunction(() => window.T && window.T.current());
+  return page;
+}
+
+const at = page => page.evaluate(() => [location.hash, document.querySelector("#pages > .pg:last-child").textContent]);
+const pageA = page => page.evaluate(() => window.T.pages.a);
+
+module.exports = {
+  "离开以后：读、写、等待抛「已离开」，读断网、写不断网且真的写到后端；离开后失败的写走回调；ctx.run 只吞「已离开」": async t => {
+    t.allowErrors = true; // 下面刻意发一个回 400 的 PUT 测 failedAfterLeave，浏览器会在控制台记一条 HTTP 400；末尾仍断言没有别的报错
+    await t.startMock();
+    await t.state({ holdReq: ["GET /api/instances", { method: "PUT", path: "/api/config", once: false }] });
+    const page = await harness(t, "#/a");
+    const failed = [], done = [];
+    page.on("requestfailed", r => failed.push(r.method() + " " + new URL(r.url()).pathname));
+    page.on("requestfinished", r => done.push(r.method() + " " + new URL(r.url()).pathname));
+    await t.until(() => t.mock.state.heldReqs.length === 2, () => "两个请求被扣住，实际 " + t.mock.state.heldReqs.length);
+    // 再发一个会 400 的写请求（也会被扣住），验证离开后失败走 failedAfterLeave
+    await page.evaluate(() => { window.T.pages.a.putBad(); });
+    await t.until(() => t.mock.state.heldReqs.length === 3, "第三个请求（bad PUT）被扣住");
+
+    // ctx.run 只吞 PageLeft，普通错误照常往外报（这里显式接住验证，不留未接住的拒绝）
+    const caught = await page.evaluate(() => window.T.pages.a.runThrow().then(() => "swallowed", e => e.message));
+    t.eq(caught, "普通错误", "ctx.run 不该吞普通错误");
+
+    let a = await pageA(page);
+    t.eq([a.styled, a.shell], ["1", "外壳"], "样式表和 ctx.shell");
+    await t.until(async () => (await pageA(page)).polls >= 3, "轮询在跑");
+
+    // 离开前夕挂一个 120ms 定时器，避免前面的等待就超过定时器
+    await page.evaluate(() => { window.T.pages.a.armTimer(120); });
+    await page.click("#to-b");
+    await page.waitForFunction(() => window.T.pages.b && document.querySelectorAll("#pages > .pg").length === 1);
+    a = await pageA(page);
+    t.eq([a.get, a.put, a.waited, a.unmounted], [["PageLeft"], ["PageLeft"], "PageLeft", true], "离开以后：读、写、等待抛 PageLeft，unmount 调过");
+    t.eq(await at(page), ["#/b", "B1"], "到了 B");
+    const polls = a.polls;
+    await page.evaluate(() => dispatchEvent(new Event("fx-ping")));
+    // 等 B 的轮询跑过几轮（已超过 A 的 120ms 定时器），避免死等
+    await t.until(() => page.evaluate(() => window.T.pages.b.polls >= 6), "B 跑了多轮（已过 A 的 120ms 定时）");
+    a = await pageA(page);
+    t.eq([a.polls, a.timer, a.pings], [polls, false, 0], "A 的轮询停了、定时器没响、外面的事件没再进来");
+    t.ok(failed.includes("GET /api/instances"), "读的请求应连网络一起断掉：" + JSON.stringify(failed));
+
+    await t.state({ holdReq: null }); // 放行扣住的写请求
+    await t.until(() => t.mock.state.config.chromeColor === "#112233", () => "放行后写请求应真的写进后端，实际 " + t.mock.state.config.chromeColor);
+    await t.until(() => page.evaluate(() => window.T.failedAfterLeave.length === 1), "离开后失败的写请求应交给 failedAfterLeave");
+    const fal = await page.evaluate(() => window.T.failedAfterLeave[0]);
+    t.eq([fal.name, fal.status], ["ApiError", 400], "failedAfterLeave 收到的报错对象");
+    t.ok(t.errors.every(e => e.includes("status of 400")), "不应有 400 以外的页面报错：" + JSON.stringify(t.errors));
+  },
+
+  "样式表先加载完再装页面；进出同一页多次 <head> 里只留一份样式表": async t => {
+    let releaseCSS, cssSeen;
+    const cssReady = new Promise(r => { cssSeen = r; });
+    const cssGate = new Promise(r => { releaseCSS = r; });
+    const page = await t.open("#/a", {
+      path: "/next/router-harness.html",
+      setup: async ctx => {
+        await ctx.route("**/next/router-harness.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+        const js = { "a.js": PAGE_A, "b.js": PAGE_B, "c.js": PAGE_C };
+        await ctx.route("**/next/fixture/*.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: js[r.request().url().split("/").pop()] || "" }));
+        await ctx.route("**/next/styles/fixture/a.css", async r => {
+          cssSeen();
+          await cssGate;
+          await r.fulfill({ contentType: "text/css; charset=utf-8", body: ".pg { --fx-a: 1; }" });
+        });
+      },
+    });
+    await cssReady;
+    // 给脚本加载足够时间，验证样式表未放行前页面不装
+    await page.waitForFunction(() => !!window.T);
+    t.eq(await page.evaluate(() => !!window.T.pages.a), false, "a.css 放行以前页面不该装上");
+    releaseCSS();
+    await page.waitForFunction(() => window.T.pages.a);
+    t.eq((await pageA(page)).styled, "1", "a.css 放行以后页面装上且拿到了样式");
+    // 进出 A 多次，<head> 里只有一份 a.css
+    await page.click("#to-b");
+    await page.waitForFunction(() => window.T.pages.b);
+    await page.click("#to-a");
+    await page.waitForFunction(() => window.T.pages.a.id === 2);
+    await page.click("#to-b");
+    await page.waitForFunction(() => window.T.pages.b.id === 2);
+    await page.click("#to-a");
+    await page.waitForFunction(() => window.T.pages.a.id === 3);
+    t.eq(await page.evaluate(() => document.head.querySelectorAll('link[href$="fixture/a.css"]').length), 1, "<head> 里只该有一份 a.css");
+  },
+
+  "后退取消保住历史、再后退照样能到上一页；点链接和改地址取消也退回原页不重装": async t => {
+    const page = await harness(t, "#/a");
+    await page.evaluate(() => { window.T.pages.a.dirty = 2; window.T.answer = "cancel"; });
+    await page.click("#to-b");
+    await t.until(() => page.evaluate(() => window.T.asks.length === 1), "点链接问了一次");
+    t.eq(await page.evaluate(() => window.T.asks), [2], "问的时候说有 2 项没保存");
+    t.eq(await at(page), ["#/a", "A1"], "点链接取消：还在 A");
+
+    await page.evaluate(() => { location.hash = "#/b"; });
+    await t.until(() => page.evaluate(() => window.T.asks.length === 2 && location.hash === "#/a"), "改地址取消后地址退回 #/a");
+    t.eq(await at(page), ["#/a", "A1"], "改地址取消：还是 A1");
+
+    // 第 1 条：A -> B，B 上有没保存的修改，后退到 A 时选取消，地址回到 B，history.length 不变，再后退一次照样能到 A
+    await page.evaluate(() => { window.T.pages.a.dirty = 0; });
+    await page.click("#to-b");
+    await page.waitForFunction(() => location.hash === "#/b" && window.T.pages.b);
+    const lenB = await page.evaluate(() => history.length);
+    await page.evaluate(() => { window.T.pages.b.dirty = 1; window.T.answer = "cancel"; });
+    await page.evaluate(() => history.back());
+    await t.until(() => page.evaluate(() => window.T.asks.length === 3 && location.hash === "#/b"), "后退取消后地址回到 #/b");
+    t.eq(await at(page), ["#/b", "B1"], "还在 B1，页面没重装");
+    t.eq(await page.evaluate(() => [history.length, window.T.pages.b.unmounted]), [lenB, false], "history.length 不变，B 没卸载");
+
+    await page.evaluate(() => { window.T.pages.b.dirty = 0; });
+    await page.evaluate(() => history.back());
+    await page.waitForFunction(() => location.hash === "#/a" && window.T.pages.a.id === 2);
+    t.eq(await at(page), ["#/a", "A2"], "再后退一次照样能回到 A（上一条历史没被改写）");
+  },
+
+  "加载或询问中途又来换页：只落最后那页，中途那页不装、不留历史、容器里只有一页": async t => {
+    let releaseB, bRequested;
+    const bHit = new Promise(r => { bRequested = r; });
+    const bGate = new Promise(r => { releaseB = r; });
+    const page = await harness(t, "#/a", async ctx => {
+      await ctx.route("**/next/fixture/b.js", async r => {
+        bRequested();
+        await bGate;
+        await r.fulfill({ contentType: "text/javascript; charset=utf-8", body: PAGE_B });
+      });
+    });
+    const lenA = await page.evaluate(() => history.length);
+    await page.click("#to-b");
+    await bHit;
+    await page.click("#to-c2");
+    await page.waitForFunction(() => window.T.pages.c && document.querySelectorAll("#pages > .pg").length === 1);
+    releaseB();
+    await t.until(() => page.evaluate(() => window.T.pages.c.pagePolls >= 2), "放行 B 后 C 照常运行");
+    t.eq(await at(page), ["#/c/2", "C2"], "最终停在 C2");
+    t.eq(await page.evaluate(() => [!!window.T.pages.b, history.length, document.querySelectorAll("#pages > .pg").length]),
+      [false, lenA + 1, 1], "B 从未装过、历史里没有 B、页面里只有一个 .pg");
+    await page.evaluate(() => history.back());
+    await page.waitForFunction(() => location.hash === "#/a" && window.T.pages.a.id === 2);
+    t.eq(await at(page), ["#/a", "A2"], "从 C 后退直接回到 A，跳过从未装上的 B");
+
+    // 问「有未保存的修改」期间又来了换页：问完直接落到最后点的那一页
+    await page.evaluate(() => {
+      window.T.pages.a.dirty = 1;
+      window.T.answer = "discard";
+      window.T.askWait = new Promise(r => { window.__resolveAsk = r; });
+    });
+    await page.click("#to-b");
+    await t.until(() => page.evaluate(() => window.T.asks.length === 1), "进入询问");
+    await page.click("#to-c2");
+    await page.evaluate(() => { window.T.askWait = null; window.__resolveAsk(); });
+    await page.waitForFunction(() => location.hash === "#/c/2" && window.T.pages.c.id === 2);
+    t.eq(await page.evaluate(() => !!window.T.pages.b), false, "问着时改去 C：B 同样没装过");
+  },
+
+  "长驻页面反复 wait 和请求：落定以后 signal 上不再挂着 abort 监听": async t => {
+    const page = await harness(t, "#/a", async ctx => {
+      await ctx.addInitScript(() => {
+        const live = new Set();
+        window.__abortListeners = () => live.size;
+        const origAdd = AbortSignal.prototype.addEventListener;
+        const origRem = AbortSignal.prototype.removeEventListener;
+        AbortSignal.prototype.addEventListener = function (type, fn, opts) {
+          if (type === "abort") live.add(fn);
+          return origAdd.call(this, type, fn, opts);
+        };
+        AbortSignal.prototype.removeEventListener = function (type, fn, opts) {
+          if (type === "abort") live.delete(fn);
+          return origRem.call(this, type, fn, opts);
+        };
+      });
+    });
+    // 先等 A 挂载时的初始读/写请求落定，避免它们在测量中途结束把基线拉低
+    await t.until(async () => { const a = await pageA(page); return a.get.length === 1 && a.put.length === 1; }, "A 初始请求落定");
+    const before = await page.evaluate(() => window.__abortListeners());
+    await page.evaluate(() => window.T.pages.a.loopWaitGet(20));
+    const after = await page.evaluate(() => window.__abortListeners());
+    t.eq(after, before, "20 轮 wait + api.get 落定后 abort 监听数应回到基线（不累积）");
+  },
+
+  "离开前拦：「不保存」丢草稿、「保存」存成才走，返回 false 留下": async t => {
+    const page = await harness(t, "#/a");
+    await page.evaluate(() => { const s = window.T.pages.a; s.dirty = 1; s.saveOK = false; window.T.answer = "save"; });
+    await page.click("#to-b");
+    await t.until(() => page.evaluate(() => window.T.pages.a.saved === 1), "调了 save");
+    t.eq(await at(page), ["#/a", "A1"], "没存成：留在 A");
+    await page.evaluate(() => { window.T.pages.a.saveOK = true; });
+    await page.click("#to-b");
+    await page.waitForFunction(() => window.T.pages.b);
+    t.eq(await page.evaluate(() => [window.T.pages.a.saved, window.T.pages.a.unmounted]), [2, true], "存成了：走了");
+    await page.click("#to-a");
+    await page.waitForFunction(() => window.T.pages.a.id === 2);
+    await page.evaluate(() => { window.T.pages.a.dirty = 3; window.T.answer = "discard"; });
+    await page.evaluate(() => window.T.go("/b"));
+    await page.waitForFunction(() => window.T.pages.b.id === 2);
+    t.eq(await page.evaluate(() => [window.T.pages.a.discarded, window.T.pages.a.saved, window.T.asks]), [1, 0, [1, 1, 3]], "不保存：丢掉了、没存");
+  },
+
+  "guard 的 save() 抛错时留在原页，之后改好照常能换页": async t => {
+    t.allowErrors = true;
+    const page = await harness(t, "#/a");
+    await page.evaluate(() => { const s = window.T.pages.a; s.dirty = 1; s.saveThrow = true; window.T.answer = "save"; });
+    await page.click("#to-b");
+    await t.until(() => page.evaluate(() => window.T.pages.a.saved === 1) && t.errors.some(e => e.includes("保存炸了")), "save 抛错被报出");
+    t.eq(await at(page), ["#/a", "A1"], "抛错后留在原页");
+    await page.evaluate(() => { window.T.pages.a.saveThrow = false; window.T.pages.a.saveOK = true; });
+    await page.click("#to-b");
+    await page.waitForFunction(() => window.T.pages.b);
+    t.eq(await at(page), ["#/b", "B1"], "之后照常能换页");
+    t.ok(t.errors.every(e => e.includes("保存炸了")), "不应有别的报错：" + JSON.stringify(t.errors));
+  },
+
+  "刷新键：取消、保存失败、连发和带 Alt 都不刷新；不保存和保存成功真的刷新": async t => {
+    const page = await harness(t, "#/a");
+    await page.evaluate(() => {
+      window.T.pages.a.dirty = 1;
+      window.T.answer = "cancel";
+      window.__stay = true;
+      window.T.askWait = new Promise(r => { window.__resolveAsk = r; });
+    });
+    // 带 Alt 的不算刷新
+    await page.keyboard.press("Alt+F5");
+    await page.keyboard.press("Control+Alt+r");
+    t.eq(await page.evaluate(() => window.T.asks.length), 0, "带 Alt 的按键不应触发询问");
+    // 按 F5 进入询问，期间连发和再按不叠出第二次询问
+    await page.keyboard.press("F5");
+    await t.until(() => page.evaluate(() => window.T.asks.length === 1), "按 F5 问了一次");
+    await page.evaluate(() => {
+      dispatchEvent(new KeyboardEvent("keydown", { key: "F5", repeat: true, cancelable: true }));
+      dispatchEvent(new KeyboardEvent("keydown", { key: "F5", cancelable: true }));
+    });
+    await page.evaluate(() => { window.T.askWait = null; window.__resolveAsk(); });
+    // 等 leaving 解开再做一次 confirmLeave（确认前一次已落定、没刷新）
+    t.eq(await page.evaluate(() => window.T.confirmLeave()), false, "选了取消，未刷新且可再次询问");
+    t.eq(await page.evaluate(() => [window.__stay, window.T.asks.length]), [true, 2], "连发没叠问，页面也没刷新");
+
+    // 保存失败不刷新
+    await page.evaluate(() => { window.T.pages.a.saveOK = false; window.T.answer = "save"; });
+    await page.keyboard.press("F5");
+    await t.until(() => page.evaluate(() => window.T.pages.a.saved === 1), "调了 save");
+    t.eq(await page.evaluate(() => window.__stay), true, "保存失败不刷新");
+
+    // 选「不保存」真的刷新
+    await page.evaluate(() => { window.T.answer = "discard"; });
+    await Promise.all([page.waitForNavigation(), page.keyboard.press("F5")]);
+    await page.waitForFunction(() => window.T && window.T.pages.a);
+    t.eq(await page.evaluate(() => window.__stay === undefined), true, "选「不保存」应真的刷新");
+
+    // 选「保存」且成功真的刷新
+    await page.evaluate(() => { window.T.pages.a.dirty = 1; window.T.pages.a.saveOK = true; window.T.answer = "save"; window.__stay2 = true; });
+    await Promise.all([page.waitForNavigation(), page.keyboard.press("Control+r")]);
+    await page.waitForFunction(() => window.T && window.T.pages.a);
+    t.eq(await page.evaluate(() => window.__stay2 === undefined), true, "选「保存」且成功应真的刷新");
+  },
+
+  "参数变了走 update（含中文参数）、子块 params 跟着变；整页离开停掉未手收的子块和整页轮询；再点当前地址重装": async t => {
+    await t.startMock();
+    await t.state({ holdReq: "GET /api/tunnels" });
+    const page = await harness(t, "#/c/1");
+    await t.until(() => t.mock.state.heldReqs.length === 1, "第一块的请求被扣住");
+    await page.click("#to-c2");
+    await page.waitForFunction(() => window.T.pages.c.kid.length === 2);
+    let c = await page.evaluate(() => window.T.pages.c);
+    t.eq([c.id, c.updates, c.kid, c.kidParams], [1, ["2"], ["1:PageLeft", "2:ok"], ["1", "2"]], "走了 update，子块 params 跟着变");
+    const len = await page.evaluate(() => history.length);
+    const k1 = c.kidPolls["1"], pp = c.pagePolls;
+    await t.until(() => page.evaluate(p0 => window.T.pages.c.kidPolls["2"] >= 3 && window.T.pages.c.pagePolls > p0, pp), "第二块和整页轮询在跑");
+    c = await page.evaluate(() => window.T.pages.c);
+    t.eq(c.kidPolls["1"], k1, "第一块的轮询停了");
+
+    await page.click("#to-c2");
+    await page.waitForFunction(() => window.T.pages.c.updates.length === 2);
+    t.eq(await page.evaluate(() => [window.T.pages.c.updates, location.hash, history.length]), [["2", "2!"], "#/c/2", len], "再点当前地址：update 带 again，不多一条历史");
+
+    // 中文参数解码正确
+    await page.evaluate(() => { location.hash = "#/c/%E7%94%9F%E5%AD%98"; });
+    await page.waitForFunction(() => window.T.pages.c.param === "生存");
+    c = await page.evaluate(() => window.T.pages.c);
+    t.eq([c.param, c.kidParams[c.kidParams.length - 1]], ["生存", "生存"], "中文参数解出来是「生存」");
+
+    // 整页离开 C（不手动 end 子块）：子块和整页的轮询都停掉
+    await page.click("#to-a");
+    await page.waitForFunction(() => window.T.pages.a && document.querySelectorAll("#pages > .pg").length === 1);
+    const snap = await page.evaluate(() => ({
+      kZh: window.T.pages.c.kidPolls["生存"],
+      pp: window.T.pages.c.pagePolls,
+      ap: window.T.pages.a.polls,
+    }));
+    await t.until(() => page.evaluate(a0 => window.T.pages.a.polls >= a0 + 4, snap.ap), "离开后 A 跑了多轮");
+    c = await page.evaluate(() => window.T.pages.c);
+    t.eq([c.kidPolls["生存"], c.pagePolls], [snap.kZh, snap.pp], "整页离开后没手动 end 的子块和整页轮询都停了");
+
+    // 没有 update 的页面，再点当前地址整页重装：旧实例 unmount、旧 .pg 拿掉、历史没多
+    const lenA = await page.evaluate(() => history.length);
+    await page.click("#to-a");
+    await page.waitForFunction(() => window.T.pages.a.id === 2 && document.querySelectorAll("#pages > .pg").length === 1);
+    t.eq(await at(page), ["#/a", "A2"], "整页重装回到起点");
+    t.eq(await page.evaluate(() => [window.T.prevA.unmounted, document.querySelectorAll("#pages > .pg").length, history.length]),
+      [true, 1, lenA], "旧实例调了 unmount、旧 .pg 拿掉了、历史没多");
+    await t.state({ holdReq: null });
+  },
+
+  "旧页真在淡出时又点了同一个入口：不多留一条历史、新页只装一次": async t => {
+    const page = await harness(t, "#/b"); // 先装过一次 B，让 b.js 进缓存，这样 A -> B 时 B 不会卡在脚本下载，第二下真的点在 A 淡出途中
+    await page.click("#to-a");
+    await page.waitForFunction(() => window.T.pages.a && document.querySelectorAll("#pages > .pg").length === 1);
+    const len = await page.evaluate(() => history.length);
+    await page.click("#to-b");
+    // 等旧页进入淡出（inert 已经设上、还没移出 DOM）时立刻点第二下
+    await page.waitForFunction(() => {
+      const pgs = document.querySelectorAll("#pages > .pg");
+      return pgs.length === 1 && pgs[0].inert;
+    });
+    await page.click("#to-b");
+    await page.waitForFunction(() => window.T.pages.b.id === 2 && document.querySelectorAll("#pages > .pg").length === 1 && !document.querySelector("#pages > .pg").inert);
+    t.eq(await page.evaluate(() => [history.length, window.T.pages.b.id, document.querySelectorAll("#pages > .pg").length]),
+      [len + 1, 2, 1], "淡出中途再点：历史只多 1、B 只装这一次、容器里只有一页");
+  },
+
+  "键盘换页：焦点落到新页上，整页不画焦点环（boxShadow 和 outline 都没有）": async t => {
+    const page = await harness(t, "#/b");
+    await page.focus("#b-to-a");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => window.T.pages.a && document.querySelectorAll("#pages > .pg").length === 1);
+    const r = await page.evaluate(() => {
+      const pg = document.querySelector("#pages > .pg"), cs = getComputedStyle(pg);
+      return [document.activeElement === pg, cs.boxShadow, cs.outlineStyle];
+    });
+    t.eq(r, [true, "none", "none"], "焦点落在新页上且既无 box-shadow 也无 outline");
+  },
+
+  "旧地址转过去不留历史，认不出的地址去 fallback": async t => {
+    const page = await harness(t, "#/old");
+    await page.waitForFunction(() => window.T.pages.a);
+    t.eq(await page.evaluate(() => location.hash), "#/a", "打开时就是旧地址：转到 #/a");
+    await page.click("#to-b");
+    await page.waitForFunction(() => window.T.pages.b);
+    const len = await page.evaluate(() => history.length);
+    await page.click("#to-old");
+    await page.waitForFunction(() => location.hash === "#/a" && window.T.pages.a.id === 2);
+    t.eq(await page.evaluate(() => history.length), len + 1, "点旧地址的链接：只多一条历史");
+    await page.evaluate(() => history.back());
+    await page.waitForFunction(() => location.hash === "#/b" && window.T.pages.b.id === 2);
+    await page.evaluate(() => { location.hash = "#/c-old/7"; });
+    await page.waitForFunction(() => location.hash === "#/c/7" && window.T.pages.c);
+    t.eq(await at(page), ["#/c/7", "C7"], "带参数的旧地址");
+    await page.evaluate(() => { location.hash = "#/nope/x"; });
+    await page.waitForFunction(() => window.T.pages.b.id === 3);
+    t.eq(await at(page), ["#/b", "B3"], "认不出的去 fallback");
+  },
+};

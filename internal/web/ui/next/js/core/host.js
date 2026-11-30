@@ -1,0 +1,133 @@
+// 和窗口宿主打交道（前端结构第八节）。宿主给页面的函数（window.host…）、宿主调页面的入口（window.__md…）只在这里碰。
+// 局域网的浏览器里这些都不存在：这里给出同样的接口，什么都不做，或者退回网页自己的做法。
+// 宿主那边的实现在 cmd/minedeck（hiddenstart、openurl、webviewbg、tray 这几个文件）。
+//
+// 这一批还没接的：关窗确认（宿主调 window.__mdCloseAsk、页面弹出确认框以后回 hostCloseAck）。页面接了这个入口却弹不出确认框，
+// 宿主就一直等页面，窗口关不掉；所以等有了确认框（kit/confirm.js）那一批再接。没接时宿主等不到回音，下一次关窗直接退出。
+
+import { api } from "./api.js";
+import { appInfo } from "./data.js";
+
+/** 窗口版：宿主注入了 hostWin… 那几个函数（同旧界面的判断）。别处经 core/env.js 的 env.isWindow 读，不直接碰 window.host…。 */
+export const isWindow = typeof window.hostWinClose === "function";
+
+const call = (name, ...args) => {
+  try { return typeof window[name] === "function" ? window[name](...args) : undefined; } catch { return undefined; }
+};
+
+/** 窗口三键和拖动。浏览器里什么都不做（标题栏也不画三键）。 */
+export const winMin = () => { call("hostWinMin"); };
+export const winMaxToggle = () => { call("hostWinMaxToggle"); };
+export const winClose = () => { call("hostWinClose"); };
+/** 标题栏空白处按下：交给系统的拖动循环（松开键被它收走，网页收不到这一下的 mouseup 和 dblclick）。 */
+export const winDrag = () => { call("hostWinDrag"); };
+/** 窗口现在是不是最大化的。浏览器里永远是 false。 */
+export const winIsMax = async () => { try { return !!(await call("hostWinIsMax")); } catch { return false; } };
+/** 系统的双击间隔（毫秒），取不到按 Windows 默认的 500。 */
+export const dblClickTime = async () => {
+  try { const v = await call("hostDblClickTime"); return v > 0 ? v : 500; } catch { return 500; }
+};
+
+/** 每次启动的编号（宿主在文档创建时注入，刷新后不变）：启动画面靠它判断是不是冷启动。浏览器里是空串。 */
+export const bootId = () => String(window.__MD_BOOT || "");
+
+/**
+ * 冷启动时宿主先把窗口藏着，等页面真画出两帧（主题的底色已经上去）再叫它现身，不然现身那一下会白一两帧。
+ * 万一一直不出帧，宿主过 3 秒自己现身。浏览器里没有这个函数，什么都不做。
+ */
+export function ready() {
+  if (typeof window.hostReady !== "function") return;
+  requestAnimationFrame(() => requestAnimationFrame(() => call("hostReady")));
+}
+
+// ---- 外链交给系统默认浏览器（只在窗口版里）----
+// 不拦的话 WebView2 会用自带的小窗打开，用不了自己浏览器里的密码管理器、扩展和登录状态。主窗口也不许被带到别的网站去。
+// MineDeck 自己的地址（同源）和别的协议照旧。宿主那边再查一遍，只认 http / https。
+
+let openFailed = () => {};
+/** 宿主在后台打开浏览器、打不开时（很少见）回头调的回调。main.js 交进来，弹提示是共用件那一批的事。 */
+export function onOpenURLFailed(fn) {
+  openFailed = fn;
+  if (isWindow) window.__mdOpenURLFailed = e => openFailed(e);
+}
+
+// 交给宿主的是浏览器整理过的绝对地址；不是别的网站的 http / https 地址时给空串
+const externalURL = href => {
+  let u;
+  try { u = new URL(href, location.href); } catch { return ""; }
+  return (u.protocol === "http:" || u.protocol === "https:") && u.origin !== location.origin ? u.href : "";
+};
+const hostOpen = url => {
+  try { Promise.resolve(window.hostOpenURL(url)).catch(e => openFailed(e)); } catch (e) { openFailed(e); }
+};
+
+/** 用系统的浏览器打开一个外链：窗口版交给宿主，浏览器里开一个新标签页。 */
+export function openURL(url) {
+  const ext = externalURL(url);
+  if (!ext) return;
+  if (typeof window.hostOpenURL === "function") hostOpen(ext);
+  else window.open(ext, "_blank", "noopener,noreferrer");
+}
+
+/**
+ * 窗口版里拦下界面上指向别的网站的链接（左键、带 Ctrl / Shift 的点、中键、键盘回车）和脚本里的 window.open，交给宿主打开。
+ * main.js 启动时调一次。浏览器里（没有 hostOpenURL）什么都不做，链接照浏览器自己的规矩开。
+ */
+export function handOffLinks() {
+  if (typeof window.hostOpenURL !== "function") return;
+  const onLink = e => {
+    // click 只接左键（在链接上按回车也算左键）；auxclick 只接中键
+    if (e.defaultPrevented || e.button !== (e.type === "auxclick" ? 1 : 0)) return;
+    const a = e.target instanceof Element ? e.target.closest("a[href], area[href]") : null;
+    const href = !a ? "" : typeof a.href === "string" ? a.href : a.getAttribute("href") || ""; // SVG 里的 <a> 的 href 不是字符串
+    const url = href ? externalURL(href) : "";
+    if (!url) return;
+    e.preventDefault();
+    hostOpen(url);
+  };
+  // 捕获阶段接：页面里别处 stopPropagation 也挡不住
+  document.addEventListener("click", onLink, true);
+  document.addEventListener("auxclick", onLink, true);
+  const nativeOpen = window.open;
+  window.open = function (url) {
+    const ext = url == null ? "" : externalURL(String(url));
+    if (!ext) return nativeOpen.apply(window, arguments);
+    hostOpen(ext);
+    return null; // 没有窗口对象可给，同弹窗被浏览器拦下
+  };
+}
+
+// ---- 窗口底色 ----
+// 页面把窗口底色报给后端存起来（配置项 chromeColor，同旧界面），下次冷启动宿主在建 WebView2 以前先用这个颜色，不白闪。
+// 新界面的窗口底是 --bg（MASTER 第 2.3 节）。只在窗口版里报：局域网里的设备各有各的外观，不能盖掉主机的。
+// 宿主那边的默认值和对比度测试里的核对还是旧界面的 --chrome，切换那天一起换（MASTER 第 9 节第 8 条）。
+
+let lastBg = null; // 后端现在存着的值；读到 /api/app 以前是 null，不报
+let bgTimer = 0;
+
+const hex = v => {
+  v = String(v || "").trim().toLowerCase();
+  let m = v.match(/^#([0-9a-f]{3})$/);
+  if (m) return "#" + m[1].split("").map(c => c + c).join("");
+  if (/^#[0-9a-f]{6}$/.test(v)) return v;
+  m = v.match(/^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/);
+  return m ? "#" + m.slice(1, 4).map(n => Math.min(255, +n).toString(16).padStart(2, "0")).join("") : "";
+};
+
+/** 外观变了（或者刚读到配置）以后调：值没变不重复写，连着变的合成一次。 */
+export function reportBg() {
+  if (!isWindow) return;
+  if (lastBg === null) {
+    const cfg = appInfo.value && appInfo.value.config;
+    if (!cfg) return;
+    lastBg = cfg.chromeColor || "";
+  }
+  clearTimeout(bgTimer);
+  bgTimer = setTimeout(() => {
+    const c = hex(getComputedStyle(document.documentElement).getPropertyValue("--bg"));
+    if (!c || c === lastBg) return;
+    const prev = lastBg;
+    lastBg = c;
+    api.put("/api/config", { chromeColor: c }).catch(() => { lastBg = prev; });
+  }, 400);
+}

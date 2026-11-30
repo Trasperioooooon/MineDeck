@@ -32,6 +32,17 @@ npm run shots -- schemes            # 只截 7 套配色
 
 `npm test` 和 `npm run shots` 会各自启动一份全新的仿真后端（随机端口），不用先开 `npm run mock`，每次都从同一份初始数据开始。`npm run mock` 默认用 27390 端口，避开 MineDeck 自己的 27333；要换端口就运行 `node server.js <端口>`。
 
+## 新界面的测试（tests/）
+
+v3.3.0 重写的界面在 `internal/web/ui/next/`，仿真后端打开 `http://127.0.0.1:27390/next/` 就能看（`/` 还是旧界面）。它的测试单独放在 `tests/` 下，和 `tests.js` 各跑各的：
+
+```powershell
+node tests/run.js                   # 跑全部，全部通过时退出码为 0
+node tests/run.js router            # 只跑「文件名 · 用例名」匹配的（参数是正则），如 node tests/run.js 标题栏
+```
+
+一页一个文件：`tests/<页面>.test.js` 导出 `{ "用例名": async t => { … } }`。每条用例都起一份自己的仿真后端、开一个全新的浏览器上下文（1280×800），跑完统一查页面报错。`t` 是 `tests/helpers.js` 里的 `Case`：`t.open(hash, { theme, host, query, setup })` 开页（`host: true` 模拟窗口版，宿主函数调过哪个记在 `window.__host`），`t.state({...})` 摆仿真状态（同 `/__mock/state`），`t.mock.state` 直接读仿真后端的数据，`t.until`、`t.ok`、`t.eq` 等着和断言。`router.test.js` 用 Playwright 的 `route` 托管一张夹具页和几个夹具页面，直接引真的 `js/core/router.js` 测生命周期，夹具不落进 `internal/web/ui`。
+
 ## 界面原型
 
 想一口气看遍各种状态（没有服务器、十二种核心各一台、向导的每一步、部署失败、隧道出错、各个设置分区……），不用真的去建那么多服务器：**双击本目录的「打开界面原型.bat」**，浏览器会打开一个场景目录页。也可以运行 `npm run proto`（或 `node proto.js [端口]`，默认 27391）。

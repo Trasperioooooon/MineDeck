@@ -3287,12 +3287,32 @@ function handler(state, ui, portOf) {
       return ok(res, state);
     }
     // ---- 静态 ----
+    // 同 internal/web/server.go 挂 ui 的 http.FileServer（Go 的 net/http/fs.go serveFile）：
+    //   文件夹回里面的 index.html；没有 index.html 的文件夹 Go 会列出里面的文件，这里也列（同 dirList 的样子）。
+    //   重定向一律 301、地址是相对的、带上原来的查询串：…/index.html（根上的也算）→ ./；文件夹不带斜杠（/next）→ next/；文件带了斜杠（/app.js/）→ ../app.js。
+    //   找不到回 404「404 page not found」。类型表同 staticTypes，没登记的（字体的许可原文 .txt）同 Go 内置的表。
     if (!p.startsWith("/api/") && !p.startsWith("/bg/")) {
-      const f = p === "/" ? "index.html" : p.slice(1);
-      const fp = path.resolve(ui, path.normalize(f));
-      if (!fp.startsWith(ui + path.sep) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) { res.writeHead(404); return res.end("not found"); }
-      const type = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".txt": "text/plain", ".woff2": "font/woff2" }[path.extname(fp)] || "application/octet-stream";
-      res.writeHead(200, { "Content-Type": type + (/^(text|application)\//.test(type) ? "; charset=utf-8" : ""), "Cache-Control": "no-store" });
+      const moved = to => { res.writeHead(301, { Location: to + u.search, "Cache-Control": "no-store" }); return res.end(); };
+      const notFound = () => { res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }); return res.end("404 page not found\n"); };
+      if (p.endsWith("/index.html")) return moved("./");
+      let rel;
+      try { rel = path.posix.normalize(decodeURIComponent(p)); } catch { res.writeHead(400); return res.end("bad request"); }
+      let fp = path.resolve(ui, "." + rel);
+      if ((fp !== ui && !fp.startsWith(ui + path.sep)) || !fs.existsSync(fp)) return notFound(); // 不许越出 ui
+      if (fs.statSync(fp).isDirectory()) {
+        if (!p.endsWith("/")) return moved(path.posix.basename(p) + "/");
+        const index = path.join(fp, "index.html");
+        if (!fs.existsSync(index) || !fs.statSync(index).isFile()) {
+          const names = fs.readdirSync(fp, { withFileTypes: true }).map(d => d.name + (d.isDirectory() ? "/" : "")).sort();
+          const escHTML = s => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&#34;", "'": "&#39;" }[c]));
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+          return res.end("<!doctype html>\n<meta name=\"viewport\" content=\"width=device-width\">\n<pre>\n" + names.map(n => `<a href="${encodeURI(n).replace(/[?#]/g, encodeURIComponent)}">${escHTML(n)}</a>\n`).join("") + "</pre>\n");
+        }
+        fp = index;
+      } else if (p.endsWith("/")) return moved("../" + path.posix.basename(p));
+      const type = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+        ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" }[path.extname(fp)] || "application/octet-stream";
+      res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" });
       return res.end(fs.readFileSync(fp));
     }
     const insts = () => state.empty ? [] : state.instances;
