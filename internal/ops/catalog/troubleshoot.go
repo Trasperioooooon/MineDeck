@@ -23,15 +23,16 @@ import (
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modinfo"
 	"minedeck/internal/ops"
+	"minedeck/internal/procutil"
 )
 
 // troubleshootOps 排错用的读操作（设计文档 §5.2、§5.3）：控制台、日志文件、崩溃报告、本地规则排错。
 func (c *cat) troubleshootOps() {
 	c.reg.Register(&ops.Op{
 		Name: "instance.console.tail", Title: "查看控制台输出", Level: ops.Read,
-		Desc: "实例控制台最近的输出（MineDeck 内存里最多保留 3000 行）。可以只看 WARN / ERROR，按关键字过滤，或只看最近一次启动以来的。",
+		Desc: "实例控制台最近的输出（MineDeck 内存里最多保留 50000 行，自动展开 Java ... N more 省略堆栈）。可以只看 WARN / ERROR，按关键字过滤，或只看最近一次启动以来的。",
 		Params: withInst(map[string]*ops.Schema{
-			"lines": ops.Integer("最多返回几行，默认 100（结果超过 16 KB 会被截断）").Range(1, 3000),
+			"lines": ops.Integer("最多返回几行，默认 100（结果超过 64 KB 会被截断）").Range(1, 50000),
 			"level": ops.String("只看这一级及更严重的：warn（WARN 和 ERROR）、error（ERROR、异常和堆栈）；空串不过滤").OneOf("", "warn", "error"),
 			"q":     ops.String("关键字（不分大小写）").Len(0, 100),
 			"since": ops.String("start：只看最近一次启动以来的；空串看全部").OneOf("", "start"),
@@ -56,6 +57,7 @@ func (c *cat) troubleshootOps() {
 			if p.Since == "start" {
 				src = diag.SinceStart(all)
 			}
+			src = procutil.ExpandMorePlain(src)
 			q := strings.ToLower(strings.TrimSpace(p.Q))
 			var out []string
 			for _, l := range src {
@@ -90,7 +92,7 @@ func (c *cat) troubleshootOps() {
 		Desc: "读实例的 logs/latest.log（本次运行的日志）或 logs/debug.log（Forge / NeoForge 的详细日志）的末尾，或者在里面按关键字搜索。",
 		Params: withInst(map[string]*ops.Schema{
 			"file":  ops.String("latest 或 debug，默认 latest").OneOf("", "latest", "debug"),
-			"lines": ops.Integer("读末尾几行，默认 200").Range(1, 1000),
+			"lines": ops.Integer("读末尾几行，默认 200").Range(1, 10000),
 			"q":     ops.String("关键字（不分大小写）：给了就改成搜索，返回最多 50 处，每处带前后 2 行").Len(0, 100),
 		}),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
@@ -133,7 +135,7 @@ func (c *cat) troubleshootOps() {
 			if err != nil {
 				return nil, ops.Wrap(500, err)
 			}
-			res["lines"] = lines
+			res["lines"] = procutil.ExpandMorePlain(lines)
 			return res, nil
 		},
 	})
@@ -144,7 +146,7 @@ func (c *cat) troubleshootOps() {
 			"给了 file 就读这一份：默认只给节选（开头、第一个异常、可疑模组、版本和内存），full 为 true 时给原文的前一部分。",
 		Params: withInst(map[string]*ops.Schema{
 			"file": ops.String("文件名（列表里的 name），如 crash-2026-10-28_13.10.44-server.txt 或 hs_err_pid1234.log").Len(0, 200),
-			"full": ops.Boolean("读原文（只给前 16 KB 左右）"),
+			"full": ops.Boolean("读原文（最多 64000 字，自动展开 Java ... N more 省略堆栈）"),
 		}),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
@@ -178,10 +180,11 @@ func (c *cat) troubleshootOps() {
 			out := map[string]any{"name": filepath.Base(path), "kind": kind, "size": len(b)}
 			switch {
 			case p.Full:
-				if len(text) > 16000 {
-					text = text[:16000] + "\n……（后面还有，没有给出）"
+				expanded := strings.Join(procutil.ExpandMorePlain(strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")), "\n")
+				if rs := []rune(expanded); len(rs) > 64000 {
+					expanded = string(rs[:64000]) + "\n……（后面还有，没有给出）"
 				}
-				out["content"] = text
+				out["content"] = expanded
 			case kind == "jvm":
 				out["summary"] = diag.HsErrSummary(text)
 			default:

@@ -68,7 +68,7 @@ func TestLaunchArgsConsoleUTF8(t *testing.T) {
 	i := &Instance{Settings: Settings{Name: "t", Core: mcsrc.CoreNeoForge, MC: "1.21.1", JavaPath: `C:\java\bin\java.exe`, XmxMB: 4096, XmsMB: 1024,
 		LaunchTarget: "args:libraries/net/neoforged/neoforge/21.1.265/win_args.txt", ExtraJVM: []string{"-XX:+UseG1GC"}}, Dir: dir}
 	got := launchArgs(i)
-	want := []string{"-Xms1024M", "-Xmx4096M", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-XX:+UseG1GC",
+	want := []string{"-Xms1024M", "-Xmx4096M", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-XX:-OmitStackTraceInFastThrow", "-XX:+UseG1GC",
 		"@" + filepath.FromSlash("libraries/net/neoforged/neoforge/21.1.265/win_args.txt"), "nogui"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("launchArgs = %q\nwant %q", got, want)
@@ -89,10 +89,17 @@ func TestLaunchArgsConsoleUTF8(t *testing.T) {
 	// 控制台编码手动选了 GBK：只留 file.encoding，输出还是系统编码，按 GBK 解才对得上
 	i.ConsoleEncoding = "gbk"
 	got = launchArgs(i)
-	want = []string{"-Xms1024M", "-Xmx4096M", "-Dfile.encoding=UTF-8", "-XX:+UseG1GC",
+	want = []string{"-Xms1024M", "-Xmx4096M", "-Dfile.encoding=UTF-8", "-XX:-OmitStackTraceInFastThrow", "-XX:+UseG1GC",
 		"@" + filepath.FromSlash("libraries/net/neoforged/neoforge/21.1.265/win_args.txt"), "nogui"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("GBK 时 launchArgs = %q\nwant %q", got, want)
+	}
+
+	// 用户已显式配置 OmitStackTraceInFastThrow 时不重复追加
+	i.ExtraJVM = []string{"-XX:+OmitStackTraceInFastThrow"}
+	got = launchArgs(i)
+	if slices.Contains(got, "-XX:-OmitStackTraceInFastThrow") {
+		t.Fatalf("用户已指定 OmitStackTraceInFastThrow 时不应覆盖/重复追加: %q", got)
 	}
 }
 

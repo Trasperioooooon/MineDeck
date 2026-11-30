@@ -129,3 +129,15 @@ func TestRejectMemoryJVMArgsOnChange(t *testing.T) {
 		t.Fatalf("移除内存参数后修改 extraJvm 应放行: %v", err)
 	}
 }
+
+func TestReadPipeLinesOverOneMiB(t *testing.T) {
+	big := strings.Repeat("A", (1<<20)+128*1024)
+	src := strings.NewReader(big + "\n第二行正常输出\r\n第三行无换行")
+	var got []string
+	readPipeLines(src, func(b []byte) {
+		got = append(got, strings.TrimRight(string(b), "\r"))
+	})
+	if len(got) != 3 || len(got[0]) != len(big) || got[1] != "第二行正常输出" || got[2] != "第三行无换行" {
+		t.Fatalf("超过 1 MiB 行后应继续完整读完，实际 len=%d", len(got))
+	}
+}

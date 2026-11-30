@@ -101,7 +101,7 @@ func TestLogKeepsHeadWhenTooLong(t *testing.T) {
 	}
 
 	long, _ := mg.New("长任务", nil)
-	const total = 1500
+	const total = logMax + 500
 	for n := 0; n < total; n++ {
 		long.Logf("第 %d 行", n)
 	}

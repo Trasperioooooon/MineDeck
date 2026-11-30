@@ -7,4 +7,5 @@ import "net/http"
 func (s *Server) stage4Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/instances/{name}/backups/download", s.handleBackupDownload)
 	mux.HandleFunc("POST /api/instances/{name}/backups/save-as", s.handleBackupSaveAs)
+	mux.HandleFunc("GET /api/instances/{name}/console/text", s.handleConsoleText)
 }

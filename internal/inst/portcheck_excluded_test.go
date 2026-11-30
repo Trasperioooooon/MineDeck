@@ -180,7 +180,7 @@ func TestReservedPortSkippedAndStartError(t *testing.T) {
 
 	// 保留段查不到时，WSAEACCES 照原来的说法，不谎称一定在系统保留段里
 	queryExcludedPorts = func() ([]portRange, []portRange) { return nil, nil }
-	if err2 := checkBindPort(bindTarget{network: "tcp", host: "127.0.0.1", port: errPort}); err2 == nil || strings.Contains(err2.Error(), "在系统保留的端口范围里（Hyper-V") {
+	if err2 := checkBindPort(bindTarget{network: "tcp", host: "127.0.0.1", port: errPort}); err2 == nil || strings.Contains(err2.Error(), "位于系统保留端口范围内（Hyper-V") {
 		t.Errorf("不在保留段里的 WSAEACCES 不应说成查到了系统保留段：%v", err2)
 	}
 
@@ -188,7 +188,7 @@ func TestReservedPortSkippedAndStartError(t *testing.T) {
 	queryExcludedPorts = func() ([]portRange, []portRange) {
 		return nil, []portRange{{errPort, errPort}}
 	}
-	if err4 := checkBindPort(bindTarget{network: "tcp4", host: "127.0.0.1", port: errPort}); err4 == nil || strings.Contains(err4.Error(), "在系统保留的端口范围里（Hyper-V") {
+	if err4 := checkBindPort(bindTarget{network: "tcp4", host: "127.0.0.1", port: errPort}); err4 == nil || strings.Contains(err4.Error(), "位于系统保留端口范围内（Hyper-V") {
 		t.Errorf("仅 IPv4 栈遇 WSAEACCES 不应命中纯 IPv6 保留段：%v", err4)
 	}
 	if err6 := checkBindPort(bindTarget{network: "tcp", host: "", port: errPort}); err6 == nil || !strings.Contains(err6.Error(), "系统保留") {
