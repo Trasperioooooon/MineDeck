@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"minedeck/internal/ai"
 	"minedeck/internal/app"
 	"minedeck/internal/inst"
 	"minedeck/internal/java"
@@ -22,6 +23,7 @@ import (
 func (c *cat) stage5Ops() {
 	c.taskRetryOp()
 	c.javaStage5Ops()
+	c.aiStage5Ops()
 }
 
 func (c *cat) taskRetryOp() {
@@ -198,6 +200,37 @@ func (c *cat) javaStage5Ops() {
 				t.Finish(fmt.Sprintf("java-%d", major))
 			}()
 			return map[string]string{"taskId": t.ID()}, nil
+		},
+	})
+}
+
+func (c *cat) aiStage5Ops() {
+	const localMsg = "AI 设置仅支持在本机修改（含 Key 和接口地址）"
+	c.reg.Register(&ops.Op{
+		Name: "ai.readfiles.set", Title: "设置 AI 读取本机文件权限", Level: ops.HumanOnly,
+		Desc:   "设置本机 AI 助手读取 MineDeck 文件夹以外本机文件的权限档位：ask（每次询问，默认）、always（总是允许）、never（不允许）；仅本机可改。",
+		Params: ops.Object(map[string]*ops.Schema{
+			"mode": ops.String("权限档位：ask、always、never").OneOf("", "ask", "always", "never"),
+		}),
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			if !caller.Local {
+				return nil, ops.Errorf(403, "%s", localMsg)
+			}
+			p, err := bind[struct {
+				Mode string `json:"mode"`
+			}](a)
+			if err != nil {
+				return nil, err
+			}
+			if p.Mode == "" {
+				return nil, ops.Errorf(400, "缺少参数 mode")
+			}
+			if err := c.AI.SetReadFiles(ai.ReadFilesMode(p.Mode)); err != nil {
+				return nil, ops.Errorf(400, "%s", err.Error())
+			}
+			v := c.AI.View()
+			v.Local = caller.Local
+			return v, nil
 		},
 	})
 }

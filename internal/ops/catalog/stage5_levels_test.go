@@ -9,6 +9,7 @@ func init() {
 			"task.retry",
 			"java.check",
 			"java.redownload",
+			"ai.readfiles.set",
 		},
 	})
 }

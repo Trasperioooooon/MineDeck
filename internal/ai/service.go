@@ -63,9 +63,32 @@ type Settings struct {
 	// LANAssistant 局域网登录的设备能不能用应用内助手（§10.3）；没有 = 默认开
 	LANAssistant *bool `json:"lanAssistant,omitempty"`
 
+	// ReadFiles 应用内 AI 助手读取 MineDeck 文件夹以外本机文件的权限档位（v3.3.0 B6-05）；空 = 默认 ask（每次询问）
+	ReadFiles ReadFilesMode `json:"readFiles,omitempty"`
+
 	// 只对自定义服务商有意义：鉴权头、思考内容回传。空 = 默认（鉴权按协议的默认，回传是自动）
 	Auth string `json:"auth,omitempty"`
 	Echo string `json:"echo,omitempty"`
+}
+
+// ReadFilesMode 应用内 AI 助手读取 MineDeck 文件夹以外本机文件的权限档位（仅对本机助手生效）。
+type ReadFilesMode string
+
+const (
+	ReadFilesAsk    ReadFilesMode = "ask"    // 每次询问（默认）
+	ReadFilesAlways ReadFilesMode = "always" // 总是允许（存放密钥与密码的文件仍拦截）
+	ReadFilesNever  ReadFilesMode = "never"  // 不允许
+)
+
+func (m ReadFilesMode) valid() bool {
+	return m == ReadFilesAsk || m == ReadFilesAlways || m == ReadFilesNever
+}
+
+func effectiveReadFiles(m ReadFilesMode) ReadFilesMode {
+	if m.valid() {
+		return m
+	}
+	return ReadFilesAsk
 }
 
 // CustomPrice 用户自填的单价（每百万 token），优先于公开数据，也能补上查不到的模型。
@@ -156,6 +179,9 @@ func sanitize(st Settings) Settings {
 	}
 	if !validEffort(st.Effort) {
 		st.Effort = ""
+	}
+	if !st.ReadFiles.valid() {
+		st.ReadFiles = ""
 	}
 	q := map[Feature]int64{}
 	for _, f := range QuotaFeatures {
@@ -261,6 +287,27 @@ func (s *Service) SetLANAssistant(on bool) error {
 	defer s.mu.Unlock()
 	s.st.LANAssistant = &on
 	return s.saveLocked()
+}
+
+// ReadFiles 返回当前「读取本机其他文件」档位（未设置时默认 ReadFilesAsk），供阶段 6 AI 助手工具读取。
+func (s *Service) ReadFiles() ReadFilesMode {
+	return effectiveReadFiles(s.snapshot().ReadFiles)
+}
+
+// SetReadFiles 设置「读取本机其他文件」档位（ask / always / never）。
+func (s *Service) SetReadFiles(mode ReadFilesMode) error {
+	if !mode.valid() {
+		return fmt.Errorf("参数 mode 只能是 ask、always、never 之一")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.st
+	next.ReadFiles = mode
+	if err := s.save(next); err != nil {
+		return err
+	}
+	s.st = next
+	return nil
 }
 
 // Current 当前的服务商、协议、地址和模型（会话据此判断设置是不是改过了：改了就要开新会话）。
@@ -890,6 +937,7 @@ type View struct {
 	ModelPrice   *ModelPrice        `json:"modelPrice,omitempty"`
 	CustomPrices []CustomPrice      `json:"customPrices"`
 	LANAssistant bool               `json:"lanAssistant"` // 局域网登录的设备能不能用应用内助手
+	ReadFiles    ReadFilesMode      `json:"readFiles"`    // 本机 AI 助手读取本机其他文件的权限档位（ask / always / never）
 	Local        bool               `json:"local"`        // 请求来自本机（只有本机能改 AI 设置），由调用方填
 }
 
@@ -905,7 +953,8 @@ func (s *Service) View() View {
 func (s *Service) viewOf(st Settings) View {
 	set, broken := s.keyState()
 	v := View{Presets: Presets(), KeySet: set, KeyBroken: broken, Quota: st.Quota, Prices: s.prices.Status(),
-		CustomPrices: st.Prices, Today: map[Feature]Totals{}, Month: map[Feature]Totals{}, LANAssistant: boolOr(st.LANAssistant, true)}
+		CustomPrices: st.Prices, Today: map[Feature]Totals{}, Month: map[Feature]Totals{},
+		LANAssistant: boolOr(st.LANAssistant, true), ReadFiles: effectiveReadFiles(st.ReadFiles)}
 	if v.CustomPrices == nil {
 		v.CustomPrices = []CustomPrice{}
 	}

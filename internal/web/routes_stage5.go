@@ -14,4 +14,7 @@ func (s *Server) stage5Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/javas/redownload", func(w http.ResponseWriter, r *http.Request) {
 		s.do(w, r, "java.redownload", bodyArgs(r))
 	})
+	mux.HandleFunc("PUT /api/ai/read-files", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "ai.readfiles.set", bodyArgs(r))
+	})
 }
