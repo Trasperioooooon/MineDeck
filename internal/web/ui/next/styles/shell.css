@@ -1,0 +1,18 @@
+/* 外壳：标题栏、页面容器。底部胶囊、整页缩放下一批加。数值一律引用 tokens.css */
+
+body { display: flex; flex-direction: column; }
+
+/* 标题栏（MASTER 第 4.2 节）：40 高，和页面同一张底（自己不画底色），左边只有小图标，右边窗口三键。
+   空白处按下拖动窗口、双击最大化，由 js/shell/titlebar.js 接；局域网的浏览器里没有三键，也不拖 */
+.tb { flex: none; display: flex; align-items: center; height: var(--h-titlebar); padding-left: var(--sp-16); -webkit-user-select: none; user-select: none; }
+.tb-logo { width: 16px; height: 16px; image-rendering: pixelated; }
+.tb-sp { flex: 1; align-self: stretch; }
+.tb-win { display: flex; align-self: stretch; }
+.tb-wc { width: 46px; display: grid; place-items: center; color: var(--muted);
+  transition: background-color var(--dur-hover) var(--ease-std), color var(--dur-hover) var(--ease-std); }
+.tb-wc:hover { background: var(--hover); color: var(--text); }
+.tb-wc.tb-close:hover { background: var(--win-close); color: var(--on-win-close); }
+
+/* 页面容器：标题栏下面剩下的整块。路由每装一页放一个 .pg，换页时旧的淡出、新的淡入，两个叠在同一个位置 */
+.pages { flex: 1; min-height: 0; position: relative; }
+.pg { position: absolute; inset: 0; overflow: hidden; }

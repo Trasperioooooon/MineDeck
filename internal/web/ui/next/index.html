@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>MineDeck</title>
+<script>
+/* 外观要在样式表生效以前落到 <html> 上，首帧才不闪（同旧界面 index.html）。三项偏好存在 localStorage，每台设备各记各的：
+   amh_theme = auto | light | dark（auto 按系统的明暗定）；amh_scheme = 配色方案；amh_accent = 强调色（auto 跟着方案）。
+   先看地址里的参数，再看记下的，最后取默认；不认得的值回到默认。方案列表要和 themes.css 一致，internal/themes 的测试会核对。
+   这里只做首帧以前非做不可的事，别的都在 js/main.js 里。 */
+(function () {
+  var SCHEMES = ["craft", "fluent", "github", "graphite", "nord", "catppuccin", "solarized"];
+  var ACCENTS = ["auto", "blue", "indigo", "violet", "teal", "green", "orange", "rose", "graphite"];
+  var q = new URLSearchParams(location.search);
+  var get = function (k, d) { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
+  var pref = q.get("theme") || get("amh_theme", "auto");
+  var scheme = q.get("scheme") || get("amh_scheme", "craft");
+  var accent = q.get("accent") || get("amh_accent", "auto");
+  if (["auto", "light", "dark"].indexOf(pref) < 0) pref = "auto";
+  if (SCHEMES.indexOf(scheme) < 0) scheme = "craft";
+  if (ACCENTS.indexOf(accent) < 0) accent = "auto";
+  var sys = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  var root = document.documentElement;
+  root.dataset.themePref = pref;
+  root.dataset.theme = pref === "auto" ? sys : pref;
+  root.dataset.scheme = scheme;
+  root.dataset.accent = accent;
+})();
+</script>
+<!-- 两套界面共用的配色、字体、图标留在 ui 根下：新界面只在这个文件里用 ../ 去引（脚本里拼地址走 js/core/env.js 的 SHARED） -->
+<link rel="icon" type="image/png" sizes="16x16" href="../img/logo-16.png">
+<link rel="icon" type="image/png" sizes="32x32" href="../img/logo-32.png">
+<link rel="preload" href="../fonts/Geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/GeistMono-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/NotoSansSC-gb2312.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../fonts/fonts.css">
+<link rel="stylesheet" href="../themes.css">
+<link rel="stylesheet" href="styles/tokens.css">
+<link rel="stylesheet" href="styles/base.css">
+<link rel="stylesheet" href="styles/shell.css">
+</head>
+<body>
+<header class="tb" id="titlebar"></header>
+<main class="pages" id="pages"></main>
+<!-- 下面几个根节点这一批空着：底部胶囊（js/shell/dock.js）、弹窗和遮罩、菜单和下拉、右上角提示（js/kit/ 下的共用件） -->
+<nav id="dock" aria-label="主导航" hidden></nav>
+<div id="dialogs"></div>
+<div id="menus"></div>
+<div id="toasts" aria-live="polite"></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,171 @@
+/* 新界面的设计 token（design-system/MASTER.md 第 12 节）：样式里的数值只在这一个文件里出现，别的样式表一律引用。
+   internal/web/next_styles_test.go 扫别的样式表，写了裸数值的报出来；改了这里的名字或数，回去改第 12 节。
+   - 只是数的放 :root。值里用到了方案颜色的（派生色、按明暗分的投影和遮罩、几种描边和光晕）放在带 data-theme 的选择器上：
+     外观页的方案预览卡自己带 data-scheme、data-theme，放在 :root 上会在根上算死，预览卡取到的是外层方案的颜色。
+   - 派生色同时接进了对比度测试（internal/themes），测试从这里读混法，改了这里测试跟着算。 */
+
+:root {
+  /* 字体栈：同旧界面 app.css（字体文件在 ui/fonts/，由 index.html 挂 fonts.css） */
+  --font: "MD Geist", "MD Noto Sans SC", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --mono: "MD Geist Mono", "MD Noto Sans SC", "Cascadia Mono", Consolas, "Microsoft YaHei UI", "SF Mono", Menlo, monospace;
+
+  /* 圆角：连续曲率，数是曲线起点（不支持的浏览器见下面的 @supports） */
+  --corner: superellipse(1.7);
+  --r-panel: 26px;
+  --r-bar: 20px;
+  --r-col: 18px;
+  --r-menu: 16px;
+  --r-block: 10px;
+  --r-tip: 9px;
+  --r-chip: 6px;
+  --r-mini: 4px;
+  --r-hair: 2px;
+  --r-pill: 999px;
+
+  /* 控件高度和几个固定的宽 */
+  --h-titlebar: 40px;
+  --h-field: 40px;
+  --h-btn: 36px;
+  --h-pill: 32px;
+  --h-chip: 28px;
+  --h-nav: 44px;
+  --h-bar: 52px;
+  --h-head: 120px;
+  --w-switch: 36px;
+  --h-switch: 20px;
+  --w-page: 1080px;
+  --w-side: 200px;
+
+  /* 间距 */
+  --pad-panel: 8px;
+  --gap-col: 8px;
+  --pad-col: 16px;
+  --gap-row: 16px;
+  --gap-label: 6px;
+  --pad-page-bottom: 86px;
+  --sp-2: 2px;
+  --sp-4: 4px;
+  --sp-6: 6px;
+  --sp-8: 8px;
+  --sp-10: 10px;
+  --sp-12: 12px;
+  --sp-14: 14px;
+  --sp-16: 16px;
+  --sp-18: 18px;
+  --sp-20: 20px;
+  --sp-24: 24px;
+  --sp-32: 32px;
+  --sp-40: 40px;
+
+  /* 字号、行高、字重 */
+  --fs-tiny: 11px;
+  --fs-mini: 11.5px;
+  --fs-small: 12px;
+  --fs-label: 12.5px;
+  --fs-text: 13px;
+  --fs-title: 13.5px;
+  --fs-body: 14px;
+  --fs-h3: 16px;
+  --fs-h2: 20px;
+  --fs-addr: 24px;
+  --fs-h1: 30px;
+  --lh-tight: 16px;
+  --lh-small: 18px;
+  --lh-text: 20px;
+  --lh-dialog: 21px;
+  --lh-body: 22px;
+  --lh-title: 28px;
+  --lh-h1: 38px;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-bold: 600;
+
+  /* 动效：脚本里要用时经 core/motion.js 从这里读，不另抄一份数 */
+  --dur-hover: .15s;
+  --dur-state: .2s;
+  --dur-tip: .12s;
+  --dur-out: .09s;
+  --dur-in: .22s;
+  --dur-switch: .26s;
+  --dur-slide: .32s;
+  --dur-page-out: .14s;
+  --dur-page-in: .26s;
+  --dur-remove: .18s;
+  --dur-shake: .36s;
+  --dur-spin: .9s;
+  --dur-skeleton: 1.1s;
+  --stagger: 22ms;
+  --ease-std: ease;
+  --ease-slide: cubic-bezier(.3, .7, .2, 1);
+  --ease-out: cubic-bezier(.2, .7, .2, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
+  --ease-inout: cubic-bezier(.4, 0, .2, 1);
+
+  /* 透明度 */
+  --op-disabled: .45;
+  --op-dim: .7;
+
+  /* 层叠次序 */
+  --z-raised: 1;
+  --z-sticky: 5;
+  --z-dock: 10;
+  --z-drawer: 20;
+  --z-mask: 40;
+  --z-menu: 50;
+  --z-toast: 60;
+  --z-block: 70;
+  --z-tip: 1000;
+
+  /* 不随方案变的固定色：窗口关闭键悬停时的系统红和上面的叉（同旧界面、同 Windows 11） */
+  --win-close: #c42b1c;
+  --on-win-close: #ffffff;
+}
+
+/* 不支持 corner-shape 的浏览器：换成视觉半径相同的普通圆角（数约为曲线起点的三分之二）。胶囊不变 */
+@supports not (corner-shape: superellipse(2)) {
+  :root {
+    --r-panel: 17px;
+    --r-bar: 13px;
+    --r-col: 12px;
+    --r-menu: 11px;
+    --r-block: 7px;
+    --r-tip: 6px;
+    --r-chip: 4px;
+    --r-mini: 3px;
+    --r-hair: 1px;
+  }
+}
+
+/* 派生色和几种描边、光晕：混法对每个方案都一样，但要按所在元素的方案来算 */
+[data-theme] {
+  --col: color-mix(in srgb, var(--surface-2) 70%, var(--surface));
+  --line-focus: color-mix(in srgb, var(--accent) 60%, var(--border));
+  --line-danger: color-mix(in srgb, var(--danger-text) 70%, var(--border));
+  --track-off: color-mix(in srgb, var(--text) 18%, transparent);
+  --thumb: color-mix(in srgb, var(--text) 38%, transparent);
+  --thumb-hov: color-mix(in srgb, var(--text) 55%, transparent);
+  --glass: color-mix(in srgb, var(--overlay) 86%, transparent);
+  --ring-border: inset 0 0 0 1px var(--border);
+  --ring-selected: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+  --ring-focus: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  --ring-danger: 0 0 0 3px color-mix(in srgb, var(--danger) 14%, transparent);
+  --ring-key: 0 0 0 2px var(--surface), 0 0 0 3.5px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+/* 按明暗分的：浅色投影取方案的 --shadow-rgb 色相，深色一律用黑 */
+[data-theme="light"] {
+  color-scheme: light;
+  --elev-1: 0 1px 2px rgb(var(--shadow-rgb) / .07), 0 1px 1px rgb(var(--shadow-rgb) / .04);
+  --elev-2: 0 10px 24px -8px rgb(var(--shadow-rgb) / .18), 0 3px 8px -2px rgb(var(--shadow-rgb) / .08);
+  --elev-3: 0 14px 32px -10px rgb(var(--shadow-rgb) / .22), 0 4px 12px -2px rgb(var(--shadow-rgb) / .08);
+  --elev-4: 0 28px 64px -16px rgb(var(--shadow-rgb) / .32), 0 8px 20px -4px rgb(var(--shadow-rgb) / .10);
+  --scrim: rgb(var(--shadow-rgb) / .32);
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --elev-1: 0 1px 2px rgb(0 0 0 / .32), 0 0 0 1px rgb(0 0 0 / .10);
+  --elev-2: 0 12px 28px -8px rgb(0 0 0 / .60), 0 3px 8px -2px rgb(0 0 0 / .32);
+  --elev-3: 0 16px 36px -10px rgb(0 0 0 / .62), 0 4px 12px -2px rgb(0 0 0 / .34);
+  --elev-4: 0 32px 72px -16px rgb(0 0 0 / .72), 0 8px 24px -4px rgb(0 0 0 / .40);
+  --scrim: rgb(0 0 0 / .56);
+}

@@ -182,7 +182,109 @@ func schemeChecks(mode string) []check {
 		check{fg: "--warning-text", bg: "--overlay", min: 4.5},                   // 吸底保存条里的「运行中：保存后需重启生效」
 		check{fg: "--danger-text", bg: "--overlay", min: 4.5},                    // 菜单里的危险项
 	)
+	// 新界面：面板里的栏的底色 --col（MASTER 第 2.4 节「叠在栏的底色上」）。混法不在这里抄，
+	// 从 next/styles/tokens.css 读出来算（nextDerived），改了 tokens.css 这里跟着变
+	cs = append(cs,
+		check{fg: "--text", bg: "--col", base: "--surface", min: 4.5},
+		check{fg: "--muted", bg: "--col", base: "--surface", min: 4.5},
+	)
 	return append(cs, accentChecks()...)
+}
+
+// ---------- 新界面 tokens.css 里的派生色 ----------
+
+// colorMix 是 color-mix(in srgb, a pct%, b)：a、b 是令牌名（--x）、transparent 或字面色值。
+type colorMix struct {
+	a, b string
+	pct  float64
+}
+
+var (
+	reMix    = regexp.MustCompile(`^color-mix\(\s*in\s+srgb\s*,\s*(\S+)\s+([\d.]+)%\s*,\s*(\S+)\s*\)$`)
+	reVarArg = regexp.MustCompile(`^var\((--[\w-]+)\)$`)
+)
+
+// nextDerived 解析 next/styles/tokens.css 里声明在 [data-theme]、[data-theme="light|dark"] 上、值是 color-mix 的令牌：
+// 明暗（"" 是两种都有）→ 名字 → 混法。写法认不出的直接报错，免得新加的派生色悄悄漏掉对比度检查。
+func nextDerived(t *testing.T) map[string]map[string]colorMix {
+	t.Helper()
+	raw, err := os.ReadFile("../web/ui/next/styles/tokens.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := reComment.ReplaceAllString(string(raw), "")
+	out := map[string]map[string]colorMix{"": {}, "light": {}, "dark": {}}
+	for _, m := range reBlock.FindAllStringSubmatch(css, -1) {
+		mode := ""
+		switch sel := strings.TrimSpace(m[1]); sel {
+		case `[data-theme]`:
+		case `[data-theme="light"]`, `[data-theme="dark"]`:
+			mode = strings.Trim(strings.TrimPrefix(sel, `[data-theme=`), `"]`)
+		default:
+			continue
+		}
+		for _, v := range reVar.FindAllStringSubmatch(m[2], -1) {
+			val := strings.TrimSpace(v[2])
+			if !strings.HasPrefix(val, "color-mix(") {
+				continue
+			}
+			mm := reMix.FindStringSubmatch(val)
+			if mm == nil {
+				t.Fatalf("tokens.css 的 %s 认不出混法（只认 color-mix(in srgb, A n%%, B)）：%s", v[1], val)
+			}
+			pct, _ := strconv.ParseFloat(mm[2], 64)
+			out[mode][v[1]] = colorMix{a: mm[1], b: mm[3], pct: pct / 100}
+		}
+	}
+	if len(out[""]) == 0 {
+		t.Fatal("tokens.css 里没解析到 [data-theme] 上的派生色")
+	}
+	return out
+}
+
+// mixColor 按 CSS 的规矩混色（srgb 里带透明度的按预乘算）。
+func (p palette) mixColor(m colorMix) (rgba, error) {
+	get := func(k string) (rgba, error) {
+		if k == "transparent" {
+			return rgba{}, nil
+		}
+		if v := reVarArg.FindStringSubmatch(k); v != nil {
+			return p.color(v[1])
+		}
+		return parseColor(k)
+	}
+	a, err := get(m.a)
+	if err != nil {
+		return rgba{}, err
+	}
+	b, err := get(m.b)
+	if err != nil {
+		return rgba{}, err
+	}
+	alpha := a.a*m.pct + b.a*(1-m.pct)
+	if alpha == 0 {
+		return rgba{}, nil
+	}
+	ch := func(x, y float64) float64 { return (x*a.a*m.pct + y*b.a*(1-m.pct)) / alpha }
+	return rgba{ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b), alpha}, nil
+}
+
+// withNext 在一份方案的令牌上补上新界面的派生色（按明暗），返回新的一份。
+func withNext(p palette, derived map[string]map[string]colorMix, mode string) (palette, error) {
+	out := palette{}
+	for k, v := range p {
+		out[k] = v
+	}
+	for _, set := range []map[string]colorMix{derived[""], derived[mode]} {
+		for name, m := range set {
+			c, err := p.mixColor(m)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			out[name] = fmt.Sprintf("rgba(%g, %g, %g, %g)", c.r, c.g, c.b, c.a)
+		}
+	}
+	return out, nil
 }
 
 func accentChecks() []check {
@@ -251,6 +353,7 @@ func TestThemeContrast(t *testing.T) {
 	if _, ok := schemes[defaultScheme]; !ok {
 		t.Fatalf("缺少默认方案 %s", defaultScheme)
 	}
+	derived := nextDerived(t)
 	n := 0
 	run := func(ctx string, p palette, cs []check) {
 		for _, c := range cs {
@@ -284,7 +387,13 @@ func TestThemeContrast(t *testing.T) {
 					t.Errorf("方案 %s/%s 缺少令牌 %s", name, mode, k)
 				}
 			}
-			run(name+"/"+mode, base, schemeChecks(mode))
+			// 新界面的派生色按这一套的令牌算出来补上（强调色覆盖以后要重算：有几样是拿强调色混的）
+			full, err := withNext(base, derived, mode)
+			if err != nil {
+				t.Errorf("%s/%s：tokens.css 的派生色算不出来：%v", name, mode, err)
+				continue
+			}
+			run(name+"/"+mode, full, schemeChecks(mode))
 			for acc, am := range accents {
 				merged := palette{}
 				for k, v := range base {
@@ -292,6 +401,10 @@ func TestThemeContrast(t *testing.T) {
 				}
 				for k, v := range am[mode] {
 					merged[k] = v
+				}
+				if merged, err = withNext(merged, derived, mode); err != nil {
+					t.Errorf("%s/%s+%s：tokens.css 的派生色算不出来：%v", name, mode, acc, err)
+					continue
 				}
 				run(name+"/"+mode+"+"+acc, merged, accentChecks())
 			}
@@ -334,15 +447,18 @@ func TestSchemeListsInSync(t *testing.T) {
 			}
 		}
 	}
-	html := read("index.html")
-	if m := regexp.MustCompile(`var SCHEMES = \[([^\]]*)\]`).FindStringSubmatch(html); m == nil {
-		t.Error("index.html 里找不到 SCHEMES 列表")
-	} else {
-		same("index.html", ids(m[1], regexp.MustCompile(`"(\w+)"`)))
-	}
-	for _, re := range []string{`get\("amh_scheme", "(\w+)"\)`, `SCHEMES\.indexOf\(scheme\) < 0\) scheme = "(\w+)"`} {
-		if m := regexp.MustCompile(re).FindStringSubmatch(html); m == nil || m[1] != defaultScheme {
-			t.Errorf("index.html 的默认方案应为 %s：%v", defaultScheme, m)
+	// 旧界面和新界面（next/）的 index.html 各有一份首帧以前落属性的脚本，写法一样
+	for _, name := range []string{"index.html", "next/index.html"} {
+		html := read(name)
+		if m := regexp.MustCompile(`var SCHEMES = \[([^\]]*)\]`).FindStringSubmatch(html); m == nil {
+			t.Errorf("%s 里找不到 SCHEMES 列表", name)
+		} else {
+			same(name, ids(m[1], regexp.MustCompile(`"(\w+)"`)))
+		}
+		for _, re := range []string{`get\("amh_scheme", "(\w+)"\)`, `SCHEMES\.indexOf\(scheme\) < 0\) scheme = "(\w+)"`} {
+			if m := regexp.MustCompile(re).FindStringSubmatch(html); m == nil || m[1] != defaultScheme {
+				t.Errorf("%s 的默认方案应为 %s：%v", name, defaultScheme, m)
+			}
 		}
 	}
 	js := read("app.js")

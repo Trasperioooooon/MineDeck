@@ -1,0 +1,37 @@
+/* 新界面的基础样式：重置、字体、连续曲率圆角、键盘焦点环、藏掉系统滚动条、「减少动态」、换外观那一帧暂停过渡。
+   数值一律引用 tokens.css（样式检查见 internal/web/next_styles_test.go）。 */
+
+/* 重置。所有带圆角的元素共用同一条曲线；正圆的东西自己显式写 corner-shape: round */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; corner-shape: var(--corner); }
+[hidden] { display: none !important; } /* 组件自己写的 display 不能盖过 hidden 属性 */
+
+/* 页面本身不滚，滚的是面板里的某一块（MASTER 第 4.1 节） */
+html, body { height: 100%; overflow: hidden; }
+html { background: var(--bg); }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: var(--fw-regular) var(--fs-body)/var(--lh-body) var(--font);
+  font-synthesis-weight: none; /* 内嵌字体只有 400 到 600：要更粗时取 600，不做伪粗体 */
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { background: none; border: 0; }
+img, svg { display: block; }
+.ico { width: 16px; height: 16px; flex: none; }
+
+/* 键盘焦点环只有一种（MASTER 第 6 节）：外面一圈底色、再一圈七成强调色。鼠标点的不画 */
+:focus { outline: none; }
+:focus-visible { box-shadow: var(--ring-key); }
+
+/* 系统滚动条一律藏掉：要滚的地方用自己画的细条（共用件 kit/scroll.js） */
+* { scrollbar-width: none; }
+::-webkit-scrollbar { display: none; }
+
+/* 换外观的那一帧暂停全部过渡，整页一次换色（core/motion.js 的 instant 加这个类，两帧以后拿掉） */
+.md-instant *, .md-instant *::before, .md-instant *::after { transition: none !important; }
+
+/* 「减少动态」：CSS 的动画和过渡全局关停；脚本里的动效先问 core/motion.js 再播 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

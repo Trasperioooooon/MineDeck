@@ -1,0 +1,45 @@
+// 几个页面共用的数据（前端结构第二节）：程序信息、服务器列表，带订阅。
+// 数据没变就不通知（MASTER 第 8 节：轮询数据无变化不重画）。页面经 ctx.sub 订阅、经 ctx.wait 等刷新，离开时路由收掉。
+
+import { api } from "./api.js";
+
+/**
+ * 一份共用数据。load 是取数据的函数。
+ * value：现在的值（还没取过是 undefined）；refresh()：重新取一次（同时只发一个请求），返回新值；
+ * load()：有值就用现成的，没有才取；set(v)：直接放进一份（比如改完以后后端回了新的）；
+ * subscribe(fn)：值变了调 fn(新值)，已经有值时马上先调一次；返回退订的函数。
+ */
+function store(load) {
+  let value, json, pending = null;
+  const subs = new Set();
+  const s = {
+    get value() { return value; },
+    refresh() {
+      if (!pending) {
+        pending = load().then(v => { pending = null; s.set(v); return v; }, e => { pending = null; throw e; });
+      }
+      return pending;
+    },
+    load() { return value !== undefined ? Promise.resolve(value) : s.refresh(); },
+    set(v) {
+      const j = JSON.stringify(v);
+      if (j === json) return;
+      json = j;
+      value = v;
+      for (const fn of [...subs]) {
+        try { fn(v); } catch (e) { reportError(e); }
+      }
+    },
+    subscribe(fn) {
+      subs.add(fn);
+      if (value !== undefined) fn(value);
+      return () => { subs.delete(fn); };
+    },
+  };
+  return s;
+}
+
+/** GET /api/app：版本、配置、是不是本机（local）等。 */
+export const appInfo = store(() => api.get("/api/app"));
+/** GET /api/instances：服务器列表。 */
+export const servers = store(() => api.get("/api/instances"));
