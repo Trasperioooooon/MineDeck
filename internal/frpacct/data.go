@@ -3,8 +3,11 @@ package frpacct
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"minedeck/internal/tunnel"
 )
 
 // userInfo 两家的用户信息整理成同一个样子，只在内存里（不导出，不会被编成 JSON）。
@@ -428,8 +431,9 @@ func (s *Service) importedIDs(p string) (map[string]string, bool) {
 	}
 	m := map[string]string{}
 	for _, t := range s.tun.List() {
-		if t.Provider == p && t.ProxyID != "" {
-			m[t.ProxyID] = t.ID
+		// 键是规范成十进制的编号（平台给的就是这种写法）：老版本留下的记录可能带前导零或空白
+		if id, ok := tunnel.ParseProxyID(t.ProxyID); t.Provider == p && ok {
+			m[strconv.Itoa(id)] = t.ID
 		}
 	}
 	return m, true

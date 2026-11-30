@@ -184,8 +184,8 @@ function newState(ui) {
       { name: "群组代理", core: "velocity", kind: "proxy", mc: "3.4.0", build: "450", javaMajor: 21, xmxMb: 1024, xmsMb: 0, port: 25577, status: "stopped", motd: "", dir: "D:\\MineDeck\\servers\\velocity", createdAt: "2026-10-10T09:00:00+08:00", consoleEncoding: "auto", onlineCount: 0, uptimeSec: 0, maxPlayers: 0, extraJvm: [] },
     ],
     tunnels: [
-      { id: "t1", name: "朋友联机", provider: "openfrp", running: true, boundInstance: "生存服 · 朋友", autoStart: true, publicAddr: "cn-sz-bgp-1.openfrp.top:23456", lastError: "" },
-      { id: "t2", name: "自建备用线", provider: "custom", running: false, boundInstance: "", autoStart: false, publicAddr: "", lastError: "login to the server failed: authorization failed. With auth = token, the token is incorrect",
+      { id: "t1", name: "朋友联机", provider: "openfrp", running: true, boundInstance: "生存服 · 朋友", autoStart: true, publicAddr: "cn-sz-bgp-1.openfrp.top:23456" },
+      { id: "t2", name: "自建备用线", provider: "custom", running: false, autoStart: false, lastError: "login to the server failed: authorization failed. With auth = token, the token is incorrect",
         serverAddr: "frp.example.com", serverPort: 7000, remotePort: 25566, localPort: 25565, proto: "tcp", purpose: "game", hasCredential: true },
     ],
     props: null,
@@ -2607,7 +2607,12 @@ async function toolboxHandler(state, req, res, p, m) {
 // 同 internal/frpacct 和 internal/web/accounts.go，接口和返回的样子见 API.md「穿透平台账户」。平台那边全是假的、不联网：
 // 两家的连接状态、账户概览、节点、平台上的隧道都摆在 state.accounts 里，授权、核对密钥、新建这些按 /__mock/state 摆好的结果走。
 // 局域网打开（state.local 为 false）时只有 GET /api/accounts 能用，别的回 403（同 ops 的「仅本机」）。
-// 凭据不进 state：粘贴的访问密钥只查格式、不留，授权地址里的编号是假的；不仿真后端的缓存（每次都按 state 现在的样子回）。
+// 凭据不进 state：粘贴的访问密钥只查格式、不留，授权地址里的编号是假的。
+// 真后端的三样读（概览、节点、平台隧道）有缓存：平台隧道 15 秒、概览 30 秒、节点 60 秒，带 refresh=1 缩到 5 秒。
+// 界面上的刷新按钮必须带 refresh=1，不然点了也可能拿到半分钟前的。这里不仿缓存（每次都按 state 现在的样子回），
+// 只把每样读最近一次带没带 refresh 记进 state.accounts.lastRefresh（/__mock/state 读得到），给界面测试断言用。
+// 同一家平台同时只许一个新建、导入、连平台一起删（同 frpacct.beginWrite），后来的回 409；平台的 writeDelay 让下一次写请求
+// 占住平台以后慢一点回来，摆得出「前一个还没完」。
 const ACCT_LOCAL_MSG = "穿透平台账户的连接、节点和平台上的隧道只能在运行 MineDeck 的电脑上操作";
 const ACCT_NAME = { openfrp: "OpenFrp", natfrp: "樱花穿透" };
 // 同 frpacct 的几句提示（errors.go），network 是 errhint 给连不上远端时的那句
@@ -2620,16 +2625,16 @@ const ACCT_HINT = {
   maybeDeleted: "平台上那条可能已经删了；再点一次删除，平台上没有时只删本机记录",
   network: "连不上远端服务器，请检查网络、代理或稍后再试",
 };
-// 同 frpacct.officialLinks：签到、购买只给官方页面，由界面交给系统浏览器
+// 同 frpacct.officialLinks：签到、购买只给官方页面，由界面交给系统浏览器；樱花的 getKey 是用户信息页（作者 11-30 定，同草图）
 const ACCT_LINKS = {
   openfrp: {
     console: "https://console.openfrp.net/", sign: "https://console.openfrp.net/",
     buy: [{ title: "增值服务 / 会员与加量", url: "https://console.openfrp.net/premium" }, { title: "账户中心", url: "https://account.naids.com/dashboard" }],
   },
   natfrp: {
-    console: "https://www.natfrp.com/tunnel/", sign: "https://www.natfrp.com/user/", getKey: "https://www.natfrp.com/user/",
+    console: "https://www.natfrp.com/tunnel/", sign: "https://www.natfrp.com/user/", getKey: "https://www.natfrp.com/user/profile",
     buy: [{ title: "SakuraFrp 商店", url: "https://www.natfrp.com/shop" }, { title: "隧道套餐", url: "https://www.natfrp.com/tunnel/shop" },
-      { title: "用户中心", url: "https://www.natfrp.com/user/" }, { title: "获取访问密钥", url: "https://www.natfrp.com/user/" },
+      { title: "用户中心", url: "https://www.natfrp.com/user/" }, { title: "获取访问密钥", url: "https://www.natfrp.com/user/profile" },
       { title: "付款说明", url: "https://doc.natfrp.com/faq/payment.html" }],
   },
 };
@@ -2642,7 +2647,7 @@ const acctAuthFrom = new WeakMap(); // 平台对象 → 发起授权以前的状
 // 一家平台：连接状态 + 仿真开关 + 平台上的假数据（字段同 frpacct 的 Overview、Node、PlatformTunnel）
 function newAcctPlatform(p) {
   const base = { state: "none", session: false, reason: "", lastError: "", pendingUntil: "",
-    readFail: "", tunnelsFail: false, createFail: "", deleteFail: "", seq: p === "openfrp" ? 203200 : 700100 };
+    readFail: "", tunnelsFail: false, createFail: "", deleteFail: "", writeDelay: 0, seq: p === "openfrp" ? 203200 : 700100 };
   if (p === "openfrp") return { ...base, authResult: "ok", authDelay: 1500,
     overview: { name: "Steve_CN", group: "普通用户", trafficLeftMiB: 20480, tunnelLimit: 5 },
     nodes: [
@@ -2673,7 +2678,8 @@ function newAcctPlatform(p) {
 }
 
 function newAccountsState() {
-  return { openfrp: newAcctPlatform("openfrp"), natfrp: newAcctPlatform("natfrp"), localSeq: 100, lastCreate: null, lastImport: null, lastDelete: null };
+  return { openfrp: newAcctPlatform("openfrp"), natfrp: newAcctPlatform("natfrp"), localSeq: 100, lastCreate: null, lastImport: null, lastDelete: null,
+    lastRefresh: { openfrp: {}, natfrp: {} } }; // lastRefresh：每样读（overview、nodes、tunnels）最近一次带没带 refresh
 }
 
 const acctStopAuth = a => { clearTimeout(acctTimers.get(a)); acctTimers.delete(a); };
@@ -2725,13 +2731,46 @@ function acctPlatformFail(res, p, a, kind) {
   return false;
 }
 
-// 本机隧道列表里这一家的平台隧道编号 → 本机编号；tunnels.json 读不出来时为 null（同 frpacct.importedIDs）
+// 平台隧道编号规范成十进制写法（同 tunnel.ParseProxyID 认的、frpacct 比的）：「 0204518」→「204518」，不是正整数时为 null。
+// 老版本留下的本机记录可能带前导零或空白：查重、「已导入」、连平台一起删都按它比；本机隧道的修改（PUT）也按它存
+function acctNormId(v) {
+  const s = String(v ?? "").trim();
+  if (!/^\d+$/.test(s)) return null;
+  const n = BigInt(s);
+  return n > 0n && n <= 9223372036854775807n ? n.toString() : null;
+}
+
+// 真后端这几项是 omitempty，空的时候不带这个键（隧道的 boundInstance、lastError、publicAddr，平台隧道的 nodeName、address 这些）
+const acctOmitEmpty = (o, keys) => {
+  for (const k of keys) if (o[k] === "" || o[k] === 0 || o[k] == null) delete o[k];
+  return o;
+};
+
+// 本机隧道列表里这一家的平台隧道编号（规范过的）→ 本机编号；tunnels.json 读不出来时为 null（同 frpacct.importedIDs）
 const acctImported = (state, p) => LOAD_FAIL[state.tunnelsLoadFail] ? null
-  : new Map(state.tunnels.filter(t => t.provider === p && t.proxyId).map(t => [String(t.proxyId), t.id]));
+  : new Map(state.tunnels.filter(t => t.provider === p && acctNormId(t.proxyId)).map(t => [acctNormId(t.proxyId), t.id]));
 const acctPlatformTunnels = (state, p) => {
   const m = acctImported(state, p);
-  return state.accounts[p].tunnels.map(t => ({ ...t, imported: m ? (m.get(String(t.proxyId)) || "") : null }));
+  return state.accounts[p].tunnels.map(t => acctOmitEmpty({ ...t, imported: m ? (m.get(acctNormId(t.proxyId)) || "") : null }, ["nodeName", "address"]));
 };
+
+// 本机隧道正在启动（/__mock/state 的 tunnel: { id, starting: true }）时删不掉的说法（同 tunnel.Manager.Delete、frpacct.busyLocally）
+const ACCT_STARTING_DEL = "这条隧道正在启动，等它起来或停掉以后再删";
+const acctBusy = new WeakSet(); // 正有一个新建、导入或连平台一起删在途的平台对象（不挂在 state 上：会被编进 JSON）
+// 同 frpacct.beginWrite：先查这家平台占没占着（409）、再查连没连上，占住它直到这次的回应发完（res 的 close）。
+// 平台的 writeDelay（毫秒）只管下一次：占住以后先等这么久再往下走。返回 false 时已经回了错
+async function acctBegin(res, p, a) {
+  if (acctBusy.has(a)) return err(res, 409, `正在处理另一条 ${ACCT_NAME[p]} 隧道（新建、导入或删除），请等它完成`), false;
+  if (acctNotReady(res, p, a)) return false;
+  acctBusy.add(a);
+  res.once("close", () => acctBusy.delete(a));
+  const d = +a.writeDelay || 0;
+  if (d > 0) {
+    a.writeDelay = 0;
+    await new Promise(r => setTimeout(r, d));
+  }
+  return true;
+}
 
 // 同 frpacct.tunnelName：总长不超过 20，以字母开头，只用小写字母、数字、下划线：「提示_本地端口_4 位随机字符」，
 // 语音的在提示后面加 _voice；提示取字母和数字（开头的数字不要），放不下的截掉，没有就用 mc
@@ -2781,22 +2820,28 @@ async function accountsHandler(state, req, res, p, m, seg, portOf) {
     if (!t) return err(res, 404, "隧道不存在");
     if (!ACCT_NAME[t.provider]) return err(res, 400, "这条隧道不在 OpenFrp 或樱花穿透上，没有平台上的那一条可删");
     if (t.running) return err(res, 400, "请先停止隧道再删除");
+    if (t.starting) return err(res, 400, ACCT_STARTING_DEL);
     const a = acc[t.provider];
-    if (acctNotReady(res, t.provider, a)) return;
-    let platform = "missing";
-    if (t.proxyId) {
+    if (!(await acctBegin(res, t.provider, a))) return;
+    let platform = "missing", i = -1;
+    const pid = acctNormId(t.proxyId); // 按数字比：本机记录可能是老版本存的「0204518」
+    if (pid) {
       if (acctPlatformFail(res, t.provider, a, a.readFail)) return;
       if (a.tunnelsFail) return acctPlatformFail(res, t.provider, a, "platform");
-      const i = a.tunnels.findIndex(x => String(x.proxyId) === String(t.proxyId));
-      if (i >= 0) {
-        if (a.deleteFail === "platform") return err(res, 502, `${ACCT_NAME[t.provider]} 拒绝了这次请求：隧道删除失败`);
-        if (a.deleteFail === "maybe") { // 删除的请求发出去了、没等到回音：平台上其实删了，本机记录留着（同 frpacct 的 504）
-          a.tunnels.splice(i, 1);
-          return err(res, 504, `没能确认 ${ACCT_NAME[t.provider]} 上的这条隧道删掉没有（删除的请求发出去了，没有等到确定的回音）：平台上那条可能已经删了，MineDeck 里的记录还在`, ACCT_HINT.maybeDeleted);
-        }
+      i = a.tunnels.findIndex(x => acctNormId(x.proxyId) === pid);
+    }
+    // 平台列表回来以后、动平台或本机之前再看一次（同 frpacct）：这期间被断开了、被启动了的，什么都不删
+    if (a.state !== "connected") return err(res, 409, `${ACCT_NAME[t.provider]} 账户在这期间被断开或更换了，这次的结果没有采用，请重试`);
+    if (t.running) return err(res, 400, "请先停止隧道再删除");
+    if (t.starting) return err(res, 400, ACCT_STARTING_DEL);
+    if (i >= 0) {
+      if (a.deleteFail === "platform") return err(res, 502, `${ACCT_NAME[t.provider]} 拒绝了这次请求：隧道删除失败`);
+      if (a.deleteFail === "maybe") { // 删除的请求发出去了、没等到回音：平台上其实删了，本机记录留着（同 frpacct 的 504）
         a.tunnels.splice(i, 1);
-        platform = "deleted";
+        return err(res, 504, `没能确认 ${ACCT_NAME[t.provider]} 上的这条隧道删掉没有（删除的请求发出去了，没有等到确定的回音）：平台上那条可能已经删了，MineDeck 里的记录还在`, ACCT_HINT.maybeDeleted);
       }
+      a.tunnels.splice(i, 1);
+      platform = "deleted";
     }
     if (state.tunnelsSaveFail) { // tunnels.json 写不进去：平台上删了的，带 platformDeleted（同 frpacct.PartialDeleteError）
       if (platform === "deleted") return err(res, 500, `${ACCT_NAME[t.provider]} 上的隧道已经删除，但 MineDeck 里的这条没能删掉：${SAVE_FAIL_RAW}`, SAVE_FAIL_HINT, { platformDeleted: true });
@@ -2863,8 +2908,10 @@ async function accountsHandler(state, req, res, p, m, seg, portOf) {
     Object.assign(a, { state: "none", session: false, reason: "", lastError: "", pendingUntil: "" });
     return ok(res, acctStatus(a));
   }
-  // ---- 三样读（同 frpacct.Overview / Nodes / PlatformTunnels）：?refresh=1 在真后端是缓存缩到 5 秒，这里不仿缓存 ----
+  // ---- 三样读（同 frpacct.Overview / Nodes / PlatformTunnels）：真后端有缓存（见这一节开头），这里只记下带没带 refresh ----
   if (m === "GET" && (sub === "overview" || sub === "nodes" || sub === "tunnels")) {
+    const q = new URL(req.url, "http://mock").searchParams.get("refresh");
+    acc.lastRefresh[prov][sub] = q === "1" || q === "true"; // 同 web 的认法
     if (acctNotReady(res, prov, a) || acctPlatformFail(res, prov, a, a.readFail)) return;
     if (sub === "overview") {
       return ok(res, { provider: prov, ...a.overview,
@@ -2881,12 +2928,14 @@ async function accountsHandler(state, req, res, p, m, seg, portOf) {
     acc.lastCreate = { provider: prov, ...b };
     const bad = acctIntParam(b, "node", 1, 2147483647, true) || acctIntParam(b, "localPort", 1, 65535, true);
     if (bad) return err(res, 400, bad);
+    if (b.nameHint != null && typeof b.nameHint !== "string") return err(res, 400, "参数 nameHint 应为字符串");
+    if (typeof b.nameHint === "string" && [...b.nameHint].length > 64) return err(res, 400, "参数 nameHint 最多 64 个字"); // 同 ops 的 schema：按字数
     const pu = acctPurpose(b.purpose);
     if (pu.error) return err(res, 400, pu.error);
     if (b.localPort === portOf()) return err(res, 400, `本地端口 ${b.localPort} 是 MineDeck 自己的网页端口，不能映射到公网：要填的是 Minecraft 服务器的端口`);
     if (String(b.boundInstance || "").trim().length > 100) return err(res, 400, "参数 boundInstance 最多 100 个字");
     if (loadFail(state, res, 503)) return; // 本机列表读不出来：先拒绝，不去动平台
-    if (acctNotReady(res, prov, a) || acctPlatformFail(res, prov, a, a.readFail)) return;
+    if (!(await acctBegin(res, prov, a)) || acctPlatformFail(res, prov, a, a.readFail)) return;
     const node = a.nodes.find(n => n.id === b.node);
     if (!node) return err(res, 400, "平台上没有这个节点（可能已下线），请刷新节点列表");
     if (node.block) return err(res, 400, ACCT_BLOCK_TEXT[node.block] || "这个节点暂时不能用");
@@ -2907,8 +2956,9 @@ async function accountsHandler(state, req, res, p, m, seg, portOf) {
       return onPlat(409, "created", `${ACCT_NAME[prov]} 账户在这期间被断开或更换了：隧道已经在平台上建好，没有存进 MineDeck`, ACCT_HINT.onPlatform, pt.proxyId);
     }
     if (state.tunnelsSaveFail) return onPlat(500, "created", `隧道已经在 ${ACCT_NAME[prov]} 上建好，但没能存进 MineDeck：${SAVE_FAIL_RAW}`, ACCT_HINT.onPlatform, pt.proxyId);
-    const t = { id: "tun" + (++acc.localSeq), name, provider: prov, proxyId: pt.proxyId, running: false, boundInstance: String(b.boundInstance || "").trim(),
-      autoStart: false, publicAddr: addr, lastError: "", purpose: pu.purpose, platformName: name, nodeId: node.id, nodeName: node.name, hasCredential: true };
+    const t = acctOmitEmpty({ id: "tun" + (++acc.localSeq), name, provider: prov, proxyId: pt.proxyId, running: false, boundInstance: String(b.boundInstance || "").trim(),
+      autoStart: false, publicAddr: addr, purpose: pu.purpose, platformName: name, nodeId: node.id, nodeName: node.name, hasCredential: true },
+      ["boundInstance", "publicAddr", "platformName", "nodeId", "nodeName"]);
     state.tunnels.push(t);
     return ok(res, { tunnel: t });
   }
@@ -2923,15 +2973,16 @@ async function accountsHandler(state, req, res, p, m, seg, portOf) {
     if (bad) return err(res, 400, bad);
     const pu = acctPurpose(b.purpose);
     if (pu.error) return err(res, 400, pu.error);
-    const pid = b.proxyId.trim();
-    if (!/^\d+$/.test(pid) || !(+pid > 0)) return err(res, 400, "隧道 ID 只能是数字");
+    const pid = acctNormId(b.proxyId);
+    if (!pid) return err(res, 400, "隧道 ID 只能是数字");
     if (loadFail(state, res, 503)) return;
-    if (acctNotReady(res, prov, a)) return;
-    const dup = state.tunnels.find(t => t.provider === prov && String(t.proxyId) === String(+pid));
+    if (!(await acctBegin(res, prov, a))) return;
+    // 按数字比（同 frpacct）：本机有一条老版本存的「0204518」时，平台上的 204518 算导入过了
+    const dup = state.tunnels.find(t => t.provider === prov && acctNormId(t.proxyId) === pid);
     if (dup) return err(res, 409, `这条隧道已经导入过了（MineDeck 里叫「${dup.name}」）`);
     if (acctPlatformFail(res, prov, a, a.readFail)) return;
     if (a.tunnelsFail) return acctPlatformFail(res, prov, a, "platform");
-    const pt = a.tunnels.find(t => String(t.proxyId) === String(+pid));
+    const pt = a.tunnels.find(t => acctNormId(t.proxyId) === pid);
     if (!pt) return err(res, 404, "平台上没有这条隧道（可能已经删除，或属于别的账户），请刷新隧道列表");
     if (pt.banned) return err(res, 400, "这条隧道已被平台封禁：" + pt.banned);
     if (pt.type !== pu.proto) return err(res, 400, `这是一条 ${String(pt.type).toUpperCase()} 隧道，${pu.proto === "tcp" ? "游戏联机要用 TCP 隧道" : "语音要用 UDP 隧道"}`);
@@ -2940,8 +2991,9 @@ async function accountsHandler(state, req, res, p, m, seg, portOf) {
     if (pt.localPort === portOf()) return err(res, 400, `平台上这条隧道的本地端口 ${pt.localPort} 是 MineDeck 自己的网页端口，不能映射到公网`);
     if (state.tunnelsSaveFail) return err(res, 500, SAVE_FAIL_RAW, SAVE_FAIL_HINT);
     const nm = String(pt.name || "").trim(), name = nm ? (nm.length > 30 ? nm.slice(0, 30) + "…" : nm) : `${ACCT_NAME[prov]} ${pt.proxyId}`;
-    const t = { id: "tun" + (++acc.localSeq), name, provider: prov, proxyId: String(pt.proxyId), running: false, boundInstance: String(b.boundInstance || "").trim(),
-      autoStart: false, publicAddr: pt.address || "", lastError: "", purpose: pu.purpose, platformName: pt.name, nodeId: pt.nodeId, nodeName: pt.nodeName || "", hasCredential: true };
+    const t = acctOmitEmpty({ id: "tun" + (++acc.localSeq), name, provider: prov, proxyId: pid, running: false, boundInstance: String(b.boundInstance || "").trim(),
+      autoStart: false, publicAddr: pt.address || "", purpose: pu.purpose, platformName: String(pt.name || "").trim(), nodeId: pt.nodeId || 0, nodeName: pt.nodeName || "", hasCredential: true },
+      ["boundInstance", "publicAddr", "platformName", "nodeId", "nodeName"]);
     state.tunnels.push(t);
     return ok(res, { tunnel: t });
   }
@@ -3103,10 +3155,13 @@ function handler(state, ui, portOf) {
     //       readFail: expired（凭据失效：状态回到 none，只生效一次）| network | platform 读概览、节点、隧道和新建、导入、连平台一起删时报错,
     //       tunnelsFail: true 只有平台的隧道列表取不出来（概览的 tunnelsOnPlatform 为 null）,
     //       createFail: createdNoId（502）| maybe（504）| switched（途中被断开，409）| rejected（平台拒绝，502）, deleteFail: platform 平台上删不掉（502）| maybe 删除结果不明（504：平台上其实删了，本机记录留着）,
+    //       writeDelay: 毫秒，下一次新建、导入、连平台一起删占住这家平台以后先等这么久（只管一次；这期间同一家的第二个写请求回 409）,
     //       overview: {…} 合进概览, nodes / tunnels: [...] 整份换掉平台上的节点、隧道（字段同 API.md） }；
+    //     本机隧道摆成「正在启动」用 tunnel: { id, starting: true }（只删本机记录、连平台一起删、修改都回 400）；
     //     新建时本机存不进去用 tunnelsSaveFail（报 alreadyOnPlatform 的 created，500；连平台一起删时带 platformDeleted），本机列表读不出来用 tunnelsLoadFail
     //     （新建、导入、连平台一起删回 503，概览的 tunnelsLocal 和「已有隧道」的 imported 为 null）；local: false 时只能看连接状态（不带 lastError）。
-    //     响应里的 accounts.lastCreate / lastImport / lastDelete 是上一次新建、导入、连平台一起删的请求体（不含凭据：访问密钥不进 state）
+    //     响应里的 accounts.lastCreate / lastImport / lastDelete 是上一次新建、导入、连平台一起删的请求体（不含凭据：访问密钥不进 state），
+    //     accounts.lastRefresh.openfrp / natfrp 的 overview、nodes、tunnels 是这样读最近一次带没带 refresh（true / false；没读过没有这一项）
     if (p === "/__mock/state" && m === "POST") {
       const b = await readBody(req);
       if ("empty" in b) state.empty = !!b.empty;
@@ -3601,6 +3656,7 @@ function handler(state, ui, portOf) {
         if (!t) return err(res, 400, "隧道不存在");
         const b = await readBody(req);
         state.lastTunnelPut = b;
+        if (b.proxyId != null && typeof b.proxyId !== "string") return err(res, 400, "参数 proxyId 应为字符串"); // 同 ops 的 schema
         const FIELDS = ["provider", "name", "proxyId", "serverAddr", "serverPort", "remotePort", "localPort", "boundInstance", "autoStart", "purpose", "proto"];
         const n = { ...t };
         for (const k of FIELDS) if (k in b) n[k] = b[k];
@@ -3608,7 +3664,14 @@ function handler(state, ui, portOf) {
         if (b.clearCredential && String(b.credential || "").trim()) return err(res, 400, "要清除凭据，就不要同时填新的凭据");
         if (!String(n.name || "").trim()) return err(res, 400, "请填写隧道名称");
         if (t.running) return err(res, 400, "请先停止隧道再修改");
-        if ((n.proxyId !== t.proxyId || n.provider !== t.provider) && badProxyId(n.provider, n.proxyId)) return err(res, 400, BAD_PROXY_ID);
+        if (t.starting) return err(res, 400, "这条隧道正在启动，等它起来或停掉以后再改");
+        // 编号同 tunnel.checkProxyID：服务商和编号原样都没变的不查；变了的，OpenFrp、樱花只收数字，规范成十进制写法再和存着的比
+        // （「 0204518」存成「204518」；规范以后和原来一样就算没变，下面平台上的名字、节点留着）
+        if ((n.proxyId !== t.proxyId || n.provider !== t.provider) && (n.provider === "openfrp" || n.provider === "natfrp")) {
+          const id = acctNormId(n.proxyId);
+          if (!id) return err(res, 400, BAD_PROXY_ID);
+          n.proxyId = id;
+        }
         // 自定义 frps 不许指向 MineDeck 自己的网页端口（同 tunnel.checkGuardPort，PR #20）：按合起来的那份查，只改名字也拦
         if (n.provider === "custom" && +n.localPort === portOf()) return err(res, 400, `本地端口 ${portOf()} 是 MineDeck 自己的网页端口，不能映射到公网：要填的是 Minecraft 服务器的端口`);
         // 凭据留空表示沿用存着的那份（可用性走查 R12 的「编辑」）：换服务商、换 frps 地址端口要重填；没有存着的、又是要凭据的服务商时要填
@@ -3622,7 +3685,18 @@ function handler(state, ui, portOf) {
         const moved = n.provider !== t.provider || n.proxyId !== t.proxyId;
         Object.assign(t, n, { name: String(n.name).trim() });
         if (moved) { delete t.platformName; delete t.nodeId; delete t.nodeName; }
+        if (!t.boundInstance) delete t.boundInstance; // 同真后端：空的不带这个键
         if (b.clearCredential) { t.hasCredential = false; t.credBroken = false; } else if (String(b.credential || "").trim()) { t.hasCredential = true; t.credBroken = false; }
+        return ok(res, "ok");
+      }
+      // 只删本机记录（同 tunnel.Manager.Delete）：运行中、正在启动（tunnel 的 starting）的删不掉；tunnels.json 写不进去（tunnelsSaveFail）时不删
+      if (seg[2] === "tunnels" && seg[3] && !seg[4] && m === "DELETE") {
+        const t = state.tunnels.find(x => x.id === seg[3]);
+        if (!t) return err(res, 400, "隧道不存在");
+        if (t.running) return err(res, 400, "请先停止隧道再删除");
+        if (t.starting) return err(res, 400, ACCT_STARTING_DEL);
+        if (state.tunnelsSaveFail) return err(res, 400, SAVE_FAIL_RAW, SAVE_FAIL_HINT);
+        state.tunnels = state.tunnels.filter(x => x !== t);
         return ok(res, "ok");
       }
       if (p.startsWith("/api/tunnels")) return ok(res, {});

@@ -66,10 +66,20 @@ type Options struct {
 	Now         func() time.Time
 }
 
+// localTunnels 本机的隧道列表（产品里只有 *tunnel.Manager 这一种）：新建、导入落进它，删除也经过它。
+// 写成接口是为了测试里摆得出「运行中」「正在启动」——测试里起不了真的 frpc。
+type localTunnels interface {
+	List() []tunnel.Status
+	LoadErr() error
+	Add(tunnel.Tunnel) (*tunnel.Tunnel, error)
+	Delete(id string) error
+	Starting(id string) bool
+}
+
 // Service 两家平台的账户。零值不能用，用 New 建。
 type Service struct {
 	keys        KeyStore
-	tun         *tunnel.Manager
+	tun         localTunnels // 没给 Options.Tun 时为 nil
 	client      *http.Client
 	webPort     int
 	pollEvery   time.Duration
@@ -110,12 +120,15 @@ type account struct {
 // New 建好账户服务。不联网；只动密钥存储：把老版本键名下的凭据挪过来（见 migrateLocked）。
 func New(o Options) *Service {
 	s := &Service{
-		keys: o.Keys, tun: o.Tun, client: newClient(o.HTTP), webPort: o.WebPort,
+		keys: o.Keys, client: newClient(o.HTTP), webPort: o.WebPort,
 		pollEvery: o.PollEvery, authTimeout: o.AuthTimeout, now: o.Now,
 		acct:  map[string]*account{OpenFrp: {}, NatFrp: {}},
 		busy:  map[string]bool{},
 		cache: map[string]*cacheEntry{},
 		hooks: testHooks{beforeAuthSave: func() {}, newAuthKey: newAuthKey, pollWait: func(time.Duration) {}},
+	}
+	if o.Tun != nil { // 不直接赋：nil 的 *tunnel.Manager 放进接口就不是 nil 了
+		s.tun = o.Tun
 	}
 	if s.pollEvery <= 0 {
 		s.pollEvery = 5 * time.Second
@@ -350,7 +363,7 @@ func (s *Service) expire(c cred) error {
 		} else if err := s.keys.Set(keyName(c.provider), ""); err != nil {
 			return newErr(500, text+"（没能删掉保存的凭据）", err)
 		}
-		_ = s.dropLegacyLocked(c.provider) // 删不掉的话下次还会挪回来、再认定一次失效，不会当成好的用
+		_ = s.dropLegacyLocked(c.provider) // 删不掉也不要紧：账户已经变过（invalidateAccountLocked），之后只删不用，下次用到凭据时再删
 		a.reason, a.lastErr = ReasonExpired, text
 		s.invalidateAccountLocked(c.provider)
 	}
@@ -440,7 +453,7 @@ type Links struct {
 	NatFrp struct {
 		Console string `json:"console"` // 「在樱花穿透控制台打开」：官网的隧道列表
 		Sign    string `json:"sign"`    // 签到在官网管理面板完成
-		GetKey  string `json:"getKey"`  // 能看到访问密钥的那一页：官方文档说在管理面板里点「查看访问密钥」
+		GetKey  string `json:"getKey"`  // 「去官网复制」访问密钥：用户信息页（作者 11-30 定，同草图）
 		Buy     []Link `json:"buy"`
 	} `json:"natfrp"`
 }
@@ -456,12 +469,12 @@ var officialLinks = func() Links {
 	}
 	l.NatFrp.Console = "https://www.natfrp.com/tunnel/"
 	l.NatFrp.Sign = "https://www.natfrp.com/user/"
-	l.NatFrp.GetKey = "https://www.natfrp.com/user/"
+	l.NatFrp.GetKey = "https://www.natfrp.com/user/profile" // 用户信息页（作者 11-30 定，同草图）
 	l.NatFrp.Buy = []Link{
 		{"SakuraFrp 商店", "https://www.natfrp.com/shop"},
 		{"隧道套餐", "https://www.natfrp.com/tunnel/shop"},
 		{"用户中心", "https://www.natfrp.com/user/"},
-		{"获取访问密钥", "https://www.natfrp.com/user/"},
+		{"获取访问密钥", "https://www.natfrp.com/user/profile"},
 		{"付款说明", "https://doc.natfrp.com/faq/payment.html"},
 	}
 	return l

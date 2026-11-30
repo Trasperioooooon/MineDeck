@@ -1097,6 +1097,14 @@ func (m *Manager) Delete(id string) error {
 	return fmt.Errorf("隧道不存在")
 }
 
+// Starting 这条隧道是不是正在启动（点了启动、frpc 还没起来：第一次用某家平台要先下载 frpc，可能要一阵子）。
+// 这时本机删不掉它（见 Delete），internal/frpacct 连平台一起删之前也查它，免得平台上的删了、本机的删不掉。
+func (m *Manager) Starting(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.starting[id]
+}
+
 // errStarting 隧道正在准备启动（m.starting：第一次用要先下载 frpc，可能要一阵子）时拒绝修改、删除的说法，what 是「改」或「删」。
 // 启动在准备之前就拍下了配置，准备期间改了的话，存下的（跟随关系、卡片上的内容）和之后实际起来的那份就对不上了（2026-11-16 Codex 复审 beta.3）。
 // 界面直接把这句接在「没能保存修改」后面，所以要短、不带英文和冒号（见 app.js 的 errSummary）。
