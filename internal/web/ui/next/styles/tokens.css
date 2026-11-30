@@ -127,6 +127,14 @@
   --fade-scroll: 28px;
   --fade-rail: 40px;
   --mask: #000000;
+
+  /* ---- 阶段 2 第三批：首页 ---- */
+  --sp-56: 56px;
+  --dur-hop: 4.2s;
+  --dur-blink: 1.2s;
+  --brand-alipay: #1677ff;
+  --brand-wechat: #07c160;
+  --icon-bg: #000000;
 }
 
 /* 不支持 corner-shape 的浏览器：换成视觉半径相同的普通圆角（数约为曲线起点的三分之二）。胶囊不变 */
@@ -166,6 +174,42 @@
   --skeleton-soft: color-mix(in srgb, var(--text) 6%, var(--surface));
   --key-ring-color: color-mix(in srgb, var(--accent) 70%, transparent);
   --ring-held: inset 0 0 0 1.5px var(--danger), 0 0 0 3px color-mix(in srgb, var(--danger) 14%, transparent);
+
+  /* ---- 阶段 2 第三批：首页 ---- */
+  --cover-vanilla: color-mix(in srgb, #5b8c3a 30%, var(--surface));
+  --cover-paper: color-mix(in srgb, #6e7189 30%, var(--surface));
+  --cover-purpur: color-mix(in srgb, #9b6bc7 30%, var(--surface));
+  --cover-leaves: color-mix(in srgb, #3f9e57 30%, var(--surface));
+  --cover-folia: color-mix(in srgb, #2f9e94 30%, var(--surface));
+  --cover-fabric: color-mix(in srgb, #a08a5a 30%, var(--surface));
+  --cover-forge: color-mix(in srgb, #4f6a8f 30%, var(--surface));
+  --cover-neoforge: color-mix(in srgb, #d0743a 30%, var(--surface));
+  --cover-mohist: color-mix(in srgb, #b05f36 30%, var(--surface));
+  --cover-banner: color-mix(in srgb, #c4942f 30%, var(--surface));
+  --cover-velocity: color-mix(in srgb, #2f9fb8 30%, var(--surface));
+  --cover-waterfall: color-mix(in srgb, #3f7fc7 30%, var(--surface));
+  --cover-unknown: color-mix(in srgb, #7a8aa0 30%, var(--surface));
+  --av-vanilla: color-mix(in srgb, #5b8c3a 26%, var(--surface));
+  --av-paper: color-mix(in srgb, #6e7189 26%, var(--surface));
+  --av-purpur: color-mix(in srgb, #9b6bc7 26%, var(--surface));
+  --av-leaves: color-mix(in srgb, #3f9e57 26%, var(--surface));
+  --av-folia: color-mix(in srgb, #2f9e94 26%, var(--surface));
+  --av-fabric: color-mix(in srgb, #a08a5a 26%, var(--surface));
+  --av-forge: color-mix(in srgb, #4f6a8f 26%, var(--surface));
+  --av-neoforge: color-mix(in srgb, #d0743a 26%, var(--surface));
+  --av-mohist: color-mix(in srgb, #b05f36 26%, var(--surface));
+  --av-banner: color-mix(in srgb, #c4942f 26%, var(--surface));
+  --av-velocity: color-mix(in srgb, #2f9fb8 26%, var(--surface));
+  --av-waterfall: color-mix(in srgb, #3f7fc7 26%, var(--surface));
+  --av-unknown: color-mix(in srgb, #7a8aa0 26%, var(--surface));
+  --cover-tools: color-mix(in srgb, var(--surface) 55%, transparent);
+  --cover-checker: color-mix(in srgb, #000000 8%, transparent);
+  --tile-bg: color-mix(in srgb, var(--surface) 55%, var(--bg));
+  --nrow-bg: color-mix(in srgb, var(--surface) 55%, transparent);
+  --bar-track: color-mix(in srgb, var(--text) 14%, transparent);
+  --line-accent: color-mix(in srgb, var(--accent) 35%, transparent);
+  --ring-av: inset 0 1px 0 color-mix(in srgb, #ffffff 8%, transparent), 0 0 0 1px var(--border);
+  --ring-av-cover: inset 0 1px 0 color-mix(in srgb, #ffffff 8%, transparent);
 }
 
 /* 按明暗分的：浅色投影取方案的 --shadow-rgb 色相，深色一律用黑 */
@@ -180,6 +224,9 @@
   /* ---- 阶段 2 第二批：共用件 ---- */
   --hover-act: color-mix(in srgb, var(--text) 7.5%, transparent);
   --danger-subtle-hov: color-mix(in srgb, var(--danger-subtle) 99%, var(--danger-solid));
+
+  /* ---- 阶段 2 第三批：首页 ---- */
+  --cover-meta: color-mix(in srgb, var(--text) 96%, transparent);
 }
 [data-theme="dark"] {
   color-scheme: dark;
@@ -192,4 +239,7 @@
   /* ---- 阶段 2 第二批：共用件 ---- */
   --hover-act: color-mix(in srgb, #000000 18%, transparent);
   --danger-subtle-hov: color-mix(in srgb, var(--danger) 20%, var(--bg));
+
+  /* ---- 阶段 2 第三批：首页 ---- */
+  --cover-meta: color-mix(in srgb, var(--text) 85%, transparent);
 }

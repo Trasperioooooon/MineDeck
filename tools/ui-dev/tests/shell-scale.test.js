@@ -63,7 +63,7 @@ module.exports = {
       const pg = document.querySelector("#pages > .pg");
       const box = document.createElement("div");
       box.id = "scale-drag";
-      box.style.cssText = "width:200px;height:40px;margin:40px auto;";
+      box.style.cssText = "position:fixed;left:540px;top:120px;width:200px;height:40px;z-index:20;";
       pg.append(box);
       let x0 = 0;
       window.__dragDx = 0;
