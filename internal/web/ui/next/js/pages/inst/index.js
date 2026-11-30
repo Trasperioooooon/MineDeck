@@ -111,6 +111,8 @@ function avatarHTML(inst) {
 // 各标签按需加载注册表（前端结构第三节：每个标签自带 styles 清单，经 loadStyles 一次加载）
 const TAB_LOADERS = {
   players: () => import("./players.js"),
+  "world/backups": () => import("./world-backups.js"),
+  "world/map": () => import("./world-map.js"),
 };
 
 const TAB_PLACEHOLDERS = {
