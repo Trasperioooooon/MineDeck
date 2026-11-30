@@ -1074,11 +1074,8 @@ func (m *Manager) Delete(id string) error {
 	if err := m.retryLoad(); err != nil {
 		return err
 	}
-	if m.running[id] != nil {
-		return fmt.Errorf("请先停止隧道再删除")
-	}
-	if m.starting[id] { // 删了的话，准备好的 frpc 还会照着旧配置起来，列表里却已经没有它，停不掉
-		return errStarting("删")
+	if err := m.busyLocked(id); err != nil {
+		return err
 	}
 	for i, t := range m.tunnels {
 		if t.ID == id {
@@ -1097,12 +1094,25 @@ func (m *Manager) Delete(id string) error {
 	return fmt.Errorf("隧道不存在")
 }
 
-// Starting 这条隧道是不是正在启动（点了启动、frpc 还没起来：第一次用某家平台要先下载 frpc，可能要一阵子）。
-// 这时本机删不掉它（见 Delete），internal/frpacct 连平台一起删之前也查它，免得平台上的删了、本机的删不掉。
-func (m *Manager) Starting(id string) bool {
+// CheckDelete 这条隧道现在删不删得掉：运行中、正在启动（点了启动、frpc 还没起来：第一次用某家平台要先下载 frpc，可能要一阵子）
+// 时删不掉，返回和 Delete 一样的说法，都不是时返回 nil。不重读 tunnels.json，也不查这条在不在。
+// internal/frpacct 连平台一起删之前用它，免得平台上的删了、本机的删不掉。两样在同一次加锁里查：启动是先登记成运行中、
+// 退出时才清掉正在启动，分两次加锁查的话，frpc 起来的那一刻夹在中间，两样都会放过去。
+func (m *Manager) CheckDelete(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.starting[id]
+	return m.busyLocked(id)
+}
+
+// busyLocked 运行中、正在启动的隧道删不掉（Delete、CheckDelete 共用这两句说法）。调用方持有 m.mu。
+func (m *Manager) busyLocked(id string) error {
+	if m.running[id] != nil {
+		return fmt.Errorf("请先停止隧道再删除")
+	}
+	if m.starting[id] { // 删了的话，准备好的 frpc 还会照着旧配置起来，列表里却已经没有它，停不掉
+		return errStarting("删")
+	}
+	return nil
 }
 
 // errStarting 隧道正在准备启动（m.starting：第一次用要先下载 frpc，可能要一阵子）时拒绝修改、删除的说法，what 是「改」或「删」。

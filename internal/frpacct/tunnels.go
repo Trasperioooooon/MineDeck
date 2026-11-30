@@ -451,16 +451,12 @@ func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResu
 	return res, nil
 }
 
-// busyLocally 本机这条隧道在运行或正在启动时删不掉（同 tunnel.Manager.Delete 的说法）：连平台一起删之前查，
+// busyLocally 本机这条隧道在运行或正在启动时删不掉（说法就是 tunnel.Manager.Delete 的那两句）：连平台一起删之前查，
 // 免得平台上的删了、本机的删不掉，稍后 frpc 又照着一条平台上已经没有的隧道起来。都不是时返回 nil。
+// 两样由 CheckDelete 在同一次加锁里查，不分开问（见它的说明）。
 func (s *Service) busyLocally(id string) error {
-	for _, t := range s.tun.List() {
-		if t.ID == id && t.Running {
-			return newErr(400, "请先停止隧道再删除", nil)
-		}
-	}
-	if s.tun.Starting(id) {
-		return newErr(400, "这条隧道正在启动，等它起来或停掉以后再删", nil)
+	if err := s.tun.CheckDelete(id); err != nil {
+		return newErr(400, err.Error(), nil)
 	}
 	return nil
 }

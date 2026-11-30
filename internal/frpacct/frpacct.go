@@ -73,7 +73,7 @@ type localTunnels interface {
 	LoadErr() error
 	Add(tunnel.Tunnel) (*tunnel.Tunnel, error)
 	Delete(id string) error
-	Starting(id string) bool
+	CheckDelete(id string) error
 }
 
 // Service 两家平台的账户。零值不能用，用 New 建。
@@ -363,7 +363,7 @@ func (s *Service) expire(c cred) error {
 		} else if err := s.keys.Set(keyName(c.provider), ""); err != nil {
 			return newErr(500, text+"（没能删掉保存的凭据）", err)
 		}
-		_ = s.dropLegacyLocked(c.provider) // 删不掉也不要紧：账户已经变过（invalidateAccountLocked），之后只删不用，下次用到凭据时再删
+		_ = s.dropLegacyLocked(c.provider) // 删不掉也不要紧：下面就作废这个账户（invalidateAccountLocked），之后只删不用，下次用到凭据时再删
 		a.reason, a.lastErr = ReasonExpired, text
 		s.invalidateAccountLocked(c.provider)
 	}

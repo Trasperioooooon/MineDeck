@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-// Starting 只在「点了启动、frpc 还没起来」那一段为 true，点启动之前、启动结束以后都是 false
+// CheckDelete 在「点了启动、frpc 还没起来」那一段回和 Delete 一样的「正在启动」那句，点启动之前、启动结束以后都是 nil
 // （internal/frpacct 连平台一起删之前查它）。起 frpc 那一步的做法同 TestEditRefusedWhileStarting。
-func TestStartingReportsWindow(t *testing.T) {
+func TestCheckDeleteWhileStarting(t *testing.T) {
 	tempBase(t)
 	dir := frpcDir("custom")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -23,30 +23,43 @@ func TestStartingReportsWindow(t *testing.T) {
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
 	free := sync.OnceFunc(func() { close(release) })
+	exited := make(chan struct{}) // 后台的 Start 退出了：清理时先放行、等它退出，再把 startFrpc 换回去，两边不抢
+	started := false
 	old := startFrpc
 	startFrpc = func(*exec.Cmd) error { close(entered); <-release; return errors.New("测试里不起 frpc") }
-	t.Cleanup(func() { free(); startFrpc = old })
+	t.Cleanup(func() {
+		free()
+		if started {
+			select {
+			case <-exited:
+			case <-time.After(5 * time.Second):
+				t.Error("放行以后启动一直没有退出")
+			}
+		}
+		startFrpc = old
+	})
 
 	m := NewManager()
 	tun, err := m.Add(Tunnel{Provider: "custom", Name: "MC", ServerAddr: "frp.example.com", ServerPort: 7000, RemotePort: 30001, LocalPort: 25565})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Starting(tun.ID) {
-		t.Fatal("还没点启动，不该是正在启动")
+	if err := m.CheckDelete(tun.ID); err != nil {
+		t.Fatalf("还没点启动，应能删：%v", err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- m.Start(tun.ID) }()
+	started = true
+	go func() { done <- m.Start(tun.ID); close(exited) }()
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("启动没有走到起 frpc 那一步")
 	}
-	if !m.Starting(tun.ID) {
-		t.Error("等 frpc 起来的这一段应是正在启动")
+	if err := m.CheckDelete(tun.ID); err == nil || err.Error() != "这条隧道正在启动，等它起来或停掉以后再删" {
+		t.Errorf("等 frpc 起来的这一段应回「正在启动」那句（同 Delete）：%v", err)
 	}
-	if m.Starting("no-such-tunnel") {
-		t.Error("不存在的隧道不该是正在启动")
+	if err := m.CheckDelete("no-such-tunnel"); err != nil {
+		t.Errorf("不存在的隧道不归它管：%v", err)
 	}
 
 	free()
@@ -55,7 +68,7 @@ func TestStartingReportsWindow(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("放行以后启动没有结束")
 	}
-	if m.Starting(tun.ID) {
-		t.Error("启动结束以后不该还是正在启动")
+	if err := m.CheckDelete(tun.ID); err != nil {
+		t.Errorf("启动结束以后应能删：%v", err)
 	}
 }

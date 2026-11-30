@@ -334,6 +334,46 @@ func TestImportTunnel(t *testing.T) {
 	}
 }
 
+// 本机有一条编号带前导零和空白的记录：平台上那条算已导入，再导入回 409，不会出现两条指向同一条平台隧道的记录。
+func TestPaddedProxyIDCountsAsImported(t *testing.T) {
+	needDPAPI(t)
+	e := newEnv(t).connected()
+	ctx := context.Background()
+	old := `{"seq":1,"tunnels":[{"id":"tun1","provider":"openfrp","name":"老隧道","credential":"plain-old-fake-token","proxyId":" 0204518","autoStart":false}]}`
+	if err := os.WriteFile(filepath.Join(app.Base, "tunnels.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.tun = tunnel.NewManager() // 重新读一遍 tunnels.json；e.tun 和 e.svc.tun 一起换，指向同一个
+	e.svc.tun = e.tun
+	ts, err := e.svc.PlatformTunnels(ctx, OpenFrp, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, pt := range ts {
+		if pt.ProxyID != "204518" {
+			continue
+		}
+		found = true
+		if pt.Imported == nil || *pt.Imported != "tun1" {
+			got := "<nil>"
+			if pt.Imported != nil {
+				got = `"` + *pt.Imported + `"`
+			}
+			t.Fatalf("204518 应标成已导入（tun1），实际 imported=%s", got)
+		}
+	}
+	if !found {
+		t.Fatal("平台隧道列表里没有 204518")
+	}
+	if _, err := e.svc.ImportTunnel(ctx, ImportRequest{Provider: OpenFrp, ProxyID: "204518"}); err == nil || codeOf(err) != 409 || !strings.Contains(err.Error(), "已经导入过了") {
+		t.Fatalf("再导入一次应回 409：%v", err)
+	}
+	if n := len(e.tun.List()); n != 1 {
+		t.Fatalf("本机应只有一条：%d", n)
+	}
+}
+
 // 连平台一起删：在当前账户下的先删平台上的、再删本机；不在的只删本机（missing）；没连上 409；自建 frps 400；断开账户不动已导入的隧道。
 func TestDeleteWithPlatform(t *testing.T) {
 	needDPAPI(t)

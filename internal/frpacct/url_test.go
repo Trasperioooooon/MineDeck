@@ -86,10 +86,18 @@ func TestOfficialLinks(t *testing.T) {
 	if l.NatFrp.GetKey != "https://www.natfrp.com/user/profile" {
 		t.Fatalf("getKey：%s", l.NatFrp.GetKey)
 	}
+	found := false
 	for _, b := range l.NatFrp.Buy {
-		if b.Title == "获取访问密钥" && b.URL != l.NatFrp.GetKey {
+		if b.Title != "获取访问密钥" {
+			continue
+		}
+		found = true
+		if b.URL != l.NatFrp.GetKey {
 			t.Fatalf("购买入口里的「获取访问密钥」和 getKey 不一致：%s", b.URL)
 		}
+	}
+	if !found {
+		t.Fatal("樱花的购买入口里没有「获取访问密钥」")
 	}
 }
 
