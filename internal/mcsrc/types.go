@@ -17,6 +17,7 @@ const (
 	CoreBanner    Core = "banner"
 	CoreVelocity  Core = "velocity"
 	CoreWaterfall Core = "waterfall"
+	CoreOther     Core = "other"
 )
 
 type MCVersion struct {
@@ -24,6 +25,7 @@ type MCVersion struct {
 	Type        string `json:"type"`
 	Latest      bool   `json:"latest"`
 	ReleaseTime string `json:"releaseTime,omitempty"` // 官方发布时间（Mojang 清单原样 ISO 8601）；上游无时间的核心留空
+	Order       int    `json:"order,omitempty"`       // Mojang 官方版本清单中的顺序（从 1 起，数字越小越新；不在清单里为 0 省略）
 }
 
 type BuildInfo struct {

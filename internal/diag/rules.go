@@ -237,6 +237,9 @@ var (
 )
 
 func ruleWrongLoader(c *ruleCtx) *Finding {
+	if c.in.Core == "other" { // 「其他（按原样启动）」的混合端不按核心加载器判错（B3-16）
+		return nil
+	}
 	idx := c.find(wrongLoaderRe)
 	var files, details []string
 	for _, i := range idx {

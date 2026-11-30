@@ -46,7 +46,8 @@ type AdoptReq struct {
 	EULA         bool       `json:"eula"`
 	// Port 端口（可用性走查 R08）：0 或者和 server.properties 里现在的一样就不动；不一样就把 server-port 改成它
 	//（原来的端口和 MineDeck 里别的服务器撞了，界面默认换了一个）。代理端不看：它的端口在自己的配置文件里
-	Port int `json:"port"`
+	Port         int   `json:"port"`
+	LanBroadcast *bool `json:"lanBroadcast,omitempty"`
 }
 
 var adoptSteps = []string{"检查服务器文件夹", "准备 Java 运行时", "登记到 MineDeck"}
@@ -356,6 +357,7 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 			LaunchTarget: req.LaunchTarget,
 			CreatedAt:    time.Now(),
 			Adopted:      true,
+			LanBroadcast: cloneBoolPtr(req.LanBroadcast),
 		},
 		Dir: dir, Console: newConsole(),
 	}
@@ -364,6 +366,9 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 		inst.Policies, inst.ConsoleEncoding = p.Policies, p.ConsoleEncoding
 		if !p.CreatedAt.IsZero() {
 			inst.CreatedAt = p.CreatedAt
+		}
+		if inst.LanBroadcast == nil && p.LanBroadcast != nil {
+			inst.LanBroadcast = cloneBoolPtr(p.LanBroadcast)
 		}
 	}
 	if isArgs { // 按用户最后选的启动方式来：user_jvm_args.txt 只有 Forge / NeoForge 的启动脚本会读。它马上要被改写，里面的参数先带过来
@@ -491,7 +496,7 @@ func (m *Manager) writeAdoptFiles(ctx context.Context, t *tasks.Task, inst *Inst
 		if err := ensureAdoptedEULA(t, inst.Dir, req.EULA); err != nil {
 			return err
 		}
-		if known { // log4shell 防护（老版本），和新建时一样；已有的同名参数以这里的为准
+		if known && inst.Core != mcsrc.CoreOther { // log4shell 防护（老版本），和新建时一样；「其他（按原样启动）」不注入原版日志配置（B3-16）
 			own := len(inst.ExtraJVM)
 			if err := applyLog4jMitigation(ctx, t, inst); err != nil {
 				t.Logf("没能判断要不要加 log4shell 防护（%v），先跳过", err)

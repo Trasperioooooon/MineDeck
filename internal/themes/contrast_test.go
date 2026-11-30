@@ -408,7 +408,12 @@ func nextChecks() []check {
 		check{fg: "--accent-text", bg: "--nrow-bg", base: "--col", min: 4.5},  // 提示行：进行中字
 		// 阶段 3 到 6 并行开发：新派生色的核对只加在自己的分区里（并行约定第四节）
 		// ---- 阶段 3：新建、导入、任务页 ----
-
+		check{fg: "--text", bg: "--card-sub", min: 4.5},
+		check{fg: "--muted", bg: "--card-sub", min: 4.5},
+		check{fg: "--accent-text", bg: "--card-sub", min: 4.5},
+		check{fg: "--warning-text", bg: "--card-sub", min: 4.5},
+		check{fg: "--danger-text", bg: "--card-sub", min: 4.5},
+		check{fg: "--muted", bg: "--tag-plain-bg", min: 4.5},
 		// ---- 阶段 3 结束 ----
 		// ---- 阶段 4：服务器详情页 ----
 
@@ -481,7 +486,13 @@ var nextExempt = map[string]string{
 	"--ring-av-cover": "封面像素头像顶光，纯装饰，不承载字",
 	// 阶段 3 到 6 并行开发：免检的派生色只加在自己的分区里（并行约定第四节）
 	// ---- 阶段 3：新建、导入、任务页 ----
-
+	"--mem-used":             "内存条与图例系统已占色块，图形，不承载字",
+	"--mem-free":             "内存条与图例空闲底块，图形，不承载字",
+	"--mem-free-ring":        "内存图例空闲块细内边，图形，不承载字",
+	"--mem-bevel":            "内存条分配色块上下高光暗边，纯装饰",
+	"--mem-knob-ring":        "内存滑块把手外圈隔断描边，图形，不承载字",
+	"--line-selected-strong": "选中节点卡片与已有隧道行的描边，不承载字",
+	"--line-dashed":          "未连接平台账号虚线占位框描边，不承载字",
 	// ---- 阶段 3 结束 ----
 	// ---- 阶段 4：服务器详情页 ----
 

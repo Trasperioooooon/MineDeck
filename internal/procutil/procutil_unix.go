@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -38,4 +40,20 @@ func OpenFolder(dir string) error {
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+// ProcessRAMMB 返回指定进程的物理常驻内存大小（MB）；进程不存在或查询失败时返回 0。
+func ProcessRAMMB(pid int) int {
+	if pid <= 0 {
+		return 0
+	}
+	out, err := exec.Command("ps", "-o", "rss=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return 0
+	}
+	kb, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || kb <= 0 {
+		return 0
+	}
+	return kb / 1024
 }

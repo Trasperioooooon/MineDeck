@@ -58,13 +58,14 @@ type Issue struct {
 
 // LevelMeta 从 level.dat 读到的东西。只读，缺的字段保持零值并由 Has* 标出，不补值。
 type LevelMeta struct {
-	HasVersion  bool   `json:"hasVersion"`            // 有 Data.Version（15w32a 起才有）
-	VersionName string `json:"versionName,omitempty"` // Data.Version.Name，如 1.20.4、26.1
-	VersionID   int32  `json:"versionId,omitempty"`   // Data.Version.Id
-	DataVersion int32  `json:"dataVersion,omitempty"` // Data.DataVersion
-	Snapshot    bool   `json:"snapshot,omitempty"`    // Data.Version.Snapshot
-	Series      string `json:"series,omitempty"`      // Data.Version.Series（main 以外的是特殊分支）
-	LegacyNBT   int32  `json:"legacyNbt,omitempty"`   // Data.version（19133 = Anvil），很老的存档只有这个
+	HasVersion   bool   `json:"hasVersion"`             // 有 Data.Version（15w32a 起才有）
+	VersionName  string `json:"versionName,omitempty"`  // Data.Version.Name，如 1.20.4、26.1
+	VersionOrder int    `json:"versionOrder,omitempty"` // Mojang 官方版本清单中的顺序（从 1 起，数字越小越新；未知为 0 省略）
+	VersionID    int32  `json:"versionId,omitempty"`    // Data.Version.Id
+	DataVersion  int32  `json:"dataVersion,omitempty"`  // Data.DataVersion
+	Snapshot     bool   `json:"snapshot,omitempty"`     // Data.Version.Snapshot
+	Series       string `json:"series,omitempty"`       // Data.Version.Series（main 以外的是特殊分支）
+	LegacyNBT    int32  `json:"legacyNbt,omitempty"`    // Data.version（19133 = Anvil），很老的存档只有这个
 
 	LevelName    string   `json:"levelName,omitempty"` // Data.LevelName：地图作者起的名字（不可信文本）
 	ServerBrands []string `json:"serverBrands,omitempty"`

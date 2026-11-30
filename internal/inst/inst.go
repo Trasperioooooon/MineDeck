@@ -48,6 +48,8 @@ type Settings struct {
 	// LastStartedAt 上次成功启动的时间（没启动过时为零值，写盘省略）；TotalUptimeSec 历史累计运行时长（秒）
 	LastStartedAt  time.Time `json:"lastStartedAt,omitzero"`
 	TotalUptimeSec int64     `json:"totalUptimeSec,omitempty"`
+	// LanBroadcast 服务器运行时是否在局域网列表中广播（B3-07）；nil 表示默认开启
+	LanBroadcast *bool `json:"lanBroadcast,omitempty"`
 }
 
 // WorldFrom 现在的世界是从哪份备份还原来的（可用性走查 R11）：详情页「世界与备份」页顶据此写「当前世界：从 某某时间 的备份还原」。
@@ -141,6 +143,9 @@ type Instance struct {
 
 	pendCacheMu sync.Mutex
 	pendCache   pendingCountCache
+
+	lanMu   sync.Mutex
+	lanStop chan struct{}
 }
 
 func (i *Instance) Status() string {
@@ -161,6 +166,7 @@ func (i *Instance) SettingsSnapshot() Settings {
 	s := i.Settings
 	s.ExtraJVM = append([]string(nil), s.ExtraJVM...)
 	s.Policies.Schedules = append([]Schedule(nil), s.Policies.Schedules...)
+	s.LanBroadcast = cloneBoolPtr(s.LanBroadcast)
 	return s
 }
 
@@ -544,6 +550,7 @@ func (m *Manager) Delete(name string, files bool) error {
 	} else if err := releaseInstanceDir(i); err != nil {
 		return err
 	}
+	i.stopLanBroadcast()
 	m.mu.Lock()
 	delete(m.insts, name)
 	m.mu.Unlock()

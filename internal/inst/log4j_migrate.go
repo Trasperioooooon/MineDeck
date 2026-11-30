@@ -54,9 +54,9 @@ const (
 )
 
 // log4jFixOf 按启动参数和「服务端自带的 log4j 修没修过」决定怎么整理；xml 是换、补时要用的那份官方配置。
-// 只看本地清单，判断不了版本的不动；代理端不管；用不着官方配置的版本不动。
+// 只看本地清单，判断不了版本的不动；代理端与「其他（按原样启动）」不管；用不着官方配置的版本不动。
 func log4jFixOf(s Settings, selfFixed bool) (fix log4jFix, xml string) {
-	if mcsrc.KindOf(s.Core) == mcsrc.KindProxy {
+	if mcsrc.KindOf(s.Core) == mcsrc.KindProxy || s.Core == mcsrc.CoreOther {
 		return log4jFixNone, ""
 	}
 	_, xml, ok := log4jPlanCached(s.MC)
@@ -81,7 +81,7 @@ func log4jFixOf(s Settings, selfFixed bool) (fix log4jFix, xml string) {
 // log4jFixFor 同 log4jFixOf，自己去看服务端 jar（要读文件，paperclip 的还要算一遍哈希；用不着官方配置的版本不看）。
 // 看到的结果一起带回来：改参数之前拿着锁再判断一遍时用同一个结论，不重读一遍 jar。
 func log4jFixFor(s Settings, dir string) (fix log4jFix, xml string, jar log4jJarView) {
-	if mcsrc.KindOf(s.Core) == mcsrc.KindProxy {
+	if mcsrc.KindOf(s.Core) == mcsrc.KindProxy || s.Core == mcsrc.CoreOther {
 		return log4jFixNone, "", jar
 	}
 	if _, x, ok := log4jPlanCached(s.MC); !ok || x == "" {

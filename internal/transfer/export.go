@@ -52,6 +52,9 @@ func ExportAsync(m *inst.Manager, req ExportReq) (string, error) {
 	if i.Status() != "stopped" {
 		return "", fmt.Errorf("交接前请先停止服务器（运行中打包会不完整）")
 	}
+	if i.Core == mcsrc.CoreOther && !req.Full {
+		return "", fmt.Errorf("核心为「其他（按原样启动）」的服务器不支持瘦身模式，请勾选完整模式连服务端文件一起打包")
+	}
 	dest := strings.TrimSpace(req.Dest)
 	if dest != "" {
 		dest = filepath.Clean(dest)

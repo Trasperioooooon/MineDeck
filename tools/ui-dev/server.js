@@ -89,6 +89,7 @@ const CORES = [
   ["banner", "Taiyitist（原 Banner）", "混合·Fabric+插件", "Fabric 模组与 Bukkit 插件共存（已改名 Taiyitist，下载仍用原 banner 构建）", "hybrid"],
   ["velocity", "Velocity", "代理·主流", "PaperMC 出品的现代群组代理端，搭配多后端服使用。", "proxy"],
   ["waterfall", "Waterfall", "代理·经典", "BungeeCord 分支，上游已停止更新，仍可运行。", "proxy"],
+  ["other", "其他（按原样启动）", "混合/自定义", "不在列表里的混合端或自定义服务端，按原有启动文件原样运行。", "game"],
 ].map(([id, name, tag, desc, kind]) => ({ id, name, tag, desc, kind }));
 
 // 每次 start() 都从这份初始数据开始：4 台服务器（运行中 / 已停止 / 启动中 / 代理端）、2 条隧道、已完成首启
@@ -1650,24 +1651,25 @@ const mcCrypto = require("crypto"); // 给上传的文件算 SHA-1（同后端�
 const MOD_CATS = ["optimization", "utility", "management", "worldgen", "adventure", "technology", "magic", "mobs", "equipment", "storage", "library"];
 const PLUGIN_CATS = ["management", "utility", "optimization", "economy", "social", "minigame", "game-mechanics", "worldgen", "library"];
 const MOD_CATALOG = [
-  { projectId: "create", slug: "create", title: "Create", description: "Adds a variety of items and blocks with rotating machinery.", downloads: 38216047, license: "MIT", kind: "mod", cats: ["technology"] },
-  { projectId: "jei", slug: "jei", title: "JEI", description: "Just Enough Items: view items and use recipes everywhere.", downloads: 15820349, license: "MIT", kind: "mod", cats: ["utility"] },
-  { projectId: "cloth-config", slug: "cloth-config", title: "Cloth Config API", description: "A config screen library for mods.", downloads: 8102049, license: "LGPL-3.0", kind: "mod", cats: ["library"] },
-  { projectId: "architectury", slug: "architectury-api", title: "Architectury API", description: "A cross-platform API for mod developers.", downloads: 5120483, license: "LGPL-3.0", kind: "mod", cats: ["library"] },
-  // 再凑 116 个，一共 120 个：热门清单能一路翻到第 5 页的上限，再往后就不给翻了
+  { projectId: "create", slug: "create", title: "Create", description: "Adds a variety of items and blocks with rotating machinery.", downloads: 38216047, license: "MIT", kind: "mod", cats: ["technology"], client_side: "required", server_side: "required" },
+  { projectId: "jei", slug: "jei", title: "JEI", description: "Just Enough Items: view items and use recipes everywhere.", downloads: 15820349, license: "MIT", kind: "mod", cats: ["utility"], client_side: "optional", server_side: "optional" },
+  { projectId: "cloth-config", slug: "cloth-config", title: "Cloth Config API", description: "A config screen library for mods.", downloads: 8102049, license: "LGPL-3.0", kind: "mod", cats: ["library"], client_side: "required", server_side: "required" },
+  { projectId: "architectury", slug: "architectury-api", title: "Architectury API", description: "A cross-platform API for mod developers.", downloads: 5120483, license: "LGPL-3.0", kind: "mod", cats: ["library"], client_side: "required", server_side: "required" },
+  { projectId: "sodium", slug: "sodium", title: "Sodium", description: "Modern rendering engine and client-side optimization mod.", downloads: 25000000, license: "LGPL-3.0", kind: "mod", cats: ["optimization"], client_side: "required", server_side: "unsupported" },
+  // 再凑 116 个，一共 120 个（不含仅客户端的 Sodium）：热门清单能一路翻到第 5 页的上限，再往后就不给翻了
   ...Array.from({ length: 116 }, (_, i) => {
     const n = String(i + 5).padStart(3, "0");
-    return { projectId: "hot" + n, slug: "hot-mod-" + n, title: "Hot Mod " + n, description: "热门清单里排第 " + (i + 5) + " 的模组。", downloads: 4000000 - i * 30000, license: i % 3 ? "MIT" : "LGPL-3.0", kind: "mod", cats: [MOD_CATS[i % MOD_CATS.length]] };
+    return { projectId: "hot" + n, slug: "hot-mod-" + n, title: "Hot Mod " + n, description: "热门清单里排第 " + (i + 5) + " 的模组。", downloads: 4000000 - i * 30000, license: i % 3 ? "MIT" : "LGPL-3.0", kind: "mod", cats: [MOD_CATS[i % MOD_CATS.length]], client_side: i % 5 === 0 ? "unsupported" : "required", server_side: "required" };
   }),
 ];
 const PLUGIN_CATALOG = [
-  { projectId: "essentialsx", slug: "essentialsx", title: "EssentialsX", description: "The essential plugin suite for Minecraft servers.", downloads: 12500000, license: "GPL-3.0", kind: "plugin", cats: ["utility", "economy", "management"] },
-  { projectId: "luckperms", slug: "luckperms", title: "LuckPerms", description: "A permissions plugin for Minecraft servers.", downloads: 8300000, license: "MIT", kind: "plugin", cats: ["management"] },
-  { projectId: "vault", slug: "vault", title: "Vault", description: "A permissions, chat & economy API.", downloads: 6100000, license: "LGPL-3.0", kind: "plugin", cats: ["library", "economy"] },
-  { projectId: "chunky", slug: "chunky", title: "Chunky", description: "Pre-generates chunks, quickly and efficiently.", downloads: 2100000, license: "GPL-3.0", kind: "plugin", cats: ["worldgen", "optimization"] },
+  { projectId: "essentialsx", slug: "essentialsx", title: "EssentialsX", description: "The essential plugin suite for Minecraft servers.", downloads: 12500000, license: "GPL-3.0", kind: "plugin", cats: ["utility", "economy", "management"], client_side: "unsupported", server_side: "required" },
+  { projectId: "luckperms", slug: "luckperms", title: "LuckPerms", description: "A permissions plugin for Minecraft servers.", downloads: 8300000, license: "MIT", kind: "plugin", cats: ["management"], client_side: "unsupported", server_side: "required" },
+  { projectId: "vault", slug: "vault", title: "Vault", description: "A permissions, chat & economy API.", downloads: 6100000, license: "LGPL-3.0", kind: "plugin", cats: ["library", "economy"], client_side: "unsupported", server_side: "required" },
+  { projectId: "chunky", slug: "chunky", title: "Chunky", description: "Pre-generates chunks, quickly and efficiently.", downloads: 2100000, license: "GPL-3.0", kind: "plugin", cats: ["worldgen", "optimization"], client_side: "unsupported", server_side: "required" },
   ...Array.from({ length: 26 }, (_, i) => {
     const n = String(i + 5).padStart(2, "0");
-    return { projectId: "plug" + n, slug: "hot-plugin-" + n, title: "Hot Plugin " + n, description: "热门清单里排第 " + (i + 5) + " 的插件。", downloads: 2000000 - i * 50000, license: "MIT", kind: "plugin", cats: [PLUGIN_CATS[i % PLUGIN_CATS.length]] };
+    return { projectId: "plug" + n, slug: "hot-plugin-" + n, title: "Hot Plugin " + n, description: "热门清单里排第 " + (i + 5) + " 的插件。", downloads: 2000000 - i * 50000, license: "MIT", kind: "plugin", cats: [PLUGIN_CATS[i % PLUGIN_CATS.length]], client_side: i === 0 ? "required" : "unsupported", server_side: "required" };
   }),
 ];
 const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]); // 搜出来的是插件，其余是模组（同后端 resourceSpec：Mohist、Banner 按模组算）
@@ -1820,12 +1822,16 @@ async function modcartHandler(state, req, res, p, m, u) {
     if (!/^\d+$/.test(offRaw) || +offRaw > MODCART_MAX_OFFSET) return err(res, 400, "参数 offset 应在 0 到 80 之间");
     if (cat && !(type === "plugin" ? PLUGIN_CATS : MOD_CATS).includes(cat)) return err(res, 400, `${type === "plugin" ? "插件" : "模组"}没有「${cat}」这个类别`);
     const offset = Math.floor(+offRaw / MODCART_PAGE) * MODCART_PAGE;
+    const isToolbox = q.get("cart") === "toolbox";
     const all = (type === "plugin" ? PLUGIN_CATALOG : MOD_CATALOG)
-      .filter(x => (!word || x.title.toLowerCase().includes(word) || x.slug.includes(word)) && (!cat || x.cats.includes(cat)));
+      .filter(x => (isToolbox || x.server_side !== "unsupported") && (!word || x.title.toLowerCase().includes(word) || x.slug.includes(word)) && (!cat || x.cats.includes(cat)));
     const hits = all.slice(offset, offset + MODCART_PAGE)
       .map(x => ({
         project_id: x.projectId, slug: x.slug, project_type: type, title: x.title, description: x.description,
         downloads: x.downloads, icon_url: "", license: x.license,
+        ...(x.server_side ? { server_side: x.server_side } : {}),
+        ...(x.client_side ? { client_side: x.client_side } : {}),
+        ...(x.cats ? { categories: x.cats } : {}),
         ...(x.slug && /^[A-Za-z0-9._-]+$/.test(x.slug) && x.slug !== "." && x.slug !== ".." ? { project_url: `https://modrinth.com/${type}/${x.slug}` } : {}),
       }));
     return ok(res, { type, hits, offset, total: all.length, more: hits.length > 0 && offset + MODCART_PAGE < all.length && offset < MODCART_MAX_OFFSET });
@@ -3447,7 +3453,7 @@ function handler(state, ui, portOf) {
       if (await stage4Handler(state, req, res, p, m, seg, u)) return;
       if (await stage5Handler(state, req, res, p, m, seg, u)) return;
       if (await stage6Handler(state, req, res, p, m, seg, u)) return;
-      if (p === "/api/app") return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), base: "D:\\MineDeck", ramMb: 16384, availRamMb: 9216, port: portOf(), serversRoot: state.config.serversDir || "D:\\MineDeck\\servers", backupsRoot: state.config.backupsDir || "D:\\MineDeck\\backups", config: publicCfg(state), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, frpsTokenSet: !!(state.stage5 && state.stage5.frpsToken) && !(state.stage5 && state.stage5.frpsTokenBroken), frpsTokenBroken: !!(state.stage5 && state.stage5.frpsTokenBroken), autoStart: state.autoStart, ips: ["172.22.48.1", "192.168.1.23", "10.0.0.5"] });
+      if (p === "/api/app") return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), base: "D:\\MineDeck", ramMb: state.stage3.ramMb, availRamMb: state.stage3.availMb, port: portOf(), serversRoot: state.config.serversDir || "D:\\MineDeck\\servers", backupsRoot: state.config.backupsDir || "D:\\MineDeck\\backups", config: stage3PublicCfg(state, publicCfg(state)), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, frpsTokenSet: !!(state.stage5 && state.stage5.frpsToken) && !(state.stage5 && state.stage5.frpsTokenBroken), frpsTokenBroken: !!(state.stage5 && state.stage5.frpsTokenBroken), autoStart: state.autoStart, ips: ["172.22.48.1", "192.168.1.23", "10.0.0.5"], lanIps: state.stage3.lanIps, vlans: state.stage3.vlans });
       if (p === "/api/bg") return ok(res, { images: [] });
       if (p === "/api/ops/log") {
         const q = u.searchParams, lim = Math.min(+q.get("limit") || 100, 1000);
@@ -3530,7 +3536,8 @@ function handler(state, ui, portOf) {
       }
       if (p === "/api/mcversions") {
         const snaps = u.searchParams.get("snapshots") === "1";
-        const list = [...(snaps ? SNAPS.map(id => ({ id, type: "snapshot", latest: false })) : []), ...VERSIONS.map((id, i) => ({ id, type: "release", latest: i === 0, ...(u.searchParams.get("core") === "vanilla" ? { releaseTime: new Date(Date.UTC(2026, 9, 1) - i * 47 * 864e5).toISOString().replace(".000Z", "+00:00") } : {}) }))];
+        const snapOff = snaps ? SNAPS.length : 0;
+        const list = [...(snaps ? SNAPS.map((id, i) => ({ id, type: "snapshot", latest: false, order: i + 1 })) : []), ...VERSIONS.map((id, i) => ({ id, type: "release", latest: i === 0, order: snapOff + i + 1, ...(u.searchParams.get("core") === "vanilla" ? { releaseTime: new Date(Date.UTC(2026, 9, 1) - i * 47 * 864e5).toISOString().replace(".000Z", "+00:00") } : {}) }))];
         return ok(res, list);
       }
       if (p === "/api/builds") return ok(res, [232, 231, 230, 229, 228, 225, 220].map((n, i) => ({ id: String(n), label: `2026-10-${String(20 - i * 2).padStart(2, "0")}`, recommended: i === 0 })));
@@ -3789,7 +3796,7 @@ function handler(state, ui, portOf) {
         const data = insts().map(({ mods, backups, importPending, ...i }) => {
           const lp = state.instPending[i.name];
           const pend = lp ? (lp.pending || []).length + (lp.skipped || []).length : Math.floor(Number(importPending) || 0);
-          return { ...i, connectPort: i.connectPort ?? i.port, backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name, ...(pend > 0 ? { importPending: pend } : {}) };
+          return { ...i, ...stage3InstExtra(state, i), connectPort: i.connectPort ?? i.port, backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name, ...(pend > 0 ? { importPending: pend } : {}) };
         });
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         return res.end(JSON.stringify({ ok: true, data, duplicates: state.empty ? [] : (state.duplicateDirs || []), broken: state.empty ? [] : (state.brokenInstances || []), local: state.local !== false }));
@@ -3804,6 +3811,9 @@ function handler(state, ui, portOf) {
         // 核对通过就收下计划（不能再用第二次）；请求没能开始（createFail，比如重名）时计划放回去，改好还能用同一份
         if (b.worldPlan) { const why = worldCreateCheck(state, b); if (why) return err(res, 400, why); }
         if (state.world.createFail) return err(res, 400, state.world.createFail);
+        if (b.core === "other") return err(res, 400, "核心「其他（按原样启动）」仅用于接管已有服务器或导入现成服务端，不能从零新建");
+        const memErr = stage3CheckMemCap(state, "", +b.xmxMb || 0);
+        if (memErr) return err(res, 400, memErr);
         const c = CORES.find(x => x.id === b.core), kind = c ? c.kind : "game";
         if (kind !== "proxy") {
           const pb = checkMockFormPort(state, b.port);
@@ -4046,6 +4056,10 @@ function handler(state, ui, portOf) {
           }
           const nextXmx = b.xmxMb > 0 ? +b.xmxMb : i.xmxMb;
           if (b.xmxMb > 0 && nextXmx < 512) return err(res, 400, "最大内存不能低于 512MB");
+          if (b.xmxMb > 0 && nextXmx !== i.xmxMb) {
+            const memErr = stage3CheckMemCap(state, i.name, nextXmx);
+            if (memErr) return err(res, 400, memErr);
+          }
           const nextXms = b.xmxMb > 0
             ? (b.xmsMb >= 128 && b.xmsMb <= nextXmx ? +b.xmsMb : Math.min(1024, nextXmx))
             : (i.xmsMb > 0 ? i.xmsMb : Math.min(1024, nextXmx));
@@ -4283,9 +4297,112 @@ function start({ port = 0, ui = UI_DEFAULT, before = null } = {}) {
 // stage3InitState 在 newState 末尾调，往 state 上挂这个阶段要的默认数据；
 // stage3MockState 收 /__mock/state 里 { stage3: {...} } 那一块；
 // stage3Handler 处理这个阶段新加的接口，处理了回 true。
-function stage3InitState(state, ui) {}
-function stage3MockState(state, b) {}
-async function stage3Handler(state, req, res, p, m, seg, u) { return false; }
+function stage3InitState(state, ui) {
+  state.stage3 = {
+    ramMb: 16384,
+    availMb: 9216,
+    capMb: null, // null 时按 availMb 向下取整到 512 MB 计算
+    selfMb: {},
+    availUnknown: false,
+    lanIps: ["192.168.1.23", "10.0.0.5"],
+    vlans: [],
+    frps: null, // { addr, port, tokenSet }：模拟全局设置已配置自建 frps
+    lanBroadcast: {},
+    lanBroadcastHold: {},
+  };
+}
+function stage3MockState(state, b) {
+  const s = state.stage3;
+  if (b.ramMb != null) s.ramMb = +b.ramMb;
+  if (b.availMb != null) s.availMb = +b.availMb;
+  if ("capMb" in b) s.capMb = b.capMb == null ? null : +b.capMb;
+  if (b.selfMb && typeof b.selfMb === "object") Object.assign(s.selfMb, b.selfMb);
+  if ("availUnknown" in b) s.availUnknown = !!b.availUnknown;
+  if (Array.isArray(b.lanIps)) s.lanIps = b.lanIps.slice();
+  if (Array.isArray(b.vlans)) s.vlans = b.vlans.map(v => ({ name: String(v.name || ""), ip: String(v.ip || "") }));
+  if ("frps" in b) s.frps = b.frps ? { addr: String(b.frps.addr || ""), port: +b.frps.port || 7000, tokenSet: !!b.frps.tokenSet } : null;
+  if (b.lanBroadcast && typeof b.lanBroadcast === "object") Object.assign(s.lanBroadcast, b.lanBroadcast);
+  if (b.lanBroadcastHold && typeof b.lanBroadcastHold === "object") Object.assign(s.lanBroadcastHold, b.lanBroadcastHold);
+}
+function stage3PublicCfg(state, cfg) {
+  const f = state.stage3 && state.stage3.frps;
+  if (!f || cfg.frpsAddr) return cfg;
+  return { ...cfg, frpsAddr: f.addr, frpsPort: f.port, frpsTokenSet: !!f.tokenSet };
+}
+function stage3MemCapOf(state, instName) {
+  const s = state.stage3;
+  const ramMb = Math.max(512, Math.floor(+s.ramMb || 16384));
+  let selfMb = 0;
+  if (instName) {
+    const i = (state.instances || []).find(x => x.name === instName);
+    if (i && i.status !== "stopped") selfMb = Math.max(0, Math.floor(+s.selfMb[instName] || 0));
+  }
+  const out = { capMb: 512, ramMb, availMb: 0 };
+  if (selfMb > 0) out.selfMb = selfMb;
+  let effAvail = 0;
+  if (s.availUnknown || s.availMb <= 0) {
+    out.availUnknown = true;
+    effAvail = Math.max(512, ramMb - 2048);
+  } else {
+    effAvail = Math.min(ramMb, Math.floor(+s.availMb) + selfMb);
+    out.availMb = effAvail;
+  }
+  out.capMb = s.capMb != null ? Math.max(512, Math.floor(s.capMb)) : Math.max(512, Math.floor(effAvail / 512) * 512);
+  return out;
+}
+function stage3FmtGB(mb) {
+  if (mb % 512) return `${mb} MB`;
+  const g = Math.round(mb / 1024 * 10) / 10;
+  return `${Number.isInteger(g) ? g : g.toFixed(1)} GB`;
+}
+function stage3CheckMemCap(state, instName, xmxMb) {
+  if (!(xmxMb >= 512)) return "";
+  const cap = stage3MemCapOf(state, instName).capMb;
+  if (xmxMb > cap) return `分配内存不能超过当前可用上限 ${stage3FmtGB(cap)}（可用内存按 0.5 GB 向下取整）`;
+  return "";
+}
+function stage3MinJavaOf(core, mc) {
+  if (core === "velocity") return 21;
+  if (core === "waterfall") return 17;
+  const m = String(mc || "").match(/^(\d+)\.(\d+)(?:\.(\d+))?/);
+  if (!m) return 21;
+  const a = +m[1], b = +m[2], c = +(m[3] || 0);
+  if (a >= 26) return 25;
+  if (a === 1 && (b > 20 || (b === 20 && c >= 5))) return 21;
+  if (a === 1 && b >= 18) return 17;
+  if (a === 1 && b === 17) return 16;
+  return 8;
+}
+function stage3InstExtra(state, i) {
+  const s = state.stage3;
+  const hold = s.lanBroadcastHold[i.name] || "";
+  const on = i.name in s.lanBroadcast ? !!s.lanBroadcast[i.name] : (i.lanBroadcast !== false);
+  return {
+    minJava: i.minJava ?? stage3MinJavaOf(i.core, i.mc),
+    lanBroadcast: hold ? false : on,
+    ...(hold ? { lanBroadcastHold: hold } : {}),
+  };
+}
+async function stage3Handler(state, req, res, p, m, seg, u) {
+  if (p === "/api/memcap" && m === "GET") {
+    return ok(res, stage3MemCapOf(state, u.searchParams.get("inst") || "")), true;
+  }
+  if (p === "/api/net/interfaces" && m === "GET") {
+    return ok(res, { lanIps: state.stage3.lanIps, vlans: state.stage3.vlans }), true;
+  }
+  if (seg[2] === "instances" && seg[4] === "lan-broadcast" && m === "PUT") {
+    const name = seg[3], inst = (state.instances || []).find(x => x.name === name);
+    if (!inst) return err(res, 404, "服务器不存在"), true;
+    const b = await readBody(req);
+    const enabled = !!b.enabled;
+    const hold = state.stage3.lanBroadcastHold[name] || "";
+    if (enabled && hold) return err(res, 400, hold), true;
+    state.stage3.lanBroadcast[name] = enabled;
+    inst.lanBroadcast = enabled;
+    return ok(res, { enabled }), true;
+  }
+  return false;
+}
 // ==================== 阶段 3 结束 ====================
 
 // ==================== 阶段 4：服务器详情页 ====================
