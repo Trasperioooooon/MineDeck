@@ -36,8 +36,9 @@ type ImportReq struct {
 	EULA  bool   // 包里没同意过 EULA 时必须为 true
 	// JavaMajor 用哪个 Java 大版本；0 = 包里原来用的那个，包里没写就按 Minecraft 版本选。
 	// 魔改模组可能要比官方元数据更新的 Java，原服主用的那个通常就是对的；接手的人想换也可以在这里先选好。
-	JavaMajor int
-	Root      string // 自定义存放根（仅本机有效，远程 / 局域网请求被操作层清空）
+	JavaMajor    int
+	Root         string // 自定义存放根（仅本机有效，远程 / 局域网请求被操作层清空）
+	LanBroadcast *bool  // 服务器运行时是否在局域网列表中显示（nil 时沿用包内设置或默认开）
 }
 
 // importEndHook 测试用：导入收尾、就要报任务结果的那一刻调用（这时上传的包应当已经删了、名字的占位应当已经放了）。
@@ -287,6 +288,13 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 		Name: req.Name, Core: mf.Core.Core, MC: mf.Core.MC, Build: build,
 		JavaMajor: major, JavaPath: javaPath,
 		XmxMB: old.XmxMB, LaunchTarget: launch, CreatedAt: time.Now(),
+	}
+	if req.LanBroadcast != nil {
+		v := *req.LanBroadcast
+		s.LanBroadcast = &v
+	} else if old.LanBroadcast != nil {
+		v := *old.LanBroadcast
+		s.LanBroadcast = &v
 	}
 	if old.ConsoleEncoding == "utf-8" || old.ConsoleEncoding == "gbk" {
 		s.ConsoleEncoding = old.ConsoleEncoding

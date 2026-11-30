@@ -39,3 +39,34 @@ func TestMemCapRoute(t *testing.T) {
 		t.Fatalf("unexpected /api/memcap payload: %+v", resp)
 	}
 }
+
+func TestNetInterfacesRoute(t *testing.T) {
+	old := app.Base
+	t.Cleanup(func() { app.Base = old })
+	app.Base = t.TempDir()
+	h := bareServer()
+
+	req := httptest.NewRequest("GET", "/api/net/interfaces", nil)
+	req.Host = "127.0.0.1"
+	req.RemoteAddr = "127.0.0.1:52002"
+	req.Header.Set("X-Token", Token)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/net/interfaces: HTTP %d %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			LanIPs []string `json:"lanIps"`
+			VLANs  []any    `json:"vlans"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v (%s)", err, rec.Body.String())
+	}
+	if !resp.OK || resp.Data.LanIPs == nil || resp.Data.VLANs == nil {
+		t.Fatalf("unexpected /api/net/interfaces payload: %+v", resp)
+	}
+}

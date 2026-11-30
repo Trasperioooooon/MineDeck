@@ -62,6 +62,9 @@ type instSummary struct {
 	WorldFrom *inst.WorldFrom `json:"worldFrom,omitempty"`
 	// ImportPending 导入整合包时没装上的文件个数（还没处理的加上跳过了的，口径同 GET /api/instances/{name}/import-pending）；没有时省略
 	ImportPending int `json:"importPending,omitempty"`
+	// LanBroadcast 运行时是否在局域网列表中显示（B3-07）；在代理端后的群组子服强制为 false 并带 LanBroadcastHold 原因
+	LanBroadcast     bool   `json:"lanBroadcast"`
+	LanBroadcastHold string `json:"lanBroadcastHold,omitempty"`
 }
 
 func summarize(i *inst.Instance) instSummary {
@@ -95,6 +98,7 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 		importPending = i.ImportPendingCount()
 	}
 	lastStartedAt, totalUptimeSec := i.PlayStats()
+	lanHold := i.ProxySubServerReason()
 	return instSummary{
 		Name: i.Name, Core: string(i.Core), Kind: string(mcsrc.KindOf(i.Core)),
 		MC: i.MC, Build: i.Build,
@@ -107,27 +111,29 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 		ConnectPort: i.ConnectPort(), LastStartError: i.LastStartError(), StartPortBusy: i.LastStartPortBusy(), MineDeckFiles: i.MineDeckFiles(),
 		JavaMissing: i.JavaMissing(), BackupDir: i.BackupDir(), WorldFrom: i.WorldFromSnapshot(),
 		ImportPending: importPending,
+		LanBroadcast:  i.LanBroadcastSnapshot() && lanHold == "", LanBroadcastHold: lanHold,
 	}
 }
 
 // createParams 新建实例、导入整合包共用的参数说明。
 var createParams = map[string]*ops.Schema{
-	"name":        ops.String("实例名称，1–40 个字，不能含 \\ / : * ? \" < > |"),
-	"core":        ops.String("核心 id（见 mc.cores），如 paper、neoforge、forge、fabric、vanilla"),
-	"mc":          ops.String("Minecraft 版本（见 mc.versions）"),
-	"build":       ops.String("构建号或加载器版本（见 mc.builds）；空则取推荐的"),
-	"xmxMb":       ops.Integer("最大内存（MB），低于 512 按 2048 算"),
-	"port":        ops.Integer("端口，不在 1–65535 内按 25565 算"),
-	"eula":        ops.Boolean("是否同意 Minecraft EULA（必须由用户本人同意）"),
-	"onlineMode":  ops.Boolean("正版验证"),
-	"allowFlight": ops.Boolean("允许飞行"),
-	"motd":        ops.String("服务器列表里显示的简介"),
-	"difficulty":  ops.String("难度：peaceful、easy、normal、hard；空则用服务端默认"),
-	"gamemode":    ops.String("默认游戏模式：survival、creative、adventure、spectator；空则用服务端默认"),
-	"whitelist":   ops.Boolean("只允许白名单里的玩家进入（写进 server.properties 的 white-list，不论版本）；不传为关，任何知道地址的人都能进"),
-	"root":        ops.String("存放目录（仅本机生效；空则用全局默认）"),
-	"worldPlan":   ops.String("用已有地图开服：地图导入的计划编号（world.import.plan 生成，只能由人选择）"),
-	"worldAck":    ops.Boolean("地图预览里要确认的项已确认"),
+	"name":         ops.String("实例名称，1–40 个字，不能含 \\ / : * ? \" < > |"),
+	"core":         ops.String("核心 id（见 mc.cores），如 paper、neoforge、forge、fabric、vanilla"),
+	"mc":           ops.String("Minecraft 版本（见 mc.versions）"),
+	"build":        ops.String("构建号或加载器版本（见 mc.builds）；空则取推荐的"),
+	"xmxMb":        ops.Integer("最大内存（MB），低于 512 按 2048 算"),
+	"port":         ops.Integer("端口，不在 1–65535 内按 25565 算"),
+	"eula":         ops.Boolean("是否同意 Minecraft EULA（必须由用户本人同意）"),
+	"onlineMode":   ops.Boolean("正版验证"),
+	"allowFlight":  ops.Boolean("允许飞行"),
+	"motd":         ops.String("服务器列表里显示的简介"),
+	"difficulty":   ops.String("难度：peaceful、easy、normal、hard；空则用服务端默认"),
+	"gamemode":     ops.String("默认游戏模式：survival、creative、adventure、spectator；空则用服务端默认"),
+	"whitelist":    ops.Boolean("只允许白名单里的玩家进入（写进 server.properties 的 white-list，不论版本）；不传为关，任何知道地址的人都能进"),
+	"root":         ops.String("存放目录（仅本机生效；空则用全局默认）"),
+	"worldPlan":    ops.String("用已有地图开服：地图导入的计划编号（world.import.plan 生成，只能由人选择）"),
+	"worldAck":     ops.Boolean("地图预览里要确认的项已确认"),
+	"lanBroadcast": ops.Boolean("服务器运行时是否在局域网列表中显示（默认开）"),
 }
 
 func (c *cat) instanceOps() {
@@ -213,7 +219,7 @@ func (c *cat) instanceOps() {
 		"fileName": ops.String("上传时的原文件名（只用来显示，不参与任何路径）"),
 	}
 	for k, v := range createParams {
-		if k == "name" || k == "xmxMb" || k == "port" || k == "eula" || k == "onlineMode" || k == "allowFlight" || k == "motd" || k == "root" || k == "whitelist" {
+		if k == "name" || k == "xmxMb" || k == "port" || k == "eula" || k == "onlineMode" || k == "allowFlight" || k == "motd" || k == "root" || k == "whitelist" || k == "lanBroadcast" {
 			importParams[k] = v
 		}
 	}
@@ -915,6 +921,7 @@ func (c *cat) adoptOps() {
 			"javaPath":     ops.String("用 java.list 里的哪一个 java.exe；空串自动选"),
 			"eula":         createParams["eula"],
 			"port":         ops.Integer("端口；0 或者和文件夹里 server.properties 写的一样就不改，不一样就把 server-port 改成它（代理端不看）").Range(0, 65535),
+			"lanBroadcast": createParams["lanBroadcast"],
 		}, "dir", "name", "core", "mc", "launchTarget"),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			req, err := bind[inst.AdoptReq](a)

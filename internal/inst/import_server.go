@@ -142,6 +142,7 @@ func (m *Manager) runServerImport(ctx context.Context, t *tasks.Task, pack *modp
 			XmxMB: req.XmxMB, XmsMB: min(1024, req.XmxMB),
 			LaunchTarget: launch,
 			CreatedAt:    time.Now(),
+			LanBroadcast: cloneBoolPtr(req.LanBroadcast),
 		},
 		Dir: dir, Console: newConsole(),
 	}

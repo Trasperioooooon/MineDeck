@@ -188,6 +188,7 @@ func (m *Manager) startInstance(i *Instance) error {
 				mc := i.MC
 				i.procMu.Unlock()
 				if became {
+					i.syncLanBroadcast()
 					if cmd := difficultyCommand(mc, javaPropsOf(i.PropsPath())); cmd != "" {
 						i.Console.Append("[MineDeck] 26.1 起游戏只在新建世界时读 server.properties 的难度，按设置执行 " + cmd)
 						con := i.Console
@@ -225,6 +226,7 @@ func (m *Manager) startInstance(i *Instance) error {
 			i.Console.Append("[MineDeck] 没能把累计运行时长记进 instance.json：" + saveErr.Error())
 		}
 		i.procMu.Unlock()
+		i.stopLanBroadcast()
 		i.clearOnline()
 		switch {
 		case err != nil:
@@ -686,6 +688,7 @@ func (m *Manager) ShutdownAll(wait time.Duration) {
 	m.closing.Store(true)
 	var running []string
 	for _, i := range m.List() {
+		i.stopLanBroadcast()
 		if i.Status() != "stopped" {
 			running = append(running, i.Name)
 		}

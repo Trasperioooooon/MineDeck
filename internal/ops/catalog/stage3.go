@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"fmt"
 
 	"minedeck/internal/ops"
 )
@@ -21,6 +22,61 @@ func (c *cat) stage3Ops() {
 				return nil, err
 			}
 			return c.memCapFor(p.Inst), nil
+		},
+	})
+
+	c.reg.Register(&ops.Op{
+		Name: "app.net.interfaces", Title: "检测局域网与虚拟局域网网卡", Level: ops.Read, NoLog: true,
+		Desc: "列出筛选后的局域网 IP（lanIps，按常见局域网网段排序，已过滤 Hyper-V/WSL/VMware/VirtualBox/Docker 及 169.254 自动地址）" +
+			"与检测到的虚拟局域网网卡（vlans：Radmin VPN、ZeroTier、Tailscale、EasyTier、Hamachi、蒲公英、WireGuard 等）。",
+		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
+			return collectNetIfaces(), nil
+		},
+	})
+
+	type lanBroadcastArgs struct {
+		Inst    string `json:"inst"`
+		Enabled bool   `json:"enabled"`
+	}
+	c.reg.Register(&ops.Op{
+		Name: "instance.lanbroadcast.set", Title: "开关局域网列表显示", Level: ops.Write,
+		Desc: "开启或关闭服务器运行时的局域网 UDP 广播（224.0.2.60:4445），立即生效；代理端后的群组子服不允许单独开启。",
+		Params: withInst(map[string]*ops.Schema{
+			"enabled": ops.Boolean("是否在局域网列表中显示"),
+		}, "enabled"),
+		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
+			p, err := bind[lanBroadcastArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			i, err := c.get(p.Inst)
+			if err != nil {
+				return nil, err
+			}
+			if p.Enabled {
+				if why := i.ProxySubServerReason(); why != "" {
+					return nil, ops.Errorf(400, "%s", why)
+				}
+			}
+			cur := i.LanBroadcastSnapshot()
+			plan := &ops.Plan{
+				Summary: fmt.Sprintf("%s「%s」在局域网列表中显示", onOff(p.Enabled), p.Inst),
+				Pre:     map[string]string{"局域网列表显示": onOff(cur)},
+			}
+			if cur != p.Enabled {
+				plan.Changes = append(plan.Changes, ops.Change{What: "局域网列表显示", Before: onOff(cur), After: onOff(p.Enabled)})
+			}
+			return plan, nil
+		},
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[lanBroadcastArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			if err := c.Mgr.SetLanBroadcast(p.Inst, p.Enabled); err != nil {
+				return nil, ops.Wrap(400, err)
+			}
+			return map[string]any{"enabled": p.Enabled}, nil
 		},
 	})
 }
