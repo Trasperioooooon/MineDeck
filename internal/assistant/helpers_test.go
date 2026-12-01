@@ -29,11 +29,42 @@ type fakeAI struct {
 	bodies  [][]byte
 	hold    chan struct{} // 不为 nil 时，回复写出第 holdAt 块（默认第一块）后等它关闭（测「停止」）
 	holdAt  int
+	prices  []byte // 不为 nil 时，价格文件（/prices.json）回这一份；默认 404，查不到价格
+}
+
+// priceFile 一份最小的 LiteLLM 价格文件（少于 20 条有效的对话模型就不收），model 那一条标上 supports_vision。
+func priceFile(t *testing.T, model string, vision bool) []byte {
+	t.Helper()
+	entry := func() map[string]any {
+		return map[string]any{"mode": "chat", "litellm_provider": "openai", "input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}
+	}
+	top := map[string]any{}
+	for i := 0; i < 20; i++ {
+		top[fmt.Sprintf("filler-model-%d", i)] = entry()
+	}
+	e := entry()
+	e["supports_vision"] = vision
+	top[model] = e
+	b, err := json.Marshal(top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 func newFakeAI(t *testing.T) *fakeAI {
 	f := &fakeAI{t: t}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/prices.json") {
+			f.mu.Lock()
+			p := f.prices
+			f.mu.Unlock()
+			if p != nil {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(p)
+				return
+			}
+		}
 		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
 			http.NotFound(w, r) // 价格文件之类的一律 404
 			return

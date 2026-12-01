@@ -3,6 +3,7 @@ package assistant
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
@@ -110,7 +111,8 @@ func TestAttachmentsTextLogGzRedactAndLimits(t *testing.T) {
 	// .log.gz：包含隐私信息和超长内容，验证解压、留末尾 20000 字、脱敏与数据边界
 	headMarker := "HEAD_MARKER_SHOULD_BE_DROPPED"
 	tailMarker := "TAIL_MARKER_MUST_SURVIVE"
-	longLog := headMarker + "\n" + strings.Repeat("A", MaxFileRunes+500) + "\n" + `C:\Users\bob\mc C:\Users\` + winUser + `\mc ` + lanIP + " " + tailMarker
+	// 填充用短词：一长串字母会被脱敏当成 Key 换成 ***，现在先脱敏再截，就截不到了
+	longLog := headMarker + "\n" + strings.Repeat("A ", MaxFileRunes/2+500) + "\n" + `C:\Users\bob\mc C:\Users\` + winUser + `\mc ` + lanIP + " " + tailMarker
 	gzData := makeGzip(t, []byte(longLog))
 
 	// 普通配置文件 .properties：超过 20000 字留开头
@@ -287,4 +289,122 @@ func TestSendWithFilesChecksBeforeDecoding(t *testing.T) {
 	if err := f.as.SendWithFiles(local, id, "看图", false, []UploadFile{{Name: "broken.png", Data: []byte("not a png")}}); ops.CodeOf(err) != 400 {
 		t.Fatalf("不忙时坏图片应报 400：%v", err)
 	}
+}
+
+// 发送前的额度预估把对话历史里的图也算上（作者 12-01 定：历史里的图之后每一轮都照发）；纯文字的消息也照样拦，
+// 和界面、仿真后端同一个算法（estimateSend）。
+func TestSendEstimateCountsHistoryImages(t *testing.T) {
+	f := newFixture(t)
+	id := f.open(local)
+	f.ai.queue(textReply("看到了。"))
+	if err := f.as.SendWithFiles(local, id, "看图", false, []UploadFile{{Name: "shot.png", Data: makePNG(t, 64, 64, true)}}); err != nil {
+		t.Fatal(err)
+	}
+	v := f.wait(id, func(v *View) bool { return len(v.Items) >= 2 && !v.Busy })
+	if v.Images != 1 {
+		t.Fatalf("对话里有一张图，images 应为 1：%d", v.Images)
+	}
+
+	// 剩 1000：文字本身只要几个 token，加上历史里那张图（1600）就超了
+	used := f.as.Status(local).Quota.Used
+	if err := f.svc.SetQuota(map[ai.Feature]int64{ai.FeatAssistant: used + 1000}); err != nil {
+		t.Fatal(err)
+	}
+	err := f.as.Send(local, id, "再问一句", false)
+	if ops.CodeOf(err) != 429 || !strings.Contains(err.Error(), "含对话里每轮都会重发的 1 张图片") {
+		t.Fatalf("历史里的图算进预估以后应拦下并写明：%v", err)
+	}
+
+	// 没有图的会话，同样的剩余照常能发
+	id2 := f.open(local)
+	f.ai.queue(textReply("好的。"))
+	if err := f.as.Send(local, id2, "再问一句", false); err != nil {
+		t.Fatalf("没有图的会话不该被拦：%v", err)
+	}
+	f.wait(id2, func(v *View) bool { return len(v.Items) >= 2 && !v.Busy })
+
+	// 纯文字超了也拦（以前只在带附件、排错资料时拦，界面却连纯文字也拦，两边对不上）
+	used = f.as.Status(local).Quota.Used
+	if err := f.svc.SetQuota(map[ai.Feature]int64{ai.FeatAssistant: used + 3}); err != nil {
+		t.Fatal(err)
+	}
+	err = f.as.Send(local, id2, strings.Repeat("服", 10), false)
+	if ops.CodeOf(err) != 429 || !strings.Contains(err.Error(), "本次内容预计约 10 token，超出今日剩余额度（3 token）") {
+		t.Fatalf("纯文字超出剩余额度也应拦下：%v", err)
+	}
+}
+
+// 撤回的那条已经从历史里拿掉了，它带的图不算；不是用户发的不算；文本附件不算。
+func TestHistoryImagesSkipsWithdrawn(t *testing.T) {
+	sess := &Session{Items: []*Item{
+		{Kind: "user", Files: []ItemFile{{Kind: "image"}, {Kind: "image"}, {Kind: "text"}}},
+		{Kind: "assistant"},
+		{Kind: "user", Withdrawn: true, Files: []ItemFile{{Kind: "image"}}},
+		{Kind: "user", Files: []ItemFile{{Kind: "image"}}},
+	}}
+	if n := historyImages(sess); n != 3 {
+		t.Fatalf("历史里照发的图应为 3 张：%d", n)
+	}
+}
+
+// 换成不支持图片的模型以后，带过图的会话标成不能接着用（历史里的图每一轮都照发，服务商会报错）；没有图的会话不受影响。
+func TestStaleWhenModelLosesVision(t *testing.T) {
+	f := newFixture(t)
+	f.ai.mu.Lock()
+	f.ai.prices = priceFile(t, "text-only-model", false)
+	f.ai.mu.Unlock()
+	id := f.open(local)
+	f.ai.queue(textReply("看到了。"))
+	if err := f.as.SendWithFiles(local, id, "看图", false, []UploadFile{{Name: "shot.png", Data: makePNG(t, 64, 64, true)}}); err != nil {
+		t.Fatal(err)
+	}
+	f.wait(id, func(v *View) bool { return len(v.Items) >= 2 && !v.Busy })
+	plain := f.open(local)
+
+	m := "text-only-model"
+	if err := f.svc.SetProvider(ai.ProviderPatch{Model: &m}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.RefreshPrices(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	v, err := f.as.Get(local, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Vision || v.Stale != "这个会话里有图片，当前模型不支持图片，请开新会话" {
+		t.Fatalf("换成不支持图片的模型后，带图的会话应不能接着用：vision=%v stale=%q", v.Vision, v.Stale)
+	}
+	if err := f.as.Send(local, id, "再问一句", false); ops.CodeOf(err) != 409 {
+		t.Fatalf("不能接着用的会话发消息应报 409：%v", err)
+	}
+	if v2, _ := f.as.Get(local, plain); v2.Stale != "" {
+		t.Fatalf("没有图的会话换了 OpenAI 兼容的模型照常能用：%q", v2.Stale)
+	}
+}
+
+// 先脱敏再截：留末尾时截断点正好切在「rcon.password=…」这一行的等号后面，剩下的半截值没了键名，以前就原样发了出去。
+func TestAttachmentRedactsBeforeClipping(t *testing.T) {
+	f := newFixture(t)
+	id := f.open(local)
+	f.ai.queue(textReply("看完了。"))
+	const value = "Zq8vS3cretValue"
+	if err := f.as.SendWithFiles(local, id, "看日志", false, []UploadFile{{Name: "latest.log", Data: []byte(cutAfterKey(value))}}); err != nil {
+		t.Fatal(err)
+	}
+	v := f.wait(id, func(v *View) bool { return len(v.Items) >= 2 })
+	sent, err := f.as.Sent(local, id, v.Items[0].ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(sent, value) || !strings.Contains(sent, "已取末尾") {
+		t.Fatalf("截断点切在密码那一行中间时，半截值不应原样发出去：%s", sent[:min(300, len(sent))])
+	}
+}
+
+// cutAfterKey 一段日志：末尾 2 万字正好从「rcon.password=」后面的值开始（截断点切在这一行的等号后面）。
+func cutAfterKey(value string) string {
+	need := MaxFileRunes - len([]rune(value)) - 1
+	filler := strings.Repeat("ok\n", need/3) + strings.Repeat("k", need%3)
+	return "first line\nrcon.password=" + value + "\n" + filler
 }

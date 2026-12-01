@@ -85,7 +85,8 @@ func (s *Service) publishState(sess *Session) {
 	v := s.viewLocked(sess)
 	sess.mu.Unlock()
 	sess.hub.publish(event{"type": "state", "busy": v.Busy, "waiting": v.Waiting, "needReply": v.NeedReply, "stale": v.Stale,
-		"long": v.Long, "attach": v.Attach, "title": v.Title, "vision": v.Vision, "quota": v.Quota})
+		"long": v.Long, "attach": v.Attach, "attachTokens": v.AttachTokens, "images": v.Images, "title": v.Title, "vision": v.Vision,
+		"quota": v.Quota})
 }
 
 // Subscribe 订阅会话的事件：先给一份完整的会话，之后是增量。cancel 取消订阅。
@@ -143,25 +144,33 @@ func (s *Service) SendWithFiles(who ops.Caller, id, text string, attach bool, up
 			text = "请帮我分析这台服务器的问题。"
 		}
 	}
+	hist := historyImages(sess)
 	sess.mu.Unlock()
 	if text == "" && len(prep.items) == 0 {
 		return ops.Errorf(400, "消息是空的")
 	}
-	// B6-02：带附件或排错资料时，发送前按估算 token 对照今日剩余额度，超了直接拦下
-	if len(prep.items) > 0 || pack != "" {
-		q := s.quota()
-		if q.Limit > 0 && q.Used < q.Limit {
-			est := estimateTokens(text) + estimateTokens(pack) + len(prep.images)*imageTokenFallback
-			for _, blk := range prep.textBlocks {
-				est += estimateTokens(blk)
+	// B6-02：发送前按估算的 token 对照今日剩余额度，超了直接拦下。纯文字也拦：对话历史里的图每一轮都照发（作者 12-01 定算上）
+	if q := s.quota(); q.Limit > 0 && q.Used < q.Limit {
+		est := estimateSend(text, pack, prep.textBlocks, len(prep.images)+hist)
+		if rem := q.Limit - q.Used; int64(est) > rem {
+			if hist > 0 {
+				return ops.Errorf(429, "本次内容预计约 %d token（含对话里每轮都会重发的 %d 张图片），超出今日剩余额度（%d token）", est, hist, rem)
 			}
-			rem := q.Limit - q.Used
-			if int64(est) > rem {
-				return ops.Errorf(429, "本次内容预计约 %d token，超出今日剩余额度（%d token）", est, rem)
-			}
+			return ops.Errorf(429, "本次内容预计约 %d token，超出今日剩余额度（%d token）", est, rem)
 		}
 	}
 	return s.start(who, sess, func(ctx context.Context) bool { return s.addUser(sess, text, pack, prep) })
+}
+
+// estimateSend 发送前估这一轮大约要多少 token（B6-02）：这次的文字、排错资料、文本附件拼给 AI 的样子，加上这次附的图和
+// 对话历史里每一轮都照发的图，每张图按 imageTokenFallback 算。界面（shell/assistant/attachments.js 的 estimateSendTokens）
+// 和仿真后端照同一个算法，拦与不拦三处一致。
+func estimateSend(text, pack string, blocks []string, images int) int {
+	est := estimateTokens(text) + estimateTokens(pack) + images*imageTokenFallback
+	for _, b := range blocks {
+		est += estimateTokens(b)
+	}
+	return est
 }
 
 // Continue 上一次回复没完成（停止、出错、空回复），或者确认卡片都处理完了：接着让 AI 回复。

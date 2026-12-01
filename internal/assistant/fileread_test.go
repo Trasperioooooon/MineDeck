@@ -3,6 +3,7 @@ package assistant
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -189,6 +190,9 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 		filepath.Join(homeDir, "proj", ".env.production"),
 		filepath.Join(homeDir, "certs", "server.pem"),
 		filepath.Join(homeDir, "certs", "private.key"),
+		filepath.Join(homeDir, "AppData", "Roaming", "FileZilla", "sitemanager.xml"),
+		filepath.Join(homeDir, "AppData", "Roaming", "FileZilla", "recentservers.xml"),
+		filepath.Join(homeDir, "Tools", "WinSCP", "WinSCP.ini"),
 	}
 	for _, sc := range secretCases {
 		if !f.as.isSecretPath(sc) {
@@ -447,6 +451,66 @@ func TestFileReadAskOnceAlwaysRejectCanceledAndNever(t *testing.T) {
 	if tool(v5, "file_read").Status != "blocked" {
 		t.Fatalf("ReadFilesNever 下外部文件应返回 blocked：%+v", tool(v5, "file_read"))
 	}
+
+	// 读 MineDeck 文件夹以外的文件记操作记录（作者 12-01 定）：允许本次、卡片上点总是允许、设置里总是允许各一条；
+	// 拒绝的、没处理的、设成不允许的都没读，不记。只记脱敏后的路径和怎么放行的，不记内容。新的在前。
+	recs, err = f.reg.Log.Query(ops.Query{Op: "file.read"})
+	if err != nil || len(recs) != 3 {
+		t.Fatalf("应有三条 file.read 的操作记录：%+v err=%v", recs, err)
+	}
+	wants := []struct {
+		allow string
+		src   ops.Source
+		sess  string
+	}{{hostReadBySetting, ops.SrcAssistant, sid4}, {"always", local.Source, sid4}, {"once", local.Source, sid}}
+	for i, w := range wants {
+		r := recs[i]
+		var args map[string]string
+		if err := json.Unmarshal(r.Args, &args); err != nil {
+			t.Fatalf("第 %d 条记录的参数解不开：%s", i, r.Args)
+		}
+		if !r.OK || r.Src != w.src || r.Session != w.sess || len(args) != 2 || args["allow"] != w.allow ||
+			args["path"] != f.as.redact.Text(clientLog) || strings.Contains(args["path"], homeDir) {
+			t.Fatalf("第 %d 条 file.read 记录不对：%+v args=%s", i, r, r.Args)
+		}
+		if strings.Contains(string(r.Args), "Connection refused") {
+			t.Fatalf("操作记录里不该有文件内容：%s", r.Args)
+		}
+	}
+}
+
+// 先脱敏再截：留末尾时截断点正好切在「rcon.password=…」这一行的等号后面，剩下的半截值没了键名，以前就原样交给了 AI。
+// 文本附件同样，见 TestAttachmentRedactsBeforeClipping。
+func TestFileReadRedactsBeforeClipping(t *testing.T) {
+	f, baseDir, _, _ := newFileReadFixture(t)
+	const value = "Zq8vS3cretValue"
+	p := filepath.Join(baseDir, "server.log")
+	if err := os.WriteFile(p, []byte(cutAfterKey(value)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readHostForTest(f.as, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, value) || !strings.Contains(got, "已取末尾") {
+		t.Fatalf("截断点切在密码那一行中间时，半截值不应原样交给 AI：%s", got[:min(300, len(got))])
+	}
+}
+
+// 读本机文件的结果不超过单个工具结果的 64 KB：2 万个四字节的字（表情、扩展区的汉字）有 80 KB，要再截短，并照实写留了多少。
+func TestFileReadStaysUnder64KB(t *testing.T) {
+	f, baseDir, _, _ := newFileReadFixture(t)
+	p := filepath.Join(baseDir, "emoji.json")
+	if err := os.WriteFile(p, []byte("HEAD_MARKER\n"+strings.Repeat("\U0001F600", MaxFileRunes+100)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readHostForTest(f.as, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) > maxResult || !strings.Contains(got, "HEAD_MARKER") || !strings.Contains(got, "已取开头") || strings.Contains(got, "已取开头 20000 字") {
+		t.Fatalf("结果应截到 64 KB 以内并写明实际留了多少字：%d 字节，结尾 %q", len(got), got[max(0, len(got)-120):])
+	}
 }
 
 // 读文件卡片不过期：程序重启过（会话从盘上读回来）以后照样能批准，批准时按存下的落点核对，读到的内容交给 AI。
@@ -508,11 +572,11 @@ func TestFileReadBinaryOversizeAndLogGzTruncation(t *testing.T) {
 		t.Fatalf("含 NUL 字节应判为二进制报错，实际 err=%v", err)
 	}
 
-	// 3. .log.gz 流式解压并保留末尾 2 万字
+	// 3. .log.gz 流式解压并保留末尾 2 万字（填充用短词：一长串字母会被脱敏当成 Key 换成 ***，现在先脱敏再截，就截不到了）
 	gzPath := filepath.Join(baseDir, "old.log.gz")
 	var gzBuf bytes.Buffer
 	zw := gzip.NewWriter(&gzBuf)
-	_, _ = zw.Write([]byte("HEAD_MARKER\n" + strings.Repeat("a", MaxFileRunes+500) + "\nTAIL_MARKER " + lanIP))
+	_, _ = zw.Write([]byte("HEAD_MARKER\n" + strings.Repeat("a ", MaxFileRunes/2+500) + "\nTAIL_MARKER " + lanIP))
 	_ = zw.Close()
 	if err := os.WriteFile(gzPath, gzBuf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
@@ -527,7 +591,7 @@ func TestFileReadBinaryOversizeAndLogGzTruncation(t *testing.T) {
 
 	// 4. .json 超长保留开头 2 万字
 	jsonPath := filepath.Join(baseDir, "big.json")
-	if err := os.WriteFile(jsonPath, []byte("JSON_HEAD_MARKER\n"+strings.Repeat("b", MaxFileRunes+500)+"\nJSON_TAIL_MARKER"), 0o644); err != nil {
+	if err := os.WriteFile(jsonPath, []byte("JSON_HEAD_MARKER\n"+strings.Repeat("b ", MaxFileRunes/2+500)+"\nJSON_TAIL_MARKER"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gotJSON, err := readHostForTest(f.as, jsonPath)
