@@ -50,6 +50,7 @@ type Price struct {
 	CacheWrite *float64 `json:"cw,omitempty"`
 	Reasoning  *float64 `json:"r,omitempty"` // 思考 token 有单独单价时才有
 	Tiers      []Tier   `json:"t,omitempty"` // 按输入长度分档，From 从小到大
+	Vision     *bool    `json:"v,omitempty"` // LiteLLM supports_vision；为空时默认当作支持
 }
 
 // Tier 输入达到 From 个 token 之后用的单价。
@@ -174,6 +175,12 @@ func parseEntry(obj map[string]json.RawMessage) (Price, bool) {
 	p.CacheRead = cacheRead
 	p.CacheWrite = optPrice(obj["cache_creation_input_token_cost"])
 	p.Reasoning = optPrice(obj["output_cost_per_reasoning_token"])
+	if raw, ok := obj["supports_vision"]; ok {
+		var v bool
+		if json.Unmarshal(raw, &v) == nil {
+			p.Vision = &v
+		}
+	}
 	p.Input, p.Output = in, out
 
 	// 分档写法一：tiered_pricing 数组（通义等），顶层没有单价，从 0 起的那一档就是基础价

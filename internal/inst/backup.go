@@ -87,10 +87,15 @@ func backupDirsOf(name string) []string {
 // backupCopies 返回实例各备份目录里名为 file 的备份的完整路径（当前根在前）。防越界：file 只取 filepath.Base
 // （去掉目录与盘符），须为 .zip 且 filepath.IsLocal（拒 NTFS 流名、设备名），目录又只来自已知备份根，客户端给的名字
 // 因此落不到这些目录之外。列表按文件名去重、同名即同一份备份：还原取第一个，删除与滚动清理全删。
+var (
+	ErrBadBackupName  = errors.New("非法备份文件名")
+	ErrBackupNotFound = errors.New("备份文件不存在")
+)
+
 func backupCopies(name, file string) ([]string, error) {
 	f := filepath.Base(file)
 	if !strings.HasSuffix(f, ".zip") || !filepath.IsLocal(f) {
-		return nil, fmt.Errorf("非法备份文件名")
+		return nil, fmt.Errorf("%w", ErrBadBackupName)
 	}
 	var out []string
 	for _, dir := range backupDirsOf(name) {
@@ -100,9 +105,87 @@ func backupCopies(name, file string) ([]string, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("备份文件不存在: %s", file)
+		return nil, fmt.Errorf("%w: %s", ErrBackupNotFound, file)
 	}
 	return out, nil
+}
+
+// BackupPath 返回实例指定备份的完整磁盘路径（含旧备份根），严格校验文件名不含路径分隔符或越界成分（B4-08）。
+func (m *Manager) BackupPath(name, file string) (string, error) {
+	if _, err := m.Get(name); err != nil {
+		return "", err
+	}
+	if file == "" || file != filepath.Base(file) || strings.ContainsAny(file, `/\`) || !strings.HasSuffix(file, ".zip") || !filepath.IsLocal(file) {
+		return "", fmt.Errorf("%w", ErrBadBackupName)
+	}
+	copies, err := backupCopies(name, file)
+	if err != nil {
+		return "", err
+	}
+	return copies[0], nil
+}
+
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+// CopyBackupTo 将备份文件 src 安全复制到用户选择的 dst（B4-08）。
+// 若用户选择的就是原文件本身（os.SameFile），直接返回 nil，避免截断覆盖原备份。
+func CopyBackupTo(ctx context.Context, src, dst string) error {
+	srcInfo, err := os.Stat(src)
+	if err != nil {
+		return fmt.Errorf("读取备份文件失败: %w", err)
+	}
+	if srcInfo.IsDir() {
+		return fmt.Errorf("备份路径不是普通文件")
+	}
+	if dstInfo, err := os.Stat(dst); err == nil {
+		if dstInfo.IsDir() {
+			return fmt.Errorf("保存目标是一个文件夹")
+		}
+		if os.SameFile(srcInfo, dstInfo) {
+			return nil
+		}
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("打开备份文件失败: %w", err)
+	}
+	defer in.Close()
+
+	dir := filepath.Dir(dst)
+	tmp, err := os.CreateTemp(dir, ".minedeck-backup-*.tmp")
+	if err != nil {
+		return fmt.Errorf("无法在目标文件夹创建文件: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := io.Copy(tmp, ctxReader{ctx: ctx, r: in}); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("写入备份文件失败: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("保存备份文件失败: %w", err)
+	}
+	if err := os.Rename(tmpPath, dst); err != nil {
+		return fmt.Errorf("保存备份文件失败: %w", err)
+	}
+	cleanup = false
+	return nil
 }
 
 // worldDirs 返回实例的世界存档目录（vanilla 单目录 / bukkit 三目录）。

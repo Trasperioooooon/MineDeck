@@ -48,7 +48,7 @@ func portInst(t *testing.T, name, props string, core mcsrc.Core) (*Manager, *Ins
 // 查的是服务器真正要绑的地址：server-ip 填了就按它查，别的地址上占着同一个端口不算。
 func TestStartRejectsBusyPort(t *testing.T) {
 	_, port := occupy(t, "127.0.0.1")
-	want := fmt.Sprintf("端口 %d 被别的程序占着，换个端口或关掉占用它的程序", port)
+	want := fmt.Sprintf("端口 %d 已被其他程序占用，请更换端口或关闭占用该端口的程序", port)
 	for _, props := range []string{
 		fmt.Sprintf("server-ip=127.0.0.1\nserver-port=%d\n", port),
 		fmt.Sprintf("server-port=%d\n", port), // 没填 server-ip：所有网卡（测试里用 PortProbeHost 代替）

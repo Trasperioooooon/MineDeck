@@ -167,10 +167,12 @@ func (c *cat) appOps() {
 				"updateChannel": app.UpdateChannel(),
 				"autoStart":     autostart.Enabled(), // 开机自启真值以注册表为准
 				"ips":           localIPs(),
-
-				// 生效的定时备份保留份数：config.scheduledBackupKeep 没设过时没有那一项，份数按 app.ScheduledBackupKeepOf 算
-				"scheduledBackupKeep": app.ScheduledBackupKeep(),
 			}
+			ni := collectNetIfaces()
+			out["lanIps"] = ni.LanIPs
+			out["vlans"] = ni.VLANs
+			// 生效的定时备份保留份数：config.scheduledBackupKeep 没设过时没有那一项，份数按 app.ScheduledBackupKeepOf 算
+			out["scheduledBackupKeep"] = app.ScheduledBackupKeep()
 			if su := update.StartupUpdate(); su != nil {
 				out["startupUpdate"] = su
 			}

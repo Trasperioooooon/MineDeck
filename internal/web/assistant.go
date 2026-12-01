@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"minedeck/internal/inst"
@@ -99,6 +100,10 @@ func (s *Server) handleAssistantDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAssistantSend(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))), "multipart/form-data") {
+		s.handleAssistantSendMultipart(w, r)
+		return
+	}
 	var b struct {
 		Text   string `json:"text"`
 		Attach bool   `json:"attach"`

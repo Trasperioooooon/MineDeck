@@ -49,32 +49,59 @@ const PATHS = {
   wechat: '<path d="M10.95 6.6A5 4.3 0 1 0 2.17 8.76L1.6 11.3l1.9-1.58A5 4.3 0 0 0 6.6 10.27"/><path d="M14.02 12.51A4.2 3.6 0 1 0 12.9 13.32l1.7 1.08z"/><circle cx="4.3" cy="5.3" r=".75" fill="currentColor" stroke="none"/><circle cx="7.7" cy="5.3" r=".75" fill="currentColor" stroke="none"/><circle cx="9.3" cy="9.5" r=".7" fill="currentColor" stroke="none"/><circle cx="12.3" cy="9.5" r=".7" fill="currentColor" stroke="none"/>',
   // 阶段 3 到 6 并行开发：新图标只加在自己的分区里，加之前搜一遍别重名（并行约定第四节）
   // ---- 阶段 3：新建、导入、任务页 ----
-
+  arrowLeft: '<path d="M12.5 8H4M7 4.5L3.5 8 7 11.5"/>',
+  download: '<path d="M8 2.5v7.5M4.7 6.8L8 10l3.3-3.2M3 13h10"/>',
+  share: '<path d="M7 4.4H3.4a1 1 0 00-1 1v7a1 1 0 001 1h7a1 1 0 001-1V8.8"/><path d="M9.7 2.2h4.1v4.1"/><path d="M13.6 2.4 6.7 9.3"/>',
+  wifi: '<path d="M1.6 6.2a9 9 0 0112.8 0M3.8 8.6a5.8 5.8 0 018.4 0M6 11a2.7 2.7 0 014 0"/><circle cx="8" cy="13.3" r=".9" fill="currentColor" stroke="none"/>',
+  voice: '<rect x="5.8" y="1.8" width="4.4" height="7.6" rx="2.2"/><path d="M3.4 7.6a4.6 4.6 0 009.2 0M8 12.2v2"/>',
   // ---- 阶段 3 结束 ----
   // ---- 阶段 4：服务器详情页 ----
-
-  // ---- 阶段 4 结束 ----
-  // ---- 阶段 5：全局设置、引导页、下载与更新 ----
-  palette: '<path d="M8 2.2a5.8 5.8 0 100 11.6c.9 0 1.3-.6 1.1-1.3-.3-.9.2-1.7 1.2-1.7h1.4a2.1 2.1 0 002.1-2.1C13.8 4.8 11.2 2.2 8 2.2z"/><path d="M5.2 7.2h.01M6.8 4.9h.01M9.6 4.9h.01M11.2 7.2h.01" stroke-width="1.8"/>',
-  sun: '<circle cx="8" cy="8" r="3.1"/><path d="M8 1.6v1.7M8 12.7v1.7M14.4 8h-1.7M3.3 8H1.6M12.5 3.5l-1.2 1.2M4.7 11.3l-1.2 1.2M12.5 12.5l-1.2-1.2M4.7 4.7L3.5 3.5"/>',
-  moon: '<path d="M13 9.6A5.6 5.6 0 016.4 3 5.6 5.6 0 1013 9.6z"/>',
-  monitor: '<rect x="2.4" y="3" width="11.2" height="7.4" rx="1"/><path d="M6 13h4M8 10.4V13"/>',
   arrowLeft: '<path d="M12.5 8H4M7 4.5L3.5 8 7 11.5"/>',
   arrowRight: '<path d="M3.5 8H12M9 4.5L12.5 8 9 11.5"/>',
   arrowUp: '<path d="M8 13V3.4M4.4 7 8 3.4 11.6 7"/>',
   chevronUp: '<path d="M4 9.5 8 5.5l4 4"/>',
   download: '<path d="M8 2.5v7.5M4.7 6.8L8 10l3.3-3.2M3 13h10"/>',
+  upload: '<path d="M8 10.5V3M4.7 6.2L8 3l3.3 3.2M3 13h10"/>',
   save: '<path d="M3.4 2.6h7l3 3v7.8h-10z"/><path d="M5.4 2.6v3.2h4.4V2.6M5.4 13.4V9.2h5.2v4.2"/>',
+  restore: '<path d="M7.5 4.6 3 8l4.5 3.4zM13 4.6 8.5 8l4.5 3.4z" fill="currentColor"/>',
+  player: '<circle cx="8" cy="5.4" r="2.6"/><path d="M3.5 12.9c0-2.5 2-4.2 4.5-4.2s4.5 1.7 4.5 4.2"/>',
+  map: '<path d="M2.4 4.2L6 2.6l4 1.6 3.6-1.6v9.2L10 13.4l-4-1.6-3.6 1.6z"/><path d="M6 2.6v9.2M10 4.2v9.2"/>',
+  textSize: '<path d="M2 4h7M5.5 4v8.5M10 8h4.5M12.25 8v4.5"/>',
+  share: '<path d="M7 4.4H3.4a1 1 0 00-1 1v7a1 1 0 001 1h7a1 1 0 001-1V8.8"/><path d="M9.7 2.2h4.1v4.1"/><path d="M13.6 2.4 6.7 9.3"/>',
+  lock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.4"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/>',
+  shield: '<path d="M8 2.2l5 1.8v3.7c0 2.9-2.1 5.2-5 6.1-2.9-.9-5-3.2-5-6.1V4z"/><path d="M5.9 8.1l1.5 1.5 2.8-3"/>',
+  crown: '<path d="M2.6 5.3l2.8 2.6L8 3.6l2.6 4.3 2.8-2.6-1.1 6.2H3.7z"/><path d="M3.7 13.4h8.6"/>',
+  crownOn: '<path d="M2.6 5.3l2.8 2.6L8 3.6l2.6 4.3 2.8-2.6-1.1 6.2H3.7z" fill="currentColor"/><path d="M3.7 13.4h8.6"/>',
+  kick: '<path d="M9.3 2.8H4.1a1.3 1.3 0 00-1.3 1.3v7.8a1.3 1.3 0 001.3 1.3h5.2"/><path d="M10.9 5.4L13.5 8l-2.6 2.6M13.3 8H6.6"/>',
+  ban: '<circle cx="8" cy="8" r="5.6"/><path d="M4.1 4.1l7.8 7.8"/>',
+  pencil: '<path d="M10.6 2.8l2.6 2.6-7.6 7.6-3.2.6.6-3.2z"/><path d="M9.2 4.2l2.6 2.6"/>',
+  bot: '<rect x="3" y="4.6" width="10" height="8.2" rx="2"/><path d="M8 2.2v2.4M6.1 8.3h.01M9.9 8.3h.01M6.3 10.7h3.4"/>',
+  pick: '<path d="M3.2 12.8l6.4-6.4"/><path d="M5.6 3.6c2.4-1 5-.4 6.8 1.4 1.8 1.8 2.4 4.4 1.4 6.8"/>',
+  heart: '<path d="M8 13.2S2.6 9.9 2.6 6.1A2.8 2.8 0 018 4.7a2.8 2.8 0 015.4 1.4C13.4 9.9 8 13.2 8 13.2z"/>',
+  music: '<path d="M6 12V3.7l7-1.5v8.3"/><circle cx="4.3" cy="12" r="1.8"/><circle cx="11.3" cy="10.5" r="1.8"/>',
+  headphones: '<path d="M2.8 10.2V8.3a5.2 5.2 0 0110.4 0v1.9"/><rect x="2.3" y="9.4" width="2.8" height="4.1" rx="1"/><rect x="10.9" y="9.4" width="2.8" height="4.1" rx="1"/>',
+  send: '<path d="M13.5 2.5L7.5 8.5M13.5 2.5L9.4 13.5 7.5 8.5 2.5 6.6z"/>',
+  pending: '<circle cx="8" cy="8" r="2.2"/>',
+  palette: '<path d="M8 2.2a5.8 5.8 0 100 11.6c.9 0 1.3-.6 1.1-1.3-.3-.9.2-1.7 1.2-1.7h1.4a2.1 2.1 0 002.1-2.1C13.8 4.8 11.2 2.2 8 2.2z"/><path d="M5.2 7.2h.01M6.8 4.9h.01M9.6 4.9h.01M11.2 7.2h.01" stroke-width="1.8"/>',
+  // ---- 阶段 4 结束 ----
+  // ---- 阶段 5：全局设置、引导页、下载与更新 ----
+  sun: '<circle cx="8" cy="8" r="3.1"/><path d="M8 1.6v1.7M8 12.7v1.7M14.4 8h-1.7M3.3 8H1.6M12.5 3.5l-1.2 1.2M4.7 11.3l-1.2 1.2M12.5 12.5l-1.2-1.2M4.7 4.7L3.5 3.5"/>',
+  moon: '<path d="M13 9.6A5.6 5.6 0 016.4 3 5.6 5.6 0 1013 9.6z"/>',
+  monitor: '<rect x="2.4" y="3" width="11.2" height="7.4" rx="1"/><path d="M6 13h4M8 10.4V13"/>',
   coffee: '<path d="M3 5.6h8.5v2.9a3.4 3.4 0 01-3.4 3.4H6.4A3.4 3.4 0 013 8.5z"/><path d="M11.5 6.3h1.2a1.6 1.6 0 010 3.1h-1.2"/><path d="M5.4 2.6v1.4M8 2.6v1.4"/>',
   phone: '<rect x="4.5" y="2.5" width="7" height="11" rx="1.4"/><path d="M7 11.4h2"/>',
   power: '<path d="M8 2.2v5.6"/><path d="M5.1 4.7a4.6 4.6 0 105.8 0"/>',
-  lock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.4"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/>',
-  share: '<path d="M7 4.4H3.4a1 1 0 00-1 1v7a1 1 0 001 1h7a1 1 0 001-1V8.8"/><path d="M9.7 2.2h4.1v4.1"/><path d="M13.6 2.4 6.7 9.3"/>',
   key: '<circle cx="5.3" cy="10.7" r="2.7"/><path d="M7.3 8.7l5.2-5.2M10.4 5.6l1.7 1.7M11.9 4.1l1.5 1.5"/>',
-  image: '<rect x="2.2" y="3" width="11.6" height="10" rx="1.8"/><circle cx="10.4" cy="6.2" r="1.1"/><path d="M2.6 11.4l3.3-3.3 2.5 2.4 1.5-1.4 3.4 3.1"/>',
   // ---- 阶段 5 结束 ----
   // ---- 阶段 6：AI 助手面板、工具箱 ----
-
+  arrowUp: '<path d="M8 12.5v-9M4.2 7.3L8 3.5l3.8 3.8"/>',
+  pencil: '<path d="M11.2 2.4l2.4 2.4-7.9 7.9H3.3v-2.4z"/><path d="M9.7 3.9l2.4 2.4"/>',
+  clip: '<path d="M9.8 4.6L5.2 9.2a1.6 1.6 0 002.3 2.3l5-5a3.1 3.1 0 00-4.4-4.4l-5.2 5.2a4.6 4.6 0 006.5 6.5l4.4-4.4"/>',
+  image: '<rect x="2.2" y="3" width="11.6" height="10" rx="1.6"/><circle cx="5.7" cy="6.3" r="1.1"/><path d="M2.6 11.6l3.4-3.2 2.5 2.3 2-1.8 3 2.7"/>',
+  upload: '<path d="M8 10.5V3.2M5 6l3-3 3 3"/><path d="M2.8 10.5v2a1 1 0 001 1h8.4a1 1 0 001-1v-2"/>',
+  player: '<circle cx="8" cy="5.4" r="2.6"/><path d="M3.2 13.4c.5-2.5 2.4-4 4.8-4s4.3 1.5 4.8 4"/>',
+  lock: '<rect x="3.2" y="7.2" width="9.6" height="6.3" rx="1.5"/><path d="M5.4 7.2V5.3a2.6 2.6 0 015.2 0v1.9"/>',
+  list: '<path d="M5.5 4.5h8M5.5 8h8M5.5 11.5h8"/><circle cx="3" cy="4.5" r=".8" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r=".8" fill="currentColor" stroke="none"/><circle cx="3" cy="11.5" r=".8" fill="currentColor" stroke="none"/>',
   // ---- 阶段 6 结束 ----
 };
 

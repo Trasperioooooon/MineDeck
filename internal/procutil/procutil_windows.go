@@ -55,3 +55,37 @@ func HideWindow(cmd *exec.Cmd) {
 
 // OpenFolder 在资源管理器里打开一个文件夹。
 func OpenFolder(dir string) error { return exec.Command("explorer.exe", filepath.Clean(dir)).Start() }
+
+type processMemoryCounters struct {
+	CB                         uint32
+	PageFaultCount             uint32
+	PeakWorkingSetSize         uintptr
+	WorkingSetSize             uintptr
+	QuotaPeakPagedPoolUsage    uintptr
+	QuotaPagedPoolUsage        uintptr
+	QuotaPeakNonPagedPoolUsage uintptr
+	QuotaNonPagedPoolUsage     uintptr
+	PagefileUsage              uintptr
+	PeakPagefileUsage          uintptr
+}
+
+var procK32GetProcessMemoryInfo = windows.NewLazySystemDLL("kernel32.dll").NewProc("K32GetProcessMemoryInfo")
+
+// ProcessRAMMB 返回指定进程的物理内存工作集大小（MB）；进程不存在或查询失败时返回 0。
+func ProcessRAMMB(pid int) int {
+	if pid <= 0 {
+		return 0
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return 0
+	}
+	defer windows.CloseHandle(h)
+	var pmc processMemoryCounters
+	pmc.CB = uint32(unsafe.Sizeof(pmc))
+	r, _, _ := procK32GetProcessMemoryInfo.Call(uintptr(h), uintptr(unsafe.Pointer(&pmc)), uintptr(pmc.CB))
+	if r == 0 {
+		return 0
+	}
+	return int(pmc.WorkingSetSize / (1024 * 1024))
+}

@@ -83,6 +83,8 @@ func (c *cat) resourceOps() {
 					Description string `json:"description"`
 					Downloads   int64  `json:"downloads"`
 					IconURL     string `json:"icon_url"`
+					ClientSide  string `json:"client_side,omitempty"`
+					ServerSide  string `json:"server_side,omitempty"`
 				} `json:"hits"`
 			}
 			if err := dl.FetchJSON(ctx, app.ModrinthAPIURLs(sub), &resp); err != nil {

@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -48,6 +49,8 @@ type Settings struct {
 	// LastStartedAt 上次成功启动的时间（没启动过时为零值，写盘省略）；TotalUptimeSec 历史累计运行时长（秒）
 	LastStartedAt  time.Time `json:"lastStartedAt,omitzero"`
 	TotalUptimeSec int64     `json:"totalUptimeSec,omitempty"`
+	// LanBroadcast 服务器运行时是否在局域网列表中广播（B3-07）；nil 表示默认开启
+	LanBroadcast *bool `json:"lanBroadcast,omitempty"`
 }
 
 // WorldFrom 现在的世界是从哪份备份还原来的（可用性走查 R11）：详情页「世界与备份」页顶据此写「当前世界：从 某某时间 的备份还原」。
@@ -141,6 +144,9 @@ type Instance struct {
 
 	pendCacheMu sync.Mutex
 	pendCache   pendingCountCache
+
+	lanMu   sync.Mutex
+	lanStop chan struct{}
 }
 
 func (i *Instance) Status() string {
@@ -161,6 +167,7 @@ func (i *Instance) SettingsSnapshot() Settings {
 	s := i.Settings
 	s.ExtraJVM = append([]string(nil), s.ExtraJVM...)
 	s.Policies.Schedules = append([]Schedule(nil), s.Policies.Schedules...)
+	s.LanBroadcast = cloneBoolPtr(s.LanBroadcast)
 	return s
 }
 
@@ -544,6 +551,7 @@ func (m *Manager) Delete(name string, files bool) error {
 	} else if err := releaseInstanceDir(i); err != nil {
 		return err
 	}
+	i.stopLanBroadcast()
 	m.mu.Lock()
 	delete(m.insts, name)
 	m.mu.Unlock()
@@ -743,6 +751,13 @@ func computeSettingsUpdate(cur Settings, dir string, xmxMB, xmsMB int, consoleEn
 	var note string
 	if extraJVM != nil {
 		next.ExtraJVM, note = completeExtraJVM(next, dir, *extraJVM)
+		// B4-19：若用户未改动原 extraJvm（只改内存或编码），保留历史遗留参数不误拦；
+		// 一旦修改了 extraJvm 且含 -Xmx/-Xms/-XX:MaxHeapSize 等内存参数，拦截并提示在左侧设置内存。
+		if !slices.Equal(next.ExtraJVM, cur.ExtraJVM) {
+			if bad := findMemoryJVMArg(next.ExtraJVM); bad != "" {
+				return Settings{}, SettingsSaveResult{}, fmt.Errorf("JVM 参数无需填写 %s：请在左侧设置内存", bad)
+			}
+		}
 	}
 	tmp := Instance{Settings: next, Dir: dir}
 	return next, SettingsSaveResult{
@@ -905,6 +920,21 @@ func validateJVMArgs(args, keep []string) error {
 		}
 	}
 	return nil
+}
+
+// findMemoryJVMArg 检查自定义 JVM 参数中是否包含应由左侧内存分配管理的堆内存参数（B4-19）。
+func findMemoryJVMArg(args []string) string {
+	for _, raw := range args {
+		a := strings.TrimSpace(raw)
+		low := strings.ToLower(a)
+		if strings.HasPrefix(low, "-xmx") || strings.HasPrefix(low, "-xms") ||
+			strings.HasPrefix(low, "-xx:maxheapsize=") || low == "-xx:maxheapsize" ||
+			strings.HasPrefix(low, "-xx:initialheapsize=") || low == "-xx:initialheapsize" ||
+			strings.HasPrefix(low, "-xx:minheapsize=") || low == "-xx:minheapsize" {
+			return a
+		}
+	}
+	return ""
 }
 
 func validateName(name string) error {

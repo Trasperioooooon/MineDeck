@@ -4,18 +4,21 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"minedeck/internal/procutil"
 )
 
 var (
 	levelRe     = regexp.MustCompile(`/(WARN|ERROR|FATAL)\]|^\[\d{2}:\d{2}:\d{2} (WARN|ERROR|FATAL)\]`)
-	exceptionRe = regexp.MustCompile(`^(?:Exception in thread|Caused by: |[\w.$]+(?:Exception|Error)(?::|$)|\S.*\b[\w.$]+(?:Exception|Error): )`)
+	exceptionRe = regexp.MustCompile(`^\s*(?:Exception in thread|Caused by: |Suppressed: |[\w.$]+(?:Exception|Error)(?::|$)|\S.*\b[\w.$]+(?:Exception|Error): )`)
 	frameLineRe = regexp.MustCompile(`^\s+at |^\s*\.\.\. \d+ more`)
 	tsPrefixRe  = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}(?: \w+)?\] ?`)
 )
 
-// Condense 把一次启动的控制台精简成发给 AI 的样子（§5.3）：只留 WARN / ERROR 行、异常块（异常那一行和
-// Caused by，每块最多 15 行 at）、最后 tail 行；连着重复的行（不看时间戳）合并成「×N」；省略的地方写明省略了几行。
+// Condense 把一次启动的控制台精简成发给 AI 的样子（§5.3、B4-04）：先展开 Java「... N more」，
+// 留 WARN / ERROR 行、异常块（每块最多 200 行 at）、最后 tail 行；连着重复的行合并成「×N」。
 func Condense(lines []string, tail int) []string {
+	lines = procutil.ExpandMorePlain(lines)
 	keep := make([]bool, len(lines))
 	frames := 0
 	inEx := false
@@ -31,7 +34,7 @@ func Condense(lines []string, tail int) []string {
 		case exceptionRe.MatchString(l):
 			keep[i], inEx, frames = true, true, 0
 		case frameLineRe.MatchString(l):
-			if inEx && frames < 15 {
+			if inEx && frames < 200 {
 				keep[i] = true
 			}
 			frames++
@@ -83,11 +86,11 @@ var (
 	crashKeepRe  = regexp.MustCompile(`^\s*(Suspected Mods?:|Minecraft Version:|Minecraft Version ID:|Operating System:|Java Version:|Java VM Version:|Memory:|JVM Flags:|ModLauncher:|FML Loader:|Forge:|NeoForge:|Fabric Loader:|Loaded Mods|Server Running:|Is Modded:|Type:)`)
 )
 
-// CrashSummary 崩溃报告的节选（§5.3）：开头到第一个异常（每个异常块最多 15 行 at）、加载器标出的可疑模组，
-// 以及 System Details 里的版本、Java、内存和 JVM 参数。
+// CrashSummary 崩溃报告的节选（§5.3、B4-04）：展开「... N more」后取开头到第一个异常（每块最多 200 行 at）、
+// 加载器标出的可疑模组，以及 System Details 里的版本、Java、内存和 JVM 参数。
 func CrashSummary(text string) string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
-	lines := strings.Split(text, "\n")
+	lines := procutil.ExpandMorePlain(strings.Split(text, "\n"))
 	var out []string
 	frames := 0
 	i := 0
@@ -98,7 +101,7 @@ func CrashSummary(text string) string {
 		}
 		if frameLineRe.MatchString(l) {
 			frames++
-			if frames > 15 {
+			if frames > 200 {
 				continue
 			}
 		} else {

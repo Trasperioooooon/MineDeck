@@ -296,7 +296,7 @@ func TestFilterScriptJVM(t *testing.T) {
 	}
 }
 
-// 包里是 MineDeck 自己生成的 run.bat：自己的编码参数不带成自定义参数，自己的 -Xms、-Xmx 不列成没带（A43）。
+// 包里是 MineDeck 自己生成的 run.bat：自己的编码参数和默认完整堆栈参数不带成自定义参数，自己的 -Xms、-Xmx 不列成没带（A43）。
 func TestFilterScriptJVMOwnRunBat(t *testing.T) {
 	dir := t.TempDir()
 	i := &Instance{Settings: Settings{Name: "原来那台", JavaPath: `C:\Java\jdk-17\bin\java.exe`, XmxMB: 4096, XmsMB: 1024,
@@ -322,6 +322,9 @@ func TestFilterScriptJVMOwnRunBat(t *testing.T) {
 	for _, d := range sj.dropped {
 		if strings.HasPrefix(d.arg, "-Xm") {
 			t.Errorf("内存不算没带：%+v", d)
+		}
+		if strings.EqualFold(d.arg, fullStackTraceFlag) {
+			t.Errorf("默认完整堆栈参数由 MineDeck 自动附带，不应列成没带：%+v", d)
 		}
 		if strings.Contains(d.arg, "encoding") && d.why != whyEncoding {
 			t.Errorf("编码参数的原因应是编码由 MineDeck 管：%+v", d)

@@ -3,7 +3,7 @@
 //
 // 一轮对话：用户的话 → AI 回复（流式）→ AI 调用工具：读操作自动执行，写操作和危险操作在操作层生成提案、
 // 等人在确认卡片上确认（确认、拒绝、过期、作废都由操作层通知回来）→ 全部处理完一起交回给 AI → 直到 AI 不再调用工具。
-// 一轮最多 8 次工具调用；单个工具结果超过 16 KB 截断。会话在后台跑，界面经事件订阅收流式输出，关掉面板不影响。
+// 一轮最多 8 次工具调用；单个工具结果超过 64 KB 截断。会话在后台跑，界面经事件订阅收流式输出，关掉面板不影响。
 //
 // 用 ai 接入层的顺序（见 docs/日志/2026-10-28-工作分支pensive-pascal-阶段一到四.md「第二阶段」）：Begin → Client → NewConversation → Chat → Record → AddResult / AddToolResults，
 // 出错、拒答、空回复、用户停止时 UndoUser；会话用 Save / LoadConversation 存盘读回。
@@ -113,6 +113,7 @@ type Item struct {
 	Think     string      `json:"think,omitempty"`     // 思考内容（可折叠）。流式时先一段段推，结束时以服务商给的全文为准
 	Sent      string      `json:"sent,omitempty"`      // 用户的话：实际发给 AI 的内容（脱敏后、带上附加的排错资料），和 Text 一样时为空
 	Attach    int         `json:"attach,omitempty"`    // 用户的话：附加了多少字的排错资料
+	Files     []ItemFile  `json:"files,omitempty"`     // 用户的话：附带的图片与文本附件（图片仅存小缩略图）
 	Masked    bool        `json:"masked,omitempty"`    // 用户的话：里面的隐私信息（路径里的用户名、局域网 IP、Key 等）发送前替换掉了
 	Withdrawn bool        `json:"withdrawn,omitempty"` // 用户的话：没得到回复，已经从历史里撤回
 	Tools     []*ToolItem `json:"tools,omitempty"`     // AI 的回复：这次调用的工具
@@ -137,29 +138,48 @@ type ToolItem struct {
 	Proposal *ProposalView   `json:"proposal,omitempty"`
 }
 
-// ProposalView 确认卡片上要显示的提案。
+// ProposalView 确认卡片上要显示的提案（含 B6-04 读取本机文件确认卡片）。
 type ProposalView struct {
 	ID      string       `json:"id"`
+	Kind    string       `json:"kind,omitempty"` // "read" 表示读取本机文件；空为普通操作提案
 	Op      string       `json:"op"`
 	Title   string       `json:"title"`
 	Level   string       `json:"level"`
-	Args    ops.Args     `json:"args"`
-	Plan    *ops.Plan    `json:"plan"`
+	Args    ops.Args     `json:"args,omitempty"`
+	Plan    *ops.Plan    `json:"plan,omitempty"`
 	Consent *ops.Consent `json:"consent,omitempty"`
 	Expires time.Time    `json:"expires"`
-	Outcome string       `json:"outcome,omitempty"` // 处理结果，同 ops.Outcome，另有 canceled（没处理就发了新消息）
+	Path    string       `json:"path,omitempty"`    // file.read：真实规范路径（仅本机可见）
+	Label   string       `json:"label,omitempty"`   // file.read：简短展示名
+	Size    int64        `json:"size,omitempty"`    // file.read：文件大小（字节）
+	Why     string       `json:"why,omitempty"`     // file.read：读取原因
+	Outcome string       `json:"outcome,omitempty"` // 处理结果，同 ops.Outcome，另有 canceled（没处理就发了新消息）及 read 结局
 	Reason  string       `json:"reason,omitempty"`  // 拒绝的理由
 	By      string       `json:"by,omitempty"`      // 处理的人
 	Error   string       `json:"error,omitempty"`
 }
 
-// Wait 等确认卡片时存下的这一轮：工具调用、已有的结果、提案对照。
+// PendingRead 等用户确认的本机文件读取请求（B6-04，不过期）。
+type PendingRead struct {
+	ID       string `json:"id"`
+	CallID   string `json:"callId"`
+	Path     string `json:"path"`
+	RealPath string `json:"realPath"`
+	Label    string `json:"label"`
+	Size     int64  `json:"size"`
+	Why      string `json:"why"`
+
+	deciding bool
+}
+
+// Wait 等确认卡片时存下的这一轮：工具调用、已有的结果、提案与文件读取对照。
 type Wait struct {
 	Item          string                   `json:"item"`
 	Calls         []ai.ToolCall            `json:"calls"`
 	Results       map[string]ai.ToolResult `json:"results"`
-	Props         map[string]string        `json:"props"` // 提案编号 → 工具调用编号
-	Tools         int                      `json:"tools"` // 这一轮已经用了几次工具
+	Props         map[string]string        `json:"props"`           // 提案编号 → 工具调用编号
+	Reads         map[string]*PendingRead  `json:"reads,omitempty"` // 文件读取编号 → 待确认读取
+	Tools         int                      `json:"tools"`           // 这一轮已经用了几次工具
 	Rounds        int                      `json:"rounds"`
 	ResponseBytes int64                    `json:"responseBytes,omitempty"` // 同一轮跨确认卡片的回复额度
 }
@@ -214,6 +234,7 @@ type Status struct {
 	Missing string `json:"missing,omitempty"` // 还差什么
 	Preset  string `json:"preset,omitempty"`
 	Model   string `json:"model,omitempty"`
+	Vision  bool   `json:"vision"` // 当前模型是否支持图片输入
 	Quota   Quota  `json:"quota"`
 }
 
@@ -231,7 +252,7 @@ func (s *Service) quota() Quota {
 // Status 见 Status 类型。
 func (s *Service) Status(who ops.Caller) Status {
 	v := s.ai.View()
-	st := Status{Enabled: v.Enabled, Local: who.Local, LAN: v.LANAssistant, Missing: v.Missing, Quota: s.quota()}
+	st := Status{Enabled: v.Enabled, Local: who.Local, LAN: v.LANAssistant, Missing: v.Missing, Vision: s.ai.SupportsVision(), Quota: s.quota()}
 	st.Allowed = st.Enabled && (who.Local || st.LAN)
 	if st.Enabled {
 		st.Preset, st.Model = v.Provider.Preset, v.Provider.Model
@@ -364,7 +385,7 @@ func (s *Service) Create(who ops.Caller, inst string) (*View, error) {
 	}
 	tl, names := tools(s.reg, sess.caller())
 	sess.Tools = names
-	conv, err := cl.NewConversation(sessionPrompt(inst), tl)
+	conv, err := cl.NewConversation(sessionPrompt(inst, who.Local), tl)
 	if err != nil {
 		return nil, ops.Wrap(500, err)
 	}
@@ -439,6 +460,33 @@ func (s *Service) Delete(who ops.Caller, id string) error {
 	return nil
 }
 
+// Rename 修改会话标题（B6-06）。
+func (s *Service) Rename(who ops.Caller, id, rawTitle string) (*View, error) {
+	sess, err := s.get(who, id)
+	if err != nil {
+		return nil, err
+	}
+	clean := strings.Join(strings.Fields(rawTitle), " ")
+	n := len([]rune(clean))
+	if n == 0 {
+		return nil, ops.Errorf(400, "会话名称不能为空")
+	}
+	if n > 60 {
+		return nil, ops.Errorf(400, "会话名称不能超过 60 个字")
+	}
+	sess.mu.Lock()
+	sess.Title = clean
+	sess.Updated = s.now()
+	err = s.saveLocked(sess)
+	v := s.viewLocked(sess)
+	sess.mu.Unlock()
+	if err != nil {
+		return nil, ops.Wrap(500, err)
+	}
+	s.publishState(sess)
+	return v, nil
+}
+
 // Clear 清空会话：本机清空全部，局域网的设备只清空局域网开的。返回删了几个。
 func (s *Service) Clear(who ops.Caller) (int, error) {
 	if err := s.allowView(who); err != nil {
@@ -478,6 +526,7 @@ type View struct {
 	Stale     string    `json:"stale,omitempty"`  // AI 设置改过了，这个会话不能接着用（写明原因）
 	Long      bool      `json:"long,omitempty"`   // 会话很长了，建议开新会话
 	Attach    int       `json:"attach,omitempty"` // 打包好的排错资料有多少字（发送时会附上）
+	Vision    bool      `json:"vision"`           // 当前模型是否支持图片输入
 	Quota     Quota     `json:"quota"`
 }
 
@@ -499,7 +548,7 @@ func (s *Service) stale(sess *Session) string {
 func (s *Service) viewLocked(sess *Session) *View {
 	v := &View{ID: sess.ID, Title: sess.Title, Inst: sess.Inst, Created: sess.Created, Updated: sess.Updated, Origin: origin(sess.Origin),
 		Actor: sess.Origin.Actor, Model: s.ai.Current().Model, Preset: sess.AI.Preset, Busy: sess.busy, Waiting: sess.Wait != nil,
-		Stale: s.stale(sess), Long: sess.Long, Quota: s.quota()}
+		Stale: s.stale(sess), Long: sess.Long, Vision: s.ai.SupportsVision(), Quota: s.quota()}
 	if v.Model == "" {
 		v.Model = sess.AI.Model
 	}
@@ -555,6 +604,17 @@ func (s *Service) Sent(who ops.Caller, id, item, tool string) (string, error) {
 	if tool == "" {
 		if it.Sent != "" {
 			return it.Sent, nil
+		}
+		if it.Text == "" && len(it.Files) > 0 {
+			imgs := 0
+			for _, f := range it.Files {
+				if f.Kind == "image" {
+					imgs++
+				}
+			}
+			if imgs > 0 {
+				return fmt.Sprintf("（本条消息包含 %d 张图片附件，图片不作文字替换，按压缩后的尺寸原样发给服务商）", imgs), nil
+			}
 		}
 		return it.Text, nil
 	}
@@ -647,7 +707,10 @@ func loadSession(path string) (*Session, error) {
 	if sess.Items == nil {
 		sess.Items = []*Item{}
 	}
-	if w := sess.Wait; w != nil { // 程序重启过：提案都不在了
+	if w := sess.Wait; w != nil { // 程序重启过：操作层提案都不在了；file.read 卡片不过期、随会话保留
+		if w.Results == nil {
+			w.Results = map[string]ai.ToolResult{}
+		}
 		for pid, callID := range w.Props {
 			if _, ok := w.Results[callID]; !ok {
 				w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(string(ops.OutExpired), "", "")}

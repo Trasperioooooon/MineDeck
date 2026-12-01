@@ -366,7 +366,7 @@ func TestPreviewRedacted(t *testing.T) {
 			t.Errorf("发送预览里有 %q：\n%s", leak, pv.Text)
 		}
 	}
-	for _, want := range []string{"缺少前置模组", "create 需要 geckolib", "Missing or unsupported mandatory dependencies", "Java：17（MineDeck 便携版）",
+	for _, want := range []string{"缺少前置模组", "create 需要 geckolib", "Missing or unsupported mandatory dependencies", "Java：17（MineDeck 下载的 Java）",
 		"崩溃报告 crash-2026-10-28_09.30.10-server.txt", "create 6.0.4（create-1.21.1-6.0.4.jar）：依赖 geckolib [4.4,)（必需）", phUser, phIP, "<计算机名>"} {
 		if !strings.Contains(pv.Text, want) {
 			t.Errorf("发送预览里应有 %q：\n%s", want, pv.Text)

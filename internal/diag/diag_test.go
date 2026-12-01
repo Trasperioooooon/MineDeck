@@ -163,7 +163,7 @@ func TestFindingDetails(t *testing.T) {
 	if f = get("mixin@neoforge-1.21.1.log", "mixin"); !slices.Equal(f.Mods, []string{"sodiumextra"}) {
 		t.Errorf("mixin（按配置名猜）：%+v", f)
 	}
-	if f = get("java-version@neoforge-1.21.1.log", "java-version"); !strings.Contains(f.Summary, "要 Java 21 或更新，现在用的是 Java 17") || !strings.Contains(f.Fixes[0], "Java 21") {
+	if f = get("java-version@neoforge-1.21.1.log", "java-version"); !strings.Contains(f.Summary, "需要 Java 21 或更高版本，当前使用的是 Java 17") || !strings.Contains(f.Fixes[0], "Java 21") {
 		t.Errorf("Java 版本：%+v", f)
 	}
 	if f = get("java-version@forge-1.16.5.log", "java-version"); !strings.Contains(f.Fixes[0], "Java 8") {
@@ -181,7 +181,7 @@ func TestFindingDetails(t *testing.T) {
 	if f = get("out-of-memory@forge-runtime.log", "out-of-memory"); !strings.Contains(f.Fixes[0], "调到 9216 MB") {
 		t.Errorf("运行中内存不够（6 GB → 9 GB，本机 16 GB）：%+v", f.Fixes)
 	}
-	if f = get("out-of-memory@vanilla-startup.log", "out-of-memory"); !strings.Contains(f.Fixes[0], "降到 8192 MB") {
+	if f = get("out-of-memory@vanilla-startup.log", "out-of-memory"); !strings.Contains(f.Fixes[0], "调低至 8192 MB") {
 		t.Errorf("一启动就内存不够（可用 9 GB）：%+v", f.Fixes)
 	}
 	if f = get("watchdog@forge-1.20.1.log", "watchdog"); !strings.Contains(f.Summary, "60.00 秒") || !strings.Contains(strings.Join(f.Fixes, ""), "max-tick-time") {
@@ -268,6 +268,7 @@ func TestExitState(t *testing.T) {
 	}{
 		{[]string{start, "[12:00:00] [Server thread/INFO]: Done (1.0s)!"}, false},
 		{[]string{start, "[MineDeck] 正在保存世界并停止服务器...", "[MineDeck] 服务器已正常关闭"}, false},
+		{[]string{start, "[MineDeck] 正在保存存档并停止服务器…", "[MineDeck] 服务器已正常关闭"}, false},
 		{[]string{start, "[MineDeck] 强制结束进程", "[MineDeck] 服务器进程已退出（exit status 1）"}, false},
 		{[]string{start, "> stop", "[MineDeck] 服务器已正常关闭"}, false},
 		{[]string{start, "> /STOP", "[MineDeck] 服务器已正常关闭"}, false},
@@ -290,7 +291,7 @@ func TestExitState(t *testing.T) {
 	}
 }
 
-// 给 AI 的控制台精简：WARN / ERROR、异常块（最多 15 行 at）、最后几行；重复的行合并成 ×N。
+// 给 AI 的控制台精简：WARN / ERROR、异常块（每块最多 200 行 at，并展开 ... N more）、最后几行；重复的行合并成 ×N。
 func TestCondense(t *testing.T) {
 	var lines []string
 	lines = append(lines, StartMark+" java -jar server.jar nogui")
@@ -301,22 +302,22 @@ func TestCondense(t *testing.T) {
 		lines = append(lines, fmt.Sprintf("[12:01:%02d] [Server thread/WARN]: Can't keep up!", i%60))
 	}
 	lines = append(lines, "[12:02:00] [Server thread/ERROR]: Encountered an unexpected exception", "java.lang.IllegalStateException: boom")
-	for i := 0; i < 30; i++ {
+	for i := 0; i < 210; i++ {
 		lines = append(lines, fmt.Sprintf("\tat a.b.C.m%d(C.java:%d)", i, i))
 	}
-	lines = append(lines, "Caused by: java.lang.NullPointerException", "\tat x.Y.z(Y.java:1)", "\t... 30 more")
+	lines = append(lines, "Caused by: java.lang.NullPointerException", "\tat x.Y.z(Y.java:1)", "\t... 2 more")
 	for i := 0; i < 10; i++ {
 		lines = append(lines, fmt.Sprintf("[12:03:%02d] [Server thread/INFO]: 后面的信息 %d", i, i))
 	}
 	out := Condense(lines, 5)
 	text := strings.Join(out, "\n")
-	for _, want := range []string{StartMark, "Can't keep up!  ×37", "java.lang.IllegalStateException: boom", "\tat a.b.C.m14(C.java:14)",
-		"Caused by: java.lang.NullPointerException", "\tat x.Y.z(Y.java:1)", "后面的信息 9", "……（省略 50 行）"} {
+	for _, want := range []string{StartMark, "Can't keep up!  ×37", "java.lang.IllegalStateException: boom", "\tat a.b.C.m199(C.java:199)",
+		"Caused by: java.lang.NullPointerException", "\tat x.Y.z(Y.java:1)", "\tat a.b.C.m209(C.java:209)", "后面的信息 9", "……（省略 50 行）"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("精简结果里应有 %q：\n%s", want, text)
 		}
 	}
-	for _, bad := range []string{"\tat a.b.C.m15(", "普通信息 3", "后面的信息 4"} {
+	for _, bad := range []string{"\tat a.b.C.m200(", "普通信息 3", "后面的信息 4"} {
 		if strings.Contains(text, bad) {
 			t.Errorf("精简结果里不该有 %q", bad)
 		}
@@ -326,18 +327,18 @@ func TestCondense(t *testing.T) {
 func TestCrashSummary(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("---- Minecraft Crash Report ----\n// Uh... Did I do that?\n\nTime: 2026-10-28 13:10:44\nDescription: Watching Server\n\njava.lang.Error: Watchdog\n")
-	for i := 0; i < 40; i++ {
+	for i := 0; i < 220; i++ {
 		fmt.Fprintf(&b, "\tat a.b.C.m%d(C.java:%d)\n", i, i)
 	}
 	b.WriteString("\n\nA detailed walkthrough of the error, its code path and all known details is as follows:\n---------------------------------------------------------------------------------------\n\n-- Head --\nThread: Server Watchdog\nSuspected Mods: \n\tCreate (create), Version: 6.0.4\n\t\tIssue tracker URL: https://github.com/Creators-of-Create/Create/issues\n")
 	b.WriteString("Stacktrace:\n\tat x.y.Z(Z.java:1)\n\n-- System Details --\nDetails:\n\tMinecraft Version: 1.21.1\n\tOperating System: Windows 11 (amd64) version 10.0\n\tJava Version: 21.0.4, Eclipse Adoptium\n\tMemory: 1234567 bytes (1 MiB) / 4294967296 bytes (4096 MiB) up to 6442450944 bytes (6144 MiB)\n\tJVM Flags: 3 total; -Xms1024M -Xmx6144M -Dfile.encoding=UTF-8\n\tModLauncher: 11.0.4+main.d2e20e43\n\tMod List: \n\t\tcreate-1.21.1-6.0.4.jar |Create |create |6.0.4 |Manifest: NOSIGNATURE\n")
 	s := CrashSummary(b.String())
-	for _, want := range []string{"Description: Watching Server", "java.lang.Error: Watchdog", "\tat a.b.C.m14(", "Suspected Mods:", "Minecraft Version: 1.21.1", "Java Version: 21.0.4", "JVM Flags: 3 total", "Memory:"} {
+	for _, want := range []string{"Description: Watching Server", "java.lang.Error: Watchdog", "\tat a.b.C.m199(", "Suspected Mods:", "Minecraft Version: 1.21.1", "Java Version: 21.0.4", "JVM Flags: 3 total", "Memory:"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("崩溃报告节选里应有 %q：\n%s", want, s)
 		}
 	}
-	if strings.Contains(s, "m15(") || strings.Contains(s, "create-1.21.1-6.0.4.jar |Create") {
+	if strings.Contains(s, "m200(") || strings.Contains(s, "create-1.21.1-6.0.4.jar |Create") {
 		t.Errorf("节选太长：\n%s", s)
 	}
 	hs := HsErrSummary("#\n# A fatal error has been detected by the Java Runtime Environment:\n#\n#  EXCEPTION_ACCESS_VIOLATION (0xc0000005) at pc=0x00007ff8, pid=1234, tid=5678\n#\n# Problematic frame:\n# C  [lwjgl.dll+0x1234]\n#\n\n---------------  S U M M A R Y ------------\n\nCommand Line: -Xmx4G\nUSERNAME=alice\n")

@@ -1,0 +1,1482 @@
+// 联机方式与穿透节点面板部件（C8：按穿透平台公开接口文档、API.md 与草图独立重写）。
+// 向导第四步、导入的联机一步（mode: "pick"）与详情页「联机」（mode: "manage"）共用。
+
+import { api as rawApi, isLeft } from "../core/api.js";
+import { h } from "../core/dom.js";
+import { openURL } from "../core/host.js";
+import { icon } from "../lib/icons.js";
+import { createCopyButton } from "../kit/copy.js";
+import { setHold } from "../kit/hold.js";
+import { attachVScroll } from "../kit/scroll.js";
+import { createSeg } from "../kit/seg.js";
+import { shake } from "../kit/shake.js";
+import { createSlider } from "../kit/slide.js";
+import { errorState, skeletonRows } from "../kit/states.js";
+import { swapBatch, swapItems } from "../kit/swap.js";
+import { createSwitch } from "../kit/switch.js";
+import { setTip } from "../kit/tip.js";
+
+export const styles = ["parts/net-panel.css"];
+
+const VIAS = [
+  ["lan", "局域网 / 自建 frps"],
+  ["openfrp", "OpenFrp"],
+  ["natfrp", "樱花穿透"],
+];
+
+const VIA_TIP = {
+  lan: "同一局域网内可直接联机；如有自有 frps，开启「自建 frps」即可公网联机",
+  openfrp: "通过 OpenFrp 实现公网联机；MineDeck 将在平台创建隧道并绑定到该服务器",
+  natfrp: "通过樱花穿透实现公网联机；MineDeck 将在平台创建隧道并绑定到该服务器",
+};
+
+const PROXY_VIA_TIP = "代理端端口需在首次启动生成配置文件后确定，启动后可在服务器的「联机」页开启内网穿透";
+const FRPS_OFF_TIP = "适用于自有 frps 服务端，点击开启";
+const FRPS_NONE_TIP = "需先在「设置 → 内网穿透」中填写自建 frps 的地址与端口";
+const FRPS_PROXY_TIP = "代理端端口需在首次启动生成配置文件后确定，启动后可在服务器的「联机」页开启自建 frps";
+const FRPS_BAD_MSG = "请输入 1～65535 之间的整数";
+const KEY_NEED_TIP = "请粘贴访问密钥";
+
+const LAN_LIST_TIP = "服务器运行时，在局域网内广播本服务器（同单人游戏「对局域网开放」）。同一局域网及 Radmin、ZeroTier 等虚拟局域网中的玩家，可在「多人游戏」的「局域网世界」中直接看到本服务器，无需输入地址。广播不会传出局域网，能否加入仍由白名单与正版验证决定";
+const LAN_LIST_TIP_PROXY = "服务器运行时，在局域网内广播本服务器（同单人游戏「对局域网开放」）。同一局域网及 Radmin、ZeroTier 等虚拟局域网中的玩家，可在「多人游戏」的「局域网世界」中直接看到本服务器，无需输入地址。广播不会传出局域网，能否加入由代理端自身的配置决定";
+
+const PUB_TIP = "发布到论坛、服务器列表、QQ 大群，或在 B 站、抖音宣传招人的服务器需开启；樱花穿透规定此类服务器仅限使用公开游戏节点，违规使用将被封号。仅熟人联机无需开启";
+
+const OF_REGIONS = [
+  { id: 1, title: "中国大陆", sub: "均需实名" },
+  { id: 2, title: "中国香港 / 中国台湾 / 中国澳门", sub: "免备建站" },
+  { id: 3, title: "海外", sub: "不建议中国大陆使用" },
+];
+
+const normVia = v => (v === "sakura" ? "natfrp" : v === "openfrp" || v === "natfrp" ? v : "lan");
+
+function isSafeOpenFrpAuthURL(raw) {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:") return false;
+    const host = u.hostname.toLowerCase();
+    return host === "openfrp.net" || host.endsWith(".openfrp.net") || host === "naids.com" || host.endsWith(".naids.com");
+  } catch {
+    return false;
+  }
+}
+
+function remotePortOk(s) {
+  const t = String(s ?? "").trim();
+  if (!t) return true;
+  if (!/^\d+$/.test(t)) return false;
+  const n = Number(t);
+  return n >= 1 && n <= 65535;
+}
+
+function isNatFrpPublicGame(node) {
+  if (!node) return false;
+  if (typeof node.publicGame === "boolean") return node.publicGame;
+  if (typeof node.flag === "number" && (node.flag & 2048) !== 0) return true;
+  return String(node.name || "").includes("多线");
+}
+
+function fmtOpenFrpBW(node) {
+  const bw = Number(node.bandwidth) || 0;
+  if (!bw) return "";
+  const base = bw >= 1000 && bw % 1000 === 0 ? `${bw / 1000} Gbps` : `${bw} Mbps`;
+  const mul = Number(node.bandwidthMul);
+  if (mul && mul !== 1) return `${base} × ${mul}`;
+  return base;
+}
+
+function nodeBlockWhy(prov, node, publicGameOn) {
+  const blk = node.block || "";
+  if (blk === "offline") return ["off", "离线"];
+  if (blk === "full") return ["full", "节点已满载，暂无法创建隧道"];
+  if (blk === "tier") {
+    const tierName = node.tier ? String(node.tier).toUpperCase() : "";
+    return ["perm", tierName ? `仅限 ${tierName} 用户使用` : "当前用户组不能使用这个节点"];
+  }
+  if (blk === "realname") return ["perm", "需先完成 OpenFrp 实名认证"];
+  if (blk === "vip") return ["perm", "VIP 等级不足"];
+  if (prov === "natfrp" && publicGameOn && !isNatFrpPublicGame(node)) {
+    return ["pub", "公开招人模式仅限使用公开游戏节点"];
+  }
+  return null;
+}
+
+function formatVlanTip(name) {
+  const lead = /^[A-Za-z0-9]/.test(name || "") ? " " : "";
+  const tail = /[A-Za-z0-9]$/.test(name || "") ? " " : "";
+  return `已加入同一${lead}${name}${tail}网络的玩家可使用此地址连接`;
+}
+
+/**
+ * 创建联机方式与穿透节点面板。
+ * opts: {
+ *   ctx?, mode?: "pick"|"manage", port?: number, proxy?: boolean, local?: boolean,
+ *   lanIps?: string[], vlans?: Array<{name,ip}>, frps?: {addr,port,tokenSet}|null,
+ *   lanBroadcast?: boolean, lanBroadcastHold?: string,
+ *   via?: "lan"|"openfrp"|"natfrp", frpsOn?: boolean, remotePort?: string,
+ *   currentNodeId?: number, swapMode?: boolean,
+ *   renderBound?: (prov, state) => Node|null,
+ *   onToggleLanBroadcast?: (on) => void|Promise<void>,
+ *   onSaveFrps?: ({frpsOn, remotePort}) => void|Promise<void>,
+ *   onOpenSettings?: () => void,
+ *   onChange?: (val) => void,
+ * }
+ */
+export function createNetPanel(opts = {}) {
+  const api = opts.ctx?.api || rawApi;
+  const mode = opts.mode === "manage" ? "manage" : "pick";
+  let destroyed = false;
+
+  const st = {
+    via: normVia(opts.via || "lan"),
+    proxy: !!opts.proxy,
+    port: Number(opts.port) || 25565,
+    local: opts.local !== false,
+    lanIps: Array.isArray(opts.lanIps) ? opts.lanIps.slice() : [],
+    vlans: Array.isArray(opts.vlans) ? opts.vlans.slice() : [],
+    frps: opts.frps && opts.frps.addr ? { addr: opts.frps.addr, port: Number(opts.frps.port) || 7000, tokenSet: !!opts.frps.tokenSet } : null,
+    lanBroadcast: opts.lanBroadcast !== false,
+    lanBroadcastHold: opts.lanBroadcastHold || "",
+    frpsOn: !!opts.frpsOn,
+    remotePort: String(opts.remotePort ?? ""),
+    remoteBad: false,
+    accounts: { openfrp: { state: "none" }, natfrp: { state: "none" } },
+    links: { openfrp: {}, natfrp: {} },
+    accountsLoaded: false,
+    overviews: { openfrp: null, natfrp: null },
+    nodes: { openfrp: null, natfrp: null },
+    tunnels: { openfrp: null, natfrp: null },
+    loading: { openfrp: false, natfrp: false },
+    err: { openfrp: null, natfrp: null },
+    tab: { openfrp: "new", natfrp: "new" },
+    filter: { openfrp: "all", natfrp: "all" },
+    q: { openfrp: "", natfrp: "" },
+    show: { full: false, off: false, perm: false },
+    publicGame: false,
+    selectedNode: { openfrp: null, natfrp: null },
+    selectedTunnel: { openfrp: "", natfrp: "" },
+    keyInput: "",
+    rememberKey: true,
+    connectingKey: false,
+    authBusy: false,
+    authErr: { openfrp: "", natfrp: "" },
+    swapMode: !!opts.swapMode,
+    currentNodeId: opts.currentNodeId || 0,
+  };
+
+  let authPollTimer = 0;
+  let netPollTimer = 0;
+  let searchTimer = 0;
+  let activeScrolls = [];
+  let activeSliders = [];
+  let activeSegs = [];
+  let detailRefs = {};
+
+  function clearDetailHelpers() {
+    for (const sc of activeScrolls) sc.destroy();
+    activeScrolls = [];
+    for (const sl of activeSliders) sl.destroy();
+    activeSliders = [];
+    for (const sg of activeSegs) sg.destroy();
+    activeSegs = [];
+    detailRefs = {};
+  }
+
+  function effectiveVia() {
+    return st.proxy && mode === "pick" ? "lan" : st.via;
+  }
+
+  function emitChange() {
+    if (typeof opts.onChange === "function") opts.onChange(getValue());
+  }
+
+  function stopAuthPoll() {
+    if (authPollTimer) {
+      clearTimeout(authPollTimer);
+      authPollTimer = 0;
+    }
+  }
+
+  function scheduleAuthPoll() {
+    stopAuthPoll();
+    if (destroyed || st.accounts.openfrp?.state !== "pending") return;
+    authPollTimer = setTimeout(async () => {
+      authPollTimer = 0;
+      if (destroyed) return;
+      try {
+        const res = await api.get("/api/accounts");
+        if (destroyed) return;
+        applyAccounts(res);
+        if (st.accounts.openfrp?.state === "pending") {
+          scheduleAuthPoll();
+        } else {
+          paintViaMeta();
+          if (effectiveVia() === "openfrp") {
+            if (st.accounts.openfrp?.state === "connected") {
+              await loadPlatformData("openfrp", false);
+            } else {
+              renderDetail(0, "y");
+            }
+          }
+        }
+      } catch (e) {
+        if (!isLeft(e) && !destroyed) scheduleAuthPoll();
+      }
+    }, 1000);
+  }
+
+  function applyAccounts(res) {
+    if (!res) return;
+    st.accountsLoaded = true;
+    st.accounts.openfrp = res.openfrp || { state: "none" };
+    st.accounts.natfrp = res.natfrp || { state: "none" };
+    st.links = res.links || { openfrp: {}, natfrp: {} };
+    if (st.accounts.openfrp.state === "pending") scheduleAuthPoll();
+    else stopAuthPoll();
+  }
+
+  // ---- 顶部三张联机方式卡 ----
+  const viaBtns = {};
+  const viaMetaEls = {};
+  const viasEl = h("div", { class: "np-vias", role: "tablist", "aria-label": "联机方式" });
+  VIAS.forEach((_, idx) => {
+    viasEl.appendChild(h("i", { class: `np-vslot np-vslot-${idx + 1}`, "aria-hidden": "true" }));
+  });
+  const vhlEl = h("i", { class: "np-vhl", "aria-hidden": "true" });
+  viasEl.appendChild(vhlEl);
+
+  VIAS.forEach(([key, label], idx) => {
+    const metaEl = h("div", { class: "np-vcard-meta" });
+    const btn = h("button", {
+      type: "button",
+      role: "tab",
+      class: `np-vcard np-vcard-${idx + 1}`,
+      "data-via": key,
+    },
+      h("div", { class: "np-vcard-name", text: label }),
+      metaEl,
+    );
+    btn.addEventListener("click", () => {
+      if (btn.classList.contains("is-off")) return;
+      pickVia(key);
+    });
+    viaBtns[key] = btn;
+    viaMetaEls[key] = metaEl;
+    viasEl.appendChild(btn);
+  });
+
+  const viaSlider = createSlider(viasEl, { indicator: vhlEl, itemSelector: ".np-vcard.is-on", axis: "x" });
+  const vdetEl = h("div", { class: "np-vdet" });
+  const rootEl = h("div", { class: "np-root" }, viasEl, vdetEl);
+
+  function paintViaMeta() {
+    const cur = effectiveVia();
+    const lockProxy = st.proxy && mode === "pick";
+    for (const [key] of VIAS) {
+      const btn = viaBtns[key];
+      const meta = viaMetaEls[key];
+      const off = lockProxy && key !== "lan";
+      btn.classList.toggle("is-on", cur === key);
+      btn.classList.toggle("is-off", off);
+      btn.setAttribute("aria-selected", String(cur === key));
+      setTip(btn, off ? PROXY_VIA_TIP : VIA_TIP[key]);
+
+      if (key === "lan") {
+        meta.textContent = "同一 Wi-Fi / 连接自有服务端";
+      } else if (off) {
+        meta.textContent = "首次启动后开启";
+      } else {
+        const acct = st.accounts[key] || { state: "none" };
+        const ov = st.overviews[key];
+        if (acct.state === "connected") {
+          const info = ov ? [ov.name, ov.group].filter(Boolean).join(" · ") : "已连接";
+          meta.replaceChildren(h("i", { class: "np-dot is-ok" }), info);
+        } else if (acct.state === "pending") {
+          meta.replaceChildren(h("i", { class: "np-dot is-warn" }), "等待授权…");
+        } else if (acct.state === "unreadable") {
+          meta.replaceChildren(h("i", { class: "np-dot is-warn" }), "凭据需重连");
+        } else {
+          meta.replaceChildren(h("i", { class: "np-dot" }), "未连接");
+        }
+      }
+    }
+    viaSlider.place(false);
+  }
+
+  function pickVia(key) {
+    const k = normVia(key);
+    if (st.via === k) return;
+    const order = VIAS.map(x => x[0]);
+    const dir = order.indexOf(k) > order.indexOf(st.via) ? 1 : -1;
+    st.via = k;
+    for (const [vk] of VIAS) {
+      viaBtns[vk].classList.toggle("is-on", vk === k);
+      viaBtns[vk].setAttribute("aria-selected", String(vk === k));
+    }
+    viaSlider.place(true);
+    emitChange();
+    if (k !== "lan" && st.local && st.accounts[k]?.state === "connected" && !st.nodes[k] && !st.loading[k]) {
+      renderDetail(dir, "x");
+      loadPlatformData(k, false);
+    } else {
+      renderDetail(dir, "x");
+    }
+  }
+
+  // ---- 局域网 / 自建 frps 视图 ----
+  function primaryLanIP() {
+    return st.lanIps[0] || "127.0.0.1";
+  }
+
+  function buildVlanRowNodes() {
+    const portUnknown = st.proxy && mode === "pick";
+    return st.vlans.map(v => {
+      const addr = portUnknown ? `${v.ip}:` : `${v.ip}:${st.port}`;
+      const row = h("div", { class: "np-netrow" },
+        h("span", { class: "np-netrow-name", text: v.name }),
+        h("span", { class: "np-netrow-addr", text: addr }),
+        portUnknown ? null : createCopyButton({ text: addr, label: "复制", tip: "复制" }),
+      );
+      setTip(row, formatVlanTip(v.name));
+      return row;
+    });
+  }
+
+  function buildFrpsAddrNodes() {
+    const host = st.frps ? st.frps.addr : "";
+    const portUnknown = st.proxy && mode === "pick";
+    const rPort = st.remotePort.trim() || (portUnknown ? "" : String(st.port));
+    const full = host && rPort ? `${host}:${rPort}` : "";
+    const copyBtn = createCopyButton({ text: full, label: "复制", tip: "复制" });
+    copyBtn.disabled = !full;
+    if (host) {
+      const sp = h("span", { class: "np-bigaddr-mono", text: `${host}:${rPort}` });
+      setTip(sp, full);
+      return [sp, copyBtn];
+    }
+    return [
+      h("span", { class: "np-bigaddr-ph", text: "frps 地址" }),
+      h("span", { class: "np-bigaddr-mono", text: `:${rPort}` }),
+      copyBtn,
+    ];
+  }
+
+  function buildLanSplit() {
+    const portUnknown = st.proxy && mode === "pick";
+    const lanIp = primaryLanIP();
+    const lanAddrText = portUnknown ? `${lanIp}:` : `${lanIp}:${st.port}`;
+
+    const lanHold = st.lanBroadcastHold;
+    const lanSw = createSwitch({
+      label: "在局域网列表中显示",
+      checked: lanHold ? false : st.lanBroadcast,
+      disabled: !!lanHold,
+      reason: lanHold || "",
+      tip: lanHold || (st.proxy ? LAN_LIST_TIP_PROXY : LAN_LIST_TIP),
+      onChange: async on => {
+        st.lanBroadcast = on;
+        emitChange();
+        if (typeof opts.onToggleLanBroadcast === "function") {
+          try {
+            await opts.onToggleLanBroadcast(on);
+          } catch (e) {
+            if (!isLeft(e)) {
+              st.lanBroadcast = !on;
+              lanSw.setChecked(!on, { silent: true });
+            }
+          }
+        }
+      },
+    });
+
+    const lanHead = h("div", { class: "np-lh" },
+      h("span", { html: icon("wifi") }),
+      h("span", { class: "np-lh-title", text: "局域网" }),
+      h("span", { class: "np-lh-right" }, lanSw.el),
+    );
+
+    const lanAddrLabel = h("span", { class: "np-lb", text: "局域网联机地址" });
+    setTip(lanAddrLabel, "同一局域网内的玩家在多人游戏中添加服务器时使用此地址");
+
+    const lanBigAddr = h("div", { class: "np-bigaddr" },
+      h("span", { class: "np-bigaddr-mono", text: lanAddrText }),
+      portUnknown
+        ? (() => {
+          const u = h("span", { class: "np-bigaddr-unk", text: "端口启动后才知道" });
+          setTip(u, "代理端监听端口写入自身配置文件，将于首次启动时生成");
+          return u;
+        })()
+        : createCopyButton({ text: lanAddrText, label: "复制", tip: "复制" }),
+    );
+
+    const vLabel = h("span", { class: "np-lb", text: "虚拟局域网" });
+    setTip(vLabel, "所有玩家运行同一款虚拟局域网工具（如 Radmin VPN、ZeroTier）并加入同一网络后，可输入对应地址联机；MineDeck 仅读取本机网卡地址，不负责安装或组网");
+
+    const vRefreshBtn = h("button", {
+      type: "button",
+      class: "k-btn-ico",
+      "aria-label": "重新检测",
+      html: icon("refresh"),
+    });
+    setTip(vRefreshBtn, "重新检测");
+
+    const vRowsEl = h("div", { class: "np-vrows" }, ...buildVlanRowNodes());
+    const vWrap = h("div", { class: "np-vwrap" }, vRowsEl);
+    const vScroll = attachVScroll(vWrap);
+    activeScrolls.push(vScroll);
+
+    const vNoneEl = h("div", { class: "np-vnone" + (st.vlans.length ? " is-gone" : "") },
+      h("span", { html: icon("info") }),
+      h("span", { text: "未检测到虚拟局域网，启动 Radmin、ZeroTier 等组网工具后将自动识别" }),
+    );
+
+    vRefreshBtn.addEventListener("click", async () => {
+      if (vRefreshBtn.classList.contains("is-busy")) return;
+      vRefreshBtn.classList.add("is-busy");
+      vRefreshBtn.querySelector(".ico")?.classList.add("np-spin");
+      try {
+        await fetchInterfaces(true);
+      } finally {
+        if (!destroyed) {
+          vRefreshBtn.classList.remove("is-busy");
+          vRefreshBtn.querySelector(".ico")?.classList.remove("np-spin");
+        }
+      }
+    });
+
+    const lanPane = h("div", { class: "np-lanp" },
+      lanHead,
+      h("div", { class: "np-lbody" },
+        lanAddrLabel,
+        lanBigAddr,
+        h("div", { class: "np-vlan" },
+          h("div", { class: "np-vlh" }, vLabel, vRefreshBtn),
+          vWrap,
+        ),
+        vNoneEl,
+      ),
+    );
+
+    // 右侧：自建 frps
+    const frpsDisabledWhy = portUnknown ? FRPS_PROXY_TIP : !st.frps ? FRPS_NONE_TIP : "";
+    const frpsActive = st.frpsOn && !frpsDisabledWhy;
+
+    const frpsSw = createSwitch({
+      label: "自建 frps",
+      checked: frpsActive,
+      disabled: !!frpsDisabledWhy,
+      reason: frpsDisabledWhy,
+      tip: frpsDisabledWhy || "由 MineDeck 启动 frpc 连接自有 frps，实现公网联机",
+      onChange: on => {
+        st.frpsOn = on;
+        updateFrpsState();
+        emitChange();
+      },
+    });
+
+    const frpsAddrLabel = h("span", { class: "np-lb", text: "公网联机地址" });
+    setTip(frpsAddrLabel, "公网玩家连接时使用此地址，由 frps 地址与公网端口组成（公网端口留空时默认与本地端口一致）");
+
+    const frpsBigAddr = h("div", { class: "np-bigaddr" }, ...buildFrpsAddrNodes());
+
+    const remoteInp = h("input", {
+      type: "text",
+      class: "np-inp" + (st.remoteBad ? " is-bad" : ""),
+      placeholder: "公网端口",
+      value: st.remotePort,
+      inputmode: "numeric",
+      autocomplete: "off",
+      spellcheck: "false",
+      tabindex: frpsActive ? "0" : "-1",
+      "aria-label": "公网端口",
+    });
+    setTip(remoteInp, `公网联机使用的端口，留空时默认与本地端口一致（${st.port}）`);
+
+    const fmsgEl = h("span", { class: "np-fmsg", text: st.remoteBad ? FRPS_BAD_MSG : "" });
+
+    remoteInp.addEventListener("input", () => {
+      st.remotePort = remoteInp.value;
+      if (st.remoteBad && remotePortOk(st.remotePort)) {
+        st.remoteBad = false;
+        remoteInp.classList.remove("is-bad");
+        fmsgEl.textContent = "";
+      }
+      frpsBigAddr.replaceChildren(...buildFrpsAddrNodes());
+      emitChange();
+    });
+
+    const srvFooter = st.frps
+      ? (() => {
+        const el = h("div", { class: "np-fsrv" },
+          h("span", {}, "frps 服务端：", h("span", { class: "mono", text: `${st.frps.addr}:${st.frps.port}` })),
+        );
+        setTip(el, "在「设置 → 内网穿透」中修改");
+        return el;
+      })()
+      : h("div", { class: "np-fsrv" },
+        h("span", { html: icon("info") }),
+        h("span", { text: "尚未配置自建 frps" }),
+        mode === "manage" && typeof opts.onOpenSettings === "function"
+          ? (() => {
+            const link = h("button", { type: "button", class: "k-link", text: "前往设置" });
+            link.addEventListener("click", () => opts.onOpenSettings());
+            return link;
+          })()
+          : null,
+      );
+
+    let frpsFootEl = null;
+    if (mode === "manage" && typeof opts.onSaveFrps === "function") {
+      const saveBtn = h("button", { type: "button", class: "k-btn k-btn-pri", text: "保存" });
+      saveBtn.addEventListener("click", () => {
+        if (!remotePortOk(st.remotePort)) {
+          st.remoteBad = true;
+          remoteInp.classList.add("is-bad");
+          fmsgEl.textContent = FRPS_BAD_MSG;
+          shake(remoteInp);
+          remoteInp.focus();
+          return;
+        }
+        opts.onSaveFrps({ frpsOn: st.frpsOn, remotePort: st.remotePort.trim() });
+      });
+      frpsFootEl = h("div", { class: "np-frps-foot" }, saveBtn);
+    }
+
+    const frpsPane = h("div", {
+      class: "np-lanp np-frpp" + (frpsActive ? " is-on" : "") + (frpsDisabledWhy ? " is-off" : ""),
+    },
+      h("div", { class: "np-lh" }, frpsSw.el),
+      h("div", { class: "np-lbody" },
+        frpsAddrLabel,
+        frpsBigAddr,
+        h("div", { class: "np-frps-sec" }, remoteInp, fmsgEl),
+        srvFooter,
+        frpsFootEl,
+      ),
+    );
+    setTip(frpsPane, frpsDisabledWhy || (frpsActive ? "" : FRPS_OFF_TIP));
+
+    frpsPane.addEventListener("click", e => {
+      if (frpsDisabledWhy || st.frpsOn) return;
+      if (e.target.closest(".k-sw") || e.target.closest("button") || e.target.closest("input")) return;
+      st.frpsOn = true;
+      frpsSw.setChecked(true, { silent: true });
+      updateFrpsState();
+      emitChange();
+    });
+
+    function updateFrpsState() {
+      const active = st.frpsOn && !frpsDisabledWhy;
+      frpsPane.classList.toggle("is-on", active);
+      setTip(frpsPane, frpsDisabledWhy || (active ? "" : FRPS_OFF_TIP));
+      remoteInp.tabIndex = active ? 0 : -1;
+      if (!active) {
+        st.remoteBad = false;
+        remoteInp.classList.remove("is-bad");
+        fmsgEl.textContent = "";
+      }
+    }
+
+    detailRefs = { vRowsEl, vNoneEl, vScroll, remoteInp, fmsgEl, lanSw, frpsBigAddr };
+    return h("div", { class: "np-lan-split" }, lanPane, frpsPane);
+  }
+
+  // ---- 平台未连接视图 ----
+  function buildLanReadOnlyView() {
+    return h("div", { class: "np-nph", text: "仅支持在运行 MineDeck 的本机连接穿透账号与选择节点" });
+  }
+
+  function buildOpenFrpConnectView() {
+    const acct = st.accounts.openfrp || { state: "none" };
+    const isPending = acct.state === "pending";
+    const errText = st.authErr.openfrp || (acct.state !== "pending" ? acct.lastError || "" : "");
+
+    const authBtn = h("button", {
+      type: "button",
+      class: "np-kbtn",
+      disabled: st.authBusy || isPending,
+    },
+      isPending || st.authBusy ? h("span", { html: icon("spinner", "np-spin") }) : null,
+      isPending ? "正在等待浏览器完成授权…" : st.authBusy ? "正在发起授权…" : "前往 OpenFrp 授权连接",
+    );
+
+    const cancelBtn = isPending
+      ? h("button", { type: "button", class: "k-btn", text: "取消授权" })
+      : null;
+
+    authBtn.addEventListener("click", async () => {
+      if (st.authBusy || isPending) return;
+      st.authBusy = true;
+      st.authErr.openfrp = "";
+      renderDetail(0, "y");
+      try {
+        const res = await api.post("/api/accounts/openfrp/authorize", {});
+        if (destroyed) return;
+        st.authBusy = false;
+        const url = res?.authorizationUrl || "";
+        if (!isSafeOpenFrpAuthURL(url)) {
+          st.authErr.openfrp = "授权地址校验失败，请重试";
+          renderDetail(0, "y");
+          return;
+        }
+        openURL(url);
+        st.accounts.openfrp = { state: "pending", pendingUntil: res?.expiresAt || "" };
+        paintViaMeta();
+        renderDetail(0, "y");
+        scheduleAuthPoll();
+      } catch (e) {
+        if (isLeft(e) || destroyed) return;
+        st.authBusy = false;
+        st.authErr.openfrp = e.hint || e.message || "发起 OpenFrp 授权失败";
+        renderDetail(0, "y");
+      }
+    });
+
+    if (cancelBtn) {
+      cancelBtn.addEventListener("click", async () => {
+        try {
+          const res = await api.post("/api/accounts/openfrp/authorize/cancel", {});
+          if (destroyed) return;
+          stopAuthPoll();
+          st.accounts.openfrp = res || { state: "none" };
+          paintViaMeta();
+          renderDetail(0, "y");
+        } catch (e) {
+          if (isLeft(e) || destroyed) return;
+          st.authErr.openfrp = e.hint || e.message || "取消授权失败";
+          renderDetail(0, "y");
+        }
+      });
+    }
+
+    const box = h("div", { class: "np-keyb" },
+      h("span", { class: "np-lb", text: "OpenFrp 账号授权" }),
+      h("div", { class: "np-auth-row" }, authBtn, cancelBtn),
+      errText ? h("div", { class: "np-auth-err" }, h("span", { html: icon("warn") }), h("span", { text: errText })) : null,
+    );
+    const ph = h("div", { class: "np-nph", text: isPending ? "请在打开的浏览器页面中完成授权，授权完成后将自动加载节点" : "请先连接 OpenFrp 账号，以加载并选择可用节点" });
+    detailRefs = { authBtn };
+    return h("div", { class: "np-auth-wrap" }, box, ph);
+  }
+
+  function buildNatFrpKeyView() {
+    const acct = st.accounts.natfrp || { state: "none" };
+    const errText = st.authErr.natfrp || acct.lastError || "";
+
+    const getKeyLink = h("button", { type: "button", class: "k-link", text: "去官网复制" });
+    setTip(getKeyLink, "在浏览器中打开樱花穿透官网的用户信息页，复制「访问密钥」");
+    getKeyLink.addEventListener("click", () => {
+      openURL(st.links?.natfrp?.getKey || "https://www.natfrp.com/user/profile");
+    });
+
+    const keyInp = h("input", {
+      type: "password",
+      class: "np-inp",
+      placeholder: "粘贴访问密钥",
+      value: st.keyInput,
+      autocomplete: "off",
+      spellcheck: "false",
+      "aria-label": "樱花访问密钥",
+    });
+
+    const connectBtn = h("button", {
+      type: "button",
+      class: "np-kbtn",
+      disabled: st.connectingKey,
+    },
+      st.connectingKey ? h("span", { html: icon("spinner", "np-spin") }) : null,
+      st.connectingKey ? "连接中" : "连接",
+    );
+
+    const errEl = h("div", { class: "np-auth-err" });
+    function paintErr(msg) {
+      if (msg) {
+        errEl.replaceChildren(h("span", { html: icon("warn") }), h("span", { text: msg }));
+      } else {
+        errEl.replaceChildren();
+      }
+    }
+    paintErr(errText);
+
+    function syncConnectHold() {
+      if (st.connectingKey) return;
+      const empty = !st.keyInput.trim();
+      setHold(connectBtn, empty ? KEY_NEED_TIP : "", { target: keyInp, passive: true });
+    }
+    syncConnectHold();
+
+    keyInp.addEventListener("input", () => {
+      st.keyInput = keyInp.value;
+      keyInp.classList.remove("is-bad");
+      if (st.authErr.natfrp) {
+        st.authErr.natfrp = "";
+        paintErr("");
+      }
+      syncConnectHold();
+    });
+
+    async function doConnect() {
+      if (st.connectingKey) return;
+      const key = st.keyInput.trim();
+      if (!key) {
+        keyInp.classList.add("is-bad");
+        shake(keyInp);
+        keyInp.focus();
+        return;
+      }
+      st.connectingKey = true;
+      st.authErr.natfrp = "";
+      renderDetail(0, "y");
+      try {
+        const res = await api.put("/api/accounts/natfrp/key", {
+          accessKey: key,
+          remember: st.rememberKey,
+        });
+        if (destroyed) return;
+        st.connectingKey = false;
+        st.keyInput = "";
+        st.accounts.natfrp = res || { state: "connected", session: !st.rememberKey };
+        paintViaMeta();
+        renderDetail(0, "y");
+        await loadPlatformData("natfrp", false);
+      } catch (e) {
+        if (isLeft(e) || destroyed) return;
+        st.connectingKey = false;
+        st.authErr.natfrp = e.hint || e.message || "连接樱花穿透失败";
+        renderDetail(0, "y");
+      }
+    }
+
+    connectBtn.addEventListener("click", doConnect);
+    keyInp.addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        doConnect();
+      }
+    });
+
+    const saveSw = createSwitch({
+      label: "记住密钥",
+      checked: st.rememberKey,
+      tip: "使用 Windows 加密保存在本机，后续配置其他服务器时无需重复粘贴；可在「设置 → 内网穿透」中更换或删除。\n若关闭此项，当前隧道仍可正常使用（凭据随隧道单独保存），下次新建时需重新输入。",
+      onChange: on => { st.rememberKey = on; },
+    });
+
+    const box = h("div", { class: "np-keyb" },
+      h("div", { class: "np-keyb-head" }, h("span", { class: "np-lb", text: "樱花访问密钥" }), getKeyLink),
+      h("div", { class: "np-keyrow" }, keyInp, connectBtn),
+      saveSw.el,
+      errEl,
+    );
+    const ph = h("div", { class: "np-nph", text: "请先连接账号，以加载并选择可用节点" });
+    detailRefs = { keyInp, connectBtn };
+    return h("div", { class: "np-auth-wrap" }, box, ph);
+  }
+
+  // ---- 节点卡片与已有隧道列表 ----
+  function nodeShown(prov, node) {
+    const f = st.filter[prov] || "all";
+    if (f === "udp" && !node.udp) return false;
+    if (f === "pub" && !isNatFrpPublicGame(node)) return false;
+    const why = nodeBlockWhy(prov, node, prov === "natfrp" && st.publicGame);
+    if (why && why[0] !== "pub" && !st.show[why[0]]) return false;
+    const q = (st.q[prov] || "").trim().toLowerCase();
+    if (!q) return true;
+    const hay = `#${node.id} ${node.name || ""} ${node.comments || node.description || ""}`.toLowerCase();
+    return hay.includes(q);
+  }
+
+  function buildNodeCard(prov, node) {
+    const why = nodeBlockWhy(prov, node, prov === "natfrp" && st.publicGame);
+    const isCurrent = st.swapMode && st.currentNodeId && Number(node.id) === Number(st.currentNodeId);
+    const on = !why && !isCurrent && Number(st.selectedNode[prov]) === Number(node.id);
+    const desc = node.comments || node.description || "";
+    const tip = isCurrent
+      ? "当前隧道正在使用此节点"
+      : why
+        ? why[1]
+        : `${prov === "openfrp" ? `#${node.id} ` : ""}${node.name}${desc ? "\n" + desc : ""}`;
+
+    const card = h("button", {
+      type: "button",
+      class: "np-nd" + (on ? " is-on" : "") + (why || isCurrent ? " is-off" : ""),
+      "data-node": String(node.id),
+    });
+    setTip(card, tip);
+
+    const statusTag = node.block === "offline"
+      ? h("span", { class: "np-tag np-tag-bad", text: "离线" })
+      : node.block === "full"
+        ? h("span", { class: "np-tag np-tag-plain", text: "满载" })
+        : isCurrent
+          ? h("span", { class: "np-tag np-tag-plain", text: "当前" })
+          : null;
+
+    if (prov === "openfrp") {
+      const tier = String(node.tier || "").toLowerCase();
+      const tierTag = tier === "svip"
+        ? h("span", { class: "np-tag np-tag-svip", text: "SVIP" })
+        : tier === "vip"
+          ? h("span", { class: "np-tag np-tag-vip", text: "VIP" })
+          : null;
+      const bw = fmtOpenFrpBW(node);
+      const extTag = node.extAddress ? h("span", { class: "np-tag np-tag-warn", text: "扩展地址" }) : null;
+      if (extTag) setTip(extTag, "主地址受限时，需使用扩展地址连接");
+      card.append(
+        h("div", { class: "np-nd-r1" },
+          tierTag,
+          h("span", { class: "np-nd-name" }, h("span", { class: "np-nd-id", text: `#${node.id}` }), node.name || ""),
+          statusTag,
+        ),
+        h("div", { class: "np-nd-desc is-one", text: desc || "\u00A0" }),
+        h("div", { class: "np-nd-r3" },
+          bw ? h("span", { class: "np-tag np-tag-good", text: bw }) : null,
+          node.udp ? h("span", { class: "np-tag np-tag-plain", text: "UDP" }) : null,
+          node.https ? h("span", { class: "np-tag np-tag-plain", text: "HTTPS" }) : null,
+          node.needRealname && Number(node.region) !== 1 ? h("span", { class: "np-tag np-tag-warn", text: "实名" }) : null,
+          extTag,
+        ),
+      );
+    } else {
+      const pub = isNatFrpPublicGame(node);
+      card.append(
+        h("div", { class: "np-nd-r1" },
+          h("span", { class: "np-nd-name", text: node.name || `#${node.id}` }),
+          pub ? h("span", { class: "np-tag np-tag-pub", text: "公开游戏" }) : null,
+          node.udp === false ? h("span", { class: "np-tag np-tag-bad", text: "无 UDP" }) : null,
+          node.beta ? h("span", { class: "np-tag np-tag-warn", text: "BETA" }) : null,
+          statusTag,
+        ),
+        h("div", { class: "np-nd-desc", text: desc || "通用穿透节点" }),
+      );
+    }
+
+    card.addEventListener("click", () => {
+      if (why || isCurrent) return;
+      st.selectedNode[prov] = Number(st.selectedNode[prov]) === Number(node.id) ? null : Number(node.id);
+      if (detailRefs.listEl) {
+        detailRefs.listEl.querySelectorAll(".np-nd").forEach(el => {
+          el.classList.toggle("is-on", Number(el.dataset.node) === Number(st.selectedNode[prov]));
+        });
+      }
+      if (detailRefs.msgEl) detailRefs.msgEl.classList.remove("is-show");
+      emitChange();
+    });
+    return card;
+  }
+
+  function buildNodeGroups(prov) {
+    const list = st.nodes[prov] || [];
+    const groups = prov === "openfrp"
+      ? OF_REGIONS.map(r => ({
+        title: r.title,
+        sub: r.sub,
+        all: list.filter(n => (r.id === 1 ? Number(n.region) === 1 : r.id === 2 ? Number(n.region) === 2 : Number(n.region) !== 1 && Number(n.region) !== 2)),
+      }))
+      : (() => {
+        const hasVip = list.some(n => Number(n.vip) > 0);
+        const specs = [
+          { title: "普通节点（内地）", match: n => !(Number(n.vip) > 0) && !!n.inland },
+          { title: "普通节点（其他）", match: n => !(Number(n.vip) > 0) && !n.inland },
+        ];
+        if (hasVip) {
+          specs.push(
+            { title: "VIP 节点（内地）", match: n => Number(n.vip) > 0 && !!n.inland },
+            { title: "VIP 节点（其他）", match: n => Number(n.vip) > 0 && !n.inland },
+          );
+        }
+        return specs.map(s => ({ title: s.title, sub: "", all: list.filter(s.match) }));
+      })();
+
+    const frag = document.createDocumentFragment();
+    let totalShown = 0;
+    for (const g of groups) {
+      const shown = g.all.filter(n => nodeShown(prov, n));
+      if (!shown.length) continue;
+      totalShown += shown.length;
+      const availCnt = g.all.filter(n => !nodeBlockWhy(prov, n, prov === "natfrp" && st.publicGame)).length;
+      frag.appendChild(h("div", { class: "np-ngrp" },
+        h("div", { class: "np-ngh" },
+          h("h4", { text: g.title }),
+          g.sub ? h("span", { class: "np-ngh-sub", text: g.sub }) : null,
+          h("span", { class: "np-ngh-cnt", text: `${availCnt} 个可用` }),
+        ),
+        h("div", { class: "np-ncards" }, ...shown.map(n => buildNodeCard(prov, n))),
+      ));
+    }
+    if (!totalShown) {
+      frag.appendChild(h("div", { class: "np-empty", text: "没有匹配的节点" }));
+    }
+    return frag;
+  }
+
+  function buildTunnelRows(prov) {
+    const raw = st.tunnels[prov] || [];
+    const q = (st.q[prov] || "").trim().toLowerCase();
+    const list = raw.filter(t => !q || `${t.name || ""} ${t.nodeName || ""} ${t.proxyId || ""}`.toLowerCase().includes(q));
+    const frag = document.createDocumentFragment();
+    if (!list.length) {
+      frag.appendChild(h("div", { class: "np-empty", text: "平台上没有匹配的隧道" }));
+      return frag;
+    }
+    for (const t of list) {
+      const proto = String(t.type || "").toLowerCase();
+      let bad = "";
+      if (t.banned) bad = `这条隧道已被平台封禁：${t.banned}`;
+      else if (proto !== "tcp") bad = "此为 UDP 隧道（通常用于语音），游戏联机需使用 TCP 隧道；语音隧道可在创建服务器后于「联机」页添加";
+      else if (t.imported) bad = "此隧道已导入 MineDeck，请勿重复绑定";
+      else if (Number(t.localPort) !== Number(st.port)) bad = `本地端口为 ${t.localPort}，与当前服务器端口 ${st.port} 不一致；请先在平台将本地端口改为 ${st.port}`;
+
+      const on = !bad && String(st.selectedTunnel[prov]) === String(t.proxyId);
+      const row = h("button", {
+        type: "button",
+        class: "np-trow" + (on ? " is-on" : "") + (bad ? " is-off" : ""),
+        "data-proxy": String(t.proxyId),
+      },
+        h("span", { class: "np-trow-name", text: t.name || `#${t.proxyId}` }),
+        h("span", { class: "np-tag np-tag-plain", text: proto.toUpperCase() || "TCP" }),
+        h("span", { class: "np-trow-sp" }),
+        h("span", { class: "np-trow-meta", text: `${t.nodeName || `节点 #${t.nodeId || ""}`} · 本地端口 ${t.localPort}` }),
+      );
+      setTip(row, bad || "使用此隧道");
+      row.addEventListener("click", () => {
+        if (bad) return;
+        st.selectedTunnel[prov] = String(st.selectedTunnel[prov]) === String(t.proxyId) ? "" : String(t.proxyId);
+        if (detailRefs.listEl) {
+          detailRefs.listEl.querySelectorAll(".np-trow").forEach(el => {
+            el.classList.toggle("is-on", el.dataset.proxy === String(st.selectedTunnel[prov]));
+          });
+        }
+        if (detailRefs.msgEl) detailRefs.msgEl.classList.remove("is-show");
+        emitChange();
+      });
+      frag.appendChild(row);
+    }
+    return frag;
+  }
+
+  function renderListContents(prov, dir = 0) {
+    const listEl = detailRefs.listEl;
+    if (!listEl) return;
+    const renderFn = el => {
+      if (st.loading[prov] && !st.nodes[prov]) {
+        el.replaceChildren(skeletonRows({ count: 4 }));
+        return;
+      }
+      if (st.err[prov]) {
+        const es = errorState(
+          `加载${prov === "openfrp" ? " OpenFrp " : "樱花穿透"}节点失败`,
+          st.err[prov],
+          { onRetry: () => loadPlatformData(prov, true) },
+        );
+        el.replaceChildren(es);
+        return;
+      }
+      const tab = st.swapMode ? "new" : (st.tab[prov] || "new");
+      el.replaceChildren(tab === "new" ? buildNodeGroups(prov) : buildTunnelRows(prov));
+    };
+    swapBatch(listEl, renderFn, { dir, scrollContainer: detailRefs.scroll?.list || listEl }).then(() => {
+      detailRefs.scroll?.paint();
+    });
+  }
+
+  function buildNodeBody(prov) {
+    const tab = st.swapMode ? "new" : (st.tab[prov] || "new");
+    const frag = document.createDocumentFragment();
+
+    if (tab === "new") {
+      const filters = [["all", "全部"], ["udp", "支持 UDP"], ...(prov === "natfrp" ? [["pub", "公开游戏"]] : [])];
+      const nfilsEl = h("div", { class: "np-nfils" });
+      const nfhl = h("i", { class: "np-nfhl", "aria-hidden": "true" });
+      nfilsEl.appendChild(nfhl);
+      const nfBtns = filters.map(([val, lbl]) => {
+        const b = h("button", {
+          type: "button",
+          class: "np-nf" + ((st.filter[prov] || "all") === val ? " is-on" : ""),
+          text: lbl,
+          "data-nfil": val,
+        });
+        b.addEventListener("click", () => {
+          const prev = st.filter[prov] || "all";
+          if (prev === val) return;
+          const idxPrev = filters.findIndex(x => x[0] === prev);
+          const idxNext = filters.findIndex(x => x[0] === val);
+          st.filter[prov] = val;
+          nfBtns.forEach(x => x.classList.toggle("is-on", x.dataset.nfil === val));
+          filSlider.place(true);
+          renderListContents(prov, idxNext > idxPrev ? 1 : -1);
+        });
+        nfilsEl.appendChild(b);
+        return b;
+      });
+      const filSlider = createSlider(nfilsEl, { indicator: nfhl, itemSelector: ".np-nf.is-on", axis: "x" });
+      activeSliders.push(filSlider);
+
+      const mkCk = (key, lbl) => {
+        const ck = h("button", {
+          type: "button",
+          role: "checkbox",
+          class: "np-ck" + (st.show[key] ? " is-on" : ""),
+          "aria-checked": String(!!st.show[key]),
+          "data-ck": key,
+        },
+          h("span", { class: "np-ck-bx", html: icon("check") }),
+          h("span", { text: lbl }),
+        );
+        setTip(ck, `显示${lbl}节点（不可选）`);
+        ck.addEventListener("click", () => {
+          st.show[key] = !st.show[key];
+          ck.classList.toggle("is-on", st.show[key]);
+          ck.setAttribute("aria-checked", String(st.show[key]));
+          renderListContents(prov, 0);
+        });
+        return ck;
+      };
+
+      const pubWrap = prov === "natfrp"
+        ? (() => {
+          const sw = createSwitch({
+            label: "公开招人",
+            checked: st.publicGame,
+            tip: PUB_TIP,
+            onChange: on => {
+              st.publicGame = on;
+              if (on && st.selectedNode.natfrp) {
+                const chosen = (st.nodes.natfrp || []).find(n => Number(n.id) === Number(st.selectedNode.natfrp));
+                if (chosen && !isNatFrpPublicGame(chosen)) st.selectedNode.natfrp = null;
+              }
+              emitChange();
+              renderListContents("natfrp", 0);
+            },
+          });
+          return h("span", { class: "np-pub-wrap" }, sw.el);
+        })()
+        : null;
+
+      frag.appendChild(h("div", { class: "np-nfil" },
+        nfilsEl,
+        h("span", { class: "np-nfil-sp" }),
+        mkCk("full", "满载"),
+        mkCk("off", "离线"),
+        mkCk("perm", "无权限"),
+        pubWrap,
+      ));
+    }
+
+    const listEl = h("div", { class: "np-nlist" });
+    const wrapEl = h("div", { class: "np-nwrap" }, listEl);
+    const sc = attachVScroll(wrapEl);
+    activeScrolls.push(sc);
+    detailRefs.listEl = listEl;
+    detailRefs.scroll = sc;
+
+    if (st.loading[prov] && !st.nodes[prov]) {
+      listEl.replaceChildren(skeletonRows({ count: 4 }));
+    } else if (st.err[prov]) {
+      listEl.replaceChildren(errorState(
+        `加载${prov === "openfrp" ? " OpenFrp " : "樱花穿透"}节点失败`,
+        st.err[prov],
+        { onRetry: () => loadPlatformData(prov, true) },
+      ));
+    } else {
+      listEl.replaceChildren(tab === "new" ? buildNodeGroups(prov) : buildTunnelRows(prov));
+    }
+    requestAnimationFrame(() => sc.paint());
+
+    frag.appendChild(wrapEl);
+    return frag;
+  }
+
+  function buildConnectedPanel(prov) {
+    const tab = st.swapMode ? "new" : (st.tab[prov] || "new");
+    const newTip = prov === "openfrp"
+      ? `在 OpenFrp 自动创建隧道：本地端口 ${st.port}，公网端口将在节点允许范围内自动分配，其余保持平台默认`
+      : `在樱花穿透自动创建隧道：本地端口 ${st.port}，公网端口由平台自动分配，其余保持平台默认`;
+
+    const seg = st.swapMode ? null : createSeg({
+      size: "pill",
+      label: "隧道方式",
+      value: tab,
+      options: [
+        { value: "new", label: "新建隧道", tip: newTip },
+        { value: "use", label: "已有隧道", tip: "从平台已创建的隧道中选择一条绑定到当前服务器" },
+      ],
+      onChange: (nextVal, prevVal) => {
+        st.tab[prov] = nextVal;
+        searchInp.placeholder = nextVal === "use" ? "搜索隧道" : "搜索节点";
+        const rTip = nextVal === "use" ? "刷新隧道列表" : "刷新节点列表";
+        refreshBtn.setAttribute("aria-label", rTip);
+        setTip(refreshBtn, rTip);
+        msgEl.classList.remove("is-show");
+        emitChange();
+        swapItems(nbodyEl, el => {
+          for (const sc of activeScrolls) sc.destroy();
+          activeScrolls = [];
+          for (const sl of activeSliders) sl.destroy();
+          activeSliders = [];
+          el.replaceChildren(buildNodeBody(prov));
+        }, { dir: nextVal === "use" ? 1 : -1, axis: "x" });
+      },
+    });
+    if (seg) activeSegs.push(seg);
+
+    const msgEl = h("span", { class: "np-nmsg" });
+    const searchInp = h("input", {
+      type: "text",
+      placeholder: tab === "use" ? "搜索隧道" : "搜索节点",
+      value: st.q[prov] || "",
+      autocomplete: "off",
+      spellcheck: "false",
+      "aria-label": tab === "use" ? "搜索隧道" : "搜索节点",
+    });
+    searchInp.addEventListener("input", () => {
+      st.q[prov] = searchInp.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        if (!destroyed) renderListContents(prov, 0);
+      }, 180);
+    });
+
+    const refreshBtn = h("button", {
+      type: "button",
+      class: "k-btn-ico",
+      "aria-label": tab === "use" ? "刷新隧道列表" : "刷新节点列表",
+      html: icon("refresh"),
+    });
+    setTip(refreshBtn, tab === "use" ? "刷新隧道列表" : "刷新节点列表");
+    refreshBtn.addEventListener("click", async () => {
+      if (refreshBtn.classList.contains("is-busy")) return;
+      refreshBtn.classList.add("is-busy");
+      refreshBtn.querySelector(".ico")?.classList.add("np-spin");
+      try {
+        await loadPlatformData(prov, true);
+      } finally {
+        if (!destroyed) {
+          refreshBtn.classList.remove("is-busy");
+          refreshBtn.querySelector(".ico")?.classList.remove("np-spin");
+        }
+      }
+    });
+
+    const nbodyEl = h("div", { class: "np-nbody" });
+    detailRefs = { msgEl, searchInp, refreshBtn, nbodyEl };
+    nbodyEl.replaceChildren(buildNodeBody(prov));
+
+    return h("div", { class: "np-panel" },
+      h("div", { class: "np-nbar" },
+        seg ? seg.el : null,
+        msgEl,
+        h("label", { class: "np-nsearch" }, h("span", { html: icon("search") }), searchInp),
+        refreshBtn,
+      ),
+      nbodyEl,
+    );
+  }
+
+  function buildDetailNode() {
+    const v = effectiveVia();
+    if (v === "lan") return buildLanSplit();
+    if (mode === "manage" && !st.swapMode && typeof opts.renderBound === "function") {
+      const bound = opts.renderBound(v, { accounts: st.accounts, overviews: st.overviews });
+      if (bound) return bound;
+    }
+    if (!st.local) return buildLanReadOnlyView();
+    const acct = st.accounts[v] || { state: "none" };
+    if (acct.state !== "connected") {
+      return v === "openfrp" ? buildOpenFrpConnectView() : buildNatFrpKeyView();
+    }
+    return buildConnectedPanel(v);
+  }
+
+  function renderDetail(dir = 0, axis = "x") {
+    if (destroyed) return;
+    swapItems(vdetEl, el => {
+      clearDetailHelpers();
+      el.replaceChildren(buildDetailNode());
+    }, { dir, axis });
+  }
+
+  // ---- 数据加载 ----
+  async function loadPlatformData(prov, refresh = false) {
+    if (destroyed || !st.local) return;
+    const qs = refresh ? "?refresh=1" : "";
+    st.loading[prov] = true;
+    st.err[prov] = null;
+    if (effectiveVia() === prov && detailRefs.listEl && !st.nodes[prov]) {
+      renderListContents(prov, 0);
+    }
+    try {
+      const [ov, nd, tn] = await Promise.all([
+        api.get(`/api/accounts/${prov}/overview${qs}`),
+        api.get(`/api/accounts/${prov}/nodes${qs}`),
+        api.get(`/api/accounts/${prov}/tunnels${qs}`).catch(() => ({ tunnels: [] })),
+      ]);
+      if (destroyed) return;
+      st.loading[prov] = false;
+      st.overviews[prov] = ov || null;
+      st.nodes[prov] = Array.isArray(nd?.nodes) ? nd.nodes : [];
+      st.tunnels[prov] = Array.isArray(tn?.tunnels) ? tn.tunnels : [];
+      paintViaMeta();
+      if (effectiveVia() === prov) {
+        if (detailRefs.listEl) renderListContents(prov, 0);
+        else renderDetail(0, "y");
+      }
+    } catch (e) {
+      if (isLeft(e) || destroyed) return;
+      st.loading[prov] = false;
+      if (e.status === 409 || e.fields?.reason === "expired") {
+        await fetchAccounts();
+        return;
+      }
+      st.err[prov] = e;
+      if (effectiveVia() === prov) {
+        if (detailRefs.listEl) renderListContents(prov, 0);
+        else renderDetail(0, "y");
+      }
+    }
+  }
+
+  async function fetchAccounts() {
+    if (destroyed) return;
+    try {
+      const res = await api.get("/api/accounts");
+      if (destroyed) return;
+      applyAccounts(res);
+      paintViaMeta();
+      const v = effectiveVia();
+      if (v !== "lan") {
+        if (st.local && st.accounts[v]?.state === "connected") {
+          await loadPlatformData(v, false);
+        } else {
+          renderDetail(0, "y");
+        }
+      }
+      // 顺带为已连接但当前未切过去的平台补一份用户名/用户组概览
+      if (st.local) {
+        for (const p of ["openfrp", "natfrp"]) {
+          if (p !== v && st.accounts[p]?.state === "connected" && !st.overviews[p]) {
+            api.get(`/api/accounts/${p}/overview`).then(ov => {
+              if (!destroyed && ov) {
+                st.overviews[p] = ov;
+                paintViaMeta();
+              }
+            }).catch(() => {});
+          }
+        }
+      }
+    } catch (e) {
+      if (!isLeft(e) && !destroyed) paintViaMeta();
+    }
+  }
+
+  async function fetchInterfaces(animate = false) {
+    if (destroyed) return;
+    try {
+      const res = await api.get("/api/net/interfaces");
+      if (destroyed || !res) return;
+      const nextLan = Array.isArray(res.lanIps) ? res.lanIps : [];
+      const nextVlan = Array.isArray(res.vlans) ? res.vlans : [];
+      const sameVlan = JSON.stringify(nextVlan) === JSON.stringify(st.vlans);
+      const sameLan = JSON.stringify(nextLan) === JSON.stringify(st.lanIps);
+      st.lanIps = nextLan;
+      st.vlans = nextVlan;
+      if (effectiveVia() === "lan") {
+        if (!sameLan) {
+          renderDetail(0, "y");
+          return;
+        }
+        if (detailRefs.vRowsEl && (!sameVlan || animate)) {
+          const update = el => el.replaceChildren(...buildVlanRowNodes());
+          if (animate) await swapBatch(detailRefs.vRowsEl, update, { dir: 0 });
+          else update(detailRefs.vRowsEl);
+          detailRefs.vNoneEl?.classList.toggle("is-gone", st.vlans.length > 0);
+          detailRefs.vScroll?.paint();
+        }
+      }
+    } catch (e) {
+      if (!isLeft(e) && !destroyed) { /* 静默保留上次检测结果 */ }
+    }
+  }
+
+  function onWindowFocus() {
+    if (!destroyed && effectiveVia() === "lan") fetchInterfaces(false);
+  }
+  const offFocus = opts.ctx?.on
+    ? opts.ctx.on(window, "focus", onWindowFocus)
+    : (() => {
+        window.addEventListener("focus", onWindowFocus);
+        return () => window.removeEventListener("focus", onWindowFocus);
+      })();
+  netPollTimer = setInterval(() => {
+    if (!destroyed && !document.hidden && effectiveVia() === "lan") fetchInterfaces(false);
+  }, 5000);
+
+  // ---- 对外方法 ----
+  function getValue() {
+    const v = effectiveVia();
+    const rPortStr = st.remotePort.trim();
+    let tunnel = null;
+    if (v === "lan") {
+      if (st.frpsOn && st.frps && !(st.proxy && mode === "pick")) {
+        tunnel = { provider: "custom", remotePort: rPortStr ? Number(rPortStr) : st.port };
+      }
+    } else if (st.accounts[v]?.state === "connected") {
+      const tab = st.swapMode ? "new" : (st.tab[v] || "new");
+      if (tab === "new" && st.selectedNode[v] != null) {
+        tunnel = {
+          provider: v,
+          node: Number(st.selectedNode[v]),
+          ...(v === "natfrp" && st.publicGame ? { publicGame: true } : {}),
+        };
+      } else if (tab === "use" && st.selectedTunnel[v]) {
+        tunnel = { provider: v, proxyId: String(st.selectedTunnel[v]) };
+      }
+    }
+    return {
+      via: v,
+      lanBroadcast: st.lanBroadcastHold ? false : st.lanBroadcast,
+      frpsOn: st.frpsOn,
+      remotePort: rPortStr,
+      tunnel,
+    };
+  }
+
+  function validate() {
+    const v = effectiveVia();
+    if (v === "lan") {
+      if (st.frpsOn && st.frps && !remotePortOk(st.remotePort)) {
+        st.remoteBad = true;
+        if (detailRefs.remoteInp) {
+          detailRefs.remoteInp.classList.add("is-bad");
+          shake(detailRefs.remoteInp);
+          detailRefs.remoteInp.focus();
+        }
+        if (detailRefs.fmsgEl) detailRefs.fmsgEl.textContent = FRPS_BAD_MSG;
+        return { ok: false, why: FRPS_BAD_MSG };
+      }
+      return { ok: true, why: "" };
+    }
+    if (!st.local) {
+      return { ok: false, why: "仅支持在本机选择穿透节点" };
+    }
+    if (st.accounts[v]?.state !== "connected") {
+      const why = v === "openfrp" ? "请先完成 OpenFrp 授权连接" : "请先连接樱花穿透账号";
+      if (detailRefs.keyInp) {
+        detailRefs.keyInp.classList.add("is-bad");
+        shake(detailRefs.keyInp);
+        detailRefs.keyInp.focus();
+      } else if (detailRefs.authBtn) {
+        shake(detailRefs.authBtn);
+      }
+      return { ok: false, why };
+    }
+    const tab = st.swapMode ? "new" : (st.tab[v] || "new");
+    if (tab === "new" && st.selectedNode[v] == null) {
+      const why = "请先选择一个可用节点";
+      if (detailRefs.msgEl) {
+        detailRefs.msgEl.textContent = why;
+        detailRefs.msgEl.classList.add("is-show");
+      }
+      return { ok: false, why };
+    }
+    if (tab === "use" && !st.selectedTunnel[v]) {
+      const why = "请先选择一条可用隧道";
+      if (detailRefs.msgEl) {
+        detailRefs.msgEl.textContent = why;
+        detailRefs.msgEl.classList.add("is-show");
+      }
+      return { ok: false, why };
+    }
+    return { ok: true, why: "" };
+  }
+
+  let offCtx = null;
+  function destroy() {
+    if (destroyed) return;
+    destroyed = true;
+    const off = offCtx;
+    offCtx = null;
+    if (off) off();
+    stopAuthPoll();
+    clearInterval(netPollTimer);
+    clearTimeout(searchTimer);
+    offFocus();
+    viaSlider.destroy();
+    clearDetailHelpers();
+  }
+  if (opts.ctx?.sub) {
+    let ctxAlive = false;
+    offCtx = opts.ctx.sub({
+      subscribe: () => {
+        ctxAlive = true;
+        return () => {
+          offCtx = null;
+          destroy();
+        };
+      },
+    }, () => {});
+    if (!ctxAlive) destroy();
+  }
+
+  // 初始渲染 + 后台拉取账户与网卡
+  paintViaMeta();
+  vdetEl.replaceChildren(buildDetailNode());
+  if (!destroyed) {
+    requestAnimationFrame(() => { if (!destroyed) viaSlider.place(false); });
+    fetchAccounts();
+    if (!st.lanIps.length) fetchInterfaces(false);
+  }
+
+  return {
+    el: rootEl,
+    getValue,
+    validate,
+    setPort(port) {
+      if (destroyed) return;
+      const n = Number(port) || 25565;
+      if (n === st.port) return;
+      st.port = n;
+      // 端口变化后，校验已有隧道选择是否仍然匹配
+      for (const p of ["openfrp", "natfrp"]) {
+        if (st.selectedTunnel[p]) {
+          const hit = (st.tunnels[p] || []).find(t => String(t.proxyId) === String(st.selectedTunnel[p]));
+          if (hit && Number(hit.localPort) !== n) st.selectedTunnel[p] = "";
+        }
+      }
+      renderDetail(0, "y");
+    },
+    setProxy(isProxy) {
+      if (destroyed) return;
+      const next = !!isProxy;
+      if (next === st.proxy) return;
+      st.proxy = next;
+      paintViaMeta();
+      renderDetail(0, "y");
+    },
+    setLanBroadcast(on, holdReason) {
+      if (destroyed) return;
+      st.lanBroadcast = !!on;
+      if (holdReason !== undefined) st.lanBroadcastHold = holdReason || "";
+      if (effectiveVia() === "lan") renderDetail(0, "y");
+    },
+    setFrps(frpsCfg) {
+      if (destroyed) return;
+      st.frps = frpsCfg && frpsCfg.addr ? { addr: frpsCfg.addr, port: Number(frpsCfg.port) || 7000, tokenSet: !!frpsCfg.tokenSet } : null;
+      if (effectiveVia() === "lan") renderDetail(0, "y");
+    },
+    setSwapMode(on, currentNodeId = 0) {
+      if (destroyed) return;
+      st.swapMode = !!on;
+      st.currentNodeId = currentNodeId || 0;
+      renderDetail(on ? 1 : -1, "x");
+    },
+    refresh() {
+      if (destroyed) return Promise.resolve();
+      const v = effectiveVia();
+      if (v === "lan") return fetchInterfaces(true);
+      if (st.accounts[v]?.state === "connected") return loadPlatformData(v, true);
+      return fetchAccounts();
+    },
+    destroy,
+  };
+}

@@ -47,3 +47,31 @@ func pickFolderFallback(title string) (string, error) {
 	}
 	return string(b), nil
 }
+
+func saveFileFallback(title, defaultName string) (string, error) {
+	ps := "Add-Type -AssemblyName System.Windows.Forms | Out-Null; " +
+		"$o = New-Object System.Windows.Forms.Form; $o.TopMost = $true; " +
+		"$f = New-Object System.Windows.Forms.SaveFileDialog; " +
+		"$f.Title = $env:MINEDECK_DLG_TITLE; $f.FileName = $env:MINEDECK_DLG_FILE; " +
+		"$f.Filter = 'ZIP 压缩包 (*.zip)|*.zip'; $f.DefaultExt = 'zip'; $f.AddExtension = $true; $f.OverwritePrompt = $true; " +
+		"if ($f.ShowDialog($o) -eq [System.Windows.Forms.DialogResult]::OK) { " +
+		"[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($f.FileName))) }"
+	cmd := exec.Command("powershell", "-STA", "-NoProfile", "-NonInteractive", "-Command", ps)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	cmd.Env = append(os.Environ(), "MINEDECK_DLG_TITLE="+title, "MINEDECK_DLG_FILE="+defaultName)
+	var out, errOut bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errOut
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("%w：%s", err, strings.TrimSpace(errOut.String()))
+	}
+	enc := strings.TrimSpace(out.String())
+	if enc == "" {
+		return "", nil
+	}
+	b, err := base64.StdEncoding.DecodeString(enc)
+	if err != nil {
+		return "", fmt.Errorf("PowerShell 返回的内容读不懂：%q", enc)
+	}
+	return string(b), nil
+}

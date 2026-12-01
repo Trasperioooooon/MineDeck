@@ -452,11 +452,45 @@
 
 #### 阶段 3：新建、导入、任务页
 
-（这个阶段新加的 token 写在这里。）
+| token | 值 / 混法 | 用在哪 |
+|---|---|---|
+| `--fs-tag` | `10.5px` | 节点卡片标签与模组「前置 / 需客户端 / 仅服务端」小徽标字号 |
+| `--sp-3` / `--sp-5` | `3px` / `5px` | 卡片内紧凑行距与内存条内边距 |
+| `--dur-mem` | `.16s` | 内存滑块把手与色块跟手过渡时长 |
+| `--on-mod-tile` | `#ffffff` | Modrinth 缺图时的首字母瓦片白字 |
+| `--mod-hue-0` ～ `--mod-hue-9` | `#804c3d` 等 10 组深色莫兰迪色 | Modrinth 缺图时的首字母瓦片底色（与白字对比度 ≥ 5.5） |
+| `--mem-used` | 正文色 30% | 内存分配条与图例中的「系统已占」色块 |
+| `--mem-free` / `--mem-free-ring` | 正文色 9% / `inset 0 0 0 1px` 正文色 14% | 内存分配条与图例中的「剩余」底块与图例细内边 |
+| `--mem-bevel` | 上白 30% / 下黑 16% 内边 | 内存分配条强调色格子的立体微边 |
+| `--mem-knob-ring` | `0 0 0 2px var(--field)` | 内存滑块把手外圈隔断描边 |
+| `--card-sub` | `--surface` 70% 混进 `--col` | 栏内次级卡片底色（联机方式槽、节点卡片、已有隧道行、模组卡片） |
+| `--tag-plain-bg` | 正文色 7% 混进 `--card-sub` | 中性标签底色（协议、满载、前置徽标） |
+| `--line-selected-strong` | 强调色 45% | 选中节点卡片与已有隧道行的细描边 |
+| `--line-dashed` | 正文色 18% | 未连接平台账号时的虚线占位框边框 |
 
 #### 阶段 4：服务器详情页
 
-（这个阶段新加的 token 写在这里。）
+| token | 值 | 用在哪 |
+|---|---|---|
+| `--pane-dim` | 浅色 `rgb(var(--shadow-rgb) / .2)`；深色 `rgb(0 0 0 / .42)` | 扩展子页（游戏内 AI、AI 伙伴）总开关关闭时覆盖下方 `inert` 设置区的半透明暗罩 |
+| `--cover-kv-hov` | `--surface` 85% | 详情页封面条可点击数字块（如在线人数）悬停底色 |
+| `--term-field` | `--term-fg` 8% 混进 `--term-bg` | 终端内命令行与报错横幅按钮底色 |
+| `--term-field-hov` | `--term-fg` 13% 混进 `--term-bg` | 终端内按钮悬停与命令补全浮层底色 |
+| `--term-field-off` | `--term-fg` 4% 混进 `--term-bg` | 停服时终端命令行禁用底色 |
+| `--term-border` | `--term-fg` 16% | 终端内分割线与补全浮层描边 |
+| `--term-muted` | `--term-fg` 86% 混进 `--term-bg` | 终端内次要文字、报错摘要与证据文字 |
+| `--term-cmd-bg` | `--term-cmd` 20% 混进 `--term-bg` | 终端发送键与补全选中项底色 |
+| `--term-cmd-hov` | `--term-cmd` 32% 混进 `--term-bg` | 终端发送键悬停底色 |
+| `--term-err-bg` | `--term-err` 13% 混进 `--term-bg` | 终端内报错横幅底色 |
+| `--term-warn-bg` | `--term-warn` 13% 混进 `--term-bg` | 终端内提醒横幅底色 |
+| `--term-pre-bg` | 黑 32% 混进 `--term-bg` | 终端内报错证据代码块底色 |
+| `--term-err-ring` | 内描边 `--term-err` 26% | 终端内报错横幅内描边 |
+| `--term-warn-ring` | 内描边 `--term-warn` 26% | 终端内提醒横幅内描边 |
+| `--term-focus` | 内描边 1.5px `--term-cmd` 55% | 终端命令行聚焦内描边 |
+| `--term-thumb` | `--term-fg` 34% | 终端内细滚动条滑块 |
+| `--term-thumb-hov` | `--term-fg` 55% | 终端内细滚动条滑块悬停与拖拽 |
+| `--warn-badge-bg` | `--warning` 22% 混进 `--warning-subtle` | 详情页常驻提示「+N」计数与报错横幅多问题计数底色 |
+| `--warn-badge-hov` | `--warning` 34% 混进 `--warning-subtle` | 同上悬停与展开底色 |
 
 #### 阶段 5：全局设置、引导页、下载与更新
 
@@ -488,12 +522,12 @@
 | `--ring-err` | `inset 0 0 0 1px var(--line-danger)` | 引导页未同意协议等行内描红提示 |
 | `--line-warn` | `--warning-text` 60% 混进 `--border` | 密钥无法解密等警告态输入框描边 |
 | `--pill-off` | 正文色 8% | 停用/未连接状态胶囊与常规小标签底色 |
-| `--term-muted` | `--term-fg` 88% 混进 `--term-bg` | 终端日志空态提示字 |
-| `--term-thumb` / `--term-thumb-hov` | `--term-fg` 34% / 55% | 终端日志细滚动条（常态 / 悬停） |
 
 #### 阶段 6：AI 助手面板、工具箱
 
-（这个阶段新加的 token 写在这里。）
+| token | 值 / 混法 | 用在哪 |
+|---|---|---|
+| `--line-warning` | `--warning` 40% 混进 `--border` | AI 助手待确认卡片与工具箱皮肤撞槽行的警告描边（图形，不承载字） |
 
 ## 13. 还没统一、等作者定的
 

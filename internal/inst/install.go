@@ -50,9 +50,10 @@ type CreateReq struct {
 	LocalSource string `json:"localSource,omitempty"`
 	Root        string `json:"root"` // 自定义存放根目录（空=全局默认），仅创建时使用
 	// WorldPlan 用已有地图开服：地图导入的计划编号（internal/worldimport）。地图在登记实例之前放好，放不进去整台不建。
-	WorldPlan  string `json:"worldPlan,omitempty"`
-	WorldAck   bool   `json:"worldAck,omitempty"` // 预览里要确认的项（版本、模组）用户已确认
-	WorldOwner string `json:"-"`                  // 发起的人（操作层填），计划只认发起检测的那个人
+	WorldPlan    string `json:"worldPlan,omitempty"`
+	WorldAck     bool   `json:"worldAck,omitempty"`     // 预览里要确认的项（版本、模组）用户已确认
+	WorldOwner   string `json:"-"`                      // 发起的人（操作层填），计划只认发起检测的那个人
+	LanBroadcast *bool  `json:"lanBroadcast,omitempty"` // 服务器运行时是否在局域网列表中显示（nil 默认开）
 }
 
 // createSteps 创建流水线的步骤名（整合包导入在其后追加额外步骤）。
@@ -179,6 +180,9 @@ func slugify(name string) string {
 
 // CreateAsync 校验请求并启动后台创建任务，返回任务 ID。
 func (m *Manager) CreateAsync(req CreateReq) (string, error) {
+	if req.Core == mcsrc.CoreOther {
+		return "", fmt.Errorf("核心「其他（按原样启动）」仅用于接管已有服务器或导入现成服务端，不能从零新建")
+	}
 	dir, err := m.validateCreate(&req)
 	if err != nil {
 		return "", err
@@ -250,7 +254,8 @@ func (m *Manager) runCreateWith(ctx context.Context, t *tasks.Task, req CreateRe
 			Name: req.Name, Core: req.Core, MC: req.MC, Build: req.Build,
 			JavaMajor: javaMajor, JavaPath: javaPath,
 			XmxMB: req.XmxMB, XmsMB: min(1024, req.XmxMB),
-			CreatedAt: time.Now(),
+			CreatedAt:    time.Now(),
+			LanBroadcast: cloneBoolPtr(req.LanBroadcast),
 		},
 		Dir: dir, Console: newConsole(),
 	}
@@ -665,8 +670,8 @@ func runInstallerOnce(ctx context.Context, t *tasks.Task, javaExe, dir, installe
 	var nw installerNet
 	var said installerSaid
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line != "" {
+		line := strings.TrimRight(sc.Text(), "\r\n ")
+		if strings.TrimSpace(line) != "" {
 			t.Logf("[安装器] %s", line)
 			said.line(line)
 			if what := nw.line(line); what != "" {
@@ -1050,6 +1055,17 @@ func withJVMFlags(args, flags []string) []string {
 // 再强制成 UTF-8，MineDeck 按 GBK 解反而成了乱码。
 var consoleUTF8 = []string{"-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"}
 
+const fullStackTraceFlag = "-XX:-OmitStackTraceInFastThrow"
+
+func hasFastThrowArg(extra []string) bool {
+	for _, a := range extra {
+		if strings.Contains(strings.ToLower(a), "omitstacktraceinfastthrow") {
+			return true
+		}
+	}
+	return false
+}
+
 // launchArgs 构造 JVM 启动参数（进程托管与 run.bat 共用同一套逻辑）。
 func launchArgs(i *Instance) []string {
 	args := []string{
@@ -1059,6 +1075,9 @@ func launchArgs(i *Instance) []string {
 	}
 	if i.ConsoleEncoding != "gbk" {
 		args = append(args, consoleUTF8...)
+	}
+	if !hasFastThrowArg(i.ExtraJVM) {
+		args = append(args, fullStackTraceFlag)
 	}
 	args = append(args, i.ExtraJVM...)
 	if rest, ok := strings.CutPrefix(i.LaunchTarget, "args:"); ok {

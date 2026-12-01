@@ -95,6 +95,7 @@ type Hit struct {
 	IconURL     string `json:"icon_url"`
 	License     string `json:"license"`               // 搜索结果里是许可证的 ID（字符串），项目详情里才是对象
 	ServerSide  string `json:"server_side,omitempty"` // 只用来筛掉只在客户端用的模组
+	ClientSide  string `json:"client_side,omitempty"` // 供向导卡片与工具箱标注「仅客户端」「仅服务端」（B3-01 / C7）
 }
 
 // getJSON GET s.api+path，解进 out。404 报成 404，其余失败报成 502（上游的问题）。网络错误重试一次。

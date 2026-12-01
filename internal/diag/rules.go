@@ -237,6 +237,9 @@ var (
 )
 
 func ruleWrongLoader(c *ruleCtx) *Finding {
+	if c.in.Core == "other" { // 「其他（按原样启动）」的混合端不按核心加载器判错（B3-16）
+		return nil
+	}
 	idx := c.find(wrongLoaderRe)
 	var files, details []string
 	for _, i := range idx {
@@ -584,13 +587,13 @@ func ruleJava(c *ruleCtx) *Finding {
 		have, _ := strconv.Atoi(m[3])
 		need, have = need-44, have-44 // 类文件版本 52 是 Java 8，61 是 Java 17，65 是 Java 21
 		return &Finding{Rule: "java-version", Title: "Java 版本不对", Evidence: c.evidence(idx),
-			Summary: fmt.Sprintf("%s 要 Java %d 或更新，现在用的是 Java %d", strings.ReplaceAll(m[1], "/", "."), need, have),
-			Fixes:   []string{fmt.Sprintf("给这台服务器换成 Java %d（MineDeck 可以自动下载便携版）", need)}}
+			Summary: fmt.Sprintf("%s 需要 Java %d 或更高版本，当前使用的是 Java %d", strings.ReplaceAll(m[1], "/", "."), need, have),
+			Fixes:   []string{fmt.Sprintf("请将此服务器切换为 Java %d（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）", need)}}
 	}
 	if idx := c.find(urlLoaderRe); len(idx) > 0 {
 		return &Finding{Rule: "java-version", Title: "Java 版本不对", Evidence: c.evidence(idx),
-			Summary: "老版本的 Forge（1.16.5 及更早）只能用 Java 8，现在用的 Java 太新了",
-			Fixes:   []string{"给这台服务器换成 Java 8"}}
+			Summary: "旧版 Forge（1.16.5 及更早）仅支持 Java 8，当前使用的 Java 版本过高",
+			Fixes:   []string{"请将此服务器切换为 Java 8"}}
 	}
 	if idx := c.find(featureRe); len(idx) > 0 {
 		f := &Finding{Rule: "java-version", Title: "Java 版本不对", Evidence: c.evidence(idx)}
@@ -601,15 +604,15 @@ func ruleJava(c *ruleCtx) *Finding {
 			if i+1 < len(c.ls) {
 				if m := featureReq.FindStringSubmatch(c.ls[i+1].text); m != nil {
 					need = m[1]
-					f.Details = append(f.Details, fmt.Sprintf("要求 %s，现在是 %s", m[1], m[2]))
+					f.Details = append(f.Details, fmt.Sprintf("要求 %s，当前为 %s", m[1], m[2]))
 				}
 			}
 		}
 		f.Mods = uniq(mods)
-		f.Summary = "模组声明了运行环境的要求（多半是 Java 版本），现在的环境不满足：" + strings.Join(f.Mods, "、")
-		f.Fixes = []string{"按要求给这台服务器换 Java（MineDeck 可以自动下载便携版）"}
+		f.Summary = "模组声明的运行环境要求未满足（通常为 Java 版本不匹配）：" + strings.Join(f.Mods, "、")
+		f.Fixes = []string{"请按要求为此服务器切换 Java（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）"}
 		if need != "" {
-			f.Fixes[0] = fmt.Sprintf("给这台服务器换成满足 %s 的 Java", need)
+			f.Fixes[0] = fmt.Sprintf("请将此服务器切换为满足 %s 的 Java", need)
 		}
 		return f
 	}
@@ -621,8 +624,8 @@ func ruleJava(c *ruleCtx) *Finding {
 		}
 		opts = uniq(opts)
 		return &Finding{Rule: "jvm-option", Title: "JVM 参数不被支持", Evidence: c.evidence(append(idx, c.find(noJVMRe)...)),
-			Summary: "现在的 Java 不认识这些启动参数，Java 虚拟机没能启动：" + strings.Join(opts, " "),
-			Fixes:   []string{"在「设置 → 启动与内存」里删掉这些 JVM 参数（或者换一个支持它们的 Java 版本）"}}
+			Summary: "当前 Java 不支持这些启动参数，Java 虚拟机未能启动：" + strings.Join(opts, " "),
+			Fixes:   []string{"在「设置 → 启动与内存」中移除这些 JVM 参数，或更换支持它们的 Java 版本"}}
 	}
 	return nil
 }
@@ -655,13 +658,13 @@ func rulePort(c *ruleCtx) *Finding {
 		f.Evidence = c.evidence(append([]int{i}, idx...))
 	}
 	if port > 0 && what == "服务器的端口" {
-		f.Summary = fmt.Sprintf("端口 %d 已经被占用了，服务器绑定不上（可能是上次没关干净、开了两个，或者被别的程序占了）", port)
+		f.Summary = fmt.Sprintf("端口 %d 已被占用，服务器无法绑定（可能存在未关闭的残留进程、端口重复或被其他程序占用）", port)
 	} else {
-		f.Summary = what + "已经被占用了（可能是上次没关干净、开了两个，或者被别的程序占了）"
+		f.Summary = what + "已被占用（可能存在未关闭的残留进程、端口重复或被其他程序占用）"
 	}
-	f.Fixes = []string{"查一下是哪个程序占着这个端口，关掉它", "或者在 server.properties 里把 server-port 改成别的（如 25566），好友连的时候也要换成新端口"}
+	f.Fixes = []string{"排查并关闭占用该端口的程序", "或在 server.properties 中将 server-port 修改为其他端口（如 25566），好友连接时需同步更换端口"}
 	if portKey != "server-port" { // 查询和 RCON 的端口跟玩家进服无关：改它，好友不用换地址
-		f.Fixes[1] = "或者在 server.properties 里把 " + portKey + " 改成别的空闲端口，好友连的地址不用换"
+		f.Fixes[1] = "或在 server.properties 中将 " + portKey + " 修改为其他空闲端口，好友连接地址无需变更"
 	}
 	return f
 }
@@ -676,13 +679,13 @@ var (
 func ruleMemory(c *ruleCtx) *Finding {
 	if idx := c.find(reserveRe); len(idx) > 0 {
 		f := &Finding{Rule: "out-of-memory", Title: "内存不够", Evidence: c.evidence(idx)}
-		f.Summary = "最大内存设得太大，电脑上的可用内存不够，Java 虚拟机没能启动"
+		f.Summary = "最大内存设置过高，本机可用内存不足，Java 虚拟机未能启动"
 		if s := c.suggestMB(false); s > 0 {
-			f.Fixes = []string{fmt.Sprintf("把最大内存降到 %d MB 左右（现在是 %d MB，本机可用约 %d MB）", s, c.in.XmxMB, c.in.AvailMB)}
+			f.Fixes = []string{fmt.Sprintf("将最大内存调低至 %d MB 左右（当前 %d MB，本机可用约 %d MB）", s, c.in.XmxMB, c.in.AvailMB)}
 		} else {
-			f.Fixes = []string{"在「设置 → 启动与内存」里把最大内存调小，比本机可用内存少 1–2 GB"}
+			f.Fixes = []string{"在「设置 → 启动与内存」中调小最大内存，低于本机可用内存 1–2 GB"}
 		}
-		f.Fixes = append(f.Fixes, "关掉占内存的程序（浏览器、游戏客户端）再启动")
+		f.Fixes = append(f.Fixes, "关闭占用内存较多的程序（如浏览器、游戏客户端）后再启动")
 		return f
 	}
 	idx := c.find(oomRe)

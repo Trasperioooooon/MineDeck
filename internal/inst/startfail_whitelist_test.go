@@ -28,11 +28,11 @@ func TestStartFailureIsRecordedAndClearedOnNextStart(t *testing.T) {
 	if err == nil {
 		t.Fatal("端口被占着应启动失败")
 	}
-	want := fmt.Sprintf("端口 %d 被别的程序占着，换个端口或关掉占用它的程序", port)
+	want := fmt.Sprintf("端口 %d 已被其他程序占用，请更换端口或关闭占用该端口的程序", port)
 	if got := i.LastStartError(); got != want {
 		t.Fatalf("上次启动失败的原因：%q，应为 %q", got, want)
 	}
-	if line := "[MineDeck] 没能启动：" + want; !slices.Contains(i.Console.Lines(), line) {
+	if line := "[MineDeck] 无法启动：" + want; !slices.Contains(i.Console.Lines(), line) {
 		t.Fatalf("控制台里应有 %q：%q", line, i.Console.Lines())
 	}
 

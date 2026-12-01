@@ -292,7 +292,7 @@ func (t *Task) NetRetry(host, what string) {
 // 所以开头的留着，从中间往外丢，丢了多少行在快照里标一行。
 const (
 	logHead = 40
-	logMax  = 400
+	logMax  = 10000
 )
 
 func (t *Task) Logf(format string, a ...any) {

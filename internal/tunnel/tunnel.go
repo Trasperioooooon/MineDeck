@@ -1000,6 +1000,44 @@ func (m *Manager) PatchOpt(id string, p Patch, opt UpdateOpts) error {
 	return m.replaceLocked(id, t, sealed, opt)
 }
 
+// BindActive 在不重启运行中 frpc 的前提下，更新隧道的绑定实例与跟随启动标记（C9 隧道原子迁移）。
+// 若隧道当前在线且已有公网地址，保存后重新发布 tunnel.up 事件，供音乐共享等联动模块即时同步（如 voice_host）。
+func (m *Manager) BindActive(id, bound string, autoStart *bool) error {
+	bound = strings.TrimSpace(bound)
+	if utf8.RuneCountInString(bound) > 100 {
+		return fmt.Errorf("服务器名称太长")
+	}
+	m.mu.Lock()
+	if err := m.retryLoad(); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	t := m.get(id)
+	if t == nil {
+		m.mu.Unlock()
+		return fmt.Errorf("隧道不存在")
+	}
+	prevBound, prevAuto := t.Bound, t.AutoStart
+	t.Bound = bound
+	if autoStart != nil {
+		t.AutoStart = *autoStart
+	}
+	if err := m.save(); err != nil {
+		t.Bound, t.AutoStart = prevBound, prevAuto
+		m.mu.Unlock()
+		return err
+	}
+	rs := m.running[id]
+	online := rs != nil && rs.online
+	name, addr := t.Name, t.PublicAddr
+	m.mu.Unlock()
+
+	if online && addr != "" && bound != "" {
+		events.Publish("tunnel.up", map[string]any{"tunnel": name, "id": id, "addr": addr})
+	}
+	return nil
+}
+
 // checkEdit 修改隧道时对新的整份配置的检查（不看 Manager 的状态；顺手规范化 t：去空格、补默认的用途和协议）。
 // UpdateOpt 在拿锁前查，PatchOpt 合好以后在锁里查。
 func checkEdit(t *Tunnel, opt UpdateOpts) error {
