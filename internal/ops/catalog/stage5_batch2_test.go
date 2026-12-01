@@ -8,6 +8,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/ops"
+	"minedeck/internal/relocate"
 	"minedeck/internal/update"
 )
 
@@ -162,4 +163,72 @@ func TestStage5ZeroFootprintBeforeTosAndJavaUsedBy(t *testing.T) {
 		}
 	}
 	_ = mgr
+}
+
+func TestStage5TosVersionAndLanGuard(t *testing.T) {
+	reg, _ := newCatalog(t)
+	ctx := context.Background()
+	local := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
+	lan := ops.Caller{Source: ops.SrcLAN, Actor: "192.168.1.9", Local: false}
+
+	// 预置老用户配置：已同意旧版协议（tosVersion=1）
+	if _, err := app.UpdateConfig(func(c *app.Config) error {
+		c.Onboarded = true
+		c.TosAccepted = true
+		c.TosVersion = 1
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 仅改别的配置项，tosVersion 必须保持为 1
+	if _, err := reg.Do(ctx, local, "app.config.set", ops.ArgsOf(map[string]any{"chromeColor": "#112233"})); err != nil {
+		t.Fatalf("app.config.set chromeColor: %v", err)
+	}
+	if got := app.GetConfig().TosVersion; got != 1 {
+		t.Fatalf("修改其他设置后 tosVersion 应仍为 1，实际为 %d", got)
+	}
+
+	// 2. 局域网请求携带 tosAccepted / tosVersion / onboarded 一律回 403，且不改配置
+	for _, body := range []map[string]any{
+		{"tosAccepted": true},
+		{"tosVersion": app.CurrentTosVersion},
+		{"onboarded": false},
+	} {
+		if _, err := reg.Do(ctx, lan, "app.config.set", ops.ArgsOf(body)); ops.CodeOf(err) != 403 {
+			t.Fatalf("局域网带 %v 应返回 403，实际：%v", body, err)
+		}
+		cfg := app.GetConfig()
+		if !cfg.Onboarded || !cfg.TosAccepted || cfg.TosVersion != 1 {
+			t.Fatalf("局域网被拒后配置不应被改：%+v", cfg)
+		}
+	}
+
+	// 3. 本机显式传 tosAccepted: true 后，tosVersion 升至当前版本
+	if _, err := reg.Do(ctx, local, "app.config.set", ops.ArgsOf(map[string]any{"tosAccepted": true})); err != nil {
+		t.Fatalf("本机同意协议失败：%v", err)
+	}
+	if got := app.GetConfig().TosVersion; got != app.CurrentTosVersion {
+		t.Fatalf("本机传 tosAccepted: true 后 tosVersion 应为 %d，实际 %d", app.CurrentTosVersion, got)
+	}
+}
+
+func TestStage5RelocateExecuteDestExistsReturns409(t *testing.T) {
+	reg, _ := newCatalog(t)
+	ctx := context.Background()
+	local := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
+
+	oldExec := executeRelocate
+	executeRelocate = func(relocate.Request) (relocate.ExecuteResult, error) {
+		return relocate.ExecuteResult{}, relocate.ErrDestHasCopy
+	}
+	t.Cleanup(func() { executeRelocate = oldExec })
+
+	_, err := reg.Do(ctx, local, "app.relocate.execute", ops.ArgsOf(map[string]any{"destDir": `D:\MineDeck`}))
+	if ops.CodeOf(err) != 409 {
+		t.Fatalf("目标已有副本应返回 409，实际 code=%d err=%v", ops.CodeOf(err), err)
+	}
+	if err.Error() != relocate.ErrDestHasCopy.Error() {
+		t.Fatalf("报错原话被改写：got=%q want=%q", err.Error(), relocate.ErrDestHasCopy.Error())
+	}
 }

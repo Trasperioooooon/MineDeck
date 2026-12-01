@@ -225,6 +225,9 @@ func (c *cat) appOps() {
 			if touchFrps && !caller.Local {
 				return nil, ops.Errorf(403, "自建 frps 设置仅支持在本机修改")
 			}
+			if (body.TosAccepted != nil || body.TosVersion != nil || body.Onboarded != nil) && !caller.Local {
+				return nil, ops.Errorf(403, "协议与首次使用设置仅支持在本机修改")
+			}
 			if body.FrpsTokenClear != nil && *body.FrpsTokenClear && body.FrpsToken != nil && strings.TrimSpace(*body.FrpsToken) != "" {
 				return nil, ops.Errorf(400, "要清除认证令牌，就不要同时填新的认证令牌")
 			}
@@ -331,11 +334,14 @@ func (c *cat) appOps() {
 				if body.Onboarded != nil {
 					c.Onboarded = *body.Onboarded
 				}
-				if body.TosAccepted != nil {
-					c.TosAccepted = *body.TosAccepted
-				}
 				if body.TosVersion != nil && *body.TosVersion > 0 {
 					c.TosVersion = *body.TosVersion
+				}
+				if body.TosAccepted != nil {
+					c.TosAccepted = *body.TosAccepted
+					if *body.TosAccepted {
+						c.TosVersion = app.CurrentTosVersion
+					}
 				}
 				if body.MinimizeToTray != nil {
 					c.MinimizeToTray = *body.MinimizeToTray

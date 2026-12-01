@@ -24,10 +24,13 @@ type CheckResult struct {
 }
 
 // CheckResponse POST /api/javas/check 的回包。
+// TimedOut、Inconclusive 仅内部开服前检查使用（不序列化进 JSON）：为真表示没查出结论，不算 Java 坏。
 type CheckResponse struct {
-	OK     bool   `json:"ok"`
-	Major  int    `json:"major,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	OK           bool   `json:"ok"`
+	Major        int    `json:"major,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	TimedOut     bool   `json:"-"`
+	Inconclusive bool   `json:"-"`
 }
 
 // ErrUnknownJavaPath 要检查的路径不在 MineDeck 已知的便携或本机 Java 列表里。
@@ -74,7 +77,11 @@ func defaultRunJavaVersion(ctx context.Context, exePath string) ([]byte, error) 
 	cmd := exec.CommandContext(cctx, exePath, "-version")
 	cmd.Env = procutil.CleanEnv()
 	procutil.HideWindow(cmd)
-	return cmd.CombinedOutput()
+	out, err := cmd.CombinedOutput()
+	if err != nil && errors.Is(cctx.Err(), context.DeadlineExceeded) {
+		return out, fmt.Errorf("%w: %v", context.DeadlineExceeded, err)
+	}
+	return out, err
 }
 
 var (
@@ -164,7 +171,9 @@ func CheckForStart(ctx context.Context, exePath string, expectedMajor int) Check
 		want = pm
 	}
 	resp := checkExe(ctx, p, want, pm > 0)
-	storeCheck(p, CheckResult{OK: resp.OK, Reason: resp.Reason})
+	if !resp.Inconclusive {
+		storeCheck(p, CheckResult{OK: resp.OK, Reason: resp.Reason})
+	}
 	return resp
 }
 
@@ -180,26 +189,40 @@ func checkExe(ctx context.Context, exePath string, expectedMajor int, strictMajo
 	}
 	out, err := runJavaVersion(ctx, exePath)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return CheckResponse{
+				OK:           false,
+				Major:        expectedMajor,
+				Reason:       formatJavaCheckErr(out, err),
+				TimedOut:     true,
+				Inconclusive: true,
+			}
+		}
+		text := strings.TrimSpace(string(out))
+		knownBad := missingJVMRe.MatchString(text) || missingFileRe.MatchString(text) || text != ""
 		return CheckResponse{
-			OK:     false,
-			Major:  expectedMajor,
-			Reason: formatJavaCheckErr(out, err),
+			OK:           false,
+			Major:        expectedMajor,
+			Reason:       formatJavaCheckErr(out, err),
+			Inconclusive: !knownBad,
 		}
 	}
 	m := verRe.FindSubmatch(out)
 	if m == nil {
 		return CheckResponse{
-			OK:     false,
-			Major:  expectedMajor,
-			Reason: "运行 java -version 未输出可识别的版本号",
+			OK:           false,
+			Major:        expectedMajor,
+			Reason:       "运行 java -version 未输出可识别的版本号",
+			Inconclusive: true,
 		}
 	}
 	gotMajor := runtimeMajor(string(m[1]))
 	if gotMajor <= 0 {
 		return CheckResponse{
-			OK:     false,
-			Major:  expectedMajor,
-			Reason: fmt.Sprintf("无法识别 java -version 输出的版本号：%s", string(m[1])),
+			OK:           false,
+			Major:        expectedMajor,
+			Reason:       fmt.Sprintf("无法识别 java -version 输出的版本号：%s", string(m[1])),
+			Inconclusive: true,
 		}
 	}
 	if strictMajor && expectedMajor > 0 && gotMajor != expectedMajor {

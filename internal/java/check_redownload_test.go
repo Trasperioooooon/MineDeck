@@ -163,3 +163,74 @@ func TestRedownloadPortableAtomicSwapAndRollback(t *testing.T) {
 		t.Fatalf("替换成功后 check 应为 ok=true：%+v", list)
 	}
 }
+
+func TestCheckForStartTimeoutInconclusiveVsKnownBad(t *testing.T) {
+	setupJavaTestEnv(t)
+	exe17 := Exe(17)
+	if err := os.MkdirAll(filepath.Dir(exe17), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe17, []byte("fake"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	oldRun := runJavaVersion
+	t.Cleanup(func() { runJavaVersion = oldRun })
+
+	// 1. 超时：标为 TimedOut + Inconclusive，且不把这套 Java 记坏进缓存
+	runJavaVersion = func(_ context.Context, _ string) ([]byte, error) {
+		return nil, context.DeadlineExceeded
+	}
+	r := CheckForStart(context.Background(), exe17, 17)
+	if r.OK || !r.TimedOut || !r.Inconclusive {
+		t.Fatalf("超时应标记 TimedOut 和 Inconclusive：%+v", r)
+	}
+	if got := cachedCheck(exe17); got != nil {
+		t.Fatalf("超时未得出结论不应写入失败缓存：%+v", got)
+	}
+
+	// 2. 缺 jvm.dll：认得出的坏，Inconclusive=false 并记入缓存
+	runJavaVersion = func(_ context.Context, _ string) ([]byte, error) {
+		return []byte("Error: missing `server' JVM at `D:\\MineDeck\\runtimes\\java-17\\bin\\server\\jvm.dll'."), errors.New("exit status 1")
+	}
+	r = CheckForStart(context.Background(), exe17, 17)
+	if r.OK || r.TimedOut || r.Inconclusive {
+		t.Fatalf("缺 jvm.dll 应为明确失败：%+v", r)
+	}
+	if got := cachedCheck(exe17); got == nil || got.OK {
+		t.Fatalf("明确失败应写入缓存：%+v", got)
+	}
+
+	// 3. 退出码非零且有输出：认得出的坏
+	clearCheck(exe17)
+	runJavaVersion = func(_ context.Context, _ string) ([]byte, error) {
+		return []byte("Error: Could not create the Java Virtual Machine."), errors.New("exit status 1")
+	}
+	r = CheckForStart(context.Background(), exe17, 17)
+	if r.OK || r.Inconclusive {
+		t.Fatalf("非零退出且有输出应为明确失败：%+v", r)
+	}
+
+	// 4. 便携版大版本对不上：认得出的坏
+	clearCheck(exe17)
+	runJavaVersion = func(_ context.Context, _ string) ([]byte, error) {
+		return []byte(`openjdk version "21.0.4"`), nil
+	}
+	r = CheckForStart(context.Background(), exe17, 17)
+	if r.OK || r.Inconclusive || r.Major != 21 {
+		t.Fatalf("便携版大版本不匹配应为明确失败：%+v", r)
+	}
+
+	// 5. 退出非零但无输出：没得出结论，不写缓存
+	clearCheck(exe17)
+	runJavaVersion = func(_ context.Context, _ string) ([]byte, error) {
+		return nil, errors.New("exit status 1")
+	}
+	r = CheckForStart(context.Background(), exe17, 17)
+	if r.OK || r.TimedOut || !r.Inconclusive {
+		t.Fatalf("无输出失败应标记 Inconclusive：%+v", r)
+	}
+	if got := cachedCheck(exe17); got != nil {
+		t.Fatalf("无结论不应写入缓存：%+v", got)
+	}
+}

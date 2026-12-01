@@ -1,6 +1,12 @@
 package relocate
 
-import "testing"
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
 
 func TestCheckWithEnvLocationsAndDriveFallback(t *testing.T) {
 	baseEnv := envProbe{
@@ -140,4 +146,91 @@ func TestCheckWithEnvLocationsAndDriveFallback(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExecuteRejectsExistingCopyAndHadConfig(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("relocate.Execute 仅在 Windows 上支持")
+	}
+
+	oldHad, oldShortcut, oldScript := hadConfigOnStart, createShortcut, startScript
+	scriptCalled := false
+	hadCfg := false
+	hadConfigOnStart = func() bool { return hadCfg }
+	createShortcut = func(string, string) error { return nil }
+	startScript = func(string, string, string, int) error {
+		scriptCalled = true
+		return nil
+	}
+	t.Cleanup(func() {
+		hadConfigOnStart, createShortcut, startScript = oldHad, oldShortcut, oldScript
+	})
+
+	t.Run("目标已有 config.json 时拒绝且不改原文件", func(t *testing.T) {
+		scriptCalled = false
+		hadCfg = false
+		dest := t.TempDir()
+		cfgPath := filepath.Join(dest, "config.json")
+		orig := `{"marker":"keep-config"}`
+		if err := os.WriteFile(cfgPath, []byte(orig), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Execute(Request{DestDir: dest})
+		if !errors.Is(err, ErrDestHasCopy) {
+			t.Fatalf("期望返回 ErrDestHasCopy，实际：%v", err)
+		}
+		got, err := os.ReadFile(cfgPath)
+		if err != nil || string(got) != orig {
+			t.Fatalf("目标 config.json 不应被改动：got=%q err=%v", got, err)
+		}
+		if _, err := os.Stat(filepath.Join(dest, "MineDeck.exe")); !os.IsNotExist(err) {
+			t.Fatalf("不应向目标复制 MineDeck.exe：err=%v", err)
+		}
+		if scriptCalled {
+			t.Fatal("拒绝搬家后不应启动搬家脚本")
+		}
+	})
+
+	t.Run("目标已有 MineDeck.exe 时拒绝且不改原文件", func(t *testing.T) {
+		scriptCalled = false
+		hadCfg = false
+		dest := t.TempDir()
+		exePath := filepath.Join(dest, "MineDeck.exe")
+		orig := "fake-existing-exe-marker"
+		if err := os.WriteFile(exePath, []byte(orig), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Execute(Request{DestDir: dest})
+		if !errors.Is(err, ErrDestHasCopy) {
+			t.Fatalf("期望返回 ErrDestHasCopy，实际：%v", err)
+		}
+		got, err := os.ReadFile(exePath)
+		if err != nil || string(got) != orig {
+			t.Fatalf("目标 MineDeck.exe 不应被改动：got=%q err=%v", got, err)
+		}
+		if _, err := os.Stat(filepath.Join(dest, "config.json")); !os.IsNotExist(err) {
+			t.Fatalf("不应向目标写入 config.json：err=%v", err)
+		}
+		if scriptCalled {
+			t.Fatal("拒绝搬家后不应启动搬家脚本")
+		}
+	})
+
+	t.Run("程序目录启动时已有 config.json 时拒绝搬家", func(t *testing.T) {
+		scriptCalled = false
+		hadCfg = true
+		dest := t.TempDir()
+		_, err := Execute(Request{DestDir: dest})
+		if err == nil {
+			t.Fatal("hadConfigOnStart 为真时应拒绝搬家")
+		}
+		for _, name := range []string{"config.json", "MineDeck.exe"} {
+			if _, serr := os.Stat(filepath.Join(dest, name)); !os.IsNotExist(serr) {
+				t.Fatalf("拒绝搬家后目标不应出现 %s：err=%v", name, serr)
+			}
+		}
+		if scriptCalled {
+			t.Fatal("拒绝搬家后不应启动搬家脚本")
+		}
+	})
 }

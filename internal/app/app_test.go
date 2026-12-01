@@ -241,3 +241,26 @@ func TestUpdateChannelNotBackfilled(t *testing.T) {
 		t.Fatalf("选过的渠道重启后应还在：%q", c.UpdateChannel)
 	}
 }
+
+// 回归：老配置（tosAccepted=true, tosVersion=1）经由其他 UpdateConfig 改动后，tosVersion 不能被悄悄补成当前版本。
+func TestUpdateConfigDoesNotAutoBumpTosVersion(t *testing.T) {
+	tempBase(t)
+	if _, err := UpdateConfig(func(c *Config) error {
+		c.TosAccepted = true
+		c.TosVersion = 1
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpdateConfig(func(c *Config) error {
+		c.ChromeColor = "#112233"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	got := GetConfig()
+	if !got.TosAccepted || got.TosVersion != 1 {
+		t.Fatalf("其他设置保存后不应自动提升 TosVersion：accepted=%v ver=%d", got.TosAccepted, got.TosVersion)
+	}
+}

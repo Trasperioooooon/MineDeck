@@ -13,6 +13,7 @@ import (
 
 	"minedeck/internal/events"
 	"minedeck/internal/fakeserver"
+	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
 )
 
@@ -182,5 +183,62 @@ func TestReadSettingsWithBOM(t *testing.T) {
 	}
 	if _, err := readSettings(t.TempDir()); !os.IsNotExist(err) {
 		t.Errorf("没有 instance.json 的目录：%v", err)
+	}
+}
+
+func TestJavaPrecheckVerdict(t *testing.T) {
+	cases := []struct {
+		name      string
+		chk       *java.CheckResponse
+		wantBlock bool
+		wantNote  string
+	}{
+		{
+			name:      "nil 不拦",
+			chk:       nil,
+			wantBlock: false,
+		},
+		{
+			name:      "检查通过不拦",
+			chk:       &java.CheckResponse{OK: true, Major: 21},
+			wantBlock: false,
+		},
+		{
+			name:      "超时不拦且记日志",
+			chk:       &java.CheckResponse{OK: false, TimedOut: true, Inconclusive: true, Reason: "运行 java -version 超时（超过 5 秒未响应）"},
+			wantBlock: false,
+			wantNote:  "Java 检查超时",
+		},
+		{
+			name:      "其他无结论不拦且记日志",
+			chk:       &java.CheckResponse{OK: false, Inconclusive: true, Reason: "运行 java -version 未输出可识别的版本号"},
+			wantBlock: false,
+			wantNote:  "没有得出结论",
+		},
+		{
+			name:      "缺 jvm.dll 拦截",
+			chk:       &java.CheckResponse{OK: false, Reason: `运行 java -version 失败：缺少 bin\server\jvm.dll`},
+			wantBlock: true,
+		},
+		{
+			name:      "便携版大版本不匹配拦截",
+			chk:       &java.CheckResponse{OK: false, Major: 21, Reason: "报出的版本是 Java 21，与目录预期的 Java 17 不一致"},
+			wantBlock: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			block, note := javaPrecheckVerdict(tc.chk)
+			if block != tc.wantBlock {
+				t.Fatalf("javaPrecheckVerdict() block=%v, want %v (note=%q)", block, tc.wantBlock, note)
+			}
+			if tc.wantNote != "" && !strings.Contains(note, tc.wantNote) {
+				t.Fatalf("note = %q，期望包含 %q", note, tc.wantNote)
+			}
+			if tc.wantNote == "" && note != "" {
+				t.Fatalf("期望无日志，实际 note=%q", note)
+			}
+		})
 	}
 }
