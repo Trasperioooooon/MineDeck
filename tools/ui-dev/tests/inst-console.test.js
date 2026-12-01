@@ -197,4 +197,55 @@ module.exports = {
     await page.click('#dialogs [data-key="ok"]');
     await t.until(() => t.mock.state.lastTransferExport && t.mock.state.lastTransferExport.inst === "机械动力整合包", "成功触发交接包导出接口");
   },
+
+  "控制台识别 javaBroken 显示重新下载 Java 按钮并自动滤除 rule=start-failed（C3/B4-02）": async t => {
+    await t.state({
+      inst: {
+        name: "机械动力整合包",
+        lastStartError: "Java 17 无法启动",
+      },
+      stage4: {
+        diag: {
+          "机械动力整合包": {
+            findings: [
+              {
+                rule: "start-failed",
+                severity: "error",
+                title: "上次未能启动",
+                summary: "Java 17 无法启动",
+              },
+              {
+                rule: "java-broken",
+                severity: "error",
+                title: "便携 Java 17 无法启动",
+                summary: "缺少 bin/server/jvm.dll，可能被安全软件误删",
+                fixes: ["点击右侧「重新下载 Java 17」自动修复便携运行时"],
+                javaBroken: { major: 17 },
+              },
+            ],
+            crashed: true,
+            lines: 4,
+          },
+        },
+      },
+    });
+
+    const page = await t.open(instUrl("机械动力整合包", "console"));
+    await page.waitForSelector(".in-dg");
+
+    // rule: "start-failed" 已被滤除，横幅主标题应为「便携 Java 17 无法启动」且没有 +1 按钮
+    t.ok((await page.textContent(".in-dgt b")).includes("便携 Java 17 无法启动"), "应滤除 start-failed 并突出显示 javaBroken 结论");
+    t.eq(await page.locator(".in-dgk").count(), 0, "滤除后只剩 1 条，不显示 +1");
+
+    const redlBtn = page.locator(".in-dgj");
+    t.eq(await redlBtn.count(), 1, "应出现「重新下载 Java 17」按钮");
+    t.ok((await redlBtn.textContent()).includes("重新下载 Java 17"), "按钮文案包含版本号");
+
+    await redlBtn.click();
+    await t.until(async () => (await page.locator(".in-dg").count()) === 0, "重新下载完成后横幅关闭");
+    await t.until(
+      async () => (await page.textContent(".in-out")).includes("[MineDeck] Java 17 已重新下载并通过检查，现可启动服务器"),
+      "终端应追加 Java 重新下载完成提示行",
+    );
+  },
 };

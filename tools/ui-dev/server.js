@@ -4432,13 +4432,21 @@ function stage4InitState(state, ui) {
     hasWindow: true,
     saveAsPath: null, // null = 默认路径，"" = 取消，string = 指定保存路径
     failTunnelMove: false,
+    failModUpdate: false,
+    failBuild: false,
     consoleLines: {}, // instName -> string[]
     diag: {},         // instName -> { findings, crashed, exit, lines }
+    addons: {},       // instName -> InstalledAddon[]
+    modTrash: {},     // instName -> string[]（每服保留最近 5 份）
     lastSaveAs: null,
     lastDownload: null,
     lastPlayerOp: null,
     lastTunnelMove: null,
+    lastModUpdate: null,
+    lastBuildSet: null,
     moveSeq: 0,
+    updateSeq: 0,
+    buildSeq: 0,
   };
 }
 function stage4MockState(state, b) {
@@ -4448,8 +4456,16 @@ function stage4MockState(state, b) {
   if ("hasWindow" in b) s4.hasWindow = !!b.hasWindow;
   if ("saveAsPath" in b) s4.saveAsPath = b.saveAsPath;
   if ("failTunnelMove" in b) s4.failTunnelMove = !!b.failTunnelMove;
+  if ("failModUpdate" in b) s4.failModUpdate = !!b.failModUpdate;
+  if ("failBuild" in b) s4.failBuild = !!b.failBuild;
   if (b.consoleLines && typeof b.consoleLines === "object") Object.assign(s4.consoleLines || (s4.consoleLines = {}), b.consoleLines);
   if (b.diag && typeof b.diag === "object") Object.assign(s4.diag || (s4.diag = {}), b.diag);
+  if (b.addons && typeof b.addons === "object") {
+    s4.addons = s4.addons || {};
+    for (const [k, v] of Object.entries(b.addons)) {
+      if (Array.isArray(v)) s4.addons[k] = JSON.parse(JSON.stringify(v));
+    }
+  }
   if (b.props && typeof b.props === "object") {
     for (const [instName, pairs] of Object.entries(b.props)) {
       const it = state.instances.find(x => x.name === instName);
@@ -4597,7 +4613,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     ok(res, { taskId: tid });
     return true;
   }
-  if (seg[2] === "tasks" && seg[3] && seg[3].startsWith("task-tunnel-move-") && m === "GET") {
+  if (seg[2] === "tasks" && seg[3] && (seg[3].startsWith("task-tunnel-move-") || seg[3].startsWith("task-mods-update-") || seg[3].startsWith("task-build-")) && m === "GET") {
     const t = state.taskList.find(x => x.id === seg[3]);
     if (!t) { err(res, 404, "任务不存在"); return true; }
     ok(res, t);
@@ -4609,6 +4625,209 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
   const name = seg[3], sub = seg[4] || "";
   const i = state.instances.find(x => x.name === name);
   if (!i) return false;
+
+  // 1.5 诊断覆写（含 javaBroken 测试场景，不依赖 stage4.active）
+  if (sub === "diag" && !seg[5] && m === "GET" && s4.diag && name in s4.diag) {
+    ok(res, s4.diag[name]);
+    return true;
+  }
+
+  // 1.6 插件 / 模组已安装富列表（GET /api/instances/{name}/addons）与更新任务（POST .../mods/update）
+  const stage4AddonsOf = () => {
+    s4.addons = s4.addons || {};
+    if (s4.addons[name]) return s4.addons[name];
+    const plugCores = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]);
+    const isPlug = plugCores.has(i.core);
+    if (i.core === "other") {
+      s4.addons[name] = [
+        { file: "custom-core-addon.jar", id: "customaddon", name: "Custom Addon", version: "1.0.0", size: 245760 },
+      ];
+      return s4.addons[name];
+    }
+    const base = modsOf(i);
+    s4.addons[name] = base.map((mItem, idx) => {
+      const rec = !!(mItem.projectId || idx < 2);
+      const pid = mItem.projectId || (isPlug ? (idx === 0 ? "essentialsx" : "luckperms") : (idx === 0 ? "create" : "ftb-ultimine"));
+      const item = {
+        file: mItem.file,
+        id: mItem.id || "",
+        name: mItem.name || mItem.file,
+        version: mItem.version || "1.0.0",
+        disabled: !!mItem.disabled,
+        size: 512000 + idx * 128000,
+        recognized: rec,
+        ...(rec ? { projectId: pid, slug: pid, projectUrl: `https://modrinth.com/${isPlug ? "plugin" : "mod"}/${pid}` } : {}),
+      };
+      if (idx === 0 && !isPlug) {
+        item.update = {
+          from: item.version,
+          to: "0.5.2",
+          versionId: "v-create-052",
+          fileName: "create-1.20.1-0.5.2.jar",
+          url: "https://cdn.modrinth.com/data/create/create-1.20.1-0.5.2.jar",
+          sha1: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          size: 16200000,
+        };
+      } else if (idx === 0 && isPlug) {
+        item.update = {
+          from: item.version,
+          to: "2.21.0",
+          versionId: "v-essx-221",
+          fileName: "EssentialsX-2.21.0.jar",
+          url: "https://cdn.modrinth.com/data/essx/EssentialsX-2.21.0.jar",
+          sha1: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          size: 2800000,
+        };
+      }
+      return item;
+    });
+    return s4.addons[name];
+  };
+
+  const stage4PushTrash = file => {
+    s4.modTrash = s4.modTrash || {};
+    const arr = s4.modTrash[name] || (s4.modTrash[name] = []);
+    arr.push(file);
+    while (arr.length > 5) arr.shift();
+  };
+
+  if (sub === "addons" && !seg[5] && m === "GET") {
+    if (i.core === "vanilla") { err(res, 400, `「${name}」是 vanilla 核心，没有模组或插件文件夹`); return true; }
+    const plugCores = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]);
+    const noBrowse = i.core === "other";
+    const isPlug = plugCores.has(i.core);
+    const dir = isPlug ? "plugins" : "mods";
+    const items = stage4AddonsOf().map(x => ({ ...x, ...(noBrowse ? { update: undefined } : {}) }));
+    const disabled = items.filter(x => x.disabled).length;
+    const updatable = noBrowse ? 0 : items.filter(x => x.update).length;
+    const out = {
+      dir,
+      core: i.core,
+      rtype: noBrowse ? "" : (isPlug ? "plugin" : "mod"),
+      noBrowse,
+      count: items.length,
+      disabled,
+      updatable,
+      items,
+    };
+    if (!noBrowse && state.modcart && state.modcart.draftInst === name) {
+      const dv = modcartView(state, "", i.core);
+      if (dv.total > 0) out.draft = dv;
+    }
+    ok(res, out);
+    return true;
+  }
+
+  if (sub === "mods" && seg[5] === "update" && m === "POST") {
+    if (i.core === "vanilla" || i.core === "other") { err(res, 400, `「${name}」不支持在线更新插件或模组`); return true; }
+    if (i.status !== "stopped") { err(res, 409, "请先停止服务器再更新插件或模组"); return true; }
+    const b = await readBody(req);
+    const reqFiles = Array.isArray(b && b.files) ? b.files.map(String) : [];
+    const list = stage4AddonsOf();
+    const byFile = new Map(list.map(x => [x.file, x]));
+    const dependents = new Map();
+    for (const it of list) {
+      for (const reqF of it.needs || []) {
+        if (!dependents.has(reqF)) dependents.set(reqF, []);
+        dependents.get(reqF).push(it.file);
+      }
+    }
+    const picked = new Map();
+    const queue = [];
+    if (!reqFiles.length) {
+      for (const it of list) if (it.update) { picked.set(it.file, { reason: "", viaName: "" }); queue.push(it.file); }
+    } else {
+      for (const f of reqFiles) {
+        const it = byFile.get(f);
+        if (it && it.update && !picked.has(it.file)) { picked.set(it.file, { reason: "", viaName: "" }); queue.push(it.file); }
+      }
+    }
+    for (let k = 0; k < queue.length; k++) {
+      const curF = queue[k], cur = byFile.get(curF);
+      for (const preF of (cur && cur.needs) || []) {
+        const pre = byFile.get(preF);
+        if (pre && pre.update && !picked.has(preF)) { picked.set(preF, { reason: "pre", viaName: cur.name }); queue.push(preF); }
+      }
+      for (const depF of dependents.get(curF) || []) {
+        const dep = byFile.get(depF);
+        if (dep && dep.update && !picked.has(depF)) { picked.set(depF, { reason: "dep", viaName: cur.name }); queue.push(depF); }
+      }
+    }
+    const tid = `task-mods-update-${++s4.updateSeq}`;
+    s4.lastModUpdate = { inst: name, files: reqFiles, planned: [...picked.keys()], taskId: tid };
+    const failed = !!s4.failModUpdate;
+    const updated = [];
+    if (!failed) {
+      for (const it of list) {
+        const pk = picked.get(it.file);
+        if (!pk || !it.update) continue;
+        const oldFile = it.file;
+        const destFile = it.update.fileName + (it.disabled ? ".disabled" : "");
+        const from = it.update.from, to = it.update.to;
+        stage4PushTrash(oldFile);
+        it.file = destFile;
+        it.version = to;
+        delete it.update;
+        // 同步更新其它项 needs 里的旧文件名
+        for (const other of list) {
+          if (Array.isArray(other.needs)) {
+            other.needs = other.needs.map(nf => nf === oldFile ? destFile : nf);
+          }
+        }
+        updated.push({ oldFile, file: destFile, name: it.name, from, to, reason: pk.reason, viaName: pk.viaName, disabled: !!it.disabled });
+      }
+    }
+    state.taskList.push({
+      id: tid,
+      title: `更新「${name}」的插件或模组`,
+      kind: "mods-update",
+      inst: name,
+      steps: [
+        { name: "检查可更新版本与关联前置", status: "done" },
+        { name: "下载新版本文件", status: failed ? "error" : "done" },
+        { name: "替换文件并归档旧版", status: failed ? "pending" : "done" },
+      ],
+      log: failed ? ["下载更新包失败，原文件未受影响"] : updated.map(u => `已更新 ${u.name}：${u.from} -> ${u.to}`),
+      ended: true,
+      error: failed ? "下载更新包失败（模拟网络异常）" : "",
+      result: failed ? "" : JSON.stringify(updated),
+    });
+    ok(res, { taskId: tid });
+    return true;
+  }
+
+  // 1.7 指定构建切换（PUT /api/instances/{name}/build）
+  if (sub === "build" && !seg[5] && m === "PUT") {
+    const b = await readBody(req);
+    const build = String((b && b.build) || "").trim();
+    if (!build || /[/\\:]|\.\./.test(build)) { err(res, 400, "构建号格式不正确"); return true; }
+    if (i.core === "vanilla" || i.core === "other" || i.kind === "proxy") {
+      err(res, 400, `「${name}」（${i.core}）不支持指定构建`);
+      return true;
+    }
+    if (i.status !== "stopped") { err(res, 409, "请先停止服务器再更换构建"); return true; }
+    const tid = `task-build-${++s4.buildSeq}`;
+    s4.lastBuildSet = { inst: name, build, taskId: tid };
+    const failed = !!s4.failBuild;
+    if (!failed) i.build = build;
+    state.taskList.push({
+      id: tid,
+      title: `为「${name}」切换构建 ${build}`,
+      kind: "build",
+      inst: name,
+      steps: [
+        { name: "校验构建信息", status: "done" },
+        { name: "下载服务端构建", status: failed ? "error" : "done" },
+        { name: "更新启动配置", status: failed ? "pending" : "done" },
+      ],
+      log: failed ? ["下载服务端构建失败"] : [`已切换至构建 ${build}，下次启动生效`],
+      ended: true,
+      error: failed ? "下载服务端构建失败（模拟错误）" : "",
+      result: failed ? "" : build,
+    });
+    ok(res, { taskId: tid });
+    return true;
+  }
 
   // 2. 备份下载（GET /api/instances/{name}/backups/download?file=...）
   if (sub === "backups" && seg[5] === "download" && m === "GET") {
@@ -4793,6 +5012,38 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       xmxMb: nextXmx, xmsMb: nextXms, extraJvm: nextJvm,
       launchArgs: [`-Xms${nextXms}M`, `-Xmx${nextXmx}M`, "-Dfile.encoding=UTF-8", ...(nextEnc !== "gbk" ? ["-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"] : []), "-XX:-OmitStackTraceInFastThrow", ...nextJvm, "-jar", "server.jar", "nogui"],
     });
+    return true;
+  }
+  if (sub === "mods" && seg[5] === "toggle" && m === "POST") {
+    const b = await readBody(req);
+    const file = String((b && b.file) || "");
+    const enable = !!(b && b.enable);
+    const list = stage4AddonsOf();
+    const hit = list.find(x => x.file === file);
+    if (!hit) { err(res, 404, "未找到文件：" + file); return true; }
+    const base = hit.file.replace(/\.disabled$/i, "");
+    const nextFile = enable ? base : base + ".disabled";
+    hit.file = nextFile;
+    hit.disabled = !enable;
+    const rawList = modsOf(i);
+    const rawHit = rawList.find(x => x.file === file);
+    if (rawHit) { rawHit.file = nextFile; rawHit.disabled = !enable; }
+    ok(res, { file: nextFile });
+    return true;
+  }
+  if (sub === "mods" && seg[5] === "delete" && m === "POST") {
+    if (i.status !== "stopped") { err(res, 400, "先停止服务器再删除：运行中这些文件被服务器占着，删了也要重启才算数"); return true; }
+    const b = await readBody(req);
+    const file = String((b && b.file) || "");
+    const list = stage4AddonsOf();
+    const idx = list.findIndex(x => x.file === file);
+    if (idx < 0) { err(res, 404, "未找到文件：" + file); return true; }
+    list.splice(idx, 1);
+    stage4PushTrash(file);
+    const rawList = modsOf(i);
+    const rIdx = rawList.findIndex(x => x.file === file);
+    if (rIdx >= 0) rawList.splice(rIdx, 1);
+    ok(res, { file, movedTo: `.minedeck\\已删除\\mods\\${file}`, dir: ".minedeck\\已删除\\mods" });
     return true;
   }
   if (sub === "diag" && m === "GET" && s4.diag && s4.diag[name]) {
