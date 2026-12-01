@@ -465,7 +465,8 @@
 | token | 值 | 用在哪 |
 |---|---|---|
 | `--w-welcome` | `760px` | 首次引导页版心宽度 |
-| `--sp-36` | `36px` | 首次引导页顶部留白 |
+| `--sp-36` / `--sp-44` | `36px` / `44px` | 首次引导页顶部留白 / 设置页错误态纵向留白 |
+| `--fs-sub` | `15px` | 设置页平台账户名等次级标题字号 |
 | `--lh-h2` | `30px` | 24px 页头标题行高 |
 | `--qr-light` / `--qr-dark` | `#ffffff` / `#111111` | 手机远程管理二维码恒定浅底与深码（不随深浅主题反色） |
 | `--sw-blue` / `--sw-indigo` / `--sw-violet` / `--sw-teal` / `--sw-green` / `--sw-orange` / `--sw-rose` / `--sw-graphite` | 对应 8 种强调色色块色值 | 外观页强调色色块 |
@@ -485,6 +486,9 @@
 | `--ring-acc` | `inset 0 0 0 2px var(--accent)` | 外观页强调色滑动选中环 |
 | `--ring-bgi` / `--ring-bgi-hov` | `inset 0 0 0 1px` 黑 12%（悬停加白 6% 覆层） | 外观页背景图预览框边框与悬停高光 |
 | `--ring-err` | `inset 0 0 0 1px var(--line-danger)` | 引导页未同意协议等行内描红提示 |
+| `--pill-off` | 正文色 8% | 停用/未连接状态胶囊与常规小标签底色 |
+| `--term-muted` | `--term-fg` 88% 混进 `--term-bg` | 终端日志空态提示字 |
+| `--term-thumb` / `--term-thumb-hov` | `--term-fg` 34% / 55% | 终端日志细滚动条（常态 / 悬停） |
 
 #### 阶段 6：AI 助手面板、工具箱
 

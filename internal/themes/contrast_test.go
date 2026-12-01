@@ -416,7 +416,8 @@ func nextChecks() []check {
 
 		// ---- 阶段 4 结束 ----
 		// ---- 阶段 5：全局设置、引导页、下载与更新 ----
-
+		check{fg: "--muted", bg: "--pill-off", base: "--surface", min: 4.5},
+		check{fg: "--term-muted", bg: "--term-bg", min: 4.5},
 		// ---- 阶段 5 结束 ----
 		// ---- 阶段 6：AI 助手面板、工具箱 ----
 
@@ -510,6 +511,8 @@ var nextExempt = map[string]string{
 	"--ring-bgi":      "外观页背景图预览框细内边，描边，不承载字",
 	"--ring-bgi-hov":  "外观页背景图预览框悬停高光覆层，纯装饰，不承载字",
 	"--ring-err":      "引导页未同意协议行内描红提示框，描边，不承载字",
+	"--term-thumb":    "终端日志区域滚动条细条，图形，不承载字",
+	"--term-thumb-hov": "终端日志区域滚动条细条悬停，图形，不承载字",
 	// ---- 阶段 5 结束 ----
 	// ---- 阶段 6：AI 助手面板、工具箱 ----
 

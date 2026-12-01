@@ -146,6 +146,8 @@
   /* ---- 阶段 5：全局设置、引导页、下载与更新 ---- */
   --w-welcome: 760px;
   --sp-36: 36px;
+  --sp-44: 44px;
+  --fs-sub: 15px;
   --lh-h2: 30px;
   --qr-light: #ffffff;
   --qr-dark: #111111;
@@ -264,6 +266,10 @@
   --ring-bgi: inset 0 0 0 1px color-mix(in srgb, #000000 12%, transparent);
   --ring-bgi-hov: inset 0 0 0 1px color-mix(in srgb, #000000 12%, transparent), inset 0 0 0 999px color-mix(in srgb, #ffffff 6%, transparent);
   --ring-err: inset 0 0 0 1px var(--line-danger);
+  --pill-off: color-mix(in srgb, var(--text) 8%, transparent);
+  --term-muted: color-mix(in srgb, var(--term-fg) 88%, var(--term-bg));
+  --term-thumb: color-mix(in srgb, var(--term-fg) 34%, transparent);
+  --term-thumb-hov: color-mix(in srgb, var(--term-fg) 55%, transparent);
   /* ---- 阶段 5 结束 ---- */
   /* ---- 阶段 6：AI 助手面板、工具箱 ---- */
 

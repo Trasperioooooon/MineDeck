@@ -11,7 +11,7 @@ import { icon } from "../../lib/icons.js";
 export const styles = ["pages/settings.css"];
 
 const SECS = [
-  { id: "tunnels", label: "内网穿透", ic: "link", load: null },
+  { id: "tunnels", label: "内网穿透", ic: "link", load: () => import("./tunnels.js") },
   { id: "download", label: "下载与网络", ic: "globe", load: null },
   { id: "java", label: "Java 运行时", ic: "coffee", load: null },
   { id: "storage", label: "存储位置", ic: "folder", load: null },
