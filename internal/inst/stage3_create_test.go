@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"minedeck/internal/app"
 	"minedeck/internal/frpacct"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
@@ -160,7 +161,14 @@ func TestModpackKindAndCancelText(t *testing.T) {
 		t.Fatalf("整合包取消文案/kind 不对: %+v", sn)
 	}
 
-	// 核对完成日志分支
+	// 核对完成日志分支。completeCreate 会把服务器所在的根目录记进全局配置并存盘，
+	// 程序目录先指到临时目录，别在包目录里留下 config.json；收尾时先还原配置再还原目录。
+	oldBase, oldCfg := app.Base, app.GetConfig()
+	app.Base = t.TempDir()
+	t.Cleanup(func() {
+		_, _ = app.UpdateConfig(func(c *app.Config) error { *c = oldCfg; return nil })
+		app.Base = oldBase
+	})
 	dir := t.TempDir()
 	m := &Manager{insts: map[string]*Instance{}, creating: map[string]bool{}, Tasks: mg}
 	i := &Instance{Settings: Settings{Name: "pack-ok", Core: mcsrc.CoreFabric, MC: "1.21.4", JavaMajor: 21, JavaPath: "java", XmxMB: 2048, XmsMB: 1024, LaunchTarget: "jar:server.jar"}, Dir: dir, Console: newConsole()}

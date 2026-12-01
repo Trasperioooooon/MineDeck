@@ -167,9 +167,10 @@ func TestStage3GlobalCustomTunnelCreator(t *testing.T) {
 	oldCfg := app.GetConfig()
 	tmp := t.TempDir()
 	app.Base = tmp
+	// 先在临时目录里把配置还原，再把程序目录还回去；顺序反过来会把 config.json 存进包目录。
 	t.Cleanup(func() {
-		app.Base = oldBase
 		_, _ = app.UpdateConfig(func(c *app.Config) error { *c = oldCfg; return nil })
+		app.Base = oldBase
 	})
 	_, _ = app.UpdateConfig(func(c *app.Config) error {
 		*c = app.Config{Source: "auto", FrpsAddr: "frp.example.com", FrpsPort: 7000}
