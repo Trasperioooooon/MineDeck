@@ -29,10 +29,17 @@ import (
 	"minedeck/internal/zipguard"
 )
 
+// JavaUser 正在配置或运行着某套 Java 的服务器（v3.3.0 B5-10）。
+type JavaUser struct {
+	Name    string `json:"name"`
+	Running bool   `json:"running"`
+}
+
 type Info struct {
-	Major int          `json:"major"`
-	Path  string       `json:"path"` // java.exe 绝对路径
-	Check *CheckResult `json:"check,omitempty"`
+	Major  int          `json:"major"`
+	Path   string       `json:"path"` // java.exe 绝对路径
+	Check  *CheckResult `json:"check,omitempty"`
+	UsedBy []JavaUser   `json:"usedBy,omitempty"`
 }
 
 func Dir(major int) string {

@@ -119,3 +119,47 @@ func TestStage5UpdateStatusOp(t *testing.T) {
 		t.Fatalf("expected idle, got %+v", st)
 	}
 }
+
+func TestStage5ZeroFootprintBeforeTosAndJavaUsedBy(t *testing.T) {
+	reg, mgr := newCatalogMgr(t)
+	ctx := context.Background()
+	local := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
+
+	// 1. StorageReady=false 时 app.config.set 改 chromeColor 不落盘、ops.Log 不建目录
+	tmpBase := t.TempDir()
+	oldBase := app.Base
+	oldRuntimes, oldCache, oldServers, oldBackups := app.RuntimesDir, app.CacheDir, app.ServersDir, app.BackupsDir
+	app.Base = tmpBase
+	app.RuntimesDir = filepath.Join(tmpBase, "runtimes")
+	app.CacheDir = filepath.Join(tmpBase, "cache")
+	app.ServersDir = filepath.Join(tmpBase, "servers")
+	app.BackupsDir = filepath.Join(tmpBase, "backups")
+	app.SetStorageReady(false)
+	t.Cleanup(func() {
+		app.Base = oldBase
+		app.RuntimesDir, app.CacheDir, app.ServersDir, app.BackupsDir = oldRuntimes, oldCache, oldServers, oldBackups
+		app.SetStorageReady(true)
+	})
+
+	if _, err := reg.Do(ctx, local, "app.config.set", ops.ArgsOf(map[string]any{"chromeColor": "#112233"})); err != nil {
+		t.Fatalf("app.config.set chromeColor: %v", err)
+	}
+	if ents, _ := os.ReadDir(tmpBase); len(ents) != 0 {
+		t.Fatalf("同意协议前不应在程序目录落盘任何文件或目录，实际：%v", ents)
+	}
+
+	// 同意协议后自动放开落盘、写 config.json（tosVersion=2）并创建四个目录
+	if _, err := reg.Do(ctx, local, "app.config.set", ops.ArgsOf(map[string]any{"tosAccepted": true, "onboarded": true})); err != nil {
+		t.Fatalf("app.config.set tosAccepted: %v", err)
+	}
+	if !app.StorageReady() || app.GetConfig().TosVersion != app.CurrentTosVersion {
+		t.Fatalf("同意协议后应放开落盘并记录 tosVersion=%d，实际 ready=%v ver=%d",
+			app.CurrentTosVersion, app.StorageReady(), app.GetConfig().TosVersion)
+	}
+	for _, want := range []string{"config.json", "runtimes", "cache", "servers", "backups"} {
+		if _, err := os.Stat(filepath.Join(tmpBase, want)); err != nil {
+			t.Fatalf("同意协议后缺少 %s: %v", want, err)
+		}
+	}
+	_ = mgr
+}

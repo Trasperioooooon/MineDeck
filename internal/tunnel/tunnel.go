@@ -874,6 +874,9 @@ func (m *Manager) Add(t Tunnel) (*Tunnel, error) {
 	if err := checkGuardPort(&t, m.guardPort); err != nil {
 		return nil, err
 	}
+	if err := m.checkDupNameLocked(t.Name, ""); err != nil {
+		return nil, err
+	}
 	prev := m.tunnels
 	m.seq++
 	t.ID = "tun" + strconv.Itoa(m.seq)
@@ -1031,6 +1034,11 @@ func (m *Manager) replaceLocked(id string, t Tunnel, sealed string, opt UpdateOp
 	old := m.get(id)
 	if old == nil {
 		return fmt.Errorf("隧道不存在")
+	}
+	if !strings.EqualFold(strings.TrimSpace(old.Name), t.Name) {
+		if err := m.checkDupNameLocked(t.Name, id); err != nil {
+			return err
+		}
 	}
 	if err := checkProxyID(&t, old); err != nil {
 		return err
@@ -1201,12 +1209,28 @@ func checkProxyID(t, old *Tunnel) error {
 
 func validate(t *Tunnel) error { return validateKeep(t, false) }
 
+// checkDupNameLocked 检查隧道名称是否与已有隧道重名（不分大小写；skipID 为正在编辑的自身编号）。
+func (m *Manager) checkDupNameLocked(name, skipID string) error {
+	for _, x := range m.tunnels {
+		if x.ID == skipID {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(x.Name), name) {
+			return fmt.Errorf("已有同名隧道「%s」", x.Name)
+		}
+	}
+	return nil
+}
+
 // validateKeep 同 validate；keepCred 为 true 时凭据留空不算缺（修改时沿用存着的那份，由 UpdateOpt 拿锁后核对）。
 func validateKeep(t *Tunnel, keepCred bool) error {
 	t.Name = strings.TrimSpace(t.Name)
 	t.Credential = strings.TrimSpace(t.Credential)
 	if t.Name == "" {
 		return fmt.Errorf("请填写隧道名称")
+	}
+	if utf8.RuneCountInString(t.Name) > 30 {
+		return fmt.Errorf("隧道名称最多 30 个字")
 	}
 	switch t.Purpose {
 	case "", PurposeGame:

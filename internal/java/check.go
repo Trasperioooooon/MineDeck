@@ -154,6 +154,20 @@ func CheckKnown(ctx context.Context, rawPath string) (CheckResponse, error) {
 	return resp, nil
 }
 
+// CheckForStart 开服前快速检查该服务器配置的 Java 是否能启动，并刷新内存缓存（B5-35）。
+// 不限制路径必须在已知列表里（接管进来的服务器可能指向自定义路径）；若是便携 Java 则严格核对大版本。
+func CheckForStart(ctx context.Context, exePath string, expectedMajor int) CheckResponse {
+	p := filepath.Clean(strings.TrimSpace(exePath))
+	pm := portableMajorOf(p)
+	want := expectedMajor
+	if pm > 0 {
+		want = pm
+	}
+	resp := checkExe(ctx, p, want, pm > 0)
+	storeCheck(p, CheckResult{OK: resp.OK, Reason: resp.Reason})
+	return resp
+}
+
 // checkExe 跑一次 java -version 并核对退出码和大版本（strictMajor 为真时要求报出的大版本等于 expectedMajor）。
 func checkExe(ctx context.Context, exePath string, expectedMajor int, strictMajor bool) CheckResponse {
 	st, err := os.Stat(exePath)

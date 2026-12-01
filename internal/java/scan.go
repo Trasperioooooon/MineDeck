@@ -24,6 +24,7 @@ type ScannedJava struct {
 	Major   int          `json:"major"`
 	Version string       `json:"version"`
 	Check   *CheckResult `json:"check,omitempty"`
+	UsedBy  []JavaUser   `json:"usedBy,omitempty"`
 }
 
 var (
@@ -56,11 +57,15 @@ func saveCache(list []ScannedJava) {
 	clean := make([]ScannedJava, len(list))
 	copy(clean, list)
 	for i := range clean {
-		clean[i].Check = nil // 检查结果只留内存，重启后重新检查
+		clean[i].Check = nil  // 检查结果只留内存，重启后重新检查
+		clean[i].UsedBy = nil // 关联服务器按当前实例实时计算，不落缓存
 	}
 	scanMu.Lock()
 	cached, loaded = clean, true
 	scanMu.Unlock()
+	if !app.StorageReady() {
+		return
+	}
 	if b, err := json.MarshalIndent(clean, "", "  "); err == nil {
 		_ = os.WriteFile(cacheFile(), b, 0o644)
 	}
@@ -189,13 +194,18 @@ func AddManual(path string) (*ScannedJava, error) {
 	return &j, nil
 }
 
-// Resolve 返回满足 major 的 java.exe：本机已装 > 便携已装 > 自动下载。
+// Resolve 返回满足 major 的 java.exe：本机已装（需通过启动检查，否则改用 MineDeck 下载的 Java，B5-38） > 便携已装 > 自动下载。
 func Resolve(ctx context.Context, major int, logf func(string, ...any), prog func(done, total int64)) (string, error) {
 	for _, j := range Cached() {
 		if j.Major == major {
 			if _, err := os.Stat(j.Path); err == nil {
-				logf("使用本机已安装的 Java %d（%s）: %s", major, j.Version, j.Path)
-				return j.Path, nil
+				chk := checkExe(context.Background(), j.Path, major, false)
+				storeCheck(j.Path, CheckResult{OK: chk.OK, Reason: chk.Reason})
+				if chk.OK {
+					logf("使用本机已安装的 Java %d（%s）: %s", major, j.Version, j.Path)
+					return j.Path, nil
+				}
+				logf("本机已安装的 Java %d（%s）无法正常启动（%s），改用 MineDeck 下载的 Java", major, j.Path, chk.Reason)
 			}
 		}
 	}

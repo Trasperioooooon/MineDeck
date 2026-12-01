@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"minedeck/internal/app"
@@ -191,8 +190,8 @@ func exeBaseDir() (string, error) {
 		return "", err
 	}
 	base := filepath.Dir(exe)
-	// 与 app.Init 对齐：go run 场景下可执行文件落在临时目录，退回工作目录
-	if strings.Contains(base, "go-build") || strings.HasPrefix(base, os.TempDir()) {
+	// 与 app.Init 对齐：仅 go run / go test 的临时二进制退回工作目录，不拦截从压缩包临时目录运行的 MineDeck.exe（B5-20）
+	if app.IsDevBinary(exe, base) {
 		if wd, werr := os.Getwd(); werr == nil {
 			base = wd
 		}

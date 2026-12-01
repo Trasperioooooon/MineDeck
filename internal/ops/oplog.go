@@ -37,6 +37,7 @@ type Record struct {
 type Log struct {
 	MaxMonths int
 	MaxBytes  int64
+	Skip      func() bool // 返回 true 时跳过写盘（如首次运行同意协议前保持零落盘）
 
 	dir    string
 	mu     sync.Mutex
@@ -52,6 +53,9 @@ var monthFile = regexp.MustCompile(`^\d{4}-\d{2}\.jsonl$`)
 
 // Write 追加一条记录。写不进去只记进程日志，不影响操作本身。
 func (l *Log) Write(rec Record) {
+	if l.Skip != nil && l.Skip() {
+		return
+	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)

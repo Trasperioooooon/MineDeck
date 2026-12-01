@@ -41,6 +41,16 @@ func publicConfig(caller ops.Caller) app.Config {
 	return cfg
 }
 
+// publicConfigWithAI 补上 AI 显式停用状态（B5-13），供 app.info 与 app.config.set 返回。
+func (c *cat) publicConfig(caller ops.Caller) app.Config {
+	cfg := publicConfig(caller)
+	if c != nil && c.AI != nil {
+		d := c.AI.Disabled()
+		cfg.AIDisabled = &d
+	}
+	return cfg
+}
+
 // webhookMask Webhook 地址里遮掉的那部分写成的样子。
 const webhookMask = "***"
 
@@ -95,6 +105,7 @@ type configPatch struct {
 	BackupKeep         *int    `json:"backupKeep"`
 	Onboarded          *bool   `json:"onboarded"`
 	TosAccepted        *bool   `json:"tosAccepted"`
+	TosVersion         *int    `json:"tosVersion"`
 	MinimizeToTray     *bool   `json:"minimizeToTray"`
 	AutoStart          *bool   `json:"autoStart"`
 	ListenLAN          *bool   `json:"listenLan"`
@@ -133,20 +144,22 @@ func (c *cat) appOps() {
 			cfSet, cfBroken := app.CFKeyState()
 			frpsSet, frpsBroken := app.FrpsTokenState()
 			out := map[string]any{
-				"version":     app.Version,
-				"os":          app.OSVersion(),
-				"base":        app.Base,
-				"ramMb":       app.TotalRAMMB(),
-				"availRamMb":  app.AvailRAMMB(),
-				"port":        c.Port,
-				"serversRoot": app.ServersRoot(),
-				"backupsRoot": app.BackupsRoot(),
-				"config":      publicConfig(caller),
-				"local":       caller.Local, // 请求来自本机；不是本机时 config 里的 Webhook 地址是遮掉的
-				"lanSet":      app.GetConfig().AccessPasswordHash != "",
-				"lanActive":   app.LANListening, // 局域网访问这次启动是否已生效（listenLan 改了要重启才变）
-				"cfKeySet":    cfSet,            // CurseForge API Key 是否已设置（Key 本身从不下发）
-				"cfKeyBroken": cfBroken,         // 已存的 Key 解不开（换了电脑或 Windows 用户），要重填
+				"version":          app.Version,
+				"os":               app.OSVersion(),
+				"base":             app.Base,
+				"ramMb":            app.TotalRAMMB(),
+				"availRamMb":       app.AvailRAMMB(),
+				"port":             c.Port,
+				"serversRoot":      app.ServersRoot(),
+				"backupsRoot":      app.BackupsRoot(),
+				"config":           c.publicConfig(caller),
+				"local":            caller.Local, // 请求来自本机；不是本机时 config 里的 Webhook 地址是遮掉的
+				"hadConfigOnStart": app.HadConfigOnStart(),
+				"tosVersion":       app.GetConfig().TosVersion,
+				"lanSet":           app.GetConfig().AccessPasswordHash != "",
+				"lanActive":        app.LANListening, // 局域网访问这次启动是否已生效（listenLan 改了要重启才变）
+				"cfKeySet":         cfSet,            // CurseForge API Key 是否已设置（Key 本身从不下发）
+				"cfKeyBroken":      cfBroken,         // 已存的 Key 解不开（换了电脑或 Windows 用户），要重填
 				// 全局自建 frps 认证令牌状态（令牌本身从不下发）
 				"frpsTokenSet":    frpsSet && !frpsBroken,
 				"frpsTokenBroken": frpsBroken,
@@ -182,6 +195,7 @@ func (c *cat) appOps() {
 			"backupKeep":         ops.Integer("每个实例保留的备份份数（手动备份和「还原前自动」，定时任务做的备份不算在内），1–1000（超出按边界算）"),
 			"onboarded":          ops.Boolean("首次运行的引导已完成"),
 			"tosAccepted":        ops.Boolean("已同意用户协议与免责声明"),
+			"tosVersion":         ops.Integer("已同意的协议版本号"),
 			"minimizeToTray":     ops.Boolean("关窗时最小化到托盘"),
 			"autoStart":          ops.Boolean("开机自动启动"),
 			"listenLan":          ops.Boolean("允许局域网访问（要先设访问密码，重启生效）"),
@@ -317,6 +331,9 @@ func (c *cat) appOps() {
 				if body.TosAccepted != nil {
 					c.TosAccepted = *body.TosAccepted
 				}
+				if body.TosVersion != nil && *body.TosVersion > 0 {
+					c.TosVersion = *body.TosVersion
+				}
 				if body.MinimizeToTray != nil {
 					c.MinimizeToTray = *body.MinimizeToTray
 				}
@@ -383,7 +400,7 @@ func (c *cat) appOps() {
 				update.ClearStartupUpdate()
 				update.ResetDownload()
 			}
-			return publicConfig(caller), nil
+			return c.publicConfig(caller), nil
 		},
 	})
 
