@@ -287,6 +287,7 @@ AI 是可选功能。没配置时（`enabled` 为 false）MineDeck 不连接任�
 | POST | `/api/assistant/sessions/{id}/context` | 生成发送预览（「让 AI 分析」）：按关联的实例打包排错资料（实例信息、本地规则的结论、本次启动以来精简过的控制台、本次启动之后的崩溃报告和 hs_err 摘要、相关模组，约 2 万 token 以内），脱敏后返回 `{lead, text, chars, tokens}`。`lead` 是默认的提问，`text` 是将要发送的全文。会话没关联实例时返回 400 |
 | POST | `/api/assistant/sessions/{id}/stop` | 停止正在进行的回复（已经执行的工具不撤回） |
 | POST | `/api/assistant/sessions/{id}/continue` | 上次的回复没完成（停止、出错、空回复），或者确认卡片都处理完了：接着回复。没有要继续的返回 409 |
+| POST | `/api/assistant/sessions/{id}/fileread` | 处理 `file.read`（工具名 `file_read`）读取本机其他文件确认卡片：`{id, decision}`（`decision` 为 `once` 允许本次 / `always` 总是允许读取并写入 `readFiles=always` / `reject` 拒绝），返回更新后的会话并在所有待确认项处理完后自动继续回复。卡片永不过期；未处理即发新消息时记为 `canceled`。**仅本机**（局域网返回 403）；`file_read` 工具仅向本机应用内助手开放，局域网会话与 MCP 均不开放；MineDeck 目录内非敏感文本文件直接读取，目录外按 `readFiles` 三档处理，存密钥与密码的文件（MineDeck 自身密钥/配置、`.ssh`、浏览器配置、密码库、启动器账号、`.env` 等）无论哪一档始终拦截为 `secret` |
 | GET | `/api/assistant/sessions/{id}/events` | SSE（可用 `?token=`）：先推 `{"type":"session","session":…}`（完整的会话），之后是增量：<br>• `item`：新增或更新一条（按 `id` 替换）；<br>• `delta`：回复的文字片段 `{id, text}`；`tool_start`、`thinking`：正在调用工具、正在思考；<br>• `state`：`busy/waiting/needReply/stale/long/attach/title/quota`；<br>• `retry`：服务商出错，正在重试；`remove`：撤掉一条（没有内容的空回复）。<br>客户端跟不上时连接被断开，重连后重新拿一份完整的 |
 | GET | `/api/assistant/sessions/{id}/sent?item=&tool=` | 实际发给 AI 的内容 `{text}`：用户的话（脱敏后、带上排错资料的），或者某次工具调用交还给 AI 的内容 |
 | PUT | `/api/ai/assistant` | 「局域网可用 AI 助手」开关 `{lan}`，返回同 `GET /api/ai/settings`。**仅本机**，仅人工 |

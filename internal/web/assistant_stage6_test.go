@@ -9,6 +9,8 @@ import (
 	"image/png"
 	"mime/multipart"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -95,5 +97,76 @@ func TestAssistantStage6RenameAndMultipartAttachments(t *testing.T) {
 	v2 := e.settle(t, sid)
 	if got := lastText(v2); got != "纯文字正常。" {
 		t.Fatalf("纯文字回复不对：%q", got)
+	}
+}
+
+func TestAssistantStage6FileReadEndpointAndLANExclusion(t *testing.T) {
+	e := newFullEnv(t)
+	llm := e.useFakeLLM(t)
+
+	// 在 MineDeck 目录外准备一个客户端日志
+	extDir := t.TempDir()
+	extLog := filepath.Join(extDir, "latest.log")
+	if err := os.WriteFile(extLog, []byte("[10:00:00] Connecting to 192.168.1.9:25575\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	sid := e.newSession(t, "")
+	argBytes, _ := json.Marshal(map[string]string{
+		"path":   extLog,
+		"reason": "核对客户端连接端口",
+	})
+	llm.queue(
+		llmTool("c_rd1", "file_read", string(argBytes)),
+		llmText("日志显示客户端连的是 25575。"),
+	)
+	e.call(t, "POST", "/api/assistant/sessions/"+sid+"/messages", `{"text":"我连不上自己的服务器"}`, 200)
+	v := e.settle(t, sid)
+	if !v.Waiting {
+		t.Fatalf("ask 档下读取外部文件应挂起等待确认：%+v", v)
+	}
+	var readID string
+	for _, it := range v.Items {
+		for _, ti := range it.Tools {
+			if ti.Proposal != nil && ti.Proposal.Kind == "read" {
+				readID = ti.Proposal.ID
+			}
+		}
+	}
+	if readID == "" {
+		t.Fatalf("未找到 file.read 确认卡片：%+v", v.Items)
+	}
+
+	// 局域网请求 POST /fileread 必须 403
+	e.call(t, "POST", "/api/assistant/sessions/"+sid+"/fileread", `{"id":"`+readID+`","decision":"once"}`, 403, fromLAN)
+	// 非法 decision 400
+	e.call(t, "POST", "/api/assistant/sessions/"+sid+"/fileread", `{"id":"`+readID+`","decision":"bogus"}`, 400)
+	// 未知卡片 404
+	e.call(t, "POST", "/api/assistant/sessions/"+sid+"/fileread", `{"id":"rd_missing","decision":"once"}`, 404)
+
+	// 本机批准 always，并校验 /api/ai/settings 同步更新为 always
+	e.call(t, "POST", "/api/assistant/sessions/"+sid+"/fileread", `{"id":"`+readID+`","decision":"always"}`, 200)
+	vAfter := e.settle(t, sid)
+	if vAfter.Waiting || lastText(vAfter) != "日志显示客户端连的是 25575。" {
+		t.Fatalf("批准后未正常继续回复：%+v", vAfter)
+	}
+	settingsBody := e.call(t, "GET", "/api/ai/settings", "", 200).Body.String()
+	if !strings.Contains(settingsBody, `"readFiles":"always"`) {
+		t.Fatalf("批准 always 后 GET /api/ai/settings 应返回 readFiles=always：%s", settingsBody)
+	}
+
+	// 确认局域网会话请求给 AI 的工具列表里不包含 file_read
+	lanRec := e.call(t, "POST", "/api/assistant/sessions", `{}`, 200, fromLAN)
+	var lanSess sessResp
+	if err := json.Unmarshal(lanRec.Body.Bytes(), &lanSess); err != nil {
+		t.Fatal(err)
+	}
+	llm.queue(llmText("局域网回复。"))
+	e.call(t, "POST", "/api/assistant/sessions/"+lanSess.Data.ID+"/messages", `{"text":"帮我读主机文件"}`, 200, fromLAN)
+	_ = e.settle(t, lanSess.Data.ID)
+	reqs := llm.requests()
+	lastReq := reqs[len(reqs)-1]
+	if strings.Contains(lastReq, `"file_read"`) {
+		t.Fatalf("局域网会话发给 AI 的工具清单绝不能包含 file_read：%s", lastReq)
 	}
 }

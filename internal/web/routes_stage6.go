@@ -7,4 +7,5 @@ import "net/http"
 func (s *Server) stage6Routes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/assistant/sessions/{id}", s.handleAssistantRename)
 	mux.HandleFunc("PUT /api/assistant/sessions/{id}", s.handleAssistantRename)
+	mux.HandleFunc("POST /api/assistant/sessions/{id}/fileread", s.handleAssistantFileRead)
 }
