@@ -114,6 +114,7 @@ const TAB_LOADERS = {
   net: () => import("./net.js"),
   "world/backups": () => import("./world-backups.js"),
   "world/map": () => import("./world-map.js"),
+  addons: () => import("./addons.js"),
   tasks: () => import("./tasks.js"),
   "settings/common": () => import("./settings-common.js"),
   "settings/raw": () => import("./settings-raw.js"),
@@ -123,7 +124,6 @@ const TAB_LOADERS = {
 };
 
 const TAB_PLACEHOLDERS = {
-  addons: { icon: "package", title: "插件与模组", subtitle: "将在阶段 3 待装清单部件合并后接入。" },
   "settings/jvm": { icon: "gear", title: "启动与内存", subtitle: "将在阶段 3 内存网格部件与阶段 5 Java 检查接口合并后接入。" },
 };
 
