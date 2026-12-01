@@ -756,7 +756,7 @@ func proposalView(p *ops.Proposal) *ProposalView {
 // content 工具结果交还给 AI 的样子，见 FormatResult。
 func (s *Service) content(v any) string { return FormatResult(s.redact, v) }
 
-// FormatResult 操作的结果交给 AI 的样子：脱敏后的紧凑 JSON（字符串原样脱敏），外面加上边界标记，超过 16 KB 截断并注明。
+// FormatResult 操作的结果交给 AI 的样子：脱敏后的紧凑 JSON（字符串原样脱敏），外面加上边界标记，超过 64 KB 截断并注明。
 // 带 lines 的结果（控制台、日志的末尾）从最旧的行删起，留下最新的；其余的截掉后面的部分。应用内助手和 MCP 接口共用。
 func FormatResult(red *Redactor, v any) string {
 	var body string
@@ -773,7 +773,7 @@ func FormatResult(red *Redactor, v any) string {
 		for cut > 0 && !utf8.RuneStart(body[cut]) {
 			cut--
 		}
-		body = body[:cut] + fmt.Sprintf("\n……（已截断：结果共 %d KB，只给出前 16 KB。需要后面的内容请缩小范围再查）", (len(body)+1023)/1024)
+		body = body[:cut] + fmt.Sprintf("\n……（已截断：结果共 %d KB，只给出前 64 KB。需要后面的内容请缩小范围再查）", (len(body)+1023)/1024)
 	}
 	return dataBegin + "\n" + body + "\n" + dataEnd
 }

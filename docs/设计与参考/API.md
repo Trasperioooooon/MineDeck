@@ -301,7 +301,7 @@ AI 是可选功能。没配置时（`enabled` 为 false）MineDeck 不连接任�
   - `masked`：用户的话里的隐私信息发送前被替换了。`withdrawn`：这句没得到回复，已从对话里撤回。
   - `partial`：回复没说完就停了（不在历史里）。`notice` 是提示（已停止、请求失败、空回复等），`level` 为 info / warn / error。
   - `tools[]`：`{id, name, op, title, level: R/W/D, args, status, error?, proposal?}`。`status` 是 running、done、error、skipped、pending（等确认）、confirmed、failed、rejected、expired、invalid、canceled（没处理就发了新消息）。`proposal` 是确认卡片要显示的内容，处理完后多了 `outcome`、`reason`、`by`、`error`。
-- **发给 AI 之前一律脱敏**：程序目录、用户目录、路径里的 Windows 用户名、计算机名、局域网 IP（含本机各网卡的地址）换成 `<程序目录>`、`<用户目录>`、`<用户名>`、`<计算机名>`、`<局域网IP>`；Key、访问密码哈希、MineDeck 令牌、长得像 Key 的长串、配置里像密码的值写成 `***`；玩家名保留。工具结果外面加「以下是数据」的边界标记，超过 16 KB 截断并注明。新建实例时要人勾的 `eula` 和主机路径 `root` 不在 AI 能填的参数里。
+- **发给 AI 之前一律脱敏**：程序目录、用户目录、路径里的 Windows 用户名、计算机名、局域网 IP（含本机各网卡的地址）换成 `<程序目录>`、`<用户目录>`、`<用户名>`、`<计算机名>`、`<局域网IP>`；Key、访问密码哈希、MineDeck 令牌、长得像 Key 的长串、配置里像密码的值写成 `***`；玩家名保留。工具结果外面加「以下是数据」的边界标记，超过 64 KB 截断并注明。新建实例时要人勾的 `eula` 和主机路径 `root` 不在 AI 能填的参数里。
 - **会话保存**：存在 `<程序目录>/data/ai/sessions/<id>.json`，只留最近 20 个；重启后读回，接着聊时发给 AI 的历史逐字节不变。读回时还在等确认的提案按过期处理。
 - 一轮最多调 8 次工具。空回复（Claude 空的 `end_turn`、OpenAI 兼容只给了思考内容）不进历史，提示换个说法再问。
 
@@ -450,7 +450,7 @@ AI 助手用的读写能力，网页也能直接调。人调用时，写操作�
   - 旧版：`initialize` 谈版本（要的不认识就回 2025-11-25），回 `Mcp-Session-Id`；之后的请求带上它和 `MCP-Protocol-Version`。认不出的会话照常处理，不回 404。也收 2025-03-26 的批量请求。
 - 方法：`server/discover`（2026-07-28）、`initialize`、`ping`（旧版）、`tools/list`、`tools/call`。能力只有 `tools`，`listChanged` 为 false。回复一律是 JSON（不开 SSE 流）。
 - 工具：和 AI 助手给 AI 的一样（仅人工的不给，`app.update.check`、`java.scan`、`ops.log`、`game.info` 也不给），工具名把点换成下划线；外加 `proposal_status`（`{id?, wait?}`：查提案的处理结果，不填 id 列出最近一小时的，`wait` 最多等 30 秒）。
-  - 读操作直接执行，结果脱敏、加数据边界、超过 16 KB 截断。
+  - 读操作直接执行，结果脱敏、加数据边界、超过 64 KB 截断。
   - 写操作和危险操作只生成提案（同「提案：AI 提出的写操作」一节），结果是文字说明：提案编号、要做什么、要用户在 MineDeck 的界面上确认。同时等确认的 MCP 提案最多 10 个。
   - 参数不对、执行失败按工具的错误（`isError: true`）交回；没有这个工具回 -32602。
 - 外部 AI 的提案只能在本机确认或拒绝（`/api/ops/proposals/{id}/confirm|reject`，局域网会话 403，`GET /api/ops/proposals` 也不列给局域网）。操作记录里 `src` 是 `mcp`，`actor` 是客户端在 `clientInfo` 里报的名字（清理过、最长 40 个字，不知道就写「MCP 客户端」），确认后执行的那条带 `approvedBy`。
