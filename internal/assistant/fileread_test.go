@@ -535,7 +535,7 @@ func TestFileReadApproveAfterRestart(t *testing.T) {
 
 	// 照 TestSaveAndLoad 的做法换一个注册表、从同一个文件夹重新读回会话
 	old := f.as
-	f.reg = ops.NewRegistry(nil)
+	f.reg = ops.NewRegistry(ops.NewLog(filepath.Join(f.dir, "logs-after-restart")))
 	f.register()
 	f.as = New(Options{Ops: f.reg, AI: f.svc, Dir: old.dir, Redact: old.redact, Now: old.now, Protected: old.protected})
 	if _, err := f.as.DecideFileRead(local, sid, ti.Proposal.ID, "once"); err != nil {
@@ -548,6 +548,11 @@ func TestFileReadApproveAfterRestart(t *testing.T) {
 	reqs := f.ai.requests()
 	if len(reqs) < 2 || !strings.Contains(string(reqs[len(reqs)-1]), "RESTART_MARKER") {
 		t.Fatalf("批准以后文件内容应交给 AI：%d 次请求", len(reqs))
+	}
+	// 隔了一次重启批准的，照样记操作记录
+	recs, err := f.reg.Log.Query(ops.Query{Op: "file.read"})
+	if err != nil || len(recs) != 1 || !recs[0].OK || recs[0].Session != sid || !strings.Contains(string(recs[0].Args), `"allow":"once"`) {
+		t.Fatalf("重启以后批准的也应记一条 file.read：%+v err=%v", recs, err)
 	}
 }
 

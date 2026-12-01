@@ -354,11 +354,12 @@ module.exports = {
     await waitIdle(t, sid);
     t.ok(!(await page.locator(".as-stl").textContent() || "").includes(NO_VISION), "模型支持图片时不应提示开新会话");
 
+    // 改 AI 设置不会给已开着的会话推 state：收起抽屉、在别处换了模型、再打开抽屉（同一个页面，事件流还连着），
+    // 界面照会话列表里的 stale 补上
     await t.state({ stage6: { vision: false } });
-    page = await t.open("#/");
-    await openDrawer(t);
+    await reopenDrawer(t);
     await t.until(async () => (await page.locator(".as-stl").textContent() || "").includes(NO_VISION),
-      async () => "应提示开新会话，状态行是：" + await page.locator(".as-stl").textContent());
+      async () => "重新打开抽屉后应提示开新会话，状态行是：" + await page.locator(".as-stl").textContent());
     t.ok(await page.locator(".as-ta").isDisabled(), "输入框应锁住");
     t.eq(await page.locator(".as-snd").getAttribute("data-hold"), NO_VISION, "发送键的拦应是这句提示");
     t.ok(await page.locator('.as-stl button:has-text("开启新对话")').isVisible(), "提示行应带「开启新对话」");
@@ -367,5 +368,49 @@ module.exports = {
     await page.click('.as-stl button:has-text("开启新对话")');
     await t.until(async () => !(await page.locator(".as-stl").textContent() || "").includes(NO_VISION), "新会话里没有图片，不应再提示");
     t.ok(!(await page.locator(".as-ta").isDisabled()), "新会话的输入框不应锁住");
+  },
+
+  "列表里改名途中点回对话：改名请求回来以后对话界面照旧，不被换成列表": async t => {
+    await t.state({ ai: AI_ON });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator(".as-ta").isVisible(), "应自动建好首条会话");
+    // 改名请求拖 600 毫秒，好在它回来以前切回对话
+    await page.route(/\/api\/assistant\/sessions\/[^/?]+(\?.*)?$/, async route => {
+      if (route.request().method() === "PUT") await new Promise(r => setTimeout(r, 600));
+      await route.continue();
+    });
+    await page.click('.as-hd button[aria-label="历史对话"]');
+    await t.until(async () => (await page.locator(".as-sr").count()) === 1, "历史列表应有 1 条会话");
+    await page.locator(".as-sr").first().locator(".as-sr-more").click();
+    await page.click('#menus .k-menu .k-menu-it:has-text("改名")');
+    const inp = page.locator(".as-sr.is-editing input");
+    await t.until(() => inp.evaluate(el => document.activeElement === el), "列表行改名框应拿到焦点");
+    await inp.fill("改名途中切走");
+    await page.click('.as-hd button[aria-label="返回对话"]');
+    await t.until(() => t.mock.state.asst.sessions[0].title === "改名途中切走", "点别处失焦时改名照常存上");
+    await page.waitForTimeout(200);
+    t.ok(await page.locator(".as-ta").isVisible(), "改名请求回来以后应还是对话界面（输入框在）");
+    t.eq(await page.locator("#assistant-root .as-sr").count(), 0, "对话界面里不应冒出会话列表");
+    t.eq((await page.locator(".as-hd .as-tn").textContent() || "").trim(), "改名途中切走", "顶栏应显示新名字");
+  },
+
+  "改名框：输入法组字时按回车不提交，不组字时回车提交": async t => {
+    await t.state({ ai: AI_ON });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator(".as-ta").isVisible(), "应自动建好首条会话");
+    await page.click(".as-hd .as-tt.is-ed");
+    const hdInp = page.locator(".as-hd .as-tt input");
+    await t.until(() => hdInp.evaluate(el => document.activeElement === el), "改名框应拿到焦点");
+    await hdInp.fill("组字回车");
+    await hdInp.evaluate(el => {
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+    });
+    await page.waitForTimeout(50);
+    t.ok(await hdInp.isVisible(), "组字时按回车改名框应还在");
+    t.eq(t.mock.state.asst.sessions[0].title, "新会话", "组字时按回车不应发改名请求");
+    await page.keyboard.press("Enter");
+    await t.until(() => t.mock.state.asst.sessions[0].title === "组字回车", "不组字时回车应把名字存上");
   },
 };

@@ -562,8 +562,11 @@ func (s *Service) formatHostFile(hf *hostFile, display string) (string, error) {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 
-	// 先脱敏再截（见 clipRedacted），留够开头那一行和边界标记的地方，整个结果不超过单个工具结果的 64 KB
-	clipped, total, kept, cut, _ := clipRedacted(s.redact, text, keepTail, maxResult-hostFileHeadroom)
+	// 先脱敏再截（见 clipRedacted）。整个结果不超过单个工具结果的 64 KB：正文的字节上限按开头那一行（路径脱敏以后的实际长度）、
+	// 两道边界标记现算，再留 256 字节给截断说明（最长不到 100 字节）
+	head := fmt.Sprintf("【本机文件：%s】\n%s\n", s.redact.Text(display), dataBegin)
+	tail := "\n" + dataEnd
+	clipped, total, kept, cut, _ := clipRedacted(s.redact, text, keepTail, max(maxResult-len(head)-len(tail)-256, 1))
 	body := clipped
 	if cut {
 		if keepTail {
@@ -572,12 +575,8 @@ func (s *Service) formatHostFile(hf *hostFile, display string) (string, error) {
 			body = fmt.Sprintf("%s\n…（后略，共 %d 字，已取开头 %d 字）", clipped, total, kept)
 		}
 	}
-
-	return fmt.Sprintf("【本机文件：%s】\n%s\n%s\n%s", s.redact.Text(display), dataBegin, body, dataEnd), nil
+	return head + body + tail, nil
 }
-
-// hostFileHeadroom 读本机文件时正文以外留的字节：开头那一行（路径最长几百字节）、截断说明和两道边界标记。
-const hostFileHeadroom = 2 << 10
 
 // runFileRead 处理 AI 调用的 file_read 工具（仅本机助手会话）。
 func (s *Service) runFileRead(sess *Session, w *Wait, ti *ToolItem, tc ai.ToolCall) {

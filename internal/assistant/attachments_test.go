@@ -378,8 +378,65 @@ func TestStaleWhenModelLosesVision(t *testing.T) {
 	if err := f.as.Send(local, id, "再问一句", false); ops.CodeOf(err) != 409 {
 		t.Fatalf("不能接着用的会话发消息应报 409：%v", err)
 	}
+	// 额度也不够时，先说不能接着用（409），不让估额度的 429 盖住它（纯文字和带附件一样先查）
+	used := f.as.Status(local).Quota.Used
+	if err := f.svc.SetQuota(map[ai.Feature]int64{ai.FeatAssistant: used + 10}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.as.Send(local, id, "再问一句", false); ops.CodeOf(err) != 409 {
+		t.Fatalf("不能接着用、额度又不够时应先报 409：%v", err)
+	}
+	_ = f.svc.SetQuota(map[ai.Feature]int64{ai.FeatAssistant: 0})
 	if v2, _ := f.as.Get(local, plain); v2.Stale != "" {
 		t.Fatalf("没有图的会话换了 OpenAI 兼容的模型照常能用：%q", v2.Stale)
+	}
+	// 会话列表也带上 stale：改设置不会给已开着的会话推 state，界面重新打开抽屉时照列表补上
+	list, err := f.as.List(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sum := range list {
+		want := ""
+		if sum.ID == id {
+			want = v.Stale
+		}
+		if sum.Stale != want {
+			t.Fatalf("会话列表里 %s 的 stale 应为 %q：%q", sum.ID, want, sum.Stale)
+		}
+	}
+}
+
+// clipRedacted 的几处边角：原文没超 2 万字、脱敏把占位符撑长了几个字也不截，写出来的「共 N 字」不比留下的少；
+// 一整行很长的文件往外扩到整行时单边最多扩 maxLineExtend 字（不退化成整份脱敏，也不因为这一行开头像密码就把整行换成 ***）；
+// 留开头时截断点切在密钥那一行中间，值照样认得出来。
+func TestClipRedactedEdges(t *testing.T) {
+	f := newFixture(t)
+	red := f.as.redact
+
+	// 原文 19995 字，五处用户名路径脱敏以后各长 2 字，共 20005 字：不截
+	text := strings.Repeat(`C:\Users\bob\x `, 5) + strings.Repeat("y ", (MaxFileRunes-5-75)/2)
+	if n := len([]rune(text)); n != MaxFileRunes-5 {
+		t.Fatalf("测试数据长度不对：%d", n)
+	}
+	out, total, kept, cut, masked := clipRedacted(red, text, true, 0)
+	if cut || !masked || kept != total || total != MaxFileRunes+5 || !strings.HasPrefix(out, `C:\Users\`+phUser) {
+		t.Fatalf("原文没超 2 万字时不该截：cut=%v masked=%v kept=%d total=%d", cut, masked, kept, total)
+	}
+
+	// 一整行 6 万字、开头像一行密码：只往回扩 maxLineExtend 字，留下的是末尾那 2 万字原样，不是整行换成的 ***
+	line := "password=SECRETVALUE " + strings.Repeat("x ", 30000)
+	out, total, kept, cut, _ = clipRedacted(red, line, true, 0)
+	if !cut || kept != MaxFileRunes || total != len([]rune(line)) || strings.Contains(out, "***") || !strings.HasSuffix(out, "x ") {
+		t.Fatalf("单行大文件应按上限扩、原样留末尾：cut=%v kept=%d total=%d 开头=%q", cut, kept, total, out[:min(40, len(out))])
+	}
+
+	// 留开头：第 2 万字落在「api_key = 」后面的值里，值整个认得出来
+	const value = "Zq8vS3cretValueABC"
+	need := MaxFileRunes - len("api_key = ") - 5
+	head := strings.Repeat("o\n", need/2) + strings.Repeat("\n", need%2) + "api_key = " + value + "\n" + strings.Repeat("o\n", 100)
+	out, _, _, cut, _ = clipRedacted(red, head, false, 0)
+	if !cut || strings.Contains(out, "Zq8v") {
+		t.Fatalf("留开头时切在密钥那一行中间，值也应被换掉：cut=%v 结尾=%q", cut, out[max(0, len(out)-40):])
 	}
 }
 

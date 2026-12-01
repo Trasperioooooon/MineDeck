@@ -122,11 +122,10 @@ func (s *Service) SendWithFiles(who ops.Caller, id, text string, attach bool, up
 	if utf8.RuneCountInString(text) > 20000 {
 		return ops.Errorf(400, "消息太长了（最多 2 万字）")
 	}
-	// 解码、缩放图片费时费内存：先做 start 里那几样便宜的检查，发不出去的时候不白做（start 里照样再查一遍）
-	if len(uploads) > 0 {
-		if err := s.canStart(sess); err != nil {
-			return err
-		}
+	// 先做 start 里那几样便宜的检查（AI 能不能用、今天的额度、正在回复、会话不能接着用），start 里照样再查一遍：
+	// 发不出去的时候不白解码、缩放图片；纯文字也先查，免得下面估额度的 429 盖住「正在回复」「不能接着用」
+	if err := s.canStart(sess); err != nil {
+		return err
 	}
 	prep, err := s.prepareFiles(uploads)
 	if err != nil {

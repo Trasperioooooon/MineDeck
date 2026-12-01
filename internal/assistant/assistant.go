@@ -331,6 +331,9 @@ type Summary struct {
 	Actor   string    `json:"actor"`
 	Busy    bool      `json:"busy,omitempty"`
 	Waiting bool      `json:"waiting,omitempty"`
+	// Stale 同会话的 stale：AI 设置改过（换了服务商、模型，或者换成不支持图片的模型而对话里有图），这个会话不能接着用。
+	// 改设置不会给已开着的会话推 state，界面重新打开抽屉、拉列表时照这里补上
+	Stale string `json:"stale,omitempty"`
 }
 
 // List 会话列表，最近动过的在前。
@@ -350,7 +353,7 @@ func (s *Service) List(who ops.Caller) ([]Summary, error) {
 	for _, sess := range all {
 		sess.mu.Lock()
 		out = append(out, Summary{ID: sess.ID, Title: sess.Title, Inst: sess.Inst, Updated: sess.Updated, Origin: origin(sess.Origin),
-			Actor: sess.Origin.Actor, Busy: sess.busy, Waiting: sess.Wait != nil})
+			Actor: sess.Origin.Actor, Busy: sess.busy, Waiting: sess.Wait != nil, Stale: s.stale(sess)})
 		sess.mu.Unlock()
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Updated.After(out[j].Updated) })

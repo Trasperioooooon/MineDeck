@@ -455,17 +455,46 @@ export function mountAssistant(shell) {
   }
 
   // ---- 数据加载 ----
+  // preset 是会话开的时候那家服务商（同后端的会话视图），不拿全局的盖
+  function applyStatusToCur(st) {
+    if (typeof st.vision === "boolean") state.cur.vision = st.vision;
+    if (st.quota) state.cur.quota = st.quota;
+    if (st.model) state.cur.model = st.model;
+  }
+
+  // 改 AI 设置（换模型、服务商，换成不支持图片的模型而对话里有图）不会给已开着的会话推 state：照会话列表里的 stale 补上
+  function syncCurStale() {
+    if (!state.cur) return;
+    const sum = state.sessions.find(x => x.id === state.cur.id);
+    if (sum) state.cur.stale = sum.stale || "";
+  }
+
+  // 「设置 → AI」存完会刷新程序信息：抽屉开着时借这个时机补一次会话能不能接着用、支不支持图片、额度。
+  // 只换受影响的几块，不整块重画（正在改名的顶栏、列表行不动）
+  async function refreshCurState() {
+    try {
+      const st = await api.get("/api/assistant");
+      state.status = st;
+      if (st.local || st.lan) state.sessions = await api.get("/api/assistant/sessions") || [];
+      if (!state.cur) return;
+      applyStatusToCur(st);
+      syncCurStale();
+      if (!state.open) return;
+      if (state.view === "chat") {
+        if (!renamingTitle()) renderHeader();
+        syncCompose();
+      } else if (!renamingRow()) {
+        renderListView();
+      }
+    } catch { /* 拿不到就等下次打开抽屉时再补 */ }
+  }
+
   async function loadStatusAndSessions({ autoOpenSession = true } = {}) {
     state.statusErr = null;
     try {
       const st = await api.get("/api/assistant");
       state.status = st;
-      if (state.cur) {
-        if (typeof st.vision === "boolean") state.cur.vision = st.vision;
-        if (st.quota) state.cur.quota = st.quota;
-        if (st.model) state.cur.model = st.model;
-        if (st.preset) state.cur.preset = st.preset;
-      }
+      if (state.cur) applyStatusToCur(st);
       if (st.local || st.lan) {
         try {
           state.sessions = await api.get("/api/assistant/sessions") || [];
@@ -473,6 +502,7 @@ export function mountAssistant(shell) {
       } else {
         state.sessions = [];
       }
+      syncCurStale();
       if (autoOpenSession && st.allowed) {
         if (state.curId && state.sessions.some(x => x.id === state.curId)) {
           if (!esSess || esSessId !== state.curId) connectSession(state.curId);
@@ -857,7 +887,9 @@ export function mountAssistant(shell) {
           const val = input.value.trim();
           state.editingListId = "";
           if (save && val && val !== s.title) await renameSession(s.id, val);
-          renderListView();
+          // 改名请求在路上时用户可能已经点回了对话、或者点开了别的会话：按眼下的视图重画，别把对话界面换成列表
+          if (state.view === "list") renderListView();
+          else renderHeader();
         };
         input.addEventListener("keydown", e => {
           if (e.isComposing || e.keyCode === 229) return; // 输入法正在组字：回车、Esc 都留给输入法
@@ -1560,6 +1592,7 @@ export function mountAssistant(shell) {
 
   appInfo.subscribe(() => {
     if (env.isLocal) connectMcpEvents();
+    if (state.open && state.cur) refreshCurState();
   });
   if (env.isLocal) connectMcpEvents();
 

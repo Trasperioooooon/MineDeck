@@ -77,8 +77,8 @@ function startApp() {
     pages,
   });
   // AI 助手抽屉（阶段 6）：浮在页面上、跨路由常驻，不是地址。跟胶囊一起装，所以引导页没走完（没同意协议）时不装；
-  // 按需加载，模块到了才挂，不挡路由起步
-  import("./shell/assistant.js").then(m => m.mountAssistant(shell), reportError);
+  // 按需加载，模块到了才挂，不挡路由起步；加载失败和挂的时候抛的错都报出来
+  import("./shell/assistant.js").then(m => m.mountAssistant(shell)).catch(reportError);
 
   router.start({
     el: pages,
