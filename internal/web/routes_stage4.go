@@ -11,6 +11,9 @@ func (s *Server) stage4Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/tunnels/{id}/move", func(w http.ResponseWriter, r *http.Request) {
 		s.do(w, r, "tunnel.move", bodyArgs(r, "id", r.PathValue("id")))
 	})
+	mux.HandleFunc("PUT /api/tunnels/{id}/autostart", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "tunnel.autostart.set", bodyArgs(r, "id", r.PathValue("id")))
+	})
 	mux.HandleFunc("GET /api/instances/{name}/addons", func(w http.ResponseWriter, r *http.Request) {
 		m := map[string]any{"inst": r.PathValue("name")}
 		if v := r.URL.Query().Get("updates"); v != "" {

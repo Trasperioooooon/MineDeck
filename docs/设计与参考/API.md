@@ -97,6 +97,7 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 | GET/POST | `/api/tunnels` | 列表（每项含运行态 `lastError`——最近一次失败原因：frpc 起来之前就失败的写成「启动失败：…」或「跟随启动失败：…」（比如樱花还没放 frpc），frpc 报的错照原文，没报错就退出的写「frpc 意外退出（退出码 N）…」；frpc 起来或报成功时清空；`credBroken`——凭据解不开，多半是换了电脑或 Windows 用户，这条隧道不能启动，要重填凭据；`hasCredential`——存着凭据，凭据本身不下发；`serverFromSettings`——布尔，自建 frps 隧道 `serverAddr` 为空且 `serverPort` 为 0 时为 true，表示启动时读全局设置里的自建 frps 服务端）/ 新增。OpenFrp、樱花的隧道 ID `proxyId` 只收数字，按十进制存（「007」存成 7），不是数字的回 400「隧道 ID 只能是数字」。每项里值为空（空串、0、false）的这几项不带这个键：`proxyId`、`serverAddr`、`serverPort`、`remotePort`、`localPort`、`boundInstance`、`publicAddr`、`purpose`、`proto`、`platformName`、`nodeId`、`nodeName`、`lastError`、`credBroken`、`online`、`hasCredential`（`purpose` 实际总会给：没存的按 `game` 给）；穿透平台账户新建、导入返回的 `tunnel` 也是这个样子 |
 | PUT/DELETE | `/api/tunnels/{id}` | 修改 / 删除。修改只改传了的项（字段同新增；运行中不能改）：凭据不传或留空表示不改，要删掉存着的凭据传 `clearCredential: true`（只有自定义 frps 能这样）；换服务商、换 frps 地址或端口要同时重填凭据；OpenFrp、樱花改了 `proxyId` 或换了服务商时，`proxyId` 同新增只收数字，没改的旧数据（以前什么都收）照常保存、启动；公网地址 `publicAddr` 是运行中记下的，不从请求里取。界面的「编辑」只发改了的名称、绑定、跟随启动，「清除凭据」只发 `clearCredential`（2026-11-17 以前是整份替换） |
 | POST | `/api/tunnels/{id}/start` \| `/stop` | 启停 frpc |
+| PUT | `/api/tunnels/{id}/autostart` | `{"autoStart": true}`：不停止运行中 frpc 即时切换隧道的「跟随服务器启动」开关并落盘（操作 `tunnel.autostart.set`，写操作） |
 | GET | `/api/tunnels/{id}/console` | SSE frpc 日志 |
 
 凭据 `credential` 只写不读：用 Windows DPAPI 加密后存进 `tunnels.json`（`"dpapi:…"`），任何响应都不下发；`PUT` 时留空表示不修改。旧版的明文凭据在启动时自动加密写回。自定义 frps 的 token 不再写进 frpc 的配置文件，而是经环境变量交给 frpc 进程（配置里只有 `{{ .Envs.… }}` 模板）。OpenFrp 和樱花的 frpc 仍然只能从命令行参数接收凭据。

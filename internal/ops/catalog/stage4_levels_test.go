@@ -11,6 +11,7 @@ func init() {
 		ops.Write: {
 			"instance.mods.update",
 			"instance.build.set",
+			"tunnel.autostart.set",
 		},
 		ops.HumanOnly: {
 			"instance.backup.saveas",

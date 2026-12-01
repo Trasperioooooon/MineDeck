@@ -4569,6 +4569,17 @@ function stage4ConsoleRaw(state, i) {
 async function stage4Handler(state, req, res, p, m, seg, u) {
   const s4 = state.stage4 || (state.stage4 = {});
 
+  // 1.1 运行中即时切换隧道「跟随服务器启动」（PUT /api/tunnels/{id}/autostart）
+  if (seg[2] === "tunnels" && seg[3] && seg[4] === "autostart" && m === "PUT") {
+    if (loadFail(state, res, 503)) return true;
+    const t = state.tunnels.find(x => x.id === seg[3]);
+    if (!t) { err(res, 404, "隧道不存在：" + seg[3]); return true; }
+    const b = await readBody(req);
+    t.autoStart = !!(b && b.autoStart);
+    ok(res, { id: t.id, autoStart: t.autoStart });
+    return true;
+  }
+
   // 1. 隧道原子迁移 C9（POST /api/tunnels/{id}/move）
   if (seg[2] === "tunnels" && seg[3] && seg[4] === "move" && m === "POST") {
     if (!state.local) { err(res, 403, "穿透平台账户的连接、节点和平台上的隧道只能在运行 MineDeck 的电脑上操作"); return true; }

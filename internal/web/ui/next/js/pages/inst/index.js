@@ -111,6 +111,7 @@ function avatarHTML(inst) {
 // 各标签按需加载注册表（前端结构第三节：每个标签自带 styles 清单，经 loadStyles 一次加载）
 const TAB_LOADERS = {
   players: () => import("./players.js"),
+  net: () => import("./net.js"),
   "world/backups": () => import("./world-backups.js"),
   "world/map": () => import("./world-map.js"),
   tasks: () => import("./tasks.js"),
@@ -122,7 +123,6 @@ const TAB_LOADERS = {
 };
 
 const TAB_PLACEHOLDERS = {
-  net: { icon: "globe", title: "联机配置", subtitle: "将在阶段 3 联机部件与阶段 5 全局自建 frps 合并后接入。" },
   addons: { icon: "package", title: "插件与模组", subtitle: "将在阶段 3 待装清单部件合并后接入。" },
   "settings/jvm": { icon: "gear", title: "启动与内存", subtitle: "将在阶段 3 内存网格部件与阶段 5 Java 检查接口合并后接入。" },
 };
