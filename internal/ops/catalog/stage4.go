@@ -91,4 +91,6 @@ func (c *cat) stage4Ops() {
 		},
 	})
 	c.registerTunnelMoveOp()
+	c.registerStage4AddonOps()
+	c.registerStage4BuildOps()
 }
