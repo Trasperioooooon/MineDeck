@@ -106,15 +106,15 @@ func Analyze(in Input) Report {
 		}
 		if !hasErr {
 			rep.Findings = append(rep.Findings, Finding{Rule: "crash", Title: "服务器异常退出", Severity: "error",
-				Summary:  "服务器自己退出了，本地规则没认出具体原因。",
-				Fixes:    []string{"看看控制台里退出前最后几行 ERROR 和异常", "配置了 AI 的话，可以让 AI 结合崩溃报告分析"},
+				Summary:  "服务器异常退出，本地规则未能识别具体原因。",
+				Fixes:    []string{"查看控制台退出前最后几行 ERROR 和异常堆栈", "如已配置 AI，可让 AI 结合崩溃报告分析"},
 				Evidence: []string{rep.Exit}})
 		}
 	}
 	if in.LastStartError != "" { // 放在「异常退出」的判断之后：这条说的是这次没起来，不影响上一次运行是不是崩了
-		rep.Findings = append([]Finding{{Rule: "start-failed", Title: "上次没能启动", Severity: "error",
+		rep.Findings = append([]Finding{{Rule: "start-failed", Title: "上次未能启动", Severity: "error",
 			Summary: in.LastStartError,
-			Fixes:   []string{"按这句说的原因处理好，再点「启动」", "启动成功以后这条就不再出现"}}}, rep.Findings...)
+			Fixes:   []string{"按提示原因处理后重新启动", "启动成功后此提示将自动消失"}}}, rep.Findings...)
 	}
 	return rep
 }
@@ -123,7 +123,7 @@ func Analyze(in Input) Report {
 var sayRe = regexp.MustCompile(`^(\[[A-Za-z0-9_ ]{1,16}\] |\* [A-Za-z0-9_]{1,16} )`)
 
 var (
-	userStopRe = regexp.MustCompile(`^\[MineDeck\] (正在保存世界并停止服务器|强制结束进程|停止超时，强制结束进程|服务器正在关闭（有人执行了 stop）)`)
+	userStopRe = regexp.MustCompile(`^\[MineDeck\] (正在保存(?:世界|存档)并停止服务器|强制结束进程|停止超时，强制结束进程|服务器正在关闭（有人执行了 stop）)`)
 	stopCmdRe  = regexp.MustCompile(`^> /?(?i:stop)(\s|$)`) // 控制台里打的 stop（inst 的 stopCommand 同样认大小写和前面的 /）
 	exitRe     = regexp.MustCompile(`^\[MineDeck\] (服务器进程已退出|服务器已正常关闭)`)
 )
@@ -160,20 +160,20 @@ func (c *ruleCtx) find(re *regexp.Regexp) []int {
 	return out
 }
 
-// evidence 取这几行原文（最多 5 行，每行最多 300 字）。
+// evidence 取这几行原文（最多 60 行，每行最多 4000 字，B4-04）。
 func (c *ruleCtx) evidence(idx []int) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, i := range idx {
 		t := strings.TrimSpace(c.ls[i].text)
-		if r := []rune(t); len(r) > 300 {
-			t = string(r[:300]) + "…"
+		if r := []rune(t); len(r) > 4000 {
+			t = string(r[:4000]) + "…"
 		}
 		if !seen[t] {
 			seen[t] = true
 			out = append(out, t)
 		}
-		if len(out) == 5 {
+		if len(out) == 60 {
 			break
 		}
 	}

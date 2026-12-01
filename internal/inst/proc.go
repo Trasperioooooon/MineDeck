@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -159,11 +160,9 @@ func (m *Manager) startInstance(i *Instance) error {
 	i.clearOnline()
 
 	go func() {
-		sc := bufio.NewScanner(stdout)
-		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 		sawLevel := false
-		for sc.Scan() {
-			line := strings.TrimRight(decodeConsole(sc.Bytes(), i.consoleEnc()), "\r")
+		readPipeLines(stdout, func(raw []byte) {
+			line := strings.TrimRight(decodeConsole(raw, i.consoleEnc()), "\r")
 			i.Console.Append(line)
 			if !sawLevel && preparingLevel(line) {
 				sawLevel = true
@@ -200,7 +199,7 @@ func (m *Manager) startInstance(i *Instance) error {
 					}
 				}
 			}
-		}
+		})
 		err := cmd.Wait()
 		i.procMu.Lock()
 		wasUser := i.userStop
@@ -392,7 +391,7 @@ func (i *Instance) startFailed(err error, toConsole bool) error {
 	}
 	saveStartFail(i.Dir, i.startErr, i.startBusy)
 	if toConsole {
-		i.Console.Append("[MineDeck] 没能启动：" + i.startErr)
+		i.Console.Append("[MineDeck] 无法启动：" + i.startErr)
 	}
 	return err
 }
@@ -445,7 +444,7 @@ func (m *Manager) Stop(name string) error {
 	i.userStop = true
 	i.procMu.Unlock()
 
-	i.Console.Append("[MineDeck] 正在保存世界并停止服务器...")
+	i.Console.Append("[MineDeck] 正在保存存档并停止服务器…")
 	_ = writeLine(p, "stop")
 	go func() {
 		deadline := time.After(30 * time.Second)
@@ -753,4 +752,41 @@ func (m *Manager) OpenDir(name, sub string) error {
 		return fmt.Errorf("这个文件夹还不存在（服务器可能还没生成它）")
 	}
 	return openFolder(target)
+}
+
+const maxPipeLineBytes = 4 << 20
+
+// readPipeLines 使用 bufio.Reader 持续读取子进程输出，替代 bufio.Scanner 避免超长行（>1 MiB）直接中断整个管道读取（B4-04）。
+// 若极端情况下出现超过 4 MiB 仍无换行的连续输出，分段回调而不断流。
+func readPipeLines(r io.Reader, fn func([]byte)) {
+	br := bufio.NewReaderSize(r, 64*1024)
+	var acc []byte
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(frag) > 0 {
+			if len(acc) == 0 && err != bufio.ErrBufferFull {
+				line := frag
+				if len(line) > 0 && line[len(line)-1] == '\n' {
+					line = line[:len(line)-1]
+				}
+				fn(line)
+			} else {
+				acc = append(acc, frag...)
+				if err != bufio.ErrBufferFull || len(acc) >= maxPipeLineBytes {
+					line := acc
+					if len(line) > 0 && line[len(line)-1] == '\n' {
+						line = line[:len(line)-1]
+					}
+					fn(line)
+					acc = acc[:0]
+				}
+			}
+		}
+		if err != nil && err != bufio.ErrBufferFull {
+			if len(acc) > 0 {
+				fn(acc)
+			}
+			return
+		}
+	}
 }

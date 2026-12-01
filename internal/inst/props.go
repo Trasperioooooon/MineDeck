@@ -194,9 +194,14 @@ func UpdatePropsContext(ctx context.Context, path string, fn func(p *Props) erro
 }
 
 func escapeUnicode(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
 	var sb strings.Builder
 	for _, r := range s {
 		switch {
+		case r == '\n':
+			// MOTD 等两行文本存成 Java Properties 换行转义 \n，物理文件保持单行（B4-17）
+			sb.WriteString(`\n`)
 		case r < 0x80:
 			sb.WriteRune(r)
 		case r > 0xFFFF:
@@ -225,6 +230,28 @@ func unescapeUnicode(s string) string {
 			sb.WriteRune(c)
 			i += n
 			continue
+		}
+		if s[i] == '\\' && i+1 < len(s) {
+			switch s[i+1] {
+			case '\\':
+				// 保留双反斜杠原样，避免把 \\n 误解成 \ + 换行
+				sb.WriteString(`\\`)
+				i += 2
+				continue
+			case 'n':
+				sb.WriteByte('\n')
+				i += 2
+				continue
+			case 'r':
+				if i+3 < len(s) && s[i+2] == '\\' && s[i+3] == 'n' {
+					sb.WriteByte('\n')
+					i += 4
+					continue
+				}
+				sb.WriteByte('\n')
+				i += 2
+				continue
+			}
 		}
 		sb.WriteByte(s[i])
 		i++

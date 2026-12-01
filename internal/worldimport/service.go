@@ -768,7 +768,7 @@ type ExecReq struct {
 	StopFirst   bool     `json:"stopFirst"`
 }
 
-var importSteps = []string{"核对地图和服务器", "复制地图到暂存区", "停服并占用这台服务器", "换上新地图", "完成"}
+var importSteps = []string{"核对地图和服务器", "复制地图到暂存区", "停服并占用这台服务器", "换上新地图"}
 
 // Execute 替换已有服务器的地图，返回任务编号。服务器端在这里核对确认，不靠前端弹窗。
 func (s *Service) Execute(owner string, req ExecReq) (string, error) {
@@ -1088,7 +1088,6 @@ func (s *Service) runImport(ctx context.Context, t *tasks.Task, r *scanResult, p
 		intent.WorldUnchanged() // 退回成功：现在的世界就是换图前那个
 		return "", fmt.Errorf("导入中断，已恢复到导入前的世界：%v", err)
 	}
-	t.StartStep(4)
 	if len(j.OldOut) > 0 {
 		t.Logf("导入前的世界留在恢复点里（%s），随时可以在「世界与备份 → 换地图」里换回来", fmtBytes(j.OldBytes))
 	}

@@ -879,9 +879,9 @@ func (c *cat) instanceOps() {
 			}
 			cur := i.PoliciesSnapshot()
 			// 和真正保存用同一个合并：预览里列的「改成」就是确认以后存进去的
-			next, err := p.Apply(cur)
+			next, err := p.ApplyForCore(cur, i.Core)
 			if err != nil {
-				return nil, err
+				return nil, ops.Wrap(400, err)
 			}
 			fp, _ := json.Marshal(cur)
 			plan := &ops.Plan{Summary: fmt.Sprintf("修改「%s」的崩溃重启与定时任务", p.Inst), Pre: map[string]string{"运维策略": string(fp)}}
@@ -977,11 +977,16 @@ func (c *cat) adoptOps() {
 }
 
 // cleanProp 规整一项 server.properties 的修改：键名为空或含 = 和换行的丢弃；
-// 值内换行→空格，防拆行注入额外 key=value（如 enable-rcon）。
+// motd 允许两行文本（值内换行由 props.go 转成 \n 写盘，B4-17）；其余单行键的值内换行→空格，防拆行注入额外 key=value。
 func cleanProp(kv inst.KV) (key, val string) {
 	key = strings.TrimSpace(kv.Key)
 	if key == "" || strings.ContainsAny(key, "=\n\r") {
 		return "", ""
+	}
+	if key == "motd" {
+		v := strings.ReplaceAll(kv.Value, "\r\n", "\n")
+		v = strings.ReplaceAll(v, "\r", "\n")
+		return key, v
 	}
 	return key, strings.ReplaceAll(strings.ReplaceAll(kv.Value, "\r", " "), "\n", " ")
 }

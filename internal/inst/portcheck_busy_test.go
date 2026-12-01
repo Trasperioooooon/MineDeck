@@ -53,12 +53,12 @@ func TestStartPortBusyNamesOtherServer(t *testing.T) {
 	if err == nil || !errors.As(err, &busy) {
 		t.Fatalf("端口被占着应拒绝启动：%v", err)
 	}
-	want := fmt.Sprintf("端口 %d 被你的服务器「生存服」占着，先停掉它，或者给这台换个端口", port)
+	want := fmt.Sprintf("端口 %d 已被服务器「生存服」占用，请先停止该服务器或更换端口", port)
 	if err.Error() != want || b.LastStartError() != want {
 		t.Fatalf("报错应点出占着端口的服务器：%q（记下的 %q），应为 %q", err, b.LastStartError(), want)
 	}
-	if strings.Contains(err.Error(), "别的程序") {
-		t.Errorf("占着的是本软件的服务器，不该说别的程序：%s", err)
+	if strings.Contains(err.Error(), "其他程序") {
+		t.Errorf("占着的是本软件的服务器，不该说其他程序：%s", err)
 	}
 	pb := b.LastStartPortBusy()
 	if pb == nil || pb.Port != port || pb.Owner != "生存服" {
@@ -70,15 +70,15 @@ func TestStartPortBusyNamesOtherServer(t *testing.T) {
 	if pb.Suggest > 0 && checkBindPort(bindTarget{"tcp", "127.0.0.1", pb.Suggest}) != nil {
 		t.Errorf("建议的端口 %d 现在应绑得上", pb.Suggest)
 	}
-	if line := "[MineDeck] 没能启动：" + want; !containsLine(b.Console.Lines(), line) {
+	if line := "[MineDeck] 无法启动：" + want; !containsLine(b.Console.Lines(), line) {
 		t.Errorf("控制台里应有 %q", line)
 	}
 
-	// 第一台停下以后，端口还被别的程序占着：照旧说别的程序，不点名、不给建议
+	// 第一台停下以后，端口还被别的程序占着：照旧说其他程序，不点名、不给建议
 	_ = m.Kill(a.Name)
 	waitStatus(t, a, "stopped")
 	err = m.Start(b.Name)
-	if err == nil || err.Error() != fmt.Sprintf("端口 %d 被别的程序占着，换个端口或关掉占用它的程序", port) {
+	if err == nil || err.Error() != fmt.Sprintf("端口 %d 已被其他程序占用，请更换端口或关闭占用该端口的程序", port) {
 		t.Fatalf("停着的服务器不算占着：%v", err)
 	}
 	if pb := b.LastStartPortBusy(); pb == nil || pb.Owner != "" || pb.Suggest != 0 || pb.Port != port {

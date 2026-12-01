@@ -1,0 +1,195 @@
+/* 服务器详情页 · 玩家标签（design-system/redesign/detail-players.css、MASTER 第 6、12 节）。
+   数值与颜色全部引用 styles/tokens.css（自动检查见 internal/web/next_styles_test.go）。 */
+
+.pl {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--gap-col);
+}
+.pl-col {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  padding: var(--pad-panel);
+  border-radius: calc(var(--r-panel) - var(--pad-panel));
+  background: var(--col);
+}
+
+.pl-hd {
+  flex: none;
+  height: var(--h-chip);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  padding-left: var(--sp-6);
+  min-width: 0;
+}
+.pl-t {
+  font-size: var(--fs-title);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-text);
+  color: var(--text);
+  white-space: nowrap;
+}
+.pl-n {
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.pl-hd .pl-rf {
+  margin-left: auto;
+  border-radius: var(--r-block);
+}
+.pl-hd .k-sw-row {
+  gap: var(--sp-10);
+}
+
+/* 白名单关闭时淡到 --op-dim，仍可编辑 */
+.pl-lw {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pl-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  transition: opacity var(--dur-state) var(--ease-std);
+}
+.pl-col.is-wl-off .pl-list { opacity: var(--op-dim); }
+
+.pl-none {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-label);
+  color: var(--faint);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-in) var(--ease-out);
+}
+.pl-lw.is-none .pl-none { opacity: 1; }
+.pl-col[data-pl-col="online"] .pl-none { bottom: 48px; }
+
+.pl-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--h-btn);
+  padding: 0 var(--sp-4) 0 var(--sp-12);
+  border-radius: var(--r-block);
+  min-width: 0;
+  transition: background-color var(--dur-hover) var(--ease-std);
+}
+.pl-row:hover { background: var(--hover); }
+.pl-nm {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  font-weight: var(--fw-medium);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pl-ib {
+  width: var(--h-chip);
+  height: var(--h-chip);
+  border-radius: var(--r-chip);
+  border: 0;
+  padding: 0;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color var(--dur-hover) var(--ease-std), color var(--dur-hover) var(--ease-std), opacity var(--dur-hover) var(--ease-std);
+}
+.pl-ib:hover { background: var(--hover); color: var(--text); }
+.pl-ib:active { background: var(--hover-act); }
+.pl-ib .ico { width: 15px; height: 15px; }
+.pl-ib[aria-disabled="true"] { opacity: var(--op-disabled); cursor: not-allowed; }
+.pl-ib[aria-disabled="true"]:hover { background: transparent; color: var(--muted); }
+
+.pl-row .pl-x { opacity: 0; }
+.pl-row:hover .pl-x, .pl-row .pl-x:focus-visible { opacity: 1; }
+.pl-op.is-on { color: var(--accent-text); }
+.pl-op.is-on:hover { color: var(--accent-text); }
+
+.pl-row.is-flash { animation: pl-flash var(--dur-spin) var(--ease-out); }
+@keyframes pl-flash {
+  0%, 30% { background: var(--accent-subtle); }
+  100% { background: transparent; }
+}
+
+/* 底部添加输入框：40 高圆角 10 */
+.pl-add {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: var(--h-field);
+  padding: 0 calc(var(--sp-6) - 1px) 0 var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--field);
+  border: 1px solid var(--border);
+  cursor: text;
+  transition: border-color var(--dur-state) var(--ease-std), box-shadow var(--dur-state) var(--ease-std);
+}
+.pl-add:focus-within {
+  border-color: var(--line-focus);
+  box-shadow: var(--ring-focus);
+}
+.pl-add input {
+  flex: 1;
+  min-width: 0;
+  height: var(--h-chip);
+  border: 0;
+  outline: 0;
+  padding: 0;
+  background: transparent;
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  color: var(--text);
+}
+.pl-add input::placeholder { color: var(--faint); }
+.pl-add .pl-plus {
+  border-radius: var(--r-mini);
+  color: var(--faint);
+}
+.pl-add.has-val .pl-plus:not([aria-disabled="true"]) { color: var(--accent-text); }
+.pl-add .pl-plus[aria-disabled="true"],
+.pl-add .pl-plus[aria-disabled="true"]:hover {
+  color: var(--faint);
+  background: transparent;
+  opacity: 1;
+  cursor: default;
+}
+.pl-add .pl-msg {
+  display: none;
+  flex: none;
+  padding-right: var(--sp-6);
+  font-size: var(--fs-small);
+  color: var(--danger-text);
+  white-space: nowrap;
+}
+.pl-add.is-bad { border-color: var(--line-danger); }
+.pl-add.is-bad:focus-within { box-shadow: var(--ring-danger); }
+.pl-add.is-bad .pl-msg { display: block; }
+.pl-add.is-bad .pl-plus { display: none; }

@@ -416,7 +416,12 @@ func nextChecks() []check {
 		check{fg: "--muted", bg: "--tag-plain-bg", min: 4.5},
 		// ---- 阶段 3 结束 ----
 		// ---- 阶段 4：服务器详情页 ----
-
+		{fg: "--term-fg", bg: "--term-field", base: "--term-bg", min: 4.5},
+		{fg: "--term-fg", bg: "--term-field-hov", base: "--term-bg", min: 4.5},
+		{fg: "--term-muted", bg: "--term-bg", min: 4.5},
+		{fg: "--term-fg", bg: "--term-err-bg", base: "--term-bg", min: 4.5},
+		{fg: "--term-fg", bg: "--term-warn-bg", base: "--term-bg", min: 4.5},
+		{fg: "--term-muted", bg: "--term-pre-bg", base: "--term-bg", min: 4.5},
 		// ---- 阶段 4 结束 ----
 		// ---- 阶段 5：全局设置、引导页、下载与更新 ----
 
@@ -495,7 +500,19 @@ var nextExempt = map[string]string{
 	"--line-dashed":          "未连接平台账号虚线占位框描边，不承载字",
 	// ---- 阶段 3 结束 ----
 	// ---- 阶段 4：服务器详情页 ----
-
+	"--pane-dim":       "扩展子页总开关关闭时覆盖下方 inert 设置区的半透明暗罩，不按常规可读正文核对",
+	"--cover-kv-hov":   "封面条可点击数字块悬停底色（比常态更接近 --surface，正文对比度不降反升）",
+	"--term-field-off": "停服时命令行禁用态底色，不按常规可用正文核对",
+	"--term-border":    "终端内分割线与浮层描边，图形，不承载字",
+	"--term-cmd-bg":    "终端发送图标按钮与补全高亮底色",
+	"--term-cmd-hov":   "终端发送图标按钮悬停底色",
+	"--term-err-ring":  "终端报错横幅内描边，图形，不承载字",
+	"--term-warn-ring": "终端提醒横幅内描边，图形，不承载字",
+	"--term-focus":     "终端命令行聚焦内描边，图形，不承载字",
+	"--term-thumb":     "终端细滚动条滑块，图形，不承载字",
+	"--term-thumb-hov": "终端细滚动条滑块悬停，图形，不承载字",
+	"--warn-badge-bg":  "常驻提示计数胶囊底色（与 --warning-text 配对）",
+	"--warn-badge-hov": "常驻提示计数胶囊悬停底色",
 	// ---- 阶段 4 结束 ----
 	// ---- 阶段 5：全局设置、引导页、下载与更新 ----
 

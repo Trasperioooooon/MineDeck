@@ -14,6 +14,7 @@ func (s *Server) handleTunnelConsole(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleConsole 通过 SSE 推送实例控制台输出（先回放历史，再实时跟踪）。
+// 带 ?expand=1 时流式展开 Java「... N more」省略堆栈（展开行带 \x01 前缀，旧界面不带此参数保持原样）。
 func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 	i, err := s.mgr.Get(r.PathValue("name"))
 	if err != nil {
@@ -33,38 +34,53 @@ func (s *Server) streamConsole(w http.ResponseWriter, r *http.Request, con *proc
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	replay, ch, cancel := con.Subscribe()
+	var exp *procutil.StackExpander
+	if r.URL.Query().Get("expand") == "1" {
+		exp = procutil.NewStackExpander(true)
+	}
+
+	poll, wake, cancel := con.SubscribeCursor()
 	defer cancel()
-	send := func(line string) bool {
+
+	sendRaw := func(line string) bool {
 		b, _ := json.Marshal(line)
 		_, err := fmt.Fprintf(w, "data: %s\n\n", b)
 		return err == nil
 	}
+	send := func(line string) bool {
+		if exp == nil {
+			return sendRaw(line)
+		}
+		for _, out := range exp.Push(line) {
+			if !sendRaw(out) {
+				return false
+			}
+		}
+		return true
+	}
+
+	replay, _ := poll()
 	for _, l := range replay {
 		if !send(l) {
 			return
 		}
 	}
 	fl.Flush()
+
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
-		case l := <-ch:
-			if !send(l) {
-				return
+		case <-wake:
+			lines, _ := poll()
+			if len(lines) == 0 {
+				continue
 			}
-			// 批量吸收积压行后统一 flush
-			for drained := false; !drained; {
-				select {
-				case l = <-ch:
-					if !send(l) {
-						return
-					}
-				default:
-					drained = true
+			for _, l := range lines {
+				if !send(l) {
+					return
 				}
 			}
 			fl.Flush()
