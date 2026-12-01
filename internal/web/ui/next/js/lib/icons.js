@@ -60,18 +60,14 @@ const PATHS = {
   launcher: '<rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2"/><path d="M5.2 6h5.6M5.2 8.5h3.8M5.2 11h2.4"/>',
   // ---- 阶段 3 结束 ----
   // ---- 阶段 4：服务器详情页 ----
-  arrowLeft: '<path d="M12.5 8H4M7 4.5L3.5 8 7 11.5"/>',
   arrowRight: '<path d="M3.5 8H12M9 4.5L12.5 8 9 11.5"/>',
   arrowUp: '<path d="M8 13V3.4M4.4 7 8 3.4 11.6 7"/>',
   chevronUp: '<path d="M4 9.5 8 5.5l4 4"/>',
-  download: '<path d="M8 2.5v7.5M4.7 6.8L8 10l3.3-3.2M3 13h10"/>',
   upload: '<path d="M8 10.5V3M4.7 6.2L8 3l3.3 3.2M3 13h10"/>',
   save: '<path d="M3.4 2.6h7l3 3v7.8h-10z"/><path d="M5.4 2.6v3.2h4.4V2.6M5.4 13.4V9.2h5.2v4.2"/>',
   restore: '<path d="M7.5 4.6 3 8l4.5 3.4zM13 4.6 8.5 8l4.5 3.4z" fill="currentColor"/>',
   player: '<circle cx="8" cy="5.4" r="2.6"/><path d="M3.5 12.9c0-2.5 2-4.2 4.5-4.2s4.5 1.7 4.5 4.2"/>',
-  map: '<path d="M2.4 4.2L6 2.6l4 1.6 3.6-1.6v9.2L10 13.4l-4-1.6-3.6 1.6z"/><path d="M6 2.6v9.2M10 4.2v9.2"/>',
   textSize: '<path d="M2 4h7M5.5 4v8.5M10 8h4.5M12.25 8v4.5"/>',
-  share: '<path d="M7 4.4H3.4a1 1 0 00-1 1v7a1 1 0 001 1h7a1 1 0 001-1V8.8"/><path d="M9.7 2.2h4.1v4.1"/><path d="M13.6 2.4 6.7 9.3"/>',
   lock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.4"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/>',
   shield: '<path d="M8 2.2l5 1.8v3.7c0 2.9-2.1 5.2-5 6.1-2.9-.9-5-3.2-5-6.1V4z"/><path d="M5.9 8.1l1.5 1.5 2.8-3"/>',
   crown: '<path d="M2.6 5.3l2.8 2.6L8 3.6l2.6 4.3 2.8-2.6-1.1 6.2H3.7z"/><path d="M3.7 13.4h8.6"/>',

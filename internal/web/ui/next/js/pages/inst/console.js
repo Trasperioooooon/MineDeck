@@ -285,17 +285,62 @@ export function mountConsole(ctx, shell) {
   syncStoppedState();
 
   // ---- 诊断横幅 ----
+  let javaRedlBusy = false;
+
+  async function redownloadBrokenJava(major, btn) {
+    if (javaRedlBusy || !major) return;
+    javaRedlBusy = true;
+    const setBtn = (ic, txt) => {
+      btn.disabled = true;
+      btn.classList.add("is-busy");
+      btn.replaceChildren(h("span", { html: icon(ic, ic === "spinner" ? "k-spin" : "") }).firstElementChild, document.createTextNode(txt));
+    };
+    setBtn("spinner", "正在重新下载…");
+    try {
+      const res = await ctx.api.post("/api/javas/redownload", { major });
+      const tid = res && res.taskId;
+      if (!tid) throw new Error("未返回任务编号");
+      for (;;) {
+        const snap = await ctx.api.get(`/api/tasks/${encodeURIComponent(tid)}`);
+        if (snap && Array.isArray(snap.steps) && snap.steps[1] && snap.steps[1].status === "running") {
+          setBtn("spinner", "正在检查…");
+        }
+        if (snap && snap.ended) {
+          if (snap.error) throw new Error(snap.error);
+          break;
+        }
+        await ctx.wait(new Promise(r => setTimeout(r, 400)));
+      }
+      javaRedlBusy = false;
+      diagClosed = true;
+      renderDiag();
+      pushLine(`[MineDeck] Java ${major} 已重新下载并通过检查，现可启动服务器`);
+      shell.refresh();
+    } catch (e) {
+      javaRedlBusy = false;
+      if (isLeft(e)) return;
+      toastErr(`重新下载 Java ${major} 失败`, e);
+      if (btn.isConnected) {
+        btn.disabled = false;
+        btn.classList.remove("is-busy");
+        btn.replaceChildren(h("span", { html: icon("download") }).firstElementChild, document.createTextNode(`重新下载 Java ${major}`));
+      }
+    }
+  }
+
   function renderDiag() {
     if (diagVScroll) { diagVScroll.destroy(); diagVScroll = null; }
     diagSlot.replaceChildren();
     if (diagClosed || !diagData || !Array.isArray(diagData.findings)) return;
     const hideStartFailed = inst && inst.status === "stopped" && !!inst.lastStartError;
-    const findings = diagData.findings.filter(f => !(hideStartFailed && f && f.id === "start-failed"));
+    const findings = diagData.findings.filter(f => !(hideStartFailed && f && (f.rule === "start-failed" || f.id === "start-failed")));
     if (!findings.length) return;
 
     const top = findings[0];
     const allWarn = findings.every(f => f.severity === "warn" || f.warn);
     const n = findings.length;
+    const jbFinding = findings.find(f => f && f.javaBroken && Number(f.javaBroken.major) > 0);
+    const jbMajor = jbFinding ? Number(jbFinding.javaBroken.major) : 0;
 
     const dg = h("div", {
       class: "in-dg" + (allWarn ? " is-warn" : "") + (diagOpen ? " is-open" : ""),
@@ -318,6 +363,16 @@ export function mountConsole(ctx, shell) {
       onclick: toggleExpand,
     }, document.createTextNode("修复建议"), h("span", { html: icon("chevronDown") }).firstElementChild);
 
+    let jbBtn = null;
+    if (jbMajor > 0) {
+      jbBtn = h("button", {
+        type: "button",
+        class: "in-dga in-dgj",
+        onclick: () => ctx.run(() => redownloadBrokenJava(jbMajor, jbBtn)),
+      }, h("span", { html: icon("download") }).firstElementChild, document.createTextNode(`重新下载 Java ${jbMajor}`));
+      if (!local) setHold(jbBtn, "重新下载 Java 仅支持在运行 MineDeck 的电脑上操作");
+    }
+
     const head = h("div", { class: "in-dgh" },
       h("span", { class: "in-dgi", "data-tip": "由本地规则离线分析，未联网", html: icon("warn") }),
       h("div", { class: "in-dgt" },
@@ -332,6 +387,7 @@ export function mountConsole(ctx, shell) {
         onclick: toggleExpand,
       }) : null,
       moreBtn,
+      jbBtn,
       aiConfigured ? h("button", {
         type: "button",
         class: "in-dga",

@@ -6,6 +6,10 @@ import "minedeck/internal/ops"
 func init() {
 	stageLevels = append(stageLevels, map[ops.Level][]string{
 		ops.HumanOnly: {
+			"instance.addons.list",
+			"instance.mods.update",
+			"instance.build.set",
+			"tunnel.autostart.set",
 			"instance.backup.saveas",
 			"tunnel.move",
 		},

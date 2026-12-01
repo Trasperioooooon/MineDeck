@@ -111,20 +111,17 @@ function avatarHTML(inst) {
 // 各标签按需加载注册表（前端结构第三节：每个标签自带 styles 清单，经 loadStyles 一次加载）
 const TAB_LOADERS = {
   players: () => import("./players.js"),
+  net: () => import("./net.js"),
   "world/backups": () => import("./world-backups.js"),
   "world/map": () => import("./world-map.js"),
+  addons: () => import("./addons.js"),
   tasks: () => import("./tasks.js"),
   "settings/common": () => import("./settings-common.js"),
+  "settings/jvm": () => import("./settings-jvm.js"),
   "settings/raw": () => import("./settings-raw.js"),
   "ext/gameai": () => import("./ext-gameai.js"),
   "ext/companion": () => import("./ext-companion.js"),
   "ext/music": () => import("./ext-music.js"),
-};
-
-const TAB_PLACEHOLDERS = {
-  net: { icon: "globe", title: "联机配置", subtitle: "将在阶段 3 联机部件与阶段 5 全局自建 frps 合并后接入。" },
-  addons: { icon: "package", title: "插件与模组", subtitle: "将在阶段 3 待装清单部件合并后接入。" },
-  "settings/jvm": { icon: "gear", title: "启动与内存", subtitle: "将在阶段 3 内存网格部件与阶段 5 Java 检查接口合并后接入。" },
 };
 
 export function mount(ctx) {
@@ -153,6 +150,7 @@ export function mount(ctx) {
   let tabMountSeq = 0;
   let lastHeadSig = "";
   let lastNavSig = "";
+  let pendingFocus = "";
 
   // 常驻提示浮层
   let ntpEl = null;
@@ -746,7 +744,20 @@ export function mount(ctx) {
       getLanIP: () => lanIP,
       getPending: () => pendingData,
       refresh: () => fetchAll(),
-      goTab: (t, s = "") => router.go(instPath(t, s)),
+      goTab: async (t, s = "", opts = {}) => {
+        if (opts && opts.focus) {
+          const ok = await router.confirmLeave();
+          if (!ok) return false;
+          pendingFocus = String(opts.focus);
+        }
+        router.go(instPath(t, s));
+        return true;
+      },
+      consumeFocus: () => {
+        const f = pendingFocus;
+        pendingFocus = "";
+        return f;
+      },
       openPending: () => openPendingDialog(ctx, inst.name, {
         local,
         onChanged: next => { pendingData = next; paintHeader(); },
@@ -769,15 +780,10 @@ export function mount(ctx) {
         }
       });
     } else {
-      const ph = TAB_PLACEHOLDERS[tabKey] || {
-        icon: "info",
-        title: "页面开发中",
-        subtitle: "当前功能将在后续步骤接入。",
-      };
       shellNodes.cp.replaceChildren(h("div", { class: "in-cp-ph" }, emptyState({
-        icon: ph.icon,
-        title: ph.title,
-        subtitle: ph.subtitle,
+        icon: "info",
+        title: "页面不可用",
+        subtitle: "当前标签不适用于此服务器类型。",
       })));
     }
   }

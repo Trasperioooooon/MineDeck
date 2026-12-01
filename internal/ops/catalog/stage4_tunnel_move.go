@@ -623,3 +623,61 @@ func stopAndWaitTunnel(tun moveTunnelStore, id string, timing tunnelMoveTiming) 
 		time.Sleep(timing.pollEvery)
 	}
 }
+
+// registerStage4TunnelAutoStartOp 登记运行中可即时生效的「跟随服务器启动」开关操作（基于 tunnel.Manager.BindActive）。
+func (c *cat) registerStage4TunnelAutoStartOp() {
+	c.reg.Register(&ops.Op{
+		Name:  "tunnel.autostart.set",
+		Title: "设置隧道跟随服务器启动",
+		Level: ops.HumanOnly,
+		Desc:  "在不停止运行中隧道的前提下修改指定隧道的「跟随服务器启动」开关并立即落盘。",
+		Params: ops.Object(map[string]*ops.Schema{
+			"id":        ops.String("隧道编号").Len(1, 100),
+			"autoStart": ops.Boolean("是否跟随绑定的服务器一起启动"),
+		}, "id", "autoStart"),
+		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
+			p, err := bind[struct {
+				ID        string `json:"id"`
+				AutoStart bool   `json:"autoStart"`
+			}](a)
+			if err != nil {
+				return nil, err
+			}
+			st, ok := findTunnelStatus(c.Tun.List(), p.ID)
+			if !ok {
+				return nil, ops.Errorf(404, "隧道不存在：%s", p.ID)
+			}
+			act := "关闭"
+			if p.AutoStart {
+				act = "开启"
+			}
+			return &ops.Plan{
+				Summary: fmt.Sprintf("%s隧道「%s」的跟随服务器启动", act, st.Name),
+			}, nil
+		},
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[struct {
+				ID        string `json:"id"`
+				AutoStart bool   `json:"autoStart"`
+			}](a)
+			if err != nil {
+				return nil, err
+			}
+			if c.Tun == nil {
+				return nil, ops.Errorf(500, "隧道服务未就绪")
+			}
+			if err := c.Tun.LoadErr(); err != nil {
+				return nil, ops.Wrap(503, err)
+			}
+			st, ok := findTunnelStatus(c.Tun.List(), p.ID)
+			if !ok {
+				return nil, ops.Errorf(404, "隧道不存在：%s", p.ID)
+			}
+			auto := p.AutoStart
+			if err := c.Tun.BindActive(p.ID, st.Bound, &auto); err != nil {
+				return nil, ops.Wrap(500, err)
+			}
+			return map[string]any{"id": p.ID, "autoStart": auto}, nil
+		},
+	})
+}

@@ -1,0 +1,256 @@
+/* 服务器详情页 · 联机标签（pages/inst/net.js，复用 parts/net-panel.css） */
+
+.nt-page {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.nt-page > .np-root {
+  flex: 1;
+  min-height: 0;
+}
+
+.nt-swap-left {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+  flex: none;
+}
+.nt-swap-title {
+  font-size: var(--fs-label);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  white-space: nowrap;
+}
+.nt-act-btn {
+  flex: none;
+  gap: var(--sp-6);
+}
+.nt-act-btn .ico {
+  width: 14px;
+  height: 14px;
+}
+
+/* 已绑定平台卡片布局（单卡或左游戏 + 右语音） */
+.nt-bound {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--gap-col);
+}
+.nt-bound.has-voice {
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+}
+
+.nt-card {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--pad-col);
+  border-radius: var(--r-col);
+  background: var(--col);
+  border: 1px solid var(--border);
+  gap: var(--sp-14);
+}
+.nt-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  flex: none;
+}
+.nt-card-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+.nt-card-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  flex: none;
+}
+.nt-st {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  white-space: nowrap;
+}
+.nt-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: var(--faint);
+  flex: none;
+}
+.nt-dot.is-ok { background: var(--ok); }
+.nt-dot.is-warn { background: var(--warning); }
+.nt-dot.is-err { background: var(--danger); }
+
+.nt-node-tag {
+  padding: var(--sp-2) var(--sp-8);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: var(--fs-small);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nt-card-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--sp-8);
+}
+.nt-lb {
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--muted);
+}
+.nt-addr-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+.nt-addr-val {
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: var(--fs-h2);
+  line-height: var(--lh-title);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nt-addr-val.is-sm {
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+.nt-addr-val.is-empty {
+  font-family: var(--font);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  color: var(--faint);
+}
+
+.nt-err-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-6);
+  padding: var(--sp-8) var(--sp-10);
+  border-radius: var(--r-block);
+  background: var(--danger-subtle);
+  color: var(--danger-text);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.nt-err-bar .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-top: var(--sp-2);
+}
+
+.nt-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-10);
+  padding-top: var(--sp-10);
+  border-top: 1px solid var(--border);
+  flex: none;
+}
+.nt-meta-name {
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 语音隧道卡 */
+.nt-voice-ic {
+  display: inline-flex;
+  color: var(--accent);
+}
+.nt-voice-ic .ico {
+  width: var(--ico);
+  height: var(--ico);
+}
+.nt-voice-nm {
+  font-size: var(--fs-title);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+}
+.nt-voice-empty {
+  align-items: flex-start;
+  gap: var(--sp-12);
+}
+.nt-voice-empty p {
+  margin: 0;
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  color: var(--muted);
+}
+
+/* 老独立自建 frps 提示条（C1）与设置入口：即使自建 frps 开关未打开也保持可点击 */
+.nt-page .np-frpp .np-fsrv,
+.nt-legacy-frps {
+  pointer-events: auto;
+  opacity: 1;
+}
+.nt-legacy-frps {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-10);
+  border-radius: var(--r-block);
+  background: var(--warning-subtle);
+  color: var(--warning-text);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.nt-legacy-frps .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.nt-legacy-txt {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 删除隧道弹窗 */
+.nt-del-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+.nt-del-note {
+  margin: 0;
+  font-size: var(--fs-text);
+  line-height: var(--lh-dialog);
+  color: var(--muted);
+}
+.nt-del-sw {
+  padding: var(--sp-10) var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--surface-2);
+}
