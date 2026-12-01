@@ -168,4 +168,74 @@ module.exports = {
     await page2.waitForSelector("#dock:not([hidden])");
     t.eq(t.mock.state.config.onboarded, true, "点「留在这里」应写配置并进入首页");
   },
+
+  "复审整改（引导页）：服务器路径用后端 serversRoot/base、目标已有 MineDeck 拒绝搬家并复原三步、快捷方式未建成照实标出、退出失败照实报错": async t => {
+    // 1) 新用户引导页显示后端给的 base/serversRoot（非 D:\MineDeck）
+    await t.state({
+      onboarded: false,
+      stage5: {
+        base: "E:\\Games\\MD",
+        tosVersion: 0,
+        relocate: { shouldSuggest: true, loc: "downloads", currentDir: "C:\\Users\\demo\\Downloads", destDir: "D:\\MineDeck", dd: "" },
+        existingCopies: ["D:\\MineDeck"],
+      },
+    });
+    const page = await t.open("#/");
+    await page.waitForSelector(".wl-page");
+    const srvPath = await page.textContent(".wl-fields .wl-pt");
+    t.eq(srvPath, "E:\\Games\\MD\\servers", "新用户引导页服务器存放文件夹应显示后端给的路径");
+
+    // 2) 目标已有 MineDeck 时拒绝搬家：弹出原话报错、三步复原、按钮恢复可点
+    t.allowErrors = true;
+    await page.click(".wl-agree .k-sw");
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector(".wl-mvc");
+    await page.click('[data-wl="next"]');
+    await t.until(() => page.evaluate(() => [...document.querySelectorAll(".k-toast-msg")].some(el => el.textContent.includes("这个文件夹里已经有一份 MineDeck"))), "目标已有 MineDeck 应弹出原话提示");
+    const afterFail = await page.evaluate(() => ({
+      okSteps: document.querySelectorAll('.wl-st[data-s="ok"]').length,
+      onSteps: document.querySelectorAll('.wl-st[data-s="on"]').length,
+      busy: document.querySelector('[data-wl="next"]')?.classList.contains("is-busy"),
+      hasCover: !!document.querySelector(".k-page-state"),
+    }));
+    t.eq(afterFail, { okSteps: 0, onSteps: 0, busy: false, hasCover: false }, "搬家失败后三步与按钮应复原且不出重开遮罩");
+
+    // 3) 换一个空目标且 shortcutCreated=false：快捷方式步骤不打勾，照实写没建成
+    await t.state({
+      stage5: { existingCopies: [], relocateShortcut: false },
+    });
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector(".k-page-state");
+    const linkStep = await page.evaluate(() => {
+      const el = document.querySelector('.wl-st[data-k="link"]');
+      return { s: el?.dataset.s, text: el?.textContent.trim(), tip: el?.dataset.tip };
+    });
+    t.eq(linkStep.s, "warn", "shortcutCreated=false 时快捷方式步骤不应打勾");
+    t.ok(linkStep.text.includes("没能在桌面创建快捷方式"), "shortcutCreated=false 时应写明没建成：" + linkStep.text);
+
+    // 4) 不同意并退出接口失败时照实报错、不显示「MineDeck 已退出」
+    await t.state({
+      onboarded: false,
+      stage5: { tosVersion: 0, shutdownFail: "退出接口异常" },
+    });
+    const page2 = await t.open("#/");
+    await page2.waitForSelector(".wl-page");
+    await page2.click('[data-wl="quit"]');
+    await t.until(() => page2.evaluate(() => [...document.querySelectorAll(".k-toast-msg")].some(el => el.textContent.includes("无法退出 MineDeck"))), "退出请求失败应弹出报错提示");
+    t.eq(await page2.locator(".k-page-state").count(), 0, "退出请求失败时不应显示「MineDeck 已退出」");
+    const unexpected = t.errors.filter(e => !e.includes("409") && !e.includes("500"));
+    t.eq(unexpected, [], "除预期 409/500 外不应有其他页面报错");
+  },
+
+  "复审整改（第 11 条）：局域网打开且老用户 tosVersion=1 时不出引导页，直接进入首页": async t => {
+    await t.state({
+      local: false,
+      onboarded: true,
+      tosAccepted: true,
+      stage5: { tosVersion: 1 },
+    });
+    const page = await t.open("#/");
+    await page.waitForSelector("#dock:not([hidden])");
+    t.eq(await page.locator(".wl-page").count(), 0, "局域网打开时不应弹出引导页");
+  },
 };

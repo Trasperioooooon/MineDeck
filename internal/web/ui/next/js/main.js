@@ -25,6 +25,7 @@ import { mountWallpaper } from "./shell/wallpaper.js";
 const CURRENT_TOS_VERSION = 2;
 
 function needsWelcome(info) {
+  if (info && info.local === false) return false;
   const cfg = info && info.config;
   if (!cfg || typeof cfg !== "object") return false;
   if (!cfg.onboarded || !cfg.tosAccepted) return true;

@@ -323,6 +323,9 @@
 .wl-st[data-s="ok"] {
   color: var(--text);
 }
+.wl-st[data-s="warn"] {
+  color: var(--warning-text);
+}
 .wl-sti {
   width: var(--ico);
   height: var(--ico);
@@ -346,6 +349,9 @@
 }
 .wl-sti[data-s="ok"] {
   color: var(--success-text);
+}
+.wl-sti[data-s="warn"] {
+  color: var(--warning-text);
 }
 .wl-sep {
   width: 14px;
