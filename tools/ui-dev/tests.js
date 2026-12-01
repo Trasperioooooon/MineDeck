@@ -3805,7 +3805,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     // 故意乱序，版本号最大的是草稿
     const RELS = [{ tag: "v3.1.1" }, { tag: "v3.2.0-beta.2", prerelease: true }, { tag: "v3.1.2" }, { tag: "v3.2.0-beta.10", prerelease: true },
       { tag: "v3.2.0-beta.3", prerelease: true }, { tag: "v3.3.0", draft: true }];
-    const reset = () => UC({ version: "2.9.0-beta.2", releases: [{ tag: "v2.8.3" }, { tag: "v2.9.0-beta.1", prerelease: true }, { tag: "v2.9.0-beta.2", prerelease: true }], updateChannel: "", updateFail: "", startupUpdate: null });
+    const reset = () => UC({ version: "2.9.0-beta.2", releases: [{ tag: "v2.8.3" }, { tag: "v2.9.0-beta.1", prerelease: true }, { tag: "v2.9.0-beta.2", prerelease: true }], updateChannel: "", updateFail: "", startupUpdate: null, config: { checkUpdateOnStart: false } });
     const picked = () => page.$$eval('#up-channel [role="radio"]', rs => rs.filter(r => r.getAttribute("aria-checked") === "true").map(r => r.dataset.ch).join(","));
     const result = () => page.$eval("#up-result", e => e.textContent.replace(/\s+/g, " ").trim());
     const check = async () => {
@@ -3826,7 +3826,9 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
         assert(labels.length === 3 && labels[0].includes("跟随当前版本（默认）") && labels[1].includes("稳定版（只收正式版）") && labels[2].includes("最新版（包括测试版）") && labels[2].includes("测试版可能有还没发现的问题"),
           "三个选项：" + labels.join(" | "));
         // 选最新版：存进配置，提示里写明；静默检查关着时提醒还要打开它
-        await page.click('label.switch:has(#up-silent)'); await settle(250);
+        if (await page.isChecked("#up-silent")) {
+          await page.click('label.switch:has(#up-silent)'); await settle(250);
+        }
         assert(!(await page.isChecked("#up-silent")), "静默检查应先关上");
         const t00 = reqs.length;
         await page.click('#up-channel [data-ch="latest"]'); await settle(300);

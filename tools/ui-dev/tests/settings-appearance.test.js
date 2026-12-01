@@ -29,6 +29,16 @@ module.exports = {
     await page.evaluate(() => { location.hash = "#/settings/notify"; });
     await t.until(() => page.evaluate(() => location.hash === "#/settings/about"), "notify 别名应转到 about");
 
+    // 缺少分类、无效分类与 downloads 别名：原地规范且不白屏、无页面报错
+    for (const [raw, wantSec] of [["#/settings", "tunnels"], ["#/settings/xxx", "tunnels"], ["#/settings/downloads", "download"]]) {
+      await page.goto(t.url("/next/" + raw));
+      await t.until(() => page.evaluate(sec => {
+        const on = document.querySelector(".st-nav-item.is-on");
+        const cp = document.querySelector(".st-cp");
+        return location.hash === "#/settings/" + sec && on?.dataset.sec === sec && cp && cp.children.length > 0;
+      }, wantSec), `${raw} 应正常落到 #/settings/${wantSec} 并渲染内容`);
+    }
+
     // 切到外观页
     await page.click('.st-nav-item[data-sec="appearance"]');
     await page.waitForSelector(".sa");

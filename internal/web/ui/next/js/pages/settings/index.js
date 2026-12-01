@@ -21,7 +21,7 @@ const SECS = [
   { id: "about", label: "关于与其他", ic: "info", load: () => import("./about.js") },
 ];
 
-const SEC_ALIAS = { startup: "about", notify: "about" };
+const SEC_ALIAS = { startup: "about", notify: "about", downloads: "download" };
 
 function resolveSec(raw) {
   const id = Object.hasOwn(SEC_ALIAS, raw) ? SEC_ALIAS[raw] : raw;
@@ -47,7 +47,7 @@ export function mount(ctx) {
 
   // 若地址缺少分类段或落在老别名/无效段，原地规范到目标分类，不增历史
   if (ctx.params.sec !== curSec) {
-    router.replace("/settings/" + curSec);
+    router.go("/settings/" + curSec, { replace: true });
   }
 
   const updateDot = h("span", { class: "st-nav-dot", "data-tip": "有新版本", hidden: true });
@@ -121,6 +121,8 @@ export function mount(ctx) {
 
     cp.replaceChildren();
     const kid = ctx.child(cp);
+    // 撤销这类挂在右上角提示上的动作交给设置外壳生命周期，切分类后点击依然生效
+    kid.outer = { run: fn => ctx.run(fn), api: ctx.api };
     kid.goSec = nextId => router.go("/settings/" + resolveSec(nextId));
     kid.setUpdateDot = on => { updateDot.hidden = !on; };
     subCtx = kid;
@@ -151,7 +153,7 @@ export function mount(ctx) {
     update(params, { again } = {}) {
       const next = resolveSec(params && params.sec);
       if (params && params.sec !== next) {
-        router.replace("/settings/" + next);
+        router.go("/settings/" + next, { replace: true });
       }
       if (next === curSec) {
         if (again && subInst && typeof subInst.reset === "function") subInst.reset();
