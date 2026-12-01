@@ -114,6 +114,8 @@ const TAB_LOADERS = {
   "world/backups": () => import("./world-backups.js"),
   "world/map": () => import("./world-map.js"),
   tasks: () => import("./tasks.js"),
+  "settings/common": () => import("./settings-common.js"),
+  "settings/raw": () => import("./settings-raw.js"),
 };
 
 const TAB_PLACEHOLDERS = {
