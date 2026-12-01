@@ -86,11 +86,15 @@ func (m *Manager) ImportModpackAsync(pack *modpack.Pack, req CreateReq, cfKey st
 		return "", err
 	}
 	steps := append(append([]string{}, createSteps...), "下载整合包文件", "应用整合包覆盖")
+	if req.Tunnel != nil {
+		steps = append(steps, createTunnelStepName)
+	}
 	title := pack.Name
 	if title == "" {
 		title = req.Name
 	}
 	t, ctx := m.Tasks.New(fmt.Sprintf("导入整合包 %s（%s %s）", title, req.Core, req.MC), steps)
+	t.SetKind("modpack")
 	t.EnableCancel()
 	go func() {
 		defer m.releaseCreating(req.Name)

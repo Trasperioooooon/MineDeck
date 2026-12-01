@@ -772,7 +772,12 @@ func (r *scanResult) extrasOf(c *Candidate) {
 	}
 	sort.Strings(c.Datapacks)
 	c.ResourcePak = s.find(join(d, "resources.zip")) != nil
-	c.HasIcon = s.find(join(d, "icon.png")) != nil
+	if ic := s.find(join(d, "icon.png")); ic != nil {
+		c.HasIcon = true
+		if b, err := s.readSmall(ic, 512*1024); err == nil {
+			c.Icon = encodeWorldIconPNG(b)
+		}
+	}
 	// 说明书、和地图并列的东西：世界所在的目录和来源根各认一遍（按目录记着，见 hintsOf），这里只是合起来
 	look := []string{dirOf(d)}
 	if dirOf(d) != "" {

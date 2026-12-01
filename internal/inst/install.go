@@ -50,10 +50,13 @@ type CreateReq struct {
 	LocalSource string `json:"localSource,omitempty"`
 	Root        string `json:"root"` // 自定义存放根目录（空=全局默认），仅创建时使用
 	// WorldPlan 用已有地图开服：地图导入的计划编号（internal/worldimport）。地图在登记实例之前放好，放不进去整台不建。
-	WorldPlan    string `json:"worldPlan,omitempty"`
-	WorldAck     bool   `json:"worldAck,omitempty"`     // 预览里要确认的项（版本、模组）用户已确认
-	WorldOwner   string `json:"-"`                      // 发起的人（操作层填），计划只认发起检测的那个人
-	LanBroadcast *bool  `json:"lanBroadcast,omitempty"` // 服务器运行时是否在局域网列表中显示（nil 默认开）
+	WorldPlan        string           `json:"worldPlan,omitempty"`
+	WorldAck         bool             `json:"worldAck,omitempty"`         // 预览里要确认的项（版本、模组）用户已确认
+	WorldOwner       string           `json:"-"`                          // 发起的人（操作层填），计划只认发起检测的那个人
+	LanBroadcast     *bool            `json:"lanBroadcast,omitempty"`     // 服务器运行时是否在局域网列表中显示（nil 默认开）
+	Icon             string           `json:"icon,omitempty"`             // 64×64 PNG 服务器图标（data URL 或 base64，B3-02）
+	WhitelistPlayers []string         `json:"whitelistPlayers,omitempty"` // 初始白名单玩家名列表（B3-04）
+	Tunnel           *CreateTunnelReq `json:"tunnel,omitempty"`           // 创建完成后顺手配置的穿透隧道（B3-05 / B3-06 / C10）
 }
 
 // createSteps 创建流水线的步骤名（整合包导入在其后追加额外步骤）。
@@ -62,6 +65,9 @@ var createSteps = []string{"解析版本信息", "准备 Java 运行时", "下�
 // validateCreate 校验创建请求并返回目标目录（供普通创建与整合包导入共用）。
 func (m *Manager) validateCreate(req *CreateReq) (string, error) {
 	if err := checkInstanceReq(req, true); err != nil {
+		return "", err
+	}
+	if err := m.validateCreateExtras(req); err != nil {
 		return "", err
 	}
 	return m.reserveInstanceDir(req)
@@ -187,7 +193,11 @@ func (m *Manager) CreateAsync(req CreateReq) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	t, ctx := m.Tasks.New(fmt.Sprintf("创建服务器 %s（%s %s）", req.Name, req.Core, req.MC), createSteps)
+	steps := append([]string{}, createSteps...)
+	if req.Tunnel != nil {
+		steps = append(steps, createTunnelStepName)
+	}
+	t, ctx := m.Tasks.New(fmt.Sprintf("创建服务器 %s（%s %s）", req.Name, req.Core, req.MC), steps)
 	t.EnableCancel()
 	go func() {
 		defer m.releaseCreating(req.Name)
@@ -432,22 +442,36 @@ func (m *Manager) runCreateWith(ctx context.Context, t *tasks.Task, req CreateRe
 
 	// ---- 步骤 5：完成初始化后才发布实例 ----
 	t.StartStep(5)
-	return m.completeCreate(parent, t, inst, withCreateWhitelist(t, req, beforePublish))
+	if err := m.completeCreate(parent, t, inst, withCreateWhitelistCtx(parent, t, req, beforePublish)); err != nil {
+		return err
+	}
+	if req.Tunnel != nil {
+		steps := t.Snapshot().Steps
+		if len(steps) > 0 {
+			m.runCreateTunnelStep(parent, t, len(steps)-1, inst, *req.Tunnel)
+		}
+	}
+	return nil
 }
 
-// withCreateWhitelist 发布之前最后一步：把白名单开关写进 server.properties。放在 beforePublish（整合包的下载和覆盖目录）之后：
-// 覆盖目录可以带着整合包自己的 server.properties 整个盖上来，白名单以表单上的开关为准。代理端没有这个文件，不写。
+// withCreateWhitelist 发布之前最后一步：把图标、白名单开关与初始白名单玩家写进目录。保持 3 参签名兼容既有测试。
 func withCreateWhitelist(t *tasks.Task, req CreateReq, beforePublish func(*Instance) error) func(*Instance) error {
-	if mcsrc.KindOf(req.Core) == mcsrc.KindProxy {
-		return beforePublish
-	}
+	return withCreateWhitelistCtx(context.Background(), t, req, beforePublish)
+}
+
+func withCreateWhitelistCtx(ctx context.Context, t *tasks.Task, req CreateReq, beforePublish func(*Instance) error) func(*Instance) error {
 	return func(i *Instance) error {
 		if beforePublish != nil {
 			if err := beforePublish(i); err != nil {
 				return err
 			}
 		}
-		return writeCreateWhitelist(t, i.Dir, req.Whitelist)
+		if mcsrc.KindOf(req.Core) != mcsrc.KindProxy {
+			if err := writeCreateWhitelist(t, i.Dir, req.Whitelist); err != nil {
+				return err
+			}
+		}
+		return writeCreateExtras(ctx, t, i.Dir, req)
 	}
 }
 
@@ -502,13 +526,23 @@ func (m *Manager) completeCreate(ctx context.Context, t *tasks.Task, i *Instance
 	m.mu.Lock()
 	m.insts[i.Name] = i
 	m.mu.Unlock()
-	t.Logf("服务器创建完成 ✔")
+	if t.Snapshot().Kind == "modpack" {
+		t.Logf("整合包导入完成 ✔")
+	} else {
+		t.Logf("服务器创建完成 ✔")
+	}
 	return nil
 }
 
 // cancelledOr 任务是用户点了取消才停下的：报「已取消」，不把流水线里冒出来的那句 context canceled 当成失败原因给人看。
 func cancelledOr(t *tasks.Task, err error) error {
 	if t.Cancelled() {
+		switch t.Snapshot().Kind {
+		case "modpack":
+			return fmt.Errorf("已取消，未导入整合包")
+		case "adopt":
+			return fmt.Errorf("已取消，未接管服务器")
+		}
 		return fmt.Errorf("已取消，没有创建服务器")
 	}
 	return err

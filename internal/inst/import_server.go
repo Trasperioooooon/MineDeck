@@ -44,6 +44,9 @@ func (m *Manager) importServerAsync(pack *modpack.Pack, req CreateReq) (string, 
 	if err := checkInstanceReq(&req, false); err != nil {
 		return "", err
 	}
+	if err := m.validateCreateExtras(&req); err != nil {
+		return "", err
+	}
 	dir, err := m.reserveInstanceDir(&req)
 	if err != nil {
 		return "", err
@@ -52,7 +55,11 @@ func (m *Manager) importServerAsync(pack *modpack.Pack, req CreateReq) (string, 
 	if title == "" {
 		title = req.Name
 	}
-	t, ctx := m.Tasks.New(fmt.Sprintf("导入服务端 %s", title), serverImportSteps)
+	steps := append([]string{}, serverImportSteps...)
+	if req.Tunnel != nil {
+		steps = append(steps, createTunnelStepName)
+	}
+	t, ctx := m.Tasks.New(fmt.Sprintf("导入服务端 %s", title), steps)
 	t.EnableCancel()
 	t.SetKind("server-in") // 任务页按它换说法：这条路不下载服务端
 	go func() {
@@ -161,8 +168,17 @@ func (m *Manager) runServerImport(ctx context.Context, t *tasks.Task, pack *modp
 		}
 		applyImportLog4j(ctx, t, inst)
 	}
+	if err := writeCreateExtras(ctx, t, dir, req); err != nil {
+		return err
+	}
 	if err := m.completeCreate(ctx, t, inst, nil); err != nil {
 		return err
+	}
+	if req.Tunnel != nil {
+		steps := t.Snapshot().Steps
+		if len(steps) > 0 {
+			m.runCreateTunnelStep(ctx, t, len(steps)-1, inst, *req.Tunnel)
+		}
 	}
 
 	t.Logf("服务端导入完成 ✔ 世界、模组、插件和配置用的是压缩包里的那份，没有重新下载核心")

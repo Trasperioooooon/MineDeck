@@ -1076,11 +1076,6 @@ func (m *Manager) replaceLocked(id string, t Tunnel, sealed string, opt UpdateOp
 	if old == nil {
 		return fmt.Errorf("隧道不存在")
 	}
-	if !strings.EqualFold(strings.TrimSpace(old.Name), t.Name) {
-		if err := m.checkDupNameLocked(t.Name, id); err != nil {
-			return err
-		}
-	}
 	if err := checkProxyID(&t, old); err != nil {
 		return err
 	}
@@ -1116,6 +1111,11 @@ func (m *Manager) replaceLocked(id string, t Tunnel, sealed string, opt UpdateOp
 	} else {
 		t.Credential = sealed
 		fixed = true
+	}
+	if !strings.EqualFold(strings.TrimSpace(old.Name), t.Name) {
+		if err := m.checkDupNameLocked(t.Name, id); err != nil {
+			return err
+		}
 	}
 	// 原地改（运行中的 frpc 那边拿的是这个指针），写不进磁盘就把旧内容放回去
 	prev := *old

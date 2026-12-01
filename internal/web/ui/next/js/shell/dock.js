@@ -77,7 +77,7 @@ function activeKeyOf(path) {
   if (path === "/toolbox" || path.startsWith("/toolbox/")) return "toolbox";
   if (path === "/settings" || path.startsWith("/settings/")) return "settings";
   if (path === "/new" || path.startsWith("/import/")) return "new";
-  if (path === "/" || path.startsWith("/inst/") || path.startsWith("/task/")) return "home";
+  if (path === "/" || path.startsWith("/inst/")) return "home";
   return "";
 }
 
@@ -140,11 +140,14 @@ export function mountDock({ dock, wnav, pages }) {
 
   // ---- 跟随当前地址高亮 ----
   let seenRoute = false;
+  let activeOverride = null; // { path, key }：任务页等动态按来源决定胶囊高亮，换页自动失效
   const syncActive = () => {
     const c = current();
     if (c) seenRoute = true;
     else if (seenRoute) return; // 换页淡出途中 cur 暂时为空，等新页挂上再切高亮，避免闪一下
-    const key = activeKeyOf(c ? c.path : hashPath());
+    const curPath = c ? c.path : hashPath();
+    if (activeOverride && activeOverride.path !== curPath) activeOverride = null;
+    const key = activeOverride ? activeOverride.key : activeKeyOf(curPath);
     for (const k of ["home", "toolbox", "settings", "new"]) {
       const el = items[k];
       const on = k === key;
@@ -152,6 +155,12 @@ export function mountDock({ dock, wnav, pages }) {
       if (on) el.setAttribute("aria-current", "page");
       else el.removeAttribute("aria-current");
     }
+  };
+  const setDockActive = key => {
+    const c = current();
+    const curPath = c ? c.path : hashPath();
+    activeOverride = key === null || key === undefined ? null : { path: curPath, key: String(key) };
+    syncActive();
   };
   syncActive();
 
@@ -481,6 +490,7 @@ export function mountDock({ dock, wnav, pages }) {
     riseDock,
     setWizard,
     clearWizard,
+    setDockActive,
     setAIVisible,
     setDockAIPref,
     setAIActive,
