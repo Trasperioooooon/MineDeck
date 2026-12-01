@@ -251,7 +251,24 @@
   --line-dashed: color-mix(in srgb, var(--text) 18%, transparent);
   /* ---- 阶段 3 结束 ---- */
   /* ---- 阶段 4：服务器详情页 ---- */
-
+  --cover-kv-hov: color-mix(in srgb, var(--surface) 85%, transparent);
+  --term-field: color-mix(in srgb, var(--term-fg) 8%, var(--term-bg));
+  --term-field-hov: color-mix(in srgb, var(--term-fg) 13%, var(--term-bg));
+  --term-field-off: color-mix(in srgb, var(--term-fg) 4%, var(--term-bg));
+  --term-border: color-mix(in srgb, var(--term-fg) 16%, transparent);
+  --term-muted: color-mix(in srgb, var(--term-fg) 86%, var(--term-bg));
+  --term-cmd-bg: color-mix(in srgb, var(--term-cmd) 20%, var(--term-bg));
+  --term-cmd-hov: color-mix(in srgb, var(--term-cmd) 32%, var(--term-bg));
+  --term-err-bg: color-mix(in srgb, var(--term-err) 13%, var(--term-bg));
+  --term-warn-bg: color-mix(in srgb, var(--term-warn) 13%, var(--term-bg));
+  --term-pre-bg: color-mix(in srgb, #000000 32%, var(--term-bg));
+  --term-err-ring: inset 0 0 0 1px color-mix(in srgb, var(--term-err) 26%, transparent);
+  --term-warn-ring: inset 0 0 0 1px color-mix(in srgb, var(--term-warn) 26%, transparent);
+  --term-focus: inset 0 0 0 1.5px color-mix(in srgb, var(--term-cmd) 55%, transparent);
+  --term-thumb: color-mix(in srgb, var(--term-fg) 34%, transparent);
+  --term-thumb-hov: color-mix(in srgb, var(--term-fg) 55%, transparent);
+  --warn-badge-bg: color-mix(in srgb, var(--warning) 22%, var(--warning-subtle));
+  --warn-badge-hov: color-mix(in srgb, var(--warning) 34%, var(--warning-subtle));
   /* ---- 阶段 4 结束 ---- */
   /* ---- 阶段 5：全局设置、引导页、下载与更新 ---- */
 
@@ -281,7 +298,7 @@
 
   /* ---- 阶段 3 结束 ---- */
   /* ---- 阶段 4：服务器详情页 ---- */
-
+  --pane-dim: rgb(var(--shadow-rgb) / .2);
   /* ---- 阶段 4 结束 ---- */
   /* ---- 阶段 5：全局设置、引导页、下载与更新 ---- */
 
@@ -309,7 +326,7 @@
 
   /* ---- 阶段 3 结束 ---- */
   /* ---- 阶段 4：服务器详情页 ---- */
-
+  --pane-dim: rgb(0 0 0 / .42);
   /* ---- 阶段 4 结束 ---- */
   /* ---- 阶段 5：全局设置、引导页、下载与更新 ---- */
 

@@ -100,8 +100,8 @@ const (
 	dataEnd   = "【数据结束】"
 )
 
-// maxResult 单个工具结果最多交回多少字节（§5.1：超过 16 KB 截断并注明）。
-const maxResult = 16 << 10
+// maxResult 单个工具结果最多交回多少字节（B4-04：提升至 64 KB）。
+const maxResult = 64 << 10
 
 // maxTools 一轮最多几次工具调用（§5.1）。
 const maxTools = 8

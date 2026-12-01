@@ -654,8 +654,8 @@ func runInstallerOnce(ctx context.Context, t *tasks.Task, javaExe, dir, installe
 	var nw installerNet
 	var said installerSaid
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line != "" {
+		line := strings.TrimRight(sc.Text(), "\r\n ")
+		if strings.TrimSpace(line) != "" {
 			t.Logf("[安装器] %s", line)
 			said.line(line)
 			if what := nw.line(line); what != "" {
@@ -1036,6 +1036,17 @@ func withJVMFlags(args, flags []string) []string {
 // 再强制成 UTF-8，MineDeck 按 GBK 解反而成了乱码。
 var consoleUTF8 = []string{"-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"}
 
+const fullStackTraceFlag = "-XX:-OmitStackTraceInFastThrow"
+
+func hasFastThrowArg(extra []string) bool {
+	for _, a := range extra {
+		if strings.Contains(strings.ToLower(a), "omitstacktraceinfastthrow") {
+			return true
+		}
+	}
+	return false
+}
+
 // launchArgs 构造 JVM 启动参数（进程托管与 run.bat 共用同一套逻辑）。
 func launchArgs(i *Instance) []string {
 	args := []string{
@@ -1045,6 +1056,9 @@ func launchArgs(i *Instance) []string {
 	}
 	if i.ConsoleEncoding != "gbk" {
 		args = append(args, consoleUTF8...)
+	}
+	if !hasFastThrowArg(i.ExtraJVM) {
+		args = append(args, fullStackTraceFlag)
 	}
 	args = append(args, i.ExtraJVM...)
 	if rest, ok := strings.CutPrefix(i.LaunchTarget, "args:"); ok {

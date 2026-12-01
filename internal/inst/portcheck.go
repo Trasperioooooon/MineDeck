@@ -37,15 +37,15 @@ type portBusyError struct {
 
 func (e *portBusyError) Error() string {
 	if e.owner != "" {
-		return fmt.Sprintf("端口 %d 被你的服务器「%s」占着，先停掉它，或者给这台换个端口", e.port, e.owner)
+		return fmt.Sprintf("端口 %d 已被服务器「%s」占用，请先停止该服务器或更换端口", e.port, e.owner)
 	}
 	if e.sysReserved {
-		return fmt.Sprintf("端口 %d 在系统保留的端口范围里（Hyper-V、WSL 等保留），换个端口试试", e.port)
+		return fmt.Sprintf("端口 %d 位于系统保留端口范围内（Hyper-V、WSL 等保留），请更换端口", e.port)
 	}
 	if e.reserved {
-		return fmt.Sprintf("端口 %d 用不了：被别的程序独占着，或者在 Windows 保留的端口范围里，换个端口试试", e.port)
+		return fmt.Sprintf("端口 %d 无法绑定：可能已被其他程序独占，或位于 Windows 系统保留端口范围内，请更换端口", e.port)
 	}
-	return fmt.Sprintf("端口 %d 被别的程序占着，换个端口或关掉占用它的程序", e.port)
+	return fmt.Sprintf("端口 %d 已被其他程序占用，请更换端口或关闭占用该端口的程序", e.port)
 }
 
 type portRange struct {

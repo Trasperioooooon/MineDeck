@@ -27,6 +27,8 @@ var (
 	activeDisp     *dispatcher
 	nativePicker   = pickFolderNative
 	fallbackPicker = pickFolderFallback
+	nativeSaver    = saveFileNative
+	fallbackSaver  = saveFileFallback
 	// rewakeInterval 派发出去的弹窗还没开始执行时，隔多久补发一次唤醒（见 callNativePicker）
 	rewakeInterval = 200 * time.Millisecond
 )
@@ -40,6 +42,9 @@ type dispatcher struct {
 
 // SetOwner 记下主窗口的句柄：对话框挂在它上面，开着的时候主窗口点不动，也不会被主窗口盖住。
 func SetOwner(hwnd uintptr) { owner.Store(hwnd) }
+
+// HasWindow 当前是否运行在原生桌面窗口内（已登记主窗口句柄）；-nogui 浏览器模式为 false。
+func HasWindow() bool { return owner.Load() != 0 }
 
 // SetDispatcher 注册主窗口 UI 线程的派发入口。非 UI 线程调用 PickFolder 时，
 // 原生系统对话框会切回 UI 线程执行，避免跨线程持有 hwndOwner 时模态弹窗卡死或失焦。
@@ -93,9 +98,15 @@ func currentDispatcher() *dispatcher {
 // 弹窗还没开始执行时隔 rewakeInterval 补发一次空的，开始执行或派发器被清掉就停。
 // UI 线程上直调的那条路不补发：现在没有这样调的地方，以后有了要调用方自己补派发一次。
 func callNativePicker(ownerHWND uintptr, title string) (path string, stopped bool, err error) {
+	return callNativeWithOwner(ownerHWND, func(h uintptr) (string, error) {
+		return nativePicker(h, title)
+	})
+}
+
+func callNativeWithOwner(ownerHWND uintptr, fn func(uintptr) (string, error)) (path string, stopped bool, err error) {
 	d := currentDispatcher()
 	if d == nil || (d.uiThreadID != 0 && currentThreadID() == d.uiThreadID) {
-		p, e := nativePicker(ownerHWND, title)
+		p, e := fn(ownerHWND)
 		return p, false, e
 	}
 	type nativeRes struct {
@@ -106,7 +117,7 @@ func callNativePicker(ownerHWND uintptr, title string) (path string, stopped boo
 	started := make(chan struct{})
 	d.fn(func() {
 		close(started)
-		p, e := nativePicker(ownerHWND, title)
+		p, e := fn(ownerHWND)
 		d.fn(func() {})
 		doneCh <- nativeRes{path: p, err: e}
 	})
@@ -155,6 +166,35 @@ func PickFolder(title string, logf func(format string, a ...any)) (string, error
 	path, err = fallbackPicker(title)
 	if err != nil {
 		logf("选择文件夹：PowerShell 这条路也没走通：%v", err)
+		return "", ErrUnavailable
+	}
+	return path, nil
+}
+
+// SaveFile 弹出「另存为」系统对话框，返回用户选择的保存路径；用户取消时返回空串、不报错。
+// 与 PickFolder 共用 busy 互斥锁，同一时间仅允许一个系统对话框。
+func SaveFile(title, defaultName string, logf func(format string, a ...any)) (string, error) {
+	if !busy.TryLock() {
+		return "", ErrBusy
+	}
+	defer busy.Unlock()
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	path, stopped, err := callNativeWithOwner(owner.Load(), func(h uintptr) (string, error) {
+		return nativeSaver(h, title, defaultName)
+	})
+	if stopped {
+		logf("另存为：主窗口已退出，取消等待弹窗")
+		return "", ErrUnavailable
+	}
+	if err == nil {
+		return path, nil
+	}
+	logf("另存为：系统对话框打不开（%v），改用 PowerShell", err)
+	path, err = fallbackSaver(title, defaultName)
+	if err != nil {
+		logf("另存为：PowerShell 这条路也没走通：%v", err)
 		return "", ErrUnavailable
 	}
 	return path, nil

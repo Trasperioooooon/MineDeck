@@ -570,6 +570,11 @@ func filterScriptJVM(args []string) scriptJVM {
 	var sj scriptJVM
 	total := 0
 	for _, a := range args {
+		if strings.EqualFold(a, fullStackTraceFlag) {
+			// launchArgs 已默认附带 -XX:-OmitStackTraceInFastThrow：导入自有 run.bat 或外部脚本时不重复塞进自定义参数，也不算「没带」；
+			// 若脚本显式写了 -XX:+OmitStackTraceInFastThrow，仍照常带入以保留覆盖。
+			continue
+		}
 		why, memory := judgeScriptJVM(a)
 		switch {
 		case memory:

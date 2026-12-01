@@ -71,18 +71,18 @@ func TestRedactJSON(t *testing.T) {
 	}
 }
 
-// 交还给 AI 的结果超过 16 KB：带 lines 的从最旧的行删起，其余的截掉后面并注明。
+// 交还给 AI 的结果超过 64 KB：带 lines 的从最旧的行删起，其余的截掉后面并注明。
 func TestContentTruncation(t *testing.T) {
 	s := &Service{redact: &Redactor{}}
 	var lines []string
-	for i := 0; i < 2000; i++ {
+	for i := 0; i < 4000; i++ {
 		lines = append(lines, strings.Repeat("x", 20)+" 第"+strconv.Itoa(i)+"行")
 	}
 	got := s.content(map[string]any{"lines": lines, "status": "running"})
-	if len(got) > maxResult+200 || !strings.Contains(got, "第1999行") || strings.Contains(got, " 第0行") || strings.Contains(got, " 第500行") || !strings.Contains(got, "前面") {
+	if len(got) > maxResult+200 || !strings.Contains(got, "第3999行") || strings.Contains(got, " 第0行") || strings.Contains(got, " 第500行") || !strings.Contains(got, "前面") {
 		t.Errorf("行太多时应留下最新的：%d 字节，%s…", len(got), got[:200])
 	}
-	big := strings.Repeat("配置", 10000)
+	big := strings.Repeat("配置", 20000)
 	got = s.content(map[string]any{"content": big})
 	if !strings.Contains(got, "已截断") || !strings.HasPrefix(got, dataBegin) || !strings.HasSuffix(got, dataEnd) || len(got) > maxResult+400 {
 		t.Errorf("其余的截断并注明：%d 字节", len(got))

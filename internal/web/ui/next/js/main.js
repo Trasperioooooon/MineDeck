@@ -65,7 +65,7 @@ router.start({
 
     // ---- 阶段 3 结束 ----
     // ---- 阶段 4：服务器详情页 ----
-
+    { path: "/inst/:name/:tab/:sub?", page: () => import("./pages/inst/index.js") },
     // ---- 阶段 4 结束 ----
     // ---- 阶段 5：全局设置、引导页、下载与更新 ----
 
@@ -83,7 +83,19 @@ router.start({
 
     // ---- 阶段 3 结束 ----
     // ---- 阶段 4 ----
-
+    { from: "/inst/:name", to: p => `/inst/${encodeURIComponent(p.name)}/console` },
+    { from: "/inst/:name/backups", to: p => `/inst/${encodeURIComponent(p.name)}/world/backups` },
+    { from: "/inst/:name/worldmap", to: p => `/inst/${encodeURIComponent(p.name)}/world/map` },
+    { from: "/inst/:name/map", to: p => `/inst/${encodeURIComponent(p.name)}/world/map` },
+    { from: "/inst/:name/common", to: p => `/inst/${encodeURIComponent(p.name)}/settings/common` },
+    { from: "/inst/:name/jvm", to: p => `/inst/${encodeURIComponent(p.name)}/settings/jvm` },
+    { from: "/inst/:name/raw", to: p => `/inst/${encodeURIComponent(p.name)}/settings/raw` },
+    { from: "/inst/:name/props", to: p => `/inst/${encodeURIComponent(p.name)}/settings/raw` },
+    { from: "/inst/:name/gameai", to: p => `/inst/${encodeURIComponent(p.name)}/ext/gameai` },
+    { from: "/inst/:name/companion", to: p => `/inst/${encodeURIComponent(p.name)}/ext/companion` },
+    { from: "/inst/:name/music", to: p => `/inst/${encodeURIComponent(p.name)}/ext/music` },
+    { from: "/inst/:name/mods", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
+    { from: "/inst/:name/plugins", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
     // ---- 阶段 4 结束 ----
     // ---- 阶段 5 ----
 
