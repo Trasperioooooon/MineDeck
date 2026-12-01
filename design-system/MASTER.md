@@ -486,6 +486,7 @@
 | `--ring-acc` | `inset 0 0 0 2px var(--accent)` | 外观页强调色滑动选中环 |
 | `--ring-bgi` / `--ring-bgi-hov` | `inset 0 0 0 1px` 黑 12%（悬停加白 6% 覆层） | 外观页背景图预览框边框与悬停高光 |
 | `--ring-err` | `inset 0 0 0 1px var(--line-danger)` | 引导页未同意协议等行内描红提示 |
+| `--line-warn` | `--warning-text` 60% 混进 `--border` | 密钥无法解密等警告态输入框描边 |
 | `--pill-off` | 正文色 8% | 停用/未连接状态胶囊与常规小标签底色 |
 | `--term-muted` | `--term-fg` 88% 混进 `--term-bg` | 终端日志空态提示字 |
 | `--term-thumb` / `--term-thumb-hov` | `--term-fg` 34% / 55% | 终端日志细滚动条（常态 / 悬停） |

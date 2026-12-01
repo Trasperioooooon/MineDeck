@@ -266,6 +266,7 @@
   --ring-bgi: inset 0 0 0 1px color-mix(in srgb, #000000 12%, transparent);
   --ring-bgi-hov: inset 0 0 0 1px color-mix(in srgb, #000000 12%, transparent), inset 0 0 0 999px color-mix(in srgb, #ffffff 6%, transparent);
   --ring-err: inset 0 0 0 1px var(--line-danger);
+  --line-warn: color-mix(in srgb, var(--warning-text) 60%, var(--border));
   --pill-off: color-mix(in srgb, var(--text) 8%, transparent);
   --term-muted: color-mix(in srgb, var(--term-fg) 88%, var(--term-bg));
   --term-thumb: color-mix(in srgb, var(--term-fg) 34%, transparent);
