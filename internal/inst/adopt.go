@@ -46,8 +46,11 @@ type AdoptReq struct {
 	EULA         bool       `json:"eula"`
 	// Port 端口（可用性走查 R08）：0 或者和 server.properties 里现在的一样就不动；不一样就把 server-port 改成它
 	//（原来的端口和 MineDeck 里别的服务器撞了，界面默认换了一个）。代理端不看：它的端口在自己的配置文件里
-	Port         int   `json:"port"`
-	LanBroadcast *bool `json:"lanBroadcast,omitempty"`
+	Port         int    `json:"port"`
+	LanBroadcast *bool  `json:"lanBroadcast,omitempty"`
+	Place        string `json:"place,omitempty"` // "" | "inplace"（原地接管，兼容旧界面）| "copy"（复制到 MineDeck 目录接管，B3-15）
+	Root         string `json:"root,omitempty"`  // place == "copy" 时的目标存放根目录（空=全局默认）
+	Icon         string `json:"icon,omitempty"`  // 可选 64×64 PNG 图标（覆盖 server-icon.png，B3-02）
 }
 
 var adoptSteps = []string{"检查服务器文件夹", "准备 Java 运行时", "登记到 MineDeck"}
@@ -59,6 +62,11 @@ const (
 
 // ScanAdopt 识别一个已有的服务器文件夹（只读），给界面预填。
 func (m *Manager) ScanAdopt(dir string) (*AdoptScan, error) {
+	return m.ScanAdoptWithRoot(dir, "")
+}
+
+// ScanAdoptWithRoot 识别已有的服务器文件夹并核对目标存放根所在盘的剩余空间（B3-14）。
+func (m *Manager) ScanAdoptWithRoot(dir, destRoot string) (*AdoptScan, error) {
 	dir, err := m.checkAdoptDir(dir)
 	if err != nil {
 		return nil, err
@@ -68,6 +76,7 @@ func (m *Manager) ScanAdopt(dir string) (*AdoptScan, error) {
 		return nil, err
 	}
 	sc.Name = m.freeName(sc.Name)
+	fillAdoptDiskInfo(sc, destRoot)
 	return sc, nil
 }
 
@@ -174,6 +183,24 @@ func (m *Manager) AdoptAsync(req AdoptReq) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if strings.EqualFold(strings.TrimSpace(req.Place), "copy") {
+		destDir := sc.destDir
+		destKey := sc.destKey
+		t, ctx := m.Tasks.New(fmt.Sprintf("接管服务器 %s（%s %s）", req.Name, req.Core, req.MC), adoptCopySteps)
+		t.SetKind("adopt")
+		t.EnableCancel()
+		go func() {
+			defer m.releaseCreating(req.Name)
+			defer m.releaseCreating(sc.key)
+			defer m.releaseCreating(destKey)
+			if err := m.runAdoptCopy(ctx, t, req, sc, destDir); err != nil {
+				failCreate(t, err, m.discardFailed(err, req.Name, destDir))
+				return
+			}
+			t.Finish(req.Name)
+		}()
+		return t.ID(), nil
+	}
 	t, ctx := m.Tasks.New(fmt.Sprintf("接管服务器 %s（%s %s）", req.Name, req.Core, req.MC), adoptSteps)
 	t.SetKind("adopt")
 	go func() {
@@ -244,16 +271,45 @@ func (m *Manager) validateAdopt(req *AdoptReq) (*AdoptScan, error) {
 		return nil, fmt.Errorf("选的启动文件不在这个文件夹里，请重新识别一次")
 	}
 	kind := mcsrc.KindOf(req.Core)
+	place := strings.ToLower(strings.TrimSpace(req.Place))
+	if place != "" && place != "inplace" && place != "copy" {
+		return nil, fmt.Errorf("未知的接管放置方式：%s（可选 copy 或 inplace）", req.Place)
+	}
+	req.Place = place
+	if strings.TrimSpace(req.Icon) != "" {
+		if _, err := DecodeServerIcon(req.Icon); err != nil {
+			return nil, err
+		}
+	}
 	if kind != mcsrc.KindProxy && !sc.EULA && !req.EULA {
 		return nil, fmt.Errorf("需要同意 Minecraft EULA 才能开服")
 	}
-	if (req.Core == mcsrc.CoreMohist || req.Core == mcsrc.CoreBanner) && !isASCII(dir) {
+	destDir := ""
+	if place == "copy" {
+		fillAdoptDiskInfo(sc, req.Root)
+		if sc.DiskFreeBytes > 0 && !sc.CanCopy {
+			return nil, fmt.Errorf("目标盘（%s）剩余空间不足以复制该服务器（需要约 %.2f GiB，可用 %.2f GiB），请更换存放文件夹或改用「在原位置接管」",
+				sc.DiskDrive, float64(sc.DirBytes+adoptCopyHeadroom)/(1<<30), float64(sc.DiskFreeBytes)/(1<<30))
+		}
+		var derr error
+		destDir, derr = allocateAdoptCopyDir(req.Name, req.Root, dir)
+		if derr != nil {
+			return nil, derr
+		}
+		if (req.Core == mcsrc.CoreMohist || req.Core == mcsrc.CoreBanner) && !isASCII(destDir) {
+			return nil, fmt.Errorf("Mohist / Taiyitist（原 Banner）不能放在带中文的路径下（目标将创建于 %s）。请把存放文件夹设为纯英文路径", destDir)
+		}
+	} else if (req.Core == mcsrc.CoreMohist || req.Core == mcsrc.CoreBanner) && !isASCII(dir) {
 		return nil, fmt.Errorf("Mohist / Taiyitist（原 Banner）不能放在带中文的路径下（现在是 %s）。请把文件夹挪到纯英文路径下再接管", dir)
 	}
 	if req.XmxMB < 512 {
 		req.XmxMB = 2048
 	}
 	real := realPath(dir) // 在锁外算好：要问系统
+	var destKey string
+	if destDir != "" {
+		destKey = dirKey(destDir)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, taken := m.insts[req.Name]; taken {
@@ -276,8 +332,15 @@ func (m *Manager) validateAdopt(req *AdoptReq) (*AdoptScan, error) {
 			return nil, fmt.Errorf("这个文件夹（或它的上层、下层）正在新建或接管中，请稍候")
 		}
 	}
+	if destKey != "" && m.creating[destKey] {
+		return nil, fmt.Errorf("另一个服务器正在创建同名目标文件夹，请稍后再试")
+	}
 	sc.key = dirKeyPrefix + lower
 	m.creating[req.Name], m.creating[sc.key] = true, true
+	if destKey != "" {
+		sc.destDir, sc.destKey = destDir, destKey
+		m.creating[destKey] = true
+	}
 	return sc, nil
 }
 
@@ -421,6 +484,11 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 	if err := m.writeAdoptFiles(ctx, t, inst, req, kind, known); err != nil {
 		restore()
 		return err
+	}
+	if strings.TrimSpace(req.Icon) != "" {
+		if pngBytes, err := DecodeServerIcon(req.Icon); err == nil && len(pngBytes) > 0 {
+			_ = writeFileNoHardlink(filepath.Join(dir, "server-icon.png"), pngBytes, 0o644)
+		}
 	}
 	_ = os.Remove(filepath.Join(dir, settingsBackup)) // 以前移出列表时留的那份已经并进新的 instance.json
 	// 下次启动还要认得它：只登记这一个文件夹。不把上一层记成扫描根——那样上一层里别的带 instance.json 的文件夹

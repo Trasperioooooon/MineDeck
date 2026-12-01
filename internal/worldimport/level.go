@@ -42,6 +42,9 @@ func parseLevel(root nbt.Compound) (LevelMeta, error) {
 	if s, ok := d.String("LevelName"); ok {
 		m.LevelName = cleanText(s, 80)
 	}
+	if n, ok := d.Int("LastPlayed"); ok && n > 0 {
+		m.LastPlayed = n
+	}
 	if b, ok := d.Strings("ServerBrands"); ok {
 		for _, s := range b {
 			if s = cleanText(s, 40); s != "" && len(m.ServerBrands) < 16 {

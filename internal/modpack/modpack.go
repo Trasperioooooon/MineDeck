@@ -62,6 +62,8 @@ const (
 type Pack struct {
 	Format       string // mrpack | curseforge | server
 	Name         string
+	Version      string // 整合包版本号（mrpack versionId / curseforge version）
+	Summary      string // 整合包简介（mrpack summary）
 	MC           string
 	Core         mcsrc.Core
 	Loader       string // 加载器/核心构建版本
@@ -174,6 +176,8 @@ func parseMrpack(zipPath string, f *zip.File, root string) (*Pack, error) {
 	var idx struct {
 		FormatVersion int               `json:"formatVersion"`
 		Name          string            `json:"name"`
+		VersionID     string            `json:"versionId"`
+		Summary       string            `json:"summary"`
 		Dependencies  map[string]string `json:"dependencies"`
 		Files         []struct {
 			Path   string `json:"path"`
@@ -190,7 +194,7 @@ func parseMrpack(zipPath string, f *zip.File, root string) (*Pack, error) {
 	if err := readZipFile(f, &idx); err != nil {
 		return nil, errhint.Wrap(fmt.Errorf("解析 modrinth.index.json 失败: %w", err), "整合包里的清单损坏或格式不对，请重新下载整合包后再试")
 	}
-	p := &Pack{Format: FormatMrpack, Name: idx.Name, ZipPath: zipPath, Root: root,
+	p := &Pack{Format: FormatMrpack, Name: idx.Name, Version: strings.TrimSpace(idx.VersionID), Summary: strings.TrimSpace(idx.Summary), ZipPath: zipPath, Root: root,
 		OverrideDirs: []string{joinRoot(root, "overrides"), joinRoot(root, "server-overrides")}}
 	p.MC = idx.Dependencies["minecraft"]
 	if p.MC == "" {
@@ -251,6 +255,7 @@ func parseMrpack(zipPath string, f *zip.File, root string) (*Pack, error) {
 func parseCurseForge(zipPath string, f *zip.File, root string) (*Pack, error) {
 	var man struct {
 		Name      string `json:"name"`
+		Version   string `json:"version"`
 		Overrides string `json:"overrides"`
 		Minecraft struct {
 			Version    string `json:"version"`
@@ -268,7 +273,7 @@ func parseCurseForge(zipPath string, f *zip.File, root string) (*Pack, error) {
 	if err := readZipFile(f, &man); err != nil {
 		return nil, errhint.Wrap(fmt.Errorf("解析 manifest.json 失败: %w", err), "整合包里的清单损坏或格式不对，请重新下载整合包后再试")
 	}
-	p := &Pack{Format: FormatCurseForge, Name: man.Name, ZipPath: zipPath, Root: root, MC: man.Minecraft.Version}
+	p := &Pack{Format: FormatCurseForge, Name: man.Name, Version: strings.TrimSpace(man.Version), ZipPath: zipPath, Root: root, MC: man.Minecraft.Version}
 	ov := man.Overrides
 	if ov == "" {
 		ov = "overrides"
