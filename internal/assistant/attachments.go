@@ -246,39 +246,27 @@ func (s *Service) processTextAttachment(seq int, name string, raw []byte, origSi
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 
-	runes := []rune(text)
-	totalRunes := len(runes)
-	truncated := false
-	body := text
+	clipped, totalRunes, kept, truncated, masked := clipRedacted(s.redact, text, keepTail, 0)
+	body := clipped
 	noteParts := []string{}
 	if wasGz {
 		noteParts = append(noteParts, fmt.Sprintf("已解压 %s", formatBytesShort(int64(len(raw)))))
 	} else {
 		noteParts = append(noteParts, formatBytesShort(origSize))
 	}
-	if totalRunes > MaxFileRunes {
-		truncated = true
-		if keepTail {
-			body = fmt.Sprintf("…（前略，共 %d 字，已取末尾 %d 字）\n%s", totalRunes, MaxFileRunes, string(runes[totalRunes-MaxFileRunes:]))
-			noteParts = append(noteParts, fmt.Sprintf("末尾 %d 字", MaxFileRunes))
-		} else {
-			body = fmt.Sprintf("%s\n…（后略，共 %d 字，已取开头 %d 字）", string(runes[:MaxFileRunes]), totalRunes, MaxFileRunes)
-			noteParts = append(noteParts, fmt.Sprintf("开头 %d 字", MaxFileRunes))
-		}
-	}
-
-	redacted := s.redact.Text(body)
-	masked := redacted != body
-
 	header := fmt.Sprintf("【附件 %d：%s】", seq, name)
 	if truncated {
 		if keepTail {
-			header = fmt.Sprintf("【附件 %d：%s（共 %d 字，已取末尾 %d 字）】", seq, name, totalRunes, MaxFileRunes)
+			body = fmt.Sprintf("…（前略，共 %d 字，已取末尾 %d 字）\n%s", totalRunes, kept, clipped)
+			noteParts = append(noteParts, fmt.Sprintf("末尾 %d 字", kept))
+			header = fmt.Sprintf("【附件 %d：%s（共 %d 字，已取末尾 %d 字）】", seq, name, totalRunes, kept)
 		} else {
-			header = fmt.Sprintf("【附件 %d：%s（共 %d 字，已取开头 %d 字）】", seq, name, totalRunes, MaxFileRunes)
+			body = fmt.Sprintf("%s\n…（后略，共 %d 字，已取开头 %d 字）", clipped, totalRunes, kept)
+			noteParts = append(noteParts, fmt.Sprintf("开头 %d 字", kept))
+			header = fmt.Sprintf("【附件 %d：%s（共 %d 字，已取开头 %d 字）】", seq, name, totalRunes, kept)
 		}
 	}
-	block := header + "\n" + fileDataBegin + "\n" + redacted + "\n" + dataEnd
+	block := header + "\n" + fileDataBegin + "\n" + body + "\n" + dataEnd
 	item := ItemFile{
 		Name:   name,
 		Kind:   "text",
@@ -287,6 +275,75 @@ func (s *Service) processTextAttachment(seq int, name string, raw []byte, origSi
 		Masked: masked,
 	}
 	return item, block, masked, nil
+}
+
+// maxLineExtend 截断点往外扩到整行时，单边最多扩这么多字：一整份没有换行的大文件（压成一行的 JSON）不至于退化成整份脱敏；
+// 一行配置、Key、JWT、长路径都远短于它。
+const maxLineExtend = 4096
+
+// clipRedacted 文本附件和读本机文件共用：留开头或末尾最多 MaxFileRunes 个字（maxBytes > 0 时再卡 UTF-8 字节数），先脱敏再截。
+// 截断点切在一行中间时，「token = …」那一行剩下的半截值没了键名，脱敏规则就认不出来了；所以要留的那一段先往外扩到整行
+// （留末尾的扩到所在行的行首，留开头的扩到所在行的行尾，单边最多 maxLineExtend 字），脱敏以后再截。只脱敏这一段而不是整份：
+// 5 MB 的日志整份脱敏要一两秒。原文没超 2 万字时只卡字节，脱敏把占位符撑长了几个字也不再截掉。
+// 返回截下来的文字、整份一共多少字（按脱敏以后的样子算：这一段换了占位符，段外照原样；留下的字数不会比它大）、留下多少字、
+// 截没截、这一段有没有被替换过。
+func clipRedacted(red *Redactor, text string, keepTail bool, maxBytes int) (out string, total, kept int, cut, masked bool) {
+	runes := []rune(text)
+	n := len(runes)
+	lo, hi := 0, n
+	if n > MaxFileRunes {
+		if keepTail {
+			lo = n - MaxFileRunes
+			for stop := max(0, lo-maxLineExtend); lo > stop && runes[lo-1] != '\n'; {
+				lo--
+			}
+		} else {
+			hi = MaxFileRunes
+			for stop := min(n, hi+maxLineExtend); hi < stop && runes[hi] != '\n'; {
+				hi++
+			}
+		}
+	}
+	window := string(runes[lo:hi])
+	redacted := red.Text(window)
+	masked = redacted != window
+	rl := utf8.RuneCountInString(redacted)
+	limit := MaxFileRunes
+	if lo == 0 && hi == n {
+		limit = rl
+	}
+	out, kept, cut = clipRunes(redacted, keepTail, limit, maxBytes)
+	return out, rl + n - (hi - lo), kept, cut || lo > 0 || hi < n, masked
+}
+
+// clipRunes 留开头或末尾最多 limit 个字；maxBytes > 0 时再卡 UTF-8 字节数（读本机文件要守单个工具结果 64 KB 的上限，
+// 2 万个四字节的字就有 80 KB）。返回留下的文字、字数和截没截。
+func clipRunes(s string, keepTail bool, limit, maxBytes int) (string, int, bool) {
+	rs := []rune(s)
+	n := min(len(rs), limit)
+	if maxBytes > 0 {
+		size, k := 0, 0
+		for k < n {
+			r := rs[k]
+			if keepTail {
+				r = rs[len(rs)-1-k]
+			}
+			l := utf8.RuneLen(r)
+			if l < 0 {
+				l = utf8.RuneLen(utf8.RuneError)
+			}
+			if size+l > maxBytes {
+				break
+			}
+			size += l
+			k++
+		}
+		n = k
+	}
+	if keepTail {
+		return string(rs[len(rs)-n:]), n, n < len(rs)
+	}
+	return string(rs[:n]), n, n < len(rs)
 }
 
 func decodeTextBytes(raw []byte) string {

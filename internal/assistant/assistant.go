@@ -331,6 +331,9 @@ type Summary struct {
 	Actor   string    `json:"actor"`
 	Busy    bool      `json:"busy,omitempty"`
 	Waiting bool      `json:"waiting,omitempty"`
+	// Stale 同会话的 stale：AI 设置改过（换了服务商、模型，或者换成不支持图片的模型而对话里有图），这个会话不能接着用。
+	// 改设置不会给已开着的会话推 state，界面重新打开抽屉、拉列表时照这里补上
+	Stale string `json:"stale,omitempty"`
 }
 
 // List 会话列表，最近动过的在前。
@@ -350,7 +353,7 @@ func (s *Service) List(who ops.Caller) ([]Summary, error) {
 	for _, sess := range all {
 		sess.mu.Lock()
 		out = append(out, Summary{ID: sess.ID, Title: sess.Title, Inst: sess.Inst, Updated: sess.Updated, Origin: origin(sess.Origin),
-			Actor: sess.Origin.Actor, Busy: sess.busy, Waiting: sess.Wait != nil})
+			Actor: sess.Origin.Actor, Busy: sess.busy, Waiting: sess.Wait != nil, Stale: s.stale(sess)})
 		sess.mu.Unlock()
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Updated.After(out[j].Updated) })
@@ -531,11 +534,34 @@ type View struct {
 	Stale     string    `json:"stale,omitempty"`  // AI 设置改过了，这个会话不能接着用（写明原因）
 	Long      bool      `json:"long,omitempty"`   // 会话很长了，建议开新会话
 	Attach    int       `json:"attach,omitempty"` // 打包好的排错资料有多少字（发送时会附上）
-	Vision    bool      `json:"vision"`           // 当前模型是否支持图片输入
-	Quota     Quota     `json:"quota"`
+	// AttachTokens 排错资料大约多少 token、Images 对话历史里每一轮都会照发的图片张数：界面发送前估额度时用，和后端拦的时候
+	// 同一个算法（estimateSend）
+	AttachTokens int   `json:"attachTokens,omitempty"`
+	Images       int   `json:"images,omitempty"`
+	Vision       bool  `json:"vision"` // 当前模型是否支持图片输入
+	Quota        Quota `json:"quota"`
 }
 
-// stale AI 设置改过了，这个会话还能不能接着用：换了服务商、协议或地址不行；Claude 换了模型也不行（思考块绑定模型）。
+// historyImages 对话历史里会随每一轮请求照发的图片张数：没撤回的用户消息里带的图（作者 11-30 定了缩放后的图留在历史里，
+// 之后每一轮都原样再发一次；撤回的那条已经从历史里拿掉了）。调用方持有 sess.mu。
+func historyImages(sess *Session) int {
+	n := 0
+	for _, it := range sess.Items {
+		if it.Kind != "user" || it.Withdrawn {
+			continue
+		}
+		for _, f := range it.Files {
+			if f.Kind == "image" {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// stale AI 设置改过了，这个会话还能不能接着用：换了服务商、协议或地址不行；Claude 换了模型也不行（思考块绑定模型）；
+// 换成了不支持图片的模型、对话里又有图也不行（历史里的图每一轮都照发，服务商会报错，以后每一条都发不出去）。
+// 调用方持有 sess.mu。
 func (s *Service) stale(sess *Session) string {
 	cur := s.ai.Current()
 	a := sess.AI
@@ -546,6 +572,8 @@ func (s *Service) stale(sess *Session) string {
 		return "AI 的服务商或接口地址改过了，这个会话不能接着用，请开新会话"
 	case cur.Protocol == ai.Anthropic && cur.Model != a.Model:
 		return "Claude 的模型换过了，这个会话不能接着用，请开新会话"
+	case !s.ai.SupportsVision() && historyImages(sess) > 0:
+		return "这个会话里有图片，当前模型不支持图片，请开新会话"
 	}
 	return ""
 }
@@ -558,8 +586,10 @@ func (s *Service) viewLocked(sess *Session) *View {
 		v.Model = sess.AI.Model
 	}
 	v.NeedReply = sess.Wait == nil && !sess.busy && sess.conv != nil && sess.conv.NeedsReply()
+	v.Images = historyImages(sess)
 	if sess.attach != nil {
 		v.Attach = len([]rune(sess.attach.text))
+		v.AttachTokens = estimateTokens(sess.attach.text)
 	}
 	v.Items = make([]*Item, len(sess.Items))
 	for i, it := range sess.Items {

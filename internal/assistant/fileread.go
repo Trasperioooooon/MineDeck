@@ -143,6 +143,11 @@ var secretFileNames = map[string]bool{
 	"wand.dat":                               true,
 	"ntds.dit":                               true,
 	"shadow":                                 true,
+	// FTP / SFTP 客户端：FileZilla 的站点管理器和最近连接（密码是 base64，脱敏的规则认不出这种 XML 写法），
+	// WinSCP 存在程序旁边的设置（密码只做了简单混淆）
+	"sitemanager.xml":   true,
+	"recentservers.xml": true,
+	"winscp.ini":        true,
 }
 
 var secretFilePrefixes = []string{
@@ -557,18 +562,20 @@ func (s *Service) formatHostFile(hf *hostFile, display string) (string, error) {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 
-	runes := []rune(text)
-	total := len(runes)
-	body := text
-	if total > MaxFileRunes {
+	// 先脱敏再截（见 clipRedacted）。整个结果不超过单个工具结果的 64 KB：正文的字节上限按开头那一行（路径脱敏以后的实际长度）、
+	// 两道边界标记现算，再留 256 字节给截断说明（最长不到 100 字节）
+	head := fmt.Sprintf("【本机文件：%s】\n%s\n", s.redact.Text(display), dataBegin)
+	tail := "\n" + dataEnd
+	clipped, total, kept, cut, _ := clipRedacted(s.redact, text, keepTail, max(maxResult-len(head)-len(tail)-256, 1))
+	body := clipped
+	if cut {
 		if keepTail {
-			body = fmt.Sprintf("…（前略，共 %d 字，已取末尾 %d 字）\n%s", total, MaxFileRunes, string(runes[total-MaxFileRunes:]))
+			body = fmt.Sprintf("…（前略，共 %d 字，已取末尾 %d 字）\n%s", total, kept, clipped)
 		} else {
-			body = fmt.Sprintf("%s\n…（后略，共 %d 字，已取开头 %d 字）", string(runes[:MaxFileRunes]), total, MaxFileRunes)
+			body = fmt.Sprintf("%s\n…（后略，共 %d 字，已取开头 %d 字）", clipped, total, kept)
 		}
 	}
-
-	return fmt.Sprintf("【本机文件：%s】\n%s\n%s\n%s", s.redact.Text(display), dataBegin, s.redact.Text(body), dataEnd), nil
+	return head + body + tail, nil
 }
 
 // runFileRead 处理 AI 调用的 file_read 工具（仅本机助手会话）。
@@ -624,7 +631,9 @@ func (s *Service) runFileRead(sess *Session, w *Wait, ti *ToolItem, tc ai.ToolCa
 		s.finishFileReadRow(sess, w, ti, tc.ID, "blocked", cleanPath, hf.size, reason, fileReadBlockedText, true)
 
 	case ai.ReadFilesAlways:
+		t0 := time.Now()
 		content, err := s.formatHostFile(hf, cleanPath)
+		s.recordHostRead(sess.caller(), cleanPath, hostReadBySetting, err, time.Since(t0))
 		if err != nil {
 			s.finishFileReadError(sess, w, ti, tc.ID, err.Error())
 			return
@@ -705,6 +714,18 @@ func setReadOutcome(sess *Session, readID, status, sent, errText string) *Item {
 		}
 	}
 	return nil
+}
+
+// hostReadBySetting 操作记录里 allow 的值：「设置 → AI」里「读取本机其他文件」设成了总是允许，AI 直接读的。
+const hostReadBySetting = "setting"
+
+// recordHostRead AI 读 MineDeck 文件夹以外的文件，记一条操作记录（作者 12-01 定）：只记脱敏后的路径、怎么放行的、成没成，
+// 不记文件内容。allow 是 setting（设置里总是允许、AI 直接读的，记在 AI 的会话名下），或者卡片上人点的 once / always（记在
+// 点的人名下，带上会话）。操作层本来只记写操作；这一条是因为读的是用户自己的私人文件，事后要查得到 AI 读过什么。
+// 程序目录里的文件不记；请求时就被名单拦下的、设成不允许的、用户拒绝的都没读，也不记。批准以后重新查一遍才被拦下、
+// 或者落点变了没读的，记成失败。
+func (s *Service) recordHostRead(c ops.Caller, path, allow string, err error, d time.Duration) {
+	s.reg.Record(c, fileReadOp, ops.ArgsOf(map[string]string{"path": s.redact.Text(path), "allow": allow}), err, d)
 }
 
 // readFilesSetOp 「设置 → AI」里改「读取本机其他文件」那一项的操作（internal/ops/catalog/stage5.go）。卡片上点
@@ -794,7 +815,15 @@ func (s *Service) DecideFileRead(who ops.Caller, sessID, readID, decision string
 		content = fileReadRejectedText
 		isErr = true
 	} else {
+		t0 := time.Now()
 		status, content, errText, isErr = s.readApproved(pathCopy, realCopy, decision)
+		var readErr error
+		if isErr {
+			readErr = errors.New(errText)
+		}
+		c := who
+		c.Session = sess.ID
+		s.recordHostRead(c, pathCopy, decision, readErr, time.Since(t0))
 	}
 
 	sess.mu.Lock()

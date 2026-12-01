@@ -416,6 +416,8 @@ export function mountAssistant(shell) {
       s.stale = d.stale || "";
       s.long = !!d.long;
       s.attach = d.attach || 0;
+      s.attachTokens = d.attachTokens || 0;
+      s.images = d.images || 0;
       if (d.title) s.title = d.title;
       if (typeof d.vision === "boolean") {
         s.vision = d.vision;
@@ -431,29 +433,68 @@ export function mountAssistant(shell) {
         sum.busy = s.busy;
         sum.waiting = s.waiting;
       }
+      // 正在改名（顶栏标题或列表里某一行）时不重画那一块：重画会换掉输入框，敲了一半的字、光标、焦点、输入法组字都没了，
+      // 旧输入框被拿掉时还会失焦、把敲了一半的名字存上。改完 finish 会重画一次，这期间漏掉的更新那时补上
       if (state.view === "chat") {
-        renderHeader();
+        if (!renamingTitle()) renderHeader();
         if (s.items.length) patchItemDom(s.items[s.items.length - 1]);
         syncCompose();
-      } else {
+      } else if (!renamingRow()) {
         renderListView();
       }
       syncDockBadge();
     }
   }
 
+  function renamingTitle() {
+    return state.editingTitle && !!headEl.querySelector(".as-tt.is-editing input");
+  }
+
+  function renamingRow() {
+    return !!state.editingListId && !!mainEl.querySelector(".as-sr.is-editing input");
+  }
+
   // ---- 数据加载 ----
+  // preset 是会话开的时候那家服务商（同后端的会话视图），不拿全局的盖
+  function applyStatusToCur(st) {
+    if (typeof st.vision === "boolean") state.cur.vision = st.vision;
+    if (st.quota) state.cur.quota = st.quota;
+    if (st.model) state.cur.model = st.model;
+  }
+
+  // 改 AI 设置（换模型、服务商，换成不支持图片的模型而对话里有图）不会给已开着的会话推 state：照会话列表里的 stale 补上
+  function syncCurStale() {
+    if (!state.cur) return;
+    const sum = state.sessions.find(x => x.id === state.cur.id);
+    if (sum) state.cur.stale = sum.stale || "";
+  }
+
+  // 「设置 → AI」存完会刷新程序信息：抽屉开着时借这个时机补一次会话能不能接着用、支不支持图片、额度。
+  // 只换受影响的几块，不整块重画（正在改名的顶栏、列表行不动）
+  async function refreshCurState() {
+    try {
+      const st = await api.get("/api/assistant");
+      state.status = st;
+      if (st.local || st.lan) state.sessions = await api.get("/api/assistant/sessions") || [];
+      if (!state.cur) return;
+      applyStatusToCur(st);
+      syncCurStale();
+      if (!state.open) return;
+      if (state.view === "chat") {
+        if (!renamingTitle()) renderHeader();
+        syncCompose();
+      } else if (!renamingRow()) {
+        renderListView();
+      }
+    } catch { /* 拿不到就等下次打开抽屉时再补 */ }
+  }
+
   async function loadStatusAndSessions({ autoOpenSession = true } = {}) {
     state.statusErr = null;
     try {
       const st = await api.get("/api/assistant");
       state.status = st;
-      if (state.cur) {
-        if (typeof st.vision === "boolean") state.cur.vision = st.vision;
-        if (st.quota) state.cur.quota = st.quota;
-        if (st.model) state.cur.model = st.model;
-        if (st.preset) state.cur.preset = st.preset;
-      }
+      if (state.cur) applyStatusToCur(st);
       if (st.local || st.lan) {
         try {
           state.sessions = await api.get("/api/assistant/sessions") || [];
@@ -461,6 +502,7 @@ export function mountAssistant(shell) {
       } else {
         state.sessions = [];
       }
+      syncCurStale();
       if (autoOpenSession && st.allowed) {
         if (state.curId && state.sessions.some(x => x.id === state.curId)) {
           if (!esSess || esSessId !== state.curId) connectSession(state.curId);
@@ -702,7 +744,8 @@ export function mountAssistant(shell) {
         renderHeader();
       };
       input.addEventListener("keydown", e => {
-        if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); finish(true); }
+        if (e.isComposing || e.keyCode === 229) return; // 输入法正在组字：回车是选字、Esc 是取消候选字，都不是提交或取消改名
+        if (e.key === "Enter") { e.preventDefault(); finish(true); }
         else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); }
       });
       input.addEventListener("blur", () => finish(true));
@@ -844,10 +887,13 @@ export function mountAssistant(shell) {
           const val = input.value.trim();
           state.editingListId = "";
           if (save && val && val !== s.title) await renameSession(s.id, val);
-          renderListView();
+          // 改名请求在路上时用户可能已经点回了对话、或者点开了别的会话：按眼下的视图重画，别把对话界面换成列表
+          if (state.view === "list") renderListView();
+          else renderHeader();
         };
         input.addEventListener("keydown", e => {
-          if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); finish(true); }
+          if (e.isComposing || e.keyCode === 229) return; // 输入法正在组字：回车、Esc 都留给输入法
+          if (e.key === "Enter") { e.preventDefault(); finish(true); }
           else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); }
         });
         input.addEventListener("blur", () => finish(true));
@@ -1023,6 +1069,22 @@ export function mountAssistant(shell) {
     return { used: 0, limit: 0 };
   }
 
+  // 这次发送的估算（同后端）：发出去的是去掉首尾空白的文字；排错资料只在这次会附上时算；
+  // 对话历史里的图片（会话的 images）每一轮都会照发，也算进去
+  function estimateThisSend(s) {
+    return estimateSendTokens({
+      text: taEl ? taEl.value.trim() : "",
+      attachTokens: s.attach > 0 ? s.attachTokens || 0 : 0,
+      files: state.pendingFiles,
+      images: s.images || 0,
+    });
+  }
+
+  // 超额提示里点明历史图片：每轮都重发的图往往是撑爆额度的大头，删附件也省不下来
+  function imagesNote(s) {
+    return s.images > 0 ? `（含对话里每轮都会重发的 ${s.images.toLocaleString("en-US")} 张图片）` : "";
+  }
+
   function paintStatusLines(retryText = "") {
     if (!statusLinesEl) return;
     statusLinesEl.replaceChildren();
@@ -1090,15 +1152,10 @@ export function mountAssistant(shell) {
     if (q.limit > 0 && q.used >= q.limit) {
       addLine("warn", "今日 AI 助手额度已用完，请在「设置 → AI」调整上限或明日再用", { warn: true });
     } else if (q.limit > 0 && taEl) {
-      const est = estimateSendTokens({
-        text: taEl.value,
-        attachChars: s.attach || 0,
-        files: state.pendingFiles,
-        preset: (s.preset || (state.status && state.status.preset) || ""),
-      });
+      const est = estimateThisSend(s);
       const rem = Math.max(0, q.limit - q.used);
       if (est > rem && (taEl.value.trim() || state.pendingFiles.some(f => !f.bad) || s.attach)) {
-        addLine("warn", `本次约 ${est.toLocaleString("en-US")} token，超出今日剩余的 ${rem.toLocaleString("en-US")}`, { warn: true });
+        addLine("warn", `本次约 ${est.toLocaleString("en-US")} token${imagesNote(s)}，超出今日剩余的 ${rem.toLocaleString("en-US")}`, { warn: true });
       }
     }
   }
@@ -1150,12 +1207,7 @@ export function mountAssistant(shell) {
       const textVal = taEl.value.trim();
       const badFile = state.pendingFiles.find(f => f.bad);
       const goodFiles = state.pendingFiles.filter(f => !f.bad);
-      const est = estimateSendTokens({
-        text: taEl.value,
-        attachChars: s.attach || 0,
-        files: state.pendingFiles,
-        preset: (s.preset || (state.status && state.status.preset) || ""),
-      });
+      const est = estimateThisSend(s);
       const overQuota = q.limit > 0 && q.used < q.limit && est > (q.limit - q.used) && (textVal || goodFiles.length || s.attach);
 
       if (s.stale) {
@@ -1166,7 +1218,10 @@ export function mountAssistant(shell) {
         const badEl = filesRowEl?.querySelector(".as-fc.is-bad");
         setHold(sendBtn, `请先移除无法发送的附件：${badFile.name}（${badFile.bad}）`, { target: badEl || filesRowEl });
       } else if (overQuota) {
-        setHold(sendBtn, `本次约 ${est.toLocaleString("en-US")} token，超出今日剩余额度，请删减附件或调高上限`, { target: goodFiles.length ? filesRowEl : taEl });
+        const why = s.images > 0
+          ? `本次约 ${est.toLocaleString("en-US")} token${imagesNote(s)}，超出今日剩余额度，可以开新会话或调高上限`
+          : `本次约 ${est.toLocaleString("en-US")} token，超出今日剩余额度，请删减附件或调高上限`;
+        setHold(sendBtn, why, { target: goodFiles.length ? filesRowEl : taEl });
       } else if (!textVal && !goodFiles.length && !s.attach) {
         setHold(sendBtn, "请输入内容或添加附件", { target: taEl });
       } else {
@@ -1537,6 +1592,7 @@ export function mountAssistant(shell) {
 
   appInfo.subscribe(() => {
     if (env.isLocal) connectMcpEvents();
+    if (state.open && state.cur) refreshCurState();
   });
   if (env.isLocal) connectMcpEvents();
 

@@ -14,7 +14,10 @@ func (c *cat) logOps() {
 			"读 tunnels.json 时给重复的隧道编号换号也记在 schedule 下（op tunnel.renumber，actor「读取隧道配置」）：args 里 renamed 是换了号的几条" +
 			"（tunnel 隧道名、from 原编号、to 新编号），backup 是换号前留的备份的文件名，backupSealed 为 true 表示备份里原来的明文凭据已经加密，" +
 			"backupSealFailed（有才写）是其中加密失败、备份里还是明文的条数；" +
-			"写不回去的记为失败，之后保存写进去时再补一条成功的。",
+			"写不回去的记为失败，之后保存写进去时再补一条成功的。" +
+			"读操作里只有一种要记：应用内助手读 MineDeck 文件夹以外的本机文件（op file.read），args 里 path 是脱敏后的路径，" +
+			"allow 是怎么放行的（setting 是设置里总是允许、AI 直接读的，记在助手的会话名下；once、always 是确认卡片上人点的，记在点的人名下），" +
+			"不记文件内容。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"inst":  ops.String("只看这个实例"),
 			"src":   ops.String("只看这个来源"),

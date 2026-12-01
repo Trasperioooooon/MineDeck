@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"minedeck/internal/ai"
+	"minedeck/internal/ops"
 )
 
 // 这几条不要符号链接权限：目录联接（mklink /J）和 8.3 短名只有「打开以后按句柄问真实位置」认得出，把 fileread.go 里
@@ -226,6 +227,11 @@ func TestFileReadApproveRechecksRealLocation(t *testing.T) {
 				if s := string(r); strings.Contains(s, "SSH_MARKER") || strings.Contains(s, "OTHER_MARKER") {
 					t.Fatalf("改指以后的文件内容发给了 AI：%s", r)
 				}
+			}
+			// 批准以后重新查被拦、落点变了没读的，操作记录里记成失败（放行方式照点的那个）
+			recs, err := f.reg.Log.Query(ops.Query{Op: "file.read"})
+			if err != nil || len(recs) != 1 || recs[0].OK || recs[0].Session != sid || !strings.Contains(string(recs[0].Args), `"allow":"`+c.decision+`"`) {
+				t.Fatalf("批准以后没读成的，应记一条失败的 file.read：%+v err=%v", recs, err)
 			}
 		})
 	}
