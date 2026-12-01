@@ -449,6 +449,44 @@ func TestFileReadAskOnceAlwaysRejectCanceledAndNever(t *testing.T) {
 	}
 }
 
+// 读文件卡片不过期：程序重启过（会话从盘上读回来）以后照样能批准，批准时按存下的落点核对，读到的内容交给 AI。
+func TestFileReadApproveAfterRestart(t *testing.T) {
+	f, _, homeDir, _ := newFileReadFixture(t)
+	clientLog := filepath.Join(homeDir, "AppData", "Roaming", ".minecraft", "logs", "latest.log")
+	if err := os.WriteFile(clientLog, []byte("RESTART_MARKER Connection refused\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sid := f.open(local)
+	f.ai.queue(
+		toolReply("", call{id: "c_rs", name: "file_read", args: js(map[string]string{"path": clientLog, "reason": "查看客户端日志"})}),
+		textReply("看到了。"),
+	)
+	if err := f.as.Send(local, sid, "看看客户端日志", false); err != nil {
+		t.Fatal(err)
+	}
+	ti := tool(waitCards(f, sid), "file_read")
+	if ti == nil || ti.Status != "pending" || ti.Proposal == nil {
+		t.Fatalf("应先挂读取卡片：%+v", ti)
+	}
+
+	// 照 TestSaveAndLoad 的做法换一个注册表、从同一个文件夹重新读回会话
+	old := f.as
+	f.reg = ops.NewRegistry(nil)
+	f.register()
+	f.as = New(Options{Ops: f.reg, AI: f.svc, Dir: old.dir, Redact: old.redact, Now: old.now, Protected: old.protected})
+	if _, err := f.as.DecideFileRead(local, sid, ti.Proposal.ID, "once"); err != nil {
+		t.Fatal(err)
+	}
+	v := f.wait(sid, func(v *View) bool { return !v.Waiting && !v.Busy && len(v.Items) >= 3 })
+	if got := tool(v, "file_read"); got.Status != "once" {
+		t.Fatalf("重启以后批准应读到：%+v", got)
+	}
+	reqs := f.ai.requests()
+	if len(reqs) < 2 || !strings.Contains(string(reqs[len(reqs)-1]), "RESTART_MARKER") {
+		t.Fatalf("批准以后文件内容应交给 AI：%d 次请求", len(reqs))
+	}
+}
+
 func TestFileReadBinaryOversizeAndLogGzTruncation(t *testing.T) {
 	f, baseDir, _, _ := newFileReadFixture(t)
 

@@ -713,7 +713,7 @@ const readFilesSetOp = "ai.readfiles.set"
 
 // readApproved 用户批准以后读：按路径重新打开、重新查一遍（同 openHostFile），落点还得是挂卡片时的那一个（wantReal，
 // 空的是老版本存下的卡片，不比）——挂卡片到现在这段时间里路径被改指到别处，哪怕不在名单上也不读。两个落点都是按句柄问出来、
-// 大小写照磁盘上的，逐字比较（同 inst.InsideReal：打开了「区分大小写」的文件夹里，只差大小写的是两个文件）。
+// 大小写照磁盘上的，用 inst.SameReal 比：逐字比较，卡片隔了一次重启、卷换了编号也认得出是同一个文件。
 // 读到了状态记成这次的决定（once / always）。
 func (s *Service) readApproved(path, wantReal, decision string) (status, content, errText string, isErr bool) {
 	hf, err := s.openHostFile(path)
@@ -722,7 +722,7 @@ func (s *Service) readApproved(path, wantReal, decision string) (status, content
 	}
 	if err == nil {
 		defer hf.Close()
-		if wantReal != "" && hf.real != wantReal {
+		if wantReal != "" && !inst.SameReal(hf.real, wantReal) {
 			err = errors.New("确认卡片挂出来以后，这个路径已经指到别的文件了，没有读取；需要的话请重新请求读取")
 		} else {
 			var body string
