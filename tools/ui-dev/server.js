@@ -4375,6 +4375,7 @@ function stage5InitState(state, ui) {
     lastRelocate: null,
     autoStartFail: false,
     ips: null,
+    shutdownCalled: false,
   };
 }
 function stage5MockState(state, b) {
@@ -4399,6 +4400,7 @@ function stage5MockState(state, b) {
   if (b.relocate && typeof b.relocate === "object") s5.relocate = { ...s5.relocate, ...b.relocate };
   if ("autoStartFail" in b) s5.autoStartFail = !!b.autoStartFail;
   if ("ips" in b) s5.ips = Array.isArray(b.ips) ? [...b.ips] : null;
+  if ("shutdownCalled" in b) s5.shutdownCalled = !!b.shutdownCalled;
   if (b.javaChecks && typeof b.javaChecks === "object") {
     s5.javaChecks = {};
     for (const [k, v] of Object.entries(b.javaChecks)) s5.javaChecks[k.toLowerCase()] = v;
@@ -4643,6 +4645,11 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
   if (dm && m === "GET") {
     const name = decodeURIComponent(dm[1]);
     if (s5.diag && name in s5.diag) return ok(res, s5.diag[name]), true;
+  }
+  // 退出程序（POST /api/shutdown，供 about 页测试断言）
+  if (p === "/api/shutdown" && m === "POST") {
+    s5.shutdownCalled = true;
+    return ok(res, "shutting_down"), true;
   }
   // C4: PUT /api/ai/read-files
   if (p === "/api/ai/read-files" && m === "PUT") {

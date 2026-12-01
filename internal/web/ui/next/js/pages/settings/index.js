@@ -15,10 +15,10 @@ const SECS = [
   { id: "download", label: "下载与网络", ic: "globe", load: () => import("./download.js") },
   { id: "java", label: "Java 运行时", ic: "coffee", load: () => import("./java.js") },
   { id: "storage", label: "存储位置", ic: "folder", load: () => import("./storage.js") },
-  { id: "ai", label: "AI（可选）", ic: "sparkle", load: null },
+  { id: "ai", label: "AI（可选）", ic: "sparkle", load: () => import("./ai.js") },
   { id: "remote", label: "手机远程管理", ic: "phone", load: () => import("./remote.js") },
   { id: "appearance", label: "外观", ic: "palette", load: () => import("./appearance.js") },
-  { id: "about", label: "关于与其他", ic: "info", load: null },
+  { id: "about", label: "关于与其他", ic: "info", load: () => import("./about.js") },
 ];
 
 const SEC_ALIAS = { startup: "about", notify: "about" };
