@@ -21,7 +21,7 @@ func (c *cat) registerStage4AddonOps() {
 	c.reg.Register(&ops.Op{
 		Name:  "instance.addons.list",
 		Title: "查看已安装插件或模组及可用更新",
-		Level: ops.Read,
+		Level: ops.HumanOnly,
 		NoLog: true,
 		Desc: "列出 mods（或 plugins）里所有已安装与停用的 jar（含 Modrinth 识别信息、依赖与可用更新；离线时降级返回本地列表）。" +
 			"核心为 other 时不联网查询、仅列本地文件（noBrowse: true）；草稿清单指向本服时附带 draft（A31）。",
@@ -115,7 +115,7 @@ func (c *cat) registerStage4AddonOps() {
 	c.reg.Register(&ops.Op{
 		Name:  "instance.mods.update",
 		Title: "更新已安装的插件或模组",
-		Level: ops.Write,
+		Level: ops.HumanOnly,
 		Desc: "在后台更新 mods（或 plugins）里在 Modrinth 上识别出的插件或模组（files 留空更新全部可更新项；指定文件时自动联动更新有新版本的前置与依赖方）。" +
 			"服务器必须处于停止状态；停用的 .jar.disabled 更新后保留 .disabled 后缀；旧版本移入 .minedeck/已删除/（每目录保留最近 5 份）。返回 {taskId}。",
 		Params: withInst(map[string]*ops.Schema{

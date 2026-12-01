@@ -1287,7 +1287,7 @@ export function mount(ctx, shell) {
   }
 
   function renderError(err) {
-    const node = errorState("无法加载定时任务", err, { onRetry: load });
+    const node = errorState("无法加载定时任务", err, { onRetry: () => ctx.run(load) });
     if (node) ctx.el.replaceChildren(h("div", { class: "tk-state" }, node));
   }
 
@@ -1311,12 +1311,12 @@ export function mount(ctx, shell) {
       commitBase();
       renderPage();
     } catch (e) {
-      if (isLeft(e)) throw e;
+      if (isLeft(e)) return;
       renderError(e);
     }
   }
 
-  load();
+  ctx.run(load);
 
   return {
     onInstUpdate(nextInst) {

@@ -13,7 +13,7 @@ func (c *cat) registerStage4BuildOps() {
 	c.reg.Register(&ops.Op{
 		Name:  "instance.build.set",
 		Title: "更换服务端构建",
-		Level: ops.Write,
+		Level: ops.HumanOnly,
 		Desc: "把同一 Minecraft 版本下的服务端核心切换到指定构建（B4-20；不支持 Vanilla、other 与代理端，服务器须处于停止状态）。" +
 			"在后台下载核心或重跑 Forge / NeoForge 安装器并更新启动配置，返回 {taskId}。",
 		Params: withInst(map[string]*ops.Schema{

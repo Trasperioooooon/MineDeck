@@ -711,7 +711,7 @@ export function mount(ctx, shell) {
   }
 
   function renderError(err) {
-    const node = errorState("无法加载音乐共享", err, { onRetry: load });
+    const node = errorState("无法加载音乐共享", err, { onRetry: () => ctx.run(load) });
     if (node) ctx.el.replaceChildren(h("div", { class: "ex-state" }, node));
   }
 
@@ -722,12 +722,12 @@ export function mount(ctx, shell) {
       loaded = true;
       renderPage();
     } catch (e) {
-      if (isLeft(e)) throw e;
+      if (isLeft(e)) return;
       renderError(e);
     }
   }
 
-  load();
+  ctx.run(load);
 
   return {
     onInstUpdate(nextInst) {

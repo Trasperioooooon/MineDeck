@@ -629,7 +629,7 @@ func (c *cat) registerStage4TunnelAutoStartOp() {
 	c.reg.Register(&ops.Op{
 		Name:  "tunnel.autostart.set",
 		Title: "设置隧道跟随服务器启动",
-		Level: ops.Write,
+		Level: ops.HumanOnly,
 		Desc:  "在不停止运行中隧道的前提下修改指定隧道的「跟随服务器启动」开关并立即落盘。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"id":        ops.String("隧道编号").Len(1, 100),
