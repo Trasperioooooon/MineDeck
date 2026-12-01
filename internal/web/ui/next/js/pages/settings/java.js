@@ -92,7 +92,7 @@ function foldTip(us, major) {
 }
 
 function instSettingsPath(name) {
-  return "/inst/" + encodeURIComponent(name) + "/settings";
+  return "/inst/" + encodeURIComponent(name) + "/settings/jvm";
 }
 
 function lt3(x, y) {

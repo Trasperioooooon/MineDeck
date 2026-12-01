@@ -22,7 +22,7 @@ module.exports = {
 
     // 2. B5-10 使用中服务器胶囊与卸载/重下保护：Java 21 正被运行中的服务器使用，重下与卸载均禁用
     const p21Href = await page.getAttribute('.sj-row[data-sj-k="p21"] a.sj-sv', "data-href");
-    t.ok(p21Href && p21Href.startsWith("#/inst/") && p21Href.endsWith("/settings"), "使用中服务器胶囊应指向对应服务器设置页");
+    t.ok(p21Href && p21Href.startsWith("#/inst/") && p21Href.endsWith("/settings/jvm"), "使用中服务器胶囊应指向对应服务器启动与内存设置页");
     t.eq(await page.getAttribute('.sj-row[data-sj-k="p21"] [data-sj-act="redl"]', "aria-disabled"), "true", "运行中服务器占用的 Java 重下按钮应禁用");
     t.eq(await page.getAttribute('.sj-row[data-sj-k="p21"] [data-sj-act="rm"]', "aria-disabled"), "true", "运行中服务器占用的 Java 卸载按钮应禁用");
 

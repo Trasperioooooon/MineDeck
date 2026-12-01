@@ -18,8 +18,8 @@ func setupGlobalFrpsBase(t *testing.T) string {
 	app.Base = dir
 	// 重置内存里的配置但不落盘，验证「没有老自建隧道时不写 config.json」
 	t.Cleanup(func() {
-		app.Base = oldBase
 		_, _ = app.UpdateConfig(func(c *app.Config) error { *c = oldCfg; return nil })
+		app.Base = oldBase
 	})
 	return dir
 }
