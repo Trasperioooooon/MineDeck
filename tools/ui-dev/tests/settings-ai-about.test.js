@@ -178,4 +178,169 @@ module.exports = {
     t.eq((await t.state()).stage5.shutdownCalled, true, "确认退出应调用 POST /api/shutdown");
     t.eq(t.errors.filter(e => !e.includes("500")).length, 0, "除预期的开机自启 500 模拟错误外不应有其他控制台错误");
   },
+
+  "复审整改（AI 页）：自定义选 Claude 拉模型带 protocol/auth/echo、接口地址就地校验、停用/清 Key 409 重读 rev、MCP 相对时间": async t => {
+    const threeMinAgo = new Date(Date.now() - 180 * 1000).toISOString();
+    await t.state({
+      ai: { reset: true },
+      mcp: {
+        reset: true,
+        enabled: true,
+        clients: [{ name: "Claude Desktop", transport: "stdio", protocol: "2025-06-18", calls: 5, last: threeMinAgo }],
+      },
+    });
+    const page = await t.open("#/settings/ai", { host: true, theme: "dark" });
+    await page.waitForSelector(".sai");
+
+    // MCP 客户端时间应显示相对时间，不直接裸露 RFC3339
+    await t.until(() => page.evaluate(() => document.querySelector(".sai-cm")?.textContent.includes("分钟前")), "MCP 客户端应以相对时间显示 last");
+    t.ok(!(await page.textContent(".sai-cm")).includes("T"), "MCP 时间不应显示原始 RFC3339 字符串");
+
+    // 选自定义服务商 -> 选 Claude 协议 -> 拉模型列表带上 protocol / auth / echo
+    await page.click('.sai-f[data-k="preset"] .k-select');
+    await page.waitForSelector('.k-menu .k-menu-it:has-text("自定义")');
+    await page.click('.k-menu .k-menu-it:has-text("自定义")');
+    await page.fill('input[data-in="baseUrl"]', "https://relay.example.com/anthropic");
+    await page.click('.sai-f[data-k="protocol"] [data-value="anthropic"]');
+
+    // 核对协议、鉴权、思考深度标签悬停
+    const tips = await page.evaluate(() => ({
+      proto: document.querySelector('.sai-f[data-k="protocol"] .sai-lt')?.dataset.tip || "",
+      auth: document.querySelector('.sai-f[data-k="auth"] .sai-lt')?.dataset.tip || "",
+      effort: document.querySelector('.sai-f[data-k="effort"] .sai-lt')?.dataset.tip || "",
+    }));
+    t.eq(tips.proto, "自定义接口使用的协议类型", "协议标签应有草图悬停");
+    t.ok(tips.auth.includes("x-api-key"), "Claude 协议下鉴权悬停应说明 x-api-key：" + tips.auth);
+    t.ok(tips.effort.includes("claude-opus-5-5 默认为「中」"), "思考深度悬停应含默认值说明：" + tips.effort);
+
+    let modelsReq = null;
+    await page.route("**/api/ai/models", r => {
+      modelsReq = JSON.parse(r.request().postData() || "{}");
+      return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, data: { models: [{ id: "claude-opus-5-5" }], source: "live" } }) });
+    });
+    await page.click('[data-sai="models"]');
+    await t.until(() => !!modelsReq, "点击模型列表应发起 POST /api/ai/models");
+    t.eq(modelsReq.protocol, "anthropic", "自定义选 Claude 协议拉模型列表应带 protocol=anthropic");
+    t.eq(modelsReq.auth, "", "鉴权选默认时应显式传空串 auth");
+    t.eq(modelsReq.echo, "auto", "应带上当前 echo 值");
+    await page.keyboard.press("Escape");
+    await page.unroute("**/api/ai/models");
+
+    // 接口地址就地校验（不弹右上角 toast）
+    await page.fill('input[data-in="baseUrl"]', "ftp://bad.example.com");
+    await page.click(".k-sbar-save", { force: true });
+    await t.until(() => page.evaluate(() => {
+      const err = document.querySelector(".sai-ferr");
+      return !!err && !err.hidden && err.textContent.includes("http");
+    }), "非法接口地址应在框下就地显示红字");
+    t.eq(await page.locator(".k-toast.is-err").count(), 0, "表单校验不应弹右上角报错提示");
+
+    // 保存合法配置后，模拟停用 AI 和清除 Key 各自先遇一次 409：应自动重读新 rev，二次提交成功
+    await page.fill('input[data-in="baseUrl"]', "https://relay.example.com/anthropic");
+    await page.fill('input[data-in="model"]', "claude-opus-5-5");
+    await page.fill('input[data-in="key"]', "sk-ant-test-123");
+    await page.click(".k-sbar-save");
+    await t.until(() => page.evaluate(() => !!document.querySelector(".sai-pill-st.is-ok")), "自定义配置保存后应启用");
+
+    t.allowErrors = true;
+    let clearHit409 = false;
+    let settingsReloads = 0;
+    await page.route("**/api/ai/settings", r => { settingsReloads++; return r.continue(); });
+    await page.route("**/api/ai/provider", r => {
+      const b = JSON.parse(r.request().postData() || "{}");
+      if (b.key === "" && !clearHit409) {
+        clearHit409 = true;
+        return r.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ ok: false, error: "AI 设置已在别处修改，请重新读取" }) });
+      }
+      return r.continue();
+    });
+    const prevReloads = settingsReloads;
+    await page.click('[data-sai="clearkey"]');
+    await page.waitForSelector('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
+    await page.click('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
+    await t.until(() => clearHit409 && settingsReloads > prevReloads, "清除 Key 遇 409 后应重读 /api/ai/settings 刷新 rev");
+    await page.waitForSelector(".k-mask", { state: "detached" });
+    await page.unroute("**/api/ai/provider");
+
+    let offHit409 = false;
+    await page.route("**/api/ai/provider", r => {
+      const b = JSON.parse(r.request().postData() || "{}");
+      if (b.preset === "" && !offHit409) {
+        offHit409 = true;
+        return r.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ ok: false, error: "AI 设置已在别处修改，请重新读取" }) });
+      }
+      return r.continue();
+    });
+    const prevReloads2 = settingsReloads;
+    await page.click('[data-sai="off"]');
+    await page.waitForSelector('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
+    await page.click('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
+    await t.until(() => offHit409 && settingsReloads > prevReloads2, "停用 AI 遇 409 后应重读 /api/ai/settings 刷新 rev");
+    t.eq(t.errors.filter(e => !e.includes("409")).length, 0, "除预期 409 外不应有其他控制台错误");
+  },
+
+  "复审整改（关于页）：默认两开关关闭、无版本号显示「—」、字体许可带 ©、下载失败用 errHint、重启更新防连点且确认即盖「正在更新」": async t => {
+    await t.state({
+      version: "",
+      stage5: {
+        updateStatus: {
+          phase: "error",
+          error: "Get https://dl.minedeck.cn/v3.3.0.exe: context deadline exceeded (Client.Timeout exceeded while awaiting headers)",
+          errHint: "下载超时，请检查网络后重试",
+        },
+      },
+    });
+    const page = await t.open("#/settings/about", { host: true, theme: "dark" });
+    await page.waitForSelector(".sab");
+
+    // 1) 未下发 checkUpdateOnStart / minimizeToTray 时两开关均为关；无版本号显示「—」；字体许可带 ©；错误块用 errHint
+    await t.until(() => page.evaluate(() => document.querySelector(".sab-s")?.textContent.includes("下载超时")), "版本块应展示后端 errHint 而非长原文");
+    const snap = await page.evaluate(() => ({
+      ver: document.querySelector(".sab-v")?.textContent.trim(),
+      silent: document.querySelector('[data-sab-sw="checkUpdateOnStart"] [role="switch"]')?.getAttribute("aria-checked"),
+      tray: document.querySelector('[data-sab-sw="minimizeToTray"] [role="switch"]')?.getAttribute("aria-checked"),
+      errText: document.querySelector(".sab-s")?.textContent.trim(),
+      aboutText: document.querySelector(".sab-ab")?.textContent || "",
+    }));
+    t.eq(snap.ver, "—", "拿不到版本号时应显示「—」");
+    t.eq([snap.silent, snap.tray], ["false", "false"], "两项配置未下发时两个开关都应默认关闭");
+    t.ok(!snap.errText.includes("Client.Timeout"), "版本块不应铺满后端英文原文：" + snap.errText);
+    t.ok(snap.aboutText.includes("© The Geist Project Authors") && snap.aboutText.includes("© Adobe"), "字体许可应保留两个 ©");
+
+    // 2) 重启并更新防连点 + 有运行服确认后立即盖上「正在更新」
+    await t.state({
+      version: "3.2.9",
+      stage5: { updateStatus: { phase: "ready", tag: "v3.3.0", done: 12582912, total: 12582912, source: "site" } },
+    });
+    await page.reload();
+    await page.waitForSelector('[data-sab="restart"]');
+
+    let instCalls = 0;
+    await page.route("**/api/instances", async r => {
+      instCalls++;
+      await new Promise(s => setTimeout(s, 250));
+      return r.continue();
+    });
+    let applyCalls = 0;
+    let resolveApply = null;
+    await page.route("**/api/update/apply", async r => {
+      applyCalls++;
+      await new Promise(res => { resolveApply = res; });
+      return r.continue();
+    });
+
+    await page.click('[data-sab="restart"]');
+    // 点下即置忙，在停服确认框弹出前连点第二下应被忽略
+    t.eq(await page.getAttribute('[data-sab="restart"]', "aria-busy"), "true", "点下重启并更新后按钮应立即置忙");
+    await page.click('[data-sab="restart"]', { force: true });
+    await page.waitForSelector('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
+    await page.click('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
+    // 在 /api/update/apply 尚未返回前，页面上应已立即盖上「正在更新」
+    await t.until(() => page.evaluate(() => document.querySelector(".k-page-t1")?.textContent.trim() === "正在更新"), "确认后未等 apply 返回就应立即盖上「正在更新」", 400);
+    await t.until(() => typeof resolveApply === "function", "应已发出 /api/update/apply 请求");
+    resolveApply();
+    await page.waitForTimeout(200);
+    t.eq(instCalls, 1, "连点两下只应触发 1 次重启更新流程");
+    t.eq(applyCalls, 1, "重启并更新防连点：只应发送 1 次 apply 请求");
+  },
 };

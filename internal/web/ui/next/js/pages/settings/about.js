@@ -16,7 +16,7 @@ import { showPageState } from "../../kit/states.js";
 import { swapEl } from "../../kit/swap.js";
 import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
-import { toastErr } from "../../kit/toast.js";
+import { errSummary, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 
 const MASK = "***";
@@ -79,7 +79,7 @@ export function mount(ctx) {
   let alive = true;
   const st = {
     local: true,
-    version: "3.3.0",
+    version: "",
     chRaw: "",         // config.updateChannel: "" | "stable" | "latest"
     chEff: "stable",   // effective updateChannel
     upPhase: "idle",   // "idle" | "checking" | "latest" | "found" | "downloading" | "ready" | "error"
@@ -88,8 +88,10 @@ export function mount(ctx) {
     upDone: 0,
     upTotal: 0,
     upError: "",
-    silent: true,
-    tray: true,
+    upErrorHint: "",
+    applying: false,
+    silent: false,
+    tray: false,
     autoStart: false,
     hookSaved: "",
     hookDraft: null,
@@ -146,7 +148,7 @@ export function mount(ctx) {
 
   const silentSw = createSwitch({
     label: "启动时静默检查更新",
-    checked: true,
+    checked: false,
     tip: TIP_SILENT,
     onChange: next => ctx.run(() => saveSimpleSwitch("checkUpdateOnStart", "silent", silentSw, next)),
   });
@@ -155,13 +157,13 @@ export function mount(ctx) {
     h("div", { class: "sab-gt", text: "版本与更新" }),
     upCard,
     h("div", { class: "sab-f" }, h("div", { class: "sab-lb" }, chLblSpan), chSeg.el),
-    h("div", { class: "sab-sws" }, h("div", { class: "sab-sw-row" }, silentSw.el)),
+    h("div", { class: "sab-sws" }, h("div", { class: "sab-sw-row", "data-sab-sw": "checkUpdateOnStart" }, silentSw.el)),
   );
 
   // ---- 组 2：启动与托盘 ----
   const traySw = createSwitch({
     label: "关闭窗口时最小化到托盘（不退出）",
-    checked: true,
+    checked: false,
     tip: TIP_TRAY,
     onChange: next => ctx.run(() => saveSimpleSwitch("minimizeToTray", "tray", traySw, next)),
   });
@@ -177,7 +179,7 @@ export function mount(ctx) {
   const grpStartup = h("div", { class: "sab-grp", role: "group", "aria-label": "启动与托盘" },
     h("div", { class: "sab-gt", text: "启动与托盘" }),
     h("div", { class: "sab-sws" },
-      h("div", { class: "sab-sw-row" }, traySw.el),
+      h("div", { class: "sab-sw-row", "data-sab-sw": "minimizeToTray" }, traySw.el),
       autoRow,
     ),
   );
@@ -244,7 +246,7 @@ export function mount(ctx) {
     ),
     h("div", { class: "sab-it" },
       h("p", null,
-        "界面字体：Geist、Geist Mono（The Geist Project Authors）与 Noto Sans SC（Adobe），均为 SIL Open Font License 1.1，子集随程序内嵌，许可原文见 ",
+        "界面字体：Geist、Geist Mono（© The Geist Project Authors）与 Noto Sans SC（© Adobe），均为 SIL Open Font License 1.1，子集随程序内嵌，许可原文见 ",
         h("a", { class: "sab-tx", href: `${SHARED}fonts/OFL-Geist.txt`, target: "_blank", rel: "noopener", text: "OFL-Geist.txt" }),
         "、",
         h("a", { class: "sab-tx", href: `${SHARED}fonts/OFL-NotoSansSC.txt`, target: "_blank", rel: "noopener", text: "OFL-NotoSansSC.txt" }),
@@ -293,13 +295,17 @@ export function mount(ctx) {
     const head = `当前渠道（${chName(st.chEff)}）：`;
     const tag = fmtTag(st.upTag);
     const kindTxt = st.upPre ? "测试版" : "正式版";
+    const curKind = /-/.test(st.version) ? "测试版" : "正式版";
+    const curVerTag = fmtTag(st.version);
     switch (st.upPhase) {
       case "checking":
         return h("span", { class: "sab-sx" }, makeIcon("spinner", "k-spin"), "正在检查…");
-      case "latest":
-        return h("span", { class: "sab-sx is-ok", "data-tip": `${head}已是最新版本（${fmtTag(st.version)}）` }, makeIcon("check"), "已是最新");
+      case "latest": {
+        const verInfo = curVerTag ? `${curVerTag}，${curKind}` : curKind;
+        return h("span", { class: "sab-sx is-ok", "data-tip": `${head}已是最新版本（${verInfo}）` }, makeIcon("check"), "已是最新");
+      }
       case "found":
-        return h("span", { class: "sab-sx is-new", "data-tip": `${head}发现新版本 ${tag}（${kindTxt}），当前版本 ${fmtTag(st.version)}` }, `发现新版本 ${tag}（${kindTxt}）`);
+        return h("span", { class: "sab-sx is-new", "data-tip": `${head}发现新版本 ${tag}（${kindTxt}），当前版本 ${curVerTag || "—"}` }, `发现新版本 ${tag}（${kindTxt}）`);
       case "downloading":
         return [
           h("span", { class: "sab-sx", text: `正在下载 ${tag}` }),
@@ -309,12 +315,12 @@ export function mount(ctx) {
         ];
       case "ready":
         return h("span", { class: "sab-sx is-new", "data-tip": "已下载并通过校验，重启 MineDeck 时将应用新版本" }, `${tag} 已下载，重启后完成更新`);
-      case "error":
-        return h("span", { class: "sab-sx is-err", "data-tip": st.upError || "更新失败" }, makeIcon("warn"), st.upError || "检查更新失败");
-      default: {
-        const curKind = /-/.test(st.version) ? "测试版" : "正式版";
-        return h("span", { class: "sab-sx", text: curKind });
+      case "error": {
+        const shortErr = st.upErrorHint || errSummary("下载更新失败", st.upError).text;
+        return h("span", { class: "sab-sx is-err", "data-tip": st.upError || shortErr }, makeIcon("warn"), shortErr);
       }
+      default:
+        return h("span", { class: "sab-sx", text: curVerTag ? curKind : "—" });
     }
   }
 
@@ -330,10 +336,12 @@ export function mount(ctx) {
     if (st.upPhase === "ready") {
       return h("button", {
         type: "button",
-        class: "k-btn k-btn-pri",
+        class: "k-btn k-btn-pri" + (st.applying ? " is-busy" : ""),
         "data-sab": "restart",
+        disabled: st.applying || undefined,
+        "aria-busy": st.applying ? "true" : undefined,
         onclick: () => ctx.run(() => applyRestart()),
-      }, makeIcon("refresh"), "重启并更新");
+      }, makeIcon(st.applying ? "spinner" : "refresh", st.applying ? "k-spin" : ""), "重启并更新");
     }
     if (st.upPhase === "downloading") return null;
     const busy = st.upPhase === "checking";
@@ -348,8 +356,8 @@ export function mount(ctx) {
   }
 
   function paintUpdate(animate = true) {
-    verEl.textContent = fmtTag(st.version);
-    const sKey = `${st.upPhase}|${st.upTag}|${st.upPre}|${st.upTotal}|${st.upError}|${st.chEff}`;
+    verEl.textContent = fmtTag(st.version) || "—";
+    const sKey = `${st.upPhase}|${st.upTag}|${st.upPre}|${st.upTotal}|${st.upError}|${st.upErrorHint}|${st.chEff}|${st.version}`;
     if (sKey !== lastUpKey) {
       lastUpKey = sKey;
       const node = buildUpStateNode();
@@ -361,7 +369,7 @@ export function mount(ctx) {
       if (animate && upStateEl.childNodes.length) swapEl(upStateEl, apply);
       else apply(upStateEl);
     }
-    const aKey = st.upPhase;
+    const aKey = `${st.upPhase}|${st.applying}`;
     if (aKey !== lastActKey) {
       lastActKey = aKey;
       const act = buildUpActNode();
@@ -384,6 +392,7 @@ export function mount(ctx) {
       st.upDone = Number(s.done) || 0;
       st.upTotal = Number(s.total) || 0;
       st.upError = "";
+      st.upErrorHint = "";
     } else if (s.phase === "ready") {
       st.upPhase = "ready";
       st.upTag = s.tag || st.upTag;
@@ -391,10 +400,12 @@ export function mount(ctx) {
       st.upDone = Number(s.done) || Number(s.total) || 0;
       st.upTotal = Number(s.total) || st.upDone;
       st.upError = "";
+      st.upErrorHint = "";
       if (typeof ctx.setUpdateDot === "function") ctx.setUpdateDot(true);
     } else if (s.phase === "error") {
       st.upPhase = "error";
       st.upError = s.error || "下载更新失败";
+      st.upErrorHint = s.errHint || "";
     }
   }
 
@@ -417,8 +428,10 @@ export function mount(ctx) {
       }
     } catch (e) {
       if (!isLeft(e)) {
+        const sum = errSummary("读取更新进度失败", e);
         st.upPhase = "error";
-        st.upError = (e && e.message) || "读取更新进度失败";
+        st.upError = sum.raw;
+        st.upErrorHint = sum.text;
         paintUpdate(true);
       }
     } finally {
@@ -430,6 +443,7 @@ export function mount(ctx) {
     if (st.upPhase === "checking") return;
     st.upPhase = "checking";
     st.upError = "";
+    st.upErrorHint = "";
     paintUpdate(true);
     try {
       const res = await ctx.api.post("/api/update/check", {});
@@ -449,8 +463,10 @@ export function mount(ctx) {
       await appInfo.refresh().catch(() => {});
     } catch (e) {
       if (!isLeft(e)) {
+        const sum = errSummary("检查更新失败", e);
         st.upPhase = "error";
-        st.upError = (e && e.message) || "检查更新失败";
+        st.upError = sum.raw;
+        st.upErrorHint = sum.text;
         paintUpdate(true);
       }
     }
@@ -460,6 +476,7 @@ export function mount(ctx) {
     st.upPhase = "downloading";
     st.upDone = 0;
     st.upError = "";
+    st.upErrorHint = "";
     paintUpdate(true);
     try {
       const res = await ctx.api.post("/api/update/download", {});
@@ -469,43 +486,62 @@ export function mount(ctx) {
       if (st.upPhase === "downloading") await pollDownload();
     } catch (e) {
       if (!isLeft(e)) {
+        const sum = errSummary("下载更新失败", e);
         st.upPhase = "error";
-        st.upError = (e && e.message) || "下载更新失败";
+        st.upError = sum.raw;
+        st.upErrorHint = sum.text;
         paintUpdate(true);
       }
     }
   }
 
   async function applyRestart() {
-    let running = [];
+    if (st.applying) return;
+    st.applying = true;
+    paintUpdate(false);
+    let cover = null;
     try {
-      const insts = await ctx.api.get("/api/instances");
-      if (Array.isArray(insts)) running = insts.filter(i => i && i.status && i.status !== "stopped");
-    } catch { /* 获取失败时直接走后端校验 */ }
-    if (!alive) return;
-
-    if (running.length > 0) {
-      const namesNode = h("span", null,
-        `更新前需先停止正在运行的 ${running.length} 台服务器：`,
-        ...running.flatMap((s, i) => [i ? "、" : null, h("b", { text: s.name })]),
-        `。将先保存存档，随后重启 MineDeck 并更新至 ${fmtTag(st.upTag) || "新版本"}。`,
-      );
-      const ans = await confirm({
-        icon: "arrowUp",
-        danger: true,
-        title: "停止服务器并更新？",
-        body: namesNode,
-        okText: "停止服务器并更新",
-      });
-      if (ans !== "ok" || !alive) return;
-    }
-
-    try {
-      await ctx.api.post("/api/update/apply", running.length > 0 ? { stopRunning: true } : {});
+      let running = [];
+      try {
+        const insts = await ctx.api.get("/api/instances");
+        if (Array.isArray(insts)) running = insts.filter(i => i && i.status && i.status !== "stopped");
+      } catch { /* 获取失败时直接走后端校验 */ }
       if (!alive) return;
+
+      if (running.length > 0) {
+        const namesNode = h("span", null,
+          `更新前需先停止正在运行的 ${running.length} 台服务器：`,
+          ...running.flatMap((s, i) => [i ? "、" : null, h("b", { text: s.name })]),
+          `。将先保存存档，随后重启 MineDeck 并更新至 ${fmtTag(st.upTag) || "新版本"}。`,
+        );
+        const ans = await ctx.wait(confirm({
+          icon: "arrowUp",
+          danger: true,
+          title: "停止服务器并更新？",
+          body: namesNode,
+          okText: "停止服务器并更新",
+        }));
+        if (ans !== "ok" || !alive) {
+          st.applying = false;
+          if (alive) paintUpdate(false);
+          return;
+        }
+        cover = showPageState("updating", { title: "正在更新", subtitle: "程序将自动重启", spin: true });
+      }
+
+      await ctx.api.post("/api/update/apply", running.length > 0 ? { stopRunning: true } : {});
+      if (!alive) {
+        if (cover) cover.close();
+        return;
+      }
       if (typeof ctx.setUpdateDot === "function") ctx.setUpdateDot(false);
-      showPageState("updating");
+      if (!cover) {
+        showPageState("updating", { title: "正在更新", subtitle: "程序将自动重启", spin: true });
+      }
     } catch (e) {
+      if (cover) cover.close();
+      st.applying = false;
+      if (alive) paintUpdate(false);
       if (!isLeft(e)) toastErr("应用更新失败", e);
     }
   }
@@ -715,11 +751,11 @@ export function mount(ctx) {
     if (!info || typeof info !== "object") return;
     const cfg = info.config || {};
     st.local = info.local !== false;
-    st.version = info.version || "3.3.0";
+    st.version = info.version || "";
     st.chRaw = cfg.updateChannel || "";
     st.chEff = info.updateChannel || (/-/.test(st.version) ? "latest" : "stable");
-    st.silent = cfg.checkUpdateOnStart !== false;
-    st.tray = cfg.minimizeToTray !== false;
+    st.silent = !!cfg.checkUpdateOnStart;
+    st.tray = !!cfg.minimizeToTray;
     st.autoStart = !!info.autoStart;
 
     const nextHook = cfg.webhookUrl || "";
