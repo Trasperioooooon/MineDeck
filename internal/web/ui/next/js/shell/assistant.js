@@ -18,7 +18,7 @@ import {
   estimateSendTokens,
   MAX_FILES,
   prepareAttachment,
-} from "../pages/assistant/attachments.js";
+} from "./assistant/attachments.js";
 import {
   fmtExpires,
   fmtTokens,
@@ -29,7 +29,7 @@ import {
   renderProposalCard,
   renderUserItem,
   syncAsstItem,
-} from "../pages/assistant/render.js";
+} from "./assistant/render.js";
 
 const WIDTH_KEY = "amh_as_w";
 const MIN_W = 320;
