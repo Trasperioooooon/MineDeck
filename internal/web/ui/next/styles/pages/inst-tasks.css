@@ -1,0 +1,515 @@
+/* 服务器详情页 →「定时任务」（B4-13/14/15/16，对应 design-system/redesign/detail-tasks.css）。
+   左侧任务列表 + 右侧 300 宽添加表单 + 底部横跨两栏 52 高保存条（左崩溃自动重启开关，右未保存计数与保存）。 */
+
+.tk {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-rows: minmax(0, 1fr) var(--h-bar);
+  gap: var(--gap-col);
+}
+
+.tk-box,
+.tk-add {
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--r-col);
+  background: var(--col);
+}
+
+/* ---- 左侧任务列表 ---- */
+.tk-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: var(--pad-panel);
+}
+
+.tk-scroll {
+  flex: 1;
+  min-height: 0;
+}
+
+.tk-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.tk-none {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  color: var(--faint);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-in) var(--ease-out);
+}
+.tk-box.is-none .tk-none { opacity: 1; }
+
+/* 任务行：40 高圆角 10 */
+.tk-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  height: var(--h-field);
+  padding: 0 var(--sp-4) 0 var(--sp-12);
+  border-radius: var(--r-block);
+  min-width: 0;
+  overflow: hidden;
+  transition: background-color var(--dur-hover) var(--ease-std);
+}
+.tk-row:hover { background: var(--hover); }
+.tk-row.is-in { padding-left: calc(var(--sp-12) + var(--ico) + var(--sp-10)); }
+.tk-row.is-out { pointer-events: none; }
+
+.tk-ti {
+  width: var(--ico);
+  height: var(--ico);
+  flex: none;
+  color: var(--muted);
+  display: inline-grid;
+  place-items: center;
+}
+.tk-when {
+  flex: none;
+  width: 96px;
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.tk-what {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tk-what.is-mono {
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  color: var(--text);
+}
+
+.tk-row.is-idle .tk-ti,
+.tk-row.is-idle .tk-when,
+.tk-row.is-idle .tk-what {
+  opacity: var(--op-disabled);
+}
+
+.tk-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-hair);
+  flex: none;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity var(--dur-state) var(--ease-std);
+}
+.tk-row.is-draft .tk-dot { opacity: 1; }
+
+.tk-more {
+  opacity: 0;
+  border-radius: var(--r-chip);
+}
+.tk-row:hover .tk-more,
+.tk-fd:hover .tk-more,
+.tk-more.is-open,
+.tk-more:focus-visible {
+  opacity: 1;
+}
+
+.tk-row.is-flash {
+  animation: tk-flash var(--dur-spin) var(--ease-out);
+}
+@keyframes tk-flash {
+  0%, 30% { background: var(--accent-subtle); }
+  100% { background: transparent; }
+}
+
+/* 文件夹行：36 高圆角 10 */
+.tk-fd {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  height: var(--h-btn);
+  padding: 0 var(--sp-4) 0 0;
+  border-radius: var(--r-block);
+  min-width: 0;
+  overflow: hidden;
+  transition: background-color var(--dur-hover) var(--ease-std);
+}
+.tk-fd:hover { background: var(--hover); }
+.tk-fd.is-out { pointer-events: none; }
+.tk-fd.is-edit,
+.tk-fd.is-edit:hover { background: transparent; }
+.tk-list.is-renaming > :not(.is-edit) { pointer-events: none; }
+
+.tk-fh {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  height: 100%;
+  padding: 0 0 0 var(--sp-12);
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+.tk-fi {
+  width: var(--ico);
+  height: var(--ico);
+  flex: none;
+  color: var(--muted);
+  display: inline-grid;
+  place-items: center;
+}
+.tk-fn {
+  min-width: 0;
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tk-fc {
+  flex: none;
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  line-height: var(--lh-tight);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.tk-fv {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-left: calc(0px - var(--sp-4));
+  color: var(--faint);
+  display: inline-grid;
+  place-items: center;
+  transition: transform var(--dur-slide) var(--ease-slide);
+}
+.tk-fv .ico { width: 14px; height: 14px; }
+.tk-fd.is-shut .tk-fv { transform: rotate(-90deg); }
+.tk-fd.is-shut.is-draft .tk-dot { opacity: 1; }
+
+/* 文件夹就地重命名框 */
+.tk-fe {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  height: var(--h-chip);
+  margin-left: var(--sp-4);
+  padding: 0 var(--sp-8);
+  border-radius: var(--r-chip);
+  background: var(--field);
+  border: 1px solid var(--line-focus);
+  box-shadow: var(--ring-focus);
+  cursor: text;
+}
+.tk-fe > .ico { color: var(--muted); flex: none; }
+.tk-fe-in {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+}
+.tk-fe.is-bad {
+  border-color: var(--line-danger);
+  box-shadow: var(--ring-danger);
+}
+.tk-msg {
+  display: none;
+  flex: none;
+  font-size: var(--fs-small);
+  line-height: var(--lh-tight);
+  color: var(--danger-text);
+  white-space: nowrap;
+}
+.tk-fe.is-bad .tk-msg,
+.tk-iw.is-bad .tk-msg {
+  display: block;
+}
+
+/* ---- 右侧添加任务栏 ---- */
+.tk-add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+  padding: var(--pad-col) var(--sp-20);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.tk-add::-webkit-scrollbar { display: none; }
+
+.tk-pre {
+  display: flex;
+  gap: var(--sp-6);
+  flex: none;
+}
+
+.tk-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  height: var(--h-chip);
+  padding: 0 var(--sp-12) 0 var(--sp-10);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--control);
+  color: var(--text);
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-hover) var(--ease-std), color var(--dur-hover) var(--ease-std), opacity var(--dur-state) var(--ease-std);
+}
+.tk-chip:hover { background: var(--control-hov); }
+.tk-chip:active { background: var(--control-act); }
+.tk-chip .ico { width: 14px; height: 14px; color: var(--accent-text); }
+.tk-chip.is-has {
+  background: transparent;
+  color: var(--muted);
+}
+.tk-chip.is-has .ico { color: var(--muted); }
+.tk-chip.is-has:hover { background: var(--hover); }
+.tk-chip[aria-disabled="true"] {
+  opacity: var(--op-disabled);
+  cursor: not-allowed;
+}
+.tk-chip[aria-disabled="true"]:hover,
+.tk-chip[aria-disabled="true"]:active {
+  background: var(--control);
+}
+
+.tk-hr {
+  flex: none;
+  height: 1px;
+  margin: var(--sp-2) 0;
+  background: var(--border);
+}
+
+.tk-fld {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-label);
+  min-width: 0;
+  flex: none;
+}
+
+.tk-lb {
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+}
+
+/* 时间一行：每天/每隔分段 + 时刻框或步进 */
+.tk-wrow {
+  display: flex;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+.tk-wrow .k-seg {
+  width: 112px;
+  flex: none;
+}
+.tk-whenv {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+.tk-whenv > * {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 输入框：40 高圆角 10 */
+.tk-iw {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  height: var(--h-field);
+  padding: 0 var(--sp-12);
+  border-radius: var(--r-block);
+  min-width: 0;
+  cursor: text;
+  background: var(--field);
+  border: 1px solid var(--border);
+  transition: border-color var(--dur-state) var(--ease-std), box-shadow var(--dur-state) var(--ease-std), opacity var(--dur-state) var(--ease-std);
+}
+.tk-iw:focus-within {
+  border-color: var(--line-focus);
+  box-shadow: var(--ring-focus);
+}
+.tk-iw.is-bad {
+  border-color: var(--line-danger);
+}
+.tk-iw.is-bad:focus-within {
+  box-shadow: var(--ring-danger);
+}
+.tk-iw.is-off {
+  opacity: var(--op-disabled);
+  cursor: not-allowed;
+}
+.tk-iw.is-off .tk-in { pointer-events: none; }
+
+.tk-in {
+  flex: 1;
+  min-width: 0;
+  height: var(--h-chip);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--text);
+}
+.tk-in::placeholder { color: var(--faint); }
+.tk-in.is-mono {
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+}
+.tk-at .tk-in { font-variant-numeric: tabular-nums; }
+
+/* 文件夹下拉按钮 */
+.tk-sel {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  width: 100%;
+  height: var(--h-field);
+  padding: 0 var(--sp-10) 0 var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--field);
+  border: 1px solid var(--border);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-state) var(--ease-std), background-color var(--dur-hover) var(--ease-std);
+}
+.tk-sel:hover,
+.tk-sel.is-open { border-color: var(--line-hover); }
+.tk-sel:active { background: var(--control-act); }
+.tk-sel > .ico { color: var(--muted); flex: none; }
+.tk-selv {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tk-selv.is-ph { color: var(--faint); }
+.tk-sel-chev {
+  color: var(--muted);
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  transition: transform var(--dur-slide) var(--ease-slide);
+}
+.tk-sel.is-open .tk-sel-chev { transform: rotate(180deg); }
+
+.tk-foot {
+  margin-top: auto;
+  display: flex;
+  justify-content: flex-end;
+  flex: none;
+}
+
+.tk-addb {
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+  border-color: transparent;
+  padding: 0 var(--sp-16) 0 var(--sp-12);
+}
+.tk-addb:hover {
+  background: var(--accent-subtle);
+  box-shadow: var(--ring-selected);
+}
+.tk-addb:active {
+  background: var(--accent-subtle);
+}
+
+/* ---- 底部保存条（复用 kit/savebar） ---- */
+.tk .k-sbar {
+  grid-column: 1 / -1;
+}
+.tk .k-sbar-note {
+  color: var(--text);
+}
+.tk .k-sw-lbl {
+  font-size: var(--fs-text);
+  font-weight: var(--fw-regular);
+}
+
+/* ---- 菜单内就地新建文件夹输入框 ---- */
+.tk-nf {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  height: var(--h-btn);
+  padding: 0 var(--sp-10);
+  border-radius: calc(var(--r-menu) - var(--sp-6));
+  background: var(--field);
+  border: 1px solid var(--line-focus);
+  box-shadow: var(--ring-focus);
+  cursor: text;
+  flex: none;
+}
+.tk-nf > .ico { color: var(--muted); flex: none; }
+.tk-nf-in {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  color: var(--text);
+}
+.tk-nf-in::placeholder { color: var(--faint); }
+.tk-nf.is-bad {
+  border-color: var(--line-danger);
+  box-shadow: var(--ring-danger);
+}
+
+/* 加载 / 错误态 */
+.tk-state {
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--r-col);
+  background: var(--col);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: var(--sp-20);
+}

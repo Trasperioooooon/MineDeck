@@ -113,6 +113,7 @@ const TAB_LOADERS = {
   players: () => import("./players.js"),
   "world/backups": () => import("./world-backups.js"),
   "world/map": () => import("./world-map.js"),
+  tasks: () => import("./tasks.js"),
 };
 
 const TAB_PLACEHOLDERS = {
