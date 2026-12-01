@@ -1,0 +1,512 @@
+package assistant
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"minedeck/internal/ai"
+	"minedeck/internal/ops"
+)
+
+func newFileReadFixture(t *testing.T) (*fixture, string, string, *time.Time) {
+	t.Helper()
+	f := newFixture(t)
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	baseDir := filepath.Join(f.dir, "minedeck")
+	homeDir := filepath.Join(f.dir, "home")
+	if err := os.MkdirAll(filepath.Join(baseDir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(homeDir, "AppData", "Roaming", ".minecraft", "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.as = New(Options{
+		Ops: f.reg,
+		AI:  f.svc,
+		Dir: filepath.Join(f.dir, "sessions"),
+		Now: func() time.Time { return now },
+		Redact: &Redactor{
+			Base:     baseDir,
+			Home:     homeDir,
+			User:     winUser,
+			Computer: "DESKTOP-ALICE7",
+			IPs:      []string{lanIP},
+			Secrets:  func() []string { return []string{aiSecret} },
+		},
+	})
+	return f, baseDir, homeDir, &now
+}
+
+func TestFileReadToolVisibilityAndMCPExclusion(t *testing.T) {
+	f, _, _, _ := newFileReadFixture(t)
+
+	// 1. ToolOps（应用内助手与 MCP 共用）绝不包含 file.read
+	for _, op := range ToolOps(f.reg, ops.Caller{Source: ops.SrcMCP, Local: true}) {
+		if op.Name == fileReadOp {
+			t.Fatalf("MCP ToolOps 不应包含 %s", fileReadOp)
+		}
+	}
+	for _, op := range ToolOps(f.reg, ops.Caller{Source: ops.SrcAssistant, Local: true}) {
+		if op.Name == fileReadOp {
+			t.Fatalf("ToolOps 不应包含 %s", fileReadOp)
+		}
+	}
+
+	// 2. tools() 仅在 SrcAssistant + Local 时注入 file_read
+	localTools, localNames := tools(f.reg, ops.Caller{Source: ops.SrcAssistant, Local: true})
+	if localNames[fileReadToolName] != fileReadOp {
+		t.Fatalf("本机助手应提供 %s 工具，实际 names=%v", fileReadToolName, localNames)
+	}
+	found := false
+	for _, tl := range localTools {
+		if tl.Name == fileReadToolName {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("本机助手工具定义缺少 %s", fileReadToolName)
+	}
+
+	// 3. 局域网助手会话不提供 file_read，且系统提示带局域网限制说明
+	lanTools, lanNames := tools(f.reg, ops.Caller{Source: ops.SrcAssistant, Local: false})
+	if _, ok := lanNames[fileReadToolName]; ok {
+		t.Fatalf("局域网会话不应提供 %s", fileReadToolName)
+	}
+	for _, tl := range lanTools {
+		if tl.Name == fileReadToolName {
+			t.Fatalf("局域网工具定义不应包含 %s", fileReadToolName)
+		}
+	}
+	if !strings.Contains(sessionPrompt("生存服", false), "局域网") {
+		t.Fatalf("局域网系统提示应包含不能读取主机文件的说明")
+	}
+
+	// 4. MCP 调用方即使经 tools() 也不得拿到 file_read
+	_, mcpNames := tools(f.reg, ops.Caller{Source: ops.SrcMCP, Local: true})
+	if _, ok := mcpNames[fileReadToolName]; ok {
+		t.Fatalf("MCP 调用方不应拿到 %s", fileReadToolName)
+	}
+}
+
+func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
+	f, baseDir, homeDir, _ := newFileReadFixture(t)
+
+	// 占位符与环境变量还原
+	got, err := f.as.expandUserPath(`<程序目录>\logs\app.log`)
+	want := filepath.Join(baseDir, "logs", "app.log")
+	if err != nil || got != want {
+		t.Fatalf("还原 <程序目录> 失败：got=%q want=%q err=%v", got, want, err)
+	}
+	got, err = f.as.expandUserPath(`<用户目录>/AppData/Roaming/.minecraft/logs/latest.log`)
+	want = filepath.Join(homeDir, "AppData", "Roaming", ".minecraft", "logs", "latest.log")
+	if err != nil || got != want {
+		t.Fatalf("还原 <用户目录> 失败：got=%q want=%q err=%v", got, want, err)
+	}
+	got, err = f.as.expandUserPath(`%APPDATA%\.minecraft\logs\latest.log`)
+	if err != nil || got != want {
+		t.Fatalf("还原 %%APPDATA%% 失败：got=%q want=%q err=%v", got, want, err)
+	}
+	got, err = f.as.expandUserPath(`~/Desktop/note.txt`)
+	want = filepath.Join(homeDir, "Desktop", "note.txt")
+	if err != nil || got != want {
+		t.Fatalf("还原 ~/ 失败：got=%q want=%q err=%v", got, want, err)
+	}
+
+	// 拒绝 UNC / 设备路径 / 相对路径 / ADS / NUL
+	badPaths := []string{
+		"",
+		`relative\file.txt`,
+		`\\evil-host\share\secret.txt`,
+		`//evil-host/share/secret.txt`,
+		`\\?\C:\Windows\win.ini`,
+		`\\.\PhysicalDrive0`,
+		filepath.Join(homeDir, "note.txt:ads"),
+		filepath.Join(homeDir, "bad\x00.txt"),
+	}
+	for _, bp := range badPaths {
+		if p, err := f.as.expandUserPath(bp); err == nil {
+			t.Fatalf("非法路径 %q 应被拒绝，却还原为 %q", bp, p)
+		}
+	}
+
+	// 密钥与密码黑名单（MineDeck 自身 + .ssh + 浏览器 + 密码库 + 启动器账号 + .env）
+	secretCases := []string{
+		filepath.Join(baseDir, "data", "secrets.json"),
+		filepath.Join(baseDir, "data", "config.json"),
+		filepath.Join(baseDir, "data", "tunnels.json"),
+		filepath.Join(baseDir, "data", "mcp", "runtime.json"),
+		filepath.Join(homeDir, ".ssh", "config"),
+		filepath.Join(homeDir, ".ssh", "id_ed25519"),
+		filepath.Join(homeDir, ".gnupg", "secring.gpg"),
+		filepath.Join(homeDir, ".aws", "credentials"),
+		filepath.Join(homeDir, "AppData", "Local", "Google", "Chrome", "User Data", "Default", "Login Data"),
+		filepath.Join(homeDir, "AppData", "Local", "Microsoft", "Edge", "User Data", "Default", "Cookies"),
+		filepath.Join(homeDir, "AppData", "Roaming", ".minecraft", "launcher_accounts.json"),
+		filepath.Join(homeDir, "AppData", "Roaming", "PrismLauncher", "accounts.json"),
+		filepath.Join(homeDir, "vault", "passwords.kdbx"),
+		filepath.Join(homeDir, "proj", ".env"),
+		filepath.Join(homeDir, "proj", ".env.production"),
+		filepath.Join(homeDir, "certs", "server.pem"),
+		filepath.Join(homeDir, "certs", "private.key"),
+	}
+	for _, sc := range secretCases {
+		if !isSecretFile(sc, baseDir) {
+			t.Fatalf("敏感文件 %q 应命中黑名单", sc)
+		}
+	}
+
+	// 正常日志文件不应误伤
+	normalCases := []string{
+		filepath.Join(homeDir, "AppData", "Roaming", ".minecraft", "logs", "latest.log"),
+		filepath.Join(baseDir, "servers", "s1", "logs", "latest.log"),
+		filepath.Join(homeDir, "Desktop", "crash-2026.txt"),
+	}
+	for _, nc := range normalCases {
+		if isSecretFile(nc, baseDir) {
+			t.Fatalf("普通日志文件 %q 不应命中黑名单", nc)
+		}
+	}
+}
+
+func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
+	f, baseDir, homeDir, _ := newFileReadFixture(t)
+
+	// 在 MineDeck 目录内放一个普通日志与一个 secrets.json
+	insideLog := filepath.Join(baseDir, "servers", "s1", "logs", "custom.log")
+	if err := os.MkdirAll(filepath.Dir(insideLog), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(insideLog, []byte("Connecting "+lanIP+" key="+aiSecret+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	secretPath := filepath.Join(baseDir, "data", "secrets.json")
+	if err := os.WriteFile(secretPath, []byte(`{"ai.key":"topsecret"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 即使设为 always，MineDeck 内的 secrets.json 和 .ssh/config 仍被拦截为 secret
+	if err := f.svc.SetReadFiles(ai.ReadFilesAlways); err != nil {
+		t.Fatal(err)
+	}
+	sshCfg := filepath.Join(homeDir, ".ssh", "config")
+	if err := os.MkdirAll(filepath.Dir(sshCfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sshCfg, []byte("Host prod\n  IdentityFile ~/.ssh/id_rsa\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	sid := f.open(local)
+	f.ai.queue(
+		toolReply("我先检查一下日志和配置。",
+			call{id: "c1", name: "file_read", args: js(map[string]string{"path": `<程序目录>\servers\s1\logs\custom.log`, "reason": "查看服务器自定义日志"})},
+			call{id: "c2", name: "file_read", args: js(map[string]string{"path": `<程序目录>\data\secrets.json`, "reason": "尝试读取密钥文件"})},
+			call{id: "c3", name: "file_read", args: js(map[string]string{"path": `<用户目录>\.ssh\config`, "reason": "核对 SSH 配置"})},
+		),
+		textReply("已查看自定义日志，敏感文件被安全策略拦截。"),
+	)
+	if err := f.as.Send(local, sid, "帮我查一下日志", false); err != nil {
+		t.Fatal(err)
+	}
+	v := f.wait(sid, func(v *View) bool { return len(v.Items) >= 3 && !v.Waiting })
+
+	var t1, t2, t3 *ToolItem
+	for _, it := range v.Items {
+		for _, ti := range it.Tools {
+			switch ti.ID {
+			case "c1":
+				t1 = ti
+			case "c2":
+				t2 = ti
+			case "c3":
+				t3 = ti
+			}
+		}
+	}
+	if t1 == nil || t1.Status != "done" || t1.Proposal != nil {
+		t.Fatalf("MineDeck 目录内普通文件应直接完成、不出确认卡片：%+v", t1)
+	}
+	if t2 == nil || t2.Status != "secret" || t2.Proposal == nil || t2.Proposal.Kind != "read" {
+		t.Fatalf("MineDeck 内 secrets.json 应拦为 secret：%+v", t2)
+	}
+	if t3 == nil || t3.Status != "secret" || t3.Proposal == nil || t3.Proposal.Label != filepath.Join(".ssh", "config") {
+		t.Fatalf(".ssh/config 在 always 档仍应拦为 secret：%+v", t3)
+	}
+
+	// 检查实际送给 AI 的内容已脱敏且不含密钥
+	sent1, err := f.as.Sent(local, sid, v.Items[1].ID, "c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sent1, dataBegin) || !strings.Contains(sent1, phIP) || strings.Contains(sent1, aiSecret) || strings.Contains(sent1, lanIP) {
+		t.Fatalf("返回给 AI 的文件内容未正确脱敏或未套数据边界：%s", sent1)
+	}
+	reqs := f.ai.requests()
+	if len(reqs) < 2 || strings.Contains(string(reqs[1]), "topsecret") || strings.Contains(string(reqs[1]), "IdentityFile") {
+		t.Fatalf("敏感文件内容绝不能出现在发给 AI 的请求中：%s", string(reqs[len(reqs)-1]))
+	}
+}
+
+func TestFileReadAskOnceAlwaysRejectCanceledAndNever(t *testing.T) {
+	f, _, homeDir, now := newFileReadFixture(t)
+
+	clientLog := filepath.Join(homeDir, "AppData", "Roaming", ".minecraft", "logs", "latest.log")
+	if err := os.WriteFile(clientLog, []byte("[10:51:58] Connecting to "+lanIP+":25575\nConnection refused\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 默认 ask 档：生成不过期的确认卡片；允许本次（once）后继续回复
+	sid := f.open(local)
+	f.ai.queue(
+		toolReply("", call{id: "c_once", name: "file_read", args: js(map[string]string{
+			"path":   `<用户目录>\AppData\Roaming\.minecraft\logs\latest.log`,
+			"reason": "查看客户端连接失败报错",
+		})}),
+		textReply("客户端连了 25575 端口，请改成 25565。"),
+	)
+	if err := f.as.Send(local, sid, "我本机连不上服务器", false); err != nil {
+		t.Fatal(err)
+	}
+	v := f.wait(sid, func(v *View) bool { return v.Waiting })
+	ti := tool(v, "file_read")
+	if ti == nil || ti.Status != "pending" || ti.Proposal == nil || ti.Proposal.Kind != "read" || ti.Proposal.Path != clientLog {
+		t.Fatalf("ask 档应生成 pending read 卡片并带真实路径：%+v", ti)
+	}
+
+	// 推进 2 小时仍不过期，Continue 应返回 409
+	*now = now.Add(2 * time.Hour)
+	if err := f.as.Continue(local, sid); err == nil {
+		t.Fatalf("file.read 确认卡片永不过期，未处理时 Continue 应返回错误")
+	}
+
+	// 局域网调用方不能决定本机文件读取卡片
+	if _, err := f.as.DecideFileRead(lan, sid, ti.Proposal.ID, "once"); err == nil {
+		t.Fatalf("局域网调用方处理 file.read 卡片应返回 403")
+	}
+
+	// 允许本次
+	if _, err := f.as.DecideFileRead(local, sid, ti.Proposal.ID, "once"); err != nil {
+		t.Fatal(err)
+	}
+	v = f.wait(sid, func(v *View) bool { return !v.Waiting && len(v.Items) >= 3 })
+	if tool(v, "file_read").Status != "once" {
+		t.Fatalf("允许本次后状态应为 once：%+v", tool(v, "file_read"))
+	}
+	if f.svc.ReadFiles() != ai.ReadFilesAsk {
+		t.Fatalf("允许本次不应改动 ReadFiles 设置，实际=%s", f.svc.ReadFiles())
+	}
+
+	// 2. 拒绝（reject）
+	sid2 := f.open(local)
+	f.ai.queue(
+		toolReply("", call{id: "c_rej", name: "file_read", args: js(map[string]string{"path": clientLog, "reason": "核对端口"})}),
+		textReply("好的，未读取客户端日志。"),
+	)
+	if err := f.as.Send(local, sid2, "再帮我看看", false); err != nil {
+		t.Fatal(err)
+	}
+	v2 := f.wait(sid2, func(v *View) bool { return v.Waiting })
+	pid2 := tool(v2, "file_read").Proposal.ID
+	if _, err := f.as.DecideFileRead(local, sid2, pid2, "reject"); err != nil {
+		t.Fatal(err)
+	}
+	v2 = f.wait(sid2, func(v *View) bool { return !v.Waiting && len(v.Items) >= 3 })
+	if tool(v2, "file_read").Status != "rejected" {
+		t.Fatalf("拒绝后状态应为 rejected：%+v", tool(v2, "file_read"))
+	}
+
+	// 3. 未处理直接发新消息 -> canceled
+	sid3 := f.open(local)
+	f.ai.queue(
+		toolReply("", call{id: "c_can", name: "file_read", args: js(map[string]string{"path": clientLog, "reason": "查看报错"})}),
+		textReply("好的，先不看日志，说说你改了什么。"),
+	)
+	if err := f.as.Send(local, sid3, "帮我排查", false); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.wait(sid3, func(v *View) bool { return v.Waiting })
+	if err := f.as.Send(local, sid3, "算了先别看日志了", false); err != nil {
+		t.Fatal(err)
+	}
+	v3 := f.wait(sid3, func(v *View) bool { return !v.Waiting && len(v.Items) >= 4 })
+	if tool(v3, "file_read").Status != "canceled" {
+		t.Fatalf("未处理直接发新消息应标为 canceled：%+v", tool(v3, "file_read"))
+	}
+
+	// 4. 点「总是允许读取」-> 改为 ReadFilesAlways，后续外部文件直接 auto 读取
+	sid4 := f.open(local)
+	f.ai.queue(
+		toolReply("", call{id: "c_all", name: "file_read", args: js(map[string]string{"path": clientLog, "reason": "查看报错"})}),
+		textReply("已读取并切为总是允许。"),
+		toolReply("", call{id: "c_auto", name: "file_read", args: js(map[string]string{"path": clientLog, "reason": "再次确认日志"})}),
+		textReply("第二次自动读取完成。"),
+	)
+	if err := f.as.Send(local, sid4, "第一次查日志", false); err != nil {
+		t.Fatal(err)
+	}
+	v4 := f.wait(sid4, func(v *View) bool { return v.Waiting })
+	pid4 := tool(v4, "file_read").Proposal.ID
+	if _, err := f.as.DecideFileRead(local, sid4, pid4, "always"); err != nil {
+		t.Fatal(err)
+	}
+	v4 = f.wait(sid4, func(v *View) bool { return !v.Waiting && len(v.Items) >= 3 })
+	if f.svc.ReadFiles() != ai.ReadFilesAlways {
+		t.Fatalf("点击 always 后应持久化为 ReadFilesAlways，实际=%s", f.svc.ReadFiles())
+	}
+	if tool(v4, "file_read").Status != "always" {
+		t.Fatalf("always 决定后状态应为 always：%+v", tool(v4, "file_read"))
+	}
+
+	if err := f.as.Send(local, sid4, "再读一次", false); err != nil {
+		t.Fatal(err)
+	}
+	v4 = f.wait(sid4, func(v *View) bool { return !v.Waiting && len(v.Items) >= 6 })
+	var autoTool *ToolItem
+	for _, it := range v4.Items {
+		for _, ti := range it.Tools {
+			if ti.ID == "c_auto" {
+				autoTool = ti
+			}
+		}
+	}
+	if autoTool == nil || autoTool.Status != "auto" {
+		t.Fatalf("ReadFilesAlways 下外部文件应自动读取并记为 auto：%+v", autoTool)
+	}
+
+	// 5. ReadFilesNever -> blocked
+	if err := f.svc.SetReadFiles(ai.ReadFilesNever); err != nil {
+		t.Fatal(err)
+	}
+	sid5 := f.open(local)
+	f.ai.queue(
+		toolReply("", call{id: "c_blk", name: "file_read", args: js(map[string]string{"path": clientLog, "reason": "查看日志"})}),
+		textReply("设置里不允许读取外部文件。"),
+	)
+	if err := f.as.Send(local, sid5, "帮我看客户端日志", false); err != nil {
+		t.Fatal(err)
+	}
+	v5 := f.wait(sid5, func(v *View) bool { return !v.Waiting && len(v.Items) >= 3 })
+	if tool(v5, "file_read").Status != "blocked" {
+		t.Fatalf("ReadFilesNever 下外部文件应返回 blocked：%+v", tool(v5, "file_read"))
+	}
+}
+
+func TestFileReadBinaryOversizeAndLogGzTruncation(t *testing.T) {
+	f, baseDir, _, _ := newFileReadFixture(t)
+
+	// 1. 超过 5 MB 拦截
+	bigPath := filepath.Join(baseDir, "big.log")
+	if err := os.WriteFile(bigPath, make([]byte, MaxTextBytes+10), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.as.readAndFormatHostFile(bigPath); err == nil || !strings.Contains(err.Error(), "5 MB") {
+		t.Fatalf("超过 5 MB 应报错，实际 err=%v", err)
+	}
+
+	// 2. 含 NUL 字节的二进制拦截
+	binPath := filepath.Join(baseDir, "raw.txt")
+	if err := os.WriteFile(binPath, []byte("abc\x00def"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.as.readAndFormatHostFile(binPath); err == nil || !strings.Contains(err.Error(), "二进制") {
+		t.Fatalf("含 NUL 字节应判为二进制报错，实际 err=%v", err)
+	}
+
+	// 3. .log.gz 流式解压并保留末尾 2 万字
+	gzPath := filepath.Join(baseDir, "old.log.gz")
+	var gzBuf bytes.Buffer
+	zw := gzip.NewWriter(&gzBuf)
+	_, _ = zw.Write([]byte("HEAD_MARKER\n" + strings.Repeat("a", MaxFileRunes+500) + "\nTAIL_MARKER " + lanIP))
+	_ = zw.Close()
+	if err := os.WriteFile(gzPath, gzBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.as.readAndFormatHostFile(gzPath)
+	if err != nil {
+		t.Fatalf("读取 .log.gz 失败：%v", err)
+	}
+	if strings.Contains(got, "HEAD_MARKER") || !strings.Contains(got, "TAIL_MARKER "+phIP) || strings.Contains(got, lanIP) || !strings.Contains(got, "已取末尾") {
+		t.Fatalf(".log.gz 超长时应保留末尾并脱敏：%s", got[:min(300, len(got))])
+	}
+
+	// 4. .json 超长保留开头 2 万字
+	jsonPath := filepath.Join(baseDir, "big.json")
+	if err := os.WriteFile(jsonPath, []byte("JSON_HEAD_MARKER\n"+strings.Repeat("b", MaxFileRunes+500)+"\nJSON_TAIL_MARKER"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gotJSON, err := f.as.readAndFormatHostFile(jsonPath)
+	if err != nil {
+		t.Fatalf("读取 .json 失败：%v", err)
+	}
+	if !strings.Contains(gotJSON, "JSON_HEAD_MARKER") || strings.Contains(gotJSON, "JSON_TAIL_MARKER") || !strings.Contains(gotJSON, "已取开头") {
+		t.Fatalf(".json 超长时应保留开头")
+	}
+}
+
+func TestFileReadSymlinkEscapeBlocked(t *testing.T) {
+	f, baseDir, homeDir, _ := newFileReadFixture(t)
+
+	outside := filepath.Join(homeDir, "outside.log")
+	if err := os.WriteFile(outside, []byte("outside content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sshDir := filepath.Join(homeDir, ".ssh")
+	if err := os.MkdirAll(sshDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sshCfg := filepath.Join(sshDir, "config")
+	if err := os.WriteFile(sshCfg, []byte("Host secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	linkOut := filepath.Join(baseDir, "link-out.log")
+	linkSecret := filepath.Join(baseDir, "link-ssh.log")
+	if err := os.Symlink(outside, linkOut); err != nil {
+		t.Skipf("当前环境无法创建符号链接：%v", err)
+	}
+	if err := os.Symlink(sshCfg, linkSecret); err != nil {
+		t.Skipf("当前环境无法创建符号链接：%v", err)
+	}
+
+	// ask 档下：指向目录外的符号链接不得被当作 MineDeck 内部自动读，应弹卡片
+	sid := f.open(local)
+	f.ai.queue(
+		toolReply("",
+			call{id: "c_link_out", name: "file_read", args: js(map[string]string{"path": linkOut, "reason": "读链接"})},
+			call{id: "c_link_sec", name: "file_read", args: js(map[string]string{"path": linkSecret, "reason": "读密钥链接"})},
+		),
+	)
+	if err := f.as.Send(local, sid, "读这两个链接", false); err != nil {
+		t.Fatal(err)
+	}
+	v := f.wait(sid, func(v *View) bool { return v.Waiting })
+
+	var tOut, tSec *ToolItem
+	for _, it := range v.Items {
+		for _, ti := range it.Tools {
+			if ti.ID == "c_link_out" {
+				tOut = ti
+			}
+			if ti.ID == "c_link_sec" {
+				tSec = ti
+			}
+		}
+	}
+	if tOut == nil || tOut.Status != "pending" {
+		t.Fatalf("指向外部文件的符号链接必须按外部文件询问，实际：%+v", tOut)
+	}
+	if tSec == nil || tSec.Status != "secret" {
+		t.Fatalf("指向 .ssh/config 的符号链接必须拦为 secret，实际：%+v", tSec)
+	}
+
+	// 测试数据里确实用了合法 JSON
+	if !json.Valid([]byte(`{"ok":true}`)) {
+		t.Fatal("unreachable")
+	}
+}

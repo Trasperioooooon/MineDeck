@@ -3,7 +3,7 @@
 //
 // 一轮对话：用户的话 → AI 回复（流式）→ AI 调用工具：读操作自动执行，写操作和危险操作在操作层生成提案、
 // 等人在确认卡片上确认（确认、拒绝、过期、作废都由操作层通知回来）→ 全部处理完一起交回给 AI → 直到 AI 不再调用工具。
-// 一轮最多 8 次工具调用；单个工具结果超过 16 KB 截断。会话在后台跑，界面经事件订阅收流式输出，关掉面板不影响。
+// 一轮最多 8 次工具调用；单个工具结果超过 64 KB 截断。会话在后台跑，界面经事件订阅收流式输出，关掉面板不影响。
 //
 // 用 ai 接入层的顺序（见 docs/日志/2026-10-28-工作分支pensive-pascal-阶段一到四.md「第二阶段」）：Begin → Client → NewConversation → Chat → Record → AddResult / AddToolResults，
 // 出错、拒答、空回复、用户停止时 UndoUser；会话用 Save / LoadConversation 存盘读回。
@@ -138,29 +138,48 @@ type ToolItem struct {
 	Proposal *ProposalView   `json:"proposal,omitempty"`
 }
 
-// ProposalView 确认卡片上要显示的提案。
+// ProposalView 确认卡片上要显示的提案（含 B6-04 读取本机文件确认卡片）。
 type ProposalView struct {
 	ID      string       `json:"id"`
+	Kind    string       `json:"kind,omitempty"` // "read" 表示读取本机文件；空为普通操作提案
 	Op      string       `json:"op"`
 	Title   string       `json:"title"`
 	Level   string       `json:"level"`
-	Args    ops.Args     `json:"args"`
-	Plan    *ops.Plan    `json:"plan"`
+	Args    ops.Args     `json:"args,omitempty"`
+	Plan    *ops.Plan    `json:"plan,omitempty"`
 	Consent *ops.Consent `json:"consent,omitempty"`
 	Expires time.Time    `json:"expires"`
-	Outcome string       `json:"outcome,omitempty"` // 处理结果，同 ops.Outcome，另有 canceled（没处理就发了新消息）
+	Path    string       `json:"path,omitempty"`    // file.read：真实规范路径（仅本机可见）
+	Label   string       `json:"label,omitempty"`   // file.read：简短展示名
+	Size    int64        `json:"size,omitempty"`    // file.read：文件大小（字节）
+	Why     string       `json:"why,omitempty"`     // file.read：读取原因
+	Outcome string       `json:"outcome,omitempty"` // 处理结果，同 ops.Outcome，另有 canceled（没处理就发了新消息）及 read 结局
 	Reason  string       `json:"reason,omitempty"`  // 拒绝的理由
 	By      string       `json:"by,omitempty"`      // 处理的人
 	Error   string       `json:"error,omitempty"`
 }
 
-// Wait 等确认卡片时存下的这一轮：工具调用、已有的结果、提案对照。
+// PendingRead 等用户确认的本机文件读取请求（B6-04，不过期）。
+type PendingRead struct {
+	ID       string `json:"id"`
+	CallID   string `json:"callId"`
+	Path     string `json:"path"`
+	RealPath string `json:"realPath"`
+	Label    string `json:"label"`
+	Size     int64  `json:"size"`
+	Why      string `json:"why"`
+
+	deciding bool
+}
+
+// Wait 等确认卡片时存下的这一轮：工具调用、已有的结果、提案与文件读取对照。
 type Wait struct {
 	Item          string                   `json:"item"`
 	Calls         []ai.ToolCall            `json:"calls"`
 	Results       map[string]ai.ToolResult `json:"results"`
-	Props         map[string]string        `json:"props"` // 提案编号 → 工具调用编号
-	Tools         int                      `json:"tools"` // 这一轮已经用了几次工具
+	Props         map[string]string        `json:"props"`           // 提案编号 → 工具调用编号
+	Reads         map[string]*PendingRead  `json:"reads,omitempty"` // 文件读取编号 → 待确认读取
+	Tools         int                      `json:"tools"`           // 这一轮已经用了几次工具
 	Rounds        int                      `json:"rounds"`
 	ResponseBytes int64                    `json:"responseBytes,omitempty"` // 同一轮跨确认卡片的回复额度
 }
@@ -366,7 +385,7 @@ func (s *Service) Create(who ops.Caller, inst string) (*View, error) {
 	}
 	tl, names := tools(s.reg, sess.caller())
 	sess.Tools = names
-	conv, err := cl.NewConversation(sessionPrompt(inst), tl)
+	conv, err := cl.NewConversation(sessionPrompt(inst, who.Local), tl)
 	if err != nil {
 		return nil, ops.Wrap(500, err)
 	}
@@ -688,7 +707,10 @@ func loadSession(path string) (*Session, error) {
 	if sess.Items == nil {
 		sess.Items = []*Item{}
 	}
-	if w := sess.Wait; w != nil { // 程序重启过：提案都不在了
+	if w := sess.Wait; w != nil { // 程序重启过：操作层提案都不在了；file.read 卡片不过期、随会话保留
+		if w.Results == nil {
+			w.Results = map[string]ai.ToolResult{}
+		}
 		for pid, callID := range w.Props {
 			if _, ok := w.Results[callID]; !ok {
 				w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(string(ops.OutExpired), "", "")}

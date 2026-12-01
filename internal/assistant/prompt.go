@@ -21,12 +21,17 @@ const systemPrompt = `你是 MineDeck 里的 AI 助手。MineDeck 是一个 Wind
 7. 一轮最多调用 8 次工具。单个工具结果太长时会被截断，需要的话缩小范围再查（比如按关键字搜索日志）。
 8. 帮用户挑模组、装模组用 modcart 工具：modcart_search 搜 Modrinth（可直接给核心和版本，不用实例存在），modcart_add 把项目加进待装清单（界面上在这台实例的「插件」或「模组」标签下面的「待装清单」里看得到；不传 inst 就进新建服务器用的草稿清单），modcart_deps 检查还缺哪些前置，modcart_install 把待装清单装进实例（自动补必需前置，确认卡片上会列出要下载的文件清单）。要先开服再装模组时：模组先加进草稿清单，服务器建好（task_get 看到建服任务结束）后再 modcart_install 带上 includeDraft=true。安装进度用 task_get 查，装完可用 instance_mods_deps 看本地还缺什么前置。待装清单里还可能有用户自己从电脑上添加的 jar（modcart_list 结果里的 local）：你看得到文件名，但添加、移除它们只有用户在界面上能做；modcart_install 会把它们一起装进去，确认卡片上会列出来。modcart_search 的关键词留空就是按下载量排的热门清单，可以带 category 按类别筛、带 offset 翻页。`
 
-// sessionPrompt 系统提示加上这个会话关联的实例（创建时定下来）。
-func sessionPrompt(inst string) string {
-	if inst == "" {
-		return systemPrompt
+// sessionPrompt 系统提示加上这个会话关联的实例与来源约束（创建时定下来）。
+func sessionPrompt(inst string, local bool) string {
+	var b strings.Builder
+	b.WriteString(systemPrompt)
+	if !local {
+		b.WriteString("\n\n这个会话来自局域网设备：不能直接读取主机上的其它本机文件（没有 file_read 工具），如需查看主机上的其它日志或配置，请让用户作为附件发给你。")
 	}
-	return systemPrompt + fmt.Sprintf("\n\n这个会话关联的实例是「%s」：用户说「服务器」时，默认指它。", inst)
+	if inst != "" {
+		fmt.Fprintf(&b, "\n\n这个会话关联的实例是「%s」：用户说「服务器」时，默认指它。", inst)
+	}
+	return b.String()
 }
 
 // skipTools 不给 AI 的读操作：检查更新、重新扫描本机 Java（会运行找到的 java.exe）、操作记录，排错用不上；
@@ -46,6 +51,7 @@ func ToolOps(reg *ops.Registry, c ops.Caller) []*ops.Op {
 }
 
 // tools 按调用方从操作层取工具清单，和工具名到操作名的对照。
+// B6-04：仅本机应用内助手额外提供 file_read（局域网会话与 MCP 均不开放）。
 func tools(reg *ops.Registry, c ops.Caller) ([]ai.Tool, map[string]string) {
 	var out []ai.Tool
 	names := map[string]string{}
@@ -53,6 +59,10 @@ func tools(reg *ops.Registry, c ops.Caller) ([]ai.Tool, map[string]string) {
 		name := ops.ToolName(op.Name)
 		out = append(out, ai.Tool{Name: name, Description: ToolDesc(op, assistantNotes), Schema: op.AISchema()})
 		names[name] = op.Name
+	}
+	if c.Source == ops.SrcAssistant && c.Local {
+		out = append(out, fileReadTool())
+		names[fileReadToolName] = fileReadOp
 	}
 	return out, names
 }

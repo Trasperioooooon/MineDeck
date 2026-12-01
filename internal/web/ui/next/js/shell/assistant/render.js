@@ -1,6 +1,7 @@
 // AI 助手消息项、确认卡片（对话内与外部 MCP 共用）、发送内容弹窗与分析预览弹窗的渲染模块。
 
 import { esc, h } from "../../core/dom.js";
+import { curve, ms, reduced } from "../../core/motion.js";
 import { openModal } from "../../kit/confirm.js";
 import { copyText, createCopyButton } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
@@ -496,8 +497,196 @@ function renderToolRow(t, itemId, { onSent }) {
   return row;
 }
 
+const READ_TIP = "MineDeck 文件夹以外的文件，需经你允许后才会读取；MineDeck 文件夹里的服务器日志与配置无需询问。读取的内容发送前同样会替换 Windows 用户名、局域网 IP、API Key 与令牌。存放密钥与密码的文件始终不读取。";
+const ALWAYS_TIP = "以后 AI 读取本机文件不再询问（存放密钥与密码的文件除外），可在「设置 → AI」改回";
+const SECRET_TIP = "存放密钥与密码的文件始终不读取，不受「总是允许」影响";
+
+const READ_ROW = {
+  once: ["check", "已允许读取", "仅本次"],
+  always: ["check", "已允许读取", "已设为总是允许"],
+  auto: ["check", "已读取", "已完成"],
+  rejected: ["x", "已拒绝读取", ""],
+  blocked: ["lock", "未读取", "设置为不允许"],
+  canceled: ["x", "未读取", "因发送新消息已作废"],
+  secret: ["lock", "未读取", "始终不读取"],
+  error: ["warn", "读取失败", ""],
+};
+
+function baseNameOf(p) {
+  return String(p || "").split(/[\\/]/).pop() || String(p || "");
+}
+
+function appendPathWithWbr(el, rawPath) {
+  const parts = String(rawPath || "").split("\\");
+  parts.forEach((seg, idx) => {
+    if (idx > 0) {
+      el.appendChild(document.createTextNode("\\"));
+      el.appendChild(document.createElement("wbr"));
+    }
+    el.appendChild(document.createTextNode(seg));
+  });
+}
+
+function renderReadCard(t, { onDecideRead }) {
+  const p = t.proposal || {};
+  const name = baseNameOf(p.path);
+  const card = h("div", { class: "as-cd as-rd is-pending", "data-pid": p.id });
+
+  card.appendChild(h("div", { class: "as-cdh" },
+    h("span", { class: "as-cdi", html: icon("doc") }),
+    h("span", { class: "as-cdt", text: p.title || "读取本机文件", "data-tip": READ_TIP }),
+    h("span", { class: "as-tag is-neu", text: "只读" }),
+  ));
+
+  const pathEl = h("div", { class: "as-rdf" });
+  appendPathWithWbr(pathEl, p.path || "");
+  const pathBox = h("div", { class: "as-rdp" }, pathEl);
+  if (p.size > 0) {
+    pathBox.appendChild(h("div", { class: "as-rdm", text: fmtSize(p.size) }));
+  }
+  card.appendChild(pathBox);
+
+  if (p.why) {
+    card.appendChild(h("div", { class: "as-cds" },
+      h("span", { class: "as-why", text: "原因" }),
+      document.createTextNode(p.why),
+    ));
+  }
+
+  let busy = false;
+  const noBtn = h("button", {
+    type: "button",
+    class: "k-btn k-btn-ghost",
+    "data-act": "rdno",
+    "aria-label": `拒绝读取 ${name}`,
+    text: "拒绝",
+  });
+  const allBtn = h("button", {
+    type: "button",
+    class: "k-btn",
+    "data-act": "rdall",
+    "data-tip": ALWAYS_TIP,
+    text: "总是允许读取",
+  });
+  const okBtn = h("button", {
+    type: "button",
+    class: "k-btn k-btn-pri",
+    "data-act": "rdok",
+    "aria-label": `允许本次读取 ${name}`,
+    text: "允许本次",
+  });
+
+  const setBusy = on => {
+    busy = on;
+    noBtn.disabled = on;
+    allBtn.disabled = on;
+    okBtn.disabled = on;
+  };
+
+  const runDecision = async decision => {
+    if (busy || typeof onDecideRead !== "function") return;
+    setBusy(true);
+    try {
+      await onDecideRead(p.id, decision);
+    } finally {
+      if (card.isConnected) setBusy(false);
+    }
+  };
+
+  noBtn.addEventListener("click", () => runDecision("reject"));
+  allBtn.addEventListener("click", () => runDecision("always"));
+  okBtn.addEventListener("click", () => runDecision("once"));
+
+  card.appendChild(h("div", { class: "as-cf" }, h("div", { class: "as-acts as-rf" }, noBtn, allBtn, okBtn)));
+  return card;
+}
+
+function renderReadRow(t, itemId, { onSent }) {
+  const p = t.proposal || {};
+  const [icName, lead, st] = READ_ROW[t.status] || READ_ROW.canceled;
+  const ok = t.status === "once" || t.status === "always" || t.status === "auto";
+  const tipParts = [p.path || ""];
+  if (t.status === "auto") tipParts.push("已在「设置 → AI」中设为总是允许读取本机其他文件");
+  else if (t.status === "secret") tipParts.push(SECRET_TIP);
+  const tip = tipParts.filter(Boolean).join("\n");
+
+  const row = h("div", {
+    class: `as-tr ${ok ? "done" : t.status}`,
+    "data-pid": p.id,
+    "data-t": t.id,
+  });
+
+  const head = h("button", {
+    type: "button",
+    class: "as-trh",
+    "aria-expanded": "false",
+    "data-tip": tip || undefined,
+    onclick: () => {
+      const open = row.classList.toggle("is-open");
+      head.setAttribute("aria-expanded", String(open));
+    },
+  },
+    h("span", { html: icon(icName) }).firstElementChild,
+    h("span", { class: "as-trn", text: `${lead} ${p.label || baseNameOf(p.path)}` }),
+    h("span", { class: "as-trs", text: st }),
+    h("span", { html: icon("chevronRight", "as-chev") }).firstElementChild,
+  );
+  row.appendChild(head);
+
+  if (t.status === "blocked") {
+    row.appendChild(h("div", { class: "as-rdn" },
+      h("a", { class: "as-lk", href: "#/settings/ai", text: "可在「设置 → AI」更改" }),
+    ));
+  }
+
+  const body = h("div", { class: "as-trb" }, renderKv(t.args));
+  if (t.status === "error" && t.error) {
+    body.appendChild(h("div", { class: "as-terr", text: t.error }));
+  }
+  if (ok) {
+    body.appendChild(h("button", {
+      type: "button",
+      class: "k-btn k-btn-sm",
+      onclick: () => onSent(itemId, t.id),
+    }, h("span", { class: "k-btn-lbl", html: icon("doc") }, "查看返回给 AI 的内容")));
+  }
+  row.appendChild(body);
+  return row;
+}
+
+function collapseReadCard(oldNode, nextNode) {
+  if (reduced() || !oldNode.classList.contains("as-cd")) {
+    oldNode.replaceWith(nextNode);
+    return;
+  }
+  const h0 = oldNode.offsetHeight;
+  const bg = getComputedStyle(oldNode).backgroundColor;
+  oldNode.replaceWith(nextNode);
+  const h1 = nextNode.offsetHeight;
+  if (!h0 || !h1) return;
+  nextNode.style.overflow = "hidden";
+  const anim = nextNode.animate(
+    [
+      { height: `${h0}px`, backgroundColor: bg },
+      { height: `${h1}px`, backgroundColor: "transparent" },
+    ],
+    { duration: ms("--dur-in", 220), easing: curve("--ease-slide") },
+  );
+  anim.onfinish = anim.oncancel = () => { nextNode.style.overflow = ""; };
+}
+
+function renderToolNode(t, itemId, { onSent, onConfirm, onReject, onDecideRead }) {
+  if (t.proposal && t.proposal.kind === "read") {
+    return t.status === "pending"
+      ? renderReadCard(t, { onDecideRead })
+      : renderReadRow(t, itemId, { onSent });
+  }
+  if (t.proposal) return renderProposalCard(t.proposal, t.status, { onConfirm, onReject });
+  return renderToolRow(t, itemId, { onSent });
+}
+
 /** 增量同步一条助手回复（思考、正文、工具调用/确认卡片、状态行、用量）。 */
-export function syncAsstItem(el, it, { session, onSent, onConfirm, onReject }) {
+export function syncAsstItem(el, it, { session, onSent, onConfirm, onReject, onDecideRead }) {
   const isLast = !!(session && session.items[session.items.length - 1] === it);
   const busy = !!(session && session.busy);
 
@@ -556,21 +745,21 @@ export function syncAsstItem(el, it, { session, onSent, onConfirm, onReject }) {
       let node = tls.querySelector(`:scope > ${sel}`);
       const sig = toolSig(t);
       if (!node) {
-        node = t.proposal
-          ? renderProposalCard(t.proposal, t.status, { onConfirm, onReject })
-          : renderToolRow(t, it.id, { onSent });
+        node = renderToolNode(t, it.id, { onSent, onConfirm, onReject, onDecideRead });
         node._sig = sig;
         tls.appendChild(node);
       } else if (node._sig !== sig) {
-        const nextNode = t.proposal
-          ? renderProposalCard(t.proposal, t.status, { onConfirm, onReject })
-          : renderToolRow(t, it.id, { onSent });
-        if (!t.proposal && node.classList.contains("is-open")) {
+        const nextNode = renderToolNode(t, it.id, { onSent, onConfirm, onReject, onDecideRead });
+        if ((!t.proposal || t.proposal.kind === "read") && node.classList.contains("is-open")) {
           nextNode.classList.add("is-open");
           nextNode.querySelector(".as-trh")?.setAttribute("aria-expanded", "true");
         }
         nextNode._sig = sig;
-        node.replaceWith(nextNode);
+        if (t.proposal && t.proposal.kind === "read" && node.classList.contains("as-cd")) {
+          collapseReadCard(node, nextNode);
+        } else {
+          node.replaceWith(nextNode);
+        }
       }
     }
   } else if (tls) {

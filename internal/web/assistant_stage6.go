@@ -29,6 +29,20 @@ func (s *Server) handleAssistantRename(w http.ResponseWriter, r *http.Request) {
 	reply(w, v, err)
 }
 
+// handleAssistantFileRead 处理 B6-04 读取本机文件确认卡片的决定（POST /api/assistant/sessions/{id}/fileread，仅本机）。
+func (s *Server) handleAssistantFileRead(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		ID       string `json:"id"`
+		Decision string `json:"decision"`
+	}
+	if err := body(r, &b); err != nil {
+		reply(w, nil, err)
+		return
+	}
+	v, err := s.asst.DecideFileRead(callerOf(r), r.PathValue("id"), b.ID, b.Decision)
+	reply(w, v, err)
+}
+
 // handleAssistantSendMultipart 接收带附件的 multipart 消息提交（B6-01）。
 // 字段：text、attach（"1" / "true"）、thumbs（可选 JSON map[string]string，键为下标或字段名）、file_0..file_5 或 files。
 func (s *Server) handleAssistantSendMultipart(w http.ResponseWriter, r *http.Request) {

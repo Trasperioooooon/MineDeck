@@ -3,11 +3,12 @@
 
 import { h } from "../../core/dom.js";
 import * as router from "../../core/router.js";
-import { emptyState } from "../../kit/states.js";
 import { icon } from "../../lib/icons.js";
+import { styles as modCartStyles } from "../../parts/mod-cart.js";
+import { mountMrpack } from "./mrpack.js";
 import { mountSkin } from "./skin.js";
 
-export const styles = ["pages/toolbox.css"];
+export const styles = ["pages/toolbox.css", ...modCartStyles];
 
 const TOOLS = [
   {
@@ -45,26 +46,6 @@ function renderHome(host) {
     h("h1", { class: "tb-q", text: "工具箱" }),
     h("div", { class: "tb-cards", role: "list" }, ...cards),
   ));
-}
-
-function renderMrpackPlaceholder(host) {
-  const backBtn = h("button", {
-    type: "button",
-    class: "wbtn wbtn-back",
-    onclick: () => router.go("/toolbox"),
-  }, h("span", { class: "wbtn-lbl", html: icon("chevronRight") }, "上一步"));
-
-  host.replaceChildren(
-    h("div", { class: "tb-page is-placeholder" },
-      emptyState({
-        icon: "package",
-        title: "导出 Modrinth 整合包",
-        subtitle: "正在接入模组待装清单部件，请稍后再试",
-        action: { label: "返回工具箱", onClick: () => router.go("/toolbox") },
-      }),
-    ),
-    h("div", { class: "tb-nav" }, h("div", { class: "tb-nav-in" }, backBtn)),
-  );
 }
 
 export function mount(ctx) {
@@ -105,7 +86,8 @@ export function mount(ctx) {
       return;
     }
     if (t === "mrpack") {
-      renderMrpackPlaceholder(ctx.el);
+      subLife = ctx.child(ctx.el);
+      subCleanup = mountMrpack(subLife);
     }
   }
 

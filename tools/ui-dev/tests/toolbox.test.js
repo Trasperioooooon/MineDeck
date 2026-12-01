@@ -1,4 +1,4 @@
-// 新界面工具箱首页与离线皮肤包生成测试（阶段 6 第一批：#/toolbox、#/toolbox/skin、#/toolbox/mrpack 占位及旧地址兼容）。
+// 新界面工具箱测试（阶段 6：#/toolbox、#/toolbox/skin、#/toolbox/mrpack 及旧地址兼容）。
 "use strict";
 const zlib = require("node:zlib");
 
@@ -54,17 +54,18 @@ const PNG_64X32 = makePNG(64, 32);
 const PNG_128X128 = makePNG(128, 128);
 
 module.exports = {
-  "工具箱入口双卡、旧地址别名、整合包占位与点胶囊回入口": async t => {
+  "工具箱入口双卡、旧地址别名与点胶囊回入口": async t => {
     const page = await t.open("#/toolbox");
     await t.until(() => page.locator(".tb-card").count().then(n => n === 2), "工具箱首页应渲染 2 张工具卡");
     t.eq(await page.locator(".tb-nav").count(), 0, "入口页不应出现上一步/下一步浮钮");
     t.ok(await page.locator('#dock [data-dock="toolbox"].on').isVisible(), "底部胶囊工具箱项应高亮");
 
-    // 1. 整合包旧地址别名 #/toolbox/mrpack-export -> #/toolbox/mrpack 占位页
+    // 1. 整合包旧地址别名 #/toolbox/mrpack-export -> #/toolbox/mrpack 第 1 步
     await page.evaluate(() => { location.hash = "#/toolbox/mrpack-export"; });
     await t.until(async () => (await page.evaluate(() => location.hash)) === "#/toolbox/mrpack", "旧整合包地址应跳转到 #/toolbox/mrpack");
-    await t.until(() => page.locator('.k-state:has-text("导出 Modrinth 整合包")').isVisible(), "应显示第二批占位说明");
-    await page.click('.tb-nav .wbtn-back');
+    await t.until(() => page.locator(".tb-mp1").isVisible(), "应渲染整合包第 1 步配置面板");
+    t.eq((await page.locator("h1.tb-q").textContent() || "").trim(), "配置整合包信息", "第 1 步标题应为配置整合包信息");
+    await page.click(".tb-nav .wbtn-back");
     await t.until(() => page.locator(".tb-card").count().then(n => n === 2), "点上一步应返回工具箱入口");
 
     // 2. 皮肤包旧地址别名 #/toolbox/skin-pack -> #/toolbox/skin，保留底部胶囊
@@ -187,5 +188,140 @@ module.exports = {
     await t.state({ local: false });
     const page2 = await t.open("#/toolbox/skin");
     await t.until(() => page2.locator(".tb-pathf.is-off").isVisible(), "远程访问时本机文件夹框应置灰（is-off）");
+  },
+
+  "导出整合包（自选模组 3 步）：草稿差量自动保存、模组与本地 jar 挑选、预览生成与下载": async t => {
+    const page = await t.open("#/toolbox/mrpack");
+    await t.until(() => page.locator(".tb-mp1").isVisible(), "应渲染第 1 步面板");
+    const overflow = await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight);
+    t.ok(!overflow, "1280×800 下导出整合包第 1 步不应出现页面竖向滚动条");
+
+    // 1. 修改名称、版本预设与加载器 -> 触发带 X-Draft-Client / X-Draft-Seq 的差量自动保存
+    await page.fill("#mp-name", "周末联机整合包");
+    await page.click('.tb-chip[data-mc="1.21.4"]');
+    await page.click('.k-seg-opt[data-value="neoforge"]');
+    await t.until(() => t.mock.state.toolbox.draft.name === "周末联机整合包"
+      && t.mock.state.toolbox.draft.core === "neoforge"
+      && t.mock.state.toolbox.draft.mc === "1.21.4", "草稿修改应自动持久化到仿真后端");
+    t.eq(Object.keys(t.mock.state.toolbox.draftSeq).length, 1, "草稿自动保存应携带 X-Draft-Client 与递增 X-Draft-Seq");
+
+    // 非法游戏版本拦停下一步
+    await page.fill("#mp-mc", "bad-ver");
+    await t.until(() => page.locator("#mp-mcnote.is-bad").isVisible(), "非法游戏版本应标红提示");
+    t.eq(await page.locator(".tb-nav .wbtn-next").getAttribute("aria-disabled"), "true", "版本非法时下一步应被 hold");
+    await page.click('.tb-chip[data-mc="1.21.4"]');
+    await t.until(async () => (await page.locator(".tb-nav .wbtn-next").getAttribute("aria-disabled")) === null, "恢复合法版本后下一步应解锁");
+
+    // 2. 进入第 2 步：复用 parts/mod-cart.js（mode: "toolbox"）
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-addon").isVisible(), "应进入第 2 步选择整合包模组");
+    t.eq((await page.locator("h1.tb-q").textContent() || "").trim(), "选择整合包模组", "第 2 步标题应为选择整合包模组");
+
+    // 工具箱模式下应列出仅客户端模组 Sodium 并标「仅客户端」
+    await t.until(() => page.locator('.mc-card[data-pid="sodium"]').isVisible(), "应加载仅客户端模组 Sodium");
+    t.ok((await page.locator('.mc-card[data-pid="sodium"] .mc-meta').textContent() || "").includes("仅客户端"), "Sodium 应标「仅客户端」");
+
+    // 清单为空时下一步被 hold，点击后显示提示
+    t.eq(await page.locator(".tb-nav .wbtn-next").getAttribute("aria-disabled"), "true", "清单为空时下一步应被 hold");
+    await page.locator(".tb-nav .wbtn-next").click({ force: true });
+    await t.until(async () => (await page.locator("#mp-cmsg").textContent() || "").includes("请至少选择一个模组"), "点 hold 下一步应提示请至少选择一个模组");
+
+    // 选 JEI（带自动前置 architectury）并测试「自动添加必装前置」开关
+    await page.click('.mc-card[data-pid="jei"]');
+    await t.until(() => page.locator('.mc-crow[data-rk="mr:jei"]').isVisible(), "JEI 应加入待装清单");
+    await t.until(() => page.locator('.mc-crow[data-rk="dep:architectury"]').isVisible(), "JEI 的必装前置 Architectury 应自动列出");
+    await page.click(".tb-cdeps .k-sw");
+    await t.until(() => page.locator(".tb-addon.is-no-deps").isVisible(), "关闭自动添加必装前置后应加上 is-no-deps");
+    t.ok(await page.locator('.mc-crow[data-rk="dep:architectury"]').isHidden(), "关闭开关后自动前置行应隐藏");
+    await page.click(".tb-cdeps .k-sw");
+    await t.until(() => page.locator('.mc-crow[data-rk="dep:architectury"]').isVisible(), "重新开启后前置行应恢复可见");
+
+    // 上传本地 .jar 到 overrides/mods
+    await page.locator('.mc-cart input[type="file"]').setInputFiles({
+      name: "custom-addon.jar",
+      mimeType: "application/java-archive",
+      buffer: Buffer.from("PK\x03\x04mock-jar-bytes"),
+    });
+    await t.until(() => page.locator('.mc-crow:has-text("custom-addon.jar")').isVisible(), "本地 jar 应加入待装清单");
+    await t.until(async () => (await page.locator(".tb-nav .wbtn-next").getAttribute("aria-disabled")) === null, "加入模组后下一步应解锁");
+
+    // 3. 进入第 3 步：确认导出清单、自动预演、生成整合包、SHA-1 与下载
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-mp3").isVisible(), "应进入第 3 步确认导出清单");
+    t.eq((await page.locator("h1.tb-q").textContent() || "").trim(), "确认导出清单", "第 3 步标题应为确认导出清单");
+    await t.until(() => page.locator('#mp-flist .tb-frow:not(.is-skel):has-text("JEI")').isVisible(), "在线下载栏应列出 JEI");
+    t.ok(await page.locator('#mp-flist .tb-env.is-co:has-text("仅客户端")').isVisible(), "JEI 应高亮标注「仅客户端」");
+    await t.until(() => page.locator('#mp-olist .tb-frow:not(.is-skel):has-text("custom-addon.jar")').isVisible(), "overrides 栏应列出本地 custom-addon.jar");
+
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-res").isVisible(), "生成成功后底条应展示结果与 SHA-1");
+    const sha = (await page.locator(".tb-res-hv").textContent() || "").trim();
+    t.eq(sha.length, 40, ".mrpack SHA-1 应为 40 位十六进制");
+    t.ok((await page.locator(".tb-nav .wbtn-next").textContent() || "").includes("下载整合包"), "主按钮应切换为下载整合包");
+
+    const dlIds = Object.keys(t.mock.state.toolbox.downloads || {});
+    t.eq(dlIds.length, 1, "仿真后端应生成 1 份可下载的 .mrpack");
+    const dlRes = await fetch(t.url(`/api/toolbox/mrpack/download/${dlIds[0]}?token=mock`));
+    t.eq(dlRes.status, 200, "下载接口应返回 200");
+    const dlBuf = Buffer.from(await dlRes.arrayBuffer());
+    t.eq(dlBuf.subarray(0, 2).toString("ascii"), "PK", "下载的 .mrpack 应为有效 zip 头");
+  },
+
+  "导出整合包（已有服务器 2 步、混合端提示、草稿读取失败重试与边界态）": async t => {
+    await t.state({});
+    // 往仿真后端追加一台 Mohist 混合端与一台 other 核心（验证 other 被过滤，Mohist 提示按 Forge 导出）
+    t.mock.state.instances.push(
+      { name: "混合服测试", core: "mohist", kind: "hybrid", mc: "1.20.1", build: "792", javaMajor: 17, xmxMb: 4096, xmsMb: 0, port: 25568, status: "stopped", motd: "", dir: "D:\\MineDeck\\servers\\mohist-test", createdAt: "2026-11-01T10:00:00+08:00", consoleEncoding: "auto", onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: [] },
+      { name: "其他核心服", core: "other", kind: "game", mc: "1.20.1", build: "", javaMajor: 17, xmxMb: 2048, xmsMb: 0, port: 25569, status: "stopped", motd: "", dir: "D:\\MineDeck\\servers\\other-test", createdAt: "2026-11-01T10:00:00+08:00", consoleEncoding: "auto", onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: [] },
+    );
+
+    const page = await t.open("#/toolbox/mrpack");
+    await t.until(() => page.locator(".tb-mp1").isVisible(), "应渲染第 1 步面板");
+
+    // 切换到「从已有服务器导出」（2 步流程）
+    await page.click('.k-seg-opt[data-value="instance"]');
+    await t.until(() => page.locator('#mp-srv .tb-srow-srv[data-srv="机械动力整合包"]').isVisible(), "应列出模组服「机械动力整合包」");
+    t.eq(await page.locator('#mp-srv .tb-srow-srv[data-srv="其他核心服"]').count(), 0, "other 核心不得出现在可导出模组服列表中");
+    t.eq(await page.locator("#mp-name").inputValue(), "机械动力整合包", "未手改名称时应自动随选中服务器同步");
+
+    // 选中 Mohist 混合服 -> 显示「按 Forge 导出，不含插件」
+    await page.click('#mp-srv .tb-srow-srv[data-srv="混合服测试"]');
+    await t.until(async () => (await page.locator("#mp-cnote").textContent() || "").includes("按 Forge 导出，不含插件"), "Mohist 混合端应提示按 Forge 导出、不含插件");
+
+    // 切回「机械动力整合包」并打开「一并打包 config/」
+    await page.click('#mp-srv .tb-srow-srv[data-srv="机械动力整合包"]');
+    await page.click("#mp-det .k-sw");
+
+    // 点下一步 -> 直接进入确认导出清单（2 步跳过选模组）
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-mp3").isVisible(), "实例模式点下一步应直接进入确认导出清单");
+    await t.until(() => page.locator('#mp-olist .tb-frow:not(.is-skel):has-text("create-common.toml")').isVisible(), "开启打包 config/ 后 overrides 应列出 create-common.toml");
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-res").isVisible(), "实例模式应正常生成 .mrpack 结果条");
+
+    // 远程访问（local: false）：保存至本机文件夹框应置灰
+    await t.state({ local: false });
+    const pageRemote = await t.open("#/toolbox/mrpack");
+    await t.until(() => pageRemote.locator(".tb-mp1").isVisible(), "远程访问打开第 1 步");
+    await pageRemote.click('.k-seg-opt[data-value="instance"]');
+    await pageRemote.click(".tb-nav .wbtn-next");
+    await t.until(() => pageRemote.locator(".tb-mp3 .tb-pathf.is-off").isVisible(), "远程访问时整合包本机保存目录框应置灰");
+
+    // 草稿读不出（GET /draft 返回 500）-> 显示提醒条且可点击重新读取恢复
+    t.allowErrors = true;
+    await t.state({ local: true, stage6: { draftFail: "草稿文件被占用" }, toolbox: { draft: { name: "恢复的草稿包", versionId: "2.1.0" } } });
+    const pageErr = await t.open("#/toolbox/mrpack");
+    await t.until(() => pageErr.locator(".tb-dnote").isVisible(), "草稿读取失败应显示不可自动保存提醒条");
+    await t.state({ stage6: { draftFail: "" } });
+    await pageErr.click('[data-act="retry-draft"]');
+    await t.until(() => pageErr.locator(".tb-dnote").isHidden(), "重新读取成功后提醒条应消失");
+    t.eq(await pageErr.locator("#mp-name").inputValue(), "恢复的草稿包", "重新读取成功后应恢复已保存草稿名称");
+    t.ok(t.errors.every(e => e.includes("500")), "不应出现 500 以外的页面报错：" + t.errors.join("; "));
+
+    // 没有任何模组服（empty: true）-> 「从已有服务器导出」置灰并 hold
+    await t.state({ empty: true });
+    const pageEmpty = await t.open("#/toolbox/mrpack");
+    await t.until(() => pageEmpty.locator(".tb-mp1").isVisible(), "空服务器列表应正常打开第 1 步");
+    t.eq(await pageEmpty.locator('.k-seg-opt[data-value="instance"]').getAttribute("aria-disabled"), "true", "无模组服时「从已有服务器导出」应被 hold 禁用");
   },
 };

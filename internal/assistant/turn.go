@@ -215,7 +215,7 @@ func (s *Service) start(who ops.Caller, sess *Session, prepare func(ctx context.
 	return nil
 }
 
-// expiredAllLocked 没处理的提案是不是都过期了（过期的可以直接继续）。
+// expiredAllLocked 没处理的提案是不是都过期了（过期的可以直接继续）；file.read 卡片永不过期。
 func (s *Service) expiredAllLocked(sess *Session) bool {
 	now := s.now()
 	for pid, callID := range sess.Wait.Props {
@@ -223,6 +223,11 @@ func (s *Service) expiredAllLocked(sess *Session) bool {
 			continue
 		}
 		if p := s.reg.Proposal(pid); p != nil && now.Before(p.Expires) {
+			return false
+		}
+	}
+	for _, pr := range sess.Wait.Reads {
+		if _, ok := sess.Wait.Results[pr.CallID]; !ok {
 			return false
 		}
 	}
@@ -256,15 +261,21 @@ func (s *Service) turn(ctx context.Context, who ops.Caller, sess *Session, prepa
 	s.loop(ctx, sess)
 }
 
-// settleWait 把等着的这一轮收尾：没处理的提案作废（经操作层拒绝，记一条操作记录），全部结果一起交还给 AI。
+// settleWait 把等着的这一轮收尾：没处理的提案和文件读取卡片作废，全部结果一起交还给 AI。
 func (s *Service) settleWait(who ops.Caller, sess *Session) bool {
 	sess.mu.Lock()
 	w := sess.Wait
 	var open []string
+	var openReads []*PendingRead
 	if w != nil {
 		for pid, callID := range w.Props {
 			if _, ok := w.Results[callID]; !ok {
 				open = append(open, pid)
+			}
+		}
+		for _, pr := range w.Reads {
+			if _, ok := w.Results[pr.CallID]; !ok {
+				openReads = append(openReads, pr)
 			}
 		}
 	}
@@ -290,6 +301,19 @@ func (s *Service) settleWait(who ops.Caller, sess *Session) bool {
 			s.publishItem(sess, it)
 		}
 		_ = s.reg.Reject(who, pid, "用户没有处理这张确认卡片，接着发了新消息")
+	}
+	for _, pr := range openReads {
+		sess.mu.Lock()
+		if _, ok := w.Results[pr.CallID]; !ok {
+			w.Results[pr.CallID] = ai.ToolResult{ID: pr.CallID, IsError: true, Content: fileReadCanceledText}
+			it := setReadOutcome(sess, pr.ID, "canceled", fileReadCanceledText, "")
+			sess.mu.Unlock()
+			if it != nil {
+				s.publishItem(sess, it)
+			}
+		} else {
+			sess.mu.Unlock()
+		}
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
@@ -627,9 +651,15 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 	sess.mu.Unlock()
 	for _, tc := range res.ToolCalls {
 		opName := sess.Tools[tc.Name]
-		op := s.reg.Op(opName)
+		isFileRead := opName == fileReadOp
+		var op *ops.Op
+		if !isFileRead {
+			op = s.reg.Op(opName)
+		}
 		ti := &ToolItem{ID: tc.ID, Name: tc.Name, Args: tc.Args, Status: "running"}
-		if op != nil {
+		if isFileRead {
+			ti.Op, ti.Title, ti.Level = fileReadOp, "读取本机文件", "R"
+		} else if op != nil {
 			ti.Op, ti.Title, ti.Level = op.Name, op.Title, op.Level.String()
 		}
 		sess.mu.Lock()
@@ -640,15 +670,24 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 
 		var status, msg, content string
 		var prop *ops.Proposal
+		var readDone bool
 		switch {
 		case res.Stop == ai.StopMaxTokens:
 			status, msg = "skipped", "回复到了输出上限被截断，这次调用的参数可能不完整，没有执行。"
 		case tc.Bad != "":
 			status, msg = "error", "参数格式不对（"+tc.Bad+"），没有执行。请重新调用。"
-		case op == nil:
+		case !isFileRead && op == nil:
 			status, msg = "error", "没有这个工具："+tc.Name
+		case isFileRead && (!caller.Local || caller.Source != ops.SrcAssistant):
+			status, msg = "error", "局域网会话不能读取主机上的其它文件。"
 		case used >= maxTools:
 			status, msg = "skipped", fmt.Sprintf("这一轮已经调用了 %d 次工具，到上限了，没有执行。请根据已经拿到的信息回答；需要的话请用户让你继续。", maxTools)
+		case isFileRead:
+			sess.mu.Lock()
+			sess.used++
+			sess.mu.Unlock()
+			s.runFileRead(sess, w, ti, tc)
+			readDone = true
 		default:
 			sess.mu.Lock()
 			sess.used++
@@ -662,6 +701,10 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 			default:
 				status, content = "done", s.content(out)
 			}
+		}
+		if readDone {
+			s.publishItem(sess, it)
+			continue
 		}
 		sess.mu.Lock()
 		ti.Status = status
@@ -713,7 +756,7 @@ func proposalView(p *ops.Proposal) *ProposalView {
 // content 工具结果交还给 AI 的样子，见 FormatResult。
 func (s *Service) content(v any) string { return FormatResult(s.redact, v) }
 
-// FormatResult 操作的结果交给 AI 的样子：脱敏后的紧凑 JSON（字符串原样脱敏），外面加上边界标记，超过 16 KB 截断并注明。
+// FormatResult 操作的结果交给 AI 的样子：脱敏后的紧凑 JSON（字符串原样脱敏），外面加上边界标记，超过 64 KB 截断并注明。
 // 带 lines 的结果（控制台、日志的末尾）从最旧的行删起，留下最新的；其余的截掉后面的部分。应用内助手和 MCP 接口共用。
 func FormatResult(red *Redactor, v any) string {
 	var body string
@@ -730,7 +773,7 @@ func FormatResult(red *Redactor, v any) string {
 		for cut > 0 && !utf8.RuneStart(body[cut]) {
 			cut--
 		}
-		body = body[:cut] + fmt.Sprintf("\n……（已截断：结果共 %d KB，只给出前 16 KB。需要后面的内容请缩小范围再查）", (len(body)+1023)/1024)
+		body = body[:cut] + fmt.Sprintf("\n……（已截断：结果共 %d KB，只给出前 64 KB。需要后面的内容请缩小范围再查）", (len(body)+1023)/1024)
 	}
 	return dataBegin + "\n" + body + "\n" + dataEnd
 }
