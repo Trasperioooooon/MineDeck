@@ -302,11 +302,37 @@ func withinFold(base, p string) bool {
 }
 
 // protectedMatch p 是不是 prot 本身、它的备份（原名后面接点的，如「tunnels.json.bak-…」），或者在 prot 这个文件夹里。不分大小写。
-func protectedMatch(p, prot string) bool {
+func protectedMatch(prot, p string) bool {
 	if prot == "" || p == "" {
 		return false
 	}
 	return withinFold(prot, p) || strings.HasPrefix(strings.ToLower(filepath.Clean(p)), strings.ToLower(filepath.Clean(prot))+".")
+}
+
+// winTrimmed 照 Windows 打开文件时的规矩，把每一级末尾的点和空格去掉以后的写法（打开「secrets.json 」「.ssh.\config」
+// 打开的是「secrets.json」「.ssh\config」）。只拿来查名单，宁可多拦，不拿来打开。
+func winTrimmed(p string) string {
+	vol := filepath.VolumeName(p)
+	parts := strings.Split(p[len(vol):], string(filepath.Separator))
+	for i, s := range parts {
+		if t := strings.TrimRight(s, ". "); t != "" {
+			parts[i] = t
+		}
+	}
+	return vol + strings.Join(parts, string(filepath.Separator))
+}
+
+// realForms prot 解开以后的写法，两种都要：它自己解开（它本身是链接时只有这样对得上），和它所在的文件夹解开以后接上名字
+// （它在、却打不开的时候只有这样查得清）。都查不清时为空。
+func realForms(prot string) []string {
+	var out []string
+	if rp, err := inst.RealPathStrict(prot); err == nil {
+		out = append(out, rp)
+	}
+	if dir, err := inst.RealPathStrict(filepath.Dir(prot)); err == nil {
+		out = append(out, filepath.Join(dir, filepath.Base(prot)))
+	}
+	return out
 }
 
 // isSecretName 按名字认存放密钥、凭据、密码库和浏览器资料的文件：敏感的文件夹、路径片段、文件名和后缀。
@@ -346,27 +372,32 @@ func isSecretName(p string) bool {
 }
 
 // isSecretPath 打开之前按 AI 给的写法查一次（不探测文件在不在）：MineDeck 自己的敏感文件，加上按名字认的那些。
+// 每一级末尾带点或空格的写法也照去掉以后的样子查，免得拿它试出密钥文件在不在。
 func (s *Service) isSecretPath(p string) bool {
-	if isSecretName(p) {
-		return true
-	}
-	for _, prot := range s.protected {
-		if protectedMatch(p, prot) {
+	for _, q := range []string{p, winTrimmed(p)} {
+		if isSecretName(q) {
 			return true
+		}
+		for _, prot := range s.protected {
+			if protectedMatch(prot, q) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// isSecretReal 打开以后按问出来的真实位置再查一次：8.3 短名、末尾带点、目录联接这些写法只有这一次认得出。
+// isSecretReal 打开以后按问出来的真实位置再查一次：8.3 短名、目录联接这些写法只有这一次认得出。
 // MineDeck 自己的那几个文件也各自解开以后再比（程序目录在目录联接下面时，写法和真实位置对不上）。
 func (s *Service) isSecretReal(real string) bool {
 	if isSecretName(real) {
 		return true
 	}
 	for _, prot := range s.protected {
-		if rp, err := inst.RealPathStrict(prot); err == nil && protectedMatch(real, rp) {
-			return true
+		for _, rp := range realForms(prot) {
+			if protectedMatch(rp, real) {
+				return true
+			}
 		}
 	}
 	return false
@@ -600,7 +631,7 @@ func (s *Service) runFileRead(sess *Session, w *Wait, ti *ToolItem, tc ai.ToolCa
 		if w.Reads == nil {
 			w.Reads = map[string]*PendingRead{}
 		}
-		w.Reads[rid] = &PendingRead{ID: rid, CallID: tc.ID, Path: cleanPath, Label: label, Size: hf.size, Why: reason}
+		w.Reads[rid] = &PendingRead{ID: rid, CallID: tc.ID, Path: cleanPath, Real: hf.real, Label: label, Size: hf.size, Why: reason}
 		ti.Status = "pending"
 		ti.Proposal = &ProposalView{
 			ID:    rid,
@@ -673,18 +704,23 @@ func setReadOutcome(sess *Session, readID, status, sent, errText string) *Item {
 // 「总是允许读取」改的是同一项设置，不经操作层，照这个名字补一条操作记录，事后查得到是谁、在哪个会话里打开的。
 const readFilesSetOp = "ai.readfiles.set"
 
-// readApproved 用户批准以后读：按路径重新打开、重新查一遍（同 openHostFile；挂卡片到现在这段时间里路径可能已经指到别处），
+// readApproved 用户批准以后读：按路径重新打开、重新查一遍（同 openHostFile），落点还得是挂卡片时的那一个（wantReal，
+// 空的是老版本存下的卡片，不比）——挂卡片到现在这段时间里路径被改指到别处，哪怕不在名单上也不读。
 // 读到了状态记成这次的决定（once / always）。
-func (s *Service) readApproved(path, decision string) (status, content, errText string, isErr bool) {
+func (s *Service) readApproved(path, wantReal, decision string) (status, content, errText string, isErr bool) {
 	hf, err := s.openHostFile(path)
 	if errors.Is(err, errSecretFile) {
 		return "secret", fileReadSecretText, fileReadSecretText, true
 	}
 	if err == nil {
 		defer hf.Close()
-		var body string
-		if body, err = s.formatHostFile(hf, path); err == nil {
-			return decision, body, "", false
+		if wantReal != "" && !strings.EqualFold(hf.real, wantReal) {
+			err = errors.New("确认卡片挂出来以后，这个路径已经指到别的文件了，没有读取；需要的话请重新请求读取")
+		} else {
+			var body string
+			if body, err = s.formatHostFile(hf, path); err == nil {
+				return decision, body, "", false
+			}
 		}
 	}
 	msg := s.redact.Text("读取失败：" + err.Error())
@@ -725,7 +761,7 @@ func (s *Service) DecideFileRead(who ops.Caller, sessID, readID, decision string
 		return nil, ops.Errorf(409, "这张读取确认卡片已经处理过了")
 	}
 	pr.deciding = true
-	pathCopy := pr.Path
+	pathCopy, realCopy := pr.Path, pr.Real
 	callID := pr.CallID
 	sess.mu.Unlock()
 
@@ -750,7 +786,7 @@ func (s *Service) DecideFileRead(who ops.Caller, sessID, readID, decision string
 		content = fileReadRejectedText
 		isErr = true
 	} else {
-		status, content, errText, isErr = s.readApproved(pathCopy, decision)
+		status, content, errText, isErr = s.readApproved(pathCopy, realCopy, decision)
 	}
 
 	sess.mu.Lock()

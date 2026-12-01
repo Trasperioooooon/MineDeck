@@ -106,23 +106,6 @@ func fdPath(fd uintptr) (string, bool) {
 	return filepath.Clean(string(buf[:n])), true
 }
 
-// OpenFileInside 打开 p 来读，并按打开以后的文件核对它实际落在 dir 里面（见 realpath_windows.go）。
-func OpenFileInside(p, dir string) (*os.File, error) {
-	root, err := RealPathStrict(dir)
-	if err != nil {
-		return nil, err
-	}
-	f, real, err := OpenReal(p)
-	if err != nil {
-		return nil, err
-	}
-	if !InsideReal(root, real) {
-		f.Close()
-		return nil, ErrOutside
-	}
-	return f, nil
-}
-
 // OpenReal 打开 p 来读，同时按打开以后的文件问系统它实际在哪（见 realpath_windows.go）。
 // 带 O_NONBLOCK 打开再查 S_IFREG：遇到命名管道（FIFO）时直接打开会一直卡住等写入端，先非阻塞打开并用 Fstat
 // 确认是普通文件、问到落点后，再清掉 O_NONBLOCK 恢复常规读取行为。

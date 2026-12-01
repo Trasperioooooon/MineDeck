@@ -163,11 +163,13 @@ type ProposalView struct {
 	Error   string       `json:"error,omitempty"`
 }
 
-// PendingRead 等用户确认的本机文件读取请求（B6-04，不过期）。批准时按 Path 重新打开、重新查一遍再读。
+// PendingRead 等用户确认的本机文件读取请求（B6-04，不过期）。批准时按 Path 重新打开、重新查一遍，
+// 落点还得是 Real（挂卡片时打开问出来的真实位置）才读。
 type PendingRead struct {
 	ID     string `json:"id"`
 	CallID string `json:"callId"`
 	Path   string `json:"path"`
+	Real   string `json:"real,omitempty"`
 	Label  string `json:"label"`
 	Size   int64  `json:"size"`
 	Why    string `json:"why"`

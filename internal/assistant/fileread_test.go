@@ -64,6 +64,12 @@ func readHostForTest(s *Service, path string) (string, error) {
 	return s.formatHostFile(hf, path)
 }
 
+// waitCards 等这一轮的工具都跑完、停在确认卡片上。不能只等 Waiting：工具一开始跑它就是 true，卡片可能还没挂上；
+// 这一轮停下（不忙了）时，每个工具调用都处理过了。
+func waitCards(f *fixture, sid string) *View {
+	return f.wait(sid, func(v *View) bool { return v.Waiting && !v.Busy })
+}
+
 func TestFileReadToolVisibilityAndMCPExclusion(t *testing.T) {
 	f, _, _, _ := newFileReadFixture(t)
 
@@ -163,7 +169,10 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 		filepath.Join(baseDir, "CONFIG.JSON"),
 		filepath.Join(baseDir, "tunnels.json"),
 		filepath.Join(baseDir, "tunnels.json.bak-20261201-120000"),
-		filepath.Join(baseDir, "config.json."), // 末尾带点，Windows 打开时会去掉
+		filepath.Join(baseDir, "config.json."),  // 末尾带点，Windows 打开时会去掉
+		filepath.Join(baseDir, "secrets.json "), // 末尾带空格，同上：打开之前就拦，不让拿它试文件在不在
+		filepath.Join(homeDir, "certs", "private.key."),
+		filepath.Join(homeDir, ".ssh.", "config"),
 		filepath.Join(baseDir, "data", "mcp", "settings.json"),
 		filepath.Join(homeDir, ".ssh", "config"),
 		filepath.Join(homeDir, ".ssh", "id_ed25519"),
@@ -309,7 +318,7 @@ func TestFileReadAskOnceAlwaysRejectCanceledAndNever(t *testing.T) {
 	if err := f.as.Send(local, sid, "我本机连不上服务器", false); err != nil {
 		t.Fatal(err)
 	}
-	v := f.wait(sid, func(v *View) bool { return v.Waiting })
+	v := waitCards(f, sid)
 	ti := tool(v, "file_read")
 	if ti == nil || ti.Status != "pending" || ti.Proposal == nil || ti.Proposal.Kind != "read" || ti.Proposal.Path != clientLog {
 		t.Fatalf("ask 档应生成 pending read 卡片并带真实路径：%+v", ti)
@@ -347,7 +356,7 @@ func TestFileReadAskOnceAlwaysRejectCanceledAndNever(t *testing.T) {
 	if err := f.as.Send(local, sid2, "再帮我看看", false); err != nil {
 		t.Fatal(err)
 	}
-	v2 := f.wait(sid2, func(v *View) bool { return v.Waiting })
+	v2 := waitCards(f, sid2)
 	pid2 := tool(v2, "file_read").Proposal.ID
 	if _, err := f.as.DecideFileRead(local, sid2, pid2, "reject"); err != nil {
 		t.Fatal(err)
@@ -366,7 +375,7 @@ func TestFileReadAskOnceAlwaysRejectCanceledAndNever(t *testing.T) {
 	if err := f.as.Send(local, sid3, "帮我排查", false); err != nil {
 		t.Fatal(err)
 	}
-	_ = f.wait(sid3, func(v *View) bool { return v.Waiting })
+	_ = waitCards(f, sid3)
 	if err := f.as.Send(local, sid3, "算了先别看日志了", false); err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +395,7 @@ func TestFileReadAskOnceAlwaysRejectCanceledAndNever(t *testing.T) {
 	if err := f.as.Send(local, sid4, "第一次查日志", false); err != nil {
 		t.Fatal(err)
 	}
-	v4 := f.wait(sid4, func(v *View) bool { return v.Waiting })
+	v4 := waitCards(f, sid4)
 	pid4 := tool(v4, "file_read").Proposal.ID
 	if _, err := f.as.DecideFileRead(local, sid4, pid4, "always"); err != nil {
 		t.Fatal(err)
@@ -395,9 +404,9 @@ func TestFileReadAskOnceAlwaysRejectCanceledAndNever(t *testing.T) {
 	if f.svc.ReadFiles() != ai.ReadFilesAlways {
 		t.Fatalf("点击 always 后应持久化为 ReadFilesAlways，实际=%s", f.svc.ReadFiles())
 	}
-	// 和「设置 → AI」里改一样记一条操作记录：谁、在哪个会话里打开的
+	// 和「设置 → AI」里改一样记一条操作记录：谁、在哪个会话里打开的；参数的写法和那边的操作（规范化后的 JSON）一样
 	recs, err := f.reg.Log.Query(ops.Query{Op: "ai.readfiles.set"})
-	if err != nil || len(recs) != 1 || !recs[0].OK || recs[0].Session != sid4 || recs[0].Src != local.Source || !strings.Contains(string(recs[0].Args), `"always"`) {
+	if err != nil || len(recs) != 1 || !recs[0].OK || recs[0].Session != sid4 || recs[0].Src != local.Source || string(recs[0].Args) != `{"mode":"always"}` {
 		t.Fatalf("卡片上点「总是允许读取」应记一条 ai.readfiles.set 的操作记录：%+v err=%v", recs, err)
 	}
 	if tool(v4, "file_read").Status != "always" {
@@ -528,7 +537,7 @@ func TestFileReadSymlinkEscapeBlocked(t *testing.T) {
 	if err := f.as.Send(local, sid, "读这两个链接", false); err != nil {
 		t.Fatal(err)
 	}
-	v := f.wait(sid, func(v *View) bool { return v.Waiting })
+	v := waitCards(f, sid)
 
 	var tOut, tSec *ToolItem
 	for _, it := range v.Items {
