@@ -1393,20 +1393,36 @@ function gcTest(state, i, g, b) {
   const s = JSON.parse(JSON.stringify(g.settings));
   if ("prefix" in b) { const e = gcCheckPrefix(String(b.prefix).trim()); if (e) return { error: e }; s.prefix = String(b.prefix).trim(); }
   if (Array.isArray(b.aliases)) s.aliases = b.aliases.filter(Boolean);
+  if (typeof b.looseNames === "boolean") s.looseNames = b.looseNames;
+  if (typeof b.anyThread === "boolean") s.anyThread = b.anyThread;
+  if (typeof b.pattern === "string") s.pattern = b.pattern.trim();
+  if (Array.isArray(b.allowed)) s.allowed = b.allowed.slice();
   const line = String(b.line).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/§./g, "");
   let fmt = "", thread = "", level = "", logger = "", body = "", mm;
   if (/^> |^\[MineDeck\]/.test(line)) return { format: "", chat: false, reason: "MineDeck 自己写进控制台的行（命令回显、提示），不看", result: "不触发：MineDeck 自己写进控制台的行（命令回显、提示），不看" };
-  if ((mm = line.match(/^\[(\d\d:\d\d:\d\d)\] \[([^\]]+)\/([A-Z]+)\] \[([^\]]*)\]: (.*)$/))) [fmt, thread, level, logger, body] = ["forge", mm[2], mm[3], mm[4], mm[5]];
-  else if ((mm = line.match(/^\[(\d\d:\d\d:\d\d)\] \[([^\]]+)\/([A-Z]+)\]: (.*)$/))) [fmt, thread, level, body] = ["vanilla", mm[2], mm[3], mm[4]];
-  else if ((mm = line.match(/^\[(\d\d:\d\d:\d\d) ([A-Z]+)\]: (.*)$/))) [fmt, level, body] = ["paper", mm[2], mm[3]];
-  const miss = (reason, extra = {}) => ({ format: fmt, thread, chat: false, ...extra, reason, result: (extra.chat ? `${extra.player} 的聊天，不触发：` : "不触发：") + reason });
-  if (!fmt) return miss("认不出这一行的日志格式（Forge / NeoForge、原版 / Fabric、Paper 三种都对不上）；装了改聊天格式的插件或模组的服，可以填自定义正则");
-  if (level !== "INFO") return miss("不是 INFO 级别的日志，不是聊天");
-  if (fmt !== "paper" && !s.anyThread && thread !== "Server thread" && !/^Async Chat Thread - #\d+$/.test(thread)) return miss(`线程「${thread}」不是记录聊天的线程；线程名对不上的服，可以打开「不看线程名」`);
-  if (fmt === "forge" && logger !== "minecraft/MinecraftServer" && logger !== "minecraft/DedicatedServer") return miss(`记录器「${logger}」不是记录聊天的 MinecraftServer`);
-  const cm = body.match(s.looseNames ? /^(\[Not Secure\] )?<([^\s<>]{1,16})> (.*)$/ : /^(\[Not Secure\] )?<([A-Za-z0-9_]{1,16})> (.*)$/);
-  if (!cm) return miss(/^(\[Not Secure\] )?</.test(body) ? "名字只认 1–16 位字母、数字、下划线；离线服的名字带别的字符时，可以打开「放宽名字规则」" : "不是玩家的聊天（聊天的正文形如 <名字> 内容）");
-  const player = cm[2], message = cm[3], online = gcOnline(i).includes(player), authorized = s.allowed.some(x => x.toLowerCase() === player.toLowerCase());
+  let player = "", message = "";
+  if (s.pattern) {
+    let re;
+    try { re = new RegExp(s.pattern.replace(/\(\?P</g, "(?<")); } catch (err) { return { error: "自定义正则语法有误：" + err.message }; }
+    if (!/\(\?P?<name>/.test(s.pattern) || !/\(\?P?<msg>/.test(s.pattern)) return { error: "自定义正则要有两个命名分组：(?P<name>…) 是名字，(?P<msg>…) 是聊天内容" };
+    fmt = "custom";
+    const m = line.match(re);
+    if (!m || !m.groups) return { format: fmt, thread: "", chat: false, reason: "自定义正则未匹配该行日志", result: "不触发：自定义正则未匹配该行日志" };
+    player = m.groups.name || ""; message = m.groups.msg || "";
+  } else {
+    if ((mm = line.match(/^\[(\d\d:\d\d:\d\d)\] \[([^\]]+)\/([A-Z]+)\] \[([^\]]*)\]: (.*)$/))) [fmt, thread, level, logger, body] = ["forge", mm[2], mm[3], mm[4], mm[5]];
+    else if ((mm = line.match(/^\[(\d\d:\d\d:\d\d)\] \[([^\]]+)\/([A-Z]+)\]: (.*)$/))) [fmt, thread, level, body] = ["vanilla", mm[2], mm[3], mm[4]];
+    else if ((mm = line.match(/^\[(\d\d:\d\d:\d\d) ([A-Z]+)\]: (.*)$/))) [fmt, level, body] = ["paper", mm[2], mm[3]];
+    const miss = (reason, extra = {}) => ({ format: fmt, thread, chat: false, ...extra, reason, result: (extra.chat ? `${extra.player} 的聊天，不触发：` : "不触发：") + reason });
+    if (!fmt) return miss("认不出这一行的日志格式（Forge / NeoForge、原版 / Fabric、Paper 三种都对不上）；装了改聊天格式的插件或模组的服，可以填自定义正则");
+    if (level !== "INFO") return miss("不是 INFO 级别的日志，不是聊天");
+    if (fmt !== "paper" && !s.anyThread && thread !== "Server thread" && !/^Async Chat Thread - #\d+$/.test(thread)) return miss(`线程「${thread}」不是记录聊天的线程；线程名对不上的服，可以打开「不看线程名」`);
+    if (fmt === "forge" && logger !== "minecraft/MinecraftServer" && logger !== "minecraft/DedicatedServer") return miss(`记录器「${logger}」不是记录聊天的 MinecraftServer`);
+    const cm = body.match(s.looseNames ? /^(\[Not Secure\] )?<([^\s<>]{1,16})> (.*)$/ : /^(\[Not Secure\] )?<([A-Za-z0-9_]{1,16})> (.*)$/);
+    if (!cm) return miss(/^(\[Not Secure\] )?</.test(body) ? "名字只认 1–16 位字母、数字、下划线；离线服的名字带别的字符时，可以打开「放宽名字规则」" : "不是玩家的聊天（聊天的正文形如 <名字> 内容）");
+    player = cm[2]; message = cm[3];
+  }
+  const online = gcOnline(i).includes(player), authorized = s.allowed.some(x => x.toLowerCase() === player.toLowerCase());
   const base = { format: fmt, thread, chat: true, player, message, online, authorized };
   const ask = gcParseAsk(message, [s.prefix, ...s.aliases]);
   if (!ask) return { ...base, reason: `正文不是以触发前缀（${[s.prefix, ...s.aliases].join("、")}）开头的，或者前缀后面直接跟着别的字`, result: `${player} 的聊天，不触发：正文不是以触发前缀开头的` };
@@ -4607,23 +4623,6 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       xmxMb: nextXmx, xmsMb: nextXms, extraJvm: nextJvm,
       launchArgs: [`-Xms${nextXms}M`, `-Xmx${nextXmx}M`, "-Dfile.encoding=UTF-8", ...(nextEnc !== "gbk" ? ["-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"] : []), "-XX:-OmitStackTraceInFastThrow", ...nextJvm, "-jar", "server.jar", "nogui"],
     });
-    return true;
-  }
-  if (sub === "gameai" && seg[5] === "test" && m === "POST") {
-    const b = await readBody(req);
-    const sample = String(b.sample || "");
-    const pat = String(b.pattern || "").trim();
-    const loose = !!b.looseNames;
-    let re = null;
-    if (pat) {
-      try { re = new RegExp(pat); } catch (e) { err(res, 400, "正则表达式语法错误: " + e.message); return true; }
-    } else {
-      re = loose ? /<([^>]+)>\s*(.+)$/ : /<([A-Za-z0-9_]{3,16})>\s*(.+)$/;
-    }
-    const hm = sample.match(re);
-    const player = hm ? (hm.groups?.player || hm[1] || "") : "";
-    const msg = hm ? (hm.groups?.msg || hm[2] || "") : "";
-    ok(res, { matched: !!hm, player, message: msg, draftUsed: { pattern: pat, looseNames: loose, anyThread: !!b.anyThread } });
     return true;
   }
   if (sub === "diag" && m === "GET" && s4.diag && s4.diag[name]) {

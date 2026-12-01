@@ -116,6 +116,9 @@ const TAB_LOADERS = {
   tasks: () => import("./tasks.js"),
   "settings/common": () => import("./settings-common.js"),
   "settings/raw": () => import("./settings-raw.js"),
+  "ext/gameai": () => import("./ext-gameai.js"),
+  "ext/companion": () => import("./ext-companion.js"),
+  "ext/music": () => import("./ext-music.js"),
 };
 
 const TAB_PLACEHOLDERS = {
