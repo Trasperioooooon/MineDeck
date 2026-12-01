@@ -2,6 +2,8 @@ package inst
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -37,6 +39,10 @@ func TestMain(m *testing.M) {
 	if os.Getenv(fakeServerEnv) == "1" { // proc_test.go：测试程序自己扮演服务器进程
 		os.Exit(fakeserver.Run())
 	}
+	if len(os.Args) == 2 && os.Args[1] == "-version" { // B5-38/B5-35：扮演可通过 java -version 的测试 Java 17
+		fmt.Fprintln(os.Stderr, `openjdk version "17.0.1" 2021-10-19`)
+		os.Exit(0)
+	}
 	dir, err := os.MkdirTemp("", "amh-inst-test")
 	if err != nil {
 		panic(err)
@@ -45,15 +51,23 @@ func TestMain(m *testing.M) {
 	if err := os.WriteFile(filepath.Join(dir, "version_manifest_v2.json"), []byte(testManifest), 0o644); err != nil {
 		panic(err)
 	}
-	// adopt_test.go：一个「本机已安装」的假 Java 17（java.Cached 从缓存目录的 javas.json 读）
+	// adopt_test.go：一个「本机已安装」的假 Java 17（复制测试可执行文件以便通过 java -version 检查）
 	testJava17 = filepath.Join(dir, "jdk17", "bin", fakeJavaBin())
 	javas, _ := json.Marshal([]map[string]any{{"path": testJava17, "major": 17, "version": "17.0.1"}})
 	if err := os.MkdirAll(filepath.Dir(testJava17), 0o755); err != nil {
 		panic(err)
 	}
-	for p, b := range map[string][]byte{testJava17: nil, filepath.Join(dir, "javas.json"): javas} {
-		if err := os.WriteFile(p, b, 0o644); err != nil {
-			panic(err)
+	if err := os.WriteFile(filepath.Join(dir, "javas.json"), javas, 0o644); err != nil {
+		panic(err)
+	}
+	if selfExe, err := os.Executable(); err == nil {
+		if in, oerr := os.Open(selfExe); oerr == nil {
+			out, cerr := os.OpenFile(testJava17, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+			if cerr == nil {
+				_, _ = io.Copy(out, in)
+				_ = out.Close()
+			}
+			_ = in.Close()
 		}
 	}
 	code := m.Run()

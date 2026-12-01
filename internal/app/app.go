@@ -9,12 +9,16 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"minedeck/internal/secret"
 )
 
 const Version = "3.2.9"
+
+// CurrentTosVersion 当前《用户服务协议与免责声明》版本号（v3.3.0 升级到新版协议，老用户仅补签协议）。
+const CurrentTosVersion = 2
 
 var (
 	Base        string // 程序所在目录（数据自包含于此，不写注册表、不动环境变量）
@@ -30,6 +34,8 @@ var LANListening bool
 
 type Config struct {
 	Source             string `json:"source"`                       // auto | mirror | official
+	ModSource          string `json:"modSource,omitempty"`          // auto | mirror | official（模组与插件下载线路，默认 auto）
+	UpdateSource       string `json:"updateSource,omitempty"`       // auto | site | github（软件更新线路，默认 auto）
 	CFApiKey           string `json:"cfApiKey,omitempty"`           // 旧版明文 CurseForge API Key：启动时加密挪进 secrets.json 后清空，只有迁移失败时才留着（读写走 CFKey / SetCFKey）
 	WebhookURL         string `json:"webhookUrl,omitempty"`         // 事件推送地址（选填）
 	UpdateRepo         string `json:"updateRepo,omitempty"`         // GitHub 更新仓库，如 user/MineDeck
@@ -51,6 +57,7 @@ type Config struct {
 	BackupRoots []string `json:"backupRoots,omitempty"` // 曾设为备份根的目录（旧备份照常列出、还原，内置根除外）
 	Onboarded   bool     `json:"onboarded,omitempty"`   // 首次运行引导卡是否已完成
 	TosAccepted bool     `json:"tosAccepted,omitempty"` // 用户协议与免责声明是否已同意（未同意则每次启动重新弹引导卡）
+	TosVersion  int      `json:"tosVersion,omitempty"`  // 已同意的协议版本（< CurrentTosVersion 时老用户仅补签新版协议）
 
 	// ScheduledBackupKeep 每实例保留的定时备份份数（定时任务做的备份单独计数，不占 BackupKeep）。0 = 没设过，
 	// 生效的份数见 ScheduledBackupKeepOf（读配置时不回填）；app.config.set 改 BackupKeep 时会把当时生效的值记进来。
@@ -59,6 +66,10 @@ type Config struct {
 	// InstanceDirs 单独登记的服务器文件夹（接管进来的）。启动时直接读它里面的 instance.json，不扫它的上一层：
 	// 上一层是用户自己的目录，里面别的文件夹没经用户点头不该出现在列表里。
 	InstanceDirs []string `json:"instanceDirs,omitempty"`
+
+	// LauncherDirs 导入地图「从启动器中查找」额外添加的启动器根目录（如 HMCL / PCL 的 .minecraft 或 saves 目录，B3-11）。
+	// 仅本机生效，对外下发给非本机请求时抹去。
+	LauncherDirs []string `json:"launcherDirs,omitempty"`
 
 	// CreatingRoots 正在往里面建服务器、还没记进 Roots 的存放位置（A38）。放创建记号之前记上，建到一半程序没了，
 	// 下次启动找没建完的文件夹时多扫这几个位置。启动时扫服务器不扫它们：建不成的话，这个位置里别的带 instance.json 的
@@ -79,6 +90,9 @@ type Config struct {
 	FrpsTokenSet    *bool  `json:"frpsTokenSet,omitempty"`    // 仅在对外下发的配置副本里填充，不落 config.json
 	FrpsTokenBroken bool   `json:"frpsTokenBroken,omitempty"` // 仅在对外下发的配置副本里填充，不落 config.json
 	FrpsMigrated    bool   `json:"frpsMigrated,omitempty"`    // 老自建隧道的服务端迁移是否已执行
+
+	// AIDisabled 仅在对外下发的配置副本里填充（来自 ai.Service.Disabled），不落 config.json（供底栏胶囊显隐 AI 助手）。
+	AIDisabled *bool `json:"aiDisabled,omitempty"`
 }
 
 // TrustedHost 一条已确认的自定义下载站点。Host 是小写主机名（不带协议和端口：协议永远 https，不进配置放松；
@@ -147,9 +161,45 @@ func UpdateChannelFor(choice, version string) string {
 func UpdateChannel() string { return UpdateChannelFor(GetConfig().UpdateChannel, Version) }
 
 var (
-	cfgMu sync.RWMutex
-	cfg   = Config{Source: "auto", UpdateRepo: DefaultUpdateRepo}
+	cfgMu            sync.RWMutex
+	cfg              = Config{Source: "auto", UpdateRepo: DefaultUpdateRepo}
+	storageReady     atomic.Bool
+	hadConfigOnStart atomic.Bool
 )
+
+func init() {
+	// 单元测试通常不经过 app.Init()，默认允许落盘；真实进程启动时在 app.Init() 中按是否已有 config.json 或已同意协议重算。
+	storageReady.Store(true)
+}
+
+// StorageReady 报告当前是否允许在程序目录落盘建文件夹、写配置与日志（首次运行同意协议前为 false，做到零落盘）。
+func StorageReady() bool { return storageReady.Load() }
+
+// HadConfigOnStart 报告本次进程启动时程序目录下是否已存在 config.json（用于区分老目录与全新首次运行）。
+func HadConfigOnStart() bool { return hadConfigOnStart.Load() }
+
+// SetStorageReady 显式切换零落盘保护状态（供测试或同意协议后启用落盘）。
+func SetStorageReady(ready bool) { storageReady.Store(ready) }
+
+// EnsureDirs 创建程序运行所需的四个标准子目录（runtimes/cache/servers/backups）。
+func EnsureDirs() error {
+	for _, d := range []string{RuntimesDir, CacheDir, ServersDir, BackupsDir} {
+		if d == "" {
+			continue
+		}
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// IsDevBinary 判断可执行文件是否来自 go run / go test 构建的临时二进制。
+// 仅对开发/测试二进制回退到工作目录，绝不对从压缩包临时目录直接双击运行的 MineDeck.exe 回退（B5-20）。
+func IsDevBinary(exe, base string) bool {
+	low := strings.ToLower(exe)
+	return strings.Contains(base, "go-build") || strings.HasSuffix(low, ".test.exe") || strings.HasSuffix(low, ".test")
+}
 
 func Init() error {
 	exe, err := os.Executable()
@@ -157,8 +207,7 @@ func Init() error {
 		return err
 	}
 	base := filepath.Dir(exe)
-	// go run 场景下可执行文件在临时目录，退回工作目录
-	if strings.Contains(base, "go-build") || strings.HasPrefix(base, os.TempDir()) {
+	if IsDevBinary(exe, base) {
 		if wd, werr := os.Getwd(); werr == nil {
 			base = wd
 		}
@@ -168,13 +217,21 @@ func Init() error {
 	CacheDir = filepath.Join(base, "cache")
 	ServersDir = filepath.Join(base, "servers")
 	BackupsDir = filepath.Join(base, "backups")
-	for _, d := range []string{RuntimesDir, CacheDir, ServersDir, BackupsDir} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+
+	_, statErr := os.Stat(configPath())
+	had := statErr == nil
+	hadConfigOnStart.Store(had)
+	loadConfig()
+
+	c := GetConfig()
+	ready := had || c.TosAccepted || c.Onboarded
+	storageReady.Store(ready)
+	if ready {
+		if err := EnsureDirs(); err != nil {
 			return err
 		}
+		migrateCFKey()
 	}
-	loadConfig()
-	migrateCFKey()
 	return nil
 }
 
@@ -214,6 +271,15 @@ func UpdateConfig(mutate func(*Config) error) (Config, error) {
 	if c.Source != "mirror" && c.Source != "official" {
 		c.Source = "auto"
 	}
+	if c.ModSource != "" && c.ModSource != "auto" && c.ModSource != "mirror" && c.ModSource != "official" {
+		c.ModSource = "auto"
+	}
+	if c.UpdateSource != "" && c.UpdateSource != "auto" && c.UpdateSource != "site" && c.UpdateSource != "github" {
+		c.UpdateSource = "auto"
+	}
+	if c.TosAccepted && c.TosVersion < CurrentTosVersion {
+		c.TosVersion = CurrentTosVersion
+	}
 	// 默认存放根被改掉（含恢复默认）时旧根并入 Roots：其中的实例重启后仍被扫描，原地可用
 	if c.ServersDir != cfg.ServersDir {
 		addRoot(&c, cfg.ServersDir)
@@ -221,6 +287,13 @@ func UpdateConfig(mutate func(*Config) error) (Config, error) {
 	// 备份根同理并入 BackupRoots：其中的备份照常列出、可还原，并计入保留份数
 	if c.BackupsDir != cfg.BackupsDir {
 		addBackupRoot(&c, cfg.BackupsDir)
+	}
+	// 首次运行同意协议后才放开落盘并创建四个标准目录（B5-18）
+	if !storageReady.Load() && (c.TosAccepted || c.Onboarded) {
+		if err := EnsureDirs(); err != nil {
+			return cfg, err
+		}
+		storageReady.Store(true)
 	}
 	cfg = c
 	saveLocked()
@@ -241,9 +314,13 @@ func TrayHintOnce(show func() bool) bool {
 
 // saveLocked 持久化当前配置，调用方须已持有 cfgMu。
 func saveLocked() {
+	if !storageReady.Load() {
+		return
+	}
 	out := cfg
 	out.FrpsTokenSet = nil
 	out.FrpsTokenBroken = false
+	out.AIDisabled = nil
 	b, _ := json.MarshalIndent(out, "", "  ")
 	_ = os.WriteFile(configPath(), b, 0o644)
 }

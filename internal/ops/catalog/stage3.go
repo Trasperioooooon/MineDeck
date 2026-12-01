@@ -10,6 +10,10 @@ import (
 // stage3Ops v3.3.0 阶段 3（新建、导入、任务页）新加的操作都登记在这里，风险等级同时写进 stage3_levels_test.go。
 // 见 docs/计划/2026-11-30-v3.3.0-阶段3到6并行约定.md 第四节。
 func (c *cat) stage3Ops() {
+	c.wireStage3TunnelCreator()
+	c.stage3ModpackOps()
+	c.stage3WorldLauncherOps()
+
 	c.reg.Register(&ops.Op{
 		Name: "app.memcap", Title: "查询可用内存上限", Level: ops.HumanOnly, NoLog: true,
 		Desc:   "返回当前可分配内存硬上限（当前可用内存按 512 MB 向下取整，最少 512 MB）；传 inst 且该服务器正在运行时，会先加回它自身占用的物理内存。",

@@ -29,7 +29,7 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
-	s.do(w, r, "app.update.apply", nil)
+	s.do(w, r, "app.update.apply", optionalBodyArgs(r))
 }
 
 // ---------- 壁纸个性化（程序旁 bg/ 目录；只是界面装饰，不走操作层） ----------

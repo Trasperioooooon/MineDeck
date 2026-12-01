@@ -86,7 +86,7 @@ func (c *cat) mcOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "java.list", Title: "查看 Java", Level: ops.Read,
-		Desc: "MineDeck 自带的便携 Java，以及上次扫描到的本机已装 Java。",
+		Desc: "MineDeck 下载的 Java 运行时，以及上次扫描到的本机已装 Java（附正在配置或使用它们的服务器）。",
 		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
 			scanned := java.Cached()
 			if scanned == nil {
@@ -95,6 +95,57 @@ func (c *cat) mcOps() {
 			portable := java.Installed()
 			if portable == nil {
 				portable = []java.Info{}
+			}
+			if c.Mgr != nil {
+				type instJava struct {
+					name    string
+					cfgPath string
+					runPath string
+					active  bool
+				}
+				list := c.Mgr.List()
+				snaps := make([]instJava, 0, len(list))
+				for _, i := range list {
+					_, cp := i.JavaSnapshot()
+					rp := i.RunningJavaPath()
+					st := i.Status()
+					snaps = append(snaps, instJava{
+						name:    i.Name,
+						cfgPath: filepath.Clean(cp),
+						runPath: rp,
+						active:  st == "starting" || st == "running" || st == "stopping",
+					})
+				}
+				for idx := range portable {
+					dir := java.Dir(portable[idx].Major)
+					var users []java.JavaUser
+					for _, s := range snaps {
+						cfgMatch := inst.JavaPathInside(s.cfgPath, dir)
+						runMatch := s.runPath != "" && inst.JavaPathInside(s.runPath, dir)
+						if cfgMatch || runMatch {
+							users = append(users, java.JavaUser{Name: s.name, Running: runMatch || (cfgMatch && s.active)})
+						}
+					}
+					if len(users) > 0 {
+						slices.SortFunc(users, func(a, b java.JavaUser) int { return strings.Compare(a.Name, b.Name) })
+						portable[idx].UsedBy = users
+					}
+				}
+				for idx := range scanned {
+					sp := filepath.Clean(scanned[idx].Path)
+					var users []java.JavaUser
+					for _, s := range snaps {
+						cfgMatch := strings.EqualFold(s.cfgPath, sp)
+						runMatch := s.runPath != "" && strings.EqualFold(filepath.Clean(s.runPath), sp)
+						if cfgMatch || runMatch {
+							users = append(users, java.JavaUser{Name: s.name, Running: runMatch || (cfgMatch && s.active)})
+						}
+					}
+					if len(users) > 0 {
+						slices.SortFunc(users, func(a, b java.JavaUser) int { return strings.Compare(a.Name, b.Name) })
+						scanned[idx].UsedBy = users
+					}
+				}
 			}
 			incomplete := java.IncompletePortable()
 			return map[string]any{"portable": portable, "scanned": scanned, "incomplete": incomplete}, nil

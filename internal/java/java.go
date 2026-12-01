@@ -29,10 +29,17 @@ import (
 	"minedeck/internal/zipguard"
 )
 
+// JavaUser 正在配置或运行着某套 Java 的服务器（v3.3.0 B5-10）。
+type JavaUser struct {
+	Name    string `json:"name"`
+	Running bool   `json:"running"`
+}
+
 type Info struct {
-	Major int          `json:"major"`
-	Path  string       `json:"path"` // java.exe 绝对路径
-	Check *CheckResult `json:"check,omitempty"`
+	Major  int          `json:"major"`
+	Path   string       `json:"path"` // java.exe 绝对路径
+	Check  *CheckResult `json:"check,omitempty"`
+	UsedBy []JavaUser   `json:"usedBy,omitempty"`
 }
 
 func Dir(major int) string {
@@ -86,7 +93,13 @@ func Installed() []Info {
 	return out
 }
 
-var ensureMu sync.Mutex
+var (
+	ensureMu        sync.Mutex
+	activeDownloads atomic.Int32
+)
+
+// Busy 报告当前是否正在下载或安装 MineDeck 的 Java 运行时（用于清理缓存时的并发保护）。
+func Busy() bool { return activeDownloads.Load() > 0 }
 
 // Ensure 确保指定 major 版本的便携 Java 就绪，返回 java.exe 绝对路径。
 const (
@@ -103,6 +116,8 @@ func Ensure(ctx context.Context, major int, logf func(string, ...any), prog dl.P
 	if err := autoInstallErr(major); err != nil { // Mac 版还没接上下载源（见 scan_darwin.go）
 		return "", err
 	}
+	activeDownloads.Add(1)
+	defer activeDownloads.Add(-1)
 	logf("需要 Java %d，开始下载便携式运行时（不影响系统环境）", major)
 	// 先放「还没装完」的记号，整套装完（finalize）才拿掉：中途失败或程序被结束，留下的半截不会被当成装好了
 	if err := os.MkdirAll(app.RuntimesDir, 0o755); err != nil {

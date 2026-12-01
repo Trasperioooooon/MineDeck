@@ -2,6 +2,7 @@ package inst
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/events"
+	"minedeck/internal/fakeserver"
+	"minedeck/internal/java"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/mclog"
 	"minedeck/internal/mcsrc"
@@ -86,6 +89,18 @@ func (m *Manager) startInstance(i *Instance) error {
 	if preOK {
 		preResolved = resolveBindTarget(preTarget)
 	}
+	// B5-35：开服前在锁外跑一次 java -version，提前拦住缺失 jvm.dll 等损坏的 Java，不阻塞 procMu。
+	// 假服务器测试（MINEDECK_FAKE_SERVER=1）用测试二进制充当 java.exe，跳过此检查。
+	var preJavaPath string
+	var preJavaCheck *java.CheckResponse
+	if os.Getenv(fakeserver.Env) != "1" {
+		jMajor, jPath := i.JavaSnapshot()
+		if st, serr := os.Stat(jPath); serr == nil && !st.IsDir() {
+			chk := java.CheckForStart(context.Background(), jPath, jMajor)
+			preJavaPath = jPath
+			preJavaCheck = &chk
+		}
+	}
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
 	checkReadyLocked := func() error {
@@ -106,6 +121,10 @@ func (m *Manager) startInstance(i *Instance) error {
 			// 路径不放进报错：界面上的提示遇到路径只写结论，这句「去哪里改」就看不到了。路径记在控制台里，「设置 → 启动与内存」页也看得到
 			i.Console.Append(fmt.Sprintf("[MineDeck] 找不到 Java：%s", i.JavaPath))
 			return i.startFailed(errors.New("找不到这台服务器用的 Java，请到这台服务器详情页的「设置 → 启动与内存」里重新选一个 Java。"), false)
+		}
+		if preJavaCheck != nil && !preJavaCheck.OK && i.JavaPath == preJavaPath {
+			i.Console.Append(fmt.Sprintf("[MineDeck] Java 启动检查失败：%s", preJavaCheck.Reason))
+			return i.startFailed(fmt.Errorf("这台服务器配置的 Java 无法正常启动（%s），请到「设置 → Java 运行时」或「设置 → 启动与内存」检查或重新下载 Java。", preJavaCheck.Reason), false)
 		}
 		return nil
 	}

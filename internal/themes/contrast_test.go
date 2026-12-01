@@ -348,18 +348,20 @@ func TestSchemeListsInSync(t *testing.T) {
 			}
 		}
 	}
-	js := read("app.js")
-	if m := regexp.MustCompile(`(?s)const SCHEMES = \[(.*?)\];`).FindStringSubmatch(js); m == nil {
-		t.Error("app.js 里找不到 SCHEMES 列表")
-	} else {
-		got := ids(m[1], regexp.MustCompile(`id: "(\w+)"`))
-		same("app.js", got)
-		if len(got) == 0 || got[0] != defaultScheme {
-			t.Errorf("app.js 的方案列表应以默认方案 %s 开头：%v", defaultScheme, got)
+	for _, file := range []string{"app.js", "next/js/pages/settings/appearance.js"} {
+		js := read(file)
+		if m := regexp.MustCompile(`(?s)const SCHEMES = \[(.*?)\];`).FindStringSubmatch(js); m == nil {
+			t.Errorf("%s 里找不到 SCHEMES 列表", file)
+		} else {
+			got := ids(m[1], regexp.MustCompile(`id: "(\w+)"`))
+			same(file, got)
+			if len(got) == 0 || got[0] != defaultScheme {
+				t.Errorf("%s 的方案列表应以默认方案 %s 开头：%v", file, defaultScheme, got)
+			}
 		}
-	}
-	if m := regexp.MustCompile(`scheme: d\.scheme \|\| "(\w+)"`).FindStringSubmatch(js); m == nil || m[1] != defaultScheme {
-		t.Errorf("app.js 读取外观时的默认方案应为 %s：%v", defaultScheme, m)
+		if m := regexp.MustCompile(`scheme: d\.scheme \|\| "(\w+)"`).FindStringSubmatch(js); m == nil || m[1] != defaultScheme {
+			t.Errorf("%s 读取外观时的默认方案应为 %s：%v", file, defaultScheme, m)
+		}
 	}
 }
 
@@ -424,7 +426,7 @@ func nextChecks() []check {
 		{fg: "--term-muted", bg: "--term-pre-bg", base: "--term-bg", min: 4.5},
 		// ---- 阶段 4 结束 ----
 		// ---- 阶段 5：全局设置、引导页、下载与更新 ----
-
+		check{fg: "--muted", bg: "--pill-off", base: "--surface", min: 4.5},
 		// ---- 阶段 5 结束 ----
 		// ---- 阶段 6：AI 助手面板、工具箱 ----
 
@@ -498,6 +500,10 @@ var nextExempt = map[string]string{
 	"--mem-knob-ring":        "内存滑块把手外圈隔断描边，图形，不承载字",
 	"--line-selected-strong": "选中节点卡片与已有隧道行的描边，不承载字",
 	"--line-dashed":          "未连接平台账号虚线占位框描边，不承载字",
+	"--av-ov":                "服务器头像上传悬停半透明黑遮罩，仅放纯白相机图标，不承载正文",
+	"--ring-play":            "新建向导玩法卡选中滑动框描边，图形，不承载字",
+	"--step-dot":             "任务步骤待执行像素点，纯图形，不承载字",
+	"--xp-cell":              "任务 30 格经验条未点亮格底色，图形，不承载字",
 	// ---- 阶段 3 结束 ----
 	// ---- 阶段 4：服务器详情页 ----
 	"--pane-dim":       "扩展子页总开关关闭时覆盖下方 inert 设置区的半透明暗罩，不按常规可读正文核对",
@@ -515,7 +521,28 @@ var nextExempt = map[string]string{
 	"--warn-badge-hov": "常驻提示计数胶囊悬停底色",
 	// ---- 阶段 4 结束 ----
 	// ---- 阶段 5：全局设置、引导页、下载与更新 ----
-
+	"--surface-o":     "铺壁纸调卡片透明度时，弹窗与浮层还原的不透明 --surface 副本",
+	"--surface-2-o":   "铺壁纸调卡片透明度时，弹窗与浮层还原的不透明 --surface-2 副本",
+	"--col-o":         "铺壁纸调卡片透明度时，弹窗与浮层还原的不透明 --col 副本（与 --col 同混法）",
+	"--surface-85":    "用户自选背景图时面板 15% 透明档位（下层为自选图片，不参与固定对比度计算）",
+	"--surface-70":    "用户自选背景图时面板 30% 透明档位（下层为自选图片，不参与固定对比度计算）",
+	"--surface-55":    "用户自选背景图时面板 45% 透明档位（下层为自选图片，不参与固定对比度计算）",
+	"--surface-2-85":  "用户自选背景图时次级底色 15% 透明档位（下层为自选图片）",
+	"--surface-2-70":  "用户自选背景图时次级底色 30% 透明档位（下层为自选图片）",
+	"--surface-2-55":  "用户自选背景图时次级底色 45% 透明档位（下层为自选图片）",
+	"--col-85":        "用户自选背景图时栏底色 15% 透明档位（下层为自选图片）",
+	"--col-70":        "用户自选背景图时栏底色 30% 透明档位（下层为自选图片）",
+	"--col-55":        "用户自选背景图时栏底色 45% 透明档位（下层为自选图片）",
+	"--bg-scrim":      "用户自选背景图上的页面底色半透明遮罩层，不承载正文",
+	"--line-dash":     "背景图虚线占位框边框，图形，不承载字",
+	"--line-dash-hov": "背景图虚线占位框悬停边框，图形，不承载字",
+	"--pv-dot":        "外观页配色预览缩略图里的小胶囊圆点，纯装饰，不承载字",
+	"--ring-sw":       "外观页强调色色块细内框，描边，不承载字",
+	"--ring-acc":      "外观页强调色滑动选中环，描边，不承载字",
+	"--ring-bgi":      "外观页背景图预览框细内边，描边，不承载字",
+	"--ring-bgi-hov":  "外观页背景图预览框悬停高光覆层，纯装饰，不承载字",
+	"--ring-err":      "引导页未同意协议行内描红提示框，描边，不承载字",
+	"--line-warn":     "警告态输入框描边，图形，不承载字",
 	// ---- 阶段 5 结束 ----
 	// ---- 阶段 6：AI 助手面板、工具箱 ----
 	"--line-warning": "待确认卡片与皮肤撞槽行的警告描边，图形，不承载字",

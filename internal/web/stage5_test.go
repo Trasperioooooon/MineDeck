@@ -94,3 +94,64 @@ func TestStage5Batch1RoutesEndToEnd(t *testing.T) {
 		t.Fatalf("修改后 readFiles 应为 never，实际 %q", aiResp.Data.ReadFiles)
 	}
 }
+
+func TestStage5Batch2RoutesEndToEnd(t *testing.T) {
+	e := newFullEnv(t)
+
+	// ---- B5-08: DELETE /api/trusted-hosts ----
+	app.TrustHost("mediafilez.forgecdn.net", app.TrustScopeModpack)
+	e.call(t, "DELETE", "/api/trusted-hosts?host=mediafilez.forgecdn.net", "", 403, fromLAN)
+	rec := e.call(t, "DELETE", "/api/trusted-hosts?host=mediafilez.forgecdn.net", "", 200)
+	if !strings.Contains(rec.Body.String(), `"removed":true`) {
+		t.Fatalf("DELETE /api/trusted-hosts 返回异常：%s", rec.Body)
+	}
+
+	// ---- B5-09: GET /api/cache & POST /api/cache/clean ----
+	e.call(t, "GET", "/api/cache", "", 200)
+	e.call(t, "POST", "/api/cache/clean", "", 403, fromLAN)
+	rec = e.call(t, "POST", "/api/cache/clean", "", 200)
+	if !strings.Contains(rec.Body.String(), `"total":0`) {
+		t.Fatalf("POST /api/cache/clean 返回异常：%s", rec.Body)
+	}
+
+	// ---- B5-15: GET /api/update/status ----
+	rec = e.call(t, "GET", "/api/update/status", "", 200)
+	if !strings.Contains(rec.Body.String(), `"phase":"idle"`) {
+		t.Fatalf("GET /api/update/status 返回异常：%s", rec.Body)
+	}
+
+	// ---- B5-11: POST /api/javas/download ----
+	e.call(t, "POST", "/api/javas/download", `{"major":21}`, 403, fromLAN)
+	e.call(t, "POST", "/api/javas/download", `{"major":3}`, 400)
+
+	// ---- B5-17: POST /api/bg & DELETE /api/bg/{name} ----
+	pngBytes := "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+	e.call(t, "POST", "/api/bg?name=sky.png", pngBytes, 403, fromLAN)
+	e.call(t, "POST", "/api/bg?name=bad.svg", "<svg></svg>", 400)
+	rec = e.call(t, "POST", "/api/bg?name=sky.png", pngBytes, 200)
+	if !strings.Contains(rec.Body.String(), `"name":"sky.png"`) {
+		t.Fatalf("POST /api/bg 返回异常：%s", rec.Body)
+	}
+	e.call(t, "DELETE", "/api/bg/sky.png", "", 403, fromLAN)
+	rec = e.call(t, "DELETE", "/api/bg/sky.png", "", 200)
+	if !strings.Contains(rec.Body.String(), `"removed":true`) {
+		t.Fatalf("DELETE /api/bg/sky.png 返回异常：%s", rec.Body)
+	}
+
+	// ---- B5-20: GET /api/relocate/check & POST /api/relocate ----
+	e.call(t, "GET", "/api/relocate/check", "", 200)
+	e.call(t, "POST", "/api/relocate", `{"destDir":"D:\\MineDeck"}`, 403, fromLAN)
+	e.call(t, "POST", "/api/relocate", `{}`, 400)
+
+	// ---- B5-03: 隧道名称超长与重名拦截 ----
+	e.call(t, "POST", "/api/tunnels", `{"provider":"custom","name":"同名测试","serverAddr":"frp.example.com","serverPort":7000,"remotePort":25566,"localPort":25565}`, 200)
+	e.call(t, "POST", "/api/tunnels", `{"provider":"custom","name":"同名测试","serverAddr":"frp.example.com","serverPort":7000,"remotePort":25567,"localPort":25565}`, 400)
+	e.call(t, "POST", "/api/tunnels", `{"provider":"custom","name":"1234567890123456789012345678901","serverAddr":"frp.example.com","serverPort":7000,"remotePort":25568,"localPort":25565}`, 400)
+
+	// ---- B5-13: 停用 AI 后 GET /api/app 带 aiDisabled:true ----
+	e.call(t, "PUT", "/api/ai/provider", `{"preset":""}`, 200)
+	appBody := e.call(t, "GET", "/api/app", "", 200).Body.String()
+	if !strings.Contains(appBody, `"aiDisabled":true`) {
+		t.Fatalf("停用 AI 后 GET /api/app 应带 aiDisabled:true：%s", appBody)
+	}
+}

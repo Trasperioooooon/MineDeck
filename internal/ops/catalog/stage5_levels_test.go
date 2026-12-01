@@ -9,7 +9,15 @@ func init() {
 			"task.retry",
 			"java.check",
 			"java.redownload",
+			"java.download",
 			"ai.readfiles.set",
+			"app.trustedhost.remove",
+			"app.cache.get",
+			"app.cache.clean",
+			"app.update.status",
+			"app.update.download",
+			"app.relocate.check",
+			"app.relocate.execute",
 		},
 	})
 }

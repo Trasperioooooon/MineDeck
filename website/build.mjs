@@ -251,7 +251,7 @@ json('releases.json', {
   latest_stable: pickRelease(data.latest_stable), latest_beta: pickRelease(data.latest_beta),
   releases: data.releases.map((r) => ({ tag: r.tag, name: r.name, channel: r.channel, published_at: r.published_at, summary: r.summary, url: `${site}/releases/${encodeURIComponent(r.tag)}/`, assets: r.assets.map(({ name, size, sha256, mirror_url, github_url }) => ({ name, size, sha256, mirror_url, github_url })) })),
 });
-const latestOf = (r) => r && { tag: r.tag, date: r.published_at, url: `${site}/releases/${encodeURIComponent(r.tag)}/`, sha256: r.exe?.sha256 ?? null, size: r.exe?.size ?? null, download: r.exe?.mirror_url || r.exe?.github_url || null, github: r.exe?.github_url ?? null };
+const latestOf = (r) => r && { tag: r.tag, date: r.published_at, url: `${site}/releases/${encodeURIComponent(r.tag)}/`, sha256: r.exe?.sha256 ?? null, size: r.exe?.size ?? null, download: r.exe?.mirror_url || r.exe?.github_url || null, github: r.exe?.github_url ?? null, notes: r.notes || '', summary: r.summary || '' };
 json('latest.json', { generated_at: data.generated_at, stable: latestOf(data.latest_stable), beta: latestOf(data.latest_beta) });
 json('stats.json', { generated_at: data.generated_at, repo: data.repoInfo, contributors: data.contributors.list.map(({ login, contributions, html_url }) => ({ login, contributions, html_url })), activity: { source: data.activity.source, days: data.activity.days } });
 json('docs-index.zh.json', data.docs.searchIndex.zh);

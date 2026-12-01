@@ -50,10 +50,13 @@ type CreateReq struct {
 	LocalSource string `json:"localSource,omitempty"`
 	Root        string `json:"root"` // 自定义存放根目录（空=全局默认），仅创建时使用
 	// WorldPlan 用已有地图开服：地图导入的计划编号（internal/worldimport）。地图在登记实例之前放好，放不进去整台不建。
-	WorldPlan    string `json:"worldPlan,omitempty"`
-	WorldAck     bool   `json:"worldAck,omitempty"`     // 预览里要确认的项（版本、模组）用户已确认
-	WorldOwner   string `json:"-"`                      // 发起的人（操作层填），计划只认发起检测的那个人
-	LanBroadcast *bool  `json:"lanBroadcast,omitempty"` // 服务器运行时是否在局域网列表中显示（nil 默认开）
+	WorldPlan        string           `json:"worldPlan,omitempty"`
+	WorldAck         bool             `json:"worldAck,omitempty"`         // 预览里要确认的项（版本、模组）用户已确认
+	WorldOwner       string           `json:"-"`                          // 发起的人（操作层填），计划只认发起检测的那个人
+	LanBroadcast     *bool            `json:"lanBroadcast,omitempty"`     // 服务器运行时是否在局域网列表中显示（nil 默认开）
+	Icon             string           `json:"icon,omitempty"`             // 64×64 PNG 服务器图标（data URL 或 base64，B3-02）
+	WhitelistPlayers []string         `json:"whitelistPlayers,omitempty"` // 初始白名单玩家名列表（B3-04）
+	Tunnel           *CreateTunnelReq `json:"tunnel,omitempty"`           // 创建完成后顺手配置的穿透隧道（B3-05 / B3-06 / C10）
 }
 
 // createSteps 创建流水线的步骤名（整合包导入在其后追加额外步骤）。
@@ -62,6 +65,9 @@ var createSteps = []string{"解析版本信息", "准备 Java 运行时", "下�
 // validateCreate 校验创建请求并返回目标目录（供普通创建与整合包导入共用）。
 func (m *Manager) validateCreate(req *CreateReq) (string, error) {
 	if err := checkInstanceReq(req, true); err != nil {
+		return "", err
+	}
+	if err := m.validateCreateExtras(req); err != nil {
 		return "", err
 	}
 	return m.reserveInstanceDir(req)
@@ -187,7 +193,11 @@ func (m *Manager) CreateAsync(req CreateReq) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	t, ctx := m.Tasks.New(fmt.Sprintf("创建服务器 %s（%s %s）", req.Name, req.Core, req.MC), createSteps)
+	steps := append([]string{}, createSteps...)
+	if req.Tunnel != nil {
+		steps = append(steps, createTunnelStepName)
+	}
+	t, ctx := m.Tasks.New(fmt.Sprintf("创建服务器 %s（%s %s）", req.Name, req.Core, req.MC), steps)
 	t.EnableCancel()
 	go func() {
 		defer m.releaseCreating(req.Name)
@@ -307,12 +317,19 @@ func (m *Manager) runCreateWith(ctx context.Context, t *tasks.Task, req CreateRe
 		if err := fetchToInstance(ctx, t, art, "forge", dir, art.FileName); err != nil {
 			return err
 		}
-		// 传统 Forge（<=1.16.5）安装器会直连 Mojang 下载原版服务端，
+		// 传统 Forge（<=1.16.5）和现代 Forge（>=1.17）安装器都会直连 Mojang 下载原版服务端，
 		// 预放置到其检查路径可让安装器校验哈希后跳过下载。
 		if newer117, err := mcsrc.NewerOrEqual(ctx, req.MC, "1.17"); err == nil && !newer117 {
 			t.Logf("预放置原版服务端（加速安装器）")
 			if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC,
 				dir, "minecraft_server."+req.MC+".jar"); err != nil {
+				return err
+			}
+		} else {
+			t.Logf("预放置原版服务端（加速安装器）")
+			preDest := ForgeVanillaRelPath(filepath.Join(dir, art.FileName), req.MC)
+			if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC,
+				dir, preDest); err != nil {
 				return err
 			}
 		}
@@ -425,22 +442,36 @@ func (m *Manager) runCreateWith(ctx context.Context, t *tasks.Task, req CreateRe
 
 	// ---- 步骤 5：完成初始化后才发布实例 ----
 	t.StartStep(5)
-	return m.completeCreate(parent, t, inst, withCreateWhitelist(t, req, beforePublish))
+	if err := m.completeCreate(parent, t, inst, withCreateWhitelistCtx(parent, t, req, beforePublish)); err != nil {
+		return err
+	}
+	if req.Tunnel != nil {
+		steps := t.Snapshot().Steps
+		if len(steps) > 0 {
+			m.runCreateTunnelStep(parent, t, len(steps)-1, inst, *req.Tunnel)
+		}
+	}
+	return nil
 }
 
-// withCreateWhitelist 发布之前最后一步：把白名单开关写进 server.properties。放在 beforePublish（整合包的下载和覆盖目录）之后：
-// 覆盖目录可以带着整合包自己的 server.properties 整个盖上来，白名单以表单上的开关为准。代理端没有这个文件，不写。
+// withCreateWhitelist 发布之前最后一步：把图标、白名单开关与初始白名单玩家写进目录。保持 3 参签名兼容既有测试。
 func withCreateWhitelist(t *tasks.Task, req CreateReq, beforePublish func(*Instance) error) func(*Instance) error {
-	if mcsrc.KindOf(req.Core) == mcsrc.KindProxy {
-		return beforePublish
-	}
+	return withCreateWhitelistCtx(context.Background(), t, req, beforePublish)
+}
+
+func withCreateWhitelistCtx(ctx context.Context, t *tasks.Task, req CreateReq, beforePublish func(*Instance) error) func(*Instance) error {
 	return func(i *Instance) error {
 		if beforePublish != nil {
 			if err := beforePublish(i); err != nil {
 				return err
 			}
 		}
-		return writeCreateWhitelist(t, i.Dir, req.Whitelist)
+		if mcsrc.KindOf(req.Core) != mcsrc.KindProxy {
+			if err := writeCreateWhitelist(t, i.Dir, req.Whitelist); err != nil {
+				return err
+			}
+		}
+		return writeCreateExtras(ctx, t, i.Dir, req)
 	}
 }
 
@@ -495,13 +526,23 @@ func (m *Manager) completeCreate(ctx context.Context, t *tasks.Task, i *Instance
 	m.mu.Lock()
 	m.insts[i.Name] = i
 	m.mu.Unlock()
-	t.Logf("服务器创建完成 ✔")
+	if t.Snapshot().Kind == "modpack" {
+		t.Logf("整合包导入完成 ✔")
+	} else {
+		t.Logf("服务器创建完成 ✔")
+	}
 	return nil
 }
 
 // cancelledOr 任务是用户点了取消才停下的：报「已取消」，不把流水线里冒出来的那句 context canceled 当成失败原因给人看。
 func cancelledOr(t *tasks.Task, err error) error {
 	if t.Cancelled() {
+		switch t.Snapshot().Kind {
+		case "modpack":
+			return fmt.Errorf("已取消，未导入整合包")
+		case "adopt":
+			return fmt.Errorf("已取消，未接管服务器")
+		}
 		return fmt.Errorf("已取消，没有创建服务器")
 	}
 	return err
@@ -606,8 +647,10 @@ func copyFileContext(ctx context.Context, src, dst string) error {
 }
 
 // runInstaller 以匹配的 Java 运行 Forge/NeoForge 官方安装器（--installServer）。
-// 加固：镜像参数（--mirror 指向 BMCLAPI）+ 网络抖动自动重试。
+// 加固：共享库缓存复用 + 镜像参数（--mirror 指向 BMCLAPI）+ 网络抖动自动重试 + 失败时保留安装日志。
 func runInstaller(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string) error {
+	installerPath := filepath.Join(dir, installerJar)
+	restoreCachedLibraries(ctx, t, dir, installerPath)
 	var lastErr error
 	for attempt := 1; attempt <= 3; attempt++ {
 		if attempt > 1 {
@@ -620,14 +663,21 @@ func runInstaller(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar
 			}
 		}
 		lastErr = runInstallerOnce(ctx, t, javaExe, dir, installerJar)
+		// 无论成败，立即把校验通过的依赖库回收到共享缓存，防止失败清理目录后重复下载
+		harvestInstalledLibraries(dir, installerPath)
 		if lastErr == nil {
 			return nil
 		}
 		if ctx.Err() != nil {
+			preserveInstallerLog(dir, installerJar)
 			return ctx.Err()
 		}
 	}
-	return errhint.Wrap(fmt.Errorf("安装器多次运行失败：%w。请查看服务器文件夹里的 installer.jar.log，或在「设置 → 下载与网络」中切换下载源后重试。", lastErr), "可以在「设置 → 下载与网络」切换下载源重试，或查看安装日志")
+	if savedLog := preserveInstallerLog(dir, installerJar); savedLog != "" {
+		t.Logf("安装器日志已保存到：%s", savedLog)
+		return errhint.Wrap(fmt.Errorf("安装器多次运行失败：%w。安装日志已保存到 %s，也可在「设置 → 下载与网络」中切换下载源后重试。", lastErr, savedLog), "可以在「设置 → 下载与网络」切换下载源重试，或查看已保存的安装日志")
+	}
+	return errhint.Wrap(fmt.Errorf("安装器多次运行失败：%w。可在「设置 → 下载与网络」中切换下载源后重试，或展开任务日志查看输出。", lastErr), "可以在「设置 → 下载与网络」切换下载源重试，或查看安装日志")
 }
 
 func runInstallerOnce(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string) error {
@@ -772,7 +822,10 @@ func locateLaunchTarget(dir string, core mcsrc.Core, ctx context.Context, mc str
 			}
 		}
 	}
-	return "", fmt.Errorf("安装器未生成可识别的服务端启动文件，请查看服务器文件夹中的 installer.log")
+	if savedLog := preserveInstallerLog(dir, ""); savedLog != "" {
+		return "", fmt.Errorf("安装器未生成可识别的服务端启动文件，安装日志已保存到 %s", savedLog)
+	}
+	return "", fmt.Errorf("安装器未生成可识别的服务端启动文件，请展开任务日志查看安装器输出")
 }
 
 // log4shell 缓解参数（Mojang 官方方案，见 minecraft.net 2021-12-10 的公告）：

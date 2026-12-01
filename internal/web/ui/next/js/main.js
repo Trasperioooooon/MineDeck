@@ -20,13 +20,28 @@ import { openLogin } from "./shell/login.js";
 import { mountScale } from "./shell/scale.js";
 import { mountSplash } from "./shell/splash.js";
 import { mountTitlebar } from "./shell/titlebar.js";
+import { mountWallpaper } from "./shell/wallpaper.js";
+
+const CURRENT_TOS_VERSION = 2;
+
+function needsWelcome(info) {
+  const cfg = info && info.config;
+  if (!cfg || typeof cfg !== "object") return false;
+  if (!cfg.onboarded || !cfg.tosAccepted) return true;
+  return (Number(cfg.tosVersion) || 0) < CURRENT_TOS_VERSION;
+}
+
+let appStarted = false;
+let welcomeActive = false;
 
 configure({
   // 回了 401（局域网里没登录或会话过期）：弹局域网登录框，成功后刷新程序信息并重装当前页
   // （router.reload：不问离开前拦；这一页有没存的修改时不重装，修改留着，再点保存就能存上）
   login: () => openLogin({
     onSuccess: () => {
-      appInfo.refresh().then(() => host.reportBg(), e => { if (!e.needLogin) reportError(e); });
+      appInfo.refresh().then(info => {
+        if (!needsWelcome(info)) host.reportBg();
+      }, e => { if (!e.needLogin) reportError(e); });
       router.reload(); // 第一页还没装上时什么都不做：它正在装，装的时候带着刚拿到的登录
     },
   }),
@@ -50,73 +65,131 @@ mountTitlebar(document.getElementById("titlebar"), {
 // 启动画面（窗口版冷启动）：先挂上第一帧（--bg 底色和第一行方块）再调 host.ready()，避免窗口现身时先闪空页面
 mountSplash(document.getElementById("splash"), { pages });
 host.ready(); // 冷启动：画出两帧再叫窗口现身，不等后端的数据
-const shell = mountDock({
-  dock: document.getElementById("dock"),
-  wnav: document.getElementById("wnav"),
-  pages,
-});
 
-router.start({
-  el: pages,
-  // 阶段 3 到 6 并行开发：各阶段的路由和旧地址只加在自己的分区里（docs/计划/2026-11-30-v3.3.0-阶段3到6并行约定.md 第四节）
-  routes: [
-    { path: "/", page: () => import("./pages/home/index.js") },
-    // ---- 阶段 3：新建、导入、任务页 ----
+function startApp() {
+  if (appStarted) return;
+  appStarted = true;
+  mountWallpaper();
+  const shell = mountDock({
+    dock: document.getElementById("dock"),
+    wnav: document.getElementById("wnav"),
+    pages,
+  });
 
-    // ---- 阶段 3 结束 ----
-    // ---- 阶段 4：服务器详情页 ----
-    { path: "/inst/:name/:tab/:sub?", page: () => import("./pages/inst/index.js") },
-    // ---- 阶段 4 结束 ----
-    // ---- 阶段 5：全局设置、引导页、下载与更新 ----
+  router.start({
+    el: pages,
+    // 阶段 3 到 6 并行开发：各阶段的路由和旧地址只加在自己的分区里（docs/计划/2026-11-30-v3.3.0-阶段3到6并行约定.md 第四节）
+    routes: [
+      { path: "/", page: () => import("./pages/home/index.js") },
+      // ---- 阶段 3：新建、导入、任务页 ----
+      { path: "/new", page: () => import("./pages/new/index.js") },
+      { path: "/import/:kind?", page: () => import("./pages/import/index.js") },
+      { path: "/task/:id", page: () => import("./pages/task/index.js") },
+      // ---- 阶段 3 结束 ----
+      // ---- 阶段 4：服务器详情页 ----
+      { path: "/inst/:name/:tab/:sub?", page: () => import("./pages/inst/index.js") },
+      // ---- 阶段 4 结束 ----
+      // ---- 阶段 5：全局设置、引导页、下载与更新 ----
+      { path: "/settings/:sec?", page: () => import("./pages/settings/index.js") },
+      // ---- 阶段 5 结束 ----
+      // ---- 阶段 6：AI 助手面板、工具箱 ----
+      ...(import("./shell/assistant.js").then(m => m.mountAssistant(shell), reportError), [
+        { path: "/toolbox/:tool?", page: () => import("./pages/toolbox/index.js") },
+      ]),
+      // ---- 阶段 6 结束 ----
+    ],
+    // 旧地址对照表（前端结构第四节）：目标页有了才登记，其余的跟着各页加
+    aliases: [
+      { from: "/instances", to: "/" },
+      // ---- 阶段 3 ----
+      { from: "/create", to: "/new" },
+      { from: "/create/new", to: "/new" },
+      { from: "/import", to: "/import/modpack" },
+      { from: "/import/world", to: "/import/map" },
+      { from: "/create/import", to: "/import/modpack" },
+      { from: "/create/world", to: "/import/map" },
+      { from: "/create/transfer", to: "/import/transfer" },
+      { from: "/create/adopt", to: "/import/adopt" },
+      // ---- 阶段 3 结束 ----
+      // ---- 阶段 4 ----
+      { from: "/inst/:name", to: p => `/inst/${encodeURIComponent(p.name)}/console` },
+      { from: "/inst/:name/backups", to: p => `/inst/${encodeURIComponent(p.name)}/world/backups` },
+      { from: "/inst/:name/worldmap", to: p => `/inst/${encodeURIComponent(p.name)}/world/map` },
+      { from: "/inst/:name/map", to: p => `/inst/${encodeURIComponent(p.name)}/world/map` },
+      { from: "/inst/:name/common", to: p => `/inst/${encodeURIComponent(p.name)}/settings/common` },
+      { from: "/inst/:name/jvm", to: p => `/inst/${encodeURIComponent(p.name)}/settings/jvm` },
+      { from: "/inst/:name/raw", to: p => `/inst/${encodeURIComponent(p.name)}/settings/raw` },
+      { from: "/inst/:name/props", to: p => `/inst/${encodeURIComponent(p.name)}/settings/raw` },
+      { from: "/inst/:name/gameai", to: p => `/inst/${encodeURIComponent(p.name)}/ext/gameai` },
+      { from: "/inst/:name/companion", to: p => `/inst/${encodeURIComponent(p.name)}/ext/companion` },
+      { from: "/inst/:name/music", to: p => `/inst/${encodeURIComponent(p.name)}/ext/music` },
+      { from: "/inst/:name/mods", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
+      { from: "/inst/:name/plugins", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
+      // ---- 阶段 4 结束 ----
+      // ---- 阶段 5 ----
+      { from: "/tunnels", to: "/settings/tunnels" },
+      { from: "/settings/startup", to: "/settings/about" },
+      { from: "/settings/notify", to: "/settings/about" },
+      // ---- 阶段 5 结束 ----
+      // ---- 阶段 6 ----
+      { from: "/toolbox/skin-pack", to: "/toolbox/skin" },
+      { from: "/toolbox/mrpack-export", to: "/toolbox/mrpack" },
+      // ---- 阶段 6 结束 ----
+    ],
+    fallback: "/",
+    shell,
+    ask: askLeave,
+  });
+}
 
-    // ---- 阶段 5 结束 ----
-    // ---- 阶段 6：AI 助手面板、工具箱 ----
-    ...(import("./shell/assistant.js").then(m => m.mountAssistant(shell), reportError), [
-      { path: "/toolbox/:tool?", page: () => import("./pages/toolbox/index.js") },
-    ]),
-    // ---- 阶段 6 结束 ----
-  ],
-  // 旧地址对照表（前端结构第四节）：目标页有了才登记，其余的跟着各页加
-  aliases: [
-    { from: "/instances", to: "/" },
-    // ---- 阶段 3 ----
-
-    // ---- 阶段 3 结束 ----
-    // ---- 阶段 4 ----
-    { from: "/inst/:name", to: p => `/inst/${encodeURIComponent(p.name)}/console` },
-    { from: "/inst/:name/backups", to: p => `/inst/${encodeURIComponent(p.name)}/world/backups` },
-    { from: "/inst/:name/worldmap", to: p => `/inst/${encodeURIComponent(p.name)}/world/map` },
-    { from: "/inst/:name/map", to: p => `/inst/${encodeURIComponent(p.name)}/world/map` },
-    { from: "/inst/:name/common", to: p => `/inst/${encodeURIComponent(p.name)}/settings/common` },
-    { from: "/inst/:name/jvm", to: p => `/inst/${encodeURIComponent(p.name)}/settings/jvm` },
-    { from: "/inst/:name/raw", to: p => `/inst/${encodeURIComponent(p.name)}/settings/raw` },
-    { from: "/inst/:name/props", to: p => `/inst/${encodeURIComponent(p.name)}/settings/raw` },
-    { from: "/inst/:name/gameai", to: p => `/inst/${encodeURIComponent(p.name)}/ext/gameai` },
-    { from: "/inst/:name/companion", to: p => `/inst/${encodeURIComponent(p.name)}/ext/companion` },
-    { from: "/inst/:name/music", to: p => `/inst/${encodeURIComponent(p.name)}/ext/music` },
-    { from: "/inst/:name/mods", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
-    { from: "/inst/:name/plugins", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
-    // ---- 阶段 4 结束 ----
-    // ---- 阶段 5 ----
-
-    // ---- 阶段 5 结束 ----
-    // ---- 阶段 6 ----
-    { from: "/toolbox/skin-pack", to: "/toolbox/skin" },
-    { from: "/toolbox/mrpack-export", to: "/toolbox/mrpack" },
-    // ---- 阶段 6 结束 ----
-  ],
-  fallback: "/",
-  shell,
-  ask: askLeave,
-});
+async function showWelcome(info) {
+  welcomeActive = true;
+  try {
+    const mod = await import("./pages/welcome/index.js");
+    await router.loadStyles(mod.styles || ["pages/welcome.css"]);
+    const hostEl = document.createElement("div");
+    hostEl.className = "pg wl-pg";
+    hostEl.tabIndex = -1;
+    pages.replaceChildren(hostEl);
+    mod.mountWelcome({
+      el: hostEl,
+      info,
+      onDone: async () => {
+        welcomeActive = false;
+        hostEl.remove();
+        await appInfo.refresh().catch(() => {});
+        host.reportBg();
+        if (!location.hash || location.hash === "#") {
+          history.replaceState(history.state, "", location.pathname + location.search + "#/");
+        }
+        startApp();
+      },
+    });
+  } catch (e) {
+    welcomeActive = false;
+    reportError(e);
+    startApp();
+  }
+}
 
 // 外观跟着系统走（amh_theme 是 auto）时，系统换了明暗跟着换，这一帧暂停过渡、整页一次换色
 matchMedia("(prefers-color-scheme: light)").addEventListener("change", e => {
   const root = document.documentElement;
   if (root.dataset.themePref !== "auto") return;
   instant(() => { root.dataset.theme = e.matches ? "light" : "dark"; });
-  host.reportBg();
+  if (!welcomeActive) host.reportBg();
 });
 
-// 程序信息：读到配置以后才知道后端存着的窗口底色，这时报一次
-appInfo.refresh().then(() => host.reportBg(), e => { if (!e.needLogin) reportError(e); });
+// 程序信息：未完成引导或未同意新版协议时先出引导页（同意前不装胶囊、不上报窗口底色，保持零写入 B5-18）；
+// 其余情况或 401/断连直接起主路由，让首页与登录框接手。
+appInfo.refresh().then(info => {
+  if (needsWelcome(info)) {
+    showWelcome(info);
+    return;
+  }
+  startApp();
+  host.reportBg();
+}, e => {
+  if (!e || !e.needLogin) reportError(e);
+  startApp();
+});
