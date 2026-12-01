@@ -961,10 +961,10 @@ export function mount(ctx, shell) {
           if (rec.seg) rec.seg.place(false);
         }
         vscroll.paint();
-        if (pendingFocusKey) {
-          const k = pendingFocusKey;
+        const fk = pendingFocusKey || (shell && typeof shell.consumeFocus === "function" ? shell.consumeFocus() : "");
+        if (fk) {
           pendingFocusKey = "";
-          focusField(k);
+          focusField(fk);
         }
       }
     });

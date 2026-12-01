@@ -117,14 +117,11 @@ const TAB_LOADERS = {
   addons: () => import("./addons.js"),
   tasks: () => import("./tasks.js"),
   "settings/common": () => import("./settings-common.js"),
+  "settings/jvm": () => import("./settings-jvm.js"),
   "settings/raw": () => import("./settings-raw.js"),
   "ext/gameai": () => import("./ext-gameai.js"),
   "ext/companion": () => import("./ext-companion.js"),
   "ext/music": () => import("./ext-music.js"),
-};
-
-const TAB_PLACEHOLDERS = {
-  "settings/jvm": { icon: "gear", title: "启动与内存", subtitle: "将在阶段 3 内存网格部件与阶段 5 Java 检查接口合并后接入。" },
 };
 
 export function mount(ctx) {
@@ -153,6 +150,7 @@ export function mount(ctx) {
   let tabMountSeq = 0;
   let lastHeadSig = "";
   let lastNavSig = "";
+  let pendingFocus = "";
 
   // 常驻提示浮层
   let ntpEl = null;
@@ -746,7 +744,20 @@ export function mount(ctx) {
       getLanIP: () => lanIP,
       getPending: () => pendingData,
       refresh: () => fetchAll(),
-      goTab: (t, s = "") => router.go(instPath(t, s)),
+      goTab: async (t, s = "", opts = {}) => {
+        if (opts && opts.focus) {
+          const ok = await router.confirmLeave();
+          if (!ok) return false;
+          pendingFocus = String(opts.focus);
+        }
+        router.go(instPath(t, s));
+        return true;
+      },
+      consumeFocus: () => {
+        const f = pendingFocus;
+        pendingFocus = "";
+        return f;
+      },
       openPending: () => openPendingDialog(ctx, inst.name, {
         local,
         onChanged: next => { pendingData = next; paintHeader(); },
@@ -769,15 +780,10 @@ export function mount(ctx) {
         }
       });
     } else {
-      const ph = TAB_PLACEHOLDERS[tabKey] || {
-        icon: "info",
-        title: "页面开发中",
-        subtitle: "当前功能将在后续步骤接入。",
-      };
       shellNodes.cp.replaceChildren(h("div", { class: "in-cp-ph" }, emptyState({
-        icon: ph.icon,
-        title: ph.title,
-        subtitle: ph.subtitle,
+        icon: "info",
+        title: "页面不可用",
+        subtitle: "当前标签不适用于此服务器类型。",
       })));
     }
   }
