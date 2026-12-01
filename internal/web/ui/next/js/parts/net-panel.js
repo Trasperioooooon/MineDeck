@@ -187,6 +187,7 @@ export function createNetPanel(opts = {}) {
   }
 
   function emitChange() {
+    if (detailRefs.refreshBarRight) detailRefs.refreshBarRight();
     if (typeof opts.onChange === "function") opts.onChange(getValue());
   }
 
@@ -281,7 +282,13 @@ export function createNetPanel(opts = {}) {
       btn.setAttribute("aria-selected", String(cur === key));
       setTip(btn, off ? PROXY_VIA_TIP : VIA_TIP[key]);
 
-      if (key === "lan") {
+      const customMeta = typeof opts.viaMeta === "function"
+        ? opts.viaMeta(key, { accounts: st.accounts, overviews: st.overviews })
+        : null;
+      if (customMeta) {
+        if (Array.isArray(customMeta)) meta.replaceChildren(...customMeta);
+        else meta.replaceChildren(customMeta);
+      } else if (key === "lan") {
         meta.textContent = "同一 Wi-Fi / 连接自有服务端";
       } else if (off) {
         meta.textContent = "首次启动后开启";
@@ -507,8 +514,22 @@ export function createNetPanel(opts = {}) {
 
     const srvFooter = st.frps
       ? (() => {
+        const gearBtn = mode === "manage" && typeof opts.onOpenSettings === "function"
+          ? (() => {
+            const gb = h("button", {
+              type: "button",
+              class: "k-btn-ico",
+              "aria-label": "前往自建 frps 设置",
+              html: icon("gear"),
+            });
+            setTip(gb, "在「设置 → 内网穿透」中修改");
+            gb.addEventListener("click", () => opts.onOpenSettings());
+            return gb;
+          })()
+          : null;
         const el = h("div", { class: "np-fsrv" },
           h("span", {}, "frps 服务端：", h("span", { class: "mono", text: `${st.frps.addr}:${st.frps.port}` })),
+          gearBtn,
         );
         setTip(el, "在「设置 → 内网穿透」中修改");
         return el;
@@ -525,11 +546,18 @@ export function createNetPanel(opts = {}) {
           : null,
       );
 
+    const frpsExtraEl = mode === "manage" && typeof opts.renderFrpsExtra === "function"
+      ? opts.renderFrpsExtra()
+      : null;
+
     let frpsFootEl = null;
     if (mode === "manage" && typeof opts.onSaveFrps === "function") {
-      const saveBtn = h("button", { type: "button", class: "k-btn k-btn-pri", text: "保存" });
+      const saveLabel = typeof opts.frpsSaveLabel === "function"
+        ? opts.frpsSaveLabel({ frpsOn: st.frpsOn, remotePort: st.remotePort.trim() })
+        : (opts.frpsSaveLabel || "保存");
+      const saveBtn = h("button", { type: "button", class: "k-btn k-btn-pri", text: saveLabel });
       saveBtn.addEventListener("click", () => {
-        if (!remotePortOk(st.remotePort)) {
+        if (st.frpsOn && !remotePortOk(st.remotePort)) {
           st.remoteBad = true;
           remoteInp.classList.add("is-bad");
           fmsgEl.textContent = FRPS_BAD_MSG;
@@ -551,6 +579,7 @@ export function createNetPanel(opts = {}) {
         frpsBigAddr,
         h("div", { class: "np-frps-sec" }, remoteInp, fmsgEl),
         srvFooter,
+        frpsExtraEl,
         frpsFootEl,
       ),
     );
@@ -1158,16 +1187,45 @@ export function createNetPanel(opts = {}) {
       }
     });
 
+    const snapOf = () => ({
+      tab: st.swapMode ? "new" : (st.tab[prov] || "new"),
+      swapMode: st.swapMode,
+      currentNodeId: st.currentNodeId,
+      selectedNode: st.selectedNode[prov],
+      selectedTunnel: st.selectedTunnel[prov],
+      nodes: st.nodes[prov] || [],
+      tunnels: st.tunnels[prov] || [],
+      publicGame: st.publicGame,
+    });
+
+    const leftSlot = st.swapMode && typeof opts.renderBarLeft === "function"
+      ? opts.renderBarLeft(prov, snapOf())
+      : (seg ? seg.el : null);
+
+    let rightSlot = null;
+    let refreshBarRight = null;
+    if (typeof opts.renderBarRight === "function") {
+      rightSlot = h("div", { class: "np-bar-right" });
+      refreshBarRight = () => {
+        const node = opts.renderBarRight(prov, snapOf());
+        if (Array.isArray(node)) rightSlot.replaceChildren(...node.filter(Boolean));
+        else if (node) rightSlot.replaceChildren(node);
+        else rightSlot.replaceChildren();
+      };
+      refreshBarRight();
+    }
+
     const nbodyEl = h("div", { class: "np-nbody" });
-    detailRefs = { msgEl, searchInp, refreshBtn, nbodyEl };
+    detailRefs = { msgEl, searchInp, refreshBtn, nbodyEl, refreshBarRight };
     nbodyEl.replaceChildren(buildNodeBody(prov));
 
     return h("div", { class: "np-panel" },
       h("div", { class: "np-nbar" },
-        seg ? seg.el : null,
+        leftSlot,
         msgEl,
         h("label", { class: "np-nsearch" }, h("span", { html: icon("search") }), searchInp),
         refreshBtn,
+        rightSlot,
       ),
       nbodyEl,
     );
@@ -1220,6 +1278,7 @@ export function createNetPanel(opts = {}) {
       if (effectiveVia() === prov) {
         if (detailRefs.listEl) renderListContents(prov, 0);
         else renderDetail(0, "y");
+        if (detailRefs.refreshBarRight) detailRefs.refreshBarRight();
       }
     } catch (e) {
       if (isLeft(e) || destroyed) return;
@@ -1232,6 +1291,7 @@ export function createNetPanel(opts = {}) {
       if (effectiveVia() === prov) {
         if (detailRefs.listEl) renderListContents(prov, 0);
         else renderDetail(0, "y");
+        if (detailRefs.refreshBarRight) detailRefs.refreshBarRight();
       }
     }
   }
@@ -1468,7 +1528,44 @@ export function createNetPanel(opts = {}) {
       if (destroyed) return;
       st.swapMode = !!on;
       st.currentNodeId = currentNodeId || 0;
+      const v = effectiveVia();
+      if (st.swapMode && v !== "lan" && st.selectedNode[v] === st.currentNodeId) {
+        st.selectedNode[v] = null;
+      }
       renderDetail(on ? 1 : -1, "x");
+      if (st.swapMode && v !== "lan" && st.local && st.accounts[v]?.state === "connected" && !st.nodes[v] && !st.loading[v]) {
+        loadPlatformData(v, false);
+      }
+    },
+    setVia(nextVia) {
+      if (destroyed) return;
+      pickVia(nextVia);
+    },
+    setFrpsState({ frpsOn, remotePort } = {}) {
+      if (destroyed) return;
+      if (frpsOn !== undefined) st.frpsOn = !!frpsOn;
+      if (remotePort !== undefined) st.remotePort = String(remotePort ?? "");
+      if (effectiveVia() === "lan") renderDetail(0, "y");
+    },
+    paintMeta() {
+      if (!destroyed) paintViaMeta();
+    },
+    rerender() {
+      if (destroyed) return;
+      paintViaMeta();
+      renderDetail(0, "y");
+    },
+    getState() {
+      return {
+        via: effectiveVia(),
+        local: st.local,
+        swapMode: st.swapMode,
+        accounts: st.accounts,
+        overviews: st.overviews,
+        nodes: st.nodes,
+        tunnels: st.tunnels,
+        links: st.links,
+      };
     },
     refresh() {
       if (destroyed) return Promise.resolve();

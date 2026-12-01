@@ -300,9 +300,6 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 			}
 		}
 		sc.Worlds = scanAdoptWorlds(dir, level)
-		if len(sc.Worlds) > 0 {
-			sc.HasWorld = true
-		}
 		if b, err := readCapped(filepath.Join(dir, "eula.txt"), 64<<10); err == nil {
 			sc.EULA = reEULA.Match(b)
 		}

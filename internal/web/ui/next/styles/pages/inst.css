@@ -776,6 +776,13 @@
   transition: background-color var(--dur-hover) var(--ease-std);
 }
 .in-dgm:hover, .in-dga:hover { background: var(--term-field-hov); }
+.in-dga.in-dgj {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: var(--fw-medium);
+}
+.in-dga.in-dgj:hover { background: var(--accent-hover); }
+.in-dga.in-dgj.is-busy { opacity: var(--op-dim); cursor: default; }
 .in-dgm .ico, .in-dga .ico { width: 14px; height: 14px; }
 .in-dgm .ico { transition: transform var(--dur-slide) var(--ease-slide); }
 .in-dg.is-open .in-dgm .ico { transform: rotate(180deg); }
