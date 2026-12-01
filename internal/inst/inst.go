@@ -193,10 +193,11 @@ type Manager struct {
 	// worldSame 占着位、做的事确定没换世界的实例名（见 Manager.WorldUnchanged），放掉占位时一起去掉
 	worldSame map[string]bool
 	// worldUse 正在用这台服务器的世界和设置的操作（备份、保存设置）：实例名 → 在做什么 → 有几个。见 UseWorld
-	worldUse     map[string]map[string]int
-	worldPlacer  WorldPlacer
-	worldRelease func(owner, planID string)
-	Tasks        *tasks.Manager
+	worldUse      map[string]map[string]int
+	worldPlacer   WorldPlacer
+	worldRelease  func(owner, planID string)
+	tunnelCreator TunnelCreator
+	Tasks         *tasks.Manager
 
 	autoMu    sync.Mutex
 	autoHook  func(AutoAction)     // 定时任务、崩溃自动重启执行后的回调（操作层用它写操作记录）

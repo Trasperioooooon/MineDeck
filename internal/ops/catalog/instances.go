@@ -118,23 +118,32 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 
 // createParams 新建实例、导入整合包共用的参数说明。
 var createParams = map[string]*ops.Schema{
-	"name":         ops.String("实例名称，1–40 个字，不能含 \\ / : * ? \" < > |"),
-	"core":         ops.String("核心 id（见 mc.cores），如 paper、neoforge、forge、fabric、vanilla"),
-	"mc":           ops.String("Minecraft 版本（见 mc.versions）"),
-	"build":        ops.String("构建号或加载器版本（见 mc.builds）；空则取推荐的"),
-	"xmxMb":        ops.Integer("最大内存（MB），低于 512 按 2048 算"),
-	"port":         ops.Integer("端口，不在 1–65535 内按 25565 算"),
-	"eula":         ops.Boolean("是否同意 Minecraft EULA（必须由用户本人同意）"),
-	"onlineMode":   ops.Boolean("正版验证"),
-	"allowFlight":  ops.Boolean("允许飞行"),
-	"motd":         ops.String("服务器列表里显示的简介"),
-	"difficulty":   ops.String("难度：peaceful、easy、normal、hard；空则用服务端默认"),
-	"gamemode":     ops.String("默认游戏模式：survival、creative、adventure、spectator；空则用服务端默认"),
-	"whitelist":    ops.Boolean("只允许白名单里的玩家进入（写进 server.properties 的 white-list，不论版本）；不传为关，任何知道地址的人都能进"),
-	"root":         ops.String("存放目录（仅本机生效；空则用全局默认）"),
-	"worldPlan":    ops.String("用已有地图开服：地图导入的计划编号（world.import.plan 生成，只能由人选择）"),
-	"worldAck":     ops.Boolean("地图预览里要确认的项已确认"),
-	"lanBroadcast": ops.Boolean("服务器运行时是否在局域网列表中显示（默认开）"),
+	"name":             ops.String("实例名称，1–40 个字，不能含 \\ / : * ? \" < > |"),
+	"core":             ops.String("核心 id（见 mc.cores），如 paper、neoforge、forge、fabric、vanilla"),
+	"mc":               ops.String("Minecraft 版本（见 mc.versions）"),
+	"build":            ops.String("构建号或加载器版本（见 mc.builds）；空则取推荐的"),
+	"xmxMb":            ops.Integer("最大内存（MB），低于 512 按 2048 算"),
+	"port":             ops.Integer("端口，不在 1–65535 内按 25565 算"),
+	"eula":             ops.Boolean("是否同意 Minecraft EULA（必须由用户本人同意）"),
+	"onlineMode":       ops.Boolean("正版验证"),
+	"allowFlight":      ops.Boolean("允许飞行"),
+	"motd":             ops.String("服务器列表里显示的简介"),
+	"difficulty":       ops.String("难度：peaceful、easy、normal、hard；空则用服务端默认"),
+	"gamemode":         ops.String("默认游戏模式：survival、creative、adventure、spectator；空则用服务端默认"),
+	"whitelist":        ops.Boolean("只允许白名单里的玩家进入（写进 server.properties 的 white-list，不论版本）；不传为关，任何知道地址的人都能进"),
+	"root":             ops.String("存放目录（仅本机生效；空则用全局默认）"),
+	"worldPlan":        ops.String("用已有地图开服：地图导入的计划编号（world.import.plan 生成，只能由人选择）"),
+	"worldAck":         ops.Boolean("地图预览里要确认的项已确认"),
+	"lanBroadcast":     ops.Boolean("服务器运行时是否在局域网列表中显示（默认开）"),
+	"icon":             ops.String("服务器图标（64×64 PNG，data:image/png;base64,... 或 base64；只能由人提供）"),
+	"whitelistPlayers": ops.Array("初始白名单玩家名列表（1~16 位字母数字下划线）", ops.String("玩家名")).MaxLen(100),
+	"tunnel": ops.Object(map[string]*ops.Schema{
+		"provider":   ops.String("穿透服务商：custom、openfrp、natfrp").OneOf("custom", "openfrp", "natfrp"),
+		"remotePort": ops.Integer("自建 frps 公网端口（1–65535）"),
+		"node":       ops.Integer("平台节点编号（新建平台隧道时必填）"),
+		"publicGame": ops.Boolean("樱花穿透是否公开招人（默认开）"),
+		"proxyId":    ops.String("导入平台上已有隧道的编号"),
+	}),
 }
 
 func (c *cat) instanceOps() {
@@ -163,8 +172,8 @@ func (c *cat) instanceOps() {
 		Desc: "在后台下载核心与 Java 并生成配置，返回任务编号（进度见 task.get）。Minecraft EULA 由用户在确认卡片上自己勾选同意，" +
 			"不用也不能替用户传；存放目录用默认的。",
 		Params: ops.Object(createParams),
-		// EULA 只能由人同意（§5.1）、存放目录只能由人指定：AI 提出时这两项去掉，确认卡片上由用户自己勾选同意
-		HumanParams: []string{"eula", "root", "worldPlan", "worldAck"},
+		// EULA 只能由人同意（§5.1）、存放目录 / 图标 / 内网穿透隧道只能由人指定：AI 提出时这些项去掉，确认卡片上由用户自己勾选同意
+		HumanParams: []string{"eula", "root", "worldPlan", "worldAck", "icon", "tunnel"},
 		Consent: &ops.Consent{Param: "eula", Text: "我已阅读并同意 Minecraft EULA", URL: "https://aka.ms/MinecraftEULA",
 			Need: func(a ops.Args) bool {
 				req, _ := bind[inst.CreateReq](a)
@@ -197,6 +206,9 @@ func (c *cat) instanceOps() {
 			req.XmxMB = xmx
 			if !caller.Local || caller.Source.AI() {
 				req.Root = "" // 远程 / 局域网请求和 AI 都不得指定主机任意路径，强制落到默认根，防越界写入
+				if req.Tunnel != nil {
+					return nil, ops.Errorf(403, "配置内网穿透隧道仅支持在本机操作")
+				}
 			}
 			if req.WorldPlan != "" { // 用已有地图开服：计划只认发起检测的那个人，核心和版本要对得上
 				if err := c.worldCreateCheck(caller, req.WorldPlan, req.Core, req.MC, req.WorldAck); err != nil {
@@ -232,7 +244,7 @@ func (c *cat) instanceOps() {
 		"fileName": ops.String("上传时的原文件名（只用来显示，不参与任何路径）"),
 	}
 	for k, v := range createParams {
-		if k == "name" || k == "xmxMb" || k == "port" || k == "eula" || k == "onlineMode" || k == "allowFlight" || k == "motd" || k == "root" || k == "whitelist" || k == "lanBroadcast" {
+		if k == "name" || k == "xmxMb" || k == "port" || k == "eula" || k == "onlineMode" || k == "allowFlight" || k == "motd" || k == "root" || k == "whitelist" || k == "whitelistPlayers" || k == "lanBroadcast" || k == "icon" || k == "tunnel" {
 			importParams[k] = v
 		}
 	}
@@ -273,8 +285,11 @@ func (c *cat) instanceOps() {
 			req := p.CreateReq
 			req.XmxMB = xmx
 			if !caller.Local {
-				// 同 instance.create：远程 / 局域网请求不得指定主机任意路径（存放根、本地来源目录）
+				// 同 instance.create：远程 / 局域网请求不得指定主机任意路径（存放根、本地来源目录）或创建穿透隧道
 				req.Root, req.LocalSource = "", ""
+				if req.Tunnel != nil {
+					return nil, ops.Errorf(403, "配置内网穿透隧道仅支持在本机操作")
+				}
 			}
 			stash, _ := c.Mgr.Tasks.StashUpload(p.File)
 			id, err := c.Mgr.ImportModpackAsync(pack, req, app.CFKey())

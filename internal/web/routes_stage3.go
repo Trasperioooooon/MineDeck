@@ -8,4 +8,7 @@ func (s *Server) stage3Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/memcap", s.handleMemCap)
 	mux.HandleFunc("GET /api/net/interfaces", s.handleNetInterfaces)
 	mux.HandleFunc("PUT /api/instances/{name}/lan-broadcast", s.handleLanBroadcastSet)
+	mux.HandleFunc("POST /api/import/modpack/upload", s.handleImportModpackUpload)
+	mux.HandleFunc("POST /api/import/modpack/discard", s.handleImportModpackDiscard)
+	mux.HandleFunc("POST /api/import/modpack/create", s.handleImportModpackCreate)
 }

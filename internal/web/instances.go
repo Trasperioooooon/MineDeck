@@ -82,7 +82,7 @@ func importFormArgs(r *http.Request, dest string) map[string]any {
 		}
 		return def
 	}
-	return map[string]any{
+	m := map[string]any{
 		"file":        dest,
 		"name":        r.FormValue("name"),
 		"xmxMb":       atoi(r.FormValue("xmxMb"), 4096),
@@ -95,6 +95,22 @@ func importFormArgs(r *http.Request, dest string) map[string]any {
 		"root":        r.FormValue("root"),        // 远程 / 局域网请求的 root 由操作层忽略
 		"localSource": r.FormValue("localSource"), // 本地来源目录（老服务器）：同样由操作层只认本机请求
 	}
+	if icon := strings.TrimSpace(r.FormValue("icon")); icon != "" {
+		m["icon"] = icon
+	}
+	if rawWL := strings.TrimSpace(r.FormValue("whitelistPlayers")); rawWL != "" {
+		var players []string
+		if json.Unmarshal([]byte(rawWL), &players) == nil && len(players) > 0 {
+			m["whitelistPlayers"] = players
+		}
+	}
+	if rawTun := strings.TrimSpace(r.FormValue("tunnel")); rawTun != "" {
+		var tun map[string]any
+		if json.Unmarshal([]byte(rawTun), &tun) == nil && len(tun) > 0 {
+			m["tunnel"] = tun
+		}
+	}
+	return m
 }
 
 // handleImportPending 逐项处置整合包导入任务的待决文件（任务面板用）。
