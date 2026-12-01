@@ -1,0 +1,37 @@
+/* 背景图与卡片透明度（MASTER 第 12 节、B5-17、kit.css 约定）。
+   背景图铺满居中且不随页面滚动，其上盖一层 --bg-scrim（深色 72%、浅色 64%）。
+   卡片透明度按 15 / 30 / 45 覆写 body 上的 --surface / --surface-2 / --col；
+   弹窗、菜单、提示、悬停浮层还原根级不透明副本（.sa-pv 自带 data-scheme / data-theme，不在此列）。 */
+
+body.has-bg {
+  background-color: var(--bg);
+  background-image: linear-gradient(var(--bg-scrim), var(--bg-scrim)), var(--wp-url);
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
+
+body.has-bg[data-card-alpha="15"] {
+  --surface: var(--surface-85);
+  --surface-2: var(--surface-2-85);
+  --col: var(--col-85);
+}
+
+body.has-bg[data-card-alpha="30"] {
+  --surface: var(--surface-70);
+  --surface-2: var(--surface-2-70);
+  --col: var(--col-70);
+}
+
+body.has-bg[data-card-alpha="45"] {
+  --surface: var(--surface-55);
+  --surface-2: var(--surface-2-55);
+  --col: var(--col-55);
+}
+
+body.has-bg :is(#dialogs, #menus, #tips, #toasts, [role="dialog"], [role="menu"], [role="listbox"]) {
+  --surface: var(--surface-o);
+  --surface-2: var(--surface-2-o);
+  --col: var(--col-o);
+}

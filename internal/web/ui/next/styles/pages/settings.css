@@ -1,0 +1,510 @@
+/* 全局设置外壳与各分类样式（MASTER 第 4.2、4.4、12 节，草图 settings.html 及 settings-*.css）。
+   数值与颜色一律引用 tokens.css（自动检查见 internal/web/next_styles_test.go）。 */
+
+/* ================= 设置外壳 ================= */
+.st-page {
+  width: var(--w-page);
+  max-width: calc(100% - var(--sp-32));
+  margin: 0 auto;
+  height: 100%;
+  padding-top: var(--sp-16);
+  display: flex;
+  gap: var(--sp-12);
+}
+
+.st-nav {
+  flex: none;
+  width: var(--w-side);
+  position: relative;
+  border-radius: var(--r-panel);
+  padding: var(--pad-panel);
+  background: var(--surface);
+  box-shadow: var(--elev-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.st-nav > .k-slide-hl {
+  position: absolute;
+  left: var(--pad-panel);
+  right: var(--pad-panel);
+  top: 0;
+  height: var(--h-btn);
+  border-radius: var(--r-col);
+  background: var(--accent-subtle);
+  pointer-events: none;
+  transition: transform var(--dur-slide) var(--ease-slide);
+}
+.st-nav-item {
+  position: relative;
+  z-index: var(--z-raised);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  height: var(--h-btn);
+  padding: 0 var(--sp-14);
+  border-radius: var(--r-col);
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+  cursor: pointer;
+  text-align: left;
+  flex: none;
+  transition: color var(--dur-state) var(--ease-std);
+}
+.st-nav-item:hover {
+  color: var(--text);
+}
+.st-nav-item.is-on {
+  color: var(--accent-text);
+}
+.st-nav-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  margin-left: auto;
+  flex: none;
+}
+
+.st-cp {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--r-panel);
+  padding: var(--pad-panel);
+  background: var(--surface);
+  box-shadow: var(--elev-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-col);
+}
+.st-empty {
+  flex: 1;
+  border-radius: var(--r-col);
+  background: var(--col);
+}
+
+/* 换分类：旧的往上淡掉，新的从下面浮上来（MASTER 第 5 节） */
+@keyframes st-sw-out { to { opacity: 0; transform: translateY(-5px); } }
+@keyframes st-cp-in { from { opacity: 0; transform: translateY(5px); } }
+.st-cp > .is-fade-out { animation: st-sw-out var(--dur-out) var(--ease-in) both; }
+.st-cp > .is-fade-in { animation: st-cp-in var(--dur-in) var(--ease-out) both; }
+
+/* ================= 外观（.sa-*） ================= */
+.sa {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: var(--gap-col);
+}
+.sa-col {
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--r-col);
+  padding: var(--pad-col) var(--sp-20) var(--sp-20);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-24);
+  background: var(--col);
+}
+.sa-f {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-label);
+  min-width: 0;
+}
+.sa-lb {
+  height: 18px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+}
+.sa-lb > span {
+  white-space: nowrap;
+  cursor: default;
+}
+
+/* 换外观的那一帧滑块保持滑动，其余元素由 .md-instant 暂停过渡 */
+.md-instant .sa-glide {
+  transition: transform var(--dur-slide) var(--ease-slide), width var(--dur-slide) var(--ease-slide), height var(--dur-slide) var(--ease-slide) !important;
+}
+
+/* 主题模式与卡片透明度分段：带图标的 40 高分段 */
+.sa-seg {
+  position: relative;
+  display: flex;
+  height: var(--h-field);
+  padding: calc(var(--sp-4) - 1px);
+  border-radius: var(--r-block);
+  min-width: 0;
+  background: var(--field);
+  border: 1px solid var(--border);
+}
+.sa-sgl {
+  position: absolute;
+  left: 0;
+  top: calc(var(--sp-4) - 1px);
+  bottom: calc(var(--sp-4) - 1px);
+  border-radius: var(--r-chip);
+  background: var(--accent-subtle);
+  pointer-events: none;
+  box-shadow: var(--ring-selected);
+  transition: transform var(--dur-slide) var(--ease-slide), width var(--dur-slide) var(--ease-slide);
+}
+.sa-seg > button {
+  flex: 1;
+  position: relative;
+  z-index: var(--z-raised);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-6);
+  min-width: 0;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-chip);
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-state) var(--ease-std);
+}
+.sa-seg > button .ico {
+  width: 15px;
+  height: 15px;
+}
+.sa-seg > button:hover {
+  color: var(--text);
+}
+.sa-seg > button.is-on {
+  color: var(--accent-text);
+  font-weight: var(--fw-medium);
+}
+.sa-cardf .sa-seg {
+  transition: opacity var(--dur-state) var(--ease-std);
+}
+.sa-cardf.is-off .sa-seg {
+  opacity: var(--op-disabled);
+  cursor: not-allowed;
+}
+.sa-cardf.is-off .sa-seg > button {
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* 配色方案：一排四张，选中框横竖滑行 */
+.sa-schemes {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-8);
+}
+.sa-shl {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: var(--r-block);
+  background: var(--accent-subtle);
+  pointer-events: none;
+  box-shadow: var(--ring-selected);
+  transition: transform var(--dur-slide) var(--ease-slide), width var(--dur-slide) var(--ease-slide), height var(--dur-slide) var(--ease-slide);
+}
+.sa-sc {
+  position: relative;
+  z-index: var(--z-raised);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--sp-4) var(--sp-4) 0;
+  border-radius: var(--r-block);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-hover) var(--ease-std);
+}
+.sa-sc:hover:not(.is-on) {
+  background: var(--hover);
+}
+.sa-sn {
+  height: var(--h-chip);
+  display: flex;
+  align-items: center;
+  padding: 0 var(--sp-6);
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  font-weight: var(--fw-medium);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color var(--dur-state) var(--ease-std);
+}
+.sa-sc.is-on .sa-sn {
+  color: var(--accent-text);
+}
+.sa-pv {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 10;
+  border-radius: var(--r-chip);
+  overflow: hidden;
+  background: var(--bg);
+  box-shadow: var(--ring-border);
+}
+.sa-pv > span {
+  position: absolute;
+  display: block;
+}
+.sa-pp {
+  left: 13%;
+  right: 13%;
+  top: 15%;
+  height: 47%;
+  border-radius: var(--r-mini);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--elev-1);
+}
+.sa-pp > span {
+  position: absolute;
+  display: block;
+}
+.sa-pl {
+  left: 9%;
+  top: 18%;
+  width: 52%;
+  height: 4px;
+  border-radius: var(--r-hair);
+  background: var(--text);
+  opacity: .55;
+}
+.sa-pl.is-s {
+  top: 38%;
+  width: 34%;
+  opacity: .3;
+}
+.sa-pb {
+  right: 8%;
+  bottom: 14%;
+  width: 26%;
+  height: 8px;
+  border-radius: var(--r-mini);
+  background: var(--accent-solid);
+}
+.sa-pv > .sa-pc {
+  left: 50%;
+  bottom: 8%;
+  height: 11px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--r-chip);
+  background: var(--overlay);
+  box-shadow: var(--ring-border);
+}
+.sa-pc > span {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-mini);
+  background: var(--pv-dot);
+}
+.sa-pc > span:last-child {
+  background: var(--accent-solid);
+}
+
+/* 强调色：跟随方案 + 八个 28px 圆块 */
+.sa-acc {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  height: var(--h-field);
+  padding-left: var(--sp-4);
+}
+.sa-ring {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  height: var(--h-btn);
+  border-radius: var(--r-col);
+  pointer-events: none;
+  box-shadow: var(--ring-acc);
+  transition: transform var(--dur-slide) var(--ease-slide), width var(--dur-slide) var(--ease-slide);
+}
+.sa-auto {
+  height: var(--h-chip);
+  padding: 0 var(--sp-12);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  flex: none;
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-state) var(--ease-std), background-color var(--dur-hover) var(--ease-std);
+}
+.sa-auto:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.sa-auto.is-on {
+  color: var(--accent-text);
+}
+.sa-sw {
+  width: 28px;
+  height: var(--h-chip);
+  border-radius: var(--r-pill);
+  corner-shape: round;
+  flex: none;
+  cursor: pointer;
+  box-shadow: var(--ring-sw);
+  transition: transform var(--dur-hover) var(--ease-std);
+}
+.sa-sw:hover:not(.is-on) {
+  transform: scale(1.08);
+}
+.sa-sw[data-acc="blue"] { background: var(--sw-blue); }
+.sa-sw[data-acc="indigo"] { background: var(--sw-indigo); }
+.sa-sw[data-acc="violet"] { background: var(--sw-violet); }
+.sa-sw[data-acc="teal"] { background: var(--sw-teal); }
+.sa-sw[data-acc="green"] { background: var(--sw-green); }
+.sa-sw[data-acc="orange"] { background: var(--sw-orange); }
+.sa-sw[data-acc="rose"] { background: var(--sw-rose); }
+.sa-sw[data-acc="graphite"] { background: var(--sw-graphite); }
+
+/* 右栏：背景图 */
+.sa-bg {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  border-radius: var(--r-block);
+  cursor: pointer;
+  transition: border-color var(--dur-state) var(--ease-std), background-color var(--dur-hover) var(--ease-std), box-shadow var(--dur-state) var(--ease-std);
+}
+.sa-bg[aria-disabled="true"] {
+  opacity: var(--op-disabled);
+  cursor: not-allowed;
+}
+.sa-bg.is-none {
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--line-dash);
+}
+.sa-bg.is-none:not([aria-disabled="true"]):hover {
+  border-color: var(--line-dash-hov);
+  background: var(--hover);
+}
+.sa-bge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-12);
+  color: var(--muted);
+}
+.sa-bge > .ico {
+  width: 24px;
+  height: 24px;
+}
+.sa-bgb {
+  display: inline-flex;
+  align-items: center;
+  height: var(--h-btn);
+  padding: 0 var(--sp-16);
+  border-radius: var(--r-col);
+  border: 1px solid var(--border);
+  background: var(--control);
+  color: var(--text);
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  transition: background-color var(--dur-hover) var(--ease-std);
+}
+.sa-bg.is-none:not([aria-disabled="true"]):hover .sa-bgb {
+  background: var(--control-hov);
+}
+.sa-bgi {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-block);
+  overflow: hidden;
+  box-shadow: var(--ring-bgi);
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+.sa-bg:not(.is-none):not([aria-disabled="true"]):hover .sa-bgi {
+  box-shadow: var(--ring-bgi-hov);
+}
+.sa-bgx {
+  position: absolute;
+  z-index: var(--z-raised);
+  right: 6px;
+  top: 6px;
+  width: 28px;
+  height: var(--h-chip);
+  border-radius: var(--r-mini);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  background: var(--glass);
+  backdrop-filter: blur(8px);
+  color: var(--muted);
+  box-shadow: var(--ring-border);
+  transition: color var(--dur-hover) var(--ease-std), background-color var(--dur-hover) var(--ease-std);
+}
+.sa-bgx:hover {
+  color: var(--text);
+  background: var(--overlay);
+}
+.sa-bgx .ico {
+  width: 14px;
+  height: 14px;
+}
+
+/* 右栏：开关列表（仅开关本身可切换，名称悬停看说明） */
+.sa-tgs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: calc(0px - var(--sp-6)) calc(0px - var(--sp-12)) 0;
+}
+.sa-tg-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  height: var(--h-btn);
+  padding: 0 var(--sp-12);
+  min-width: 0;
+  border-radius: var(--r-block);
+  transition: background-color var(--dur-hover) var(--ease-std);
+}
+.sa-tg-row:hover {
+  background: var(--hover);
+}
+.sa-tg-row .k-sw-row {
+  flex: 1;
+  min-width: 0;
+}
+.sa-tg-row .k-sw-lbl {
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sa-hr {
+  display: block;
+  height: 1px;
+  margin: var(--sp-6) var(--sp-12);
+  background: var(--border);
+}

@@ -348,18 +348,20 @@ func TestSchemeListsInSync(t *testing.T) {
 			}
 		}
 	}
-	js := read("app.js")
-	if m := regexp.MustCompile(`(?s)const SCHEMES = \[(.*?)\];`).FindStringSubmatch(js); m == nil {
-		t.Error("app.js 里找不到 SCHEMES 列表")
-	} else {
-		got := ids(m[1], regexp.MustCompile(`id: "(\w+)"`))
-		same("app.js", got)
-		if len(got) == 0 || got[0] != defaultScheme {
-			t.Errorf("app.js 的方案列表应以默认方案 %s 开头：%v", defaultScheme, got)
+	for _, file := range []string{"app.js", "next/js/pages/settings/appearance.js"} {
+		js := read(file)
+		if m := regexp.MustCompile(`(?s)const SCHEMES = \[(.*?)\];`).FindStringSubmatch(js); m == nil {
+			t.Errorf("%s 里找不到 SCHEMES 列表", file)
+		} else {
+			got := ids(m[1], regexp.MustCompile(`id: "(\w+)"`))
+			same(file, got)
+			if len(got) == 0 || got[0] != defaultScheme {
+				t.Errorf("%s 的方案列表应以默认方案 %s 开头：%v", file, defaultScheme, got)
+			}
 		}
-	}
-	if m := regexp.MustCompile(`scheme: d\.scheme \|\| "(\w+)"`).FindStringSubmatch(js); m == nil || m[1] != defaultScheme {
-		t.Errorf("app.js 读取外观时的默认方案应为 %s：%v", defaultScheme, m)
+		if m := regexp.MustCompile(`scheme: d\.scheme \|\| "(\w+)"`).FindStringSubmatch(js); m == nil || m[1] != defaultScheme {
+			t.Errorf("%s 读取外观时的默认方案应为 %s：%v", file, defaultScheme, m)
+		}
 	}
 }
 
@@ -487,7 +489,27 @@ var nextExempt = map[string]string{
 
 	// ---- 阶段 4 结束 ----
 	// ---- 阶段 5：全局设置、引导页、下载与更新 ----
-
+	"--surface-o":     "铺壁纸调卡片透明度时，弹窗与浮层还原的不透明 --surface 副本",
+	"--surface-2-o":   "铺壁纸调卡片透明度时，弹窗与浮层还原的不透明 --surface-2 副本",
+	"--col-o":         "铺壁纸调卡片透明度时，弹窗与浮层还原的不透明 --col 副本（与 --col 同混法）",
+	"--surface-85":    "用户自选背景图时面板 15% 透明档位（下层为自选图片，不参与固定对比度计算）",
+	"--surface-70":    "用户自选背景图时面板 30% 透明档位（下层为自选图片，不参与固定对比度计算）",
+	"--surface-55":    "用户自选背景图时面板 45% 透明档位（下层为自选图片，不参与固定对比度计算）",
+	"--surface-2-85":  "用户自选背景图时次级底色 15% 透明档位（下层为自选图片）",
+	"--surface-2-70":  "用户自选背景图时次级底色 30% 透明档位（下层为自选图片）",
+	"--surface-2-55":  "用户自选背景图时次级底色 45% 透明档位（下层为自选图片）",
+	"--col-85":        "用户自选背景图时栏底色 15% 透明档位（下层为自选图片）",
+	"--col-70":        "用户自选背景图时栏底色 30% 透明档位（下层为自选图片）",
+	"--col-55":        "用户自选背景图时栏底色 45% 透明档位（下层为自选图片）",
+	"--bg-scrim":      "用户自选背景图上的页面底色半透明遮罩层，不承载正文",
+	"--line-dash":     "背景图虚线占位框边框，图形，不承载字",
+	"--line-dash-hov": "背景图虚线占位框悬停边框，图形，不承载字",
+	"--pv-dot":        "外观页配色预览缩略图里的小胶囊圆点，纯装饰，不承载字",
+	"--ring-sw":       "外观页强调色色块细内框，描边，不承载字",
+	"--ring-acc":      "外观页强调色滑动选中环，描边，不承载字",
+	"--ring-bgi":      "外观页背景图预览框细内边，描边，不承载字",
+	"--ring-bgi-hov":  "外观页背景图预览框悬停高光覆层，纯装饰，不承载字",
+	"--ring-err":      "引导页未同意协议行内描红提示框，描边，不承载字",
 	// ---- 阶段 5 结束 ----
 	// ---- 阶段 6：AI 助手面板、工具箱 ----
 
