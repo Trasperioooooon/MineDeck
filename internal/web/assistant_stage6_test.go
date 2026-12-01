@@ -14,7 +14,9 @@ import (
 	"strings"
 	"testing"
 
+	"minedeck/internal/app"
 	"minedeck/internal/assistant"
+	"minedeck/internal/tunnel"
 )
 
 func TestAssistantStage6RenameAndMultipartAttachments(t *testing.T) {
@@ -168,5 +170,40 @@ func TestAssistantStage6FileReadEndpointAndLANExclusion(t *testing.T) {
 	lastReq := reqs[len(reqs)-1]
 	if strings.Contains(lastReq, `"file_read"`) {
 		t.Fatalf("局域网会话发给 AI 的工具清单绝不能包含 file_read：%s", lastReq)
+	}
+}
+
+// 产品里的接线：助手不论哪一档都不读的 MineDeck 自己的文件，由 catalog.NewAssistant 从 app、tunnel 定义的位置传进去。
+// 接线断了的话，程序目录根下的 config.json、tunnels.json 会被当成程序目录里的普通文件，不问就读走。
+func TestAssistantFileReadProtectsOwnFilesInRealAssembly(t *testing.T) {
+	e := newFullEnv(t)
+	llm := e.useFakeLLM(t)
+	for _, p := range []string{app.ConfigFile(), tunnel.ListFile()} {
+		if err := os.WriteFile(p, []byte(`{"source":"WIRING_MARKER"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sid := e.newSession(t, "")
+	args := func(p string) string { return jsStr(map[string]string{"path": p, "reason": "看看设置"}) }
+	llm.queue(
+		llmTool("c_cfg", "file_read", args(app.ConfigFile())),
+		llmTool("c_tun", "file_read", args(tunnel.ListFile())),
+		llmText("这两个文件不能读。"),
+	)
+	e.call(t, "POST", "/api/assistant/sessions/"+sid+"/messages", `{"text":"看看 MineDeck 的设置文件"}`, 200)
+	v := e.settle(t, sid)
+	got := map[string]string{}
+	for _, it := range v.Items {
+		for _, ti := range it.Tools {
+			got[ti.ID] = ti.Status
+		}
+	}
+	if got["c_cfg"] != "secret" || got["c_tun"] != "secret" {
+		t.Fatalf("程序目录根下的 config.json、tunnels.json 应拦为 secret：%v", got)
+	}
+	for _, r := range llm.requests() {
+		if strings.Contains(r, "WIRING_MARKER") {
+			t.Fatal("MineDeck 自己的设置文件内容发给了 AI")
+		}
 	}
 }
