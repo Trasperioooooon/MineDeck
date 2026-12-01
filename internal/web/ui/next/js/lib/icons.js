@@ -54,6 +54,10 @@ const PATHS = {
   share: '<path d="M7 4.4H3.4a1 1 0 00-1 1v7a1 1 0 001 1h7a1 1 0 001-1V8.8"/><path d="M9.7 2.2h4.1v4.1"/><path d="M13.6 2.4 6.7 9.3"/>',
   wifi: '<path d="M1.6 6.2a9 9 0 0112.8 0M3.8 8.6a5.8 5.8 0 018.4 0M6 11a2.7 2.7 0 014 0"/><circle cx="8" cy="13.3" r=".9" fill="currentColor" stroke="none"/>',
   voice: '<rect x="5.8" y="1.8" width="4.4" height="7.6" rx="2.2"/><path d="M3.4 7.6a4.6 4.6 0 009.2 0M8 12.2v2"/>',
+  map: '<path d="M2.4 4.2L6 2.6l4 1.6 3.6-1.6v9.2L10 13.4l-4-1.6-3.6 1.6z"/><path d="M6 2.6v9.2M10 4.2v9.2"/>',
+  archiveRestore: '<rect x="1.8" y="2.4" width="12.4" height="3.2" rx=".7"/><path d="M3 5.6v7a1.2 1.2 0 001.2 1.2h1.2M13 5.6v7a1.2 1.2 0 01-1.2 1.2h-1.2"/><path d="M6 10l2-2 2 2M8 8v5.8"/>',
+  folderInput: '<path d="M2.4 7.2V4.6h3.4l1.4 1.6h6.4v6.4H2.4v-1.4"/><path d="M1 9.4h6.2M5.2 7.4l2 2-2 2"/>',
+  launcher: '<rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2"/><path d="M5.2 6h5.6M5.2 8.5h3.8M5.2 11h2.4"/>',
   // ---- 阶段 3 结束 ----
   // ---- 阶段 4：服务器详情页 ----
 

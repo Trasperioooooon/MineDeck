@@ -1,0 +1,792 @@
+// 新建服务器向导（#/new，按 wizard.html 与 API.md 独立实现）。
+// 原版 3 步（核心与版本 → 配置服务器参数 → 配置联机与访问）；
+// 其余 11 种可下载核心 4 步（多第二步预装插件/模组）；不包含 `other`（按原样启动，只在接管本地服出现）。
+
+import { isLeft } from "../../core/api.js";
+import { appInfo } from "../../core/data.js";
+import { h } from "../../core/dom.js";
+import { openURL } from "../../core/host.js";
+import { go } from "../../core/router.js";
+import { icon } from "../../lib/icons.js";
+import { createSeg } from "../../kit/seg.js";
+import { shake } from "../../kit/shake.js";
+import { createSwitch } from "../../kit/switch.js";
+import { setTip, showTip } from "../../kit/tip.js";
+import { toastErr } from "../../kit/toast.js";
+import { createMemGrid, styles as memStyles } from "../../parts/mem-grid.js";
+import { createModCart, styles as cartStyles } from "../../parts/mod-cart.js";
+import { createNetPanel, styles as netStyles } from "../../parts/net-panel.js";
+import {
+  coreLabel,
+  createCorePicker,
+  fetchLatestBuild,
+  isProxyCore,
+  nounOfCore,
+} from "../stage3-shared/core-picker.js";
+import { createCoverCard } from "../stage3-shared/cover-card.js";
+import {
+  consumePendingDraft,
+  saveFormDraft,
+  saveModCartHandoff,
+  saveTaskMeta,
+} from "../stage3-shared/handoff.js";
+import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
+
+export const styles = ["pages/new.css", ...memStyles, ...cartStyles, ...netStyles];
+
+const EULA_URL = "https://www.minecraft.net/eula";
+const DEFAULT_MOTD = "MineDeck 开服 · 一起来玩";
+const NON_ASCII_RE = /[^\x20-\x7e]/;
+
+const ALT_LINKS = [
+  { href: "#/import/modpack", ic: "package", label: "导入整合包" },
+  { href: "#/import/map", ic: "map", label: "导入地图存档" },
+  { href: "#/import/transfer", ic: "archiveRestore", label: "导入交接包" },
+  { href: "#/import/adopt", ic: "folderInput", label: "接管本地服" },
+];
+
+function validPortNum(raw) {
+  const s = String(raw ?? "").trim();
+  if (!/^\d+$/.test(s)) return 0;
+  const n = Number(s);
+  return n >= 1 && n <= 65535 ? n : 0;
+}
+
+function defaultFolderPart(name) {
+  const clean = String(name || "").trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, "");
+  return clean || "new-server";
+}
+
+function joinPath(base, name) {
+  const b = String(base || "MineDeck\\servers").replace(/[\\/]+$/, "");
+  const sep = b.includes("/") && !b.includes("\\") ? "/" : "\\";
+  return `${b}${sep}${defaultFolderPart(name)}`;
+}
+
+export function mount(ctx) {
+  const restored = consumePendingDraft("/new");
+
+  const st = {
+    stepId: restored?.stepId || "core",
+    core: restored?.core || "paper",
+    mc: restored?.mc || "",
+    name: restored?.name || "",
+    nameTouched: !!restored?.nameTouched,
+    motd: restored?.motd ?? DEFAULT_MOTD,
+    icon: restored?.icon || "",
+    xmxMb: Number(restored?.xmxMb) || 0,
+    memTouched: !!restored?.memTouched,
+    root: restored?.root || "",
+    port: restored?.port ? String(restored.port) : "",
+    portTouched: !!restored?.portTouched,
+    portBusyMsg: "",
+    difficulty: restored?.difficulty || "easy",
+    gamemode: restored?.gamemode || "survival",
+    allowFlight: restored?.allowFlight ?? "1",
+    eula: !!restored?.eula,
+    onlineMode: !!restored?.onlineMode,
+    whiteList: !!restored?.whiteList,
+    whitelistPlayers: Array.isArray(restored?.whitelistPlayers) ? restored.whitelistPlayers.slice() : [],
+    via: restored?.via || "lan",
+    lanBroadcast: restored?.lanBroadcast !== false,
+    frpsOn: !!restored?.frpsOn,
+    remotePort: restored?.remotePort || "",
+    tunnel: restored?.tunnel || null,
+    cartSummary: { count: 0, localCount: 0, total: 0, items: [], local: [] },
+    lastAddonFamily: "",
+    submitting: false,
+  };
+
+  let stepCtx = null;
+  let corePicker = null;
+  let modCart = null;
+  let coverCard = null;
+  let memGrid = null;
+  let netPanel = null;
+  let whoBar = null;
+  let portInp = null;
+  let portStEl = null;
+  let portNoteEl = null;
+  let pathTxtEl = null;
+  let pathNoteEl = null;
+  let eulaRowEl = null;
+  let eulaMsgEl = null;
+  let portCheckSeq = 0;
+
+  let memInfo = { ramMb: 16384, availMb: 12288, capMb: 12288, availUnknown: false };
+  let serversDir = appInfo.value?.serversDir || appInfo.value?.config?.serversDir || "MineDeck\\servers";
+  let isLocal = appInfo.value?.local !== false;
+  let globalFrps = null;
+
+  function readFrpsFromInfo(info) {
+    const cfg = info && info.config;
+    if (cfg && cfg.frpsAddr) {
+      return { addr: cfg.frpsAddr, port: Number(cfg.frpsPort) || 7000, tokenSet: !!cfg.frpsTokenSet };
+    }
+    return null;
+  }
+  globalFrps = readFrpsFromInfo(appInfo.value);
+
+  ctx.sub(appInfo, info => {
+    if (!info) return;
+    if (typeof info.local === "boolean") isLocal = info.local;
+    if (info.serversDir || info.config?.serversDir) {
+      serversDir = info.serversDir || info.config.serversDir;
+    }
+    globalFrps = readFrpsFromInfo(info);
+    if (netPanel) netPanel.setFrps(globalFrps);
+  });
+
+  // 后台预加载本机内存上限和推荐端口
+  ctx.run(async () => {
+    const [mcRes, portRes] = await Promise.allSettled([
+      ctx.api.get("/api/memcap"),
+      st.portTouched ? Promise.resolve(null) : ctx.api.get("/api/ports/suggest?from=25565"),
+    ]);
+    if (mcRes.status === "fulfilled" && mcRes.value) {
+      memInfo = mcRes.value;
+      if (memGrid) memGrid.setMemInfo(memInfo);
+    }
+    if (portRes.status === "fulfilled" && portRes.value && !st.portTouched && !st.port) {
+      st.port = String(portRes.value.port || 25565);
+      if (portInp) {
+        portInp.value = st.port;
+        paintPortStatus();
+      }
+      if (netPanel) netPanel.setPort(Number(st.port) || 25565);
+    }
+  });
+
+  const qEl = h("h1", { class: "s3-q", id: "nw-q" });
+  const qsubEl = h("div", { class: "s3-qsub", id: "nw-qsub", hidden: true });
+  const stageEl = h("div", { class: "s3-stage", id: "nw-stage" });
+  const pageEl = h("div", { class: "s3-page" }, qEl, qsubEl, stageEl);
+  ctx.el.replaceChildren(pageEl);
+
+  function stepOrder() {
+    return st.core === "vanilla"
+      ? ["core", "config", "net"]
+      : ["core", "cart", "config", "net"];
+  }
+
+  function curStepIndex() {
+    const order = stepOrder();
+    const idx = order.indexOf(st.stepId);
+    return idx >= 0 ? idx : 0;
+  }
+
+  function defaultServerName() {
+    return st.mc ? `${coreLabel(st.core)} ${st.mc}` : coreLabel(st.core);
+  }
+
+  function defaultMemForCore() {
+    const want = isProxyCore(st.core) ? 1024 : 4096;
+    return Math.max(512, Math.min(want, memInfo.capMb || want));
+  }
+
+  function endStepCtx() {
+    if (corePicker) { corePicker.destroy(); corePicker = null; }
+    if (modCart) { modCart.destroy(); modCart = null; }
+    if (memGrid) { memGrid.destroy(); memGrid = null; }
+    if (netPanel) { netPanel.destroy(); netPanel = null; }
+    if (whoBar) { whoBar.destroy(); whoBar = null; }
+    coverCard = portInp = portStEl = portNoteEl = pathTxtEl = pathNoteEl = eulaRowEl = eulaMsgEl = null;
+    if (stepCtx) { stepCtx.end(); stepCtx = null; }
+  }
+
+  function syncNav() {
+    const order = stepOrder();
+    const idx = curStepIndex();
+    const isLast = idx === order.length - 1;
+    let nextDisabled = st.submitting;
+    let nextWhy = "";
+
+    if (st.stepId === "core" && !st.mc) {
+      nextDisabled = true;
+      nextWhy = "请先选择游戏版本";
+    } else if (st.stepId === "config") {
+      if (!st.name.trim()) {
+        nextDisabled = true;
+        nextWhy = "请填写服务器名称";
+      } else if (!isProxyCore(st.core) && !validPortNum(st.port)) {
+        nextDisabled = true;
+        nextWhy = "端口需为 1～65535 之间的整数";
+      } else if (!isProxyCore(st.core) && !st.eula) {
+        nextDisabled = true;
+        nextWhy = "开服前需要同意 Minecraft EULA";
+      }
+    }
+
+    ctx.shell?.setWizard({
+      back: {
+        label: "上一步",
+        icon: true,
+        disabled: st.submitting,
+        onClick: () => {
+          if (st.submitting) return;
+          if (idx > 0) goStep(order[idx - 1]);
+          else go("/");
+        },
+      },
+      next: {
+        label: isLast ? (st.submitting ? "正在创建…" : "创建服务器") : "下一步",
+        icon: !isLast,
+        disabled: nextDisabled,
+        why: nextWhy,
+        onClick: () => {
+          if (st.submitting) return;
+          if (st.stepId === "core") {
+            if (!st.mc) return;
+            goStep(order[idx + 1]);
+            return;
+          }
+          if (st.stepId === "cart") {
+            if (modCart) st.cartSummary = modCart.getSummary();
+            goStep(order[idx + 1]);
+            return;
+          }
+          if (st.stepId === "config") {
+            if (!validateConfigStep()) return;
+            goStep(order[idx + 1]);
+            return;
+          }
+          if (st.stepId === "net") {
+            submitCreate();
+          }
+        },
+      },
+      steps: {
+        total: order.length,
+        current: idx,
+        onSelect: targetIdx => {
+          if (st.submitting || targetIdx === idx) return;
+          if (targetIdx < idx) {
+            goStep(order[targetIdx]);
+          } else if (targetIdx === idx + 1) {
+            // 点下一步小点走同一校验
+            if (st.stepId === "config" && !validateConfigStep()) return;
+            if (st.stepId === "core" && !st.mc) return;
+            goStep(order[targetIdx]);
+          }
+        },
+      },
+    });
+  }
+
+  function paintPathDisplay() {
+    if (!pathTxtEl) return;
+    const base = st.root || serversDir;
+    const full = joinPath(base, st.name || defaultServerName());
+    pathTxtEl.textContent = full;
+    setTip(pathTxtEl, full);
+    if (pathNoteEl) {
+      if (st.core === "mohist" && NON_ASCII_RE.test(full)) {
+        pathNoteEl.textContent = "Mohist 在含中文或空格的路径下可能无法启动，建议改用纯英文路径";
+        pathNoteEl.className = "s3-fld-note is-warn";
+      } else {
+        pathNoteEl.textContent = "";
+        pathNoteEl.className = "s3-fld-note";
+      }
+    }
+  }
+
+  function paintPortStatus() {
+    if (!portInp || !portStEl || !portNoteEl) return;
+    const n = validPortNum(st.port);
+    if (!n) {
+      portInp.classList.add("is-bad");
+      portStEl.className = "s3-ist is-bad";
+      portStEl.textContent = "1~65535";
+      portNoteEl.textContent = "";
+      portNoteEl.className = "s3-fld-note";
+      return;
+    }
+    if (st.portBusyMsg) {
+      portInp.classList.add("is-bad");
+      portStEl.className = "s3-ist is-bad";
+      portStEl.innerHTML = icon("warn");
+      portNoteEl.textContent = st.portBusyMsg;
+      portNoteEl.className = "s3-fld-note is-bad";
+      return;
+    }
+    portInp.classList.remove("is-bad");
+    portStEl.className = "s3-ist";
+    portStEl.innerHTML = icon("check");
+    setTip(portStEl, "端口可用");
+    portNoteEl.textContent = "";
+    portNoteEl.className = "s3-fld-note";
+  }
+
+  async function checkPortLive(portNum) {
+    const seq = ++portCheckSeq;
+    try {
+      const res = await ctx.api.get(`/api/ports/${portNum}?proto=tcp`);
+      if (seq !== portCheckSeq || !portInp) return;
+      if (res && res.tcp && res.tcp.free === false) {
+        const owner = res.tcp.owners && res.tcp.owners[0];
+        st.portBusyMsg = owner?.instance
+          ? `端口 ${portNum} 已被「${owner.instance}」占用`
+          : owner?.process
+            ? `端口 ${portNum} 已被 ${owner.process} 占用`
+            : `端口 ${portNum} 已被占用`;
+      } else {
+        st.portBusyMsg = "";
+      }
+      paintPortStatus();
+    } catch (e) {
+      if (isLeft(e)) return;
+    }
+  }
+
+  function validateConfigStep() {
+    const name = st.name.trim();
+    if (!name) {
+      if (coverCard) {
+        coverCard.setNameBad(true, "请填写服务器名称");
+        shake(coverCard.nameInput);
+        coverCard.focusName();
+      }
+      return false;
+    }
+    if (!isProxyCore(st.core)) {
+      if (!validPortNum(st.port)) {
+        paintPortStatus();
+        if (portInp) { shake(portInp); portInp.focus(); }
+        return false;
+      }
+      if (!st.eula) {
+        if (eulaRowEl) {
+          eulaRowEl.classList.add("is-bad");
+          shake(eulaRowEl);
+        }
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function renderCoreStep() {
+    qEl.textContent = "选择核心以进行下一步";
+    qEl.classList.remove("has-sub");
+    qsubEl.hidden = true;
+
+    corePicker = createCorePicker({
+      api: stepCtx.api,
+      core: st.core,
+      mc: st.mc,
+      onChange: info => {
+        const prevFamily = st.lastAddonFamily;
+        const nextFamily = info.core === "vanilla" ? "" : nounOfCore(info.core);
+        st.core = info.core;
+        st.mc = info.mc;
+        if (!st.nameTouched) st.name = defaultServerName();
+        if (!st.memTouched) st.xmxMb = defaultMemForCore();
+        if (prevFamily && nextFamily && prevFamily !== nextFamily) {
+          // 切换插件系 ↔ 模组系时清理不兼容草稿清单
+          stepCtx.run(() => stepCtx.api.post("/api/modcart/clear", {}));
+          st.cartSummary = { count: 0, localCount: 0, total: 0, items: [], local: [] };
+        }
+        if (nextFamily) st.lastAddonFamily = nextFamily;
+        syncNav();
+      },
+      onPickNext: info => {
+        st.core = info.core;
+        st.mc = info.mc;
+        if (!st.nameTouched) st.name = defaultServerName();
+        const order = stepOrder();
+        if (st.mc && order.length > 1) goStep(order[1]);
+      },
+    });
+
+    const altEl = h("div", { class: "s3-alt" },
+      ...ALT_LINKS.map(item => h("a", {
+        class: "s3-alt-link",
+        href: item.href,
+      }, h("span", { html: icon(item.ic) }), h("span", { text: item.label }))),
+    );
+
+    stageEl.replaceChildren(corePicker.el, altEl);
+  }
+
+  function renderCartStep() {
+    const noun = nounOfCore(st.core);
+    qEl.textContent = `选择预装${noun}`;
+    qEl.classList.add("has-sub");
+    qsubEl.textContent = "暂不预装可直接进入下一步";
+    qsubEl.hidden = false;
+
+    modCart = createModCart({
+      mode: "draft",
+      core: st.core,
+      mc: st.mc,
+      coreLabel: coreLabel(st.core),
+      ctx: stepCtx,
+      onChange: summary => {
+        st.cartSummary = summary;
+      },
+    });
+    const panel = h("div", { class: "s3-cart-panel" }, modCart.el);
+    stageEl.replaceChildren(panel);
+  }
+
+  function renderConfigStep() {
+    qEl.textContent = "配置服务器参数";
+    qEl.classList.remove("has-sub");
+    qsubEl.hidden = true;
+
+    const proxy = isProxyCore(st.core);
+    if (!st.name && !st.nameTouched) st.name = defaultServerName();
+    if (!(st.xmxMb >= 512)) st.xmxMb = defaultMemForCore();
+    if (!st.port) st.port = "25565";
+
+    coverCard = createCoverCard({
+      core: st.core,
+      name: st.name,
+      motd: st.motd,
+      iconDataUrl: st.icon,
+      editableIcon: true,
+      showMotd: true,
+      onName: val => {
+        st.name = val;
+        st.nameTouched = true;
+        paintPathDisplay();
+        syncNav();
+      },
+      onMotd: val => {
+        st.motd = val;
+      },
+      onIcon: dataUrl => {
+        st.icon = dataUrl;
+      },
+    });
+
+    // 左栏：服务器配置
+    memGrid = createMemGrid({
+      value: st.xmxMb,
+      ramMb: memInfo.ramMb,
+      availMb: memInfo.availMb,
+      capMb: memInfo.capMb,
+      availUnknown: memInfo.availUnknown,
+      proxy,
+      kind: proxy ? "proxy" : "game",
+      ctx: stepCtx,
+      onChange: mb => {
+        st.xmxMb = mb;
+        st.memTouched = true;
+      },
+    });
+    const memWrap = h("div", { class: "s3-g-mem" }, memGrid.el);
+
+    pathTxtEl = h("span", { class: "s3-path-txt" });
+    pathNoteEl = h("div", { class: "s3-fld-note" });
+    const pathBtn = h("button", {
+      type: "button",
+      class: "s3-pathf" + (!isLocal ? " is-ro" : ""),
+      "data-tip": isLocal ? "点击更改存放文件夹" : "更改存放路径仅支持在本机操作",
+      onclick: async () => {
+        if (!isLocal) {
+          showTip(pathBtn, "更改存放路径仅支持在本机操作");
+          return;
+        }
+        try {
+          const res = await stepCtx.api.post("/api/pickdir", { title: "选择服务器存放文件夹" });
+          if (res && res.path) {
+            st.root = res.path;
+            paintPathDisplay();
+          }
+        } catch (e) {
+          if (!isLeft(e)) toastErr("选择文件夹失败", e);
+        }
+      },
+    }, h("span", { html: icon("folder") }), pathTxtEl);
+    const pathFld = h("div", { class: "s3-fld s3-g-path" },
+      h("span", { class: "s3-fld-lb", text: "存储路径" }),
+      pathBtn,
+      pathNoteEl,
+    );
+
+    let portFld = null;
+    if (!proxy) {
+      portInp = h("input", {
+        type: "text",
+        id: "nw-port",
+        class: "s3-inp",
+        inputmode: "numeric",
+        value: st.port,
+        "aria-label": "端口配置",
+        oninput: () => {
+          st.port = portInp.value.trim();
+          st.portTouched = true;
+          st.portBusyMsg = "";
+          paintPortStatus();
+          syncNav();
+        },
+        onblur: () => {
+          const n = validPortNum(st.port);
+          if (n) checkPortLive(n);
+        },
+      });
+      portStEl = h("span", { class: "s3-ist" });
+      portNoteEl = h("div", { class: "s3-fld-note" });
+      portFld = h("div", { class: "s3-fld s3-g-port" },
+        h("label", { class: "s3-fld-lb", for: "nw-port", text: "端口配置" }),
+        h("div", { class: "s3-iwrap" }, portInp, portStEl),
+        portNoteEl,
+      );
+      paintPortStatus();
+    }
+
+    const leftCol = h("div", { class: "s3-col" },
+      h("h3", { class: "s3-col-h", text: "服务器配置" }),
+      h("div", { class: "s3-lgrid" + (proxy ? " is-proxy" : "") }, memWrap, pathFld, portFld),
+    );
+
+    // 右栏：游戏规则
+    let rightCol;
+    if (proxy) {
+      rightCol = h("div", { class: "s3-col" },
+        h("h3", { class: "s3-col-h", text: "游戏规则" }),
+        h("div", { class: "s3-pnote", text: "代理端本身不运行游戏世界，难度、游戏模式与 EULA 由各后端子服自行配置。" }),
+      );
+    } else {
+      const diffSeg = createSeg({
+        options: [
+          ["peaceful", "和平"],
+          ["easy", "简单"],
+          ["normal", "普通"],
+          ["hard", "困难"],
+        ],
+        value: st.difficulty,
+        label: "难度",
+        onChange: v => { st.difficulty = v; },
+      });
+      const modeSeg = createSeg({
+        options: [
+          ["survival", "生存"],
+          ["creative", "创造"],
+          ["adventure", "冒险"],
+          ["spectator", "旁观"],
+        ],
+        value: st.gamemode,
+        label: "默认游戏模式",
+        onChange: v => { st.gamemode = v; },
+      });
+      const flySeg = createSeg({
+        options: [["1", "允许"], ["0", "不允许"]],
+        value: st.allowFlight,
+        label: "允许飞行",
+        onChange: v => { st.allowFlight = v; },
+      });
+      rightCol = h("div", { class: "s3-col" },
+        h("h3", { class: "s3-col-h", text: "游戏规则" }),
+        h("div", { class: "s3-fld" }, h("span", { class: "s3-fld-lb", text: "难度" }), diffSeg.el),
+        h("div", { class: "s3-fld" }, h("span", { class: "s3-fld-lb", text: "默认游戏模式" }), modeSeg.el),
+        h("div", { class: "s3-fld s3-g-fly" }, h("span", { class: "s3-fld-lb", text: "允许飞行" }), flySeg.el),
+      );
+    }
+
+    // 底部 EULA（代理端隐藏）
+    let eulaNode = null;
+    if (!proxy) {
+      const eulaSw = createSwitch({
+        ariaLabel: "同意 Minecraft 最终用户许可协议（EULA）",
+        checked: st.eula,
+        onChange: on => {
+          st.eula = on;
+          if (eulaRowEl && on) eulaRowEl.classList.remove("is-bad");
+          syncNav();
+        },
+      });
+      eulaMsgEl = h("span", { class: "s3-eula-msg", text: "开服前需要同意 EULA" });
+      eulaRowEl = h("div", { class: "s3-eula", id: "nw-eula" },
+        eulaSw.el,
+        h("span", null,
+          "我已阅读并同意 ",
+          h("a", {
+            class: "k-link",
+            href: EULA_URL,
+            text: "Minecraft 最终用户许可协议（EULA）",
+            onclick: e => { e.preventDefault(); openURL(EULA_URL); },
+          }),
+        ),
+        eulaMsgEl,
+      );
+      eulaNode = eulaRowEl;
+    }
+
+    const panel = h("div", { class: "s3-setp" }, coverCard.el, leftCol, rightCol, eulaNode);
+    stageEl.replaceChildren(panel);
+    paintPathDisplay();
+  }
+
+  function renderNetStep() {
+    qEl.textContent = "配置联机与访问";
+    qEl.classList.remove("has-sub");
+    qsubEl.hidden = true;
+
+    const proxy = isProxyCore(st.core);
+    netPanel = createNetPanel({
+      mode: "pick",
+      via: st.via,
+      port: validPortNum(st.port) || 25565,
+      proxy,
+      lanBroadcast: st.lanBroadcast,
+      frps: globalFrps,
+      frpsOn: st.frpsOn,
+      remotePort: st.remotePort,
+      local: isLocal,
+      ctx: stepCtx,
+      onChange: val => {
+        st.via = val.via;
+        st.lanBroadcast = val.lanBroadcast;
+        st.frpsOn = val.frpsOn;
+        st.remotePort = val.remotePort;
+        st.tunnel = val.tunnel;
+      },
+    });
+
+    whoBar = createWhoBar({
+      proxy,
+      onlineMode: st.onlineMode,
+      whiteList: st.whiteList,
+      players: st.whitelistPlayers,
+      onChange: val => {
+        st.onlineMode = val.onlineMode;
+        st.whiteList = val.whiteList;
+        st.whitelistPlayers = val.whitelistPlayers;
+      },
+    });
+
+    const panel = h("div", { class: "s3-link" },
+      h("div", { class: "s3-link-main" }, netPanel.el),
+      whoBar.el,
+    );
+    stageEl.replaceChildren(panel);
+  }
+
+  function renderStep() {
+    endStepCtx();
+    stepCtx = ctx.child(stageEl);
+    if (st.stepId === "core") renderCoreStep();
+    else if (st.stepId === "cart") renderCartStep();
+    else if (st.stepId === "config") renderConfigStep();
+    else renderNetStep();
+    syncNav();
+  }
+
+  function goStep(nextId) {
+    if (nextId === st.stepId) return;
+    st.stepId = nextId;
+    renderStep();
+  }
+
+  async function submitCreate() {
+    if (st.submitting) return;
+    if (netPanel) {
+      const nv = netPanel.validate();
+      if (!nv.ok) return;
+      const val = netPanel.getValue();
+      st.via = val.via;
+      st.lanBroadcast = val.lanBroadcast;
+      st.frpsOn = val.frpsOn;
+      st.remotePort = val.remotePort;
+      st.tunnel = val.tunnel;
+    }
+    if (whoBar) {
+      const wv = whoBar.validate();
+      if (!wv.ok) return;
+      const val = whoBar.getValue();
+      st.onlineMode = val.onlineMode;
+      st.whiteList = val.whiteList;
+      st.whitelistPlayers = val.whitelistPlayers;
+    }
+
+    st.submitting = true;
+    syncNav();
+    try {
+      const proxy = isProxyCore(st.core);
+      const build = await fetchLatestBuild(ctx.api, st.core, st.mc);
+      const name = st.name.trim() || defaultServerName();
+      const body = {
+        name,
+        core: st.core,
+        mc: st.mc,
+        ...(build ? { build } : {}),
+        xmxMb: st.xmxMb || defaultMemForCore(),
+        motd: st.motd,
+        lanBroadcast: st.lanBroadcast,
+        ...(st.root ? { root: st.root } : {}),
+        ...(st.icon ? { icon: st.icon } : {}),
+        ...(st.tunnel ? { tunnel: st.tunnel } : {}),
+      };
+      if (!proxy) {
+        body.port = validPortNum(st.port) || 25565;
+        body.difficulty = st.difficulty;
+        body.gamemode = st.gamemode;
+        body.allowFlight = st.allowFlight === "1";
+        body.onlineMode = st.onlineMode;
+        body.whiteList = st.whiteList;
+        if (st.whiteList && st.whitelistPlayers.length) {
+          body.whitelistPlayers = st.whitelistPlayers.slice();
+        }
+        body.eula = true;
+      }
+
+      const res = await ctx.api.post("/api/instances", body);
+      const taskId = res && res.taskId;
+      if (!taskId) throw new Error("未返回建服任务编号");
+
+      // B3-20：草稿待装清单非空时标记目标服务器并交给任务页自动衔接安装
+      if (st.core !== "vanilla" && st.cartSummary.total > 0) {
+        try {
+          await ctx.api.post("/api/modcart/draft/target", { inst: name });
+        } catch (e) {
+          if (isLeft(e)) return;
+        }
+        saveModCartHandoff(taskId, {
+          inst: name,
+          expect: (st.cartSummary.items || []).map(x => x.projectId).filter(Boolean),
+          expectLocal: (st.cartSummary.local || []).map(x => x.sha1).filter(Boolean),
+        });
+      }
+
+      saveFormDraft(taskId, {
+        route: "/new",
+        flow: "",
+        state: { ...st, submitting: false },
+      });
+      saveTaskMeta(taskId, { name, core: st.core, mc: st.mc, icon: st.icon, from: "new" });
+      go(`/task/${encodeURIComponent(taskId)}`);
+    } catch (e) {
+      if (isLeft(e)) return;
+      st.submitting = false;
+      // 409 portBusy：跳回「配置服务器参数」并就地标红端口框
+      if (e.status === 409 && e.fields && e.fields.portBusy) {
+        st.portBusyMsg = e.raw || `端口 ${st.port} 已被占用`;
+        st.stepId = "config";
+        renderStep();
+        if (portInp) {
+          shake(portInp);
+          portInp.focus({ preventScroll: true });
+        }
+        return;
+      }
+      toastErr("创建服务器失败", e);
+      syncNav();
+    }
+  }
+
+  renderStep();
+
+  return {
+    update(_params, { again } = {}) {
+      if (again) {
+        st.stepId = "core";
+        renderStep();
+      }
+    },
+    unmount() {
+      endStepCtx();
+    },
+  };
+}

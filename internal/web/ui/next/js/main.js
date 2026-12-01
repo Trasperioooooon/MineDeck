@@ -62,7 +62,8 @@ router.start({
   routes: [
     { path: "/", page: () => import("./pages/home/index.js") },
     // ---- 阶段 3：新建、导入、任务页 ----
-
+    { path: "/new", page: () => import("./pages/new/index.js") },
+    { path: "/task/:id", page: () => import("./pages/task/index.js") },
     // ---- 阶段 3 结束 ----
     // ---- 阶段 4：服务器详情页 ----
 
@@ -80,7 +81,8 @@ router.start({
   aliases: [
     { from: "/instances", to: "/" },
     // ---- 阶段 3 ----
-
+    { from: "/create", to: "/new" },
+    { from: "/create/new", to: "/new" },
     // ---- 阶段 3 结束 ----
     // ---- 阶段 4 ----
 
