@@ -192,10 +192,19 @@ export function createCorePicker(opts = {}) {
     return "";
   }
 
+  function effectiveMapOrder() {
+    if (mapMc) {
+      const hit = versions.find(x => x.id === mapMc);
+      if (hit && hit.order > 0) return hit.order;
+    }
+    return mapOrder;
+  }
+
   function isVerDisabled(v) {
-    if (!isMapMode || !(mapOrder > 0) || !(v.order > 0)) return "";
-    // order 数值越小版本越新；v.order > mapOrder 说明该服务端版本比地图旧
-    if (v.order > mapOrder) return `地图由更新的版本（${mapMc || "更高版本"}）保存，此服务端版本无法加载`;
+    const refOrder = effectiveMapOrder();
+    if (!isMapMode || !(refOrder > 0) || !(v.order > 0)) return "";
+    // order 数值越小版本越新；v.order > refOrder 说明该服务端版本比地图旧
+    if (v.order > refOrder) return `地图由更新的版本（${mapMc || "更高版本"}）保存，此服务端版本无法加载`;
     return "";
   }
 
@@ -223,10 +232,11 @@ export function createCorePicker(opts = {}) {
 
   function getState() {
     const curVer = versions.find(v => v.id === mc) || null;
+    const refOrder = effectiveMapOrder();
     const needsUpgrade = !!(isMapMode && curVer && (
       (mapMc && curVer.id !== mapMc) ||
       curVer.type === "snapshot" ||
-      (mapOrder > 0 && curVer.order > 0 && curVer.order < mapOrder)
+      (refOrder > 0 && curVer.order > 0 && curVer.order < refOrder)
     ));
     return {
       play: PLAY_GROUPS[playIdx].id,
@@ -238,7 +248,7 @@ export function createCorePicker(opts = {}) {
       loading: verLoading,
       needsUpgrade,
       selectedOrder: curVer ? curVer.order : 0,
-      mapOrder,
+      mapOrder: refOrder,
       versions,
     };
   }

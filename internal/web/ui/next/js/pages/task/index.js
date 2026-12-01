@@ -266,8 +266,8 @@ function progKeyOf(label) {
 }
 
 function logLineClass(line) {
-  if (/^❌/.test(line)) return "tk-log-line is-err";
-  if (/^\s*⚠/.test(line)) return "tk-log-line is-warn";
+  if (/^\u274c/.test(line)) return "tk-log-line is-err";
+  if (/^\s*\u26a0/.test(line)) return "tk-log-line is-warn";
   if (/^……（已省略/.test(line)) return "tk-log-line is-cut";
   return "tk-log-line";
 }
@@ -624,7 +624,7 @@ export function mount(ctx) {
     let finishedOk = false;
 
     if (t.ended && !t.error && !t.cancelled) {
-      key = "∎";
+      key = "__done__";
       pctText = "100%";
       pctNum = 100;
       lit = CELLS;

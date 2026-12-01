@@ -1,0 +1,707 @@
+// 接管本地已有服务器（#/import/adopt，仅 2 步：选择服务器文件夹 → 配置服务器参数）。
+// A3：支持识别 MCSManager 实例配置名称；A4：无文件夹拖放，只用 /api/pickdir 与路径输入框；
+// B3-14 / B3-15：底部「放在」放置方式条，默认复制到 MineDeck，空间不足自动禁用复制并切回原位接管；
+// B3-16 / B3-17：单行核心展示 + 「识别有误？更改」行内展开紧凑核心选择器（含 other「其他（按原样启动）」）。
+
+import { isLeft } from "../../core/api.js";
+import { appInfo } from "../../core/data.js";
+import { h } from "../../core/dom.js";
+import { openURL } from "../../core/host.js";
+import { go } from "../../core/router.js";
+import { icon } from "../../lib/icons.js";
+import { CORES as PIXEL_CORES, svg as pixelSvg } from "../../lib/pixel16.js";
+import { attachVScroll } from "../../kit/scroll.js";
+import { createSeg } from "../../kit/seg.js";
+import { shake } from "../../kit/shake.js";
+import { createSwitch } from "../../kit/switch.js";
+import { setTip, showTip } from "../../kit/tip.js";
+import { toast, toastErr } from "../../kit/toast.js";
+import { createMemGrid } from "../../parts/mem-grid.js";
+import {
+  coreLabel,
+  createCompactCoreEditor,
+  isProxyCore,
+} from "../stage3-shared/core-picker.js";
+import { createCoverCard } from "../stage3-shared/cover-card.js";
+import { consumePendingDraft, saveFormDraft, saveTaskMeta } from "../stage3-shared/handoff.js";
+import {
+  createJavaPicker,
+  fmtBytes,
+  joinPath,
+  validPortNum,
+} from "./index.js";
+
+const EULA_URL = "https://www.minecraft.net/eula";
+const KNOWN_PIXEL = new Set(PIXEL_CORES);
+const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
+
+export function mountAdopt(ctx) {
+  const restored = consumePendingDraft("/import/adopt", "adopt");
+
+  const st = {
+    step: restored?.scan ? (restored.step || 1) : 0,
+    scan: restored?.scan || null,
+    dirInput: restored?.dirInput || "",
+    scanning: false,
+    scanErr: "",
+    launchTarget: restored?.launchTarget || "",
+    core: restored?.core || "",
+    mc: restored?.mc || "",
+    build: restored?.build || "",
+    editingCore: false,
+    place: restored?.place || "copy",
+    name: restored?.name || "",
+    xmxMb: Number(restored?.xmxMb) || 4096,
+    root: restored?.root || "",
+    port: restored?.port ? String(restored.port) : "",
+    javaMajor: Number(restored?.javaMajor) || 0,
+    javaPath: restored?.javaPath || "",
+    eula: !!restored?.eula,
+    submitting: false,
+  };
+
+  // 所有部件句柄提前声明，避免 ctx.sub 同步回调触发 TDZ
+  let stepCtx = null;
+  let coreEditor = null;
+  let placeSeg = null;
+  let coverCard = null;
+  let memGrid = null;
+  let javaPicker = null;
+  let targetScroll = null;
+  let infoScroll = null;
+  let portInp = null;
+  let portStEl = null;
+  let pathTxtEl = null;
+  let eulaRowEl = null;
+
+  let memInfo = { ramMb: 16384, availMb: 12288, capMb: 12288, availUnknown: false };
+  let serversDir = appInfo.value?.serversDir || appInfo.value?.config?.serversDir || "MineDeck\\servers";
+  let isLocal = appInfo.value?.local !== false;
+
+  ctx.sub(appInfo, info => {
+    if (!info) return;
+    if (typeof info.local === "boolean") isLocal = info.local;
+    if (info.serversDir || info.config?.serversDir) serversDir = info.serversDir || info.config.serversDir;
+  });
+
+  ctx.run(async () => {
+    try {
+      const mc = await ctx.api.get("/api/memcap");
+      if (mc) {
+        memInfo = mc;
+        if (memGrid) memGrid.setMemInfo(memInfo);
+      }
+    } catch (e) { if (!isLeft(e)) { /* 忽略 */ } }
+  });
+
+  const qEl = h("h1", { class: "s3-q", id: "imp-q" });
+  const stageEl = h("div", { class: "s3-stage", id: "imp-stage" });
+  ctx.el.replaceChildren(h("div", { class: "s3-page" }, qEl, stageEl));
+
+  function endStepCtx() {
+    if (coreEditor) { coreEditor.destroy(); coreEditor = null; }
+    if (placeSeg) { placeSeg.destroy(); placeSeg = null; }
+    if (memGrid) { memGrid.destroy(); memGrid = null; }
+    if (javaPicker) { javaPicker.destroy(); javaPicker = null; }
+    if (targetScroll) { targetScroll.destroy(); targetScroll = null; }
+    if (infoScroll) { infoScroll.destroy(); infoScroll = null; }
+    coverCard = portInp = portStEl = pathTxtEl = eulaRowEl = null;
+    if (stepCtx) { stepCtx.end(); stepCtx = null; }
+  }
+
+  function needEula() {
+    if (!st.scan) return true;
+    if (isProxyCore(st.core)) return false;
+    return !st.scan.eula;
+  }
+
+  function applyScan(scan) {
+    st.scan = scan;
+    st.dirInput = scan.dir || st.dirInput;
+    st.launchTarget = scan.launchTarget || scan.targets?.[0]?.target || "";
+    st.core = scan.core || "";
+    st.mc = scan.mc || "";
+    st.build = scan.build || "";
+    st.editingCore = !st.core || !st.mc;
+    st.place = scan.canCopy === false ? "inplace" : "copy";
+    st.name = scan.name || "接管的服务器";
+    st.xmxMb = Math.max(512, Math.min(Number(scan.xmxMb) || 4096, memInfo.capMb || 65536));
+    st.port = String(scan.port || 25565);
+    st.javaMajor = 0;
+    st.javaPath = "";
+    st.eula = !!scan.eula;
+  }
+
+  function syncNav() {
+    const isLast = st.step === 1;
+    let disabled = st.submitting || st.scanning;
+    let why = "";
+    if (st.step === 0) {
+      if (!st.scan) {
+        disabled = true;
+        why = st.scanning ? "正在识别服务器文件夹" : "请先选择已有服务器文件夹";
+      } else if (st.scan.managed) {
+        disabled = true;
+        why = "这个文件夹已经由 MineDeck 管理，无需重复接管";
+      } else if (!st.core) {
+        disabled = true;
+        why = "请先选择服务端核心";
+      } else if (!st.mc.trim()) {
+        disabled = true;
+        why = "请填写游戏版本";
+      }
+    } else if (st.step === 1) {
+      if (!st.name.trim()) { disabled = true; why = "请填写服务器名称"; }
+      else if (!isProxyCore(st.core) && !validPortNum(st.port)) { disabled = true; why = "端口需为 1～65535 之间的整数"; }
+      else if (needEula() && !st.eula) { disabled = true; why = "开服前需要同意 Minecraft EULA"; }
+    }
+
+    ctx.shell?.setWizard({
+      back: {
+        label: "上一步",
+        icon: true,
+        disabled: st.submitting,
+        onClick: () => {
+          if (st.submitting) return;
+          if (st.step > 0) { st.step = 0; renderStep(); }
+          else go("/new");
+        },
+      },
+      next: {
+        label: isLast ? (st.submitting ? "正在接管…" : "接管服务器") : "下一步",
+        icon: !isLast,
+        disabled,
+        why,
+        onClick: () => {
+          if (st.submitting || st.scanning) return;
+          if (st.step === 0) {
+            if (!st.scan) {
+              const dz = stageEl.querySelector(".imp-dz");
+              if (dz) shake(dz);
+              return;
+            }
+            if (st.scan.managed) return;
+            if (coreEditor) {
+              const v = coreEditor.validate();
+              if (!v.ok) return;
+            }
+            if (!st.core || !st.mc.trim()) return;
+            st.step = 1;
+            renderStep();
+            return;
+          }
+          submitAdopt();
+        },
+      },
+      steps: {
+        total: 2,
+        current: st.step,
+        onSelect: idx => {
+          if (st.submitting || idx === st.step) return;
+          if (idx === 0) { st.step = 0; renderStep(); }
+        },
+      },
+    });
+  }
+
+  async function scanDir(rawDir) {
+    const dir = String(rawDir || "").trim();
+    if (!dir || st.scanning) return;
+    st.dirInput = dir;
+    st.scanning = true;
+    st.scanErr = "";
+    renderStep0();
+    syncNav();
+    try {
+      const scan = await ctx.api.post("/api/adopt/scan", { dir, ...(st.root ? { root: st.root } : {}) });
+      st.scanning = false;
+      applyScan(scan);
+      renderStep0();
+      syncNav();
+    } catch (e) {
+      st.scanning = false;
+      if (isLeft(e)) return;
+      st.scanErr = e.raw || e.message || "无法识别这个服务器文件夹";
+      renderStep0();
+      syncNav();
+    }
+  }
+
+  function renderStep0() {
+    qEl.textContent = "选择服务器文件夹";
+    if (coreEditor) { coreEditor.destroy(); coreEditor = null; }
+    if (placeSeg) { placeSeg.destroy(); placeSeg = null; }
+    if (targetScroll) { targetScroll.destroy(); targetScroll = null; }
+    if (infoScroll) { infoScroll.destroy(); infoScroll = null; }
+
+    if (st.scan) {
+      const s = st.scan;
+      const coreKey = pxKey(st.core || s.core);
+      const cava = h("span", { class: "imp-cava" + (s.icon ? " is-img" : ""), "data-core": coreKey },
+        s.icon ? h("img", { src: s.icon, alt: "" }) : null,
+      );
+      if (!s.icon) cava.innerHTML = pixelSvg(coreKey, 32);
+
+      const cov = h("div", { class: "imp-cov", "data-core": coreKey },
+        cava,
+        h("div", { class: "imp-ct" },
+          h("div", { class: "imp-cn", text: st.name || s.name }),
+          h("div", { class: "imp-cs imp-mono", text: s.dir }),
+        ),
+        s.mcsmNickname ? h("span", { class: "imp-mcsm-tag", id: "imp-adopt-mcsm", text: "已识别 MCSManager 名称" }) : null,
+        h("button", {
+          type: "button",
+          class: "k-btn-ico",
+          "aria-label": "重新选择文件夹",
+          "data-tip": "重新选择文件夹",
+          html: icon("x"),
+          onclick: () => { st.scan = null; st.scanErr = ""; renderStep0(); syncNav(); },
+        }),
+      );
+
+      // 左栏：启动文件列表
+      const targets = Array.isArray(s.targets) ? s.targets : [];
+      const tList = h("div", { class: "imp-cand-list", role: "radiogroup", "aria-label": "选择启动文件" });
+      if (targets.length) {
+        for (const t of targets) {
+          const on = t.target === st.launchTarget;
+          tList.appendChild(h("button", {
+            type: "button",
+            role: "radio",
+            "aria-checked": String(on),
+            class: "imp-cand-row" + (on ? " is-on" : ""),
+            "data-target": t.target,
+            onclick: () => {
+              st.launchTarget = t.target;
+              if (t.core) st.core = t.core;
+              if (t.mc) st.mc = t.mc;
+              st.build = t.build || "";
+              st.editingCore = !st.core || !st.mc;
+              renderStep0();
+              syncNav();
+            },
+          },
+            h("span", { class: "imp-cand-name", text: t.label || t.target }),
+          ));
+        }
+      } else {
+        tList.appendChild(h("div", { class: "s3-vempty", text: s.launchTarget || "未检测到候选启动文件" }));
+      }
+      const tWrap = h("div", { class: "s3-lwrap" }, tList);
+      const leftCol = h("div", { class: "s3-col" },
+        h("h3", { class: "s3-col-h", text: "启动文件" }),
+        tWrap,
+      );
+
+      // 右栏：识别结果（B3-16 / B3-17 核心摘要与行内展开编辑）
+      let coreSection;
+      if (st.core && st.mc && !st.editingCore) {
+        coreSection = h("div", { class: "imp-core-sum", id: "imp-adopt-core-sum" },
+          h("span", { class: "imp-core-val", text: `${coreLabel(st.core)} ${st.mc}` }),
+          h("button", {
+            type: "button",
+            class: "k-btn k-btn-sm",
+            id: "imp-adopt-edit-core",
+            text: "识别有误？更改",
+            onclick: () => { st.editingCore = true; renderStep0(); syncNav(); },
+          }),
+        );
+      } else {
+        coreEditor = createCompactCoreEditor({
+          api: stepCtx.api,
+          core: st.core,
+          mc: st.mc,
+          includeOther: true,
+          onChange: ({ core, mc }) => {
+            st.core = core;
+            st.mc = mc;
+            syncNav();
+          },
+        });
+        coreSection = coreEditor.el;
+      }
+
+      const worldsDesc = Array.isArray(s.worlds) && s.worlds.length
+        ? s.worlds.map(w => `${w.name || w.folder}（${fmtBytes(w.sizeBytes)}）`).join("、")
+        : (s.hasWorld ? "检测到已有世界" : "暂无世界");
+
+      const wlText = s.whitelistOn === true ? "已开启" : s.whitelistOn === false ? "未开启" : "未配置";
+      const facts = h("dl", { class: "imp-facts" },
+        h("dt", { text: "世界存档" }), h("dd", { text: worldsDesc }),
+        h("dt", { text: "端口与内存" }), h("dd", { class: "imp-mono", text: `端口 ${s.port || 25565} · ${Math.round((s.xmxMb || 4096) / 1024 * 10) / 10} GB` }),
+        h("dt", { text: "EULA" }), h("dd", { text: s.eula ? "已同意" : "尚未同意（下一步确认）" }),
+        h("dt", { text: "白名单" }), h("dd", { text: wlText }),
+      );
+
+      const notes = [];
+      if (s.managed) notes.push({ sev: "bad", text: "这个文件夹已经由 MineDeck 管理，不能重复接管。" });
+      for (const n of s.notes || []) notes.push({ sev: "info", text: n });
+      const notesEl = h("div", { class: "imp-notes" },
+        ...notes.map(nt => h("div", { class: "imp-nt" + (nt.sev === "bad" ? " is-bad" : "") },
+          h("span", { html: icon(nt.sev === "bad" ? "warn" : "info") }),
+          h("span", { text: nt.text }),
+        )),
+      );
+
+      const infoWrap = h("div", { class: "s3-lwrap" }, h("div", null, coreSection, facts, notesEl));
+      const rightCol = h("div", { class: "s3-col" },
+        h("h3", { class: "s3-col-h", text: "识别结果" }),
+        infoWrap,
+      );
+
+      // 底部「放在」放置方式条（B3-14 / B3-15）
+      const canCopy = s.canCopy !== false;
+      if (!canCopy && st.place === "copy") st.place = "inplace";
+      placeSeg = createSeg({
+        options: [
+          {
+            value: "copy",
+            label: "复制到 MineDeck 的服务器文件夹（原文件夹保持不变）",
+            disabled: !canCopy,
+            reason: "目标盘空间不足，无法复制整个服务器文件夹",
+          },
+          { value: "inplace", label: "在原位置接管" },
+        ],
+        value: st.place,
+        label: "服务器放置方式",
+        onChange: v => { st.place = v; syncNav(); },
+      });
+
+      const szText = s.dirBytes > 0 || s.diskFreeBytes > 0
+        ? [
+            s.dirBytes > 0 ? `约 ${fmtBytes(s.dirBytes)}` : "",
+            s.diskFreeBytes > 0 ? `${s.diskDrive || "目标盘"} 剩余 ${fmtBytes(s.diskFreeBytes)}` : "",
+          ].filter(Boolean).join(" · ")
+        : "";
+      const astrip = h("div", { class: "imp-astrip", id: "imp-adopt-place" },
+        h("span", { class: "imp-astrip-t", text: "放在" }),
+        placeSeg.el,
+        h("span", { class: "imp-asz" },
+          h("span", { class: canCopy ? "" : "is-low", text: szText }),
+        ),
+        !canCopy
+          ? h("div", { class: "imp-awhy", id: "imp-adopt-lowdisk" },
+              h("span", { html: icon("warn") }),
+              h("span", { text: "目标盘空间不足，已改为在原位置接管" }),
+            )
+          : null,
+      );
+
+      stageEl.replaceChildren(h("div", { class: "imp-srcp is-adopt" },
+        cov,
+        h("div", { class: "imp-scols is-c2a" }, leftCol, rightCol),
+        astrip,
+      ));
+      targetScroll = attachVScroll(tWrap);
+      infoScroll = attachVScroll(infoWrap);
+      return;
+    }
+
+    // 未扫描态：A4 无拖放，只提供挑文件夹按钮 + 路径输入框
+    const pickBtn = async () => {
+      if (!isLocal) { toast("接管本机服务器仅支持在本机操作"); return; }
+      try {
+        const res = await ctx.api.post("/api/pickdir", { title: "选择已有 Minecraft 服务器文件夹" });
+        if (res && res.path) scanDir(res.path);
+      } catch (e) { if (!isLeft(e)) toastErr("选择文件夹失败", e); }
+    };
+
+    const dz = h("div", {
+      class: "imp-dz" + (st.scanErr ? " is-bad" : "") + (st.scanning ? " is-busy" : ""),
+      tabindex: "0",
+      role: "button",
+      id: "imp-adopt-pick",
+      "aria-label": "点击选择服务器文件夹",
+      onclick: () => { if (!st.scanning) pickBtn(); },
+      onkeydown: e => { if ((e.key === "Enter" || e.key === " ") && !st.scanning) { e.preventDefault(); pickBtn(); } },
+    },
+      h("div", { class: "imp-dzc" },
+        h("span", {
+          class: "imp-dzi" + (st.scanErr ? " is-bad" : ""),
+          html: icon(st.scanning ? "spinner" : (st.scanErr ? "warn" : "folderInput"), st.scanning ? "k-spin" : ""),
+        }),
+        h("b", {
+          class: "imp-dzt",
+          text: st.scanning ? "正在识别服务器文件夹…"
+            : st.scanErr ? "未能识别这个文件夹"
+            : "点击选择已有服务器所在的文件夹",
+        }),
+        h("div", {
+          class: "imp-dzs" + (st.scanErr ? " is-bad" : ""),
+          text: st.scanErr || "自动识别启动文件、核心、版本、世界与内存参数（兼容 MCSManager 目录）",
+        }),
+      ),
+    );
+
+    const dirInp = h("input", {
+      type: "text",
+      id: "imp-adopt-path",
+      value: st.dirInput,
+      placeholder: isLocal ? "输入服务器文件夹完整路径，按回车识别" : "接管本机服务器仅支持在本机操作",
+      disabled: !isLocal || st.scanning,
+      "aria-label": "服务器文件夹路径",
+      oninput: () => { st.dirInput = dirInp.value; },
+      onkeydown: e => { if (e.key === "Enter" && st.dirInput.trim()) scanDir(st.dirInput); },
+    });
+
+    const scanBtn = h("button", {
+      type: "button",
+      class: "k-btn k-btn-sm",
+      id: "imp-adopt-scan-btn",
+      text: "识别",
+      disabled: !isLocal || st.scanning,
+      onclick: () => {
+        if (!st.dirInput.trim()) { shake(prow); dirInp.focus(); return; }
+        scanDir(st.dirInput);
+      },
+    });
+
+    const prow = h("div", { class: "imp-prow" + (st.scanErr ? " is-bad" : "") },
+      h("span", { html: icon("folder") }),
+      dirInp,
+      h("button", {
+        type: "button",
+        class: "k-btn-ico",
+        "aria-label": "浏览文件夹",
+        "data-tip": isLocal ? "浏览文件夹" : "仅支持在本机操作",
+        disabled: !isLocal || st.scanning,
+        html: icon("folder"),
+        onclick: pickBtn,
+      }),
+      scanBtn,
+    );
+
+    stageEl.replaceChildren(h("div", { class: "imp-srcp is-adopt" },
+      h("div", { class: "imp-zone" }, dz),
+      h("div", { class: "imp-srow" }, prow),
+    ));
+  }
+
+  // ---- Step 1: 配置服务器参数 ----
+  function paintPathDisplay() {
+    if (!pathTxtEl) return;
+    const full = st.place === "inplace"
+      ? (st.scan?.dir || "")
+      : joinPath(st.root || serversDir, st.name || st.scan?.name || "adopted");
+    pathTxtEl.textContent = full;
+    setTip(pathTxtEl, full);
+  }
+
+  function paintPortStatus() {
+    if (!portInp || !portStEl) return;
+    const n = validPortNum(st.port);
+    if (!n) {
+      portInp.classList.add("is-bad");
+      portStEl.className = "s3-ist is-bad";
+      portStEl.textContent = "1~65535";
+      return;
+    }
+    portInp.classList.remove("is-bad");
+    const orig = Number(st.scan?.port) || 0;
+    if (orig > 0 && n !== orig) {
+      portStEl.className = "s3-ist is-chg";
+      portStEl.innerHTML = icon("pencil");
+      setTip(portStEl, `端口已从原配置 ${orig} 改为 ${n}`);
+    } else {
+      portStEl.className = "s3-ist";
+      portStEl.innerHTML = icon("check");
+      setTip(portStEl, "");
+    }
+  }
+
+  function renderStep1() {
+    qEl.textContent = "配置服务器参数";
+    const s = st.scan;
+    const proxy = isProxyCore(st.core);
+
+    coverCard = createCoverCard({
+      core: st.core || "unknown",
+      name: st.name,
+      iconDataUrl: s?.icon || "",
+      editableIcon: false,
+      showMotd: false,
+      roIconTip: "沿用原服务器文件夹中的图标",
+      onName: v => { st.name = v; paintPathDisplay(); syncNav(); },
+    });
+
+    memGrid = createMemGrid({
+      value: st.xmxMb,
+      ramMb: memInfo.ramMb,
+      availMb: memInfo.availMb,
+      capMb: memInfo.capMb,
+      availUnknown: memInfo.availUnknown,
+      proxy,
+      kind: proxy ? "proxy" : "game",
+      ctx: stepCtx,
+      onChange: mb => { st.xmxMb = mb; },
+    });
+
+    pathTxtEl = h("span", { class: "s3-path-txt" });
+    const canPickRoot = isLocal && st.place === "copy";
+    const pathBtn = h("button", {
+      type: "button",
+      id: "imp-adopt-root",
+      class: "s3-pathf" + (!canPickRoot ? " is-ro" : ""),
+      "data-tip": st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : (isLocal ? "点击更改复制目标文件夹" : "仅支持在本机操作"),
+      onclick: async () => {
+        if (!canPickRoot) {
+          showTip(pathBtn, st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : "更改存放路径仅支持在本机操作");
+          return;
+        }
+        try {
+          const picked = await stepCtx.api.post("/api/pickdir", { title: "选择复制到哪个文件夹" });
+          if (picked && picked.path) {
+            st.root = picked.path;
+            // B3-14：换盘后重新探测目标盘剩余空间
+            const re = await stepCtx.api.post("/api/adopt/scan", { dir: s.dir, root: st.root });
+            if (re) {
+              st.scan = { ...st.scan, diskFreeBytes: re.diskFreeBytes, diskDrive: re.diskDrive, canCopy: re.canCopy };
+              if (re.canCopy === false) {
+                st.place = "inplace";
+                toast("目标盘空间不足，已改为在原位置接管");
+                renderStep1();
+                syncNav();
+                return;
+              }
+            }
+            paintPathDisplay();
+          }
+        } catch (e) { if (!isLeft(e)) toastErr("检查目标文件夹失败", e); }
+      },
+    }, h("span", { html: icon("folder") }), pathTxtEl);
+
+    let portFld = null;
+    if (!proxy) {
+      portInp = h("input", {
+        type: "text",
+        id: "imp-port",
+        class: "s3-inp",
+        inputmode: "numeric",
+        value: st.port,
+        "aria-label": "端口配置",
+        oninput: () => { st.port = portInp.value.trim(); paintPortStatus(); syncNav(); },
+      });
+      portStEl = h("span", { class: "s3-ist" });
+      portFld = h("div", { class: "s3-fld s3-g-port" },
+        h("label", { class: "s3-fld-lb", for: "imp-port", text: "端口配置" }),
+        h("div", { class: "s3-iwrap" }, portInp, portStEl),
+      );
+      paintPortStatus();
+    }
+
+    const leftCol = h("div", { class: "s3-col" },
+      h("h3", { class: "s3-col-h", text: "服务器配置" }),
+      h("div", { class: "s3-lgrid" + (proxy ? " is-proxy" : "") },
+        h("div", { class: "s3-g-mem" }, memGrid.el),
+        h("div", { class: "s3-fld s3-g-path" }, h("span", { class: "s3-fld-lb", text: "存储路径" }), pathBtn),
+        portFld,
+      ),
+    );
+
+    javaPicker = createJavaPicker({
+      api: stepCtx.api,
+      defaultLabel: s?.javaMajor ? `跟原来一样（Java ${s.javaMajor}）` : "自动匹配",
+      valueMajor: st.javaMajor,
+      valuePath: st.javaPath,
+      onChange: ({ javaMajor, javaPath }) => {
+        st.javaMajor = javaMajor;
+        st.javaPath = javaPath;
+      },
+    });
+    const rightCol = h("div", { class: "s3-col" },
+      h("h3", { class: "s3-col-h", text: "Java 运行时" }),
+      javaPicker.el,
+    );
+
+    let eulaNode = null;
+    if (needEula()) {
+      const eulaSw = createSwitch({
+        ariaLabel: "同意 Minecraft EULA",
+        checked: st.eula,
+        onChange: on => { st.eula = on; if (on && eulaRowEl) eulaRowEl.classList.remove("is-bad"); syncNav(); },
+      });
+      eulaRowEl = h("div", { class: "s3-eula", id: "imp-eula" },
+        eulaSw.el,
+        h("span", null,
+          "我已阅读并同意 ",
+          h("a", {
+            class: "k-link",
+            href: EULA_URL,
+            text: "Minecraft 最终用户许可协议（EULA）",
+            onclick: e => { e.preventDefault(); openURL(EULA_URL); },
+          }),
+        ),
+        h("span", { class: "s3-eula-msg", text: "开服前需要同意 EULA" }),
+      );
+      eulaNode = eulaRowEl;
+    }
+
+    stageEl.replaceChildren(h("div", { class: "s3-setp" }, coverCard.el, leftCol, rightCol, eulaNode));
+    paintPathDisplay();
+  }
+
+  function renderStep() {
+    endStepCtx();
+    stepCtx = ctx.child(stageEl);
+    if (st.step === 0) renderStep0();
+    else renderStep1();
+    syncNav();
+  }
+
+  async function submitAdopt() {
+    if (st.submitting || !st.scan) return;
+    if (!st.name.trim()) {
+      if (coverCard) { coverCard.setNameBad(true, "请填写服务器名称"); shake(coverCard.nameInput); coverCard.focusName(); }
+      return;
+    }
+    if (!isProxyCore(st.core) && !validPortNum(st.port)) {
+      paintPortStatus();
+      if (portInp) { shake(portInp); portInp.focus(); }
+      return;
+    }
+    if (needEula() && !st.eula) {
+      if (eulaRowEl) { eulaRowEl.classList.add("is-bad"); shake(eulaRowEl); }
+      return;
+    }
+    st.submitting = true;
+    syncNav();
+    try {
+      const s = st.scan;
+      const name = st.name.trim() || s.name || "接管的服务器";
+      const body = {
+        dir: s.dir,
+        name,
+        core: st.core,
+        mc: st.mc.trim(),
+        ...(st.build ? { build: st.build } : {}),
+        launchTarget: st.launchTarget,
+        xmxMb: st.xmxMb || 4096,
+        port: validPortNum(st.port) || 25565,
+        javaMajor: st.javaMajor || 0,
+        ...(st.javaPath ? { javaPath: st.javaPath } : {}),
+        eula: true,
+        place: st.place,
+        ...(st.place === "copy" && st.root ? { root: st.root } : {}),
+      };
+      const res = await ctx.api.post("/api/adopt", body);
+      const taskId = res && res.taskId;
+      if (!taskId) throw new Error("未返回接管任务编号");
+      saveFormDraft(taskId, { route: "/import/adopt", flow: "adopt", state: { ...st, submitting: false } });
+      saveTaskMeta(taskId, { name, core: st.core, mc: st.mc, dir: s.dir, place: st.place, icon: s.icon || "", from: "new" });
+      go(`/task/${encodeURIComponent(taskId)}`);
+    } catch (e) {
+      if (isLeft(e)) return;
+      st.submitting = false;
+      toastErr("接管服务器失败", e);
+      syncNav();
+    }
+  }
+
+  renderStep();
+
+  return {
+    unmount() {
+      endStepCtx();
+    },
+  };
+}

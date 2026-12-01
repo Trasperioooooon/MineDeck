@@ -1,0 +1,713 @@
+// 导入整合包（#/import/modpack，3 步：选择整合包 → 配置服务器参数 → 配置联机与访问）。
+// 支持 .mrpack / CurseForge .zip / 现成服务端 .zip（A6：hasServerProps 时 allowFlight 与 onlineMode 置灰）。
+// 切换文件或未提交离开时调用 POST /api/import/modpack/discard 清理服务端暂存。
+
+import { isLeft } from "../../core/api.js";
+import { appInfo } from "../../core/data.js";
+import { h } from "../../core/dom.js";
+import { openURL } from "../../core/host.js";
+import { go } from "../../core/router.js";
+import { icon } from "../../lib/icons.js";
+import { CORES as PIXEL_CORES, svg as pixelSvg } from "../../lib/pixel16.js";
+import { attachVScroll } from "../../kit/scroll.js";
+import { createSeg } from "../../kit/seg.js";
+import { shake } from "../../kit/shake.js";
+import { createSwitch } from "../../kit/switch.js";
+import { setTip, showTip } from "../../kit/tip.js";
+import { toastErr } from "../../kit/toast.js";
+import { createMemGrid } from "../../parts/mem-grid.js";
+import { createNetPanel } from "../../parts/net-panel.js";
+import { coreLabel, isProxyCore } from "../stage3-shared/core-picker.js";
+import { createCoverCard } from "../stage3-shared/cover-card.js";
+import { consumePendingDraft, saveFormDraft, saveTaskMeta } from "../stage3-shared/handoff.js";
+import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
+import {
+  bindArchiveDrop,
+  createUploadProgress,
+  joinPath,
+  readFrpsFromInfo,
+  validPortNum,
+} from "./index.js";
+
+const EULA_URL = "https://www.minecraft.net/eula";
+const KNOWN_PIXEL = new Set(PIXEL_CORES);
+const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
+
+export function mountModpack(ctx) {
+  const restored = consumePendingDraft("/import/modpack", "modpack");
+
+  const st = {
+    step: restored?.scan ? (restored.step || 1) : 0,
+    scan: restored?.scan || null,
+    fileName: restored?.fileName || "",
+    uploading: false,
+    uploadErr: "",
+    localDir: restored?.localDir || "",
+    name: restored?.name || "",
+    motd: restored?.motd || "",
+    icon: restored?.icon || "",
+    xmxMb: Number(restored?.xmxMb) || 6144,
+    root: restored?.root || "",
+    port: restored?.port ? String(restored.port) : "",
+    portBusyMsg: "",
+    allowFlight: restored?.allowFlight ?? "1",
+    eula: !!restored?.eula,
+    onlineMode: !!restored?.onlineMode,
+    whiteList: !!restored?.whiteList,
+    whitelistPlayers: Array.isArray(restored?.whitelistPlayers) ? restored.whitelistPlayers.slice() : [],
+    via: restored?.via || "lan",
+    lanBroadcast: restored?.lanBroadcast !== false,
+    frpsOn: !!restored?.frpsOn,
+    remotePort: restored?.remotePort || "",
+    tunnel: restored?.tunnel || null,
+    submitting: false,
+    created: false,
+  };
+
+  let stepCtx = null;
+  let coverCard = null;
+  let memGrid = null;
+  let netPanel = null;
+  let whoBar = null;
+  let listScroll = null;
+  let portInp = null;
+  let portStEl = null;
+  let portNoteEl = null;
+  let pathTxtEl = null;
+  let eulaRowEl = null;
+  let uploadAc = null;
+
+  let memInfo = { ramMb: 16384, availMb: 12288, capMb: 12288, availUnknown: false };
+  let serversDir = appInfo.value?.serversDir || appInfo.value?.config?.serversDir || "MineDeck\\servers";
+  let isLocal = appInfo.value?.local !== false;
+  let globalFrps = readFrpsFromInfo(appInfo.value);
+
+  ctx.sub(appInfo, info => {
+    if (!info) return;
+    if (typeof info.local === "boolean") isLocal = info.local;
+    if (info.serversDir || info.config?.serversDir) serversDir = info.serversDir || info.config.serversDir;
+    globalFrps = readFrpsFromInfo(info);
+    if (netPanel) netPanel.setFrps(globalFrps);
+  });
+
+  ctx.run(async () => {
+    const [mcRes, portRes] = await Promise.allSettled([
+      ctx.api.get("/api/memcap"),
+      st.port ? Promise.resolve(null) : ctx.api.get("/api/ports/suggest?from=25565"),
+    ]);
+    if (mcRes.status === "fulfilled" && mcRes.value) {
+      memInfo = mcRes.value;
+      st.xmxMb = Math.min(st.xmxMb, memInfo.capMb || st.xmxMb);
+      if (memGrid) memGrid.setMemInfo(memInfo);
+    }
+    if (portRes.status === "fulfilled" && portRes.value && !st.port) {
+      st.port = String(portRes.value.port || 25565);
+      if (portInp) { portInp.value = st.port; paintPortStatus(); }
+    }
+  });
+
+  const qEl = h("h1", { class: "s3-q", id: "imp-q" });
+  const stageEl = h("div", { class: "s3-stage", id: "imp-stage" });
+  ctx.el.replaceChildren(h("div", { class: "s3-page" }, qEl, stageEl));
+
+  function discardStaged(uploadId) {
+    if (!uploadId) return;
+    // keepalive 确保切换页面时也能发到后端
+    ctx.api.post("/api/import/modpack/discard", { uploadId }, { keepalive: true }).catch(() => {});
+  }
+
+  function endStepCtx() {
+    if (memGrid) { memGrid.destroy(); memGrid = null; }
+    if (netPanel) { netPanel.destroy(); netPanel = null; }
+    if (whoBar) { whoBar.destroy(); whoBar = null; }
+    if (listScroll) { listScroll.destroy(); listScroll = null; }
+    coverCard = portInp = portStEl = portNoteEl = pathTxtEl = eulaRowEl = null;
+    if (stepCtx) { stepCtx.end(); stepCtx = null; }
+  }
+
+  function needEula() {
+    if (!st.scan) return true;
+    if (isProxyCore(st.scan.core)) return false;
+    return !(st.scan.format === "server" && st.scan.eula);
+  }
+
+  function syncNav() {
+    const isLast = st.step === 2;
+    let disabled = st.submitting || st.uploading;
+    let why = "";
+    if (st.step === 0 && !st.scan) {
+      disabled = true;
+      why = st.uploading ? "正在上传并识别整合包" : "请先选择整合包文件";
+    } else if (st.step === 1) {
+      if (!st.name.trim()) { disabled = true; why = "请填写服务器名称"; }
+      else if (!isProxyCore(st.scan?.core) && !validPortNum(st.port)) { disabled = true; why = "端口需为 1～65535 之间的整数"; }
+      else if (needEula() && !st.eula) { disabled = true; why = "开服前需要同意 Minecraft EULA"; }
+    }
+
+    ctx.shell?.setWizard({
+      back: {
+        label: "上一步",
+        icon: true,
+        disabled: st.submitting,
+        onClick: () => {
+          if (st.submitting) return;
+          if (st.step > 0) { st.step--; renderStep(); }
+          else go("/new");
+        },
+      },
+      next: {
+        label: isLast ? (st.submitting ? "正在导入…" : "导入并创建") : "下一步",
+        icon: !isLast,
+        disabled,
+        why,
+        onClick: () => {
+          if (st.submitting || st.uploading) return;
+          if (st.step === 0) {
+            if (!st.scan) {
+              const dz = stageEl.querySelector(".imp-dz");
+              if (dz) shake(dz);
+              return;
+            }
+            st.step = 1;
+            renderStep();
+            return;
+          }
+          if (st.step === 1) {
+            if (!validateStep1()) return;
+            st.step = 2;
+            renderStep();
+            return;
+          }
+          submitCreate();
+        },
+      },
+      steps: {
+        total: 3,
+        current: st.step,
+        onSelect: idx => {
+          if (st.submitting || idx === st.step) return;
+          if (idx < st.step) { st.step = idx; renderStep(); }
+        },
+      },
+    });
+  }
+
+  function applyScanResult(scan, fname) {
+    st.scan = scan;
+    st.fileName = fname || scan.name || "整合包";
+    st.name = scan.name || "整合包服务器";
+    st.motd = scan.motd || "";
+    st.icon = scan.icon || "";
+    if (scan.port) st.port = String(scan.port);
+    if (scan.format === "server" && scan.eula) st.eula = true;
+    st.xmxMb = Math.max(512, Math.min(6144, memInfo.capMb || 6144));
+  }
+
+  async function uploadFile(file) {
+    if (!file || st.uploading) return;
+    if (st.scan?.uploadId) {
+      discardStaged(st.scan.uploadId);
+      st.scan = null;
+    }
+    st.uploading = true;
+    st.uploadErr = "";
+    st.fileName = file.name || "pack.mrpack";
+    renderStep0();
+    syncNav();
+
+    const up = createUploadProgress(st.fileName, () => {
+      if (uploadAc) uploadAc.abort();
+    });
+    const dz = stageEl.querySelector(".imp-dz");
+    if (dz) {
+      dz.classList.add("is-busy");
+      dz.replaceChildren(up.el);
+    }
+
+    uploadAc = new AbortController();
+    const form = new FormData();
+    form.append("file", file, file.name);
+    try {
+      const scan = await ctx.api.upload("/api/import/modpack/upload", form, {
+        signal: uploadAc.signal,
+        onProgress: (loaded, total) => up.setProgress(loaded, total),
+      });
+      up.setScanning();
+      st.uploading = false;
+      applyScanResult(scan, file.name);
+      renderStep0();
+      syncNav();
+    } catch (e) {
+      st.uploading = false;
+      if (isLeft(e)) return;
+      if (e.name === "AbortError") {
+        st.uploadErr = "";
+      } else {
+        st.uploadErr = e.raw || e.message || "识别整合包失败";
+      }
+      renderStep0();
+      syncNav();
+    } finally {
+      uploadAc = null;
+    }
+  }
+
+  function renderStep0() {
+    qEl.textContent = "选择整合包";
+    const fileInp = h("input", {
+      type: "file",
+      class: "k-sr",
+      accept: ".mrpack,.zip",
+      "aria-label": "选择整合包文件",
+      onchange: () => {
+        const f = fileInp.files && fileInp.files[0];
+        fileInp.value = "";
+        if (f) uploadFile(f);
+      },
+    });
+
+    if (st.scan) {
+      const s = st.scan;
+      const coreKey = pxKey(s.core);
+      const cava = h("span", { class: "imp-cava" + (s.icon ? " is-img" : ""), "data-core": coreKey },
+        s.icon ? h("img", { src: s.icon, alt: "" }) : null,
+      );
+      if (!s.icon) cava.innerHTML = pixelSvg(coreKey, 32);
+
+      const fmtTag = s.format === "server" ? "现成服务端" : s.format === "curseforge" ? "CurseForge 整合包" : "Modrinth 整合包";
+      const subParts = [coreLabel(s.core), s.mc, fmtTag, st.fileName].filter(Boolean);
+      const clearBtn = h("button", {
+        type: "button",
+        class: "k-btn-ico",
+        "aria-label": "重新选择文件",
+        "data-tip": "重新选择文件",
+        html: icon("x"),
+        onclick: () => {
+          discardStaged(s.uploadId);
+          st.scan = null;
+          st.uploadErr = "";
+          renderStep0();
+          syncNav();
+        },
+      });
+      const cov = h("div", { class: "imp-cov", "data-core": coreKey },
+        cava,
+        h("div", { class: "imp-ct" },
+          h("div", { class: "imp-cn", text: s.name || st.fileName }),
+          h("div", { class: "imp-cs", text: subParts.join(" · ") }),
+        ),
+        clearBtn,
+      );
+
+      // 摘要与文件列表
+      const flist = h("div", { class: "imp-flist" });
+      if (s.format === "server" && Array.isArray(s.files) && s.files.length) {
+        for (const f of s.files) flist.appendChild(h("div", { class: "imp-fitem", text: f }));
+      } else {
+        const metaItems = [];
+        if (s.filesTotal > 0) metaItems.push(`待下载模组 / 文件：${s.filesTotal} 个`);
+        if (s.overridesCount > 0) metaItems.push(`配置覆盖文件：${s.overridesCount} 个`);
+        if (s.clientOnly > 0) metaItems.push(`仅客户端（自动跳过）：${s.clientOnly} 个`);
+        if (s.pendingCount > 0) metaItems.push(`需手动处理：${s.pendingCount} 个`);
+        if (s.summary) metaItems.push(s.summary);
+        for (const txt of metaItems) {
+          flist.appendChild(h("div", { class: "imp-fitem" + (txt.startsWith("需手动") ? " is-warn" : ""), text: txt }));
+        }
+      }
+      const listWrap = h("div", { class: "s3-lwrap" }, flist);
+      if (listScroll) { listScroll.destroy(); listScroll = null; }
+
+      const col = h("div", { class: "s3-col" },
+        h("h3", { class: "s3-col-h", text: s.format === "server" ? "压缩包内容" : "整合包概览" }),
+        listWrap,
+      );
+
+      // 底部提示条（CurseForge 缺 Key / 需处理文件 + 本地来源文件夹）
+      let strip = null;
+      if (s.cfCount > 0 && !s.hasCfKey) {
+        strip = h("div", { class: "imp-strip is-warn", id: "imp-cf-warn" },
+          h("span", { html: icon("warn") }),
+          h("span", { class: "imp-strip-t", text: `包含 ${s.cfCount} 个 CurseForge 文件，尚未配置 API Key（未配置需导入后逐项补装）` }),
+          h("button", {
+            type: "button",
+            class: "k-btn k-btn-sm",
+            text: "去设置",
+            onclick: () => go("/settings/downloads"),
+          }),
+        );
+      } else if (s.pendingCount > 0) {
+        const localBtn = isLocal
+          ? h("button", {
+              type: "button",
+              class: "k-btn k-btn-sm",
+              text: st.localDir ? "已选本地来源" : "本地来源文件夹（选填）",
+              "data-tip": st.localDir || "若本机已有同版客户端 mods 文件夹，可指定用于优先本地匹配",
+              onclick: async () => {
+                try {
+                  const res = await stepCtx.api.post("/api/pickdir", { title: "选择本地来源文件夹" });
+                  if (res && res.path) { st.localDir = res.path; renderStep0(); }
+                } catch (e) { if (!isLeft(e)) toastErr("选择文件夹失败", e); }
+              },
+            })
+          : null;
+        strip = h("div", { class: "imp-strip is-warn", id: "imp-pend-strip" },
+          h("span", { html: icon("warn") }),
+          h("span", {
+            class: "imp-strip-t",
+            text: `${s.pendingCount} 个文件无法自动下载，导入完成后可逐项处理`,
+          }),
+          localBtn,
+        );
+      }
+
+      const panel = h("div", { class: "imp-srcp" },
+        cov,
+        h("div", { class: "imp-scols is-c1" }, col),
+        strip,
+        fileInp,
+      );
+      stageEl.replaceChildren(panel);
+      listScroll = attachVScroll(listWrap);
+      return;
+    }
+
+    const dz = h("div", {
+      class: "imp-dz" + (st.uploadErr ? " is-bad" : ""),
+      tabindex: "0",
+      role: "button",
+      "aria-label": "拖入或点击选择整合包文件",
+      onclick: () => { if (!st.uploading) fileInp.click(); },
+      onkeydown: e => { if ((e.key === "Enter" || e.key === " ") && !st.uploading) { e.preventDefault(); fileInp.click(); } },
+    },
+      h("div", { class: "imp-dzc" },
+        h("span", { class: "imp-dzi" + (st.uploadErr ? " is-bad" : ""), html: icon(st.uploadErr ? "warn" : "package") }),
+        h("b", { class: "imp-dzt", text: st.uploadErr ? "无法识别这个文件" : "拖入 .mrpack 或 .zip 整合包，或点击选择文件" }),
+        h("div", {
+          class: "imp-dzs" + (st.uploadErr ? " is-bad" : ""),
+          text: st.uploadErr || "支持 Modrinth（.mrpack）、CurseForge 整合包（.zip）及现成服务端压缩包（.zip）",
+        }),
+      ),
+    );
+    bindArchiveDrop(dz, file => uploadFile(file));
+
+    const panel = h("div", { class: "imp-srcp" },
+      h("div", { class: "imp-zone" }, dz),
+      fileInp,
+    );
+    stageEl.replaceChildren(panel);
+  }
+
+  function paintPathDisplay() {
+    if (!pathTxtEl) return;
+    const full = joinPath(st.root || serversDir, st.name || st.scan?.name || "modpack");
+    pathTxtEl.textContent = full;
+    setTip(pathTxtEl, full);
+  }
+
+  function paintPortStatus() {
+    if (!portInp || !portStEl || !portNoteEl) return;
+    const n = validPortNum(st.port);
+    if (!n) {
+      portInp.classList.add("is-bad");
+      portStEl.className = "s3-ist is-bad";
+      portStEl.textContent = "1~65535";
+      portNoteEl.textContent = "";
+      return;
+    }
+    if (st.portBusyMsg) {
+      portInp.classList.add("is-bad");
+      portStEl.className = "s3-ist is-bad";
+      portStEl.innerHTML = icon("warn");
+      portNoteEl.textContent = st.portBusyMsg;
+      portNoteEl.className = "s3-fld-note is-bad";
+      return;
+    }
+    portInp.classList.remove("is-bad");
+    portStEl.className = "s3-ist";
+    portStEl.innerHTML = icon("check");
+    portNoteEl.textContent = "";
+    portNoteEl.className = "s3-fld-note";
+  }
+
+  function validateStep1() {
+    if (!st.name.trim()) {
+      if (coverCard) { coverCard.setNameBad(true, "请填写服务器名称"); shake(coverCard.nameInput); coverCard.focusName(); }
+      return false;
+    }
+    if (!isProxyCore(st.scan?.core) && !validPortNum(st.port)) {
+      paintPortStatus();
+      if (portInp) { shake(portInp); portInp.focus(); }
+      return false;
+    }
+    if (needEula() && !st.eula) {
+      if (eulaRowEl) { eulaRowEl.classList.add("is-bad"); shake(eulaRowEl); }
+      return false;
+    }
+    return true;
+  }
+
+  function renderStep1() {
+    qEl.textContent = "配置服务器参数";
+    const s = st.scan;
+    const proxy = isProxyCore(s?.core);
+    const hasProps = !!s?.hasServerProps;
+    if (!st.port) st.port = String(s?.port || 25565);
+
+    coverCard = createCoverCard({
+      core: s?.core || "fabric",
+      name: st.name,
+      motd: st.motd,
+      iconDataUrl: st.icon,
+      editableIcon: true,
+      showMotd: true,
+      onName: v => { st.name = v; paintPathDisplay(); syncNav(); },
+      onMotd: v => { st.motd = v; },
+      onIcon: v => { st.icon = v; },
+    });
+
+    memGrid = createMemGrid({
+      value: st.xmxMb,
+      ramMb: memInfo.ramMb,
+      availMb: memInfo.availMb,
+      capMb: memInfo.capMb,
+      availUnknown: memInfo.availUnknown,
+      proxy,
+      kind: proxy ? "proxy" : "game",
+      ctx: stepCtx,
+      onChange: mb => { st.xmxMb = mb; },
+    });
+
+    pathTxtEl = h("span", { class: "s3-path-txt" });
+    const pathBtn = h("button", {
+      type: "button",
+      class: "s3-pathf" + (!isLocal ? " is-ro" : ""),
+      onclick: async () => {
+        if (!isLocal) { showTip(pathBtn, "更改存放路径仅支持在本机操作"); return; }
+        try {
+          const res = await stepCtx.api.post("/api/pickdir", { title: "选择服务器存放文件夹" });
+          if (res && res.path) { st.root = res.path; paintPathDisplay(); }
+        } catch (e) { if (!isLeft(e)) toastErr("选择文件夹失败", e); }
+      },
+    }, h("span", { html: icon("folder") }), pathTxtEl);
+
+    let portFld = null;
+    if (!proxy) {
+      portInp = h("input", {
+        type: "text",
+        id: "imp-port",
+        class: "s3-inp",
+        inputmode: "numeric",
+        value: st.port,
+        "aria-label": "端口配置",
+        oninput: () => { st.port = portInp.value.trim(); st.portBusyMsg = ""; paintPortStatus(); syncNav(); },
+      });
+      portStEl = h("span", { class: "s3-ist" });
+      portNoteEl = h("div", { class: "s3-fld-note" });
+      portFld = h("div", { class: "s3-fld s3-g-port" },
+        h("label", { class: "s3-fld-lb", for: "imp-port", text: "端口配置" }),
+        h("div", { class: "s3-iwrap" }, portInp, portStEl),
+        portNoteEl,
+      );
+      paintPortStatus();
+    }
+
+    const leftCol = h("div", { class: "s3-col" },
+      h("h3", { class: "s3-col-h", text: "服务器配置" }),
+      h("div", { class: "s3-lgrid" + (proxy ? " is-proxy" : "") },
+        h("div", { class: "s3-g-mem" }, memGrid.el),
+        h("div", { class: "s3-fld s3-g-path" }, h("span", { class: "s3-fld-lb", text: "存储路径" }), pathBtn),
+        portFld,
+      ),
+    );
+
+    const diffSeg = createSeg({
+      options: [["peaceful", "和平"], ["easy", "简单"], ["normal", "普通"], ["hard", "困难"]],
+      value: "easy",
+      disabled: true,
+      label: "难度",
+    });
+    const modeSeg = createSeg({
+      options: [["survival", "生存"], ["creative", "创造"], ["adventure", "冒险"], ["spectator", "旁观"]],
+      value: "survival",
+      disabled: true,
+      label: "默认游戏模式",
+    });
+    // A6：现成服务端压缩包自带 server.properties 时，允许飞行也置灰并提示原因
+    const flySeg = createSeg({
+      options: [["1", "允许"], ["0", "不允许"]],
+      value: st.allowFlight,
+      disabled: hasProps,
+      label: "允许飞行",
+      onChange: v => { st.allowFlight = v; },
+    });
+
+    const rightCol = h("div", { class: "s3-col" },
+      h("h3", { class: "s3-col-h", text: "游戏规则" }),
+      h("div", { class: "s3-fld is-off", "data-tip": "整合包导入沿用服务端默认难度" },
+        h("span", { class: "s3-fld-lb", text: "难度" }),
+        diffSeg.el,
+      ),
+      h("div", { class: "s3-fld is-off", "data-tip": "整合包导入沿用服务端默认游戏模式" },
+        h("span", { class: "s3-fld-lb", text: "默认游戏模式" }),
+        modeSeg.el,
+      ),
+      h("div", {
+        class: "s3-fld s3-g-fly" + (hasProps ? " is-off" : ""),
+        id: "imp-mp-flight",
+        "data-tip": hasProps ? "沿用压缩包 server.properties 中的设置" : undefined,
+      },
+        h("span", { class: "s3-fld-lb", text: "允许飞行" }),
+        flySeg.el,
+      ),
+    );
+
+    let eulaNode = null;
+    if (needEula()) {
+      const eulaSw = createSwitch({
+        ariaLabel: "同意 Minecraft EULA",
+        checked: st.eula,
+        onChange: on => { st.eula = on; if (on && eulaRowEl) eulaRowEl.classList.remove("is-bad"); syncNav(); },
+      });
+      eulaRowEl = h("div", { class: "s3-eula", id: "imp-eula" },
+        eulaSw.el,
+        h("span", null,
+          "我已阅读并同意 ",
+          h("a", {
+            class: "k-link",
+            href: EULA_URL,
+            text: "Minecraft 最终用户许可协议（EULA）",
+            onclick: e => { e.preventDefault(); openURL(EULA_URL); },
+          }),
+        ),
+        h("span", { class: "s3-eula-msg", text: "开服前需要同意 EULA" }),
+      );
+      eulaNode = eulaRowEl;
+    }
+
+    stageEl.replaceChildren(h("div", { class: "s3-setp" }, coverCard.el, leftCol, rightCol, eulaNode));
+    paintPathDisplay();
+  }
+
+  function renderStep2() {
+    qEl.textContent = "配置联机与访问";
+    const s = st.scan;
+    const proxy = isProxyCore(s?.core);
+    const hasProps = !!s?.hasServerProps;
+
+    netPanel = createNetPanel({
+      mode: "pick",
+      via: st.via,
+      port: validPortNum(st.port) || 25565,
+      proxy,
+      lanBroadcast: st.lanBroadcast,
+      frps: globalFrps,
+      frpsOn: st.frpsOn,
+      remotePort: st.remotePort,
+      local: isLocal,
+      ctx: stepCtx,
+      onChange: v => {
+        st.via = v.via;
+        st.lanBroadcast = v.lanBroadcast;
+        st.frpsOn = v.frpsOn;
+        st.remotePort = v.remotePort;
+        st.tunnel = v.tunnel;
+      },
+    });
+
+    whoBar = createWhoBar({
+      proxy,
+      onlineMode: st.onlineMode,
+      onlineModeDisabled: hasProps,
+      onlineModeWhy: hasProps ? "沿用压缩包 server.properties 中的设置" : "",
+      whiteList: st.whiteList,
+      players: st.whitelistPlayers,
+      onChange: v => {
+        st.onlineMode = v.onlineMode;
+        st.whiteList = v.whiteList;
+        st.whitelistPlayers = v.whitelistPlayers;
+      },
+    });
+
+    stageEl.replaceChildren(h("div", { class: "s3-link" },
+      h("div", { class: "s3-link-main" }, netPanel.el),
+      whoBar.el,
+    ));
+  }
+
+  function renderStep() {
+    endStepCtx();
+    stepCtx = ctx.child(stageEl);
+    if (st.step === 0) renderStep0();
+    else if (st.step === 1) renderStep1();
+    else renderStep2();
+    syncNav();
+  }
+
+  async function submitCreate() {
+    if (st.submitting || !st.scan) return;
+    if (netPanel) {
+      const nv = netPanel.validate();
+      if (!nv.ok) return;
+      const v = netPanel.getValue();
+      st.via = v.via; st.lanBroadcast = v.lanBroadcast; st.frpsOn = v.frpsOn; st.remotePort = v.remotePort; st.tunnel = v.tunnel;
+    }
+    if (whoBar) {
+      const wv = whoBar.validate();
+      if (!wv.ok) return;
+      const v = whoBar.getValue();
+      st.onlineMode = v.onlineMode; st.whiteList = v.whiteList; st.whitelistPlayers = v.whitelistPlayers;
+    }
+    st.submitting = true;
+    syncNav();
+    try {
+      const s = st.scan;
+      const name = st.name.trim() || s.name || "整合包服务器";
+      const body = {
+        uploadId: s.uploadId,
+        name,
+        xmxMb: st.xmxMb || 6144,
+        port: validPortNum(st.port) || 25565,
+        motd: st.motd,
+        allowFlight: st.allowFlight === "1",
+        onlineMode: st.onlineMode,
+        whiteList: st.whiteList,
+        ...(st.whiteList && st.whitelistPlayers.length ? { whitelistPlayers: st.whitelistPlayers.slice() } : {}),
+        lanBroadcast: st.lanBroadcast,
+        eula: true,
+        ...(st.root ? { root: st.root } : {}),
+        ...(st.localDir ? { localDir: st.localDir } : {}),
+        ...(st.icon ? { icon: st.icon } : {}),
+        ...(st.tunnel ? { tunnel: st.tunnel } : {}),
+      };
+      const res = await ctx.api.post("/api/import/modpack/create", body);
+      const taskId = res && res.taskId;
+      if (!taskId) throw new Error("未返回导入任务编号");
+      st.created = true;
+      saveFormDraft(taskId, { route: "/import/modpack", flow: "modpack", state: { ...st, scan: null, submitting: false } });
+      saveTaskMeta(taskId, { name, core: s.core, mc: s.mc, file: st.fileName, icon: st.icon, from: "new" });
+      go(`/task/${encodeURIComponent(taskId)}`);
+    } catch (e) {
+      if (isLeft(e)) return;
+      st.submitting = false;
+      if (e.status === 409 && e.fields && e.fields.portBusy) {
+        st.portBusyMsg = e.raw || `端口 ${st.port} 已被占用`;
+        st.step = 1;
+        renderStep();
+        if (portInp) { shake(portInp); portInp.focus(); }
+        return;
+      }
+      toastErr("导入整合包失败", e);
+      syncNav();
+    }
+  }
+
+  renderStep();
+
+  return {
+    unmount() {
+      if (uploadAc) uploadAc.abort();
+      if (!st.created && st.scan?.uploadId) discardStaged(st.scan.uploadId);
+      endStepCtx();
+    },
+  };
+}
