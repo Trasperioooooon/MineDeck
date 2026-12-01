@@ -13,10 +13,10 @@ export const styles = ["pages/settings.css"];
 const SECS = [
   { id: "tunnels", label: "内网穿透", ic: "link", load: () => import("./tunnels.js") },
   { id: "download", label: "下载与网络", ic: "globe", load: () => import("./download.js") },
-  { id: "java", label: "Java 运行时", ic: "coffee", load: null },
+  { id: "java", label: "Java 运行时", ic: "coffee", load: () => import("./java.js") },
   { id: "storage", label: "存储位置", ic: "folder", load: () => import("./storage.js") },
   { id: "ai", label: "AI（可选）", ic: "sparkle", load: null },
-  { id: "remote", label: "手机远程管理", ic: "phone", load: null },
+  { id: "remote", label: "手机远程管理", ic: "phone", load: () => import("./remote.js") },
   { id: "appearance", label: "外观", ic: "palette", load: () => import("./appearance.js") },
   { id: "about", label: "关于与其他", ic: "info", load: null },
 ];

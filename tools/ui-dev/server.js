@@ -3461,7 +3461,7 @@ function handler(state, ui, portOf) {
       if (await stage4Handler(state, req, res, p, m, seg, u)) return;
       if (await stage5Handler(state, req, res, p, m, seg, u)) return;
       if (await stage6Handler(state, req, res, p, m, seg, u)) return;
-      if (p === "/api/app") return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), base: "D:\\MineDeck", ramMb: 16384, availRamMb: 9216, port: portOf(), serversRoot: state.config.serversDir || "D:\\MineDeck\\servers", backupsRoot: state.config.backupsDir || "D:\\MineDeck\\backups", config: publicCfg(state), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, hadConfigOnStart: state.stage5 ? state.stage5.hadConfigOnStart : true, tosVersion: state.config.tosVersion ?? 2, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, frpsTokenSet: !!(state.stage5 && state.stage5.frpsToken) && !(state.stage5 && state.stage5.frpsTokenBroken), frpsTokenBroken: !!(state.stage5 && state.stage5.frpsTokenBroken), autoStart: state.autoStart, ips: ["172.22.48.1", "192.168.1.23", "10.0.0.5"] });
+      if (p === "/api/app") return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), base: "D:\\MineDeck", ramMb: 16384, availRamMb: 9216, port: portOf(), serversRoot: state.config.serversDir || "D:\\MineDeck\\servers", backupsRoot: state.config.backupsDir || "D:\\MineDeck\\backups", config: publicCfg(state), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, hadConfigOnStart: state.stage5 ? state.stage5.hadConfigOnStart : true, tosVersion: state.config.tosVersion ?? 2, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, frpsTokenSet: !!(state.stage5 && state.stage5.frpsToken) && !(state.stage5 && state.stage5.frpsTokenBroken), frpsTokenBroken: !!(state.stage5 && state.stage5.frpsTokenBroken), autoStart: state.autoStart, ips: (state.stage5 && Array.isArray(state.stage5.ips)) ? state.stage5.ips : ["172.22.48.1", "192.168.1.23", "10.0.0.5"] });
       if (p === "/api/bg") return ok(res, { images: (state.stage5 && state.stage5.bgImages) || [] });
       if (p === "/api/ops/log") {
         const q = u.searchParams, lim = Math.min(+q.get("limit") || 100, 1000);
@@ -4374,6 +4374,7 @@ function stage5InitState(state, ui) {
     relocate: { shouldSuggest: false, loc: "", currentDir: "D:\\MineDeck", destDir: "D:\\MineDeck", dd: "" },
     lastRelocate: null,
     autoStartFail: false,
+    ips: null,
   };
 }
 function stage5MockState(state, b) {
@@ -4397,6 +4398,7 @@ function stage5MockState(state, b) {
   if (Array.isArray(b.bgImages)) s5.bgImages = [...b.bgImages];
   if (b.relocate && typeof b.relocate === "object") s5.relocate = { ...s5.relocate, ...b.relocate };
   if ("autoStartFail" in b) s5.autoStartFail = !!b.autoStartFail;
+  if ("ips" in b) s5.ips = Array.isArray(b.ips) ? [...b.ips] : null;
   if (b.javaChecks && typeof b.javaChecks === "object") {
     s5.javaChecks = {};
     for (const [k, v] of Object.entries(b.javaChecks)) s5.javaChecks[k.toLowerCase()] = v;
@@ -4578,6 +4580,25 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
       steps, label: "正在重试…", done: 0, total: 0, ended: false, error: "", warnings: [], log: ["[MineDeck] 正在按原请求重试…"], canRetry: false,
     });
     return ok(res, { taskId: newId }), true;
+  }
+  // 手动添加本机 Java（POST /api/javas/add，仅本机）
+  if (p === "/api/javas/add" && m === "POST") {
+    if (!state.local) return err(res, 403, "添加本机 Java 仅支持在本机操作"), true;
+    const b = await readBody(req);
+    const raw = String((b && b.path) || "").trim().replace(/^"+|"+$/g, "");
+    if (!raw) return err(res, 400, "请填写 java.exe 或 JDK 文件夹路径"), true;
+    if (/bad|missing|invalid|notfound/i.test(raw)) return err(res, 400, "该路径未找到可用的 java.exe，请检查路径是否正确"), true;
+    const exePath = /\.exe$/i.test(raw) ? raw : raw.replace(/[\\/]+$/, "") + "\\bin\\java.exe";
+    const m1 = exePath.match(/(?:jdk|jre|java)[-_ ]?(?:1\.)?(\d+)/i);
+    const major = m1 ? Math.max(8, Math.min(64, Number(m1[1]) || 21)) : 21;
+    const version = major === 8 ? "1.8.0_421" : `${major}.0.2`;
+    const list = s5.scannedJavas || (s5.scannedJavas = []);
+    let hit = list.find(j => String(j.path || "").toLowerCase() === exePath.toLowerCase());
+    if (!hit) {
+      hit = { major, version, path: exePath };
+      list.push(hit);
+    }
+    return ok(res, hit), true;
   }
   // C3: POST /api/javas/check
   if (p === "/api/javas/check" && m === "POST") {
