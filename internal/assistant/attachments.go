@@ -33,6 +33,9 @@ const (
 	MaxImageDim        = 1568     // 发给模型前长边缩放上限
 	ThumbMaxDim        = 96       // 会话历史里留存的缩略图长边上限
 	MaxDecodePixelSide = 16384    // 防解压炸弹：单边像素超过此值拒收
+	// MaxDecodePixels 防解压炸弹：宽×高超过 5000 万像素拒收。只卡单边的话，一张 1 MB 的 16384×16384 PNG 解开就是
+	// 2 亿多像素，后端要占 2 GB 内存、算十几秒；手机高像素模式的照片（8000×6000、8160×6120）都在这个数以内。
+	MaxDecodePixels    = 50_000_000
 	maxClientThumbLen  = 32 << 10 // 前端可选附带缩略图 data URL 的字节上限
 	imageTokenFallback = 1600
 )
@@ -298,6 +301,17 @@ func decodeTextBytes(raw []byte) string {
 	return string(raw)
 }
 
+// checkImageDims 宽高在不在能处理的范围里（解码之前按文件头里写的查）：单边不超过 16384，总像素不超过 5000 万。
+func checkImageDims(w, h int) error {
+	if w <= 0 || h <= 0 || w > MaxDecodePixelSide || h > MaxDecodePixelSide {
+		return fmt.Errorf("图片尺寸超出支持范围（%d × %d）", w, h)
+	}
+	if int64(w)*int64(h) > MaxDecodePixels {
+		return fmt.Errorf("图片像素太多（%d × %d），请缩小到 5000 万像素以内再发", w, h)
+	}
+	return nil
+}
+
 func processImageAttachment(name, wantMime string, data []byte, clientThumb string) (ItemFile, ai.ImageInput, error) {
 	if len(data) == 0 {
 		return ItemFile{}, ai.ImageInput{}, fmt.Errorf("图片文件是空的")
@@ -312,8 +326,8 @@ func processImageAttachment(name, wantMime string, data []byte, clientThumb stri
 		if !ok {
 			return ItemFile{}, ai.ImageInput{}, fmt.Errorf("不是合法的 WebP 图片")
 		}
-		if w <= 0 || h <= 0 || w > MaxDecodePixelSide || h > MaxDecodePixelSide {
-			return ItemFile{}, ai.ImageInput{}, fmt.Errorf("图片尺寸超出支持范围（%d × %d）", w, h)
+		if err := checkImageDims(w, h); err != nil {
+			return ItemFile{}, ai.ImageInput{}, err
 		}
 		if len(data) > MaxWebPRawBytes {
 			return ItemFile{}, ai.ImageInput{}, fmt.Errorf("WebP 图片较大，请控制在 5 MB 以内或转为 PNG / JPG 上传")
@@ -332,8 +346,8 @@ func processImageAttachment(name, wantMime string, data []byte, clientThumb stri
 	if err != nil {
 		return ItemFile{}, ai.ImageInput{}, fmt.Errorf("图片无法解码或格式损坏")
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > MaxDecodePixelSide || cfg.Height > MaxDecodePixelSide {
-		return ItemFile{}, ai.ImageInput{}, fmt.Errorf("图片尺寸超出支持范围（%d × %d）", cfg.Width, cfg.Height)
+	if err := checkImageDims(cfg.Width, cfg.Height); err != nil {
+		return ItemFile{}, ai.ImageInput{}, err
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {

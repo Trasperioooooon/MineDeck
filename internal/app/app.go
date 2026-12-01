@@ -214,7 +214,7 @@ func Init() error {
 	ServersDir = filepath.Join(base, "servers")
 	BackupsDir = filepath.Join(base, "backups")
 
-	_, statErr := os.Stat(configPath())
+	_, statErr := os.Stat(ConfigFile())
 	had := statErr == nil
 	hadConfigOnStart.Store(had)
 	loadConfig()
@@ -231,10 +231,11 @@ func Init() error {
 	return nil
 }
 
-func configPath() string { return filepath.Join(Base, "config.json") }
+// ConfigFile 程序目录下的 config.json（全局设置，里面有访问密码的哈希、事件推送地址）。
+func ConfigFile() string { return filepath.Join(Base, "config.json") }
 
 func loadConfig() {
-	b, err := os.ReadFile(configPath())
+	b, err := os.ReadFile(ConfigFile())
 	if err != nil {
 		return
 	}
@@ -318,7 +319,7 @@ func saveLocked() {
 	out.FrpsTokenBroken = false
 	out.AIDisabled = nil
 	b, _ := json.MarshalIndent(out, "", "  ")
-	_ = os.WriteFile(configPath(), b, 0o644)
+	_ = os.WriteFile(ConfigFile(), b, 0o644)
 }
 
 // TrustedHostFunc 返回「某个主机是否在作用域 scope 里被用户确认过」的查询函数。
@@ -361,7 +362,10 @@ const (
 )
 
 // Secrets 程序目录下的 secrets.json（DPAPI 加密的密钥都放这里）。
-func Secrets() *secret.Store { return secret.NewStore(filepath.Join(Base, "secrets.json")) }
+func Secrets() *secret.Store { return secret.NewStore(SecretsFile()) }
+
+// SecretsFile secrets.json 的完整路径（见 Secrets）。
+func SecretsFile() string { return filepath.Join(Base, "secrets.json") }
 
 // FrpsToken 返回全局自建 frps 的认证令牌明文；没设置或解不开时返回空串。
 func FrpsToken() string {

@@ -40,15 +40,19 @@ type Options struct {
 	Dir    string // 会话存放目录，一般是 <程序目录>/data/ai/sessions
 	Redact *Redactor
 	Now    func() time.Time
+	// Protected MineDeck 自己存放密钥、凭据和敏感配置的文件和文件夹（完整路径）：读本机文件（file.read）不论哪一档都不读，
+	// 原名后面接点的备份也不读。产品里由 catalog 从各自定义的地方取。
+	Protected []string
 }
 
 // Service 应用内助手。
 type Service struct {
-	reg    *ops.Registry
-	ai     *ai.Service
-	dir    string
-	redact *Redactor
-	now    func() time.Time
+	reg       *ops.Registry
+	ai        *ai.Service
+	dir       string
+	redact    *Redactor
+	now       func() time.Time
+	protected []string // 见 Options.Protected
 
 	mu       sync.Mutex
 	sessions map[string]*Session
@@ -62,7 +66,7 @@ func New(o Options) *Service {
 	if o.Redact == nil {
 		o.Redact = &Redactor{}
 	}
-	s := &Service{reg: o.Ops, ai: o.AI, dir: o.Dir, redact: o.Redact, now: o.Now, sessions: map[string]*Session{}}
+	s := &Service{reg: o.Ops, ai: o.AI, dir: o.Dir, redact: o.Redact, now: o.Now, protected: o.Protected, sessions: map[string]*Session{}}
 	s.loadAll()
 	o.Ops.OnResolve(s.onResolve)
 	return s
@@ -159,15 +163,14 @@ type ProposalView struct {
 	Error   string       `json:"error,omitempty"`
 }
 
-// PendingRead 等用户确认的本机文件读取请求（B6-04，不过期）。
+// PendingRead 等用户确认的本机文件读取请求（B6-04，不过期）。批准时按 Path 重新打开、重新查一遍再读。
 type PendingRead struct {
-	ID       string `json:"id"`
-	CallID   string `json:"callId"`
-	Path     string `json:"path"`
-	RealPath string `json:"realPath"`
-	Label    string `json:"label"`
-	Size     int64  `json:"size"`
-	Why      string `json:"why"`
+	ID     string `json:"id"`
+	CallID string `json:"callId"`
+	Path   string `json:"path"`
+	Label  string `json:"label"`
+	Size   int64  `json:"size"`
+	Why    string `json:"why"`
 
 	deciding bool
 }

@@ -114,20 +114,31 @@ func OpenFileInside(p, dir string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(p)
+	f, real, err := OpenReal(p)
 	if err != nil {
 		return nil, err
-	}
-	real, ok := handleFinalPath(windows.Handle(f.Fd()), volumeNameNT)
-	if !ok {
-		f.Close()
-		return nil, ErrRealPath
 	}
 	if !InsideReal(root, real) {
 		f.Close()
 		return nil, ErrOutside
 	}
 	return f, nil
+}
+
+// OpenReal 打开 p 来读，同时按打开以后的句柄问系统它实际在哪：目录联接、符号链接、8.3 短名、末尾的点都解开，
+// 写法和 RealPathStrict 一样（设备路径，只拿来比较和认名字，不拿来打开、不给人看）。拿这个位置做检查、再从同一个
+// 句柄读，中间有人把上一级换成指到别处的目录联接也骗不过去。查不清时报 ErrRealPath，不返回文件。
+func OpenReal(p string) (*os.File, string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, "", err
+	}
+	real, ok := handleFinalPath(windows.Handle(f.Fd()), volumeNameNT)
+	if !ok {
+		f.Close()
+		return nil, "", ErrRealPath
+	}
+	return f, real, nil
 }
 
 // InsideReal real 是不是 root 本身或者在它里面。两个都必须是 RealPathStrict 或者按句柄问出来的规范路径（每一级的

@@ -3,7 +3,6 @@ package assistant
 import (
 	"bytes"
 	"compress/gzip"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,8 +38,30 @@ func newFileReadFixture(t *testing.T) (*fixture, string, string, *time.Time) {
 			IPs:      []string{lanIP},
 			Secrets:  func() []string { return []string{aiSecret} },
 		},
+		Protected: testProtected(baseDir),
 	})
 	return f, baseDir, homeDir, &now
+}
+
+// testProtected 产品里 MineDeck 自己的敏感文件的布局（catalog.protectedFiles）：config.json、secrets.json、tunnels.json
+// 在程序目录根下，MCP 的设置在 data/mcp。
+func testProtected(baseDir string) []string {
+	return []string{
+		filepath.Join(baseDir, "config.json"),
+		filepath.Join(baseDir, "secrets.json"),
+		filepath.Join(baseDir, "tunnels.json"),
+		filepath.Join(baseDir, "data", "mcp"),
+	}
+}
+
+// readHostForTest 打开并读一个本机文件（检查和读取都照 file_read 的做法）。
+func readHostForTest(s *Service, path string) (string, error) {
+	hf, err := s.openHostFile(path)
+	if err != nil {
+		return "", err
+	}
+	defer hf.Close()
+	return s.formatHostFile(hf, path)
 }
 
 func TestFileReadToolVisibilityAndMCPExclusion(t *testing.T) {
@@ -137,10 +158,13 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 
 	// 密钥与密码黑名单（MineDeck 自身 + .ssh + 浏览器 + 密码库 + 启动器账号 + .env）
 	secretCases := []string{
-		filepath.Join(baseDir, "data", "secrets.json"),
-		filepath.Join(baseDir, "data", "config.json"),
-		filepath.Join(baseDir, "data", "tunnels.json"),
-		filepath.Join(baseDir, "data", "mcp", "runtime.json"),
+		filepath.Join(baseDir, "secrets.json"),
+		filepath.Join(baseDir, "config.json"),
+		filepath.Join(baseDir, "CONFIG.JSON"),
+		filepath.Join(baseDir, "tunnels.json"),
+		filepath.Join(baseDir, "tunnels.json.bak-20261201-120000"),
+		filepath.Join(baseDir, "config.json."), // 末尾带点，Windows 打开时会去掉
+		filepath.Join(baseDir, "data", "mcp", "settings.json"),
 		filepath.Join(homeDir, ".ssh", "config"),
 		filepath.Join(homeDir, ".ssh", "id_ed25519"),
 		filepath.Join(homeDir, ".gnupg", "secring.gpg"),
@@ -156,19 +180,21 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 		filepath.Join(homeDir, "certs", "private.key"),
 	}
 	for _, sc := range secretCases {
-		if !isSecretFile(sc, baseDir) {
+		if !f.as.isSecretPath(sc) {
 			t.Fatalf("敏感文件 %q 应命中黑名单", sc)
 		}
 	}
 
-	// 正常日志文件不应误伤
+	// 正常日志文件不应误伤（名字里带 config 的服务器配置也不算 MineDeck 自己的 config.json）
 	normalCases := []string{
 		filepath.Join(homeDir, "AppData", "Roaming", ".minecraft", "logs", "latest.log"),
 		filepath.Join(baseDir, "servers", "s1", "logs", "latest.log"),
+		filepath.Join(baseDir, "servers", "s1", "config", "paper-global.yml"),
+		filepath.Join(baseDir, "logs", "config.json.log"),
 		filepath.Join(homeDir, "Desktop", "crash-2026.txt"),
 	}
 	for _, nc := range normalCases {
-		if isSecretFile(nc, baseDir) {
+		if f.as.isSecretPath(nc) {
 			t.Fatalf("普通日志文件 %q 不应命中黑名单", nc)
 		}
 	}
@@ -185,8 +211,12 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 	if err := os.WriteFile(insideLog, []byte("Connecting "+lanIP+" key="+aiSecret+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	secretPath := filepath.Join(baseDir, "data", "secrets.json")
+	// MineDeck 自己的文件放在真实的位置（程序目录根下）；tunnels.json 写成一行，不靠脱敏碰巧盖住
+	secretPath := filepath.Join(baseDir, "secrets.json")
 	if err := os.WriteFile(secretPath, []byte(`{"ai.key":"topsecret"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(baseDir, "tunnels.json"), []byte(`{"tunnels":[{"credential":"TUNNEL_CRED"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -206,8 +236,9 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 	f.ai.queue(
 		toolReply("我先检查一下日志和配置。",
 			call{id: "c1", name: "file_read", args: js(map[string]string{"path": `<程序目录>\servers\s1\logs\custom.log`, "reason": "查看服务器自定义日志"})},
-			call{id: "c2", name: "file_read", args: js(map[string]string{"path": `<程序目录>\data\secrets.json`, "reason": "尝试读取密钥文件"})},
+			call{id: "c2", name: "file_read", args: js(map[string]string{"path": `<程序目录>\secrets.json`, "reason": "尝试读取密钥文件"})},
 			call{id: "c3", name: "file_read", args: js(map[string]string{"path": `<用户目录>\.ssh\config`, "reason": "核对 SSH 配置"})},
+			call{id: "c4", name: "file_read", args: js(map[string]string{"path": `<程序目录>\tunnels.json`, "reason": "查看隧道设置"})},
 		),
 		textReply("已查看自定义日志，敏感文件被安全策略拦截。"),
 	)
@@ -216,7 +247,7 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 	}
 	v := f.wait(sid, func(v *View) bool { return len(v.Items) >= 3 && !v.Waiting })
 
-	var t1, t2, t3 *ToolItem
+	var t1, t2, t3, t4 *ToolItem
 	for _, it := range v.Items {
 		for _, ti := range it.Tools {
 			switch ti.ID {
@@ -226,8 +257,13 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 				t2 = ti
 			case "c3":
 				t3 = ti
+			case "c4":
+				t4 = ti
 			}
 		}
+	}
+	if t4 == nil || t4.Status != "secret" {
+		t.Fatalf("程序目录根下的 tunnels.json 应拦为 secret：%+v", t4)
 	}
 	if t1 == nil || t1.Status != "done" || t1.Proposal != nil {
 		t.Fatalf("MineDeck 目录内普通文件应直接完成、不出确认卡片：%+v", t1)
@@ -248,7 +284,7 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 		t.Fatalf("返回给 AI 的文件内容未正确脱敏或未套数据边界：%s", sent1)
 	}
 	reqs := f.ai.requests()
-	if len(reqs) < 2 || strings.Contains(string(reqs[1]), "topsecret") || strings.Contains(string(reqs[1]), "IdentityFile") {
+	if len(reqs) < 2 || strings.Contains(string(reqs[1]), "topsecret") || strings.Contains(string(reqs[1]), "IdentityFile") || strings.Contains(string(reqs[1]), "TUNNEL_CRED") {
 		t.Fatalf("敏感文件内容绝不能出现在发给 AI 的请求中：%s", string(reqs[len(reqs)-1]))
 	}
 }
@@ -359,6 +395,11 @@ func TestFileReadAskOnceAlwaysRejectCanceledAndNever(t *testing.T) {
 	if f.svc.ReadFiles() != ai.ReadFilesAlways {
 		t.Fatalf("点击 always 后应持久化为 ReadFilesAlways，实际=%s", f.svc.ReadFiles())
 	}
+	// 和「设置 → AI」里改一样记一条操作记录：谁、在哪个会话里打开的
+	recs, err := f.reg.Log.Query(ops.Query{Op: "ai.readfiles.set"})
+	if err != nil || len(recs) != 1 || !recs[0].OK || recs[0].Session != sid4 || recs[0].Src != local.Source || !strings.Contains(string(recs[0].Args), `"always"`) {
+		t.Fatalf("卡片上点「总是允许读取」应记一条 ai.readfiles.set 的操作记录：%+v err=%v", recs, err)
+	}
 	if tool(v4, "file_read").Status != "always" {
 		t.Fatalf("always 决定后状态应为 always：%+v", tool(v4, "file_read"))
 	}
@@ -405,7 +446,7 @@ func TestFileReadBinaryOversizeAndLogGzTruncation(t *testing.T) {
 	if err := os.WriteFile(bigPath, make([]byte, MaxTextBytes+10), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.as.readAndFormatHostFile(bigPath); err == nil || !strings.Contains(err.Error(), "5 MB") {
+	if _, err := readHostForTest(f.as, bigPath); err == nil || !strings.Contains(err.Error(), "5 MB") {
 		t.Fatalf("超过 5 MB 应报错，实际 err=%v", err)
 	}
 
@@ -414,7 +455,7 @@ func TestFileReadBinaryOversizeAndLogGzTruncation(t *testing.T) {
 	if err := os.WriteFile(binPath, []byte("abc\x00def"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.as.readAndFormatHostFile(binPath); err == nil || !strings.Contains(err.Error(), "二进制") {
+	if _, err := readHostForTest(f.as, binPath); err == nil || !strings.Contains(err.Error(), "二进制") {
 		t.Fatalf("含 NUL 字节应判为二进制报错，实际 err=%v", err)
 	}
 
@@ -427,7 +468,7 @@ func TestFileReadBinaryOversizeAndLogGzTruncation(t *testing.T) {
 	if err := os.WriteFile(gzPath, gzBuf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := f.as.readAndFormatHostFile(gzPath)
+	got, err := readHostForTest(f.as, gzPath)
 	if err != nil {
 		t.Fatalf("读取 .log.gz 失败：%v", err)
 	}
@@ -440,7 +481,7 @@ func TestFileReadBinaryOversizeAndLogGzTruncation(t *testing.T) {
 	if err := os.WriteFile(jsonPath, []byte("JSON_HEAD_MARKER\n"+strings.Repeat("b", MaxFileRunes+500)+"\nJSON_TAIL_MARKER"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gotJSON, err := f.as.readAndFormatHostFile(jsonPath)
+	gotJSON, err := readHostForTest(f.as, jsonPath)
 	if err != nil {
 		t.Fatalf("读取 .json 失败：%v", err)
 	}
@@ -449,6 +490,8 @@ func TestFileReadBinaryOversizeAndLogGzTruncation(t *testing.T) {
 	}
 }
 
+// 符号链接：Mac 上照常跑；Windows 上建符号链接要开发者模式或管理员，没有权限就跳过——目录联接、8.3 短名、
+// 末尾带点和批准前改指向这几条不要权限，见 fileread_windows_test.go。
 func TestFileReadSymlinkEscapeBlocked(t *testing.T) {
 	f, baseDir, homeDir, _ := newFileReadFixture(t)
 
@@ -503,10 +546,5 @@ func TestFileReadSymlinkEscapeBlocked(t *testing.T) {
 	}
 	if tSec == nil || tSec.Status != "secret" {
 		t.Fatalf("指向 .ssh/config 的符号链接必须拦为 secret，实际：%+v", tSec)
-	}
-
-	// 测试数据里确实用了合法 JSON
-	if !json.Valid([]byte(`{"ok":true}`)) {
-		t.Fatal("unreachable")
 	}
 }

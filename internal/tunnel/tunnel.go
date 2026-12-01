@@ -225,7 +225,10 @@ func NewManager() *Manager {
 	return m
 }
 
-func (m *Manager) file() string { return filepath.Join(app.Base, "tunnels.json") }
+func (m *Manager) file() string { return ListFile() }
+
+// ListFile 隧道列表 tunnels.json 的完整路径（程序目录下；凭据是 DPAPI 密文，旁边的「tunnels.json.bak-…」是它的备份）。
+func ListFile() string { return filepath.Join(app.Base, "tunnels.json") }
 
 // LoadError tunnels.json 在，却没读成：读不出来（被别的程序占着、没有读取权限），或者读出来了解析不了（文件坏了）。
 //

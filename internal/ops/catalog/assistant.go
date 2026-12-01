@@ -10,12 +10,20 @@ import (
 	"minedeck/internal/assistant"
 	"minedeck/internal/mcp"
 	"minedeck/internal/ops"
+	"minedeck/internal/tunnel"
 )
 
 // NewAssistant 按程序目录建应用内助手：会话存在 <程序目录>/data/ai/sessions/，和网页接口共用同一个注册表（提案存在里面）。
 // token 是 MineDeck 这次启动的访问令牌：和各种 Key 一样，原样出现在要发给 AI 的内容里就换成 ***。
 func NewAssistant(reg *ops.Registry, aiSvc *ai.Service, token string) *assistant.Service {
-	return assistant.New(assistant.Options{Ops: reg, AI: aiSvc, Dir: filepath.Join(app.Base, "data", "ai", "sessions"), Redact: NewRedactor(token)})
+	return assistant.New(assistant.Options{Ops: reg, AI: aiSvc, Dir: filepath.Join(app.Base, "data", "ai", "sessions"), Redact: NewRedactor(token),
+		Protected: protectedFiles()})
+}
+
+// protectedFiles MineDeck 自己存放密钥、凭据和敏感配置的文件和文件夹：助手读本机文件（file.read）时不论哪一档都不读，
+// 它们的备份（原名后面接点的）也不读。从各自定义的地方取，挪了位置这里跟着变。
+func protectedFiles() []string {
+	return []string{app.ConfigFile(), app.SecretsFile(), tunnel.ListFile(), mcp.DataDir(app.Base)}
 }
 
 // NewRedactor 发给 AI 之前的脱敏（设计文档 §5.3、§10.1），应用内助手、游戏内 AI 和 MCP 接口共用：路径里的 Windows 用户名、

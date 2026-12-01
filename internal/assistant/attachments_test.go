@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/binary"
+	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -223,5 +225,66 @@ func TestSessionRename(t *testing.T) {
 	}
 	if _, err := f.as.Rename(lan, theirs, "局域网会话名"); err != nil {
 		t.Errorf("局域网应能改自己的会话标题：%v", err)
+	}
+}
+
+// pngHeaderOnly 只有文件头（宽高写在 IHDR 里）、没有图像数据的 PNG：解码之前按宽高就该拒掉的，用它测得出没去解码。
+func pngHeaderOnly(w, h int) []byte {
+	var b bytes.Buffer
+	b.WriteString("\x89PNG\r\n\x1a\n")
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr[0:], uint32(w))
+	binary.BigEndian.PutUint32(ihdr[4:], uint32(h))
+	ihdr[8], ihdr[9] = 8, 6 // 8 位 RGBA
+	_ = binary.Write(&b, binary.BigEndian, uint32(len(ihdr)))
+	b.WriteString("IHDR")
+	b.Write(ihdr)
+	_ = binary.Write(&b, binary.BigEndian, crc32.ChecksumIEEE(append([]byte("IHDR"), ihdr...)))
+	return b.Bytes()
+}
+
+// 单边不超、总像素超了的图在解码之前就拒掉（压得极小的 PNG 解开能有 2 亿多像素）；手机高像素模式的照片照收。
+func TestImagePixelCap(t *testing.T) {
+	for _, c := range []struct {
+		w, h int
+		ok   bool
+	}{
+		{8000, 6000, true}, {8160, 6120, true}, {7071, 7071, true},
+		{8000, 8000, false}, {16384, 16384, false}, {16385, 10, false}, {0, 10, false},
+	} {
+		if err := checkImageDims(c.w, c.h); (err == nil) != c.ok {
+			t.Errorf("%d × %d：err=%v，应收=%v", c.w, c.h, err, c.ok)
+		}
+	}
+	for _, up := range []UploadFile{
+		{Name: "bomb.png", Data: pngHeaderOnly(16384, 16384)},
+		{Name: "bomb.webp", Data: makeMinimalWebP(10000, 10000)},
+	} {
+		_, _, err := processImageAttachment(up.Name, imageExts[strings.ToLower(up.Name[strings.LastIndexByte(up.Name, '.'):])], up.Data, "")
+		if err == nil || !strings.Contains(err.Error(), "像素太多") {
+			t.Errorf("%s 应在解码前按总像素拒掉：%v", up.Name, err)
+		}
+	}
+}
+
+// 会话正在回复时带附件发消息：先报「正在回复」，不先去解码附件（坏图片要是先解码，报的会是 400）。
+func TestSendWithFilesChecksBeforeDecoding(t *testing.T) {
+	f := newFixture(t)
+	id := f.open(local)
+	f.as.mu.Lock()
+	sess := f.as.sessions[id]
+	f.as.mu.Unlock()
+	sess.mu.Lock()
+	sess.busy = true
+	sess.mu.Unlock()
+	err := f.as.SendWithFiles(local, id, "看图", false, []UploadFile{{Name: "broken.png", Data: []byte("not a png")}})
+	if !errors.Is(err, ErrBusy) {
+		t.Fatalf("正在回复时应先报正忙、不解码附件：%v", err)
+	}
+	sess.mu.Lock()
+	sess.busy = false
+	sess.mu.Unlock()
+	if err := f.as.SendWithFiles(local, id, "看图", false, []UploadFile{{Name: "broken.png", Data: []byte("not a png")}}); ops.CodeOf(err) != 400 {
+		t.Fatalf("不忙时坏图片应报 400：%v", err)
 	}
 }

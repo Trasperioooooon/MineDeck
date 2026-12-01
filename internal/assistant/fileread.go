@@ -9,11 +9,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"minedeck/internal/ai"
+	"minedeck/internal/inst"
 	"minedeck/internal/ops"
 )
 
@@ -209,7 +210,7 @@ func (s *Service) resolveAppData(sub string) string {
 			return v
 		}
 	} else {
-		if v := os.Getenv(envName); v != "" && isSubPath(s.redact.Home, v) {
+		if v := os.Getenv(envName); v != "" && withinFold(s.redact.Home, v) {
 			return v
 		}
 	}
@@ -283,80 +284,47 @@ func (s *Service) expandUserPath(raw string) (string, error) {
 	return cleaned, nil
 }
 
-func normPathForCmp(p string) string {
-	c := filepath.Clean(p)
-	if runtime.GOOS == "windows" {
-		c = strings.ToLower(c)
-	}
-	return c
-}
-
-func isSubPath(base, target string) bool {
-	if base == "" || target == "" {
+// withinFold 按写法判断 p 是不是 base 本身或者在它里面（不碰磁盘、不分大小写）。只用来挡（宁可多挡）和认环境变量，
+// 不用来放行：放行看的是打开以后问出来的真实位置（见 insideBase）。
+func withinFold(base, p string) bool {
+	if base == "" || p == "" {
 		return false
 	}
-	b := normPathForCmp(base)
-	t := normPathForCmp(target)
+	b := strings.ToLower(filepath.Clean(base))
+	t := strings.ToLower(filepath.Clean(p))
 	if t == b {
 		return true
 	}
-	sep := string(filepath.Separator)
-	if !strings.HasSuffix(b, sep) {
-		b += sep
+	if !strings.HasSuffix(b, string(filepath.Separator)) {
+		b += string(filepath.Separator)
 	}
 	return strings.HasPrefix(t, b)
 }
 
-func resolveEvalBase(base string) string {
-	if base == "" {
-		return ""
+// protectedMatch p 是不是 prot 本身、它的备份（原名后面接点的，如「tunnels.json.bak-…」），或者在 prot 这个文件夹里。不分大小写。
+func protectedMatch(p, prot string) bool {
+	if prot == "" || p == "" {
+		return false
 	}
-	if real, err := filepath.EvalSymlinks(base); err == nil {
-		return filepath.Clean(real)
-	}
-	return filepath.Clean(base)
+	return withinFold(prot, p) || strings.HasPrefix(strings.ToLower(filepath.Clean(p)), strings.ToLower(filepath.Clean(prot))+".")
 }
 
-// isSecretFile 判定目标路径是否属于始终拒绝读取的密钥、凭据、密码库或浏览器配置。
-func isSecretFile(p, base string) bool {
+// isSecretName 按名字认存放密钥、凭据、密码库和浏览器资料的文件：敏感的文件夹、路径片段、文件名和后缀。
+func isSecretName(p string) bool {
 	if p == "" {
 		return false
 	}
-	clean := filepath.Clean(p)
-	norm := strings.ToLower(strings.ReplaceAll(clean, `\`, "/"))
+	norm := strings.ToLower(strings.ReplaceAll(filepath.Clean(p), `\`, "/"))
 	segs := strings.Split(norm, "/")
-	if len(segs) == 0 {
-		return false
-	}
 
-	// 1. MineDeck 自身存放密钥与敏感配置的文件
-	if base != "" && isSubPath(base, clean) {
-		nb := normPathForCmp(base)
-		nc := normPathForCmp(clean)
-		rel := strings.TrimPrefix(strings.TrimPrefix(nc, nb), string(filepath.Separator))
-		relNorm := strings.ToLower(strings.ReplaceAll(rel, `\`, "/"))
-		switch {
-		case relNorm == "data/secrets.json", strings.HasPrefix(relNorm, "data/secrets.json."):
-			return true
-		case relNorm == "data/config.json", strings.HasPrefix(relNorm, "data/config.json."):
-			return true
-		case relNorm == "data/tunnels.json", strings.HasPrefix(relNorm, "data/tunnels.json."):
-			return true
-		case relNorm == "data/accounts.json":
-			return true
-		case relNorm == "data/mcp", strings.HasPrefix(relNorm, "data/mcp/"):
-			return true
-		}
-	}
-
-	// 2. 敏感目录段（如 .ssh / .gnupg / .aws / 密码管理器）
+	// 敏感目录段（如 .ssh / .gnupg / .aws / 密码管理器）
 	for _, seg := range segs[:len(segs)-1] {
 		if secretDirSegs[seg] {
 			return true
 		}
 	}
 
-	// 3. 浏览器用户数据、系统凭据库与常见密钥路径
+	// 浏览器用户数据、系统凭据库与常见密钥路径
 	wrapped := "/" + norm + "/"
 	for _, part := range secretPathParts {
 		if strings.Contains(wrapped, part) {
@@ -364,7 +332,7 @@ func isSecretFile(p, base string) bool {
 		}
 	}
 
-	// 4. 文件名与扩展名
+	// 文件名与扩展名
 	fileName := segs[len(segs)-1]
 	if secretFileNames[fileName] {
 		return true
@@ -374,10 +342,43 @@ func isSecretFile(p, base string) bool {
 			return true
 		}
 	}
-	if secretFileExts[strings.ToLower(filepath.Ext(fileName))] {
+	return secretFileExts[filepath.Ext(fileName)]
+}
+
+// isSecretPath 打开之前按 AI 给的写法查一次（不探测文件在不在）：MineDeck 自己的敏感文件，加上按名字认的那些。
+func (s *Service) isSecretPath(p string) bool {
+	if isSecretName(p) {
 		return true
 	}
+	for _, prot := range s.protected {
+		if protectedMatch(p, prot) {
+			return true
+		}
+	}
 	return false
+}
+
+// isSecretReal 打开以后按问出来的真实位置再查一次：8.3 短名、末尾带点、目录联接这些写法只有这一次认得出。
+// MineDeck 自己的那几个文件也各自解开以后再比（程序目录在目录联接下面时，写法和真实位置对不上）。
+func (s *Service) isSecretReal(real string) bool {
+	if isSecretName(real) {
+		return true
+	}
+	for _, prot := range s.protected {
+		if rp, err := inst.RealPathStrict(prot); err == nil && protectedMatch(real, rp) {
+			return true
+		}
+	}
+	return false
+}
+
+// insideBase 真实位置在不在 MineDeck 程序目录里。这一条是放行用的，逐字比较（inst.InsideReal），查不清就算不在。
+func (s *Service) insideBase(real string) bool {
+	if s.redact == nil || s.redact.Base == "" {
+		return false
+	}
+	root, err := inst.RealPathStrict(s.redact.Base)
+	return err == nil && inst.InsideReal(root, real)
 }
 
 func isKnownBinaryPath(p string) bool {
@@ -401,35 +402,88 @@ func shortReadLabel(p string) string {
 	return base
 }
 
-func (s *Service) readAndFormatHostFile(realPath string) (string, error) {
-	f, err := os.Open(realPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", errors.New("找不到这个文件")
-		}
-		if errors.Is(err, os.ErrPermission) {
-			return "", errors.New("没有权限读取这个文件")
-		}
-		return "", errors.New("无法打开这个文件")
-	}
-	defer f.Close()
+// errSecretFile 要读的是存放密钥、凭据或密码的文件：不论哪一档都不读。
+var errSecretFile = errors.New("secret file")
 
-	info, err := f.Stat()
-	if err != nil {
-		return "", errors.New("无法读取文件信息")
+// hostFile 查过、打开着的本机文件。
+type hostFile struct {
+	*os.File
+	real   string // 打开以后问出来的真实位置（设备路径，只拿来比较和认后缀，不显示、不交给 AI）
+	size   int64
+	inside bool // 实际落在 MineDeck 程序目录里
+}
+
+// openHostFile 打开 AI 要读的文件，读之前的检查全在这里，按这个顺序：
+//  1. 按写法查名单（打开之前，不探测文件在不在）；
+//  2. 必须是普通文件（先 Stat：挡掉文件夹和 CON、COM1 这类设备名，不去打开它们）；
+//  3. 打开，按打开以后的句柄问系统它实际在哪（inst.OpenReal），按真实位置再查一次名单；
+//  4. 大小和二进制后缀（按真实的文件名认）。
+//
+// 拦下时返回 errSecretFile，别的问题返回给 AI 看的一句话。之后从返回的文件读：查过的就是读的那一个，中间有人把上一级
+// 换成指到别处的目录联接也骗不过去。挂卡片等用户批准时不留着文件，批准以后按路径重新走一遍。
+func (s *Service) openHostFile(path string) (*hostFile, error) {
+	if s.isSecretPath(path) {
+		return nil, errSecretFile
 	}
-	if info.IsDir() || !info.Mode().IsRegular() {
-		return "", errors.New("只能读取普通文本文件")
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, accessErr(err)
+	}
+	if info.IsDir() {
+		return nil, errors.New("这是一个文件夹，只能读取单个文本文件")
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("只能读取普通文本文件")
+	}
+	f, real, err := inst.OpenReal(path)
+	if errors.Is(err, inst.ErrRealPath) {
+		return nil, errors.New("查不清这个文件实际在哪里，没有读取")
+	}
+	if err != nil {
+		return nil, accessErr(err)
+	}
+	fail := func(e error) (*hostFile, error) {
+		f.Close()
+		return nil, e
+	}
+	if s.isSecretReal(real) {
+		return fail(errSecretFile)
+	}
+	if info, err = f.Stat(); err != nil {
+		return fail(errors.New("无法读取文件信息"))
+	}
+	if !info.Mode().IsRegular() {
+		return fail(errors.New("只能读取普通文本文件"))
 	}
 	if info.Size() > MaxTextBytes {
-		return "", fmt.Errorf("文件超过 5 MB 上限（%s），无法直接读取", formatBytesShort(info.Size()))
+		return fail(fmt.Errorf("文件超过 5 MB 上限（%s），无法直接读取", formatBytesShort(info.Size())))
 	}
+	if isKnownBinaryPath(real) {
+		return fail(errors.New("不支持读取二进制、压缩包或可执行文件，仅支持文本文件与 .log.gz"))
+	}
+	return &hostFile{File: f, real: real, size: info.Size(), inside: s.insideBase(real)}, nil
+}
 
-	low := strings.ToLower(realPath)
+// accessErr 打不开、查不到时给 AI 看的一句话（不带路径）。
+func accessErr(err error) error {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return errors.New("找不到这个文件")
+	case errors.Is(err, os.ErrPermission):
+		return errors.New("没有权限访问这个文件")
+	}
+	return errors.New("无法访问这个文件")
+}
+
+// formatHostFile 从打开着的文件读出内容，整理成交给 AI 的样子：.log.gz 先解压（按真实的文件名认），解码、截到 2 万字
+// （.log、.txt、.log.gz 留末尾，别的留开头）、脱敏，外面加数据边界。display 是开头那一行写的路径（AI 请求的写法，脱敏后）。
+func (s *Service) formatHostFile(hf *hostFile, display string) (string, error) {
+	low := strings.ToLower(hf.real)
 	var raw []byte
+	var err error
 	var keepTail bool
 	if strings.HasSuffix(low, ".log.gz") {
-		gz, err := gzip.NewReader(io.LimitReader(f, MaxTextBytes+1))
+		gz, err := gzip.NewReader(io.LimitReader(hf, MaxTextBytes+1))
 		if err != nil {
 			return "", errors.New("无法解压这个 .log.gz 文件（文件已损坏或不是 gzip 格式）")
 		}
@@ -443,7 +497,7 @@ func (s *Service) readAndFormatHostFile(realPath string) (string, error) {
 		}
 		keepTail = true
 	} else {
-		raw, err = io.ReadAll(io.LimitReader(f, MaxTextBytes+1))
+		raw, err = io.ReadAll(io.LimitReader(hf, MaxTextBytes+1))
 		if err != nil {
 			return "", errors.New("读取文件内容失败")
 		}
@@ -476,9 +530,7 @@ func (s *Service) readAndFormatHostFile(realPath string) (string, error) {
 		}
 	}
 
-	redactedPath := s.redact.Text(realPath)
-	redactedBody := s.redact.Text(body)
-	return fmt.Sprintf("【本机文件：%s】\n%s\n%s\n%s", redactedPath, dataBegin, redactedBody, dataEnd), nil
+	return fmt.Sprintf("【本机文件：%s】\n%s\n%s\n%s", s.redact.Text(display), dataBegin, s.redact.Text(body), dataEnd), nil
 }
 
 // runFileRead 处理 AI 调用的 file_read 工具（仅本机助手会话）。
@@ -502,63 +554,20 @@ func (s *Service) runFileRead(sess *Session, w *Wait, ti *ToolItem, tc ai.ToolCa
 		return
 	}
 
-	base := ""
-	if s.redact != nil {
-		base = s.redact.Base
-	}
-	realBase := resolveEvalBase(base)
-
-	// 1. 词法级敏感文件拦截（在 os.Stat 之前，不探测也不暴露文件是否存在）
-	if isSecretFile(cleanPath, base) || (realBase != "" && isSecretFile(cleanPath, realBase)) {
+	hf, err := s.openHostFile(cleanPath)
+	switch {
+	case errors.Is(err, errSecretFile):
 		s.finishFileReadRow(sess, w, ti, tc.ID, "secret", cleanPath, 0, reason, fileReadSecretText, true)
 		return
+	case err != nil:
+		s.finishFileReadError(sess, w, ti, tc.ID, err.Error())
+		return
 	}
+	defer hf.Close()
 
-	// 2. 元数据检查与符号链接解析
-	info, err := os.Stat(cleanPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			s.finishFileReadError(sess, w, ti, tc.ID, "找不到这个文件")
-		} else if errors.Is(err, os.ErrPermission) {
-			s.finishFileReadError(sess, w, ti, tc.ID, "没有权限访问这个文件")
-		} else {
-			s.finishFileReadError(sess, w, ti, tc.ID, "无法访问这个文件")
-		}
-		return
-	}
-	if info.IsDir() {
-		s.finishFileReadError(sess, w, ti, tc.ID, "这是一个文件夹，只能读取单个文本文件")
-		return
-	}
-	if !info.Mode().IsRegular() {
-		s.finishFileReadError(sess, w, ti, tc.ID, "只能读取普通文本文件")
-		return
-	}
-	realPath, err := filepath.EvalSymlinks(cleanPath)
-	if err != nil {
-		s.finishFileReadError(sess, w, ti, tc.ID, "无法解析该文件的真实路径")
-		return
-	}
-	realPath = filepath.Clean(realPath)
-
-	// 3. 解析符号链接 / Junction 后再次核对敏感文件黑名单
-	if isSecretFile(realPath, base) || (realBase != "" && isSecretFile(realPath, realBase)) {
-		s.finishFileReadRow(sess, w, ti, tc.ID, "secret", cleanPath, 0, reason, fileReadSecretText, true)
-		return
-	}
-
-	if info.Size() > MaxTextBytes {
-		s.finishFileReadError(sess, w, ti, tc.ID, fmt.Sprintf("文件超过 5 MB 上限（%s），无法直接读取", formatBytesShort(info.Size())))
-		return
-	}
-	if isKnownBinaryPath(realPath) || isKnownBinaryPath(cleanPath) {
-		s.finishFileReadError(sess, w, ti, tc.ID, "不支持读取二进制、压缩包或可执行文件，仅支持文本文件与 .log.gz")
-		return
-	}
-
-	// 4. MineDeck 目录内普通文本文件直接读取，无需询问
-	if realBase != "" && isSubPath(realBase, realPath) {
-		content, err := s.readAndFormatHostFile(realPath)
+	// MineDeck 程序目录里（按真实位置算）的普通文本文件直接读，不问
+	if hf.inside {
+		content, err := s.formatHostFile(hf, cleanPath)
 		if err != nil {
 			s.finishFileReadError(sess, w, ti, tc.ID, err.Error())
 			return
@@ -571,37 +580,27 @@ func (s *Service) runFileRead(sess *Session, w *Wait, ti *ToolItem, tc ai.ToolCa
 		return
 	}
 
-	// 5. MineDeck 目录以外的文件：按「读取本机其他文件」三档策略处理
+	// 程序目录以外的文件：按「读取本机其他文件」三档处理
 	switch s.ai.ReadFiles() {
 	case ai.ReadFilesNever:
-		s.finishFileReadRow(sess, w, ti, tc.ID, "blocked", cleanPath, info.Size(), reason, fileReadBlockedText, true)
-		return
+		s.finishFileReadRow(sess, w, ti, tc.ID, "blocked", cleanPath, hf.size, reason, fileReadBlockedText, true)
 
 	case ai.ReadFilesAlways:
-		content, err := s.readAndFormatHostFile(realPath)
+		content, err := s.formatHostFile(hf, cleanPath)
 		if err != nil {
 			s.finishFileReadError(sess, w, ti, tc.ID, err.Error())
 			return
 		}
-		s.finishFileReadRow(sess, w, ti, tc.ID, "auto", cleanPath, info.Size(), reason, content, false)
-		return
+		s.finishFileReadRow(sess, w, ti, tc.ID, "auto", cleanPath, hf.size, reason, content, false)
 
-	default: // ai.ReadFilesAsk
+	default: // ai.ReadFilesAsk：挂一张不过期的卡片，批准以后按路径重新打开、重新查一遍再读
 		rid := newID("rd_")
 		label := shortReadLabel(cleanPath)
 		sess.mu.Lock()
 		if w.Reads == nil {
 			w.Reads = map[string]*PendingRead{}
 		}
-		w.Reads[rid] = &PendingRead{
-			ID:       rid,
-			CallID:   tc.ID,
-			Path:     cleanPath,
-			RealPath: realPath,
-			Label:    label,
-			Size:     info.Size(),
-			Why:      reason,
-		}
+		w.Reads[rid] = &PendingRead{ID: rid, CallID: tc.ID, Path: cleanPath, Label: label, Size: hf.size, Why: reason}
 		ti.Status = "pending"
 		ti.Proposal = &ProposalView{
 			ID:    rid,
@@ -611,7 +610,7 @@ func (s *Service) runFileRead(sess *Session, w *Wait, ti *ToolItem, tc ai.ToolCa
 			Level: "R",
 			Path:  cleanPath,
 			Label: label,
-			Size:  info.Size(),
+			Size:  hf.size,
 			Why:   reason,
 		}
 		sess.mu.Unlock()
@@ -670,6 +669,28 @@ func setReadOutcome(sess *Session, readID, status, sent, errText string) *Item {
 	return nil
 }
 
+// readFilesSetOp 「设置 → AI」里改「读取本机其他文件」那一项的操作（internal/ops/catalog/stage5.go）。卡片上点
+// 「总是允许读取」改的是同一项设置，不经操作层，照这个名字补一条操作记录，事后查得到是谁、在哪个会话里打开的。
+const readFilesSetOp = "ai.readfiles.set"
+
+// readApproved 用户批准以后读：按路径重新打开、重新查一遍（同 openHostFile；挂卡片到现在这段时间里路径可能已经指到别处），
+// 读到了状态记成这次的决定（once / always）。
+func (s *Service) readApproved(path, decision string) (status, content, errText string, isErr bool) {
+	hf, err := s.openHostFile(path)
+	if errors.Is(err, errSecretFile) {
+		return "secret", fileReadSecretText, fileReadSecretText, true
+	}
+	if err == nil {
+		defer hf.Close()
+		var body string
+		if body, err = s.formatHostFile(hf, path); err == nil {
+			return decision, body, "", false
+		}
+	}
+	msg := s.redact.Text("读取失败：" + err.Error())
+	return "error", msg, msg, true
+}
+
 // DecideFileRead 处理用户对本机文件读取确认卡片的决定（once / always / reject，仅本机）。
 func (s *Service) DecideFileRead(who ops.Caller, sessID, readID, decision string) (*View, error) {
 	if !who.Source.Human() || !who.Local {
@@ -709,7 +730,12 @@ func (s *Service) DecideFileRead(who ops.Caller, sessID, readID, decision string
 	sess.mu.Unlock()
 
 	if decision == "always" {
-		if err := s.ai.SetReadFiles(ai.ReadFilesAlways); err != nil {
+		t0 := time.Now()
+		err := s.ai.SetReadFiles(ai.ReadFilesAlways)
+		c := who
+		c.Session = sess.ID
+		s.reg.Record(c, readFilesSetOp, ops.ArgsOf(map[string]string{"mode": string(ai.ReadFilesAlways)}), err, time.Since(t0))
+		if err != nil {
 			sess.mu.Lock()
 			pr.deciding = false
 			sess.mu.Unlock()
@@ -724,31 +750,7 @@ func (s *Service) DecideFileRead(who ops.Caller, sessID, readID, decision string
 		content = fileReadRejectedText
 		isErr = true
 	} else {
-		// 批准时再次核对真实路径与黑名单（防 TOCTOU）
-		base := ""
-		if s.redact != nil {
-			base = s.redact.Base
-		}
-		realBase := resolveEvalBase(base)
-		realNow, rerr := filepath.EvalSymlinks(pathCopy)
-		switch {
-		case isSecretFile(pathCopy, base) || (realBase != "" && isSecretFile(pathCopy, realBase)):
-			status, content, errText, isErr = "secret", fileReadSecretText, fileReadSecretText, true
-		case rerr != nil:
-			msg := "读取失败：找不到这个文件或路径已失效"
-			status, content, errText, isErr = "error", msg, msg, true
-		case isSecretFile(filepath.Clean(realNow), base) || (realBase != "" && isSecretFile(filepath.Clean(realNow), realBase)):
-			status, content, errText, isErr = "secret", fileReadSecretText, fileReadSecretText, true
-		default:
-			body, readErr := s.readAndFormatHostFile(filepath.Clean(realNow))
-			if readErr != nil {
-				msg := s.redact.Text("读取失败：" + readErr.Error())
-				status, content, errText, isErr = "error", msg, msg, true
-			} else {
-				status = decision // "once" | "always"
-				content = body
-			}
-		}
+		status, content, errText, isErr = s.readApproved(pathCopy, decision)
 	}
 
 	sess.mu.Lock()
