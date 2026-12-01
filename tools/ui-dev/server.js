@@ -4775,12 +4775,19 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
         const bad = b.extraJvm.find(a => /^-xmx|^-xms|^-xx:(max|initial|min)heapsize(=|$)/i.test(String(a || "").trim()));
         if (bad) { err(res, 400, `JVM 参数无需填写 ${bad}：请在左侧设置内存`); return true; }
       }
-      if (m === "PUT" && !seg[5]) i.extraJvm = b.extraJvm.slice();
     }
     const nextXmx = b.xmxMb > 0 ? +b.xmxMb : i.xmxMb;
+    if (m === "PUT" && !seg[5] && b.xmxMb > 0 && nextXmx !== i.xmxMb) {
+      const capWhy = stage3CheckMemCap(state, i.name, nextXmx);
+      if (capWhy) { err(res, 400, capWhy); return true; }
+    }
     const nextXms = b.xmxMb > 0 ? (b.xmsMb >= 128 && b.xmsMb <= nextXmx ? +b.xmsMb : Math.min(1024, nextXmx)) : (i.xmsMb || 1024);
     const nextEnc = b.consoleEncoding || i.consoleEncoding || "auto";
-    if (m === "PUT" && !seg[5]) { if (b.xmxMb > 0) { i.xmxMb = nextXmx; i.xmsMb = nextXms; } if (b.consoleEncoding) i.consoleEncoding = nextEnc; }
+    if (m === "PUT" && !seg[5]) {
+      if (Array.isArray(b.extraJvm)) i.extraJvm = b.extraJvm.slice();
+      if (b.xmxMb > 0) { i.xmxMb = nextXmx; i.xmsMb = nextXms; }
+      if (b.consoleEncoding) i.consoleEncoding = nextEnc;
+    }
     const nextJvm = Array.isArray(b.extraJvm) ? b.extraJvm : (i.extraJvm || []);
     ok(res, {
       xmxMb: nextXmx, xmsMb: nextXms, extraJvm: nextJvm,
