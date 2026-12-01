@@ -11,4 +11,7 @@ func (s *Server) stage3Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/import/modpack/upload", s.handleImportModpackUpload)
 	mux.HandleFunc("POST /api/import/modpack/discard", s.handleImportModpackDiscard)
 	mux.HandleFunc("POST /api/import/modpack/create", s.handleImportModpackCreate)
+	mux.HandleFunc("GET /api/world/launchers", s.handleWorldLaunchersList)
+	mux.HandleFunc("POST /api/world/launchers", s.handleWorldLaunchersAdd)
+	mux.HandleFunc("DELETE /api/world/launchers", s.handleWorldLaunchersRemove)
 }

@@ -40,6 +40,13 @@ type AdoptTarget struct {
 	JavaMajor int    `json:"javaMajor"` // 服务端自己写明要的 Java；没写为 0
 }
 
+// AdoptWorldItem 接管扫描识别到的世界目录摘要。
+type AdoptWorldItem struct {
+	Name      string `json:"name"`
+	Folder    string `json:"folder"`
+	SizeBytes int64  `json:"sizeBytes"`
+}
+
 // AdoptScan 识别结果。
 type AdoptScan struct {
 	Dir          string        `json:"dir"`
@@ -61,8 +68,19 @@ type AdoptScan struct {
 	// 接管沿用原来的值、不改，只在表单上写出来（可用性走查 R02）
 	WhitelistOn *bool `json:"whitelistOn"`
 
-	prev *Settings // Managed 时原来的设置
-	key  string    // validateAdopt 登记的目录占位键（见 dirKey），任务结束时释放
+	// v3.3.0 阶段 3 扩展（B3-14 / B3-02 / A3）
+	Icon          string           `json:"icon,omitempty"`
+	Worlds        []AdoptWorldItem `json:"worlds,omitempty"`
+	DirBytes      int64            `json:"dirBytes"`
+	DiskFreeBytes int64            `json:"diskFreeBytes"`
+	DiskDrive     string           `json:"diskDrive,omitempty"`
+	CanCopy       bool             `json:"canCopy"`
+	MCSMNickname  string           `json:"mcsmNickname,omitempty"`
+
+	prev    *Settings // Managed 时原来的设置
+	key     string    // validateAdopt 登记的源目录占位键（见 dirKey），任务结束时释放
+	destDir string    // place == "copy" 时预留的目标目录
+	destKey string    // place == "copy" 时目标目录占位键
 }
 
 // adoptCand 候选启动方式加上排序用的分数。
@@ -264,6 +282,7 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 		fromArgsFile, skippedArgs = len(sc.ExtraJVM)-had, skipped
 	}
 
+	sc.Icon = ReadDirIconDataURL(dir)
 	if mcsrc.KindOf(mcsrc.Core(sc.Core)) != mcsrc.KindProxy {
 		level := "world" // 存档目录：server.properties 里没写（或者还没有这个文件）就是默认的 world
 		if p, err := LoadProps(filepath.Join(dir, "server.properties")); err == nil {
@@ -279,6 +298,10 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 			if st, err := os.Stat(wp); err == nil && st.IsDir() {
 				sc.HasWorld = true
 			}
+		}
+		sc.Worlds = scanAdoptWorlds(dir, level)
+		if len(sc.Worlds) > 0 {
+			sc.HasWorld = true
 		}
 		if b, err := readCapped(filepath.Join(dir, "eula.txt"), 64<<10); err == nil {
 			sc.EULA = reEULA.Match(b)
@@ -869,23 +892,37 @@ func splitVersion(v string) (nums []int, rest string) {
 	return nums, v[i:]
 }
 
-// suggestName 建议的名称：MineDeck 管过的用原来的名字，否则用文件夹名（去掉名称里不能有的字符）。
+// suggestName 建议的名称：MineDeck 管过的用原来的名字，其次认 MCSManager 旁边的实例配置 nickname（A3），否则用文件夹名。
 func suggestName(sc *AdoptScan, dir string) string {
 	if sc.prev != nil && validateName(sc.prev.Name) == nil {
 		return strings.TrimSpace(sc.prev.Name)
 	}
+	if nick := detectMCSMNickname(dir); nick != "" {
+		clean := sanitizeSuggestedName(nick)
+		if clean != "" {
+			sc.MCSMNickname = clean
+			return clean
+		}
+	}
+	if clean := sanitizeSuggestedName(filepath.Base(dir)); clean != "" {
+		return clean
+	}
+	return "我的服务器"
+}
+
+func sanitizeSuggestedName(raw string) string {
 	name := strings.Map(func(r rune) rune {
 		if strings.ContainsRune(invalidNameChars, r) || r < 0x20 {
 			return -1
 		}
 		return r
-	}, filepath.Base(dir))
+	}, raw)
 	name = strings.TrimRight(strings.TrimSpace(name), ". ")
 	if r := []rune(name); len(r) > 36 { // 留几个字给重名时加的序号
 		name = strings.TrimRight(string(r[:36]), ". ")
 	}
 	if validateName(name) != nil {
-		return "我的服务器"
+		return ""
 	}
 	return name
 }

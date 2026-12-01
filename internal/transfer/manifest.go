@@ -11,12 +11,15 @@ package transfer
 
 import (
 	"archive/zip"
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -190,55 +193,135 @@ func versionLike(v string) bool {
 	return true
 }
 
-// packPort 读包内 server.properties 里的端口（摘要和导入预填用），读不到返回 0。
+type packSummaryMeta struct {
+	port int
+	motd string
+	eula bool
+	icon string
+}
+
+// packPort 保留给单测直接核对 server.properties 端口（经 zipguard 打开）。
 func packPort(path string) int {
+	return inspectPackMeta(path).port
+}
+
+// inspectPackMeta 一次扫描交接包里向导摘要要展示的元数据（server.properties、eula.txt、server-icon.png，B3-13）。
+func inspectPackMeta(path string) packSummaryMeta {
+	var out packSummaryMeta
 	zr, err := zipguard.Open(path, zipguard.Default)
 	if err != nil {
-		return 0
+		return out
 	}
 	defer zr.Close()
 	for _, f := range zr.File {
-		if f.Name != PayloadPrefix+"server.properties" || f.UncompressedSize64 > 1<<20 {
-			continue
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return 0
-		}
-		b, err := io.ReadAll(io.LimitReader(rc, 1<<20))
-		rc.Close()
-		if err != nil {
-			return 0
-		}
-		p := inst.ParseProps(b)
-		if v, ok := p.Get("server-port"); ok {
-			var n int
-			if _, err := fmt.Sscanf(strings.TrimSpace(v), "%d", &n); err == nil && n > 0 {
-				return n
+		switch f.Name {
+		case PayloadPrefix + "server.properties":
+			if f.UncompressedSize64 > 1<<20 {
+				continue
+			}
+			rc, err := f.Open()
+			if err != nil {
+				continue
+			}
+			b, err := io.ReadAll(io.LimitReader(rc, 1<<20))
+			rc.Close()
+			if err != nil {
+				continue
+			}
+			p := inst.ParseProps(b)
+			if v, ok := p.Get("server-port"); ok {
+				var n int
+				if _, err := fmt.Sscanf(strings.TrimSpace(v), "%d", &n); err == nil && n > 0 {
+					out.port = n
+				}
+			}
+			if v, ok := p.Get("motd"); ok {
+				out.motd = strings.TrimSpace(v)
+			}
+		case PayloadPrefix + "eula.txt":
+			if f.UncompressedSize64 > 64<<10 {
+				continue
+			}
+			rc, err := f.Open()
+			if err != nil {
+				continue
+			}
+			b, err := io.ReadAll(io.LimitReader(rc, 64<<10))
+			rc.Close()
+			if err != nil {
+				continue
+			}
+			sc := bufio.NewScanner(bytes.NewReader(b))
+			for sc.Scan() {
+				line := strings.TrimSpace(sc.Text())
+				if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
+					continue
+				}
+				if k, v, ok := strings.Cut(line, "="); ok && strings.EqualFold(strings.TrimSpace(k), "eula") {
+					out.eula = strings.EqualFold(strings.TrimSpace(v), "true")
+					break
+				}
+			}
+		case PayloadPrefix + "server-icon.png":
+			if f.UncompressedSize64 == 0 || f.UncompressedSize64 > 512<<10 {
+				continue
+			}
+			rc, err := f.Open()
+			if err != nil {
+				continue
+			}
+			b, err := io.ReadAll(io.LimitReader(rc, 512<<10))
+			rc.Close()
+			if err == nil {
+				out.icon = inst.EncodeIconDataURL(b)
 			}
 		}
 	}
-	return 0
+	return out
+}
+
+func modFileNames(entries []ModEntry) []string {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(entries), 500))
+	for _, e := range entries {
+		name := strings.TrimSpace(e.File)
+		if name == "" {
+			continue
+		}
+		out = append(out, name)
+		if len(out) >= 500 {
+			break
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Summary 导入向导上给用户看的包摘要。
 type Summary struct {
-	Name       string `json:"name"`
-	Core       string `json:"core"`
-	MC         string `json:"mc"`
-	Build      string `json:"build,omitempty"`
-	Kind       string `json:"kind"`
-	Mode       string `json:"mode"`
-	Full       bool   `json:"full"`
-	Port       int    `json:"port"` // 包内 server.properties 的端口（向导里预填，改了端口冲突时前端调 port.check 提示）
-	WorldBytes int64  `json:"worldBytes"`
-	Mods       int    `json:"mods"`
-	Plugins    int    `json:"plugins"`
-	XmxMB      int    `json:"xmxMb"`
-	JavaMajor  int    `json:"javaMajor"`
-	ExportedAt string `json:"exportedAt"`
-	MineDeck   string `json:"minedeckVersion"`
-	FileBytes  int64  `json:"fileBytes"`
+	Name       string   `json:"name"`
+	Core       string   `json:"core"`
+	MC         string   `json:"mc"`
+	Build      string   `json:"build,omitempty"`
+	Kind       string   `json:"kind"`
+	Mode       string   `json:"mode"`
+	Full       bool     `json:"full"`
+	Port       int      `json:"port"` // 包内 server.properties 的端口（向导里预填，改了端口冲突时前端调 port.check 提示）
+	WorldBytes int64    `json:"worldBytes"`
+	Mods       int      `json:"mods"`
+	Plugins    int      `json:"plugins"`
+	ModList    []string `json:"modList,omitempty"`    // 模组文件名列表（B3-13）
+	PluginList []string `json:"pluginList,omitempty"` // 插件文件名列表（B3-13）
+	EULA       bool     `json:"eula"`                 // 包内 eula.txt 是否已同意（B3-13）
+	MOTD       string   `json:"motd,omitempty"`       // 包内 server.properties 的简介（B3-13）
+	Icon       string   `json:"icon,omitempty"`       // 包内 server-icon.png 预览（B3-13 / B3-02）
+	XmxMB      int      `json:"xmxMb"`
+	JavaMajor  int      `json:"javaMajor"`
+	ExportedAt string   `json:"exportedAt"`
+	MineDeck   string   `json:"minedeckVersion"`
+	FileBytes  int64    `json:"fileBytes"`
 }
 
 // Summarize 校验并摘出包的关键信息（导入向导的「这个包里是什么」）。
@@ -254,10 +337,13 @@ func Summarize(path string) (*Summary, error) {
 	if err != nil {
 		return nil, err
 	}
+	meta := inspectPackMeta(path)
 	return &Summary{
 		Name: m.Instance.Name, Core: string(m.Core.Core), MC: m.Core.MC, Build: m.Core.Build, Kind: m.Core.Kind,
-		Mode: m.Mode, Full: m.Full, Port: packPort(path),
+		Mode: m.Mode, Full: m.Full, Port: meta.port,
 		WorldBytes: m.WorldBytes, Mods: len(m.Mods), Plugins: len(m.Plugins),
+		ModList: modFileNames(m.Mods), PluginList: modFileNames(m.Plugins),
+		EULA: meta.eula, MOTD: meta.motd, Icon: meta.icon,
 		XmxMB: m.Instance.XmxMB, JavaMajor: m.Instance.JavaMajor,
 		ExportedAt: m.ExportedAt.Local().Format("2006-01-02 15:04"),
 		MineDeck:   m.MineDeckVersion, FileBytes: st.Size(),

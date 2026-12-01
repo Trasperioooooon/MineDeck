@@ -12,6 +12,7 @@ import (
 func (c *cat) stage3Ops() {
 	c.wireStage3TunnelCreator()
 	c.stage3ModpackOps()
+	c.stage3WorldLauncherOps()
 
 	c.reg.Register(&ops.Op{
 		Name: "app.memcap", Title: "查询可用内存上限", Level: ops.HumanOnly, NoLog: true,

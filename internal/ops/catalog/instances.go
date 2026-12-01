@@ -928,16 +928,20 @@ func (c *cat) adoptOps() {
 	c.reg.Register(&ops.Op{
 		Name: "instance.adopt.scan", Title: "识别已有的服务器文件夹", Level: ops.HumanOnly, LocalOnly: true, NoLog: true,
 		LocalMsg: localMsg,
-		Desc:     "只读地看一遍文件夹，认出服务端的类型、版本、启动文件和原来分的内存，给接管的表单预填。",
-		Params:   ops.Object(map[string]*ops.Schema{"dir": ops.String("服务器所在的文件夹")}, "dir"),
+		Desc:     "只读地看一遍文件夹，认出服务端的类型、版本、启动文件、原来分的内存、目录大小与目标盘剩余空间，给接管的表单预填。",
+		Params: ops.Object(map[string]*ops.Schema{
+			"dir":  ops.String("服务器所在的文件夹"),
+			"root": ops.String("可选，复制接管时的目标存放根目录（用于重算剩余空间）"),
+		}, "dir"),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
-				Dir string `json:"dir"`
+				Dir  string `json:"dir"`
+				Root string `json:"root"`
 			}](a)
 			if err != nil {
 				return nil, err
 			}
-			return c.Mgr.ScanAdopt(p.Dir)
+			return c.Mgr.ScanAdoptWithRoot(p.Dir, p.Root)
 		},
 	})
 
@@ -959,6 +963,9 @@ func (c *cat) adoptOps() {
 			"eula":         createParams["eula"],
 			"port":         ops.Integer("端口；0 或者和文件夹里 server.properties 写的一样就不改，不一样就把 server-port 改成它（代理端不看）").Range(0, 65535),
 			"lanBroadcast": createParams["lanBroadcast"],
+			"place":        ops.String("接管放置方式：inplace（默认，留在原位置）或 copy（复制到 MineDeck 存放目录，原文件夹不动）").OneOf("", "inplace", "copy"),
+			"root":         ops.String("place=copy 时的目标存放根目录（空=全局默认）"),
+			"icon":         createParams["icon"],
 		}, "dir", "name", "core", "mc", "launchTarget"),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			req, err := bind[inst.AdoptReq](a)

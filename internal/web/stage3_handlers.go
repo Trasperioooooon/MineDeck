@@ -181,3 +181,19 @@ func (s *Server) handleImportModpackCreate(w http.ResponseWriter, r *http.Reques
 	}
 	writeJSON(w, res)
 }
+
+func (s *Server) handleWorldLaunchersList(w http.ResponseWriter, r *http.Request) {
+	s.do(w, r, "world.launchers.list", nil)
+}
+
+func (s *Server) handleWorldLaunchersAdd(w http.ResponseWriter, r *http.Request) {
+	s.do(w, r, "world.launchers.add", bodyArgs(r))
+}
+
+func (s *Server) handleWorldLaunchersRemove(w http.ResponseWriter, r *http.Request) {
+	if q := strings.TrimSpace(r.URL.Query().Get("path")); q != "" {
+		s.do(w, r, "world.launchers.remove", args(map[string]any{"path": q}))
+		return
+	}
+	s.do(w, r, "world.launchers.remove", bodyArgs(r))
+}

@@ -33,6 +33,7 @@ func publicConfig(caller ops.Caller) app.Config {
 	cfg.FrpsMigrated = false    // 内部标记不下发
 	if !caller.Local {
 		cfg.WebhookURL = maskWebhook(cfg.WebhookURL)
+		cfg.LauncherDirs = nil
 	}
 	frpsSet, frpsBroken := app.FrpsTokenState()
 	tokenSet := frpsSet && !frpsBroken

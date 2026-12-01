@@ -60,6 +60,10 @@ type Config struct {
 	// 上一层是用户自己的目录，里面别的文件夹没经用户点头不该出现在列表里。
 	InstanceDirs []string `json:"instanceDirs,omitempty"`
 
+	// LauncherDirs 导入地图「从启动器中查找」额外添加的启动器根目录（如 HMCL / PCL 的 .minecraft 或 saves 目录，B3-11）。
+	// 仅本机生效，对外下发给非本机请求时抹去。
+	LauncherDirs []string `json:"launcherDirs,omitempty"`
+
 	// CreatingRoots 正在往里面建服务器、还没记进 Roots 的存放位置（A38）。放创建记号之前记上，建到一半程序没了，
 	// 下次启动找没建完的文件夹时多扫这几个位置。启动时扫服务器不扫它们：建不成的话，这个位置里别的带 instance.json 的
 	// 文件夹不该因此进列表。建成了由登记处记进 Roots；启动时去掉已经进了 Roots 的、底下没有带创建记号的文件夹的。

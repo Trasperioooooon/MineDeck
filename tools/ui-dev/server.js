@@ -245,6 +245,8 @@ function newState(ui) {
 const TRANSFER_SUMMARY = {
   name: "A 的服", core: "paper", mc: "1.20.1", build: "100", kind: "game", mode: "handover", full: false,
   port: 25570, worldBytes: 2147483648, mods: 36, plugins: 0, xmxMb: 6144, javaMajor: 17,
+  eula: false, motd: "来自服主 A 的生存服",
+  modList: ["fabric-api-0.110.0.jar", "lithium-0.14.2.jar", "sodium-0.6.0.jar"], pluginList: [],
   exportedAt: "2026-11-09 20:15", minedeckVersion: "3.0.0", fileBytes: 1073741824,
 };
 const ADOPT_SCAN = {
@@ -257,6 +259,8 @@ const ADOPT_SCAN = {
   javaMajor: 0, xmxMb: 6144, extraJvm: ["-XX:+UseG1GC"], port: 25570, eula: false, hasWorld: true, managed: false,
   notes: ["这个文件夹里有 2 个能启动的文件，已经选了最可能的那个，不对可以改。", "user_jvm_args.txt 里的 1 个 JVM 参数会带过来。"],
   whitelistOn: false, // 同 inst.AdoptScan.WhitelistOn：server.properties 里的白名单开关，没写这一项时是 null
+  dirBytes: 850 * 1024 * 1024, diskFreeBytes: 64 * 1024 * 1024 * 1024, diskDrive: "D:", canCopy: true,
+  worlds: [{ name: "world", folder: "world", sizeBytes: 420 * 1024 * 1024 }],
 };
 
 // 操作记录（同 GET /api/ops/log：新的在前，Key、密码、凭据写成 ***）
@@ -4297,6 +4301,56 @@ function start({ port = 0, ui = UI_DEFAULT, before = null } = {}) {
 // stage3InitState 在 newState 末尾调，往 state 上挂这个阶段要的默认数据；
 // stage3MockState 收 /__mock/state 里 { stage3: {...} } 那一块；
 // stage3Handler 处理这个阶段新加的接口，处理了回 true。
+const STAGE3_DEMO_ICON = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+function stage3DefaultLaunchers() {
+  const now = Date.now();
+  return {
+    roots: [
+      { path: "C:\\Users\\Demo\\AppData\\Roaming\\.minecraft", label: "官方启动器", custom: false, exists: true, count: 3 },
+      { path: "D:\\HMCL\\.minecraft", label: "HMCL/.minecraft", custom: true, exists: true, count: 2 },
+    ],
+    saves: [
+      {
+        name: "生存三周目", folder: "Survival3", path: "D:\\HMCL\\.minecraft\\versions\\1.21.4\\saves\\Survival3",
+        source: "HMCL/.minecraft · 1.21.4", sourceDir: "D:\\HMCL\\.minecraft",
+        mcVersion: "1.21.4", versionOrder: 2, dataVersion: 4189,
+        gameType: 0, hasGameType: true, difficulty: 2, hasDifficulty: true, hardcore: false, allowCommands: false,
+        lastPlayed: now - 3600e3, sizeBytes: 128 * 1024 * 1024, icon: STAGE3_DEMO_ICON,
+        disabledReason: "", disabledNote: "",
+      },
+      {
+        name: "红石工坊", folder: "RedstoneLab", path: "C:\\Users\\Demo\\AppData\\Roaming\\.minecraft\\saves\\RedstoneLab",
+        source: "官方启动器", sourceDir: "C:\\Users\\Demo\\AppData\\Roaming\\.minecraft",
+        mcVersion: "1.20.4", versionOrder: 5, dataVersion: 3700,
+        gameType: 1, hasGameType: true, difficulty: 0, hasDifficulty: true, hardcore: false, allowCommands: true,
+        lastPlayed: now - 86400e3 * 2, sizeBytes: 42 * 1024 * 1024, icon: "",
+        disabledReason: "", disabledNote: "",
+      },
+      {
+        name: "正在游玩的世界", folder: "PlayingNow", path: "C:\\Users\\Demo\\AppData\\Roaming\\.minecraft\\saves\\PlayingNow",
+        source: "官方启动器", sourceDir: "C:\\Users\\Demo\\AppData\\Roaming\\.minecraft",
+        mcVersion: "1.21.4", versionOrder: 2, dataVersion: 4189,
+        gameType: 0, hasGameType: true, difficulty: 2, hasDifficulty: true,
+        lastPlayed: now - 60e3, sizeBytes: 85 * 1024 * 1024,
+        disabledReason: "locked", disabledNote: "正在单人游戏中游玩（session.lock 被占用），请先退出世界再导入",
+      },
+      {
+        name: "未来版本存档", folder: "FutureWorld", path: "D:\\HMCL\\.minecraft\\versions\\26.9\\saves\\FutureWorld",
+        source: "HMCL/.minecraft · 26.9", sourceDir: "D:\\HMCL\\.minecraft",
+        mcVersion: "26.9", versionOrder: 0, dataVersion: 9999,
+        gameType: 0, hasGameType: true, difficulty: 2, hasDifficulty: true,
+        lastPlayed: now - 7200e3, sizeBytes: 18 * 1024 * 1024,
+        disabledReason: "newer", disabledNote: "存档版本（26.9）高于当前可用的最高服务端版本（1.21.11）",
+      },
+      {
+        name: "损坏的存档", folder: "CorruptWorld", path: "C:\\Users\\Demo\\AppData\\Roaming\\.minecraft\\saves\\CorruptWorld",
+        source: "官方启动器", sourceDir: "C:\\Users\\Demo\\AppData\\Roaming\\.minecraft",
+        sizeBytes: 12 * 1024,
+        disabledReason: "broken", disabledNote: "存档损坏：缺少或无法解析 level.dat",
+      },
+    ],
+  };
+}
 function stage3InitState(state, ui) {
   state.stage3 = {
     ramMb: 16384,
@@ -4309,10 +4363,26 @@ function stage3InitState(state, ui) {
     frps: null, // { addr, port, tokenSet }：模拟全局设置已配置自建 frps
     lanBroadcast: {},
     lanBroadcastHold: {},
+    modpackSeq: 0,
+    modpackStaged: {},
+    modpackScanOverride: null,
+    modpackDiscards: [],
+    lastModpackCreate: null,
+    launchers: stage3DefaultLaunchers(),
+    adoptOverride: null,
+    transferOverride: null,
+    tunnelFail: "", // "" | "created" | "maybe" | "error"
+    taskSeq: 0,
+    tasks: {},
+    instPending: {},
   };
 }
 function stage3MockState(state, b) {
   const s = state.stage3;
+  if (b.reset) {
+    stage3InitState(state);
+    return;
+  }
   if (b.ramMb != null) s.ramMb = +b.ramMb;
   if (b.availMb != null) s.availMb = +b.availMb;
   if ("capMb" in b) s.capMb = b.capMb == null ? null : +b.capMb;
@@ -4323,6 +4393,30 @@ function stage3MockState(state, b) {
   if ("frps" in b) s.frps = b.frps ? { addr: String(b.frps.addr || ""), port: +b.frps.port || 7000, tokenSet: !!b.frps.tokenSet } : null;
   if (b.lanBroadcast && typeof b.lanBroadcast === "object") Object.assign(s.lanBroadcast, b.lanBroadcast);
   if (b.lanBroadcastHold && typeof b.lanBroadcastHold === "object") Object.assign(s.lanBroadcastHold, b.lanBroadcastHold);
+  if ("modpackScanOverride" in b) s.modpackScanOverride = b.modpackScanOverride || null;
+  if ("adoptOverride" in b) s.adoptOverride = b.adoptOverride || null;
+  if ("transferOverride" in b) s.transferOverride = b.transferOverride || null;
+  if ("tunnelFail" in b) s.tunnelFail = String(b.tunnelFail || "");
+  if (b.launchers) s.launchers = b.launchers;
+  if (b.tasks && typeof b.tasks === "object") {
+    for (const [id, tk] of Object.entries(b.tasks)) {
+      if (tk == null) {
+        delete s.tasks[id];
+      } else {
+        const entry = { id, warnings: [], log: [], pending: [], ...tk };
+        s.tasks[id] = entry;
+        const idx = state.taskList.findIndex(x => x.id === id);
+        if (idx >= 0) state.taskList[idx] = entry;
+        else state.taskList.push(entry);
+      }
+    }
+  }
+  if (b.instPending && typeof b.instPending === "object") {
+    for (const [name, view] of Object.entries(b.instPending)) {
+      if (view == null) delete s.instPending[name];
+      else s.instPending[name] = view;
+    }
+  }
 }
 function stage3PublicCfg(state, cfg) {
   const f = state.stage3 && state.stage3.frps;
@@ -4383,23 +4477,326 @@ function stage3InstExtra(state, i) {
     ...(hold ? { lanBroadcastHold: hold } : {}),
   };
 }
+function stage3TunnelWarning(failMode) {
+  if (failMode === "created") {
+    return {
+      kind: "tunnel-create",
+      title: "穿透隧道已在平台上建好，但未写入本机（alreadyOnPlatform）",
+      note: "隧道已在 OpenFrp 上建好，但写入 tunnels.json 失败。请到这台服务器的「网络与联机」里选择「导入已有隧道」，不要再次新建。",
+    };
+  }
+  if (failMode === "maybe") {
+    return {
+      kind: "tunnel-create",
+      title: "穿透隧道可能已在平台建好（请核对已有隧道）",
+      note: "新建请求超时，请稍后到「网络与联机」→「已有隧道」刷新查看。",
+    };
+  }
+  return {
+    kind: "tunnel-create",
+    title: "内网穿透隧道未完成配置",
+    note: "节点暂时已满。服务器已正常创建，可稍后到「网络与联机」重新配置。",
+  };
+}
 async function stage3Handler(state, req, res, p, m, seg, u) {
+  const s3 = state.stage3;
   if (p === "/api/memcap" && m === "GET") {
     return ok(res, stage3MemCapOf(state, u.searchParams.get("inst") || "")), true;
   }
   if (p === "/api/net/interfaces" && m === "GET") {
-    return ok(res, { lanIps: state.stage3.lanIps, vlans: state.stage3.vlans }), true;
+    return ok(res, { lanIps: s3.lanIps, vlans: s3.vlans }), true;
   }
   if (seg[2] === "instances" && seg[4] === "lan-broadcast" && m === "PUT") {
     const name = seg[3], inst = (state.instances || []).find(x => x.name === name);
     if (!inst) return err(res, 404, "服务器不存在"), true;
     const b = await readBody(req);
     const enabled = !!b.enabled;
-    const hold = state.stage3.lanBroadcastHold[name] || "";
+    const hold = s3.lanBroadcastHold[name] || "";
     if (enabled && hold) return err(res, 400, hold), true;
-    state.stage3.lanBroadcast[name] = enabled;
+    s3.lanBroadcast[name] = enabled;
     inst.lanBroadcast = enabled;
     return ok(res, { enabled }), true;
+  }
+  // B3-09: 两步导入整合包（upload / discard / create）
+  if (p === "/api/import/modpack/upload" && m === "POST") {
+    if (!state.local) return err(res, 403, "扫描整合包仅支持在本机操作"), true;
+    const ct = String(req.headers["content-type"] || "").toLowerCase();
+    let fname = "pack.mrpack";
+    if (ct.startsWith("application/json")) {
+      const b = await readBody(req);
+      const rawPath = String((b && b.path) || "").trim();
+      if (!rawPath) return err(res, 400, "请先选择整合包压缩文件"), true;
+      fname = rawPath.split(/[\\/]/).pop() || "pack.mrpack";
+    } else {
+      const raw = await new Promise(r => { const cs = []; req.on("data", c => cs.push(c)); req.on("end", () => r(Buffer.concat(cs).toString("latin1"))); });
+      const mf = raw.match(/filename="([^"]*)"/);
+      if (mf && mf[1]) fname = mf[1];
+    }
+    if (/bad|broken|corrupt/i.test(fname)) return err(res, 400, "无法打开整合包（压缩包损坏或不含有效清单）"), true;
+    const uploadId = "mp_" + (++s3.modpackSeq);
+    const low = fname.toLowerCase();
+    let scan;
+    if (low.includes("server")) {
+      scan = {
+        uploadId, format: "server", name: fname.replace(/\.zip$/i, "") || "现成服务端",
+        version: "", summary: "", core: "paper", kind: "game", mc: "1.21.4", loader: "230",
+        mcFromLog: false, filesTotal: 0, overridesCount: 0, cfCount: 0, hasCfKey: !!state.config.cfApiKey,
+        pendingCount: 0, pendingHosts: [], clientOnly: 0, icon: STAGE3_DEMO_ICON,
+        hasServerProps: true, eula: true, port: 25577, motd: "压缩包自带服务端",
+        files: ["plugins/（14 个文件）", "world/（42 个文件）", "paper-1.21.4-230.jar", "server.properties", "eula.txt"],
+      };
+    } else if (low.includes("cf") || low.includes("curse")) {
+      scan = {
+        uploadId, format: "curseforge", name: "机械动力整合包 CF", version: "2.4.0", summary: "CurseForge 模组整合包",
+        core: "neoforge", kind: "game", mc: "1.21.1", loader: "21.1.80",
+        mcFromLog: false, filesTotal: 46, overridesCount: 12, cfCount: 46, hasCfKey: !!state.config.cfApiKey,
+        pendingCount: 0, pendingHosts: [], clientOnly: 0, icon: STAGE3_DEMO_ICON,
+      };
+    } else {
+      scan = {
+        uploadId, format: "mrpack", name: "极致优化整合包", version: "1.5.2", summary: "Modrinth 轻量优化包",
+        core: "fabric", kind: "game", mc: "1.21.4", loader: "0.16.10",
+        mcFromLog: false, filesTotal: 28, overridesCount: 6, cfCount: 0, hasCfKey: !!state.config.cfApiKey,
+        pendingCount: 1, pendingHosts: ["dl.example.org"], clientOnly: 3, icon: STAGE3_DEMO_ICON,
+      };
+    }
+    if (s3.modpackScanOverride) scan = { ...scan, ...s3.modpackScanOverride, uploadId };
+    s3.modpackStaged[uploadId] = scan;
+    return ok(res, scan), true;
+  }
+  if (p === "/api/import/modpack/discard" && m === "POST") {
+    if (!state.local) return err(res, 403, "清理暂存整合包仅支持在本机操作"), true;
+    const b = await readBody(req);
+    const id = String((b && b.uploadId) || "").trim();
+    const had = !!s3.modpackStaged[id];
+    delete s3.modpackStaged[id];
+    if (id) s3.modpackDiscards.push(id);
+    return ok(res, { discarded: had }), true;
+  }
+  if (p === "/api/import/modpack/create" && m === "POST") {
+    if (!state.local) return err(res, 403, "导入整合包仅支持在本机操作"), true;
+    const b = await readBody(req);
+    const id = String((b && b.uploadId) || "").trim();
+    const scan = s3.modpackStaged[id];
+    if (!scan) return err(res, 404, "整合包暂存已过期或不存在，请重新选择文件"), true;
+    if (state.instances.some(x => x.name === b.name)) return err(res, 400, "已有同名的服务器「" + b.name + "」"), true;
+    const memErr = stage3CheckMemCap(state, "", +b.xmxMb || 0);
+    if (memErr) return err(res, 400, memErr), true;
+    const pb = checkMockFormPort(state, b.port);
+    if (pb) {
+      res.writeHead(409, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: pb.error, portBusy: pb.portBusy }));
+      return true;
+    }
+    delete s3.modpackStaged[id];
+    s3.lastModpackCreate = b;
+    const tid = "task-mp-" + (++s3.taskSeq);
+    const isSrv = scan.format === "server";
+    const steps = isSrv
+      ? ["解压服务端文件", "识别核心和版本", "准备 Java", "登记到 MineDeck"]
+      : ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本", "下载整合包文件", "应用整合包覆盖"];
+    if (b.tunnel) steps.push("配置内网穿透隧道");
+    const warnings = [];
+    if (b.tunnel && s3.tunnelFail) warnings.push(stage3TunnelWarning(s3.tunnelFail));
+    const instName = String(b.name || scan.name || "整合包服");
+    state.instances.push({
+      name: instName, core: scan.core || "fabric", kind: scan.kind || "game", mc: scan.mc || "1.21.4", build: scan.loader || "",
+      javaMajor: 21, xmxMb: +b.xmxMb || 4096, xmsMb: 1024, port: +b.port || 25565, status: "stopped", motd: b.motd || "",
+      dir: "D:\\MineDeck\\servers\\" + instName, createdAt: new Date().toISOString(), consoleEncoding: "auto",
+      onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: [],
+      javaSource: "portable", javaPath: "D:\\MineDeck\\runtimes\\java-21\\bin\\java.exe", adopted: false,
+    });
+    const entry = {
+      id: tid,
+      title: isSrv ? `导入服务端 ${scan.name}` : `导入整合包 ${scan.name}（${scan.core} ${scan.mc}）`,
+      kind: isSrv ? "server-in" : "modpack",
+      steps: steps.map(name => ({ name, status: "done" })),
+      label: "", done: 0, total: 0, ended: true, canCancel: false, canRetry: false,
+      result: instName, warnings, pending: [],
+      log: [isSrv ? "服务端导入完成 ✔" : "整合包导入完成 ✔"],
+    };
+    s3.tasks[tid] = entry;
+    state.taskList.push(entry);
+    return ok(res, { taskId: tid, pack: scan }), true;
+  }
+  // B3-11: 启动器存档扫描（GET / POST / DELETE /api/world/launchers）
+  if (p === "/api/world/launchers") {
+    if (!state.local) return err(res, 403, "扫描或管理本机启动器存档目录仅支持在本机操作"), true;
+    if (m === "GET") return ok(res, s3.launchers), true;
+    if (m === "POST") {
+      const b = await readBody(req);
+      const dir = String((b && b.path) || "").trim();
+      if (!dir) return err(res, 400, "请先选择启动器或 .minecraft 文件夹"), true;
+      if (!s3.launchers.roots.some(r => r.path.toLowerCase() === dir.toLowerCase())) {
+        const label = dir.split(/[\\/]/).filter(Boolean).slice(-2).join("/") || dir;
+        s3.launchers.roots.push({ path: dir, label, custom: true, exists: true, count: 1 });
+        s3.launchers.saves.unshift({
+          name: "PCL 冒险档", folder: "PCLAdventure", path: dir.replace(/[\\/]+$/, "") + "\\saves\\PCLAdventure",
+          source: label, sourceDir: dir, mcVersion: "1.21.4", versionOrder: 2, dataVersion: 4189,
+          gameType: 2, hasGameType: true, difficulty: 3, hasDifficulty: true, hardcore: false, allowCommands: false,
+          lastPlayed: Date.now(), sizeBytes: 64 * 1024 * 1024, icon: "", disabledReason: "", disabledNote: "",
+        });
+      }
+      return ok(res, s3.launchers), true;
+    }
+    if (m === "DELETE") {
+      const b = await readBody(req).catch(() => ({}));
+      const dir = String(u.searchParams.get("path") || (b && b.path) || "").trim();
+      if (!dir) return err(res, 400, "缺少要移除的目录路径"), true;
+      s3.launchers.roots = s3.launchers.roots.filter(r => r.path.toLowerCase() !== dir.toLowerCase());
+      s3.launchers.saves = s3.launchers.saves.filter(sv => String(sv.sourceDir || "").toLowerCase() !== dir.toLowerCase());
+      return ok(res, s3.launchers), true;
+    }
+  }
+  // 阶段 3 托管的自定义任务状态与取消（不干扰既有 task-1 / task-adopt 等旧测试任务）
+  if (seg[2] === "tasks" && seg[3] && s3.tasks[seg[3]]) {
+    const tk = s3.tasks[seg[3]];
+    if (!seg[4] && m === "GET") {
+      if (typeof tk._polls === "number") tk._polls++;
+      return ok(res, { ...tk, _polls: undefined }), true;
+    }
+    if (seg[4] === "cancel" && m === "POST") {
+      if (tk.ended || !tk.canCancel) return err(res, 400, "当前任务不可取消"), true;
+      tk.ended = true;
+      tk.cancelled = true;
+      tk.cancelling = false;
+      tk.canCancel = false;
+      tk.error = tk.kind === "modpack" ? "已取消，未导入整合包" : tk.kind === "adopt" ? "已取消，未接管服务器" : "已取消，没有创建服务器";
+      tk.steps = (tk.steps || []).map(st => st.status === "running" ? { ...st, status: "cancelled" } : st);
+      tk.log = [...(tk.log || []), tk.error];
+      return ok(res, "ok"), true;
+    }
+  }
+  // 阶段 3 托管的实例待决文件（GET / POST /api/instances/{name}/import-pending）
+  if (seg[2] === "instances" && seg[4] === "import-pending" && s3.instPending[decodeURIComponent(seg[3])]) {
+    const instName = decodeURIComponent(seg[3]);
+    const view = s3.instPending[instName];
+    if (m === "GET") return ok(res, { inst: instName, ...view }), true;
+    if (m === "POST") {
+      const b = await readBody(req);
+      const acts = Array.isArray(b.items) ? b.items : [];
+      const resolved = [];
+      const nextPending = [];
+      const nextSkipped = [...(view.skipped || [])];
+      for (const it of view.pending || []) {
+        const act = acts.find(x => x.id === it.id);
+        if (!act) { nextPending.push(it); continue; }
+        if (act.act === "skip") {
+          nextSkipped.push({ ...it, options: (it.options || []).filter(o => o !== "skip") });
+          resolved.push({ id: it.id, path: it.path, act: "skip", ok: true, note: "已跳过" });
+        } else if (act.act === "trust") {
+          if (!act.ack) {
+            nextPending.push(it);
+            resolved.push({ id: it.id, path: it.path, act: "trust", ok: false, note: "请先勾选风险确认" });
+          } else {
+            resolved.push({ id: it.id, path: it.path, act: "trust", ok: true, note: "已信任站点并下载完成" });
+          }
+        } else if (act.act === "local") {
+          if (!String(act.path || "").trim()) {
+            nextPending.push(it);
+            resolved.push({ id: it.id, path: it.path, act: "local", ok: false, note: "请填写本地路径" });
+          } else {
+            resolved.push({ id: it.id, path: it.path, act: "local", ok: true, note: "已从本地补齐" });
+          }
+        }
+      }
+      view.pending = nextPending;
+      view.skipped = nextSkipped;
+      return ok(res, { resolved, pending: nextPending, skipped: nextSkipped }), true;
+    }
+  }
+  // B3-13: 交接包上传在设了 stage3.transferOverride 时走自定义摘要
+  if (p === "/api/transfer/upload" && m === "POST" && s3.transferOverride) {
+    const raw = await new Promise(r => { const cs = []; req.on("data", c => cs.push(c)); req.on("end", () => r(Buffer.concat(cs).toString("latin1"))); });
+    const mfname = raw.match(/filename="([^"]*)"/);
+    const fname = mfname ? mfname[1] : "pack.mdpack";
+    state.lastTransferUpload = { file: fname };
+    return ok(res, { ...TRANSFER_SUMMARY, ...s3.transferOverride, file: "C:\\MineDeck\\cache\\transfer\\import\\1731164400000-" + fname }), true;
+  }
+  // B3-14 / A3: 接管扫描（带 root、MCSManager InstanceData、或 adoptOverride 时）
+  if (p === "/api/adopt/scan" && m === "POST") {
+    const b = await readBody(req);
+    const dir = String((b && b.dir) || "").trim();
+    if (!dir) return err(res, 400, "请先选择服务器所在的文件夹"), true;
+    if (/^[A-Za-z]:\\?$/.test(dir)) return err(res, 400, "不能选整个磁盘，请选服务器所在的那个文件夹"), true;
+    if (/empty|空/.test(dir)) return err(res, 400, "这个文件夹里没找到服务端。它下面的「生存服」「模组服」像是服务器，请选到具体那一个文件夹"), true;
+    const base = { ...(state.adoptScan || ADOPT_SCAN), dir: dir.replace(/\\+$/, "") };
+    if (/InstanceData[\\/]([^\\/]+)$/i.test(dir)) {
+      base.name = "社团二周目";
+      base.mcsmNickname = "社团二周目";
+    }
+    if (b.root) {
+      const drv = /^[A-Za-z]:/.exec(String(b.root).trim());
+      if (drv) base.diskDrive = drv[0].toUpperCase();
+      if (/low|small|full/i.test(String(b.root))) {
+        base.diskFreeBytes = 200 * 1024 * 1024;
+        base.canCopy = false;
+      } else {
+        base.diskFreeBytes = 128 * 1024 * 1024 * 1024;
+        base.canCopy = true;
+      }
+    }
+    if (s3.adoptOverride) Object.assign(base, s3.adoptOverride);
+    return ok(res, base), true;
+  }
+  // B3-15: 接管复制模式（place === "copy" 时返回 4 步任务并记 adopted: false）
+  if (p === "/api/adopt" && m === "POST") {
+    const b = await readBody(req);
+    if (b && b.place === "copy") {
+      if (state.instances.some(x => x.name === b.name)) return err(res, 400, "已有同名的服务器「" + b.name + "」"), true;
+      const memErr = stage3CheckMemCap(state, "", +b.xmxMb || 0);
+      if (memErr) return err(res, 400, memErr), true;
+      state.lastAdopt = b;
+      const tid = "task-adopt-copy-" + (++s3.taskSeq);
+      const entry = {
+        id: tid, title: `接管服务器 ${b.name}（${b.core} ${b.mc}）`, kind: "adopt",
+        steps: ["复制服务器文件", "检查服务器文件夹", "准备 Java 运行时", "登记到 MineDeck"].map(name => ({ name, status: "done" })),
+        label: "", done: 0, total: 0, ended: true, canCancel: false, canRetry: false, result: b.name, warnings: [],
+        log: ["服务器文件复制完成（原文件夹未作任何修改）", "接管完成 ✔ 已将服务器复制到 MineDeck 目录管理，原来的文件夹原封不动（两边是互不相干的两台服务器）"],
+      };
+      s3.tasks[tid] = entry;
+      state.taskList.push(entry);
+      state.instances.push({
+        name: b.name, core: b.core || "paper", kind: b.core === "velocity" ? "proxy" : "game", mc: b.mc || "1.21.4", build: b.build || "",
+        javaMajor: b.javaMajor || 21, xmxMb: +b.xmxMb || 4096, xmsMb: 1024, port: +b.port || 25565, status: "stopped", motd: "",
+        dir: "D:\\MineDeck\\servers\\" + b.name, createdAt: new Date().toISOString(), consoleEncoding: "auto",
+        onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: [],
+        javaSource: "portable", javaPath: "D:\\MineDeck\\runtimes\\java-21\\bin\\java.exe", adopted: false,
+      });
+      return ok(res, { taskId: tid }), true;
+    }
+    // place 为空或 inplace 时交给原处理器，但先把 body 重新给不了（已读），所以这里顺手完成 inplace 返回，保持 100% 一致
+    if (state.instances.some(x => x.name === b.name)) return err(res, 400, "已有同名的服务器「" + b.name + "」"), true;
+    state.lastAdopt = b;
+    return ok(res, { taskId: "task-adopt" }), true;
+  }
+  // C10: 建服带 tunnel 且设置了 tunnelFail 测试开关时，产生带 tunnel-create 告警的任务
+  if (p === "/api/instances" && m === "POST" && s3.tunnelFail) {
+    const b = await readBody(req);
+    state.lastCreate = b;
+    if (b.worldPlan) { const why = worldCreateCheck(state, b); if (why) return err(res, 400, why), true; }
+    const memErr = stage3CheckMemCap(state, "", +b.xmxMb || 0);
+    if (memErr) return err(res, 400, memErr), true;
+    const tid = "task-tun-" + (++s3.taskSeq);
+    const steps = ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本", "配置内网穿透隧道"];
+    const warnings = b.tunnel ? [stage3TunnelWarning(s3.tunnelFail)] : [];
+    const instName = String(b.name || "新服务器");
+    state.instances.push({
+      name: instName, core: b.core || "paper", kind: b.core === "velocity" ? "proxy" : "game", mc: b.mc || "1.21.4", build: b.build || "",
+      javaMajor: 21, xmxMb: +b.xmxMb || 4096, xmsMb: 1024, port: +b.port || 25565, status: "stopped", motd: b.motd || "",
+      dir: "D:\\MineDeck\\servers\\" + instName, createdAt: new Date().toISOString(), consoleEncoding: "auto",
+      onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: [],
+      javaSource: "portable", javaPath: "D:\\MineDeck\\runtimes\\java-21\\bin\\java.exe", adopted: false,
+    });
+    const entry = {
+      id: tid, title: `创建服务器 ${instName}（${b.core || "paper"} ${b.mc || "1.21.4"}）`, kind: "",
+      steps: steps.map(name => ({ name, status: "done" })), label: "", done: 0, total: 0,
+      ended: true, canCancel: false, canRetry: false, result: instName, warnings, pending: [],
+      log: ["服务器创建完成 ✔", ...(warnings.length ? ["⚠ " + warnings[0].title] : [])],
+    };
+    s3.tasks[tid] = entry;
+    state.taskList.push(entry);
+    return ok(res, { taskId: tid }), true;
   }
   return false;
 }

@@ -8,6 +8,7 @@ func init() {
 		ops.HumanOnly: {
 			"app.memcap", "app.net.interfaces", "instance.lanbroadcast.set",
 			"instance.import.scan", "instance.import.discard", "instance.import.create",
+			"world.launchers.list", "world.launchers.add", "world.launchers.remove",
 		},
 	})
 }
