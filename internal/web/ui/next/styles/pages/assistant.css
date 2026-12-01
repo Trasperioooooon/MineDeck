@@ -607,6 +607,44 @@
 }
 .as-rs input::placeholder { color: var(--faint); }
 .as-acts { display: flex; justify-content: flex-end; gap: var(--sp-8); flex-wrap: wrap; }
+.as-acts.as-rf { gap: var(--sp-6); }
+.as-acts.as-rf .k-btn { padding: 0 var(--sp-12); }
+
+/* B6-04 读取本机文件确认卡片与收起后的工具行 */
+.as-rdp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: calc(var(--sp-8) - 1px) var(--sp-10);
+  border-radius: var(--r-chip);
+  background: var(--field);
+}
+.as-rdf {
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  line-height: var(--lh-text);
+  color: var(--text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.as-rdm {
+  font-family: var(--mono);
+  font-size: var(--fs-mini);
+  line-height: var(--lh-tight);
+  color: var(--faint);
+}
+.as-why {
+  margin-right: var(--sp-8);
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.as-rdn {
+  padding: 0 var(--sp-10) var(--sp-8) var(--sp-32);
+  margin-top: calc(0px - var(--sp-4));
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.as-tr:is(.rejected, .blocked, .canceled, .secret) .as-trh > .ico:first-child { color: var(--muted); }
 .as-out {
   display: flex;
   align-items: flex-start;

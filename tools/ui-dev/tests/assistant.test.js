@@ -325,4 +325,88 @@ module.exports = {
     await t.until(() => page.locator('.as-u .as-chp:has-text("已附排错资料")').isVisible(), "用户消息应附带排错资料标记");
     await t.until(() => page.locator('.as-cd.is-pending:has-text("启用 / 禁用模组")').isVisible(), "AI 应分析排错资料并给出禁用小地图提案");
   },
+
+  "B6-04 读取本机文件：ask 档拒绝/允许本次/总是允许确认、secret 始终拦截、never 与局域网拦截": async t => {
+    await t.state({ ai: AI_ON, stage5: { readFiles: "ask" } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator(".as-ta").isVisible(), "输入框应就绪");
+    const waitIdle = () => t.until(() => page.locator(".as-snd:not(.is-stop)").isVisible(), "应结束当前回复");
+
+    // 1. ask 档：触发读取本机文件确认卡片，点击「拒绝」
+    await page.fill(".as-ta", "我本机连不上自己的服务器");
+    await page.keyboard.press("Enter");
+    await t.until(() => page.locator(".as-cd.as-rd.is-pending").isVisible(), "ask 档应展示读取本机文件确认卡片");
+    const cardTxt = await page.locator(".as-cd.as-rd.is-pending").textContent();
+    t.ok(cardTxt.includes("只读") && cardTxt.includes("latest.log") && cardTxt.includes("原因"), "读取卡片应包含只读标签、路径与原因");
+    await page.click('.as-cd.as-rd.is-pending button[data-act="rdno"]');
+    await t.until(() => page.locator('.as-tr.rejected:has-text("已拒绝读取")').isVisible(), "拒绝后应折叠为已拒绝读取行");
+    await t.until(() => page.locator('.as-md:has-text("未读取客户端日志")').isVisible(), "拒绝后 AI 应继续回复");
+    await waitIdle();
+
+    // 2. ask 档：再次请求并点击「允许本次」，展开并查看返回给 AI 的脱敏内容
+    await page.fill(".as-ta", "还是帮我读取本机客户端日志吧");
+    await page.keyboard.press("Enter");
+    await t.until(() => page.locator(".as-cd.as-rd.is-pending").isVisible(), "应再次出现读取本机文件确认卡片");
+    await page.click('.as-cd.as-rd.is-pending button[data-act="rdok"]');
+    await t.until(() => page.locator('.as-tr.done:has-text("已允许读取 latest.log")').isVisible(), "允许本次后应折叠为已允许读取行");
+    t.ok((await page.locator('.as-tr.done:has-text("已允许读取 latest.log")').first().textContent()).includes("仅本次"), "允许本次右侧应显示「仅本次」");
+    await waitIdle();
+    await page.locator('.as-tr.done:has-text("已允许读取 latest.log") .as-trh').first().click();
+    await t.until(() => page.locator('.as-tr.done.is-open button:has-text("查看返回给 AI 的内容")').isVisible(), "展开工具行应可见查看返回内容按钮");
+    await page.locator('.as-tr.done.is-open button:has-text("查看返回给 AI 的内容")').first().click();
+    await t.until(() => page.locator("#dialogs .as-pre").isVisible(), "应打开工具返回内容弹窗");
+    const toolSent = await page.locator("#dialogs .as-pre").textContent();
+    t.ok(toolSent.includes("<局域网IP>") && toolSent.includes("25575"), "返回给 AI 的内容应含脱敏占位符和日志内容");
+    await page.click('#dialogs button:has-text("关闭")');
+    await t.until(() => page.locator("#dialogs .as-pre").isHidden(), "弹窗应关闭");
+
+    // 3. ask 档：点击「总是允许读取」-> 先弹危险确认框（取消保留卡片，确认后持久化 readFiles=always）
+    await page.fill(".as-ta", "再读取本机日志核对一下");
+    await page.keyboard.press("Enter");
+    await t.until(() => page.locator(".as-cd.as-rd.is-pending").isVisible(), "应出现待确认读取卡片");
+    await page.click('.as-cd.as-rd.is-pending button[data-act="rdall"]');
+    await t.until(() => page.locator('#dialogs .k-dlg:has-text("总是允许 AI 读取本机文件")').isVisible(), "应弹出总是允许危险确认框");
+    t.ok((await page.locator("#dialogs .k-dlg").textContent()).includes("存放密钥与密码的文件除外"), "确认框文案应注明存放密钥与密码的文件除外");
+    await page.click('#dialogs button:has-text("取消")');
+    await t.until(() => page.locator("#dialogs .k-dlg").isHidden(), "取消后确认框关闭");
+    t.ok(await page.locator(".as-cd.as-rd.is-pending").isVisible(), "取消确认后读取卡片应保持可点");
+
+    await page.click('.as-cd.as-rd.is-pending button[data-act="rdall"]');
+    await t.until(() => page.locator('#dialogs .k-dlg:has-text("总是允许 AI 读取本机文件")').isVisible(), "再次打开危险确认框");
+    await page.click('#dialogs button:has-text("总是允许读取")');
+    await t.until(() => page.locator('.as-tr.done:has-text("已设为总是允许")').isVisible(), "确认后卡片应折叠为已设为总是允许");
+    await waitIdle();
+    const aiSet = await page.evaluate(() => fetch("/api/ai/settings").then(r => r.json()));
+    t.eq(aiSet.data.readFiles, "always", "确认总是允许后 /api/ai/settings 应返回 readFiles=always");
+
+    // 4. always 档下请求 .ssh/config -> 不出确认卡片，直接始终拦截为 secret
+    await page.fill(".as-ta", "顺便看看我电脑里的 SSH 配置地址对不对");
+    await page.keyboard.press("Enter");
+    await t.until(() => page.locator('.as-tr.secret:has-text("未读取 .ssh\\\\config")').isVisible(), "敏感文件即使在 always 档也应直接拦截为 secret");
+    t.ok((await page.locator(".as-tr.secret").first().textContent()).includes("始终不读取"), "secret 行应显示「始终不读取」");
+    t.eq(await page.locator(".as-cd.as-rd.is-pending").count(), 0, "敏感文件不应弹出确认卡片");
+    await waitIdle();
+
+    // 5. never 档：直接拦截为 blocked，带「可在「设置 → AI」更改」链接指向 #/settings/ai
+    await t.state({ stage5: { readFiles: "never" } });
+    await page.fill(".as-ta", "再读取本机客户端日志看看");
+    await page.keyboard.press("Enter");
+    await t.until(() => page.locator('.as-tr.blocked:has-text("设置为不允许")').isVisible(), "never 档应显示设置为不允许");
+    await waitIdle();
+    const setLink = page.locator('.as-tr.blocked a:has-text("可在「设置 → AI」更改")');
+    t.ok(await setLink.isVisible(), "never 档下方应显示前往设置的链接");
+    t.eq(await setLink.getAttribute("href"), "#/settings/ai", "设置链接应指向 #/settings/ai");
+  },
+
+  "B6-04 局域网会话不提供 file.read，不出读取文件卡片": async t => {
+    await t.state({ local: false, ai: { ...AI_ON, local: false } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator(".as-ta").isVisible(), "局域网开着助手开关时应可对话");
+    await page.fill(".as-ta", "我连不上自己的服务器，帮我读取本机日志");
+    await page.keyboard.press("Enter");
+    await t.until(() => page.locator('.as-md:has-text("无法读取主机上的文件")').isVisible(), "局域网会话应提示无法读取主机文件");
+    t.eq(await page.locator(".as-cd.as-rd").count(), 0, "局域网会话绝不应出现读取本机文件卡片");
+  },
 };
