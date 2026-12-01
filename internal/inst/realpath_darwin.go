@@ -106,42 +106,34 @@ func fdPath(fd uintptr) (string, bool) {
 	return filepath.Clean(string(buf[:n])), true
 }
 
-// OpenFileInside 打开 p 来读，并按打开以后的文件核对它实际落在 dir 里面（见 realpath_windows.go）。
+// OpenReal 打开 p 来读，同时按打开以后的文件问系统它实际在哪（见 realpath_windows.go）。
 // 带 O_NONBLOCK 打开再查 S_IFREG：遇到命名管道（FIFO）时直接打开会一直卡住等写入端，先非阻塞打开并用 Fstat
-// 确认是普通文件、核对落点后，再清掉 O_NONBLOCK 恢复常规读取行为。
-func OpenFileInside(p, dir string) (*os.File, error) {
-	root, err := RealPathStrict(dir)
-	if err != nil {
-		return nil, err
-	}
+// 确认是普通文件、问到落点后，再清掉 O_NONBLOCK 恢复常规读取行为。
+func OpenReal(p string) (*os.File, string, error) {
 	var fd int
-	err = ignoringEINTR(func() (err error) {
+	err := ignoringEINTR(func() (err error) {
 		fd, err = unix.Open(p, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 		return err
 	})
 	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: p, Err: err}
+		return nil, "", &os.PathError{Op: "open", Path: p, Err: err}
 	}
 	var st unix.Stat_t
 	if err := ignoringEINTR(func() error { return unix.Fstat(fd, &st) }); err != nil {
 		_ = unix.Close(fd)
-		return nil, &os.PathError{Op: "stat", Path: p, Err: err}
+		return nil, "", &os.PathError{Op: "stat", Path: p, Err: err}
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG {
 		_ = unix.Close(fd)
-		return nil, fmt.Errorf("不是普通文件: %s", filepath.Base(p))
+		return nil, "", fmt.Errorf("不是普通文件: %s", filepath.Base(p))
 	}
 	real, ok := fdPath(uintptr(fd))
 	if !ok {
 		_ = unix.Close(fd)
-		return nil, ErrRealPath
-	}
-	if !InsideReal(root, real) {
-		_ = unix.Close(fd)
-		return nil, ErrOutside
+		return nil, "", ErrRealPath
 	}
 	_ = unix.SetNonblock(fd, false)
-	return os.NewFile(uintptr(fd), p), nil
+	return os.NewFile(uintptr(fd), p), real, nil
 }
 
 // InsideReal real 是不是 root 本身或者在它里面。两个都必须是 RealPathStrict 或者按打开的文件问出来的路径，逐字比较。

@@ -172,7 +172,7 @@ func TestCreatingRoots(t *testing.T) {
 	}
 	ForgetCreatingRoots(b)
 	restart()
-	if raw, err := os.ReadFile(configPath()); err != nil || strings.Contains(string(raw), "creatingRoots") {
+	if raw, err := os.ReadFile(ConfigFile()); err != nil || strings.Contains(string(raw), "creatingRoots") {
 		t.Fatalf("清空以后 config.json 里不该再有 creatingRoots：%s %v", raw, err)
 	}
 }
@@ -230,7 +230,7 @@ func TestUpdateChannelNotBackfilled(t *testing.T) {
 	if c := GetConfig(); c.UpdateChannel != "" {
 		t.Fatalf("没选过渠道，配置里却有 %q", c.UpdateChannel)
 	}
-	if b, err := os.ReadFile(configPath()); err != nil || strings.Contains(string(b), "updateChannel") {
+	if b, err := os.ReadFile(ConfigFile()); err != nil || strings.Contains(string(b), "updateChannel") {
 		t.Fatalf("config.json 里不该有 updateChannel：%s %v", b, err)
 	}
 	if _, err := UpdateConfig(func(c *Config) error { c.UpdateChannel = UpdateStable; return nil }); err != nil {

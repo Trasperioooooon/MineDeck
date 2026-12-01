@@ -12,7 +12,7 @@ import (
 func writeConfig(t *testing.T, c map[string]any) {
 	t.Helper()
 	b, _ := json.Marshal(c)
-	if err := os.WriteFile(configPath(), b, 0o644); err != nil {
+	if err := os.WriteFile(ConfigFile(), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
 }

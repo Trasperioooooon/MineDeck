@@ -43,7 +43,7 @@ func TestScheduledBackupKeepPersisted(t *testing.T) {
 		t.Fatal(err)
 	}
 	restart()
-	if b, err := os.ReadFile(configPath()); err != nil || strings.Contains(string(b), "scheduledBackupKeep") {
+	if b, err := os.ReadFile(ConfigFile()); err != nil || strings.Contains(string(b), "scheduledBackupKeep") {
 		t.Fatalf("没设过定时备份的份数，config.json 里不该有这一项：%s %v", b, err)
 	}
 	if got := ScheduledBackupKeep(); got != DefaultScheduledBackupKeep {
@@ -56,7 +56,7 @@ func TestScheduledBackupKeepPersisted(t *testing.T) {
 	if c := GetConfig(); c.ScheduledBackupKeep != 48 || ScheduledBackupKeep() != 48 || BackupKeep() != 5 {
 		t.Fatalf("重启以后两项都该还在：%+v", c)
 	}
-	if b, _ := os.ReadFile(configPath()); !strings.Contains(string(b), `"scheduledBackupKeep": 48`) {
+	if b, _ := os.ReadFile(ConfigFile()); !strings.Contains(string(b), `"scheduledBackupKeep": 48`) {
 		t.Fatalf("config.json 里应有 scheduledBackupKeep：%s", b)
 	}
 }

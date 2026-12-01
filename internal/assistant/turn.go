@@ -121,6 +121,12 @@ func (s *Service) SendWithFiles(who ops.Caller, id, text string, attach bool, up
 	if utf8.RuneCountInString(text) > 20000 {
 		return ops.Errorf(400, "消息太长了（最多 2 万字）")
 	}
+	// 解码、缩放图片费时费内存：先做 start 里那几样便宜的检查，发不出去的时候不白做（start 里照样再查一遍）
+	if len(uploads) > 0 {
+		if err := s.canStart(sess); err != nil {
+			return err
+		}
+	}
 	prep, err := s.prepareFiles(uploads)
 	if err != nil {
 		return err
@@ -181,23 +187,45 @@ func (s *Service) Stop(who ops.Caller, id string) error {
 	return nil
 }
 
-// start 检查能不能开始，然后在后台跑这一轮。prepare 在回复之前执行（追加用户的话），返回 false 表示不用再请求 AI。
-func (s *Service) start(who ops.Caller, sess *Session, prepare func(ctx context.Context) bool) error {
-	if err := s.ai.Begin(ai.FeatAssistant); err != nil {
-		var qe *ai.QuotaError
-		if errors.As(err, &qe) {
-			return ops.Wrap(429, err)
-		}
-		return ops.Wrap(400, err)
+// beginErr AI 用不了（没配好、停用了、今天的额度用完了）时回给界面的错误：额度用完是 429，其余 400。
+func beginErr(err error) error {
+	var qe *ai.QuotaError
+	if errors.As(err, &qe) {
+		return ops.Wrap(429, err)
 	}
-	sess.mu.Lock()
+	return ops.Wrap(400, err)
+}
+
+// blockedLocked 这个会话眼下能不能开始新的一轮：正在回复，或者 AI 设置改过、不能接着用（调用方持有 sess.mu）。
+func (s *Service) blockedLocked(sess *Session) error {
 	if sess.busy {
-		sess.mu.Unlock()
 		return ErrBusy
 	}
 	if st := s.stale(sess); st != "" {
-		sess.mu.Unlock()
 		return ops.Errorf(409, "%s", st)
+	}
+	return nil
+}
+
+// canStart start 开头那几样检查，只查不占：带附件的消息在解码图片之前先调它。
+func (s *Service) canStart(sess *Session) error {
+	if err := s.ai.Begin(ai.FeatAssistant); err != nil {
+		return beginErr(err)
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return s.blockedLocked(sess)
+}
+
+// start 检查能不能开始，然后在后台跑这一轮。prepare 在回复之前执行（追加用户的话），返回 false 表示不用再请求 AI。
+func (s *Service) start(who ops.Caller, sess *Session, prepare func(ctx context.Context) bool) error {
+	if err := s.ai.Begin(ai.FeatAssistant); err != nil {
+		return beginErr(err)
+	}
+	sess.mu.Lock()
+	if err := s.blockedLocked(sess); err != nil {
+		sess.mu.Unlock()
+		return err
 	}
 	if prepare == nil && sess.Wait == nil && !sess.conv.NeedsReply() {
 		sess.mu.Unlock()
