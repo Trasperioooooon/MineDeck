@@ -26,7 +26,18 @@ const schedKeepOf = c => Math.min(1000, c.scheduledBackupKeep > 0 ? c.scheduledB
 const publicCfg = state => {
   const base = state.local ? { ...state.config } : { ...state.config, webhookUrl: maskWebhook(state.config.webhookUrl) };
   const s5 = state.stage5 || {};
-  return { ...base, frpsAddr: base.frpsAddr || "", frpsPort: base.frpsPort || 0, frpsTokenSet: !!s5.frpsToken && !s5.frpsTokenBroken, ...(s5.frpsTokenBroken ? { frpsTokenBroken: true } : {}) };
+  return {
+    ...base,
+    modSource: base.modSource || "auto",
+    updateSource: base.updateSource || "auto",
+    tosVersion: base.tosVersion ?? 2,
+    trustedHosts: Array.isArray(s5.trustedHosts) ? s5.trustedHosts : [],
+    frpsAddr: base.frpsAddr || "",
+    frpsPort: base.frpsPort || 0,
+    frpsTokenSet: !!s5.frpsToken && !s5.frpsTokenBroken,
+    ...(s5.frpsTokenBroken ? { frpsTokenBroken: true } : {}),
+    aiDisabled: !!(state.ai && state.ai.disabled),
+  };
 };
 
 // ---- 更新渠道（同 internal/update 和 app.UpdateChannelFor）----
@@ -508,7 +519,7 @@ function aiView(a) {
   return {
     presets: AI_PRESETS, provider: { preset: a.preset, protocol: a.protocol, baseUrl: a.baseUrl, model: a.model, maxOutput: a.maxOutput, effort: a.effort, eager: official, fallback: official,
       ...(a.preset === "custom" ? { ...(a.auth ? { auth: a.auth } : {}), echo: a.echo || "auto" } : {}), rev: aiRev(a) },
-    keySet: !!a.key && !a.keyBroken, keyBroken: !!a.key && a.keyBroken, enabled: !missing, missing, quota: a.quota, today: a.today, month: a.month,
+    keySet: !!a.key && !a.keyBroken, keyBroken: !!a.key && a.keyBroken, enabled: !missing, disabled: !!a.disabled, missing, quota: a.quota, today: a.today, month: a.month,
     priceNeeded, prices: { source: "LiteLLM 公开价格", updated: priceNeeded ? a.priceUpdated : a.priceUpdated, count: a.priceUpdated ? 3203 : 0 },
     modelPrice, customPrices: a.prices, local: a.local,
   };
@@ -522,12 +533,12 @@ function aiRev(a) {
 // 带了 rev 而且和现在的不一样（别的窗口这期间存过）：整次不改，回 409（返回 { code, msg }）
 function aiSetProvider(a, b) {
   if (typeof b.rev === "string" && b.rev !== aiRev(a)) return { code: 409, msg: "AI 设置刚在别的窗口改过，这一页显示的还是旧的。重新读取以后再改" };
-  if ("preset" in b && b.preset === "") { Object.assign(a, { preset: "", protocol: "", baseUrl: "", model: "", maxOutput: 0, effort: "", key: "", keyBroken: false, auth: "", echo: "" }); return null; }
+  if ("preset" in b && b.preset === "") { Object.assign(a, { preset: "", protocol: "", baseUrl: "", model: "", maxOutput: 0, effort: "", key: "", keyBroken: false, auth: "", echo: "", disabled: true }); return null; }
   const id = "preset" in b ? b.preset : a.preset;
   const p = AI_PRESETS.find(x => x.id === id);
   if (!p) return id ? `未知的服务商："${id}"` : "先选择服务商";
   const changed = id !== a.preset;
-  const n = { ...a, preset: id };
+  const n = { ...a, preset: id, disabled: false };
   if ("baseUrl" in b) n.baseUrl = String(b.baseUrl).trim(); else if (changed) n.baseUrl = p.baseUrl;
   if (!n.baseUrl && p.id !== "custom") n.baseUrl = p.baseUrl;
   if (!/^https?:\/\/[^/?#\s]+/.test(n.baseUrl) || /[?#]/.test(n.baseUrl)) return "接口地址要以 http:// 或 https:// 开头";
@@ -733,7 +744,10 @@ async function musicHandler(state, req, res, p, m, seg) {
     const tb = ms.tunnelBody;
     // 先后同 tunnel.Manager.Add：validate（名字；OpenFrp、樱花要有凭据和编号）、编号只收数字，都先于读写 tunnels.json
     if (!String(tb.name || "").trim()) return err(res, 400, "请填写隧道名称");
+    if ([...String(tb.name).trim()].length > 30) return err(res, 400, "隧道名称最多 30 个字");
     const n = { ...tb, name: String(tb.name).trim() };
+    const dup = state.tunnels.find(x => String(x.name || "").trim().toLowerCase() === n.name.toLowerCase());
+    if (dup) return err(res, 400, `已有同名隧道「${dup.name}」`);
     const bad = tunnelRules(n);
     if (bad) return err(res, 400, bad);
     if ((tb.provider === "openfrp" || tb.provider === "natfrp") && (!String(tb.credential || "").trim() || !String(tb.proxyId ?? "").trim())) return err(res, 400, NEED_CREDENTIAL);
@@ -3469,8 +3483,8 @@ function handler(state, ui, portOf) {
       if (await stage4Handler(state, req, res, p, m, seg, u)) return;
       if (await stage5Handler(state, req, res, p, m, seg, u)) return;
       if (await stage6Handler(state, req, res, p, m, seg, u)) return;
-      if (p === "/api/app") return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), base: "D:\\MineDeck", ramMb: state.stage3.ramMb, availRamMb: state.stage3.availMb, port: portOf(), serversRoot: state.config.serversDir || "D:\\MineDeck\\servers", backupsRoot: state.config.backupsDir || "D:\\MineDeck\\backups", config: stage3PublicCfg(state, publicCfg(state)), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, frpsTokenSet: !!(state.stage5 && state.stage5.frpsToken) && !(state.stage5 && state.stage5.frpsTokenBroken), frpsTokenBroken: !!(state.stage5 && state.stage5.frpsTokenBroken), autoStart: state.autoStart, ips: ["172.22.48.1", "192.168.1.23", "10.0.0.5"], lanIps: state.stage3.lanIps, vlans: state.stage3.vlans });
-      if (p === "/api/bg") return ok(res, { images: [] });
+      if (p === "/api/app") return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), base: "D:\\MineDeck", ramMb: state.stage3.ramMb, availRamMb: state.stage3.availMb, port: portOf(), serversRoot: state.config.serversDir || "D:\\MineDeck\\servers", backupsRoot: state.config.backupsDir || "D:\\MineDeck\\backups", config: stage3PublicCfg(state, publicCfg(state)), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, hadConfigOnStart: state.stage5 ? state.stage5.hadConfigOnStart : true, tosVersion: state.config.tosVersion ?? 2, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, frpsTokenSet: !!(state.stage5 && state.stage5.frpsToken) && !(state.stage5 && state.stage5.frpsTokenBroken), frpsTokenBroken: !!(state.stage5 && state.stage5.frpsTokenBroken), autoStart: state.autoStart, ips: (state.stage5 && Array.isArray(state.stage5.ips)) ? state.stage5.ips : ["172.22.48.1", "192.168.1.23", "10.0.0.5"], lanIps: state.stage3.lanIps, vlans: state.stage3.vlans });
+      if (p === "/api/bg") return ok(res, { images: (state.stage5 && state.stage5.bgImages) || [] });
       if (p === "/api/ops/log") {
         const q = u.searchParams, lim = Math.min(+q.get("limit") || 100, 1000);
         return ok(res, OPLOG.filter(r => (!q.get("inst") || r.inst === q.get("inst")) && (!q.get("src") || r.src === q.get("src")) && (!q.get("op") || r.op.startsWith(q.get("op")))).slice(0, lim));
@@ -3512,7 +3526,13 @@ function handler(state, ui, portOf) {
         }
         // 同 app.config.set 的参数说明：更新渠道收空串（跟随当前版本）、stable、latest，别的整次拒绝（局域网也能改，同 updateRepo）
         if ("updateChannel" in b && !["", "stable", "latest"].includes(b.updateChannel)) return err(res, 400, "参数 updateChannel 只能是 \"\"、stable、latest 之一");
-        if ("updateChannel" in b || "updateRepo" in b) state.startupUpdate = null;
+        if ("modSource" in b && !["", "auto", "mirror", "official"].includes(b.modSource)) return err(res, 400, "参数 modSource 只能是 \"\"、auto、mirror、official 之一");
+        if ("updateSource" in b && !["", "auto", "site", "github"].includes(b.updateSource)) return err(res, 400, "参数 updateSource 只能是 \"\"、auto、site、github 之一");
+        if ("updateChannel" in b || "updateRepo" in b || "updateSource" in b) {
+          state.startupUpdate = null;
+          if (state.stage5) state.stage5.updateStatus = { phase: "idle" };
+        }
+        if (b.tosAccepted === true && !(b.tosVersion > 0)) b.tosVersion = 2;
         // 同 web.go：chromeColor 只收 #rrggbb（存为小写），格式不对整次拒绝；空串清除
         if ("chromeColor" in b) {
           if (b.chromeColor !== "" && !/^#[0-9a-f]{6}$/i.test(b.chromeColor)) return err(res, 400, "chromeColor 须为 #rrggbb 形式的颜色");
@@ -3559,12 +3579,22 @@ function handler(state, ui, portOf) {
       if (p === "/api/builds") return ok(res, [232, 231, 230, 229, 228, 225, 220].map((n, i) => ({ id: String(n), label: `2026-10-${String(20 - i * 2).padStart(2, "0")}`, recommended: i === 0 })));
       if (p === "/api/javas") {
         const checks = (state.stage5 && state.stage5.javaChecks) || {};
-        const addChk = j => { const c = checks[String(j.path || "").toLowerCase()]; return c ? { ...j, check: c } : j; };
+        const instsList = state.empty ? [] : (state.instances || []);
+        const addMeta = (j, isPortable) => {
+          const c = checks[String(j.path || "").toLowerCase()];
+          const usedBy = instsList
+            .filter(i => isPortable
+              ? (i.javaSource === "portable" && i.javaMajor === j.major)
+              : (i.javaSource !== "portable" && (String(i.javaPath || "").toLowerCase() === String(j.path || "").toLowerCase() || (!i.javaPath && i.javaMajor === j.major))))
+            .map(i => ({ name: i.name, running: ["starting", "running", "stopping"].includes(i.status) }))
+            .sort((a, b) => a.name.localeCompare(b.name));
+          return { ...j, ...(c ? { check: c } : {}), ...(usedBy.length ? { usedBy } : {}) };
+        };
         const scanned = (state.stage5 && state.stage5.scannedJavas) || [
           { major: 21, version: "21.0.4", path: "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.4.7-hotspot\\bin\\java.exe" },
           { major: 8, version: "1.8.0_421", path: "C:\\Program Files\\Java\\jre1.8.0_421\\bin\\java.exe" },
         ];
-        return ok(res, { portable: (state.portableJavas || []).map(addChk), incomplete: state.incompleteJavas || [], scanned: scanned.map(addChk) });
+        return ok(res, { portable: (state.portableJavas || []).map(j => addMeta(j, true)), incomplete: state.incompleteJavas || [], scanned: scanned.map(j => addMeta(j, false)) });
       }
       if (p === "/api/javas/remove" && m === "POST") {
         if (!state.local) return err(res, 403, "卸载便携 Java 仅支持在本机操作");
@@ -3636,7 +3666,11 @@ function handler(state, ui, portOf) {
         if (state.updateFail) return err(res, 502, state.updateFail);
         const r = updateCheck(state);
         if (!r) return err(res, 502, "这个仓库还没有任何发布版本");
-        state.startupUpdate = null;
+        if (r.hasUpdate && r.latest && r.latest.tag) {
+          state.startupUpdate = { tag: r.latest.tag, notes: r.latest.notes || "", sizeBytes: r.latest.sizeBytes || 0, prerelease: !!r.prerelease, channel: r.channel };
+        } else {
+          state.startupUpdate = null;
+        }
         return ok(res, r);
       }
       // 接管已有服务器（同 web/instances.go 的 /api/adopt/scan、/api/adopt，inst/adopt.go）：识别只读，接管返回任务编号
@@ -3887,6 +3921,11 @@ function handler(state, ui, portOf) {
         // 合好以后先照 tunnel.checkEdit：清除凭据那两道（上面）、validateKeep（名字、tunnelRules 里那几道并按服务商清掉用不上的字段；
         // OpenFrp、樱花要有编号，凭据留空算沿用、下面再查）
         if (!String(n.name || "").trim()) return err(res, 400, "请填写隧道名称");
+        if ([...String(n.name).trim()].length > 30) return err(res, 400, "隧道名称最多 30 个字");
+        if (String(n.name).trim().toLowerCase() !== String(t.name || "").trim().toLowerCase()) {
+          const dup = state.tunnels.find(x => x.id !== t.id && String(x.name || "").trim().toLowerCase() === String(n.name).trim().toLowerCase());
+          if (dup) return err(res, 400, `已有同名隧道「${dup.name}」`);
+        }
         const bad = tunnelRules(n);
         if (bad) return err(res, 400, bad);
         if ((n.provider === "openfrp" || n.provider === "natfrp") && !String(n.proxyId ?? "").trim()) return err(res, 400, NEED_CREDENTIAL);
@@ -4802,6 +4841,9 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
 // stage5MockState 收 /__mock/state 里 { stage5: {...} } 那一块；
 // stage5Handler 处理这个阶段新加的接口，处理了回 true。
 function stage5InitState(state, ui) {
+  state.config.tosVersion = 2;
+  state.config.modSource = "auto";
+  state.config.updateSource = "auto";
   state.stage5 = {
     frpsToken: "",
     frpsTokenBroken: false,
@@ -4809,12 +4851,29 @@ function stage5InitState(state, ui) {
     javaChecks: {},       // lower(path) -> { ok, reason? }
     javaBrokenPaths: {},  // lower(path) -> reason（模拟检查不通过的 Java）
     javaRedlSeq: 0,
+    javaDlSeq: 0,
     retrySeq: 0,
     diag: {},             // 实例名 -> diag 覆写结果（含 javaBroken）
     scannedJavas: [
       { major: 21, version: "21.0.4", path: "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.4.7-hotspot\\bin\\java.exe" },
       { major: 8, version: "1.8.0_421", path: "C:\\Program Files\\Java\\jre1.8.0_421\\bin\\java.exe" },
     ],
+    trustedHosts: [
+      { host: "mediafilez.forgecdn.net", scope: "modpack", at: "2026-11-26T10:00:00Z" },
+      { host: "edge.forgecdn.net", scope: "modpack", at: "2026-11-20T10:00:00Z" },
+    ],
+    cache: { core: 612 * 1048576, java: 487 * 1048576, mods: 236 * 1048576 },
+    cacheBusy: false,
+    updateStatus: { phase: "idle" },
+    updateInstant: false,
+    bgImages: [],
+    bgFiles: {}, // name -> { data: Buffer, type: string }
+    hadConfigOnStart: true,
+    relocate: { shouldSuggest: false, loc: "", currentDir: "D:\\MineDeck", destDir: "D:\\MineDeck", dd: "" },
+    lastRelocate: null,
+    autoStartFail: false,
+    ips: null,
+    shutdownCalled: false,
   };
 }
 function stage5MockState(state, b) {
@@ -4824,7 +4883,22 @@ function stage5MockState(state, b) {
   if ("frpsPort" in b) state.config.frpsPort = Number(b.frpsPort) || 0;
   if ("frpsToken" in b) s5.frpsToken = String(b.frpsToken || "");
   if ("frpsTokenBroken" in b) s5.frpsTokenBroken = !!b.frpsTokenBroken;
+  if ("modSource" in b) state.config.modSource = String(b.modSource || "auto");
+  if ("updateSource" in b) state.config.updateSource = String(b.updateSource || "auto");
+  if ("tosVersion" in b) state.config.tosVersion = Number(b.tosVersion) || 0;
+  if ("hadConfigOnStart" in b) s5.hadConfigOnStart = !!b.hadConfigOnStart;
   if ("readFiles" in b && ["ask", "always", "never"].includes(b.readFiles)) s5.readFiles = b.readFiles;
+  if ("aiDisabled" in b && state.ai) state.ai.disabled = !!b.aiDisabled;
+  if (Array.isArray(b.trustedHosts)) s5.trustedHosts = b.trustedHosts.map(x => ({ ...x }));
+  if (b.cache && typeof b.cache === "object") s5.cache = { core: Number(b.cache.core) || 0, java: Number(b.cache.java) || 0, mods: Number(b.cache.mods) || 0 };
+  if ("cacheBusy" in b) s5.cacheBusy = !!b.cacheBusy;
+  if (b.updateStatus && typeof b.updateStatus === "object") s5.updateStatus = { ...b.updateStatus };
+  if ("updateInstant" in b) s5.updateInstant = !!b.updateInstant;
+  if (Array.isArray(b.bgImages)) s5.bgImages = [...b.bgImages];
+  if (b.relocate && typeof b.relocate === "object") s5.relocate = { ...s5.relocate, ...b.relocate };
+  if ("autoStartFail" in b) s5.autoStartFail = !!b.autoStartFail;
+  if ("ips" in b) s5.ips = Array.isArray(b.ips) ? [...b.ips] : null;
+  if ("shutdownCalled" in b) s5.shutdownCalled = !!b.shutdownCalled;
   if (b.javaChecks && typeof b.javaChecks === "object") {
     s5.javaChecks = {};
     for (const [k, v] of Object.entries(b.javaChecks)) s5.javaChecks[k.toLowerCase()] = v;
@@ -4838,6 +4912,159 @@ function stage5MockState(state, b) {
 }
 async function stage5Handler(state, req, res, p, m, seg, u) {
   const s5 = state.stage5;
+  // 开机自启写入失败开关（供 Playwright 测试 about 页开关失败回弹）
+  if (p === "/api/config" && m === "PUT" && s5.autoStartFail) {
+    const b = await readBody(req);
+    if (b && b.autoStart === true) return err(res, 500, "设置开机自启失败: 写入注册表被拒绝"), true;
+  }
+  // B5-17: GET /bg/{name}（返回上传的壁纸字节或 1x1 PNG 占位图）
+  if (p.startsWith("/bg/") && m === "GET") {
+    const name = decodeURIComponent(p.slice(4));
+    const entry = s5.bgFiles[name];
+    if (entry) {
+      res.writeHead(200, { "Content-Type": entry.type || "image/png", "Cache-Control": "no-store" });
+      res.end(entry.data);
+      return true;
+    }
+    if (s5.bgImages.includes(name)) {
+      const tinyPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+      res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store" });
+      res.end(tinyPng);
+      return true;
+    }
+    res.writeHead(404); res.end("not found"); return true;
+  }
+  // B5-17: POST /api/bg & DELETE /api/bg/{name}
+  if (p === "/api/bg" && m === "POST") {
+    if (!state.local) return err(res, 403, "更换背景图仅支持在本机操作"), true;
+    const raw = await new Promise(r => { const cs = []; req.on("data", c => cs.push(c)); req.on("end", () => r(Buffer.concat(cs))); });
+    const ct = String(req.headers["content-type"] || "");
+    let fileName = u.searchParams.get("name") || "wallpaper.png", data = raw;
+    if (ct.toLowerCase().startsWith("multipart/form-data")) {
+      const mp = modcartMultipart(raw, ct);
+      if (!mp.file || !mp.file.data.length) return err(res, 400, "请选择要上传的图片文件"), true;
+      fileName = mp.file.name || fileName;
+      data = mp.file.data;
+    }
+    if (!data.length) return err(res, 400, "上传的图片是空的"), true;
+    const safeName = path.basename(fileName).replace(/[\\/:*?"<>|]/g, "_") || "wallpaper.png";
+    let finalName = safeName;
+    const ext = path.extname(safeName) || ".png", stem = safeName.slice(0, safeName.length - ext.length) || "wallpaper";
+    for (let n = 2; s5.bgImages.includes(finalName) && n < 1000; n++) finalName = `${stem}-${n}${ext}`;
+    const mimeMap = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".avif": "image/avif", ".bmp": "image/bmp" };
+    if (!mimeMap[ext.toLowerCase()]) return err(res, 400, "仅支持 PNG、JPG、WebP、GIF、AVIF、BMP 格式的图片"), true;
+    s5.bgFiles[finalName] = { data, type: mimeMap[ext.toLowerCase()] };
+    s5.bgImages = [...s5.bgImages, finalName].sort();
+    return ok(res, { name: finalName, images: s5.bgImages }), true;
+  }
+  if (m === "DELETE" && seg[2] === "bg" && seg[3] && !seg[4]) {
+    if (!state.local) return err(res, 403, "删除背景图仅支持在本机操作"), true;
+    const name = seg[3];
+    const had = s5.bgImages.includes(name);
+    s5.bgImages = s5.bgImages.filter(x => x !== name);
+    delete s5.bgFiles[name];
+    return ok(res, { removed: had, images: s5.bgImages }), true;
+  }
+  // B5-08: DELETE /api/trusted-hosts
+  if (p === "/api/trusted-hosts" && m === "DELETE") {
+    if (!state.local) return err(res, 403, "信任站点仅支持在本机修改"), true;
+    const b = await readBody(req);
+    const host = String(u.searchParams.get("host") || (b && b.host) || "").trim().toLowerCase().replace(/\.$/, "");
+    const scope = String(u.searchParams.get("scope") || (b && b.scope) || "").trim();
+    if (!host) return err(res, 400, "缺少参数 host"), true;
+    const before = s5.trustedHosts.length;
+    s5.trustedHosts = s5.trustedHosts.filter(x => !(String(x.host || "").toLowerCase().replace(/\.$/, "") === host && (!scope || x.scope === scope)));
+    return ok(res, { removed: s5.trustedHosts.length !== before, trustedHosts: s5.trustedHosts }), true;
+  }
+  // B5-09: GET /api/cache & POST /api/cache/clean
+  if (p === "/api/cache" && m === "GET") {
+    const c = s5.cache;
+    return ok(res, { core: c.core, java: c.java, mods: c.mods, total: c.core + c.java + c.mods }), true;
+  }
+  if (p === "/api/cache/clean" && m === "POST") {
+    if (!state.local) return err(res, 403, "清理下载缓存仅支持在本机操作"), true;
+    if (s5.cacheBusy) return err(res, 409, "当前有正在进行的创建或下载任务，请等完成后再清理缓存"), true;
+    s5.cache = { core: 0, java: 0, mods: 0 };
+    return ok(res, { core: 0, java: 0, mods: 0, total: 0 }), true;
+  }
+  // B5-15 / B5-16: GET /api/update/status, POST /api/update/download, POST /api/update/apply
+  if (p === "/api/update/status" && m === "GET") {
+    return ok(res, { ...s5.updateStatus }), true;
+  }
+  if (p === "/api/update/download" && m === "POST") {
+    if (state.updateFail) return err(res, 502, state.updateFail), true;
+    const r = updateCheck(state);
+    if (!r || !r.hasUpdate) return err(res, 400, "已是最新版本"), true;
+    const total = (r.latest && r.latest.sizeBytes) || Math.round(38.6 * 1048576);
+    if (s5.updateInstant) {
+      s5.updateStatus = { phase: "ready", tag: r.latest.tag, notes: r.latest.notes || "", prerelease: !!r.prerelease, channel: r.channel, done: total, total, source: "site" };
+      return ok(res, { ...s5.updateStatus }), true;
+    }
+    s5.updateStatus = { phase: "downloading", tag: r.latest.tag, notes: r.latest.notes || "", prerelease: !!r.prerelease, channel: r.channel, done: Math.round(total * 0.25), total, source: "site" };
+    setTimeout(() => {
+      if (s5.updateStatus.phase === "downloading" && s5.updateStatus.tag === r.latest.tag) {
+        s5.updateStatus = { ...s5.updateStatus, done: Math.round(total * 0.7) };
+      }
+    }, 150);
+    setTimeout(() => {
+      if (s5.updateStatus.phase === "downloading" && s5.updateStatus.tag === r.latest.tag) {
+        s5.updateStatus = { ...s5.updateStatus, phase: "ready", done: total, total };
+      }
+    }, 350);
+    return ok(res, { ...s5.updateStatus }), true;
+  }
+  if (p === "/api/update/apply" && m === "POST") {
+    const b = await readBody(req);
+    const running = (state.instances || []).filter(i => i.status !== "stopped");
+    if (running.length && !(b && b.stopRunning)) {
+      return err(res, 400, `服务器「${running[0].name}」仍在运行，请先停止所有服务器再更新`), true;
+    }
+    if (running.length && b && b.stopRunning) {
+      for (const i of running) { i.status = "stopped"; i.uptimeSec = 0; i.onlineCount = 0; }
+    }
+    state.lastUpdateApply = { stopRunning: !!(b && b.stopRunning) };
+    return ok(res, "updating"), true;
+  }
+  // B5-11: POST /api/javas/download
+  if (p === "/api/javas/download" && m === "POST") {
+    if (!state.local) return err(res, 403, "下载 Java 仅支持在本机操作"), true;
+    const b = await readBody(req);
+    const major = b && b.major;
+    if (!Number.isInteger(major) || major < 8 || major > 64) return err(res, 400, "参数 major 应在 8 到 64 之间"), true;
+    const exePath = `D:\\MineDeck\\runtimes\\java-${major}\\bin\\java.exe`;
+    if (!(state.portableJavas || []).some(j => j.major === major)) {
+      state.portableJavas = [...(state.portableJavas || []), { major, path: exePath }].sort((a, b2) => a.major - b2.major);
+    }
+    state.incompleteJavas = (state.incompleteJavas || []).filter(m2 => m2 !== major);
+    delete s5.javaBrokenPaths[exePath.toLowerCase()];
+    s5.javaChecks[exePath.toLowerCase()] = { ok: true };
+    const tid = "task-java-dl-" + (++s5.javaDlSeq);
+    state.taskList.push({
+      id: tid, title: `下载 Java ${major}`, kind: "java",
+      steps: [{ name: "下载 Java 运行时", status: "done" }, { name: "检查是否可启动", status: "done" }],
+      label: "", done: 0, total: 0, ended: true, error: "", warnings: [],
+      log: [`Java ${major} 已就绪：${exePath}`], result: `java-${major}`, canRetry: false,
+    });
+    return ok(res, { taskId: tid }), true;
+  }
+  // B5-20: GET /api/relocate/check & POST /api/relocate
+  if (p === "/api/relocate/check" && m === "GET") {
+    return ok(res, { ...s5.relocate }), true;
+  }
+  if (p === "/api/relocate" && m === "POST") {
+    if (!state.local) return err(res, 403, "移动程序文件夹仅支持在本机操作"), true;
+    const b = await readBody(req);
+    const destDir = String((b && b.destDir) || "").trim();
+    if (!destDir) return err(res, 400, "缺少参数 destDir"), true;
+    s5.lastRelocate = { ...b, destDir };
+    state.config.onboarded = true;
+    state.config.tosAccepted = true;
+    state.config.tosVersion = 2;
+    if (b.source) state.config.source = b.source;
+    if (b.modSource) state.config.modSource = b.modSource;
+    if (b.updateSource) state.config.updateSource = b.updateSource;
+    return ok(res, { destDir, shortcutCreated: true }), true;
+  }
   // C2: POST /api/tasks/{id}/retry
   if (m === "POST" && seg[2] === "tasks" && seg[3] && seg[4] === "retry") {
     const id = seg[3];
@@ -4853,6 +5080,25 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
       steps, label: "正在重试…", done: 0, total: 0, ended: false, error: "", warnings: [], log: ["[MineDeck] 正在按原请求重试…"], canRetry: false,
     });
     return ok(res, { taskId: newId }), true;
+  }
+  // 手动添加本机 Java（POST /api/javas/add，仅本机）
+  if (p === "/api/javas/add" && m === "POST") {
+    if (!state.local) return err(res, 403, "添加本机 Java 仅支持在本机操作"), true;
+    const b = await readBody(req);
+    const raw = String((b && b.path) || "").trim().replace(/^"+|"+$/g, "");
+    if (!raw) return err(res, 400, "请填写 java.exe 或 JDK 文件夹路径"), true;
+    if (/bad|missing|invalid|notfound/i.test(raw)) return err(res, 400, "该路径未找到可用的 java.exe，请检查路径是否正确"), true;
+    const exePath = /\.exe$/i.test(raw) ? raw : raw.replace(/[\\/]+$/, "") + "\\bin\\java.exe";
+    const m1 = exePath.match(/(?:jdk|jre|java)[-_ ]?(?:1\.)?(\d+)/i);
+    const major = m1 ? Math.max(8, Math.min(64, Number(m1[1]) || 21)) : 21;
+    const version = major === 8 ? "1.8.0_421" : `${major}.0.2`;
+    const list = s5.scannedJavas || (s5.scannedJavas = []);
+    let hit = list.find(j => String(j.path || "").toLowerCase() === exePath.toLowerCase());
+    if (!hit) {
+      hit = { major, version, path: exePath };
+      list.push(hit);
+    }
+    return ok(res, hit), true;
   }
   // C3: POST /api/javas/check
   if (p === "/api/javas/check" && m === "POST") {
@@ -4897,6 +5143,11 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
   if (dm && m === "GET") {
     const name = decodeURIComponent(dm[1]);
     if (s5.diag && name in s5.diag) return ok(res, s5.diag[name]), true;
+  }
+  // 退出程序（POST /api/shutdown，供 about 页测试断言）
+  if (p === "/api/shutdown" && m === "POST") {
+    s5.shutdownCalled = true;
+    return ok(res, "shutting_down"), true;
   }
   // C4: PUT /api/ai/read-files
   if (p === "/api/ai/read-files" && m === "PUT") {

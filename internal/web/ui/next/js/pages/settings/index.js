@@ -1,0 +1,175 @@
+// 全局设置外壳（MASTER 第 4.2 节，草图 settings.html）：
+// 左栏 200 宽八分类导航 + 滑动选中块 + 新版本小点；右栏内容面板，换分类走 router.go 统一触发离开前未保存拦。
+
+import { appInfo } from "../../core/data.js";
+import { h } from "../../core/dom.js";
+import { ms, reduced } from "../../core/motion.js";
+import * as router from "../../core/router.js";
+import { createSlider } from "../../kit/slide.js";
+import { icon } from "../../lib/icons.js";
+
+export const styles = ["pages/settings.css"];
+
+const SECS = [
+  { id: "tunnels", label: "内网穿透", ic: "link", load: () => import("./tunnels.js") },
+  { id: "download", label: "下载与网络", ic: "globe", load: () => import("./download.js") },
+  { id: "java", label: "Java 运行时", ic: "coffee", load: () => import("./java.js") },
+  { id: "storage", label: "存储位置", ic: "folder", load: () => import("./storage.js") },
+  { id: "ai", label: "AI（可选）", ic: "sparkle", load: () => import("./ai.js") },
+  { id: "remote", label: "手机远程管理", ic: "phone", load: () => import("./remote.js") },
+  { id: "appearance", label: "外观", ic: "palette", load: () => import("./appearance.js") },
+  { id: "about", label: "关于与其他", ic: "info", load: () => import("./about.js") },
+];
+
+const SEC_ALIAS = { startup: "about", notify: "about" };
+
+function resolveSec(raw) {
+  const id = Object.hasOwn(SEC_ALIAS, raw) ? SEC_ALIAS[raw] : raw;
+  return SECS.some(s => s.id === id) ? id : SECS[0].id;
+}
+
+function hasUpdateDot(info) {
+  if (!info || typeof info !== "object") return false;
+  return !!(info.startupUpdate && info.startupUpdate.tag);
+}
+
+export function mount(ctx) {
+  const page = h("div", { class: "st-page" });
+  const nav = h("aside", { class: "st-nav", role: "navigation", "aria-label": "设置分类" });
+  const cp = h("div", { class: "st-cp" });
+  page.append(nav, cp);
+  ctx.el.replaceChildren(page);
+
+  let curSec = resolveSec(ctx.params.sec);
+  let subCtx = null;
+  let subInst = null;
+  let swapSeq = 0;
+
+  // 若地址缺少分类段或落在老别名/无效段，原地规范到目标分类，不增历史
+  if (ctx.params.sec !== curSec) {
+    router.replace("/settings/" + curSec);
+  }
+
+  const updateDot = h("span", { class: "st-nav-dot", "data-tip": "有新版本", hidden: true });
+  const navBtns = new Map();
+  for (const s of SECS) {
+    const btn = h("button", {
+      type: "button",
+      class: "st-nav-item" + (s.id === curSec ? " is-on" : ""),
+      "data-sec": s.id,
+      "aria-current": s.id === curSec ? "page" : undefined,
+      onclick: () => {
+        if (s.id === curSec) return;
+        router.go("/settings/" + s.id);
+      },
+    },
+      h("span", { html: icon(s.ic) }).firstElementChild,
+      h("span", { text: s.label }),
+      s.id === "about" ? updateDot : null,
+    );
+    navBtns.set(s.id, btn);
+    nav.append(btn);
+  }
+
+  const slider = createSlider(nav, { itemSelector: ".st-nav-item.is-on", axis: "y" });
+  requestAnimationFrame(() => { if (nav.isConnected) slider.place(false); });
+
+  const syncDot = info => {
+    updateDot.hidden = !hasUpdateDot(info);
+  };
+  ctx.sub(appInfo, syncDot);
+  if (appInfo.value) syncDot(appInfo.value);
+
+  function setActiveNav(id, animate) {
+    for (const [k, btn] of navBtns) {
+      const on = k === id;
+      btn.classList.toggle("is-on", on);
+      if (on) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+    }
+    slider.place(animate);
+  }
+
+  async function mountSection(id, animateSwap) {
+    const seq = ++swapSeq;
+    const prevInst = subInst;
+    const prevSub = subCtx;
+    subInst = null;
+    subCtx = null;
+
+    if (prevInst && typeof prevInst.unmount === "function") {
+      try { prevInst.unmount(); } catch (e) { reportError(e); }
+    }
+    if (prevSub) prevSub.end();
+
+    if (animateSwap && !reduced() && cp.childElementCount > 0) {
+      for (const child of cp.children) child.classList.add("is-fade-out");
+      await new Promise(r => setTimeout(r, ms("--dur-out") || 90));
+      if (seq !== swapSeq || !cp.isConnected) return;
+    }
+
+    const def = SECS.find(s => s.id === id) || SECS[0];
+    let mod = null;
+    if (typeof def.load === "function") {
+      try {
+        mod = await def.load();
+      } catch {
+        mod = null;
+      }
+    }
+    if (seq !== swapSeq || !cp.isConnected) return;
+
+    cp.replaceChildren();
+    const kid = ctx.child(cp);
+    kid.goSec = nextId => router.go("/settings/" + resolveSec(nextId));
+    kid.setUpdateDot = on => { updateDot.hidden = !on; };
+    subCtx = kid;
+
+    if (!mod || typeof mod.mount !== "function") {
+      cp.append(h("div", { class: "st-empty" }));
+      return;
+    }
+
+    try {
+      const inst = await mod.mount(kid);
+      if (seq !== swapSeq || !cp.isConnected) {
+        if (inst && typeof inst.unmount === "function") inst.unmount();
+        return;
+      }
+      subInst = inst || null;
+      if (animateSwap && !reduced()) {
+        for (const child of cp.children) child.classList.add("is-fade-in");
+      }
+    } catch (e) {
+      reportError(e);
+    }
+  }
+
+  mountSection(curSec, false);
+
+  return {
+    update(params, { again } = {}) {
+      const next = resolveSec(params && params.sec);
+      if (params && params.sec !== next) {
+        router.replace("/settings/" + next);
+      }
+      if (next === curSec) {
+        if (again && subInst && typeof subInst.reset === "function") subInst.reset();
+        return;
+      }
+      curSec = next;
+      setActiveNav(curSec, true);
+      mountSection(curSec, true);
+    },
+    unmount() {
+      swapSeq++;
+      if (subInst && typeof subInst.unmount === "function") {
+        try { subInst.unmount(); } catch (e) { reportError(e); }
+      }
+      subInst = null;
+      if (subCtx) subCtx.end();
+      subCtx = null;
+      slider.destroy();
+    },
+  };
+}

@@ -158,7 +158,21 @@
 
   /* ---- 阶段 4 结束 ---- */
   /* ---- 阶段 5：全局设置、引导页、下载与更新 ---- */
-
+  --w-welcome: 760px;
+  --sp-36: 36px;
+  --sp-44: 44px;
+  --fs-sub: 15px;
+  --lh-h2: 30px;
+  --qr-light: #ffffff;
+  --qr-dark: #111111;
+  --sw-blue: #2563eb;
+  --sw-indigo: #4f46e5;
+  --sw-violet: #7c3aed;
+  --sw-teal: #0f766e;
+  --sw-green: #15803d;
+  --sw-orange: #c2410c;
+  --sw-rose: #e11d48;
+  --sw-graphite: #3f3f46;
   /* ---- 阶段 5 结束 ---- */
   /* ---- 阶段 6：AI 助手面板、工具箱 ---- */
 
@@ -271,7 +285,28 @@
   --warn-badge-hov: color-mix(in srgb, var(--warning) 34%, var(--warning-subtle));
   /* ---- 阶段 4 结束 ---- */
   /* ---- 阶段 5：全局设置、引导页、下载与更新 ---- */
-
+  --surface-o: var(--surface);
+  --surface-2-o: var(--surface-2);
+  --col-o: color-mix(in srgb, var(--surface-2) 70%, var(--surface));
+  --surface-85: color-mix(in srgb, var(--surface) 85%, transparent);
+  --surface-70: color-mix(in srgb, var(--surface) 70%, transparent);
+  --surface-55: color-mix(in srgb, var(--surface) 55%, transparent);
+  --surface-2-85: color-mix(in srgb, var(--surface-2) 85%, transparent);
+  --surface-2-70: color-mix(in srgb, var(--surface-2) 70%, transparent);
+  --surface-2-55: color-mix(in srgb, var(--surface-2) 55%, transparent);
+  --col-85: color-mix(in srgb, var(--col) 85%, transparent);
+  --col-70: color-mix(in srgb, var(--col) 70%, transparent);
+  --col-55: color-mix(in srgb, var(--col) 55%, transparent);
+  --line-dash: color-mix(in srgb, var(--text) 22%, transparent);
+  --line-dash-hov: color-mix(in srgb, var(--accent) 55%, transparent);
+  --pv-dot: color-mix(in srgb, var(--text) 28%, transparent);
+  --ring-sw: inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent);
+  --ring-acc: inset 0 0 0 2px var(--accent);
+  --ring-bgi: inset 0 0 0 1px color-mix(in srgb, #000000 12%, transparent);
+  --ring-bgi-hov: inset 0 0 0 1px color-mix(in srgb, #000000 12%, transparent), inset 0 0 0 999px color-mix(in srgb, #ffffff 6%, transparent);
+  --ring-err: inset 0 0 0 1px var(--line-danger);
+  --line-warn: color-mix(in srgb, var(--warning-text) 60%, var(--border));
+  --pill-off: color-mix(in srgb, var(--text) 8%, transparent);
   /* ---- 阶段 5 结束 ---- */
   /* ---- 阶段 6：AI 助手面板、工具箱 ---- */
   --line-warning: color-mix(in srgb, var(--warning) 40%, var(--border));
@@ -301,7 +336,7 @@
   --pane-dim: rgb(var(--shadow-rgb) / .2);
   /* ---- 阶段 4 结束 ---- */
   /* ---- 阶段 5：全局设置、引导页、下载与更新 ---- */
-
+  --bg-scrim: color-mix(in srgb, var(--bg) 64%, transparent);
   /* ---- 阶段 5 结束 ---- */
   /* ---- 阶段 6：AI 助手面板、工具箱 ---- */
 
@@ -329,7 +364,7 @@
   --pane-dim: rgb(0 0 0 / .42);
   /* ---- 阶段 4 结束 ---- */
   /* ---- 阶段 5：全局设置、引导页、下载与更新 ---- */
-
+  --bg-scrim: color-mix(in srgb, var(--bg) 72%, transparent);
   /* ---- 阶段 5 结束 ---- */
   /* ---- 阶段 6：AI 助手面板、工具箱 ---- */
 

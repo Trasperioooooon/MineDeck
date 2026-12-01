@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"minedeck/internal/app"
 	"minedeck/internal/dl"
 )
 
@@ -98,12 +99,13 @@ type Hit struct {
 }
 
 // getJSON GET s.api+path，解进 out。404 报成 404，其余失败报成 502（上游的问题）。网络错误重试一次。
+// 用真实 Modrinth 时按全局 modSource 设置选择镜像（MCIM）或官方源，自动模式下镜像失败或 404 会回退官方。
 func (s *Service) getJSON(ctx context.Context, path string, q url.Values, out any) error {
-	u := s.api + path
+	sub := path
 	if len(q) > 0 {
-		u += "?" + q.Encode()
+		sub += "?" + q.Encode()
 	}
-	return s.doJSON(ctx, http.MethodGet, u, nil, out)
+	return s.doJSONSub(ctx, http.MethodGet, sub, nil, out)
 }
 
 // postJSON POST 一个 JSON 请求体。
@@ -112,7 +114,30 @@ func (s *Service) postJSON(ctx context.Context, path string, body, out any) erro
 	if err != nil {
 		return err
 	}
-	return s.doJSON(ctx, http.MethodPost, s.api+path, b, out)
+	return s.doJSONSub(ctx, http.MethodPost, path, b, out)
+}
+
+func (s *Service) doJSONSub(ctx context.Context, method, sub string, body []byte, out any) error {
+	urls := []string{s.api + sub}
+	if s.official {
+		urls = app.ModrinthAPIURLs(sub)
+	}
+	var last error
+	for idx, u := range urls {
+		err := s.doJSON(ctx, method, u, body, out)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return err
+		}
+		// 仅官方源或已是最后一个候选时，404 直接返回；否则允许镜像未同步时回退官方源
+		if idx == len(urls)-1 {
+			return err
+		}
+		last = err
+	}
+	return last
 }
 
 func (s *Service) doJSON(ctx context.Context, method, u string, body []byte, out any) error {
@@ -436,7 +461,7 @@ func (s *Service) LookupSHA1(ctx context.Context, sha1s []string) (map[string]SH
 			VersionID:     v.ID,
 			VersionNumber: v.VersionNumber,
 			FileName:      mf.Filename,
-			URL:           mf.URL,
+			URL:           app.CanonicalModrinthCDN(mf.URL),
 			SHA1:          strings.ToLower(mf.Hashes.SHA1),
 			SHA512:        strings.ToLower(mf.Hashes.SHA512),
 			Size:          mf.Size,

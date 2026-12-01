@@ -66,6 +66,10 @@ type Settings struct {
 	// ReadFiles 应用内 AI 助手读取 MineDeck 文件夹以外本机文件的权限档位（v3.3.0 B6-05）；空 = 默认 ask（每次询问）
 	ReadFiles ReadFilesMode `json:"readFiles,omitempty"`
 
+	// Disabled 用户显式点击过「停用 AI」（v3.3.0 B5-13），用于区分「从未配过」和「已停用」：
+	// 已停用时底栏胶囊隐藏 AI 助手，重新保存服务商配置后清回 false。
+	Disabled bool `json:"disabled,omitempty"`
+
 	// 只对自定义服务商有意义：鉴权头、思考内容回传。空 = 默认（鉴权按协议的默认，回传是自动）
 	Auth string `json:"auth,omitempty"`
 	Echo string `json:"echo,omitempty"`
@@ -277,6 +281,9 @@ func (s *Service) snapshotLocked() Settings {
 
 // Enabled 是否已配置好（选了服务商、填了 Key 和模型）。
 func (s *Service) Enabled() bool { return s.missing(s.snapshot()) == "" }
+
+// Disabled 用户是否显式停用了 AI（B5-13）。从未配过返回 false。
+func (s *Service) Disabled() bool { return s.snapshot().Disabled }
 
 // LANAssistant 局域网登录的设备能不能用应用内助手（设置里的开关，默认开）。
 func (s *Service) LANAssistant() bool { return boolOr(s.snapshot().LANAssistant, true) }
@@ -617,12 +624,14 @@ func (s *Service) setProvider(pt ProviderPatch, saved *Settings) (err error) {
 	} else if st.Preset == "" {
 		return errors.New("先选择服务商")
 	}
-	if st.Preset == "" { // 停用：设置和 Key 一起清掉
+	if st.Preset == "" { // 停用：设置和 Key 一起清掉，并标记已停用（B5-13）
 		st.Preset, st.Protocol, st.BaseURL, st.Model, st.MaxOutput, st.Effort, st.Eager, st.Fallback = "", "", "", "", 0, "", nil, nil
 		st.Auth, st.Echo = "", ""
+		st.Disabled = true
 		empty := ""
 		return s.commitLocked(st, &empty)
 	}
+	st.Disabled = false
 	p, ok := PresetByID(st.Preset)
 	if !ok {
 		return fmt.Errorf("未知的服务商：%q", st.Preset)
@@ -928,6 +937,7 @@ type View struct {
 	KeySet       bool               `json:"keySet"`
 	KeyBroken    bool               `json:"keyBroken"`
 	Enabled      bool               `json:"enabled"`
+	Disabled     bool               `json:"disabled"`
 	Missing      string             `json:"missing,omitempty"`
 	Quota        map[Feature]int64  `json:"quota"`
 	Today        map[Feature]Totals `json:"today"`
@@ -960,6 +970,7 @@ func (s *Service) viewOf(st Settings) View {
 	}
 	v.Missing = s.missing(st)
 	v.Enabled = v.Missing == ""
+	v.Disabled = st.Disabled
 	v.PriceNeeded = s.paid(st)
 	cfg := s.config(st, "", true)
 	v.Provider = ProviderView{Preset: st.Preset, Protocol: st.Protocol, BaseURL: st.BaseURL, Model: st.Model, MaxOutput: st.MaxOutput,

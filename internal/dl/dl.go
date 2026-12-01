@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -361,7 +362,71 @@ func shortURL(raw string) string {
 	return u.Host // Host 不含 userinfo
 }
 
-func fetchOne(ctx context.Context, url string, r Request, prog Progress) error {
+// parseContentRange 解析 HTTP 206 响应的 Content-Range（如 "bytes 1024-2047/4096" 或 "bytes 1024-2047/*"）。
+func parseContentRange(hdr string) (start, total int64, ok bool) {
+	hdr = strings.TrimSpace(hdr)
+	if !strings.HasPrefix(strings.ToLower(hdr), "bytes ") {
+		return 0, 0, false
+	}
+	rest := strings.TrimSpace(hdr[6:])
+	rng, totStr, hasSlash := strings.Cut(rest, "/")
+	if !hasSlash {
+		return 0, 0, false
+	}
+	startStr, _, hasDash := strings.Cut(strings.TrimSpace(rng), "-")
+	if !hasDash {
+		return 0, 0, false
+	}
+	s, err := strconv.ParseInt(strings.TrimSpace(startStr), 10, 64)
+	if err != nil || s < 0 {
+		return 0, 0, false
+	}
+	totStr = strings.TrimSpace(totStr)
+	if totStr == "*" {
+		return s, -1, true
+	}
+	t, err := strconv.ParseInt(totStr, 10, 64)
+	if err != nil || t <= s {
+		return 0, 0, false
+	}
+	return s, t, true
+}
+
+func loadPartMeta(metaPath string) (savedURL, etag string) {
+	b, err := os.ReadFile(metaPath)
+	if err != nil {
+		return "", ""
+	}
+	u, e, ok := strings.Cut(string(b), "\n")
+	if !ok {
+		return "", ""
+	}
+	return strings.TrimSpace(u), strings.TrimSpace(e)
+}
+
+func savePartMeta(metaPath, rawURL, etag string) {
+	etag = strings.TrimSpace(etag)
+	if etag == "" {
+		_ = os.Remove(metaPath)
+		return
+	}
+	_ = os.WriteFile(metaPath, []byte(rawURL+"\n"+etag), 0o644)
+}
+
+func verifyPartFile(part string, r Request) error {
+	f, err := os.Open(part)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	hs := newHashes()
+	if _, err := io.Copy(hs, f); err != nil {
+		return err
+	}
+	return hs.check(r)
+}
+
+func fetchOne(ctx context.Context, rawURL string, r Request, prog Progress) error {
 	// 只查余量，不占这个盘的独占名额：下载的速度由网络决定，占着名额的话同一个盘上的下载只能一个一个来
 	// （整合包是 6 路一起下的），备份、地图暂存也得等它传完。查不到余量照旧下载，和加这道检查之前一样：
 	// 有的盘就是查不了，不能因此连服务端都下不下来
@@ -370,83 +435,212 @@ func fetchOne(ctx context.Context, url string, r Request, prog Progress) error {
 		return err
 	}
 	defer lease.Close()
-	cctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	// 90 秒无新字节则中断本次尝试，换下一个源
-	watchdog := time.AfterFunc(90*time.Second, cancel)
-	defer watchdog.Stop()
 
-	req, err := http.NewRequestWithContext(cctx, http.MethodGet, url, nil)
-	if err != nil {
-		return sanitizeNetErr(err)
-	}
-	req.Header.Set("User-Agent", UA)
+	part := r.Dest + ".part"
+	metaPath := r.Dest + ".part.etag"
 	client := r.Client
 	if client == nil {
 		client = Client
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return sanitizeNetErr(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return &httpStatusError{status: resp.StatusCode}
-	}
-	total := resp.ContentLength
-	if err := lease.Check(max(total, 0)); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(r.Dest), ".minedeck-download-*.part")
-	if err != nil {
-		return err
-	}
-	part := f.Name()
-	defer os.Remove(part)
-	w := lease.Writer(f)
-	hs := newHashes()
-	var done int64
-	buf := make([]byte, 256*1024)
-	var werr error
-	for {
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			watchdog.Reset(90 * time.Second)
-			if _, werr = w.Write(buf[:n]); werr != nil {
+
+	// 最多两趟：第一趟允许按已有 .part 续传；若 416 / Content-Range 不符 / 续传拼出坏校验值，则清掉 .part 从字节 0 完整重下一次。
+	for attempt := 0; attempt < 2; attempt++ {
+		var offset int64
+		var useETag string
+		if attempt == 0 {
+			if st, serr := os.Stat(part); serr == nil && !st.IsDir() && st.Size() > 0 {
+				if r.hasHash() {
+					offset = st.Size()
+				} else if su, et := loadPartMeta(metaPath); su == rawURL && et != "" {
+					offset = st.Size()
+					useETag = et
+				}
+			}
+		}
+		if offset == 0 {
+			_ = os.Remove(part)
+			_ = os.Remove(metaPath)
+		}
+
+		cctx, cancel := context.WithCancel(ctx)
+		// 90 秒无新字节则中断本次尝试，换下一个源
+		watchdog := time.AfterFunc(90*time.Second, cancel)
+		req, err := http.NewRequestWithContext(cctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			watchdog.Stop()
+			cancel()
+			return sanitizeNetErr(err)
+		}
+		req.Header.Set("User-Agent", UA)
+		if offset > 0 {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+			if useETag != "" {
+				req.Header.Set("If-Range", useETag)
+			}
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			watchdog.Stop()
+			cancel()
+			return sanitizeNetErr(err)
+		}
+
+		if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable && offset > 0 && attempt == 0 {
+			resp.Body.Close()
+			watchdog.Stop()
+			cancel()
+			_ = os.Remove(part)
+			_ = os.Remove(metaPath)
+			continue
+		}
+
+		resumed := false
+		var fullTotal int64 = -1
+		var needBytes int64
+		switch resp.StatusCode {
+		case http.StatusOK:
+			offset = 0
+			fullTotal = resp.ContentLength
+			needBytes = max(resp.ContentLength, 0)
+			if !r.hasHash() {
+				savePartMeta(metaPath, rawURL, resp.Header.Get("ETag"))
+			}
+		case http.StatusPartialContent:
+			if offset == 0 {
+				resp.Body.Close()
+				watchdog.Stop()
+				cancel()
+				return &httpStatusError{status: resp.StatusCode}
+			}
+			crStart, crTotal, ok := parseContentRange(resp.Header.Get("Content-Range"))
+			if !ok || crStart != offset {
+				resp.Body.Close()
+				watchdog.Stop()
+				cancel()
+				_ = os.Remove(part)
+				_ = os.Remove(metaPath)
+				if attempt == 0 {
+					continue
+				}
+				return errors.New("断点续传返回的字节范围与本地文件不一致")
+			}
+			resumed = true
+			fullTotal = crTotal
+			if fullTotal <= 0 && resp.ContentLength >= 0 {
+				fullTotal = offset + resp.ContentLength
+			}
+			needBytes = max(resp.ContentLength, 0)
+		default:
+			code := resp.StatusCode
+			resp.Body.Close()
+			watchdog.Stop()
+			cancel()
+			return &httpStatusError{status: code}
+		}
+
+		if err := lease.Check(needBytes); err != nil {
+			resp.Body.Close()
+			watchdog.Stop()
+			cancel()
+			return err
+		}
+
+		flags := os.O_CREATE | os.O_RDWR
+		if !resumed {
+			flags |= os.O_TRUNC
+		}
+		f, err := os.OpenFile(part, flags, 0o644)
+		if err != nil {
+			resp.Body.Close()
+			watchdog.Stop()
+			cancel()
+			return err
+		}
+		if resumed {
+			if _, err := f.Seek(offset, io.SeekStart); err != nil {
+				f.Close()
+				resp.Body.Close()
+				watchdog.Stop()
+				cancel()
+				return err
+			}
+		}
+		w := lease.Writer(f)
+		var written int64
+		buf := make([]byte, 256*1024)
+		var werr error
+		for {
+			n, rerr := resp.Body.Read(buf)
+			if n > 0 {
+				watchdog.Reset(90 * time.Second)
+				if _, werr = w.Write(buf[:n]); werr != nil {
+					break
+				}
+				written += int64(n)
+				if prog != nil {
+					prog(offset+written, fullTotal)
+				}
+			}
+			if rerr == io.EOF {
 				break
 			}
-			hs.Write(buf[:n])
-			done += int64(n)
-			if prog != nil {
-				prog(done, total)
+			if rerr != nil {
+				werr = rerr
+				break
 			}
 		}
-		if rerr == io.EOF {
-			break
+		cerr := f.Close()
+		resp.Body.Close()
+		watchdog.Stop()
+		cancel()
+		if werr == nil {
+			werr = cerr
 		}
-		if rerr != nil {
-			werr = rerr
-			break
+		if werr != nil {
+			// 无校验值且无 ETag 时不能续传，直接清掉残片；有校验值或有 ETag 时保留 .part 供下次续传
+			if !r.hasHash() && resp.Header.Get("ETag") == "" && useETag == "" {
+				_ = os.Remove(part)
+				_ = os.Remove(metaPath)
+			}
+			return werr
 		}
+
+		finalSize := offset + written
+		if fullTotal > 0 && finalSize != fullTotal {
+			if resumed && attempt == 0 {
+				_ = os.Remove(part)
+				_ = os.Remove(metaPath)
+				continue
+			}
+			if !r.hasHash() && resp.Header.Get("ETag") == "" && useETag == "" {
+				_ = os.Remove(part)
+				_ = os.Remove(metaPath)
+			}
+			return fmt.Errorf("下载不完整 (%d/%d 字节)", finalSize, fullTotal)
+		}
+		if finalSize < r.MinSize {
+			_ = os.Remove(part)
+			_ = os.Remove(metaPath)
+			if resumed && attempt == 0 {
+				continue
+			}
+			return fmt.Errorf("文件过小 (%d 字节)，疑似为错误页面", finalSize)
+		}
+		if r.hasHash() {
+			if verr := verifyPartFile(part, r); verr != nil {
+				_ = os.Remove(part)
+				_ = os.Remove(metaPath)
+				if resumed && attempt == 0 {
+					// 换源续传拼出了坏文件：删除残片后从头完整重下一次，再决定是否报 ErrVerify
+					continue
+				}
+				return verr
+			}
+		}
+		_ = os.Remove(metaPath)
+		return atomicfile.ReplaceContext(ctx, part, r.Dest)
 	}
-	cerr := f.Close()
-	if werr == nil {
-		werr = cerr
-	}
-	if werr == nil && total > 0 && done != total {
-		werr = fmt.Errorf("下载不完整 (%d/%d 字节)", done, total)
-	}
-	if werr == nil && done < r.MinSize {
-		werr = fmt.Errorf("文件过小 (%d 字节)，疑似为错误页面", done)
-	}
-	if werr == nil {
-		werr = hs.check(r)
-	}
-	if werr != nil {
-		os.Remove(part)
-		return werr
-	}
-	return atomicfile.ReplaceContext(ctx, part, r.Dest)
+	return errors.New("下载未完成")
 }
 
 // FetchJSON 依次尝试多个 URL 获取并解析 JSON。

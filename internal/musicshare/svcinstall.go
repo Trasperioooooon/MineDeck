@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/dl"
 	"minedeck/internal/mcsrc"
@@ -141,9 +142,13 @@ func (s *Service) InstallSVC(ctx context.Context, name string) (*SVCResult, erro
 
 	lj, _ := json.Marshal([]string{p.Loader})
 	gj, _ := json.Marshal([]string{p.MC})
-	u := fmt.Sprintf("%s/project/%s/version?loaders=%s&game_versions=%s", s.modrinthAPI(), svcProject, url.QueryEscape(string(lj)), url.QueryEscape(string(gj)))
+	sub := fmt.Sprintf("/project/%s/version?loaders=%s&game_versions=%s", svcProject, url.QueryEscape(string(lj)), url.QueryEscape(string(gj)))
+	apiURLs := []string{s.modrinthAPI() + sub}
+	if s.d.ModrinthAPI == "" {
+		apiURLs = app.ModrinthAPIURLs(sub)
+	}
 	var vs []mrVersion
-	if err := dl.FetchJSON(ctx, []string{u}, &vs); err != nil {
+	if err := dl.FetchJSON(ctx, apiURLs, &vs); err != nil {
 		return nil, errorf(502, "在 Modrinth 上查 Simple Voice Chat 的版本失败：%v（检查网络或代理后再试）", err)
 	}
 	v, ok := pickSVC(vs, p.Loader, p.MC)
@@ -160,7 +165,7 @@ func (s *Service) InstallSVC(ctx context.Context, name string) (*SVCResult, erro
 	fname := filepath.Base(f.Filename)
 	fu, err := url.Parse(f.URL)
 	if !jarNameRe.MatchString(fname) || err != nil || len(f.Hashes.SHA1) != 40 ||
-		(s.d.ModrinthAPI == "" && (fu.Scheme != "https" || fu.Hostname() != "cdn.modrinth.com")) { // 用真的 Modrinth 时下载地址只认它的 CDN
+		(s.d.ModrinthAPI == "" && (fu.Scheme != "https" || !app.IsModrinthCDNHost(fu.Hostname()))) { // 用真的 Modrinth 时下载地址只认官方 CDN 或 MCIM 镜像
 		return nil, errorf(502, "Modrinth 给的 %s 的文件信息不对（文件名、地址或 SHA-1）", v.VersionNumber)
 	}
 
@@ -185,7 +190,11 @@ func (s *Service) InstallSVC(ctx context.Context, name string) (*SVCResult, erro
 	}
 	defer os.Remove(tmp)
 
-	if err := dl.Fetch(ctx, dl.Request{URLs: []string{f.URL}, Dest: tmp, SHA1: f.Hashes.SHA1, MinSize: 1024}, nil); err != nil {
+	fileURLs := []string{f.URL}
+	if s.d.ModrinthAPI == "" {
+		fileURLs = app.ModrinthCDNURLs(f.URL)
+	}
+	if err := dl.Fetch(ctx, dl.Request{URLs: fileURLs, Dest: tmp, SHA1: f.Hashes.SHA1, MinSize: 1024}, nil); err != nil {
 		return nil, errorf(502, "下载 Simple Voice Chat %s 失败：%v（检查网络或代理后再试）", v.VersionNumber, err)
 	}
 	isSVC, ver, loader := scanJarForSVC(tmp)

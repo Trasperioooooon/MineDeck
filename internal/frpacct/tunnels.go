@@ -186,7 +186,8 @@ func (s *Service) CreateTunnel(ctx context.Context, r CreateRequest) (tunnel.Sta
 		return tunnel.Status{}, err
 	}
 	created := &OnPlatformError{Kind: OnPlatformCreated, Provider: p, ProxyID: m.id, Name: name, NodeID: node.ID}
-	return s.store(c, tunnel.Tunnel{Provider: p, Name: name, Credential: credential, ProxyID: m.id, Bound: bound,
+	localName := disambiguateTunnelName(name, s.tun.List())
+	return s.store(c, tunnel.Tunnel{Provider: p, Name: localName, Credential: credential, ProxyID: m.id, Bound: bound,
 		PublicAddr: m.addr, Purpose: purpose, PlatformName: name, NodeID: node.ID, NodeName: node.Name}, created)
 }
 
@@ -356,11 +357,39 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 	if name == "" {
 		name = platformName(p) + " " + pid
 	}
+	name = disambiguateTunnelName(name, s.tun.List())
 	if err := orCanceled(ctx, nil, what); err != nil {
 		return tunnel.Status{}, err
 	}
 	return s.store(c, tunnel.Tunnel{Provider: p, Name: name, Credential: credential, ProxyID: pid, Bound: bound,
 		PublicAddr: pt.Address, Purpose: purpose, PlatformName: pt.Name, NodeID: pt.NodeID, NodeName: pt.NodeName}, nil)
+}
+
+// disambiguateTunnelName 确保导入或新建的隧道名不超过 30 字且不与现有本地隧道重名（不分大小写）。
+func disambiguateTunnelName(base string, list []tunnel.Status) string {
+	base = clipText(strings.TrimSpace(base), 30)
+	if base == "" {
+		base = "隧道"
+	}
+	taken := func(cand string) bool {
+		for _, st := range list {
+			if strings.EqualFold(strings.TrimSpace(st.Name), cand) {
+				return true
+			}
+		}
+		return false
+	}
+	if !taken(base) {
+		return base
+	}
+	for n := 2; n < 1000; n++ {
+		suf := fmt.Sprintf(" (%d)", n)
+		cand := clipText(base, max(1, 30-len([]rune(suf)))) + suf
+		if !taken(cand) {
+			return cand
+		}
+	}
+	return base
 }
 
 // DeleteWithPlatform 删除本机的一条隧道，连平台上的那条一起删。先查本机这条能不能删（列表读得出来、在、不在运行），

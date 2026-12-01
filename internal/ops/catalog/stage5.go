@@ -9,13 +9,16 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"minedeck/internal/ai"
 	"minedeck/internal/app"
 	"minedeck/internal/inst"
 	"minedeck/internal/java"
 	"minedeck/internal/ops"
+	"minedeck/internal/relocate"
 	"minedeck/internal/tasks"
+	"minedeck/internal/update"
 )
 
 // stage5Ops v3.3.0 阶段 5（全局设置、引导页、下载与更新）新加的操作都登记在这里，风险等级同时写进 stage5_levels_test.go。
@@ -24,6 +27,9 @@ func (c *cat) stage5Ops() {
 	c.taskRetryOp()
 	c.javaStage5Ops()
 	c.aiStage5Ops()
+	c.cacheStage5Ops()
+	c.downloadUpdateStage5Ops()
+	c.relocateStage5Ops()
 }
 
 func (c *cat) taskRetryOp() {
@@ -121,6 +127,8 @@ func (c *cat) javaStage5Ops() {
 	var (
 		redlMu      sync.Mutex
 		redlRunning = map[int]string{}
+		dlMu        sync.Mutex
+		dlRunning   = map[int]string{}
 	)
 	runningUsersOfJava := func(dir string) []string {
 		var running []string
@@ -202,6 +210,68 @@ func (c *cat) javaStage5Ops() {
 			return map[string]string{"taskId": t.ID()}, nil
 		},
 	})
+
+	c.reg.Register(&ops.Op{
+		Name: "java.download", Title: "下载 Java 运行时", Level: ops.HumanOnly,
+		Desc:   "从设置页直接启动后台任务下载并检查一套 MineDeck 管理的 Java 运行时（同一时间串行下载，重复发起复用同一任务；仅本机）。",
+		Params: ops.Object(map[string]*ops.Schema{"major": ops.Integer("要下载的 Java 大版本，如 8、11、16、17、21、25")}),
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			if !caller.Local {
+				return nil, ops.Errorf(403, "下载 Java 仅支持在本机操作")
+			}
+			p, err := bind[struct {
+				Major int `json:"major"`
+			}](a)
+			if err != nil {
+				return nil, err
+			}
+			if p.Major < 8 || p.Major > 64 {
+				return nil, ops.Errorf(400, "参数 major 应在 8 到 64 之间")
+			}
+			if java.Removing(p.Major) {
+				return nil, ops.Errorf(409, "Java %d 正在卸载，请稍后再试", p.Major)
+			}
+
+			dlMu.Lock()
+			if id, ok := dlRunning[p.Major]; ok {
+				dlMu.Unlock()
+				return map[string]string{"taskId": id}, nil
+			}
+			t, tctx := c.Mgr.Tasks.New(fmt.Sprintf("下载 Java %d", p.Major), []string{"下载 Java 运行时", "检查是否可启动"})
+			t.SetKind("java")
+			if rb, merr := json.Marshal(map[string]any{"major": p.Major}); merr == nil {
+				t.SetRetry(tasks.RetrySpec{Op: "java.download", Args: rb, Persist: true})
+			}
+			dlRunning[p.Major] = t.ID()
+			dlMu.Unlock()
+
+			major := p.Major
+			go func() {
+				t.StartStep(0)
+				exePath, err := ensureJava(tctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)))
+				if err == nil {
+					t.StartStep(1)
+					t.Logf("正在检查 Java %d 是否可以正常启动…", major)
+					chk, cerr := checkKnownJava(tctx, exePath)
+					if cerr != nil {
+						err = cerr
+					} else if !chk.OK {
+						err = fmt.Errorf("Java %d 未通过启动检查：%s", major, chk.Reason)
+					}
+				}
+				dlMu.Lock()
+				delete(dlRunning, major)
+				dlMu.Unlock()
+				if err != nil {
+					t.Fail(err)
+					return
+				}
+				t.Logf("Java %d 已就绪：%s", major, exePath)
+				t.Finish(fmt.Sprintf("java-%d", major))
+			}()
+			return map[string]string{"taskId": t.ID()}, nil
+		},
+	})
 }
 
 func (c *cat) aiStage5Ops() {
@@ -231,6 +301,113 @@ func (c *cat) aiStage5Ops() {
 			v := c.AI.View()
 			v.Local = caller.Local
 			return v, nil
+		},
+	})
+}
+
+func (c *cat) downloadUpdateStage5Ops() {
+	c.reg.Register(&ops.Op{
+		Name: "app.trustedhost.remove", Title: "移除信任的下载站点", Level: ops.HumanOnly,
+		Desc: "从全局配置中移除一条已信任的自定义下载站点，下次整合包导入遇到该站点时重新询问（仅本机）。",
+		Params: ops.Object(map[string]*ops.Schema{
+			"host":  ops.String("要移除的主机名（不含协议与端口）").Len(0, 255),
+			"scope": ops.String("可选作用域（为空时移除该主机的全部记录）").Len(0, 64),
+		}),
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			if !caller.Local {
+				return nil, ops.Errorf(403, "信任站点仅支持在本机修改")
+			}
+			p, err := bind[struct {
+				Host  string `json:"host"`
+				Scope string `json:"scope"`
+			}](a)
+			if err != nil {
+				return nil, err
+			}
+			host := strings.TrimSpace(p.Host)
+			if host == "" {
+				return nil, ops.Errorf(400, "缺少参数 host")
+			}
+			removed, err := app.RemoveTrustedHost(host, p.Scope)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{
+				"removed":      removed,
+				"trustedHosts": c.publicConfig(caller).TrustedHosts,
+			}, nil
+		},
+	})
+
+	c.reg.Register(&ops.Op{
+		Name: "app.update.status", Title: "查看更新下载进度", Level: ops.HumanOnly, NoLog: true,
+		Desc: "返回两步更新的当前下载状态（idle、downloading、ready、error）以及已下载/总字节数。",
+		Run: func(_ context.Context, _ ops.Caller, _ ops.Args) (any, error) {
+			return update.Status(), nil
+		},
+	})
+
+	c.reg.Register(&ops.Op{
+		Name: "app.update.download", Title: "下载新版本更新", Level: ops.HumanOnly,
+		Desc: "在后台下载并校验最新可用版本（两步更新的第一步），完成后由 app.update.apply 触发重启替换。",
+		Run: func(ctx context.Context, _ ops.Caller, _ ops.Args) (any, error) {
+			st, err := update.StartDownload(ctx, app.GetConfig().UpdateRepo)
+			if err != nil {
+				if err.Error() == "已是最新版本" {
+					return nil, ops.Errorf(400, "%s", err.Error())
+				}
+				return nil, ops.Wrap(502, err)
+			}
+			return st, nil
+		},
+	})
+}
+
+var (
+	checkRelocate   = relocate.Check
+	executeRelocate = relocate.Execute
+)
+
+func (c *cat) relocateStage5Ops() {
+	c.reg.Register(&ops.Op{
+		Name: "app.relocate.check", Title: "检查程序存放位置", Level: ops.HumanOnly, NoLog: true,
+		Desc: "检查首次运行时程序是否位于桌面、下载、文档、盘根、临时目录或 OneDrive 同步目录，并给出建议搬家路径。",
+		Run: func(_ context.Context, _ ops.Caller, _ ops.Args) (any, error) {
+			return checkRelocate(), nil
+		},
+	})
+
+	c.reg.Register(&ops.Op{
+		Name: "app.relocate.execute", Title: "移动 MineDeck 至专门文件夹", Level: ops.HumanOnly,
+		Desc: "复制程序至目标文件夹、写入初始配置、创建桌面快捷方式并从新位置重新打开，随后退出当前进程（仅本机）。",
+		Params: ops.Object(map[string]*ops.Schema{
+			"destDir":      ops.String("目标文件夹的完整路径").Len(0, 500),
+			"source":       ops.String("服务端核心与 Java 下载线路").OneOf("", "auto", "mirror", "official"),
+			"modSource":    ops.String("模组与插件下载线路").OneOf("", "auto", "mirror", "official"),
+			"updateSource": ops.String("软件更新线路").OneOf("", "auto", "site", "github"),
+		}),
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			if !caller.Local {
+				return nil, ops.Errorf(403, "移动程序文件夹仅支持在本机操作")
+			}
+			req, err := bind[relocate.Request](a)
+			if err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(req.DestDir) == "" {
+				return nil, ops.Errorf(400, "缺少参数 destDir")
+			}
+			res, err := executeRelocate(req)
+			if err != nil {
+				return nil, err
+			}
+			if c.Shutdown != nil {
+				go func() {
+					time.Sleep(300 * time.Millisecond)
+					c.Shutdown()
+				}()
+			}
+			return res, nil
 		},
 	})
 }

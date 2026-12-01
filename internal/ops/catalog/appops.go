@@ -41,6 +41,16 @@ func publicConfig(caller ops.Caller) app.Config {
 	return cfg
 }
 
+// publicConfigWithAI 补上 AI 显式停用状态（B5-13），供 app.info 与 app.config.set 返回。
+func (c *cat) publicConfig(caller ops.Caller) app.Config {
+	cfg := publicConfig(caller)
+	if c != nil && c.AI != nil {
+		d := c.AI.Disabled()
+		cfg.AIDisabled = &d
+	}
+	return cfg
+}
+
 // webhookMask Webhook 地址里遮掉的那部分写成的样子。
 const webhookMask = "***"
 
@@ -83,7 +93,9 @@ func localIPs() []string {
 // configPatch 修改全局配置的参数：只更新传了的键（指针为 nil 表示没传）。
 type configPatch struct {
 	Source             *string `json:"source"`
-	CFApiKey           *string `json:"cfApiKey"` // 只写：DPAPI 加密存进 secrets.json；空串清除
+	ModSource          *string `json:"modSource"`    // auto | mirror | official（模组与插件下载线路）
+	UpdateSource       *string `json:"updateSource"` // auto | site | github（软件更新线路）
+	CFApiKey           *string `json:"cfApiKey"`     // 只写：DPAPI 加密存进 secrets.json；空串清除
 	WebhookURL         *string `json:"webhookUrl"`
 	UpdateRepo         *string `json:"updateRepo"`
 	CheckUpdateOnStart *bool   `json:"checkUpdateOnStart"`
@@ -93,6 +105,7 @@ type configPatch struct {
 	BackupKeep         *int    `json:"backupKeep"`
 	Onboarded          *bool   `json:"onboarded"`
 	TosAccepted        *bool   `json:"tosAccepted"`
+	TosVersion         *int    `json:"tosVersion"`
 	MinimizeToTray     *bool   `json:"minimizeToTray"`
 	AutoStart          *bool   `json:"autoStart"`
 	ListenLAN          *bool   `json:"listenLan"`
@@ -131,20 +144,22 @@ func (c *cat) appOps() {
 			cfSet, cfBroken := app.CFKeyState()
 			frpsSet, frpsBroken := app.FrpsTokenState()
 			out := map[string]any{
-				"version":     app.Version,
-				"os":          app.OSVersion(),
-				"base":        app.Base,
-				"ramMb":       app.TotalRAMMB(),
-				"availRamMb":  app.AvailRAMMB(),
-				"port":        c.Port,
-				"serversRoot": app.ServersRoot(),
-				"backupsRoot": app.BackupsRoot(),
-				"config":      publicConfig(caller),
-				"local":       caller.Local, // 请求来自本机；不是本机时 config 里的 Webhook 地址是遮掉的
-				"lanSet":      app.GetConfig().AccessPasswordHash != "",
-				"lanActive":   app.LANListening, // 局域网访问这次启动是否已生效（listenLan 改了要重启才变）
-				"cfKeySet":    cfSet,            // CurseForge API Key 是否已设置（Key 本身从不下发）
-				"cfKeyBroken": cfBroken,         // 已存的 Key 解不开（换了电脑或 Windows 用户），要重填
+				"version":          app.Version,
+				"os":               app.OSVersion(),
+				"base":             app.Base,
+				"ramMb":            app.TotalRAMMB(),
+				"availRamMb":       app.AvailRAMMB(),
+				"port":             c.Port,
+				"serversRoot":      app.ServersRoot(),
+				"backupsRoot":      app.BackupsRoot(),
+				"config":           c.publicConfig(caller),
+				"local":            caller.Local, // 请求来自本机；不是本机时 config 里的 Webhook 地址是遮掉的
+				"hadConfigOnStart": app.HadConfigOnStart(),
+				"tosVersion":       app.GetConfig().TosVersion,
+				"lanSet":           app.GetConfig().AccessPasswordHash != "",
+				"lanActive":        app.LANListening, // 局域网访问这次启动是否已生效（listenLan 改了要重启才变）
+				"cfKeySet":         cfSet,            // CurseForge API Key 是否已设置（Key 本身从不下发）
+				"cfKeyBroken":      cfBroken,         // 已存的 Key 解不开（换了电脑或 Windows 用户），要重填
 				// 全局自建 frps 认证令牌状态（令牌本身从不下发）
 				"frpsTokenSet":    frpsSet && !frpsBroken,
 				"frpsTokenBroken": frpsBroken,
@@ -170,6 +185,8 @@ func (c *cat) appOps() {
 		Desc: "只更新传了的键。存放目录、备份目录只能在本机改。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"source":             ops.String("下载源：auto（国内镜像优先）、mirror（只用国内镜像）、official（只用官方源）"),
+			"modSource":          ops.String("模组与插件下载线路：auto（国内镜像优先）、mirror（只用 MCIM 镜像）、official（只用 Modrinth 官方）").OneOf("", "auto", "mirror", "official"),
+			"updateSource":       ops.String("软件更新线路：auto（官网与 GitHub 均检查）、site（仅官网）、github（仅 GitHub）").OneOf("", "auto", "site", "github"),
 			"cfApiKey":           ops.String("CurseForge API Key（只写不读；空串清除）"),
 			"webhookUrl":         ops.String("事件推送地址，以 http(s):// 开头；空串关闭"),
 			"updateRepo":         ops.String("检查更新用的 GitHub 仓库，如 user/MineDeck"),
@@ -180,6 +197,7 @@ func (c *cat) appOps() {
 			"backupKeep":         ops.Integer("每个实例保留的备份份数（手动备份和「还原前自动」，定时任务做的备份不算在内），1–1000（超出按边界算）"),
 			"onboarded":          ops.Boolean("首次运行的引导已完成"),
 			"tosAccepted":        ops.Boolean("已同意用户协议与免责声明"),
+			"tosVersion":         ops.Integer("已同意的协议版本号"),
 			"minimizeToTray":     ops.Boolean("关窗时最小化到托盘"),
 			"autoStart":          ops.Boolean("开机自动启动"),
 			"listenLan":          ops.Boolean("允许局域网访问（要先设访问密码，重启生效）"),
@@ -261,6 +279,12 @@ func (c *cat) appOps() {
 				if body.Source != nil {
 					c.Source = *body.Source
 				}
+				if body.ModSource != nil {
+					c.ModSource = *body.ModSource
+				}
+				if body.UpdateSource != nil {
+					c.UpdateSource = *body.UpdateSource
+				}
 				if body.WebhookURL != nil {
 					u := strings.TrimSpace(*body.WebhookURL)
 					switch {
@@ -308,6 +332,9 @@ func (c *cat) appOps() {
 				}
 				if body.TosAccepted != nil {
 					c.TosAccepted = *body.TosAccepted
+				}
+				if body.TosVersion != nil && *body.TosVersion > 0 {
+					c.TosVersion = *body.TosVersion
 				}
 				if body.MinimizeToTray != nil {
 					c.MinimizeToTray = *body.MinimizeToTray
@@ -371,10 +398,11 @@ func (c *cat) appOps() {
 					return nil, ops.Errorf(500, "设置开机自启失败: %w", err)
 				}
 			}
-			if body.UpdateChannel != nil || body.UpdateRepo != nil {
+			if body.UpdateChannel != nil || body.UpdateRepo != nil || body.UpdateSource != nil {
 				update.ClearStartupUpdate()
+				update.ResetDownload()
 			}
-			return publicConfig(caller), nil
+			return c.publicConfig(caller), nil
 		},
 	})
 
@@ -402,30 +430,58 @@ func (c *cat) appOps() {
 			if err != nil {
 				return nil, ops.Wrap(502, err)
 			}
-			update.ClearStartupUpdate()
+			if has {
+				update.SetStartupUpdate(rel)
+			} else {
+				update.ClearStartupUpdate()
+			}
 			return checkResult(app.Version, rel, has), nil
 		},
 	})
 
 	c.reg.Register(&ops.Op{
 		Name: "app.update.apply", Title: "更新并重启 MineDeck", Level: ops.HumanOnly,
-		Desc: "下载新版本、校验后替换程序并重启。所有服务器都停止后才能更新。",
-		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
+		Desc: "安装已下载的新版本（若未提前下载则直接下载）、校验后替换程序并重启。传 stopRunning=true 时会先优雅停止运行中的服务器。",
+		Params: ops.Object(map[string]*ops.Schema{
+			"stopRunning": ops.Boolean("有运行中的服务器时是否先优雅停止后再更新并重启"),
+		}),
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			var p struct {
+				StopRunning bool `json:"stopRunning"`
+			}
+			if len(a) > 0 {
+				var err error
+				p, err = bind[struct {
+					StopRunning bool `json:"stopRunning"`
+				}](a)
+				if err != nil {
+					return nil, err
+				}
+			}
 			// 防止换血期间新旧进程并发管理同一存档
+			runningName := ""
 			for _, i := range c.Mgr.List() {
 				if i.Status() != "stopped" {
-					return nil, fmt.Errorf("服务器「%s」仍在运行，请先停止所有服务器再更新", i.Name)
+					runningName = i.Name
+					break
+				}
+			}
+			if runningName != "" {
+				if !p.StopRunning {
+					return nil, fmt.Errorf("服务器「%s」仍在运行，请先停止所有服务器再更新", runningName)
+				}
+				c.Mgr.ShutdownAll(40 * time.Second)
+				for _, i := range c.Mgr.List() {
+					if i.Status() != "stopped" {
+						return nil, fmt.Errorf("服务器「%s」未能及时停止，已取消更新", i.Name)
+					}
 				}
 			}
 			ctx := context.Background() // 独立于请求生命周期
-			rel, has, err := update.Check(ctx, app.GetConfig().UpdateRepo)
-			if err != nil {
-				return nil, ops.Wrap(502, err)
-			}
-			if !has {
-				return nil, fmt.Errorf("已是最新版本")
-			}
-			if err := update.Apply(ctx, rel); err != nil {
+			if err := update.ApplyReady(ctx, app.GetConfig().UpdateRepo); err != nil {
+				if err.Error() == "已是最新版本" {
+					return nil, err
+				}
 				return nil, ops.Wrap(502, err)
 			}
 			if c.Shutdown != nil {

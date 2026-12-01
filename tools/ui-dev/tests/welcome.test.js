@@ -1,0 +1,171 @@
+// 第一次打开：首次引导页、新版用户服务协议（B5-18 至 B5-23）与建议搬家卡。
+"use strict";
+
+module.exports = {
+  "新用户首次打开：不挂胶囊、不上报窗口底色、未同意点主键拦停晃动、同意后同步写三条下载源进首页": async t => {
+    await t.state({ onboarded: false, stage5: { tosVersion: 0 } });
+    const page = await t.open("#/", { host: true, theme: "dark" });
+    await page.waitForSelector(".wl-page");
+
+    const init = await page.evaluate(() => ({
+      dockHidden: document.getElementById("dock").hidden,
+      dockKids: document.getElementById("dock").childElementCount,
+      title: document.querySelector(".wl-ht h1")?.textContent,
+      termsTitle: document.querySelector(".wl-h")?.textContent,
+      hasAgpl: (document.querySelector(".wl-tx")?.textContent || "").includes("GNU AGPL-3.0"),
+      hasEn: (document.querySelector(".wl-tx i[lang='en']")?.textContent || "").includes("NOT AN OFFICIAL MINECRAFT PRODUCT"),
+      hasFields: !!document.querySelector(".wl-fields"),
+      nextDisabled: document.querySelector('[data-wl="next"]')?.getAttribute("aria-disabled"),
+    }));
+    t.eq(init, {
+      dockHidden: true,
+      dockKids: 0,
+      title: "欢迎使用 MineDeck",
+      termsTitle: "用户服务协议与免责声明",
+      hasAgpl: true,
+      hasEn: true,
+      hasFields: true,
+      nextDisabled: "true",
+    }, "新用户首屏形态、协议原文与未挂胶囊");
+
+    // 同意前不往后端写 chromeColor（B5-18 零写入）
+    await page.waitForTimeout(500);
+    t.eq(t.mock.state.config.chromeColor, "", "同意协议前绝不应上报 chromeColor");
+
+    // 未同意点灰着的主键：同意条标红并落焦点
+    await page.click('[data-wl="next"]', { force: true });
+    const blocked = await page.evaluate(() => ({
+      bad: document.querySelector(".wl-agree")?.classList.contains("is-bad"),
+      focused: document.activeElement === document.querySelector(".wl-agree .k-sw"),
+    }));
+    t.eq(blocked, { bad: true, focused: true }, "未同意时点击主键应标红同意条并聚焦开关");
+
+    // 选「仅国内镜像」，再点开关同意 -> 主键恢复亮起，点完写入 source/modSource/updateSource 并进首页
+    await page.click('.wl-fields [data-value="mirror"]');
+    await page.click(".wl-agree .k-sw");
+    t.eq(await page.getAttribute('[data-wl="next"]', "aria-disabled"), "false", "同意后主键可用");
+    await page.click('[data-wl="next"]');
+
+    await page.waitForSelector("#dock:not([hidden])");
+    await t.until(() => t.mock.state.config.onboarded === true, "应提交 onboarded");
+    t.eq([
+      t.mock.state.config.tosAccepted,
+      t.mock.state.config.tosVersion,
+      t.mock.state.config.source,
+      t.mock.state.config.modSource,
+      t.mock.state.config.updateSource,
+    ], [true, 2, "mirror", "mirror", "site"], "引导页下载源应同时写进全部三条（B5-21）");
+  },
+
+  "不同意并退出（B5-19）：直调 shutdown、不写配置、整页显示已退出": async t => {
+    await t.state({ onboarded: false, stage5: { tosVersion: 0 } });
+    let shutdownHits = 0;
+    const page = await t.open("#/", {
+      setup: async ctx => {
+        await ctx.route("**/api/shutdown", r => {
+          shutdownHits++;
+          return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, data: "bye" }) });
+        });
+      },
+    });
+    await page.waitForSelector('[data-wl="quit"]');
+    await page.click('[data-wl="quit"]');
+    await t.until(() => shutdownHits === 1, "应调用 POST /api/shutdown");
+    await page.waitForSelector(".k-page-state");
+    t.eq(await page.textContent(".k-page-t1"), "MineDeck 已退出", "应展示已退出状态");
+    t.eq(t.mock.state.config.onboarded, false, "未同意退出不得保存任何配置");
+  },
+
+  "老用户只补新版协议（B5-22）：不问下载源和存放位置、不触发搬家": async t => {
+    await t.state({
+      onboarded: true,
+      stage5: {
+        tosVersion: 1,
+        relocate: { shouldSuggest: true, loc: "desktop", currentDir: "C:\\Users\\demo\\Desktop", destDir: "D:\\MineDeck", dd: "" },
+      },
+    });
+    const page = await t.open("#/");
+    await page.waitForSelector(".wl-page");
+    t.eq(await page.$(".wl-fields"), null, "老用户只补协议，不应再显示下载源和存放文件夹");
+    await page.click(".wl-agree .k-sw");
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector("#dock:not([hidden])");
+    t.eq(t.mock.state.config.tosVersion, 2, "老用户同意后升级 tosVersion");
+  },
+
+  "不合适位置弹出搬家建议卡（B5-20）：支持更改位置、留在这里与移动并重新打开": async t => {
+    // 1) 更改位置 + 移动并重新打开
+    await t.state({
+      onboarded: false,
+      stage5: {
+        tosVersion: 0,
+        relocate: {
+          shouldSuggest: true,
+          loc: "downloads",
+          currentDir: "C:\\Users\\demo\\Downloads\\MineDeck",
+          destDir: "C:\\MineDeck",
+          dd: "low",
+          dFreeBytes: 6 * 1024 * 1024 * 1024,
+        },
+      },
+    });
+    const page = await t.open("#/", {
+      setup: async ctx => {
+        await ctx.route("**/api/pickdir", r => r.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: true, data: { path: "E:\\Games" } }),
+        }));
+      },
+    });
+    await page.waitForSelector(".wl-page");
+    await page.click('.wl-fields [data-value="official"]');
+    await page.click(".wl-agree .k-sw");
+    await page.click('[data-wl="next"]');
+
+    await page.waitForSelector(".wl-mvc");
+    t.eq(t.mock.state.config.onboarded, false, "切到搬家建议卡时先不写配置");
+    const mvText = await page.evaluate(() => ({
+      head: document.querySelector(".wl-q")?.textContent,
+      why: document.querySelector(".wl-nt.is-warn")?.textContent,
+      dd: document.querySelectorAll(".wl-nt")[1]?.textContent,
+      dst: document.querySelector(".wl-dst .wl-pt")?.textContent,
+    }));
+    t.eq(mvText, {
+      head: "建议将 MineDeck 移至专门的文件夹",
+      why: "「下载」文件夹常被定期清理",
+      dd: "D 盘空间不足，默认放在 C 盘",
+      dst: "C:\\MineDeck",
+    }, "搬家卡原因、D 盘回退说明与默认目标");
+
+    await page.click('[data-wl="pick"]');
+    await t.until(() => page.evaluate(() => document.querySelector(".wl-dst .wl-pt")?.textContent === "E:\\Games\\MineDeck"), "选文件夹后自动附加 MineDeck 子目录");
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector(".k-page-state");
+    t.eq(await page.textContent(".k-page-t1"), "正在从新位置重新打开…", "提交移动后展示重新打开整页状态");
+    t.eq(t.mock.state.stage5.lastRelocate, {
+      destDir: "E:\\Games\\MineDeck",
+      source: "official",
+      modSource: "official",
+      updateSource: "github",
+    }, "POST /api/relocate 应携带目标路径与三条下载源");
+
+    // 2) 留在这里：正常写配置进首页
+    const page2 = await t.open("#/");
+    await t.state({
+      onboarded: false,
+      stage5: {
+        tosVersion: 0,
+        relocate: { shouldSuggest: true, loc: "desktop", currentDir: "C:\\Users\\demo\\Desktop", destDir: "D:\\MineDeck", dd: "" },
+      },
+    });
+    await page2.reload();
+    await page2.waitForSelector(".wl-page");
+    await page2.click(".wl-agree .k-sw");
+    await page2.click('[data-wl="next"]');
+    await page2.waitForSelector('[data-wl="stay"]:not(.is-off)');
+    await page2.click('[data-wl="stay"]');
+    await page2.waitForSelector("#dock:not([hidden])");
+    t.eq(t.mock.state.config.onboarded, true, "点「留在这里」应写配置并进入首页");
+  },
+};

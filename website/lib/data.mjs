@@ -78,7 +78,7 @@ export function buildModel({ raw, repoInfo, contributors, activity, cfg, generat
       tag: r.tag_name, name: r.name || r.tag_name, prerelease: !!r.prerelease, channel: r.prerelease ? 'beta' : 'stable',
       published_at: r.published_at, date_local: localTime(r.published_at), day_local: localDay(Date.parse(r.published_at)),
       html_url: r.html_url, legacy, group: legacy ? 'legacy' : major,
-      summary: summary(r.body), body_html: body.html, toc: body.toc, assets, exe,
+      summary: summary(r.body), notes: r.body || '', body_html: body.html, toc: body.toc, assets, exe,
     };
   });
   // 上一版/下一版（按时间）与同渠道上一版；距上一版天数；有无更新的同渠道版本

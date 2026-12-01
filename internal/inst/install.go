@@ -307,12 +307,19 @@ func (m *Manager) runCreateWith(ctx context.Context, t *tasks.Task, req CreateRe
 		if err := fetchToInstance(ctx, t, art, "forge", dir, art.FileName); err != nil {
 			return err
 		}
-		// 传统 Forge（<=1.16.5）安装器会直连 Mojang 下载原版服务端，
+		// 传统 Forge（<=1.16.5）和现代 Forge（>=1.17）安装器都会直连 Mojang 下载原版服务端，
 		// 预放置到其检查路径可让安装器校验哈希后跳过下载。
 		if newer117, err := mcsrc.NewerOrEqual(ctx, req.MC, "1.17"); err == nil && !newer117 {
 			t.Logf("预放置原版服务端（加速安装器）")
 			if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC,
 				dir, "minecraft_server."+req.MC+".jar"); err != nil {
+				return err
+			}
+		} else {
+			t.Logf("预放置原版服务端（加速安装器）")
+			preDest := ForgeVanillaRelPath(filepath.Join(dir, art.FileName), req.MC)
+			if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC,
+				dir, preDest); err != nil {
 				return err
 			}
 		}
@@ -606,8 +613,10 @@ func copyFileContext(ctx context.Context, src, dst string) error {
 }
 
 // runInstaller 以匹配的 Java 运行 Forge/NeoForge 官方安装器（--installServer）。
-// 加固：镜像参数（--mirror 指向 BMCLAPI）+ 网络抖动自动重试。
+// 加固：共享库缓存复用 + 镜像参数（--mirror 指向 BMCLAPI）+ 网络抖动自动重试 + 失败时保留安装日志。
 func runInstaller(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string) error {
+	installerPath := filepath.Join(dir, installerJar)
+	restoreCachedLibraries(ctx, t, dir, installerPath)
 	var lastErr error
 	for attempt := 1; attempt <= 3; attempt++ {
 		if attempt > 1 {
@@ -620,14 +629,21 @@ func runInstaller(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar
 			}
 		}
 		lastErr = runInstallerOnce(ctx, t, javaExe, dir, installerJar)
+		// 无论成败，立即把校验通过的依赖库回收到共享缓存，防止失败清理目录后重复下载
+		harvestInstalledLibraries(dir, installerPath)
 		if lastErr == nil {
 			return nil
 		}
 		if ctx.Err() != nil {
+			preserveInstallerLog(dir, installerJar)
 			return ctx.Err()
 		}
 	}
-	return errhint.Wrap(fmt.Errorf("安装器多次运行失败：%w。请查看服务器文件夹里的 installer.jar.log，或在「设置 → 下载与网络」中切换下载源后重试。", lastErr), "可以在「设置 → 下载与网络」切换下载源重试，或查看安装日志")
+	if savedLog := preserveInstallerLog(dir, installerJar); savedLog != "" {
+		t.Logf("安装器日志已保存到：%s", savedLog)
+		return errhint.Wrap(fmt.Errorf("安装器多次运行失败：%w。安装日志已保存到 %s，也可在「设置 → 下载与网络」中切换下载源后重试。", lastErr, savedLog), "可以在「设置 → 下载与网络」切换下载源重试，或查看已保存的安装日志")
+	}
+	return errhint.Wrap(fmt.Errorf("安装器多次运行失败：%w。可在「设置 → 下载与网络」中切换下载源后重试，或展开任务日志查看输出。", lastErr), "可以在「设置 → 下载与网络」切换下载源重试，或查看安装日志")
 }
 
 func runInstallerOnce(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string) error {
@@ -772,7 +788,10 @@ func locateLaunchTarget(dir string, core mcsrc.Core, ctx context.Context, mc str
 			}
 		}
 	}
-	return "", fmt.Errorf("安装器未生成可识别的服务端启动文件，请查看服务器文件夹中的 installer.log")
+	if savedLog := preserveInstallerLog(dir, ""); savedLog != "" {
+		return "", fmt.Errorf("安装器未生成可识别的服务端启动文件，安装日志已保存到 %s", savedLog)
+	}
+	return "", fmt.Errorf("安装器未生成可识别的服务端启动文件，请展开任务日志查看安装器输出")
 }
 
 // log4shell 缓解参数（Mojang 官方方案，见 minecraft.net 2021-12-10 的公告）：
