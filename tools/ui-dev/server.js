@@ -878,6 +878,28 @@ const ASST_DIAG = {
 const ASST_MD = "按你说的情况，常见原因有这几个：\n\n### 先检查\n\n1. **端口**有没有被占用（默认 `25565`）\n2. 防火墙有没有放行 Java\n   - 内网穿透的隧道是不是在运行\n\n| 项目 | 现在 | 建议 |\n| --- | --- | --- |\n| 内存 | 4 GB | 6 GB |\n\n```\n/whitelist add Steve\n```\n\n> 改设置之前我都会先问你。\n\n顺便：<img src=x onerror=\"window.__xss=1\"> 这段 HTML 应该原样显示。详见 [Paper 文档](https://docs.papermc.io/)。";
 const ASST_LAG = "[21:42:10] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 5210ms or 104 ticks behind";
 function asstQuota(state) { return { used: (state.ai.today.assistant || {}).tokens || 0, limit: state.ai.quota.assistant || 0 }; }
+// 同后端 estimateTokens：码点大于 0x2E80 的每个算 1，其余码点每 4 个算 1（向下取整），两者相加
+function asstEstTokens(s) {
+  let wide = 0, narrow = 0;
+  for (const ch of String(s || "")) { if (ch.codePointAt(0) > 0x2e80) wide++; else narrow++; }
+  return wide + Math.floor(narrow / 4);
+}
+// 对话历史里每一轮都会照发的图片张数（同后端）：没撤回的用户消息里的图片附件
+const asstImages = s => s.items.reduce((n, it) => n + (it.kind === "user" && !it.withdrawn ? (it.files || []).filter(f => f.kind === "image").length : 0), 0);
+// 会话用不了的原因（同后端的 stale）：仿真后端只模拟「换成不支持图片的模型」这一条（/__mock/state 的 { stage6: { vision: false } }）
+const asstStale = (state, s) => (state.stage6 && state.stage6.vision === false && asstImages(s) > 0 ? "这个会话里有图片，当前模型不支持图片，请开新会话" : "");
+// 发送前按今日额度拦（同后端）：上限 > 0、还没用完、估算超出剩余时回 429 的文案，不拦回 ""。
+// 估算 = 文字 + 这次附上的排错资料 + 每个文本附件的块 +（这次的图片 + 对话历史里每轮都重发的图片）× 1600
+function asstOverQuota(state, s, { text = "", attach = false, blocks = [], imgs = 0 }) {
+  const q = asstQuota(state);
+  if (!(q.limit > 0 && q.used < q.limit)) return "";
+  const images = asstImages(s), rem = q.limit - q.used;
+  const est = asstEstTokens(text) + (attach ? asstEstTokens(s.attachText) : 0) + blocks.reduce((n, b) => n + asstEstTokens(b), 0) + (imgs + images) * 1600;
+  if (est <= rem) return "";
+  return images > 0
+    ? `本次内容预计约 ${est} token（含对话里每轮都会重发的 ${images} 张图片），超出今日剩余额度（${rem} token）`
+    : `本次内容预计约 ${est} token，超出今日剩余额度（${rem} token）`;
+}
 function asstStatus(state) {
   const a = state.ai, missing = aiMissing(a), enabled = !missing;
   return { enabled, allowed: enabled && (a.local || state.asst.lan), local: a.local, lan: state.asst.lan, missing: missing || undefined,
@@ -885,15 +907,18 @@ function asstStatus(state) {
 }
 // 发给界面的一条：去掉交还给 AI 的原文（同后端的 slim）
 const asstSlim = it => JSON.parse(JSON.stringify({ ...it, sent: undefined, tools: it.tools && it.tools.map(t => ({ ...t, sent: undefined })) }));
+// images（历史里每轮重发的图片张数）、attachTokens（打包好还没发的排错资料估的 token 数）为 0 时不带，同后端
 function asstView(state, s) {
   return { id: s.id, title: s.title, inst: s.inst, created: s.created, updated: s.updated, origin: s.origin, actor: s.actor,
     model: state.ai.model, preset: state.ai.preset, items: s.items.map(asstSlim), busy: s.busy, waiting: s.waiting, needReply: s.needReply,
-    stale: "", long: false, attach: s.attachText ? s.attachText.length : 0, quota: asstQuota(state) };
+    stale: asstStale(state, s), long: false, attach: s.attachText ? s.attachText.length : 0,
+    images: asstImages(s) || undefined, attachTokens: asstEstTokens(s.attachText) || undefined, quota: asstQuota(state) };
 }
 function asstEmit(s, ev) { const d = `data: ${JSON.stringify(ev)}\n\n`; for (const r of s.subs) r.write(d); }
 function asstState(state, s) {
   const v = asstView(state, s);
-  asstEmit(s, { type: "state", busy: v.busy, waiting: v.waiting, needReply: v.needReply, stale: "", long: false, attach: v.attach, title: v.title, quota: v.quota });
+  asstEmit(s, { type: "state", busy: v.busy, waiting: v.waiting, needReply: v.needReply, stale: v.stale, long: false, attach: v.attach,
+    images: v.images, attachTokens: v.attachTokens, title: v.title, quota: v.quota });
 }
 const asstSleep = ms => new Promise(r => setTimeout(r, ms));
 function asstScript(s, text, attach) {
@@ -5970,11 +5995,15 @@ async function stage6Handler(state, req, res, p, m, seg, u) {
   if (isJsonMsg) {
     if (!st.enabled) return err(res, 400, AI_DISABLED), true;
     const b = await readBody(req);
-    let text = String((b && b.text) || "").trim();
+    const typed = String((b && b.text) || "").trim(); // 估算按用户敲的字算，不算空着时补上的那句
+    let text = typed;
     if (s.busy) return err(res, 409, "上一条消息还在回复，等它说完或者先点停止"), true;
     if (b && b.attach && !s.attachText) return err(res, 409, "排错资料已经过期，请重新点「让 AI 分析」生成预览"), true;
     if (b && b.attach && !text) text = "请帮我分析这台服务器的问题。";
     if (!text) return err(res, 400, "消息是空的"), true;
+    // 纯文字消息也照样按今日额度拦（同后端），被拦的请求不作废确认卡片、不留消息
+    const over = asstOverQuota(state, s, { text: typed, attach: !!(b && b.attach) });
+    if (over) return err(res, 429, over), true;
     const who = st.local ? "本机" : "192.168.1.50";
     cancelPendingOn(s, who);
     const masked = text.replace(/C:\\Users\\[^\\\s]+/g, "C:\\Users\\<用户名>").replace(/\b192\.168\.\d+\.\d+\b/g, "<局域网IP>");
@@ -6092,7 +6121,8 @@ async function stage6Handler(state, req, res, p, m, seg, u) {
     const rawBuf = Buffer.concat(chunks);
     const { fields, files } = stage6ParseMultipart(rawBuf, req.headers["content-type"]);
     const attach = fields.attach === "1" || fields.attach === "true";
-    let text = String(fields.text || "").trim();
+    const typed = String(fields.text || "").trim(); // 估算按用户敲的字算，不算空着时补上的那句
+    let text = typed;
     if (attach && !s.attachText) return err(res, 409, "排错资料已经过期，请重新点「让 AI 分析」生成预览"), true;
     if (files.length > 6) return err(res, 400, "一条消息最多附带 6 个附件"), true;
     let thumbs = {};
@@ -6151,13 +6181,8 @@ async function stage6Handler(state, req, res, p, m, seg, u) {
     if (attach && !text && !items.length) text = "请帮我分析这台服务器的问题。";
     if (!text && !items.length) return err(res, 400, "消息是空的"), true;
 
-    const q = asstQuota(state);
-    if (q.limit > 0 && q.used < q.limit) {
-      const pack = attach ? s.attachText : "";
-      const estChars = text.length + pack.length + blocks.reduce((a, b) => a + b.length, 0);
-      const est = Math.ceil(estChars / 1.6) + imgCount * 1600;
-      if (est > q.limit - q.used) return err(res, 429, `本次内容预计约 ${est} token，超出今日剩余额度（${q.limit - q.used} token）`), true;
-    }
+    const over = asstOverQuota(state, s, { text: typed, attach, blocks, imgs: imgCount });
+    if (over) return err(res, 429, over), true;
 
     const who = st.local ? "本机" : "192.168.1.50";
     cancelPendingOn(s, who);

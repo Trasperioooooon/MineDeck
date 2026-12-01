@@ -2,8 +2,9 @@
 // 作为回调交给 core。core 不引用外面任何一层，要动界面的地方只调这里交进去的回调。
 //
 // 已接上：标题栏（含未保存关窗拦截）、底部胶囊与向导底栏（ctx.shell）、局域网整页缩放、窗口版冷启动画面、
-// 离开前拦弹窗、关窗确认弹窗、局域网登录框、防拖放另开小窗、全局悬停提示、条件未满足按钮、全局报错提示与首页。
-// 后续接入：新建、导入、任务进度、详情页、全局设置、工具箱、AI 助手，以及第一次打开的引导（没同意协议时不装胶囊、直接画引导页）。
+// 离开前拦弹窗、关窗确认弹窗、局域网登录框、防拖放另开小窗、全局悬停提示、条件未满足按钮、全局报错提示；
+// 首页、新建、导入、任务进度、详情页、全局设置、工具箱几页的路由，跟着胶囊装的 AI 助手抽屉，
+// 以及第一次打开的引导（没同意协议时不装胶囊、直接画引导页）。
 
 import { configure } from "./core/api.js";
 import { appInfo } from "./core/data.js";
@@ -75,6 +76,9 @@ function startApp() {
     wnav: document.getElementById("wnav"),
     pages,
   });
+  // AI 助手抽屉（阶段 6）：浮在页面上、跨路由常驻，不是地址。跟胶囊一起装，所以引导页没走完（没同意协议）时不装；
+  // 按需加载，模块到了才挂，不挡路由起步
+  import("./shell/assistant.js").then(m => m.mountAssistant(shell), reportError);
 
   router.start({
     el: pages,
@@ -92,10 +96,8 @@ function startApp() {
       // ---- 阶段 5：全局设置、引导页、下载与更新 ----
       { path: "/settings/:sec?", page: () => import("./pages/settings/index.js") },
       // ---- 阶段 5 结束 ----
-      // ---- 阶段 6：AI 助手面板、工具箱 ----
-      ...(import("./shell/assistant.js").then(m => m.mountAssistant(shell), reportError), [
-        { path: "/toolbox/:tool?", page: () => import("./pages/toolbox/index.js") },
-      ]),
+      // ---- 阶段 6：工具箱（AI 助手抽屉不是地址，在上面跟胶囊一起装） ----
+      { path: "/toolbox/:tool?", page: () => import("./pages/toolbox/index.js") },
       // ---- 阶段 6 结束 ----
     ],
     // 旧地址对照表（前端结构第四节）：目标页有了才登记，其余的跟着各页加
