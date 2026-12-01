@@ -312,19 +312,26 @@ func protectedMatch(prot, p string) bool {
 // winTrimmed 照 Windows 打开文件时的规矩，把每一级末尾的点和空格去掉以后的写法（打开「secrets.json 」「.ssh.\config」
 // 打开的是「secrets.json」「.ssh\config」）。只拿来查名单，宁可多拦，不拿来打开。
 func winTrimmed(p string) string {
+	p = filepath.Clean(p)
 	vol := filepath.VolumeName(p)
 	parts := strings.Split(p[len(vol):], string(filepath.Separator))
 	for i, s := range parts {
+		if s == "" {
+			continue
+		}
 		if t := strings.TrimRight(s, ". "); t != "" {
 			parts[i] = t
+		} else {
+			parts[i] = "." // 只有点和空格的一级（「. 」「...」）打开时等于没有：交给下面的 Clean 去掉，别让它遮住前一级的文件名
 		}
 	}
-	return vol + strings.Join(parts, string(filepath.Separator))
+	return filepath.Clean(vol + strings.Join(parts, string(filepath.Separator)))
 }
 
 // realForms prot 解开以后的写法，两种都要：它自己解开（它本身是链接时只有这样对得上），和它所在的文件夹解开以后接上名字
 // （它在、却打不开的时候只有这样查得清）。都查不清时为空。
 func realForms(prot string) []string {
+	prot = filepath.Clean(prot)
 	var out []string
 	if rp, err := inst.RealPathStrict(prot); err == nil {
 		out = append(out, rp)
@@ -705,7 +712,8 @@ func setReadOutcome(sess *Session, readID, status, sent, errText string) *Item {
 const readFilesSetOp = "ai.readfiles.set"
 
 // readApproved 用户批准以后读：按路径重新打开、重新查一遍（同 openHostFile），落点还得是挂卡片时的那一个（wantReal，
-// 空的是老版本存下的卡片，不比）——挂卡片到现在这段时间里路径被改指到别处，哪怕不在名单上也不读。
+// 空的是老版本存下的卡片，不比）——挂卡片到现在这段时间里路径被改指到别处，哪怕不在名单上也不读。两个落点都是按句柄问出来、
+// 大小写照磁盘上的，逐字比较（同 inst.InsideReal：打开了「区分大小写」的文件夹里，只差大小写的是两个文件）。
 // 读到了状态记成这次的决定（once / always）。
 func (s *Service) readApproved(path, wantReal, decision string) (status, content, errText string, isErr bool) {
 	hf, err := s.openHostFile(path)
@@ -714,7 +722,7 @@ func (s *Service) readApproved(path, wantReal, decision string) (status, content
 	}
 	if err == nil {
 		defer hf.Close()
-		if wantReal != "" && !strings.EqualFold(hf.real, wantReal) {
+		if wantReal != "" && hf.real != wantReal {
 			err = errors.New("确认卡片挂出来以后，这个路径已经指到别的文件了，没有读取；需要的话请重新请求读取")
 		} else {
 			var body string

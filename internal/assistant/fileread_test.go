@@ -173,6 +173,8 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 		filepath.Join(baseDir, "secrets.json "), // 末尾带空格，同上：打开之前就拦，不让拿它试文件在不在
 		filepath.Join(homeDir, "certs", "private.key."),
 		filepath.Join(homeDir, ".ssh.", "config"),
+		filepath.Join(homeDir, "proj", ".env", ". "), // 只有点和空格的最后一级不能遮住前一级的文件名
+		filepath.Join(homeDir, "certs", "server.pem", "..."),
 		filepath.Join(baseDir, "data", "mcp", "settings.json"),
 		filepath.Join(homeDir, ".ssh", "config"),
 		filepath.Join(homeDir, ".ssh", "id_ed25519"),

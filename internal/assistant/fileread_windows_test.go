@@ -111,7 +111,12 @@ func TestFileReadShortNamesAndTrailingDots(t *testing.T) {
 	mustWrite(t, filepath.Join(baseDir, "config.json"), `{"source":"CONFIG_MARKER"}`)
 	mustWrite(t, filepath.Join(baseDir, "secrets.json"), `{"ai.key":"SECRETS_MARKER"}`)
 
-	for _, p := range []string{homeDir + `\.ssh.\config`, ssh + `\config `, baseDir + `\config.json `, baseDir + `\config.json.`} {
+	for _, p := range []string{
+		homeDir + `\.ssh.\config`, ssh + `\config `, baseDir + `\config.json `, baseDir + `\config.json.`,
+		// 盘上没有的（tunnels.json 这里没建）和打开时根本找不到的（中间一级末尾带空格）也得是 secret，不能是「找不到」：
+		// 打开之前按写法就拦，不让拿这些写法试密钥文件在不在
+		baseDir + `\tunnels.json `, baseDir + `\tunnels.json. `, homeDir + `\.ssh \config`, homeDir + `\proj\.env\. `,
+	} {
 		if st, content := readOnce(f.as, p); st != "secret" || strings.Contains(content, "_MARKER") {
 			t.Errorf("%q：状态 %s，内容 %.80q", p, st, content)
 		}
@@ -130,7 +135,7 @@ func TestFileReadShortNamesAndTrailingDots(t *testing.T) {
 }
 
 // 程序目录本身在目录联接下面：里面的文件照样算在里面、直接读；从真实位置写的 MineDeck 自己的文件照样拦下，
-// 包括助手开起来以后才建的 data/mcp、原文件不在只剩备份的 tunnels.json.bak-…。
+// 包括助手开起来以后才建的 data/mcp、原文件不在只剩备份的 tunnels.json.bak-…，以及原文件在、却打不开时的备份。
 func TestFileReadBaseUnderJunction(t *testing.T) {
 	f, baseDir, homeDir, _ := newFileReadFixture(t)
 	mustWrite(t, filepath.Join(baseDir, "logs", "app.log"), "APP_MARKER")
@@ -146,25 +151,41 @@ func TestFileReadBaseUnderJunction(t *testing.T) {
 	if st, content := readOnce(s, filepath.Join(linkBase, "logs", "app.log")); st != "done" || !strings.Contains(content, "APP_MARKER") {
 		t.Errorf("程序目录在联接下面，里面的日志应直接读：状态 %s，内容 %.80q", st, content)
 	}
-	for _, p := range []string{
-		filepath.Join(baseDir, "config.json"),
-		filepath.Join(baseDir, "data", "mcp", "settings.json"),
-		filepath.Join(baseDir, "tunnels.json.bak-20261201-120000"),
-	} {
-		if st, content := readOnce(s, p); st != "secret" || strings.Contains(content, "_MARKER") {
-			t.Errorf("从真实位置写程序目录里 MineDeck 自己的 %s 也应拦下：状态 %s，内容 %.80q", filepath.Base(p), st, content)
+	check := func() {
+		t.Helper()
+		for _, p := range []string{
+			filepath.Join(baseDir, "config.json"),
+			filepath.Join(baseDir, "data", "mcp", "settings.json"),
+			filepath.Join(baseDir, "tunnels.json.bak-20261201-120000"),
+		} {
+			if st, content := readOnce(s, p); st != "secret" || strings.Contains(content, "_MARKER") {
+				t.Errorf("从真实位置写程序目录里 MineDeck 自己的 %s 也应拦下：状态 %s，内容 %.80q", filepath.Base(p), st, content)
+			}
 		}
 	}
+	check()
+
+	// tunnels.json 在、却打不开（这里是一个指向已删文件夹的目录联接）：解不开它本身，要靠「所在文件夹解开 + 名字」认出备份
+	dead := filepath.Join(homeDir, "dead")
+	if err := os.MkdirAll(dead, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mkJunction(t, filepath.Join(baseDir, "tunnels.json"), dead)
+	if err := os.Remove(dead); err != nil {
+		t.Fatal(err)
+	}
+	check()
 }
 
 // 挂卡片时路径指到无害的文件夹（一个目录联接），批准之前被改指到别处：批准时重新打开、按真实位置再查，
 // 指到 .ssh 的按名单拦下；指到别的不在名单上的文件也不读（落点和挂卡片时不一样了）。
 func TestFileReadApproveRechecksRealLocation(t *testing.T) {
 	for _, c := range []struct {
-		name, retarget, want string
+		name, retarget, decision, want string
 	}{
-		{"改指到 .ssh", ".ssh", "secret"},
-		{"改指到别的普通文件夹", "other", "error"},
+		{"改指到 .ssh", ".ssh", "once", "secret"},
+		{"改指到别的普通文件夹", "other", "once", "error"},
+		{"改指到别的普通文件夹、点的是总是允许", "other", "always", "error"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, _, homeDir, _ := newFileReadFixture(t)
@@ -194,10 +215,10 @@ func TestFileReadApproveRechecksRealLocation(t *testing.T) {
 				t.Fatal(err)
 			}
 			mkJunction(t, swap, filepath.Join(homeDir, c.retarget))
-			if _, err := f.as.DecideFileRead(local, sid, ti.Proposal.ID, "once"); err != nil {
+			if _, err := f.as.DecideFileRead(local, sid, ti.Proposal.ID, c.decision); err != nil {
 				t.Fatal(err)
 			}
-			v := f.wait(sid, func(v *View) bool { return !v.Waiting && len(v.Items) >= 3 })
+			v := f.wait(sid, func(v *View) bool { return !v.Waiting && !v.Busy && len(v.Items) >= 3 })
 			if got := tool(v, "file_read"); got.Status != c.want {
 				t.Errorf("批准前联接被改指到 %s，批准时应为 %s：%+v", c.retarget, c.want, got)
 			}
