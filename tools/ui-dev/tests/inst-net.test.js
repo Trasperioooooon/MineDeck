@@ -73,7 +73,7 @@ module.exports = {
 
     await page.click('.np-nd[data-node="12"]');
     await t.until(async () => (await buildBtn.getAttribute("aria-disabled")) !== "true", "选完节点建隧道按钮亮起");
-    t.ok((await buildBtn.textContent()).includes("建隧道"), "无隧道时右上角按钮为「建隧道」");
+    t.eq((await buildBtn.textContent()).trim(), "新建隧道", "无隧道时右上角按钮为「新建隧道」");
     await buildBtn.click();
 
     // 建好并启动后切到已绑定卡片视图
@@ -89,6 +89,8 @@ module.exports = {
     // 点「更换节点」走 C9 原子迁移成功
     await page.click('.nt-card-acts button:has-text("更换节点")');
     await page.waitForSelector(".nt-swap-left");
+    t.eq(await page.locator(".nt-swap-left .k-btn-ico").getAttribute("aria-label"), "返回隧道", "换节点返回按钮含无障碍名称（建议-19）");
+    t.eq((await page.textContent(".nt-swap-left .k-btn-ico")).trim(), "", "换节点返回按钮为纯图标按钮（建议-19）");
     await page.click('.np-nd[data-node="17"]');
     await page.click('.nt-act-btn:has-text("确认更换")');
     await t.until(() => t.mock.state.stage4.lastTunnelMove && t.mock.state.stage4.lastTunnelMove.node === 17 && t.mock.state.stage4.lastTunnelMove.deleteOldOnPlatform === true, "触发 C9 POST /api/tunnels/{id}/move");
@@ -168,6 +170,7 @@ module.exports = {
     await page.waitForSelector(".nt-bound .nt-voice-card.is-empty");
 
     // 三.12：已绑卡片起停按钮写「停止隧道」，未建语音卡按钮写「新建语音隧道」且提示与游戏同端口（25577）
+    t.eq(await page.locator(".nt-card:not(.nt-voice-card) .nt-lb").getAttribute("data-tip"), "公网玩家在多人游戏中添加服务器时使用此地址", "游戏隧道地址标签含 data-tip（建议-19）");
     t.ok((await page.textContent(".nt-card:not(.nt-voice-card) .nt-card-foot")).includes("停止隧道"), "起停按钮写停止隧道（三.12）");
     t.ok((await page.textContent(".nt-voice-card")).includes("与游戏同端口（25577）"), "语音端口 -1 显示同游戏端口 25577（三.2）");
     t.ok((await page.textContent(".nt-voice-card button.k-btn-pri")).includes("新建语音隧道"), "语音按钮写新建语音隧道（三.12）");
@@ -189,6 +192,8 @@ module.exports = {
     await t.until(() => voicePostBody && voicePostBody.purpose === "voice", "提交新建语音隧道请求");
     t.eq(voicePostBody.localPort, 25577, "voice.port=-1 时语音隧道使用当前游戏端口 25577（三.2）");
     await page.waitForSelector(".nt-voice-card:not(.is-empty)");
+    t.eq(await page.locator(".nt-voice-card .nt-lb").getAttribute("data-tip"), "MineDeck 已自动写入 Simple Voice Chat 的 voice_host，玩家无需手动填写", "语音地址标签含 data-tip（建议-19）");
+    t.eq(await page.locator(".nt-voice-card .nt-kv-row").getAttribute("data-tip"), "在 OpenFrp 控制台中对应的隧道名称", "语音隧道行含 data-tip（建议-19）");
 
     // 点「更换节点」核对顶栏写「更换节点」，选择支持 UDP 的 #17 执行 C9 随迁
     await page.click('.nt-card-acts button:has-text("更换节点")');
@@ -198,9 +203,11 @@ module.exports = {
     await page.click('.nt-act-btn:has-text("确认更换")');
     await t.until(() => t.mock.state.stage4.lastTunnelMove && t.mock.state.stage4.lastTunnelMove.moveVoice === true && t.mock.state.stage4.lastTunnelMove.voiceNode === 17, "C9 换节点带上 moveVoice 与 voiceNode（三.2）");
 
-    // old-platform-kept 告警条照实显示
+    // old-platform-kept 真实对象结构告警条照实显示（阻塞-1）
     await page.waitForSelector(".nt-warn-bar");
-    t.ok((await page.textContent(".nt-warn-bar")).includes("旧平台上的原隧道未能自动删除"), "显示 old-platform-kept 告警条（三.2）");
+    const warnText = await page.textContent(".nt-warn-bar");
+    t.ok(warnText.includes("旧隧道已从本机移除，但未能从原平台删除"), "显示 tasks.Warning.title（阻塞-1）");
+    t.ok(warnText.includes("原平台上的旧隧道「create_game」请稍后在服务商后台手动清理"), "显示 tasks.Warning.note（阻塞-1）");
   },
 
   "状态刷新不重建公网端口输入与已绑卡片（三.4），503 隧道读取失败显示错误态并可重试（三.5）": async t => {
@@ -337,5 +344,254 @@ module.exports = {
       x.running === false &&
       x.autoStart === false
     ), "关闭自建 frps 后停止隧道并取消跟随服务器启动");
+  },
+
+  "跨途径切换（自建 frps 与平台隧道互切）停止解绑旧游戏隧道且保留平台记录（阻塞-3）": async t => {
+    await t.state({
+      accounts: { openfrp: { state: "connected" } },
+      stage3: { frps: { addr: "frp.global.example", port: 7000, tokenSet: true } },
+      tunnels: [
+        {
+          id: "tun-of-switch",
+          provider: "openfrp",
+          name: "create_of_game",
+          platformName: "create_of_game",
+          proxyId: "203117",
+          nodeId: 12,
+          nodeName: "宿迁电信",
+          boundInstance: "机械动力整合包",
+          purpose: "game",
+          running: true,
+          online: true,
+          publicAddr: "cn-sq-ct-1.openfrp.top:23456",
+          autoStart: true,
+        },
+      ],
+    });
+
+    const page = await t.open(netUrl("机械动力整合包"));
+    await page.waitForSelector(".nt-bound .nt-card");
+
+    // 1) 平台隧道 -> 自建 frps：停止并解绑旧平台游戏隧道、关闭跟随启动，绝不删除平台隧道
+    await page.click('.np-vcard[data-via="lan"]');
+    await page.waitForSelector(".np-frpp .k-sw");
+    await page.click(".np-frpp .k-sw");
+    const rpIn = page.locator('.np-frpp input[aria-label="公网端口"]').first();
+    await rpIn.fill("25588");
+    await page.click(".np-frps-foot button");
+
+    await t.until(() => {
+      const custom = t.mock.state.tunnels.find(x => x.provider === "custom" && x.boundInstance === "机械动力整合包");
+      const oldOf = t.mock.state.tunnels.find(x => x.id === "tun-of-switch");
+      return custom && custom.running === true && custom.autoStart === true &&
+        oldOf && oldOf.running === false && !oldOf.boundInstance && oldOf.autoStart === false;
+    }, "切到自建 frps 后旧 OpenFrp 游戏隧道已停止、解绑且关闭跟随启动");
+    t.ok(t.mock.state.accounts.openfrp.tunnels.some(x => x.proxyId === "203117"), "切往自建 frps 未误删远端平台隧道");
+    t.eq(t.mock.state.accounts.lastDelete, null, "未调用连平台删除接口");
+    await t.until(async () => !(await page.textContent('.np-vcard[data-via="openfrp"] .np-vcard-meta')).includes("游戏隧道"), "OpenFrp 卡片同步清除游戏隧道运行态");
+
+    // 2) 自建 frps -> 平台隧道：停止并解绑旧自建 frps 隧道、关闭跟随启动
+    await page.click('.np-vcard[data-via="openfrp"]');
+    await page.waitForSelector('.np-nd[data-node="12"]');
+    await page.click('.np-nd[data-node="12"]');
+    await t.until(async () => (await page.locator(".nt-act-btn").getAttribute("aria-disabled")) !== "true", "选定节点后新建按钮亮起");
+    await page.click(".nt-act-btn");
+    await page.waitForSelector(".nt-bound .nt-card");
+
+    await t.until(() => {
+      const custom = t.mock.state.tunnels.find(x => x.provider === "custom");
+      const newOf = t.mock.state.tunnels.find(x => x.provider === "openfrp" && x.boundInstance === "机械动力整合包");
+      return custom && custom.running === false && !custom.boundInstance && custom.autoStart === false &&
+        newOf && newOf.running === true;
+    }, "切回平台隧道后旧自建 frps 隧道已停止、解绑且关闭跟随启动");
+    await t.until(async () => (await page.textContent('.np-vcard[data-via="lan"] .np-vcard-meta')).includes("同一 Wi-Fi"), "局域网卡片同步恢复普通提示");
+  },
+
+  "停服但自建 frps 跟随启动保开关、保存失败保草稿并展示原因、隐藏保存栏设 inert（阻塞-5b/建议-18）": async t => {
+    t.allowErrors = true;
+    await t.state({
+      stage3: { frps: { addr: "frp.global.example", port: 7000, tokenSet: true } },
+      inst: { name: "机械动力整合包", status: "stopped" },
+      tunnels: [
+        {
+          id: "tun-custom-auto",
+          provider: "custom",
+          name: "机械动力老自建",
+          serverAddr: "old.frps.example",
+          serverPort: 7001,
+          remotePort: 25588,
+          localPort: 25566,
+          boundInstance: "机械动力整合包",
+          purpose: "game",
+          proto: "tcp",
+          running: false,
+          autoStart: true,
+          serverFromSettings: false,
+        },
+      ],
+    });
+
+    const page = await t.open(netUrl("机械动力整合包"));
+    await page.waitForSelector(".np-frpp .k-sw");
+    t.eq(await page.locator(".np-frpp .k-sw").getAttribute("aria-checked"), "true", "停服但 autoStart=true 时开关保持开启");
+    await t.until(async () => (await page.locator(".np-frps-foot button").getAttribute("data-tip")) === "保存配置，并跟随服务器启动", "开启态保存按钮 data-tip 正确（建议-18）");
+
+    // 迁移老自建触发 syncAll()，验证 running=false, autoStart=true 开关仍保持开启态（阻塞-5b）
+    await page.click('.nt-legacy-frps button:has-text("改用设置里的")');
+    await t.until(() => {
+      const tun = t.mock.state.tunnels.find(x => x.id === "tun-custom-auto");
+      return tun && tun.serverAddr === "" && tun.serverPort === 0;
+    }, "已切换为全局自建 frps");
+    await page.waitForTimeout(200);
+    t.eq(await page.locator(".np-frpp .k-sw").getAttribute("aria-checked"), "true", "syncAll 刷新后 autoStart=true 仍保持开关开启（阻塞-5b）");
+
+    // 改端口保存并触发 /start 失败：保留用户输入草稿并展示 lastError 具体原因（阻塞-5b / 建议-18）
+    await t.state({ tunnel: { id: "tun-custom-auto", startError: "frpc 无法连接服务端" } });
+    const rpIn = page.locator('.np-frpp input[aria-label="公网端口"]').first();
+    await rpIn.fill("25599");
+    await page.click(".np-frps-foot button");
+    await page.waitForSelector(".k-toast");
+    await t.until(() => page.locator(".nt-frps-extra .nt-err-bar").isVisible().catch(() => false), "自建连接失败展示具体错误横幅（建议-18）");
+    t.ok((await page.textContent(".nt-frps-extra .nt-err-bar")).includes("frpc 无法连接服务端"), "错误横幅包含 lastError 原文（建议-18）");
+    t.eq(await rpIn.inputValue(), "25599", "保存失败后不冲掉用户正在编辑的 remotePort 草稿（阻塞-5b）");
+    t.eq(await page.locator(".np-frpp .k-sw").getAttribute("aria-checked"), "true", "保存失败后保持开关开启态");
+
+    // 拨关开关后按钮 data-tip 动态切换（建议-18）
+    await page.click(".np-frpp .k-sw");
+    t.eq(await page.locator(".np-frps-foot button").getAttribute("data-tip"), "保存配置并关闭自建 frps", "关闭态保存按钮 data-tip 不写跟随启动（建议-18）");
+
+    // 初始未启用自建 frps 时隐藏保存栏设 inert，拨开后解除 inert（建议-18）
+    await t.state({
+      stage3: { frps: { addr: "frp.global.example", port: 7000, tokenSet: true } },
+      tunnels: [],
+    });
+    const pInert = await t.open(netUrl("机械动力整合包"));
+    await pInert.waitForSelector(".np-frps-foot");
+    await t.until(() => pInert.evaluate(() => document.querySelector(".np-frps-foot")?.inert === true), "开关初始关闭时保存栏设为 inert（建议-18）");
+    await pInert.click(".np-frpp .k-sw");
+    await t.until(() => pInert.evaluate(() => document.querySelector(".np-frps-foot")?.inert === false), "拨开开关后解除保存栏 inert（建议-18）");
+
+    const scriptErrs = t.errors.filter(e => !e.includes("Failed to load resource"));
+    t.eq(scriptErrs, [], "不应存在未捕获脚本报错");
+  },
+
+  "未绑定平台面板打字期间 3s 实例状态刷新保持内容与焦点不丢失（阻塞-5a）": async t => {
+    await t.state({
+      accounts: { openfrp: { state: "connected" }, natfrp: { state: "none" } },
+      tunnels: [],
+    });
+    const page = await t.open(netUrl("机械动力整合包"));
+    await page.waitForSelector(".np-vias");
+
+    // 1) 樱花穿透未连接：访问密钥框输入期间触发 3s 状态轮询
+    await page.click('.np-vcard[data-via="natfrp"]');
+    const keySel = '.np-keyrow input[aria-label="樱花访问密钥"]';
+    await page.waitForSelector(keySel);
+    const keyIn = page.locator(keySel);
+    await keyIn.click();
+    await keyIn.type("sakura-draft-key");
+
+    await t.state({ inst: { name: "机械动力整合包", status: "running" } });
+    await t.until(async () => (await page.textContent(".in-head")).includes("在线人数"), "顶栏收到运行中状态", 6000);
+    await page.waitForTimeout(200);
+    const keepKey = await page.evaluate(sel => {
+      const inp = document.querySelector(sel);
+      return { val: inp ? inp.value : "", focused: document.activeElement === inp };
+    }, keySel);
+    t.eq(keepKey.val, "sakura-draft-key", "轮询刷新后樱花密钥输入内容不丢失（阻塞-5a）");
+    t.ok(keepKey.focused, "轮询刷新后樱花密钥输入框焦点不丢失（阻塞-5a）");
+
+    // 2) OpenFrp 已连接但未绑隧道：节点搜索框输入期间触发 3s 状态轮询
+    await page.click('.np-vcard[data-via="openfrp"]');
+    const searchSel = ".np-nsearch input";
+    await page.waitForSelector(searchSel);
+    const searchIn = page.locator(searchSel);
+    await searchIn.click();
+    await searchIn.type("宿迁");
+
+    await t.state({ inst: { name: "机械动力整合包", status: "stopped" } });
+    await t.until(async () => (await page.textContent(".in-head .in-stbr")).includes("已停止"), "顶栏收到已停止状态", 6000);
+    await page.waitForTimeout(200);
+    const keepSearch = await page.evaluate(sel => {
+      const inp = document.querySelector(sel);
+      return { val: inp ? inp.value : "", focused: document.activeElement === inp };
+    }, searchSel);
+    t.eq(keepSearch.val, "宿迁", "轮询刷新后节点搜索框输入内容不丢失（阻塞-5a）");
+    t.ok(keepSearch.focused, "轮询刷新后节点搜索框焦点不丢失（阻塞-5a）");
+  },
+
+  "跨平台已有隧道切换解绑旧语音隧道、C9 导入同步 proxyId 与多类对象告警展示（阻塞-1/建议-17/建议-20）": async t => {
+    await t.state({
+      accounts: { openfrp: { state: "connected" }, natfrp: { state: "connected" } },
+      music: { inst: { "机械动力整合包": { svc: true, svcVersion: "1.20.1-2.5.24" } } },
+      inst: { name: "机械动力整合包", port: 25565 },
+      tunnels: [
+        {
+          id: "tun-of-g",
+          provider: "openfrp",
+          name: "create_game",
+          platformName: "create_game",
+          proxyId: "1001",
+          nodeId: 12,
+          nodeName: "宿迁电信",
+          boundInstance: "机械动力整合包",
+          purpose: "game",
+          running: true,
+          online: true,
+          publicAddr: "cn-sq.openfrp.top:31111",
+          autoStart: true,
+        },
+        {
+          id: "tun-of-v",
+          provider: "openfrp",
+          name: "create_voice",
+          platformName: "create_voice",
+          proxyId: "1002",
+          nodeId: 12,
+          nodeName: "宿迁电信",
+          boundInstance: "机械动力整合包",
+          purpose: "voice",
+          running: true,
+          online: true,
+          publicAddr: "cn-sq.openfrp.top:31112",
+          autoStart: true,
+        },
+      ],
+    });
+
+    const page = await t.open(netUrl("机械动力整合包"));
+    await page.route("**/api/tasks/task-tunnel-move-*", async route => {
+      const resp = await route.fetch();
+      const body = await resp.json();
+      if (body && body.data) {
+        body.data.warnings = [
+          { kind: "old-local-kept", title: "未能移除旧隧道的本机记录", note: "新隧道已接管，请稍后手动删除旧隧道「create_game」" },
+          { kind: "voice-move-failed", title: "游戏隧道已迁移成功，但语音隧道迁移失败", note: "请重新检查语音配置" },
+        ];
+      }
+      await route.fulfill({ status: resp.status(), contentType: "application/json; charset=utf-8", body: JSON.stringify(body) });
+    });
+
+    await page.waitForSelector(".nt-bound .nt-voice-card:not(.is-empty)");
+    await page.click('.np-vcard[data-via="natfrp"]');
+    await page.waitForSelector('.np-nbar .k-seg-opt[data-value="use"]');
+    await page.click('.np-nbar .k-seg-opt[data-value="use"]');
+    await page.waitForSelector('.np-trow[data-proxy="700001"]');
+    await page.click('.np-trow[data-proxy="700001"]');
+    await t.until(async () => (await page.locator(".nt-act-btn").getAttribute("aria-disabled")) !== "true", "选中已有隧道后切换按钮亮起");
+    await page.click(".nt-act-btn");
+
+    await t.until(() => {
+      const moved = t.mock.state.tunnels.find(x => x.provider === "natfrp" && x.boundInstance === "机械动力整合包" && x.purpose !== "voice");
+      const oldV = t.mock.state.tunnels.find(x => x.id === "tun-of-v");
+      return moved && moved.proxyId === "700001" &&
+        oldV && oldV.running === false && !oldV.boundInstance && oldV.autoStart === false;
+    }, "跨平台已有隧道切换后更新 proxyId 并停止解绑旧语音隧道");
+
+    await page.waitForSelector(".nt-warn-bar");
+    const warnTxt = await page.textContent(".nt-warn-bar");
+    t.ok(warnTxt.includes("未能移除旧隧道的本机记录"), "展示 old-local-kept 对象告警标题（阻塞-1）");
+    t.ok(warnTxt.includes("游戏隧道已迁移成功，但语音隧道迁移失败"), "展示 voice-move-failed 对象告警标题（阻塞-1）");
+    t.ok(warnTxt.includes("原 OpenFrp 语音隧道已停止并解除本机绑定"), "提示旧平台语音隧道已解绑并提醒重配（建议-17）");
   },
 };

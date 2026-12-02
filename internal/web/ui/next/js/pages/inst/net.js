@@ -75,6 +75,8 @@ export async function mount(ctx, shell) {
   let lastPort = 0;
   let lastLanB = true;
   let lastLanHold = "";
+  let lastLocal = local;
+  const lastUnboundAcctState = { openfrp: "none", natfrp: "none" };
 
   const root = h("div", { class: "nt-page" });
   ctx.el.replaceChildren(root);
@@ -148,7 +150,7 @@ export async function mount(ctx, shell) {
     if (node) root.replaceChildren(h("div", { class: "nt-err-state" }, node));
   }
 
-  async function syncAll() {
+  async function syncAll({ preserveFrpsDraft = false, skipRerender = false } = {}) {
     await refreshTunnelsAndApp();
     if (tunnelsErr && !panel) {
       renderTunnelsError(tunnelsErr);
@@ -156,12 +158,14 @@ export async function mount(ctx, shell) {
     }
     if (panel) {
       panel.setFrps(frpsCfg);
-      const { custom } = boundTunnelsOf(tunnels, inst.name);
-      panel.setFrpsState({
-        frpsOn: !!(custom && custom.running),
-        remotePort: custom && custom.remotePort ? String(custom.remotePort) : "",
-      });
-      panel.rerender();
+      if (!preserveFrpsDraft) {
+        const { custom } = boundTunnelsOf(tunnels, inst.name);
+        panel.setFrpsState({
+          frpsOn: !!(custom && (custom.running || custom.autoStart)),
+          remotePort: custom && custom.remotePort ? String(custom.remotePort) : "",
+        });
+      }
+      if (!skipRerender) panel.rerender();
     }
     shell.refresh();
   }
@@ -280,22 +284,108 @@ export async function mount(ctx, shell) {
     }
   }
 
-  function handleMoveWarnings(snapRes, voiceSkippedWhy) {
-    const warns = Array.isArray(snapRes && snapRes.warnings) ? snapRes.warnings.map(String) : [];
+  function formatMoveWarningKind(kind, raw = "") {
+    if (kind === "old-platform-kept" || /old-platform-kept|未删|保留/.test(raw)) {
+      return "旧隧道已从本机移除，但未能从原平台删除，请前往原平台控制台手动清理。";
+    }
+    if (kind === "old-local-kept" || /old-local-kept/.test(raw)) {
+      return "新隧道已接管，但未能移除旧隧道的本机记录，请稍后手动删除旧隧道。";
+    }
+    if (kind === "voice-move-failed" || /voice-move-failed|语音/.test(raw)) {
+      return "语音隧道未能同步迁移，请在下方重新检查语音隧道状态。";
+    }
+    return raw || kind;
+  }
+
+  function formatMoveWarning(w) {
+    if (w && typeof w === "object") {
+      const kind = String(w.kind || "").trim();
+      const title = String(w.title || "").trim();
+      const note = String(w.note || "").trim();
+      if (title && note) {
+        const sep = /[。！？：；]$/.test(title) ? " " : "：";
+        return `${title}${sep}${note}`;
+      }
+      if (title || note) return title || note;
+      return formatMoveWarningKind(kind);
+    }
+    const s = String(w || "").trim();
+    return s ? formatMoveWarningKind(s, s) : "";
+  }
+
+  function handleMoveWarnings(snapRes, extraNotes) {
+    const rawWarns = Array.isArray(snapRes && snapRes.warnings) ? snapRes.warnings : [];
     const msgs = [];
-    if (warns.some(w => /old-platform-kept|未删|保留/.test(w))) {
-      msgs.push("旧平台上的原隧道未能自动删除，仅移除了本机记录，请前往原平台控制台手动清理。");
+    const seen = new Set();
+    const pushMsg = text => {
+      const t = String(text || "").trim();
+      if (!t || seen.has(t)) return;
+      seen.add(t);
+      msgs.push(t);
+    };
+    for (const w of rawWarns) {
+      pushMsg(formatMoveWarning(w));
     }
-    if (warns.some(w => /voice-move-failed|语音/.test(w))) {
-      msgs.push("语音隧道未能同步迁移，请在下方重新检查语音隧道状态。");
-    }
-    if (voiceSkippedWhy) msgs.push(voiceSkippedWhy);
+    const extras = Array.isArray(extraNotes) ? extraNotes : [extraNotes];
+    for (const ex of extras) pushMsg(ex);
     if (msgs.length) {
       moveWarnText = msgs.join(" ");
       toast(moveWarnText);
     } else {
       moveWarnText = "";
     }
+  }
+
+  async function stopAndUnbindTunnel(t) {
+    if (!t || !t.id) return;
+    if (t.running) {
+      await ctx.api.post(`/api/tunnels/${encodeURIComponent(t.id)}/stop`);
+    }
+    await ctx.api.put(`/api/tunnels/${encodeURIComponent(t.id)}`, {
+      boundInstance: "",
+      autoStart: false,
+    });
+    t.running = false;
+    t.boundInstance = "";
+    t.autoStart = false;
+  }
+
+  async function unbindOtherGameTunnels(targetScope) {
+    const targets = (tunnels || []).filter(t => {
+      if (!t || t.boundInstance !== inst.name || t.purpose === "voice") return false;
+      const p = normProv(t.provider);
+      if (targetScope === "custom") return p === "openfrp" || p === "natfrp";
+      return p === "custom";
+    });
+    if (!targets.length) return;
+    try {
+      for (const old of targets) {
+        await stopAndUnbindTunnel(old);
+      }
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      toastErr("已启用新隧道，但停止或解绑旧隧道失败", e);
+    }
+  }
+
+  async function unbindOtherPlatformVoiceTunnels(targetProv) {
+    const targets = (tunnels || []).filter(t => {
+      if (!t || t.boundInstance !== inst.name || t.purpose !== "voice") return false;
+      const p = normProv(t.provider);
+      return (p === "openfrp" || p === "natfrp") && p !== targetProv;
+    });
+    if (!targets.length) return [];
+    const unboundNames = [];
+    try {
+      for (const old of targets) {
+        await stopAndUnbindTunnel(old);
+        unboundNames.push(old.name || old.id);
+      }
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      toastErr("游戏隧道已切换，但停止或解绑原语音隧道失败", e);
+    }
+    return unboundNames;
   }
 
   // ---- 新建 / 绑定已有 / 换节点 / 换平台主操作 ----
@@ -312,7 +402,9 @@ export async function mount(ctx, shell) {
     let voiceSkippedWhy = "";
     if (curVoice && (snap.swapMode || snap.tab !== "use")) {
       if (targetNodeObj && targetNodeObj.udp === false) {
-        voiceSkippedWhy = "目标节点不支持 UDP，语音隧道未随迁。";
+        voiceSkippedWhy = curProv && curProv !== prov
+          ? "目标节点不支持 UDP，原平台语音隧道已停止并解除本机绑定，如需语音请更换支持 UDP 的节点后重新配置。"
+          : "目标节点不支持 UDP，语音隧道未随迁。";
       } else if (Number(snap.selectedNode) > 0) {
         voiceExtra = { moveVoice: true, voiceNode: Number(snap.selectedNode) };
       }
@@ -339,6 +431,7 @@ export async function mount(ctx, shell) {
             panel?.rerender();
           });
         }
+        await unbindOtherGameTunnels("platform");
         handleMoveWarnings(snapRes, voiceSkippedWhy);
         panel.setSwapMode(false);
         await syncAll();
@@ -364,7 +457,16 @@ export async function mount(ctx, shell) {
             panel?.rerender();
           });
         }
-        handleMoveWarnings(snapRes, voiceSkippedWhy);
+        await unbindOtherGameTunnels("platform");
+        const extraNotes = [];
+        if (voiceSkippedWhy) extraNotes.push(voiceSkippedWhy);
+        if (!voiceExtra.moveVoice) {
+          const unboundVoices = await unbindOtherPlatformVoiceTunnels(prov);
+          if (unboundVoices.length && !voiceSkippedWhy) {
+            extraNotes.push(`已切换至${platIn(prov, " ", "")}，原${platIn(curProv)}语音隧道已停止并解除本机绑定（保留平台记录），如需语音请在新平台重新配置。`);
+          }
+        }
+        handleMoveWarnings(snapRes, extraNotes);
         await syncAll();
         return;
       }
@@ -401,6 +503,11 @@ export async function mount(ctx, shell) {
         newId = res && res.tunnel ? res.tunnel.id : "";
       }
 
+      await unbindOtherGameTunnels("platform");
+      const unboundVoices = await unbindOtherPlatformVoiceTunnels(prov);
+      handleMoveWarnings(null, unboundVoices.length
+        ? [`原平台语音隧道已停止并解除本机绑定（保留平台记录），如需语音请在新平台重新配置。`]
+        : []);
       if (newId) {
         await ctx.api.post(`/api/tunnels/${encodeURIComponent(newId)}/start`).catch(e => {
           if (isLeft(e)) throw e;
@@ -451,6 +558,19 @@ export async function mount(ctx, shell) {
     }
   }
 
+  function nextCustomFrpsName() {
+    const used = new Set((tunnels || []).map(t => String(t?.name || "").trim().toLowerCase()));
+    const clip = (s, maxRunes) => [...String(s || "")].slice(0, maxRunes).join("");
+    const base = `${clip(inst.name, 25)}-frps`;
+    if (!used.has(base.toLowerCase())) return base;
+    for (let n = 2; n < 1000; n++) {
+      const suf = `-frps-${n}`;
+      const cand = `${clip(inst.name, 30 - suf.length)}${suf}`;
+      if (!used.has(cand.toLowerCase())) return cand;
+    }
+    return `frps-${Date.now()}`;
+  }
+
   // ---- 自建 frps 保存 / 迁移老独立服务端（C1 + 补 2） ----
   async function handleSaveFrps({ frpsOn, remotePort }) {
     if (busyOp) return;
@@ -471,7 +591,7 @@ export async function mount(ctx, shell) {
       } else if (!custom) {
         const res = await ctx.api.post("/api/tunnels", {
           provider: "custom",
-          name: `${inst.name}-frps`,
+          name: nextCustomFrpsName(),
           serverAddr: "",
           serverPort: 0,
           localPort,
@@ -492,22 +612,21 @@ export async function mount(ctx, shell) {
             autoErr = ae;
           }
         }
+        await unbindOtherGameTunnels("custom");
         if (autoErr) toastErr("自建 frps 隧道已连接，但开启跟随服务器启动失败", autoErr);
         else toast("自建 frps 隧道已连接，并已开启跟随服务器启动");
       } else {
         const needPatch = Number(custom.remotePort) !== rPort || Number(custom.localPort) !== localPort;
+        if (custom.running) {
+          await ctx.api.post(`/api/tunnels/${encodeURIComponent(custom.id)}/stop`);
+        }
         if (needPatch) {
-          if (custom.running) {
-            await ctx.api.post(`/api/tunnels/${encodeURIComponent(custom.id)}/stop`);
-          }
           await ctx.api.put(`/api/tunnels/${encodeURIComponent(custom.id)}`, {
             remotePort: rPort,
             localPort,
           });
-          await ctx.api.post(`/api/tunnels/${encodeURIComponent(custom.id)}/start`);
-        } else if (!custom.running) {
-          await ctx.api.post(`/api/tunnels/${encodeURIComponent(custom.id)}/start`);
         }
+        await ctx.api.post(`/api/tunnels/${encodeURIComponent(custom.id)}/start`);
         let autoErr = null;
         if (!custom.autoStart) {
           try {
@@ -517,14 +636,15 @@ export async function mount(ctx, shell) {
             autoErr = ae;
           }
         }
+        await unbindOtherGameTunnels("custom");
         if (autoErr) toastErr("自建 frps 隧道已更新并启动，但开启跟随服务器启动失败", autoErr);
         else toast("自建 frps 隧道已更新并启动，已开启跟随服务器启动");
       }
-      await syncAll();
+      await syncAll({ skipRerender: true });
     } catch (e) {
       if (!isLeft(e)) {
         toastErr("保存自建 frps 失败", e);
-        await syncAll().catch(() => {});
+        await syncAll({ preserveFrpsDraft: true, skipRerender: true }).catch(err => { if (isLeft(err)) throw err; });
       }
     } finally {
       busyOp = false;
@@ -550,21 +670,26 @@ export async function mount(ctx, shell) {
         await ctx.api.post(`/api/tunnels/${encodeURIComponent(custom.id)}/start`);
       }
       toast("已改用全局设置里的自建 frps 服务端");
-      await syncAll();
+      await syncAll({ skipRerender: true });
     } catch (e) {
-      if (!isLeft(e)) toastErr("改用全局自建 frps 失败", e);
+      if (!isLeft(e)) {
+        toastErr("改用全局自建 frps 失败", e);
+        await syncAll({ skipRerender: true }).catch(err => { if (isLeft(err)) throw err; });
+      }
     } finally {
       busyOp = false;
       panel?.rerender();
     }
   }
 
-  function boundShapeSig(prov) {
+  function boundShapeSig(prov, pState) {
     const { game, voice } = boundTunnelsOf(tunnels, inst.name);
     const g = game && normProv(game.provider) === prov ? game : null;
     const v = voice && normProv(voice.provider) === prov ? voice : null;
+    const acctState = pState?.accounts?.[prov]?.state || "none";
     return JSON.stringify([
-      prov, local, hasSVC, !!moveWarnText, moveWarnText,
+      prov, local, acctState, hasSVC, voicePortFound && rawVoicePort === -1, effectiveVoicePort(),
+      !!moveWarnText, moveWarnText,
       g ? [g.id, g.nodeId, g.nodeName, g.name, g.platformName] : null,
       v ? [v.id, v.nodeId, v.nodeName, v.name, v.platformName] : null,
     ]);
@@ -608,7 +733,7 @@ export async function mount(ctx, shell) {
     const { game, voice } = boundTunnelsOf(tunnels, inst.name);
     if (!game || normProv(game.provider) !== boundRefs.prov) return false;
     const vt = voice && normProv(voice.provider) === boundRefs.prov ? voice : null;
-    if (boundRefs.shapeSig !== boundShapeSig(boundRefs.prov)) return false;
+    if (boundRefs.shapeSig !== boundShapeSig(boundRefs.prov, panel?.getState())) return false;
     patchSingleCard(boundRefs.game, game, { emptyAddr: "启动后显示公网地址", isVoice: false });
     if (boundRefs.voice && vt) {
       patchSingleCard(boundRefs.voice, vt, { emptyAddr: "启动后自动写入 voice_host", isVoice: true });
@@ -619,6 +744,7 @@ export async function mount(ctx, shell) {
   // ---- 渲染已绑定平台视图（游戏隧道 + 可选 Simple Voice Chat 语音隧道；三.12 对齐 detail-net.js） ----
   function renderBoundCard(prov, pState) {
     boundRefs = null;
+    lastUnboundAcctState[prov] = pState?.accounts?.[prov]?.state || "none";
     const { game, voice } = boundTunnelsOf(tunnels, inst.name);
     if (!game || normProv(game.provider) !== prov) return null;
     const vt = voice && normProv(voice.provider) === prov ? voice : null;
@@ -710,7 +836,7 @@ export async function mount(ctx, shell) {
         h("div", { class: "nt-card-acts" }, swapBtn, moreBtn),
       ),
       h("div", { class: "nt-card-body" },
-        h("span", { class: "nt-lb", text: "公网联机地址" }),
+        h("span", { class: "nt-lb", text: "公网联机地址", "data-tip": "公网玩家在多人游戏中添加服务器时使用此地址" }),
         h("div", { class: "nt-addr-row" }, gAddrVal, gCopySlot),
         h("div", { class: "nt-kv-row", "data-tip": `在${platIn(prov)}控制台中对应的隧道名称` },
           h("span", { class: "nt-kv-k", text: "隧道" }),
@@ -775,9 +901,9 @@ export async function mount(ctx, shell) {
             h("div", { class: "nt-card-acts" }, vDel),
           ),
           h("div", { class: "nt-card-body" },
-            h("span", { class: "nt-lb", text: "语音地址" }),
+            h("span", { class: "nt-lb", text: "语音地址", "data-tip": "MineDeck 已自动写入 Simple Voice Chat 的 voice_host，玩家无需手动填写" }),
             h("div", { class: "nt-addr-row" }, vAddrVal, vCopySlot),
-            h("div", { class: "nt-kv-row" },
+            h("div", { class: "nt-kv-row", "data-tip": `在${platIn(prov)}控制台中对应的隧道名称` },
               h("span", { class: "nt-kv-k", text: "隧道" }),
               h("span", { class: "nt-meta-name", text: vt.platformName || vt.name }),
               h("span", { class: "nt-proto-tag", text: "UDP" }),
@@ -842,8 +968,22 @@ export async function mount(ctx, shell) {
     }
     wrapChildren.push(boundGrid);
     const wrapEl = h("div", { class: "nt-bound-wrap" }, ...wrapChildren);
-    boundRefs = { prov, el: wrapEl, shapeSig: boundShapeSig(prov), game: gRef, voice: vRef };
+    boundRefs = { prov, el: wrapEl, shapeSig: boundShapeSig(prov, pState), game: gRef, voice: vRef };
     return wrapEl;
+  }
+
+  function syncFrpsFoot(frpsOnOverride) {
+    const frpsPane = root.querySelector(".np-frpp");
+    const frpsFoot = root.querySelector(".np-frps-foot");
+    if (!frpsPane || !frpsFoot) return;
+    const isOff = frpsPane.classList.contains("is-off");
+    const isOn = frpsOnOverride !== undefined ? !!frpsOnOverride : frpsPane.classList.contains("is-on");
+    const hasCustomActive = root.classList.contains("has-custom-frps");
+    frpsFoot.inert = isOff || (!isOn && !hasCustomActive);
+    const btn = frpsFoot.querySelector("button");
+    if (btn) {
+      setTip(btn, isOn ? "保存配置，并跟随服务器启动" : "保存配置并关闭自建 frps");
+    }
   }
 
   function mountPanel() {
@@ -855,6 +995,7 @@ export async function mount(ctx, shell) {
     lastPort = gamePortOf() || 25565;
     lastLanB = inst.lanBroadcast !== false;
     lastLanHold = inst.lanBroadcastHold || "";
+    lastLocal = local;
 
     panel = createNetPanel({
       ctx,
@@ -894,15 +1035,17 @@ export async function mount(ctx, shell) {
       renderBarLeft: () => {
         const backBtn = h("button", {
           type: "button",
-          class: "k-btn k-btn-sm",
+          class: "k-btn-ico",
           disabled: busyOp,
+          "aria-label": "返回隧道",
           "data-tip": "返回隧道",
+          html: icon("arrowLeft"),
           onclick: () => panel.setSwapMode(false),
-        }, h("span", { class: "k-btn-lbl", html: icon("arrowLeft") }, "返回"));
+        });
         return h("div", { class: "nt-swap-left" }, backBtn, h("span", { class: "nt-swap-title", text: "更换节点" }));
       },
       renderBarRight: (prov, snap) => {
-        const { game } = boundTunnelsOf(tunnels, inst.name);
+        const { game, voice } = boundTunnelsOf(tunnels, inst.name);
         const otherPlat = game && normProv(game.provider) !== prov;
         const newTab = snap.swapMode || snap.tab !== "use";
         let label = newTab ? "新建隧道" : "使用此隧道";
@@ -914,7 +1057,8 @@ export async function mount(ctx, shell) {
           tip = "将在新节点创建隧道并连接，完成后删除平台上的原隧道；公网联机地址将会变化";
         } else if (otherPlat) {
           label = `切换至${platIn(prov, " ", "")}`;
-          tip = `${newTab ? "创建" : "绑定"}后将停止并解绑当前${platIn(game.provider)}隧道，但保留平台上的原隧道`;
+          const oldVoiceNote = !newTab && voice && normProv(voice.provider) !== prov ? "及伴随语音隧道" : "";
+          tip = `${newTab ? "创建" : "绑定"}后将停止并解绑当前${platIn(game.provider)}${oldVoiceNote ? "游戏隧道" + oldVoiceNote : "隧道"}，但保留平台上的原隧道`;
         }
 
         const ready = snap.tab === "use"
@@ -966,19 +1110,22 @@ export async function mount(ctx, shell) {
           const dotEl = h("i", { class: `nt-dot ${st.cls}` });
           const stEl = h("span", { text: st.text });
           const followEl = h("span", { class: "nt-frps-follow", text: custom.autoStart ? "跟随服务器启动" : "未跟随服务器启动" });
-          frpsMetaRefs = { dotEl, stEl, followEl };
+          const errTxt = h("span", { text: custom.lastError || "" });
+          const errBar = h("div", { class: "nt-err-bar", hidden: !custom.lastError }, h("span", { html: icon("warn") }), errTxt);
+          frpsMetaRefs = { dotEl, stEl, followEl, errBar, errTxt };
           items.push(h("div", { class: "nt-frps-meta" }, dotEl, stEl, h("span", { class: "nt-frps-follow", text: "·" }), followEl));
+          items.push(errBar);
         } else if (!custom && frpsCfg) {
           items.push(h("div", { class: "nt-frps-meta" },
             h("span", { class: "nt-frps-follow", text: "保存并连接后将跟随服务器启动" }),
           ));
         }
-        queueMicrotask(() => {
-          const btn = root.querySelector(".np-frps-foot button");
-          if (btn) setTip(btn, "保存配置，并跟随服务器启动");
-        });
+        queueMicrotask(() => syncFrpsFoot());
         if (!items.length) return null;
         return items.length === 1 ? items[0] : h("div", { class: "nt-frps-extra" }, ...items);
+      },
+      onChange: val => {
+        if (val && val.via === "lan") syncFrpsFoot(val.frpsOn);
       },
       onToggleLanBroadcast: async on => {
         try {
@@ -1005,8 +1152,10 @@ export async function mount(ctx, shell) {
 
   return {
     onInstUpdate(nextInst, nextLocal) {
+      const localChanged = nextLocal !== lastLocal;
       inst = nextInst;
       local = nextLocal;
+      lastLocal = nextLocal;
       const shellErr = typeof shell.getTunnelsError === "function" ? shell.getTunnelsError() : null;
       const shellTunnels = shell.getTunnels();
       if (shellErr && !panel) {
@@ -1023,7 +1172,7 @@ export async function mount(ctx, shell) {
       }
       if (!panel) return;
 
-      // 三.4：仅在对应字段变化时局部更新，绝不在局域网/自建 frps 页或已绑状态刷新时整块重建导致失焦
+      // 三.4：仅在对应字段变化时局部更新，绝不在局域网/自建 frps 页、未绑平台输入态或已绑状态刷新时整块重建导致失焦
       const nextPort = gamePortOf() || 25565;
       if (nextPort !== lastPort) {
         lastPort = nextPort;
@@ -1041,18 +1190,31 @@ export async function mount(ctx, shell) {
       const pState = panel.getState();
       if (pState.via === "lan") {
         const { custom } = boundTunnelsOf(tunnels, inst.name);
+        root.classList.toggle("has-custom-frps", !!(custom && (custom.running || custom.autoStart)));
         if (custom && frpsMetaRefs) {
           const st = tunState(custom);
           frpsMetaRefs.dotEl.className = `nt-dot ${st.cls}`;
           frpsMetaRefs.stEl.textContent = st.text;
           frpsMetaRefs.followEl.textContent = custom.autoStart ? "跟随服务器启动" : "未跟随服务器启动";
+          if (frpsMetaRefs.errBar && frpsMetaRefs.errTxt) {
+            frpsMetaRefs.errBar.hidden = !custom.lastError;
+            frpsMetaRefs.errTxt.textContent = custom.lastError || "";
+          }
         }
+        syncFrpsFoot();
         return;
       }
       if (pState.swapMode) return;
-      if (!patchBoundCardInPlace()) {
-        panel.rerender();
+      if (patchBoundCardInPlace()) return;
+
+      const { game } = boundTunnelsOf(tunnels, inst.name);
+      const curBoundHere = !!(game && normProv(game.provider) === pState.via);
+      const wasBoundHere = !!(boundRefs && boundRefs.el.isConnected && boundRefs.prov === pState.via);
+      const curAcctState = pState.accounts?.[pState.via]?.state || "none";
+      if (!curBoundHere && !wasBoundHere && !localChanged && curAcctState === lastUnboundAcctState[pState.via]) {
+        return;
       }
+      panel.rerender();
     },
     destroy() {
       if (panel) panel.destroy();

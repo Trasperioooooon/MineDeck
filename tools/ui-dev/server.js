@@ -5229,15 +5229,24 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     const oldVoice = b.moveVoice
       ? state.tunnels.find(x => x.boundInstance === old.boundInstance && x.purpose === "voice")
       : null;
+    const impPt = b.proxyId
+      ? ((state.accounts && state.accounts[prov] && Array.isArray(state.accounts[prov].tunnels))
+        ? state.accounts[prov].tunnels.find(x => acctNormId(x.proxyId) === acctNormId(b.proxyId))
+        : null)
+      : null;
+    const nextNodeId = b.node || (impPt && impPt.nodeId) || old.nodeId || 42;
+    const nextAddr = (impPt && impPt.address) || `${prov}-n${nextNodeId}.example.com:25565`;
     if (!failed) {
       const nextId = `tun-moved-${s4.moveSeq}`;
       const nextTun = {
         ...old,
         id: nextId,
         provider: prov,
-        nodeId: b.node || old.nodeId || 42,
-        nodeName: `新节点 #${b.node || 42}`,
-        publicAddr: `${prov}-n${b.node || 42}.example.com:25565`,
+        ...(b.proxyId ? { proxyId: acctNormId(b.proxyId) || String(b.proxyId).trim() } : {}),
+        ...(impPt && impPt.name ? { platformName: impPt.name } : {}),
+        nodeId: nextNodeId,
+        nodeName: (impPt && impPt.nodeName) || `新节点 #${nextNodeId}`,
+        publicAddr: nextAddr,
         running: true,
         online: true,
       };
@@ -5271,10 +5280,16 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       inst: old.boundInstance || "",
       steps,
       log: failed ? ["新隧道连接超时，已清理新隧道，原隧道保持不变"] : ["新隧道已上线并完成无中断切换"],
-      warnings: !failed && s4.warnOldPlatformKept ? ["old-platform-kept"] : [],
+      warnings: !failed && s4.warnOldPlatformKept
+        ? [{
+          kind: "old-platform-kept",
+          title: "旧隧道已从本机移除，但未能从原平台删除",
+          note: `新隧道已接管并在线；原平台上的旧隧道「${old.name}」请稍后在服务商后台手动清理`,
+        }]
+        : [],
       ended: true,
       error: failed ? "新隧道未能成功上线（原隧道未受影响）：等待新隧道连接超时" : "",
-      result: failed ? "" : `${prov}-n${b.node || 42}.example.com:25565`,
+      result: failed ? "" : nextAddr,
     });
     ok(res, { taskId: tid });
     return true;
@@ -5305,7 +5320,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       return true;
     }
     const pngBuf = stage4MockIconPNG();
-    res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "private, max-age=60" });
+    res.writeHead(200, { "Content-Type": "image/png", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=60" });
     res.end(pngBuf);
     return true;
   }
