@@ -100,6 +100,7 @@ export function mountMap(ctx) {
           local: Array.isArray(restored.cartSummary.local) ? restored.cartSummary.local.slice() : [],
         }
       : { total: 0, items: [], local: [] },
+    lastAddonFamily: restored?.lastAddonFamily || "",
     prefilledCand: "",
     name: restored?.name || "",
     motd: restored?.motd || "",
@@ -145,6 +146,20 @@ export function mountMap(ctx) {
   let mchkEl = null;
   let uploadAc = null;
   let planReqTok = 0;
+  let cartClearSeq = 0;
+  let cartClearPromise = null;
+
+  function clearDraftCart() {
+    const seq = ++cartClearSeq;
+    st.cartSummary = { total: 0, items: [], local: [] };
+    const p = ctx.api.post("/api/modcart/clear", {})
+      .catch(e => { if (!isLeft(e)) { /* 忽略清理偶发异常 */ } })
+      .finally(() => {
+        if (cartClearSeq === seq && cartClearPromise === p) cartClearPromise = null;
+      });
+    cartClearPromise = p;
+    return p;
+  }
 
   let memInfo = memInfoFromApp(appInfo.value);
   let serversDir = resolveServersRoot(appInfo.value);
@@ -1012,7 +1027,7 @@ export function mountMap(ctx) {
   }
 
   function renderStep1Core() {
-    qEl.textContent = "选择服务器核心";
+    qEl.textContent = "选择核心以进行下一步";
     qEl.classList.remove("has-sub");
     qsubEl.hidden = true;
 
@@ -1029,11 +1044,18 @@ export function mountMap(ctx) {
       mc: st.mc,
       mapFilter,
       onChange: ps => {
+        const prevFamily = st.lastAddonFamily;
+        const nextFamily = ps.core === "vanilla" ? "" : nounOfCore(ps.core);
         const changed = ps.core !== st.core || ps.mc !== st.mc;
         st.core = ps.core;
         st.mc = ps.mc;
         st.verLoading = !!ps.loading;
         st.needsUpgrade = !!ps.needsUpgrade;
+        if (prevFamily && prevFamily !== nextFamily) {
+          // 切换插件系与模组系，或切回原版时清理草稿待装清单
+          clearDraftCart();
+        }
+        st.lastAddonFamily = nextFamily;
         if (ps.loading) {
           planReqTok++;
           st.plan = null;
@@ -1060,10 +1082,10 @@ export function mountMap(ctx) {
   // ---- Step 2 (non-vanilla): 待装清单 ----
   function renderStepCart() {
     const noun = nounOfCore(st.core);
-    qEl.textContent = `要顺便装几个${noun}吗？`;
+    qEl.textContent = `选择预装${noun}`;
     qEl.classList.add("has-sub");
     qsubEl.hidden = false;
-    qsubEl.textContent = `可以先挑一些常用${noun}加入待装清单，建服完成后自动安装；不选也可以直接下一步`;
+    qsubEl.textContent = "暂不预装可直接进入下一步";
 
     modCart = createModCart({
       mode: "draft",
@@ -1071,6 +1093,7 @@ export function mountMap(ctx) {
       mc: st.mc,
       coreLabel: coreLabel(st.core),
       ctx: stepCtx,
+      waitForClear: () => cartClearPromise,
       onChange: summary => {
         st.cartSummary = summary || { total: 0, items: [], local: [] };
       },
@@ -1372,6 +1395,7 @@ export function mountMap(ctx) {
       if (!taskId) throw new Error("未返回建服任务编号");
 
       if (st.core !== "vanilla") {
+        if (cartClearPromise) await cartClearPromise;
         let cartTotal = st.cartSummary.total || 0;
         let cartItems = st.cartSummary.items || [];
         let cartLocal = st.cartSummary.local || [];

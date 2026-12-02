@@ -121,6 +121,8 @@ export function mount(ctx) {
   let eulaRowEl = null;
   let eulaMsgEl = null;
   let portCheckSeq = 0;
+  let cartClearSeq = 0;
+  let cartClearPromise = null;
 
   let memInfo = memInfoFromApp(appInfo.value);
   let serversDir = resolveServersRoot(appInfo.value);
@@ -405,6 +407,18 @@ export function mount(ctx) {
     return true;
   }
 
+  function clearDraftCart() {
+    const seq = ++cartClearSeq;
+    st.cartSummary = { count: 0, localCount: 0, total: 0, items: [], local: [] };
+    const p = ctx.api.post("/api/modcart/clear", {})
+      .catch(e => { if (!isLeft(e)) { /* 忽略清理偶发异常 */ } })
+      .finally(() => {
+        if (cartClearSeq === seq && cartClearPromise === p) cartClearPromise = null;
+      });
+    cartClearPromise = p;
+    return p;
+  }
+
   function renderCoreStep() {
     qEl.textContent = "选择核心以进行下一步";
     qEl.classList.remove("has-sub");
@@ -422,12 +436,11 @@ export function mount(ctx) {
         st.verLoading = !!info.loading;
         if (!st.nameTouched) st.name = defaultServerName();
         if (!st.memTouched) st.xmxMb = defaultMemForCore();
-        if (prevFamily && nextFamily && prevFamily !== nextFamily) {
-          // 切换插件系 ↔ 模组系时清理不兼容草稿清单
-          stepCtx.run(() => stepCtx.api.post("/api/modcart/clear", {}));
-          st.cartSummary = { count: 0, localCount: 0, total: 0, items: [], local: [] };
+        if (prevFamily && prevFamily !== nextFamily) {
+          // 切换插件系与模组系，或切回原版时清理草稿待装清单
+          clearDraftCart();
         }
-        if (nextFamily) st.lastAddonFamily = nextFamily;
+        st.lastAddonFamily = nextFamily;
         syncNav();
       },
       onPickNext: info => {
@@ -463,6 +476,7 @@ export function mount(ctx) {
       mc: st.mc,
       coreLabel: coreLabel(st.core),
       ctx: stepCtx,
+      waitForClear: () => cartClearPromise,
       onChange: summary => {
         st.cartSummary = summary;
       },
@@ -790,6 +804,7 @@ export function mount(ctx) {
 
       // B3-20：草稿待装清单非空时标记目标服务器并交给任务页自动衔接安装
       if (st.core !== "vanilla") {
+        if (cartClearPromise) await cartClearPromise;
         let cartTotal = st.cartSummary.total || 0;
         let cartItems = st.cartSummary.items || [];
         let cartLocal = st.cartSummary.local || [];

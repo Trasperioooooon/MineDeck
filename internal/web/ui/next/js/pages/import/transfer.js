@@ -39,6 +39,8 @@ const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 export function mountTransfer(ctx) {
   const restored = consumePendingDraft("/import/transfer", "transfer");
 
+  const initUserEula = !!(restored && (restored.userEula !== undefined ? restored.userEula : restored.eula));
+
   const st = {
     step: restored?.summary ? (restored.step || 1) : 0,
     summary: restored?.summary || null,
@@ -50,7 +52,8 @@ export function mountTransfer(ctx) {
     root: restored?.root || "",
     port: restored?.port ? String(restored.port) : "",
     javaMajor: Number(restored?.javaMajor) || 0,
-    eula: !!restored?.eula,
+    eula: initUserEula || !!restored?.summary?.eula,
+    userEula: initUserEula,
     restoredDraft: !!restored?.restoredDraft,
     submitting: false,
   };
@@ -169,6 +172,12 @@ export function mountTransfer(ctx) {
               if (dz) shake(dz);
               return;
             }
+            if (st.restoredDraft) {
+              if (!st.name.trim()) st.name = st.summary.name || "导入的服务器";
+              st.xmxMb = Math.max(512, Math.min(st.xmxMb || Number(st.summary.xmxMb) || 4096, memInfo.capMb || 65536));
+              if (!st.port) st.port = String(st.summary.port || 25565);
+              st.restoredDraft = false;
+            }
             st.step = 1;
             renderStep();
             return;
@@ -213,17 +222,11 @@ export function mountTransfer(ctx) {
       up.setScanning();
       st.uploading = false;
       st.summary = sum;
-      if (st.restoredDraft) {
-        if (!st.name.trim()) st.name = sum.name || "导入的服务器";
-        st.xmxMb = Math.max(512, Math.min(st.xmxMb || Number(sum.xmxMb) || 4096, memInfo.capMb || 65536));
-        if (!st.port) st.port = String(sum.port || 25565);
-        st.eula = st.eula || !!sum.eula;
-        st.restoredDraft = false;
-      } else {
+      st.eula = !!(st.userEula || sum.eula);
+      if (!st.restoredDraft) {
         st.name = sum.name || "导入的服务器";
         st.xmxMb = Math.max(512, Math.min(Number(sum.xmxMb) || 4096, memInfo.capMb || 65536));
         st.port = String(sum.port || 25565);
-        st.eula = !!sum.eula;
         st.javaMajor = 0;
       }
       renderStep0();
@@ -281,7 +284,7 @@ export function mountTransfer(ctx) {
           "aria-label": "重新选择交接包",
           "data-tip": "重新选择交接包",
           html: icon("x"),
-          onclick: () => { st.summary = null; st.uploadErr = ""; renderStep0(); syncNav(); },
+          onclick: () => { st.summary = null; st.uploadErr = ""; st.eula = st.userEula; renderStep0(); syncNav(); },
         }),
       );
 
@@ -494,7 +497,7 @@ export function mountTransfer(ctx) {
       const eulaSw = createSwitch({
         ariaLabel: "同意 Minecraft EULA",
         checked: st.eula,
-        onChange: on => { st.eula = on; if (on && eulaRowEl) eulaRowEl.classList.remove("is-bad"); syncNav(); },
+        onChange: on => { st.userEula = on; st.eula = on; if (on && eulaRowEl) eulaRowEl.classList.remove("is-bad"); syncNav(); },
       });
       eulaRowEl = h("div", { class: "s3-eula", id: "imp-eula" },
         eulaSw.el,

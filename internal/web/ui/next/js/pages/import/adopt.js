@@ -341,6 +341,7 @@ export function mountAdopt(ctx) {
           mc: st.mc,
           includeOther: true,
           onChange: ({ core, mc }) => {
+            if (core !== st.core || mc !== st.mc) st.build = "";
             st.core = core;
             st.mc = mc;
             syncNav();

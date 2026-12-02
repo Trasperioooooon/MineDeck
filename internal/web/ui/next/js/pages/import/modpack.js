@@ -41,6 +41,8 @@ const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 export function mountModpack(ctx) {
   const restored = consumePendingDraft("/import/modpack", "modpack");
 
+  const initUserEula = !!(restored && (restored.userEula !== undefined ? restored.userEula : restored.eula));
+
   const st = {
     step: restored?.scan ? (restored.step || 1) : 0,
     scan: restored?.scan || null,
@@ -56,7 +58,8 @@ export function mountModpack(ctx) {
     port: restored?.port ? String(restored.port) : "",
     portBusyMsg: "",
     allowFlight: restored?.allowFlight ?? "1",
-    eula: !!restored?.eula,
+    eula: initUserEula || !!(restored?.scan?.format === "server" && restored?.scan?.eula),
+    userEula: initUserEula,
     onlineMode: !!restored?.onlineMode,
     whiteList: !!restored?.whiteList,
     whitelistPlayers: Array.isArray(restored?.whitelistPlayers) ? restored.whitelistPlayers.slice() : [],
@@ -205,6 +208,14 @@ export function mountModpack(ctx) {
               if (dz) shake(dz);
               return;
             }
+            if (st.restoredDraft) {
+              if (!st.name.trim()) st.name = st.scan.name || "整合包服务器";
+              if (!st.icon && st.scan.icon) st.icon = st.scan.icon;
+              if (!st.port && st.scan.port) st.port = String(st.scan.port);
+              st.xmxMb = Math.max(512, Math.min(st.xmxMb || 6144, memInfo.capMb || 65536));
+              st.restoredDraft = false;
+            }
+            if (!(st.scan.pendingCount > 0)) st.localDir = "";
             st.step = 1;
             renderStep();
             return;
@@ -232,20 +243,14 @@ export function mountModpack(ctx) {
   function applyScanResult(scan, fname) {
     st.scan = scan;
     st.fileName = fname || scan.name || "整合包";
-    if (st.restoredDraft) {
-      if (!st.name.trim()) st.name = scan.name || "整合包服务器";
-      if (!st.icon && scan.icon) st.icon = scan.icon;
-      if (!st.port && scan.port) st.port = String(scan.port);
-      if (scan.format === "server" && scan.eula) st.eula = true;
-      st.xmxMb = Math.max(512, Math.min(st.xmxMb || 6144, memInfo.capMb || 65536));
-      st.restoredDraft = false;
-    } else {
+    st.eula = !!(st.userEula || (scan.format === "server" && scan.eula));
+    if (!st.restoredDraft) {
       st.name = scan.name || "整合包服务器";
       st.motd = scan.motd || "";
       st.icon = scan.icon || "";
       if (scan.port) st.port = String(scan.port);
-      if (scan.format === "server" && scan.eula) st.eula = true;
       st.xmxMb = Math.max(512, Math.min(6144, memInfo.capMb || 6144));
+      if (!(scan.pendingCount > 0)) st.localDir = "";
     }
   }
 
@@ -254,6 +259,7 @@ export function mountModpack(ctx) {
     if (st.scan?.uploadId) {
       discardStaged(st.scan.uploadId);
       st.scan = null;
+      st.eula = st.userEula;
     }
     st.uploading = true;
     st.uploadErr = "";
@@ -340,6 +346,7 @@ export function mountModpack(ctx) {
           discardStaged(s.uploadId);
           st.scan = null;
           st.uploadErr = "";
+          st.eula = st.userEula;
           renderStep0();
           syncNav();
         },
@@ -636,7 +643,7 @@ export function mountModpack(ctx) {
       const eulaSw = createSwitch({
         ariaLabel: "同意 Minecraft EULA",
         checked: st.eula,
-        onChange: on => { st.eula = on; if (on && eulaRowEl) eulaRowEl.classList.remove("is-bad"); syncNav(); },
+        onChange: on => { st.userEula = on; st.eula = on; if (on && eulaRowEl) eulaRowEl.classList.remove("is-bad"); syncNav(); },
       });
       eulaRowEl = h("div", { class: "s3-eula", id: "imp-eula" },
         eulaSw.el,
@@ -750,7 +757,7 @@ export function mountModpack(ctx) {
         lanBroadcast: st.lanBroadcast,
         eula: true,
         ...(st.root ? { root: st.root } : {}),
-        ...(st.localDir ? { localSource: st.localDir } : {}),
+        ...(s.pendingCount > 0 && st.localDir ? { localSource: st.localDir } : {}),
         ...(st.icon ? { icon: st.icon } : {}),
         ...(st.tunnel ? { tunnel: st.tunnel } : {}),
       };

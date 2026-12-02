@@ -60,13 +60,6 @@ export function validPortNum(raw) {
   return n >= 1 && n <= 65535 ? n : 0;
 }
 
-export function joinPath(base, name) {
-  const b = String(base || "MineDeck\\servers").replace(/[\\/]+$/, "");
-  const sep = b.includes("/") && !b.includes("\\") ? "/" : "\\";
-  const clean = String(name || "").trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, "") || "new-server";
-  return `${b}${sep}${clean}`;
-}
-
 export function readFrpsFromInfo(info) {
   const cfg = info && info.config;
   if (cfg && cfg.frpsAddr) {

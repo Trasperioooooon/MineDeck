@@ -64,7 +64,8 @@ export function renderPathDisplay(pathTxtEl, pathBtnEl, pathNoteEl, opts = {}) {
   const needAscii = ASCII_PATH_CORES.has(coreKey);
 
   if (inplaceDir) {
-    const clean = String(inplaceDir).trim().replace(/[\\/]+$/, "");
+    const rawClean = String(inplaceDir).trim();
+    const clean = /^\/+$/.test(rawClean) ? "/" : rawClean.replace(/[\\/]+$/, "");
     const cut = Math.max(clean.lastIndexOf("\\"), clean.lastIndexOf("/"));
     if (cut > 0) {
       pathTxtEl.replaceChildren(
@@ -88,15 +89,19 @@ export function renderPathDisplay(pathTxtEl, pathBtnEl, pathNoteEl, opts = {}) {
     return;
   }
 
-  const rawBase = String(base || "MineDeck\\servers").trim().replace(/[\\/]+$/, "");
-  const sep = rawBase.includes("/") && !rawBase.includes("\\") ? "/" : "\\";
+  const baseInput = String(base || "MineDeck\\servers").trim() || "MineDeck\\servers";
+  const isPosixRoot = /^\/+$/.test(baseInput);
+  const rawBase = isPosixRoot ? "/" : baseInput.replace(/[\\/]+$/, "");
+  const sep = isPosixRoot ? "" : (rawBase.includes("/") && !rawBase.includes("\\") ? "/" : "\\");
   const slug = slugifyServerName(name);
-  const tailText = slug ? `${sep}${slug}` : `${sep}（按创建时间命名）`;
+  const tailText = slug ? `${isPosixRoot ? "/" : sep}${slug}` : `${isPosixRoot ? "/" : sep}（按创建时间命名）`;
 
-  pathTxtEl.replaceChildren(
-    h("span", { class: "s3-path-hd", text: rawBase }),
-    h("span", { class: "s3-path-tl" + (slug ? "" : " is-auto"), text: tailText }),
-  );
+  pathTxtEl.replaceChildren(...(isPosixRoot
+    ? [h("span", { class: "s3-path-tl" + (slug ? "" : " is-auto"), text: tailText })]
+    : [
+        h("span", { class: "s3-path-hd", text: rawBase }),
+        h("span", { class: "s3-path-tl" + (slug ? "" : " is-auto"), text: tailText }),
+      ]));
 
   const tipLines = [
     `存储路径：${rawBase}${sep}${slug || "按创建时间起名"}${slug ? "" : "（名称不含英文字母或数字，将按创建时间命名文件夹）"}`,

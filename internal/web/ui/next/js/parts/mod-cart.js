@@ -804,8 +804,16 @@ export function createModCart(opts = {}) {
     }
   }
 
+  async function awaitPendingClear() {
+    if (typeof opts.waitForClear === "function") {
+      await opts.waitForClear();
+    }
+  }
+
   async function loadCart() {
     try {
+      await awaitPendingClear();
+      if (destroyed) return;
       const res = await api.get(`/api/modcart?${queryParams()}`);
       if (destroyed) return;
       st.cart = res || { count: 0, total: 0, items: [], local: [] };
@@ -820,6 +828,8 @@ export function createModCart(opts = {}) {
     if (pendingProjects.has(projectId) || clearing) return;
     pendingProjects.add(projectId);
     try {
+      await awaitPendingClear();
+      if (destroyed) return;
       const res = await api.post("/api/modcart", bodyTarget({ projectIds: [projectId] }));
       if (destroyed) return;
       st.cart = res || st.cart;
@@ -832,44 +842,36 @@ export function createModCart(opts = {}) {
     }
   }
 
-  async function removeProject(projectId, rowEl) {
-    if (pendingProjects.has(projectId) || clearing) return;
-    pendingProjects.add(projectId);
+  async function removeEntry(pendingSet, key, rowEl, endpoint, payload, errMsg) {
+    if (pendingSet.has(key) || clearing) return;
+    pendingSet.add(key);
     try {
       if (rowEl && !rowEl.classList.contains("is-out")) {
         rowEl.classList.add("is-out");
         removeRow(rowEl, { slide: 32, gap: 4 }).then(() => cartScroll.paint());
       }
-      const res = await api.post("/api/modcart/remove", bodyTarget({ projectId }));
+      const res = await api.post(endpoint, bodyTarget(payload));
       if (destroyed) return;
       st.cart = res || st.cart;
       paintCart(false);
       await refreshDeps();
     } catch (e) {
-      if (!isLeft(e) && !destroyed) toastErr("从清单移除失败", e);
+      if (!isLeft(e) && !destroyed) {
+        toastErr(errMsg, e);
+        if (rowEl) rowEl.remove();
+        paintCart(false);
+      }
     } finally {
-      pendingProjects.delete(projectId);
+      pendingSet.delete(key);
     }
   }
 
-  async function removeLocal(sha1, rowEl) {
-    if (pendingLocals.has(sha1) || clearing) return;
-    pendingLocals.add(sha1);
-    try {
-      if (rowEl && !rowEl.classList.contains("is-out")) {
-        rowEl.classList.add("is-out");
-        removeRow(rowEl, { slide: 32, gap: 4 }).then(() => cartScroll.paint());
-      }
-      const res = await api.post("/api/modcart/local/remove", bodyTarget({ sha1 }));
-      if (destroyed) return;
-      st.cart = res || st.cart;
-      paintCart(false);
-      await refreshDeps();
-    } catch (e) {
-      if (!isLeft(e) && !destroyed) toastErr("移除本地文件失败", e);
-    } finally {
-      pendingLocals.delete(sha1);
-    }
+  function removeProject(projectId, rowEl) {
+    return removeEntry(pendingProjects, projectId, rowEl, "/api/modcart/remove", { projectId }, "从清单移除失败");
+  }
+
+  function removeLocal(sha1, rowEl) {
+    return removeEntry(pendingLocals, sha1, rowEl, "/api/modcart/local/remove", { sha1 }, "移除本地文件失败");
   }
 
   async function toggleProject(hit) {
@@ -888,6 +890,8 @@ export function createModCart(opts = {}) {
     if (clearing) return;
     clearing = true;
     try {
+      await awaitPendingClear();
+      if (destroyed) return;
       const res = await api.post("/api/modcart/clear", bodyTarget());
       if (destroyed) return;
       st.cart = res || { count: 0, total: 0, items: [], local: [] };
@@ -901,6 +905,8 @@ export function createModCart(opts = {}) {
   }
 
   async function uploadLocalFiles(files) {
+    await awaitPendingClear();
+    if (destroyed) return;
     for (const file of Array.from(files || [])) {
       if (!file.name.toLowerCase().endsWith(".jar")) {
         toastErr(`「${file.name}」不是 .jar 文件`, "请拖入或选择 .jar 格式的插件或模组文件");
