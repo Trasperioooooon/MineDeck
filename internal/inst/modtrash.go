@@ -1,8 +1,10 @@
 package inst
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -29,7 +31,10 @@ const ModTrashDir = ".minedeck/已删除"
 // ModTrashMaxKeep 每个子目录（mods / plugins）在 .minedeck/已删除 下保留的最近操作批次次数。
 const ModTrashMaxKeep = 5
 
-const modTrashBatchesFile = "batches.json"
+const (
+	modTrashBatchesFile     = "batches.json"
+	modTrashBatchesMaxBytes = 1 << 20 // 读取批次清单上限 1 MB（对齐 pendingFileMax）
+)
 
 // modTrashNow 取当前时间，测试可替换为递增时钟。
 var modTrashNow = time.Now
@@ -267,19 +272,31 @@ func removeModTrashRegularFile(destDir, destReal, name string) {
 
 func loadModTrashBatches(trashRootReal, batchesPath string) modTrashBatchStore {
 	st, err := os.Lstat(batchesPath)
-	if err != nil || !st.Mode().IsRegular() {
+	if err != nil || !st.Mode().IsRegular() || st.Size() > modTrashBatchesMaxBytes {
 		return modTrashBatchStore{}
 	}
 	realP, err := RealPathStrict(batchesPath)
 	if err != nil || !InsideReal(trashRootReal, realP) {
 		return modTrashBatchStore{}
 	}
-	b, err := os.ReadFile(batchesPath)
+	f, openReal, err := OpenReal(batchesPath)
 	if err != nil {
 		return modTrashBatchStore{}
 	}
+	defer f.Close()
+	if !InsideReal(trashRootReal, openReal) {
+		return modTrashBatchStore{}
+	}
+	fst, err := f.Stat()
+	if err != nil || !fst.Mode().IsRegular() || fst.Size() > modTrashBatchesMaxBytes {
+		return modTrashBatchStore{}
+	}
+	b, err := io.ReadAll(io.LimitReader(f, modTrashBatchesMaxBytes+1))
+	if err != nil || len(b) > modTrashBatchesMaxBytes {
+		return modTrashBatchStore{}
+	}
 	var store modTrashBatchStore
-	if err := json.Unmarshal(b, &store); err != nil {
+	if err := json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &store); err != nil {
 		return modTrashBatchStore{}
 	}
 	return store

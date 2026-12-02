@@ -89,7 +89,7 @@
   background: var(--faint);
   flex: none;
 }
-.nt-dot.is-ok { background: var(--ok); }
+.nt-dot.is-ok { background: var(--success); }
 .nt-dot.is-warn { background: var(--warning); }
 .nt-dot.is-err { background: var(--danger); }
 

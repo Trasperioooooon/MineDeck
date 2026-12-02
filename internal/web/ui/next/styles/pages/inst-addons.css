@@ -131,8 +131,8 @@
   opacity: var(--op-dim);
 }
 .ad-row.is-just-up {
-  border-color: var(--ok);
-  background: var(--ok-subtle);
+  border-color: var(--success);
+  background: var(--success-subtle);
 }
 
 .ad-tile {
@@ -218,7 +218,7 @@
   flex: none;
 }
 .ad-tag.is-muted { background: var(--surface-2); color: var(--muted); }
-.ad-tag.is-ok { background: var(--ok-subtle); color: var(--ok-text); }
+.ad-tag.is-ok { background: var(--success-subtle); color: var(--success-text); }
 .ad-tag.is-warn { background: var(--warning-subtle); color: var(--warning-text); }
 .ad-tag.is-err { background: var(--danger-subtle); color: var(--danger-text); }
 .ad-tag.is-acc { background: var(--accent-subtle); color: var(--accent); }

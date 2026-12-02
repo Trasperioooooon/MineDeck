@@ -59,11 +59,12 @@ func (c *cat) registerStage4AddonOps() {
 				items    []modcart.InstalledAddon
 				needJava int
 			)
+			mc := inspectMC(i)
 			if c.ModCart != nil {
-				items, needJava, err = c.ModCart.InspectInstalled(qctx, filepath.Join(i.Dir, dir), rtype, loaders, i.MC, checkUpdates)
+				items, needJava, err = c.ModCart.InspectInstalled(qctx, filepath.Join(i.Dir, dir), rtype, loaders, mc, checkUpdates)
 			} else {
 				var emptySvc *modcart.Service
-				items, needJava, err = emptySvc.InspectInstalled(qctx, filepath.Join(i.Dir, dir), "", nil, i.MC, false)
+				items, needJava, err = emptySvc.InspectInstalled(qctx, filepath.Join(i.Dir, dir), "", nil, mc, false)
 			}
 			if err != nil {
 				return nil, ops.Wrap(500, err)
@@ -142,7 +143,7 @@ func (c *cat) registerStage4AddonOps() {
 			}
 			qctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 			defer cancel()
-			items, _, err := c.ModCart.InspectInstalled(qctx, filepath.Join(i.Dir, sub), rtype, loaders, i.MC, true)
+			items, _, err := c.ModCart.InspectInstalled(qctx, filepath.Join(i.Dir, sub), rtype, loaders, inspectMC(i), true)
 			if err != nil {
 				return nil, ops.Wrap(500, err)
 			}
@@ -151,7 +152,7 @@ func (c *cat) registerStage4AddonOps() {
 				return nil, ops.Errorf(400, "没有发现可更新的插件或模组")
 			}
 			pl := &ops.Plan{
-				Summary: fmt.Sprintf("更新「%s」的 %d 项插件 / 模组（旧文件移入 .minedeck/已删除/，保留最近 5 份）", i.Name, len(planItems)),
+				Summary: fmt.Sprintf("更新「%s」的 %d 项插件 / 模组（旧文件移入 .minedeck/已删除/，保留最近 5 次）", i.Name, len(planItems)),
 			}
 			for _, it := range planItems {
 				what := it.Name
@@ -224,7 +225,7 @@ func (c *cat) runAddonsUpdate(ctx context.Context, t *tasks.Task, i *inst.Instan
 
 	destDir := filepath.Join(i.Dir, sub)
 	t.StartStep(0)
-	installed, _, err := c.ModCart.InspectInstalled(ctx, destDir, rtype, loaders, i.MC, true)
+	installed, _, err := c.ModCart.InspectInstalled(ctx, destDir, rtype, loaders, inspectMC(i), true)
 	if err != nil {
 		t.Fail(err)
 		return
@@ -308,4 +309,13 @@ func (c *cat) runAddonsUpdate(ctx context.Context, t *tasks.Task, i *inst.Instan
 
 	b, _ := json.Marshal(updated)
 	t.Finish(strings.TrimSpace(string(b)))
+}
+
+// inspectMC 返回传给 modcart.InspectInstalled 的游戏版本过滤串：
+// 代理端（velocity / waterfall）的 i.MC 保存代理自身版本号，置空以避免误杀全部插件更新候选。
+func inspectMC(i *inst.Instance) string {
+	if i == nil || mcsrc.KindOf(i.Core) == mcsrc.KindProxy {
+		return ""
+	}
+	return i.MC
 }

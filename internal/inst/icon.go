@@ -48,34 +48,59 @@ func ValidateServerIconBytes(data []byte) error {
 	return nil
 }
 
-// ReadServerIcon 从服务器文件夹安全读取 server-icon.png：只认普通文件（不跟符号链接与目录联接）、
-// 按句柄核对真实落点在 dir 内，且须通过 64×64 PNG 校验；不存在或不合格一律返回 ok=false。
-func ReadServerIcon(dir string) ([]byte, time.Time, bool) {
+type serverIconMeta struct {
+	modTime   time.Time
+	mtimeNano int64
+	size      int64
+}
+
+// readServerIcon 从服务器文件夹安全读取 server-icon.png 并返回实际打开句柄的修改时间与大小。
+// 只认普通文件（不跟符号链接与目录联接）、按句柄核对真实落点在 dir 内，且须通过 64×64 PNG 校验。
+func readServerIcon(dir string) ([]byte, serverIconMeta, bool) {
 	if strings.TrimSpace(dir) == "" {
-		return nil, time.Time{}, false
+		return nil, serverIconMeta{}, false
 	}
 	p := filepath.Join(dir, ServerIconFile)
 	st, err := os.Lstat(p)
 	if err != nil || !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > ServerIconMaxBytes {
-		return nil, time.Time{}, false
+		return nil, serverIconMeta{}, false
 	}
 	f, err := OpenFileInside(p, dir)
 	if err != nil {
-		return nil, time.Time{}, false
+		return nil, serverIconMeta{}, false
 	}
 	defer f.Close()
 	fst, err := f.Stat()
 	if err != nil || !fst.Mode().IsRegular() || fst.Size() <= 0 || fst.Size() > ServerIconMaxBytes {
-		return nil, time.Time{}, false
+		return nil, serverIconMeta{}, false
+	}
+	meta := serverIconMeta{
+		modTime:   fst.ModTime(),
+		mtimeNano: fst.ModTime().UnixNano(),
+		size:      fst.Size(),
 	}
 	data, err := io.ReadAll(io.LimitReader(f, ServerIconMaxBytes+1))
 	if err != nil {
-		return nil, time.Time{}, false
+		return nil, serverIconMeta{}, false
+	}
+	if int64(len(data)) != fst.Size() {
+		// 读写期间文件长度变化，不将此次统计信息写入缓存键。
+		meta.size = 0
 	}
 	if err := ValidateServerIconBytes(data); err != nil {
+		return nil, meta, false
+	}
+	return data, meta, true
+}
+
+// ReadServerIcon 从服务器文件夹安全读取 server-icon.png：只认普通文件（不跟符号链接与目录联接）、
+// 按句柄核对真实落点在 dir 内，且须通过 64×64 PNG 校验；不存在或不合格一律返回 ok=false。
+func ReadServerIcon(dir string) ([]byte, time.Time, bool) {
+	data, meta, ok := readServerIcon(dir)
+	if !ok {
 		return nil, time.Time{}, false
 	}
-	return data, fst.ModTime(), true
+	return data, meta.modTime, true
 }
 
 // CheckServerIcon 检查服务器文件夹里是否存在合格的 server-icon.png 并返回修改时间（供实例摘要生成防缓存 iconUrl）。
@@ -106,12 +131,16 @@ func CheckServerIcon(dir string) (time.Time, bool) {
 			return st.ModTime(), ent.valid
 		}
 	}
-	_, mt, valid := ReadServerIcon(dir)
-	serverIconCache.Store(dir, serverIconCacheEntry{mtimeNano: mtimeNano, size: st.Size(), valid: valid})
+	_, meta, valid := readServerIcon(dir)
+	if meta.size > 0 {
+		serverIconCache.Store(dir, serverIconCacheEntry{mtimeNano: meta.mtimeNano, size: meta.size, valid: valid})
+	} else {
+		serverIconCache.Delete(dir)
+	}
 	if !valid {
 		return time.Time{}, false
 	}
-	return mt, true
+	return meta.modTime, true
 }
 
 // DecodeServerIcon 校验前端提交的服务器图标（允许 data:image/png;base64,... 或纯 base64），

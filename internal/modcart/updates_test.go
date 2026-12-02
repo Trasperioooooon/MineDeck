@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -305,5 +306,162 @@ func TestCompareAddonVersion(t *testing.T) {
 		if !ok || got != tc.want {
 			t.Errorf("compareAddonVersion(%q, %q) = (%d, %v), want (%d, true)", tc.a, tc.b, got, ok, tc.want)
 		}
+	}
+}
+
+func TestMCMajorLinePrerelease(t *testing.T) {
+	cases := []struct {
+		in   string
+		line string
+		num  bool
+	}{
+		{"1.16.5", "1.16", true},
+		{"1.21-pre1", "1.21", true},
+		{"1.21-rc1", "1.21", true},
+		{"1.21+build.1", "1.21", true},
+		{"26.1-snapshot-2", "26.1", true},
+		{"26.1.2", "26.1", true},
+		{"24w14a", "24w14a", false},
+		{"", "", false},
+	}
+	for _, tc := range cases {
+		line, num := mcMajorLine(tc.in)
+		if line != tc.line || num != tc.num {
+			t.Errorf("mcMajorLine(%q) = (%q, %v), want (%q, %v)", tc.in, line, num, tc.line, tc.num)
+		}
+	}
+}
+
+func TestInspectInstalledProxyEmptyMCAndPrereleaseMC(t *testing.T) {
+	const newSHA1 = "1212121212121212121212121212121212121212"
+
+	runCase := func(t *testing.T, loaders []string, serverMC string, candGVs []string, wantUpdate bool) {
+		t.Helper()
+		dir := t.TempDir()
+		pluginsDir := filepath.Join(dir, "plugins")
+		if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		hJar := writeFakePluginJar(t, filepath.Join(pluginsDir, "demo-1.0.jar"), "DemoPlugin", "1.0.0")
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == "/version_files":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					hJar: map[string]any{
+						"id": "v-cur", "project_id": "pdemo", "version_number": "1.0.0",
+						"date_published": "2026-01-01T00:00:00Z", "loaders": loaders, "game_versions": []string{"1.20.4"},
+						"files": []any{map[string]any{"filename": "demo-1.0.jar", "primary": true, "hashes": map[string]string{"sha1": hJar}}},
+					},
+				})
+			case r.URL.Path == "/projects":
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"id": "pdemo", "slug": "demo", "title": "DemoPlugin", "project_type": "plugin"},
+				})
+			case r.URL.Path == "/project/pdemo/version":
+				if r.URL.Query().Get("game_versions") != "" {
+					t.Errorf("插件更新查询不应带 game_versions 参数，实际 query=%q", r.URL.RawQuery)
+				}
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{
+						"id": "v-new", "project_id": "pdemo", "version_number": "2.0.0", "version_type": "release",
+						"date_published": "2026-11-01T00:00:00Z", "loaders": loaders, "game_versions": candGVs,
+						"files": []any{map[string]any{
+							"filename": "demo-2.0.jar", "url": "http://example.invalid/demo-2.0.jar",
+							"primary": true, "size": 100, "hashes": map[string]string{"sha1": newSHA1},
+						}},
+					},
+				})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		svc := New(dir, srv.URL)
+		items, _, err := svc.InspectInstalled(context.Background(), pluginsDir, "plugin", loaders, serverMC, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != 1 {
+			t.Fatalf("期望 1 项，实际 %d", len(items))
+		}
+		got := items[0].Update != nil
+		if got != wantUpdate {
+			t.Fatalf("serverMC=%q candGVs=%v: Update!=nil 为 %v，期望 %v（update=%+v）", serverMC, candGVs, got, wantUpdate, items[0].Update)
+		}
+	}
+
+	t.Run("代理端mc为空时保留插件更新候选", func(t *testing.T) {
+		runCase(t, []string{"velocity"}, "", []string{"1.20.4", "1.21.4"}, true)
+	})
+	t.Run("两段式预发布1.21-pre1匹配1.21.x", func(t *testing.T) {
+		runCase(t, []string{"paper"}, "1.21-pre1", []string{"1.21.4"}, true)
+	})
+	t.Run("两段式快照26.1-snapshot-2匹配26.1", func(t *testing.T) {
+		runCase(t, []string{"paper"}, "26.1-snapshot-2", []string{"26.1"}, true)
+	})
+	t.Run("1.16.5不匹配1.21-pre1", func(t *testing.T) {
+		runCase(t, []string{"paper"}, "1.16.5", []string{"1.21-pre1"}, false)
+	})
+}
+
+func TestInspectInstalledNoCandidateDepsWhenUpdateNil(t *testing.T) {
+	dir := t.TempDir()
+	pluginsDir := filepath.Join(dir, "plugins")
+	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hCur := writeFakePluginJar(t, filepath.Join(pluginsDir, "cur-2.0.jar"), "CurPlug", "2.0.0")
+	const oldCandSHA1 = "abababababababababababababababababababab"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/version_files":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				hCur: map[string]any{
+					"id": "v-200", "project_id": "pcur", "version_number": "2.0.0",
+					"date_published": "2026-10-01T00:00:00Z", "loaders": []string{"paper"}, "game_versions": []string{"1.21.4"},
+					"files": []any{map[string]any{"filename": "cur-2.0.jar", "primary": true, "hashes": map[string]string{"sha1": hCur}}},
+				},
+			})
+		case r.URL.Path == "/projects":
+			ids := r.URL.Query().Get("ids")
+			if strings.Contains(ids, "pghostdep") {
+				t.Errorf("it.Update 为空时不应收集候选版本依赖，却查询了 %q", ids)
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "pcur", "slug": "cur", "title": "CurPlug", "project_type": "plugin"},
+			})
+		case r.URL.Path == "/project/pcur/version":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"id": "v-195", "project_id": "pcur", "version_number": "1.9.5", "version_type": "release",
+					"date_published": "2026-11-20T00:00:00Z", "loaders": []string{"paper"}, "game_versions": []string{"1.21.4"},
+					"dependencies": []any{map[string]any{"project_id": "pghostdep", "dependency_type": "required"}},
+					"files": []any{map[string]any{
+						"filename": "cur-1.9.5.jar", "url": "http://example.invalid/cur-1.9.5.jar",
+						"primary": true, "size": 100, "hashes": map[string]string{"sha1": oldCandSHA1},
+					}},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	svc := New(dir, srv.URL)
+	items, _, err := svc.InspectInstalled(context.Background(), pluginsDir, "plugin", []string{"paper"}, "1.21.4", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("期望 1 项，实际 %d", len(items))
+	}
+	if items[0].Update != nil {
+		t.Fatalf("已装 2.0.0 不应提示降级到 1.9.5：%+v", items[0].Update)
+	}
+	if len(items[0].MissingDeps) != 0 || len(items[0].Needs) != 0 {
+		t.Fatalf("未提示升级时不应混入候选版本依赖：missing=%v needs=%v", items[0].MissingDeps, items[0].Needs)
 	}
 }

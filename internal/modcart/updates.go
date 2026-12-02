@@ -274,8 +274,8 @@ func (s *Service) InspectInstalled(ctx context.Context, dir, rtype string, loade
 					SHA1:      newHash,
 					Size:      pf.Size,
 				}
+				depSrc = append(depSrc, best.Dependencies...)
 			}
-			depSrc = append(depSrc, best.Dependencies...)
 		}
 		if cur, ok := curVerByFile[it.File]; ok {
 			depSrc = append(depSrc, cur.Dependencies...)
@@ -486,7 +486,7 @@ func stripJarSuffix(name string) string {
 	return name
 }
 
-// mcMajorLine 提取 Minecraft 版本的大版本线（前两段纯数字，如 1.16.5 -> 1.16、26.1.2 -> 26.1）。
+// mcMajorLine 提取 Minecraft 版本的大版本线（前两段纯数字，如 1.16.5 -> 1.16、1.21-pre1 -> 1.21、26.1-snapshot-2 -> 26.1）。
 // 快照等非数字格式返回去空白原文与 numeric=false。
 func mcMajorLine(mc string) (string, bool) {
 	s := strings.TrimSpace(mc)
@@ -494,8 +494,14 @@ func mcMajorLine(mc string) (string, bool) {
 		return "", false
 	}
 	parts := strings.Split(s, ".")
-	if len(parts) >= 2 && isAllDigits(parts[0]) && isAllDigits(parts[1]) {
-		return parts[0] + "." + parts[1], true
+	if len(parts) >= 2 && isAllDigits(parts[0]) {
+		minor := parts[1]
+		if i := strings.IndexAny(minor, "-+"); i >= 0 {
+			minor = minor[:i]
+		}
+		if isAllDigits(minor) {
+			return parts[0] + "." + minor, true
+		}
 	}
 	return s, false
 }

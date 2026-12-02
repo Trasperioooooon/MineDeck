@@ -19,6 +19,7 @@ package web
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"path"
 	"regexp"
@@ -35,6 +36,8 @@ type styleIssue struct {
 var (
 	reHexColor  = regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b`)
 	reVarRef    = regexp.MustCompile(`var\(\s*--[\w-]+\s*\)`)
+	reVarName   = regexp.MustCompile(`var\(\s*(--[\w-]+)`)
+	reJSSetProp = regexp.MustCompile("setProperty\\(\\s*[\"'`](--[\\w-]+)[\"'`]")
 	reCSSNumber = regexp.MustCompile(`(?i)(?:^|[^\w.#-])(-?(?:\d+\.?\d*|\.\d+))(%|[a-z]+)?`)
 	reImportant = regexp.MustCompile(`(?i)!\s*important`)
 	reHTMLSkip  = regexp.MustCompile(`(?is)<!--.*?-->|<script\b[^>]*>.*?</script>`)
@@ -207,10 +210,16 @@ func blankArgs(s string, names map[string]bool) string {
 	return string(b)
 }
 
-// lintTokenStyles 查一份样式表（或 <style> 里的内容），返回违规的行和原因。lineBase 是这段内容在文件里从第几行开始（从 1 起）。
-func lintTokenStyles(src string, lineBase int) []styleIssue {
+type cssDecl struct {
+	line    int
+	rawProp string
+	prop    string
+	val     string
+}
+
+func scanCSSDecls(src string, lineBase int) []cssDecl {
 	s := blankCSS(src)
-	var out []styleIssue
+	var out []cssDecl
 	start := 0
 	for i := 0; i <= len(s); i++ {
 		if i < len(s) && s[i] != '{' && s[i] != '}' && s[i] != ';' {
@@ -229,10 +238,55 @@ func lintTokenStyles(src string, lineBase int) []styleIssue {
 			continue
 		}
 		line := lineBase + strings.Count(s[:declStart+strings.Index(decl, trimmed)], "\n")
-		prop := strings.ToLower(strings.TrimSpace(trimmed[:colon]))
+		rawProp := strings.TrimSpace(trimmed[:colon])
 		val := strings.TrimSpace(reImportant.ReplaceAllString(trimmed[colon+1:], ""))
-		for _, msg := range lintDecl(prop, val) {
-			out = append(out, styleIssue{line, prop + ": " + val + "：" + msg})
+		out = append(out, cssDecl{
+			line:    line,
+			rawProp: rawProp,
+			prop:    strings.ToLower(rawProp),
+			val:     val,
+		})
+	}
+	return out
+}
+
+func extractCSSVarDefs(src string) map[string]bool {
+	defs := map[string]bool{}
+	for _, d := range scanCSSDecls(src, 1) {
+		if strings.HasPrefix(d.rawProp, "--") {
+			defs[d.rawProp] = true
+		}
+	}
+	return defs
+}
+
+// lintTokenStyles 查一份样式表（或 <style> 里的内容），返回违规的行和原因。lineBase 是这段内容在文件里从第几行开始（从 1 起）。
+func lintTokenStyles(src string, lineBase int) []styleIssue {
+	var out []styleIssue
+	for _, d := range scanCSSDecls(src, lineBase) {
+		for _, msg := range lintDecl(d.prop, d.val) {
+			out = append(out, styleIssue{d.line, d.prop + ": " + d.val + "：" + msg})
+		}
+	}
+	return out
+}
+
+// lintCSSVarRefs 校验样式表引用的所有 var(--xxx) 是否已在 defined 或同文件自定义属性中声明。
+func lintCSSVarRefs(src string, lineBase int, defined map[string]bool) []styleIssue {
+	decls := scanCSSDecls(src, lineBase)
+	local := map[string]bool{}
+	for _, d := range decls {
+		if strings.HasPrefix(d.rawProp, "--") {
+			local[d.rawProp] = true
+		}
+	}
+	var out []styleIssue
+	for _, d := range decls {
+		for _, m := range reVarName.FindAllStringSubmatch(d.val, -1) {
+			name := m[1]
+			if !defined[name] && !local[name] {
+				out = append(out, styleIssue{d.line, d.rawProp + ": " + d.val + "：未定义 CSS 变量 var(" + name + ")"})
+			}
 		}
 	}
 	return out
@@ -356,28 +410,121 @@ func lintDecl(prop, val string) []string {
 	return msgs
 }
 
-// lintHTMLStyles 查 HTML 里的 <style> 和 style="…"（HTML 注释和 <script> 里面的不算）。
-func lintHTMLStyles(html string) []styleIssue {
+type htmlStyleChunk struct {
+	src      string
+	lineBase int
+}
+
+func htmlStyleChunks(html string) []htmlStyleChunk {
 	b := []byte(html)
 	for _, m := range reHTMLSkip.FindAllStringIndex(html, -1) {
 		fillBlank(b, m[0], m[1])
 	}
 	clean := string(b)
-	var out []styleIssue
+	var chunks []htmlStyleChunk
 	for _, m := range reStyleTag.FindAllStringSubmatchIndex(clean, -1) {
-		out = append(out, lintTokenStyles(clean[m[2]:m[3]], 1+strings.Count(clean[:m[2]], "\n"))...)
+		chunks = append(chunks, htmlStyleChunk{clean[m[2]:m[3]], 1 + strings.Count(clean[:m[2]], "\n")})
 	}
 	for _, m := range reStyleAttr.FindAllStringSubmatchIndex(clean, -1) {
 		v := clean[m[2]+1 : m[3]-1] // 去掉引号
-		out = append(out, lintTokenStyles(v+";", 1+strings.Count(clean[:m[2]], "\n"))...)
+		chunks = append(chunks, htmlStyleChunk{v + ";", 1 + strings.Count(clean[:m[2]], "\n")})
+	}
+	return chunks
+}
+
+// lintHTMLStyles 查 HTML 里的 <style> 和 style="…"（HTML 注释和 <script> 里面的不算）。
+func lintHTMLStyles(html string) []styleIssue {
+	var out []styleIssue
+	for _, ch := range htmlStyleChunks(html) {
+		out = append(out, lintTokenStyles(ch.src, ch.lineBase)...)
 	}
 	return out
 }
 
+// lintHTMLVarRefs 查 HTML 里的 <style> 和 style="…" 是否引用了未定义的 CSS 变量。
+func lintHTMLVarRefs(html string, defined map[string]bool) []styleIssue {
+	chunks := htmlStyleChunks(html)
+	if len(chunks) == 0 {
+		return nil
+	}
+	merged := map[string]bool{}
+	maps.Copy(merged, defined)
+	for _, ch := range chunks {
+		maps.Copy(merged, extractCSSVarDefs(ch.src))
+	}
+	var out []styleIssue
+	for _, ch := range chunks {
+		out = append(out, lintCSSVarRefs(ch.src, ch.lineBase, merged)...)
+	}
+	return out
+}
+
+// collectNextCSSVarDefs 收集 themes.css、fonts/*.css、next/styles 顶层公共样式表与 next/js 中
+// setProperty 动态注入的自定义属性（global），以及 next/styles 各子目录样式表自己定义的局部变量（byDir）。
+func collectNextCSSVarDefs() (global map[string]bool, byDir map[string]map[string]bool, err error) {
+	global = map[string]bool{}
+	byDir = map[string]map[string]bool{}
+	addCSS := func(p string, dst map[string]bool) error {
+		b, rerr := fs.ReadFile(uiFS, p)
+		if rerr != nil {
+			return rerr
+		}
+		maps.Copy(dst, extractCSSVarDefs(string(b)))
+		return nil
+	}
+	if err := addCSS("ui/themes.css", global); err != nil {
+		return nil, nil, err
+	}
+	if err := fs.WalkDir(uiFS, "ui/fonts", func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil || d.IsDir() || path.Ext(p) != ".css" {
+			return werr
+		}
+		return addCSS(p, global)
+	}); err != nil {
+		return nil, nil, err
+	}
+	if err := fs.WalkDir(uiFS, "ui/next", func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil || d.IsDir() {
+			return werr
+		}
+		switch path.Ext(p) {
+		case ".css":
+			if path.Dir(p) == "ui/next/styles" {
+				return addCSS(p, global)
+			}
+			dir := path.Dir(p)
+			if byDir[dir] == nil {
+				byDir[dir] = map[string]bool{}
+			}
+			return addCSS(p, byDir[dir])
+		case ".js":
+			b, rerr := fs.ReadFile(uiFS, p)
+			if rerr != nil {
+				return rerr
+			}
+			for _, m := range reJSSetProp.FindAllStringSubmatch(string(b), -1) {
+				global[m[1]] = true
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, nil, err
+	}
+	return global, byDir, nil
+}
+
 func TestNextStylesUseTokens(t *testing.T) {
+	globalDefs, dirDefs, err := collectNextCSSVarDefs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(globalDefs) < 50 {
+		t.Fatalf("只收集到 %d 个 CSS 自定义属性，themes.css / tokens.css 路径不对？", len(globalDefs))
+	}
+
 	css, html := 0, 0
-	err := fs.WalkDir(uiFS, "ui/next", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || p == "ui/next/styles/tokens.css" {
+	err = fs.WalkDir(uiFS, "ui/next", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
 			return err
 		}
 		ext := path.Ext(p)
@@ -388,13 +535,22 @@ func TestNextStylesUseTokens(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		allowed := globalDefs
+		if extra := dirDefs[path.Dir(p)]; len(extra) > 0 {
+			allowed = maps.Clone(globalDefs)
+			maps.Copy(allowed, extra)
+		}
 		var issues []styleIssue
 		if ext == ".css" {
-			css++
-			issues = lintTokenStyles(string(b), 1)
+			if p != "ui/next/styles/tokens.css" {
+				css++
+				issues = lintTokenStyles(string(b), 1)
+			}
+			issues = append(issues, lintCSSVarRefs(string(b), 1, allowed)...)
 		} else {
 			html++
 			issues = lintHTMLStyles(string(b))
+			issues = append(issues, lintHTMLVarRefs(string(b), allowed)...)
 		}
 		for _, is := range issues {
 			t.Errorf("%s 第 %d 行 %s", strings.TrimPrefix(p, "ui/"), is.line, is.msg)
@@ -510,5 +666,33 @@ func TestLintTokenStyles(t *testing.T) {
 	got := lintHTMLStyles(html)
 	if len(got) != 2 || got[0].line != 5 || got[1].line != 8 {
 		t.Errorf("html 里的 <style> 和 style=\"…\"：%v", got)
+	}
+
+	// 未定义 CSS 变量：拦截拼写错误与未定义 var(--no-such-token)，放过已定义及局部自定义属性
+	defined := map[string]bool{"--text": true, "--accent": true}
+	badRefs := `.a {
+  color: var(--text);
+  border-color: var(--no-such-token);
+  background: var(--missing, var(--accent));
+}
+`
+	varGot := lintCSSVarRefs(badRefs, 1, defined)
+	if len(varGot) != 2 || varGot[0].line != 3 || !strings.Contains(varGot[0].msg, "--no-such-token") || varGot[1].line != 4 || !strings.Contains(varGot[1].msg, "--missing") {
+		t.Errorf("未定义 CSS 变量未按预期拦截：%v", varGot)
+	}
+	goodRefs := `/* var(--no-such-token) */
+.a {
+  --local-bg: var(--accent);
+  color: var(--text);
+  background: var(--local-bg);
+  content: "var(--no-such-token)";
+}
+`
+	if got := lintCSSVarRefs(goodRefs, 1, defined); len(got) != 0 {
+		t.Errorf("已定义与局部 CSS 变量不该误报：%v", got)
+	}
+	badHTML := "<!doctype html>\n<style>\n.a { color: var(--no-such-token); }\n</style>\n<div style=\"color: var(--text)\"></div>\n<!-- <div style=\"color: var(--no-such-token)\"></div> -->\n"
+	if hGot := lintHTMLVarRefs(badHTML, defined); len(hGot) != 1 || hGot[0].line != 3 || !strings.Contains(hGot[0].msg, "--no-such-token") {
+		t.Errorf("HTML 未定义 CSS 变量检查不对：%v", hGot)
 	}
 }
