@@ -25,6 +25,7 @@ import {
   consumeModCartHandoff,
   getTaskMeta,
   hasFormDraft,
+  peekModCartHandoff,
   saveTaskMeta,
 } from "../stage3-shared/handoff.js";
 
@@ -33,10 +34,12 @@ export const styles = ["pages/task.css"];
 const CELLS = 30;
 const POLL_MS = 600;
 const DEFAULT_SLOW_MS = 30000;
+const PENDING_BATCH_LIMIT = 500;
 const KNOWN_PIXEL = new Set(PIXEL_CORES);
 const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 
 const LEFTOVER_HINT = "文件夹未能自动清理：会列在首页上方「未建完的文件夹」中，可前往处理。";
+const TUNNEL_CLEANUP_HINT = "未能自动清理新建的临时隧道，请前往「设置 → 内网穿透」或服务商后台检查清理。";
 const PEND_TIP = "这些文件无法自动下载，需逐项选择处理方式：用本地文件代替、跳过，或在确认第三方站点可信后下载。已跳过的文件后续仍可在服务器详情页处理。";
 const SLOW_TIP_DL = "下载较慢或正在重试。可检查网络或代理；网络恢复后将自动继续下载，无需重新开始。";
 const SLOW_TIP_BY_KIND = {
@@ -45,6 +48,7 @@ const SLOW_TIP_BY_KIND = {
   adopt: "服务器文件夹中的文件较多时，检查与登记耗时较长，请耐心等待。",
   adoptCopy: "服务器文件较多或体积较大时，复制耗时较长，请耐心等待。",
   "transfer-in": "交接包中的文件较多或体积较大时，解包耗时较长，请耐心等待。",
+  "tunnel-move": "正在等待新节点建立连接并上线，请耐心等待。",
   "": "当前步骤耗时较长，请耐心等待。",
 };
 
@@ -52,6 +56,14 @@ const ACT_LABELS = {
   skip: "跳过",
   local: "用本地文件代替",
   trust: "信任站点并下载",
+};
+
+const PENDING_REASON_LABELS = {
+  cf: "未配置 CurseForge API Key",
+  host: "站点不在允许列表中",
+  nohash: "整合包未提供校验值",
+  badurl: "下载地址不合法",
+  hash: "文件校验不符",
 };
 
 const KIND_SPECS = {
@@ -165,7 +177,7 @@ const KIND_SPECS = {
     askTitle: n => `取消更换「${n}」的地图？`,
     askBody: "将中止导入并清理暂存文件，原有存档保持不变。",
     askKeep: "继续更换",
-    dest: inst => `/inst/${encodeURIComponent(inst)}/world`,
+    dest: inst => `/inst/${encodeURIComponent(inst)}/world/map`,
   },
   java: {
     from: "inst",
@@ -179,7 +191,7 @@ const KIND_SPECS = {
     cxBtn: "",
     failHint: "服务器仍使用原有 Java，可返回重试。",
     go: "完成，返回服务器",
-    dest: inst => (inst ? `/inst/${encodeURIComponent(inst)}/settings` : "/settings/java"),
+    dest: inst => (inst ? `/inst/${encodeURIComponent(inst)}/settings/jvm` : "/settings/java"),
   },
   mods: {
     from: "inst",
@@ -195,18 +207,51 @@ const KIND_SPECS = {
     go: "完成，进入控制台",
     dest: inst => `/inst/${encodeURIComponent(inst)}/console`,
   },
-  pending: {
+  build: {
     from: "inst",
-    title: "正在补装文件",
-    sub: "正在处理未装上的文件。",
-    done: "补装完成",
-    doneSub: "所选文件已处理完毕",
-    fail: "补装失败",
-    cx: "已取消补装",
+    title: "正在更换服务端构建",
+    sub: "正在下载目标构建并更新启动配置，原有存档与配置保持不变。",
+    done: "服务端构建已更换",
+    doneSub: "下次启动该服务器时生效",
+    showDoneSub: true,
+    fail: "更换构建失败",
+    cx: "已取消更换构建",
     cxBtn: "",
-    failHint: "可返回重试。",
-    go: "完成，进入控制台",
-    dest: inst => `/inst/${encodeURIComponent(inst)}/console`,
+    failHint: "原有构建保持不变，可返回重试。",
+    go: "完成，返回服务器",
+    dest: inst => `/inst/${encodeURIComponent(inst)}/settings/jvm`,
+  },
+  "mods-update": {
+    from: "inst",
+    title: "正在更新插件或模组",
+    sub: "正在下载新版本文件并归档旧版本，失败时原有文件保持不变。",
+    done: "插件或模组已更新",
+    doneSub: "旧版本已归档至 .minedeck/已删除，新版本将在下次启动时生效",
+    showDoneSub: true,
+    fail: "更新失败",
+    cx: "已取消更新",
+    cxBtn: "",
+    failHint: "原有文件保持不变，可返回重试。",
+    go: "完成，返回服务器",
+    dest: inst => `/inst/${encodeURIComponent(inst)}/addons`,
+  },
+  "tunnel-move": {
+    from: "inst",
+    title: "正在迁移隧道",
+    sub: "正在新节点建立隧道并验证连接，就绪前原隧道保持在线。",
+    done: "隧道迁移完成",
+    doneSub: "已切换到新隧道并清理原隧道",
+    showDoneSub: true,
+    fail: "隧道迁移失败",
+    cx: "已取消迁移",
+    cxBtn: "取消迁移",
+    cxSub: "已清理新隧道，原隧道保持不变",
+    failHint: "原隧道保持不变，可返回重试。",
+    askTitle: n => `取消迁移「${n}」的隧道？`,
+    askBody: "将停止并清理新建的隧道，原隧道保持不变。",
+    askKeep: "继续迁移",
+    go: "完成，返回联机",
+    dest: inst => (inst ? `/inst/${encodeURIComponent(inst)}/net` : "/settings/tunnels"),
   },
 };
 
@@ -242,9 +287,29 @@ function getSlowThresholdMs() {
 function parseMetaFromTitle(title) {
   const s = String(title || "");
   // 例：「创建服务器 测试服（paper 1.21.4）」「导入整合包 极致优化（fabric 1.21.4）」
-  const m = /^(?:创建服务器|导入整合包|导入服务端|导入交接包|接管服务器|更换地图|安装待装清单|导出交接包)\s+(.+?)(?:（([A-Za-z0-9_-]+)\s+([^）]+)）)?$/.exec(s);
+  const m = /^(?:创建服务器|导入整合包|导入服务端|导入交接包|接管服务器|更换地图|安装待装清单|导出交接包|更换服务端构建|更新|迁移隧道|迁移)\s+(.+?)(?:（([A-Za-z0-9_-]+)\s+([^）]+)）)?$/.exec(s);
   if (m) return { name: m[1].trim(), core: (m[2] || "").toLowerCase(), mc: m[3] || "" };
   return { name: s, core: "", mc: "" };
+}
+
+function parentDirOf(filePath) {
+  const raw = String(filePath || "").trim().replace(/[\\/]+$/, "");
+  const idx = Math.max(raw.lastIndexOf("\\"), raw.lastIndexOf("/"));
+  if (idx <= 0) return raw;
+  const dir = raw.slice(0, idx);
+  if (/^[A-Za-z]:$/.test(dir)) return dir + "\\";
+  return dir;
+}
+
+function activeNetRetry(t) {
+  const net = t?.net;
+  if (!net || typeof net !== "object") return null;
+  if (net.ago != null && Number(net.ago) > 60) return null;
+  return net;
+}
+
+function isSafeHttpsUrl(raw) {
+  return typeof raw === "string" && /^https:\/\//i.test(raw.trim());
 }
 
 function isAdoptCopy(task, meta) {
@@ -268,7 +333,7 @@ function progKeyOf(label) {
 function logLineClass(line) {
   if (/^\u274c/.test(line)) return "tk-log-line is-err";
   if (/^\s*\u26a0/.test(line)) return "tk-log-line is-warn";
-  if (/^……（已省略/.test(line)) return "tk-log-line is-cut";
+  if (/^……（(?:中间的\s*\d+\s*行|已省略)/.test(line)) return "tk-log-line is-cut";
   return "tk-log-line";
 }
 
@@ -281,7 +346,7 @@ export function mount(ctx) {
   let pollLostErr = "";
   let isLocal = appInfo.value?.local !== false;
   let stopPoll = null;
-  let slowTickId = 0;
+  let cancelSlowTimer = null;
   let lastActivityAt = Date.now();
   let lastSig = "";
   let pendingLoadedFor = "";
@@ -289,12 +354,14 @@ export function mount(ctx) {
   let pendingState = new Map(); // id -> { act, path, ack, err }
   let skippedOpen = false;
   let applyingPending = false;
+  let retrying = false;
   let modCartChaining = false;
   let activeView = "log";
   let builtForId = "";
 
   // DOM 引用
   let qEl = null;
+  let qSpanEl = null;
   let qsEl = null;
   let covEl = null;
   let cavaEl = null;
@@ -308,6 +375,10 @@ export function mount(ctx) {
   let xpEl = null;
   let noteFold = null;
   let noteInner = null;
+  let slowBarEl = null;
+  let slowTxtEl = null;
+  let lostWarnEl = null;
+  let lostCopyBtn = null;
   let tabsFold = null;
   let tabsInner = null;
   let viewsEl = null;
@@ -325,13 +396,24 @@ export function mount(ctx) {
   let prevProgKey = "";
   let xpFlashed = false;
   let renderedLogCount = 0;
+  let renderedCoverSig = "";
+  let renderedQText = "";
+  let renderedQTip = "";
+  let renderedQsSig = "";
   let renderedNoteSig = "";
+  let renderedNoteKind = "";
   let renderedTabsSig = "";
   let renderedPillsSig = "";
   let seenPendTab = false;
 
   ctx.sub(appInfo, info => {
-    if (info && typeof info.local === "boolean") isLocal = info.local;
+    if (info && typeof info.local === "boolean" && info.local !== isLocal) {
+      isLocal = info.local;
+      if (task && builtForId === taskId) {
+        paintHead(task);
+        if (activeView === "pend") renderPendingView();
+      }
+    }
   });
 
   function specOf(t) {
@@ -343,6 +425,9 @@ export function mount(ctx) {
     if (!t) return "";
     if (t.inst) return String(t.inst);
     const k = String(t.kind || "");
+    if (k === "build" || k === "mods-update" || k === "tunnel-move") {
+      return String(getTaskMeta(taskId)?.inst || "");
+    }
     if (k === "java") {
       if (t.inst === "") return "";
       const r = String(t.result || "");
@@ -366,7 +451,7 @@ export function mount(ctx) {
     }
     const k = String(t.kind || "");
     const sp = specOf(t);
-    if (k === "java") {
+    if (k === "java" || k === "tunnel-move") {
       const hasInst = !!(t.inst || getTaskMeta(taskId)?.inst);
       ctx.shell.setDockActive(hasInst ? "home" : "settings");
       return;
@@ -383,7 +468,7 @@ export function mount(ctx) {
 
   function stopPolling() {
     if (stopPoll) { stopPoll(); stopPoll = null; }
-    if (slowTickId) { clearInterval(slowTickId); slowTickId = 0; }
+    if (cancelSlowTimer) { cancelSlowTimer(); cancelSlowTimer = null; }
   }
 
   function renderGone() {
@@ -411,13 +496,23 @@ export function mount(ctx) {
     prevProgKey = "";
     xpFlashed = false;
     renderedLogCount = 0;
+    renderedCoverSig = "";
+    renderedQText = "";
+    renderedQTip = "";
+    renderedQsSig = "";
     renderedNoteSig = "";
+    renderedNoteKind = "";
+    slowBarEl = null;
+    slowTxtEl = null;
+    lostWarnEl = null;
+    lostCopyBtn = null;
     renderedTabsSig = "";
     renderedPillsSig = "";
     seenPendTab = false;
     activeView = "log";
 
-    qEl = h("h1", { class: "tk-q", id: "t-title" });
+    qSpanEl = h("span");
+    qEl = h("h1", { class: "tk-q", id: "t-title" }, qSpanEl);
     qsEl = h("div", { class: "tk-qs", id: "t-sub" });
 
     cavaEl = h("span", { class: "tk-cava", "data-core": "unknown" });
@@ -471,23 +566,12 @@ export function mount(ctx) {
   function paintCover(t) {
     const meta = getTaskMeta(taskId) || {};
     const parsed = parseMetaFromTitle(t.title);
-    const instName = resolveInstName(t) || meta.name || parsed.name || "后台任务";
+    const instName = resolveInstName(t) || meta.name || parsed.name || t.title || "后台任务";
     const srv = (servers.value || []).find(s => s.name === instName);
     const core = (meta.core || srv?.core || parsed.core || "unknown").toLowerCase();
     const mc = meta.mc || srv?.mc || parsed.mc || "";
     const key = pxKey(core);
 
-    covEl.dataset.core = key;
-    cavaEl.dataset.core = key;
-    if (meta.icon) {
-      cavaEl.classList.add("is-img");
-      cavaEl.replaceChildren(h("img", { src: meta.icon, alt: "" }));
-    } else {
-      cavaEl.classList.remove("is-img");
-      cavaEl.innerHTML = pixelSvg(key, 32);
-    }
-
-    cnEl.textContent = instName;
     const parts = [];
     if (core && core !== "unknown") parts.push(coreLabel(core));
     if (mc) parts.push(mc);
@@ -496,7 +580,24 @@ export function mount(ctx) {
     else if (t.kind === "modpack") parts.push("导入整合包");
     else if (t.kind === "server-in") parts.push("导入服务端");
     else if (t.kind === "java" && !parts.length) parts.push("Java 运行时");
-    csEl.textContent = parts.join(" · ") || t.title || "";
+    const subText = parts.join(" · ") || t.title || "";
+    const iconUrl = meta.icon || "";
+    const sig = `${key}|${iconUrl}|${instName}|${subText}`;
+    if (sig === renderedCoverSig) return;
+    renderedCoverSig = sig;
+
+    covEl.dataset.core = key;
+    cavaEl.dataset.core = key;
+    if (iconUrl) {
+      cavaEl.classList.add("is-img");
+      cavaEl.replaceChildren(h("img", { src: iconUrl, alt: "" }));
+    } else {
+      cavaEl.classList.remove("is-img");
+      cavaEl.innerHTML = pixelSvg(key, 32);
+    }
+
+    cnEl.textContent = instName;
+    csEl.textContent = subText;
   }
 
   function hasPendingOrSkipped() {
@@ -524,34 +625,65 @@ export function mount(ctx) {
           : sp.done;
     const doneSub = typeof sp.doneSub === "function" ? sp.doneSub(hasPendingOrSkipped()) : sp.doneSub;
     const tip = !t.ended ? sp.sub : (!t.error && !t.cancelled && !sp.showDoneSub ? doneSub : "");
-    const span = h("span", { text: tt });
-    if (tip) setTip(span, tip);
-    qEl.replaceChildren(span);
+    if (tt !== renderedQText) {
+      renderedQText = tt;
+      qSpanEl.textContent = tt;
+    }
+    if (tip !== renderedQTip) {
+      renderedQTip = tip;
+      setTip(qSpanEl, tip || "");
+    }
 
-    // 副标题行
+    // 副标题行（按签名差量更新，避免轮询重建节点或冲掉复制勾）
     if (pollLost) {
-      qsEl.replaceChildren(
-        h("span", { class: "tk-warn", "data-tip": pollLostErr || "无法连接 MineDeck" },
+      const errMsg = pollLostErr || "无法连接 MineDeck";
+      if (renderedQsSig !== "pollLost") {
+        renderedQsSig = "pollLost";
+        lostWarnEl = h("span", { class: "tk-warn", "data-tip": errMsg },
           h("span", { html: icon("warn") }),
           "无法刷新任务进度，正在自动重试",
-        ),
-        createCopyButton({ text: pollLostErr || "无法连接 MineDeck", label: "复制报错信息", tip: "复制报错信息" }),
-      );
+        );
+        lostCopyBtn = createCopyButton({
+          text: () => pollLostErr || "无法连接 MineDeck",
+          label: "复制报错信息",
+          tip: "复制报错信息",
+        });
+        qsEl.replaceChildren(lostWarnEl, lostCopyBtn);
+      } else if (lostWarnEl) {
+        setTip(lostWarnEl, errMsg);
+      }
       return;
     }
     if (!t.ended) {
-      qsEl.textContent = t.cancelling ? "正在取消并清理未完成文件，请勿关闭程序" : "请勿关闭程序";
+      const txt = t.cancelling ? "正在取消并清理未完成文件，请勿关闭程序" : "请勿关闭程序";
+      const sig = `txt|${txt}`;
+      if (renderedQsSig !== sig) {
+        renderedQsSig = sig;
+        qsEl.textContent = txt;
+      }
       return;
     }
     if (t.cancelled) {
-      qsEl.textContent = sp.cxSub || "未留下未完成文件";
+      const txt = sp.cxSub || "未留下未完成文件";
+      const sig = `txt|${txt}`;
+      if (renderedQsSig !== sig) {
+        renderedQsSig = sig;
+        qsEl.textContent = txt;
+      }
       return;
     }
     if (t.error) {
-      qsEl.textContent = "";
+      if (renderedQsSig !== "txt|") {
+        renderedQsSig = "txt|";
+        qsEl.textContent = "";
+      }
       return;
     }
     if (t.kind === "transfer-out" && t.result) {
+      const resStr = String(t.result);
+      const sig = `export|${resStr}|${isLocal ? 1 : 0}`;
+      if (renderedQsSig === sig) return;
+      renderedQsSig = sig;
       const openBtn = isLocal
         ? h("button", {
             type: "button",
@@ -559,33 +691,55 @@ export function mount(ctx) {
             "aria-label": "打开所在文件夹",
             "data-tip": "打开所在文件夹",
             html: icon("folder"),
-            onclick: () => ctx.run(() => ctx.api.post("/api/openpath", { path: String(t.result) })),
+            onclick: () => ctx.run(async () => {
+              try {
+                await ctx.api.post("/api/openpath", { path: parentDirOf(resStr) });
+              } catch (e) {
+                if (!isLeft(e)) toastErr("无法打开交接包所在的文件夹", e);
+              }
+            }),
           })
         : null;
       qsEl.replaceChildren(
-        h("span", { class: "tk-mono", text: String(t.result), "data-tip": String(t.result) }),
-        createCopyButton({ text: String(t.result), label: "复制路径", tip: "复制路径" }),
-        openBtn,
+        h("span", { class: "tk-mono", text: resStr, "data-tip": resStr }),
+        createCopyButton({ text: resStr, label: "复制路径", tip: "复制路径" }),
+        ...(openBtn ? [openBtn] : []),
       );
       return;
     }
     if (t.kind === "world" && t.result) {
-      qsEl.textContent = String(t.result);
+      const txt = String(t.result);
+      const sig = `txt|${txt}`;
+      if (renderedQsSig !== sig) {
+        renderedQsSig = sig;
+        qsEl.textContent = txt;
+      }
       return;
     }
     if (t.kind === "adopt" && isAdoptCopy(t, getTaskMeta(taskId))) {
-      const note = h("span", {
-        text: "原文件夹仍保留，与接管后的服务器互不相干",
-        "data-tip": "原文件夹未做任何改动。原来的开服工具若继续运行它，两边是两台互不相干的服务器：存档、配置与玩家数据各自独立，互不同步。",
-      });
-      qsEl.replaceChildren(note);
+      const sig = "adopt-copy";
+      if (renderedQsSig !== sig) {
+        renderedQsSig = sig;
+        const note = h("span", {
+          text: "原文件夹仍保留，与接管后的服务器互不相干",
+          "data-tip": "原文件夹未做任何改动。原来的开服工具若继续运行它，两边是两台互不相干的服务器：存档、配置与玩家数据各自独立，互不同步。",
+        });
+        qsEl.replaceChildren(note);
+      }
       return;
     }
     if (sp.showDoneSub && doneSub) {
-      qsEl.textContent = doneSub;
+      const sig = `txt|${doneSub}`;
+      if (renderedQsSig !== sig) {
+        renderedQsSig = sig;
+        qsEl.textContent = doneSub;
+      }
       return;
     }
-    qsEl.textContent = "";
+    if (renderedQsSig !== "txt|") {
+      renderedQsSig = "txt|";
+      qsEl.textContent = "";
+    }
   }
 
   function stepIconHtml(status) {
@@ -598,15 +752,37 @@ export function mount(ctx) {
 
   function paintSteps(t) {
     const list = Array.isArray(t.steps) ? t.steps : [];
-    const nodes = list.map(s => {
+    while (stepsEl.children.length > list.length) {
+      stepsEl.lastElementChild.remove();
+    }
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i] || {};
       const st = s.status || "pending";
-      const label = cleanStepName(s.name);
-      return h("div", { class: `tk-step is-${st}`, "data-step-status": st },
-        h("span", { class: "tk-si", html: stepIconHtml(st) }),
-        h("span", { text: label, "data-tip": label !== s.name ? s.name : undefined }),
-      );
-    });
-    stepsEl.replaceChildren(...nodes);
+      const rawName = String(s.name || "");
+      const label = cleanStepName(rawName);
+      let row = stepsEl.children[i];
+      if (!row) {
+        row = h("div", { class: `tk-step is-${st}`, "data-step-status": st, "data-step-raw": rawName },
+          h("span", { class: "tk-si", html: stepIconHtml(st) }),
+          h("span", { text: label, "data-tip": label !== rawName ? rawName : undefined }),
+        );
+        stepsEl.appendChild(row);
+        continue;
+      }
+      if (row.dataset.stepStatus !== st) {
+        row.className = `tk-step is-${st}`;
+        row.dataset.stepStatus = st;
+        if (row.firstElementChild) row.firstElementChild.innerHTML = stepIconHtml(st);
+      }
+      const lblSpan = row.lastElementChild;
+      if (lblSpan) {
+        if (lblSpan.textContent !== label) lblSpan.textContent = label;
+        if (row.dataset.stepRaw !== rawName) {
+          row.dataset.stepRaw = rawName;
+          setTip(lblSpan, label !== rawName ? rawName : "");
+        }
+      }
+    }
   }
 
   function paintProg(t) {
@@ -650,10 +826,11 @@ export function mount(ctx) {
     }
 
     progEl.classList.toggle("is-idle", idle);
-    lblEl.textContent = lbl;
-    bytesEl.textContent = bytes;
-    pctEl.textContent = pctText;
-    xpEl.setAttribute("aria-valuenow", String(Math.round(pctNum)));
+    if (lblEl.textContent !== lbl) lblEl.textContent = lbl;
+    if (bytesEl.textContent !== bytes) bytesEl.textContent = bytes;
+    if (pctEl.textContent !== pctText) pctEl.textContent = pctText;
+    const pctVal = String(Math.round(pctNum));
+    if (xpEl.getAttribute("aria-valuenow") !== pctVal) xpEl.setAttribute("aria-valuenow", pctVal);
 
     if (key !== prevProgKey) {
       if (prevProgKey && !finishedOk && litCount > 0) {
@@ -682,8 +859,11 @@ export function mount(ctx) {
   }
 
   function slowTooltipOf(t) {
-    if (t.netRetry || /^下载/.test(String(t.label || ""))) return SLOW_TIP_DL;
-    if (t.kind === "adopt" && (/^复制/.test(String(t.label || "")) || isAdoptCopy(t, getTaskMeta(taskId)))) {
+    if (activeNetRetry(t) || /^下载/.test(String(t.label || ""))) return SLOW_TIP_DL;
+    if (t.kind === "adopt" && (
+      /^复制/.test(String(t.label || "")) ||
+      (Array.isArray(t.steps) && t.steps.some(s => s.status === "running" && String(s.name || "").startsWith("复制")))
+    )) {
       return SLOW_TIP_BY_KIND.adoptCopy;
     }
     return SLOW_TIP_BY_KIND[t.kind || ""] || SLOW_TIP_BY_KIND[""];
@@ -698,14 +878,19 @@ export function mount(ctx) {
   function paintNote(t) {
     if (!t) return;
     if (t.ended && t.error && !t.cancelled) {
-      const sig = `fail|${t.error}|${t.errorHint || ""}|${t.cleanupFailed ? 1 : 0}`;
+      const hint = String(t.errHint || t.errorHint || "");
+      const leftover = t.kind === "tunnel-move" ? TUNNEL_CLEANUP_HINT : LEFTOVER_HINT;
+      const sig = `fail|${t.error}|${hint}|${t.cleanupFailed ? leftover : ""}`;
       if (renderedNoteSig === sig) return;
       renderedNoteSig = sig;
+      renderedNoteKind = "fail";
+      slowBarEl = null;
+      slowTxtEl = null;
       const box = h("div", { class: "tk-fail", role: "alert" },
         h("div", { class: "tk-fr" }, h("span", { html: icon("warn") }), h("span", { text: String(t.error) })),
-        t.errorHint ? h("div", { class: "tk-fh", text: String(t.errorHint) }) : null,
+        hint ? h("div", { class: "tk-fh", text: hint }) : null,
         t.cleanupFailed
-          ? h("div", { class: "tk-flo" }, h("span", { html: icon("folder") }), h("span", { text: LEFTOVER_HINT }))
+          ? h("div", { class: "tk-flo" }, h("span", { html: icon(t.kind === "tunnel-move" ? "warn" : "folder") }), h("span", { text: leftover }))
           : null,
         createCopyButton({ text: String(t.error), label: "复制报错信息", tip: "复制报错信息" }),
       );
@@ -714,27 +899,38 @@ export function mount(ctx) {
       return;
     }
 
+    const net = activeNetRetry(t);
     const idleMs = Date.now() - lastActivityAt;
-    const isSlow = !t.ended && !t.cancelling && !pollLost && (!!t.netRetry || idleMs >= slowThresholdMs);
+    const isSlow = !t.ended && !t.cancelling && !pollLost && (!!net || idleMs >= slowThresholdMs);
     if (isSlow) {
-      const txt = t.netRetry
-        ? `${t.netRetry.host ? t.netRetry.host + " " : ""}${t.netRetry.what || "下载失败"}，已重试 ${t.netRetry.count || 1} 次`
+      const txt = net
+        ? `${net.host ? net.host + " " : ""}${net.what || "下载失败"}，已重试 ${net.count || 1} 次`
         : formatIdleText(Math.max(1, Math.floor(idleMs / 1000)));
       const tip = slowTooltipOf(t);
       const sig = `slow|${txt}|${tip}`;
       if (renderedNoteSig === sig) return;
       renderedNoteSig = sig;
-      const bar = h("div", { class: "tk-slow", role: "status", "data-tip": tip },
-        h("span", { html: icon("clock") }),
-        h("span", { class: "tk-slow-txt", text: txt }),
-      );
-      noteInner.replaceChildren(bar);
+      if (renderedNoteKind === "slow" && slowBarEl && slowTxtEl) {
+        if (slowTxtEl.textContent !== txt) slowTxtEl.textContent = txt;
+        setTip(slowBarEl, tip);
+      } else {
+        renderedNoteKind = "slow";
+        slowTxtEl = h("span", { class: "tk-slow-txt", text: txt });
+        slowBarEl = h("div", { class: "tk-slow", role: "status", "data-tip": tip },
+          h("span", { html: icon("clock") }),
+          slowTxtEl,
+        );
+        noteInner.replaceChildren(slowBarEl);
+      }
       noteFold.classList.add("is-open");
       return;
     }
 
     if (renderedNoteSig) {
       renderedNoteSig = "";
+      renderedNoteKind = "";
+      slowBarEl = null;
+      slowTxtEl = null;
       noteFold.classList.remove("is-open");
     }
   }
@@ -758,18 +954,54 @@ export function mount(ctx) {
   }
 
   // ---- 完成后分段（没装上的文件 / 提示 / 日志） ----
-  function normalizePendingItem(raw) {
+  function collectCfWarningUrls(t) {
+    const out = new Map();
+    const list = Array.isArray(t?.warnings) ? t.warnings : [];
+    for (const w of list) {
+      if (!w || w.kind !== "cf-unresolved" || !Array.isArray(w.items)) continue;
+      for (const it of w.items) {
+        if (!it || typeof it !== "object" || !isSafeHttpsUrl(it.url)) continue;
+        const key = String(it.path || it.name || "").trim().toLowerCase();
+        if (key) out.set(key, it.url.trim());
+      }
+    }
+    return out;
+  }
+
+  function normalizePendingItem(raw, cfUrls = null) {
     const id = String(raw.id || raw.path || "");
-    const opts = Array.isArray(raw.options) && raw.options.length
-      ? raw.options.slice()
-      : ["skip", "local", ...(raw.host || raw.allowTrust ? ["trust"] : [])];
+    const path = String(raw.path || raw.p || id);
+    const reason = String(raw.reason || "");
+    const urls = Array.isArray(raw.urls)
+      ? raw.urls.filter(isSafeHttpsUrl).map(u => u.trim())
+      : (isSafeHttpsUrl(raw.url) ? [raw.url.trim()] : []);
+    if (!urls.length && reason === "cf" && cfUrls && cfUrls.size) {
+      const base = path.split(/[\\/]/).pop().toLowerCase();
+      const matched = cfUrls.get(path.toLowerCase()) || cfUrls.get(base);
+      if (matched) urls.push(matched);
+    }
+    const sha1 = String(raw.sha1 || "");
+    const host = String(raw.host || (() => {
+      if (!urls[0]) return "";
+      try { return new URL(urls[0]).host; } catch { return ""; }
+    })());
+    const allowTrustByData = urls.length > 0 && (reason ? (reason === "host" && !!sha1) : (!!host || !!raw.allowTrust));
+    let opts;
+    if (Array.isArray(raw.options) && raw.options.length) {
+      opts = raw.options.filter(o => o !== "trust" || (urls.length > 0 && (!reason || !!sha1)));
+    } else {
+      opts = ["skip", "local", ...(allowTrustByData ? ["trust"] : [])];
+    }
     return {
       id,
-      path: String(raw.path || raw.p || id),
-      why: String(raw.why || raw.reason || "无法自动下载"),
+      path,
+      reason,
+      why: PENDING_REASON_LABELS[reason] || String(raw.why || reason || "无法自动下载"),
       note: String(raw.note || raw.detail || ""),
-      host: String(raw.host || ""),
-      url: String(raw.url || ""),
+      host,
+      sha1,
+      urls,
+      url: urls[0] || "",
       options: opts,
     };
   }
@@ -787,24 +1019,25 @@ export function mount(ctx) {
     if (!t || !t.ended || t.error || t.cancelled) return;
     const inst = resolveInstName(t);
     if (!inst) return;
-    const shouldFetch = t.kind === "modpack" || t.kind === "pending" ||
+    const shouldFetch = t.kind === "modpack" ||
       (Array.isArray(t.pending) && t.pending.length > 0) ||
       (Array.isArray(t.warnings) && t.warnings.some(w => w.kind === "import-pending" || w.kind === "cf-unresolved"));
     if (!shouldFetch) return;
     const key = `${taskId}|${inst}`;
     if (pendingLoadedFor === key) return;
     pendingLoadedFor = key;
+    const cfUrls = collectCfWarningUrls(t);
     try {
       const res = await ctx.api.get(`/api/instances/${encodeURIComponent(inst)}/import-pending`);
       pendingData = {
-        pending: Array.isArray(res?.pending) ? res.pending.map(normalizePendingItem) : [],
-        skipped: Array.isArray(res?.skipped) ? res.skipped.map(normalizePendingItem) : [],
+        pending: Array.isArray(res?.pending) ? res.pending.map(x => normalizePendingItem(x, cfUrls)) : [],
+        skipped: Array.isArray(res?.skipped) ? res.skipped.map(x => normalizePendingItem(x, cfUrls)) : [],
       };
     } catch (e) {
       if (isLeft(e)) throw e;
       // 后端若无待决端点数据则退回任务快照里的 pending
       pendingData = {
-        pending: Array.isArray(t.pending) ? t.pending.map(normalizePendingItem) : [],
+        pending: Array.isArray(t.pending) ? t.pending.map(x => normalizePendingItem(x, cfUrls)) : [],
         skipped: [],
       };
     }
@@ -853,7 +1086,7 @@ export function mount(ctx) {
           type: "button",
           class: "k-btn k-btn-sm",
           text: "更换 Java",
-          onclick: () => go(`/inst/${encodeURIComponent(inst)}/settings`),
+          onclick: () => go(`/inst/${encodeURIComponent(inst)}/settings/jvm`),
         }));
       } else if (w.kind === "download-failed" && task?.canRetry) {
         acts.push(h("button", {
@@ -869,7 +1102,6 @@ export function mount(ctx) {
           h("span", { html: icon("warn") }),
           h("span", { text: w.title || "提示" }),
         ),
-        w.note ? h("div", { class: "tk-wnote", text: w.note }) : null,
         items.length
           ? h("ul", { class: "tk-wi" },
               ...items.map(it => {
@@ -915,59 +1147,70 @@ export function mount(ctx) {
       pmsgEl.classList.toggle("is-soft", soft);
     }
 
-    const pbar = h("div", { class: "tk-pbar" },
-      anyTrust
-        ? h("button", {
-            type: "button",
-            class: "k-btn k-btn-sm",
-            text: "全选可下载项",
-            onclick: () => {
-              let n = 0;
-              for (const x of pendingData.pending) {
-                const st = stateOfPending(x.id);
-                if (!st.act && x.options.includes("trust")) {
-                  st.act = "trust";
-                  st.err = "";
-                  n++;
-                }
-              }
-              if (!n) showPMsg("没有可从外部站点下载的项", true);
-              else renderPendingView();
-            },
-          })
-        : null,
-      anyTrust
-        ? h("button", {
-            type: "button",
-            class: "k-btn k-btn-sm",
-            text: "确认这些站点的风险",
-            onclick: () => {
-              let n = 0;
-              for (const x of allItems) {
-                const st = stateOfPending(x.id);
-                if (st.act === "trust" && !st.ack) {
-                  st.ack = true;
-                  st.err = "";
-                  n++;
-                }
-              }
-              if (!n) showPMsg("请先选择「信任站点并下载」，再确认风险", true);
-              else renderPendingView();
-            },
-          })
-        : null,
-      h("span", { class: "k-sp" }),
-      isLocal && inst
-        ? h("button", {
-            type: "button",
-            class: "k-btn-ico",
-            "aria-label": "打开服务器文件夹",
-            "data-tip": "打开服务器文件夹",
-            html: icon("folder"),
-            onclick: () => ctx.run(() => ctx.api.post(`/api/instances/${encodeURIComponent(inst)}/opendir`)),
-          })
-        : null,
-    );
+    const pbar = isLocal
+      ? h("div", { class: "tk-pbar" },
+          anyTrust
+            ? h("button", {
+                type: "button",
+                class: "k-btn k-btn-sm",
+                text: "全选可下载项",
+                onclick: () => {
+                  let n = 0;
+                  for (const x of pendingData.pending) {
+                    const st = stateOfPending(x.id);
+                    if (!st.act && x.options.includes("trust")) {
+                      st.act = "trust";
+                      st.err = "";
+                      n++;
+                    }
+                  }
+                  if (!n) showPMsg("没有可从外部站点下载的项", true);
+                  else renderPendingView();
+                },
+              })
+            : null,
+          anyTrust
+            ? h("button", {
+                type: "button",
+                class: "k-btn k-btn-sm",
+                text: "确认这些站点的风险",
+                onclick: () => {
+                  let n = 0;
+                  for (const x of allItems) {
+                    const st = stateOfPending(x.id);
+                    if (st.act === "trust" && !st.ack) {
+                      st.ack = true;
+                      st.err = "";
+                      n++;
+                    }
+                  }
+                  if (!n) showPMsg("请先选择「信任站点并下载」，再确认风险", true);
+                  else renderPendingView();
+                },
+              })
+            : null,
+          h("span", { class: "k-sp" }),
+          inst
+            ? h("button", {
+                type: "button",
+                class: "k-btn-ico",
+                "aria-label": "打开服务器文件夹",
+                "data-tip": "打开服务器文件夹",
+                html: icon("folder"),
+                onclick: () => ctx.run(async () => {
+                  try {
+                    await ctx.api.post(`/api/instances/${encodeURIComponent(inst)}/opendir`);
+                  } catch (e) {
+                    if (!isLeft(e)) toastErr("无法打开服务器文件夹", e);
+                  }
+                }),
+              })
+            : null,
+        )
+      : h("div", { class: "tk-pro", role: "note" },
+          h("span", { html: icon("info") }),
+          h("span", { text: "远程管理仅可查看清单；处理文件请在运行 MineDeck 的本机操作" }),
+        );
 
     const listEl = h("div", { class: "tk-plist" });
 
@@ -986,6 +1229,33 @@ export function mount(ctx) {
     }
 
     function makePendingRow(item, skipped) {
+      const extUrl = item.urls?.[0] || "";
+      const headRow = h("div", { class: "tk-pr1" },
+        h("span", { class: "tk-pp", text: item.path, "data-tip": item.path }),
+        skipped ? h("span", { class: "tk-ptag", text: "已跳过" }) : null,
+        extUrl
+          ? h("button", {
+              type: "button",
+              class: "k-btn-ico",
+              "aria-label": "在浏览器中打开下载地址",
+              "data-tip": "在浏览器中打开下载地址",
+              html: icon("share"),
+              onclick: () => openURL(extUrl),
+            })
+          : null,
+      );
+      const whyRow = h("div", { class: "tk-pwhy", "data-tip": item.note || undefined },
+        item.why,
+        item.host ? h("span", { class: "tk-host", text: ` · ${item.host}` }) : null,
+      );
+
+      if (!isLocal) {
+        return h("div", { class: "tk-pnd" + (skipped ? " is-skipped" : ""), "data-pid": item.id },
+          headRow,
+          whyRow,
+        );
+      }
+
       const st = stateOfPending(item.id);
       const moreEl = h("div", { class: "tk-pmore" });
       const errEl = st.err
@@ -1047,24 +1317,8 @@ export function mount(ctx) {
       paintMore();
 
       return h("div", { class: "tk-pnd" + (skipped ? " is-skipped" : "") + (applyingPending ? " is-busy" : ""), "data-pid": item.id },
-        h("div", { class: "tk-pr1" },
-          h("span", { class: "tk-pp", text: item.path, "data-tip": item.path }),
-          skipped ? h("span", { class: "tk-ptag", text: "已跳过" }) : null,
-          item.url
-            ? h("button", {
-                type: "button",
-                class: "k-btn-ico",
-                "aria-label": "在浏览器中打开下载地址",
-                "data-tip": "在浏览器中打开下载地址",
-                html: icon("share"),
-                onclick: () => openURL(item.url),
-              })
-            : null,
-        ),
-        h("div", { class: "tk-pwhy", "data-tip": item.note || undefined },
-          item.why,
-          item.host ? h("span", { class: "tk-host", text: ` · ${item.host}` }) : null,
-        ),
+        headRow,
+        whyRow,
         seg.el,
         moreEl,
         errEl,
@@ -1124,7 +1378,7 @@ export function mount(ctx) {
     }
     syncApplyBtn();
 
-    const foot = h("div", { class: "tk-pfoot", hidden: !pendingData.pending.length && !skippedOpen },
+    const foot = h("div", { class: "tk-pfoot", hidden: !isLocal || (!pendingData.pending.length && !skippedOpen) },
       pmsgEl,
       h("span", { class: "k-sp" }),
       applyBtn,
@@ -1136,7 +1390,7 @@ export function mount(ctx) {
   }
 
   async function applyPendingActions(view, showPMsg) {
-    if (applyingPending) return;
+    if (applyingPending || !isLocal) return;
     const inst = resolveInstName(task);
     if (!inst) return;
     const pool = skippedOpen ? [...pendingData.pending, ...pendingData.skipped] : pendingData.pending;
@@ -1151,17 +1405,23 @@ export function mount(ctx) {
         showPMsg("请填写本地文件或文件夹的完整路径");
         return;
       }
-      if (st.act === "trust" && !st.ack) {
-        const ck = row?.querySelector(".tk-ck");
-        if (ck) { ck.classList.add("is-bad"); shake(ck); }
-        showPMsg("请先确认信任该站点的下载");
-        return;
+      if (st.act === "trust") {
+        if (!st.ack) {
+          const ck = row?.querySelector(".tk-ck");
+          if (ck) { ck.classList.add("is-bad"); shake(ck); }
+          showPMsg("请先确认信任该站点的下载");
+          return;
+        }
+        if (!x.urls?.[0]) {
+          showPMsg("该文件没有可用的候选下载地址");
+          return;
+        }
       }
       items.push({
         id: x.id,
         act: st.act,
         ...(st.act === "local" ? { path: st.path.trim() } : {}),
-        ...(st.act === "trust" ? { ack: true } : {}),
+        ...(st.act === "trust" ? { url: x.urls[0], ack: true } : {}),
       });
     }
     if (!items.length) {
@@ -1170,10 +1430,17 @@ export function mount(ctx) {
     }
     applyingPending = true;
     renderPendingView();
+    const cfUrls = collectCfWarningUrls(task);
     try {
-      const res = await ctx.api.post(`/api/instances/${encodeURIComponent(inst)}/import-pending`, { items });
-      const resolved = Array.isArray(res?.resolved) ? res.resolved : [];
-      for (const r of resolved) {
+      let lastRes = null;
+      const allResolved = [];
+      for (let i = 0; i < items.length; i += PENDING_BATCH_LIMIT) {
+        const chunk = items.slice(i, i + PENDING_BATCH_LIMIT);
+        const res = await ctx.api.post(`/api/instances/${encodeURIComponent(inst)}/import-pending`, { items: chunk });
+        lastRes = res || lastRes;
+        if (Array.isArray(res?.resolved)) allResolved.push(...res.resolved);
+      }
+      for (const r of allResolved) {
         const st = stateOfPending(r.id);
         if (r.ok) {
           st.act = "";
@@ -1187,8 +1454,8 @@ export function mount(ctx) {
           st.err = r.note || "处理失败";
         }
       }
-      if (Array.isArray(res?.pending)) pendingData.pending = res.pending.map(normalizePendingItem);
-      if (Array.isArray(res?.skipped)) pendingData.skipped = res.skipped.map(normalizePendingItem);
+      if (Array.isArray(lastRes?.pending)) pendingData.pending = lastRes.pending.map(x => normalizePendingItem(x, cfUrls));
+      if (Array.isArray(lastRes?.skipped)) pendingData.skipped = lastRes.skipped.map(x => normalizePendingItem(x, cfUrls));
     } catch (e) {
       if (isLeft(e)) return;
       toastErr("应用待决处理失败", e);
@@ -1288,7 +1555,8 @@ export function mount(ctx) {
   }
 
   async function doRetry() {
-    if (!task || !task.canRetry) return;
+    if (retrying || !task || !task.canRetry) return;
+    retrying = true;
     try {
       const res = await ctx.api.post(`/api/tasks/${encodeURIComponent(taskId)}/retry`);
       const nextId = res && res.taskId;
@@ -1298,6 +1566,8 @@ export function mount(ctx) {
     } catch (e) {
       if (isLeft(e)) return;
       toastErr("重试任务失败", e);
+    } finally {
+      retrying = false;
     }
   }
 
@@ -1306,9 +1576,9 @@ export function mount(ctx) {
     if (dest) go(dest);
   }
 
-  async function maybeChainModCart(t) {
+  async function runModCartHandoff(t) {
     if (modCartChaining || !t || !t.ended || t.error || t.cancelled || !t.result) return false;
-    const mc = consumeModCartHandoff(taskId);
+    const mc = peekModCartHandoff(taskId);
     if (!mc) return false;
     modCartChaining = true;
     const inst = mc.inst || resolveInstName(t);
@@ -1320,6 +1590,7 @@ export function mount(ctx) {
         expectLocal: mc.expectLocal,
       });
       if (res && res.taskId) {
+        consumeModCartHandoff(taskId);
         const oldMeta = getTaskMeta(taskId) || {};
         saveTaskMeta(res.taskId, { name: inst, inst, core: oldMeta.core, mc: oldMeta.mc });
         go(`/task/${encodeURIComponent(res.taskId)}`, { replace: true });
@@ -1332,6 +1603,18 @@ export function mount(ctx) {
       modCartChaining = false;
     }
     return false;
+  }
+
+  async function maybeChainModCart(t) {
+    if (modCartChaining || !t || !t.ended || t.error || t.cancelled || !t.result) return false;
+    const mc = peekModCartHandoff(taskId);
+    if (!mc) return false;
+    const hasAlerts = shownWarnings(t).length > 0 || (Array.isArray(t.pending) && t.pending.length > 0);
+    if (hasAlerts) {
+      paintPills(t);
+      return false;
+    }
+    return runModCartHandoff(t);
   }
 
   function paintPills(t) {
@@ -1382,8 +1665,16 @@ export function mount(ctx) {
           onClick: doRetry,
         };
       }
+    } else if (peekModCartHandoff(taskId)) {
+      rightSpec = {
+        id: "t-chain-cart",
+        label: "继续安装待装清单",
+        ic: "chevronRight",
+        pri: true,
+        onClick: () => runModCartHandoff(t),
+      };
     } else {
-      const goLabel = t.kind === "java" && !inst ? "完成" : sp.go;
+      const goLabel = (t.kind === "java" || t.kind === "tunnel-move") && !inst ? "完成" : sp.go;
       rightSpec = {
         id: "t-go",
         label: goLabel,
@@ -1509,9 +1800,15 @@ export function mount(ctx) {
       return;
     }
     stopPoll = ctx.poll(() => pollOnce(), POLL_MS);
-    slowTickId = setInterval(() => {
-      if (task && !task.ended && !pollLost) paintNote(task);
-    }, 1000);
+    const armSlowTick = () => {
+      cancelSlowTimer = ctx.timer(() => {
+        cancelSlowTimer = null;
+        if (!task || task.ended) return;
+        if (!pollLost) paintNote(task);
+        armSlowTick();
+      }, 1000);
+    };
+    armSlowTick();
   }
 
   startTask(taskId);

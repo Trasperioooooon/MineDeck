@@ -539,6 +539,23 @@
   gap: var(--sp-6);
   min-height: var(--h-chip);
 }
+.tk-pro {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-height: var(--h-btn);
+  padding: 0 var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--nrow-bg);
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  color: var(--muted);
+}
+.tk-pro .ico {
+  color: var(--faint);
+  flex: none;
+}
 .tk-plist {
   flex: 1;
   min-height: 0;
