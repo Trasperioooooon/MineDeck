@@ -207,8 +207,9 @@
   color: var(--muted);
 }
 
-/* 老独立自建 frps 提示条（C1）与设置入口：即使自建 frps 开关未打开也保持可点击 */
+/* 老独立自建 frps 提示条（C1）、设置入口与已启用的保存栏：开关拨关后仍可点保存停用 */
 .nt-page .np-frpp .np-fsrv,
+.nt-page.has-custom-frps .np-frpp:not(.is-off) .np-frps-foot,
 .nt-legacy-frps {
   pointer-events: auto;
   opacity: 1;
@@ -234,6 +235,24 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nt-frps-extra {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+.nt-frps-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--muted);
+  min-width: 0;
+}
+.nt-frps-follow {
+  color: var(--faint);
   white-space: nowrap;
 }
 

@@ -682,7 +682,10 @@ function musicInst(ms, name) {
   return ms.inst[name] || (ms.inst[name] = { svc: false, svcVersion: "", bridge: "", voiceFound: false, voicePort: 24454, voiceHost: "", exclude: "", volume: 100, mode: "", exe: "", restart: [], last: null });
 }
 function musicMockState(state, b) {
-  if (b.reset) state.music = newMusicState();
+  if (b.reset) {
+    state.music = newMusicState();
+    state.tunnels = state.tunnels.filter(t => !t._addedByPost);
+  }
   const ms = state.music;
   for (const k of ["cap", "local", "systemConfirmed"]) if (k in b) ms[k] = b[k];
   if (b.inst) for (const [n, v] of Object.entries(b.inst)) Object.assign(musicInst(ms, n), v);
@@ -758,9 +761,23 @@ async function musicHandler(state, req, res, p, m, seg) {
     if (badProxyId(tb.provider, tb.proxyId)) return err(res, 400, BAD_PROXY_ID);
     if (loadFail(state, res, 400)) return; // tunnels.json 没读出来：读出来之前什么都不存
     if (state.tunnelsSaveFail) return err(res, 400, SAVE_FAIL_RAW, SAVE_FAIL_HINT); // tunnels.json 写不进去
-    // 回的是新加的那一条（同 Manager.Add：整条隧道、编号 tun 开头、凭据清空，没有运行状态那几项）。
-    // 仿真不把它加进列表：老界面的几条测试靠这一点互不干扰；新界面做到向导第四步、「设置 → 内网穿透」时照真后端加进列表
-    const { running, online, lastError, credBroken, hasCredential, serverFromSettings, ...added } = tunnelView({ ...n, id: "tun9" });
+    // 回的是新加的那一条（同 Manager.Add：整条隧道、编号 tun 开头、凭据清空，没有运行状态那几项），同时照 Go 写进 state.tunnels
+    if (n.provider === "openfrp" || n.provider === "natfrp") n.proxyId = acctNormId(n.proxyId);
+    const nextId = "tun" + (state.tunnelSeq = (state.tunnelSeq || 8) + 1);
+    const useGlobal = n.provider === "custom" && !n.serverAddr && !(+n.serverPort > 0);
+    const rec = {
+      ...n,
+      id: nextId,
+      running: false,
+      online: false,
+      lastError: "",
+      autoStart: !!n.autoStart,
+      hasCredential: useGlobal ? false : !!String(tb.credential || "").trim(),
+      _addedByPost: true,
+    };
+    delete rec.credential;
+    state.tunnels.push(rec);
+    const { running, online, lastError, credBroken, hasCredential, serverFromSettings, ...added } = tunnelView(rec);
     return ok(res, added);
   }
   if (p === "/api/music/sources" && m === "GET") {
@@ -3440,7 +3457,7 @@ function handler(state, ui, portOf) {
       }
       if ("releaseHold" in b && b.releaseHold) await releaseHeld(b.releaseHold); // true 放行全部，或指定单个请求 id
       if ("credBroken" in b) for (const t of state.tunnels) t.credBroken = t.id === b.credBroken;
-      if (b.tunnelsReset) { state.tunnels = newState(ui).tunnels; state.lastTunnelPut = null; } // 隧道回到初始的两条
+      if (b.tunnelsReset) { state.tunnels = newState(ui).tunnels; state.lastTunnelPut = null; state.tunnelSeq = 8; } // 隧道回到初始的两条
       if ("tunnelsLoadFail" in b) state.tunnelsLoadFail = b.tunnelsLoadFail || ""; // "locked" | "corrupt" | ""（读出来了）
       if ("tunnelsSaveFail" in b) state.tunnelsSaveFail = !!b.tunnelsSaveFail; // true：tunnels.json 写不进去（新增、修改隧道、只删本机记录，以及穿透平台账户的新建、导入、连平台一起删）
       if (Array.isArray(b.tunnels)) state.tunnels = b.tunnels; // 整份换掉（空数组 = 一条隧道都没有，看空状态用）

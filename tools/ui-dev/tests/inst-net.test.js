@@ -294,4 +294,48 @@ module.exports = {
     const scriptErrs = t.errors.filter(e => !e.includes("Failed to load resource"));
     t.eq(scriptErrs, [], "不应存在未捕获脚本报错");
   },
+
+  "自建 frps 保存并连接后自动跟随服务器启动（补 2）": async t => {
+    await t.state({
+      stage3: { frps: { addr: "frp.global.example", port: 7000, tokenSet: true } },
+      tunnels: [],
+    });
+
+    const page = await t.open(netUrl("机械动力整合包"));
+    await page.waitForSelector(".np-frpp .k-sw");
+
+    // 1280×800 下不应出现外层竖向滚动条
+    const overflow = await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight);
+    t.eq(overflow, false, "1280×800 下自建 frps 面板不应溢出");
+
+    const saveBtn = page.locator(".np-frps-foot button");
+    t.eq((await saveBtn.textContent()).trim(), "保存并连接", "首次保存前按钮写「保存并连接」");
+
+    await page.click(".np-frpp .k-sw");
+    const rpIn = page.locator('.np-frpp input[aria-label="公网端口"], .np-frpp input[placeholder*="公网端口"]').first();
+    await rpIn.fill("25588");
+    await saveBtn.click();
+
+    await t.until(() => t.mock.state.tunnels.some(x =>
+      x.provider === "custom" &&
+      x.boundInstance === "机械动力整合包" &&
+      Number(x.remotePort) === 25588 &&
+      x.running === true &&
+      x.autoStart === true
+    ), "保存并连接后仿真后端里已入列、已启动且跟随服务器启动");
+
+    await t.until(async () => (await page.textContent(".np-frps-foot button")).trim() === "保存", "保存并连接成功后按钮变为「保存」");
+    t.ok((await page.textContent('.np-vcard[data-via="lan"] .np-vcard-meta')).includes("跟随启动"), "顶栏联机卡照实显示跟随启动");
+    t.ok((await page.textContent(".nt-frps-meta")).includes("跟随服务器启动"), "自建 frps 区域照实显示跟随服务器启动");
+
+    // 关闭自建 frps 开关并点「保存」后，隧道停止且取消跟随启动
+    await page.click(".np-frpp .k-sw");
+    await page.click(".np-frps-foot button");
+    await t.until(() => t.mock.state.tunnels.some(x =>
+      x.provider === "custom" &&
+      x.boundInstance === "机械动力整合包" &&
+      x.running === false &&
+      x.autoStart === false
+    ), "关闭自建 frps 后停止隧道并取消跟随服务器启动");
+  },
 };

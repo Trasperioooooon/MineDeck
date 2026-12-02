@@ -71,6 +71,7 @@ export async function mount(ctx, shell) {
   let busyLabel = "";
   let panel = null;
   let boundRefs = null;
+  let frpsMetaRefs = null;
   let lastPort = 0;
   let lastLanB = true;
   let lastLanHold = "";
@@ -132,6 +133,7 @@ export async function mount(ctx, shell) {
   function renderTunnelsError(err) {
     if (panel) { panel.destroy(); panel = null; }
     boundRefs = null;
+    frpsMetaRefs = null;
     const node = errorState("无法读取隧道配置", err, {
       onRetry: () => ctx.run(async () => {
         await refreshTunnelsAndApp();
@@ -449,7 +451,7 @@ export async function mount(ctx, shell) {
     }
   }
 
-  // ---- 自建 frps 保存 / 迁移老独立服务端（C1 + kickoff-s4 第 29 行） ----
+  // ---- 自建 frps 保存 / 迁移老独立服务端（C1 + 补 2） ----
   async function handleSaveFrps({ frpsOn, remotePort }) {
     if (busyOp) return;
     const { custom } = boundTunnelsOf(tunnels, inst.name);
@@ -461,6 +463,9 @@ export async function mount(ctx, shell) {
       if (!frpsOn) {
         if (custom && custom.running) {
           await ctx.api.post(`/api/tunnels/${encodeURIComponent(custom.id)}/stop`);
+        }
+        if (custom && custom.autoStart) {
+          await ctx.api.put(`/api/tunnels/${encodeURIComponent(custom.id)}/autostart`, { autoStart: false });
         }
         toast("已关闭自建 frps");
       } else if (!custom) {
@@ -477,8 +482,18 @@ export async function mount(ctx, shell) {
           autoStart: false,
         });
         const id = res && res.id ? res.id : "";
-        if (id) await ctx.api.post(`/api/tunnels/${encodeURIComponent(id)}/start`);
-        toast("自建 frps 隧道已保存并启动");
+        let autoErr = null;
+        if (id) {
+          await ctx.api.post(`/api/tunnels/${encodeURIComponent(id)}/start`);
+          try {
+            await ctx.api.put(`/api/tunnels/${encodeURIComponent(id)}/autostart`, { autoStart: true });
+          } catch (ae) {
+            if (isLeft(ae)) throw ae;
+            autoErr = ae;
+          }
+        }
+        if (autoErr) toastErr("自建 frps 隧道已连接，但开启跟随服务器启动失败", autoErr);
+        else toast("自建 frps 隧道已连接，并已开启跟随服务器启动");
       } else {
         const needPatch = Number(custom.remotePort) !== rPort || Number(custom.localPort) !== localPort;
         if (needPatch) {
@@ -493,11 +508,24 @@ export async function mount(ctx, shell) {
         } else if (!custom.running) {
           await ctx.api.post(`/api/tunnels/${encodeURIComponent(custom.id)}/start`);
         }
-        toast("自建 frps 隧道已更新并启动");
+        let autoErr = null;
+        if (!custom.autoStart) {
+          try {
+            await ctx.api.put(`/api/tunnels/${encodeURIComponent(custom.id)}/autostart`, { autoStart: true });
+          } catch (ae) {
+            if (isLeft(ae)) throw ae;
+            autoErr = ae;
+          }
+        }
+        if (autoErr) toastErr("自建 frps 隧道已更新并启动，但开启跟随服务器启动失败", autoErr);
+        else toast("自建 frps 隧道已更新并启动，已开启跟随服务器启动");
       }
       await syncAll();
     } catch (e) {
-      if (!isLeft(e)) toastErr("保存自建 frps 失败", e);
+      if (!isLeft(e)) {
+        toastErr("保存自建 frps 失败", e);
+        await syncAll().catch(() => {});
+      }
     } finally {
       busyOp = false;
       panel?.rerender();
@@ -821,6 +849,7 @@ export async function mount(ctx, shell) {
   function mountPanel() {
     if (panel) { panel.destroy(); panel = null; }
     boundRefs = null;
+    frpsMetaRefs = null;
     const initBound = boundTunnelsOf(tunnels, inst.name);
     const initVia = initBound.game ? normProv(initBound.game.provider) : "lan";
     lastPort = gamePortOf() || 25565;
@@ -839,15 +868,19 @@ export async function mount(ctx, shell) {
       lanBroadcast: lastLanB,
       lanBroadcastHold: lastLanHold,
       via: initVia,
-      frpsOn: !!(initBound.custom && initBound.custom.running),
+      frpsOn: !!(initBound.custom && (initBound.custom.running || initBound.custom.autoStart)),
       remotePort: initBound.custom && initBound.custom.remotePort ? String(initBound.custom.remotePort) : "",
-      frpsSaveLabel: ({ frpsOn }) => (frpsOn ? "保存并连接" : "保存"),
+      frpsSaveLabel: () => {
+        const { custom } = boundTunnelsOf(tunnels, inst.name);
+        return custom && (custom.running || custom.autoStart) ? "保存" : "保存并连接";
+      },
       viaMeta: (key) => {
         const { game, custom } = boundTunnelsOf(tunnels, inst.name);
         if (key === "lan") {
-          if (custom && custom.running) {
+          if (custom && (custom.running || custom.autoStart)) {
             const st = tunState(custom);
-            return [h("i", { class: `np-dot ${st.cls}` }), `自建 frps ${st.text}`];
+            const follow = custom.autoStart ? " · 跟随启动" : "";
+            return [h("i", { class: `np-dot ${st.cls}` }), `自建 frps ${st.text}${follow}`];
           }
           return null;
         }
@@ -907,23 +940,45 @@ export async function mount(ctx, shell) {
         return btn;
       },
       renderFrpsExtra: () => {
+        frpsMetaRefs = null;
         const { custom } = boundTunnelsOf(tunnels, inst.name);
-        if (!custom || custom.serverFromSettings || !custom.serverAddr) return null;
-        const migBtn = h("button", {
-          type: "button",
-          class: "k-btn k-btn-sm",
-          disabled: busyOp,
-          text: "改用设置里的",
-          onclick: () => ctx.run(() => migrateLegacyFrps(custom)),
-        });
-        if (!frpsCfg) {
-          setHold(migBtn, "请先在「设置 → 内网穿透」中填写自建 frps 的地址与端口");
+        root.classList.toggle("has-custom-frps", !!(custom && (custom.running || custom.autoStart)));
+        const items = [];
+        if (custom && !custom.serverFromSettings && custom.serverAddr) {
+          const migBtn = h("button", {
+            type: "button",
+            class: "k-btn k-btn-sm",
+            disabled: busyOp,
+            text: "改用设置里的",
+            onclick: () => ctx.run(() => migrateLegacyFrps(custom)),
+          });
+          if (!frpsCfg) {
+            setHold(migBtn, "请先在「设置 → 内网穿透」中填写自建 frps 的地址与端口");
+          }
+          items.push(h("div", { class: "nt-legacy-frps" },
+            h("span", { html: icon("warn") }),
+            h("span", { class: "nt-legacy-txt", text: `当前使用独立服务端：${custom.serverAddr}:${custom.serverPort}` }),
+            migBtn,
+          ));
         }
-        return h("div", { class: "nt-legacy-frps" },
-          h("span", { html: icon("warn") }),
-          h("span", { class: "nt-legacy-txt", text: `当前使用独立服务端：${custom.serverAddr}:${custom.serverPort}` }),
-          migBtn,
-        );
+        if (custom && (custom.running || custom.autoStart || custom.lastError)) {
+          const st = tunState(custom);
+          const dotEl = h("i", { class: `nt-dot ${st.cls}` });
+          const stEl = h("span", { text: st.text });
+          const followEl = h("span", { class: "nt-frps-follow", text: custom.autoStart ? "跟随服务器启动" : "未跟随服务器启动" });
+          frpsMetaRefs = { dotEl, stEl, followEl };
+          items.push(h("div", { class: "nt-frps-meta" }, dotEl, stEl, h("span", { class: "nt-frps-follow", text: "·" }), followEl));
+        } else if (!custom && frpsCfg) {
+          items.push(h("div", { class: "nt-frps-meta" },
+            h("span", { class: "nt-frps-follow", text: "保存并连接后将跟随服务器启动" }),
+          ));
+        }
+        queueMicrotask(() => {
+          const btn = root.querySelector(".np-frps-foot button");
+          if (btn) setTip(btn, "保存配置，并跟随服务器启动");
+        });
+        if (!items.length) return null;
+        return items.length === 1 ? items[0] : h("div", { class: "nt-frps-extra" }, ...items);
       },
       onToggleLanBroadcast: async on => {
         try {
@@ -984,7 +1039,17 @@ export async function mount(ctx, shell) {
       panel.paintMeta();
 
       const pState = panel.getState();
-      if (pState.via === "lan" || pState.swapMode) return;
+      if (pState.via === "lan") {
+        const { custom } = boundTunnelsOf(tunnels, inst.name);
+        if (custom && frpsMetaRefs) {
+          const st = tunState(custom);
+          frpsMetaRefs.dotEl.className = `nt-dot ${st.cls}`;
+          frpsMetaRefs.stEl.textContent = st.text;
+          frpsMetaRefs.followEl.textContent = custom.autoStart ? "跟随服务器启动" : "未跟随服务器启动";
+        }
+        return;
+      }
+      if (pState.swapMode) return;
       if (!patchBoundCardInPlace()) {
         panel.rerender();
       }
