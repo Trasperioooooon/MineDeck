@@ -4924,6 +4924,7 @@ function stage4InitState(state, ui) {
     hasWindow: true,
     saveAsPath: null, // null = 默认路径，"" = 取消，string = 指定保存路径
     failTunnelMove: false,
+    warnOldPlatformKept: false,
     failModUpdate: false,
     failBuild: false,
     consoleLines: {}, // instName -> string[]
@@ -4953,6 +4954,7 @@ function stage4MockState(state, b) {
   if ("hasWindow" in b) s4.hasWindow = !!b.hasWindow;
   if ("saveAsPath" in b) s4.saveAsPath = b.saveAsPath;
   if ("failTunnelMove" in b) s4.failTunnelMove = !!b.failTunnelMove;
+  if ("warnOldPlatformKept" in b) s4.warnOldPlatformKept = !!b.warnOldPlatformKept;
   if ("failModUpdate" in b) s4.failModUpdate = !!b.failModUpdate;
   if ("failBuild" in b) s4.failBuild = !!b.failBuild;
   if (b.consoleLines && typeof b.consoleLines === "object") Object.assign(s4.consoleLines || (s4.consoleLines = {}), b.consoleLines);
@@ -5197,6 +5199,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
   // 1. 隧道原子迁移 C9（POST /api/tunnels/{id}/move）
   if (seg[2] === "tunnels" && seg[3] && seg[4] === "move" && m === "POST") {
     if (!state.local) { err(res, 403, "穿透平台账户的连接、节点和平台上的隧道只能在运行 MineDeck 的电脑上操作"); return true; }
+    if (loadFail(state, res, 503)) return true;
     const b = await readBody(req);
     const id = seg[3];
     const old = state.tunnels.find(x => x.id === id);
@@ -5206,6 +5209,9 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     const tid = `task-tunnel-move-${++s4.moveSeq}`;
     s4.lastTunnelMove = { id, ...b, provider: prov, taskId: tid };
     const failed = !!s4.failTunnelMove;
+    const oldVoice = b.moveVoice
+      ? state.tunnels.find(x => x.boundInstance === old.boundInstance && x.purpose === "voice")
+      : null;
     if (!failed) {
       const nextId = `tun-moved-${s4.moveSeq}`;
       const nextTun = {
@@ -5218,19 +5224,37 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
         running: true,
         online: true,
       };
-      state.tunnels = state.tunnels.filter(x => x.id !== id).concat([nextTun]);
+      let nextList = state.tunnels.filter(x => x.id !== id).concat([nextTun]);
+      if (oldVoice) {
+        const vNode = b.voiceNode || b.node || oldVoice.nodeId || 42;
+        const nextVoice = {
+          ...oldVoice,
+          id: `tun-voice-moved-${s4.moveSeq}`,
+          provider: prov,
+          nodeId: vNode,
+          nodeName: `新节点 #${vNode}`,
+          publicAddr: `${prov}-n${vNode}.example.com:34567`,
+          running: true,
+          online: true,
+        };
+        nextList = nextList.filter(x => x.id !== oldVoice.id).concat([nextVoice]);
+      }
+      state.tunnels = nextList;
     }
+    const steps = [
+      { name: b.proxyId ? "导入已有隧道" : "创建新隧道", status: "done" },
+      { name: "启动并验证连接", status: failed ? "error" : "done" },
+      { name: "切换并清理旧隧道", status: failed ? "pending" : "done" },
+      ...(oldVoice ? [{ name: "同步迁移语音隧道", status: failed ? "pending" : "done" }] : []),
+    ];
     state.taskList.push({
       id: tid,
       title: `迁移隧道「${old.name}」到 ${prov === "openfrp" ? "OpenFrp" : "樱花穿透"}`,
       kind: "tunnel-move",
       inst: old.boundInstance || "",
-      steps: [
-        { name: b.proxyId ? "导入已有隧道" : "创建新隧道", status: "done" },
-        { name: "启动并验证连接", status: failed ? "error" : "done" },
-        { name: "切换并清理旧隧道", status: failed ? "pending" : "done" },
-      ],
+      steps,
       log: failed ? ["新隧道连接超时，已清理新隧道，原隧道保持不变"] : ["新隧道已上线并完成无中断切换"],
+      warnings: !failed && s4.warnOldPlatformKept ? ["old-platform-kept"] : [],
       ended: true,
       error: failed ? "新隧道未能成功上线（原隧道未受影响）：等待新隧道连接超时" : "",
       result: failed ? "" : `${prov}-n${b.node || 42}.example.com:25565`,

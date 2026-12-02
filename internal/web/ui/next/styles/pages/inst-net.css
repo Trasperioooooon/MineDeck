@@ -254,3 +254,83 @@
   border-radius: var(--r-block);
   background: var(--surface-2);
 }
+
+.nt-err-state {
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--r-col);
+  background: var(--col);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: var(--sp-20);
+}
+
+.nt-bound-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-10);
+}
+
+.nt-warn-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--warning-subtle);
+  color: var(--warning-text);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.nt-warn-bar .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.nt-warn-txt {
+  flex: 1;
+  min-width: 0;
+}
+
+.nt-copy-slot {
+  display: inline-flex;
+  flex: none;
+}
+
+.nt-kv-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  font-size: var(--fs-small);
+  color: var(--muted);
+  min-width: 0;
+}
+.nt-kv-k {
+  flex: none;
+  color: var(--faint);
+}
+.nt-proto-tag {
+  flex: none;
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-mini);
+  line-height: var(--lh-small);
+}
+
+.nt-voice-sub {
+  font-size: var(--fs-small);
+  color: var(--faint);
+  font-weight: var(--fw-regular);
+}
+
+.nt-page [hidden],
+.nt-err-bar[hidden] {
+  display: none;
+}

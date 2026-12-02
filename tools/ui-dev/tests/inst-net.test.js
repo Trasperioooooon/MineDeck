@@ -138,4 +138,160 @@ module.exports = {
     t.ok((await page.textContent(".k-toast")).includes("原隧道保持不变"), "迁移失败明确提示原隧道保持不变");
     t.ok(t.mock.state.tunnels.some(x => x.id === "tun-keep" && x.nodeId === 12), "后端原隧道未被删除");
   },
+
+  "C9 随迁语音隧道、动态语音端口（-1 同游戏端口）、old-platform-kept 告警与草图文案（三.2/三.12）": async t => {
+    await t.state({
+      accounts: { openfrp: { state: "connected" }, natfrp: { state: "connected" } },
+      stage4: { active: true, warnOldPlatformKept: true, musicVoicePort: { "机械动力整合包": -1 } },
+      music: { inst: { "机械动力整合包": { svc: true, svcVersion: "1.20.1-2.5.24" } } },
+      inst: { name: "机械动力整合包", port: 25577 },
+      tunnels: [
+        {
+          id: "tun-game-of",
+          provider: "openfrp",
+          name: "create_game",
+          platformName: "create_game",
+          proxyId: "1001",
+          nodeId: 12,
+          nodeName: "宿迁电信",
+          boundInstance: "机械动力整合包",
+          purpose: "game",
+          running: true,
+          online: true,
+          publicAddr: "cn-sq.openfrp.top:31111",
+          autoStart: false,
+        },
+      ],
+    });
+
+    const page = await t.open(netUrl("机械动力整合包"));
+    await page.waitForSelector(".nt-bound .nt-voice-card.is-empty");
+
+    // 三.12：已绑卡片起停按钮写「停止隧道」，未建语音卡按钮写「新建语音隧道」且提示与游戏同端口（25577）
+    t.ok((await page.textContent(".nt-card:not(.nt-voice-card) .nt-card-foot")).includes("停止隧道"), "起停按钮写停止隧道（三.12）");
+    t.ok((await page.textContent(".nt-voice-card")).includes("与游戏同端口（25577）"), "语音端口 -1 显示同游戏端口 25577（三.2）");
+    t.ok((await page.textContent(".nt-voice-card button.k-btn-pri")).includes("新建语音隧道"), "语音按钮写新建语音隧道（三.12）");
+
+    // 切到樱花穿透核对跨平台按钮写「切换至 樱花穿透」/「切换至樱花穿透」和「使用此隧道」
+    await page.click('.np-vcard[data-via="natfrp"]');
+    await page.waitForSelector(".nt-act-btn");
+    t.ok((await page.textContent(".nt-act-btn")).includes("切换至"), "跨平台主键写切换至（三.12）");
+    await page.click('.np-vcard[data-via="openfrp"]');
+    await page.waitForSelector(".nt-voice-card.is-empty button.k-btn-pri");
+
+    // 新建语音隧道应带上 localPort: 25577（不是写死的 24454）
+    let voicePostBody = null;
+    await page.route("**/api/accounts/openfrp/tunnels", async route => {
+      if (route.request().method() === "POST") voicePostBody = JSON.parse(route.request().postData() || "{}");
+      await route.continue();
+    });
+    await page.click(".nt-voice-card.is-empty button.k-btn-pri");
+    await t.until(() => voicePostBody && voicePostBody.purpose === "voice", "提交新建语音隧道请求");
+    t.eq(voicePostBody.localPort, 25577, "voice.port=-1 时语音隧道使用当前游戏端口 25577（三.2）");
+    await page.waitForSelector(".nt-voice-card:not(.is-empty)");
+
+    // 点「更换节点」核对顶栏写「更换节点」，选择支持 UDP 的 #17 执行 C9 随迁
+    await page.click('.nt-card-acts button:has-text("更换节点")');
+    await page.waitForSelector(".nt-swap-title");
+    t.eq((await page.textContent(".nt-swap-title")).trim(), "更换节点", "换节点顶栏写更换节点（三.12）");
+    await page.click('.np-nd[data-node="17"]');
+    await page.click('.nt-act-btn:has-text("确认更换")');
+    await t.until(() => t.mock.state.stage4.lastTunnelMove && t.mock.state.stage4.lastTunnelMove.moveVoice === true && t.mock.state.stage4.lastTunnelMove.voiceNode === 17, "C9 换节点带上 moveVoice 与 voiceNode（三.2）");
+
+    // old-platform-kept 告警条照实显示
+    await page.waitForSelector(".nt-warn-bar");
+    t.ok((await page.textContent(".nt-warn-bar")).includes("旧平台上的原隧道未能自动删除"), "显示 old-platform-kept 告警条（三.2）");
+  },
+
+  "状态刷新不重建公网端口输入与已绑卡片（三.4），503 隧道读取失败显示错误态并可重试（三.5）": async t => {
+    // 1) 三.4 局域网/自建 frps 页：输入公网端口时隧道/实例刷新不丢焦点
+    await t.state({
+      stage3: { frps: { addr: "frp.global.example", port: 7000, tokenSet: true } },
+      tunnels: [],
+    });
+    const page = await t.open(netUrl("机械动力整合包"));
+    await page.waitForSelector(".np-frpp .k-sw");
+    await page.click(".np-frpp .k-sw");
+    const rpIn = page.locator('.np-frpp input[aria-label="公网端口"], .np-frpp input[placeholder*="公网端口"]').first();
+    await rpIn.click();
+    await rpIn.type("2558");
+    // 触发一次实例状态轮询更新（status 改变触发 onInstUpdate）
+    await t.state({ inst: { name: "机械动力整合包", status: "running" } });
+    await t.until(async () => (await page.textContent(".in-head")).includes("在线人数"), "顶栏收到运行中状态", 6000);
+    await page.waitForTimeout(200);
+    const keep = await page.evaluate(() => {
+      const inp = document.querySelector('.np-frpp input');
+      return { val: inp ? inp.value : "", focused: document.activeElement === inp };
+    });
+    t.eq(keep.val, "2558", "轮询刷新后公网端口已打数字仍在（三.4）");
+    t.ok(keep.focused, "轮询刷新后公网端口输入框焦点不丢（三.4）");
+
+    // 2) 三.4 已绑卡片状态变化原地更新，不重建卡片 DOM
+    await t.state({
+      accounts: { openfrp: { state: "connected" } },
+      tunnels: [
+        {
+          id: "tun-inplace",
+          provider: "openfrp",
+          name: "surv_live",
+          platformName: "surv_live",
+          nodeId: 12,
+          nodeName: "宿迁电信",
+          boundInstance: "生存服 · 朋友",
+          purpose: "game",
+          running: true,
+          online: true,
+          publicAddr: "cn-sq.openfrp.top:20001",
+          autoStart: false,
+        },
+      ],
+    });
+    const p2 = await t.open(netUrl("生存服 · 朋友"));
+    await p2.waitForSelector(".nt-bound .nt-card");
+    // 等初次账户列表拉取落定后，再打节点标记验证后续状态轮询原地更新不重建卡片
+    await t.until(async () => (await p2.locator('.nt-card-acts button:has-text("更换节点")').getAttribute("aria-disabled")) === null, "账户信息加载完成");
+    await p2.evaluate(() => { document.querySelector(".nt-bound .nt-card").__sameCard = 1; });
+    await t.state({
+      tunnels: [
+        {
+          id: "tun-inplace",
+          provider: "openfrp",
+          name: "surv_live",
+          platformName: "surv_live",
+          nodeId: 12,
+          nodeName: "宿迁电信",
+          boundInstance: "生存服 · 朋友",
+          purpose: "game",
+          running: false,
+          online: false,
+          publicAddr: "cn-sq.openfrp.top:20001",
+          autoStart: false,
+        },
+      ],
+    });
+    await t.until(async () => (await p2.textContent(".nt-card .nt-st")).includes("已停止"), "卡片状态原地变为已停止", 6000);
+    t.ok(await p2.evaluate(() => document.querySelector(".nt-bound .nt-card")?.__sameCard === 1), "状态变化原地更新不重建卡片（三.4）");
+
+    // 3) 三.5：/api/tunnels 返回 503 时显示错误态并可重试恢复
+    t.allowErrors = true;
+    let fail503 = true;
+    const p3 = await t.open(netUrl("生存服 · 朋友"), {
+      setup: async ctx => {
+        await ctx.route("**/api/tunnels", async route => {
+          if (fail503 && route.request().method() === "GET") {
+            await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, error: "tunnels.json 损坏" }) });
+            return;
+          }
+          await route.continue();
+        });
+      },
+    });
+    await p3.waitForSelector(".nt-err-state .k-state-t1");
+    t.ok((await p3.textContent(".nt-err-state .k-state-t1")).includes("无法读取隧道配置"), "503 显示无法读取隧道配置错误态（三.5）");
+    fail503 = false;
+    await p3.click('.nt-err-state button:has-text("重试")');
+    await p3.waitForSelector(".nt-bound .nt-card");
+    const scriptErrs = t.errors.filter(e => !e.includes("Failed to load resource"));
+    t.eq(scriptErrs, [], "不应存在未捕获脚本报错");
+  },
 };
