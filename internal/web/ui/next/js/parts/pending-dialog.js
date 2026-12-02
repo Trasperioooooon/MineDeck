@@ -36,18 +36,27 @@ function reasonText(it) {
 /** 分批提交处理动作（每批最多 500 项，匹配后端 pendingResolveMax）。 */
 async function resolveBatches(ctx, instName, actions) {
   const url = `/api/instances/${encodeURIComponent(instName)}/import-pending`;
-  let last = { resolved: [], pending: [], skipped: [] };
+  let last = null;
   const allResolved = [];
+  let error = null;
   for (let i = 0; i < actions.length; i += BATCH_LIMIT) {
     const chunk = actions.slice(i, i + BATCH_LIMIT);
-    const res = await ctx.api.post(url, { items: chunk });
-    last = res || last;
-    if (Array.isArray(res && res.resolved)) allResolved.push(...res.resolved);
+    try {
+      const res = await ctx.api.post(url, { items: chunk });
+      if (res) last = res;
+      if (Array.isArray(res && res.resolved)) allResolved.push(...res.resolved);
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      error = e;
+      break;
+    }
   }
   return {
     resolved: allResolved,
-    pending: Array.isArray(last.pending) ? last.pending : [],
-    skipped: Array.isArray(last.skipped) ? last.skipped : [],
+    pending: Array.isArray(last && last.pending) ? last.pending : null,
+    skipped: Array.isArray(last && last.skipped) ? last.skipped : null,
+    hasCommit: !!last,
+    error,
   };
 }
 
@@ -69,22 +78,46 @@ export async function openPendingDialog(ctx, instName, { local = true, onChanged
     if (typeof onChanged === "function") onChanged({ pending: pending.slice(), skipped: skipped.slice() });
   };
 
+  async function reconcileFromServer() {
+    try {
+      const data = await ctx.api.get(`/api/instances/${encodeURIComponent(instName)}/import-pending`);
+      pending = Array.isArray(data && data.pending) ? data.pending : [];
+      skipped = Array.isArray(data && data.skipped) ? data.skipped : [];
+      notifyChanged();
+      render();
+      return true;
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      return false;
+    }
+  }
+
   async function applyActions(actions, okMsg) {
     if (busy || !actions.length) return;
     busy = true;
     if (modalApi) modalApi.setBusy(true);
     try {
       const res = await resolveBatches(ctx, instName, actions);
-      pending = res.pending;
-      skipped = res.skipped;
-      notifyChanged();
+      if (res.hasCommit) {
+        if (res.pending && res.skipped) {
+          pending = res.pending;
+          skipped = res.skipped;
+          notifyChanged();
+          render();
+        } else {
+          await reconcileFromServer();
+        }
+      }
+      if (res.error) {
+        toastErr("无法处理文件清单", res.error);
+        return;
+      }
       const fails = res.resolved.filter(r => !r.ok);
       if (fails.length) {
         toastErr(`有 ${fails.length} 项未处理成功`, fails.map(f => `${f.path || f.id}：${f.note}`).join("\n"));
       } else if (okMsg) {
         toast(okMsg);
       }
-      render();
     } catch (e) {
       if (isLeft(e)) throw e;
       toastErr("无法处理文件清单", e);
@@ -96,7 +129,7 @@ export async function openPendingDialog(ctx, instName, { local = true, onChanged
 
   function buildItemRow(it, isSkipped) {
     const safeUrls = Array.isArray(it.urls) ? it.urls.filter(isHttpsUrl).map(u => u.trim()) : [];
-    const hasHash = it.sha1 === undefined || !!it.sha1;
+    const hasHash = !!String(it.sha1 || "").trim();
     const canTrust = safeUrls.length > 0 && hasHash;
     const opts = Array.isArray(it.options) && it.options.length
       ? it.options.filter(o => o !== "trust" || canTrust)

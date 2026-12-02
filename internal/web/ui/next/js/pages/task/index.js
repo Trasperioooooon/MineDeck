@@ -121,7 +121,7 @@ const KIND_SPECS = {
   adopt: {
     from: "new",
     title: "正在接管服务器",
-    sub: "正在检查文件夹并准备 Java，原有存档、模组、插件和配置保持不变。",
+    sub: "正在检查文件夹并准备 Java。不会改动现有存档与配置（更改端口时仅更新端口项）。",
     done: "服务器已接管",
     doneSub: "已添加至 MineDeck，可直接启动和管理",
     fail: "服务器接管失败",
@@ -295,7 +295,8 @@ function parseMetaFromTitle(title) {
 function parentDirOf(filePath) {
   const raw = String(filePath || "").trim().replace(/[\\/]+$/, "");
   const idx = Math.max(raw.lastIndexOf("\\"), raw.lastIndexOf("/"));
-  if (idx <= 0) return raw;
+  if (idx < 0) return raw;
+  if (idx === 0) return raw[0];
   const dir = raw.slice(0, idx);
   if (/^[A-Za-z]:$/.test(dir)) return dir + "\\";
   return dir;
@@ -339,6 +340,7 @@ function logLineClass(line) {
 
 export function mount(ctx) {
   let taskId = String(ctx.params?.id || "").trim();
+  let taskSeq = 0;
   let slowThresholdMs = getSlowThresholdMs();
   let task = null;
   let lastProgress = null;
@@ -350,6 +352,7 @@ export function mount(ctx) {
   let lastActivityAt = Date.now();
   let lastSig = "";
   let pendingLoadedFor = "";
+  let pendingSettledFor = "";
   let pendingData = { pending: [], skipped: [] }; // 规范化后的待决文件列表
   let pendingState = new Map(); // id -> { act, path, ack, err }
   let skippedOpen = false;
@@ -423,7 +426,7 @@ export function mount(ctx) {
     const list = servers.value || [];
     const found = inst ? list.find(x => x.name === inst) : null;
     if (found?.core) return String(found.core);
-    return parseTitleMeta(t?.title).core || "";
+    return parseMetaFromTitle(t?.title).core || "";
   }
 
   function specOf(t) {
@@ -639,12 +642,16 @@ export function mount(ctx) {
     return pendingData.pending.length > 0 || pendingData.skipped.length > 0;
   }
 
+  function hasPendingTab() {
+    return hasPendingOrSkipped() || seenPendTab;
+  }
+
   function shownWarnings(t) {
     const list = Array.isArray(t?.warnings) ? t.warnings : [];
-    const hasPendTab = hasPendingOrSkipped();
+    const hideMerged = hasPendingTab();
     return list.filter(w => {
       if (!w) return false;
-      if (hasPendTab && (w.kind === "import-pending" || w.kind === "cf-unresolved")) return false;
+      if (hideMerged && (w.kind === "import-pending" || w.kind === "cf-unresolved")) return false;
       return true;
     });
   }
@@ -989,16 +996,44 @@ export function mount(ctx) {
   }
 
   // ---- 完成后分段（没装上的文件 / 提示 / 日志） ----
+  function stripTrailingCnParen(str) {
+    const s = String(str || "").trim();
+    if (!s.endsWith("）")) return s;
+    let depth = 0;
+    for (let i = s.length - 1; i >= 0; i--) {
+      const ch = s[i];
+      if (ch === "）") depth++;
+      else if (ch === "（") {
+        depth--;
+        if (depth === 0) return s.slice(0, i).trim();
+      }
+    }
+    return s.replace(/（[^）]*）$/, "").trim();
+  }
+
   function collectCfWarningUrls(t) {
     const out = new Map();
+    const bases = [];
     const list = Array.isArray(t?.warnings) ? t.warnings : [];
     for (const w of list) {
       if (!w || w.kind !== "cf-unresolved" || !Array.isArray(w.items)) continue;
       for (const it of w.items) {
         if (!it || typeof it !== "object" || !isSafeHttpsUrl(it.url)) continue;
-        const key = String(it.path || it.name || "").trim().toLowerCase();
-        if (key) out.set(key, it.url.trim());
+        const url = it.url.trim();
+        const raw = String(it.path || it.name || "").trim();
+        if (!raw) continue;
+        const rawNorm = raw.replace(/\\/g, "/").toLowerCase();
+        const cleanNorm = stripTrailingCnParen(raw).replace(/\\/g, "/").toLowerCase();
+        if (rawNorm) out.set(rawNorm, url);
+        if (cleanNorm) {
+          out.set(cleanNorm, url);
+          const base = cleanNorm.split("/").pop();
+          if (base) bases.push([base, url]);
+        }
       }
+    }
+    for (const [base, url] of bases) {
+      if (!out.has(base)) out.set(base, url);
     }
     return out;
   }
@@ -1011,19 +1046,20 @@ export function mount(ctx) {
       ? raw.urls.filter(isSafeHttpsUrl).map(u => u.trim())
       : (isSafeHttpsUrl(raw.url) ? [raw.url.trim()] : []);
     if (!urls.length && reason === "cf" && cfUrls && cfUrls.size) {
-      const base = path.split(/[\\/]/).pop().toLowerCase();
-      const matched = cfUrls.get(path.toLowerCase()) || cfUrls.get(base);
+      const normPath = path.trim().replace(/\\/g, "/").toLowerCase();
+      const base = normPath.split("/").pop();
+      const matched = cfUrls.get(normPath) || (base ? cfUrls.get(base) : "");
       if (matched) urls.push(matched);
     }
-    const sha1 = String(raw.sha1 || "");
+    const sha1 = String(raw.sha1 || "").trim();
     const host = String(raw.host || (() => {
       if (!urls[0]) return "";
       try { return new URL(urls[0]).host; } catch { return ""; }
     })());
-    const allowTrustByData = urls.length > 0 && (reason ? (reason === "host" && !!sha1) : (!!host || !!raw.allowTrust));
+    const allowTrustByData = urls.length > 0 && (reason ? (reason === "host" && !!sha1) : (!!host || !!raw.allowTrust) && !!sha1);
     let opts;
     if (Array.isArray(raw.options) && raw.options.length) {
-      opts = raw.options.filter(o => o !== "trust" || (urls.length > 0 && (!reason || !!sha1)));
+      opts = raw.options.filter(o => o !== "trust" || (urls.length > 0 && !!sha1));
     } else {
       opts = ["skip", "local", ...(allowTrustByData ? ["trust"] : [])];
     }
@@ -1050,32 +1086,44 @@ export function mount(ctx) {
     return st;
   }
 
-  async function maybeFetchPending(t) {
-    if (!t || !t.ended || t.error || t.cancelled) return;
-    const inst = resolveInstName(t);
-    if (!inst) return;
-    const shouldFetch = t.kind === "modpack" ||
+  function shouldFetchPending(t) {
+    if (!t || !t.ended || t.error || t.cancelled) return false;
+    if (!resolveInstName(t)) return false;
+    return t.kind === "modpack" ||
       (Array.isArray(t.pending) && t.pending.length > 0) ||
       (Array.isArray(t.warnings) && t.warnings.some(w => w.kind === "import-pending" || w.kind === "cf-unresolved"));
-    if (!shouldFetch) return;
-    const key = `${taskId}|${inst}`;
-    if (pendingLoadedFor === key) return;
+  }
+
+  function pendingFetchKey(t) {
+    const inst = resolveInstName(t);
+    return inst ? `${taskId}|${inst}` : "";
+  }
+
+  async function maybeFetchPending(t) {
+    const seq = taskSeq;
+    if (!shouldFetchPending(t)) return;
+    const inst = resolveInstName(t);
+    const key = pendingFetchKey(t);
+    if (!inst || !key || pendingLoadedFor === key) return;
     pendingLoadedFor = key;
     const cfUrls = collectCfWarningUrls(t);
     try {
       const res = await ctx.api.get(`/api/instances/${encodeURIComponent(inst)}/import-pending`);
+      if (seq !== taskSeq) return;
       pendingData = {
         pending: Array.isArray(res?.pending) ? res.pending.map(x => normalizePendingItem(x, cfUrls)) : [],
         skipped: Array.isArray(res?.skipped) ? res.skipped.map(x => normalizePendingItem(x, cfUrls)) : [],
       };
     } catch (e) {
       if (isLeft(e)) throw e;
+      if (seq !== taskSeq) return;
       // 后端若无待决端点数据则退回任务快照里的 pending
       pendingData = {
         pending: Array.isArray(t.pending) ? t.pending.map(x => normalizePendingItem(x, cfUrls)) : [],
         skipped: [],
       };
     }
+    pendingSettledFor = key;
     paintHead(task);
     paintTabs(task);
   }
@@ -1193,7 +1241,7 @@ export function mount(ctx) {
                   let n = 0;
                   for (const x of pendingData.pending) {
                     const st = stateOfPending(x.id);
-                    if (!st.act && x.options.includes("trust")) {
+                    if (!st.act && x.options.includes("trust") && !!x.sha1 && x.urls?.length) {
                       st.act = "trust";
                       st.err = "";
                       n++;
@@ -1424,6 +1472,30 @@ export function mount(ctx) {
     pendScroll = attachVScroll(wrap);
   }
 
+  function applyPendingCommitResult(allResolved, lastRes, cfUrls) {
+    for (const r of allResolved) {
+      const st = stateOfPending(r.id);
+      if (r.ok) {
+        st.act = "";
+        st.path = "";
+        st.ack = false;
+        st.err = "";
+        if (task && Array.isArray(task.log)) {
+          task.log = [...task.log, `已处理：${r.path || r.id}（${ACT_LABELS[r.act] || r.act}）`];
+        }
+      } else {
+        st.err = r.note || "处理失败";
+      }
+    }
+    if (Array.isArray(lastRes?.pending)) {
+      pendingData.pending = lastRes.pending.map(x => normalizePendingItem(x, cfUrls));
+      if (task) task.pending = lastRes.pending;
+    }
+    if (Array.isArray(lastRes?.skipped)) {
+      pendingData.skipped = lastRes.skipped.map(x => normalizePendingItem(x, cfUrls));
+    }
+  }
+
   async function applyPendingActions(view, showPMsg) {
     if (applyingPending || !isLocal) return;
     const inst = resolveInstName(task);
@@ -1447,8 +1519,8 @@ export function mount(ctx) {
           showPMsg("请先确认信任该站点的下载");
           return;
         }
-        if (!x.urls?.[0]) {
-          showPMsg("该文件没有可用的候选下载地址");
+        if (!x.urls?.[0] || !x.sha1) {
+          showPMsg(x.sha1 ? "该文件没有可用的候选下载地址" : "该文件缺少校验值，不能自动下载");
           return;
         }
       }
@@ -1465,36 +1537,43 @@ export function mount(ctx) {
     }
     applyingPending = true;
     renderPendingView();
+    const seq = taskSeq;
     const cfUrls = collectCfWarningUrls(task);
+    let lastRes = null;
+    const allResolved = [];
     try {
-      let lastRes = null;
-      const allResolved = [];
       for (let i = 0; i < items.length; i += PENDING_BATCH_LIMIT) {
         const chunk = items.slice(i, i + PENDING_BATCH_LIMIT);
         const res = await ctx.api.post(`/api/instances/${encodeURIComponent(inst)}/import-pending`, { items: chunk });
-        lastRes = res || lastRes;
+        if (seq !== taskSeq) return;
+        if (res) lastRes = res;
         if (Array.isArray(res?.resolved)) allResolved.push(...res.resolved);
       }
-      for (const r of allResolved) {
-        const st = stateOfPending(r.id);
-        if (r.ok) {
-          st.act = "";
-          st.path = "";
-          st.ack = false;
-          st.err = "";
-          if (task && Array.isArray(task.log)) {
-            task.log = [...task.log, `已处理：${r.path || r.id}（${ACT_LABELS[r.act] || r.act}）`];
-          }
-        } else {
-          st.err = r.note || "处理失败";
-        }
-      }
-      if (Array.isArray(lastRes?.pending)) pendingData.pending = lastRes.pending.map(x => normalizePendingItem(x, cfUrls));
-      if (Array.isArray(lastRes?.skipped)) pendingData.skipped = lastRes.skipped.map(x => normalizePendingItem(x, cfUrls));
+      applyPendingCommitResult(allResolved, lastRes, cfUrls);
     } catch (e) {
       if (isLeft(e)) return;
+      if (seq !== taskSeq) return;
+      if (allResolved.length || lastRes) {
+        applyPendingCommitResult(allResolved, lastRes, cfUrls);
+        if (!Array.isArray(lastRes?.pending) || !Array.isArray(lastRes?.skipped)) {
+          try {
+            const fresh = await ctx.api.get(`/api/instances/${encodeURIComponent(inst)}/import-pending`);
+            if (seq !== taskSeq) return;
+            if (Array.isArray(fresh?.pending)) {
+              pendingData.pending = fresh.pending.map(x => normalizePendingItem(x, cfUrls));
+              if (task) task.pending = fresh.pending;
+            }
+            if (Array.isArray(fresh?.skipped)) {
+              pendingData.skipped = fresh.skipped.map(x => normalizePendingItem(x, cfUrls));
+            }
+          } catch (re) {
+            if (isLeft(re)) return;
+          }
+        }
+      }
       toastErr("应用待决处理失败", e);
     } finally {
+      if (seq !== taskSeq) return;
       applyingPending = false;
       if (task) {
         paintHead(task);
@@ -1515,8 +1594,13 @@ export function mount(ctx) {
       }
       return;
     }
+    if (shouldFetchPending(t) && pendingSettledFor !== pendingFetchKey(t)) {
+      return;
+    }
+    const hadSeenPend = seenPendTab;
     const opts = [];
-    if (hasPendingOrSkipped()) {
+    if (hasPendingTab()) {
+      seenPendTab = true;
       const n = pendingData.pending.length;
       opts.push({ value: "pend", label: n ? `没装上的文件 ${n}` : "没装上的文件", tip: PEND_TIP });
     }
@@ -1538,8 +1622,7 @@ export function mount(ctx) {
     const sig = opts.map(o => `${o.value}:${o.label}`).join("|");
     if (sig === renderedTabsSig) return;
     const firstAppear = !renderedTabsSig;
-    const pendJustArrived = !seenPendTab && opts[0].value === "pend";
-    if (opts.some(o => o.value === "pend")) seenPendTab = true;
+    const pendJustArrived = !hadSeenPend && opts[0].value === "pend";
     renderedTabsSig = sig;
     if (firstAppear || pendJustArrived || !opts.some(o => o.value === activeView)) {
       activeView = opts[0].value;
@@ -1560,6 +1643,8 @@ export function mount(ctx) {
   // ---- 动作：取消 / 重试 / 返回修改 / B3-20 自动接续待装清单 ----
   async function doCancel() {
     if (!task || task.ended || task.cancelling || !task.canCancel) return;
+    const seq = taskSeq;
+    const curId = taskId;
     const sp = specOf(task);
     const name = resolveInstName(task) || "此任务";
     const choice = await ctx.wait(confirm({
@@ -1570,13 +1655,14 @@ export function mount(ctx) {
       cancelText: sp.askKeep || "继续",
       okText: sp.cxBtn || "取消任务",
     }));
-    if (choice !== "ok") return;
+    if (choice !== "ok" || seq !== taskSeq) return;
     try {
-      if (task.kind === "world") {
-        await ctx.api.post("/api/world/cancel", { taskId });
+      if (task?.kind === "world") {
+        await ctx.api.post("/api/world/cancel", { taskId: curId });
       } else {
-        await ctx.api.post(`/api/tasks/${encodeURIComponent(taskId)}/cancel`);
+        await ctx.api.post(`/api/tasks/${encodeURIComponent(curId)}/cancel`);
       }
+      if (seq !== taskSeq) return;
       if (task && !task.ended) {
         task.cancelling = true;
         paintHead(task);
@@ -1584,25 +1670,28 @@ export function mount(ctx) {
       }
       await pollOnce();
     } catch (e) {
-      if (isLeft(e)) return;
+      if (isLeft(e) || seq !== taskSeq) return;
       toastErr("取消任务失败", e);
     }
   }
 
   async function doRetry() {
     if (retrying || !task || !task.canRetry) return;
+    const seq = taskSeq;
+    const curId = taskId;
     retrying = true;
     try {
-      const res = await ctx.api.post(`/api/tasks/${encodeURIComponent(taskId)}/retry`);
+      const res = await ctx.api.post(`/api/tasks/${encodeURIComponent(curId)}/retry`);
+      if (seq !== taskSeq) return;
       const nextId = res && res.taskId;
       if (!nextId) throw new Error("未返回新任务编号");
-      carryHandoff(taskId, nextId);
+      carryHandoff(curId, nextId);
       go(`/task/${encodeURIComponent(nextId)}`, { replace: true });
     } catch (e) {
-      if (isLeft(e)) return;
+      if (isLeft(e) || seq !== taskSeq) return;
       toastErr("重试任务失败", e);
     } finally {
-      retrying = false;
+      if (seq === taskSeq) retrying = false;
     }
   }
 
@@ -1613,7 +1702,9 @@ export function mount(ctx) {
 
   async function runModCartHandoff(t) {
     if (modCartChaining || !t || !t.ended || t.error || t.cancelled || !t.result) return false;
-    const mc = peekModCartHandoff(taskId);
+    const seq = taskSeq;
+    const curId = taskId;
+    const mc = peekModCartHandoff(curId);
     if (!mc) return false;
     modCartChaining = true;
     const inst = mc.inst || resolveInstName(t);
@@ -1624,18 +1715,23 @@ export function mount(ctx) {
         expect: mc.expect,
         expectLocal: mc.expectLocal,
       });
+      if (seq !== taskSeq) return true;
       if (res && res.taskId) {
-        consumeModCartHandoff(taskId);
-        const oldMeta = getTaskMeta(taskId) || {};
+        consumeModCartHandoff(curId);
+        const oldMeta = getTaskMeta(curId) || {};
         saveTaskMeta(res.taskId, { name: inst, inst, core: oldMeta.core, mc: oldMeta.mc });
         go(`/task/${encodeURIComponent(res.taskId)}`, { replace: true });
         return true;
       }
     } catch (e) {
-      if (isLeft(e)) return true;
+      if (isLeft(e) || seq !== taskSeq) return true;
+      if (e?.status === 400 || e?.status === 409) {
+        consumeModCartHandoff(curId);
+        if (task) paintPills(task);
+      }
       toastErr("自动安装待装清单失败", e);
     } finally {
-      modCartChaining = false;
+      if (seq === taskSeq) modCartChaining = false;
     }
     return false;
   }
@@ -1701,6 +1797,18 @@ export function mount(ctx) {
         };
       }
     } else if (peekModCartHandoff(taskId)) {
+      const mc = peekModCartHandoff(taskId);
+      const targetInst = inst || mc?.inst || "";
+      leftSpec = {
+        id: "t-go",
+        label: "进入控制台",
+        tip: "先进入服务器控制台，待装清单可在服务器的插件或模组页继续安装",
+        onClick: () => {
+          consumeModCartHandoff(taskId);
+          servers.refresh().catch(() => {});
+          go(sp.dest(targetInst));
+        },
+      };
       rightSpec = {
         id: "t-chain-cart",
         label: "继续安装待装清单",
@@ -1723,8 +1831,8 @@ export function mount(ctx) {
     }
 
     const sig = JSON.stringify([
-      leftSpec ? [leftSpec.id, leftSpec.label] : null,
-      rightSpec ? [rightSpec.id, rightSpec.label] : null,
+      leftSpec ? [leftSpec.id, leftSpec.label, !!leftSpec.pri] : null,
+      rightSpec ? [rightSpec.id, rightSpec.label, !!rightSpec.pri] : null,
     ]);
     if (sig === renderedPillsSig) return;
     renderedPillsSig = sig;
@@ -1780,23 +1888,28 @@ export function mount(ctx) {
     if (t.ended) {
       stopPolling();
       servers.refresh().catch(() => {});
+      const seq = taskSeq;
       ctx.run(async () => {
         const chained = await maybeChainModCart(t);
+        if (seq !== taskSeq) return;
         if (!chained) await maybeFetchPending(t);
       });
     }
   }
 
   async function pollOnce() {
+    const seq = taskSeq;
     if (!taskId) {
       renderGone();
       return;
     }
     try {
       const snap = await ctx.api.get(`/api/tasks/${encodeURIComponent(taskId)}`);
+      if (seq !== taskSeq) return;
       applySnapshot(snap);
     } catch (e) {
       if (isLeft(e)) throw e;
+      if (seq !== taskSeq) return;
       if (e.status === 404) {
         renderGone();
         return;
@@ -1817,6 +1930,8 @@ export function mount(ctx) {
 
   function startTask(nextId) {
     stopPolling();
+    taskSeq++;
+    const seq = taskSeq;
     taskId = String(nextId || "").trim();
     slowThresholdMs = getSlowThresholdMs();
     task = null;
@@ -1826,9 +1941,15 @@ export function mount(ctx) {
     lastSig = "";
     lastActivityAt = Date.now();
     pendingLoadedFor = "";
+    pendingSettledFor = "";
     pendingData = { pending: [], skipped: [] };
     pendingState.clear();
     skippedOpen = false;
+    applyingPending = false;
+    retrying = false;
+    modCartChaining = false;
+    seenPendTab = false;
+    activeView = "log";
     builtForId = "";
     if (!taskId) {
       renderGone();
@@ -1838,7 +1959,7 @@ export function mount(ctx) {
     const armSlowTick = () => {
       cancelSlowTimer = ctx.timer(() => {
         cancelSlowTimer = null;
-        if (!task || task.ended) return;
+        if (seq !== taskSeq || !task || task.ended) return;
         if (!pollLost) paintNote(task);
         armSlowTick();
       }, 1000);
@@ -1854,6 +1975,7 @@ export function mount(ctx) {
       if (nextId !== taskId) startTask(nextId);
     },
     unmount() {
+      taskSeq++;
       stopPolling();
       clearSubHelpers();
     },
