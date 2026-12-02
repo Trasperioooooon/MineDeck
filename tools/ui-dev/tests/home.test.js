@@ -867,4 +867,16 @@ module.exports = {
     await t.until(async () => (await dlgCount()) === 0, "删成以后框关掉");
     t.eq(t.mock.state.lastDelete, { inst: "机械动力整合包", files: true }, "照样删的是 ?files=1");
   },
+
+  "带自定义图标的服务器在首页卡片显示 64×64 PNG 图标（补 4）": async t => {
+    const page = await t.open("#/", { theme: "dark" });
+    await waitReady(page);
+    await t.until(() => page.evaluate(() => {
+      const img = document.querySelector('.hm-lc[data-inst="生存服 · 朋友"] .px-avatar.is-icon img');
+      return !!(img && img.complete && img.naturalWidth === 64 && img.naturalHeight === 64);
+    }), "首页卡片应成功加载 64×64 自定义图标");
+    const src = await page.getAttribute('.hm-lc[data-inst="生存服 · 朋友"] .px-avatar.is-icon img', "src");
+    t.ok(src && src.includes("/icon?v=") && src.includes("token="), "首页图标地址应携带版本参数与本机鉴权 token：" + src);
+    t.eq(await page.locator('.hm-lc[data-inst="机械动力整合包"] .px-avatar.is-icon img').count(), 0, "无图标的服务器仍用默认像素头像");
+  },
 };

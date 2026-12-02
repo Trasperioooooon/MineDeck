@@ -200,7 +200,7 @@ function newState(ui) {
     cfKeyBroken: false,
     local: true, // false 模拟从局域网打开：/api/app 的 local 为 false，config 里的 Webhook 地址是遮掉的（同 ops/catalog 的 publicConfig）
     instances: [
-      { name: "生存服 · 朋友", core: "paper", kind: "game", mc: "1.21.4", build: "232", javaMajor: 21, xmxMb: 4096, xmsMb: 0, port: 25565, status: "running", motd: "§a生存服 §7· §e一起来玩！", dir: "D:\\MineDeck\\servers\\server-20261020-2130", createdAt: "2026-10-20T21:30:00+08:00", consoleEncoding: "auto", onlineCount: 3, uptimeSec: 7980, lastStartedAt: isoAgo(7980), totalUptimeSec: 460800, maxPlayers: 20, extraJvm: [] },
+      { name: "生存服 · 朋友", core: "paper", kind: "game", mc: "1.21.4", build: "232", javaMajor: 21, xmxMb: 4096, xmsMb: 0, port: 25565, status: "running", motd: "§a生存服 §7· §e一起来玩！", dir: "D:\\MineDeck\\servers\\server-20261020-2130", createdAt: "2026-10-20T21:30:00+08:00", consoleEncoding: "auto", onlineCount: 3, uptimeSec: 7980, lastStartedAt: isoAgo(7980), totalUptimeSec: 460800, maxPlayers: 20, extraJvm: [], hasIcon: true },
       { name: "机械动力整合包", core: "forge", kind: "game", mc: "1.20.1", build: "47.3.0", javaMajor: 17, xmxMb: 8192, xmsMb: 0, port: 25566, status: "stopped", motd: "§6Create 机械动力 §f整合包", dir: "D:\\MineDeck\\servers\\create-pack", createdAt: "2026-10-18T10:00:00+08:00", consoleEncoding: "gbk", onlineCount: 0, uptimeSec: 0, lastStartedAt: isoAgo(26 * 3600), totalUptimeSec: 129600, maxPlayers: 20, extraJvm: ["-XX:+UseG1GC"], importPending: 3 },
       { name: "原版快照测试", core: "vanilla", kind: "game", mc: "26.2", build: "", javaMajor: 25, xmxMb: 2048, xmsMb: 0, port: 25567, status: "starting", motd: "A Minecraft Server", dir: "D:\\MineDeck\\servers\\vanilla-test", createdAt: "2026-10-25T09:00:00+08:00", consoleEncoding: "auto", onlineCount: 0, uptimeSec: 12, startStep: "world", lastStartedAt: isoAgo(12), totalUptimeSec: 10800, maxPlayers: 20, extraJvm: [],
         gamerules: { pvp: "true", "allow-nether": "true", "enable-command-block": "true", "spawn-monsters": "true" } },
@@ -3902,10 +3902,11 @@ function handler(state, ui, portOf) {
       // lastStartError：上一次启动没起来的原因（startFail 那台点启动时记下，成功启动清掉）
       // backupDir 同真后端（当前备份根下面按服务器名）；mods、backups 是仿真自己存的插件 / 模组和备份清单，不在列表里
       if (p === "/api/instances" && m === "GET") {
-        const data = insts().map(({ mods, backups, importPending, ...i }) => {
+        const data = insts().map(({ mods, backups, importPending, hasIcon, ...i }) => {
           const lp = state.instPending[i.name];
           const pend = lp ? (lp.pending || []).length + (lp.skipped || []).length : Math.floor(Number(importPending) || 0);
-          return { ...i, ...stage3InstExtra(state, i), connectPort: i.connectPort ?? i.port, backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name, ...(pend > 0 ? { importPending: pend } : {}) };
+          const iconExtra = hasIcon && !i.iconUrl ? { iconUrl: `/api/instances/${encodeURIComponent(i.name)}/icon?v=1730000000` } : {};
+          return { ...i, ...stage3InstExtra(state, i), ...iconExtra, connectPort: i.connectPort ?? i.port, backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name, ...(pend > 0 ? { importPending: pend } : {}) };
         });
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         return res.end(JSON.stringify({ ok: true, data, duplicates: state.empty ? [] : (state.duplicateDirs || []), broken: state.empty ? [] : (state.brokenInstances || []), local: state.local !== false }));
@@ -5057,6 +5058,55 @@ function stage4ConsoleRaw(state, i) {
   }
   return CONSOLE;
 }
+let _stage4IconPngBuf = null;
+function stage4MockIconPNG() {
+  if (_stage4IconPngBuf) return _stage4IconPngBuf;
+  const zlib = require("zlib");
+  const w = 64, h = 64;
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    const row = y * (w * 4 + 1);
+    raw[row] = 0;
+    for (let x = 0; x < w; x++) {
+      const off = row + 1 + x * 4;
+      const border = x < 4 || x >= w - 4 || y < 4 || y >= h - 4;
+      raw[off] = border ? 48 : 88;
+      raw[off + 1] = border ? 128 : 186;
+      raw[off + 2] = border ? 72 : 112;
+      raw[off + 3] = 255;
+    }
+  }
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[n] = c >>> 0;
+  }
+  const chunk = (type, data) => {
+    const t = Buffer.from(type, "ascii");
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    let c = 0xffffffff;
+    for (const buf of [t, data]) {
+      for (let k = 0; k < buf.length; k++) c = crcTable[(c ^ buf[k]) & 0xff] ^ (c >>> 8);
+    }
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE((c ^ 0xffffffff) >>> 0, 0);
+    return Buffer.concat([len, t, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  _stage4IconPngBuf = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", zlib.deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+  return _stage4IconPngBuf;
+}
 async function stage4Handler(state, req, res, p, m, seg, u) {
   const s4 = state.stage4 || (state.stage4 = {});
 
@@ -5126,7 +5176,25 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
   if (seg[2] !== "instances" || !seg[3]) return false;
   const name = seg[3], sub = seg[4] || "";
   const i = state.instances.find(x => x.name === name);
-  if (!i) return false;
+  if (!i) {
+    if (sub === "icon" && !seg[5] && m === "GET") {
+      err(res, 404, "服务器不存在：" + name);
+      return true;
+    }
+    return false;
+  }
+
+  // 1.4 服务器自定义图标（GET /api/instances/{name}/icon，补 4）
+  if (sub === "icon" && !seg[5] && m === "GET") {
+    if (!i.hasIcon) {
+      err(res, 404, "该服务器没有可用的图标");
+      return true;
+    }
+    const pngBuf = stage4MockIconPNG();
+    res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "private, max-age=60" });
+    res.end(pngBuf);
+    return true;
+  }
 
   // 1.5 诊断覆写（含 javaBroken 测试场景，不依赖 stage4.active）
   if (sub === "diag" && !seg[5] && m === "GET" && s4.diag && name in s4.diag) {

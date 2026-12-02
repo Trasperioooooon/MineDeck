@@ -2,7 +2,7 @@
 // 负责：120px 页头（封面条、核心像素头像、KPI、收藏、更多菜单、状态、重启、启停、联机地址、常驻提示胶囊与浮层），
 // 200px 左侧滑动标签与子页导航（按核心过滤），以及右侧内容面板的 ctx.child 切换与 3 秒轮询防抖刷新。
 
-import { isLeft } from "../../core/api.js";
+import { isLeft, streamURL } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { esc, h, viewW, zoomK } from "../../core/dom.js";
 import { ms, reduced } from "../../core/motion.js";
@@ -103,7 +103,8 @@ function coreKeyOf(core) {
 
 function avatarHTML(inst) {
   if (inst.iconUrl) {
-    return `<span class="px-avatar is-icon" aria-hidden="true"><img src="${esc(inst.iconUrl)}" alt="" draggable="false"></span>`;
+    const src = inst.iconUrl.startsWith("/") ? streamURL(inst.iconUrl) : inst.iconUrl;
+    return `<span class="px-avatar is-icon" aria-hidden="true"><img src="${esc(src)}" alt="" draggable="false"></span>`;
   }
   return avatar(coreKeyOf(inst.core), "", 32);
 }

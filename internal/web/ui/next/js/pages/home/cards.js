@@ -1,7 +1,7 @@
 // 首页大卡区与「其他」小块区：排序、分栏、大卡与小块渲染（带结构签名，轮询时复用、只改会变的字）、损坏配置只读小块、
 // 启停、复制地址、文件夹菜单与方案 1 删除入口。
 
-import { isLeft } from "../../core/api.js";
+import { isLeft, streamURL } from "../../core/api.js";
 import { esc, h } from "../../core/dom.js";
 import * as router from "../../core/router.js";
 import { confirm } from "../../kit/confirm.js";
@@ -70,7 +70,8 @@ function coreKeyOf(core) {
 
 function avatarHTML(inst, cls = "") {
   if (inst.iconUrl) {
-    return `<span class="px-avatar is-icon${cls ? " " + cls : ""}" aria-hidden="true"><img src="${esc(inst.iconUrl)}" alt="" draggable="false"></span>`;
+    const src = inst.iconUrl.startsWith("/") ? streamURL(inst.iconUrl) : inst.iconUrl;
+    return `<span class="px-avatar is-icon${cls ? " " + cls : ""}" aria-hidden="true"><img src="${esc(src)}" alt="" draggable="false"></span>`;
   }
   return avatar(coreKeyOf(inst.core), cls, 32);
 }

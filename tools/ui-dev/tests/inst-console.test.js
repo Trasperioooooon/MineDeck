@@ -248,4 +248,15 @@ module.exports = {
       "终端应追加 Java 重新下载完成提示行",
     );
   },
+
+  "带自定义图标的服务器在详情页头显示 64×64 PNG 图标（补 4）": async t => {
+    const page = await t.open(instUrl("生存服 · 朋友", "console"));
+    await page.waitForSelector(".in-head");
+    await t.until(() => page.evaluate(() => {
+      const img = document.querySelector(".in-head .px-avatar.is-icon img");
+      return !!(img && img.complete && img.naturalWidth === 64 && img.naturalHeight === 64);
+    }), "详情页头应成功加载 64×64 自定义图标");
+    const src = await page.getAttribute(".in-head .px-avatar.is-icon img", "src");
+    t.ok(src && src.includes("/icon?v=") && src.includes("token="), "详情页头图标地址应携带版本参数与本机鉴权 token：" + src);
+  },
 };
