@@ -404,11 +404,25 @@ export function createCorePicker(opts = {}) {
     requestAnimationFrame(() => { if (!destroyed) coreSlider.place(animate); });
   }
 
+  const COMMON_VERSIONS = {
+    vanilla: new Set(["1.21.4", "1.20.1"]),
+    paper: new Set(["1.21.4", "1.20.1"]),
+    purpur: new Set(["1.21.4", "1.20.1"]),
+    leaves: new Set(["1.21.4", "1.20.1"]),
+    folia: new Set(["1.21.4", "1.20.1"]),
+    neoforge: new Set(["1.21.1"]),
+    fabric: new Set(["1.21.4", "1.20.1"]),
+    forge: new Set(["1.20.1"]),
+    mohist: new Set(["1.20.1"]),
+    banner: new Set(["1.20.1"]),
+  };
+
   function versionTag(v, list) {
     if (isMapMode && mapMc && v.id === mapMc) return "地图";
     if (v.type === "snapshot") return "快照";
     const firstRel = list.find(x => x.type !== "snapshot");
     if (firstRel && v.id === firstRel.id) return "最新";
+    if (COMMON_VERSIONS[core]?.has(v.id)) return "常用";
     return "";
   }
 

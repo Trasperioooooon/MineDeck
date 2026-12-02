@@ -32,7 +32,7 @@ import {
   validPortNum,
 } from "./index.js";
 
-const EULA_URL = "https://www.minecraft.net/eula";
+const EULA_URL = "https://aka.ms/MinecraftEULA";
 const KNOWN_PIXEL = new Set(PIXEL_CORES);
 const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 
@@ -137,12 +137,12 @@ export function mountTransfer(ctx) {
     let why = "";
     if (st.step === 0 && !st.summary) {
       disabled = true;
-      why = st.uploading ? "正在上传并校验交接包" : "请先选择 .mdpack 交接包文件";
+      why = st.uploading ? "正在上传并校验交接包" : "请先选择交接包";
     } else if (st.step === 1) {
       const nameErr = validateServerName(st.name, servers.value);
       if (nameErr) { disabled = true; why = nameErr; }
-      else if (!isProxyCore(st.summary?.core) && !validPortNum(st.port)) { disabled = true; why = "端口需为 1～65535 之间的整数"; }
-      else if (needEula() && !st.eula) { disabled = true; why = "开服前需要同意 Minecraft EULA"; }
+      else if (!isProxyCore(st.summary?.core) && !validPortNum(st.port)) { disabled = true; why = "端口需为 1～65535 的整数"; }
+      else if (needEula() && !st.eula) { disabled = true; why = "开服前需要同意 EULA"; }
     }
 
     ctx.shell?.setWizard({
@@ -240,7 +240,7 @@ export function mountTransfer(ctx) {
   }
 
   function renderStep0() {
-    qEl.textContent = "选择交接包";
+    qEl.textContent = "选择交接包以进行下一步";
     if (st.restoredDraft && !st.summary) {
       qEl.classList.add("has-sub");
       qsubEl.textContent = "请重新选择交接包文件，已填写的配置将保留";
@@ -285,16 +285,33 @@ export function mountTransfer(ctx) {
         }),
       );
 
+      const isHybrid = s.core === "mohist" || s.core === "banner";
+      const isPlugin = ["paper", "purpur", "leaves", "folia", "velocity", "waterfall"].includes(s.core);
+      const extTitle = isHybrid ? "插件和模组" : isPlugin ? "插件" : "模组";
+      const extText = s.core === "vanilla" ? "存档与配置" : extTitle;
+      const isFull = !!(s.full || s.hasCore || s.includeCore);
+
       const leftCol = h("div", { class: "s3-col" },
-        h("h3", { class: "s3-col-h", text: "交接包信息" }),
+        h("h3", { class: "s3-col-h", text: "交接包" }),
         h("dl", { class: "imp-facts" },
-          h("dt", { text: "模式" }), h("dd", { text: s.mode === "distributable" ? "发给朋友的一份" : "服主交接" }),
-          h("dt", { text: "核心与版本" }), h("dd", { text: `${coreLabel(s.core)} ${s.mc || ""}`.trim() }),
-          h("dt", { text: "存档大小" }), h("dd", { class: "imp-mono", text: fmtBytes(s.worldBytes) }),
-          h("dt", { text: "扩展数量" }), h("dd", { text: `模组 ${s.mods || 0} 个 · 插件 ${s.plugins || 0} 个` }),
+          h("dt", { text: "包用途" }),
+          h("dd", {
+            text: s.mode === "distributable" ? "好友分享（新建同款服务器）" : "服主交接（整台移交）",
+            "data-tip": "由导出方在导出时选择；两种交接包的内容完全一致，仅用途说明不同",
+          }),
+          h("dt", { text: "存档" }), h("dd", { class: "imp-mono", text: fmtBytes(s.worldBytes) }),
+          h("dt", { text: "核心文件" }),
+          h("dd", {
+            text: isFull ? "已包含" : "导入时下载",
+            "data-tip": isFull ? "完整模式：包内已含服务端核心与依赖库，导入时无需下载" : "瘦身包：包内不含服务端核心，导入时将在本机重新下载安装",
+          }),
           s.motd ? h("dt", { text: "原简介" }) : null,
           s.motd ? h("dd", { id: "imp-tr-motd", text: s.motd }) : null,
-          h("dt", { text: "EULA" }), h("dd", { text: s.eula ? "包内已同意" : "导入前需确认同意" }),
+          h("dt", { text: "不导入" }),
+          h("dd", {
+            text: "JVM 参数、定时任务等",
+            "data-tip": "原服务器的 JVM 参数、定时任务、崩溃自动重启、游戏内 AI、AI 伙伴与音乐共享不会随包导入；原已开启的 RCON 将自动关闭。原 JVM 参数将在导入日志中列出",
+          }),
         ),
       );
 
@@ -305,22 +322,22 @@ export function mountTransfer(ctx) {
       const addonEl = h("div", { class: "imp-flist", id: "imp-tr-addons" },
         ...(addons.length
           ? addons.map(name => h("div", { class: "imp-fitem", text: name, "data-tip": name }))
-          : [h("div", { class: "s3-vempty", text: "无额外模组或插件" })]),
+          : [h("div", { class: "s3-vempty", text: `无额外${extTitle}` })]),
       );
       const wrap = h("div", { class: "s3-lwrap" }, addonEl);
       if (listScroll) { listScroll.destroy(); listScroll = null; }
 
       const rightCol = h("div", { class: "s3-col" },
-        h("h3", { class: "s3-col-h", text: "随包扩展清单" }),
+        h("h3", { class: "s3-col-h", text: `${extTitle}（${addons.length}）` }),
         wrap,
       );
 
       const trustStrip = h("div", {
-        class: "imp-strip",
-        "data-tip": "交接包中可能包含可执行服务端、模组、插件与配置文件，请确认来源可信后再导入。",
+        class: "imp-strip is-warn",
+        "data-tip": `包内${extText}${isFull ? "及服务端核心" : ""}来自导出方设备，启动服务器时将在本机运行，请仅导入可信来源提供的交接包`,
       },
-        h("span", { html: icon("info") }),
-        h("span", { class: "imp-strip-t", text: "只导入信得过的人给的包" }),
+        h("span", { html: icon("warn") }),
+        h("span", { class: "imp-strip-t", text: `包内${extText}将在本机运行，请仅导入来自可信来源的交接包` }),
       );
 
       stageEl.replaceChildren(h("div", { class: "imp-srcp" },
@@ -337,16 +354,17 @@ export function mountTransfer(ctx) {
       class: "imp-dz" + (st.uploadErr ? " is-bad" : ""),
       tabindex: "0",
       role: "button",
-      "aria-label": "拖入或点击选择交接包文件",
+      "aria-label": "拖入交接包，或点击选择",
+      "data-tip": "MineDeck 导出的 .mdpack 交接包：包含存档、配置、模组与插件，导入后可直接启动。若文件扩展名被修改，请在文件选择窗口中切换为「所有文件」",
       onclick: () => { if (!st.uploading) fileInp.click(); },
       onkeydown: e => { if ((e.key === "Enter" || e.key === " ") && !st.uploading) { e.preventDefault(); fileInp.click(); } },
     },
       h("div", { class: "imp-dzc" },
         h("span", { class: "imp-dzi" + (st.uploadErr ? " is-bad" : ""), html: icon(st.uploadErr ? "warn" : "archiveRestore") }),
-        h("b", { class: "imp-dzt", text: st.uploadErr ? "无法读取交接包" : "拖入 .mdpack 交接包，或点击选择文件" }),
+        h("b", { class: "imp-dzt", text: st.uploadErr ? "无法读取交接包" : "拖入交接包，或点击选择" }),
         h("div", {
           class: "imp-dzs" + (st.uploadErr ? " is-bad" : ""),
-          text: st.uploadErr || "还原由 MineDeck 导出的完整服务器交接包（含存档、配置、模组与插件）",
+          text: st.uploadErr || ".mdpack · 最大 8 GB",
         }),
       ),
     );
@@ -374,7 +392,7 @@ export function mountTransfer(ctx) {
     if (!n) {
       portInp.classList.add("is-bad");
       portStEl.className = "s3-ist is-bad";
-      portStEl.textContent = "1~65535";
+      portStEl.textContent = "1～65535";
     } else {
       portInp.classList.remove("is-bad");
       portStEl.className = "s3-ist";

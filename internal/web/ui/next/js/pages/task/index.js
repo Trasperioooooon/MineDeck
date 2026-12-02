@@ -121,14 +121,14 @@ const KIND_SPECS = {
   adopt: {
     from: "new",
     title: "正在接管服务器",
-    sub: "正在检查文件夹并准备 Java。不会改动现有存档与配置。",
+    sub: "正在检查文件夹并准备 Java，原有存档、模组、插件和配置保持不变。",
     done: "服务器已接管",
     doneSub: "已添加至 MineDeck，可直接启动和管理",
     fail: "服务器接管失败",
     cx: "已取消接管",
     cxBtn: "取消接管",
-    cxSub: "已删除复制的部分，原文件夹保持不变",
-    failHint: "原文件夹未被改动，可重试。",
+    cxSub: "已删除复制的部分，原文件夹保持不变。",
+    failHint: "服务器文件夹中的原有文件未被删除或修改，可重试。",
     go: "完成，进入控制台",
     askTitle: n => `取消接管「${n}」？`,
     askBody: "将删除已复制的部分，原文件夹不受影响。",
@@ -158,7 +158,7 @@ const KIND_SPECS = {
     fail: "交接包导出失败",
     cx: "已取消导出",
     cxBtn: "",
-    failHint: "未保留不完整的交接包，可重试。",
+    failHint: "未保留不完整的交接包，可重试（详情见任务日志）。",
     go: "完成",
     dest: () => "/",
   },
@@ -171,8 +171,8 @@ const KIND_SPECS = {
     fail: "地图更换失败",
     cx: "已取消更换地图",
     cxBtn: "取消更换",
-    cxSub: "未替换任何文件，原有存档保持不变",
-    failHint: "原有文件均未丢失，可返回查看当前使用的存档。",
+    cxSub: "未替换任何文件，原有存档保持不变。",
+    failHint: "原有文件均未丢失，可在「世界与备份 → 换地图」查看当前使用的存档。",
     go: "完成，返回服务器",
     askTitle: n => `取消更换「${n}」的地图？`,
     askBody: "将中止导入并清理暂存文件，原有存档保持不变。",
@@ -416,9 +416,44 @@ export function mount(ctx) {
     }
   });
 
+  function resolveInstCore(t) {
+    const meta = getTaskMeta(taskId);
+    if (meta?.core) return String(meta.core);
+    const inst = resolveInstName(t);
+    const list = servers.value || [];
+    const found = inst ? list.find(x => x.name === inst) : null;
+    if (found?.core) return String(found.core);
+    return parseTitleMeta(t?.title).core || "";
+  }
+
   function specOf(t) {
     const k = String(t?.kind || "");
-    return KIND_SPECS[k] || KIND_SPECS[""];
+    const base = KIND_SPECS[k] || KIND_SPECS[""];
+    if (k === "adopt" && isAdoptCopy(t, getTaskMeta(taskId))) {
+      return {
+        ...base,
+        sub: "正在复制服务器文件并准备 Java，原文件夹保持不变。",
+        doneSub: "已复制至服务器存放文件夹并添加至 MineDeck，可直接启动和管理",
+        failHint: "已清理复制的文件，原文件夹未被改动，可重试。",
+      };
+    }
+    if (k === "mods") {
+      const core = resolveInstCore(t);
+      const isHybrid = /^(mohist|banner|arclight|taiyitist)$/i.test(core);
+      const isMod = /^(fabric|forge|neoforge|quilt)$/i.test(core);
+      const sub = isHybrid
+        ? "正在下载清单中的插件与模组及其前置，将放入服务器的 plugins / mods 文件夹。"
+        : isMod
+          ? "正在下载清单中的模组及其前置，将放入服务器的 mods 文件夹。"
+          : "正在下载清单中的插件及其前置，将放入服务器的 plugins 文件夹。";
+      const tab = isHybrid ? "插件和模组" : isMod ? "模组" : "插件";
+      return {
+        ...base,
+        sub,
+        failHint: `可返回服务器的「${tab}」页在待装清单中重新安装。已下载的文件有缓存，重试速度较快。`,
+      };
+    }
+    return base;
   }
 
   function resolveInstName(t) {

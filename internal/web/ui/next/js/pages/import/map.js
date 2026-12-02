@@ -51,7 +51,7 @@ import {
   validPortNum,
 } from "./index.js";
 
-const EULA_URL = "https://www.minecraft.net/eula";
+const EULA_URL = "https://aka.ms/MinecraftEULA";
 const KNOWN_PIXEL = new Set(PIXEL_CORES);
 const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 
@@ -297,7 +297,7 @@ export function mountMap(ctx) {
         why = st.uploading ? "正在上传并检测地图"
           : st.scanning ? "正在扫描地图文件夹"
           : st.scan ? "当前选择的来源无法作为 Java 版地图导入"
-          : "请先选择地图存档压缩包、文件夹或启动器存档";
+          : "请先选择地图";
       }
     } else if (st.stepId === "core") {
       const needAck = !!(st.plan?.needConfirm || st.needsUpgrade);
@@ -310,8 +310,8 @@ export function mountMap(ctx) {
     } else if (st.stepId === "config") {
       const nameErr = validateServerName(st.name, servers.value);
       if (nameErr) { disabled = true; why = nameErr; }
-      else if (!validPortNum(st.port)) { disabled = true; why = "端口需为 1～65535 之间的整数"; }
-      else if (!st.eula) { disabled = true; why = "开服前需要同意 Minecraft EULA"; }
+      else if (!validPortNum(st.port)) { disabled = true; why = "端口需为 1～65535 的整数"; }
+      else if (!st.eula) { disabled = true; why = "开服前需要同意 EULA"; }
     } else if (st.stepId === "net" && netPanel) {
       const nWhy = netPanel.getWhy();
       if (nWhy) { disabled = true; why = nWhy; }
@@ -801,7 +801,7 @@ export function mountMap(ctx) {
   }
 
   function renderStep0() {
-    qEl.textContent = "选择地图存档";
+    qEl.textContent = "选择地图以进行下一步";
     if (st.restoredDraft && !st.scan && !st.showLaunchers) {
       qEl.classList.add("has-sub");
       qsubEl.textContent = "请重新选择地图存档，已填写的配置将保留";
@@ -830,7 +830,8 @@ export function mountMap(ctx) {
       class: "imp-dz" + (st.sourceErr ? " is-bad" : "") + (st.scanning ? " is-busy" : ""),
       tabindex: "0",
       role: "button",
-      "aria-label": "拖入或点击选择地图压缩包",
+      "aria-label": "拖入地图压缩包，或点击选择",
+      "data-tip": "支持下载的冒险、空岛、跑酷地图，以及单人存档或旧服存档。压缩包内存在多层嵌套或附带说明与资源包时均可识别；包含多张地图时将列出供选择",
       onclick: () => { if (!st.uploading && !st.scanning) fileInp.click(); },
       onkeydown: e => { if ((e.key === "Enter" || e.key === " ") && !st.uploading && !st.scanning) { e.preventDefault(); fileInp.click(); } },
     },
@@ -843,11 +844,11 @@ export function mountMap(ctx) {
           class: "imp-dzt",
           text: st.scanning ? "正在扫描地图文件夹…"
             : st.sourceErr ? "未能识别这张地图"
-            : "拖入地图压缩包（.zip），或点击选择文件",
+            : "拖入地图压缩包，或点击选择",
         }),
         h("div", {
           class: "imp-dzs" + (st.sourceErr ? " is-bad" : ""),
-          text: st.sourceErr || "也支持下方选择本机地图文件夹，或直接从单人游戏启动器中挑选存档",
+          text: st.sourceErr || ".zip · 最大 8 GB",
         }),
       ),
     );
@@ -1094,7 +1095,7 @@ export function mountMap(ctx) {
     if (!n) {
       portInp.classList.add("is-bad");
       portStEl.className = "s3-ist is-bad";
-      portStEl.textContent = "1~65535";
+      portStEl.textContent = "1～65535";
       portNoteEl.textContent = "";
       return;
     }
@@ -1222,7 +1223,7 @@ export function mountMap(ctx) {
       onChange: v => { st.gamemode = v; },
     });
     const flySeg = createSeg({
-      options: [["1", "允许"], ["0", "不允许"]],
+      options: [["1", "开"], ["0", "关"]],
       value: st.allowFlight,
       label: "允许飞行",
       onChange: v => { st.allowFlight = v; },

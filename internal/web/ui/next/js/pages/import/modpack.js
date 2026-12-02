@@ -34,7 +34,7 @@ import {
   validPortNum,
 } from "./index.js";
 
-const EULA_URL = "https://www.minecraft.net/eula";
+const EULA_URL = "https://aka.ms/MinecraftEULA";
 const KNOWN_PIXEL = new Set(PIXEL_CORES);
 const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 
@@ -170,12 +170,12 @@ export function mountModpack(ctx) {
     let why = "";
     if (st.step === 0 && !st.scan) {
       disabled = true;
-      why = st.uploading ? "正在上传并识别整合包" : "请先选择整合包文件";
+      why = st.uploading ? "正在上传并识别整合包" : "请先选择整合包";
     } else if (st.step === 1) {
       const nameErr = validateServerName(st.name, servers.value);
       if (nameErr) { disabled = true; why = nameErr; }
-      else if (!isProxyCore(st.scan?.core) && !validPortNum(st.port)) { disabled = true; why = "端口需为 1～65535 之间的整数"; }
-      else if (needEula() && !st.eula) { disabled = true; why = "开服前需要同意 Minecraft EULA"; }
+      else if (!isProxyCore(st.scan?.core) && !validPortNum(st.port)) { disabled = true; why = "端口需为 1～65535 的整数"; }
+      else if (needEula() && !st.eula) { disabled = true; why = "开服前需要同意 EULA"; }
     } else if (st.step === 2 && netPanel) {
       const nWhy = netPanel.getWhy();
       if (nWhy) { disabled = true; why = nWhy; }
@@ -299,7 +299,7 @@ export function mountModpack(ctx) {
   }
 
   function renderStep0() {
-    qEl.textContent = "选择整合包";
+    qEl.textContent = "选择整合包以进行下一步";
     if (st.restoredDraft && !st.scan) {
       qEl.classList.add("has-sub");
       qsubEl.textContent = "请重新选择整合包文件，已填写的配置将保留";
@@ -381,7 +381,11 @@ export function mountModpack(ctx) {
       if (s.cfCount > 0 && !s.hasCfKey) {
         strip = h("div", { class: "imp-strip is-warn", id: "imp-cf-warn" },
           h("span", { html: icon("warn") }),
-          h("span", { class: "imp-strip-t", text: `包含 ${s.cfCount} 个 CurseForge 文件，尚未配置 API Key（未配置需导入后逐项补装）` }),
+          h("span", {
+            class: "imp-strip-t",
+            text: `未配置 CurseForge API Key，${s.cfCount} 个文件无法自动下载`,
+            "data-tip": "解析 CurseForge 整合包需配置个人 API Key（可免费申请，在「设置 → 下载与网络」中配置）。未配置仍可导入，相关文件需手动补全：导入后将列于「没装上的文件」，同时写入服务器文件夹内的「未解析模组清单.txt」。Modrinth 整合包无此限制",
+          }),
           h("button", {
             type: "button",
             class: "k-btn k-btn-sm",
@@ -429,16 +433,17 @@ export function mountModpack(ctx) {
       class: "imp-dz" + (st.uploadErr ? " is-bad" : ""),
       tabindex: "0",
       role: "button",
-      "aria-label": "拖入或点击选择整合包文件",
+      "aria-label": "拖入整合包，或点击选择",
+      "data-tip": "支持 Modrinth（.mrpack）、CurseForge（.zip）或现成服务端压缩包。清单与服务端文件可位于最外层，也可嵌套在文件夹内（每层仅含单个文件夹时，最多识别三层）。核心与版本将自动识别",
       onclick: () => { if (!st.uploading) fileInp.click(); },
       onkeydown: e => { if ((e.key === "Enter" || e.key === " ") && !st.uploading) { e.preventDefault(); fileInp.click(); } },
     },
       h("div", { class: "imp-dzc" },
         h("span", { class: "imp-dzi" + (st.uploadErr ? " is-bad" : ""), html: icon(st.uploadErr ? "warn" : "package") }),
-        h("b", { class: "imp-dzt", text: st.uploadErr ? "无法识别这个文件" : "拖入 .mrpack 或 .zip 整合包，或点击选择文件" }),
+        h("b", { class: "imp-dzt", text: st.uploadErr ? "无法识别这个文件" : "拖入整合包，或点击选择" }),
         h("div", {
           class: "imp-dzs" + (st.uploadErr ? " is-bad" : ""),
-          text: st.uploadErr || "支持 Modrinth（.mrpack）、CurseForge 整合包（.zip）及现成服务端压缩包（.zip）",
+          text: st.uploadErr || ".mrpack · .zip · 最大 4 GB",
         }),
       ),
     );
@@ -467,7 +472,7 @@ export function mountModpack(ctx) {
     if (!n) {
       portInp.classList.add("is-bad");
       portStEl.className = "s3-ist is-bad";
-      portStEl.textContent = "1~65535";
+      portStEl.textContent = "1～65535";
       portNoteEl.textContent = "";
       return;
     }
@@ -599,7 +604,7 @@ export function mountModpack(ctx) {
     });
     // A6：现成服务端压缩包自带 server.properties 时，允许飞行也置灰并提示原因
     const flySeg = createSeg({
-      options: [["1", "允许"], ["0", "不允许"]],
+      options: [["1", "开"], ["0", "关"]],
       value: st.allowFlight,
       disabled: hasProps,
       label: "允许飞行",

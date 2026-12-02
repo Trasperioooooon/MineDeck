@@ -39,7 +39,7 @@ import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
 
 export const styles = ["pages/new.css", ...memStyles, ...cartStyles, ...netStyles];
 
-const EULA_URL = "https://www.minecraft.net/eula";
+const EULA_URL = "https://aka.ms/MinecraftEULA";
 const DEFAULT_MOTD = "MineDeck 开服 · 一起来玩";
 
 const ALT_LINKS = [
@@ -210,7 +210,7 @@ export function mount(ctx) {
   }
 
   function defaultServerName() {
-    return st.mc ? `${coreLabel(st.core)} ${st.mc}` : coreLabel(st.core);
+    return st.core === "vanilla" ? "我的原版服务器" : `我的 ${coreLabel(st.core)} 服务器`;
   }
 
   function defaultMemForCore() {
@@ -250,10 +250,10 @@ export function mount(ctx) {
         nextWhy = nameErr;
       } else if (!isProxyCore(st.core) && !validPortNum(st.port)) {
         nextDisabled = true;
-        nextWhy = "端口需为 1～65535 之间的整数";
+        nextWhy = "端口需为 1～65535 的整数";
       } else if (!isProxyCore(st.core) && !st.eula) {
         nextDisabled = true;
-        nextWhy = "开服前需要同意 Minecraft EULA";
+        nextWhy = "开服前需要同意 EULA";
       }
     } else if (st.stepId === "net" && netPanel) {
       const nWhy = netPanel.getWhy();
@@ -335,7 +335,8 @@ export function mount(ctx) {
     if (!n) {
       portInp.classList.add("is-bad");
       portStEl.className = "s3-ist is-bad";
-      portStEl.textContent = "1~65535";
+      portStEl.textContent = "1～65535";
+      setTip(portStEl, "请输入 1～65535 的整数");
       portNoteEl.textContent = "";
       portNoteEl.className = "s3-fld-note";
       return;
@@ -616,8 +617,11 @@ export function mount(ctx) {
         label: "默认游戏模式",
         onChange: v => { st.gamemode = v; },
       });
+      const flyTip = ["neoforge", "fabric", "forge", "mohist", "banner"].includes(st.core)
+        ? "开启后可避免骑乘、模组位移等情况被服务端误判为飞行而断开连接"
+        : "开启后可避免被误判为飞行而断开连接";
       const flySeg = createSeg({
-        options: [["1", "允许"], ["0", "不允许"]],
+        options: [["1", "开"], ["0", "关"]],
         value: st.allowFlight,
         label: "允许飞行",
         onChange: v => { st.allowFlight = v; },
@@ -626,7 +630,7 @@ export function mount(ctx) {
         h("h3", { class: "s3-col-h", text: "游戏规则" }),
         h("div", { class: "s3-fld" }, h("span", { class: "s3-fld-lb", text: "难度" }), diffSeg.el),
         h("div", { class: "s3-fld" }, h("span", { class: "s3-fld-lb", text: "默认游戏模式" }), modeSeg.el),
-        h("div", { class: "s3-fld s3-g-fly" }, h("span", { class: "s3-fld-lb", text: "允许飞行" }), flySeg.el),
+        h("div", { class: "s3-fld s3-g-fly", "data-tip": flyTip }, h("span", { class: "s3-fld-lb", text: "允许飞行" }), flySeg.el),
       );
     }
 

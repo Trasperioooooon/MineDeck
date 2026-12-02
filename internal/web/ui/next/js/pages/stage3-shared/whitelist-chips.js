@@ -9,8 +9,8 @@ import { shake } from "../../kit/shake.js";
 import { createSwitch } from "../../kit/switch.js";
 
 const PLAYER_RE = /^[A-Za-z0-9_]{1,16}$/;
-const ONLINE_TIP = "仅允许使用正版 Minecraft 账号的玩家加入服务器；关闭后离线账号也可加入，建议同时开启白名单";
-const WL_TIP = "开启后只有名单中的玩家可以进入服务器；建服后仍可在「玩家管理」随时增删";
+const ONLINE_TIP = "开启后仅允许正版账号加入；关闭后允许离线账号加入，但不会使用正版 UUID，也不显示正版皮肤";
+const WL_TIP = "开启后仅允许名单内的玩家加入；关闭后知晓地址的任意玩家均可加入";
 
 /**
  * 创建底部「谁能进」栏。
@@ -60,7 +60,7 @@ export function createWhoBar(opts = {}) {
 
   function syncPlaceholder() {
     if (!inputEl) return;
-    inputEl.placeholder = players.length ? "" : "输入玩家名后回车（可粘贴多个）";
+    inputEl.placeholder = players.length ? "" : "输入玩家名，回车添加";
   }
 
   function makeChip(name) {
@@ -118,7 +118,7 @@ export function createWhoBar(opts = {}) {
         namesBox.classList.add("is-bad");
         shake(namesBox);
       }
-      showNote("玩家名仅限 1～16 位字母、数字或下划线");
+      showNote("玩家名不合法");
       return false;
     }
     showNote("");
@@ -142,7 +142,10 @@ export function createWhoBar(opts = {}) {
     if (isProxy) {
       root.classList.add("is-proxy");
       root.replaceChildren(
-        h("div", { class: "s3-wt is-one" }, "代理端的正版验证与访问控制由代理自身配置及后端子服共同管理"),
+        h("div", {
+          class: "s3-wt is-one",
+          "data-tip": "正版验证需在代理端自身配置文件中修改，白名单需在各后端子服中分别开启",
+        }, "谁能进：代理端需在自身配置中设置"),
       );
       return;
     }

@@ -36,7 +36,7 @@ import {
   validPortNum,
 } from "./index.js";
 
-const EULA_URL = "https://www.minecraft.net/eula";
+const EULA_URL = "https://aka.ms/MinecraftEULA";
 const KNOWN_PIXEL = new Set(PIXEL_CORES);
 const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 
@@ -170,7 +170,7 @@ export function mountAdopt(ctx) {
     if (st.step === 0) {
       if (!st.scan) {
         disabled = true;
-        why = st.scanning ? "正在识别服务器文件夹" : "请先选择已有服务器文件夹";
+        why = st.scanning ? "正在识别服务器文件夹" : "请先选择服务器文件夹";
       } else if (!st.core) {
         disabled = true;
         why = "请先选择服务端核心";
@@ -181,8 +181,8 @@ export function mountAdopt(ctx) {
     } else if (st.step === 1) {
       const nameErr = validateServerName(st.name, servers.value);
       if (nameErr) { disabled = true; why = nameErr; }
-      else if (!isProxyCore(st.core) && !validPortNum(st.port)) { disabled = true; why = "端口需为 1～65535 之间的整数"; }
-      else if (needEula() && !st.eula) { disabled = true; why = "开服前需要同意 Minecraft EULA"; }
+      else if (!isProxyCore(st.core) && !validPortNum(st.port)) { disabled = true; why = "端口需为 1～65535 的整数"; }
+      else if (needEula() && !st.eula) { disabled = true; why = "开服前需要同意 EULA"; }
     }
 
     ctx.shell?.setWizard({
@@ -256,7 +256,7 @@ export function mountAdopt(ctx) {
   }
 
   function renderStep0() {
-    qEl.textContent = "选择服务器文件夹";
+    qEl.textContent = "选择服务器文件夹以进行下一步";
     if (coreEditor) { coreEditor.destroy(); coreEditor = null; }
     if (placeSeg) { placeSeg.destroy(); placeSeg = null; }
     if (targetScroll) { targetScroll.destroy(); targetScroll = null; }
@@ -353,11 +353,17 @@ export function mountAdopt(ctx) {
         ? s.worlds.map(w => `${w.name || w.folder}（${fmtBytes(w.sizeBytes)}）`).join("、")
         : (s.hasWorld ? "检测到已有世界" : "暂无世界");
 
-      const wlText = s.whitelistOn === true ? "已开启" : s.whitelistOn === false ? "未开启" : "未配置";
+      const wlState = s.hasWhitelist === false ? null : (typeof s.whitelistOn === "boolean" ? s.whitelistOn : null);
+      const wlText = wlState === true ? "开启（沿用原配置）" : wlState === false ? "关闭（沿用原配置）" : "未配置（按服务端默认）";
+      const wlTip = wlState === true
+        ? "沿用原配置：仅允许名单内的玩家加入，接管后可在「玩家」页管理或关闭"
+        : wlState === false
+          ? "沿用原配置：知晓地址的任意玩家均可加入，如需限制可在接管后于「玩家」页开启"
+          : "原 server.properties 未配置此项，将按服务端默认值生效";
       const facts = h("dl", { class: "imp-facts" },
         h("dt", { text: "世界存档" }), h("dd", { text: worldsDesc }),
-        h("dt", { text: "EULA" }), h("dd", { text: s.eula ? "已同意" : "尚未同意（下一步确认）" }),
-        h("dt", { text: "白名单" }), h("dd", { text: wlText }),
+        h("dt", { text: "EULA" }), h("dd", { text: s.eula ? "已同意" : "未同意" }),
+        h("dt", { text: "白名单" }), h("dd", { text: wlText, "data-tip": wlTip }),
       );
 
       const notes = [];
@@ -440,7 +446,8 @@ export function mountAdopt(ctx) {
       tabindex: "0",
       role: "button",
       id: "imp-adopt-pick",
-      "aria-label": "点击选择服务器文件夹",
+      "aria-label": "选择服务器文件夹",
+      "data-tip": "包含服务端核心或启动文件的文件夹。默认先复制一份至 MineDeck 的服务器文件夹再接管，原文件夹保持不变；也可选择在原位置接管。仅支持在运行 MineDeck 的本机操作",
       onclick: () => { if (!st.scanning) pickBtn(); },
       onkeydown: e => { if ((e.key === "Enter" || e.key === " ") && !st.scanning) { e.preventDefault(); pickBtn(); } },
     },
@@ -451,13 +458,13 @@ export function mountAdopt(ctx) {
         }),
         h("b", {
           class: "imp-dzt",
-          text: st.scanning ? "正在识别服务器文件夹…"
+          text: st.scanning ? "正在识别…"
             : st.scanErr ? "未能识别这个文件夹"
-            : "点击选择已有服务器所在的文件夹",
+            : "选择服务器文件夹",
         }),
         h("div", {
           class: "imp-dzs" + (st.scanErr ? " is-bad" : ""),
-          text: st.scanErr || "自动识别启动文件、核心、版本、世界与内存参数（兼容 MCSManager 目录）",
+          text: st.scanErr || "",
         }),
       ),
     );
@@ -528,7 +535,7 @@ export function mountAdopt(ctx) {
     if (!n) {
       portInp.classList.add("is-bad");
       portStEl.className = "s3-ist is-bad";
-      portStEl.textContent = "1~65535";
+      portStEl.textContent = "1～65535";
       return;
     }
     portInp.classList.remove("is-bad");

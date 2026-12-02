@@ -187,7 +187,7 @@ export function createMemGrid(opts = {}) {
     if (mem.unloaded) {
       return `${mem.loadFailed ? "未能读取系统内存信息" : "正在读取系统内存信息…"}\n${rec}`;
     }
-    const head = `本机总内存 ${fmtGB(mem.total)}${mem.blocks ? "" : ` · 每格 ${fmtGB(mem.cell)}`} · 可分配上限 ${fmtGB(mem.cap)}`;
+    const head = `本机 ${fmtGB(mem.total)}${mem.blocks ? "" : ` · 1 格 = ${fmtGB(mem.cell)}`} · 最多可分配 ${fmtGB(mem.cap)}（当前可用内存）`;
     const note = mem.availUnknown ? "\n未能读取系统可用内存，上限按总内存预留 2 GB 估算" : "";
     return `${head}${note}\n${rec}`;
   }
@@ -235,7 +235,7 @@ export function createMemGrid(opts = {}) {
       const btn = h("button", {
         type: "button",
         class: "mg-mp",
-        text: fmtGBShort(v),
+        text: fmtGB(v),
         disabled: v > cap,
         "data-val": String(v),
       });
@@ -257,8 +257,8 @@ export function createMemGrid(opts = {}) {
       legFreeVal.textContent = "—";
     } else {
       const remain = Math.max(0, mem.avail - cur);
-      legUsedVal.textContent = fmtGBShort(mem.used);
-      legFreeVal.textContent = fmtGBShort(remain);
+      legUsedVal.textContent = fmtGB(mem.used);
+      legFreeVal.textContent = fmtGB(remain);
     }
     barEl.setAttribute("aria-valuenow", String(cur));
     barEl.setAttribute("aria-valuetext", fmtMem(cur));
