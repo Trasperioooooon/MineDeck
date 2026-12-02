@@ -96,10 +96,12 @@ function coordErr(axis, raw) {
 
 export function mount(ctx, shell) {
   let inst = shell.getInst();
+  let local = shell.isLocal();
   let loaded = false;
   let view = null;
   let seg = "comp"; // comp | set | inst
   let installing = false;
+  let stopStatusPoll = null;
 
   let base = null;
   let draft = null;
@@ -111,8 +113,10 @@ export function mount(ctx, shell) {
   let gateSlot = null;
   let segCtl = null;
   let savebar = null;
+  let compRefs = null;
   const scrolls = [];
 
+  const isLocalHost = () => local && !(view && view.local === false);
   const isLive = () => !!(view && view.link && view.link.state === "live");
   const modMissing = () => {
     const mods = (view && view.install && view.install.mods) || [];
@@ -180,22 +184,32 @@ export function mount(ctx, shell) {
       masterSw.setDisabled(dis, dis ? "请先安装伙伴模组后再开启。" : "");
     }
     if (linkSlot) {
+      // 二.8：严格对齐 Go internal/companion/view.go 六种状态（off/waiting/connecting/retrying/failed/live）
       const st = (view.link && view.link.state) || "off";
       let cls = "";
       let label = "未开启";
-      let tip = "关闭时伙伴模组不开放控制端口";
+      let tip = "关闭时伙伴模组不开放控制端口，MineDeck 无法指挥伙伴。";
       if (st === "live") {
         cls = "is-ok";
         label = "已连接";
-        tip = `伙伴模组 ${view.link.mod || ""} · 心跳 ${view.link.rttMs ?? 0} ms`;
+        const pe = view.link.playerEngine ? ` · PlayerEngine ${view.link.playerEngine}` : "";
+        tip = `伙伴模组 ${view.link.mod || ""}${pe} · 心跳 ${view.link.rttMs ?? 0} ms`;
       } else if (st === "waiting") {
         cls = "";
         label = "等待启动";
-        tip = "服务器启动完成后伙伴模组将自动连接";
-      } else if (st === "error") {
+        tip = "服务器启动完成后伙伴模组将自动连接。";
+      } else if (st === "connecting") {
+        cls = "is-warm";
+        label = "连接中";
+        tip = "正在连接伙伴模组…";
+      } else if (st === "retrying") {
+        cls = "is-warm";
+        label = "重连中";
+        tip = (view.link && view.link.error) || "与伙伴模组的连接中断，正在重连…";
+      } else if (st === "failed") {
         cls = "is-bad";
         label = "连接失败";
-        tip = view.link.error || "无法连接伙伴模组";
+        tip = (view.link && view.link.error) || "无法连接伙伴模组";
       }
       linkSlot.replaceChildren(h("span", { class: "ex-pill " + cls, "data-tip": tip }, h("i"), document.createTextNode(label)));
     }
@@ -461,90 +475,112 @@ export function mount(ctx, shell) {
   }
 
   // ---- 三个分段渲染 ----
-  function renderCompsPane() {
+  function buildCompRow(c) {
+    const [tone, stLabel] = COMP_STATE[c.state] || COMP_STATE.busy;
+    const line3 = c.task
+      ? h("div", { class: "ex-c3" }, h("span", { text: `正在${taskTitle(c.task)}` }), h("em", { text: `（任务 ${c.task.id}）` }))
+      : c.lastResult
+        ? h("div", { class: "ex-c3" }, h("em", { text: `上次：${taskTitle(c.lastResult.task)} ${RESULT_TEXT[c.lastResult.result] || ""}` }))
+        : h("div", { class: "ex-c3" }, h("em", { text: "尚无任务记录" }));
+    const stopBtn = c.task
+      ? (() => {
+        const b = h("button", { type: "button", class: "k-btn k-btn-sm" },
+          h("span", { html: icon("stop") }).firstElementChild,
+          h("span", { text: "停止" }),
+        );
+        b.addEventListener("click", () => ctx.run(async () => {
+          try {
+            await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/companion/stop`, { companion: c.id });
+            await refreshView();
+          } catch (e) {
+            if (isLeft(e)) throw e;
+            toastErr("停止任务失败", e);
+          }
+        }));
+        return b;
+      })()
+      : null;
+    const delBtn = h("button", { type: "button", class: "k-btn-ico", "data-tip": "移除伙伴", "aria-label": `移除伙伴 ${c.name}`, html: icon("trash") });
+    delBtn.addEventListener("click", () => ctx.run(() => openDespawnDialog(c)));
+
+    return h("div", { class: "ex-cr", "data-id": String(c.id) },
+      h("span", { class: "ex-av", html: icon("bot") }),
+      h("div", { class: "ex-cm" },
+        h("div", { class: "ex-c1" },
+          h("b", { text: c.name }),
+          h("span", { class: "ex-pill is-sm " + tone }, h("i"), document.createTextNode(stLabel)),
+          c.owner ? h("span", { class: "ex-own", text: `主人 ${c.owner}` }) : null,
+        ),
+        h("div", { class: "ex-c2" },
+          h("span", { html: icon("heart") }).firstElementChild,
+          h("span", { text: `${fmtNum1(c.health)}/${fmtNum1(c.maxHealth)}` }),
+          h("span", { text: "·" }),
+          h("span", { text: dimName(c.dim) }),
+          h("span", { class: "ex-mono", text: `${Math.round(c.x)}, ${Math.round(c.y)}, ${Math.round(c.z)}` }),
+        ),
+        line3,
+      ),
+      h("div", { class: "ex-ca" }, stopBtn, delBtn),
+    );
+  }
+
+  function patchCompsPane() {
+    if (!compRefs || seg !== "comp" || !view) return;
     const live = isLive();
     const comps = live ? (view.companions || []) : [];
     const maxLimit = (view.settings && view.settings.maxCompanions) || 4;
     const full = comps.length >= maxLimit;
 
-    const compList = h("div", { class: "ex-list" });
-    for (const c of comps) {
-      const [tone, stLabel] = COMP_STATE[c.state] || COMP_STATE.busy;
-      const line3 = c.task
-        ? h("div", { class: "ex-c3" }, h("span", { text: `正在${taskTitle(c.task)}` }), h("em", { text: `（任务 ${c.task.id}）` }))
-        : c.lastResult
-          ? h("div", { class: "ex-c3" }, h("em", { text: `上次：${taskTitle(c.lastResult.task)} ${RESULT_TEXT[c.lastResult.result] || ""}` }))
-          : h("div", { class: "ex-c3" }, h("em", { text: "尚无任务记录" }));
-      const stopBtn = c.task
-        ? (() => {
-          const b = h("button", { type: "button", class: "k-btn k-btn-sm" },
-            h("span", { html: icon("stop") }).firstElementChild,
-            h("span", { text: "停止" }),
-          );
-          b.addEventListener("click", async () => {
-            try {
-              await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/companion/stop`, { companion: c.id });
-              await refreshView();
-            } catch (e) {
-              if (isLeft(e)) throw e;
-              toastErr("停止任务失败", e);
-            }
-          });
-          return b;
-        })()
-        : null;
-      const delBtn = h("button", { type: "button", class: "k-btn-ico", "data-tip": "移除伙伴", "aria-label": `移除伙伴 ${c.name}`, html: icon("trash") });
-      delBtn.addEventListener("click", () => openDespawnDialog(c));
-
-      compList.appendChild(h("div", { class: "ex-cr", "data-id": String(c.id) },
-        h("span", { class: "ex-av", html: icon("bot") }),
-        h("div", { class: "ex-cm" },
-          h("div", { class: "ex-c1" },
-            h("b", { text: c.name }),
-            h("span", { class: "ex-pill is-sm " + tone }, h("i"), document.createTextNode(stLabel)),
-            c.owner ? h("span", { class: "ex-own", text: `主人 ${c.owner}` }) : null,
-          ),
-          h("div", { class: "ex-c2" },
-            h("span", { html: icon("heart") }).firstElementChild,
-            h("span", { text: `${fmtNum1(c.health)}/${fmtNum1(c.maxHealth)}` }),
-            h("span", { text: "·" }),
-            h("span", { text: dimName(c.dim) }),
-            h("span", { class: "ex-mono", text: `${Math.round(c.x)}, ${Math.round(c.y)}, ${Math.round(c.z)}` }),
-          ),
-          line3,
-        ),
-        h("div", { class: "ex-ca" }, stopBtn, delBtn),
-      ));
+    compRefs.nCompEl.textContent = live ? `${comps.length} / ${maxLimit}` : "";
+    compRefs.compList.replaceChildren(...comps.map(buildCompRow));
+    compRefs.compBox.classList.toggle("is-none", comps.length === 0);
+    compRefs.compNoneEl.textContent = live ? "暂无伙伴" : "连接伙伴模组后将在此显示伙伴列表";
+    if (!live) {
+      setHold(compRefs.spawnBtn, "请先启动服务器、开启 AI 伙伴并等待连接模组。");
+    } else if (full) {
+      setHold(compRefs.spawnBtn, `已达伙伴上限（${maxLimit} 个），请先移除现有伙伴或在「设置」中调高上限。`);
+    } else {
+      setHold(compRefs.spawnBtn, "");
     }
+    compRefs.stopAllBtn.disabled = !(live && comps.some(c => c.task));
 
-    const compScroll = h("div", { class: "ex-scroll" }, compList);
-    const compBox = h("div", { class: "ex-scroll-box" + (comps.length ? "" : " is-none") },
-      compScroll,
-      h("div", { class: "ex-none", text: live ? "暂无伙伴" : "连接伙伴模组后将在此显示伙伴列表" }),
+    const events = (view && view.events) || [];
+    compRefs.evList.replaceChildren(
+      ...events.map(ev => h("div", { class: "ex-ev" + (ev.level === "warn" ? " is-warn" : "") },
+        h("span", { html: icon(ev.level === "warn" ? "warn" : "info") }).firstElementChild,
+        h("span", { text: ev.text || "" }),
+        h("span", { class: "ex-when", text: fmtTime(ev.t) }),
+      )),
     );
-    scrolls.push(attachVScroll({ wrap: compScroll, list: compList }));
+    compRefs.evBox.classList.toggle("is-none", events.length === 0);
+    compRefs.compScroll.paint();
+    compRefs.evScroll.paint();
+  }
+
+  function renderCompsPane() {
+    const nCompEl = h("span", { class: "ex-n" });
+    const compList = h("div", { class: "ex-list" });
+    const compNoneEl = h("div", { class: "ex-none" });
+    const compScrollWrap = h("div", { class: "ex-scroll" }, compList);
+    const compBox = h("div", { class: "ex-scroll-box" }, compScrollWrap, compNoneEl);
 
     const spawnBtn = h("button", { type: "button", class: "k-btn k-btn-pri ex-btn-big", "data-act": "spawn" },
       h("span", { html: icon("plus") }).firstElementChild,
       h("span", { text: "刷出伙伴" }),
     );
-    if (!live) {
-      setHold(spawnBtn, "请先启动服务器、开启 AI 伙伴并等待连接模组。");
-    } else if (full) {
-      setHold(spawnBtn, `已达伙伴上限（${maxLimit} 个），请先移除现有伙伴或在「设置」中调高上限。`);
-    } else {
-      spawnBtn.addEventListener("click", () => openSpawnDialog());
-    }
+    spawnBtn.addEventListener("click", () => ctx.run(async () => {
+      if (!isLive()) return;
+      const comps = (view && view.companions) || [];
+      const maxLimit = (view && view.settings && view.settings.maxCompanions) || 4;
+      if (comps.length >= maxLimit) return;
+      await openSpawnDialog();
+    }));
 
-    const stopAllBtn = h("button", {
-      type: "button",
-      class: "k-btn ex-btn-big",
-      disabled: !(live && comps.some(c => c.task)) || undefined,
-    },
+    const stopAllBtn = h("button", { type: "button", class: "k-btn ex-btn-big" },
       h("span", { html: icon("stop") }).firstElementChild,
       h("span", { text: "全部停止" }),
     );
-    stopAllBtn.addEventListener("click", async () => {
+    stopAllBtn.addEventListener("click", () => ctx.run(async () => {
       try {
         await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/companion/stop`, { all: true });
         await refreshView();
@@ -552,31 +588,23 @@ export function mount(ctx, shell) {
         if (isLeft(e)) throw e;
         toastErr("停止全部伙伴失败", e);
       }
-    });
+    }));
 
     const compsCol = h("section", { class: "ex-col" },
       h("div", { class: "ex-hd" },
         h("span", { class: "ex-t", text: "伙伴" }),
-        h("span", { class: "ex-n", text: live ? `${comps.length} / ${maxLimit}` : "" }),
+        nCompEl,
       ),
       compBox,
       h("div", { class: "ex-acts" }, spawnBtn, stopAllBtn),
     );
 
-    const events = (view && view.events) || [];
-    const evList = h("div", { class: "ex-list" },
-      ...events.map(ev => h("div", { class: "ex-ev" + (ev.level === "warn" ? " is-warn" : "") },
-        h("span", { html: icon(ev.level === "warn" ? "warn" : "info") }).firstElementChild,
-        h("span", { text: ev.text || "" }),
-        h("span", { class: "ex-when", text: fmtTime(ev.t) }),
-      )),
-    );
-    const evScroll = h("div", { class: "ex-scroll" }, evList);
-    const evBox = h("div", { class: "ex-scroll-box" + (events.length ? "" : " is-none") },
-      evScroll,
+    const evList = h("div", { class: "ex-list" });
+    const evScrollWrap = h("div", { class: "ex-scroll" }, evList);
+    const evBox = h("div", { class: "ex-scroll-box" },
+      evScrollWrap,
       h("div", { class: "ex-none", text: "暂无事件" }),
     );
-    scrolls.push(attachVScroll({ wrap: evScroll, list: evList }));
 
     const evCol = h("section", { class: "ex-col" },
       h("div", { class: "ex-hd" }, h("span", { class: "ex-t", text: "事件记录" })),
@@ -585,6 +613,11 @@ export function mount(ctx, shell) {
 
     paneEl.className = "ex-pane is-g2 is-wide";
     paneEl.replaceChildren(compsCol, evCol);
+    const compScroll = attachVScroll({ wrap: compScrollWrap, list: compList });
+    const evScroll = attachVScroll({ wrap: evScrollWrap, list: evList });
+    scrolls.push(compScroll, evScroll);
+    compRefs = { nCompEl, compList, compBox, compNoneEl, spawnBtn, stopAllBtn, evList, evBox, compScroll, evScroll };
+    patchCompsPane();
     applyOffOverlay();
   }
 
@@ -783,7 +816,7 @@ export function mount(ctx, shell) {
       if (inst.status !== "stopped" && replace) {
         setHold(btn, "服务器运行中无法替换已占用的旧版文件，请先停止服务器。");
       } else {
-        btn.addEventListener("click", async () => {
+        btn.addEventListener("click", () => ctx.run(async () => {
           installing = true;
           renderPane();
           try {
@@ -797,7 +830,7 @@ export function mount(ctx, shell) {
             installing = false;
             if (root && root.isConnected) renderPane();
           }
-        });
+        }));
       }
       strip = h("div", { class: "ex-strip" },
         h("span", { class: "ex-si", html: icon("download") }),
@@ -817,20 +850,27 @@ export function mount(ctx, shell) {
     );
 
     const copyBtn = h("button", { type: "button", class: "k-btn-ico ex-corner", "data-tip": "复制发给好友的说明", "aria-label": "复制给好友的说明", html: icon("copy") });
-    copyBtn.addEventListener("click", async () => {
-      await copyText(clientGuideText());
-      toast("已复制好友说明");
-    });
+    copyBtn.addEventListener("click", () => ctx.run(async () => {
+      if (await copyText(clientGuideText(), { trigger: copyBtn })) toast("已复制好友说明");
+    }));
 
+    const localHost = isLocalHost();
     const clientRows = (view.client || []).map(m => {
       const openDirBtn = m.required
         ? (() => {
-          const b = h("button", { type: "button", class: "k-btn-ico", "data-tip": "打开 mods 文件夹", "aria-label": "打开 mods 文件夹", html: icon("folder") });
-          b.addEventListener("click", () => {
-            ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/opendir`, { sub: "mods" }).catch(e => {
-              if (!isLeft(e)) toastErr("无法打开 mods 文件夹", e);
-            });
-          });
+          const b = h("button", { type: "button", class: "k-btn-ico", "data-act": "cp-opendir", "aria-label": "打开 mods 文件夹", html: icon("folder") });
+          if (!localHost) {
+            setHold(b, "仅支持在运行 MineDeck 的电脑上打开文件夹");
+          } else {
+            setTip(b, "打开 mods 文件夹");
+            b.addEventListener("click", () => ctx.run(async () => {
+              try {
+                await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/opendir?sub=mods`);
+              } catch (e) {
+                if (!isLeft(e)) toastErr("无法打开 mods 文件夹", e);
+              }
+            }));
+          }
           return b;
         })()
         : null;
@@ -863,6 +903,7 @@ export function mount(ctx, shell) {
 
   function renderPane() {
     clearScrolls();
+    compRefs = null;
     if (seg === "set") renderSetPane();
     else if (seg === "inst") renderInstPane();
     else renderCompsPane();
@@ -896,7 +937,7 @@ export function mount(ctx, shell) {
     renderPane();
   }
 
-  async function refreshView() {
+  async function refreshView({ inPlace = false } = {}) {
     const v = await ctx.api.get(`/api/instances/${encodeURIComponent(inst.name)}/companion`);
     const wasClean = dirtyKeys().length === 0;
     view = v;
@@ -905,13 +946,39 @@ export function mount(ctx, shell) {
       base = JSON.parse(JSON.stringify(draft));
     }
     paintTopStatus();
+    if (inPlace) {
+      if (seg === "comp" && compRefs) patchCompsPane();
+      return;
+    }
     renderPane();
+  }
+
+  function ensureStatusPoll() {
+    if (stopStatusPoll) { stopStatusPoll(); stopStatusPoll = null; }
+    if (!view || !view.install || !view.install.supported) return;
+    let skipFirst = true;
+    stopStatusPoll = ctx.poll(async () => {
+      if (skipFirst) {
+        skipFirst = false;
+        return;
+      }
+      try {
+        await refreshView({ inPlace: true });
+      } catch (e) {
+        if (isLeft(e)) return;
+      }
+    }, 3000);
   }
 
   function renderPage() {
     if (!view.install || !view.install.supported) {
+      if (stopStatusPoll) { stopStatusPoll(); stopStatusPoll = null; }
       ctx.el.replaceChildren(h("div", { class: "ex-state" },
-        emptyState("暂不支持当前版本", (view.install && view.install.reason) || "AI 伙伴仅支持 NeoForge 1.21.1 与 Forge 1.20.1", { icon: "bot" }),
+        emptyState({
+          icon: "bot",
+          title: "暂不支持当前版本",
+          subtitle: (view.install && view.install.reason) || "AI 伙伴仅支持 NeoForge 1.21.1 与 Forge 1.20.1",
+        }),
       ));
       return;
     }
@@ -922,18 +989,18 @@ export function mount(ctx, shell) {
       disabled: modMissing() && !(view.settings && view.settings.enabled),
       reason: "请先安装伙伴模组后再开启。",
       tip: "开启后玩家可在聊天中使用「@伙伴名 指令」指挥伙伴",
-      onChange: async on => {
+      onChange: on => ctx.run(async () => {
         try {
           view = await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/companion/settings`, { enabled: on });
           paintTopStatus();
           applyOffOverlay();
-          if (seg === "comp") renderPane();
+          if (seg === "comp") patchCompsPane();
         } catch (e) {
           masterSw.setChecked(!on, { silent: true });
           if (isLeft(e)) throw e;
           toastErr("切换 AI 伙伴失败", e);
         }
-      },
+      }),
     });
 
     linkSlot = h("span", {});
@@ -948,10 +1015,10 @@ export function mount(ctx, shell) {
         { value: "set", label: "设置" },
         { value: "inst", label: "安装" },
       ],
-      onChange: v => {
+      onChange: v => ctx.run(() => {
         seg = v;
         renderPane();
-      },
+      }),
     });
 
     const topBar = h("div", { class: "ex-top" },
@@ -974,6 +1041,7 @@ export function mount(ctx, shell) {
     ctx.el.replaceChildren(root);
     paintTopStatus();
     renderPane();
+    ensureStatusPoll();
   }
 
   function renderLoading() {
@@ -1005,14 +1073,17 @@ export function mount(ctx, shell) {
   ctx.run(load);
 
   return {
-    onInstUpdate(nextInst) {
+    onInstUpdate(nextInst, nextLocal) {
       const prev = inst && inst.status;
+      const prevLocal = local;
       inst = nextInst;
-      if (loaded && prev !== (inst && inst.status)) {
-        refreshView().catch(e => { if (!isLeft(e)) reportError(e); });
+      if (typeof nextLocal === "boolean") local = nextLocal;
+      if (loaded && (prev !== (inst && inst.status) || prevLocal !== local)) {
+        ctx.run(() => refreshView({ inPlace: prevLocal === local }));
       }
     },
     destroy() {
+      if (stopStatusPoll) { stopStatusPoll(); stopStatusPoll = null; }
       clearScrolls();
       closeMenu({ instant: true });
       hideTip();

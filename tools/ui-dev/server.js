@@ -4939,6 +4939,11 @@ function stage4InitState(state, ui) {
     moveSeq: 0,
     updateSeq: 0,
     buildSeq: 0,
+    musicConnectingPolls: 0,
+    musicCastPolls: 0,
+    musicVoicePort: {},
+    companionLink: {},
+    gameaiLocal: null,
   };
 }
 function stage4MockState(state, b) {
@@ -4994,6 +4999,17 @@ function stage4MockState(state, b) {
       if (it && pl && typeof pl === "object") it._s4Players = JSON.parse(JSON.stringify(pl));
     }
   }
+  if ("musicConnectingPolls" in b) { s4.musicConnectingPolls = Number(b.musicConnectingPolls) || 0; s4.musicCastPolls = 0; }
+  if (b.musicVoicePort && typeof b.musicVoicePort === "object") Object.assign(s4.musicVoicePort || (s4.musicVoicePort = {}), b.musicVoicePort);
+  if (b.musicForceStop && typeof b.musicForceStop === "object") {
+    const instName = b.musicForceStop.inst;
+    if (state.music && state.music.broadcast && state.music.broadcast.inst === instName) {
+      state.music.broadcast = null;
+      musicInst(state.music, instName).last = { reason: b.musicForceStop.reason || "音源程序已退出", at: new Date().toISOString(), error: false };
+    }
+  }
+  if (b.companionLink && typeof b.companionLink === "object") Object.assign(s4.companionLink || (s4.companionLink = {}), b.companionLink);
+  if ("gameaiLocal" in b) s4.gameaiLocal = b.gameaiLocal === null ? null : !!b.gameaiLocal;
 }
 function stage4ExpandMore(lines, tagged) {
   const levels = [];
@@ -5688,6 +5704,62 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
   }
   if (sub === "diag" && m === "GET" && s4.diag && s4.diag[name]) {
     ok(res, s4.diag[name]);
+    return true;
+  }
+  if (sub === "music" && !seg[5] && m === "GET") {
+    musicSync(state);
+    const v = musicStatus(state, i);
+    if (i.core === "forge" && /^1\.(1[0-8]|8|7)\./.test(i.mc || "")) {
+      v.supported = false;
+      v.reason = `音乐共享仅支持 1.19.4 及以上版本（当前为 Forge ${i.mc}）`;
+    }
+    if (s4.musicVoicePort && name in s4.musicVoicePort) {
+      v.voice = { ...(v.voice || {}), found: true, port: s4.musicVoicePort[name] };
+    }
+    if (v.broadcast && s4.musicConnectingPolls > 0) {
+      s4.musicCastPolls = (s4.musicCastPolls || 0) + 1;
+      if (s4.musicCastPolls <= s4.musicConnectingPolls) {
+        v.broadcast = { ...v.broadcast, phase: "connecting", listeners: -1, buffered: 0, rttMs: 0, sent: 0 };
+      }
+    }
+    ok(res, v);
+    return true;
+  }
+  if (sub === "music" && seg[5] === "start" && m === "POST") {
+    s4.musicCastPolls = 0;
+    return false;
+  }
+  if (sub === "companion" && s4.companionLink && s4.companionLink[name]) {
+    const ov = s4.companionLink[name];
+    if (!seg[5] && m === "GET") {
+      const v = cpView(state, i);
+      v.link = { ...(v.link || {}), ...ov };
+      if (v.link.state !== "live") v.companions = [];
+      ok(res, v);
+      return true;
+    }
+    if (seg[5] === "settings" && m === "PUT") {
+      const b = await readBody(req);
+      const c = cpInst(state, name);
+      if (typeof b.enabled === "boolean") c.settings.enabled = b.enabled;
+      if (b.maxCompanions != null) c.settings.maxCompanions = b.maxCompanions;
+      if (Array.isArray(b.attackDeny)) c.settings.attackDeny = b.attackDeny.slice();
+      if (Array.isArray(b.zones)) c.settings.zones = JSON.parse(JSON.stringify(b.zones));
+      const v = cpView(state, i);
+      v.link = { ...(v.link || {}), ...ov };
+      if (v.link.state !== "live") v.companions = [];
+      ok(res, v);
+      return true;
+    }
+    if (["spawn", "despawn", "stop"].includes(seg[5]) && m === "POST" && ov.state !== "live") {
+      err(res, 409, "伙伴模组尚未连接");
+      return true;
+    }
+  }
+  if (sub === "gameai" && !seg[5] && m === "GET" && typeof s4.gameaiLocal === "boolean") {
+    const v = gcView(state, i);
+    v.local = s4.gameaiLocal;
+    ok(res, v);
     return true;
   }
   return false;
