@@ -251,7 +251,10 @@ module.exports = {
   },
 
   "游戏内 AI：局域网访问显示只读提示、禁用编辑并隐藏保存条，识别测试仍可用（三.8）": async t => {
-    await t.state({ stage4: { active: true, gameaiLocal: false } });
+    await t.state({
+      gc: { inst: { "生存服 · 朋友": { settings: { enabled: true } } } },
+      stage4: { active: true, gameaiLocal: false },
+    });
     const page = await t.open(instUrl("生存服 · 朋友", "ext/gameai"));
     await page.waitForSelector(".ex-gai .ex-pane");
 
@@ -259,6 +262,13 @@ module.exports = {
     t.eq(await page.locator(".ex-gai .k-sbar").isHidden(), true, "局域网隐藏保存条（三.8）");
     t.eq(await page.locator(".ex-gai .ex-top .k-sw").getAttribute("aria-disabled"), "true", "局域网总开关不可修改");
     t.eq(await page.locator('[data-ex-in="prefix"] input').isDisabled(), true, "局域网前缀输入禁用");
+
+    // 建议-13：局域网访问时步进器与中右栏开关均显式置灰，点击 .k-step-val 不弹出输入框
+    t.ok(await page.locator('.ex-lim[data-dk="cooldown"] .k-step').evaluate(el => el.classList.contains("is-disabled")), "局域网步进器具备 is-disabled 置灰态");
+    await page.click('.ex-lim[data-dk="cooldown"] .k-step-val');
+    t.eq(await page.locator('.ex-lim[data-dk="cooldown"] .k-step-in').count(), 0, "局域网点击步进器中间数字不应弹出输入框（建议-13）");
+    t.ok(await page.locator(".ex-pr .k-sw-row").first().evaluate(el => el.classList.contains("is-disabled")), "局域网中栏授权开关具备 is-disabled 置灰态");
+    t.ok(await page.locator(".ex-tr .k-sw-row").first().evaluate(el => el.classList.contains("is-disabled")), "局域网右栏模板开关具备 is-disabled 置灰态");
 
     // 切到识别测试：上方识别测试可用，下方高级识别编辑禁用
     await page.click('.ex-gai .ex-top .k-seg-opt[data-value="test"]');

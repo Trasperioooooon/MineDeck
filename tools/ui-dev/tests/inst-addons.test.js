@@ -234,4 +234,159 @@ module.exports = {
     });
     t.ok(sameNodes, "筛选和开关切换均原地更新不重建行节点（三.4）");
   },
+
+  "慢速 ?updates=1 等待期间停用与删除不被回包覆盖，再切换不报 404 且防连点（阻塞-4 / 建议-12）": async t => {
+    const initialItems = [
+      {
+        file: "alpha-mod-1.0.jar",
+        id: "alphamod",
+        name: "Alpha Mod",
+        version: "1.0.0",
+        recognized: true,
+        projectId: "pid-alpha",
+        update: {
+          from: "1.0.0",
+          to: "1.2.0",
+          versionId: "v2",
+          fileName: "alpha-mod-1.2.jar",
+          url: "https://cdn.modrinth.com/alpha.jar",
+          sha1: "5555555555555555555555555555555555555555",
+          size: 1024,
+        },
+      },
+      {
+        file: "beta-mod-1.0.jar",
+        id: "betamod",
+        name: "Beta Mod",
+        version: "1.0.0",
+        recognized: true,
+        projectId: "pid-beta",
+        update: {
+          from: "1.0.0",
+          to: "1.5.0",
+          versionId: "v2",
+          fileName: "beta-mod-1.5.jar",
+          url: "https://cdn.modrinth.com/beta.jar",
+          sha1: "6666666666666666666666666666666666666666",
+          size: 2048,
+        },
+      },
+      {
+        file: "gamma-mod-1.0.jar",
+        id: "gammamod",
+        name: "Gamma Mod",
+        version: "1.0.0",
+        recognized: true,
+        projectId: "pid-gamma",
+        update: {
+          from: "1.0.0",
+          to: "2.0.0",
+          versionId: "v2",
+          fileName: "gamma-mod-2.0.jar",
+          url: "https://cdn.modrinth.com/gamma.jar",
+          sha1: "7777777777777777777777777777777777777777",
+          size: 3072,
+        },
+      },
+    ];
+    await t.state({
+      stage4: {
+        active: true,
+        addons: { "机械动力整合包": initialItems },
+      },
+    });
+
+    const staleUpdatesPayload = {
+      dir: "mods",
+      core: "forge",
+      rtype: "mod",
+      noBrowse: false,
+      count: initialItems.length,
+      disabled: 0,
+      updatable: 3,
+      items: JSON.parse(JSON.stringify(initialItems)),
+    };
+
+    let releaseUpdates;
+    let updatesHits = 0;
+    const updatesHeld = new Promise(r => { releaseUpdates = r; });
+    let releaseToggleHold;
+    let toggleHoldArmed = false;
+    let toggleHitsDuringHold = 0;
+    const toggleHeld = new Promise(r => { releaseToggleHold = r; });
+
+    const page = await t.open(addonsUrl("机械动力整合包"), {
+      setup: async ctx => {
+        await ctx.route("**/api/instances/*/addons*", async route => {
+          if (route.request().url().includes("updates=1")) {
+            updatesHits++;
+            await updatesHeld;
+            await route.fulfill({
+              status: 200,
+              contentType: "application/json",
+              body: JSON.stringify({ ok: true, data: staleUpdatesPayload }),
+            });
+            return;
+          }
+          await route.continue();
+        });
+        await ctx.route("**/api/instances/*/mods/toggle", async route => {
+          if (toggleHoldArmed) {
+            toggleHitsDuringHold++;
+            await toggleHeld;
+          }
+          await route.continue();
+        });
+      },
+    });
+
+    await page.waitForSelector('.ad-row[data-file="alpha-mod-1.0.jar"]');
+    await t.until(() => updatesHits === 1, "后台已发出 ?updates=1 请求");
+    await page.waitForSelector(".ad-chk-hint");
+
+    // 1) 在 ?updates=1 返回前停用第一项 Alpha Mod，并核对 aria-label 正确同步（建议-12 b）
+    await page.click('.ad-row[data-file="alpha-mod-1.0.jar"] .k-sw');
+    await t.until(async () => (await page.locator('.ad-row[data-file="alpha-mod-1.0.jar.disabled"]').count()) === 1, "停用后文件名为 .disabled");
+    const disabledAria = await page.getAttribute('.ad-row[data-file="alpha-mod-1.0.jar.disabled"] .k-sw', "aria-label");
+    t.ok(disabledAria && disabledAria.startsWith("启用 "), "停用后开关 aria-label 更新为启用（建议-12 b）");
+
+    // 2) 在 ?updates=1 返回前删除第二项 Beta Mod
+    await page.click('.ad-row[data-file="beta-mod-1.0.jar"] .ad-del-btn');
+    await page.waitForSelector("#dialogs .k-dlg");
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(async () => (await page.locator('.ad-row[data-file="beta-mod-1.0.jar"]').count()) === 0, "删除 Beta Mod 成功");
+
+    // 3) 放行慢速陈旧 ?updates=1 回包
+    releaseUpdates();
+    await t.until(async () => (await page.locator(".ad-chk-hint").count()) === 0, "后台更新检查结束");
+    await page.waitForSelector(".ad-allup-btn");
+
+    // 断言：已停用项仍为停用态且文件名仍为 .disabled；已删除项未复活；未删可更新项 Gamma Mod 显示更新信息；计数准确
+    t.eq(await page.locator('.ad-row[data-file="alpha-mod-1.0.jar.disabled"]').count(), 1, "慢回包后已停用项仍保持 .disabled");
+    t.eq(await page.locator('.ad-row[data-file="alpha-mod-1.0.jar"]').count(), 0, "慢回包未将已停用项还原为启用文件名");
+    t.eq(await page.getAttribute('.ad-row[data-file="alpha-mod-1.0.jar.disabled"] .k-sw', "aria-checked"), "false", "慢回包后开关仍为关闭态");
+    t.eq(await page.locator('.ad-row[data-file="beta-mod-1.0.jar"]').count(), 0, "慢回包未复活已删除项");
+    t.ok((await page.textContent('.ad-row[data-file="gamma-mod-1.0.jar"]')).includes("可更新 1.0.0"), "未删可更新项成功显示更新信息");
+    t.eq(await page.locator('.ad-row[data-file="gamma-mod-1.0.jar"] .ad-up-btn').count(), 1, "未删可更新项显示更新按钮");
+    t.ok((await page.textContent(".ad-allup-btn")).includes("全部更新 · 2"), "顶部全部更新计数排除已删除项");
+    t.ok((await page.textContent('.mc-browse .k-seg button:first-of-type')).includes("已安装 2"), "已安装计数同步更新为 2");
+
+    // 4) 再次点击已停用行开关重新启用，确认不报 404（无错误弹窗/toast）
+    const [reToggleRes] = await Promise.all([
+      page.waitForResponse(r => r.url().includes("/mods/toggle") && r.request().method() === "POST"),
+      page.click('.ad-row[data-file="alpha-mod-1.0.jar.disabled"] .k-sw'),
+    ]);
+    t.eq(reToggleRes.status(), 200, "慢回包后再次切换停用项不应报 404");
+    await page.waitForSelector('.ad-row[data-file="alpha-mod-1.0.jar"]');
+    t.eq(await page.locator("#toasts .k-toast").count(), 0, "再次切换无报错 toast");
+
+    // 5) 验证 runToggle 按行防连点锁（建议-12 a）
+    toggleHoldArmed = true;
+    await page.click('.ad-row[data-file="gamma-mod-1.0.jar"] .k-sw');
+    await page.click('.ad-row[data-file="gamma-mod-1.0.jar"] .k-sw');
+    await page.waitForTimeout(60);
+    t.eq(toggleHitsDuringHold, 1, "同一行未返回前重复点击只发送 1 次 toggle 请求（建议-12 a）");
+    releaseToggleHold();
+    await page.waitForSelector('.ad-row[data-file="gamma-mod-1.0.jar.disabled"]');
+  },
 };

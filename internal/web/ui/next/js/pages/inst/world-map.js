@@ -97,6 +97,8 @@ export function mount(ctx, shell) {
   let taskWorldMeta = { canCancel: true, cancelWhy: "" };
   let taskRefs = null;
   let taskStopPoll = null;
+  let cancelBusy = false;
+  let cancelRequested = false;
   const scrolls = [];
 
   const isLive = () => !!(inst && inst.status !== "stopped");
@@ -109,10 +111,10 @@ export function mount(ctx, shell) {
     if (taskStopPoll) { taskStopPoll(); taskStopPoll = null; }
   }
 
-  function discardPendingScan() {
-    if (!activeScanId) return;
-    const id = activeScanId;
-    activeScanId = "";
+  function discardPendingScan(explicitId = "") {
+    const id = explicitId || activeScanId;
+    if (id && id === activeScanId) activeScanId = "";
+    if (!id) return;
     rawApi.post("/api/world/discard", { scanId: id }).catch(() => {});
   }
 
@@ -134,6 +136,8 @@ export function mount(ctx, shell) {
     taskId = "";
     taskSnap = null;
     taskRefs = null;
+    cancelBusy = false;
+    cancelRequested = false;
     taskWorldMeta = { canCancel: true, cancelWhy: "" };
   }
 
@@ -170,6 +174,8 @@ export function mount(ctx, shell) {
     screen = "task";
     taskSnap = null;
     taskRefs = null;
+    cancelBusy = false;
+    cancelRequested = false;
     taskWorldMeta = initMeta
       ? { canCancel: !!initMeta.canCancel, cancelWhy: initMeta.cancelWhy || "" }
       : { canCancel: true, cancelWhy: "" };
@@ -180,6 +186,7 @@ export function mount(ctx, shell) {
           ctx.api.get(`/api/tasks/${encodeURIComponent(taskId)}`),
           ctx.api.get(`/api/instances/${encName}/world`).catch(e => { if (isLeft(e)) throw e; return null; }),
         ]);
+        if (cancelRequested && snap && !snap.ended) snap.cancelling = true;
         taskSnap = snap;
         if (wRes && wRes.task && wRes.task.id === taskId) {
           taskWorldMeta = { canCancel: !!wRes.task.canCancel, cancelWhy: wRes.task.cancelWhy || "" };
@@ -189,7 +196,11 @@ export function mount(ctx, shell) {
         patchTaskView();
         if (snap && snap.ended) {
           stopTaskPoll();
-          if (!snap.error && !snap.cancelled) activeScanId = "";
+          if (!snap.error && !snap.cancelled) {
+            const doneScanId = activeScanId || (scan && scan.id) || "";
+            activeScanId = "";
+            discardPendingScan(doneScanId);
+          }
           await Promise.all([loadStatus(), shell.refresh()]);
         }
       } catch (e) {
@@ -820,7 +831,7 @@ export function mount(ctx, shell) {
       "data-wd-act": "cancel",
       text: "取消换地图",
       onclick: () => ctx.run(async () => {
-        if (!taskSnap || taskSnap.ended || taskSnap.cancelling || !taskWorldMeta.canCancel) return;
+        if (cancelBusy || !taskSnap || taskSnap.ended || taskSnap.cancelling || !taskWorldMeta.canCancel) return;
         const choice = await ctx.wait(confirm({
           title: "取消换地图？",
           body: "取消后不会替换任何文件，原存档保持不变。",
@@ -832,29 +843,41 @@ export function mount(ctx, shell) {
         }));
         if (choice !== "ok") return;
         // B4-10：确认框期间任务可能已结束或进入不可取消阶段，确认后再次核对世界状态再决定是否发取消请求
-        if (!taskSnap || taskSnap.ended || taskSnap.cancelling || !taskWorldMeta.canCancel) {
+        if (cancelBusy || !taskSnap || taskSnap.ended || taskSnap.cancelling || !taskWorldMeta.canCancel) {
           patchTaskView();
           return;
         }
+        cancelBusy = true;
+        patchTaskView();
         let freshCan = taskWorldMeta.canCancel;
         let stillRunning = true;
         try {
-          const wRes = await ctx.api.get(`/api/instances/${encName}/world`);
-          if (wRes && wRes.task && wRes.task.id === taskId) {
-            freshCan = !!wRes.task.canCancel;
-            taskWorldMeta = { canCancel: freshCan, cancelWhy: wRes.task.cancelWhy || "" };
-          } else {
-            stillRunning = false;
+          try {
+            const wRes = await ctx.api.get(`/api/instances/${encName}/world`);
+            if (wRes && wRes.task && wRes.task.id === taskId) {
+              freshCan = !!wRes.task.canCancel;
+              taskWorldMeta = { canCancel: freshCan, cancelWhy: wRes.task.cancelWhy || "" };
+            } else {
+              stillRunning = false;
+            }
+          } catch (e) {
+            if (isLeft(e)) throw e;
           }
+          if (!stillRunning || !taskSnap || taskSnap.ended || taskSnap.cancelling || !freshCan) {
+            patchTaskView();
+            return;
+          }
+          await ctx.api.post("/api/world/cancel", { taskId });
+          cancelRequested = true;
+          if (taskSnap && !taskSnap.ended) taskSnap.cancelling = true;
+          patchTaskView();
         } catch (e) {
           if (isLeft(e)) throw e;
-        }
-        if (!stillRunning || !taskSnap || taskSnap.ended || taskSnap.cancelling || !freshCan) {
+          toastErr("无法取消任务", e);
+        } finally {
+          cancelBusy = false;
           patchTaskView();
-          return;
         }
-        try { await ctx.api.post("/api/world/cancel", { taskId }); }
-        catch (e) { if (isLeft(e)) throw e; toastErr("无法取消任务", e); }
       }),
     });
 
@@ -1011,13 +1034,15 @@ export function mount(ctx, shell) {
       if (snap.cancelling) {
         taskRefs.cancelBtn.disabled = true;
         setHold(taskRefs.cancelBtn, "");
-        taskRefs.cancelBtn.textContent = "正在取消";
+        if (!taskRefs.cancelBtn.querySelector(".k-spin")) {
+          taskRefs.cancelBtn.replaceChildren(h("span", { class: "k-btn-lbl", html: icon("spinner", "k-spin") }, "正在取消"));
+        }
       } else if (!taskWorldMeta.canCancel) {
         taskRefs.cancelBtn.disabled = false;
         taskRefs.cancelBtn.textContent = "取消换地图";
         setHold(taskRefs.cancelBtn, taskWorldMeta.cancelWhy || "已开始替换存档，无法取消；若出错将自动退回原存档");
       } else {
-        taskRefs.cancelBtn.disabled = false;
+        taskRefs.cancelBtn.disabled = cancelBusy;
         taskRefs.cancelBtn.textContent = "取消换地图";
         setHold(taskRefs.cancelBtn, "");
         setTip(taskRefs.cancelBtn, "地图正在复制，原存档尚未变动");

@@ -296,6 +296,23 @@ module.exports = {
       const atBottom = Math.abs(out.scrollHeight - out.scrollTop - out.clientHeight) <= 24;
       return !!(last && last.textContent.includes("tail-live-hit") && atBottom);
     }), "过滤开启时新匹配行应显示且自动贴底", 10000);
+
+    // 清空过滤后上翻暂停自动滚动，手动滚回底部自动恢复（建议-9）
+    await page.click(".in-cs .k-search-clear");
+    await t.until(async () => page.evaluate(() => {
+      const out = document.querySelector(".in-out");
+      return !!(out && out.scrollHeight > out.clientHeight + 200);
+    }), "清空过滤后 5 万行恢复可滚动高度");
+    await page.evaluate(() => {
+      const out = document.querySelector(".in-out");
+      if (out) out.scrollTop = 0;
+    });
+    await t.until(async () => (await page.getAttribute(".in-ctb .k-sw", "aria-checked")) === "false", "手动上翻应暂停自动滚动");
+    await page.evaluate(() => {
+      const out = document.querySelector(".in-out");
+      if (out) out.scrollTop = out.scrollHeight;
+    });
+    await t.until(async () => (await page.getAttribute(".in-ctb .k-sw", "aria-checked")) === "true", "手动滚回底部后自动滚动开关恢复开启（建议-9）");
   },
 
   "加载中切标签：拖慢模组接口后立刻切控制台再开服，命令行恢复可输入（二.3）": async t => {
@@ -315,7 +332,7 @@ module.exports = {
     await t.state({ releaseHold: true });
     await page.waitForTimeout(150);
     await t.state({ status: { "机械动力整合包": "running" } });
-    await page.click(".in-act-start").catch(() => {});
+    await page.click(".in-btn-go");
     await t.until(async () => !(await page.locator(".in-cin input").isDisabled()), "开服后控制台命令行应收到状态更新并变为可输入", 6000);
   },
 
@@ -323,11 +340,23 @@ module.exports = {
     await t.state({
       stage4: {
         active: true,
+        consoleLines: {
+          "生存服 · 朋友": [
+            "[09:00:00 INFO]: OldGhost joined the game",
+            "[09:00:05 INFO]: Server started",
+          ],
+        },
         players: { "生存服 · 朋友": { online: ["Steve"], whitelist: [], ops: [], banned: [] } },
       },
     });
     const page = await t.open(instUrl("生存服 · 朋友", "console"));
     await page.waitForSelector(".in-out .in-ln");
+
+    // 初始历史回放中的未退服玩家 OldGhost 不得污染 /players 补全名单（建议-6）
+    await page.focus(".in-cin input");
+    await page.fill(".in-cin input", "op Ol");
+    await page.waitForTimeout(60);
+    t.eq(await page.locator(".in-sg .in-si", { hasText: "OldGhost" }).count(), 0, "初始回放历史进服行不得污染补全名单（建议-6）");
 
     await page.fill(".in-cin input", "say single-echo-test");
     await page.press(".in-cin input", "Enter");
@@ -349,6 +378,29 @@ module.exports = {
     await page.focus(".in-cin input");
     await page.fill(".in-cin input", "op Al");
     await t.until(async () => (await page.locator(".in-sg .in-si", { hasText: "Alex" }).count()) === 1, "加入的玩家应进入命令补全");
+
+    // 公屏聊天伪造 joined the game 不得污染补全名单（建议-6）
+    await t.state({
+      stage4: { consolePush: { "生存服 · 朋友": "[12:02:05 INFO]: <Steve> : Notch joined the game" } },
+    });
+    await t.until(async () => (await page.textContent(".in-out")).includes("<Steve> : Notch joined the game"), "收到伪造聊天日志");
+    await page.fill(".in-cin input", "op No");
+    await page.waitForTimeout(60);
+    t.eq(await page.locator(".in-sg .in-si", { hasText: "Notch" }).count(), 0, "公屏伪造 joined the game 不得进入补全（建议-6）");
+
+    // 兼容 Floodgate 带点前缀与 lost connection 退服（建议-6）
+    await t.state({
+      stage4: { consolePush: { "生存服 · 朋友": "[12:02:07 INFO]: .BedrockUser joined the game" } },
+    });
+    await t.until(async () => (await page.textContent(".in-out")).includes(".BedrockUser joined the game"), "收到 Floodgate 玩家加入日志");
+    await page.fill(".in-cin input", "op .Be");
+    await t.until(async () => (await page.locator(".in-sg .in-si", { hasText: ".BedrockUser" }).count()) === 1, "Floodgate 玩家应进入命令补全");
+    await t.state({
+      stage4: { consolePush: { "生存服 · 朋友": "[12:02:08 INFO]: .BedrockUser lost connection: Disconnected" } },
+    });
+    await t.until(async () => (await page.textContent(".in-out")).includes(".BedrockUser lost connection"), "收到 lost connection 退服日志");
+    await page.fill(".in-cin input", "op .Be");
+    await t.until(async () => (await page.locator(".in-sg .in-si", { hasText: ".BedrockUser" }).count()) === 0, "lost connection 后玩家移出命令补全");
 
     await t.state({
       stage4: { consolePush: { "生存服 · 朋友": "[12:02:10 INFO]: Alex left the game" } },

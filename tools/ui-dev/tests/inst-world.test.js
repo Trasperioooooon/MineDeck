@@ -123,6 +123,7 @@ module.exports = {
     t.ok((await page.locator(".wd-pt").count()) >= 1, "显示已有恢复点");
 
     // 输入本机地图路径 -> 扫描 -> 选候选 -> 核对 -> 确认导入 -> 4 步完成
+    const discardsBeforeOk = (t.mock.state.world.discards || []).length;
     await page.fill(".wd-prow input", "D:\\Maps\\plain");
     await page.click('.wd-prow button[aria-label="检测地图路径"]');
     await page.waitForSelector(".wd-cand");
@@ -145,6 +146,7 @@ module.exports = {
       if (d) d.__sameFootRef = "done";
     });
     await t.until(async () => (await page.locator('.wd-foot [data-wd-act="done"]:not([hidden])').count()) === 1, "导入完成后出现完成按钮", 6000);
+    await t.until(() => (t.mock.state.world.discards || []).length > discardsBeforeOk, "换地图成功完成后自动触发 /api/world/discard 释放暂存（建议-5）");
     const sameDoneNode = await page.evaluate(() => {
       const d = document.querySelector('.wd-foot [data-wd-act="done"]');
       return !!(d && d.__sameFootRef === "done");

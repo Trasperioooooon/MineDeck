@@ -217,6 +217,20 @@ module.exports = {
       return !!(row && row.classList.contains("is-bad"));
     }), "后端因 -Xmx 回 400 时将对应参数行标红（三.10）");
     await pSlow.unroute("**/api/instances/*/settings");
+
+    // 建议-15：老 -Xmx 标红行点开编辑后按 Escape 或未改动失焦均可正常退出并保留 .is-bad
+    await pSlow.click('.st-jr:has-text("-Xmx2G") .st-jt');
+    await pSlow.waitForSelector('.st-jr.is-edit .st-jin');
+    await pSlow.press('.st-jr.is-edit .st-jin', "Escape");
+    await t.until(async () => (await pSlow.locator(".st-jr.is-edit").count()) === 0, "按 Escape 退出老 -Xmx 行内编辑（建议-15）");
+    t.ok(await pSlow.locator('.st-jr:has-text("-Xmx2G")').evaluate(el => el.classList.contains("is-bad")), "按 Escape 退出后保留 .is-bad 标红样式（建议-15）");
+
+    await pSlow.click('.st-jr:has-text("-Xmx2G") .st-jt');
+    await pSlow.waitForSelector('.st-jr.is-edit .st-jin');
+    await pSlow.focus(".st-jadd input");
+    await t.until(async () => (await pSlow.locator(".st-jr.is-edit").count()) === 0, "未改动直接失焦退出老 -Xmx 行内编辑（建议-15）");
+    t.ok(await pSlow.locator('.st-jr:has-text("-Xmx2G")').evaluate(el => el.classList.contains("is-bad")), "未改动失焦退出后保留 .is-bad 标红样式（建议-15）");
+
     // 删掉老的 -Xmx2G 行恢复可保存
     await pSlow.click('.st-jr:has-text("-Xmx2G") .st-jx');
     await t.until(async () => (await pSlow.locator(".st-jr.is-bad").count()) === 0, "删除冲突行后清除标红");

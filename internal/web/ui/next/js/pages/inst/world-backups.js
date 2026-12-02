@@ -205,6 +205,7 @@ export function mount(ctx, shell) {
         ...(lv ? { stopFirst: true } : {}),
       });
       restoringFiles.delete(b.file);
+      render();
       toast(`已还原备份「${nm}」`);
       await Promise.all([loadAll(), shell.refresh()]);
     } catch (e) {

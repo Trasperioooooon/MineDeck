@@ -57,6 +57,8 @@ export function mount(ctx, shell) {
   let selectedExe = "";
   let selectedDev = "";
   let vol = 100;
+  let excludeBase = "";
+  let excludeDraft = "";
   let svcBusy = false;
   let brBusy = false;
   let castBusy = false;
@@ -743,7 +745,7 @@ export function mount(ctx, shell) {
     scrolls.push(lisVScroll);
     lisRefs = { groupsList, lisBox, scroll: lisVScroll };
 
-    const exVal = (view.settings && view.settings.exclude) || "";
+    const exVal = excludeDraft;
     const exInp = h("input", { type: "text", value: exVal, maxlength: "400", placeholder: "如 Steve", spellcheck: "false", autocomplete: "off", "aria-label": "我在游戏里的名字" });
     const exMsg = h("span", { class: "ex-msg" });
     const exSave = h("button", { type: "button", class: "k-btn-ico", "data-act": "save-exclude", "data-tip": "保存", "aria-label": "保存排除玩家名", html: icon("save") });
@@ -760,6 +762,8 @@ export function mount(ctx, shell) {
       }
       try {
         await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/music/settings`, { exclude: v });
+        excludeDraft = v;
+        excludeBase = v;
         toast("已保存排除名单");
         await refreshAll();
       } catch (e) {
@@ -767,7 +771,10 @@ export function mount(ctx, shell) {
         toastErr("保存排除名单失败", e);
       }
     };
-    exInp.addEventListener("input", () => exBox.classList.remove("is-bad"));
+    exInp.addEventListener("input", () => {
+      excludeDraft = exInp.value;
+      exBox.classList.remove("is-bad");
+    });
     exInp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ctx.run(doSaveExclude); } });
     exSave.addEventListener("click", e => { e.preventDefault(); ctx.run(doSaveExclude); });
 
@@ -809,6 +816,10 @@ export function mount(ctx, shell) {
       sources = Array.isArray(data.sources) ? data.sources : [];
       devices = Array.isArray(data.devices) ? data.devices : [];
       if (data.device && !selectedDev) selectedDev = data.device;
+      if (selectedPid && !sources.some(s => s.pid === selectedPid)) {
+        selectedPid = 0;
+        selectedExe = "";
+      }
       if (!selectedPid && sources.length) {
         const pref = sources.find(s => s.exe && view.settings && s.exe === view.settings.exe) || sources.find(s => s.active || s.playing) || sources[0];
         if (pref) {
@@ -826,6 +837,12 @@ export function mount(ctx, shell) {
     if (view.settings) {
       if (typeof view.settings.volume === "number") vol = view.settings.volume;
       if (view.settings.mode && !view.broadcast) mode = view.settings.mode;
+      const serverEx = view.settings.exclude || "";
+      if (!loaded || excludeDraft === excludeBase) excludeDraft = serverEx;
+      excludeBase = serverEx;
+    } else if (!loaded) {
+      excludeDraft = "";
+      excludeBase = "";
     }
     if (view.broadcast && view.broadcast.mode) mode = view.broadcast.mode;
     await refreshSources();

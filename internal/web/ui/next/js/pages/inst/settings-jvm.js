@@ -762,11 +762,16 @@ export async function mount(ctx, shell) {
     inp.focus();
     inp.select();
 
+    const origVal = a.t;
+    const origBad = argBad(origVal);
+
     let done = false;
-    const commit = cancel => {
+    const commit = (cancel, fromBlur = false) => {
       if (done) return;
-      const list = cancel ? [a.t] : splitArgs(inp.value);
-      const bad = list.map(argBad).find(Boolean);
+      const unchangedBlur = !cancel && fromBlur && (inp.value === origVal || inp.value.trim() === origVal.trim());
+      const revertOrig = cancel || unchangedBlur;
+      const list = revertOrig ? [origVal] : splitArgs(inp.value);
+      const bad = revertOrig ? null : list.map(argBad).find(Boolean);
       if (bad) {
         row.classList.add("is-bad");
         row.dataset.why = bad[0];
@@ -777,8 +782,16 @@ export async function mount(ctx, shell) {
         return;
       }
       done = true;
-      row.classList.remove("is-bad", "is-edit");
-      delete row.dataset.why;
+      row.classList.remove("is-edit");
+      if (revertOrig && origBad) {
+        row.classList.add("is-bad");
+        row.dataset.why = origBad[0];
+        setTip(row, origBad[1]);
+      } else {
+        row.classList.remove("is-bad");
+        delete row.dataset.why;
+        setTip(row, "");
+      }
       if (!list.length) {
         cur.args = cur.args.filter(x => x.id !== a.id);
         row.remove();
@@ -816,10 +829,10 @@ export async function mount(ctx, shell) {
       }
     });
     inp.addEventListener("keydown", e => {
-      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); commit(false); }
-      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); commit(true); }
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); commit(false, false); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); commit(true, false); }
     });
-    inp.addEventListener("blur", () => commit(false));
+    inp.addEventListener("blur", () => commit(false, true));
   }
 
   function flashArgRow(id) {

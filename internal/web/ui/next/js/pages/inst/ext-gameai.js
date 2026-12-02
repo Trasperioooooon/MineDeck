@@ -260,6 +260,7 @@ export function mount(ctx, shell) {
         min: 0,
         max: isCooldown ? l.max : INF_SENTINEL,
         int: true,
+        disabled: !isLocal,
         label: l.title,
         format: sv => {
           const real = fromStepVal(sv);
@@ -365,7 +366,7 @@ export function mount(ctx, shell) {
         return;
       }
       const btn = h("button", { type: "button", class: "ex-gbtn", text: "开启白名单" });
-      btn.addEventListener("click", () => openWhitelistDialog());
+      btn.addEventListener("click", () => ctx.run(() => openWhitelistDialog()));
       wlSlot.replaceChildren(h("div", { class: "ex-warn" },
         h("span", { html: icon("warn") }).firstElementChild,
         h("span", { text: "未开启白名单" }),
@@ -379,6 +380,7 @@ export function mount(ctx, shell) {
       const sw = createSwitch({
         label: p.name,
         checked: hasCI(draft.allowed, p.name),
+        disabled: !isLocal,
         tip: `允许 ${p.name} 让 AI 执行命令`,
         onChange: on => {
           if (on) {
@@ -474,6 +476,7 @@ export function mount(ctx, shell) {
       const sw = createSwitch({
         ariaLabel: t.title,
         checked: !!draft.templates[t.id],
+        disabled: !isLocal,
         tip: `${t.usage}\n限制：${t.limit}`,
         onChange: on => {
           draft.templates[t.id] = on;

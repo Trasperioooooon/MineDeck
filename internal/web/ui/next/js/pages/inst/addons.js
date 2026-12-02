@@ -24,6 +24,10 @@ export const styles = [...modCartStyles, "pages/inst-addons.css"];
 
 const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]);
 
+function canonicalFile(file) {
+  return String(file || "").replace(/\.disabled$/i, "");
+}
+
 function nounOf(core) {
   return PLUGIN_CORES.has(String(core || "").toLowerCase()) ? "插件" : "模组";
 }
@@ -97,6 +101,14 @@ export async function mount(ctx, shell) {
   let viewMode = "installed"; // "installed" | "add"
   let filterQ = "";
   let checkingUpdates = false;
+  let bgInFlight = false;
+  let fetchSeq = 0;
+  let bgSeq = 0;
+  let mutGen = 0;
+  let installGen = 0;
+  const togglingCanon = new Map(); // canonicalFile -> pending enable boolean
+  const deletingCanon = new Set(); // canonicalFile -> deleting in flight
+  const deletedAtGen = new Map();  // canonicalFile -> mutGen when deleted
   let updatingFiles = new Set(); // 当前正在更新中的文件名集合（"*" 代表全部更新）
   let installing = false;
   const justUpdated = new Map(); // file -> { to, viaName }
@@ -134,9 +146,94 @@ export async function mount(ctx, shell) {
     });
   }
 
+  function recalcAddonsCounts() {
+    if (!addonsData || !Array.isArray(addonsData.items)) return;
+    addonsData.count = addonsData.items.length;
+    addonsData.disabled = addonsData.items.filter(x => x.disabled).length;
+    addonsData.updatable = addonsData.items.filter(x => x.update).length;
+  }
+
+  // 后台 ?updates=1 或刷新等待期间若发生本地变更，仅按规范文件名合入 Modrinth 识别信息与 update，绝不覆写文件启用态或复活已删项
+  function mergeUpdatesIntoCurrent(bgData, { includeNew = false, startMutGen = 0 } = {}) {
+    if (!addonsData || !Array.isArray(addonsData.items)) return { addedMissing: false };
+    const bgItems = (bgData && Array.isArray(bgData.items)) ? bgData.items : [];
+    const bgByCanon = new Map();
+    for (const bg of bgItems) {
+      if (bg && bg.file) bgByCanon.set(canonicalFile(bg.file), bg);
+    }
+    const curByCanon = new Map();
+    for (const cur of addonsData.items) {
+      if (cur && cur.file) curByCanon.set(canonicalFile(cur.file), cur);
+    }
+
+    let hasSnapshotGap = false;
+    for (const cur of addonsData.items) {
+      const canon = canonicalFile(cur.file);
+      const bg = bgByCanon.get(canon);
+      if (!bg) {
+        hasSnapshotGap = true;
+        continue;
+      }
+      cur.recognized = !!bg.recognized;
+      if (!cur.id && bg.id) cur.id = bg.id;
+      if (bg.name) cur.name = bg.name;
+      if (bg.version) cur.version = bg.version;
+      cur.projectId = bg.projectId || "";
+      cur.slug = bg.slug || "";
+      cur.projectUrl = bg.projectUrl || "";
+      cur.iconUrl = bg.iconUrl || "";
+      if ("description" in bg) cur.description = bg.description;
+      if ("summary" in bg) cur.summary = bg.summary;
+      if ("author" in bg) cur.author = bg.author;
+      if (Array.isArray(bg.needs)) {
+        const mappedNeeds = [];
+        for (const reqFile of bg.needs) {
+          const target = curByCanon.get(canonicalFile(reqFile));
+          if (target && target.file !== cur.file && !mappedNeeds.includes(target.file)) {
+            mappedNeeds.push(target.file);
+          }
+        }
+        cur.needs = mappedNeeds.length ? mappedNeeds : undefined;
+      } else {
+        cur.needs = undefined;
+      }
+      if (!cur.disabled && Array.isArray(bg.missingDeps) && bg.missingDeps.length) {
+        cur.missingDeps = [...bg.missingDeps];
+      } else {
+        cur.missingDeps = undefined;
+      }
+      cur.update = bg.update ? { ...bg.update } : undefined;
+    }
+
+    if (includeNew) {
+      for (const bg of bgItems) {
+        if (!bg || !bg.file) continue;
+        const canon = canonicalFile(bg.file);
+        if (curByCanon.has(canon)) continue;
+        if ((deletedAtGen.get(canon) || 0) > startMutGen) continue;
+        addonsData.items.push(bg);
+        curByCanon.set(canon, bg);
+      }
+    }
+
+    if (bgData && Number(bgData.needJava) > 0) {
+      addonsData.needJava = bgData.needJava;
+    }
+    recalcAddonsCounts();
+    return { addedMissing: hasSnapshotGap };
+  }
+
   async function fetchAddons(checkUpdates = true) {
+    const seq = ++fetchSeq;
+    const startMutGen = mutGen;
     const qs = checkUpdates ? "?updates=1" : "?updates=0";
-    addonsData = await ctx.api.get(`/api/instances/${encName}/addons${qs}`);
+    const data = await ctx.api.get(`/api/instances/${encName}/addons${qs}`);
+    if (seq !== fetchSeq) return null;
+    if (!addonsData || mutGen === startMutGen) {
+      addonsData = data;
+    } else {
+      mergeUpdatesIntoCurrent(data, { includeNew: true, startMutGen });
+    }
     return addonsData;
   }
 
@@ -164,6 +261,7 @@ export async function mount(ctx, shell) {
       const tid = res && res.taskId;
       if (!tid) throw new Error("未返回任务编号");
       const snap = await pollTask(tid);
+      mutGen++;
       let updatedList = [];
       try {
         const parsed = JSON.parse(snap.result || "[]");
@@ -176,9 +274,13 @@ export async function mount(ctx, shell) {
           justUpdated.set(u.file, { to: u.to || "", viaName: u.reason && u.viaName ? u.viaName : "" });
         }
       }
-      await fetchAddons(true);
-      syncSegAndCartIds();
-      paintInstalledArea();
+      bgInFlight = false;
+      checkingUpdates = false;
+      const fresh = await fetchAddons(true);
+      if (fresh) {
+        syncSegAndCartIds();
+        paintInstalledArea();
+      }
     } catch (e) {
       if (!isLeft(e)) toastErr("更新失败", e);
     } finally {
@@ -190,6 +292,13 @@ export async function mount(ctx, shell) {
   // ---- 启用 / 停用开关（三.4：只原地更新该行，不重建整个列表） ----
   async function runToggle(item, enable, sw) {
     const oldFile = item.file;
+    const canon = canonicalFile(oldFile);
+    if (togglingCanon.has(canon) || deletingCanon.has(canon)) {
+      sw.setChecked(!enable, { silent: true });
+      return;
+    }
+    togglingCanon.set(canon, enable);
+    mutGen++;
     try {
       const res = await ctx.api.post(`/api/instances/${encName}/mods/toggle`, { file: oldFile, enable });
       const nextFile = (res && res.file) || (enable ? oldFile.replace(/\.disabled$/i, "") : `${oldFile}.disabled`);
@@ -202,23 +311,27 @@ export async function mount(ctx, shell) {
           rowRecs.delete(oldFile);
           rowRecs.set(nextFile, rec);
         }
+        togglingCanon.delete(canon);
         updateRowContent(rec, item, (addonsData && addonsData.items) || []);
       }
-      if (addonsData && Array.isArray(addonsData.items)) {
-        addonsData.disabled = addonsData.items.filter(x => x.disabled).length;
-      }
+      recalcAddonsCounts();
       syncSegAndCartIds();
       applyFilter();
     } catch (e) {
+      togglingCanon.delete(canon);
       if (!isLeft(e)) {
         sw.setChecked(!enable, { silent: true });
         toastErr("切换状态失败", e);
       }
+    } finally {
+      togglingCanon.delete(canon);
     }
   }
 
   // ---- 删除到 .minedeck/已删除/（保留最近 5 次） ----
   async function runDelete(item, rowEl) {
+    const canon = canonicalFile(item.file);
+    if (deletingCanon.has(canon) || togglingCanon.has(canon)) return;
     const dir = (addonsData && addonsData.dir) || "mods";
     const choice = await ctx.wait(confirm({
       title: `删除「${item.name || item.file}」？`,
@@ -230,20 +343,29 @@ export async function mount(ctx, shell) {
       cancelText: "取消",
     }));
     if (choice !== "ok") return;
+    const targetFile = item.file;
+    const targetCanon = canonicalFile(targetFile);
+    if (deletingCanon.has(targetCanon) || togglingCanon.has(targetCanon)) return;
+    deletingCanon.add(targetCanon);
+    mutGen++;
     try {
-      await ctx.api.post(`/api/instances/${encName}/mods/delete`, { file: item.file });
-      await removeRow(rowEl);
-      rowRecs.delete(item.file);
+      await ctx.api.post(`/api/instances/${encName}/mods/delete`, { file: targetFile });
+      deletedAtGen.set(targetCanon, mutGen);
+      rowRecs.delete(targetFile);
       if (addonsData && Array.isArray(addonsData.items)) {
-        addonsData.items = addonsData.items.filter(x => x.file !== item.file);
-        addonsData.count = addonsData.items.length;
-        addonsData.updatable = addonsData.items.filter(x => x.update).length;
+        addonsData.items = addonsData.items.filter(x => x.file !== targetFile);
+        recalcAddonsCounts();
       }
       syncSegAndCartIds();
       paintHeaderActions();
       applyFilter();
+      rowEl.dataset.removing = "1";
+      await removeRow(rowEl);
+      if (instScroll) requestAnimationFrame(() => instScroll && instScroll.paint());
     } catch (e) {
       if (!isLeft(e)) toastErr("删除失败", e);
+    } finally {
+      deletingCanon.delete(targetCanon);
     }
   }
 
@@ -279,7 +401,40 @@ export async function mount(ctx, shell) {
         const curStep = s && Array.isArray(s.steps) ? s.steps.find(st => st.status === "running") : null;
         if (curStep) setBtnBusy(`${curStep.name}…`);
       });
-      await fetchAddons(true);
+      mutGen++;
+      installGen++;
+      const seqSnap = fetchSeq;
+      const mutSnap = mutGen;
+      const fresh = await ctx.api.get(`/api/instances/${encName}/addons?updates=0`);
+      if (seqSnap === fetchSeq) {
+        if (!addonsData || mutGen === mutSnap) {
+          const prevUpdateByCanon = new Map(
+            ((addonsData && addonsData.items) || []).filter(x => x.update).map(x => [canonicalFile(x.file), x.update]),
+          );
+          addonsData = fresh;
+          for (const it of (addonsData && addonsData.items) || []) {
+            deletedAtGen.delete(canonicalFile(it.file));
+            if (!it.update) {
+              const prevUp = prevUpdateByCanon.get(canonicalFile(it.file));
+              if (prevUp) it.update = prevUp;
+            }
+          }
+          recalcAddonsCounts();
+        } else {
+          const curByCanon = new Map((addonsData.items || []).map(x => [canonicalFile(x.file), x]));
+          for (const it of (fresh && fresh.items) || []) {
+            const canon = canonicalFile(it.file);
+            deletedAtGen.delete(canon);
+            if (!curByCanon.has(canon) && !((deletedAtGen.get(canon) || 0) > mutSnap)) {
+              addonsData.items.push(it);
+              curByCanon.set(canon, it);
+            }
+          }
+          if (fresh && fresh.draft) addonsData.draft = fresh.draft;
+          else delete addonsData.draft;
+          recalcAddonsCounts();
+        }
+      }
       if (!isStopped()) {
         for (const it of (addonsData && addonsData.items) || []) {
           if (!prevFiles.has(it.file)) restartFiles.add(it.file);
@@ -289,6 +444,7 @@ export async function mount(ctx, shell) {
       syncSegAndCartIds();
       paintDraftBox();
       paintInstalledArea();
+      if (!bgInFlight && addonsData && !addonsData.noBrowse) ctx.run(loadUpdatesInBackground);
       if (snap && Array.isArray(snap.warnings) && snap.warnings.length) {
         toast(`安装完成，另有 ${snap.warnings.length} 条提醒`);
       } else {
@@ -485,10 +641,11 @@ export async function mount(ctx, shell) {
     rec.rowEl.classList.toggle("is-off", !!it.disabled);
     rec.rowEl.classList.toggle("is-just-up", !!upMark);
 
-    rec.sw.setChecked(!it.disabled, { silent: true });
+    const pendingEnable = togglingCanon.get(canonicalFile(it.file));
+    rec.sw.setChecked(pendingEnable !== undefined ? pendingEnable : !it.disabled, { silent: true });
     rec.sw.setDisabled(!stopped, !stopped ? "请先停止服务器再启用或停用" : "");
     rec.sw.setTip(!stopped ? "请先停止服务器再启用或停用" : (it.disabled ? "点击启用（去掉 .disabled 后缀）" : "点击停用（改名为 .jar.disabled，不删除文件）"));
-    if (rec.sw.input) rec.sw.input.setAttribute("aria-label", `${it.disabled ? "启用" : "停用"} ${it.name || it.file}`);
+    if (rec.sw.btn) rec.sw.btn.setAttribute("aria-label", `${it.disabled ? "启用" : "停用"} ${it.name || it.file}`);
 
     const tSig = `${it.name || it.file}|${it.projectId || it.file}|${it.iconUrl || ""}`;
     if (rec.tileSig !== tSig) {
@@ -621,6 +778,7 @@ export async function mount(ctx, shell) {
     }
 
     let cursor = rowsSlot.firstElementChild;
+    while (cursor && cursor.dataset && cursor.dataset.removing === "1") cursor = cursor.nextElementSibling;
     for (const it of items) {
       let rec = rowRecs.get(it.file);
       if (!rec) {
@@ -632,6 +790,7 @@ export async function mount(ctx, shell) {
         rowsSlot.insertBefore(rec.rowEl, cursor);
       } else {
         cursor = cursor.nextElementSibling;
+        while (cursor && cursor.dataset && cursor.dataset.removing === "1") cursor = cursor.nextElementSibling;
       }
     }
     applyFilter();
@@ -683,10 +842,14 @@ export async function mount(ctx, shell) {
         refBtn.classList.add("is-busy");
         refBtn.querySelector(".ico")?.classList.add("k-spin");
         try {
-          await fetchAddons(true);
-          syncSegAndCartIds();
-          paintDraftBox();
-          paintInstalledArea();
+          bgInFlight = false;
+          checkingUpdates = false;
+          const fresh = await fetchAddons(true);
+          if (fresh) {
+            syncSegAndCartIds();
+            paintDraftBox();
+            paintInstalledArea();
+          }
         } catch (e) {
           if (!isLeft(e)) toastErr("刷新已安装列表失败", e);
         } finally {
@@ -796,16 +959,36 @@ export async function mount(ctx, shell) {
 
   async function loadUpdatesInBackground() {
     if (!addonsData || addonsData.noBrowse) return;
+    const myBgSeq = ++bgSeq;
+    const startFetchSeq = fetchSeq;
+    const startMutGen = mutGen;
+    const startInstallGen = installGen;
+    bgInFlight = true;
     checkingUpdates = true;
     paintHeaderActions();
     try {
-      await fetchAddons(true);
+      const bgData = await ctx.api.get(`/api/instances/${encName}/addons?updates=1`);
+      if (myBgSeq !== bgSeq || startFetchSeq !== fetchSeq) return;
+      bgInFlight = false;
       checkingUpdates = false;
-      syncSegAndCartIds();
-      paintDraftBox();
-      paintInstalledArea();
+      if (mutGen === startMutGen) {
+        addonsData = bgData;
+        syncSegAndCartIds();
+        paintDraftBox();
+        paintInstalledArea();
+      } else {
+        const { addedMissing } = mergeUpdatesIntoCurrent(bgData);
+        syncSegAndCartIds();
+        paintDraftBox();
+        paintInstalledArea();
+        if (installGen !== startInstallGen && addedMissing && addonsData && !addonsData.noBrowse) {
+          ctx.run(loadUpdatesInBackground);
+        }
+      }
     } catch (e) {
       if (isLeft(e)) return;
+      if (myBgSeq !== bgSeq || startFetchSeq !== fetchSeq) return;
+      bgInFlight = false;
       checkingUpdates = false;
       paintHeaderActions();
     }
@@ -813,8 +996,11 @@ export async function mount(ctx, shell) {
 
   // ---- 初次加载（三.6：先拉 ?updates=0 立刻画本地已装列表，再后台查识别与更新） ----
   async function initialLoad() {
+    bgInFlight = false;
+    checkingUpdates = false;
     page.replaceChildren(skeletonRows({ count: 6, widths: [72, 58, 66, 52, 62, 46] }));
-    await fetchAddons(false);
+    const res = await fetchAddons(false);
+    if (!res) return;
     renderLayout();
     if (addonsData && !addonsData.noBrowse) ctx.run(loadUpdatesInBackground);
   }

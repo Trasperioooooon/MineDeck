@@ -68,12 +68,16 @@ function coreKeyOf(core) {
   return Object.prototype.hasOwnProperty.call(CORE_COLORS, core) ? core : "unknown";
 }
 
-function avatarHTML(inst, cls = "") {
-  if (inst.iconUrl) {
-    const src = inst.iconUrl.startsWith("/") ? streamURL(inst.iconUrl) : inst.iconUrl;
-    return `<span class="px-avatar is-icon${cls ? " " + cls : ""}" aria-hidden="true"><img src="${esc(src)}" alt="" draggable="false"></span>`;
-  }
-  return avatar(coreKeyOf(inst.core), cls, 32);
+function makeAvatarNode(inst, cls = "") {
+  const fallback = () => h("span", { html: avatar(coreKeyOf(inst.core), cls, 32) }).firstElementChild;
+  if (!inst.iconUrl) return fallback();
+  const src = inst.iconUrl.startsWith("/") ? streamURL(inst.iconUrl) : inst.iconUrl;
+  const img = h("img", { src, alt: "", draggable: "false" });
+  const wrap = h("span", { class: `px-avatar is-icon${cls ? " " + cls : ""}`, "aria-hidden": "true" }, img);
+  img.addEventListener("error", () => {
+    wrap.replaceWith(fallback());
+  }, { once: true });
+  return wrap;
 }
 
 function buildFolderItems(inst, local, ctx) {
@@ -312,7 +316,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     });
 
     const cover = h("div", { class: "hm-cover" },
-      h("span", { html: avatarHTML(inst) }).firstElementChild,
+      makeAvatarNode(inst),
       h("div", { class: "hm-title" },
         h("div", { class: "hm-nm-row" },
           h("a", { class: "hm-lc-nm", href: consoleHref, text: inst.name }),
@@ -473,7 +477,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     if (isStopping) setIdle(actBtn, true, "服务器正在停止中");
 
     const tile = h("div", { class: "hm-rc", "data-inst": inst.name },
-      h("span", { html: avatarHTML(inst, "is-sm") }).firstElementChild,
+      makeAvatarNode(inst, "is-sm"),
       h("div", { class: "hm-rc-info" },
         h("a", { class: "hm-rc-nm", href: consoleHref, text: inst.name }),
         metaEl,

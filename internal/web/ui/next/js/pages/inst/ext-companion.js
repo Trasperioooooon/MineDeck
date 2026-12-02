@@ -719,27 +719,29 @@ export function mount(ctx, shell) {
 
     // 右栏：禁挖区域
     const addZoneBtn = h("button", { type: "button", class: "k-btn-ico ex-corner", "data-act": "zone-add", "data-tip": "添加禁挖区域", "aria-label": "添加禁挖区域", html: icon("plus") });
-    addZoneBtn.addEventListener("click", () => openZoneDialog(null));
+    addZoneBtn.addEventListener("click", () => ctx.run(() => openZoneDialog(null)));
 
     const zoneList = h("div", { class: "ex-list" });
     for (const z of draft.zones) {
       const delBtn = h("button", { type: "button", class: "k-btn-ico ex-rx", "data-tip": "删除区域", "aria-label": `删除禁挖区域 ${z.name}`, html: icon("trash") });
-      delBtn.addEventListener("click", async e => {
+      delBtn.addEventListener("click", e => {
         e.stopPropagation();
-        const ch = await ctx.wait(openModal({
-          icon: "trash",
-          danger: true,
-          title: `删除禁挖区域「${z.name}」？`,
-          body: h("div", { class: "k-dlg-body", text: "保存后，伙伴将可以在该区域内破坏或放置方块。" }),
-          width: 380,
-          buttons: [
-            { key: "cancel", label: "取消" },
-            { key: "ok", label: "删除区域", tone: "danger" },
-          ],
-        }).promise);
-        if (ch !== "ok") return;
-        draft.zones = draft.zones.filter(x => x !== z);
-        renderPane();
+        ctx.run(async () => {
+          const ch = await ctx.wait(openModal({
+            icon: "trash",
+            danger: true,
+            title: `删除禁挖区域「${z.name}」？`,
+            body: h("div", { class: "k-dlg-body", text: "保存后，伙伴将可以在该区域内破坏或放置方块。" }),
+            width: 380,
+            buttons: [
+              { key: "cancel", label: "取消" },
+              { key: "ok", label: "删除区域", tone: "danger" },
+            ],
+          }).promise);
+          if (ch !== "ok") return;
+          draft.zones = draft.zones.filter(x => x !== z);
+          renderPane();
+        });
       });
       const row = h("div", { class: "ex-zr", "data-zone": z.name, "data-dk": "zone:" + z.name.toLowerCase(), role: "button", tabindex: "0" },
         h("span", { class: "ex-av is-sm", html: icon("pick") }),
@@ -750,7 +752,7 @@ export function mount(ctx, shell) {
         h("i", { class: "ex-dot" }),
         delBtn,
       );
-      row.addEventListener("click", () => openZoneDialog(z));
+      row.addEventListener("click", () => ctx.run(() => openZoneDialog(z)));
       zoneList.appendChild(row);
     }
     const zoneScroll = h("div", { class: "ex-scroll" }, zoneList);

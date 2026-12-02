@@ -23,8 +23,13 @@ import { readStorage, writeStorage } from "../../parts/inst-util.js";
 const FS_KEY = "amh_console_fs";
 const HIST_KEY_PREFIX = "amh_console_hist_";
 const MAX_LINES = 50000;
-const PLAYER_JOIN_RE = /:\s+([A-Za-z0-9_]{1,16})\s+joined the game\b|:\s+([A-Za-z0-9_]{1,16})\[\/[^\]]+\]\s+logged in with entity id\b/;
-const PLAYER_LEAVE_RE = /:\s+([A-Za-z0-9_]{1,16})\s+left the game\b/;
+const TRACK_NAME = "[^\\s<>\\[\\]]{1,16}";
+const LOG_PREFIX_RE = /^\[\d{2}:\d{2}:\d{2}(?: [A-Z]+|\] \[[^\]]+\/[A-Z]+(?:\] \[[^\]]*)?)\]: (.*)$/;
+const BODY_JOIN_RE = new RegExp(`^(${TRACK_NAME})(?: \\(formerly known as ${TRACK_NAME}\\))? joined the game$`);
+const BODY_LOGIN_RE = new RegExp(`^(${TRACK_NAME})\\[[^\\]]*\\] logged in with entity id \\d+ at \\(.*\\)$`);
+const BODY_LEFT_RE = new RegExp(`^(${TRACK_NAME}) left the game$`);
+const BODY_LOST_RE = new RegExp(`^(${TRACK_NAME}) lost connection: .*$`);
+const REPLAY_SETTLE_MS = 100;
 const COMMON_CMDS = [
   "say ", "tell ", "op ", "deop ", "kick ", "ban ", "ban-ip ", "pardon ",
   "tp ", "give ", "gamemode ", "defaultgamemode ", "difficulty ",
@@ -278,21 +283,31 @@ export function mountConsole(ctx, shell) {
     if (dist > 24 && autoScroll) {
       autoScroll = false;
       autoSw.setChecked(false, { silent: true });
+    } else if (dist <= 24 && !autoScroll) {
+      autoScroll = true;
+      autoSw.setChecked(true, { silent: true });
     }
   });
 
+  function extractLogBody(text) {
+    const clean = String(text || "").replace(/\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|§.?/g, "");
+    const m = LOG_PREFIX_RE.exec(clean);
+    return m ? m[1] : "";
+  }
+
   function updatePlayersFromLine(text) {
-    if (!text) return false;
-    const jm = PLAYER_JOIN_RE.exec(text);
+    const body = extractLogBody(text);
+    if (!body) return false;
+    const jm = BODY_JOIN_RE.exec(body) || BODY_LOGIN_RE.exec(body);
     if (jm) {
-      const p = jm[1] || jm[2];
+      const p = jm[1];
       if (p && !onlinePlayers.some(x => x.toLowerCase() === p.toLowerCase())) {
         onlinePlayers.push(p);
         return true;
       }
       return false;
     }
-    const lm = PLAYER_LEAVE_RE.exec(text);
+    const lm = BODY_LEFT_RE.exec(body) || BODY_LOST_RE.exec(body);
     if (lm) {
       const p = lm[1];
       const next = onlinePlayers.filter(x => x.toLowerCase() !== p.toLowerCase());
@@ -335,13 +350,14 @@ export function mountConsole(ctx, shell) {
     let playersChanged = false;
 
     for (let i = 0; i < batch.length; i++) {
-      const item = makeLineEl(batch[i]);
+      const entry = batch[i];
+      const item = makeLineEl(entry.raw);
       const ok = !q || item.text.toLowerCase().includes(q);
       if (!ok) item.el.hidden = true;
       else visibleCount++;
       lines.push(item);
       frag.appendChild(item.el);
-      if (updatePlayersFromLine(item.text)) playersChanged = true;
+      if (entry.live && updatePlayersFromLine(item.text)) playersChanged = true;
     }
 
     if (lines.length > MAX_LINES) {
@@ -363,8 +379,8 @@ export function mountConsole(ctx, shell) {
     if (playersChanged && document.activeElement === cmdInput) updateSugg();
   }
 
-  function pushLine(raw) {
-    pendingRaw.push(String(raw ?? ""));
+  function pushLine(raw, live = false) {
+    pendingRaw.push({ raw: String(raw ?? ""), live: !!live });
     if (!flushRaf) {
       flushRaf = requestAnimationFrame(flushPendingLines);
     }
@@ -777,9 +793,27 @@ export function mountConsole(ctx, shell) {
     ro.observe(outEl);
   }
 
+  let replayDone = false;
+  let stopReplayTimer = null;
+  function armReplaySettle() {
+    if (stopReplayTimer) stopReplayTimer();
+    stopReplayTimer = ctx.timer(() => {
+      stopReplayTimer = null;
+      replayDone = true;
+    }, REPLAY_SETTLE_MS);
+  }
+  armReplaySettle();
+
   ctx.stream(`/api/instances/${encName}/console?expand=1`, data => {
-    if (typeof data === "string") pushLine(data);
-    else if (data && typeof data.line === "string") pushLine(data.line);
+    const raw = typeof data === "string" ? data : (data && typeof data.line === "string" ? data.line : null);
+    if (raw === null) return;
+    if (!replayDone) armReplaySettle();
+    pushLine(raw, replayDone);
+  }, {
+    onError: () => {
+      replayDone = false;
+      armReplaySettle();
+    },
   });
 
   async function loadExtras() {
