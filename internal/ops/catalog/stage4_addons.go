@@ -117,7 +117,7 @@ func (c *cat) registerStage4AddonOps() {
 		Title: "更新已安装的插件或模组",
 		Level: ops.HumanOnly,
 		Desc: "在后台更新 mods（或 plugins）里在 Modrinth 上识别出的插件或模组（files 留空更新全部可更新项；指定文件时自动联动更新有新版本的前置与依赖方）。" +
-			"服务器必须处于停止状态；停用的 .jar.disabled 更新后保留 .disabled 后缀；旧版本移入 .minedeck/已删除/（每目录保留最近 5 份）。返回 {taskId}。",
+			"服务器必须处于停止状态；停用的 .jar.disabled 更新后保留 .disabled 后缀；旧版本移入 .minedeck/已删除/（每目录按操作批次保留最近 5 次）。返回 {taskId}。",
 		Params: withInst(map[string]*ops.Schema{
 			"files": ops.Array("要更新的已安装文件名；留空或省略表示更新全部可更新项", ops.String("jar 文件名").Len(1, 200)).MaxLen(200),
 		}),
@@ -258,7 +258,7 @@ func (c *cat) runAddonsUpdate(ctx context.Context, t *tasks.Task, i *inst.Instan
 		tmpFiles[idx] = tf
 	}
 
-	// 步骤 2：逐项将旧包移入 .minedeck/已删除/<sub>/（自动留最近 5 份），再把新包原子改名就位（停用项保留 .disabled）。
+	// 步骤 2：逐项将旧包归入同一批次移入 .minedeck/已删除/<sub>/（按操作次数保留最近 5 次），再把新包原子改名就位（停用项保留 .disabled）。
 	t.StartStep(2)
 	type updatedItem struct {
 		OldFile  string `json:"oldFile"`
@@ -271,9 +271,10 @@ func (c *cat) runAddonsUpdate(ctx context.Context, t *tasks.Task, i *inst.Instan
 		Disabled bool   `json:"disabled,omitempty"`
 	}
 	updated := make([]updatedItem, 0, len(plan))
+	batchID := fmt.Sprintf("upd-%s-%d", t.ID(), time.Now().UnixNano())
 	for idx, it := range plan {
 		if _, err := os.Lstat(filepath.Join(destDir, it.OldFile)); err == nil {
-			if moved, terr := c.Mgr.TrashModInLocked(i, sub, it.OldFile); terr != nil {
+			if moved, terr := c.Mgr.TrashModBatchInLocked(i, sub, it.OldFile, batchID); terr != nil {
 				cleanupTmp()
 				t.Fail(fmt.Errorf("归档旧版 %s 失败：%w", it.OldFile, terr))
 				return

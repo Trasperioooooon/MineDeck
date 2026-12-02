@@ -1,12 +1,16 @@
 package inst
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
+
+	"minedeck/internal/atomicfile"
 )
 
 // 插件 / 模组页「已安装」列表里的「删除」（可用性走查 R10）：不真的删，移进服务器文件夹里的 .minedeck/已删除/<mods|plugins>/，
@@ -14,7 +18,7 @@ import (
 // 系统会直接永久删除、不进回收站；放在服务器自己的文件夹里哪种盘都一样能找回，而且打开文件夹就看得到。
 // .minedeck 是 MineDeck 自己的文件夹（见 control.go 的 controlDirs）：交接包不带它，别人给的包也写不进来，
 // 所以删掉的东西不会跟着交接包传给别人，也不会被服务器当成插件或模组加载。
-// 每次移入后按移入时间只保留最近 5 份（A2），避免长期删除或更新后旧包越积越多。
+// 每次删除或一次批量更新算作一个批次，每目录保留最近 5 次的全部文件（补 1），更早的整次清理。
 
 // modTrashWhy 删除插件或模组时占位用的说法（见 BeginWorldChangeInstance）：这期间不能启动、换地图。
 const modTrashWhy = "删除插件或模组"
@@ -22,11 +26,28 @@ const modTrashWhy = "删除插件或模组"
 // ModTrashDir 删掉的插件或模组放在哪（相对服务器文件夹，斜杠分隔），下面再按原来的文件夹分 mods、plugins。
 const ModTrashDir = ".minedeck/已删除"
 
-// ModTrashMaxKeep 每个子目录（mods / plugins）在 .minedeck/已删除 下保留的最近文件份数（决策 A2）。
+// ModTrashMaxKeep 每个子目录（mods / plugins）在 .minedeck/已删除 下保留的最近操作批次次数。
 const ModTrashMaxKeep = 5
 
-// modTrashNow 取当前时间，测试可替换为递增时钟以确定裁剪顺序。
+const modTrashBatchesFile = "batches.json"
+
+// modTrashNow 取当前时间，测试可替换为递增时钟。
 var modTrashNow = time.Now
+
+var modTrashBatchSeq atomic.Uint64
+
+type modTrashBatch struct {
+	ID    string   `json:"id"`
+	Files []string `json:"files"`
+}
+
+type modTrashBatchStore struct {
+	Subs map[string][]modTrashBatch `json:"subs"`
+}
+
+func newModTrashBatchID(prefix string) string {
+	return fmt.Sprintf("%s-%d-%d", prefix, modTrashNow().UnixNano(), modTrashBatchSeq.Add(1))
+}
 
 // TrashMod 把这台服务器 sub（mods 或 plugins）文件夹里的 file 移进 ModTrashDir/<sub>/，返回移到的位置（相对服务器文件夹）。
 // file 只能是那个文件夹里的一个 .jar 或 .jar.disabled 文件名（就是模组清单里列出来的那些）；服务器必须停着，
@@ -45,22 +66,31 @@ func (m *Manager) TrashMod(name, sub, file string) (string, error) {
 		return "", err
 	}
 	defer release()
-	return trashModLocked(i, sub, file)
+	return trashModLocked(i, sub, file, newModTrashBatchID("del"))
 }
 
-// TrashModInLocked 在调用方已经确认停服并持有 BeginWorldChangeInstance 占位的前提下，把单个旧 jar 移入已删除目录并裁剪留 5 份。
-// 供插件 / 模组更新任务归档旧版本文件复用，走与 TrashMod 完全一致的路径与防逃逸校验。
+// TrashModInLocked 在调用方已经确认停服并持有 BeginWorldChangeInstance 占位的前提下，把单个旧 jar 移入已删除目录并按次裁剪保留最近 5 次。
+// 供单次删除复用，走与 TrashMod 完全一致的路径与防逃逸校验。
 func (m *Manager) TrashModInLocked(i *Instance, sub, file string) (string, error) {
+	return m.TrashModBatchInLocked(i, sub, file, newModTrashBatchID("del"))
+}
+
+// TrashModBatchInLocked 在调用方已确认停服并持有占位的前提下，将旧 jar 归入指定 batchID 批次移入已删除目录，
+// 并按操作批次保留最近 ModTrashMaxKeep 次（同一次批量更新共用同一个 batchID，算作一次）。
+func (m *Manager) TrashModBatchInLocked(i *Instance, sub, file, batchID string) (string, error) {
 	if i == nil {
 		return "", fmt.Errorf("服务器不存在")
 	}
 	if i.Status() != "stopped" {
 		return "", fmt.Errorf("先停止服务器再替换或删除插件与模组")
 	}
-	return trashModLocked(i, sub, file)
+	if strings.TrimSpace(batchID) == "" {
+		batchID = newModTrashBatchID("del")
+	}
+	return trashModLocked(i, sub, file, batchID)
 }
 
-func trashModLocked(i *Instance, sub, file string) (string, error) {
+func trashModLocked(i *Instance, sub, file, batchID string) (string, error) {
 	if sub != "mods" && sub != "plugins" {
 		return "", fmt.Errorf("只能删除 mods 或 plugins 文件夹里的文件")
 	}
@@ -114,10 +144,9 @@ func trashModLocked(i *Instance, sub, file string) (string, error) {
 	if err := os.Rename(src, dest); err != nil {
 		return "", fmt.Errorf("没能移走 %s（可能被别的程序占着）：%w", f, err)
 	}
-	// Rename 会保留原 jar 很久以前的修改时间，刷新为移入时刻再按时间裁剪保留最近 5 份。
 	now := modTrashNow()
 	_ = os.Chtimes(dest, now, now)
-	pruneModTrash(destDir, ModTrashMaxKeep)
+	pruneModTrashBatches(i.Dir, destDir, sub, batchID, filepath.Base(dest), ModTrashMaxKeep)
 	rel, err := filepath.Rel(i.Dir, dest)
 	if err != nil {
 		rel = dest
@@ -125,47 +154,153 @@ func trashModLocked(i *Instance, sub, file string) (string, error) {
 	return rel, nil
 }
 
-// pruneModTrash 只清理 destDir 下的普通文件，按修改时间升序删除超出 keep 份的最旧文件（子目录和链接不动）。
-func pruneModTrash(destDir string, keep int) {
+// pruneModTrashBatches 记录当前移入文件的所属批次并按操作次数保留最近 keep 次，更早批次里的普通文件整批删除。
+// 老版本留下的未登记散文件统一归为最早的一次；删除前逐个按 Lstat 普通文件与真实路径核对，绝不删子目录或符号链接。
+func pruneModTrashBatches(instDir, destDir, sub, batchID, newBase string, keep int) {
 	if keep <= 0 {
 		return
 	}
+	rootReal, err := RealPathStrict(instDir)
+	if err != nil {
+		return
+	}
+	destReal, err := RealPathStrict(destDir)
+	if err != nil || !InsideReal(rootReal, destReal) {
+		return
+	}
+	trashRoot := filepath.Dir(destDir)
+	trashRootReal, err := RealPathStrict(trashRoot)
+	if err != nil || !InsideReal(rootReal, trashRootReal) || !InsideReal(trashRootReal, destReal) {
+		return
+	}
+
 	ents, err := os.ReadDir(destDir)
 	if err != nil {
 		return
 	}
-	type item struct {
-		path string
-		name string
-		mod  time.Time
-	}
-	var files []item
+	existingRegular := make(map[string]bool, len(ents))
 	for _, e := range ents {
-		if !e.Type().IsRegular() {
+		name := e.Name()
+		p := filepath.Join(destDir, name)
+		st, lerr := os.Lstat(p)
+		if lerr != nil || !st.Mode().IsRegular() {
 			continue
 		}
-		info, err := e.Info()
-		if err != nil {
-			continue
-		}
-		files = append(files, item{
-			path: filepath.Join(destDir, e.Name()),
-			name: e.Name(),
-			mod:  info.ModTime(),
-		})
+		existingRegular[name] = true
 	}
-	if len(files) <= keep {
+
+	batchesPath := filepath.Join(trashRoot, modTrashBatchesFile)
+	store := loadModTrashBatches(trashRootReal, batchesPath)
+	if store.Subs == nil {
+		store.Subs = map[string][]modTrashBatch{}
+	}
+
+	var batches []modTrashBatch
+	tracked := make(map[string]bool, len(existingRegular))
+	for _, b := range store.Subs[sub] {
+		var kept []string
+		for _, fn := range b.Files {
+			if fn == "" || fn == newBase || tracked[fn] || !existingRegular[fn] {
+				continue
+			}
+			if fn != filepath.Base(fn) || strings.ContainsAny(fn, `/\:`) || !filepath.IsLocal(fn) {
+				continue
+			}
+			tracked[fn] = true
+			kept = append(kept, fn)
+		}
+		if len(kept) > 0 {
+			batches = append(batches, modTrashBatch{ID: b.ID, Files: kept})
+		}
+	}
+
+	// 以前留下的未登记散文件归作最早的一次
+	var loose []string
+	for name := range existingRegular {
+		if name == newBase || tracked[name] {
+			continue
+		}
+		loose = append(loose, name)
+	}
+	if len(loose) > 0 {
+		sort.Strings(loose)
+		batches = append([]modTrashBatch{{ID: "legacy", Files: loose}}, batches...)
+	}
+
+	if existingRegular[newBase] {
+		if len(batches) > 0 && batches[len(batches)-1].ID == batchID {
+			batches[len(batches)-1].Files = append(batches[len(batches)-1].Files, newBase)
+		} else {
+			batches = append(batches, modTrashBatch{ID: batchID, Files: []string{newBase}})
+		}
+	}
+
+	if len(batches) > keep {
+		evict := batches[:len(batches)-keep]
+		batches = batches[len(batches)-keep:]
+		for _, oldBatch := range evict {
+			for _, fn := range oldBatch.Files {
+				removeModTrashRegularFile(destDir, destReal, fn)
+			}
+		}
+	}
+
+	store.Subs[sub] = batches
+	saveModTrashBatches(trashRootReal, batchesPath, store)
+}
+
+func removeModTrashRegularFile(destDir, destReal, name string) {
+	if name == "" || name != filepath.Base(name) || strings.ContainsAny(name, `/\:`) || !filepath.IsLocal(name) {
 		return
 	}
-	sort.Slice(files, func(a, b int) bool {
-		if !files[a].mod.Equal(files[b].mod) {
-			return files[a].mod.Before(files[b].mod)
-		}
-		return files[a].name < files[b].name
-	})
-	for _, old := range files[:len(files)-keep] {
-		_ = os.Remove(old.path)
+	target := filepath.Join(destDir, name)
+	st, err := os.Lstat(target)
+	if err != nil || !st.Mode().IsRegular() {
+		return
 	}
+	realTarget, err := RealPathStrict(target)
+	if err != nil || realTarget == destReal || !InsideReal(destReal, realTarget) {
+		return
+	}
+	_ = os.Remove(target)
+}
+
+func loadModTrashBatches(trashRootReal, batchesPath string) modTrashBatchStore {
+	st, err := os.Lstat(batchesPath)
+	if err != nil || !st.Mode().IsRegular() {
+		return modTrashBatchStore{}
+	}
+	realP, err := RealPathStrict(batchesPath)
+	if err != nil || !InsideReal(trashRootReal, realP) {
+		return modTrashBatchStore{}
+	}
+	b, err := os.ReadFile(batchesPath)
+	if err != nil {
+		return modTrashBatchStore{}
+	}
+	var store modTrashBatchStore
+	if err := json.Unmarshal(b, &store); err != nil {
+		return modTrashBatchStore{}
+	}
+	return store
+}
+
+func saveModTrashBatches(trashRootReal, batchesPath string, store modTrashBatchStore) {
+	if st, err := os.Lstat(batchesPath); err == nil {
+		if !st.Mode().IsRegular() {
+			return
+		}
+		if realP, rerr := RealPathStrict(batchesPath); rerr != nil || !InsideReal(trashRootReal, realP) {
+			return
+		}
+	} else if !os.IsNotExist(err) {
+		return
+	}
+	b, err := json.MarshalIndent(store, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = atomicfile.Write(batchesPath, b, 0o644)
 }
 
 // trashPathsInside 要移的文件 src 和放删除文件的文件夹 destDir，真实落点（解开目录联接、符号链接以后）是不是都在服务器文件夹 dir 里面。

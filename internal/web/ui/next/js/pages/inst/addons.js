@@ -199,12 +199,12 @@ export async function mount(ctx, shell) {
     }
   }
 
-  // ---- 删除到 .minedeck/已删除/（保留最近 5 份） ----
+  // ---- 删除到 .minedeck/已删除/（保留最近 5 次） ----
   async function runDelete(item, rowEl) {
     const dir = (addonsData && addonsData.dir) || "mods";
     const choice = await ctx.wait(confirm({
       title: `删除「${item.name || item.file}」？`,
-      body: `文件将移入服务器文件夹下的 .minedeck/已删除/${dir}/（保留最近 5 份），需要时可手动移回。`,
+      body: `文件将移入服务器文件夹下的 .minedeck/已删除/${dir}/（保留最近 5 次），需要时可手动移回。`,
       icon: "trash",
       danger: true,
       width: 420,
@@ -520,7 +520,7 @@ export async function mount(ctx, shell) {
           onclick: () => ctx.run(() => runDelete(it, rowEl)),
         });
         if (!stopped) setHold(delBtn, "请先停止服务器再删除");
-        else setTip(delBtn, "移入 .minedeck/已删除/（保留最近 5 份，可随时找回）");
+        else setTip(delBtn, "移入 .minedeck/已删除/（保留最近 5 次，可随时找回）");
         acts.push(delBtn);
 
         rowEl.append(
