@@ -4951,6 +4951,30 @@ function stage4MockState(state, b) {
   if ("failModUpdate" in b) s4.failModUpdate = !!b.failModUpdate;
   if ("failBuild" in b) s4.failBuild = !!b.failBuild;
   if (b.consoleLines && typeof b.consoleLines === "object") Object.assign(s4.consoleLines || (s4.consoleLines = {}), b.consoleLines);
+  if (b.consoleFill && typeof b.consoleFill === "object") {
+    s4.consoleLines = s4.consoleLines || {};
+    for (const [k, spec] of Object.entries(b.consoleFill)) {
+      const n = typeof spec === "number" ? spec : Number(spec && spec.count) || 0;
+      const matchEvery = typeof spec === "object" && spec ? (Number(spec.matchEvery) || 0) : 0;
+      const matchTag = (typeof spec === "object" && spec && spec.matchTag) || "NEEDLE_HIT";
+      if (n > 0) {
+        const arr = new Array(n);
+        for (let idx = 0; idx < n; idx++) {
+          const hit = matchEvery > 0 && (idx === n - 1 || idx % matchEvery === 0);
+          arr[idx] = `[12:00:00 INFO]: ${hit ? matchTag + " " : ""}line-${idx + 1}`;
+        }
+        s4.consoleLines[k] = arr;
+      }
+    }
+  }
+  if (b.consolePush && typeof b.consolePush === "object") {
+    for (const [k, val] of Object.entries(b.consolePush)) {
+      const it = state.instances.find(x => x.name === k);
+      if (!it) continue;
+      const list = Array.isArray(val) ? val : [val];
+      for (const line of list) stage4EmitConsole(state, it, String(line));
+    }
+  }
   if (b.diag && typeof b.diag === "object") Object.assign(s4.diag || (s4.diag = {}), b.diag);
   if (b.addons && typeof b.addons === "object") {
     s4.addons = s4.addons || {};
@@ -5057,6 +5081,39 @@ function stage4ConsoleRaw(state, i) {
     return ["[MineDeck] 服务器未运行，点击「启动」开服", ...(i.lastStartError ? ["[MineDeck] 无法启动：" + i.lastStartError] : [])];
   }
   return CONSOLE;
+}
+const stage4ConsoleSubs = new WeakMap(); // state -> Map<instName, Set<res>>（不挂在 state 上，免得 /__mock/state JSON 序列化失败）
+function stage4ConsoleSubSet(state, name, create = false) {
+  let byInst = stage4ConsoleSubs.get(state);
+  if (!byInst) {
+    if (!create) return null;
+    byInst = new Map();
+    stage4ConsoleSubs.set(state, byInst);
+  }
+  let set = byInst.get(name);
+  if (!set && create) {
+    set = new Set();
+    byInst.set(name, set);
+  }
+  return set || null;
+}
+function stage4EmitConsole(state, instObj, line) {
+  const s4 = state.stage4 || (state.stage4 = {});
+  s4.consoleLines = s4.consoleLines || {};
+  if (!Array.isArray(s4.consoleLines[instObj.name])) {
+    s4.consoleLines[instObj.name] = stage4ConsoleRaw(state, instObj).slice();
+  }
+  s4.consoleLines[instObj.name].push(line);
+  if (s4.consoleLines[instObj.name].length > 50000) {
+    s4.consoleLines[instObj.name].splice(0, s4.consoleLines[instObj.name].length - 50000);
+  }
+  const subs = stage4ConsoleSubSet(state, instObj.name, false);
+  if (!subs || !subs.size) return;
+  const payload = `data: ${JSON.stringify(line)}\n\n`;
+  for (const r of [...subs]) {
+    if (r.writableEnded || r.destroyed) { subs.delete(r); continue; }
+    try { r.write(payload); } catch { subs.delete(r); }
+  }
 }
 let _stage4IconPngBuf = null;
 function stage4MockIconPNG() {
@@ -5484,7 +5541,36 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
   // 7. 控制台 SSE 带 ?expand=1（不带时交回原 handler，旧测试零影响）
   if (sub === "console" && !seg[5] && m === "GET" && u.searchParams.get("expand") === "1") {
     const raw = stage4ConsoleRaw(state, i);
-    sse(res, stage4ExpandMore(raw, true));
+    const expanded = stage4ExpandMore(raw, true);
+    res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" });
+    if (expanded.length) {
+      const chunk = expanded.map(l => `data: ${JSON.stringify(l)}\n\n`).join("");
+      res.write(chunk);
+    }
+    const subs = stage4ConsoleSubSet(state, name, true);
+    subs.add(res);
+    req.on("close", () => subs.delete(res));
+    return true;
+  }
+
+  // 7.5 命令接口（新界面连着 ?expand=1 或显式 s4.active 时照 Go 回显 "> cmd" 到 SSE，不干扰旧 tests.js）
+  if (sub === "command" && m === "POST" && (s4.active || (stage4ConsoleSubSet(state, name, false)?.size || 0) > 0)) {
+    const b = await readBody(req);
+    const cmd = String(b.cmd || "").trim();
+    (state.commands || (state.commands = [])).push({ inst: name, cmd });
+    const gm = cmd.match(/^\/?gamerule\s+([a-zA-Z_]+)\s+(true|false)$/i);
+    if (gm) {
+      const ruleToProp = { pvp: "pvp", allowNether: "allow-nether", commandBlocksEnabled: "enable-command-block", doMobSpawning: "spawn-monsters", spawnMonsters: "spawn-monsters" };
+      const propKey = ruleToProp[gm[1]];
+      if (propKey) {
+        if (!i.gamerules) i.gamerules = {};
+        i.gamerules[propKey] = gm[2].toLowerCase();
+      }
+    }
+    if (/^\/?whitelist\s+on$/i.test(cmd)) i.whitelistOn = true;
+    if (/^\/?whitelist\s+off$/i.test(cmd)) i.whitelistOn = false;
+    if (cmd) stage4EmitConsole(state, i, "> " + cmd);
+    ok(res, "ok");
     return true;
   }
 
@@ -5515,24 +5601,6 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       if (k === "max-players" && +v > 0) i.maxPlayers = +v;
       if (k === "motd") i.motd = v;
     }
-    ok(res, "ok");
-    return true;
-  }
-  if (sub === "command" && m === "POST") {
-    const b = await readBody(req);
-    const cmd = String(b.cmd || "").trim();
-    (state.commands || (state.commands = [])).push({ inst: name, cmd });
-    const gm = cmd.match(/^\/?gamerule\s+([a-zA-Z_]+)\s+(true|false)$/i);
-    if (gm) {
-      const ruleToProp = { pvp: "pvp", allowNether: "allow-nether", commandBlocksEnabled: "enable-command-block", doMobSpawning: "spawn-monsters", spawnMonsters: "spawn-monsters" };
-      const propKey = ruleToProp[gm[1]];
-      if (propKey) {
-        if (!i.gamerules) i.gamerules = {};
-        i.gamerules[propKey] = gm[2].toLowerCase();
-      }
-    }
-    if (/^\/?whitelist\s+on$/i.test(cmd)) i.whitelistOn = true;
-    if (/^\/?whitelist\s+off$/i.test(cmd)) i.whitelistOn = false;
     ok(res, "ok");
     return true;
   }

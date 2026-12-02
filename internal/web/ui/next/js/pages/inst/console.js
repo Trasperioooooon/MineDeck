@@ -21,6 +21,10 @@ import { icon } from "../../lib/icons.js";
 import { readStorage, writeStorage } from "../../parts/inst-util.js";
 
 const FS_KEY = "amh_console_fs";
+const HIST_KEY_PREFIX = "amh_console_hist_";
+const MAX_LINES = 50000;
+const PLAYER_JOIN_RE = /:\s+([A-Za-z0-9_]{1,16})\s+joined the game\b|:\s+([A-Za-z0-9_]{1,16})\[\/[^\]]+\]\s+logged in with entity id\b/;
+const PLAYER_LEAVE_RE = /:\s+([A-Za-z0-9_]{1,16})\s+left the game\b/;
 const COMMON_CMDS = [
   "say ", "tell ", "op ", "deop ", "kick ", "ban ", "ban-ip ", "pardon ",
   "tp ", "give ", "gamemode ", "defaultgamemode ", "difficulty ",
@@ -44,13 +48,31 @@ function lineClass(line) {
 function makeLineEl(raw) {
   const expanded = raw.length > 0 && raw.charCodeAt(0) === 1;
   const text = expanded ? raw.slice(1) : raw;
-  const cls = expanded ? "in-ln lv-err xp" : ("in-ln " + lineClass(text)).trim();
-  const el = h("div", {
-    class: cls,
-    "data-tip": expanded ? "已按外层异常堆栈补全省略帧" : undefined,
-    text,
-  });
+  const el = document.createElement("div");
+  el.className = expanded ? "in-ln lv-err xp" : ("in-ln " + lineClass(text)).trim();
+  if (expanded) el.setAttribute("data-tip", "已按外层异常堆栈补全省略帧");
+  el.textContent = text;
   return { el, text };
+}
+
+function loadCmdHistory(name) {
+  try {
+    const raw = localStorage.getItem(HIST_KEY_PREFIX + name);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr.filter(x => typeof x === "string" && x.trim()).slice(0, 50);
+  } catch {
+    return [];
+  }
+}
+
+function saveCmdHistory(name, list) {
+  try {
+    localStorage.setItem(HIST_KEY_PREFIX + name, JSON.stringify(list.slice(0, 50)));
+  } catch {
+    // 忽略隐私模式或配额异常
+  }
 }
 
 export function mountConsole(ctx, shell) {
@@ -66,7 +88,11 @@ export function mountConsole(ctx, shell) {
   let autoScroll = true;
   let filterQ = "";
   const lines = []; // { el, text }
-  const hist = [];
+  let visibleCount = 0;
+  let pendingRaw = [];
+  let flushRaf = 0;
+  let programScrolling = false;
+  const hist = loadCmdHistory(instName);
   let hi = -1;
   let draft = "";
   let sugg = [];
@@ -238,39 +264,110 @@ export function mountConsole(ctx, shell) {
 
   function stickBottom() {
     if (!outEl.isConnected) return;
-    if (autoScroll) outEl.scrollTop = outEl.scrollHeight;
+    if (autoScroll) {
+      programScrolling = true;
+      outEl.scrollTop = outEl.scrollHeight;
+      programScrolling = false;
+    }
     vscroll.paint();
+  }
+
+  ctx.on(outEl, "scroll", () => {
+    if (programScrolling) return;
+    const dist = outEl.scrollHeight - outEl.scrollTop - outEl.clientHeight;
+    if (dist > 24 && autoScroll) {
+      autoScroll = false;
+      autoSw.setChecked(false, { silent: true });
+    }
+  });
+
+  function updatePlayersFromLine(text) {
+    if (!text) return false;
+    const jm = PLAYER_JOIN_RE.exec(text);
+    if (jm) {
+      const p = jm[1] || jm[2];
+      if (p && !onlinePlayers.some(x => x.toLowerCase() === p.toLowerCase())) {
+        onlinePlayers.push(p);
+        return true;
+      }
+      return false;
+    }
+    const lm = PLAYER_LEAVE_RE.exec(text);
+    if (lm) {
+      const p = lm[1];
+      const next = onlinePlayers.filter(x => x.toLowerCase() !== p.toLowerCase());
+      if (next.length !== onlinePlayers.length) {
+        onlinePlayers = next;
+        return true;
+      }
+    }
+    return false;
   }
 
   function applyFilter() {
     const q = filterQ.trim().toLowerCase();
-    let visible = 0;
-    for (const item of lines) {
+    visibleCount = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const item = lines[i];
       const ok = !q || item.text.toLowerCase().includes(q);
       item.el.hidden = !ok;
-      if (ok) visible++;
+      if (ok) visibleCount++;
     }
-    if (q && visible === 0) {
+    if (q && visibleCount === 0) {
       nomatchEl.textContent = `没有包含「${filterQ.trim()}」的日志`;
       nomatchEl.hidden = false;
     } else {
       nomatchEl.hidden = true;
     }
-    vscroll.paint();
+    stickBottom();
+  }
+
+  function flushPendingLines() {
+    flushRaf = 0;
+    if (!pendingRaw.length || !outEl.isConnected) {
+      pendingRaw.length = 0;
+      return;
+    }
+    const batch = pendingRaw;
+    pendingRaw = [];
+    const q = filterQ.trim().toLowerCase();
+    const frag = document.createDocumentFragment();
+    let playersChanged = false;
+
+    for (let i = 0; i < batch.length; i++) {
+      const item = makeLineEl(batch[i]);
+      const ok = !q || item.text.toLowerCase().includes(q);
+      if (!ok) item.el.hidden = true;
+      else visibleCount++;
+      lines.push(item);
+      frag.appendChild(item.el);
+      if (updatePlayersFromLine(item.text)) playersChanged = true;
+    }
+
+    if (lines.length > MAX_LINES) {
+      const dropped = lines.splice(0, lines.length - MAX_LINES);
+      for (let i = 0; i < dropped.length; i++) {
+        if (!dropped[i].el.hidden) visibleCount = Math.max(0, visibleCount - 1);
+        dropped[i].el.remove();
+      }
+    }
+
+    outEl.appendChild(frag);
+    if (q && visibleCount === 0) {
+      nomatchEl.textContent = `没有包含「${filterQ.trim()}」的日志`;
+      nomatchEl.hidden = false;
+    } else {
+      nomatchEl.hidden = true;
+    }
+    stickBottom();
+    if (playersChanged && document.activeElement === cmdInput) updateSugg();
   }
 
   function pushLine(raw) {
-    const item = makeLineEl(String(raw ?? ""));
-    const q = filterQ.trim().toLowerCase();
-    if (q && !item.text.toLowerCase().includes(q)) item.el.hidden = true;
-    lines.push(item);
-    outEl.appendChild(item.el);
-    if (lines.length > 50000) {
-      const drop = lines.shift();
-      if (drop) drop.el.remove();
+    pendingRaw.push(String(raw ?? ""));
+    if (!flushRaf) {
+      flushRaf = requestAnimationFrame(flushPendingLines);
     }
-    if (q) applyFilter();
-    else stickBottom();
   }
 
   function syncStoppedState() {
@@ -392,10 +489,8 @@ export function mountConsole(ctx, shell) {
         type: "button",
         class: "in-dga",
         onclick: () => {
-          if (ctx.shell && typeof ctx.shell.openAI === "function") {
-            ctx.shell.openAI({ inst: instName, prompt: `请结合控制台日志和崩溃报告帮我分析「${instName}」遇到的问题。` });
-          } else {
-            router.go(`/settings/ai`);
+          if (ctx.shell && typeof ctx.shell.analyze === "function") {
+            ctx.shell.analyze(instName);
           }
         },
       }, h("span", { html: icon("sparkle") }).firstElementChild, document.createTextNode("让 AI 分析")) : null,
@@ -610,9 +705,9 @@ export function mountConsole(ctx, shell) {
     if (hist[0] !== v) {
       hist.unshift(v);
       if (hist.length > 50) hist.length = 50;
+      saveCmdHistory(instName, hist);
     }
     hi = -1;
-    pushLine(`> ${v}`);
     try {
       await ctx.api.post(`/api/instances/${encName}/command`, { cmd: v });
     } catch (e) {
@@ -695,7 +790,7 @@ export function mountConsole(ctx, shell) {
         ? ctx.api.get(`/api/instances/${encName}/players`).catch(e => { if (isLeft(e)) throw e; return null; })
         : Promise.resolve(null),
     ]);
-    aiConfigured = !!(aiRes && aiRes.configured);
+    aiConfigured = !!(aiRes && !aiRes.disabled && aiRes.enabled && (local || aiRes.lanAssistant !== false));
     if (plRes && Array.isArray(plRes.online)) {
       onlinePlayers = plRes.online.map(p => (typeof p === "string" ? p : p && p.name)).filter(Boolean);
     }
@@ -721,6 +816,11 @@ export function mountConsole(ctx, shell) {
       }
     },
     destroy() {
+      if (flushRaf) {
+        cancelAnimationFrame(flushRaf);
+        flushRaf = 0;
+      }
+      pendingRaw.length = 0;
       closeCpop({ instant: true });
       if (ro) ro.disconnect();
       if (diagVScroll) diagVScroll.destroy();

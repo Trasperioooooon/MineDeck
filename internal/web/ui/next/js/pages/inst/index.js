@@ -742,6 +742,7 @@ export function mount(ctx) {
       getInst: () => inst,
       isLocal: () => local,
       getTunnels: () => tunnels,
+      getTunnelsError: () => tunnelsLoadErr,
       getLanIP: () => lanIP,
       getPending: () => pendingData,
       refresh: () => fetchAll(),
@@ -777,7 +778,12 @@ export function mount(ctx) {
         }
         if (mySeq !== tabMountSeq || activeTabCtx !== childCtx) return;
         if (mod && typeof mod.mount === "function") {
-          activeTabHandle = await mod.mount(childCtx, tabShell);
+          const handle = await mod.mount(childCtx, tabShell);
+          if (mySeq !== tabMountSeq || activeTabCtx !== childCtx) {
+            if (handle && typeof handle.destroy === "function") handle.destroy();
+            return;
+          }
+          activeTabHandle = handle;
         }
       });
     } else {
@@ -790,20 +796,27 @@ export function mount(ctx) {
   }
 
   let fetchSeq = 0;
+  let tunnelsLoadErr = null;
 
   async function fetchAll() {
     const seq = ++fetchSeq;
     const targetName = instName;
     let instRes;
+    let tunErr = null;
     try {
       const [ir, tu, pend] = await Promise.all([
         ctx.api.get("/api/instances", { full: true }),
-        ctx.api.get("/api/tunnels").catch(e => { if (isLeft(e)) throw e; return null; }),
+        ctx.api.get("/api/tunnels").catch(e => { if (isLeft(e)) throw e; tunErr = e; return null; }),
         ctx.api.get(`/api/instances/${encodeURIComponent(targetName)}/import-pending`).catch(e => { if (isLeft(e)) throw e; return null; }),
       ]);
       instRes = ir;
       if (seq !== fetchSeq || targetName !== instName) return;
-      if (Array.isArray(tu)) tunnels = tu;
+      if (Array.isArray(tu)) {
+        tunnels = tu;
+        tunnelsLoadErr = null;
+      } else if (tunErr) {
+        tunnelsLoadErr = tunErr;
+      }
       if (pend && typeof pend === "object") {
         pendingData = {
           pending: Array.isArray(pend.pending) ? pend.pending : [],

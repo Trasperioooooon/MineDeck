@@ -259,4 +259,137 @@ module.exports = {
     const src = await page.getAttribute(".in-head .px-avatar.is-icon img", "src");
     t.ok(src && src.includes("/icon?v=") && src.includes("token="), "详情页头图标地址应携带版本参数与本机鉴权 token：" + src);
   },
+
+  "控制台 5 万行回放 30 秒内完成，且过滤与贴底均正常（二.1 / 三.11）": async t => {
+    await t.state({
+      stage4: {
+        active: true,
+        consoleFill: { "生存服 · 朋友": { count: 50000, matchEvery: 5000, matchTag: "BOSS_ALERT" } },
+      },
+    });
+    const t0 = Date.now();
+    const page = await t.open(instUrl("生存服 · 朋友", "console"));
+    await page.waitForSelector(".in-out .in-ln");
+    await t.until(async () => page.evaluate(() => {
+      const nodes = document.querySelectorAll(".in-out .in-ln");
+      return nodes.length === 50000 && nodes[nodes.length - 1].textContent.includes("line-50000");
+    }), "5 万行日志应全部渲染到位", 30000);
+    const elapsed = Date.now() - t0;
+    t.ok(elapsed < 30000, `5 万行回放耗时过长：${elapsed}ms`);
+
+    // 开着过滤：只有匹配行可见，且再推一条新匹配行时照样贴底（三.11）
+    await page.fill(".in-cs .k-field-in", "BOSS_ALERT");
+    await t.until(async () => page.evaluate(() => {
+      const visible = [...document.querySelectorAll(".in-out .in-ln")].filter(el => !el.hidden);
+      return visible.length === 11 && visible.every(el => el.textContent.includes("BOSS_ALERT"));
+    }), "过滤后应只显示匹配的 11 行", 10000);
+
+    await t.state({
+      stage4: {
+        consolePush: { "生存服 · 朋友": "[12:01:00 INFO]: BOSS_ALERT tail-live-hit" },
+      },
+    });
+    await t.until(async () => page.evaluate(() => {
+      const visible = [...document.querySelectorAll(".in-out .in-ln")].filter(el => !el.hidden);
+      const last = visible[visible.length - 1];
+      const out = document.querySelector(".in-out");
+      const atBottom = Math.abs(out.scrollHeight - out.scrollTop - out.clientHeight) <= 24;
+      return !!(last && last.textContent.includes("tail-live-hit") && atBottom);
+    }), "过滤开启时新匹配行应显示且自动贴底", 10000);
+  },
+
+  "加载中切标签：拖慢模组接口后立刻切控制台再开服，命令行恢复可输入（二.3）": async t => {
+    await t.state({
+      stage4: { active: true },
+      holdReq: [{ method: "GET", path: "/api/instances/机械动力整合包/addons", once: true }],
+    });
+    const page = await t.open(instUrl("机械动力整合包", "addons"));
+    await t.until(() => (t.mock.state.heldReqs || []).length === 1, "addons 接口应已挂起");
+
+    // 趁 addons 还在加载中立刻切到控制台
+    await page.click('.in-snav .in-tab[data-tab="console"]');
+    await page.waitForSelector(".in-con .in-cin");
+    t.ok(await page.locator(".in-cin input").isDisabled(), "停服时命令行先处于禁用");
+
+    // 释放被拖慢的 addons 请求，再把服务器切到 running（模拟开服）
+    await t.state({ releaseHold: true });
+    await page.waitForTimeout(150);
+    await t.state({ status: { "机械动力整合包": "running" } });
+    await page.click(".in-act-start").catch(() => {});
+    await t.until(async () => !(await page.locator(".in-cin input").isDisabled()), "开服后控制台命令行应收到状态更新并变为可输入", 6000);
+  },
+
+  "发送命令只出现一行回显、历史跨标签保留、玩家进出即时刷新补全（二.5 / 三.11）": async t => {
+    await t.state({
+      stage4: {
+        active: true,
+        players: { "生存服 · 朋友": { online: ["Steve"], whitelist: [], ops: [], banned: [] } },
+      },
+    });
+    const page = await t.open(instUrl("生存服 · 朋友", "console"));
+    await page.waitForSelector(".in-out .in-ln");
+
+    await page.fill(".in-cin input", "say single-echo-test");
+    await page.press(".in-cin input", "Enter");
+    await t.until(async () => page.evaluate(() => {
+      const hits = [...document.querySelectorAll(".in-out .in-ln")].filter(el => el.textContent.trim() === "> say single-echo-test");
+      return hits.length >= 1;
+    }), "控制台应收到命令回显");
+    await page.waitForTimeout(200);
+    const echoCount = await page.evaluate(() =>
+      [...document.querySelectorAll(".in-out .in-ln")].filter(el => el.textContent.trim() === "> say single-echo-test").length,
+    );
+    t.eq(echoCount, 1, "发一条命令回显只能出现 1 行");
+
+    // 推送新玩家加入日志 -> 补全应包含该玩家；离开后移除
+    await t.state({
+      stage4: { consolePush: { "生存服 · 朋友": "[12:02:00 INFO]: Alex joined the game" } },
+    });
+    await t.until(async () => (await page.textContent(".in-out")).includes("Alex joined the game"), "收到加入日志");
+    await page.focus(".in-cin input");
+    await page.fill(".in-cin input", "op Al");
+    await t.until(async () => (await page.locator(".in-sg .in-si", { hasText: "Alex" }).count()) === 1, "加入的玩家应进入命令补全");
+
+    await t.state({
+      stage4: { consolePush: { "生存服 · 朋友": "[12:02:10 INFO]: Alex left the game" } },
+    });
+    await t.until(async () => (await page.textContent(".in-out")).includes("Alex left the game"), "收到离开日志");
+    await page.fill(".in-cin input", "op Al");
+    await t.until(async () => (await page.locator(".in-sg .in-si", { hasText: "Alex" }).count()) === 0, "离开的玩家应移出命令补全");
+
+    // 切去玩家标签再切回控制台 -> 按上方向键历史仍在
+    await page.click('.in-snav .in-tab[data-tab="players"]');
+    await page.waitForSelector(".pl");
+    await page.click('.in-snav .in-tab[data-tab="console"]');
+    await page.waitForSelector(".in-cin input");
+    await page.focus(".in-cin input");
+    await page.press(".in-cin input", "ArrowUp");
+    t.eq(await page.inputValue(".in-cin input"), "say single-echo-test", "切标签回来后命令历史仍存在");
+  },
+
+  "报错横幅「让 AI 分析」：配好 AI 时出现并弹预览确认，未配好时不显示（二.6）": async t => {
+    const diagPayload = {
+      "生存服 · 朋友": {
+        findings: [{ rule: "crash", severity: "error", title: "服务端异常退出", summary: "主线程异常" }],
+        crashed: true,
+        lines: 10,
+      },
+    };
+    // 1) 未配置 AI：不显示「让 AI 分析」
+    await t.state({ stage4: { active: true, diag: diagPayload }, ai: { reset: true } });
+    const page1 = await t.open(instUrl("生存服 · 朋友", "console"));
+    await page1.waitForSelector(".in-dg");
+    t.eq(await page1.locator('.in-dga:has-text("让 AI 分析")').count(), 0, "AI 未配置时不应出现「让 AI 分析」按钮");
+
+    // 2) 已配置 AI：显示按钮，点击调 ctx.shell.analyze 弹出预览确认框
+    await t.state({
+      stage4: { active: true, diag: diagPayload },
+      ai: { preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-test" },
+    });
+    const page2 = await t.open(instUrl("生存服 · 朋友", "console"));
+    await page2.waitForSelector('.in-dga:has-text("让 AI 分析")');
+    await page2.click('.in-dga:has-text("让 AI 分析")');
+    await page2.waitForSelector("#dialogs .k-dlg");
+    t.ok((await page2.textContent("#dialogs .k-dlg")).includes("AI"), "点击「让 AI 分析」应弹出预览确认框");
+  },
 };
