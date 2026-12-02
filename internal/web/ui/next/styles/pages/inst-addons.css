@@ -32,6 +32,18 @@
   display: inline-flex;
   align-items: center;
 }
+.ad-chk-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  font-size: var(--fs-mini);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ad-chk-hint .ico {
+  width: 14px;
+  height: 14px;
+}
 .ad-allup-btn {
   gap: var(--sp-4);
   white-space: nowrap;
@@ -53,6 +65,20 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
+}
+.ad-notice-slot,
+.ad-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  flex: none;
+}
+.ad-tile-slot {
+  display: inline-flex;
+  flex: none;
+}
+.ad-tags-slot {
+  display: contents;
 }
 
 /* 顶部提示条（整合包未装上 / Java 要求） */
@@ -85,6 +111,7 @@
 
 /* 已安装单行（44px 紧凑行） */
 .ad-row {
+  flex: none;
   min-height: var(--h-nav);
   display: flex;
   align-items: center;
@@ -318,4 +345,12 @@
   display: grid;
   place-items: center;
   padding: var(--sp-24);
+}
+
+.ad-page [hidden],
+.ad-notice-slot[hidden],
+.ad-row[hidden],
+.ad-empty[hidden],
+.ad-ver[hidden] {
+  display: none;
 }

@@ -96,6 +96,7 @@ export async function mount(ctx, shell) {
   let addonsData = null;
   let viewMode = "installed"; // "installed" | "add"
   let filterQ = "";
+  let checkingUpdates = false;
   let updatingFiles = new Set(); // 当前正在更新中的文件名集合（"*" 代表全部更新）
   let installing = false;
   const justUpdated = new Map(); // file -> { to, viaName }
@@ -105,6 +106,11 @@ export async function mount(ctx, shell) {
   let seg = null;
   let filterField = null;
   let instScroll = null;
+  let otherTitleEl = null;
+  let noticeSlot = null;
+  let rowsSlot = null;
+  let emptySlot = null;
+  const rowRecs = new Map(); // file -> { item, rowEl, sw, tileSlot, tileSig, nameEl, tagsSlot, fileEl, verEl, actsSlot }
 
   const page = h("div", { class: "ad-page ad-mode-installed" });
   ctx.el.replaceChildren(page);
@@ -129,7 +135,7 @@ export async function mount(ctx, shell) {
   }
 
   async function fetchAddons(checkUpdates = true) {
-    const qs = checkUpdates ? "" : "?updates=0";
+    const qs = checkUpdates ? "?updates=1" : "?updates=0";
     addonsData = await ctx.api.get(`/api/instances/${encName}/addons${qs}`);
     return addonsData;
   }
@@ -181,16 +187,28 @@ export async function mount(ctx, shell) {
     }
   }
 
-  // ---- 启用 / 停用开关 ----
+  // ---- 启用 / 停用开关（三.4：只原地更新该行，不重建整个列表） ----
   async function runToggle(item, enable, sw) {
+    const oldFile = item.file;
     try {
-      const res = await ctx.api.post(`/api/instances/${encName}/mods/toggle`, { file: item.file, enable });
-      const nextFile = (res && res.file) || (enable ? item.file.replace(/\.disabled$/i, "") : `${item.file}.disabled`);
+      const res = await ctx.api.post(`/api/instances/${encName}/mods/toggle`, { file: oldFile, enable });
+      const nextFile = (res && res.file) || (enable ? oldFile.replace(/\.disabled$/i, "") : `${oldFile}.disabled`);
       item.file = nextFile;
       item.disabled = !enable;
       if (!isStopped()) restartFiles.add(nextFile);
+      const rec = rowRecs.get(oldFile);
+      if (rec) {
+        if (oldFile !== nextFile) {
+          rowRecs.delete(oldFile);
+          rowRecs.set(nextFile, rec);
+        }
+        updateRowContent(rec, item, (addonsData && addonsData.items) || []);
+      }
+      if (addonsData && Array.isArray(addonsData.items)) {
+        addonsData.disabled = addonsData.items.filter(x => x.disabled).length;
+      }
       syncSegAndCartIds();
-      paintInstalledArea();
+      applyFilter();
     } catch (e) {
       if (!isLeft(e)) {
         sw.setChecked(!enable, { silent: true });
@@ -215,13 +233,15 @@ export async function mount(ctx, shell) {
     try {
       await ctx.api.post(`/api/instances/${encName}/mods/delete`, { file: item.file });
       await removeRow(rowEl);
+      rowRecs.delete(item.file);
       if (addonsData && Array.isArray(addonsData.items)) {
         addonsData.items = addonsData.items.filter(x => x.file !== item.file);
         addonsData.count = addonsData.items.length;
         addonsData.updatable = addonsData.items.filter(x => x.update).length;
       }
       syncSegAndCartIds();
-      paintInstalledArea();
+      paintHeaderActions();
+      applyFilter();
     } catch (e) {
       if (!isLeft(e)) toastErr("删除失败", e);
     }
@@ -295,6 +315,7 @@ export async function mount(ctx, shell) {
 
   function syncSegAndCartIds() {
     const items = (addonsData && addonsData.items) || [];
+    if (otherTitleEl) otherTitleEl.textContent = `已安装 (${items.length})`;
     if (seg) {
       const btn = seg.el.querySelector('button[data-val="installed"], button:first-of-type');
       if (btn) btn.textContent = `已安装 ${items.length}`;
@@ -353,41 +374,43 @@ export async function mount(ctx, shell) {
     draftSlot.appendChild(box);
   }
 
-  function paintInstalledArea() {
-    if (!instListEl) return;
+  function paintHeaderActions() {
+    if (!instHeadActions) return;
     const items = (addonsData && addonsData.items) || [];
     const stopped = isStopped();
     const updatableItems = items.filter(x => x.update);
-
-    // 顶栏右侧动作区（全部更新 + 刷新 + 已安装搜索）
-    if (instHeadActions) {
-      const allBtnSlot = instHeadActions.querySelector(".ad-allup-slot");
-      if (allBtnSlot) {
-        allBtnSlot.replaceChildren();
-        if (!(addonsData && addonsData.noBrowse) && updatableItems.length > 0) {
-          const busyAll = updatingFiles.has("*");
-          const allBtn = h("button", {
-            type: "button",
-            class: "k-btn k-btn-sm k-btn-pri ad-allup-btn",
-            disabled: updatingFiles.size > 0,
-            onclick: () => ctx.run(() => runUpdate([])),
-          },
-            busyAll ? h("span", { html: icon("spinner", "k-spin") }).firstElementChild : h("span", { html: icon("arrowUp") }).firstElementChild,
-            document.createTextNode(busyAll ? "正在更新…" : `全部更新 · ${updatableItems.length}`),
-          );
-          if (!stopped) setHold(allBtn, "请先停止服务器再更新");
-          allBtnSlot.appendChild(allBtn);
-        }
-      }
+    const allBtnSlot = instHeadActions.querySelector(".ad-allup-slot");
+    if (!allBtnSlot) return;
+    allBtnSlot.replaceChildren();
+    if (!(addonsData && addonsData.noBrowse) && updatableItems.length > 0) {
+      const busyAll = updatingFiles.has("*");
+      const allBtn = h("button", {
+        type: "button",
+        class: "k-btn k-btn-sm k-btn-pri ad-allup-btn",
+        disabled: updatingFiles.size > 0,
+        onclick: () => ctx.run(() => runUpdate([])),
+      },
+        busyAll ? h("span", { html: icon("spinner", "k-spin") }).firstElementChild : h("span", { html: icon("arrowUp") }).firstElementChild,
+        document.createTextNode(busyAll ? "正在更新…" : `全部更新 · ${updatableItems.length}`),
+      );
+      if (!stopped) setHold(allBtn, "请先停止服务器再更新");
+      allBtnSlot.appendChild(allBtn);
+    } else if (!(addonsData && addonsData.noBrowse) && checkingUpdates) {
+      allBtnSlot.appendChild(h("span", { class: "ad-chk-hint" },
+        h("span", { html: icon("spinner", "k-spin") }).firstElementChild,
+        document.createTextNode("检查更新…"),
+      ));
     }
+  }
 
-    const nodes = [];
-
+  function paintNotices() {
+    if (!noticeSlot) return;
+    const noticeNodes = [];
     // 1. 整合包未装上文件提示行（决策 A3）
     const pend = shell.getPending() || { pending: [], skipped: [] };
     const pTotal = (pend.pending?.length || 0) + (pend.skipped?.length || 0) || Math.floor(Number(inst && inst.importPending) || 0);
     if (pTotal > 0) {
-      nodes.push(h("div", { class: "ad-notice-row is-warn" },
+      noticeNodes.push(h("div", { class: "ad-notice-row is-warn" },
         h("span", { html: icon("warn") }),
         h("span", { class: "ad-notice-txt", text: `有 ${pTotal} 个整合包文件没装上，缺失可能导致无法启动或进服异常` }),
         h("button", {
@@ -407,7 +430,7 @@ export async function mount(ctx, shell) {
     const needJava = Number(addonsData && addonsData.needJava) || 0;
     const curJava = Number(inst && inst.javaMajor) || 0;
     if (needJava > 0 && curJava > 0 && needJava > curJava) {
-      nodes.push(h("div", { class: "ad-notice-row" },
+      noticeNodes.push(h("div", { class: "ad-notice-row" },
         h("span", { html: icon("info") }),
         h("span", { class: "ad-notice-txt", text: `部分已装${noun()}要求 Java ${needJava} 及以上（当前为 Java ${curJava}）` }),
         h("button", {
@@ -419,131 +442,199 @@ export async function mount(ctx, shell) {
       ));
     }
 
-    // 3. 过滤已安装列表
-    const q = filterQ.trim().toLowerCase();
-    const visible = items.filter(it => !q || `${it.name || ""} ${it.file || ""} ${it.id || ""}`.toLowerCase().includes(q));
+    noticeSlot.hidden = noticeNodes.length === 0;
+    noticeSlot.replaceChildren(...noticeNodes);
+  }
 
-    if (!visible.length) {
-      nodes.push(h("div", { class: "ad-empty" }, emptyState({
-        icon: noun() === "插件" ? "plug" : "package",
-        title: q ? `没有匹配「${filterQ.trim()}」的${noun()}` : `还没有安装任何${noun()}`,
-        subtitle: q ? "试试更换关键字" : ((addonsData && addonsData.noBrowse) ? "把 .jar 文件放入文件夹后点刷新即可管理" : "切到「添加」挑选，或直接拖入 .jar 到右侧待装清单"),
-      })));
-    } else {
-      for (const it of visible) {
-        const upMark = justUpdated.get(it.file);
-        const rowEl = h("div", {
-          class: "ad-row" + (it.disabled ? " is-off" : "") + (upMark ? " is-just-up" : ""),
-          "data-file": it.file,
-        });
+  function createRowRec(it) {
+    const rowEl = h("div", { class: "ad-row", "data-file": it.file });
+    const rec = { item: it, rowEl, tileSig: "" };
 
-        const sw = createSwitch({
-          ariaLabel: `${it.disabled ? "启用" : "停用"} ${it.name || it.file}`,
-          checked: !it.disabled,
-          disabled: !stopped,
-          reason: !stopped ? "请先停止服务器再启用或停用" : "",
-          tip: !stopped ? "请先停止服务器再启用或停用" : (it.disabled ? "点击启用（去掉 .disabled 后缀）" : "点击停用（改名为 .jar.disabled，不删除文件）"),
-          onChange: on => ctx.run(() => runToggle(it, on, sw)),
-        });
+    const sw = createSwitch({
+      ariaLabel: `${it.disabled ? "启用" : "停用"} ${it.name || it.file}`,
+      checked: !it.disabled,
+      disabled: !isStopped(),
+      reason: !isStopped() ? "请先停止服务器再启用或停用" : "",
+      onChange: on => ctx.run(() => runToggle(rec.item, on, sw)),
+    });
+    rec.sw = sw;
+    rec.tileSlot = h("span", { class: "ad-tile-slot" });
+    rec.nameEl = h("span", { class: "ad-name" });
+    rec.tagsSlot = h("span", { class: "ad-tags-slot" });
+    rec.fileEl = h("span", { class: "ad-file" });
+    rec.verEl = h("span", { class: "ad-ver" });
+    rec.actsSlot = h("div", { class: "ad-acts" });
 
-        const tags = [];
-        if (it.disabled) tags.push(h("span", { class: "ad-tag is-muted", text: "已停用" }));
-        if (restartFiles.has(it.file)) tags.push(h("span", { class: "ad-tag is-warn", text: "重启后生效" }));
-        if (upMark) {
-          const txt = upMark.viaName ? `随 ${upMark.viaName} 更新` : `已更新${upMark.to ? " " + upMark.to : ""}`;
-          tags.push(h("span", { class: "ad-tag is-ok", text: txt }));
-        }
-        if (it.err) {
-          const errTag = h("span", { class: "ad-tag is-err", text: "读取异常" });
-          setTip(errTag, it.err);
-          tags.push(errTag);
-        }
-        if (!(addonsData && addonsData.noBrowse) && Array.isArray(it.missingDeps)) {
-          for (const dep of it.missingDeps) {
-            const depBtn = h("button", {
-              type: "button",
-              class: "ad-dep-chip",
-              text: `缺前置 ${dep}`,
-              onclick: () => {
-                if (seg) seg.setValue("add", { animate: true });
-                setViewMode("add");
-                if (modCart) modCart.searchFor(dep);
-              },
-            });
-            setTip(depBtn, `点击前往「添加」搜索前置 ${dep}`);
-            tags.push(depBtn);
-          }
-        }
+    rowEl.append(
+      sw.el,
+      rec.tileSlot,
+      h("div", { class: "ad-info" },
+        h("div", { class: "ad-name-line" }, rec.nameEl, rec.tagsSlot),
+        h("div", { class: "ad-sub-line" }, rec.fileEl, rec.verEl),
+      ),
+      rec.actsSlot,
+    );
+    return rec;
+  }
 
-        const acts = [];
-        if (!(addonsData && addonsData.noBrowse) && it.update) {
-          const partners = linkedUpdatePartners(items, it.file);
-          const upBadge = h("span", { class: "ad-tag is-acc", text: `可更新 ${it.update.from} → ${it.update.to}` });
-          tags.push(upBadge);
-          const isUpBusy = updatingFiles.has("*") || updatingFiles.has(it.file);
-          const upBtn = h("button", {
-            type: "button",
-            class: "k-btn k-btn-sm ad-up-btn",
-            disabled: updatingFiles.size > 0,
-            onclick: () => ctx.run(() => runUpdate([it.file])),
-          },
-            isUpBusy ? h("span", { html: icon("spinner", "k-spin") }).firstElementChild : null,
-            document.createTextNode(isUpBusy ? "更新中" : "更新"),
-          );
-          if (!stopped) {
-            setHold(upBtn, "请先停止服务器再更新");
-          } else if (partners.length) {
-            setTip(upBtn, `将一并更新前置/关联项：${partners.join("、")}`);
-          } else {
-            setTip(upBtn, `更新到 ${it.update.to}（旧版移入 .minedeck/已删除/）`);
-          }
-          acts.push(upBtn);
-        }
+  function updateRowContent(rec, it, items) {
+    rec.item = it;
+    const stopped = isStopped();
+    const upMark = justUpdated.get(it.file);
+    rec.rowEl.dataset.file = it.file;
+    rec.rowEl.classList.toggle("is-off", !!it.disabled);
+    rec.rowEl.classList.toggle("is-just-up", !!upMark);
 
-        if (it.projectUrl) {
-          const linkBtn = h("button", {
-            type: "button",
-            class: "k-btn-ico ad-ext-btn",
-            "aria-label": "在 Modrinth 查看",
-            "data-tip": "在 Modrinth 查看项目主页",
-            html: icon("share"),
-            onclick: () => openURL(it.projectUrl),
-          });
-          acts.push(linkBtn);
-        }
+    rec.sw.setChecked(!it.disabled, { silent: true });
+    rec.sw.setDisabled(!stopped, !stopped ? "请先停止服务器再启用或停用" : "");
+    rec.sw.setTip(!stopped ? "请先停止服务器再启用或停用" : (it.disabled ? "点击启用（去掉 .disabled 后缀）" : "点击停用（改名为 .jar.disabled，不删除文件）"));
+    if (rec.sw.input) rec.sw.input.setAttribute("aria-label", `${it.disabled ? "启用" : "停用"} ${it.name || it.file}`);
 
-        const delBtn = h("button", {
+    const tSig = `${it.name || it.file}|${it.projectId || it.file}|${it.iconUrl || ""}`;
+    if (rec.tileSig !== tSig) {
+      rec.tileSig = tSig;
+      rec.tileSlot.replaceChildren(makeTile(it.name || it.file, it.projectId || it.file, it.iconUrl));
+    }
+
+    rec.nameEl.textContent = it.name || it.file;
+    rec.fileEl.textContent = it.file;
+    rec.verEl.textContent = it.version || "";
+    rec.verEl.hidden = !it.version;
+
+    const tags = [];
+    if (it.disabled) tags.push(h("span", { class: "ad-tag is-muted", text: "已停用" }));
+    if (restartFiles.has(it.file)) tags.push(h("span", { class: "ad-tag is-warn", text: "重启后生效" }));
+    if (upMark) {
+      const txt = upMark.viaName ? `随 ${upMark.viaName} 更新` : `已更新${upMark.to ? " " + upMark.to : ""}`;
+      tags.push(h("span", { class: "ad-tag is-ok", text: txt }));
+    }
+    if (it.err) {
+      const errTag = h("span", { class: "ad-tag is-err", text: "读取异常" });
+      setTip(errTag, it.err);
+      tags.push(errTag);
+    }
+    if (!(addonsData && addonsData.noBrowse) && Array.isArray(it.missingDeps)) {
+      for (const dep of it.missingDeps) {
+        const depBtn = h("button", {
           type: "button",
-          class: "k-btn-ico ad-del-btn",
-          "aria-label": `删除 ${it.name || it.file}`,
-          html: icon("trash"),
-          onclick: () => ctx.run(() => runDelete(it, rowEl)),
+          class: "ad-dep-chip",
+          text: `缺前置 ${dep}`,
+          onclick: () => {
+            if (seg) seg.setValue("add", { animate: true });
+            setViewMode("add");
+            if (modCart) modCart.searchFor(dep);
+          },
         });
-        if (!stopped) setHold(delBtn, "请先停止服务器再删除");
-        else setTip(delBtn, "移入 .minedeck/已删除/（保留最近 5 次，可随时找回）");
-        acts.push(delBtn);
-
-        rowEl.append(
-          sw.el,
-          makeTile(it.name || it.file, it.projectId || it.file, it.iconUrl),
-          h("div", { class: "ad-info" },
-            h("div", { class: "ad-name-line" },
-              h("span", { class: "ad-name", text: it.name || it.file }),
-              ...tags,
-            ),
-            h("div", { class: "ad-sub-line" },
-              h("span", { class: "ad-file", text: it.file }),
-              it.version ? h("span", { class: "ad-ver", text: it.version }) : null,
-            ),
-          ),
-          h("div", { class: "ad-acts" }, ...acts),
-        );
-        nodes.push(rowEl);
+        setTip(depBtn, `点击前往「添加」搜索前置 ${dep}`);
+        tags.push(depBtn);
       }
     }
 
-    instListEl.replaceChildren(...nodes);
-    if (instScroll) requestAnimationFrame(() => instScroll.paint());
+    const acts = [];
+    if (!(addonsData && addonsData.noBrowse) && it.update) {
+      const partners = linkedUpdatePartners(items, it.file);
+      const upBadge = h("span", { class: "ad-tag is-acc", text: `可更新 ${it.update.from} → ${it.update.to}` });
+      tags.push(upBadge);
+      const isUpBusy = updatingFiles.has("*") || updatingFiles.has(it.file);
+      const upBtn = h("button", {
+        type: "button",
+        class: "k-btn k-btn-sm ad-up-btn",
+        disabled: updatingFiles.size > 0,
+        onclick: () => ctx.run(() => runUpdate([rec.item.file])),
+      },
+        isUpBusy ? h("span", { html: icon("spinner", "k-spin") }).firstElementChild : null,
+        document.createTextNode(isUpBusy ? "更新中" : "更新"),
+      );
+      if (!stopped) {
+        setHold(upBtn, "请先停止服务器再更新");
+      } else if (partners.length) {
+        setTip(upBtn, `将一并更新前置/关联项：${partners.join("、")}`);
+      } else {
+        setTip(upBtn, `更新到 ${it.update.to}（旧版移入 .minedeck/已删除/）`);
+      }
+      acts.push(upBtn);
+    }
+
+    if (it.projectUrl) {
+      const linkBtn = h("button", {
+        type: "button",
+        class: "k-btn-ico ad-ext-btn",
+        "aria-label": "在 Modrinth 查看",
+        "data-tip": "在 Modrinth 查看项目主页",
+        html: icon("share"),
+        onclick: () => openURL(rec.item.projectUrl),
+      });
+      acts.push(linkBtn);
+    }
+
+    const delBtn = h("button", {
+      type: "button",
+      class: "k-btn-ico ad-del-btn",
+      "aria-label": `删除 ${it.name || it.file}`,
+      html: icon("trash"),
+      onclick: () => ctx.run(() => runDelete(rec.item, rec.rowEl)),
+    });
+    if (!stopped) setHold(delBtn, "请先停止服务器再删除");
+    else setTip(delBtn, "移入 .minedeck/已删除/（保留最近 5 次，可随时找回）");
+    acts.push(delBtn);
+
+    rec.tagsSlot.replaceChildren(...tags);
+    rec.actsSlot.replaceChildren(...acts);
+  }
+
+  // 三.4：筛选只切换已有行 hidden，不重建 DOM 节点
+  function applyFilter() {
+    if (!rowsSlot || !emptySlot) return;
+    const q = filterQ.trim().toLowerCase();
+    let visibleCount = 0;
+    for (const rec of rowRecs.values()) {
+      const it = rec.item;
+      const hit = !q || `${it.name || ""} ${it.file || ""} ${it.id || ""}`.toLowerCase().includes(q);
+      rec.rowEl.hidden = !hit;
+      if (hit) visibleCount++;
+    }
+    if (visibleCount === 0) {
+      emptySlot.hidden = false;
+      emptySlot.replaceChildren(emptyState({
+        icon: noun() === "插件" ? "plug" : "package",
+        title: q ? `没有匹配「${filterQ.trim()}」的${noun()}` : `还没有安装任何${noun()}`,
+        subtitle: q ? "试试更换关键字" : ((addonsData && addonsData.noBrowse) ? "把 .jar 文件放入文件夹后点刷新即可管理" : "切到「添加」挑选，或直接拖入 .jar 到右侧待装清单"),
+      }));
+    } else {
+      emptySlot.hidden = true;
+    }
+    if (instScroll) requestAnimationFrame(() => instScroll && instScroll.paint());
+  }
+
+  function paintInstalledArea() {
+    if (!rowsSlot) return;
+    const items = (addonsData && addonsData.items) || [];
+    paintHeaderActions();
+    paintNotices();
+
+    const nextFiles = new Set(items.map(it => it.file));
+    for (const [f, rec] of rowRecs) {
+      if (!nextFiles.has(f)) {
+        rec.rowEl.remove();
+        rowRecs.delete(f);
+      }
+    }
+
+    let cursor = rowsSlot.firstElementChild;
+    for (const it of items) {
+      let rec = rowRecs.get(it.file);
+      if (!rec) {
+        rec = createRowRec(it);
+        rowRecs.set(it.file, rec);
+      }
+      updateRowContent(rec, it, items);
+      if (rec.rowEl !== cursor) {
+        rowsSlot.insertBefore(rec.rowEl, cursor);
+      } else {
+        cursor = cursor.nextElementSibling;
+      }
+    }
+    applyFilter();
   }
 
   function setViewMode(nextMode) {
@@ -576,8 +667,8 @@ export async function mount(ctx, shell) {
       ariaLabel: `过滤已安装的${noun()}`,
       value: filterQ,
       debounce: 0,
-      onInput: val => { filterQ = val; paintInstalledArea(); },
-      onClear: () => { filterQ = ""; paintInstalledArea(); },
+      onInput: val => { filterQ = val; applyFilter(); },
+      onClear: () => { filterQ = ""; applyFilter(); },
     });
     filterField.el.classList.add("ad-filter");
 
@@ -617,19 +708,24 @@ export async function mount(ctx, shell) {
     if (filterField) { filterField.destroy(); filterField = null; }
     if (seg) { seg.destroy(); seg = null; }
     if (modCart) { modCart.destroy(); modCart = null; }
+    rowRecs.clear();
+    otherTitleEl = null;
 
     openDirBtn = buildOpenDirBtn();
     instHeadActions = buildFilterAndRefresh();
-    instListEl = h("div", { class: "ad-list" });
+    noticeSlot = h("div", { class: "ad-notice-slot", hidden: true });
+    rowsSlot = h("div", { class: "ad-rows" });
+    emptySlot = h("div", { class: "ad-empty", hidden: true });
+    instListEl = h("div", { class: "ad-list" }, noticeSlot, rowsSlot, emptySlot);
     instListWrap = h("div", { class: "ad-list-wrap" }, instListEl);
-    instScroll = attachVScroll(instListWrap);
 
     // C5：other 核心单栏展示，不提供推荐和安装
     if (addonsData && addonsData.noBrowse) {
       page.className = "ad-page ad-mode-other";
+      otherTitleEl = h("h3", { class: "ad-other-title", text: `已安装 (${(addonsData.items || []).length})` });
       const col = h("div", { class: "ad-other-col" },
         h("div", { class: "ad-other-head" },
-          h("h3", { class: "ad-other-title", text: `已安装 (${(addonsData.items || []).length})` }),
+          otherTitleEl,
           h("span", { class: "k-sp" }),
           instHeadActions,
           openDirBtn,
@@ -641,6 +737,8 @@ export async function mount(ctx, shell) {
         instListWrap,
       );
       page.replaceChildren(col);
+      // 二.13：挂进页面后再绑细滚动条，传入 { wrap, list }
+      instScroll = attachVScroll({ wrap: instListWrap, list: instListEl });
       paintInstalledArea();
       return;
     }
@@ -685,24 +783,56 @@ export async function mount(ctx, shell) {
 
     page.className = "ad-page";
     page.replaceChildren(modCart.el);
+    // 二.13：容器挂进页面后再绑细滚动条，避免脱树造成无滚动条
+    instScroll = attachVScroll({ wrap: instListWrap, list: instListEl });
     setViewMode(viewMode);
     paintDraftBox();
     paintInstalledArea();
-    requestAnimationFrame(() => seg && seg.place(false));
+    requestAnimationFrame(() => {
+      if (seg) seg.place(false);
+      if (instScroll) instScroll.paint();
+    });
   }
 
-  // ---- 初次加载 ----
-  page.replaceChildren(skeletonRows({ count: 6, widths: [72, 58, 66, 52, 62, 46] }));
-  try {
-    await fetchAddons(true);
+  async function loadUpdatesInBackground() {
+    if (!addonsData || addonsData.noBrowse) return;
+    checkingUpdates = true;
+    paintHeaderActions();
+    try {
+      await fetchAddons(true);
+      checkingUpdates = false;
+      syncSegAndCartIds();
+      paintDraftBox();
+      paintInstalledArea();
+    } catch (e) {
+      if (isLeft(e)) return;
+      checkingUpdates = false;
+      paintHeaderActions();
+    }
+  }
+
+  // ---- 初次加载（三.6：先拉 ?updates=0 立刻画本地已装列表，再后台查识别与更新） ----
+  async function initialLoad() {
+    page.replaceChildren(skeletonRows({ count: 6, widths: [72, 58, 66, 52, 62, 46] }));
+    await fetchAddons(false);
     renderLayout();
+    if (addonsData && !addonsData.noBrowse) ctx.run(loadUpdatesInBackground);
+  }
+
+  try {
+    await initialLoad();
   } catch (e) {
     if (isLeft(e)) return;
     const node = errorState("无法加载已安装列表", e, {
       onRetry: () => ctx.run(async () => {
-        page.replaceChildren(skeletonRows({ count: 6, widths: [72, 58, 66, 52, 62, 46] }));
-        await fetchAddons(true);
-        renderLayout();
+        try {
+          await initialLoad();
+        } catch (err) {
+          if (!isLeft(err)) {
+            const errNode = errorState("无法加载已安装列表", err, { onRetry: () => ctx.run(initialLoad) });
+            if (errNode) page.replaceChildren(h("div", { class: "ad-err-box" }, errNode));
+          }
+        }
       }),
     });
     if (node) page.replaceChildren(h("div", { class: "ad-err-box" }, node));

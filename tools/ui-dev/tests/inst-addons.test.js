@@ -83,7 +83,7 @@ module.exports = {
     await page.waitForSelector('.ad-row[data-file="journeymap-1.1.jar.disabled"]');
     await page.click('.ad-row[data-file="journeymap-1.1.jar.disabled"] .ad-del-btn');
     await page.waitForSelector("#dialogs .k-dlg");
-    t.ok((await page.textContent("#dialogs .k-dlg")).includes("保留最近 5 份"), "删除确认框说明移入已删除并保留最近 5 份");
+    t.ok((await page.textContent("#dialogs .k-dlg")).includes("保留最近 5 次"), "删除确认框说明移入已删除并保留最近 5 次");
     await page.click('#dialogs [data-key="ok"]');
     await t.until(async () => (await page.locator('.ad-row[data-file="journeymap-1.1.jar.disabled"]').count()) === 0, "删除后从已安装列表移除");
   },
@@ -145,5 +145,93 @@ module.exports = {
     t.eq(await page.locator(".ad-allup-btn").count(), 0, "other 核心不显示全部更新");
     t.ok((await page.textContent(".ad-other-tip")).includes("其他（按原样启动）"), "展示 other 核心说明条");
     t.eq(await page.locator(".ad-row").count(), 1, "展示本地文件夹内已有文件");
+  },
+
+  "40 个模组可滚到最后一项（二.13）、筛选与开关不重建列表（三.4）及首屏不卡查更新（三.6）": async t => {
+    const many = Array.from({ length: 40 }, (_, idx) => {
+      const n = String(idx + 1).padStart(2, "0");
+      return {
+        file: `mod-${n}.jar`,
+        id: `mod${n}`,
+        name: `Test Mod ${n}`,
+        version: "1.0.0",
+        recognized: true,
+        projectId: `pid-${n}`,
+        ...(idx === 0 ? {
+          update: {
+            from: "1.0.0",
+            to: "1.1.0",
+            versionId: "v2",
+            fileName: "mod-01-1.1.jar",
+            url: "https://cdn.modrinth.com/mod-01.jar",
+            sha1: "4444444444444444444444444444444444444444",
+            size: 1024,
+          },
+        } : {}),
+      };
+    });
+    await t.state({
+      stage4: {
+        active: true,
+        addons: { "机械动力整合包": many },
+      },
+    });
+
+    let releaseUpdates;
+    const updatesHeld = new Promise(r => { releaseUpdates = r; });
+    const page = await t.open(addonsUrl("机械动力整合包"), {
+      setup: async ctx => {
+        await ctx.route("**/api/instances/*/addons*", async route => {
+          if (route.request().url().includes("updates=1")) await updatesHeld;
+          await route.continue();
+        });
+      },
+    });
+    // 三.6：?updates=1 尚未返回时，40 个本地已装模组应已立刻渲染
+    await page.waitForSelector('.ad-row[data-file="mod-40.jar"]');
+    t.eq(await page.locator(".ad-row").count(), 40, "本地 40 个模组先于查更新渲染完成（三.6）");
+    t.eq(await page.locator(".ad-allup-btn").count(), 0, "查更新返回前不显示全部更新");
+
+    // 放行 ?updates=1 后，原地补齐全部更新按钮
+    releaseUpdates();
+    await page.waitForSelector(".ad-allup-btn");
+    t.ok((await page.textContent(".ad-allup-btn")).includes("全部更新 · 1"), "后台查更新返回后补齐全部更新（三.6）");
+
+    // 二.13：滚动已安装列表到底部，第 40 项可见且有自定义细滚动条
+    const scrollInfo = await page.evaluate(() => {
+      const wrap = document.querySelector(".ad-list-wrap");
+      const list = document.querySelector(".ad-list");
+      const last = document.querySelector('.ad-row[data-file="mod-40.jar"]');
+      if (!wrap || !list || !last) return null;
+      list.scrollTop = list.scrollHeight;
+      const lr = list.getBoundingClientRect();
+      const er = last.getBoundingClientRect();
+      return {
+        hasScroll: wrap.classList.contains("k-scroll") && !!wrap.querySelector(":scope > .k-thumb"),
+        canScroll: list.scrollHeight > list.clientHeight,
+        scrolled: list.scrollTop > 0,
+        lastVisible: er.bottom <= lr.bottom + 2 && er.top >= lr.top - 2,
+      };
+    });
+    t.ok(scrollInfo && scrollInfo.hasScroll && scrollInfo.canScroll && scrollInfo.scrolled && scrollInfo.lastVisible, "40 个模组可滚动到第 40 项并可见（二.13）");
+
+    // 三.4：打标记在第一行和第二行 DOM 上，筛选和开关切换均不重建行节点
+    await page.evaluate(() => {
+      document.querySelector('.ad-row[data-file="mod-01.jar"]').__keepRef = "r1";
+      document.querySelector('.ad-row[data-file="mod-02.jar"]').__keepRef = "r2";
+    });
+    const filterIn = page.locator(".ad-filter .k-field-in");
+    await filterIn.fill("Test Mod 01");
+    await t.until(async () => await page.locator('.ad-row[data-file="mod-02.jar"]').evaluate(el => el.hidden), "过滤隐藏不匹配行");
+    await filterIn.fill("");
+    await t.until(async () => !(await page.locator('.ad-row[data-file="mod-02.jar"]').evaluate(el => el.hidden)), "清空过滤恢复显示");
+    await page.click('.ad-row[data-file="mod-01.jar"] .k-sw');
+    await t.until(async () => (await page.locator('.ad-row[data-file="mod-01.jar.disabled"]').count()) === 1, "停用 mod-01 成功");
+    const sameNodes = await page.evaluate(() => {
+      const r1 = document.querySelector('.ad-row[data-file="mod-01.jar.disabled"]');
+      const r2 = document.querySelector('.ad-row[data-file="mod-02.jar"]');
+      return !!(r1 && r1.__keepRef === "r1" && r2 && r2.__keepRef === "r2");
+    });
+    t.ok(sameNodes, "筛选和开关切换均原地更新不重建行节点（三.4）");
   },
 };

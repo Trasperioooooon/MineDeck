@@ -206,5 +206,23 @@ module.exports = {
     await page.click('.wd-foot [data-wd-act="done"]');
     await page.waitForSelector(".wd-home");
     await t.until(() => (t.mock.state.world.discards || []).length > discardsBefore, "放弃扫描时调用 /api/world/discard（三.7）");
+
+    // 4) (c) 导入失败时显示「导入未完成，已退回导入前的存档。」、复制报错按钮及「重新核对地图」「返回换地图」
+    await t.state({
+      stage4: { active: true },
+      world: { reset: true, quick: true, taskFail: "rename world: Access is denied." },
+    });
+    await page.fill(".wd-prow input", "D:\\Maps\\plain");
+    await page.click('.wd-prow button[aria-label="检测地图路径"]');
+    await page.waitForSelector(".wd-cand");
+    await page.click('.wd-foot .k-btn-pri:has-text("下一步")');
+    await page.waitForSelector(".wd-rel");
+    await page.click('.wd-foot .k-btn-pri:has-text("开始导入")');
+    await page.waitForSelector("#dialogs .k-dlg");
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(async () => (await page.locator(".wd-msg.is-err").count()) === 1, "导入失败显示错误提示（二.2 c）", 6000);
+    t.ok((await page.textContent(".wd-msg.is-err")).includes("导入未完成，已退回导入前的存档。"), "失败文案对齐草图");
+    t.eq(await page.locator('.wd-msg.is-err button[aria-label="复制报错信息"]').count(), 1, "失败态带复制报错信息按钮");
+    t.eq(await page.locator('.wd-foot [data-wd-act="again"]:not([hidden])').count(), 1, "失败后显示「重新核对地图」");
   },
 };

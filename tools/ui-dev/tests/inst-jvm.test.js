@@ -145,4 +145,112 @@ module.exports = {
     await p4.waitForSelector(".st-jv");
     t.eq(await p4.locator(".st-build").count(), 0, "other 核心隐藏构建下拉（A6）");
   },
+
+  "非最新构建无 null、最新只给第一项、首屏不卡 builds、预览失败不编造、分步保存照实与 400 标红（二.10/三.3/三.6/三.10/三.11）": async t => {
+    t.allowErrors = true; // 本用例主动注入 400/500 响应，最后手动校验无未捕获脚本错误
+    await t.state({
+      stage4: { active: true },
+      inst: { name: "机械动力整合包", build: "231", extraJvm: ["-Xmx2G", "-XX:+UseG1GC"] },
+    });
+
+    // 1) 三.6：/api/builds 延迟时不卡首屏，本地内存条先画出
+    let releaseBuilds;
+    const buildsHeld = new Promise(r => { releaseBuilds = r; });
+    const pSlow = await t.open(jvmUrl("机械动力整合包"), {
+      setup: async ctx => {
+        await ctx.route("**/api/builds*", async route => {
+          await buildsHeld;
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              ok: true,
+              data: [
+                { id: "232", label: "2026-10-20", recommended: false },
+                { id: "231", label: "2026-10-18", recommended: true },
+              ],
+            }),
+          });
+        });
+      },
+    });
+    await pSlow.waitForSelector(".st-jv .mg-root");
+    t.ok((await pSlow.textContent(".st-build")).includes("加载"), "builds 未返回前本地内存条先画出、构建处显示加载中（三.6）");
+    releaseBuilds();
+    await t.until(async () => !(await pSlow.textContent(".st-build")).includes("加载"), "builds 返回后补齐构建列表");
+
+    // 2) 二.10：当前为非最新构建 231，构建按钮中不含 "null"
+    const buildBtnText = await pSlow.textContent(".st-build");
+    t.ok(!buildBtnText.includes("null"), "非最新构建名里绝不含 null（二.10）");
+
+    // 3) 三.3：打开构建下拉，只有第一项（232）标「最新」，recommended:true 的第二项（231）不标「最新」
+    await pSlow.click(".st-build");
+    await pSlow.waitForSelector("#menus .k-menu-it");
+    const menuItems = await pSlow.evaluate(() => [...document.querySelectorAll("#menus .k-menu-it")].map(el => el.textContent.trim()));
+    t.ok(menuItems[0].includes("最新"), "构建列表第一项应标「最新」（三.3）");
+    t.ok(!menuItems[1].includes("最新"), "非第一项即使 recommended=true 也不标「最新」（三.3）");
+    await pSlow.keyboard.press("Escape");
+
+    // 4) 三.10：/settings/preview 失败时不编造 -jar server.jar，显示读不到且复制键禁用
+    await pSlow.route("**/settings/preview", route => route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: false, error: "预览服务暂不可用" }),
+    }));
+    await pSlow.click('.st-hb[data-act="preview"]');
+    await pSlow.waitForSelector(".st-pvp .st-pvt.is-err");
+    const pvText = await pSlow.textContent(".st-pvp .st-pvt");
+    t.ok(pvText.includes("无法读取") && !pvText.includes("server.jar"), "预览失败照实显示读不到且不编造 server.jar（三.10）");
+    t.eq(await pSlow.locator(".st-pvp .st-pv-copy").isDisabled(), true, "预览失败时禁用复制按钮");
+    await pSlow.keyboard.press("Escape");
+
+    // 5) 三.10：后端因为老的 -Xmx 回 400 时，把对应那一行 .st-jr 标红
+    await pSlow.route("**/api/instances/*/settings", route => route.fulfill({
+      status: 400,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: false, error: "自定义 JVM 参数中不要包含 -Xmx/-Xms" }),
+    }));
+    await pSlow.click('.mg-pre button[data-val="2048"]');
+    await pSlow.click(".k-sbar-save");
+    await t.until(async () => await pSlow.evaluate(() => {
+      const row = [...document.querySelectorAll(".st-jr")].find(r => r.textContent.includes("-Xmx2G"));
+      return !!(row && row.classList.contains("is-bad"));
+    }), "后端因 -Xmx 回 400 时将对应参数行标红（三.10）");
+    await pSlow.unroute("**/api/instances/*/settings");
+    // 删掉老的 -Xmx2G 行恢复可保存
+    await pSlow.click('.st-jr:has-text("-Xmx2G") .st-jx');
+    await t.until(async () => (await pSlow.locator(".st-jr.is-bad").count()) === 0, "删除冲突行后清除标红");
+
+    // 6) 三.10：同时改内存和构建，构建保存失败时明确提示内存已保存、构建失败
+    await pSlow.route("**/api/instances/*/build", route => route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: false, error: "下载构建超时" }),
+    }));
+    await pSlow.click(".st-build");
+    await pSlow.waitForSelector("#menus .k-menu-it");
+    await pSlow.click('#menus .k-menu-it:has-text("232")');
+    await pSlow.click(".k-sbar-save");
+    await t.until(async () => {
+      const txt = await pSlow.textContent("#toasts");
+      return txt.includes("已保存") && txt.includes("核心构建") && txt.includes("失败");
+    }, "部分保存成功、构建失败时照实说明各自结果（三.10）");
+
+    // 7) 三.11：有玩家在线时点「立即重启」先弹确认框
+    await t.state({
+      stage4: { active: true },
+      inst: { name: "生存服 · 朋友", status: "running", onlineCount: 3 },
+    });
+    const pRe = await t.open(jvmUrl("生存服 · 朋友"));
+    await pRe.waitForSelector(".st-jv");
+    await pRe.click('.mg-pre button:has-text("2G")');
+    await pRe.click(".k-sbar-save");
+    await pRe.waitForSelector(".st-restart-btn");
+    await pRe.click(".st-restart-btn");
+    await pRe.waitForSelector("#dialogs .k-dlg");
+    t.ok((await pRe.textContent("#dialogs .k-dlg")).includes("3 名玩家在线"), "JVM 页有玩家在线点立即重启先弹确认框（三.11）");
+    await pRe.click('#dialogs [data-key="cancel"]');
+    const scriptErrs = t.errors.filter(e => !e.includes("Failed to load resource"));
+    t.eq(scriptErrs, [], "不应存在未捕获脚本报错");
+  },
 };

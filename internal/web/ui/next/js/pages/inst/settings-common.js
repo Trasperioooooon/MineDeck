@@ -402,7 +402,7 @@ export function mount(ctx, shell) {
         h("span", { html: icon(restarting ? "spinner" : "refresh", restarting ? "k-spin" : "") }).firstElementChild,
         h("span", { text: restarting ? "正在重启" : "立即重启" }),
       );
-      btn.addEventListener("click", () => doRestart());
+      btn.addEventListener("click", () => ctx.run(doRestart));
       savebar.setNote([
         h("span", { html: icon("warn") }).firstElementChild,
         h("span", { text: "已保存，重启服务器后生效" }),
@@ -598,7 +598,7 @@ export function mount(ctx, shell) {
       tip: tipOf(p),
       disabled: !isLive(),
       reason: "游戏规则：服务器运行后可切换",
-      onChange: async on => {
+      onChange: on => ctx.run(async () => {
         const nextVal = on ? "true" : "false";
         const prevVal = grVals[p.key];
         grVals[p.key] = nextVal;
@@ -612,7 +612,7 @@ export function mount(ctx, shell) {
           if (isLeft(e)) throw e;
           toastErr(`切换「${p.label}」失败`, e);
         }
-      },
+      }),
     });
     const wrap = h("div", {
       class: "st-sw-wrap",

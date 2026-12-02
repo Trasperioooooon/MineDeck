@@ -985,10 +985,10 @@ export function mount(ctx, shell) {
         taskRefs.msgEl.hidden = false;
         taskRefs.msgEl.className = "wd-msg is-err";
         const errHintText = snap.errHint || "请查看上方过程记录中的具体报错原因";
-        const copyBtn = createCopyButton(() => String(snap.error || ""), {
+        const copyBtn = createCopyButton({
+          text: () => String(snap.error || ""),
           label: "复制报错信息",
           tip: "复制报错信息",
-          className: "k-btn-ico",
         });
         taskRefs.msgEl.replaceChildren(
           h("span", { class: "wd-msg-main" },

@@ -5324,9 +5324,11 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     const noBrowse = i.core === "other";
     const isPlug = plugCores.has(i.core);
     const dir = isPlug ? "plugins" : "mods";
-    const items = stage4AddonsOf().map(x => ({ ...x, ...(noBrowse ? { update: undefined } : {}) }));
+    const qUpdates = new URL(req.url, "http://x").searchParams.get("updates");
+    const skipUpdates = noBrowse || qUpdates === "0" || qUpdates === "false";
+    const items = stage4AddonsOf().map(x => ({ ...x, ...(skipUpdates ? { update: undefined } : {}) }));
     const disabled = items.filter(x => x.disabled).length;
-    const updatable = noBrowse ? 0 : items.filter(x => x.update).length;
+    const updatable = skipUpdates ? 0 : items.filter(x => x.update).length;
     const out = {
       dir,
       core: i.core,
