@@ -108,8 +108,8 @@ module.exports = {
     await page.waitForSelector(".st-jv .st-build");
     t.eq(await page.locator(".st-build").getAttribute("aria-disabled"), "true", "运行中构建下拉置灰");
 
-    // 2. 点击内存预设 2G，出现「保存后需重启生效」，保存后出现「立即重启」
-    await page.click('.mg-pre button:has-text("2G")');
+    // 2. 点击内存预设 2 GB，出现「保存后需重启生效」，保存后出现「立即重启」
+    await page.click('.mg-pre button:has-text("2 GB")');
     t.ok((await page.textContent(".k-sbar-note")).includes("保存后需重启生效"), "运行中改动显示保存后需重启生效");
     await page.click(".k-sbar-save");
     await page.waitForSelector(".st-restart-btn");

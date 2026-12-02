@@ -72,7 +72,7 @@ module.exports = {
     t.eq(init.blk, false, "16 GB 不应进入两块模式");
     t.eq(init.cap, 7680, "7900 MB 可用向下取整上限应为 7680 MB");
     t.eq(init.valText, "4 GB", "初始显示 4 GB");
-    t.eq(init.dis, [["2G", false], ["4G", false], ["8G", true], ["16G", true]], "超过上限的 8G/16G 预设应禁用");
+    t.eq(init.dis, [["2 GB", false], ["4 GB", false], ["8 GB", true], ["16 GB", true]], "超过上限的 8 GB / 16 GB 预设应禁用");
 
     // 键盘方向键、End、Home
     await page.focus(".mg-bar");
@@ -84,23 +84,28 @@ module.exports = {
     await page.keyboard.press("Home");
     t.eq(await page.evaluate(() => window.MG.grid.value), 512, "Home 应回到最小 512 MB");
 
-    // 就地输入：支持 4.5g、3000m 四舍五入、超上限拒绝
+    // 就地输入：支持 4.5g、.5g、3000m 原样保留、超上限拒绝
     await page.click(".k-step-val");
     await page.fill(".k-step-in", "4.5g");
     await page.keyboard.press("Enter");
     t.eq(await page.evaluate(() => window.MG.grid.value), 4608, "输入 4.5g 应生效为 4608 MB");
 
     await page.click(".k-step-val");
+    await page.fill(".k-step-in", ".5g");
+    await page.keyboard.press("Enter");
+    t.eq(await page.evaluate(() => window.MG.grid.value), 512, "输入 .5g 应生效为 512 MB");
+
+    await page.click(".k-step-val");
     await page.fill(".k-step-in", "3000m");
     await page.keyboard.press("Enter");
-    t.eq(await page.evaluate(() => window.MG.grid.value), 3072, "输入 3000m 应四舍五入到 3072 MB");
+    t.eq(await page.evaluate(() => window.MG.grid.value), 3000, "输入 3000m 应按草图原样保留为 3000 MB");
 
     await page.click(".k-step-val");
     await page.fill(".k-step-in", "12g");
     await page.keyboard.press("Enter");
     t.ok(await page.evaluate(() => document.querySelector(".k-step").classList.contains("is-bad")), "输入超过上限应标红拦截");
     await page.keyboard.press("Escape");
-    t.eq(await page.evaluate(() => window.MG.grid.value), 3072, "按 Esc 应维持原值 3072 MB");
+    t.eq(await page.evaluate(() => window.MG.grid.value), 3000, "按 Esc 应维持原值 3000 MB");
   },
 
   ">32GB 两块模式、既有非 512MB 与超上限回落、代理预设及浅色主题": async t => {
@@ -135,9 +140,18 @@ module.exports = {
     await page.click(".k-step button:first-of-type");
     t.eq(await page.evaluate(() => window.MG.grid.value), 20480, "超上限点减号应一步回落到上限 20480 MB");
 
-    // 代理端预设切换为 512M / 1G / 2G
+    // 代理端预设切换为 0.5 GB / 1 GB / 2 GB
     await page.evaluate(() => window.MG.grid.setProxy(true));
     const proxyPres = await page.evaluate(() => [...document.querySelectorAll(".mg-mp")].map(b => b.textContent));
-    t.eq(proxyPres, ["0.5G", "1G", "2G"], "代理端快捷预设应切为 0.5G / 1G / 2G");
+    t.eq(proxyPres, ["0.5 GB", "1 GB", "2 GB"], "代理端快捷预设应切为 0.5 GB / 1 GB / 2 GB");
+
+    // 可用上限低于默认（4 GB）时在预设右侧展示「可用内存不足」
+    await page.evaluate(() => {
+      window.MG.grid.setProxy(false);
+      window.MG.grid.setMemInfo({ ramMb: 8192, availMb: 2048, capMb: 2048 });
+      window.MG.grid.setValue(2048, { silent: true });
+    });
+    const lowTxt = await page.textContent(".mg-low");
+    t.eq(lowTxt.trim(), "可用内存不足", "可用上限低于默认 4 GB 时应显示「可用内存不足」");
   },
 };

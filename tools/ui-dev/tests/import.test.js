@@ -22,12 +22,12 @@ module.exports = {
 
     await page.evaluate(() => { location.hash = "#/create/transfer"; });
     await page.waitForFunction(() => location.hash === "#/import/transfer");
-    await page.waitForFunction(() => document.querySelector("#imp-q")?.textContent === "选择交接包");
+    await page.waitForFunction(() => document.querySelector("#imp-q")?.textContent === "选择交接包以进行下一步");
     t.eq(await page.$$eval("#wnav .wnav-dot:not(.out)", els => els.length), 2, "导入交接包应为 2 步");
 
     await page.evaluate(() => { location.hash = "#/create/adopt"; });
     await page.waitForFunction(() => location.hash === "#/import/adopt");
-    await page.waitForFunction(() => document.querySelector("#imp-q")?.textContent === "选择服务器文件夹");
+    await page.waitForFunction(() => document.querySelector("#imp-q")?.textContent === "选择服务器文件夹以进行下一步");
     await page.waitForSelector("#imp-adopt-pick");
     t.eq(await page.$$eval("#wnav .wnav-dot:not(.out)", els => els.length), 2, "接管本地服应为 2 步");
     t.ok(!(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)), "接管本地服不应出现竖向滚动条");
@@ -236,5 +236,219 @@ module.exports = {
     await page.waitForSelector("#imp-adopt-lowdisk");
     t.eq(await page.$eval("#imp-adopt-place .k-seg-opt.is-on", el => el.dataset.value), "inplace", "空间不足时应自动选中在原位置接管");
     t.eq(await page.$eval('#imp-adopt-place .k-seg-opt[data-value="copy"]', el => el.getAttribute("aria-disabled")), "true", "空间不足时复制选项应禁用");
+  },
+
+  "复审回归（#8/#9/#10/#16 及建议 #7/#9/#13）：localSource、managed 接管、返回修改方案 A、复制段不截字与交接包 Java": async t => {
+    // 1. #8 & 建议 #13：整合包选择本地来源目录并开白名单，断言请求体发 localSource 与小写 whitelist
+    const page = await t.open("#/import/modpack");
+    await page.waitForSelector(".imp-dz");
+    await page.route("**/api/pickdir", route => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, data: { path: "D:\\LocalMods" } }),
+    }));
+    await page.setInputFiles('input[type="file"]', {
+      name: "opt-pack.mrpack",
+      mimeType: "application/octet-stream",
+      buffer: Buffer.from("PK\x03\x04mr"),
+    });
+    await page.waitForSelector("#imp-pend-strip");
+    await page.click("#imp-pend-strip button");
+    await page.waitForFunction(() => document.querySelector("#imp-pend-strip button")?.textContent.includes("已选本地来源"));
+
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".s3-cov");
+    await page.fill(".s3-ie.is-title", "本地来源服");
+    await page.click("#imp-eula .k-sw");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".s3-wt-wl .k-sw");
+    await page.click(".s3-wt-wl .k-sw");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForFunction(() => location.hash.startsWith("#/task/task-mp-"));
+    const mpReq = (await t.state()).stage3.lastModpackCreate;
+    t.eq(mpReq.localSource, "D:\\LocalMods", "#8 整合包本地来源应发 localSource");
+    t.eq("localDir" in mpReq, false, "#8 不应再发 localDir");
+    t.eq(mpReq.whitelist, true, "建议 #13 整合包白名单字段应为小写 whitelist");
+
+    // 2. #9/#16 + 建议 #9：接管 managed 文件夹不被拦、复制分段不截字（深浅两色）、第一步无「端口与内存」、切换未识别启动文件清空核心且保留编辑器
+    await t.state({
+      stage3: {
+        adoptOverride: {
+          managed: true,
+          canCopy: true,
+          targets: [
+            { target: "paper-1.21.4.jar", label: "paper-1.21.4.jar", core: "paper", mc: "1.21.4", build: "230" },
+            { target: "mystery.jar", label: "mystery.jar", core: "", mc: "", build: "" },
+          ],
+          launchTarget: "paper-1.21.4.jar",
+          core: "paper",
+          mc: "1.21.4",
+        },
+      },
+    });
+    for (const theme of ["dark", "light"]) {
+      const ap = await t.open("#/import/adopt", { theme });
+      await ap.waitForSelector("#imp-adopt-path");
+      await ap.fill("#imp-adopt-path", "D:\\OldServers\\ManagedSrv");
+      await ap.click("#imp-adopt-scan-btn");
+      await ap.waitForSelector("#imp-adopt-place");
+
+      // #16：「复制到 MineDeck 的服务器文件夹（原文件夹保持不变）」不截字
+      const clip = await ap.$eval('#imp-adopt-place .k-seg-opt[data-value="copy"]', el => ({
+        sw: el.scrollWidth,
+        cw: el.clientWidth,
+        txt: el.textContent.trim(),
+      }));
+      t.ok(clip.sw <= clip.cw + 1, `#16(${theme}) 复制选项不应截字：scrollWidth=${clip.sw}, clientWidth=${clip.cw}`);
+
+      if (theme === "dark") {
+        // #9：managed 允许下一步且提示恢复配置
+        t.ok((await ap.textContent(".imp-notes")).includes("曾由 MineDeck 管理"), "#9 managed 文件夹应展示恢复说明");
+        t.ok(await ap.getAttribute("#wnav .wbtn-next", "aria-disabled") !== "true", "#9 managed 文件夹不应拦截下一步");
+        // 建议 #9：第一步不出现「端口与内存」
+        t.ok(!(await ap.textContent(".imp-facts")).includes("端口与内存"), "建议 #9 接管第一步不应再写「端口与内存」");
+        // 建议 #9：点开「识别有误？更改」后切到未识别的 mystery.jar，编辑器保持打开且核心/版本清空拦截下一步
+        await ap.click("#imp-adopt-edit-core");
+        await ap.waitForSelector(".s3-cchip");
+        await ap.click('.imp-cand-row[data-target="mystery.jar"]');
+        await ap.waitForSelector(".s3-cchip");
+        t.eq(await ap.getAttribute("#wnav .wbtn-next", "aria-disabled"), "true", "建议 #9 切到未识别核心的启动文件后下一步应拦截");
+      }
+    }
+
+    // 3. 建议 #7：交接包 Java 选择器不提供自选 java.exe、禁用损坏项、且提交不含 javaPath
+    await t.state({
+      stage3: { transferOverride: { eula: true, name: "交接测试服" } },
+      stage5: { javaChecks: { 17: { ok: false, error: "文件已损坏" } } },
+    });
+    const tp = await t.open("#/import/transfer");
+    await tp.waitForSelector(".imp-dz");
+    await tp.setInputFiles('input[type="file"]', {
+      name: "demo.mdpack",
+      mimeType: "application/zip",
+      buffer: Buffer.from("PK\x03\x04t"),
+    });
+    await tp.waitForSelector(".imp-cov");
+    await tp.click("#wnav .wbtn-next");
+    await tp.waitForSelector(".imp-jrow");
+    const jTexts = await tp.$$eval(".imp-jrow", els => els.map(e => e.textContent.trim()));
+    t.ok(!jTexts.some(x => x.includes("（系统）")), "建议 #7 Java 列表不应再显示「（系统）」：" + JSON.stringify(jTexts));
+    t.eq(await tp.$(".imp-jcustom"), null, "建议 #7 交接包不应提供本地 java.exe 选择按钮");
+    await tp.click("#wnav .wbtn-next");
+    await tp.waitForFunction(() => location.hash.startsWith("#/task/"));
+    const trReq = (await t.state()).lastTransferImport;
+    t.eq("javaPath" in (trReq || {}), false, "建议 #7 交接包提交请求不应包含 javaPath");
+
+    // 4. #10（方案 A）：整合包、地图、交接包失败后「返回修改」落回第一步，重新选文件/地图后保留已改名称与端口
+    const checkOptionA = async (flow, failId, uploadFn, stepToCfg) => {
+      await t.state({
+        stage3: {
+          tasks: {
+            [failId]: {
+              id: failId,
+              title: "导入任务失败",
+              kind: flow === "modpack" ? "modpack" : flow === "transfer" ? "transfer-in" : "",
+              steps: [{ name: "下载服务端核心", status: "error" }],
+              ended: true,
+              error: "模拟导入失败",
+              canRetry: false,
+              log: ["❌ 模拟导入失败"],
+            },
+          },
+        },
+      });
+      const p = await t.open(`#/import/${flow}`);
+      await p.route(flow === "modpack" ? "**/api/import/modpack/create" : flow === "transfer" ? "**/api/transfer/import" : "**/api/instances", async route => {
+        if (route.request().method() !== "POST") return route.continue();
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json; charset=utf-8",
+          body: JSON.stringify({ ok: true, data: { taskId: failId } }),
+        });
+      });
+      await uploadFn(p);
+      await stepToCfg(p, `保留名_${flow}`, "25591");
+      await p.waitForFunction(id => location.hash === `#/task/${id}`, failId);
+      await p.waitForSelector("#t-back-edit");
+      await p.click("#t-back-edit");
+      await p.waitForFunction(f => location.hash === `#/import/${f}`, flow);
+      await p.waitForSelector("#imp-qsub:not([hidden])");
+      t.ok((await p.textContent("#imp-qsub")).includes("已填写的配置将保留"), `#10(${flow}) 返回修改应落回第一步并提示保留配置`);
+      // 重新选择来源并进入配置步，验证名称与端口仍保留
+      await uploadFn(p);
+      await p.click("#wnav .wbtn-next");
+      if (flow === "map") {
+        await p.waitForSelector(".s3-vrow.is-on");
+        await p.click("#wnav .wbtn-next");
+        await p.waitForSelector(".mc-card");
+        await p.click("#wnav .wbtn-next");
+      }
+      await p.waitForSelector(".s3-cov");
+      t.eq(await p.inputValue(".s3-ie.is-title"), `保留名_${flow}`, `#10(${flow}) 重选来源后应保留已修改的名称`);
+      t.eq(await p.inputValue("#imp-port"), "25591", `#10(${flow}) 重选来源后应保留已修改的端口`);
+    };
+
+    await checkOptionA(
+      "modpack",
+      "t-mp-fail-a",
+      async p => {
+        await p.waitForSelector(".imp-dz");
+        await p.setInputFiles('input[type="file"]', { name: "pack-a.mrpack", mimeType: "application/octet-stream", buffer: Buffer.from("PK\x03\x04a") });
+        await p.waitForSelector(".imp-cov");
+      },
+      async (p, nm, port) => {
+        await p.click("#wnav .wbtn-next");
+        await p.waitForSelector(".s3-cov");
+        await p.fill(".s3-ie.is-title", nm);
+        await p.fill("#imp-port", port);
+        await p.click("#imp-eula .k-sw");
+        await p.click("#wnav .wbtn-next");
+        await p.waitForSelector(".s3-link");
+        await p.click("#wnav .wbtn-next");
+      },
+    );
+
+    await checkOptionA(
+      "transfer",
+      "t-tr-fail-a",
+      async p => {
+        await p.waitForSelector(".imp-dz");
+        await p.setInputFiles('input[type="file"]', { name: "tr-a.mdpack", mimeType: "application/zip", buffer: Buffer.from("PK\x03\x04b") });
+        await p.waitForSelector(".imp-cov");
+      },
+      async (p, nm, port) => {
+        await p.click("#wnav .wbtn-next");
+        await p.waitForSelector(".s3-cov");
+        await p.fill(".s3-ie.is-title", nm);
+        await p.fill("#imp-port", port);
+        await p.click("#wnav .wbtn-next");
+      },
+    );
+
+    await checkOptionA(
+      "map",
+      "t-map-fail-a",
+      async p => {
+        await p.waitForSelector("#imp-map-launchers");
+        await p.click("#imp-map-launchers");
+        await p.waitForSelector('.imp-svr[data-save-folder="Survival3"]');
+        await p.click('.imp-svr[data-save-folder="Survival3"]');
+        await p.waitForSelector(".imp-cov");
+      },
+      async (p, nm, port) => {
+        await p.click("#wnav .wbtn-next");
+        await p.waitForSelector('.s3-vrow[data-ver="1.19.4"].is-on');
+        await p.click("#wnav .wbtn-next");
+        await p.waitForSelector(".mc-card");
+        await p.click("#wnav .wbtn-next");
+        await p.waitForSelector(".s3-cov");
+        await p.fill(".s3-ie.is-title", nm);
+        await p.fill("#imp-port", port);
+        await p.click("#imp-eula .k-sw");
+        await p.click("#wnav .wbtn-next");
+        await p.waitForSelector(".s3-link");
+        await p.click("#wnav .wbtn-next");
+      },
+    );
   },
 };

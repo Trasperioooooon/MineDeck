@@ -126,4 +126,85 @@ module.exports = {
     await t.until(() => tbPage.evaluate(() => !document.querySelector(".k-state")), "点击重试后应恢复正常");
     t.ok(t.errors.every(e => e.includes("502")), "不应出现 502 以外的页面报错：" + t.errors.join("; "));
   },
+
+  "复审回归：过滤后分页按页步进、连点防重与副标题不回退许可证/Modrinth": async t => {
+    const offsets = [];
+    let addCalls = 0;
+    const page = await t.open("#/", {
+      path: "/next/parts-mod-cart.html",
+      query: "?mode=draft&core=fabric&mc=1.21.4",
+      setup: async ctx => {
+        await ctx.route("**/next/parts-mod-cart.html*", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+        await ctx.route("**/api/modcart/search*", async route => {
+          const url = new URL(route.request().url());
+          const off = Number(url.searchParams.get("offset") || 0);
+          offsets.push(off);
+          // 模拟服务端滤掉客户端模组后首页只剩 16 条，但 total=40
+          const count = off === 0 ? 16 : 4;
+          const hits = Array.from({ length: count }, (_, idx) => ({
+            project_id: `mod-${off + idx}`,
+            slug: `mod-${off + idx}`,
+            title: `Mod ${off + idx}`,
+            description: "Test description",
+            downloads: 1000 - idx,
+            categories: ["utility"],
+            project_type: "mod",
+            client_side: "optional",
+            server_side: "required",
+            license: "MIT",
+          }));
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json; charset=utf-8",
+            body: JSON.stringify({ ok: true, data: { hits, total: 40, offset: off, more: off + 20 < 40 } }),
+          });
+        });
+        await ctx.route("**/api/modcart", async route => {
+          if (route.request().method() !== "POST" || new URL(route.request().url()).pathname !== "/api/modcart") return route.continue();
+          addCalls++;
+          await new Promise(r => setTimeout(r, 120));
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json; charset=utf-8",
+            body: JSON.stringify({
+              ok: true,
+              data: {
+                count: 1,
+                total: 1,
+                items: [{
+                  projectId: "mod-0",
+                  name: "Mod 0",
+                  license: "MIT",
+                  clientSide: "optional",
+                  serverSide: "required",
+                }],
+                local: [],
+              },
+            }),
+          });
+        });
+      },
+    });
+    await page.waitForFunction(() => !!window.MC);
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".mc-card[data-pid]").length >= 16), "首页应渲染 16 张过滤后的卡片");
+
+    // 1. 滚到底部加载下一页：即使首页不足 20 条，下一页 offset 也应推进到 20（而非 16）
+    await page.evaluate(() => {
+      const sc = document.querySelector(".mc-lwrap");
+      sc.scrollTop = sc.scrollHeight;
+      sc.dispatchEvent(new Event("scroll"));
+    });
+    await t.until(() => offsets.includes(20), "过滤后下一页应按页大小请求 offset=20，实际：" + JSON.stringify(offsets));
+
+    // 2. 连点两次同一卡片只发一次 POST /api/modcart/items，且清单行副标题不显示 MIT 或 Modrinth
+    await page.evaluate(() => {
+      const el = document.querySelector('.mc-card[data-pid="mod-0"]');
+      el.click();
+      el.click();
+    });
+    await t.until(() => page.evaluate(() => !!document.querySelector('.mc-crow[data-rk="mr:mod-0"]')), "应加入待装清单");
+    t.eq(addCalls, 1, "连续双击卡片应防重只发 1 次加入请求");
+    const whyText = (await page.textContent('.mc-crow[data-rk="mr:mod-0"] .mc-crow-why')).trim();
+    t.ok(!whyText.includes("MIT") && !whyText.includes("Modrinth"), "副标题不应回退为许可证名或 Modrinth，实际：" + whyText);
+  },
 };
