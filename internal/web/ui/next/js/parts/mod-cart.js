@@ -19,6 +19,7 @@ export const styles = ["parts/mod-cart.css"];
 const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]);
 const PAGE_SIZE = 20;
 const CAP = 100;
+const sharedHitMeta = new Map(); // projectId -> { client_side, server_side, description, icon_url }
 
 const MOD_CATS = [
   ["", "全部"],
@@ -151,10 +152,13 @@ export function createModCart(opts = {}) {
     depsSeq: 0,
     cart: { count: 0, total: 0, items: [], local: [], draftInst: "" },
     deps: { files: [], missing: [], optional: [], conflicts: [], unresolved: [] },
-    hitMeta: new Map(), // projectId -> { client_side, server_side, description, icon_url }
+    hitMeta: sharedHitMeta, // projectId -> { client_side, server_side, description, icon_url }
   };
 
   let searchTimer = 0;
+  const pendingProjects = new Set();
+  const pendingLocals = new Set();
+  let clearing = false;
 
   function queryParams(extra = {}) {
     const p = new URLSearchParams();
@@ -467,8 +471,8 @@ export function createModCart(opts = {}) {
       for (const hit of rawHits) st.hitMeta.set(hit.project_id, hit);
       st.hits = filterVisibleHits(rawHits);
       st.total = Number(res?.total) || st.hits.length;
-      st.more = !!res?.more;
-      st.offset = rawHits.length;
+      st.offset = (Number(res?.offset) || 0) + PAGE_SIZE;
+      st.more = !!res?.more && st.offset < CAP;
 
       await swapBatch(gridEl, el => {
         if (!st.hits.length) {
@@ -481,6 +485,7 @@ export function createModCart(opts = {}) {
         el.replaceChildren(frag);
       }, { dir, scrollContainer: gridScroll.list });
       gridScroll.paint();
+      if ((st.cart.items || []).length > 0) paintCart(false);
     } catch (e) {
       if (isLeft(e) || destroyed || seq !== st.searchSeq) return;
       st.loading = false;
@@ -501,7 +506,7 @@ export function createModCart(opts = {}) {
     gridScroll.paint();
 
     try {
-      const nextOffset = Math.min(80, Math.floor(st.offset / PAGE_SIZE) * PAGE_SIZE);
+      const nextOffset = Math.min(80, st.offset);
       const qs = queryParams({ q: st.q.trim(), category: st.cat, offset: nextOffset });
       const res = await api.get(`/api/modcart/search?${qs}`);
       if (destroyed || seq !== st.searchSeq) return;
@@ -511,8 +516,8 @@ export function createModCart(opts = {}) {
       const existing = new Set(st.hits.map(x => x.project_id));
       const added = filterVisibleHits(rawHits).filter(x => !existing.has(x.project_id));
       st.hits.push(...added);
-      st.offset += rawHits.length;
-      st.more = !!res?.more && st.offset < CAP && rawHits.length > 0;
+      st.offset = (Number(res?.offset) || nextOffset) + PAGE_SIZE;
+      st.more = !!res?.more && st.offset < CAP;
 
       const frag = document.createDocumentFragment();
       const newEls = [];
@@ -523,6 +528,7 @@ export function createModCart(opts = {}) {
       }
       if (!st.more) frag.appendChild(makeEndEl());
       gridEl.appendChild(frag);
+      if ((st.cart.items || []).length > 0) paintCart(false);
 
       if (!reduced() && newEls.length) {
         const dur = ms("--dur-in") || 220;
@@ -596,10 +602,12 @@ export function createModCart(opts = {}) {
 
     for (const it of st.cart.items || []) {
       const meta = st.hitMeta.get(it.projectId);
-      let why = meta?.description || it.license || "Modrinth";
-      if (n === "插件" && meta?.client_side === "required") why = "需客户端同步安装";
-      else if (n === "模组" && meta?.client_side && meta.client_side !== "required") why = "仅服务端，客户端无需安装";
-      else if (mode === "toolbox" && meta?.server_side === "unsupported") why = "仅客户端，服务端无需安装";
+      const cs = meta?.client_side || it.clientSide || "";
+      const ss = meta?.server_side || it.serverSide || "";
+      let why = meta?.description || "";
+      if (mode === "toolbox" && ss === "unsupported") why = "仅客户端，服务端无需安装";
+      else if (n === "插件" && cs === "required") why = "需客户端同步安装";
+      else if (n === "模组" && cs && cs !== "required") why = "仅服务端，客户端无需安装";
       rows.push({
         key: "mr:" + it.projectId,
         title: it.title || it.slug || it.projectId,
@@ -689,7 +697,14 @@ export function createModCart(opts = {}) {
 
     for (const entry of desired) {
       const prev = cartListEl.querySelector(`.mc-crow[data-rk="${CSS.escape(entry.key)}"]:not(.is-out)`);
-      if (prev) continue;
+      if (prev) {
+        const whyEl = prev.querySelector(".mc-crow-why");
+        if (whyEl && whyEl.textContent !== (entry.why || "")) {
+          whyEl.textContent = entry.why || "";
+          if (entry.whyTip) setTip(whyEl, entry.whyTip);
+        }
+        continue;
+      }
       const row = makeCartRow(entry);
       cartListEl.appendChild(row);
       if (!reduced()) {
@@ -733,7 +748,8 @@ export function createModCart(opts = {}) {
     let clientNeed = 0;
     for (const it of st.cart.items || []) {
       const m = st.hitMeta.get(it.projectId);
-      if (m?.client_side === "required") clientNeed++;
+      const cs = m?.client_side || it.clientSide || "";
+      if (cs === "required") clientNeed++;
     }
 
     noteEl.classList.remove("is-warn");
@@ -801,6 +817,8 @@ export function createModCart(opts = {}) {
   }
 
   async function addProjectById(projectId) {
+    if (pendingProjects.has(projectId) || clearing) return;
+    pendingProjects.add(projectId);
     try {
       const res = await api.post("/api/modcart", bodyTarget({ projectIds: [projectId] }));
       if (destroyed) return;
@@ -809,10 +827,14 @@ export function createModCart(opts = {}) {
       await refreshDeps();
     } catch (e) {
       if (!isLeft(e) && !destroyed) toastErr(`加入待装清单失败`, e);
+    } finally {
+      pendingProjects.delete(projectId);
     }
   }
 
   async function removeProject(projectId, rowEl) {
+    if (pendingProjects.has(projectId) || clearing) return;
+    pendingProjects.add(projectId);
     try {
       if (rowEl && !rowEl.classList.contains("is-out")) {
         rowEl.classList.add("is-out");
@@ -825,10 +847,14 @@ export function createModCart(opts = {}) {
       await refreshDeps();
     } catch (e) {
       if (!isLeft(e) && !destroyed) toastErr("从清单移除失败", e);
+    } finally {
+      pendingProjects.delete(projectId);
     }
   }
 
   async function removeLocal(sha1, rowEl) {
+    if (pendingLocals.has(sha1) || clearing) return;
+    pendingLocals.add(sha1);
     try {
       if (rowEl && !rowEl.classList.contains("is-out")) {
         rowEl.classList.add("is-out");
@@ -841,11 +867,14 @@ export function createModCart(opts = {}) {
       await refreshDeps();
     } catch (e) {
       if (!isLeft(e) && !destroyed) toastErr("移除本地文件失败", e);
+    } finally {
+      pendingLocals.delete(sha1);
     }
   }
 
   async function toggleProject(hit) {
     const id = hit.project_id;
+    if (pendingProjects.has(id) || clearing) return;
     st.hitMeta.set(id, hit);
     const inDirect = (st.cart.items || []).some(x => x.projectId === id);
     if (inDirect) {
@@ -856,6 +885,8 @@ export function createModCart(opts = {}) {
   }
 
   async function clearCart() {
+    if (clearing) return;
+    clearing = true;
     try {
       const res = await api.post("/api/modcart/clear", bodyTarget());
       if (destroyed) return;
@@ -864,6 +895,8 @@ export function createModCart(opts = {}) {
       paintCart(true);
     } catch (e) {
       if (!isLeft(e) && !destroyed) toastErr("清空待装清单失败", e);
+    } finally {
+      clearing = false;
     }
   }
 

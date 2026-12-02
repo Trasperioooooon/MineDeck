@@ -242,17 +242,7 @@ export function createWhoBar(opts = {}) {
   function validate() {
     if (isProxy || !whiteList) return { ok: true, why: "" };
     if (!flushInput()) {
-      return { ok: false, why: "玩家名仅限 1～16 位字母、数字或下划线" };
-    }
-    if (!players.length) {
-      const why = "请至少填写一个白名单玩家名，或关闭白名单";
-      if (namesBox) {
-        namesBox.classList.add("is-bad");
-        shake(namesBox);
-      }
-      showNote("名单是空的", false);
-      if (inputEl) inputEl.focus({ preventScroll: true });
-      return { ok: false, why };
+      return { ok: false, why: "玩家名不合法" };
     }
     return { ok: true, why: "" };
   }

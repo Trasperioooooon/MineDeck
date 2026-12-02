@@ -174,6 +174,7 @@ export function createCorePicker(opts = {}) {
   let verLoading = false;
   let verError = null;
   let verReqTok = 0;
+  let pendingPickNext = 0;
   let destroyed = false;
 
   const isMapMode = !!mapFilter;
@@ -382,8 +383,12 @@ export function createCorePicker(opts = {}) {
           },
           ondblclick: () => {
             if (disWhy) return;
-            selectCore(k);
-            if (mc && typeof opts.onPickNext === "function") opts.onPickNext(getState());
+            if (k !== core) selectCore(k);
+            if (!verLoading && mc && typeof opts.onPickNext === "function") {
+              opts.onPickNext(getState());
+            } else if (verLoading) {
+              pendingPickNext = verReqTok;
+            }
           },
         },
           h("span", { class: "s3-row-ic", html: pixelSvg(pxKey(k), 32) }),
@@ -418,7 +423,7 @@ export function createCorePicker(opts = {}) {
     if (verError) {
       verHl.style.opacity = "0";
       const errNode = errorState("加载版本列表失败", verError, { onRetry: () => loadVersionsForCore(core) });
-      verListEl.replaceChildren(verHl, errNode);
+      verListEl.replaceChildren(...(errNode ? [verHl, errNode] : [verHl]));
       verScroll.paint();
       return;
     }
@@ -478,8 +483,13 @@ export function createCorePicker(opts = {}) {
       mc = pickDefaultVersion(list);
       paintVersions(false);
       emit();
+      if (pendingPickNext === tok) {
+        pendingPickNext = 0;
+        if (mc && typeof opts.onPickNext === "function") opts.onPickNext(getState());
+      }
     } catch (e) {
       if (isLeft(e) || destroyed || tok !== verReqTok) return;
+      if (pendingPickNext === tok) pendingPickNext = 0;
       verLoading = false;
       verError = e;
       versions = [];
@@ -503,6 +513,9 @@ export function createCorePicker(opts = {}) {
       ? p.rec
       : (p.cores.find(c => !isCoreDisabled(c)) || p.cores[0]);
     core = nextCore;
+    mc = "";
+    versions = [];
+    pendingPickNext = 0;
     verQuery = "";
     verSearchInp.value = "";
     paintIntro(true);
@@ -513,6 +526,9 @@ export function createCorePicker(opts = {}) {
   function selectCore(k) {
     if (k === core) return;
     core = k;
+    mc = "";
+    versions = [];
+    pendingPickNext = 0;
     coreListEl.querySelectorAll("[data-core-pick]").forEach(el => {
       const on = el.dataset.corePick === core;
       el.classList.toggle("is-on", on);
@@ -526,6 +542,7 @@ export function createCorePicker(opts = {}) {
   }
 
   function selectVersion(v) {
+    pendingPickNext = 0;
     if (v === mc) return;
     mc = v;
     verListEl.querySelectorAll("[data-ver]").forEach(el => {
@@ -546,6 +563,7 @@ export function createCorePicker(opts = {}) {
     el: root,
     getState,
     setSelection(nextCore, nextMc) {
+      pendingPickNext = 0;
       if (nextCore) {
         core = nextCore;
         playIdx = playIndexOfCore(core);

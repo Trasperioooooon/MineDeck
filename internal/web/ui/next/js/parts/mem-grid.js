@@ -31,49 +31,60 @@ export function fmtMem(mb) {
 }
 
 /**
- * 解析内存输入：支持 4、4.5、4g、4gb、3000m、3000mb（不区分大小写，无单位按 GB）。
- * 有效值按 512 MB 四舍五入并限制在 [512, capMb] 内；非法或越界返回 NaN。
+ * 解析内存输入：支持 4、4.5、.5、4g、4gb、3000m、3000mb（不区分大小写，无单位按 GB）。
+ * 落成整数 MB（不强行圆整到 512 MB），限制在 [512, capMb] 内；非法或越界返回 NaN。
  */
 export function parseMemInput(raw, capMb) {
   const s = String(raw ?? "").trim().replace(/\s+/g, "");
-  const m = s.match(/^(\d+(?:\.\d+)?)(g|gb|m|mb)?$/i);
+  const m = s.match(/^(\d*\.?\d+)(g|gb|m|mb)?$/i);
   if (!m) return NaN;
   const num = parseFloat(m[1]);
   if (!Number.isFinite(num) || num <= 0) return NaN;
   const unit = (m[2] || "g").toLowerCase();
-  const mb = unit.startsWith("m") ? num : num * 1024;
-  if (mb < 512 || mb > capMb) return NaN;
-  const snapped = Math.round(mb / 512) * 512;
-  return Math.max(512, Math.min(capMb, snapped));
+  const mb = Math.round(unit.startsWith("m") ? num : num * 1024);
+  if (mb < 512 || (Number.isFinite(capMb) && capMb >= 512 && mb > capMb)) return NaN;
+  return mb;
 }
 
 function calcLayout(info) {
-  const total = Math.max(512, Math.floor(Number(info.ramMb) || 16384));
-  const availUnknown = !!info.availUnknown || !(Number(info.availMb) > 0);
-  const avail = availUnknown
-    ? Math.max(512, total - 2048)
-    : Math.min(total, Math.max(0, Math.floor(Number(info.availMb))));
+  const rawRam = Number(info?.ramMb);
+  const unloaded = !(rawRam > 0);
+  const loadFailed = !!info?.loadFailed;
+  const total = unloaded ? 0 : Math.max(512, Math.floor(rawRam));
+  const availUnknown = unloaded || !!info?.availUnknown || !(Number(info?.availMb) > 0);
+  const avail = unloaded
+    ? 0
+    : availUnknown
+      ? Math.max(512, total - 2048)
+      : Math.min(total, Math.max(0, Math.floor(Number(info.availMb))));
   const used = Math.max(0, total - avail);
-  const cap = Number(info.capMb) >= 512
+  const cap = Number(info?.capMb) >= 512
     ? Math.floor(Number(info.capMb))
-    : Math.max(512, Math.floor(avail / 512) * 512);
+    : unloaded
+      ? 0
+      : Math.max(512, Math.floor(avail / 512) * 512);
   const blocks = total > 32768;
   const cell = [512, 1024, 2048, 4096].find(c => total / c <= 40) || 4096;
-  const cells = Math.ceil(total / cell);
-  return { total, avail, used, cap, blocks, cell, cells, availUnknown };
+  const cells = unloaded ? 0 : Math.ceil(total / cell);
+  return { total, avail, used, cap, blocks, cell, cells, availUnknown, unloaded, loadFailed };
 }
 
 /**
  * 创建内存分配部件。
- * opts: { value, ramMb, availMb, capMb, availUnknown?, proxy?, kind?, presets?, label?, showDot?, onChange?(mb, prev) }
+ * opts: { value, ramMb, availMb, capMb, availUnknown?, proxy?, kind?, wantMb?, recTip?, presets?, label?, showDot?, onChange?(mb, prev) }
  */
 export function createMemGrid(opts = {}) {
   let proxy = !!opts.proxy;
   let kind = opts.kind || "";
+  let customWantMb = Number(opts.wantMb) > 0 ? Math.floor(Number(opts.wantMb)) : 0;
+  let customRecTip = opts.recTip || "";
   let customPresets = Array.isArray(opts.presets) ? opts.presets.slice() : null;
   let mem = calcLayout(opts);
-  let cur = Math.max(512, Math.round(Number(opts.value) || Math.min(2048, mem.cap)));
+  let cur = Math.max(512, Math.round(Number(opts.value) || (mem.cap >= 512 ? Math.min(2048, mem.cap) : 2048)));
   let destroyed = false;
+
+  const effectiveCap = () => (mem.cap >= 512 ? mem.cap : Math.max(cur, 65536));
+  const wantMbOf = () => customWantMb || (proxy ? 1024 : 4096);
 
   const legUsedVal = h("b");
   const legFreeVal = h("b");
@@ -103,7 +114,7 @@ export function createMemGrid(opts = {}) {
   const stepper = createStepper({
     value: cur,
     min: 512,
-    max: mem.cap,
+    max: effectiveCap(),
     step: 512,
     int: true,
     label: opts.label || "内存分配",
@@ -111,8 +122,10 @@ export function createMemGrid(opts = {}) {
     plusTip: "增加 0.5 GB",
     format: v => fmtMem(v),
     editText: v => (v % 512 ? `${v} MB` : fmtGB(v)),
-    parse: raw => parseMemInput(raw, mem.cap),
-    hint: () => `请输入 0.5～${fmtGB(mem.cap)}（或 512～${mem.cap} MB）之间的数值`,
+    parse: raw => parseMemInput(raw, mem.cap >= 512 ? mem.cap : Infinity),
+    hint: () => (mem.cap >= 512
+      ? `请输入 0.5～${fmtGB(mem.cap)}（或 512～${mem.cap} MB）之间的数值`
+      : "请输入不小于 0.5 GB（或 512 MB）的数值"),
     onChange: next => {
       const prev = cur;
       cur = next;
@@ -140,14 +153,15 @@ export function createMemGrid(opts = {}) {
   }
 
   function stepDir(dir) {
+    const cap = effectiveCap();
     if (dir < 0) {
-      if (cur > mem.cap) return mem.cap;
+      if (cur > cap) return cap;
       const down = cur % 512 ? Math.floor(cur / 512) * 512 : cur - 512;
       return Math.max(512, down);
     }
-    if (cur >= mem.cap) return cur;
+    if (cur >= cap) return cur;
     const up = cur % 512 ? Math.ceil(cur / 512) * 512 : cur + 512;
-    return Math.min(mem.cap, up);
+    return Math.min(cap, up);
   }
 
   function applyValue(next, { silent = false } = {}) {
@@ -164,11 +178,15 @@ export function createMemGrid(opts = {}) {
   }
 
   function barTip() {
-    const rec = proxy
-      ? "推荐 1 GB（代理端仅做转发，占用较低）"
-      : (kind === "mod" || ["forge", "neoforge", "fabric", "mohist", "banner"].includes(kind))
-        ? "模组服推荐分配 4 GB 以上"
-        : "小型服务器推荐分配 2～4 GB";
+    const rec = customRecTip
+      || (proxy
+        ? "建议 1 GB；代理端仅负责转发，内存占用低"
+        : (kind === "mod" || ["forge", "neoforge", "fabric", "mohist", "banner"].includes(kind))
+          ? "建议 4 GB 及以上"
+          : "小型服务器建议 2～4 GB");
+    if (mem.unloaded) {
+      return `${mem.loadFailed ? "未能读取系统内存信息" : "正在读取系统内存信息…"}\n${rec}`;
+    }
     const head = `本机总内存 ${fmtGB(mem.total)}${mem.blocks ? "" : ` · 每格 ${fmtGB(mem.cell)}`} · 可分配上限 ${fmtGB(mem.cap)}`;
     const note = mem.availUnknown ? "\n未能读取系统可用内存，上限按总内存预留 2 GB 估算" : "";
     return `${head}${note}\n${rec}`;
@@ -180,9 +198,12 @@ export function createMemGrid(opts = {}) {
     baEl = null;
     baFillEl = null;
     buEl = null;
-    knobEl = h("span", { class: "mg-knob" });
+    knobEl = null;
 
-    if (mem.blocks) {
+    if (mem.unloaded) {
+      cellsWrap.replaceChildren();
+    } else if (mem.blocks) {
+      knobEl = h("span", { class: "mg-knob" });
       buEl = h("i", { class: "mg-bu" });
       baFillEl = h("b", { class: "mg-ba-fill" });
       baEl = h("i", { class: "mg-ba" }, h("span", { class: "mg-ba-clip" }, baFillEl), knobEl);
@@ -190,6 +211,7 @@ export function createMemGrid(opts = {}) {
       baEl.style.flexGrow = String(Math.max(1, mem.avail));
       cellsWrap.replaceChildren(buEl, baEl);
     } else {
+      knobEl = h("span", { class: "mg-knob" });
       const frag = document.createDocumentFragment();
       for (let idx = 0; idx < mem.cells; idx++) {
         const u = h("b", { class: "mg-u" });
@@ -201,22 +223,23 @@ export function createMemGrid(opts = {}) {
       frag.appendChild(knobEl);
       cellsWrap.replaceChildren(frag);
     }
-    barEl.setAttribute("aria-valuemax", String(mem.cap));
+    barEl.setAttribute("aria-valuemax", String(effectiveCap()));
     setTip(barEl, barTip());
   }
 
   function rebuildPresets() {
     presetBtns = [];
+    const cap = mem.cap >= 512 ? mem.cap : Infinity;
     const frag = document.createDocumentFragment();
     for (const v of presetList()) {
       const btn = h("button", {
         type: "button",
         class: "mg-mp",
         text: fmtGBShort(v),
-        disabled: v > mem.cap,
+        disabled: v > cap,
         "data-val": String(v),
       });
-      if (v > mem.cap) setTip(btn, `超过当前可用上限 ${fmtGB(mem.cap)}`);
+      if (v > cap) setTip(btn, `超过当前可用上限 ${fmtGB(mem.cap)}`);
       btn.addEventListener("click", () => {
         if (!btn.disabled) applyValue(v);
       });
@@ -228,61 +251,74 @@ export function createMemGrid(opts = {}) {
   }
 
   function paintValue() {
-    const shownAlloc = Math.min(cur, mem.avail);
-    const remain = Math.max(0, mem.avail - cur);
-    legUsedVal.textContent = fmtGBShort(mem.used);
-    legFreeVal.textContent = fmtGBShort(remain);
+    const cap = mem.cap >= 512 ? mem.cap : Infinity;
+    if (mem.unloaded) {
+      legUsedVal.textContent = "—";
+      legFreeVal.textContent = "—";
+    } else {
+      const remain = Math.max(0, mem.avail - cur);
+      legUsedVal.textContent = fmtGBShort(mem.used);
+      legFreeVal.textContent = fmtGBShort(remain);
+    }
     barEl.setAttribute("aria-valuenow", String(cur));
     barEl.setAttribute("aria-valuetext", fmtMem(cur));
 
-    if (mem.blocks) {
-      const pct = mem.avail > 0 ? Math.min(100, Math.max(0, (shownAlloc / mem.avail) * 100)) : 0;
-      const pctStr = pct.toFixed(2) + "%";
-      if (baFillEl) baFillEl.style.width = pctStr;
-      if (knobEl) knobEl.style.left = pctStr;
-    } else {
-      const spanMb = mem.cells * mem.cell;
-      const allocEnd = Math.min(spanMb, mem.used + shownAlloc);
-      for (let i = 0; i < cellEls.length; i++) {
-        const cStart = i * mem.cell;
-        const cEnd = cStart + mem.cell;
-        const uLen = Math.max(0, Math.min(mem.used, cEnd) - cStart);
-        const aStart = Math.max(mem.used, cStart);
-        const aLen = Math.max(0, Math.min(allocEnd, cEnd) - aStart);
-        const uPct = (uLen / mem.cell) * 100;
-        const aPct = (aLen / mem.cell) * 100;
-        const item = cellEls[i];
-        item.u.style.width = uPct > 0 ? uPct.toFixed(2) + "%" : "0";
-        item.a.style.left = uPct > 0 ? uPct.toFixed(2) + "%" : "0";
-        item.a.style.width = aPct > 0 ? aPct.toFixed(2) + "%" : "0";
+    if (!mem.unloaded) {
+      const shownAlloc = Math.min(cur, mem.avail);
+      if (mem.blocks) {
+        const pct = mem.avail > 0 ? Math.min(100, Math.max(0, (shownAlloc / mem.avail) * 100)) : 0;
+        const pctStr = pct.toFixed(2) + "%";
+        if (baFillEl) baFillEl.style.width = pctStr;
+        if (knobEl) knobEl.style.left = pctStr;
+      } else {
+        const spanMb = mem.cells * mem.cell;
+        const allocEnd = Math.min(spanMb, mem.used + shownAlloc);
+        for (let i = 0; i < cellEls.length; i++) {
+          const cStart = i * mem.cell;
+          const cEnd = cStart + mem.cell;
+          const uLen = Math.max(0, Math.min(mem.used, cEnd) - cStart);
+          const aStart = Math.max(mem.used, cStart);
+          const aLen = Math.max(0, Math.min(allocEnd, cEnd) - aStart);
+          const uPct = (uLen / mem.cell) * 100;
+          const aPct = (aLen / mem.cell) * 100;
+          const item = cellEls[i];
+          item.u.style.width = uPct > 0 ? uPct.toFixed(2) + "%" : "0";
+          item.a.style.left = uPct > 0 ? uPct.toFixed(2) + "%" : "0";
+          item.a.style.width = aPct > 0 ? aPct.toFixed(2) + "%" : "0";
+        }
+        const knobPct = spanMb > 0 ? Math.min(100, Math.max(0, (allocEnd / spanMb) * 100)) : 0;
+        if (knobEl) knobEl.style.left = knobPct.toFixed(2) + "%";
       }
-      const knobPct = spanMb > 0 ? Math.min(100, Math.max(0, (allocEnd / spanMb) * 100)) : 0;
-      if (knobEl) knobEl.style.left = knobPct.toFixed(2) + "%";
     }
 
     for (const { v, btn } of presetBtns) {
       btn.classList.toggle("is-on", cur === v);
-      btn.disabled = v > mem.cap;
+      btn.disabled = v > cap;
     }
 
-    const overCap = cur > mem.cap;
+    const overCap = mem.cap >= 512 && cur > mem.cap;
     const highMem = !overCap && cur > HIGH_MEM_MB;
+    const lowCap = !mem.unloaded && mem.cap >= 512 && mem.cap < wantMbOf();
     if (overCap) {
       stepper.setWarn(true, `当前分配 ${fmtMem(cur)} 超过可用上限 ${fmtGB(mem.cap)}，点减号可回落到上限`);
       lowEl.innerHTML = `${icon("warn")}<span>超过可用内存</span>`;
       setTip(lowEl, `当前分配 ${fmtMem(cur)} 超过当前可用上限 ${fmtGB(mem.cap)}（可用内存按 0.5 GB 向下取整）`);
-    } else if (highMem) {
-      stepper.setWarn(true, HIGH_MEM_TIP);
-      lowEl.replaceChildren();
-      setTip(lowEl, "");
     } else {
-      stepper.setWarn(false, "");
-      lowEl.replaceChildren();
-      setTip(lowEl, "");
+      if (highMem) stepper.setWarn(true, HIGH_MEM_TIP);
+      else stepper.setWarn(false, "");
+      if (lowCap) {
+        const want = wantMbOf();
+        lowEl.innerHTML = `${icon("warn")}<span>可用内存不足</span>`;
+        setTip(lowEl, `当前可用内存 ${fmtGB(mem.avail)}，可分配上限 ${fmtGB(mem.cap)}，低于建议的 ${fmtGB(want)}。\n关闭其他程序或服务器后重新打开向导，可分配更多内存。`);
+      } else {
+        lowEl.replaceChildren();
+        setTip(lowEl, "");
+      }
     }
   }
 
   function pointerToMb(clientX) {
+    if (mem.unloaded) return cur;
     if (mem.blocks && baEl) {
       const r = baEl.getBoundingClientRect();
       if (!(r.width > 0)) return cur;
@@ -332,7 +368,7 @@ export function createMemGrid(opts = {}) {
       applyValue(512);
     } else if (e.key === "End") {
       e.preventDefault();
-      applyValue(mem.cap);
+      if (mem.cap >= 512) applyValue(mem.cap);
     }
   }
 
@@ -384,15 +420,19 @@ export function createMemGrid(opts = {}) {
     setMemInfo(nextInfo = {}) {
       if (destroyed) return;
       mem = calcLayout(nextInfo);
-      stepper.setRange({ min: 512, max: mem.cap, step: 512 });
+      stepper.setRange({ min: 512, max: effectiveCap(), step: 512 });
       rebuildTrack();
       rebuildPresets();
       paintValue();
     },
-    setProxy(isProxy, nextKind) {
+    setProxy(isProxy, nextKind, nextOpts) {
       if (destroyed) return;
       proxy = !!isProxy;
       if (nextKind !== undefined) kind = nextKind;
+      if (nextOpts && typeof nextOpts === "object") {
+        if (nextOpts.wantMb !== undefined) customWantMb = Number(nextOpts.wantMb) > 0 ? Math.floor(Number(nextOpts.wantMb)) : 0;
+        if (nextOpts.recTip !== undefined) customRecTip = nextOpts.recTip || "";
+      }
       setTip(barEl, barTip());
       rebuildPresets();
       paintValue();

@@ -88,6 +88,12 @@ export function saveModCartHandoff(taskId, info) {
   flushStore();
 }
 
+/** 只读查看建服任务的待装清单衔接信息（不立即消费）。 */
+export function peekModCartHandoff(taskId) {
+  readStore();
+  return (taskId && mem.modcart[taskId]) || null;
+}
+
 /** 读取并立即消费建服任务的待装清单衔接信息，避免重复触发。 */
 export function consumeModCartHandoff(taskId) {
   readStore();
