@@ -4,7 +4,7 @@
 // B3-16 / B3-17：单行核心展示 + 「识别有误？更改」行内展开紧凑核心选择器（含 other「其他（按原样启动）」）。
 
 import { isLeft } from "../../core/api.js";
-import { appInfo } from "../../core/data.js";
+import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
@@ -25,9 +25,14 @@ import {
 import { createCoverCard } from "../stage3-shared/cover-card.js";
 import { consumePendingDraft, saveFormDraft, saveTaskMeta } from "../stage3-shared/handoff.js";
 import {
+  renderPathDisplay,
+  resolveServersRoot,
+  validateServerName,
+} from "../stage3-shared/path-name.js";
+import {
   createJavaPicker,
   fmtBytes,
-  joinPath,
+  memInfoFromApp,
   validPortNum,
 } from "./index.js";
 
@@ -72,26 +77,52 @@ export function mountAdopt(ctx) {
   let portInp = null;
   let portStEl = null;
   let pathTxtEl = null;
+  let pathBtnEl = null;
+  let pathNoteEl = null;
   let eulaRowEl = null;
 
-  let memInfo = { ramMb: 16384, availMb: 12288, capMb: 12288, availUnknown: false };
-  let serversDir = appInfo.value?.serversDir || appInfo.value?.config?.serversDir || "MineDeck\\servers";
+  let memInfo = memInfoFromApp(appInfo.value);
+  let serversDir = resolveServersRoot(appInfo.value);
   let isLocal = appInfo.value?.local !== false;
 
   ctx.sub(appInfo, info => {
     if (!info) return;
     if (typeof info.local === "boolean") isLocal = info.local;
-    if (info.serversDir || info.config?.serversDir) serversDir = info.serversDir || info.config.serversDir;
+    serversDir = resolveServersRoot(info, serversDir);
+    if (!(memInfo.ramMb > 0)) {
+      const fromApp = memInfoFromApp(info);
+      if (fromApp.ramMb > 0) {
+        memInfo = fromApp;
+        if (memGrid) memGrid.setMemInfo(memInfo);
+      }
+    }
+    if (pathTxtEl) paintPathDisplay();
   });
+  ctx.sub(servers, () => {
+    if (st.step === 1) syncNav();
+  });
+
+  appInfo.load().catch(() => {});
+  servers.load().catch(() => {});
 
   ctx.run(async () => {
     try {
       const mc = await ctx.api.get("/api/memcap");
       if (mc) {
         memInfo = mc;
-        if (memGrid) memGrid.setMemInfo(memInfo);
+        st.xmxMb = Math.min(st.xmxMb, memInfo.capMb || st.xmxMb);
+        if (memGrid) {
+          memGrid.setMemInfo(memInfo);
+          memGrid.setValue(st.xmxMb, { silent: true });
+        }
       }
-    } catch (e) { if (!isLeft(e)) { /* 忽略 */ } }
+    } catch (e) {
+      if (!isLeft(e)) {
+        memInfo = { ...memInfo, loadFailed: true };
+        if (memGrid) memGrid.setMemInfo(memInfo);
+        toastErr("读取系统内存信息失败", e);
+      }
+    }
   });
 
   const qEl = h("h1", { class: "s3-q", id: "imp-q" });
@@ -105,7 +136,7 @@ export function mountAdopt(ctx) {
     if (javaPicker) { javaPicker.destroy(); javaPicker = null; }
     if (targetScroll) { targetScroll.destroy(); targetScroll = null; }
     if (infoScroll) { infoScroll.destroy(); infoScroll = null; }
-    coverCard = portInp = portStEl = pathTxtEl = eulaRowEl = null;
+    coverCard = portInp = portStEl = pathTxtEl = pathBtnEl = pathNoteEl = eulaRowEl = null;
     if (stepCtx) { stepCtx.end(); stepCtx = null; }
   }
 
@@ -140,9 +171,6 @@ export function mountAdopt(ctx) {
       if (!st.scan) {
         disabled = true;
         why = st.scanning ? "正在识别服务器文件夹" : "请先选择已有服务器文件夹";
-      } else if (st.scan.managed) {
-        disabled = true;
-        why = "这个文件夹已经由 MineDeck 管理，无需重复接管";
       } else if (!st.core) {
         disabled = true;
         why = "请先选择服务端核心";
@@ -151,7 +179,8 @@ export function mountAdopt(ctx) {
         why = "请填写游戏版本";
       }
     } else if (st.step === 1) {
-      if (!st.name.trim()) { disabled = true; why = "请填写服务器名称"; }
+      const nameErr = validateServerName(st.name, servers.value);
+      if (nameErr) { disabled = true; why = nameErr; }
       else if (!isProxyCore(st.core) && !validPortNum(st.port)) { disabled = true; why = "端口需为 1～65535 之间的整数"; }
       else if (needEula() && !st.eula) { disabled = true; why = "开服前需要同意 Minecraft EULA"; }
     }
@@ -180,7 +209,6 @@ export function mountAdopt(ctx) {
               if (dz) shake(dz);
               return;
             }
-            if (st.scan.managed) return;
             if (coreEditor) {
               const v = coreEditor.validate();
               if (!v.ok) return;
@@ -273,10 +301,10 @@ export function mountAdopt(ctx) {
             "data-target": t.target,
             onclick: () => {
               st.launchTarget = t.target;
-              if (t.core) st.core = t.core;
-              if (t.mc) st.mc = t.mc;
+              st.core = t.core || "";
+              st.mc = t.mc || "";
               st.build = t.build || "";
-              st.editingCore = !st.core || !st.mc;
+              st.editingCore = st.editingCore || !st.core || !st.mc;
               renderStep0();
               syncNav();
             },
@@ -328,13 +356,14 @@ export function mountAdopt(ctx) {
       const wlText = s.whitelistOn === true ? "已开启" : s.whitelistOn === false ? "未开启" : "未配置";
       const facts = h("dl", { class: "imp-facts" },
         h("dt", { text: "世界存档" }), h("dd", { text: worldsDesc }),
-        h("dt", { text: "端口与内存" }), h("dd", { class: "imp-mono", text: `端口 ${s.port || 25565} · ${Math.round((s.xmxMb || 4096) / 1024 * 10) / 10} GB` }),
         h("dt", { text: "EULA" }), h("dd", { text: s.eula ? "已同意" : "尚未同意（下一步确认）" }),
         h("dt", { text: "白名单" }), h("dd", { text: wlText }),
       );
 
       const notes = [];
-      if (s.managed) notes.push({ sev: "bad", text: "这个文件夹已经由 MineDeck 管理，不能重复接管。" });
+      if (s.managed) {
+        notes.push({ sev: "info", text: "该文件夹曾由 MineDeck 管理，原有的名称、内存和定时任务配置将自动恢复" });
+      }
       for (const n of s.notes || []) notes.push({ sev: "info", text: n });
       const notesEl = h("div", { class: "imp-notes" },
         ...notes.map(nt => h("div", { class: "imp-nt" + (nt.sev === "bad" ? " is-bad" : "") },
@@ -480,11 +509,17 @@ export function mountAdopt(ctx) {
   // ---- Step 1: 配置服务器参数 ----
   function paintPathDisplay() {
     if (!pathTxtEl) return;
-    const full = st.place === "inplace"
-      ? (st.scan?.dir || "")
-      : joinPath(st.root || serversDir, st.name || st.scan?.name || "adopted");
-    pathTxtEl.textContent = full;
-    setTip(pathTxtEl, full);
+    renderPathDisplay(pathTxtEl, pathBtnEl, pathNoteEl, {
+      base: st.root || serversDir,
+      name: st.name || st.scan?.name || "adopted",
+      core: st.core,
+      inplaceDir: st.place === "inplace" ? (st.scan?.dir || "") : "",
+      isLocal,
+      isAdoptCopy: st.place === "copy",
+    });
+    if (pathBtnEl) {
+      pathBtnEl.classList.toggle("is-ro", !(isLocal && st.place === "copy"));
+    }
   }
 
   function paintPortStatus() {
@@ -521,6 +556,7 @@ export function mountAdopt(ctx) {
       editableIcon: false,
       showMotd: false,
       roIconTip: "沿用原服务器文件夹中的图标",
+      validateName: val => validateServerName(val, servers.value),
       onName: v => { st.name = v; paintPathDisplay(); syncNav(); },
     });
 
@@ -530,22 +566,26 @@ export function mountAdopt(ctx) {
       availMb: memInfo.availMb,
       capMb: memInfo.capMb,
       availUnknown: memInfo.availUnknown,
+      loadFailed: memInfo.loadFailed,
       proxy,
-      kind: proxy ? "proxy" : "game",
+      kind: proxy ? "proxy" : (st.core || "game"),
+      wantMb: proxy ? 1024 : (Number(s?.xmxMb) || 4096),
+      recTip: s?.xmxMb ? `原服务器配置 ${Math.round((s.xmxMb / 1024) * 10) / 10} GB` : "",
       ctx: stepCtx,
       onChange: mb => { st.xmxMb = mb; },
     });
 
     pathTxtEl = h("span", { class: "s3-path-txt" });
+    pathNoteEl = h("div", { class: "s3-fld-note" });
     const canPickRoot = isLocal && st.place === "copy";
-    const pathBtn = h("button", {
+    pathBtnEl = h("button", {
       type: "button",
       id: "imp-adopt-root",
       class: "s3-pathf" + (!canPickRoot ? " is-ro" : ""),
       "data-tip": st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : (isLocal ? "点击更改复制目标文件夹" : "仅支持在本机操作"),
       onclick: async () => {
-        if (!canPickRoot) {
-          showTip(pathBtn, st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : "更改存放路径仅支持在本机操作");
+        if (!(isLocal && st.place === "copy")) {
+          showTip(pathBtnEl, st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : "更改存放路径仅支持在本机操作");
           return;
         }
         try {
@@ -593,7 +633,7 @@ export function mountAdopt(ctx) {
       h("h3", { class: "s3-col-h", text: "服务器配置" }),
       h("div", { class: "s3-lgrid" + (proxy ? " is-proxy" : "") },
         h("div", { class: "s3-g-mem" }, memGrid.el),
-        h("div", { class: "s3-fld s3-g-path" }, h("span", { class: "s3-fld-lb", text: "存储路径" }), pathBtn),
+        h("div", { class: "s3-fld s3-g-path" }, h("span", { class: "s3-fld-lb", text: "存储路径" }), pathBtnEl, pathNoteEl),
         portFld,
       ),
     );
@@ -650,8 +690,9 @@ export function mountAdopt(ctx) {
 
   async function submitAdopt() {
     if (st.submitting || !st.scan) return;
-    if (!st.name.trim()) {
-      if (coverCard) { coverCard.setNameBad(true, "请填写服务器名称"); shake(coverCard.nameInput); coverCard.focusName(); }
+    const nameErr = validateServerName(st.name, servers.value);
+    if (nameErr) {
+      if (coverCard) { coverCard.setNameBad(true, nameErr); shake(coverCard.nameInput); coverCard.focusName(); }
       return;
     }
     if (!isProxyCore(st.core) && !validPortNum(st.port)) {
