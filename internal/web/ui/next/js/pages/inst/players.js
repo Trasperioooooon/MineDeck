@@ -49,7 +49,8 @@ export function mount(ctx, shell) {
 
   let state = { online: [], ops: [], ban: [], wl: [], wlOn: false, wlSet: true };
   let firstLoaded = false;
-  let busy = false;
+  const busyOps = new Set(); // 按操作键防连点（二.14）
+  let wlBusy = false;
   const vscrolls = new Map();
   let grid = null;
   let wlCol = null;
@@ -173,8 +174,9 @@ export function mount(ctx, shell) {
   }
 
   async function runPlayerOp(action, name) {
-    if (busy) return;
-    busy = true;
+    const key = `${action}:${String(name || "").toLowerCase()}`;
+    if (busyOps.has(key)) return;
+    busyOps.add(key);
     try {
       await ctx.api.post(`/api/instances/${encName}/players`, { action, player: name });
       await applyOptimistic(action, name);
@@ -183,7 +185,7 @@ export function mount(ctx, shell) {
       if (isLeft(e)) throw e;
       toastErr("玩家操作失败", e);
     } finally {
-      busy = false;
+      busyOps.delete(key);
     }
   }
 
@@ -231,6 +233,8 @@ export function mount(ctx, shell) {
   }
 
   async function toggleWhitelist(nextOn) {
+    if (wlBusy) return;
+    wlBusy = true;
     const prev = state.wlOn;
     state.wlOn = nextOn;
     state.wlSet = true;
@@ -250,6 +254,8 @@ export function mount(ctx, shell) {
       if (wlSwitch) wlSwitch.setChecked(prev, { silent: true });
       if (wlCol) wlCol.classList.toggle("is-wl-off", !prev);
       toastErr("无法切换白名单开关", e);
+    } finally {
+      wlBusy = false;
     }
   }
 
@@ -370,6 +376,27 @@ export function mount(ctx, shell) {
     ctx.el.replaceChildren(grid);
   }
 
+  function patchGrid() {
+    if (!grid || !grid.isConnected) {
+      renderGrid();
+      return;
+    }
+    for (const k of ["online", "ops", "ban", "wl"]) {
+      const list = listElOf(k);
+      if (list) {
+        list.replaceChildren(...state[k].map(n => (k === "online" ? buildOnlineRow(n) : buildListRow(k, n))));
+      }
+      updateCount(k);
+      const s = vscrolls.get(k);
+      if (s) s.paint();
+    }
+    if (wlCol) wlCol.classList.toggle("is-wl-off", !state.wlOn);
+    if (wlSwitch) {
+      wlSwitch.setChecked(state.wlOn, { silent: true });
+      setTip(wlSwitch.el, wlTipText());
+    }
+  }
+
   async function loadPlayers() {
     try {
       const data = await ctx.api.get(`/api/instances/${encName}/players`);
@@ -385,7 +412,8 @@ export function mount(ctx, shell) {
         wlSet,
       };
       firstLoaded = true;
-      renderGrid();
+      if (grid && grid.isConnected) patchGrid();
+      else renderGrid();
     } catch (e) {
       if (isLeft(e)) return;
       if (!firstLoaded) {

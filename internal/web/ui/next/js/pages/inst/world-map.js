@@ -4,14 +4,16 @@
 // - 支持 ZIP 上传（/api/world/upload）、本机路径扫描（/api/world/scan + /api/pickdir）、候选筛选、说明书查看、导入计划核对（/api/world/plan）、
 //   确认并执行（/api/world/import）、任务取消（/api/world/cancel）及恢复点换回/删除/重试恢复（/api/instances/{name}/world/*）。
 
-import { isLeft } from "../../core/api.js";
+import { api as rawApi, isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
 import { confirm, openModal } from "../../kit/confirm.js";
+import { createCopyButton } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { shake } from "../../kit/shake.js";
 import { errorState, skeletonRows } from "../../kit/states.js";
 import { createSwitch } from "../../kit/switch.js";
+import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { svg as pxSvg } from "../../lib/pixel16.js";
@@ -84,6 +86,7 @@ export function mount(ctx, shell) {
   let srcErr = "";
   let pathInputVal = "";
   let scan = null;
+  let activeScanId = "";
   let pickedCandId = "";
   let plan = null;
   let ackChecked = false;
@@ -91,6 +94,8 @@ export function mount(ctx, shell) {
   let selectedSettings = new Set();
   let taskId = "";
   let taskSnap = null;
+  let taskWorldMeta = { canCancel: true, cancelWhy: "" };
+  let taskRefs = null;
   let taskStopPoll = null;
   const scrolls = [];
 
@@ -104,20 +109,32 @@ export function mount(ctx, shell) {
     if (taskStopPoll) { taskStopPoll(); taskStopPoll = null; }
   }
 
-  function resetFlow() {
+  function discardPendingScan() {
+    if (!activeScanId) return;
+    const id = activeScanId;
+    activeScanId = "";
+    rawApi.post("/api/world/discard", { scanId: id }).catch(() => {});
+  }
+
+  function resetFlow({ keepScan = false } = {}) {
     stopTaskPoll();
+    if (!keepScan) discardPendingScan();
     screen = "home";
     uploadPct = -1;
     scanning = false;
     srcErr = "";
-    scan = null;
-    pickedCandId = "";
+    if (!keepScan) {
+      scan = null;
+      pickedCandId = "";
+    }
     plan = null;
     ackChecked = false;
     stopChecked = false;
     selectedSettings = new Set();
     taskId = "";
     taskSnap = null;
+    taskRefs = null;
+    taskWorldMeta = { canCancel: true, cancelWhy: "" };
   }
 
   async function loadStatus() {
@@ -132,7 +149,7 @@ export function mount(ctx, shell) {
       };
       firstLoaded = true;
       if (status.task && status.task.id && screen === "home") {
-        enterTask(status.task.id);
+        enterTask(status.task.id, status.task);
         return;
       }
       if (screen === "home") render();
@@ -147,19 +164,32 @@ export function mount(ctx, shell) {
     }
   }
 
-  function enterTask(id) {
+  function enterTask(id, initMeta = null) {
     stopTaskPoll();
     taskId = id;
     screen = "task";
     taskSnap = null;
+    taskRefs = null;
+    taskWorldMeta = initMeta
+      ? { canCancel: !!initMeta.canCancel, cancelWhy: initMeta.cancelWhy || "" }
+      : { canCancel: true, cancelWhy: "" };
     render();
     taskStopPoll = ctx.poll(async () => {
       try {
-        const snap = await ctx.api.get(`/api/tasks/${encodeURIComponent(taskId)}`);
+        const [snap, wRes] = await Promise.all([
+          ctx.api.get(`/api/tasks/${encodeURIComponent(taskId)}`),
+          ctx.api.get(`/api/instances/${encName}/world`).catch(e => { if (isLeft(e)) throw e; return null; }),
+        ]);
         taskSnap = snap;
-        render();
+        if (wRes && wRes.task && wRes.task.id === taskId) {
+          taskWorldMeta = { canCancel: !!wRes.task.canCancel, cancelWhy: wRes.task.cancelWhy || "" };
+        } else if (snap && typeof snap.canCancel === "boolean") {
+          taskWorldMeta = { canCancel: snap.canCancel, cancelWhy: snap.cancelWhy || taskWorldMeta.cancelWhy };
+        }
+        patchTaskView();
         if (snap && snap.ended) {
           stopTaskPoll();
+          if (!snap.error && !snap.cancelled) activeScanId = "";
           await Promise.all([loadStatus(), shell.refresh()]);
         }
       } catch (e) {
@@ -167,16 +197,19 @@ export function mount(ctx, shell) {
         stopTaskPoll();
         toastErr("无法查询换地图进度", e);
       }
-    }, 400);
+    }, 600);
   }
 
   async function handleScanResult(res) {
+    discardPendingScan();
     scan = res;
+    activeScanId = (res && res.id) || "";
     scanning = false;
     uploadPct = -1;
     if (!scan || !Array.isArray(scan.candidates) || !scan.candidates.length) {
       const firstIssue = scan && Array.isArray(scan.issues) && scan.issues[0];
       srcErr = (firstIssue && firstIssue.msg) || "未检测到可用的 Java 版地图存档";
+      discardPendingScan();
       screen = "home";
       render();
       return;
@@ -745,90 +778,269 @@ export function mount(ctx, shell) {
     )));
   }
 
-  function renderTask() {
-    const snap = taskSnap || { title: "正在替换地图…", steps: [], log: [], ended: false };
-    // B4-10：4 步进度（若兼容旧仿真包含末尾「完成」步骤则过滤掉）
-    const rawSteps = Array.isArray(snap.steps) ? snap.steps : [];
-    const steps = rawSteps.filter((st, idx) => !(idx === rawSteps.length - 1 && st && st.name === "完成"));
+  function stepIconHTML(statusName) {
+    if (statusName === "done") return icon("check");
+    if (statusName === "running") return icon("spinner", "k-spin");
+    if (statusName === "error") return icon("x");
+    if (statusName === "cancelled") return '<span class="wd-dash"></span>';
+    return '<span class="wd-dot"></span>';
+  }
 
-    const stepsEl = h("div", { class: "wd-steps" }, ...steps.map(st => {
-      const cls = st.status === "done" ? "is-done" : st.status === "running" ? "is-run" : st.status === "error" ? "is-err" : "";
-      const ic = st.status === "done"
-        ? icon("check")
-        : st.status === "running"
-          ? icon("spinner", "k-spin")
-          : st.status === "error"
-            ? icon("x")
-            : '<span class="wd-dot"></span>';
-      return h("div", { class: `wd-step ${cls}`.trim() },
-        h("span", { class: "wd-step-ic", html: ic }),
-        h("span", { text: st.name }),
-      );
-    }));
+  function stepClassName(statusName) {
+    if (statusName === "done") return "wd-step is-done";
+    if (statusName === "running") return "wd-step is-run";
+    if (statusName === "error") return "wd-step is-err";
+    if (statusName === "cancelled") return "wd-step is-cx";
+    return "wd-step";
+  }
 
-    const pct = snap.total > 0 ? Math.min(100, Math.round((snap.done / snap.total) * 100)) : (snap.ended && !snap.error ? 100 : 0);
-    const onCount = Math.round((pct / 100) * 30);
-    const xpBar = h("div", { class: "wd-xp" + (snap.ended ? " is-done" : "") },
-      ...Array.from({ length: 30 }, (_, i) => h("i", { class: i < onCount ? "is-on" : "" })),
-    );
-
-    const logList = h("div", { class: "wd-log-list" }, ...(snap.log || []).map(l => h("div", { class: "wd-log-line", text: l })));
+  function mountTaskView() {
+    const stepsEl = h("div", { class: "wd-steps" });
+    const xpCells = Array.from({ length: 30 }, () => h("i"));
+    const xpBar = h("div", { class: "wd-xp" }, ...xpCells);
+    const logList = h("div", { class: "wd-log-list" });
     const logWrap = h("div", { class: "wd-log" }, logList);
-    scrolls.push(attachVScroll({ wrap: logWrap, list: logList }));
+    const msgEl = h("div", { class: "wd-msg", hidden: true });
 
-    const msgNode = snap.ended
-      ? h("div", {
-          class: "wd-msg " + (snap.error ? "is-err" : "is-ok"),
-          text: snap.error ? snap.error : (snap.result || "地图已替换完成。"),
-        })
-      : null;
+    const againBtn = h("button", {
+      type: "button",
+      class: "k-btn",
+      "data-wd-act": "again",
+      hidden: true,
+      onclick: () => ctx.run(async () => {
+        stopTaskPoll();
+        taskRefs = null;
+        await openPlan();
+      }),
+    }, h("span", { class: "k-btn-lbl", html: icon("refresh") }, "重新核对地图"));
 
-    const footActs = [];
-    if (!snap.ended) {
-      const cancelBtn = h("button", {
-        type: "button",
-        class: "k-btn",
-        disabled: !!snap.cancelling || undefined,
-        text: snap.cancelling ? "正在取消…" : "取消换地图",
-        onclick: () => ctx.run(async () => {
-          const choice = await ctx.wait(confirm({
-            title: "取消换地图？",
-            body: "复制阶段取消不会改动原存档。",
-            icon: "warn",
-            danger: true,
-            width: 380,
-            okText: "取消换地图",
-            cancelText: "继续换地图",
-          }));
-          if (choice !== "ok") return;
-          try { await ctx.api.post("/api/world/cancel", { taskId }); }
-          catch (e) { if (isLeft(e)) throw e; toastErr("无法取消任务", e); }
-        }),
-      });
-      footActs.push(cancelBtn);
-    } else {
-      footActs.push(h("button", {
-        type: "button",
-        class: "k-btn k-btn-pri",
-        text: "完成",
-        onclick: () => { resetFlow(); ctx.run(loadStatus); },
-      }));
-    }
+    const cancelBtn = h("button", {
+      type: "button",
+      class: "k-btn",
+      "data-wd-act": "cancel",
+      text: "取消换地图",
+      onclick: () => ctx.run(async () => {
+        if (!taskSnap || taskSnap.ended || taskSnap.cancelling || !taskWorldMeta.canCancel) return;
+        const choice = await ctx.wait(confirm({
+          title: "取消换地图？",
+          body: "取消后不会替换任何文件，原存档保持不变。",
+          icon: "warn",
+          danger: true,
+          width: 380,
+          okText: "取消换地图",
+          cancelText: "继续换地图",
+        }));
+        if (choice !== "ok") return;
+        // B4-10：确认框期间任务可能已结束或进入不可取消阶段，确认后再次核对世界状态再决定是否发取消请求
+        if (!taskSnap || taskSnap.ended || taskSnap.cancelling || !taskWorldMeta.canCancel) {
+          patchTaskView();
+          return;
+        }
+        let freshCan = taskWorldMeta.canCancel;
+        let stillRunning = true;
+        try {
+          const wRes = await ctx.api.get(`/api/instances/${encName}/world`);
+          if (wRes && wRes.task && wRes.task.id === taskId) {
+            freshCan = !!wRes.task.canCancel;
+            taskWorldMeta = { canCancel: freshCan, cancelWhy: wRes.task.cancelWhy || "" };
+          } else {
+            stillRunning = false;
+          }
+        } catch (e) {
+          if (isLeft(e)) throw e;
+        }
+        if (!stillRunning || !taskSnap || taskSnap.ended || taskSnap.cancelling || !freshCan) {
+          patchTaskView();
+          return;
+        }
+        try { await ctx.api.post("/api/world/cancel", { taskId }); }
+        catch (e) { if (isLeft(e)) throw e; toastErr("无法取消任务", e); }
+      }),
+    });
 
+    const doneBtn = h("button", {
+      type: "button",
+      class: "k-btn k-btn-pri",
+      "data-wd-act": "done",
+      hidden: true,
+      text: "完成",
+      onclick: () => { resetFlow(); ctx.run(loadStatus); },
+    });
+
+    const foot = h("div", { class: "wd-foot" }, againBtn, h("span", { class: "k-sp" }), cancelBtn, doneBtn);
     ctx.el.replaceChildren(h("div", { class: "wd-map" }, h("div", { class: "wd-flow" },
       h("section", { class: "wd-col wd-task" },
         stepsEl,
-        h("div", { class: "wd-prog" }, xpBar, logWrap, msgNode),
+        h("div", { class: "wd-prog" }, xpBar, logWrap, msgEl),
       ),
-      h("div", { class: "wd-foot" }, h("span", { class: "k-sp" }), ...footActs),
+      foot,
     )));
+    const logScroll = attachVScroll({ wrap: logWrap, list: logList });
+    scrolls.push(logScroll);
+
+    taskRefs = {
+      stepsEl,
+      stepRows: [],
+      xpBar,
+      xpCells,
+      logList,
+      logScroll,
+      logCount: 0,
+      msgEl,
+      msgSig: "",
+      againBtn,
+      cancelBtn,
+      doneBtn,
+    };
+    patchTaskView();
+  }
+
+  function patchTaskView() {
+    if (!taskRefs || screen !== "task") return;
+    const snap = taskSnap || { title: "正在替换地图…", steps: [], log: [], ended: false };
+    const isCancelled = !!(snap.ended && snap.cancelled);
+    const isError = !!(snap.ended && snap.error && !snap.cancelled);
+    const isOk = !!(snap.ended && !snap.error && !snap.cancelled);
+
+    // 1. 步骤（B4-10：4 步进度，过滤末尾「完成」；原地更新图标与类名）
+    const rawSteps = Array.isArray(snap.steps) ? snap.steps : [];
+    const steps = rawSteps.filter((st, idx) => !(idx === rawSteps.length - 1 && st && st.name === "完成"));
+    if (steps.length !== taskRefs.stepRows.length) {
+      taskRefs.stepRows = steps.map(st => {
+        const icEl = h("span", { class: "wd-step-ic" });
+        const nmEl = h("span", { text: st.name });
+        const rowEl = h("div", { class: "wd-step" }, icEl, nmEl);
+        return { rowEl, icEl, nmEl, status: "" };
+      });
+      taskRefs.stepsEl.replaceChildren(...taskRefs.stepRows.map(r => r.rowEl));
+    }
+    steps.forEach((st, idx) => {
+      const r = taskRefs.stepRows[idx];
+      if (!r) return;
+      let stKey = st.status || "pending";
+      if (isCancelled && (stKey === "running" || stKey === "error")) stKey = "cancelled";
+      if (r.nmEl.textContent !== st.name) r.nmEl.textContent = st.name;
+      if (r.status !== stKey) {
+        r.status = stKey;
+        r.rowEl.className = stepClassName(stKey);
+        r.icEl.innerHTML = stepIconHTML(stKey);
+      }
+    });
+
+    // 2. 30 格进度条
+    const pct = snap.total > 0 ? Math.min(100, Math.round((snap.done / snap.total) * 100)) : (isOk ? 100 : 0);
+    const onCount = Math.round((pct / 100) * 30);
+    taskRefs.xpBar.classList.toggle("is-done", !!snap.ended);
+    for (let i = 0; i < 30; i++) {
+      taskRefs.xpCells[i].classList.toggle("is-on", i < onCount);
+    }
+
+    // 3. 日志增量追加（绝不重建已有行）
+    const logArr = Array.isArray(snap.log) ? snap.log : [];
+    if (logArr.length < taskRefs.logCount) {
+      taskRefs.logList.replaceChildren();
+      taskRefs.logCount = 0;
+    }
+    if (logArr.length > taskRefs.logCount) {
+      const frag = document.createDocumentFragment();
+      for (let i = taskRefs.logCount; i < logArr.length; i++) {
+        const line = logArr[i];
+        frag.appendChild(h("div", {
+          class: "wd-log-line" + (isError && snap.error && (line === snap.error || line.includes(snap.error)) ? " is-err" : ""),
+          text: line,
+        }));
+      }
+      taskRefs.logList.appendChild(frag);
+      taskRefs.logCount = logArr.length;
+      taskRefs.logList.scrollTop = taskRefs.logList.scrollHeight;
+      taskRefs.logScroll.paint();
+    }
+
+    // 4. 结束提示（照草图 detail-world.js:682-687）
+    const msgSig = snap.ended ? JSON.stringify([isOk, isCancelled, isError, snap.errHint || "", snap.error || ""]) : "";
+    if (msgSig !== taskRefs.msgSig) {
+      taskRefs.msgSig = msgSig;
+      if (!snap.ended) {
+        taskRefs.msgEl.hidden = true;
+        taskRefs.msgEl.replaceChildren();
+      } else if (isOk) {
+        taskRefs.msgEl.hidden = false;
+        taskRefs.msgEl.className = "wd-msg is-ok";
+        taskRefs.msgEl.replaceChildren(
+          h("span", { class: "wd-msg-main" },
+            h("span", { html: icon("check") }).firstElementChild,
+            h("span", { text: "地图已替换完成。" }),
+          ),
+        );
+      } else if (isCancelled) {
+        taskRefs.msgEl.hidden = false;
+        taskRefs.msgEl.className = "wd-msg is-cx";
+        taskRefs.msgEl.replaceChildren(
+          h("span", { class: "wd-msg-main" },
+            h("span", { html: icon("info") }).firstElementChild,
+            h("span", { text: "已取消换地图：未替换任何文件，原存档未变动。" }),
+          ),
+        );
+      } else {
+        taskRefs.msgEl.hidden = false;
+        taskRefs.msgEl.className = "wd-msg is-err";
+        const errHintText = snap.errHint || "请查看上方过程记录中的具体报错原因";
+        const copyBtn = createCopyButton(() => String(snap.error || ""), {
+          label: "复制报错信息",
+          tip: "复制报错信息",
+          className: "k-btn-ico",
+        });
+        taskRefs.msgEl.replaceChildren(
+          h("span", { class: "wd-msg-main" },
+            h("span", { html: icon("warn") }).firstElementChild,
+            h("span", { text: "导入未完成，已退回导入前的存档。" }),
+          ),
+          h("span", { class: "wd-msg-sub" },
+            h("span", { text: errHintText }),
+            copyBtn,
+          ),
+        );
+      }
+    }
+
+    // 5. 底栏固定按钮原地更新（不替换 DOM 节点）
+    if (!snap.ended) {
+      taskRefs.againBtn.hidden = true;
+      taskRefs.doneBtn.hidden = true;
+      taskRefs.cancelBtn.hidden = false;
+      if (snap.cancelling) {
+        taskRefs.cancelBtn.disabled = true;
+        setHold(taskRefs.cancelBtn, "");
+        taskRefs.cancelBtn.textContent = "正在取消";
+      } else if (!taskWorldMeta.canCancel) {
+        taskRefs.cancelBtn.disabled = false;
+        taskRefs.cancelBtn.textContent = "取消换地图";
+        setHold(taskRefs.cancelBtn, taskWorldMeta.cancelWhy || "已开始替换存档，无法取消；若出错将自动退回原存档");
+      } else {
+        taskRefs.cancelBtn.disabled = false;
+        taskRefs.cancelBtn.textContent = "取消换地图";
+        setHold(taskRefs.cancelBtn, "");
+        setTip(taskRefs.cancelBtn, "地图正在复制，原存档尚未变动");
+      }
+    } else if (isOk) {
+      taskRefs.cancelBtn.hidden = true;
+      taskRefs.againBtn.hidden = true;
+      taskRefs.doneBtn.hidden = false;
+      taskRefs.doneBtn.textContent = "完成";
+    } else {
+      // 出错或已取消：左「重新核对地图」（有扫描时）、右「返回换地图」
+      taskRefs.cancelBtn.hidden = true;
+      taskRefs.againBtn.hidden = !(scan && pickedCandId);
+      taskRefs.doneBtn.hidden = false;
+      taskRefs.doneBtn.textContent = "返回换地图";
+    }
   }
 
   function render() {
     clearScrolls();
     if (screen === "pick") renderPick();
     else if (screen === "check") renderCheck();
-    else if (screen === "task") renderTask();
+    else if (screen === "task") mountTaskView();
     else renderHome();
   }
 
@@ -844,6 +1056,7 @@ export function mount(ctx, shell) {
     },
     destroy() {
       stopTaskPoll();
+      discardPendingScan();
       clearScrolls();
     },
   };

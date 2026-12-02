@@ -83,4 +83,55 @@ module.exports = {
     await page.press('[data-pl-col="wl"] .pl-add input', "Enter");
     await t.until(async () => (await page.locator('[data-pl-col="wl"] .pl-row[data-pl-name="OfflineHero"]').count()) === 1, "停服时可直接写白名单");
   },
+
+  "状态变化刷新名单时不冲掉输入框已打内容和焦点，且各列操作互不锁死（二.14）": async t => {
+    await t.state({
+      stage4: { active: true },
+      inst: { name: "生存服 · 朋友", status: "running" },
+    });
+    const page = await t.open(instUrl("生存服 · 朋友"));
+    await page.waitForSelector(".pl");
+
+    // 1) 在「管理员 OP」框打一半名字并保持焦点
+    const opInput = page.locator('[data-pl-col="ops"] .pl-add input');
+    await opInput.click();
+    await opInput.type("HalfNa");
+
+    // 推一次服务器状态变化触发 onInstUpdate -> loadPlayers -> patchGrid
+    await t.state({ inst: { name: "生存服 · 朋友", status: "stopped" } });
+    await t.until(async () => (await page.textContent(".in-head")).includes("上次启动"), "顶栏收到状态变为已停止", 6000);
+    await page.waitForTimeout(300);
+
+    const preserved = await page.evaluate(() => {
+      const inp = document.querySelector('[data-pl-col="ops"] .pl-add input');
+      return { value: inp ? inp.value : "", focused: document.activeElement === inp };
+    });
+    t.eq(preserved.value, "HalfNa", "状态变化后管理员输入框文字仍在（二.14）");
+    t.ok(preserved.focused, "状态变化后管理员输入框焦点仍在（二.14）");
+
+    // 2) 按操作各自防连点：一个 op 请求在途时，白名单列点「+」仍可立即发请求
+    let releaseFirst;
+    const firstHeld = new Promise(r => { releaseFirst = r; });
+    const seenOps = [];
+    await page.route("**/api/instances/*/players", async route => {
+      const req = route.request();
+      if (req.method() === "POST") {
+        const body = JSON.parse(req.postData() || "{}");
+        seenOps.push(body.action + ":" + body.player);
+        if (body.action === "op" && body.player === "FirstOp") await firstHeld;
+      }
+      await route.continue();
+    });
+
+    await opInput.fill("FirstOp");
+    await opInput.press("Enter");
+    await t.until(() => seenOps.includes("op:FirstOp"), "首个 op 请求在途");
+
+    const wlInput = page.locator('[data-pl-col="wl"] .pl-add input');
+    await wlInput.fill("ParallelWl");
+    await page.click('[data-pl-col="wl"] .pl-plus');
+    await t.until(() => seenOps.includes("whitelist-add:ParallelWl"), "另一列添加操作不被阻塞（二.14）");
+    releaseFirst();
+    await t.until(async () => (await page.locator('[data-pl-col="ops"] .pl-row[data-pl-name="FirstOp"]').count()) === 1, "首个 op 完成后落入列表");
+  },
 };

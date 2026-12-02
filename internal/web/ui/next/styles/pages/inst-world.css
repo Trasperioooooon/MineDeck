@@ -568,8 +568,10 @@ button.wd-tag:hover { background: var(--hover); color: var(--text); }
 .wd-step.is-run { color: var(--text); font-weight: var(--fw-bold); }
 .wd-step.is-run .wd-step-ic { color: var(--accent-text); }
 .wd-step.is-err { color: var(--danger-text); font-weight: var(--fw-bold); }
+.wd-step.is-cx { color: var(--muted); }
 .wd-step-ic { width: 20px; height: 20px; display: grid; place-items: center; flex: none; }
 .wd-dot { width: 6px; height: 6px; border-radius: var(--r-hair); background: var(--faint); display: block; }
+.wd-dash { width: 8px; height: 2px; border-radius: var(--r-hair); background: var(--muted); display: block; }
 
 .wd-prog { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-10); }
 .wd-log {
@@ -588,12 +590,28 @@ button.wd-tag:hover { background: var(--hover); color: var(--text); }
   gap: var(--sp-2);
 }
 .wd-log-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.wd-log-line.is-err { color: var(--danger-text); }
 .wd-msg {
   flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
   font-size: var(--fs-text);
   font-weight: var(--fw-bold);
 }
+.wd-msg-main,
+.wd-msg-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+}
+.wd-msg-sub {
+  font-size: var(--fs-label);
+  font-weight: var(--fw-regular);
+  color: var(--muted);
+}
 .wd-msg.is-ok { color: var(--success-text); }
+.wd-msg.is-cx { color: var(--muted); font-weight: var(--fw-regular); }
 .wd-msg.is-err { color: var(--danger-text); }
 
 .wd-foot {
