@@ -8,6 +8,7 @@ module.exports = {
   "运行中任务：步骤括号归一化、30格经验条、慢提示黄条、日志折行与取消确认": async t => {
     await t.state({
       stage3: {
+        nonDirPaths: ["D:\\MissingDir"],
         tasks: {
           "t-run": {
             id: "t-run",
@@ -84,6 +85,7 @@ module.exports = {
   },
 
   "整合包完成态（A5）与完成后分段：Go 待决字段、外链、trust 带 url、局域网只读与 C10 隧道告警": async t => {
+    t.allowErrors = true;
     const baseInsts = (await t.state()).instances || [];
     const withTinker = baseInsts.some(x => x.name === "匠魂整合")
       ? baseInsts
@@ -110,6 +112,14 @@ module.exports = {
             warnings: [
               { kind: "import-pending", title: "2 个文件待处理", note: "合并到待决页" },
               {
+                kind: "cf-unresolved",
+                title: "1 个 CurseForge 文件无法自动解析",
+                note: "未配置 CurseForge API Key，请手动下载或本地补充。",
+                items: [
+                  { name: "mods/a.jar（Example Mod）", url: "https://www.curseforge.com/minecraft/mc-mods/example" },
+                ],
+              },
+              {
                 kind: "tunnel-create",
                 title: "穿透隧道已在平台上建好，但未写入本机（alreadyOnPlatform）",
                 note: "请到网络与联机里导入已有隧道，不要再次新建。",
@@ -126,15 +136,14 @@ module.exports = {
                 path: "mods/a.jar",
                 reason: "cf",
                 note: "缺少 CurseForge API Key，无法解析下载地址",
-                urls: ["https://www.curseforge.com/minecraft/mc-mods/example"],
                 options: ["skip", "local"],
               },
               {
                 id: "p2",
                 path: "mods/b.jar",
                 reason: "host",
-                note: "来源站点不在允许列表中，需确认风险后下载",
                 host: "files.example.org",
+                note: "来源站点不在允许列表中，需确认风险后下载",
                 urls: ["https://files.example.org/b.jar"],
                 sha1: "da39a3ee5e6b4b0d3255bfef95601890afd80709",
                 options: ["skip", "local", "trust"],
@@ -169,45 +178,63 @@ module.exports = {
     t.ok(tabTexts.some(x => x.startsWith("提示")), "应包含提示分段：" + JSON.stringify(tabTexts));
     t.ok(tabTexts.includes("日志"), "应包含日志分段：" + JSON.stringify(tabTexts));
 
-    // #6：验证 Go reason 映射中文短句与外链按钮存在
+    // #4/#6：验证 Go reason 映射中文短句，且 cf 项不带 urls 时通过 cf-unresolved（含末尾项目名）匹配出外链按钮
     const p1Why = (await page.textContent('.tk-pnd[data-pid="p1"] .tk-pwhy')).trim();
     const p2Why = (await page.textContent('.tk-pnd[data-pid="p2"] .tk-pwhy')).trim();
     t.ok(p1Why.startsWith("未配置 CurseForge API Key"), "#6 cf reason 应映射为中文短句：" + p1Why);
     t.ok(p2Why.startsWith("站点不在允许列表中"), "#6 host reason 应映射为中文短句：" + p2Why);
+    const p1ExtSel = '.tk-pnd[data-pid="p1"] button[aria-label="在浏览器中打开下载地址"]';
+    t.ok(await page.$(p1ExtSel), "#4 具名 cf-unresolved 剥离（项目名）后应为 cf 项匹配外链按钮");
+    await page.click(p1ExtSel);
+    await t.until(() => page.evaluate(() => (window.__host || []).some(x => x.includes("https://www.curseforge.com/minecraft/mc-mods/example"))), "#4 点击 cf 外链按钮应打开 CurseForge 页面");
+
     const extSel = '.tk-pnd[data-pid="p2"] button[aria-label="在浏览器中打开下载地址"]';
     t.ok(await page.$(extSel), "#6 urls[0] 应渲染外链按钮");
     await page.click(extSel);
     await t.until(() => page.evaluate(() => (window.__host || []).some(x => x.includes("https://files.example.org/b.jar"))), "#6 点击外链按钮应通过宿主打开 urls[0]");
 
-    // 验证仿真后端拒绝不带 url 的 trust 请求
+    // 验证仿真后端拒绝不带 url 的 trust 请求及非 host 项的 trust 请求
     const badTrust = await page.evaluate(async () => {
-      const r = await fetch(`/api/instances/${encodeURIComponent("匠魂整合")}/import-pending`, {
+      const r1 = await fetch(`/api/instances/${encodeURIComponent("匠魂整合")}/import-pending`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ items: [{ id: "p2", act: "trust", ack: true }] }),
       });
-      return r.json();
+      const r2 = await fetch(`/api/instances/${encodeURIComponent("匠魂整合")}/import-pending`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: [{ id: "p1", act: "trust", url: "https://www.curseforge.com/minecraft/mc-mods/example", ack: true }] }),
+      });
+      return { j1: await r1.json(), j2: await r2.json() };
     });
-    t.eq(badTrust.data?.resolved?.[0]?.ok, false, "#6 仿真后端应拒绝不带 url 的 trust");
+    t.eq(badTrust.j1.data?.resolved?.[0]?.ok, false, "#6 仿真后端应拒绝不带 url 的 trust");
+    t.eq(badTrust.j2.data?.resolved?.[0]?.ok, false, "仿真后端应拒绝非 host 原因的 trust");
 
-    // 对 p1 选跳过，对 p2 用批量全选可下载项 + 确认风险，然后应用
-    await page.click('.tk-pnd[data-pid="p1"] .k-seg-opt[data-value="skip"]');
+    // #2：对 p1 选本地文件代替，对 p2 用批量全选可下载项 + 确认风险（无任何 skip），应用后 pending=[] && skipped=[]
+    await page.click('.tk-pnd[data-pid="p1"] .k-seg-opt[data-value="local"]');
+    await page.fill('.tk-pnd[data-pid="p1"] .tk-pinp', "D:\\LocalMods\\a.jar");
     await page.click('button:has-text("全选可下载项")');
     await page.click('button:has-text("确认这些站点的风险")');
     await page.click('button:has-text("应用所选的处理")');
     await page.waitForSelector(".tk-pdone");
+    t.ok((await page.textContent(".tk-pdone")).includes("已全部处理完成"), "#2 全部处理无跳过应展示完成态");
+    t.eq((await page.textContent('#t-tabs .k-seg-opt[data-value="pend"]')).trim(), "没装上的文件", "#2 全部处理后「没装上的文件」分段应保留且显示无数字标题");
+    t.ok(await page.$eval('#t-tabs .k-seg-opt[data-value="pend"]', el => el.classList.contains("is-on")), "#2 应停留在「没装上的文件」分段");
+    t.eq((await page.textContent('#t-tabs .k-seg-opt[data-value="warn"]')).trim(), "提示 1", "#2 全部处理后 import-pending 与 cf-unresolved 告警不应回弹");
 
     const trustAct = (lastPendBody?.items || []).find(x => x.id === "p2");
     t.eq(trustAct?.url, "https://files.example.org/b.jar", "#6 trust 请求必须带上 urls[0]");
 
-    // 切到「提示」查看 C10 隧道告警按钮且不重复渲染正文 note
+    // 切到「提示」查看 C10 隧道告警按钮且不重复渲染正文 note，且无回弹的待决/cf 告警
     await page.click('#t-tabs .k-seg-opt[data-value="warn"]');
     await page.waitForSelector('.tk-wb[data-warn-kind="tunnel-create"]');
+    t.eq(await page.$('.tk-wb[data-warn-kind="import-pending"]'), null, "#2 不应回弹 import-pending 告警");
+    t.eq(await page.$('.tk-wb[data-warn-kind="cf-unresolved"]'), null, "#2 不应回弹 cf-unresolved 告警");
     t.eq(await page.$('.tk-wb[data-warn-kind="tunnel-create"] .tk-wnote'), null, "建议 #8 告警 note 只放悬停，不应正文重复");
     const warnBtn = await page.textContent('.tk-wb[data-warn-kind="tunnel-create"] .tk-wa button');
     t.eq(warnBtn.trim(), "前往网络与联机", "C10 隧道告警应提供前往网络与联机按钮");
 
-    // #6 局域网只读态（local: false）
+    // #6 局域网只读态（local: false）：操作按钮消失且 POST 返回 403
     await t.state({
       local: false,
       stage3: {
@@ -222,12 +249,26 @@ module.exports = {
     const lanPage = await t.open("#/task/t-mp");
     await lanPage.waitForSelector(".tk-pro");
     t.ok((await lanPage.textContent(".tk-pro")).includes("本机"), "#6 局域网设备上待决文件应只读提示仅限本机操作");
+    t.eq(await lanPage.$$eval(".tk-pnd .k-seg-opt", els => els.length), 0, "#6 局域网设备上不应渲染待决操作分段");
+    t.eq(await lanPage.$$eval(".tk-pbar button", els => els.length), 0, "#6 局域网设备上不应渲染批量操作按钮");
+    const lanPostStatus = await lanPage.evaluate(async () => {
+      const r = await fetch(`/api/instances/${encodeURIComponent("匠魂整合")}/import-pending`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: [{ id: "p3", act: "skip" }] }),
+      });
+      return r.status;
+    });
+    t.eq(lanPostStatus, 403, "#6 局域网下 POST import-pending 应返回 403");
+    const unexpected = t.errors.filter(e => !String(e).includes("403 (Forbidden)"));
+    t.eq(unexpected, [], "除预期的 403 响应日志外不应有其他页面报错");
   },
 
   "失败任务 C2 原请求重试、404 任务不存在与来源胶囊高亮": async t => {
     t.allowErrors = true;
     await t.state({
       stage3: {
+        nonDirPaths: ["D:\\MissingDir"],
         tasks: {
           "t-fail": {
             id: "t-fail",
@@ -271,6 +312,16 @@ module.exports = {
             result: "D:\\MC\\out.mdpack",
             log: ["交接包已生成"],
           },
+          "t-export-missing": {
+            id: "t-export-missing",
+            title: "导出交接包 缺失目录",
+            kind: "transfer-out",
+            inst: "生存服 · 朋友",
+            steps: [{ name: "打包交接包", status: "done" }],
+            ended: true,
+            result: "D:\\MissingDir\\out.mdpack",
+            log: ["交接包已生成"],
+          },
         },
       },
     });
@@ -309,6 +360,13 @@ module.exports = {
     });
     t.eq(badOpen, 400, "#12 仿真后端 /api/openpath 收到文件路径应返回 400");
 
+    // #12：导出打开所在文件夹失败应弹 toastErr
+    await page.evaluate(() => { location.hash = "#/task/t-export-missing"; });
+    await page.waitForFunction(() => document.querySelector("#t-sub")?.textContent.includes("D:\\MissingDir\\out.mdpack"));
+    await page.click('#t-sub button[aria-label="打开所在文件夹"]');
+    await page.waitForSelector(".k-toast.is-err");
+    t.ok((await page.textContent(".k-toast.is-err .k-toast-msg")).includes("无法打开交接包所在的文件夹"), "#12 打开不存在的父目录应弹出 toastErr");
+
     // 3. 404 任务不存在（直接走对齐后的仿真后端原生 404，无需 route 假造）
     await page.evaluate(() => { location.hash = "#/task/no-such-task-404"; });
     await page.waitForSelector(".tk-gone");
@@ -318,11 +376,18 @@ module.exports = {
     t.eq(unexpected, [], "除预期的 404/400 响应日志外不应有其他页面报错");
   },
 
-  "复审回归（#7/#11/#13/#14/#15 及建议 #6/#8）：net 黄条、三类新任务、局域网无 null、子页跳转、轮询不重建与告警停原页": async t => {
+  "复审回归（#1/#5/#7/#11/#13/#14/#15 及建议 #6/#8）：net ago 黄条与超时隐藏、三类新任务、局域网无 null、子页跳转、轮询不重建与 B3-20 告警停原页": async t => {
     t.allowErrors = true;
-    const nowSec = Math.floor(Date.now() / 1000);
+    const baseInsts = (await t.state()).instances || [];
+    const withWarnInst = baseInsts.some(x => x.name === "告警服")
+      ? baseInsts
+      : [...baseInsts, { name: "告警服", core: "paper", kind: "game", mc: "1.21.4", status: "stopped", port: 25571, xmxMb: 4096, dir: "D:\\MineDeck\\servers\\warn-srv" }];
     await t.state({
       local: true,
+      instances: withWarnInst,
+      modCart: {
+        draft: [{ projectId: "essentialsx", slug: "essentialsx", title: "EssentialsX", kind: "plugin", license: "GPL-3.0" }],
+      },
       stage3: {
         tasks: {
           "t-net-spin": {
@@ -338,8 +403,24 @@ module.exports = {
             total: 50 * 1024 * 1024,
             ended: false,
             canCancel: false,
-            net: { host: "api.papermc.io", what: "下载失败", count: 2, at: nowSec },
+            net: { host: "api.papermc.io", what: "下载失败", count: 2, ago: 5 },
             log: ["……（中间的 120 行太多，没有保留）……", "正在重试下载"],
+          },
+          "t-net-stale": {
+            id: "t-net-stale",
+            title: "创建服务器 网络过期测试（paper 1.21.4）",
+            kind: "",
+            steps: [
+              { name: "解析版本信息", status: "done" },
+              { name: "下载服务端核心", status: "running" },
+            ],
+            label: "下载 paper-1.21.4-232.jar",
+            done: 10 * 1024 * 1024,
+            total: 50 * 1024 * 1024,
+            ended: false,
+            canCancel: false,
+            net: { host: "api.papermc.io", what: "下载失败", count: 2, ago: 65 },
+            log: ["正在下载核心"],
           },
           "t-build": {
             id: "t-build",
@@ -388,6 +469,24 @@ module.exports = {
             result: "生存服 · 朋友",
             log: ["Java 21 就绪"],
           },
+          "t-java-req": {
+            id: "t-java-req",
+            title: "导入整合包 需高版本Java（fabric 1.21.4）",
+            kind: "modpack",
+            inst: "生存服 · 朋友",
+            steps: [{ name: "应用整合包覆盖", status: "done" }],
+            ended: true,
+            result: "生存服 · 朋友",
+            warnings: [
+              {
+                kind: "java-req",
+                title: "有模组要求 Java 25，这台服务器现在是 Java 17",
+                note: "这只是提醒，不影响导入结果。",
+                items: [{ name: "modded-fabric.jar（要 Java 25）" }],
+              },
+            ],
+            log: ["整合包导入完成 ✔"],
+          },
           "t-export-lan": {
             id: "t-export-lan",
             title: "导出交接包 生存服 · 朋友",
@@ -408,34 +507,95 @@ module.exports = {
             warnings: [{ kind: "tunnel-create", title: "穿透隧道已在平台上建好", note: "请前往网络与联机导入" }],
             log: ["服务器创建完成 ✔"],
           },
+          "t-warn-chain-go": {
+            id: "t-warn-chain-go",
+            title: "创建服务器 告警服（paper 1.21.4）",
+            kind: "",
+            steps: [{ name: "配置内网穿透隧道", status: "done" }],
+            ended: true,
+            result: "告警服",
+            warnings: [{ kind: "tunnel-create", title: "穿透隧道已在平台上建好", note: "请前往网络与联机导入" }],
+            log: ["服务器创建完成 ✔"],
+          },
+          "t-warn-chain-409": {
+            id: "t-warn-chain-409",
+            title: "创建服务器 告警服（paper 1.21.4）",
+            kind: "",
+            steps: [{ name: "配置内网穿透隧道", status: "done" }],
+            ended: true,
+            result: "告警服",
+            warnings: [{ kind: "tunnel-create", title: "穿透隧道已在平台上建好", note: "请前往网络与联机导入" }],
+            log: ["服务器创建完成 ✔"],
+          },
+          "t-mods-direct": {
+            id: "t-mods-direct",
+            title: "安装待装清单 神秘服（fabric 1.21.4）",
+            kind: "mods",
+            inst: "不存在的神秘服",
+            steps: [{ name: "下载文件", status: "running" }],
+            ended: false,
+            log: ["正在下载模组"],
+          },
         },
       },
     });
 
-    // 1. #7 + #15 + 建议 #8：net 黄条、Go 截断日志行、轮询 3 次转圈节点保持同一 DOM 节点、不可取消任务回 409
-    const page = await t.open("#/task/t-net-spin");
+    // 1. #7/#13/#15 + 建议 #8：net ago=5 显示黄条、ago=65 隐藏黄条、截断日志行、轮询 3 次标题/封面/转圈/断连复制键均不重建、不可取消任务回 409
+    const page = await t.open("#/task/t-net-spin", { query: "?slowMs=60000" });
     await page.waitForSelector(".tk-slow");
     const slowTxt = (await page.textContent(".tk-slow-txt")).trim();
-    t.ok(slowTxt.includes("api.papermc.io") && slowTxt.includes("2 次"), "#7 Go net 字段应渲染重试黄条：" + slowTxt);
+    t.ok(slowTxt.includes("api.papermc.io") && slowTxt.includes("2 次"), "#7/#13 net.ago=5 应渲染重试黄条：" + slowTxt);
     t.ok(await page.$(".tk-log-line.is-cut"), "建议 #8 Go 截断日志行应识别为 .is-cut");
 
-    // 标记当前正在转的图标节点，等 3 轮轮询（~2s）后断言仍是同一个节点
-    const hasSpin = await page.evaluate(() => {
+    const refsOk = await page.evaluate(() => {
       window.__spinRef = document.querySelector(".tk-step.is-running .tk-si");
-      return !!window.__spinRef;
+      window.__titleSpanRef = document.querySelector("#t-title span");
+      window.__coverRef = document.querySelector(".tk-cava");
+      return !!(window.__spinRef && window.__titleSpanRef && window.__coverRef);
     });
-    t.eq(hasSpin, true, "#15 应能取到正在转的步骤图标节点");
+    t.eq(refsOk, true, "#15 应能取到正在转的步骤图标、标题与封面节点");
     let pollSeen = 0;
     page.on("response", res => { if (res.url().includes("/api/tasks/t-net-spin")) pollSeen++; });
     await t.until(() => pollSeen >= 3, "应至少轮询 3 次");
-    const sameNode = await page.evaluate(() => document.querySelector(".tk-step.is-running .tk-si") === window.__spinRef);
-    t.eq(sameNode, true, "#15 多次轮询后正在转的步骤图标应为同一个 DOM 节点（不得重建）");
+    const sameNodes = await page.evaluate(() => ({
+      spin: document.querySelector(".tk-step.is-running .tk-si") === window.__spinRef,
+      title: document.querySelector("#t-title span") === window.__titleSpanRef,
+      cover: document.querySelector(".tk-cava") === window.__coverRef,
+    }));
+    t.eq(sameNodes, { spin: true, title: true, cover: true }, "#15 多次轮询后步骤图标、标题与封面节点均不得重建");
+
+    // 断连重试期间副标题复制按钮不重建
+    let lostCount = 0;
+    const lostRoute = async route => {
+      lostCount++;
+      return route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ ok: false, error: "模拟轮询断连" }) });
+    };
+    await page.route("**/api/tasks/t-net-spin", lostRoute);
+    await page.waitForSelector('#t-sub button[aria-label="复制报错信息"]');
+    const beforeLostCount = lostCount;
+    await page.evaluate(() => {
+      window.__lostCopyRef = document.querySelector('#t-sub button[aria-label="复制报错信息"]');
+    });
+    await t.until(() => lostCount >= beforeLostCount + 2, "应连续经历至少 2 次断连轮询");
+    t.eq(await page.evaluate(() => document.querySelector('#t-sub button[aria-label="复制报错信息"]') === window.__lostCopyRef), true, "#15 断连重试期间复制报错按钮不得重建");
+    await page.unroute("**/api/tasks/t-net-spin", lostRoute);
 
     const cancel409 = await page.evaluate(async () => {
       const r = await fetch("/api/tasks/t-net-spin/cancel", { method: "POST" });
       return r.status;
     });
     t.eq(cancel409, 409, "不可取消任务调 /cancel 应返回 409");
+
+    // #13：net.ago = 65 (> 60s) 时不应显示慢提示黄条
+    let stalePolls = 0;
+    const onStaleRes = res => { if (res.url().includes("/api/tasks/t-net-stale")) stalePolls++; };
+    page.on("response", onStaleRes);
+    await page.evaluate(() => { location.hash = "#/task/t-net-stale"; });
+    await page.waitForFunction(() => document.querySelector("#t-title")?.textContent.trim() === "正在创建服务器");
+    await t.until(() => stalePolls >= 1, "应拉取 t-net-stale 快照");
+    page.off("response", onStaleRes);
+    t.eq(await page.$(".tk-slow"), null, "#13 net.ago=65（> 60 秒）时应隐藏慢提示黄条");
+    t.eq(await page.$eval("#t-note", el => el.classList.contains("is-open")), false, "#13 net.ago=65 时提示折叠区不应展开");
 
     // 2. #11：build / mods-update / tunnel-move 均显示各自标题与主页胶囊高亮（不是「正在创建服务器」）
     for (const [id, wantTitle] of [
@@ -448,7 +608,7 @@ module.exports = {
       t.eq(await page.$$eval("#dock .dock-item.on", els => els.map(e => e.dataset.dock)), ["home"], `#11 ${id} 应高亮主页胶囊`);
     }
 
-    // 3. #14：world 完成跳 world/map，java 完成跳 settings/jvm
+    // 3. #14：world 完成跳 world/map，java 完成跳 settings/jvm，java-req 告警条跳 settings/jvm
     await page.evaluate(() => { location.hash = "#/task/t-world-done"; });
     await page.waitForFunction(() => document.querySelector("#t-title")?.textContent.trim() === "地图更换完成");
     await page.click("#t-go");
@@ -459,25 +619,78 @@ module.exports = {
     await page.click("#t-go");
     await page.waitForFunction(() => location.hash.endsWith("/settings/jvm"));
 
-    // 4. 建议 #6：建服任务带告警时，即使有 B3-20 待装清单衔接也停在原页并提供「继续安装待装清单」按钮
+    await page.evaluate(() => { location.hash = "#/task/t-java-req"; });
+    await page.waitForSelector('#t-tabs.is-open .k-seg-opt[data-value="warn"]');
+    await page.click('#t-tabs .k-seg-opt[data-value="warn"]');
+    await page.waitForSelector('.tk-wb[data-warn-kind="java-req"] .tk-wa button');
+    t.eq((await page.textContent('.tk-wb[data-warn-kind="java-req"] .tk-wa button')).trim(), "更换 Java", "#14 java-req 告警应渲染更换 Java 按钮");
+    await page.click('.tk-wb[data-warn-kind="java-req"] .tk-wa button');
+    await page.waitForFunction(() => location.hash.endsWith("/settings/jvm"));
+
+    // 4. #5 + #1 + 建议 #6：建服任务带告警停原页时左侧提供次要 #t-go 出口，右侧主按钮为 #t-chain-cart；
+    //    点左 #t-go 进入控制台，实点 #t-chain-cart 跳转无 taskMeta.core 缓存的 mods 任务页不崩溃，409 失败回退 #t-go 不卡死
     await page.evaluate(() => {
       sessionStorage.setItem("md_s3_handoff", JSON.stringify({
         drafts: {},
         pending: null,
         modcart: {
-          "t-warn-chain": {
-            inst: "告警服",
-            expect: ["essentialsx"],
-            expectLocal: [],
-          },
+          "t-warn-chain-go": { inst: "告警服", expect: ["essentialsx"], expectLocal: [] },
+          "t-warn-chain": { inst: "告警服", expect: ["essentialsx"], expectLocal: [] },
+          "t-warn-chain-409": { inst: "告警服", expect: ["luckperms"], expectLocal: [] },
         },
         meta: {},
       }));
-      location.hash = "#/task/t-warn-chain";
+      location.hash = "#/task/t-warn-chain-go";
     });
-    await page.waitForSelector("#t-chain-cart");
-    t.eq((await page.textContent("#t-chain-cart")).trim(), "继续安装待装清单", "建议 #6 建服有告警时应停在原页并提供继续安装待装清单按钮");
-    t.eq(await page.evaluate(() => location.hash), "#/task/t-warn-chain", "建议 #6 建服有告警时不应自动跳走");
+    await page.waitForSelector(".tk-slot-r #t-chain-cart");
+    await page.waitForSelector(".tk-slot-l #t-go");
+    t.eq((await page.textContent(".tk-slot-l #t-go")).trim(), "进入控制台", "#5 B3-20 带告警停原页左侧应提供进入控制台出口");
+    t.eq(await page.$eval(".tk-slot-l #t-go", el => el.classList.contains("is-pri")), false, "#5 左侧 #t-go 应为次要按钮（无 is-pri）");
+    t.eq((await page.textContent(".tk-slot-r #t-chain-cart")).trim(), "继续安装待装清单", "建议 #6 右侧主按钮应为继续安装待装清单");
+    t.eq(await page.$eval(".tk-slot-r #t-chain-cart", el => el.classList.contains("is-pri")), true, "#5 右侧 #t-chain-cart 应为主按钮");
+    t.eq(await page.evaluate(() => location.hash), "#/task/t-warn-chain-go", "建议 #6 建服有告警时不应自动跳走");
+    await page.click(".tk-slot-l #t-go");
+    await page.waitForFunction(h => location.hash === h, `#/inst/${encodeURIComponent("告警服")}/console`);
+
+    // 实点 #t-chain-cart 走 POST /modcart/install 跳转无本地 taskMeta.core 且实例未入 servers.value 的 mods 任务页
+    await page.evaluate(() => { location.hash = "#/task/t-warn-chain"; });
+    await page.waitForSelector(".tk-slot-r #t-chain-cart");
+    await page.click(".tk-slot-r #t-chain-cart");
+    await page.waitForFunction(() => location.hash === "#/task/task-cart");
+    await page.waitForSelector(".tk-panel");
+    await page.waitForFunction(() => (document.querySelector("#t-title")?.textContent || "").includes("待装清单"));
+
+    // #1：直接新开带核心标题的 mods 任务页（无 taskMeta 且实例不在列表中），parseMetaFromTitle 正常解析 fabric 不崩溃
+    const directMods = await t.open("#/task/t-mods-direct");
+    await directMods.waitForSelector(".tk-panel");
+    t.ok((await directMods.getAttribute("#t-title span", "data-tip") || "").includes("mods 文件夹"), "#1 无 taskMeta 时 resolveInstCore 应由标题正确解析出 fabric 的 mods 提示");
+
+    // #5：/modcart/install 返回 409 时消费失效 handoff 并恢复右侧主按钮 #t-go，不卡死
+    await t.state({
+      modCart: {
+        draft: [{ projectId: "luckperms", slug: "luckperms", title: "LuckPerms", kind: "plugin" }],
+      },
+    });
+    await directMods.evaluate(() => {
+      sessionStorage.setItem("md_s3_handoff", JSON.stringify({
+        drafts: {},
+        pending: null,
+        modcart: {
+          "t-warn-chain-409": { inst: "告警服", expect: ["wrong-item"], expectLocal: [] },
+        },
+        meta: {},
+      }));
+      location.hash = "#/task/t-warn-chain-409";
+    });
+    await directMods.waitForSelector(".tk-slot-r #t-chain-cart");
+    await directMods.click(".tk-slot-r #t-chain-cart");
+    await directMods.waitForSelector(".tk-slot-r #t-go.is-pri");
+    t.eq(await directMods.$("#t-chain-cart"), null, "#5 /modcart/install 返回 409 后应移除 #t-chain-cart");
+    t.eq((await directMods.textContent(".tk-slot-r #t-go")).trim(), "完成，进入控制台", "#5 返回 409 后右侧应恢复主按钮「完成，进入控制台」");
+    const handoffAfter409 = await directMods.evaluate(() => JSON.parse(sessionStorage.getItem("md_s3_handoff") || "{}"));
+    t.eq("t-warn-chain-409" in (handoffAfter409.modcart || {}), false, "#5 409 失败后应清理失效 modcart handoff");
+    await directMods.click(".tk-slot-r #t-go");
+    await directMods.waitForFunction(h => location.hash === h, `#/inst/${encodeURIComponent("告警服")}/console`);
 
     // 5. #13：局域网设备看导出完成任务，副标题末尾不应出现字面量 "null"
     await t.state({ local: false });
@@ -485,5 +698,142 @@ module.exports = {
     await lanExp.waitForFunction(() => document.querySelector("#t-title")?.textContent.includes("交接包已导出"));
     const subTxt = await lanExp.textContent("#t-sub");
     t.ok(!subTxt.includes("null"), "#13 局域网导出完成副标题不应出现 null：" + subTxt);
+
+    const unexpected = t.errors.filter(e => !String(e).includes("409 (Conflict)") && !String(e).includes("502 (Bad Gateway)"));
+    t.eq(unexpected, [], "除预期的 409/502 响应日志外不应有其他页面报错");
+  },
+
+  "复审回归（#3/#6）：pending-dialog 省略 sha1 不渲染信任下载，以及任务页/弹窗 >500 项分批半途报错保留前序同步": async t => {
+    t.allowErrors = true;
+    const instName = "机械动力整合包";
+    const instEnc = encodeURIComponent(instName);
+
+    // 1. #3：pending-dialog 对缺少 sha1（Go omitempty 省略字段）的 host 项不得渲染「信任下载」
+    await t.state({
+      stage3: {
+        instPending: {
+          [instName]: {
+            pending: [
+              {
+                id: "p_no_sha",
+                path: "mods/no-sha.jar",
+                reason: "host",
+                host: "files.example.org",
+                urls: ["https://files.example.org/no-sha.jar"],
+                options: ["skip", "local", "trust"],
+              },
+              {
+                id: "p_with_sha",
+                path: "mods/with-sha.jar",
+                reason: "host",
+                host: "files.example.org",
+                urls: ["https://files.example.org/with-sha.jar"],
+                sha1: "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+                options: ["skip", "local", "trust"],
+              },
+            ],
+            skipped: [],
+          },
+        },
+      },
+    });
+    const instPage = await t.open(`#/inst/${instEnc}/console`);
+    await instPage.waitForFunction(() => document.querySelector(".in-ntc")?.textContent.includes("2 个整合包文件没装上"));
+    await instPage.click('.in-ntc .k-btn:has-text("处理")');
+    await instPage.waitForSelector('#dialogs .in-pend-row[data-pend-id="p_no_sha"]');
+    t.eq(await instPage.locator('#dialogs .in-pend-row[data-pend-id="p_no_sha"] button:has-text("信任下载")').count(), 0, "#3 省略 sha1 的 host 项不得渲染「信任下载」");
+    t.eq(await instPage.locator('#dialogs .in-pend-row[data-pend-id="p_no_sha"] button:has-text("本地文件")').count(), 1, "#3 无 sha1 项仍应保留「本地文件」");
+    t.eq(await instPage.locator('#dialogs .in-pend-row[data-pend-id="p_with_sha"] button:has-text("信任下载")').count(), 1, "#3 有 sha1 的 host 项应正常渲染「信任下载」");
+
+    // 2. #6（pending-dialog.js）：505 项分批全部跳过，第 1 批（500 项）落盘成功、第 2 批（5 项）报错 502，弹窗与页头仍同步为剩余 5 项 + 已跳过 500 项
+    const batch505Skip = Array.from({ length: 505 }, (_, i) => ({
+      id: `d${i}`,
+      path: `mods/dlg-${i}.jar`,
+      reason: "nohash",
+      options: ["skip", "local"],
+    }));
+    await t.state({
+      stage3: {
+        instPending: {
+          [instName]: { pending: batch505Skip, skipped: [] },
+        },
+      },
+    });
+    const dlgPage = await t.open(`#/inst/${instEnc}/console`);
+    await dlgPage.waitForFunction(() => document.querySelector(".in-ntc")?.textContent.includes("505 个整合包文件没装上"));
+    await dlgPage.click('.in-ntc .k-btn:has-text("处理")');
+    await dlgPage.waitForFunction(() => document.querySelector("#dialogs .in-pend-cnt")?.textContent.trim() === "待处理 505 项");
+
+    let dlgBatch = 0;
+    const dlgRoute = async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      dlgBatch++;
+      if (dlgBatch === 2) {
+        return route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ ok: false, error: "模拟弹窗第2批失败" }) });
+      }
+      return route.continue();
+    };
+    await dlgPage.route("**/api/instances/*/import-pending", dlgRoute);
+    await dlgPage.click('#dialogs button:has-text("全部跳过")');
+    await dlgPage.waitForSelector(".k-toast.is-err");
+    await dlgPage.waitForFunction(() => document.querySelector("#dialogs .in-pend-cnt")?.textContent.trim() === "待处理 5 项");
+    t.eq(await dlgPage.locator("#dialogs .in-pend-row:not(.is-skip)").count(), 5, "#6 弹窗第 2 批报错后待处理应只剩 5 项");
+    t.ok((await dlgPage.textContent("#dialogs .in-pend-fold")).includes("已跳过 (500)"), "#6 弹窗第 2 批报错后应已同步第 1 批的 500 个跳过项");
+    t.ok((await dlgPage.textContent(".in-ntc")).includes("有 5 个整合包文件没装上"), "#6 弹窗同步结果后页头常驻提示应更新为 5 个");
+    await dlgPage.unroute("**/api/instances/*/import-pending", dlgRoute);
+
+    // 3. #6（pages/task/index.js）：505 项 host 待决全选可下载项分批提交，第 1 批成功、第 2 批报 502，任务页仍同步为剩余 5 项
+    const batch505Host = Array.from({ length: 505 }, (_, i) => ({
+      id: `t${i}`,
+      path: `mods/task-${i}.jar`,
+      reason: "host",
+      host: "files.example.org",
+      urls: [`https://files.example.org/task-${i}.jar`],
+      sha1: "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      options: ["skip", "local", "trust"],
+    }));
+    await t.state({
+      trustedHosts: [],
+      stage3: {
+        tasks: {
+          "t-batch-fail": {
+            id: "t-batch-fail",
+            title: "导入整合包 分批测试（forge 1.20.1）",
+            kind: "modpack",
+            steps: [{ name: "下载整合包文件", status: "done" }],
+            ended: true,
+            result: instName,
+            warnings: [{ kind: "import-pending", title: "505 个文件待处理" }],
+            log: ["整合包导入完成 ✔"],
+          },
+        },
+        instPending: {
+          [instName]: { pending: batch505Host, skipped: [] },
+        },
+      },
+    });
+    const taskBatchPage = await t.open("#/task/t-batch-fail");
+    await taskBatchPage.waitForSelector('.tk-pnd[data-pid="t0"]');
+    await taskBatchPage.click('button:has-text("全选可下载项")');
+    await taskBatchPage.click('button:has-text("确认这些站点的风险")');
+
+    let tkBatch = 0;
+    const tkRoute = async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      tkBatch++;
+      if (tkBatch === 2) {
+        return route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ ok: false, error: "模拟任务页第2批失败" }) });
+      }
+      return route.continue();
+    };
+    await taskBatchPage.route("**/api/instances/*/import-pending", tkRoute);
+    await taskBatchPage.click('button:has-text("应用所选的处理")');
+    await taskBatchPage.waitForSelector(".k-toast.is-err");
+    await taskBatchPage.waitForFunction(() => document.querySelector('#t-tabs .k-seg-opt[data-value="pend"]')?.textContent.trim() === "没装上的文件 5");
+    t.eq(await taskBatchPage.$$eval(".tk-pnd", els => els.length), 5, "#6 任务页第 2 批报错后应已移除第 1 批成功的 500 项，只剩 5 项");
+    await taskBatchPage.unroute("**/api/instances/*/import-pending", tkRoute);
+
+    const unexpected = t.errors.filter(e => !String(e).includes("502 (Bad Gateway)"));
+    t.eq(unexpected, [], "除预期的 502 响应日志外不应有其他页面报错");
   },
 };

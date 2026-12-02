@@ -207,4 +207,107 @@ module.exports = {
     const whyText = (await page.textContent('.mc-crow[data-rk="mr:mod-0"] .mc-crow-why')).trim();
     t.ok(!whyText.includes("MIT") && !whyText.includes("Modrinth"), "副标题不应回退为许可证名或 Modrinth，实际：" + whyText);
   },
+
+  "二次复审补强：删行报错回滚、无 hitMeta 重挂不回退许可证名与删除/清空并发防重": async t => {
+    t.allowErrors = true;
+
+    // 1. 无 hitMeta 缓存重挂（预置草稿清单项未出现在搜索命中中）不应回退显示许可证名或 Modrinth
+    await t.state({
+      modCart: {
+        draft: [{ projectId: "preseeded-only", slug: "preseeded-only", title: "Preseeded Only", kind: "mod", license: "GPL-3.0" }],
+      },
+    });
+    const rePage = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
+    await rePage.waitForSelector('.mc-crow[data-rk="mr:preseeded-only"]');
+    const preWhy = (await rePage.textContent('.mc-crow[data-rk="mr:preseeded-only"] .mc-crow-why')).trim();
+    t.ok(!preWhy.includes("GPL-3.0") && !preWhy.includes("Modrinth"), "无 hitMeta 缓存重挂时副标题不应回退为许可证名或 Modrinth，实际：" + preWhy);
+
+    // 2. 删行报错回滚：removeProject 与 removeLocal 失败时恢复右侧列表行、计数与左侧 .is-in
+    await t.state({ modCart: { reset: true } });
+    const page = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
+    await page.waitForSelector('.mc-card[data-pid="jei"]');
+    await page.click('.mc-card[data-pid="jei"]');
+    await page.waitForSelector('.mc-crow[data-rk="mr:jei"]');
+    await page.setInputFiles('.mc-cart input[type="file"]', {
+      name: "demo-fabric.jar",
+      mimeType: "application/java-archive",
+      buffer: Buffer.from("PK\x03\x04demo"),
+    });
+    await page.waitForSelector('.mc-crow[data-rk^="loc:"]');
+
+    const failRemoveRoute = route => route.fulfill({
+      status: 500,
+      contentType: "application/json; charset=utf-8",
+      body: JSON.stringify({ ok: false, error: "模拟移除项目失败" }),
+    });
+    await page.route("**/api/modcart/remove", failRemoveRoute);
+    await page.click('.mc-crow[data-rk="mr:jei"] .mc-unpick');
+    await page.waitForSelector(".k-toast.is-err");
+    await page.waitForSelector('.mc-crow[data-rk="mr:jei"]:not(.is-out)');
+    t.eq(await page.evaluate(() => window.MC.cart.getSummary().count), 1, "移除项目接口报错后应回滚保留草稿项计数");
+    t.ok(await page.$eval('.mc-card[data-pid="jei"]', el => el.classList.contains("is-in")), "移除项目报错回滚后左侧卡片应保持 .is-in");
+    await page.unroute("**/api/modcart/remove", failRemoveRoute);
+
+    const failLocalRemoveRoute = route => route.fulfill({
+      status: 500,
+      contentType: "application/json; charset=utf-8",
+      body: JSON.stringify({ ok: false, error: "模拟移除本地文件失败" }),
+    });
+    await page.route("**/api/modcart/local/remove", failLocalRemoveRoute);
+    await page.click('.mc-crow[data-rk^="loc:"] .mc-unpick');
+    await page.waitForSelector('.mc-crow[data-rk^="loc:"]:not(.is-out)');
+    t.eq(await page.evaluate(() => window.MC.cart.getSummary().localCount), 1, "移除本地文件接口报错后应回滚保留本地文件项");
+    await page.unroute("**/api/modcart/local/remove", failLocalRemoveRoute);
+
+    // 3. 删除与清空并发防重
+    let removeCalls = 0;
+    let releaseRemove = null;
+    const holdRemove = async route => {
+      removeCalls++;
+      await new Promise(r => { releaseRemove = r; });
+      await route.continue();
+    };
+    await page.route("**/api/modcart/remove", holdRemove);
+    await page.evaluate(() => {
+      const btn = document.querySelector('.mc-crow[data-rk="mr:jei"] .mc-unpick');
+      btn.click();
+      btn.click();
+    });
+    await t.until(() => !!releaseRemove, "应发出一次移除请求");
+    releaseRemove();
+    await page.waitForFunction(() => !document.querySelector('.mc-crow[data-rk="mr:jei"]'));
+    t.eq(removeCalls, 1, "同一行连续双击移除应防重只发 1 次请求");
+    await page.unroute("**/api/modcart/remove", holdRemove);
+
+    let clearCalls = 0;
+    let addDuringClear = 0;
+    let releaseClear = null;
+    const holdClear = async route => {
+      clearCalls++;
+      await new Promise(r => { releaseClear = r; });
+      await route.continue();
+    };
+    const watchAdd = async route => {
+      if (route.request().method() === "POST" && new URL(route.request().url()).pathname === "/api/modcart") {
+        addDuringClear++;
+      }
+      await route.continue();
+    };
+    await page.route("**/api/modcart/clear", holdClear);
+    await page.route("**/api/modcart", watchAdd);
+    await page.evaluate(() => {
+      const clr = document.querySelector(".mc-clr");
+      clr.click();
+      clr.click();
+      document.querySelector('.mc-card[data-pid="jei"]')?.click();
+    });
+    await t.until(() => !!releaseClear, "应发出一次清空请求");
+    releaseClear();
+    await page.waitForFunction(() => window.MC.cart.getSummary().total === 0);
+    t.eq(clearCalls, 1, "连续双击清空应防重只发 1 次清空请求");
+    t.eq(addDuringClear, 0, "清空在途期间点击卡片不得并发发出加入请求");
+
+    const unexpected = t.errors.filter(e => !String(e).includes("500 (Internal Server Error)"));
+    t.eq(unexpected, [], "除预期的 500 响应日志外不应有其他页面报错");
+  },
 };

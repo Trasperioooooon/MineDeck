@@ -114,10 +114,11 @@ module.exports = {
     const chips = await page.$$eval(".s3-nchip", els => els.map(e => e.dataset.player));
     t.eq(chips, ["Steve", "Alex"], "应解析出 Steve 与 Alex 两个白名单芯片");
 
-    // C10：切到 OpenFrp 未选节点时「创建服务器」应置为 aria-disabled，选节点后放行
+    // C10：切到 OpenFrp 未选节点时「创建服务器」应置为 aria-disabled 并给出原因提示，选节点后放行
     await page.click('.np-vcard[data-via="openfrp"]');
     await page.waitForSelector(".np-nd:not(.is-off)");
     t.eq(await page.getAttribute("#wnav .wbtn-next", "aria-disabled"), "true", "未选节点时创建按钮应置灰");
+    t.eq(await page.getAttribute("#wnav .wbtn-next", "data-tip"), "请先选择节点", "未选节点时创建按钮应提示「请先选择节点」");
     await page.click(".np-nd:not(.is-off)");
     await page.waitForFunction(() => document.querySelector("#wnav .wbtn-next")?.getAttribute("aria-disabled") !== "true");
 
@@ -253,17 +254,50 @@ module.exports = {
     t.ok(pathInfo.txt.includes("E:\\我的服务器") && pathInfo.txt.includes("按创建时间命名"), "#3 应读 serversRoot 且中文名回退按创建时间命名，实际：" + pathInfo.txt);
     t.ok(pathInfo.note.includes("Banner") || pathInfo.note.includes("英文"), "#3 Banner 遇非英文路径应标红告警，实际：" + pathInfo.note);
 
-    // #4 非法字符与重名在第三步就地拦截标红
+    // #4 非法字符、. / .. / 末尾点、超 40 字粘贴（不失焦直点下一步）与重名在第三步就地拦截标红
     await page.fill(".s3-ie.is-title", "bad:name");
     await page.click("#nw-eula .k-sw");
     await page.click("#wnav .wbtn-next", { force: true });
     t.ok(await page.$eval(".s3-ie.is-title", el => el.classList.contains("is-bad")), "#4 非法字符应在第三步就地标红");
     t.ok((await page.textContent(".s3-name-err")).length > 0, "#4 应就地展示非法字符原因");
 
+    for (const badDot of [".", "..", "name."]) {
+      await page.fill(".s3-ie.is-title", badDot);
+      await page.click("#wnav .wbtn-next", { force: true });
+      t.ok(await page.$eval(".s3-ie.is-title", el => el.classList.contains("is-bad")), `#4 不失焦直点下一步应拦截「${badDot}」`);
+      t.eq((await page.textContent(".s3-name-err")).trim(), "服务器名称不合法", `#4 「${badDot}」应就地提示不合法`);
+    }
+
+    await page.evaluate(() => {
+      const inp = document.querySelector(".s3-ie.is-title");
+      inp.value = "甲".repeat(41);
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await page.click("#wnav .wbtn-next", { force: true });
+    t.ok(await page.$eval(".s3-ie.is-title", el => el.classList.contains("is-bad")), "#4 超 40 字粘贴应在第三步就地标红");
+    t.ok((await page.textContent(".s3-name-err")).includes("40"), "#4 超 40 字应就地提示长度限制");
+
     await page.fill(".s3-ie.is-title", "生存服 · 朋友");
     await page.click("#wnav .wbtn-next", { force: true });
     t.ok(await page.$eval(".s3-ie.is-title", el => el.classList.contains("is-bad")), "#4 重名应在第三步就地标红");
     t.ok((await page.textContent(".s3-name-err")).includes("同名"), "#4 应就地提示重名");
+
+    // #3：非英文 serversRoot 下 Mohist 同样触发路径标红告警
+    await page.click("#wnav .wbtn-back");
+    await page.click("#wnav .wbtn-back");
+    await page.waitForSelector('[data-core-pick="mohist"]');
+    await page.click('[data-core-pick="mohist"]');
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".mc-card");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".s3-cov");
+    await page.fill(".s3-ie.is-title", "中文测试服");
+    const mohistWarn = await page.$eval(".s3-g-path .s3-fld-note", el => ({
+      bad: el.classList.contains("is-bad"),
+      txt: el.textContent.trim(),
+    }));
+    t.ok(mohistWarn.bad && mohistWarn.txt.includes("Mohist"), "#3 非英文 serversRoot 下 Mohist 应标红告警：" + JSON.stringify(mohistWarn));
 
     // 建议 #11：切回第一步选 Velocity 代理端，第三步不显示简介框且右栏显示代理说明
     await page.click("#wnav .wbtn-back");
@@ -383,5 +417,74 @@ module.exports = {
     await b320Page.waitForFunction(() => location.hash.startsWith("#/task/"));
     await t.until(() => targetCalls > targetBefore, "#5 返回修改再提交应再次调用 /api/modcart/draft/target");
     await t.until(() => !!t.mock.state.modcart.lastInstall && t.mock.state.modcart.lastInstall.inst === "回退待装服", "#5 返回修改再提交后 B3-20 应继续安装待装清单");
+  },
+
+  "二次复审补强：纯英文 serversRoot + 中文名对 Mohist/Banner 不误报，以及 /api/memcap 失败弹错不画假格子": async t => {
+    t.allowErrors = true;
+
+    // 1. #3 反向断言：纯英文 serversRoot + 中文服务器名时，最终目录按创建时间命名且不含非 ASCII，Mohist 与 Banner 均不得误报
+    await t.state({ stage3: { serversRoot: "D:\\Servers" } });
+    const page = await t.open("#/new");
+    await page.waitForSelector(".s3-vrow.is-on");
+
+    for (const coreId of ["mohist", "banner"]) {
+      await page.click('.s3-play[data-play="other"]');
+      await page.waitForSelector(`[data-core-pick="${coreId}"]`);
+      await page.click(`[data-core-pick="${coreId}"]`);
+      await page.waitForSelector(".s3-vrow.is-on");
+      await page.click("#wnav .wbtn-next");
+      await page.waitForSelector(".mc-card");
+      await page.click("#wnav .wbtn-next");
+      await page.waitForSelector(".s3-cov");
+
+      await page.fill(".s3-ie.is-title", "中文天空之城");
+      const info = await page.evaluate(() => {
+        const noteEl = document.querySelector(".s3-g-path .s3-fld-note");
+        return {
+          pathTxt: document.querySelector(".s3-path-txt")?.textContent || "",
+          noteTxt: noteEl?.textContent.trim() || "",
+          noteBad: !!noteEl?.classList.contains("is-bad"),
+        };
+      });
+      t.ok(info.pathTxt.includes("D:\\Servers") && info.pathTxt.includes("按创建时间命名"), `#3 ${coreId} 纯英文 root + 中文名应按创建时间命名：` + info.pathTxt);
+      t.eq(info.noteBad, false, `#3 ${coreId} 纯英文 root + 中文名不应标红误报`);
+      t.eq(info.noteTxt, "", `#3 ${coreId} 纯英文 root + 中文名不应产生路径告警文案`);
+
+      // 退回第一步以测下一个核心
+      await page.click("#wnav .wbtn-back");
+      await page.click("#wnav .wbtn-back");
+      await page.waitForSelector(".s3-plays");
+    }
+
+    // 2. 建议 #3：/api/memcap 失败时弹出 toastErr 且不绘制 16 GB 假内存格子
+    const memPage = await t.open("#/new", {
+      setup: async ctx => {
+        await ctx.route("**/api/app", async route => {
+          const res = await route.fetch();
+          const json = await res.json();
+          if (json?.data) {
+            delete json.data.ramMb;
+            delete json.data.availRamMb;
+          }
+          return route.fulfill({ status: res.status(), contentType: "application/json; charset=utf-8", body: JSON.stringify(json) });
+        });
+        await ctx.route("**/api/memcap", route => route.fulfill({
+          status: 500,
+          contentType: "application/json; charset=utf-8",
+          body: JSON.stringify({ ok: false, error: "模拟读取内存失败" }),
+        }));
+      },
+    });
+    await memPage.waitForSelector(".k-toast.is-err");
+    t.ok((await memPage.textContent(".k-toast.is-err .k-toast-msg")).includes("读取系统内存信息失败"), "建议 #3 /api/memcap 失败应弹出错误提示");
+    await memPage.click('.s3-play[data-play="vanilla"]');
+    await memPage.waitForSelector(".s3-vrow.is-on");
+    await memPage.click("#wnav .wbtn-next");
+    await memPage.waitForSelector(".mg-cells");
+    t.eq(await memPage.$$eval(".mg-cell", els => els.length), 0, "建议 #3 /api/memcap 失败时不应绘制 16 GB 假内存格子");
+    t.ok((await memPage.textContent(".mg-leg")).includes("—"), "建议 #3 /api/memcap 失败时图例数值应显示占位符 —");
+
+    const unexpected = t.errors.filter(e => !String(e).includes("500 (Internal Server Error)"));
+    t.eq(unexpected, [], "除预期的 500 响应日志外不应有其他页面报错");
   },
 };

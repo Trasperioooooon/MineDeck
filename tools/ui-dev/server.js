@@ -3737,18 +3737,14 @@ function handler(state, ui, portOf) {
           if (!act) { keep.push(it); continue; }
           let done = true, note = "";
           if (act.act === "skip") note = "已跳过，已记录进任务日志";
-          if (act.act === "local") {
+          else if (act.act === "local") {
             if (!String(act.path || "").trim()) { done = false; note = "给出本地文件或文件夹的路径"; }
             else note = "已用本地文件原样代替（" + act.path + "）";
-          }
-          if (act.act === "trust") {
-            const host = it.host || "";
-            const hosts = state.trustedHosts || (state.trustedHosts = []);
-            if ((it.urls || []).indexOf(act.url) < 0) { done = false; note = "地址要选这一项列出的候选地址"; }
-            else if (!String(it.sha1 || "")) { done = false; note = "这一项没有校验值，下载下来没法核对，不下载"; }
-            else if (!act.ack && !hosts.includes(host)) { done = false; note = `站点 ${host} 没有确认过：读一遍风险说明并确认后才下载`; }
-            else if (!hosts.includes(host)) { hosts.push(host); note = `确认站点 ${host} 后下载完成，校验通过`; }
-            else note = `站点 ${host} 之前确认过，直接下载完成，校验通过`;
+          } else if (act.act === "trust") {
+            ({ done, note } = stage3ResolvePendingTrust(state, it, act));
+          } else {
+            done = false;
+            note = "不认识的处理方式（可用：skip、local、trust）";
           }
           resolved.push({ id: it.id, path: it.path, act: act.act, ok: done, note });
           if (!done) keep.push(it); // 没处理成的留在清单里
@@ -4052,12 +4048,7 @@ function handler(state, ui, portOf) {
               if (!String(act.path || "").trim()) { done = false; note = "给出本地文件或文件夹的路径"; }
               else note = "已用本地文件原样代替（" + act.path + "）";
             } else if (act.act === "trust") {
-              const host = it.host || "", hosts = state.trustedHosts || (state.trustedHosts = []);
-              if ((it.urls || []).indexOf(act.url) < 0) { done = false; note = "地址要选这一项列出的候选地址"; }
-              else if (!String(it.sha1 || "")) { done = false; note = "这一项没有校验值，下载下来没法核对，不下载"; } // 同 inst/import.go 的 pendingTrustDownload
-              else if (!act.ack && !hosts.includes(host)) { done = false; note = `站点 ${host} 没有确认过：读一遍风险说明并确认后才下载`; }
-              else if (!hosts.includes(host)) { hosts.push(host); note = `确认站点 ${host} 后下载完成，校验通过`; }
-              else note = `站点 ${host} 之前确认过，直接下载完成，校验通过`;
+              ({ done, note } = stage3ResolvePendingTrust(state, it, act));
             } else { done = false; note = "不认识的处理方式（可用：skip、local、trust）"; }
             resolved.push({ id: it.id, path: it.path, act: act.act, ok: done, note });
             if (!done) continue;
@@ -4446,6 +4437,51 @@ function stage3DefaultLaunchers() {
       },
     ],
   };
+}
+function stage3IsPublicHost(host) {
+  const h = String(host || "").trim().replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  if (!h || h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return false;
+  const v = isIP(h);
+  if (v === 4) {
+    const parts = h.split(".").map(Number);
+    if (parts[0] === 0 || parts[0] === 10 || parts[0] === 127) return false;
+    if (parts[0] === 169 && parts[1] === 254) return false;
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return false;
+    if (parts[0] === 192 && parts[1] === 168) return false;
+    if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return false;
+    return true;
+  }
+  if (v === 6) {
+    if (h === "::" || h === "::1" || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd")) return false;
+    return true;
+  }
+  return true;
+}
+function stage3ResolvePendingTrust(state, it, act) {
+  if (it.reason !== "host") return { done: false, note: "这一项没有可确认下载的自定义站点" };
+  const rawUrl = String((act && act.url) || "").trim();
+  if (!(it.urls || []).some(u => String(u || "").trim() === rawUrl)) {
+    return { done: false, note: "地址要选这一项列出的候选地址" };
+  }
+  let host = "";
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "https:" && parsed.hostname && !parsed.username && !parsed.password) {
+      host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+    }
+  } catch {}
+  if (!host) return { done: false, note: "地址不是 https，任何情况下都不下载" };
+  if (!stage3IsPublicHost(host)) return { done: false, note: `站点 ${host} 解析到内网或本机地址，不下载` };
+  if (!String(it.sha1 || "").trim()) return { done: false, note: "这一项没有校验值，下载下来没法核对，不下载" };
+  const hosts = state.trustedHosts || (state.trustedHosts = []);
+  if (!act.ack && !hosts.includes(host)) {
+    return { done: false, note: `站点 ${host} 没有确认过：读一遍风险说明并确认后才下载` };
+  }
+  if (!hosts.includes(host)) {
+    hosts.push(host);
+    return { done: true, note: `确认站点 ${host} 后下载完成，校验通过` };
+  }
+  return { done: true, note: `站点 ${host} 之前确认过，直接下载完成，校验通过` };
 }
 function stage3Slugify(name) {
   let out = "";
