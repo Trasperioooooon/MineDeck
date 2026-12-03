@@ -45,16 +45,22 @@ module.exports = {
 
   "完整 4 步建服：草稿待装清单（B3-20）、64×64 图标裁剪（A2）、白名单芯片（B3-04）与 C10 随建隧道": async t => {
     await t.state({
+      taskStage: 4,
       accounts: { openfrp: { state: "connected", name: "测试账号", group: "普通用户" } },
-      stage3: { tunnelFail: "created" },
     });
 
     const page = await t.open("#/new");
     await page.waitForSelector(".s3-vrow.is-on");
+    t.ok(!(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)), "深色模式第一步不应有竖向滚动条");
+
+    // 常用版本标签应出现（如 Paper 的 1.21.4 / 1.20.1）
+    const tags = await page.$$eval(".s3-vrow .s3-tag", els => els.map(e => e.textContent.trim()));
+    t.ok(tags.includes("最新") && tags.includes("常用"), "版本列表应包含最新与常用标签：" + JSON.stringify(tags));
 
     // Step 1 → Step 2（待装清单）
     await page.click("#wnav .wbtn-next");
     await page.waitForSelector(".mc-card");
+    t.ok(!(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)), "深色模式第二步不应有竖向滚动条");
     // 添加首个插件到草稿待装清单，触发 B3-20 衔接
     await page.click(".mc-card .mc-add");
     await page.waitForSelector(".mc-crow");
@@ -62,6 +68,11 @@ module.exports = {
     // Step 2 → Step 3（配置服务器参数）
     await page.click("#wnav .wbtn-next");
     await page.waitForSelector(".s3-cov");
+    t.ok(!(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)), "深色模式第三步不应有竖向滚动条");
+    t.eq(await page.inputValue(".s3-ie.is-title"), "我的 Paper 服务器", "向导默认名称应照草图显示「我的 Paper 服务器」");
+    t.eq(await page.getAttribute("#nw-eula a", "href"), "https://aka.ms/MinecraftEULA", "EULA 链接应使用 aka.ms/MinecraftEULA");
+    const flyLabels = await page.$$eval('[aria-label="允许飞行"] .k-seg-opt', els => els.map(e => e.textContent.trim()));
+    t.eq(flyLabels, ["开", "关"], "允许飞行分段文案应为「开 / 关」");
 
     // 修改名称与简介
     await page.fill(".s3-ie.is-title", "向导新服");
@@ -91,30 +102,35 @@ module.exports = {
     // Step 3 → Step 4（配置联机与访问）
     await page.click("#wnav .wbtn-next");
     await page.waitForSelector(".np-root");
+    t.ok(!(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)), "深色模式第四步不应有竖向滚动条");
 
     // B3-04：开启白名单，先输非法名被拒，再输两个合法名生成芯片
     await page.click(".s3-wt-wl .k-sw");
     await page.fill(".s3-wlin", "bad!name");
     await page.keyboard.press("Enter");
-    t.ok((await page.textContent(".s3-wlnote")).includes("1～16"), "非法玩家名应就地报错");
+    t.ok((await page.textContent(".s3-wlnote")).includes("玩家名不合法"), "非法玩家名应就地报错「玩家名不合法」");
     await page.fill(".s3-wlin", "Steve, Alex");
     await page.keyboard.press("Enter");
     const chips = await page.$$eval(".s3-nchip", els => els.map(e => e.dataset.player));
     t.eq(chips, ["Steve", "Alex"], "应解析出 Steve 与 Alex 两个白名单芯片");
 
-    // C10：选择 OpenFrp 节点
+    // C10：切到 OpenFrp 未选节点时「创建服务器」应置为 aria-disabled 并给出原因提示，选节点后放行
     await page.click('.np-vcard[data-via="openfrp"]');
     await page.waitForSelector(".np-nd:not(.is-off)");
+    t.eq(await page.getAttribute("#wnav .wbtn-next", "aria-disabled"), "true", "未选节点时创建按钮应置灰");
+    t.eq(await page.getAttribute("#wnav .wbtn-next", "data-tip"), "请先选择节点", "未选节点时创建按钮应提示「请先选择节点」");
     await page.click(".np-nd:not(.is-off)");
+    await page.waitForFunction(() => document.querySelector("#wnav .wbtn-next")?.getAttribute("aria-disabled") !== "true");
 
     // 提交创建 → 进入建服任务并自动衔接待装清单安装任务（B3-20）
     await page.click("#wnav .wbtn-next");
     await page.waitForFunction(() => location.hash.startsWith("#/task/"));
 
-    // 核对后端收到的创建请求字段（icon / whitelistPlayers / tunnel）与 B3-20 安装调用
+    // 核对后端收到的创建请求字段（icon / whitelist / whitelistPlayers / tunnel）与 B3-20 安装调用
     const req = t.mock.state.lastCreate;
     t.eq(req.name, "向导新服", "应提交修改后的服务器名");
     t.ok(String(req.icon || "").startsWith("data:image/png;base64,"), "应提交裁剪后的 icon data URL");
+    t.eq(req.whitelist, true, "请求字段名应为小写 whitelist");
     t.eq(req.whitelistPlayers, ["Steve", "Alex"], "应提交 B3-04 白名单玩家数组");
     t.eq(req.tunnel?.provider, "openfrp", "应提交 C10 随建隧道参数");
     await t.until(() => !!t.mock.state.modcart.lastInstall, "B3-20：建服完成后应自动触发待装清单安装");
@@ -195,5 +211,280 @@ module.exports = {
     t.eq(await page.inputValue("#nw-port"), "25568", "点「返回修改」后应恢复填写过的端口");
     const unexpected = t.errors.filter(e => !String(e).includes("409 (Conflict)"));
     t.eq(unexpected, [], "除预期的 409 响应日志外不应有其他页面报错");
+  },
+
+  "复审回归（#1/#2/#3/#4/#5 及建议 #2/#11）：空名单白名单、局域网锁穿透、serversRoot 与 slugify、名称校验、返回修改衔接 B3-20 与代理端": async t => {
+    t.allowErrors = true;
+
+    // 1. #3/#4 + 建议 #11：自定义 serversRoot（含中文路径测 Mohist/Banner 告警）、中文名按创建时间命名、名称 maxlength=40 与第三步就地拦截非法/重名
+    await t.state({ stage3: { serversRoot: "E:\\我的服务器" } });
+    const page = await t.open("#/new", { theme: "light" });
+    await page.waitForSelector(".s3-vrow.is-on");
+
+    // 建议 #2：切换核心期间版本列表加载中应禁下一步
+    let releaseVer = null;
+    await page.route("**/api/mcversions*core=fabric*", async route => {
+      await new Promise(r => { releaseVer = r; });
+      await route.continue();
+    });
+    await page.click('.s3-play[data-play="mod"]');
+    await page.waitForSelector('[data-core-pick="fabric"]');
+    await page.click('[data-core-pick="fabric"]');
+    await t.until(() => !!releaseVer, "应发出 fabric 版本请求");
+    t.eq(await page.getAttribute("#wnav .wbtn-next", "aria-disabled"), "true", "版本加载中下一步应置灰拦截");
+    releaseVer();
+    await page.waitForSelector(".s3-vrow.is-on");
+
+    // 切到「其他」→ Banner（验证非 ASCII 路径提示）与 Velocity（代理端隐藏简介与规则说明）
+    await page.click('.s3-play[data-play="other"]');
+    await page.waitForSelector('[data-core-pick="banner"]');
+    await page.click('[data-core-pick="banner"]');
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.click("#wnav .wbtn-next"); // step 2 cart
+    await page.waitForSelector(".mc-card");
+    await page.click("#wnav .wbtn-next"); // step 3 config
+    await page.waitForSelector(".s3-cov");
+
+    t.eq(await page.getAttribute(".s3-ie.is-title", "maxlength"), "40", "#4 名称框 maxlength 应为 40");
+    await page.fill(".s3-ie.is-title", "天空之城");
+    const pathInfo = await page.evaluate(() => ({
+      txt: document.querySelector(".s3-path-txt")?.textContent || "",
+      note: document.querySelector(".s3-g-path .s3-fld-note")?.textContent || "",
+    }));
+    t.ok(pathInfo.txt.includes("E:\\我的服务器") && pathInfo.txt.includes("按创建时间命名"), "#3 应读 serversRoot 且中文名回退按创建时间命名，实际：" + pathInfo.txt);
+    t.ok(pathInfo.note.includes("Banner") || pathInfo.note.includes("英文"), "#3 Banner 遇非英文路径应标红告警，实际：" + pathInfo.note);
+
+    // #4 非法字符、. / .. / 末尾点、超 40 字粘贴（不失焦直点下一步）与重名在第三步就地拦截标红
+    await page.fill(".s3-ie.is-title", "bad:name");
+    await page.click("#nw-eula .k-sw");
+    await page.click("#wnav .wbtn-next", { force: true });
+    t.ok(await page.$eval(".s3-ie.is-title", el => el.classList.contains("is-bad")), "#4 非法字符应在第三步就地标红");
+    t.ok((await page.textContent(".s3-name-err")).length > 0, "#4 应就地展示非法字符原因");
+
+    for (const badDot of [".", "..", "name."]) {
+      await page.fill(".s3-ie.is-title", badDot);
+      await page.click("#wnav .wbtn-next", { force: true });
+      t.ok(await page.$eval(".s3-ie.is-title", el => el.classList.contains("is-bad")), `#4 不失焦直点下一步应拦截「${badDot}」`);
+      t.eq((await page.textContent(".s3-name-err")).trim(), "服务器名称不合法", `#4 「${badDot}」应就地提示不合法`);
+    }
+
+    await page.evaluate(() => {
+      const inp = document.querySelector(".s3-ie.is-title");
+      inp.value = "甲".repeat(41);
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await page.click("#wnav .wbtn-next", { force: true });
+    t.ok(await page.$eval(".s3-ie.is-title", el => el.classList.contains("is-bad")), "#4 超 40 字粘贴应在第三步就地标红");
+    t.ok((await page.textContent(".s3-name-err")).includes("40"), "#4 超 40 字应就地提示长度限制");
+
+    await page.fill(".s3-ie.is-title", "生存服 · 朋友");
+    await page.click("#wnav .wbtn-next", { force: true });
+    t.ok(await page.$eval(".s3-ie.is-title", el => el.classList.contains("is-bad")), "#4 重名应在第三步就地标红");
+    t.ok((await page.textContent(".s3-name-err")).includes("同名"), "#4 应就地提示重名");
+
+    // #3：非英文 serversRoot 下 Mohist 同样触发路径标红告警
+    await page.click("#wnav .wbtn-back");
+    await page.click("#wnav .wbtn-back");
+    await page.waitForSelector('[data-core-pick="mohist"]');
+    await page.click('[data-core-pick="mohist"]');
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".mc-card");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".s3-cov");
+    await page.fill(".s3-ie.is-title", "中文测试服");
+    const mohistWarn = await page.$eval(".s3-g-path .s3-fld-note", el => ({
+      bad: el.classList.contains("is-bad"),
+      txt: el.textContent.trim(),
+    }));
+    t.ok(mohistWarn.bad && mohistWarn.txt.includes("Mohist"), "#3 非英文 serversRoot 下 Mohist 应标红告警：" + JSON.stringify(mohistWarn));
+
+    // 建议 #11：切回第一步选 Velocity 代理端，第三步不显示简介框且右栏显示代理说明
+    await page.click("#wnav .wbtn-back");
+    await page.click("#wnav .wbtn-back");
+    await page.waitForSelector('[data-core-pick="velocity"]');
+    await page.click('[data-core-pick="velocity"]');
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".mc-card");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".s3-cov");
+    t.eq(await page.$(".s3-ie.is-sub"), null, "建议 #11 代理端第三步不应显示简介输入框");
+    t.eq((await page.textContent(".s3-pnote")).trim(), "代理端仅负责转发，无游戏规则", "建议 #11 代理端右栏应显示草图说明");
+
+    // 2. #1 + #2：局域网设备（local: false）穿透全部锁死、白名单开启且空名单可直接建服且请求不带 tunnel；同时验证仿真后端非本机带 tunnel 回 403
+    await t.state({
+      local: false,
+      stage3: { serversRoot: "D:\\CustomServers", frps: { addr: "frp.example.com", port: 7000, tokenSet: true } },
+    });
+    const lanPage = await t.open("#/new");
+    await lanPage.waitForSelector(".s3-vrow.is-on");
+    await lanPage.click('.s3-play[data-play="vanilla"]');
+    await lanPage.waitForSelector(".s3-vrow.is-on");
+    await lanPage.click("#wnav .wbtn-next");
+    await lanPage.waitForSelector(".s3-cov");
+    await lanPage.fill(".s3-ie.is-title", "LanEmptyWL");
+    await lanPage.click("#nw-eula .k-sw");
+    await lanPage.click("#wnav .wbtn-next");
+    await lanPage.waitForSelector(".np-root");
+
+    // 打开白名单但保持空名单：不应出现「名单是空的」且可建服
+    await lanPage.click(".s3-wt-wl .k-sw");
+    t.ok(!(await lanPage.textContent(".s3-who")).includes("名单是空的"), "#1 空名单不应显示「名单是空的」");
+    t.ok(await lanPage.$eval('.np-vcard[data-via="openfrp"]', el => el.classList.contains("is-off")), "#2 局域网应锁定 OpenFrp");
+    t.ok(await lanPage.$eval('.np-vcard[data-via="natfrp"]', el => el.classList.contains("is-off")), "#2 局域网应锁定樱花穿透");
+    t.ok(await lanPage.$eval(".np-frpp", el => el.classList.contains("is-off")), "#2 局域网应锁定自建 frps");
+
+    // 验证仿真后端非本机带 tunnel 回 403
+    const status403 = await lanPage.evaluate(async () => {
+      const r = await fetch("/api/instances", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "BadLanTun", core: "vanilla", mc: "1.21.4", xmxMb: 2048, port: 25579, eula: true, tunnel: { provider: "openfrp", node: 12 } }),
+      });
+      return r.status;
+    });
+    t.eq(status403, 403, "#2 仿真后端非本机带 tunnel 应返回 403");
+
+    await lanPage.click("#wnav .wbtn-next");
+    await lanPage.waitForFunction(() => location.hash.startsWith("#/task/"));
+    const lanReq = t.mock.state.lastCreate;
+    t.eq(lanReq.name, "LanEmptyWL", "#1 空名单白名单应成功建服");
+    t.eq(lanReq.whitelist, true, "#1/#13 应发送小写 whitelist: true");
+    t.ok(!lanReq.whitelistPlayers || lanReq.whitelistPlayers.length === 0, "#1 空名单白名单不应携带玩家");
+    t.eq("tunnel" in lanReq, false, "#2 局域网建服请求不应携带 tunnel");
+
+    // 3. #5：建服失败点「返回修改」后再提交，仍调用 /api/modcart/draft/target 并衔接 B3-20 待装清单安装
+    await t.state({
+      local: true,
+      taskStage: 4,
+      modCart: { reset: true },
+      stage3: {
+        tasks: {
+          "t-b320-fail": {
+            id: "t-b320-fail",
+            title: "创建服务器 回退待装服（paper 1.21.4）",
+            kind: "",
+            steps: [{ name: "下载服务端核心", status: "error" }],
+            ended: true,
+            error: "模拟首次建服失败",
+            canRetry: false,
+            log: ["❌ 模拟首次建服失败"],
+          },
+        },
+      },
+    });
+    const b320Page = await t.open("#/new");
+    let targetCalls = 0;
+    let createCalls = 0;
+    await b320Page.route("**/api/modcart/draft/target", async route => {
+      targetCalls++;
+      await route.continue();
+    });
+    await b320Page.route("**/api/instances", async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      createCalls++;
+      if (createCalls === 1) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json; charset=utf-8",
+          body: JSON.stringify({ ok: true, data: { taskId: "t-b320-fail" } }),
+        });
+      }
+      return route.continue();
+    });
+    await b320Page.waitForSelector(".s3-vrow.is-on");
+    await b320Page.click("#wnav .wbtn-next");
+    await b320Page.waitForSelector(".mc-card .mc-add");
+    await b320Page.click(".mc-card .mc-add");
+    await b320Page.waitForSelector(".mc-crow");
+    await b320Page.click("#wnav .wbtn-next");
+    await b320Page.waitForSelector(".s3-cov");
+    await b320Page.fill(".s3-ie.is-title", "回退待装服");
+    await b320Page.click("#nw-eula .k-sw");
+    await b320Page.click("#wnav .wbtn-next");
+    await b320Page.waitForSelector(".np-root");
+    await b320Page.click("#wnav .wbtn-next");
+    await b320Page.waitForFunction(() => location.hash === "#/task/t-b320-fail");
+
+    // 点击「返回修改」后再点「创建服务器」
+    await b320Page.waitForSelector("#t-back-edit");
+    await b320Page.click("#t-back-edit");
+    await b320Page.waitForFunction(() => location.hash === "#/new");
+    await b320Page.waitForSelector(".np-root");
+    const targetBefore = targetCalls;
+    await b320Page.click("#wnav .wbtn-next");
+    await b320Page.waitForFunction(() => location.hash.startsWith("#/task/"));
+    await t.until(() => targetCalls > targetBefore, "#5 返回修改再提交应再次调用 /api/modcart/draft/target");
+    await t.until(() => !!t.mock.state.modcart.lastInstall && t.mock.state.modcart.lastInstall.inst === "回退待装服", "#5 返回修改再提交后 B3-20 应继续安装待装清单");
+  },
+
+  "二次复审补强：纯英文 serversRoot + 中文名对 Mohist/Banner 不误报，以及 /api/memcap 失败弹错不画假格子": async t => {
+    t.allowErrors = true;
+
+    // 1. #3 反向断言：纯英文 serversRoot + 中文服务器名时，最终目录按创建时间命名且不含非 ASCII，Mohist 与 Banner 均不得误报
+    await t.state({ stage3: { serversRoot: "D:\\Servers" } });
+    const page = await t.open("#/new");
+    await page.waitForSelector(".s3-vrow.is-on");
+
+    for (const coreId of ["mohist", "banner"]) {
+      await page.click('.s3-play[data-play="other"]');
+      await page.waitForSelector(`[data-core-pick="${coreId}"]`);
+      await page.click(`[data-core-pick="${coreId}"]`);
+      await page.waitForSelector(".s3-vrow.is-on");
+      await page.click("#wnav .wbtn-next");
+      await page.waitForSelector(".mc-card");
+      await page.click("#wnav .wbtn-next");
+      await page.waitForSelector(".s3-cov");
+
+      await page.fill(".s3-ie.is-title", "中文天空之城");
+      const info = await page.evaluate(() => {
+        const noteEl = document.querySelector(".s3-g-path .s3-fld-note");
+        return {
+          pathTxt: document.querySelector(".s3-path-txt")?.textContent || "",
+          noteTxt: noteEl?.textContent.trim() || "",
+          noteBad: !!noteEl?.classList.contains("is-bad"),
+        };
+      });
+      t.ok(info.pathTxt.includes("D:\\Servers") && info.pathTxt.includes("按创建时间命名"), `#3 ${coreId} 纯英文 root + 中文名应按创建时间命名：` + info.pathTxt);
+      t.eq(info.noteBad, false, `#3 ${coreId} 纯英文 root + 中文名不应标红误报`);
+      t.eq(info.noteTxt, "", `#3 ${coreId} 纯英文 root + 中文名不应产生路径告警文案`);
+
+      // 退回第一步以测下一个核心
+      await page.click("#wnav .wbtn-back");
+      await page.click("#wnav .wbtn-back");
+      await page.waitForSelector(".s3-plays");
+    }
+
+    // 2. 建议 #3：/api/memcap 失败时弹出 toastErr 且不绘制 16 GB 假内存格子
+    const memPage = await t.open("#/new", {
+      setup: async ctx => {
+        await ctx.route("**/api/app", async route => {
+          const res = await route.fetch();
+          const json = await res.json();
+          if (json?.data) {
+            delete json.data.ramMb;
+            delete json.data.availRamMb;
+          }
+          return route.fulfill({ status: res.status(), contentType: "application/json; charset=utf-8", body: JSON.stringify(json) });
+        });
+        await ctx.route("**/api/memcap", route => route.fulfill({
+          status: 500,
+          contentType: "application/json; charset=utf-8",
+          body: JSON.stringify({ ok: false, error: "模拟读取内存失败" }),
+        }));
+      },
+    });
+    await memPage.waitForSelector(".k-toast.is-err");
+    t.ok((await memPage.textContent(".k-toast.is-err .k-toast-msg")).includes("读取系统内存信息失败"), "建议 #3 /api/memcap 失败应弹出错误提示");
+    await memPage.click('.s3-play[data-play="vanilla"]');
+    await memPage.waitForSelector(".s3-vrow.is-on");
+    await memPage.click("#wnav .wbtn-next");
+    await memPage.waitForSelector(".mg-cells");
+    t.eq(await memPage.$$eval(".mg-cell", els => els.length), 0, "建议 #3 /api/memcap 失败时不应绘制 16 GB 假内存格子");
+    t.ok((await memPage.textContent(".mg-leg")).includes("—"), "建议 #3 /api/memcap 失败时图例数值应显示占位符 —");
+
+    const unexpected = t.errors.filter(e => !String(e).includes("500 (Internal Server Error)"));
+    t.eq(unexpected, [], "除预期的 500 响应日志外不应有其他页面报错");
   },
 };

@@ -3,6 +3,7 @@
 
 import { isLeft } from "../core/api.js";
 import { h } from "../core/dom.js";
+import { openURL } from "../core/host.js";
 import { confirm, openModal } from "../kit/confirm.js";
 import { attachVScroll } from "../kit/scroll.js";
 import { emptyState, errorState, skeletonRows } from "../kit/states.js";
@@ -12,34 +13,50 @@ import { icon } from "../lib/icons.js";
 const BATCH_LIMIT = 500;
 
 const REASON_LABELS = {
-  nohash: "清单未提供校验值，无法自动校验下载",
-  host: "下载地址来自非官方外部站点，需确认后下载",
-  download: "下载失败，可稍后重试或改用本地文件",
-  checksum: "文件校验未通过，可改用本地文件代替",
-  missing: "远程资源不存在，需手动提供本地文件",
+  cf: "未配置 CurseForge API Key",
+  host: "站点不在允许列表中",
+  nohash: "整合包未提供校验值",
+  badurl: "下载地址不合法",
+  hash: "文件校验不符",
+  download: "下载失败",
+  checksum: "文件校验不符",
+  missing: "远程资源不存在",
 };
 
+function isHttpsUrl(raw) {
+  return typeof raw === "string" && /^https:\/\//i.test(raw.trim());
+}
+
 function reasonText(it) {
-  if (it.note) return String(it.note);
   if (it.reason && REASON_LABELS[it.reason]) return REASON_LABELS[it.reason];
+  if (it.note) return String(it.note);
   return it.reason ? `未装上（${it.reason}）` : "导入时未能自动下载";
 }
 
 /** 分批提交处理动作（每批最多 500 项，匹配后端 pendingResolveMax）。 */
 async function resolveBatches(ctx, instName, actions) {
   const url = `/api/instances/${encodeURIComponent(instName)}/import-pending`;
-  let last = { resolved: [], pending: [], skipped: [] };
+  let last = null;
   const allResolved = [];
+  let error = null;
   for (let i = 0; i < actions.length; i += BATCH_LIMIT) {
     const chunk = actions.slice(i, i + BATCH_LIMIT);
-    const res = await ctx.api.post(url, { items: chunk });
-    last = res || last;
-    if (Array.isArray(res && res.resolved)) allResolved.push(...res.resolved);
+    try {
+      const res = await ctx.api.post(url, { items: chunk });
+      if (res) last = res;
+      if (Array.isArray(res && res.resolved)) allResolved.push(...res.resolved);
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      error = e;
+      break;
+    }
   }
   return {
     resolved: allResolved,
-    pending: Array.isArray(last.pending) ? last.pending : [],
-    skipped: Array.isArray(last.skipped) ? last.skipped : [],
+    pending: Array.isArray(last && last.pending) ? last.pending : null,
+    skipped: Array.isArray(last && last.skipped) ? last.skipped : null,
+    hasCommit: !!last,
+    error,
   };
 }
 
@@ -61,22 +78,46 @@ export async function openPendingDialog(ctx, instName, { local = true, onChanged
     if (typeof onChanged === "function") onChanged({ pending: pending.slice(), skipped: skipped.slice() });
   };
 
+  async function reconcileFromServer() {
+    try {
+      const data = await ctx.api.get(`/api/instances/${encodeURIComponent(instName)}/import-pending`);
+      pending = Array.isArray(data && data.pending) ? data.pending : [];
+      skipped = Array.isArray(data && data.skipped) ? data.skipped : [];
+      notifyChanged();
+      render();
+      return true;
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      return false;
+    }
+  }
+
   async function applyActions(actions, okMsg) {
     if (busy || !actions.length) return;
     busy = true;
     if (modalApi) modalApi.setBusy(true);
     try {
       const res = await resolveBatches(ctx, instName, actions);
-      pending = res.pending;
-      skipped = res.skipped;
-      notifyChanged();
+      if (res.hasCommit) {
+        if (res.pending && res.skipped) {
+          pending = res.pending;
+          skipped = res.skipped;
+          notifyChanged();
+          render();
+        } else {
+          await reconcileFromServer();
+        }
+      }
+      if (res.error) {
+        toastErr("无法处理文件清单", res.error);
+        return;
+      }
       const fails = res.resolved.filter(r => !r.ok);
       if (fails.length) {
         toastErr(`有 ${fails.length} 项未处理成功`, fails.map(f => `${f.path || f.id}：${f.note}`).join("\n"));
       } else if (okMsg) {
         toast(okMsg);
       }
-      render();
     } catch (e) {
       if (isLeft(e)) throw e;
       toastErr("无法处理文件清单", e);
@@ -87,12 +128,26 @@ export async function openPendingDialog(ctx, instName, { local = true, onChanged
   }
 
   function buildItemRow(it, isSkipped) {
+    const safeUrls = Array.isArray(it.urls) ? it.urls.filter(isHttpsUrl).map(u => u.trim()) : [];
+    const hasHash = !!String(it.sha1 || "").trim();
+    const canTrust = safeUrls.length > 0 && hasHash;
     const opts = Array.isArray(it.options) && it.options.length
-      ? it.options
-      : [isSkipped ? null : "skip", "local", ...(Array.isArray(it.urls) && it.urls.length ? ["trust"] : [])].filter(Boolean);
+      ? it.options.filter(o => o !== "trust" || canTrust)
+      : [isSkipped ? null : "skip", "local", ...(canTrust ? ["trust"] : [])].filter(Boolean);
 
     const acts = h("div", { class: "in-pend-acts" });
     const inlineArea = h("div", { class: "in-pend-sub", hidden: true });
+
+    if (safeUrls[0]) {
+      acts.appendChild(h("button", {
+        type: "button",
+        class: "k-btn-ico",
+        "aria-label": "在浏览器中打开下载地址",
+        "data-tip": "在浏览器中打开下载地址",
+        html: icon("share"),
+        onclick: () => openURL(safeUrls[0]),
+      }));
+    }
 
     if (local) {
       if (opts.includes("local")) {
@@ -144,13 +199,13 @@ export async function openPendingDialog(ctx, instName, { local = true, onChanged
         }));
       }
 
-      if (opts.includes("trust") && Array.isArray(it.urls) && it.urls.length) {
+      if (opts.includes("trust") && canTrust) {
         acts.appendChild(h("button", {
           type: "button",
           class: "k-btn k-btn-sm",
           text: "信任下载",
           onclick: () => ctx.run(async () => {
-            const url = it.urls[0];
+            const url = safeUrls[0];
             const host = it.host || (() => { try { return new URL(url).host; } catch { return "外部站点"; } })();
             const choice = await ctx.wait(confirm({
               title: `信任站点「${host}」并下载？`,
@@ -180,7 +235,11 @@ export async function openPendingDialog(ctx, instName, { local = true, onChanged
       h("div", { class: "in-pend-main" },
         h("div", { class: "in-pend-info" },
           h("div", { class: "in-pend-path", text: it.path || it.id }),
-          h("div", { class: "in-pend-why", text: reasonText(it) + (it.host ? ` · ${it.host}` : "") }),
+          h("div", {
+            class: "in-pend-why",
+            "data-tip": it.note ? String(it.note) : undefined,
+            text: reasonText(it) + (it.host ? ` · ${it.host}` : ""),
+          }),
         ),
         acts,
       ),

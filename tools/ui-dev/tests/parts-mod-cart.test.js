@@ -126,4 +126,188 @@ module.exports = {
     await t.until(() => tbPage.evaluate(() => !document.querySelector(".k-state")), "点击重试后应恢复正常");
     t.ok(t.errors.every(e => e.includes("502")), "不应出现 502 以外的页面报错：" + t.errors.join("; "));
   },
+
+  "复审回归：过滤后分页按页步进、连点防重与副标题不回退许可证/Modrinth": async t => {
+    const offsets = [];
+    let addCalls = 0;
+    const page = await t.open("#/", {
+      path: "/next/parts-mod-cart.html",
+      query: "?mode=draft&core=fabric&mc=1.21.4",
+      setup: async ctx => {
+        await ctx.route("**/next/parts-mod-cart.html*", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+        await ctx.route("**/api/modcart/search*", async route => {
+          const url = new URL(route.request().url());
+          const off = Number(url.searchParams.get("offset") || 0);
+          offsets.push(off);
+          // 模拟服务端滤掉客户端模组后首页只剩 16 条，但 total=40
+          const count = off === 0 ? 16 : 4;
+          const hits = Array.from({ length: count }, (_, idx) => ({
+            project_id: `mod-${off + idx}`,
+            slug: `mod-${off + idx}`,
+            title: `Mod ${off + idx}`,
+            description: "Test description",
+            downloads: 1000 - idx,
+            categories: ["utility"],
+            project_type: "mod",
+            client_side: "optional",
+            server_side: "required",
+            license: "MIT",
+          }));
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json; charset=utf-8",
+            body: JSON.stringify({ ok: true, data: { hits, total: 40, offset: off, more: off + 20 < 40 } }),
+          });
+        });
+        await ctx.route("**/api/modcart", async route => {
+          if (route.request().method() !== "POST" || new URL(route.request().url()).pathname !== "/api/modcart") return route.continue();
+          addCalls++;
+          await new Promise(r => setTimeout(r, 120));
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json; charset=utf-8",
+            body: JSON.stringify({
+              ok: true,
+              data: {
+                count: 1,
+                total: 1,
+                items: [{
+                  projectId: "mod-0",
+                  name: "Mod 0",
+                  license: "MIT",
+                  clientSide: "optional",
+                  serverSide: "required",
+                }],
+                local: [],
+              },
+            }),
+          });
+        });
+      },
+    });
+    await page.waitForFunction(() => !!window.MC);
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".mc-card[data-pid]").length >= 16), "首页应渲染 16 张过滤后的卡片");
+
+    // 1. 滚到底部加载下一页：即使首页不足 20 条，下一页 offset 也应推进到 20（而非 16）
+    await page.evaluate(() => {
+      const sc = document.querySelector(".mc-lwrap");
+      sc.scrollTop = sc.scrollHeight;
+      sc.dispatchEvent(new Event("scroll"));
+    });
+    await t.until(() => offsets.includes(20), "过滤后下一页应按页大小请求 offset=20，实际：" + JSON.stringify(offsets));
+
+    // 2. 连点两次同一卡片只发一次 POST /api/modcart/items，且清单行副标题不显示 MIT 或 Modrinth
+    await page.evaluate(() => {
+      const el = document.querySelector('.mc-card[data-pid="mod-0"]');
+      el.click();
+      el.click();
+    });
+    await t.until(() => page.evaluate(() => !!document.querySelector('.mc-crow[data-rk="mr:mod-0"]')), "应加入待装清单");
+    t.eq(addCalls, 1, "连续双击卡片应防重只发 1 次加入请求");
+    const whyText = (await page.textContent('.mc-crow[data-rk="mr:mod-0"] .mc-crow-why')).trim();
+    t.ok(!whyText.includes("MIT") && !whyText.includes("Modrinth"), "副标题不应回退为许可证名或 Modrinth，实际：" + whyText);
+  },
+
+  "二次复审补强：删行报错回滚、无 hitMeta 重挂不回退许可证名与删除/清空并发防重": async t => {
+    t.allowErrors = true;
+
+    // 1. 无 hitMeta 缓存重挂（预置草稿清单项未出现在搜索命中中）不应回退显示许可证名或 Modrinth
+    await t.state({
+      modCart: {
+        draft: [{ projectId: "preseeded-only", slug: "preseeded-only", title: "Preseeded Only", kind: "mod", license: "GPL-3.0" }],
+      },
+    });
+    const rePage = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
+    await rePage.waitForSelector('.mc-crow[data-rk="mr:preseeded-only"]');
+    const preWhy = (await rePage.textContent('.mc-crow[data-rk="mr:preseeded-only"] .mc-crow-why')).trim();
+    t.ok(!preWhy.includes("GPL-3.0") && !preWhy.includes("Modrinth"), "无 hitMeta 缓存重挂时副标题不应回退为许可证名或 Modrinth，实际：" + preWhy);
+
+    // 2. 删行报错回滚：removeProject 与 removeLocal 失败时恢复右侧列表行、计数与左侧 .is-in
+    await t.state({ modCart: { reset: true } });
+    const page = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
+    await page.waitForSelector('.mc-card[data-pid="jei"]');
+    await page.click('.mc-card[data-pid="jei"]');
+    await page.waitForSelector('.mc-crow[data-rk="mr:jei"]');
+    await page.setInputFiles('.mc-cart input[type="file"]', {
+      name: "demo-fabric.jar",
+      mimeType: "application/java-archive",
+      buffer: Buffer.from("PK\x03\x04demo"),
+    });
+    await page.waitForSelector('.mc-crow[data-rk^="loc:"]');
+
+    const failRemoveRoute = route => route.fulfill({
+      status: 500,
+      contentType: "application/json; charset=utf-8",
+      body: JSON.stringify({ ok: false, error: "模拟移除项目失败" }),
+    });
+    await page.route("**/api/modcart/remove", failRemoveRoute);
+    await page.click('.mc-crow[data-rk="mr:jei"] .mc-unpick');
+    await page.waitForSelector(".k-toast.is-err");
+    await page.waitForSelector('.mc-crow[data-rk="mr:jei"]:not(.is-out)');
+    t.eq(await page.evaluate(() => window.MC.cart.getSummary().count), 1, "移除项目接口报错后应回滚保留草稿项计数");
+    t.ok(await page.$eval('.mc-card[data-pid="jei"]', el => el.classList.contains("is-in")), "移除项目报错回滚后左侧卡片应保持 .is-in");
+    await page.unroute("**/api/modcart/remove", failRemoveRoute);
+
+    const failLocalRemoveRoute = route => route.fulfill({
+      status: 500,
+      contentType: "application/json; charset=utf-8",
+      body: JSON.stringify({ ok: false, error: "模拟移除本地文件失败" }),
+    });
+    await page.route("**/api/modcart/local/remove", failLocalRemoveRoute);
+    await page.click('.mc-crow[data-rk^="loc:"] .mc-unpick');
+    await page.waitForSelector('.mc-crow[data-rk^="loc:"]:not(.is-out)');
+    t.eq(await page.evaluate(() => window.MC.cart.getSummary().localCount), 1, "移除本地文件接口报错后应回滚保留本地文件项");
+    await page.unroute("**/api/modcart/local/remove", failLocalRemoveRoute);
+
+    // 3. 删除与清空并发防重
+    let removeCalls = 0;
+    let releaseRemove = null;
+    const holdRemove = async route => {
+      removeCalls++;
+      await new Promise(r => { releaseRemove = r; });
+      await route.continue();
+    };
+    await page.route("**/api/modcart/remove", holdRemove);
+    await page.evaluate(() => {
+      const btn = document.querySelector('.mc-crow[data-rk="mr:jei"] .mc-unpick');
+      btn.click();
+      btn.click();
+    });
+    await t.until(() => !!releaseRemove, "应发出一次移除请求");
+    releaseRemove();
+    await page.waitForFunction(() => !document.querySelector('.mc-crow[data-rk="mr:jei"]'));
+    t.eq(removeCalls, 1, "同一行连续双击移除应防重只发 1 次请求");
+    await page.unroute("**/api/modcart/remove", holdRemove);
+
+    let clearCalls = 0;
+    let addDuringClear = 0;
+    let releaseClear = null;
+    const holdClear = async route => {
+      clearCalls++;
+      await new Promise(r => { releaseClear = r; });
+      await route.continue();
+    };
+    const watchAdd = async route => {
+      if (route.request().method() === "POST" && new URL(route.request().url()).pathname === "/api/modcart") {
+        addDuringClear++;
+      }
+      await route.continue();
+    };
+    await page.route("**/api/modcart/clear", holdClear);
+    await page.route("**/api/modcart", watchAdd);
+    await page.evaluate(() => {
+      const clr = document.querySelector(".mc-clr");
+      clr.click();
+      clr.click();
+      document.querySelector('.mc-card[data-pid="jei"]')?.click();
+    });
+    await t.until(() => !!releaseClear, "应发出一次清空请求");
+    releaseClear();
+    await page.waitForFunction(() => window.MC.cart.getSummary().total === 0);
+    t.eq(clearCalls, 1, "连续双击清空应防重只发 1 次清空请求");
+    t.eq(addDuringClear, 0, "清空在途期间点击卡片不得并发发出加入请求");
+
+    const unexpected = t.errors.filter(e => !String(e).includes("500 (Internal Server Error)"));
+    t.eq(unexpected, [], "除预期的 500 响应日志外不应有其他页面报错");
+  },
 };

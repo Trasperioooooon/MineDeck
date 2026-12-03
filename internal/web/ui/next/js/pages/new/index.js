@@ -3,7 +3,7 @@
 // 其余 11 种可下载核心 4 步（多第二步预装插件/模组）；不包含 `other`（按原样启动，只在接管本地服出现）。
 
 import { isLeft } from "../../core/api.js";
-import { appInfo } from "../../core/data.js";
+import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
@@ -30,13 +30,17 @@ import {
   saveModCartHandoff,
   saveTaskMeta,
 } from "../stage3-shared/handoff.js";
+import {
+  renderPathDisplay,
+  resolveServersRoot,
+  validateServerName,
+} from "../stage3-shared/path-name.js";
 import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
 
 export const styles = ["pages/new.css", ...memStyles, ...cartStyles, ...netStyles];
 
-const EULA_URL = "https://www.minecraft.net/eula";
+const EULA_URL = "https://aka.ms/MinecraftEULA";
 const DEFAULT_MOTD = "MineDeck 开服 · 一起来玩";
-const NON_ASCII_RE = /[^\x20-\x7e]/;
 
 const ALT_LINKS = [
   { href: "#/import/modpack", ic: "package", label: "导入整合包" },
@@ -52,15 +56,12 @@ function validPortNum(raw) {
   return n >= 1 && n <= 65535 ? n : 0;
 }
 
-function defaultFolderPart(name) {
-  const clean = String(name || "").trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, "");
-  return clean || "new-server";
-}
-
-function joinPath(base, name) {
-  const b = String(base || "MineDeck\\servers").replace(/[\\/]+$/, "");
-  const sep = b.includes("/") && !b.includes("\\") ? "/" : "\\";
-  return `${b}${sep}${defaultFolderPart(name)}`;
+function memInfoFromApp(info) {
+  const ramMb = Number(info?.ramMb) || 0;
+  if (!(ramMb > 0)) return { ramMb: 0, availMb: 0, capMb: 0, availUnknown: true };
+  const availMb = Number(info?.availRamMb ?? info?.availMb) || 0;
+  const capMb = availMb >= 512 ? Math.floor(availMb / 512) * 512 : 0;
+  return { ramMb, availMb, capMb, availUnknown: !(availMb > 0) };
 }
 
 export function mount(ctx) {
@@ -92,8 +93,15 @@ export function mount(ctx) {
     frpsOn: !!restored?.frpsOn,
     remotePort: restored?.remotePort || "",
     tunnel: restored?.tunnel || null,
-    cartSummary: { count: 0, localCount: 0, total: 0, items: [], local: [] },
-    lastAddonFamily: "",
+    cartSummary: restored?.cartSummary
+      ? {
+          ...restored.cartSummary,
+          items: Array.isArray(restored.cartSummary.items) ? restored.cartSummary.items.slice() : [],
+          local: Array.isArray(restored.cartSummary.local) ? restored.cartSummary.local.slice() : [],
+        }
+      : { count: 0, localCount: 0, total: 0, items: [], local: [] },
+    lastAddonFamily: restored?.lastAddonFamily || "",
+    verLoading: false,
     submitting: false,
   };
 
@@ -108,13 +116,16 @@ export function mount(ctx) {
   let portStEl = null;
   let portNoteEl = null;
   let pathTxtEl = null;
+  let pathBtnEl = null;
   let pathNoteEl = null;
   let eulaRowEl = null;
   let eulaMsgEl = null;
   let portCheckSeq = 0;
+  let cartClearSeq = 0;
+  let cartClearPromise = null;
 
-  let memInfo = { ramMb: 16384, availMb: 12288, capMb: 12288, availUnknown: false };
-  let serversDir = appInfo.value?.serversDir || appInfo.value?.config?.serversDir || "MineDeck\\servers";
+  let memInfo = memInfoFromApp(appInfo.value);
+  let serversDir = resolveServersRoot(appInfo.value);
   let isLocal = appInfo.value?.local !== false;
   let globalFrps = null;
 
@@ -130,12 +141,27 @@ export function mount(ctx) {
   ctx.sub(appInfo, info => {
     if (!info) return;
     if (typeof info.local === "boolean") isLocal = info.local;
-    if (info.serversDir || info.config?.serversDir) {
-      serversDir = info.serversDir || info.config.serversDir;
+    serversDir = resolveServersRoot(info, serversDir);
+    if (!(memInfo.ramMb > 0)) {
+      const fromApp = memInfoFromApp(info);
+      if (fromApp.ramMb > 0) {
+        memInfo = fromApp;
+        if (memGrid) memGrid.setMemInfo(memInfo);
+      }
     }
     globalFrps = readFrpsFromInfo(info);
-    if (netPanel) netPanel.setFrps(globalFrps);
+    if (pathTxtEl) paintPathDisplay();
+    if (netPanel) {
+      netPanel.setFrps(globalFrps);
+      netPanel.setLocal(isLocal);
+    }
   });
+  ctx.sub(servers, () => {
+    if (st.stepId === "config") syncNav();
+  });
+
+  appInfo.load().catch(() => {});
+  servers.load().catch(() => {});
 
   // 后台预加载本机内存上限和推荐端口
   ctx.run(async () => {
@@ -145,7 +171,17 @@ export function mount(ctx) {
     ]);
     if (mcRes.status === "fulfilled" && mcRes.value) {
       memInfo = mcRes.value;
+      if (!st.memTouched) {
+        st.xmxMb = defaultMemForCore();
+      }
+      if (memGrid) {
+        memGrid.setMemInfo(memInfo);
+        if (!st.memTouched) memGrid.setValue(st.xmxMb, { silent: true });
+      }
+    } else if (mcRes.status === "rejected" && !isLeft(mcRes.reason)) {
+      memInfo = { ...memInfo, loadFailed: true };
       if (memGrid) memGrid.setMemInfo(memInfo);
+      toastErr("读取系统内存信息失败", mcRes.reason);
     }
     if (portRes.status === "fulfilled" && portRes.value && !st.portTouched && !st.port) {
       st.port = String(portRes.value.port || 25565);
@@ -176,7 +212,7 @@ export function mount(ctx) {
   }
 
   function defaultServerName() {
-    return st.mc ? `${coreLabel(st.core)} ${st.mc}` : coreLabel(st.core);
+    return st.core === "vanilla" ? "我的原版服务器" : `我的 ${coreLabel(st.core)} 服务器`;
   }
 
   function defaultMemForCore() {
@@ -190,7 +226,7 @@ export function mount(ctx) {
     if (memGrid) { memGrid.destroy(); memGrid = null; }
     if (netPanel) { netPanel.destroy(); netPanel = null; }
     if (whoBar) { whoBar.destroy(); whoBar = null; }
-    coverCard = portInp = portStEl = portNoteEl = pathTxtEl = pathNoteEl = eulaRowEl = eulaMsgEl = null;
+    coverCard = portInp = portStEl = portNoteEl = pathTxtEl = pathBtnEl = pathNoteEl = eulaRowEl = eulaMsgEl = null;
     if (stepCtx) { stepCtx.end(); stepCtx = null; }
   }
 
@@ -201,19 +237,31 @@ export function mount(ctx) {
     let nextDisabled = st.submitting;
     let nextWhy = "";
 
-    if (st.stepId === "core" && !st.mc) {
-      nextDisabled = true;
-      nextWhy = "请先选择游戏版本";
-    } else if (st.stepId === "config") {
-      if (!st.name.trim()) {
+    if (st.stepId === "core") {
+      if (st.verLoading) {
         nextDisabled = true;
-        nextWhy = "请填写服务器名称";
+        nextWhy = "正在加载版本列表";
+      } else if (!st.mc) {
+        nextDisabled = true;
+        nextWhy = "请先选择游戏版本";
+      }
+    } else if (st.stepId === "config") {
+      const nameErr = validateServerName(st.name, servers.value);
+      if (nameErr) {
+        nextDisabled = true;
+        nextWhy = nameErr;
       } else if (!isProxyCore(st.core) && !validPortNum(st.port)) {
         nextDisabled = true;
-        nextWhy = "端口需为 1～65535 之间的整数";
+        nextWhy = "端口需为 1～65535 的整数";
       } else if (!isProxyCore(st.core) && !st.eula) {
         nextDisabled = true;
-        nextWhy = "开服前需要同意 Minecraft EULA";
+        nextWhy = "开服前需要同意 EULA";
+      }
+    } else if (st.stepId === "net" && netPanel) {
+      const nWhy = netPanel.getWhy();
+      if (nWhy) {
+        nextDisabled = true;
+        nextWhy = nWhy;
       }
     }
 
@@ -236,7 +284,7 @@ export function mount(ctx) {
         onClick: () => {
           if (st.submitting) return;
           if (st.stepId === "core") {
-            if (!st.mc) return;
+            if (st.verLoading || !st.mc) return;
             goStep(order[idx + 1]);
             return;
           }
@@ -265,7 +313,7 @@ export function mount(ctx) {
           } else if (targetIdx === idx + 1) {
             // 点下一步小点走同一校验
             if (st.stepId === "config" && !validateConfigStep()) return;
-            if (st.stepId === "core" && !st.mc) return;
+            if (st.stepId === "core" && (st.verLoading || !st.mc)) return;
             goStep(order[targetIdx]);
           }
         },
@@ -275,19 +323,12 @@ export function mount(ctx) {
 
   function paintPathDisplay() {
     if (!pathTxtEl) return;
-    const base = st.root || serversDir;
-    const full = joinPath(base, st.name || defaultServerName());
-    pathTxtEl.textContent = full;
-    setTip(pathTxtEl, full);
-    if (pathNoteEl) {
-      if (st.core === "mohist" && NON_ASCII_RE.test(full)) {
-        pathNoteEl.textContent = "Mohist 在含中文或空格的路径下可能无法启动，建议改用纯英文路径";
-        pathNoteEl.className = "s3-fld-note is-warn";
-      } else {
-        pathNoteEl.textContent = "";
-        pathNoteEl.className = "s3-fld-note";
-      }
-    }
+    renderPathDisplay(pathTxtEl, pathBtnEl, pathNoteEl, {
+      base: st.root || serversDir,
+      name: st.name || defaultServerName(),
+      core: st.core,
+      isLocal,
+    });
   }
 
   function paintPortStatus() {
@@ -296,7 +337,8 @@ export function mount(ctx) {
     if (!n) {
       portInp.classList.add("is-bad");
       portStEl.className = "s3-ist is-bad";
-      portStEl.textContent = "1~65535";
+      portStEl.textContent = "1～65535";
+      setTip(portStEl, "请输入 1～65535 的整数");
       portNoteEl.textContent = "";
       portNoteEl.className = "s3-fld-note";
       return;
@@ -339,10 +381,10 @@ export function mount(ctx) {
   }
 
   function validateConfigStep() {
-    const name = st.name.trim();
-    if (!name) {
+    const nameErr = validateServerName(st.name, servers.value);
+    if (nameErr) {
       if (coverCard) {
-        coverCard.setNameBad(true, "请填写服务器名称");
+        coverCard.setNameBad(true, nameErr);
         shake(coverCard.nameInput);
         coverCard.focusName();
       }
@@ -365,6 +407,18 @@ export function mount(ctx) {
     return true;
   }
 
+  function clearDraftCart() {
+    const seq = ++cartClearSeq;
+    st.cartSummary = { count: 0, localCount: 0, total: 0, items: [], local: [] };
+    const p = ctx.api.post("/api/modcart/clear", {})
+      .catch(e => { if (!isLeft(e)) { /* 忽略清理偶发异常 */ } })
+      .finally(() => {
+        if (cartClearSeq === seq && cartClearPromise === p) cartClearPromise = null;
+      });
+    cartClearPromise = p;
+    return p;
+  }
+
   function renderCoreStep() {
     qEl.textContent = "选择核心以进行下一步";
     qEl.classList.remove("has-sub");
@@ -379,22 +433,23 @@ export function mount(ctx) {
         const nextFamily = info.core === "vanilla" ? "" : nounOfCore(info.core);
         st.core = info.core;
         st.mc = info.mc;
+        st.verLoading = !!info.loading;
         if (!st.nameTouched) st.name = defaultServerName();
         if (!st.memTouched) st.xmxMb = defaultMemForCore();
-        if (prevFamily && nextFamily && prevFamily !== nextFamily) {
-          // 切换插件系 ↔ 模组系时清理不兼容草稿清单
-          stepCtx.run(() => stepCtx.api.post("/api/modcart/clear", {}));
-          st.cartSummary = { count: 0, localCount: 0, total: 0, items: [], local: [] };
+        if (prevFamily && prevFamily !== nextFamily) {
+          // 切换插件系与模组系，或切回原版时清理草稿待装清单
+          clearDraftCart();
         }
-        if (nextFamily) st.lastAddonFamily = nextFamily;
+        st.lastAddonFamily = nextFamily;
         syncNav();
       },
       onPickNext: info => {
         st.core = info.core;
         st.mc = info.mc;
+        st.verLoading = !!info.loading;
         if (!st.nameTouched) st.name = defaultServerName();
         const order = stepOrder();
-        if (st.mc && order.length > 1) goStep(order[1]);
+        if (!st.verLoading && st.mc && order.length > 1) goStep(order[1]);
       },
     });
 
@@ -421,6 +476,7 @@ export function mount(ctx) {
       mc: st.mc,
       coreLabel: coreLabel(st.core),
       ctx: stepCtx,
+      waitForClear: () => cartClearPromise,
       onChange: summary => {
         st.cartSummary = summary;
       },
@@ -445,7 +501,8 @@ export function mount(ctx) {
       motd: st.motd,
       iconDataUrl: st.icon,
       editableIcon: true,
-      showMotd: true,
+      showMotd: !proxy,
+      validateName: val => validateServerName(val, servers.value),
       onName: val => {
         st.name = val;
         st.nameTouched = true;
@@ -467,8 +524,9 @@ export function mount(ctx) {
       availMb: memInfo.availMb,
       capMb: memInfo.capMb,
       availUnknown: memInfo.availUnknown,
+      loadFailed: memInfo.loadFailed,
       proxy,
-      kind: proxy ? "proxy" : "game",
+      kind: proxy ? "proxy" : st.core,
       ctx: stepCtx,
       onChange: mb => {
         st.xmxMb = mb;
@@ -479,13 +537,13 @@ export function mount(ctx) {
 
     pathTxtEl = h("span", { class: "s3-path-txt" });
     pathNoteEl = h("div", { class: "s3-fld-note" });
-    const pathBtn = h("button", {
+    pathBtnEl = h("button", {
       type: "button",
       class: "s3-pathf" + (!isLocal ? " is-ro" : ""),
       "data-tip": isLocal ? "点击更改存放文件夹" : "更改存放路径仅支持在本机操作",
       onclick: async () => {
         if (!isLocal) {
-          showTip(pathBtn, "更改存放路径仅支持在本机操作");
+          showTip(pathBtnEl, "更改存放路径仅支持在本机操作");
           return;
         }
         try {
@@ -501,7 +559,7 @@ export function mount(ctx) {
     }, h("span", { html: icon("folder") }), pathTxtEl);
     const pathFld = h("div", { class: "s3-fld s3-g-path" },
       h("span", { class: "s3-fld-lb", text: "存储路径" }),
-      pathBtn,
+      pathBtnEl,
       pathNoteEl,
     );
 
@@ -544,9 +602,11 @@ export function mount(ctx) {
     // 右栏：游戏规则
     let rightCol;
     if (proxy) {
+      const pnote = h("div", { class: "s3-pnote", text: "代理端仅负责转发，无游戏规则" });
+      setTip(pnote, "代理端不运行游戏存档，无难度、游戏模式等规则，也无需同意 Minecraft EULA；监听端口与转发规则将在首次启动生成配置文件后设置");
       rightCol = h("div", { class: "s3-col" },
         h("h3", { class: "s3-col-h", text: "游戏规则" }),
-        h("div", { class: "s3-pnote", text: "代理端本身不运行游戏世界，难度、游戏模式与 EULA 由各后端子服自行配置。" }),
+        pnote,
       );
     } else {
       const diffSeg = createSeg({
@@ -571,8 +631,11 @@ export function mount(ctx) {
         label: "默认游戏模式",
         onChange: v => { st.gamemode = v; },
       });
+      const flyTip = ["neoforge", "fabric", "forge", "mohist", "banner"].includes(st.core)
+        ? "开启后可避免骑乘、模组位移等情况被服务端误判为飞行而断开连接"
+        : "开启后可避免被误判为飞行而断开连接";
       const flySeg = createSeg({
-        options: [["1", "允许"], ["0", "不允许"]],
+        options: [["1", "开"], ["0", "关"]],
         value: st.allowFlight,
         label: "允许飞行",
         onChange: v => { st.allowFlight = v; },
@@ -581,7 +644,7 @@ export function mount(ctx) {
         h("h3", { class: "s3-col-h", text: "游戏规则" }),
         h("div", { class: "s3-fld" }, h("span", { class: "s3-fld-lb", text: "难度" }), diffSeg.el),
         h("div", { class: "s3-fld" }, h("span", { class: "s3-fld-lb", text: "默认游戏模式" }), modeSeg.el),
-        h("div", { class: "s3-fld s3-g-fly" }, h("span", { class: "s3-fld-lb", text: "允许飞行" }), flySeg.el),
+        h("div", { class: "s3-fld s3-g-fly", "data-tip": flyTip }, h("span", { class: "s3-fld-lb", text: "允许飞行" }), flySeg.el),
       );
     }
 
@@ -631,6 +694,8 @@ export function mount(ctx) {
       port: validPortNum(st.port) || 25565,
       proxy,
       lanBroadcast: st.lanBroadcast,
+      lanIps: appInfo.value?.lanIps || [],
+      vlans: appInfo.value?.vlans || [],
       frps: globalFrps,
       frpsOn: st.frpsOn,
       remotePort: st.remotePort,
@@ -642,6 +707,7 @@ export function mount(ctx) {
         st.frpsOn = val.frpsOn;
         st.remotePort = val.remotePort;
         st.tunnel = val.tunnel;
+        syncNav();
       },
     });
 
@@ -713,7 +779,7 @@ export function mount(ctx) {
         mc: st.mc,
         ...(build ? { build } : {}),
         xmxMb: st.xmxMb || defaultMemForCore(),
-        motd: st.motd,
+        ...(proxy ? {} : { motd: st.motd }),
         lanBroadcast: st.lanBroadcast,
         ...(st.root ? { root: st.root } : {}),
         ...(st.icon ? { icon: st.icon } : {}),
@@ -725,7 +791,7 @@ export function mount(ctx) {
         body.gamemode = st.gamemode;
         body.allowFlight = st.allowFlight === "1";
         body.onlineMode = st.onlineMode;
-        body.whiteList = st.whiteList;
+        body.whitelist = st.whiteList;
         if (st.whiteList && st.whitelistPlayers.length) {
           body.whitelistPlayers = st.whitelistPlayers.slice();
         }
@@ -737,17 +803,41 @@ export function mount(ctx) {
       if (!taskId) throw new Error("未返回建服任务编号");
 
       // B3-20：草稿待装清单非空时标记目标服务器并交给任务页自动衔接安装
-      if (st.core !== "vanilla" && st.cartSummary.total > 0) {
+      if (st.core !== "vanilla") {
+        if (cartClearPromise) await cartClearPromise;
+        let cartTotal = st.cartSummary.total || 0;
+        let cartItems = st.cartSummary.items || [];
+        let cartLocal = st.cartSummary.local || [];
         try {
-          await ctx.api.post("/api/modcart/draft/target", { inst: name });
+          const qs = new URLSearchParams({ core: st.core, mc: st.mc }).toString();
+          const curCart = await ctx.api.get(`/api/modcart?${qs}`);
+          if (curCart) {
+            cartTotal = curCart.total || 0;
+            cartItems = Array.isArray(curCart.items) ? curCart.items : [];
+            cartLocal = Array.isArray(curCart.local) ? curCart.local : [];
+            st.cartSummary = {
+              count: curCart.count || cartItems.length,
+              localCount: cartLocal.length,
+              total: cartTotal,
+              items: cartItems.slice(),
+              local: cartLocal.slice(),
+            };
+          }
         } catch (e) {
           if (isLeft(e)) return;
         }
-        saveModCartHandoff(taskId, {
-          inst: name,
-          expect: (st.cartSummary.items || []).map(x => x.projectId).filter(Boolean),
-          expectLocal: (st.cartSummary.local || []).map(x => x.sha1).filter(Boolean),
-        });
+        if (cartTotal > 0) {
+          try {
+            await ctx.api.post("/api/modcart/draft/target", { inst: name });
+          } catch (e) {
+            if (isLeft(e)) return;
+          }
+          saveModCartHandoff(taskId, {
+            inst: name,
+            expect: cartItems.map(x => x.projectId).filter(Boolean),
+            expectLocal: cartLocal.map(x => x.sha1).filter(Boolean),
+          });
+        }
       }
 
       saveFormDraft(taskId, {

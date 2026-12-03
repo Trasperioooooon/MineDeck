@@ -3549,7 +3549,7 @@ function handler(state, ui, portOf) {
       if (p === "/api/app") {
         const baseDir = state.base || "D:\\MineDeck";
         const baseSep = /[\\/]$/.test(baseDir) ? baseDir : baseDir + "\\";
-        return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), base: baseDir, ramMb: state.stage3.ramMb, availRamMb: state.stage3.availMb, port: portOf(), serversRoot: state.config.serversDir || (baseSep + "servers"), backupsRoot: state.config.backupsDir || (baseSep + "backups"), config: stage3PublicCfg(state, publicCfg(state)), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, hadConfigOnStart: state.stage5 ? state.stage5.hadConfigOnStart : true, tosVersion: state.config.tosVersion ?? 2, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, frpsTokenSet: !!(state.stage5 && state.stage5.frpsToken) && !(state.stage5 && state.stage5.frpsTokenBroken), frpsTokenBroken: !!(state.stage5 && state.stage5.frpsTokenBroken), autoStart: state.autoStart, ips: (state.stage5 && Array.isArray(state.stage5.ips)) ? state.stage5.ips : ["172.22.48.1", "192.168.1.23", "10.0.0.5"], lanIps: state.stage3.lanIps, vlans: state.stage3.vlans });
+        return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), base: baseDir, ramMb: state.stage3.ramMb, availRamMb: state.stage3.availMb, port: portOf(), serversRoot: state.stage3.serversRoot || state.config.serversDir || (baseSep + "servers"), backupsRoot: state.config.backupsDir || (baseSep + "backups"), config: stage3PublicCfg(state, publicCfg(state)), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, hadConfigOnStart: state.stage5 ? state.stage5.hadConfigOnStart : true, tosVersion: state.config.tosVersion ?? 2, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, frpsTokenSet: !!(state.stage5 && state.stage5.frpsToken) && !(state.stage5 && state.stage5.frpsTokenBroken), frpsTokenBroken: !!(state.stage5 && state.stage5.frpsTokenBroken), autoStart: state.autoStart, ips: (state.stage5 && Array.isArray(state.stage5.ips)) ? state.stage5.ips : ["172.22.48.1", "192.168.1.23", "10.0.0.5"], lanIps: state.stage3.lanIps, vlans: state.stage3.vlans });
       }
       if (p === "/api/bg") return ok(res, { images: (state.stage5 && state.stage5.bgImages) || [] });
       if (p === "/api/ops/log") {
@@ -3640,9 +3640,31 @@ function handler(state, ui, portOf) {
         Object.assign(state.config, b); delete state.config.autoStart; return ok(res, publicCfg(state));
       }
       if (p === "/api/mcversions") {
-        const snaps = u.searchParams.get("snapshots") === "1";
+        const core = String(u.searchParams.get("core") || "vanilla").toLowerCase();
+        const snaps = u.searchParams.get("snapshots") === "1" && (core === "vanilla" || !u.searchParams.get("core"));
+        if (core === "velocity") {
+          return ok(res, ["3.4.0-SNAPSHOT", "3.3.0-SNAPSHOT"].map((id, i) => ({ id, type: "release", latest: i === 0, order: i + 1 })));
+        }
+        if (core === "waterfall") {
+          return ok(res, ["1.21", "1.20", "1.19"].map((id, i) => ({ id, type: "release", latest: i === 0, order: i + 1 })));
+        }
+        let pool = VERSIONS;
+        if (core === "neoforge") pool = VERSIONS.filter(v => !["1.20.1", "1.19.4", "1.19.2", "1.18.2", "1.17.1", "1.16.5", "1.12.2"].includes(v));
+        else if (core === "folia") pool = VERSIONS.filter(v => !["1.19.2", "1.18.2", "1.17.1", "1.16.5", "1.12.2"].includes(v));
+        else if (core === "mohist") pool = ["1.20.1", "1.19.4", "1.19.2", "1.18.2", "1.16.5", "1.12.2"];
+        else if (core === "banner") pool = ["1.20.1", "1.19.4"];
         const snapOff = snaps ? SNAPS.length : 0;
-        const list = [...(snaps ? SNAPS.map((id, i) => ({ id, type: "snapshot", latest: false, order: i + 1 })) : []), ...VERSIONS.map((id, i) => ({ id, type: "release", latest: i === 0, order: snapOff + i + 1, ...(u.searchParams.get("core") === "vanilla" ? { releaseTime: new Date(Date.UTC(2026, 9, 1) - i * 47 * 864e5).toISOString().replace(".000Z", "+00:00") } : {}) }))];
+        const list = [
+          ...(snaps ? SNAPS.map((id, i) => ({ id, type: "snapshot", latest: false, order: i + 1 })) : []),
+          ...pool.map((id, i) => {
+            const vIdx = VERSIONS.indexOf(id);
+            const ord = vIdx >= 0 ? snapOff + vIdx + 1 : snapOff + i + 1;
+            return {
+              id, type: "release", latest: i === 0, order: ord,
+              ...(core === "vanilla" ? { releaseTime: new Date(Date.UTC(2026, 9, 1) - (vIdx >= 0 ? vIdx : i) * 47 * 864e5).toISOString().replace(".000Z", "+00:00") } : {}),
+            };
+          }),
+        ];
         return ok(res, list);
       }
       if (p === "/api/builds") return ok(res, [232, 231, 230, 229, 228, 225, 220].map((n, i) => ({ id: String(n), label: `2026-10-${String(20 - i * 2).padStart(2, "0")}`, recommended: i === 0 })));
@@ -3719,10 +3741,16 @@ function handler(state, ui, portOf) {
       }
       if (p === "/api/javas/scan") return ok(res, [1, 2]);
       if (p === "/api/pickdir") return ok(res, { path: state.pickDir ?? "E:\\MCServers" }); // pickDir 见 /__mock/state 的说明（空串 = 点了取消）
-      // 在资源管理器里打开文件夹（同 host.openpath，只许本机）：记下打开的是哪个
+      // 在资源管理器里打开文件夹（同 host.openpath，只许本机）：记下打开的是哪个，不是文件夹则回 400
       if (p === "/api/openpath" && m === "POST") {
         if (!state.local) return err(res, 403, "打开文件夹仅支持在本机操作");
-        state.lastOpenPath = (await readBody(req)).path || "";
+        const pth = String((await readBody(req)).path || "").trim();
+        const isFileLike = /\.(?:mdpack|mrpack|zip|jar|7z|rar|tar|gz|tgz|json|txt|properties|yml|yaml|toml|bat|sh|exe|log|dat|png)$/i.test(pth);
+        if (!pth || isFileLike || (state.stage3 && Array.isArray(state.stage3.nonDirPaths) && state.stage3.nonDirPaths.includes(pth))) {
+          return err(res, 400, "文件夹不存在");
+        }
+        state.lastOpenPath = pth;
+        if (state.stage3) state.stage3.lastOpenPath = pth;
         return ok(res, "ok");
       }
       // 打开服务器文件夹（同 instance.opendir，只许本机）：记下打开的是哪台、哪个子文件夹（state.lastOpenDir）
@@ -3759,6 +3787,7 @@ function handler(state, ui, portOf) {
       // 整合包导入的待决文件处置（同 ops/catalog 的 instance.import.pending）：跳过、本地代替、信任下载。
       // trust 模拟后端的门：候选地址、ack（同站点第二次不用再确认）。
       if (m === "POST" && p.startsWith("/api/import/pending/")) {
+        if (!state.local) return err(res, 403, "处理没装上的文件仅支持在本机操作（要读、要收这台电脑上的文件）");
         const tid = decodeURIComponent(p.slice("/api/import/pending/".length));
         const b = await readBody(req);
         const items = Array.isArray(b.items) ? b.items : [];
@@ -3773,18 +3802,14 @@ function handler(state, ui, portOf) {
           if (!act) { keep.push(it); continue; }
           let done = true, note = "";
           if (act.act === "skip") note = "已跳过，已记录进任务日志";
-          if (act.act === "local") {
+          else if (act.act === "local") {
             if (!String(act.path || "").trim()) { done = false; note = "给出本地文件或文件夹的路径"; }
             else note = "已用本地文件原样代替（" + act.path + "）";
-          }
-          if (act.act === "trust") {
-            const host = it.host || "";
-            const hosts = state.trustedHosts || (state.trustedHosts = []);
-            if ((it.urls || []).indexOf(act.url) < 0) { done = false; note = "地址要选这一项列出的候选地址"; }
-            else if (!String(it.sha1 || "")) { done = false; note = "这一项没有校验值，下载下来没法核对，不下载"; }
-            else if (!act.ack && !hosts.includes(host)) { done = false; note = `站点 ${host} 没有确认过：读一遍风险说明并确认后才下载`; }
-            else if (!hosts.includes(host)) { hosts.push(host); note = `确认站点 ${host} 后下载完成，校验通过`; }
-            else note = `站点 ${host} 之前确认过，直接下载完成，校验通过`;
+          } else if (act.act === "trust") {
+            ({ done, note } = stage3ResolvePendingTrust(state, it, act));
+          } else {
+            done = false;
+            note = "不认识的处理方式（可用：skip、local、trust）";
           }
           resolved.push({ id: it.id, path: it.path, act: act.act, ok: done, note });
           if (!done) keep.push(it); // 没处理成的留在清单里
@@ -3813,6 +3838,7 @@ function handler(state, ui, portOf) {
         const pb = checkMockFormPort(state, fields.port);
         if (pb) { res.writeHead(409, { "Content-Type": "application/json; charset=utf-8" }); return res.end(JSON.stringify({ ok: false, error: pb.error, portBusy: pb.portBusy })); }
         state.lastImport = fields;
+        if (!state.taskList.some(t => t.id === "task-1")) state.taskList.push({ id: "task-1", title: "导入整合包", kind: "modpack" });
         return ok(res, { taskId: "task-1", pack: { name: "测试整合包", mc: "1.20.1", core: "forge", loader: "47.3.0", format: "mrpack", files: 12, pending: 0, ...(state.importPack || {}) } });
       }
       // 实例交接包（.mdpack，同 web/transfer.go）：上传回摘要、导入返回任务号；交接的任务一查就是已完成
@@ -3901,6 +3927,10 @@ function handler(state, ui, portOf) {
       }
       if (p.startsWith("/api/tasks/")) {
         const ce = state.taskList.find(t => t.id === seg[3]);
+        if (!ce) {
+          const fromNext = String(req.headers.referer || "").includes("/next/");
+          if (fromNext || !/^task-\d+$/.test(seg[3])) return err(res, 404, "任务不存在");
+        }
         if (ce && ce.cancelling && ++ce.cancelPolls >= 2) {
           const steps = (ce.steps || [{ name: "下载 Java 21 运行时", status: "done" }, { name: "下载 Paper 1.21.4 核心", status: "running" }, { name: "同意 EULA 并生成配置", status: "pending" }])
             .map(x => x.status === "running" ? { ...x, status: "cancelled" } : x);
@@ -3924,6 +3954,8 @@ function handler(state, ui, portOf) {
       // 这样紧接着带上草稿车的 POST .../modcart/install 才能按名字找到这台实例（真后端此时也已经建好了）
       if (p === "/api/instances" && m === "POST") {
         const b = await readBody(req);
+        if (!state.local && b && b.tunnel) return err(res, 403, "配置内网穿透隧道仅支持在本机操作");
+        if (!state.local && b) { delete b.root; delete b.localSource; }
         // 用已有地图开服：记下请求；带了计划编号就按真后端那样核对（计划在不在、核心版本对不对得上、有没有被拦下、要确认的确认了没有）
         state.world.lastCreate = { name: b.name, core: b.core, mc: b.mc, worldPlan: b.worldPlan || "", worldAck: !!b.worldAck, difficulty: b.difficulty, gamemode: b.gamemode };
         state.lastCreate = b; // 新建的整个请求体（白名单开关 whitelist 等）
@@ -3943,11 +3975,16 @@ function handler(state, ui, portOf) {
           }
         }
         if (b.worldPlan) delete state.world.plans[b.worldPlan];
-        state.instances.push({ name: String(b.name || "新服务器"), core: b.core || "paper", kind, mc: b.mc || "1.21.4", build: b.build || "",
+        const instName = String(b.name || "新服务器");
+        state.instances.push({ name: instName, core: b.core || "paper", kind, mc: b.mc || "1.21.4", build: b.build || "",
           javaMajor: 21, xmxMb: +b.xmxMb || 4096, xmsMb: 0, port: +b.port || 25565, status: "stopped", motd: b.motd || "",
-          dir: "D:\\MineDeck\\servers\\" + (b.name || "new"), createdAt: new Date().toISOString(), consoleEncoding: "auto",
+          dir: stage3ServerDir(state, b.root, instName), createdAt: new Date().toISOString(), consoleEncoding: "auto",
           onlineCount: 0, uptimeSec: 0, maxPlayers: kind === "proxy" ? 0 : 20, extraJvm: [],
           javaSource: "portable", javaPath: "D:\\MineDeck\\runtimes\\java-21\\bin\\java.exe", adopted: false });
+        const t1 = { id: "task-1", title: `创建服务器 ${instName}`, kind: "", result: instName };
+        const t1Idx = state.taskList.findIndex(t => t.id === "task-1");
+        if (t1Idx >= 0) state.taskList[t1Idx] = { ...state.taskList[t1Idx], ...t1 };
+        else state.taskList.push(t1);
         return ok(res, { taskId: "task-1" });
       }
       // online 同 tunnel.Status.Online：这次运行连上了。启停时由下面显式写；用 /__mock/state 直接改的没写就按「运行中又有地址」算
@@ -4076,12 +4113,7 @@ function handler(state, ui, portOf) {
               if (!String(act.path || "").trim()) { done = false; note = "给出本地文件或文件夹的路径"; }
               else note = "已用本地文件原样代替（" + act.path + "）";
             } else if (act.act === "trust") {
-              const host = it.host || "", hosts = state.trustedHosts || (state.trustedHosts = []);
-              if ((it.urls || []).indexOf(act.url) < 0) { done = false; note = "地址要选这一项列出的候选地址"; }
-              else if (!String(it.sha1 || "")) { done = false; note = "这一项没有校验值，下载下来没法核对，不下载"; } // 同 inst/import.go 的 pendingTrustDownload
-              else if (!act.ack && !hosts.includes(host)) { done = false; note = `站点 ${host} 没有确认过：读一遍风险说明并确认后才下载`; }
-              else if (!hosts.includes(host)) { hosts.push(host); note = `确认站点 ${host} 后下载完成，校验通过`; }
-              else note = `站点 ${host} 之前确认过，直接下载完成，校验通过`;
+              ({ done, note } = stage3ResolvePendingTrust(state, it, act));
             } else { done = false; note = "不认识的处理方式（可用：skip、local、trust）"; }
             resolved.push({ id: it.id, path: it.path, act: act.act, ok: done, note });
             if (!done) continue;
@@ -4471,6 +4503,64 @@ function stage3DefaultLaunchers() {
     ],
   };
 }
+function stage3IsPublicHost(host) {
+  const h = String(host || "").trim().replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  if (!h || h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return false;
+  const v = isIP(h);
+  if (v === 4) {
+    const parts = h.split(".").map(Number);
+    if (parts[0] === 0 || parts[0] === 10 || parts[0] === 127) return false;
+    if (parts[0] === 169 && parts[1] === 254) return false;
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return false;
+    if (parts[0] === 192 && parts[1] === 168) return false;
+    if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return false;
+    return true;
+  }
+  if (v === 6) {
+    if (h === "::" || h === "::1" || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd")) return false;
+    return true;
+  }
+  return true;
+}
+function stage3ResolvePendingTrust(state, it, act) {
+  if (it.reason !== "host") return { done: false, note: "这一项没有可确认下载的自定义站点" };
+  const rawUrl = String((act && act.url) || "").trim();
+  if (!(it.urls || []).some(u => String(u || "").trim() === rawUrl)) {
+    return { done: false, note: "地址要选这一项列出的候选地址" };
+  }
+  let host = "";
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "https:" && parsed.hostname && !parsed.username && !parsed.password) {
+      host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+    }
+  } catch {}
+  if (!host) return { done: false, note: "地址不是 https，任何情况下都不下载" };
+  if (!stage3IsPublicHost(host)) return { done: false, note: `站点 ${host} 解析到内网或本机地址，不下载` };
+  if (!String(it.sha1 || "").trim()) return { done: false, note: "这一项没有校验值，下载下来没法核对，不下载" };
+  const hosts = state.trustedHosts || (state.trustedHosts = []);
+  if (!act.ack && !hosts.includes(host)) {
+    return { done: false, note: `站点 ${host} 没有确认过：读一遍风险说明并确认后才下载` };
+  }
+  if (!hosts.includes(host)) {
+    hosts.push(host);
+    return { done: true, note: `确认站点 ${host} 后下载完成，校验通过` };
+  }
+  return { done: true, note: `站点 ${host} 之前确认过，直接下载完成，校验通过` };
+}
+function stage3Slugify(name) {
+  let out = "";
+  for (const ch of String(name || "")) {
+    if (/^[0-9A-Za-z_-]$/.test(ch)) out += ch;
+    else if (ch === " " || ch === ".") out += "-";
+  }
+  out = out.replace(/^[-_]+|[-_]+$/g, "");
+  return out || "server-20261202-000000";
+}
+function stage3ServerDir(state, root, name) {
+  const base = String(root || (state.stage3 && state.stage3.serversRoot) || (state.config && state.config.serversDir) || String(state.base || "D:\\MineDeck").replace(/[\\/]+$/, "") + "\\servers").replace(/[\\/]+$/, "");
+  return `${base}\\${stage3Slugify(name)}`;
+}
 function stage3InitState(state, ui) {
   state.stage3 = {
     ramMb: 16384,
@@ -4478,6 +4568,9 @@ function stage3InitState(state, ui) {
     capMb: null, // null 时按 availMb 向下取整到 512 MB 计算
     selfMb: {},
     availUnknown: false,
+    serversRoot: "",
+    lastOpenPath: "",
+    nonDirPaths: [],
     lanIps: ["192.168.1.23", "10.0.0.5"],
     vlans: [],
     frps: null, // { addr, port, tokenSet }：模拟全局设置已配置自建 frps
@@ -4494,7 +4587,6 @@ function stage3InitState(state, ui) {
     tunnelFail: "", // "" | "created" | "maybe" | "error"
     taskSeq: 0,
     tasks: {},
-    instPending: {},
   };
 }
 function stage3MockState(state, b) {
@@ -4508,6 +4600,8 @@ function stage3MockState(state, b) {
   if ("capMb" in b) s.capMb = b.capMb == null ? null : +b.capMb;
   if (b.selfMb && typeof b.selfMb === "object") Object.assign(s.selfMb, b.selfMb);
   if ("availUnknown" in b) s.availUnknown = !!b.availUnknown;
+  if ("serversRoot" in b) s.serversRoot = String(b.serversRoot || "");
+  if (Array.isArray(b.nonDirPaths)) s.nonDirPaths = b.nonDirPaths.map(x => String(x || ""));
   if (Array.isArray(b.lanIps)) s.lanIps = b.lanIps.slice();
   if (Array.isArray(b.vlans)) s.vlans = b.vlans.map(v => ({ name: String(v.name || ""), ip: String(v.ip || "") }));
   if ("frps" in b) s.frps = b.frps ? { addr: String(b.frps.addr || ""), port: +b.frps.port || 7000, tokenSet: !!b.frps.tokenSet } : null;
@@ -4533,8 +4627,8 @@ function stage3MockState(state, b) {
   }
   if (b.instPending && typeof b.instPending === "object") {
     for (const [name, view] of Object.entries(b.instPending)) {
-      if (view == null) delete s.instPending[name];
-      else s.instPending[name] = view;
+      if (view == null) delete state.instPending[name];
+      else state.instPending[name] = view;
     }
   }
 }
@@ -4655,12 +4749,13 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     if (/bad|broken|corrupt/i.test(fname)) return err(res, 400, "无法打开整合包（压缩包损坏或不含有效清单）"), true;
     const uploadId = "mp_" + (++s3.modpackSeq);
     const low = fname.toLowerCase();
+    const hasCfKey = !!(state.cfKey && !state.cfKeyBroken);
     let scan;
     if (low.includes("server")) {
       scan = {
         uploadId, format: "server", name: fname.replace(/\.zip$/i, "") || "现成服务端",
         version: "", summary: "", core: "paper", kind: "game", mc: "1.21.4", loader: "230",
-        mcFromLog: false, filesTotal: 0, overridesCount: 0, cfCount: 0, hasCfKey: !!state.config.cfApiKey,
+        mcFromLog: false, filesTotal: 0, overridesCount: 0, cfCount: 0, hasCfKey,
         pendingCount: 0, pendingHosts: [], clientOnly: 0, icon: STAGE3_DEMO_ICON,
         hasServerProps: true, eula: true, port: 25577, motd: "压缩包自带服务端",
         files: ["plugins/（14 个文件）", "world/（42 个文件）", "paper-1.21.4-230.jar", "server.properties", "eula.txt"],
@@ -4669,14 +4764,14 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
       scan = {
         uploadId, format: "curseforge", name: "机械动力整合包 CF", version: "2.4.0", summary: "CurseForge 模组整合包",
         core: "neoforge", kind: "game", mc: "1.21.1", loader: "21.1.80",
-        mcFromLog: false, filesTotal: 46, overridesCount: 12, cfCount: 46, hasCfKey: !!state.config.cfApiKey,
+        mcFromLog: false, filesTotal: 46, overridesCount: 12, cfCount: 46, hasCfKey,
         pendingCount: 0, pendingHosts: [], clientOnly: 0, icon: STAGE3_DEMO_ICON,
       };
     } else {
       scan = {
         uploadId, format: "mrpack", name: "极致优化整合包", version: "1.5.2", summary: "Modrinth 轻量优化包",
         core: "fabric", kind: "game", mc: "1.21.4", loader: "0.16.10",
-        mcFromLog: false, filesTotal: 28, overridesCount: 6, cfCount: 0, hasCfKey: !!state.config.cfApiKey,
+        mcFromLog: false, filesTotal: 28, overridesCount: 6, cfCount: 0, hasCfKey,
         pendingCount: 1, pendingHosts: ["dl.example.org"], clientOnly: 3, icon: STAGE3_DEMO_ICON,
       };
     }
@@ -4722,7 +4817,7 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     state.instances.push({
       name: instName, core: scan.core || "fabric", kind: scan.kind || "game", mc: scan.mc || "1.21.4", build: scan.loader || "",
       javaMajor: 21, xmxMb: +b.xmxMb || 4096, xmsMb: 1024, port: +b.port || 25565, status: "stopped", motd: b.motd || "",
-      dir: "D:\\MineDeck\\servers\\" + instName, createdAt: new Date().toISOString(), consoleEncoding: "auto",
+      dir: stage3ServerDir(state, b.root, instName), createdAt: new Date().toISOString(), consoleEncoding: "auto",
       onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: [],
       javaSource: "portable", javaPath: "D:\\MineDeck\\runtimes\\java-21\\bin\\java.exe", adopted: false,
     });
@@ -4773,56 +4868,23 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     const tk = s3.tasks[seg[3]];
     if (!seg[4] && m === "GET") {
       if (typeof tk._polls === "number") tk._polls++;
-      return ok(res, { ...tk, _polls: undefined }), true;
+      if (tk.cancelling && ++tk._cancelPolls >= 2) {
+        tk.cancelling = false;
+        tk.ended = true;
+        tk.cancelled = true;
+        tk.canCancel = false;
+        tk.error = tk.kind === "modpack" ? "已取消，未导入整合包" : tk.kind === "adopt" ? "已取消，未接管服务器" : "已取消，没有创建服务器";
+        tk.steps = (tk.steps || []).map(st => st.status === "running" ? { ...st, status: "cancelled" } : st);
+        tk.log = [...(tk.log || []), tk.error];
+      }
+      return ok(res, { ...tk, _polls: undefined, _cancelPolls: undefined }), true;
     }
     if (seg[4] === "cancel" && m === "POST") {
-      if (tk.ended || !tk.canCancel) return err(res, 400, "当前任务不可取消"), true;
-      tk.ended = true;
-      tk.cancelled = true;
-      tk.cancelling = false;
+      if (tk.ended || !tk.canCancel) return err(res, 409, "当前任务不可取消"), true;
+      tk.cancelling = true;
       tk.canCancel = false;
-      tk.error = tk.kind === "modpack" ? "已取消，未导入整合包" : tk.kind === "adopt" ? "已取消，未接管服务器" : "已取消，没有创建服务器";
-      tk.steps = (tk.steps || []).map(st => st.status === "running" ? { ...st, status: "cancelled" } : st);
-      tk.log = [...(tk.log || []), tk.error];
-      return ok(res, "ok"), true;
-    }
-  }
-  // 阶段 3 托管的实例待决文件（GET / POST /api/instances/{name}/import-pending）
-  if (seg[2] === "instances" && seg[4] === "import-pending" && s3.instPending[decodeURIComponent(seg[3])]) {
-    const instName = decodeURIComponent(seg[3]);
-    const view = s3.instPending[instName];
-    if (m === "GET") return ok(res, { inst: instName, ...view }), true;
-    if (m === "POST") {
-      const b = await readBody(req);
-      const acts = Array.isArray(b.items) ? b.items : [];
-      const resolved = [];
-      const nextPending = [];
-      const nextSkipped = [...(view.skipped || [])];
-      for (const it of view.pending || []) {
-        const act = acts.find(x => x.id === it.id);
-        if (!act) { nextPending.push(it); continue; }
-        if (act.act === "skip") {
-          nextSkipped.push({ ...it, options: (it.options || []).filter(o => o !== "skip") });
-          resolved.push({ id: it.id, path: it.path, act: "skip", ok: true, note: "已跳过" });
-        } else if (act.act === "trust") {
-          if (!act.ack) {
-            nextPending.push(it);
-            resolved.push({ id: it.id, path: it.path, act: "trust", ok: false, note: "请先勾选风险确认" });
-          } else {
-            resolved.push({ id: it.id, path: it.path, act: "trust", ok: true, note: "已信任站点并下载完成" });
-          }
-        } else if (act.act === "local") {
-          if (!String(act.path || "").trim()) {
-            nextPending.push(it);
-            resolved.push({ id: it.id, path: it.path, act: "local", ok: false, note: "请填写本地路径" });
-          } else {
-            resolved.push({ id: it.id, path: it.path, act: "local", ok: true, note: "已从本地补齐" });
-          }
-        }
-      }
-      view.pending = nextPending;
-      view.skipped = nextSkipped;
-      return ok(res, { resolved, pending: nextPending, skipped: nextSkipped }), true;
+      tk._cancelPolls = 0;
+      return ok(res, "正在取消"), true;
     }
   }
   // B3-13: 交接包上传在设了 stage3.transferOverride 时走自定义摘要
@@ -4835,6 +4897,7 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
   }
   // B3-14 / A3: 接管扫描（带 root、MCSManager InstanceData、或 adoptOverride 时）
   if (p === "/api/adopt/scan" && m === "POST") {
+    if (!state.local) return err(res, 403, "接管本地服务器仅支持在本机操作"), true;
     const b = await readBody(req);
     const dir = String((b && b.dir) || "").trim();
     if (!dir) return err(res, 400, "请先选择服务器所在的文件夹"), true;
@@ -4861,6 +4924,7 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
   }
   // B3-15: 接管复制模式（place === "copy" 时返回 4 步任务并记 adopted: false）
   if (p === "/api/adopt" && m === "POST") {
+    if (!state.local) return err(res, 403, "接管本地服务器仅支持在本机操作"), true;
     const b = await readBody(req);
     if (b && b.place === "copy") {
       if (state.instances.some(x => x.name === b.name)) return err(res, 400, "已有同名的服务器「" + b.name + "」"), true;
@@ -4879,7 +4943,7 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
       state.instances.push({
         name: b.name, core: b.core || "paper", kind: b.core === "velocity" ? "proxy" : "game", mc: b.mc || "1.21.4", build: b.build || "",
         javaMajor: b.javaMajor || 21, xmxMb: +b.xmxMb || 4096, xmsMb: 1024, port: +b.port || 25565, status: "stopped", motd: "",
-        dir: "D:\\MineDeck\\servers\\" + b.name, createdAt: new Date().toISOString(), consoleEncoding: "auto",
+        dir: stage3ServerDir(state, b.root, b.name), createdAt: new Date().toISOString(), consoleEncoding: "auto",
         onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: [],
         javaSource: "portable", javaPath: "D:\\MineDeck\\runtimes\\java-21\\bin\\java.exe", adopted: false,
       });
@@ -4893,6 +4957,8 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
   // C10: 建服带 tunnel 且设置了 tunnelFail 测试开关时，产生带 tunnel-create 告警的任务
   if (p === "/api/instances" && m === "POST" && s3.tunnelFail) {
     const b = await readBody(req);
+    if (!state.local && b.tunnel) return err(res, 403, "配置内网穿透隧道仅支持在本机操作"), true;
+    if (!state.local) { delete b.root; delete b.localSource; }
     state.lastCreate = b;
     if (b.worldPlan) { const why = worldCreateCheck(state, b); if (why) return err(res, 400, why), true; }
     const memErr = stage3CheckMemCap(state, "", +b.xmxMb || 0);
@@ -4904,7 +4970,7 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     state.instances.push({
       name: instName, core: b.core || "paper", kind: b.core === "velocity" ? "proxy" : "game", mc: b.mc || "1.21.4", build: b.build || "",
       javaMajor: 21, xmxMb: +b.xmxMb || 4096, xmsMb: 1024, port: +b.port || 25565, status: "stopped", motd: b.motd || "",
-      dir: "D:\\MineDeck\\servers\\" + instName, createdAt: new Date().toISOString(), consoleEncoding: "auto",
+      dir: stage3ServerDir(state, b.root, instName), createdAt: new Date().toISOString(), consoleEncoding: "auto",
       onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: [],
       javaSource: "portable", javaPath: "D:\\MineDeck\\runtimes\\java-21\\bin\\java.exe", adopted: false,
     });

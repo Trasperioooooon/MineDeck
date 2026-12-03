@@ -176,11 +176,61 @@ module.exports = {
     await page.click('.np-nd[data-node="9"]');
     t.eq(await page.evaluate(() => window.NP.panel.getValue().tunnel), { provider: "natfrp", node: 9, publicGame: true }, "公开招人下选中公开游戏节点应带 publicGame: true");
 
-    // 局域网浏览器只读态（local: false）
-    await t.state({ local: false });
+    // 局域网浏览器只读态（local: false）：pick 模式下三种穿透均灰掉锁定且 getValue().tunnel === null
+    await t.state({ local: false, stage3: { lanIps: [], vlans: [], frps: { addr: "frp.example.com", port: 7000, tokenSet: true } } });
     const lanPage = await openHarness(t, { theme: "dark" });
+    const lanLock = await lanPage.evaluate(() => ({
+      ofOff: document.querySelector('[data-via="openfrp"]').classList.contains("is-off"),
+      nfOff: document.querySelector('[data-via="natfrp"]').classList.contains("is-off"),
+      frpsOff: document.querySelector(".np-frpp").classList.contains("is-off"),
+      lanPlaceholder: document.querySelector(".np-bigaddr .np-bigaddr-ph")?.textContent || "",
+      has127: document.body.textContent.includes("127.0.0.1"),
+      val: window.NP.panel.getValue(),
+    }));
+    t.eq(lanLock.ofOff, true, "局域网下 OpenFrp 卡应置灰锁定");
+    t.eq(lanLock.nfOff, true, "局域网下樱花穿透卡应置灰锁定");
+    t.eq(lanLock.frpsOff, true, "局域网下自建 frps 应置灰锁定");
+    t.eq(lanLock.lanPlaceholder, "未检测到局域网地址", "无局域网 IP 时应显示未检测到局域网地址");
+    t.eq(lanLock.has127, false, "无局域网 IP 时不应编造 127.0.0.1");
+    t.eq(lanLock.val.tunnel, null, "局域网下 getValue().tunnel 应为 null");
     await lanPage.click('[data-via="openfrp"]');
-    await t.until(() => lanPage.evaluate(() => document.querySelector(".np-nph")?.textContent.includes("本机")), "局域网打开时穿透平台页应给出仅本机提示");
+    t.eq(await lanPage.evaluate(() => window.NP.panel.getValue().via), "lan", "局域网下点击灰掉的穿透卡不应切换");
+  },
+
+  "复审回归：getWhy 原因、已有隧道失败态重试、樱花空说明不编造": async t => {
+    t.allowErrors = true;
+    await t.state({
+      local: true,
+      accounts: {
+        openfrp: { state: "connected", tunnelsFail: true },
+        natfrp: {
+          state: "connected",
+          nodes: [
+            { id: 77, name: "香港无说明节点", host: "hk.example.com", vip: false, allowGame: true, online: true, full: false, description: "" },
+          ],
+        },
+      },
+    });
+    const page = await openHarness(t);
+
+    // OpenFrp：未选节点时 getWhy 返回「请先选择节点」
+    await page.click('[data-via="openfrp"]');
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".np-nd").length >= 1), "OpenFrp 节点应加载");
+    t.eq(await page.evaluate(() => window.NP.panel.getWhy()), "请先选择节点", "未选节点时 getWhy 应返回请先选择节点");
+
+    // 切到「已有隧道」：tunnelsFail 时应展示错误态（而非「没有匹配的隧道」），并支持重试恢复
+    await page.click('.np-nbar .k-seg button:nth-of-type(2)');
+    await t.until(() => page.evaluate(() => !!document.querySelector(".k-state")), "隧道列表失败时应展示错误态而非空态");
+    t.eq(await page.evaluate(() => window.NP.panel.getWhy()), "请先选择隧道", "未选已有隧道时 getWhy 应返回请先选择隧道");
+    await t.state({ accounts: { openfrp: { tunnelsFail: false } } });
+    await page.click(".k-state .k-btn");
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".np-trow").length >= 1), "点击重试后应恢复隧道列表");
+
+    // 切到樱花穿透：空说明节点不应编造「通用穿透节点」
+    await page.click('[data-via="natfrp"]');
+    await t.until(() => page.evaluate(() => !!document.querySelector('.np-nd[data-node="77"]')), "樱花节点应加载");
+    const descText = await page.textContent('.np-nd[data-node="77"] .np-nd-desc');
+    t.ok(!descText.includes("通用穿透节点"), "樱花空说明节点不应补「通用穿透节点」：" + descText);
   },
 
   "经路由 styles 加载且 opts.ctx 结束自动停止 focus 监听与轮询": async t => {

@@ -1,0 +1,126 @@
+// 阶段 3 共用存储路径与服务器名称校验辅助（必修 #3、#4）。
+// 对齐 Go 端 internal/inst/install.go（slugify 与 Mohist / Banner 非 ASCII 路径拒绝）与 inst.go（validateName）。
+
+import { h } from "../../core/dom.js";
+import { setTip } from "../../kit/tip.js";
+
+const NON_ASCII_RE = /[^\x00-\x7f]/;
+const INVALID_NAME_CHARS_RE = /[\\/:*?"<>|]/;
+const CTRL_CHAR_RE = /[\x00-\x1f\x7f]/;
+const ASCII_PATH_CORES = new Set(["mohist", "banner"]);
+
+/**
+ * 将服务器显示名转为 ASCII 安全的文件夹名（与 Go internal/inst/install.go 的 slugify 逐字一致）。
+ * 全非 ASCII 或清洗后为空时返回空串，由界面显示按创建时间起名的说明（不编造具体时间）。
+ */
+export function slugifyServerName(name) {
+  let out = "";
+  for (const ch of String(name || "")) {
+    if ((ch >= "0" && ch <= "9") || (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "-" || ch === "_") {
+      out += ch;
+    } else if (ch === " " || ch === ".") {
+      out += "-";
+    }
+  }
+  return out.replace(/^[-_]+|[-_]+$/g, "");
+}
+
+/** 从 /api/app 数据读取默认服务器存放根路径（优先 serversRoot，回退 config.serversDir）。 */
+export function resolveServersRoot(info, fallback = "MineDeck\\servers") {
+  const root = String(info?.serversRoot || info?.config?.serversDir || "").trim();
+  return root || fallback;
+}
+
+/** 校验服务器名称（对齐 Go inst.go validateName 与已有服务器重名检查）。 */
+export function validateServerName(raw, existingInstances = null) {
+  const s = String(raw ?? "").trim();
+  if (!s) return "请填写服务器名称";
+  if ([...s].length > 40) return "服务器名称最多 40 个字符";
+  if (CTRL_CHAR_RE.test(s)) return "服务器名称不能包含控制字符";
+  if (INVALID_NAME_CHARS_RE.test(s)) return '名称不能包含 \\ / : * ? " < > |';
+  if (s === "." || s === ".." || s.endsWith(".")) return "服务器名称不合法";
+  if (Array.isArray(existingInstances) && existingInstances.some(x => x && x.name === s)) {
+    return `已有同名服务器「${s}」`;
+  }
+  return "";
+}
+
+/**
+ * 渲染存储路径框并更新 Mohist / Banner 非英文路径提示。
+ * inplaceDir 非空表示接管本地服的原位模式（直接显示原文件夹并按原路径核对 ASCII）。
+ */
+export function renderPathDisplay(pathTxtEl, pathBtnEl, pathNoteEl, opts = {}) {
+  if (!pathTxtEl) return;
+  const {
+    base = "MineDeck\\servers",
+    name = "",
+    core = "",
+    inplaceDir = "",
+    isLocal = true,
+    isAdoptCopy = false,
+  } = opts;
+
+  const coreKey = String(core || "").toLowerCase();
+  const needAscii = ASCII_PATH_CORES.has(coreKey);
+
+  if (inplaceDir) {
+    const rawClean = String(inplaceDir).trim();
+    const clean = /^\/+$/.test(rawClean) ? "/" : rawClean.replace(/[\\/]+$/, "");
+    const cut = Math.max(clean.lastIndexOf("\\"), clean.lastIndexOf("/"));
+    if (cut > 0) {
+      pathTxtEl.replaceChildren(
+        h("span", { class: "s3-path-hd", text: clean.slice(0, cut) }),
+        h("span", { class: "s3-path-tl", text: clean.slice(cut) }),
+      );
+    } else {
+      pathTxtEl.replaceChildren(h("span", { class: "s3-path-tl", text: clean }));
+    }
+    const tip = "在原位置接管：文件保留在原路径，接管不会移动文件。MineDeck 仅在此写入 instance.json 与启动脚本 run.bat（原 run.bat 会备份为 run.before-minedeck.bat；Forge / NeoForge 还会更新并备份 user_jvm_args.txt），其余文件保持不变；接管失败时恢复原样";
+    if (pathBtnEl) setTip(pathBtnEl, tip);
+    if (pathNoteEl) {
+      if (needAscii && NON_ASCII_RE.test(clean)) {
+        pathNoteEl.textContent = "Mohist / Taiyitist 不支持非英文路径，接管将被拒绝，请先将原文件夹移至纯英文路径";
+        pathNoteEl.className = "s3-fld-note is-bad";
+      } else {
+        pathNoteEl.textContent = "";
+        pathNoteEl.className = "s3-fld-note";
+      }
+    }
+    return;
+  }
+
+  const baseInput = String(base || "MineDeck\\servers").trim() || "MineDeck\\servers";
+  const isPosixRoot = /^\/+$/.test(baseInput);
+  const rawBase = isPosixRoot ? "/" : baseInput.replace(/[\\/]+$/, "");
+  const sep = isPosixRoot ? "" : (rawBase.includes("/") && !rawBase.includes("\\") ? "/" : "\\");
+  const slug = slugifyServerName(name);
+  const tailText = slug ? `${isPosixRoot ? "/" : sep}${slug}` : `${isPosixRoot ? "/" : sep}（按创建时间命名）`;
+
+  pathTxtEl.replaceChildren(...(isPosixRoot
+    ? [h("span", { class: "s3-path-tl" + (slug ? "" : " is-auto"), text: tailText })]
+    : [
+        h("span", { class: "s3-path-hd", text: rawBase }),
+        h("span", { class: "s3-path-tl" + (slug ? "" : " is-auto"), text: tailText }),
+      ]));
+
+  const tipLines = [
+    `存储路径：${rawBase}${sep}${slug || "按创建时间起名"}${slug ? "" : "（名称不含英文字母或数字，将按创建时间命名文件夹）"}`,
+  ];
+  if (isAdoptCopy) tipLines.push("原文件夹将复制至此，原文件夹保持不变");
+  tipLines.push(isLocal ? "点击更改存储路径" : "更改存放路径仅支持在本机操作");
+  if (pathBtnEl) {
+    pathBtnEl.classList.toggle("is-ro", !isLocal);
+    setTip(pathBtnEl, tipLines.join("\n"));
+  }
+
+  // slugify 结果恒为纯 ASCII，最终路径是否含非 ASCII 仅取决于存放根路径 rawBase
+  if (pathNoteEl) {
+    if (needAscii && NON_ASCII_RE.test(rawBase)) {
+      pathNoteEl.textContent = "Mohist / Taiyitist 不支持非英文路径，创建将被拒绝，请将存放文件夹改为纯英文路径";
+      pathNoteEl.className = "s3-fld-note is-bad";
+    } else {
+      pathNoteEl.textContent = "";
+      pathNoteEl.className = "s3-fld-note";
+    }
+  }
+}

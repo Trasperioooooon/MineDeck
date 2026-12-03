@@ -174,6 +174,7 @@ export function createCorePicker(opts = {}) {
   let verLoading = false;
   let verError = null;
   let verReqTok = 0;
+  let pendingPickNext = 0;
   let destroyed = false;
 
   const isMapMode = !!mapFilter;
@@ -382,8 +383,12 @@ export function createCorePicker(opts = {}) {
           },
           ondblclick: () => {
             if (disWhy) return;
-            selectCore(k);
-            if (mc && typeof opts.onPickNext === "function") opts.onPickNext(getState());
+            if (k !== core) selectCore(k);
+            if (!verLoading && mc && typeof opts.onPickNext === "function") {
+              opts.onPickNext(getState());
+            } else if (verLoading) {
+              pendingPickNext = verReqTok;
+            }
           },
         },
           h("span", { class: "s3-row-ic", html: pixelSvg(pxKey(k), 32) }),
@@ -399,11 +404,25 @@ export function createCorePicker(opts = {}) {
     requestAnimationFrame(() => { if (!destroyed) coreSlider.place(animate); });
   }
 
+  const COMMON_VERSIONS = {
+    vanilla: new Set(["1.21.4", "1.20.1"]),
+    paper: new Set(["1.21.4", "1.20.1"]),
+    purpur: new Set(["1.21.4", "1.20.1"]),
+    leaves: new Set(["1.21.4", "1.20.1"]),
+    folia: new Set(["1.21.4", "1.20.1"]),
+    neoforge: new Set(["1.21.1"]),
+    fabric: new Set(["1.21.4", "1.20.1"]),
+    forge: new Set(["1.20.1"]),
+    mohist: new Set(["1.20.1"]),
+    banner: new Set(["1.20.1"]),
+  };
+
   function versionTag(v, list) {
     if (isMapMode && mapMc && v.id === mapMc) return "地图";
     if (v.type === "snapshot") return "快照";
     const firstRel = list.find(x => x.type !== "snapshot");
     if (firstRel && v.id === firstRel.id) return "最新";
+    if (COMMON_VERSIONS[core]?.has(v.id)) return "常用";
     return "";
   }
 
@@ -418,7 +437,7 @@ export function createCorePicker(opts = {}) {
     if (verError) {
       verHl.style.opacity = "0";
       const errNode = errorState("加载版本列表失败", verError, { onRetry: () => loadVersionsForCore(core) });
-      verListEl.replaceChildren(verHl, errNode);
+      verListEl.replaceChildren(...(errNode ? [verHl, errNode] : [verHl]));
       verScroll.paint();
       return;
     }
@@ -478,8 +497,13 @@ export function createCorePicker(opts = {}) {
       mc = pickDefaultVersion(list);
       paintVersions(false);
       emit();
+      if (pendingPickNext === tok) {
+        pendingPickNext = 0;
+        if (mc && typeof opts.onPickNext === "function") opts.onPickNext(getState());
+      }
     } catch (e) {
       if (isLeft(e) || destroyed || tok !== verReqTok) return;
+      if (pendingPickNext === tok) pendingPickNext = 0;
       verLoading = false;
       verError = e;
       versions = [];
@@ -503,6 +527,9 @@ export function createCorePicker(opts = {}) {
       ? p.rec
       : (p.cores.find(c => !isCoreDisabled(c)) || p.cores[0]);
     core = nextCore;
+    mc = "";
+    versions = [];
+    pendingPickNext = 0;
     verQuery = "";
     verSearchInp.value = "";
     paintIntro(true);
@@ -513,6 +540,9 @@ export function createCorePicker(opts = {}) {
   function selectCore(k) {
     if (k === core) return;
     core = k;
+    mc = "";
+    versions = [];
+    pendingPickNext = 0;
     coreListEl.querySelectorAll("[data-core-pick]").forEach(el => {
       const on = el.dataset.corePick === core;
       el.classList.toggle("is-on", on);
@@ -526,6 +556,7 @@ export function createCorePicker(opts = {}) {
   }
 
   function selectVersion(v) {
+    pendingPickNext = 0;
     if (v === mc) return;
     mc = v;
     verListEl.querySelectorAll("[data-ver]").forEach(el => {
@@ -546,6 +577,7 @@ export function createCorePicker(opts = {}) {
     el: root,
     getState,
     setSelection(nextCore, nextMc) {
+      pendingPickNext = 0;
       if (nextCore) {
         core = nextCore;
         playIdx = playIndexOfCore(core);

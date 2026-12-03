@@ -31,9 +31,11 @@ const VIA_TIP = {
 };
 
 const PROXY_VIA_TIP = "代理端端口需在首次启动生成配置文件后确定，启动后可在服务器的「联机」页开启内网穿透";
+const REMOTE_VIA_TIP = "仅可在运行 MineDeck 的本机配置内网穿透";
 const FRPS_OFF_TIP = "适用于自有 frps 服务端，点击开启";
 const FRPS_NONE_TIP = "需先在「设置 → 内网穿透」中填写自建 frps 的地址与端口";
 const FRPS_PROXY_TIP = "代理端端口需在首次启动生成配置文件后确定，启动后可在服务器的「联机」页开启自建 frps";
+const REMOTE_FRPS_TIP = "仅可在运行 MineDeck 的本机配置自建 frps";
 const FRPS_BAD_MSG = "请输入 1～65535 之间的整数";
 const KEY_NEED_TIP = "请粘贴访问密钥";
 
@@ -148,6 +150,7 @@ export function createNetPanel(opts = {}) {
     tunnels: { openfrp: null, natfrp: null },
     loading: { openfrp: false, natfrp: false },
     err: { openfrp: null, natfrp: null },
+    tunErr: { openfrp: null, natfrp: null },
     tab: { openfrp: "new", natfrp: "new" },
     filter: { openfrp: "all", natfrp: "all" },
     q: { openfrp: "", natfrp: "" },
@@ -183,7 +186,7 @@ export function createNetPanel(opts = {}) {
   }
 
   function effectiveVia() {
-    return st.proxy && mode === "pick" ? "lan" : st.via;
+    return (st.proxy || !st.local) && mode === "pick" ? "lan" : st.via;
   }
 
   function emitChange() {
@@ -219,6 +222,7 @@ export function createNetPanel(opts = {}) {
               renderDetail(0, "y");
             }
           }
+          emitChange();
         }
       } catch (e) {
         if (!isLeft(e) && !destroyed) scheduleAuthPoll();
@@ -273,25 +277,26 @@ export function createNetPanel(opts = {}) {
   function paintViaMeta() {
     const cur = effectiveVia();
     const lockProxy = st.proxy && mode === "pick";
+    const lockRemote = !st.local && mode === "pick";
     for (const [key] of VIAS) {
       const btn = viaBtns[key];
       const meta = viaMetaEls[key];
-      const off = lockProxy && key !== "lan";
+      const off = (lockProxy || lockRemote) && key !== "lan";
       btn.classList.toggle("is-on", cur === key);
       btn.classList.toggle("is-off", off);
       btn.setAttribute("aria-selected", String(cur === key));
-      setTip(btn, off ? PROXY_VIA_TIP : VIA_TIP[key]);
+      setTip(btn, off ? (lockProxy ? PROXY_VIA_TIP : REMOTE_VIA_TIP) : VIA_TIP[key]);
 
       const customMeta = typeof opts.viaMeta === "function"
         ? opts.viaMeta(key, { accounts: st.accounts, overviews: st.overviews })
         : null;
       if (customMeta) {
-        if (Array.isArray(customMeta)) meta.replaceChildren(...customMeta);
+        if (Array.isArray(customMeta)) meta.replaceChildren(...customMeta.filter(Boolean));
         else meta.replaceChildren(customMeta);
       } else if (key === "lan") {
         meta.textContent = "同一 Wi-Fi / 连接自有服务端";
       } else if (off) {
-        meta.textContent = "首次启动后开启";
+        meta.textContent = lockProxy ? "首次启动后开启" : "仅限本机";
       } else {
         const acct = st.accounts[key] || { state: "none" };
         const ov = st.overviews[key];
@@ -332,7 +337,7 @@ export function createNetPanel(opts = {}) {
 
   // ---- 局域网 / 自建 frps 视图 ----
   function primaryLanIP() {
-    return st.lanIps[0] || "127.0.0.1";
+    return st.lanIps[0] || "";
   }
 
   function buildVlanRowNodes() {
@@ -371,7 +376,7 @@ export function createNetPanel(opts = {}) {
   function buildLanSplit() {
     const portUnknown = st.proxy && mode === "pick";
     const lanIp = primaryLanIP();
-    const lanAddrText = portUnknown ? `${lanIp}:` : `${lanIp}:${st.port}`;
+    const lanAddrText = lanIp ? (portUnknown ? `${lanIp}:` : `${lanIp}:${st.port}`) : "";
 
     const lanHold = st.lanBroadcastHold;
     const lanSw = createSwitch({
@@ -405,16 +410,20 @@ export function createNetPanel(opts = {}) {
     const lanAddrLabel = h("span", { class: "np-lb", text: "局域网联机地址" });
     setTip(lanAddrLabel, "同一局域网内的玩家在多人游戏中添加服务器时使用此地址");
 
-    const lanBigAddr = h("div", { class: "np-bigaddr" },
-      h("span", { class: "np-bigaddr-mono", text: lanAddrText }),
-      portUnknown
-        ? (() => {
-          const u = h("span", { class: "np-bigaddr-unk", text: "端口启动后才知道" });
-          setTip(u, "代理端监听端口写入自身配置文件，将于首次启动时生成");
-          return u;
-        })()
-        : createCopyButton({ text: lanAddrText, label: "复制", tip: "复制" }),
-    );
+    const lanBigAddr = lanIp
+      ? h("div", { class: "np-bigaddr" },
+        h("span", { class: "np-bigaddr-mono", text: lanAddrText }),
+        portUnknown
+          ? (() => {
+            const u = h("span", { class: "np-bigaddr-unk", text: "端口启动后才知道" });
+            setTip(u, "代理端监听端口写入自身配置文件，将于首次启动时生成");
+            return u;
+          })()
+          : createCopyButton({ text: lanAddrText, label: "复制", tip: "复制" }),
+      )
+      : h("div", { class: "np-bigaddr" },
+        h("span", { class: "np-bigaddr-ph", text: "未检测到局域网地址" }),
+      );
 
     const vLabel = h("span", { class: "np-lb", text: "虚拟局域网" });
     setTip(vLabel, "所有玩家运行同一款虚拟局域网工具（如 Radmin VPN、ZeroTier）并加入同一网络后，可输入对应地址联机；MineDeck 仅读取本机网卡地址，不负责安装或组网");
@@ -465,7 +474,13 @@ export function createNetPanel(opts = {}) {
     );
 
     // 右侧：自建 frps
-    const frpsDisabledWhy = portUnknown ? FRPS_PROXY_TIP : !st.frps ? FRPS_NONE_TIP : "";
+    const frpsDisabledWhy = (!st.local && mode === "pick")
+      ? REMOTE_FRPS_TIP
+      : portUnknown
+        ? FRPS_PROXY_TIP
+        : !st.frps
+          ? FRPS_NONE_TIP
+          : "";
     const frpsActive = st.frpsOn && !frpsDisabledWhy;
 
     const frpsSw = createSwitch({
@@ -767,6 +782,7 @@ export function createNetPanel(opts = {}) {
         st.accounts.natfrp = res || { state: "connected", session: !st.rememberKey };
         paintViaMeta();
         renderDetail(0, "y");
+        emitChange();
         await loadPlatformData("natfrp", false);
       } catch (e) {
         if (isLeft(e) || destroyed) return;
@@ -876,7 +892,7 @@ export function createNetPanel(opts = {}) {
           node.beta ? h("span", { class: "np-tag np-tag-warn", text: "BETA" }) : null,
           statusTag,
         ),
-        h("div", { class: "np-nd-desc", text: desc || "通用穿透节点" }),
+        h("div", { class: "np-nd-desc", text: desc || "\u00A0" }),
       );
     }
 
@@ -988,6 +1004,25 @@ export function createNetPanel(opts = {}) {
     const listEl = detailRefs.listEl;
     if (!listEl) return;
     const renderFn = el => {
+      const tab = st.swapMode ? "new" : (st.tab[prov] || "new");
+      if (tab === "use") {
+        if (st.loading[prov] && !st.tunnels[prov]) {
+          el.replaceChildren(skeletonRows({ count: 4 }));
+          return;
+        }
+        if (st.tunErr[prov]) {
+          const es = errorState(
+            `加载${prov === "openfrp" ? " OpenFrp " : "樱花穿透"}隧道列表失败`,
+            st.tunErr[prov],
+            { onRetry: () => loadPlatformData(prov, true) },
+          );
+          if (es) el.replaceChildren(es);
+          else el.replaceChildren();
+          return;
+        }
+        el.replaceChildren(buildTunnelRows(prov));
+        return;
+      }
       if (st.loading[prov] && !st.nodes[prov]) {
         el.replaceChildren(skeletonRows({ count: 4 }));
         return;
@@ -998,11 +1033,11 @@ export function createNetPanel(opts = {}) {
           st.err[prov],
           { onRetry: () => loadPlatformData(prov, true) },
         );
-        el.replaceChildren(es);
+        if (es) el.replaceChildren(es);
+        else el.replaceChildren();
         return;
       }
-      const tab = st.swapMode ? "new" : (st.tab[prov] || "new");
-      el.replaceChildren(tab === "new" ? buildNodeGroups(prov) : buildTunnelRows(prov));
+      el.replaceChildren(buildNodeGroups(prov));
     };
     swapBatch(listEl, renderFn, { dir, scrollContainer: detailRefs.scroll?.list || listEl }).then(() => {
       detailRefs.scroll?.paint();
@@ -1097,18 +1132,33 @@ export function createNetPanel(opts = {}) {
     const sc = attachVScroll(wrapEl);
     activeScrolls.push(sc);
     detailRefs.listEl = listEl;
+    detailRefs.wrapEl = wrapEl;
     detailRefs.scroll = sc;
 
-    if (st.loading[prov] && !st.nodes[prov]) {
+    if (tab === "use") {
+      if (st.loading[prov] && !st.tunnels[prov]) {
+        listEl.replaceChildren(skeletonRows({ count: 4 }));
+      } else if (st.tunErr[prov]) {
+        const es = errorState(
+          `加载${prov === "openfrp" ? " OpenFrp " : "樱花穿透"}隧道列表失败`,
+          st.tunErr[prov],
+          { onRetry: () => loadPlatformData(prov, true) },
+        );
+        if (es) listEl.replaceChildren(es);
+      } else {
+        listEl.replaceChildren(buildTunnelRows(prov));
+      }
+    } else if (st.loading[prov] && !st.nodes[prov]) {
       listEl.replaceChildren(skeletonRows({ count: 4 }));
     } else if (st.err[prov]) {
-      listEl.replaceChildren(errorState(
+      const es = errorState(
         `加载${prov === "openfrp" ? " OpenFrp " : "樱花穿透"}节点失败`,
         st.err[prov],
         { onRetry: () => loadPlatformData(prov, true) },
-      ));
+      );
+      if (es) listEl.replaceChildren(es);
     } else {
-      listEl.replaceChildren(tab === "new" ? buildNodeGroups(prov) : buildTunnelRows(prov));
+      listEl.replaceChildren(buildNodeGroups(prov));
     }
     requestAnimationFrame(() => sc.paint());
 
@@ -1260,40 +1310,47 @@ export function createNetPanel(opts = {}) {
     const qs = refresh ? "?refresh=1" : "";
     st.loading[prov] = true;
     st.err[prov] = null;
-    if (effectiveVia() === prov && detailRefs.listEl && !st.nodes[prov]) {
+    st.tunErr[prov] = null;
+    if (effectiveVia() === prov && detailRefs.listEl && (!st.nodes[prov] || !st.tunnels[prov])) {
       renderListContents(prov, 0);
     }
-    try {
-      const [ov, nd, tn] = await Promise.all([
-        api.get(`/api/accounts/${prov}/overview${qs}`),
-        api.get(`/api/accounts/${prov}/nodes${qs}`),
-        api.get(`/api/accounts/${prov}/tunnels${qs}`).catch(() => ({ tunnels: [] })),
-      ]);
-      if (destroyed) return;
+    const [ovRes, ndRes, tnRes] = await Promise.allSettled([
+      api.get(`/api/accounts/${prov}/overview${qs}`),
+      api.get(`/api/accounts/${prov}/nodes${qs}`),
+      api.get(`/api/accounts/${prov}/tunnels${qs}`),
+    ]);
+    if (destroyed) return;
+    const errs = [ovRes, ndRes, tnRes].filter(r => r.status === "rejected").map(r => r.reason);
+    if (errs.some(isLeft)) return;
+    if (errs.some(e => e && (e.status === 409 || e.fields?.reason === "expired"))) {
       st.loading[prov] = false;
-      st.overviews[prov] = ov || null;
-      st.nodes[prov] = Array.isArray(nd?.nodes) ? nd.nodes : [];
-      st.tunnels[prov] = Array.isArray(tn?.tunnels) ? tn.tunnels : [];
-      paintViaMeta();
-      if (effectiveVia() === prov) {
-        if (detailRefs.listEl) renderListContents(prov, 0);
-        else renderDetail(0, "y");
-        if (detailRefs.refreshBarRight) detailRefs.refreshBarRight();
-      }
-    } catch (e) {
-      if (isLeft(e) || destroyed) return;
-      st.loading[prov] = false;
-      if (e.status === 409 || e.fields?.reason === "expired") {
-        await fetchAccounts();
-        return;
-      }
-      st.err[prov] = e;
-      if (effectiveVia() === prov) {
-        if (detailRefs.listEl) renderListContents(prov, 0);
-        else renderDetail(0, "y");
-        if (detailRefs.refreshBarRight) detailRefs.refreshBarRight();
-      }
+      await fetchAccounts();
+      return;
     }
+    st.loading[prov] = false;
+    if (ovRes.status === "fulfilled" && ovRes.value) {
+      st.overviews[prov] = ovRes.value;
+    }
+    if (ndRes.status === "fulfilled") {
+      st.nodes[prov] = Array.isArray(ndRes.value?.nodes) ? ndRes.value.nodes : [];
+      st.err[prov] = null;
+    } else {
+      st.err[prov] = ndRes.reason;
+    }
+    if (tnRes.status === "fulfilled") {
+      st.tunnels[prov] = Array.isArray(tnRes.value?.tunnels) ? tnRes.value.tunnels : [];
+      st.tunErr[prov] = null;
+    } else {
+      st.tunnels[prov] = null;
+      st.tunErr[prov] = tnRes.reason;
+    }
+    paintViaMeta();
+    if (effectiveVia() === prov) {
+      if (detailRefs.listEl) renderListContents(prov, 0);
+      else renderDetail(0, "y");
+      if (detailRefs.refreshBarRight) detailRefs.refreshBarRight();
+    }
+    emitChange();
   }
 
   async function fetchAccounts() {
@@ -1311,6 +1368,7 @@ export function createNetPanel(opts = {}) {
           renderDetail(0, "y");
         }
       }
+      emitChange();
       // 顺带为已连接但当前未切过去的平台补一份用户名/用户组概览
       if (st.local) {
         for (const p of ["openfrp", "natfrp"]) {
@@ -1325,7 +1383,10 @@ export function createNetPanel(opts = {}) {
         }
       }
     } catch (e) {
-      if (!isLeft(e) && !destroyed) paintViaMeta();
+      if (!isLeft(e) && !destroyed) {
+        paintViaMeta();
+        emitChange();
+      }
     }
   }
 
@@ -1375,12 +1436,13 @@ export function createNetPanel(opts = {}) {
   function getValue() {
     const v = effectiveVia();
     const rPortStr = st.remotePort.trim();
+    const lockFrps = (st.proxy || !st.local) && mode === "pick";
     let tunnel = null;
     if (v === "lan") {
-      if (st.frpsOn && st.frps && !(st.proxy && mode === "pick")) {
+      if (st.frpsOn && st.frps && !lockFrps) {
         tunnel = { provider: "custom", remotePort: rPortStr ? Number(rPortStr) : st.port };
       }
-    } else if (st.accounts[v]?.state === "connected") {
+    } else if (st.local && st.accounts[v]?.state === "connected") {
       const tab = st.swapMode ? "new" : (st.tab[v] || "new");
       if (tab === "new" && st.selectedNode[v] != null) {
         tunnel = {
@@ -1395,16 +1457,35 @@ export function createNetPanel(opts = {}) {
     return {
       via: v,
       lanBroadcast: st.lanBroadcastHold ? false : st.lanBroadcast,
-      frpsOn: st.frpsOn,
+      frpsOn: lockFrps ? false : st.frpsOn,
       remotePort: rPortStr,
       tunnel,
     };
   }
 
+  function getWhy() {
+    const v = effectiveVia();
+    if (v === "lan") {
+      const lockFrps = (st.proxy || !st.local) && mode === "pick";
+      if (!lockFrps && st.frpsOn && st.frps && !remotePortOk(st.remotePort)) {
+        return "公网端口需为 1～65535 的整数";
+      }
+      return "";
+    }
+    if (!st.local) return "仅支持在本机选择穿透节点";
+    if (st.accounts[v]?.state !== "connected") {
+      return v === "openfrp" ? "请先完成 OpenFrp 授权连接" : "请先连接账号，以加载并选择可用节点";
+    }
+    const tab = st.swapMode ? "new" : (st.tab[v] || "new");
+    if (tab === "new") return st.selectedNode[v] != null ? "" : "请先选择节点";
+    return st.selectedTunnel[v] ? "" : "请先选择隧道";
+  }
+
   function validate() {
     const v = effectiveVia();
     if (v === "lan") {
-      if (st.frpsOn && st.frps && !remotePortOk(st.remotePort)) {
+      const lockFrps = (st.proxy || !st.local) && mode === "pick";
+      if (!lockFrps && st.frpsOn && st.frps && !remotePortOk(st.remotePort)) {
         st.remoteBad = true;
         if (detailRefs.remoteInp) {
           detailRefs.remoteInp.classList.add("is-bad");
@@ -1432,19 +1513,21 @@ export function createNetPanel(opts = {}) {
     }
     const tab = st.swapMode ? "new" : (st.tab[v] || "new");
     if (tab === "new" && st.selectedNode[v] == null) {
-      const why = "请先选择一个可用节点";
+      const why = "请先选择节点";
       if (detailRefs.msgEl) {
         detailRefs.msgEl.textContent = why;
         detailRefs.msgEl.classList.add("is-show");
       }
+      if (detailRefs.wrapEl || detailRefs.listEl) shake(detailRefs.wrapEl || detailRefs.listEl);
       return { ok: false, why };
     }
     if (tab === "use" && !st.selectedTunnel[v]) {
-      const why = "请先选择一条可用隧道";
+      const why = "请先选择隧道";
       if (detailRefs.msgEl) {
         detailRefs.msgEl.textContent = why;
         detailRefs.msgEl.classList.add("is-show");
       }
+      if (detailRefs.wrapEl || detailRefs.listEl) shake(detailRefs.wrapEl || detailRefs.listEl);
       return { ok: false, why };
     }
     return { ok: true, why: "" };
@@ -1490,6 +1573,7 @@ export function createNetPanel(opts = {}) {
   return {
     el: rootEl,
     getValue,
+    getWhy,
     validate,
     setPort(port) {
       if (destroyed) return;
@@ -1504,6 +1588,7 @@ export function createNetPanel(opts = {}) {
         }
       }
       renderDetail(0, "y");
+      emitChange();
     },
     setProxy(isProxy) {
       if (destroyed) return;
@@ -1512,6 +1597,17 @@ export function createNetPanel(opts = {}) {
       st.proxy = next;
       paintViaMeta();
       renderDetail(0, "y");
+      emitChange();
+    },
+    setLocal(nextLocal) {
+      if (destroyed) return;
+      const next = nextLocal !== false;
+      if (next === st.local) return;
+      st.local = next;
+      paintViaMeta();
+      renderDetail(0, "y");
+      emitChange();
+      if (st.local) fetchAccounts();
     },
     setLanBroadcast(on, holdReason) {
       if (destroyed) return;
@@ -1523,6 +1619,7 @@ export function createNetPanel(opts = {}) {
       if (destroyed) return;
       st.frps = frpsCfg && frpsCfg.addr ? { addr: frpsCfg.addr, port: Number(frpsCfg.port) || 7000, tokenSet: !!frpsCfg.tokenSet } : null;
       if (effectiveVia() === "lan") renderDetail(0, "y");
+      emitChange();
     },
     setSwapMode(on, currentNodeId = 0) {
       if (destroyed) return;

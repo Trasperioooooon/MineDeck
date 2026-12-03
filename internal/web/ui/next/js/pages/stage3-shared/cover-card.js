@@ -69,6 +69,7 @@ export function createCoverCard(opts = {}) {
     });
   }
 
+  const nameErrEl = h("span", { class: "s3-name-err", role: "alert" });
   const nameInput = h("input", {
     type: "text",
     class: "s3-ie is-title",
@@ -77,10 +78,19 @@ export function createCoverCard(opts = {}) {
     "aria-label": "服务器名称",
     autocomplete: "off",
     spellcheck: "false",
-    maxlength: "64",
+    maxlength: "40",
     oninput: () => {
-      nameInput.classList.remove("is-bad");
       if (typeof opts.onName === "function") opts.onName(nameInput.value);
+      if (nameInput.classList.contains("is-bad")) {
+        const err = typeof opts.validateName === "function" ? opts.validateName(nameInput.value) : "";
+        setNameBad(!!err, err);
+      }
+    },
+    onblur: () => {
+      if (typeof opts.validateName === "function") {
+        const err = opts.validateName(nameInput.value);
+        setNameBad(!!err, err);
+      }
     },
   });
 
@@ -100,7 +110,8 @@ export function createCoverCard(opts = {}) {
       })
     : null;
 
-  const textCol = h("div", { class: "s3-idtext" }, nameInput, motdInput);
+  const nameRow = h("div", { class: "s3-name-row" }, nameInput, nameErrEl);
+  const textCol = h("div", { class: "s3-idtext" }, nameRow, motdInput);
 
   const hintText = opts.hint ?? (showMotd ? "单击以修改服务器名称/简介" : "单击以修改服务器名称");
   const hintBtn = hintText
@@ -147,6 +158,15 @@ export function createCoverCard(opts = {}) {
     paintAvatar();
   }
 
+  function setNameBad(on, tip = "") {
+    const bad = !!on;
+    nameInput.classList.toggle("is-bad", bad);
+    nameErrEl.textContent = bad && tip ? tip : "";
+    if (hintBtn) hintBtn.hidden = bad && !!tip;
+    if (bad && tip) setTip(nameInput, tip);
+    else if (!bad) setTip(nameInput, "");
+  }
+
   paintAvatar();
 
   return {
@@ -157,7 +177,7 @@ export function createCoverCard(opts = {}) {
     getName: () => nameInput.value,
     setName(val) {
       nameInput.value = String(val ?? "");
-      nameInput.classList.remove("is-bad");
+      setNameBad(false);
     },
     getMotd: () => (motdInput ? motdInput.value : ""),
     setMotd(val) {
@@ -166,11 +186,7 @@ export function createCoverCard(opts = {}) {
     getIcon: () => iconDataUrl,
     setIcon,
     setCore,
-    setNameBad(on, tip = "") {
-      nameInput.classList.toggle("is-bad", !!on);
-      if (tip) setTip(nameInput, tip);
-      else if (!on) setTip(nameInput, "");
-    },
+    setNameBad,
     focusName() {
       nameInput.focus({ preventScroll: true });
       nameInput.select();

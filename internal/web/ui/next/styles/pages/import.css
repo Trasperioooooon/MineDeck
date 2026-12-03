@@ -420,6 +420,23 @@
   font-weight: var(--fw-bold);
   white-space: nowrap;
 }
+.imp-astrip .k-seg {
+  display: inline-flex;
+  height: var(--h-field);
+  padding: var(--sp-3);
+  border-radius: calc(var(--r-col) - var(--sp-6));
+}
+.imp-astrip .k-seg-opt {
+  flex: none;
+  padding: 0 var(--sp-16);
+  border-radius: calc(var(--r-col) - var(--sp-6) - var(--sp-4));
+  font-size: var(--fs-text);
+  overflow: visible;
+  text-overflow: clip;
+}
+.imp-astrip .k-seg .k-slide-hl {
+  border-radius: calc(var(--r-col) - var(--sp-6) - var(--sp-4));
+}
 .imp-asz {
   justify-self: end;
   font-size: var(--fs-label);
@@ -626,7 +643,11 @@
   flex: none;
   transition: background-color var(--dur-hover) var(--ease-std), color var(--dur-hover) var(--ease-std);
 }
-.imp-jrow:hover:not(.is-on) { background: var(--hover); }
+.imp-jrow:hover:not(.is-on):not(.is-dis) { background: var(--hover); }
+.imp-jrow.is-dis {
+  opacity: var(--op-disabled);
+  cursor: not-allowed;
+}
 .imp-jrow.is-on {
   background: var(--accent-subtle);
   color: var(--accent-text);

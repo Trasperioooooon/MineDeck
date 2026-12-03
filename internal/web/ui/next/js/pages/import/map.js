@@ -6,7 +6,7 @@
 // → 配置联机与访问 → POST /api/instances（附带 worldPlan / worldAck 与 B3-20 待装清单衔接）。
 
 import { isLeft } from "../../core/api.js";
-import { appInfo } from "../../core/data.js";
+import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
@@ -35,18 +35,23 @@ import {
   saveModCartHandoff,
   saveTaskMeta,
 } from "../stage3-shared/handoff.js";
+import {
+  renderPathDisplay,
+  resolveServersRoot,
+  validateServerName,
+} from "../stage3-shared/path-name.js";
 import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
 import {
   bindArchiveDrop,
   createUploadProgress,
   fmtBytes,
   fmtRelTime,
-  joinPath,
+  memInfoFromApp,
   readFrpsFromInfo,
   validPortNum,
 } from "./index.js";
 
-const EULA_URL = "https://www.minecraft.net/eula";
+const EULA_URL = "https://aka.ms/MinecraftEULA";
 const KNOWN_PIXEL = new Set(PIXEL_CORES);
 const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 
@@ -87,7 +92,15 @@ export function mountMap(ctx) {
     planLoading: false,
     planErr: "",
     worldAck: false,
-    cartSummary: { total: 0, items: [], local: [] },
+    verLoading: false,
+    cartSummary: restored?.cartSummary
+      ? {
+          ...restored.cartSummary,
+          items: Array.isArray(restored.cartSummary.items) ? restored.cartSummary.items.slice() : [],
+          local: Array.isArray(restored.cartSummary.local) ? restored.cartSummary.local.slice() : [],
+        }
+      : { total: 0, items: [], local: [] },
+    lastAddonFamily: restored?.lastAddonFamily || "",
     prefilledCand: "",
     name: restored?.name || "",
     motd: restored?.motd || "",
@@ -108,6 +121,7 @@ export function mountMap(ctx) {
     frpsOn: !!restored?.frpsOn,
     remotePort: restored?.remotePort || "",
     tunnel: restored?.tunnel || null,
+    restoredDraft: !!restored?.restoredDraft,
     submitting: false,
     created: false,
   };
@@ -126,23 +140,56 @@ export function mountMap(ctx) {
   let portStEl = null;
   let portNoteEl = null;
   let pathTxtEl = null;
+  let pathBtnEl = null;
+  let pathNoteEl = null;
   let eulaRowEl = null;
   let mchkEl = null;
   let uploadAc = null;
   let planReqTok = 0;
+  let cartClearSeq = 0;
+  let cartClearPromise = null;
 
-  let memInfo = { ramMb: 16384, availMb: 12288, capMb: 12288, availUnknown: false };
-  let serversDir = appInfo.value?.serversDir || appInfo.value?.config?.serversDir || "MineDeck\\servers";
+  function clearDraftCart() {
+    const seq = ++cartClearSeq;
+    st.cartSummary = { total: 0, items: [], local: [] };
+    const p = ctx.api.post("/api/modcart/clear", {})
+      .catch(e => { if (!isLeft(e)) { /* 忽略清理偶发异常 */ } })
+      .finally(() => {
+        if (cartClearSeq === seq && cartClearPromise === p) cartClearPromise = null;
+      });
+    cartClearPromise = p;
+    return p;
+  }
+
+  let memInfo = memInfoFromApp(appInfo.value);
+  let serversDir = resolveServersRoot(appInfo.value);
   let isLocal = appInfo.value?.local !== false;
   let globalFrps = readFrpsFromInfo(appInfo.value);
 
   ctx.sub(appInfo, info => {
     if (!info) return;
     if (typeof info.local === "boolean") isLocal = info.local;
-    if (info.serversDir || info.config?.serversDir) serversDir = info.serversDir || info.config.serversDir;
+    serversDir = resolveServersRoot(info, serversDir);
+    if (!(memInfo.ramMb > 0)) {
+      const fromApp = memInfoFromApp(info);
+      if (fromApp.ramMb > 0) {
+        memInfo = fromApp;
+        if (memGrid) memGrid.setMemInfo(memInfo);
+      }
+    }
     globalFrps = readFrpsFromInfo(info);
-    if (netPanel) netPanel.setFrps(globalFrps);
+    if (pathTxtEl) paintPathDisplay();
+    if (netPanel) {
+      netPanel.setFrps(globalFrps);
+      netPanel.setLocal(isLocal);
+    }
   });
+  ctx.sub(servers, () => {
+    if (st.stepId === "config") syncNav();
+  });
+
+  appInfo.load().catch(() => {});
+  servers.load().catch(() => {});
 
   ctx.run(async () => {
     const [mcRes, portRes] = await Promise.allSettled([
@@ -152,7 +199,14 @@ export function mountMap(ctx) {
     if (mcRes.status === "fulfilled" && mcRes.value) {
       memInfo = mcRes.value;
       st.xmxMb = Math.min(st.xmxMb, memInfo.capMb || st.xmxMb);
+      if (memGrid) {
+        memGrid.setMemInfo(memInfo);
+        memGrid.setValue(st.xmxMb, { silent: true });
+      }
+    } else if (mcRes.status === "rejected" && !isLeft(mcRes.reason)) {
+      memInfo = { ...memInfo, loadFailed: true };
       if (memGrid) memGrid.setMemInfo(memInfo);
+      toastErr("读取系统内存信息失败", mcRes.reason);
     }
     if (portRes.status === "fulfilled" && portRes.value && !st.port) {
       st.port = String(portRes.value.port || 25565);
@@ -195,7 +249,7 @@ export function mountMap(ctx) {
     if (whoBar) { whoBar.destroy(); whoBar = null; }
     if (listScroll) { listScroll.destroy(); listScroll = null; }
     if (candScroll) { candScroll.destroy(); candScroll = null; }
-    coverCard = portInp = portStEl = portNoteEl = pathTxtEl = eulaRowEl = mchkEl = null;
+    coverCard = portInp = portStEl = portNoteEl = pathTxtEl = pathBtnEl = pathNoteEl = eulaRowEl = mchkEl = null;
     if (stepCtx) { stepCtx.end(); stepCtx = null; }
   }
 
@@ -208,10 +262,12 @@ export function mountMap(ctx) {
     st.prefilledCand = "";
     const usable = (scan.candidates || []).find(c => !candBlocked(c));
     st.candidateId = usable ? usable.id : (scan.candidates?.[0]?.id || "");
-    if (usable && usable.meta?.versionName) {
-      st.mc = usable.meta.versionName;
-    } else {
-      st.mc = "";
+    if (!st.restoredDraft || !st.mc) {
+      if (usable && usable.meta?.versionName) {
+        st.mc = usable.meta.versionName;
+      } else {
+        st.mc = "";
+      }
     }
   }
 
@@ -221,6 +277,17 @@ export function mountMap(ctx) {
     if (st.prefilledCand === key) return;
     st.prefilledCand = key;
     const m = cand.meta || {};
+    if (st.restoredDraft) {
+      if (!st.name.trim()) st.name = m.levelName || cand.folderName || st.pickedSave?.name || "导入的地图服";
+      if (!st.icon) st.icon = cand.icon || st.pickedSave?.icon || "";
+      if (m.hardcore) {
+        st.gamemode = "survival";
+        st.difficulty = "hard";
+      }
+      st.xmxMb = Math.max(512, Math.min(st.xmxMb || 4096, memInfo.capMb || 65536));
+      st.restoredDraft = false;
+      return;
+    }
     st.name = m.levelName || cand.folderName || st.pickedSave?.name || "导入的地图服";
     st.icon = cand.icon || st.pickedSave?.icon || "";
     if (m.hardcore) {
@@ -245,19 +312,24 @@ export function mountMap(ctx) {
         why = st.uploading ? "正在上传并检测地图"
           : st.scanning ? "正在扫描地图文件夹"
           : st.scan ? "当前选择的来源无法作为 Java 版地图导入"
-          : "请先选择地图存档压缩包、文件夹或启动器存档";
+          : "请先选择地图";
       }
     } else if (st.stepId === "core") {
       const needAck = !!(st.plan?.needConfirm || st.needsUpgrade);
-      if (!st.core || !st.mc) { disabled = true; why = "请先选择服务器核心和游戏版本"; }
+      if (st.verLoading) { disabled = true; why = "正在加载版本列表"; }
+      else if (!st.core || !st.mc) { disabled = true; why = "请先选择服务器核心和游戏版本"; }
       else if (st.planLoading) { disabled = true; why = "正在核对地图版本兼容性"; }
       else if (st.planErr || !st.plan) { disabled = true; why = st.planErr || "尚未生成地图导入计划"; }
       else if (st.plan.blocked) { disabled = true; why = "当前核心或版本无法加载这张地图"; }
       else if (needAck && !st.worldAck) { disabled = true; why = "请先确认地图升级或兼容提醒"; }
     } else if (st.stepId === "config") {
-      if (!st.name.trim()) { disabled = true; why = "请填写服务器名称"; }
-      else if (!validPortNum(st.port)) { disabled = true; why = "端口需为 1～65535 之间的整数"; }
-      else if (!st.eula) { disabled = true; why = "开服前需要同意 Minecraft EULA"; }
+      const nameErr = validateServerName(st.name, servers.value);
+      if (nameErr) { disabled = true; why = nameErr; }
+      else if (!validPortNum(st.port)) { disabled = true; why = "端口需为 1～65535 的整数"; }
+      else if (!st.eula) { disabled = true; why = "开服前需要同意 EULA"; }
+    } else if (st.stepId === "net" && netPanel) {
+      const nWhy = netPanel.getWhy();
+      if (nWhy) { disabled = true; why = nWhy; }
     }
 
     ctx.shell?.setWizard({
@@ -744,9 +816,15 @@ export function mountMap(ctx) {
   }
 
   function renderStep0() {
-    qEl.textContent = "选择地图存档";
-    qEl.classList.remove("has-sub");
-    qsubEl.hidden = true;
+    qEl.textContent = "选择地图以进行下一步";
+    if (st.restoredDraft && !st.scan && !st.showLaunchers) {
+      qEl.classList.add("has-sub");
+      qsubEl.textContent = "请重新选择地图存档，已填写的配置将保留";
+      qsubEl.hidden = false;
+    } else {
+      qEl.classList.remove("has-sub");
+      qsubEl.hidden = true;
+    }
 
     if (st.scan) { renderScanResultView(); return; }
     if (st.showLaunchers) { renderLaunchersView(); return; }
@@ -767,7 +845,8 @@ export function mountMap(ctx) {
       class: "imp-dz" + (st.sourceErr ? " is-bad" : "") + (st.scanning ? " is-busy" : ""),
       tabindex: "0",
       role: "button",
-      "aria-label": "拖入或点击选择地图压缩包",
+      "aria-label": "拖入地图压缩包，或点击选择",
+      "data-tip": "支持下载的冒险、空岛、跑酷地图，以及单人存档或旧服存档。压缩包内存在多层嵌套或附带说明与资源包时均可识别；包含多张地图时将列出供选择",
       onclick: () => { if (!st.uploading && !st.scanning) fileInp.click(); },
       onkeydown: e => { if ((e.key === "Enter" || e.key === " ") && !st.uploading && !st.scanning) { e.preventDefault(); fileInp.click(); } },
     },
@@ -780,11 +859,11 @@ export function mountMap(ctx) {
           class: "imp-dzt",
           text: st.scanning ? "正在扫描地图文件夹…"
             : st.sourceErr ? "未能识别这张地图"
-            : "拖入地图压缩包（.zip），或点击选择文件",
+            : "拖入地图压缩包，或点击选择",
         }),
         h("div", {
           class: "imp-dzs" + (st.sourceErr ? " is-bad" : ""),
-          text: st.sourceErr || "也支持下方选择本机地图文件夹，或直接从单人游戏启动器中挑选存档",
+          text: st.sourceErr || ".zip · 最大 8 GB",
         }),
       ),
     );
@@ -948,7 +1027,7 @@ export function mountMap(ctx) {
   }
 
   function renderStep1Core() {
-    qEl.textContent = "选择服务器核心";
+    qEl.textContent = "选择核心以进行下一步";
     qEl.classList.remove("has-sub");
     qsubEl.hidden = true;
 
@@ -965,11 +1044,29 @@ export function mountMap(ctx) {
       mc: st.mc,
       mapFilter,
       onChange: ps => {
+        const prevFamily = st.lastAddonFamily;
+        const nextFamily = ps.core === "vanilla" ? "" : nounOfCore(ps.core);
         const changed = ps.core !== st.core || ps.mc !== st.mc;
         st.core = ps.core;
         st.mc = ps.mc;
+        st.verLoading = !!ps.loading;
         st.needsUpgrade = !!ps.needsUpgrade;
-        if (!ps.loading && ps.core && ps.mc && (changed || !st.plan)) {
+        if (prevFamily && prevFamily !== nextFamily) {
+          // 切换插件系与模组系，或切回原版时清理草稿待装清单
+          clearDraftCart();
+        }
+        st.lastAddonFamily = nextFamily;
+        if (ps.loading) {
+          planReqTok++;
+          st.plan = null;
+          st.planLoading = false;
+          st.planErr = "";
+          st.worldAck = false;
+          paintPlanCheck();
+          syncNav();
+          return;
+        }
+        if (ps.core && ps.mc && (changed || !st.plan)) {
           requestPlan();
         } else {
           paintPlanCheck();
@@ -985,10 +1082,10 @@ export function mountMap(ctx) {
   // ---- Step 2 (non-vanilla): 待装清单 ----
   function renderStepCart() {
     const noun = nounOfCore(st.core);
-    qEl.textContent = `要顺便装几个${noun}吗？`;
+    qEl.textContent = `选择预装${noun}`;
     qEl.classList.add("has-sub");
     qsubEl.hidden = false;
-    qsubEl.textContent = `可以先挑一些常用${noun}加入待装清单，建服完成后自动安装；不选也可以直接下一步`;
+    qsubEl.textContent = "暂不预装可直接进入下一步";
 
     modCart = createModCart({
       mode: "draft",
@@ -996,6 +1093,7 @@ export function mountMap(ctx) {
       mc: st.mc,
       coreLabel: coreLabel(st.core),
       ctx: stepCtx,
+      waitForClear: () => cartClearPromise,
       onChange: summary => {
         st.cartSummary = summary || { total: 0, items: [], local: [] };
       },
@@ -1006,9 +1104,12 @@ export function mountMap(ctx) {
   // ---- Step 3: 配置服务器参数 ----
   function paintPathDisplay() {
     if (!pathTxtEl) return;
-    const full = joinPath(st.root || serversDir, st.name || "map-server");
-    pathTxtEl.textContent = full;
-    setTip(pathTxtEl, full);
+    renderPathDisplay(pathTxtEl, pathBtnEl, pathNoteEl, {
+      base: st.root || serversDir,
+      name: st.name || "map-server",
+      core: st.core,
+      isLocal,
+    });
   }
 
   function paintPortStatus() {
@@ -1017,7 +1118,7 @@ export function mountMap(ctx) {
     if (!n) {
       portInp.classList.add("is-bad");
       portStEl.className = "s3-ist is-bad";
-      portStEl.textContent = "1~65535";
+      portStEl.textContent = "1～65535";
       portNoteEl.textContent = "";
       return;
     }
@@ -1037,8 +1138,9 @@ export function mountMap(ctx) {
   }
 
   function validateConfig() {
-    if (!st.name.trim()) {
-      if (coverCard) { coverCard.setNameBad(true, "请填写服务器名称"); shake(coverCard.nameInput); coverCard.focusName(); }
+    const nameErr = validateServerName(st.name, servers.value);
+    if (nameErr) {
+      if (coverCard) { coverCard.setNameBad(true, nameErr); shake(coverCard.nameInput); coverCard.focusName(); }
       return false;
     }
     if (!validPortNum(st.port)) {
@@ -1070,6 +1172,7 @@ export function mountMap(ctx) {
       iconDataUrl: st.icon,
       editableIcon: true,
       showMotd: true,
+      validateName: val => validateServerName(val, servers.value),
       onName: v => { st.name = v; paintPathDisplay(); syncNav(); },
       onMotd: v => { st.motd = v; },
       onIcon: v => { st.icon = v; },
@@ -1081,18 +1184,20 @@ export function mountMap(ctx) {
       availMb: memInfo.availMb,
       capMb: memInfo.capMb,
       availUnknown: memInfo.availUnknown,
+      loadFailed: memInfo.loadFailed,
       proxy: false,
-      kind: "game",
+      kind: st.core,
       ctx: stepCtx,
       onChange: mb => { st.xmxMb = mb; },
     });
 
     pathTxtEl = h("span", { class: "s3-path-txt" });
-    const pathBtn = h("button", {
+    pathNoteEl = h("div", { class: "s3-fld-note" });
+    pathBtnEl = h("button", {
       type: "button",
       class: "s3-pathf" + (!isLocal ? " is-ro" : ""),
       onclick: async () => {
-        if (!isLocal) { showTip(pathBtn, "更改存放路径仅支持在本机操作"); return; }
+        if (!isLocal) { showTip(pathBtnEl, "更改存放路径仅支持在本机操作"); return; }
         try {
           const res = await stepCtx.api.post("/api/pickdir", { title: "选择服务器存放文件夹" });
           if (res && res.path) { st.root = res.path; paintPathDisplay(); }
@@ -1117,7 +1222,7 @@ export function mountMap(ctx) {
       h("h3", { class: "s3-col-h", text: "服务器配置" }),
       h("div", { class: "s3-lgrid" },
         h("div", { class: "s3-g-mem" }, memGrid.el),
-        h("div", { class: "s3-fld s3-g-path" }, h("span", { class: "s3-fld-lb", text: "存储路径" }), pathBtn),
+        h("div", { class: "s3-fld s3-g-path" }, h("span", { class: "s3-fld-lb", text: "存储路径" }), pathBtnEl, pathNoteEl),
         h("div", { class: "s3-fld s3-g-port" },
           h("label", { class: "s3-fld-lb", for: "imp-port", text: "端口配置" }),
           h("div", { class: "s3-iwrap" }, portInp, portStEl),
@@ -1141,7 +1246,7 @@ export function mountMap(ctx) {
       onChange: v => { st.gamemode = v; },
     });
     const flySeg = createSeg({
-      options: [["1", "允许"], ["0", "不允许"]],
+      options: [["1", "开"], ["0", "关"]],
       value: st.allowFlight,
       label: "允许飞行",
       onChange: v => { st.allowFlight = v; },
@@ -1198,6 +1303,8 @@ export function mountMap(ctx) {
       port: validPortNum(st.port) || 25565,
       proxy: false,
       lanBroadcast: st.lanBroadcast,
+      lanIps: appInfo.value?.lanIps || [],
+      vlans: appInfo.value?.vlans || [],
       frps: globalFrps,
       frpsOn: st.frpsOn,
       remotePort: st.remotePort,
@@ -1209,6 +1316,7 @@ export function mountMap(ctx) {
         st.frpsOn = v.frpsOn;
         st.remotePort = v.remotePort;
         st.tunnel = v.tunnel;
+        syncNav();
       },
     });
 
@@ -1272,7 +1380,7 @@ export function mountMap(ctx) {
         gamemode: st.gamemode,
         allowFlight: st.allowFlight === "1",
         onlineMode: st.onlineMode,
-        whiteList: st.whiteList,
+        whitelist: st.whiteList,
         ...(st.whiteList && st.whitelistPlayers.length ? { whitelistPlayers: st.whitelistPlayers.slice() } : {}),
         lanBroadcast: st.lanBroadcast,
         eula: true,
@@ -1286,17 +1394,43 @@ export function mountMap(ctx) {
       const taskId = res && res.taskId;
       if (!taskId) throw new Error("未返回建服任务编号");
 
-      if (st.core !== "vanilla" && st.cartSummary.total > 0) {
-        try { await ctx.api.post("/api/modcart/draft/target", { inst: name }); } catch (e) { if (isLeft(e)) return; }
-        saveModCartHandoff(taskId, {
-          inst: name,
-          expect: (st.cartSummary.items || []).map(x => x.projectId).filter(Boolean),
-          expectLocal: (st.cartSummary.local || []).map(x => x.sha1).filter(Boolean),
-        });
+      if (st.core !== "vanilla") {
+        if (cartClearPromise) await cartClearPromise;
+        let cartTotal = st.cartSummary.total || 0;
+        let cartItems = st.cartSummary.items || [];
+        let cartLocal = st.cartSummary.local || [];
+        try {
+          const qs = new URLSearchParams({ core: st.core, mc: st.mc }).toString();
+          const curCart = await ctx.api.get(`/api/modcart?${qs}`);
+          if (curCart) {
+            cartTotal = curCart.total || 0;
+            cartItems = Array.isArray(curCart.items) ? curCart.items : [];
+            cartLocal = Array.isArray(curCart.local) ? curCart.local : [];
+            st.cartSummary = {
+              count: curCart.count || cartItems.length,
+              localCount: cartLocal.length,
+              total: cartTotal,
+              items: cartItems.slice(),
+              local: cartLocal.slice(),
+            };
+          }
+        } catch (e) { if (isLeft(e)) return; }
+        if (cartTotal > 0) {
+          try { await ctx.api.post("/api/modcart/draft/target", { inst: name }); } catch (e) { if (isLeft(e)) return; }
+          saveModCartHandoff(taskId, {
+            inst: name,
+            expect: cartItems.map(x => x.projectId).filter(Boolean),
+            expectLocal: cartLocal.map(x => x.sha1).filter(Boolean),
+          });
+        }
       }
 
       st.created = true;
-      saveFormDraft(taskId, { route: "/import/map", flow: "map", state: { ...st, plan: null, submitting: false } });
+      saveFormDraft(taskId, {
+        route: "/import/map",
+        flow: "map",
+        state: { ...st, scan: null, plan: null, submitting: false, restoredDraft: true },
+      });
       saveTaskMeta(taskId, { name, core: st.core, mc: st.mc, icon: st.icon, from: "new" });
       go(`/task/${encodeURIComponent(taskId)}`);
     } catch (e) {

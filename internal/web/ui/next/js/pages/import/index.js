@@ -5,6 +5,7 @@ import { isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
 import { icon } from "../../lib/icons.js";
 import { attachVScroll } from "../../kit/scroll.js";
+import { setTip, showTip } from "../../kit/tip.js";
 import { styles as memStyles } from "../../parts/mem-grid.js";
 import { styles as cartStyles } from "../../parts/mod-cart.js";
 import { styles as netStyles } from "../../parts/net-panel.js";
@@ -59,19 +60,20 @@ export function validPortNum(raw) {
   return n >= 1 && n <= 65535 ? n : 0;
 }
 
-export function joinPath(base, name) {
-  const b = String(base || "MineDeck\\servers").replace(/[\\/]+$/, "");
-  const sep = b.includes("/") && !b.includes("\\") ? "/" : "\\";
-  const clean = String(name || "").trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, "") || "new-server";
-  return `${b}${sep}${clean}`;
-}
-
 export function readFrpsFromInfo(info) {
   const cfg = info && info.config;
   if (cfg && cfg.frpsAddr) {
     return { addr: cfg.frpsAddr, port: Number(cfg.frpsPort) || 7000, tokenSet: !!cfg.frpsTokenSet };
   }
   return null;
+}
+
+export function memInfoFromApp(info) {
+  const ramMb = Number(info?.ramMb) || 0;
+  if (!(ramMb > 0)) return { ramMb: 0, availMb: 0, capMb: 0, availUnknown: true };
+  const availMb = Number(info?.availRamMb ?? info?.availMb) || 0;
+  const capMb = availMb >= 512 ? Math.floor(availMb / 512) * 512 : 0;
+  return { ramMb, availMb, capMb, availUnknown: !(availMb > 0) };
 }
 
 /** 绑定压缩包文件拖放（A4：仅用于归档文件，绝不用于文件夹）。 */
@@ -143,12 +145,13 @@ export function createUploadProgress(fileName, onCancel) {
 
 /**
  * 交接包与接管本地服第二步共用的 Java 运行时选择器（读 GET /api/javas）。
- * opts: { api, defaultLabel, valueMajor, valuePath, onChange({ javaMajor, javaPath }) }
+ * opts: { api, defaultLabel, valueMajor, valuePath, allowPath?, onChange({ javaMajor, javaPath }) }
  */
 export function createJavaPicker(opts = {}) {
+  const allowPath = opts.allowPath !== false;
   let selMajor = Number(opts.valueMajor) || 0;
-  let selPath = String(opts.valuePath || "");
-  let javas = { portable: [], scanned: [] };
+  let selPath = allowPath ? String(opts.valuePath || "") : "";
+  let javas = { portable: [], scanned: [], incomplete: [] };
   let destroyed = false;
 
   const listEl = h("div", { class: "imp-jlist", role: "radiogroup", "aria-label": "选择 Java 运行时" });
@@ -157,38 +160,80 @@ export function createJavaPicker(opts = {}) {
 
   function render() {
     const items = [
-      { key: "auto", label: opts.defaultLabel || "自动匹配", major: 0, path: "", tag: "推荐" },
+      { key: "auto", label: opts.defaultLabel || "自动匹配", major: 0, path: "", tag: "推荐", disabled: false, tip: "" },
     ];
+    const incompleteSet = new Set(
+      (javas.incomplete || []).map(x => Number(typeof x === "object" ? x?.major : x) || 0).filter(Boolean),
+    );
     const seenMajor = new Set();
+    const addedMajor = new Set();
+
     for (const j of javas.portable || []) {
       const m = Number(j.major) || 0;
       if (!m) continue;
-      seenMajor.add(m);
-      items.push({ key: `p:${j.path}`, label: `Java ${m}（便携版）`, major: m, path: j.path || "", tag: "本机已有" });
+      const broken = j.check?.ok === false || !!j.incomplete || incompleteSet.has(m);
+      const why = broken
+        ? (j.check?.error || j.check?.reason || "该便携版 Java 不完整或已损坏，不可使用")
+        : "";
+      if (!allowPath && !broken && addedMajor.has(m)) continue;
+      if (!broken) {
+        seenMajor.add(m);
+        addedMajor.add(m);
+      }
+      items.push({
+        key: `p:${j.path || m}`,
+        label: `Java ${m}（便携版）`,
+        major: m,
+        path: allowPath ? (j.path || "") : "",
+        tag: broken ? "不可用" : "本机已有",
+        disabled: broken,
+        tip: why || (allowPath && j.path ? j.path : ""),
+      });
     }
     for (const j of javas.scanned || []) {
       const m = Number(j.major) || 0;
       if (!m) continue;
-      seenMajor.add(m);
-      items.push({ key: `s:${j.path}`, label: `Java ${m}（${j.version || "系统"}）`, major: m, path: j.path || "", tag: "本机已有" });
+      const broken = j.check?.ok === false;
+      const why = broken
+        ? (j.check?.error || j.check?.reason || "该 Java 检查未通过，不可使用")
+        : "";
+      if (!allowPath && !broken && addedMajor.has(m)) continue;
+      if (!broken) {
+        seenMajor.add(m);
+        addedMajor.add(m);
+      }
+      items.push({
+        key: `s:${j.path || m}`,
+        label: j.version ? `Java ${m}（${j.version}）` : `Java ${m}`,
+        major: m,
+        path: allowPath ? (j.path || "") : "",
+        tag: broken ? "不可用" : "本机已有",
+        disabled: broken,
+        tip: why || (allowPath && j.path ? j.path : ""),
+      });
     }
-    for (const m of [25, 21, 17, 8]) {
+    for (const m of [8, 11, 16, 17, 21, 25]) {
       if (!seenMajor.has(m)) {
-        items.push({ key: `dl:${m}`, label: `Java ${m}`, major: m, path: "", tag: "自动下载" });
+        items.push({ key: `dl:${m}`, label: `Java ${m}`, major: m, path: "", tag: "自动下载", disabled: false, tip: "" });
       }
     }
 
     const nodes = items.map(it => {
-      const on = it.major === selMajor && it.path === selPath;
-      return h("button", {
+      const on = !it.disabled && it.major === selMajor && (!allowPath || it.path === selPath);
+      const btn = h("button", {
         type: "button",
         role: "radio",
         "aria-checked": String(on),
-        class: "imp-jrow" + (on ? " is-on" : ""),
+        "aria-disabled": it.disabled ? "true" : undefined,
+        class: "imp-jrow" + (on ? " is-on" : "") + (it.disabled ? " is-dis" : ""),
         "data-java-major": String(it.major),
         onclick: () => {
+          if (it.disabled) {
+            showTip(btn, it.tip || "该 Java 不可用");
+            return;
+          }
           selMajor = it.major;
-          selPath = it.path;
+          selPath = allowPath ? it.path : "";
           render();
           if (typeof opts.onChange === "function") opts.onChange({ javaMajor: selMajor, javaPath: selPath });
         },
@@ -196,6 +241,8 @@ export function createJavaPicker(opts = {}) {
         h("span", { text: it.label }),
         h("span", { class: "imp-jrow-tag", text: it.tag }),
       );
+      if (it.tip) setTip(btn, it.tip);
+      return btn;
     });
     listEl.replaceChildren(...nodes);
     vscroll.paint();
