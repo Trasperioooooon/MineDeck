@@ -10,6 +10,7 @@ import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
+import { setHold } from "../../kit/hold.js";
 import { createSwitch } from "../../kit/switch.js";
 import { setTip, showTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
@@ -43,7 +44,7 @@ const EULA_URL = "https://aka.ms/MinecraftEULA";
 const DEFAULT_MOTD = "MineDeck 开服 · 一起来玩";
 
 const ALT_LINKS = [
-  { href: "#/import/modpack", ic: "package", label: "导入整合包" },
+  { href: "#/import/modpack", ic: "package", label: "导入整合包", lanTip: "导入整合包仅支持在本机操作" },
   { href: "#/import/map", ic: "map", label: "导入地图存档" },
   { href: "#/import/transfer", ic: "archiveRestore", label: "导入交接包" },
   { href: "#/import/adopt", ic: "folderInput", label: "接管本地服" },
@@ -128,6 +129,7 @@ export function mount(ctx) {
   let serversDir = resolveServersRoot(appInfo.value);
   let isLocal = appInfo.value?.local !== false;
   let globalFrps = null;
+  let altLanLinks = [];
 
   function readFrpsFromInfo(info) {
     const cfg = info && info.config;
@@ -151,6 +153,7 @@ export function mount(ctx) {
     }
     globalFrps = readFrpsFromInfo(info);
     if (pathTxtEl) paintPathDisplay();
+    syncAltHold();
     if (netPanel) {
       netPanel.setFrps(globalFrps);
       netPanel.setLocal(isLocal);
@@ -453,14 +456,25 @@ export function mount(ctx) {
       },
     });
 
+    altLanLinks = [];
     const altEl = h("div", { class: "s3-alt" },
-      ...ALT_LINKS.map(item => h("a", {
-        class: "s3-alt-link",
-        href: item.href,
-      }, h("span", { html: icon(item.ic) }), h("span", { text: item.label }))),
+      ...ALT_LINKS.map(item => {
+        const link = h("a", {
+          class: "s3-alt-link",
+          href: item.href,
+        }, h("span", { html: icon(item.ic) }), h("span", { text: item.label }));
+        if (item.lanTip) altLanLinks.push([link, item.lanTip]);
+        return link;
+      }),
     );
+    syncAltHold();
 
     stageEl.replaceChildren(corePicker.el, altEl);
+  }
+
+  function syncAltHold() {
+    if (isLocal) return;
+    for (const [link, why] of altLanLinks) setHold(link, why);
   }
 
   function renderCartStep() {

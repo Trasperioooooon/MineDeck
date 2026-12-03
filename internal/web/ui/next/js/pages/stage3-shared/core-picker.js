@@ -227,6 +227,10 @@ export function createCorePicker(opts = {}) {
       }
       return "";
     }
+    if (COMMON_FIRST.has(core)) {
+      const common = list.find(v => v.type !== "snapshot" && COMMON_VERSIONS[core]?.has(v.id));
+      if (common) return common.id;
+    }
     const firstRel = list.find(v => v.type !== "snapshot");
     return (firstRel || list[0]).id;
   }
@@ -416,6 +420,8 @@ export function createCorePicker(opts = {}) {
     mohist: new Set(["1.20.1"]),
     banner: new Set(["1.20.1"]),
   };
+  // 模组核心默认选「常用」：最新的 MC 版本往往还没几个模组跟上
+  const COMMON_FIRST = new Set(["forge", "neoforge", "fabric", "mohist", "banner"]);
 
   function versionTag(v, list) {
     if (isMapMode && mapMc && v.id === mapMc) return "地图";

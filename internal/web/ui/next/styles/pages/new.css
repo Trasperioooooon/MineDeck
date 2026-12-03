@@ -361,9 +361,13 @@
   text-decoration: none;
   transition: background-color var(--dur-hover) var(--ease-std), color var(--dur-hover) var(--ease-std);
 }
-.s3-alt-link:hover {
+.s3-alt-link:hover:not([aria-disabled="true"]) {
   color: var(--text);
   background: var(--hover);
+}
+.s3-alt-link[aria-disabled="true"] {
+  opacity: var(--op-disabled);
+  cursor: not-allowed;
 }
 
 /* 第二步：预装待装清单外框 */

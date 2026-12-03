@@ -298,7 +298,9 @@
     placeSeg(box, true);
     A.ch = v === "auto" ? "" : v;
     setTip(root().querySelector(".sab-cht"), chTip());
-    if (A.st === "latest" || A.st === "found") { A.st = "idle"; paintUp(); } // 同程序：换了渠道，上一次查出来的结果不再作数；在下载的、下载好的不动
+    // 同程序：换了渠道，上一次查出来的结果、在下载的、下载好的都作废，按新渠道重新查（12-03 作者定，免得切回正式版以后还装上测试版）
+    if (A.st === "downloading") clearInterval(A.timer);
+    if (["latest", "found", "downloading", "ready"].includes(A.st)) { A.st = "idle"; paintUp(); }
   }
   function mount(ctx) {
     C = ctx; const r = root(); if (!r) return;

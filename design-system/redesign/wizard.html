@@ -748,6 +748,8 @@ function introInner(k = core, pl = play) {
     <p>${c[2]}</p><dl><dt>适用场景</dt><dd>${c[3]}</dd><dt>支持扩展</dt><dd>${c[4]}</dd><dt>联机要求</dt><dd>${c[5]}</dd></dl></div>`;
 }
 // 版本列表：快照标「快照」，最新的正式版标「最新」，这个核心默认用的标「常用」
+// 12-03 作者定：模组核心（Forge、NeoForge、Fabric、Mohist、Banner）默认选标「常用」的，插件核心和原版默认最新正式版。
+// 程序里「常用」是 core-picker.js 的一张写死的表（COMMON_VERSIONS），和这里的 DEF 不完全一样，出了新的大版本要跟着改
 const verTitle = k => k === "velocity" || k === "waterfall" ? "版本" : "游戏版本";
 const verTag = (v, vs, k) => v.includes("snapshot") ? `<span class="tag">快照</span>`
   : v === vs.find(x => !x.includes("snapshot")) ? `<span class="tag">最新</span>` : v === DEF[k] ? `<span class="tag">常用</span>` : "";

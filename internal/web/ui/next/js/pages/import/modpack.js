@@ -10,6 +10,7 @@ import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
 import { CORES as PIXEL_CORES, svg as pixelSvg } from "../../lib/pixel16.js";
 import { attachVScroll } from "../../kit/scroll.js";
+import { setHold } from "../../kit/hold.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
 import { createSwitch } from "../../kit/switch.js";
@@ -35,6 +36,7 @@ import {
 } from "./index.js";
 
 const EULA_URL = "https://aka.ms/MinecraftEULA";
+const LAN_TIP = "导入整合包仅支持在本机操作";
 const KNOWN_PIXEL = new Set(PIXEL_CORES);
 const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 
@@ -87,6 +89,7 @@ export function mountModpack(ctx) {
   let pathNoteEl = null;
   let eulaRowEl = null;
   let uploadAc = null;
+  let dzEl = null;
 
   let memInfo = memInfoFromApp(appInfo.value);
   let serversDir = resolveServersRoot(appInfo.value);
@@ -106,6 +109,7 @@ export function mountModpack(ctx) {
     }
     globalFrps = readFrpsFromInfo(info);
     if (pathTxtEl) paintPathDisplay();
+    syncDzHold();
     if (netPanel) {
       netPanel.setFrps(globalFrps);
       netPanel.setLocal(isLocal);
@@ -114,6 +118,10 @@ export function mountModpack(ctx) {
   ctx.sub(servers, () => {
     if (st.step === 1) syncNav();
   });
+
+  function syncDzHold() {
+    if (dzEl && dzEl.isConnected && !isLocal) setHold(dzEl, LAN_TIP);
+  }
 
   appInfo.load().catch(() => {});
   servers.load().catch(() => {});
@@ -256,6 +264,10 @@ export function mountModpack(ctx) {
 
   async function uploadFile(file) {
     if (!file || st.uploading) return;
+    if (!isLocal) {
+      if (dzEl) showTip(dzEl, LAN_TIP);
+      return;
+    }
     if (st.scan?.uploadId) {
       discardStaged(st.scan.uploadId);
       st.scan = null;
@@ -443,7 +455,13 @@ export function mountModpack(ctx) {
       "aria-label": "拖入整合包，或点击选择",
       "data-tip": "支持 Modrinth（.mrpack）、CurseForge（.zip）或现成服务端压缩包。清单与服务端文件可位于最外层，也可嵌套在文件夹内（每层仅含单个文件夹时，最多识别三层）。核心与版本将自动识别",
       onclick: () => { if (!st.uploading) fileInp.click(); },
-      onkeydown: e => { if ((e.key === "Enter" || e.key === " ") && !st.uploading) { e.preventDefault(); fileInp.click(); } },
+      onkeydown: e => {
+        if ((e.key === "Enter" || e.key === " ") && !st.uploading) {
+          e.preventDefault();
+          if (isLocal) fileInp.click();
+          else showTip(dz, LAN_TIP);
+        }
+      },
     },
       h("div", { class: "imp-dzc" },
         h("span", { class: "imp-dzi" + (st.uploadErr ? " is-bad" : ""), html: icon(st.uploadErr ? "warn" : "package") }),
@@ -455,12 +473,14 @@ export function mountModpack(ctx) {
       ),
     );
     bindArchiveDrop(dz, file => uploadFile(file));
+    dzEl = dz;
 
     const panel = h("div", { class: "imp-srcp" },
       h("div", { class: "imp-zone" }, dz),
       fileInp,
     );
     stageEl.replaceChildren(panel);
+    syncDzHold();
   }
 
   function paintPathDisplay() {

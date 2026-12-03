@@ -75,6 +75,7 @@
   // 平台名拼进句子里：英文开头、结尾的那一头和旁边的汉字之间带空格（OpenFrp 两头、自建 frps 后头），中文的不带；挨着标点的那一边传 ""
   const platIn = (k, l = " ", r = " ") => (/^[A-Za-z0-9]/.test(PLAT[k]) ? l : "") + PLAT[k] + (/[A-Za-z0-9]$/.test(PLAT[k]) ? r : "");
   // ---- 收进悬停的说明 ----
+  // openfrp 这段 12-03 作者定：程序里常驻在 OpenFrp 账户卡上、不只放悬停（OpenFrp 条款要求放在明显可见的位置），草图没跟着重画
   const TIP = {
     openfrp: "OpenFrp 部分基于 OpenFrp OPENAPI（github.com/ZGIT-Network/OPENFRP-APIDOC）。此项目由社区开发，OpenFrp 官方不负责除节点问题以外的技术支持，"
       + "MineDeck 本身的问题请到 GitHub Issues 反馈。\n签到与购买仅打开官方网页，MineDeck 不代签、不代下单。",

@@ -487,4 +487,39 @@ module.exports = {
     const unexpected = t.errors.filter(e => !String(e).includes("500 (Internal Server Error)"));
     t.eq(unexpected, [], "除预期的 500 响应日志外不应有其他页面报错");
   },
+
+  "模组核心默认选「常用」版本，插件核心默认最新；局域网上导入整合包灰掉、点了拦下说原因、不发上传": async t => {
+    const page = await t.open("#/new");
+    await page.waitForSelector(".s3-vrow.is-on");
+    t.eq((await page.textContent(".s3-vrow.is-on .s3-tag")).trim(), "最新", "Paper 默认应选最新正式版");
+    await page.click('.s3-play[data-play="mod"]');
+    for (const [coreId, want] of [["forge", "1.20.1"], ["neoforge", "1.21.1"], ["fabric", "1.21.4"]]) {
+      await page.waitForSelector(`[data-core-pick="${coreId}"]`);
+      await page.click(`[data-core-pick="${coreId}"]`);
+      await page.waitForSelector(`.s3-vrow[data-ver="${want}"].is-on`);
+      t.eq((await page.textContent(".s3-vrow.is-on .s3-tag")).trim(), "常用", `${coreId} 默认应选标了「常用」的 ${want}`);
+    }
+    const localAlt = await page.$eval('.s3-alt-link[href="#/import/modpack"]', el => el.getAttribute("aria-disabled"));
+    t.eq(localAlt, null, "本机打开时导入整合包捷径不应灰掉");
+
+    await t.state({ local: false });
+    const lan = await t.open("#/new");
+    const uploads = [];
+    lan.on("request", r => { if (r.url().includes("/api/import/modpack/upload")) uploads.push(r.url()); });
+    await lan.waitForSelector('.s3-alt-link[href="#/import/modpack"][aria-disabled="true"]');
+    const others = await lan.$$eval('.s3-alt-link:not([href="#/import/modpack"])', els => els.map(e => e.getAttribute("aria-disabled")));
+    t.eq(others, [null, null, null], "局域网上其余三条导入捷径不灰");
+    await lan.click('.s3-alt-link[href="#/import/modpack"]', { force: true });
+    await lan.waitForSelector(".k-tip.is-on");
+    t.ok((await lan.textContent(".k-tip")).includes("导入整合包仅支持在本机操作"), "点灰掉的捷径应弹出原因");
+    t.eq(await lan.evaluate(() => location.hash), "#/new", "点灰掉的捷径不应跳转");
+
+    await lan.evaluate(() => { location.hash = "#/import/modpack"; });
+    await lan.waitForSelector('.imp-dz[aria-disabled="true"]');
+    await lan.setInputFiles('input[type="file"]', { name: "lan-pack.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK\x03\x04lan") });
+    await lan.waitForSelector(".k-tip.is-on");
+    t.ok((await lan.textContent(".k-tip")).includes("导入整合包仅支持在本机操作"), "局域网选了文件应就地说原因");
+    t.eq(uploads, [], "局域网上不应发出整合包上传请求");
+    t.eq(t.errors, [], "不应有页面报错");
+  },
 };

@@ -39,9 +39,13 @@
   cursor: pointer;
   transition: border-color var(--dur-state) var(--ease-std), background-color var(--dur-state) var(--ease-std);
 }
-.imp-dz:hover:not(.is-busy),
+.imp-dz:hover:not(.is-busy):not([aria-disabled="true"]),
 .imp-dz:focus-visible {
   border-color: var(--line-hover);
+}
+.imp-dz[aria-disabled="true"] {
+  opacity: var(--op-disabled);
+  cursor: not-allowed;
 }
 .imp-dz.is-over {
   border-color: var(--accent);

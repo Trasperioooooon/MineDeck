@@ -13,6 +13,7 @@ import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
 import { CORES as PIXEL_CORES, svg as pixelSvg } from "../../lib/pixel16.js";
 import { openModal } from "../../kit/confirm.js";
+import { setHold } from "../../kit/hold.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
@@ -683,6 +684,7 @@ export function mountMap(ctx) {
             onclick: () => { discardScan(s); st.scan = null; go("/import/modpack"); },
           })
         : null;
+      if (altBtn && !isLocal) setHold(altBtn, "导入整合包仅支持在本机操作");
       stageEl.replaceChildren(h("div", { class: "imp-srcp is-tall" },
         h("div", { class: "imp-zone" },
           h("div", { class: "imp-dz is-bad is-busy" },

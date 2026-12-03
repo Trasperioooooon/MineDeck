@@ -133,7 +133,7 @@
         ],
         skipped: [{ id: "p0", p: "mods/jei-1.21.1-neoforge-19.21.0.247.jar", why: "整合包未提供校验值", note: "整合包未提供该文件的校验值，无法核对下载内容，不可自动下载替代本地文件。", opts: ["skip", "local"] }],
       },
-      go: s => link("detail.html", { kind: s.detail, tab: "addons" }) },
+      go: s => link("detail.html", { kind: s.detail }) },
 
     adopt: { label: "接管", from: "new", srv: SRV.old, edit: ["import.html", { flow: "adopt" }],
       T: { title: "正在接管服务器", sub: "正在检查文件夹并准备 Java。不会改动现有存档与配置（更改端口时仅更新端口项）。", done: "服务器已接管", doneSub: "已添加至 MineDeck，可直接启动和管理",
