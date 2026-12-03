@@ -48,7 +48,7 @@ const dur = m => (m % 60 ? `${m} 分钟` : `${m / 60} 小时`);
 const whenText = t => (t.every ? `每隔 ${dur(t.every)}` : `每天 ${t.at}`);
 const span = m => (m % 1440 === 0 ? `${m / 1440} 天` : m < 2880 ? `${+(m / 60).toFixed(1)} 小时` : `${Math.round(m / 1440)} 天`);
 
-function skeepN() {
+export function skeepN() {
   const info = appInfo.value;
   if (info && Number(info.scheduledBackupKeep) > 0) return Number(info.scheduledBackupKeep);
   const cfg = info && info.config;

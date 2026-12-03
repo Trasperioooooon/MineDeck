@@ -183,6 +183,8 @@ export function mount(ctx, shell) {
     });
   }
 
+  const isLocalHost = () => !(view && view.local === false);
+
   function paintDraftIndicators() {
     if (!root) return;
     const dk = new Set(dirtyKeys());
@@ -258,6 +260,7 @@ export function mount(ctx, shell) {
         min: 0,
         max: isCooldown ? l.max : INF_SENTINEL,
         int: true,
+        disabled: !isLocal,
         label: l.title,
         format: sv => {
           const real = fromStepVal(sv);
@@ -363,7 +366,7 @@ export function mount(ctx, shell) {
         return;
       }
       const btn = h("button", { type: "button", class: "ex-gbtn", text: "开启白名单" });
-      btn.addEventListener("click", () => openWhitelistDialog());
+      btn.addEventListener("click", () => ctx.run(() => openWhitelistDialog()));
       wlSlot.replaceChildren(h("div", { class: "ex-warn" },
         h("span", { html: icon("warn") }).firstElementChild,
         h("span", { text: "未开启白名单" }),
@@ -377,6 +380,7 @@ export function mount(ctx, shell) {
       const sw = createSwitch({
         label: p.name,
         checked: hasCI(draft.allowed, p.name),
+        disabled: !isLocal,
         tip: `允许 ${p.name} 让 AI 执行命令`,
         onChange: on => {
           if (on) {
@@ -472,6 +476,7 @@ export function mount(ctx, shell) {
       const sw = createSwitch({
         ariaLabel: t.title,
         checked: !!draft.templates[t.id],
+        disabled: !isLocal,
         tip: `${t.usage}\n限制：${t.limit}`,
         onChange: on => {
           draft.templates[t.id] = on;
@@ -497,7 +502,10 @@ export function mount(ctx, shell) {
     paneEl.className = "ex-pane is-g3";
     paneEl.replaceChildren(askCol, authCol, tplCol);
     if (!isLocal && s) {
-      paneEl.querySelectorAll("button, input").forEach(el => { el.disabled = true; });
+      paneEl.querySelectorAll("button, input, textarea").forEach(el => {
+        el.disabled = true;
+        if (el.getAttribute("role") === "switch") el.setAttribute("aria-disabled", "true");
+      });
     }
     applyOffOverlay();
     paintDraftIndicators();
@@ -663,7 +671,7 @@ export function mount(ctx, shell) {
       lineWrap.classList.remove("is-bad");
     });
     lineInp.addEventListener("keydown", e => {
-      if (e.key === "Enter") { e.preventDefault(); runTest(); }
+      if (e.key === "Enter") { e.preventDefault(); ctx.run(runTest); }
     });
 
     const sampleBtn = h("button", { type: "button", class: "k-btn ex-btn-big", text: "填入示例" });
@@ -677,7 +685,7 @@ export function mount(ctx, shell) {
       h("span", { html: icon("search") }).firstElementChild,
       h("span", { text: "识别" }),
     );
-    runBtn.addEventListener("click", () => runTest());
+    runBtn.addEventListener("click", () => ctx.run(runTest));
 
     const resScroll = h("div", { class: "ex-scroll" }, resList);
     scrolls.push(attachVScroll({ wrap: resScroll, list: resList }));
@@ -688,26 +696,31 @@ export function mount(ctx, shell) {
       resScroll,
     );
 
-    // 下方：高级识别（进草稿）
+    // 下方：高级识别（进草稿；三.8 局域网只读时禁用编辑，保持上方识别测试可用）
+    const canEdit = isLocalHost();
     const looseSw = createSwitch({
       label: "放宽名字规则",
       checked: draft.looseNames,
+      disabled: !canEdit,
+      reason: !canEdit ? "仅支持在本机修改游戏内 AI 设置" : "",
       tip: "允许离线服玩家名包含 - 或 . 等 ASCII 字符",
-      onChange: on => {
+      onChange: on => ctx.run(async () => {
         draft.looseNames = on;
         paintDraftIndicators();
-        if (testRes && testLine.trim()) runTest();
-      },
+        if (testRes && testLine.trim()) await runTest();
+      }),
     });
     const threadSw = createSwitch({
       label: "忽略线程名",
       checked: draft.anyThread,
+      disabled: !canEdit,
+      reason: !canEdit ? "仅支持在本机修改游戏内 AI 设置" : "",
       tip: "模组修改了主线程名导致无法识别时可开启",
-      onChange: on => {
+      onChange: on => ctx.run(async () => {
         draft.anyThread = on;
         paintDraftIndicators();
-        if (testRes && testLine.trim()) runTest();
-      },
+        if (testRes && testLine.trim()) await runTest();
+      }),
     });
 
     const patInp = h("input", {
@@ -717,6 +730,7 @@ export function mount(ctx, shell) {
       placeholder: "如 " + PATTERN_EXAMPLE,
       spellcheck: "false",
       autocomplete: "off",
+      disabled: !canEdit || undefined,
       "aria-label": "自定义正则",
     });
     const patMsg = h("span", { class: "ex-msg" });
@@ -858,13 +872,14 @@ export function mount(ctx, shell) {
   }
 
   function renderPage() {
+    const canEdit = isLocalHost();
     masterSw = createSwitch({
       label: "游戏内 AI",
       checked: !!view.settings.enabled,
-      disabled: view.local === false,
-      reason: view.local === false ? "仅支持在本机修改游戏内 AI 设置" : "",
+      disabled: !canEdit,
+      reason: !canEdit ? "仅支持在本机修改游戏内 AI 设置" : "",
       tip: `玩家在聊天中使用「${view.settings.prefix || "@AI"} 问题」提问；关闭后不监听聊天。`,
-      onChange: async on => {
+      onChange: on => ctx.run(async () => {
         try {
           view = await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/gameai`, { enabled: on });
           applyOffOverlay();
@@ -873,7 +888,7 @@ export function mount(ctx, shell) {
           if (isLeft(e)) throw e;
           toastErr("切换游戏内 AI 失败", e);
         }
-      },
+      }),
     });
 
     let gateEl = null;
@@ -887,6 +902,17 @@ export function mount(ctx, shell) {
       );
     }
 
+    const roGateEl = !canEdit
+      ? h("span", {
+        class: "ex-gate is-info",
+        "data-ro": "lan",
+        "data-tip": "局域网设备仅可查看设置、问答记录与运行识别测试，修改请在运行 MineDeck 的本机进行。",
+      },
+        h("span", { html: icon("info") }).firstElementChild,
+        h("span", { text: "仅本机可修改（局域网只读）" }),
+      )
+      : null;
+
     segCtl = createSeg({
       size: "pill",
       label: "游戏内 AI 视图",
@@ -896,7 +922,7 @@ export function mount(ctx, shell) {
         { value: "log", label: "问答记录" },
         { value: "test", label: "识别测试" },
       ],
-      onChange: async v => {
+      onChange: v => ctx.run(async () => {
         seg = v;
         if (v === "log") {
           try {
@@ -906,12 +932,13 @@ export function mount(ctx, shell) {
           }
         }
         renderPane();
-      },
+      }),
     });
 
     const topBar = h("div", { class: "ex-top" },
       masterSw.el,
       gateEl,
+      roGateEl,
       h("span", { class: "ex-sp" }),
       segCtl.el,
     );
@@ -919,12 +946,13 @@ export function mount(ctx, shell) {
     paneEl = h("div", { class: "ex-pane" });
     savebar = createSavebar({
       ctx,
-      dirty: () => dirtyKeys().length,
+      dirty: () => (canEdit ? dirtyKeys().length : 0),
       why: whyInvalid,
       check: checkBeforeSave,
       save: saveDraft,
       discard: discardDraft,
     });
+    if (!canEdit) savebar.el.hidden = true;
 
     root = h("div", { class: "ex ex-gai" }, topBar, paneEl, savebar.el);
     ctx.el.replaceChildren(root);

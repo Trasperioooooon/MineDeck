@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"minedeck/internal/dl"
 	"minedeck/internal/modinfo"
@@ -213,7 +215,7 @@ func (s *Service) InspectInstalled(ctx context.Context, dir, rtype string, loade
 	if s != nil && checkUpdates && rtype != "" && len(pids) > 0 && len(loaders) > 0 {
 		verMC := mc
 		if rtype == "plugin" {
-			verMC = "" // 插件在 Modrinth 不强卡 MC 小版本
+			verMC = "" // Modrinth 的 game_versions 查精确串，插件拉回后在本地按 MC 大版本过滤
 		}
 		var mu sync.Mutex
 		var wg sync.WaitGroup
@@ -227,7 +229,16 @@ func (s *Service) InspectInstalled(ctx context.Context, dir, rtype string, loade
 				if verr != nil {
 					return
 				}
-				if best, ok := pickVersion(vs, loaders, verMC); ok {
+				cands := vs
+				if rtype == "plugin" && strings.TrimSpace(mc) != "" {
+					cands = make([]mrVersion, 0, len(vs))
+					for _, v := range vs {
+						if pluginMatchesMC(v.GameVersions, mc) {
+							cands = append(cands, v)
+						}
+					}
+				}
+				if best, ok := pickVersion(cands, loaders, verMC); ok {
 					mu.Lock()
 					latestByPID[projectID] = best
 					mu.Unlock()
@@ -249,11 +260,11 @@ func (s *Service) InspectInstalled(ctx context.Context, dir, rtype string, loade
 			pf := primaryFile(best)
 			curHash := strings.ToLower(hashOfFile[it.File])
 			newHash := strings.ToLower(pf.Hashes.SHA1)
-			if best.ID != cur.ID && newHash != "" && newHash != curHash && validJarName(pf.Filename) {
-				fromVer := it.Version
-				if fromVer == "" {
-					fromVer = cur.VersionNumber
-				}
+			fromVer := it.Version
+			if fromVer == "" {
+				fromVer = cur.VersionNumber
+			}
+			if best.ID != cur.ID && newHash != "" && newHash != curHash && validJarName(pf.Filename) && candidateIsNewer(fromVer, best, &cur) {
 				it.Update = &UpdateInfo{
 					From:      fromVer,
 					To:        best.VersionNumber,
@@ -263,8 +274,8 @@ func (s *Service) InspectInstalled(ctx context.Context, dir, rtype string, loade
 					SHA1:      newHash,
 					Size:      pf.Size,
 				}
+				depSrc = append(depSrc, best.Dependencies...)
 			}
-			depSrc = append(depSrc, best.Dependencies...)
 		}
 		if cur, ok := curVerByFile[it.File]; ok {
 			depSrc = append(depSrc, cur.Dependencies...)
@@ -473,4 +484,300 @@ func stripJarSuffix(name string) string {
 		return name[:len(name)-len(".jar")]
 	}
 	return name
+}
+
+// mcMajorLine 提取 Minecraft 版本的大版本线（前两段纯数字，如 1.16.5 -> 1.16、1.21-pre1 -> 1.21、26.1-snapshot-2 -> 26.1）。
+// 快照等非数字格式返回去空白原文与 numeric=false。
+func mcMajorLine(mc string) (string, bool) {
+	s := strings.TrimSpace(mc)
+	if s == "" {
+		return "", false
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) >= 2 && isAllDigits(parts[0]) {
+		minor := parts[1]
+		if i := strings.IndexAny(minor, "-+"); i >= 0 {
+			minor = minor[:i]
+		}
+		if isAllDigits(minor) {
+			return parts[0] + "." + minor, true
+		}
+	}
+	return s, false
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// pluginMatchesMC 判断插件候选版本声明的 game_versions 是否覆盖当前服务器的 MC 大版本线。
+func pluginMatchesMC(gvs []string, serverMC string) bool {
+	serverMC = strings.TrimSpace(serverMC)
+	if serverMC == "" {
+		return true
+	}
+	wantLine, wantNum := mcMajorLine(serverMC)
+	for _, raw := range gvs {
+		gv := strings.TrimSpace(raw)
+		if gv == "" {
+			continue
+		}
+		if strings.EqualFold(gv, serverMC) {
+			return true
+		}
+		if wantNum {
+			if gl, gn := mcMajorLine(gv); gn && gl == wantLine {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// candidateIsNewer 判断候选版本是否确实比已装版本新（已装更新的测试版或高版本时不提示回退更新）。
+func candidateIsNewer(installedVer string, cand mrVersion, fromVer *mrVersion) bool {
+	curStr := strings.TrimSpace(installedVer)
+	if curStr == "" && fromVer != nil {
+		curStr = strings.TrimSpace(fromVer.VersionNumber)
+	}
+	candStr := strings.TrimSpace(cand.VersionNumber)
+	if curStr != "" && candStr != "" {
+		if cmp, ok := compareAddonVersion(candStr, curStr); ok {
+			if cmp != 0 {
+				return cmp > 0
+			}
+			// 版本号相同（如重新构建覆盖）时，只有发布时间明确更晚才提示更新
+			if fromVer != nil {
+				ct, cerr := time.Parse(time.RFC3339, cand.DatePublished)
+				ft, ferr := time.Parse(time.RFC3339, fromVer.DatePublished)
+				if cerr == nil && ferr == nil {
+					return ct.After(ft)
+				}
+			}
+			return false
+		}
+	}
+	if fromVer != nil {
+		ct, cerr := time.Parse(time.RFC3339, cand.DatePublished)
+		ft, ferr := time.Parse(time.RFC3339, fromVer.DatePublished)
+		if cerr == nil && ferr == nil {
+			return ct.After(ft)
+		}
+	}
+	return true
+}
+
+type addonVerToken struct {
+	isNum bool
+	num   int
+	rank  int
+	text  string
+}
+
+type parsedAddonVer struct {
+	nums []int
+	pre  []addonVerToken
+}
+
+var addonPrefixTags = []string{
+	"neoforge-", "fabric-", "forge-", "paper-", "purpur-", "spigot-", "bukkit-", "velocity-", "bungee-", "quilt-",
+}
+
+var addonIgnoreSuffixTags = map[string]bool{
+	"paper": true, "purpur": true, "spigot": true, "bukkit": true,
+	"fabric": true, "forge": true, "neoforge": true, "quilt": true,
+	"velocity": true, "bungee": true, "universal": true, "all": true, "shaded": true,
+}
+
+var addonReleaseTags = map[string]bool{
+	"release": true, "final": true, "ga": true,
+}
+
+func preQualifierRank(tok string) int {
+	switch tok {
+	case "dev", "snapshot", "nightly", "canary":
+		return 1
+	case "alpha", "a":
+		return 2
+	case "beta", "b":
+		return 3
+	case "milestone", "m":
+		return 4
+	case "rc", "cr", "pre", "preview":
+		return 5
+	default:
+		return 6
+	}
+}
+
+func parseAddonVersion(raw string) (parsedAddonVer, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return parsedAddonVer{}, false
+	}
+	if i := strings.IndexByte(s, '+'); i >= 0 {
+		s = s[:i]
+	}
+	low := strings.ToLower(s)
+	// 剥离常见加载器或 mc1.x.y- 前缀（前提是后方仍有数字版本号）
+	for _, pfx := range addonPrefixTags {
+		if strings.HasPrefix(low, pfx) && len(s) > len(pfx) {
+			s = s[len(pfx):]
+			low = strings.ToLower(s)
+			break
+		}
+	}
+	if strings.HasPrefix(low, "mc") && len(s) > 2 && s[2] >= '0' && s[2] <= '9' {
+		if dash := strings.IndexAny(s, "-_"); dash > 2 && dash+1 < len(s) {
+			rest := s[dash+1:]
+			if (rest[0] >= '0' && rest[0] <= '9') || ((rest[0] == 'v' || rest[0] == 'V') && len(rest) > 1 && rest[1] >= '0' && rest[1] <= '9') {
+				s = rest
+			}
+		}
+	}
+	if (s[0] == 'v' || s[0] == 'V') && len(s) > 1 && s[1] >= '0' && s[1] <= '9' {
+		s = s[1:]
+	}
+	if len(s) == 0 || s[0] < '0' || s[0] > '9' {
+		return parsedAddonVer{}, false
+	}
+
+	// 将数字段与字母段拆为记号，分隔符 . - _ 不保留
+	var rawToks []addonVerToken
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c == '.' || c == '-' || c == '_' {
+			i++
+			continue
+		}
+		if c >= '0' && c <= '9' {
+			j := i
+			for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+				j++
+			}
+			n, err := strconv.Atoi(s[i:j])
+			if err != nil {
+				return parsedAddonVer{}, false
+			}
+			rawToks = append(rawToks, addonVerToken{isNum: true, num: n})
+			i = j
+			continue
+		}
+		j := i
+		for j < len(s) && s[j] != '.' && s[j] != '-' && s[j] != '_' && !(s[j] >= '0' && s[j] <= '9') {
+			j++
+		}
+		word := strings.ToLower(s[i:j])
+		rawToks = append(rawToks, addonVerToken{isNum: false, text: word, rank: preQualifierRank(word)})
+		i = j
+	}
+	if len(rawToks) == 0 || !rawToks[0].isNum {
+		return parsedAddonVer{}, false
+	}
+
+	// 去掉末尾纯平台/正式版装饰后缀（如 -paper、-universal、-final）
+	for len(rawToks) > 1 && !rawToks[len(rawToks)-1].isNum {
+		last := rawToks[len(rawToks)-1].text
+		if addonIgnoreSuffixTags[last] || addonReleaseTags[last] {
+			rawToks = rawToks[:len(rawToks)-1]
+			continue
+		}
+		break
+	}
+
+	var out parsedAddonVer
+	splitAt := len(rawToks)
+	for i, tk := range rawToks {
+		if !tk.isNum {
+			splitAt = i
+			break
+		}
+		out.nums = append(out.nums, tk.num)
+	}
+	if splitAt < len(rawToks) {
+		out.pre = rawToks[splitAt:]
+	}
+	return out, len(out.nums) > 0
+}
+
+func compareAddonVersion(a, b string) (int, bool) {
+	va, okA := parseAddonVersion(a)
+	vb, okB := parseAddonVersion(b)
+	if !okA || !okB {
+		return 0, false
+	}
+	n := max(len(va.nums), len(vb.nums))
+	for i := 0; i < n; i++ {
+		na, nb := 0, 0
+		if i < len(va.nums) {
+			na = va.nums[i]
+		}
+		if i < len(vb.nums) {
+			nb = vb.nums[i]
+		}
+		if na != nb {
+			if na < nb {
+				return -1, true
+			}
+			return 1, true
+		}
+	}
+	// 主版本号相等：无预发布后缀（正式版）大于任意预发布版
+	if len(va.pre) == 0 && len(vb.pre) == 0 {
+		return 0, true
+	}
+	if len(va.pre) == 0 {
+		return 1, true
+	}
+	if len(vb.pre) == 0 {
+		return -1, true
+	}
+	m := min(len(va.pre), len(vb.pre))
+	for i := 0; i < m; i++ {
+		ta, tb := va.pre[i], vb.pre[i]
+		if ta.isNum && tb.isNum {
+			if ta.num != tb.num {
+				if ta.num < tb.num {
+					return -1, true
+				}
+				return 1, true
+			}
+			continue
+		}
+		if !ta.isNum && !tb.isNum {
+			if ta.rank != tb.rank {
+				if ta.rank < tb.rank {
+					return -1, true
+				}
+				return 1, true
+			}
+			if ta.text != tb.text {
+				if ta.text < tb.text {
+					return -1, true
+				}
+				return 1, true
+			}
+			continue
+		}
+		// 同位数字与字母比较时，按 SemVer 规则数字小于字母
+		if ta.isNum {
+			return -1, true
+		}
+		return 1, true
+	}
+	if len(va.pre) != len(vb.pre) {
+		if len(va.pre) < len(vb.pre) {
+			return -1, true
+		}
+		return 1, true
+	}
+	return 0, true
 }

@@ -1,7 +1,7 @@
 // 首页大卡区与「其他」小块区：排序、分栏、大卡与小块渲染（带结构签名，轮询时复用、只改会变的字）、损坏配置只读小块、
 // 启停、复制地址、文件夹菜单与方案 1 删除入口。
 
-import { isLeft } from "../../core/api.js";
+import { isLeft, streamURL } from "../../core/api.js";
 import { esc, h } from "../../core/dom.js";
 import * as router from "../../core/router.js";
 import { confirm } from "../../kit/confirm.js";
@@ -68,11 +68,16 @@ function coreKeyOf(core) {
   return Object.prototype.hasOwnProperty.call(CORE_COLORS, core) ? core : "unknown";
 }
 
-function avatarHTML(inst, cls = "") {
-  if (inst.iconUrl) {
-    return `<span class="px-avatar is-icon${cls ? " " + cls : ""}" aria-hidden="true"><img src="${esc(inst.iconUrl)}" alt="" draggable="false"></span>`;
-  }
-  return avatar(coreKeyOf(inst.core), cls, 32);
+function makeAvatarNode(inst, cls = "") {
+  const fallback = () => h("span", { html: avatar(coreKeyOf(inst.core), cls, 32) }).firstElementChild;
+  if (!inst.iconUrl) return fallback();
+  const src = inst.iconUrl.startsWith("/") ? streamURL(inst.iconUrl) : inst.iconUrl;
+  const img = h("img", { src, alt: "", draggable: "false" });
+  const wrap = h("span", { class: `px-avatar is-icon${cls ? " " + cls : ""}`, "aria-hidden": "true" }, img);
+  img.addEventListener("error", () => {
+    wrap.replaceWith(fallback());
+  }, { once: true });
+  return wrap;
 }
 
 function buildFolderItems(inst, local, ctx) {
@@ -311,7 +316,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     });
 
     const cover = h("div", { class: "hm-cover" },
-      h("span", { html: avatarHTML(inst) }).firstElementChild,
+      makeAvatarNode(inst),
       h("div", { class: "hm-title" },
         h("div", { class: "hm-nm-row" },
           h("a", { class: "hm-lc-nm", href: consoleHref, text: inst.name }),
@@ -472,7 +477,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     if (isStopping) setIdle(actBtn, true, "服务器正在停止中");
 
     const tile = h("div", { class: "hm-rc", "data-inst": inst.name },
-      h("span", { html: avatarHTML(inst, "is-sm") }).firstElementChild,
+      makeAvatarNode(inst, "is-sm"),
       h("div", { class: "hm-rc-info" },
         h("a", { class: "hm-rc-nm", href: consoleHref, text: inst.name }),
         metaEl,

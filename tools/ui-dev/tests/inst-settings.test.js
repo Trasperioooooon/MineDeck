@@ -139,4 +139,40 @@ module.exports = {
     await t.until(async () => !(await page.locator(".rw .k-sbar").evaluate(el => el.classList.contains("is-dirty"))), "保存成功恢复干净");
     t.ok(t.mock.state.lastPropsPut.pairs.some(p => p.key === "level-type" && p.value === "minecraft:flat"), "保存携带修改的 level-type");
   },
+
+  "全部配置：两行 MOTD 改别的键或改 MOTD 自身均原样保留换行（二.11）": async t => {
+    await t.state({
+      stage4: {
+        active: true,
+        props: {
+          "生存服 · 朋友": [
+            { key: "max-players", value: "20" },
+            { key: "motd", value: "§a欢迎来到生存服\n§7周末联机中" },
+          ],
+        },
+      },
+    });
+    const page = await t.open(instUrl("生存服 · 朋友", "settings/raw"));
+    await page.waitForSelector('.rw-row[data-k="motd"] textarea.rw-v.is-motd');
+
+    const motdTa = page.locator('.rw-row[data-k="motd"] textarea.rw-v.is-motd');
+    t.eq(await motdTa.inputValue(), "§a欢迎来到生存服\n§7周末联机中", "读入两行 MOTD 保留换行");
+
+    // 1) 改别的键保存，motd 不被剥离换行且保持原两行
+    const mpIn = page.locator('.rw-row[data-k="max-players"] input.rw-v');
+    await mpIn.fill("30");
+    await page.click(".rw .k-sbar-save");
+    await t.until(async () => !(await page.locator(".rw .k-sbar").evaluate(el => el.classList.contains("is-dirty"))), "保存 max-players 完成");
+    t.eq(await motdTa.inputValue(), "§a欢迎来到生存服\n§7周末联机中", "改别的键后两行 MOTD 仍是两行（二.11）");
+
+    // 2) 直接编辑 motd（第三行回车被拦下），保存后仍携带换行符
+    await motdTa.click();
+    await motdTa.fill("Line One\nLine Two");
+    await motdTa.press("Enter");
+    t.eq(await motdTa.inputValue(), "Line One\nLine Two", "第三行回车被拦截");
+    await page.click(".rw .k-sbar-save");
+    await t.until(() => t.mock.state.lastPropsPut && t.mock.state.lastPropsPut.pairs.some(p => p.key === "motd"), "保存 MOTD");
+    const sent = t.mock.state.lastPropsPut.pairs.find(p => p.key === "motd");
+    t.eq(sent.value, "Line One\nLine Two", "编辑 MOTD 保存后两行换行原样往返（二.11）");
+  },
 };

@@ -16,6 +16,7 @@ import { removeRow } from "../../kit/swap.js";
 import { createSwitch } from "../../kit/switch.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import { skeepN } from "./tasks.js";
 
 export const styles = ["pages/inst-world.css"];
 
@@ -50,13 +51,14 @@ export function mount(ctx, shell) {
   let backups = [];
   let scheds = [];
   let making = false;
+  const restoringFiles = new Set();
+  const dlState = new Map(); // file -> "spin" | "done"
   let firstLoaded = false;
   let vscroll = null;
   let labelField = null;
 
   const isLive = () => !!(inst && inst.status !== "stopped");
   const keepN = () => Math.max(1, Number(appInfo.value && appInfo.value.config && appInfo.value.config.backupKeep) || 10);
-  const skeepN = () => Math.max(24, Number(appInfo.value && appInfo.value.scheduledBackupKeep) || keepN());
 
   function bkTitle(b) {
     return b.label || b.time || b.file;
@@ -122,38 +124,50 @@ export function mount(ctx, shell) {
     }
   }
 
-  async function doDownload(b, row, btn) {
-    if (row.classList.contains("is-dl")) return;
+  function finishDownloadIcon(file) {
+    dlState.set(file, "done");
+    render();
+    ctx.timer(() => {
+      if (dlState.get(file) === "done") {
+        dlState.delete(file);
+        render();
+      }
+    }, 1200);
+  }
+
+  async function doDownload(b) {
+    if (dlState.has(b.file)) return;
     const dlUrl = streamURL(`/api/instances/${encName}/backups/download?file=${encodeURIComponent(b.file)}`);
     const dlName = `${instName}-${b.file}`;
+    dlState.set(b.file, "spin");
+    render();
     if (!local) {
       triggerDownload(dlUrl, dlName);
+      ctx.timer(() => finishDownloadIcon(b.file), 350);
       return;
     }
-    row.classList.add("is-dl");
-    btn.innerHTML = icon("spinner", "k-spin");
     try {
       const res = await ctx.api.post(`/api/instances/${encName}/backups/save-as`, { file: b.file });
       if (res && res.fallback) {
         triggerDownload(dlUrl, dlName);
-      } else if (res && res.saved) {
-        btn.innerHTML = icon("check");
-        toast(res.path ? `备份已保存到 ${res.path}` : "备份已保存");
-        ctx.timer(() => {
-          if (btn.isConnected) btn.innerHTML = icon("download");
-          row.classList.remove("is-dl");
-        }, 1200);
+        ctx.timer(() => finishDownloadIcon(b.file), 350);
+        return;
+      }
+      if (res && res.saved) {
+        // B4-08 / 三.7：另存为成功不弹提示，按钮转一下换成勾 1.2 秒
+        finishDownloadIcon(b.file);
         return;
       }
     } catch (e) {
       if (isLeft(e)) throw e;
       toastErr("无法另存为备份", e);
     }
-    if (btn.isConnected) btn.innerHTML = icon("download");
-    row.classList.remove("is-dl");
+    dlState.delete(b.file);
+    render();
   }
 
-  async function doRestore(b, row, btn) {
+  async function doRestore(b) {
+    if (restoringFiles.size > 0) return;
     const lv = isLive();
     const online = lv ? Math.floor(Number(inst && inst.onlineCount) || 0) : 0;
     const nm = bkTitle(b);
@@ -183,24 +197,22 @@ export function mount(ctx, shell) {
     }));
     if (choice !== "ok") return;
 
-    row.classList.add("is-busy");
-    btn.disabled = true;
-    btn.innerHTML = `${icon("spinner", "k-spin")}正在还原`;
+    restoringFiles.add(b.file);
+    render();
     try {
       await ctx.api.post(`/api/instances/${encName}/backups/restore`, {
         file: b.file,
         ...(lv ? { stopFirst: true } : {}),
       });
+      restoringFiles.delete(b.file);
+      render();
       toast(`已还原备份「${nm}」`);
       await Promise.all([loadAll(), shell.refresh()]);
     } catch (e) {
+      restoringFiles.delete(b.file);
       if (isLeft(e)) throw e;
       toastErr("还原备份失败", e);
-      if (btn.isConnected) {
-        btn.disabled = false;
-        btn.innerHTML = `${icon("restore")}还原`;
-      }
-      row.classList.remove("is-busy");
+      render();
     }
   }
 
@@ -287,15 +299,23 @@ export function mount(ctx, shell) {
       }));
     }
 
-    // 决策 A1：悬停文案同样不含「仅替换存档」
+    // 决策 A1：悬停文案同样不含「仅替换存档」；二.4：重画时保留进行中的转圈与禁用态
+    const isRestoring = restoringFiles.has(b.file);
+    const anyRestoring = restoringFiles.size > 0;
+    const ds = dlState.get(b.file) || "";
+    if (isRestoring) row.classList.add("is-busy");
+    if (ds) row.classList.add("is-dl");
+    if (ds === "done") row.classList.add("is-done");
+
     const restoreTip = isLive() ? "将先保存存档并停止服务器，再还原此备份" : "还原此备份存档";
     const restoreBtn = h("button", {
       type: "button",
       class: "k-btn k-btn-sm wd-act",
       "data-act": "restore",
       "data-tip": restoreTip,
-      onclick: () => ctx.run(() => doRestore(b, row, restoreBtn)),
-    }, h("span", { class: "k-btn-lbl", html: icon("restore") }, "还原"));
+      disabled: anyRestoring || undefined,
+      onclick: () => ctx.run(() => doRestore(b)),
+    }, h("span", { class: "k-btn-lbl", html: icon(isRestoring ? "spinner" : "restore", isRestoring ? "k-spin" : "") }, isRestoring ? "正在还原" : "还原"));
 
     const dlTip = local ? "下载此备份：另存为，选择位置后保存一份 .zip 副本" : "下载此备份（.zip）";
     const dlBtn = h("button", {
@@ -304,8 +324,9 @@ export function mount(ctx, shell) {
       "data-act": "dl",
       "aria-label": "下载备份",
       "data-tip": dlTip,
-      html: icon("download"),
-      onclick: () => ctx.run(() => doDownload(b, row, dlBtn)),
+      disabled: ds === "spin" || undefined,
+      html: ds === "spin" ? icon("spinner", "k-spin") : ds === "done" ? icon("check") : icon("download"),
+      onclick: () => ctx.run(() => doDownload(b)),
     });
 
     const delBtn = h("button", {
@@ -314,13 +335,14 @@ export function mount(ctx, shell) {
       "data-act": "del",
       "aria-label": "删除备份",
       "data-tip": "删除",
+      disabled: isRestoring || undefined,
       html: icon("trash"),
       onclick: () => ctx.run(() => doDelete(b, row)),
     });
 
     row.append(
       h("span", { class: "wd-time", "data-tip": b.file, text: b.time || b.file }),
-      b.label ? h("span", { class: "wd-lab" + (isSys(b.label) ? " is-sys" : ""), text: b.label }) : null,
+      ...(b.label ? [h("span", { class: "wd-lab" + (isSys(b.label) ? " is-sys" : ""), text: b.label })] : []),
       tags,
       h("span", { class: "k-sp" }),
       restoreBtn,
@@ -395,7 +417,6 @@ export function mount(ctx, shell) {
       listEl,
       backups.length ? null : h("div", { class: "wd-none", text: "暂无备份" }),
     );
-    vscroll = attachVScroll({ wrap: lw, list: listEl });
 
     labelField = createField({
       value: savedLabel,
@@ -422,6 +443,7 @@ export function mount(ctx, shell) {
       h("div", { class: "wd-mk" }, labelField.el, makeBtn),
     );
     ctx.el.replaceChildren(h("div", { class: "wd-bk" }, col));
+    vscroll = attachVScroll({ wrap: lw, list: listEl });
   }
 
   async function loadAll() {

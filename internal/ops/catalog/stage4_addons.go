@@ -59,11 +59,12 @@ func (c *cat) registerStage4AddonOps() {
 				items    []modcart.InstalledAddon
 				needJava int
 			)
+			mc := inspectMC(i)
 			if c.ModCart != nil {
-				items, needJava, err = c.ModCart.InspectInstalled(qctx, filepath.Join(i.Dir, dir), rtype, loaders, i.MC, checkUpdates)
+				items, needJava, err = c.ModCart.InspectInstalled(qctx, filepath.Join(i.Dir, dir), rtype, loaders, mc, checkUpdates)
 			} else {
 				var emptySvc *modcart.Service
-				items, needJava, err = emptySvc.InspectInstalled(qctx, filepath.Join(i.Dir, dir), "", nil, i.MC, false)
+				items, needJava, err = emptySvc.InspectInstalled(qctx, filepath.Join(i.Dir, dir), "", nil, mc, false)
 			}
 			if err != nil {
 				return nil, ops.Wrap(500, err)
@@ -117,7 +118,7 @@ func (c *cat) registerStage4AddonOps() {
 		Title: "更新已安装的插件或模组",
 		Level: ops.HumanOnly,
 		Desc: "在后台更新 mods（或 plugins）里在 Modrinth 上识别出的插件或模组（files 留空更新全部可更新项；指定文件时自动联动更新有新版本的前置与依赖方）。" +
-			"服务器必须处于停止状态；停用的 .jar.disabled 更新后保留 .disabled 后缀；旧版本移入 .minedeck/已删除/（每目录保留最近 5 份）。返回 {taskId}。",
+			"服务器必须处于停止状态；停用的 .jar.disabled 更新后保留 .disabled 后缀；旧版本移入 .minedeck/已删除/（每目录按操作批次保留最近 5 次）。返回 {taskId}。",
 		Params: withInst(map[string]*ops.Schema{
 			"files": ops.Array("要更新的已安装文件名；留空或省略表示更新全部可更新项", ops.String("jar 文件名").Len(1, 200)).MaxLen(200),
 		}),
@@ -142,7 +143,7 @@ func (c *cat) registerStage4AddonOps() {
 			}
 			qctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 			defer cancel()
-			items, _, err := c.ModCart.InspectInstalled(qctx, filepath.Join(i.Dir, sub), rtype, loaders, i.MC, true)
+			items, _, err := c.ModCart.InspectInstalled(qctx, filepath.Join(i.Dir, sub), rtype, loaders, inspectMC(i), true)
 			if err != nil {
 				return nil, ops.Wrap(500, err)
 			}
@@ -151,7 +152,7 @@ func (c *cat) registerStage4AddonOps() {
 				return nil, ops.Errorf(400, "没有发现可更新的插件或模组")
 			}
 			pl := &ops.Plan{
-				Summary: fmt.Sprintf("更新「%s」的 %d 项插件 / 模组（旧文件移入 .minedeck/已删除/，保留最近 5 份）", i.Name, len(planItems)),
+				Summary: fmt.Sprintf("更新「%s」的 %d 项插件 / 模组（旧文件移入 .minedeck/已删除/，保留最近 5 次）", i.Name, len(planItems)),
 			}
 			for _, it := range planItems {
 				what := it.Name
@@ -224,7 +225,7 @@ func (c *cat) runAddonsUpdate(ctx context.Context, t *tasks.Task, i *inst.Instan
 
 	destDir := filepath.Join(i.Dir, sub)
 	t.StartStep(0)
-	installed, _, err := c.ModCart.InspectInstalled(ctx, destDir, rtype, loaders, i.MC, true)
+	installed, _, err := c.ModCart.InspectInstalled(ctx, destDir, rtype, loaders, inspectMC(i), true)
 	if err != nil {
 		t.Fail(err)
 		return
@@ -258,7 +259,7 @@ func (c *cat) runAddonsUpdate(ctx context.Context, t *tasks.Task, i *inst.Instan
 		tmpFiles[idx] = tf
 	}
 
-	// 步骤 2：逐项将旧包移入 .minedeck/已删除/<sub>/（自动留最近 5 份），再把新包原子改名就位（停用项保留 .disabled）。
+	// 步骤 2：逐项将旧包归入同一批次移入 .minedeck/已删除/<sub>/（按操作次数保留最近 5 次），再把新包原子改名就位（停用项保留 .disabled）。
 	t.StartStep(2)
 	type updatedItem struct {
 		OldFile  string `json:"oldFile"`
@@ -271,9 +272,10 @@ func (c *cat) runAddonsUpdate(ctx context.Context, t *tasks.Task, i *inst.Instan
 		Disabled bool   `json:"disabled,omitempty"`
 	}
 	updated := make([]updatedItem, 0, len(plan))
+	batchID := fmt.Sprintf("upd-%s-%d", t.ID(), time.Now().UnixNano())
 	for idx, it := range plan {
 		if _, err := os.Lstat(filepath.Join(destDir, it.OldFile)); err == nil {
-			if moved, terr := c.Mgr.TrashModInLocked(i, sub, it.OldFile); terr != nil {
+			if moved, terr := c.Mgr.TrashModBatchInLocked(i, sub, it.OldFile, batchID); terr != nil {
 				cleanupTmp()
 				t.Fail(fmt.Errorf("归档旧版 %s 失败：%w", it.OldFile, terr))
 				return
@@ -307,4 +309,13 @@ func (c *cat) runAddonsUpdate(ctx context.Context, t *tasks.Task, i *inst.Instan
 
 	b, _ := json.Marshal(updated)
 	t.Finish(strings.TrimSpace(string(b)))
+}
+
+// inspectMC 返回传给 modcart.InspectInstalled 的游戏版本过滤串：
+// 代理端（velocity / waterfall）的 i.MC 保存代理自身版本号，置空以避免误杀全部插件更新候选。
+func inspectMC(i *inst.Instance) string {
+	if i == nil || mcsrc.KindOf(i.Core) == mcsrc.KindProxy {
+		return ""
+	}
+	return i.MC
 }

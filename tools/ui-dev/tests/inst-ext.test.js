@@ -138,4 +138,144 @@ module.exports = {
     await page2.locator("#menus .ex-pop .k-btn-ico").click();
     await t.until(async () => (await page2.locator('.ex-ck2[data-ck="remote"] .ex-ckv').textContent()).includes("frp.example.com:24454"), "手动保存 voice_host 显示在检查清单");
   },
+
+  "老版本 1.16.5 Forge 打开音乐共享与 AI 伙伴显示不支持标题和说明（二.9）": async t => {
+    await t.state({
+      stage4: { active: true },
+      instances: [
+        {
+          name: "老版本工业服",
+          core: "forge",
+          kind: "game",
+          mc: "1.16.5",
+          status: "stopped",
+          port: 25570,
+          xmxMb: 4096,
+          javaMajor: 8,
+          dir: "D:\\MineDeck\\servers\\old-forge",
+        },
+      ],
+    });
+
+    const p1 = await t.open(instUrl("老版本工业服", "ext/music"));
+    await p1.waitForSelector(".ex-state .k-state-t1");
+    t.ok((await p1.textContent(".ex-state .k-state-t1")).includes("暂不支持"), "音乐共享老版本显示标题（二.9）");
+    t.ok((await p1.textContent(".ex-state .k-state-t2")).includes("1.16.5"), "音乐共享老版本显示说明文字（二.9）");
+
+    const p2 = await t.open(instUrl("老版本工业服", "ext/companion"));
+    await p2.waitForSelector(".ex-state .k-state-t1");
+    t.ok((await p2.textContent(".ex-state .k-state-t1")).includes("暂不支持"), "AI 伙伴老版本显示标题（二.9）");
+    t.ok((await p2.textContent(".ex-state .k-state-t2")).includes("1.16.5"), "AI 伙伴老版本显示说明文字（二.9）");
+  },
+
+  "音乐共享：connecting 不出现 -1 并轮询转 live、外部停播回音源页与上次广播于、-1 端口显示与游戏同端口（二.7/三.7/三.12）": async t => {
+    await t.state({
+      stage4: { active: true, musicConnectingPolls: 1, musicVoicePort: { "机械动力整合包": -1 } },
+      music: { inst: { "机械动力整合包": { bridge: "main" } } },
+      inst: { name: "机械动力整合包", status: "running" },
+    });
+
+    const page = await t.open(instUrl("机械动力整合包", "ext/music"));
+    await page.waitForSelector(".ex-mus .ex-src");
+
+    // 三.7：voice.port === -1 显示「与游戏同端口」，不出现 UDP -1
+    const portTxt = (await page.textContent('.ex-ck2[data-ck="port"] .ex-ckv')).trim();
+    t.eq(portTxt, "与游戏同端口", "voice.port 为 -1 时显示与游戏同端口（三.7）");
+    t.ok(!portTxt.includes("-1"), "不应显示 UDP -1");
+
+    // 二.7：开始广播先进入 connecting，显示「连接中…」且不出现 -1
+    await page.click('[data-act="start-cast"]');
+    await page.waitForSelector(".ex-live");
+    await page.evaluate(() => { const sl = document.querySelector(".ex-sl"); if (sl) sl.__keepSlider = 1; });
+    const connText = await page.textContent(".ex-mus");
+    t.ok(connText.includes("连接中…"), "连接中阶段显示「连接中…」（二.7）");
+    t.ok(connText.includes("连接桥接模组后显示听众数"), "连接中不写人数而是提示连接后显示");
+    t.ok(!connText.includes("-1"), "连接中绝不出现 -1（二.7）");
+
+    // 2 秒轮询自动切为 live 并显示听众数，不重建音量条
+    await t.until(async () => {
+      const txt = await page.textContent(".ex-mus");
+      return txt.includes("广播中") && txt.includes("2 人在听");
+    }, "轮询转为 live 并显示听众数（二.7）", 5000);
+    t.ok(await page.evaluate(() => document.querySelector(".ex-sl")?.__keepSlider === 1), "轮询原地更新不重建音量滑杆");
+
+    // 模拟音乐软件退出导致外部停播，轮询回到音源页并显示草图「上次广播于」
+    await t.state({ stage4: { musicForceStop: { inst: "机械动力整合包", reason: "音源程序已退出" } } });
+    await t.until(async () => (await page.locator(".ex-mus .ex-src").count()) > 0, "外部停播后轮询回到音源列表（二.7）", 5000);
+    const lastTxt = await page.textContent(".ex-last");
+    t.ok(lastTxt.includes("上次广播于") && lastTxt.includes("音源程序已退出"), "停播文案对齐草图「上次广播于」（三.12）");
+  },
+
+  "AI 伙伴：六种连接态、3 秒轮询从等待变已连接使刷出可点、opendir 传 sub=mods 且局域网置灰（二.8/二.12）": async t => {
+    await t.state({
+      stage4: { active: true, companionLink: { "机械动力整合包": { state: "waiting" } } },
+      inst: { name: "机械动力整合包", status: "running" },
+    });
+    // 先安装并开启 AI 伙伴
+    const pInit = await t.open(instUrl("机械动力整合包", "ext/companion"));
+    await pInit.waitForSelector('[data-act="cp-install"]');
+    await pInit.click('[data-act="cp-install"]');
+    await t.until(async () => (await pInit.locator(".ex-strip").textContent()).includes("安装完成"), "安装完成");
+    await pInit.click(".ex-cpn .ex-top .k-sw");
+
+    // 切到伙伴分段：此时 state=waiting，刷出键置灰
+    await pInit.click('.ex-cpn .ex-top .k-seg-opt[data-value="comp"]');
+    await pInit.waitForSelector('[data-act="spawn"]');
+    t.ok((await pInit.textContent(".ex-cpn .ex-top .ex-pill")).includes("等待启动"), "waiting 显示等待启动");
+    t.eq(await pInit.locator('[data-act="spawn"]').getAttribute("aria-disabled"), "true", "未连接时刷出伙伴置灰");
+
+    // 验证 retrying / failed 两种状态也能正确显示
+    await t.state({ stage4: { companionLink: { "机械动力整合包": { state: "retrying", error: "连接断开" } } } });
+    await t.until(async () => (await pInit.textContent(".ex-cpn .ex-top .ex-pill")).includes("重连中"), "retrying 显示重连中（二.8）", 5000);
+    await t.state({ stage4: { companionLink: { "机械动力整合包": { state: "failed", error: "端口未开放" } } } });
+    await t.until(async () => (await pInit.textContent(".ex-cpn .ex-top .ex-pill")).includes("连接失败"), "failed 显示连接失败（二.8）", 5000);
+
+    // 切到 live：3 秒轮询后状态变「已连接」且「刷出伙伴」解除置灰变可点
+    await t.state({ stage4: { companionLink: { "机械动力整合包": { state: "live", mod: "0.2.0", rttMs: 2 } } } });
+    await t.until(async () => (await pInit.textContent(".ex-cpn .ex-top .ex-pill")).includes("已连接"), "轮询后状态变为已连接（二.8）", 5000);
+    t.eq(await pInit.locator('[data-act="spawn"]').getAttribute("aria-disabled"), null, "连上后刷出伙伴变为可点（二.8）");
+
+    // 二.12：打开 mods 文件夹传查询串 sub=mods
+    await pInit.click('.ex-cpn .ex-top .k-seg-opt[data-value="inst"]');
+    await pInit.waitForSelector('[data-act="cp-opendir"]');
+    await pInit.click('[data-act="cp-opendir"]');
+    await t.until(() => t.mock.state.lastOpenDir && t.mock.state.lastOpenDir.sub === "mods", "打开 mods 文件夹应传查询串 sub=mods（二.12）");
+
+    // 二.12：局域网打开时该按钮置灰
+    await t.state({ local: false, ai: { local: false } });
+    const pLan = await t.open(instUrl("机械动力整合包", "ext/companion"));
+    await pLan.waitForSelector('.ex-cpn .ex-top .k-seg-opt[data-value="inst"]');
+    await pLan.click('.ex-cpn .ex-top .k-seg-opt[data-value="inst"]');
+    await pLan.waitForSelector('[data-act="cp-opendir"]');
+    t.eq(await pLan.locator('[data-act="cp-opendir"]').getAttribute("aria-disabled"), "true", "局域网下打开 mods 文件夹按钮置灰（二.12）");
+  },
+
+  "游戏内 AI：局域网访问显示只读提示、禁用编辑并隐藏保存条，识别测试仍可用（三.8）": async t => {
+    await t.state({
+      gc: { inst: { "生存服 · 朋友": { settings: { enabled: true } } } },
+      stage4: { active: true, gameaiLocal: false },
+    });
+    const page = await t.open(instUrl("生存服 · 朋友", "ext/gameai"));
+    await page.waitForSelector(".ex-gai .ex-pane");
+
+    t.eq(await page.locator('[data-ro="lan"]').count(), 1, "局域网显示只读提示胶囊（三.8）");
+    t.eq(await page.locator(".ex-gai .k-sbar").isHidden(), true, "局域网隐藏保存条（三.8）");
+    t.eq(await page.locator(".ex-gai .ex-top .k-sw").getAttribute("aria-disabled"), "true", "局域网总开关不可修改");
+    t.eq(await page.locator('[data-ex-in="prefix"] input').isDisabled(), true, "局域网前缀输入禁用");
+
+    // 建议-13：局域网访问时步进器与中右栏开关均显式置灰，点击 .k-step-val 不弹出输入框
+    t.ok(await page.locator('.ex-lim[data-dk="cooldown"] .k-step').evaluate(el => el.classList.contains("is-disabled")), "局域网步进器具备 is-disabled 置灰态");
+    await page.click('.ex-lim[data-dk="cooldown"] .k-step-val');
+    t.eq(await page.locator('.ex-lim[data-dk="cooldown"] .k-step-in').count(), 0, "局域网点击步进器中间数字不应弹出输入框（建议-13）");
+    t.ok(await page.locator(".ex-pr .k-sw-row").first().evaluate(el => el.classList.contains("is-disabled")), "局域网中栏授权开关具备 is-disabled 置灰态");
+    t.ok(await page.locator(".ex-tr .k-sw-row").first().evaluate(el => el.classList.contains("is-disabled")), "局域网右栏模板开关具备 is-disabled 置灰态");
+
+    // 切到识别测试：上方识别测试可用，下方高级识别编辑禁用
+    await page.click('.ex-gai .ex-top .k-seg-opt[data-value="test"]');
+    await page.waitForSelector('[data-act="run-test"]');
+    t.eq(await page.locator('[data-ex-in="pattern"] input').isDisabled(), true, "局域网高级正则输入禁用");
+    await page.click('button:has-text("填入示例")');
+    await page.click('[data-act="run-test"]');
+    await page.waitForSelector(".ex-verdict");
+  },
 };

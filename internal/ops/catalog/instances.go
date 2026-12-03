@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -66,6 +67,8 @@ type instSummary struct {
 	// LanBroadcast 运行时是否在局域网列表中显示（B3-07）；在代理端后的群组子服强制为 false 并带 LanBroadcastHold 原因
 	LanBroadcast     bool   `json:"lanBroadcast"`
 	LanBroadcastHold string `json:"lanBroadcastHold,omitempty"`
+	// IconURL 服务器文件夹里有合格的 64×64 server-icon.png 时给图标接口地址（带文件修改时间防缓存）；没有或不合格时省略
+	IconURL string `json:"iconUrl,omitempty"`
 }
 
 func summarize(i *inst.Instance) instSummary {
@@ -100,6 +103,10 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 	}
 	lastStartedAt, totalUptimeSec := i.PlayStats()
 	lanHold := i.ProxySubServerReason()
+	iconURL := ""
+	if mt, ok := inst.CheckServerIcon(i.Dir); ok {
+		iconURL = fmt.Sprintf("/api/instances/%s/icon?v=%d", url.PathEscape(i.Name), mt.Unix())
+	}
 	return instSummary{
 		Name: i.Name, Core: string(i.Core), Kind: string(mcsrc.KindOf(i.Core)),
 		MC: i.MC, Build: i.Build,
@@ -113,6 +120,7 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 		JavaMissing: i.JavaMissing(), BackupDir: i.BackupDir(), WorldFrom: i.WorldFromSnapshot(),
 		ImportPending: importPending,
 		LanBroadcast:  i.LanBroadcastSnapshot() && lanHold == "", LanBroadcastHold: lanHold,
+		IconURL: iconURL,
 	}
 }
 

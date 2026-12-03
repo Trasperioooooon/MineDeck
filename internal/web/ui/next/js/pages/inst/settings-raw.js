@@ -96,7 +96,7 @@ export function mount(ctx, shell) {
         h("span", { html: icon(restarting ? "spinner" : "refresh", restarting ? "k-spin" : "") }).firstElementChild,
         h("span", { text: restarting ? "正在重启" : "立即重启" }),
       );
-      btn.addEventListener("click", () => doRestart());
+      btn.addEventListener("click", () => ctx.run(doRestart));
       savebar.setNote([
         h("span", { html: icon("warn") }).firstElementChild,
         h("span", { text: "已保存，重启服务器后生效" }),
@@ -253,6 +253,42 @@ export function mount(ctx, shell) {
 
       ctlNode = h("div", { class: "rw-sel-wrap" }, btn);
       syncFn = v => paintSel(v);
+    } else if (k === "motd") {
+      // 二.11：motd 保留两行换行（遵循 B4-17 两行规则），避免单行 input 剥离换行符
+      const normMotd = raw => String(raw ?? "").replace(/\r\n?/g, "\n");
+      const ta = h("textarea", {
+        class: "rw-v is-motd",
+        rows: "2",
+        wrap: "off",
+        placeholder: "空",
+        autocomplete: "off",
+        spellcheck: "false",
+        "aria-label": ctlAria,
+      });
+      ta.value = normMotd(val);
+      ta.addEventListener("input", () => {
+        let next = normMotd(ta.value);
+        if (next.split("\n").length > 2) {
+          const pos = ta.selectionStart ?? next.length;
+          next = next.split("\n").slice(0, 2).join("\n");
+          ta.value = next;
+          ta.setSelectionRange(Math.min(pos, next.length), Math.min(pos, next.length));
+        } else if (next !== ta.value) {
+          ta.value = next;
+        }
+        setRowValue(k, next);
+      });
+      ta.addEventListener("keydown", e => {
+        if (e.key === "Enter") {
+          const rest = ta.value.slice(0, ta.selectionStart) + ta.value.slice(ta.selectionEnd);
+          if (rest.includes("\n")) e.preventDefault();
+        }
+      });
+      ctlNode = ta;
+      syncFn = v => {
+        const next = normMotd(v);
+        if (ta.value !== next) ta.value = next;
+      };
     } else {
       const inp = h("input", {
         type: "text",
@@ -278,7 +314,7 @@ export function mount(ctx, shell) {
 
     const keyEl = h("span", { class: "rw-k", text: k });
     const rowEl = h("div", {
-      class: "rw-row" + (cur[k] !== base[k] ? " is-mod" : ""),
+      class: "rw-row" + (k === "motd" ? " is-motd-row" : "") + (cur[k] !== base[k] ? " is-mod" : ""),
       "data-k": k,
     },
       keyEl,

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -158,5 +159,309 @@ func TestInspectInstalledOfflineGraceful(t *testing.T) {
 	}
 	if len(items[0].MissingDeps) != 1 || items[0].MissingDeps[0] != "missing_lib" {
 		t.Fatalf("离线仍应返回本地缺失前置：%+v", items[0].MissingDeps)
+	}
+}
+
+func writeFakePluginJar(t *testing.T, path, name, ver string) string {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("plugin.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("name: " + name + "\nversion: " + ver + "\nmain: test.Main\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha1.Sum(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestInspectInstalledPluginMCMajorAndNewerCheck(t *testing.T) {
+	dir := t.TempDir()
+	pluginsDir := filepath.Join(dir, "plugins")
+	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	hOnly21 := writeFakePluginJar(t, filepath.Join(pluginsDir, "only21-1.0.jar"), "Only21", "1.0.0")
+	hMatch16 := writeFakePluginJar(t, filepath.Join(pluginsDir, "match16-1.0.jar"), "Match16", "1.0.0")
+	hNewerBeta := writeFakePluginJar(t, filepath.Join(pluginsDir, "newerbeta-2.1.0-beta.1.jar"), "NewerBeta", "2.1.0-beta.1")
+	hSameBeta := writeFakePluginJar(t, filepath.Join(pluginsDir, "samebeta-2.0.0-beta.1.jar"), "SameBeta", "2.0.0-beta.1")
+	hBackport := writeFakePluginJar(t, filepath.Join(pluginsDir, "backport-2.0.0.jar"), "Backport", "2.0.0")
+
+	const (
+		shaOnly21    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		shaMatch16Ok = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		shaMatch16Hi = "cccccccccccccccccccccccccccccccccccccccc"
+		shaNewerOld  = "dddddddddddddddddddddddddddddddddddddddd"
+		shaSameRel   = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+		shaBackport  = "ffffffffffffffffffffffffffffffffffffffff"
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/version_files":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				hOnly21:    map[string]any{"id": "v-o1", "project_id": "ponly21", "version_number": "1.0.0", "date_published": "2024-01-01T00:00:00Z", "loaders": []string{"paper"}, "game_versions": []string{"1.16.5"}, "files": []any{map[string]any{"filename": "only21-1.0.jar", "primary": true, "hashes": map[string]string{"sha1": hOnly21}}}},
+				hMatch16:   map[string]any{"id": "v-m1", "project_id": "pmatch16", "version_number": "1.0.0", "date_published": "2024-01-01T00:00:00Z", "loaders": []string{"paper"}, "game_versions": []string{"1.16.5"}, "files": []any{map[string]any{"filename": "match16-1.0.jar", "primary": true, "hashes": map[string]string{"sha1": hMatch16}}}},
+				hNewerBeta: map[string]any{"id": "v-nb1", "project_id": "pnewerbeta", "version_number": "2.1.0-beta.1", "version_type": "beta", "date_published": "2026-10-01T00:00:00Z", "loaders": []string{"paper"}, "game_versions": []string{"1.16.5"}, "files": []any{map[string]any{"filename": "newerbeta-2.1.0-beta.1.jar", "primary": true, "hashes": map[string]string{"sha1": hNewerBeta}}}},
+				hSameBeta:  map[string]any{"id": "v-sb1", "project_id": "psamebeta", "version_number": "2.0.0-beta.1", "version_type": "beta", "date_published": "2026-10-01T00:00:00Z", "loaders": []string{"paper"}, "game_versions": []string{"1.16.5"}, "files": []any{map[string]any{"filename": "samebeta-2.0.0-beta.1.jar", "primary": true, "hashes": map[string]string{"sha1": hSameBeta}}}},
+				hBackport:  map[string]any{"id": "v-bp1", "project_id": "pbackport", "version_number": "2.0.0", "version_type": "release", "date_published": "2026-09-01T00:00:00Z", "loaders": []string{"paper"}, "game_versions": []string{"1.16.5"}, "files": []any{map[string]any{"filename": "backport-2.0.0.jar", "primary": true, "hashes": map[string]string{"sha1": hBackport}}}},
+			})
+		case r.URL.Path == "/projects":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "ponly21", "slug": "only21", "title": "Only21", "project_type": "plugin"},
+				{"id": "pmatch16", "slug": "match16", "title": "Match16", "project_type": "plugin"},
+				{"id": "pnewerbeta", "slug": "newerbeta", "title": "NewerBeta", "project_type": "plugin"},
+				{"id": "psamebeta", "slug": "samebeta", "title": "SameBeta", "project_type": "plugin"},
+				{"id": "pbackport", "slug": "backport", "title": "Backport", "project_type": "plugin"},
+			})
+		case r.URL.Path == "/project/ponly21/version":
+			if r.URL.Query().Get("game_versions") != "" {
+				t.Errorf("插件查询版本不应按精确 game_versions 过滤，实际 query=%q", r.URL.RawQuery)
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "v-o2", "project_id": "ponly21", "version_number": "2.0.0", "version_type": "release", "date_published": "2026-11-01T00:00:00Z", "loaders": []string{"paper"}, "game_versions": []string{"1.21", "1.21.4"}, "files": []any{map[string]any{"filename": "only21-2.0.jar", "url": "http://example.invalid/only21-2.0.jar", "primary": true, "size": 100, "hashes": map[string]string{"sha1": shaOnly21}}}},
+			})
+		case r.URL.Path == "/project/pmatch16/version":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "v-m3", "project_id": "pmatch16", "version_number": "3.0.0", "version_type": "release", "date_published": "2026-11-10T00:00:00Z", "loaders": []string{"paper"}, "game_versions": []string{"1.21.4"}, "files": []any{map[string]any{"filename": "match16-3.0.jar", "url": "http://example.invalid/match16-3.0.jar", "primary": true, "size": 100, "hashes": map[string]string{"sha1": shaMatch16Hi}}}},
+				{"id": "v-m2", "project_id": "pmatch16", "version_number": "1.5.0", "version_type": "release", "date_published": "2026-11-01T00:00:00Z", "loaders": []string{"paper"}, "game_versions": []string{"1.16", "1.16.4"}, "files": []any{map[string]any{"filename": "match16-1.5.jar", "url": "http://example.invalid/match16-1.5.jar", "primary": true, "size": 100, "hashes": map[string]string{"sha1": shaMatch16Ok}}}},
+			})
+		case r.URL.Path == "/project/pnewerbeta/version":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "v-nb-old", "project_id": "pnewerbeta", "version_number": "2.0.0", "version_type": "release", "date_published": "2026-09-01T00:00:00Z", "loaders": []string{"paper"}, "game_versions": []string{"1.16.5"}, "files": []any{map[string]any{"filename": "newerbeta-2.0.0.jar", "url": "http://example.invalid/newerbeta-2.0.0.jar", "primary": true, "size": 100, "hashes": map[string]string{"sha1": shaNewerOld}}}},
+			})
+		case r.URL.Path == "/project/psamebeta/version":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "v-sb-rel", "project_id": "psamebeta", "version_number": "2.0.0", "version_type": "release", "date_published": "2026-10-15T00:00:00Z", "loaders": []string{"paper"}, "game_versions": []string{"1.16.5"}, "files": []any{map[string]any{"filename": "samebeta-2.0.0.jar", "url": "http://example.invalid/samebeta-2.0.0.jar", "primary": true, "size": 100, "hashes": map[string]string{"sha1": shaSameRel}}}},
+			})
+		case r.URL.Path == "/project/pbackport/version":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "v-bp-old", "project_id": "pbackport", "version_number": "1.9.5", "version_type": "release", "date_published": "2026-11-20T00:00:00Z", "loaders": []string{"paper"}, "game_versions": []string{"1.16.5"}, "files": []any{map[string]any{"filename": "backport-1.9.5.jar", "url": "http://example.invalid/backport-1.9.5.jar", "primary": true, "size": 100, "hashes": map[string]string{"sha1": shaBackport}}}},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	svc := New(dir, srv.URL)
+	items, _, err := svc.InspectInstalled(context.Background(), pluginsDir, "plugin", []string{"paper", "spigot", "bukkit"}, "1.16.5", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byFile := map[string]InstalledAddon{}
+	for _, it := range items {
+		byFile[it.File] = it
+	}
+
+	if u := byFile["only21-1.0.jar"].Update; u != nil {
+		t.Fatalf("1.16.5 服务器面对只声明 1.21 的插件不应提示更新，实际：%+v", u)
+	}
+	if u := byFile["match16-1.0.jar"].Update; u == nil || u.To != "1.5.0" || u.FileName != "match16-1.5.jar" {
+		t.Fatalf("1.16.5 服务器应选出同大版本 1.16.x 的 1.5.0 更新，实际：%+v", u)
+	}
+	if u := byFile["newerbeta-2.1.0-beta.1.jar"].Update; u != nil {
+		t.Fatalf("已装更新的测试版 2.1.0-beta.1 面对 2.0.0 不应提示更新，实际：%+v", u)
+	}
+	if u := byFile["samebeta-2.0.0-beta.1.jar"].Update; u == nil || u.To != "2.0.0" {
+		t.Fatalf("已装 2.0.0-beta.1 面对同版本正式版 2.0.0 应提示更新，实际：%+v", u)
+	}
+	if u := byFile["backport-2.0.0.jar"].Update; u != nil {
+		t.Fatalf("已装 2.0.0 面对晚发布的旧分支维护版 1.9.5 不应提示回退更新，实际：%+v", u)
+	}
+}
+
+func TestCompareAddonVersion(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"2.0.0", "2.0.0-beta.1", 1},
+		{"2.1.0-beta.1", "2.0.0", 1},
+		{"2.0.0-rc.1", "2.0.0-beta.2", 1},
+		{"2.0.0-beta.10", "2.0.0-beta.2", 1},
+		{"2.0.0-paper", "2.0.0", 0},
+		{"1.9.5", "2.0.0", -1},
+		{"1.20.1-2.5.27", "1.20.1-2.5.26", 1},
+		{"v2.0", "2.0.0", 0},
+	}
+	for _, tc := range cases {
+		got, ok := compareAddonVersion(tc.a, tc.b)
+		if !ok || got != tc.want {
+			t.Errorf("compareAddonVersion(%q, %q) = (%d, %v), want (%d, true)", tc.a, tc.b, got, ok, tc.want)
+		}
+	}
+}
+
+func TestMCMajorLinePrerelease(t *testing.T) {
+	cases := []struct {
+		in   string
+		line string
+		num  bool
+	}{
+		{"1.16.5", "1.16", true},
+		{"1.21-pre1", "1.21", true},
+		{"1.21-rc1", "1.21", true},
+		{"1.21+build.1", "1.21", true},
+		{"26.1-snapshot-2", "26.1", true},
+		{"26.1.2", "26.1", true},
+		{"24w14a", "24w14a", false},
+		{"", "", false},
+	}
+	for _, tc := range cases {
+		line, num := mcMajorLine(tc.in)
+		if line != tc.line || num != tc.num {
+			t.Errorf("mcMajorLine(%q) = (%q, %v), want (%q, %v)", tc.in, line, num, tc.line, tc.num)
+		}
+	}
+}
+
+func TestInspectInstalledProxyEmptyMCAndPrereleaseMC(t *testing.T) {
+	const newSHA1 = "1212121212121212121212121212121212121212"
+
+	runCase := func(t *testing.T, loaders []string, serverMC string, candGVs []string, wantUpdate bool) {
+		t.Helper()
+		dir := t.TempDir()
+		pluginsDir := filepath.Join(dir, "plugins")
+		if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		hJar := writeFakePluginJar(t, filepath.Join(pluginsDir, "demo-1.0.jar"), "DemoPlugin", "1.0.0")
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == "/version_files":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					hJar: map[string]any{
+						"id": "v-cur", "project_id": "pdemo", "version_number": "1.0.0",
+						"date_published": "2026-01-01T00:00:00Z", "loaders": loaders, "game_versions": []string{"1.20.4"},
+						"files": []any{map[string]any{"filename": "demo-1.0.jar", "primary": true, "hashes": map[string]string{"sha1": hJar}}},
+					},
+				})
+			case r.URL.Path == "/projects":
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"id": "pdemo", "slug": "demo", "title": "DemoPlugin", "project_type": "plugin"},
+				})
+			case r.URL.Path == "/project/pdemo/version":
+				if r.URL.Query().Get("game_versions") != "" {
+					t.Errorf("插件更新查询不应带 game_versions 参数，实际 query=%q", r.URL.RawQuery)
+				}
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{
+						"id": "v-new", "project_id": "pdemo", "version_number": "2.0.0", "version_type": "release",
+						"date_published": "2026-11-01T00:00:00Z", "loaders": loaders, "game_versions": candGVs,
+						"files": []any{map[string]any{
+							"filename": "demo-2.0.jar", "url": "http://example.invalid/demo-2.0.jar",
+							"primary": true, "size": 100, "hashes": map[string]string{"sha1": newSHA1},
+						}},
+					},
+				})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		svc := New(dir, srv.URL)
+		items, _, err := svc.InspectInstalled(context.Background(), pluginsDir, "plugin", loaders, serverMC, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != 1 {
+			t.Fatalf("期望 1 项，实际 %d", len(items))
+		}
+		got := items[0].Update != nil
+		if got != wantUpdate {
+			t.Fatalf("serverMC=%q candGVs=%v: Update!=nil 为 %v，期望 %v（update=%+v）", serverMC, candGVs, got, wantUpdate, items[0].Update)
+		}
+	}
+
+	t.Run("代理端mc为空时保留插件更新候选", func(t *testing.T) {
+		runCase(t, []string{"velocity"}, "", []string{"1.20.4", "1.21.4"}, true)
+	})
+	t.Run("两段式预发布1.21-pre1匹配1.21.x", func(t *testing.T) {
+		runCase(t, []string{"paper"}, "1.21-pre1", []string{"1.21.4"}, true)
+	})
+	t.Run("两段式快照26.1-snapshot-2匹配26.1", func(t *testing.T) {
+		runCase(t, []string{"paper"}, "26.1-snapshot-2", []string{"26.1"}, true)
+	})
+	t.Run("1.16.5不匹配1.21-pre1", func(t *testing.T) {
+		runCase(t, []string{"paper"}, "1.16.5", []string{"1.21-pre1"}, false)
+	})
+}
+
+func TestInspectInstalledNoCandidateDepsWhenUpdateNil(t *testing.T) {
+	dir := t.TempDir()
+	pluginsDir := filepath.Join(dir, "plugins")
+	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hCur := writeFakePluginJar(t, filepath.Join(pluginsDir, "cur-2.0.jar"), "CurPlug", "2.0.0")
+	const oldCandSHA1 = "abababababababababababababababababababab"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/version_files":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				hCur: map[string]any{
+					"id": "v-200", "project_id": "pcur", "version_number": "2.0.0",
+					"date_published": "2026-10-01T00:00:00Z", "loaders": []string{"paper"}, "game_versions": []string{"1.21.4"},
+					"files": []any{map[string]any{"filename": "cur-2.0.jar", "primary": true, "hashes": map[string]string{"sha1": hCur}}},
+				},
+			})
+		case r.URL.Path == "/projects":
+			ids := r.URL.Query().Get("ids")
+			if strings.Contains(ids, "pghostdep") {
+				t.Errorf("it.Update 为空时不应收集候选版本依赖，却查询了 %q", ids)
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "pcur", "slug": "cur", "title": "CurPlug", "project_type": "plugin"},
+			})
+		case r.URL.Path == "/project/pcur/version":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"id": "v-195", "project_id": "pcur", "version_number": "1.9.5", "version_type": "release",
+					"date_published": "2026-11-20T00:00:00Z", "loaders": []string{"paper"}, "game_versions": []string{"1.21.4"},
+					"dependencies": []any{map[string]any{"project_id": "pghostdep", "dependency_type": "required"}},
+					"files": []any{map[string]any{
+						"filename": "cur-1.9.5.jar", "url": "http://example.invalid/cur-1.9.5.jar",
+						"primary": true, "size": 100, "hashes": map[string]string{"sha1": oldCandSHA1},
+					}},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	svc := New(dir, srv.URL)
+	items, _, err := svc.InspectInstalled(context.Background(), pluginsDir, "plugin", []string{"paper"}, "1.21.4", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("期望 1 项，实际 %d", len(items))
+	}
+	if items[0].Update != nil {
+		t.Fatalf("已装 2.0.0 不应提示降级到 1.9.5：%+v", items[0].Update)
+	}
+	if len(items[0].MissingDeps) != 0 || len(items[0].Needs) != 0 {
+		t.Fatalf("未提示升级时不应混入候选版本依赖：missing=%v needs=%v", items[0].MissingDeps, items[0].Needs)
 	}
 }

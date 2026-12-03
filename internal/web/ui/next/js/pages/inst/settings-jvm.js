@@ -7,6 +7,7 @@
 import { isLeft } from "../../core/api.js";
 import { h, viewH, viewW, zoomK } from "../../core/dom.js";
 import { ms, reduced } from "../../core/motion.js";
+import { confirm } from "../../kit/confirm.js";
 import { createCopyButton } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
 import { closeMenu, openMenu } from "../../kit/menu.js";
@@ -260,6 +261,8 @@ export async function mount(ctx, shell) {
   let javasResp = { portable: [], scanned: [], incomplete: [] };
   let javaOptions = [];
   let builds = [];
+  let buildsLoading = false;
+  let buildsErr = "";
   const checkedPaths = new Set();
 
   let seqId = 0;
@@ -273,6 +276,7 @@ export async function mount(ctx, shell) {
   let rootEl = null;
   let memGrid = null;
   let memWrapEl = null;
+  let javaBuildRowEl = null;
   let javaFieldEl = null;
   let javaBtnEl = null;
   let javaValEl = null;
@@ -542,13 +546,38 @@ export async function mount(ctx, shell) {
 
   function paintBuild() {
     if (!buildBtnEl || !buildValEl) return;
+    if (buildsLoading) {
+      const curLabel = formatBuildName(inst.core, cur.build);
+      buildValEl.replaceChildren(
+        h("span", { html: icon("spinner", "k-spin") }).firstElementChild,
+        h("span", { class: "st-sel-sub", text: curLabel ? `${curLabel} · 加载列表…` : "正在加载构建列表…" }),
+      );
+      if (isStopped()) {
+        buildBtnEl.disabled = true;
+        setHold(buildBtnEl, "");
+      } else {
+        buildBtnEl.disabled = false;
+        setHold(buildBtnEl, "请先停止服务器再更换构建");
+      }
+      if (buildFieldEl) buildFieldEl.classList.toggle("is-mod", false);
+      return;
+    }
+    buildBtnEl.disabled = false;
     const isLatest = builds.length > 0 && cur.build === builds[0].id;
-    buildValEl.replaceChildren(
-      h("span", { class: "st-mono", text: formatBuildName(inst.core, cur.build) || "未指定" }),
-      isLatest ? h("span", { class: "st-sel-sub", text: "最新" }) : null,
-    );
-    if (buildFieldEl) buildFieldEl.classList.toggle("is-mod", cur.build !== base.build);
-    setHold(buildBtnEl, isStopped() ? "" : "请先停止服务器再更换构建");
+    const nodes = [
+      h("span", { class: "st-mono", text: formatBuildName(inst.core, cur.build) || (buildsErr ? "无法获取" : "未指定") }),
+    ];
+    if (isLatest) nodes.push(h("span", { class: "st-sel-sub", text: "最新" }));
+    else if (buildsErr) nodes.push(h("span", { class: "st-sel-sub", text: "加载失败，点此重试" }));
+    buildValEl.replaceChildren(...nodes);
+    if (buildFieldEl) buildFieldEl.classList.toggle("is-mod", builds.length > 0 && cur.build !== base.build);
+    if (buildsErr) {
+      setHold(buildBtnEl, "");
+      setTip(buildBtnEl, buildsErr);
+    } else {
+      setTip(buildBtnEl, "");
+      setHold(buildBtnEl, isStopped() ? "" : "请先停止服务器再更换构建");
+    }
   }
 
   function openJavaDropdown(forceReopen = false) {
@@ -619,11 +648,16 @@ export async function mount(ctx, shell) {
   }
 
   function openBuildDropdown() {
-    if (!buildBtnEl || !builds.length || !isStopped()) return;
+    if (!buildBtnEl || buildsLoading) return;
+    if (buildsErr) {
+      ctx.run(loadBuildsAsync);
+      return;
+    }
+    if (!builds.length || !isStopped()) return;
     closePop({ instant: true });
     const items = builds.map((b, idx) => {
       const tags = [];
-      if (idx === 0 || b.recommended) tags.push("最新");
+      if (idx === 0) tags.push("最新");
       if (b.id === base.build) tags.push("当前使用");
       if (b.label) tags.push(b.label);
       return {
@@ -728,11 +762,16 @@ export async function mount(ctx, shell) {
     inp.focus();
     inp.select();
 
+    const origVal = a.t;
+    const origBad = argBad(origVal);
+
     let done = false;
-    const commit = cancel => {
+    const commit = (cancel, fromBlur = false) => {
       if (done) return;
-      const list = cancel ? [a.t] : splitArgs(inp.value);
-      const bad = list.map(argBad).find(Boolean);
+      const unchangedBlur = !cancel && fromBlur && (inp.value === origVal || inp.value.trim() === origVal.trim());
+      const revertOrig = cancel || unchangedBlur;
+      const list = revertOrig ? [origVal] : splitArgs(inp.value);
+      const bad = revertOrig ? null : list.map(argBad).find(Boolean);
       if (bad) {
         row.classList.add("is-bad");
         row.dataset.why = bad[0];
@@ -743,8 +782,16 @@ export async function mount(ctx, shell) {
         return;
       }
       done = true;
-      row.classList.remove("is-bad", "is-edit");
-      delete row.dataset.why;
+      row.classList.remove("is-edit");
+      if (revertOrig && origBad) {
+        row.classList.add("is-bad");
+        row.dataset.why = origBad[0];
+        setTip(row, origBad[1]);
+      } else {
+        row.classList.remove("is-bad");
+        delete row.dataset.why;
+        setTip(row, "");
+      }
       if (!list.length) {
         cur.args = cur.args.filter(x => x.id !== a.id);
         row.remove();
@@ -782,10 +829,10 @@ export async function mount(ctx, shell) {
       }
     });
     inp.addEventListener("keydown", e => {
-      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); commit(false); }
-      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); commit(true); }
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); commit(false, false); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); commit(true, false); }
     });
-    inp.addEventListener("blur", () => commit(false));
+    inp.addEventListener("blur", () => commit(false, true));
   }
 
   function flashArgRow(id) {
@@ -857,41 +904,37 @@ export async function mount(ctx, shell) {
     if (activePop && activePop.kind === "preview") refreshPreviewPop();
   }
 
-  // ---- 实际启动参数预览浮层 ----
-  function fallbackLaunchArgs() {
-    const xmx = cur.xmx;
-    const xms = Math.min(1024, xmx);
-    const enc = (inst && inst.consoleEncoding) || "auto";
-    return [
-      `-Xms${xms}M`,
-      `-Xmx${xmx}M`,
-      "-Dfile.encoding=UTF-8",
-      ...(enc !== "gbk" ? ["-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"] : []),
-      "-XX:-OmitStackTraceInFastThrow",
-      ...curArgs(),
-      "-jar",
-      "server.jar",
-      "nogui",
-    ];
-  }
-
+  // ---- 实际启动参数预览浮层（三.10：失败时照实提示，绝不编造参数） ----
   async function refreshPreviewPop() {
     if (!activePop || activePop.kind !== "preview") return;
     const txtBox = activePop.el.querySelector(".st-pvt");
+    const copyBtn = activePop.el.querySelector(".st-pv-copy");
     if (!txtBox) return;
     let args = null;
+    let errMsg = "";
     try {
       const res = await ctx.api.post(`/api/instances/${encName}/settings/preview`, {
         xmxMb: cur.xmx,
         extraJvm: curArgs(),
       });
       if (res && Array.isArray(res.launchArgs)) args = ["java", ...res.launchArgs];
+      else errMsg = "接口未返回有效的启动参数";
     } catch (e) {
       if (isLeft(e)) return;
+      errMsg = (e && e.message) || "请稍后重试";
     }
     if (!activePop || activePop.kind !== "preview") return;
-    if (!args) args = ["java", ...fallbackLaunchArgs()];
+    if (!args) {
+      activePop.el.dataset.cmdline = "";
+      txtBox.classList.add("is-err");
+      txtBox.textContent = `无法读取实际启动参数：${errMsg}`;
+      if (copyBtn) copyBtn.disabled = true;
+      placePopover(activePop.el, previewBtnEl, { align: "right" });
+      return;
+    }
+    txtBox.classList.remove("is-err");
     activePop.el.dataset.cmdline = args.join(" ");
+    if (copyBtn) copyBtn.disabled = false;
     txtBox.replaceChildren(...args.flatMap((t, idx) => (idx ? [document.createTextNode(" "), h("span", { class: "st-a", text: t })] : [h("span", { class: "st-a", text: t })])));
     placePopover(activePop.el, previewBtnEl, { align: "right" });
   }
@@ -907,6 +950,8 @@ export async function mount(ctx, shell) {
       label: "复制实际启动参数",
       tip: "复制启动参数",
     });
+    copyBtn.classList.add("st-pv-copy");
+    copyBtn.disabled = true;
     const txtBox = h("div", { class: "st-pvt", text: "正在计算启动参数…" });
     const wrap = h("div", { class: "st-pvw" }, txtBox);
     const pop = h("div", {
@@ -926,6 +971,36 @@ export async function mount(ctx, shell) {
   }
 
   // ---- 保存条提醒与校验 ----
+  async function doRestart() {
+    if (restarting || !inst) return;
+    const online = Math.floor(Number(inst.onlineCount) || 0);
+    if (online > 0) {
+      const ch = await ctx.wait(confirm({
+        icon: "refresh",
+        danger: true,
+        title: `重启「${inst.name}」？`,
+        body: `当前有 ${online} 名玩家在线，重启将断开其连接。`,
+        okText: "立即重启",
+        cancelText: "取消",
+      }));
+      if (ch !== "ok") return;
+    }
+    restarting = true;
+    paintSaveNote();
+    try {
+      await ctx.api.post(`/api/instances/${encName}/restart`);
+      pendingRestart = false;
+      toast("已发起重启");
+      await shell.refresh();
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      toastErr("重启服务器失败", e);
+    } finally {
+      restarting = false;
+      paintSaveNote();
+    }
+  }
+
   function paintSaveNote() {
     if (!savebar) return;
     if (!isLive()) {
@@ -943,22 +1018,7 @@ export async function mount(ctx, shell) {
         class: "k-btn k-btn-sm st-restart-btn",
         disabled: restarting,
         text: restarting ? "正在重启…" : "立即重启",
-        onclick: () => ctx.run(async () => {
-          if (restarting) return;
-          restarting = true;
-          paintSaveNote();
-          try {
-            await ctx.api.post(`/api/instances/${encName}/restart`);
-            pendingRestart = false;
-            toast("正在重启服务器");
-            await shell.refresh();
-          } catch (e) {
-            if (!isLeft(e)) toastErr("重启失败", e);
-          } finally {
-            restarting = false;
-            paintSaveNote();
-          }
-        }),
+        onclick: () => ctx.run(doRestart),
       });
       savebar.setNote([
         h("span", { html: icon("warn") }).firstElementChild,
@@ -1007,10 +1067,33 @@ export async function mount(ctx, shell) {
     return true;
   }
 
+  function markBadMemArgRows(err) {
+    if (!listEl || !err) return;
+    const raw = String(err.raw || err.message || "");
+    if (!/Xmx|Xms|MaxHeapSize|InitialHeapSize|MinHeapSize|堆内存|内存/i.test(raw)) return;
+    let firstRow = null;
+    for (const a of cur.args) {
+      if (!MEM_FLAG.test(a.t)) continue;
+      const row = listEl.querySelector(`.st-jr[data-aid="${a.id}"]`);
+      if (!row) continue;
+      row.classList.add("is-bad");
+      row.dataset.why = "请在左侧设置内存";
+      setTip(row, "-Xmx、-Xms 等堆内存参数由左侧内存分配自动生成，请删除该行并在左侧设置内存");
+      if (!firstRow) firstRow = row;
+    }
+    if (firstRow) {
+      firstRow.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      shake(firstRow);
+    }
+  }
+
   async function saveAll() {
     const f = dirtyFlags();
+    const savedNames = [];
+    let curStepName = "";
     try {
       if (f.xmx || f.args) {
+        curStepName = f.xmx && f.args ? "内存与启动参数" : f.xmx ? "内存分配" : "JVM 参数";
         const body = {};
         if (f.xmx) body.xmxMb = cur.xmx;
         if (f.args) body.extraJvm = curArgs();
@@ -1029,9 +1112,12 @@ export async function mount(ctx, shell) {
           memGrid.setValue(cur.xmx, { silent: true });
           memGrid.setModified(false);
         }
+        paintArgsUI();
+        savedNames.push(curStepName);
       }
 
       if (f.java) {
+        curStepName = "Java 版本";
         const sel = findJava(cur.javaKey);
         if (sel) {
           const payload = { major: sel.major };
@@ -1053,13 +1139,18 @@ export async function mount(ctx, shell) {
             if (portableMatch) cur.javaKey = portableMatch.key;
           }
           base.javaKey = cur.javaKey;
+          paintJava();
+          savedNames.push("Java 版本");
         }
       }
 
       if (f.build) {
+        curStepName = "核心构建";
         const res = await ctx.api.put(`/api/instances/${encName}/build`, { build: cur.build });
         if (res && res.taskId) await pollTask(res.taskId);
         base.build = cur.build;
+        paintBuild();
+        savedNames.push("核心构建");
       }
 
       if (isLive()) pendingRestart = true;
@@ -1071,7 +1162,20 @@ export async function mount(ctx, shell) {
       if (!isLive()) toast("已保存启动与内存设置");
       return true;
     } catch (e) {
-      if (!isLeft(e)) toastErr("保存设置失败", e);
+      if (isLeft(e)) return false;
+      if (e && e.status === 400) markBadMemArgRows(e);
+      if (savedNames.length > 0) {
+        if (isLive()) pendingRestart = true;
+        shell.refresh();
+        toastErr(`${savedNames.join("、")}已保存，${curStepName || "其余项"}失败`, e);
+      } else {
+        toastErr(`${curStepName || "设置"}保存失败`, e);
+      }
+      paintJava();
+      paintBuild();
+      paintArgsUI();
+      paintSaveNote();
+      if (savebar) savebar.update();
       return false;
     }
   }
@@ -1154,7 +1258,7 @@ export async function mount(ctx, shell) {
       javaHintEl,
     );
 
-    const showBuild = supportsBuild(inst) && builds.length > 0;
+    const showBuild = supportsBuild(inst) && (buildsLoading || builds.length > 0 || !!buildsErr);
     buildFieldEl = null;
     buildBtnEl = null;
     buildValEl = null;
@@ -1215,9 +1319,10 @@ export async function mount(ctx, shell) {
         onclick: () => ctx.run(() => shell.goTab("settings", "common", { focus: "server-port" })),
       }, h("b", { text: portText }), h("span", { html: icon("arrowRight") }));
 
+    javaBuildRowEl = h("div", { class: "st-r2" + (showBuild ? "" : " is-one") }, javaFieldEl, buildFieldEl);
     const leftCol = h("section", { class: "st-jv-col st-jv-left", "aria-label": "内存与 Java" },
       memWrapEl,
-      h("div", { class: "st-r2" + (showBuild ? "" : " is-one") }, javaFieldEl, buildFieldEl),
+      javaBuildRowEl,
       h("div", { class: "st-r2" },
         h("div", { class: "st-jv-fld" },
           h("div", { class: "st-lb" }, h("span", { class: "st-lt", text: "服务器文件夹" })),
@@ -1283,7 +1388,6 @@ export async function mount(ctx, shell) {
       listEl,
       h("div", { class: "st-jnone", text: "暂无自定义参数" }),
     );
-    listScroll = attachVScroll({ wrap: listWrapEl, list: listEl });
 
     addInpEl = h("input", {
       type: "text",
@@ -1333,6 +1437,7 @@ export async function mount(ctx, shell) {
     const grid = h("div", { class: "st-jv-grid" }, leftCol, rightCol);
     rootEl = h("div", { class: "st-jv" }, grid, savebar.el);
     ctx.el.replaceChildren(rootEl);
+    listScroll = attachVScroll({ wrap: listWrapEl, list: listEl });
 
     rebuildArgRows();
     paintJaddState();
@@ -1346,31 +1451,63 @@ export async function mount(ctx, shell) {
     if (curJava) ctx.run(() => maybeCheckJava(curJava));
   }
 
-  // ---- 初次加载 ----
+  // ---- 后台异步获取构建列表（三.6：不阻塞首屏本地设置渲染） ----
+  async function loadBuildsAsync() {
+    if (!supportsBuild(inst)) return;
+    buildsLoading = true;
+    buildsErr = "";
+    paintBuild();
+    try {
+      const bRes = await ctx.api.get(`/api/builds?core=${encodeURIComponent(inst.core)}&mc=${encodeURIComponent(inst.mc)}`);
+      builds = normBuilds(bRes, inst.build);
+      buildsLoading = false;
+      buildsErr = "";
+      if (!builds.length) {
+        if (buildFieldEl) buildFieldEl.hidden = true;
+        if (javaBuildRowEl) javaBuildRowEl.classList.add("is-one");
+      } else {
+        if (buildFieldEl) buildFieldEl.hidden = false;
+        if (javaBuildRowEl) javaBuildRowEl.classList.remove("is-one");
+        if (!base.build) {
+          base.build = builds[0].id;
+          if (!cur.build) cur.build = builds[0].id;
+        }
+      }
+      paintBuild();
+      paintSaveNote();
+      if (savebar) savebar.update();
+    } catch (e) {
+      if (isLeft(e)) return;
+      buildsLoading = false;
+      buildsErr = (e && e.message) || "无法加载构建列表";
+      paintBuild();
+    }
+  }
+
+  // ---- 初次加载（三.6：先等本地 memcap/javas 立刻画页面，构建列表后台补齐） ----
   async function load() {
     ctx.el.replaceChildren(h("div", { class: "st-state" }, skeletonRows({ count: 6, widths: [70, 56, 64, 48, 60, 44] })));
     try {
-      const reqs = [
+      const [mcRes, jvRes] = await Promise.all([
         ctx.api.get(`/api/memcap?inst=${encName}`),
         ctx.api.get("/api/javas"),
-        supportsBuild(inst)
-          ? ctx.api.get(`/api/builds?core=${encodeURIComponent(inst.core)}&mc=${encodeURIComponent(inst.mc)}`).catch(e => { if (isLeft(e)) throw e; return []; })
-          : Promise.resolve([]),
-      ];
-      const [mcRes, jvRes, bRes] = await Promise.all(reqs);
+      ]);
       if (mcRes && typeof mcRes === "object") memCap = mcRes;
       if (jvRes && typeof jvRes === "object") javasResp = jvRes;
-      builds = supportsBuild(inst) ? normBuilds(bRes, inst.build) : [];
+      builds = [];
+      buildsLoading = supportsBuild(inst);
+      buildsErr = "";
       javaOptions = buildJavaOptions(inst, javasResp);
 
       const initXmx = Math.max(512, Number(inst && inst.xmxMb) || 4096);
       const initJavaKey = pickInitialJavaKey(inst, javaOptions);
-      const initBuild = builds.length ? (String((inst && inst.build) || "").trim() || builds[0].id) : "";
+      const initBuild = String((inst && inst.build) || "").trim();
       const initArgs = Array.isArray(inst && inst.extraJvm) ? inst.extraJvm.map(String) : [];
 
       base = { xmx: initXmx, javaKey: initJavaKey, build: initBuild, args: initArgs.slice() };
       cur = { xmx: initXmx, javaKey: initJavaKey, build: initBuild, args: initArgs.map(t => ({ id: ++seqId, t })), form: "" };
       renderPage();
+      if (supportsBuild(inst)) ctx.run(loadBuildsAsync);
     } catch (e) {
       if (isLeft(e)) return;
       const node = errorState("无法加载启动与内存设置", e, { onRetry: () => ctx.run(load) });

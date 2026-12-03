@@ -89,7 +89,7 @@
   background: var(--faint);
   flex: none;
 }
-.nt-dot.is-ok { background: var(--ok); }
+.nt-dot.is-ok { background: var(--success); }
 .nt-dot.is-warn { background: var(--warning); }
 .nt-dot.is-err { background: var(--danger); }
 
@@ -207,8 +207,9 @@
   color: var(--muted);
 }
 
-/* 老独立自建 frps 提示条（C1）与设置入口：即使自建 frps 开关未打开也保持可点击 */
+/* 老独立自建 frps 提示条（C1）、设置入口与已启用的保存栏：开关拨关后仍可点保存停用 */
 .nt-page .np-frpp .np-fsrv,
+.nt-page.has-custom-frps .np-frpp:not(.is-off) .np-frps-foot,
 .nt-legacy-frps {
   pointer-events: auto;
   opacity: 1;
@@ -236,6 +237,24 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.nt-frps-extra {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+.nt-frps-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--muted);
+  min-width: 0;
+}
+.nt-frps-follow {
+  color: var(--faint);
+  white-space: nowrap;
+}
 
 /* 删除隧道弹窗 */
 .nt-del-body {
@@ -253,4 +272,84 @@
   padding: var(--sp-10) var(--sp-12);
   border-radius: var(--r-block);
   background: var(--surface-2);
+}
+
+.nt-err-state {
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--r-col);
+  background: var(--col);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: var(--sp-20);
+}
+
+.nt-bound-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-10);
+}
+
+.nt-warn-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--warning-subtle);
+  color: var(--warning-text);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.nt-warn-bar .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.nt-warn-txt {
+  flex: 1;
+  min-width: 0;
+}
+
+.nt-copy-slot {
+  display: inline-flex;
+  flex: none;
+}
+
+.nt-kv-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  font-size: var(--fs-small);
+  color: var(--muted);
+  min-width: 0;
+}
+.nt-kv-k {
+  flex: none;
+  color: var(--faint);
+}
+.nt-proto-tag {
+  flex: none;
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-mini);
+  line-height: var(--lh-small);
+}
+
+.nt-voice-sub {
+  font-size: var(--fs-small);
+  color: var(--faint);
+  font-weight: var(--fw-regular);
+}
+
+.nt-page [hidden],
+.nt-err-bar[hidden] {
+  display: none;
 }

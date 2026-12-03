@@ -204,7 +204,7 @@ function newState(ui) {
     cfKeyBroken: false,
     local: true, // false 模拟从局域网打开：/api/app 的 local 为 false，config 里的 Webhook 地址是遮掉的（同 ops/catalog 的 publicConfig）
     instances: [
-      { name: "生存服 · 朋友", core: "paper", kind: "game", mc: "1.21.4", build: "232", javaMajor: 21, xmxMb: 4096, xmsMb: 0, port: 25565, status: "running", motd: "§a生存服 §7· §e一起来玩！", dir: "D:\\MineDeck\\servers\\server-20261020-2130", createdAt: "2026-10-20T21:30:00+08:00", consoleEncoding: "auto", onlineCount: 3, uptimeSec: 7980, lastStartedAt: isoAgo(7980), totalUptimeSec: 460800, maxPlayers: 20, extraJvm: [] },
+      { name: "生存服 · 朋友", core: "paper", kind: "game", mc: "1.21.4", build: "232", javaMajor: 21, xmxMb: 4096, xmsMb: 0, port: 25565, status: "running", motd: "§a生存服 §7· §e一起来玩！", dir: "D:\\MineDeck\\servers\\server-20261020-2130", createdAt: "2026-10-20T21:30:00+08:00", consoleEncoding: "auto", onlineCount: 3, uptimeSec: 7980, lastStartedAt: isoAgo(7980), totalUptimeSec: 460800, maxPlayers: 20, extraJvm: [], hasIcon: true },
       { name: "机械动力整合包", core: "forge", kind: "game", mc: "1.20.1", build: "47.3.0", javaMajor: 17, xmxMb: 8192, xmsMb: 0, port: 25566, status: "stopped", motd: "§6Create 机械动力 §f整合包", dir: "D:\\MineDeck\\servers\\create-pack", createdAt: "2026-10-18T10:00:00+08:00", consoleEncoding: "gbk", onlineCount: 0, uptimeSec: 0, lastStartedAt: isoAgo(26 * 3600), totalUptimeSec: 129600, maxPlayers: 20, extraJvm: ["-XX:+UseG1GC"], importPending: 3 },
       { name: "原版快照测试", core: "vanilla", kind: "game", mc: "26.2", build: "", javaMajor: 25, xmxMb: 2048, xmsMb: 0, port: 25567, status: "starting", motd: "A Minecraft Server", dir: "D:\\MineDeck\\servers\\vanilla-test", createdAt: "2026-10-25T09:00:00+08:00", consoleEncoding: "auto", onlineCount: 0, uptimeSec: 12, startStep: "world", lastStartedAt: isoAgo(12), totalUptimeSec: 10800, maxPlayers: 20, extraJvm: [],
         gamerules: { pvp: "true", "allow-nether": "true", "enable-command-block": "true", "spawn-monsters": "true" } },
@@ -686,7 +686,10 @@ function musicInst(ms, name) {
   return ms.inst[name] || (ms.inst[name] = { svc: false, svcVersion: "", bridge: "", voiceFound: false, voicePort: 24454, voiceHost: "", exclude: "", volume: 100, mode: "", exe: "", restart: [], last: null });
 }
 function musicMockState(state, b) {
-  if (b.reset) state.music = newMusicState();
+  if (b.reset) {
+    state.music = newMusicState();
+    state.tunnels = state.tunnels.filter(t => !t._addedByPost);
+  }
   const ms = state.music;
   for (const k of ["cap", "local", "systemConfirmed"]) if (k in b) ms[k] = b[k];
   if (b.inst) for (const [n, v] of Object.entries(b.inst)) Object.assign(musicInst(ms, n), v);
@@ -762,9 +765,23 @@ async function musicHandler(state, req, res, p, m, seg) {
     if (badProxyId(tb.provider, tb.proxyId)) return err(res, 400, BAD_PROXY_ID);
     if (loadFail(state, res, 400)) return; // tunnels.json 没读出来：读出来之前什么都不存
     if (state.tunnelsSaveFail) return err(res, 400, SAVE_FAIL_RAW, SAVE_FAIL_HINT); // tunnels.json 写不进去
-    // 回的是新加的那一条（同 Manager.Add：整条隧道、编号 tun 开头、凭据清空，没有运行状态那几项）。
-    // 仿真不把它加进列表：老界面的几条测试靠这一点互不干扰；新界面做到向导第四步、「设置 → 内网穿透」时照真后端加进列表
-    const { running, online, lastError, credBroken, hasCredential, serverFromSettings, ...added } = tunnelView({ ...n, id: "tun9" });
+    // 回的是新加的那一条（同 Manager.Add：整条隧道、编号 tun 开头、凭据清空，没有运行状态那几项），同时照 Go 写进 state.tunnels
+    if (n.provider === "openfrp" || n.provider === "natfrp") n.proxyId = acctNormId(n.proxyId);
+    const nextId = "tun" + (state.tunnelSeq = (state.tunnelSeq || 8) + 1);
+    const useGlobal = n.provider === "custom" && !n.serverAddr && !(+n.serverPort > 0);
+    const rec = {
+      ...n,
+      id: nextId,
+      running: false,
+      online: false,
+      lastError: "",
+      autoStart: !!n.autoStart,
+      hasCredential: useGlobal ? false : !!String(tb.credential || "").trim(),
+      _addedByPost: true,
+    };
+    delete rec.credential;
+    state.tunnels.push(rec);
+    const { running, online, lastError, credBroken, hasCredential, serverFromSettings, ...added } = tunnelView(rec);
     return ok(res, added);
   }
   if (p === "/api/music/sources" && m === "GET") {
@@ -3444,7 +3461,7 @@ function handler(state, ui, portOf) {
       }
       if ("releaseHold" in b && b.releaseHold) await releaseHeld(b.releaseHold); // true 放行全部，或指定单个请求 id
       if ("credBroken" in b) for (const t of state.tunnels) t.credBroken = t.id === b.credBroken;
-      if (b.tunnelsReset) { state.tunnels = newState(ui).tunnels; state.lastTunnelPut = null; } // 隧道回到初始的两条
+      if (b.tunnelsReset) { state.tunnels = newState(ui).tunnels; state.lastTunnelPut = null; state.tunnelSeq = 8; } // 隧道回到初始的两条
       if ("tunnelsLoadFail" in b) state.tunnelsLoadFail = b.tunnelsLoadFail || ""; // "locked" | "corrupt" | ""（读出来了）
       if ("tunnelsSaveFail" in b) state.tunnelsSaveFail = !!b.tunnelsSaveFail; // true：tunnels.json 写不进去（新增、修改隧道、只删本机记录，以及穿透平台账户的新建、导入、连平台一起删）
       if (Array.isArray(b.tunnels)) state.tunnels = b.tunnels; // 整份换掉（空数组 = 一条隧道都没有，看空状态用）
@@ -3942,10 +3959,11 @@ function handler(state, ui, portOf) {
       // lastStartError：上一次启动没起来的原因（startFail 那台点启动时记下，成功启动清掉）
       // backupDir 同真后端（当前备份根下面按服务器名）；mods、backups 是仿真自己存的插件 / 模组和备份清单，不在列表里
       if (p === "/api/instances" && m === "GET") {
-        const data = insts().map(({ mods, backups, importPending, ...i }) => {
+        const data = insts().map(({ mods, backups, importPending, hasIcon, ...i }) => {
           const lp = state.instPending[i.name];
           const pend = lp ? (lp.pending || []).length + (lp.skipped || []).length : Math.floor(Number(importPending) || 0);
-          return { ...i, ...stage3InstExtra(state, i), connectPort: i.connectPort ?? i.port, backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name, ...(pend > 0 ? { importPending: pend } : {}) };
+          const iconExtra = hasIcon && !i.iconUrl ? { iconUrl: `/api/instances/${encodeURIComponent(i.name)}/icon?v=1730000000` } : {};
+          return { ...i, ...stage3InstExtra(state, i), ...iconExtra, connectPort: i.connectPort ?? i.port, backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name, ...(pend > 0 ? { importPending: pend } : {}) };
         });
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         return res.end(JSON.stringify({ ok: true, data, duplicates: state.empty ? [] : (state.duplicateDirs || []), broken: state.empty ? [] : (state.brokenInstances || []), local: state.local !== false }));
@@ -4999,6 +5017,7 @@ function stage4InitState(state, ui) {
     hasWindow: true,
     saveAsPath: null, // null = 默认路径，"" = 取消，string = 指定保存路径
     failTunnelMove: false,
+    warnOldPlatformKept: false,
     failModUpdate: false,
     failBuild: false,
     consoleLines: {}, // instName -> string[]
@@ -5014,6 +5033,11 @@ function stage4InitState(state, ui) {
     moveSeq: 0,
     updateSeq: 0,
     buildSeq: 0,
+    musicConnectingPolls: 0,
+    musicCastPolls: 0,
+    musicVoicePort: {},
+    companionLink: {},
+    gameaiLocal: null,
   };
 }
 function stage4MockState(state, b) {
@@ -5023,9 +5047,34 @@ function stage4MockState(state, b) {
   if ("hasWindow" in b) s4.hasWindow = !!b.hasWindow;
   if ("saveAsPath" in b) s4.saveAsPath = b.saveAsPath;
   if ("failTunnelMove" in b) s4.failTunnelMove = !!b.failTunnelMove;
+  if ("warnOldPlatformKept" in b) s4.warnOldPlatformKept = !!b.warnOldPlatformKept;
   if ("failModUpdate" in b) s4.failModUpdate = !!b.failModUpdate;
   if ("failBuild" in b) s4.failBuild = !!b.failBuild;
   if (b.consoleLines && typeof b.consoleLines === "object") Object.assign(s4.consoleLines || (s4.consoleLines = {}), b.consoleLines);
+  if (b.consoleFill && typeof b.consoleFill === "object") {
+    s4.consoleLines = s4.consoleLines || {};
+    for (const [k, spec] of Object.entries(b.consoleFill)) {
+      const n = typeof spec === "number" ? spec : Number(spec && spec.count) || 0;
+      const matchEvery = typeof spec === "object" && spec ? (Number(spec.matchEvery) || 0) : 0;
+      const matchTag = (typeof spec === "object" && spec && spec.matchTag) || "NEEDLE_HIT";
+      if (n > 0) {
+        const arr = new Array(n);
+        for (let idx = 0; idx < n; idx++) {
+          const hit = matchEvery > 0 && (idx === n - 1 || idx % matchEvery === 0);
+          arr[idx] = `[12:00:00 INFO]: ${hit ? matchTag + " " : ""}line-${idx + 1}`;
+        }
+        s4.consoleLines[k] = arr;
+      }
+    }
+  }
+  if (b.consolePush && typeof b.consolePush === "object") {
+    for (const [k, val] of Object.entries(b.consolePush)) {
+      const it = state.instances.find(x => x.name === k);
+      if (!it) continue;
+      const list = Array.isArray(val) ? val : [val];
+      for (const line of list) stage4EmitConsole(state, it, String(line));
+    }
+  }
   if (b.diag && typeof b.diag === "object") Object.assign(s4.diag || (s4.diag = {}), b.diag);
   if (b.addons && typeof b.addons === "object") {
     s4.addons = s4.addons || {};
@@ -5045,6 +5094,17 @@ function stage4MockState(state, b) {
       if (it && pl && typeof pl === "object") it._s4Players = JSON.parse(JSON.stringify(pl));
     }
   }
+  if ("musicConnectingPolls" in b) { s4.musicConnectingPolls = Number(b.musicConnectingPolls) || 0; s4.musicCastPolls = 0; }
+  if (b.musicVoicePort && typeof b.musicVoicePort === "object") Object.assign(s4.musicVoicePort || (s4.musicVoicePort = {}), b.musicVoicePort);
+  if (b.musicForceStop && typeof b.musicForceStop === "object") {
+    const instName = b.musicForceStop.inst;
+    if (state.music && state.music.broadcast && state.music.broadcast.inst === instName) {
+      state.music.broadcast = null;
+      musicInst(state.music, instName).last = { reason: b.musicForceStop.reason || "音源程序已退出", at: new Date().toISOString(), error: false };
+    }
+  }
+  if (b.companionLink && typeof b.companionLink === "object") Object.assign(s4.companionLink || (s4.companionLink = {}), b.companionLink);
+  if ("gameaiLocal" in b) s4.gameaiLocal = b.gameaiLocal === null ? null : !!b.gameaiLocal;
 }
 function stage4ExpandMore(lines, tagged) {
   const levels = [];
@@ -5133,6 +5193,88 @@ function stage4ConsoleRaw(state, i) {
   }
   return CONSOLE;
 }
+const stage4ConsoleSubs = new WeakMap(); // state -> Map<instName, Set<res>>（不挂在 state 上，免得 /__mock/state JSON 序列化失败）
+function stage4ConsoleSubSet(state, name, create = false) {
+  let byInst = stage4ConsoleSubs.get(state);
+  if (!byInst) {
+    if (!create) return null;
+    byInst = new Map();
+    stage4ConsoleSubs.set(state, byInst);
+  }
+  let set = byInst.get(name);
+  if (!set && create) {
+    set = new Set();
+    byInst.set(name, set);
+  }
+  return set || null;
+}
+function stage4EmitConsole(state, instObj, line) {
+  const s4 = state.stage4 || (state.stage4 = {});
+  s4.consoleLines = s4.consoleLines || {};
+  if (!Array.isArray(s4.consoleLines[instObj.name])) {
+    s4.consoleLines[instObj.name] = stage4ConsoleRaw(state, instObj).slice();
+  }
+  s4.consoleLines[instObj.name].push(line);
+  if (s4.consoleLines[instObj.name].length > 50000) {
+    s4.consoleLines[instObj.name].splice(0, s4.consoleLines[instObj.name].length - 50000);
+  }
+  const subs = stage4ConsoleSubSet(state, instObj.name, false);
+  if (!subs || !subs.size) return;
+  const payload = `data: ${JSON.stringify(line)}\n\n`;
+  for (const r of [...subs]) {
+    if (r.writableEnded || r.destroyed) { subs.delete(r); continue; }
+    try { r.write(payload); } catch { subs.delete(r); }
+  }
+}
+let _stage4IconPngBuf = null;
+function stage4MockIconPNG() {
+  if (_stage4IconPngBuf) return _stage4IconPngBuf;
+  const zlib = require("zlib");
+  const w = 64, h = 64;
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    const row = y * (w * 4 + 1);
+    raw[row] = 0;
+    for (let x = 0; x < w; x++) {
+      const off = row + 1 + x * 4;
+      const border = x < 4 || x >= w - 4 || y < 4 || y >= h - 4;
+      raw[off] = border ? 48 : 88;
+      raw[off + 1] = border ? 128 : 186;
+      raw[off + 2] = border ? 72 : 112;
+      raw[off + 3] = 255;
+    }
+  }
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[n] = c >>> 0;
+  }
+  const chunk = (type, data) => {
+    const t = Buffer.from(type, "ascii");
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    let c = 0xffffffff;
+    for (const buf of [t, data]) {
+      for (let k = 0; k < buf.length; k++) c = crcTable[(c ^ buf[k]) & 0xff] ^ (c >>> 8);
+    }
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE((c ^ 0xffffffff) >>> 0, 0);
+    return Buffer.concat([len, t, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  _stage4IconPngBuf = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", zlib.deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+  return _stage4IconPngBuf;
+}
 async function stage4Handler(state, req, res, p, m, seg, u) {
   const s4 = state.stage4 || (state.stage4 = {});
 
@@ -5150,6 +5292,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
   // 1. 隧道原子迁移 C9（POST /api/tunnels/{id}/move）
   if (seg[2] === "tunnels" && seg[3] && seg[4] === "move" && m === "POST") {
     if (!state.local) { err(res, 403, "穿透平台账户的连接、节点和平台上的隧道只能在运行 MineDeck 的电脑上操作"); return true; }
+    if (loadFail(state, res, 503)) return true;
     const b = await readBody(req);
     const id = seg[3];
     const old = state.tunnels.find(x => x.id === id);
@@ -5159,34 +5302,70 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     const tid = `task-tunnel-move-${++s4.moveSeq}`;
     s4.lastTunnelMove = { id, ...b, provider: prov, taskId: tid };
     const failed = !!s4.failTunnelMove;
+    const oldVoice = b.moveVoice
+      ? state.tunnels.find(x => x.boundInstance === old.boundInstance && x.purpose === "voice")
+      : null;
+    const impPt = b.proxyId
+      ? ((state.accounts && state.accounts[prov] && Array.isArray(state.accounts[prov].tunnels))
+        ? state.accounts[prov].tunnels.find(x => acctNormId(x.proxyId) === acctNormId(b.proxyId))
+        : null)
+      : null;
+    const nextNodeId = b.node || (impPt && impPt.nodeId) || old.nodeId || 42;
+    const nextAddr = (impPt && impPt.address) || `${prov}-n${nextNodeId}.example.com:25565`;
     if (!failed) {
       const nextId = `tun-moved-${s4.moveSeq}`;
       const nextTun = {
         ...old,
         id: nextId,
         provider: prov,
-        nodeId: b.node || old.nodeId || 42,
-        nodeName: `新节点 #${b.node || 42}`,
-        publicAddr: `${prov}-n${b.node || 42}.example.com:25565`,
+        ...(b.proxyId ? { proxyId: acctNormId(b.proxyId) || String(b.proxyId).trim() } : {}),
+        ...(impPt && impPt.name ? { platformName: impPt.name } : {}),
+        nodeId: nextNodeId,
+        nodeName: (impPt && impPt.nodeName) || `新节点 #${nextNodeId}`,
+        publicAddr: nextAddr,
         running: true,
         online: true,
       };
-      state.tunnels = state.tunnels.filter(x => x.id !== id).concat([nextTun]);
+      let nextList = state.tunnels.filter(x => x.id !== id).concat([nextTun]);
+      if (oldVoice) {
+        const vNode = b.voiceNode || b.node || oldVoice.nodeId || 42;
+        const nextVoice = {
+          ...oldVoice,
+          id: `tun-voice-moved-${s4.moveSeq}`,
+          provider: prov,
+          nodeId: vNode,
+          nodeName: `新节点 #${vNode}`,
+          publicAddr: `${prov}-n${vNode}.example.com:34567`,
+          running: true,
+          online: true,
+        };
+        nextList = nextList.filter(x => x.id !== oldVoice.id).concat([nextVoice]);
+      }
+      state.tunnels = nextList;
     }
+    const steps = [
+      { name: b.proxyId ? "导入已有隧道" : "创建新隧道", status: "done" },
+      { name: "启动并验证连接", status: failed ? "error" : "done" },
+      { name: "切换并清理旧隧道", status: failed ? "pending" : "done" },
+      ...(oldVoice ? [{ name: "同步迁移语音隧道", status: failed ? "pending" : "done" }] : []),
+    ];
     state.taskList.push({
       id: tid,
       title: `迁移隧道「${old.name}」到 ${prov === "openfrp" ? "OpenFrp" : "樱花穿透"}`,
       kind: "tunnel-move",
       inst: old.boundInstance || "",
-      steps: [
-        { name: b.proxyId ? "导入已有隧道" : "创建新隧道", status: "done" },
-        { name: "启动并验证连接", status: failed ? "error" : "done" },
-        { name: "切换并清理旧隧道", status: failed ? "pending" : "done" },
-      ],
+      steps,
       log: failed ? ["新隧道连接超时，已清理新隧道，原隧道保持不变"] : ["新隧道已上线并完成无中断切换"],
+      warnings: !failed && s4.warnOldPlatformKept
+        ? [{
+          kind: "old-platform-kept",
+          title: "旧隧道已从本机移除，但未能从原平台删除",
+          note: `新隧道已接管并在线；原平台上的旧隧道「${old.name}」请稍后在服务商后台手动清理`,
+        }]
+        : [],
       ended: true,
       error: failed ? "新隧道未能成功上线（原隧道未受影响）：等待新隧道连接超时" : "",
-      result: failed ? "" : `${prov}-n${b.node || 42}.example.com:25565`,
+      result: failed ? "" : nextAddr,
     });
     ok(res, { taskId: tid });
     return true;
@@ -5202,7 +5381,25 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
   if (seg[2] !== "instances" || !seg[3]) return false;
   const name = seg[3], sub = seg[4] || "";
   const i = state.instances.find(x => x.name === name);
-  if (!i) return false;
+  if (!i) {
+    if (sub === "icon" && !seg[5] && m === "GET") {
+      err(res, 404, "服务器不存在：" + name);
+      return true;
+    }
+    return false;
+  }
+
+  // 1.4 服务器自定义图标（GET /api/instances/{name}/icon，补 4）
+  if (sub === "icon" && !seg[5] && m === "GET") {
+    if (!i.hasIcon) {
+      err(res, 404, "该服务器没有可用的图标");
+      return true;
+    }
+    const pngBuf = stage4MockIconPNG();
+    res.writeHead(200, { "Content-Type": "image/png", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=60" });
+    res.end(pngBuf);
+    return true;
+  }
 
   // 1.5 诊断覆写（含 javaBroken 测试场景，不依赖 stage4.active）
   if (sub === "diag" && !seg[5] && m === "GET" && s4.diag && name in s4.diag) {
@@ -5275,9 +5472,11 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     const noBrowse = i.core === "other";
     const isPlug = plugCores.has(i.core);
     const dir = isPlug ? "plugins" : "mods";
-    const items = stage4AddonsOf().map(x => ({ ...x, ...(noBrowse ? { update: undefined } : {}) }));
+    const qUpdates = new URL(req.url, "http://x").searchParams.get("updates");
+    const skipUpdates = noBrowse || qUpdates === "0" || qUpdates === "false";
+    const items = stage4AddonsOf().map(x => ({ ...x, ...(skipUpdates ? { update: undefined } : {}) }));
     const disabled = items.filter(x => x.disabled).length;
-    const updatable = noBrowse ? 0 : items.filter(x => x.update).length;
+    const updatable = skipUpdates ? 0 : items.filter(x => x.update).length;
     const out = {
       dir,
       core: i.core,
@@ -5492,7 +5691,36 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
   // 7. 控制台 SSE 带 ?expand=1（不带时交回原 handler，旧测试零影响）
   if (sub === "console" && !seg[5] && m === "GET" && u.searchParams.get("expand") === "1") {
     const raw = stage4ConsoleRaw(state, i);
-    sse(res, stage4ExpandMore(raw, true));
+    const expanded = stage4ExpandMore(raw, true);
+    res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" });
+    if (expanded.length) {
+      const chunk = expanded.map(l => `data: ${JSON.stringify(l)}\n\n`).join("");
+      res.write(chunk);
+    }
+    const subs = stage4ConsoleSubSet(state, name, true);
+    subs.add(res);
+    req.on("close", () => subs.delete(res));
+    return true;
+  }
+
+  // 7.5 命令接口（新界面连着 ?expand=1 或显式 s4.active 时照 Go 回显 "> cmd" 到 SSE，不干扰旧 tests.js）
+  if (sub === "command" && m === "POST" && (s4.active || (stage4ConsoleSubSet(state, name, false)?.size || 0) > 0)) {
+    const b = await readBody(req);
+    const cmd = String(b.cmd || "").trim();
+    (state.commands || (state.commands = [])).push({ inst: name, cmd });
+    const gm = cmd.match(/^\/?gamerule\s+([a-zA-Z_]+)\s+(true|false)$/i);
+    if (gm) {
+      const ruleToProp = { pvp: "pvp", allowNether: "allow-nether", commandBlocksEnabled: "enable-command-block", doMobSpawning: "spawn-monsters", spawnMonsters: "spawn-monsters" };
+      const propKey = ruleToProp[gm[1]];
+      if (propKey) {
+        if (!i.gamerules) i.gamerules = {};
+        i.gamerules[propKey] = gm[2].toLowerCase();
+      }
+    }
+    if (/^\/?whitelist\s+on$/i.test(cmd)) i.whitelistOn = true;
+    if (/^\/?whitelist\s+off$/i.test(cmd)) i.whitelistOn = false;
+    if (cmd) stage4EmitConsole(state, i, "> " + cmd);
+    ok(res, "ok");
     return true;
   }
 
@@ -5523,24 +5751,6 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       if (k === "max-players" && +v > 0) i.maxPlayers = +v;
       if (k === "motd") i.motd = v;
     }
-    ok(res, "ok");
-    return true;
-  }
-  if (sub === "command" && m === "POST") {
-    const b = await readBody(req);
-    const cmd = String(b.cmd || "").trim();
-    (state.commands || (state.commands = [])).push({ inst: name, cmd });
-    const gm = cmd.match(/^\/?gamerule\s+([a-zA-Z_]+)\s+(true|false)$/i);
-    if (gm) {
-      const ruleToProp = { pvp: "pvp", allowNether: "allow-nether", commandBlocksEnabled: "enable-command-block", doMobSpawning: "spawn-monsters", spawnMonsters: "spawn-monsters" };
-      const propKey = ruleToProp[gm[1]];
-      if (propKey) {
-        if (!i.gamerules) i.gamerules = {};
-        i.gamerules[propKey] = gm[2].toLowerCase();
-      }
-    }
-    if (/^\/?whitelist\s+on$/i.test(cmd)) i.whitelistOn = true;
-    if (/^\/?whitelist\s+off$/i.test(cmd)) i.whitelistOn = false;
     ok(res, "ok");
     return true;
   }
@@ -5626,6 +5836,62 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
   }
   if (sub === "diag" && m === "GET" && s4.diag && s4.diag[name]) {
     ok(res, s4.diag[name]);
+    return true;
+  }
+  if (sub === "music" && !seg[5] && m === "GET") {
+    musicSync(state);
+    const v = musicStatus(state, i);
+    if (i.core === "forge" && /^1\.(1[0-8]|8|7)\./.test(i.mc || "")) {
+      v.supported = false;
+      v.reason = `音乐共享仅支持 1.19.4 及以上版本（当前为 Forge ${i.mc}）`;
+    }
+    if (s4.musicVoicePort && name in s4.musicVoicePort) {
+      v.voice = { ...(v.voice || {}), found: true, port: s4.musicVoicePort[name] };
+    }
+    if (v.broadcast && s4.musicConnectingPolls > 0) {
+      s4.musicCastPolls = (s4.musicCastPolls || 0) + 1;
+      if (s4.musicCastPolls <= s4.musicConnectingPolls) {
+        v.broadcast = { ...v.broadcast, phase: "connecting", listeners: -1, buffered: 0, rttMs: 0, sent: 0 };
+      }
+    }
+    ok(res, v);
+    return true;
+  }
+  if (sub === "music" && seg[5] === "start" && m === "POST") {
+    s4.musicCastPolls = 0;
+    return false;
+  }
+  if (sub === "companion" && s4.companionLink && s4.companionLink[name]) {
+    const ov = s4.companionLink[name];
+    if (!seg[5] && m === "GET") {
+      const v = cpView(state, i);
+      v.link = { ...(v.link || {}), ...ov };
+      if (v.link.state !== "live") v.companions = [];
+      ok(res, v);
+      return true;
+    }
+    if (seg[5] === "settings" && m === "PUT") {
+      const b = await readBody(req);
+      const c = cpInst(state, name);
+      if (typeof b.enabled === "boolean") c.settings.enabled = b.enabled;
+      if (b.maxCompanions != null) c.settings.maxCompanions = b.maxCompanions;
+      if (Array.isArray(b.attackDeny)) c.settings.attackDeny = b.attackDeny.slice();
+      if (Array.isArray(b.zones)) c.settings.zones = JSON.parse(JSON.stringify(b.zones));
+      const v = cpView(state, i);
+      v.link = { ...(v.link || {}), ...ov };
+      if (v.link.state !== "live") v.companions = [];
+      ok(res, v);
+      return true;
+    }
+    if (["spawn", "despawn", "stop"].includes(seg[5]) && m === "POST" && ov.state !== "live") {
+      err(res, 409, "伙伴模组尚未连接");
+      return true;
+    }
+  }
+  if (sub === "gameai" && !seg[5] && m === "GET" && typeof s4.gameaiLocal === "boolean") {
+    const v = gcView(state, i);
+    v.local = s4.gameaiLocal;
+    ok(res, v);
     return true;
   }
   return false;

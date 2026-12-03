@@ -2,7 +2,7 @@
 // 负责：120px 页头（封面条、核心像素头像、KPI、收藏、更多菜单、状态、重启、启停、联机地址、常驻提示胶囊与浮层），
 // 200px 左侧滑动标签与子页导航（按核心过滤），以及右侧内容面板的 ctx.child 切换与 3 秒轮询防抖刷新。
 
-import { isLeft } from "../../core/api.js";
+import { isLeft, streamURL } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { esc, h, viewW, zoomK } from "../../core/dom.js";
 import { ms, reduced } from "../../core/motion.js";
@@ -101,13 +101,6 @@ function coreKeyOf(core) {
   return Object.prototype.hasOwnProperty.call(CORE_COLORS, core) ? core : "unknown";
 }
 
-function avatarHTML(inst) {
-  if (inst.iconUrl) {
-    return `<span class="px-avatar is-icon" aria-hidden="true"><img src="${esc(inst.iconUrl)}" alt="" draggable="false"></span>`;
-  }
-  return avatar(coreKeyOf(inst.core), "", 32);
-}
-
 // 各标签按需加载注册表（前端结构第三节：每个标签自带 styles 清单，经 loadStyles 一次加载）
 const TAB_LOADERS = {
   players: () => import("./players.js"),
@@ -151,6 +144,9 @@ export function mount(ctx) {
   let lastHeadSig = "";
   let lastNavSig = "";
   let pendingFocus = "";
+  let cachedAvatarKey = "";
+  let cachedAvatarEl = null;
+  let cachedAvatarFailed = false;
 
   // 常驻提示浮层
   let ntpEl = null;
@@ -198,6 +194,9 @@ export function mount(ctx) {
     shellNodes = null;
     lastHeadSig = "";
     lastNavSig = "";
+    cachedAvatarKey = "";
+    cachedAvatarEl = null;
+    cachedAvatarFailed = false;
   }
 
   function renderLoading() {
@@ -441,6 +440,36 @@ export function mount(ctx) {
 
   let headLiveNodes = null;
 
+  function getAvatarNode(targetInst) {
+    const url = targetInst.iconUrl || "";
+    const key = `${targetInst.name}|${targetInst.core}|${url}`;
+    const fallback = () => h("span", { html: avatar(coreKeyOf(targetInst.core), "", 32) }).firstElementChild;
+    if (cachedAvatarEl && cachedAvatarKey === key && !cachedAvatarFailed) {
+      return cachedAvatarEl;
+    }
+    if (cachedAvatarKey === key && cachedAvatarFailed) {
+      return fallback();
+    }
+    cachedAvatarKey = key;
+    cachedAvatarFailed = false;
+    if (!url) {
+      cachedAvatarEl = fallback();
+      return cachedAvatarEl;
+    }
+    const src = url.startsWith("/") ? streamURL(url) : url;
+    const img = h("img", { src, alt: "", draggable: "false" });
+    const wrap = h("span", { class: "px-avatar is-icon", "aria-hidden": "true" }, img);
+    img.addEventListener("error", () => {
+      if (cachedAvatarEl !== wrap) return;
+      cachedAvatarFailed = true;
+      const fb = fallback();
+      cachedAvatarEl = fb;
+      if (wrap.isConnected) wrap.replaceWith(fb);
+    }, { once: true });
+    cachedAvatarEl = wrap;
+    return wrap;
+  }
+
   function patchHeaderLive() {
     if (!inst || !headLiveNodes) return;
     const st = inst.status || "stopped";
@@ -483,7 +512,7 @@ export function mount(ctx) {
 
     const st = inst.status || "stopped";
     const cover = h("div", { class: "in-cover", "data-core": coreKeyOf(inst.core) });
-    cover.insertAdjacentHTML("beforeend", avatarHTML(inst));
+    cover.appendChild(getAvatarNode(inst));
     cover.appendChild(h("div", { class: "in-title" },
       h("div", { class: "in-nm", text: inst.name }),
       h("div", { class: "in-meta", text: `${coreLabel(inst.core)} · ${inst.mc || ""}` }),
@@ -741,6 +770,7 @@ export function mount(ctx) {
       getInst: () => inst,
       isLocal: () => local,
       getTunnels: () => tunnels,
+      getTunnelsError: () => tunnelsLoadErr,
       getLanIP: () => lanIP,
       getPending: () => pendingData,
       refresh: () => fetchAll(),
@@ -767,18 +797,33 @@ export function mount(ctx) {
     if (tabKey === "console") {
       activeTabHandle = mountConsole(childCtx, tabShell);
     } else if (TAB_LOADERS[tabKey]) {
-      shellNodes.cp.replaceChildren(skeletonRows({ count: 6, widths: [72, 54, 66, 48, 60, 42] }));
-      childCtx.run(async () => {
-        const mod = await TAB_LOADERS[tabKey]();
-        if (mySeq !== tabMountSeq || activeTabCtx !== childCtx) return;
-        if (mod && Array.isArray(mod.styles) && mod.styles.length) {
-          await router.loadStyles(mod.styles);
-        }
-        if (mySeq !== tabMountSeq || activeTabCtx !== childCtx) return;
-        if (mod && typeof mod.mount === "function") {
-          activeTabHandle = await mod.mount(childCtx, tabShell);
-        }
-      });
+      const loadTab = () => {
+        shellNodes.cp.replaceChildren(skeletonRows({ count: 6, widths: [72, 54, 66, 48, 60, 42] }));
+        return childCtx.run(async () => {
+          try {
+            const mod = await TAB_LOADERS[tabKey]();
+            if (mySeq !== tabMountSeq || activeTabCtx !== childCtx) return;
+            if (mod && Array.isArray(mod.styles) && mod.styles.length) {
+              await router.loadStyles(mod.styles);
+            }
+            if (mySeq !== tabMountSeq || activeTabCtx !== childCtx) return;
+            if (mod && typeof mod.mount === "function") {
+              const handle = await mod.mount(childCtx, tabShell);
+              if (mySeq !== tabMountSeq || activeTabCtx !== childCtx) {
+                if (handle && typeof handle.destroy === "function") handle.destroy();
+                return;
+              }
+              activeTabHandle = handle;
+            }
+          } catch (e) {
+            if (isLeft(e)) return;
+            if (mySeq !== tabMountSeq || activeTabCtx !== childCtx) return;
+            const node = errorState("无法加载此页面", e, { onRetry: loadTab });
+            if (node) shellNodes.cp.replaceChildren(h("div", { class: "in-cp-ph" }, node));
+          }
+        });
+      };
+      loadTab();
     } else {
       shellNodes.cp.replaceChildren(h("div", { class: "in-cp-ph" }, emptyState({
         icon: "info",
@@ -789,20 +834,27 @@ export function mount(ctx) {
   }
 
   let fetchSeq = 0;
+  let tunnelsLoadErr = null;
 
   async function fetchAll() {
     const seq = ++fetchSeq;
     const targetName = instName;
     let instRes;
+    let tunErr = null;
     try {
       const [ir, tu, pend] = await Promise.all([
         ctx.api.get("/api/instances", { full: true }),
-        ctx.api.get("/api/tunnels").catch(e => { if (isLeft(e)) throw e; return null; }),
+        ctx.api.get("/api/tunnels").catch(e => { if (isLeft(e)) throw e; tunErr = e; return null; }),
         ctx.api.get(`/api/instances/${encodeURIComponent(targetName)}/import-pending`).catch(e => { if (isLeft(e)) throw e; return null; }),
       ]);
       instRes = ir;
       if (seq !== fetchSeq || targetName !== instName) return;
-      if (Array.isArray(tu)) tunnels = tu;
+      if (Array.isArray(tu)) {
+        tunnels = tu;
+        tunnelsLoadErr = null;
+      } else if (tunErr) {
+        tunnelsLoadErr = tunErr;
+      }
       if (pend && typeof pend === "object") {
         pendingData = {
           pending: Array.isArray(pend.pending) ? pend.pending : [],
@@ -811,6 +863,7 @@ export function mount(ctx) {
       }
     } catch (e) {
       if (isLeft(e)) throw e;
+      if (seq !== fetchSeq || targetName !== instName) return;
       if (e && e.needLogin) return;
       if (!firstLoaded) renderError(e);
       return;
@@ -865,6 +918,7 @@ export function mount(ctx) {
         reqTab = nextTab;
         reqSub = nextSub;
         inst = null;
+        tunnelsLoadErr = null;
         pendingData = { pending: [], skipped: [] };
         firstLoaded = false;
         renderLoading();
