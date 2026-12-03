@@ -409,4 +409,32 @@ module.exports = {
     await t.until(() => page.locator('.as-md:has-text("无法读取主机上的文件")').isVisible(), "局域网会话应提示无法读取主机文件");
     t.eq(await page.locator(".as-cd.as-rd").count(), 0, "局域网会话绝不应出现读取本机文件卡片");
   },
+
+  "读文件工具从「执行中」变成被拦下或待确认时就地换掉那一行，不留下转圈的旧行": async t => {
+    const page = await t.open("#/");
+    const rows = await page.evaluate(async () => {
+      const { syncAsstItem } = await import("/next/js/shell/assistant/render.js");
+      const cb = { onSent() {}, onConfirm() {}, onReject() {}, onDecideRead() {} };
+      const args = { path: "D:\\x\\notes.txt", reason: "看看" };
+      const run = (tool, busy) => {
+        const it = { id: "a1", tools: [tool] };
+        return { it, session: { items: [it], busy } };
+      };
+      const out = {};
+      for (const [k, status] of [["blocked", "blocked"], ["pending", "pending"]]) {
+        const el = document.createElement("div");
+        document.body.appendChild(el);
+        const r1 = run({ id: "call_1", name: "file_read", title: "读取本机文件", status: "running", args }, true);
+        syncAsstItem(el, r1.it, { session: r1.session, ...cb });
+        const r2 = run({ id: "call_1", name: "file_read", status, args, proposal: { id: "rd_1", kind: "read", path: args.path, label: "notes.txt" } }, false);
+        syncAsstItem(el, r2.it, { session: r2.session, ...cb });
+        out[k] = [...el.querySelectorAll(".as-tls > *")].map(e => e.className);
+        el.remove();
+      }
+      return out;
+    });
+    t.eq(rows.blocked, ["as-tr blocked"], "被拦下以后只应剩被拦下的那一行");
+    t.eq(rows.pending.length, 1, "转成待确认卡片以后只应剩卡片一项：" + JSON.stringify(rows.pending));
+    t.ok(!rows.pending.some(c => c.includes("running")), "不应留下「执行中」的旧行");
+  },
 };

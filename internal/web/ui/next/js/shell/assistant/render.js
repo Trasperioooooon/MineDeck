@@ -741,8 +741,9 @@ export function syncAsstItem(el, it, { session, onSent, onConfirm, onReject, onD
       else el.prepend(tls);
     }
     for (const t of tools) {
-      const sel = t.proposal ? `[data-pid="${CSS.escape(t.proposal.id)}"]` : `[data-t="${CSS.escape(t.id)}"]`;
-      let node = tls.querySelector(`:scope > ${sel}`);
+      // 工具先以「执行中」的普通行出现（只有 data-t），后端判定以后才带上提案（data-pid），两种都要认得
+      let node = t.proposal ? tls.querySelector(`:scope > [data-pid="${CSS.escape(t.proposal.id)}"]`) : null;
+      if (!node) node = tls.querySelector(`:scope > [data-t="${CSS.escape(t.id)}"]`);
       const sig = toolSig(t);
       if (!node) {
         node = renderToolNode(t, it.id, { onSent, onConfirm, onReject, onDecideRead });
