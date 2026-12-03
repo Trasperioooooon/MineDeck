@@ -332,7 +332,7 @@ export function mountModpack(ctx) {
             type: "button",
             class: "k-btn k-btn-sm",
             text: "去设置",
-            onclick: () => go("/settings/downloads"),
+            onclick: () => go("/settings/download"),
           }),
         );
       } else if (s.pendingCount > 0) {

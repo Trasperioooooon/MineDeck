@@ -462,6 +462,7 @@ export function mount(ctx) {
   }
 
   function progText(job) {
+    if (job.stage === "wait") return "等待下载…";
     if (job.stage === "check") return "正在检查…";
     if (job.kind === "redl") {
       return job.pct > 0 ? `正在重新下载… ${job.pct}%` : (job.label || "正在重新下载…");
@@ -497,7 +498,7 @@ export function mount(ctx) {
     if (!st.local) {
       setHold(rdBtn, REMOTE_MSG);
     } else if (job) {
-      setIdle(rdBtn, true, job.stage === "check" ? "正在检查…" : "正在下载…");
+      setIdle(rdBtn, true, job.stage === "wait" ? "正在等待下载…" : job.stage === "check" ? "正在检查…" : "正在下载…");
     } else {
       const rdWhy = blockRedlReason(m, us, broke);
       if (rdWhy) setHold(rdBtn, rdWhy);
@@ -516,7 +517,7 @@ export function mount(ctx) {
     if (!st.local) {
       setHold(rmBtn, REMOTE_MSG);
     } else if (job) {
-      setIdle(rmBtn, true, "正在下载，完成后才能卸载");
+      setIdle(rmBtn, true, job.stage === "wait" ? "正在等待下载，完成后才能卸载" : "正在下载，完成后才能卸载");
     } else {
       const rmWhy = blockRemoveReason(m, us);
       if (rmWhy) setHold(rmBtn, rmWhy);
@@ -785,14 +786,18 @@ export function mount(ctx) {
       const steps = Array.isArray(t && t.steps) ? t.steps : [];
       const checking = steps.some(s => s && s.status === "running" && /检查/.test(String(s.name || "")));
       const pct = t && t.total > 0 ? Math.min(99, Math.round((t.done || 0) * 100 / t.total)) : 0;
+      const lbl = String((t && t.label) || "").trim();
+      const waiting = !checking && pct === 0 && (Number(t && t.done) || 0) === 0 && (Number(t && t.total) || 0) === 0 && !lbl;
       const job = st.jobs.get(major);
       if (job) {
-        job.stage = checking ? "check" : "dl";
+        const nextStage = checking ? "check" : waiting ? "wait" : "dl";
+        const stageChanged = job.stage !== nextStage;
+        job.stage = nextStage;
         job.pct = pct;
-        job.label = (t && t.label) || "";
+        job.label = lbl;
         const row = [...leftList.querySelectorAll(".sj-row")].find(el => el.dataset.sjK === `p${major}`);
         const progEl = row && row.querySelector(".sj-prog");
-        if (progEl && !checking) progEl.textContent = progText(job);
+        if (progEl && !checking && !stageChanged) progEl.textContent = progText(job);
         else paintLeft();
       }
       try {
@@ -805,7 +810,8 @@ export function mount(ctx) {
 
   async function startJavaTask(major, kind) {
     if (!st.local || st.jobs.has(major)) return;
-    st.jobs.set(major, { kind, stage: "dl", pct: 0, label: "" });
+    const hasActive = st.jobs.size > 0;
+    st.jobs.set(major, { kind, stage: hasActive ? "wait" : "wait", pct: 0, label: "" });
     paintLeft();
     try {
       const endpoint = kind === "redl" ? "/api/javas/redownload" : "/api/javas/download";
@@ -838,10 +844,10 @@ export function mount(ctx) {
       const disabled = !!job || has;
       return {
         label: `Java ${m}`,
-        sub: job ? (job.stage === "check" ? "正在检查" : "正在下载") : has ? "已下载" : inc ? "残留" : "",
+        sub: job ? (job.stage === "wait" ? "等待下载" : job.stage === "check" ? "正在检查" : "正在下载") : has ? "已下载" : inc ? "残留" : "",
         icon: disabled ? "" : "download",
         disabled,
-        reason: job ? `Java ${m} 正在下载中` : has ? `Java ${m} 已下载` : "",
+        reason: job ? (job.stage === "wait" ? `Java ${m} 正在等待下载` : `Java ${m} 正在下载中`) : has ? `Java ${m} 已下载` : "",
         tip: inc ? "下载后替换残留的文件夹" : "",
         onSelect: () => startJavaTask(m, "dl"),
       };
@@ -968,6 +974,32 @@ export function mount(ctx) {
   ctx.sub(appInfo, syncInfo);
   paintChrome();
 
+  async function resumeRunningJavaTasks() {
+    let list;
+    try {
+      list = await ctx.api.get("/api/tasks");
+    } catch {
+      return;
+    }
+    if (!alive || !Array.isArray(list)) return;
+    let added = false;
+    for (const t of list) {
+      if (!t || t.ended || t.kind !== "java") continue;
+      const m = /(?:重新)?下载\s*Java\s*(\d+)/i.exec(String(t.title || ""));
+      if (!m) continue;
+      const major = Number(m[1]);
+      if (!Number.isInteger(major) || major < 8 || st.jobs.has(major)) continue;
+      const kind = /重新/.test(String(t.title || "")) ? "redl" : "dl";
+      const checking = /检查/.test(String(t.step || ""));
+      const lbl = String(t.label || "").trim();
+      const stage = checking ? "check" : (lbl ? "dl" : "wait");
+      st.jobs.set(major, { kind, stage, pct: 0, label: lbl });
+      added = true;
+      ctx.run(() => pollJavaTask(major, t.id, kind));
+    }
+    if (added && alive) paintLeft();
+  }
+
   // ---- 首次载入并自动检查 ----
   ctx.run(async () => {
     const info = await appInfo.load().catch(() => null);
@@ -975,7 +1007,8 @@ export function mount(ctx) {
     const ok = await loadJavas();
     if (ok && alive) {
       setSplit(st.split, false);
-      if (st.local) await checkAll();
+      await resumeRunningJavaTasks();
+      if (alive && st.local) await checkAll();
     }
   });
 

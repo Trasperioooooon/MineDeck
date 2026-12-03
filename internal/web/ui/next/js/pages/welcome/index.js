@@ -206,7 +206,7 @@ export function mountWelcome({ el, info, onDone }) {
         label: "下载源",
         onChange: v => { state.src = v; },
       });
-      const srvDir = (info && info.serversDir) || (cfg.serversDir) || (withSep(info && info.baseDir) + "servers");
+      const srvDir = (info && info.serversRoot) || (cfg.serversDir) || (withSep(info && info.base) + "servers");
       fieldsCol = h("div", { class: "wl-col wl-fields" },
         h("div", { class: "wl-f" },
           h("div", { class: "wl-lb" }, h("span", { "data-tip": SRC_TIP, text: "下载源" })),
@@ -257,6 +257,7 @@ export function mountWelcome({ el, info, onDone }) {
   function stepIconHtml(st) {
     if (st === "on") return icon("spinner", "k-spin");
     if (st === "ok") return icon("check");
+    if (st === "warn") return icon("warn");
     return "";
   }
 
@@ -349,7 +350,7 @@ export function mountWelcome({ el, info, onDone }) {
     paintNav();
   }
 
-  function setStep(k, st) {
+  function setStep(k, st, label = "", tip = "") {
     const row = page.querySelector(`.wl-st[data-k="${k}"]`);
     if (!row) return;
     row.dataset.s = st;
@@ -358,6 +359,12 @@ export function mountWelcome({ el, info, onDone }) {
       ic.dataset.s = st;
       ic.innerHTML = stepIconHtml(st);
     }
+    const lblEl = row.querySelector(":scope > span:not(.wl-sti)");
+    if (lblEl) {
+      const def = MV_STEPS.find(([key]) => key === k);
+      lblEl.textContent = label || (def ? def[1] : lblEl.textContent);
+    }
+    setTip(row, tip);
   }
 
   function configPayload() {
@@ -417,7 +424,11 @@ export function mountWelcome({ el, info, onDone }) {
         updateSource: mapUpdateSource(state.src),
       });
       setStep("copy", "ok");
-      setStep("link", "ok");
+      if (res && res.shortcutCreated === false) {
+        setStep("link", "warn", "没能在桌面创建快捷方式", "没能在桌面创建快捷方式");
+      } else {
+        setStep("link", "ok");
+      }
       setStep("open", "on");
       const finalDir = (res && res.destDir) || target;
       showPageState("updating", {
@@ -490,7 +501,15 @@ export function mountWelcome({ el, info, onDone }) {
     state.leaving = true;
     try {
       await api.post("/api/shutdown", {});
-    } catch { /* 退出时连接断开属正常 */ }
+    } catch (e) {
+      // 后端已开始退出导致连接断开属正常；其余报错（403/500 等）照实提示并恢复可点
+      const disconnected = !!(e && (e.offline || e instanceof TypeError || e.name === "TypeError"));
+      if (!disconnected) {
+        state.leaving = false;
+        toastErr("无法退出 MineDeck", e);
+        return;
+      }
+    }
     showPageState("quitting", {
       title: "MineDeck 已退出",
       subtitle: "未同意协议，未保存任何设置。下次打开时将再次显示本协议。",

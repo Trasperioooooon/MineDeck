@@ -278,9 +278,6 @@ func UpdateConfig(mutate func(*Config) error) (Config, error) {
 	if c.UpdateSource != "" && c.UpdateSource != "auto" && c.UpdateSource != "site" && c.UpdateSource != "github" {
 		c.UpdateSource = "auto"
 	}
-	if c.TosAccepted && c.TosVersion < CurrentTosVersion {
-		c.TosVersion = CurrentTosVersion
-	}
 	// 默认存放根被改掉（含恢复默认）时旧根并入 Roots：其中的实例重启后仍被扫描，原地可用
 	if c.ServersDir != cfg.ServersDir {
 		addRoot(&c, cfg.ServersDir)

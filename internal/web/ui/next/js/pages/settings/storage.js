@@ -89,7 +89,7 @@ export function mount(ctx) {
 
   // ---- 路径块 ----
   const sameWarnEl = h("span", { class: "ss-same", hidden: true, "data-tip": SAME_TIP },
-    makeIcon("warn"), "服务器和备份放在了同一个文件夹",
+    makeIcon("warn"), "服务器与备份共用同一文件夹",
   );
 
   function buildPathField(which, fullSpan = false) {
@@ -143,22 +143,23 @@ export function mount(ctx) {
 
     let lastToast = null;
 
-    async function applyDir(nextRaw, prevRaw, undoable = true) {
+    async function applyDir(nextRaw, prevRaw, undoable = true, customMsg = "") {
       const cfgKey = CFG_KEY[which];
+      const outer = ctx.outer || ctx;
       try {
         await ctx.api.put("/api/config", { [cfgKey]: nextRaw });
         await appInfo.refresh().catch(() => {});
         if (lastToast) { lastToast.dismiss(); lastToast = null; }
         if (undoable) {
-          lastToast = toast(`已更改${NAME[which]}，立即生效`, {
+          lastToast = toast(customMsg || `已更改${NAME[which]}，立即生效`, {
             actions: [{
               label: "撤销",
               aria: `撤销更改${NAME[which]}`,
               close: true,
               onClick: () => {
-                ctx.run(async () => {
+                outer.run(async () => {
                   try {
-                    await ctx.api.put("/api/config", { [cfgKey]: prevRaw });
+                    await outer.api.put("/api/config", { [cfgKey]: prevRaw });
                     await appInfo.refresh().catch(() => {});
                   } catch (e) {
                     toastErr(`恢复${NAME[which]}失败`, e);
@@ -204,7 +205,7 @@ export function mount(ctx) {
         e.stopPropagation();
         const prevRaw = rawValue();
         if (!st.local || !prevRaw) return;
-        ctx.run(() => applyDir("", prevRaw, true));
+        ctx.run(() => applyDir("", prevRaw, true, `已恢复默认${NAME[which]}`));
       });
     }
 
@@ -330,7 +331,7 @@ export function mount(ctx) {
       } else {
         setIdle(saveBtn, false);
       }
-      saveBtn.replaceChildren(rowSt.saving ? makeIcon("spinner", "k-spin") : null, "保存");
+      saveBtn.replaceChildren(...(rowSt.saving ? [makeIcon("spinner", "k-spin")] : []), "保存");
     }
 
     keepRows[kid] = { el, paint, stepper };

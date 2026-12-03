@@ -39,9 +39,15 @@ module.exports = {
 
     await page.click('[data-sd="clear"]');
     await page.waitForSelector('.k-dlg [data-key="ok"]');
+    t.eq(
+      (await page.textContent(".k-dlg-body")).trim(),
+      "清除后，导入 CurseForge 格式的整合包时将无法自动下载模组，需要时可重新填写。",
+      "清除 CurseForge Key 确认框正文应与草图一致",
+    );
     await page.click('.k-dlg [data-key="ok"]');
     await t.until(() => page.evaluate(() => document.querySelector('[data-sd="clear"]')?.hidden === true), "确认清除后应隐藏清除按钮");
     await page.waitForSelector(".k-mask", { state: "detached" });
+    t.eq(await page.locator(".k-toast:not(.is-err)").count(), 0, "清除 Key 成功后不应弹成功提示");
 
     // 3. B5-08 信任的下载站点：2 条 -> 逐条移除 -> 展示「暂无信任的站点」
     t.eq(await page.$$eval(".sd-tr", els => els.length), 2, "初始应展示 2 个信任站点");
@@ -50,38 +56,78 @@ module.exports = {
     await page.click('.sd-tr[data-host="edge.forgecdn.net"] [data-sd="untrust"]');
     await t.until(() => page.evaluate(() => document.querySelector(".sd-te")?.textContent.includes("暂无信任的站点")), "全部移除后应显示空态");
 
-    // 4. B5-09 下载缓存：显示总占用与分项 -> 清理确认 -> 归零且按钮禁用
+    // 4. B5-09 下载缓存：按钮文本精确为「清理」（无 null）、确认框与草图一致 -> 清理归零
     await t.until(() => page.evaluate(() => document.querySelector(".sd-ct")?.textContent.includes("GB")), "应加载缓存总占用（约 1.3 GB）");
+    t.eq(await page.evaluate(() => document.querySelector('[data-sd="clean"]')?.textContent.trim()), "清理", "清理按钮文本应恰好为「清理」（不能出现 null）");
     t.ok((await page.textContent(".sd-cp")).includes("核心") && (await page.textContent(".sd-cp")).includes("Java"), "应展示分项大小");
     await page.click('[data-sd="clean"]');
     await page.waitForSelector('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
+    const cleanDlg = await page.evaluate(() => ({
+      body: document.querySelector(".k-mask:not(.is-leave) .k-dlg-body")?.textContent || "",
+      ok: document.querySelector('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]')?.textContent.trim() || "",
+    }));
+    t.ok(cleanDlg.body.includes("将删除全部下载缓存"), "清理缓存确认框正文应与草图一致：" + cleanDlg.body);
+    t.eq(cleanDlg.ok, "清理", "清理缓存确认键名应为「清理」");
     await page.click('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
     await t.until(() => page.evaluate(() => document.querySelector(".sd-ct")?.textContent === "0 B"), "清理完成后应归零为 0 B");
     t.eq(await page.getAttribute('[data-sd="clean"]', "aria-disabled"), "true", "缓存为空后清理按钮应禁用");
   },
 
-  "存储位置：跳过 Windows 安全中心行、改路径与撤销、同文件夹提醒、手动/定时保留份数与离开前拦（B5-12）": async t => {
+  "下载与网络：缓存读取失败照实显示「读取失败」而不显示 0 B 或已清空": async t => {
+    t.allowErrors = true;
+    const page = await t.open("#/settings/download", {
+      theme: "dark",
+      setup: async ctx => {
+        await ctx.route("**/api/cache", r => r.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: false, error: "io error" }),
+        }));
+      },
+    });
+    await page.waitForSelector(".sd");
+    await t.until(() => page.evaluate(() => document.querySelector(".sd-ct")?.textContent === "读取失败"), "缓存读错应显示「读取失败」");
+    const tip = await page.evaluate(() => document.querySelector('[data-sd="clean"]')?.dataset.tip || "");
+    t.ok(!tip.includes("缓存已清空"), "缓存读错时悬停不应写「缓存已清空」：" + tip);
+  },
+
+  "存储位置：跳过 Windows 安全中心行、改路径与跨分类撤销、同文件夹提醒、手动/定时保留份数与离开前拦（B5-12）": async t => {
     await t.state({ pickDir: "E:\\MC-Servers" });
     const page = await t.open("#/settings/storage", { theme: "dark" });
     await page.waitForSelector(".ss");
 
-    // 确认不包含 Windows 安全中心排除项
+    // 确认不包含 Windows 安全中心排除项，且两颗保存按钮文字精确为「保存」
     const fullText = await page.textContent(".ss");
     t.ok(!fullText.includes("安全中心") && !fullText.includes("排除项"), "存储位置页不应包含 Windows 安全中心排除项");
+    const saveTexts = await page.$$eval('[data-ss="save"]', els => els.map(e => e.textContent.trim()));
+    t.eq(saveTexts, ["保存", "保存"], "存储位置页两颗保存按钮文本应恰好为「保存」（不含 null）");
 
-    // 1. 点击服务器存放文件夹 -> pickdir -> 立即生效并弹带「撤销」的提示 -> 点撤销恢复默认
+    // 1. 改存放文件夹 -> 切到别的分类 -> 点提示上的「撤销」-> 后端配置还原为空
     await page.click('.ss-pb[data-w="servers"]');
     await t.until(() => page.evaluate(() => document.querySelector('.ss-pb[data-w="servers"]')?.textContent.includes("MC-Servers")), "选择新路径后应立即更新显示");
     await page.waitForSelector('.k-toast button:has-text("撤销")');
+    await page.click('.st-nav-item[data-sec="appearance"]');
+    await page.waitForSelector(".sa");
     await page.click('.k-toast button:has-text("撤销")');
-    await t.until(() => page.evaluate(() => document.querySelector('.ss-pb[data-w="servers"]')?.textContent.includes("servers")), "点撤销应恢复原默认文件夹");
+    await t.until(async () => !(await t.state()).config.serversDir, "切分类后点击撤销应把后端 serversDir 还原为空");
 
-    // 2. 更改备份文件夹为和服务器相同 -> 出现黄色同文件夹提醒 -> 点恢复默认还原
+    // 切回存储位置页继续测其余项
+    await page.click('.st-nav-item[data-sec="storage"]');
+    await page.waitForSelector(".ss");
+
+    // 2. 更改备份文件夹为和服务器相同 -> 出现草图原话同文件夹提醒 -> 点恢复默认弹「已恢复默认…」
     await t.state({ pickDir: "D:\\MineDeck\\servers" });
     await page.click('.ss-pb[data-w="backups"]');
     await t.until(() => page.evaluate(() => document.querySelector(".ss-same")?.hidden === false), "服务器与备份设成同一目录应显示提醒");
+    t.eq((await page.textContent(".ss-same")).trim(), "服务器与备份共用同一文件夹", "同文件夹提醒文案应与草图一致");
+    // 先关闭右上角撤销提示，免得遮挡备份路径框的恢复默认键
+    if (await page.locator(".k-toast-x").count()) {
+      await page.click(".k-toast-x");
+      await t.until(() => page.evaluate(() => document.querySelectorAll(".k-toast").length === 0), "关闭前一条撤销提示");
+    }
     await page.click('[data-ss="reset"][data-w="backups"]');
     await t.until(() => page.evaluate(() => document.querySelector(".ss-same")?.hidden === true), "恢复默认后同目录提醒应收起");
+    await t.until(() => page.evaluate(() => [...document.querySelectorAll(".k-toast-msg")].some(el => el.textContent.includes("已恢复默认备份存放文件夹"))), "恢复默认提示应使用「已恢复默认…」");
 
     // 3. 打开程序数据文件夹 -> POST /api/openpath
     await page.click('[data-ss="open"][data-w="base"]');

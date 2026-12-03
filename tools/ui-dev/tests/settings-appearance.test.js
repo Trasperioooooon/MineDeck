@@ -29,6 +29,16 @@ module.exports = {
     await page.evaluate(() => { location.hash = "#/settings/notify"; });
     await t.until(() => page.evaluate(() => location.hash === "#/settings/about"), "notify 别名应转到 about");
 
+    // 缺少分类、无效分类与 downloads 别名：原地规范且不白屏、无页面报错
+    for (const [raw, wantSec] of [["#/settings", "tunnels"], ["#/settings/xxx", "tunnels"], ["#/settings/downloads", "download"]]) {
+      await page.goto(t.url("/next/" + raw));
+      await t.until(() => page.evaluate(sec => {
+        const on = document.querySelector(".st-nav-item.is-on");
+        const cp = document.querySelector(".st-cp");
+        return location.hash === "#/settings/" + sec && on?.dataset.sec === sec && cp && cp.children.length > 0;
+      }, wantSec), `${raw} 应正常落到 #/settings/${wantSec} 并渲染内容`);
+    }
+
     // 切到外观页
     await page.click('.st-nav-item[data-sec="appearance"]');
     await page.waitForSelector(".sa");
@@ -106,6 +116,39 @@ module.exports = {
     await page.reload();
     await page.waitForSelector(".sa");
     t.eq(await page.getAttribute(".sa-bg", "aria-disabled"), "true", "局域网下背景图选择应禁用");
+  },
+
+  "外观页换背景图：再上传新图自动删除上一张自己上传的，手动放入 bg/ 的旧图不删": async t => {
+    await t.state({ stage5: { bgImages: ["manual.png"] } });
+    const page = await t.open("#/settings/appearance", { theme: "dark" });
+    await page.waitForSelector(".sa");
+
+    // 先手动标记当前用的是手动放入的图（amh_bg_uploaded 未设），再上传 first.png：manual.png 不应被删
+    await page.evaluate(() => {
+      localStorage.setItem("amh_bg", "manual.png");
+      localStorage.removeItem("amh_bg_uploaded");
+    });
+    await page.reload();
+    await page.waitForSelector(".sa");
+
+    await page.setInputFiles('.sa input[type="file"]', {
+      name: "first.png",
+      mimeType: "image/png",
+      buffer: PNG_1X1,
+    });
+    await t.until(() => page.evaluate(() => localStorage.getItem("amh_bg") === "first.png"), "第一次上传应切换为 first.png");
+    await page.waitForTimeout(150);
+    t.ok(t.mock.state.stage5.bgImages.includes("manual.png"), "手动放入的 manual.png 不应被删除");
+
+    // 再上传 second.png：上一张自己上传的 first.png 应被自动删除，manual.png 仍保留
+    await page.setInputFiles('.sa input[type="file"]', {
+      name: "second.png",
+      mimeType: "image/png",
+      buffer: PNG_1X1,
+    });
+    await t.until(() => page.evaluate(() => localStorage.getItem("amh_bg") === "second.png"), "第二次上传应切换为 second.png");
+    await t.until(() => !t.mock.state.stage5.bgImages.includes("first.png"), "再上传新图后应自动删除上一张自己上传的 first.png");
+    t.ok(t.mock.state.stage5.bgImages.includes("second.png") && t.mock.state.stage5.bgImages.includes("manual.png"), "bgImages 应保留 second.png 与手动放入的 manual.png");
   },
 
   "外观页三个开关：爱心跳动、赞赏标签与底部导航 AI 助手即时联动": async t => {

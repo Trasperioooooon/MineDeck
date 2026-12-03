@@ -11,7 +11,7 @@ import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { removeRow } from "../../kit/swap.js";
 import { setTip } from "../../kit/tip.js";
-import { toast, toastErr } from "../../kit/toast.js";
+import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 
 const LINES = [
@@ -94,10 +94,13 @@ export function mount(ctx) {
     trust: [],
     cache: { core: 0, java: 0, mods: 0, total: 0 },
     cacheLoaded: false,
+    cacheError: false,
     cleaning: false,
   };
 
   let tickTimer = 0;
+
+  const withSpace = s => (/[A-Za-z0-9]$/.test(s) ? s + " " : s);
 
   // ---- 三组线路分段 ----
   const segs = new Map();
@@ -113,7 +116,7 @@ export function mount(ctx) {
             await appInfo.refresh().catch(() => {});
           } catch (e) {
             seg.setValue(prevVal, { animate: true, silent: true });
-            toastErr(`切换${def.name}线路失败`, e);
+            toastErr(`切换${withSpace(def.name)}线路失败`, e);
           }
         });
       },
@@ -250,7 +253,7 @@ export function mount(ctx) {
     ctx.run(async () => {
       const choice = await ctx.wait(confirm({
         title: "清除 CurseForge API Key？",
-        body: "清除后将无法下载 CurseForge 格式整合包中的模组，随时可重新填写。",
+        body: "清除后，导入 CurseForge 格式的整合包时将无法自动下载模组，需要时可重新填写。",
         okText: "清除",
         danger: true,
         icon: "trash",
@@ -263,7 +266,6 @@ export function mount(ctx) {
         st.cfDraft = "";
         paintCfKey();
         await appInfo.refresh().catch(() => {});
-        toast("已清除 CurseForge API Key");
       } catch (e2) {
         toastErr("清除 CurseForge API Key 失败", e2);
       }
@@ -354,13 +356,13 @@ export function mount(ctx) {
   function paintCache() {
     const c = st.cache;
     const total = Number(c.total) || ((Number(c.core) || 0) + (Number(c.java) || 0) + (Number(c.mods) || 0));
-    cacheTotalEl.textContent = st.cacheLoaded ? fmtBytes(total) : "…";
-    const parts = st.cleaning || !st.cacheLoaded
+    cacheTotalEl.textContent = st.cacheError ? "读取失败" : (st.cacheLoaded ? fmtBytes(total) : "…");
+    const parts = st.cleaning || !st.cacheLoaded || st.cacheError
       ? ""
       : PARTS.filter(p => (Number(c[p.key]) || 0) > 0).map(p => `${p.label} ${fmtBytes(c[p.key])}`).join(" · ");
     cachePartsEl.textContent = parts;
     cacheCleanBtn.replaceChildren(
-      st.cleaning ? makeIcon("spinner", "k-spin") : null,
+      ...(st.cleaning ? [makeIcon("spinner", "k-spin")] : []),
       st.cleaning ? "清理中…" : "清理",
     );
     if (!st.local) {
@@ -369,6 +371,9 @@ export function mount(ctx) {
     } else if (st.cleaning) {
       setHold(cacheCleanBtn, "");
       setIdle(cacheCleanBtn, true, "正在清理…");
+    } else if (st.cacheError) {
+      setHold(cacheCleanBtn, "");
+      setIdle(cacheCleanBtn, true, "无法读取下载缓存");
     } else if (!st.cacheLoaded || total <= 0) {
       setHold(cacheCleanBtn, "");
       setIdle(cacheCleanBtn, true, st.cacheLoaded ? "缓存已清空" : "");
@@ -380,12 +385,12 @@ export function mount(ctx) {
 
   cacheCleanBtn.addEventListener("click", () => {
     const total = Number(st.cache.total) || 0;
-    if (!st.local || st.cleaning || total <= 0) return;
+    if (!st.local || st.cleaning || st.cacheError || total <= 0) return;
     ctx.run(async () => {
       const choice = await ctx.wait(confirm({
         title: "清理下载缓存？",
-        body: `将删除 ${fmtBytes(total)} 已缓存的安装包。已建好的服务器不受影响，之后新建服务器用到时会重新下载。`,
-        okText: "清理缓存",
+        body: h("span", null, `将删除全部下载缓存，共 ${fmtBytes(total)}。`, h("br"), "已建好的服务器不受影响，之后用到时重新下载。"),
+        okText: "清理",
         danger: true,
         icon: "trash",
       }));
@@ -397,6 +402,7 @@ export function mount(ctx) {
         st.cleaning = false;
         st.cache = res && typeof res === "object" ? res : { core: 0, java: 0, mods: 0, total: 0 };
         st.cacheLoaded = true;
+        st.cacheError = false;
         paintCache();
       } catch (e) {
         st.cleaning = false;
@@ -448,10 +454,12 @@ export function mount(ctx) {
       ctx.api.get("/api/cache").then(c => {
         if (c && typeof c === "object") st.cache = c;
         st.cacheLoaded = true;
+        st.cacheError = false;
         paintCache();
       }, e => {
         if (!isLeft(e)) {
           st.cacheLoaded = true;
+          st.cacheError = true;
           paintCache();
           toastErr("读取下载缓存占用失败", e);
         }

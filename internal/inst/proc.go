@@ -122,9 +122,15 @@ func (m *Manager) startInstance(i *Instance) error {
 			i.Console.Append(fmt.Sprintf("[MineDeck] 找不到 Java：%s", i.JavaPath))
 			return i.startFailed(errors.New("找不到这台服务器用的 Java，请到这台服务器详情页的「设置 → 启动与内存」里重新选一个 Java。"), false)
 		}
-		if preJavaCheck != nil && !preJavaCheck.OK && i.JavaPath == preJavaPath {
-			i.Console.Append(fmt.Sprintf("[MineDeck] Java 启动检查失败：%s", preJavaCheck.Reason))
-			return i.startFailed(fmt.Errorf("这台服务器配置的 Java 无法正常启动（%s），请到「设置 → Java 运行时」或「设置 → 启动与内存」检查或重新下载 Java。", preJavaCheck.Reason), false)
+		if preJavaCheck != nil && i.JavaPath == preJavaPath {
+			block, note := javaPrecheckVerdict(preJavaCheck)
+			if block {
+				i.Console.Append(fmt.Sprintf("[MineDeck] Java 启动检查失败：%s", preJavaCheck.Reason))
+				return i.startFailed(fmt.Errorf("这台服务器配置的 Java 无法正常启动（%s），请到「设置 → Java 运行时」或「设置 → 启动与内存」检查或重新下载 Java。", preJavaCheck.Reason), false)
+			}
+			if note != "" {
+				i.Console.Append(note)
+			}
 		}
 		return nil
 	}
@@ -397,6 +403,21 @@ func loadStartFail(dir string) (string, *PortBusy) {
 		return "", nil
 	}
 	return rec.Error, rec.PortBusy
+}
+
+// javaPrecheckVerdict 判定开服前 Java 检查结果是否应拦截启动。
+// 超时或未得出明确结论时仅记日志不拦截，避免系统繁忙或杀毒扫描误伤正常 Java。
+func javaPrecheckVerdict(chk *java.CheckResponse) (block bool, note string) {
+	if chk == nil || chk.OK {
+		return false, ""
+	}
+	if chk.TimedOut {
+		return false, "[MineDeck] Java 检查超时（超过 5 秒未响应），照常启动"
+	}
+	if chk.Inconclusive {
+		return false, fmt.Sprintf("[MineDeck] Java 检查没有得出结论（%s），照常启动", chk.Reason)
+	}
+	return true, ""
 }
 
 // startFailed 记下这次没启动起来的原因并原样返回 err。调用方拿着 procMu。

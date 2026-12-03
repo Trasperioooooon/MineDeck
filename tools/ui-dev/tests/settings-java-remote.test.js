@@ -76,6 +76,28 @@ module.exports = {
     t.eq(t.errors.filter(e => !e.includes("400")).length, 0, "除预期的 400 校验错误外不应有其他控制台错误");
   },
 
+  "Java 运行时：下载中显示「等待下载…」，离开再回来从 /api/tasks 接续进度而不显示成残留": async t => {
+    await t.state({ stage5: { javaKeepRunning: true } });
+    const page = await t.open("#/settings/java", { host: true, theme: "dark" });
+    await page.waitForSelector('[data-sj-act="dl"]');
+
+    await page.click('[data-sj-act="dl"]');
+    await page.waitForSelector('.k-menu .k-menu-it:has-text("Java 16")');
+    await page.click('.k-menu .k-menu-it:has-text("Java 16")');
+    await t.until(() => page.evaluate(() => document.querySelector('.sj-row[data-sj-k="p16"] .sj-prog')?.textContent === "等待下载…"), "发起下载未拿到字节进度前应显示「等待下载…」");
+
+    // 切去外观页再切回 Java 页：应从 GET /api/tasks 接续进度，不显示成「残留」
+    await page.click('.st-nav-item[data-sec="appearance"]');
+    await page.waitForSelector(".sa");
+    await page.click('.st-nav-item[data-sec="java"]');
+    await page.waitForSelector(".sj");
+    await t.until(() => page.evaluate(() => {
+      const row = document.querySelector('.sj-row[data-sj-k="p16"]');
+      const inc = document.querySelector('.sj-row[data-sj-k="i16"]');
+      return !!row && !inc && row.querySelector(".sj-prog")?.textContent === "等待下载…";
+    }), "返回 Java 页后应继续显示 Java 16 下载进度而不是残留行");
+  },
+
   "手机远程管理：无密码拦开关与带开保存、重启态/实时扫码态、IP 排序切换持久化、无 IP 态与离开前拦（B5-14）": async t => {
     await t.state({ lanSet: false, listenLan: false, lanActive: false });
     const page = await t.open("#/settings/remote", { host: true, theme: "dark" });

@@ -210,4 +210,105 @@ module.exports = {
     const unexpected = t.errors.filter(e => !e.includes("503"));
     t.eq(unexpected, [], "除预期 503 外不应有其他页面错误");
   },
+
+  "复审整改：按钮与地址不含 null、frpc 路径用 base、连接中不冲掉改名框、切分类撤销有效、启停与授权防连点、读错自动重试": async t => {
+    // 1) 无 null + frpc 路径用后端 base + OpenFrp 浏览器授权防连点
+    await t.state({
+      accounts: {
+        reset: true,
+        openfrp: { state: "none", authResult: "ok", authDelay: 300 },
+        natfrp: { state: "none" },
+      },
+      stage5: { base: "E:\\Games\\MD", frpsAddr: "", frpsPort: 0, frpsToken: "" },
+      tunnels: [
+        { id: "t1", name: "conn_ing", provider: "openfrp", proxyId: "101", nodeName: "节点A", running: true, online: false, boundInstance: "", autoStart: false, publicAddr: "a.openfrp.top:11111", purpose: "game", hasCredential: true },
+        { id: "t2", name: "idle_one", provider: "custom", serverAddr: "frp.test", serverPort: 7000, remotePort: 25565, localPort: 25565, running: false, online: false, boundInstance: "", autoStart: false, publicAddr: "frp.test:25565", purpose: "game", hasCredential: true },
+        { id: "t3", name: "start_me", provider: "openfrp", proxyId: "103", nodeName: "节点B", running: false, online: false, boundInstance: "", autoStart: false, publicAddr: "", purpose: "game", hasCredential: true },
+      ],
+    });
+    const page = await t.open("#/settings/tunnels", { theme: "dark" });
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".stn-row").length === 3), "应渲染 3 条隧道");
+
+    // 断言按钮文字和地址格不含 null
+    const btnAndAddr = await page.evaluate(() => ({
+      saveTxt: document.querySelector('[data-acc="frps"] [data-a="fsave"]')?.textContent.trim(),
+      addrs: [...document.querySelectorAll(".stn-ra")].map(el => el.textContent),
+      frpcTip: document.querySelector(".stn-frpc")?.dataset.tip || "",
+    }));
+    t.eq(btnAndAddr.saveTxt, "保存", "自建 frps 保存按钮文本应恰好为「保存」");
+    t.ok(btnAndAddr.addrs.every(s => !s.includes("null")), "隧道地址格不应出现 null：" + JSON.stringify(btnAndAddr.addrs));
+    t.ok(btnAndAddr.frpcTip.includes("E:\\Games\\MD\\runtimes\\frpc\\natfrp"), "樱花 frpc 提示应使用后端 base：" + btnAndAddr.frpcTip);
+
+    // OpenFrp 浏览器授权防连点
+    let authCalls = 0;
+    await page.route("**/api/accounts/openfrp/authorize", async r => {
+      authCalls++;
+      await new Promise(s => setTimeout(s, 600));
+      return r.continue();
+    });
+    await page.click('[data-acc="openfrp"] [data-a="auth"]');
+    await page.click('[data-acc="openfrp"] [data-a="auth"]', { force: true });
+    await t.until(() => page.evaluate(() => document.querySelector('[data-acc="openfrp"]')?.textContent.includes("授权中")), "点击授权后应进入授权中");
+    t.eq(authCalls, 1, "连点浏览器授权只应发起 1 次请求");
+    await page.unroute("**/api/accounts/openfrp/authorize");
+
+    // 2) 连接中每秒轮询不冲掉另一行的改名框，且不提交半截改名
+    let putT2 = 0;
+    await page.route("**/api/tunnels/t2", r => {
+      if (r.request().method() === "PUT") putT2++;
+      return r.continue();
+    });
+    await page.click('.stn-row[data-t="t2"] .stn-rn[data-a="ren"]');
+    await page.waitForSelector('.stn-row[data-t="t2"] .stn-ri');
+    await page.fill('.stn-row[data-t="t2"] .stn-ri', "half");
+    await page.waitForTimeout(2600);
+    const stillEditing = await page.evaluate(() => {
+      const inp = document.querySelector('.stn-row[data-t="t2"] .stn-ri');
+      return { exists: !!inp, val: inp ? inp.value : "" };
+    });
+    t.eq(stillEditing, { exists: true, val: "half" }, "连接中轮询数秒后改名框与输入值应完整保留");
+    t.eq(putT2, 0, "轮询期间后端不应收到半截改名 PUT");
+    await page.press('.stn-row[data-t="t2"] .stn-ri', "Escape");
+    await t.until(() => page.evaluate(() => !document.querySelector('.stn-row[data-t="t2"] .stn-ri')), "Esc 应退出改名");
+    await page.unroute("**/api/tunnels/t2");
+
+    // 3) 启停隧道防连点 + 点下立刻显示「连接中」
+    let startCalls = 0;
+    await page.route("**/api/tunnels/t3/start", async r => {
+      startCalls++;
+      await new Promise(s => setTimeout(s, 1200));
+      return r.continue();
+    });
+    await page.click('.stn-row[data-t="t3"] [data-a="run"]');
+    // 点下后立即看到「连接中」（300ms 内）
+    await t.until(() => page.evaluate(() => document.querySelector('.stn-row[data-t="t3"] .stn-pill')?.textContent.trim() === "连接中"), "点击启动后应立即显示「连接中」", 400);
+    await page.click('.stn-row[data-t="t3"] [data-a="run"]', { force: true });
+    await page.waitForTimeout(1400);
+    t.eq(startCalls, 1, "启动隧道请求途中连点两下只应发 1 次请求");
+    await page.unroute("**/api/tunnels/t3/start");
+
+    // 4) 绑定隧道后切到别的设置分类再点「撤销」，后端应撤销成功
+    await page.click('.stn-row[data-t="t2"] [data-a="bind"]');
+    await page.waitForSelector(".k-menu");
+    await page.click('.k-menu-it:has-text("机械动力整合包")');
+    await page.waitForSelector('.k-toast button:has-text("撤销")');
+    await page.click('.st-nav-item[data-sec="appearance"]');
+    await page.waitForSelector(".sa");
+    await page.click('.k-toast button:has-text("撤销")');
+    await t.until(async () => {
+      const t2 = t.mock.state.tunnels.find(x => x.id === "t2");
+      return t2 && !t2.boundInstance;
+    }, "切分类后点击撤销应把后端 boundInstance 还原为空");
+  },
+
+  "读错后自动重试：故障恢复无需手动点重试也能自动刷出隧道列表": async t => {
+    t.allowErrors = true;
+    await t.state({ tunnelsLoadFail: "locked" });
+    const page = await t.open("#/settings/tunnels", { theme: "dark" });
+    await page.waitForSelector(".stn-err");
+    await t.state({ tunnelsLoadFail: "" });
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".stn-row").length >= 1), "读错态恢复后应在自动轮询中刷出列表", 7000);
+    const unexpected = t.errors.filter(e => !e.includes("503"));
+    t.eq(unexpected, [], "除预期 503 外不应有其他页面报错");
+  },
 };

@@ -486,12 +486,17 @@ export function mount(ctx) {
     if (!wp.name) paintBgBox(false);
     ctx.run(async () => {
       try {
+        const prevWp = getWallpaperState();
         const fd = new FormData();
         fd.append("file", file, file.name);
         const res = await ctx.api.upload("/api/bg", fd);
         const name = (res && res.name) || "";
         if (!name) throw new Error("服务器未返回背景图文件名");
         setWallpaper(name, { uploaded: true, skipProbe: true });
+        // 清理上一张由本界面上传的旧背景图，避免 bg/ 残留删不掉的文件；手动放入的不删，失败不打扰
+        if (prevWp && prevWp.uploaded && prevWp.name && prevWp.name !== name) {
+          ctx.api.del(`/api/bg/${encodeURIComponent(prevWp.name)}`).catch(() => {});
+        }
       } catch (err) {
         toastErr("无法设置背景图", err);
       } finally {

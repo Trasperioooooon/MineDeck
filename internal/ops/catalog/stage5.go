@@ -399,6 +399,9 @@ func (c *cat) relocateStage5Ops() {
 			}
 			res, err := executeRelocate(req)
 			if err != nil {
+				if errors.Is(err, relocate.ErrDestHasCopy) {
+					return nil, ops.Errorf(409, "%s", err.Error())
+				}
 				return nil, err
 			}
 			if c.Shutdown != nil {

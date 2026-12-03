@@ -73,7 +73,7 @@ const TIP = {
 };
 
 function frpcStepsTip(info) {
-  const base = (info && (info.dataDir || info.baseDir)) || "D:\\MineDeck";
+  const base = (info && info.base) || "D:\\MineDeck";
   const sep = base.includes("/") && !base.includes("\\") ? "/" : "\\";
   const dir = base.replace(/[\\/]+$/, "") + sep + "runtimes" + sep + "frpc" + sep + "natfrp";
   return "1. 登录樱花穿透（SakuraFrp）管理面板，进入「软件下载」。\n"
@@ -208,6 +208,8 @@ export function mount(ctx) {
     retrying: false,
     pf: "",
     lgId: "",
+    authStarting: false,
+    runPending: new Map(), // id -> "start" | "stop"
   };
 
   let stopAuthPoll = null;
@@ -215,6 +217,10 @@ export function mount(ctx) {
   let stopLogStream = null;
   let logScroll = null;
   let saveFrpsPromise = null;
+  let tunReqSeq = 0;
+  let tunApplied = 0;
+  let listMode = "";
+  let lastErrKey = "";
 
   const isDirtyFrps = () => {
     const f = st.frps;
@@ -383,7 +389,7 @@ export function mount(ctx) {
       setIdle(frpsSaveBtn, false);
     }
     frpsSaveBtn.replaceChildren(
-      f.saving ? makeIcon("spinner", "k-spin") : null,
+      ...(f.saving ? [makeIcon("spinner", "k-spin")] : []),
       "保存",
     );
     const headerMsg = f.msg || (f.tokenBroken ? "凭据无法解密" : "");
@@ -434,7 +440,6 @@ export function mount(ctx) {
         st.frps.tk = "";
         paintFrps();
         await appInfo.refresh().catch(() => {});
-        toast("已清除自建 frps 认证令牌");
       } catch (e) {
         toastErr("清除认证令牌失败", e);
       }
@@ -479,7 +484,6 @@ export function mount(ctx) {
         f.tk = "";
         paintFrps();
         await appInfo.refresh().catch(() => {});
-        toast("已保存自建 frps 设置");
         return true;
       } catch (e) {
         f.saving = false;
@@ -584,7 +588,6 @@ export function mount(ctx) {
           st.natfrpForm.badMsg = "";
         }
         await loadAccounts();
-        toast(`已断开${platIn(prov, " ", "")}`);
       } catch (e) {
         toastErr(`断开${platIn(prov, " ", "")}失败`, e);
       }
@@ -736,10 +739,11 @@ export function mount(ctx) {
         type: "button",
         class: "k-btn k-btn-pri",
         "data-a": "auth",
-        "data-tip": st.local ? TIP.auth : TIP.ro,
+        "data-tip": st.local ? (st.authStarting ? "正在发起授权…" : TIP.auth) : TIP.ro,
         onclick: () => { if (st.local) startOpenFrpAuth(); },
-      }, makeIcon("link"), "浏览器授权");
+      }, makeIcon(st.authStarting ? "spinner" : "link", st.authStarting ? "k-spin" : ""), "浏览器授权");
       if (!st.local) setHold(authBtn, TIP.ro);
+      else if (st.authStarting) setIdle(authBtn, true, "正在发起授权…");
       const ph = h("div", { class: "stn-ph" }, authBtn);
       if (st.local && a.lastError) {
         ph.append(h("span", { class: "stn-phs is-bad", "data-tip": a.lastError, text: a.lastError }));
@@ -750,6 +754,9 @@ export function mount(ctx) {
   }
 
   function startOpenFrpAuth() {
+    if (st.authStarting || (st.accounts.openfrp?.state || "") === "pending") return;
+    st.authStarting = true;
+    paintOpenFrpCard();
     ctx.run(async () => {
       try {
         const res = await ctx.api.post("/api/accounts/openfrp/authorize", {});
@@ -759,6 +766,9 @@ export function mount(ctx) {
         scheduleAuthPoll();
       } catch (e) {
         toastErr("发起 OpenFrp 授权失败", e);
+      } finally {
+        st.authStarting = false;
+        if ((st.accounts.openfrp?.state || "") !== "pending") paintOpenFrpCard();
       }
     });
   }
@@ -794,7 +804,6 @@ export function mount(ctx) {
         };
         paintOpenFrpCard();
         if (st.accounts.openfrp.state === "connected") {
-          toast("OpenFrp 账户已连接");
           if (st.local) loadOverview("openfrp", true);
         } else if (st.accounts.openfrp.state === "pending") {
           scheduleAuthPoll();
@@ -916,7 +925,6 @@ export function mount(ctx) {
           s.key = "";
           s.badMsg = "";
           await loadAccounts();
-          toast("樱花穿透账户已连接");
         } catch (e) {
           s.busy = false;
           if (!isLeft(e)) {
@@ -1058,18 +1066,41 @@ export function mount(ctx) {
     st.pf = next;
     closeMenu({ restoreFocus: false });
     paintHeaderAndChips(true);
-    swapBatch(listEl, () => renderListContent(), { dir, axis: "x", scrollContainer: listEl }).then(() => listScroll.paint());
+    swapBatch(listEl, () => renderListContent(true), { dir, axis: "x", scrollContainer: listEl }).then(() => listScroll.paint());
   }
 
   // ---- 隧道行渲染与行内交互 ----
+  function effectiveTunnel(t) {
+    const pend = st.runPending.get(t.id);
+    if (pend === "start") return { ...t, running: true, online: false, lastError: "" };
+    return t;
+  }
+
+  function rowSig(t) {
+    const eff = effectiveTunnel(t);
+    const pend = st.runPending.get(t.id) || "";
+    const bound = String(eff.boundInstance || "").trim();
+    const addr = displayAddrOf(eff);
+    const showLast = !eff.running && !!eff.publicAddr && eff.provider !== "custom";
+    const pill = tunState(eff);
+    return {
+      main: JSON.stringify([eff.name || "", eff.purpose || "", bound, eff.provider || "", eff.nodeName || "", eff.proxyId || "", eff.localPort || 0, !!eff.running]),
+      addr: JSON.stringify([addr, showLast]),
+      state: JSON.stringify(pill),
+      act: JSON.stringify([bound, !!eff.running, !!eff.credBroken, eff.name || "", pend]),
+    };
+  }
+
   function makeTunnelRow(t) {
-    const bound = String(t.boundInstance || "").trim();
-    const isBusy = !!t.running;
-    const kindLbl = t.purpose === "voice" ? "语音" : "游戏";
+    const eff = effectiveTunnel(t);
+    const pend = st.runPending.get(t.id) || "";
+    const bound = String(eff.boundInstance || "").trim();
+    const isBusy = !!eff.running;
+    const kindLbl = eff.purpose === "voice" ? "语音" : "游戏";
     const meta = [
-      PLAT[t.provider] || t.provider,
-      t.nodeName || "",
-      bound ? t.name : (t.proxyId ? `隧道 ${t.proxyId}` : (t.localPort ? `本地端口 ${t.localPort}` : "")),
+      PLAT[eff.provider] || eff.provider,
+      eff.nodeName || "",
+      bound ? eff.name : (eff.proxyId ? `隧道 ${eff.proxyId}` : (eff.localPort ? `本地端口 ${eff.localPort}` : "")),
     ].filter(Boolean).join(" · ");
 
     // 左格：名称 + 类型标签 + 副行
@@ -1083,7 +1114,7 @@ export function mount(ctx) {
           "aria-disabled": isBusy ? "true" : undefined,
           "data-hold": isBusy ? TIP.busyRen : undefined,
           "data-tip": isBusy ? TIP.busyRen : "单击以修改隧道名称",
-          text: t.name,
+          text: eff.name,
         });
 
     const r1 = h("div", { class: "stn-r1" },
@@ -1095,32 +1126,34 @@ export function mount(ctx) {
     const cellMain = h("div", { class: "stn-rm" }, r1, r2);
 
     // 中左格：公网地址 + 上次 + 复制
-    const addr = displayAddrOf(t);
-    const showLast = !t.running && !!t.publicAddr && t.provider !== "custom";
+    const addr = displayAddrOf(eff);
+    const showLast = !eff.running && !!eff.publicAddr && eff.provider !== "custom";
     const cellAddr = h("div", { class: "stn-ra" });
     if (!addr) {
       cellAddr.append(h("span", { class: "stn-na", text: "—" }));
     } else {
       cellAddr.append(
-        h("span", { class: "stn-ad", "data-tip": showLast ? TIP.last : undefined, text: addr }),
-        showLast ? h("span", { class: "stn-tag is-plain", "data-tip": TIP.last, text: "上次" }) : null,
-        h("button", {
-          type: "button",
-          class: "k-btn-ico",
-          "data-a": "copy",
-          "aria-label": `复制 ${addr}`,
-          "data-tip": "复制",
-          html: icon("copy"),
-          onclick: e => {
-            e.stopPropagation();
-            copyText(addr, { trigger: e.currentTarget });
-          },
-        }),
+        ...[
+          h("span", { class: "stn-ad", "data-tip": showLast ? TIP.last : undefined, text: addr }),
+          showLast ? h("span", { class: "stn-tag is-plain", "data-tip": TIP.last, text: "上次" }) : null,
+          h("button", {
+            type: "button",
+            class: "k-btn-ico",
+            "data-a": "copy",
+            "aria-label": `复制 ${addr}`,
+            "data-tip": "复制",
+            html: icon("copy"),
+            onclick: e => {
+              e.stopPropagation();
+              copyText(addr, { trigger: e.currentTarget });
+            },
+          }),
+        ].filter(Boolean),
       );
     }
 
     // 中右格：状态胶囊
-    const cellState = h("div", { class: "stn-rs" }, makePill(tunState(t)));
+    const cellState = h("div", { class: "stn-rs" }, makePill(tunState(eff)));
 
     // 右格：已绑定 -> 箭头；未绑定 -> 启停 / 日志 / 绑定到 / 删除
     const cellAct = h("div", { class: "stn-rx" });
@@ -1129,20 +1162,22 @@ export function mount(ctx) {
     } else {
       const runBtn = h("button", {
         type: "button",
-        class: "k-btn-ico",
+        class: "k-btn-ico" + (pend ? " is-busy" : ""),
         "data-a": "run",
-        "aria-label": `${isBusy ? "停止" : "启动"}隧道 ${t.name}`,
-        "data-tip": t.credBroken ? TIP.noRun : (isBusy ? "停止隧道" : "启动隧道"),
-        html: icon(isBusy ? "stop" : "play"),
+        "aria-label": `${isBusy ? "停止" : "启动"}隧道 ${eff.name}`,
+        "aria-busy": pend ? "true" : undefined,
+        "data-tip": eff.credBroken ? TIP.noRun : pend ? (pend === "stop" ? "正在停止…" : "正在启动…") : (isBusy ? "停止隧道" : "启动隧道"),
+        html: icon(pend ? "spinner" : (isBusy ? "stop" : "play"), pend ? "k-spin" : ""),
         onclick: () => toggleRunTunnel(t),
       });
-      if (t.credBroken) setHold(runBtn, TIP.noRun);
+      if (eff.credBroken) setHold(runBtn, TIP.noRun);
+      else if (pend) setIdle(runBtn, true, pend === "stop" ? "正在停止…" : "正在启动…");
 
       const logBtn = h("button", {
         type: "button",
         class: "k-btn-ico",
         "data-a": "log",
-        "aria-label": `查看隧道 ${t.name} 的日志`,
+        "aria-label": `查看隧道 ${eff.name} 的日志`,
         "data-tip": "日志",
         html: icon("doc"),
         onclick: () => openLog(t),
@@ -1163,7 +1198,7 @@ export function mount(ctx) {
         type: "button",
         class: "k-btn-ico",
         "data-a": "del",
-        "aria-label": `删除隧道 ${t.name}`,
+        "aria-label": `删除隧道 ${eff.name}`,
         "data-tip": isBusy ? TIP.busyDel : "删除",
         html: icon("trash"),
         onclick: () => deleteTunnel(t, row),
@@ -1175,12 +1210,15 @@ export function mount(ctx) {
 
     const row = h("div", {
       class: "stn-row" + (bound ? " is-go" : ""),
-      "data-t": t.id,
+      "data-t": eff.id,
       "data-href": bound ? `#/inst/${encodeURIComponent(bound)}/net` : undefined,
       role: bound ? "link" : undefined,
       tabindex: bound ? "0" : undefined,
       "data-tip": bound ? `前往「${bound}」的联机页` : undefined,
     }, cellMain, cellAddr, cellState, cellAct);
+
+    row._sig = rowSig(t);
+    row._cells = { main: cellMain, addr: cellAddr, state: cellState, act: cellAct };
 
     if (bound) {
       const goInst = () => router.go(`/inst/${encodeURIComponent(bound)}/net`);
@@ -1207,12 +1245,20 @@ export function mount(ctx) {
     return row;
   }
 
-  function renderListContent() {
+  function renderListContent(forceRebuild = false) {
     if (st.tunsLoading && !st.tuns.length && !st.tunsErr) {
-      listEl.replaceChildren(h("div", { class: "stn-empty", text: "正在读取隧道列表…" }));
+      const msg = "正在读取隧道列表…";
+      if (!forceRebuild && listMode === "loading" && listEl.firstElementChild?.textContent === msg) return;
+      listMode = "loading";
+      lastErrKey = "";
+      listEl.replaceChildren(h("div", { class: "stn-empty", text: msg }));
       return;
     }
     if (st.tunsErr) {
+      const errKey = `${st.retrying}|${st.tunsErr.hint || TIP.loadErr}`;
+      if (!forceRebuild && listMode === "err" && errKey === lastErrKey) return;
+      listMode = "err";
+      lastErrKey = errKey;
       const retryBtn = h("button", {
         type: "button",
         class: "k-btn k-btn-sm",
@@ -1220,7 +1266,7 @@ export function mount(ctx) {
         onclick: () => {
           if (st.retrying) return;
           st.retrying = true;
-          renderListContent();
+          renderListContent(true);
           loadTunnels().finally(() => { st.retrying = false; });
         },
       }, makeIcon(st.retrying ? "spinner" : "refresh", st.retrying ? "k-spin" : ""), "重试");
@@ -1235,15 +1281,87 @@ export function mount(ctx) {
       return;
     }
     if (!st.tuns.length) {
-      listEl.replaceChildren(h("div", { class: "stn-empty", text: "暂无隧道" }));
+      const msg = "暂无隧道";
+      if (!forceRebuild && listMode === "empty" && listEl.firstElementChild?.textContent === msg) return;
+      listMode = "empty";
+      lastErrKey = "";
+      listEl.replaceChildren(h("div", { class: "stn-empty", text: msg }));
       return;
     }
     const items = visTuns();
     if (!items.length) {
-      listEl.replaceChildren(h("div", { class: "stn-empty", text: `暂无${platIn(st.pf)}隧道` }));
+      const msg = `暂无${platIn(st.pf)}隧道`;
+      if (!forceRebuild && listMode === "filter-empty" && listEl.firstElementChild?.textContent === msg) return;
+      listMode = "filter-empty";
+      lastErrKey = "";
+      listEl.replaceChildren(h("div", { class: "stn-empty", text: msg }));
       return;
     }
-    listEl.replaceChildren(...items.map(makeTunnelRow));
+
+    lastErrKey = "";
+    if (forceRebuild || listMode !== "rows") {
+      listMode = "rows";
+      listEl.replaceChildren(...items.map(makeTunnelRow));
+      return;
+    }
+
+    // 就地按隧道 ID 比对，仅替换发生变化的单元格，不打断正在改名、打开菜单、焦点与悬停
+    const existingMap = new Map();
+    for (const child of [...listEl.children]) {
+      const id = child.dataset && child.dataset.t;
+      if (id) existingMap.set(id, child);
+      else child.remove();
+    }
+    const nextIds = new Set(items.map(t => t.id));
+    for (const [id, row] of existingMap) {
+      if (!nextIds.has(id)) row.remove();
+    }
+
+    const ordered = [];
+    for (const t of items) {
+      const cur = existingMap.get(t.id);
+      if (!cur || !cur._sig || !cur._cells) {
+        const fresh = makeTunnelRow(t);
+        if (cur && cur.isConnected) cur.replaceWith(fresh);
+        ordered.push(fresh);
+        continue;
+      }
+      if (cur._editing) {
+        ordered.push(cur);
+        continue;
+      }
+      const nextSig = rowSig(t);
+      if (cur._sig.main !== nextSig.main) {
+        const fresh = makeTunnelRow(t);
+        cur.replaceWith(fresh);
+        ordered.push(fresh);
+        continue;
+      }
+      const diffKeys = ["addr", "state", "act"].filter(k => cur._sig[k] !== nextSig[k]);
+      if (diffKeys.length > 0) {
+        const fresh = makeTunnelRow(t);
+        for (const k of diffKeys) {
+          cur._cells[k].replaceWith(fresh._cells[k]);
+          cur._cells[k] = fresh._cells[k];
+        }
+        cur._sig = nextSig;
+      }
+      ordered.push(cur);
+    }
+
+    // 仅在顺序变化或有新行时调整节点顺序，且尽量不搬动正在改名的行
+    const curChildren = [...listEl.children];
+    const sameOrder = curChildren.length === ordered.length && ordered.every((el, idx) => curChildren[idx] === el);
+    if (!sameOrder) {
+      for (let i = 0; i < ordered.length; i++) {
+        const want = ordered[i];
+        const at = listEl.children[i] || null;
+        if (at !== want) {
+          if (want._editing && want.isConnected) continue;
+          listEl.insertBefore(want, at);
+        }
+      }
+    }
   }
 
   function paintTunnels(animateHl = true) {
@@ -1280,6 +1398,8 @@ export function mount(ctx) {
       done = true;
       row._editing = false;
       row.classList.remove("is-ed", "is-bad");
+      const latest = st.tuns.find(x => x.id === t.id) || t;
+      if (row.isConnected) row.replaceWith(makeTunnelRow(latest));
       paintTunnels(false);
     };
     const validateName = v => {
@@ -1316,7 +1436,10 @@ export function mount(ctx) {
       try {
         await ctx.api.put(`/api/tunnels/${encodeURIComponent(t.id)}`, { name: v });
         t.name = v;
+        const latest = st.tuns.find(x => x.id === t.id);
+        if (latest) latest.name = v;
         row._editing = false;
+        if (row.isConnected) row.replaceWith(makeTunnelRow(latest || t));
         paintTunnels(false);
         return true;
       } catch (e) {
@@ -1350,21 +1473,31 @@ export function mount(ctx) {
       }
     });
     inp.addEventListener("blur", () => {
-      if (!done) commit(true);
+      setTimeout(() => {
+        if (done) return;
+        if (!inp.isConnected) {
+          done = true;
+          row._editing = false;
+          return;
+        }
+        if (document.activeElement === inp) return;
+        commit(true);
+      }, 0);
     });
   }
 
   // ---- 绑定到服务器（B5-01，带 20s 撤销提示） ----
   function openBindMenu(t, anchor) {
-    if (t.running) return;
+    const cur = st.tuns.find(x => x.id === t.id) || t;
+    if (cur.running) return;
     const list = st.serversList || [];
     const items = [{ header: "绑定到" }];
     if (!list.length) {
       items.push({ label: "暂无服务器", disabled: true });
     } else {
-      const kind = t.purpose === "voice" ? "voice" : "game";
+      const kind = cur.purpose === "voice" ? "voice" : "game";
       for (const s of list) {
-        const taken = st.tuns.find(x => x.id !== t.id && x.boundInstance === s.name && (x.purpose || "game") === kind);
+        const taken = st.tuns.find(x => x.id !== cur.id && x.boundInstance === s.name && (x.purpose || "game") === kind);
         const reason = taken
           ? `该服务器已绑定${kind === "voice" ? "语音" : "游戏"}隧道（每台服务器最多绑定游戏、语音隧道各一条）`
           : "";
@@ -1374,7 +1507,7 @@ export function mount(ctx) {
           mono: false,
           disabled: !!reason,
           reason,
-          onSelect: () => bindTunnelTo(t, s.name),
+          onSelect: () => bindTunnelTo(cur, s.name),
         });
       }
     }
@@ -1389,19 +1522,20 @@ export function mount(ctx) {
           autoStart: false,
         });
         await loadTunnels();
+        const outer = ctx.outer || ctx;
         toast(`已绑定到「${serverName}」`, {
           actions: [{
             label: "撤销",
             aria: `撤销将「${t.name}」绑定到「${serverName}」`,
             close: true,
             onClick: () => {
-              ctx.run(async () => {
+              outer.run(async () => {
                 try {
-                  await ctx.api.put(`/api/tunnels/${encodeURIComponent(t.id)}`, {
+                  await outer.api.put(`/api/tunnels/${encodeURIComponent(t.id)}`, {
                     boundInstance: "",
                     autoStart: false,
                   });
-                  await loadTunnels();
+                  ctx.run(() => loadTunnels());
                 } catch (e) {
                   toastErr("撤销绑定失败", e);
                 }
@@ -1417,7 +1551,9 @@ export function mount(ctx) {
 
   // ---- 删除隧道（B5-05） ----
   function deleteTunnel(t, rowEl) {
-    if (t.running) return;
+    const cur = st.tuns.find(x => x.id === t.id) || t;
+    if (cur.running) return;
+    t = cur;
     const onPlat = t.provider === "openfrp" || t.provider === "natfrp";
     const provConnected = onPlat && (st.accounts[t.provider]?.state === "connected");
     const canDelPlatform = provConnected && st.local;
@@ -1465,15 +1601,20 @@ export function mount(ctx) {
 
   // ---- 启停隧道 ----
   function toggleRunTunnel(t) {
-    if (t.credBroken) return;
-    const act = t.running ? "stop" : "start";
+    const cur = st.tuns.find(x => x.id === t.id) || t;
+    if (cur.credBroken || st.runPending.has(cur.id)) return;
+    const act = cur.running ? "stop" : "start";
+    st.runPending.set(cur.id, act);
+    paintTunnels(false);
     ctx.run(async () => {
       try {
-        await ctx.api.post(`/api/tunnels/${encodeURIComponent(t.id)}/${act}`, {});
+        await ctx.api.post(`/api/tunnels/${encodeURIComponent(cur.id)}/${act}`, {});
       } catch (e) {
         toastErr(act === "stop" ? "停止隧道失败" : "启动隧道失败", e);
+      } finally {
+        st.runPending.delete(cur.id);
+        await loadTunnels();
       }
-      await loadTunnels();
     });
   }
 
@@ -1493,19 +1634,24 @@ export function mount(ctx) {
   function paintLogHeader() {
     const t = st.tuns.find(x => x.id === st.lgId);
     if (!t || !lgEl) return;
-    lgPillBox.replaceChildren(makePill(tunState(t)));
-    const isBusy = !!t.running;
+    const eff = effectiveTunnel(t);
+    const pend = st.runPending.get(t.id) || "";
+    lgPillBox.replaceChildren(makePill(tunState(eff)));
+    const isBusy = !!eff.running;
     const runBtn = h("button", {
       type: "button",
-      class: "k-btn k-btn-sm",
+      class: "k-btn k-btn-sm" + (pend ? " is-busy" : ""),
       "data-a": "lgrun",
+      "aria-busy": pend ? "true" : undefined,
       onclick: () => toggleRunTunnel(t),
-    }, makeIcon(isBusy ? "stop" : "play"), isBusy ? "停止隧道" : "启动隧道");
-    if (t.credBroken && !isBusy) setHold(runBtn, TIP.noRun);
+    }, makeIcon(pend ? "spinner" : (isBusy ? "stop" : "play"), pend ? "k-spin" : ""), pend ? (pend === "stop" ? "正在停止…" : "正在启动…") : (isBusy ? "停止隧道" : "启动隧道"));
+    if (eff.credBroken && !isBusy) setHold(runBtn, TIP.noRun);
+    else if (pend) setIdle(runBtn, true, pend === "stop" ? "正在停止…" : "正在启动…");
     lgRunBox.replaceChildren(runBtn);
   }
 
   function openLog(t) {
+    t = st.tuns.find(x => x.id === t.id) || t;
     closeMenu({ restoreFocus: false });
     closeLog(true);
     st.lgId = t.id;
@@ -1583,20 +1729,23 @@ export function mount(ctx) {
     }
   });
 
-  // ---- 拉取隧道列表 & 连接中轮询 ----
+  // ---- 拉取隧道列表 & 连接中/常规/读错自动刷新 ----
   function scheduleTunPoll() {
     stopTunPoll?.();
     stopTunPoll = null;
-    if (!st.tuns.some(t => t.running && !t.online)) return;
+    const fast = !st.tunsErr && st.tuns.some(t => t.running && !t.online);
     stopTunPoll = ctx.timer(() => {
       stopTunPoll = null;
       loadTunnels();
-    }, 1000);
+    }, fast ? 1000 : 5000);
   }
 
   async function loadTunnels() {
+    const my = ++tunReqSeq;
     try {
       const list = await ctx.api.get("/api/tunnels");
+      if (my < tunApplied) return;
+      tunApplied = my;
       st.tuns = Array.isArray(list) ? list : [];
       st.tunsLoading = false;
       st.tunsErr = null;
@@ -1604,13 +1753,15 @@ export function mount(ctx) {
       paintTunnels(false);
       scheduleTunPoll();
     } catch (e) {
-      if (isLeft(e)) return;
+      if (isLeft(e) || my < tunApplied) return;
+      tunApplied = my;
       st.tunsLoading = false;
       st.tunsErr = {
         raw: (e && e.raw) || "无法读取隧道列表",
         hint: (e && e.hint) || TIP.loadErr,
       };
       paintTunnels(false);
+      scheduleTunPoll();
     }
   }
 
@@ -1618,6 +1769,7 @@ export function mount(ctx) {
   const syncAppInfo = info => {
     if (!info || typeof info !== "object") return;
     const prevLocal = st.local;
+    const prevBase = st.info && st.info.base;
     st.info = info;
     st.local = info.local !== false;
     const cfg = info.config || {};
@@ -1642,6 +1794,9 @@ export function mount(ctx) {
     if (prevLocal !== st.local) {
       paintOpenFrpCard();
       paintNatFrpCard();
+    } else if (prevBase !== info.base) {
+      const frpcEl = cardNatFrp.querySelector(".stn-frpc");
+      if (frpcEl) setTip(frpcEl, frpcStepsTip(st.info));
     }
   };
 

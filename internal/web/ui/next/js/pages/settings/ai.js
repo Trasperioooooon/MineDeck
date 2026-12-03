@@ -315,7 +315,15 @@ export function mount(ctx) {
     html: icon("chevronDown"),
   });
   const urlBox = h("label", { class: "sai-in is-mono" }, urlIn, altsBtn);
+  const urlErrEl = h("div", { class: "sai-ferr", hidden: true });
   const fUrl = buildFieldShell("baseUrl", "接口地址", urlBox, true);
+  fUrl.el.append(urlErrEl);
+
+  function setUrlErr(msg) {
+    urlBox.classList.toggle("is-bad", !!msg);
+    urlErrEl.textContent = msg || "";
+    urlErrEl.hidden = !msg;
+  }
 
   // API Key + 前缀警告 + 清除按钮
   const keyIn = h("input", {
@@ -775,12 +783,17 @@ export function mount(ctx) {
     const protoOff = !custom ? (p ? "仅「自定义」服务商可修改，预设已自动匹配协议" : "请先选择服务商") : "";
     fProto.el.classList.toggle("is-off", !!protoOff);
     setTip(fProto.el, protoOff);
+    setTip(fProto.lblSpan, protoOff ? "" : "自定义接口使用的协议类型");
 
     authSel.setValue(authOf(st.cur), { silent: true });
     authSel.setDisabled(!st.local || !custom, !st.local ? LOCAL_ONLY : "");
     const authOff = !custom ? (p ? "仅「自定义」服务商可修改" : "请先选择服务商") : "";
+    const authTip = effProto === "anthropic"
+      ? "指定 API Key 所在的请求头。默认发送 x-api-key，中转地址会额外附加 Authorization: Bearer。"
+      : "指定 API Key 所在的请求头。默认发送 Authorization: Bearer；部分服务商（如小米 MiMo）同时支持 api-key。";
     fAuth.el.classList.toggle("is-off", !!authOff);
     setTip(fAuth.el, authOff);
+    setTip(fAuth.lblSpan, authOff ? "" : authTip);
 
     echoSeg.setValue(echoOf(st.cur), { silent: true, animate: false });
     echoSeg.setDisabled(!st.local || !custom);
@@ -792,9 +805,11 @@ export function mount(ctx) {
     effortSel.setValue(st.cur.effort || "", { silent: true });
     const effortOn = effProto === "anthropic";
     effortSel.setDisabled(!st.local || !effortOn, !st.local ? LOCAL_ONLY : "");
-    const effortOff = !effortOn ? "仅对 Claude 协议生效；深度越高响应越慢、消耗越高" : "";
+    const effortTip = "仅对 Claude 协议生效；深度越高响应越慢、消耗越高（claude-opus-5-5 默认为「中」）";
+    const effortOff = !effortOn ? effortTip : "";
     fEffort.el.classList.toggle("is-off", !!effortOff);
     setTip(fEffort.el, effortOff);
+    setTip(fEffort.lblSpan, effortOff ? "" : effortTip);
 
     const fieldMap = {
       preset: fPreset.el,
@@ -914,7 +929,7 @@ export function mount(ctx) {
       else mpText = `未找到 ${curModel} 的公开价格，仅统计 token 用量，可在下方自填单价`;
     }
     modelPriceLine.hidden = !mpText;
-    modelPriceLine.replaceChildren(mpText ? h("span", { text: mpText }) : null);
+    modelPriceLine.replaceChildren(...(mpText ? [h("span", { text: mpText })] : []));
 
     priceListEl.replaceChildren(...st.customPrices.map(c => {
       const delBtn = h("button", {
@@ -965,6 +980,18 @@ export function mount(ctx) {
     }
   }
 
+  function fmtMcpAgo(t) {
+    if (!t) return "";
+    const d = new Date(t);
+    if (Number.isNaN(d.getTime())) return String(t);
+    const s = Math.round((Date.now() - d.getTime()) / 1000);
+    if (s < 60) return "刚刚";
+    if (s < 3600) return `${Math.floor(s / 60)} 分钟前`;
+    const p = n => String(n).padStart(2, "0");
+    const hm = `${p(d.getHours())}:${p(d.getMinutes())}`;
+    return d.toDateString() === new Date().toDateString() ? hm : `${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`;
+  }
+
   function paintMcp() {
     const m = st.mcp;
     const canEdit = st.local && m.local !== false;
@@ -989,8 +1016,9 @@ export function mount(ctx) {
         ...clients.map(c => {
           const isStdio = c.transport === "stdio";
           const mode = isStdio ? "stdio" : "HTTP";
-          const brief = [mode, c.calls ? `${c.calls} 次` : "", c.lastSeen || c.last || ""].filter(Boolean).join(" · ");
-          const full = [c.name, mode, c.protocol ? `协议 ${c.protocol}` : "", c.calls ? `调用工具 ${c.calls} 次` : "", c.lastSeen || c.last || ""].filter(Boolean).join(" · ");
+          const ago = fmtMcpAgo(c.last);
+          const brief = [mode, c.calls ? `${c.calls} 次` : "", ago].filter(Boolean).join(" · ");
+          const full = [c.name, mode, c.protocol ? `协议 ${c.protocol}` : "", c.calls ? `调用工具 ${c.calls} 次` : "", ago].filter(Boolean).join(" · ");
           return h("div", { class: "sai-cl", "data-tip": full },
             makeIcon(isStdio ? "monitor" : "globe"),
             h("span", { class: "sai-cn", text: c.name || "外部 AI" }),
@@ -1070,7 +1098,7 @@ export function mount(ctx) {
       st.cur.echo = "auto";
     }
     presetSel.setError(false);
-    urlBox.classList.remove("is-bad");
+    setUrlErr("");
     paintForm();
     paintBar();
   }
@@ -1084,12 +1112,12 @@ export function mount(ctx) {
     }
     const bad = badBaseUrl(st.cur.baseUrl);
     if (bad) {
-      urlBox.classList.add("is-bad");
+      setUrlErr(bad);
       shake(urlBox);
       urlIn.focus();
-      toastErr("接口地址无效", bad);
       return false;
     }
+    setUrlErr("");
     return true;
   }
 
@@ -1154,7 +1182,7 @@ export function mount(ctx) {
     st.cur = { ...st.saved, key: "" };
     keyIn.value = "";
     presetSel.setError(false);
-    urlBox.classList.remove("is-bad");
+    setUrlErr("");
     paintForm();
     paintBar();
   }
@@ -1250,7 +1278,8 @@ export function mount(ctx) {
     };
 
     const fetchModels = async force => {
-      const cacheKey = `${st.cur.preset}|${st.cur.baseUrl.trim()}`;
+      const protoKey = isCustom() ? (st.cur.protocol || "openai") : protoOf(st.cur);
+      const cacheKey = `${st.cur.preset}|${st.cur.baseUrl.trim()}|${protoKey}`;
       if (!force && st.modelsCache.has(cacheKey)) {
         const cached = st.modelsCache.get(cacheKey);
         items = cached.items;
@@ -1265,6 +1294,11 @@ export function mount(ctx) {
       if (ico) ico.classList.add("k-spin");
       try {
         const body = { preset: st.cur.preset, baseUrl: st.cur.baseUrl.trim() };
+        if (isCustom()) {
+          body.protocol = st.cur.protocol || "openai";
+          body.auth = st.cur.auth || "";
+          body.echo = st.cur.echo || "auto";
+        }
         if (st.cur.key.trim()) body.key = st.cur.key.trim();
         const res = await ctx.api.post("/api/ai/models", body);
         if (!alive || !modelPop || modelPop.el !== popEl) return;
@@ -1329,7 +1363,13 @@ export function mount(ctx) {
         ingestSettings(data, { resetDraft: true });
         await appInfo.refresh().catch(() => {});
       } catch (e) {
-        if (!isLeft(e)) toastErr("停用 AI 失败", e);
+        if (!isLeft(e)) {
+          if (e && e.status === 409) {
+            const fresh = await ctx.api.get("/api/ai/settings").catch(() => null);
+            if (fresh && alive) ingestSettings(fresh, { resetDraft: true });
+          }
+          toastErr("停用 AI 失败", e);
+        }
       }
     });
   });
@@ -1352,7 +1392,13 @@ export function mount(ctx) {
         st.testResult = null;
         ingestSettings(data, { resetDraft: false });
       } catch (e) {
-        if (!isLeft(e)) toastErr("清除 API Key 失败", e);
+        if (!isLeft(e)) {
+          if (e && e.status === 409) {
+            const fresh = await ctx.api.get("/api/ai/settings").catch(() => null);
+            if (fresh && alive) ingestSettings(fresh, { resetDraft: false });
+          }
+          toastErr("清除 API Key 失败", e);
+        }
       }
     });
   });
@@ -1394,7 +1440,7 @@ export function mount(ctx) {
       checked: sameUrl(a.url, st.cur.baseUrl),
       onSelect: () => {
         st.cur.baseUrl = a.url;
-        urlBox.classList.remove("is-bad");
+        setUrlErr("");
         paintForm();
         paintBar();
       },
@@ -1408,9 +1454,12 @@ export function mount(ctx) {
   });
   urlIn.addEventListener("input", () => {
     st.cur.baseUrl = urlIn.value;
-    urlBox.classList.remove("is-bad");
+    if (urlBox.classList.contains("is-bad")) setUrlErr(badBaseUrl(st.cur.baseUrl));
     paintForm();
     paintBar();
+  });
+  urlIn.addEventListener("blur", () => {
+    setUrlErr(badBaseUrl(st.cur.baseUrl));
   });
   keyIn.addEventListener("input", () => {
     st.cur.key = keyIn.value;

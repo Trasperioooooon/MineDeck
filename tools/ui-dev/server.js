@@ -26,7 +26,7 @@ const schedKeepOf = c => Math.min(1000, c.scheduledBackupKeep > 0 ? c.scheduledB
 const publicCfg = state => {
   const base = state.local ? { ...state.config } : { ...state.config, webhookUrl: maskWebhook(state.config.webhookUrl) };
   const s5 = state.stage5 || {};
-  return {
+  const out = {
     ...base,
     modSource: base.modSource || "auto",
     updateSource: base.updateSource || "auto",
@@ -38,6 +38,10 @@ const publicCfg = state => {
     ...(s5.frpsTokenBroken ? { frpsTokenBroken: true } : {}),
     aiDisabled: !!(state.ai && state.ai.disabled),
   };
+  // 同 Go app.Config 的 omitempty：两项默认 false，false 时不下发
+  if (!out.checkUpdateOnStart) delete out.checkUpdateOnStart;
+  if (!out.minimizeToTray) delete out.minimizeToTray;
+  return out;
 };
 
 // ---- 更新渠道（同 internal/update 和 app.UpdateChannelFor）----
@@ -184,7 +188,7 @@ function newState(ui) {
   const now = Date.now();
   const isoAgo = sec => new Date(now - sec * 1000).toISOString();
   const state = {
-    config: { source: "auto", onboarded: true, tosAccepted: true, backupKeep: 10, listenLan: false, webhookUrl: "", updateRepo: "Trasperioooooon/MineDeck", checkUpdateOnStart: true, minimizeToTray: true, chromeColor: "" },
+    config: { source: "auto", onboarded: true, tosAccepted: true, backupKeep: 10, listenLan: false, webhookUrl: "", updateRepo: "Trasperioooooon/MineDeck", chromeColor: "" },
     autoStart: false,
     version: "2.9.0-beta.2", // 正在用的版本（/api/app 的 version、检查更新的 current）；/__mock/state 的 version 改
     // GitHub 上的发布（检查更新从这里挑，同 app.update.check）；/__mock/state 的 releases 整份换，updateFail 让检查更新报这句错
@@ -3542,7 +3546,11 @@ function handler(state, ui, portOf) {
       if (await stage4Handler(state, req, res, p, m, seg, u)) return;
       if (await stage5Handler(state, req, res, p, m, seg, u)) return;
       if (await stage6Handler(state, req, res, p, m, seg, u)) return;
-      if (p === "/api/app") return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), base: "D:\\MineDeck", ramMb: state.stage3.ramMb, availRamMb: state.stage3.availMb, port: portOf(), serversRoot: state.config.serversDir || "D:\\MineDeck\\servers", backupsRoot: state.config.backupsDir || "D:\\MineDeck\\backups", config: stage3PublicCfg(state, publicCfg(state)), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, hadConfigOnStart: state.stage5 ? state.stage5.hadConfigOnStart : true, tosVersion: state.config.tosVersion ?? 2, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, frpsTokenSet: !!(state.stage5 && state.stage5.frpsToken) && !(state.stage5 && state.stage5.frpsTokenBroken), frpsTokenBroken: !!(state.stage5 && state.stage5.frpsTokenBroken), autoStart: state.autoStart, ips: (state.stage5 && Array.isArray(state.stage5.ips)) ? state.stage5.ips : ["172.22.48.1", "192.168.1.23", "10.0.0.5"], lanIps: state.stage3.lanIps, vlans: state.stage3.vlans });
+      if (p === "/api/app") {
+        const baseDir = state.base || "D:\\MineDeck";
+        const baseSep = /[\\/]$/.test(baseDir) ? baseDir : baseDir + "\\";
+        return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), base: baseDir, ramMb: state.stage3.ramMb, availRamMb: state.stage3.availMb, port: portOf(), serversRoot: state.config.serversDir || (baseSep + "servers"), backupsRoot: state.config.backupsDir || (baseSep + "backups"), config: stage3PublicCfg(state, publicCfg(state)), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, hadConfigOnStart: state.stage5 ? state.stage5.hadConfigOnStart : true, tosVersion: state.config.tosVersion ?? 2, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, frpsTokenSet: !!(state.stage5 && state.stage5.frpsToken) && !(state.stage5 && state.stage5.frpsTokenBroken), frpsTokenBroken: !!(state.stage5 && state.stage5.frpsTokenBroken), autoStart: state.autoStart, ips: (state.stage5 && Array.isArray(state.stage5.ips)) ? state.stage5.ips : ["172.22.48.1", "192.168.1.23", "10.0.0.5"], lanIps: state.stage3.lanIps, vlans: state.stage3.vlans });
+      }
       if (p === "/api/bg") return ok(res, { images: (state.stage5 && state.stage5.bgImages) || [] });
       if (p === "/api/ops/log") {
         const q = u.searchParams, lim = Math.min(+q.get("limit") || 100, 1000);
@@ -3564,6 +3572,8 @@ function handler(state, ui, portOf) {
         const b = await readBody(req);
         const touchFrps = ("frpsAddr" in b) || ("frpsPort" in b) || ("frpsToken" in b) || ("frpsTokenClear" in b);
         if (touchFrps && !state.local) return err(res, 403, "自建 frps 设置仅支持在本机修改");
+        const touchTos = ("tosAccepted" in b) || ("tosVersion" in b) || ("onboarded" in b);
+        if (touchTos && !state.local) return err(res, 403, "协议与首次使用设置仅支持在本机修改");
         if (b.frpsTokenClear && String(b.frpsToken || "").trim()) return err(res, 400, "要清除认证令牌，就不要同时填新的认证令牌");
         if ("frpsToken" in b && /[\r\n]/.test(String(b.frpsToken || ""))) return err(res, 400, "frps 认证令牌不能包含换行");
         if ("frpsAddr" in b) {
@@ -3591,7 +3601,7 @@ function handler(state, ui, portOf) {
           state.startupUpdate = null;
           if (state.stage5) state.stage5.updateStatus = { phase: "idle" };
         }
-        if (b.tosAccepted === true && !(b.tosVersion > 0)) b.tosVersion = 2;
+        if (b.tosAccepted === true) b.tosVersion = 2;
         // 同 web.go：chromeColor 只收 #rrggbb（存为小写），格式不对整次拒绝；空串清除
         if ("chromeColor" in b) {
           if (b.chromeColor !== "" && !/^#[0-9a-f]{6}$/i.test(b.chromeColor)) return err(res, 400, "chromeColor 须为 #rrggbb 形式的颜色");
@@ -5591,15 +5601,20 @@ function stage5InitState(state, ui) {
     bgFiles: {}, // name -> { data: Buffer, type: string }
     hadConfigOnStart: true,
     relocate: { shouldSuggest: false, loc: "", currentDir: "D:\\MineDeck", destDir: "D:\\MineDeck", dd: "" },
+    existingCopies: [],
+    relocateShortcut: true,
     lastRelocate: null,
+    javaKeepRunning: false,
     autoStartFail: false,
     ips: null,
     shutdownCalled: false,
+    shutdownFail: "",
   };
 }
 function stage5MockState(state, b) {
   if (!b || typeof b !== "object") return;
   const s5 = state.stage5;
+  if ("base" in b) state.base = String(b.base || "");
   if ("frpsAddr" in b) state.config.frpsAddr = String(b.frpsAddr || "");
   if ("frpsPort" in b) state.config.frpsPort = Number(b.frpsPort) || 0;
   if ("frpsToken" in b) s5.frpsToken = String(b.frpsToken || "");
@@ -5616,10 +5631,17 @@ function stage5MockState(state, b) {
   if (b.updateStatus && typeof b.updateStatus === "object") s5.updateStatus = { ...b.updateStatus };
   if ("updateInstant" in b) s5.updateInstant = !!b.updateInstant;
   if (Array.isArray(b.bgImages)) s5.bgImages = [...b.bgImages];
-  if (b.relocate && typeof b.relocate === "object") s5.relocate = { ...s5.relocate, ...b.relocate };
+  if (b.relocate && typeof b.relocate === "object") {
+    s5.relocate = { ...s5.relocate, ...b.relocate };
+    if (b.relocate.shouldSuggest && !("hadConfigOnStart" in b)) s5.hadConfigOnStart = false;
+  }
+  if (Array.isArray(b.existingCopies)) s5.existingCopies = b.existingCopies.map(x => String(x || ""));
+  if ("relocateShortcut" in b) s5.relocateShortcut = !!b.relocateShortcut;
+  if ("javaKeepRunning" in b) s5.javaKeepRunning = !!b.javaKeepRunning;
   if ("autoStartFail" in b) s5.autoStartFail = !!b.autoStartFail;
   if ("ips" in b) s5.ips = Array.isArray(b.ips) ? [...b.ips] : null;
   if ("shutdownCalled" in b) s5.shutdownCalled = !!b.shutdownCalled;
+  if ("shutdownFail" in b) s5.shutdownFail = String(b.shutdownFail || "");
   if (b.javaChecks && typeof b.javaChecks === "object") {
     s5.javaChecks = {};
     for (const [k, v] of Object.entries(b.javaChecks)) s5.javaChecks[k.toLowerCase()] = v;
@@ -5752,6 +5774,19 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
     const b = await readBody(req);
     const major = b && b.major;
     if (!Number.isInteger(major) || major < 8 || major > 64) return err(res, 400, "参数 major 应在 8 到 64 之间"), true;
+    const tid = "task-java-dl-" + (++s5.javaDlSeq);
+    if (s5.javaKeepRunning) {
+      if (!(state.incompleteJavas || []).includes(major) && !(state.portableJavas || []).some(j => j.major === major)) {
+        state.incompleteJavas = [...(state.incompleteJavas || []), major];
+      }
+      state.taskList.push({
+        id: tid, title: `下载 Java ${major}`, kind: "java",
+        steps: [{ name: "下载 Java 运行时", status: "running" }, { name: "检查是否可启动", status: "pending" }],
+        label: "", done: 0, total: 0, ended: false, error: "", warnings: [],
+        log: [], result: "", canRetry: false,
+      });
+      return ok(res, { taskId: tid }), true;
+    }
     const exePath = `D:\\MineDeck\\runtimes\\java-${major}\\bin\\java.exe`;
     if (!(state.portableJavas || []).some(j => j.major === major)) {
       state.portableJavas = [...(state.portableJavas || []), { major, path: exePath }].sort((a, b2) => a.major - b2.major);
@@ -5759,7 +5794,6 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
     state.incompleteJavas = (state.incompleteJavas || []).filter(m2 => m2 !== major);
     delete s5.javaBrokenPaths[exePath.toLowerCase()];
     s5.javaChecks[exePath.toLowerCase()] = { ok: true };
-    const tid = "task-java-dl-" + (++s5.javaDlSeq);
     state.taskList.push({
       id: tid, title: `下载 Java ${major}`, kind: "java",
       steps: [{ name: "下载 Java 运行时", status: "done" }, { name: "检查是否可启动", status: "done" }],
@@ -5774,9 +5808,14 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
   }
   if (p === "/api/relocate" && m === "POST") {
     if (!state.local) return err(res, 403, "移动程序文件夹仅支持在本机操作"), true;
+    if (s5.hadConfigOnStart) return err(res, 400, "当前文件夹里已经有 MineDeck 的设置，不用移动"), true;
     const b = await readBody(req);
     const destDir = String((b && b.destDir) || "").trim();
     if (!destDir) return err(res, 400, "缺少参数 destDir"), true;
+    const normCopy = x => String(x || "").trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+    if ((s5.existingCopies || []).some(x => normCopy(x) === normCopy(destDir))) {
+      return err(res, 409, "这个文件夹里已经有一份 MineDeck，请换一个文件夹，或者直接打开那一份"), true;
+    }
     s5.lastRelocate = { ...b, destDir };
     state.config.onboarded = true;
     state.config.tosAccepted = true;
@@ -5784,7 +5823,7 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
     if (b.source) state.config.source = b.source;
     if (b.modSource) state.config.modSource = b.modSource;
     if (b.updateSource) state.config.updateSource = b.updateSource;
-    return ok(res, { destDir, shortcutCreated: true }), true;
+    return ok(res, { destDir, shortcutCreated: s5.relocateShortcut !== false }), true;
   }
   // C2: POST /api/tasks/{id}/retry
   if (m === "POST" && seg[2] === "tasks" && seg[3] && seg[4] === "retry") {
@@ -5844,13 +5883,22 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
     if (!Number.isInteger(major) || major < 8 || major > 64) return err(res, 400, "参数 major 应在 8 到 64 之间"), true;
     const running = state.instances.filter(i => i.javaSource === "portable" && i.javaMajor === major && i.status !== "stopped").map(i => i.name);
     if (running.length) return err(res, 409, `服务器正在使用 Java ${major} 运行（${running.join("、")}），请先停止服务器再重新下载`), true;
+    const tid = "task-java-redl-" + (++s5.javaRedlSeq);
+    if (s5.javaKeepRunning) {
+      state.taskList.push({
+        id: tid, title: `重新下载 Java ${major}`, kind: "java",
+        steps: [{ name: "重新下载 Java 运行时", status: "running" }, { name: "检查并替换", status: "pending" }],
+        label: "", done: 0, total: 0, ended: false, error: "", warnings: [],
+        log: [], result: "", canRetry: false,
+      });
+      return ok(res, { taskId: tid }), true;
+    }
     const exePath = `D:\\MineDeck\\runtimes\\java-${major}\\bin\\java.exe`;
     if (!(state.portableJavas || []).some(j => j.major === major)) {
       state.portableJavas = [...(state.portableJavas || []), { major, path: exePath }];
     }
     delete s5.javaBrokenPaths[exePath.toLowerCase()];
     s5.javaChecks[exePath.toLowerCase()] = { ok: true };
-    const tid = "task-java-redl-" + (++s5.javaRedlSeq);
     state.taskList.push({
       id: tid, title: `重新下载 Java ${major}`, kind: "java",
       steps: [{ name: "重新下载 Java 运行时", status: "done" }, { name: "检查并替换", status: "done" }],
@@ -5865,8 +5913,9 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
     const name = decodeURIComponent(dm[1]);
     if (s5.diag && name in s5.diag) return ok(res, s5.diag[name]), true;
   }
-  // 退出程序（POST /api/shutdown，供 about 页测试断言）
+  // 退出程序（POST /api/shutdown，供 about / welcome 页测试断言）
   if (p === "/api/shutdown" && m === "POST") {
+    if (s5.shutdownFail) return err(res, 500, s5.shutdownFail), true;
     s5.shutdownCalled = true;
     return ok(res, "shutting_down"), true;
   }

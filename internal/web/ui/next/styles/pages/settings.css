@@ -2608,6 +2608,11 @@ html.sj-dragging * {
   white-space: nowrap;
   cursor: default;
 }
+.sai-ferr {
+  font-size: var(--fs-small);
+  line-height: var(--lh-tight);
+  color: var(--danger-text);
+}
 .sai-in.is-bad .sai-msg:not(:empty) {
   display: block;
 }

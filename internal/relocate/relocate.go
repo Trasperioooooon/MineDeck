@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -78,7 +79,7 @@ func Check() CheckResult {
 	}
 	return checkWithEnv(envProbe{
 		currentDir:       app.Base,
-		hadConfigOnStart: app.HadConfigOnStart(),
+		hadConfigOnStart: hadConfigOnStart(),
 		tempDir:          os.TempDir(),
 		desktopDir:       kd.Desktop,
 		downloadsDir:     kd.Downloads,
@@ -187,11 +188,23 @@ func anySameOrUnder(cur string, parents []string) bool {
 // errNotSupported 非 Windows 平台不支持程序自搬家。
 var errNotSupported = errors.New("当前平台不支持自动移动程序文件夹")
 
+// ErrDestHasCopy 目标文件夹里已经有一份 MineDeck（存在 config.json 或 MineDeck.exe），拒绝覆盖。
+var ErrDestHasCopy = errors.New("这个文件夹里已经有一份 MineDeck，请换一个文件夹，或者直接打开那一份")
+
+var (
+	hadConfigOnStart = app.HadConfigOnStart
+	createShortcut   = createDesktopShortcut
+	startScript      = startRelocateScript
+)
+
 // Execute 将当前 MineDeck.exe 复制到目标目录、写入同意协议后的初始配置、创建桌面快捷方式，
 // 并启动在旧进程退出后删除旧 exe 并从新位置打开的脚本。调用方随后触发退出。
 func Execute(req Request) (ExecuteResult, error) {
 	if runtime.GOOS != "windows" {
 		return ExecuteResult{}, errNotSupported
+	}
+	if hadConfigOnStart() {
+		return ExecuteResult{}, errors.New("当前文件夹里已经有 MineDeck 的设置，不用移动")
 	}
 	destDir := filepath.Clean(strings.TrimSpace(req.DestDir))
 	if destDir == "" || !filepath.IsAbs(destDir) || isDriveRoot(destDir) {
@@ -203,6 +216,15 @@ func Execute(req Request) (ExecuteResult, error) {
 	}
 	if sameDir(filepath.Dir(exe), destDir) {
 		return ExecuteResult{}, fmt.Errorf("目标位置与当前位置相同")
+	}
+	for _, marker := range []string{"config.json", "MineDeck.exe"} {
+		_, lerr := os.Lstat(filepath.Join(destDir, marker))
+		if lerr == nil {
+			return ExecuteResult{}, ErrDestHasCopy
+		}
+		if !errors.Is(lerr, fs.ErrNotExist) {
+			return ExecuteResult{}, fmt.Errorf("无法检查目标文件夹：%w", lerr)
+		}
 	}
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return ExecuteResult{}, fmt.Errorf("无法创建目标文件夹：%w", err)
@@ -246,8 +268,8 @@ func Execute(req Request) (ExecuteResult, error) {
 		_ = os.MkdirAll(filepath.Join(destDir, sub), 0o755)
 	}
 
-	shortcutOK := createDesktopShortcut(newExe, destDir) == nil
-	if err := startRelocateScript(exe, newExe, destDir, os.Getpid()); err != nil {
+	shortcutOK := createShortcut(newExe, destDir) == nil
+	if err := startScript(exe, newExe, destDir, os.Getpid()); err != nil {
 		return ExecuteResult{}, fmt.Errorf("启动新位置程序失败：%w", err)
 	}
 	return ExecuteResult{DestDir: destDir, ShortcutCreated: shortcutOK}, nil

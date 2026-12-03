@@ -205,10 +205,10 @@ func (c *cat) mcOps() {
 					}
 				}
 				if len(running) > 0 {
-					return ops.Errorf(409, "服务器正在用 Java %d 运行（%s），请先停服再卸载", p.Major, strings.Join(running, "、"))
+					return ops.Errorf(409, "服务器正在使用 Java %d 运行（%s），请先停止服务器再卸载", p.Major, strings.Join(running, "、"))
 				}
 				if len(configured) > 0 {
-					return ops.Errorf(409, "服务器还在用 Java %d（%s），请先到「设置 → 启动与内存」更换后再卸载", p.Major, strings.Join(configured, "、"))
+					return ops.Errorf(409, "服务器正配置使用 Java %d（%s），请先在「设置 → 启动与内存」中更换后再卸载", p.Major, strings.Join(configured, "、"))
 				}
 				if creating {
 					return ops.Errorf(409, "有服务器正在创建或导入，可能正在使用便携 Java，请等任务结束再卸载")
