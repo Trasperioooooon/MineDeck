@@ -257,7 +257,7 @@ module.exports = {
     });
     const pRe = await t.open(jvmUrl("生存服 · 朋友"));
     await pRe.waitForSelector(".st-jv");
-    await pRe.click('.mg-pre button:has-text("2G")');
+    await pRe.click('.mg-pre button:has-text("2 GB")');
     await pRe.click(".k-sbar-save");
     await pRe.waitForSelector(".st-restart-btn");
     await pRe.click(".st-restart-btn");
