@@ -397,6 +397,9 @@ module.exports = {
     const setLink = page.locator('.as-tr.blocked a:has-text("可在「设置 → AI」更改")');
     t.ok(await setLink.isVisible(), "never 档下方应显示前往设置的链接");
     t.eq(await setLink.getAttribute("href"), "#/settings/ai", "设置链接应指向 #/settings/ai");
+    await setLink.click();
+    await t.until(() => page.evaluate(() => location.hash === "#/settings/ai"), "点链接应跳到「设置 → AI」");
+    await t.until(() => page.locator(".as-dw").isHidden(), "跳到设置页的同时应收起抽屉，免得盖住右栏");
   },
 
   "B6-04 局域网会话不提供 file.read，不出读取文件卡片": async t => {

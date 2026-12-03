@@ -147,6 +147,10 @@ export function mountAssistant(shell) {
   }, resizeHandle, headEl, extEl, mainEl);
   drawer.style.width = `${state.width}px`;
   root.appendChild(drawer);
+  // 抽屉里链到设置页的链接：跳过去的同时收起抽屉，不然会盖住设置页右栏
+  drawer.addEventListener("click", e => {
+    if (e.target instanceof Element && e.target.closest('a[href^="#/settings"]')) closeAssistant();
+  });
   document.body.appendChild(root);
 
   // 底部胶囊 AI 按钮上的未读待确认小方点
