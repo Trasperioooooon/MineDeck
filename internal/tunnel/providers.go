@@ -12,9 +12,11 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -310,33 +312,254 @@ func openfrpZipCache(meta openfrpSoftwareMeta) string {
 	return filepath.Join(app.CacheDir, "frpc", "openfrp-frpc-"+full+".zip")
 }
 
+// openfrpVersionName 记下当前这份 frpc 对应的 latest_full。文件名不像 exe，findExe 不会把它当成客户端。
+const openfrpVersionName = "openfrp-version.txt"
+
+// openfrpProbeMin 小于这个的文件不拿来运行查版本。官方 frpc 压缩后也有好几 MB；测试里的假 exe 只有 1 KB，
+// 跑它只会得到「不是有效的程序」，Windows 上还可能弹出系统对话框。
+const openfrpProbeMin = 1 << 20
+
+// openfrpReadVersion 读已经放着的 frpc 自己报的完整版本（OF_…，和软件接口的 latest_full 是同一串）。
+// 读不出来（杀毒软件拦着、文件太小、不是能运行的程序）返回错误。不删文件：读不出来不等于坏了。
+var openfrpReadVersion = readOpenfrpVersion
+
 func (openfrpProvider) ID() string { return "openfrp" }
 
 func (openfrpProvider) EnsureFrpc(con *procutil.Console) (string, error) {
 	dir := frpcDir("openfrp")
-	// 已经放好的 frpc 直接用，不在这里比版本。latest_ver 和 latest_full 不是同一串，不能拿来互相比较。
 	// 明显坏掉的（以前解压到一半留下的半截 exe）先删掉，接着重新准备（见 frpcexe.go）。
+	// 能用的标准名 frpc 再跟 OpenFrp 当前的 latest_full 比一次：对不上就换成新的。
+	// 以前放着的直接用、不再核对，OpenFrp 把旧客户端标成不受支持、不再下发远程配置时，隧道会一直起不来。
 	exe, skip, err := usableFrpc(dir, con, true)
-	if err != nil || exe != "" {
-		return exe, err
+	if err != nil {
+		return "", err
+	}
+	var meta openfrpSoftwareMeta
+	haveMeta := false
+	replacing := false
+	if exe != "" {
+		stale, m, ok := openfrpNeedsUpgrade(con, exe)
+		if !stale {
+			return exe, nil
+		}
+		meta, haveMeta, replacing = m, ok, true
+		con.Append(fmt.Sprintf("[MineDeck] 已有的 OpenFrp frpc 不是当前版本 %s，正在更换 ...", openfrpLatestFull(meta)))
 	}
 	if !frpcDownloadable {
 		return "", errFrpcNotWindows
 	}
-	con.Append("[MineDeck] 下载 OpenFrp 定制版 frpc ...")
+	if !replacing {
+		con.Append("[MineDeck] 下载 OpenFrp 定制版 frpc ...")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	// 查版本这一步的跳转也只跟 https 的：它返回的下载地址和版本决定下回来哪个 frpc。
 	// 不用 openfrpHTTPClient：只宣告 TLS 1.3 是为了过下载站 CDN 的那道闸，接口这边用不着。
-	var meta openfrpSoftwareMeta
-	if err := dl.FetchJSONHTTPS(ctx, []string{openfrpSoftwareAPI}, &meta); err != nil {
-		return "", errhint.Wrap(fmt.Errorf("获取 OpenFrp 客户端版本失败: %w", err), frpcDownloadHint)
+	if !haveMeta {
+		var ferr error
+		meta, ferr = fetchOpenfrpSoftware(ctx)
+		if ferr != nil {
+			return "", errhint.Wrap(fmt.Errorf("获取 OpenFrp 客户端版本失败: %w", ferr), frpcDownloadHint)
+		}
 	}
 	urls, err := openfrpFrpcURLs(meta)
 	if err != nil {
 		return "", err
 	}
-	return openfrpInstall(ctx, con, urls, openfrpZipCache(meta), dir, skip)
+	// 先下好再挪开旧文件：下载失败时原来的 frpc 还在。挪开是因为解压不覆盖已有的同名文件。
+	if replacing {
+		if err := openfrpDownloadZip(ctx, con, urls, openfrpZipCache(meta)); err != nil {
+			_ = os.MkdirAll(dir, 0o755)
+			wrapErr := fmt.Errorf("更新 OpenFrp frpc 失败（可手动从 OpenFrp 下载 frpc_windows_amd64.zip，把 zip 里的 frpc_windows_amd64.exe 放入 %s 文件夹后重试）: %w", dir, err)
+			if isLocalIOHint(err) {
+				return "", wrapErr
+			}
+			return "", errhint.Wrap(wrapErr, frpcDownloadHint)
+		}
+	}
+	var restore func()
+	if replacing {
+		var parkErr error
+		restore, parkErr = parkStdFrpc(dir)
+		if parkErr != nil {
+			return "", fmt.Errorf("更换 OpenFrp frpc 时挪不开已有的文件: %w", parkErr)
+		}
+	}
+	got, instErr := openfrpInstall(ctx, con, urls, openfrpZipCache(meta), dir, skip)
+	if instErr != nil || got == "" {
+		if restore != nil {
+			restore()
+		}
+		if instErr == nil {
+			instErr = fmt.Errorf("更换 OpenFrp frpc 以后没有找到可执行文件")
+		}
+		return "", instErr
+	}
+	if restore != nil {
+		dropParkedStdFrpc(dir)
+	}
+	if err := writeOpenfrpStamp(got, openfrpLatestFull(meta)); err != nil {
+		con.Append(fmt.Sprintf("[MineDeck] 记下 OpenFrp frpc 版本失败（不影响这次启动）：%v", err))
+	}
+	return got, nil
+}
+
+// fetchOpenfrpSoftware 查 OpenFrp 现在发的客户端版本和下载源。
+func fetchOpenfrpSoftware(ctx context.Context) (openfrpSoftwareMeta, error) {
+	var meta openfrpSoftwareMeta
+	err := dl.FetchJSONHTTPS(ctx, []string{openfrpSoftwareAPI}, &meta)
+	return meta, err
+}
+
+func openfrpLatestFull(meta openfrpSoftwareMeta) string {
+	return strings.Trim(strings.TrimSpace(meta.Data.LatestFull), "/")
+}
+
+// openfrpNeedsUpgrade 已有的标准名 frpc 是不是 OpenFrp 当前的 latest_full。
+// 对不上时 ok 为真，meta 是刚查到的版本信息，调用方接着下载、不必再查一次。
+// 读不出版本、接口暂时连不上、文件夹是链接（里面的文件不归 MineDeck 管）时都不换，接着用已有的。
+func openfrpNeedsUpgrade(con *procutil.Console, exe string) (stale bool, meta openfrpSoftwareMeta, ok bool) {
+	dir := filepath.Dir(exe)
+	if !plainDir(dir) || !isStdFrpcName(filepath.Base(exe)) {
+		return false, meta, false
+	}
+	local, stamped := readOpenfrpStamp(exe)
+	if local == "" {
+		v, err := openfrpReadVersion(exe)
+		if err != nil || !openfrpFullOK(v) {
+			con.Append("[MineDeck] 读不出已有 OpenFrp frpc 的版本，先用它启动")
+			return false, meta, false
+		}
+		local = v
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var err error
+	meta, err = fetchOpenfrpSoftware(ctx)
+	if err != nil {
+		con.Append(fmt.Sprintf("[MineDeck] 没能向 OpenFrp 核对客户端版本，先用已有的 frpc（%v）", err))
+		return false, meta, false
+	}
+	latest := openfrpLatestFull(meta)
+	if !openfrpFullOK(latest) {
+		con.Append("[MineDeck] OpenFrp 给的客户端版本认不出来，先用已有的 frpc")
+		return false, meta, false
+	}
+	if local == latest {
+		if !stamped {
+			if werr := writeOpenfrpStamp(exe, latest); werr != nil {
+				con.Append(fmt.Sprintf("[MineDeck] 记下 OpenFrp frpc 版本失败（不影响这次启动）：%v", werr))
+			}
+		}
+		return false, meta, true
+	}
+	return true, meta, true
+}
+
+// readOpenfrpStamp 版本记录和这个 exe 对得上时，返回记下的 latest_full。
+// 文件换过（大小或修改时间变了）就当没有记录，免得用户自己覆盖了 exe、记录还写着旧的。
+func readOpenfrpStamp(exe string) (full string, ok bool) {
+	st, err := os.Stat(exe)
+	if err != nil {
+		return "", false
+	}
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(exe), openfrpVersionName))
+	if err != nil {
+		return "", false
+	}
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	if len(lines) != 3 || !openfrpFullOK(lines[0]) {
+		return "", false
+	}
+	size, err1 := strconv.ParseInt(lines[1], 10, 64)
+	mtime, err2 := strconv.ParseInt(lines[2], 10, 64)
+	if err1 != nil || err2 != nil || st.Size() != size || st.ModTime().UnixNano() != mtime {
+		return "", false
+	}
+	return lines[0], true
+}
+
+func writeOpenfrpStamp(exe, full string) error {
+	if !openfrpFullOK(full) {
+		return fmt.Errorf("版本号 %q 不能记", full)
+	}
+	st, err := os.Stat(exe)
+	if err != nil {
+		return err
+	}
+	body := fmt.Sprintf("%s\n%d\n%d\n", full, st.Size(), st.ModTime().UnixNano())
+	return os.WriteFile(filepath.Join(filepath.Dir(exe), openfrpVersionName), []byte(body), 0o644)
+}
+
+// readOpenfrpVersion 运行 frpc -v。官方客户端是 UPX 压过的，版本号不在文件明文里，只能问它自己。
+func readOpenfrpVersion(exe string) (string, error) {
+	st, err := os.Stat(exe)
+	if err != nil {
+		return "", err
+	}
+	if st.Size() < openfrpProbeMin {
+		return "", fmt.Errorf("文件只有 %d 字节，不像 OpenFrp 的 frpc，不运行它来查版本", st.Size())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "-v")
+	cmd.Env = procutil.CleanEnv()
+	procutil.HideWindow(cmd)
+	out, err := cmd.Output()
+	ver := openfrpVersionFromOutput(out)
+	if ver == "" {
+		if err == nil {
+			err = fmt.Errorf("没有版本号")
+		}
+		return "", err
+	}
+	return ver, nil
+}
+
+// openfrpVersionFromOutput 从 frpc -v 的输出里取出 OF_ 开头的完整版本。
+func openfrpVersionFromOutput(out []byte) string {
+	for _, line := range strings.Split(string(out), "\n") {
+		for _, f := range strings.Fields(line) {
+			if strings.HasPrefix(f, "OF_") && openfrpFullOK(f) {
+				return f
+			}
+		}
+	}
+	return ""
+}
+
+// parkStdFrpc 把目录里两个标准名的 frpc 改成「原名.bak」，给新解压出来的同名文件让位。
+// 返回的函数在更换失败时把它们改回去（新文件已经占着原名的不动，免得盖掉刚解压的）。
+func parkStdFrpc(dir string) (restore func(), err error) {
+	var parked [][2]string
+	restore = func() {
+		for _, pair := range parked {
+			if _, statErr := os.Lstat(pair[1]); statErr != nil {
+				_ = os.Rename(pair[0], pair[1])
+			}
+		}
+	}
+	for _, name := range stdFrpcNames {
+		p := filepath.Join(dir, name)
+		if _, statErr := os.Lstat(p); statErr != nil {
+			continue
+		}
+		bak := p + ".bak"
+		_ = os.Remove(bak)
+		if err := os.Rename(p, bak); err != nil {
+			restore()
+			return nil, err
+		}
+		parked = append(parked, [2]string{bak, p})
+	}
+	return restore, nil
+}
+
+// dropParkedStdFrpc 更换成功以后删掉 parkStdFrpc 留下的 .bak。
+func dropParkedStdFrpc(dir string) {
+	for _, name := range stdFrpcNames {
+		_ = os.Remove(filepath.Join(dir, name+".bak"))
+	}
 }
 
 // openfrpInstall 下载（或复用缓存的）zip、解压、挑出 frpc；skip 见 usableFrpc。

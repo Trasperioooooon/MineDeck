@@ -42,6 +42,8 @@ If `127.0.0.1` joins locally on the host PC while friends on the same router tim
   Fix: Open *Windows Security → Virus & threat protection → Protection history*, check the download source and hash presented by MineDeck, and restore/exclude the file in your AV quarantine only once verified.
 - **OpenFrp HTTP 567 bot block**:
   Since `v3.1.2`, MineDeck routes OpenFrp binary downloads over a dedicated TLS 1.3 path; if upstream changes break automatic download, follow the manual path shown in the tunnel error card (extract `frpc.exe` from `frpc_windows_amd64.zip` into **`runtimes\frpc\openfrp\`**).
+- **OpenFrp log says the client version is unsupported, then that no config was returned**:
+  This is not a bad access key or tunnel ID. OpenFrp stops handing remote configs to an outdated frpc. Current MineDeck checks OpenFrp’s published client version before launch and replaces the copy under `runtimes\frpc\openfrp\`. On an older MineDeck, quit the app, delete `frpc.exe` and `frpc_windows_amd64.exe` in that folder, and start the tunnel again so it downloads the current client. If that download fails, place the frpc from the latest `frpc_windows_amd64.zip` into the same folder.
 - **SakuraFrp manual binary placement**:
   If a SakuraFrp tunnel reports a missing client binary on first use, download the Windows `frpc` client from SakuraFrp and place it into the folder shown on the tunnel card (once placed, future SakuraFrp tunnels reuse it).
 - **"Cannot decrypt credentials" after switching PCs or Windows accounts**:
