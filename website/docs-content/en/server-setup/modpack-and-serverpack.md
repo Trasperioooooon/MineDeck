@@ -1,6 +1,6 @@
 ---
 title: Import Modpacks and Ready-Made Server Packs
-description: Import Modrinth (.mrpack), CurseForge (.zip), or pre-built Server Pack archives, and resolve skipped or unverified mods under Files Not Installed.
+description: Import Modrinth (.mrpack), CurseForge (.zip), or pre-built Server Pack archives, and handle unresolved items under Files Not Installed.
 order: 30
 since: v3.1.0
 beta: false
@@ -11,51 +11,55 @@ aliases: []
 draft: false
 ---
 
-Under sidebar **「新建服务器 → 导入整合包」** (Create Server → Import Modpack), MineDeck accepts three archive types (max **4 GiB**):
+Open **「新建服务器 → 导入整合包」** (New Server → Import Modpack) to import Modrinth (`.mrpack`), CurseForge (`.zip`), or pre-built Server Pack (`.zip`) archives up to **4 GiB**.
 
-- **Modrinth Modpacks (`.mrpack`)**: Detects loader and Minecraft version automatically, downloads server files, and **automatically skips client-only mods**.
-- **CurseForge Modpacks (`.zip`)**: Handles `manifest.json` at the root or nested one folder deep (e.g. `PackName/manifest.json`), routing items into `mods/`, `resourcepacks/`, `shaderpacks/`, and `datapacks/`.
-- **Ready-Made Server Packs (`.zip`)**: Archives without a modpack manifest that already contain `mods/`, `plugins/`, `server.properties`, or a server jar (also supports one outer wrapper folder).
+- **Modrinth Modpacks (`.mrpack`)**: Detects loader and Minecraft version automatically, downloads server files, and skips client-only mods while listing them in the import summary.
+- **CurseForge Modpacks (`.zip`)**: Detects `manifest.json` at the root or nested up to three single-folder levels deep (e.g., `PackName/manifest.json`), routing items into `mods/`, `resourcepacks/`, `shaderpacks/`, and `datapacks/`.
+- **Ready-Made Server Packs (`.zip`)**: Archives without a modpack manifest that contain `mods/`, `plugins/`, `server.properties`, or a server jar (nested wrapper folders supported; macOS `__MACOSX` artifacts ignored).
 
 > [!WARNING]
-> **Client Modpack ≠ Server Pack**
-> Many CurseForge `.zip` downloads are **client packs** packed with minimaps, shader menus, and HUD mods. MineDeck does not pre-strip those during import; if startup crashes, the console [Error Banner](../troubleshooting/error-banner-index.md#client-only) identifies which files failed so you can click **「停用」** (Disable) on the **Mods** tab. For big modpacks, always prefer the author's dedicated **Server Pack** download when available.
+> **Client Modpacks vs. Server Packs**: Many CurseForge `.zip` packs are built for clients and contain minimap, HUD, or shader menu mods. MineDeck does not pre-strip these during import; if startup crashes, the console [Error Banner](../troubleshooting/error-banner-index.md#client-only) identifies the offending files so you can stop the server and click **「停用」** (Disable) on **「模组」** (Mods). Use the pack author's dedicated **Server Pack** whenever available.
 
 ## Import Flow and CurseForge API Key {#import-flow}
 
-1. Open **「新建服务器 → 导入整合包」** and pick your `.mrpack` or `.zip`.
-2. Fill **Server Name**, **Port**, **Memory**, and **Location**; if you pre-downloaded extra files locally, point **「本地来源文件夹」** (Local Source Folder) under Advanced options to match files locally first.
-3. Accept Minecraft's EULA and start importing, tracking downloads and extraction in background Tasks.
+1. Open **「新建服务器 → 导入整合包」** (New Server → Import Modpack) and select your local `.mrpack` or `.zip` file.
+2. Fill **「名称」** (Name), **「端口」** (Port), **「最大内存」** (Max Memory), and **「存放位置」** (Location); optionally set **「本地来源文件夹（可选）」** (Local Source Folder) to match pre-downloaded local files first.
+3. Confirm switches, accept Minecraft's EULA, and click **「导入并创建」** (Import & Create) to monitor downloads and extraction in Tasks.
 
 ### CurseForge API Key Notes {#cf-key}
 
-Because CurseForge requires an API Key for programmatic downloads:
-- If you import CurseForge packs often, enter your free CurseForge API Key under global **「设置 → 下载与网络 → CurseForge API Key（选填）」** (encrypted locally with Windows DPAPI).
-- **Imports still work without a Key**: unresolved entries won't fail the entire server setup—instead they land cleanly in **「没装上的文件」** (Files Not Installed, alongside `未解析模组清单.txt` inside the instance directory).
-- **Modrinth `.mrpack` needs no API Key**.
+CurseForge's official API requires an API Key for automated downloads:
+
+- If you import CurseForge packs often, apply for an API Key and enter it under **「设置 → 下载与网络 → CurseForge API Key（选填）」** (Settings → Downloads & Network; encrypted locally with Windows DPAPI).
+- **Imports proceed without a Key**: Unresolved entries do not fail the import; they move to **「没装上的文件」** (Files Not Installed) and are listed in `未解析模组清单.txt` inside the server folder.
+- Modrinth `.mrpack` imports require no API Key.
 
 ## Ready-Made Server Pack Boundaries {#serverpack}
 
-When importing a pre-built server archive (`.zip`):
-- **No core re-download**: Extracts the archive directly, updates only `server-port` and any required `log4shell` flags, and preserves packed `online-mode` and `allow-flight` settings.
-- **Prerequisite**: The archive must **already contain the server core jar and installed `libraries/`** (or core jar for Fabric/Paper/Vanilla).
-- If your "Server Pack" contains only an installer or `start.bat` / `run.sh` that downloads libraries on first run, MineDeck rejects direct import—unpack it elsewhere, run the author's setup script once until the server boots cleanly, and then use [Adopt Existing Server](./adopt-and-handover.md).
-- Custom JVM flags inside packed launch scripts or `user_jvm_args.txt` are not imported automatically; re-add them afterward under **「设置 → 启动与内存」**.
+Importing a pre-built Server Pack (`.zip`) follows these rules:
+
+- **No core re-download**: Extracts directly as a new server, updates `server-port` and required `log4shell` flags, and preserves packed `online-mode` and `allow-flight` settings.
+- **Required contents**: The archive must already contain the server jar and installed libraries (`mods`/`plugins` plus core jar for Fabric/Paper/Vanilla, or installed `libraries/` for Forge/NeoForge).
+- Archives containing only a loader installer or first-run script (`start.bat` / `run.sh`) cannot be imported directly; unpack elsewhere, run the setup script until the server boots, and then use [Adopt Existing Servers and Handover Packs](./adopt-and-handover.md).
+- **Safe JVM flag filtering**: Safe JVM performance flags (such as garbage-collection and thread-stack tuning) and mod or server `-D` properties from packed launch scripts or `user_jvm_args.txt` are imported automatically, while memory uses the import form value. Flags that load external code, execute commands, write outside the server folder, or alter proxies are excluded, and the import summary lists kept and excluded flags; add any remaining flags under **「设置 → 启动与内存」** (Settings → Startup & Memory).
 
 ## Handling "Files Not Installed" Item by Item {#pending}
 
-Entries blocked by **(1) missing CurseForge Key, (2) untrusted download domain, (3) missing hash / non-HTTPS link, or (4) hash mismatch** are persisted in `.minedeck/import-pending.json` (plus readable `导入待决清单.txt`) under **「没装上的文件」** (Files Not Installed).
+Entries blocked by missing CurseForge Key, untrusted download domains, missing hashes, non-HTTPS links, or hash mismatches are persisted in `.minedeck/import-pending.json` (plus `导入待决清单.txt`) inside the server folder across restarts.
 
-> [!NOTE]
-> This list persists across restarts. Whenever items remain pending, a persistent alert stays in the server header and lets you resolve each entry from **Tasks**, the **header notice**, or **「模组 / 插件 → 整合包里没装上的」** using three choices:
->
-> 1. **Supply a local file**: Pick an individual manually downloaded `.jar` or point to a folder containing multiple files for filename-matched copy (copied files are noted as unverified in task logs).
-> 2. **Trust host & download**: For `https` URLs with verified hashes, read the security notice and approve downloads from that host (`config.json` saves the domain in `trustedHosts`; **there is no UI revoke button yet**, so stop MineDeck and edit `config.json` manually if you ever want to remove a trusted host).
-> 3. **Skip**: Dismiss for now; skipped entries remain re-installable via local files inside the **Mods / Plugins** tab (**note**: Vanilla servers have no Mods/Plugins tab, so skipping on Vanilla cannot be re-opened in-UI later).
+While unresolved items remain, a persistent alert stays in the server header so you can resolve each entry from **Tasks**, the **header notice**, or **「模组 / 插件 → 整合包里没装上的」** (Mods / Plugins → Files Not Installed):
 
-Additional rules:
+1. **Skip**: Dismiss for now; skipped entries remain re-openable via local files inside Mods / Plugins (**note**: `Vanilla 原版` lacks a Mods/Plugins tab, so skipped entries on Vanilla cannot be re-opened in-UI).
+2. **Local file**: Supply a manually downloaded file or select a folder for filename-matched copy (copied files are marked unverified in task warnings).
+3. **Trust host & download**: For `https` URLs with checksums, review the risk notice and confirm download (`config.json` saves the domain under `trustedHosts`; **there is no UI revoke button**, so stop MineDeck and edit `config.json` to remove a trusted host).
 
-- **Target protection**: Pending items can never overwrite world saves or `server.properties`.
-- **Clean registration**: Cached downloads survive retries on network errors, and the server only enters your active list once initial setup finishes cleanly.
-- **Datapacks**: Datapacks extracted from CurseForge manifests drop into `datapacks/` without forcibly changing existing world datapack enable states.
-- **Windows filename rules**: Windows reserved device names (`CON`, `COM1`, etc.), trailing dots/spaces, and case-collision duplicates are filtered or handled safely and noted in task logs.
+> [!SHOT]
+> Capture: Server Mods/Plugins tab "Files Not Installed" panel showing Skip, Local File, and Trust & Download row actions
+> Recommended size: 1200×720
+
+Additional boundaries:
+
+- **Target protection**: Pending items cannot overwrite world saves or `server.properties`.
+- **Retries & registration**: Network errors during download preserve cached files for retries; the server enters your server list only after setup completes.
+- **Datapacks**: Datapacks written into `datapacks/` do not alter enable states inside existing world saves.
+- **Windows filename rules**: Reserved device names (`CON`, `COM1`, etc.), trailing dots/spaces, and case-collision duplicates are filtered or resolved and logged in task output.

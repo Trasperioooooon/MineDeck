@@ -1,6 +1,6 @@
 ---
-title: Port Busy, LAN Connection Blocked, and frpc Antivirus Alerts
-description: Fix FAILED TO BIND TO PORT (including Windows excluded TCP ranges), unblock Windows Firewall for LAN friends, and handle OpenFrp/SakuraFrp frpc quarantine.
+title: Port Busy, LAN Connection Blocked, and frpc Alerts
+description: Resolve FAILED TO BIND TO PORT (including Windows excluded TCP ranges), unblock Windows Firewall for LAN friends, and verify blocked frpc binaries.
 order: 30
 since: v3.0.0
 beta: false
@@ -11,38 +11,34 @@ aliases: []
 draft: false
 ---
 
-"Port already in use", "LAN friends time out on the same Wi-Fi", and "tunnel fails to start `frpc`" are the three most common networking snags.
+Use these checks for occupied ports, LAN connection timeouts, and tunnel `frpc` startup failures.
 
-## 1. Port Busy / `FAILED TO BIND TO PORT` {#port-busy}
+## Port Busy / `FAILED TO BIND TO PORT` {#port-busy}
 
-- **Occupied by another MineDeck server on this PC**:
-  Click **「改端口」** (Change Port) or the suggested switch-port button in the header/banner to move `server-port` to an open port (e.g. `25566`).
-- **Leftover crash process or third-party app**:
-  Check Task Manager for any stray `java.exe`, and ensure Query / RCON ports don't collide with the main game port.
-- **Windows Hyper-V / WSL2 / Docker excluded port ranges (hidden trap!)**:
-  Enabling Hyper-V, WSL2, Docker Desktop, or Android emulators causes Windows to reserve chunks of dynamic TCP ports—sometimes right across `25565`. Inspect active reserved blocks in PowerShell and pick a clean port (such as `35565`) in **「设置 → 常用 → 服务器端口」**:
+- **Occupied by another MineDeck server on this host**: Click **「改成 N 并启动」** (Switch to N and Start, when an open port suggestion exists) or **「改端口」** (Change Port) in the header startup-failure notice bar to move `server-port` to an open port (e.g., `25566`) and start.
+- **Leftover process or third-party app**: Check Task Manager for stray `java.exe` processes and end any leftover server process; also ensure `query.port` and `rcon.port` do not collide with `server-port`.
+- **Windows excluded TCP port ranges**: Enabling Hyper-V, WSL2, Docker Desktop, or Android emulators reserves OS-level TCP port blocks (often intersecting `25565`) that cannot be detected in the creation wizard. Inspect active reserved blocks in PowerShell and enter a port outside those ranges (such as `35565`) under **「设置 → 常用 → 服务器端口」** (Settings → Common → Server Port):
 
 ```powershell
 netsh interface ipv4 show excludedportrange protocol=tcp
 ```
 
-## 2. Server Is Running, but LAN Friends Time Out {#lan-blocked}
+## Server Is Running, but LAN Friends Time Out {#lan-blocked}
 
-If `127.0.0.1` joins locally on the host PC while friends on the same router time out on "Connecting to the server...":
+When `127.0.0.1` joins locally while friends on the same router time out, check these four items in order:
 
-1. **Allow Java through Windows Defender Firewall**: If you canceled the first-launch firewall popup, open *Windows Security → Firewall & network protection → Allow an app through firewall*, locate **`OpenJDK Platform binary`** (or your active `java.exe`), and enable both **Private** and **Public** networks.
-2. **Check adapter IP / subnet**: Click **「···」** in the server header to verify you copied your router's `192.168.x.x` LAN IP rather than `127.0.0.1` or a virtual VMware/VirtualBox adapter (`192.168.56.x`).
-3. **Keep `server-ip` blank**: In **「设置 → 常用」**, `server-ip` should almost always stay **empty** unless intentionally binding a multi-homing IP.
-4. **AP isolation or campus Wi-Fi**: Guest Wi-Fi, dorm networks, and routers with AP/client isolation block peer-to-peer LAN traffic—use [Tunnels and Platform Accounts](../networking/tunnels-and-accounts.md) instead.
+1. **Allow Java through Windows Defender Firewall**: If the initial firewall prompt was canceled, open *Windows Security → Firewall & network protection → Allow an app through firewall*, locate **`OpenJDK Platform binary`** (or your active `java.exe`), and allow both **Private** and **Public** networks.
+2. **Verify the active NIC IP**: Click **「换一个 IP」** (Switch IP) next to the header address—or **「···」** on the server card—to copy your router subnet (`192.168.x.x`) instead of `127.0.0.1` or virtual adapters (`192.168.56.x`).
+3. **Keep `server-ip` empty**: Confirm `server-ip` under **「设置 → 常用」** (Settings → Common) is blank unless restricting a multi-NIC host to one internal address.
+4. **AP isolation or campus Wi-Fi**: Guest Wi-Fi, dorm networks, and routers with AP/client isolation block device-to-device LAN traffic; use [Tunnels and Platform Accounts](../networking/tunnels-and-accounts.md) instead.
 
-## 3. `frpc` Download Failures or Antivirus Quarantine {#frpc-blocked}
+## `frpc` Download Failures or Antivirus Interception {#frpc-blocked}
 
-- **Windows Security / third-party AV quarantining `frpc.exe`**:
-  Security suites frequently flag or delete `frpc.exe` under `runtimes\frpc\` because public tunneling binaries are also bundled in remote-admin tools.
-  Fix: Open *Windows Security → Virus & threat protection → Protection history*, check the download source and hash presented by MineDeck, and restore/exclude the file in your AV quarantine only once verified.
-- **OpenFrp HTTP 567 bot block**:
-  Since `v3.1.2`, MineDeck routes OpenFrp binary downloads over a dedicated TLS 1.3 path; if upstream changes break automatic download, follow the manual path shown in the tunnel error card (extract `frpc.exe` from `frpc_windows_amd64.zip` into **`runtimes\frpc\openfrp\`**).
-- **SakuraFrp manual binary placement**:
-  If a SakuraFrp tunnel reports a missing client binary on first use, download the Windows `frpc` client from SakuraFrp and place it into the folder shown on the tunnel card (once placed, future SakuraFrp tunnels reuse it).
-- **"Cannot decrypt credentials" after switching PCs or Windows accounts**:
-  Credentials in `tunnels.json` are bound to your Windows user via DPAPI; clear and re-enter your access key or re-authorize your platform account.
+> [!SHOT]
+> Capture: Tunnel card showing an `frpc` blocked/missing hint (error 225/226 or vanished binary) alongside source and checksum details
+> Recommended size: 960×420
+
+- **Antivirus blocking or removing `frpc.exe`**: A card hint for error `225`/`226` (blocked or deleted as malware/PUA) or missing `frpc.exe` only reports that Windows or security software intervened—never treat it automatically as a false positive. Check the download source and checksum shown by MineDeck first; only after verifying the file is authentic should you decide whether to restore it in *Windows Security → Virus & threat protection → Protection history* or your antivirus quarantine.
+- **OpenFrp HTTP 567 bot block**: Since `v3.1.2`, OpenFrp binary downloads use a TLS 1.3 connection path (with a single compatible retry if TLS negotiation fails). If upstream blocking still breaks automatic download, follow the tunnel card notice to extract `frpc.exe` from `frpc_windows_amd64.zip` into `runtimes\frpc\openfrp\`.
+- **SakuraFrp manual binary placement**: When a SakuraFrp tunnel reports a missing binary on first run, download Windows `frpc` from your SakuraFrp panel and place it in the prompted folder (reused across all SakuraFrp tunnels afterward).
+- **"Cannot decrypt credentials" after switching PCs or Windows users**: Credentials in `tunnels.json` use Windows DPAPI keys bound to the original PC and user profile; re-enter access tokens or reconnect platform accounts as prompted.

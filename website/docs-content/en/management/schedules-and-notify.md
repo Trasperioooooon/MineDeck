@@ -1,6 +1,6 @@
 ---
 title: Schedules, Crash Auto-Restart, and Webhooks
-description: Schedule daily restarts, console commands, and auto-backups, configure backoff crash recovery, and stream 8 server events to external HTTP Webhooks.
+description: Configure daily scheduled restarts, console commands, and backups, enable backoff crash auto-restart, and push server events to external HTTP Webhooks.
 order: 60
 since: v3.0.0
 beta: false
@@ -11,33 +11,42 @@ aliases: []
 draft: false
 ---
 
-Keep long-running servers low-maintenance by combining per-server **「定时任务」** (Schedules), **「崩溃自动重启」** (Crash Auto-Restart), and global **「通知与集成」** (Notifications & Integrations) Webhooks.
+Configure per-server **「定时任务」** (Schedules) and **「崩溃自动重启」** (Crash Auto-Restart), or set up global **「设置 → 通知与集成」** (Settings → Notifications & Integrations) Webhooks to send event notifications.
 
-## 1. Per-Server Daily Schedules {#schedules}
+> [!SHOT]
+> Capture: Server details「定时任务」tab showing the「崩溃自动重启」toggle, daily schedule list, and time/action inputs
+> Recommended size: 1280×820
 
-Open a server's **「定时任务」** (Schedules) tab to configure daily automated rules:
+## Per-Server Daily Schedules {#schedules}
 
-- **Execution time**: Enter daily **`HH:MM`** (single digits like `4:5` normalize automatically to `04:05`).
+Open a server's **「定时任务」** (Schedules) tab to configure daily tasks at a fixed `HH:MM` time:
+
+- **Execution time**: Enter daily `HH:MM` (24-hour format); single-digit inputs like `4:5` normalize automatically to `04:05`.
 - **Three supported action types**:
-  1. **Scheduled Restart**: Ideal for overnight memory cleanup and fresh chunk GC; if the port hasn't released immediately on stop, MineDeck waits a few seconds before relaunching.
-  2. **Send Console Command**: e.g. `say Server maintenance in 5 minutes` or `save-all`.
-  3. **Scheduled World Backup**: Hardened in `v3.2.0-beta.5`—if the scheduled trigger hits while the server is transitional (`starting` or `stopping`), the backup **waits briefly until state settles** rather than failing outright, and logs the run in the audit log.
+  1. **Scheduled Restart (**「定时重启」**)**: Broadcasts countdown notices in game chat, stops the server, and relaunches it (waits a few seconds if the port has not released yet).
+  2. **Scheduled Command (**「定时命令」**)**: Sends a console command while the server is running (such as `say Maintenance notice` or `save-all`).
+  3. **Scheduled Backup (**「定时备份」**)**: Triggers a world save backup at the configured time. Since `v3.2.0-beta.5`, if the server is starting or stopping when triggered, MineDeck waits briefly for state to settle before running and records the action in the audit log.
 
 > [!NOTE]
-> Scheduled tasks and Crash Auto-Restart settings are **not carried over** when migrating a server via [Handover Packs (`.mdpack`)](../server-setup/adopt-and-handover.md); recreate desired schedules on the destination PC.
+> Schedules and Crash Auto-Restart settings are not included when migrating a server via [Handover Packs (`.mdpack`)](../server-setup/adopt-and-handover.md); configure them again on the destination PC.
 
-## 2. Crash Auto-Restart {#auto-restart}
+## Crash Auto-Restart {#auto-restart}
 
-On the same **「定时任务」** tab, toggle **「崩溃自动重启」** (Crash Auto-Restart) (off by default):
+Toggle **「崩溃自动重启」** (Crash Auto-Restart) on the **「定时任务」** (Schedules) tab (off by default):
 
-- **Graduated backoff**: Relaunches an unexpectedly crashed server after **`10s` → `30s` → `60s`**; if **3 consecutive attempts fail to stay up**, auto-restart halts to avoid infinite CPU-thrashing boot loops.
-- **Stable reset**: Staying alive cleanly for more than **10 minutes** resets the failure counter back to zero.
-- **Never triggers on intentional stops**: Clicking **「停止」** (Stop) in the UI, typing `stop` in the console, running `/stop` in-game as OP, or clicking Start/Stop during a backoff countdown cancels auto-restart cleanly.
-- **Linked tunnel continuity**: Any [tunnel set to Follow Server Start](../networking/tunnels-and-accounts.md) stays active across crash restarts.
+- **Backoff schedule**: Relaunches an unexpectedly exited server after **`10s` → `30s` → `60s`**; stops retrying after 3 consecutive failures.
+- **Stable runtime reset**: If the server ran continuously for over **10 minutes** before crashing, the failure counter resets to zero first.
+- **Port-busy retries**: If the port is still held during auto-restart, MineDeck retries at the same backoff intervals (logging the wait in console) and counts each attempt toward the 3-try cap.
+- **Manual stops excluded**: Clicking **「停止」** (Stop) in the UI, typing `stop` in console, running `/stop` in game as OP, or clicking Start/Stop during a backoff wait cancels auto-restart.
+- **Linked tunnels**: Any [tunnel set to Follow Server Start](../networking/tunnels-and-accounts.md) stays active across crash restarts (tunnels stop only if the server stays down for ~5 seconds).
 
-## 3. Global Webhook Notifications {#webhook}
+## Global Webhook Notifications {#webhook}
 
-Under global **「设置 → 通知与集成」** (Settings → Notifications & Integrations), enter your external HTTP endpoint (such as a bot relay or status board). MineDeck sends `POST` JSON payloads on key events, retrying up to 3 times on transient network failures:
+Under global **「设置 → 通知与集成」** (Settings → Notifications & Integrations), enter an external HTTP endpoint to receive `POST` JSON payloads on key events (retried automatically on failure, up to 3 total attempts):
+
+> [!SHOT]
+> Capture: Global「设置 → 通知与集成」page showing the Webhook URL input and save bar
+> Recommended size: 1120×480
 
 ### Sample JSON Payload
 
@@ -54,7 +63,7 @@ Under global **「设置 → 通知与集成」** (Settings → Notifications & 
 | Event `type` | Trigger |
 | --- | --- |
 | `instance.start` | A server finishes starting up |
-| `instance.stop` | A server stops cleanly |
+| `instance.stop` | A server stops |
 | `instance.crash` | A server exits abnormally |
 | `player.join` | A player joins the server |
 | `player.leave` | A player leaves the server |
@@ -63,4 +72,4 @@ Under global **「设置 → 通知与集成」** (Settings → Notifications & 
 | `tunnel.down` | A tunnel stops |
 
 > [!NOTE]
-> **Webhook Token Privacy on LAN**: To avoid leaking secret query tokens or paths over LAN viewing, Phone & LAN Remote views under **「设置 → 通知与集成」** mask the path/query portion as `***` (e.g. `https://hook.example/***`). Saving without changes preserves the stored URL; editing from a remote device requires pasting the complete URL again (or editing directly on the host desktop).
+> When viewing **「设置 → 通知与集成」** (Settings → Notifications & Integrations) over **「手机远程管理」** (Phone & LAN Remote Management), the path and query string after the Webhook host are masked as `***` (for example, `https://hook.example/***`). Saving without changes preserves the full URL; changing the Webhook URL from a remote device requires entering the complete URL again.

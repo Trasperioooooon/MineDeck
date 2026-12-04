@@ -1,6 +1,6 @@
 ---
 title: Data Locations, Migration & Uninstall
-description: Understand MineDeck's portable folder layout, Windows DPAPI credential scoping when moving PCs, changing default roots, and clean removal.
+description: Understand MineDeck's portable folder layout, Windows DPAPI credential scoping, changing storage locations, and clean uninstall.
 order: 40
 since: v3.0.0
 beta: false
@@ -11,46 +11,54 @@ aliases: []
 draft: false
 ---
 
-MineDeck keeps almost everything portable inside the folder holding `MineDeck.exe`. It does not scatter configuration across system directories or alter your global `JAVA_HOME`.
+MineDeck keeps core data portable inside the folder holding `MineDeck.exe`. It does not alter system `JAVA_HOME` or scatter application settings across system folders.
 
-## Portable folder structure {#folders}
+## Default portable folder layout {#folders}
 
-Inside your `MineDeck.exe` directory (for example `D:\Games\MineDeck\`):
+When `MineDeck.exe` is placed in `D:\Games\MineDeck\`, these folders and files are stored alongside it:
 
 | Path | Contents | Migration / deletion notes |
 | --- | --- | --- |
-| `servers\` | Created Minecraft server folders | Can be relocated for future instances via Settings → Storage |
-| `backups\` | World backups (`.zip`) | Stored outside `servers\` so backups stay intact after deleting an instance |
-| `runtimes\` | Portable Java downloads & `frpc` tunnel binaries | **Do not delete manually**, or instances configured to use portable Java will fail to start |
-| `cache\` | Downloaded core installers and temporary Toolbox outputs (`cache\toolbox\`) | Safe to clear when no background tasks are running |
-| `logs\` | Application logs and redacted operation audit logs (`logs\ops\`) | Helpful for diagnostics |
-| `data\` | Staged local modcart uploads and MCP runtime state | Keep with the executable |
-| `config.json` | Global settings, release channel, extra scan roots, adopted dirs, trusted modpack hosts | Carry along during migration |
-| `secrets.json` | Encrypted API keys (CurseForge, AI providers), OpenFrp/SakuraFrp credentials, MCP token | **Encrypted via Windows DPAPI for the current PC + Windows account** |
-| `tunnels.json` | Saved tunnel definitions and encrypted custom/provider credentials | Encrypted credentials also tied to the current PC + Windows account |
+| `servers\` | Created Minecraft server folders | Can be relocated for new servers via **「设置 → 存储位置」** (Settings → Storage). |
+| `backups\` | World save backups (`.zip`) | Stored outside `servers\` so backups remain intact after removing or deleting a server. |
+| `runtimes\` | Portable Java builds and `frpc` tunnel binaries | Do not delete manually; servers using portable Java fail to launch without it. |
+| `cache\` | Downloaded core installers and temporary Toolbox outputs (`cache\toolbox\`) | Safe to clear when no background tasks are active. |
+| `logs\` | Runtime logs and redacted operation logs (`logs\ops\`) | Useful for diagnostics and tracing past actions. |
+| `data\` | Staged local mod additions and MCP runtime state | Keep inside the main MineDeck folder. |
+| `config.json` | Global settings, release channel, extra storage roots, adopted server entries, trusted modpack hosts | Carry along when migrating. |
+| `secrets.json` | CurseForge API Key, OpenFrp/SakuraFrp tokens, AI API Keys, MCP token | Encrypted via Windows DPAPI for the current PC and Windows account. |
+| `tunnels.json` | Saved tunnel configs and encrypted custom/provider credentials | Encrypted credentials also tie to the current PC and Windows account. |
 
-Two Windows system locations may also be touched:
-- `%LocalAppData%\MineDeck`: WebView2 browser cache and client-side appearance state.
-- `HKCU\...\Run` Windows startup entry (only created when you enable auto-start under **「设置 → 启动与托盘」**; requires no admin rights).
+Only two locations outside the MineDeck folder are used:
 
-## Moving storage folders for future servers {#change-roots}
+- `%LocalAppData%\MineDeck`: WebView2 browser cache and local device appearance preferences.
+- `HKCU\...\Run` startup entry: Created only when **「设置 → 启动与托盘 → 开机自动启动」** (Start with Windows) is enabled; requires no admin rights.
 
-1. On the host desktop, open Settings → Storage (**「设置 → 存储位置」** — localhost-only; blocked from LAN browsers).
-2. Pick a new **Server storage folder** or **Backup storage folder**.
+## Changing default storage locations {#change-roots}
+
+To store future servers or backups on a different drive:
+
+1. On the host PC, open **「设置 → 存储位置」** (Settings → Storage; host-only, blocked on LAN browsers).
+2. Click **「更改…」** (Change…) next to **「服务器存放文件夹」** (Server Storage Folder) or **「备份存放文件夹」** (Backup Storage Folder).
+
+> [!SHOT]
+> Capture: Settings → Storage screen showing Server Storage Folder, Backup Storage Folder, App Data Folder, Open/Change buttons, and backup retention settings
+> Recommended size: 1200×760
 
 > [!NOTE]
-> Changing these roots applies immediately **to newly created servers and future backups only**. Existing servers and old backup `.zip` files remain untouched where they were, and MineDeck continues scanning previously used roots automatically.
+> Changes apply immediately to **new servers and future backups only**. Existing servers and old backup `.zip` files remain in their original locations, and MineDeck continues scanning prior roots automatically.
 
-## Migrating MineDeck to another drive or PC {#migration}
+## Migrating to another drive or PC {#migration}
 
-1. Stop all running servers and exit MineDeck cleanly.
-2. Copy the entire directory containing `MineDeck.exe` (`servers\`, `backups\`, `runtimes\`, `config.json`, etc.)—or export single servers via `.mdpack` handover packages.
-3. **Update Java paths if the drive/path changed**: Instances pinned to MineDeck's portable Java store absolute paths. If the target directory moved, open each affected server's **「设置 → 启动与内存」** (or click the header fix button) to re-select Java.
-4. **Re-enter secrets on a new PC or Windows user**: Because `secrets.json` and `tunnels.json` use Windows DPAPI bound to your original machine and Windows user profile, copying them onto a different PC or account makes old keys unreadable. Re-enter your AI Key, CurseForge Key, tunnel credentials, and click Reset Token on MCP settings.
+1. Stop all running servers and click **「退出 MineDeck」** (Quit MineDeck).
+2. Copy the entire folder containing `MineDeck.exe` (`servers\`, `backups\`, `runtimes\`, `config.json`, etc.) to the target location; to move a single server, export `.mdpack` via [Adopt Existing Servers and Handover Packs](../server-setup/adopt-and-handover.md).
+3. **Re-select Java if the folder path changed**: Servers configured to use MineDeck portable Java store absolute paths. If the drive or folder path moved, open **「设置 → 启动与内存」** (Settings → Startup & Memory) on each affected server (or click the header notice button) to re-select Java.
+4. **Re-enter secrets on a new PC or Windows user**: Because `secrets.json` and `tunnels.json` use Windows DPAPI keys tied to the original PC and Windows user, copying them onto another machine or account makes stored secrets unreadable. Re-enter your OpenFrp/SakuraFrp credentials, custom tunnel secrets, CurseForge API Key, AI provider API Key, and click **「重置令牌」** (Reset Token) on MCP settings.
 
 ## Uninstalling completely {#uninstall}
 
-1. If you enabled launch-at-login, turn it off first under **「设置 → 启动与托盘」** so the `HKCU\...\Run` entry is removed.
-2. Stop all servers and quit MineDeck.
+1. If start-with-Windows was enabled, disable **「开机自动启动」** under **「设置 → 启动与托盘」** (Settings → Startup & Tray) to remove the `HKCU\...\Run` entry.
+2. Stop all servers and click **「退出 MineDeck」** (Quit MineDeck).
 3. Delete the folder containing `MineDeck.exe`.
-4. Delete `%LocalAppData%\MineDeck` if present, along with any custom server or backup folders you placed on other drives.
+4. Delete `%LocalAppData%\MineDeck` if present.
+5. Delete any custom server, backup, or adopted server folders placed on other drives if no longer needed.

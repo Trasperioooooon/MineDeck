@@ -1,79 +1,90 @@
 ---
 title: Create Server — From Scratch
-description: Explore all 5 ways to add a server in MineDeck and follow the From Scratch wizard step-by-step to launch your first Minecraft server.
+description: Compare all five ways to add a server in MineDeck and follow the From Scratch wizard step by step.
 order: 10
 since: v3.0.0
 beta: false
 featured: true
-tags: ["Create Server", "From Scratch", "Core", "Vanilla", "Paper", "Fabric", "NeoForge", "Forge", "Whitelist", "EULA", "Install Queue"]
+tags: ["Create Server", "From Scratch", "Core", "Vanilla", "Paper", "Fabric", "NeoForge", "Forge", "Whitelist", "EULA", "Install List"]
 updated: 2026-11-18
 aliases: []
 draft: false
 ---
 
-Click **「新建服务器」** (Create Server) in the sidebar to see all five creation modes (when your server list is empty, the primary button **「从零创建」** opens From Scratch directly, alongside text links for the other four):
+Click **「新建服务器」** (New Server) in the sidebar to choose from five creation workflows. When no servers exist yet, the home screen shows **「从零创建」** (Create from Scratch) as the primary button alongside text links for the other four modes.
 
-| Mode | When to Use |
+| Mode | Intended use |
 | --- | --- |
-| **「从零创建」** (From Scratch) | Pick your own core and Minecraft version; MineDeck downloads Java and the server core automatically |
-| **「导入整合包」** (Import Modpack) | Import Modrinth `.mrpack`, CurseForge `.zip`, or an author-built Server Pack archive |
-| **「用已有地图开服」** (From Existing World) | Build a new server around a downloaded map or your singleplayer save |
-| **「导入交接包」** (Import Handover Pack) | Restore an `.mdpack` handover archive exported by another MineDeck PC (`v3.1.0+`) |
-| **「接管已有服务器」** (Adopt Existing Server) | Register an existing server folder already on disk without moving files (`v3.1.0+`) |
+| **「从零创建」** (Create from Scratch) | Choose a core and Minecraft version; MineDeck downloads Java and the server core automatically. |
+| **「导入整合包」** (Import Modpack) | Import Modrinth `.mrpack`, CurseForge `.zip`, or pre-built Server Pack archives. |
+| **「用已有地图开服」** (Create from Existing Map) | Build a new server around a downloaded map or singleplayer save. |
+| **「导入交接包」** (Import Handover Pack) | Import an `.mdpack` handover archive exported by another MineDeck PC (`v3.1.0+`). |
+| **「接管已有服务器」** (Adopt Existing Server) | Register an existing local server folder in-place without moving files (`v3.1.0+`). |
 
-Below is the standard **From Scratch** walkthrough.
+> [!SHOT]
+> Capture: New Server overview screen showing the "New" group (3 cards) and "Move Over" group (2 cards)
+> Recommended size: 1280×800
+
+**「从零创建」** (Create from Scratch) proceeds through: Choose Core → Choose Version → Choose Build → Choose Mods/Plugins (non-Vanilla optional) → Basic Settings.
 
 ## Step 1: Choose a Server Core {#core}
 
-Pick from all 12 supported cores spanning Minecraft `1.12.2` up to current `26.x` releases:
+The wizard organizes 12 cores into five groups covering Minecraft `1.12.2` up to current `26.x` releases:
 
-- **Vanilla**: `Vanilla 原版` — official Mojang server jar (no plugins or mods).
-- **Plugin servers**: `Paper`, `Purpur`, `Leaves`, `Folia` — optimized Bukkit/Paper plugin ecosystems (`Folia` uses multithreaded regions and requires Folia-compatible plugins).
-- **Modded servers**: `Fabric` (lightweight, fast boot), `NeoForge` (modern `1.20.2+` mod loader), `Forge` (classic mods and `1.20.1`/`1.12.2` favorites).
-- **Hybrid servers**: `Mohist` (Forge + Plugins), `Taiyitist` (formerly Banner, Fabric + Plugins)—note both require **ASCII-only paths with no non-English characters**.
-- **Proxies**: `Velocity` (fixed **Java 21**) and `Waterfall` (fixed **Java 17**) link multiple backend servers and hold no world save of their own.
+- **Vanilla**: `Vanilla 原版` — official Mojang jar (no server mods or plugins).
+- **Plugin servers**: `Paper`, `Purpur`, `Leaves`, `Folia` — Bukkit / Spigot / Paper plugin ecosystems (`Folia` uses regionized multithreading and requires Folia-compatible plugins).
+- **Modded servers**: `Fabric`, `NeoForge` (`1.20.2+`), `Forge` (including `1.20.1` and `1.12.2`).
+- **Hybrid servers**: `Mohist` (Forge + Plugins), `Taiyitist` (formerly Banner, Fabric + Plugins) — both require **ASCII-only server folder paths with no Chinese or non-English characters**.
+- **Proxies**: `Velocity` (fixed Java 21), `Waterfall` (fixed Java 17) — link backend servers without holding a world save of their own.
 
-## Step 2: Pick Minecraft Version, Build, and Java {#version}
+## Step 2: Pick Minecraft Version and Build {#version}
 
-- Select your **Minecraft Version** fetched from upstream metadata.
-- Loader build numbers live under **「高级」** (Advanced)—most users can leave the recommended default build selected.
-- **Java**: MineDeck automatically selects a compatible Java already installed on your PC, or downloads an isolated portable Java runtime (preferring mirrors in China) without touching system environment variables.
+1. Select the **Minecraft Version** fetched from the core metadata.
+2. Recommended loader builds are selected automatically; expand **「高级：换一个构建」** (Advanced: Switch Build) to pick a specific build.
+3. **Java**: MineDeck selects a matching installed Java automatically, or downloads an isolated portable Java into `runtimes/` without altering system environment variables.
 
 ## Step 3: Basic Settings and EULA {#settings}
 
-Name your server and confirm core runtime defaults:
-
-- **Max Memory (`-Xmx`)**: Minimum `512 MB` in the creation wizard (`2048–4096 MB` suits vanilla or light plugin servers; `6144–8192 MB` suits heavy modpacks while leaving headroom for Windows and your client). Adopted servers inherit existing config values and start their slider at `1024 MB`.
-- **Port**: Automatically skips ports claimed by other MineDeck servers or currently listening on the host (advancing sequentially from `25565`).
+- **Name & Location**: Enter a server name and optionally browse for a storage folder.
+- **Max Memory (`-Xmx`)**: Minimum `512 MB` in the creation wizard (`2048–4096 MB` suits vanilla or light plugin servers; `6144–8192 MB` suits heavy modpacks).
+- **Port**: Automatically skips ports used by other MineDeck servers or active listening sockets (starting from `25565`).
 
 > [!NOTE]
-> Windows Hyper-V, WSL, and Docker reserve OS TCP port ranges that pre-checks cannot detect during form entry. If first launch reports the port unusable, click **「改端口」** (Change Port) in the header or console banner to pick another port.
+> Windows Hyper-V, WSL2, and Docker reserve system TCP port ranges that cannot be detected during form entry. If first launch reports a port conflict, click **「改端口」** (Change Port) in the header notice bar to pick another port.
 
-- **Online Mode & Whitelist**: Online verification (`online-mode`) defaults to off. The whitelist switch reads **「只允许白名单里的玩家进入」** (Allow whitelisted players only), which also defaults to off so friends aren't accidentally locked out on first launch (shown on From Scratch, Import Modpack, and From Existing World; Handover Packs keep packed settings and Adopt Server only reads the existing setting). Although Minecraft `26.3+` servers default whitelist to enabled upstream, MineDeck explicitly writes the setting matching your wizard choice into `server.properties`. Once running, manage players anytime under **「玩家」**.
-- **Accept Minecraft EULA**: Required before creating any non-proxy game server (proxies Velocity/Waterfall have no EULA).
+- **Online Mode**: Off by default. When off, offline accounts can join without official Mojang UUIDs or skins.
+- **Whitelist**: Controlled by **「只允许白名单里的玩家进入」** (Allow whitelisted players only), off by default. Available on Create from Scratch, Import Modpack, and Create from Existing Map, and explicitly written into `server.properties` (including `26.3+` servers that default whitelist to on upstream). Manage entries later under **「玩家」** (Players).
+- **Accept Minecraft EULA**: Required for all non-proxy servers before creation starts.
 
-## Optional Step: Pick Mods / Plugins {#modcart}
+## Step 4: Choose Mods or Plugins (Optional) {#modcart}
 
-On non-Vanilla cores (like Paper, Fabric, NeoForge, or Forge), `v3.1.0+` adds an optional **Pick Mods / Pick Plugins** step:
+Non-Vanilla cores include an optional **「选模组」** (Choose Mods) / **「选插件」** (Choose Plugins) step before Basic Settings (`v3.1.0+`):
 
-- Browse top Modrinth items by downloads, filter categories, search by keyword, or click **「从电脑添加」** (Add from PC) to include local `.jar` files.
-- Entries added to **「待装清单」** (Install Queue) automatically resolve dependencies and install right after server creation (client-only mods are filtered out).
+- Browse top Modrinth projects, filter categories, search by keyword, or add local `.jar` files via **「从电脑添加」** (Add from PC).
+- Items added to **「待装清单」** (Install List) automatically resolve required prerequisites and install right after server creation (client-only mods are excluded).
+- Click **「跳过这一步」** (Skip This Step) to skip; add items anytime afterward from the server's **「模组」** / **「插件」** / **「插件和模组」** tab.
 
-You can skip this step anytime and manage mods/plugins later inside the server's **Mods / Plugins** tab.
+> [!SHOT]
+> Capture: Step 4 "Choose Mods" dual-pane view inside Create from Scratch showing Modrinth results on the left, Install List on the right, and Skip/Next buttons at the bottom
+> Recommended size: 1280×800
 
 ## Launch and Connection Test {#launch}
 
-1. Click **「开始创建」** (Start Creating) and monitor installer progress in background Tasks (navigating elsewhere won't cancel it, and safe stages support cancellation).
-2. Open the server details (or click **「启动」** on the Servers card).
-3. Switch to **「控制台」** (Console) and wait for a ready line like:
+1. Click **「开始创建」** (Start Creating) and follow progress on the background task screen.
+2. Open the server details and click **「启动」** (Start).
+3. Switch to **「控制台」** (Console) and wait for the ready line:
 
 ```text
 Done (2.418s)! For help, type "help"
 ```
 
-4. Share the header **Connect Address** (`LAN_IP:Port`) with friends on the same LAN, or configure [Tunnels and Platform Accounts](../networking/tunnels-and-accounts.md) for Internet play.
+4. Friends on the same LAN join using the copyable **「连接地址」** (Connect Address, `LAN_IP:Port`) in the header; for Internet play, configure [Tunnels and Platform Accounts](../networking/tunnels-and-accounts.md).
 
-![MineDeck Servers list overview (captured in v2.9.0-beta.1)](../../../../docs/images/01-servers.png)
+![MineDeck servers list overview (captured in v2.9.0-beta.1; v3.2.9 adds Toolbox in the sidebar and card-level LAN address copy)](../../../../docs/images/01-servers.png)
+
+> [!SHOT]
+> Capture: Server detail view showing `Done (...)!` in Console, green Running badge in the header, and copyable LAN Connect Address
+> Recommended size: 1280×760
 
 > [!TIP]
-> If startup stops with a red or yellow alert banner, check the [Console Error Banner Index](../troubleshooting/error-banner-index.md) first before digging through full logs.
+> If startup stops with a diagnostic banner, look up the error keywords in the [Console Error Banner Index](../troubleshooting/error-banner-index.md).

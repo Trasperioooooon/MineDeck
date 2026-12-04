@@ -1,7 +1,7 @@
-// 文档中心首页（/docs/ 与 /en/docs/）：大搜索框、新手必读（front-matter featured 驱动）、分类卡片网格与版本说明入口。
+// 文档中心首页（/docs/ 与 /en/docs/）：通栏搜索页头、热门与新手必读、8 个主题分类卡片与版本说明入口。
 import { esc } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';
-import { pageHead, secHead, go } from '../partials/ui.mjs';
+import { pageHead, secHead, go, band } from '../partials/ui.mjs';
 import { icon } from '../partials/svg.mjs';
 import { docSearch } from '../partials/doc-search.mjs';
 
@@ -13,7 +13,7 @@ export default function docsHome(ctx) {
   const flat = docsModel.flatByLang[lang];
 
   const featured = flat.filter((d) => d.featured && !d.untranslated);
-  const featuredHtml = featured.length ? `<section class="sec-s doc-home-sec">
+  const featuredHtml = featured.length ? `<div class="doc-home-sec">
  ${secHead({ h: D.featuredH, p: esc(D.featuredP) })}
  <div class="grid cols-3 doc-featured">
   ${featured.map((d) => {
@@ -29,9 +29,9 @@ export default function docsHome(ctx) {
   </a>`;
   }).join('\n')}
  </div>
-</section>` : '';
+</div>` : '';
 
-  const catsHtml = `<section class="sec-s doc-home-sec">
+  const catsHtml = `<div class="doc-home-sec">
  ${secHead({ h: D.categoriesH, p: esc(D.categoriesP) })}
  <div class="grid cols-2 doc-cats">
   ${tree.map((c, ci) => {
@@ -52,9 +52,15 @@ export default function docsHome(ctx) {
   </section>`;
   }).join('\n')}
  </div>
-</section>`;
+</div>`;
 
-  const extraStrip = `<div class="card oss doc-home-rel">
+  const headBand = band(`${pageHead(ctx, { h: D.h, lead: esc(D.lead), crumbs: [ctx.crumb('home', L.crumbHome), ctx.crumb('docs', D.h)] })}
+${docSearch(ctx, { variant: 'hero', idPrefix: 'doc-home-s' })}`, { tone: 'tint', cls: 'page-band-head' });
+
+  const bodyBand = band(`${featuredHtml}
+${catsHtml}`, { tone: 'base' });
+
+  const extraBand = band(`<div class="card oss doc-home-rel">
  <div>
   <h2 class="pix">${esc(D.relBandH)}</h2>
   <p>${esc(D.relBandP)}</p>
@@ -63,15 +69,7 @@ export default function docsHome(ctx) {
   ${go(ctx.href('releases'), D.relBandLink)}
   ${go(ctx.href('help'), D.helpQuickLink)}
  </div>
-</div>`;
+</div>`, { tone: 'surface' });
 
-  const main = `${pageHead(ctx, { h: D.h, lead: esc(D.lead), crumbs: [ctx.crumb('home', L.crumbHome), ctx.crumb('docs', D.h)] })}
-<section class="sec page-top doc-home">
- ${docSearch(ctx, { variant: 'hero', idPrefix: 'doc-home-s' })}
- ${featuredHtml}
- ${catsHtml}
- ${extraStrip}
-</section>`;
-
-  return layout(ctx, { title: D.title, desc: D.desc, main });
+  return layout(ctx, { title: D.title, desc: D.desc, main: [headBand, bodyBand, extraBand].join('\n'), fullBleed: true });
 }
