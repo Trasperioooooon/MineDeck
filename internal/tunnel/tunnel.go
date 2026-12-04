@@ -88,6 +88,9 @@ type runState struct {
 	// online 这次运行报过成功或拿到过公网地址（在 m.mu 下读写）。PublicAddr 跨次保存着，
 	// 界面靠它分辨卡片上的地址是不是这次连上的：新一次运行还没连上就报错时，错误不能被上次的地址盖住（Codex 复审发现）
 	online bool
+	// OpenFrp 的 frpc 退出前打过的两句。版本不受支持时接口不再下发配置，不能当成凭据或隧道 ID 填错（只在读输出的那个 goroutine 里写）。
+	openfrpOutdated bool
+	openfrpNoConfig bool
 }
 
 type Manager struct {
@@ -1493,6 +1496,8 @@ func (m *Manager) start(id, why string) error {
 			if !userStopped {
 				if gone != "" {
 					m.lastErr[id] = clipLastErr(gone)
+				} else if note := openfrpExitReason(rs); note != "" {
+					m.lastErr[id] = clipLastErr(note)
 				} else if m.lastErr[id] == "" {
 					m.lastErr[id] = exitMsg + "，检查凭据和隧道 ID，或者点「日志」看 frpc 的输出"
 				}
@@ -1504,6 +1509,8 @@ func (m *Manager) start(id, why string) error {
 		} else if mine {
 			if gone != "" {
 				con.Append("[MineDeck] " + exitMsg + "。" + gone)
+			} else if note := openfrpExitReason(rs); note != "" {
+				con.Append("[MineDeck] frpc 意外退出：" + note)
 			} else {
 				con.Append("[MineDeck] frpc 意外退出（检查凭据/隧道 ID 是否正确，或查看上方日志）")
 			}
@@ -1511,6 +1518,19 @@ func (m *Manager) start(id, why string) error {
 		}
 	}()
 	return nil
+}
+
+// openfrpExitReason OpenFrp 的 frpc 因为拿不到远程配置退出时，给卡片和日志的说明。
+// 版本不受支持和「没有配置」一起出现时，不是凭据填错：旧客户端已经被服务商拒绝下发配置。
+// 只有「没有配置」、没有版本警告时，更像是隧道 ID 已经不在账户里。别的退出返回空串，调用方用原来的说法。
+func openfrpExitReason(rs *runState) string {
+	if rs == nil || !rs.openfrpNoConfig {
+		return ""
+	}
+	if rs.openfrpOutdated {
+		return "OpenFrp 不给这个版本的客户端下发配置（日志里有「版本不受支持」）。这不是凭据或隧道 ID 填错；请再启动一次，MineDeck 会换成当前版本，换不成时按日志里的说明手动放入"
+	}
+	return "OpenFrp 没有返回可用的隧道配置。请核对隧道 ID 是否还在，或点「日志」看 frpc 的输出"
 }
 
 // addrRe 从一行日志里找「主机:端口」或 IPv4。第一种写法也会配上 IP，是不是 IP 要再拆开看。
@@ -1687,6 +1707,16 @@ func (m *Manager) handleLine(t *Tunnel, rs *runState, line string) {
 // 短凭据命中的整行可能被隐藏，不能让这改变隧道启动/条款应答行为。
 func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask func(string) string) {
 	low := strings.ToLower(line)
+	// OpenFrp 把旧客户端标成不受支持以后，远程配置是空的，frpc 直接退出。这两句都不含「失败」「error」，
+	// 不在这里记下来的话，退出时只能猜成凭据或隧道 ID 填错。
+	if t.Provider == "openfrp" {
+		if strings.Contains(line, "版本不受支持") || strings.Contains(line, "发现新版本") {
+			rs.openfrpOutdated = true
+		}
+		if strings.Contains(line, "未能获取到任何可用配置") {
+			rs.openfrpNoConfig = true
+		}
+	}
 	// 樱花 frpc 首次运行的服务条款确认
 	if strings.Contains(line, "同意") && (strings.Contains(low, "y/n") || strings.Contains(line, "请输入")) {
 		rs.stdin.WriteString("y\n")

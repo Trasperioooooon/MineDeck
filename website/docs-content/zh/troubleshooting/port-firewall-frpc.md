@@ -43,6 +43,8 @@ netsh interface ipv4 show excludedportrange protocol=tcp
   解决：打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，将 `runtimes\frpc\` 下被误隔离的文件还原并加入信任/排除项。
 - **OpenFrp 下载遇到 HTTP 567 拦截**：
   自 `v3.1.2` 起 MineDeck 已针对 OpenFrp 下载源的机器人拦截改用专属 TLS 1.3 线路；若哪天服务商策略变动仍导致下载失败，隧道报错说明里会列出详细手动放法——自己从对应发布处下载 `frpc_windows_amd64.zip`，解压出 `frpc.exe` 放进 **`runtimes\frpc\openfrp\`** 即可。
+- **OpenFrp 日志写「版本不受支持」，接着「未能获取到任何可用配置」**：
+  这不是访问密钥或隧道 ID 填错。OpenFrp 会把旧的 frpc 标成不受支持，并且不再给它下发隧道配置。新版本的 MineDeck 在启动前会按 OpenFrp 公布的当前版本更换 `runtimes\frpc\openfrp\` 里的客户端。还在旧版本上的，先完全退出 MineDeck，删掉这个文件夹里的 `frpc.exe` 和 `frpc_windows_amd64.exe`，再启动隧道，程序会重新下载当前版本。换不成时，从 OpenFrp 下载页拿最新的 `frpc_windows_amd64.zip`，解压后放进同一个文件夹。
 - **樱花穿透手动放一次 `frpc`**：
   初次使用樱花穿透隧道时，如果提示缺少客户端，请按隧道卡片引导前往樱花管理面板下载 Windows 版客户端放进对应提示目录，只需放置一次，后续隧道均可复用。
 - **换电脑或切换 Windows 用户后报错「凭据解不开」**：

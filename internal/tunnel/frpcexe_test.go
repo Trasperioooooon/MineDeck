@@ -163,9 +163,9 @@ func TestOpenfrpBrokenExeIsReplaced(t *testing.T) {
 			if readFile(t, filepath.Join(dir, "frpc.ini")) != "用户自己的文件，名字里也有 frpc" || readFile(t, filepath.Join(dir, "notes.txt")) != "别的文件" {
 				t.Fatal("别的文件不该动")
 			}
-			// 再来一次：现在是好的，直接用，不再下载
-			if again, err := (openfrpProvider{}).EnsureFrpc(con); err != nil || again != exe || f.hitCount(zipURL) != 1 || f.hitCount("commonQuery") != 1 {
-				t.Fatalf("好的 frpc 应直接用：%s %v（下载 %d 次）", again, err, f.hitCount(zipURL))
+			// 再来一次：版本记录和接口上的 latest_full 一致，再查一次版本，不重新下载
+			if again, err := (openfrpProvider{}).EnsureFrpc(con); err != nil || again != exe || f.hitCount(zipURL) != 1 || f.hitCount("commonQuery") != 2 {
+				t.Fatalf("好的 frpc 应直接用：%s %v（下载 %d 次，查版本 %d 次）", again, err, f.hitCount(zipURL), f.hitCount("commonQuery"))
 			}
 		})
 	}
