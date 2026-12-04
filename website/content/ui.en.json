@@ -277,7 +277,7 @@
   "log": {
     "h": "Changelog",
     "homeSub": "Recent releases",
-    "sub": "{n} releases, last on {date}. Times are UTC+8.",
+    "sub": "{n} releases, latest on {date} (UTC+8).",
     "all": "All",
     "stable": "Stable",
     "betaF": "Beta",
@@ -300,7 +300,7 @@
     "noNotes": "This release only has an auto-generated change list.",
     "groupCurrent": "MineDeck",
     "groupLegacy": "2.x · AutoMCHUB era",
-    "legacyNote": "MineDeck was called AutoMCHUB; 2.x releases ship AutoMCHUB.exe. When upgrading from v2.6.1, auto-update cannot find the renamed file, so place MineDeck.exe in the old folder manually.",
+    "legacyNote": "MineDeck was formerly named AutoMCHUB; 2.x builds ship AutoMCHUB.exe. When upgrading from v2.6.1 or earlier, auto-update cannot locate the renamed executable, so place MineDeck.exe in the old folder manually.",
     "notesLang": "Release notes are written in Chinese.",
     "filterAria": "Filter by type",
     "title": "Changelog · MineDeck",
@@ -318,8 +318,8 @@
     "sincePrev": "{n} days after the previous release",
     "sameDay": "Same day as the previous release",
     "first": "First release",
-    "newer": "A newer {channel} release, {tag}, is available",
-    "betaNote": "This is a beta. Run it from its own folder and back up before trying an existing server.",
+    "newer": "A newer release ({channel}) is available: {tag}",
+    "betaNote": "This is a beta build. Run it from a separate folder and back up existing saves before testing.",
     "legacyNote": "This is an AutoMCHUB-era release; the file is AutoMCHUB.exe.",
     "files": "Files",
     "file": "File",
@@ -343,8 +343,8 @@
     "noFiles": "This release has no attachments.",
     "fileDesc": {
       "exe": "Windows app",
-      "companion-neoforge": "AI companion client mod (NeoForge 1.21.1)",
-      "companion-forge": "AI companion client mod (Forge 1.20.1)",
+      "companion-neoforge": "AI companion mod (NeoForge 1.21.1, shared by server and client)",
+      "companion-forge": "AI companion mod (Forge 1.20.1, shared by server and client)",
       "sums": "SHA-256 list of all files"
     }
   },
@@ -352,36 +352,40 @@
     "title": "Download · MineDeck",
     "desc": "Download MineDeck stable and beta builds from a China mirror, with SHA-256 checksums.",
     "h": "Download",
-    "lead": "A single exe, no installer. Windows 64-bit only. The app interface is in Chinese.",
+    "lead": "Single executable, no installer. Supports Windows 10 / 11 64-bit. The app interface is in Chinese.",
     "recommended": "Recommended: stable",
     "beta": "Beta",
-    "betaDiff": "A beta includes features that are not in the stable release yet, and may still have problems. What it adds is in that version's release notes.",
-    "betaWarn": "Run a beta from its own folder and back up before trying it on an existing server. From 3.2.0 a beta offers newer betas by default; versions up to 3.2.0-beta.2 do not move to the next beta on their own. When the stable release is out, update under Settings → Updates and about (设置 → 更新与关于).",
+    "betaDiff": "Beta builds contain features not yet merged into stable and are still under testing. See that release's notes for details.",
+    "betaWarn": "Run a beta from its own folder and back up existing saves before testing. Once a stable release ships, switch back to stable under Settings → Updates and about (设置 → 更新与关于).",
     "mirrorBtn": "Download from mirror",
     "githubBtn": "Download from GitHub",
     "notesLink": "What's new in this release",
     "published": "Released {date}",
     "companionH": "Companion mods (for player clients)",
-    "companionP": "AI companions need the companion mod on each friend's client as well. Pick the one that matches the server's loader and game version and put it in the client's mods folder. What the host installs from the Companions tab is the server side; it does not replace the one on your friends' clients.",
+    "companionP": "When AI companions are enabled, friends install the matching companion mod into their client mods folder (PlayerEngine and Architectury API are not needed on clients). What the host installs under Extensions → AI Companion (扩展 → AI 伙伴) applies to the server only.",
     "companionNeo": "NeoForge 1.21.1",
     "companionForge": "Forge 1.20.1",
-    "installH": "Install in three steps",
+    "companionShot": {
+      "what": "Extensions -> AI Companion -> Friend client mod list inside server details",
+      "size": "1280×800"
+    },
+    "installH": "First run steps",
     "install": [
-      "Put MineDeck.exe in its own folder. Servers, Java, cache and backups live there by default.",
-      "Double-click to run.",
-      "If Windows says “Windows protected your PC”, click More info, then Run anyway. The exe is not code-signed."
+      "Place MineDeck.exe in its own empty folder. Servers, portable Java, cache, and backups are stored there by default.",
+      "Double-click MineDeck.exe to launch.",
+      "If Windows shows “Windows protected your PC”, click More info and then Run anyway (the executable is unsigned)."
     ],
     "demo": "Play demo",
     "smartAria": "SmartScreen illustration: More info reveals Run anyway",
     "verifyH": "Verify the file",
     "verifyP": "Open PowerShell in the exe's folder, run the command below, and compare the output with the SHA-256 above:",
     "verifyNote": "Every file and its SHA-256 is on the release page; you can also download SHA256SUMS.",
-    "reqH": "Requirements and upgrading",
+    "reqH": "System requirements and notes",
     "req": [
-      "Windows 64-bit.",
-      "The UI runs in a WebView2 window, or your default browser if WebView2 is missing.",
-      "Upgrading from v2.6.1 or earlier (file name AutoMCHUB.exe): auto-update cannot find the renamed file, so place MineDeck.exe in the old folder manually. The old autostart entry is removed; turn it back on in Settings → Startup & tray if needed.",
-      "To uninstall: if start-with-Windows is on, turn it off first under Settings → Startup and tray. Then delete the exe's folder and %LocalAppData%\\MineDeck. If you moved servers or backups somewhere else, delete those folders separately."
+      "Requirements: Windows 10 / 11 64-bit (music sharing requires Windows 10 2004 or later; per-process audio capture requires Windows 11). Java does not need to be pre-installed.",
+      "The interface opens in a WebView2 window, falling back to the system default browser if WebView2 is absent.",
+      "Single portable executable requiring no administrator rights; enabling autostart writes a current-user startup entry only.",
+      "For upgrading from v2.6.1 or earlier (AutoMCHUB.exe) and full uninstall steps, see Download & Install and Data, Migration & Uninstall in Documentation."
     ],
     "historyH": "Recent releases",
     "channel": "Channel",
@@ -414,7 +418,7 @@
     "before": "Before you report",
     "beforeFaq": "FAQ",
     "beforeLimits": "Known limits",
-    "beforeLatest": "Is it fixed in the latest release, {tag}?",
+    "beforeLatest": "Check fixes in latest release {tag}",
     "noJs": "This form needs JavaScript. You can also open an issue on GitHub directly.",
     "kind": "Type",
     "kinds": {
@@ -423,7 +427,7 @@
       "beta": "Beta feedback"
     },
     "caseId": "Test case ID",
-    "caseIdHint": "ID from the test plan, e.g. F-08, or what you were doing",
+    "caseIdHint": "Test plan ID (e.g. F-08), or describe the action under test",
     "result": "Result",
     "results": {
       "fail": "Fail",
@@ -469,7 +473,7 @@
     "contact": "Contact (optional)",
     "contactHint": "Email or QQ. Only sent through the direct channel, never in copied or GitHub reports.",
     "confirm": "I checked that the report contains no API keys, passwords or tunnel credentials",
-    "warn": "Never include API keys, LAN passwords, SakuraFrp access keys or CurseForge keys. When the report is built, Windows user names, IP addresses and common key formats in logs are replaced; check the preview.",
+    "warn": "Never include API keys, remote admin access passwords, MCP tokens, SakuraFrp access keys, or CurseForge keys. Common secrets, IP addresses, and Windows user names are redacted in the preview; verify before sending.",
     "draft": "Drafts are stored only in your browser.",
     "clear": "Clear",
     "preview": "Report preview",
@@ -483,17 +487,17 @@
     "wayGh": "I have a GitHub account",
     "wayGhP": "Opens an issue with the report filled in. You are notified of progress, and others can see it.",
     "wayNo": "I do not have an account",
-    "wayNoP": "Sends the report straight to MineDeck, no sign-up. The author reads these regularly and may use AI to sort them. Leave a contact above if you want a reply.",
-    "wayNoOff": "Direct submission is not open yet. Copy or download the report and send it to the author however you can.",
+    "wayNoP": "Sends the report directly to maintainers without an account. Reports are reviewed regularly (AI may be used to sort entries); leave a contact above if you want a reply.",
+    "wayNoOff": "Direct submission is not enabled yet. Copy or download the report and send it via the project GitHub repository or available contact channels.",
     "keep": "You can also keep a copy:",
     "githubLong": "Logs were too long and have been copied to the clipboard; paste them into the issue.",
     "endpointBtn": "Send directly",
     "sending": "Sending…",
     "sent": "Received, ID {id}.",
     "sendFail": "Sending failed: {msg}. Your draft is kept; use Copy report instead.",
-    "copiedMsg": "Report copied. Paste it into an issue or a group chat.",
+    "copiedMsg": "Report copied. Paste it into an issue or feedback channel.",
     "copyManual": "Could not copy automatically. The preview text is selected; press Ctrl+C.",
-    "logsH": "Where are the logs?",
+    "logsH": "Log locations",
     "logsItems": [
       "MineDeck operation log: logs\\ops in the program folder",
       "Server log: logs\\latest.log in the server folder",
@@ -509,14 +513,14 @@
     "h": "About MineDeck",
     "introH": "The project",
     "intro": [
-      "MineDeck is a Minecraft: Java Edition server manager for Windows: it downloads Java and server software and lets you create, import and manage servers in one window.",
+      "MineDeck is a Minecraft: Java Edition server manager for Windows for downloading Java and server software and creating, importing, and managing local servers.",
       "It manages server processes and files on your own PC. It does not provide cloud servers, host worlds, or buy or run servers for you. AI features are optional; with no key set it connects to no AI service.",
       "MineDeck was called AutoMCHUB. It was renamed with {renamed}; 2.x releases still ship AutoMCHUB.exe."
     ],
     "contribH": "Author and contributors",
     "contribAsOf": "as of {date}",
     "commits": "{n} commits",
-    "hiddenNote": "AI coding tools and bot accounts are not listed.",
+    "hiddenNote": "AI coding tools and bot accounts are excluded from this list.",
     "activityH": "Activity",
     "activitySub": "Commits per day over the last 52 weeks; release days are outlined.",
     "monthly": "Releases per month",
@@ -525,7 +529,7 @@
     "join": [
       {
         "t": "Report a problem",
-        "d": "Fill in the on-site feedback form to get a redacted report.",
+        "d": "Complete the feedback form to generate a redacted issue report.",
         "to": "feedback"
       },
       {
@@ -544,6 +548,7 @@
     "starP": "{n} stars on GitHub as of {date}.",
     "licenseH": "License",
     "licenseP": "Starting with v3.2.5, MineDeck is licensed under the GNU AGPL-3.0 (v3.2.4 and earlier: MIT). The repository LICENSE file:",
+    "licenseToggle": "View full GNU AGPL-3.0 license text",
     "thanksH": "Credits and third parties",
     "thanks": [
       "Fonts: Fusion Pixel (pixel headings), Geist, Geist Mono and Noto Sans SC, all under the SIL Open Font License 1.1.",
@@ -554,50 +559,51 @@
   },
   "notFound": {
     "title": "Page not found",
-    "p": "There is nothing at this address.",
+    "p": "This URL does not exist or has moved. Continue from Home, Download, Changelog, or Documentation.",
     "back": "Back to home",
     "download": "Download",
     "releases": "Changelog",
-    "aria": "A block with a missing piece"
+    "docs": "Docs",
+    "aria": "A block missing one corner"
   },
   "shots": {
     "h": "Screenshots",
-    "sub": "Taken on v2.9.0-beta.1; beta-only screens are not shown. The app interface is in Chinese.",
+    "sub": "Screenshots below were captured in v2.9.0-beta.1; labels and layout may differ slightly in the current version. The Windows app interface is in Chinese.",
     "items": [
       {
         "f": "01-servers.png",
-        "c": "Server list",
-        "alt": "Server list with four servers: Paper, Forge, Vanilla and Velocity, with start, stop and manage buttons"
+        "c": "Server list (v2.9.0-beta.1)",
+        "alt": "MineDeck v2.9.0-beta.1 server list with Paper, Forge, Vanilla, and Velocity servers"
       },
       {
         "f": "02-console-banner.png",
-        "c": "Console error banner",
-        "alt": "Error banner at the top of the console: missing dependency geckolib and a client-only mod on the server"
+        "c": "Console error banner (v2.9.0-beta.1)",
+        "alt": "MineDeck v2.9.0-beta.1 console error banner showing a missing required mod (geckolib) and a client-only mod on the server"
       },
       {
         "f": "03-assistant.png",
-        "c": "Assistant with a confirmation card",
-        "alt": "The assistant reads the mod list, points out a client-only mod and offers a confirmation card to disable it"
+        "c": "AI Assistant confirmation card (v2.9.0-beta.1)",
+        "alt": "MineDeck v2.9.0-beta.1 AI Assistant reading the mod list and offering a confirmation card to disable a client-only mod"
       },
       {
         "f": "04-gameai-log.png",
-        "c": "In-game AI log",
-        "alt": "In-game AI log: weather clear was run, op was refused"
+        "c": "In-game AI log (v2.9.0-beta.1)",
+        "alt": "MineDeck v2.9.0-beta.1 in-game AI log: weather clear executed, op refused"
       },
       {
         "f": "05-companion.png",
-        "c": "AI companions",
-        "alt": "Companion page: mod connected, one companion gathering, one idle, and two no-dig zones"
+        "c": "AI companions (v2.9.0-beta.1)",
+        "alt": "MineDeck v2.9.0-beta.1 companion page showing connected mod, companion status, and no-dig zones"
       },
       {
         "f": "06-music.png",
-        "c": "Music sharing",
-        "alt": "Music sharing with NetEase Cloud Music selected as the source and all checks passed"
+        "c": "Music sharing (v2.9.0-beta.1)",
+        "alt": "MineDeck v2.9.0-beta.1 music sharing page showing audio source selection and checklist"
       },
       {
         "f": "07-settings-ai.png",
-        "c": "AI settings",
-        "alt": "AI settings with DeepSeek enabled and a successful connection test"
+        "c": "AI settings (v2.9.0-beta.1)",
+        "alt": "MineDeck v2.9.0-beta.1 AI settings page with DeepSeek enabled and connection test passed"
       }
     ]
   },
