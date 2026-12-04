@@ -29,10 +29,11 @@
     return t === 'light' || t === 'dark' ? t : 'auto';
   }
   function syncThemeUI(mode) {
+    var sep = pageLang === 'zh' ? '：' : ': ';
     themeBtns.forEach(function (btn) {
-      var label = btn.getAttribute('data-label') || '外观';
+      var label = btn.getAttribute('data-label') || (pageLang === 'zh' ? '外观' : 'Theme');
       var modeLabel = btn.getAttribute('data-' + mode) || mode;
-      var full = label + '：' + modeLabel;
+      var full = label + sep + modeLabel;
       btn.setAttribute('data-mode', mode);
       btn.setAttribute('aria-label', full);
       btn.setAttribute('title', full);

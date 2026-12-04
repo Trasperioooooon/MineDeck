@@ -29,7 +29,8 @@ export function heatmap(ctx, { weeks = 52, linkReleases = true, summary = false 
     if (n) active++;
     const rel = releases[k];
     if (rel) relN += rel.length;
-    const t = rel ? fmt(L.heat.cellRel, { date: k, n, tags: rel.join('、') }) : fmt(L.heat.cell, { date: k, n });
+    const joiner = ctx.lang === 'zh' ? '、' : ', ';
+    const t = rel ? fmt(L.heat.cellRel, { date: k, n, tags: rel.join(joiner) }) : fmt(L.heat.cell, { date: k, n });
     const cls = `h${level(n)}${rel ? ' r' : ''}`;
     cells.push(rel && linkReleases
       ? `<a class="${cls}" href="${ctx.href('release', { tag: rel[0] })}" title="${esc(t)}" aria-label="${esc(t)}"${w}></a>`

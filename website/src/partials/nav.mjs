@@ -19,7 +19,9 @@ export function nav(ctx) {
     ? `<span aria-current="true">中</span><a href="${ctx.link(page.urls[other])}" hreflang="en" lang="en" data-set-lang="en">EN</a>`
     : `<a href="${ctx.link(page.urls[other])}" hreflang="zh-CN" lang="zh-CN" data-set-lang="zh">中</a><span aria-current="true">EN</span>`}</span>`;
   const T = L.theme || { label: '外观', auto: '跟随系统', light: '浅色', dark: '深色' };
-  const themeBtn = `<button type="button" class="theme-btn js-only" data-theme-toggle data-mode="auto" data-label="${esc(T.label)}" data-auto="${esc(T.auto)}" data-light="${esc(T.light)}" data-dark="${esc(T.dark)}" aria-label="${esc(`${T.label}：${T.auto}`)}" title="${esc(`${T.label}：${T.auto}`)}">${icon('theme-auto', { cls: 'th-ico th-auto' })}${icon('sun', { cls: 'th-ico th-light' })}${icon('moon', { cls: 'th-ico th-dark' })}<span class="sr" data-theme-text>${esc(T.auto)}</span></button>`;
+  const themeSep = page.lang === 'zh' ? '：' : ': ';
+  const themeInit = `${T.label}${themeSep}${T.auto}`;
+  const themeBtn = `<button type="button" class="theme-btn js-only" data-theme-toggle data-mode="auto" data-label="${esc(T.label)}" data-auto="${esc(T.auto)}" data-light="${esc(T.light)}" data-dark="${esc(T.dark)}" aria-label="${esc(themeInit)}" title="${esc(themeInit)}">${icon('theme-auto', { cls: 'th-ico th-auto' })}${icon('sun', { cls: 'th-ico th-light' })}${icon('moon', { cls: 'th-ico th-dark' })}<span class="sr" data-theme-text>${esc(T.auto)}</span></button>`;
   const st = data.latest_stable;
   const dlLabel = esc(st ? fmt(L.nav.downloadBtn, { version: st.tag }) : L.nav.download);
   const dlCur = page.section === 'download' ? ' aria-current="page"' : '';
