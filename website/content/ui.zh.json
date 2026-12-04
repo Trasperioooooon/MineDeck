@@ -4,15 +4,27 @@
   "langSwitchAria": "切换语言",
   "crumbsAria": "面包屑",
   "fallback": "备用",
-  "extSr": "（外部链接，在国内可能较慢）",
+  "extSr": "（外部链接）",
   "menu": "菜单",
   "copy": "复制",
   "copied": "已复制",
   "phone": {
     "h": "这是一个 Windows 程序",
-    "p": "下到手机上用不了。请在电脑上打开下面这个地址下载：",
+    "p": "无法在手机上运行，请在 Windows 电脑上打开以下地址下载：",
     "copy": "复制这个地址"
   },
+  "theme": {
+    "label": "外观",
+    "auto": "跟随系统",
+    "light": "浅色",
+    "dark": "深色"
+  },
+  "shotPending": {
+    "badge": "截图待补",
+    "whatLabel": "要拍什么：",
+    "sizeLabel": "建议尺寸："
+  },
+  "tocTitle": "本页目录",
   "home": {
     "eyebrow": "Windows · Minecraft Java 版 · AGPL-3.0 开源",
     "h1": "在 Windows 上开一台<br>我的世界服务器",
@@ -215,7 +227,7 @@
   "tzLabel": "北京时间",
   "site": {
     "title": "MineDeck · 我的世界 Windows 开服工具",
-    "description": "Windows 上的 Minecraft Java 版服务器管理工具。下载 Java 与服务端，在窗口里创建、导入并管理服务器。开源，MIT 协议。"
+    "description": "Windows 上的 Minecraft Java 版服务器管理工具，提供 Java 与服务端下载、服务器创建导入及本地管理。以 GNU AGPL-3.0 协议开源。"
   },
   "nav": {
     "download": "下载",
@@ -245,7 +257,7 @@
     "pending": "待填写",
     "psbPending": "审核中",
     "disclaimer": "Minecraft 是 Mojang Synergies AB 的商标。MineDeck 与 Mojang Studios、Microsoft 无关。",
-    "fonts": "字体：Fusion Pixel、Geist、Geist Mono、Noto Sans SC，均以 SIL OFL 1.1 授权，裁成子集后在本站托管。",
+    "fonts": "字体：Fusion Pixel、Geist、Geist Mono、Noto Sans SC（SIL OFL 1.1 授权）。",
     "fontLicenses": "字体许可",
     "dataAsOf": "数据更新于 {date}（北京时间）"
   },

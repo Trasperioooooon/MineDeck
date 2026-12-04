@@ -69,3 +69,15 @@ export const featCard = ({ t, d, icon: ic }, { badge, i = 0 } = {}) =>
 
 /** 页内目录 */
 export const toc = (title, items) => `<nav class="toc card" aria-label="${esc(title)}"><b>${esc(title)}</b><ol>${items.map((it) => `<li><a href="#${esc(it.id)}">${esc(it.text)}</a></li>`).join('')}</ol></nav>`;
+
+/** 通栏色带容器：tone 可选 hero / base / surface / tint */
+export const band = (body, { tone = 'base', id = '', cls = '', wrapCls = '' } = {}) =>
+  `<section class="band-full band-${esc(tone)}${cls ? ' ' + cls : ''}"${id ? ` id="${esc(id)}"` : ''}><div class="wrap${wrapCls ? ' ' + wrapCls : ''}">${body}</div></section>`;
+
+/** 「截图待补」统一虚线占位块（与文档 Markdown > [!SHOT] 完全同构） */
+export function shotPlaceholder(ctx, { what, size }) {
+  const S = ctx.L.shotPending || { badge: '截图待补', whatLabel: '要拍什么：', sizeLabel: '建议尺寸：' };
+  const whatSep = S.whatLabel.endsWith(' ') ? ' ' : '';
+  const sizeSep = S.sizeLabel.endsWith(' ') ? ' ' : '';
+  return `<div class="doc-placeholder" role="note"><div class="doc-placeholder-head">${icon('window')}<span class="doc-placeholder-badge">${esc(S.badge)}</span></div><p class="doc-placeholder-what"><strong>${esc(S.whatLabel.trim())}</strong>${whatSep}${esc(what)}</p>${size ? `<p class="doc-placeholder-size"><span>${esc(S.sizeLabel.trim())}</span>${sizeSep}${esc(size)}</p>` : ''}</div>`;
+}

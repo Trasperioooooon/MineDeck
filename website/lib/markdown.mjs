@@ -331,14 +331,20 @@ function parseDocLines(lines, startLine, state) {
       continue;
     }
 
-    // 提示块 / 普通引用块
+    // 提示块 / 截图待补占位块 / 普通引用块
     if (/^\s*>/.test(line)) {
       const firstLine = lineAt(i);
       const buf = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ''));
-      const alertMatch = buf[0]?.trim().match(/^\[!(NOTE|TIP|WARNING|CAUTION|IMPORTANT)\](?:\s+(.*))?$/i);
+      const alertMatch = buf[0]?.trim().match(/^\[!(NOTE|TIP|WARNING|CAUTION|IMPORTANT|SHOT)\](?:\s+(.*))?$/i);
       if (alertMatch) {
         const rawKind = alertMatch[1].toLowerCase();
+        if (rawKind === 'shot') {
+          const rest = (alertMatch[2] || '').trim();
+          const shotLines = [...(rest ? [rest] : []), ...buf.slice(1).map((x) => x.trim()).filter(Boolean)];
+          blocks.push({ type: 'shot', lines: shotLines, line: firstLine });
+          continue;
+        }
         const kind = rawKind === 'important' ? 'note' : rawKind;
         const rest = (alertMatch[2] || '').trim();
         let title = null;
@@ -581,6 +587,26 @@ function renderBlocksDoc(blocks, h) {
     if (b.type === 'heading') {
       const inner = renderInlineDoc(b.rawText, b.line, h);
       return `<h${b.level} id="${esc(b.id)}"><span>${inner}</span><a class="h-anchor" href="#${esc(b.id)}" aria-label="${esc(b.text)}">#</a></h${b.level}>`;
+    }
+    if (b.type === 'shot') {
+      const isEn = (h.copyLabel || '').toLowerCase() === 'copy'
+        || b.lines.some((l) => /^(?:capture|recommended size)\s*:/i.test(l));
+      const badgeText = isEn ? 'Screenshot pending' : '截图待补';
+      const winIcon = '<svg class="icon icon-window" viewBox="0 0 16 16" aria-hidden="true" focusable="false" shape-rendering="crispEdges"><path d="M1 2h14v12H1z" fill="none" stroke="currentColor" stroke-width="2"/><rect x="1" y="2" width="14" height="3" fill="currentColor"/><rect class="p-a" x="4" y="8" width="4" height="3"/><rect class="p-b" x="9" y="8" width="3" height="3"/></svg>';
+      const bodyParts = b.lines.map((rawLine) => {
+        const mWhat = rawLine.match(/^(要拍什么[：:]|Capture:\s*)(.*)$/i);
+        if (mWhat) {
+          const sep = /^Capture/i.test(mWhat[1]) ? ' ' : '';
+          return `<p class="doc-placeholder-what"><strong>${esc(mWhat[1].trim())}</strong>${sep}${renderInlineDoc(mWhat[2].trim(), b.line, h)}</p>`;
+        }
+        const mSize = rawLine.match(/^(建议尺寸[：:]|Recommended size:\s*)(.*)$/i);
+        if (mSize) {
+          const sep = /^Recommended/i.test(mSize[1]) ? ' ' : '';
+          return `<p class="doc-placeholder-size"><span>${esc(mSize[1].trim())}</span>${sep}${renderInlineDoc(mSize[2].trim(), b.line, h)}</p>`;
+        }
+        return `<p class="doc-placeholder-what">${renderInlineDoc(rawLine, b.line, h)}</p>`;
+      }).join('');
+      return `<div class="doc-placeholder" role="note"><div class="doc-placeholder-head">${winIcon}<span class="doc-placeholder-badge">${esc(badgeText)}</span></div>${bodyParts}</div>`;
     }
     if (b.type === 'callout') {
       const titleText = b.title || (h.calloutTitles && h.calloutTitles[b.kind]) || b.kind.toUpperCase();

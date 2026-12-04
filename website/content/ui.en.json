@@ -4,15 +4,27 @@
   "langSwitchAria": "Switch language",
   "crumbsAria": "Breadcrumb",
   "fallback": "fallback",
-  "extSr": " (external link, may be slow in mainland China)",
+  "extSr": " (external link)",
   "menu": "Menu",
   "copy": "Copy",
   "copied": "Copied",
   "phone": {
     "h": "This is a Windows program",
-    "p": "It will not run on a phone. Open this address on your PC to download it:",
+    "p": "This program cannot run on a phone. Open this address on a Windows PC to download it:",
     "copy": "Copy this address"
   },
+  "theme": {
+    "label": "Theme",
+    "auto": "System",
+    "light": "Light",
+    "dark": "Dark"
+  },
+  "shotPending": {
+    "badge": "Screenshot pending",
+    "whatLabel": "Capture: ",
+    "sizeLabel": "Recommended size: "
+  },
+  "tocTitle": "On this page",
   "home": {
     "eyebrow": "Windows · Minecraft: Java Edition · AGPL-3.0",
     "h1": "Run a Minecraft server on Windows",
@@ -215,7 +227,7 @@
   "tzLabel": "UTC+8",
   "site": {
     "title": "MineDeck · Minecraft server manager for Windows",
-    "description": "A Minecraft: Java Edition server manager for Windows. It downloads Java and the server software, and lets you create, import and manage servers in one window. Open source, MIT."
+    "description": "A Minecraft: Java Edition server manager for Windows. Download Java and server software, then create, import, and manage local servers. Open source under GNU AGPL-3.0."
   },
   "nav": {
     "download": "Download",
@@ -245,7 +257,7 @@
     "pending": "pending",
     "psbPending": "under review",
     "disclaimer": "Minecraft is a trademark of Mojang Synergies AB. MineDeck is not affiliated with Mojang Studios or Microsoft.",
-    "fonts": "Fonts: Fusion Pixel, Geist, Geist Mono and Noto Sans SC, all under the SIL OFL 1.1, subset and self-hosted.",
+    "fonts": "Fonts: Fusion Pixel, Geist, Geist Mono, and Noto Sans SC (SIL OFL 1.1).",
     "fontLicenses": "Font licenses",
     "dataAsOf": "Data updated {date} (UTC+8)"
   },
