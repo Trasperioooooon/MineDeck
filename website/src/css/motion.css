@@ -74,7 +74,8 @@
 .sc-demo text{font-family:var(--font-sans);font-size:var(--fs-xs);fill:var(--color-text)}
 .sc-demo .d-shadow{fill:var(--color-shadow)}
 .sc-demo .d-dark{fill:var(--color-term-bg)}
-.sc-demo .d-ink{fill:var(--color-ink-fixed)}
+.sc-demo .d-ink{fill:var(--color-text)}
+.demo-banner .d-ink,.demo-pending .d-ink,.demo-gameai .d-ink{fill:var(--color-ink-fixed)}
 .sc-demo .d-note{fill:var(--color-text)}
 .sc-demo .d-win{fill:var(--color-surface);stroke:var(--color-border);stroke-width:2.5}
 .sc-demo .d-bar{fill:var(--color-surface-muted);stroke:var(--color-border);stroke-width:2.5}
@@ -123,7 +124,7 @@
 .sc-demo .t-muted{fill:var(--color-text-muted)}
 .sc-demo .t-u{text-decoration:underline}
 .sc-demo .t-on{fill:var(--color-on-accent);font-weight:var(--fw-bold);font-size:var(--fs-md)}
-.sc-demo .t-inv{fill:var(--color-surface)}
+.sc-demo .t-inv{fill:var(--color-term-text)}
 .sc-demo .t-px{font-family:var(--font-pixel)}
 .sc-demo .t-mono{font-family:var(--font-mono)}
 .sc-demo .t-log{font-family:var(--font-mono);fill:var(--color-term-text)}

@@ -26,43 +26,44 @@
   },
   "tocTitle": "On this page",
   "home": {
-    "eyebrow": "Windows · Minecraft: Java Edition · AGPL-3.0",
+    "eyebrow": "Windows · Minecraft: Java Edition · GNU AGPL-3.0",
     "h1": "Run a Minecraft server on Windows",
-    "lead": "A Minecraft: Java Edition server manager for Windows. It downloads Java and the server software, then lets you create, import and manage servers in one window.",
+    "lead": "A Minecraft: Java Edition server manager for Windows. Downloads Java and server software to create, import, and manage local servers.",
     "download": "Download {version}",
     "downloadSub": "{file} · {size} · {date}",
     "otherWays": "Other downloads and betas",
-    "tagline": "Windows · no installer · AGPL-3.0",
-    "shotAlt": "MineDeck server list with four servers: Paper, Forge, Vanilla and Velocity",
+    "tagline": "Single exe · no installer · runs locally",
+    "shotAlt": "MineDeck v2.9.0-beta.1 server list showing four servers across different cores and statuses",
+    "shotCaption": "Interface screenshot (captured in v2.9.0-beta.1; the Windows app interface is in Chinese)",
     "heroAnimAria": "Animation: three blocks stack into a server and its light turns green",
     "statsAria": "Project at a glance",
     "stars": "GitHub stars",
     "starsAsOf": "as of {date}",
-    "coreH": "Core features",
-    "coreSub": "See the Features page for the full list.",
+    "coreH": "Core capabilities",
+    "coreSub": "Full specifications on the Features page.",
     "allFeatures": "All features",
     "show": {
-      "h": "More than getting a server running",
-      "sub": "Pick a name on the left to see it in action.",
-      "tabsAria": "Highlights",
+      "h": "Feature demos",
+      "sub": "Interactive diagrams of key workflows.",
+      "tabsAria": "Feature demos",
       "beta": "Beta",
-      "betaNote": "For now this is only in the betas.",
+      "betaNote": "Currently available in beta builds only.",
       "betaLink": "See the beta on the download page",
       "moreLink": "Details on the Features page",
       "replay": "Replay",
-      "shotNote": "Screenshot of the real interface",
+      "shotNote": "Interface screenshot (v2.9.0-beta.1)",
       "items": [
         {
           "id": "banner",
-          "t": "It tells you why the server will not start",
-          "d": "A missing dependency, the wrong mod, a port in use, the wrong Java: the cause is written at the top of the console, so you do not have to dig through the log. No AI needed.",
+          "t": "Automatic startup error diagnosis",
+          "d": "Missing prerequisites, wrong loaders, port conflicts, and Java mismatches appear in a banner above the console, with no AI required.",
           "more": "diag",
           "demo": "demo-banner",
-          "aria": "Illustration: the console prints an error, the status changes to stopped, a banner drops in at the top saying a dependency mod, geckolib, is missing, and the pointer clicks the button that lets AI analyse it",
+          "aria": "Illustration: the console prints an error, the status changes to stopped, a banner drops in above the console noting a missing required mod (geckolib), and the pointer clicks Let AI analyse (让 AI 分析).",
           "text": {
             "tab": "Console",
             "tab2": "Players",
-            "tab3": "Backups",
+            "tab3": "World & backups",
             "run": "Running",
             "stop": "Stopped",
             "l1": "[main/INFO] Loading 42 mods",
@@ -70,19 +71,19 @@
             "l3": "[main/ERROR] Missing or unsupported",
             "l4": "  mandatory dependencies: geckolib",
             "l5": "[main/ERROR] Failed to start the server",
-            "title": "Missing dependency mod",
-            "sum": "A dependency is missing or has the wrong version: geckolib",
+            "title": "Missing required mod",
+            "sum": "A required mod is missing or has the wrong version: geckolib",
             "btn": "Let AI analyse",
-            "more": "Details and how to fix"
+            "more": "Details and fixes"
           }
         },
         {
           "id": "gameai",
-          "t": "Ask @AI from inside the game",
-          "d": "Players ask in chat; people you authorise can also have it change the time or the weather. You can put AI companions on the server that follow, gather and fight. It uses your own API key and stays offline until you set one.",
+          "t": "In-game @AI chat and commands",
+          "d": "Players ask questions in chat; authorized players can trigger allowlisted commands or direct AI companions. Uses your own API key and stays offline until configured.",
           "more": "ai",
           "demo": "demo-gameai",
-          "aria": "Illustration: at night, a player tells the AI in chat that it is too dark and asks for daytime; the AI replies and the sun comes up",
+          "aria": "Illustration: at night, a player asks AI in chat to set daytime; the AI replies and daytime arrives.",
           "text": {
             "q": "<Sam> @AI it is too dark, make it day",
             "a": "[AI] Done. It is day now."
@@ -90,11 +91,11 @@
         },
         {
           "id": "music",
-          "t": "Play your music to the whole server",
-          "d": "The sound of a music player on the host's PC goes to everyone on the server through Simple Voice Chat. Each player can turn it down or mute it.",
+          "t": "Share local music with the server",
+          "d": "Audio from a music player on the host PC streams to everyone via Simple Voice Chat; each player controls volume or mute.",
           "more": "music",
           "demo": "demo-music",
-          "aria": "Illustration: the host's music player is playing, notes drift to three players on the server; the first two have moving volume bars and the third has muted it",
+          "aria": "Illustration: the host music player plays audio, notes reach three players on the server; two show active volume bars and the third is muted.",
           "text": {
             "src": "Host's music player",
             "dst": "Players on the server",
@@ -103,56 +104,56 @@
         },
         {
           "id": "handover",
-          "t": "Hand a whole server to a friend",
-          "d": "Done hosting? Pack the worlds, mods and configs into one file and send it. Your friend imports it and carries on.",
+          "t": "Pack a server into a handover file",
+          "d": "Pack the world saves, mods, and configs into one .mdpack file and send it. The receiver imports it to keep running the server.",
           "more": "handover",
           "demo": "demo-handover",
-          "aria": "Illustration: the server on your PC stops, is packed into a .mdpack file, is sent to a friend's PC, and starts again there",
+          "aria": "Illustration: the server on your PC stops, is packed into a .mdpack file, is sent to another PC, and starts there.",
           "text": {
             "a": "Your PC",
-            "b": "Friend's PC",
+            "b": "Receiver PC",
             "file": ".mdpack",
             "s1": "1 Pack",
             "s2": "2 Send",
-            "s3": "3 Import and carry on",
-            "done": "Done!"
+            "s3": "3 Import and run",
+            "done": "Done"
           }
         },
         {
           "id": "cart",
-          "t": "An install list that adds dependencies for you",
-          "d": "Pick your own mods and plugins without hunting for each dependency.",
+          "t": "Install list resolves prerequisites",
+          "d": "Search Modrinth or add local files; required prerequisites are listed and added before installation.",
           "more": "mods",
           "demo": "demo-cart",
-          "aria": "Illustration: press Add to list (加入清单) to put REI on the install list (待装清单), three dependencies are added automatically, then press Install all (全部安装) and the four items are ticked off one by one",
+          "aria": "Illustration: click Add (加入清单) to put REI on the install list (待装清单), three required prerequisites are added automatically, then click Install all (全部安装) and four items are ticked off.",
           "text": {
-            "add": "加入清单",
-            "cart": "待装清单",
-            "dep": "前置",
-            "install": "全部安装"
+            "add": "Add",
+            "cart": "Install list",
+            "dep": "Req",
+            "install": "Install all"
           }
         },
         {
           "id": "pending",
-          "t": "Modpack files that will not download, one by one",
-          "d": "Before, one file whose download address was not on an allowed site, or that had no checksum, made the whole modpack import fail.",
+          "t": "Handle modpack files that did not install",
+          "d": "Files outside allowed hosts or lacking checksums are listed under Files not installed (没装上的文件) so you can skip, replace locally, or trust and download each one.",
           "more": "modpack",
           "demo": "demo-pending",
-          "aria": "Illustration: three files that could not be downloaded; one is skipped, one is replaced by a local file, and one is downloaded after trusting the site",
+          "aria": "Illustration: three files that could not be downloaded; one is skipped, one uses a local file, and one is downloaded after trusting the host.",
           "text": {
-            "title": "没装上的文件（3 个）",
+            "title": "Files not installed (3)",
             "skip": "Skip",
-            "local": "Use a local file",
+            "local": "Use local file",
             "trust": "Trust site and download"
           }
         },
         {
           "id": "adopt",
-          "t": "Bring in a server you already run",
-          "d": "No need to create it again or move any files.",
+          "t": "Adopt an existing local server",
+          "d": "Select an existing server folder to manage it in place with core, version, and memory detection, without moving files.",
           "more": "takeover",
           "demo": "demo-adopt",
-          "aria": "Illustration: an old server's folder is scanned and recognised as Paper 1.20.1 with 4 GB of memory, and it appears in the server list on the right",
+          "aria": "Illustration: an existing server folder is scanned and recognised as Paper 1.20.1 with 4 GB of memory, then added to the server list on the right.",
           "text": {
             "keep": "Files stay where they are",
             "list": "Servers",
@@ -161,68 +162,68 @@
         },
         {
           "id": "world",
-          "t": "Start a server from an existing map",
-          "d": "Use a downloaded adventure or skyblock map, a single-player save, or another server's world. The button in MineDeck is Open with an existing map (用已有地图开服).",
+          "t": "Start from an existing map",
+          "d": "Import a downloaded map, single-player save, or another world folder or ZIP to create a new server or replace an existing save.",
           "more": "world",
           "demo": "demo-world",
-          "aria": "Illustration: the pointer clicks Start from an existing map under a map folder, and a server using that world appears in the list on the right. The button on screen is 用已有地图开服.",
+          "aria": "Illustration: the pointer clicks Open with an existing map (用已有地图开服) under a map folder, and a server using that save appears in the list on the right.",
           "text": {
             "map": "Skyblock",
-            "open": "Start from existing map"
+            "open": "Open with an existing map"
           }
         },
         {
           "id": "account",
-          "t": "Connect your tunnel provider accounts",
-          "d": "OpenFrp uses Browser authorisation (浏览器授权) and never asks for your password. SakuraFrp takes a pasted access key (粘贴访问密钥). Once connected you can create or import a tunnel inside MineDeck.",
+          "t": "Connect tunnel provider accounts",
+          "d": "OpenFrp uses Authorize in browser (浏览器授权) without passwords; SakuraFrp pastes an access key and clicks Connect (连接) to manage tunnels in MineDeck.",
           "more": "tunnel",
           "demo": "demo-account",
-          "aria": "Illustration: two provider cards on the left; the pointer clicks the first card's authorise button, and a public tunnel appears in the list on the right. The button on screen is 浏览器授权.",
+          "aria": "Illustration: two provider cards on the left; the pointer clicks Authorize in browser (浏览器授权) on the first card, and a public tunnel appears in the list on the right.",
           "text": {
             "auth": "Authorize in browser",
-            "key": "Paste access key"
+            "key": "Connect"
           }
         }
       ]
     },
     "core": [
       {
-        "t": "One-click servers",
-        "d": "12 server types from 1.12.2 to 26.x. Pick type, version and build, accept the EULA, done.",
+        "t": "Multiple server types",
+        "d": "12 server types from 1.12.2 to 26.x. Choose a type, version, build, and port in the wizard to create a server.",
         "icon": "server"
       },
       {
-        "t": "Java and China mirrors",
-        "d": "Finds or downloads the right Java; servers and Java prefer mirrors such as BMCLAPI and TUNA.",
+        "t": "Java and download mirrors",
+        "d": "Finds installed Java or downloads a portable copy without changing system settings; official servers and loaders prefer BMCLAPI and Tsinghua TUNA.",
         "icon": "java"
       },
       {
-        "t": "Modpack import",
-        "d": "Import a Modrinth .mrpack directly; for CurseForge zips, enter your own API key and the files inside are downloaded for you.",
-        "icon": "pack"
+        "t": "Console and backups",
+        "d": "Live logs with UTF-8/GBK switching and 78 labeled properties; hot backups, scheduled backups, and pre-restore safety checks.",
+        "icon": "backup"
       },
       {
-        "t": "Tunnels",
-        "d": "OpenFrp, SakuraFrp or your own frps, started with the server, so friends can join from anywhere.",
-        "icon": "tunnel"
+        "t": "Remote admin and safety",
+        "d": "Optional LAN remote admin page; credentials use Windows DPAPI encryption, and AI or MCP edits require confirmation and log to ops.",
+        "icon": "lan"
       }
     ],
-    "activityH": "Recent activity",
-    "activitySub": "Commits and releases over the last 26 weeks",
+    "activityH": "Releases and activity",
+    "activitySub": "Commits and releases over the past 26 weeks",
     "latestCards": "Latest releases",
-    "details": "Details",
+    "details": "View release",
     "allReleases": "Full changelog",
     "ossH": "Open source and contributors",
-    "ossP": "MineDeck is licensed under the GNU AGPL-3.0; the source is on GitHub.",
-    "star": "Star on GitHub",
+    "ossP": "MineDeck is licensed under GNU AGPL-3.0; the source code is hosted on GitHub.",
+    "star": "GitHub repository",
     "contribute": "Contribute",
     "moreContributors": "+{n}",
-    "helpH": "Having trouble?",
+    "helpH": "Support and feedback",
     "reportT": "Report a problem",
-    "reportD": "Fill in one form and get a redacted report. Open an issue if you have a GitHub account; there is a way without one too.",
+    "reportD": "Fill in the form to generate a redacted report, open a GitHub issue, or copy and download the text.",
     "faqT": "FAQ",
-    "faqD": "Java, tunnels, versions, errors, AI costs, SmartScreen and more.",
-    "sensitive": "Never include API keys, MCP tokens, tunnel credentials or CurseForge keys in a report."
+    "faqD": "Java, tunnels, versions, error troubleshooting, AI cost controls, and SmartScreen.",
+    "sensitive": "Never include API keys, remote admin access passwords, MCP tokens, tunnel credentials, or CurseForge keys in a report."
   },
   "tzLabel": "UTC+8",
   "site": {
