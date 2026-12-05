@@ -5448,7 +5448,7 @@ function setDownload(body, info) {
   const src = info.config.source || "auto";
   const cf = { set: !!info.cfKeySet, broken: !!info.cfKeyBroken };
   const opts = [
-    { v: "auto", t: "自动（推荐）", d: "国内镜像（BMCLAPI / 清华）优先，失败自动切换官方源" },
+    { v: "auto", t: "自动（推荐）", d: "下载服务端核心前测试国内镜像（BMCLAPI）与官方源的速度，优先使用较快的线路；依赖库与版本列表优先使用 BMCLAPI，Java 优先使用清华镜像。下载中速度持续过慢时自动切换至更快的线路。测速结果仅保存在本机内存中，MineDeck 不收集、不上传任何结果。" },
     { v: "mirror", t: "仅国内镜像", d: "只用 BMCLAPI 和清华镜像。Paper 和 Purpur 没有国内镜像，这两项仍从官方下载。" },
     { v: "official", t: "仅官方源", d: "只用 Mojang / Forge / Adoptium 等官方源（海外网络适用）" },
   ];
@@ -6470,7 +6470,7 @@ function setAbout(body, info) {
 /* 首次运行引导卡（用户协议与免责声明 + 选下载源 + 存放位置说明；
    同意后写 config.onboarded / tosAccepted，二者齐备才不再弹出） */
 function showOnboarding(info) {
-  const SRC = { auto: "自动（推荐）：国内镜像优先，失败自动切换官方源", mirror: "仅国内镜像：仅使用 BMCLAPI 与清华镜像", official: "仅官方源：仅使用官方源（海外网络适用）" };
+  const SRC = { auto: "自动（推荐）：下载前测速，优先使用较快的线路，下载中速度持续过慢时自动切换", mirror: "仅国内镜像：仅使用 BMCLAPI 与清华镜像", official: "仅官方源：仅使用官方源（海外网络适用）" };
   const cur = (info.config && info.config.source) || "auto";
   // 叠一层（见 modalLayer），不整个换掉 #modal-root
   const root = modalLayer(`<div class="modal onboard" role="dialog" aria-modal="true">

@@ -836,4 +836,39 @@ module.exports = {
     const unexpected = t.errors.filter(e => !String(e).includes("502 (Bad Gateway)"));
     t.eq(unexpected, [], "除预期的 502 响应日志外不应有其他页面报错");
   },
+
+  "下载中换线路（B5-40）：netSwitch 写「已切换至 xxx（原线路速度过慢）」，悬停说明，和重试同时有时说更近的那件": async t => {
+    const base = {
+      title: "导入整合包 齿轮之城（forge 1.20.1）",
+      kind: "modpack",
+      steps: [{ name: "下载服务端核心", status: "running" }],
+      label: "下载 server.jar",
+      done: 17 * 1024 * 1024,
+      total: 47 * 1024 * 1024,
+      ended: false,
+      log: ["从 bmclapi2.bangbang93.com 下载 server.jar 速度过慢（约 38 KB/秒），已切换至 piston-data.mojang.com"],
+    };
+    await t.state({
+      stage3: {
+        tasks: {
+          "t-sw": { ...base, id: "t-sw", netSwitch: { host: "piston-data.mojang.com", from: "bmclapi2.bangbang93.com", ago: 2 } },
+          // 换过线路以后新线路又重试了一次（更近）：说重试
+          "t-sw-retry": {
+            ...base, id: "t-sw-retry",
+            netSwitch: { host: "piston-data.mojang.com", from: "bmclapi2.bangbang93.com", ago: 6 },
+            net: { count: 1, host: "piston-data.mojang.com", what: "下载失败", ago: 1 },
+          },
+        },
+      },
+    });
+    const page = await t.open("#/task/t-sw", { query: "?slowMs=60000" });
+    await page.waitForSelector(".tk-slow");
+    t.eq((await page.textContent(".tk-slow-txt")).trim(), "已切换至 piston-data.mojang.com（原线路速度过慢）", "换线路以后黄条照草图写");
+    t.eq(await page.$eval(".tk-slow", el => el.getAttribute("data-tip") || el.getAttribute("title")),
+      "原线路下载速度持续过慢，已自动切换至测速更快的线路继续下载。", "换线路的悬停说明照草图");
+
+    await page.evaluate(() => { location.hash = "#/task/t-sw-retry"; });
+    await page.waitForFunction(() => (document.querySelector(".tk-slow-txt")?.textContent || "").includes("已重试"));
+    t.ok((await page.textContent(".tk-slow-txt")).includes("piston-data.mojang.com 下载失败，已重试 1 次"), "重试比换线路更近时说重试");
+  },
 };
