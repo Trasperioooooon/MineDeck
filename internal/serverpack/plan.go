@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"minedeck/internal/inst"
+	"minedeck/internal/winname"
 )
 
 // Options 用户在预览里选的净化项。客户端模组一律是禁用（改名成 .jar.disabled），不删。
@@ -147,6 +148,7 @@ func BuildPlan(ctx context.Context, in PlanInput) (*Plan, error) {
 		}
 	}
 	savesLow := strings.ToLower(in.Scan.SavesDir)
+	disabledSeen := map[string]modSlot{}
 	err := filepath.WalkDir(in.Stage, func(full string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -210,11 +212,17 @@ func BuildPlan(ctx context.Context, in PlanInput) (*Plan, error) {
 			switch {
 			case strings.HasSuffix(lowName, ".jar.disabled"):
 				p.PrevDisabled++
+				if p.dupDisabled(disabledSeen, Entry{Src: full, Dest: dest, Size: st.Size()}, rel, false) {
+					return nil
+				}
 			case strings.HasSuffix(lowName, ".jar"):
 				if c, ok := choice[lowName]; ok && c.Disable {
 					dest = rel + ".disabled"
 					p.DisabledMods++
 					p.disabledNames = append(p.disabledNames, c)
+					if p.dupDisabled(disabledSeen, Entry{Src: full, Dest: dest, Size: st.Size()}, rel, true) {
+						return nil
+					}
 				} else {
 					p.KeptMods++
 				}
@@ -249,6 +257,42 @@ func BuildPlan(ctx context.Context, in PlanInput) (*Plan, error) {
 		p.Bytes += int64(len(g.Data))
 	}
 	return p, nil
+}
+
+// modSlot mods 里一个 .jar.disabled 落点已经记下的那一份。
+type modSlot struct {
+	idx      int    // 在 Entries 里的位置
+	rel      string // 工作区里的相对路径
+	disabled bool   // 是这次刚禁用的（改了名的）
+}
+
+// dupDisabled 同一个模组新旧两份：foo.jar 要禁用、mods 里本来又有 foo.jar.disabled（玩家排错、更新模组时常留下），
+// 两份会落到同一个名字（大小写不同也算，Windows 上是同一个文件），压缩包里出现重名条目，开服验证落盘时后一份还被当成
+// 和核心重名。留刚禁用的那份（整合包正在用的版本），另一份不要了、列进 Removed（说明文件里有）。
+// e 已经处理掉（换进去了或者不要）时返回 true；不重名时记下它的位置、返回 false，由调用方照常放进 Entries。
+func (p *Plan) dupDisabled(seen map[string]modSlot, e Entry, rel string, justDisabled bool) bool {
+	key := winname.Fold(e.Dest)
+	prev, dup := seen[key]
+	if !dup {
+		seen[key] = modSlot{idx: len(p.Entries), rel: rel, disabled: justDisabled}
+		return false
+	}
+	// 默认不要这一份（它还没放进 Entries、没算进 Bytes）
+	keepRel, dropRel, dropSize, dropJust := prev.rel, rel, e.Size, justDisabled
+	if justDisabled && !prev.disabled { // 先记下的是本来就禁用的那份：换成这一份
+		old := p.Entries[prev.idx]
+		p.Bytes += e.Size - old.Size
+		p.Entries[prev.idx] = e
+		seen[key] = modSlot{idx: prev.idx, rel: rel, disabled: true}
+		keepRel, dropRel, dropSize, dropJust = rel, prev.rel, old.Size, false
+	}
+	if dropJust {
+		p.DisabledMods-- // 两份都是刚禁用的：只会出现在区分大小写的文件夹里
+	} else {
+		p.PrevDisabled--
+	}
+	p.Removed = append(p.Removed, Item{Path: dropRel, Reason: "和 " + keepRel + " 禁用以后重名，留的是 " + keepRel, Size: dropSize})
+	return true
 }
 
 func pickWorld(ws []World) World {

@@ -22,6 +22,7 @@ import (
 	"minedeck/internal/inst"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
+	"minedeck/internal/winname"
 )
 
 // fakeEnv 设了它时，测试程序自己扮演服务端进程（同 internal/fakeserver 的做法）：ok 起来、听 stop；crash 没起来就退；
@@ -464,6 +465,47 @@ func TestServerPropsLevelName(t *testing.T) {
 		}
 		if (plan.LevelNote != "") != c.note || c.note && !strings.Contains(string(readme), plan.LevelNote) {
 			t.Errorf("%s：说明里该不该说 level-name 换了（%v）：%q / %q", c.name, c.note, plan.LevelNote, readme)
+		}
+	}
+}
+
+// mods 里同时有 foo.jar 和本来就禁用的 foo.jar.disabled（大小写不同也算），foo.jar 又要禁用：两份落到同一个名字。
+// 只留刚禁用的那份，本来就禁用的列进去掉的东西；两种遍历先后（Foo.jar.disabled 排在 foo.jar 前面、foo.jar.disabled 排在后面）都对。
+func TestDisabledModDestCollision(t *testing.T) {
+	for _, old := range []string{"foo.jar.disabled", "Foo.jar.disabled"} {
+		stage := t.TempDir()
+		os.MkdirAll(filepath.Join(stage, "mods"), 0o755)
+		os.WriteFile(filepath.Join(stage, "mods", "foo.jar"), []byte("new-version"), 0o644)
+		os.WriteFile(filepath.Join(stage, "mods", old), []byte("old"), 0o644)
+		os.WriteFile(filepath.Join(stage, "mods", "bar.jar"), []byte("bar"), 0o644)
+		sc, err := ScanStage(context.Background(), stage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := BuildPlan(context.Background(), PlanInput{Stage: stage, Scan: sc,
+			Mods: []ModChoice{{File: "foo.jar", Disable: true}, {File: "bar.jar"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var hits []Entry
+		var sum int64
+		for _, e := range plan.Entries {
+			sum += e.Size
+			if winname.Fold(e.Dest) == winname.Fold("mods/foo.jar.disabled") {
+				hits = append(hits, e)
+			}
+		}
+		for _, g := range plan.Generated {
+			sum += int64(len(g.Data))
+		}
+		if len(hits) != 1 || filepath.Base(hits[0].Src) != "foo.jar" || hits[0].Dest != "mods/foo.jar.disabled" {
+			t.Fatalf("%s：落点只能有一份、是刚禁用的 foo.jar：%+v", old, hits)
+		}
+		if plan.PrevDisabled != 0 || plan.DisabledMods != 1 || plan.KeptMods != 1 || plan.Bytes != sum {
+			t.Errorf("%s：计数 prev=%d disabled=%d kept=%d bytes=%d/%d", old, plan.PrevDisabled, plan.DisabledMods, plan.KeptMods, plan.Bytes, sum)
+		}
+		if !slices.ContainsFunc(plan.Removed, func(it Item) bool { return it.Path == "mods/"+old && strings.Contains(it.Reason, "mods/foo.jar") }) {
+			t.Errorf("%s：本来就禁用的那份应列进去掉的东西：%+v", old, plan.Removed)
 		}
 	}
 }
