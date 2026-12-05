@@ -228,6 +228,47 @@ func TestProbeResultReused(t *testing.T) {
 	}
 }
 
+// 测速时读到一半出错（复审 5-4）：坏节点回了 206、吐几 KB 就断开，或者这次下载被取消了，已读的几 KB 算不出真实速度，算测速失败（速度 0），
+// 不能算成每秒几百 KB 写进测速结果。测速窗口到期是正常的结束：很慢的下载站窗口里只给了一点，照读到的算。
+func TestProbeReadErrorIsNotSpeed(t *testing.T) {
+	data, _ := randomData(t, 8<<10)
+	sent := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(64<<10)) // 说有 64 KB
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(data)
+		w.(http.Flusher).Flush()
+		if r.URL.Path == "/drop" {
+			panic(http.ErrAbortHandler) // 只给 8 KB 就断开
+		}
+		sent <- struct{}{}
+		<-r.Context().Done() // 给了 8 KB 就不动了
+	}))
+	defer srv.Close()
+	client := &http.Client{}
+
+	if sp, ok := probeOne(context.Background(), client, srv.URL+"/drop"); sp != 0 || !ok {
+		t.Errorf("读到一半断开应算测速失败（速度 0）：%v %v", sp, ok)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	res := make(chan float64, 1)
+	go func() { sp, _ := probeOne(ctx, client, srv.URL+"/hold"); res <- sp }()
+	<-sent
+	time.Sleep(50 * time.Millisecond) // 让这边先把 8 KB 读进来（只影响反向验证的把握，不影响这条用例过不过）
+	cancel()
+	if sp := <-res; sp != 0 {
+		t.Errorf("测速被取消时不该用已读的几 KB 算速度：%v", sp)
+	}
+
+	wctx, wcancel := context.WithTimeout(context.Background(), time.Second)
+	defer wcancel()
+	if sp, ok := probeOne(wctx, client, srv.URL+"/hold"); sp <= 0 || !ok {
+		t.Errorf("测速窗口到期时照读到的算：%v %v", sp, ok)
+	}
+	<-sent
+}
+
 // blockDial 拨号到 dead 那个地址时卡住、到点报「连接超时」（*net.OpError，同真的连不上），别的照常连；记下拨了几次 dead。
 func blockDial(dead string, after time.Duration, n *atomic.Int32) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {

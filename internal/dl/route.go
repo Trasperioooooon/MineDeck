@@ -220,7 +220,8 @@ var (
 
 // probeOne 测一个地址：要前 probeBytes 个字节（Range），拿到就断开，速度按「拿到的字节 ÷ 从发请求起的时间」算，
 // 连接、等首字节的时间都算在里面。ok 为假表示这个地址对这个文件不能用（回了错误码），这种结果不记：换个文件可能就有。
-// 出错（连不上、窗口到了还没回话）算速度 0。
+// 出错（连不上、窗口到了还没回话）算速度 0。读到一半出错也算 0：坏节点吐几 KB 就断开、这次下载被取消了，
+// 已读的几 KB 算不出真实速度（复审 5-4）；只有测速窗口到期是正常的结束，照读到的算。
 func probeOne(ctx context.Context, client *http.Client, rawURL string) (speed float64, ok bool) {
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
@@ -239,7 +240,10 @@ func probeOne(ctx context.Context, client *http.Client, rawURL string) (speed fl
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 		return 0, false
 	}
-	n, _ := io.Copy(io.Discard, io.LimitReader(resp.Body, probeBytes))
+	n, rerr := io.Copy(io.Discard, io.LimitReader(resp.Body, probeBytes))
+	if rerr != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return 0, true
+	}
 	if n <= 0 {
 		return 0, true
 	}
