@@ -76,6 +76,8 @@ type Snapshot struct {
 	Pending   []PendingItem `json:"pending,omitempty"` // 整合包导入的待决文件（已结束的任务也可能有）：逐项列出、待用户处置
 	// Net 最近一次出问题以后还没有新的下载进度时才有（下载又动起来、换了步骤就清掉）
 	Net *NetRetry `json:"net,omitempty"`
+	// NetSwitch 这一步里刚换过线路（原线路持续过慢，见 netswitch.go），换过以后留 10 秒，下载动起来也不清掉
+	NetSwitch *LineSwitch `json:"netSwitch,omitempty"`
 	// Cancelled 任务是用户取消的，半成品也清理干净了：界面显示中性的「已取消」，不是失败（2026-11-14 复审发现 9）。
 	// error 里照旧有那句中文说明（如「已取消，没有创建服务器」）：只看 error 判成败的老调用方不会把它当成功。
 	// 取消以后半成品没清干净的不算这一种，是失败（cancelled 为假，error 里写着清理失败的原因）。
@@ -120,6 +122,9 @@ type Task struct {
 	netHost  string    // 最近一次的地址
 	netWhat  string    // 最近一次是什么问题
 	netAt    time.Time // 最近一次的时间；零值表示之后已经有了新进度（或者还没出过问题）
+
+	switchFrom, switchTo string    // 这一步里最近一次换线路：原来的、换到的下载站（NetSwitch）
+	switchAt             time.Time // 那次换线路的时间；零值表示这一步里没换过
 }
 
 // Summary 任务列表里的一项：只够认出是哪个任务、看出它眼下是什么状态（首页提示浮层的「后台任务」一栏、
@@ -273,6 +278,7 @@ func (t *Task) StartStep(i int) {
 	}
 	t.label, t.done, t.total = "", 0, 0
 	t.netCount, t.netHost, t.netWhat, t.netAt = 0, "", "", time.Time{}
+	t.switchFrom, t.switchTo, t.switchAt = "", "", time.Time{}
 }
 
 // NetRetry 记一次下载超时或失败（之后会自动重试）：host 是出问题的地址（可以带路径，只留主机名），what 是什么问题。
@@ -532,6 +538,7 @@ func (t *Task) Snapshot() Snapshot {
 	if !t.netAt.IsZero() && !t.ended {
 		s.Net = &NetRetry{Count: t.netCount, Host: t.netHost, What: t.netWhat, Ago: int(time.Since(t.netAt).Seconds())}
 	}
+	s.NetSwitch = t.lineSwitchLocked()
 	// 空切片显式化为 []：任务刚创建、尚无日志时 nil 切片会被 JSON 编码成 null，
 	// 前端对其做 .map() 会抛错。此处从数据源头兜底，前端另有 (x||[]) 双保险。
 	if s.Steps == nil {
