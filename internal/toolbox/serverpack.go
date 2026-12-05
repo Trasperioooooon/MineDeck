@@ -1061,7 +1061,7 @@ func (s *Service) ServerPackDownload(id string) (string, string, time.Time, erro
 }
 
 // SaveServerPack 把生成的压缩包复制进本机的文件夹，或者解开成一个文件夹放进去（只限本机，由操作层查）。
-// 文件夹形式按生成时的处置重新写一遍（不用解压缩包），目标里已经有同名的文件或文件夹时不覆盖。
+// 文件夹形式把生成好的压缩包解进一个同名文件夹（路径照样查一遍）。目标里已经有同名的文件或文件夹时不覆盖。
 func (s *Service) SaveServerPack(ctx context.Context, req SPSaveReq) (string, error) {
 	ss, err := s.spGet(req.Session)
 	if err != nil {

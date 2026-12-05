@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -311,9 +312,12 @@ func TestServerPackTrustHosts(t *testing.T) {
 	extra := spZip(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"extra\"\nversion=\"1\"\n"), "data/extra/recipes/a.json": []byte("{}")})
 	srv := spZip(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"srv\"\nversion=\"1\"\n"), "data/srv/recipes/a.json": []byte("{}")})
 	blobs := map[string][]byte{"https://files.example.org/extra.jar": extra, "https://cdn.modrinth.com/data/a/srv.jar": srv}
+	var mu sync.Mutex // 下载是 6 路并发的
 	var fetched []string
 	s.hooks.fetch = func(_ context.Context, f modpack.File, dest string) error {
+		mu.Lock()
 		fetched = append(fetched, f.URLs[0])
+		mu.Unlock()
 		os.MkdirAll(filepath.Dir(dest), 0o755)
 		return os.WriteFile(dest, blobs[f.URLs[0]], 0o644)
 	}
@@ -349,8 +353,11 @@ func TestServerPackTrustHosts(t *testing.T) {
 		t.Fatalf("重新分析：%+v", sn)
 	}
 	v, _ = s.GetServerPack(start.Session)
-	if len(v.PendingHosts) != 0 || len(v.Mods) != 2 || !slices.Contains(fetched, "https://files.example.org/extra.jar") {
-		t.Fatalf("信任以后应下载并分析：%v %d %v", v.PendingHosts, len(v.Mods), fetched)
+	mu.Lock()
+	got := slices.Clone(fetched)
+	mu.Unlock()
+	if len(v.PendingHosts) != 0 || len(v.Mods) != 2 || !slices.Contains(got, "https://files.example.org/extra.jar") {
+		t.Fatalf("信任以后应下载并分析：%v %d %v", v.PendingHosts, len(v.Mods), got)
 	}
 	if app.TrustedHostFunc(app.TrustScopeModpack)("files.example.org") {
 		t.Errorf("只对这次转换有效，不该记进全局的信任站点")

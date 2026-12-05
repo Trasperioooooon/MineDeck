@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -200,8 +201,11 @@ func samplePack(t *testing.T, dir string) (string, map[string][]byte) {
 }
 
 func fakeFetch(blobs map[string][]byte, calls *[]string) FetchFunc {
+	var mu sync.Mutex // 下载是 6 路并发的
 	return func(_ context.Context, f modpack.File, dest string) error {
+		mu.Lock()
 		*calls = append(*calls, f.Path)
+		mu.Unlock()
 		b, ok := blobs[f.URLs[0]]
 		if !ok {
 			return fmt.Errorf("没有这个地址：%s", f.URLs[0])
