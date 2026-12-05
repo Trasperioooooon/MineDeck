@@ -33,8 +33,10 @@ type BootOptions struct {
 	Dir      string
 	Timeout  time.Duration          // 从启动到「启动完成」最多等多久；0 用 10 分钟
 	StopWait time.Duration          // 发 stop 以后最多等多久；0 用 60 秒
+	FailWait time.Duration          // 服务端自己说启动失败以后，等进程自己退多久；0 用 15 秒
 	OnLine   func(line string)      // 每一行输出（可以为 nil）
 	Ready    func(line string) bool // 认「启动完成」；nil 用 inst.ServerReady
+	Failed   func(line string) bool // 认「启动失败」；nil 用 StartFailed
 	MaxLines int                    // 留最后多少行；0 用 4000
 }
 
@@ -43,11 +45,19 @@ type BootResult struct {
 	Ready     bool          `json:"ready"`     // 看到了「启动完成」
 	TimedOut  bool          `json:"timedOut"`  // 等到超时也没起来
 	Cancelled bool          `json:"cancelled"` // 用户取消
-	Killed    bool          `json:"killed"`    // 停服时等不到它自己退，结束了进程
+	Killed    bool          `json:"killed"`    // 停服时、或者说了启动失败以后等不到它自己退，结束了进程
+	Failed    bool          `json:"failed"`    // 服务端自己说启动失败了（StartFailed）
 	ExitErr   string        `json:"exitErr,omitempty"`
 	Took      time.Duration `json:"took"`      // 从启动到「启动完成」（没起来时是到结束）
 	Lines     []string      `json:"-"`         // 最后几行输出
 	LineCount int           `json:"lineCount"` // 一共多少行
+}
+
+// StartFailed 服务端自己说启动失败了：原版、Forge、NeoForge 的 net.minecraft.server.Main 起不来时都打这一句
+// （前面通常是崩溃报告）。有的整合包打完以后 JVM 不退（模组留着非守护线程），光等进程退出就会一直等到超时：
+// 2026-12-05 真机开服验证香草纪元（422 个文件）时，17:26 就打了这一句，进程一直挂着，等满了 20 分钟。
+func StartFailed(line string) bool {
+	return strings.Contains(line, "Failed to start the minecraft server")
 }
 
 // startProcess 起进程（测试里可以换掉）。
@@ -66,6 +76,13 @@ func Boot(ctx context.Context, opt BootOptions) (BootResult, error) {
 	}
 	if opt.StopWait <= 0 {
 		opt.StopWait = 60 * time.Second
+	}
+	if opt.FailWait <= 0 {
+		opt.FailWait = 15 * time.Second
+	}
+	failed := opt.Failed
+	if failed == nil {
+		failed = StartFailed
 	}
 	if opt.MaxLines <= 0 {
 		opt.MaxLines = 4000
@@ -95,6 +112,8 @@ func Boot(ctx context.Context, opt BootOptions) (BootResult, error) {
 	var mu sync.Mutex
 	readyCh := make(chan struct{})
 	var readyOnce sync.Once
+	failCh := make(chan struct{})
+	var failOnce sync.Once
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
@@ -114,6 +133,8 @@ func Boot(ctx context.Context, opt BootOptions) (BootResult, error) {
 			}
 			if ready(line) {
 				readyOnce.Do(func() { close(readyCh) })
+			} else if failed(line) {
+				failOnce.Do(func() { close(failCh) })
 			}
 		}
 		_, _ = io.Copy(io.Discard, out)
@@ -144,6 +165,21 @@ func Boot(ctx context.Context, opt BootOptions) (BootResult, error) {
 		mu.Unlock()
 	case werr := <-exited:
 		return finish(werr)
+	case <-failCh:
+		// 它自己说起不来了：给一点时间写完崩溃报告、自己退，不退就结束进程，不再等到超时
+		res.Failed = true
+		failTimer := time.NewTimer(opt.FailWait)
+		defer failTimer.Stop()
+		select {
+		case werr := <-exited:
+			return finish(werr)
+		case <-failTimer.C:
+			res.Killed = true
+		case <-ctx.Done():
+			res.Cancelled = true
+		}
+		kill()
+		return finish(<-exited)
 	case <-timer.C:
 		res.TimedOut = true
 		kill()
@@ -245,9 +281,16 @@ func Judge(in JudgeInput) Verdict {
 		v.Reason = fmt.Sprintf("%d 分钟内没有看到「启动完成」。模组很多的包第一次启动会很慢，可以把等待时间调长再验证一次；一直卡在同一处的话看下面的日志", mins)
 	default:
 		v.Title = "服务端没有起来"
-		v.Reason = "服务端进程在启动完成之前退出了"
-		if r.ExitErr != "" {
-			v.Reason += "（" + r.ExitErr + "）"
+		switch {
+		case r.Failed && r.Killed:
+			v.Reason = "服务端报告启动失败，进程没有自己退出，已结束进程"
+		case r.Failed:
+			v.Reason = "服务端报告启动失败"
+		default:
+			v.Reason = "服务端进程在启动完成之前退出了"
+			if r.ExitErr != "" {
+				v.Reason += "（" + r.ExitErr + "）"
+			}
 		}
 	}
 	if !v.Passed && len(findings) > 0 {

@@ -31,8 +31,9 @@ func TestMain(m *testing.M) {
 	case "":
 		os.Exit(m.Run())
 	case "ok":
-		fmt.Println(`[12:00:00] [main/WARN] [mixin/]: @Mixin target net.minecraft.client.gui.screens.TitleScreen was not found lib.mixins.json:TitleMixin`)
+		// 真机上的先后：加载器先打 invalid dist，mixin 随后说跳过了同一个类
 		fmt.Println(`[12:00:00] [main/ERROR] [net.minecraftforge.fml.loading.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/gui/screens/TitleScreen for invalid dist DEDICATED_SERVER`)
+		fmt.Println(`[12:00:00] [main/WARN] [mixin/]: @Mixin target net.minecraft.client.gui.screens.TitleScreen was not found lib.mixins.json:TitleMixin`)
 		fmt.Println(`[12:00:01] [Server thread/INFO] [minecraft/DedicatedServer]: Done (1.234s)! For help, type "help"`)
 		buf := make([]byte, 64)
 		for {
@@ -49,6 +50,13 @@ func TestMain(m *testing.M) {
 	case "hang":
 		fmt.Println(`[12:00:00] [main/INFO]: Loading 300 mods`)
 		time.Sleep(time.Hour)
+	case "failhang": // 2026-12-05 真机上的样子：打了启动失败，JVM 却不退
+		fmt.Println(`[12:00:00] [modloading-worker-0/ERROR] [net.minecraftforge.fml.loading.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER`)
+		fmt.Println(`	Forge: net.minecraftforge:47.3.33[12:00:01] [main/ERROR] [minecraft/Main]: Failed to start the minecraft server`)
+		time.Sleep(time.Hour)
+	case "failexit":
+		fmt.Println(`[12:00:01] [main/ERROR] [minecraft/Main]: Failed to start the minecraft server`)
+		os.Exit(1)
 	case "deaf":
 		fmt.Println(`[12:00:01] [Server thread/INFO] [minecraft/DedicatedServer]: Done (2.0s)! For help, type "help"`)
 		time.Sleep(time.Hour)
@@ -103,6 +111,25 @@ func TestBootAndJudge(t *testing.T) {
 	v = Judge(JudgeInput{Result: hang, Timeout: 2 * time.Second})
 	if v.Passed || !strings.Contains(v.Title, "超时") {
 		t.Fatalf("超时的结论：%+v", v)
+	}
+
+	// 服务端说了启动失败却不退：不等到超时，等一会儿就结束进程；说了以后自己退的照常收
+	t.Setenv(fakeEnv, "failhang")
+	exe, _ := os.Executable()
+	fh, err := Boot(ctx, BootOptions{Java: exe, Dir: t.TempDir(), Timeout: time.Minute, FailWait: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fh.Ready || fh.TimedOut || !fh.Failed || !fh.Killed || fh.Took > 30*time.Second {
+		t.Fatalf("说了启动失败、不退：应很快结束进程，不等到超时：%+v", fh)
+	}
+	v = Judge(JudgeInput{Result: fh, Core: "forge", MC: "1.20.1", Timeout: time.Minute})
+	if v.Passed || !strings.Contains(v.Title, "没有起来") || !strings.Contains(v.Reason, "客户端模组") {
+		t.Fatalf("启动失败的结论应说出原因（客户端模组）：%+v", v)
+	}
+	fe := boot(t, "failexit", 30*time.Second, time.Second, ctx)
+	if fe.Ready || !fe.Failed || fe.Killed {
+		t.Fatalf("说了启动失败、自己退了：%+v", fe)
 	}
 
 	deaf := boot(t, "deaf", 30*time.Second, time.Second, ctx)

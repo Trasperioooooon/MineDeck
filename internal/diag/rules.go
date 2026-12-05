@@ -152,64 +152,78 @@ var (
 //   - mixin 找不到目标类、跳过了这个 mixin：「@Mixin target <类> was not found <配置>.json:<mixin>」；
 //   - 事件总线找不到父类、跳过了这个类：「Could not find parent <父类> for class <类>」（随后那行 ClassNotFoundException 也算）。
 //
-// 被跳过的类引起的「Attempted to load class <类> for invalid dist」不算客户端模组放进了服务端；先后、隔多远、哪个模组都不管，
-// 只认同一个类。只有「Error loading class」、后面没说跳过的不算（那是没下结论的半句）。真崩掉的客户端模组碰的是别的类、
-// 后面跟的是加载失败的堆栈，照常报。
+// 一行「Attempted to load class <类> for invalid dist」，后面 benignWindow 行以内就说了跳过同一个类的，才算不影响启动
+// （mixin 的「Error loading class」那行自己也带着这句原文，同样看它后面）。只认紧跟着的：同一个类在日志里
+// 先被某个库的 mixin 探过、跳过了，后来又被一个真装错的客户端模组加载、崩掉，是常有的（2026-12-05 真机开服验证
+// 香草纪元时就是这样：Forgified Fabric 的界面 API 先跳过了 Screen，随后 searchonmcmod 加载 Screen 崩了），
+// 后面那次跟的是堆栈，照常报。只有「Error loading class」、后面没说跳过的也照常报。
 var (
 	mixinSkipRe  = regexp.MustCompile(`@Mixin target (\S+) was not found`)
 	eventSkipRe  = regexp.MustCompile(`Could not find parent (\S+) for class (\S+)`)
 	classNotFdRe = regexp.MustCompile(`^java\.lang\.ClassNotFoundException:\s*(\S+)`)
 )
 
+// benignWindow 跳过的说法离 invalid dist 那一行最多几行。
+const benignWindow = 5
+
 // slashed 类名统一成斜杠写法（日志里两种都有）。
 func slashed(cls string) string { return strings.ReplaceAll(cls, ".", "/") }
 
-// benignDist 找出「不影响启动」的 invalid dist 行和事件总线跳过时打的 ClassNotFoundException 行（下标），
-// 以及被跳过的类（斜杠写法）。texts 里 skip 为真的行（聊天、MineDeck 自己的行）不看。
-func benignDist(texts []string, skip func(i int) bool) (idx []int, skipped map[string]bool) {
-	skipped = map[string]bool{}
-	parents := map[string]bool{}
-	for i, t := range texts {
-		if skip(i) {
-			continue
+// benignDist 「不影响启动」的行（下标）：invalid dist 行后面 benignWindow 行以内，mixin 说跳过了同一个类，
+// 或者事件总线说找不到这个父类（这种情况紧随其后那行同一个类的 ClassNotFoundException 也算）。
+// texts 里 skip 为真的行（聊天、MineDeck 自己的行）不看。
+func benignDist(texts []string, skip func(i int) bool) map[int]bool {
+	benign := map[int]bool{}
+	near := func(from int, fn func(j int) bool) {
+		for j := from + 1; j < len(texts) && j <= from+benignWindow; j++ {
+			if !skip(j) && fn(j) {
+				return
+			}
 		}
-		if m := mixinSkipRe.FindStringSubmatch(t); m != nil {
-			skipped[slashed(m[1])] = true
-		}
-		if m := eventSkipRe.FindStringSubmatch(t); m != nil {
-			// 打 invalid dist 的是那个父类（事件总线去找它、它在专用服务器上加载不了），子类随之跳过：两个都算
-			parents[strings.ReplaceAll(m[1], "/", ".")] = true
-			skipped[slashed(m[1])] = true
-			skipped[slashed(m[2])] = true
-		}
-	}
-	if len(skipped) == 0 {
-		return nil, skipped
 	}
 	for i, t := range texts {
 		if skip(i) {
 			continue
 		}
-		t = strings.TrimSpace(t)
-		if m := distRe.FindStringSubmatch(t); m != nil && skipped[slashed(m[1])] {
-			idx = append(idx, i)
-		} else if m := classNotFdRe.FindStringSubmatch(t); m != nil && parents[m[1]] {
-			idx = append(idx, i)
+		m := distRe.FindStringSubmatch(t)
+		if m == nil {
+			continue
 		}
+		cls := slashed(m[1])
+		near(i, func(j int) bool {
+			if s := mixinSkipRe.FindStringSubmatch(texts[j]); s != nil && slashed(s[1]) == cls {
+				benign[i] = true
+				return true
+			}
+			if s := eventSkipRe.FindStringSubmatch(texts[j]); s != nil && slashed(s[1]) == cls {
+				benign[i] = true
+				near(j, func(k int) bool {
+					if c := classNotFdRe.FindStringSubmatch(strings.TrimSpace(texts[k])); c != nil && slashed(c[1]) == cls {
+						benign[k] = true
+						return true
+					}
+					return false
+				})
+				return true
+			}
+			return false
+		})
 	}
-	return idx, skipped
+	return benign
 }
 
-// BenignDistLines 日志里「不影响启动」的那几行（规则见 benignDist），给开服验证的结果单独列出来。
+// BenignDistLines 日志里「不影响启动」的那几行（规则见 benignDist），按原来的先后，给开服验证的结果单独列出来。
 func BenignDistLines(lines []string) []string {
 	ls := make([]string, len(lines))
 	for i, raw := range lines {
 		ls[i] = mclog.Parse(raw).Text
 	}
-	idx, _ := benignDist(ls, func(int) bool { return false })
-	out := make([]string, 0, len(idx))
-	for _, i := range idx {
-		out = append(out, strings.TrimSpace(ls[i]))
+	benign := benignDist(ls, func(int) bool { return false })
+	out := make([]string, 0, len(benign))
+	for i := range ls {
+		if benign[i] {
+			out = append(out, strings.TrimSpace(ls[i]))
+		}
 	}
 	return out
 }
@@ -219,10 +233,10 @@ func ruleClientOnly(c *ruleCtx) *Finding {
 	for i, l := range c.ls {
 		texts[i] = l.text
 	}
-	_, skipped := benignDist(texts, func(i int) bool { return c.ls[i].skip })
+	benign := benignDist(texts, func(i int) bool { return c.ls[i].skip })
 	var idx []int
 	for _, i := range c.find(distRe) {
-		if !skipped[slashed(distRe.FindStringSubmatch(c.ls[i].text)[1])] {
+		if !benign[i] {
 			idx = append(idx, i)
 		}
 	}

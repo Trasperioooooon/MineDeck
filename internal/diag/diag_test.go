@@ -365,8 +365,9 @@ func TestLineLevel(t *testing.T) {
 }
 
 // mixin 找不到目标类、跳过了（或事件总线找不到父类、跳过了）的那个类引起的 dist 报错不算「客户端模组放进了服务端」
-// （作者 12-05 定的，原来只放过 PlayerEngine）：只认同一个类，先后、隔多远、哪个模组的 mixin 都不管；只有「Error loading class」
-// 没说跳过的、跳过的是别的类的照常报。PlayerEngine 那几行和真正的客户端模组同时出现时，结论里只有那个客户端模组。
+// （作者 12-05 定的，原来只放过 PlayerEngine）：哪个模组的 mixin 都认，但跳过的说法要紧跟在那一行后面 5 行以内、说的是同一个类；
+// 只有「Error loading class」没说跳过的、跳过的是别的类的、隔得远的、在前面的照常报。PlayerEngine 那几行和真正的客户端模组
+// 同时出现时，结论里只有那个客户端模组。
 func TestBenignDistSkipped(t *testing.T) {
 	f := find(Analyze(input(t, "testdata/positive/client-only@neoforge-1.21.1-playerengine.log")), "client-only")
 	if f == nil || !slices.Equal(f.Files, []string{"journeymap-neoforge-1.21.1-6.0.0-beta.33.jar"}) || !slices.Equal(f.Mods, []string{"journeymap"}) ||
@@ -392,8 +393,8 @@ func TestBenignDistSkipped(t *testing.T) {
 		{"没有 was not found 那一行", dist + warn, []string{"client-only"}},
 		{"别的模组的 mixin 也认", dist + warn + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "xaerominimap.mixins.json"), nil},
 		{"was not found 说的是别的类", dist + warn + miss("net.minecraft.client.gui.screens.Screen", "playerengine.mixins.json"), []string{"client-only"}},
-		{"隔得远也认", dist + strings.Repeat("[11:51:05.510] [main/INFO] [mixin/]: x\n", 30) + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json"), nil},
-		{"was not found 在前面也认", miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "lib.mixins.json") + dist, nil},
+		{"隔得太远", dist + strings.Repeat("[11:51:05.510] [main/INFO] [mixin/]: x\n", 6) + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json"), []string{"client-only"}},
+		{"was not found 在前面的不算", miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "lib.mixins.json") + dist, []string{"client-only"}},
 		{"模组自己的类被跳过也认", "[11:51:05.506] [main/ERROR] [common.asm.RuntimeDistCleaner/DISTXFORM]: Attempted to load class com/example/ClientOnly for invalid dist DEDICATED_SERVER\n" +
 			miss("com.example.ClientOnly", "compat.mixins.json"), nil},
 		{"事件总线找不到父类、跳过了", "[11:51:05.506] [main/ERROR] [common.asm.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER\n" +
@@ -415,5 +416,24 @@ func TestBenignDistSkipped(t *testing.T) {
 	// 开服验证单独列出的「不影响启动的提示」：被跳过的那个类的两行（ERROR 和 mixin 的 WARN 都带着原文），没被跳过的不在里面
 	if got := BenignDistLines(mixed); len(got) != 2 || !strings.Contains(got[0], "MultiPlayerGameMode") || !strings.Contains(got[1], "Error loading class") {
 		t.Errorf("不影响启动的行：%q", got)
+	}
+	// 2026-12-05 真机开服验证香草纪元（Forge 47.3.33）的原样：Forgified Fabric 的界面 API 先探了 Screen、跳过了，
+	// 十几秒后 searchonmcmod 在模组加载线程上加载 Screen 崩了。前面那次不影响启动，后面那次要报出来。
+	real := strings.Split(head+
+		"[17:25:50] [main/ERROR] [ne.mi.fm.lo.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER\n"+
+		"[17:25:50] [main/WARN] [mixin/]: Error loading class: net/minecraft/client/gui/screens/Screen (java.lang.RuntimeException: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER)\n"+
+		"[17:25:50] [main/WARN] [mixin/]: @Mixin target net.minecraft.client.gui.screens.Screen was not found fabric-screen-api-v1.mixins.json:ScreenAccessor from mod fabric_screen_api_v1\n"+
+		strings.Repeat("[17:25:51] [main/INFO] [co.si.co.ConnectorEarlyLoader/]: x\n", 40)+
+		"[17:26:03] [modloading-worker-0/ERROR] [ne.mi.fm.lo.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER\n"+
+		"[17:26:03] [modloading-worker-0/ERROR] [ne.mi.fm.ja.FMLModContainer/LOADING]: Failed to create mod instance. ModID: searchonmcmod, class com.yshs.searchonmcmod.SearchOnMcmod\n"+
+		"java.lang.RuntimeException: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER\n"+
+		"\tat com.yshs.searchonmcmod.SearchOnMcmod.<init>(SearchOnMcmod.java:60) ~[searchonmcmod-forge-1.20.x-0.1.0.jar%23812!/:0.1.0] {re:classloading}", "\n")
+	f = find(Analyze(Input{Lines: real, Core: "forge"}), "client-only")
+	if f == nil || !slices.Contains(f.Mods, "searchonmcmod") || !slices.Contains(f.Files, "searchonmcmod-forge-1.20.x-0.1.0.jar") ||
+		strings.Contains(strings.Join(f.Evidence, "\n"), "17:25:50") {
+		t.Errorf("同一个类先被跳过、后来真崩了：要报后面那次：%+v", f)
+	}
+	if got := BenignDistLines(real); len(got) != 2 || !strings.Contains(got[0], "17:25:50") {
+		t.Errorf("不影响启动的只有前面那两行：%q", got)
 	}
 }
