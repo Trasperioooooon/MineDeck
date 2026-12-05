@@ -32,6 +32,9 @@
     friend: { name: "生存服 · 朋友", core: "paper", label: "Paper", mc: "1.21.4", detail: "paper" },      // 详情页、设置页里的那台
     handed: { name: "朋友的生存服", core: "paper", label: "Paper", mc: "1.21.4", detail: "paper", pack: "生存服-朋友-交接包-20261127-221530.mdpack" },
     sky: { name: "空岛服", core: "purpur", label: "Purpur", mc: "1.21.4", detail: "paper", zip: "空岛服务端.zip" },
+    // 重新安装核心（12-05）从详情页「···」进来：服务器同详情页草图的那两台（名字、核心、版本、构建对得上 detail.html、detail-settings.js）
+    packRc: { name: "机械动力整合包", core: "forge", label: "Forge", mc: "1.20.1", detail: "forge", build: "47.3.0" },
+    friendRc: { name: "生存服 · 朋友", core: "paper", label: "Paper", mc: "1.21.4", detail: "paper", build: "232" },
   };
   const JDK21 = "MineDeck\\runtimes\\java\\jdk-21.0.5+11\\bin\\java.exe";
   const NET_HINT = "网络请求超时，请检查网络或代理后再试", DISK_HINT = "磁盘剩余空间不足，请清理磁盘空间或更换存放位置后再试";
@@ -80,6 +83,36 @@
     ...(o.partial ? [{ l: "⚠ 1 个文件无法自动下载（未配置 API Key），已计入「没装上的文件」，导入完成后可逐项处理" }] : []),
     { s: 7 }, { l: "白名单：关闭（任何知道地址的玩家均可加入）" }, { l: "服务器创建完成 ✔" },
   ];
+
+  // 重新安装核心（12-05，B5-34）：在服务器文件夹里的 .minedeck 下面另装一份（Forge / NeoForge 先放进服务器原有的、校验对得上的依赖库），
+  // 装好、核对过启动要用的文件都在，才把核心文件换进服务器文件夹（被换下的先挪开，换到一半出错就挪回去）。存档、模组、插件、配置和启动设置不动；
+  // run.bat、user_jvm_args.txt 照这台服务器的设置重新生成。失败、取消都不改服务器文件夹，原有核心照旧能用；失败能重试（后端记着这次的请求，没有草稿也能重试）。
+  // ?kind=core&srv=forge|paper 换两台服务器看：Forge 要跑安装器，Paper（原版、代理端同）只下一个 jar。
+  const RC_SRV = QS.get("srv") === "paper" ? "friendRc" : "packRc";
+  const coreOps = s => s.core === "forge"
+    ? [
+      { s: 0 }, { l: "MC 1.20.1 需要 Java 17（来自官方元数据）" },
+      { s: 1 }, { l: "使用本机已安装的 Java 17（17.0.13）：MineDeck\\runtimes\\java\\jdk-17.0.13+11\\bin\\java.exe" }, { l: "Java 就绪：MineDeck\\runtimes\\java\\jdk-17.0.13+11\\bin\\java.exe" },
+      { s: 2 }, { l: "先在临时文件夹中安装，装好之前不改动服务器文件夹" },
+      { p: "下载 forge-1.20.1-47.3.0-installer.jar", b: 7.1 * MB }, { l: "预放置原版服务端（加速安装器）" }, { m: "cancel", f: .55 }, { p: "下载 server.jar", b: 47.4 * MB },
+      { s: 3 }, { l: "已从服务器原有的依赖库中复用 131 个（校验通过）" }, { l: "运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）..." },
+      { l: "[安装器] JVM info: Eclipse Adoptium - 17.0.13 - 17.0.13+11" }, { l: "[安装器] Target Directory: ." }, { l: "[安装器] Extracting main jar:" },
+      // 依赖库是安装器自己下的（B5-32 以前），MineDeck 拿不到它的进度：这一步没有进度条，只有安装器的输出；慢是安装器输出里认出来的连接超时（installerNet）
+      { l: "[安装器] Considering library net.minecraftforge:forge:1.20.1-47.3.0" }, { m: "run" }, { m: "slow" }, { m: "fail" },
+      { l: "……（已省略中间 188 行）……" },
+      { l: "[安装器] Processor: net.minecraftforge:binarypatcher:1.1.1:fatjar" }, { l: "[安装器] \tSplitting: done" }, { l: "[安装器] The server installed successfully" },
+      { l: "启动目标: args:libraries/net/minecraftforge/forge/1.20.1-47.3.0/win_args.txt" }, { l: "已核对启动要用的 64 个文件，都在" },
+      { s: 4 }, { l: "已替换核心文件 203 个（被换下的先挪到 .minedeck\\reinstall\\old，全部换好后删除）" },
+      { l: "已按这台服务器的设置重新生成 run.bat、user_jvm_args.txt" }, { l: "核心已重新安装 ✔ 存档、模组与配置均未改动，下次启动生效" },
+    ]
+    : [
+      { s: 0 }, { l: "MC 1.21.4 需要 Java 21（来自官方元数据）" },
+      { s: 1 }, { l: `Java 就绪：${JDK21}` },
+      { s: 2 }, { l: "先在临时文件夹中安装，装好之前不改动服务器文件夹" },
+      { m: "cancel", f: .4 }, { m: "run", f: .37 }, { m: "slow", f: .37 }, { m: "fail", f: .37 }, { p: "下载 paper-1.21.4-232.jar", b: 51.2 * MB },
+      { s: 3 }, { l: "该核心无需安装步骤，跳过" },
+      { s: 4 }, { l: "已替换 server.jar" }, { l: "核心已重新安装 ✔ 存档、插件与配置均未改动，下次启动生效" },
+    ];
 
   // 每种任务：说法（T，照 app.js TASK_KINDS 原话）、步骤名（照 Go 里各自的 steps）、过程（ops）和几种结尾
   const KINDS = {
@@ -164,6 +197,26 @@
       slow: { idle: 47 },
       fail: { pre: ["清华镜像下载失败（读取超时），切换至 Adoptium 官方源"], err: "多次尝试后仍下载失败（github.com: 读取超时；objects.githubusercontent.com: 读取超时）", hint: NET_HINT },
       go: s => link("detail.html", { kind: s.detail, tab: "settings", sub: "jvm" }) },
+
+    // 重新安装核心（12-05，B5-34），从详情页「···」或控制台横幅进来。能取消（换核心文件那一步以前），失败照样「重试」（retry：后端记着请求，不靠草稿）
+    core: { label: "重装核心", from: "inst", srv: SRV[RC_SRV], cancel: true, retry: true,
+      T: { title: "正在重新安装核心", sub: "只重新下载核心、重新运行安装器，存档、模组与配置保持不变。", done: "核心已重新安装", doneSub: "下次启动该服务器时生效",
+        fail: "重新安装核心失败", failSub: "原有核心保持不变", cx: "已取消重新安装", cxBtn: "取消安装", cxSub: "原有核心保持不变。", failHint: "已下载的文件有缓存，重试速度较快。", go: "完成，返回服务器" },
+      ask: { title: s => `取消重新安装<span class="nw">「${esc(s.name)}」的核心？</span>`, body: "将停止安装并清理临时文件，原有核心保持不变。", keep: "继续安装" },
+      cover: SRV[RC_SRV].core === "forge" ? SRV[RC_SRV].build : `构建 ${SRV[RC_SRV].build}`, showDoneSub: true,
+      steps: ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "替换核心文件"], cxText: "已取消，原有核心保持不变",
+      ops: s => coreOps(s),
+      slow: SRV[RC_SRV].core === "forge"
+        ? { net: { host: "maven.minecraftforge.net", what: "连接超时", count: 2 }, idle: 47, pre: ["[安装器] java.net.SocketTimeoutException: Connect timed out", "[安装器] java.net.SocketTimeoutException: Connect timed out"] }
+        : { net: { host: "api.papermc.io", what: "下载失败", count: 2 }, idle: 47,
+          pre: ["从 api.papermc.io 下载 paper-1.21.4-232.jar 没成功（读取超时），换下一个下载源或稍后重试", "从 api.papermc.io 下载 paper-1.21.4-232.jar 没成功（读取超时），换下一个下载源或稍后重试"] },
+      fail: SRV[RC_SRV].core === "forge"
+        ? { pre: ["[安装器] java.net.SocketTimeoutException: Read timed out", "安装器第 3 次重试（多为瞬时网络问题，已下载的库会被复用）...", "[安装器] java.net.SocketTimeoutException: Read timed out", "安装器日志已保存到：MineDeck\\logs\\installer\\20261205-153012-forge-1.20.1-47.3.0-installer.jar.log"],
+          err: "安装器多次运行失败：安装器退出异常: exit status 1。安装日志已保存到 MineDeck\\logs\\installer\\20261205-153012-forge-1.20.1-47.3.0-installer.jar.log，也可在「设置 → 下载与网络」中切换下载源后重试。",
+          hint: "可以在「设置 → 下载与网络」切换下载源重试，或查看已保存的安装日志" }
+        : { pre: ["从 api.papermc.io 下载 paper-1.21.4-232.jar 没成功（读取超时），换下一个下载源或稍后重试", "从 fill-data.papermc.io 下载 paper-1.21.4-232.jar 没成功（HTTP 403），换下一个下载源或稍后重试"],
+          err: "多次尝试后仍下载失败（api.papermc.io: 读取超时；fill-data.papermc.io: HTTP 403（源站拒绝访问：可能是机器人防护、链接失效或无访问权限））", hint: NET_HINT },
+      go: s => link("detail.html", { kind: s.detail }) },
 
     export: { label: "导出", from: "inst", srv: SRV.friend,
       T: { title: "正在导出交接包", sub: "正在将存档、配置、模组和插件打包为单个文件，不会改动原服务器。", done: "交接包已导出", doneSub: "交接包已生成，文件路径见下方日志",
@@ -318,8 +371,9 @@
   // 每种任务哪几种状态程序里真会出现：取消只有新建、导入整合包、导入服务端（程序里有取消键）和换地图（取消键在换地图那页，这页上只看得到结果），
   // 加上复制一份再接管（11-29，取消只删复制的那份；原位接管照旧不能取消）；
   // 部分完成只有导入整合包（没装上的文件）、接管（log4j）、导入服务端（版本号、JVM 参数）、待装清单（没下载成的）。切不出来的组合在切换条上灰掉，硬写进地址时落到「进行中」
-  const CAN_CX = ["create", "pack", "server", "map", ...(PLACE === "copy" ? ["adopt"] : [])], CAN_PART = ["pack", "adopt", "server", "cart"];
-  const NET_SLOW = ["create", "import"]; // 只有下载服务端核心（inst.fetchToInstance，导入交接包经 FetchArtifact 也走它）和 Forge 安装器报 NetRetry；这两种的「慢」停在下核心那里，别的卡住只会是「多久没有新进度」
+  const CAN_CX = ["create", "pack", "server", "map", "core", ...(PLACE === "copy" ? ["adopt"] : [])], CAN_PART = ["pack", "adopt", "server", "cart"];
+  // 只有下载服务端核心（inst.fetchToInstance，导入交接包经 FetchArtifact 也走它）和 Forge 安装器报 NetRetry；这几种的「慢」停在下核心（或跑安装器）那里，别的卡住只会是「多久没有新进度」
+  const NET_SLOW = ["create", "import", "core"];
   const STATES = { running: "进行中", slow: "慢", done: "完成", failed: "失败", cancelled: "取消", partial: "部分", lost: "连不上", gone: "不存在" };
   const legal = (k, s) => s === "cancelled" ? CAN_CX.includes(k) : s === "partial" ? CAN_PART.includes(k) : true;
   const KIND = Object.hasOwn(KINDS, QS.get("kind")) ? QS.get("kind") : "create";
@@ -439,7 +493,7 @@
       + `<button type="button" class="tk2-ib" data-act="copylost" title="复制报错信息">${icon("copy")}</button>`;
     if (!T.ended) return esc(T.cancelling ? "正在取消并清理未完成文件，请勿关闭程序" : "请勿关闭程序");
     if (T.cancelled) return esc((K.T.cxSub || "未留下未完成文件。").replace(/。$/, ""));
-    if (T.err) return "";
+    if (T.err) return K.T.failSub ? esc(K.T.failSub) : ""; // 重新安装核心（12-05）：失败了服务器照旧能开，这句会改变人接下来做什么，写在页面上
     if (T.kind === "export") return `<span><span class="mono">${esc(T.result)}</span><button type="button" class="tk2-ib" data-act="copypath" title="复制路径">${icon("copy")}</button>`
       + (LOCAL ? `<button type="button" class="tk2-ib" data-act="opendir" title="打开所在文件夹">${icon("folder")}</button>` : "") + `</span>`;
     if (T.kind === "map") return esc(T.result);
@@ -790,7 +844,7 @@
       const failHint = typeof K.T.failHint === "function" ? K.T.failHint(T.srv) : K.T.failHint;
       L = edit("已填写的配置会保留，点击「返回修改」可返回表单继续调整。");
       if (T.kind === "map") R = { k: "go", t: "返回服务器", pri: true, tip: failHint };
-      else if (DRAFT) R = { k: "retry", t: "重试", ic: "refresh", pri: true, tip: T.leftover ? "" : failHint };
+      else if (DRAFT || K.retry) R = { k: "retry", t: "重试", ic: "refresh", pri: true, tip: T.leftover ? "" : failHint };
     } else R = { k: "go", t: K.T.go, ic: "check", pri: true };
     if (DOCK === "sink" && !L && !R) R = away();
     return [L, R];
@@ -984,11 +1038,14 @@
     // 接管放在哪（11-29）：复制一份再接管（默认）/ 在原位置接管。原位不能取消，停在「取消」时换过去落回「进行中」
     if (KIND === "adopt") ex.push(`<b>放在</b>${a(href(q => q.set("place", "copy")), "复制", PLACE === "copy", "", "复制到 MineDeck 的服务器文件夹再接管：多「复制服务器文件」一步，能取消")}`
       + `${a(href(q => { q.set("place", "inplace"); if (ST === "cancelled") q.delete("st"); }), "原位", PLACE === "inplace", "", "在原位置接管：不复制，不能取消")}`);
+    // 重新安装核心（12-05）：Forge 要跑安装器，Paper（原版、代理端同）只下一个 jar
+    if (KIND === "core") ex.push(`<b>服务器</b>${a(href(q => q.delete("srv")), "Forge", RC_SRV === "packRc", "", "机械动力整合包（Forge 1.20.1-47.3.0）：下载安装器、跑官方安装器")}`
+      + `${a(href(q => q.set("srv", "paper")), "Paper", RC_SRV === "friendRc", "", "生存服 · 朋友（Paper 1.21.4 构建 232）：只下一个 jar，原版、代理端同")}`);
     if (ST !== "gone" && ST !== "lost") ex.push(`<a href="${href(q => q.set("play", "1"))}" title="从第一步自动走到这个状态的结尾（失败就在出错那一步停下，慢就在那里卡一会儿再接着走）">▶ 跑一遍</a>`);
     if (KIND === "create" && ["running", "done"].includes(ST)) ex.push(`<a href="${href(q => { q.set("play", "1"); q.set("cart", "1"); q.set("st", "done"); q.set("enter", "1"); })}" title="从向导的「创建服务器」进来，第二步挑过插件：建好以后接着装待装清单">从向导进来 · 带清单</a>`);
     if (ST === "slow" && NET_SLOW.includes(KIND)) ex.push(`<b>慢</b>${a(href(q => q.delete("why")), "在重试", WHY === "net")}${a(href(q => q.set("why", "idle")), "没进度", WHY === "idle")}`);
     if (ST === "failed" && KINDS[KIND].fail.leftover) ex.push(a(href(q => LEFT ? q.delete("leftover") : q.set("leftover", "1")), "没删干净", LEFT, "", "失败以后半成品没清干净（快照里 cleanupFailed）"));
-    if ((ST === "failed" && KIND !== "map") || (ST === "cancelled" && KINDS[KIND].edit)) ex.push(a(href(q => DRAFT ? q.set("draft", "0") : q.delete("draft")), "没有草稿", !DRAFT, "", "这一页刷新过，或者从首页浮层点进来的：记不得这个任务是拿什么发起的，没有「返回修改」「重试」"));
+    if ((ST === "failed" && KIND !== "map" && !KINDS[KIND].retry) || (ST === "cancelled" && KINDS[KIND].edit)) ex.push(a(href(q => DRAFT ? q.set("draft", "0") : q.delete("draft")), "没有草稿", !DRAFT, "", "这一页刷新过，或者从首页浮层点进来的：记不得这个任务是拿什么发起的，没有「返回修改」「重试」"));
     if ((KIND === "export" && ST === "done") || (KIND === "pack" && ST === "partial")) ex.push(a(href(q => LOCAL ? q.set("local", "0") : q.delete("local")), "别的设备", !LOCAL, "", "手机远程管理、浏览器打开：没有「打开文件夹」"));
     $("#tk2-sk2").innerHTML = ex.join("<i></i>");
   }

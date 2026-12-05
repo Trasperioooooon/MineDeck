@@ -10,7 +10,10 @@
   transfer/export.go、transfer/import.go、ops/catalog/mc.go（换 Java）、ops/catalog/modcart.go（待装清单）、worldimport/service.go（换地图）。
 
   草图参数（右上角两条切换条都能点，草图专用，定了就删）：
-    ?kind=create|pack|adopt|java|export|import|server|cart|map   新建、导入整合包、接管、换 Java、导出交接包、导入交接包、导入服务端、安装待装清单、换地图
+    ?kind=create|pack|adopt|java|export|import|server|cart|map|core   新建、导入整合包、接管、换 Java、导出交接包、导入交接包、导入服务端、安装待装清单、换地图、重新安装核心
+        core（12-05 加，B5-34）：从详情页「···」的「重新安装核心…」或控制台横幅进来；&srv=paper 换成只下一个 jar 的 Paper（默认 Forge，要跑安装器）。
+        五步：解析版本信息、准备 Java 运行时、下载服务端核心、安装服务端、替换核心文件。前四步都在服务器文件夹里的 .minedeck 下面另装一份，
+        最后一步才换进服务器文件夹；在那以前能取消。失败、取消都不改服务器文件夹，标题下面那句「原有核心保持不变」；失败照样有「重试」（后端记着请求，不看草稿）。
         pack（导入整合包）在 Go 里现在和新建是同一类任务（kind 为空），多「下载整合包文件」「应用整合包覆盖」两步；「有文件没装上」只会出在它身上，所以单列一项。
         作者 11-29 定后端给它自己的种类：页面上的说法是自己的一套（「正在导入整合包」「整合包已导入」「整合包导入失败」「已取消导入」，键「取消导入」），不再借新建的。
     &place=copy|inplace   （只对 kind=adopt）接管放在哪，作者 11-29 定，import.html 第一步「放在」点「接管服务器」时带过来；不带等于 copy：
