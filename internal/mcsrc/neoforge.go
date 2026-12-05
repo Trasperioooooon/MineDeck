@@ -133,11 +133,13 @@ func neoMavenVersions(ctx context.Context, mc string) ([]string, error) {
 	return out, nil
 }
 
+// 用例里换成假的。
 var (
 	neoMavenBase    = neoMaven
 	neoForgeCDNBase = neoForgeCDN
-	neoSidecarWait  = 10 * time.Second
 )
+
+const neoSidecarWait = 10 * time.Second
 
 // NeoInstallerArtifact 解析 NeoForge 安装器下载信息。
 // 先向官方 maven 要 installer.jar.sha1（小文件，不下载 jar）。要到了才把 neoforged.forgecdn.net 加进下载候选，

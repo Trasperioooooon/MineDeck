@@ -18,15 +18,19 @@ import (
 	"time"
 )
 
+const (
+	// switchRatio 别的线路至少快这么多倍才换。
+	switchRatio = 2.0
+	// maxSwitches 一个文件最多换几次线路。
+	maxSwitches = 3
+)
+
+// 下面几个用例里改短。
 var (
 	// slowWindow 看多长一段的平均速度；这么久没有新数据也算慢。
 	slowWindow = 15 * time.Second
 	// slowFloor 平均速度低于它算慢（字节每秒）。
 	slowFloor = float64(100 << 10)
-	// switchRatio 别的线路至少快这么多倍才换。
-	switchRatio = 2.0
-	// maxSwitches 一个文件最多换几次线路。
-	maxSwitches = 3
 	// guardTick 看门的多久看一次。
 	guardTick = time.Second
 	// recheckFirst、recheckMax 试过别的线路、没有更快的以后，隔多久再看（每次翻倍，最多 recheckMax）。

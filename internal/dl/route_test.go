@@ -25,6 +25,18 @@ import (
 
 const probeRange = "bytes=0-65535" // 测速请求的 Range（probeBytes = 64 KB）
 
+// resetRouteState 清掉连不上的记忆和测速结果。
+func resetRouteState() {
+	downMu.Lock()
+	downUntil = map[string]time.Time{}
+	slowUntil = map[string]time.Time{}
+	downMu.Unlock()
+	probeMu.Lock()
+	probeCache = map[string]probeEntry{}
+	probeFlight = map[string]chan struct{}{}
+	probeMu.Unlock()
+}
+
 // quickRoutes 把看门和测速的时间缩短，跑完恢复；测速结果、连不上的记忆每个用例前后都清掉。
 func quickRoutes(t *testing.T) {
 	t.Helper()

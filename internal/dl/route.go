@@ -26,9 +26,9 @@ import (
 	"time"
 )
 
-var (
+const (
 	// dialTimeout 建立一个连接（含域名解析）最多等多久。不设的话要等系统的超时（Windows 约 21 秒）。
-	// 两份大陆实测里能连上的下载站，连上都在 1.3 秒以内。
+	// 两份大陆实测里能连上的下载站，连上都在 1.3 秒以内。dl.Client 和 GuardedClient 都用它（见 newDialer）。
 	dialTimeout = 6 * time.Second
 	// hostDownFor 一个下载站连接没建立起来以后，多久之内把它排到候选地址的最后。
 	hostDownFor = 10 * time.Minute
@@ -40,11 +40,12 @@ var (
 	probeTTL = 30 * time.Minute
 	// probeZeroTTL 测速时一个字节都没拿到（很慢或者连不上）的结果记多久：比正常结果短，网络好了能早点重测。
 	probeZeroTTL = 5 * time.Minute
-	// probeWindow 一次测速最多等多久（B5-39：2 到 3 秒内比出谁快）。
-	probeWindow = 2500 * time.Millisecond
 	// probeBytes 测速读多少就断开（几十 KB）。
 	probeBytes int64 = 64 << 10
 )
+
+// probeWindow 一次测速最多等多久（B5-39：2 到 3 秒内比出谁快）。用例里改短。
+var probeWindow = 2500 * time.Millisecond
 
 // newDialer 下载用的拨号器：连接超时见 dialTimeout。
 func newDialer() *net.Dialer {
@@ -324,16 +325,4 @@ func rankByProbe(ctx context.Context, client *http.Client, urls []string) []stri
 		out[i] = urls[j]
 	}
 	return out
-}
-
-// resetRouteState 测试用：清掉连不上的记忆和测速结果。
-func resetRouteState() {
-	downMu.Lock()
-	downUntil = map[string]time.Time{}
-	slowUntil = map[string]time.Time{}
-	downMu.Unlock()
-	probeMu.Lock()
-	probeCache = map[string]probeEntry{}
-	probeFlight = map[string]chan struct{}{}
-	probeMu.Unlock()
 }

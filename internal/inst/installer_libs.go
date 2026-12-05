@@ -37,12 +37,11 @@ import (
 	"minedeck/internal/tasks"
 )
 
-var (
-	// libMirrorBase 依赖库的国内镜像：BMCLAPI 的 maven，路径照官方的 maven 路径（大陆实测 20 个依赖库 20 个都下得到）。
-	libMirrorBase = "https://bmclapi2.bangbang93.com/maven/"
-	// libPrefetchWorkers 同时下几个依赖库（依赖库又多又小，一个一个下大半时间花在等首字节上）。
-	libPrefetchWorkers = 6
-)
+// libMirrorBase 依赖库的国内镜像：BMCLAPI 的 maven，路径照官方的 maven 路径（大陆实测 20 个依赖库 20 个都下得到）。用例里换成假的。
+var libMirrorBase = "https://bmclapi2.bangbang93.com/maven/"
+
+// libPrefetchWorkers 同时下几个依赖库（依赖库又多又小，一个一个下大半时间花在等首字节上）。
+const libPrefetchWorkers = 6
 
 // installerLib 安装器清单里一个要预先下好的依赖库。
 type installerLib struct {
