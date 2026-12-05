@@ -6,6 +6,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,6 +57,37 @@ func TestCoreForeignOf(t *testing.T) {
 	for k, c := range cases {
 		if got := CoreForeignOf(c.s); got != c.want {
 			t.Errorf("第 %d 种：得到 %v，应为 %v", k, got, c.want)
+		}
+	}
+}
+
+// 以前管过的目录再接管：核心和启动方式都还是 instance.json 记的那个时照原来算，换了的不照抄
+func TestPrevCoreForeign(t *testing.T) {
+	yes, no := true, false
+	mine := &Settings{Core: mcsrc.CorePaper, LaunchTarget: "jar:server.jar"}                    // MineDeck 建的
+	pack := &Settings{Core: mcsrc.CorePaper, LaunchTarget: "jar:server.jar", CoreForeign: &yes} // 导入现成服务端
+	redo := &Settings{Core: mcsrc.CorePaper, LaunchTarget: "jar:server.jar", Adopted: true, CoreForeign: &no}
+	cases := []struct {
+		prev   *Settings
+		core   mcsrc.Core
+		target string
+		want   string // nil / true / false
+	}{
+		{nil, mcsrc.CorePaper, "jar:server.jar", "nil"},
+		{mine, mcsrc.CorePaper, "jar:SERVER.jar", "false"},
+		{pack, mcsrc.CorePaper, "jar:server.jar", "true"},
+		{redo, mcsrc.CorePaper, "jar:server.jar", "false"},
+		{&Settings{Core: mcsrc.CorePaper, LaunchTarget: "jar:server.jar", Adopted: true}, mcsrc.CorePaper, "jar:server.jar", "true"},
+		{mine, mcsrc.CorePaper, "jar:paper-1.21.4.jar", "nil"}, // 换了启动的 jar
+		{mine, mcsrc.CorePurpur, "jar:server.jar", "nil"},      // 换了核心
+	}
+	for k, c := range cases {
+		got := "nil"
+		if v := prevCoreForeign(c.prev, c.core, c.target); v != nil {
+			got = fmt.Sprint(*v)
+		}
+		if got != c.want {
+			t.Errorf("第 %d 种：得到 %s，应为 %s", k, got, c.want)
 		}
 	}
 }

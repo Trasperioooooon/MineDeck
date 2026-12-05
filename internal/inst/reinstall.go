@@ -72,13 +72,23 @@ func ReinstallBlock(s Settings) string {
 	return ""
 }
 
-// CoreForeignOf 这台服务器的核心是不是 MineDeck 装的以外的（接管来的、导入现成服务端用包里的核心）。
+// CoreForeignOf 这台服务器的核心是不是 MineDeck 装的以外的（接管来的、导入现成服务端用包里的核心、交接包完整模式随包带来的）。
 // 记过的照记的（重新安装以后记成 false）；以前的接管没记，按接管算。
 func CoreForeignOf(s Settings) bool {
 	if s.CoreForeign != nil {
 		return *s.CoreForeign
 	}
 	return s.Adopted
+}
+
+// prevCoreForeign 以前管过的目录再接管（文件夹里还有 instance.json，见 AdoptScan.prev）：核心和启动方式都还是原来记的那个时，
+// 核心是不是 MineDeck 装的照原来算（CoreForeignOf）；换了的不照抄，返回 nil，由调用方按自己的默认记。
+func prevCoreForeign(prev *Settings, core mcsrc.Core, launchTarget string) *bool {
+	if prev == nil || prev.Core != core || !strings.EqualFold(prev.LaunchTarget, launchTarget) {
+		return nil
+	}
+	v := CoreForeignOf(*prev)
+	return &v
 }
 
 // ReinstallCoreAsync 校验以后开始后台重新安装 name 的核心，返回任务编号。服务器要停着（否则 ErrReinstallRunning）；

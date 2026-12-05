@@ -4976,6 +4976,7 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
         dir: stage3ServerDir(state, b.root, b.name), createdAt: new Date().toISOString(), consoleEncoding: "auto",
         onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: [],
         javaSource: "portable", javaPath: "D:\\MineDeck\\runtimes\\java-21\\bin\\java.exe", adopted: false,
+        coreForeign: true, // 同后端：复制来的核心不是 MineDeck 装的（重新安装核心的确认框多一句提醒）
       });
       return ok(res, { taskId: tid }), true;
     }

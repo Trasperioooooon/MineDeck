@@ -154,6 +154,9 @@ func TestAdoptCopyModeLeavesSourceUntouched(t *testing.T) {
 	if got.Adopted {
 		t.Fatal("复制接管后的实例 Adopted 应为 false（MineDeck 托管副本）")
 	}
+	if !CoreForeignOf(got.SettingsSnapshot()) {
+		t.Fatal("复制来的核心不是 MineDeck 装的：重新安装核心时要多一句提醒（CoreForeign）")
+	}
 	if sameDir(realPath(got.Dir), realPath(srcDir)) {
 		t.Fatalf("复制接管目录应位于 ServersDir 下而非原目录: %s", got.Dir)
 	}

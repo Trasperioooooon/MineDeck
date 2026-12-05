@@ -282,7 +282,8 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 	if n := len(old.Policies.Schedules); n > 0 || old.Policies.CrashRestart {
 		t.Logf("原来的定时任务（%d 条）和崩溃自动重启的设置没有带过来，需要的话在这台服务器的设置里重新加", n)
 	}
-	// 这台服务器的设置从头填，只从包里取几样：分了多少内存、控制台用什么编码、现在的世界从哪份备份还原来的（核对过才收）、游玩记录。
+	// 这台服务器的设置从头填，只从包里取几样：分了多少内存、控制台用什么编码、现在的世界从哪份备份还原来的（核对过才收）、游玩记录，
+	// 完整模式下还有核心是不是 MineDeck 装的。
 	// 不拿包里那份整个改：以后 Settings 加了新字段，不会不知不觉地跟着包进来。
 	s := inst.Settings{
 		Name: req.Name, Core: mf.Core.Core, MC: mf.Core.MC, Build: build,
@@ -298,6 +299,13 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 	}
 	if old.ConsoleEncoding == "utf-8" || old.ConsoleEncoding == "gbk" {
 		s.ConsoleEncoding = old.ConsoleEncoding
+	}
+	if mf.Full { // 核心随包带来，不是这台 MineDeck 装的：包里记着原服的就照抄，没记的按「不是」算（重新安装核心时多一句提醒）
+		foreign := true
+		if old.CoreForeign != nil {
+			foreign = *old.CoreForeign
+		}
+		s.CoreForeign = &foreign
 	}
 	s.WorldFrom = carriedWorldFrom(t, old.WorldFrom, dir)
 	// 游玩记录跟着服务器走（作者 11-30 定）：交接是同一台服务器换了电脑，上次启动的时间和累计运行时长照包里的，
