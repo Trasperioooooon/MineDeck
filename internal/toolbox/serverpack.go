@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -35,6 +36,7 @@ import (
 	"minedeck/internal/sidecheck"
 	"minedeck/internal/tasks"
 	"minedeck/internal/winname"
+	"minedeck/internal/zipguard"
 )
 
 const (
@@ -676,7 +678,7 @@ func (s *Service) GetServerPack(id string) (SPView, error) {
 	plan, err := s.spPlan(context.Background(), ss, nil, nil)
 	if err == nil {
 		v.StageBytes, v.PrevDisabled = plan.Bytes, plan.PrevDisabled
-		v.VerifyNeed = plan.Bytes + spVerifyExtra
+		v.VerifyNeed = spNeedFree(plan.Bytes + spVerifyExtra)
 	}
 	v.DefaultKey = planKey(ss, nil, nil)
 	if free, err := s.diskFree(s.spRoot()); err == nil {
@@ -691,6 +693,18 @@ func (s *Service) diskFree(p string) (int64, error) {
 	}
 	_ = os.MkdirAll(p, 0o755)
 	return diskguard.Free(p)
+}
+
+// spNeedFree 往一个盘上写大约 bytes 字节，那个盘至少要剩多少：照 diskguard 另留 Reserve。
+// 界面上的 verifyNeed、各处回 507 的判断和报错里的数都用它，一个口径（剩余在 need 和 need+Reserve 之间时不再界面不标红、一点却报不够）。
+func spNeedFree(bytes int64) int64 { return bytes + diskguard.Reserve }
+
+// spCheckDisk 写之前查 dir 所在的盘：剩的不到 need（spNeedFree 算的）回 507，报错里说的就是判断用的这两个数。查不到余量的照做。
+func (s *Service) spCheckDisk(dir string, need int64, what, where string) error {
+	if free, err := s.diskFree(dir); err == nil && free < need {
+		return &Error{Code: 507, Err: fmt.Errorf("磁盘空间不够：%s大约要占 %s，%s只剩 %s", what, serverpack.FmtSize(need), where, serverpack.FmtSize(free))}
+	}
+	return nil
 }
 
 // choicesOf 按会话里已知的文件名对号：请求里给了会话里没有的文件名报 400（不拿请求里的名字拼路径）。
@@ -792,9 +806,8 @@ func (s *Service) VerifyServerPack(req SPVerifyReq) (SPStart, error) {
 	if err != nil {
 		return SPStart{}, err
 	}
-	need := plan.Bytes + spVerifyExtra
-	if free, err := s.diskFree(s.spRoot()); err == nil && free < need+diskguard.Reserve {
-		return SPStart{}, &Error{Code: 507, Err: fmt.Errorf("磁盘空间不够：开服验证大约要占 %s，缓存所在的磁盘只剩 %s", serverpack.FmtSize(need), serverpack.FmtSize(free))}
+	if err := s.spCheckDisk(s.spRoot(), spNeedFree(plan.Bytes+spVerifyExtra), "开服验证", "缓存所在的磁盘"); err != nil {
+		return SPStart{}, err
 	}
 	xmx := req.XmxMB
 	if xmx < 1024 || xmx > 32768 {
@@ -974,8 +987,8 @@ func (s *Service) BuildServerPack(req SPPlanReq) (SPStart, error) {
 	if err != nil {
 		return SPStart{}, err
 	}
-	if free, err := s.diskFree(s.spRoot()); err == nil && free < plan.Bytes+diskguard.Reserve {
-		return SPStart{}, &Error{Code: 507, Err: fmt.Errorf("磁盘空间不够：服务端包大约 %s，缓存所在的磁盘只剩 %s", serverpack.FmtSize(plan.Bytes), serverpack.FmtSize(free))}
+	if err := s.spCheckDisk(s.spRoot(), spNeedFree(plan.Bytes), "生成服务端包", "缓存所在的磁盘"); err != nil {
+		return SPStart{}, err
 	}
 	key := planKey(ss, req.Choices, req.Options)
 	if err := s.spBegin(ss.ID, "build"); err != nil {
@@ -1093,6 +1106,7 @@ func (s *Service) ServerPackDownload(id string) (string, string, time.Time, erro
 
 // SaveServerPack 把生成的压缩包复制进本机的文件夹，或者解开成一个文件夹放进去（只限本机，由操作层查）。
 // 文件夹形式把生成好的压缩包解进一个同名文件夹（路径照样查一遍）。目标里已经有同名的文件或文件夹时不覆盖。
+// 写之前查保存文件夹所在盘的余量（产物常有 1.5–3 GB）。
 func (s *Service) SaveServerPack(ctx context.Context, req SPSaveReq) (string, error) {
 	ss, err := s.spGet(req.Session)
 	if err != nil {
@@ -1109,6 +1123,7 @@ func (s *Service) SaveServerPack(ctx context.Context, req SPSaveReq) (string, er
 		return "", ErrBadRequest("指定的保存文件夹不存在")
 	}
 	src := filepath.Join(s.spWork(), ss.ID, spZipName)
+	const where = "保存文件夹所在的磁盘"
 	switch req.Form {
 	case "", "zip":
 		target := filepath.Join(dest, ss.Build.FileName)
@@ -1116,19 +1131,40 @@ func (s *Service) SaveServerPack(ctx context.Context, req SPSaveReq) (string, er
 			return "", ErrBadRequest("生成文件名不合规")
 		}
 		if _, err := os.Lstat(target); err == nil {
-			return "", &Error{Code: 409, Err: fmt.Errorf("文件夹里已经有 %s，换个文件夹或先挪走它", ss.Build.FileName)}
+			return "", spExists(ss.Build.FileName)
 		}
-		return target, copyFileCtx(ctx, src, target)
-	case "folder":
-		name := strings.TrimSuffix(ss.Build.FileName, ".zip")
-		target := filepath.Join(dest, name)
-		if _, err := os.Lstat(target); err == nil {
-			return "", &Error{Code: 409, Err: fmt.Errorf("文件夹里已经有 %s，换个文件夹或先挪走它", name)}
-		}
-		if err := os.Mkdir(target, 0o755); err != nil {
+		if err := s.spCheckDisk(dest, spNeedFree(ss.Build.Size), "服务端包", where); err != nil {
 			return "", err
 		}
-		if err := extractZip(ctx, src, target); err != nil {
+		return target, copyNewFile(ctx, src, target)
+	case "folder":
+		name := strings.TrimSuffix(ss.Build.FileName, ".zip")
+		if !winname.OK(name) {
+			return "", ErrBadRequest("生成文件名不合规")
+		}
+		target := filepath.Join(dest, name)
+		if _, err := os.Lstat(target); err == nil {
+			return "", spExists(name)
+		}
+		zr, err := zipguard.OpenContext(ctx, src, zipguard.Default)
+		if err != nil {
+			return "", err
+		}
+		defer zr.Close()
+		var size int64
+		for _, f := range zr.File {
+			size += int64(f.UncompressedSize64)
+		}
+		if err := s.spCheckDisk(dest, spNeedFree(size), "解开的服务端包", where); err != nil {
+			return "", err
+		}
+		if err := os.Mkdir(target, 0o755); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return "", spExists(name)
+			}
+			return "", err
+		}
+		if err := extractZip(ctx, zr.Reader, target); err != nil {
 			_ = os.RemoveAll(target)
 			return "", err
 		}
@@ -1137,13 +1173,13 @@ func (s *Service) SaveServerPack(ctx context.Context, req SPSaveReq) (string, er
 	return "", ErrBadRequest("保存形式只能是压缩包或文件夹")
 }
 
+// spExists 保存时目标里已经有同名的文件或文件夹（不覆盖）。
+func spExists(name string) error {
+	return &Error{Code: 409, Err: fmt.Errorf("文件夹里已经有 %s，换个文件夹或先挪走它", name)}
+}
+
 // extractZip 把自己生成的服务端包解进 dir（路径照样查一遍）。
-func extractZip(ctx context.Context, zipPath, dir string) error {
-	zr, err := zip.OpenReader(zipPath)
-	if err != nil {
-		return err
-	}
-	defer zr.Close()
+func extractZip(ctx context.Context, zr *zip.Reader, dir string) error {
 	sink := &serverpack.DirSink{Root: dir}
 	for _, f := range zr.File {
 		if err := ctx.Err(); err != nil {
@@ -1165,23 +1201,27 @@ func extractZip(ctx context.Context, zipPath, dir string) error {
 	return nil
 }
 
-func copyFileCtx(ctx context.Context, src, dst string) error {
+// copyNewFile 把 src 复制成 dst：先写进同一个文件夹里随机名字的临时文件，写完只在 dst 还不存在时放上去（atomicfile.PublishNew），
+// 复制途中那里冒出同名的也不盖掉（回 409）。出错、取消时删掉临时文件。
+func copyNewFile(ctx context.Context, src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	tmp := dst + ".minedeck-copy"
-	out, err := os.Create(tmp)
+	out, err := os.CreateTemp(filepath.Dir(dst), ".minedeck-copy-*.tmp")
 	if err != nil {
 		return err
 	}
+	tmp := out.Name()
 	_, err = io.Copy(out, readerCtx{ctx, in})
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp, dst)
+		if err = atomicfile.PublishNew(tmp, dst); errors.Is(err, fs.ErrExist) {
+			err = spExists(filepath.Base(dst))
+		}
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -1202,23 +1242,28 @@ func (r readerCtx) Read(p []byte) (int, error) {
 }
 
 // ImportCopy 「直接导入成服务器」的第一步：把产物复制进 importDir（导入的上传文件夹）。导入成功后导入那边会删掉它收到的文件，
-// 所以给它一份副本，会话里的产物不动。返回副本路径和显示用的文件名。
+// 所以给它一份副本，会话里的产物不动。返回副本路径和显示用的文件名。复制前查 importDir 所在盘的余量。
 func (s *Service) ImportCopy(ctx context.Context, id, importDir string) (string, string, error) {
 	src, name, _, err := s.ServerPackDownload(id)
+	if err != nil {
+		return "", "", err
+	}
+	st, err := os.Stat(src)
 	if err != nil {
 		return "", "", err
 	}
 	if err := os.MkdirAll(importDir, 0o755); err != nil {
 		return "", "", err
 	}
-	f, err := os.CreateTemp(importDir, "*.zip")
+	if err := s.spCheckDisk(importDir, spNeedFree(st.Size()), "服务端包的副本", "缓存所在的磁盘"); err != nil {
+		return "", "", err
+	}
+	n, err := newDownloadID()
 	if err != nil {
 		return "", "", err
 	}
-	dst := f.Name()
-	f.Close()
-	_ = os.Remove(dst)
-	if err := copyFileCtx(ctx, src, dst); err != nil {
+	dst := filepath.Join(importDir, n+".zip")
+	if err := copyNewFile(ctx, src, dst); err != nil {
 		return "", "", err
 	}
 	return dst, name, nil

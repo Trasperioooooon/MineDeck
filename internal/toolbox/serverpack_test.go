@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/atomicfile"
 	"minedeck/internal/dl"
 	"minedeck/internal/inst"
 	"minedeck/internal/mcsrc"
@@ -234,6 +235,106 @@ func TestServerPackSession(t *testing.T) {
 	if _, err := s.GetServerPack(start.Session); errCode(err) != 404 {
 		t.Errorf("放弃以后找不到：%v", err)
 	}
+}
+
+// spReady 分析好一个会话（spEnv 那个合成的整合包）。
+func spReady(t *testing.T, s *Service, tm *tasks.Manager, upload string) string {
+	t.Helper()
+	start, err := s.AnalyzeServerPack(SPAnalyzeReq{Source: "upload", File: upload, FileName: "a.mrpack"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, start.TaskID); sn.Err != "" {
+		t.Fatalf("分析失败：%+v", sn)
+	}
+	return start.Session
+}
+
+// 存进本机文件夹、直接导入之前查目标所在盘的余量（照 diskguard 另留 256 MiB），不够回 507、什么都不留；
+// 存压缩包用随机的临时名、只在目标不存在时放上去，复制途中目标那里冒出同名文件也不盖掉（409）；
+// 文件夹形式的名字和压缩包一样过一遍 winname。
+func TestServerPackSaveGuards(t *testing.T) {
+	s, upload, tm := spEnv(t)
+	id := spReady(t, s, tm, upload)
+	bs, err := s.BuildServerPack(SPPlanReq{Session: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, bs.TaskID); sn.Err != "" {
+		t.Fatalf("生成：%+v", sn)
+	}
+	ctx := context.Background()
+	dest := t.TempDir()
+	importDir := filepath.Join(t.TempDir(), "import")
+	s.hooks.diskFree = func(p string) (int64, error) {
+		if strings.HasPrefix(p, dest) || strings.HasPrefix(p, importDir) {
+			return 1 << 20, nil
+		}
+		return 100 << 30, nil
+	}
+	for _, form := range []string{"zip", "folder"} {
+		if _, err := s.SaveServerPack(ctx, SPSaveReq{Session: id, DestDir: dest, Form: form}); errCode(err) != 507 {
+			t.Errorf("目标盘不够时存成 %s 应 507：%v", form, err)
+		}
+	}
+	if _, _, err := s.ImportCopy(ctx, id, importDir); errCode(err) != 507 {
+		t.Errorf("缓存盘不够时直接导入应 507：%v", err)
+	}
+	for _, d := range []string{dest, importDir} {
+		if ents, _ := os.ReadDir(d); len(ents) != 0 {
+			t.Errorf("空间不够时不该留下东西：%s 里有 %d 个", d, len(ents))
+		}
+	}
+	s.hooks.diskFree = func(string) (int64, error) { return 100 << 30, nil }
+
+	v, _ := s.GetServerPack(id)
+	target := filepath.Join(dest, v.Build.FileName)
+	atomicfile.Hook = func(p string) {
+		if p == target {
+			os.WriteFile(p, []byte("别人的"), 0o644)
+		}
+	}
+	t.Cleanup(func() { atomicfile.Hook = nil })
+	if _, err := s.SaveServerPack(ctx, SPSaveReq{Session: id, DestDir: dest}); errCode(err) != 409 {
+		t.Errorf("复制途中冒出同名文件应 409：%v", err)
+	}
+	atomicfile.Hook = nil
+	if b, _ := os.ReadFile(target); string(b) != "别人的" {
+		t.Errorf("冒出来的同名文件不该被盖掉：现在是 %d 字节", len(b))
+	}
+	if ents, _ := os.ReadDir(dest); len(ents) != 1 {
+		t.Errorf("没放上去的临时文件应删掉：%d 个", len(ents))
+	}
+
+	s.spMu.Lock()
+	s.spSessions[id].Build.FileName = "CON.zip"
+	s.spMu.Unlock()
+	if _, err := s.SaveServerPack(ctx, SPSaveReq{Session: id, DestDir: dest, Form: "folder"}); errCode(err) != 400 {
+		t.Errorf("文件夹形式的名字不合规应 400：%v", err)
+	}
+}
+
+// 余量前后一个口径：界面拿 cacheFree 和 verifyNeed 比着标红，后端按同一个数回 507（diskguard 另留的 256 MiB 算在 verifyNeed 里），
+// 报错里说的「要占」也是这个数。
+func TestServerPackVerifyNeedMatchesCheck(t *testing.T) {
+	s, upload, tm := spEnv(t)
+	id := spReady(t, s, tm, upload)
+	v, _ := s.GetServerPack(id)
+	need := v.VerifyNeed
+	free := need - 1
+	s.hooks.diskFree = func(string) (int64, error) { return free, nil }
+	if _, err := s.VerifyServerPack(SPVerifyReq{SPPlanReq: SPPlanReq{Session: id}, EULA: true}); errCode(err) != 507 || !strings.Contains(err.Error(), serverpack.FmtSize(need)) {
+		t.Fatalf("剩余比 verifyNeed 少时应 507、说的是同一个数（%s）：%v", serverpack.FmtSize(need), err)
+	}
+	free = need
+	s.hooks.installCore = func(context.Context, *tasks.Task, inst.CoreSpec, string) (inst.CoreInstall, error) {
+		return inst.CoreInstall{}, errors.New("不装")
+	}
+	vs, err := s.VerifyServerPack(SPVerifyReq{SPPlanReq: SPPlanReq{Session: id}, EULA: true})
+	if err != nil {
+		t.Fatalf("剩余正好是 verifyNeed 时界面不标红，后端也该开始：%v", err)
+	}
+	waitTask(t, tm, vs.TaskID)
 }
 
 // 整合包自带的 server.properties 写了 level-name=../../x（还用续行藏了一行 server-ip）：开服验证时服务端读到的世界名
