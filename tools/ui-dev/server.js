@@ -2620,8 +2620,12 @@ function tbPreviewMrpack(state, b) {
 // ---- 整合包转服务端包（同 internal/toolbox/serverpack.go 与 ops 的 toolbox.serverpack.*，接口见 API.md「工具箱」）----
 // 会话存在 state.toolbox.sp.sessions；分析、开服验证、生成是 state.taskList 里 kind "serverpack" 的任务，每查一次往前走一步（spTick），
 // 能取消（同 tasks.EndCancelled）。同一时间只做一件（409）。读本机路径、存本机文件夹、直接导入只限本机（403 的说法同 ops）。
-// /__mock/state 的 toolbox 里可以摆：spVerifyPass（false 时开服验证不通过）、spRejectUpload（上传时回这句 400）、spMissing（作者不许下载的文件个数，默认 1）。
-// 另外总有一个放在 mediafilez.forgecdn.net 上的文件没下载（pendingHosts），信任这个站点（POST …/trust）以后重新分析就有了。
+// /__mock/state 的 toolbox 里可以摆：spVerifyPass（false 时开服验证不通过）、spRejectUpload（上传时回这句 400）、spMissing（作者不许下载的文件个数，默认 1）、
+// spVerifyError（开服验证没跑完：装核心时出这句原始报错，记一条带 error 的结果）、spVerifyFields（合进验证结果的字段，如 findings、crash、leftover）、
+// spWarnings（分析结果里的 warnings）、spTrustFail（信任站点以后的重新分析出这句错，退回上一次的结果）、spCacheFree（缓存盘还剩多少字节）。
+// 另外总有一个放在 mediafilez.forgecdn.net 上的文件没下载（pendingHosts），信任这个站点（POST …/trust）以后重新分析就有了；
+// 重新分析做完才换上新结果、把站点记进全局的信任站点，出错、取消时退回上一次的结果（同真后端）。
+// planKey、defaultKey 照真后端的算法算；分析中的会话不给磁盘那几项（同 GetServerPack）；存进文件夹时同名的回 409、不是完整路径回 400。
 const SP_LOCAL_ONLY = "选本机的文件、文件夹或直接导入，仅支持在运行 MineDeck 的电脑上操作（局域网打开时请上传整合包文件，生成后下载）";
 const SP_ANALYZE_STEPS = ["读取整合包", "下载整合包里的文件", "分析模组", "整理文件"];
 const SP_VERIFY_STEPS = ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "放入转换后的文件", "启动验证"];
@@ -2643,14 +2647,23 @@ function spMods() {
   ];
 }
 
+// spPlanKey 同 toolbox.planKey：按模组的顺序把要禁用的文件名（小写）一行一个，再接上三个选项，SHA-1 取前 16 位。
+function spPlanKey(s, disabled, opts) {
+  const h = mcCrypto.createHash("sha1");
+  for (const m of s.mods) if (disabled.includes(m.file)) h.update(m.file.toLowerCase() + "\n");
+  h.update(`rp=${!!opts.stripResourcePacks} sh=${!!opts.stripShaders} w=${!!opts.promoteWorld}`);
+  return h.digest("hex").slice(0, 16);
+}
+
 function spView(state, s) {
-  const v = { ...s };
+  const v = { ...s, prevDisabled: 0, stageBytes: 0, verifyNeed: 0, cacheFree: -1, defaultKey: "" };
+  v.pendingHosts = [...new Set((s.missing || []).map(m => m.host).filter(Boolean))].sort();
+  if (s.state !== "ready") return v; // 同真后端：分析中不算产物大小和磁盘
   v.prevDisabled = 1;
   v.stageBytes = 734003200;
-  v.verifyNeed = v.stageBytes + 2147483648;
-  v.cacheFree = 64424509440;
-  v.defaultKey = "a1b2c3d4e5f60718";
-  v.pendingHosts = [...new Set((s.missing || []).map(m => m.host).filter(Boolean))].sort();
+  v.verifyNeed = v.stageBytes + 2147483648 + 268435456; // 同 spNeedFree：另留 diskguard 的 256 MiB
+  v.cacheFree = state.toolbox.spCacheFree ?? 64424509440;
+  v.defaultKey = spPlanKey(s, s.mods.filter(m => m.disable).map(m => m.file), spDefaultOpts());
   return v;
 }
 
@@ -2689,10 +2702,12 @@ function spTick(state, t) {
   const finish = () => { if (s) { s.busy = ""; } };
   if (t.cancelling) {
     if (++t.cancelPolls >= 2) {
-      const msg = t.spWhat === "verify" ? "已取消开服验证，临时文件夹已删除" : t.spWhat === "build" ? "已取消生成" : "已取消转换，没有留下文件";
+      const msg = t.spWhat === "verify" ? "已取消开服验证，临时文件夹已删除" : t.spWhat === "build" ? "已取消生成"
+        : t.spTrust ? "已取消重新下载，上一次的分析结果原样保留" : "已取消转换，没有留下文件";
       Object.assign(t, { cancelling: false, ended: true, cancelled: true, error: msg, label: "", log: [...t.log, msg],
         steps: t.steps.map(x => x.status === "running" ? { ...x, status: "cancelled" } : x) });
-      if (t.spWhat === "analyze") delete tb.sp.sessions[t.spSession];
+      if (t.spWhat === "analyze" && t.spTrust && s) s.state = "ready"; // 重新分析取消了：退回上一次的结果
+      else if (t.spWhat === "analyze") delete tb.sp.sessions[t.spSession];
       finish();
     }
     return;
@@ -2711,35 +2726,64 @@ function spTick(state, t) {
   if (t.spPolls < n) return;
   t.ended = true;
   t.canCancel = false;
+  const failAt = (i, msg) => { // 任务在第 i 步失败（同 tasks.Fail：报错也进日志）
+    t.error = msg;
+    t.log = [...t.log, "❌ " + msg];
+    t.steps = t.steps.map((x, j) => ({ ...x, status: j < i ? "done" : j === i ? "error" : "pending" }));
+  };
   t.steps = t.steps.map(x => ({ ...x, status: "done" }));
   if (!s) return;
   if (t.spWhat === "analyze") {
+    if (t.spTrust && tb.spTrustFail) { // 同真后端：重新分析没做完，退回上一次的结果（会话、生成的产物都还在）
+      failAt(1, "重新下载没有完成，上一次的分析结果原样保留：" + tb.spTrustFail);
+      s.state = "ready";
+      finish();
+      return;
+    }
+    if (t.spTrust) s.trustHosts = [...(s.trustHosts || []), ...t.spTrust];
     const miss = tb.spMissing ?? 1;
     Object.assign(s, {
-      state: "ready", mods: spMods(),
+      state: "ready", mods: spMods(), verify: undefined, build: undefined,
       scan: { junk: [{ path: "options.txt", reason: "客户端的画面和按键设置", size: 4096 }], resourcePacks: [{ path: "resourcepacks/faithful.zip", size: 1048576, dataFiles: 0, keep: false, reason: "纯资源包（只在客户端用）" }],
         shaders: [{ path: "shaderpacks", reason: "光影包（只在客户端用）", size: 2097152, dir: true }], worlds: [{ dir: "world", size: 52428800 }], savesDir: "saves", hasProps: false },
       missing: [
         ...Array.from({ length: miss }, (_, i) => ({ path: `mods/nodist-${i + 1}.jar`, reason: "作者不允许第三方工具下载，要到 CurseForge 网站手动下载" })),
         ...((s.trustHosts || []).includes("mediafilez.forgecdn.net") ? [] : [{ path: "mods/cdn-only.jar", reason: "下载地址不在允许的站点里，没有下载", host: "mediafilez.forgecdn.net" }]),
       ],
-      skipped: [], warnings: [],
+      skipped: [], warnings: tb.spWarnings || [],
     });
+    delete tb.downloads["sp-" + s.id]; // 之前生成的产物作废
+    // 真后端：重新分析时真的下好了文件的站点，做完才记进全局的信任站点（和导入整合包共用，设置 → 下载里能移除）；取消、出错都不记。
+    // 仿真里信任以后那个文件总能下好。
+    const s5 = state.stage5;
+    if (t.spTrust && s5 && Array.isArray(s5.trustedHosts)) {
+      for (const h of t.spTrust) {
+        if (!s5.trustedHosts.some(x => x.host === h && x.scope === "modpack")) s5.trustedHosts.push({ host: h, scope: "modpack", at: new Date().toISOString() });
+      }
+    }
     t.result = s.id;
   } else if (t.spWhat === "verify") {
+    const rec = { at: new Date().toISOString(), planKey: spPlanKey(s, t.spDisabled, t.spOpts), disabledFiles: t.spDisabled, options: t.spOpts };
+    if (tb.spVerifyError) { // 同真后端：没跑完（装核心时出错）也记一条，原始报错在 error 里
+      s.verify = { ...rec, passed: false, title: "开服验证没能完成", reason: "", error: tb.spVerifyError, tookSec: 0, log: t.log.slice(0, 1), logLines: 1 };
+      failAt(3, tb.spVerifyError);
+      finish();
+      return;
+    }
     const pass = tb.spVerifyPass !== false;
     s.verify = pass
-      ? { at: new Date().toISOString(), planKey: "k", disabledFiles: t.spDisabled, options: t.spOpts, passed: true, title: "启动成功，用时 9 秒", tookSec: 9,
+      ? { ...rec, passed: true, title: "启动成功，用时 9 秒", tookSec: 9,
           benign: ["Attempted to load class net/minecraft/client/gui/screens/TitleScreen for invalid dist DEDICATED_SERVER"], findings: [], log: t.log, logLines: t.log.length }
-      : { at: new Date().toISOString(), planKey: "k", disabledFiles: t.spDisabled, options: t.spOpts, passed: false, title: "服务端没有起来",
+      : { ...rec, passed: false, title: "服务端没有起来",
           reason: "客户端模组放进了服务端：tooltipfix-1.1.1.jar 在专用服务器上加载了客户端的类", tookSec: 6,
           findings: [{ rule: "client-only", title: "客户端模组放进了服务端", summary: "tooltipfix 在专用服务器上加载了客户端的类", files: ["tooltipfix-1.1.1.jar"], severity: "error" }],
           log: [...t.log.slice(0, 2), "[12:00:06] [main/ERROR]: Attempted to load class net/minecraft/client/Minecraft for invalid dist DEDICATED_SERVER"], logLines: 3 };
+    Object.assign(s.verify, tb.spVerifyFields || {});
     if (!pass) { t.error = s.verify.reason; t.steps = t.steps.map((x, i) => ({ ...x, status: i === n - 1 ? "error" : "done" })); }
     else t.result = s.id;
   } else if (t.spWhat === "build") {
     const fileName = `${s.info.name}-${s.info.version || "1.0"}-服务端.zip`;
-    s.build = { at: new Date().toISOString(), planKey: "k", disabledFiles: t.spDisabled, options: t.spOpts, fileName, size: 712345678, sha1: "3f".repeat(20),
+    s.build = { at: new Date().toISOString(), planKey: spPlanKey(s, t.spDisabled, t.spOpts), disabledFiles: t.spDisabled, options: t.spOpts, fileName, size: 712345678, sha1: "3f".repeat(20),
       disabled: t.spDisabled.length, kept: spMods().length - t.spDisabled.length, removed: 4, level: "world" };
     tb.downloads["sp-" + s.id] = { fileName, data: Buffer.from("PK\x05\x06" + "\x00".repeat(18)) };
     t.result = s.id;
@@ -2792,17 +2836,10 @@ async function serverPackHandler(state, req, res, p, m) {
     const known = spView(state, s).pendingHosts;
     for (const h of hosts) if (!known.includes(h)) return err(res, 400, "这次转换里没有来自 " + h + " 的文件");
     if (spBusy(tb)) return err(res, 409, "工具箱正在转换另一个整合包，等它做完再试");
-    Object.assign(s, { state: "analyzing", mods: [], verify: undefined, build: undefined, trustHosts: [...(s.trustHosts || []), ...hosts] });
+    // 同真后端：做完之前处置清单、验证和生成的结果都还是上一次的（做完才换，出错、取消时退回去），见 spTick
+    s.state = "analyzing";
     tb.spLastTrust = hosts;
-    // 真后端：重新分析时真的下好了文件的站点，分析做完记进全局的信任站点（和导入整合包共用，设置 → 下载里能移除）。
-    // 仿真的分析总会成功，这里信任时就记上。
-    const s5 = state.stage5;
-    if (s5 && Array.isArray(s5.trustedHosts)) {
-      for (const h of hosts) {
-        if (!s5.trustedHosts.some(x => x.host === h && x.scope === "modpack")) s5.trustedHosts.push({ host: h, scope: "modpack", at: new Date().toISOString() });
-      }
-    }
-    const taskId = spNewTask(state, s, "analyze", `转换整合包 ${s.info.name}（${s.info.core} ${s.info.mc}）`, SP_ANALYZE_STEPS);
+    const taskId = spNewTask(state, s, "analyze", `转换整合包 ${s.info.name}（${s.info.core} ${s.info.mc}）`, SP_ANALYZE_STEPS, { spTrust: hosts });
     return ok(res, { session: s.id, taskId });
   }
   if (act === "verify" && m === "POST") {
@@ -2815,6 +2852,7 @@ async function serverPackHandler(state, req, res, p, m) {
     if (spBusy(tb)) return err(res, 409, "工具箱正在转换另一个整合包，等它做完再试");
     tb.spLastVerify = b;
     const taskId = spNewTask(state, s, "verify", `开服验证 ${s.info.name}（${s.info.core} ${s.info.mc}）`, SP_VERIFY_STEPS, { spDisabled: c.disabled, spOpts: c.opts });
+    s.verify = undefined; // 同真后端：新一次开始，上一次的结果作废
     return ok(res, { session: s.id, taskId });
   }
   if (!s) return err(res, 404, "这次转换已经过期或被放弃了，请重新选择整合包");
@@ -2840,9 +2878,13 @@ async function serverPackHandler(state, req, res, p, m) {
     if (!s.build) return err(res, 400, "请先生成服务端包");
     const dest = String(b.destDir || "").trim().replace(/[\\/]+$/, "");
     if (!dest) return err(res, 400, "缺少参数 destDir");
+    if (!/^(?:[A-Za-z]:[\\/]|\\\\)/.test(dest + "\\")) return err(res, 400, "保存文件夹要写完整路径，或者点「浏览…」选"); // 同真后端的 filepath.IsAbs
     const name = b.form === "folder" ? s.build.fileName.replace(/\.zip$/, "") : s.build.fileName;
+    const path = `${dest}\\${name}`;
+    if (tb.sp.saved.includes(path.toLowerCase())) return err(res, 409, `文件夹里已经有 ${name}，换个文件夹或先挪走它`); // 同真后端：不覆盖
+    tb.sp.saved.push(path.toLowerCase());
     tb.spLastSave = { destDir: dest, form: b.form || "zip" };
-    return ok(res, { path: `${dest}\\${name}` });
+    return ok(res, { path });
   }
   if (act === "import" && m === "POST") {
     if (!s.build) return err(res, 404, "还没有生成服务端包");
@@ -2874,7 +2916,7 @@ function newToolboxState() {
     downloads: {},
     lastSkinBuild: null,
     lastMrpackBuild: null,
-    sp: { sessions: {}, seq: 0 }, // 整合包转服务端包的会话（见 serverPackHandler）
+    sp: { sessions: {}, seq: 0, saved: [] }, // 整合包转服务端包的会话、存进文件夹的路径（小写，见 serverPackHandler）
   };
 }
 

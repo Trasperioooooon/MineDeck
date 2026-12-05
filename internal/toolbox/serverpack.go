@@ -83,7 +83,7 @@ type SPMod struct {
 // SPVerify 最近一次开服验证的结果。
 type SPVerify struct {
 	At            time.Time          `json:"at"`
-	PlanKey       string             `json:"planKey"`       // 验证时的处置和选项；和现在的不一样时界面说「分类已改动」
+	PlanKey       string             `json:"planKey"`       // 验证时的处置和选项的指纹（见 planKey；界面比的是下面两项）
 	DisabledFiles []string           `json:"disabledFiles"` // 验证时禁用的模组（界面拿它和现在的选择比）
 	Options       serverpack.Options `json:"options"`
 	Passed        bool               `json:"passed"`
@@ -816,7 +816,8 @@ func disabledOf(ss *spSession, choices map[string]bool) []string {
 	return out
 }
 
-// planKey 处置和选项合起来的指纹：验证、生成的结果记着它，界面拿现在的比，对不上就说「分类已改动」。
+// planKey 处置和选项合起来的指纹：验证、生成的结果记着它，接口另给按默认处置算的 defaultKey，调接口的程序拿来对照。
+// 界面说「分类已改动」比的是记录里的 DisabledFiles、Options（局域网里的 http 页面算不了 SHA-1）。
 func planKey(ss *spSession, choices map[string]bool, o *serverpack.Options) string {
 	cs, err := choicesOf(ss, choices)
 	if err != nil {

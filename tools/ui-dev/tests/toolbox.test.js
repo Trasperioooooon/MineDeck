@@ -386,6 +386,51 @@ module.exports = {
     t.eq(t.mock.state.toolbox.spLastImport, Object.keys(t.mock.state.toolbox.sp.sessions)[0], "应经工具箱的导入接口复制产物");
   },
 
+  "整合包转服务端包：仿真后端和真后端对齐（planKey、分析中的视图、存进文件夹不覆盖、信任站点做完才记全局）": async t => {
+    await t.state({ stage5: { trustedHosts: [] }, toolbox: { spTrustFail: "连接被重置" } });
+    const call = async (p, method = "GET", body) => {
+      const r = await fetch(t.url(p), { method, headers: { "X-Token": "mock" }, body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body) });
+      return { status: r.status, body: await r.json() };
+    };
+    const until = async taskId => {
+      let sn;
+      await t.until(async () => (sn = (await call(`/api/tasks/${taskId}`)).body.data).ended, "仿真任务应结束", 5000);
+      return sn;
+    };
+    const fd = new FormData();
+    fd.append("file", new Blob([Buffer.from("PK")]), "对齐包.mrpack");
+    const up = (await call("/api/toolbox/serverpack/upload", "POST", fd)).body.data;
+    const sp = `/api/toolbox/serverpack/${up.session}`;
+    const busyView = (await call(sp)).body.data;
+    t.eq([busyView.stageBytes, busyView.verifyNeed, busyView.cacheFree, busyView.defaultKey], [0, 0, -1, ""], "分析中的会话不给产物大小和磁盘（同真后端）");
+    await until(up.taskId);
+    const v = (await call(sp)).body.data;
+    t.ok(/^[0-9a-f]{16}$/.test(v.defaultKey) && v.verifyNeed > v.stageBytes, "分析完给 16 位的 defaultKey 和验证要留的空间");
+
+    const b = (await call(`${sp}/build`, "POST", {})).body.data;
+    await until(b.taskId);
+    t.eq((await call(sp)).body.data.build.planKey, v.defaultKey, "默认处置下生成记录的 planKey 应等于 defaultKey");
+    const vf = (await call(`${sp}/verify`, "POST", { eula: true, choices: { "jei-1.20.1-15.3.0.jar": true } })).body.data;
+    t.eq((await call(sp)).body.data.verify, undefined, "新一次验证开始时上一次的结果作废");
+    await until(vf.taskId);
+    t.ok((await call(sp)).body.data.verify.planKey !== v.defaultKey, "改了处置，planKey 跟着变");
+
+    t.eq((await call(`${sp}/save`, "POST", { destDir: "相对路径" })).status, 400, "保存文件夹不是完整路径应 400");
+    t.eq((await call(`${sp}/save`, "POST", { destDir: "E:\\out" })).status, 200, "第一次存进去");
+    t.eq((await call(`${sp}/save`, "POST", { destDir: "E:\\out\\" })).status, 409, "同名的不覆盖，应 409");
+
+    const tr = (await call(`${sp}/trust`, "POST", { hosts: ["mediafilez.forgecdn.net"] })).body.data;
+    t.eq(t.mock.state.stage5.trustedHosts.length, 0, "点了信任、还没做完时不该记进全局的信任站点");
+    const sn = await until(tr.taskId);
+    t.ok(sn.error.includes("上一次的分析结果原样保留"), "重新分析出错时任务应说退回上一次的结果：" + sn.error);
+    const back = (await call(sp)).body.data;
+    t.ok(back.state === "ready" && back.build && back.pendingHosts.length === 1 && t.mock.state.stage5.trustedHosts.length === 0, "出错时退回上一次的结果、不记全局");
+    await t.state({ toolbox: { spTrustFail: "" } });
+    await until((await call(`${sp}/trust`, "POST", { hosts: ["mediafilez.forgecdn.net"] })).body.data.taskId);
+    const done = (await call(sp)).body.data;
+    t.ok(!done.build && done.pendingHosts.length === 0 && t.mock.state.stage5.trustedHosts.some(x => x.host === "mediafilez.forgecdn.net"), "做完以后换成新结果、生成作废、站点记进全局");
+  },
+
   "整合包转服务端包：局域网灰掉本机操作，验证不通过显示原因，改分类后标已改动": async t => {
     await t.state({ local: false, toolbox: { spVerifyPass: false } });
     const page = await t.open("#/toolbox/serverpack");
