@@ -85,7 +85,7 @@
     <div class="hero-text">
       <p class="eyebrow">v3.3.0<span class="sep" aria-hidden="true">·</span>Windows 10 / 11<span class="sep" aria-hidden="true">·</span>AGPL-3.0 licensed</p>
       <h1 id="hero-title"><span class="name"><img class="hero-icon" src="../images/icon-256.png" width="84" height="84" alt="">MineDeck</span> <span class="tagline">One-click Minecraft server launcher for Windows</span></h1>
-      <p class="lead">One file, <code>MineDeck.exe</code>, about 17 MB. It downloads Java and the server software and manages servers in a window. Modpacks can be imported directly. SakuraFrp and OpenFrp are built in, so friends who are not on the same network can join.</p>
+      <p class="lead">One file, <code>MineDeck.exe</code>, about 23 MB. It downloads Java and the server software and manages servers in a window. Modpacks can be imported directly. SakuraFrp and OpenFrp are built in, so friends who are not on the same network can join.</p>
       <p class="note"><span class="lamp" aria-hidden="true"></span><span><strong>The app's interface is Chinese only for now.</strong> Below, Chinese labels from the app are given with a translation.</span></p>
       <div class="chips">
         <span class="label" id="opt-label">Optional:</span>
@@ -244,7 +244,7 @@
       </article>
       <article class="card">
         <h3>My friends aren't on the same network. How do they join?</h3>
-        <p>On the <span lang="zh-CN">内网穿透</span> (tunnels) page, add a tunnel. SakuraFrp, OpenFrp or your own frps all work. Bind the tunnel to this server and turn on <span lang="zh-CN">跟随服务器启动</span> (start with the server). After the server is up, send your friends the public address. Friends on the same LAN do not need a tunnel. They connect to <code>your-LAN-IP:port</code>.</p>
+        <p>On the server page, open the <span lang="zh-CN">联机</span> (online) tab and create a tunnel for the server; SakuraFrp, OpenFrp or your own frps all work, and you can also create it in the last step when you create the server. Turn on <span lang="zh-CN">跟随服务器启动</span> (start with the server) so the tunnel starts together with it. After the server is up, send your friends the public address. Friends on the same LAN do not need a tunnel. They connect to <code>your-LAN-IP:port</code>.</p>
       </article>
       <article class="card">
         <h3>Which versions and server types are supported?</h3>
@@ -292,7 +292,7 @@
       <dl class="card">
         <div><dt><span class="lamp" aria-hidden="true"></span>System</dt><dd>Windows 10 / 11; Windows 11 recommended: music sharing can record a single program on Windows 11, while Windows 10 can only record all system sound.</dd></div>
         <div><dt><span class="lamp" aria-hidden="true"></span>Language</dt><dd>The interface is Chinese only for now.</dd></div>
-        <div><dt><span class="lamp" aria-hidden="true"></span>Install</dt><dd>Nothing to install. Download one <code>MineDeck.exe</code>, about 17 MB. Data stays in the folder that holds the exe.</dd></div>
+        <div><dt><span class="lamp" aria-hidden="true"></span>Install</dt><dd>Nothing to install. Download one <code>MineDeck.exe</code>, about 23 MB. Data stays in the folder that holds the exe.</dd></div>
         <div><dt><span class="lamp" aria-hidden="true"></span>Java</dt><dd>Not needed up front: MineDeck downloads a portable Java for each version and uses an installed one when it fits.</dd></div>
         <div><dt><span class="lamp" aria-hidden="true"></span>Network</dt><dd>A network connection is needed to download Java and the server software. Mirrors in China (BMCLAPI and Tsinghua TUNA) are tried first. If a mirror is unavailable, MineDeck uses the official source.</dd></div>
         <div><dt><span class="lamp" aria-hidden="true"></span>Window</dt><dd>The window uses WebView2. If this PC does not have WebView2, MineDeck opens in the browser.</dd></div>

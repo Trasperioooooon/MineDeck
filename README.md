@@ -15,7 +15,7 @@
   <a href="LICENSE"><img alt="许可证" src="https://img.shields.io/github/license/Trasperioooooon/MineDeck"></a>
 </p>
 
-MineDeck 是 Windows 上的我的世界（Minecraft Java 版）一键开服工具。整个程序就是一个 `MineDeck.exe`，十几 MB，不用安装。它会替你下载 Java 和服务端，在一个窗口里创建和管理服务器。整合包可以直接导入。OpenFrp 和樱花穿透已经做在里面，不在同一个网络的朋友也能连进来。
+MineDeck 是 Windows 上的我的世界（Minecraft Java 版）一键开服工具。整个程序就是一个 `MineDeck.exe`，二十多 MB，不用安装。它会替你下载 Java 和服务端，在一个窗口里创建和管理服务器。整合包可以直接导入。OpenFrp 和樱花穿透已经做在里面，不在同一个网络的朋友也能连进来。
 
 选好核心和版本，勾选 EULA，点创建，后面的事它自己做完：按游戏版本准备 Java，下载服务端，运行安装器，写好配置和启动脚本。下载时优先走国内镜像（BMCLAPI、清华 TUNA），镜像不可用再换官方源。
 
