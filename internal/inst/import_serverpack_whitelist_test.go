@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -162,5 +163,104 @@ func TestWriteInitialWhitelist(t *testing.T) {
 	w := warningOf(tk, "whitelist-uuid")
 	if w == nil || !strings.Contains(w.Note, "Dave") || strings.Contains(w.Note, "Carol") {
 		t.Errorf("只有先写了离线 UUID 的 Dave 该进警告：%+v", w)
+	}
+	// 任务日志按实际写的分开说：查到正版 UUID 的、留着原来那条的、先写离线 UUID 的（2026-12-05 复审：以前一句「3 位玩家，按正版模式算的」
+	// 后面紧跟着「没查到 Carol」，前后矛盾）
+	log := strings.Join(tk.Snapshot().Log, "\n")
+	for _, want := range []string{
+		"已写入初始白名单（1 位玩家，按正版模式查到的 UUID）",
+		"没查到 Carol 的正版 UUID，白名单里原来就有，留着原来那一条",
+		"没查到 Dave 的正版 UUID，先写入了离线 UUID",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("任务日志里应有「%s」：\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "3 位玩家") {
+		t.Errorf("不该说三位都是按正版算的：\n%s", log)
+	}
+
+	// 离线的照旧一句：都按离线算
+	off := t.TempDir()
+	writeTree(t, off, map[string]string{"server.properties": "online-mode=false\n"})
+	tk2, _ := m.Tasks.New("测试", []string{"写入配置"})
+	if err := writeInitialWhitelist(context.Background(), tk2, off, []string{"Alice", "Bob"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if log := strings.Join(tk2.Snapshot().Log, "\n"); !strings.Contains(log, "已写入初始白名单（2 位玩家，按离线模式算的 UUID）") {
+		t.Errorf("离线服应说两位都按离线算：\n%s", log)
+	}
+}
+
+// 查正版 UUID 的时候任务被取消了（或者导入的总时限到了）：不当成连不上 Mojang、接着给后面的玩家写离线 UUID 挂警告，
+// 直接按取消返回。以前这条警告留在按「已取消」结束的任务上，首页把它归进「已完成，含提示」（2026-12-05 复审）。
+func TestWriteInitialWhitelistStopsWhenCancelled(t *testing.T) {
+	m, _ := importEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		cancel() // 查第一位玩家的时候用户点了取消
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	old := mojangProfileBase
+	t.Cleanup(func() { mojangProfileBase = old })
+	mojangProfileBase = srv.URL + "/"
+
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{"server.properties": "online-mode=true\n"})
+	tk, _ := m.Tasks.New("测试", []string{"写入配置"})
+	err := writeInitialWhitelist(ctx, tk, dir, []string{"Alice", "Bob", "Carol"}, true)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("取消以后应按取消返回：%v", err)
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("取消以后不该再查后面的玩家（查了 %d 次）", n)
+	}
+	if wl := whitelistOf(t, dir); len(wl) != 0 {
+		t.Errorf("取消以后不该给谁写离线 UUID：%v", wl)
+	}
+	if w := warningOf(tk, "whitelist-uuid"); w != nil {
+		t.Errorf("取消不是没查到，不该挂 whitelist-uuid 警告：%+v", w)
+	}
+	if log := strings.Join(tk.Snapshot().Log, "\n"); strings.Contains(log, "白名单") {
+		t.Errorf("取消以后不该说写了白名单：\n%s", log)
+	}
+}
+
+// 建服、导入失败或者取消了就没有这台服务器：whitelist-uuid 警告（开服后去白名单里改）指着的服务器不存在，收尾时不留。
+// 新建、导入整合包、导入现成服务端、导入服务端包四个入口都经 failCreate 收尾。
+func TestFailCreateDropsWhitelistWarning(t *testing.T) {
+	mg := tasks.NewManager()
+	whitelistWarn := tasks.Warning{Kind: "whitelist-uuid", Title: "1 位白名单玩家未查到正版 UUID"}
+	other := tasks.Warning{Kind: "java-req", Title: "别的提示"}
+
+	cancelled, ctx := mg.New("创建服务器 取消", []string{"写入配置"})
+	cancelled.EnableCancel()
+	cancelled.AddWarning(whitelistWarn)
+	cancelled.AddWarning(other)
+	mg.Cancel(cancelled.ID())
+	failCreate(cancelled, ctx.Err(), nil)
+
+	failed, _ := mg.New("创建服务器 失败", []string{"写入配置"})
+	failed.AddWarning(whitelistWarn)
+	failCreate(failed, errors.New("写 instance.json 失败"), nil)
+
+	leftover, _ := mg.New("创建服务器 没清干净", []string{"写入配置"})
+	leftover.AddWarning(whitelistWarn)
+	failCreate(leftover, errors.New("写 instance.json 失败"), errors.New("文件被占用"))
+
+	for _, tk := range []*tasks.Task{cancelled, failed, leftover} {
+		if w := warningOf(tk, "whitelist-uuid"); w != nil {
+			t.Errorf("%s：收尾时应去掉 whitelist-uuid 警告：%+v", tk.Snapshot().Title, w)
+		}
+	}
+	if sn := cancelled.Snapshot(); !sn.Cancelled {
+		t.Errorf("取消的照旧按「已取消」结束：%+v", sn)
+	}
+	if warningOf(cancelled, "java-req") == nil {
+		t.Error("别的告警不归这里管，不该一起去掉")
 	}
 }

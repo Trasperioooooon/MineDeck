@@ -50,8 +50,8 @@ type scriptJVM struct {
 }
 
 // packScriptJVM 读压缩包里的启动脚本，认出启动 launch（jar:… 或 args:…）那一行 Java 的 JVM 参数并过一遍 filterScriptJVM。
-// found 为 false 是压缩包里没有这几个脚本。err 是有脚本却认不出（errNoJavaLine）、或者变量展开以后太长（errScriptTooLong，
-// 这时 sj.script 是那个脚本）：都什么都不带。
+// found 为 false 是压缩包里没有这几个脚本。err 是有脚本却认不出（errNoJavaLine）、或者变量、@user_jvm_args.txt 展开以后太长
+// （errScriptTooLong，这时 sj.script 是那个脚本）：都什么都不带。
 func packScriptJVM(pack *modpack.Pack, launch string) (sj scriptJVM, found bool, err error) {
 	files := modpack.ServerRootFiles(pack, append(slices.Clone(importScripts), userJVMArgsFile), 256<<10)
 	for _, name := range importScripts {
@@ -61,13 +61,16 @@ func packScriptJVM(pack *modpack.Pack, launch string) (sj scriptJVM, found bool,
 		}
 		found = true
 		toks, err := scriptJavaOptions(b, strings.HasSuffix(name, ".bat"), launch)
+		if err == nil {
+			toks, err = expandUserJVMArgs(toks, files[userJVMArgsFile])
+		}
 		if errors.Is(err, errScriptTooLong) {
 			return scriptJVM{script: name}, true, err
 		}
 		if err != nil {
 			continue
 		}
-		sj = filterScriptJVM(expandUserJVMArgs(toks, files[userJVMArgsFile]))
+		sj = filterScriptJVM(toks)
 		sj.script = name
 		return sj, true, nil
 	}
@@ -79,16 +82,29 @@ func packScriptJVM(pack *modpack.Pack, launch string) (sj scriptJVM, found bool,
 
 // expandUserJVMArgs 把参数里的 @user_jvm_args.txt 换成那份参数文件（userArgs，从压缩包里读的那份）里的 JVM 参数。
 // 包里没有这份文件时换成空的（安装器在文件夹里另写的那份不算：那是 MineDeck 刚装核心时生成的，不是包作者的参数）。
-func expandUserJVMArgs(toks []string, userArgs []byte) []string {
-	var opts []string
+// 参数文件只解析一次，引用几遍都用这一份；展开出来的加起来超过 maxScriptExpand 回 errScriptTooLong（同脚本里的变量，A43）：
+// 引用上一万遍、参数文件写满，几 KB 的压缩包就能展开出几十 GB。
+func expandUserJVMArgs(toks []string, userArgs []byte) ([]string, error) {
+	var opts, user []string
+	parsed, userLen, spent := false, 0, 0
 	for _, o := range toks {
-		if isUserJVMArgsRef(o) {
-			opts = append(opts, userJVMArgsOptions(userArgs)...)
+		if !isUserJVMArgsRef(o) {
+			opts = append(opts, o)
+			spent += len(o)
 			continue
 		}
-		opts = append(opts, o)
+		if !parsed {
+			user, parsed = userJVMArgsOptions(userArgs), true
+			for _, a := range user {
+				userLen += len(a)
+			}
+		}
+		if spent += userLen; spent > maxScriptExpand {
+			return nil, errScriptTooLong
+		}
+		opts = append(opts, user...)
 	}
-	return opts
+	return opts, nil
 }
 
 // userJVMArgsOptions user_jvm_args.txt（Java 参数文件的写法：一行可以写几个，# 起是注释）里的 JVM 参数。
@@ -199,19 +215,31 @@ var jvmPairOptions = map[string]bool{
 	"--add-opens": true, "--add-exports": true, "--add-reads": true, "--add-modules": true, "--patch-module": true, "--limit-modules": true,
 }
 
+// joinJVMPairs 把后面跟着一个值的选项（jvmPairOptions）和它的值并成一项，别的原样。启动脚本、user_jvm_args.txt
+// （经 jvmOptions）和 variables.txt 的 JAVA_ARGS 都这样并，同一个参数在哪儿都算一项。
+func joinJVMPairs(toks []string) []string {
+	out := make([]string, 0, len(toks))
+	for k := 0; k < len(toks); k++ {
+		if jvmPairOptions[strings.ToLower(toks[k])] && k+1 < len(toks) {
+			out = append(out, toks[k]+" "+toks[k+1])
+			k++
+			continue
+		}
+		out = append(out, toks[k])
+	}
+	return out
+}
+
 // jvmOptions java 后面的参数里取出 JVM 参数：到 -jar、-m（后面是启动目标和给服务端的参数）或者第一个不是 - 开头的
-// （主类、@参数文件）为止。认不出的变量（%JAVA_OPTS%、$OPTS）多半是一串 JVM 参数，接着往下看，由 filterScriptJVM 说明为什么不带。
+// （主类、@参数文件）为止，成对的选项先并成一项（joinJVMPairs）。认不出的变量（%JAVA_OPTS%、$OPTS）多半是一串 JVM 参数，
+// 接着往下看，由 filterScriptJVM 说明为什么不带。
 func jvmOptions(toks []string) []string {
 	var opts []string
-	for k := 0; k < len(toks); k++ {
-		tok := toks[k]
+	for _, tok := range joinJVMPairs(toks) {
 		low := strings.ToLower(tok)
 		switch {
 		case low == "-jar" || low == "-m" || low == "--module":
 			return opts
-		case jvmPairOptions[low] && k+1 < len(toks):
-			opts = append(opts, tok+" "+toks[k+1])
-			k++
 		case strings.HasPrefix(tok, "-") || isUserJVMArgsRef(tok) || strings.ContainsAny(tok, "%$"):
 			opts = append(opts, tok)
 		default:
@@ -620,7 +648,7 @@ func reportPackScriptJVM(t *tasks.Task, inst *Instance, sj scriptJVM, found bool
 	case !found:
 		return
 	case errors.Is(err, errScriptTooLong):
-		t.Logf("%s 里的变量展开以后太长（一个变量或一行超过 %d KB，或者整份加起来超过 %d MB），按认不出办，里面的 JVM 参数一个都没带过来；需要的话到「设置 → 启动与内存」里自己加",
+		t.Logf("%s 里的变量或 @user_jvm_args.txt 展开以后太长（一个变量或一行超过 %d KB，或者整份加起来超过 %d MB），按认不出办，里面的 JVM 参数一个都没带过来；需要的话到「设置 → 启动与内存」里自己加",
 			sj.script, maxScriptLine>>10, maxScriptExpand>>20)
 		return
 	case err != nil:
@@ -635,7 +663,8 @@ const variablesFile = "variables.txt"
 
 // applyVariablesJVM ServerPackCreator 这类包的 JVM 参数不写在启动脚本里，写在 variables.txt 的 JAVA_ARGS 里（脚本只读变量）。
 // 照 applyScriptJVM 的同一套规矩带：内存按导入页上填的，安全的那几类带过来，别的不带、说清楚。
-// JAVA_ARGS 里写着 @user_jvm_args.txt 的，换成压缩包里那份参数文件里的（它是控制文件，不解压，文件夹里那份是安装器刚写的）。
+// JAVA_ARGS 里写着 @user_jvm_args.txt 的，换成压缩包里那份参数文件里的（它是控制文件，不解压，文件夹里那份是安装器刚写的）；
+// 成对的选项（--add-opens X）先并成一项，同启动脚本；展开以后太长的按认不出办（expandUserJVMArgs）。
 // 没写 JAVA_ARGS 的按启动脚本认（同 applyScriptJVM，脚本里写着 @user_jvm_args.txt 的照样换成压缩包里那份）；
 // 没有启动脚本、或者脚本里没有启动 Java 的那一行时，参数只可能在压缩包里的 user_jvm_args.txt。
 // 脚本里有那一行的不再单看 user_jvm_args.txt：脚本没引用它，服务端启动时也不读它。
@@ -643,7 +672,12 @@ func applyVariablesJVM(t *tasks.Task, inst *Instance, pack *modpack.Pack) {
 	files := modpack.ServerRootFiles(pack, []string{variablesFile, userJVMArgsFile}, 256<<10)
 	vars, hasVars := files[variablesFile]
 	if args := strings.TrimSpace(modpack.VariableOf(vars, "JAVA_ARGS")); args != "" {
-		sj := filterScriptJVM(expandUserJVMArgs(argfileTokens(args), files[userJVMArgsFile]))
+		opts, err := expandUserJVMArgs(joinJVMPairs(argfileTokens(args)), files[userJVMArgsFile])
+		if err != nil {
+			reportPackScriptJVM(t, inst, scriptJVM{script: variablesFile}, true, err)
+			return
+		}
+		sj := filterScriptJVM(opts)
 		sj.script = variablesFile
 		reportScriptJVM(t, inst, sj)
 		return

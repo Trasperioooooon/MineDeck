@@ -40,7 +40,8 @@ function partitionTasks(tasks, dismissed) {
       continue;
     }
     const pending = Math.floor(Number(raw.pendingCount) || 0);
-    const hasWarn = Array.isArray(raw.warnKinds) && raw.warnKinds.some(k => !PENDING_WARN_KINDS.has(k));
+    // 已取消的没做成什么，带着告警也不算「已完成，含提示」，和不带告警的一样折进已结束
+    const hasWarn = !raw.cancelled && Array.isArray(raw.warnKinds) && raw.warnKinds.some(k => !PENDING_WARN_KINDS.has(k));
     const failed = !raw.cancelled && !!raw.error;
     const isDismissed = dismissed.has(raw.id);
 

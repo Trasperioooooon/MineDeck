@@ -210,6 +210,7 @@ func serverOnlineMode(dir string, fallback bool) bool {
 // UUID 按 serverOnlineMode 算：正版的查 Mojang，查不到先写离线 UUID、给 whitelist-uuid 警告；离线的直接算。
 // 名单里已经有同名玩家的（整合包、服务端包自带的 whitelist.json，可能是在另一种正版验证设置下写的），用算出来的 UUID 盖掉那一条；
 // 正版却没查到的留着原来那条，不拿离线 UUID 去盖。名单里别的玩家原样留着。
+// 查的时候 ctx 结束了（用户取消、导入的总时限到了）不算没查到：直接回 ctx 的错，后面的玩家不写、不给警告。
 func writeInitialWhitelist(ctx context.Context, t *tasks.Task, dir string, players []string, fallbackOnline bool) error {
 	onlineMode := serverOnlineMode(dir, fallbackOnline)
 	wlPath := filepath.Join(dir, "whitelist.json")
@@ -221,6 +222,9 @@ func writeInitialWhitelist(ctx context.Context, t *tasks.Task, dir string, playe
 			switch {
 			case err == nil:
 				uuid = u
+			case ctx.Err() != nil:
+				// lookupOnlineUUIDQuick 只说没查到，看不出是不是 ctx 结束了，要看外面这个 ctx；它自己那 5 秒到了照旧算没查到
+				return ctx.Err()
 			case slices.ContainsFunc(readPlayerFile(wlPath), func(e PlayerEntry) bool { return strings.EqualFold(e.Name, name) }):
 				kept = append(kept, name)
 				continue
@@ -232,15 +236,17 @@ func writeInitialWhitelist(ctx context.Context, t *tasks.Task, dir string, playe
 			return fmt.Errorf("写入初始白名单失败：%w", err)
 		}
 	}
-	mode := "离线"
-	if onlineMode {
-		mode = "正版"
+	// 按实际写的分开说：正版服里查到正版 UUID 的、留着原来那条的、先写离线 UUID 的不是一回事
+	if !onlineMode {
+		t.Logf("已写入初始白名单（%d 位玩家，按离线模式算的 UUID）", len(players))
+	} else if n := len(players) - len(kept) - len(fallback); n > 0 {
+		t.Logf("已写入初始白名单（%d 位玩家，按正版模式查到的 UUID）", n)
 	}
-	t.Logf("已写入初始白名单（%d 位玩家，按%s模式算的 UUID）", len(players), mode)
 	if len(kept) > 0 {
 		t.Logf("没查到 %s 的正版 UUID，白名单里原来就有，留着原来那一条", strings.Join(kept, "、"))
 	}
 	if len(fallback) > 0 {
+		t.Logf("没查到 %s 的正版 UUID，先写入了离线 UUID", strings.Join(fallback, "、"))
 		t.AddWarning(tasks.Warning{
 			Kind:  "whitelist-uuid",
 			Title: fmt.Sprintf("%d 位白名单玩家未查到正版 UUID", len(fallback)),

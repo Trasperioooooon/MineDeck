@@ -160,6 +160,7 @@ func TestParkRestoreFailureIsReported(t *testing.T) {
 }
 
 // 包里的文件名：末尾是点或空格的（Windows 改名时去掉，落盘成 frpc.exe）、控制字符、Windows 保留设备名都不收。
+// 保留设备名按仓库共用的 winname 算（COM0、LPT0 也拦，和导入别的包一样）。
 func TestFlatNameRejectsTrickyNames(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{"frp_x/frpc", "frpc"},
@@ -177,7 +178,8 @@ func TestFlatNameRejectsTrickyNames(t *testing.T) {
 		{"COM1", ""},
 		{"com9.exe", ""},
 		{"LPT1.txt", ""},
-		{"COM0", "COM0"},
+		{"COM0", ""},
+		{"lpt0.exe", ""},
 		{"COM10", "COM10"},
 		{"console", "console"},
 		{"frpc:stream", ""},

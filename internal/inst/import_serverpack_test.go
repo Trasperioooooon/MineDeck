@@ -320,7 +320,60 @@ func TestApplyVariablesJVMExpandsUserArgs(t *testing.T) {
 	}
 }
 
-// 没写 JAVA_ARGS 的：先看压缩包里的 user_jvm_args.txt，没有再回头看启动脚本。
+// JAVA_ARGS 里后面跟一个值的选项（--add-opens X）和启动脚本、user_jvm_args.txt 里一样连值算一项「没带」，
+// 不拆成两项、把值也说成「只带 -XX:、-D、-X 开头的」；后面的 @user_jvm_args.txt 照样换成压缩包里那份（2026-12-05 复审）。
+func TestApplyVariablesJVMPairOptions(t *testing.T) {
+	m, _ := importEnv(t)
+	i, pack := jvmPackInst(t, "jvmpair", map[string]string{
+		"variables.txt":     "MINECRAFT_VERSION=1.20.1\nMODLOADER=Forge\nMODLOADER_VERSION=47.4.29\nJAVA_ARGS=\"--add-opens java.base/java.lang=ALL-UNNAMED @user_jvm_args.txt\"\n",
+		"user_jvm_args.txt": "-XX:+UseZGC\n",
+		"mods/a.jar":        "mod",
+	})
+	tk, _ := m.Tasks.New("导入服务端", []string{"解压服务端文件"})
+	applyVariablesJVM(tk, i, pack)
+	if !slices.Equal(i.ExtraJVM, []string{"-XX:+UseZGC"}) {
+		t.Errorf("应只带过来 -XX:+UseZGC：%q", i.ExtraJVM)
+	}
+	w := warningOf(tk, "script-jvm")
+	if w == nil || len(w.Items) != 1 || !strings.HasPrefix(w.Items[0].Name, "--add-opens java.base/java.lang=ALL-UNNAMED（") {
+		t.Errorf("--add-opens 连值应算一项没带：%+v", w)
+	}
+}
+
+// @user_jvm_args.txt 引用了很多遍：压缩包里那份只解析一次，展开出来的加起来超过 maxScriptExpand 就按认不出办、什么都不带，
+// 一路申请的内存有上限（同启动脚本的变量，A43）。以前每遇到一次就整份重新解析、整份追加：variables.txt 的 JAVA_ARGS
+// 里写上一万多次、参数文件写满 256 KB，几 KB 的压缩包就能把进程撑爆（2026-12-05 复审）。这里一百多 KB 的参数文件引用一百次，
+// 以前要申请三百多 MB，现在八 MB 上下。
+func TestUserJVMArgsRefsExpandBudget(t *testing.T) {
+	const vars = "MINECRAFT_VERSION=1.20.1\nMODLOADER=Forge\nMODLOADER_VERSION=47.4.29\n"
+	user := strings.Repeat("-XX:+UseG1GC ", 10<<10) + "\n" // 一份就是一万个参数
+	refs := strings.TrimSpace(strings.Repeat("@user_jvm_args.txt ", 100))
+	for name, files := range map[string]map[string]string{
+		"variables.txt 的 JAVA_ARGS": {"variables.txt": vars + "JAVA_ARGS=\"" + refs + "\"\n", "user_jvm_args.txt": user, "mods/a.jar": "mod"},
+		"启动脚本": {
+			"variables.txt": vars, "start.bat": "@echo off\r\njava " + refs + " -jar server.jar\r\n", "user_jvm_args.txt": user, "mods/a.jar": "mod",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _ := importEnv(t)
+			i, pack := jvmPackInst(t, "jvmrefs", files)
+			tk, _ := m.Tasks.New("导入服务端", []string{"解压服务端文件"})
+			got := allocDuring(func() { applyVariablesJVM(tk, i, pack) })
+			if len(i.ExtraJVM) != 0 || warningOf(tk, "script-jvm") != nil {
+				t.Errorf("展开超了上限应什么都不带：%d 个 %+v", len(i.ExtraJVM), warningOf(tk, "script-jvm"))
+			}
+			if log := strings.Join(tk.Snapshot().Log, "\n"); !strings.Contains(log, "展开以后太长") {
+				t.Errorf("日志里应说展开以后太长：\n%s", log)
+			}
+			if got > 32<<20 {
+				t.Errorf("申请了 %d MB 内存：参数文件应只解析一次，展开到上限就该停下", got>>20)
+			}
+		})
+	}
+}
+
+// 没写 JAVA_ARGS 的：先按启动脚本认；没有启动脚本、或者脚本里没有启动 Java 的那一行时，才单看压缩包里的 user_jvm_args.txt
+// （脚本里有那一行、又没引用它的，服务端启动时不读它）。
 // ServerPackCreator 的 start.bat 只是转去跑 start.ps1：这时参数本来就写在 variables.txt 里，不报「认不出启动 Java 的那一行」。
 func TestApplyVariablesJVMFallbacks(t *testing.T) {
 	const vars = "MINECRAFT_VERSION=1.20.1\nMODLOADER=Forge\nMODLOADER_VERSION=47.4.29\nJAVA=\"java\"\n"
