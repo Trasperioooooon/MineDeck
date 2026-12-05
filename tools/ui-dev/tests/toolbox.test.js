@@ -583,6 +583,40 @@ module.exports = {
     await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "同样的选择再验证一次能通过", 15000);
   },
 
+  "整合包转服务端包：信任站点后重新下载没做完时退回上一次的结果，选择还在、能再点一次": async t => {
+    await t.state({ toolbox: { spTrustFail: "连接被重置" } });
+    const page = await t.open("#/toolbox/serverpack");
+    const jei = '.tb-sprow[data-file="jei-1.20.1-15.3.0.jar"]';
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "信任.zip", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    await page.click(`${jei} .k-sw`);
+
+    await page.click("#sp-trust");
+    await t.until(() => page.locator(".tb-sp1 .tb-spprog").isVisible(), "信任以后重新分析");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "没做完时应回到第 2 步、用上一次的结果", 15000);
+    const msg = (await page.locator(".tb-sp2 .tb-msg").textContent()) || "";
+    t.ok(msg.includes("已退回上一次的分析结果") && !msg.includes("连接被重置"), "底条应说清楚退回了上一次的结果：" + msg);
+    t.ok(await page.locator('.tb-sp2 .tb-strip [aria-label="复制报错信息"]').isVisible(), "原文收进「复制报错信息」");
+    t.ok(await page.locator(`${jei}.is-off`).isVisible() && await page.locator(`${jei} .tb-ftag`).isVisible(), "刚才改的模组开关还在");
+    t.ok(await page.locator("#sp-trust").isVisible(), "还能再点一次信任并重新下载");
+    t.eq(Object.keys(t.mock.state.toolbox.sp.sessions).length, 1, "会话不该被删掉");
+
+    await page.click("#sp-trust");
+    await t.until(() => page.locator(".tb-sp1 .tb-spprog").isVisible(), "再点一次又重新分析");
+    await page.click('.tb-sp1 .tb-spprog [aria-label="取消"]');
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "取消以后也回到第 2 步", 15000);
+    t.ok(t.mock.state.taskList.slice(-1)[0].error.includes("上一次的分析结果原样保留"), "取消的任务说上一次的结果留着");
+    t.eq(((await page.locator(".tb-sp2 .tb-msg").textContent()) || "").trim(), "", "取消的不用报错");
+    t.ok(await page.locator(`${jei}.is-off`).isVisible(), "取消以后刚才的选择也还在");
+
+    await t.state({ toolbox: { spTrustFail: "" } });
+    await page.click("#sp-trust");
+    await t.until(() => page.locator(".tb-sp1 .tb-spprog").isVisible(), "第三次重新分析");
+    await t.until(async () => (await page.locator(".tb-sp2").isVisible()) && (await page.locator("#sp-trust").count()) === 0, "做完以后没有待信任的站点了", 15000);
+    t.eq(await page.locator(`${jei}.is-off`).count(), 0, "做完以后之前的处置作废、回到默认");
+  },
+
   "整合包转服务端包：局域网灰掉本机操作，验证不通过显示原因，改分类后标已改动": async t => {
     await t.state({ local: false, toolbox: { spVerifyPass: false } });
     const page = await t.open("#/toolbox/serverpack");

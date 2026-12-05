@@ -4242,7 +4242,7 @@ function handler(state, ui, portOf) {
           if (fromNext || !/^task-\d+$/.test(seg[3])) return err(res, 404, "任务不存在");
         }
         if (ce && ce.kind === "serverpack") spTick(state, ce); // 整合包转服务端包：每查一次往前走一步（取消也在里面收尾）
-        if (ce && ce.cancelling && ++ce.cancelPolls >= 2) {
+        if (ce && ce.kind !== "serverpack" && ce.cancelling && ++ce.cancelPolls >= 2) { // 整合包转服务端包的取消由 spTick 收尾（再数一遍就提前结束了，会话不退回）
           const steps = (ce.steps || [{ name: "下载 Java 21 运行时", status: "done" }, { name: "下载 Paper 1.21.4 核心", status: "running" }, { name: "同意 EULA 并生成配置", status: "pending" }])
             .map(x => x.status === "running" ? { ...x, status: "cancelled" } : x);
           Object.assign(ce, { cancelling: false, ended: true, cancelled: true, error: "已取消，没有创建服务器", steps, label: "", log: [...(ce.log || []), "已取消，没有创建服务器"] });

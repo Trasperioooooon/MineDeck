@@ -67,6 +67,7 @@ export function mountServerPack(ctx) {
     taskWhat: "", // analyze、verify、build
     snap: null, // 正在跑的任务快照
     choices: {}, // 文件名 → 是否禁用（只记和默认不一样的）
+    trustPrev: null, // 点「信任并重新下载」前的 choices：重新下载没做完（后端退回上一次的结果）时放回去
     opts: defaultOpts(),
     eula: false,
     xmx: 4096,
@@ -221,12 +222,23 @@ export function mountServerPack(ctx) {
       st.taskId = "";
       await loadView();
       if (destroyed) return;
-      // 验证的结论（通过、没通过、没跑完）在第 3 步的结果里说；只有连一条结果都没记下时才在底条说
-      if (snap.error && !snap.cancelled && (what !== "verify" || !(st.view && st.view.verify))) {
-        st.err = errSummary(what === "build" ? "生成服务端包失败" : what === "verify" ? "开服验证没能完成" : "分析整合包失败", taskErr(snap));
+      const v = st.view;
+      const back = what === "analyze" && !!snap.error && !!v && v.state === "ready"; // 信任站点后的重新下载没做完，后端退回了上一次的结果
+      if (what === "analyze") {
+        if (v && v.state === "ready") st.step = 1;
+        if (back) {
+          if (st.trustPrev) st.choices = st.trustPrev;
+          else restorePlan(); // 中途离开过这一页：按记录还原
+          savePlan();
+        }
+        st.trustPrev = null;
       }
-      if (what === "analyze" && st.view && st.view.state === "ready" && !snap.error) {
-        st.step = 1;
+      // 验证的结论（通过、没通过、没跑完）在第 3 步的结果里说；只有连一条结果都没记下时才在底条说
+      if (snap.error && !snap.cancelled && (what !== "verify" || !(v && v.verify))) {
+        st.err = back
+          // 任务的报错开头已经说过一遍「上一次的结果留着」，这里不再接原文，只接 errhint 的建议（有的话）
+          ? errSummary("重新下载没有完成，已退回上一次的分析结果", { raw: snap.error, hint: snap.errHint || "重新下载没有完成，已退回上一次的分析结果" })
+          : errSummary(what === "build" ? "生成服务端包失败" : what === "verify" ? "开服验证没能完成" : "分析整合包失败", taskErr(snap));
       }
       renderStep();
     }, POLL_MS);
@@ -534,7 +546,8 @@ export function mountServerPack(ctx) {
     try {
       const r = await ctx.api.post(`/api/toolbox/serverpack/${encodeURIComponent(st.sid)}/trust`, { hosts });
       if (destroyed) return;
-      st.choices = {};
+      st.trustPrev = st.choices;
+      st.choices = {}; // 重新分析做完以后之前的处置作废
       savePlan();
       st.step = 0;
       st.view = { ...st.view, state: "analyzing" };
