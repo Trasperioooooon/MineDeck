@@ -31,6 +31,7 @@ import {
   togglePin,
 } from "../../parts/inst-util.js";
 import { openPendingDialog } from "../../parts/pending-dialog.js";
+import { openReinstallCoreDialog, reinstallWhyOf } from "../../parts/reinstall-core-dialog.js";
 import { mountConsole } from "./console.js";
 
 export const styles = ["pages/inst.css"];
@@ -597,6 +598,7 @@ export function mount(ctx) {
       onclick: e => {
         e.stopPropagation();
         const stopped = inst.status === "stopped";
+        const rcWhy = reinstallWhyOf(inst);
         openMenu(moreBtn, [
           {
             label: "打开服务器文件夹",
@@ -618,6 +620,14 @@ export function mount(ctx) {
             disabled: !stopped,
             reason: !stopped ? "需先停止服务器" : "",
             onSelect: () => ctx.run(() => openExportDialog(ctx, inst, { local })),
+          },
+          {
+            // B5-34：开着时同导出、删除灰着；核心是「其他」、没记下构建号的灰着说后端给的原因
+            label: "重新安装核心…",
+            icon: "refresh",
+            disabled: !!rcWhy,
+            reason: rcWhy,
+            onSelect: () => ctx.run(() => openReinstallCoreDialog(ctx, inst)),
           },
           { sep: true },
           {

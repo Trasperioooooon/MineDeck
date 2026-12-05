@@ -783,6 +783,14 @@
 }
 .in-dga.in-dgj:hover { background: var(--accent-solid-hov); }
 .in-dga.in-dgj.is-busy { opacity: var(--op-dim); cursor: default; }
+/* 「重新安装核心」（B5-34）没停时灰着也能点、点了弹原因：同共用件灰着的键，去掉强调色换次要底加淡字 */
+.in-dga.in-dgr[aria-disabled="true"],
+.in-dga.in-dgr[aria-disabled="true"]:hover {
+  background: var(--term-field);
+  color: var(--term-muted);
+  opacity: var(--op-disabled);
+  cursor: not-allowed;
+}
 .in-dgm .ico, .in-dga .ico { width: 14px; height: 14px; }
 .in-dgm .ico { transition: transform var(--dur-slide) var(--ease-slide); }
 .in-dg.is-open .in-dgm .ico { transform: rotate(180deg); }
@@ -1067,3 +1075,9 @@
 .in-pend-fold:hover { background: var(--hover); color: var(--text); }
 .in-pend-fold .ico { transition: transform var(--dur-slide) var(--ease-slide); }
 .in-pend-fold.is-open .ico { transform: rotate(180deg); }
+
+/* 重新安装核心的确认框（B5-34，草图 askReinstall）：第一句正文色（要装的是哪个），第二句淡（什么不变），核心不是 MineDeck 装的多一句警告色 */
+.in-rc-p { color: var(--text); }
+.in-rc-p + .in-rc-p { margin-top: var(--sp-6); }
+.in-rc-p.is-dim { color: var(--muted); }
+.in-rc-p.is-warn { color: var(--warning-text); }

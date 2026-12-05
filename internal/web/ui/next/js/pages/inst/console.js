@@ -2,7 +2,7 @@
 // - 实时 SSE：GET /api/instances/{name}/console?expand=1，\x01 前缀行按补全省略堆栈淡色渲染；
 // - 工具栏：Aa 字号与编码浮层（PUT .../settings consoleEncoding）、复制全部、导出 TXT（GET .../console/text?download=1）、
 //   打开日志与崩溃报告文件夹、自动滚动开关、实时过滤框（Esc 清空）；
-// - 终端内本地诊断横幅（GET .../diag，页头已有启动失败提示时过滤 start-failed）；
+// - 终端内本地诊断横幅（GET .../diag，页头已有启动失败提示时过滤 start-failed；javaBroken 给「重新下载 Java」，coreBroken 给「重新安装核心」）；
 // - 命令行（停服灰掉不能输入，支持 Tab/上下键命令与在线玩家补全、历史翻页、T / / 全局聚焦）。
 
 import { isLeft, streamURL } from "../../core/api.js";
@@ -19,6 +19,7 @@ import { createSwitch } from "../../kit/switch.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { readStorage, writeStorage } from "../../parts/inst-util.js";
+import { openReinstallCoreDialog, reinstallWhyOf } from "../../parts/reinstall-core-dialog.js";
 
 const FS_KEY = "amh_console_fs";
 const HIST_KEY_PREFIX = "amh_console_hist_";
@@ -399,6 +400,11 @@ export function mountConsole(ctx, shell) {
 
   // ---- 诊断横幅 ----
   let javaRedlBusy = false;
+  let rcBtn = null; // 核心文件缺失或已损坏（core-broken）时横幅上的「重新安装核心」，同「···」里那一项（B5-34）
+
+  function syncRcBtn() {
+    if (rcBtn) setHold(rcBtn, reinstallWhyOf(inst));
+  }
 
   async function redownloadBrokenJava(major, btn) {
     if (javaRedlBusy || !major) return;
@@ -444,6 +450,7 @@ export function mountConsole(ctx, shell) {
   function renderDiag() {
     if (diagVScroll) { diagVScroll.destroy(); diagVScroll = null; }
     diagSlot.replaceChildren();
+    rcBtn = null;
     if (diagClosed || !diagData || !Array.isArray(diagData.findings)) return;
     const hideStartFailed = inst && inst.status === "stopped" && !!inst.lastStartError;
     const findings = diagData.findings.filter(f => !(hideStartFailed && f && (f.rule === "start-failed" || f.id === "start-failed")));
@@ -486,6 +493,16 @@ export function mountConsole(ctx, shell) {
       if (!local) setHold(jbBtn, "重新下载 Java 仅支持在运行 MineDeck 的电脑上操作");
     }
 
+    // 核心文件缺失或已损坏：直接给「重新安装核心」，点了同「···」里那一项（先弹确认框；没停时照灰着的规矩弹原因）
+    rcBtn = findings.some(f => f && f.coreBroken)
+      ? h("button", {
+          type: "button",
+          class: "in-dga in-dgj in-dgr",
+          onclick: () => ctx.run(() => openReinstallCoreDialog(ctx, inst)),
+        }, h("span", { html: icon("refresh") }).firstElementChild, document.createTextNode("重新安装核心"))
+      : null;
+    syncRcBtn();
+
     const head = h("div", { class: "in-dgh" },
       h("span", { class: "in-dgi", "data-tip": "由本地规则离线分析，未联网", html: icon("warn") }),
       h("div", { class: "in-dgt" },
@@ -501,6 +518,7 @@ export function mountConsole(ctx, shell) {
       }) : null,
       moreBtn,
       jbBtn,
+      rcBtn,
       aiConfigured ? h("button", {
         type: "button",
         class: "in-dga",
@@ -844,6 +862,7 @@ export function mountConsole(ctx, shell) {
       if (inst && inst.consoleEncoding && !cpop) encoding = inst.consoleEncoding;
       syncLocalButtons();
       syncStoppedState();
+      syncRcBtn();
       if ((inst && inst.status) !== prevStatus || (inst && inst.lastStartError) !== prevErr) {
         diagClosed = false;
         ctx.run(loadExtras);
