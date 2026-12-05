@@ -194,18 +194,19 @@ func (c frpcChannel) keepCurrent(con *procutil.Console, dir, exe string, skip []
 		return exe, nil
 	}
 	local, stamped := readFrpcStamp(exe, c.stamp)
-	if !stamped {
-		local = rel.probe(exe)
-	}
-	if local == rel.ver {
-		if !stamped {
-			c.writeStamp(con, exe, rel.ver)
-		}
+	if stamped && local == rel.ver {
 		return exe, nil
 	}
+	// 刚换失败过的先看这个：没有版本记录的旧文件不用每次启动都再问一遍版本（OpenFrp 要运行一次 frpc -v）
 	if c.failedRecently(rel.ver) {
 		con.Append(fmt.Sprintf("[MineDeck] 前面换成%s当前的 frpc（%s）没成，%d 分钟之内不再重试，先用已有的启动", c.name, rel.ver, int(frpcRetryAfter/time.Minute)))
 		return exe, nil
+	}
+	if !stamped {
+		if local = rel.probe(exe); local == rel.ver {
+			c.writeStamp(con, exe, rel.ver)
+			return exe, nil
+		}
 	}
 	have := "读不出版本"
 	if local != "" {
