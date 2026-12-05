@@ -32,6 +32,8 @@
     friend: { name: "生存服 · 朋友", core: "paper", label: "Paper", mc: "1.21.4", detail: "paper" },      // 详情页、设置页里的那台
     handed: { name: "朋友的生存服", core: "paper", label: "Paper", mc: "1.21.4", detail: "paper", pack: "生存服-朋友-交接包-20261127-221530.mdpack" },
     sky: { name: "空岛服", core: "purpur", label: "Purpur", mc: "1.21.4", detail: "paper", zip: "空岛服务端.zip" },
+    // 只带启动脚本、没装加载器的服务端包（kind=server&core=install）：核心版本同仿真后端 tools/ui-dev/server.js 里的那份
+    twilight: { name: "暮色森林服", core: "forge", label: "Forge", mc: "1.20.1", detail: "forge", zip: "暮色森林-ServerPack-1.20.1.zip" },
   };
   const JDK21 = "MineDeck\\runtimes\\java\\jdk-21.0.5+11\\bin\\java.exe";
   const NET_HINT = "网络请求超时，请检查网络或代理后再试", DISK_HINT = "磁盘剩余空间不足，请清理磁盘空间或更换存放位置后再试";
@@ -310,6 +312,35 @@
     fail: { pre: ["清华镜像下载失败（读取超时），切换至 Adoptium 官方源"], err: "多次尝试后仍下载失败（github.com: 读取超时；objects.githubusercontent.com: 读取超时）", hint: NET_HINT,
       leftover: `remove ${COPY_DIR}\\world\\session.lock: The process cannot access the file because it is being used by another process.` },
   });
+  // 只带启动脚本、没装加载器的服务端包（&core=install，12-05 加的这条路，导入页上叫「服务端包（加载器导入时安装）」，inst/import_serverpack.go）：
+  // 核心不在包里，先照包内声明的版本走新建那六步装好核心，再把包里的文件解上去，一共七步（Go 里是 createSteps 加 serverImportSteps[0]）。
+  // 程序里和现成服务端是同一类任务（server-in），页头那句还是「正在解压服务端文件并准备 Java」，和实际步骤对不上。
+  // 这里提议换两句（12-05，等作者定）：页头那句说明（进标题悬停）和取消确认框（同新建：先下载、跑安装器，不是「未解压完」）；别的说法同现成服务端。
+  // Forge 的下载、安装器那几步照 forgeOps；进行中、慢、失败停在预放置原版服务端（server.jar）那里。部分完成这一稿没画（告警同现成服务端）。
+  const CORE = QS.get("core") === "install" ? "install" : "bundled";
+  if (CORE === "install") Object.assign(KINDS.server, {
+    srv: SRV.twilight,
+    T: { ...KINDS.server.T, sub: "正在准备 Java、按包内声明的版本安装服务端，再解压压缩包中的存档、模组、插件和配置。" },
+    ask: { ...KINDS.server.ask, body: "将删除未建完的文件夹，已下载的文件会保留在缓存中。" },
+    steps: [...CREATE_STEPS, "解压服务端文件"],
+    ops: () => [
+      { s: 0 }, { l: "MC 1.20.1 需要 Java 17（来自官方元数据）" },
+      { s: 1 }, { l: "使用本机已安装的 Java 17（17.0.13）：MineDeck\\runtimes\\java\\jdk-17.0.13+11\\bin\\java.exe" }, { l: "Java 就绪：MineDeck\\runtimes\\java\\jdk-17.0.13+11\\bin\\java.exe" },
+      { s: 2 }, { p: "下载 forge-1.20.1-47.4.29-installer.jar", b: 7.1 * MB }, { l: "预放置原版服务端（加速安装器）" },
+      { m: "cancel", f: .3 }, { m: "run", f: .46 }, { m: "slow", f: .46 }, { m: "fail", f: .46 }, { p: "下载 server.jar", b: 47.4 * MB },
+      { s: 3 }, { l: "运行官方安装器（将从网络下载依赖库，耗时视网络情况可能需数分钟）…" },
+      { l: "[安装器] JVM info: Eclipse Adoptium - 17.0.13 - 17.0.13+11" }, { l: "[安装器] Target Directory: ." }, { l: "……（已省略中间 236 行）……" },
+      { l: "[安装器] The server installed successfully" }, { l: "启动目标：args:@libraries/net/minecraftforge/forge/1.20.1-47.4.29/win_args.txt" },
+      { s: 4 }, { s: 5 },
+      { s: 6 }, { l: "Forge 1.20.1 已安装完成，开始解压压缩包中的存档、模组与配置（文件位于压缩包顶层）" }, { l: "已解压 1069 个文件" },
+      { l: "端口已设为 25565，白名单：关闭。正版验证（开启）与允许飞行（关闭）沿用压缩包中 server.properties 的设置" },
+      { l: "服务端导入完成 ✔ 已沿用压缩包中的存档、模组与配置，Forge 已按包内声明的版本（1.20.1-47.4.29）安装" },
+    ],
+    slow: { idle: 47 },
+    fail: { pre: ["从 bmclapi2.bangbang93.com 下载 server.jar 失败（读取超时），将切换至下一个下载源或稍后重试"],
+      err: "多次尝试后仍下载失败（bmclapi2.bangbang93.com: 读取超时；piston-data.mojang.com: 读取超时）", hint: NET_HINT,
+      leftover: "remove MineDeck\\servers\\暮色森林服\\libraries: The process cannot access the file because it is being used by another process." },
+  });
   // 并进「没装上的文件」那一块的两条告警（同一件事程序说了三遍：「N 个文件需手动补装」「N 个文件待处理」和处理面板），说明进那一格分段的悬停
   const PEND_TIP = "这些文件无法自动下载，需逐项选择处理方式：用本地文件代替、跳过，或在确认第三方站点可信后下载。已跳过的文件后续仍可在服务器详情页处理。";
   const ACT = { skip: "跳过", local: "用本地文件代替", trust: "信任站点并下载" };
@@ -318,7 +349,7 @@
   // 每种任务哪几种状态程序里真会出现：取消只有新建、导入整合包、导入服务端（程序里有取消键）和换地图（取消键在换地图那页，这页上只看得到结果），
   // 加上复制一份再接管（11-29，取消只删复制的那份；原位接管照旧不能取消）；
   // 部分完成只有导入整合包（没装上的文件）、接管（log4j）、导入服务端（版本号、JVM 参数）、待装清单（没下载成的）。切不出来的组合在切换条上灰掉，硬写进地址时落到「进行中」
-  const CAN_CX = ["create", "pack", "server", "map", ...(PLACE === "copy" ? ["adopt"] : [])], CAN_PART = ["pack", "adopt", "server", "cart"];
+  const CAN_CX = ["create", "pack", "server", "map", ...(PLACE === "copy" ? ["adopt"] : [])], CAN_PART = ["pack", "adopt", ...(CORE === "bundled" ? ["server"] : []), "cart"];
   const NET_SLOW = ["create", "import"]; // 只有下载服务端核心（inst.fetchToInstance，导入交接包经 FetchArtifact 也走它）和 Forge 安装器报 NetRetry；这两种的「慢」停在下核心那里，别的卡住只会是「多久没有新进度」
   const STATES = { running: "进行中", slow: "慢", done: "完成", failed: "失败", cancelled: "取消", partial: "部分", lost: "连不上", gone: "不存在" };
   const legal = (k, s) => s === "cancelled" ? CAN_CX.includes(k) : s === "partial" ? CAN_PART.includes(k) : true;
@@ -974,7 +1005,7 @@
     const th = document.documentElement.dataset.theme;
     const kinds = Object.entries(KINDS).map(([k, K]) => a(href(q => { q.set("kind", k); if (!legal(k, ST)) q.delete("st"); }), K.label, k === KIND, "",
       k === "pack" ? "导入整合包（Go 里现在和新建是同一类任务、多两步，作者 11-29 定后端给它自己的种类；有文件没装上的「部分」只在这一种）" : ""));
-    const naTip = s => s === "cancelled" ? (KIND === "adopt" ? "在原位置接管不能取消（没有取消键），切过去会落到「进行中」；复制一份再接管的能取消" : "这类任务程序里不能取消（没有取消键），切过去会落到「进行中」") : s === "partial" ? (KIND === "create" ? "从零创建不会有没装上的文件；看「整合包」" : "这类任务没有要单独处理的结果（要留意的只写在日志里）") : "";
+    const naTip = s => s === "cancelled" ? (KIND === "adopt" ? "在原位置接管不能取消（没有取消键），切过去会落到「进行中」；复制一份再接管的能取消" : "这类任务程序里不能取消（没有取消键），切过去会落到「进行中」") : s === "partial" ? (KIND === "create" ? "从零创建不会有没装上的文件；看「整合包」" : KIND === "server" ? "导入时才装核心的服务端包，部分完成的提示同现成服务端，这一稿没单独画；看「核心：包里带」" : "这类任务没有要单独处理的结果（要留意的只写在日志里）") : "";
     const sts = Object.entries(STATES).map(([s, label]) => a(href(q => q.set("st", s)), label, s === ST, legal(KIND, s) ? "" : "na", legal(KIND, s) ? "" : naTip(s)));
     $("#tk2-sk").innerHTML = `<b>草图</b><b>主题</b>${a(href(q => q.delete("theme")), "深", th === "dark")}${a(href(q => q.set("theme", "light")), "浅", th === "light")}<i></i>`
       + `<b>任务</b>${kinds.join("")}<i></i><b>状态</b>${sts.join("")}`;
@@ -984,6 +1015,9 @@
     // 接管放在哪（11-29）：复制一份再接管（默认）/ 在原位置接管。原位不能取消，停在「取消」时换过去落回「进行中」
     if (KIND === "adopt") ex.push(`<b>放在</b>${a(href(q => q.set("place", "copy")), "复制", PLACE === "copy", "", "复制到 MineDeck 的服务器文件夹再接管：多「复制服务器文件」一步，能取消")}`
       + `${a(href(q => { q.set("place", "inplace"); if (ST === "cancelled") q.delete("st"); }), "原位", PLACE === "inplace", "", "在原位置接管：不复制，不能取消")}`);
+    // 服务端包里带不带装好的核心（12-05）：包里带（现成服务端，四步）/ 导入时装（只带启动脚本的服务端包，七步，副标题和取消确认框是提议的说法）
+    if (KIND === "server") ex.push(`<b>核心</b>${a(href(q => q.delete("core")), "包里带", CORE === "bundled", "", "现成服务端：核心在压缩包里，解压、识别以后直接用（四步）")}`
+      + `${a(href(q => { q.set("core", "install"); if (ST === "partial") q.delete("st"); }), "导入时装", CORE === "install", "", "只带启动脚本的服务端包：先按包内声明的版本安装加载器，再解压包里的文件（七步；页头说明和取消确认框是 12-05 提议的说法，等作者定）")}`);
     if (ST !== "gone" && ST !== "lost") ex.push(`<a href="${href(q => q.set("play", "1"))}" title="从第一步自动走到这个状态的结尾（失败就在出错那一步停下，慢就在那里卡一会儿再接着走）">▶ 跑一遍</a>`);
     if (KIND === "create" && ["running", "done"].includes(ST)) ex.push(`<a href="${href(q => { q.set("play", "1"); q.set("cart", "1"); q.set("st", "done"); q.set("enter", "1"); })}" title="从向导的「创建服务器」进来，第二步挑过插件：建好以后接着装待装清单">从向导进来 · 带清单</a>`);
     if (ST === "slow" && NET_SLOW.includes(KIND)) ex.push(`<b>慢</b>${a(href(q => q.delete("why")), "在重试", WHY === "net")}${a(href(q => q.set("why", "idle")), "没进度", WHY === "idle")}`);
