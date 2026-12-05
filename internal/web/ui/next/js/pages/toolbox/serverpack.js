@@ -1,6 +1,7 @@
 // 整合包转服务端包（#/toolbox/serverpack），4 步：选择整合包 → 确认模组分类 → 开服验证 → 生成服务端包。
 // 分析、开服验证、生成三件事是后台任务（kind serverpack），这一页轮询任务看进度、能取消；任务页也看得到。
 // 这次转换的编号存在 sessionStorage，离开再回来接着用；后端只留最近两次，过期了就从第一步重来。
+// 回来时模组开关和净化选项按后端记着的生成、验证时的还原（没有记录、或者任务还在跑时按 sessionStorage 里记的），有生成结果回第 4 步、有验证结果回第 3 步。
 // 选本机的游戏文件夹、存进文件夹、直接导入只限本机，局域网打开时灰掉并说原因。接口见 docs/设计与参考/API.md「工具箱」。
 
 import { isLeft, streamURL } from "../../core/api.js";
@@ -19,6 +20,7 @@ import { svg as coreSvg } from "../../lib/pixel16.js";
 import { setPendingDraft } from "../stage3-shared/handoff.js";
 
 const SS_KEY = "md_tb_serverpack";
+const SS_PLAN = "md_tb_serverpack_plan"; // 这一页的选择 { sid, choices, opts }
 const STEPS = ["选择要转换的整合包", "确认服务端使用的模组", "开服验证", "生成服务端包"];
 const GROUPS = [
   { id: "server", title: "服务端也要的", tip: "带服务端内容（方块、物品、配方、网络包等）或在双端必留名单中，服务端保留" },
@@ -155,7 +157,40 @@ export function mountServerPack(ctx) {
     st.opts = defaultOpts();
     st.eula = false;
     st.savedPath = "";
-    try { sessionStorage.removeItem(SS_KEY); } catch { /* ignore */ }
+    try { sessionStorage.removeItem(SS_KEY); sessionStorage.removeItem(SS_PLAN); } catch { /* ignore */ }
+  }
+
+  // 选择（模组开关、净化选项）跟着会话编号记一份：验证、生成还在跑时离开再回来，后端还没有这次的记录，靠它接上
+  function savePlan() {
+    try { sessionStorage.setItem(SS_PLAN, JSON.stringify({ sid: st.sid, choices: st.choices, opts: st.opts })); } catch { /* ignore */ }
+  }
+
+  function readPlan() {
+    try {
+      const p = JSON.parse(sessionStorage.getItem(SS_PLAN) || "null");
+      return p && p.sid === st.sid ? p : null;
+    } catch { return null; }
+  }
+
+  // 一条验证或生成的记录当时的选择（只记和默认处置不一样的，同 st.choices）
+  function planFrom(rec) {
+    const off = new Set(rec.disabledFiles || []);
+    const choices = {};
+    for (const m of mods()) if (off.has(m.file) !== !!m.disable) choices[m.file] = off.has(m.file);
+    return { choices, opts: rec.options };
+  }
+
+  // 回到这一页时还原选择：后端的记录为准（有生成结果按生成时的，否则按验证时的），sessionStorage 兜底；任务还在跑时反过来，
+  // 后端这时还没有这一次的记录（可能还留着上一次的）。会话里已经没有的文件名丢掉，不然验证、生成会被拒。
+  function restorePlan() {
+    const v = st.view;
+    const rec = v.build || v.verify;
+    const saved = readPlan();
+    const p = v.busy ? saved || (rec && planFrom(rec)) : (rec && planFrom(rec)) || saved;
+    if (!p) return;
+    const known = new Set(mods().map(m => m.file));
+    st.choices = Object.fromEntries(Object.entries(p.choices || {}).filter(([f, d]) => known.has(f) && typeof d === "boolean"));
+    st.opts = { ...defaultOpts(), ...(p.opts || {}) };
   }
 
   // 新的一次转换建好了才丢掉上一次的：新来源被拒（没有 mods、原版包、已经是服务端包）时上一次的照旧能用。后端也只留最近两次。
@@ -422,6 +457,7 @@ export function mountServerPack(ctx) {
             row.classList.toggle("is-off", dis);
             tag.hidden = !Object.prototype.hasOwnProperty.call(st.choices, m.file);
             paintCnt();
+            savePlan();
           },
         });
         stepCleanup.push(() => sw.destroy && sw.destroy());
@@ -449,7 +485,7 @@ export function mountServerPack(ctx) {
         label,
         tip,
         checked: !!st.opts[key],
-        onChange: on => { st.opts[key] = on; },
+        onChange: on => { st.opts[key] = on; savePlan(); },
       });
       stepCleanup.push(() => sw.destroy && sw.destroy());
       return sw.el;
@@ -494,6 +530,7 @@ export function mountServerPack(ctx) {
       const r = await ctx.api.post(`/api/toolbox/serverpack/${encodeURIComponent(st.sid)}/trust`, { hosts });
       if (destroyed) return;
       st.choices = {};
+      savePlan();
       st.step = 0;
       st.view = { ...st.view, state: "analyzing" };
       watchTask(r.taskId, "analyze");
@@ -820,11 +857,13 @@ export function mountServerPack(ctx) {
     st.sid = saved;
     await loadView();
     if (destroyed || !st.view) { renderStep(); return; }
-    if (st.view.busy && st.view.taskId) {
-      watchTask(st.view.taskId, st.view.busy);
-      st.step = st.view.busy === "verify" ? 2 : st.view.busy === "build" ? 3 : 0;
-    } else if (st.view.state === "ready") {
-      st.step = 1;
+    const v = st.view;
+    if (v.state === "ready") restorePlan();
+    if (v.busy && v.taskId) {
+      watchTask(v.taskId, v.busy);
+      st.step = v.busy === "verify" ? 2 : v.busy === "build" ? 3 : 0;
+    } else if (v.state === "ready") {
+      st.step = v.build ? 3 : v.verify ? 2 : 1;
     }
     renderStep();
   });

@@ -494,6 +494,52 @@ module.exports = {
     t.eq(await page.locator('.tb-sp4 .tb-env:has-text("已保存")').count(), 0, "不该留着上一个包的「已保存」");
   },
 
+  "整合包转服务端包：改过选择、验证或生成时去别的页再回来（含任务页的「返回工具箱」、刷新），结果都还对得上": async t => {
+    const page = await t.open("#/toolbox/serverpack");
+    const next = () => page.click(".tb-nav .wbtn-next");
+    const go = hash => page.evaluate(h => { location.hash = h; }, hash);
+    const sess = () => Object.values(t.mock.state.toolbox.sp.sessions)[0];
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "回来.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    await page.click('.tb-sprow[data-file="jei-1.20.1-15.3.0.jar"] .k-sw');
+    await page.click('.tb-spopts .k-sw-row:has-text("去除光影") .k-sw');
+    await next();
+    await page.click("#sp-eula .k-sw");
+    await next();
+    await t.until(() => page.locator(".tb-sp3 .tb-spprog").isVisible(), "验证中");
+
+    // 验证还在跑时去首页再回来：任务没人查就不往前走，回来接着看，跑完的结果对得上刚才的选择
+    await go("#/");
+    await t.until(async () => (await page.evaluate(() => location.hash)) === "#/", "去了首页");
+    await go("#/toolbox/serverpack");
+    await t.until(() => page.locator(".tb-sp3").isVisible(), "回来应接着看第 3 步的验证");
+    await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "验证跑完显示结果", 15000);
+    t.eq(await page.locator('.tb-sp3 .tb-wrow:has-text("验证结果不再对应")').count(), 0, "回来以后验证结果应仍对应刚才的选择");
+    t.ok(((await page.locator(".tb-nav .wbtn-next").textContent()) || "").includes("下一步"), "验证有效，主键应是下一步");
+
+    await next();
+    await next();
+    await t.until(() => page.locator(".tb-sp4 .tb-spprog").isVisible(), "生成中");
+    // 生成时去任务页，在那里跑完，点「返回工具箱」回来：包还在，存文件夹、直接导入都能点
+    await go("#/task/" + sess().taskId);
+    await t.until(() => page.locator("#t-go").isVisible(), "任务页跑完应出「返回工具箱」", 15000);
+    t.eq(((await page.textContent("#t-go")) || "").trim(), "返回工具箱", "任务页的主按钮");
+    await page.click("#t-go");
+    await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "回来应停在第 4 步、包还在");
+    t.eq(await page.locator('.tb-sp4 .tb-spdrop:has-text("存入本机文件夹")').getAttribute("aria-disabled"), null, "存入文件夹应能点");
+    t.eq(await page.locator('.tb-sp4 .tb-spdrop:has-text("直接导入为服务器")').getAttribute("aria-disabled"), null, "直接导入应能点");
+    t.ok(((await page.locator(".tb-spfact:has-text('开服验证')").textContent()) || "").includes("已通过"), "验证结果也还对应");
+
+    await page.reload();
+    await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "刷新以后也停在第 4 步、包还在");
+    await page.click(".tb-nav .wbtn-back");
+    await page.click(".tb-nav .wbtn-back");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "退回第 2 步");
+    t.ok(await page.locator('.tb-sprow[data-file="jei-1.20.1-15.3.0.jar"].is-off').isVisible(), "改过的模组开关还原了");
+    t.eq(await page.locator('.tb-spopts .k-sw-row:has-text("去除光影") .k-sw').getAttribute("aria-checked"), "false", "改过的净化选项还原了");
+  },
+
   "整合包转服务端包：局域网灰掉本机操作，验证不通过显示原因，改分类后标已改动": async t => {
     await t.state({ local: false, toolbox: { spVerifyPass: false } });
     const page = await t.open("#/toolbox/serverpack");
