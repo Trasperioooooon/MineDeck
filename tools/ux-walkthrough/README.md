@@ -2,11 +2,11 @@
 
 2026-11-14 做可用性走查时写的一套脚本：用发布版 MineDeck.exe 开真窗口（WebView2 带调试端口），再用主仓库 `tools/ui-dev/node_modules` 里的 Playwright 连上去，像用户一样截图、点击、悬停、打字、选文件。报告在 `docs/测试与评审/可用性走查-2026-11-14.md`，那里的整改验收就是拿这套脚本让一个没看过源码的代理把同样的任务重走一遍。
 
-所有路径都写死在 `D:\MineDeck-ux` 下（短路径，免得超过 260 个字符）：`bin\` 放编好的程序，`first\` 是全新副本，`return\` 是预置了数据的副本，`testdata\` 是测试文件，`rig\` 放这些脚本（从这里复制过去即可）。两份副本的程序端口分别是 27481、27482，调试端口 9341、9342。程序用的 LOCALAPPDATA、APPDATA、TEMP 都指进副本，不碰本机正在用的 MineDeck。
+所有路径都写死在 `D:\MineDeck-test\ux` 下（短路径，免得超过 260 个字符）：`bin\` 放编好的程序，`first\` 是全新副本，`return\` 是预置了数据的副本，`testdata\` 是测试文件，`rig\` 放这些脚本（从这里复制过去即可）。两份副本的程序端口分别是 27481、27482，调试端口 9341、9342。程序用的 LOCALAPPDATA、APPDATA、TEMP 都指进副本，不碰本机正在用的 MineDeck。
 
 怎么重新搭一遍：
 
-1. 按发布参数编程序，放进 `D:\MineDeck-ux\bin\MineDeck.exe`，复制到 `first\` 和 `return\`；有下载缓存的话把 `cache\` 一起放进去会快很多。
+1. 按发布参数编程序，放进 `D:\MineDeck-test\ux\bin\MineDeck.exe`，复制到 `first\` 和 `return\`；有下载缓存的话把 `cache\` 一起放进去会快很多。
 2. `return\` 副本：`start.ps1 -Copy return -NoGui` 起一个不带窗口的，再跑 `setup\seed.ps1 -Step config`、`setup\seed.ps1 -Step create`、`setup\seed2.ps1`（建三台服务器、做两份备份、加一条不启动的假隧道），之后用 `stop.ps1 -Copy return` 关掉。走查时用到的「Java 路径失效」和端口错开（2557x）是手改的 instance.json 和 server.properties，见报告第一节。
 3. `setup\testdata.ps1` 生成测试文件（整合包、以前手动开的服、单人存档、插件 jar）。
 

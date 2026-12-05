@@ -1,9 +1,9 @@
 # 关掉一份测试副本里的 MineDeck（像在托盘菜单里点「退出」一样让程序自己退出），再清掉副本里留下的进程。
-# 用法：pwsh -NoProfile -File D:\MineDeck-ux\rig\stop.ps1 -Copy first|return
+# 用法：pwsh -NoProfile -File D:\MineDeck-test\ux\rig\stop.ps1 -Copy first|return
 param([Parameter(Mandatory)][ValidateSet('first', 'return')][string]$Copy)
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$d = "D:\MineDeck-ux\$Copy"; $mark = $d + '\'
+$d = "D:\MineDeck-test\ux\$Copy"; $mark = $d + '\'
 $appPort = if ($Copy -eq 'first') { 27481 } else { 27482 }
 function Get-Ours { @(Get-CimInstance Win32_Process -Filter "Name='MineDeck.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($mark, [StringComparison]::OrdinalIgnoreCase) }) }
 function Get-Others {

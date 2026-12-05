@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$d = 'D:\MineDeck-ux\return'; $port = 27482
+$d = 'D:\MineDeck-test\ux\return'; $port = 27482
 $tok = ([regex]'token=([0-9A-Za-z_\-]+)').Match((Get-Content "$d\run.log" -Raw)).Groups[1].Value
 $H = @{ 'X-Token' = $tok }
 function Api($method, $path, $body) {
