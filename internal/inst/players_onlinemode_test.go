@@ -57,6 +57,40 @@ func TestPlayerActionUUIDFollowsServerOnlineMode(t *testing.T) {
 	}
 }
 
+// 停着时从名单里拿掉人（移出白名单、取消管理员、解封）按名字删，用不着 UUID，不该去查 Mojang：
+// 正版服（包括没写 online-mode 的）在断网时、或者名单里是个 Mojang 查不到的名字时，照样删得掉。
+func TestPlayerRemovalNeedsNoMojang(t *testing.T) {
+	hits := stubMojang(t, map[string]string{}) // 谁都查不到（404）
+	for _, props := range []string{"motd=hello\n", "online-mode=true\n"} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "server.properties"), []byte(props), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		entry := `[{"uuid":"` + offlineUUID("Bob") + `","name":"Bob"}]`
+		for _, f := range []string{"whitelist.json", "ops.json", "banned-players.json"} {
+			if err := os.WriteFile(filepath.Join(dir, f), []byte(entry), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m := newTestManagerWithInstance(t, "s1", dir)
+		before := hits.Load()
+		for _, a := range []struct{ action, file string }{
+			{"whitelist-remove", "whitelist.json"}, {"deop", "ops.json"}, {"pardon", "banned-players.json"},
+		} {
+			if err := m.PlayerAction("s1", a.action, "Bob"); err != nil {
+				t.Errorf("%q：%s 应当不查 Mojang 就删掉：%v", props, a.action, err)
+				continue
+			}
+			if left := readPlayerFile(filepath.Join(dir, a.file)); len(left) != 0 {
+				t.Errorf("%q：%s 以后 %s 里还有 %v", props, a.action, a.file, left)
+			}
+		}
+		if n := hits.Load() - before; n != 0 {
+			t.Errorf("%q：从名单里拿掉人问了 Mojang %d 次，应当一次都不问", props, n)
+		}
+	}
+}
+
 // noProps 用例里表示「没有 server.properties」（空串是空文件）。
 const noProps = "\x00没有这个文件"
 

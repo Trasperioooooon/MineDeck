@@ -129,7 +129,15 @@ func (m *Manager) PlayerAction(name, action, player string) error {
 	if action == "kick" {
 		return fmt.Errorf("踢出玩家需要服务器运行中")
 	}
-	// 停止状态：直接编辑名单文件
+	// 停止状态：直接编辑名单文件。从名单里拿掉人按名字删，用不着 UUID，不去查 Mojang（断网、名字查不到时照样删得掉）
+	switch action {
+	case "deop":
+		return removeFromPlayerFile(filepath.Join(i.Dir, "ops.json"), player)
+	case "whitelist-remove":
+		return removeFromPlayerFile(filepath.Join(i.Dir, "whitelist.json"), player)
+	case "pardon":
+		return removeFromPlayerFile(filepath.Join(i.Dir, "banned-players.json"), player)
+	}
 	uuid, err := m.lookupUUID(i, player)
 	if err != nil {
 		return err
@@ -139,22 +147,16 @@ func (m *Manager) PlayerAction(name, action, player string) error {
 		return upsertPlayerFile(filepath.Join(i.Dir, "ops.json"), player, map[string]any{
 			"uuid": uuid, "name": player, "level": 4, "bypassesPlayerLimit": false,
 		})
-	case "deop":
-		return removeFromPlayerFile(filepath.Join(i.Dir, "ops.json"), player)
 	case "whitelist-add":
 		return upsertPlayerFile(filepath.Join(i.Dir, "whitelist.json"), player, map[string]any{
 			"uuid": uuid, "name": player,
 		})
-	case "whitelist-remove":
-		return removeFromPlayerFile(filepath.Join(i.Dir, "whitelist.json"), player)
 	case "ban":
 		return upsertPlayerFile(filepath.Join(i.Dir, "banned-players.json"), player, map[string]any{
 			"uuid": uuid, "name": player,
 			"created": time.Now().Format("2006-01-02 15:04:05 -0700"),
 			"source":  "MineDeck", "expires": "forever", "reason": "Banned by an operator.",
 		})
-	case "pardon":
-		return removeFromPlayerFile(filepath.Join(i.Dir, "banned-players.json"), player)
 	}
 	return nil
 }
