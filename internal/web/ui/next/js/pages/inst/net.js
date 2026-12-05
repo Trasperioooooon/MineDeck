@@ -110,6 +110,8 @@ export async function mount(ctx, shell) {
   let panel = null;
   let boundRefs = null;
   let frpsMetaRefs = null;
+  let frpsExtraEl = null;
+  let frpsExtraSigNow = "";
   let lastPort = 0;
   let lastLanB = true;
   let lastLanHold = "";
@@ -1000,6 +1002,73 @@ export async function mount(ctx, shell) {
     return wrapEl;
   }
 
+  // ---- 自建 frps 那一块下面的几行：老独立服务端提示、状态行和报错条、「保存并连接后将跟随服务器启动」 ----
+  // 哪几行出现由 frpsExtraRows 定（老服务端提示带着地址）；frpsExtraEl 是上一次画的那块（一行都没有时为 null），frpsExtraSigNow 是它的 frpsExtraSig
+  function frpsExtraRows(custom) {
+    return {
+      legacy: custom && !custom.serverFromSettings && custom.serverAddr ? `${custom.serverAddr}:${custom.serverPort}` : "",
+      meta: !!(custom && (custom.running || custom.autoStart || custom.lastError)),
+      hint: !custom && !!frpsCfg,
+    };
+  }
+  const frpsExtraSig = custom => JSON.stringify(frpsExtraRows(custom));
+
+  function buildFrpsExtra() {
+    frpsMetaRefs = null;
+    const { custom } = boundTunnelsOf(tunnels, inst.name);
+    root.classList.toggle("has-custom-frps", !!(custom && (custom.running || custom.autoStart)));
+    const rows = frpsExtraRows(custom);
+    const items = [];
+    if (rows.legacy) {
+      const migBtn = h("button", {
+        type: "button",
+        class: "k-btn k-btn-sm",
+        disabled: busyOp,
+        text: "改用设置里的",
+        onclick: () => ctx.run(() => migrateLegacyFrps(custom)),
+      });
+      if (!frpsCfg) {
+        setHold(migBtn, "请先在「设置 → 内网穿透」中填写自建 frps 的地址与端口");
+      }
+      items.push(h("div", { class: "nt-legacy-frps" },
+        h("span", { html: icon("warn") }),
+        h("span", { class: "nt-legacy-txt", text: `当前使用独立服务端：${rows.legacy}` }),
+        migBtn,
+      ));
+    }
+    if (rows.meta) {
+      const st = tunState(custom);
+      const dotEl = h("i", { class: `nt-dot ${st.cls}` });
+      const stEl = h("span", { text: st.text });
+      const followEl = h("span", { class: "nt-frps-follow", text: custom.autoStart ? "跟随服务器启动" : "未跟随服务器启动" });
+      const err = createErrBar();
+      err.set(custom);
+      frpsMetaRefs = { dotEl, stEl, followEl, err };
+      items.push(h("div", { class: "nt-frps-meta" }, dotEl, stEl, h("span", { class: "nt-frps-follow", text: "·" }), followEl));
+      items.push(err.el);
+    } else if (rows.hint) {
+      items.push(h("div", { class: "nt-frps-meta" },
+        h("span", { class: "nt-frps-follow", text: "保存并连接后将跟随服务器启动" }),
+      ));
+    }
+    queueMicrotask(() => syncFrpsFoot());
+    frpsExtraSigNow = JSON.stringify(rows);
+    frpsExtraEl = !items.length ? null : items.length === 1 ? items[0] : h("div", { class: "nt-frps-extra" }, ...items);
+    return frpsExtraEl;
+  }
+
+  // 轮询刷新时这几行该有的变了（比如打开时没在跑、没报错，之后在别处启动失败）：只换这一块，
+  // 不整块重画（会丢公网端口框的焦点和草稿，见 onInstUpdate 的三.4）
+  function swapFrpsExtra() {
+    const old = frpsExtraEl && frpsExtraEl.isConnected ? frpsExtraEl : null;
+    const body = old ? old.parentNode : root.querySelector(".np-frpp .np-lbody");
+    if (!body) return;
+    const next = buildFrpsExtra();
+    if (old && next) old.replaceWith(next);
+    else if (old) old.remove();
+    else if (next) body.insertBefore(next, body.querySelector(":scope > .np-frps-foot"));
+  }
+
   function syncFrpsFoot(frpsOnOverride) {
     const frpsPane = root.querySelector(".np-frpp");
     const frpsFoot = root.querySelector(".np-frps-foot");
@@ -1111,47 +1180,7 @@ export async function mount(ctx, shell) {
         }
         return btn;
       },
-      renderFrpsExtra: () => {
-        frpsMetaRefs = null;
-        const { custom } = boundTunnelsOf(tunnels, inst.name);
-        root.classList.toggle("has-custom-frps", !!(custom && (custom.running || custom.autoStart)));
-        const items = [];
-        if (custom && !custom.serverFromSettings && custom.serverAddr) {
-          const migBtn = h("button", {
-            type: "button",
-            class: "k-btn k-btn-sm",
-            disabled: busyOp,
-            text: "改用设置里的",
-            onclick: () => ctx.run(() => migrateLegacyFrps(custom)),
-          });
-          if (!frpsCfg) {
-            setHold(migBtn, "请先在「设置 → 内网穿透」中填写自建 frps 的地址与端口");
-          }
-          items.push(h("div", { class: "nt-legacy-frps" },
-            h("span", { html: icon("warn") }),
-            h("span", { class: "nt-legacy-txt", text: `当前使用独立服务端：${custom.serverAddr}:${custom.serverPort}` }),
-            migBtn,
-          ));
-        }
-        if (custom && (custom.running || custom.autoStart || custom.lastError)) {
-          const st = tunState(custom);
-          const dotEl = h("i", { class: `nt-dot ${st.cls}` });
-          const stEl = h("span", { text: st.text });
-          const followEl = h("span", { class: "nt-frps-follow", text: custom.autoStart ? "跟随服务器启动" : "未跟随服务器启动" });
-          const err = createErrBar();
-          err.set(custom);
-          frpsMetaRefs = { dotEl, stEl, followEl, err };
-          items.push(h("div", { class: "nt-frps-meta" }, dotEl, stEl, h("span", { class: "nt-frps-follow", text: "·" }), followEl));
-          items.push(err.el);
-        } else if (!custom && frpsCfg) {
-          items.push(h("div", { class: "nt-frps-meta" },
-            h("span", { class: "nt-frps-follow", text: "保存并连接后将跟随服务器启动" }),
-          ));
-        }
-        queueMicrotask(() => syncFrpsFoot());
-        if (!items.length) return null;
-        return items.length === 1 ? items[0] : h("div", { class: "nt-frps-extra" }, ...items);
-      },
+      renderFrpsExtra: buildFrpsExtra,
       onChange: val => {
         if (val && val.via === "lan") syncFrpsFoot(val.frpsOn);
       },
@@ -1219,7 +1248,8 @@ export async function mount(ctx, shell) {
       if (pState.via === "lan") {
         const { custom } = boundTunnelsOf(tunnels, inst.name);
         root.classList.toggle("has-custom-frps", !!(custom && (custom.running || custom.autoStart)));
-        if (custom && frpsMetaRefs) {
+        if (frpsExtraSig(custom) !== frpsExtraSigNow) swapFrpsExtra();
+        else if (custom && frpsMetaRefs) {
           const st = tunState(custom);
           frpsMetaRefs.dotEl.className = `nt-dot ${st.cls}`;
           frpsMetaRefs.stEl.textContent = st.text;

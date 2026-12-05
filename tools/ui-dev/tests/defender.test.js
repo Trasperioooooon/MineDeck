@@ -130,4 +130,56 @@ module.exports = {
     await page.waitForSelector(".nt-bound .nt-card .nt-err-bar:not([hidden])");
     t.eq(await page.locator(".nt-av-btn").count(), 0, "浏览器里没有入口");
   },
+
+  "联机：自建 frps 开关关着时报错条照样看得清、悬停看全文，「加入排除项…」跳到存储位置、不拨开开关；打开以后才失败的也补上报错条": async t => {
+    // 自建 frps 第一次「保存并连接」就被拦下：隧道留着、没跟随启动，再进这一页时开关是关着的（整块变暗、点哪儿都是拨开开关），报错条照样在
+    const LONG = BLOCKED.replace("openfrp", "custom" + "\\很长很长的文件夹名字".repeat(16));
+    const custom = { id: "tun-frps", provider: "custom", name: "机械动力整合包-frps", remotePort: 25566, localPort: 25566,
+      boundInstance: "机械动力整合包", purpose: "game", proto: "tcp", running: false, autoStart: false };
+    await t.state({ stage3: { frps: { addr: "frp.global.example", port: 7000, tokenSet: true } }, tunnels: [{ ...custom, lastError: LONG }] });
+    let page = await t.open(netUrl("机械动力整合包"), withDefender);
+    await page.waitForSelector(".np-frpp .nt-err-bar:not([hidden]) .nt-av-btn:not([hidden])");
+    t.eq(await page.locator(".np-frpp .k-sw").getAttribute("aria-checked"), "false", "没跟随启动、没在跑：开关关着");
+    // 看到的浓淡：从这一样往上乘到自建 frps 那一块
+    const seen = sel => page.evaluate(s => {
+      let k = 1;
+      for (let e = document.querySelector(s); e; e = e.parentElement) {
+        k *= +getComputedStyle(e).opacity;
+        if (e.classList.contains("np-frpp")) break;
+      }
+      return k;
+    }, sel);
+    await t.until(async () => (await seen(".np-frpp .nt-err-bar")) === 1, async () => "报错条不该跟着变暗：" + await seen(".np-frpp .nt-err-bar"));
+    t.ok((await seen(".np-frpp .nt-frps-meta")) < 1, "状态那一行照旧跟着开关变暗");
+
+    // 截掉的全文：鼠标停在原因上，悬停里是全文（不是整块的「点击开启」）
+    const txt = await page.locator(".np-frpp .nt-err-txt").boundingBox();
+    await page.mouse.move(txt.x + txt.width / 2, txt.y + txt.height / 2);
+    await page.waitForSelector(".k-tip.is-on");
+    await t.until(async () => (await page.textContent(".k-tip")) === LONG, async () => "悬停应是报错全文：" + await page.textContent(".k-tip"));
+
+    // 点「加入排除项…」：跳到存储位置那一行闪两下，开关一直没拨开（点在键上，不穿到外面那一块）
+    await page.evaluate(() => {
+      const p = document.querySelector(".np-frpp");
+      window.__frpsOn = false;
+      new MutationObserver(() => { if (p.classList.contains("is-on")) window.__frpsOn = true; }).observe(p, { attributes: true, attributeFilter: ["class"] });
+    });
+    const av = await page.locator(".np-frpp .nt-av-btn").boundingBox();
+    await page.mouse.click(av.x + av.width / 2, av.y + av.height / 2);
+    await t.until(() => page.evaluate(() => location.hash === "#/settings/storage"), async () => "点了应跳到「设置 → 存储位置」，现在是 "
+      + await page.evaluate(() => location.hash + (window.__frpsOn ? "，开关被拨开了" : "")));
+    t.eq(await page.evaluate(() => window.__frpsOn), false, "点键不拨开开关");
+    await page.waitForSelector(".ss-db.is-flash");
+
+    // 打开时没在跑、也没报错（没有状态行和报错条），之后在别处启动失败：3 秒一次的刷新就地补上，报错清掉以后再拿掉
+    await t.state({ tunnels: [{ ...custom }] });
+    page = await t.open(netUrl("机械动力整合包"), withDefender);
+    await page.waitForSelector(".np-frpp .np-frps-foot");
+    t.eq(await page.locator(".np-frpp .nt-frps-extra").count(), 0, "打开时没有状态行和报错条");
+    await t.state({ tunnel: { id: "tun-frps", lastError: BLOCKED.replace("openfrp", "custom") } });
+    await t.until(async () => (await page.locator(".np-frpp .nt-err-bar:not([hidden]) .nt-av-btn:not([hidden])").count()) === 1, "之后才有的报错要补上报错条和入口", 9000);
+    t.eq((await page.textContent(".np-frpp .nt-frps-meta")).replace(/\s+/g, ""), "连接失败·未跟随服务器启动", "状态行一起补上");
+    await t.state({ tunnel: { id: "tun-frps", lastError: "" } });
+    await t.until(async () => (await page.locator(".np-frpp .nt-frps-extra").count()) === 0, "报错清掉、没在跑：状态行和报错条一起拿掉（同重新打开）", 9000);
+  },
 };
