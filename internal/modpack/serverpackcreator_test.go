@@ -101,6 +101,10 @@ func TestDeclaredCore(t *testing.T) {
 		{name: "NeoForge 1.20.1 装不了", vars: vars("1.20.1", "NeoForge", "47.1.106"), want: Declared{MC: "1.20.1", Loader: "47.1.106", OldNeo: true}, ok: true},
 		{name: "NeoForge 1.20.1 只写在 manifest.json", man: []byte(`{"minecraftVersion":"1.20.1","modloader":"NeoForge","modloaderVersion":"47.1.106"}`), want: Declared{MC: "1.20.1", Loader: "47.1.106", OldNeo: true}, ok: true},
 		{name: "NeoForge 1.20.1 不换成 manifest.json 里的 Forge", vars: vars("1.20.1", "NeoForge", "47.1.106"), man: []byte(spcManifest), want: Declared{MC: "1.20.1", Loader: "47.1.106", OldNeo: true}, ok: true},
+		// NeoForge 没写加载器版本和 Forge 一样算没写全，再看 manifest.json（1.20.1 那一代也一样，不先说装不了）
+		{name: "NeoForge 没写版本", vars: vars("1.21.1", "NeoForge", "")},
+		{name: "NeoForge 1.20.1 没写版本，看 manifest.json", vars: vars("1.20.1", "NeoForge", ""), man: []byte(spcManifest), want: Declared{Core: mcsrc.CoreForge, MC: "1.20.1", Loader: "47.4.20"}, ok: true},
+		{name: "NeoForge 1.20.1 没写版本，manifest.json 也是那一代", vars: vars("1.20.1", "NeoForge", ""), man: []byte(`{"minecraftVersion":"1.20.1","modloader":"NeoForge","modloaderVersion":"47.1.106"}`), want: Declared{MC: "1.20.1", Loader: "47.1.106", OldNeo: true}, ok: true},
 		{name: "Fabric", vars: vars("1.20.1", "Fabric", "0.16.14"), want: Declared{Core: mcsrc.CoreFabric, MC: "1.20.1", Loader: "0.16.14"}, ok: true},
 		{name: "Fabric 没写加载器版本", vars: vars("1.20.1", "fabric", ""), want: Declared{Core: mcsrc.CoreFabric, MC: "1.20.1"}, ok: true},
 		{name: "Quilt 认得出、不支持", vars: vars("1.20.1", "Quilt", "0.26.0"), want: Declared{MC: "1.20.1", Loader: "0.26.0", Quilt: true}, ok: true},
@@ -133,6 +137,10 @@ func TestServerPackWithoutUsableDeclaration(t *testing.T) {
 	var h interface{ Hint() string }
 	if err == nil || !errors.As(err, &h) || !strings.Contains(h.Hint(), "Quilt") {
 		t.Fatalf("写明是 Quilt 的应说暂不支持：%v", err)
+	}
+	// 包里没有装好的核心，解压了直接接管也认不出：要说先运行启动脚本装好再接管，不能照装好了 Quilt 的那句叫人「手动选一个接近的类型」
+	if !strings.Contains(err.Error(), "运行包里的启动脚本") || strings.Contains(err.Error(), "接近的类型") {
+		t.Fatalf("只带启动脚本的 Quilt 包应说先运行启动脚本装好再接管：%v", err)
 	}
 	// 1.20.1 那一代 NeoForge：说清是版本不支持（从 1.20.2 起），不报那句认不出（那句教人先装好加载器再接管）
 	_, err = Parse(mkZip(t, map[string]string{

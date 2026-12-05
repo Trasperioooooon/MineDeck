@@ -67,19 +67,7 @@ func packScriptJVM(pack *modpack.Pack, launch string) (sj scriptJVM, found bool,
 		if err != nil {
 			continue
 		}
-		var opts []string
-		for _, o := range toks {
-			if isUserJVMArgsRef(o) {
-				var args []string
-				for _, line := range strings.Split(string(bytes.TrimPrefix(files[userJVMArgsFile], []byte("\xef\xbb\xbf"))), "\n") {
-					args = append(args, argfileTokens(line)...)
-				}
-				opts = append(opts, jvmOptions(args)...)
-				continue
-			}
-			opts = append(opts, o)
-		}
-		sj = filterScriptJVM(opts)
+		sj = filterScriptJVM(expandUserJVMArgs(toks, files[userJVMArgsFile]))
 		sj.script = name
 		return sj, true, nil
 	}
@@ -87,6 +75,29 @@ func packScriptJVM(pack *modpack.Pack, launch string) (sj scriptJVM, found bool,
 		return scriptJVM{}, true, errNoJavaLine
 	}
 	return scriptJVM{}, false, nil
+}
+
+// expandUserJVMArgs 把参数里的 @user_jvm_args.txt 换成那份参数文件（userArgs，从压缩包里读的那份）里的 JVM 参数。
+// 包里没有这份文件时换成空的（安装器在文件夹里另写的那份不算：那是 MineDeck 刚装核心时生成的，不是包作者的参数）。
+func expandUserJVMArgs(toks []string, userArgs []byte) []string {
+	var opts []string
+	for _, o := range toks {
+		if isUserJVMArgsRef(o) {
+			opts = append(opts, userJVMArgsOptions(userArgs)...)
+			continue
+		}
+		opts = append(opts, o)
+	}
+	return opts
+}
+
+// userJVMArgsOptions user_jvm_args.txt（Java 参数文件的写法：一行可以写几个，# 起是注释）里的 JVM 参数。
+func userJVMArgsOptions(b []byte) []string {
+	var args []string
+	for _, line := range strings.Split(string(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))), "\n") {
+		args = append(args, argfileTokens(line)...)
+	}
+	return jvmOptions(args)
 }
 
 func isUserJVMArgsRef(tok string) bool {
@@ -600,6 +611,11 @@ func hasAnyPrefix(s string, prefixes ...string) bool {
 // 有启动脚本却认不出时什么都不带，任务日志说一句。
 func applyScriptJVM(t *tasks.Task, inst *Instance, pack *modpack.Pack) {
 	sj, found, err := packScriptJVM(pack, inst.LaunchTarget)
+	reportPackScriptJVM(t, inst, sj, found, err)
+}
+
+// reportPackScriptJVM 按 packScriptJVM 的结果带参数、写日志（见 applyScriptJVM）。
+func reportPackScriptJVM(t *tasks.Task, inst *Instance, sj scriptJVM, found bool, err error) {
 	switch {
 	case !found:
 		return
@@ -614,20 +630,37 @@ func applyScriptJVM(t *tasks.Task, inst *Instance, pack *modpack.Pack) {
 	reportScriptJVM(t, inst, sj)
 }
 
+// variablesFile ServerPackCreator 这类包里给启动脚本读的变量文件（MINECRAFT_VERSION、JAVA_ARGS 这些）。
+const variablesFile = "variables.txt"
+
 // applyVariablesJVM ServerPackCreator 这类包的 JVM 参数不写在启动脚本里，写在 variables.txt 的 JAVA_ARGS 里（脚本只读变量）。
 // 照 applyScriptJVM 的同一套规矩带：内存按导入页上填的，安全的那几类带过来，别的不带、说清楚。
-// 包里没有 variables.txt、或者里面没写 JAVA_ARGS 的，回头按启动脚本认（applyScriptJVM）。
+// JAVA_ARGS 里写着 @user_jvm_args.txt 的，换成压缩包里那份参数文件里的（它是控制文件，不解压，文件夹里那份是安装器刚写的）。
+// 没写 JAVA_ARGS 的先看压缩包里的 user_jvm_args.txt，再回头按启动脚本认（applyScriptJVM）。
 func applyVariablesJVM(t *tasks.Task, inst *Instance, pack *modpack.Pack) {
-	const name = "variables.txt"
-	b, ok := modpack.ServerRootFiles(pack, []string{name}, 256<<10)[name]
-	args := strings.TrimSpace(modpack.VariableOf(b, "JAVA_ARGS"))
-	if !ok || args == "" {
-		applyScriptJVM(t, inst, pack)
+	files := modpack.ServerRootFiles(pack, []string{variablesFile, userJVMArgsFile}, 256<<10)
+	vars, hasVars := files[variablesFile]
+	if args := strings.TrimSpace(modpack.VariableOf(vars, "JAVA_ARGS")); args != "" {
+		sj := filterScriptJVM(expandUserJVMArgs(argfileTokens(args), files[userJVMArgsFile]))
+		sj.script = variablesFile
+		reportScriptJVM(t, inst, sj)
 		return
 	}
-	sj := filterScriptJVM(argfileTokens(args))
-	sj.script = name
-	reportScriptJVM(t, inst, sj)
+	if b, ok := files[userJVMArgsFile]; ok {
+		if opts := userJVMArgsOptions(b); len(opts) > 0 {
+			sj := filterScriptJVM(opts)
+			sj.script = userJVMArgsFile
+			reportScriptJVM(t, inst, sj)
+			return
+		}
+	}
+	sj, found, err := packScriptJVM(pack, inst.LaunchTarget)
+	if hasVars && errors.Is(err, errNoJavaLine) {
+		// ServerPackCreator 的 start.bat 只是转去跑 start.ps1，参数本来就写在 variables.txt 里：那里没写就是没有，不报认不出
+		t.Logf("variables.txt 里没写 JAVA_ARGS，包里也没有别的 JVM 参数要带过来")
+		return
+	}
+	reportPackScriptJVM(t, inst, sj, found, err)
 }
 
 // reportScriptJVM 把认出来的 JVM 参数（sj）里能带的放进 inst.ExtraJVM，带了哪些、没带哪些写进任务日志和任务的结果（告警）。

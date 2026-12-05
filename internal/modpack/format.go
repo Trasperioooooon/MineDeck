@@ -287,12 +287,18 @@ func quiltUnsupported() error {
 	return hinted("暂不支持 Quilt，可以换用 Fabric 版", "暂不支持 Quilt 加载器。可以换用 Fabric 版，或者解压后用「新建服务器 → 接管已有服务器」手动选一个接近的类型。")
 }
 
+// quiltPackUnsupported 只带启动脚本、写明要 Quilt 的服务端包（Declared.Quilt）：包里没有装好的核心，解压以后直接接管也认不出来，
+// 不能像 quiltUnsupported 那样叫人解压了去接管。
+func quiltPackUnsupported() error {
+	return hinted("暂不支持 Quilt：先运行包里的启动脚本装好再接管，或换用 Fabric 版",
+		"这个服务端包写明要 Quilt 加载器，MineDeck 暂不支持安装 Quilt。包里没有装好的核心，解压以后直接接管也认不出来："+
+			"可以先解压，运行包里的启动脚本把 Quilt 装好，再用「新建服务器 → 接管已有服务器」选中那个文件夹；或者换用这个整合包的 Fabric 版。")
+}
+
+// oldNeoUnsupported 写明要 1.20.1 那一代 NeoForge 的服务端包（Declared.OldNeo，加载器版本一定写了，见 declaredOf）。
 func oldNeoUnsupported(mc, loader string) error {
-	if loader != "" {
-		loader = " " + loader
-	}
 	return hinted("MineDeck 的 NeoForge 从 Minecraft "+mcsrc.NeoFloor+" 起",
-		"这个服务端包写明要 NeoForge%s（Minecraft %s）。1.20.1 那一代 NeoForge 是从 Forge 分出来的，装法和 %s 以后的不一样，MineDeck 从 Minecraft %s 起才能安装 NeoForge，没法照这个包导入。",
+		"这个服务端包写明要 NeoForge %s（Minecraft %s）。1.20.1 那一代 NeoForge 是从 Forge 分出来的，装法和 %s 以后的不一样，MineDeck 从 Minecraft %s 起才能安装 NeoForge，没法照这个包导入。",
 		loader, mc, mcsrc.NeoFloor, mcsrc.NeoFloor)
 }
 

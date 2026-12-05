@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -169,6 +170,9 @@ func lookupOnlineUUIDQuick(ctx context.Context, player string) (string, error) {
 }
 
 // writeCreateExtras 写入用户上传的 64×64 服务器图标（server-icon.png）与初始白名单玩家（whitelist.json）。
+// 要排在别人给的 server.properties（整合包覆盖目录、现成服务端和服务端包里的）落盘、改完端口和白名单以后：
+// 用户给的图标盖掉包里的，白名单玩家的 UUID 按那时的正版验证设置算（见 writeInitialWhitelist）。
+// withCreateWhitelistCtx、runServerImport 都是这个顺序。
 func writeCreateExtras(ctx context.Context, t *tasks.Task, dir string, req CreateReq) error {
 	if strings.TrimSpace(req.Icon) != "" {
 		pngBytes, err := DecodeServerIcon(req.Icon)
@@ -185,35 +189,57 @@ func writeCreateExtras(ctx context.Context, t *tasks.Task, dir string, req Creat
 	if len(req.WhitelistPlayers) == 0 || mcsrc.KindOf(req.Core) == mcsrc.KindProxy {
 		return nil
 	}
-	onlineMode := req.OnlineMode
-	if props, err := LoadProps(filepath.Join(dir, "server.properties")); err == nil {
-		if v, ok := props.Get("online-mode"); ok {
-			onlineMode = strings.EqualFold(strings.TrimSpace(v), "true")
-		}
+	return writeInitialWhitelist(ctx, t, dir, req.WhitelistPlayers, req.OnlineMode)
+}
+
+// serverOnlineMode 服务端开起来以后实际用的正版验证设置：按服务端的读法读 dir 里的 server.properties
+// （同一项写了几行认最后一行）。文件在、没写这一项的，服务端按默认的正版；文件还没有的按 fallback（新建表单、导入页上选的）。
+func serverOnlineMode(dir string, fallback bool) bool {
+	props := javaPropsOf(filepath.Join(dir, "server.properties"))
+	if props == nil {
+		return fallback
 	}
+	v, ok := props["online-mode"]
+	if !ok {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(v), "true")
+}
+
+// writeInitialWhitelist 把初始白名单玩家（新建表单、导入页上填的）写进 dir 的 whitelist.json。
+// UUID 按 serverOnlineMode 算：正版的查 Mojang，查不到先写离线 UUID、给 whitelist-uuid 警告；离线的直接算。
+// 名单里已经有同名玩家的（整合包、服务端包自带的 whitelist.json，可能是在另一种正版验证设置下写的），用算出来的 UUID 盖掉那一条；
+// 正版却没查到的留着原来那条，不拿离线 UUID 去盖。名单里别的玩家原样留着。
+func writeInitialWhitelist(ctx context.Context, t *tasks.Task, dir string, players []string, fallbackOnline bool) error {
+	onlineMode := serverOnlineMode(dir, fallbackOnline)
 	wlPath := filepath.Join(dir, "whitelist.json")
-	var fallback []string
-	for _, name := range req.WhitelistPlayers {
-		uuid := ""
+	var fallback, kept []string
+	for _, name := range players {
+		uuid := offlineUUID(name)
 		if onlineMode {
 			u, err := lookupOnlineUUIDQuick(ctx, name)
-			if err != nil {
-				uuid = offlineUUID(name)
-				fallback = append(fallback, name)
-			} else {
+			switch {
+			case err == nil:
 				uuid = u
+			case slices.ContainsFunc(readPlayerFile(wlPath), func(e PlayerEntry) bool { return strings.EqualFold(e.Name, name) }):
+				kept = append(kept, name)
+				continue
+			default:
+				fallback = append(fallback, name)
 			}
-		} else {
-			uuid = offlineUUID(name)
 		}
-		if err := upsertPlayerFile(wlPath, name, map[string]any{
-			"uuid": uuid,
-			"name": name,
-		}); err != nil {
+		if err := putPlayerFile(wlPath, name, map[string]any{"uuid": uuid, "name": name}); err != nil {
 			return fmt.Errorf("写入初始白名单失败：%w", err)
 		}
 	}
-	t.Logf("已写入初始白名单（%d 位玩家）", len(req.WhitelistPlayers))
+	mode := "离线"
+	if onlineMode {
+		mode = "正版"
+	}
+	t.Logf("已写入初始白名单（%d 位玩家，按%s模式算的 UUID）", len(players), mode)
+	if len(kept) > 0 {
+		t.Logf("没查到 %s 的正版 UUID，白名单里原来就有，留着原来那一条", strings.Join(kept, "、"))
+	}
 	if len(fallback) > 0 {
 		t.AddWarning(tasks.Warning{
 			Kind:  "whitelist-uuid",

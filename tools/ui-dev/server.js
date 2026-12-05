@@ -4779,6 +4779,8 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
         hasServerProps: true, eula: false, motd: "只带启动脚本的服务端包",
         files: ["config/（369 个文件）", "mods/（179 个文件）", "world/（521 个文件）", "manifest.json", "server.properties", "start.bat", "variables.txt"],
       };
+      // 文件名带 fabric 的：Fabric 包没写加载器版本（导入时装推荐版本）
+      if (low.includes("fabric")) Object.assign(scan, { core: "fabric", mc: "1.21.1", loader: "" });
     } else if (low.includes("server")) {
       scan = {
         uploadId, format: "server", name: fname.replace(/\.zip$/i, "") || "现成服务端",

@@ -244,6 +244,30 @@ func upsertPlayerFile(path, player string, entry map[string]any) error {
 	return writePlayerRaw(path, items)
 }
 
+// putPlayerFile 同 upsertPlayerFile，但已有同名玩家（不分大小写）时用 entry 里的值盖掉那一条（那一条别的字段留着），
+// 后面再出现的同名条目去掉。建服、导入时写初始白名单用（writeInitialWhitelist）：包里自带的名单以按这台服务器算出来的 UUID 为准。
+func putPlayerFile(path, player string, entry map[string]any) error {
+	items := readPlayerRaw(path)
+	out := items[:0]
+	found := false
+	for _, it := range items {
+		if n, ok := it["name"].(string); ok && strings.EqualFold(n, player) {
+			if found {
+				continue
+			}
+			found = true
+			for k, v := range entry {
+				it[k] = v
+			}
+		}
+		out = append(out, it)
+	}
+	if !found {
+		out = append(out, entry)
+	}
+	return writePlayerRaw(path, out)
+}
+
 func removeFromPlayerFile(path, player string) error {
 	items := readPlayerRaw(path)
 	out := items[:0]
