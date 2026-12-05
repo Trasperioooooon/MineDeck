@@ -400,7 +400,8 @@ func stubReinstallInstall(f func(ctx context.Context, tk *tasks.Task, req Create
 }
 
 // fakeInstall 照 installCoreSteps 的样子：标步骤、调 prepare、往 dir 里放 files，返回启动方式；gate 不为空时放完文件停在那里等它关上；
-// fail 不为空时放完文件以后报这个错。在任务的 goroutine 里跑，不能用 t.Fatal。
+// fail 不为空时放完文件以后报这个错。只装核心（req.CoreOnly）时同 installCoreSteps 不标第五步，否则标。
+// 在任务的 goroutine 里跑，不能用 t.Fatal。
 func fakeInstall(files map[string]string, target string, gate chan struct{}, fail error) func(ctx context.Context, tk *tasks.Task, req CreateReq, dir string, prepare func() error) (*Instance, error) {
 	return func(ctx context.Context, tk *tasks.Task, req CreateReq, dir string, prepare func() error) (*Instance, error) {
 		tk.StartStep(0)
@@ -423,7 +424,9 @@ func fakeInstall(files map[string]string, target string, gate chan struct{}, fai
 			return nil, fail
 		}
 		tk.StartStep(3)
-		tk.StartStep(4)
+		if !req.CoreOnly {
+			tk.StartStep(4) // installCoreSteps 的第五步「写入配置文件」
+		}
 		return &Instance{Settings: Settings{Name: req.Name, Core: req.Core, MC: req.MC, Build: req.Build, LaunchTarget: target}, Dir: dir}, nil
 	}
 }
@@ -467,6 +470,15 @@ func putTree(dir string, files map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// stepStates 任务各步的状态，按 ReinstallSteps 的顺序。
+func stepStates(s tasks.Snapshot) []string {
+	var out []string
+	for _, st := range s.Steps {
+		out = append(out, st.Status)
+	}
+	return out
 }
 
 func waitReinstall(t *testing.T, m *Manager, id string) tasks.Snapshot {
@@ -528,6 +540,9 @@ func TestReinstallForge(t *testing.T) {
 	snap := waitReinstall(t, m, id)
 	if snap.Err != "" || snap.Kind != "core" || snap.Inst != i.Name || len(snap.Steps) != len(ReinstallSteps) {
 		t.Fatalf("任务应成功：%+v", snap)
+	}
+	if got := strings.Join(stepStates(snap), " "); got != "done done done done done" {
+		t.Errorf("成功以后五步都打勾：%s", got)
 	}
 	got := treeOf(t, i.Dir)
 	for _, k := range []string{"world/level.dat", "server.properties", "mods/create.jar", "config/x.toml", "eula.txt", "libraries/keep/extra.jar"} {
@@ -599,30 +614,48 @@ func TestReinstallAdoptedPaper(t *testing.T) {
 	}
 }
 
-// 装失败、装出来的不全、取消：服务器文件夹一字不差，临时文件夹清掉；失败按失败、取消按已取消结束
+// 装失败、装出来的不全、取消、换文件出错：服务器文件夹一字不差，临时文件夹清掉；失败按失败、取消按已取消结束。
+// 红叉（取消是灰叉）打在出事的那一步上：装出来的不全是「安装服务端」，换文件出错才是最后一步「替换核心文件」。
 func TestReinstallFailureKeepsServer(t *testing.T) {
 	broken := map[string]string{rcForgeArgs: "-p libraries/a/a.jar;libraries/b/b.jar\n", "libraries/a/a.jar": "NEW-A"} // b.jar 没装出来
+	origRename := swapRename
+	defer func() { swapRename = origRename }()
 	cases := []struct {
-		name    string
-		install func(gate chan struct{}) func(ctx context.Context, tk *tasks.Task, req CreateReq, dir string, prepare func() error) (*Instance, error)
-		cancel  bool
-		want    string
+		name     string
+		install  func(gate chan struct{}) func(ctx context.Context, tk *tasks.Task, req CreateReq, dir string, prepare func() error) (*Instance, error)
+		cancel   bool
+		swapFail bool
+		want     string
+		steps    string
 	}{
 		{"安装器失败", func(chan struct{}) func(context.Context, *tasks.Task, CreateReq, string, func() error) (*Instance, error) {
 			return fakeInstall(forgeStaged, "", nil, errors.New("安装器多次运行失败"))
-		}, false, "安装器多次运行失败"},
+		}, false, false, "安装器多次运行失败", "done done error pending pending"},
 		{"装出来的不全", func(chan struct{}) func(context.Context, *tasks.Task, CreateReq, string, func() error) (*Instance, error) {
 			return fakeInstall(broken, "args:"+rcForgeArgs, nil, nil)
-		}, false, "libraries/b/b.jar"},
+		}, false, false, "libraries/b/b.jar", "done done done error pending"},
 		{"取消", func(gate chan struct{}) func(context.Context, *tasks.Task, CreateReq, string, func() error) (*Instance, error) {
 			return fakeInstall(forgeStaged, "args:"+rcForgeArgs, gate, nil)
-		}, true, "已取消，原有核心保持不变"},
+		}, true, false, "已取消，原有核心保持不变", "done done cancelled pending pending"},
+		{"换文件出错", func(chan struct{}) func(context.Context, *tasks.Task, CreateReq, string, func() error) (*Instance, error) {
+			return fakeInstall(forgeStaged, "args:"+rcForgeArgs, nil, nil)
+		}, false, true, "已恢复原有文件", "done done done done error"},
 	}
 	for _, c := range cases {
 		m, i, _ := forgeServer(t)
 		before := treeOf(t, i.Dir)
 		gate := make(chan struct{})
 		restore := stubReinstallInstall(c.install(gate))
+		swapRename = origRename
+		if c.swapFail {
+			calls := 0
+			swapRename = func(from, to string) error { // 第二下（第一个新文件挪进去）失败
+				if calls++; calls == 2 {
+					return errors.New("模拟占用")
+				}
+				return origRename(from, to)
+			}
+		}
 		id, err := m.ReinstallCoreAsync(i.Name)
 		if err != nil {
 			t.Fatal(err)
@@ -636,6 +669,9 @@ func TestReinstallFailureKeepsServer(t *testing.T) {
 		restore()
 		if !strings.Contains(snap.Err, c.want) || snap.Cancelled != c.cancel {
 			t.Errorf("%s：结束得不对：err=%q cancelled=%v", c.name, snap.Err, snap.Cancelled)
+		}
+		if got := strings.Join(stepStates(snap), " "); got != c.steps {
+			t.Errorf("%s：各步状态 %s，应为 %s", c.name, got, c.steps)
 		}
 		if got := treeOf(t, i.Dir); !maps2Equal(got, before) {
 			t.Errorf("%s：服务器文件夹被改了：%v", c.name, got)

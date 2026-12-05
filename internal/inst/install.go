@@ -57,6 +57,9 @@ type CreateReq struct {
 	Icon             string           `json:"icon,omitempty"`             // 64×64 PNG 服务器图标（data URL 或 base64，B3-02）
 	WhitelistPlayers []string         `json:"whitelistPlayers,omitempty"` // 初始白名单玩家名列表（B3-04）
 	Tunnel           *CreateTunnelReq `json:"tunnel,omitempty"`           // 创建完成后顺手配置的穿透隧道（B3-05 / B3-06 / C10）
+	// CoreOnly 只装核心（重新安装核心用，接口填不进来）：installCoreSteps 装完第四步「安装服务端」就返回，
+	// 不写 eula.txt、server.properties，不做 log4j 防护，也不标第五步（见 runReinstall）
+	CoreOnly bool `json:"-"`
 }
 
 // createSteps 创建流水线的步骤名（整合包导入在其后追加额外步骤）。
@@ -419,6 +422,9 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 		os.Remove(filepath.Join(dir, installerName))
 	} else {
 		t.Logf("该核心无需安装步骤，跳过")
+	}
+	if req.CoreOnly { // 重新安装核心：服务器原有的配置和 log4j 防护都不动，最后一步由调用方自己标
+		return inst, nil
 	}
 
 	// ---- 步骤 4：写入配置 ----

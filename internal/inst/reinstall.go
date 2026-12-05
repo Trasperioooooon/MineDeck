@@ -42,8 +42,8 @@ const reinstallHold = "重新安装核心"
 // ReinstallDir 重新安装核心的临时文件夹在实例目录里的位置（.minedeck 是控制目录，交接包不带、别人的包里带了也不收，见 control.go）。
 const ReinstallDir = ".minedeck/reinstall"
 
-// ReinstallSteps 重新安装核心的任务步骤。前四步由 installCoreSteps 按下标标记（它的第五步「写入配置文件」写的是临时文件夹里
-// 不会换进来的 eula.txt、server.properties，一闪而过），最后一步是换核心文件。
+// ReinstallSteps 重新安装核心的任务步骤。前四步由 installCoreSteps 按下标标记（只装核心，它的第五步「写入配置文件」不做、不标），
+// 核对过装出来的文件、不再接受取消以后，runReinstall 自己标最后一步「替换核心文件」。
 var ReinstallSteps = []string{"解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "替换核心文件"}
 
 // reinstallInstall 在临时文件夹里装核心用的流水线（是变量：测试里换成不联网、按需失败的）。
@@ -142,8 +142,9 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 	}
 	t.Logf("先在临时文件夹中安装，装好之前不改动服务器文件夹")
 
-	// 端口、内存只给临时文件夹里那份 server.properties、启动参数用，不会换进服务器
-	req := CreateReq{Name: s.Name, Core: s.Core, MC: s.MC, Build: s.Build, XmxMB: max(s.XmxMB, 512), Port: 25565, EULA: true}
+	// 只装核心：不写 eula.txt、server.properties，不做 log4j 防护（服务器原有的都不动，老版本也不白下一份 log4j 配置），
+	// 也不标第五步「写入配置文件」；最后一步「替换核心文件」在下面 BeginCommit 以后自己标
+	req := CreateReq{Name: s.Name, Core: s.Core, MC: s.MC, Build: s.Build, XmxMB: max(s.XmxMB, 512), CoreOnly: true}
 	staged, err := reinstallInstall(ctx, t, req, newDir, func() error {
 		if err := os.MkdirAll(newDir, 0o755); err != nil {
 			return err
@@ -180,6 +181,7 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 		return context.Canceled
 	}
 	// 从这里起不再接受取消：要么换好、要么恢复原样
+	t.StartStep(4)
 	n, err := swapCoreFiles(dir, newDir, oldDir, plan.files)
 	if err != nil {
 		if errors.Is(err, errSwapRollbackFailed) {
