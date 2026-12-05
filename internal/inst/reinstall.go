@@ -261,7 +261,7 @@ func coreLabel(s Settings) string {
 	name := string(s.Core)
 	for _, c := range mcsrc.Cores() {
 		if c.ID == s.Core {
-			name = c.Name
+			name, _, _ = strings.Cut(c.Name, "（") // 「Taiyitist（原 Banner）」拼进「已重新安装核心（…）」不再套一层括号
 			break
 		}
 	}

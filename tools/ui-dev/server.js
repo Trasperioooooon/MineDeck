@@ -5294,7 +5294,7 @@ function stage4MockIconPNG() {
 // GET /api/instances 每项多两样（列表那里调 coreReinstallFields；同 inst.ReinstallBlock、inst.CoreForeignOf，没有时不带）：
 //   reinstallWhy：不管开没开，这台的核心为什么不能重装：核心是 other、没记下 Minecraft 版本、没记下构建号（原版本来就没有构建号，不算；latest 算没记下）；
 //     /__mock/state 的 inst 直接写了 reinstallWhy 的以写的为准
-//   coreForeign：核心不是 MineDeck 装的（接管、导入现成服务端）；inst 直接写了的为准，没写跟 adopted 走
+//   coreForeign：核心不是 MineDeck 装的（接管、复制接管、导入现成服务端）；inst 直接写了的为准，没写跟 adopted 走；重装完记成 false（同后端）
 // POST /api/instances/{name}/core/reinstall 回 { taskId }（先后同 ReinstallCoreAsync）：核心不能重装回 400（同 reinstallWhy），没停回 409「请先停止服务器再重新安装核心」，
 //   这台正在忙（busy，或已有没结束的重装任务）回 409「这台服务器正在…，请等它完成」。任务编号 task-core-N，kind "core"，inst 是服务器名，标题「重新安装核心 名字（核心 版本）」，五步。
 // 任务按查询次数往前走（同地图导入）：每查一次进一步，约查六次走完；第五步「替换核心文件」开始以后不能取消。
@@ -5370,9 +5370,13 @@ function coreReinstallPoll(state, t) {
   } else if (c.stage === 3) t.log.push(`已下载 ${c.file}`, c.installer ? "运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）..." : "该核心无需安装步骤，跳过");
   // 后面几句同 inst.runReinstall 的任务日志（也同草图 task.js 的 coreOps）：跑安装器的才说核对了几个文件、重新生成了 user_jvm_args.txt
   else if (c.stage === 4) { t.canCancel = false; if (c.installer) t.log.push("已核对启动要用的 64 个文件，都在"); }
-  else Object.assign(t, { ended: true, canCancel: false, result: t.inst, log: [...t.log,
-    ...(c.installer ? ["已替换核心文件 203 个（被换下的先挪到 .minedeck\\reinstall\\old，全部换好后删除）", "已按这台服务器的设置重新生成 run.bat、user_jvm_args.txt"] : ["已替换 server.jar"]),
-    `核心已重新安装 ✔ ${c.kept}均未改动，下次启动生效`] });
+  else {
+    Object.assign(t, { ended: true, canCancel: false, result: t.inst, log: [...t.log,
+      ...(c.installer ? ["已替换核心文件 203 个（被换下的先挪到 .minedeck\\reinstall\\old，全部换好后删除）", "已按这台服务器的设置重新生成 run.bat、user_jvm_args.txt"] : ["已替换 server.jar"]),
+      `核心已重新安装 ✔ ${c.kept}均未改动，下次启动生效`] });
+    const i = state.instances.find(x => x.name === t.inst);
+    if (i) i.coreForeign = false; // 同后端：现在的核心是 MineDeck 装的了，确认框不再多那句黄字
+  }
 }
 // /api/tasks/task-core-N（查询）、…/cancel、…/retry。答了返回 true
 function coreReinstallTaskRoute(state, req, res, m, seg) {

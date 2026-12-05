@@ -61,6 +61,23 @@ func TestCoreForeignOf(t *testing.T) {
 	}
 }
 
+// 控制台那一行「已重新安装核心（…）」里的核心写法：显示名自带括号的（Taiyitist（原 Banner））去掉括号那段，不套两层
+func TestCoreLabel(t *testing.T) {
+	for _, c := range []struct {
+		s    Settings
+		want string
+	}{
+		{Settings{Core: mcsrc.CorePaper, MC: "1.21.4", Build: "232"}, "Paper 1.21.4 构建 232"},
+		{Settings{Core: mcsrc.CoreBanner, MC: "1.20.1", Build: "800"}, "Taiyitist 1.20.1 构建 800"},
+		{Settings{Core: mcsrc.CoreForge, MC: "1.20.1", Build: "47.3.0"}, "Forge 1.20.1-47.3.0"},
+		{Settings{Core: mcsrc.CoreVanilla, MC: "1.21.4"}, "原版 1.21.4"},
+	} {
+		if got := coreLabel(c.s); got != c.want {
+			t.Errorf("%s：得到 %q，应为 %q", c.s.Core, got, c.want)
+		}
+	}
+}
+
 // 以前管过的目录再接管：核心和启动方式都还是 instance.json 记的那个时照原来算，换了的不照抄
 func TestPrevCoreForeign(t *testing.T) {
 	yes, no := true, false

@@ -483,6 +483,7 @@ module.exports = {
     t.eq(t.mock.state.stage4.coreRe.last, { inst: "机械动力整合包", taskId: "task-core-1" }, "发了 POST .../core/reinstall");
     await t.until(async () => (await page.textContent("#t-title")) === "核心已重新安装", "任务跑完", 10000);
     t.eq(await page.textContent("#t-sub"), "下次启动该服务器时生效", "完成后标题下写何时生效");
+    t.eq(t.mock.state.instances.find(x => x.name === "机械动力整合包").coreForeign, false, "重装完核心记成 MineDeck 装的（同后端，确认框不再多那句黄字）");
     await page.click("#t-go");
     await t.until(() => page.evaluate(() => decodeURIComponent(location.hash).endsWith("/inst/机械动力整合包/console")), "「完成，返回服务器」回到这台的控制台");
   },
