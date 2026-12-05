@@ -2,7 +2,7 @@
 // 详情页「···」的「重新安装核心…」和控制台横幅「核心文件缺失或已损坏」上的那颗共用。
 // 灰着的原因先看服务器停没停（同导出、删除），再看后端给的 reinstallWhy（核心是「其他」、没记下构建号或版本）；
 // 确认框写明要装的是哪个（核心、版本、构建）和什么不变，核心不是 MineDeck 装的（coreForeign）多一句黄字；
-// 确认以后 POST /api/instances/{name}/core/reinstall，拿到 taskId 去任务页。
+// 确认以后先过离开前拦（有没保存的修改先存或丢），再 POST /api/instances/{name}/core/reinstall，拿到 taskId 去任务页。
 
 import { isLeft } from "../core/api.js";
 import { h } from "../core/dom.js";
@@ -70,6 +70,9 @@ export async function openReinstallCoreDialog(ctx, inst) {
   if (choice !== "ok") return null;
   submitting = true;
   try {
+    // 设置子页有没保存的修改时先问（同换页），存好或丢掉再发请求：反过来的话后台先占上维护的位，
+    // 点「保存」撞上「正在重新安装核心」报错、人留在设置页，重装却已经在后台跑了。点取消就不装
+    if (!(await ctx.wait(router.confirmLeave()))) return null;
     const res = await ctx.api.post(`/api/instances/${encodeURIComponent(name)}/core/reinstall`);
     const taskId = res && res.taskId;
     if (!taskId) throw new Error("未返回任务编号");

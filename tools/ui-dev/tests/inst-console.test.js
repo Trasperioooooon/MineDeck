@@ -577,6 +577,53 @@ module.exports = {
     await page.click('#dialogs [data-key="ok"]');
     await t.until(() => page.evaluate(() => location.hash === "#/task/task-core-1"), "确认以后去任务页");
   },
+
+  "重新安装核心：设置子页有没保存的修改时，确认以后先问「有未保存的修改」，存好或丢掉才发请求（取消不发、留在设置页）": async t => {
+    const props = [{ key: "pvp", value: "true" }, { key: "max-players", value: "20" }];
+    await t.state({ stage4: { active: true, props: { "机械动力整合包": props, "生存服 · 朋友": props } }, status: { "生存服 · 朋友": "stopped" } });
+    const leaveTitle = async page => page.evaluate(() => document.querySelector("#dialogs .k-dlg-title")?.textContent || "");
+    for (const [name, choice, taskId] of [["机械动力整合包", "save", "task-core-1"], ["生存服 · 朋友", "discard", "task-core-2"]]) {
+      const page = await t.open(instUrl(name, "settings/raw"));
+      await page.waitForSelector(".rw-row");
+      const pvp = page.locator('.rw-row[data-k="pvp"]');
+      await pvp.locator('.k-seg-opt[data-value="false"]').click();
+      t.ok(await pvp.evaluate(el => el.classList.contains("is-mod")), `${name}：改了一项还没保存`);
+      const before = t.mock.state.lastPropsPut;
+
+      // 先点取消：不发请求，留在设置页，修改还在
+      await rcOpenMore(page);
+      await page.click(RC_ITEM);
+      await page.waitForSelector("#dialogs .k-dlg");
+      await page.click('#dialogs [data-key="ok"]');
+      await t.until(async () => (await leaveTitle(page)) === "有未保存的修改", `${name}：确认重装以后先问有未保存的修改`);
+      t.eq((t.mock.state.stage4.coreRe || {}).last?.inst === name, false, `${name}：问的时候还没发重装请求（后台还没占上维护的位）`);
+      await page.click('#dialogs [data-key="cancel"]');
+      await t.until(async () => (await page.locator("#dialogs .k-dlg").count()) === 0, `${name}：点取消关掉`);
+      t.eq((t.mock.state.stage4.coreRe || {}).last?.inst === name, false, `${name}：点取消不发重装请求`);
+      t.ok(await page.evaluate(n => decodeURIComponent(location.hash).endsWith(`/inst/${n}/settings/raw`), name), `${name}：点取消留在设置页`);
+      t.ok(await pvp.evaluate(el => el.classList.contains("is-mod")), `${name}：点取消修改还在`);
+
+      // 再来一次，选「保存」或「不保存」：处理完草稿才发请求，然后去任务页
+      await rcOpenMore(page);
+      await page.click(RC_ITEM);
+      await page.waitForSelector("#dialogs .k-dlg");
+      await page.click('#dialogs [data-key="ok"]');
+      await t.until(async () => (await leaveTitle(page)) === "有未保存的修改", `${name}：再确认一次又先问`);
+      await page.click(`#dialogs [data-key="${choice}"]`);
+      await t.until(() => page.evaluate(id => location.hash === "#/task/" + id, taskId), `${name}：选「${choice === "save" ? "保存" : "不保存"}」以后发请求并去任务页`);
+      t.eq(t.mock.state.stage4.coreRe.last, { inst: name, taskId }, `${name}：发了重装请求`);
+      if (choice === "save") {
+        const put = t.mock.state.lastPropsPut || {};
+        t.ok(put.inst === name && (put.pairs || []).some(p => p.key === "pvp" && p.value === "false"), `${name}：改的那一项先存上了`);
+      } else {
+        t.eq(t.mock.state.lastPropsPut, before, `${name}：不保存时不发保存请求`);
+      }
+    }
+    // 全部配置存好以后顺手刷新页头（shell.refresh 没人接），紧接着离开这一页时那一下会报 PageLeft：
+    // 和重装无关，改了以后换到别的页选「保存」也一样（这次复审整改没动它），这里只放过这一种
+    t.eq(t.errors.filter(e => !e.startsWith("PageLeft: 已离开这一页")), [], "除了离开时的 PageLeft 没有别的页面报错");
+    t.allowErrors = true;
+  },
 };
 
 // ---- 重新安装核心（B5-34）用例共用 ----
