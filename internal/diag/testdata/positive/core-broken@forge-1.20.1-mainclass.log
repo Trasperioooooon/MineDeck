@@ -1,0 +1,4 @@
+[MineDeck] 启动: java -Xms1024M -Xmx2048M -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -XX:-OmitStackTraceInFastThrow @libraries\net\minecraftforge\forge\1.20.1-47.4.28\win_args.txt nogui
+错误: 找不到或无法加载主类 cpw.mods.bootstraplauncher.BootstrapLauncher
+原因: java.lang.ClassNotFoundException: cpw.mods.bootstraplauncher.BootstrapLauncher
+[MineDeck] 服务器进程已退出（exit status 1）

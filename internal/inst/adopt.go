@@ -434,6 +434,8 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 		if inst.LanBroadcast == nil && p.LanBroadcast != nil {
 			inst.LanBroadcast = cloneBoolPtr(p.LanBroadcast)
 		}
+		// 核心是不是 MineDeck 装的照原来算（核心换了的不照抄：没记就按接管算，见 CoreForeignOf）
+		inst.CoreForeign = prevCoreForeign(p, req.Core, req.LaunchTarget)
 	}
 	if isArgs { // 按用户最后选的启动方式来：user_jvm_args.txt 只有 Forge / NeoForge 的启动脚本会读。它马上要被改写，里面的参数先带过来
 		_, extra, _ := readUserJVMArgs(filepath.Join(dir, "user_jvm_args.txt"))

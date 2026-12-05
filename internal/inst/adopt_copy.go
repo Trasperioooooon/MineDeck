@@ -385,6 +385,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 		return fmt.Errorf("复制后的启动文件不见了：%s", launchFile(req.LaunchTarget))
 	}
 	isArgs := strings.HasPrefix(req.LaunchTarget, "args:")
+	foreign := true // 核心是从原来的文件夹复制来的，不是 MineDeck 装的（重新安装核心时多一句提醒，见 CoreForeignOf）
 	inst := &Instance{
 		Settings: Settings{
 			Name: req.Name, Core: req.Core, MC: req.MC, Build: req.Build,
@@ -394,6 +395,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 			CreatedAt:    time.Now(),
 			Adopted:      false, // 副本由 MineDeck 托管，原文件夹保持独立不动
 			LanBroadcast: cloneBoolPtr(req.LanBroadcast),
+			CoreForeign:  &foreign,
 		},
 		Dir: destDir, Console: newConsole(),
 	}
@@ -405,6 +407,9 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 		}
 		if inst.LanBroadcast == nil && p.LanBroadcast != nil {
 			inst.LanBroadcast = cloneBoolPtr(p.LanBroadcast)
+		}
+		if v := prevCoreForeign(p, req.Core, req.LaunchTarget); v != nil { // 以前管过、核心没换：照原来算
+			inst.CoreForeign = v
 		}
 	}
 	if isArgs {

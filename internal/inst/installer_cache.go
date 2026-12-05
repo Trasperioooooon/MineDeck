@@ -235,11 +235,22 @@ func restoreCachedLibraries(ctx context.Context, t *tasks.Task, dir, installerPa
 	if root == "" {
 		return 0
 	}
+	restored := copyListedLibraries(ctx, root, dir, installerPath)
+	if restored > 0 && t != nil {
+		t.Logf("已从共享缓存复用 %d 个安装器依赖库", restored)
+	}
+	return restored
+}
+
+// copyListedLibraries 把 srcRoot（libraries 那一层，共享缓存或一台服务器自己的 libraries）里、安装器清单列着的、
+// 校验对得上的依赖库复制到 dir/libraries；dir 里已经有的不动。返回复制了几个。原版服务端不在这里放（见 skipSharedLibCache）。
+// 重新安装核心时用它把服务器原有的好库先放进临时文件夹（见 seedInstallerLibraries）。
+func copyListedLibraries(ctx context.Context, srcRoot, dir, installerPath string) int {
 	specs := parseInstallerLibraries(installerPath)
 	if len(specs) == 0 {
 		return 0
 	}
-	restored := 0
+	copied := 0
 	for _, sp := range specs {
 		if ctx.Err() != nil {
 			break
@@ -251,18 +262,15 @@ func restoreCachedLibraries(ctx context.Context, t *tasks.Task, dir, installerPa
 		if _, err := os.Stat(dst); err == nil {
 			continue
 		}
-		src := filepath.Join(root, filepath.FromSlash(sp.rel))
+		src := filepath.Join(srcRoot, filepath.FromSlash(sp.rel))
 		if !validCachedLibFile(src, sp.sha1) {
 			continue
 		}
 		if err := copyFileContext(ctx, src, dst); err == nil {
-			restored++
+			copied++
 		}
 	}
-	if restored > 0 && t != nil {
-		t.Logf("已从共享缓存复用 %d 个安装器依赖库", restored)
-	}
-	return restored
+	return copied
 }
 
 // harvestInstalledLibraries 在安装器退出后（无论成功还是失败、且在清理失败目录之前）把校验通过的依赖库

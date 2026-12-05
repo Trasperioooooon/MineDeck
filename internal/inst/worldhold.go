@@ -132,7 +132,7 @@ func (m *Manager) beginWorldChangeInstance(i *Instance, why string, recovery boo
 		return nil, errors.New("这台服务器正在打包交接包，等打包完成后再换地图")
 	}
 	if r := m.worldHold[name]; r != "" {
-		return nil, errors.New("这台服务器正在换地图或还原备份，请等它完成")
+		return nil, errors.New("这台服务器正在" + r + "，请等它完成") // 占位的原因：换地图、还原备份、更换服务端构建、重新安装核心……
 	}
 	if r := m.worldBlock[name]; r != "" && !recovery {
 		return nil, errors.New(r)

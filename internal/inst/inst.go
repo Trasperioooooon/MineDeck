@@ -51,6 +51,9 @@ type Settings struct {
 	TotalUptimeSec int64     `json:"totalUptimeSec,omitempty"`
 	// LanBroadcast 服务器运行时是否在局域网列表中广播（B3-07）；nil 表示默认开启
 	LanBroadcast *bool `json:"lanBroadcast,omitempty"`
+	// CoreForeign 核心是不是 MineDeck 装的以外的（导入现成服务端用的是包里的核心）；重新安装核心以后记成 false。
+	// nil 是没记过：接管来的按是算（见 CoreForeignOf）。重新安装核心的确认框据此多一句提醒（B5-34）
+	CoreForeign *bool `json:"coreForeign,omitempty"`
 }
 
 // WorldFrom 现在的世界是从哪份备份还原来的（可用性走查 R11）：详情页「世界与备份」页顶据此写「当前世界：从 某某时间 的备份还原」。
@@ -115,9 +118,9 @@ func (m *Manager) setWorldFromLocked(i *Instance, wf *WorldFrom) {
 }
 
 // keepWorldFrom 这几种占位做完以后，现在的世界仍是原来那个（或者服务器已经没了），不用清掉 WorldFrom：
-// 还原备份自己会记新的那一份；删除服务器、删除恢复点、删除插件或模组都不动世界。其余的占位（换回旧地图、恢复地图、导入地图）
+// 还原备份自己会记新的那一份；删除服务器、删除恢复点、删除插件或模组、重新安装核心都不动世界。其余的占位（换回旧地图、恢复地图、导入地图）
 // 都可能换掉世界，做完就清掉：宁可少一句说明，也不能把换过的地图说成是从备份来的。
-var keepWorldFrom = map[string]bool{"还原备份": true, "删除": true, "删除恢复点": true, modTrashWhy: true}
+var keepWorldFrom = map[string]bool{"还原备份": true, "删除": true, "删除恢复点": true, modTrashWhy: true, reinstallHold: true}
 
 type Instance struct {
 	Settings
@@ -168,6 +171,7 @@ func (i *Instance) SettingsSnapshot() Settings {
 	s.ExtraJVM = append([]string(nil), s.ExtraJVM...)
 	s.Policies.Schedules = append([]Schedule(nil), s.Policies.Schedules...)
 	s.LanBroadcast = cloneBoolPtr(s.LanBroadcast)
+	s.CoreForeign = cloneBoolPtr(s.CoreForeign)
 	return s
 }
 
@@ -311,6 +315,12 @@ func NewManager() (*Manager, error) {
 		m.insts[s.Name] = inst
 		if !fromRoot {
 			fromDirs[key] = inst
+		}
+		// 上次重新安装核心没走完（换文件那一下程序退出了）：挪开的原有文件放回去、临时文件夹删掉，见 reinstall.go
+		if n, err := recoverReinstall(dir); err != nil {
+			log.Printf("上次重新安装核心留下的临时文件夹没清理掉：%s（%v）", dir, err)
+		} else if n > 0 {
+			inst.Console.Append(fmt.Sprintf("[MineDeck] 上次重新安装核心没有走完，已把挪开的 %d 个原有文件放回原处", n))
 		}
 		// 上次换地图没走完：先封住启动，等 worldimport 按记录处理完再放开（比调度器和任何启动入口都早）
 		if why := PendingWorldTx(dir); why != "" {

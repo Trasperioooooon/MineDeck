@@ -50,6 +50,7 @@ type Finding struct {
 	Files      []string    `json:"files,omitempty"`      // 相关的 jar 文件名
 	Severity   string      `json:"severity"`             // error：起不来或崩了；warn：还能跑，但有问题
 	JavaBroken *JavaBroken `json:"javaBroken,omitempty"` // 便携 Java 无法启动时附带 {major}
+	CoreBroken bool        `json:"coreBroken,omitempty"` // 核心文件缺失或损坏（core-broken）：横幅上直接给「重新安装核心」（B5-34）
 }
 
 // Report 一次分析的结果。

@@ -79,7 +79,7 @@ func TestPositiveSamples(t *testing.T) {
 		covered[want] = true
 	}
 	for _, r := range []string{"missing-deps", "client-only", "wrong-loader", "duplicate-mods", "incompatible-mods", "mixin",
-		"java-broken", "java-version", "jvm-option", "port-in-use", "out-of-memory", "watchdog", "eula", "client-mismatch", "broken-config"} {
+		"java-broken", "java-version", "jvm-option", "core-broken", "port-in-use", "out-of-memory", "watchdog", "eula", "client-mismatch", "broken-config"} {
 		if !covered[r] {
 			t.Errorf("规则 %s 没有样本", r)
 		}
@@ -399,6 +399,88 @@ func TestPlayerEngineDistException(t *testing.T) {
 	for _, c := range cases {
 		if got := run(c.log); !slices.Equal(got, c.want) {
 			t.Errorf("%s：认出 %v，应为 %v", c.name, got, c.want)
+		}
+	}
+}
+
+// 核心文件缺失或已损坏（B5-34）：只认 Java 启动器自己报的那几句，结论带 coreBroken，横幅据此给「重新安装核心」。
+// 找不到主类（自定义 JVM 参数漏了短横线也这么报）、Java 自己的 jvm.cfg 打不开、自己写的 @ 参数文件、玩家在聊天里打的同一句都不算。
+// 找不到的是核心自己的启动类时只认服务端还没打日志以前、启动器（老 Forge 是 FML 的 ServerLaunchWrapper）报的那一种，并且按核心认：
+// 服务端起来以后再找不到 launchwrapper，是 1.12 的老模组放进了新版 Forge / NeoForge / Fabric，重装核心修不好（复审 4-2）。
+func TestCoreBroken(t *testing.T) {
+	run := func(core string, lines ...string) Report {
+		return Analyze(Input{Lines: append([]string{"[MineDeck] 启动: java -Xmx4096M -jar server.jar nogui"}, lines...), Core: core})
+	}
+	exit := "[MineDeck] 服务器进程已退出（exit status 1）"
+	cnfeBoot := "原因: java.lang.ClassNotFoundException: cpw.mods.bootstraplauncher.BootstrapLauncher"
+	// 1.12 的老模组放进新版加载器：服务端已经起来、加载模组时抛的（真实日志的样子，模组名是编的）
+	oldMod := func(head string) []string {
+		return []string{head,
+			"[12:00:05] [main/ERROR]: Failed to load mod oldcore",
+			"java.lang.NoClassDefFoundError: net/minecraft/launchwrapper/Launch",
+			"\tat com.example.oldcore.OldCorePlugin.<clinit>(OldCorePlugin.java:21)",
+			"Caused by: java.lang.ClassNotFoundException: net.minecraft.launchwrapper.Launch",
+			"\tat java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)",
+			"\t... 12 more", exit}
+	}
+	cases := []struct {
+		name    string
+		core    string
+		lines   []string
+		summary string // 空串：不该认成 core-broken
+	}{
+		{"找不到 jar", "paper", []string{"Error: Unable to access jarfile server.jar", exit}, "找不到启动文件 server.jar，核心可能没有装完整，或文件已被删除"},
+		{"jar 损坏", "paper", []string{"Error: Invalid or corrupt jarfile paper-1.21.4-232.jar", exit}, "启动文件 paper-1.21.4-232.jar 已损坏，无法打开"},
+		{"@ 参数文件打不开", "neoforge", []string{"Error: could not open `libraries\\net\\neoforged\\neoforge\\21.1.77\\win_args.txt'", exit},
+			"找不到启动文件 libraries\\net\\neoforged\\neoforge\\21.1.77\\win_args.txt，核心可能没有装完整，或文件已被删除"},
+		{"Mac / Linux 的 unix_args.txt 也认", "forge", []string{"Error: could not open `libraries/net/minecraftforge/forge/1.20.1-47.3.0/unix_args.txt'", exit},
+			"找不到启动文件 libraries/net/minecraftforge/forge/1.20.1-47.3.0/unix_args.txt，核心可能没有装完整，或文件已被删除"},
+		{"自己写的 @ 参数文件不算", "forge", []string{"Error: could not open `my_args.txt'", exit}, ""},
+		{"找不到主类不算", "paper", []string{"Error: Could not find or load main class MaxGCPauseMillis=200", "Caused by: java.lang.ClassNotFoundException: MaxGCPauseMillis=200", exit}, ""},
+		{"找不到的是 Forge 的启动类（中文系统）", "forge", []string{"错误: 找不到或无法加载主类 cpw.mods.bootstraplauncher.BootstrapLauncher", cnfeBoot, exit},
+			"找不到核心的启动类 cpw.mods.bootstraplauncher.BootstrapLauncher，核心的依赖库可能缺失或已损坏"},
+		{"NeoForge 也认，类名不在行尾的说法（日文系统）也认", "neoforge",
+			[]string{"エラー: メイン・クラスcpw.mods.bootstraplauncher.BootstrapLauncherを検出およびロードできませんでした", cnfeBoot, exit},
+			"找不到核心的启动类 cpw.mods.bootstraplauncher.BootstrapLauncher，核心的依赖库可能缺失或已损坏"},
+		{"Forge 新的启动类（英文系统）", "forge", []string{"Error: Could not find or load main class net.minecraftforge.bootstrap.ForgeBootstrap",
+			"Caused by: java.lang.ClassNotFoundException: net.minecraftforge.bootstrap.ForgeBootstrap", exit},
+			"找不到核心的启动类 net.minecraftforge.bootstrap.ForgeBootstrap，核心的依赖库可能缺失或已损坏"},
+		{"上一次开着时打过日志，这次一启动就找不到", "forge", []string{"[21:00:00] [Server thread/INFO] [minecraft/DedicatedServer]: Done (12.3s)!",
+			"[MineDeck] 启动: java -Xmx4096M @libraries/net/minecraftforge/forge/1.20.1-47.3.0/win_args.txt nogui",
+			"错误: 找不到或无法加载主类 cpw.mods.bootstraplauncher.BootstrapLauncher", cnfeBoot, exit},
+			"找不到核心的启动类 cpw.mods.bootstraplauncher.BootstrapLauncher，核心的依赖库可能缺失或已损坏"},
+		{"别的核心找不到这个类不算", "paper", []string{"错误: 找不到或无法加载主类 cpw.mods.bootstraplauncher.BootstrapLauncher", cnfeBoot, exit}, ""},
+		{"launchwrapper 只属于老 Forge", "neoforge", []string{"Error: Could not find or load main class net.minecraft.launchwrapper.Launch",
+			"Caused by: java.lang.ClassNotFoundException: net.minecraft.launchwrapper.Launch", exit}, ""},
+		{"上一行不是启动器那句不算", "forge", []string{"Exception in thread \"main\" java.lang.IllegalStateException: 别的问题", cnfeBoot, exit}, ""},
+		// 老 Forge（1.7.10–1.12.2）的启动 jar 主类是 FML 的 ServerLaunchWrapper，缺了 launchwrapper 时它自己打这两句，
+		// 第二句不换行就接着打异常（Forge 1.7.10 的 jar 里核对过这段文字）
+		{"老 Forge 缺 launchwrapper", "forge", []string{"We appear to be missing one or more essential library files.",
+			"You will need to add them to your server before FML and Forge will run successfully.java.lang.ClassNotFoundException: net.minecraft.launchwrapper.Launch",
+			"\tat java.net.URLClassLoader.findClass(URLClassLoader.java:381)",
+			"\tat net.minecraftforge.fml.relauncher.ServerLaunchWrapper.run(ServerLaunchWrapper.java:43)",
+			"\tat net.minecraftforge.fml.relauncher.ServerLaunchWrapper.main(ServerLaunchWrapper.java:27)", exit},
+			"找不到核心的启动类 net.minecraft.launchwrapper.Launch，核心的依赖库可能缺失或已损坏"},
+		{"老模组放进新版 Forge 不算", "forge", oldMod("[12:00:01] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running"), ""},
+		{"老模组放进 NeoForge 不算", "neoforge", oldMod("[12:00:01] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running"), ""},
+		{"老模组放进 Fabric 不算", "fabric", oldMod("[12:00:01] [main/INFO]: Loading Minecraft 1.20.1 with Fabric Loader 0.16.9"), ""},
+		{"jvm.cfg 打不开归 Java", "paper", []string{"Error: could not open `D:\\MineDeck\\runtimes\\java-21\\lib\\jvm.cfg'", exit}, ""},
+		{"聊天里的同一句不算", "paper", []string{"[21:42:17 INFO]: <Steve> Error: Unable to access jarfile server.jar"}, ""},
+	}
+	for _, c := range cases {
+		f := find(run(c.core, c.lines...), "core-broken")
+		if c.summary == "" {
+			if f != nil {
+				t.Errorf("%s：不该认成核心损坏：%+v", c.name, f)
+			}
+			continue
+		}
+		if f == nil {
+			t.Errorf("%s：没认出核心损坏", c.name)
+			continue
+		}
+		if f.Summary != c.summary || !f.CoreBroken || f.Severity != "error" || len(f.Evidence) != 1 || len(f.Fixes) == 0 {
+			t.Errorf("%s：结论不对：%+v", c.name, f)
 		}
 	}
 }

@@ -569,6 +569,47 @@ func TestImportFailureFreesNameAtOnce(t *testing.T) {
 	}
 }
 
+// TestImportFullRecordsCoreForeign 完整模式的核心随包带来，不是这台 MineDeck 装的：包里记着原服的 coreForeign 就照抄，
+// 没记的按「不是」算（重新安装核心的确认框据此多一句提醒）。
+func TestImportFullRecordsCoreForeign(t *testing.T) {
+	newEnv(t)
+	m, err := inst.NewManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes, no := true, false
+	for _, c := range []struct {
+		name    string
+		foreign *bool
+		want    bool
+	}{
+		{"没记的", nil, true},
+		{"原服重装过核心", &no, false},
+		{"原服是导入的现成服务端", &yes, true},
+	} {
+		mf := Manifest{FormatVersion: 1, Mode: ModeHandover, Full: true,
+			Core: CoreRef{Core: mcsrc.CorePaper, MC: "1.20.1", Build: "100"},
+			Instance: inst.Settings{Name: "A 的服", Core: mcsrc.CorePaper, MC: "1.20.1", JavaMajor: 17, XmxMB: 2048,
+				LaunchTarget: "jar:server.jar", CoreForeign: c.foreign}}
+		b, _ := json.Marshal(mf)
+		path := rawPack(t, string(b), [][2]string{{"instance/server.jar", "fake"}, {"instance/eula.txt", "eula=true\n"}})
+		id, err := ImportAsync(m, path, ImportReq{Name: c.name, EULA: true})
+		if err != nil {
+			t.Fatalf("%s：%v", c.name, err)
+		}
+		if snap, _, _, _ := waitTask(t, m, id); snap.Err != "" {
+			t.Fatalf("%s 导入失败：%s", c.name, snap.Err)
+		}
+		i, err := m.Get(c.name)
+		if err != nil {
+			t.Fatalf("%s 没登记：%v", c.name, err)
+		}
+		if got := inst.CoreForeignOf(i.SettingsSnapshot()); got != c.want {
+			t.Errorf("%s：核心不是 MineDeck 装的 = %v，应为 %v", c.name, got, c.want)
+		}
+	}
+}
+
 // TestImportPlayStatsOnlyForHandover 游玩记录（上次启动、累计运行时长）只在「交接」时跟着服务器走（作者 11-30 定）；
 // 「发给朋友」的一份是朋友另开一台，从零算。包是别人给的文件：时长卡在上限以内，比现在晚一天以上的上次启动时间不要。
 func TestImportPlayStatsOnlyForHandover(t *testing.T) {

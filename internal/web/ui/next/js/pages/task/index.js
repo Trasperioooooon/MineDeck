@@ -221,6 +221,26 @@ const KIND_SPECS = {
     go: "完成，返回服务器",
     dest: inst => `/inst/${encodeURIComponent(inst)}/settings/jvm`,
   },
+  // 重新安装核心（B5-34）：从详情页「···」或控制台横幅进来；失败、取消都不改服务器文件夹，标题下面写「原有核心保持不变」（failSub），失败照样能重试
+  core: {
+    from: "inst",
+    title: "正在重新安装核心",
+    sub: "只重新下载核心、重新运行安装器，存档、模组与配置保持不变。",
+    done: "核心已重新安装",
+    doneSub: "下次启动该服务器时生效",
+    showDoneSub: true,
+    fail: "重新安装核心失败",
+    failSub: "原有核心保持不变",
+    cx: "已取消重新安装",
+    cxBtn: "取消安装",
+    cxSub: "原有核心保持不变",
+    failHint: "已下载的文件有缓存，重试速度较快。",
+    go: "完成，返回服务器",
+    askTitle: n => `取消重新安装「${n}」的核心？`,
+    askBody: "将停止安装并清理临时文件，原有核心保持不变。",
+    askKeep: "继续安装",
+    dest: inst => `/inst/${encodeURIComponent(inst)}/console`,
+  },
   "mods-update": {
     from: "inst",
     title: "正在更新插件或模组",
@@ -287,7 +307,7 @@ function getSlowThresholdMs() {
 function parseMetaFromTitle(title) {
   const s = String(title || "");
   // 例：「创建服务器 测试服（paper 1.21.4）」「导入整合包 极致优化（fabric 1.21.4）」
-  const m = /^(?:创建服务器|导入整合包|导入服务端|导入交接包|接管服务器|更换地图|安装待装清单|导出交接包|更换服务端构建|更新|迁移隧道|迁移)\s+(.+?)(?:（([A-Za-z0-9_-]+)\s+([^）]+)）)?$/.exec(s);
+  const m = /^(?:创建服务器|导入整合包|导入服务端|导入交接包|接管服务器|更换地图|安装待装清单|导出交接包|更换服务端构建|重新安装核心|更新|迁移隧道|迁移)\s+(.+?)(?:（([A-Za-z0-9_-]+)\s+([^）]+)）)?$/.exec(s);
   if (m) return { name: m[1].trim(), core: (m[2] || "").toLowerCase(), mc: m[3] || "" };
   return { name: s, core: "", mc: "" };
 }
@@ -730,9 +750,11 @@ export function mount(ctx) {
       return;
     }
     if (t.error) {
-      if (renderedQsSig !== "txt|") {
-        renderedQsSig = "txt|";
-        qsEl.textContent = "";
+      // failSub（可选）：失败以后服务器照旧能用时写在标题下面（重新安装核心「原有核心保持不变」）
+      const txt = sp.failSub || "";
+      if (renderedQsSig !== `txt|${txt}`) {
+        renderedQsSig = `txt|${txt}`;
+        qsEl.textContent = txt;
       }
       return;
     }

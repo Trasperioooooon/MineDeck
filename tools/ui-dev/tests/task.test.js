@@ -875,4 +875,63 @@ module.exports = {
     const unexpected = t.errors.filter(e => !String(e).includes("502 (Bad Gateway)"));
     t.eq(unexpected, [], "除预期的 502 响应日志外不应有其他页面报错");
   },
+
+  "重新安装核心任务（kind core）：进行中五步、封面与胶囊高亮，取消确认，取消后标题下写原有核心保持不变": async t => {
+    await t.state({ stage4: { coreReinstall: { hold: true } } });
+    const id = await rcStart(t, "机械动力整合包");
+    const page = await t.open(`#/task/${id}`);
+    await page.waitForSelector(".tk-panel");
+    await t.until(() => page.evaluate(() => (document.querySelector(".tk-lbl")?.textContent || "").includes("forge-1.20.1-47.3.0-installer.jar")),
+      "停在下载服务端核心那一步", 5000);
+    t.eq(await page.textContent("#t-title"), "正在重新安装核心", "进行中的标题");
+    t.eq(await page.$$eval(".tk-step > span:last-child", els => els.map(e => e.textContent)),
+      ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "替换核心文件"], "五步");
+    t.eq(await page.textContent(".tk-cn"), "机械动力整合包", "封面是这台服务器");
+    t.ok((await page.textContent(".tk-cs")).includes("1.20.1"), "封面副行带版本：" + await page.textContent(".tk-cs"));
+    t.eq(await page.$$eval("#dock .dock-item.on", els => els.map(e => e.dataset.dock)), ["home"], "从详情页发起的任务高亮主页");
+    t.eq((await page.textContent("#t-cancel")).trim(), "取消安装", "取消键的字");
+
+    await page.click("#t-cancel");
+    await page.waitForSelector("#dialogs .k-dlg");
+    t.eq(await page.evaluate(() => {
+      const d = document.querySelector("#dialogs .k-dlg");
+      return [d.querySelector(".k-dlg-title").textContent, d.querySelector(".k-dlg-body").textContent,
+        ...[...d.querySelectorAll(".k-dlg-acts .k-btn")].map(b => b.textContent.trim())];
+    }), ["取消重新安装「机械动力整合包」的核心？", "将停止安装并清理临时文件，原有核心保持不变。", "继续安装", "取消安装"], "取消确认框");
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(async () => (await page.textContent("#t-title")) === "已取消重新安装", "取消后标题", 5000);
+    t.eq(await page.textContent("#t-sub"), "原有核心保持不变", "取消后标题下面");
+    t.eq(await page.locator("#t-retry").count(), 0, "取消后没有重试");
+    const snap = t.mock.state.taskList.find(x => x.id === id);
+    t.eq([snap.cancelled, snap.error], [true, "已取消，原有核心保持不变"], "仿真后端按已取消结束");
+  },
+
+  "重新安装核心任务（kind core）：失败标题下写原有核心保持不变，重试另起一个并跑完，完成回到服务器": async t => {
+    await t.state({ stage4: { coreReinstall: { fail: "多次尝试后仍下载失败（api.papermc.io: 读取超时）" } } });
+    const id = await rcStart(t, "群组代理");
+    const page = await t.open(`#/task/${id}`);
+    await page.waitForSelector(".tk-panel");
+    await t.until(async () => (await page.textContent("#t-title")) === "重新安装核心失败", "任务失败", 6000);
+    t.eq(await page.textContent("#t-sub"), "原有核心保持不变", "失败时标题下面写原有核心保持不变");
+    t.eq((await page.textContent("#t-retry")).trim(), "重试", "失败了有重试");
+    t.eq(await page.locator("#t-back-edit").count(), 0, "没有表单可回，不给「返回修改」");
+
+    await t.state({ stage4: { coreReinstall: { fail: "" } } });
+    await page.click("#t-retry");
+    await t.until(() => page.evaluate(() => location.hash === "#/task/task-core-2"), "重试另起一个任务");
+    await t.until(async () => (await page.textContent("#t-title")) === "核心已重新安装", "重试的任务跑完", 10000);
+    t.eq(await page.textContent("#t-sub"), "下次启动该服务器时生效", "完成后标题下面");
+    t.eq((await page.textContent("#t-go")).trim(), "完成，返回服务器", "完成键的字");
+    await page.click("#t-go");
+    await t.until(() => page.evaluate(() => decodeURIComponent(location.hash).endsWith("/inst/群组代理/console")), "回到这台的控制台");
+  },
 };
+
+// 重新安装核心（B5-34）：直接向仿真后端发起一次，返回任务编号
+async function rcStart(t, name) {
+  await t.startMock();
+  const r = await fetch(t.url(`/api/instances/${encodeURIComponent(name)}/core/reinstall`), { method: "POST" });
+  const j = await r.json();
+  if (!r.ok) throw new Error(`发起重新安装核心失败：HTTP ${r.status} ${j.error}`);
+  return j.data.taskId;
+}
