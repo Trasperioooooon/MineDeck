@@ -1,0 +1,304 @@
+package toolbox
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"minedeck/internal/inst"
+	"minedeck/internal/mcsrc"
+	"minedeck/internal/modpack"
+	"minedeck/internal/serverpack"
+	"minedeck/internal/sidecheck"
+	"minedeck/internal/tasks"
+)
+
+func spZip(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for n, b := range files {
+		w, _ := zw.Create(n)
+		w.Write(b)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func spSHA(b []byte) string { s := sha1.Sum(b); return hex.EncodeToString(s[:]) }
+
+// spEnv 一个工具箱服务：下载、装核心、起服全是假的；放好一个合成的 mrpack 到上传文件夹。
+func spEnv(t *testing.T) (*Service, string, *tasks.Manager) {
+	t.Helper()
+	tm := tasks.NewManager()
+	s := New(Options{DataDir: t.TempDir(), CacheDir: t.TempDir(), Tasks: tm})
+	srv := spZip(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"srv\"\nversion=\"1\"\n"), "data/srv/recipes/a.json": []byte("{}")})
+	cli := spZip(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\nclientSideOnly=true\n[[mods]]\nmodId=\"zoom\"\nversion=\"1\"\n")})
+	blobs := map[string][]byte{"https://cdn.modrinth.com/data/a/srv.jar": srv, "https://cdn.modrinth.com/data/b/zoom.jar": cli}
+	index := fmt.Sprintf(`{"formatVersion":1,"name":"测试包","versionId":"1.0","dependencies":{"minecraft":"1.20.1","forge":"47.4.29"},"files":[
+{"path":"mods/srv.jar","hashes":{"sha1":"%s"},"downloads":["https://cdn.modrinth.com/data/a/srv.jar"]},
+{"path":"mods/zoom.jar","hashes":{"sha1":"%s"},"downloads":["https://cdn.modrinth.com/data/b/zoom.jar"]}]}`, spSHA(srv), spSHA(cli))
+	s.hooks.fetch = func(_ context.Context, f modpack.File, dest string) error {
+		os.MkdirAll(filepath.Dir(dest), 0o755)
+		return os.WriteFile(dest, blobs[f.URLs[0]], 0o644)
+	}
+	s.hooks.diskFree = func(string) (int64, error) { return 100 << 30, nil }
+	up := s.ServerPackUploadDir()
+	os.MkdirAll(up, 0o755)
+	p := filepath.Join(up, "a.mrpack")
+	os.WriteFile(p, spZip(t, map[string][]byte{
+		"modrinth.index.json":             []byte(index),
+		"overrides/config/srv.toml":       []byte("a=1"),
+		"overrides/options.txt":           []byte("fov"),
+		"overrides/saves/world/level.dat": []byte("lv"),
+	}), 0o644)
+	return s, p, tm
+}
+
+func waitTask(t *testing.T, tm *tasks.Manager, id string) tasks.Snapshot {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if sn := tm.Get(id).Snapshot(); sn.Ended {
+			return sn
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("任务 %s 没结束", id)
+	return tasks.Snapshot{}
+}
+
+func errCode(err error) int {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return 0
+}
+
+// 整条：上传 → 分析（三栏、默认处置）→ 没同意 EULA 拒绝 → 开服验证（验证文件夹里有同意过的 eula.txt、只在本机听、
+// 客户端模组禁用；验证完文件夹删掉）→ 生成 → 下载、直接导入的副本（原件还在）→ 放弃。
+func TestServerPackSession(t *testing.T) {
+	s, upload, tm := spEnv(t)
+	start, err := s.AnalyzeServerPack(SPAnalyzeReq{Source: "upload", File: upload, FileName: "a.mrpack"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, start.TaskID); sn.Err != "" || sn.Kind != spTaskKind {
+		t.Fatalf("分析失败：%+v", sn)
+	}
+	if _, err := os.Stat(upload); !os.IsNotExist(err) {
+		t.Errorf("上传的文件应挪进会话文件夹")
+	}
+	v, err := s.GetServerPack(start.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := map[string]sidecheck.Group{}
+	for _, m := range v.Mods {
+		groups[m.File] = m.Group
+		if m.File == "zoom.jar" && !m.Disable {
+			t.Errorf("客户端模组默认禁用")
+		}
+	}
+	if groups["srv.jar"] != sidecheck.GroupServer || groups["zoom.jar"] != sidecheck.GroupClient || v.Info.Core != mcsrc.CoreForge {
+		t.Fatalf("三栏：%v %+v", groups, v.Info)
+	}
+	if v.VerifyNeed <= v.StageBytes || v.CacheFree <= 0 || v.DefaultKey == "" {
+		t.Errorf("磁盘估算：%+v", v)
+	}
+
+	if _, err := s.VerifyServerPack(SPVerifyReq{SPPlanReq: SPPlanReq{Session: start.Session}}); errCode(err) != 400 || !strings.Contains(err.Error(), "EULA") {
+		t.Fatalf("没同意 EULA 应拒绝：%v", err)
+	}
+	if _, err := s.VerifyServerPack(SPVerifyReq{SPPlanReq: SPPlanReq{Session: start.Session, Choices: map[string]bool{"../x.jar": true}}, EULA: true}); errCode(err) != 400 {
+		t.Fatalf("处置里不认识的文件应拒绝：%v", err)
+	}
+
+	var seen struct {
+		dir, props, eula string
+		disabled, core   bool
+	}
+	s.hooks.installCore = func(_ context.Context, tk *tasks.Task, spec inst.CoreSpec, dir string) (inst.CoreInstall, error) {
+		os.MkdirAll(filepath.Join(dir, "libraries"), 0o755)
+		os.WriteFile(filepath.Join(dir, "libraries", "core.jar"), []byte("core"), 0o644)
+		os.WriteFile(filepath.Join(dir, "eula.txt"), []byte("eula=true\n"), 0o644)
+		os.WriteFile(filepath.Join(dir, "server.properties"), []byte(fmt.Sprintf("server-port=%d\nmotd=x\n", spec.Port)), 0o644)
+		if spec.Core != mcsrc.CoreForge || spec.Build != "47.4.29" {
+			t.Errorf("装核心的参数：%+v", spec)
+		}
+		return inst.CoreInstall{JavaPath: "java", LaunchArgs: []string{"-jar", "x"}}, nil
+	}
+	s.hooks.boot = func(_ context.Context, opt serverpack.BootOptions) (serverpack.BootResult, error) {
+		seen.dir = opt.Dir
+		b, _ := os.ReadFile(filepath.Join(opt.Dir, "server.properties"))
+		seen.props = string(b)
+		e, _ := os.ReadFile(filepath.Join(opt.Dir, "eula.txt"))
+		seen.eula = string(e)
+		_, err := os.Stat(filepath.Join(opt.Dir, "mods", "zoom.jar.disabled"))
+		seen.disabled = err == nil
+		c, _ := os.ReadFile(filepath.Join(opt.Dir, "libraries", "core.jar"))
+		seen.core = string(c) == "core"
+		return serverpack.BootResult{Ready: true, Took: 3 * time.Second, Lines: []string{"Done"}, LineCount: 1}, nil
+	}
+	vs, err := s.VerifyServerPack(SPVerifyReq{SPPlanReq: SPPlanReq{Session: start.Session}, EULA: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, vs.TaskID); sn.Err != "" {
+		t.Fatalf("验证任务：%+v", sn)
+	}
+	if !strings.Contains(seen.props, "server-ip=127.0.0.1") || !strings.Contains(seen.props, "enable-rcon=false") || !strings.Contains(seen.props, "level-name=world") ||
+		!strings.Contains(seen.eula, "eula=true") || !seen.disabled || !seen.core {
+		t.Errorf("验证文件夹：%+v", seen)
+	}
+	if _, err := os.Stat(seen.dir); !os.IsNotExist(err) {
+		t.Errorf("验证完临时文件夹应删掉：%v", err)
+	}
+	v, _ = s.GetServerPack(start.Session)
+	if v.Verify == nil || !v.Verify.Passed || v.Verify.PlanKey != v.DefaultKey {
+		t.Fatalf("验证结果：%+v", v.Verify)
+	}
+
+	// 起不来：任务失败、结果里有原因；处置改了，planKey 跟着变
+	s.hooks.boot = func(context.Context, serverpack.BootOptions) (serverpack.BootResult, error) {
+		return serverpack.BootResult{ExitErr: "exit status 1", Lines: []string{"[main/FATAL]: boom"}}, nil
+	}
+	vs, err = s.VerifyServerPack(SPVerifyReq{SPPlanReq: SPPlanReq{Session: start.Session, Choices: map[string]bool{"zoom.jar": false}}, EULA: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, vs.TaskID); sn.Err == "" {
+		t.Fatalf("起不来时任务应失败")
+	}
+	v, _ = s.GetServerPack(start.Session)
+	if v.Verify == nil || v.Verify.Passed || v.Verify.PlanKey == v.DefaultKey || v.Verify.Reason == "" {
+		t.Fatalf("没通过的结果：%+v", v.Verify)
+	}
+
+	bs, err := s.BuildServerPack(SPPlanReq{Session: start.Session})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, bs.TaskID); sn.Err != "" {
+		t.Fatalf("生成：%+v", sn)
+	}
+	path, name, _, err := s.ServerPackDownload(start.Session)
+	if err != nil || name != "测试包-1.0-服务端.zip" {
+		t.Fatalf("下载：%q %q %v", path, name, err)
+	}
+	pk, err := modpack.Parse(path)
+	if err != nil || !pk.InstallCore || pk.Loader != "47.4.29" {
+		t.Fatalf("产物导入读回：%+v %v", pk, err)
+	}
+	importDir := filepath.Join(t.TempDir(), "import")
+	cp, _, err := s.ImportCopy(context.Background(), start.Session, importDir)
+	if err != nil || filepath.Dir(cp) != importDir {
+		t.Fatalf("导入副本：%q %v", cp, err)
+	}
+	os.Remove(cp) // 导入那边用完会删它收到的文件
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("会话里的产物不该跟着没：%v", err)
+	}
+	dest := t.TempDir()
+	if got, err := s.SaveServerPack(context.Background(), SPSaveReq{Session: start.Session, DestDir: dest, Form: "folder"}); err != nil {
+		t.Fatal(err)
+	} else if _, err := os.Stat(filepath.Join(got, "mods", "zoom.jar.disabled")); err != nil {
+		t.Errorf("存成文件夹：%v", err)
+	}
+	if _, err := s.SaveServerPack(context.Background(), SPSaveReq{Session: start.Session, DestDir: dest}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveServerPack(context.Background(), SPSaveReq{Session: start.Session, DestDir: dest}); errCode(err) != 409 {
+		t.Errorf("同名的不覆盖：%v", err)
+	}
+	if err := s.DiscardServerPack(start.Session); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetServerPack(start.Session); errCode(err) != 404 {
+		t.Errorf("放弃以后找不到：%v", err)
+	}
+}
+
+// 同一时间只做一件：验证还在跑时，再分析、再验证都回 409。验证超时的那条由 serverpack 的测试管，这里只看取消。
+func TestServerPackBusyAndCancel(t *testing.T) {
+	s, upload, tm := spEnv(t)
+	start, err := s.AnalyzeServerPack(SPAnalyzeReq{Source: "upload", File: upload})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTask(t, tm, start.TaskID)
+	s.hooks.installCore = func(_ context.Context, _ *tasks.Task, _ inst.CoreSpec, dir string) (inst.CoreInstall, error) {
+		os.MkdirAll(dir, 0o755)
+		return inst.CoreInstall{}, nil
+	}
+	release := make(chan struct{})
+	s.hooks.boot = func(ctx context.Context, _ serverpack.BootOptions) (serverpack.BootResult, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return serverpack.BootResult{Cancelled: true}, nil
+		}
+		return serverpack.BootResult{Ready: true}, nil
+	}
+	vs, err := s.VerifyServerPack(SPVerifyReq{SPPlanReq: SPPlanReq{Session: start.Session}, EULA: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BuildServerPack(SPPlanReq{Session: start.Session}); errCode(err) != 409 {
+		t.Errorf("正在验证时生成应 409：%v", err)
+	}
+	if err := s.DiscardServerPack(start.Session); errCode(err) != 409 {
+		t.Errorf("正在验证时不能放弃：%v", err)
+	}
+	tm.Cancel(vs.TaskID)
+	if sn := waitTask(t, tm, vs.TaskID); !sn.Cancelled {
+		t.Fatalf("取消：%+v", sn)
+	}
+	close(release)
+	if ents, _ := os.ReadDir(s.spVerifyDir()); len(ents) != 0 {
+		t.Errorf("取消以后验证文件夹应删掉：%d", len(ents))
+	}
+}
+
+// 程序启动时：残留的验证文件夹、过期和没写完的会话删掉，还在的接上。
+func TestServerPackSweepOnStart(t *testing.T) {
+	cache := t.TempDir()
+	s := New(Options{CacheDir: cache, Tasks: tasks.NewManager()})
+	os.MkdirAll(filepath.Join(s.spVerifyDir(), "x-1", "mods"), 0o755)
+	half := filepath.Join(s.spWork(), strings.Repeat("a", 24))
+	os.MkdirAll(half, 0o755)
+	old := strings.Repeat("b", 24)
+	keep := strings.Repeat("c", 24)
+	for id, at := range map[string]time.Time{old: time.Now().Add(-48 * time.Hour), keep: time.Now()} {
+		ss := &spSession{ID: id, Created: at, State: "ready", Busy: "verify"}
+		os.MkdirAll(filepath.Join(s.spWork(), id), 0o755)
+		if err := s.spSave(ss); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s2 := New(Options{CacheDir: cache, Tasks: tasks.NewManager()})
+	if _, err := os.Stat(s2.spVerifyDir()); !os.IsNotExist(err) {
+		t.Errorf("验证文件夹应清掉")
+	}
+	for _, id := range []string{strings.Repeat("a", 24), old} {
+		if _, err := os.Stat(filepath.Join(s2.spWork(), id)); !os.IsNotExist(err) {
+			t.Errorf("%s 应删掉", id)
+		}
+	}
+	got, err := s2.spGet(keep)
+	if err != nil || got.Busy != "" {
+		t.Errorf("还在的会话接上、不算正在做：%+v %v", got, err)
+	}
+}

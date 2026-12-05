@@ -1,0 +1,541 @@
+package sidecheck
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+const classMagic = 0xCAFEBABE
+
+// ParsedClass 一个 .class 文件里读出来的东西：类名、父类和接口、常量池里引用的类和成员、注解（@OnlyIn、@Mixin、@Mod 等）。
+type ParsedClass struct {
+	MajorVersion             uint16
+	JavaMajor                int
+	AccessFlags              uint16
+	ThisClass                string
+	SuperClass               string
+	Interfaces               []string
+	ClassRefs                []string // Internal JVM names from CONSTANT_Class entries (e.g. net/minecraft/client/Minecraft)
+	MemberRefs               []string // Owner + "." + Name from Fieldref/Methodref/InterfaceMethodref
+	Utf8Refs                 []string // Descriptor/class-like Utf8 strings
+	ModAnnotationID          string
+	OnlyInClient             bool
+	EnvironmentClient        bool
+	EventBusSubscriberClient bool
+	EventBusSubscriberCommon bool
+	MemberClientAnnotated    bool // At least one method/field has @OnlyIn(Dist.CLIENT) or @Environment(EnvType.CLIENT)
+	HasMixinAnnotation       bool
+	MixinTargets             []string // Internal class names targeted by @Mixin
+	HasJeiPlugin             bool
+}
+
+type cpEntry struct {
+	tag  byte
+	utf8 string
+	idx1 uint16
+	idx2 uint16
+}
+
+type classReader struct {
+	b   []byte
+	pos int
+}
+
+func (r *classReader) rem() int { return len(r.b) - r.pos }
+
+func (r *classReader) u1() (byte, error) {
+	if r.pos >= len(r.b) {
+		return 0, errors.New("unexpected EOF reading u1")
+	}
+	v := r.b[r.pos]
+	r.pos++
+	return v, nil
+}
+
+func (r *classReader) u2() (uint16, error) {
+	if r.pos+2 > len(r.b) {
+		return 0, errors.New("unexpected EOF reading u2")
+	}
+	v := binary.BigEndian.Uint16(r.b[r.pos : r.pos+2])
+	r.pos += 2
+	return v, nil
+}
+
+func (r *classReader) u4() (uint32, error) {
+	if r.pos+4 > len(r.b) {
+		return 0, errors.New("unexpected EOF reading u4")
+	}
+	v := binary.BigEndian.Uint32(r.b[r.pos : r.pos+4])
+	r.pos += 4
+	return v, nil
+}
+
+func (r *classReader) skip(n int) error {
+	if n < 0 || r.pos+n > len(r.b) {
+		return errors.New("unexpected EOF skipping bytes")
+	}
+	r.pos += n
+	return nil
+}
+
+func (r *classReader) bytes(n int) ([]byte, error) {
+	if n < 0 || r.pos+n > len(r.b) {
+		return nil, errors.New("unexpected EOF reading bytes")
+	}
+	out := r.b[r.pos : r.pos+n]
+	r.pos += n
+	return out, nil
+}
+
+// ParseClass 解析 .class（纯 Go，不执行；常量池按声明的个数分配，读越界就报错，不会无限分配）。
+func ParseClass(data []byte) (ParsedClass, error) {
+	var pc ParsedClass
+	r := classReader{b: data}
+	magic, err := r.u4()
+	if err != nil {
+		return pc, err
+	}
+	if magic != classMagic {
+		return pc, fmt.Errorf("invalid class magic: 0x%x", magic)
+	}
+	if _, err := r.u2(); err != nil { // minor_version
+		return pc, err
+	}
+	major, err := r.u2()
+	if err != nil {
+		return pc, err
+	}
+	pc.MajorVersion = major
+	if major >= 45 {
+		pc.JavaMajor = int(major) - 44
+	}
+
+	cpCount, err := r.u2()
+	if err != nil {
+		return pc, err
+	}
+	if cpCount == 0 {
+		return pc, errors.New("invalid constant pool count 0")
+	}
+	cp := make([]cpEntry, cpCount)
+	for i := 1; i < int(cpCount); i++ {
+		tag, err := r.u1()
+		if err != nil {
+			return pc, err
+		}
+		cp[i].tag = tag
+		switch tag {
+		case 1: // Utf8
+			n, err := r.u2()
+			if err != nil {
+				return pc, err
+			}
+			raw, err := r.bytes(int(n))
+			if err != nil {
+				return pc, err
+			}
+			cp[i].utf8 = string(raw)
+		case 3, 4: // Integer, Float
+			if err := r.skip(4); err != nil {
+				return pc, err
+			}
+		case 5, 6: // Long, Double (occupies two slots)
+			if err := r.skip(8); err != nil {
+				return pc, err
+			}
+			i++
+		case 7, 8, 16, 19, 20: // Class, String, MethodType, Module, Package
+			idx, err := r.u2()
+			if err != nil {
+				return pc, err
+			}
+			cp[i].idx1 = idx
+		case 9, 10, 11, 12, 17, 18: // Fieldref, Methodref, InterfaceMethodref, NameAndType, Dynamic, InvokeDynamic
+			idx1, err := r.u2()
+			if err != nil {
+				return pc, err
+			}
+			idx2, err := r.u2()
+			if err != nil {
+				return pc, err
+			}
+			cp[i].idx1 = idx1
+			cp[i].idx2 = idx2
+		case 15: // MethodHandle
+			if _, err := r.u1(); err != nil {
+				return pc, err
+			}
+			idx, err := r.u2()
+			if err != nil {
+				return pc, err
+			}
+			cp[i].idx1 = idx
+		default:
+			return pc, fmt.Errorf("unknown constant pool tag %d at index %d", tag, i)
+		}
+	}
+
+	utf8At := func(idx uint16) string {
+		if int(idx) > 0 && int(idx) < len(cp) && cp[idx].tag == 1 {
+			return cp[idx].utf8
+		}
+		return ""
+	}
+	classNameAt := func(idx uint16) string {
+		if int(idx) > 0 && int(idx) < len(cp) && cp[idx].tag == 7 {
+			return utf8At(cp[idx].idx1)
+		}
+		return ""
+	}
+
+	seenClass := map[string]struct{}{}
+	addClassRef := func(name string) {
+		if name == "" || strings.HasPrefix(name, "[") {
+			return
+		}
+		if _, ok := seenClass[name]; !ok {
+			seenClass[name] = struct{}{}
+			pc.ClassRefs = append(pc.ClassRefs, name)
+		}
+	}
+
+	seenMember := map[string]struct{}{}
+	for i := 1; i < len(cp); i++ {
+		e := cp[i]
+		switch e.tag {
+		case 7: // Class
+			addClassRef(utf8At(e.idx1))
+		case 9, 10, 11: // Fieldref, Methodref, InterfaceMethodref
+			owner := classNameAt(e.idx1)
+			var memberName string
+			if int(e.idx2) > 0 && int(e.idx2) < len(cp) && cp[e.idx2].tag == 12 {
+				memberName = utf8At(cp[e.idx2].idx1)
+			}
+			if owner != "" && memberName != "" {
+				key := owner + "." + memberName
+				if _, ok := seenMember[key]; !ok {
+					seenMember[key] = struct{}{}
+					pc.MemberRefs = append(pc.MemberRefs, key)
+				}
+			}
+		case 1: // Utf8
+			if strings.ContainsRune(e.utf8, '/') {
+				pc.Utf8Refs = append(pc.Utf8Refs, e.utf8)
+			}
+		}
+	}
+
+	if pc.AccessFlags, err = r.u2(); err != nil {
+		return pc, err
+	}
+	thisIdx, err := r.u2()
+	if err != nil {
+		return pc, err
+	}
+	pc.ThisClass = classNameAt(thisIdx)
+
+	superIdx, err := r.u2()
+	if err != nil {
+		return pc, err
+	}
+	pc.SuperClass = classNameAt(superIdx)
+
+	ifCount, err := r.u2()
+	if err != nil {
+		return pc, err
+	}
+	for i := 0; i < int(ifCount); i++ {
+		idx, err := r.u2()
+		if err != nil {
+			return pc, err
+		}
+		if name := classNameAt(idx); name != "" {
+			pc.Interfaces = append(pc.Interfaces, name)
+		}
+	}
+
+	// Parse field annotations (best-effort; stop gracefully if truncated).
+	if err := parseMembers(&r, utf8At, &pc, false); err != nil {
+		return pc, nil
+	}
+	// Parse method annotations.
+	if err := parseMembers(&r, utf8At, &pc, false); err != nil {
+		return pc, nil
+	}
+	// Parse class-level attributes (RuntimeVisibleAnnotations / RuntimeInvisibleAnnotations).
+	_ = parseAttributes(&r, utf8At, &pc, true)
+	return pc, nil
+}
+
+func parseMembers(r *classReader, utf8At func(uint16) string, pc *ParsedClass, isClass bool) error {
+	count, err := r.u2()
+	if err != nil {
+		return err
+	}
+	for i := 0; i < int(count); i++ {
+		if err := r.skip(6); err != nil { // access_flags(2) + name_index(2) + descriptor_index(2)
+			return err
+		}
+		if err := parseAttributes(r, utf8At, pc, isClass); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func parseAttributes(r *classReader, utf8At func(uint16) string, pc *ParsedClass, isClass bool) error {
+	attrCount, err := r.u2()
+	if err != nil {
+		return err
+	}
+	for i := 0; i < int(attrCount); i++ {
+		nameIdx, err := r.u2()
+		if err != nil {
+			return err
+		}
+		attrLen, err := r.u4()
+		if err != nil {
+			return err
+		}
+		if int(attrLen) < 0 || int(attrLen) > r.rem() {
+			return errors.New("attribute length out of bounds")
+		}
+		attrName := utf8At(nameIdx)
+		if attrName == "RuntimeVisibleAnnotations" || attrName == "RuntimeInvisibleAnnotations" {
+			raw, err := r.bytes(int(attrLen))
+			if err != nil {
+				return err
+			}
+			ar := classReader{b: raw}
+			parseAnnotations(&ar, utf8At, pc, isClass)
+		} else {
+			if err := r.skip(int(attrLen)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+type parsedAnnotation struct {
+	typeDesc string
+	values   map[string][]string
+}
+
+func parseAnnotations(r *classReader, utf8At func(uint16) string, pc *ParsedClass, isClass bool) {
+	n, err := r.u2()
+	if err != nil {
+		return
+	}
+	for i := 0; i < int(n); i++ {
+		ann, err := readAnnotation(r, utf8At, 0)
+		if err != nil {
+			return
+		}
+		applyAnnotation(pc, ann, isClass)
+	}
+}
+
+func readAnnotation(r *classReader, utf8At func(uint16) string, depth int) (parsedAnnotation, error) {
+	var ann parsedAnnotation
+	if depth > 16 {
+		return ann, errors.New("annotation recursion depth exceeded")
+	}
+	typeIdx, err := r.u2()
+	if err != nil {
+		return ann, err
+	}
+	ann.typeDesc = utf8At(typeIdx)
+	ann.values = map[string][]string{}
+	numPairs, err := r.u2()
+	if err != nil {
+		return ann, err
+	}
+	for i := 0; i < int(numPairs); i++ {
+		nameIdx, err := r.u2()
+		if err != nil {
+			return ann, err
+		}
+		key := utf8At(nameIdx)
+		vals, err := readElementValue(r, utf8At, depth+1)
+		if err != nil {
+			return ann, err
+		}
+		if key != "" && len(vals) > 0 {
+			ann.values[key] = append(ann.values[key], vals...)
+		}
+	}
+	return ann, nil
+}
+
+func readElementValue(r *classReader, utf8At func(uint16) string, depth int) ([]string, error) {
+	if depth > 16 {
+		return nil, errors.New("element value recursion depth exceeded")
+	}
+	tag, err := r.u1()
+	if err != nil {
+		return nil, err
+	}
+	switch tag {
+	case 'B', 'C', 'D', 'F', 'I', 'J', 'S', 'Z', 's':
+		idx, err := r.u2()
+		if err != nil {
+			return nil, err
+		}
+		if tag == 's' {
+			if s := utf8At(idx); s != "" {
+				return []string{s}, nil
+			}
+		}
+		return nil, nil
+	case 'e': // enum_const_value: type_name_index(u2) + const_name_index(u2)
+		typeIdx, err := r.u2()
+		if err != nil {
+			return nil, err
+		}
+		constIdx, err := r.u2()
+		if err != nil {
+			return nil, err
+		}
+		t := utf8At(typeIdx)
+		c := utf8At(constIdx)
+		if t != "" || c != "" {
+			return []string{t + "." + c}, nil
+		}
+		return nil, nil
+	case 'c': // class_info_index(u2)
+		idx, err := r.u2()
+		if err != nil {
+			return nil, err
+		}
+		if s := utf8At(idx); s != "" {
+			return []string{s}, nil
+		}
+		return nil, nil
+	case '@': // nested annotation
+		_, err := readAnnotation(r, utf8At, depth+1)
+		return nil, err
+	case '[': // array_value
+		numValues, err := r.u2()
+		if err != nil {
+			return nil, err
+		}
+		var out []string
+		for i := 0; i < int(numValues); i++ {
+			vals, err := readElementValue(r, utf8At, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, vals...)
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("unknown annotation element tag %q", tag)
+	}
+}
+
+func applyAnnotation(pc *ParsedClass, ann parsedAnnotation, isClass bool) {
+	switch ann.typeDesc {
+	case "Lnet/minecraftforge/api/distmarker/OnlyIn;", "Lnet/neoforged/api/distmarker/OnlyIn;":
+		for _, v := range ann.values["value"] {
+			if strings.HasSuffix(v, ".CLIENT") {
+				if isClass {
+					pc.OnlyInClient = true
+				} else {
+					pc.MemberClientAnnotated = true
+				}
+			}
+		}
+	case "Lnet/fabricmc/api/Environment;":
+		for _, v := range ann.values["value"] {
+			if strings.HasSuffix(v, ".CLIENT") {
+				if isClass {
+					pc.EnvironmentClient = true
+				} else {
+					pc.MemberClientAnnotated = true
+				}
+			}
+		}
+	case "Lnet/minecraftforge/fml/common/Mod$EventBusSubscriber;", "Lnet/neoforged/fml/common/Mod$EventBusSubscriber;", "Lnet/neoforged/fml/common/EventBusSubscriber;":
+		if isClass {
+			hasClient := false
+			hasServer := false
+			for _, v := range ann.values["value"] {
+				if strings.HasSuffix(v, ".CLIENT") {
+					hasClient = true
+				}
+				if strings.HasSuffix(v, ".DEDICATED_SERVER") {
+					hasServer = true
+				}
+			}
+			if hasClient && !hasServer {
+				pc.EventBusSubscriberClient = true
+			} else {
+				pc.EventBusSubscriberCommon = true
+			}
+		}
+	case "Lnet/minecraftforge/fml/common/Mod;", "Lnet/neoforged/fml/common/Mod;":
+		if isClass {
+			for _, v := range ann.values["value"] {
+				if v != "" {
+					pc.ModAnnotationID = v
+					break
+				}
+			}
+			hasClient := false
+			hasServer := false
+			for _, v := range ann.values["dist"] {
+				if strings.HasSuffix(v, ".CLIENT") {
+					hasClient = true
+				}
+				if strings.HasSuffix(v, ".DEDICATED_SERVER") {
+					hasServer = true
+				}
+			}
+			if hasClient && !hasServer {
+				pc.OnlyInClient = true
+			}
+		}
+	case "Lorg/spongepowered/asm/mixin/Mixin;":
+		if isClass {
+			pc.HasMixinAnnotation = true
+			for _, v := range ann.values["value"] {
+				if norm := descriptorToInternalName(v); norm != "" {
+					pc.MixinTargets = appendUnique(pc.MixinTargets, norm)
+				}
+			}
+			for _, v := range ann.values["targets"] {
+				norm := strings.ReplaceAll(strings.TrimSpace(v), ".", "/")
+				if norm != "" {
+					pc.MixinTargets = appendUnique(pc.MixinTargets, norm)
+				}
+			}
+		}
+	case "Lmezz/jei/api/JeiPlugin;":
+		if isClass {
+			pc.HasJeiPlugin = true
+		}
+	}
+}
+
+func descriptorToInternalName(desc string) string {
+	desc = strings.TrimSpace(desc)
+	if strings.HasPrefix(desc, "L") && strings.HasSuffix(desc, ";") && len(desc) > 2 {
+		return desc[1 : len(desc)-1]
+	}
+	return strings.ReplaceAll(desc, ".", "/")
+}
+
+func appendUnique(dst []string, s string) []string {
+	if s == "" {
+		return dst
+	}
+	for _, x := range dst {
+		if x == s {
+			return dst
+		}
+	}
+	return append(dst, s)
+}

@@ -1,0 +1,412 @@
+package serverpack
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"minedeck/internal/diag"
+	"minedeck/internal/mcsrc"
+	"minedeck/internal/modpack"
+)
+
+// fakeEnv 设了它时，测试程序自己扮演服务端进程（同 internal/fakeserver 的做法）：ok 起来、听 stop；crash 没起来就退；
+// hang 一直不起来；deaf 起来以后不理 stop。
+const fakeEnv = "MINEDECK_SERVERPACK_FAKE"
+
+func TestMain(m *testing.M) {
+	switch os.Getenv(fakeEnv) {
+	case "":
+		os.Exit(m.Run())
+	case "ok":
+		fmt.Println(`[12:00:00] [main/WARN] [mixin/]: @Mixin target net.minecraft.client.gui.screens.TitleScreen was not found lib.mixins.json:TitleMixin`)
+		fmt.Println(`[12:00:00] [main/ERROR] [net.minecraftforge.fml.loading.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/gui/screens/TitleScreen for invalid dist DEDICATED_SERVER`)
+		fmt.Println(`[12:00:01] [Server thread/INFO] [minecraft/DedicatedServer]: Done (1.234s)! For help, type "help"`)
+		buf := make([]byte, 64)
+		for {
+			n, err := os.Stdin.Read(buf)
+			if err != nil || strings.Contains(string(buf[:n]), "stop") {
+				fmt.Println(`[12:00:02] [Server thread/INFO] [minecraft/MinecraftServer]: Stopping server`)
+				os.Exit(0)
+			}
+		}
+	case "crash":
+		fmt.Println(`[12:00:00] [main/ERROR] [net.minecraftforge.fml.loading.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/Minecraft for invalid dist DEDICATED_SERVER`)
+		fmt.Println(`[12:00:00] [main/FATAL] [net.minecraftforge.fml.ModLoader/]: Failed to complete lifecycle event CONSTRUCT`)
+		os.Exit(1)
+	case "hang":
+		fmt.Println(`[12:00:00] [main/INFO]: Loading 300 mods`)
+		time.Sleep(time.Hour)
+	case "deaf":
+		fmt.Println(`[12:00:01] [Server thread/INFO] [minecraft/DedicatedServer]: Done (2.0s)! For help, type "help"`)
+		time.Sleep(time.Hour)
+	}
+}
+
+func boot(t *testing.T, mode string, timeout, stopWait time.Duration, ctx context.Context) BootResult {
+	t.Helper()
+	t.Setenv(fakeEnv, mode)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := Boot(ctx, BootOptions{Java: exe, Dir: t.TempDir(), Timeout: timeout, StopWait: stopWait})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// 开服验证：起来了算通过、发 stop 让它退；没起来、超时、不理 stop、取消各有各的说法。
+// mixin 跳过了目标类引起的 invalid dist 行算不影响启动；没有 mixin 跳过的 invalid dist 照常报成客户端模组放进了服务端。
+func TestBootAndJudge(t *testing.T) {
+	ctx := context.Background()
+	ok := boot(t, "ok", 30*time.Second, 10*time.Second, ctx)
+	if !ok.Ready || ok.Killed || ok.TimedOut {
+		t.Fatalf("应起来并自己停下：%+v %q", ok, ok.Lines)
+	}
+	v := Judge(JudgeInput{Result: ok, Core: "forge", MC: "1.20.1"})
+	if !v.Passed || len(v.Benign) != 1 {
+		t.Fatalf("通过、一条不影响启动的提示：%+v", v)
+	}
+	for _, f := range v.Findings {
+		if f.Rule == "client-only" || f.Rule == "crash" {
+			t.Errorf("起来了的服不该报 %s：%+v", f.Rule, f)
+		}
+	}
+
+	crash := boot(t, "crash", 30*time.Second, 10*time.Second, ctx)
+	if crash.Ready || crash.TimedOut || crash.ExitErr == "" {
+		t.Fatalf("应没起来就退出：%+v", crash)
+	}
+	v = Judge(JudgeInput{Result: crash, Core: "forge", MC: "1.20.1"})
+	if v.Passed || !slices.ContainsFunc(v.Findings, func(f diag.Finding) bool { return f.Rule == "client-only" }) || !strings.Contains(v.Reason, "客户端模组") {
+		t.Fatalf("没起来，原因应是客户端模组放进了服务端：%+v", v)
+	}
+
+	hang := boot(t, "hang", 2*time.Second, time.Second, ctx)
+	if hang.Ready || !hang.TimedOut {
+		t.Fatalf("应超时：%+v", hang)
+	}
+	v = Judge(JudgeInput{Result: hang, Timeout: 2 * time.Second})
+	if v.Passed || !strings.Contains(v.Title, "超时") {
+		t.Fatalf("超时的结论：%+v", v)
+	}
+
+	deaf := boot(t, "deaf", 30*time.Second, time.Second, ctx)
+	if !deaf.Ready || !deaf.Killed {
+		t.Fatalf("起来了但不理 stop，应结束进程：%+v", deaf)
+	}
+
+	cctx, cancel := context.WithCancel(ctx)
+	go func() { time.Sleep(time.Second); cancel() }()
+	cx := boot(t, "hang", 30*time.Second, time.Second, cctx)
+	if !cx.Cancelled || cx.Ready {
+		t.Fatalf("取消：%+v", cx)
+	}
+	if v := Judge(JudgeInput{Result: cx}); v.Passed || !strings.Contains(v.Title, "取消") {
+		t.Fatalf("取消的结论：%+v", v)
+	}
+}
+
+// CheckDeclarable：写进 variables.txt 以后 MineDeck 导入认不了、装不了的，分析时就拒绝。
+func TestCheckDeclarable(t *testing.T) {
+	for _, c := range []struct {
+		core   mcsrc.Core
+		mc, lv string
+		ok     bool
+	}{
+		{mcsrc.CoreForge, "1.20.1", "47.4.29", true},
+		{mcsrc.CoreNeoForge, "1.21.1", "21.1.80", true},
+		{mcsrc.CoreFabric, "1.20.1", "", true},
+		{mcsrc.CoreFabric, "26.1", "0.17.2", true},
+		{mcsrc.CoreForge, "1.20.1", "", false},
+		{mcsrc.CoreNeoForge, "1.20.1", "47.1.106", false},
+		{mcsrc.CoreVanilla, "1.20.1", "", false},
+		{"quilt", "1.20.1", "0.26.0", false},
+	} {
+		if err := CheckDeclarable(c.core, c.mc, c.lv); (err == nil) != c.ok {
+			t.Errorf("%s %s %s：%v", c.core, c.mc, c.lv, err)
+		}
+	}
+}
+
+func zipBytes(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, b := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Write(b)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func sha1Hex(b []byte) string { s := sha1.Sum(b); return hex.EncodeToString(s[:]) }
+
+// 一个合成的小 mrpack：两个下载的模组（一个服务端、一个客户端）、一个清单写明服务端不需要的文件、一个没有校验值的文件；
+// 覆盖文件夹里有配置、客户端设置、启动器文件、两个资源包（一个带 data）、光影、两个存档（一个带单机残留）。
+func samplePack(t *testing.T, dir string) (string, map[string][]byte) {
+	serverJar := zipBytes(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"srv\"\nversion=\"1\"\n"),
+		"data/srv/recipes/a.json": []byte("{}")})
+	clientJar := zipBytes(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\nclientSideOnly=true\n[[mods]]\nmodId=\"zoom\"\nversion=\"1\"\n")})
+	blobs := map[string][]byte{"https://cdn.modrinth.com/data/a/srv.jar": serverJar, "https://cdn.modrinth.com/data/b/zoom.jar": clientJar}
+	index := fmt.Sprintf(`{"formatVersion":1,"game":"minecraft","name":"测试包","versionId":"2.0","dependencies":{"minecraft":"1.20.1","forge":"47.4.29"},
+"files":[
+ {"path":"mods/srv.jar","hashes":{"sha1":"%s"},"downloads":["https://cdn.modrinth.com/data/a/srv.jar"],"fileSize":%d},
+ {"path":"mods/zoom.jar","hashes":{"sha1":"%s"},"downloads":["https://cdn.modrinth.com/data/b/zoom.jar"],"fileSize":%d},
+ {"path":"mods/fancymenu.jar","hashes":{"sha1":"%s"},"env":{"client":"required","server":"unsupported"},"downloads":["https://cdn.modrinth.com/data/c/f.jar"]},
+ {"path":"mods/nohash.jar","downloads":["https://cdn.modrinth.com/data/d/n.jar"]}
+]}`, sha1Hex(serverJar), len(serverJar), sha1Hex(clientJar), len(clientJar), strings.Repeat("a", 40))
+	pure := zipBytes(t, map[string][]byte{"assets/minecraft/textures/a.png": []byte("png")})
+	withData := zipBytes(t, map[string][]byte{"data/pack/recipes/x.json": []byte("{}"), "pack.mcmeta": []byte("{}")})
+	p := filepath.Join(dir, "pack.mrpack")
+	if err := os.WriteFile(p, zipBytes(t, map[string][]byte{
+		"modrinth.index.json":                      []byte(index),
+		"overrides/config/srv.toml":                []byte("a=1"),
+		"overrides/options.txt":                    []byte("fov:70"),
+		"overrides/servers.dat":                    []byte("x"),
+		"overrides/eula.txt":                       []byte("eula=true"),
+		"overrides/instance.json":                  []byte("{}"),
+		"overrides/resourcepacks/pure.zip":         pure,
+		"overrides/resourcepacks/data.zip":         withData,
+		"overrides/shaderpacks/bsl.zip":            []byte("shader"),
+		"overrides/saves/world/level.dat":          []byte("level"),
+		"overrides/saves/world/region/r.0.0.mca":   []byte("region"),
+		"overrides/saves/world/playerdata/p.dat":   []byte("player"),
+		"overrides/saves/world/session.lock":       []byte("lock"),
+		"overrides/saves/Creative/level.dat":       []byte("level2"),
+		"overrides/mods/mcef-libraries/chrome.dll": []byte("dll"),
+	}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p, blobs
+}
+
+func fakeFetch(blobs map[string][]byte, calls *[]string) FetchFunc {
+	return func(_ context.Context, f modpack.File, dest string) error {
+		*calls = append(*calls, f.Path)
+		b, ok := blobs[f.URLs[0]]
+		if !ok {
+			return fmt.Errorf("没有这个地址：%s", f.URLs[0])
+		}
+		if f.SHA1 != "" && sha1Hex(b) != f.SHA1 {
+			return fmt.Errorf("校验不对")
+		}
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(dest, b, 0o644)
+	}
+}
+
+// 整条转换：读包 → 摆工作区（下载走缓存）→ 净化 → 产物清单 → 写成压缩包，再用 MineDeck 的「导入整合包」读回来，
+// 要认成「只写明加载器的服务端包、导入时安装」；产物里没有客户端清单、eula.txt、MineDeck 的控制文件和启动脚本，
+// 客户端模组是 .jar.disabled，纯资源包和光影去掉，带 data 的资源包留着，存档提成世界、去掉单机残留。
+func TestConvertAndImportBack(t *testing.T) {
+	dir := t.TempDir()
+	packPath, blobs := samplePack(t, dir)
+	p, info, err := InspectPack(packPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Core != mcsrc.CoreForge || info.MC != "1.20.1" || info.Loader != "47.4.29" || info.Name != "测试包" {
+		t.Fatalf("整合包信息：%+v", info)
+	}
+	var calls []string
+	stage := filepath.Join(dir, "stage")
+	cache := filepath.Join(dir, "jars")
+	missing, err := StagePack(context.Background(), p, stage, StageOptions{Fetch: fakeFetch(blobs, &calls), JarCache: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 2 {
+		t.Errorf("应下载两个文件：%v", calls)
+	}
+	if _, err := os.Stat(filepath.Join(cache, sha1Hex(blobs["https://cdn.modrinth.com/data/a/srv.jar"]))); err != nil {
+		t.Errorf("下载的文件应按 SHA-1 进缓存：%v", err)
+	}
+	if len(missing) != 2 || !missing[0].Client || missing[1].Path != "mods/nohash.jar" {
+		t.Errorf("没下载的：清单写明服务端不需要的一个、没有校验值的一个：%+v", missing)
+	}
+	sc, err := ScanStage(context.Background(), stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sc.Worlds) != 2 || len(sc.Shaders) != 1 || len(sc.ResourcePacks) != 2 {
+		t.Fatalf("净化预览：%+v", sc)
+	}
+	plan, err := BuildPlan(context.Background(), PlanInput{
+		Stage: stage, Scan: sc, Info: info, Missing: missing, Options: DefaultOptions(),
+		Mods: []ModChoice{{File: "srv.jar", ID: "srv"}, {File: "zoom.jar", ID: "zoom", Disable: true, Reason: "mods.toml 声明只在客户端用"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.LevelName != "world" || plan.DisabledMods != 1 || plan.KeptMods != 1 {
+		t.Fatalf("产物清单：level=%q disabled=%d kept=%d", plan.LevelName, plan.DisabledMods, plan.KeptMods)
+	}
+	out := filepath.Join(dir, "out.zip")
+	f, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	if err := plan.Emit(context.Background(), &ZipSink{W: zw, At: time.Now()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	zw.Close()
+	f.Close()
+
+	zr, err := zip.OpenReader(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, zf := range zr.File {
+		if strings.HasSuffix(zf.Name, "/") {
+			continue
+		}
+		rc, _ := zf.Open()
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		got[zf.Name] = string(b)
+	}
+	zr.Close()
+	for _, want := range []string{"mods/srv.jar", "mods/zoom.jar.disabled", "config/srv.toml", "resourcepacks/data.zip",
+		"world/level.dat", "world/region/r.0.0.mca", "server.properties", "variables.txt", ReadmeName} {
+		if _, ok := got[want]; !ok {
+			t.Errorf("产物里应有 %s", want)
+		}
+	}
+	for _, bad := range []string{"mods/zoom.jar", "modrinth.index.json", "manifest.json", "eula.txt", "instance.json", "options.txt", "servers.dat",
+		"resourcepacks/pure.zip", "shaderpacks/bsl.zip", "world/playerdata/p.dat", "world/session.lock", "saves/Creative/level.dat",
+		"mods/mcef-libraries/chrome.dll", "start.bat", "start.sh", "start.ps1"} {
+		if _, ok := got[bad]; ok {
+			t.Errorf("产物里不该有 %s", bad)
+		}
+	}
+	if got["server.properties"] != "level-name=world\n" {
+		t.Errorf("server.properties：%q", got["server.properties"])
+	}
+	vars := got["variables.txt"]
+	var keys []string
+	for _, l := range strings.Split(vars, "\n") {
+		if k, _, ok := strings.Cut(strings.TrimSpace(l), "="); ok && !strings.HasPrefix(strings.TrimSpace(l), "#") {
+			keys = append(keys, k)
+		}
+	}
+	if !slices.Equal(keys, []string{"MINECRAFT_VERSION", "MODLOADER", "MODLOADER_VERSION", "JAVA_ARGS"}) || strings.Contains(strings.ToLower(vars), "serverpackcreator") {
+		t.Errorf("variables.txt 只写四项：%q", vars)
+	}
+	readme := got[ReadmeName]
+	for _, want := range []string{"zoom.jar", "mods.toml 声明只在客户端用", "mods/nohash.jar", "world 文件夹"} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("说明里应有「%s」：\n%s", want, readme)
+		}
+	}
+	// MineDeck 的「导入整合包」读回来
+	back, err := modpack.Parse(out)
+	if err != nil {
+		t.Fatalf("导入读不了产物：%v", err)
+	}
+	if back.Format != modpack.FormatServer || !back.InstallCore || back.Core != mcsrc.CoreForge || back.MC != "1.20.1" || back.Loader != "47.4.29" {
+		t.Fatalf("导入应认成照写明的加载器安装的服务端包：%+v", back)
+	}
+
+	// 不提世界、不去光影：saves 整个不要，光影留着
+	plan2, err := BuildPlan(context.Background(), PlanInput{Stage: stage, Scan: sc, Info: info, Options: Options{StripResourcePacks: false}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dests := map[string]bool{}
+	for _, e := range plan2.Entries {
+		dests[e.Dest] = true
+	}
+	if !dests["shaderpacks/bsl.zip"] || !dests["resourcepacks/pure.zip"] || dests["world/level.dat"] || dests["saves/world/level.dat"] || plan2.LevelName != "" {
+		t.Errorf("选项关掉以后：%v level=%q", dests, plan2.LevelName)
+	}
+	if len(plan2.Generated) != 2 { // 没有世界、包里也没带 server.properties：不写它
+		t.Errorf("只写 variables.txt 和说明：%+v", plan2.Generated)
+	}
+}
+
+// 已经是服务端包的、加载器装不了的，在下载之前就拒绝。
+func TestInspectPackRejects(t *testing.T) {
+	dir := t.TempDir()
+	srv := filepath.Join(dir, "srv.zip")
+	os.WriteFile(srv, zipBytes(t, map[string][]byte{"mods/a.jar": []byte("x"), "variables.txt": RenderVariables(mcsrc.CoreForge, "1.20.1", "47.4.29", "")}), 0o644)
+	if _, _, err := InspectPack(srv); err != ErrNotClientPack {
+		t.Errorf("服务端包：%v", err)
+	}
+	vanilla := filepath.Join(dir, "v.mrpack")
+	os.WriteFile(vanilla, zipBytes(t, map[string][]byte{"modrinth.index.json": []byte(`{"formatVersion":1,"name":"v","dependencies":{"minecraft":"1.20.1"},"files":[]}`)}), 0o644)
+	if _, _, err := InspectPack(vanilla); err == nil || !strings.Contains(err.Error(), "不需要转换") {
+		t.Errorf("原版整合包：%v", err)
+	}
+}
+
+// 客户端文件夹：选 .minecraft 时找到唯一一个带 mods 的版本隔离文件夹，从版本 JSON 认版本和加载器；复制时跳过启动器的文件夹，不改原文件夹。
+func TestFolderSource(t *testing.T) {
+	root := filepath.Join(t.TempDir(), ".minecraft")
+	ver := filepath.Join(root, "versions", "MyPack")
+	for rel, body := range map[string]string{
+		"MyPack.json":       `{"id":"MyPack","inheritsFrom":"1.20.1","libraries":[{"name":"net.minecraftforge:forge:1.20.1-47.4.29"}]}`,
+		"mods/a.jar":        "jar",
+		"config/a.toml":     "a=1",
+		"logs/latest.log":   "log",
+		"options.txt":       "fov",
+		"MyPack.jar":        "client",
+		"saves/w/level.dat": "lv",
+	} {
+		p := filepath.Join(ver, filepath.FromSlash(rel))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(body), 0o644)
+	}
+	os.MkdirAll(filepath.Join(root, "versions", "Vanilla"), 0o755)
+	game, err := ResolveGameDir(root)
+	if err != nil || game != ver {
+		t.Fatalf("应找到版本隔离文件夹：%q %v", game, err)
+	}
+	info, err := InspectFolder(game)
+	if err != nil || info.Core != mcsrc.CoreForge || info.MC != "1.20.1" || info.Loader != "47.4.29" || info.Name != "MyPack" {
+		t.Fatalf("认版本：%+v %v", info, err)
+	}
+	stage := filepath.Join(t.TempDir(), "stage")
+	skipped, err := StageFolder(context.Background(), game, stage, StageOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(skipped, "logs") {
+		t.Errorf("logs 应跳过：%v", skipped)
+	}
+	for _, rel := range []string{"mods/a.jar", "config/a.toml", "saves/w/level.dat"} {
+		if _, err := os.Stat(filepath.Join(stage, filepath.FromSlash(rel))); err != nil {
+			t.Errorf("工作区里应有 %s", rel)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(ver, "logs", "latest.log")); err != nil {
+		t.Errorf("原文件夹不该被改：%v", err)
+	}
+	two := filepath.Join(root, "versions", "Other", "mods")
+	os.MkdirAll(two, 0o755)
+	if _, err := ResolveGameDir(root); err == nil || !strings.Contains(err.Error(), "请直接选") {
+		t.Errorf("两个版本都带模组时应让用户直接选：%v", err)
+	}
+}

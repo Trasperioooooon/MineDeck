@@ -1,6 +1,7 @@
 // Package toolbox 提供 MineDeck 工具箱的后端实现：
 //   - 离线皮肤材质包生成（skinpack.go）：计算离线 UUID 与默认皮肤槽位、校验/转换皮肤 PNG 并打包为客户端资源包；
-//   - Modrinth 整合包导出（mrpack.go）：将草稿待装清单或已有模组服导出为标准 .mrpack（modrinth.index.json + overrides/），并可用 internal/modpack 读回验证。
+//   - Modrinth 整合包导出（mrpack.go）：将草稿待装清单或已有模组服导出为标准 .mrpack（modrinth.index.json + overrides/），并可用 internal/modpack 读回验证；
+//   - 整合包转服务端包（serverpack.go）：分出客户端模组并禁用、去掉客户端的东西、开服验证、生成服务端包。
 package toolbox
 
 import (
@@ -22,6 +23,7 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/inst"
 	"minedeck/internal/modcart"
+	"minedeck/internal/tasks"
 	"minedeck/internal/winname"
 )
 
@@ -40,6 +42,7 @@ type Options struct {
 	Cart     *modcart.Service
 	DataDir  string
 	CacheDir string
+	Tasks    *tasks.Manager // 后台任务（整合包转服务端包用）；不给时用 Mgr 的
 }
 
 // Service 工具箱服务，负责草稿元数据持久化、临时产物管理及两个工具的业务执行。
@@ -58,6 +61,12 @@ type Service struct {
 	dlMu    sync.Mutex
 	dlOrder []string
 	dlMap   map[string]DownloadEntry
+
+	// 整合包转服务端包（serverpack.go）
+	spMu       sync.Mutex
+	spSessions map[string]*spSession
+	tasks      *tasks.Manager
+	hooks      spHooks
 }
 
 // DownloadEntry 一份已生成的可下载压缩包记录。
@@ -92,8 +101,12 @@ func New(opt Options) *Service {
 		dataDir:  dataDir,
 		cacheDir: cacheDir,
 		dlMap:    map[string]DownloadEntry{},
+
+		spSessions: map[string]*spSession{},
+		tasks:      opt.Tasks,
 	}
 	s.loadCachedDownloads()
+	s.spInit()
 	return s
 }
 

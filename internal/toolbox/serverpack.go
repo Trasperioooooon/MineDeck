@@ -1,0 +1,1088 @@
+package toolbox
+
+// 整合包转服务端包（工具箱第三个工具）：会话、后台任务、缓存和产物的规矩。
+// 转换本身在 internal/serverpack，模组分类在 internal/sidecheck，设计说明见 docs/计划/2026-12-05-工具箱-整合包转服务端包.md。
+//
+// 一个会话对应一次转换，文件都在 <cache>/toolbox/serverpack/work/<会话>/ 下：session.json、工作区 stage/、
+// 生成的 serverpack.zip、验证日志 verify.log。分析、开服验证、生成三件事走后台任务（kind serverpack），同一时间只做一件。
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"minedeck/internal/app"
+	"minedeck/internal/atomicfile"
+	"minedeck/internal/diag"
+	"minedeck/internal/diskguard"
+	"minedeck/internal/inst"
+	"minedeck/internal/modpack"
+	"minedeck/internal/serverpack"
+	"minedeck/internal/sidecheck"
+	"minedeck/internal/tasks"
+	"minedeck/internal/winname"
+)
+
+const (
+	spKeepSessions = 2                // 留几个会话（正在用的和上一个）
+	spMaxAge       = 24 * time.Hour   // 程序启动时删多久以前的会话和上传
+	spJarCacheMax  = int64(4) << 30   // 模组下载缓存修剪到多大
+	spVerifyExtra  = int64(2) << 30   // 开服验证在产物之外大约还要多少（核心和依赖库约 1 GiB，世界和日志约 1 GiB）
+	spLogKeep      = 4000             // 验证日志留多少行
+	spLogShow      = 400              // 接口里带最后多少行
+	spTaskKind     = "serverpack"     // 任务页按它换说法
+	spZipName      = "serverpack.zip" // 会话里产物的文件名
+	spSessionFile  = "session.json"   // 会话记录
+	spVerifyLog    = "verify.log"     // 最近一次验证的日志
+	spDefaultXmxMB = 4096             // 验证默认内存
+	spDefaultWait  = 10 * time.Minute // 验证默认等多久
+)
+
+// 测试里换掉的几样（真的要联网、要跑 Java）。
+type spHooks struct {
+	fetch       serverpack.FetchFunc
+	resolveCF   serverpack.ResolveCFFunc
+	installCore func(ctx context.Context, t *tasks.Task, spec inst.CoreSpec, dir string) (inst.CoreInstall, error)
+	boot        func(ctx context.Context, opt serverpack.BootOptions) (serverpack.BootResult, error)
+	diskFree    func(path string) (int64, error)
+}
+
+// SPMod 预览里的一个模组。
+type SPMod struct {
+	File       string          `json:"file"`
+	ID         string          `json:"id,omitempty"`
+	Name       string          `json:"name,omitempty"`
+	Version    string          `json:"version,omitempty"`
+	Size       int64           `json:"size"`
+	Group      sidecheck.Group `json:"group"`             // server、client、unsure
+	Disable    bool            `json:"disable"`           // 按分类默认禁用
+	Reasons    []string        `json:"reasons,omitempty"` // 中文理由
+	Layer      string          `json:"layer,omitempty"`
+	Confidence string          `json:"confidence,omitempty"`
+	Risk       []string        `json:"risk,omitempty"` // 没加保护的客户端引用（拿不准时给人看的证据，最多 8 条）
+}
+
+// SPVerify 最近一次开服验证的结果。
+type SPVerify struct {
+	At       time.Time      `json:"at"`
+	PlanKey  string         `json:"planKey"` // 验证时的处置和选项；和现在的不一样时界面说「分类已改动」
+	Passed   bool           `json:"passed"`
+	Title    string         `json:"title"`
+	Reason   string         `json:"reason,omitempty"`
+	Findings []diag.Finding `json:"findings,omitempty"`
+	Benign   []string       `json:"benign,omitempty"`
+	Crash    string         `json:"crash,omitempty"`
+	TookSec  int            `json:"tookSec"`
+	Log      []string       `json:"log,omitempty"` // 最后几行（接口里只带 spLogShow 行，全部在 verify.log）
+	LogLines int            `json:"logLines"`
+	Leftover string         `json:"leftover,omitempty"` // 临时文件夹没删掉时的原因
+}
+
+// SPBuild 最近一次生成的结果。
+type SPBuild struct {
+	At       time.Time `json:"at"`
+	PlanKey  string    `json:"planKey"`
+	FileName string    `json:"fileName"`
+	Size     int64     `json:"size"`
+	SHA1     string    `json:"sha1"`
+	Disabled int       `json:"disabled"`
+	Kept     int       `json:"kept"`
+	Removed  int       `json:"removed"`
+	Level    string    `json:"level,omitempty"`
+}
+
+// spSession 一次转换（存进 session.json）。
+type spSession struct {
+	ID       string                  `json:"id"`
+	Created  time.Time               `json:"created"`
+	Source   string                  `json:"source"` // upload、file、folder
+	FileName string                  `json:"fileName,omitempty"`
+	Info     serverpack.PackInfo     `json:"info"`
+	State    string                  `json:"state"` // analyzing、ready、failed
+	Err      string                  `json:"error,omitempty"`
+	Mods     []SPMod                 `json:"mods"`
+	Scan     *serverpack.Scan        `json:"scan,omitempty"`
+	Missing  []serverpack.Missing    `json:"missing,omitempty"`
+	Skipped  []string                `json:"skipped,omitempty"` // 客户端文件夹复制时跳过的文件夹
+	Warnings []sidecheck.PackWarning `json:"warnings,omitempty"`
+	Verify   *SPVerify               `json:"verify,omitempty"`
+	Build    *SPBuild                `json:"build,omitempty"`
+	TaskID   string                  `json:"taskId,omitempty"` // 最近一次的后台任务（不持久化也行，重启后任务就没了）
+	Busy     string                  `json:"busy,omitempty"`   // 正在做的：analyze、verify、build
+}
+
+// SPView 接口返回的会话状态。
+type SPView struct {
+	*spSession
+	PrevDisabled int    `json:"prevDisabled"` // 整合包里本来就禁用的
+	StageBytes   int64  `json:"stageBytes"`   // 按默认处置算的产物大小（未压缩）
+	VerifyNeed   int64  `json:"verifyNeed"`   // 开服验证大约要占多少磁盘
+	CacheFree    int64  `json:"cacheFree"`    // 缓存所在磁盘还剩多少（查不到是 -1）
+	DefaultKey   string `json:"defaultKey"`   // 按默认处置和选项的 planKey
+}
+
+// SPAnalyzeReq 开始分析。
+type SPAnalyzeReq struct {
+	Source   string `json:"source"` // upload、file、folder
+	File     string `json:"file"`   // upload：网页层收下的暂存文件
+	Path     string `json:"path"`   // file、folder：本机路径（只限本机，由操作层查）
+	FileName string `json:"fileName"`
+}
+
+// SPStart 开始了一个后台任务。
+type SPStart struct {
+	Session string `json:"session"`
+	TaskID  string `json:"taskId"`
+}
+
+// SPPlanReq 验证和生成时带的处置和选项。
+type SPPlanReq struct {
+	Session string              `json:"session"`
+	Choices map[string]bool     `json:"choices"` // 模组文件名 → 是否禁用；没给的按默认
+	Options *serverpack.Options `json:"options"` // 没给按默认（三项都开）
+}
+
+// SPVerifyReq 开服验证。
+type SPVerifyReq struct {
+	SPPlanReq
+	EULA       bool `json:"eula"`
+	XmxMB      int  `json:"xmxMb"`
+	TimeoutMin int  `json:"timeoutMin"`
+}
+
+// SPSaveReq 存进本机文件夹。
+type SPSaveReq struct {
+	Session string `json:"session"`
+	DestDir string `json:"destDir"`
+	Form    string `json:"form"` // zip（默认）、folder
+}
+
+func (s *Service) spRoot() string      { return filepath.Join(s.cacheDir, "serverpack") }
+func (s *Service) spWork() string      { return filepath.Join(s.spRoot(), "work") }
+func (s *Service) spVerifyDir() string { return filepath.Join(s.spRoot(), "verify") }
+func (s *Service) spJars() string      { return filepath.Join(s.spRoot(), "jars") }
+
+// ServerPackUploadDir 网页层收上传整合包的暂存文件夹；操作层只认落在这里的普通文件。
+func (s *Service) ServerPackUploadDir() string { return filepath.Join(s.spRoot(), "upload") }
+
+func (s *Service) spTasks() *tasks.Manager {
+	if s.tasks != nil {
+		return s.tasks
+	}
+	if s.mgr != nil && s.mgr.Tasks != nil {
+		return s.mgr.Tasks
+	}
+	s.tasks = tasks.NewManager()
+	return s.tasks
+}
+
+func validSessionID(id string) bool { return validDownloadID(id) }
+
+// spInit 程序启动时：删验证留下的临时文件夹、过期的会话和上传，接上还在的会话。
+func (s *Service) spInit() {
+	if s.cacheDir == "" {
+		return
+	}
+	_ = os.RemoveAll(s.spVerifyDir())
+	cutoff := time.Now().Add(-spMaxAge)
+	if ents, err := os.ReadDir(s.ServerPackUploadDir()); err == nil {
+		for _, e := range ents {
+			if st, err := e.Info(); err == nil && st.ModTime().Before(cutoff) {
+				_ = os.RemoveAll(filepath.Join(s.ServerPackUploadDir(), e.Name()))
+			}
+		}
+	}
+	ents, err := os.ReadDir(s.spWork())
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		dir := filepath.Join(s.spWork(), e.Name())
+		b, err := os.ReadFile(filepath.Join(dir, spSessionFile))
+		var ss spSession
+		if !e.IsDir() || !validSessionID(e.Name()) || err != nil || json.Unmarshal(b, &ss) != nil || ss.ID != e.Name() ||
+			ss.Created.Before(cutoff) || ss.State != "ready" {
+			_ = os.RemoveAll(dir)
+			continue
+		}
+		ss.Busy, ss.TaskID = "", ""
+		s.spSessions[ss.ID] = &ss
+	}
+}
+
+func (s *Service) spSave(ss *spSession) error {
+	b, err := json.MarshalIndent(ss, "", "  ")
+	if err != nil {
+		return err
+	}
+	return atomicfile.Write(filepath.Join(s.spWork(), ss.ID, spSessionFile), b, 0o644)
+}
+
+// spGet 按编号取会话（复制一份，调用方不能改）；找不到 404。
+func (s *Service) spGet(id string) (*spSession, error) {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if !validSessionID(id) {
+		return nil, ErrNotFound("转换编号不对")
+	}
+	s.spMu.Lock()
+	defer s.spMu.Unlock()
+	ss, ok := s.spSessions[id]
+	if !ok {
+		return nil, ErrNotFound("这次转换已经过期或被放弃了，请重新选择整合包")
+	}
+	cp := *ss
+	return &cp, nil
+}
+
+// spBegin 占住「正在做」：同一时间只做一件（分析、验证、生成），局域网里有人连点也不会同时占几份磁盘。
+func (s *Service) spBegin(id, what string) error {
+	s.spMu.Lock()
+	defer s.spMu.Unlock()
+	for _, o := range s.spSessions {
+		if o.Busy != "" {
+			return &Error{Code: 409, Err: errors.New("工具箱正在转换另一个整合包，等它做完再试")}
+		}
+	}
+	if ss, ok := s.spSessions[id]; ok {
+		ss.Busy = what
+	}
+	return nil
+}
+
+func (s *Service) spUpdate(id string, fn func(ss *spSession)) {
+	s.spMu.Lock()
+	ss, ok := s.spSessions[id]
+	if ok {
+		fn(ss)
+	}
+	var cp spSession
+	if ok {
+		cp = *ss
+	}
+	s.spMu.Unlock()
+	if ok && cp.State != "analyzing" {
+		_ = s.spSave(&cp)
+	}
+}
+
+// ---------- 分析 ----------
+
+// AnalyzeServerPack 开始一次转换：建会话、起后台任务（读整合包、下载、分类、净化预览）。
+// file 和 folder 两种来源读的是本机任意路径，由操作层先查只限本机；upload 只认暂存文件夹里的普通文件。
+func (s *Service) AnalyzeServerPack(req SPAnalyzeReq) (SPStart, error) {
+	if s.cacheDir == "" {
+		return SPStart{}, errors.New("没有缓存文件夹")
+	}
+	src := strings.TrimSpace(req.Source)
+	var packPath, gameDir string
+	var pack *modpack.Pack
+	var info serverpack.PackInfo
+	var err error
+	switch src {
+	case "upload":
+		clean := filepath.Clean(req.File)
+		if filepath.Dir(clean) != filepath.Clean(s.ServerPackUploadDir()) {
+			return SPStart{}, ErrBadRequest("上传的整合包不在暂存文件夹里")
+		}
+		if st, err := os.Lstat(clean); err != nil || !st.Mode().IsRegular() {
+			return SPStart{}, ErrBadRequest("找不到刚才上传的整合包，请重新选择")
+		}
+		packPath = clean
+	case "file":
+		p := strings.TrimSpace(req.Path)
+		if !filepath.IsAbs(p) {
+			return SPStart{}, ErrBadRequest("请选择整合包文件")
+		}
+		if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
+			return SPStart{}, ErrBadRequest("找不到这个整合包文件")
+		}
+		packPath = p
+	case "folder":
+		p := strings.TrimSpace(req.Path)
+		if !filepath.IsAbs(p) {
+			return SPStart{}, ErrBadRequest("请选择游戏文件夹")
+		}
+		if gameDir, err = serverpack.ResolveGameDir(p); err != nil {
+			return SPStart{}, ErrBadRequest(err.Error())
+		}
+		if info, err = serverpack.InspectFolder(gameDir); err != nil {
+			return SPStart{}, ErrBadRequest(err.Error())
+		}
+	default:
+		return SPStart{}, ErrBadRequest("来源只能是上传的文件、本机的整合包文件或游戏文件夹")
+	}
+	if packPath != "" {
+		pack, info, err = serverpack.InspectPack(packPath)
+		if err != nil {
+			if src == "upload" {
+				_ = os.Remove(packPath)
+			}
+			return SPStart{}, &Error{Code: 400, Err: err}
+		}
+	}
+	id, err := newDownloadID()
+	if err != nil {
+		return SPStart{}, err
+	}
+	if err := s.spBegin("", ""); err != nil { // 先看一眼，省得白挪文件；真正占住在下面登记会话时
+		return SPStart{}, err
+	}
+	dir := filepath.Join(s.spWork(), id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return SPStart{}, err
+	}
+	if src == "upload" { // 挪进会话文件夹，会话删了它跟着没
+		moved := filepath.Join(dir, "source.zip")
+		if err := os.Rename(packPath, moved); err == nil {
+			pack.ZipPath, packPath = moved, moved
+		}
+	}
+	name := info.Name
+	if name == "" {
+		name = strings.TrimSpace(req.FileName)
+	}
+	if name == "" {
+		name = "整合包"
+	}
+	info.Name = name
+	ss := &spSession{ID: id, Created: time.Now(), Source: src, FileName: filepath.Base(strings.TrimSpace(req.FileName)), Info: info, State: "analyzing", Mods: []SPMod{}, Busy: "analyze"}
+	if src == "folder" {
+		ss.FileName = filepath.Base(gameDir)
+	}
+	steps := []string{"读取整合包", "下载整合包里的文件", "分析模组", "整理文件"}
+	if src == "folder" {
+		steps[0], steps[1] = "读取游戏文件夹", "复制游戏文件夹"
+	}
+	t, ctx := s.spTasks().New(fmt.Sprintf("转换整合包 %s（%s %s）", name, info.Core, info.MC), steps)
+	t.EnableCancel()
+	t.SetKind(spTaskKind)
+	ss.TaskID = t.ID()
+	s.spMu.Lock()
+	for _, o := range s.spSessions {
+		if o.Busy != "" {
+			s.spMu.Unlock()
+			t.Fail(errors.New("工具箱正在转换另一个整合包"))
+			_ = os.RemoveAll(dir)
+			return SPStart{}, &Error{Code: 409, Err: errors.New("工具箱正在转换另一个整合包，等它做完再试")}
+		}
+	}
+	s.spSessions[id] = ss
+	s.spMu.Unlock()
+	s.spPrune(id)
+	go func() {
+		err := s.runAnalyze(ctx, t, id, pack, gameDir, info)
+		if err != nil {
+			s.spMu.Lock()
+			delete(s.spSessions, id)
+			s.spMu.Unlock()
+			_ = os.RemoveAll(dir)
+			if ctx.Err() != nil && t.Cancelled() {
+				t.EndCancelled(errors.New("已取消转换，没有留下文件"))
+				return
+			}
+			t.Fail(err)
+			return
+		}
+		t.Finish(id)
+	}()
+	return SPStart{Session: id, TaskID: t.ID()}, nil
+}
+
+// spPrune 只留最近 spKeepSessions 个会话（keep 那个总是留着），多的连文件一起删；顺便把下载缓存修剪到上限。
+func (s *Service) spPrune(keep string) {
+	s.spMu.Lock()
+	var list []*spSession
+	for _, ss := range s.spSessions {
+		list = append(list, ss)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Created.After(list[j].Created) })
+	var drop []string
+	n := 0
+	for _, ss := range list {
+		if ss.ID == keep || ss.Busy != "" {
+			continue
+		}
+		n++
+		if n >= spKeepSessions {
+			drop = append(drop, ss.ID)
+			delete(s.spSessions, ss.ID)
+		}
+	}
+	s.spMu.Unlock()
+	for _, id := range drop {
+		_ = os.RemoveAll(filepath.Join(s.spWork(), id))
+	}
+	trimJarCache(s.spJars(), spJarCacheMax)
+}
+
+// trimJarCache 下载缓存超过 max 时从最久没用的删（命中时会更新修改时间）。
+func trimJarCache(dir string, max int64) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type f struct {
+		p  string
+		n  int64
+		at time.Time
+	}
+	var fs []f
+	var total int64
+	for _, e := range ents {
+		if st, err := e.Info(); err == nil && st.Mode().IsRegular() {
+			fs = append(fs, f{filepath.Join(dir, e.Name()), st.Size(), st.ModTime()})
+			total += st.Size()
+		}
+	}
+	sort.Slice(fs, func(i, j int) bool { return fs[i].at.Before(fs[j].at) })
+	for _, x := range fs {
+		if total <= max {
+			return
+		}
+		if os.Remove(x.p) == nil {
+			total -= x.n
+		}
+	}
+}
+
+func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack *modpack.Pack, gameDir string, info serverpack.PackInfo) error {
+	dir := filepath.Join(s.spWork(), id)
+	stage := filepath.Join(dir, "stage")
+	t.StartStep(0)
+	t.Logf("%s：Minecraft %s · %s %s", info.Name, info.MC, info.Core, info.Loader)
+	t.StartStep(1)
+	opt := serverpack.StageOptions{
+		Fetch: s.hooks.fetch, ResolveCF: s.hooks.resolveCF, CFKey: app.CFKey(), JarCache: s.spJars(),
+		Progress: func(label string, done, total int64) { t.ProgressFn(label)(done, total) },
+		Logf:     t.Logf,
+		Trusted:  app.TrustedHostFunc(app.TrustScopeModpack),
+	}
+	if opt.Fetch == nil {
+		opt.Fetch = inst.FetchModpackFile
+	}
+	if opt.ResolveCF == nil {
+		opt.ResolveCF = modpack.ResolveCF
+	}
+	var missing []serverpack.Missing
+	var skipped []string
+	var err error
+	if pack != nil {
+		if err := os.MkdirAll(s.spJars(), 0o755); err != nil {
+			return err
+		}
+		missing, err = serverpack.StagePack(ctx, pack, stage, opt)
+	} else {
+		skipped, err = serverpack.StageFolder(ctx, gameDir, stage, opt)
+	}
+	if err != nil {
+		return err
+	}
+	for _, m := range missing {
+		if !m.Client {
+			t.Logf("没有下载：%s（%s）", m.Path, m.Reason)
+		}
+	}
+	t.StartStep(2)
+	t.Logf("分析 mods 里的模组：声明、名单、class 和 mixin、依赖关系")
+	rep, err := sidecheck.AnalyzeDir(ctx, filepath.Join(stage, "mods"), sidecheck.AnalyzeOptions{})
+	if err != nil {
+		return err
+	}
+	var mods []SPMod
+	counts := map[sidecheck.Group]int{}
+	for _, r := range rep.Mods {
+		if r.Meta.Disabled {
+			continue // 整合包里本来就禁用的：照原样带着，不列进三栏
+		}
+		m := SPMod{File: r.Meta.File, ID: r.Meta.ID, Name: r.Meta.Name, Version: r.Meta.Version, Size: r.Meta.Size,
+			Group: r.Group(), Disable: r.DefaultDisable(), Reasons: r.Reasons, Layer: string(r.Layer), Confidence: r.Confidence}
+		if r.Meta.Err != "" {
+			m.Reasons = append([]string{r.Meta.Err}, m.Reasons...)
+		}
+		if len(r.SidednessEvidence) > 0 {
+			m.Risk = r.SidednessEvidence[:min(8, len(r.SidednessEvidence))]
+		}
+		counts[m.Group]++
+		mods = append(mods, m)
+	}
+	t.Logf("服务端也要的 %d 个，只给客户端的 %d 个，拿不准的 %d 个", counts[sidecheck.GroupServer], counts[sidecheck.GroupClient], counts[sidecheck.GroupUnsure])
+	t.StartStep(3)
+	sc, err := serverpack.ScanStage(ctx, stage)
+	if err != nil {
+		return err
+	}
+	if len(mods) == 0 {
+		return &Error{Code: 400, Err: errors.New("整合包里没有模组，不需要转换")}
+	}
+	if !t.BeginCommit() {
+		return context.Canceled
+	}
+	s.spUpdate(id, func(ss *spSession) {
+		ss.State, ss.Mods, ss.Scan, ss.Missing, ss.Skipped, ss.Warnings, ss.Busy = "ready", mods, sc, missing, skipped, rep.Warnings, ""
+	})
+	t.Logf("分析完成 ✔ 在工具箱里看分类、改选项，然后开服验证或生成服务端包")
+	return nil
+}
+
+// ---------- 读状态 ----------
+
+// GetServerPack 会话状态。
+func (s *Service) GetServerPack(id string) (SPView, error) {
+	ss, err := s.spGet(id)
+	if err != nil {
+		return SPView{}, err
+	}
+	v := SPView{spSession: ss, CacheFree: -1}
+	if ss.State != "ready" {
+		return v, nil
+	}
+	if ss.Verify != nil && len(ss.Verify.Log) > spLogShow {
+		cp := *ss.Verify
+		cp.Log = cp.Log[len(cp.Log)-spLogShow:]
+		ss.Verify = &cp
+	}
+	plan, err := s.spPlan(context.Background(), ss, nil, nil)
+	if err == nil {
+		v.StageBytes, v.PrevDisabled = plan.Bytes, plan.PrevDisabled
+		v.VerifyNeed = plan.Bytes + spVerifyExtra
+	}
+	v.DefaultKey = planKey(ss, nil, nil)
+	if free, err := s.diskFree(s.spRoot()); err == nil {
+		v.CacheFree = free
+	}
+	return v, nil
+}
+
+func (s *Service) diskFree(p string) (int64, error) {
+	if s.hooks.diskFree != nil {
+		return s.hooks.diskFree(p)
+	}
+	_ = os.MkdirAll(p, 0o755)
+	return diskguard.Free(p)
+}
+
+// choicesOf 按会话里已知的文件名对号：请求里给了会话里没有的文件名报 400（不拿请求里的名字拼路径）。
+func choicesOf(ss *spSession, choices map[string]bool) ([]serverpack.ModChoice, error) {
+	known := map[string]bool{}
+	for _, m := range ss.Mods {
+		known[m.File] = true
+	}
+	for f := range choices {
+		if !known[f] {
+			return nil, ErrBadRequest("处置里有不认识的模组文件：" + f)
+		}
+	}
+	out := make([]serverpack.ModChoice, 0, len(ss.Mods))
+	for _, m := range ss.Mods {
+		d := m.Disable
+		if v, ok := choices[m.File]; ok {
+			d = v
+		}
+		reason := ""
+		if len(m.Reasons) > 0 {
+			reason = m.Reasons[0]
+		}
+		if d != m.Disable {
+			reason = "转换时手动选择禁用"
+		}
+		name := m.Name
+		if name == "" {
+			name = m.ID
+		}
+		out = append(out, serverpack.ModChoice{File: m.File, ID: m.ID, Name: name, Disable: d, Reason: reason})
+	}
+	return out, nil
+}
+
+func optsOf(o *serverpack.Options) serverpack.Options {
+	if o == nil {
+		return serverpack.DefaultOptions()
+	}
+	return *o
+}
+
+// planKey 处置和选项合起来的指纹：验证、生成的结果记着它，界面拿现在的比，对不上就说「分类已改动」。
+func planKey(ss *spSession, choices map[string]bool, o *serverpack.Options) string {
+	cs, err := choicesOf(ss, choices)
+	if err != nil {
+		return ""
+	}
+	h := sha1.New()
+	for _, c := range cs {
+		if c.Disable {
+			fmt.Fprintf(h, "%s\n", strings.ToLower(c.File))
+		}
+	}
+	op := optsOf(o)
+	fmt.Fprintf(h, "rp=%v sh=%v w=%v", op.StripResourcePacks, op.StripShaders, op.PromoteWorld)
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+func (s *Service) spPlan(ctx context.Context, ss *spSession, choices map[string]bool, o *serverpack.Options) (*serverpack.Plan, error) {
+	cs, err := choicesOf(ss, choices)
+	if err != nil {
+		return nil, err
+	}
+	return serverpack.BuildPlan(ctx, serverpack.PlanInput{
+		Stage: filepath.Join(s.spWork(), ss.ID, "stage"), Scan: ss.Scan, Info: ss.Info, Mods: cs, Missing: ss.Missing, Options: optsOf(o),
+	})
+}
+
+// ---------- 开服验证 ----------
+
+// VerifyServerPack 开服验证：没同意 EULA 一律拒绝。在缓存里新建一个临时文件夹，用新建服务器的流水线装好核心，
+// 放上产物（和核心重名的以核心为准），改成只在本机的空闲端口听，起服到「启动完成」或报错、超时，停服，删掉临时文件夹。
+func (s *Service) VerifyServerPack(req SPVerifyReq) (SPStart, error) {
+	if !req.EULA {
+		return SPStart{}, &Error{Code: 400, Err: serverpack.ErrNoEULA}
+	}
+	ss, err := s.spGet(req.Session)
+	if err != nil {
+		return SPStart{}, err
+	}
+	if ss.State != "ready" {
+		return SPStart{}, &Error{Code: 409, Err: errors.New("整合包还没分析完")}
+	}
+	plan, err := s.spPlan(context.Background(), ss, req.Choices, req.Options)
+	if err != nil {
+		return SPStart{}, err
+	}
+	need := plan.Bytes + spVerifyExtra
+	if free, err := s.diskFree(s.spRoot()); err == nil && free < need+diskguard.Reserve {
+		return SPStart{}, &Error{Code: 507, Err: fmt.Errorf("磁盘空间不够：开服验证大约要占 %s，缓存所在的磁盘只剩 %s", serverpack.FmtSize(need), serverpack.FmtSize(free))}
+	}
+	xmx := req.XmxMB
+	if xmx < 1024 || xmx > 32768 {
+		xmx = spDefaultXmxMB
+	}
+	wait := time.Duration(req.TimeoutMin) * time.Minute
+	if wait < time.Minute || wait > time.Hour {
+		wait = spDefaultWait
+	}
+	key := planKey(ss, req.Choices, req.Options)
+	if err := s.spBegin(ss.ID, "verify"); err != nil {
+		return SPStart{}, err
+	}
+	steps := append(inst.CoreStepNames(), "放入转换后的文件", "启动验证")
+	t, ctx := s.spTasks().New(fmt.Sprintf("开服验证 %s（%s %s）", ss.Info.Name, ss.Info.Core, ss.Info.MC), steps)
+	t.EnableCancel()
+	t.SetKind(spTaskKind)
+	s.spUpdate(ss.ID, func(x *spSession) { x.TaskID = t.ID() })
+	go func() {
+		v, err := s.runVerify(ctx, t, ss, plan, key, xmx, wait)
+		s.spUpdate(ss.ID, func(x *spSession) {
+			x.Busy = ""
+			if v != nil {
+				x.Verify = v
+			}
+		})
+		switch {
+		case v != nil && v.Passed:
+			t.Finish(ss.ID)
+		case ctx.Err() != nil && t.Cancelled():
+			t.EndCancelled(errors.New("已取消开服验证，临时文件夹已删除"))
+		case err != nil:
+			t.Fail(err)
+		default:
+			t.Fail(errors.New(firstNonEmpty(v.Reason, v.Title)))
+		}
+	}()
+	return SPStart{Session: ss.ID, TaskID: t.ID()}, nil
+}
+
+func firstNonEmpty(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func (s *Service) runVerify(ctx context.Context, t *tasks.Task, ss *spSession, plan *serverpack.Plan, key string, xmx int, wait time.Duration) (*SPVerify, error) {
+	n, _ := newDownloadID()
+	dir := filepath.Join(s.spVerifyDir(), ss.ID+"-"+n[:6])
+	t.Logf("开服验证在临时文件夹里进行，验证完就删：%s", dir)
+	t.Logf("产物 %s，加上核心、依赖库和世界大约要占 %s", serverpack.FmtSize(plan.Bytes), serverpack.FmtSize(plan.Bytes+spVerifyExtra))
+	v, err := s.verifyIn(ctx, t, ss, plan, key, xmx, wait, dir)
+	// 停服以后（成功、失败、取消都一样）删掉临时文件夹；删不掉的记下来，程序下次启动时再清
+	if left := removeAllRetry(dir); left != "" {
+		t.Logf("⚠ 临时文件夹没删干净（%s），下次启动 MineDeck 时会再清一次", left)
+		if v != nil {
+			v.Leftover = left
+		}
+	}
+	return v, err
+}
+
+func (s *Service) verifyIn(ctx context.Context, t *tasks.Task, ss *spSession, plan *serverpack.Plan, key string, xmx int, wait time.Duration, dir string) (*SPVerify, error) {
+	port, err := freeLocalPort()
+	if err != nil {
+		return nil, fmt.Errorf("找不到空闲端口：%w", err)
+	}
+	install := s.hooks.installCore
+	if install == nil {
+		if s.mgr == nil {
+			return nil, errors.New("服务器管理没有准备好")
+		}
+		install = s.mgr.InstallCoreInto
+	}
+	core, err := install(ctx, t, inst.CoreSpec{Core: ss.Info.Core, MC: ss.Info.MC, Build: ss.Info.Loader, Port: port, XmxMB: xmx}, dir)
+	if err != nil {
+		return nil, err
+	}
+	t.StartStep(5)
+	sink := &serverpack.DirSink{Root: dir, Skip: func(dest string) bool {
+		if strings.EqualFold(dest, "server.properties") {
+			return false // 包里的为准（世界名这些），下面再改端口
+		}
+		_, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(dest)))
+		return err == nil // 和刚装好的核心重名的不采用（同导入服务端包）
+	}}
+	if err := plan.Emit(ctx, sink, t.ProgressFn("放入转换后的文件")); err != nil {
+		return nil, err
+	}
+	if len(sink.Skipped) > 0 {
+		t.Logf("这些文件和刚装好的核心重名，用的是核心的：%s", strings.Join(sink.Skipped[:min(8, len(sink.Skipped))], "、"))
+	}
+	props := filepath.Join(dir, "server.properties")
+	for _, kv := range [][2]string{{"server-port", strconv.Itoa(port)}, {"server-ip", "127.0.0.1"}, {"enable-query", "false"}, {"enable-rcon", "false"}} {
+		if err := inst.ForceProp(props, kv[0], kv[1]); err != nil {
+			return nil, fmt.Errorf("改 server.properties 失败：%w", err)
+		}
+	}
+	t.Logf("验证用的服务端只在本机的 %d 端口听，不对外开放", port)
+	t.StartStep(6)
+	t.Logf("启动服务端（最多等 %d 分钟）…", int(wait/time.Minute))
+	boot := s.hooks.boot
+	if boot == nil {
+		boot = serverpack.Boot
+	}
+	res, err := boot(ctx, serverpack.BootOptions{Java: core.JavaPath, Args: core.LaunchArgs, Dir: dir, Timeout: wait,
+		OnLine: func(line string) { t.Logf("%s", line) }})
+	if err != nil {
+		return nil, err
+	}
+	verdict := serverpack.Judge(serverpack.JudgeInput{Result: res, Core: string(ss.Info.Core), MC: ss.Info.MC,
+		ModsDir: filepath.Join(dir, "mods"), Crash: serverpack.LatestCrash(dir), Timeout: wait})
+	if res.Cancelled {
+		return nil, context.Canceled
+	}
+	v := &SPVerify{At: time.Now(), PlanKey: key, Passed: verdict.Passed, Title: verdict.Title, Reason: verdict.Reason,
+		Findings: verdict.Findings, Benign: verdict.Benign, Crash: verdict.Crash, TookSec: int(res.Took / time.Second),
+		Log: res.Lines, LogLines: res.LineCount}
+	_ = atomicfile.Write(filepath.Join(s.spWork(), ss.ID, spVerifyLog), []byte(strings.Join(res.Lines, "\r\n")), 0o644)
+	if len(v.Log) > spLogKeep {
+		v.Log = v.Log[len(v.Log)-spLogKeep:]
+	}
+	if verdict.Passed {
+		t.Logf("✔ %s", verdict.Title)
+	} else {
+		t.Logf("✘ %s：%s", verdict.Title, verdict.Reason)
+	}
+	return v, nil
+}
+
+// removeAllRetry 删临时文件夹；Java 刚退出时 Windows 上文件可能还占着一会儿，隔一下再试。删不掉返回原因。
+func removeAllRetry(dir string) string {
+	if _, err := os.Lstat(dir); err != nil {
+		return ""
+	}
+	var err error
+	for i := 0; i < 5; i++ {
+		if err = os.RemoveAll(dir); err == nil {
+			return ""
+		}
+		time.Sleep(time.Duration(i+1) * 400 * time.Millisecond)
+	}
+	return err.Error()
+}
+
+// freeLocalPort 本机回环上一个空闲端口。
+func freeLocalPort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+// ---------- 生成 ----------
+
+// BuildServerPack 照处置和选项生成服务端包压缩包，放在会话文件夹里（不进工具箱 1 GiB 的下载缓存）。
+func (s *Service) BuildServerPack(req SPPlanReq) (SPStart, error) {
+	ss, err := s.spGet(req.Session)
+	if err != nil {
+		return SPStart{}, err
+	}
+	if ss.State != "ready" {
+		return SPStart{}, &Error{Code: 409, Err: errors.New("整合包还没分析完")}
+	}
+	plan, err := s.spPlan(context.Background(), ss, req.Choices, req.Options)
+	if err != nil {
+		return SPStart{}, err
+	}
+	if free, err := s.diskFree(s.spRoot()); err == nil && free < plan.Bytes+diskguard.Reserve {
+		return SPStart{}, &Error{Code: 507, Err: fmt.Errorf("磁盘空间不够：服务端包大约 %s，缓存所在的磁盘只剩 %s", serverpack.FmtSize(plan.Bytes), serverpack.FmtSize(free))}
+	}
+	key := planKey(ss, req.Choices, req.Options)
+	if err := s.spBegin(ss.ID, "build"); err != nil {
+		return SPStart{}, err
+	}
+	t, ctx := s.spTasks().New(fmt.Sprintf("生成服务端包 %s（%s %s）", ss.Info.Name, ss.Info.Core, ss.Info.MC), []string{"写出服务端包"})
+	t.EnableCancel()
+	t.SetKind(spTaskKind)
+	s.spUpdate(ss.ID, func(x *spSession) { x.TaskID = t.ID() })
+	go func() {
+		b, err := s.runBuild(ctx, t, ss, plan, key)
+		s.spUpdate(ss.ID, func(x *spSession) {
+			x.Busy = ""
+			if b != nil {
+				x.Build = b
+			}
+		})
+		switch {
+		case err == nil:
+			t.Finish(ss.ID)
+		case ctx.Err() != nil && t.Cancelled():
+			t.EndCancelled(errors.New("已取消生成"))
+		default:
+			t.Fail(err)
+		}
+	}()
+	return SPStart{Session: ss.ID, TaskID: t.ID()}, nil
+}
+
+func (s *Service) runBuild(ctx context.Context, t *tasks.Task, ss *spSession, plan *serverpack.Plan, key string) (*SPBuild, error) {
+	t.StartStep(0)
+	dir := filepath.Join(s.spWork(), ss.ID)
+	final := filepath.Join(dir, spZipName)
+	tmp := final + ".part"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return nil, err
+	}
+	h := sha1.New()
+	cw := &countWriter{w: io.MultiWriter(f, h)}
+	zw := zip.NewWriter(cw)
+	err = plan.Emit(ctx, &serverpack.ZipSink{W: zw, At: time.Now()}, t.ProgressFn("写出服务端包"))
+	if cerr := zw.Close(); err == nil {
+		err = cerr
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return nil, err
+	}
+	if !t.BeginCommit() {
+		_ = os.Remove(tmp)
+		return nil, context.Canceled
+	}
+	if err := os.Rename(tmp, final); err != nil {
+		_ = os.Remove(tmp)
+		return nil, err
+	}
+	b := &SPBuild{At: time.Now(), PlanKey: key, FileName: spFileName(ss.Info), Size: cw.n, SHA1: hex.EncodeToString(h.Sum(nil)),
+		Disabled: plan.DisabledMods, Kept: plan.KeptMods, Removed: len(plan.Removed), Level: plan.LevelName}
+	t.Logf("服务端包已生成 ✔ %s（%s），禁用 %d 个模组、留下 %d 个", b.FileName, serverpack.FmtSize(b.Size), b.Disabled, b.Kept)
+	return b, nil
+}
+
+type countWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// spFileName 产物的文件名：<整合包名>-<版本>-服务端.zip（名字里不能用的字换掉）。
+func spFileName(info serverpack.PackInfo) string {
+	stem := info.Name
+	if info.Version != "" {
+		stem += "-" + info.Version
+	}
+	return safeFileStem(stem, "整合包") + "-服务端.zip"
+}
+
+// ServerPackDownload 生成好的压缩包在哪、叫什么。
+func (s *Service) ServerPackDownload(id string) (string, string, time.Time, error) {
+	ss, err := s.spGet(id)
+	if err != nil {
+		return "", "", time.Time{}, err
+	}
+	if ss.Build == nil {
+		return "", "", time.Time{}, ErrNotFound("还没有生成服务端包")
+	}
+	p := filepath.Join(s.spWork(), ss.ID, spZipName)
+	if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
+		return "", "", time.Time{}, ErrNotFound("生成的服务端包已经不在了，请重新生成")
+	}
+	return p, ss.Build.FileName, ss.Build.At, nil
+}
+
+// SaveServerPack 把生成的压缩包复制进本机的文件夹，或者解开成一个文件夹放进去（只限本机，由操作层查）。
+// 文件夹形式按生成时的处置重新写一遍（不用解压缩包），目标里已经有同名的文件或文件夹时不覆盖。
+func (s *Service) SaveServerPack(ctx context.Context, req SPSaveReq) (string, error) {
+	ss, err := s.spGet(req.Session)
+	if err != nil {
+		return "", err
+	}
+	if ss.Build == nil {
+		return "", ErrBadRequest("请先生成服务端包")
+	}
+	dest := strings.TrimSpace(req.DestDir)
+	if !filepath.IsAbs(dest) {
+		return "", ErrBadRequest("保存文件夹要写完整路径，或者点「浏览…」选")
+	}
+	if st, err := os.Stat(dest); err != nil || !st.IsDir() {
+		return "", ErrBadRequest("指定的保存文件夹不存在")
+	}
+	src := filepath.Join(s.spWork(), ss.ID, spZipName)
+	switch req.Form {
+	case "", "zip":
+		target := filepath.Join(dest, ss.Build.FileName)
+		if !winname.OK(ss.Build.FileName) {
+			return "", ErrBadRequest("生成文件名不合规")
+		}
+		if _, err := os.Lstat(target); err == nil {
+			return "", &Error{Code: 409, Err: fmt.Errorf("文件夹里已经有 %s，换个文件夹或先挪走它", ss.Build.FileName)}
+		}
+		return target, copyFileCtx(ctx, src, target)
+	case "folder":
+		name := strings.TrimSuffix(ss.Build.FileName, ".zip")
+		target := filepath.Join(dest, name)
+		if _, err := os.Lstat(target); err == nil {
+			return "", &Error{Code: 409, Err: fmt.Errorf("文件夹里已经有 %s，换个文件夹或先挪走它", name)}
+		}
+		if err := os.Mkdir(target, 0o755); err != nil {
+			return "", err
+		}
+		if err := extractZip(ctx, src, target); err != nil {
+			_ = os.RemoveAll(target)
+			return "", err
+		}
+		return target, nil
+	}
+	return "", ErrBadRequest("保存形式只能是压缩包或文件夹")
+}
+
+// extractZip 把自己生成的服务端包解进 dir（路径照样查一遍）。
+func extractZip(ctx context.Context, zipPath, dir string) error {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return err
+	}
+	defer zr.Close()
+	sink := &serverpack.DirSink{Root: dir}
+	for _, f := range zr.File {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if strings.HasSuffix(f.Name, "/") || !f.Mode().IsRegular() {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		err = sink.File(f.Name, int64(f.UncompressedSize64), rc)
+		rc.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyFileCtx(ctx context.Context, src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp := dst + ".minedeck-copy"
+	out, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, readerCtx{ctx, in})
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, dst)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
+}
+
+type readerCtx struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r readerCtx) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}
+
+// ImportCopy 「直接导入成服务器」的第一步：把产物复制进 importDir（导入的上传文件夹）。导入成功后导入那边会删掉它收到的文件，
+// 所以给它一份副本，会话里的产物不动。返回副本路径和显示用的文件名。
+func (s *Service) ImportCopy(ctx context.Context, id, importDir string) (string, string, error) {
+	src, name, _, err := s.ServerPackDownload(id)
+	if err != nil {
+		return "", "", err
+	}
+	if err := os.MkdirAll(importDir, 0o755); err != nil {
+		return "", "", err
+	}
+	f, err := os.CreateTemp(importDir, "*.zip")
+	if err != nil {
+		return "", "", err
+	}
+	dst := f.Name()
+	f.Close()
+	_ = os.Remove(dst)
+	if err := copyFileCtx(ctx, src, dst); err != nil {
+		return "", "", err
+	}
+	return dst, name, nil
+}
+
+// DiscardServerPack 放弃一次转换，删掉它的文件。正在做的不能放弃（先取消任务）。
+func (s *Service) DiscardServerPack(id string) error {
+	ss, err := s.spGet(id)
+	if err != nil {
+		return err
+	}
+	if ss.Busy != "" {
+		return &Error{Code: 409, Err: errors.New("这次转换正在进行，请先在任务里取消")}
+	}
+	s.spMu.Lock()
+	delete(s.spSessions, ss.ID)
+	s.spMu.Unlock()
+	return os.RemoveAll(filepath.Join(s.spWork(), ss.ID))
+}

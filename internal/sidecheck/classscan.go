@@ -1,0 +1,786 @@
+package sidecheck
+
+import (
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// 一个 jar 里最多读多少个 class、单个和合计多大（读不完的按已读的算）。
+const (
+	maxClassFilesPerJar = 10000
+	maxSingleClassBytes = 4 << 20
+	maxTotalClassBytes  = 128 << 20
+)
+
+// scanJarSignals 收集一个 jar 的证据：data/ 下的服务端数据、class 里的注册和网络、客户端类引用和有没有加保护、
+// mixin 配置里公共段打的是不是客户端类、Fabric 入口、jar 里套的 jar。
+func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
+	var sig ScanSignals
+
+	// 1. Scan resource/data directory entries.
+	dataDirs := map[string]struct{}{}
+	for _, f := range idx.list {
+		if f.FileInfo().IsDir() || strings.HasSuffix(f.Name, "/") {
+			continue
+		}
+		norm := strings.TrimPrefix(f.Name, "/")
+		lower := strings.ToLower(norm)
+		if strings.HasPrefix(lower, "assets/") {
+			sig.AssetFileCount++
+			continue
+		}
+		if strings.HasPrefix(lower, "data/") {
+			parts := strings.Split(norm, "/")
+			if len(parts) < 3 {
+				continue
+			}
+			base := strings.ToLower(parts[len(parts)-1])
+			if base == "" || base == ".ds_store" || base == "thumbs.db" || base == "desktop.ini" {
+				continue
+			}
+			ns := parts[1]
+			sub := strings.ToLower(parts[2])
+			if ns == "" || sub == "" || sub == "lang" {
+				continue
+			}
+			sig.DataFileCount++
+			sig.OuterDataFileCount++
+			if sub != "tags" && sub != "tag" {
+				sig.OuterNonTagDataFileCount++
+				sig.HasNonTagServerData = true
+			}
+			key := "data/" + ns + "/" + parts[2]
+			if (sub == "forge" || sub == "neoforge") && len(parts) >= 4 {
+				key += "/" + parts[3]
+			}
+			dataDirs[key] = struct{}{}
+		}
+	}
+	for k := range dataDirs {
+		sig.ServerDataDirs = append(sig.ServerDataDirs, k)
+	}
+	sort.Strings(sig.ServerDataDirs)
+
+	// Merge nested Jar-in-Jar server data / gameplay indicators.
+	gameplaySet := map[string]struct{}{}
+	for _, nj := range meta.NestedJars {
+		if nj.HasServerData {
+			sig.ServerDataDirs = appendUnique(sig.ServerDataDirs, "jarjar:"+nj.Path+":data")
+		}
+		if nj.HasNonTagServerData {
+			sig.HasNonTagServerData = true
+		}
+		if nj.HasGameplayRegs {
+			gameplaySet["jarjar:"+nj.Path+":gameplay"] = struct{}{}
+		}
+	}
+
+	// 2. Scan .class files safely within bounded memory/file budgets.
+	parsedClasses := map[string]ParsedClass{}
+	var totalClassBytes int64
+	clientRefClasses := map[string]struct{}{}
+	unguardedClient := map[string]struct{}{}
+	isolatedClient := map[string]struct{}{}
+
+	if meta.Loader == "coremod" {
+		sig.HasCoremod = true
+	}
+	if _, ok := idx.files["META-INF/coremods.json"]; ok {
+		sig.HasCoremod = true
+	}
+
+	for _, f := range idx.list {
+		if f.FileInfo().IsDir() || !strings.HasSuffix(f.Name, ".class") {
+			continue
+		}
+		if sig.ClassCount >= maxClassFilesPerJar || totalClassBytes >= maxTotalClassBytes {
+			break
+		}
+		b, err := readEntry(f, maxSingleClassBytes)
+		if err != nil {
+			continue
+		}
+		totalClassBytes += int64(len(b))
+		sig.ClassCount++
+
+		pc, err := ParseClass(b)
+		if err != nil {
+			continue
+		}
+		if pc.JavaMajor > sig.MaxClassJavaMajor {
+			sig.MaxClassJavaMajor = pc.JavaMajor
+		}
+		className := pc.ThisClass
+		if className == "" {
+			className = strings.TrimSuffix(f.Name, ".class")
+		}
+		parsedClasses[className] = pc
+
+		isClientMixin := pc.HasMixinAnnotation && isDeclaredClientMixin(className, meta)
+		isClientStripped := pc.OnlyInClient || pc.EnvironmentClient || pc.EventBusSubscriberClient
+
+		// Detect gameplay / server registrations and networking (skip client-only mixin classes
+		// and @OnlyIn(Dist.CLIENT)/@Environment(CLIENT) classes stripped on dedicated servers).
+		if !isClientMixin && !isClientStripped {
+			for _, g := range detectGameplaySignals(pc) {
+				gameplaySet[g] = struct{}{}
+			}
+		}
+
+		// Detect client-side class references & isolation status.
+		hasClientRef, hasHardClientRef := inspectClientClassRefs(pc)
+		if hasClientRef {
+			sig.ClientClassCount++
+			clientRefClasses[className] = struct{}{}
+		}
+
+		if pc.OnlyInClient || pc.EnvironmentClient || pc.EventBusSubscriberClient {
+			isolatedClient[className] = struct{}{}
+		} else if hasHardClientRef {
+			if isHighRiskUnguardedClientClass(className, pc, meta) {
+				unguardedClient[className] = struct{}{}
+				if pc.ModAnnotationID != "" {
+					sig.HasUnguardedModClientRef = true
+				}
+			} else {
+				isolatedClient[className] = struct{}{}
+			}
+		}
+
+		if !isClientMixin && !isClientStripped && hasServerSignal(pc) {
+			sig.ServerClassCount++
+		}
+	}
+
+	// 2b. Propagate intra-JAR @OnlyIn(Dist.CLIENT) / @Environment(CLIENT) references:
+	// loading a stripped client class from an unguarded @Mod or common class throws RuntimeDistCleaner error on DEDICATED_SERVER.
+	strippedClientClasses := map[string]struct{}{}
+	for clsName, pc := range parsedClasses {
+		if pc.OnlyInClient || pc.EnvironmentClient {
+			strippedClientClasses[clsName] = struct{}{}
+		}
+	}
+	if len(strippedClientClasses) > 0 {
+		for clsName, pc := range parsedClasses {
+			if pc.OnlyInClient || pc.EnvironmentClient || pc.EventBusSubscriberClient {
+				continue
+			}
+			refsStripped := false
+			for _, cr := range pc.ClassRefs {
+				if cr != clsName {
+					if _, ok := strippedClientClasses[cr]; ok {
+						refsStripped = true
+						break
+					}
+				}
+			}
+			if !refsStripped {
+				continue
+			}
+			if _, already := clientRefClasses[clsName]; !already {
+				sig.ClientClassCount++
+				clientRefClasses[clsName] = struct{}{}
+			}
+			if isHighRiskUnguardedClientClass(clsName, pc, meta) {
+				unguardedClient[clsName] = struct{}{}
+				if pc.ModAnnotationID != "" {
+					sig.HasUnguardedModClientRef = true
+				}
+			} else {
+				isolatedClient[clsName] = struct{}{}
+			}
+		}
+	}
+
+	// 3. Deep Mixin analysis: cross-reference *.mixins.json entries with parsed .class @Mixin targets.
+	commonMixinTargets := map[string]struct{}{}
+	hasAnyMixinConfig := len(meta.MixinConfigs) > 0
+	hasClientMixin := false
+	hasServerMixin := false
+	hasNonClientCommonMixin := false
+
+	for _, cfg := range meta.MixinConfigs {
+		pkgSlash := strings.ReplaceAll(cfg.Package, ".", "/")
+		resolveMixinClass := func(entry string) string {
+			e := strings.ReplaceAll(strings.TrimSpace(entry), ".", "/")
+			if pkgSlash != "" && e != "" {
+				return pkgSlash + "/" + e
+			}
+			return e
+		}
+
+		if strings.EqualFold(cfg.Env, "client") {
+			if len(cfg.Client) > 0 || len(cfg.Common) > 0 {
+				hasClientMixin = true
+			}
+			continue
+		}
+		if len(cfg.Client) > 0 {
+			hasClientMixin = true
+		}
+		if len(cfg.Server) > 0 {
+			hasServerMixin = true
+		}
+
+		// Inspect common ("mixins") and server ("server") arrays for client-only target leaks.
+		checkEntries := func(section string, entries []string) {
+			for _, entry := range entries {
+				clsName := resolveMixinClass(entry)
+				pc, ok := parsedClasses[clsName]
+				targetsClient := false
+				if ok {
+					for _, tgt := range pc.MixinTargets {
+						if isClientOnlyPackage(tgt) {
+							targetsClient = true
+							key := cfg.Path + " [" + section + "] " + entry + " -> " + tgt
+							commonMixinTargets[key] = struct{}{}
+							unguardedClient[clsName] = struct{}{}
+						}
+					}
+					if !targetsClient && !pc.OnlyInClient && !pc.EnvironmentClient {
+						_, hardClient := inspectClientClassRefs(pc)
+						if hardClient && !hasDistGuard(pc) {
+							targetsClient = true
+							key := cfg.Path + " [" + section + "] " + entry + " -> client-ref"
+							commonMixinTargets[key] = struct{}{}
+							unguardedClient[clsName] = struct{}{}
+						}
+					}
+				} else if looksLikeClientMixinName(entry) {
+					targetsClient = true
+					key := cfg.Path + " [" + section + "] " + entry
+					commonMixinTargets[key] = struct{}{}
+				}
+
+				if section == "mixins" && !targetsClient {
+					hasNonClientCommonMixin = true
+				}
+			}
+		}
+
+		checkEntries("mixins", cfg.Common)
+		checkEntries("server", cfg.Server)
+	}
+
+	if hasAnyMixinConfig && (hasClientMixin || len(commonMixinTargets) > 0) && !hasServerMixin && !hasNonClientCommonMixin {
+		sig.HasOnlyClientMixins = true
+	}
+
+	// 4. Inspect Fabric/Quilt entrypoints.
+	if len(meta.Entrypoints) > 0 {
+		hasMain := len(meta.Entrypoints["main"]) > 0
+		hasServer := len(meta.Entrypoints["server"]) > 0
+		hasClient := len(meta.Entrypoints["client"]) > 0
+		if hasServer {
+			sig.HasServerEntrypoint = true
+		}
+		if hasClient && !hasMain && !hasServer {
+			sig.HasClientEntrypointOnly = true
+		}
+	}
+
+	// 5. Propagate client-only signals from nested wrapper/core jars (e.g. mod.jar / META-INF/core/*.jar)
+	// when the outer jar is a multi-loader/version wrapper with no server/gameplay content.
+	if len(meta.NestedJars) > 0 && len(gameplaySet) == 0 && sig.OuterDataFileCount == 0 {
+		nestedHasClientOnly := false
+		nestedHasServer := false
+		for _, nj := range meta.NestedJars {
+			if nj.HasServerEntrypoint || nj.HasGameplayRegs || nj.HasNonTagServerData {
+				nestedHasServer = true
+				break
+			}
+			lowerPath := strings.ToLower(nj.Path)
+			isCoreOrModJar := lowerPath == "mod.jar" || strings.HasPrefix(lowerPath, "meta-inf/core/")
+			if isCoreOrModJar {
+				if nj.HasClientEntrypointOnly || nj.HasOnlyClientMixins {
+					nestedHasClientOnly = true
+				}
+				if len(nj.CommonMixinClientTargets) > 0 && nj.ClientClassCount*2 >= nj.ClassCount && nj.ClassCount > 0 {
+					nestedHasClientOnly = true
+					for _, t := range nj.CommonMixinClientTargets {
+						commonMixinTargets[nj.Path+": "+t] = struct{}{}
+					}
+				}
+			}
+		}
+		if nestedHasClientOnly && !nestedHasServer {
+			if !sig.HasServerEntrypoint {
+				sig.HasClientEntrypointOnly = true
+			}
+			if !hasServerMixin && !hasNonClientCommonMixin {
+				sig.HasOnlyClientMixins = true
+			}
+		}
+	}
+
+	for g := range gameplaySet {
+		sig.GameplayRegs = append(sig.GameplayRegs, g)
+	}
+	sort.Strings(sig.GameplayRegs)
+
+	for c := range clientRefClasses {
+		sig.ClientClassRefs = append(sig.ClientClassRefs, c)
+	}
+	sort.Strings(sig.ClientClassRefs)
+
+	for c := range unguardedClient {
+		sig.UnguardedClientRefs = append(sig.UnguardedClientRefs, c)
+	}
+	sort.Strings(sig.UnguardedClientRefs)
+
+	for c := range isolatedClient {
+		sig.IsolatedClientRefs = append(sig.IsolatedClientRefs, c)
+	}
+	sort.Strings(sig.IsolatedClientRefs)
+
+	for t := range commonMixinTargets {
+		sig.CommonMixinClientTargets = append(sig.CommonMixinClientTargets, t)
+	}
+	sort.Strings(sig.CommonMixinClientTargets)
+
+	return sig
+}
+
+func detectGameplaySignals(pc ParsedClass) []string {
+	var out []string
+	add := func(label string) {
+		out = appendUnique(out, label)
+	}
+
+	// Superclass / interface extensions of gameplay primitives.
+	// Skip @Mixin classes: mixins often extend Block/Item/Entity solely to match target hierarchy.
+	if !pc.HasMixinAnnotation {
+		switch pc.SuperClass {
+		case "net/minecraft/world/level/block/Block",
+			"net/minecraft/world/level/block/BaseEntityBlock",
+			"net/minecraft/world/item/Item",
+			"net/minecraft/world/item/BlockItem",
+			"net/minecraft/world/entity/Entity",
+			"net/minecraft/world/entity/LivingEntity",
+			"net/minecraft/world/entity/Mob",
+			"net/minecraft/world/level/block/entity/BlockEntity",
+			"net/minecraft/world/inventory/AbstractContainerMenu",
+			"net/minecraft/world/effect/MobEffect",
+			"net/minecraft/world/item/enchantment/Enchantment",
+			"net/minecraft/world/level/levelgen/feature/Feature",
+			"net/minecraft/world/entity/ai/goal/Goal":
+			add("extends:" + filepath.Base(pc.SuperClass))
+		}
+		for _, iface := range pc.Interfaces {
+			switch iface {
+			case "net/minecraft/world/item/crafting/Recipe",
+				"net/minecraft/world/item/crafting/RecipeSerializer",
+				"net/minecraft/world/item/crafting/RecipeType",
+				"net/minecraft/commands/CommandSource":
+				add("implements:" + filepath.Base(iface))
+			}
+		}
+	}
+
+	// Constant pool class/member references to registries, networking, commands, and server hooks.
+	checkRef := func(ref string) {
+		switch {
+		case strings.HasPrefix(ref, "net/minecraftforge/registries/DeferredRegister"),
+			strings.HasPrefix(ref, "net/neoforged/neoforge/registries/DeferredRegister"),
+			strings.HasPrefix(ref, "dev/architectury/registry/registries/DeferredRegister"),
+			strings.HasPrefix(ref, "net/blay09/mods/balm/api/block/BalmBlocks"),
+			strings.HasPrefix(ref, "net/blay09/mods/balm/api/item/BalmItems"),
+			strings.HasPrefix(ref, "fuzs/puzzleslib/api/init/"),
+			strings.HasPrefix(ref, "com/teamresourceful/resourcefullib/common/registry/"),
+			strings.HasPrefix(ref, "net/mehvahdjukaar/moonlight/api/platform/RegHelper"):
+			if !pc.HasMixinAnnotation {
+				add("DeferredRegister")
+			}
+		case strings.HasPrefix(ref, "net/minecraftforge/registries/ForgeRegistries"),
+			strings.HasPrefix(ref, "net/neoforged/neoforge/registries/NeoForgeRegistries"),
+			strings.HasPrefix(ref, "net/minecraftforge/registries/RegisterEvent"),
+			strings.HasPrefix(ref, "net/neoforged/neoforge/registries/RegisterEvent"):
+			if !pc.HasMixinAnnotation {
+				add("Forge/NeoForgeRegistries")
+			}
+		case strings.HasPrefix(ref, "net/minecraft/core/registries/BuiltInRegistries"):
+			// Only count if actually registering or referencing Registry.register; reading BuiltInRegistries can happen on client too.
+			for _, mr := range pc.MemberRefs {
+				if strings.HasPrefix(mr, "net/minecraft/core/Registry.register") || strings.HasPrefix(mr, "net/minecraft/core/Registry.m_20352_") {
+					add("Registry.register")
+					break
+				}
+			}
+		case strings.HasPrefix(ref, "net/minecraftforge/network/simple/SimpleChannel"),
+			strings.HasPrefix(ref, "net/minecraftforge/network/NetworkRegistry"),
+			strings.HasPrefix(ref, "net/minecraftforge/network/ChannelBuilder"):
+			add("SimpleChannel/NetworkRegistry")
+		case strings.HasPrefix(ref, "net/neoforged/neoforge/network/registration/PayloadRegistrar"),
+			strings.HasPrefix(ref, "net/neoforged/neoforge/network/event/RegisterPayloadHandlersEvent"),
+			strings.HasPrefix(ref, "net/fabricmc/fabric/api/networking/v1/ServerPlayNetworking"),
+			strings.HasPrefix(ref, "net/fabricmc/fabric/api/networking/v1/PayloadTypeRegistry"),
+			strings.HasPrefix(ref, "dev/architectury/networking/NetworkManager"),
+			strings.HasPrefix(ref, "net/blay09/mods/balm/api/network/"),
+			strings.HasPrefix(ref, "fuzs/puzzleslib/api/network/"),
+			strings.HasPrefix(ref, "com/teamresourceful/resourcefullib/common/networking/"),
+			strings.HasPrefix(ref, "net/mehvahdjukaar/moonlight/api/platform/network/"),
+			strings.HasPrefix(ref, "dev/xkmc/l2serial/network/"),
+			strings.HasPrefix(ref, "net/minecraft/network/protocol/common/custom/CustomPacketPayload"):
+			add("NetworkPayload/Channel")
+		case strings.HasPrefix(ref, "com/mojang/brigadier/CommandDispatcher"),
+			strings.HasPrefix(ref, "net/minecraft/commands/Commands"):
+			// CommandDispatcher alone can appear in client commands (RegisterClientCommandsEvent);
+			// count only when paired with server command registration or server classes.
+			for _, cr := range pc.ClassRefs {
+				if strings.Contains(cr, "RegisterCommandsEvent") ||
+					strings.Contains(cr, "CommandRegistrationCallback") ||
+					strings.Contains(cr, "MinecraftServer") ||
+					strings.Contains(cr, "ServerPlayer") {
+					add("Commands")
+					break
+				}
+			}
+		case strings.HasPrefix(ref, "net/minecraftforge/event/RegisterCommandsEvent"),
+			strings.HasPrefix(ref, "net/neoforged/neoforge/event/RegisterCommandsEvent"),
+			strings.HasPrefix(ref, "net/fabricmc/fabric/api/command/v2/CommandRegistrationCallback"):
+			add("Commands")
+		case strings.HasPrefix(ref, "net/fabricmc/fabric/api/event/lifecycle/v1/ServerLifecycleEvents"),
+			strings.HasPrefix(ref, "net/fabricmc/fabric/api/event/lifecycle/v1/ServerTickEvents"),
+			strings.HasPrefix(ref, "net/minecraftforge/event/server/ServerAboutToStartEvent"),
+			strings.HasPrefix(ref, "net/minecraftforge/event/server/ServerStartedEvent"),
+			strings.HasPrefix(ref, "net/neoforged/neoforge/event/server/ServerAboutToStartEvent"),
+			strings.HasPrefix(ref, "net/neoforged/neoforge/event/server/ServerStartedEvent"),
+			strings.HasPrefix(ref, "net/minecraft/server/dedicated/"):
+			add("ServerLifecycle/Level")
+		case ref == "net/minecraft/world/item/crafting/RecipeSerializer",
+			ref == "net/minecraft/world/item/CreativeModeTab":
+			// Count when used with registration/builder patterns.
+			for _, cr := range pc.ClassRefs {
+				if strings.Contains(cr, "Register") || strings.Contains(cr, "Registry") {
+					add(filepath.Base(ref))
+					break
+				}
+			}
+		}
+	}
+
+	for _, cr := range pc.ClassRefs {
+		checkRef(cr)
+	}
+	for _, mr := range pc.MemberRefs {
+		if strings.HasPrefix(mr, "net/minecraft/core/Registry.register") ||
+			strings.HasPrefix(mr, "net/minecraft/core/Registry.m_20352_") {
+			add("Registry.register")
+		}
+	}
+	for _, tgt := range pc.MixinTargets {
+		if strings.HasPrefix(tgt, "net/minecraft/server/") ||
+			tgt == "net/minecraft/world/entity/ai/goal/GoalSelector" ||
+			tgt == "net/minecraft/server/level/ChunkMap" {
+			add("ServerMixin:" + filepath.Base(tgt))
+		}
+	}
+	return out
+}
+
+func hasServerSignal(pc ParsedClass) bool {
+	if pc.HasMixinAnnotation {
+		for _, tgt := range pc.MixinTargets {
+			if strings.HasPrefix(tgt, "net/minecraft/server/") {
+				return true
+			}
+		}
+	}
+	for _, cr := range pc.ClassRefs {
+		if strings.HasPrefix(cr, "net/minecraft/server/dedicated/") ||
+			strings.HasPrefix(cr, "net/fabricmc/fabric/api/event/lifecycle/v1/ServerLifecycleEvents") ||
+			strings.HasPrefix(cr, "net/minecraftforge/event/server/ServerAboutToStartEvent") ||
+			strings.HasPrefix(cr, "net/minecraftforge/event/server/ServerStartedEvent") ||
+			strings.HasPrefix(cr, "net/neoforged/neoforge/event/server/ServerAboutToStartEvent") ||
+			strings.HasPrefix(cr, "net/neoforged/neoforge/event/server/ServerStartedEvent") {
+			return true
+		}
+	}
+	return false
+}
+
+func inspectClientClassRefs(pc ParsedClass) (hasClientRef bool, hasHardClientRef bool) {
+	check := func(s string) {
+		if isHardClientPackage(s) {
+			hasClientRef = true
+			hasHardClientRef = true
+			return
+		}
+		if isClientOnlyPackage(s) {
+			hasClientRef = true
+		}
+	}
+	for _, cr := range pc.ClassRefs {
+		check(cr)
+	}
+	for _, ur := range pc.Utf8Refs {
+		// Utf8 descriptors like Lnet/minecraft/client/Minecraft;
+		trimmed := strings.TrimPrefix(ur, "L")
+		check(trimmed)
+	}
+	return hasClientRef, hasHardClientRef
+}
+
+func isHardClientPackage(internalName string) bool {
+	return strings.HasPrefix(internalName, "net/minecraft/client/") ||
+		strings.HasPrefix(internalName, "com/mojang/blaze3d/") ||
+		strings.HasPrefix(internalName, "org/lwjgl/") ||
+		strings.HasPrefix(internalName, "net/minecraftforge/client/") ||
+		strings.HasPrefix(internalName, "net/neoforged/neoforge/client/") ||
+		strings.HasPrefix(internalName, "net/fabricmc/fabric/api/client/")
+}
+
+func isClientOnlyPackage(internalName string) bool {
+	if isHardClientPackage(internalName) {
+		return true
+	}
+	if strings.Contains(internalName, "/client/") {
+		return true
+	}
+	return strings.HasPrefix(internalName, "me/jellysquid/mods/sodium/client/") ||
+		strings.HasPrefix(internalName, "net/caffeinemc/mods/sodium/client/") ||
+		strings.HasPrefix(internalName, "org/embeddedt/embeddium/") ||
+		strings.HasPrefix(internalName, "net/irisshaders/iris/") ||
+		strings.HasPrefix(internalName, "net/coderbot/iris/") ||
+		strings.HasPrefix(internalName, "mezz/jei/api/gui/") ||
+		strings.HasPrefix(internalName, "mezz/jei/api/registration/") ||
+		strings.HasPrefix(internalName, "mezz/jei/api/runtime/") ||
+		strings.HasPrefix(internalName, "com/refinedmods/refinedstorage/screen/") ||
+		strings.HasPrefix(internalName, "xaero/common/gui/") ||
+		strings.HasPrefix(internalName, "xaero/map/gui/")
+}
+
+func isHighRiskUnguardedClientClass(className string, pc ParsedClass, meta ModMetadata) bool {
+	if pc.OnlyInClient || pc.EnvironmentClient || pc.EventBusSubscriberClient || pc.MemberClientAnnotated || pc.HasJeiPlugin {
+		return false
+	}
+	if hasDistGuard(pc) {
+		return false
+	}
+	if isDataGenClass(className, pc) || isClientExtensionsClass(className, pc) {
+		return false
+	}
+	if pc.HasMixinAnnotation {
+		// Common or server mixin referencing hard client classes is high risk; client mixins are safe.
+		return !isDeclaredClientMixin(className, meta)
+	}
+	// Trigger SidednessRisk only on high-risk common entrypoints/subscribers/gameplay classes:
+	// 1. @Mod or Fabric main/server entrypoint
+	if pc.ModAnnotationID != "" || isFabricMainOrServerEntrypoint(className, meta) {
+		return true
+	}
+	// 2. Non-Dist.CLIENT @EventBusSubscriber
+	if pc.EventBusSubscriberCommon {
+		return true
+	}
+	// 3. Direct common gameplay class (excluding anonymous *$* client extension holders and client-named helpers)
+	if isCommonGameplayClass(pc) && !strings.Contains(className, "$") && !isClientNamedHelper(className) {
+		return true
+	}
+	return false
+}
+
+func isDataGenClass(className string, pc ParsedClass) bool {
+	lower := strings.ToLower(className)
+	if strings.Contains(lower, "/datagen/") || strings.Contains(lower, "/data/") {
+		return true
+	}
+	checkProvider := func(name string) bool {
+		if name == "" {
+			return false
+		}
+		for _, suffix := range []string{
+			"BlockStateProvider",
+			"ItemModelProvider",
+			"ModelProvider",
+			"LanguageProvider",
+			"SpriteSourceProvider",
+			"DataProvider",
+			"TagsProvider",
+			"RecipeProvider",
+			"LootTableProvider",
+			"AdvancementProvider",
+			"SoundDefinitionsProvider",
+			"ParticleDescriptionProvider",
+		} {
+			if strings.HasSuffix(name, suffix) {
+				return true
+			}
+		}
+		return false
+	}
+	if checkProvider(pc.SuperClass) {
+		return true
+	}
+	for _, ifc := range pc.Interfaces {
+		if checkProvider(ifc) {
+			return true
+		}
+	}
+	return false
+}
+
+func isClientExtensionsClass(className string, pc ParsedClass) bool {
+	isExt := func(name string) bool {
+		return strings.HasSuffix(name, "IClientItemExtensions") ||
+			strings.HasSuffix(name, "IClientFluidTypeExtensions") ||
+			strings.HasSuffix(name, "IClientBlockExtensions") ||
+			strings.HasSuffix(name, "IClientMobEffectExtensions")
+	}
+	for _, ifc := range pc.Interfaces {
+		if isExt(ifc) {
+			return true
+		}
+	}
+	if strings.Contains(className, "$") {
+		for _, cr := range pc.ClassRefs {
+			if isExt(cr) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isClientNamedHelper(className string) bool {
+	lower := strings.ToLower(className)
+	for _, seg := range []string{
+		"/client/", "/gui/", "/screen/", "/screens/", "/render/", "/renderer/",
+		"/renderers/", "/hud/", "/jei/", "/emi/", "/rei/", "/compat/", "/tooltip/",
+		"/particle/", "/particles/", "/model/", "/models/", "/overlay/", "/keybind/", "/toast/",
+	} {
+		if strings.Contains(lower, seg) {
+			return true
+		}
+	}
+	base := lower
+	if i := strings.LastIndex(base, "/"); i >= 0 {
+		base = base[i+1:]
+	}
+	outer := base
+	if j := strings.IndexByte(outer, '$'); j >= 0 {
+		outer = outer[:j]
+	}
+	for _, kw := range []string{
+		"client", "proxy", "screen", "renderer", "render", "model",
+		"particle", "overlay", "keybind", "keymappings", "toast", "tooltip",
+		"gui", "hud",
+	} {
+		if strings.Contains(outer, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func isFabricMainOrServerEntrypoint(className string, meta ModMetadata) bool {
+	for _, key := range []string{"main", "server"} {
+		for _, ep := range meta.Entrypoints[key] {
+			if i := strings.Index(ep, "::"); i >= 0 {
+				ep = ep[:i]
+			}
+			norm := strings.ReplaceAll(strings.TrimSpace(ep), ".", "/")
+			if norm != "" && norm == className {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isCommonGameplayClass(pc ParsedClass) bool {
+	if pc.HasMixinAnnotation {
+		return false
+	}
+	switch pc.SuperClass {
+	case "net/minecraft/world/level/block/Block",
+		"net/minecraft/world/level/block/BaseEntityBlock",
+		"net/minecraft/world/item/Item",
+		"net/minecraft/world/item/BlockItem",
+		"net/minecraft/world/entity/Entity",
+		"net/minecraft/world/entity/LivingEntity",
+		"net/minecraft/world/entity/Mob",
+		"net/minecraft/world/level/block/entity/BlockEntity",
+		"net/minecraft/world/inventory/AbstractContainerMenu",
+		"net/minecraft/world/effect/MobEffect",
+		"net/minecraft/world/item/enchantment/Enchantment",
+		"net/minecraft/world/level/levelgen/feature/Feature",
+		"net/minecraft/world/entity/ai/goal/Goal":
+		return true
+	}
+	for _, iface := range pc.Interfaces {
+		switch iface {
+		case "net/minecraft/world/item/crafting/Recipe",
+			"net/minecraft/world/item/crafting/RecipeSerializer",
+			"net/minecraft/world/item/crafting/RecipeType":
+			return true
+		}
+	}
+	return false
+}
+
+func hasDistGuard(pc ParsedClass) bool {
+	for _, cr := range pc.ClassRefs {
+		if strings.Contains(cr, "DistExecutor") ||
+			strings.Contains(cr, "FMLEnvironment") ||
+			strings.Contains(cr, "FMLLoader") ||
+			strings.Contains(cr, "api/distmarker/Dist") ||
+			strings.Contains(cr, "fabricmc/api/EnvType") ||
+			strings.Contains(cr, "FabricLoader") ||
+			strings.Contains(cr, "SidedProxy") ||
+			strings.Contains(cr, "DistHelper") ||
+			strings.Contains(cr, "EnvExecutor") {
+			return true
+		}
+	}
+	for _, mr := range pc.MemberRefs {
+		if strings.Contains(mr, "isClientSide") || strings.Contains(mr, "m_5776_") || strings.Contains(mr, "isClient") {
+			return true
+		}
+	}
+	return false
+}
+
+func isDeclaredClientMixin(className string, meta ModMetadata) bool {
+	for _, cfg := range meta.MixinConfigs {
+		pkgSlash := strings.ReplaceAll(cfg.Package, ".", "/")
+		matches := func(entry string) bool {
+			e := strings.ReplaceAll(strings.TrimSpace(entry), ".", "/")
+			if pkgSlash != "" {
+				return pkgSlash+"/"+e == className
+			}
+			return e == className
+		}
+		if strings.EqualFold(cfg.Env, "client") {
+			for _, e := range cfg.Client {
+				if matches(e) {
+					return true
+				}
+			}
+			for _, e := range cfg.Common {
+				if matches(e) {
+					return true
+				}
+			}
+		}
+		for _, e := range cfg.Client {
+			if matches(e) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func looksLikeClientMixinName(entry string) bool {
+	lower := strings.ToLower(entry)
+	return strings.HasPrefix(lower, "client.") ||
+		strings.Contains(lower, "minecraftclient") ||
+		strings.Contains(lower, "gamerenderer") ||
+		strings.Contains(lower, "worldrenderer") ||
+		strings.Contains(lower, "levelrenderer") ||
+		strings.Contains(lower, "guimixin") ||
+		strings.Contains(lower, "screenmixin") ||
+		strings.Contains(lower, "soundengine")
+}

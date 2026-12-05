@@ -45,6 +45,12 @@ type Mod struct {
 	Deps     []Dep    `json:"deps,omitempty"`
 	Mixins   []string `json:"mixins,omitempty"` // mixin 配置文件名
 	Err      string   `json:"err,omitempty"`    // 读不了的原因（坏的 jar、不是模组等）
+
+	// 下面几项只给「分清服务端、客户端模组」用（internal/sidecheck），不进接口返回的 JSON：模组页用不到，也不让列表变大。
+	ClientSideOnly bool                `json:"-"` // mods.toml 写了 clientSideOnly = true（顶层或 [[mods]] 里）
+	DisplayTest    string              `json:"-"` // mods.toml 的 displayTest，统一成大写（IGNORE_ALL_VERSION 等）
+	Entrypoints    map[string][]string `json:"-"` // fabric.mod.json / quilt.mod.json 的入口：main、server、client 等 → 类名
+	MixinEnv       map[string]string   `json:"-"` // mixin 配置文件名 → 写明的环境（client / server），没写的不在里面
 }
 
 // IsJar 文件名是不是 jar（含禁用的 .jar.disabled）。
@@ -100,19 +106,29 @@ func ReadDir(dir string) ([]Mod, error) {
 
 // Read 解析一个 jar。读不了的写在 Err 里（不返回错误：坏的 jar 也要出现在清单里）。
 func Read(path string) Mod {
-	m := Mod{File: filepath.Base(path), Loader: "unknown"}
-	m.Disabled = strings.HasSuffix(strings.ToLower(m.File), ".disabled")
+	name := filepath.Base(path)
+	var size int64
 	if st, err := os.Stat(path); err == nil {
-		m.Size = st.Size()
+		size = st.Size()
 	}
 	zr, err := zipguard.Open(path, zipguard.Default)
 	if err != nil {
+		m := Mod{File: name, Size: size, Loader: "unknown"}
+		m.Disabled = strings.HasSuffix(strings.ToLower(name), ".disabled")
 		m.Err = "不是有效的 jar（zip）文件：" + err.Error()
 		return m
 	}
 	defer zr.Close()
+	return FromZip(zr.File, name, size)
+}
+
+// FromZip 解析已经打开的 jar 里的条目（Read 打开文件以后的那一步）；name 是 jar 的文件名，size 是它的大小。
+// 给要自己打开 jar 的地方用：分类模组时还要读 class 和 jar 里套的 jar，打开一次就够（见 internal/sidecheck）。
+func FromZip(zfiles []*zip.File, name string, size int64) Mod {
+	m := Mod{File: name, Size: size, Loader: "unknown"}
+	m.Disabled = strings.HasSuffix(strings.ToLower(m.File), ".disabled")
 	files := map[string]*zip.File{}
-	for _, f := range zr.File {
+	for _, f := range zfiles {
 		files[f.Name] = f
 	}
 	read := func(name string) (string, bool) {
@@ -152,6 +168,12 @@ func Read(path string) Mod {
 				}
 			}
 		}
+		// 有的 jar 同时给 Forge 和 Fabric 用，fabric.mod.json 里写着环境和入口：分类要用，补进来（ID、依赖仍以 mods.toml 为准）
+		if s, ok := read("fabric.mod.json"); ok {
+			var fm Mod
+			parseFabric(&fm, s)
+			mergeFabricExtras(&m, fm)
+		}
 	default:
 		if s, ok := read("fabric.mod.json"); ok {
 			m.Loader = "fabric"
@@ -170,6 +192,44 @@ func Read(path string) Mod {
 		}
 	}
 	return m
+}
+
+// mergeFabricExtras 把同一个 jar 里 fabric.mod.json 的环境、入口、mixin 和它的 ID 补进按 mods.toml 读出的结果。
+func mergeFabricExtras(dst *Mod, fm Mod) {
+	if fm.Err != "" {
+		return
+	}
+	if dst.Env == "" {
+		dst.Env = fm.Env
+	}
+	for _, id := range append([]string{fm.ID}, fm.Also...) {
+		if id != "" && id != dst.ID && !contains(dst.Also, id) {
+			dst.Also = append(dst.Also, id)
+		}
+	}
+	for _, c := range fm.Mixins {
+		if !contains(dst.Mixins, c) {
+			dst.Mixins = append(dst.Mixins, c)
+		}
+	}
+	for k, v := range fm.MixinEnv {
+		if dst.MixinEnv == nil {
+			dst.MixinEnv = map[string]string{}
+		}
+		if _, ok := dst.MixinEnv[k]; !ok {
+			dst.MixinEnv[k] = v
+		}
+	}
+	for k, vals := range fm.Entrypoints {
+		if dst.Entrypoints == nil {
+			dst.Entrypoints = map[string][]string{}
+		}
+		for _, v := range vals {
+			if !contains(dst.Entrypoints[k], v) {
+				dst.Entrypoints[k] = append(dst.Entrypoints[k], v)
+			}
+		}
+	}
 }
 
 func contains(ss []string, s string) bool {
@@ -205,6 +265,15 @@ func parseModsTOML(m *Mod, src, jarVersion string) {
 		m.Err = "mods.toml 读不懂：" + err.Error()
 	}
 	for _, t := range tables {
+		if t.name == "" || t.name == "mods" {
+			// 声明只在客户端用：NeoForge 写在顶层，有的模组写在 [[mods]] 里，两处都认
+			if t.bool("clientSideOnly") {
+				m.ClientSideOnly = true
+			}
+			if dt := strings.ToUpper(strings.TrimSpace(t.str("displayTest"))); dt != "" && m.DisplayTest == "" {
+				m.DisplayTest = dt
+			}
+		}
 		switch {
 		case t.name == "mods":
 			id := t.str("modId")
@@ -403,6 +472,7 @@ func parseFabric(m *Mod, src string) {
 		Breaks      map[string]json.RawMessage `json:"breaks"`
 		Mixins      []json.RawMessage          `json:"mixins"`
 		Provides    []string                   `json:"provides"` // 这个 jar 还能顶替哪些模组 ID（别的模组依赖它们时算满足），记进 Also
+		Entrypoints map[string]json.RawMessage `json:"entrypoints"`
 	}
 	if err := json.Unmarshal([]byte(src), &f); err != nil {
 		m.Err = "fabric.mod.json 读不懂：" + err.Error()
@@ -431,17 +501,64 @@ func parseFabric(m *Mod, src string) {
 	for _, id := range sortedKeys(f.Breaks) {
 		m.Deps = append(m.Deps, Dep{ID: id, Range: rng(f.Breaks[id]), Kind: "incompatible"})
 	}
-	for _, raw := range f.Mixins {
+	addMixins(m, f.Mixins)
+	m.Entrypoints = entrypointsOf(f.Entrypoints)
+}
+
+// addMixins 记下 mixin 配置：可以是文件名，也可以是 {config, environment}，写了环境的记进 MixinEnv。
+func addMixins(m *Mod, list []json.RawMessage) {
+	for _, raw := range list {
 		var s string
 		var o struct {
-			Config string `json:"config"`
+			Config      string `json:"config"`
+			Environment string `json:"environment"`
 		}
 		if json.Unmarshal(raw, &s) == nil && s != "" {
-			m.Mixins = append(m.Mixins, s)
+			if !contains(m.Mixins, s) {
+				m.Mixins = append(m.Mixins, s)
+			}
 		} else if json.Unmarshal(raw, &o) == nil && o.Config != "" {
-			m.Mixins = append(m.Mixins, o.Config)
+			if !contains(m.Mixins, o.Config) {
+				m.Mixins = append(m.Mixins, o.Config)
+			}
+			if env := strings.ToLower(strings.TrimSpace(o.Environment)); env != "" && env != "*" {
+				if m.MixinEnv == nil {
+					m.MixinEnv = map[string]string{}
+				}
+				m.MixinEnv[strings.TrimPrefix(o.Config, "/")] = env
+			}
 		}
 	}
+}
+
+// entrypointsOf 入口表：每类入口是一串类名，或 {value, adapter}；空的不记。
+func entrypointsOf(raw map[string]json.RawMessage) map[string][]string {
+	var out map[string][]string
+	for _, k := range sortedKeys(raw) {
+		var items []json.RawMessage
+		if json.Unmarshal(raw[k], &items) != nil {
+			continue
+		}
+		var vals []string
+		for _, it := range items {
+			var s string
+			var o struct {
+				Value string `json:"value"`
+			}
+			if json.Unmarshal(it, &s) == nil && s != "" {
+				vals = append(vals, s)
+			} else if json.Unmarshal(it, &o) == nil && o.Value != "" {
+				vals = append(vals, o.Value)
+			}
+		}
+		if len(vals) > 0 {
+			if out == nil {
+				out = map[string][]string{}
+			}
+			out[k] = vals
+		}
+	}
+	return out
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -461,13 +578,66 @@ func parseQuilt(m *Mod, src string) {
 			Metadata struct {
 				Name string `json:"name"`
 			} `json:"metadata"`
+			Provides    []json.RawMessage          `json:"provides"`
+			Depends     []json.RawMessage          `json:"depends"`
+			Entrypoints map[string]json.RawMessage `json:"entrypoints"`
 		} `json:"quilt_loader"`
+		Minecraft struct {
+			Environment string `json:"environment"`
+		} `json:"minecraft"`
+		Mixin json.RawMessage `json:"mixin"`
 	}
 	if err := json.Unmarshal([]byte(src), &f); err != nil {
 		m.Err = "quilt.mod.json 读不懂：" + err.Error()
 		return
 	}
 	m.ID, m.Version, m.Name = f.Loader.ID, f.Loader.Version, f.Loader.Metadata.Name
+	// Quilt 的环境写在 minecraft.environment：client、dedicated_server、*（统一成 Fabric 的说法）
+	switch env := strings.ToLower(strings.TrimSpace(f.Minecraft.Environment)); env {
+	case "dedicated_server":
+		m.Env = "server"
+	case "client":
+		m.Env = env
+	}
+	for _, raw := range f.Loader.Provides {
+		var s string
+		var o struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(raw, &s) != nil || s == "" {
+			if json.Unmarshal(raw, &o) == nil {
+				s = o.ID
+			}
+		}
+		if s != "" && s != m.ID && !contains(m.Also, s) {
+			m.Also = append(m.Also, s)
+		}
+	}
+	for _, raw := range f.Loader.Depends {
+		var s string
+		var o struct {
+			ID       string `json:"id"`
+			Versions string `json:"versions"`
+			Optional bool   `json:"optional"`
+		}
+		if json.Unmarshal(raw, &s) == nil && s != "" {
+			m.Deps = append(m.Deps, Dep{ID: s, Required: true})
+		} else if json.Unmarshal(raw, &o) == nil && o.ID != "" {
+			m.Deps = append(m.Deps, Dep{ID: o.ID, Range: o.Versions, Required: !o.Optional})
+		}
+	}
+	m.Entrypoints = entrypointsOf(f.Loader.Entrypoints)
+	if len(f.Mixin) > 0 {
+		var one string
+		if json.Unmarshal(f.Mixin, &one) == nil && one != "" {
+			m.Mixins = append(m.Mixins, one)
+		} else {
+			var list []json.RawMessage
+			if json.Unmarshal(f.Mixin, &list) == nil {
+				addMixins(m, list)
+			}
+		}
+	}
 }
 
 // ---------- plugin.yml ----------

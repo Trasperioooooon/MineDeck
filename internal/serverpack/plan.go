@@ -1,0 +1,466 @@
+package serverpack
+
+import (
+	"archive/zip"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"minedeck/internal/inst"
+)
+
+// Options 用户在预览里选的净化项。客户端模组一律是禁用（改名成 .jar.disabled），不删。
+type Options struct {
+	StripResourcePacks bool `json:"stripResourcePacks"` // 去掉纯资源包（带 data/ 的留着）
+	StripShaders       bool `json:"stripShaders"`       // 去掉光影包
+	PromoteWorld       bool `json:"promoteWorld"`       // 把 saves 里的存档提成服务端的世界
+}
+
+// DefaultOptions 三项都开。
+func DefaultOptions() Options {
+	return Options{StripResourcePacks: true, StripShaders: true, PromoteWorld: true}
+}
+
+// ModChoice 一个模组最后怎么处置（mods 下的 jar，按文件名对号）。
+type ModChoice struct {
+	File    string `json:"file"`
+	ID      string `json:"id,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Disable bool   `json:"disable"`
+	Reason  string `json:"reason,omitempty"` // 分类给的理由，写进说明
+}
+
+// PlanInput 算产物清单要的东西。
+type PlanInput struct {
+	Stage    string
+	Scan     *Scan
+	Info     PackInfo
+	Mods     []ModChoice
+	Missing  []Missing
+	Options  Options
+	JavaArgs string // 写进 variables.txt 的 JAVA_ARGS；空串按模组个数给个内存建议
+}
+
+// Entry 产物里的一个文件：从工作区的 Src 复制到产物的 Dest（斜杠分隔）。
+type Entry struct {
+	Src  string
+	Dest string
+	Size int64
+}
+
+// GenFile MineDeck 写的文件（variables.txt、服务端说明.txt、改过的 server.properties）。
+type GenFile struct {
+	Dest string
+	Data []byte
+}
+
+// Plan 产物清单。
+type Plan struct {
+	Entries       []Entry
+	Generated     []GenFile
+	Removed       []Item // 没放进产物的（启动器文件、纯资源包、光影、单机残留、多出来的存档）
+	LevelName     string // 提成世界时用的文件夹名；没有世界时空着
+	Bytes         int64  // 产物合计大小（未压缩）
+	DisabledMods  int
+	KeptMods      int
+	PrevDisabled  int // 整合包里本来就禁用的
+	disabledNames []ModChoice
+}
+
+// 产物根上一律不放的：MineDeck 自己写的两份、启动脚本、eula.txt（同意 EULA 是开服的人自己的事，验证时只写进临时文件夹）。
+var rootDrop = map[string]bool{
+	"variables.txt": true, ReadmeName: true, "eula.txt": true, "server.properties": true,
+	"start.bat": true, "start.sh": true, "start.ps1": true, "run.sh": true, "start.command": true,
+}
+
+// ReadmeName 产物里那份中文说明的文件名。
+const ReadmeName = "服务端说明.txt"
+
+// 世界文件夹不能和这些重名（小写）。
+var reservedRoot = map[string]bool{
+	"mods": true, "config": true, "defaultconfigs": true, "kubejs": true, "datapacks": true, "global_packs": true,
+	"scripts": true, "schematics": true, "resourcepacks": true, "libraries": true, "logs": true, "crash-reports": true,
+	"saves": true, "versions": true, "assets": true, "plugins": true, "world_nether": true, "world_the_end": true,
+}
+
+// BuildPlan 按分类、选项算出产物里放什么。只读工作区。
+func BuildPlan(ctx context.Context, in PlanInput) (*Plan, error) {
+	if in.Scan == nil {
+		return nil, errors.New("还没有分析工作区")
+	}
+	p := &Plan{}
+	choice := map[string]ModChoice{}
+	for _, m := range in.Mods {
+		choice[strings.ToLower(m.File)] = m
+	}
+	skipPrefix := map[string]string{} // 小写的相对路径（文件或文件夹）→ 原因
+	for _, it := range in.Scan.Junk {
+		skipPrefix[strings.ToLower(it.Path)] = it.Reason
+		p.Removed = append(p.Removed, it)
+	}
+	if in.Options.StripShaders {
+		for _, it := range in.Scan.Shaders {
+			skipPrefix[strings.ToLower(it.Path)] = it.Reason
+			p.Removed = append(p.Removed, it)
+		}
+	}
+	if in.Options.StripResourcePacks {
+		for _, rp := range in.Scan.ResourcePacks {
+			if !rp.Keep {
+				skipPrefix[strings.ToLower(rp.Path)] = rp.Reason
+				p.Removed = append(p.Removed, Item{Path: rp.Path, Reason: rp.Reason, Size: rp.Size})
+			}
+		}
+	}
+	// 存档：挑一个提成世界（优先叫 world 的），别的和单机残留不要；不提的话整个 saves 都不要
+	var world *World
+	if in.Scan.SavesDir != "" {
+		if in.Options.PromoteWorld && len(in.Scan.Worlds) > 0 {
+			w := pickWorld(in.Scan.Worlds)
+			world = &w
+			name, err := levelNameFor(in.Stage, w.Dir)
+			if err != nil {
+				return nil, err
+			}
+			p.LevelName = name
+			for _, o := range in.Scan.Worlds {
+				if o.Dir != w.Dir {
+					p.Removed = append(p.Removed, Item{Path: in.Scan.SavesDir + "/" + o.Dir, Reason: "多出来的存档（服务端只用一个世界）", Size: o.Size, Dir: true})
+				}
+			}
+		} else {
+			size, _ := dirSize(filepath.Join(in.Stage, in.Scan.SavesDir))
+			why := "单机存档（没有选「提成世界」）"
+			if len(in.Scan.Worlds) == 0 {
+				why = "单机存档文件夹（里面没有完整的存档）"
+			}
+			p.Removed = append(p.Removed, Item{Path: in.Scan.SavesDir, Reason: why, Size: size, Dir: true})
+		}
+	}
+	savesLow := strings.ToLower(in.Scan.SavesDir)
+	err := filepath.WalkDir(in.Stage, func(full string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if full == in.Stage {
+			return nil
+		}
+		relOS, err := filepath.Rel(in.Stage, full)
+		if err != nil {
+			return err
+		}
+		rel := filepath.ToSlash(relOS)
+		low := strings.ToLower(rel)
+		if d.Type()&fs.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if _, skip := skipPrefix[low]; skip {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		st, err := d.Info()
+		if err != nil {
+			return err
+		}
+		dest := rel
+		switch {
+		case !strings.Contains(rel, "/") && rootDrop[low]:
+			return nil
+		case inst.IsControlFile(rel):
+			return nil
+		case savesLow != "" && (low == savesLow || strings.HasPrefix(low, savesLow+"/")):
+			if world == nil {
+				return nil
+			}
+			inWorld, ok := strings.CutPrefix(rel, in.Scan.SavesDir+"/"+world.Dir+"/")
+			if !ok {
+				return nil
+			}
+			if worldResidue(inWorld) {
+				p.Removed = append(p.Removed, Item{Path: rel, Reason: "单机存档里的玩家数据和记录", Size: st.Size()})
+				return nil
+			}
+			dest = p.LevelName + "/" + inWorld
+		case strings.HasPrefix(low, "mods/") && !strings.Contains(rel[5:], "/"):
+			name := rel[5:]
+			lowName := strings.ToLower(name)
+			switch {
+			case strings.HasSuffix(lowName, ".jar.disabled"):
+				p.PrevDisabled++
+			case strings.HasSuffix(lowName, ".jar"):
+				if c, ok := choice[lowName]; ok && c.Disable {
+					dest = rel + ".disabled"
+					p.DisabledMods++
+					p.disabledNames = append(p.disabledNames, c)
+				} else {
+					p.KeptMods++
+				}
+			}
+		}
+		p.Entries = append(p.Entries, Entry{Src: full, Dest: dest, Size: st.Size()})
+		p.Bytes += st.Size()
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(p.Entries, func(i, j int) bool { return p.Entries[i].Dest < p.Entries[j].Dest })
+	sort.Slice(p.Removed, func(i, j int) bool { return p.Removed[i].Path < p.Removed[j].Path })
+	if props, err := serverProps(in.Stage, in.Scan.HasProps, p.LevelName); err != nil {
+		return nil, err
+	} else if props != nil {
+		p.Generated = append(p.Generated, GenFile{Dest: "server.properties", Data: props})
+	}
+	javaArgs := strings.TrimSpace(in.JavaArgs)
+	if javaArgs == "" {
+		javaArgs = suggestJavaArgs(p.KeptMods)
+	}
+	p.Generated = append(p.Generated,
+		GenFile{Dest: "variables.txt", Data: RenderVariables(in.Info.Core, in.Info.MC, in.Info.Loader, javaArgs)},
+		GenFile{Dest: ReadmeName, Data: renderReadme(in, p)},
+	)
+	for _, g := range p.Generated {
+		p.Bytes += int64(len(g.Data))
+	}
+	return p, nil
+}
+
+func pickWorld(ws []World) World {
+	for _, w := range ws {
+		if strings.EqualFold(w.Dir, "world") {
+			return w
+		}
+	}
+	return ws[0]
+}
+
+// levelNameFor 世界文件夹叫什么：存档原来的名字是英文字母、数字、下划线、连字符，又不和根上已有的重名，就用它；否则叫 world。
+// 中文名不用：server.properties 是按 ISO-8859-1 读的，写进去要转义，别的开服工具未必照着读。
+func levelNameFor(stage, dir string) (string, error) {
+	ents, err := os.ReadDir(stage)
+	if err != nil {
+		return "", err
+	}
+	taken := map[string]bool{}
+	for _, e := range ents {
+		taken[strings.ToLower(e.Name())] = true
+	}
+	ok := func(n string) bool {
+		low := strings.ToLower(n)
+		return n != "" && len(n) <= 64 && asciiName(n) && !taken[low] && !reservedRoot[low] && !rootDrop[low]
+	}
+	for _, n := range []string{dir, "world"} {
+		if ok(n) {
+			return n, nil
+		}
+	}
+	for i := 1; i <= 100; i++ {
+		if n := fmt.Sprintf("world_%d", i); ok(n) {
+			return n, nil
+		}
+	}
+	return "", errors.New("找不到能用的世界文件夹名")
+}
+
+func asciiName(s string) bool {
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// serverProps 产物里的 server.properties：工作区带了的照用，提了世界时把 level-name 改成世界文件夹（同一项写了几行的都改）；
+// 没带、又提了世界时写一份只有 level-name 的。其余的设置由开服的工具（MineDeck 导入时按导入页）补上。
+func serverProps(stage string, has bool, level string) ([]byte, error) {
+	if !has {
+		if level == "" {
+			return nil, nil
+		}
+		return []byte("level-name=" + level + "\n"), nil
+	}
+	src, _, ok := foldedFile(stage, "server.properties")
+	if !ok {
+		return nil, nil
+	}
+	b, err := readSmall(src, 1<<20)
+	if err != nil {
+		return nil, fmt.Errorf("整合包里的 server.properties 读不了：%w", err)
+	}
+	if level == "" {
+		return b, nil
+	}
+	lines := strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
+	found := false
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, "#") || strings.HasPrefix(t, "!") {
+			continue
+		}
+		k, _, ok := strings.Cut(t, "=")
+		if !ok {
+			k, _, ok = strings.Cut(t, ":")
+		}
+		if ok && strings.TrimSpace(k) == "level-name" {
+			lines[i] = "level-name=" + level
+			found = true
+		}
+	}
+	out := strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n"
+	if !found {
+		out += "level-name=" + level + "\n"
+	}
+	return []byte(out), nil
+}
+
+func foldedFile(root, name string) (string, string, bool) {
+	ents, err := os.ReadDir(root)
+	if err != nil {
+		return "", "", false
+	}
+	for _, e := range ents {
+		if e.Type().IsRegular() && strings.EqualFold(e.Name(), name) {
+			return filepath.Join(root, e.Name()), e.Name(), true
+		}
+	}
+	return "", "", false
+}
+
+func suggestJavaArgs(mods int) string {
+	if mods > 150 {
+		return "-Xms2G -Xmx8G"
+	}
+	if mods > 60 {
+		return "-Xms2G -Xmx6G"
+	}
+	return "-Xms2G -Xmx4G"
+}
+
+// ---------- 写产物 ----------
+
+// Sink 产物写到哪里。
+type Sink interface {
+	File(dest string, size int64, r io.Reader) error
+}
+
+// Emit 照清单把产物写进 sink。progress 可以为 nil。
+func (p *Plan) Emit(ctx context.Context, sink Sink, progress func(done, total int64)) error {
+	var done int64
+	for _, e := range p.Entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		f, err := os.Open(e.Src)
+		if err != nil {
+			return err
+		}
+		err = sink.File(e.Dest, e.Size, f)
+		f.Close()
+		if err != nil {
+			return fmt.Errorf("写 %s 失败：%w", e.Dest, err)
+		}
+		done += e.Size
+		if progress != nil {
+			progress(done, p.Bytes)
+		}
+	}
+	for _, g := range p.Generated {
+		if err := sink.File(g.Dest, int64(len(g.Data)), strings.NewReader(string(g.Data))); err != nil {
+			return fmt.Errorf("写 %s 失败：%w", g.Dest, err)
+		}
+	}
+	return nil
+}
+
+// DirSink 写进一个文件夹。Skip 给了时，它说不要的文件不写（开服验证时，和刚装好的核心重名的以核心为准）；
+// Wrap 给了时，写文件经它包一层（查磁盘余量）。
+type DirSink struct {
+	Root    string
+	Skip    func(dest string) bool
+	Wrap    func(w io.Writer) io.Writer
+	Skipped []string
+}
+
+func (s *DirSink) File(dest string, size int64, r io.Reader) error {
+	target, err := stagePath(s.Root, dest)
+	if err != nil {
+		return err
+	}
+	if s.Skip != nil && s.Skip(dest) {
+		s.Skipped = append(s.Skipped, dest)
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	f, err := os.Create(target)
+	if err != nil {
+		return err
+	}
+	var w io.Writer = f
+	if s.Wrap != nil {
+		w = s.Wrap(f)
+	}
+	_, err = io.Copy(w, io.LimitReader(r, size+1))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// ZipSink 写进一个 zip。jar、zip 这类本来就压过的直接存，别的压缩。
+type ZipSink struct {
+	W   *zip.Writer
+	At  time.Time
+	dir map[string]bool
+}
+
+func (s *ZipSink) File(dest string, size int64, r io.Reader) error {
+	if s.dir == nil {
+		s.dir = map[string]bool{}
+	}
+	// 先写各级文件夹条目：有的解压工具和 Windows 自带的解压对没有文件夹条目的 zip 处理得不好
+	for d := path.Dir(dest); d != "." && d != "/" && !s.dir[d]; d = path.Dir(d) {
+		s.dir[d] = true
+		if _, err := s.W.CreateHeader(&zip.FileHeader{Name: d + "/", Modified: s.At}); err != nil {
+			return err
+		}
+	}
+	h := &zip.FileHeader{Name: dest, Modified: s.At, Method: zip.Deflate}
+	low := strings.ToLower(dest)
+	for _, ext := range []string{".jar", ".jar.disabled", ".zip", ".png", ".ogg", ".mca"} {
+		if strings.HasSuffix(low, ext) {
+			h.Method = zip.Store
+		}
+	}
+	h.SetMode(0o644)
+	w, err := s.W.CreateHeader(h)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(w, io.LimitReader(r, size+1))
+	return err
+}
