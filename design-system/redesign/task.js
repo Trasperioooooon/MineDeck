@@ -371,11 +371,11 @@
   // 每种任务哪几种状态程序里真会出现：取消只有新建、导入整合包、导入服务端（程序里有取消键）和换地图（取消键在换地图那页，这页上只看得到结果），
   // 加上复制一份再接管（11-29，取消只删复制的那份；原位接管照旧不能取消）；
   // 部分完成只有导入整合包（没装上的文件）、接管（log4j）、导入服务端（版本号、JVM 参数）、待装清单（没下载成的）。切不出来的组合在切换条上灰掉，硬写进地址时落到「进行中」
-  const CAN_CX = ["create", "pack", "server", "map", "core", ...(PLACE === "copy" ? ["adopt"] : [])], CAN_PART = ["pack", "adopt", "server", "cart"];
-  // 只有下载服务端核心（inst.fetchToInstance，导入交接包经 FetchArtifact 也走它）和 Forge 安装器报 NetRetry；这几种的「慢」停在下核心（或跑安装器）那里，别的卡住只会是「多久没有新进度」
-  const NET_SLOW = ["create", "import", "core"];
+  const CAN_CX = ["create", "pack", "server", "map", ...(PLACE === "copy" ? ["adopt"] : [])], CAN_PART = ["pack", "adopt", "server", "cart"];
+  const NET_SLOW = ["create", "import"]; // 只有下载服务端核心（inst.fetchToInstance，导入交接包经 FetchArtifact 也走它）和 Forge 安装器报 NetRetry；这两种的「慢」停在下核心那里，别的卡住只会是「多久没有新进度」
   const STATES = { running: "进行中", slow: "慢", done: "完成", failed: "失败", cancelled: "取消", partial: "部分", lost: "连不上", gone: "不存在" };
-  const legal = (k, s) => s === "cancelled" ? CAN_CX.includes(k) : s === "partial" ? CAN_PART.includes(k) : true;
+  // 自己标了 cancel 的也能取消（重新安装核心，12-05；别的标了 cancel 的本来就在 CAN_CX 里）
+  const legal = (k, s) => s === "cancelled" ? CAN_CX.includes(k) || !!KINDS[k]?.cancel : s === "partial" ? CAN_PART.includes(k) : true;
   const KIND = Object.hasOwn(KINDS, QS.get("kind")) ? QS.get("kind") : "create";
   let ST = Object.hasOwn(STATES, QS.get("st")) ? QS.get("st") : "running";
   if (!legal(KIND, ST)) ST = "running";
