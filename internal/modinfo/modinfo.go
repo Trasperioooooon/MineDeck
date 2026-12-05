@@ -51,6 +51,13 @@ type Mod struct {
 	DisplayTest    string              `json:"-"` // mods.toml 的 displayTest，统一成大写（IGNORE_ALL_VERSION 等）
 	Entrypoints    map[string][]string `json:"-"` // fabric.mod.json / quilt.mod.json 的入口：main、server、client 等 → 类名
 	MixinEnv       map[string]string   `json:"-"` // mixin 配置文件名 → 写明的环境（client / server），没写的不在里面
+	// 模组页一直没读的那部分声明：mods.toml 旁边那份 fabric.mod.json 的环境、ID、mixin，quilt.mod.json 的环境、provides、
+	// 依赖、mixin。不并进上面的 Env、Also、Deps、Mixins：那几项模组页接口会返回，Forge 实例上认已装模组（modcart）、
+	// 排错认前置（diag）也看 Also；分类时由 sidecheck 和它们合起来看。
+	ExtraEnv    string   `json:"-"`
+	ExtraAlso   []string `json:"-"`
+	ExtraDeps   []Dep    `json:"-"`
+	ExtraMixins []string `json:"-"`
 }
 
 // IsJar 文件名是不是 jar（含禁用的 .jar.disabled）。
@@ -194,22 +201,21 @@ func FromZip(zfiles []*zip.File, name string, size int64) Mod {
 	return m
 }
 
-// mergeFabricExtras 把同一个 jar 里 fabric.mod.json 的环境、入口、mixin 和它的 ID 补进按 mods.toml 读出的结果。
+// mergeFabricExtras 把同一个 jar 里 fabric.mod.json 的环境、入口、mixin 和它的 ID 补进按 mods.toml 读出的结果
+// （记进 Extra* 这几个不进接口的字段，模组页看到的仍只是 mods.toml 那一份）。
 func mergeFabricExtras(dst *Mod, fm Mod) {
 	if fm.Err != "" {
 		return
 	}
-	if dst.Env == "" {
-		dst.Env = fm.Env
-	}
+	dst.ExtraEnv = fm.Env
 	for _, id := range append([]string{fm.ID}, fm.Also...) {
-		if id != "" && id != dst.ID && !contains(dst.Also, id) {
-			dst.Also = append(dst.Also, id)
+		if id != "" && id != dst.ID && !contains(dst.Also, id) && !contains(dst.ExtraAlso, id) {
+			dst.ExtraAlso = append(dst.ExtraAlso, id)
 		}
 	}
 	for _, c := range fm.Mixins {
-		if !contains(dst.Mixins, c) {
-			dst.Mixins = append(dst.Mixins, c)
+		if !contains(dst.Mixins, c) && !contains(dst.ExtraMixins, c) {
+			dst.ExtraMixins = append(dst.ExtraMixins, c)
 		}
 	}
 	for k, v := range fm.MixinEnv {
@@ -501,12 +507,12 @@ func parseFabric(m *Mod, src string) {
 	for _, id := range sortedKeys(f.Breaks) {
 		m.Deps = append(m.Deps, Dep{ID: id, Range: rng(f.Breaks[id]), Kind: "incompatible"})
 	}
-	addMixins(m, f.Mixins)
+	m.Mixins = addMixins(m, m.Mixins, f.Mixins)
 	m.Entrypoints = entrypointsOf(f.Entrypoints)
 }
 
-// addMixins 记下 mixin 配置：可以是文件名，也可以是 {config, environment}，写了环境的记进 MixinEnv。
-func addMixins(m *Mod, list []json.RawMessage) {
+// addMixins 把 mixin 配置记进 dst 并返回：可以是文件名，也可以是 {config, environment}，写了环境的记进 m.MixinEnv。
+func addMixins(m *Mod, dst []string, list []json.RawMessage) []string {
 	for _, raw := range list {
 		var s string
 		var o struct {
@@ -514,13 +520,9 @@ func addMixins(m *Mod, list []json.RawMessage) {
 			Environment string `json:"environment"`
 		}
 		if json.Unmarshal(raw, &s) == nil && s != "" {
-			if !contains(m.Mixins, s) {
-				m.Mixins = append(m.Mixins, s)
-			}
+			dst = append(dst, s)
 		} else if json.Unmarshal(raw, &o) == nil && o.Config != "" {
-			if !contains(m.Mixins, o.Config) {
-				m.Mixins = append(m.Mixins, o.Config)
-			}
+			dst = append(dst, o.Config)
 			if env := strings.ToLower(strings.TrimSpace(o.Environment)); env != "" && env != "*" {
 				if m.MixinEnv == nil {
 					m.MixinEnv = map[string]string{}
@@ -529,6 +531,7 @@ func addMixins(m *Mod, list []json.RawMessage) {
 			}
 		}
 	}
+	return dst
 }
 
 // entrypointsOf 入口表：每类入口是一串类名，或 {value, adapter}；空的不记。
@@ -592,12 +595,13 @@ func parseQuilt(m *Mod, src string) {
 		return
 	}
 	m.ID, m.Version, m.Name = f.Loader.ID, f.Loader.Version, f.Loader.Metadata.Name
+	// 下面这些模组页从来不读 Quilt 的（接口里一直是空的），记进不进接口的 Extra* 和 Entrypoints、MixinEnv。
 	// Quilt 的环境写在 minecraft.environment：client、dedicated_server、*（统一成 Fabric 的说法）
 	switch env := strings.ToLower(strings.TrimSpace(f.Minecraft.Environment)); env {
 	case "dedicated_server":
-		m.Env = "server"
+		m.ExtraEnv = "server"
 	case "client":
-		m.Env = env
+		m.ExtraEnv = env
 	}
 	for _, raw := range f.Loader.Provides {
 		var s string
@@ -609,8 +613,8 @@ func parseQuilt(m *Mod, src string) {
 				s = o.ID
 			}
 		}
-		if s != "" && s != m.ID && !contains(m.Also, s) {
-			m.Also = append(m.Also, s)
+		if s != "" && s != m.ID && !contains(m.ExtraAlso, s) {
+			m.ExtraAlso = append(m.ExtraAlso, s)
 		}
 	}
 	for _, raw := range f.Loader.Depends {
@@ -621,20 +625,20 @@ func parseQuilt(m *Mod, src string) {
 			Optional bool   `json:"optional"`
 		}
 		if json.Unmarshal(raw, &s) == nil && s != "" {
-			m.Deps = append(m.Deps, Dep{ID: s, Required: true})
+			m.ExtraDeps = append(m.ExtraDeps, Dep{ID: s, Required: true})
 		} else if json.Unmarshal(raw, &o) == nil && o.ID != "" {
-			m.Deps = append(m.Deps, Dep{ID: o.ID, Range: o.Versions, Required: !o.Optional})
+			m.ExtraDeps = append(m.ExtraDeps, Dep{ID: o.ID, Range: o.Versions, Required: !o.Optional})
 		}
 	}
 	m.Entrypoints = entrypointsOf(f.Loader.Entrypoints)
 	if len(f.Mixin) > 0 {
 		var one string
 		if json.Unmarshal(f.Mixin, &one) == nil && one != "" {
-			m.Mixins = append(m.Mixins, one)
+			m.ExtraMixins = append(m.ExtraMixins, one)
 		} else {
 			var list []json.RawMessage
 			if json.Unmarshal(f.Mixin, &list) == nil {
-				addMixins(m, list)
+				m.ExtraMixins = addMixins(m, m.ExtraMixins, list)
 			}
 		}
 	}

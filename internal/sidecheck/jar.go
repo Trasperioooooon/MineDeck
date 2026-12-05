@@ -72,12 +72,24 @@ func (idx jarFileIndex) readText(name string) (string, bool) {
 func parseJar(list []*zip.File, fileName, relPath string, size int64, depth int) (ModMetadata, jarFileIndex) {
 	idx := indexZipFiles(list)
 	mi := modinfo.FromZip(list, fileName, size)
+	// 模组页看的那几项，加上模组页不看、分类要看的 Extra*（mods.toml 旁边那份 fabric.mod.json、quilt.mod.json 里的）
+	env := mi.Env
+	if env == "" {
+		env = mi.ExtraEnv
+	}
 	m := ModMetadata{
 		File: fileName, RelPath: relPath, Size: size, Disabled: mi.Disabled,
-		Loader: mi.Loader, ID: mi.ID, Name: mi.Name, Version: mi.Version, Env: strings.ToLower(strings.TrimSpace(mi.Env)),
+		Loader: mi.Loader, ID: mi.ID, Name: mi.Name, Version: mi.Version, Env: strings.ToLower(strings.TrimSpace(env)),
 		ClientSideOnly: mi.ClientSideOnly, DisplayTest: mi.DisplayTest,
-		Also: mi.Also, Deps: mi.Deps, Entrypoints: mi.Entrypoints, Mixins: append([]string(nil), mi.Mixins...),
-		Err: mi.Err,
+		Also: append([]string(nil), mi.Also...), Deps: append(append([]Dep(nil), mi.Deps...), mi.ExtraDeps...), Entrypoints: mi.Entrypoints,
+		Mixins: append([]string(nil), mi.Mixins...),
+		Err:    mi.Err,
+	}
+	for _, a := range mi.ExtraAlso {
+		m.Also = appendUnique(m.Also, a)
+	}
+	for _, c := range mi.ExtraMixins {
+		m.Mixins = appendUnique(m.Mixins, c)
 	}
 	manifest, _ := idx.readText("META-INF/MANIFEST.MF")
 	specTitle := strings.TrimSpace(manifestValue(manifest, "Specification-Title"))

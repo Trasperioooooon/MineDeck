@@ -741,6 +741,34 @@ func TestQuiltCoremodAndErrorHandling(t *testing.T) {
 	}
 }
 
+// 模组页不看、只有分类看的那部分声明（modinfo 的 Extra*）要并进分类用的元数据：mods.toml 旁边那份 fabric.mod.json 的
+// 环境、ID、mixin，quilt.mod.json 的依赖。
+func TestExtraDeclarationsReachClassification(t *testing.T) {
+	dir := t.TempDir()
+	dual := writeTestJar(t, dir, "dual.jar", map[string][]byte{
+		"META-INF/neoforge.mods.toml": []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"zoomy\"\nversion=\"1\"\n"),
+		"fabric.mod.json":             []byte(`{"id":"zoomy_fabric","environment":"client","mixins":["zoomy.fabric.mixins.json"]}`),
+	})
+	rep, err := AnalyzeJar(context.Background(), dual, "mods/dual.jar", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Meta.Env != "client" || !slices.Contains(rep.Meta.Also, "zoomy_fabric") || !slices.Contains(rep.Meta.Mixins, "zoomy.fabric.mixins.json") ||
+		rep.Disposition != DispositionClientOnly {
+		t.Errorf("NeoForge 加 Fabric 的 jar：%+v %s %v", rep.Meta, rep.Disposition, rep.Reasons)
+	}
+	q := writeTestJar(t, dir, "q.jar", map[string][]byte{
+		"quilt.mod.json": []byte(`{"quilt_loader":{"id":"qm","version":"1","depends":["qsl"]},"mixin":"qm.mixins.json"}`),
+	})
+	rep, err = AnalyzeJar(context.Background(), q, "mods/q.jar", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Meta.Deps) != 1 || rep.Meta.Deps[0].ID != "qsl" || !slices.Contains(rep.Meta.Mixins, "qm.mixins.json") {
+		t.Errorf("Quilt 的依赖和 mixin：%+v", rep.Meta)
+	}
+}
+
 func TestMultiLoaderCoreWrapperAndIgnoreAllWithClientMixins(t *testing.T) {
 	dir := t.TempDir()
 
