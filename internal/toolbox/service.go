@@ -87,13 +87,7 @@ func New(opt Options) *Service {
 	}
 	cacheDir := opt.CacheDir
 	if cacheDir == "" {
-		base := app.CacheDir
-		if base == "" && app.Base != "" {
-			base = filepath.Join(app.Base, "cache")
-		}
-		if base != "" {
-			cacheDir = filepath.Join(base, "toolbox")
-		}
+		cacheDir = defaultCacheDir()
 	}
 	s := &Service{
 		mgr:      opt.Mgr,
@@ -108,6 +102,24 @@ func New(opt Options) *Service {
 	s.loadCachedDownloads()
 	s.spInit()
 	return s
+}
+
+// defaultCacheDir New 没给 CacheDir 时的缓存文件夹：<app.CacheDir>/toolbox，没设缓存位置时 <app.Base>/cache/toolbox。
+func defaultCacheDir() string {
+	base := app.CacheDir
+	if base == "" && app.Base != "" {
+		base = filepath.Join(app.Base, "cache")
+	}
+	if base == "" {
+		return ""
+	}
+	return filepath.Join(base, "toolbox")
+}
+
+// DefaultServerPackUploadDir 按默认缓存位置建的工具箱服务（程序里只有这一个，catalog.New 建的）收上传整合包的暂存文件夹。
+// 网页层手里没有工具箱服务，从这里拿；路径怎么拼只在 Service.ServerPackUploadDir 一处。
+func DefaultServerPackUploadDir() string {
+	return (&Service{cacheDir: defaultCacheDir()}).ServerPackUploadDir()
 }
 
 // SkinUploadDir 网页层接收上传皮肤 PNG 时暂存的专用目录；操作层只允许从这个目录读取上传文件。

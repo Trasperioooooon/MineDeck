@@ -54,7 +54,10 @@ func TestToolboxServerPackImportViaScan(t *testing.T) {
 	local := ops.Caller{Source: ops.SrcUI, Actor: "test", Local: true}
 	remote := ops.Caller{Source: ops.SrcLAN, Actor: "remote", Local: false}
 
-	up := ServerPackUploadDir()
+	up := tb.ServerPackUploadDir()
+	if up != toolbox.DefaultServerPackUploadDir() {
+		t.Fatalf("网页层收上传的文件夹应和按默认位置建的工具箱一致：%q %q", up, toolbox.DefaultServerPackUploadDir())
+	}
 	os.MkdirAll(up, 0o755)
 	pack := filepath.Join(up, "p.mrpack")
 	index := fmt.Sprintf(`{"formatVersion":1,"name":"衔接测试","versionId":"1","dependencies":{"minecraft":"1.20.1","forge":"47.4.29"},

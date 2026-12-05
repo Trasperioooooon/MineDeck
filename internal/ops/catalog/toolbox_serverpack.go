@@ -13,11 +13,7 @@ import (
 
 // 工具箱「整合包转服务端包」的操作，全部仅人工（AI 助手和 MCP 调不到）。
 // 读本机任意路径（选本机的整合包文件、游戏文件夹）、写本机文件夹、直接导入成服务器只限本机；局域网打开时只能上传整合包、下载产物。
-
-// ServerPackUploadDir 网页层收上传整合包的暂存文件夹（同 toolbox.Service.ServerPackUploadDir 的默认位置）。
-func ServerPackUploadDir() string {
-	return filepath.Join(app.CacheDir, "toolbox", "serverpack", "upload")
-}
+// 网页层收上传整合包的暂存文件夹见 toolbox.DefaultServerPackUploadDir。
 
 const spLocalOnly = "选本机的文件、文件夹或直接导入，仅支持在运行 MineDeck 的电脑上操作（局域网打开时请上传整合包文件，生成后下载）"
 

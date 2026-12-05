@@ -123,7 +123,7 @@ func (s *Server) handleServerPackUpload(w http.ResponseWriter, r *http.Request) 
 			return nil, ops.Errorf(400, "缺少整合包文件")
 		}
 		defer file.Close()
-		dir := catalog.ServerPackUploadDir()
+		dir := toolbox.DefaultServerPackUploadDir()
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, ops.Errorf(500, "准备上传文件夹失败")
 		}

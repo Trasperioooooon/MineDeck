@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"minedeck/internal/ops/catalog"
+	"minedeck/internal/toolbox"
 )
 
 // 整合包转服务端包的接口：读本机路径、存本机文件夹、直接导入只限本机；局域网能上传、能看状态。
@@ -56,7 +56,7 @@ func TestToolboxServerPackRoutes(t *testing.T) {
 	if rec.Code != 400 {
 		t.Fatalf("局域网上传的不是整合包应 400（能上传，但认不出）：%d %s", rec.Code, rec.Body.String())
 	}
-	if ents, _ := os.ReadDir(catalog.ServerPackUploadDir()); len(ents) != 0 {
+	if ents, _ := os.ReadDir(toolbox.DefaultServerPackUploadDir()); len(ents) != 0 {
 		t.Errorf("没开始分析的暂存文件应删掉：%d", len(ents))
 	}
 }
