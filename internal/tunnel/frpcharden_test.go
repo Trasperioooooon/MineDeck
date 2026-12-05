@@ -61,6 +61,29 @@ func TestExitNoteKeepsSpecificError(t *testing.T) {
 	}
 }
 
+// 12-04 那次的原样：旧版 OpenFrp frpc 打出这三行就退出。三行都不该被当成「具体的错」记进卡片，
+// 退出时卡片上是「版本旧了」那句（不然新规则会把版本提示整个吃掉）。
+func TestExitNoteFromRealOpenfrpLines(t *testing.T) {
+	tempBase(t)
+	m := NewManager()
+	tun := &Tunnel{ID: "t", Provider: "openfrp"}
+	rs := &runState{}
+	for _, line := range []string{
+		"发现新版本: OF_0.72.1_e260f95c_261204",
+		"您当前使用的版本不受支持, 请尽快更新您的客户端",
+		"未能获取到任何可用配置, 程序退出",
+	} {
+		m.handleLineMasked(tun, rs, line, func(s string) string { return s })
+	}
+	m.mu.Lock()
+	line := m.noteExitLocked("t", rs, "", "frpc 意外退出（退出码 1）")
+	card := m.lastErr["t"]
+	m.mu.Unlock()
+	if !strings.Contains(card, "多半是客户端版本旧了被拒") || line != "frpc 意外退出："+card {
+		t.Fatalf("卡片 %q，控制台 %q", card, line)
+	}
+}
+
 // 樱花换版本时，usableFrpc 碰到的第一个能用的（这里是用户以前放的旧版 frpc.exe）后面那个标准名文件它没查过。
 // 那是用户放的不能运行的东西，又正好占着新版要用的名字：不挪、不删，这次不换（照用 frpc.exe），说清楚；
 // 也不记成「换失败」，人删掉它以后下次启动就换（拿掉 spareUnsureFrpc 这条会挂，反向验证过）。
