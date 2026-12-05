@@ -140,3 +140,57 @@ func TestForceProp(t *testing.T) {
 		t.Errorf("新建的文件里应有这一项：%q", got)
 	}
 }
+
+// ForceProps：几项一起改，改一项让别的项的读法变了（行尾反斜杠把下一行接成续行，改掉以后那行又露出来）也要都改成。
+// 这个样本一项一项改一遍以后，服务端读到的 server-ip 是露出来的那行 0.0.0.0。
+func TestForceProps(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.properties")
+	text := "server-ip=1.2.3.4\nenable-query=x\\\nserver-ip:0.0.0.0\n"
+	kvs := [][2]string{{"server-ip", "127.0.0.1"}, {"enable-query", "false"}}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range kvs {
+		if err := ForceProp(path, kv[0], kv[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := javaPropsOf(path)["server-ip"]; got != "0.0.0.0" {
+		t.Fatalf("样本没起作用：一项一项改完，server-ip 应是露出来的 0.0.0.0，得到 %q", got)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ForceProps(path, kvs); err != nil {
+		t.Fatal(err)
+	}
+	got := javaPropsOf(path)
+	if got["server-ip"] != "127.0.0.1" || got["enable-query"] != "false" {
+		b, _ := os.ReadFile(path)
+		t.Errorf("一起改：%v\n%s", got, b)
+	}
+}
+
+// ForcePropData 和 ForceProp 改出来的一样，只是不落盘；CheckLevelNameData 和 CheckLevelName 的结论一样。
+func TestForcePropDataAndCheckLevelNameData(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.properties")
+	for _, text := range []string{"level-name=../x\n", "level-name=a\nlevel\\-name=../evil\n", "level-\\\nname=../evil\n", "motd=hi\\\n", ""} {
+		os.WriteFile(path, []byte(text), 0o644)
+		wantName, wantOK := CheckLevelName(dir)
+		if name, ok := CheckLevelNameData([]byte(text)); name != wantName || ok != wantOK {
+			t.Errorf("%q：CheckLevelNameData %q %v，CheckLevelName %q %v", text, name, ok, wantName, wantOK)
+		}
+		if err := ForceProp(path, "level-name", "world"); err != nil {
+			t.Fatal(err)
+		}
+		onDisk, _ := os.ReadFile(path)
+		data := ForcePropData([]byte(text), "level-name", "world")
+		if string(data) != string(onDisk) || JavaProps(data)["level-name"] != "world" {
+			t.Errorf("%q：ForcePropData %q，ForceProp 落盘 %q", text, data, onDisk)
+		}
+		if _, ok := CheckLevelNameData(data); !ok {
+			t.Errorf("%q：改完应能通过导入的检查：%q", text, data)
+		}
+	}
+}

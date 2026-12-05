@@ -881,7 +881,7 @@ func (s *Service) verifyIn(ctx context.Context, t *tasks.Task, ss *spSession, pl
 	t.StartStep(5)
 	sink := &serverpack.DirSink{Root: dir, Skip: func(dest string) bool {
 		if strings.EqualFold(dest, "server.properties") {
-			return false // 包里的为准（世界名这些），下面再改端口
+			return false // 包里的为准（世界名这些），下面再改端口、把世界名定成安全的
 		}
 		_, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(dest)))
 		return err == nil // 和刚装好的核心重名的不采用（同导入服务端包）
@@ -892,11 +892,15 @@ func (s *Service) verifyIn(ctx context.Context, t *tasks.Task, ss *spSession, pl
 	if len(sink.Skipped) > 0 {
 		t.Logf("这些文件和刚装好的核心重名，用的是核心的：%s", strings.Join(sink.Skipped[:min(8, len(sink.Skipped))], "、"))
 	}
+	if plan.LevelNote != "" {
+		t.Logf("%s", plan.LevelNote)
+	}
+	// 只在本机的空闲端口听；level-name 也一起定成服务端会读到的安全值（inst.LevelName：指到外面的是 world），
+	// 不然起服会把世界建到验证文件夹外面、改写别处的存档。几项一起改，改完按服务端的读法核一遍（inst.ForceProps）。
 	props := filepath.Join(dir, "server.properties")
-	for _, kv := range [][2]string{{"server-port", strconv.Itoa(port)}, {"server-ip", "127.0.0.1"}, {"enable-query", "false"}, {"enable-rcon", "false"}} {
-		if err := inst.ForceProp(props, kv[0], kv[1]); err != nil {
-			return nil, fmt.Errorf("改 server.properties 失败：%w", err)
-		}
+	if err := inst.ForceProps(props, [][2]string{{"server-port", strconv.Itoa(port)}, {"server-ip", "127.0.0.1"}, {"enable-query", "false"},
+		{"enable-rcon", "false"}, {"level-name", inst.LevelName(dir)}}); err != nil {
+		return nil, fmt.Errorf("改 server.properties 失败：%w", err)
 	}
 	t.Logf("验证用的服务端只在本机的 %d 端口听，不对外开放", port)
 	t.StartStep(6)
@@ -1038,6 +1042,9 @@ func (s *Service) runBuild(ctx context.Context, t *tasks.Task, ss *spSession, pl
 	b := &SPBuild{At: time.Now(), PlanKey: key, FileName: spFileName(ss.Info), Size: cw.n, SHA1: hex.EncodeToString(h.Sum(nil)),
 		Disabled: plan.DisabledMods, Kept: plan.KeptMods, Removed: len(plan.Removed), Level: plan.LevelName}
 	t.Logf("服务端包已生成 ✔ %s（%s），禁用 %d 个模组、留下 %d 个", b.FileName, serverpack.FmtSize(b.Size), b.Disabled, b.Kept)
+	if plan.LevelNote != "" {
+		t.Logf("%s", plan.LevelNote)
+	}
 	return b, nil
 }
 

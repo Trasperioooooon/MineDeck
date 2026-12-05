@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 
 	"minedeck/internal/diag"
 	"minedeck/internal/dl"
+	"minedeck/internal/inst"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 )
@@ -390,6 +392,79 @@ func TestConvertAndImportBack(t *testing.T) {
 	}
 	if len(plan2.Generated) != 2 { // 没有世界、包里也没带 server.properties：不写它
 		t.Errorf("只写 variables.txt 和说明：%+v", plan2.Generated)
+	}
+}
+
+// 整合包自带的 server.properties 是网上下来的：level-name 指到服务端文件夹外面、或者写法有歧义的，换成安全的世界名
+// （提了世界用世界文件夹，没提用 world）、说明里说一句；同一项写几行、空白分隔、键里带转义、行尾续行都按服务端的读法看。
+// 产物要能被 MineDeck 自己的导入收下（inst.CheckLevelName），服务端读到的（Java 的读法）就是换上的名字。
+func TestServerPropsLevelName(t *testing.T) {
+	type propsCase struct {
+		name, props string
+		promote     bool
+		want        string // 服务端读到的 level-name；空串表示原样留着
+		note        bool
+	}
+	cases := []propsCase{
+		{"往上跳出去", "motd=x\nlevel-name=../../x\n", false, "world", true},
+		{"绝对路径", "level-name=/srv/other\n", false, "world", true},
+		{"反斜杠转义的键藏在后面", "level-name=foo\nlevel\\-name=../evil\n", false, "world", true},
+		{"空白分隔", "level-name ../evil\n", false, "world", true},
+		{"行尾续行", "level-\\\nname=../evil\n", false, "world", true},
+		{"同一项两行、都安全也算歧义", "level-name=a\nlevel-name=b\n", false, "world", true},
+		{"安全的自定义名字原样留着", "motd=x\nlevel-name=myworld\n", false, "", false},
+		{"提了世界：转义的键", "level-name=foo\nlevel\\-name=../evil\n", true, "world", false},
+		{"提了世界：空白分隔", "level-name ../evil\n", true, "world", false},
+		{"提了世界：行尾续行", "level-name=a\nlevel-\\\nname=../evil\n", true, "world", false},
+	}
+	if runtime.GOOS == "windows" { // 盘符路径在 macOS 上只是个普通的文件夹名
+		cases = append(cases,
+			propsCase{"盘符路径", "level-name=C:\\\\evil\n", false, "world", true},
+			propsCase{"盘符路径（斜杠）", "level-name=D:/evil\n", false, "world", true})
+	}
+	for _, c := range cases {
+		stage := t.TempDir()
+		files := map[string]string{"mods/a.jar": "jar", "server.properties": c.props}
+		if c.promote {
+			files["saves/world/level.dat"] = "lv"
+		}
+		for rel, body := range files {
+			p := filepath.Join(stage, filepath.FromSlash(rel))
+			os.MkdirAll(filepath.Dir(p), 0o755)
+			os.WriteFile(p, []byte(body), 0o644)
+		}
+		sc, err := ScanStage(context.Background(), stage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := BuildPlan(context.Background(), PlanInput{Stage: stage, Scan: sc, Options: Options{PromoteWorld: c.promote}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var props, readme []byte
+		for _, g := range plan.Generated {
+			switch g.Dest {
+			case "server.properties":
+				props = g.Data
+			case ReadmeName:
+				readme = g.Data
+			}
+		}
+		out := t.TempDir()
+		os.WriteFile(filepath.Join(out, "server.properties"), props, 0o644)
+		if name, ok := inst.CheckLevelName(out); !ok {
+			t.Errorf("%s：导入会拒收（%s）：%q", c.name, name, props)
+		}
+		got := inst.JavaProps(props)["level-name"]
+		switch {
+		case c.want == "" && string(props) != c.props:
+			t.Errorf("%s：安全的应原样留着：%q", c.name, props)
+		case c.want != "" && got != c.want:
+			t.Errorf("%s：服务端读到 %q，应为 %q：%q", c.name, got, c.want, props)
+		}
+		if (plan.LevelNote != "") != c.note || c.note && !strings.Contains(string(readme), plan.LevelNote) {
+			t.Errorf("%s：说明里该不该说 level-name 换了（%v）：%q / %q", c.name, c.note, plan.LevelNote, readme)
+		}
 	}
 }
 

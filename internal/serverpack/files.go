@@ -120,6 +120,9 @@ func renderReadme(in PlanInput, p *Plan) []byte {
 	if p.LevelName != "" {
 		fmt.Fprintf(&b, "\n整合包自带的存档放在 %s 文件夹，server.properties 的 level-name 已经指向它；单机存档里的玩家数据和记录去掉了。\n", p.LevelName)
 	}
+	if p.LevelNote != "" {
+		fmt.Fprintf(&b, "\n%s。\n", p.LevelNote)
+	}
 	if len(p.Removed) > 0 {
 		var total int64
 		for _, r := range p.Removed {

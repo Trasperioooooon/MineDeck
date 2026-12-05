@@ -68,6 +68,7 @@ type Plan struct {
 	Generated     []GenFile
 	Removed       []Item // 没放进产物的（启动器文件、纯资源包、光影、单机残留、多出来的存档）
 	LevelName     string // 提成世界时用的文件夹名；没有世界时空着
+	LevelNote     string // 整合包自带的 server.properties 里 level-name 不能照用、换成了 world 时的一句说明（写进说明文件和任务日志）
 	Bytes         int64  // 产物合计大小（未压缩）
 	DisabledMods  int
 	KeptMods      int
@@ -228,11 +229,14 @@ func BuildPlan(ctx context.Context, in PlanInput) (*Plan, error) {
 	}
 	sort.Slice(p.Entries, func(i, j int) bool { return p.Entries[i].Dest < p.Entries[j].Dest })
 	sort.Slice(p.Removed, func(i, j int) bool { return p.Removed[i].Path < p.Removed[j].Path })
-	if props, err := serverProps(in.Stage, in.Scan.HasProps, p.LevelName); err != nil {
+	props, note, err := serverProps(in.Stage, in.Scan.HasProps, p.LevelName)
+	if err != nil {
 		return nil, err
-	} else if props != nil {
+	}
+	if props != nil {
 		p.Generated = append(p.Generated, GenFile{Dest: "server.properties", Data: props})
 	}
+	p.LevelNote = note
 	javaArgs := strings.TrimSpace(in.JavaArgs)
 	if javaArgs == "" {
 		javaArgs = suggestJavaArgs(p.KeptMods)
@@ -293,47 +297,39 @@ func asciiName(s string) bool {
 	return true
 }
 
-// serverProps 产物里的 server.properties：工作区带了的照用，提了世界时把 level-name 改成世界文件夹（同一项写了几行的都改）；
+// serverProps 产物里的 server.properties：工作区带了的照用，提了世界时把 level-name 改成世界文件夹；
 // 没带、又提了世界时写一份只有 level-name 的。其余的设置由开服的工具（MineDeck 导入时按导入页）补上。
-func serverProps(stage string, has bool, level string) ([]byte, error) {
+//
+// 带的这份是整合包从网上带来的：level-name 指到服务端文件夹外面的，开服时世界会建到外面、改写别处的存档，MineDeck 自己
+// 导入时也不收。没提世界时按导入的规矩查（inst.CheckLevelNameData：指到外面、写法有歧义的都不行），不行就换成 world，
+// note 里说一句。改和查都按服务端（java.util.Properties）的读法：同一项写几行、空白或冒号分隔、键里带转义、行尾续行，
+// 服务端认的和按行切出来的不是一回事。
+func serverProps(stage string, has bool, level string) (data []byte, note string, err error) {
 	if !has {
 		if level == "" {
-			return nil, nil
+			return nil, "", nil
 		}
-		return []byte("level-name=" + level + "\n"), nil
+		return []byte("level-name=" + level + "\n"), "", nil
 	}
 	src, _, ok := foldedFile(stage, "server.properties")
 	if !ok {
-		return nil, nil
+		return nil, "", nil
 	}
 	b, err := readSmall(src, 1<<20)
 	if err != nil {
-		return nil, fmt.Errorf("整合包里的 server.properties 读不了：%w", err)
+		return nil, "", fmt.Errorf("整合包里的 server.properties 读不了：%w", err)
 	}
-	if level == "" {
-		return b, nil
+	if level != "" {
+		return inst.ForcePropData(b, "level-name", level), "", nil
 	}
-	lines := strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
-	found := false
-	for i, l := range lines {
-		t := strings.TrimSpace(l)
-		if strings.HasPrefix(t, "#") || strings.HasPrefix(t, "!") {
-			continue
+	if name, ok := inst.CheckLevelNameData(b); !ok {
+		if r := []rune(name); len(r) > 60 {
+			name = string(r[:60]) + "…"
 		}
-		k, _, ok := strings.Cut(t, "=")
-		if !ok {
-			k, _, ok = strings.Cut(t, ":")
-		}
-		if ok && strings.TrimSpace(k) == "level-name" {
-			lines[i] = "level-name=" + level
-			found = true
-		}
+		note = fmt.Sprintf("整合包自带的 server.properties 里 level-name 写的是「%s」，世界会建到服务端文件夹外面，或者这一项的写法有歧义，已经改成 world", name)
+		return inst.ForcePropData(b, "level-name", "world"), note, nil
 	}
-	out := strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n"
-	if !found {
-		out += "level-name=" + level + "\n"
-	}
-	return []byte(out), nil
+	return b, "", nil
 }
 
 func foldedFile(root, name string) (string, string, bool) {

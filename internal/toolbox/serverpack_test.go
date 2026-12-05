@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -232,6 +233,70 @@ func TestServerPackSession(t *testing.T) {
 	}
 	if _, err := s.GetServerPack(start.Session); errCode(err) != 404 {
 		t.Errorf("放弃以后找不到：%v", err)
+	}
+}
+
+// 整合包自带的 server.properties 写了 level-name=../../x（还用续行藏了一行 server-ip）：开服验证时服务端读到的世界名
+// 是 world、只在本机听，任务日志里说一句；生成的服务端包 MineDeck 自己的导入收得下。
+func TestServerPackUnsafeLevelName(t *testing.T) {
+	s, upload, tm := spEnv(t)
+	zr, err := zip.OpenReader(upload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{"overrides/server.properties": []byte("level-name=../../x\nmotd=a\\\nserver-ip:0.0.0.0\n")}
+	for _, f := range zr.File {
+		rc, _ := f.Open()
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		files[f.Name] = b
+	}
+	zr.Close()
+	os.WriteFile(upload, spZip(t, files), 0o644)
+	start, err := s.AnalyzeServerPack(SPAnalyzeReq{Source: "upload", File: upload, FileName: "a.mrpack"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, start.TaskID); sn.Err != "" {
+		t.Fatalf("分析失败：%+v", sn)
+	}
+	s.hooks.installCore = func(_ context.Context, _ *tasks.Task, spec inst.CoreSpec, dir string) (inst.CoreInstall, error) {
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, "server.properties"), []byte(fmt.Sprintf("server-port=%d\n", spec.Port)), 0o644)
+		return inst.CoreInstall{JavaPath: "java"}, nil
+	}
+	var seen map[string]string
+	s.hooks.boot = func(_ context.Context, opt serverpack.BootOptions) (serverpack.BootResult, error) {
+		b, _ := os.ReadFile(filepath.Join(opt.Dir, "server.properties"))
+		seen = inst.JavaProps(b)
+		return serverpack.BootResult{Ready: true, Lines: []string{"Done"}, LineCount: 1}, nil
+	}
+	noWorld := &serverpack.Options{StripResourcePacks: true, StripShaders: true}
+	vs, err := s.VerifyServerPack(SPVerifyReq{SPPlanReq: SPPlanReq{Session: start.Session, Options: noWorld}, EULA: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sn := waitTask(t, tm, vs.TaskID)
+	if sn.Err != "" || seen["level-name"] != "world" || seen["server-ip"] != "127.0.0.1" {
+		t.Fatalf("验证用的 server.properties：%v（%+v）", seen, sn)
+	}
+	if !slices.ContainsFunc(sn.Log, func(l string) bool { return strings.Contains(l, "level-name") && strings.Contains(l, "world") }) {
+		t.Errorf("任务日志里应说 level-name 换了：%q", sn.Log)
+	}
+	bs, err := s.BuildServerPack(SPPlanReq{Session: start.Session, Options: noWorld})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, bs.TaskID); sn.Err != "" {
+		t.Fatalf("生成：%+v", sn)
+	}
+	dest := t.TempDir()
+	got, err := s.SaveServerPack(context.Background(), SPSaveReq{Session: start.Session, DestDir: dest, Form: "folder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name, ok := inst.CheckLevelName(got); !ok {
+		t.Errorf("生成的服务端包导入会拒收：%s", name)
 	}
 }
 

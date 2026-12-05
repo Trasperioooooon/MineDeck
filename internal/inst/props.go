@@ -94,6 +94,11 @@ func (p *Props) Pairs() []KV {
 }
 
 func (p *Props) Save(path string) error {
+	return writeFileAtomic(path, p.bytes())
+}
+
+// bytes 写回文件的内容。
+func (p *Props) bytes() []byte {
 	var sb strings.Builder
 	for _, l := range p.lines {
 		if l.isKV {
@@ -105,7 +110,7 @@ func (p *Props) Save(path string) error {
 		}
 		sb.WriteString("\n")
 	}
-	return writeFileAtomic(path, []byte(sb.String()))
+	return []byte(sb.String())
 }
 
 // writeFileAtomic 把 data 写成 path：写好、刷盘、一步改名盖掉原文件，任何时刻 path 上都是完整的一份。
