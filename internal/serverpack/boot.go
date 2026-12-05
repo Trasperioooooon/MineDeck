@@ -293,7 +293,7 @@ func Judge(in JudgeInput) Verdict {
 			}
 		}
 	}
-	if !v.Passed && len(findings) > 0 {
+	if !v.Passed && !r.Cancelled && len(findings) > 0 { // 取消了的照旧说没有结论，不拿取消前日志里认出的问题当原因
 		v.Reason = findings[0].Title + "：" + firstNonEmpty(findings[0].Summary, v.Reason)
 	}
 	return v

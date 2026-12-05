@@ -148,6 +148,20 @@ func TestBootAndJudge(t *testing.T) {
 	}
 }
 
+// 取消前日志已经命中了某条规则：结论仍是「取消了、没有结论」，不被那条规则的说法盖掉。
+func TestJudgeCancelledKeepsReason(t *testing.T) {
+	r := BootResult{Cancelled: true, Lines: []string{
+		"[11:51:05] [main/ERROR] [ne.mi.fm.lo.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/Minecraft for invalid dist DEDICATED_SERVER",
+	}}
+	v := Judge(JudgeInput{Result: r, Core: "forge", MC: "1.20.1"})
+	if len(v.Findings) == 0 {
+		t.Fatalf("样本应命中客户端模组那条规则：%+v", v)
+	}
+	if v.Passed || v.Reason != "验证中途取消，没有结论" {
+		t.Errorf("取消的原因被盖掉了：%+v", v)
+	}
+}
+
 // CheckDeclarable：写进 variables.txt 以后 MineDeck 导入认不了、装不了的，分析时就拒绝。
 func TestCheckDeclarable(t *testing.T) {
 	for _, c := range []struct {
