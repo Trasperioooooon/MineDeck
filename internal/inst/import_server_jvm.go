@@ -636,7 +636,9 @@ const variablesFile = "variables.txt"
 // applyVariablesJVM ServerPackCreator 这类包的 JVM 参数不写在启动脚本里，写在 variables.txt 的 JAVA_ARGS 里（脚本只读变量）。
 // 照 applyScriptJVM 的同一套规矩带：内存按导入页上填的，安全的那几类带过来，别的不带、说清楚。
 // JAVA_ARGS 里写着 @user_jvm_args.txt 的，换成压缩包里那份参数文件里的（它是控制文件，不解压，文件夹里那份是安装器刚写的）。
-// 没写 JAVA_ARGS 的先看压缩包里的 user_jvm_args.txt，再回头按启动脚本认（applyScriptJVM）。
+// 没写 JAVA_ARGS 的按启动脚本认（同 applyScriptJVM，脚本里写着 @user_jvm_args.txt 的照样换成压缩包里那份）；
+// 没有启动脚本、或者脚本里没有启动 Java 的那一行时，参数只可能在压缩包里的 user_jvm_args.txt。
+// 脚本里有那一行的不再单看 user_jvm_args.txt：脚本没引用它，服务端启动时也不读它。
 func applyVariablesJVM(t *tasks.Task, inst *Instance, pack *modpack.Pack) {
 	files := modpack.ServerRootFiles(pack, []string{variablesFile, userJVMArgsFile}, 256<<10)
 	vars, hasVars := files[variablesFile]
@@ -646,19 +648,19 @@ func applyVariablesJVM(t *tasks.Task, inst *Instance, pack *modpack.Pack) {
 		reportScriptJVM(t, inst, sj)
 		return
 	}
-	if b, ok := files[userJVMArgsFile]; ok {
-		if opts := userJVMArgsOptions(b); len(opts) > 0 {
+	sj, found, err := packScriptJVM(pack, inst.LaunchTarget)
+	if !found || errors.Is(err, errNoJavaLine) {
+		if opts := userJVMArgsOptions(files[userJVMArgsFile]); len(opts) > 0 {
 			sj := filterScriptJVM(opts)
 			sj.script = userJVMArgsFile
 			reportScriptJVM(t, inst, sj)
 			return
 		}
-	}
-	sj, found, err := packScriptJVM(pack, inst.LaunchTarget)
-	if hasVars && errors.Is(err, errNoJavaLine) {
-		// ServerPackCreator 的 start.bat 只是转去跑 start.ps1，参数本来就写在 variables.txt 里：那里没写就是没有，不报认不出
-		t.Logf("variables.txt 里没写 JAVA_ARGS，包里也没有别的 JVM 参数要带过来")
-		return
+		if hasVars && found {
+			// ServerPackCreator 的 start.bat 只是转去跑 start.ps1，参数本来就写在 variables.txt 里：那里没写就是没有，不报认不出
+			t.Logf("variables.txt 里没写 JAVA_ARGS，包里也没有别的 JVM 参数要带过来")
+			return
+		}
 	}
 	reportPackScriptJVM(t, inst, sj, found, err)
 }

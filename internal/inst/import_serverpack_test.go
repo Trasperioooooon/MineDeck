@@ -329,9 +329,17 @@ func TestApplyVariablesJVMFallbacks(t *testing.T) {
 		carried string // 应带过来的
 		log     string // 日志里应有的
 	}{
-		"压缩包里的 user_jvm_args.txt": {files: map[string]string{
+		// 脚本里有启动 Java 的那一行、又没引用 user_jvm_args.txt：服务端启动时不读它，照脚本认
+		"启动脚本里有 java 那一行": {files: map[string]string{
 			"variables.txt": vars, "user_jvm_args.txt": "-XX:+UseZGC -Xmx8G\n", "mods/a.jar": "mod",
 			"start.bat": "@echo off\r\njava -XX:+UseShenandoahGC -jar server.jar\r\n",
+		}, carried: "-XX:+UseShenandoahGC", log: "start.bat 里的这些 JVM 参数带到了"},
+		"启动脚本转去跑 start.ps1，用压缩包里的 user_jvm_args.txt": {files: map[string]string{
+			"variables.txt": vars, "user_jvm_args.txt": "-XX:+UseZGC -Xmx8G\n", "mods/a.jar": "mod",
+			"start.bat": "@ECHO OFF\r\nPowerShell -ExecutionPolicy Bypass -File start.ps1\r\n",
+		}, carried: "-XX:+UseZGC", log: "user_jvm_args.txt 里的内存设置"},
+		"没有启动脚本，用压缩包里的 user_jvm_args.txt": {files: map[string]string{
+			"variables.txt": vars, "user_jvm_args.txt": "-XX:+UseZGC -Xmx8G\n", "mods/a.jar": "mod",
 		}, carried: "-XX:+UseZGC", log: "user_jvm_args.txt 里的内存设置"},
 		"启动脚本": {files: map[string]string{
 			"variables.txt": vars, "mods/a.jar": "mod",
