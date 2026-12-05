@@ -92,6 +92,11 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 	w.Bind("hostDefenderExclusion", func(action string) (string, error) {
 		return startDefenderExclusion(action, hwnd, func(r defenderResult) { w.Dispatch(func() { w.Eval(defenderDoneJS(r)) }) })
 	})
+	// 要加的那几处（frpc 的两个文件夹和程序本身）：设置页拿来写悬停、和记着的那一组比是不是同一组。页面不自己拼，程序本身是正在跑的这个 exe
+	w.Bind("hostDefenderTargets", func() ([]string, error) {
+		targets, _, err := defenderTargets()
+		return targets, err
+	})
 	// 鼠标停在链接上时窗口左下角冒出的那条网址（WebView2 的状态栏）关掉，用户的 Ctrl+滚轮、Ctrl+加减号缩放也关掉（作者 2026-11-30 定）：
 	// 要在下面打开页面之前设（见 webviewstatusbar_windows.go）。关不掉只记一行日志，窗口照常打开
 	applyHostSettings(w)

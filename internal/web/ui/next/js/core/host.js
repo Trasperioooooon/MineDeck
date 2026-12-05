@@ -127,6 +127,31 @@ export function handOffLinks() {
   };
 }
 
+// ---- Windows 安全中心排除项（cmd/minedeck/defender_windows.go）----
+// 只有窗口版有：宿主 Bind 了 hostDefenderExclusion（加入 / 撤销，弹系统的管理员确认，结果过一会儿经 window.__mdDefenderDone 回来）
+// 和 hostDefenderTargets（要加的那几处）。两页共用的状态在 parts/defender.js，这里只管碰宿主。
+
+/** 有没有排除项这一行：窗口版、宿主给了这两个函数（Mac 版和局域网的浏览器里没有）。 */
+export const hasDefender = isWindow && typeof window.hostDefenderExclusion === "function" && typeof window.hostDefenderTargets === "function";
+
+/** 要加的那几处（frpc 的两个文件夹和程序本身），取不到给空数组。 */
+export async function defenderTargets() {
+  try {
+    const v = await window.hostDefenderTargets();
+    return Array.isArray(v) ? v.map(String) : [];
+  } catch { return []; }
+}
+
+/** 开始加入（"add"）或撤销（"remove"）：宿主马上回 "started"，上一次还没做完时回 "busy"（接着等上一次的结果）。动作不对时抛错。 */
+export async function defenderStart(action) {
+  return String(await window.hostDefenderExclusion(action));
+}
+
+/** 结果回来时调 fn({ action, kind, paths, msg, detail })。只认最后一次交进来的 fn。 */
+export function onDefenderDone(fn) {
+  if (hasDefender) window.__mdDefenderDone = r => fn(r && typeof r === "object" ? r : {});
+}
+
 // ---- 窗口底色 ----
 // 页面把窗口底色报给后端存起来（配置项 chromeColor，同旧界面），下次冷启动宿主在建 WebView2 以前先用这个颜色，不白闪。
 // 新界面的窗口底是 --bg（MASTER 第 2.3 节），宿主的默认值也是 --bg（MASTER 第 9 节第 8 条）。

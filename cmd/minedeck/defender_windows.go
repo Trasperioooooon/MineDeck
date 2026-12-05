@@ -64,6 +64,7 @@ const (
 	dfUnavailable = "unavailable" // Windows 安全中心（Defender）没在做实时防护
 	dfBlocked     = "blocked"     // powershell.exe 本身被 AppLocker / 软件限制策略禁止启动
 	dfRefused     = "refused"     // 没去做：要加的文件夹解开以后是磁盘根目录、系统文件夹，或者记着的是另一处位置
+	dfUnapplied   = "unapplied"   // 命令没报错，改完回读却对不上（加了没在里面 / 撤了还在里面）：多半是单位的策略不认本机加的排除项
 	dfFailed      = "failed"      // 别的失败
 	dfUnsaved     = "unsaved"     // 系统里已经改了，但没能记进配置（config.json 写不进去）
 )
@@ -486,9 +487,9 @@ func classifyDefender(action string, code uint32, runErr error) (kind, msg strin
 		return dfUnavailable, "Windows 安全中心未在进行实时防护（可能安装了其他杀毒软件，或已被关闭），加入后不会生效"
 	case psExitVerify:
 		if action == defenderRemove {
-			return dfFailed, "撤销后核对，排除项中仍有这些文件夹，可能受单位的策略管理"
+			return dfUnapplied, "撤销后核对，排除项中仍有这些位置，可能受单位的策略管理"
 		}
-		return dfFailed, "加入后核对，排除项中没有这些文件夹，可能受单位的策略管理"
+		return dfUnapplied, "加入后核对，排除项中没有这些位置，可能受单位的策略管理"
 	}
 	return dfFailed, manual
 }

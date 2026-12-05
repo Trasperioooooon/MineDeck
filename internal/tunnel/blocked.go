@@ -35,10 +35,11 @@ func isVirusErr(err error) bool {
 	return errors.Is(err, errVirusInfected) || errors.Is(err, errVirusDeleted)
 }
 
-// frpc 被拦下时卡片上那句话的开头：frpcBlockedHint 拼说明、isFrpcBlockedMsg 认说明都用这两句，改字只改这里。
+// frpc 被拦下时卡片上那句话的开头：frpcBlockedHint 拼说明、isFrpcBlockedMsg 认说明都用这两句，改字只改这里
+// （字照草图 design-system/redesign/detail-net.js 开头，仿真后端 tools/ui-dev/server.js 的 FRPC_BLOCKED_HEADS 跟着改）。
 const (
-	blockedHeadVirus = "frpc 被杀毒软件拦下了"
-	blockedHeadGone  = "frpc 不见了，多半是被杀毒软件删掉了"
+	blockedHeadVirus = "frpc 被杀毒软件拦截"
+	blockedHeadGone  = "frpc 文件已消失，可能已被杀毒软件删除"
 )
 
 // frpcBlockedHint 认出 frpc 被杀毒软件拦下或删掉时，返回给人看的说明；认不出时 ok 为 false。dir 是 frpc 所在的文件夹。
@@ -53,8 +54,9 @@ func frpcBlockedHint(err error, dir string) (hint string, ok bool) {
 	default:
 		return "", false
 	}
-	return head + "（frp 这类内网穿透程序常被当成风险软件）。要继续用：Windows 自带的防护，到 Windows 安全中心的「保护历史记录」里找到 frpc，" +
-		"允许或还原它；别的杀毒软件，到它的隔离区里恢复。然后再启动隧道。frpc 在这个文件夹：" + dir, true
+	// 加进排除项以后再启动，MineDeck 会重新下载、解压 frpc，不用去「保护历史记录」里还原（窗口版联机页在报错旁边给入口）
+	return head + "（frp 等内网穿透程序常被误报为风险软件）。可将其加入 Windows 安全中心排除项后重新启动隧道；" +
+		"如使用其他杀毒软件，请在该软件中将 frpc 所在文件夹设为信任。frpc 位于：" + dir, true
 }
 
 // isFrpcBlockedMsg 卡片上记着的失败原因是不是 frpcBlockedHint 给的那种（frpc 被杀毒软件拦下或删掉）。

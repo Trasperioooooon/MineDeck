@@ -484,8 +484,8 @@ func TestClassifyDefender(t *testing.T) {
 		{"撤销：Defender 没在工作", psExitNoService, nil, dfUnavailable, "无法撤销", defenderRemove},
 		{"没有 Defender 的命令", psExitNoCmdlet, nil, dfUnavailable, "其他杀毒软件", defenderRemove},
 		{"Add-MpPreference 报错", psExitCmdletErr, nil, dfFailed, "手动添加", defenderAdd},
-		{"加完回读没有", psExitVerify, nil, dfFailed, "加入后核对", defenderAdd},
-		{"撤完回读还在", psExitVerify, nil, dfFailed, "撤销后核对", defenderRemove},
+		{"加完回读没有", psExitVerify, nil, dfUnapplied, "加入后核对", defenderAdd},
+		{"撤完回读还在", psExitVerify, nil, dfUnapplied, "撤销后核对", defenderRemove},
 		{"PowerShell 自己出错", 1, nil, dfFailed, "手动添加", defenderAdd},
 		{"PowerShell 没起来的怪退出码", 0xFFFD0000, nil, dfFailed, "手动删除", defenderRemove},
 	}
@@ -767,7 +767,7 @@ func TestDoDefenderAction(t *testing.T) {
 			out: "操作失败，出现以下错误: 0x800106ba。 | HRESULT 0x800106ba,Add-MpPreference | HResult=0x80131500", kind: dfFailed, paths: targets, ran: true, made: true,
 			inDetail: []string{"0x800106ba", "退出码：22", "以管理员身份运行："}},
 		{name: "加入：加完回读没有，不记", action: defenderAdd, targets: targets, code: psExitVerify, out: "verify: x not in ExclusionPath after Add-MpPreference",
-			kind: dfFailed, paths: targets, ran: true, made: true, inMsg: "加入后核对", inDetail: []string{"not in ExclusionPath", "退出码：24"}},
+			kind: dfUnapplied, paths: targets, ran: true, made: true, inMsg: "加入后核对", inDetail: []string{"not in ExclusionPath", "退出码：24"}},
 		{name: "加入：PowerShell 被策略禁止启动", action: defenderAdd, targets: targets, err: windows.ERROR_ACCESS_DISABLED_BY_POLICY, kind: dfBlocked, paths: targets,
 			ran: true, made: true, inDetail: []string{"1260"}},
 		{name: "加入：等太久", action: defenderAdd, targets: targets, err: errDefenderTimeout, kind: dfFailed, paths: targets, ran: true, made: true, inMsg: "可能仍在运行",
@@ -801,7 +801,7 @@ func TestDoDefenderAction(t *testing.T) {
 			paths: sameClean, ran: true},
 		{name: "撤销：Defender 没在工作，记录留着", action: defenderRemove, targets: targets, record: same, code: psExitNoService, kind: dfUnavailable,
 			paths: sameClean, ran: true, inMsg: "无法撤销"},
-		{name: "撤销：撤完回读还在，记录留着", action: defenderRemove, targets: targets, record: same, code: psExitVerify, kind: dfFailed,
+		{name: "撤销：撤完回读还在，记录留着", action: defenderRemove, targets: targets, record: same, code: psExitVerify, kind: dfUnapplied,
 			paths: sameClean, ran: true, inMsg: "撤销后核对"},
 		{name: "撤销：Remove-MpPreference 报错，记录留着", action: defenderRemove, targets: targets, record: same, code: psExitCmdletErr, out: "拒绝访问。",
 			kind: dfFailed, paths: sameClean, ran: true, inDetail: []string{"拒绝访问。"}},
@@ -1206,9 +1206,13 @@ func TestDefenderScriptExitCodesClassified(t *testing.T) {
 				if kind != dfUnavailable {
 					t.Errorf("exit %d 应是 Defender 没在工作：%s", n, kind)
 				}
-			case psExitCmdletErr, psExitVerify:
+			case psExitCmdletErr:
 				if kind != dfFailed {
 					t.Errorf("exit %d 应是失败：%s", n, kind)
+				}
+			case psExitVerify:
+				if kind != dfUnapplied {
+					t.Errorf("exit %d 应是没生效：%s", n, kind)
 				}
 			default:
 				t.Errorf("exit %d 没有专门的归类", n)

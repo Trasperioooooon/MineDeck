@@ -3189,12 +3189,15 @@ const TUNNEL_KEYS = ["id", "provider", "name", "credential", "proxyId", "serverA
   "publicAddr", "purpose", "proto", "platformName", "nodeId", "nodeName", "running", "lastError", "credBroken", "online", "hasCredential", "serverFromSettings"];
 const TUNNEL_OMITEMPTY = ["proxyId", "serverAddr", "serverPort", "remotePort", "localPort", "boundInstance", "publicAddr", "purpose", "proto",
   "platformName", "nodeId", "nodeName", "lastError", "credBroken", "online", "hasCredential"];
+// frpcBlocked 同 tunnel.isFrpcBlockedMsg：失败原因里有 frpcBlockedHint 那两句开头之一（frpc 被杀毒软件拦下、或者不见了），omitempty
+const FRPC_BLOCKED_HEADS = ["frpc 被杀毒软件拦截", "frpc 文件已消失，可能已被杀毒软件删除"];
 function tunnelView(t) {
   const o = {};
   for (const k of TUNNEL_KEYS) if (k in t) o[k] = t[k];
   Object.assign(o, { id: t.id ?? "", provider: t.provider ?? "", name: t.name ?? "", credential: "", autoStart: !!t.autoStart, running: !!t.running,
     purpose: t.purpose || "game", serverFromSettings: t.provider === "custom" && !String(t.serverAddr || "").trim() && !(+t.serverPort > 0) });
   for (const k of TUNNEL_OMITEMPTY) if (o[k] === "" || o[k] === 0 || o[k] === false || o[k] == null) delete o[k];
+  if (FRPC_BLOCKED_HEADS.some(h => String(o.lastError || "").includes(h))) o.frpcBlocked = true;
   return o;
 }
 // 同 tunnel.validateKeep 里名字以后的几道（OpenFrp、樱花的凭据和编号由调用处查）：用途只认 game / voice（空的当 game）；
@@ -3332,6 +3335,7 @@ function handler(state, ui, portOf) {
     //     updateFail: 检查更新报这句错。检查更新照 app.update.check 按渠道挑、比版本（见 updateCheck）
     //   credBroken: 隧道编号（如 "t2"），模拟这条隧道的凭据解不开；空串还原
     //   pickDir: 下一次系统文件夹选择框选到的文件夹（空串 = 点了取消，null 还原成 E:\MCServers）
+    //   defenderExclusion: Windows 安全中心排除项的记录 { paths, at }（null 清掉）；加入、撤销本身是窗口宿主的事，界面测试里由页面上注入的假宿主函数模拟
     //   导出交接包：dest 是 Z 盘开头的、以「\新文件夹」结尾又没建过的算不在；带 mkdir 的「新建并导出」记进响应里的 lastTransferMkdir，
     //     建过的记在 madeDirs（madeDirs: [] 清掉）
     //   tunnel 的 noLog: true 这条隧道还没有任何日志输出（日志接口什么也不推）；修改隧道（PUT）同后端只改传了的项，拦网页端口、凭据留空时沿用存着的那份
@@ -3415,6 +3419,8 @@ function handler(state, ui, portOf) {
       if ("otherPorts" in b) state.otherPorts = b.otherPorts || {}; // { 端口: 程序名 } 被别的程序占着的端口（程序名可以是空串）：推荐端口时跳过、端口查询按别的程序占着回
       if (Array.isArray(b.madeDirs)) { state.madeDirs = b.madeDirs; state.lastTransferMkdir = null; }
       if ("pickDir" in b) state.pickDir = b.pickDir === null ? undefined : b.pickDir; // 系统文件夹选择框选到哪个（空串 = 点了取消；null 还原成 E:\MCServers）
+      // Windows 安全中心排除项的记录（同 app.Config.DefenderExclusion：{ paths, at }，只由窗口宿主写；null 清掉）。/api/app 的 config 里带上它
+      if ("defenderExclusion" in b) { if (b.defenderExclusion) state.config.defenderExclusion = b.defenderExclusion; else delete state.config.defenderExclusion; }
       if (b.instReset) { const fresh = newState(ui); state.instances = fresh.instances; state.portableJavas = fresh.portableJavas; state.incompleteJavas = []; state.creatingLeftovers = [];
         state.duplicateDirs = []; state.brokenInstances = []; state.adoptTask = null;
         state.creating = false; state.javaBusy = false; state.reservedPorts = [];
@@ -3654,6 +3660,7 @@ function handler(state, ui, portOf) {
         if (b.frpsTokenClear) { state.stage5.frpsToken = ""; state.stage5.frpsTokenBroken = false; }
         else if (typeof b.frpsToken === "string" && b.frpsToken.trim()) { state.stage5.frpsToken = b.frpsToken.trim(); state.stage5.frpsTokenBroken = false; }
         delete b.frpsToken; delete b.frpsTokenClear;
+        delete b.defenderExclusion; // 同 app.config.set：排除项的记录只由窗口宿主写，这个接口不收
         Object.assign(state.config, b); delete state.config.autoStart; return ok(res, publicCfg(state));
       }
       if (p === "/api/mcversions") {

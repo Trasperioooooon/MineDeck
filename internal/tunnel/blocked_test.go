@@ -22,11 +22,11 @@ func TestFrpcBlockedHint(t *testing.T) {
 		err  error
 		head string // 空串：不该认出来
 	}{
-		{"启动时被拦下", fmt.Errorf("frpc 启动失败: %w", &os.PathError{Op: "fork/exec", Path: exe, Err: errVirusInfected}), "frpc 被杀毒软件拦下了"},
-		{"拦下并删除", &os.PathError{Op: "open", Path: exe, Err: errVirusDeleted}, "frpc 被杀毒软件拦下了"},
+		{"启动时被拦下", fmt.Errorf("frpc 启动失败: %w", &os.PathError{Op: "fork/exec", Path: exe, Err: errVirusInfected}), "frpc 被杀毒软件拦截"},
+		{"拦下并删除", &os.PathError{Op: "open", Path: exe, Err: errVirusDeleted}, "frpc 被杀毒软件拦截"},
 		{"下载时压缩包被拦下", fmt.Errorf("下载 OpenFrp frpc 失败: %w", fmt.Errorf("多次尝试后仍下载失败: %w",
-			&os.LinkError{Op: "rename", Old: "openfrp-frpc.zip.part", New: "openfrp-frpc.zip", Err: errVirusInfected})), "frpc 被杀毒软件拦下了"},
-		{"解压后不见了", fmt.Errorf("解压出来的 frpc.exe：%w", errFrpcGone), "frpc 不见了，多半是被杀毒软件删掉了"},
+			&os.LinkError{Op: "rename", Old: "openfrp-frpc.zip.part", New: "openfrp-frpc.zip", Err: errVirusInfected})), "frpc 被杀毒软件拦截"},
+		{"解压后不见了", fmt.Errorf("解压出来的 frpc.exe：%w", errFrpcGone), "frpc 文件已消失，可能已被杀毒软件删除"},
 		{"单纯的文件不存在不算", &os.PathError{Op: "open", Path: exe, Err: fs.ErrNotExist}, ""},
 		{"别的错误不算", errors.New("dial tcp: i/o timeout"), ""},
 	}
@@ -38,7 +38,7 @@ func TestFrpcBlockedHint(t *testing.T) {
 			}
 			continue
 		}
-		if !ok || !strings.HasPrefix(hint, c.head) || !strings.Contains(hint, "「保护历史记录」") || !strings.HasSuffix(hint, dir) {
+		if !ok || !strings.HasPrefix(hint, c.head) || !strings.Contains(hint, "加入 Windows 安全中心排除项后重新启动隧道") || !strings.HasSuffix(hint, dir) {
 			t.Fatalf("%s：%q", c.name, hint)
 		}
 	}
@@ -76,9 +76,9 @@ func TestStartShowsAntivirusHint(t *testing.T) {
 			// 设上 cmd.Err 再走 Start：Start 失败时会收掉已经建好的管道，不靠 GC
 			cmd.Err = &os.PathError{Op: "fork/exec", Path: cmd.Path, Err: errVirusInfected}
 			return cmd.Start()
-		}, "启动失败：frpc 被杀毒软件拦下了", true},
+		}, "启动失败：frpc 被杀毒软件拦截", true},
 		// 真删掉再启动，拿系统真实的「找不到文件」：EnsureFrpc 刚找到它，算被删了
-		{"转眼被删", func(cmd *exec.Cmd) error { _ = os.Remove(cmd.Path); return cmd.Start() }, "启动失败：frpc 不见了，多半是", true},
+		{"转眼被删", func(cmd *exec.Cmd) error { _ = os.Remove(cmd.Path); return cmd.Start() }, "启动失败：frpc 文件已消失，可能已被", true},
 		{"别的错误照旧", func(cmd *exec.Cmd) error { cmd.Err = errors.New("boom"); return cmd.Start() }, "启动失败：frpc 启动失败: boom", false},
 	}
 	for _, c := range cases {
@@ -191,7 +191,7 @@ func TestIsFrpcBlockedMsg(t *testing.T) {
 func TestFrpcGoneHint(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "frpc.exe")
-	if h := frpcGoneHint(exe); !strings.HasPrefix(h, "frpc 不见了") || !strings.HasSuffix(h, dir) {
+	if h := frpcGoneHint(exe); !strings.HasPrefix(h, "frpc 文件已消失") || !strings.HasSuffix(h, dir) {
 		t.Fatalf("exe 没了：%q", h)
 	}
 	if err := os.WriteFile(exe, []byte("x"), 0o755); err != nil {
