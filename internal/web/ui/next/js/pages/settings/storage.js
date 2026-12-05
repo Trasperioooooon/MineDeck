@@ -6,6 +6,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { ms, reduced } from "../../core/motion.js";
 import { setHold, setIdle } from "../../kit/hold.js";
 import { createStepper } from "../../kit/stepper.js";
 import { swapEl } from "../../kit/swap.js";
@@ -569,7 +570,8 @@ export function mount(ctx) {
   if (fDef) {
     ctx.sub(defender, () => fDef.paint()); // 开始等、结果回来、记录取回来
     ctx.run(async () => { const t = await ctx.wait(defender.targets()); fDef.setTargets(t); });
-    if (defender.takeFlash()) ctx.timer(() => fDef.flash(), 260); // 等这一页淡进来再闪
+    // 等这一页淡进来再闪（路由换页的淡入，「减少动态」开着时不播、不用等）
+    if (defender.takeFlash()) ctx.timer(() => fDef.flash(), reduced() ? 0 : ms("--dur-page-in"));
   }
 
   return {};
