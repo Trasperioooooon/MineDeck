@@ -28,6 +28,7 @@ import (
 //   - 读不出已有 frpc 的版本（没有版本记录，也问不出来）时当它是旧的，去换：换不成照样退回原来的。
 //   - 按服务商加锁（同一台服务器的游戏、语音两条隧道会同时启动），拿到锁以后再看版本记录：前一条刚换好的，后一条直接用。
 //   - 查版本最多等 frpcQueryTimeout；查到的结果在进程里留 frpcLatestTTL，同时启动的几条共用一次。
+//     没查到也记一会儿（已有 frpc 的照用，不必每条都再等一遍超时）；文件夹里没有 frpc 的不吃这个，每次都重新查。
 //   - 文件夹里没有 frpc 的（第一次用、被删了）照常下载，不受上面那个「多久之内不再试」的限制：没有可退回的东西。
 
 // frpcRelease 服务商眼下发的 frpc：哪个版本、怎么下、怎么装。由各家的 latest 查出来。
@@ -92,12 +93,14 @@ type frpcLatestMemo struct {
 	at  time.Time
 }
 
-// current 服务商眼下发的版本：frpcLatestTTL 之内查过就用上次的（没查到的留 frpcLatestFailTTL）。
-func (c frpcChannel) current() (frpcRelease, error) {
+// current 服务商眼下发的版本：frpcLatestTTL 之内查过就用上次的。没查到的留 frpcLatestFailTTL，
+// 但 retryFailed 时（文件夹里没有 frpc、没有可退回的）不用记着的失败、重新查：报错里说的是「下次启动会自动再试」，
+// 人马上再点一次启动，就得真的再试，不能拿半分钟前的失败搪塞。
+func (c frpcChannel) current(retryFailed bool) (frpcRelease, error) {
 	frpcMemo.Lock()
 	m, ok := frpcMemo.latest[c.id]
 	frpcMemo.Unlock()
-	if ok {
+	if ok && (m.err == nil || !retryFailed) {
 		ttl := frpcLatestTTL
 		if m.err != nil {
 			ttl = frpcLatestFailTTL
@@ -166,7 +169,7 @@ func (c frpcChannel) ensure(con *procutil.Console) (string, error) {
 
 // fresh 文件夹里没有能用的 frpc：下载服务商当前的版本。
 func (c frpcChannel) fresh(con *procutil.Console, dir string, skip []string) (string, error) {
-	rel, err := c.current()
+	rel, err := c.current(true)
 	if err != nil {
 		_ = os.MkdirAll(dir, 0o755) // 手动放的那一句叫人把文件放进这个文件夹，先建好
 		return "", frpcFetchFailed(fmt.Sprintf("没能向%s查到 frpc 的版本和下载地址", c.name), err, c.manual(dir))
@@ -188,7 +191,7 @@ func (c frpcChannel) fresh(con *procutil.Console, dir string, skip []string) (st
 
 // keepCurrent 已经有 frpc：是服务商当前的版本就照用，不是就换；查不到、换不成都照用原来的。
 func (c frpcChannel) keepCurrent(con *procutil.Console, dir, exe string, skip []string) (string, error) {
-	rel, err := c.current()
+	rel, err := c.current(false)
 	if err != nil {
 		con.Append(fmt.Sprintf("[MineDeck] 没能向%s核对 frpc 的版本，先用已有的（%v）", c.name, err))
 		return exe, nil

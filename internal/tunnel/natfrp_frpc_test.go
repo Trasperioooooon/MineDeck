@@ -177,6 +177,36 @@ func TestNatfrpNewVersionReplacedOrFallsBack(t *testing.T) {
 	noBak(t, frpcDir("natfrp"))
 }
 
+// 文件夹里没有 frpc 时，没查到的结果不记着用：报错说「下次启动会自动再试」，马上再启动一次就真的再查一次。
+// 已经有 frpc 的照旧共用半分钟内没查到的结果（照用已有的，不必每次都等一遍超时）。
+func TestNatfrpFreshRetriesFailedQuery(t *testing.T) {
+	f := newFrpcFake(t)
+	useFrpcMemo(t, 5*time.Minute, 30*time.Second, 0)
+	f.set(func(f *frpcFake) { f.sakuraVer, f.sakuraArchs = sakuraV1, nil }) // 下载列表里没有这台设备的
+	if _, err := (natfrpProvider{}).EnsureFrpc(procutil.NewConsole()); err == nil || !strings.Contains(err.Error(), "没能向樱花穿透查到 frpc 的版本和下载地址") {
+		t.Fatalf("第一次应查不到：%v", err)
+	}
+	body := append(fakeFrpcExe(), "樱花官方的"...)
+	f.sakura(sakuraV1, body)
+	got, err := (natfrpProvider{}).EnsureFrpc(procutil.NewConsole())
+	if err != nil || readFile(t, got) != string(body) || f.hitCount(sakuraQuery) != 2 {
+		t.Fatalf("马上再启动应重新查、下载：%s %v（查了 %d 次）", got, err, f.hitCount(sakuraQuery))
+	}
+
+	// 已经有 frpc：接口坏了，记着没查到的结果，连着两次启动只查一次，都照用已有的
+	resetFrpcMemo(t)
+	f.set(func(f *frpcFake) { f.sakuraArchs = nil })
+	before := f.hitCount(sakuraQuery)
+	for range 2 {
+		if again, err := (natfrpProvider{}).EnsureFrpc(procutil.NewConsole()); err != nil || again != got {
+			t.Fatalf("已有的照用：%s %v", again, err)
+		}
+	}
+	if n := f.hitCount(sakuraQuery) - before; n != 1 {
+		t.Fatalf("已有 frpc 时没查到的结果应共用：查了 %d 次", n)
+	}
+}
+
 // 按 Linux arm64 走一遍：下的是 frpc_linux_arm64（程序本身），放进去可执行；接口给的是 SHA-256 也认。
 func TestNatfrpLinuxDownload(t *testing.T) {
 	useFrpcPlatform(t, "linux", "arm64")

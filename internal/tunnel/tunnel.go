@@ -825,7 +825,7 @@ func (m *Manager) setLastErr(id, msg string) {
 	m.mu.Unlock()
 }
 
-// clipLastErr 失败原因按字符截到 300 字：樱花那条「首次使用需手动放置 frpc」带着目录，中文按字节截会切在半个字上，下发时变成乱码。
+// clipLastErr 失败原因按字符截到 300 字：frpc 下载没成那几条带着目录和下载的原因，可能很长，中文按字节截会切在半个字上，下发时变成乱码。
 func clipLastErr(msg string) string {
 	if r := []rune(msg); len(r) > 300 {
 		return string(r[:300]) + "…"
