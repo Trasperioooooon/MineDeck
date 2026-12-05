@@ -31,10 +31,10 @@
 }
 .tb-page.is-home .tb-q { margin: 0 0 var(--sp-40); }
 
-/* ================= 工具箱入口双卡（照向导玩法大卡：外 26、内边距 8、封面 18 带棋盘格） ================= */
+/* ================= 工具箱入口三卡（照向导玩法大卡：外 26、内边距 8、封面 18 带棋盘格） ================= */
 .tb-cards {
   display: grid;
-  grid-template-columns: repeat(2, 340px);
+  grid-template-columns: repeat(3, 340px);
   gap: var(--sp-16);
 }
 .tb-card {
@@ -62,6 +62,7 @@
   background: var(--cover-vanilla);
 }
 .tb-card[data-cover="neoforge"] .tb-card-cover { background: var(--cover-neoforge); }
+.tb-card[data-cover="forge"] .tb-card-cover { background: var(--cover-forge); }
 .tb-card-cover::after {
   content: "";
   position: absolute;
@@ -1232,3 +1233,181 @@
   from { opacity: var(--op-disabled); }
   to { opacity: 1; }
 }
+
+/* ================= 整合包转服务端包（#/toolbox/serverpack，四步，面板同导出整合包 520 高） ================= */
+.tb-sphost { width: 100%; }
+
+/* 第 1 步：左来源、右进度 */
+.tb-sp1 {
+  height: 520px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+}
+.tb-spdrop {
+  width: 100%;
+  font: inherit;
+  font-size: var(--fs-label);
+}
+.tb-sp1 .tb-mcov { flex: none; height: 72px; margin-bottom: var(--sp-10); }
+.tb-wrow.is-err .ico { color: var(--danger-text); }
+.tb-wrow.is-err { color: var(--danger-text); }
+
+/* 后台任务的进度：步骤、进度条、日志末尾 */
+.tb-spprog {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  margin-bottom: var(--sp-10);
+}
+.tb-spprog-hd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-height: var(--h-chip);
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  color: var(--text);
+}
+.tb-spprog-hd > .ico { width: 14px; height: 14px; color: var(--muted); flex: none; }
+.tb-spprog-t {
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.tb-spbar {
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--hover);
+  overflow: hidden;
+}
+.tb-spbar > i {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  transition: width var(--dur-state) var(--ease-std);
+}
+.tb-spsteps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-12);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--faint);
+}
+.tb-spstep.is-done { color: var(--muted); }
+.tb-spstep.is-running { color: var(--accent-text); font-weight: var(--fw-medium); }
+.tb-spstep.is-error { color: var(--danger-text); }
+
+/* 日志：终端色，双主题恒深 */
+.tb-splogw {
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--r-block);
+  background: var(--term-bg);
+  border: 1px solid var(--term-border);
+  padding: var(--sp-8) var(--sp-4) var(--sp-8) var(--sp-10);
+  display: flex;
+  flex-direction: column;
+}
+.tb-splog {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  line-height: var(--lh-text);
+  color: var(--term-fg);
+}
+.tb-splog-l {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tb-splog-l.is-warn { color: var(--term-warn); }
+.tb-splog-l.is-err { color: var(--term-err); }
+
+/* 第 2 步：封面、三栏、底条（选项） */
+.tb-sp2 {
+  height: 520px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: 72px minmax(0, 1fr) var(--h-bar);
+}
+.tb-sp2 .tb-col { padding: var(--sp-14) var(--sp-8) var(--sp-8); }
+.tb-sp2 .tb-col-hd { padding: 0 var(--sp-6) 0 var(--sp-12); margin-bottom: var(--sp-6); }
+.tb-sprow { gap: var(--sp-10); padding: 0 var(--sp-6) 0 var(--sp-8); }
+.tb-sprow .tb-fm-body { min-width: 0; flex: 1; }
+.tb-sprow.is-off .tb-fm-nt { color: var(--muted); text-decoration: line-through; }
+.tb-spopts { gap: var(--sp-16); padding: 0 var(--sp-20) 0 var(--sp-14); }
+.tb-spwarn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--warning-text);
+  white-space: nowrap;
+}
+.tb-spwarn .ico { width: 14px; height: 14px; }
+
+/* 第 3 步：左设置（344）、右结果和日志 */
+.tb-sp3 {
+  height: 520px;
+  grid-template-columns: 344px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) var(--h-bar);
+}
+.tb-spset { gap: var(--sp-16); }
+.tb-spset .tb-col-hd { margin-bottom: 0; }
+.tb-speula {
+  height: var(--h-bar);
+  border-radius: var(--r-col);
+  background: var(--surface);
+  padding: 0 var(--sp-6) 0 var(--sp-14);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  color: var(--text);
+  flex: none;
+  border: 1px solid transparent;
+}
+.tb-speula > span:not(:first-child) { flex: 1; }
+.tb-speula.is-bad { border-color: var(--line-danger); }
+.tb-spdisk {
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--faint);
+}
+.tb-spdisk.is-bad { color: var(--danger-text); }
+.tb-spres {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-10);
+  padding: 0 var(--sp-6) var(--sp-8);
+}
+.tb-spres.is-bad .tb-res-ok { background: var(--danger-subtle); color: var(--danger-text); }
+.tb-spres .tb-fm-why { white-space: normal; }
+.tb-sp3 .tb-col > .tb-splogw { margin-top: var(--sp-8); }
+
+/* 第 4 步：封面、内容摘要、保存与导入、底条结果 */
+.tb-sp4 {
+  height: 520px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: 72px minmax(0, 1fr) var(--h-bar);
+}
+.tb-sp4 .tb-col { gap: var(--sp-8); }
+.tb-spfact {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  height: var(--h-pill);
+  padding: 0 var(--sp-6);
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+}
+.tb-spfact-k { color: var(--muted); width: 88px; flex: none; }
+.tb-spfact-v { color: var(--text); font-weight: var(--fw-medium); }

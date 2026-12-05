@@ -76,31 +76,35 @@ type SPMod struct {
 
 // SPVerify 最近一次开服验证的结果。
 type SPVerify struct {
-	At       time.Time      `json:"at"`
-	PlanKey  string         `json:"planKey"` // 验证时的处置和选项；和现在的不一样时界面说「分类已改动」
-	Passed   bool           `json:"passed"`
-	Title    string         `json:"title"`
-	Reason   string         `json:"reason,omitempty"`
-	Findings []diag.Finding `json:"findings,omitempty"`
-	Benign   []string       `json:"benign,omitempty"`
-	Crash    string         `json:"crash,omitempty"`
-	TookSec  int            `json:"tookSec"`
-	Log      []string       `json:"log,omitempty"` // 最后几行（接口里只带 spLogShow 行，全部在 verify.log）
-	LogLines int            `json:"logLines"`
-	Leftover string         `json:"leftover,omitempty"` // 临时文件夹没删掉时的原因
+	At            time.Time          `json:"at"`
+	PlanKey       string             `json:"planKey"`       // 验证时的处置和选项；和现在的不一样时界面说「分类已改动」
+	DisabledFiles []string           `json:"disabledFiles"` // 验证时禁用的模组（界面拿它和现在的选择比）
+	Options       serverpack.Options `json:"options"`
+	Passed        bool               `json:"passed"`
+	Title         string             `json:"title"`
+	Reason        string             `json:"reason,omitempty"`
+	Findings      []diag.Finding     `json:"findings,omitempty"`
+	Benign        []string           `json:"benign,omitempty"`
+	Crash         string             `json:"crash,omitempty"`
+	TookSec       int                `json:"tookSec"`
+	Log           []string           `json:"log,omitempty"` // 最后几行（接口里只带 spLogShow 行，全部在 verify.log）
+	LogLines      int                `json:"logLines"`
+	Leftover      string             `json:"leftover,omitempty"` // 临时文件夹没删掉时的原因
 }
 
 // SPBuild 最近一次生成的结果。
 type SPBuild struct {
-	At       time.Time `json:"at"`
-	PlanKey  string    `json:"planKey"`
-	FileName string    `json:"fileName"`
-	Size     int64     `json:"size"`
-	SHA1     string    `json:"sha1"`
-	Disabled int       `json:"disabled"`
-	Kept     int       `json:"kept"`
-	Removed  int       `json:"removed"`
-	Level    string    `json:"level,omitempty"`
+	At            time.Time          `json:"at"`
+	PlanKey       string             `json:"planKey"`
+	DisabledFiles []string           `json:"disabledFiles"`
+	Options       serverpack.Options `json:"options"`
+	FileName      string             `json:"fileName"`
+	Size          int64              `json:"size"`
+	SHA1          string             `json:"sha1"`
+	Disabled      int                `json:"disabled"`
+	Kept          int                `json:"kept"`
+	Removed       int                `json:"removed"`
+	Level         string             `json:"level,omitempty"`
 }
 
 // spSession 一次转换（存进 session.json）。
@@ -615,6 +619,19 @@ func optsOf(o *serverpack.Options) serverpack.Options {
 	return *o
 }
 
+// disabledOf 按处置要禁用的模组文件名（排好序）。
+func disabledOf(ss *spSession, choices map[string]bool) []string {
+	cs, _ := choicesOf(ss, choices)
+	out := []string{}
+	for _, c := range cs {
+		if c.Disable {
+			out = append(out, c.File)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // planKey 处置和选项合起来的指纹：验证、生成的结果记着它，界面拿现在的比，对不上就说「分类已改动」。
 func planKey(ss *spSession, choices map[string]bool, o *serverpack.Options) string {
 	cs, err := choicesOf(ss, choices)
@@ -683,7 +700,7 @@ func (s *Service) VerifyServerPack(req SPVerifyReq) (SPStart, error) {
 	t.SetKind(spTaskKind)
 	s.spUpdate(ss.ID, func(x *spSession) { x.TaskID = t.ID() })
 	go func() {
-		v, err := s.runVerify(ctx, t, ss, plan, key, xmx, wait)
+		v, err := s.runVerify(ctx, t, ss, plan, key, xmx, wait, req.Choices, optsOf(req.Options))
 		s.spUpdate(ss.ID, func(x *spSession) {
 			x.Busy = ""
 			if v != nil {
@@ -713,12 +730,13 @@ func firstNonEmpty(ss ...string) string {
 	return ""
 }
 
-func (s *Service) runVerify(ctx context.Context, t *tasks.Task, ss *spSession, plan *serverpack.Plan, key string, xmx int, wait time.Duration) (*SPVerify, error) {
+func (s *Service) runVerify(ctx context.Context, t *tasks.Task, ss *spSession, plan *serverpack.Plan, key string, xmx int, wait time.Duration,
+	choices map[string]bool, opts serverpack.Options) (*SPVerify, error) {
 	n, _ := newDownloadID()
 	dir := filepath.Join(s.spVerifyDir(), ss.ID+"-"+n[:6])
 	t.Logf("开服验证在临时文件夹里进行，验证完就删：%s", dir)
 	t.Logf("产物 %s，加上核心、依赖库和世界大约要占 %s", serverpack.FmtSize(plan.Bytes), serverpack.FmtSize(plan.Bytes+spVerifyExtra))
-	v, err := s.verifyIn(ctx, t, ss, plan, key, xmx, wait, dir)
+	v, err := s.verifyIn(ctx, t, ss, plan, key, xmx, wait, dir, choices, opts)
 	// 停服以后（成功、失败、取消都一样）删掉临时文件夹；删不掉的记下来，程序下次启动时再清
 	if left := removeAllRetry(dir); left != "" {
 		t.Logf("⚠ 临时文件夹没删干净（%s），下次启动 MineDeck 时会再清一次", left)
@@ -729,7 +747,8 @@ func (s *Service) runVerify(ctx context.Context, t *tasks.Task, ss *spSession, p
 	return v, err
 }
 
-func (s *Service) verifyIn(ctx context.Context, t *tasks.Task, ss *spSession, plan *serverpack.Plan, key string, xmx int, wait time.Duration, dir string) (*SPVerify, error) {
+func (s *Service) verifyIn(ctx context.Context, t *tasks.Task, ss *spSession, plan *serverpack.Plan, key string, xmx int, wait time.Duration, dir string,
+	choices map[string]bool, opts serverpack.Options) (*SPVerify, error) {
 	port, err := freeLocalPort()
 	if err != nil {
 		return nil, fmt.Errorf("找不到空闲端口：%w", err)
@@ -782,7 +801,7 @@ func (s *Service) verifyIn(ctx context.Context, t *tasks.Task, ss *spSession, pl
 	if res.Cancelled {
 		return nil, context.Canceled
 	}
-	v := &SPVerify{At: time.Now(), PlanKey: key, Passed: verdict.Passed, Title: verdict.Title, Reason: verdict.Reason,
+	v := &SPVerify{At: time.Now(), PlanKey: key, DisabledFiles: disabledOf(ss, choices), Options: opts, Passed: verdict.Passed, Title: verdict.Title, Reason: verdict.Reason,
 		Findings: verdict.Findings, Benign: verdict.Benign, Crash: verdict.Crash, TookSec: int(res.Took / time.Second),
 		Log: res.Lines, LogLines: res.LineCount}
 	_ = atomicfile.Write(filepath.Join(s.spWork(), ss.ID, spVerifyLog), []byte(strings.Join(res.Lines, "\r\n")), 0o644)
@@ -850,6 +869,9 @@ func (s *Service) BuildServerPack(req SPPlanReq) (SPStart, error) {
 	s.spUpdate(ss.ID, func(x *spSession) { x.TaskID = t.ID() })
 	go func() {
 		b, err := s.runBuild(ctx, t, ss, plan, key)
+		if b != nil {
+			b.DisabledFiles, b.Options = disabledOf(ss, req.Choices), optsOf(req.Options)
+		}
 		s.spUpdate(ss.ID, func(x *spSession) {
 			x.Busy = ""
 			if b != nil {

@@ -66,6 +66,13 @@ export function activateFormDraft(taskId) {
   return d.route || (d.flow ? `/import/${d.flow}` : "/new");
 }
 
+/** 直接放一份待恢复的表单状态（不经任务草稿）：工具箱生成服务端包后「直接导入成服务器」带着扫描结果进导入页。 */
+export function setPendingDraft(route, flow, state) {
+  if (!route) return;
+  mem.pending = { route, flow: flow || "", state: state || {} };
+  flushStore();
+}
+
 /** 表单页挂载时一次性消费待恢复草稿；路由与流程都匹配才返回并清空。 */
 export function consumePendingDraft(route, flow = "") {
   readStore();
