@@ -372,7 +372,8 @@ func TestUserJVMArgsRefsExpandBudget(t *testing.T) {
 	}
 }
 
-// 没写 JAVA_ARGS 的：先看压缩包里的 user_jvm_args.txt，没有再回头看启动脚本。
+// 没写 JAVA_ARGS 的：先按启动脚本认；没有启动脚本、或者脚本里没有启动 Java 的那一行时，才单看压缩包里的 user_jvm_args.txt
+// （脚本里有那一行、又没引用它的，服务端启动时不读它）。
 // ServerPackCreator 的 start.bat 只是转去跑 start.ps1：这时参数本来就写在 variables.txt 里，不报「认不出启动 Java 的那一行」。
 func TestApplyVariablesJVMFallbacks(t *testing.T) {
 	const vars = "MINECRAFT_VERSION=1.20.1\nMODLOADER=Forge\nMODLOADER_VERSION=47.4.29\nJAVA=\"java\"\n"
