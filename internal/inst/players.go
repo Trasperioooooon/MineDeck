@@ -159,16 +159,11 @@ func (m *Manager) PlayerAction(name, action, player string) error {
 	return nil
 }
 
-// lookupUUID 离线模式用确定性 UUID（UUID v3 of "OfflinePlayer:"+名字）；
-// 正版模式查询 Mojang API。
+// lookupUUID 服务器停着时往名单里加人用的 UUID：离线模式用确定性 UUID（UUID v3 of "OfflinePlayer:"+名字），正版模式查询 Mojang API。
+// 正版验证开没开按服务端的读法认（serverOnlineMode：同一项写了几行认最后一行，没写算正版），和导入时写初始白名单同一个读法；
+// server.properties 还没有（或读不出来）时照原来按离线算。
 func (m *Manager) lookupUUID(i *Instance, player string) (string, error) {
-	onlineMode := false
-	if p, err := LoadProps(i.PropsPath()); err == nil {
-		if v, ok := p.Get("online-mode"); ok {
-			onlineMode = v == "true"
-		}
-	}
-	if !onlineMode {
+	if !serverOnlineMode(i.Dir, false) {
 		return offlineUUID(player), nil
 	}
 	var resp struct {
@@ -177,7 +172,7 @@ func (m *Manager) lookupUUID(i *Instance, player string) (string, error) {
 	}
 	ctx, cancel := contextWithTimeout(15 * time.Second)
 	defer cancel()
-	err := dl.FetchJSON(ctx, []string{"https://api.mojang.com/users/profiles/minecraft/" + player}, &resp)
+	err := dl.FetchJSON(ctx, []string{mojangProfileBase + player}, &resp)
 	if err != nil || len(resp.ID) != 32 {
 		return "", fmt.Errorf("查不到这个玩家的正版 UUID。等服务器开着时再试，会改用游戏里的命令查。")
 	}
