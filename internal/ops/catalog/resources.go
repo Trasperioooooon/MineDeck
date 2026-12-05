@@ -10,6 +10,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/dl"
+	"minedeck/internal/inst"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/ops"
 )
@@ -166,11 +167,21 @@ func (c *cat) resourceOps() {
 			dest := filepath.Join(i.Dir, destDir, fname)
 			if err := dl.Fetch(ctx, dl.Request{
 				URLs: app.ModrinthCDNURLs(file.URL), Dest: dest, SHA1: file.Hashes.SHA1, MinSize: 1024,
-				Probe: app.ProbeMods(),
+				Probe: app.ProbeMods(), OnSwitch: consoleSwitchLog(i, fname),
 			}, nil); err != nil {
 				return nil, ops.Errorf(502, "下载失败: %w", err)
 			}
 			return map[string]string{"file": destDir + "/" + fname, "version": v.Name}, nil
 		},
 	})
+}
+
+// consoleSwitchLog 给不在后台任务里的下载（资源页装模组、插件）用作 dl.Request.OnSwitch（B5-40）：没有任务页，
+// 下载中换了线路往这台服务器的控制台写一行（同 AI 伙伴装伙伴模组）。在任务里的用 inst.SwitchLogger。
+func consoleSwitchLog(i *inst.Instance, file string) func(from, to string, bytesPerSec int64) {
+	return func(from, to string, bytesPerSec int64) {
+		if i.Console != nil {
+			i.Console.Append("[MineDeck] " + dl.SwitchLine(file, from, to, bytesPerSec))
+		}
+	}
 }

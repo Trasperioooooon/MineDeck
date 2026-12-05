@@ -194,7 +194,8 @@ func (s *Service) InstallSVC(ctx context.Context, name string) (*SVCResult, erro
 	if s.d.ModrinthAPI == "" {
 		fileURLs = app.ModrinthCDNURLs(f.URL)
 	}
-	if err := dl.Fetch(ctx, dl.Request{URLs: fileURLs, Dest: tmp, SHA1: f.Hashes.SHA1, MinSize: 1024, Probe: app.ProbeMods()}, nil); err != nil {
+	if err := dl.Fetch(ctx, dl.Request{URLs: fileURLs, Dest: tmp, SHA1: f.Hashes.SHA1, MinSize: 1024, Probe: app.ProbeMods(),
+		OnSwitch: s.switchLog(name, fname)}, nil); err != nil {
 		return nil, errorf(502, "下载 Simple Voice Chat %s 失败：%v（检查网络或代理后再试）", v.VersionNumber, err)
 	}
 	isSVC, ver, loader := scanJarForSVC(tmp)
@@ -225,4 +226,12 @@ func (s *Service) InstallSVC(ctx context.Context, name string) (*SVCResult, erro
 	}
 	s.log(name, "已从 Modrinth 安装 Simple Voice Chat %s（%s）%s", v.VersionNumber, fname, map[bool]string{true: "，重启服务器后生效", false: ""}[running])
 	return res, nil
+}
+
+// switchLog 给装 SVC 那次下载的 dl.Request.OnSwitch 用（B5-40）：装 SVC 是同步的操作，没有任务页，
+// 下载中换了线路往这台服务器（name）的控制台写一行（同 AI 伙伴装伙伴模组）。
+func (s *Service) switchLog(name, file string) func(from, to string, bytesPerSec int64) {
+	return func(from, to string, bytesPerSec int64) {
+		s.log(name, "%s", dl.SwitchLine(file, from, to, bytesPerSec))
+	}
 }

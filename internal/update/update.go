@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -588,10 +589,19 @@ func Apply(ctx context.Context, r *Release) error {
 	// 经官方源/镜像下载并以 SHA-256 强校验：任何伪造或损坏的 exe 都会校验失败、绝不落地执行
 	if err := dl.Fetch(cctx, dl.Request{
 		URLs: downloadURLsOf(r), Dest: newExe, MinSize: minUpdateExeSize, SHA256: r.SHA256,
-		Probe: app.ProbeUpdate(), // 「自动」时先测速（B5-39）
+		Probe: app.ProbeUpdate(), OnSwitch: switchLog(r.Tag), // 「自动」时先测速（B5-39），慢了换线路（B5-40）
 	}, nil); err != nil {
 		return wrapUpdateFallbackHint(fmt.Errorf("下载新版本失败: %w", err), "请检查网络后重试，或去发布页手动下载")
 	}
 	// 换 exe 的脚本等本进程退出以后才动手，怎么写的、为什么这么写见 run_windows.go 的 swapScript
 	return startSwap(app.Base, exe, newExe, os.Getpid())
+}
+
+// switchLog 给下载新版本的 dl.Request.OnSwitch 用（B5-40）：软件更新的进度在「设置 → 关于」里，那里没有地方说
+// 换了线路，不新加界面，只写程序日志。
+func switchLog(tag string) func(from, to string, bytesPerSec int64) {
+	name := strings.TrimSpace("MineDeck " + tag)
+	return func(from, to string, bytesPerSec int64) {
+		log.Printf("软件更新：%s", dl.SwitchLine(name, from, to, bytesPerSec))
+	}
 }
