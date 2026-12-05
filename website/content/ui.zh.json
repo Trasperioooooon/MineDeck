@@ -4,53 +4,66 @@
   "langSwitchAria": "切换语言",
   "crumbsAria": "面包屑",
   "fallback": "备用",
-  "extSr": "（外部链接，在国内可能较慢）",
+  "extSr": "（外部链接）",
   "menu": "菜单",
   "copy": "复制",
   "copied": "已复制",
   "phone": {
     "h": "这是一个 Windows 程序",
-    "p": "下到手机上用不了。请在电脑上打开下面这个地址下载：",
+    "p": "无法在手机上运行，请在 Windows 电脑上打开以下地址下载：",
     "copy": "复制这个地址"
   },
+  "theme": {
+    "label": "外观",
+    "auto": "跟随系统",
+    "light": "浅色",
+    "dark": "深色"
+  },
+  "shotPending": {
+    "badge": "截图待补",
+    "whatLabel": "要拍什么：",
+    "sizeLabel": "建议尺寸："
+  },
+  "tocTitle": "本页目录",
   "home": {
-    "eyebrow": "Windows · Minecraft Java 版 · AGPL-3.0 开源",
+    "eyebrow": "Windows · Minecraft Java 版 · GNU AGPL-3.0",
     "h1": "在 Windows 上开一台<br>我的世界服务器",
-    "lead": "Windows 上的 Minecraft Java 版服务器管理工具。下载 Java 与服务端，在窗口里创建、导入并管理服务器。",
+    "lead": "Minecraft Java 版桌面管理工具。自动准备 Java 与服务端文件，完成服务器创建、导入与日常管理。",
     "download": "下载 {version}",
     "downloadSub": "{file} · {size} · {date}",
     "otherWays": "其他下载方式与测试版",
-    "tagline": "Windows · 免安装 · AGPL-3.0 开源",
-    "shotAlt": "MineDeck 服务器列表：四台服务器，含 Paper、Forge、原版和 Velocity",
+    "tagline": "单个 exe 文件 · 免安装 · 不托管云服务器",
+    "shotAlt": "MineDeck v2.9.0-beta.1 服务器列表界面截图，显示四台不同核心服务器及其运行状态",
+    "shotCaption": "界面截图（拍摄于 v2.9.0-beta.1，当前版本界面以实际为准）",
     "heroAnimAria": "示意动画：三块方块叠成一台服务器，状态灯变绿",
     "statsAria": "项目概况",
     "stars": "GitHub Star",
     "starsAsOf": "截至 {date}",
-    "coreH": "核心功能",
-    "coreSub": "完整清单见功能页。",
+    "coreH": "核心能力",
+    "coreSub": "功能说明与细节见功能页。",
     "allFeatures": "查看全部功能",
     "show": {
-      "h": "不只是把服开起来",
-      "sub": "点左边的名字看演示。",
-      "tabsAria": "亮点",
+      "h": "功能演示",
+      "sub": "按功能场景查看界面交互示意。",
+      "tabsAria": "功能演示",
       "beta": "测试版",
-      "betaNote": "这一项目前只在测试版里。",
+      "betaNote": "该功能当前仅在测试版提供。",
       "betaLink": "到下载页看测试版",
       "moreLink": "功能页里的说明",
       "replay": "重播",
-      "shotNote": "真实界面截图",
+      "shotNote": "界面截图（v2.9.0-beta.1）",
       "items": [
         {
           "id": "banner",
-          "t": "起不来时，直接告诉你原因",
-          "d": "缺前置、装错模组、端口被占、Java 不对，控制台顶上直接写出来，不用自己翻日志。这一步不需要 AI。",
+          "t": "启动失败时自动诊断原因",
+          "d": "缺少前置模组、装错加载器、端口被占或 Java 版本不符时，控制台顶部会显示原因与处理建议，无需配置 AI。",
           "more": "diag",
           "demo": "demo-banner",
-          "aria": "示意动画：控制台打出报错，状态变成已停止，顶部落下横幅，写着缺少前置模组 geckolib，光标点了一下「让 AI 分析」",
+          "aria": "示意动画：控制台打出报错，状态变成已停止，顶部落下横幅，写着缺少前置模组 geckolib，光标点击「让 AI 分析」",
           "text": {
             "tab": "控制台",
             "tab2": "玩家",
-            "tab3": "备份",
+            "tab3": "世界与备份",
             "run": "运行中",
             "stop": "已停止",
             "l1": "[main/INFO] Loading 42 mods",
@@ -66,11 +79,11 @@
         },
         {
           "id": "gameai",
-          "t": "在游戏里喊一声 @AI",
-          "d": "玩家在聊天里提问；你授权的人还能让它改时间、改天气。服务器里可以放会跟随、采集、打怪的 AI 伙伴。用你自己的 API Key，不配置就不联网。",
+          "t": "游戏内 @AI 问答与指令",
+          "d": "玩家在聊天栏提问；获授权的玩家可让其执行时间、天气等白名单指令，也可调度 AI 伙伴跟随、采集或攻击。使用自有 API Key，未配置不联网。",
           "more": "ai",
           "demo": "demo-gameai",
-          "aria": "示意动画：夜里，玩家在聊天栏里对 AI 说天太黑了、改成白天，AI 回了话，天亮了",
+          "aria": "示意动画：夜里，玩家在聊天栏对 AI 说改成白天，AI 回复后天亮",
           "text": {
             "q": "<小明> @AI 天太黑了，改成白天",
             "a": "[AI] 好，已经改成白天了。"
@@ -78,11 +91,11 @@
         },
         {
           "id": "music",
-          "t": "把正在听的歌放给全服",
-          "d": "房主电脑上音乐软件的声音，经 Simple Voice Chat 传给服务器里的每个人，各自可以调小或静音。",
+          "t": "将本地音乐共享到服务器",
+          "d": "房主电脑播放器输出的声音经 Simple Voice Chat 传给全服玩家，每位玩家可单独调节音量或静音。",
           "more": "music",
           "demo": "demo-music",
-          "aria": "示意动画：房主的音乐软件在放歌，音符飘向服务器里的三个人，前两个人的音量条在跳，第三个人自己静了音",
+          "aria": "示意动画：房主的音乐软件正在播放，音符传向服务器中的三名玩家，前两名玩家音量条跳动，第三名玩家静音",
           "text": {
             "src": "房主的音乐软件",
             "dst": "服务器里的人",
@@ -91,28 +104,28 @@
         },
         {
           "id": "handover",
-          "t": "整台服务器打包交给朋友",
-          "d": "不想开了，把存档、模组和配置打成一个文件发过去，朋友导入就能接着开。",
+          "t": "整台服务器打包交接",
+          "d": "停服后将存档、模组与配置打包为一个 .mdpack 文件发给对方，导入后即可继续运行。",
           "more": "handover",
           "demo": "demo-handover",
-          "aria": "示意动画：你的电脑上的服务器停下来，装进一个 .mdpack 文件，发到朋友的电脑，在那里重新开起来",
+          "aria": "示意动画：你的电脑上的服务器停止后打包为 .mdpack 文件，发送到对方电脑导入并启动",
           "text": {
             "a": "你的电脑",
-            "b": "朋友的电脑",
+            "b": "对方电脑",
             "file": ".mdpack",
             "s1": "1 打包",
-            "s2": "2 发过去",
-            "s3": "3 导入，接着开",
-            "done": "Done!"
+            "s2": "2 发送",
+            "s3": "3 导入并启动",
+            "done": "完成"
           }
         },
         {
           "id": "cart",
-          "t": "模组放进待装清单，前置自动补齐",
-          "d": "自己挑模组和插件，不用一个一个找前置。",
+          "t": "待装清单自动补齐前置",
+          "d": "从 Modrinth 检索或从电脑添加模组与插件，检查并自动加入所需前置后一并安装。",
           "more": "mods",
           "demo": "demo-cart",
-          "aria": "示意动画：点「加入清单」把 REI 放进待装清单，三个前置自动补上，再点「全部安装」，四项依次打勾",
+          "aria": "示意动画：点击「加入清单」将 REI 放入待装清单，自动补齐三个前置后点击「全部安装」，四项依次完成",
           "text": {
             "add": "加入清单",
             "cart": "待装清单",
@@ -122,11 +135,11 @@
         },
         {
           "id": "pending",
-          "t": "整合包里下不了的文件，逐个处理",
-          "d": "以前只要有一个文件的下载地址不在允许的站点里，或者没有校验值，整个整合包就导不进来。",
+          "t": "整合包未安装文件逐项处理",
+          "d": "下载地址不在允许站点或缺少校验值的文件不会中断整次导入，而会列在「没装上的文件」中逐项选择跳过、本地替代或确认风险后下载。",
           "more": "modpack",
           "demo": "demo-pending",
-          "aria": "示意动画：三个下不了的文件，分别选了「跳过」「用本地文件代替」「信任站点并下载」",
+          "aria": "示意动画：三个未装上的文件分别选择「跳过」「用本地文件代替」「信任站点并下载」",
           "text": {
             "title": "没装上的文件（3 个）",
             "skip": "跳过",
@@ -136,11 +149,11 @@
         },
         {
           "id": "adopt",
-          "t": "以前开的服，收进来接着管",
-          "d": "不用重新建，也不用搬文件。",
+          "t": "接管本机已有服务器",
+          "d": "选中已有服务器文件夹即可就地纳管并自动识别核心、版本与内存，不重建、不移动原文件。",
           "more": "takeover",
           "demo": "demo-adopt",
-          "aria": "示意动画：扫描一个老服务器的文件夹，认出是 Paper 1.20.1、4 GB 内存，右边的服务器列表里多出这一台",
+          "aria": "示意动画：扫描已有服务器文件夹，识别出 Paper 1.20.1 与 4 GB 内存后加入右侧服务器列表",
           "text": {
             "keep": "文件留在原地",
             "list": "服务器",
@@ -149,73 +162,73 @@
         },
         {
           "id": "world",
-          "t": "拿现成的地图直接开服",
-          "d": "下载的冒险或空岛地图、自己的单人存档，或者别的服务器的世界，选中文件夹或 ZIP 就能直接开一台新服务器。",
+          "t": "用已有地图直接开服",
+          "d": "导入外部下载的冒险或空岛地图、单人存档或其他服务器的存档，选择文件夹或 ZIP 即可创建新服务器或替换已有存档。",
           "more": "world",
           "demo": "demo-world",
-          "aria": "示意动画：光标点地图文件夹下的「用已有地图开服」，右边服务器列表里多出一台以这张地图为世界的服务器",
+          "aria": "示意动画：光标点击地图文件夹下的「用已有地图开服」，右侧服务器列表新增使用该存档的服务器",
           "text": {
-            "map": "空岛存档",
+            "map": "空岛地图",
             "open": "用已有地图开服"
           }
         },
         {
           "id": "account",
-          "t": "在窗口里连上穿透平台账户",
-          "d": "OpenFrp 点「浏览器授权」，不收密码；樱花粘贴访问密钥。连上以后可以在 MineDeck 里新建隧道或导入已有的。",
+          "t": "在窗口中连接穿透平台账户",
+          "d": "OpenFrp 通过「浏览器授权」连接，不保存账号密码；樱花穿透粘贴访问密钥后点击「连接」，随后可在程序内新建或导入隧道。",
           "more": "tunnel",
           "demo": "demo-account",
-          "aria": "示意动画：左边两张平台账户卡，光标点第一张的「浏览器授权」，右边隧道列表里多出一条公网隧道",
+          "aria": "示意动画：左侧两张平台账户卡片，光标点击第一张的「浏览器授权」，右侧隧道列表新增一条公网隧道",
           "text": {
             "auth": "浏览器授权",
-            "key": "粘贴访问密钥"
+            "key": "连接"
           }
         }
       ]
     },
     "core": [
       {
-        "t": "一键开服",
-        "d": "12 种服务端核心，从 1.12.2 到 26.x。选核心、版本、构建，勾选 EULA 就能创建。",
+        "t": "多核心创建",
+        "d": "支持 12 种服务端核心与 1.12.2 至 26.x 版本。按向导选定核心、版本、构建与端口后生成服务器。",
         "icon": "server"
       },
       {
-        "t": "Java 与国内镜像",
-        "d": "自动找到或下载合适的 Java；服务端和 Java 优先走 BMCLAPI、清华 TUNA 等国内镜像。",
+        "t": "Java 与下载镜像",
+        "d": "自动扫描本机或下载便携 Java，不改系统环境变量；官方端与加载器等优先走 BMCLAPI 与清华 TUNA 镜像。",
         "icon": "java"
       },
       {
-        "t": "整合包导入",
-        "d": "Modrinth 的 .mrpack 直接导入；CurseForge 的 zip 填上自己的 API Key 就能自动下载里面的文件。",
-        "icon": "pack"
+        "t": "控制台与存档备份",
+        "d": "实时日志支持 UTF-8/GBK 切换与 78 项配置；存档支持热备份、定时备份及还原前自动备份与链接校验。",
+        "icon": "backup"
       },
       {
-        "t": "内网穿透",
-        "d": "OpenFrp、樱花穿透或自己的 frps，绑定服务器后跟随启动，把公网地址发给朋友。",
-        "icon": "tunnel"
+        "t": "手机远程与安全边界",
+        "d": "支持开启手机远程管理页；凭据以 Windows DPAPI 加密，AI 与 MCP 写操作均需界面确认并记入操作日志。",
+        "icon": "lan"
       }
     ],
-    "activityH": "最近在更新",
-    "activitySub": "近 26 周的提交与发布",
+    "activityH": "版本与开发活动",
+    "activitySub": "近 26 周的提交与发布记录",
     "latestCards": "最新版本",
-    "details": "详情",
+    "details": "查看该版本",
     "allReleases": "全部更新日志",
     "ossH": "开源与贡献者",
-    "ossP": "MineDeck 以 GNU AGPL-3.0 协议开源，源码在 GitHub。",
-    "star": "去 GitHub 点 Star",
+    "ossP": "MineDeck 以 GNU AGPL-3.0 协议开源，源码托管于 GitHub。",
+    "star": "GitHub 仓库",
     "contribute": "参与贡献",
     "moreContributors": "+{n}",
-    "helpH": "遇到问题",
+    "helpH": "排错与反馈",
     "reportT": "提交问题",
-    "reportD": "填一张表，生成一份脱敏的报告。有 GitHub 账号的直接开 Issue，没有账号也有办法交。",
+    "reportD": "填写表单生成脱敏报告，可通过 GitHub 提交 Issue，或复制、下载报告文本发送。",
     "faqT": "常见问题",
-    "faqD": "Java、穿透、版本、报错、AI 费用、SmartScreen 等。",
-    "sensitive": "提交问题时不要贴 API Key、MCP 令牌、穿透凭据或 CurseForge Key。"
+    "faqD": "Java、内网穿透、版本支持、报错排查、AI 费用与 SmartScreen 说明。",
+    "sensitive": "提交问题时请勿附带 API Key、手机远程管理访问密码、MCP 令牌、穿透凭据或 CurseForge Key。"
   },
   "tzLabel": "北京时间",
   "site": {
     "title": "MineDeck · 我的世界 Windows 开服工具",
-    "description": "Windows 上的 Minecraft Java 版服务器管理工具。下载 Java 与服务端，在窗口里创建、导入并管理服务器。开源，MIT 协议。"
+    "description": "Windows 上的 Minecraft Java 版服务器管理工具，提供 Java 与服务端下载、服务器创建导入及本地管理。以 GNU AGPL-3.0 协议开源。"
   },
   "nav": {
     "download": "下载",
@@ -245,7 +258,7 @@
     "pending": "待填写",
     "psbPending": "审核中",
     "disclaimer": "Minecraft 是 Mojang Synergies AB 的商标。MineDeck 与 Mojang Studios、Microsoft 无关。",
-    "fonts": "字体：Fusion Pixel、Geist、Geist Mono、Noto Sans SC，均以 SIL OFL 1.1 授权，裁成子集后在本站托管。",
+    "fonts": "字体：Fusion Pixel、Geist、Geist Mono、Noto Sans SC（SIL OFL 1.1 授权）。",
     "fontLicenses": "字体许可",
     "dataAsOf": "数据更新于 {date}（北京时间）"
   },
@@ -264,7 +277,7 @@
   "log": {
     "h": "更新日志",
     "homeSub": "最近的版本",
-    "sub": "共 {n} 个版本，最近一次 {date}。时间为北京时间。",
+    "sub": "共 {n} 个版本，最近发布于 {date}（北京时间）。",
     "all": "全部",
     "stable": "稳定版",
     "betaF": "测试版",
@@ -287,7 +300,7 @@
     "noNotes": "这个版本的发布页只有自动生成的变更记录。",
     "groupCurrent": "MineDeck",
     "groupLegacy": "2.x · AutoMCHUB 时期",
-    "legacyNote": "MineDeck 原名 AutoMCHUB，2.x 版本的文件名是 AutoMCHUB.exe。从 v2.6.1 升级时，自动更新找不到改名后的文件，需要手动把 MineDeck.exe 放进原来的文件夹。",
+    "legacyNote": "MineDeck 原名 AutoMCHUB，2.x 版本可执行文件为 AutoMCHUB.exe。从 v2.6.1 及更早版本升级时，自动更新无法识别新文件名，需手动下载 MineDeck.exe 放入原文件夹。",
     "notesLang": "",
     "filterAria": "按类型筛选",
     "title": "更新日志 · MineDeck",
@@ -305,8 +318,8 @@
     "sincePrev": "距上一版 {n} 天",
     "sameDay": "与上一版同一天",
     "first": "第一个版本",
-    "newer": "已有更新的{channel} {tag}，建议使用新版",
-    "betaNote": "这是测试版，请放在单独文件夹，试已有服务器前先备份。",
+    "newer": "当前已有更新的{channel} {tag}，建议优先使用新版",
+    "betaNote": "当前版本为测试版，请放在单独文件夹运行，测试已有服务器前先备份存档。",
     "legacyNote": "这是 AutoMCHUB 时期的版本，文件名为 AutoMCHUB.exe。",
     "files": "下载文件",
     "file": "文件",
@@ -330,45 +343,49 @@
     "noFiles": "这个版本没有附件。",
     "fileDesc": {
       "exe": "Windows 程序",
-      "companion-neoforge": "AI 伙伴客户端模组（NeoForge 1.21.1）",
-      "companion-forge": "AI 伙伴客户端模组（Forge 1.20.1）",
+      "companion-neoforge": "AI 伙伴模组（NeoForge 1.21.1，客户端/服务端共用）",
+      "companion-forge": "AI 伙伴模组（Forge 1.20.1，客户端/服务端共用）",
       "sums": "所有文件的 SHA-256 列表"
     }
   },
   "download": {
     "title": "下载 · MineDeck",
-    "desc": "下载 MineDeck 稳定版与测试版，国内镜像优先，附 SHA-256 校验。",
+    "desc": "下载 MineDeck 稳定版与测试版，优先提供国内镜像下载与 SHA-256 校验。",
     "h": "下载",
-    "lead": "单个 exe，不需要安装。只提供 Windows 64 位版本。",
+    "lead": "单个 exe，免安装。支持 Windows 10 / 11 64 位。",
     "recommended": "推荐：稳定版",
     "beta": "测试版",
-    "betaDiff": "测试版带着还没进稳定版的新功能，可能还有毛病。具体多了什么，看这一版的发布说明。",
-    "betaWarn": "放在单独的文件夹里，拿已有的服务器试之前先备份。3.2.0 起，测试版默认会提示更新的测试版；3.2.0-beta.2 及更早要自己换程序。等正式版发布，可以在「设置 → 更新与关于」里更新过去。",
+    "betaDiff": "测试版包含尚未合入稳定版的功能，稳定性仍在验证中，具体变更见该版本发布说明。",
+    "betaWarn": "请放在单独文件夹运行，测试已有服务器前先备份存档。正式版发布后，可在「设置 → 更新与关于」切换回稳定版更新。",
     "mirrorBtn": "国内镜像下载",
     "githubBtn": "从 GitHub 下载",
     "notesLink": "本版更新内容",
     "published": "发布于 {date}",
     "companionH": "伙伴模组（给玩家客户端）",
-    "companionP": "AI 伙伴需要好友的客户端也装伙伴模组。按服务器的加载器和游戏版本选一个，放进客户端的 mods 文件夹。房主在「伙伴」标签里装的是服务器这一侧的，不能代替好友客户端里的这一个。",
+    "companionP": "使用 AI 伙伴时，好友客户端需安装对应加载器与游戏版本的伙伴模组，放入客户端 mods 文件夹即可（无需额外安装 PlayerEngine 或 Architectury API）。房主在服务器「扩展 → AI 伙伴」中安装的是服务端模组，不替代好友客户端文件。",
     "companionNeo": "NeoForge 1.21.1",
     "companionForge": "Forge 1.20.1",
-    "installH": "安装三步",
+    "companionShot": {
+      "what": "服务器详情「扩展 → AI 伙伴 → 好友的客户端」清单界面，区分服务端自动安装与客户端手动放置",
+      "size": "1280×800"
+    },
+    "installH": "首次运行步骤",
     "install": [
-      "把 MineDeck.exe 放进一个单独的文件夹。服务器、Java、缓存和备份默认都在这个文件夹里。",
-      "双击运行。",
-      "Windows 提示「已保护你的电脑」时，点「更多信息」，再点「仍要运行」。这个 exe 没有数字签名。"
+      "将 MineDeck.exe 放入单独的空文件夹，服务器、便携 Java、缓存与备份默认存于该文件夹内。",
+      "双击运行 MineDeck.exe。",
+      "若 Windows 弹出「已保护你的电脑」，点击「更多信息」，再点击「仍要运行」（程序未签名）。"
     ],
     "demo": "播放演示",
-    "smartAria": "SmartScreen 示意：点「更多信息」后出现「仍要运行」",
+    "smartAria": "SmartScreen 示意：点击「更多信息」后出现「仍要运行」",
     "verifyH": "校验文件",
-    "verifyP": "在 exe 所在文件夹打开 PowerShell，运行下面的命令，把输出和上面的 SHA-256 对比：",
-    "verifyNote": "每个版本的全部文件和 SHA-256 在版本详情页，也可以下载 SHA256SUMS 对照。",
-    "reqH": "系统要求与升级",
+    "verifyP": "在 exe 所在文件夹打开 PowerShell，运行以下命令并将输出结果与上方 SHA-256 对比：",
+    "verifyNote": "每个版本的全部文件与 SHA-256 见对应版本详情页，也可下载 SHA256SUMS 核对。",
+    "reqH": "系统要求与说明",
     "req": [
-      "Windows 64 位。",
-      "界面在 WebView2 窗口里；没有 WebView2 时用系统默认浏览器打开。",
-      "从 v2.6.1 及以前（文件名 AutoMCHUB.exe）升级：自动更新找不到改名后的文件，需要手动把 MineDeck.exe 放进原来的文件夹。旧的开机自启项会被删掉，需要的话在「设置 → 启动与托盘」重新打开。",
-      "卸载：开过开机自启的，先在「设置 → 启动与托盘」里关掉；然后删掉 exe 所在的文件夹和 %LocalAppData%\\MineDeck。把服务器或备份改存到了别处的，那些文件夹要另外删。"
+      "系统要求：Windows 10 / 11 64 位（音乐共享需 Windows 10 2004 及以上，单进程录音需 Windows 11）；无需预装 Java。",
+      "界面运行在 WebView2 窗口中，缺少 WebView2 时自动改用系统默认浏览器。",
+      "单文件免安装，无需管理员权限；开启开机自启仅写入当前用户启动项。",
+      "从 v2.6.1 及更早（AutoMCHUB.exe）升级或彻底卸载步骤，见文档中心「下载与安装」「数据位置、搬家与卸载」。"
     ],
     "historyH": "最近的版本",
     "channel": "渠道",
@@ -401,7 +418,7 @@
     "before": "提交前先看",
     "beforeFaq": "常见问题",
     "beforeLimits": "已知边界",
-    "beforeLatest": "最新版本 {tag} 是否已修复",
+    "beforeLatest": "查看最新版本 {tag} 修复记录",
     "noJs": "这个表单需要 JavaScript。也可以直接在 GitHub 提交 Issue。",
     "kind": "类型",
     "kinds": {
@@ -410,7 +427,7 @@
       "beta": "测试反馈"
     },
     "caseId": "测试编号",
-    "caseIdHint": "测试计划里的编号，比如 F-08；没有就写在做什么",
+    "caseIdHint": "测试计划编号（如 F-08）；无编号可填写当前操作",
     "result": "结果",
     "results": {
       "fail": "不通过",
@@ -456,7 +473,7 @@
     "contact": "联系方式（可选）",
     "contactHint": "邮箱或 QQ。只随「直接提交」发出，复制的报告和 GitHub Issue 里不含。",
     "confirm": "我已检查，报告里没有 API Key、密码和穿透凭据",
-    "warn": "不要贴 API Key、局域网密码、樱花穿透访问密钥、CurseForge Key。生成报告时会自动替换日志里的 Windows 用户名、IP 地址和常见密钥形态，可在预览里检查。",
+    "warn": "请勿填写 API Key、手机远程管理访问密码、MCP 令牌、樱花穿透访问密钥或 CurseForge Key。生成报告时会自动脱敏日志中的用户名、IP 与常见密钥形态，请在预览中核对。",
     "draft": "草稿只保存在你的浏览器里。",
     "clear": "清空",
     "preview": "报告预览",
@@ -470,25 +487,25 @@
     "wayGh": "有 GitHub 账号",
     "wayGhP": "会打开一条预填好的 Issue。有进展时你能收到通知，别人也能看到。",
     "wayNo": "没有账号",
-    "wayNoP": "直接发给 MineDeck，不用注册。作者会定期查看，整理时可能用到 AI。想收到回复，就在上面留个联系方式。",
-    "wayNoOff": "直接提交的通道还没有开通。先把报告复制或下载下来，用你知道的方式发给作者。",
+    "wayNoP": "直接发送给维护者，无需账号。反馈会定期查阅（整理过程可能使用 AI）；如需回复，请在上方填写联系方式。",
+    "wayNoOff": "直接提交通道暂未开通，请复制或下载报告后通过项目 GitHub 仓库主页或已知联系渠道发送。",
     "keep": "也可以自己留一份：",
     "githubLong": "日志过长，已复制到剪贴板，请在 Issue 中粘贴。",
     "endpointBtn": "直接提交",
     "sending": "正在发送…",
     "sent": "已收到，编号 {id}。",
     "sendFail": "发送失败：{msg}。草稿已保留，请改用「复制报告」。",
-    "copiedMsg": "报告已复制，可以发到 Issue 或群里。",
+    "copiedMsg": "报告已复制，可以粘贴到 Issue 或反馈渠道。",
     "copyManual": "无法自动复制，已选中预览文字，请按 Ctrl+C。",
-    "logsH": "日志在哪",
+    "logsH": "日志位置",
     "logsItems": [
-      "MineDeck 操作记录：程序目录的 logs\\ops",
+      "MineDeck 操作记录：程序文件夹的 logs\\ops",
       "服务器日志：服务器文件夹的 logs\\latest.log",
       "崩溃报告：服务器文件夹的 crash-reports\\",
-      "客户端日志：游戏目录的 logs\\latest.log"
+      "客户端日志：游戏文件夹的 logs\\latest.log"
     ],
-    "verH": "怎么看版本号",
-    "verP": "MineDeck 里打开「设置 → 更新与关于」。"
+    "verH": "版本号位置",
+    "verP": "在 MineDeck 中打开「设置 → 更新与关于」。"
   },
   "about": {
     "title": "关于 · MineDeck",
@@ -496,14 +513,14 @@
     "h": "关于 MineDeck",
     "introH": "项目简介",
     "intro": [
-      "MineDeck 是 Windows 上的 Minecraft Java 版服务器管理工具：下载 Java 与服务端，在窗口里创建、导入并管理服务器。",
+      "MineDeck 是用于 Windows 的 Minecraft Java 版服务器管理工具，负责下载 Java 与服务端文件，并在本机创建、导入和管理服务器。",
       "它管的是本机上的服务器进程和文件，不提供云服务器、不托管存档，也不替你购买或运营服务器。AI 功能是可选项，不填 Key 时不连接任何 AI 服务。",
       "MineDeck 原名 AutoMCHUB。{renamed} 起改名为 MineDeck，2.x 版本的文件名仍是 AutoMCHUB.exe。"
     ],
     "contribH": "作者与贡献者",
     "contribAsOf": "截至 {date}",
     "commits": "{n} 次提交",
-    "hiddenNote": "列表不含 AI 编码工具和机器人账号。",
+    "hiddenNote": "贡献者列表已排除 AI 编码工具与机器人账号。",
     "activityH": "活动",
     "activitySub": "近 52 周每天的提交数；发布日带描边。",
     "monthly": "每月发布数",
@@ -512,7 +529,7 @@
     "join": [
       {
         "t": "报告问题",
-        "d": "在站内反馈页填一张表，生成脱敏的报告。",
+        "d": "在反馈页填写表单，生成脱敏报告。",
         "to": "feedback"
       },
       {
@@ -531,6 +548,7 @@
     "starP": "截至 {date}，GitHub 上有 {n} 个 Star。",
     "licenseH": "许可证",
     "licenseP": "程序本身从 v3.2.5 起以 GNU AGPL-3.0 授权（v3.2.4 及以前的版本按 MIT）。以下为仓库 LICENSE 原文：",
+    "licenseToggle": "查看 GNU AGPL-3.0 协议全文",
     "thanksH": "致谢与第三方",
     "thanks": [
       "字体：Fusion Pixel（像素标题）、Geist、Geist Mono、Noto Sans SC，均为 SIL Open Font License 1.1。",
@@ -540,51 +558,52 @@
     "disclaimerH": "声明"
   },
   "notFound": {
-    "title": "页面不存在",
-    "p": "这个地址没有内容。",
+    "title": "404 · 页面不存在",
+    "p": "该页面地址不存在或已移动，可从首页、下载页、更新日志或文档中心继续浏览。",
     "back": "回到首页",
     "download": "下载",
     "releases": "更新日志",
+    "docs": "文档中心",
     "aria": "缺了一块的方块"
   },
   "shots": {
     "h": "截图",
-    "sub": "截图拍摄于 v2.9.0-beta.1，不包含测试版新增的界面。",
+    "sub": "以下界面截图均拍摄于 v2.9.0-beta.1，界面文字与细节可能与当前版本略有差异。",
     "items": [
       {
         "f": "01-servers.png",
-        "c": "服务器列表",
-        "alt": "服务器列表：四台服务器，含 Paper、Forge、原版和 Velocity，以及启动、停止和管理按钮"
+        "c": "服务器列表（v2.9.0-beta.1）",
+        "alt": "MineDeck v2.9.0-beta.1 服务器列表界面：显示 Paper、Forge、原版与 Velocity 服务器"
       },
       {
         "f": "02-console-banner.png",
-        "c": "控制台报错横幅",
-        "alt": "控制台顶部的报错横幅：缺少前置模组 geckolib，以及客户端模组放进了服务端"
+        "c": "控制台报错横幅（v2.9.0-beta.1）",
+        "alt": "MineDeck v2.9.0-beta.1 控制台报错横幅：提示缺少前置模组 geckolib 与客户端模组误放服务端"
       },
       {
         "f": "03-assistant.png",
-        "c": "AI 助手与确认卡片",
-        "alt": "AI 助手读了模组清单，指出客户端模组，并给出禁用该文件的确认卡片"
+        "c": "AI 助手与确认卡片（v2.9.0-beta.1）",
+        "alt": "MineDeck v2.9.0-beta.1 AI 助手读取模组清单并生成禁用客户端模组的确认卡片"
       },
       {
         "f": "04-gameai-log.png",
-        "c": "游戏内 AI 的问答记录",
-        "alt": "游戏内 AI 记录：执行了 weather clear，拒绝了 op"
+        "c": "游戏内 AI 问答记录（v2.9.0-beta.1）",
+        "alt": "MineDeck v2.9.0-beta.1 游戏内 AI 记录：执行 weather clear，拒绝 op"
       },
       {
         "f": "05-companion.png",
-        "c": "AI 伙伴",
-        "alt": "伙伴页：已连接模组，一个伙伴在采集，一个空闲，以及两块禁挖区域"
+        "c": "AI 伙伴（v2.9.0-beta.1）",
+        "alt": "MineDeck v2.9.0-beta.1 AI 伙伴页：显示已连接模组、伙伴状态与禁挖区域"
       },
       {
         "f": "06-music.png",
-        "c": "音乐共享",
-        "alt": "音乐共享：选择网易云音乐作为音源，检查清单已通过"
+        "c": "音乐共享（v2.9.0-beta.1）",
+        "alt": "MineDeck v2.9.0-beta.1 音乐共享页：显示音源选择与检查清单"
       },
       {
         "f": "07-settings-ai.png",
-        "c": "设置中的 AI 页",
-        "alt": "设置中的 AI 页：已启用 DeepSeek，测试连接成功"
+        "c": "设置中的 AI 页（v2.9.0-beta.1）",
+        "alt": "MineDeck v2.9.0-beta.1 设置中的 AI 页：已启用 DeepSeek 并通过连接测试"
       }
     ]
   },
@@ -595,34 +614,34 @@
   },
   "docs": {
     "title": "文档中心 · MineDeck",
-    "desc": "MineDeck 使用文档：开服创建、核心与 Java、日常管理、内网穿透、AI 助手与 MCP、常见报错排查与 FAQ。",
+    "desc": "MineDeck 使用文档：安装与启动、服务端核心与 Java、日常管理、内网穿透、AI 助手与 MCP、报错排查及常见问题。",
     "h": "文档中心",
-    "lead": "按使用阶段与专题查用法。需要直接按步骤上手可先看快速开始，报错看不懂可直接搜控制台提示原文。",
+    "lead": "按主题浏览使用说明，或直接搜索关键词与控制台报错原文。",
     "searchAria": "搜索文档",
-    "searchPlaceholder": "搜关键字或报错原文（如：端口、内网穿透、整合包、Java、白名单）",
-    "searchShortPlaceholder": "搜文档…",
+    "searchPlaceholder": "搜索关键词或报错原文（如 端口、Java、整合包）",
+    "searchShortPlaceholder": "搜索文档…",
     "searchClear": "清空搜索",
     "searchNoJs": "当前未启用 JavaScript，可从下方分类列表浏览全部文档。",
-    "searchEmpty": "没有找到匹配的文档，试试换个关键词，或直接到分类里找。",
+    "searchEmpty": "未找到匹配文档，可更换关键词或浏览下方分类列表。",
     "searchLoading": "正在加载搜索索引…",
-    "searchError": "搜索索引加载失败，请刷新重试或直接浏览目录。",
+    "searchError": "搜索索引加载失败，请刷新页面或浏览下方分类列表。",
     "searchCount": "找到 {n} 篇相关文档",
     "searchZhBadge": "正文为中文",
     "searchResultsAria": "搜索结果",
-    "featuredH": "热门与新手必读",
-    "featuredP": "第一次用 MineDeck 或刚碰到问题，通常从这几篇开始。",
+    "featuredH": "新手必读",
+    "featuredP": "安装、创建服务器、内网穿透与报错索引的入门文章。",
     "categoriesH": "按主题浏览",
-    "categoriesP": "所有文档均与当前发布版本的实际界面文字对应。",
+    "categoriesP": "共 8 个主题分类，界面术语与程序当前版本对应。",
     "sincePrefix": "适用",
     "sinceLabel": "{version} 起",
     "betaLabel": "测试版功能",
     "relBandH": "版本更新说明",
-    "relBandP": "每个版本的下载文件、SHA-256 与变更详情都在更新日志维护，文档不再重复。",
+    "relBandP": "各版本下载文件、SHA-256 校验值与变更详情见更新日志。",
     "relBandLink": "查看更新日志",
-    "helpQuickLink": "精简快速开始（帮助页）",
+    "helpQuickLink": "快速开始（帮助页）",
     "treeTitle": "文档目录",
     "treeAria": "文档分类导航",
-    "treeToggleHint": "点击展开 / 切换文章",
+    "treeToggleHint": "展开 / 切换",
     "allDocs": "文档首页",
     "releasesLink": "版本说明（更新日志）",
     "toc": "本页目录",
@@ -632,24 +651,24 @@
     "updatedAt": "最后更新于 {date}",
     "editOnGithub": "在 GitHub 上编辑此页",
     "translateOnGithub": "在 GitHub 上参与翻译",
-    "reportDoc": "这篇文档有问题？",
+    "reportDoc": "反馈文档问题",
     "untranslatedBadge": "暂无英文",
     "untranslatedShort": "中文",
     "untranslatedTitle": "此页尚未翻译",
-    "untranslatedBody": "这篇文档目前只有中文版本，你可以先阅读中文原文，或到 GitHub 协助翻译。",
+    "untranslatedBody": "这篇文档目前只有中文版本，可先阅读中文原文，或在 GitHub 协助翻译。",
     "untranslatedCta": "阅读中文原文",
-    "helpFaqMoved": "常见问题 FAQ 已集中迁入文档中心，支持按关键词和报错原文直接检索：",
-    "helpFaqCta": "查看完整常见问题（FAQ）",
-    "helpDataMoved": "数据目录说明、换电脑迁移、端口与彻底卸载步骤已并入文档中心：",
+    "helpFaqMoved": "Java、联机、版本渠道、备份与 AI 费用等常见问题汇总于文档中心，支持按关键词检索：",
+    "helpFaqCta": "查看常见问题",
+    "helpDataMoved": "数据文件夹结构、跨设备迁移、端口说明与完整卸载步骤见文档中心：",
     "helpDataCta": "查看数据位置、搬家与卸载",
-    "helpLimitsMoved": "完整系统要求、已知边界与实测说明在文档中心统一维护：",
-    "helpLimitsCta": "查看系统要求与已知边界",
+    "helpLimitsMoved": "完整系统要求与各模块已知边界详见文档中心：",
+    "helpLimitsCta": "查看完整系统要求与已知边界",
     "featureMoreLink": "查看详细使用文档",
     "callouts": {
       "note": "提示",
-      "tip": "实用建议",
+      "tip": "建议",
       "warning": "注意",
-      "caution": "高风险警示"
+      "caution": "警示"
     }
   }
 }

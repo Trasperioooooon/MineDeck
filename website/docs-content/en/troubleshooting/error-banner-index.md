@@ -1,138 +1,142 @@
 ---
 title: Console Error Banner Index (Search by Log Text)
-description: Reference all 13 built-in diagnostic rules and 14 banner outcomes, matching English console log keywords, header prompts, and pre-send AI diagnostics.
+description: Look up all 14 console diagnostic banner outcomes, English log keywords, header action alerts, and AI diagnostic preview behavior.
 order: 10
 since: v3.0.0
 beta: false
 featured: true
-tags: ["Error Banner", "Console", "MissingDeps", "DEDICATED_SERVER", "BindException", "UnsupportedClassVersionError", "OutOfMemoryError", "MixinApplyError", "ParsingException", "EULA", "Port Busy", "Missing Dependencies", "Wrong Java", "JVM Option"]
+tags: ["Error Banner", "Console", "MissingDeps", "DEDICATED_SERVER", "BindException", "UnsupportedClassVersionError", "OutOfMemoryError", "MixinApplyError", "ParsingException", "EULA", "Port Busy", "Missing Prerequisites", "Wrong Java", "JVM Option"]
 updated: 2026-11-18
 aliases: []
 draft: false
 ---
 
-When a server fails to boot, crashes, or kicks a friend over mismatched mods, the Console tab displays a diagnostic banner automatically—no AI required. Under the hood there are 13 rule analyzers ("Wrong Java version" and "Unsupported JVM option" share one analyzer with two distinct outcomes, giving 14 rows below). Search this page using raw English keywords from your server log.
+When a server fails to launch, crashes, or kicks a player due to mismatched mods, the **「控制台」** (Console) tab matches 14 common failure patterns automatically without AI. Search this page using raw English log keywords.
 
-![Console top error banner and recovery actions (captured in v2.9.0-beta.1)](../../../../docs/images/02-console-banner.png)
+![Console top error banner and recovery actions (captured in v2.9.0-beta.1; in v3.2.9 header buttons use Open Folder and detail tabs are grouped into 7 tabs)](../../../../docs/images/02-console-banner.png)
 
-> [!TIP]
-> With a global AI provider enabled, banners show **「让 AI 分析」** (Ask AI to Analyze). It collects a compact diagnostic bundle (~120 tail console lines trimmed by size, not the full file) and opens **「发给 AI 之前，先看一眼」** (Preview before sending to AI) where you can inspect **「展开查看要发送的排错资料」**; after sending, **「实际发给 AI 的内容」** stays visible in chat.
+> [!SHOT]
+> Capture: v3.2.9 console error banner expanded ("View details & fixes"), showing the "Ask AI to Analyze" button, 7 detail tabs, and header "Open Folder" button
+> Recommended size: 1440×900
+
+> [!NOTE]
+> With a global AI provider configured, banners show **「让 AI 分析」** (Ask AI to Analyze). Clicking it bundles redacted context (~120 tail console lines trimmed by size) and opens **「发给 AI 之前，先看一眼」** (Preview before sending to AI) where you can expand **「展开查看要发送的排错资料」**; after sending, **「实际发给 AI 的内容」** stays visible in chat.
 >
-> **「复制报错信息」** (Copy Error Info) appears on header startup-failure alerts and generic error modals rather than the banner itself—use that or the [Feedback](/feedback/) page when sharing full raw errors.
+> **「复制报错信息」** (Copy Error Info) appears in header startup-failure alerts and error detail modals rather than on the banner itself; use it or the [Feedback](/feedback/) page when sharing raw error output.
 
 ## Quick Reference Table {#overview}
 
-| Banner Title | Common English Log Keywords | Typical Fix Entry |
+| Banner title | Common English log keywords | Action entry |
 | --- | --- | --- |
-| Missing Dependencies (**缺少前置模组**) | `MISSING` / `Missing or unsupported mandatory dependencies` | Server **Mods** tab / fetch library from Modrinth |
-| Client Mod on Server (**客户端模组放进了服务端**) | `Attempted to load class ... for invalid dist DEDICATED_SERVER` | Server **Mods** → **Disable** (**停用**) |
-| Wrong Loader (**装错加载器**) | `is a Fabric mod` / `Bukkit` / `Could not load '.jar'` / `plugin.yml` | Replace with matching loader build |
-| Duplicate Mods (**重复模组**) | `Found duplicate mods` / `present in multiple files` | Keep newest version; Disable or Delete older copy |
-| Incompatible Mods (**模组之间声明不兼容**) | `Incompatibilities between mods` / `is incompatible with` | Disable one of the conflicting mods |
-| Mixin Conflict (**Mixin 冲突**) | `MixinApplyError` / `InvalidMixinException` / `MixinTransformerError` | Update affected mods or disable newly added overlapping mod |
-| Wrong Java Version (**Java 版本不对**) | `UnsupportedClassVersionError` / `class file version` / `URLClassLoader` | **「设置 → 启动与内存」** → switch Java |
-| Unsupported JVM Option (**JVM 参数不被支持**) | `Unrecognized VM option` / `Could not create the Java Virtual Machine` | **「设置 → 启动与内存」** → remove invalid flag |
-| Port Busy (**端口被占**) | `FAILED TO BIND TO PORT` / `Address already in use` / `BindException` | Header **「改端口」** or close conflicting app |
-| Out of Memory (**内存不够**) | `OutOfMemoryError` / `Could not reserve enough space for object heap` | **「设置 → 启动与内存」** → adjust heap |
-| Frozen / Watchdog Kill (**卡死被看门狗关掉**) | `A single server tick took ... seconds` / `server will forcibly shutdown` | Inspect `Server thread` stack in crash report; update lagging mod or lower view distance |
-| EULA Not Accepted (**没同意 EULA**) | `You need to agree to the EULA in order to run the server` | Read EULA and manually edit `eula.txt` |
-| Client Mod Mismatch (**好友进不来**) | `Mod rejections` / `mismatched mod channel list` / `incompatible voice chat version` | Sync friend's client loader/mods/voicechat version |
-| Broken Config File (**配置文件被改坏**) | `Failed loading config file` / `nightconfig.core.io.ParsingException` / `Invalid TOML` | Back up and delete malformed config to regenerate |
+| 缺少前置模组 (Missing Prerequisite Mods) | `MISSING` / `Missing or unsupported mandatory dependencies` | Server **「模组」** (Mods) top alert / search via **「待装清单」** (Install List) |
+| 客户端模组放进了服务端 (Client-Only Mod on Server) | `Attempted to load class ... for invalid dist DEDICATED_SERVER` | Server **「模组」** → **「停用」** (Disable) |
+| 装错加载器 (Wrong Loader) | `is a Fabric mod` / `Bukkit` / `Could not load '.jar'` / `plugin.yml` | Replace with matching loader and game version |
+| 重复模组 (Duplicate Mods) | `Found duplicate mods` / `present in multiple files` | Keep newest version; **「停用」** or **「删除」** older copy |
+| 模组之间声明不兼容 (Incompatible Mods) | `Incompatibilities between mods` / `is incompatible with` | Disable one conflicting mod |
+| Mixin 冲突 (Mixin Conflict) | `MixinApplyError` / `InvalidMixinException` / `MixinTransformerError` | Update mods and loader, or disable newly added overlapping mod |
+| Java 版本不对 (Wrong Java Version) | `UnsupportedClassVersionError` / `class file version` / `URLClassLoader` | **「设置 → 启动与内存」** → switch Java |
+| JVM 参数不被支持 (Unsupported JVM Option) | `Unrecognized VM option` / `Could not create the Java Virtual Machine` | **「设置 → 启动与内存」** → remove invalid flag |
+| 端口被占 (Port Busy) | `FAILED TO BIND TO PORT` / `Address already in use` / `BindException` | Header **「改端口」** or close conflicting program |
+| 内存不够 (Out of Memory) | `OutOfMemoryError` / `Could not reserve enough space for object heap` | **「设置 → 启动与内存」** → adjust heap |
+| 卡死被看门狗关掉 (Frozen / Watchdog Kill) | `A single server tick took ... seconds` / `server will forcibly shutdown` | Inspect `Server thread` stack; update lagging mod or lower view distance |
+| 没同意 EULA (EULA Not Accepted) | `You need to agree to the EULA in order to run the server` | Read EULA and manually edit `eula.txt` |
+| 好友进不来（模组对不上） (Client Mod Mismatch) | `Mod rejections` / `mismatched mod channel list` / `incompatible voice chat version` | Align friend's client loader, mods, and voice chat version |
+| 配置文件被改坏 (Broken Config File) | `Failed loading config file` / `nightconfig.core.io.ParsingException` / `Invalid TOML` | Back up and delete or repair malformed config file |
 
 ---
 
-## 1. Missing Dependencies {#missing-deps}
+## 1. Missing Prerequisite Mods (`缺少前置模组`) {#missing-deps}
 
-- **Clue**: Missing required library mod or incompatible dependency version range.
+- **Clue**: A required prerequisite mod is missing, or the installed version falls outside the required range.
 - **Fix**:
-  1. Read the listed missing mod ID(s) and dependents in the banner.
-  2. Search and install that dependency from the server's **Mods** tab (or run a queue dependency check), or upgrade an outdated version.
-  3. Share newly installed server mods/libraries with joining friends too.
+  1. Check the missing mod IDs and the mods requesting them in the banner.
+  2. Open **「模组」** (Mods), check the top missing-prerequisite alert if displayed, and search and install the required mod via **「待装清单」** (Install List); replace mismatched versions with compatible builds.
+  3. Share newly installed server mods and prerequisites with joining friends too.
 
-## 2. Client-Only Mod on Server {#client-only}
+## 2. Client-Only Mod on Server (`客户端模组放进了服务端`) {#client-only}
 
 - **Clue**: `Attempted to load class ... for invalid dist DEDICATED_SERVER`
-- **Cause**: Client-side minimap, HUD, shader, audio, or UI mods dropped into server `mods/` (MineDeck whitelists the harmless `PlayerEngine` server probe warning used by AI Companions).
-- **Fix**: Stop the server, find the mod in **Mods**, and click **「停用」** (Disable, renames to `.jar.disabled`)—friends keep it on their clients.
+- **Cause**: Client-only mods (minimaps, HUD, shaders, audio enhancers) were dropped into server `mods/` (MineDeck automatically ignores the harmless `PlayerEngine` server probe notice used by AI Companions).
+- **Fix**: Stop the server, open **「模组」** (Mods), and click **「停用」** (Disable, renames to `.jar.disabled`); players keep the mod on their clients.
 
-## 3. Wrong Loader {#wrong-loader}
+## 3. Wrong Loader (`装错加载器`) {#wrong-loader}
 
 - **Clue**: `File ... is a Fabric mod` / `for Minecraft Forge or an older version of NeoForge` / `plugin.yml not found` / `is a Bukkit or Bukkit-implementor`
 - **Cause**: Mixing Fabric/Forge/NeoForge jars or putting mods into a Paper `plugins/` folder.
-- **Fix**: Disable/delete the mismatched file and install the build targeting your exact server loader and MC version.
+- **Fix**: Disable or delete the mismatched file and install the build matching your core and Minecraft version.
 
-## 4. Duplicate Mods {#duplicate-mods}
+## 4. Duplicate Mods (`重复模组`) {#duplicate-mods}
 
 - **Clue**: `Found duplicate mods`, `Mod ... is present in multiple files`
-- **Cause**: Two copies or versions of the same mod ID left in `mods/`.
-- **Fix**: Stop the server, keep the newer version, and **Disable** or **Delete** the older jar.
+- **Cause**: Two copies or versions of the same mod ID remain in `mods/`.
+- **Fix**: Stop the server, keep the newer version, and click **「停用」** (Disable) or **「删除」** (Delete) on the older jar.
 
-## 5. Declared Incompatible Mods {#incompatible-mods}
+## 5. Declared Incompatible Mods (`模组之间声明不兼容`) {#incompatible-mods}
 
 - **Clue**: `Incompatibilities between mods`, `Found incompatible mods`, `Mod A is incompatible with B`
-- **Fix**: Keep one and disable the other in the **Mods** tab.
+- **Fix**: Keep one mod and disable the other on the **「模组」** (Mods) tab.
 
-## 6. Mixin Conflict {#mixin}
+## 6. Mixin Conflict (`Mixin 冲突`) {#mixin}
 
 - **Clue**: `MixinApplyError`, `InvalidInjectionException`, `InvalidMixinException`, `MixinTransformerError`, `FAILED during APPLY`
-- **Cause**: Two mods patch the same game class or an outdated loader build misses an expected target.
-- **Fix**: Update the mod and loader to recent builds for your MC version; if unresolved, disable recently added overlapping mods one by one.
+- **Cause**: Two overlapping mods patch the same target class, or an outdated loader build misses a target.
+- **Fix**: Update affected mods and the loader to recent builds for your Minecraft version; if unresolved, disable recently added overlapping mods one by one.
 
-## 7. Wrong Java Version {#java-version}
+## 7. Wrong Java Version (`Java 版本不对`) {#java-version}
 
 - **Clue**: `UnsupportedClassVersionError: ... class file version ... only recognizes class file versions up to ...`, `ClassLoaders$AppClassLoader cannot be cast to class java.net.URLClassLoader`, `Mod ... is missing a feature it requires to run`
-- **Typical mapping**: `1.16.5` and older Forge require **Java 8**; `1.18–1.20.4` use **Java 17**; `1.20.5–1.21` use **Java 21**; `26.1+` use **Java 25** (some mods explicitly require newer Java than vanilla).
-- **Fix**: Open **「设置 → 启动与内存」** and switch to or download the suggested Java version. If a portable runtime folder in `runtimes/` got corrupted mid-extract, delete that version folder and re-download.
+- **Typical mapping**: `1.16.5` and older use **Java 8**; `1.18–1.20.4` use **Java 17**; `1.20.5–1.21.x` use **Java 21**; `26.1+` use **Java 25** (some mods explicitly require newer Java than vanilla).
+- **Fix**: Open **「设置 → 启动与内存」** (Settings → Launch & Memory) and switch to or download the suggested Java version. If a portable runtime folder in `runtimes/` got corrupted, delete that version folder and re-download.
 
-## 8. Unsupported JVM Option {#jvm-option}
+## 8. Unsupported JVM Option (`JVM 参数不被支持`) {#jvm-option}
 
 - **Clue**: `Unrecognized VM option '...'` / `Unrecognized option:` + `Could not create the Java Virtual Machine`
-- **Cause**: Copying legacy GC flags (or typos) incompatible with the active Java version.
-- **Fix**: Open **「设置 → 启动与内存」** and remove the flagged JVM argument, or switch Java versions.
+- **Cause**: Incompatible legacy GC flags or typos in Extra JVM Arguments.
+- **Fix**: Open **「设置 → 启动与内存」** (Settings → Launch & Memory) and remove the flagged JVM argument, or switch Java versions.
 
-## 9. Port Busy {#port-in-use}
+## 9. Port Busy (`端口被占`) {#port-in-use}
 
 - **Clue**: `**** FAILED TO BIND TO PORT`, `Address already in use`, `java.net.BindException`, `Unable to initialize query/rcon`
-- **Cause**: Another running server, leftover process, or third-party app holds the port. If logs specify `Unable to initialize query` or `Unable to initialize rcon` / `RCON`, the Query or RCON port is busy rather than the player game port.
-- **Fix**: Port change buttons appear in the **header startup-failure prompt** rather than the banner:
-  - If another MineDeck server holds the port and an open suggestion is computed, the header offers **「改成 N 并启动」** (Switch to N and Start), saving `server-port` and launching—share the new port with friends.
+- **Cause**: Leftover processes, two servers using the same port simultaneously, or another program / OS reserved range holding the port. If logs specify `Unable to initialize query` or `Unable to initialize rcon` / `RCON`, the Query or RCON port is busy rather than the player game port.
+- **Fix**: Port-fix buttons sit in the **header startup-failure notice bar** rather than the banner:
+  - When another MineDeck server claims the port and an available port suggestion exists, the header shows **「改成 N 并启动」** (Switch to N and Start), saving `server-port` and booting (friends must use the updated port).
   - Otherwise, click **「改端口」** (Change Port) to jump to `server-port` in **「设置 → 常用」** (or close the conflicting program).
-  - For Query/RCON conflicts, update **「Query 端口」** (`query.port`) or **「RCON 端口」** (`rcon.port`) under Settings—even if the generic rule mentions `server-port`, follow whichever port (`query` vs `RCON`) the log names.
+  - For Query/RCON conflicts, update `query.port` or `rcon.port` under **「设置 → 常用」** so the player join address stays unchanged.
 
-## 10. Out of Memory {#out-of-memory}
+## 10. Out of Memory (`内存不够`) {#out-of-memory}
 
 - **Clue**:
-  - Fail to launch: `Could not reserve enough space for ... object heap`, `There is insufficient memory for the Java Runtime Environment to continue`, `Invalid maximum heap size`
-  - Crash mid-run: `OutOfMemoryError: Java heap space` / `GC overhead limit exceeded` / `Metaspace`
+  - Launch failure: `Could not reserve enough space for ... object heap`, `There is insufficient memory for the Java Runtime Environment to continue`, `Invalid maximum heap size`
+  - Runtime crash: `OutOfMemoryError: Java heap space` / `GC overhead limit exceeded` / `Metaspace`
 - **Fix**:
-  - Cannot allocate heap on launch: Lower Max Memory in **「设置 → 启动与内存」** (leave `1–2 GB` headroom below free system RAM) or close heavy background apps.
-  - Runtime `Java heap space`: Raise Max Memory (large modpacks often need `6144–8192 MB`).
-  - `Metaspace`: Remove restrictive `-XX:MaxMetaspaceSize` flags from JVM args and increase total memory slightly.
+  - Launch heap allocation failure: Lower Max Memory under **「设置 → 启动与内存」** (leave `1–2 GB` headroom below available RAM) or close memory-heavy programs.
+  - Runtime `Java heap space`: Increase Max Memory (heavy modpacks typically need `6144–8192 MB`).
+  - `Metaspace`: Remove restrictive `-XX:MaxMetaspaceSize` flags from Extra JVM Arguments and raise total memory slightly.
 
-## 11. Frozen / Watchdog Shutdown {#watchdog}
+## 11. Frozen / Watchdog Shutdown (`卡死被看门狗关掉`) {#watchdog}
 
 - **Clue**: `A single server tick took ... seconds (should be max 0.05)`, `Considering it to be crashed, server will forcibly shutdown`
 - **Cause**: A single server tick exceeded the watchdog timeout (default `60000` ms).
 - **Fix**:
-  - Check the `Server thread` stack inside `crash-reports/` to locate the lagging mod and update or disable it.
-  - Reduce **View Distance** (`view-distance`) and **Simulation Distance** (`simulation-distance`) in **「设置 → 常用」**.
-  - Only as a last resort, set `max-tick-time` to `-1` to disable watchdog kills (hung servers will then no longer auto-shutdown/restart).
+  - Inspect the `Server thread` stack trace in `crash-reports/` to locate the lagging mod and update or disable it.
+  - Lower `view-distance` and `simulation-distance` under **「设置 → 常用」** (Settings → Common).
+  - Only when needed for troubleshooting, set `max-tick-time` to `-1` to disable watchdog kills (hung servers will no longer forcibly shut down or trigger crash auto-restart).
 
-## 12. EULA Not Accepted {#eula}
+## 12. EULA Not Accepted (`没同意 EULA`) {#eula}
 
 - **Clue**: `You need to agree to the EULA in order to run the server`
-- **Fix**: Read the official Mojang EULA (`https://aka.ms/MinecraftEULA`), then **manually** edit `eula.txt` inside the server folder from `eula=false` to `eula=true` and restart (MineDeck and AI tools never accept the EULA on your behalf).
+- **Fix**: Read the official Mojang EULA (`https://aka.ms/MinecraftEULA`), then manually edit `eula.txt` inside the server folder from `eula=false` to `eula=true` and restart. The AI Assistant and MCP never accept the EULA on your behalf.
 
-## 13. Client Mod Mismatch (Friends Cannot Join) {#client-mismatch}
+## 13. Client Mod Mismatch (`好友进不来（模组对不上）`) {#client-mismatch}
 
-- **Severity**: Warning (yellow; server keeps running while mismatched clients are kicked).
+- **Severity**: Warning (yellow; server continues running while mismatched clients disconnect on join).
 - **Clue**: `Channel of mod ... failed to connect`, `You are trying to connect to a server that is running Forge/NeoForge, but you are not`, `has incompatible voice chat version`, `Mod rejections`, `mismatched mod channel list`
 - **Fix**:
-  - Ensure friends launch the same loader (not Vanilla into Forge/NeoForge/Fabric) and exact same mods.
-  - For `Simple Voice Chat` (`voicechat`), align protocol versions between client and server; if AI Companions are enabled, friends also need the Companion Mod jar.
+  - Ensure friends launch the matching loader and identical mod versions as the server.
+  - For `Simple Voice Chat` (`voicechat`), align protocol versions between client and server; if AI Companions are enabled, friends also need the matching Companion Mod jar.
 
-## 14. Broken Config File {#broken-config}
+## 14. Broken Config File (`配置文件被改坏`) {#broken-config}
 
 - **Clue**: `Failed loading config file ...`, `nightconfig.core.io.ParsingException`, `Invalid TOML`
-- **Cause**: Syntax mistake (missing quote, bracket, or `=`) from editing `.toml` / `.json` in `config/` or `serverconfig/`.
-- **Fix**: Stop the server, back up the broken file, delete or reset it so the mod regenerates defaults on launch—or repair the syntax line indicated in the error log.
+- **Cause**: Syntax mistakes (missing quote, bracket, or `=`) in `.toml` / `.json` files inside `config/` or `serverconfig/`.
+- **Fix**: Stop the server, back up the broken file, delete it so defaults regenerate on boot, or fix the syntax error line indicated in the log.

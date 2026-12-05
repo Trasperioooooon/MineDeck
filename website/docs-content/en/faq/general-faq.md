@@ -13,51 +13,65 @@ draft: false
 
 Quick answers to the most common questions when starting out or maintaining a server with MineDeck.
 
-## Do I need to install Java beforehand? {#java}
+## Automatic Java Detection and Portable Runtimes {#java}
 
-No. On startup MineDeck scans system Java installations (`JAVA_HOME`, `PATH`, registry, common install paths). If a matching version exists, it reuses it; otherwise it automatically downloads a portable runtime into `runtimes/java-{major}/` without touching system environment variables.
+Pre-installing Java is not required. On startup, MineDeck scans system Java installations (`JAVA_HOME`, `PATH`, registry, and common install paths). If a matching version exists, it reuses it; otherwise it downloads a portable runtime into `runtimes/java-{major}/` inside the app folder without modifying system environment variables.
 
-## Why is whitelist off by default on new servers? {#whitelist}
+> [!CAUTION]
+> Do not manually delete the `runtimes` folder inside the app folder. Servers pointing to that runtime fail to start if it is removed; re-select or re-download Java under **「设置 → 启动与内存」** (Settings → Startup & Memory) if deleted or damaged.
 
-Starting in `v3.2.0`, the initial wizard defaults whitelist to off so newcomers aren't locked out when testing locally. **As soon as you expose a server over public tunnels or share it broadly**, turn whitelist on in the server's **「玩家」** tab and add trusted usernames.
+## Supported Minecraft Versions and Server Cores {#cores}
 
-## How do friends on another network join? {#remote-play}
+MineDeck supports Minecraft **1.12.2 through current releases including `26.x`** across **12 server cores**, plus direct import of Modrinth (`.mrpack`), CurseForge (`.zip`), and pre-built server archives (see [Create a Server from Scratch](../server-setup/create-server.md)):
 
-- **Same Wi-Fi / LAN**: No tunnel needed—send your friends the `LAN-IP:port` join address shown in the server header or card (allow Java through Windows Firewall on first start).
-- **Different networks**: Add a tunnel under **「内网穿透」** (OpenFrp, SakuraFrp, or custom `frps`), bind it to the server with **Follow server start** enabled, start the server, and send friends the public address.
-
-## Why can't friends connect over LAN to a newly created server? {#firewall}
-
-There are two common causes:
-
-1. **Windows Firewall is blocking inbound connections**: The first time you start a server, Windows Firewall usually pops up a security alert—be sure to allow it and click **Allow access**. If you previously clicked Cancel, go to Windows Firewall and allow the corresponding `java.exe` through Private and Public networks.
-2. **The management address was used instead of the join address**: Port `27333` is MineDeck's own web and mobile remote management (**「手机远程管理」**) address. Friends joining the game need to connect to the server's own game port (usually `25565`, or the join address shown under **「连接地址」** in the server header).
-
-## Which versions and cores are supported? {#cores}
-
-Minecraft **1.12.2 through current releases including `26.x`** across **12 server cores**:
 - Vanilla, Paper, Purpur, Leaves, Folia
 - Fabric, NeoForge, Forge (Quilt is not supported)
-- Mohist, Taiyitist, formerly Banner (note: paths cannot contain Chinese or non-ASCII characters)
-- Velocity & Waterfall proxies
+- Mohist, Taiyitist (formerly Banner; server folder paths cannot contain non-ASCII characters)
+- Velocity and Waterfall proxies
 
-## The server failed to start — where should I check first? {#crashes}
+## Whitelist Defaults to Off on New Servers {#whitelist}
 
-Open the **「控制台」** tab and check the top **error banner** first. MineDeck recognizes 14 common startup/connection failures offline (missing dependencies, client-only mods in server `mods/`, wrong loader, duplicate mods, incompatible mods, Mixin errors, wrong Java, unsupported JVM flags, port busy, OOM, watchdog hang, EULA, client mod mismatch, broken TOML/config). If AI is configured, click **「让 AI 分析」** for deeper log analysis.
+Minecraft 26.3+ servers enable the whitelist by default upstream. Since `v3.2.0`, MineDeck's Create, Import Modpack, and Open with Existing Map flows provide a **「只允许白名单里的玩家进入」** (Allow only whitelisted players to join) toggle defaulting to off so local testing stays unobstructed (handover pack imports keep pack settings, and adopting existing servers keeps their existing state). Before opening a server publicly, enable the whitelist in the **「玩家」** (Players) tab and add allowed usernames.
 
-## Do backups include mods, plugins, or configs? {#backups}
+## Cross-Network and LAN Multiplayer Setup {#remote-play}
 
-No. **World backups archive the world folder only** (never mods, plugins, or configs). To migrate or back up a full server setup, export a `.mdpack` package from the server menu.
+- **Same LAN / Wi-Fi**: No tunnel is needed—share the `LAN-IP:port` shown in the server header or card (allow Java through Windows Firewall on first start).
+- **Different networks**: Add an OpenFrp, SakuraFrp, or custom `frps` tunnel under **「内网穿透」** (Tunnels), link it to the target server with **「跟随服务器启动」** (Start with server) enabled, start the server, and share the tunnel card's public join address. See [Tunnels and Platform Accounts](../networking/tunnels-and-accounts.md).
 
-## Will AI change files silently or cost money by itself? {#ai-cost}
+## Troubleshooting Failed LAN Connections {#firewall}
 
-AI features are completely optional—until you enter a provider and API key, MineDeck never contacts AI services or fetches pricing data. When enabled, charges depend on your chosen provider and API key (local **Ollama** runs free on your PC). Read actions execute immediately, while writes and restarts always show an approval card in **「AI 助手」** requiring your click first.
+Two common causes prevent friends on the same LAN from joining a new server:
 
-## What must friends install for AI Companions or Music Sharing? {#friends-mods}
+1. **Windows Firewall blocks inbound connections**: Click **Allow access** when Windows Firewall prompts on first server launch. If previously canceled, open Windows Firewall and allow the corresponding `java.exe` through Private and Public networks.
+2. **Using the remote management port instead of the game port**: Port `27333` serves MineDeck's web console and **「手机远程管理」** (Phone Remote Management). Players join using the server's own game port (usually `25565`, or the address under **「连接地址」** (Join Address) in the server header).
 
-- **AI Companions** (NeoForge `1.21.1` / Forge `1.20.1`): Friends only need the matching `minedeck-companion-*.jar` from the [Download](/download/) page (they do **not** need PlayerEngine or Architectury API unless another mod requires them; modpack servers still require matching pack mods).
-- **Music Sharing** (NeoForge `1.20.5+` / Forge `1.20.1+` / Mohist `1.20.1+`): Both server and joining players install matching versions of **Simple Voice Chat**; MineDeck installs the bridge mod on the server side only. Cross-network players also need a UDP voice tunnel bound to the server.
+## Diagnosing Startup Failures with the Error Banner {#crashes}
 
-## Stable vs Beta channels {#channels}
+Open the **「控制台」** (Console) tab and check the top **error banner** first. MineDeck includes 13 built-in offline diagnostic rules covering 14 common startup and connection failures (wrong Java version and unsupported JVM flags share one rule), detecting missing prerequisites, client-only mods in server `mods/`, wrong loaders, duplicate or incompatible mods, Mixin errors, busy ports, OOM, watchdog hangs, EULA prompts, client mod mismatches, and broken config/TOML files—see [Console Error Banner Index](../troubleshooting/error-banner-index.md). If an AI provider is configured, click **「让 AI 分析」** (Ask AI to Analyze) or open **「AI 助手」** (AI Assistant).
 
-Use **Stable** for long-term worlds. Test **Beta** builds inside a separate clean folder with backed-up worlds. Since `v3.2.0`, switch between Stable and Latest (including betas) in **「设置 → 更新与关于」**, and stop all running servers before updating MineDeck.
+## AI Feature Billing and Confirmation Safeguards {#ai-cost}
+
+- **No requests without setup**: Until you configure an AI provider and API Key, MineDeck sends zero AI requests and downloads no pricing data; all core server management functions work offline.
+- **Billing and daily caps**: Paid API usage bills to your configured provider account (local **Ollama** runs free on your PC), with per-feature daily token caps and cost estimates inside MineDeck.
+- **Manual confirmation for writes**: Read actions execute immediately, while config edits, Java changes, restarts, and mod edits always generate an approval card in **「AI 助手」** (AI Assistant) requiring your click first. `In-Game AI` responds only to authorized players with high-risk commands such as `op` and `execute` disabled, and `eula.txt` always requires human agreement.
+
+## Client Requirements for AI Companions and Music Sharing {#friends-mods}
+
+- **AI Companions** (NeoForge `1.21.1` and Forge `1.20.1`): Hosts deploy server components via **「安装」** (Install) under **「扩展 → AI 伙伴」** (Extensions → AI Companions); **joining friends only need the matching `minedeck-companion-*.jar` inside their client `mods` folder** from the [Download](/download/) page (they do **not** need `PlayerEngine` or `Architectury API` unless another mod requires them; modpack servers still require matching pack mods).
+- **Music Sharing** (NeoForge `1.20.5+`, Forge `1.20.1+`, and Mohist `1.20.1+`): Both server and joining players need matching versions of **Simple Voice Chat**; MineDeck installs the bridge mod on the server side only. Windows 10 captures system-wide audio mix (Windows 11 supports single-app capture), and cross-network players also need a UDP voice tunnel linked to the server.
+
+## Backup Scope vs. Server Package Export {#backups}
+
+World backups do not include mods, plugins, or config files. Hot backups and restores under **「世界与备份 → 备份」** (Worlds & Backups → Backups) archive only the active world save folder. To migrate or hand over a complete server (world save, `mods`, `plugins`, and configs), use **「···」→「导出交接包…」** (Export Package…) from the server menu.
+
+## UI Label Updates Since v3.2.0-beta.3 {#terms}
+
+The following interface labels were renamed starting in `v3.2.0-beta.3`:
+
+- The former "Mod Cart" became **「待装清单」** (Install Queue), and separate resource/cart pages merged into the **「插件」** (Plugins), **「模组」** (Mods), and **「插件和模组」** (Plugins & Mods) tabs.
+- Former "Pending Files" entries were renamed **「没装上的文件」** (Uninstalled Files), persisting in the server header across restarts until resolved.
+- The former "Allow LAN Access" settings section became **「设置 → 手机远程管理」** (Settings → Phone Remote Management).
+
+## Stable vs. Beta Release Channels {#channels}
+
+Use **Stable** for long-term worlds. Test **Beta** builds in a separate clean folder with backed-up world saves. Switch between Stable and Latest (including betas) under **「设置 → 更新与关于」** (Settings → Updates & About), stop all running servers before updating MineDeck, and check [Download & Install (Including SmartScreen)](../getting-started/download-install.md) for channel and SmartScreen details.

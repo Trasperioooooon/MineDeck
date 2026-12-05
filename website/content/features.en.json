@@ -1,7 +1,7 @@
 {
  "title": "Features",
- "desc": "What MineDeck does: creating servers, maps, modpacks, mods, console, backups, tunnels, plus optional AI and music sharing.",
- "lead": "Each section starts with what you can do; open the details for the rest. Everything described here is in stable {stable}. The MineDeck interface is in Chinese, so labels are given with the Chinese text you will see on screen.",
+ "desc": "MineDeck features: 12 server types, Java management, modpack and server pack import, handover packs, map import, install list, console, players, backups, toolbox, tunnels, remote admin, and optional AI and music sharing.",
+ "lead": "All features listed below are included in stable {stable}. The Windows app interface is in Chinese, so UI labels include the original Chinese text.",
  "toc": "On this page",
  "moreDetails": "More details",
  "shotsLabel": "Screenshots",
@@ -10,301 +10,349 @@
    "id": "cores",
    "h": "Server types",
    "icon": "server",
-   "lead": "Twelve server types can be created directly, from vanilla to modded and plugin servers and proxies.",
+   "lead": "Create 12 server types directly, covering vanilla, plugin servers, modded servers, hybrid cores, and proxies.",
    "points": [
-    "Vanilla. Plugin servers: Paper, Purpur, Leaves, Folia. Mod loaders: Fabric, Forge, NeoForge. Mods and plugins together: Mohist, Taiyitist (formerly Banner). Proxies: Velocity, Waterfall.",
-    "Minecraft versions from 1.12.2 on, including the year-numbered 26.x. The version list is read from the official manifests, so new versions show up on their own."
+    "Vanilla. Plugin: Paper, Purpur, Leaves, Folia. Modded: Fabric, Forge, NeoForge. Hybrid mods and plugins: Mohist, Taiyitist (formerly Banner). Proxies: Velocity, Waterfall.",
+    "Supports Minecraft 1.12.2 through 26.x, reading version lists from upstream manifests."
    ],
    "details": [
-    "Which versions each type offers comes from that project's own version list. NeoForge lists the releases from 1.20.2 on; if a version has no NeoForge build yet, you are told at the build step.",
-    "Proxies have no EULA and no server.properties. Velocity always uses Java 21 and Waterfall Java 17.",
-    "Mohist and Taiyitist (formerly Banner) need a folder path without non-English characters."
+    "Available versions per server type follow each project's own manifest. NeoForge lists releases from 1.20.2 on and reports at the build step if a build is not yet published.",
+    "Proxies have no EULA and no server.properties. Velocity always uses Java 21 and Waterfall always uses Java 17.",
+    "Mohist and Taiyitist (formerly Banner) require a server folder path containing ASCII characters only."
    ]
   },
   {
    "id": "java",
    "h": "Versions and Java",
    "icon": "java",
-   "lead": "You do not need to install Java. MineDeck picks the right one for the game version, uses it if the PC already has it, and otherwise downloads a copy for its own use.",
+   "lead": "Selects the matching Java version automatically, reusing an existing installation or downloading a portable copy.",
    "points": [
-    "The usual mapping: Java 8 before 1.17, 16 for 1.17, 17 for 1.18 to 1.20.4, 21 for 1.20.5 to 1.21, and 25 from 26.1 on. What the game version itself declares takes precedence.",
-    "The downloaded Java lives in the program folder. It does not change system environment variables or touch the Java you already have.",
-    "Each server can switch Java under Settings → Startup and memory (设置 → 启动与内存). If a mod in a modpack needs a newer Java you are told, but starting is not blocked."
+    "Default mapping: Java 8 before 1.17, 16 for 1.17.x, 17 for 1.18 to 1.20.4, 21 for 1.20.5 to 1.21.x, and 25 from 26.1 on (version metadata takes precedence).",
+    "Portable Java runtimes are saved in runtimes/java-{major}/ inside the program folder without altering system environment variables or existing Java installs.",
+    "Each server can switch Java under Settings → Startup and memory (设置 → 启动与内存); modpacks declaring a newer Java trigger a notice without blocking launch."
    ],
    "details": [
-    "At launch MineDeck scans for installed Java in the background: the registry, JAVA_HOME, PATH and common install folders.",
-    "Download order: the Tsinghua TUNA mirror of Adoptium, then Adoptium itself, then Mojang's official runtime. The first two addresses are fixed and do not follow the download-source setting.",
-    "Under Settings → Java runtimes (设置 → Java 运行时) you can scan again or add a java.exe from this PC."
-   ]
+    "Scans the Windows registry, JAVA_HOME, PATH, and common install folders in the background at startup.",
+    "Download order: Tsinghua TUNA Adoptium mirror, Adoptium official API, then Mojang official runtime. Selecting Official under Settings → Download and network (设置 → 下载与网络) skips the TUNA mirror.",
+    "Under Settings → Java runtimes (设置 → Java 运行时), you can rescan, register a local java.exe, or uninstall and clean up portable Java downloads (blocked if in use or containing symlinks/junctions)."
+   ],
+   "placeholder": {
+    "what": "Settings -> Java runtimes (设置 -> Java 运行时) listing detected system and portable Java runtimes",
+    "size": "1440×900"
+   }
   },
   {
    "id": "create",
    "h": "Creating and installing",
    "icon": "block",
-   "lead": "Pick a type and a version, accept the EULA, press create. MineDeck does the rest.",
+   "lead": "New server (新建服务器) provides five creation paths, with automated runtime setup, core download, and initial config.",
    "points": [
-    "The wizard asks for the type, version and build, then memory, port, difficulty and game mode. Online mode is off by default and flight is allowed by default.",
-    "Downloads try a mirror in mainland China first and fall back to the official source. When one source fails it moves to the next, trying up to 3 rounds in all, and it verifies each file afterwards.",
-    "Forge and NeoForge installers are pointed at a mirror and, if one fails, run again, up to 3 runs in all.",
-    "When MineDeck quits, its running servers and tunnels stop with it; no Java process is left behind."
+    "Five entry points: New (From scratch, Import modpack, Open with an existing map) and Migrate (Import handover pack, Adopt existing server).",
+    "The From scratch wizard picks type, version, build, optional mods/plugins, memory, port, difficulty, game mode, and EULA. Online mode defaults to off (since v3.2.0) and flight defaults to allowed.",
+    "Downloads retry across sources up to 3 rounds and verify SHA-1, SHA-256, or MD5 checksums; Forge and NeoForge installers retry up to 3 times.",
+    "Exiting MineDeck stops running servers and tunnels cleanly, leaving no orphaned Java processes."
    ],
    "details": [
-    "Paper, Purpur, Leaves, Folia, Mohist, Taiyitist (formerly Banner), Velocity and Waterfall have no mirror in mainland China and use their own official addresses.",
-    "The download source can be set to automatic, mirror or official under Settings → Download and network (设置 → 下载与网络).",
-    "Servers older than 1.18.1 get the log4shell mitigation flags automatically.",
-    "Environment variables such as JAVA_HOME are cleared when a server starts, so the wrong Java is not picked up.",
-    "The port is checked before start. Stopping sends stop first and forces the process to end after about 30 seconds.",
-    "Each server's folder contains a run.bat that does the same as the interface, for starting by hand.",
-    "When a task log gets long, its first 40 lines are kept. An old Forge installer that installs nothing yet reports success is now treated as a failure and retried.",
-    "An existing Java world can start a server from New server → Open with an existing map (新建服务器 → 用已有地图开服). See Map import."
-   ]
+    "Mojang, Forge, NeoForge, and Fabric prefer BMCLAPI mirrors (configurable as auto, mirror, or official under Settings → Download and network); Paper, Purpur, Leaves, Folia, Mohist, Taiyitist, Velocity, and Waterfall download directly from official endpoints.",
+    "Servers below 1.18.1 receive log4shell mitigation flags and the official log4j XML automatically; JAVA_HOME and related variables are cleared before launch.",
+    "Port conflicts and Windows excluded port ranges are checked at creation and before startup; stopping sends stop and forces termination after roughly 30 seconds if unresponsive.",
+    "Each server folder contains an equivalent run.bat; long task logs keep the first 40 lines, and interrupted setup folders appear above the server list for explicit cleanup."
+   ],
+   "placeholder": {
+    "what": "New server (新建服务器) 5-mode selector and From scratch (从零创建) wizard",
+    "size": "1440×900"
+   }
   },
   {
    "id": "modpack",
    "h": "Modpack import",
    "icon": "pack",
-   "lead": "Modrinth and CurseForge modpacks can be imported straight into a server.",
+   "lead": "Import Modrinth modpacks, CurseForge modpacks, or pre-built server archives straight into a new server.",
    "points": [
-    "A Modrinth .mrpack imports directly: the server type, version and loader are detected, and client-only files are skipped.",
-    "CurseForge zips import too. The files inside are downloaded automatically only after you enter your own CurseForge API key; without one the import still completes and you supply those files yourself.",
-    "Before, a single file whose download address was not on an allowed site, or that had no checksum, made the whole import fail. Now such files are listed on the task page under files that did not install (没装上的文件), and you choose for each one: skip it (跳过), use a local file instead (用本地文件代替), or trust the site and download (信任站点并下载)."
+    "Modrinth .mrpack files import directly with core, version, and loader detection, skipping client-only files and listing them in the result.",
+    "CurseForge .zip packs download automatically when your own CurseForge API key is entered; without a key, the import finishes and remaining mods are listed under Files not installed (没装上的文件) and unresolved text lists.",
+    "Files outside allowed hosts or lacking checksums do not fail the import; each item appears under Files not installed (没装上的文件) to Skip (跳过), Use local file (用本地文件代替), or Trust site and download (信任站点并下载)."
    ],
    "details": [
-    "The upload limit is 4 GiB.",
-    "The CurseForge key is stored encrypted with Windows DPAPI; neither the interface nor the API sends it back in plain text.",
-    "Files in a CurseForge manifest are placed by category: mods in mods, resource packs in resourcepacks, shaders in shaderpacks, data packs in datapacks.",
-    "The import form takes a local source folder (本地来源文件夹). Files that did not install and have the same name in that folder are picked up automatically.",
-    "Files that did not install are stored in the server folder. They are still there after MineDeck restarts, and you continue from that server's detail page. A skipped file can be handled another way later.",
-    "Most modpacks on CurseForge are made for clients, and a server built from the manifest may crash on start. Authors of large modpacks usually publish a separate Server Pack, which is the safer choice."
-   ]
+    "Upload limit is 4 GiB; the CurseForge API key is encrypted with Windows DPAPI in secrets.json.",
+    "CurseForge files are sorted into mods, resourcepacks, shaderpacks, and datapacks; an optional Local source folder (本地来源文件夹) fills matching filenames automatically.",
+    "Pending items persist in .minedeck/import-pending.json so handling can resume from the server detail view after restart (up to 500 items per batch).",
+    "Pre-built server packs extract into a new server, auto-detect the core, carry over safe performance and -D JVM flags from launch scripts or user_jvm_args.txt, and report filtered flags. Quilt is not currently supported."
+   ],
+   "placeholder": {
+    "what": "Modpack import task page and Files not installed (没装上的文件) per-item resolver panel",
+    "size": "1440×900"
+   }
   },
   {
    "id": "takeover",
    "h": "Adopting an existing server",
    "icon": "folder",
-   "lead": "Point MineDeck at the folder of a server you already run and it is brought in to be managed with the rest. Nothing is recreated and no files are moved.",
+   "lead": "Point MineDeck at an existing local server folder to manage it in place without rebuilding or moving files.",
    "points": [
-    "The server type, version, launch file, memory setting and port are detected.",
-    "The files stay where they are. The old launch script is backed up first.",
-    "If you delete a server and choose to keep its folder, it is only removed from the list and can be adopted again later."
+    "Performs a read-only scan to detect core, game version, launch file, memory, and port.",
+    "Files remain in place; existing run.bat and user_jvm_args.txt files are backed up with .before-minedeck.* suffixes.",
+    "Deleting defaults to Remove from list (移出列表), renaming instance.json to .bak for later re-adoption; ticking Delete server folder (同时删除服务器文件夹) removes files from disk."
    ],
    "details": [
-    "If the EULA was not accepted before, eula.txt is written only after you tick it in the form.",
-    "If the task fails, the files it touched are restored.",
-    "Refused locations: a whole drive, the MineDeck program folder, cache and runtime folders, folders that overlap the backup folder, and folders already in the list.",
-    "Extra JVM arguments written in the old launch script are not carried over; the scan page tells you. Anything that relies on -javaagent, such as an external login system, has to be added again under Settings → Startup and memory (设置 → 启动与内存).",
-    "Adopting registers only that one folder; neighbouring servers do not appear in the list with it."
-   ]
+    "If the EULA was not yet accepted, eula.txt is written only when ticked in the form; failed adoption rolls back touched files.",
+    "Refuses whole drives, MineDeck program, cache, runtime, and overlapping backup folders, as well as already registered paths (after resolving symlinks and junctions).",
+    "Space-free JVM flags in user_jvm_args.txt are imported automatically; extra launch-script flags such as external auth -javaagent can be added under Settings → Startup and memory (设置 → 启动与内存).",
+    "Registers only the chosen server folder; sibling servers in the same parent folder are not added automatically."
+   ],
+   "placeholder": {
+    "what": "Adopt existing server (接管已有服务器) scan and detection summary page",
+    "size": "1440×900"
+   }
   },
   {
    "id": "handover",
    "h": "Handover packs",
    "icon": "pack",
-   "lead": "Pack a whole server into one file and hand it to MineDeck on another PC to keep running it.",
+   "lead": "Bundle a stopped server into a single .mdpack file so another MineDeck installation can import and run it.",
    "points": [
-    "With the server stopped, choose Hand over to another PC (交接给其他电脑…) in its card menu. You get one .mdpack file to send by any chat app or cloud drive.",
-    "The receiver picks Import handover pack (导入交接包) under New server (新建服务器), enters a name and a port, and can start it once it is set up.",
-    "The pack holds the worlds, configs, mods, plugins, the whitelist and the operator list. Logs and crash reports are left out; the server jar is left out by default and downloaded again on import.",
-    "If you receive a pack: the mods and plugins in it will run on your PC, so only import packs from people you trust.",
-    "If you make a pack: config files go in as they are, so passwords written in them are handed over too. Change the ones you also use elsewhere first."
+    "When stopped, choose Export handover pack (导出交接包…) from the card menu or header, selecting handover to a new host or copy for friends.",
+    "On the receiving PC, select Import handover pack (导入交接包) under New server (新建服务器), set a name and port, and start.",
+    "Includes world saves, configs, mods, plugins, whitelist, ops, and ban lists while excluding logs and crash reports; the server jar is excluded by default and re-downloaded on import.",
+    "Security notes: config files are packed verbatim (change reused passwords before exporting); mods and plugins execute on the receiver PC, so import packs from trusted sources only."
    ],
    "details": [
-    "Two purposes: handing over to the next owner, or giving a friend a copy to run their own. The files in the pack are the same; the instructions the receiver sees differ.",
-    "Tick Full mode (完整模式) to pack the server jar as well; the pack gets much larger.",
-    "JVM arguments, schedules, restart-after-crash, in-game AI, AI companions and music sharing are not carried over, and RCON is switched off if it was on.",
-    "The upload limit is 8 GiB. For a larger world, copy the whole folder across and adopt it instead.",
-    "The pack also contains the ban lists, which include IP addresses. Proxies bring their own configs, including Velocity's forwarding secret."
-   ]
+    "Tick Full mode (完整模式) to include the server jar and libraries inside the archive.",
+    "Original JVM arguments, schedules, crash auto-restart, in-game AI, AI companions, and music sharing settings are not transferred; RCON is turned off automatically.",
+    "Upload limit is 8 GiB; for larger world saves, copy the server folder directly and use Adopt existing server (接管已有服务器).",
+    "Proxy servers carry over their own configs, including Velocity's forwarding.secret."
+   ],
+   "placeholder": {
+    "what": "Export handover pack (导出交接包…) modal and Import handover pack (导入交接包) summary view",
+    "size": "1440×900"
+   }
   },
   {
    "id": "world",
    "h": "Map import",
    "icon": "folder",
-   "lead": "Start a new server from a Java Edition world you already have, or replace the map a server is using.",
+   "lead": "Start a new server from an existing Java Edition map, or replace a live server's world save under World and backups → Change map.",
    "points": [
-    "Under New server (新建服务器), choose Open with an existing map (用已有地图开服). On a server you already have, open World and backups → Change map (世界与备份 → 换地图) and press Import and replace the current map (导入并替换当前地图).",
-    "On this PC you can pick a folder or an unextracted ZIP. From another device you can only upload a ZIP, up to 8 GB.",
-    "Before a map is replaced, the old world is kept as a restore point. If it fails halfway, or MineDeck is closed in the middle, the next launch restores the old world first, and the server cannot start until that finishes."
+    "Creation entry: New server → Open with an existing map (新建服务器 → 用已有地图开服); replacement entry: World and backups → Change map → Import and replace current map (世界与备份 → 换地图 → 导入并替换当前地图).",
+    "Local sessions can select a folder or ZIP archive; LAN clients upload a ZIP up to 8 GB.",
+    "Replacements save the previous world as a restore point first; any interruption triggers automatic rollback at next launch before the server may start."
    ],
    "details": [
-    "A map is recognised by its level.dat, not by the folder name. A pack with several maps lists them for you to pick. Bedrock worlds, modpacks and handover packs are identified and pointed somewhere else; they are not imported.",
-    "The preview states the map's version and the server's, the dimensions it found, and which folders will be replaced. A map newer than the server is blocked.",
-    "A new server is preset to the map's type and version, not silently moved to the latest release.",
-    "The server type, mods, whitelist and port stay as they are. Buildings and chests from a single-player world come across; whether the owner's inventory does depends on which account joins."
-   ]
+    "Identifies maps by level.dat and layout and lists multiple worlds inside an archive for selection; Bedrock saves, schematics, resource packs, modpacks, and handover packs are detected and blocked.",
+    "Preview displays map vs server versions, dimensions, data packs, and mod hints, blocking maps newer than the server; new servers preset the matching core and version.",
+    "Server core, Java, memory, port, whitelist, mods/plugins, and multi-world folders remain untouched; restore points can be reverted or deleted manually.",
+    "Single-player builds and chests transfer completely; whether player inventory transfers depends on the joining account."
+   ],
+   "placeholder": {
+    "what": "World and backups -> Change map (世界与备份 -> 换地图) preview and restore points view",
+    "size": "1440×900"
+   }
   },
   {
    "id": "mods",
    "h": "Mods and plugins",
    "icon": "cart",
-   "lead": "Search for mods and plugins inside MineDeck, see the ones that work with your server type, and install them straight into the server.",
+   "lead": "Search Modrinth for compatible content, automatically resolve required prerequisites in the Install list, and install them together.",
    "points": [
-    "A non-vanilla server has a tab for adding things: Plugins (插件) on a plugin or proxy server, Mods (模组) on a modded server, and Plugins and mods (插件和模组) on Mohist or Taiyitist (formerly Banner). Search Modrinth and install into mods or plugins. Mods are filtered by game version.",
-    "Install list (待装清单): put the mods or plugins you want on the list, have their dependencies added automatically, and install them in one go. You can also pick them in the new-server wizard."
+    "Non-vanilla servers display a Plugins (插件), Mods (模组), or Plugins and mods (插件和模组) tab for enabling, disabling, or removing installed jars (moved to .minedeck/已删除/) and browsing popular items.",
+    "Selected Modrinth items and Add from PC (从电脑添加) jars share the Install list (待装清单, up to 50 items, 256 MB per file); Check requirements (检查前置) and Install all (全部安装) add missing required prerequisites."
    ],
    "details": [
-    "Plugins are filtered by server type only, not by game version.",
-    "Client-only mods cannot go on the install list; what the server already has is not installed twice; each download must match the checksum Modrinth gives.",
-    "Check requirements (检查前置) lists the required ones that are missing. They are installed with the rest even if you skip the check.",
-    "The AI assistant can search and add to the install list for you. Installing is something it can only propose; nothing is installed until you confirm.",
-    "Listing mods, enabling or disabling one, and editing a mod's config file are there for the AI assistant and MCP tools; the interface has no separate entry for them."
-   ]
+    "Plugins filter by server type only; client-only mods are omitted from search results and duplicates already on the server are skipped.",
+    "Local jars are matched by file hash against Modrinth to resolve prerequisites; unrecognized jars report declared requirement names for manual lookup.",
+    "Items picked in the new-server wizard remain in a draft list and can be installed or discarded from the server's detail tab.",
+    "The AI Assistant and MCP tools can inspect and edit mod config files (subject to symlink and folder boundary checks) using confirmation cards."
+   ],
+   "placeholder": {
+    "what": "Mods / Plugins tab with installed items, Modrinth search, and Install list (待装清单)",
+    "size": "1440×900"
+   }
   },
   {
    "id": "console",
    "h": "Console and configuration",
    "icon": "terminal",
-   "lead": "Logs, commands and settings are all in one window, with no files to dig through.",
+   "lead": "Stream live console output, run commands, preview colored MOTDs, and adjust server.properties or launch settings in one place.",
    "points": [
-    "Console: a live log with warnings and errors coloured, and a filter. Commands have history, and common commands and online player names complete with Tab.",
-    "Common settings (常用设置) sorts 78 server.properties keys into 7 groups, each with a Chinese name and a description, and marks the ones that need a restart.",
-    "The server description (MOTD) has a colour picker with a preview."
+    "Live SSE console colors warnings and errors and supports log filtering, UTF-8/GBK encoding switching, command history, and Tab completion.",
+    "Settings → Common (设置 → 常用) organizes 78 properties into 7 labeled groups with restart badges and live MOTD color preview; Settings → All config (设置 → 全部配置) searches every key.",
+    "Settings → Startup and memory (设置 → 启动与内存) configures heap size (1024 MB min; 512 MB min in wizard), extra JVM flags, and a live preview of the final launch command."
    ],
    "details": [
-    "If an old modpack prints garbled text, the console can switch between GBK and UTF-8.",
-    "All config (全部配置) lists every key currently in server.properties and can be searched by Chinese name or key.",
-    "From Minecraft 1.21.9 on, items that have become game rules, such as PVP and command blocks, are switches that take effect at once while the server is running.",
-    "Memory is set under Settings → Startup and memory (设置 → 启动与内存), with a minimum of 1024 MB, and extra JVM arguments can be added there."
-   ]
+    "On Minecraft 1.21.9+, properties converted to game rules (such as PVP, command blocks, and mob spawning) switch live while the server runs.",
+    "Before startup, MineDeck test-binds server-ip and server-port to catch conflicts and Windows excluded ranges; launch failures persist on the card and detail header.",
+    "Damaged or unnamed instance.json files appear as read-only unreadable cards with a local Open folder (打开文件夹) action (since v3.2.8).",
+    "Header actions open the server root folder as well as mods, plugins, world, logs, crash-reports, and backup folders (local PC only)."
+   ],
+   "placeholder": {
+    "what": "Console view and Settings -> Common (设置 -> 常用) 78-property layout",
+    "size": "1440×900"
+   }
   },
   {
    "id": "players",
    "h": "Players",
    "icon": "players",
-   "lead": "Who is online and who is allowed to do what, changed with a few clicks.",
+   "lead": "Inspect online players and manage whitelist, operator (OP), and ban lists directly from the interface.",
    "points": [
-    "See the online players and the whitelist, operator and ban lists.",
-    "Add to or remove from the whitelist, op, kick, ban or pardon."
+    "View online players, toggle whitelist status, and edit whitelist, OP, and ban lists.",
+    "Add or remove whitelist entries, grant or revoke OP, kick online players, and ban or pardon."
    ],
    "details": [
-    "While the server runs this goes through console commands; while it is stopped the list files are edited. Kicking needs a running server.",
-    "Offline-mode UUIDs are worked out for you."
-   ]
+    "Sends console commands while running and edits JSON list files directly while stopped (checking hard links so external files are never overwritten).",
+    "Calculates offline-mode UUIDs automatically; kicking requires a running server."
+   ],
+   "placeholder": {
+    "what": "Players (玩家) tab with online list, whitelist toggle, and OP/ban controls",
+    "size": "1440×900"
+   }
   },
   {
    "id": "backup",
    "h": "Backups and schedules",
    "icon": "backup",
-   "lead": "Back up and restore the world at any time, or have it done every day.",
+   "lead": "Create on-demand world backups, restore safely, and schedule daily server actions or crash recovery.",
    "points": [
-    "Back up now, restore, delete. A backup can be taken while the server is running.",
-    "A daily schedule can restart the server, run one command, or take a backup.",
-    "Restart-after-crash is off by default. When it is on, it waits 10 seconds, then 30, then 60, and stops after 3 failed attempts in a row."
+    "Back up, restore, and delete anytime (hot backups supported while running); backups cover world saves only, excluding mods, plugins, and configs.",
+    "Daily schedules execute a restart, a single console command, or a world backup at a set HH:MM time.",
+    "Crash auto-restart is off by default; when enabled, it retries at 10s, 30s, and 60s intervals and stops after 3 consecutive failures (counter resets after 10 minutes of uptime)."
    ],
    "details": [
-    "A backup contains the world only, not mods, plugins or configs.",
-    "10 backups per server are kept by default; the number can be 1 to 1000. It is one global setting, so changing it applies to every server.",
-    "The server has to be stopped before a restore. The current world is backed up automatically first."
-   ]
+    "Keeps 10 backups per server by default (global setting configurable from 1 to 1000); restoring stops a running server and takes an automatic safety backup first.",
+    "Pre-restore validation checks folder junctions, symlinks, and archive symlink entries before deleting the current save (since v3.2.9).",
+    "Normal stop commands in chat or console do not trigger crash restart; manual start or stop cancels pending retries."
+   ],
+   "placeholder": {
+    "what": "World and backups (世界与备份) list and Schedules (定时任务) tab",
+    "size": "1440×900"
+   }
+  },
+  {
+   "id": "toolbox",
+   "h": "Toolbox",
+   "icon": "pack",
+   "lead": "Build offline skin resource packs or export .mrpack modpacks without altering any server folder.",
+   "points": [
+    "Offline skin pack: maps uploaded 64×64 or 64×32 PNG skins via offline UUID slots (or in order) into a versioned resource pack with SHA-1 (up to 18 skins, 2 MB each).",
+    "Export modpack: packages mods/ from an existing modded server or Toolbox's own mod list into a standard .mrpack with automatic required prerequisites and secret filtering in config previews."
+   ],
+   "details": [
+    "Generated archives are stored temporarily in cache/toolbox/ (up to the 24 most recent) for download or local saving.",
+    "Modrinth-verified mods go into modrinth.index.json with sha1/sha512 hashes and environment flags; remaining files go into overrides/, excluding MineDeck's built-in voice bridge mod.",
+    "All Toolbox actions require manual UI interaction and are hidden from AI Assistant and MCP tools."
+   ],
+   "placeholder": {
+    "what": "Toolbox (工具箱) home and offline skin pack / .mrpack exporter views",
+    "size": "1440×900"
+   }
   },
   {
    "id": "tunnel",
    "h": "Tunnels",
    "icon": "tunnel",
-   "lead": "Friends on other networks can join too: add a tunnel and send them the public address.",
+   "lead": "Create public addresses with OpenFrp, SakuraFrp, or a custom frps server so remote friends can join.",
    "points": [
-    "Works with OpenFrp, SakuraFrp (樱花穿透) and your own frps.",
-    "A tunnel can be bound to a server and start together with it. The public address is copied from the page, and a domain name is shown in preference to an IP.",
-    "You can connect an OpenFrp or SakuraFrp account. OpenFrp uses Browser authorisation (浏览器授权) and never asks for your password; for SakuraFrp you paste an access key and press Connect (连接). Once connected you can see your traffic, and create a tunnel on the provider or import one that already exists."
+    "Supports OpenFrp, SakuraFrp (樱花穿透), and custom frps; bind any tunnel to a server and enable Start with server (跟随服务器启动).",
+    "Connect OpenFrp via Authorize in browser (浏览器授权) without passwords, or SakuraFrp by pasting an access key and clicking Connect (连接), to inspect traffic and create or import tunnels."
    ],
    "details": [
-    "The client for OpenFrp and for your own frps is downloaded automatically. For SakuraFrp you download it once yourself, following the prompt, and put it in the folder you are shown.",
-    "Credentials are stored encrypted with Windows DPAPI and have to be entered again after moving to another PC or another Windows user.",
-    "When creating a SakuraFrp tunnel for a public server, tick This is a public server (这是公开服务器) and use only the nodes it then lists. The wrong node can get the account banned. Check-in and purchases only open the provider's own pages; MineDeck does not check in or place orders for you.",
-    "Connecting an account, viewing the overview, and creating or importing a tunnel can only be done on this PC. Disconnecting an account clears the saved credential; tunnels already imported stay.",
-    "Tunnels are for the game or for voice. A voice tunnel's public address is written into the server's voice_host, unless you have set a different value yourself.",
-    "If a tunnel fails to start, the reason is shown on its card, and its log can be read in the interface."
-   ]
+    "OpenFrp and custom frps frpc binaries download automatically to runtimes/frpc/; SakuraFrp frpc is downloaded once from the provider panel into the shown folder.",
+    "Public SakuraFrp servers require ticking This is a public server (这是公开服务器) and using public-ready nodes; check-in and purchases open provider sites directly.",
+    "Credentials are encrypted with Windows DPAPI in tunnels.json and secrets.json; account actions are local-only, and voice tunnel addresses auto-populate voice_host."
+   ],
+   "placeholder": {
+    "what": "Tunnels (内网穿透) provider account connection cards and bound tunnel list",
+    "size": "1440×900"
+   }
   },
   {
    "id": "window",
-   "h": "Window and appearance",
+   "h": "Window, updates, and appearance",
    "icon": "window",
-   "lead": "An ordinary Windows window that can sit in the tray, start with Windows, and change its colours.",
+   "lead": "Desktop window hosting with system tray minimize, user autostart, 7 themes, and built-in app updates.",
    "points": [
-    "Closing the window can minimize MineDeck to the system tray while servers keep running. It can start with Windows, straight into the tray.",
-    "7 colour schemes, each in light or dark or following the system, plus 8 accent colours.",
-    "Servers and backups can be kept on another drive."
+    "Closing the window can minimize MineDeck to the system tray while servers stay online; current-user autostart requires no admin rights and launches minimized.",
+    "Includes 7 color schemes (light, dark, or system), 8 accent colors, custom bg folder backgrounds, and cross-drive server/backup root selection.",
+    "Check for updates under Settings → Updates and about (设置 → 更新与关于), pick Stable or Latest (including betas), verify SHA-256, and restart to update."
    ],
    "details": [
-    "The interface runs in a WebView2 window. Without WebView2 it opens in the default browser.",
-    "The default port is 27333; a random port is used if that one is taken.",
-    "Start-with-Windows only writes a startup entry for the current user and needs no administrator rights.",
-    "A background task can be found again from the task list after you switch pages or reload."
-   ]
+    "Uses a WebView2 window on port 27333 by default (random fallback if busy), or opens in the default browser if WebView2 is absent; only one running process is allowed per program folder.",
+    "External links and cross-origin navigations open in the system default browser; active tasks remain inspectable from the task list across page changes.",
+    "Optional silent startup update check highlights Settings when a newer build is found; all running servers must be stopped before applying an update."
+   ],
+   "placeholder": {
+    "what": "Settings -> Appearance (设置 -> 外观) and Settings -> Updates and about (设置 -> 更新与关于)",
+    "size": "1440×900"
+   }
   },
   {
    "id": "lan",
-   "h": "LAN and API",
+   "h": "Remote admin, API, and webhooks",
    "icon": "lan",
-   "lead": "Manage servers from a phone or another PC. For other programs there is an API and a webhook.",
+   "lead": "Manage servers from a phone or another browser on your LAN, or integrate external tools via local HTTP API and webhooks.",
    "points": [
-    "Turn on Allow LAN access (允许局域网访问), set an access password and restart MineDeck. After that, devices on the same LAN can open the management page.",
-    "There is a local HTTP API. Events such as server start, stop and crash, players joining and leaving, a finished backup, and tunnels going up or down can be pushed to a URL you provide."
+    "Turn on Enable mobile remote admin (开启手机远程管理) under Settings → Mobile remote admin (设置 → 手机远程管理), set an access password, and restart MineDeck to scan and manage from LAN devices.",
+    "Provides a local HTTP API, SSE log streams, and configurable webhook URLs pushing server start/stop/crash, player join/leave, backup completion, and tunnel state events."
    ],
    "details": [
-    "The access password is stored on this PC as a bcrypt hash.",
-    "Choosing folders, opening directories and changing AI settings are accepted from this PC only; devices on the LAN cannot do them.",
-    "Updates: check and apply under Settings → Updates and about (设置 → 更新与关于). All servers have to be stopped first.",
-    "A new version is downloaded through accelerators that work in mainland China first, then from GitHub directly, and must match the SHA-256 on the release page.",
-    "From 3.2.0 you can choose Stable or Latest (including betas) under Settings → Updates and about (设置 → 更新与关于). If you have not chosen, a stable install follows stable releases only, and a beta is offered newer betas. Versions up to 3.2.0-beta.2 only look up the latest stable release; to move to a newer beta, replace the program yourself."
-   ]
+    "Access passwords are stored locally as bcrypt hashes; disabling remote admin or rotating the password invalidates existing LAN sessions.",
+    "Sensitive host actions (folder picker, Open folder, adopting servers, pending import files, adding local Java, AI settings, and Toolbox) reject LAN requests."
+   ],
+   "placeholder": {
+    "what": "Settings -> Mobile remote admin (设置 -> 手机远程管理) QR access screen",
+    "size": "1440×900"
+   }
   },
   {
    "id": "ai",
    "h": "AI (optional)",
    "icon": "chip",
-   "lead": "With your own API key, AI can read logs for you, answer players, and direct companions. Unless you set it up, nothing goes online.",
+   "lead": "Configure your own API key to enable the AI Assistant, in-game AI chat, AI companions, and MCP; stays offline until configured.",
    "points": [
-    "In-app assistant: it reads logs, configs and crash reports before it answers. To change a config, switch Java or restart, it first shows a confirmation card, and nothing runs until you confirm.",
-    "In-game AI: players type @AI and a question in chat. Players you tick can have it run allowlisted commands; op, execute and the like are never run.",
-    "AI companions: on NeoForge 1.21.1 or Forge 1.20.1 servers you can spawn companions and tell them in chat to follow, gather, fight or hand over items."
+    "AI Assistant (AI 助手): reads logs, configs, and crash reports before answering; config edits, Java switches, and restarts propose a confirmation card first.",
+    "In-game AI (游戏内 AI): players ask via @AI in chat (supporting /私, /问, /额度, /帮助); authorized players may invoke allowlisted commands (op and execute are blocked).",
+    "AI companions (AI 伙伴): summon entities on NeoForge 1.21.1 or Forge 1.20.1 servers that follow, gather, attack, and deliver items from chat commands."
    ],
    "details": [
-    "Two protocols: OpenAI-compatible and Claude. Presets for DeepSeek, Qwen, Kimi, Zhipu, Xiaomi MiMo, OpenAI, Claude and Ollama (local), plus a custom address.",
-    "The key is stored encrypted on this PC. Cost is estimated from public prices, and each feature can have a daily token quota.",
-    "The Windows user name, LAN addresses and keys are replaced before text is sent to the model, and you can see exactly what was sent.",
-    "The in-game AI allows 60 questions per player per day by default. The first time someone asks after each server start, everyone is told which provider questions are sent to.",
-    "Companions can be given no-dig areas and mobs they must not attack. Friends install the companion mod on their client; it is on the download page.",
-    "Once LAN access is on, devices signed in from the LAN can use the AI assistant by default, on your quota. You can turn that off in Settings.",
-    "MCP interface: off by default. When it is on, AI tools that support MCP can read status and logs; a change is only proposed, and runs after you confirm it in MineDeck. It accepts connections from this PC only and requires a token."
+    "Supports OpenAI-compatible and Claude APIs with 8 presets (including local Ollama) and custom endpoints; keys are DPAPI-encrypted and daily token quotas count input/output tokens per feature (since v3.2.8).",
+    "Redacts Windows user names, machine names, LAN addresses, and secrets before sending, with raw payload preview; LAN AI access can be toggled off in Settings.",
+    "Local MCP endpoint (HTTP /mcp or MineDeck.exe -mcp stdio bridge) lets external clients inspect logs/state and submit write proposals requiring confirmation inside MineDeck."
    ]
   },
   {
    "id": "music",
    "h": "Music sharing",
    "icon": "music",
-   "lead": "Play the music from your PC to everyone on the server. No AI involved.",
+   "lead": "Stream local PC media audio to everyone on the server over Simple Voice Chat, with no AI required.",
    "points": [
-    "The sound goes to players through Simple Voice Chat, and each of them can turn it down or mute it in their voice settings.",
-    "On Windows 11 it can record just the music program you pick, without game sound or voice chat. On Windows 10 it can only record the whole PC."
+    "Streams 48 kHz, 16-bit, mono frames through Simple Voice Chat; each player can adjust volume or mute independently.",
+    "Windows 11 captures only the selected music app (excluding game audio and MineDeck); Windows 10 (2004+) captures system audio after an explicit confirmation."
    ],
    "details": [
-    "It needs a NeoForge server on 1.20.5 or later, or a Forge or Mohist server on 1.20.1 or later. Fabric and Taiyitist (formerly Banner) are not supported.",
-    "The bridge mod ships with MineDeck and is installed on the server from the music sharing page. The server and your friends all need the same version of Simple Voice Chat.",
-    "For friends on other networks you also need a voice tunnel. Without one, the page says that distant players will not hear anything.",
-    "Starting a broadcast can only be done by you on this PC; neither AI nor devices on the LAN can do it for you."
+    "Requires NeoForge 1.20.5+ or Forge/Mohist 1.20.1+ (not supported on Fabric or Taiyitist).",
+    "The bridge mod ships inside MineDeck and installs from Extensions → Music sharing (扩展 → 音乐共享); matching Simple Voice Chat versions are needed on server and clients.",
+    "Remote listeners require an active UDP voice tunnel (which auto-writes voice_host); starting a broadcast is restricted to the local host PC."
    ]
   },
   {
    "id": "diag",
    "h": "Error banner and operation log",
    "icon": "alert",
-   "lead": "When a server will not start, the top of the console tells you why, with no log reading and no AI.",
+   "lead": "Identifies startup failures in a banner above the console without reading raw logs or calling AI.",
    "points": [
-    "It recognises 13 kinds of common cause, such as a missing dependency mod, a client-only mod on the server, the wrong loader, a port in use, too little memory, or an EULA that was not accepted.",
-    "With AI configured you can click Let AI analyse (让 AI 分析)."
+    "Detects 13 common failure patterns including missing required mods, client-only mods on the server, loader mismatches, busy ports, out-of-memory errors, and unaccepted EULA.",
+    "When AI is configured, click Let AI analyse (让 AI 分析) to pass redacted diagnostic context straight to the AI Assistant."
    ],
    "details": [
-    "All 13: missing dependency mod, client-only mod on the server, wrong loader, duplicate mods, mods that declare each other incompatible, Mixin conflict, wrong Java or JVM arguments, port in use, too little memory, watchdog shutdown, EULA not accepted, mod mismatch when a friend joins, and a broken config file.",
-    "Changes you make in the interface, operations AI ran after you confirmed, schedules and crash restarts are recorded in logs\\ops in the program folder, with secrets masked.",
-    "Every operation has a risk level. Those marked human-only cannot be called by AI or by a schedule."
+    "All 13 rules also cover duplicate mods, declared incompatibilities, Mixin conflicts, invalid Java/JVM flags, watchdog crashes, friend mod mismatches, and corrupt config files.",
+    "UI edits, confirmed AI/MCP executions, schedules, and crash restarts are written to logs\\ops inside the program folder with secrets masked.",
+    "Every operation carries a risk tier; human-only actions cannot be invoked by AI Assistant, schedules, or external MCP clients."
    ]
   }
  ],
  "more": {
-  "h": "Still have a question?",
-  "help": "Help and FAQ",
+  "h": "More resources",
+  "help": "Help and quick start",
   "download": "Download"
  },
  "cores": [

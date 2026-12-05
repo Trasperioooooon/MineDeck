@@ -1,6 +1,6 @@
 ---
 title: Gathering Full Error Info and Submitting Feedback
-description: Copy raw error stacks from the UI, locate latest.log and crash-reports folders, and redact secrets before posting community bug reports.
+description: Copy uncropped error info from the UI, locate latest.log and crash-reports folders, and redact secrets before sharing reports.
 order: 40
 since: v3.0.0
 beta: false
@@ -11,36 +11,41 @@ aliases: []
 draft: false
 ---
 
-When you hit a crash or error not immediately solved by built-in banners, sharing "what you clicked + the complete uncropped log or error stack" lets friends, AI, or maintainers pinpoint the root cause fast.
+For failures not covered by console error banners, collect the reproduction steps along with complete raw error details and logs.
 
-## 1. Copy Full Error Details Straight from the UI {#ui-copy}
+## Copy Full Error Details Straight from the UI {#ui-copy}
 
-- **Toast & error modal actions**: When an error toast pops up, click **「详情」** (Details) to read the uncropped message and use **「复制报错信息」** (Copy Error Info)—this copies full backend diagnostics and context rather than a truncated summary.
-- **Background task logs**: When creating a server or importing a modpack/handover pack fails, open the task details to view installer output and download retry history (MineDeck keeps the crucial first 40 lines even on long logs).
-- **Send to AI**: With an AI provider configured, click **「让 AI 分析」** (Ask AI to Analyze) beside the error to bundle context cleanly.
+- **Error toasts and cards**: Click **「详情」** (Details) to inspect the full uncropped message, and use **「复制报错信息」** (Copy Error Info) to copy complete backend error text and stack context rather than a shortened summary.
+- **Background task logs**: When server creation, modpack import, or handover import fails, open the task details screen to inspect or copy full installer output and download retry logs (the first 40 lines are preserved on long logs).
+- **AI analysis preview**: With an AI provider configured, click **「让 AI 分析」** (Ask AI to Analyze) to assemble redacted config, error, and tail log context into the **「发给 AI 之前，先看一眼」** (Preview before sending to AI) confirmation modal before sending.
 
-## 2. Locating Full Log Files on Disk {#log-files}
+> [!SHOT]
+> Capture: Error Details modal showing the "Copy Error Info" button, or server header "Open Folder" dropdown menu listing logs and crash-reports
+> Recommended size: 880×560
 
-Click **「打开目录」** (Open Folder) in a server's header (desktop only) to jump straight to key folders:
+## Locating Full Log Files on Disk {#log-files}
 
-| Entry / Path | Contents | When Useful |
+On the host PC, click **「打开文件夹」** (Open Folder) in the server header to open key folders directly (host-only):
+
+| Entry / path | Contents | When useful |
 | --- | --- | --- |
-| **Server `<root>\logs\latest.log`** | Complete current/last run server log (uncropped, original encoding intact) | Boot failures, plugin/mod exceptions, player disconnects |
-| **Server `<root>\crash-reports\`** | Timestamped `.txt` crash reports dumped by Minecraft / mods | Sudden crash during startup or world load |
-| **`<MineDeck>\logs\ops\`** | Redacted audit log of UI edits, schedules, AI, and MCP confirmations | Tracing when or who triggered a start, stop, or config edit |
+| **Server folder `logs\latest.log`** | Complete current or last-run server log (uncropped, original encoding) | Startup errors, mod/plugin exceptions, player disconnects |
+| **Server folder `crash-reports\`** | Timestamped `.txt` crash reports dumped by Minecraft or mods | Crashes during startup or world load |
+| **`<MineDeck folder>\logs\ops\`** | Redacted audit log of UI actions, schedules, AI, and MCP confirmations | Tracing when or what triggered a start, stop, or setting change |
 
-## 3. Redact Secrets Before Posting Reports {#feedback}
+## Redacting Secrets Before Sharing Feedback {#feedback}
 
-Use the website [Feedback](/feedback/) page to format environment details and sanitized templates cleanly (you can copy or download a structured report even without a GitHub account).
+Use the [Feedback](/feedback/) page to format environment details and redacted templates cleanly (you can copy or download the report locally even without a GitHub account; the form uploads nothing on its own).
 
 > [!CAUTION]
-> **Double-check 3 secret categories before sharing screenshots or logs publicly**:
-> 1. **API Keys** (AI provider Keys, CurseForge API Keys);
-> 2. **Tunnel & Auth Credentials** (OpenFrp/SakuraFrp tokens, custom `frps` tokens, Phone Remote Admin password, `rcon.password`);
-> 3. Blur desktop usernames in paths if desired, and never paste `-nogui` browser launch links containing your local session `token`.
+> **Verify three secret categories are removed before sharing screenshots or logs**:
+> 1. **API Keys** (AI provider keys, CurseForge API Keys);
+> 2. **Tunnel & Auth Credentials** (OpenFrp/SakuraFrp tokens, custom `frps` tokens, Phone Remote Management password, `rcon.password`);
+> 3. **Local host identifiers**: Mask Windows usernames in screenshots if desired, and never share `-nogui` browser launch URLs containing your localhost session `token`.
 
-Include these 4 essentials in every report:
-1. **Steps taken** (buttons clicked, loader, and Minecraft version)
-2. **Expected behavior**
-3. **Actual result** (paste "Copy Error Info" text or relevant `latest.log` / `crash-reports` excerpt)
-4. **System info** (e.g. Windows 11 and MineDeck version)
+Include these four items in any bug report:
+
+1. **Steps taken**: Buttons clicked, server core, and Minecraft version.
+2. **Expected behavior**: What should have occurred.
+3. **Actual result**: Paste **「复制报错信息」** (Copy Error Info) output or attach relevant `latest.log` / `crash-reports` excerpts and screenshots.
+4. **System info**: Windows version (e.g., Windows 11) and current MineDeck version.

@@ -1,6 +1,6 @@
 ---
-title: What the In-App AI Assistant Can Do
-description: Launch the AI Assistant from the title bar or error banner, learn how read-only queries, confirmation cards for edits, and the LAN access toggle work.
+title: AI Assistant
+description: Open the AI Assistant from the title bar or error banners, and review read-only queries, confirmation cards, and the LAN access toggle.
 order: 20
 since: v3.0.0
 beta: false
@@ -11,29 +11,30 @@ aliases: []
 draft: false
 ---
 
-The **AI Assistant** sits at the top-right corner of the window title bar (once an [AI Provider](./ai-providers.md) is configured, you can drag the left edge of the right-hand drawer between `320px` and `720px` wide). Unlike a generic chatbot that guesses without context, it connects directly to MineDeck's local console and configuration layer to inspect running servers, diagnose crashes, and prepare concrete edits.
+The **AI Assistant** sits in the top-right corner of the window title bar. Once an [AI Provider](./ai-providers.md) is configured, the right-hand drawer expands (drag its left edge from `320px` to `720px` wide), reads local console logs and server configurations directly, and runs edits only after your confirmation.
 
 ![AI Assistant inspecting mods and generating a disable confirmation card (captured in v2.9.0-beta.1)](../../../../docs/images/03-assistant.png)
 
 ## Common Workflows {#capabilities}
 
-1. **Follow up from an error banner (**「让 AI 分析」** / Ask AI to Analyze)**:
-   When the console's top error banner highlights a problem—or when a log failure isn't covered by built-in rules—click **「让 AI 分析」** (Ask AI to Analyze). MineDeck first opens **「发给 AI 之前，先看一眼」** (Preview before sending to AI), where you can expand the diagnostic bundle. The data is scrubbed using rule-based redaction that replaces known secrets, program paths, user directories, and several fixed patterns; it is not guaranteed to catch every sensitive detail, so review it before sending. Once sent, **「实际发给 AI 的内容」** (What was actually sent to AI) becomes viewable in the conversation. Typing directly into the assistant and clicking **「发送」** (Send) skips this pre-send preview. See the [Console Error Banner Index](../troubleshooting/error-banner-index.md) for a full reference.
-2. **Inspect status and configs in plain language**:
-   Ask questions such as "Which servers are running right now?", "How much RAM is allocated to each server?", "Check recent errors in Tech World", or "Find a 1.21.1 Fabric performance optimization mod and add it to the install queue."
-3. **Prepare configuration, Java, or mod changes**:
-   Ask it to "Change max players to 12", "Switch my test server to Java 21", or "Disable that crashing client-only mod." After inspecting the state, the assistant presents a clear action proposal card waiting for your approval.
+1. **Analyze from an error banner**: When the console banner flags an issue or logs show a failure outside built-in rules, click **「让 AI 分析」** (Ask AI to Analyze). MineDeck first opens **「发给 AI 之前，先看一眼」** (Preview before sending to AI), where **「展开查看要发送的排错资料」** (Expand diagnostic bundle) shows the payload. Rule-based redaction replaces known secrets, app folders, user folders, and fixed patterns, though it cannot guarantee masking every sensitive detail—inspect before sending. Once sent, **「实际发给 AI 的内容」** (What was actually sent to AI) becomes viewable in the thread. Typing directly into the assistant and clicking **「发送」** (Send) skips the pre-send preview. See [Console Error Banner Index](../troubleshooting/error-banner-index.md).
+2. **Inspect server status and configs**: Ask which servers are running, how much RAM each server uses, what recent errors appeared in a server log, or search Modrinth for a version-matched mod to add to the install queue.
+3. **Prepare configuration and maintenance proposals**: Request `server.properties` edits, Java updates, or mod disables. The assistant reads the current files and outputs a pending action card.
 
-## Core Safety Model: Three Action Tiers and Confirmation Cards {#safety}
+> [!SHOT]
+> Capture: Preview modal ("Preview before sending to AI") alongside an AI Assistant confirmation card displaying Confirm/Confirm Execution and Reject controls
+> Recommended size: 1280×800
 
-To enforce a strict boundary—**AI never modifies your server behind your back**—every MineDeck action is classified into three tiers:
+## Safety Model: Three Action Tiers and Confirmation Cards {#safety}
 
-- **Read-only actions (executed directly)**: Listing servers, reading logs, inspecting config files, and searching Modrinth. These need no confirmation modal; the assistant checks and replies immediately.
-- **Write / risky actions (require your explicit click)**: Editing `server.properties`, changing Java or memory settings, disabling or deleting mods, installing queued mods/plugins, or starting/stopping/restarting a server. The assistant can only emit a **「等你确认」** (Pending confirmation) card specifying which server changes, what values are edited, and the expected impact. **Nothing changes unless you personally click Confirm**; ignoring or rejecting the card leaves everything untouched, and malformed proposals with invalid parameters fail immediately without leaving blank cards behind.
-- **Human-only high-risk actions (completely inaccessible to AI)**: Selecting local drive folders, adding local `.jar` files from your PC to the queue, **replacing worlds and deleting restore points**, **Toolbox exports**, changing global storage folders, editing AI provider settings, or **starting a local Music Sharing broadcast** are hidden from both the AI Assistant and MCP tools and can only be triggered manually.
+MineDeck classifies all operations into three tiers:
+
+- **Read-only actions (executed immediately)**: Listing servers, reading logs and config files, checking world replacement status, and searching Modrinth return answers directly without confirmation cards.
+- **Write and state-changing actions (require confirmation)**: Editing `server.properties`, changing Java or memory settings, disabling or deleting mods, installing queued **「待装清单」** (Install Queue) files, adding mods to the Toolbox export draft via search, and starting, stopping, or restarting servers generate a **「等你确认」** (Pending Confirmation) card showing the target server, values, and impact. Nothing executes unless you click **「确认」** (Confirm) (or tick the acknowledgment box and click **「确认执行」** (Confirm Execution) for dangerous actions); ignoring or clicking **「拒绝…」** (Reject…) makes no changes, and malformed parameters fail immediately without leaving blank cards.
+- **Human-only operations (hidden from AI execution)**: Choosing local drive folders, adding local `.jar` files from your PC to the queue, replacing worlds, deleting restore points, exporting modpacks from Toolbox, changing global storage folders, editing AI settings, and starting Music Sharing broadcasts are excluded from AI tools and can only be triggered manually in the UI.
 
 ## LAN Management and the AI Assistant Toggle {#lan-access}
 
-- By default, anyone signing in to the web console over [Phone & LAN Remote Management](../networking/remote-and-friends.md) **can also use the host's AI Assistant** (spending the host PC's configured quota and API balance).
-- If you want LAN devices only to check logs or restart a server without spending your AI quota, open **「设置 → AI（可选）」** (Settings → AI (Optional)) and turn off **「局域网可用 AI 助手」** (Allow AI Assistant over LAN). The **AI Assistant** button then disappears from title bars on other devices.
-- In addition, if you enable external tool integration, all write proposals submitted by external clients appear at the top of the **「AI 助手」** (AI Assistant) drawer awaiting your local confirmation. See [Connect External AI Clients via MCP](./mcp-setup.md).
+- By default, devices accessing the web console over [Phone & LAN Remote Management](../networking/remote-and-friends.md) can also use the host PC's **AI Assistant** (spending the host's configured quota).
+- To allow LAN devices only to inspect logs or restart servers without spending AI quota, open **「设置 → AI（可选）」** (Settings → AI (Optional)) on the host PC and turn off **「局域网可用 AI 助手」** (Allow AI Assistant over LAN). The **AI Assistant** entry disappears from title bars on other devices.
+- When external tools are enabled, write proposals from external clients appear at the top of the **「AI 助手」** (AI Assistant) drawer under **「外部 AI 的请求」** (External AI Requests). **MCP proposals can only be confirmed or rejected from the host PC—LAN devices cannot confirm them**; see [Connect External AI Clients via MCP](./mcp-setup.md).

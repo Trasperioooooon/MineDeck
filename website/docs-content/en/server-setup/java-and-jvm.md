@@ -1,6 +1,6 @@
 ---
 title: Java Management, Memory, and JVM Arguments
-description: Learn how MineDeck selects or downloads portable Java runtimes per Minecraft version, switches Java globally or per server, tunes memory, and enforces JVM safety flags.
+description: Learn how MineDeck selects or downloads portable Java runtimes per Minecraft version, switches Java per server, tunes memory, and applies JVM safety flags.
 order: 50
 since: v3.0.0
 beta: false
@@ -11,13 +11,13 @@ aliases: []
 draft: false
 ---
 
-With MineDeck you don't need to guess JDK versions before hosting. It maps each Minecraft version to its matching Java major release and fetches isolated portable runtimes whenever missing.
+MineDeck matches each Minecraft version to its required Java major release and downloads isolated portable runtimes when missing, without requiring manual `JAVA_HOME` setup.
 
 ## Minecraft-to-Java Version Map {#version-map}
 
-When a version manifest declares `javaVersion`, MineDeck follows it directly; otherwise it falls back to these defaults:
+When a version manifest declares `javaVersion`, MineDeck follows it; otherwise it uses this fallback mapping:
 
-| Core / Minecraft Version Range | Selected Java Version |
+| Core / Minecraft version range | Selected Java version |
 | --- | --- |
 | `1.16.5` and older (including `1.12.2`) | **Java 8** |
 | `1.17.x` | **Java 16** |
@@ -29,30 +29,31 @@ When a version manifest declares `javaVersion`, MineDeck follows it directly; ot
 
 ## Auto-Detection and Portable Java Runtimes {#portable-java}
 
-1. At launch, MineDeck scans Windows Registry keys, `JAVA_HOME`, `PATH`, and common install folders for existing `java.exe` binaries.
-2. Compatible local installs are reused directly without redundant downloads.
-3. If none fits, MineDeck downloads a portable runtime into `<MineDeck>\runtimes\java-<version>\` trying **Tsinghua TUNA Adoptium Mirror → Official Adoptium API → Mojang Runtime (via BMCLAPI)** in order:
-   - **Self-contained**: Never alters Windows system environment variables or breaks other Java apps.
-   - Even if global download source is set to "Official Only", Adoptium tiers try in this mirror-assisted order first for speed.
+1. On startup, MineDeck scans the Windows Registry, `JAVA_HOME`, `PATH`, and common install folders for existing `java.exe` binaries.
+2. Matching local installations are reused directly without duplicate downloads.
+3. When no local match exists, MineDeck downloads a portable runtime into `runtimes/java-<major>/` inside the MineDeck folder without altering system environment variables:
+   - Under **「自动（推荐）」** (Auto), MineDeck tries **Tsinghua TUNA Adoptium Mirror (verified against official Adoptium SHA-256) → Official Adoptium API → Mojang Runtime (via BMCLAPI)**. Requests to the Adoptium API wait at most 10 seconds; if unreachable, MineDeck skips both TUNA and Adoptium and uses the Mojang runtime directly.
+   - Under **「仅官方源」** (Official Only), MineDeck skips the Tsinghua TUNA mirror and downloads from official upstream sources directly.
 
-### Managing the Global Java List Manually {#global-java}
+### Managing the Global Java List {#global-java}
 
-Open **「设置 → Java 运行时」** (Settings → Java Runtimes) (adding local paths requires desktop access) to:
-- View every detected system and portable Java runtime (path + major version);
-- Re-scan system Java installations;
-- Add any custom `java.exe` full path after automatic version validation.
+On the host PC, open **「设置 → Java 运行时」** (Settings → Java Runtimes; adding paths, uninstalling portable Java, and cleaning incomplete folders require host access) to inspect detected runtimes, rescan system Java, register a custom `java.exe` full path, or remove unused portable runtimes.
 
 ## Switching Java and Tuning Memory Per Server {#per-server}
 
 Open a server's **「设置 → 启动与内存」** (Settings → Startup & Memory) tab:
 
-- **Java Runtime**: Switch between existing local runtimes, downloaded portable runtimes, or trigger a fresh portable download (if a mod requests newer Java after import, the page header provides a direct shortcut here).
-- **Memory Allocation (`-Xmx`)**: Adjust max heap via slider or input box against detected free system RAM (`1024 MB` floor on existing servers; `512 MB` in the creation wizard).
-- **Extra JVM Arguments**: Add one-per-line flags such as Aikar's Flags, G1GC tuning, or external auth `-javaagent`.
+- **Java runtime**: Switch among local runtimes, downloaded portable runtimes, or trigger a fresh portable download (header alerts provide a direct shortcut when mods request a higher Java version).
+- **Memory allocation (`-Xmx`)**: Tune max heap via slider or numeric input against detected physical RAM (`1024 MB` minimum on existing servers; `512 MB` in the creation wizard).
+- **Extra JVM arguments**: Enter one flag per line (such as Aikar's Flags, G1GC flags, or `-javaagent`). **「实际启动参数预览」** (Actual Launch Command Preview) below displays the full effective command line including automatically added protection flags.
 
-> [!NOTE]
-> To prevent global OS variables from breaking server launches or forcing heap caps, MineDeck intentionally **strips `JAVA_HOME`, `JAVA_OPTS`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, and `CLASSPATH`** when launching Java and `frpc` subprocesses.
->
-> In addition, for **non-proxy servers below Minecraft `1.18.1`**, MineDeck preserves Log4Shell protection flags automatically (restoring them even if deleted): `1.7+` gets `-Dlog4j2.formatMsgNoLookups=true`; `1.12–1.16.5` references Mojang's `log4j2_112-116.xml` and `1.7–1.11.2` references `log4j2_17-111.xml` (since `v3.2.2`) whenever that official file exists in the server directory. Starting in `v3.2.3`, builds whose bundled Log4j is already patched (e.g. Paper post-Dec 2021) skip Mojang XML injection; Spigot and Paper `<= 1.11.2` lose console output with Mojang XML, so MineDeck leaves unpatched setups untouched and warns on startup instead. Always restrict legacy servers to trusted players—see [the v3.2.3 release notes](https://github.com/Trasperioooooon/MineDeck/blob/v3.2.3/docs/releases/v3.2.3.md).
+> [!SHOT]
+> Capture: Server Settings → Launch & Memory screen showing Java dropdown, RAM slider, Extra JVM Arguments input, and Actual Launch Command Preview
+> Recommended size: 1200×760
 
-Hit `UnsupportedClassVersionError` or `Unrecognized VM option`? See [Startup Failures and Java Mismatches](../troubleshooting/startup-and-java.md).
+### Environment Isolation and Log4Shell Flags
+
+- **Stripped OS variables**: When spawning Java and `frpc`, MineDeck strips `JAVA_HOME`, `JAVA_OPTS`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, and `CLASSPATH` from subprocess environments.
+- **Log4Shell protection**: For non-proxy servers below `1.18.1`, MineDeck preserves `-Dlog4j2.formatMsgNoLookups=true` (re-adding it if deleted on save). For unpatched bundled Log4j jars, it references Mojang's `log4j2_112-116.xml` (`1.12–1.16.5`) or `log4j2_17-111.xml` (applicable when adopting legacy `1.7–1.11.2` servers) when the official file exists in the server folder, and removes redundant config references when the jar's Log4j is already patched. Because Spigot and Paper `<= 1.11.2` lose console output with Mojang's XML, MineDeck leaves them unpatched and warns on startup instead (see [v3.2.3 release notes](/releases/v3.2.3/)).
+
+For `UnsupportedClassVersionError` or `Unrecognized VM option`, see [Startup Failures and Java Version Mismatches](../troubleshooting/startup-and-java.md).

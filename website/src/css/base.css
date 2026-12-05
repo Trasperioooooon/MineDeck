@@ -12,21 +12,23 @@
 @font-face{font-family:"MD Noto Fallback";src:local("Microsoft YaHei"),local("PingFang SC"),local("Noto Sans CJK SC");font-weight:400 700;size-adjust:100%;ascent-override:106%;descent-override:34%;line-gap-override:0%}
 
 *{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%;scroll-padding-top:var(--space-16);scrollbar-gutter:stable}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:var(--size-anchor-offset);scrollbar-gutter:stable}
 body{margin:0;background:var(--color-bg);color:var(--color-text);font:var(--fs-body)/var(--lh-body) var(--font-sans);
  background-image:radial-gradient(var(--color-dot) var(--space-1),transparent var(--space-1));background-size:var(--size-tile) var(--size-tile)}
 img{max-width:100%;height:auto}
 a{color:inherit}
 b,strong{font-weight:var(--fw-bold)}
-:focus-visible{outline:var(--border-thick) solid var(--color-accent);outline-offset:var(--space-2)}
+:focus-visible{outline:var(--border-thick) solid var(--color-focus);outline-offset:var(--space-2)}
 .wrap{max-width:var(--size-container);margin:0 auto;padding:0 var(--space-24)}
+body.page-doc .site-header .wrap{max-width:var(--size-doc-container)}
 .pix{font-family:var(--font-pixel);font-weight:var(--fw-regular);letter-spacing:.02em}
 .muted{color:var(--color-text-muted)}
-.skip{position:absolute;left:-999px;top:0;background:var(--color-text);color:var(--color-on-accent);padding:var(--space-8) var(--space-12);z-index:var(--z-skip)}
-.skip:focus{left:var(--space-8)}
+.skip{position:absolute;left:-999px;top:0;background:var(--color-text);color:var(--color-surface);padding:var(--space-8) var(--space-12);z-index:var(--z-skip)}
+.skip:focus{left:var(--space-8);top:var(--space-8)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .is-hidden{display:none!important}
 @media (max-width:{{bp:sm}}){.wrap{padding:0 var(--space-16)}}
-/* 只在有 JS 时出现的控件（筛选、版本跳转、反馈表单） */
+/* 只在有 JS 时出现的控件（筛选、版本跳转、主题切换、反馈表单） */
 html:not(.js) .js-only{display:none!important}
-code{font-family:var(--font-mono);font-size:.92em}
+code{font-family:var(--font-mono);font-size:.88em;background:var(--color-code-bg);border:var(--border-hair) solid var(--color-code-border);border-radius:var(--radius-sm);padding:var(--space-1) var(--space-5)}
+pre code{background:transparent;border:0;padding:0;font-size:var(--fs-sm)}
