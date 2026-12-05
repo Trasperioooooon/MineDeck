@@ -238,7 +238,8 @@ func usableFrpc(dir string, con *procutil.Console, managed bool) (exe string, sk
 
 type keptFrpc struct{ name, why string }
 
-// frpcKeptError 文件夹里的 frpc 都不能用，又有拿不准、没有删的（只有樱花的文件夹会这样，见 usableFrpc）。
+// frpcKeptError 文件夹里的 frpc 都不能用，又有拿不准、没有删的（见 usableFrpc）：樱花的文件夹里不是这个系统的程序的；
+// 文件夹本身是链接或目录联接时（不管归不归 MineDeck 管，一个都不删），里面判坏了的。
 type frpcKeptError struct {
 	kept []keptFrpc
 	dir  string

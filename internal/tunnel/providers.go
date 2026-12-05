@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
 	"crypto/sha256"
@@ -147,6 +148,7 @@ const openfrpSoftwareAPI = "https://api.openfrp.net/commonQuery/get?key=software
 // openfrpFrpcURLs 按官方文档拼下载地址：{source}/{latest_full}/{这台设备的压缩包}（openfrpArchive）。
 // latest_full 和下载源两端的斜杠去掉。不拼不带版本的地址，那个路径会 404。
 // 下回来的 frpc 没有哈希可对、却是要运行的程序，所以下载源只认 https 的，别的跳过，一个都不剩就报错。
+// 带查询参数、# 片段、账号的也跳过：地址是拿字符串直接往后拼的，拼上去就成了 ?x=1/OF_…/frpc_….zip 这样的坏地址。
 // latest_full 还要拼进缓存文件名（openfrpZipCache），只认字母、数字和 ._-（frpcVerOK）。
 func openfrpFrpcURLs(meta openfrpSoftwareMeta) ([]string, error) {
 	full := openfrpLatestFull(meta)
@@ -163,14 +165,15 @@ func openfrpFrpcURLs(meta openfrpSoftwareMeta) ([]string, error) {
 		if base == "" {
 			continue
 		}
-		if u, err := url.Parse(base); err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		if u, err := url.Parse(base); err != nil || u.Scheme != "https" || u.Hostname() == "" ||
+			u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(base, "#") || u.User != nil {
 			notHTTPS = append(notHTTPS, base)
 			continue
 		}
 		urls = append(urls, base+"/"+full+"/"+openfrpArchive())
 	}
 	if len(urls) == 0 && len(notHTTPS) > 0 {
-		return nil, fmt.Errorf("OpenFrp 给的下载地址都不是 https 的，不下载：%s", strings.Join(notHTTPS, "、"))
+		return nil, fmt.Errorf("OpenFrp 给的下载地址都不能用（不是 https 的，或者带着查询参数、# 片段、账号），不下载：%s", strings.Join(notHTTPS, "、"))
 	}
 	if len(urls) == 0 {
 		return nil, fmt.Errorf("OpenFrp 客户端源信息为空")
@@ -258,6 +261,9 @@ func openfrpManual(dir string) string {
 
 // readOpenfrpVersion 运行 frpc -v。官方客户端是 UPX 压过的，版本号不在文件明文里，只能问它自己。
 // 收标准输出和标准错误两路：版本写在哪一路没核对过（2026-12-05 复审：PR 只在 Linux 包上试过，Windows 版的未确认）。
+// 这是拿着服务商的锁跑的（frpcLocks），所以处处设限：总共最多 10 秒；它退出以后管道还被它的子进程占着时最多再等 2 秒
+// （WaitDelay）；两路输出一共只收前 64 KiB（openfrpVersionOutMax），多的丢掉，不会无限往内存里读。
+// 工作目录设成 frpc 所在的文件夹，同启动隧道时一样。
 func readOpenfrpVersion(exe string) (string, error) {
 	st, err := os.Stat(exe)
 	if err != nil {
@@ -270,9 +276,13 @@ func readOpenfrpVersion(exe string) (string, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "-v")
 	cmd.Env = procutil.CleanEnv()
+	cmd.Dir = filepath.Dir(exe)
+	cmd.WaitDelay = 2 * time.Second
 	procutil.HideWindow(cmd)
-	out, err := cmd.CombinedOutput()
-	ver := openfrpVersionFromOutput(out)
+	out := &cappedBuffer{max: openfrpVersionOutMax}
+	cmd.Stdout, cmd.Stderr = out, out // 同一个 *cappedBuffer：os/exec 保证同一时间只有一路在写
+	err = cmd.Run()
+	ver := openfrpVersionFromOutput(out.buf.Bytes())
 	if ver == "" {
 		if err == nil {
 			err = fmt.Errorf("没有版本号")
@@ -280,6 +290,22 @@ func readOpenfrpVersion(exe string) (string, error) {
 		return "", err
 	}
 	return ver, nil
+}
+
+// openfrpVersionOutMax frpc -v 的输出最多收多少（两路一共）。版本号就一行，留足余量。
+const openfrpVersionOutMax = 64 << 10
+
+// cappedBuffer 最多存 max 个字节，多的丢掉、照样当写成了（不让对方因为写不进去而卡住或报错）。
+type cappedBuffer struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if room := c.max - c.buf.Len(); room > 0 {
+		c.buf.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
 }
 
 // openfrpVersionFromOutput 从 frpc -v 的输出里取出 OF_ 开头的完整版本。
@@ -561,15 +587,31 @@ func natfrpRequest(ver string, b natfrpBuild) (dl.Request, error) {
 	c.CheckRedirect = dl.HTTPSRedirect
 	req := dl.Request{URLs: []string{u.String()}, Dest: filepath.Join(app.CacheDir, "frpc", "natfrp-"+ver, frpcPlat.installName()),
 		MinSize: b.Size, Client: &c}
-	switch h := strings.ToLower(strings.TrimSpace(b.Hash)); {
-	case len(h) == 32 && isHexString(h):
-		req.MD5 = h
-	case len(h) == 64 && isHexString(h):
-		req.SHA256 = h
+	switch kind, sum := natfrpHashKind(b.Hash); kind {
+	case "md5":
+		req.MD5 = sum
+	case "sha256":
+		req.SHA256 = sum
 	default:
 		return dl.Request{}, fmt.Errorf("樱花穿透给的 frpc 校验值认不出来（%q），不下载", b.Hash)
 	}
 	return req, nil
+}
+
+// natfrpHashKind 按长度认樱花给的哈希（natfrpRequest、natfrpSame 共用）：32 位十六进制是 MD5，64 位是 SHA-256，
+// 认不出来的 kind 为空。sum 是去掉空白、转成小写的那一串。
+func natfrpHashKind(raw string) (kind, sum string) {
+	sum = strings.ToLower(strings.TrimSpace(raw))
+	if !isHexString(sum) {
+		return "", sum
+	}
+	switch len(sum) {
+	case 32:
+		return "md5", sum
+	case 64:
+		return "sha256", sum
+	}
+	return "", sum
 }
 
 func isHexString(s string) bool {
@@ -588,12 +630,12 @@ func natfrpSame(exe string, b natfrpBuild) bool {
 		return false
 	}
 	defer f.Close()
-	want := strings.ToLower(strings.TrimSpace(b.Hash))
 	var h hash.Hash
-	switch len(want) {
-	case 32:
+	kind, want := natfrpHashKind(b.Hash)
+	switch kind {
+	case "md5":
 		h = md5.New()
-	case 64:
+	case "sha256":
 		h = sha256.New()
 	default:
 		return false
@@ -666,7 +708,7 @@ func customManual(file, dir string) string {
 
 // EnsureFrpc 自定义 frps 用 frp 官方固定版本的 frpc，不跟着换版本：文件夹里有能用的就用，没有就按平台下载、核对 SHA-256、解压。
 func (customProvider) EnsureFrpc(con *procutil.Console) (string, error) {
-	unlock := lockFrpc("custom")
+	unlock := lockFrpc("custom", con)
 	defer unlock()
 	dir := frpcDir("custom")
 	exe, skip, err := usableFrpc(dir, con, true)

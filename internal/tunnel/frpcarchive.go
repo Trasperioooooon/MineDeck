@@ -27,8 +27,9 @@ import (
 // 换版本时同名的旧 frpc 已经先挪开了（parkFrpc），不会挡着新的。上次解压到一半程序被关掉留下的临时文件，开始前先清掉。
 //
 // 包里的路径一律抹平成文件名（frp 的包带一层目录）：带 .. 的、Windows 上不能做文件名的字符的跳过，所以写不到文件夹外面去。
-// 只收普通文件：链接、设备这些跳过。解开以后一共不超过 frpcArchiveMax，文件不超过 frpcArchiveEntries 个（防压缩炸弹），
-// 写的过程中一直查磁盘余量（diskguard）。frpc 设成可执行（0755），不照抄包里记的权限。
+// 只收普通文件：链接、设备这些跳过。解开以后一共不超过 frpcArchiveMax，包里不超过 frpcArchiveEntries 项（跳过的也算），
+// tar.gz 从 gzip 里解出来的全部字节（连跳过的项和结尾）也有上限（防压缩炸弹）；写的过程中一直查磁盘余量（diskguard）。
+// frpc 设成可执行（0755），不照抄包里记的权限。
 
 // unzipDisk 解压 frpc 时查余量用的设置（是变量：测试里换 Query，造「解压到一半盘满了」）。
 var unzipDisk = diskguard.Options{AllowUnknown: true}
@@ -42,8 +43,10 @@ const unzipPart = ".minedeck-unzip-*.part"
 var (
 	// frpcArchiveMax 一个 frpc 的包解开以后一共最多多大。三家的包解开都是几十 MB，留足余量；超过的不像 frpc 的包，当坏包。
 	frpcArchiveMax int64 = 512 << 20
-	// frpcArchiveEntries 一个包里最多多少个文件。frp 的包是五六个。
+	// frpcArchiveEntries 一个包里最多多少项（文件夹、链接这些跳过的也算）。frp 的包是五六个文件。
 	frpcArchiveEntries = 10_000
+	// frpcGunzipSlack tar.gz 从 gzip 里解出来的字节，比 frpcArchiveMax 多给这么多：tar 的头、跳过的项、结尾的填充都在里面。
+	frpcGunzipSlack int64 = 16 << 20
 )
 
 // errArchiveTooLarge 包解开以后太大、文件太多。
@@ -70,6 +73,9 @@ func extractZipFlat(zipPath, destDir string) (_ []string, err error) {
 	}
 	defer func() { pl.close(err) }()
 	for _, f := range zr.File {
+		if err := pl.count(); err != nil {
+			return nil, err
+		}
 		if !f.Mode().IsRegular() { // 文件夹、链接
 			continue
 		}
@@ -96,13 +102,17 @@ func extractTarGzFlat(path, destDir string) (_ []string, err error) {
 		return nil, err
 	}
 	defer func() { pl.close(err) }()
-	tr := tar.NewReader(gz)
+	stream := &capReader{r: gz, left: frpcArchiveMax + frpcGunzipSlack}
+	tr := tar.NewReader(stream)
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
+			return nil, err
+		}
+		if err := pl.count(); err != nil {
 			return nil, err
 		}
 		if hdr.Typeflag != tar.TypeReg { // 文件夹、链接、设备、PAX 扩展头之外的特殊项（tar 包把老式的 '\x00' 也报成 TypeReg）
@@ -112,11 +122,34 @@ func extractTarGzFlat(path, destDir string) (_ []string, err error) {
 			return nil, err
 		}
 	}
-	// 读到 gzip 流的结尾它才核对整个流的 CRC 和长度：tar 的结束标记后面坏了的，这一步才报出来
-	if _, err := io.Copy(io.Discard, gz); err != nil {
+	// 读到 gzip 流的结尾它才核对整个流的 CRC 和长度：tar 的结束标记后面坏了的，这一步才报出来（也算在上限里）
+	if _, err := io.Copy(io.Discard, stream); err != nil {
 		return nil, err
 	}
 	return pl.finish()
+}
+
+// capReader 最多读出 left 个字节；读满以后底下还有数据就报 errArchiveTooLarge，正好读完的照常报 io.EOF。
+type capReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (c *capReader) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		var one [1]byte
+		n, err := c.r.Read(one[:])
+		if n > 0 {
+			return 0, fmt.Errorf("%w（gzip 解出来超过 %d MiB）", errArchiveTooLarge, (frpcArchiveMax+frpcGunzipSlack)>>20)
+		}
+		return 0, err
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	return n, err
 }
 
 // flatPlacer 把解出来的文件先写成临时文件、全部写完再改成正式名字；失败时清掉这次写出来的（规矩见本文件开头）。
@@ -154,20 +187,40 @@ func newFlatPlacer(destDir string) (*flatPlacer, error) {
 	return &flatPlacer{dir: destDir, lease: lease, seen: map[string]int{}}, nil
 }
 
-// flatName 包里的路径抹平成文件名；不能用的（空的、带 ..、Windows 上不能做文件名的字符）返回空串。
+// flatName 包里的路径抹平成文件名；不能用的返回空串：空的、带 ..、Windows 上不能做文件名的字符、控制字符（0x00–0x1f）、
+// 末尾是点或空格的（Windows 改名时会把它们去掉：「frpc.exe.」落盘成 frpc.exe，却绕过了 isFrpcExeName 那一关）、
+// Windows 的保留设备名（CON、PRN、AUX、NUL、COM1–9、LPT1–9，不分大小写，带不带扩展名都算）。
+// 不管这台设备是什么系统都这样查：frpc 的包里不会有这样的名字。
 func flatName(entry string) string {
 	base := filepath.Base(strings.ReplaceAll(entry, "\\", "/"))
-	if base == "" || base == "." || base == "/" || strings.Contains(base, "..") || strings.ContainsAny(base, `/\:*?"<>|`) {
+	if base == "" || base == "." || base == "/" || strings.Contains(base, "..") || strings.ContainsAny(base, `/\:*?"<>|`) ||
+		strings.ContainsFunc(base, func(r rune) bool { return r < 0x20 }) || strings.TrimRight(base, ". ") != base || reservedDeviceName(base) {
 		return ""
 	}
 	return base
 }
 
+// reservedDeviceName Windows 的保留设备名：点前面那一段（去掉末尾空格）是 CON、PRN、AUX、NUL、COM1–COM9、LPT1–LPT9。
+func reservedDeviceName(name string) bool {
+	stem, _, _ := strings.Cut(name, ".")
+	stem = strings.ToUpper(strings.TrimRight(stem, " "))
+	switch stem {
+	case "CON", "PRN", "AUX", "NUL":
+		return true
+	}
+	return len(stem) == 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) && stem[3] >= '1' && stem[3] <= '9'
+}
+
+// count 包里又读到一项（跳过的也算）：超过 frpcArchiveEntries 就不解了。
+func (p *flatPlacer) count() error {
+	if p.entries++; p.entries > frpcArchiveEntries {
+		return fmt.Errorf("%w（超过 %d 项）", errArchiveTooLarge, frpcArchiveEntries)
+	}
+	return nil
+}
+
 // add 写一个文件到临时文件。size 是包里记的大小，写出来的字节数要和它一样（多一个字节都不收）。
 func (p *flatPlacer) add(entry string, size int64, open func() (io.ReadCloser, error)) error {
-	if p.entries++; p.entries > frpcArchiveEntries {
-		return fmt.Errorf("%w（超过 %d 个文件）", errArchiveTooLarge, frpcArchiveEntries)
-	}
 	if err := p.lease.Check(0); err != nil {
 		return err
 	}

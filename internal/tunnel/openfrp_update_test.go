@@ -435,12 +435,12 @@ func TestOpenfrpUnsupportedExitNote(t *testing.T) {
 		m.handleLineMasked(tun, rs, line, func(s string) string { return s })
 	}
 	note := openfrpExitReason(rs)
-	if !strings.Contains(note, "多半是客户端版本旧了被拒") || !strings.Contains(note, "换成新版以后还这样，再核对隧道 ID") ||
+	if !strings.Contains(note, "多半是客户端版本旧了被拒") || !strings.Contains(note, "换成新版以后还这样，再核对用户密钥和隧道 ID") ||
 		strings.Contains(note, "不是凭据或隧道 ID 填错") || strings.Contains(note, "手动") {
 		t.Fatalf("退出说明：%q", note)
 	}
 	onlyMissing := &runState{openfrpNoConfig: true}
-	if note := openfrpExitReason(onlyMissing); !strings.Contains(note, "核对隧道 ID") || strings.Contains(note, "版本") {
+	if note := openfrpExitReason(onlyMissing); !strings.Contains(note, "请核对用户密钥和隧道 ID 是否还在") || strings.Contains(note, "版本") {
 		t.Fatalf("只有没配置、没有版本警告时：%q", note)
 	}
 	if openfrpExitReason(&runState{openfrpOutdated: true}) != "" {

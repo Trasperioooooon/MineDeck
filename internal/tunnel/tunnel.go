@@ -1489,51 +1489,61 @@ func (m *Manager) start(id, why string) error {
 		userStopped := rs.stopped
 		name := t.Name              // 在锁内取名，避免 delete 后与并发 Update 的 *old=t 竞争读 t.Name
 		mine := m.running[id] == rs // 身份判定：只清自己这次运行的登记，避免旧 goroutine 误删并发新运行（对齐 inst.Stop 的 i.proc==p）
+		var exitLine string         // 控制台里那一句：和卡片上的失败原因在同一段锁里定下来
 		if mine {
 			delete(m.running, id)
-			// 「意外退出」和撤登记在同一段锁里记：放到锁外，撤登记之后、记错之前新的一次运行可能已经起来，旧的错会记到它头上（Codex 复审发现）。
-			// exe 也没了的，说被杀毒软件删了：这比 frpc 之前自己报的错要紧（不处理它，再启动也起不来；Codex 复审发现）。
-			// 否则 frpc 自己报过错的留着那条（更具体），没报就记「意外退出」，卡片上看得到
+			// 「意外退出」和撤登记在同一段锁里记：放到锁外，撤登记之后、记错之前新的一次运行可能已经起来，旧的错会记到它头上（Codex 复审发现）
 			if !userStopped {
-				if gone != "" {
-					m.lastErr[id] = clipLastErr(gone)
-				} else if note := openfrpExitReason(rs); note != "" {
-					m.lastErr[id] = clipLastErr(note)
-				} else if m.lastErr[id] == "" {
-					m.lastErr[id] = exitMsg + "，检查凭据和隧道 ID，或者点「日志」看 frpc 的输出"
-				}
+				exitLine = m.noteExitLocked(id, rs, gone, exitMsg)
 			}
 		}
 		m.mu.Unlock()
 		if userStopped {
 			con.Append("[MineDeck] 隧道已停止")
 		} else if mine {
-			if gone != "" {
-				con.Append("[MineDeck] " + exitMsg + "。" + gone)
-			} else if note := openfrpExitReason(rs); note != "" {
-				con.Append("[MineDeck] frpc 意外退出：" + note)
-			} else {
-				con.Append("[MineDeck] frpc 意外退出（检查凭据/隧道 ID 是否正确，或查看上方日志）")
-			}
+			con.Append("[MineDeck] " + exitLine)
 			events.Publish("tunnel.down", map[string]any{"tunnel": name})
 		}
 	}()
 	return nil
 }
 
-// openfrpExitReason OpenFrp 的 frpc 因为拿不到远程配置退出时，给卡片和日志的说明。
-// 版本警告和「没有配置」一起出现时，多半是客户端版本旧了被拒。只是多半：「版本不受支持」这句只说明不是 latest_full，
+// noteExitLocked frpc 意外退出（不是人停的）：记下卡片上的失败原因，返回控制台里那一句（不带「[MineDeck] 」）。调用方拿着 m.mu。
+//   - exe 也没了的，说被杀毒软件删了：这比 frpc 之前自己报的错要紧（不处理它，再启动也起不来；Codex 复审发现）；
+//   - frpc 运行时自己报过具体的错（handleLine 记下的带「失败」「error」的那一行），留着它：比下面猜的说法更具体；
+//   - OpenFrp 拿不到配置退出的，用 openfrpExitReason 的说明；
+//   - 别的记「意外退出」，卡片上看得到。
+func (m *Manager) noteExitLocked(id string, rs *runState, gone, exitMsg string) string {
+	const generic = "frpc 意外退出（检查凭据/隧道 ID 是否正确，或查看上方日志）"
+	switch {
+	case gone != "":
+		m.lastErr[id] = clipLastErr(gone)
+		return exitMsg + "。" + gone
+	case m.lastErr[id] != "":
+		return generic
+	}
+	if note := openfrpExitReason(rs); note != "" {
+		m.lastErr[id] = clipLastErr(note)
+		return "frpc 意外退出：" + note
+	}
+	m.lastErr[id] = exitMsg + "，检查凭据和隧道 ID，或者点「日志」看 frpc 的输出"
+	return generic
+}
+
+// openfrpExitReason OpenFrp 的 frpc 因为拿不到远程配置退出时，给卡片和日志的说明（rs.online 要在 m.mu 下读，调用方拿着锁）。
+// 版本警告和「没有配置」一起出现、这次又一直没连上过时，多半是客户端版本旧了被拒。只是多半：「版本不受支持」这句只说明不是 latest_full，
 // 证明不了被拒（2026-12-05 复审：接口上的 latest_msg 是一句固定的话，没有最低版本之类的字段），所以话不说死，
-// 换成新版以后还这样，再去查隧道 ID。MineDeck 每次启动前都会核对版本、去换（见 frpcversion.go），这里不叫人手动放。
-// 只有「没有配置」、没有版本警告时，更像是隧道 ID 已经不在账户里。别的退出返回空串，调用方用原来的说法。
+// 换成新版以后还这样，再去查用户密钥和隧道 ID。MineDeck 每次启动前都会核对版本、去换（见 frpcversion.go），这里不叫人手动放。
+// 这次连上过的（旧版本也能连上，后来才拿不到配置）、只有「没有配置」没有版本警告的，更像是用户密钥或隧道 ID 不对了。
+// 别的退出返回空串，调用方用原来的说法。
 func openfrpExitReason(rs *runState) string {
 	if rs == nil || !rs.openfrpNoConfig {
 		return ""
 	}
-	if rs.openfrpOutdated {
-		return "OpenFrp 没有下发隧道配置，日志里提示客户端版本不受支持：多半是客户端版本旧了被拒。MineDeck 每次启动前会核对版本、换成 OpenFrp 当前的版本，没换成的原因在日志里；换成新版以后还这样，再核对隧道 ID"
+	if rs.openfrpOutdated && !rs.online {
+		return "OpenFrp 没有下发隧道配置，日志里提示客户端版本不受支持：多半是客户端版本旧了被拒。MineDeck 每次启动前会核对版本、换成 OpenFrp 当前的版本，没换成的原因在日志里；换成新版以后还这样，再核对用户密钥和隧道 ID"
 	}
-	return "OpenFrp 没有返回可用的隧道配置。请核对隧道 ID 是否还在，或点「日志」看 frpc 的输出"
+	return "OpenFrp 没有返回可用的隧道配置。请核对用户密钥和隧道 ID 是否还在，或点「日志」看 frpc 的输出"
 }
 
 // addrRe 从一行日志里找「主机:端口」或 IPv4。第一种写法也会配上 IP，是不是 IP 要再拆开看。

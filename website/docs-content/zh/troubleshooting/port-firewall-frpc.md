@@ -42,9 +42,9 @@ netsh interface ipv4 show excludedportrange protocol=tcp
   因为 `frpc` 经常被开源社区与商业工具打包进各种远程程序，安全软件常误报拦截并把文件从 `runtimes\frpc\` 里悄然移走或拒绝对外连网。
   解决：打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，将 `runtimes\frpc\` 下被误隔离的文件还原并加入信任/排除项。
 - **OpenFrp 下载遇到 HTTP 567 拦截**：
-  自 `v3.1.2` 起 MineDeck 已针对 OpenFrp 下载源的机器人拦截改用专属 TLS 1.3 线路。若哪天服务商策略变动仍导致下载失败，下次启动隧道时 MineDeck 会自动再试；一直下不成时，隧道报错说明里会写明这台电脑该下的确切文件（Windows 上是 `frpc_windows_amd64.zip`）和要放进的文件夹（**`runtimes\frpc\openfrp\`**），照着放进去即可。
+  自 `v3.1.2` 起 MineDeck 已针对 OpenFrp 下载源的机器人拦截改用专属 TLS 1.3 线路。若哪天服务商策略变动仍导致下载失败，下次启动隧道时 MineDeck 会自动再试；一直下不成时，隧道报错说明里会写明这台电脑该下的确切文件（Windows 上是 `frpc_windows_amd64.zip`）和要放进的文件夹（**`runtimes\frpc\openfrp\`**）。下载以后先解压，把里面的可执行文件（Windows 上是 `frpc_windows_amd64.exe`）放进这个文件夹即可，不要直接放压缩包。
 - **OpenFrp 日志写「版本不受支持」，接着「未能获取到任何可用配置」**：
-  多半是客户端版本旧了，OpenFrp 不再给它下发隧道配置。「版本不受支持」这句只说明不是最新版，不一定就是被拒，所以换成新版以后还这样，再去核对隧道 ID 是否还在。MineDeck 每次启动 OpenFrp 隧道前都会核对 OpenFrp 公布的当前版本，对不上就自动下载新版，换掉 `runtimes\frpc\openfrp\` 里的客户端；下载或更换没成时继续用原来的，原因写在隧道日志里，下次启动再试。还在旧版本 MineDeck 上的，先完全退出 MineDeck，删掉这个文件夹里的 `frpc.exe` 和 `frpc_windows_amd64.exe`，再启动隧道，程序会重新下载当前版本。
+  多半是客户端版本旧了，OpenFrp 不再给它下发隧道配置。「版本不受支持」这句只说明不是最新版，不一定就是被拒，所以换成新版以后还这样，再核对用户密钥和隧道 ID。MineDeck 每次启动 OpenFrp 隧道前都会核对 OpenFrp 公布的当前版本，对不上就自动下载新版，换掉 `runtimes\frpc\openfrp\` 里的客户端；下载或更换没成时继续用原来的，原因写在隧道日志里，下次启动再试。还在旧版本 MineDeck 上的，先完全退出 MineDeck，删掉这个文件夹里的 `frpc.exe` 和 `frpc_windows_amd64.exe`，再启动隧道，程序会重新下载当前版本。
 - **樱花穿透的 `frpc` 下载不下来**：
   樱花穿透的 `frpc` 由 MineDeck 按这台电脑的系统从樱花官方自动下载，并核对官方给出的校验值，不需要自己下载；樱花发布新版本后，下次启动隧道时也会自动更换。下载没成时卡片上会说明是哪一步没成，下次启动隧道会自动再试。一直下不成时，按隧道报错说明里写的确切文件名（Windows 上是 `frpc_windows_amd64.exe`），从樱花管理面板的「软件下载」下载，放进 **`runtimes\frpc\natfrp\`** 即可。以前自己放过 `frpc` 的不用删：和樱花当前版本一样的会照用，旧版本会自动换成官方的当前版本。
 - **换电脑或切换 Windows 用户后报错「凭据解不开」**：

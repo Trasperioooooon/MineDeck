@@ -74,9 +74,14 @@ var (
 // 以前两条同时启动时，一条刚把旧文件挪开，另一条也去挪，就报「挪不开」；一条刚拿到路径，另一条把文件挪走了，启动时就找不到。
 var frpcLocks = map[string]*sync.Mutex{"openfrp": {}, "natfrp": {}, "custom": {}}
 
-func lockFrpc(id string) func() {
+// lockFrpc 拿这家的锁。拿不到（另一条隧道正在准备，第一次下载可能要好一阵）时先往这条隧道的日志里说一句再等，
+// 免得看着像卡住了。
+func lockFrpc(id string, con *procutil.Console) func() {
 	l := frpcLocks[id]
-	l.Lock()
+	if !l.TryLock() {
+		con.Append("[MineDeck] 另一条隧道正在准备 frpc，等它准备好 ...")
+		l.Lock()
+	}
 	return l.Unlock
 }
 
@@ -136,7 +141,7 @@ func (c frpcChannel) markFailed(ver string) {
 
 // ensure 准备好这家的 frpc，返回可执行文件的路径。
 func (c frpcChannel) ensure(con *procutil.Console) (string, error) {
-	unlock := lockFrpc(c.id)
+	unlock := lockFrpc(c.id, con)
 	defer unlock()
 	dir := frpcDir(c.id)
 	// 明显坏掉的先处理掉（见 frpcexe.go）；拿到锁以后才看，前一条隧道刚换好的这里就看得到
@@ -220,11 +225,18 @@ func (c frpcChannel) keepCurrent(con *procutil.Console, dir, exe string, skip []
 	if err == nil {
 		return got, nil
 	}
-	c.markFailed(rel.ver)
 	var gone *frpcRestoreError
 	if errors.As(err, &gone) {
+		c.markFailed(rel.ver)
 		return "", err // 原来的也没能放回去：没有能用的了
 	}
+	// 名字被用户的东西占着的不记「换失败」：等人删掉它，下次启动就换，不用等过冷却
+	var taken *frpcNameTakenError
+	if errors.As(err, &taken) {
+		con.Append("[MineDeck] frpc 没换成，先用原来的启动：" + err.Error())
+		return exe, nil
+	}
+	c.markFailed(rel.ver)
 	con.Append(fmt.Sprintf("[MineDeck] frpc 没换成，先用原来的启动。下次启动隧道会再试（%d 分钟之内不重试这个版本）。没换成的原因：%v",
 		int(frpcRetryAfter/time.Minute), err))
 	return exe, nil
@@ -234,6 +246,12 @@ func (c frpcChannel) keepCurrent(con *procutil.Console, dir, exe string, skip []
 func (c frpcChannel) replace(con *procutil.Console, dir string, skip []string, rel frpcRelease) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), frpcReplaceTimeout)
 	defer cancel()
+	if !c.managed { // 先查：要装的名字被用户的东西占着的话，不用白下一趟
+		var err error
+		if skip, err = spareUnsureFrpc(dir, skip); err != nil {
+			return "", err
+		}
+	}
 	if err := rel.fetch(ctx, con); err != nil {
 		return "", fmt.Errorf("下载新版本没成：%w", err)
 	}
@@ -277,9 +295,10 @@ func frpcFetchFailed(step string, err error, manual string) error {
 	return errhint.Wrap(wrapErr, frpcDownloadHint)
 }
 
-// frpcVerOK 服务商给的版本号能不能拼进缓存的文件名、记进版本记录：只有字母、数字和 ._-，不全是点，不太长。
+// frpcVerOK 服务商给的版本号能不能拼进缓存的文件名、记进版本记录：只有字母、数字和 ._-，不全是点，不以点结尾
+// （Windows 上文件夹名末尾的点会被去掉，拼出来的路径就对不上了），不太长。
 func frpcVerOK(ver string) bool {
-	if len(ver) > 80 || strings.Trim(ver, ".") == "" {
+	if len(ver) > 80 || strings.Trim(ver, ".") == "" || strings.HasSuffix(ver, ".") {
 		return false
 	}
 	return !strings.ContainsFunc(ver, func(r rune) bool {
@@ -332,7 +351,7 @@ type parkedFrpc [][2]string
 // parkFrpc 把 dir 里标准名的 frpc 改名挪开（skip 里判坏了没删的不动）：给新装的同名文件让位，也免得排在前面的旧文件还被先挑中。
 // 挪到「原名.bak」。上次留下的 .bak 删不掉时（多半是另一条隧道还用它跑着：Windows 上运行中的程序能改名、不能删），
 // 换一个带时间的名字，不去盖它。这两种名字都不会被当成 frpc 挑中（见 isFrpcExeName）。
-// 中途失败时已经挪开的放回去。
+// 中途失败时已经挪开的放回去；放不回去时返回 *frpcRestoreError（原来的已经不在原处了，不能再拿原来的路径去启动）。
 func parkFrpc(dir string, skip []string) (parkedFrpc, error) {
 	var parked parkedFrpc
 	for _, name := range stdFrpcNames() {
@@ -348,13 +367,52 @@ func parkFrpc(dir string, skip []string) (parkedFrpc, error) {
 			bak = p + "." + time.Now().Format("20060102-150405.000000000") + ".bak"
 		}
 		if err := renameFile(p, bak); err != nil {
-			_ = parked.restore()
+			if rerr := parked.restore(); rerr != nil {
+				return nil, &frpcRestoreError{err: err, restore: rerr}
+			}
 			return nil, err
 		}
 		parked = append(parked, [2]string{p, bak})
 	}
 	return parked, nil
 }
+
+// spareUnsureFrpc 樱花的文件夹（managed 为假）里可能有用户自己放的东西。usableFrpc 碰到第一个能用的就交回去，
+// 后面的标准名文件它没查过；换版本挪开它们之前在这里逐个查一遍（只查不删）：
+//   - 不是这个系统的程序的、判断不了的：不挪不删，加进 skip（挪开以后换成了会被删掉，那就是删了用户的东西）；
+//   - 能用的（被换下来的旧版）、半截的（樱花的规矩本来就删）：照旧挪开，换成以后删掉。
+//
+// 留下的正好占着要装的名字时报错：新版放不进去，走「换不成就用原来的」。
+func spareUnsureFrpc(dir string, skip []string) ([]string, error) {
+	for _, name := range stdFrpcNames() {
+		p := filepath.Join(dir, name)
+		if slices.Contains(skip, p) {
+			continue
+		}
+		if _, err := os.Lstat(p); err != nil {
+			continue
+		}
+		state, why, _ := inspectFrpc(p)
+		if state != exeNotProgram && state != exeUnknown {
+			continue
+		}
+		skip = append(skip, p)
+		if strings.EqualFold(name, frpcPlat.installName()) {
+			what := "不能运行"
+			if state == exeUnknown {
+				what = "判断不了能不能运行"
+			}
+			return skip, &frpcNameTakenError{fmt.Sprintf("frpc 文件夹里的 %s %s（%s），又占着新版要用的名字。MineDeck 没有动它；删掉它以后再启动隧道，就会换成新版",
+				name, what, why)}
+		}
+	}
+	return skip, nil
+}
+
+// frpcNameTakenError 樱花换版本时，要装的名字被用户放的、拿不准的东西占着（见 spareUnsureFrpc）。
+type frpcNameTakenError struct{ msg string }
+
+func (e *frpcNameTakenError) Error() string { return e.msg }
 
 // restore 换不成时把挪开的放回原名。原名已经被占着的（不是这次装进去的：装不成时那一步会清掉自己放的）不盖，报出来。
 func (parked parkedFrpc) restore() error {

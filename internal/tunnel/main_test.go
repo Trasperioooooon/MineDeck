@@ -1,7 +1,9 @@
 package tunnel
 
 import (
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,10 +19,27 @@ import (
 // 平台钉成 Windows amd64（frpcPlat）：现有用例都按它写（假的 PE、.exe 文件名、frpc_windows_amd64.zip），Mac 的 CI 上也照这个跑；
 // Linux、Mac 的下载和解压由专门的用例换过来测（useFrpcPlatform）。
 func TestMain(m *testing.M) {
+	if mode := os.Getenv("MINEDECK_FAKE_FRPC_V"); mode != "" {
+		fakeFrpcVersion(mode)
+		os.Exit(0)
+	}
 	dltest.NoInternet()
 	frpcLatestTTL, frpcLatestFailTTL, frpcRetryAfter = 0, 0, 0
 	frpcPlat = frpcPlatform{"windows", "amd64"}
 	os.Exit(m.Run())
+}
+
+// fakeFrpcVersion 这个测试程序冒充「frpc -v」（TestReadOpenfrpVersionRunsWithLimits）：first 先打版本、再打一大段别的；
+// late 先打一大段（远超 64 KiB）、再打版本。标准输出和标准错误都用上。
+func fakeFrpcVersion(mode string) {
+	junk := strings.Repeat("填充的输出 0123456789\n", 8000)
+	if mode == "first" {
+		fmt.Println("OF_0.72.1_e260f95c_261204")
+	}
+	_, _ = os.Stderr.WriteString(junk)
+	if mode == "late" {
+		fmt.Println("OF_0.72.1_e260f95c_261204")
+	}
 }
 
 // resetFrpcMemo 清掉进程里记着的各家当前版本和换失败的记录，用例结束时再清一次。

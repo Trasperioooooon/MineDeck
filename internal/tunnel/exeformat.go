@@ -19,6 +19,12 @@ func shortRead(err error) bool {
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
+// rangeInFile 从 off 起的 n 个字节都在 size 字节的文件里。写成不会回绕的样子：off、n 是文件头里读来的，
+// 可能大到 off+n 超出 uint64 绕回一个小数，那样直接比 off+n <= size 会把坏文件当成好的。
+func rangeInFile(off, n uint64, size int64) bool {
+	return size >= 0 && n <= uint64(size) && off <= uint64(size)-n
+}
+
 // truncatedAt 半截的：说明里带上文件实际多大。
 func truncatedAt(size int64, what string) (exeState, string) {
 	return exeTruncated, fmt.Sprintf("文件不完整，只有 %d 字节，%s", size, what)
@@ -48,8 +54,8 @@ func inspectELF(r io.ReaderAt, size int64) (exeState, string) {
 	}
 	defer ef.Close()
 	for _, p := range ef.Progs {
-		if p.Filesz > 0 && p.Off+p.Filesz > uint64(size) {
-			return truncatedAt(size, fmt.Sprintf("程序本身应不少于 %d 字节", p.Off+p.Filesz))
+		if p.Filesz > 0 && !rangeInFile(p.Off, p.Filesz, size) {
+			return truncatedAt(size, fmt.Sprintf("程序的一段从第 %d 字节起、有 %d 字节，超出了文件", p.Off, p.Filesz))
 		}
 	}
 	return exeOK, ""
@@ -88,8 +94,8 @@ func inspectMachO(r io.ReaderAt, size int64) (exeState, string) {
 		}
 		defer ff.Close()
 		for _, a := range ff.Arches {
-			if end := uint64(a.Offset) + uint64(a.Size); end > uint64(size) {
-				return truncatedAt(size, fmt.Sprintf("程序本身应不少于 %d 字节", end))
+			if !rangeInFile(uint64(a.Offset), uint64(a.Size), size) {
+				return truncatedAt(size, fmt.Sprintf("程序本身应不少于 %d 字节", uint64(a.Offset)+uint64(a.Size)))
 			}
 		}
 		return exeOK, ""
@@ -103,8 +109,8 @@ func inspectMachO(r io.ReaderAt, size int64) (exeState, string) {
 		}
 		defer mf.Close()
 		for _, l := range mf.Loads {
-			if seg, ok := l.(*macho.Segment); ok && seg.Filesz > 0 && seg.Offset+seg.Filesz > uint64(size) {
-				return truncatedAt(size, fmt.Sprintf("程序本身应不少于 %d 字节", seg.Offset+seg.Filesz))
+			if seg, ok := l.(*macho.Segment); ok && seg.Filesz > 0 && !rangeInFile(seg.Offset, seg.Filesz, size) {
+				return truncatedAt(size, fmt.Sprintf("程序的一段从第 %d 字节起、有 %d 字节，超出了文件", seg.Offset, seg.Filesz))
 			}
 		}
 		return exeOK, ""
