@@ -125,7 +125,7 @@ function taskSnapshotOf(state, id) {
   const names = ["下载 Java 21 运行时", "下载 Paper 1.21.4 核心", "同意 EULA 并生成配置", "生成启动脚本"];
   const steps = names.map((name, i) => ({ name, status: st === "error" ? (i < 1 ? "done" : i === 1 ? "error" : "pending") : i < st ? "done" : i === st ? "running" : "pending" }));
   const ended = st === "error" || st >= names.length;
-  const sn = { id, title: "创建 Paper 服务器", steps, label: ended ? "" : "下载 paper-1.21.4-232.jar", done: 31457280, total: 52428800, error: st === "error" ? "下载 paper-1.21.4-232.jar 失败：所有下载源均不可用（BMCLAPI 超时、官方源 403）" : "", ...(st === "error" ? { errHint: "网络请求超时，请检查网络或代理后再试" } : {}), warnings: [], log: ["[1/4] 检测到本机 Java 21，复用", "[2/4] 正在从 api.papermc.io 下载核心…", "  已下载 30.0 MB / 50.0 MB"], ended, result: "生存服 · 朋友", net: !ended && state.taskNet ? state.taskNet : undefined, ...state.taskList.find(t => t.id === id) };
+  const sn = { id, title: "创建 Paper 服务器", steps, label: ended ? "" : "下载 paper-1.21.4-232.jar", done: 31457280, total: 52428800, error: st === "error" ? "下载 paper-1.21.4-232.jar 失败：所有下载源均不可用（BMCLAPI 超时、官方源 403）" : "", ...(st === "error" ? { errHint: "网络请求超时，请检查网络或代理后再试" } : {}), warnings: [], log: ["[1/4] 检测到本机 Java 21，复用", "[2/4] 正在从 api.papermc.io 下载核心…", "  已下载 30.0 MB / 50.0 MB"], ended, result: "生存服 · 朋友", net: !ended && state.taskNet ? state.taskNet : undefined, netSwitch: !ended && state.taskNetSwitch ? state.taskNetSwitch : undefined, ...state.taskList.find(t => t.id === id) };
   sn.canRetry = sn.canRetry !== undefined ? !!sn.canRetry : !!(sn.ended && sn.error && !sn.cancelled && sn.kind !== "world");
   return sn;
 }
@@ -221,6 +221,7 @@ function newState(ui) {
     taskList: [], // 任务快照，/__mock/state 的 taskList 整份换；按编号查单个任务时从这里取
     instPending: {}, // 服务器名 → { pending, skipped }：整合包导入时没装上的文件（同 GET /api/instances/{名}/import-pending）；没有时按 taskList 里那台的导入任务生成
     taskNet: null, // 部署任务的 net（下载超时、重试的情况）：{ count, host, what, ago }
+    taskNetSwitch: null, // 部署任务的 netSwitch（下载中慢了换线路，B5-40）：{ host, from, ago }
     ai: newAIState(),
     music: newMusicState(), // 第五阶段
     gc: newGcState(), // 第四阶段：游戏内 AI
@@ -3313,6 +3314,7 @@ function handler(state, ui, portOf) {
     //   modsNeed: { 实例名: needJava } GET /api/instances/{名称}/mods 返回的 needJava（实例详情页的 Java 提示用），空对象还原
     //   trustedHosts: [站点] 处置待决文件时已确认过的自定义站点（trust 不再要求 ack），空数组还原
     //   taskNet: 部署任务的 net（同 tasks.NetRetry：{ count, host, what, ago }），null 清掉
+    //   taskNetSwitch: 部署任务的 netSwitch（同 tasks.LineSwitch：{ host, from, ago }，换线路以后后端留 10 秒），null 清掉
     //   importPack: POST /api/import/modpack 回的 pack 摘要里要改的几项（比如 { format: "server", core: "paper", mcFromLog: true }），null 还原
     //   inst: { name, …字段 } 直接改某台服务器的字段；instReset: true 服务器列表回到初始的四台。
     //     beta.3 P0 用到的字段：startFail（点启动时报这句、记成 lastStartError）、lastStartError、connectPort（代理端没生成配置时 0）、
@@ -3385,6 +3387,7 @@ function handler(state, ui, portOf) {
       if ("modsNeed" in b) state.modsNeed = b.modsNeed || {};
       if ("trustedHosts" in b) state.trustedHosts = b.trustedHosts || [];
       if ("taskNet" in b) state.taskNet = b.taskNet;
+      if ("taskNetSwitch" in b) state.taskNetSwitch = b.taskNetSwitch;
       if ("importPack" in b) state.importPack = b.importPack; // 导入整合包回的 pack 摘要里要改的几项（format、mcFromLog…），null 还原
       if (Array.isArray(b.instances)) state.instances = b.instances;
       if (b.inst) {
