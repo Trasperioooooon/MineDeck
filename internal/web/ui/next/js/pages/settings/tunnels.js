@@ -76,11 +76,11 @@ function frpcStepsTip(info) {
   const base = (info && info.base) || "D:\\MineDeck";
   const sep = base.includes("/") && !base.includes("\\") ? "/" : "\\";
   const dir = base.replace(/[\\/]+$/, "") + sep + "runtimes" + sep + "frpc" + sep + "natfrp";
-  return "1. 登录樱花穿透（SakuraFrp）管理面板，进入「软件下载」。\n"
-    + "2. 下载对应系统的 frpc，获取可执行文件（如为压缩包请先解压）。\n"
-    + `3. 将该文件放入 ${dir}，命名为 frpc.exe 或 frpc_windows_amd64.exe。\n`
-    + "4. 返回服务器「联机」页启动隧道。若文件无故消失，多为安全软件误拦截，可在保护历史记录中恢复。\n"
-    + "OpenFrp 与自建 frps 所需的 frpc 由 MineDeck 自动下载，无需手动配置。";
+  return "启动樱花穿透的隧道时，MineDeck 会按这台电脑的系统从樱花官方下载 frpc，并核对官方给出的校验值，无需自己下载。\n"
+    + "樱花发布新版本后，下次启动隧道时自动更换；未能更换时继续使用原来的，原因写在隧道日志中。\n"
+    + `自动下载一直不成功时，可按隧道日志中写明的文件名，从樱花管理面板的「软件下载」下载后放入 ${dir}。\n`
+    + "若文件无故消失，多为安全软件误拦截，可在保护历史记录中恢复。\n"
+    + "OpenFrp 与自建 frps 所需的 frpc 同样由 MineDeck 自动下载。";
 }
 
 function makeIcon(name, cls = "") {
@@ -966,7 +966,7 @@ export function mount(ctx) {
       body.append(
         h("div", { class: "stn-frpc", "data-tip": frpcStepsTip(st.info) },
           makeIcon("info"),
-          h("span", { text: "首次使用需手动放置 frpc" }),
+          h("span", { text: "frpc 由 MineDeck 自动下载" }),
         ),
       );
     }

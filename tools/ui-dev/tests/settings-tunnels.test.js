@@ -234,10 +234,14 @@ module.exports = {
       saveTxt: document.querySelector('[data-acc="frps"] [data-a="fsave"]')?.textContent.trim(),
       addrs: [...document.querySelectorAll(".stn-ra")].map(el => el.textContent),
       frpcTip: document.querySelector(".stn-frpc")?.dataset.tip || "",
+      frpcLabel: document.querySelector(".stn-frpc span")?.textContent || "",
     }));
     t.eq(btnAndAddr.saveTxt, "保存", "自建 frps 保存按钮文本应恰好为「保存」");
     t.ok(btnAndAddr.addrs.every(s => !s.includes("null")), "隧道地址格不应出现 null：" + JSON.stringify(btnAndAddr.addrs));
     t.ok(btnAndAddr.frpcTip.includes("E:\\Games\\MD\\runtimes\\frpc\\natfrp"), "樱花 frpc 提示应使用后端 base：" + btnAndAddr.frpcTip);
+    // 樱花的 frpc 改成自动下载：卡片上不再叫人首次手动放置，提示里不再教人自己起文件名
+    t.ok(btnAndAddr.frpcLabel.includes("自动下载") && !btnAndAddr.frpcLabel.includes("手动")
+      && btnAndAddr.frpcTip.includes("自动下载") && !btnAndAddr.frpcTip.includes("命名为"), "樱花 frpc 应说自动下载：" + btnAndAddr.frpcLabel + " / " + btnAndAddr.frpcTip);
 
     // OpenFrp 浏览器授权防连点
     let authCalls = 0;

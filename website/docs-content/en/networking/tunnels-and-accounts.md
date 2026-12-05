@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["Tunneling", "OpenFrp", "SakuraFrp", "frps", "frpc", "Follow Server Start", "Platform Account", "Browser OAuth", "Access Key", "Antivirus"]
-updated: 2026-11-18
+updated: 2026-12-05
 aliases: []
 draft: false
 ---
@@ -37,7 +37,7 @@ Click **「添加隧道」** above the list and select your provider:
 | Provider | Required Inputs | Client Binary |
 | --- | --- | --- |
 | **OpenFrp** | Create a TCP tunnel matching your server port in OpenFrp console, then enter **User Token** and **Tunnel ID** | Downloaded automatically by MineDeck |
-| **SakuraFrp** | Create the tunnel on SakuraFrp, then enter **Access Key** and **Tunnel ID** (public-server node toggle is only in Option A's dialog) | Follow the card prompt to download and place `frpc` once |
+| **SakuraFrp** | Create the tunnel on SakuraFrp, then enter **Access Key** and **Tunnel ID** (public-server node toggle is only in Option A's dialog) | Downloaded automatically by MineDeck for this PC's system and checked against SakuraFrp's published hash |
 | **Custom `frps`** | Enter `frps` host, `frps` port, `auth token`, public remote port, and local port (**never enter MineDeck's own web port**) | `frpc` downloaded automatically by MineDeck |
 
 ## Binding a Server and Enabling "Follow Server Start" {#bind}
