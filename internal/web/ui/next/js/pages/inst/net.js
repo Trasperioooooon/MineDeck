@@ -14,9 +14,47 @@ import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import * as defender from "../../parts/defender.js";
 import { createNetPanel, styles as netPanelStyles } from "../../parts/net-panel.js";
 
 export const styles = [...netPanelStyles, "pages/inst-net.css"];
+
+// 「加入排除项…」的悬停（草图 detail-net.js）
+const AV_TIP = "前往「设置 → 存储位置」，将 frpc 与 MineDeck 加入 Windows 安全中心排除项";
+
+// 启动失败的报错条（草图 detail-net.js 的 .terr）：警告图标、原因（最多三行，截掉时全文进悬停）。
+// frpc 被杀毒软件拦下时（隧道的 frpcBlocked）右边一颗「加入排除项…」（作者 12-05 定）：只有窗口版有，
+// 点了跳到「设置 → 存储位置」，那一行闪两下，在那里点「加入…」；不在这里当场提权。
+// 返回 { el, set(隧道) }：set 照隧道的 lastError、frpcBlocked 换字、显隐（没有失败原因时整条藏起来）。
+function createErrBar() {
+  const txt = h("span", { class: "nt-err-txt" });
+  const avBtn = defender.available
+    ? h("button", {
+        type: "button",
+        class: "k-btn k-btn-sm nt-av-btn",
+        hidden: true,
+        text: "加入排除项…",
+        "data-tip": AV_TIP,
+        onclick: () => { defender.requestFlash(); router.go("/settings/storage"); },
+      })
+    : null;
+  const el = h("div", { class: "nt-err-bar", hidden: true }, h("span", { html: icon("warn") }), txt, avBtn);
+  // 截掉了（超过三行）才把全文放进悬停，没截的不重复一遍。条子画出来以前量不到高度：换字时量一次，尺寸变了（挂上页面、显出来）再量
+  let full = "";
+  const fit = () => setTip(txt, full && txt.scrollHeight > txt.clientHeight + 1 ? full : "");
+  if (typeof ResizeObserver === "function") new ResizeObserver(fit).observe(txt);
+  return {
+    el,
+    set(t) {
+      const msg = (t && t.lastError) || "";
+      el.hidden = !msg;
+      if (txt.textContent !== msg) txt.textContent = msg;
+      if (avBtn) avBtn.hidden = !(msg && t.frpcBlocked);
+      full = msg;
+      fit();
+    },
+  };
+}
 
 const PROV_NAME = { openfrp: "OpenFrp", natfrp: "樱花穿透" };
 const CONSOLE_URL = {
@@ -712,13 +750,7 @@ export async function mount(ctx, shell) {
       );
     }
 
-    if (t.lastError) {
-      refs.errBar.hidden = false;
-      refs.errTxt.textContent = t.lastError;
-    } else {
-      refs.errBar.hidden = true;
-      refs.errTxt.textContent = "";
-    }
+    refs.err.set(t);
 
     refs.toggleBtn.className = (isVoice ? "k-btn k-btn-sm " : "k-btn ") + (t.running ? "k-btn-sdg" : "k-btn-pri");
     refs.toggleBtn.disabled = busyOp;
@@ -755,8 +787,7 @@ export async function mount(ctx, shell) {
     const gStTxt = h("span", {});
     const gAddrVal = h("span", { class: "nt-addr-val" });
     const gCopySlot = h("span", { class: "nt-copy-slot" });
-    const gErrTxt = h("span", {});
-    const gErrBar = h("div", { class: "nt-err-bar", hidden: true }, h("span", { html: icon("warn") }), gErrTxt);
+    const gErr = createErrBar();
 
     const toggleBtn = h("button", {
       type: "button",
@@ -819,8 +850,7 @@ export async function mount(ctx, shell) {
     gRef.stTxtEl = gStTxt;
     gRef.addrValEl = gAddrVal;
     gRef.copySlot = gCopySlot;
-    gRef.errBar = gErrBar;
-    gRef.errTxt = gErrTxt;
+    gRef.err = gErr;
     gRef.toggleBtn = toggleBtn;
     gRef.autoSw = autoSw;
     patchSingleCard(gRef, game, { emptyAddr: "启动后显示公网地址", isVoice: false });
@@ -843,7 +873,7 @@ export async function mount(ctx, shell) {
           h("span", { class: "nt-meta-name", text: game.platformName || game.name }),
           h("span", { class: "nt-proto-tag", text: "TCP" }),
         ),
-        gErrBar,
+        gErr.el,
       ),
       h("div", { class: "nt-card-foot" }, autoSw.el, toggleBtn),
     );
@@ -858,8 +888,7 @@ export async function mount(ctx, shell) {
         const vStTxt = h("span", {});
         const vAddrVal = h("span", { class: "nt-addr-val is-sm" });
         const vCopySlot = h("span", { class: "nt-copy-slot" });
-        const vErrTxt = h("span", {});
-        const vErrBar = h("div", { class: "nt-err-bar", hidden: true }, h("span", { html: icon("warn") }), vErrTxt);
+        const vErr = createErrBar();
 
         const vToggle = h("button", {
           type: "button",
@@ -885,8 +914,7 @@ export async function mount(ctx, shell) {
         vRef.stTxtEl = vStTxt;
         vRef.addrValEl = vAddrVal;
         vRef.copySlot = vCopySlot;
-        vRef.errBar = vErrBar;
-        vRef.errTxt = vErrTxt;
+        vRef.err = vErr;
         vRef.toggleBtn = vToggle;
         vRef.autoSw = vAuto;
         patchSingleCard(vRef, vt, { emptyAddr: "启动后自动写入 voice_host", isVoice: true });
@@ -908,7 +936,7 @@ export async function mount(ctx, shell) {
               h("span", { class: "nt-meta-name", text: vt.platformName || vt.name }),
               h("span", { class: "nt-proto-tag", text: "UDP" }),
             ),
-            vErrBar,
+            vErr.el,
           ),
           h("div", { class: "nt-card-foot" }, vAuto.el, vToggle),
         );
@@ -1110,11 +1138,11 @@ export async function mount(ctx, shell) {
           const dotEl = h("i", { class: `nt-dot ${st.cls}` });
           const stEl = h("span", { text: st.text });
           const followEl = h("span", { class: "nt-frps-follow", text: custom.autoStart ? "跟随服务器启动" : "未跟随服务器启动" });
-          const errTxt = h("span", { text: custom.lastError || "" });
-          const errBar = h("div", { class: "nt-err-bar", hidden: !custom.lastError }, h("span", { html: icon("warn") }), errTxt);
-          frpsMetaRefs = { dotEl, stEl, followEl, errBar, errTxt };
+          const err = createErrBar();
+          err.set(custom);
+          frpsMetaRefs = { dotEl, stEl, followEl, err };
           items.push(h("div", { class: "nt-frps-meta" }, dotEl, stEl, h("span", { class: "nt-frps-follow", text: "·" }), followEl));
-          items.push(errBar);
+          items.push(err.el);
         } else if (!custom && frpsCfg) {
           items.push(h("div", { class: "nt-frps-meta" },
             h("span", { class: "nt-frps-follow", text: "保存并连接后将跟随服务器启动" }),
@@ -1196,10 +1224,7 @@ export async function mount(ctx, shell) {
           frpsMetaRefs.dotEl.className = `nt-dot ${st.cls}`;
           frpsMetaRefs.stEl.textContent = st.text;
           frpsMetaRefs.followEl.textContent = custom.autoStart ? "跟随服务器启动" : "未跟随服务器启动";
-          if (frpsMetaRefs.errBar && frpsMetaRefs.errTxt) {
-            frpsMetaRefs.errBar.hidden = !custom.lastError;
-            frpsMetaRefs.errTxt.textContent = custom.lastError || "";
-          }
+          if (frpsMetaRefs.err) frpsMetaRefs.err.set(custom);
         }
         syncFrpsFoot();
         return;

@@ -163,6 +163,23 @@
   flex: none;
   margin-top: var(--sp-2);
 }
+/* 原因最多三行（卡片定高，长的会压到底下开关那一行），截掉的全文进悬停（草图 detail-net.css 的 .terr .tt） */
+.nt-err-txt {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  cursor: default;
+}
+/* frpc 被杀毒软件拦下时右边的「加入排除项…」：28 高胶囊，和第一行字的中线对齐（行高 18、按钮 28：上下各收 5） */
+.nt-av-btn {
+  flex: none;
+  margin: -5px 0 -5px var(--sp-6);
+  background: var(--surface);
+}
 
 .nt-card-foot {
   display: flex;
