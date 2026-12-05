@@ -1250,6 +1250,9 @@
 .tb-sp1 .tb-mcov { flex: none; height: 72px; margin-bottom: var(--sp-10); }
 .tb-wrow.is-err .ico { color: var(--danger-text); }
 .tb-wrow.is-err { color: var(--danger-text); }
+/* 行尾的复制图标（复制报错信息、崩溃摘要）：伸进行的上下留白，行高和没有图标的行一样、对着字的中线；图标不跟行首的警告色 */
+.tb-wrow > .k-btn-ico { margin-block: calc(0px - var(--sp-6)); }
+.tb-wrow .k-btn-ico .ico { color: inherit; margin-top: 0; }
 
 /* 后台任务的进度：步骤、进度条、日志末尾 */
 .tb-spprog {
@@ -1392,6 +1395,8 @@
 .tb-spres.is-bad .tb-res-ok { background: var(--danger-subtle); color: var(--danger-text); }
 .tb-spres .tb-fm-why { white-space: normal; }
 .tb-sp3 .tb-col > .tb-splogw { margin-top: var(--sp-8); }
+/* 结论、崩溃摘要、没删掉的临时文件夹（k-scroll）：多了自己滚，最多占半栏，日志框不被挤没 */
+.tb-spdet { flex: 0 1 auto; max-height: 50%; }
 
 /* 第 4 步：封面、内容摘要、保存与导入、底条结果 */
 .tb-sp4 {

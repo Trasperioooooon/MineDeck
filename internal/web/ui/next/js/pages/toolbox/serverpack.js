@@ -509,6 +509,7 @@ export function mountServerPack(ctx) {
     };
     msgEl = h("span", { class: "tb-msg" });
     const miss = (v.missing || []).filter(m => !m.client);
+    const warns = Array.isArray(v.warnings) ? v.warnings : []; // 分类的提醒：留下的模组缺前置、前置被判成只在客户端用、有没加保护的客户端引用
     const hosts = Array.isArray(v.pendingHosts) ? v.pendingHosts : [];
     let trustBtn = null;
     if (hosts.length) {
@@ -533,6 +534,7 @@ export function mountServerPack(ctx) {
         class: "tb-spwarn",
         "data-tip": miss.map(m => `${m.path}：${m.reason}`).join("\n"),
       }, ico("warn"), `${miss.length} 个文件未能下载`) : null,
+      warns.length ? h("span", { class: "tb-spwarn", "data-tip": warns.map(w => w.message).join("\n") }, ico("warn"), `${warns.length} 条提醒`) : null,
       trustBtn,
       v.prevDisabled ? h("span", { class: "tb-env", text: `原本已禁用 ${v.prevDisabled} 个`, "data-tip": "整合包中原本就禁用的模组，保持禁用" }) : null,
       msgEl,
@@ -640,13 +642,26 @@ export function mountServerPack(ctx) {
             r.reason ? h("div", { class: "tb-fm-why", text: r.reason, "data-tip": r.reason }) : null),
         );
       right.append(h("h3", { class: "tb-col-hd", text: "验证结果" }), head);
-      if (stale) right.append(h("div", { class: "tb-wrow", text: "分类或选项已改动，验证结果不再对应当前选择" }));
+      // 结论、崩溃摘要、没删掉的临时文件夹：多了这一块自己滚、最多占半栏，下面的日志框不被挤没
+      const det = h("div");
+      if (stale) det.append(h("div", { class: "tb-wrow", text: "分类或选项已改动，验证结果不再对应当前选择" }));
       for (const f of r.findings || []) {
-        right.append(h("div", { class: "tb-wrow", "data-tip": [f.summary, ...(f.files || []), ...(f.fixes || [])].filter(Boolean).join("\n") },
+        det.append(h("div", { class: "tb-wrow", "data-tip": [f.summary, ...(f.files || []), ...(f.fixes || [])].filter(Boolean).join("\n") },
           ico("warn"), h("span", { text: `${f.title}${f.files && f.files.length ? "：" + f.files.join("、") : ""}` })));
       }
+      if (r.crash) det.append(crashRow(r.crash));
+      if (r.leftover) {
+        det.append(h("div", { class: "tb-wrow" }, ico("warn"), h("span", { text: "验证用的临时文件夹没删干净，下次启动 MineDeck 时会再清一次" }),
+          h("span", { class: "tb-sp" }), copyErr(r.leftover)));
+      }
       if (r.benign && r.benign.length) {
-        right.append(h("div", { class: "tb-env", text: `${r.benign.length} 条不影响启动的提示`, "data-tip": r.benign.slice(0, 12).join("\n") }));
+        det.append(h("div", { class: "tb-env", text: `${r.benign.length} 条不影响启动的提示`, "data-tip": r.benign.slice(0, 12).join("\n") }));
+      }
+      if (det.childElementCount) {
+        const box = h("div", { class: "k-scroll tb-spdet" }, det);
+        const vs = attachVScroll(box);
+        stepCleanup.push(() => vs.destroy());
+        right.append(box);
       }
       right.append(logBlock(r.log || []));
     } else {
@@ -664,6 +679,16 @@ export function mountServerPack(ctx) {
     const strip = h("div", { class: "tb-strip" }, msgEl, h("span", { class: "tb-sp" }), running ? null : skip);
     panel.append(left, right, strip);
     panelHost.replaceChildren(panel);
+  }
+
+  // 崩溃报告的摘要（diag.CrashSummary）：页面上只写 Description 那一句，开头几行进悬停，整份能复制
+  function crashRow(text) {
+    const lines = String(text).split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("----") && !l.startsWith("//"));
+    const desc = lines.find(l => /^Description:/i.test(l));
+    const say = desc ? desc.replace(/^Description:\s*/i, "") : lines[0] || "";
+    return h("div", { class: "tb-wrow", "data-tip": lines.slice(0, 8).join("\n") },
+      ico("warn"), h("span", { text: `崩溃报告：${say}` }), h("span", { class: "tb-sp" }),
+      createCopyButton({ text, label: "复制崩溃报告摘要", tip: "复制崩溃报告摘要" }));
   }
 
   // ---------- 第 4 步：生成 ----------

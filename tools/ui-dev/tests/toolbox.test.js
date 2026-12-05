@@ -617,6 +617,43 @@ module.exports = {
     t.eq(await page.locator(`${jei}.is-off`).count(), 0, "做完以后之前的处置作废、回到默认");
   },
 
+  "整合包转服务端包：第 2 步说分类提醒，第 3 步说崩溃摘要和没删掉的临时文件夹，结论多时日志框不被挤没": async t => {
+    const finding = i => ({ rule: "r" + i, title: `第 ${i} 条本地规则认出的问题，原因写得比较长会折行`, summary: "s", files: [`mod-${i}-a.jar`, `mod-${i}-b.jar`, `mod-${i}-c.jar`], severity: "error" });
+    await t.state({ toolbox: {
+      spVerifyPass: false,
+      spWarnings: [
+        { severity: "medium", code: "missing-dependency", modId: "create", file: "create-1.20.1-0.5.1.jar", message: "留下的 create 必需的 flywheel 不在整合包里" },
+        { severity: "high", code: "sidedness-risk", modId: "sophisticatedcore", file: "sophisticatedcore-0.6.4.jar", message: "sophisticatedcore 有服务端内容，也有没加保护的客户端引用" },
+      ],
+      spVerifyFields: {
+        findings: Array.from({ length: 8 }, (_, i) => finding(i + 1)),
+        crash: "---- Minecraft Crash Report ----\n// Oops.\n\nTime: 2026-12-06 10:21:33\nDescription: Exception in server tick loop\n\njava.lang.NoClassDefFoundError: net/minecraft/client/gui/screens/Screen\n\tat a.b.C.<clinit>(C.java:42)",
+        leftover: "remove C:\\MineDeck\\cache\\toolbox\\serverpack\\verify\\abc\\world\\session.lock: The process cannot access the file",
+      },
+    } });
+    const page = await t.open("#/toolbox/serverpack");
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "提醒.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    const warn = page.locator('.tb-sp2 .tb-spwarn:has-text("条提醒")');
+    t.ok(await warn.isVisible() && ((await warn.textContent()) || "").includes("2"), "第 2 步底条应说有 2 条分类提醒");
+    t.ok(((await warn.getAttribute("data-tip")) || "").includes("flywheel 不在整合包里"), "提醒的内容进悬停");
+
+    await page.click(".tb-nav .wbtn-next");
+    await page.click("#sp-eula .k-sw");
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-spres.is-bad").isVisible(), "验证不通过显示结果", 15000);
+    const crash = page.locator('.tb-sp3 .tb-wrow:has-text("崩溃报告")');
+    t.ok(((await crash.textContent()) || "").includes("Exception in server tick loop"), "崩溃报告只写一句摘要");
+    t.ok(await crash.locator('[aria-label="复制崩溃报告摘要"]').count() === 1, "崩溃摘要能复制");
+    const left = page.locator('.tb-sp3 .tb-wrow:has-text("临时文件夹没删干净")');
+    t.ok(!((await left.textContent()) || "").includes("C:\\"), "没删掉的原因不铺在页面上");
+    t.ok(await left.locator('[aria-label="复制报错信息"]').count() === 1, "没删掉的原因进「复制报错信息」");
+    const logH = await page.locator(".tb-sp3 .tb-splogw").evaluate(el => el.getBoundingClientRect().height);
+    t.ok(logH >= 100, "八条结论时日志框也不该被挤没（结论那一块自己滚）：" + logH);
+    t.ok(!(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)), "1280×800 下不出页面竖向滚动条");
+  },
+
   "整合包转服务端包：局域网灰掉本机操作，验证不通过显示原因，改分类后标已改动": async t => {
     await t.state({ local: false, toolbox: { spVerifyPass: false } });
     const page = await t.open("#/toolbox/serverpack");
