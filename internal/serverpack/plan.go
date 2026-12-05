@@ -367,6 +367,13 @@ func serverProps(stage string, has bool, level string) (data []byte, note string
 		return inst.ForcePropData(b, "level-name", level), "", nil
 	}
 	if name, ok := inst.CheckLevelNameData(b); !ok {
+		// 原文进说明文件和任务日志：截短，转义出来的换行这类控制字符换成空格
+		name = strings.Map(func(r rune) rune {
+			if r < 0x20 || r == 0x7f {
+				return ' '
+			}
+			return r
+		}, name)
 		if r := []rune(name); len(r) > 60 {
 			name = string(r[:60]) + "…"
 		}

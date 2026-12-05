@@ -300,6 +300,38 @@ func TestServerPackUnsafeLevelName(t *testing.T) {
 	}
 }
 
+// 开服验证不只靠产物清单把 level-name 改干净：验证文件夹里最后的 server.properties 不管是谁写的（这里是装核心那一步），
+// 服务端读到的世界名都要落在验证文件夹里。
+func TestServerPackVerifyForcesLevelName(t *testing.T) {
+	s, upload, tm := spEnv(t)
+	start, err := s.AnalyzeServerPack(SPAnalyzeReq{Source: "upload", File: upload, FileName: "a.mrpack"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, start.TaskID); sn.Err != "" {
+		t.Fatalf("分析失败：%+v", sn)
+	}
+	s.hooks.installCore = func(_ context.Context, _ *tasks.Task, spec inst.CoreSpec, dir string) (inst.CoreInstall, error) {
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, "server.properties"), []byte(fmt.Sprintf("server-port=%d\nlevel-name=../../x\n", spec.Port)), 0o644)
+		return inst.CoreInstall{JavaPath: "java"}, nil
+	}
+	var seen map[string]string
+	s.hooks.boot = func(_ context.Context, opt serverpack.BootOptions) (serverpack.BootResult, error) {
+		b, _ := os.ReadFile(filepath.Join(opt.Dir, "server.properties"))
+		seen = inst.JavaProps(b)
+		return serverpack.BootResult{Ready: true, Lines: []string{"Done"}, LineCount: 1}, nil
+	}
+	// 不提世界、整合包也没带 server.properties：产物里没有这个文件，验证文件夹里用的是装核心时写的那份
+	vs, err := s.VerifyServerPack(SPVerifyReq{SPPlanReq: SPPlanReq{Session: start.Session, Options: &serverpack.Options{}}, EULA: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, vs.TaskID); sn.Err != "" || seen["level-name"] != "world" {
+		t.Fatalf("验证用的世界名：%v（%+v）", seen, sn)
+	}
+}
+
 // 同一时间只做一件：验证还在跑时，再分析、再验证都回 409。验证超时的那条由 serverpack 的测试管，这里只看取消。
 func TestServerPackBusyAndCancel(t *testing.T) {
 	s, upload, tm := spEnv(t)

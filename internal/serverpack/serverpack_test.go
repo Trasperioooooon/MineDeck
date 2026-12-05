@@ -413,6 +413,7 @@ func TestServerPropsLevelName(t *testing.T) {
 		{"空白分隔", "level-name ../evil\n", false, "world", true},
 		{"行尾续行", "level-\\\nname=../evil\n", false, "world", true},
 		{"同一项两行、都安全也算歧义", "level-name=a\nlevel-name=b\n", false, "world", true},
+		{"值里有转义出来的换行（说明里不带控制字符）", "level-name=../a\\nb\\r\n", false, "world", true},
 		{"安全的自定义名字原样留着", "motd=x\nlevel-name=myworld\n", false, "", false},
 		{"提了世界：转义的键", "level-name=foo\nlevel\\-name=../evil\n", true, "world", false},
 		{"提了世界：空白分隔", "level-name ../evil\n", true, "world", false},
@@ -463,7 +464,7 @@ func TestServerPropsLevelName(t *testing.T) {
 		case c.want != "" && got != c.want:
 			t.Errorf("%s：服务端读到 %q，应为 %q：%q", c.name, got, c.want, props)
 		}
-		if (plan.LevelNote != "") != c.note || c.note && !strings.Contains(string(readme), plan.LevelNote) {
+		if (plan.LevelNote != "") != c.note || c.note && !strings.Contains(string(readme), plan.LevelNote) || strings.ContainsAny(plan.LevelNote, "\r\n\t") {
 			t.Errorf("%s：说明里该不该说 level-name 换了（%v）：%q / %q", c.name, c.note, plan.LevelNote, readme)
 		}
 	}
