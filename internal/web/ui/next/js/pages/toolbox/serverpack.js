@@ -1,7 +1,8 @@
 // 整合包转服务端包（#/toolbox/serverpack），4 步：选择整合包 → 确认模组分类 → 开服验证 → 生成服务端包。
 // 分析、开服验证、生成三件事是后台任务（kind serverpack），这一页轮询任务看进度、能取消；任务页也看得到。
 // 这次转换的编号存在 sessionStorage，离开再回来接着用；后端只留最近两次，过期了就从第一步重来。
-// 回来时模组开关和净化选项按后端记着的生成、验证时的还原（没有记录、或者任务还在跑时按 sessionStorage 里记的），有生成结果回第 4 步、有验证结果回第 3 步。
+// 回来时模组开关和净化选项按后端记着的生成、验证记录里较新的那条还原（没有记录、或者任务还在跑时按 sessionStorage 里记的），
+// 较新的是生成就回第 4 步，是验证就回第 3 步。
 // 选本机的游戏文件夹、存进文件夹、直接导入只限本机，局域网打开时灰掉并说原因。接口见 docs/设计与参考/API.md「工具箱」。
 
 import { isLeft, streamURL } from "../../core/api.js";
@@ -183,11 +184,18 @@ export function mountServerPack(ctx) {
     return { choices, opts: rec.options };
   }
 
-  // 回到这一页时还原选择：后端的记录为准（有生成结果按生成时的，否则按验证时的），sessionStorage 兜底；任务还在跑时反过来，
+  // 生成和验证的记录里较新的那条（都有时比 at）：回到这一页时按它还原选择、回到它那一步
+  function latestRecord(v) {
+    const b = v.build, r = v.verify;
+    if (!b || !r) return b || r || null;
+    return Date.parse(r.at) > Date.parse(b.at) ? r : b;
+  }
+
+  // 回到这一页时还原选择：后端的记录为准（latestRecord），sessionStorage 兜底；任务还在跑时反过来，
   // 后端这时还没有这一次的记录（可能还留着上一次的）。会话里已经没有的文件名丢掉，不然验证、生成会被拒。
   function restorePlan() {
     const v = st.view;
-    const rec = v.build || v.verify;
+    const rec = latestRecord(v);
     const saved = readPlan();
     const p = v.busy ? saved || (rec && planFrom(rec)) : (rec && planFrom(rec)) || saved;
     if (!p) return;
@@ -922,7 +930,8 @@ export function mountServerPack(ctx) {
       watchTask(v.taskId, v.busy);
       st.step = v.busy === "verify" ? 2 : v.busy === "build" ? 3 : 0;
     } else if (v.state === "ready") {
-      st.step = v.build ? 3 : v.verify ? 2 : 1;
+      const rec = latestRecord(v);
+      st.step = !rec ? 1 : rec === v.build ? 3 : 2;
     }
     renderStep();
   });

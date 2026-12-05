@@ -575,6 +575,44 @@ module.exports = {
     t.eq(await page.locator('.tb-sp3 .tb-wrow:has-text("验证结果不再对应")').count(), 0, "验证跑的是 A，回来以后的选择也该是 A");
   },
 
+  "整合包转服务端包：先按 A 生成、再改成 B 验证，离开再回来按新的那条（B 的验证）还原、停在第 3 步": async t => {
+    const page = await t.open("#/toolbox/serverpack");
+    const next = () => page.click(".tb-nav .wbtn-next");
+    const back = () => page.click(".tb-nav .wbtn-back");
+    const jei = '.tb-sprow[data-file="jei-1.20.1-15.3.0.jar"]';
+    const tip = '.tb-sprow[data-file="tooltipfix-1.1.1.jar"]';
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "新旧.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    await page.click(`${jei} .k-sw`); // A
+    await next();
+    await page.click('.tb-sp3 .tb-tbtn:has-text("跳过验证")');
+    await next();
+    await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "按 A 生成", 15000);
+    await back();
+    await back();
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "退回第 2 步");
+    await page.click(`${tip} .k-sw`); // B = A 再加开 tooltipfix
+    await next();
+    await page.click("#sp-eula .k-sw");
+    await next();
+    await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "按 B 验证通过", 15000);
+
+    await spLeaveAndBack(t, page);
+    await t.until(() => page.locator(".tb-sp3 .tb-spres.is-ok").isVisible(), "回来按较新的验证记录还原、停在第 3 步");
+    t.eq(await page.locator('.tb-sp3 .tb-wrow:has-text("验证结果不再对应")').count(), 0, "B 的验证有效");
+    t.ok(((await page.locator(".tb-nav .wbtn-next").textContent()) || "").includes("下一步"), "验证有效，主键是下一步");
+    await next();
+    await t.until(() => page.locator(".tb-sp4").isVisible(), "到第 4 步");
+    t.eq(await page.locator(".tb-sp4 .tb-res-fn").count(), 0, "A 的包对不上现在的选择，不当成已生成");
+    t.ok(((await page.locator(".tb-nav .wbtn-next").textContent()) || "").includes("生成服务端包"), "主键回到生成服务端包");
+    await back();
+    await back();
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "退回第 2 步");
+    t.ok(await page.locator(`${jei}.is-off`).isVisible(), "还原的是 B：JEI 关着");
+    t.ok(!(await page.locator(`${tip}.is-off`).count()) && await page.locator(`${tip} .tb-ftag`).isVisible(), "还原的是 B：tooltipfix 开着、标已改");
+  },
+
   "整合包转服务端包：第 3 步磁盘余量和后端一个口径，剩的比 verifyNeed 少就标红": async t => {
     const need = 734003200 + 2147483648 + 268435456; // 仿真后端的 verifyNeed：产物 + 2 GiB + diskguard 的 256 MiB
     await t.state({ toolbox: { spCacheFree: need - 1 } });
