@@ -65,6 +65,18 @@ func frpcDir(provider string) string {
 	return filepath.Join(app.RuntimesDir, "frpc", provider)
 }
 
+// frpcCacheDir frpc 的下载缓存：OpenFrp 和 frp 官方的压缩包、樱花的 exe 先下到这里（下载的残片 .part 也在这里），再解压、挪进 frpcDir。
+func frpcCacheDir() string {
+	return filepath.Join(app.CacheDir, "frpc")
+}
+
+// FrpcFolders frpc 落地的两个文件夹：解压、运行的 runtimes\frpc（各家一个子文件夹），下载缓存 cache\frpc。
+// 窗口版「设置 → 存储位置」把这两处加进 Windows 安全中心的排除项（cmd/minedeck/defender_windows.go）：
+// frpc 常被误报，下载、解压、运行哪一步被拦都用不了。以后 frpc 换地方放，要放在这两处底下，或者改这里。
+func FrpcFolders() []string {
+	return []string{filepath.Join(app.RuntimesDir, "frpc"), frpcCacheDir()}
+}
+
 // findExe 在目录中查找 frpc 可执行文件（先后见 frpcCandidates），跳过 skip 里的（这一轮已经判坏、没删的，见 usableFrpc）。
 func findExe(dir string, skip ...string) string {
 	for _, p := range frpcCandidates(dir) {
@@ -189,7 +201,7 @@ func openfrpLatestFull(meta openfrpSoftwareMeta) string {
 // openfrpZipCache OpenFrp 的 frpc 压缩包缓存在哪。文件名带上 latest_full（调用前已经查过字符，见 openfrpFrpcURLs）：
 // dl.Fetch 对没有哈希的文件只看大小，固定名字的话，换了版本、删掉 frpc 想升级时用的还是旧包。
 func openfrpZipCache(full string) string {
-	return filepath.Join(app.CacheDir, "frpc", "openfrp-"+full+"-"+openfrpArchive())
+	return filepath.Join(frpcCacheDir(), "openfrp-"+full+"-"+openfrpArchive())
 }
 
 // openfrpVersionName OpenFrp 的 frpc 的版本记录（见 readFrpcStamp）。文件名不像 exe，findExe 不会把它当成客户端。
@@ -585,7 +597,7 @@ func natfrpRequest(ver string, b natfrpBuild) (dl.Request, error) {
 	}
 	c := *dl.Client
 	c.CheckRedirect = dl.HTTPSRedirect
-	req := dl.Request{URLs: []string{u.String()}, Dest: filepath.Join(app.CacheDir, "frpc", "natfrp-"+ver, frpcPlat.installName()),
+	req := dl.Request{URLs: []string{u.String()}, Dest: filepath.Join(frpcCacheDir(), "natfrp-"+ver, frpcPlat.installName()),
 		MinSize: b.Size, Client: &c}
 	switch kind, sum := natfrpHashKind(b.Hash); kind {
 	case "md5":
@@ -729,7 +741,7 @@ func (customProvider) EnsureFrpc(con *procutil.Console) (string, error) {
 	ghPath := fmt.Sprintf("https://github.com/fatedier/frp/releases/download/v%s/%s", frpVersion, file)
 	// 国内加速镜像优先，最后直连。这里的跳转不限 https：下回来的包要对上官方的 SHA-256（frpSHA256），内容换不了；
 	// 国内镜像可能跳到 http 的地址，限了反而下不下来
-	pkg := filepath.Join(app.CacheDir, "frpc", file)
+	pkg := filepath.Join(frpcCacheDir(), file)
 	if err := dl.Fetch(ctx, dl.Request{URLs: dl.GHMirrors(ghPath), Dest: pkg, SHA256: sum, MinSize: 1 << 20}, nil); err != nil {
 		_ = os.MkdirAll(dir, 0o755)
 		return "", frpcFetchFailed("下载 frp 官方的 frpc 没成", err, customManual(file, dir))
