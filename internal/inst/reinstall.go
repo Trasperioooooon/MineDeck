@@ -211,7 +211,7 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 	return nil
 }
 
-// coreLabel 日志里说装的是哪个核心：Forge 1.20.1-47.3.0、NeoForge 21.1.77、原版 1.21.4、paper 1.21.4（构建 232）。
+// coreLabel 日志里说装的是哪个核心：Forge 1.20.1-47.3.0、NeoForge 21.1.77、原版 1.21.4、Paper 1.21.4 构建 232。
 func coreLabel(s Settings) string {
 	switch s.Core {
 	case mcsrc.CoreVanilla:
@@ -221,7 +221,14 @@ func coreLabel(s Settings) string {
 	case mcsrc.CoreNeoForge:
 		return "NeoForge " + s.Build
 	}
-	return fmt.Sprintf("%s %s（构建 %s）", s.Core, s.MC, s.Build)
+	name := string(s.Core)
+	for _, c := range mcsrc.Cores() {
+		if c.ID == s.Core {
+			name = c.Name
+			break
+		}
+	}
+	return fmt.Sprintf("%s %s 构建 %s", name, s.MC, s.Build)
 }
 
 // checkReinstallRoot 临时文件夹放在 .minedeck 下面，换文件靠改目录项：.minedeck 是链接（指到别处、别的盘）时不做。
