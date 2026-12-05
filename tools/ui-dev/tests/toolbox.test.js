@@ -613,6 +613,38 @@ module.exports = {
     t.ok(!(await page.locator(`${tip}.is-off`).count()) && await page.locator(`${tip} .tb-ftag`).isVisible(), "还原的是 B：tooltipfix 开着、标已改");
   },
 
+  "整合包转服务端包：底条撑开的空位起作用（跳过验证、SHA-1 靠右），日志框和三栏的细滚动条挂在页面里": async t => {
+    const page = await t.open("#/toolbox/serverpack");
+    const next = () => page.click(".tb-nav .wbtn-next");
+    const rightGap = async (sel, strip) => {
+      const a = await page.locator(sel).boundingBox();
+      const b = await page.locator(strip).boundingBox();
+      return Math.round(b.x + b.width - (a.x + a.width));
+    };
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "排版.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp1 .tb-splogw").isVisible(), "分析中显示日志");
+    t.eq(await page.locator(".tb-sp1 .tb-splogw > .k-scroll > .k-thumb").count(), 1, "分析日志的细滚动条挂在页面里");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    t.eq(await page.locator(".tb-sp2 [data-group] > .k-scroll > .k-thumb").count(), 3, "三栏各有自己的细滚动条");
+    const spacer = await page.locator(".tb-sp2 .tb-strip > .tb-sp").boundingBox();
+    t.ok(spacer && spacer.width > 40, "第 2 步底条撑开的空位应占住中间：" + JSON.stringify(spacer));
+    await next();
+    await t.until(() => page.locator(".tb-sp3").isVisible(), "到第 3 步");
+    const skipGap = await rightGap('.tb-sp3 .tb-tbtn:has-text("跳过验证")', ".tb-sp3 .tb-strip");
+    t.ok(skipGap <= 24, "「跳过验证」应在底条右头（离右边 " + skipGap + "px）");
+    await page.click('.tb-sp3 .tb-tbtn:has-text("跳过验证")');
+    await next();
+    await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "生成后显示结果", 15000);
+    const shaGap = await rightGap('.tb-sp4 .tb-strip [aria-label="复制 SHA-1"]', ".tb-sp4 .tb-strip");
+    t.ok(shaGap <= 24, "SHA-1 和复制按钮应在底条右头（离右边 " + shaGap + "px）");
+    await page.click(".tb-nav .wbtn-back");
+    await page.click("#sp-eula .k-sw");
+    await next();
+    await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "验证通过", 15000);
+    t.eq(await page.locator(".tb-sp3 .tb-splogw > .k-scroll > .k-thumb").count(), 1, "验证日志的细滚动条挂在页面里");
+  },
+
   "整合包转服务端包：第 3 步磁盘余量和后端一个口径，剩的比 verifyNeed 少就标红": async t => {
     const need = 734003200 + 2147483648 + 268435456; // 仿真后端的 verifyNeed：产物 + 2 GiB + diskguard 的 256 MiB
     await t.state({ toolbox: { spCacheFree: need - 1 } });

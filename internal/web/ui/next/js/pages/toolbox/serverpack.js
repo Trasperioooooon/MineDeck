@@ -301,9 +301,10 @@ export function mountServerPack(ctx) {
     const list = h("div", { class: "tb-splog", role: "log" });
     liveLog = list;
     paintLog(list, lines);
-    const vs = attachVScroll(list);
+    const box = h("div", { class: "tb-splogw" }, list);
+    const vs = attachVScroll(list); // 列表先放进框里再挂：包出来的那层 k-scroll（带细滚动条）才落在页面里（同 mrpack.js）
     stepCleanup.push(() => vs.destroy());
-    return h("div", { class: "tb-splogw" }, list);
+    return box;
   }
 
   function paintLog(list, lines) {
@@ -496,10 +497,11 @@ export function mountServerPack(ctx) {
         box.append(row);
       }
       paintCnt();
-      const vs = attachVScroll(box);
-      stepCleanup.push(() => vs.destroy());
-      return h("div", { class: "tb-col", "data-group": g.id },
+      const col = h("div", { class: "tb-col", "data-group": g.id },
         h("h3", { class: "tb-col-hd" }, h("span", { text: g.title, "data-tip": g.tip }), cnt), box);
+      const vs = attachVScroll(box); // 同 logBlock：先放进栏里再挂
+      stepCleanup.push(() => vs.destroy());
+      return col;
     });
 
     // 底条：净化选项和没下载到的文件
