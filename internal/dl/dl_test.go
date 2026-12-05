@@ -243,6 +243,38 @@ func TestFetchReportsEachSource(t *testing.T) {
 	}
 }
 
+// HTTPStatus 认的是调用方排在最后的那个地址的状态码（AI 伙伴模组靠 404 / 410 决定回退到别的版本）；没回状态码的是 0。
+func TestHTTPStatusOfLastSource(t *testing.T) {
+	old := retryWait
+	retryWait = func(int) time.Duration { return time.Millisecond }
+	defer func() { retryWait = old }()
+	status := func(code int) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code) }))
+	}
+	gone, busy := status(http.StatusNotFound), status(http.StatusServiceUnavailable)
+	defer gone.Close()
+	defer busy.Close()
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	for _, c := range []struct {
+		urls []string
+		want int
+	}{
+		{[]string{gone.URL + "/a"}, http.StatusNotFound},
+		{[]string{busy.URL + "/a", gone.URL + "/a"}, http.StatusNotFound},
+		{[]string{gone.URL + "/a", busy.URL + "/a"}, http.StatusServiceUnavailable},
+		{[]string{gone.URL + "/a", dead.URL + "/a"}, 0},
+	} {
+		err := Fetch(context.Background(), Request{URLs: c.urls, Dest: filepath.Join(t.TempDir(), "a.jar")}, nil)
+		if got := HTTPStatus(err); err == nil || got != c.want {
+			t.Errorf("%d 个地址：HTTPStatus = %d，应为 %d（%v）", len(c.urls), got, c.want, err)
+		}
+	}
+	if HTTPStatus(nil) != 0 || HTTPStatus(context.Canceled) != 0 {
+		t.Error("不是状态码的错误应为 0")
+	}
+}
+
 // 哈希对不上时，汇总后的错误仍能被 errors.Is 认出，调用方好把文件标成待用户处置。
 // 多个地址时认的是最后一个地址最后一次的错误，和汇总之前一样。
 func TestFetchFailureUnwrapsVerify(t *testing.T) {

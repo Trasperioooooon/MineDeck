@@ -333,6 +333,16 @@ type httpStatusError struct {
 
 func (e *httpStatusError) Error() string { return fmt.Sprintf("HTTP %d", e.status) }
 
+// HTTPStatus Fetch 没下成时，调用方排在最后的那个地址回的 HTTP 状态码（和 errors.Is 认的是同一个地址）；
+// 不是因为状态码没下成的返回 0。比如 404 / 410 说明源站上已经没有这个文件了（AI 伙伴模组据此回退到别的版本）。
+func HTTPStatus(err error) int {
+	var se *httpStatusError
+	if errors.As(err, &se) {
+		return se.status
+	}
+	return 0
+}
+
 func httpStatusHint(status int) string {
 	switch status {
 	case 567: // 腾讯 EdgeOne 拦机器人时回的状态码
