@@ -695,7 +695,7 @@ func runDefenderAction(action string, hwnd uintptr) defenderResult {
 		} else {
 			res.Msg = "已从 Windows 安全中心撤销，但 MineDeck 未能记录：配置文件无法写入"
 		}
-		res.Detail = res.Msg + "\n文件夹：" + strings.Join(res.Paths, "、") + "\n原因：" + err.Error() +
+		res.Detail = res.Msg + "\n位置：" + strings.Join(res.Paths, "、") + "\n原因：" + err.Error() +
 			"\n这次运行里照改过以后的样子显示；下次打开 MineDeck 时可能显示不对，到时候点一次「加入」或「撤销」就对上了。"
 	}
 	return res

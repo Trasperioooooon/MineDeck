@@ -551,7 +551,8 @@ func TestBroadReason(t *testing.T) {
 	}
 }
 
-// 真的目录联接和 8.3 短名：canonicalDir 解开以后，「系统文件夹」的别名绕不过 broadReason，samePath 认得出是同一个文件夹。
+// 真的目录联接和 8.3 短名：canonicalDir 解开以后，「系统文件夹」的别名绕不过 broadReason；
+// samePath 只比原样写法，联接、短名和它指向的文件夹不算同一条（Defender 那边是两条）。
 func TestBroadReasonFollowsJunctionsAndShortNames(t *testing.T) {
 	root := t.TempDir()
 	real := filepath.Join(root, "Downloads 很长很长的文件夹名字")
@@ -753,7 +754,7 @@ func TestDoDefenderAction(t *testing.T) {
 		inMsg    string
 		inDetail []string
 	}{
-		{name: "加入：做成了，记下两个文件夹和时间", action: defenderAdd, targets: targets, kind: dfOK, paths: targets, ran: true, made: true, changed: true,
+		{name: "加入：做成了，记下这几处和时间", action: defenderAdd, targets: targets, kind: dfOK, paths: targets, ran: true, made: true, changed: true,
 			rec: &app.DefenderExclusion{Paths: targets, At: t0}},
 		{name: "已经加过再加一次（写法不同、先后不同也算同一组）：照样跑，时间更新", action: defenderAdd, targets: targets, record: same, kind: dfOK, paths: targets,
 			ran: true, made: true, changed: true, rec: &app.DefenderExclusion{Paths: targets, At: t0}},
@@ -796,7 +797,7 @@ func TestDoDefenderAction(t *testing.T) {
 		{name: "加入：没有要加的文件夹（程序数据文件夹没定下来）", action: defenderAdd, targets: []string{""}, kind: dfFailed},
 		{name: "撤销：删记着的那几条（文件夹搬过，删旧位置，整理掉末尾的反斜杠），清掉记录", action: defenderRemove, targets: targets, record: old, kind: dfOK,
 			paths: oldClean, ran: true, changed: true, rec: nil},
-		{name: "撤销一个没加过的：删现在的两个文件夹，不算错", action: defenderRemove, targets: targets, kind: dfOK, paths: targets, ran: true, changed: true, rec: nil},
+		{name: "撤销一个没加过的：删现在要加的这几处，不算错", action: defenderRemove, targets: targets, kind: dfOK, paths: targets, ran: true, changed: true, rec: nil},
 		{name: "撤销：UAC 没通过，记录留着", action: defenderRemove, targets: targets, record: same, err: windows.ERROR_CANCELLED, kind: dfCancelled,
 			paths: sameClean, ran: true},
 		{name: "撤销：Defender 没在工作，记录留着", action: defenderRemove, targets: targets, record: same, code: psExitNoService, kind: dfUnavailable,
@@ -827,8 +828,8 @@ func TestDoDefenderAction(t *testing.T) {
 			}
 			wantMade := cleanPaths(mkdirs)
 			env := defenderEnv{targets: c.targets, mkdirs: mkdirs, record: c.record, broad: broad, resolve: resolve,
-				exe:   `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
-				mkdir: func(p string) error { made = append(made, p); return c.mkdirErr },
+				exe:     `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
+				mkdir:   func(p string) error { made = append(made, p); return c.mkdirErr },
 				tempDir: dir, run: f.run, now: func() time.Time { return t0 }}
 			res, rec, changed := doDefenderAction(c.action, env)
 			if res.Kind != c.kind || res.Action != c.action {
@@ -1090,7 +1091,7 @@ func TestStartDefenderExclusionRecoversPanic(t *testing.T) {
 	}
 }
 
-// 系统里已经改了、配置却记不下来：结果改成 unsaved，说清楚「已经加进去了 / 撤掉了，但没能记下来」，详情里有原因。
+// 系统里已经改了、配置却记不下来：结果改成 unsaved，说清楚「已经加进去了 / 撤掉了，但没能记下来」，详情里有是哪几处（含程序本身）和原因。
 func TestDefenderUnsavedWhenConfigWriteFails(t *testing.T) {
 	useTempBase(t)
 	runElevated = func(uintptr, string, string) (uint32, error) { return 0, nil }
@@ -1098,7 +1099,8 @@ func TestDefenderUnsavedWhenConfigWriteFails(t *testing.T) {
 	for _, action := range []string{defenderAdd, defenderRemove} {
 		r := runDefenderAction(action, 0)
 		verb := map[string]string{defenderAdd: "已加入", defenderRemove: "已从 Windows 安全中心撤销"}[action]
-		if r.Kind != dfUnsaved || !strings.Contains(r.Msg, verb) || !strings.Contains(r.Msg, "未能记录") || !strings.Contains(r.Detail, "磁盘满了") {
+		if r.Kind != dfUnsaved || !strings.Contains(r.Msg, verb) || !strings.Contains(r.Msg, "未能记录") || !strings.Contains(r.Detail, "磁盘满了") ||
+			len(r.Paths) != 3 || !strings.Contains(r.Detail, "\n位置："+strings.Join(r.Paths, "、")+"\n") {
 			t.Errorf("%s 记不下来：%+v", action, r)
 		}
 		checkHumanMsg(t, action+" 记不下来", r.Msg)
