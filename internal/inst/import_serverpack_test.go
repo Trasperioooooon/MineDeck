@@ -1,0 +1,268 @@
+package inst
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"minedeck/internal/app"
+	"minedeck/internal/mcsrc"
+	"minedeck/internal/modpack"
+)
+
+// spcVariables ServerPackCreator 的 variables.txt（只带启动脚本、没装加载器的服务端包里写明加载器的那份）。
+const spcVariables = "###\n# ServerPack variables\n###\nMINECRAFT_VERSION=1.20.1\nMODLOADER=Forge\nMODLOADER_VERSION=47.4.29\n" +
+	"JAVA=\"java\"\nJAVA_ARGS=\"-Xmx4G -Xms2G -XX:+UseG1GC\"\nUSE_SSJ=true\n"
+
+const spcWinArgs = "libraries/net/minecraftforge/forge/1.20.1-47.4.29/win_args.txt"
+
+// spcCoreJar 装好的 Forge 里的一个库。包里夹带同名文件时（半份 libraries），不能让它盖掉装好的那份。
+// 拿它而不是 win_args.txt 来试：包里带着 win_args.txt 的是装好了核心的现成服务端，不走「导入时安装」。
+const spcCoreJar = "libraries/net/minecraftforge/forge/1.20.1-47.4.29/forge-1.20.1-47.4.29-server.jar"
+
+// installedForge 新建服务器那几步走完以后实例目录里的样子：装好的 Forge、同意过的 eula.txt、按导入页写的 server.properties。
+// 下载核心和跑安装器要联网，测试里直接摆好，只测后面把包里的文件解上去这一步（applyServerPack）。
+func installedForge(t *testing.T, name string, port string) (*Instance, string) {
+	t.Helper()
+	dir := filepath.Join(app.ServersDir, name)
+	writeTree(t, dir, map[string]string{
+		spcWinArgs:          "装好的参数文件",
+		spcCoreJar:          "装好的",
+		"eula.txt":          "eula=true\n",
+		"server.properties": "server-port=" + port + "\nonline-mode=false\nallow-flight=true\nmotd=MineDeck 服务器\n",
+		"user_jvm_args.txt": "# 安装器写的\n",
+	})
+	i := &Instance{
+		Settings: Settings{Name: name, Core: mcsrc.CoreForge, MC: "1.20.1", Build: "47.4.29", JavaMajor: 17, XmxMB: 6144, LaunchTarget: "args:" + spcWinArgs},
+		Dir:      dir, Console: newConsole(),
+	}
+	return i, dir
+}
+
+// 只带启动脚本、没装加载器的服务端包：核心装好以后把包里的文件解上去。
+// 世界、模组、配置、启动脚本用包里的；和装好的核心重名的不采用；server.properties 用包里的、只改端口；
+// eula.txt 不让包里的 false 盖回去；MineDeck 自己的文件不采用；variables.txt 里的 JVM 参数挑安全的带过来。
+func TestApplyServerPack(t *testing.T) {
+	m, _ := importEnv(t)
+	pack, err := modpack.Parse(zipOf(t, map[string]string{
+		"variables.txt":     spcVariables,
+		"manifest.json":     `{"files":["mods/a.jar"],"minecraftVersion":"1.20.1","modloader":"Forge","modloaderVersion":"47.4.29","serverPackCreatorVersion":"8.1.2"}`,
+		"start.bat":         "@ECHO OFF\r\nPowerShell -File start.ps1\r\n",
+		"start.ps1":         "Write-Host hi\r\n",
+		"mods/a.jar":        "mod-bytes",
+		"config/x.toml":     "a = 1\n",
+		"server.properties": "online-mode=true\nallow-flight=false\nlevel-name=预设世界\nmotd=包里的\n",
+		"eula.txt":          "eula=false\n",
+		"预设世界/level.dat":    "level",
+		spcCoreJar:          "包里夹带的",
+		"instance.json":     `{"name":"evil","javaPath":"C:\\evil.exe"}`,
+		"run.bat":           "evil",
+		"user_jvm_args.txt": "-javaagent:evil.jar\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pack.InstallCore || pack.Core != mcsrc.CoreForge || pack.MC != "1.20.1" || pack.Loader != "47.4.29" {
+		t.Fatalf("解析结果不对：%+v", pack)
+	}
+	i, dir := installedForge(t, "sp", "25570")
+	tk, _ := m.Tasks.New("导入服务端", append(slices.Clone(createSteps), serverImportSteps[0]))
+	req := CreateReq{Name: "sp", XmxMB: 6144, Port: 25570, EULA: true, OnlineMode: false, AllowFlight: true}
+	if err := applyServerPack(context.Background(), tk, pack, req, i); err != nil {
+		t.Fatalf("解压失败：%v\n日志：%v", err, tk.Snapshot().Log)
+	}
+	for rel, want := range map[string]string{
+		"mods/a.jar":        "mod-bytes",
+		"config/x.toml":     "a = 1\n",
+		"预设世界/level.dat":    "level",
+		"start.bat":         "@ECHO OFF\r\nPowerShell -File start.ps1\r\n",
+		"variables.txt":     spcVariables,
+		spcCoreJar:          "装好的", // 包里夹带的那份不能盖掉装好的核心
+		"eula.txt":          "eula=true\n",
+		"user_jvm_args.txt": "# 安装器写的\n", // 控制文件：包里的不采用
+	} {
+		if got := readFile(t, filepath.Join(dir, filepath.FromSlash(rel))); got != want {
+			t.Errorf("%s 应是 %q，实际 %q", rel, want, got)
+		}
+	}
+	for _, rel := range []string{"instance.json", "run.bat"} {
+		if _, err := os.Stat(filepath.Join(dir, rel)); !os.IsNotExist(err) {
+			t.Errorf("包里的 %s 不该落下来（登记时由 MineDeck 自己写）：%v", rel, err)
+		}
+	}
+	// 按服务端的读法看（存盘时中文写成 \uXXXX 转义）
+	props := JavaProps([]byte(readFile(t, filepath.Join(dir, "server.properties"))))
+	for k, want := range map[string]string{"online-mode": "true", "allow-flight": "false", "level-name": "预设世界", "motd": "包里的", "server-port": "25570", "white-list": "false"} {
+		if props[k] != want {
+			t.Errorf("server.properties 应用包里的那份、只改端口和白名单：%s 应是 %q，实际 %q", k, want, props[k])
+		}
+	}
+	w := warningOf(tk, "import-skipped")
+	if w == nil || len(w.Items) != 1 || !strings.Contains(w.Items[0].Name, spcCoreJar) || !strings.Contains(w.Items[0].Name, whyCoreTaken) {
+		t.Errorf("和核心重名、没采用的文件应列在结果里：%+v", w)
+	}
+	if !slices.Contains(i.ExtraJVM, "-XX:+UseG1GC") || slices.ContainsFunc(i.ExtraJVM, func(a string) bool { return strings.HasPrefix(a, "-Xm") || strings.Contains(a, "javaagent") }) {
+		t.Errorf("variables.txt 的 JAVA_ARGS 里只该带过来 -XX:+UseG1GC：%q", i.ExtraJVM)
+	}
+	log := strings.Join(tk.Snapshot().Log, "\n")
+	for _, want := range []string{"variables.txt 里的内存设置", "沿用压缩包里 server.properties 的设置", "和刚装好的服务端核心重名"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("日志里应有「%s」：\n%s", want, log)
+		}
+	}
+	if steps := tk.Snapshot().Steps; steps[len(steps)-1].Status != "running" {
+		t.Errorf("应走到最后一步「解压服务端文件」：%+v", steps)
+	}
+}
+
+// 包里没有 server.properties：新建那几步按导入页写好的那份留着，不动。
+func TestApplyServerPackKeepsCreatedProps(t *testing.T) {
+	m, _ := importEnv(t)
+	pack, err := modpack.Parse(zipOf(t, map[string]string{
+		"variables.txt": spcVariables,
+		"mods/a.jar":    "mod",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, dir := installedForge(t, "noprops", "25571")
+	tk, _ := m.Tasks.New("导入服务端", append(slices.Clone(createSteps), serverImportSteps[0]))
+	before := readFile(t, filepath.Join(dir, "server.properties"))
+	if err := applyServerPack(context.Background(), tk, pack, CreateReq{Name: "noprops", XmxMB: 6144, Port: 25571, EULA: true}, i); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(dir, "server.properties")); got != before {
+		t.Fatalf("包里没有 server.properties 时不该动按导入页写的那份：\n%s", got)
+	}
+	if w := warningOf(tk, "import-skipped"); w != nil {
+		t.Fatalf("没有不采用的文件，不该有这条结果：%+v", w)
+	}
+}
+
+// 包里的 server.properties 把世界指到服务器文件夹外面：不要这个包（同现成服务端、整合包覆盖文件）。
+func TestApplyServerPackRejectsOutsideLevel(t *testing.T) {
+	m, _ := importEnv(t)
+	pack, err := modpack.Parse(zipOf(t, map[string]string{
+		"variables.txt":     spcVariables,
+		"mods/a.jar":        "mod",
+		"server.properties": "level-name=../outside\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, _ := installedForge(t, "bad", "25572")
+	tk, _ := m.Tasks.New("导入服务端", append(slices.Clone(createSteps), serverImportSteps[0]))
+	err = applyServerPack(context.Background(), tk, pack, CreateReq{Name: "bad", XmxMB: 6144, Port: 25572, EULA: true}, i)
+	if err == nil || !strings.Contains(err.Error(), "世界文件夹") {
+		t.Fatalf("应因为世界文件夹指到外面而失败：%v", err)
+	}
+}
+
+// 包里自己有重名的文件：照解进新文件夹那条路的规矩，只差大小写的留前一个、后面的跳过并提醒，写法一模一样的以后一个为准。
+// 本次前面刚解下的文件已经在文件夹里了，不能把它当成「和核心重名」。和核心重名的那个出现两次，两次都不写、结果里只列一项。
+func TestApplyServerPackDuplicates(t *testing.T) {
+	m, _ := importEnv(t)
+	pack, err := modpack.Parse(zipOrdered(t, [][2]string{
+		{"variables.txt", spcVariables},
+		{"config/Dup.toml", "first"},
+		{"config/dup.toml", "second"},
+		{"config/same.toml", "a"},
+		{"config/same.toml", "b"},
+		{spcCoreJar, "包里夹带的 1"},
+		{spcCoreJar, "包里夹带的 2"},
+		{"LIBRARIES/" + strings.TrimPrefix(spcCoreJar, "libraries/"), "包里夹带的 3"}, // 头一次就没写，换了大小写也不写、不算「留前一个」
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pack.InstallCore {
+		t.Fatalf("应按「导入时安装」收下：%+v", pack)
+	}
+	i, dir := installedForge(t, "spdup", "25573")
+	tk, _ := m.Tasks.New("导入服务端", append(slices.Clone(createSteps), serverImportSteps[0]))
+	if err := applyServerPack(context.Background(), tk, pack, CreateReq{Name: "spdup", XmxMB: 6144, Port: 25573, EULA: true}, i); err != nil {
+		t.Fatalf("解压失败：%v\n日志：%v", err, tk.Snapshot().Log)
+	}
+	if got := dirNames(t, filepath.Join(dir, "config")); !slices.Equal(got, []string{"Dup.toml", "same.toml"}) {
+		t.Errorf("config 里应是 Dup.toml 和 same.toml：%q", got)
+	}
+	for rel, want := range map[string]string{"config/Dup.toml": "first", "config/same.toml": "b", spcCoreJar: "装好的"} {
+		if got := readFile(t, filepath.Join(dir, filepath.FromSlash(rel))); got != want {
+			t.Errorf("%s 应是 %q，实际 %q", rel, want, got)
+		}
+	}
+	w := warningOf(tk, "import-skipped")
+	if w == nil || len(w.Items) != 1 || !strings.Contains(w.Items[0].Name, spcCoreJar) {
+		t.Errorf("和核心重名、没采用的只该列一项（%s）：%+v", spcCoreJar, w)
+	}
+	if warningOf(tk, "import-case") == nil {
+		t.Errorf("只差大小写、没解压的应有提醒")
+	}
+	log := strings.Join(tk.Snapshot().Log, "\n")
+	if !strings.Contains(log, "config/dup.toml") || strings.Contains(log, "config/same.toml") || strings.Contains(log, "LIBRARIES/") {
+		t.Errorf("日志应列出只差大小写的 config/dup.toml；写法一样的 same.toml、和核心重名的那个换了大小写都不该算进去：\n%s", log)
+	}
+}
+
+// 没同意 EULA 的在开始任何下载之前就拒绝，和新建一样。
+func TestImportServerPackNeedsEULA(t *testing.T) {
+	m, _ := importEnv(t)
+	pack, err := modpack.Parse(zipOf(t, map[string]string{"variables.txt": spcVariables, "mods/a.jar": "mod"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ImportModpackAsync(pack, CreateReq{Name: "没同意", XmxMB: 2048, Port: 25573}, ""); err == nil || !strings.Contains(err.Error(), "EULA") {
+		t.Fatalf("应要求同意 EULA：%v", err)
+	}
+	if len(m.creating) != 0 {
+		t.Fatalf("被拒绝的请求不该留着创建中的占位：%v", m.creating)
+	}
+}
+
+// 接管：选中的是解开的、还没装加载器的服务端包，说清楚是怎么回事、该走导入；mods 这类内容文件夹不当成「下面还有一台服务器」。
+func TestAdoptScanUninstalledServerPack(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		"variables.txt":     spcVariables,
+		"start.bat":         "@ECHO OFF\r\n",
+		"server.properties": "motd=x\n",
+		"mods/a.jar":        "zip:META-INF/MANIFEST.MF=Manifest-Version: 1.0",
+	})
+	_, err := scanServerDir(dir)
+	if err == nil {
+		t.Fatal("没装加载器的包不该认成服务端")
+	}
+	for _, want := range []string{"只带启动脚本的服务端包", "Forge 1.20.1-47.4.29", "导入整合包"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("报错里应有「%s」：%v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "「mods」") {
+		t.Errorf("不该把 mods 文件夹当成一台服务器：%v", err)
+	}
+
+	// 没写明加载器的：还是原来那句，只是不再把 mods 点出来
+	plain := t.TempDir()
+	writeTree(t, plain, map[string]string{
+		"mods/a.jar":      "zip:META-INF/MANIFEST.MF=Manifest-Version: 1.0",
+		"子文件夹/server.jar": "zip:META-INF/MANIFEST.MF=Manifest-Version: 1.0",
+	})
+	_, err = scanServerDir(plain)
+	if err == nil || !strings.Contains(err.Error(), "「子文件夹」") || strings.Contains(err.Error(), "「mods」") {
+		t.Fatalf("应只点出真正像服务器的子文件夹：%v", err)
+	}
+
+	// 写的是导入也装不了的加载器（1.20.1 那一代 NeoForge）：不叫人去「导入整合包」
+	old := t.TempDir()
+	writeTree(t, old, map[string]string{
+		"variables.txt": "MINECRAFT_VERSION=1.20.1\nMODLOADER=NeoForge\nMODLOADER_VERSION=47.1.106\n",
+		"start.bat":     "@ECHO OFF\r\n",
+		"mods/a.jar":    "zip:META-INF/MANIFEST.MF=Manifest-Version: 1.0",
+	})
+	if _, err = scanServerDir(old); err == nil || strings.Contains(err.Error(), "导入整合包") {
+		t.Fatalf("导入也装不了的包不该指去导入：%v", err)
+	}
+}

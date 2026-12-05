@@ -346,7 +346,10 @@ export function mountModpack(ctx) {
       );
       if (!s.icon) cava.innerHTML = pixelSvg(coreKey, 32);
 
-      const fmtTag = s.format === "server" ? "现成服务端" : s.format === "curseforge" ? "CurseForge 整合包" : "Modrinth 整合包";
+      // installCore：只带启动脚本的服务端包（ServerPackCreator 这类），核心不在包里，导入时按包里写明的版本下载安装
+      const fmtTag = s.format === "server"
+        ? (s.installCore ? "服务端包（加载器导入时安装）" : "现成服务端")
+        : s.format === "curseforge" ? "CurseForge 整合包" : "Modrinth 整合包";
       const subParts = [coreLabel(s.core), s.mc, fmtTag, st.fileName].filter(Boolean);
       const clearBtn = h("button", {
         type: "button",
@@ -374,6 +377,12 @@ export function mountModpack(ctx) {
 
       // 摘要与文件列表
       const flist = h("div", { class: "imp-flist" });
+      if (s.format === "server" && s.installCore) {
+        flist.appendChild(h("div", {
+          class: "imp-fitem",
+          text: `压缩包内未附带 ${[coreLabel(s.core), s.loader].filter(Boolean).join(" ")}，导入时将按包内声明的版本下载并安装（需联网）`,
+        }));
+      }
       if (s.format === "server" && Array.isArray(s.files) && s.files.length) {
         for (const f of s.files) flist.appendChild(h("div", { class: "imp-fitem", text: f }));
       } else {

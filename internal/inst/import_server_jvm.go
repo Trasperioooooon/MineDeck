@@ -611,6 +611,27 @@ func applyScriptJVM(t *tasks.Task, inst *Instance, pack *modpack.Pack) {
 		t.Logf("启动脚本里认不出启动 Java 的那一行（比如是用 start、if 或者 & 连着别的命令起的），里面的 JVM 参数没有带过来；需要的话到「设置 → 启动与内存」里自己加")
 		return
 	}
+	reportScriptJVM(t, inst, sj)
+}
+
+// applyVariablesJVM ServerPackCreator 这类包的 JVM 参数不写在启动脚本里，写在 variables.txt 的 JAVA_ARGS 里（脚本只读变量）。
+// 照 applyScriptJVM 的同一套规矩带：内存按导入页上填的，安全的那几类带过来，别的不带、说清楚。
+// 包里没有 variables.txt、或者里面没写 JAVA_ARGS 的，回头按启动脚本认（applyScriptJVM）。
+func applyVariablesJVM(t *tasks.Task, inst *Instance, pack *modpack.Pack) {
+	const name = "variables.txt"
+	b, ok := modpack.ServerRootFiles(pack, []string{name}, 256<<10)[name]
+	args := strings.TrimSpace(modpack.VariableOf(b, "JAVA_ARGS"))
+	if !ok || args == "" {
+		applyScriptJVM(t, inst, pack)
+		return
+	}
+	sj := filterScriptJVM(argfileTokens(args))
+	sj.script = name
+	reportScriptJVM(t, inst, sj)
+}
+
+// reportScriptJVM 把认出来的 JVM 参数（sj）里能带的放进 inst.ExtraJVM，带了哪些、没带哪些写进任务日志和任务的结果（告警）。
+func reportScriptJVM(t *tasks.Task, inst *Instance, sj scriptJVM) {
 	if len(sj.memory) > 0 {
 		t.Logf("%s 里的内存设置（%s）没有用，内存按导入页上填的 %d MB", sj.script, shortNames(sj.memory, 8), inst.XmxMB)
 	}

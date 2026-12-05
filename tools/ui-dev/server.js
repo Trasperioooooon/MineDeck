@@ -4769,7 +4769,17 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     const low = fname.toLowerCase();
     const hasCfKey = !!(state.cfKey && !state.cfKeyBroken);
     let scan;
-    if (low.includes("server")) {
+    if (low.includes("serverpack")) {
+      // 只带启动脚本、没装加载器的服务端包（ServerPackCreator 这类）：核心不在包里，导入时按包里写明的版本下载安装
+      scan = {
+        uploadId, format: "server", installCore: true, name: fname.replace(/\.zip$/i, "") || "服务端包",
+        version: "", summary: "", core: "forge", kind: "game", mc: "1.20.1", loader: "47.4.29",
+        mcFromLog: false, filesTotal: 0, overridesCount: 0, cfCount: 0, hasCfKey,
+        pendingCount: 0, pendingHosts: [], clientOnly: 0,
+        hasServerProps: true, eula: false, motd: "只带启动脚本的服务端包",
+        files: ["config/（369 个文件）", "mods/（179 个文件）", "world/（521 个文件）", "manifest.json", "server.properties", "start.bat", "variables.txt"],
+      };
+    } else if (low.includes("server")) {
       scan = {
         uploadId, format: "server", name: fname.replace(/\.zip$/i, "") || "现成服务端",
         version: "", summary: "", core: "paper", kind: "game", mc: "1.21.4", loader: "230",

@@ -75,6 +75,7 @@ type Pack struct {
 	Root         string   // 清单或服务端文件外面多套的那一层；空表示就在压缩包最外层
 	Launch       string   // 仅 server：认出来的启动方式（jar:… 或 args:…）。导入时还会用接管已有服务器的识别再对一遍
 	MCFromLog    bool     // 仅 server：MC 是从压缩包里的 logs/latest.log 认出来的（A44），别的地方都没写
+	InstallCore  bool     // 仅 server：包里没带装好的核心，只写明了要哪个加载器（见 declared.go）：导入时按 Core、MC、Loader 下载安装，Launch 是空的
 	ClientOnly   []string // 仅 mrpack：清单里写明服务端用不上（env.server 是 unsupported）、没有装的文件，导入结果里列出来（A46）
 }
 

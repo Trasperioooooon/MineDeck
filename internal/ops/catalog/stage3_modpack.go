@@ -264,6 +264,8 @@ func (c *cat) stage3ModpackOps() {
 				res["icon"] = extra.Icon
 			}
 			if pack.Format == modpack.FormatServer {
+				// 只带启动脚本的服务端包：核心不在包里，导入时按包里写明的版本下载安装（界面上说一声，这一步要联网、要几分钟）
+				res["installCore"] = pack.InstallCore
 				res["hasServerProps"] = extra.HasServerProps
 				res["eula"] = extra.EULA
 				if extra.Port > 0 {
@@ -377,7 +379,7 @@ func (c *cat) stage3ModpackOps() {
 				"taskId": id,
 				"pack": map[string]any{
 					"name": pack.Name, "mc": pack.MC, "core": pack.Core, "loader": pack.Loader, "mcFromLog": pack.MCFromLog,
-					"format": pack.Format, "files": len(pack.Files) + len(pack.CFRefs), "pending": len(pack.Pending),
+					"format": pack.Format, "installCore": pack.InstallCore, "files": len(pack.Files) + len(pack.CFRefs), "pending": len(pack.Pending),
 				},
 			}, nil
 		},

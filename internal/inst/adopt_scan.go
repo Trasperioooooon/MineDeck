@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/modpack"
 	"minedeck/internal/zipguard"
 )
 
@@ -972,12 +973,37 @@ func vanillaBesideNote(cands []adoptCand) string {
 	return "旁边的 " + vanilla[0] + " 是原版，没有用它。"
 }
 
+// serverContentDirs 服务端自己的内容文件夹（小写）：里面有 jar 也不是「下面还有一台服务器」。
+var serverContentDirs = map[string]bool{
+	"mods": true, "plugins": true, "libraries": true, "config": true, "defaultconfigs": true, "kubejs": true, "scripts": true,
+	"resourcepacks": true, "shaderpacks": true, "datapacks": true, "logs": true, "crash-reports": true, "versions": true, "cache": true,
+}
+
+// uninstalledPackErr dir 是不是解开的、只带启动脚本的服务端包（ServerPackCreator 这类，要哪个加载器写在 variables.txt 或它自己的
+// manifest.json 里，见 modpack.DeclaredCore）：加载器要第一次运行启动脚本才装，所以这里找不到能启动的东西。
+// 是的话说明怎么办；接管只登记已有的文件、不替人安装，装加载器的是「导入整合包」。
+func uninstalledPackErr(dir string) error {
+	vars, _ := readCapped(filepath.Join(dir, "variables.txt"), 256<<10)
+	manifest, _ := readCapped(filepath.Join(dir, "manifest.json"), 16<<20)
+	d, ok := modpack.DeclaredCore(vars, manifest)
+	if !ok || d.Unsupported() != nil {
+		return nil
+	}
+	what := coreNameOf(d.Core) + " " + coreVersionText(d.MC, d.Loader)
+	return fmt.Errorf("这个文件夹是只带启动脚本的服务端包，%s 还没有装进来，所以没有能启动的文件。接管不会替你安装加载器："+
+		"请到「新建服务器 → 导入整合包」选这个包原来的压缩包，MineDeck 会按包里写明的版本把加载器装好；"+
+		"压缩包不在了的话，先运行文件夹里的启动脚本（start.bat）把加载器装好，再来接管", what)
+}
+
 // noServerErr 文件夹里没找到服务端时的报错：下一层有像服务器的文件夹就点出来（常见的是选到了上一层）。
 func noServerErr(dir string) error {
+	if err := uninstalledPackErr(dir); err != nil {
+		return err
+	}
 	var subs []string
 	checked := 0
 	for _, e := range listDir(dir, dirLimit) {
-		if !e.IsDir() {
+		if !e.IsDir() || serverContentDirs[strings.ToLower(e.Name())] {
 			continue
 		}
 		if checked++; checked > 200 || len(subs) >= 5 {

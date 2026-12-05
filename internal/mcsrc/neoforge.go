@@ -22,9 +22,11 @@ const (
 	// 和 maven.neoforged.net 上的 40 位校验值相同。安装器 jar 只有在拿到官方这份校验值时才把 CDN 加进候选。
 	// https://maven.fastmirror.net/ 当时返回的是一段设置 cookie 再刷新的 HTML，不是 maven-metadata.xml，没有收进下载源。
 	neoForgeCDN = "https://neoforged.forgecdn.net/releases/net/neoforged/neoforge"
-	// NeoForge 与 Forge 在 1.20.1 时代纠缠不清，本工具从 1.20.2 起提供 NeoForge
-	neoFloor = "1.20.2"
 )
+
+// NeoFloor MineDeck 从这个 Minecraft 版本起提供 NeoForge。NeoForge 与 Forge 在 1.20.1 时代纠缠不清：
+// 那一代（47.1.x）装出来的是 net/neoforged/forge，下载和找启动文件都按 1.20.2 以后的 net/neoforged/neoforge 走，对不上。
+const NeoFloor = "1.20.2"
 
 type neoEntry struct {
 	Version       string `json:"version"`
@@ -45,7 +47,7 @@ func NeoMCVersions(ctx context.Context) ([]MCVersion, error) {
 	}
 	var out []MCVersion
 	for _, v := range all {
-		if newerOrEqualIdx(idx, v.ID, neoFloor) {
+		if newerOrEqualIdx(idx, v.ID, NeoFloor) {
 			out = append(out, v)
 		}
 	}

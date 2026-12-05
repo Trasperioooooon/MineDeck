@@ -84,6 +84,28 @@ module.exports = {
     t.ok(!!after.stage3.lastModpackCreate, "应向 /api/import/modpack/create 提交参数");
   },
 
+  "导入整合包：只带启动脚本的服务端包（installCore）写明加载器导入时安装": async t => {
+    const page = await t.open("#/import/modpack");
+    await page.waitForSelector(".imp-dz");
+    await page.setInputFiles('input[type="file"]', {
+      name: "QiQi-ServerPack.zip",
+      mimeType: "application/zip",
+      buffer: Buffer.from("PK\x03\x04spc"),
+    });
+    await page.waitForSelector(".imp-cov");
+    const sub = await page.textContent(".imp-cs");
+    t.ok(sub.includes("加载器导入时安装") && !sub.includes("现成服务端"), `副标题应写明加载器导入时安装：${sub}`);
+    const first = await page.$eval(".imp-flist .imp-fitem", el => el.textContent);
+    t.ok(first.includes("Forge 47.4.29") && first.includes("下载并安装"), `文件列表第一行应说明要装哪个加载器：${first}`);
+    t.ok((await page.$$eval(".imp-flist .imp-fitem", els => els.map(el => el.textContent))).includes("variables.txt"), "压缩包内容照常列出");
+
+    // 包里有 server.properties：允许飞行置灰；包里没有同意过的 eula.txt：要显示 EULA 条
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector("#imp-mp-flight");
+    t.ok(await page.$eval("#imp-mp-flight", el => el.classList.contains("is-off")), "含 server.properties 时允许飞行应置灰");
+    t.ok(await page.$("#imp-eula"), "包里没有同意过的 eula.txt 时应显示 EULA 条");
+  },
+
   "导入地图存档：B3-11 启动器存档与增删目录、B3-12 版本筛选与升级确认开关、建服带 worldPlan": async t => {
     const page = await t.open("#/import/map");
     await page.waitForSelector("#imp-map-launchers");
