@@ -476,7 +476,8 @@ func TestInspectInstalledNoCandidateDepsWhenUpdateNil(t *testing.T) {
 
 // 已装模组的在线更新和待装清单一样（复审 5-2）：真的 Modrinth 时文件地址展开成国内镜像和官方两个候选，线路选「自动」时先测速；
 // 版本信息是从 MCIM 拿的、文件地址是镜像域名的也认（以前只认 cdn.modrinth.com，直接报「下载地址不对」）。
-// 两个域名都由本机的假服务器顶替（换掉 dl.Client 的传输层），不连外网。
+// 两个域名都由本机的假服务器顶替（换掉 dl.Client 的传输层），不连外网。镜像对什么请求都回 503：文件只能从展开出来的官方地址下到；
+// 这样的测速结果不记，每次都会再测，同一个进程里多跑几遍也测得到。
 func TestDownloadToTempUsesBothRoutes(t *testing.T) {
 	data := []byte(strings.Repeat("update-jar ", 300))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -485,12 +486,16 @@ func TestDownloadToTempUsesBothRoutes(t *testing.T) {
 	defer srv.Close()
 	target, _ := url.Parse(srv.URL)
 	var mu sync.Mutex
-	var hits []string // 「主机 Range」
+	var mirror []string // 镜像收到的请求的 Range
 	old := dl.Client.Transport
 	dl.Client.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
-		mu.Lock()
-		hits = append(hits, req.URL.Hostname()+" "+req.Header.Get("Range"))
-		mu.Unlock()
+		if req.URL.Hostname() == app.ModrinthMirrorCDN {
+			mu.Lock()
+			mirror = append(mirror, req.Header.Get("Range"))
+			mu.Unlock()
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Status: "503 Service Unavailable", Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+				Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+		}
 		r := req.Clone(req.Context())
 		r.URL.Scheme, r.URL.Host, r.Host = target.Scheme, target.Host, target.Host
 		return http.DefaultTransport.RoundTrip(r)
@@ -512,10 +517,8 @@ func TestDownloadToTempUsesBothRoutes(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	for _, want := range []string{app.ModrinthMirrorCDN + " bytes=0-65535", app.ModrinthOfficialCDN + " bytes=0-65535"} {
-		if !slices.Contains(hits, want) {
-			t.Errorf("镜像和官方两个候选都该先测速（缺「%s」）：%v", want, hits)
-		}
+	if !slices.Contains(mirror, "bytes=0-65535") {
+		t.Errorf("「自动」时下载之前应先测一下镜像的速度：镜像收到的 %q", mirror)
 	}
 }
 
