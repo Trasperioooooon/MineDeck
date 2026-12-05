@@ -183,7 +183,8 @@ func (c *cat) toolboxServerPackOps() {
 	c.reg.Register(&ops.Op{
 		Name: "toolbox.serverpack.trust", Title: "信任整合包里的下载站点并重新分析", Level: ops.HumanOnly,
 		Desc: "整合包里有的文件下载地址不在内置名单里（比如 CurseForge 的 CDN），分析时没有下载。信任这些站点（站点要在这次没下载的文件里出现过、" +
-			"而且是公网地址）以后重新下载、重新分析，之前的处置和验证、生成的结果作废。真的下好了文件的站点，分析做完记进全局的信任站点" +
+			"而且是公网地址）以后重新下载、重新分析，做完以后之前的处置和验证、生成的结果作废；没做完（下载出错、取消）时退回上一次的分析结果。" +
+			"真的下好了文件的站点，分析做完记进全局的信任站点" +
 			"（和导入整合包共用一张表，设置里可以移除）。下载照旧过 SHA-1 校验。走后台任务，返回 {session, taskId}。仅本机。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"session": spSessionParam,

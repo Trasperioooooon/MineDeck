@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -392,6 +393,129 @@ func TestServerPackVerifyFailedToRun(t *testing.T) {
 	}
 	if v, _ := s.GetServerPack(id); v.Verify != nil {
 		t.Errorf("取消了的验证不记结果，也不回到上一次的：%+v", v.Verify)
+	}
+}
+
+// 「信任并重新下载」没做完（下载出错、取消）时退回第一轮的结果：会话、整合包原件、工作区、生成的记录和产物原样在，还能再点一次。
+// 新一轮先摆在旁边的文件夹里，做完才换上：做到一半时磁盘上的会话记录还是第一轮的，这时关掉程序，下次启动第一轮的结果照旧在、旁边那份扫掉。
+func TestServerPackTrustFailKeepsSession(t *testing.T) {
+	oldBase := app.Base
+	app.Base = t.TempDir() // 成功那一回会记信任站点、写配置
+	resetTrust := func() { app.UpdateConfig(func(c *app.Config) error { c.TrustedHosts = nil; return nil }) }
+	resetTrust()
+	t.Cleanup(func() { resetTrust(); app.Base = oldBase })
+	s, _, tm := spEnv(t)
+	extra := spZip(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"extra\"\nversion=\"1\"\n"), "data/extra/recipes/a.json": []byte("{}")})
+	srv := spZip(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"srv\"\nversion=\"1\"\n"), "data/srv/recipes/a.json": []byte("{}")})
+	var mu sync.Mutex
+	mode := "fail" // files.example.org 上的文件：fail 下载出错、block 一直等到取消、ok 下好
+	blocked := make(chan struct{}, 8)
+	s.hooks.fetch = func(ctx context.Context, f modpack.File, dest string) error {
+		body := srv
+		if strings.Contains(f.URLs[0], "files.example.org") {
+			mu.Lock()
+			m := mode
+			mu.Unlock()
+			switch m {
+			case "fail":
+				return errors.New("连接被重置")
+			case "block":
+				blocked <- struct{}{}
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			body = extra
+		}
+		os.MkdirAll(filepath.Dir(dest), 0o755)
+		return os.WriteFile(dest, body, 0o644)
+	}
+	s.hooks.hostPublic = func(string) bool { return true }
+	index := fmt.Sprintf(`{"formatVersion":1,"name":"退回测试","versionId":"1","dependencies":{"minecraft":"1.20.1","fabric-loader":"0.16.9"},"files":[
+{"path":"mods/srv.jar","hashes":{"sha1":"%s"},"downloads":["https://cdn.modrinth.com/data/a/srv.jar"]},
+{"path":"mods/extra.jar","hashes":{"sha1":"%s"},"downloads":["https://files.example.org/extra.jar"]}]}`, spSHA(srv), spSHA(extra))
+	p := filepath.Join(s.ServerPackUploadDir(), "r.mrpack")
+	os.WriteFile(p, spZip(t, map[string][]byte{"modrinth.index.json": []byte(index)}), 0o644)
+	id := spReady(t, s, tm, p)
+	bs, err := s.BuildServerPack(SPPlanReq{Session: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTask(t, tm, bs.TaskID)
+	dir := filepath.Join(s.spWork(), id)
+	kept := func(when string) {
+		t.Helper()
+		v, err := s.GetServerPack(id)
+		if err != nil {
+			t.Fatalf("%s：会话应留着：%v", when, err)
+		}
+		if v.State != "ready" || v.Busy != "" || len(v.Mods) != 1 || v.Build == nil || len(v.PendingHosts) != 1 || len(v.TrustHosts) != 0 {
+			t.Fatalf("%s：应退回第一轮的结果：%s %q 模组 %d 个，生成 %v，待信任 %v，已信任 %v", when, v.State, v.Busy, len(v.Mods), v.Build != nil, v.PendingHosts, v.TrustHosts)
+		}
+		for _, f := range []string{"source.zip", "stage", spZipName} {
+			if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+				t.Errorf("%s：%s 应留着：%v", when, f, err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(dir, "stage.new")); !os.IsNotExist(err) {
+			t.Errorf("%s：没做完的那一份应删掉：%v", when, err)
+		}
+	}
+
+	tr, err := s.TrustServerPackHosts(id, []string{"files.example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, tr.TaskID); sn.Err == "" || sn.Cancelled {
+		t.Fatalf("下载出错时任务应失败：%+v", sn)
+	}
+	kept("下载出错")
+
+	mu.Lock()
+	mode = "block"
+	mu.Unlock()
+	tr, err = s.TrustServerPackHosts(id, []string{"files.example.org"})
+	if err != nil {
+		t.Fatalf("没做完以后应能再点一次：%v", err)
+	}
+	<-blocked
+	var onDisk spSession
+	b, _ := os.ReadFile(filepath.Join(dir, spSessionFile))
+	if json.Unmarshal(b, &onDisk); onDisk.State != "ready" || onDisk.Build == nil || len(onDisk.Mods) != 1 {
+		t.Errorf("重新分析做到一半时磁盘上的会话记录应还是第一轮的：%s 生成 %v 模组 %d", onDisk.State, onDisk.Build != nil, len(onDisk.Mods))
+	}
+	tm.Cancel(tr.TaskID)
+	if sn := waitTask(t, tm, tr.TaskID); !sn.Cancelled {
+		t.Fatalf("取消：%+v", sn)
+	}
+	kept("取消")
+
+	os.MkdirAll(filepath.Join(dir, "stage.new", "mods"), 0o755) // 做到一半关了程序留下的
+	s2 := New(Options{CacheDir: s.cacheDir, Tasks: tasks.NewManager()})
+	if v, err := s2.GetServerPack(id); err != nil || v.State != "ready" || v.Build == nil || len(v.Mods) != 1 {
+		t.Fatalf("重启以后第一轮的结果应照旧在：%+v %v", v.spSession, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "stage.new")); !os.IsNotExist(err) {
+		t.Errorf("启动时应扫掉没做完的那一份：%v", err)
+	}
+
+	mu.Lock()
+	mode = "ok"
+	mu.Unlock()
+	tr, err = s.TrustServerPackHosts(id, []string{"files.example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, tr.TaskID); sn.Err != "" {
+		t.Fatalf("重新分析：%+v", sn)
+	}
+	v, _ := s.GetServerPack(id)
+	if len(v.Mods) != 2 || v.Build != nil || v.Verify != nil || len(v.PendingHosts) != 0 || len(v.TrustHosts) != 1 {
+		t.Fatalf("做完以后换成新一轮的结果、之前的生成作废：模组 %d，生成 %v，待信任 %v，已信任 %v", len(v.Mods), v.Build != nil, v.PendingHosts, v.TrustHosts)
+	}
+	for _, f := range []string{spZipName, "stage.new", "stage.old"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); !os.IsNotExist(err) {
+			t.Errorf("做完以后 %s 应删掉：%v", f, err)
+		}
 	}
 }
 

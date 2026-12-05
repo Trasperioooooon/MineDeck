@@ -234,8 +234,46 @@ func (s *Service) spInit() {
 			continue
 		}
 		ss.Busy, ss.TaskID = "", ""
+		sweepStage(dir)
 		s.spSessions[ss.ID] = &ss
 	}
+}
+
+// 工作区：分析先摆进旁边的 stage.new，提交时才换成 stage（旧的先挪成 stage.old，提交以后删）。
+// 重新分析（信任站点以后）没做完时第一轮的 stage 原样在；做到一半关掉程序，磁盘上的会话记录也还是第一轮的。
+const (
+	spStage    = "stage"
+	spStageNew = "stage.new"
+	spStageOld = "stage.old"
+)
+
+// swapStage 提交时把旁边摆好的 stage.new 换成 stage；第二步挪不过去时把旧的挪回来。
+func swapStage(dir string) error {
+	cur, next, old := filepath.Join(dir, spStage), filepath.Join(dir, spStageNew), filepath.Join(dir, spStageOld)
+	_ = os.RemoveAll(old)
+	hadOld := false
+	if _, err := os.Lstat(cur); err == nil {
+		if err := os.Rename(cur, old); err != nil {
+			return fmt.Errorf("整理工作区失败：%w", err)
+		}
+		hadOld = true
+	}
+	if err := os.Rename(next, cur); err != nil {
+		if hadOld {
+			_ = os.Rename(old, cur)
+		}
+		return fmt.Errorf("整理工作区失败：%w", err)
+	}
+	return nil
+}
+
+// sweepStage 程序启动时：上次没提交的 stage.new 扔掉；提交时两次改名之间关了程序的，把旧的挪回来。
+func sweepStage(dir string) {
+	if _, err := os.Lstat(filepath.Join(dir, spStage)); err != nil {
+		_ = os.Rename(filepath.Join(dir, spStageOld), filepath.Join(dir, spStage))
+	}
+	_ = os.RemoveAll(filepath.Join(dir, spStageNew))
+	_ = os.RemoveAll(filepath.Join(dir, spStageOld))
 }
 
 func (s *Service) spSave(ss *spSession) error {
@@ -475,9 +513,14 @@ func trimJarCache(dir string, max int64) {
 	}
 }
 
+// runAnalyze 读整合包、下载、分类、看要去掉的东西。摆在旁边的 stage.new 里，提交时才换成 stage，同时换上新的处置清单、
+// 作废之前的验证和生成（删掉旧产物）；出错、取消都在提交之前返回，会话和 stage 还是原来的（重新分析时就是第一轮的结果）。
 func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack *modpack.Pack, gameDir string, info serverpack.PackInfo, trust []string) error {
 	dir := filepath.Join(s.spWork(), id)
-	stage := filepath.Join(dir, "stage")
+	stage := filepath.Join(dir, spStageNew)
+	if err := os.RemoveAll(stage); err != nil {
+		return err
+	}
 	t.StartStep(0)
 	t.Logf("%s：Minecraft %s · %s %s", info.Name, info.MC, info.Core, info.Loader)
 	t.StartStep(1)
@@ -562,9 +605,15 @@ func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack
 	if !t.BeginCommit() {
 		return context.Canceled
 	}
+	if err := swapStage(dir); err != nil {
+		return err
+	}
 	s.spUpdate(id, func(ss *spSession) {
 		ss.State, ss.Mods, ss.Scan, ss.Missing, ss.Skipped, ss.Warnings, ss.Busy = "ready", mods, sc, missing, skipped, rep.Warnings, ""
+		ss.TrustHosts, ss.Verify, ss.Build = trust, nil, nil
 	})
+	_ = os.RemoveAll(filepath.Join(dir, spStageOld))
+	_ = os.Remove(filepath.Join(dir, spZipName))
 	known := app.TrustedHostFunc(app.TrustScopeModpack)
 	for _, h := range trust {
 		if okHosts[h] && !known(h) {
@@ -594,10 +643,11 @@ func pendingHosts(ss *spSession) []string {
 	return out
 }
 
-// TrustServerPackHosts 信任这次转换里没下载的站点，重新下载、重新分析（处置和验证、生成的结果都从头来）。
+// TrustServerPackHosts 信任这次转换里没下载的站点，重新下载、重新分析（做完以后处置和验证、生成的结果都从头来）。
 // 站点要在没下载的文件里出现过，而且是公网地址（同导入整合包的信任）；重新分析时真的下好一个文件的站点，
 // 分析做完记进全局的信任站点（作用域 modpack，和导入整合包共用一张表，见 runAnalyze）。
 // 下载照旧过 SHA-1 校验，连接时还有受控客户端拦内网。
+// 没做完（下载出错、取消）时退回上一次的分析结果：会话、整合包原件、工作区、验证和生成的结果都原样在，可以再点一次。
 func (s *Service) TrustServerPackHosts(id string, hosts []string) (SPStart, error) {
 	ss, err := s.spGet(id)
 	if err != nil {
@@ -626,6 +676,12 @@ func (s *Service) TrustServerPackHosts(id string, hosts []string) (SPStart, erro
 	if err != nil {
 		return SPStart{}, &Error{Code: 400, Err: err}
 	}
+	// 新一轮摆在旁边、做完才换掉旧的，这段时间要多占一份工作区（按产物的大小估）
+	if plan, err := s.spPlan(context.Background(), ss, nil, nil); err == nil {
+		if err := s.spCheckDisk(s.spRoot(), spNeedFree(plan.Bytes), "重新下载并分析", "缓存所在的磁盘"); err != nil {
+			return SPStart{}, err
+		}
+	}
 	trust := append(slices.Clone(ss.TrustHosts), hosts...)
 	if err := s.spBegin(ss.ID, "analyze"); err != nil {
 		return SPStart{}, err
@@ -635,25 +691,21 @@ func (s *Service) TrustServerPackHosts(id string, hosts []string) (SPStart, erro
 	t.EnableCancel()
 	t.SetKind(spTaskKind)
 	dir := filepath.Join(s.spWork(), ss.ID)
+	// 只改内存里的：磁盘上的会话记录、工作区和产物在做完之前都还是上一次的（这时关掉程序，下次启动照旧接上上一次的结果）
 	s.spMu.Lock()
 	if cur, ok := s.spSessions[ss.ID]; ok {
-		cur.State, cur.TaskID, cur.TrustHosts = "analyzing", t.ID(), trust
-		cur.Mods, cur.Verify, cur.Build = []SPMod{}, nil, nil
+		cur.State, cur.TaskID = "analyzing", t.ID()
 	}
 	s.spMu.Unlock()
 	go func() {
-		_ = os.RemoveAll(filepath.Join(dir, "stage"))
-		_ = os.Remove(filepath.Join(dir, spZipName))
 		if err := s.runAnalyze(ctx, t, ss.ID, pack, "", info, trust); err != nil {
-			s.spMu.Lock()
-			delete(s.spSessions, ss.ID)
-			s.spMu.Unlock()
-			_ = os.RemoveAll(dir)
+			_ = os.RemoveAll(filepath.Join(dir, spStageNew))
+			s.spUpdate(ss.ID, func(x *spSession) { x.State, x.Busy = "ready", "" })
 			if ctx.Err() != nil && t.Cancelled() {
-				t.EndCancelled(errors.New("已取消转换，没有留下文件"))
+				t.EndCancelled(errors.New("已取消重新下载，上一次的分析结果原样保留"))
 				return
 			}
-			t.Fail(err)
+			t.Fail(fmt.Errorf("重新下载没有完成，上一次的分析结果原样保留：%w", err))
 			return
 		}
 		t.Finish(ss.ID)
@@ -787,7 +839,7 @@ func (s *Service) spPlan(ctx context.Context, ss *spSession, choices map[string]
 		return nil, err
 	}
 	return serverpack.BuildPlan(ctx, serverpack.PlanInput{
-		Stage: filepath.Join(s.spWork(), ss.ID, "stage"), Scan: ss.Scan, Info: ss.Info, Mods: cs, Missing: ss.Missing, Options: optsOf(o),
+		Stage: filepath.Join(s.spWork(), ss.ID, spStage), Scan: ss.Scan, Info: ss.Info, Mods: cs, Missing: ss.Missing, Options: optsOf(o),
 	})
 }
 
