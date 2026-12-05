@@ -103,18 +103,18 @@ Download `MineDeck.exe` from [GitHub Releases](https://github.com/Trasperioooooo
 2. Double-click it. If Windows shows "Windows protected your PC", click "More info", then "Run anyway". The exe is not code-signed; the source is public and you can build it yourself.
 3. If you use AI companions, the same release page has the companion mod jar for your friends' clients. Pick the one that matches the server, NeoForge 1.21.1 or Forge 1.20.1, and put it in the client's `mods` folder.
 
-Upgrading from an older version: check for updates under Settings → Updates and about (设置 → 更新与关于), and you can update to v3.2.9 directly. When you come from v3.1.0, v3.0.0 or a v3.1.0 beta, the program is swapped by the update script that ships with the old version, and in two situations it fails (for example when MineDeck starts with Windows from a folder with a Chinese name). The new version is then already downloaded next to the old one; the known issues in the [v3.1.1 release notes](docs/releases/v3.1.1.md) (in Chinese) say what to do.
+Upgrading from an older version: in the old version, check for updates under Settings → Updates and about (设置 → 更新与关于), and you can update to v3.3.0 directly (from v3.3.0 on, updates are under Settings → About and more (设置 → 关于与其他)). When you come from v3.1.0, v3.0.0 or a v3.1.0 beta, the program is swapped by the update script that ships with the old version, and in two situations it fails (for example when MineDeck starts with Windows from a folder with a Chinese name). The new version is then already downloaded next to the old one; the known issues in the [v3.1.1 release notes](docs/releases/v3.1.1.md) (in Chinese) say what to do.
 
-Upgrading from v2.6.1 or earlier, when the file was called `AutoMCHUB.exe`: the in-app update cannot find the renamed file, so put `MineDeck.exe` into the old folder by hand. The old start-with-Windows entry is removed; turn it on again under Settings → Startup and tray (设置 → 启动与托盘) if you want it.
+Upgrading from v2.6.1 or earlier, when the file was called `AutoMCHUB.exe`: the in-app update cannot find the renamed file, so put `MineDeck.exe` into the old folder by hand. The old start-with-Windows entry is removed; turn it on again under Settings → About and more (设置 → 关于与其他) if you want it.
 
-Uninstalling: if start-with-Windows is on, turn it off first under Settings → Startup and tray (设置 → 启动与托盘). Then delete the folder that holds the exe, and `%LocalAppData%\MineDeck`. If you moved servers or backups somewhere else, delete those folders separately.
+Uninstalling: if start-with-Windows is on, turn it off first under Settings → About and more (设置 → 关于与其他). Then delete the folder that holds the exe, and `%LocalAppData%\MineDeck`. If you moved servers or backups somewhere else, delete those folders separately.
 
 ## Quick start
 
 1. Open the program and click New server (新建服务器).
 2. Pick a server type, a version and a build, accept the EULA, and press create.
 3. When creation finishes, press start. When the console prints `Done (...)!`, the server is up.
-4. Friends on the same LAN connect to `this PC's LAN IP:port`. For friends on other networks, you add a tunnel under Tunnels (内网穿透), bind it to this server, turn on "start with the server" (跟随服务器启动), and send them the public address.
+4. Friends on the same LAN connect to `this PC's LAN IP:port`. For friends on other networks, you create a tunnel for this server on its Online tab (联机) in the server page (or in the last step when you create the server), turn on "start with the server" (跟随服务器启动), and send them the public address.
 
 Places you will use often:
 
@@ -132,7 +132,7 @@ No. If a suitable Java is already on the PC, MineDeck uses it. If not, it downlo
 
 ### My friends are not on my network. How do they join?
 
-Add a tunnel under Tunnels (内网穿透), using OpenFrp, SakuraFrp or your own frps. Bind the tunnel to this server and turn on "start with the server" (跟随服务器启动). After the server is up, send your friends the public address. Friends on the same LAN do not need a tunnel; they connect to `this PC's LAN IP:port`.
+Create a tunnel for the server on its Online tab (联机) in the server page, using OpenFrp, SakuraFrp or your own frps; you can also create it in the last step when you create the server. All tunnels are managed together under Settings → Tunnels (设置 → 内网穿透). Turn on "start with the server" (跟随服务器启动) so the tunnel starts together with the server. After the server is up, send your friends the public address. Friends on the same LAN do not need a tunnel; they connect to `this PC's LAN IP:port`.
 
 ### Which versions and server types are supported?
 
@@ -159,7 +159,7 @@ Not without asking. Read-only things, such as looking at logs and configs, it do
 
 Use the stable release for everyday hosting. Handover packs, the to-install list, adopting an existing server and the like are in the stable release from v3.1.0 on; starting a server from an existing map, swapping maps, provider accounts and the toolbox (工具箱) from v3.2.0 on.
 
-Betas are marked Pre-release on the [releases page](https://github.com/Trasperioooooon/MineDeck/releases). From v3.2.0 on, Settings → Updates and about (设置 → 更新与关于) lets you pick an update channel: Stable (稳定版) offers only full releases, Latest (最新版) offers betas too. If you never picked one, a full release checks the Stable channel and a beta checks the Latest channel. v3.2.0-beta.2 and older only look at full releases, so moving from them to a newer beta means downloading it and replacing `MineDeck.exe` by hand. Run a beta from its own folder. Before trying it on an existing server, back up that server's whole folder. Known issues for each release are in the release notes under [docs/releases/](docs/releases/) (in Chinese).
+Betas are marked Pre-release on the [releases page](https://github.com/Trasperioooooon/MineDeck/releases). From v3.2.0 on you can pick an update channel (from v3.3.0 on under Settings → About and more (设置 → 关于与其他), before that under Settings → Updates and about (设置 → 更新与关于)): Stable (稳定版) offers only full releases, Latest (最新版) offers betas too. If you never picked one, a full release checks the Stable channel and a beta checks the Latest channel. v3.2.0-beta.2 and older only look at full releases, so moving from them to a newer beta means downloading it and replacing `MineDeck.exe` by hand. Run a beta from its own folder. Before trying it on an existing server, back up that server's whole folder. Known issues for each release are in the release notes under [docs/releases/](docs/releases/) (in Chinese).
 
 ### Where is my data, and how do I move it?
 
