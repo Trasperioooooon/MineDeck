@@ -47,7 +47,8 @@
 //   &def=moved   程序数据文件夹搬过（或者 exe 改过名）：记着的是以前的位置（C:\Games\MineDeck 下的三处），只给「撤销…」，撤的是旧位置
 //   &def=denied  刚在 Windows 的确认窗口里点了「否」；&def=policy 组策略不让运行 PowerShell；&def=off Windows 安全中心没在工作；
 //   &def=fail    加完核对排除项里没有（单位的策略）；&def=err 别的失败（演示等了两分钟没做完）；&def=unsaved 系统里加进去了、配置文件写不进去
-//                （这几种一打开就是「刚试过一次」的样子，再点「加入…」还是同样的结果）
+//                （这几种一打开就是「刚试过一次」的样子，再点还是同样的结果。unsaved 系统里改成了，照改过以后的样子显示（同程序 parts/defender.js）：
+//                键是「撤销…」，点了是「已撤销，但 MineDeck 未能记录」、键回到「加入…」，再点又是加进去了没记下来）
 //   &flash=def   从联机页隧道报错里的「加入排除项…」跳过来：这一行闪两下
 //   &same=1      备份存放文件夹设成了和服务器同一个文件夹
 //   &keep=13     手动备份保留份数一开始是 13（不在档位上）；&skeep=50 定时备份保留份数一开始是 50（不写时是 24 和 keep 里大的那个）
@@ -136,7 +137,8 @@
     // k：保留份数两行各自的草稿（v）、存过的值（base）、正在存的那个 Promise（saving，平时是 null）
     S = { base, servers: "", backups: q.get("same") === "1" ? join(base, "servers") : "",
       k: { m: { v: keep, base: keep, saving: null }, s: { v: skeep, base: skeep, saving: null } },
-      rec: def === "added" ? { paths: defTargets(base), at: "2026-11-27 03:10" } : def === "moved" ? { paths: defTargets("C:\\Games\\MineDeck"), at: "2026-11-02 21:47" } : null,
+      rec: def === "added" ? { paths: defTargets(base), at: "2026-11-27 03:10" } : def === "moved" ? { paths: defTargets("C:\\Games\\MineDeck"), at: "2026-11-02 21:47" }
+        : def === "unsaved" ? { paths: defTargets(base), at: fmtAt(new Date()) } : null, // unsaved：系统里刚加进去，照加进去以后的样子
       pending: "", result: res ? { kind: res, action: "add" } : null, pt: 0, flashed: false };
     return S;
   }
@@ -320,11 +322,9 @@
     s.pt = setTimeout(() => {
       const kind = DEF_RES[C.QS.get("def") || ""] || "";
       s.pending = "";
-      if (kind) s.result = { kind, action: act };   // 草图参数说的那种没做成：每次都一样（unsaved 系统里改成了、记录没变）
-      else {
-        s.result = null;
-        if (act === "add") s.rec = { path: s.base, at: fmtAt(new Date()) }; else s.rec = null;
-      }
+      s.result = kind ? { kind, action: act } : null; // 草图参数说的那种没做成：每次都一样
+      // 做成了，或者系统里改成了、配置没记下来（unsaved）：照改过以后的样子摆（同程序 parts/defender.js），键跟着换
+      if (!kind || kind === "unsaved") s.rec = act === "add" ? { paths: defTargets(s.base), at: fmtAt(new Date()) } : null;
       paintDef();
     }, 1300);
   }
