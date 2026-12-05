@@ -88,7 +88,7 @@ func (s *Server) toolboxRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/toolbox/serverpack/{session}", func(w http.ResponseWriter, r *http.Request) {
 		s.do(w, r, "toolbox.serverpack.get", args(map[string]any{"session": r.PathValue("session")}))
 	})
-	for _, act := range []string{"verify", "build", "save"} {
+	for _, act := range []string{"verify", "build", "save", "trust"} {
 		op := "toolbox.serverpack." + act
 		mux.HandleFunc("POST /api/toolbox/serverpack/{session}/"+act, func(w http.ResponseWriter, r *http.Request) {
 			s.do(w, r, op, bodyArgs(r, "session", r.PathValue("session")))

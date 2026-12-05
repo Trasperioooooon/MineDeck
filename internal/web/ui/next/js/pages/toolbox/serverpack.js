@@ -437,6 +437,19 @@ export function mountServerPack(ctx) {
     };
     msgEl = h("span", { class: "tb-msg" });
     const miss = (v.missing || []).filter(m => !m.client);
+    const hosts = Array.isArray(v.pendingHosts) ? v.pendingHosts : [];
+    let trustBtn = null;
+    if (hosts.length) {
+      const n = miss.filter(m => m.host).length;
+      trustBtn = h("button", {
+        type: "button",
+        class: "tb-tbtn",
+        id: "sp-trust",
+        "data-tip": `${n} 个文件的下载地址不在内置的下载来源中：${hosts.join("、")}。信任后重新下载并分析（仅对本次转换有效，下载的文件仍会校验 SHA-1）`,
+        onclick: () => trustHosts(hosts),
+      }, ico("shield"), "信任并重新下载");
+      if (!st.local) setHold(trustBtn, LAN_TIP);
+    }
     const strip = h("div", { class: "tb-strip tb-spopts" },
       optSw("stripResourcePacks", "去除纯资源包", `纯资源包 ${rpOff} 个将被去除；带服务端数据（data/）的资源包保留`),
       optSw("stripShaders", "去除光影", `光影包 ${(sc.shaders || []).length} 个`),
@@ -448,11 +461,27 @@ export function mountServerPack(ctx) {
         class: "tb-spwarn",
         "data-tip": miss.map(m => `${m.path}：${m.reason}`).join("\n"),
       }, ico("warn"), `${miss.length} 个文件未能下载`) : null,
+      trustBtn,
       v.prevDisabled ? h("span", { class: "tb-env", text: `原本已禁用 ${v.prevDisabled} 个`, "data-tip": "整合包中原本就禁用的模组，保持禁用" }) : null,
       msgEl,
     );
     panel.append(coverBlock(), ...cols, strip);
     panelHost.replaceChildren(panel);
+  }
+
+  async function trustHosts(hosts) {
+    if (!st.local || busy()) return;
+    try {
+      const r = await ctx.api.post(`/api/toolbox/serverpack/${encodeURIComponent(st.sid)}/trust`, { hosts });
+      if (destroyed) return;
+      st.choices = {};
+      st.step = 0;
+      st.view = { ...st.view, state: "analyzing" };
+      watchTask(r.taskId, "analyze");
+      renderStep();
+    } catch (e) {
+      if (!isLeft(e)) setMsg((e && (e.hint || e.raw || e.message)) || "信任站点失败");
+    }
   }
 
   // ---------- 第 3 步：开服验证 ----------

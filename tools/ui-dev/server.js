@@ -2620,7 +2620,8 @@ function tbPreviewMrpack(state, b) {
 // ---- 整合包转服务端包（同 internal/toolbox/serverpack.go 与 ops 的 toolbox.serverpack.*，接口见 API.md「工具箱」）----
 // 会话存在 state.toolbox.sp.sessions；分析、开服验证、生成是 state.taskList 里 kind "serverpack" 的任务，每查一次往前走一步（spTick），
 // 能取消（同 tasks.EndCancelled）。同一时间只做一件（409）。读本机路径、存本机文件夹、直接导入只限本机（403 的说法同 ops）。
-// /__mock/state 的 toolbox 里可以摆：spVerifyPass（false 时开服验证不通过）、spRejectUpload（上传时回这句 400）、spMissing（没下载到的文件个数，默认 1）。
+// /__mock/state 的 toolbox 里可以摆：spVerifyPass（false 时开服验证不通过）、spRejectUpload（上传时回这句 400）、spMissing（作者不许下载的文件个数，默认 1）。
+// 另外总有一个放在 mediafilez.forgecdn.net 上的文件没下载（pendingHosts），信任这个站点（POST …/trust）以后重新分析就有了。
 const SP_LOCAL_ONLY = "选本机的文件、文件夹或直接导入，仅支持在运行 MineDeck 的电脑上操作（局域网打开时请上传整合包文件，生成后下载）";
 const SP_ANALYZE_STEPS = ["读取整合包", "下载整合包里的文件", "分析模组", "整理文件"];
 const SP_VERIFY_STEPS = ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "放入转换后的文件", "启动验证"];
@@ -2649,6 +2650,7 @@ function spView(state, s) {
   v.verifyNeed = v.stageBytes + 2147483648;
   v.cacheFree = 64424509440;
   v.defaultKey = "a1b2c3d4e5f60718";
+  v.pendingHosts = [...new Set((s.missing || []).map(m => m.host).filter(Boolean))].sort();
   return v;
 }
 
@@ -2717,7 +2719,10 @@ function spTick(state, t) {
       state: "ready", mods: spMods(),
       scan: { junk: [{ path: "options.txt", reason: "客户端的画面和按键设置", size: 4096 }], resourcePacks: [{ path: "resourcepacks/faithful.zip", size: 1048576, dataFiles: 0, keep: false, reason: "纯资源包（只在客户端用）" }],
         shaders: [{ path: "shaderpacks", reason: "光影包（只在客户端用）", size: 2097152, dir: true }], worlds: [{ dir: "world", size: 52428800 }], savesDir: "saves", hasProps: false },
-      missing: Array.from({ length: miss }, (_, i) => ({ path: `mods/nodist-${i + 1}.jar`, reason: "作者不允许第三方工具下载，要到 CurseForge 网站手动下载" })),
+      missing: [
+        ...Array.from({ length: miss }, (_, i) => ({ path: `mods/nodist-${i + 1}.jar`, reason: "作者不允许第三方工具下载，要到 CurseForge 网站手动下载" })),
+        ...((s.trustHosts || []).includes("mediafilez.forgecdn.net") ? [] : [{ path: "mods/cdn-only.jar", reason: "下载地址不在允许的站点里，没有下载", host: "mediafilez.forgecdn.net" }]),
+      ],
       skipped: [], warnings: [],
     });
     t.result = s.id;
@@ -2778,6 +2783,20 @@ async function serverPackHandler(state, req, res, p, m) {
   // 只限本机的三个先查调用方（同 ops：403 在找会话之前）
   if (act === "save" && m === "POST" && !state.local) return err(res, 403, "保存到本机文件夹仅支持在本机操作（远程管理时请直接下载）");
   if (act === "import" && m === "POST" && !state.local) return err(res, 403, "导入整合包仅支持在本机操作");
+  if (act === "trust" && m === "POST" && !state.local) return err(res, 403, "信任下载站点仅支持在本机操作");
+  if (act === "trust" && m === "POST") {
+    const b = await readBody(req);
+    if (!s) return err(res, 404, "这次转换已经过期或被放弃了，请重新选择整合包");
+    const hosts = Array.isArray(b.hosts) ? b.hosts : [];
+    if (!hosts.length) return err(res, 400, "请选择要信任的站点");
+    const known = spView(state, s).pendingHosts;
+    for (const h of hosts) if (!known.includes(h)) return err(res, 400, "这次转换里没有来自 " + h + " 的文件");
+    if (spBusy(tb)) return err(res, 409, "工具箱正在转换另一个整合包，等它做完再试");
+    Object.assign(s, { state: "analyzing", mods: [], verify: undefined, build: undefined, trustHosts: [...(s.trustHosts || []), ...hosts] });
+    tb.spLastTrust = hosts;
+    const taskId = spNewTask(state, s, "analyze", `转换整合包 ${s.info.name}（${s.info.core} ${s.info.mc}）`, SP_ANALYZE_STEPS);
+    return ok(res, { session: s.id, taskId });
+  }
   if (act === "verify" && m === "POST") {
     const b = await readBody(req);
     if (b.eula !== true) return err(res, 400, "开服验证前需要同意 Minecraft EULA");

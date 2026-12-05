@@ -18,6 +18,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,6 +58,7 @@ type spHooks struct {
 	installCore func(ctx context.Context, t *tasks.Task, spec inst.CoreSpec, dir string) (inst.CoreInstall, error)
 	boot        func(ctx context.Context, opt serverpack.BootOptions) (serverpack.BootResult, error)
 	diskFree    func(path string) (int64, error)
+	hostPublic  func(host string) bool
 }
 
 // SPMod 预览里的一个模组。
@@ -109,32 +111,35 @@ type SPBuild struct {
 
 // spSession 一次转换（存进 session.json）。
 type spSession struct {
-	ID       string                  `json:"id"`
-	Created  time.Time               `json:"created"`
-	Source   string                  `json:"source"` // upload、file、folder
-	FileName string                  `json:"fileName,omitempty"`
-	Info     serverpack.PackInfo     `json:"info"`
-	State    string                  `json:"state"` // analyzing、ready、failed
-	Err      string                  `json:"error,omitempty"`
-	Mods     []SPMod                 `json:"mods"`
-	Scan     *serverpack.Scan        `json:"scan,omitempty"`
-	Missing  []serverpack.Missing    `json:"missing,omitempty"`
-	Skipped  []string                `json:"skipped,omitempty"` // 客户端文件夹复制时跳过的文件夹
-	Warnings []sidecheck.PackWarning `json:"warnings,omitempty"`
-	Verify   *SPVerify               `json:"verify,omitempty"`
-	Build    *SPBuild                `json:"build,omitempty"`
-	TaskID   string                  `json:"taskId,omitempty"` // 最近一次的后台任务（不持久化也行，重启后任务就没了）
-	Busy     string                  `json:"busy,omitempty"`   // 正在做的：analyze、verify、build
+	ID         string                  `json:"id"`
+	Created    time.Time               `json:"created"`
+	Source     string                  `json:"source"` // upload、file、folder
+	FileName   string                  `json:"fileName,omitempty"`
+	Info       serverpack.PackInfo     `json:"info"`
+	State      string                  `json:"state"` // analyzing、ready、failed
+	Err        string                  `json:"error,omitempty"`
+	Mods       []SPMod                 `json:"mods"`
+	Scan       *serverpack.Scan        `json:"scan,omitempty"`
+	Missing    []serverpack.Missing    `json:"missing,omitempty"`
+	Skipped    []string                `json:"skipped,omitempty"` // 客户端文件夹复制时跳过的文件夹
+	Warnings   []sidecheck.PackWarning `json:"warnings,omitempty"`
+	Verify     *SPVerify               `json:"verify,omitempty"`
+	Build      *SPBuild                `json:"build,omitempty"`
+	SourcePath string                  `json:"sourcePath,omitempty"` // 整合包压缩包在哪（信任站点后重新分析用；接口里不给）
+	TrustHosts []string                `json:"trustHosts,omitempty"` // 这次转换里用户信任的站点（只对这次有效，不记进全局）
+	TaskID     string                  `json:"taskId,omitempty"`     // 最近一次的后台任务（重启后任务就没了）
+	Busy       string                  `json:"busy,omitempty"`       // 正在做的：analyze、verify、build
 }
 
 // SPView 接口返回的会话状态。
 type SPView struct {
 	*spSession
-	PrevDisabled int    `json:"prevDisabled"` // 整合包里本来就禁用的
-	StageBytes   int64  `json:"stageBytes"`   // 按默认处置算的产物大小（未压缩）
-	VerifyNeed   int64  `json:"verifyNeed"`   // 开服验证大约要占多少磁盘
-	CacheFree    int64  `json:"cacheFree"`    // 缓存所在磁盘还剩多少（查不到是 -1）
-	DefaultKey   string `json:"defaultKey"`   // 按默认处置和选项的 planKey
+	PrevDisabled int      `json:"prevDisabled"` // 整合包里本来就禁用的
+	StageBytes   int64    `json:"stageBytes"`   // 按默认处置算的产物大小（未压缩）
+	VerifyNeed   int64    `json:"verifyNeed"`   // 开服验证大约要占多少磁盘
+	CacheFree    int64    `json:"cacheFree"`    // 缓存所在磁盘还剩多少（查不到是 -1）
+	DefaultKey   string   `json:"defaultKey"`   // 按默认处置和选项的 planKey
+	PendingHosts []string `json:"pendingHosts"` // 没下载的文件里，下载地址不在内置名单里的站点（可以信任后重新下载）
 }
 
 // SPAnalyzeReq 开始分析。
@@ -363,7 +368,7 @@ func (s *Service) AnalyzeServerPack(req SPAnalyzeReq) (SPStart, error) {
 		name = "整合包"
 	}
 	info.Name = name
-	ss := &spSession{ID: id, Created: time.Now(), Source: src, FileName: filepath.Base(strings.TrimSpace(req.FileName)), Info: info, State: "analyzing", Mods: []SPMod{}, Busy: "analyze"}
+	ss := &spSession{ID: id, Created: time.Now(), Source: src, FileName: filepath.Base(strings.TrimSpace(req.FileName)), Info: info, State: "analyzing", Mods: []SPMod{}, Busy: "analyze", SourcePath: packPath}
 	if src == "folder" {
 		ss.FileName = filepath.Base(gameDir)
 	}
@@ -388,7 +393,7 @@ func (s *Service) AnalyzeServerPack(req SPAnalyzeReq) (SPStart, error) {
 	s.spMu.Unlock()
 	s.spPrune(id)
 	go func() {
-		err := s.runAnalyze(ctx, t, id, pack, gameDir, info)
+		err := s.runAnalyze(ctx, t, id, pack, gameDir, info, nil)
 		if err != nil {
 			s.spMu.Lock()
 			delete(s.spSessions, id)
@@ -463,7 +468,7 @@ func trimJarCache(dir string, max int64) {
 	}
 }
 
-func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack *modpack.Pack, gameDir string, info serverpack.PackInfo) error {
+func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack *modpack.Pack, gameDir string, info serverpack.PackInfo, trust []string) error {
 	dir := filepath.Join(s.spWork(), id)
 	stage := filepath.Join(dir, "stage")
 	t.StartStep(0)
@@ -473,7 +478,7 @@ func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack
 		Fetch: s.hooks.fetch, ResolveCF: s.hooks.resolveCF, CFKey: app.CFKey(), JarCache: s.spJars(),
 		Progress: func(label string, done, total int64) { t.ProgressFn(label)(done, total) },
 		Logf:     t.Logf,
-		Trusted:  app.TrustedHostFunc(app.TrustScopeModpack),
+		Trusted:  trustedFunc(trust),
 	}
 	if opt.Fetch == nil {
 		opt.Fetch = inst.FetchModpackFile
@@ -542,6 +547,90 @@ func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack
 	return nil
 }
 
+// trustedFunc 全局信任过的站点，加上这次转换里用户信任的。
+func trustedFunc(extra []string) func(string) bool {
+	global := app.TrustedHostFunc(app.TrustScopeModpack)
+	return func(h string) bool { return slices.Contains(extra, h) || global(h) }
+}
+
+// pendingHosts 没下载的文件里，下载地址不在内置名单里的站点（去重、排序）。
+func pendingHosts(ss *spSession) []string {
+	out := []string{}
+	for _, m := range ss.Missing {
+		if m.Host != "" && !slices.Contains(out, m.Host) {
+			out = append(out, m.Host)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// TrustServerPackHosts 信任这次转换里没下载的站点，重新下载、重新分析（处置和验证、生成的结果都从头来）。
+// 只对这次转换有效，不记进全局的信任站点；站点要在没下载的文件里出现过，而且是公网地址（同导入整合包的信任）。
+// 下载照旧过 SHA-1 校验，连接时还有受控客户端拦内网。
+func (s *Service) TrustServerPackHosts(id string, hosts []string) (SPStart, error) {
+	ss, err := s.spGet(id)
+	if err != nil {
+		return SPStart{}, err
+	}
+	if ss.State != "ready" || ss.SourcePath == "" {
+		return SPStart{}, ErrBadRequest("这次转换没有需要信任的站点")
+	}
+	if len(hosts) == 0 {
+		return SPStart{}, ErrBadRequest("请选择要信任的站点")
+	}
+	known := pendingHosts(ss)
+	isPublic := s.hooks.hostPublic
+	if isPublic == nil {
+		isPublic = modpack.HostIsPublic
+	}
+	for _, h := range hosts {
+		if !slices.Contains(known, h) {
+			return SPStart{}, ErrBadRequest("这次转换里没有来自 " + h + " 的文件")
+		}
+		if !isPublic(h) {
+			return SPStart{}, ErrBadRequest("站点 " + h + " 不是公网地址，不能信任")
+		}
+	}
+	pack, info, err := serverpack.InspectPack(ss.SourcePath)
+	if err != nil {
+		return SPStart{}, &Error{Code: 400, Err: err}
+	}
+	trust := append(slices.Clone(ss.TrustHosts), hosts...)
+	if err := s.spBegin(ss.ID, "analyze"); err != nil {
+		return SPStart{}, err
+	}
+	info.Name = ss.Info.Name
+	t, ctx := s.spTasks().New(fmt.Sprintf("转换整合包 %s（%s %s）", info.Name, info.Core, info.MC), []string{"读取整合包", "下载整合包里的文件", "分析模组", "整理文件"})
+	t.EnableCancel()
+	t.SetKind(spTaskKind)
+	dir := filepath.Join(s.spWork(), ss.ID)
+	s.spMu.Lock()
+	if cur, ok := s.spSessions[ss.ID]; ok {
+		cur.State, cur.TaskID, cur.TrustHosts = "analyzing", t.ID(), trust
+		cur.Mods, cur.Verify, cur.Build = []SPMod{}, nil, nil
+	}
+	s.spMu.Unlock()
+	go func() {
+		_ = os.RemoveAll(filepath.Join(dir, "stage"))
+		_ = os.Remove(filepath.Join(dir, spZipName))
+		if err := s.runAnalyze(ctx, t, ss.ID, pack, "", info, trust); err != nil {
+			s.spMu.Lock()
+			delete(s.spSessions, ss.ID)
+			s.spMu.Unlock()
+			_ = os.RemoveAll(dir)
+			if ctx.Err() != nil && t.Cancelled() {
+				t.EndCancelled(errors.New("已取消转换，没有留下文件"))
+				return
+			}
+			t.Fail(err)
+			return
+		}
+		t.Finish(ss.ID)
+	}()
+	return SPStart{Session: ss.ID, TaskID: t.ID()}, nil
+}
+
 // ---------- 读状态 ----------
 
 // GetServerPack 会话状态。
@@ -550,7 +639,8 @@ func (s *Service) GetServerPack(id string) (SPView, error) {
 	if err != nil {
 		return SPView{}, err
 	}
-	v := SPView{spSession: ss, CacheFree: -1}
+	ss.SourcePath = "" // 本机路径不给局域网看
+	v := SPView{spSession: ss, CacheFree: -1, PendingHosts: pendingHosts(ss)}
 	if ss.State != "ready" {
 		return v, nil
 	}

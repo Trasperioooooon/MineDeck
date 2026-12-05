@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"minedeck/internal/app"
 	"minedeck/internal/inst"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
@@ -300,5 +302,57 @@ func TestServerPackSweepOnStart(t *testing.T) {
 	got, err := s2.spGet(keep)
 	if err != nil || got.Busy != "" {
 		t.Errorf("还在的会话接上、不算正在做：%+v %v", got, err)
+	}
+}
+
+// 下载地址不在内置名单里的文件：列出站点；只信任这次转换里出现过的、公网的站点；信任以后重新下载、重新分析（不记进全局）。
+func TestServerPackTrustHosts(t *testing.T) {
+	s, _, tm := spEnv(t)
+	extra := spZip(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"extra\"\nversion=\"1\"\n"), "data/extra/recipes/a.json": []byte("{}")})
+	srv := spZip(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"srv\"\nversion=\"1\"\n"), "data/srv/recipes/a.json": []byte("{}")})
+	blobs := map[string][]byte{"https://files.example.org/extra.jar": extra, "https://cdn.modrinth.com/data/a/srv.jar": srv}
+	var fetched []string
+	s.hooks.fetch = func(_ context.Context, f modpack.File, dest string) error {
+		fetched = append(fetched, f.URLs[0])
+		os.MkdirAll(filepath.Dir(dest), 0o755)
+		return os.WriteFile(dest, blobs[f.URLs[0]], 0o644)
+	}
+	public := true
+	s.hooks.hostPublic = func(string) bool { return public }
+	index := fmt.Sprintf(`{"formatVersion":1,"name":"信任测试","versionId":"1","dependencies":{"minecraft":"1.20.1","fabric-loader":"0.16.9"},"files":[
+{"path":"mods/srv.jar","hashes":{"sha1":"%s"},"downloads":["https://cdn.modrinth.com/data/a/srv.jar"]},
+{"path":"mods/extra.jar","hashes":{"sha1":"%s"},"downloads":["https://files.example.org/extra.jar"]}]}`, spSHA(srv), spSHA(extra))
+	p := filepath.Join(s.ServerPackUploadDir(), "b.mrpack")
+	os.WriteFile(p, spZip(t, map[string][]byte{"modrinth.index.json": []byte(index)}), 0o644)
+	start, err := s.AnalyzeServerPack(SPAnalyzeReq{Source: "upload", File: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTask(t, tm, start.TaskID)
+	v, _ := s.GetServerPack(start.Session)
+	if len(v.PendingHosts) != 1 || v.PendingHosts[0] != "files.example.org" || len(v.Mods) != 1 || v.SourcePath != "" {
+		t.Fatalf("没下载的站点：%v，模组 %d 个，本机路径不该给出去：%q", v.PendingHosts, len(v.Mods), v.SourcePath)
+	}
+	if _, err := s.TrustServerPackHosts(start.Session, []string{"evil.example.com"}); errCode(err) != 400 {
+		t.Errorf("没出现过的站点不能信任：%v", err)
+	}
+	public = false
+	if _, err := s.TrustServerPackHosts(start.Session, []string{"files.example.org"}); errCode(err) != 400 {
+		t.Errorf("不是公网的站点不能信任：%v", err)
+	}
+	public = true
+	tr, err := s.TrustServerPackHosts(start.Session, []string{"files.example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, tr.TaskID); sn.Err != "" {
+		t.Fatalf("重新分析：%+v", sn)
+	}
+	v, _ = s.GetServerPack(start.Session)
+	if len(v.PendingHosts) != 0 || len(v.Mods) != 2 || !slices.Contains(fetched, "https://files.example.org/extra.jar") {
+		t.Fatalf("信任以后应下载并分析：%v %d %v", v.PendingHosts, len(v.Mods), fetched)
+	}
+	if app.TrustedHostFunc(app.TrustScopeModpack)("files.example.org") {
+		t.Errorf("只对这次转换有效，不该记进全局的信任站点")
 	}
 }

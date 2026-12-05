@@ -47,6 +47,7 @@ type Missing struct {
 	Reason string `json:"reason"`           // 给人看的原因
 	Name   string `json:"name,omitempty"`   // 项目名（查得到的话）
 	URL    string `json:"url,omitempty"`    // 手动下载的页面（CurseForge）
+	Host   string `json:"host,omitempty"`   // 下载地址不在内置名单里时，那个站点（信任以后可以下载）
 	Client bool   `json:"client,omitempty"` // 清单写明服务端不需要（mrpack 的 env.server=unsupported）
 }
 
@@ -143,7 +144,13 @@ func StagePack(ctx context.Context, p *modpack.Pack, stageDir string, opt StageO
 		p.Reclassify(opt.Trusted)
 	}
 	for _, pf := range p.Pending {
-		missing = append(missing, Missing{Path: pf.Path, Reason: pendingReason(pf.Reason)})
+		m := Missing{Path: pf.Path, Reason: pendingReason(pf.Reason)}
+		if pf.Reason == modpack.ReasonHost {
+			if hs := modpack.HostOf(pf.URLs); len(hs) > 0 {
+				m.Host = hs[0]
+			}
+		}
+		missing = append(missing, m)
 	}
 	files := p.Files
 	if len(p.CFRefs) > 0 {

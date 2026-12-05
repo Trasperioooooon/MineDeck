@@ -130,7 +130,8 @@ func TestLevelsFollowDesign(t *testing.T) {
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "toolbox.skinpack.preview", "toolbox.skinpack.build",
 		"toolbox.mrpack.draft.get", "toolbox.mrpack.draft.save", "toolbox.mrpack.preview", "toolbox.mrpack.build", "toolbox.download",
 		"toolbox.serverpack.analyze", "toolbox.serverpack.get", "toolbox.serverpack.verify", "toolbox.serverpack.build",
-		"toolbox.serverpack.save", "toolbox.serverpack.import", "toolbox.serverpack.discard", "toolbox.serverpack.download")
+		"toolbox.serverpack.save", "toolbox.serverpack.import", "toolbox.serverpack.discard", "toolbox.serverpack.download",
+		"toolbox.serverpack.trust")
 	// v3.3.0 阶段 3 到 6：各阶段的等级写在 stageN_levels_test.go 里
 	for _, extra := range stageLevels {
 		for level, names := range extra {

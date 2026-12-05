@@ -339,7 +339,15 @@ module.exports = {
     t.eq(await page.locator('[data-group="client"] .tb-sprow').count(), 3, "只给客户端的那栏应有 3 个");
     t.eq(await page.locator('[data-group="unsure"] .tb-sprow').count(), 2, "拿不准的那栏应有 2 个");
     t.ok(await page.locator('.tb-sprow[data-file="oculus-1.20.1-1.7.0.jar"].is-off').isVisible(), "客户端模组默认禁用");
-    t.ok((await page.locator(".tb-spwarn").textContent() || "").includes("1 个文件未能下载"), "没下载到的文件应在底条提醒");
+    t.ok((await page.locator(".tb-spwarn").textContent() || "").includes("2 个文件未能下载"), "没下载到的文件应在底条提醒");
+
+    // 下载地址不在内置名单里的站点：信任并重新下载，回到第 2 步时只剩作者不许下载的那个
+    await page.click("#sp-trust");
+    await t.until(() => page.locator(".tb-sp1 .tb-spprog").isVisible(), "信任以后应重新分析");
+    t.eq(JSON.stringify(t.mock.state.toolbox.spLastTrust), JSON.stringify(["mediafilez.forgecdn.net"]), "应只信任没下载的文件所在的站点");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "重新分析完应回到第 2 步", 15000);
+    t.ok((await page.locator(".tb-spwarn").textContent() || "").includes("1 个文件未能下载"), "信任以后只剩 1 个没下载");
+    t.eq(await page.locator("#sp-trust").count(), 0, "没有待信任的站点时不再显示信任按钮");
 
     // 把 JEI 改成禁用：这一行划掉、出现「已改」
     await page.click('.tb-sprow[data-file="jei-1.20.1-15.3.0.jar"] .k-sw');
@@ -388,6 +396,7 @@ module.exports = {
 
     await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "pack.zip", mimeType: "application/zip", buffer: Buffer.from("PK") });
     await t.until(() => page.locator(".tb-sp2").isVisible(), "局域网也能上传分析", 15000);
+    t.eq(await page.locator("#sp-trust").getAttribute("aria-disabled"), "true", "局域网下信任站点应灰掉");
     await page.click(".tb-nav .wbtn-next");
     await page.click("#sp-eula .k-sw");
     await page.click(".tb-nav .wbtn-next");
