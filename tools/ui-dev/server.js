@@ -2617,6 +2617,228 @@ function tbPreviewMrpack(state, b) {
   };
 }
 
+// ---- 整合包转服务端包（同 internal/toolbox/serverpack.go 与 ops 的 toolbox.serverpack.*，接口见 API.md「工具箱」）----
+// 会话存在 state.toolbox.sp.sessions；分析、开服验证、生成是 state.taskList 里 kind "serverpack" 的任务，每查一次往前走一步（spTick），
+// 能取消（同 tasks.EndCancelled）。同一时间只做一件（409）。读本机路径、存本机文件夹、直接导入只限本机（403 的说法同 ops）。
+// /__mock/state 的 toolbox 里可以摆：spVerifyPass（false 时开服验证不通过）、spRejectUpload（上传时回这句 400）、spMissing（没下载到的文件个数，默认 1）。
+const SP_LOCAL_ONLY = "选本机的文件、文件夹或直接导入，仅支持在运行 MineDeck 的电脑上操作（局域网打开时请上传整合包文件，生成后下载）";
+const SP_ANALYZE_STEPS = ["读取整合包", "下载整合包里的文件", "分析模组", "整理文件"];
+const SP_VERIFY_STEPS = ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "放入转换后的文件", "启动验证"];
+const spIsID = id => /^[0-9a-f]{24}$/.test(String(id || ""));
+const spDefaultOpts = () => ({ stripResourcePacks: true, stripShaders: true, promoteWorld: true });
+
+function spMods() {
+  const m = (file, id, name, group, disable, reasons, extra = {}) => ({ file, id, name, version: "1.0.0", size: 512000, group, disable, reasons, layer: "L2", confidence: "high", ...extra });
+  return [
+    m("create-1.20.1-0.5.1.jar", "create", "Create", "server", false, ["在双端必留名单里（create）"], { layer: "whitelist" }),
+    m("farmersdelight-1.2.4.jar", "farmersdelight", "Farmer's Delight", "server", false, ["带 128 个服务端数据文件（data/farmersdelight/recipes 等）"]),
+    m("jei-1.20.1-15.3.0.jar", "jei", "Just Enough Items", "server", false, ["在双端必留名单里（jei）"], { layer: "whitelist" }),
+    m("oculus-1.20.1-1.7.0.jar", "oculus", "Oculus", "client", true, ["公认只在客户端用的模组（oculus）"], { layer: "L3" }),
+    m("embeddium-0.3.18.jar", "embeddium", "Embeddium", "client", true, ["mods.toml 声明只在客户端用（clientSideOnly）"], { layer: "L1" }),
+    m("konkrete-1.8.0.jar", "konkrete", "Konkrete", "client", true, ["只有客户端模组依赖它：fancymenu"], { layer: "dep-chain" }),
+    m("tooltipfix-1.1.1.jar", "tooltipfix", "ToolTip Fix", "unsure", true, ["9/14 个 class 引用客户端的包，没有服务端数据和游戏内容"], { confidence: "medium" }),
+    m("sophisticatedcore-0.6.4.jar", "sophisticatedcore", "Sophisticated Core", "unsure", false, ["有服务端内容，但也有没加保护的客户端引用，留着并提醒"],
+      { layer: "sidedness-risk", risk: ["unguarded-class: net/p3pp3rf1y/sophisticatedcore/client/ClientEventHandler"] }),
+  ];
+}
+
+function spView(state, s) {
+  const v = { ...s };
+  v.prevDisabled = 1;
+  v.stageBytes = 734003200;
+  v.verifyNeed = v.stageBytes + 2147483648;
+  v.cacheFree = 64424509440;
+  v.defaultKey = "a1b2c3d4e5f60718";
+  return v;
+}
+
+function spBusy(tb) {
+  return Object.values(tb.sp.sessions).some(s => s.busy);
+}
+
+function spNewTask(state, s, what, title, steps, extra) {
+  const id = "task-sp-" + (++state.toolbox.sp.seq);
+  state.taskList.push({
+    id, kind: "serverpack", title, steps: steps.map((name, i) => ({ name, status: i === 0 ? "running" : "pending" })),
+    log: [], label: "", done: 0, total: 0, ended: false, error: "", result: "", warnings: [], canCancel: true,
+    spSession: s.id, spWhat: what, spPolls: 0, ...extra,
+  });
+  s.busy = what;
+  s.taskId = id;
+  return id;
+}
+
+function spCreateSession(state, info, fileName, source) {
+  const tb = state.toolbox;
+  const id = mcCrypto.randomBytes(12).toString("hex");
+  const s = { id, created: new Date().toISOString(), source, fileName, info, state: "analyzing", mods: [], busy: "", taskId: "" };
+  tb.sp.sessions[id] = s;
+  // 只留最近两次（同 spPrune）
+  const ids = Object.keys(tb.sp.sessions).filter(k => k !== id && !tb.sp.sessions[k].busy);
+  while (ids.length > 1) delete tb.sp.sessions[ids.shift()];
+  const taskId = spNewTask(state, s, "analyze", `转换整合包 ${info.name}（${info.core} ${info.mc}）`, SP_ANALYZE_STEPS);
+  return { session: id, taskId };
+}
+
+/* 每查一次任务往前走一步；走完按 what 记进会话。取消：再查两次按「已取消」结束（同 tasks.EndCancelled） */
+function spTick(state, t) {
+  const tb = state.toolbox, s = tb.sp.sessions[t.spSession];
+  if (t.ended) return;
+  const finish = () => { if (s) { s.busy = ""; } };
+  if (t.cancelling) {
+    if (++t.cancelPolls >= 2) {
+      const msg = t.spWhat === "verify" ? "已取消开服验证，临时文件夹已删除" : t.spWhat === "build" ? "已取消生成" : "已取消转换，没有留下文件";
+      Object.assign(t, { cancelling: false, ended: true, cancelled: true, error: msg, label: "", log: [...t.log, msg],
+        steps: t.steps.map(x => x.status === "running" ? { ...x, status: "cancelled" } : x) });
+      if (t.spWhat === "analyze") delete tb.sp.sessions[t.spSession];
+      finish();
+    }
+    return;
+  }
+  t.spPolls++;
+  const n = t.steps.length, idx = Math.min(t.spPolls, n);
+  t.steps = t.steps.map((x, i) => ({ ...x, status: i < idx ? "done" : i === idx ? "running" : "pending" }));
+  const lines = {
+    analyze: ["测试包：Minecraft 1.20.1 · forge 47.4.29", "下载整合包文件 8/8", "服务端也要的 3 个，只给客户端的 3 个，拿不准的 2 个"],
+    verify: ["[12:00:01] [main/INFO]: Loading 8 mods", "[12:00:05] [main/WARN] [mixin/]: @Mixin target net.minecraft.client.gui.screens.TitleScreen was not found", "[12:00:09] [Server thread/INFO]: Done (8.120s)! For help, type \"help\""],
+    build: ["写出服务端包"],
+  }[t.spWhat] || [];
+  if (lines[t.spPolls - 1]) t.log = [...t.log, lines[t.spPolls - 1]];
+  t.label = idx < n ? (t.spWhat === "analyze" ? "下载整合包文件" : t.spWhat === "build" ? "写出服务端包" : "") : "";
+  t.done = idx; t.total = n;
+  if (t.spPolls < n) return;
+  t.ended = true;
+  t.canCancel = false;
+  t.steps = t.steps.map(x => ({ ...x, status: "done" }));
+  if (!s) return;
+  if (t.spWhat === "analyze") {
+    const miss = tb.spMissing ?? 1;
+    Object.assign(s, {
+      state: "ready", mods: spMods(),
+      scan: { junk: [{ path: "options.txt", reason: "客户端的画面和按键设置", size: 4096 }], resourcePacks: [{ path: "resourcepacks/faithful.zip", size: 1048576, dataFiles: 0, keep: false, reason: "纯资源包（只在客户端用）" }],
+        shaders: [{ path: "shaderpacks", reason: "光影包（只在客户端用）", size: 2097152, dir: true }], worlds: [{ dir: "world", size: 52428800 }], savesDir: "saves", hasProps: false },
+      missing: Array.from({ length: miss }, (_, i) => ({ path: `mods/nodist-${i + 1}.jar`, reason: "作者不允许第三方工具下载，要到 CurseForge 网站手动下载" })),
+      skipped: [], warnings: [],
+    });
+    t.result = s.id;
+  } else if (t.spWhat === "verify") {
+    const pass = tb.spVerifyPass !== false;
+    s.verify = pass
+      ? { at: new Date().toISOString(), planKey: "k", disabledFiles: t.spDisabled, options: t.spOpts, passed: true, title: "启动成功，用时 9 秒", tookSec: 9,
+          benign: ["Attempted to load class net/minecraft/client/gui/screens/TitleScreen for invalid dist DEDICATED_SERVER"], findings: [], log: t.log, logLines: t.log.length }
+      : { at: new Date().toISOString(), planKey: "k", disabledFiles: t.spDisabled, options: t.spOpts, passed: false, title: "服务端没有起来",
+          reason: "客户端模组放进了服务端：tooltipfix-1.1.1.jar 在专用服务器上加载了客户端的类", tookSec: 6,
+          findings: [{ rule: "client-only", title: "客户端模组放进了服务端", summary: "tooltipfix 在专用服务器上加载了客户端的类", files: ["tooltipfix-1.1.1.jar"], severity: "error" }],
+          log: [...t.log.slice(0, 2), "[12:00:06] [main/ERROR]: Attempted to load class net/minecraft/client/Minecraft for invalid dist DEDICATED_SERVER"], logLines: 3 };
+    if (!pass) { t.error = s.verify.reason; t.steps = t.steps.map((x, i) => ({ ...x, status: i === n - 1 ? "error" : "done" })); }
+    else t.result = s.id;
+  } else if (t.spWhat === "build") {
+    const fileName = `${s.info.name}-${s.info.version || "1.0"}-服务端.zip`;
+    s.build = { at: new Date().toISOString(), planKey: "k", disabledFiles: t.spDisabled, options: t.spOpts, fileName, size: 712345678, sha1: "3f".repeat(20),
+      disabled: t.spDisabled.length, kept: spMods().length - t.spDisabled.length, removed: 4, level: "world" };
+    tb.downloads["sp-" + s.id] = { fileName, data: Buffer.from("PK\x05\x06" + "\x00".repeat(18)) };
+    t.result = s.id;
+  }
+  finish();
+}
+
+function spChoices(s, b) {
+  const ch = (b && b.choices) || {};
+  const known = new Set(s.mods.map(m => m.file));
+  for (const f of Object.keys(ch)) if (!known.has(f)) return { error: "处置里有不认识的模组文件：" + f };
+  const disabled = s.mods.filter(m => (f => Object.prototype.hasOwnProperty.call(ch, f) ? !!ch[f] : m.disable)(m.file)).map(m => m.file).sort();
+  return { disabled, opts: { ...spDefaultOpts(), ...((b && b.options) || {}) } };
+}
+
+async function serverPackHandler(state, req, res, p, m) {
+  const tb = state.toolbox, seg = p.split("/"); // ["", "api", "toolbox", "serverpack", sid, act]
+  if (p === "/api/toolbox/serverpack/upload" && m === "POST") {
+    const raw = await new Promise(r => { const cs = []; req.on("data", c => cs.push(c)); req.on("end", () => r(Buffer.concat(cs).toString("latin1"))); });
+    const mf = raw.match(/filename="([^"]*)"/);
+    const fname = Buffer.from((mf && mf[1]) || "pack.mrpack", "latin1").toString("utf8");
+    if (tb.spRejectUpload) return err(res, 400, tb.spRejectUpload);
+    if (!/\.(mrpack|zip)$/i.test(fname)) return err(res, 400, "无法打开整合包（需为 .mrpack 或 zip）");
+    if (spBusy(tb)) return err(res, 409, "工具箱正在转换另一个整合包，等它做完再试");
+    const name = fname.replace(/\.(mrpack|zip)$/i, "") || "整合包";
+    return ok(res, spCreateSession(state, { format: /\.zip$/i.test(fname) ? "curseforge" : "mrpack", name, version: "1.0", core: "forge", mc: "1.20.1", loader: "47.4.29" }, fname, "upload"));
+  }
+  if (p === "/api/toolbox/serverpack/analyze" && m === "POST") {
+    const b = await readBody(req);
+    if (!["upload", "file", "folder"].includes(b.source)) return err(res, 400, "参数 source 只能是 upload、file、folder 之一");
+    if (b.source !== "upload" && !state.local) return err(res, 403, SP_LOCAL_ONLY);
+    if (b.source !== "upload" && !String(b.path || "").trim()) return err(res, 400, b.source === "folder" ? "请选择游戏文件夹" : "请选择整合包文件");
+    if (spBusy(tb)) return err(res, 409, "工具箱正在转换另一个整合包，等它做完再试");
+    const base = String(b.path || "").split(/[\\/]/).filter(Boolean).pop() || "整合包";
+    return ok(res, spCreateSession(state, { format: b.source === "folder" ? "folder" : "mrpack", name: base, core: "forge", mc: "1.20.1", loader: "47.4.29" }, base, b.source));
+  }
+  const sid = seg[4], act = seg[5] || "";
+  if (String(sid || "").length !== 24) return err(res, 400, "参数 session 应为 24 到 24 个字"); // 同 ops 的参数校验
+  if (!spIsID(sid)) return err(res, 404, "转换编号不对");
+  const s = tb.sp.sessions[sid];
+  // 只限本机的三个先查调用方（同 ops：403 在找会话之前）
+  if (act === "save" && m === "POST" && !state.local) return err(res, 403, "保存到本机文件夹仅支持在本机操作（远程管理时请直接下载）");
+  if (act === "import" && m === "POST" && !state.local) return err(res, 403, "导入整合包仅支持在本机操作");
+  if (act === "verify" && m === "POST") {
+    const b = await readBody(req);
+    if (b.eula !== true) return err(res, 400, "开服验证前需要同意 Minecraft EULA");
+    if (!s) return err(res, 404, "这次转换已经过期或被放弃了，请重新选择整合包");
+    if (s.state !== "ready") return err(res, 409, "整合包还没分析完");
+    const c = spChoices(s, b);
+    if (c.error) return err(res, 400, c.error);
+    if (spBusy(tb)) return err(res, 409, "工具箱正在转换另一个整合包，等它做完再试");
+    tb.spLastVerify = b;
+    const taskId = spNewTask(state, s, "verify", `开服验证 ${s.info.name}（${s.info.core} ${s.info.mc}）`, SP_VERIFY_STEPS, { spDisabled: c.disabled, spOpts: c.opts });
+    return ok(res, { session: s.id, taskId });
+  }
+  if (!s) return err(res, 404, "这次转换已经过期或被放弃了，请重新选择整合包");
+  if (!act && m === "GET") return ok(res, spView(state, s));
+  if (act === "build" && m === "POST") {
+    const b = await readBody(req);
+    if (s.state !== "ready") return err(res, 409, "整合包还没分析完");
+    const c = spChoices(s, b);
+    if (c.error) return err(res, 400, c.error);
+    if (spBusy(tb)) return err(res, 409, "工具箱正在转换另一个整合包，等它做完再试");
+    tb.spLastBuild = b;
+    const taskId = spNewTask(state, s, "build", `生成服务端包 ${s.info.name}（${s.info.core} ${s.info.mc}）`, ["写出服务端包"], { spDisabled: c.disabled, spOpts: c.opts });
+    return ok(res, { session: s.id, taskId });
+  }
+  if (act === "download" && m === "GET") {
+    const entry = tb.downloads["sp-" + s.id];
+    if (!s.build || !entry) return err(res, 404, "还没有生成服务端包");
+    res.writeHead(200, { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(entry.fileName)}` });
+    return res.end(entry.data);
+  }
+  if (act === "save" && m === "POST") {
+    const b = await readBody(req);
+    if (!s.build) return err(res, 400, "请先生成服务端包");
+    const dest = String(b.destDir || "").trim().replace(/[\\/]+$/, "");
+    if (!dest) return err(res, 400, "缺少参数 destDir");
+    const name = b.form === "folder" ? s.build.fileName.replace(/\.zip$/, "") : s.build.fileName;
+    tb.spLastSave = { destDir: dest, form: b.form || "zip" };
+    return ok(res, { path: `${dest}\\${name}` });
+  }
+  if (act === "import" && m === "POST") {
+    if (!s.build) return err(res, 404, "还没有生成服务端包");
+    const s3 = state.stage3;
+    const uploadId = "mp_" + (++s3.modpackSeq);
+    const scan = {
+      uploadId, format: "server", installCore: true, name: s.build.fileName.replace(/\.zip$/i, ""), version: "", summary: "",
+      core: s.info.core, kind: "game", mc: s.info.mc, loader: s.info.loader, mcFromLog: false, filesTotal: 0, overridesCount: 0, cfCount: 0,
+      hasCfKey: false, pendingCount: 0, pendingHosts: [], clientOnly: 0, hasServerProps: true, eula: false,
+      files: ["config/", "mods/", "world/", "server.properties", "variables.txt", "服务端说明.txt"],
+    };
+    s3.modpackStaged[uploadId] = scan;
+    tb.spLastImport = s.id;
+    return ok(res, scan);
+  }
+  if (act === "discard" && m === "POST") {
+    if (s.busy) return err(res, 409, "这次转换正在进行，请先在任务里取消");
+    delete tb.sp.sessions[s.id];
+    return ok(res, { discarded: true });
+  }
+  return err(res, 404, "没有这个工具箱接口");
+}
+
 function newToolboxState() {
   return {
     draft: { name: "我的整合包", versionId: "1.0.0", summary: "", core: "fabric", mc: "1.20.1", loaderVersion: "", includeConfig: false },
@@ -2625,6 +2847,7 @@ function newToolboxState() {
     downloads: {},
     lastSkinBuild: null,
     lastMrpackBuild: null,
+    sp: { sessions: {}, seq: 0 }, // 整合包转服务端包的会话（见 serverPackHandler）
   };
 }
 
@@ -2637,6 +2860,7 @@ function toolboxMockState(state, b) {
 
 async function toolboxHandler(state, req, res, p, m) {
   const tb = state.toolbox;
+  if (p.startsWith("/api/toolbox/serverpack/")) return serverPackHandler(state, req, res, p, m);
   if (p === "/api/toolbox/skin-pack/preview" && m === "POST") {
     const r = tbPreviewSkins(await readBody(req));
     return r.error ? err(res, 400, r.error) : ok(res, r);
@@ -3948,6 +4172,7 @@ function handler(state, ui, portOf) {
           const fromNext = String(req.headers.referer || "").includes("/next/");
           if (fromNext || !/^task-\d+$/.test(seg[3])) return err(res, 404, "任务不存在");
         }
+        if (ce && ce.kind === "serverpack") spTick(state, ce); // 整合包转服务端包：每查一次往前走一步（取消也在里面收尾）
         if (ce && ce.cancelling && ++ce.cancelPolls >= 2) {
           const steps = (ce.steps || [{ name: "下载 Java 21 运行时", status: "done" }, { name: "下载 Paper 1.21.4 核心", status: "running" }, { name: "同意 EULA 并生成配置", status: "pending" }])
             .map(x => x.status === "running" ? { ...x, status: "cancelled" } : x);

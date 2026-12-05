@@ -592,7 +592,7 @@ export function mountServerPack(ctx) {
       if (destroyed) return;
       setPendingDraft("/import/modpack", "modpack", {
         scan,
-        step: 0,
+        step: 1, // 导入页的「配置服务器参数」那一步（带着扫描结果时它不再从选择文件开始）
         fileName: st.view?.build?.fileName || scan.name || "",
         name: scan.name || st.view?.info?.name || "",
         motd: scan.motd || "",
