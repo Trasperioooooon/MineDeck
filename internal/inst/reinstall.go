@@ -162,7 +162,7 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 		}
 		if installer {
 			t.StartStep(2) // 先下安装器、放服务器原有的依赖库，算在「下载服务端核心」这一步（installCoreSteps 接着也是这一步）
-			seedInstallerLibraries(ctx, t, s, dir, newDir)
+			return seedInstallerLibraries(ctx, t, s, dir, newDir)
 		}
 		return nil
 	})
@@ -285,22 +285,24 @@ func checkReinstallRoot(dir string) error {
 
 // seedInstallerLibraries Forge / NeoForge：把服务器原有的、校验值对得上的依赖库先放进临时文件夹，安装器就只下缺的和坏的。
 // 要先拿到安装器（里面的 install_profile.json、version.json 写着每个库的路径和 SHA-1），见 fetchSeedInstaller。
-// 没做成只是不复用，不影响重装（安装器自己会下）。
-func seedInstallerLibraries(ctx context.Context, t *tasks.Task, s Settings, instDir, newDir string) {
+// 安装器没下下来（断网、各个源都超时、用户取消）时返回那个错误：installCoreSteps 接着下的是同一个文件、同一套多源重试，
+// 再跑一遍只是让等待和重试的日志翻倍。复用依赖库没做成只是不复用，不影响重装（安装器自己会下）。
+func seedInstallerLibraries(ctx context.Context, t *tasks.Task, s Settings, instDir, newDir string) error {
 	installer, err := fetchSeedInstaller(ctx, t, s, newDir)
-	if err != nil {
-		return // installCoreSteps 接着下载安装器时会照常报错
+	if err != nil || installer == "" {
+		return err
 	}
 	if n := copyListedLibraries(ctx, filepath.Join(instDir, "libraries"), newDir, installer); n > 0 {
 		t.Logf("已从服务器原有的依赖库中复用 %d 个（校验通过）", n)
 	}
+	return nil
 }
 
 // fetchSeedInstaller 按 installCoreSteps 下载 Forge / NeoForge 安装器的同一个缓存位置先下好、放进临时文件夹，返回它在临时文件夹里的路径。
-// 那边接着下载时直接用缓存，不会再下一遍。是变量：测试里换成不联网的。
+// 那边接着下载时直接用缓存，不会再下一遍。没有下载缓存的位置时不先下，返回空串（installCoreSteps 照常下）。是变量：测试里换成不联网的。
 var fetchSeedInstaller = func(ctx context.Context, t *tasks.Task, s Settings, newDir string) (string, error) {
 	if app.CacheDir == "" {
-		return "", errors.New("没有下载缓存的位置")
+		return "", nil
 	}
 	var art mcsrc.Artifact
 	cacheKey := ""

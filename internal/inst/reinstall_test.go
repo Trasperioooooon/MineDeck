@@ -389,10 +389,10 @@ func reinstallManager(t *testing.T, s Settings, files map[string]string) (*Manag
 	m := &Manager{insts: map[string]*Instance{}, creating: map[string]bool{}, Tasks: tasks.NewManager()}
 	i := &Instance{Settings: s, Dir: dir, Console: newConsole()}
 	m.insts[s.Name] = i
-	// 不联网：Forge / NeoForge 先下安装器、复用原有依赖库那一步默认跳过（TestSeedInstallerLibraries 单独测）
+	// 不联网：Forge / NeoForge 先下安装器、复用原有依赖库那一步默认跳过（同没有下载缓存的位置；TestSeedInstallerLibraries 单独测）
 	orig := fetchSeedInstaller
 	fetchSeedInstaller = func(context.Context, *tasks.Task, Settings, string) (string, error) {
-		return "", errors.New("测试里不联网")
+		return "", nil
 	}
 	t.Cleanup(func() { fetchSeedInstaller = orig })
 	return m, i
@@ -416,12 +416,48 @@ func TestSeedInstallerLibraries(t *testing.T) {
 	}
 	fetchSeedInstaller = func(context.Context, *tasks.Task, Settings, string) (string, error) { return installer, nil }
 	tk, ctx := tasks.NewManager().New("测试", ReinstallSteps)
-	seedInstallerLibraries(ctx, tk, i.SettingsSnapshot(), i.Dir, newDir)
+	if err := seedInstallerLibraries(ctx, tk, i.SettingsSnapshot(), i.Dir, newDir); err != nil {
+		t.Fatal(err)
+	}
 	if got := treeOf(t, newDir); !maps2Equal(got, map[string]string{"libraries/good/good-1.jar": "GOOD"}) {
 		t.Errorf("只该放进校验对得上的那一个：%v", got)
 	}
 	if log := strings.Join(tk.Snapshot().Log, "\n"); !strings.Contains(log, "已从服务器原有的依赖库中复用 1 个") {
 		t.Errorf("任务日志应说复用了几个：%q", log)
+	}
+}
+
+// 先下安装器没下下来（断网、各个源都超时）：直接以这个错误结束，不再让 installCoreSteps 把同一个文件的多源重试跑一遍；
+// 红叉在「下载服务端核心」，服务器文件夹不动
+func TestReinstallSeedDownloadFailureEnds(t *testing.T) {
+	m, i, _ := forgeServer(t)
+	before := treeOf(t, i.Dir)
+	fetchSeedInstaller = func(context.Context, *tasks.Task, Settings, string) (string, error) {
+		return "", errors.New("多次尝试后仍下载失败（读取超时）")
+	}
+	downloaded := false
+	defer stubReinstallInstall(func(ctx context.Context, tk *tasks.Task, req CreateReq, dir string, prepare func() error) (*Instance, error) {
+		tk.StartStep(0)
+		tk.StartStep(1)
+		if err := prepare(); err != nil {
+			return nil, err
+		}
+		downloaded = true // installCoreSteps 接着又去下安装器
+		return nil, errors.New("多次尝试后仍下载失败（读取超时）")
+	})()
+	id, err := m.ReinstallCoreAsync(i.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := waitReinstall(t, m, id)
+	if !strings.Contains(snap.Err, "读取超时") || downloaded {
+		t.Errorf("先下安装器失败应直接结束、不再下第二遍：err=%q 又下了=%v", snap.Err, downloaded)
+	}
+	if got := strings.Join(stepStates(snap), " "); got != "done done error pending pending" {
+		t.Errorf("红叉应在「下载服务端核心」：%s", got)
+	}
+	if got := treeOf(t, i.Dir); !maps2Equal(got, before) {
+		t.Errorf("服务器文件夹被改了：%v", got)
 	}
 }
 
