@@ -522,7 +522,7 @@ func waitPaused(t *testing.T, reached <-chan string) string {
 	select {
 	case dir := <-reached:
 		return dir
-	case <-time.After(10 * time.Second):
+	case <-time.After(taskWaitLimit):
 		t.Fatal("导入没走到要停的那一步")
 		return ""
 	}
@@ -1073,7 +1073,7 @@ func TestImportFailedBeforeMarkerKeepsOthersFolder(t *testing.T) {
 	}
 	select {
 	case <-reached:
-	case <-time.After(10 * time.Second):
+	case <-time.After(taskWaitLimit):
 		t.Fatal("导入没走到解析版本信息那一步")
 	}
 	dir := filepath.Join(app.ServersDir, "stranger")

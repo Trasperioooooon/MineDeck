@@ -7,7 +7,7 @@ import (
 	"minedeck/internal/tasks"
 )
 
-// taskWaitLimit 测试里等一个后台任务（接管、导入、重新安装核心）结束最多等多久。给得宽：任务真卡住照样报，
+// taskWaitLimit 测试里等一个后台任务（接管、导入、重新安装核心）结束、或者走到要停的那一步，最多等多久。给得宽：任务真卡住照样报，
 // 机器忙（整仓的测试一起跑）时不误报。以前各处各给 5 到 15 秒，接管那条用例在 5 秒上挂过好几次（原因见 install_test.go 的 TestMain）。
 const taskWaitLimit = 60 * time.Second
 
