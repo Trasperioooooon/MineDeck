@@ -124,8 +124,6 @@ type configPatch struct {
 	FrpsTokenClear *bool   `json:"frpsTokenClear"`
 }
 
-// checkResult 检查更新的回包：查到的版本、有没有更新，加上按哪个渠道查的、查到的是不是测试版。
-// ahead：正在用的版本比查到的还新（稳定渠道上用着测试版时常见），不提示更新，任何渠道都不会「更新」回更旧的版本。
 // pickFolder 弹选择文件夹的对话框；测试里换成不弹窗的。
 var pickFolder = hostdlg.PickFolder
 
@@ -149,6 +147,8 @@ func pickDirTitle(s string) string {
 // maxPickDirTitle 对话框标题最多几个字：界面上最长的不到 30 个字，多出来的截掉（标题栏也放不下），不因为它报错。
 const maxPickDirTitle = 60
 
+// checkResult 检查更新的回包：查到的版本、有没有更新，加上按哪个渠道查的、查到的是不是测试版。
+// ahead：正在用的版本比查到的还新（稳定渠道上用着测试版时常见），不提示更新，任何渠道都不会「更新」回更旧的版本。
 func checkResult(current string, rel *update.Release, has bool) map[string]any {
 	return map[string]any{
 		"current":           current,
