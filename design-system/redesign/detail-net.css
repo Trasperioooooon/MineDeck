@@ -64,6 +64,7 @@
 .netv .npill.ok { background: var(--success-subtle); color: var(--success-text); }
 .netv .npill.warm { background: var(--warning-subtle); color: var(--warning-text); }
 .netv .npill.off { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--faint); }
+.netv .npill.bad { background: var(--danger-subtle); color: var(--danger-text); }
 
 /* 细滚动条：同首页、向导（.lwrap / .list / .thumb，系统的藏掉，右边 4 像素的细条） */
 .netv .lwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -132,6 +133,13 @@
 .netv .tkv { display: flex; align-items: center; gap: 6px; height: 28px; margin-top: 4px; font-size: 13px; min-width: 0; }
 .netv .tkv .k { font-size: 12.5px; color: var(--muted); font-weight: 500; margin-right: 6px; flex: none; }
 .netv .tkv .mono { font-size: 13px; }
+/* 启动失败的报错条（同程序 .nt-err-bar：危险色淡底、危险色字、12 号、圆角 10、内边距 8 / 10、图标 14）；frpc 被拦下时右边一颗 28 高的「加入排除项…」，
+   和第一行字的中线对齐（字 18 行高，按钮 28：往上挪 5）。卡片是定高的，名字那一行到底下开关那一行之间放得下三行字：超过三行的截掉、末尾省略号，全文在悬停 */
+.netv .terr { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; padding: 8px 8px 8px 10px; border-radius: 10px; background: var(--danger-subtle); color: var(--danger-text);
+              font-size: 12px; line-height: 18px; }
+.netv .terr > .ico { width: 14px; height: 14px; flex: none; margin-top: 2px; }
+.netv .terr .tt { flex: 1; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; cursor: default; }
+.netv .terr .nb.sm { margin: -5px 0 -5px 6px; background: var(--surface); }
 .netv .tnode { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; box-sizing: content-box; }
 .netv .tnode .k { font-size: 12.5px; color: var(--muted); font-weight: 500; margin-right: 6px; flex: none; }
 .netv .tnode .nn { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }

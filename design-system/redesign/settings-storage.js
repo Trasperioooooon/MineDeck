@@ -5,9 +5,12 @@
 // 一组三行：服务器存放文件夹、备份存放文件夹、程序数据文件夹，每行图标瓦片、名字、一句说明、等宽的路径，右边「打开」，前两行还有「更改…」和「恢复默认」（刷新图标）；
 // 改了马上生效，右上角弹「已更改……，马上生效」带「撤销」（撤销换回改之前配置里的值，原来是默认就换回默认）。服务器和备份设成同一个文件夹时下面一块黄色提醒；
 // 一句「更改存放文件夹只能在这台电脑上操作；用手机远程管理时，需要到主机上更改」。再一组「备份保留份数」：数字框（1~1000）、「份」、「保存」，存好弹一条提示。
-// 11-27 夜里另一处程序改动（分支 worktree-agent-a07cf5b50bb05615d，还没合进 main）在第一组最后加了一行「Windows 安全中心排除项」：
-// 状态（没加入 / 等系统确认… / 已加入 · 时间 / 加入的是以前的位置，有服务器放在程序数据文件夹外面时后面加「放在别处的服务器不在里面」）和「加入…」或「撤销…」，
-// 点了由宿主以管理员身份跑 PowerShell（弹 Windows 的确认窗口），结果用提示说（点了「否」、组策略不让跑、Defender 没在工作、文件夹太大被拒……，字照 cmd/minedeck/defender_windows.go）。
+// 「Windows 安全中心排除项」那一行（11-27 夜里的 PR #35 加的，11-29 定这一版不做；12-05 作者用 v3.3.0 实测 frpc 总被 Defender 杀掉或隔离，重新做）：
+// 状态（未加入 / 等待系统确认… / 已加入 · 时间 / 当前排除项为旧位置 / 没做成的几种）和「加入…」或「撤销…」，点了由宿主以管理员身份跑 PowerShell
+// （弹 Windows 的确认窗口），后端在 cmd/minedeck/defender_windows.go。只有窗口版有这一行（手机远程、浏览器打开、Mac 版都没有）。
+// 12-05 作者定加进排除项的是三处：frpc 的两个文件夹（runtimes\frpc 解压、运行，cache\frpc 下载缓存）和 MineDeck 程序本身（只是那一个 exe 文件）；
+// 不再排除整个程序数据文件夹（11-29 定的整个加，12-05 改了）。所以原来的「其他位置的服务器不在排除项内」那句、程序数据文件夹在磁盘根目录或「下载」里时
+// 事先把「加入…」灰掉（11-29 定的）都用不上了，删了：要加的三处都在程序数据文件夹里面，放在哪都能加（宿主照旧查一遍，联接指到系统文件夹这种碰不上的情形点了才拒）。
 //
 // 这里（内容面板 868 × 658，里面 852 × 642）：一栏占满面板（圆角 18 = 26 − 8，内边距 16 / 20），表单两列（各 398 宽、列距 16），照向导第三步「字 18 + 6 + 控件 40」，行距 24：
 //   · 第一行：服务器存放文件夹 ｜ 备份存放文件夹。第二行：程序数据文件夹 ｜ Windows 安全中心排除项。一道细线。
@@ -18,10 +21,13 @@
 //   · 改了马上生效（同程序），右上角一条提示带「撤销」（同共用件页 commons.html 的那条：标题栏下面 12、离右边 16、360 宽，带按钮的停 20 秒，鼠标停在上面不走），
 //     撤销换回改之前的值（原来是默认就换回默认），提示收掉，路径框换回去，不再弹第二条。
 //   · 服务器和备份是同一个文件夹时，「备份存放文件夹」那一行右边一句黄字「服务器和备份放在了同一个文件夹」（会改变结果，留在页上；程序那段建议进悬停）。
-//   · 排除项：一个和路径框一样的框（锁图标、状态、框里右边一颗 28 高的胶囊「加入…」或「撤销…」）；有服务器放在程序数据文件夹外面时，名字那一行右边一句淡字
-//     「放在别处的服务器不在里面」（悬停列出是哪几台、哪几个文件夹）。点了以后框里换成「等系统确认…」、按钮转圈灰着，草图里等一秒多就成了。
-//     程序里做完的结果是一条提示；这里写进框里的状态（「没有加入：在系统的确认窗口里点了「否」」「没能加入：组策略不让运行 PowerShell」……，原话全文和手动做的路径进悬停），
-//     下一次点之前一直在，不会一闪就没。
+//   · 排除项：一个和路径框一样的框（锁图标、状态、框里右边一颗 28 高的胶囊「加入…」或「撤销…」）。名字的悬停说为什么要加、加的是哪三处（路径由宿主给，
+//     程序本身用正在跑的那个 exe 的路径）。点了以后框里换成「等待系统确认…」、按钮转圈灰着，草图里等一秒多就成了。
+//     结果写进框里的状态（作者 11-29 定，不弹提示）：短的一句在框里，原因全文、手动做的路径、宿主给的原文进悬停；下一次点之前一直在，不会一闪就没。
+//     没做成的几种：在确认窗口里选了「否」；组策略禁止运行 PowerShell；Windows 安全中心未运行（装了别的杀毒软件、实时防护关着）；
+//     加完核对排除项里没有（命令没报错、系统没照做，电脑归单位管时多半是这种）；别的失败（框里只写「加入失败」，原因和原文在悬停）；
+//     系统里改成了、MineDeck 没能记下来（配置文件写不进去）。篡改防护打开时加不加得进去要真机看，看到什么照实写（12-05 真机验证）。
+//   · 从联机页隧道报错里的「加入排除项…」跳过来时（作者 12-05 定，见 detail-net.js），这一行的框亮一圈强调色、闪两下，不自动点「加入…」。
 //   · 保留份数（作者 11-29 定：定时任务做的备份单独算一个上限，默认 24，不和手动备份、还原前自动备份挤在一起；程序那边在另一个分支上已经改了，
 //     说法参照它的 app.js 改成书面口吻）。两行，样子一样、各管各的：
 //       「每台服务器手动备份保留份数」（默认 10）：手动备份是「立即备份存档」、AI 助手做的、还原前自动留的那份；
@@ -38,10 +44,11 @@
 // 换分类回来：改过的都还在（数据在这个文件里）；正在等的「加入…」、挂着的「撤销」提示回来照样有效。
 // 草图专用（左上角的切换条加不进，用地址参数）：
 //   &def=added   已加入 · 2026-11-27 03:10，能「撤销…」
-//   &def=moved   程序数据文件夹搬过：记着的是以前的位置（C:\Games\MineDeck），只给「撤销…」，撤的是旧位置
-//   &def=broad   程序数据文件夹是磁盘根目录（D:\）：「加入…」灰着，悬停说为什么（程序里是点了才被宿主拒，事先灰掉要宿主多给一个字段，见返回的清单）
-//   &def=denied  刚在 Windows 的确认窗口里点了「否」；&def=policy 组策略不让运行 PowerShell；&def=off Windows 安全中心没在工作
-//                （这三种一打开就是「刚试过一次」的样子，再点「加入…」还是同样的结果）
+//   &def=moved   程序数据文件夹搬过（或者 exe 改过名）：记着的是以前的位置（C:\Games\MineDeck 下的三处），只给「撤销…」，撤的是旧位置
+//   &def=denied  刚在 Windows 的确认窗口里点了「否」；&def=policy 组策略不让运行 PowerShell；&def=off Windows 安全中心没在工作；
+//   &def=fail    加完核对排除项里没有（单位的策略）；&def=err 别的失败（演示等了两分钟没做完）；&def=unsaved 系统里加进去了、配置文件写不进去
+//                （这几种一打开就是「刚试过一次」的样子，再点「加入…」还是同样的结果）
+//   &flash=def   从联机页隧道报错里的「加入排除项…」跳过来：这一行闪两下
 //   &same=1      备份存放文件夹设成了和服务器同一个文件夹
 //   &keep=13     手动备份保留份数一开始是 13（不在档位上）；&skeep=50 定时备份保留份数一开始是 50（不写时是 24 和 keep 里大的那个）
 (() => {
@@ -85,37 +92,52 @@
   };
   const KIDS = Object.keys(KROWS);
 
-  // 排除项的几句话（照 cmd/minedeck/defender_windows.go 和分支里 app.js 的原话）
-  const DEF_TIP = base => "实时防护会扫描该文件夹中读写的每个文件，影响服务器启动和保存存档的速度，frpc 等穿透程序也常被误报隔离。"
-    + `加入后，Windows 安全中心将不再扫描 ${base}。此操作需要管理员权限，会弹出 Windows PowerShell 确认窗口。`
-    + "存放在其他位置的服务器和备份不在排除项内。如果安装了其他杀毒软件，需在该软件中单独设置。"
+  // 排除项的几句话（程序里的说法跟着这里：框里那句、悬停，Go 那边给的一句 msg 照 cmd/minedeck/defender_windows.go 的 classifyDefender）。
+  // 加的三处由宿主给（程序本身是正在跑的 exe），草图里照 D:\MineDeck 写
+  const defTargets = base => [`${base}\\runtimes\\frpc`, `${base}\\cache\\frpc`, `${base}\\MineDeck.exe`];
+  const DEF_TIP = base => "frp 等内网穿透程序常被误报为风险软件，frpc 在下载、解压或运行时可能被 Windows 安全中心隔离。加入后，Windows 安全中心将不再扫描以下三处：\n"
+    + defTargets(base).map((p, i) => `${p}（${["frpc 程序", "frpc 下载缓存", "MineDeck 程序本身"][i]}）`).join("\n")
+    + "\n服务器、核心、模组与整合包仍照常扫描。此操作需要管理员权限，会弹出 Windows PowerShell 确认窗口。如果安装了其他杀毒软件，需在该软件中单独设置。"
     + "MineDeck 仅记录自身是否添加过排除项，如果在 Windows 安全中心手动移除，此处无法检测到。";
   const manual = verb => `可在 Windows 安全中心手动${verb}：病毒和威胁防护 → 管理设置 → 排除项`;
-  const RESULT = { // 点了以后没做成的几种：框里那句（短）、悬停（程序原话全文）
+  const RESULT = { // 点了以后没做成的几种：框里那句（短）、悬停（Go 给的那句 msg，有原文的接在后面）
     cancelled: { warn: false, line: add => `${add ? "未加入" : "未撤销"}：在系统确认窗口中选择了「否」`, tip: () => "" },
-    blocked: { warn: true, line: add => `${add ? "加入失败" : "撤销失败"}：组策略禁止运行 PowerShell`, tip: add => `本机组策略禁止运行 PowerShell，请在 Windows 安全中心手动${add ? "添加" : "删除"}。\n${manual(add ? "添加" : "删除")}` },
-    unavailable: { warn: true, line: add => `${add ? "加入失败" : "撤销失败"}：Windows 安全中心未运行`, tip: () => "Windows 安全中心当前未运行，可能已安装其他杀毒软件，可在对应软件中将此文件夹设为信任。" },
+    blocked: { warn: true, line: add => `${add ? "加入失败" : "撤销失败"}：组策略禁止运行 PowerShell`, tip: add => `本机策略禁止运行 PowerShell，请在 Windows 安全中心手动${add ? "添加" : "删除"}。\n${manual(add ? "添加" : "删除")}` },
+    unavailable: { warn: true, line: add => `${add ? "加入失败" : "撤销失败"}：Windows 安全中心未运行`,
+      tip: add => add ? "Windows 安全中心未在进行实时防护（可能安装了其他杀毒软件，或已被关闭），加入后不会生效。使用其他杀毒软件时，可在该软件中将上述位置设为信任。"
+        : "Windows 安全中心当前未运行（可能安装了其他杀毒软件，或已被关闭），无法撤销。" },
+    // 加完（撤完）核对排除项对不上：命令没报错，系统却没照做。电脑归单位管、单位的策略不认本机加的排除项时多半是这种
+    unapplied: { warn: true, line: add => add ? "加入失败：未生效，可能受单位策略管理" : "撤销失败：仍在排除项中，可能受单位策略管理",
+      tip: add => `${add ? "加入后核对，排除项中没有这些位置" : "撤销后核对，排除项中仍有这些位置"}，可能受单位的策略管理。\n${manual(add ? "添加" : "删除")}`
+        + "\n\nPowerShell 退出码：24\nPowerShell 的原话：verify: D:\\MineDeck\\runtimes\\frpc | D:\\MineDeck\\cache\\frpc | D:\\MineDeck\\MineDeck.exe not in ExclusionPath after Add-MpPreference" },
+    // 别的失败（failed、refused）：框里只写结论，Go 给的那句和原文在悬停。草图演示的是等了两分钟还没做完
+    failed: { warn: true, line: add => add ? "加入失败" : "撤销失败",
+      tip: () => "等待两分钟仍未完成，PowerShell 可能仍在运行，请稍后再试\n\n没拿到结果：等了两分钟，提权的 PowerShell 还没结束（没有结束它，可能还在跑）" },
+    unsaved: { warn: true, line: add => add ? "已加入，但 MineDeck 未能记录" : "已撤销，但 MineDeck 未能记录",
+      tip: add => `${add ? "已加入 Windows 安全中心排除项" : "已从 Windows 安全中心撤销"}，但 MineDeck 未能记录：配置文件无法写入。\n这次运行中按改过后的样子显示；下次打开 MineDeck 时可能显示不对，届时再点一次「${add ? "加入" : "撤销"}」即可对上。` },
   };
-  const BROAD_TIP = "程序数据文件夹位于磁盘根目录或「下载」等系统文件夹中，整体排除存在安全风险。请先将 MineDeck 移至独立文件夹。";
   const P2 = n => String(n).padStart(2, "0");
   const fmtAt = d => `${d.getFullYear()}-${P2(d.getMonth() + 1)}-${P2(d.getDate())} ${P2(d.getHours())}:${P2(d.getMinutes())}`;
 
   let C = null, S = null;
   const norm = p => String(p || "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
   const sameDir = (a, b) => !!a && !!b && norm(a) === norm(b);
-  const under = (p, base) => { const a = norm(p), b = norm(base); return a === b || a.startsWith(b + "\\"); };
+  // 记着的那一组和现在要加的是不是同一组（不管先后，大小写、末尾反斜杠不算；同宿主的 samePaths）
+  const samePaths = (a, b) => a.every(p => b.some(x => sameDir(p, x))) && b.every(p => a.some(x => sameDir(p, x)));
   const join = (base, sub) => (base.endsWith("\\") ? base : base + "\\") + sub;
+  // 草图参数 &def= 演示的没做成的几种（见开头）
+  const DEF_RES = { denied: "cancelled", policy: "blocked", off: "unavailable", fail: "unapplied", err: "failed", unsaved: "unsaved" };
   function data() {
     if (S) return S;
-    const q = C.QS, def = q.get("def") || "", broad = def === "broad", base = broad ? "D:\\" : "D:\\MineDeck";
+    const q = C.QS, def = q.get("def") || "", base = "D:\\MineDeck";
     const qn = k => { const n = parseInt(q.get(k), 10); return n >= 1 && n <= 1000 ? n : 0; };
     const keep = qn("keep") || 10, skeep = qn("skeep") || Math.max(24, keep); // 定时备份没设过时按 24 和手动份数里大的算（同程序）
-    const res = { denied: "cancelled", policy: "blocked", off: "unavailable" }[def];
+    const res = DEF_RES[def];
     // k：保留份数两行各自的草稿（v）、存过的值（base）、正在存的那个 Promise（saving，平时是 null）
-    S = { base, broad, servers: "", backups: q.get("same") === "1" ? join(base, "servers") : "",
+    S = { base, servers: "", backups: q.get("same") === "1" ? join(base, "servers") : "",
       k: { m: { v: keep, base: keep, saving: null }, s: { v: skeep, base: skeep, saving: null } },
-      rec: def === "added" ? { path: base, at: "2026-11-27 03:10" } : def === "moved" ? { path: "C:\\Games\\MineDeck", at: "2026-11-02 21:47" } : null,
-      pending: "", result: res ? { kind: res, action: "add" } : null, pt: 0 };
+      rec: def === "added" ? { paths: defTargets(base), at: "2026-11-27 03:10" } : def === "moved" ? { paths: defTargets("C:\\Games\\MineDeck"), at: "2026-11-02 21:47" } : null,
+      pending: "", result: res ? { kind: res, action: "add" } : null, pt: 0, flashed: false };
     return S;
   }
   const rootOf = (s, w) => s[w] || join(s.base, SUB[w]);
@@ -139,33 +161,30 @@
   }
 
   // ---- 排除项 ----
-  // 放在程序数据文件夹外面的：存放位置、放在别处的服务器（同分支里的 storageOutsideBase）
-  function outside(s) {
-    const list = [];
-    ["servers", "backups"].forEach(w => { if (!under(rootOf(s, w), s.base)) list.push(`${NAME[w]}　${rootOf(s, w)}`); });
-    (C.servers || []).forEach(v => { if (v.elsewhere && !under(v.elsewhere, s.base)) list.push(`${v.name}　${v.elsewhere}`); });
-    return list;
-  }
   function defView(s) {
-    const here = s.rec && sameDir(s.rec.path, s.base);
-    const v = { line: "未加入", warn: false, tip: "", btn: s.rec ? "撤销…" : "加入…", act: s.rec ? "remove" : "add", off: false,
+    const here = s.rec && samePaths(s.rec.paths, defTargets(s.base));
+    const v = { line: "未加入", warn: false, tip: "", btn: s.rec ? "撤销…" : "加入…", act: s.rec ? "remove" : "add",
       btip: s.rec ? "从排除项中移除（将弹出系统确认窗口）" : "以管理员身份加入（将弹出系统确认窗口）" };
     if (s.pending) return { ...v, line: "等待系统确认…", btn: s.pending === "add" ? "加入…" : "撤销…", busy: true, btip: "" };
     if (here) v.line = `已加入 · ${s.rec.at}`;
-    else if (s.rec) { v.line = "当前排除项为旧位置"; v.tip = `此前加入的是 ${s.rec.path}，撤销将移除该旧路径。`; }
-    else if (s.broad) { v.line = "无法加入：程序数据文件夹位于磁盘根目录"; v.warn = true; v.tip = BROAD_TIP; v.off = true; v.btip = BROAD_TIP; }
-    if (s.result && !s.broad) { const R = RESULT[s.result.kind], add = s.result.action === "add"; v.line = R.line(add); v.warn = R.warn; v.tip = R.tip(add); }
+    else if (s.rec) { v.line = "当前排除项为旧位置"; v.tip = `此前加入的是以下位置，撤销将移除它们：\n${s.rec.paths.join("\n")}`; }
+    if (s.result) { const R = RESULT[s.result.kind], add = s.result.action === "add"; v.line = R.line(add); v.warn = R.warn; v.tip = R.tip(add); }
     return v;
   }
   function defBox(s) {
     const v = defView(s);
     return `<div class="ss-db"><i data-ic="lock"></i><span class="ss-ds${v.warn ? " warn" : ""}"${v.tip ? ` title="${esc(v.tip)}"` : ""}>${esc(v.line)}</span>`
-      // 11-29 作者定：条件没满足的键灰着也能点，点了拦一下（规范第九节）：程序数据文件夹位置不对、加不了时标 data-hold，点了在键上弹出原因（kit.js 第 9 条，没有能当场改的）；
-      // 等系统确认时照旧灰着、点了没反应
-      + `<button type="button" class="ss-btn" data-ss="def" data-act="${v.act}" aria-disabled="${!!(v.off || v.busy)}"${v.off && !v.busy ? ` data-hold="${esc(v.btip)}"` : ""}${v.btip ? ` title="${esc(v.btip)}"` : ""}>`
+      // 等系统确认时灰着、点了没反应（正在进行中的那颗，规范第九节）
+      + `<button type="button" class="ss-btn" data-ss="def" data-act="${v.act}" aria-disabled="${!!v.busy}"${v.btip ? ` title="${esc(v.btip)}"` : ""}>`
       + `${v.busy ? `<i data-ic="spinner" class="ss-spin"></i>` : ""}<span>${v.btn}</span></button></div>`;
   }
-  const outTip = list => `以下文件夹不在排除项范围内：\n${list.join("\n")}`;
+  // 从联机页隧道报错里的「加入排除项…」跳过来（&flash=def）：框亮一圈强调色、闪两下，光标落到「加入…」上；只闪一次，换分类回来不再闪
+  function flashDef() {
+    const s = data(), box = root()?.querySelector(".ss-db"); if (!box || s.flashed) return;
+    s.flashed = true;
+    box.classList.remove("flash"); void box.offsetWidth; box.classList.add("flash");
+    box.querySelector(".ss-btn")?.focus({ preventScroll: true });
+  }
 
   // ---- 保留份数（两行：KROWS 的 m 手动、s 定时；每一处都按行找，不拿整页第一个） ----
   const kTxt = n => `${n} 份`;
@@ -182,14 +201,13 @@
   }
 
   function html(ctx) {
-    C = ctx; const s = data(), out = outside(s), same = sameDir(rootOf(s, "servers"), rootOf(s, "backups"));
+    C = ctx; const s = data(), same = sameDir(rootOf(s, "servers"), rootOf(s, "backups"));
     return `<div class="ss"><section class="ss-col" aria-label="存储位置"><div class="ss-grid">`
       + `<div class="ss-f"><div class="ss-lb"><span title="${esc(DESC.servers)}">服务器存放文件夹</span></div>${pathBox(s, "servers")}</div>`
       + `<div class="ss-f"><div class="ss-lb"><span title="${esc(DESC.backups)}">备份存放文件夹</span><span class="ss-sp"></span>`
       + `<span class="ss-same"${same ? "" : " hidden"} title="${esc(SAME_TIP)}"><i data-ic="warn"></i>服务器与备份共用同一文件夹</span></div>${pathBox(s, "backups")}</div>`
       + `<div class="ss-f"><div class="ss-lb"><span title="${esc(DESC.base)}">程序数据文件夹</span></div>${pathBox(s, "base")}</div>`
-      + `<div class="ss-f ss-def"><div class="ss-lb"><span title="${esc(DEF_TIP(s.base))}">Windows 安全中心排除项</span><span class="ss-sp"></span>`
-      + `<span class="ss-out"${out.length ? "" : " hidden"} title="${esc(outTip(out))}">其他位置的服务器不在排除项内</span></div>${defBox(s)}</div>`
+      + `<div class="ss-f ss-def"><div class="ss-lb"><span title="${esc(DEF_TIP(s.base))}">Windows 安全中心排除项</span></div>${defBox(s)}</div>`
       + `<i class="ss-hr"></i>${KIDS.map(id => keepHTML(s, id)).join("")}</div></section></div>`;
   }
 
@@ -215,10 +233,6 @@
     const r = root(); if (!r) return; const s = data();
     r.querySelector(".ss-same").hidden = !sameDir(rootOf(s, "servers"), rootOf(s, "backups"));
   }
-  function paintOut() {
-    const r = root(); if (!r) return; const el = r.querySelector(".ss-out"), list = outside(data());
-    el.hidden = !list.length; setTip(el, list.length ? outTip(list) : "");
-  }
   function paintDef() {
     const r = root(); if (!r) return; const s = data(), v = defView(s), box = r.querySelector(".ss-db");
     const ln = box.querySelector(".ss-ds"), bt = box.querySelector(".ss-btn");
@@ -227,8 +241,7 @@
       ln.textContent = v.line; ln.animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: "cubic-bezier(.2, .7, .2, 1)" });
     }
     ln.classList.toggle("warn", v.warn); setTip(ln, v.tip);
-    setAttr(bt, "aria-disabled", !!(v.off || v.busy)); setAttr(bt, "data-act", v.act); setTip(bt, v.btip);
-    if (v.off && !v.busy) bt.dataset.hold = v.btip; else delete bt.dataset.hold; // 11-29：同 defBox
+    setAttr(bt, "aria-disabled", !!v.busy); setAttr(bt, "data-act", v.act); setTip(bt, v.btip);
     const want = `${v.busy ? C.KIT.icon("spinner", "ss-spin") : ""}<span>${v.btn}</span>`;
     if (bt._h !== want) { bt._h = want; bt.innerHTML = want; }
   }
@@ -267,8 +280,8 @@
   // =====================================================================================================
   function change(w, value, msg) {
     const s = data(), prev = s[w];
-    s[w] = value; paintPath(w); paintSame(); paintOut();
-    toast(msg, { label: "撤销", aria: `撤销更改，恢复原${NAME[w]}`, run: () => { s[w] = prev; paintPath(w); paintSame(); paintOut(); } });
+    s[w] = value; paintPath(w); paintSame();
+    toast(msg, { label: "撤销", aria: `撤销更改，恢复原${NAME[w]}`, run: () => { s[w] = prev; paintPath(w); paintSame(); } });
   }
   let tbox = null;
   function toast(msg, act) {
@@ -305,9 +318,9 @@
     s.pending = act; paintDef();
     clearTimeout(s.pt);
     s.pt = setTimeout(() => {
-      const kind = (C.QS.get("def") && { denied: "cancelled", policy: "blocked", off: "unavailable" }[C.QS.get("def")]) || "";
+      const kind = DEF_RES[C.QS.get("def") || ""] || "";
       s.pending = "";
-      if (kind) s.result = { kind, action: act };   // 草图参数说的那种失败：每次都一样
+      if (kind) s.result = { kind, action: act };   // 草图参数说的那种没做成：每次都一样（unsaved 系统里改成了、记录没变）
       else {
         s.result = null;
         if (act === "add") s.rec = { path: s.base, at: fmtAt(new Date()) }; else s.rec = null;
@@ -355,6 +368,7 @@
       keepEdit(id);
     });
     alignPre(); document.fonts?.ready.then(() => r.isConnected && alignPre());
+    if (C.QS.get("flash") === "def") setTimeout(flashDef, 260); // 等这一页淡进来再闪
   }
   // 两行的「保存」竖着对齐：快捷预设那一排按两行里宽的那个留宽（定时那一行有「168 份」，比手动那一行宽十几像素）
   function alignPre() {

@@ -17,7 +17,17 @@
 //     程序要做的：服务器开着时按约 1.5 秒一次往 224.0.2.60:4445 发 UDP「[MOTD]服务器简介[/MOTD][AD]端口[/AD]」，停服就停；每块网卡（含虚拟局域网的网卡）各发一份，
 //     只从默认网卡发的话 Radmin、ZeroTier 那边收不到。开关存在每台服务器自己的配置里。默认开是主会话替作者定的：局域网里本来就连得上这台服务器，列出来只是省得填地址。
 //     代理端照样显示（局域网列表里该出现的是代理本身）；在代理后面的子服应灰着、点了说原因，草图里认不出子服，留给程序。Radmin、ZeroTier 转不转发这种广播要实测。
+//   · 隧道没启动成功（程序里 12-01 加的）：状态胶囊「连接失败」，名字那一行下面一条红底的报错（警告图标加原因）。卡片定高，原因最多三行，
+//     再长的截掉、末尾省略号，全文在悬停（12-05 画这一条时加的；原来程序里长的会压到底下开关那一行）。
+//     12-05 作者定：认出是 frpc 被杀毒软件拦下或删掉时（隧道列表的 frpcBlocked），报错条右边一颗 28 高的「加入排除项…」，
+//     点了跳到「设置 → 存储位置」（走 ctx.go，有没保存的先问），那一行闪两下，在那里点「加入…」（弹系统确认的只有那一处）；不在这里当场提权。
+//     只有窗口版有这颗键（手机远程、浏览器打开时没有排除项那一行）。报错的字照 internal/tunnel/blocked.go，程序跟着这里：
+//       拦下了：「frpc 被杀毒软件拦截（frp 等内网穿透程序常被误报为风险软件）。可将其加入 Windows 安全中心排除项后重新启动隧道；
+//               如使用其他杀毒软件，请在该软件中将 frpc 所在文件夹设为信任。frpc 位于：<文件夹>」
+//       不见了：开头换成「frpc 文件已消失，可能已被杀毒软件删除」，后面一样（跑着被掐掉、exe 也没了）
+//     启动时失败的前面带「启动失败：」（程序原样）。加进排除项以后再启动，MineDeck 会重新下载、解压 frpc，不用去「保护历史记录」里还原。
 // 草图参数（左下角第二条「自建 frps」切换）：&frps=set 表示设置里存过（示例同设置页：frp.example.com、7000、令牌已设置）；不带就是没配置。
+// &tun=av（只对 Paper 那台）：游戏隧道刚才启动失败，frpc 被杀毒软件拦下（看报错条和「加入排除项…」）；再点「启动隧道」还是同样失败。
 // 平台账户、节点、平台上的隧道、公网地址都是假的（节点名照两家官网抄，同向导）；Paper 那台有一条 OpenFrp 的游戏隧道，和页头的地址对得上。
 (() => {
 Object.assign(window.EXTRA_ICONS = window.EXTRA_ICONS || {}, {
@@ -84,8 +94,9 @@ function net() {
       via: paper ? "openfrp" : "lan", vlan: 0, lanList: true, frpsOn: false, frps: { remote: "", saved: "", fbad: false }, frpsSaved: false,
       sakura: false, connecting: false, key: "", saveKey: true, tab: { openfrp: "new", sakura: "new" }, filter: "all", q: "", show: { full: false, off: false, perm: false },
       pick: { openfrp: "", sakura: "" }, use: { openfrp: "", sakura: "" }, swap: false, busy: false,
-      // Paper 这台：一条 OpenFrp 的游戏隧道（和页头的地址对得上），装了 Simple Voice Chat、语音隧道还没建
-      game: paper ? { plat: "openfrp", name: "mc_survival", node: "#2", port: 31234, follow: true, on: st !== "stopped", wait: st === "starting" } : null,
+      // Paper 这台：一条 OpenFrp 的游戏隧道（和页头的地址对得上），装了 Simple Voice Chat、语音隧道还没建。&tun=av：刚才启动失败，frpc 被杀毒软件拦下
+      game: paper ? (C.QS.get("tun") === "av" ? { plat: "openfrp", name: "mc_survival", node: "#2", port: 31234, follow: true, on: false, wait: false, err: AV_ERR, av: true }
+        : { plat: "openfrp", name: "mc_survival", node: "#2", port: 31234, follow: true, on: st !== "stopped", wait: st === "starting" }) : null,
       svc: paper, voice: null,
     };
   }
@@ -93,9 +104,13 @@ function net() {
 }
 const PORT = () => C.S.port;
 const addrOf = t => `${nodeBy(t.plat, t.node).host}:${t.port}`;
+// frpc 被杀毒软件拦下时的报错（字照 internal/tunnel/blocked.go，见开头；启动时失败的前面带「启动失败：」）
+const AV_ERR = "启动失败：frpc 被杀毒软件拦截（frp 等内网穿透程序常被误报为风险软件）。可将其加入 Windows 安全中心排除项后重新启动隧道；"
+  + "如使用其他杀毒软件，请在该软件中将 frpc 所在文件夹设为信任。frpc 位于：D:\\MineDeck\\runtimes\\frpc\\openfrp";
+const AV_TIP = "前往「设置 → 存储位置」，将 frpc 与 MineDeck 加入 Windows 安全中心排除项";
 
 // ---- 卡片 ----
-function tunState(t) { return t.wait ? ["warm", "连接中"] : t.on ? ["ok", "运行中"] : ["off", "已停止"]; }
+function tunState(t) { return t.wait ? ["warm", "连接中"] : t.on ? ["ok", "运行中"] : t.err ? ["bad", "连接失败"] : ["off", "已停止"]; }
 function viaMeta(k) {
   const N = net();
   if (k === "lan") return "同一 Wi-Fi / 连接自有服务端"; // 向导里作者定过的字
@@ -188,6 +203,9 @@ function nodeLine(t) {
   return `<div class="tnode" title="${esc(x.n + (x.d ? "\n" + x.d : ""))}"><span class="k">节点</span>${tags}<span class="nsp"></span>`
     + (t.kind === "voice" ? "" : `<button class="nb sm" data-act="swapnode" title="更换到其他节点：将在新节点创建隧道并连接，完成后删除平台上的原隧道">更换节点</button>`) + `</div>`;
 }
+// 报错条：启动失败时在名字那一行下面（同程序 .nt-err-bar）；frpc 被杀毒软件拦下时右边一颗「加入排除项…」（只有窗口版，见开头）
+const terrHTML = t => !t.err ? "" : `<div class="terr"><i data-ic="warn"></i><span class="tt" title="${esc(t.err)}">${esc(t.err)}</span>`
+  + (t.av ? `<button class="nb sm" data-act="toexcl" title="${esc(AV_TIP)}">加入排除项…</button>` : "") + `</div>`;
 function tunBlock(t) {
   const [c, s] = tunState(t), voice = t.kind === "voice";
   return `<div class="tunp${voice ? " voice" : ""}" data-tun="${voice ? "voice" : "game"}"><div class="lh"><i data-ic="${voice ? "voice" : "globe"}"></i><span class="t">${voice ? "语音隧道" : "游戏隧道"}</span>`
@@ -196,7 +214,8 @@ function tunBlock(t) {
     + (voice ? `<span class="lb" title="MineDeck 已自动写入 Simple Voice Chat 的 voice_host，玩家无需手动填写">语音地址</span>`
       : `<span class="lb" title="公网玩家在多人游戏中添加服务器时使用此地址">公网联机地址</span>`)
     + `<div class="bigaddr"><span class="mono">${addrOf(t)}</span>${ib("copy", "copy", "复制", ` data-copy="${addrOf(t)}"`)}</div>${nodeLine(t)}`
-    + `<div class="tkv" title="在${platIn(t.plat)}控制台中对应的隧道名称"><span class="k">隧道</span><span class="mono">${esc(t.name)}</span><span class="tag plain">${voice ? "UDP" : "TCP"}</span></div></div>`
+    + `<div class="tkv" title="在${platIn(t.plat)}控制台中对应的隧道名称"><span class="k">隧道</span><span class="mono">${esc(t.name)}</span><span class="tag plain">${voice ? "UDP" : "TCP"}</span></div>`
+    + terrHTML(t) + `</div>`
     + `<div class="tfoot">${ntg("follow", "跟随服务器启动", t.follow, "服务器启动时自动启动隧道，停止时自动关闭")}<span class="nsp"></span>`
     + (t.on || t.wait ? `<button class="nb stop" data-act="tstop"><i data-ic="stop"></i>停止隧道</button>` : `<button class="nb go" data-act="tstart"><i data-ic="play"></i>启动隧道</button>`)
     + `</div></div>`;
@@ -378,9 +397,26 @@ function repaintTun(which) {
   const [c, s] = tunState(t), p = $("[data-pill]", el); p.className = `npill ${c}`; p.innerHTML = `<i></i>${s}`;
   const f = $(".tfoot > .nb", el);
   f.outerHTML = t.on || t.wait ? `<button class="nb stop" data-act="tstop"><i data-ic="stop"></i>停止隧道</button>` : `<button class="nb go" data-act="tstart"><i data-ic="play"></i>启动隧道</button>`;
+  // 报错条：有了淡进来，没了淡出去（只动这一条）
+  const old = $(".terr", el), want = terrHTML(t);
+  if (old && !want) old.animate([{ opacity: 1 }, { opacity: 0, transform: "translateY(-5px)" }], { duration: 90, easing: "cubic-bezier(.4, 0, 1, 1)", fill: "forwards" }).onfinish = () => old.remove();
+  if (!old && want) {
+    $(".lbody", el).insertAdjacentHTML("beforeend", want);
+    $(".terr", el).animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: "cubic-bezier(.2, .7, .2, 1)" });
+  }
   C.KIT.hydrate(el); paintMeta();
 }
-function connectTun(t, which) { t.on = false; t.wait = true; repaintTun(which); setTimeout(() => { t.wait = false; t.on = true; repaintTun(which); }, 1500); }
+// 开隧道：连接中 1.5 秒以后运行中。&tun=av 那条每次都被杀毒软件拦下（草图里加进排除项也不会变，程序里加完再启动就好了）
+function connectTun(t, which) {
+  t.on = false; t.wait = true; const av = t.av; t.err = ""; repaintTun(which);
+  setTimeout(() => { t.wait = false; if (av) t.err = AV_ERR; else t.on = true; repaintTun(which); }, 1500);
+}
+// 「加入排除项…」：去「设置 → 存储位置」，那一行闪两下（走外壳的 ctx.go，有没保存的先问）；带上配色参数
+function toExcl() {
+  const q = new URLSearchParams({ sec: "storage", flash: "def" });
+  ["theme", "scheme", "accent"].forEach(k => C.QS.get(k) && q.set(k, C.QS.get(k)));
+  C.go("settings.html?" + q);
+}
 function nmain() {
   const N = net(), k = N.via; if (N.busy) return;
   N.busy = true; paintMain();
@@ -489,6 +525,7 @@ document.addEventListener("click", e => {
   }
   if (a === "frpsave") { saveFrps(); return; }
   if (a === "tosettings") { toSettings(); return; }
+  if (a === "toexcl") { toExcl(); return; }
   const fr = e.target.closest(".frpp:not(.on):not(.off)"); const tgl = e.target.closest("[data-ntg]");
   if (tgl || fr) {
     const key = tgl ? tgl.dataset.ntg : "frpsOn";
