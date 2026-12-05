@@ -1726,18 +1726,19 @@
 .ss-def-btn {
   flex: none;
 }
-/* 从联机页隧道报错里的「加入排除项…」跳过来：框外 2 像素一圈强调色亮两下（1.4 秒，只动这一圈的透明度；圆角 = 框的圆角往外 2） */
+/* 从联机页隧道报错里的「加入排除项…」跳过来：框外一圈强调色亮两下（--ring-key：隔一道底色再一圈强调色；
+   --dur-blink 1.2 秒，只动这一圈的透明度）。这一层盖住框的边框（inset -1），圆角同框 */
 .ss-db::after {
   content: "";
   position: absolute;
-  inset: -2px;
-  border-radius: calc(var(--r-block) + 2px);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent);
+  inset: -1px;
+  border-radius: var(--r-block);
+  box-shadow: var(--ring-key);
   opacity: 0;
   pointer-events: none;
 }
 .ss-db.is-flash::after {
-  animation: ss-flash 1.4s var(--ease-std) 1;
+  animation: ss-flash var(--dur-blink) var(--ease-std) 1;
 }
 @keyframes ss-flash {
   0%, 100% { opacity: 0; }

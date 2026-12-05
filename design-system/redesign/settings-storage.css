@@ -44,11 +44,12 @@
 .ss-db { height: 40px; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 5px 0 12px; border-radius: 10px; box-sizing: border-box;
          background: var(--field); border: 1px solid var(--border); }
 .ss-db > .ico { width: 15px; height: 15px; flex: none; color: var(--muted); }
-/* 从联机页隧道报错里的「加入排除项…」跳过来：框外一圈 2 像素的强调色亮两下（1.4 秒，只动这一圈的透明度）。圆角 12 = 框的 10 往外 2 */
+/* 从联机页隧道报错里的「加入排除项…」跳过来：框外一圈 2 像素的强调色亮两下（1.2 秒，同程序的 --dur-blink；只动这一圈的透明度）。圆角 12 = 框的 10 往外 2。
+   程序里这一圈用 --ring-key（隔一道底色再一圈强调色），样子相近 */
 .ss-db { position: relative; }
 .ss-db::after { content: ""; position: absolute; inset: -2px; border-radius: 12px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent);
                 opacity: 0; pointer-events: none; }
-.ss-db.flash::after { animation: ss-flash 1.4s cubic-bezier(.3, .7, .2, 1) 1; }
+.ss-db.flash::after { animation: ss-flash 1.2s cubic-bezier(.3, .7, .2, 1) 1; }
 @keyframes ss-flash { 0%, 100% { opacity: 0; } 18%, 62% { opacity: 1; } 40% { opacity: .2; } }
 .ss-ds { flex: 1; min-width: 0; font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; cursor: default; }
 .ss-ds.warn { color: var(--warning-text); }

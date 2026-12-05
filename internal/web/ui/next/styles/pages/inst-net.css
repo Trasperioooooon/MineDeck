@@ -177,7 +177,7 @@
 /* frpc 被杀毒软件拦下时右边的「加入排除项…」：28 高胶囊，和第一行字的中线对齐（行高 18、按钮 28：上下各收 5） */
 .nt-av-btn {
   flex: none;
-  margin: -5px 0 -5px var(--sp-6);
+  margin: calc(0px - var(--sp-5)) 0 calc(0px - var(--sp-5)) var(--sp-6);
   background: var(--surface);
 }
 
