@@ -119,9 +119,10 @@ func TestInspectExe(t *testing.T) {
 	}
 }
 
-// frpcTempDirs 把 runtimes、cache 指到临时文件夹。
+// frpcTempDirs 把 runtimes、cache 指到临时文件夹，清掉进程里记着的版本（resetFrpcMemo）。
 func frpcTempDirs(t *testing.T) {
 	t.Helper()
+	resetFrpcMemo(t)
 	oldRT, oldCache := app.RuntimesDir, app.CacheDir
 	base := t.TempDir()
 	app.RuntimesDir, app.CacheDir = filepath.Join(base, "runtimes"), filepath.Join(base, "cache")
@@ -163,7 +164,7 @@ func TestOpenfrpBrokenExeIsReplaced(t *testing.T) {
 			if readFile(t, filepath.Join(dir, "frpc.ini")) != "用户自己的文件，名字里也有 frpc" || readFile(t, filepath.Join(dir, "notes.txt")) != "别的文件" {
 				t.Fatal("别的文件不该动")
 			}
-			// 再来一次：版本记录和接口上的 latest_full 一致，再查一次版本，不重新下载
+			// 再来一次：版本记录和接口上的 latest_full 一致，再查一次版本（用例里不记查过的版本，见 TestMain），不重新下载
 			if again, err := (openfrpProvider{}).EnsureFrpc(con); err != nil || again != exe || f.hitCount(zipURL) != 1 || f.hitCount("commonQuery") != 2 {
 				t.Fatalf("好的 frpc 应直接用：%s %v（下载 %d 次，查版本 %d 次）", again, err, f.hitCount(zipURL), f.hitCount("commonQuery"))
 			}
@@ -517,7 +518,7 @@ func TestOpenfrpVersionQueryRefusesRedirectToHTTP(t *testing.T) {
 	}
 
 	_, err := (openfrpProvider{}).EnsureFrpc(procutil.NewConsole())
-	if err == nil || !strings.Contains(err.Error(), "获取 OpenFrp 客户端版本失败") || !strings.Contains(err.Error(), "重定向到不允许的地址") {
+	if err == nil || !strings.Contains(err.Error(), "没能向 OpenFrp 查到 frpc 的版本和下载地址") || !strings.Contains(err.Error(), "重定向到不允许的地址") {
 		t.Fatalf("查版本被跳到 http 应中断：%v", err)
 	}
 	if count("evil.test") != 0 || count(".zip") != 0 {

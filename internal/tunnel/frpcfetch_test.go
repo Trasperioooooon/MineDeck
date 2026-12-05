@@ -227,12 +227,31 @@ type frpcFake struct {
 	redir   map[string]string // 路径 → 跳到哪儿（302）
 	hits    []string
 	srv     *httptest.Server
+	// queryHook 查版本的请求回之前先调它（不拿着 mu）：测试拿它让接口挂住、或者等几个请求到齐了再一起回
+	queryHook func(r *http.Request)
 }
 
+// newFrpcFake 起假服务器，把 runtimes、cache 指到临时文件夹。
+// 已经放着的 frpc 问版本（openfrpReadVersion）一律报接口眼下的 latest_full：用例里的假 exe 不能运行，
+// 没有版本记录的会被当成旧的去换；测问版本、换版本的用例自己再换掉它。
 func newFrpcFake(t *testing.T) *frpcFake {
 	t.Helper()
+	resetFrpcMemo(t)
 	f := &frpcFake{full: "OF_t1", sources: []string{"https://frpc.test/client"}, files: map[string][]byte{}, redir: map[string]string{}}
+	oldRead := openfrpReadVersion
+	openfrpReadVersion = func(string) (string, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.full, nil
+	}
+	t.Cleanup(func() { openfrpReadVersion = oldRead })
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		hook := f.queryHook
+		f.mu.Unlock()
+		if hook != nil && r.URL.Path == "/commonQuery/get" {
+			hook(r)
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.hits = append(f.hits, r.Host+r.URL.Path)
@@ -365,7 +384,7 @@ func TestOpenfrpBrokenExeInDownloadStopsAfterOneRetry(t *testing.T) {
 	got, err := (openfrpProvider{}).EnsureFrpc(procutil.NewConsole())
 	dir := frpcDir("openfrp")
 	if got != "" || err == nil || !strings.Contains(err.Error(), "下载到的 frpc 是坏的：frpc_windows_amd64.exe") ||
-		!strings.Contains(err.Error(), "手动从 OpenFrp 下载") || !strings.HasSuffix(err.Error(), dir+" 文件夹后重试") {
+		!strings.HasSuffix(err.Error(), openfrpManual(dir)) || !strings.HasSuffix(err.Error(), dir+" 文件夹") {
 		t.Fatalf("第二次还是坏的应停下报错：%q %v", got, err)
 	}
 	if n := f.hitCount(zipURL); n != 2 {

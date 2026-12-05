@@ -88,7 +88,8 @@ type runState struct {
 	// online 这次运行报过成功或拿到过公网地址（在 m.mu 下读写）。PublicAddr 跨次保存着，
 	// 界面靠它分辨卡片上的地址是不是这次连上的：新一次运行还没连上就报错时，错误不能被上次的地址盖住（Codex 复审发现）
 	online bool
-	// OpenFrp 的 frpc 退出前打过的两句。版本不受支持时接口不再下发配置，不能当成凭据或隧道 ID 填错（只在读输出的那个 goroutine 里写）。
+	// OpenFrp 的 frpc 退出前打过的两句：版本警告、没有拿到配置。两句都有时多半是旧版本被拒，退出说明不叫人先去查凭据（见 openfrpExitReason；
+	// 只在读输出的那个 goroutine 里写）。
 	openfrpOutdated bool
 	openfrpNoConfig bool
 }
@@ -1521,14 +1522,16 @@ func (m *Manager) start(id, why string) error {
 }
 
 // openfrpExitReason OpenFrp 的 frpc 因为拿不到远程配置退出时，给卡片和日志的说明。
-// 版本不受支持和「没有配置」一起出现时，不是凭据填错：旧客户端已经被服务商拒绝下发配置。
+// 版本警告和「没有配置」一起出现时，多半是客户端版本旧了被拒。只是多半：「版本不受支持」这句只说明不是 latest_full，
+// 证明不了被拒（2026-12-05 复审：接口上的 latest_msg 是一句固定的话，没有最低版本之类的字段），所以话不说死，
+// 换成新版以后还这样，再去查隧道 ID。MineDeck 每次启动前都会核对版本、去换（见 frpcversion.go），这里不叫人手动放。
 // 只有「没有配置」、没有版本警告时，更像是隧道 ID 已经不在账户里。别的退出返回空串，调用方用原来的说法。
 func openfrpExitReason(rs *runState) string {
 	if rs == nil || !rs.openfrpNoConfig {
 		return ""
 	}
 	if rs.openfrpOutdated {
-		return "OpenFrp 不给这个版本的客户端下发配置（日志里有「版本不受支持」）。这不是凭据或隧道 ID 填错；请再启动一次，MineDeck 会换成当前版本，换不成时按日志里的说明手动放入"
+		return "OpenFrp 没有下发隧道配置，日志里提示客户端版本不受支持：多半是客户端版本旧了被拒。MineDeck 每次启动前会核对版本、换成 OpenFrp 当前的版本，没换成的原因在日志里；换成新版以后还这样，再核对隧道 ID"
 	}
 	return "OpenFrp 没有返回可用的隧道配置。请核对隧道 ID 是否还在，或点「日志」看 frpc 的输出"
 }

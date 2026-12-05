@@ -23,10 +23,12 @@ import (
 // tempBase 把程序目录和运行时目录换成临时的一份，测试结束后还原。
 func tempBase(t *testing.T) {
 	t.Helper()
-	oldBase, oldRT := app.Base, app.RuntimesDir
-	t.Cleanup(func() { app.Base, app.RuntimesDir = oldBase, oldRT })
+	resetFrpcMemo(t)
+	oldBase, oldRT, oldCache := app.Base, app.RuntimesDir, app.CacheDir
+	t.Cleanup(func() { app.Base, app.RuntimesDir, app.CacheDir = oldBase, oldRT, oldCache })
 	app.Base = t.TempDir()
 	app.RuntimesDir = filepath.Join(app.Base, "runtimes")
+	app.CacheDir = filepath.Join(app.Base, "cache")
 }
 
 func readFile(t *testing.T, p string) string {
