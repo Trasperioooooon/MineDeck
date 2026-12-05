@@ -486,16 +486,16 @@ func waitReinstall(t *testing.T, m *Manager, id string) tasks.Snapshot {
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if s := m.Tasks.Get(id).Snapshot(); s.Ended {
-			// 占位在任务结束以后才放：等它放掉，后面的检查才不撞上
-			for m.WorldBusy(s.Inst) != "" && time.Now().Before(deadline) {
-				time.Sleep(5 * time.Millisecond)
+			// 先放占位再标结束：任务一显示结束，马上就能启动、重试，不撞上「正在重新安装核心」
+			if why := m.WorldBusy(s.Inst); why != "" {
+				t.Errorf("任务已经显示结束，占位还没放：%s", why)
 			}
 			return s
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(time.Millisecond)
 	}
 	s := m.Tasks.Get(id).Snapshot()
-	t.Fatalf("任务没结束（或占位没放）：ended=%v steps=%+v busy=%q log=%q", s.Ended, s.Steps, m.WorldBusy(s.Inst), s.Log)
+	t.Fatalf("任务没结束：ended=%v steps=%+v log=%q", s.Ended, s.Steps, s.Log)
 	return tasks.Snapshot{}
 }
 
@@ -700,6 +700,33 @@ func TestReinstallRefuses(t *testing.T) {
 	m2, i2 := reinstallManager(t, Settings{Name: "其他", Core: mcsrc.CoreOther, MC: "1.20.1"}, nil)
 	if _, err := m2.ReinstallCoreAsync(i2.Name); !errors.Is(err, ErrReinstallBlocked) {
 		t.Errorf("核心是「其他」时应拒绝：%v", err)
+	}
+}
+
+// 先放占位再标结束（同 transfer.Export）：一看到任务结束就点启动或重试，不该撞上「正在重新安装核心」。
+// 不睡、一直查快照，好在标结束和放占位之间的那一下就看到结束；成功、失败各跑几遍。
+func TestReinstallReleasesHoldBeforeEnd(t *testing.T) {
+	for k := 0; k < 20; k++ {
+		m, i, _ := forgeServer(t)
+		var fail error
+		if k%2 == 1 {
+			fail = errors.New("安装器多次运行失败")
+		}
+		restore := stubReinstallInstall(fakeInstall(forgeStaged, "args:"+rcForgeArgs, nil, fail))
+		id, err := m.ReinstallCoreAsync(i.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(15 * time.Second)
+		for !m.Tasks.Get(id).Snapshot().Ended {
+			if time.Now().After(deadline) {
+				t.Fatal("任务没结束")
+			}
+		}
+		if why := m.WorldBusy(i.Name); why != "" {
+			t.Fatalf("第 %d 遍：任务已经显示结束，占位还没放：%s", k+1, why)
+		}
+		restore()
 	}
 }
 

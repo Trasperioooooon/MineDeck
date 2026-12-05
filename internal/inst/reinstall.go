@@ -104,8 +104,9 @@ func (m *Manager) ReinstallCoreAsync(name string) (string, error) {
 	t.SetInst(s.Name)
 	t.EnableCancel()
 	go func() {
-		defer release()
+		defer release() // 中途 panic 也放掉（release 只放一次）
 		err := m.runReinstall(ctx, t, i)
+		release() // 先放掉占位再报结束：任务一显示结束，马上就能启动或者重试（同 transfer.Export）
 		switch {
 		case err == nil:
 			t.Finish(s.Name)
