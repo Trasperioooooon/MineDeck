@@ -205,12 +205,12 @@ func TestOpenfrpEnsureFrpcDownloadFailure(t *testing.T) {
 		t.Fatal("frpc 的 zip 没有经 openfrpHTTPClient 下载")
 	}
 	for _, p := range viaOpenfrp {
-		if !strings.HasSuffix(p, "/"+openfrpFrpcZip) {
+		if !strings.HasSuffix(p, "/"+openfrpArchive()) {
 			t.Errorf("openfrpHTTPClient 只该用来下 frpc 的 zip，却请求了 %s", p)
 		}
 	}
 	for _, p := range viaDefault {
-		if strings.HasSuffix(p, "/"+openfrpFrpcZip) {
+		if strings.HasSuffix(p, "/"+openfrpArchive()) {
 			t.Errorf("frpc 的 zip 走了默认客户端：%s", p)
 		}
 	}

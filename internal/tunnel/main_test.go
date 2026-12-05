@@ -13,9 +13,13 @@ import (
 // 准备 frpc 时进程里记着的东西（各家查到的当前版本、哪个版本换失败过）在用例之间会串：前一个用例的假服务器早关了，
 // 后一个用例还拿着它给的版本和地址。所以这里把记的时长都设成 0（每次都重新查、换失败了下次照样试），
 // 测这两样的用例自己设回来（useFrpcMemo）。
+//
+// 平台钉成 Windows amd64（frpcPlat）：现有用例都按它写（假的 PE、.exe 文件名、frpc_windows_amd64.zip），Mac 的 CI 上也照这个跑；
+// Linux、Mac 的下载和解压由专门的用例换过来测（useFrpcPlatform）。
 func TestMain(m *testing.M) {
 	dltest.NoInternet()
 	frpcLatestTTL, frpcLatestFailTTL, frpcRetryAfter = 0, 0, 0
+	frpcPlat = frpcPlatform{"windows", "amd64"}
 	os.Exit(m.Run())
 }
 
@@ -30,4 +34,27 @@ func resetFrpcMemo(t *testing.T) {
 	}
 	clear()
 	t.Cleanup(clear)
+}
+
+// useFrpcPlatform 这个用例里把这台设备当成 os/arch，用例结束时改回去。
+func useFrpcPlatform(t *testing.T, os, arch string) {
+	t.Helper()
+	old := frpcPlat
+	frpcPlat = frpcPlatform{os, arch}
+	t.Cleanup(func() { frpcPlat = old })
+}
+
+// useFrpSHA256 这个用例里把这台设备的 frp 官方包的 SHA-256 换成 sum（测试的假包），用例结束时改回去。
+func useFrpSHA256(t *testing.T, sum string) {
+	t.Helper()
+	key := frpcPlat.key()
+	old, had := frpSHA256[key]
+	frpSHA256[key] = sum
+	t.Cleanup(func() {
+		if had {
+			frpSHA256[key] = old
+		} else {
+			delete(frpSHA256, key)
+		}
+	})
 }

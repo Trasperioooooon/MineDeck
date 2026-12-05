@@ -94,12 +94,12 @@ func TestInspectExe(t *testing.T) {
 		{"节的数据缺了一半", good[:768], exeTruncated},
 		{"只少最后一个字节", good[:1023], exeTruncated},
 		{"PE 头的位置在文件外面", farPE, exeTruncated},
-		{"网页", []byte("<!DOCTYPE html><html><body>404 Not Found</body></html>"), exeNotPE},
-		{"压缩包", []byte("PK\x03\x04 这是个 zip"), exeNotPE},
-		{"随手写的几个字", []byte("fake"), exeNotPE},
-		{"一个字节", []byte("M"), exeNotPE},
-		{"开头是 MZ、后面不是 PE 头", noPE, exeNotPE},
-		{"一节都没有", noSections, exeNotPE},
+		{"网页", []byte("<!DOCTYPE html><html><body>404 Not Found</body></html>"), exeNotProgram},
+		{"压缩包", []byte("PK\x03\x04 这是个 zip"), exeNotProgram},
+		{"随手写的几个字", []byte("fake"), exeNotProgram},
+		{"一个字节", []byte("M"), exeNotProgram},
+		{"开头是 MZ、后面不是 PE 头", noPE, exeNotProgram},
+		{"一节都没有", noSections, exeNotProgram},
 	} {
 		p := filepath.Join(t.TempDir(), "frpc.exe")
 		writeFile(t, p, c.body)
@@ -143,7 +143,7 @@ func TestOpenfrpBrokenExeIsReplaced(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFrpcFake(t)
-			zipURL := "/client/OF_t1/" + openfrpFrpcZip
+			zipURL := "/client/OF_t1/" + openfrpArchive()
 			f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, good) })
 			dir := frpcDir("openfrp")
 			exe := filepath.Join(dir, "frpc_windows_amd64.exe")
@@ -176,7 +176,7 @@ func TestOpenfrpBrokenExeIsReplaced(t *testing.T) {
 func TestOpenfrpKeepsNonStandardBrokenExe(t *testing.T) {
 	good := string(fakeFrpcExe())
 	f := newFrpcFake(t)
-	zipURL := "/client/OF_t1/" + openfrpFrpcZip
+	zipURL := "/client/OF_t1/" + openfrpArchive()
 	f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, good) })
 	dir := frpcDir("openfrp")
 	mine := filepath.Join(dir, "old-frpc-tools.exe")
@@ -195,7 +195,7 @@ func TestOpenfrpKeepsNonStandardBrokenExe(t *testing.T) {
 func TestOpenfrpSkipsJudgedBrokenExeAfterExtract(t *testing.T) {
 	good := string(fakeFrpcExe()) + "包里的"
 	f := newFrpcFake(t)
-	zipURL := "/client/OF_t1/" + openfrpFrpcZip
+	zipURL := "/client/OF_t1/" + openfrpArchive()
 	f.set(func(f *frpcFake) {
 		f.files[zipURL] = frpZip(t, frpEntry{"frpc_b.exe", good}, frpEntry{"README.txt", frpPad})
 	})
@@ -214,7 +214,7 @@ func TestOpenfrpSkipsJudgedBrokenExeAfterExtract(t *testing.T) {
 // 解压出来的 frpc 转眼不见了（被杀毒软件删了）：报「frpc 不见了」，不拿文件夹里判坏的那个顶上（A56）。
 func TestOpenfrpGoneAfterExtractNotReplacedByJudgedBroken(t *testing.T) {
 	f := newFrpcFake(t)
-	zipURL := "/client/OF_t1/" + openfrpFrpcZip
+	zipURL := "/client/OF_t1/" + openfrpArchive()
 	f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, string(fakeFrpcExe())) })
 	dir := frpcDir("openfrp")
 	old := filepath.Join(dir, "old-frpc.exe")
@@ -305,7 +305,7 @@ func TestBrokenFrpcReplacedBeforeDeleteIsKept(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFrpcFake(t)
-			zipURL := "/client/OF_t1/" + openfrpFrpcZip
+			zipURL := "/client/OF_t1/" + openfrpArchive()
 			f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, string(fakeFrpcExe())+"下载的") })
 			exe := filepath.Join(frpcDir("openfrp"), "frpc_windows_amd64.exe")
 			writeFile(t, exe, c.old)
@@ -360,7 +360,7 @@ func TestBrokenFrpcKeepsChangingIsNotDeleted(t *testing.T) {
 // 刚解压出来的 frpc 一直在变（杀毒软件最容易在这一刻扫描）：同样不删、当判断不了交回去，隧道日志里也说那一句（A56）。
 func TestExtractedFrpcKeepsChangingIsNoted(t *testing.T) {
 	f := newFrpcFake(t)
-	zipURL := "/client/OF_t1/" + openfrpFrpcZip
+	zipURL := "/client/OF_t1/" + openfrpArchive()
 	f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, string(fakeFrpcExe()[:300])) })
 	n := 0
 	old := inspectFrpc
@@ -387,9 +387,7 @@ func TestCustomBrokenExeIsReplaced(t *testing.T) {
 	f := newFrpcFake(t)
 	good := string(fakeFrpcExe())
 	pkg := frpZip(t, frpEntry{"frp_" + frpVersion + "_windows_amd64/frpc.exe", good}, frpEntry{"frp_x/pad", frpPad})
-	oldSum := frpSHA256
-	t.Cleanup(func() { frpSHA256 = oldSum })
-	frpSHA256 = sha256Hex(pkg)
+	useFrpSHA256(t, sha256Hex(pkg))
 	file := "/fatedier/frp/releases/download/v" + frpVersion + "/frp_" + frpVersion + "_windows_amd64.zip"
 	f.set(func(f *frpcFake) {
 		f.files[file] = pkg
@@ -486,7 +484,7 @@ func TestOpenfrpVersionQueryRefusesRedirectToHTTP(t *testing.T) {
 			http.Redirect(w, r, to, http.StatusFound)
 		case r.URL.Path == "/software.json":
 			_, _ = w.Write(meta)
-		case r.URL.Path == "/client/OF_t9/"+openfrpFrpcZip:
+		case r.URL.Path == "/client/OF_t9/"+openfrpArchive():
 			_, _ = w.Write(pkg)
 		default:
 			http.NotFound(w, r)

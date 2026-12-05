@@ -142,14 +142,18 @@ func (c frpcChannel) ensure(con *procutil.Console) (string, error) {
 		return "", err
 	}
 	if exe != "" {
-		// 不能下载的系统上不联网核对；文件夹是链接（里面的东西其实在别处）、不是标准名（人自己放的、自己起的名字）的不归 MineDeck 换
-		if !frpcDownloadable || !plainDir(dir) || !isStdFrpcName(filepath.Base(exe)) {
+		// 不能下载的系统、三家都没有现成 frpc 的平台上不联网核对；文件夹是链接（里面的东西其实在别处）、
+		// 不是标准名（人自己放的、自己起的名字）的不归 MineDeck 换
+		if !frpcDownloadable || !frpcPlat.supported() || !plainDir(dir) || !isStdFrpcName(filepath.Base(exe)) {
 			return exe, nil
 		}
 		return c.keepCurrent(con, dir, exe, skip)
 	}
 	if !frpcDownloadable {
 		return "", errFrpcNotWindows
+	}
+	if !frpcPlat.supported() {
+		return "", errNoFrpcBuild(frpcPlat)
 	}
 	return c.fresh(con, dir, skip)
 }
@@ -321,7 +325,7 @@ type parkedFrpc [][2]string
 // 中途失败时已经挪开的放回去。
 func parkFrpc(dir string, skip []string) (parkedFrpc, error) {
 	var parked parkedFrpc
-	for _, name := range stdFrpcNames {
+	for _, name := range stdFrpcNames() {
 		p := filepath.Join(dir, name)
 		if slices.Contains(skip, p) {
 			continue
@@ -380,7 +384,7 @@ func dropStaleBaks(dir string) {
 		if e.IsDir() || !strings.HasSuffix(n, ".bak") {
 			continue
 		}
-		for _, std := range stdFrpcNames {
+		for _, std := range stdFrpcNames() {
 			if strings.HasPrefix(n, std+".") {
 				_ = os.Remove(filepath.Join(dir, n))
 				break

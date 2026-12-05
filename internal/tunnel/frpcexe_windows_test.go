@@ -12,7 +12,6 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"minedeck/internal/app"
 	"minedeck/internal/procutil"
 )
 
@@ -96,9 +95,9 @@ func TestBrokenExeCannotBeRemoved(t *testing.T) {
 // 说「重新下载了一次」不是真的），也不去下载；报下载到的 frpc 是坏的、缓存的压缩包删不掉，请人关掉占用它的程序或手动删掉（A56）。
 func TestOpenfrpBrokenZipCannotBeDeleted(t *testing.T) {
 	f := newFrpcFake(t)
-	zipURL := "/client/OF_t1/" + openfrpFrpcZip
+	zipURL := "/client/OF_t1/" + openfrpArchive()
 	f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, string(fakeFrpcExe())) })
-	cache := filepath.Join(app.CacheDir, "frpc", "openfrp-frpc-OF_t1.zip")
+	cache := openfrpZipCache("OF_t1")
 	writeFile(t, cache, openfrpZip(t, string(fakeFrpcExe()[:700])))
 	release := holdNoDelete(t, cache)
 	defer release()
@@ -137,9 +136,9 @@ func TestOpenfrpUnusableZipCannotBeDeleted(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFrpcFake(t)
-			zipURL := "/client/OF_t1/" + openfrpFrpcZip
+			zipURL := "/client/OF_t1/" + openfrpArchive()
 			f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, string(fakeFrpcExe())) })
-			cache := filepath.Join(app.CacheDir, "frpc", "openfrp-frpc-OF_t1.zip")
+			cache := openfrpZipCache("OF_t1")
 			writeFile(t, cache, c.zip)
 			release := holdNoDelete(t, cache)
 			defer release()

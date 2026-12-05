@@ -1,12 +1,10 @@
 package tunnel
 
 import (
-	"archive/zip"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -14,18 +12,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"minedeck/internal/app"
-	"minedeck/internal/diskguard"
 	"minedeck/internal/dl"
 	"minedeck/internal/errhint"
 	"minedeck/internal/procutil"
-	"minedeck/internal/zipguard"
 )
 
 const (
@@ -60,13 +55,6 @@ func providerOf(id string) Provider {
 	return nil
 }
 
-// errFrpcNotWindows Mac 版还没接上 frpc 的下载：服务商给的、frp 官方的这里都按 Windows 的包下（frpc_windows_amd64.zip），
-// 先拦下，不白下一个 Windows 的 exe。
-var errFrpcNotWindows = errors.New("Mac 版还不能下载 frpc：内网穿透目前只支持 Windows")
-
-// frpcDownloadable 这个平台上下不下载 frpc。是变量只为测试：下载、解压、校验那几步和平台无关，Mac 上跑测试时打开。
-var frpcDownloadable = runtime.GOOS == "windows"
-
 func frpcDir(provider string) string {
 	return filepath.Join(app.RuntimesDir, "frpc", provider)
 }
@@ -81,138 +69,26 @@ func findExe(dir string, skip ...string) string {
 	return ""
 }
 
-// isFrpcExeName 文件名像不像 frpc 的 exe（findExe 和解压后的检查用同一套规则）。
+// isFrpcExeName 文件名像不像这台设备上的 frpc 可执行文件（findExe 和解压后的检查用同一套规则）：名字里有 frpc，
+// Windows 上以 .exe 结尾，别的系统上没有扩展名。frp 的包里同时有 frpc.toml，自定义 frps 的文件夹里有隧道的 .toml，
+// 挪开的旧文件是 .bak、解压的临时文件是 .part，都带扩展名，不会被当成 frpc。
+// 不只认两个标准名：OpenFrp 的 Linux、Mac 包里的可执行文件叫什么没核对过（不能下来看），解开以后按这条规则找。
 func isFrpcExeName(name string) bool {
 	n := strings.ToLower(name)
-	return strings.HasSuffix(n, ".exe") && strings.Contains(n, "frpc")
-}
-
-// unzipDisk 解压 frpc 时查余量用的设置（是变量：测试里换 Query，造「解压到一半盘满了」）。
-var unzipDisk = diskguard.Options{AllowUnknown: true}
-
-// renameFile 解压的最后一步把临时文件改成正式名字（是变量：测试里让它半路失败）。
-var renameFile = os.Rename
-
-// unzipPart 解压时临时文件的名字：不以 .exe 结尾，findExe 认不出来。
-const unzipPart = ".minedeck-unzip-*.part"
-
-// extractZipFlat 解压 zip 并抹平目录层级（frp 发行包带一层目录），返回这次放进去的文件名。
-//
-// 以前直接往正式文件名里写，解压到一半出错（盘满、zip 坏了）就留下半截的 frpc exe，findExe 下次找到它照用，
-// 隧道一直起不来，只能手动删。现在先写成不以 .exe 结尾的临时文件，全部写完、zip 里记的 CRC 和大小都对上，
-// 再逐个改成正式名字；任何一步失败，删掉这次写出来的临时文件和已经改了名的文件，文件夹回到解压前的样子。
-// 解压前就在的同名文件（用户自己放的、以前解压出来的 LICENSE）不动、不覆盖：找不到 frpc 时才解压；
-// 换版本时同名的旧 frpc 已经先挪开了（parkFrpc），不会挡着新的。上次解压到一半程序被关掉留下的临时文件，开始前先清掉。
-func extractZipFlat(zipPath, destDir string) (_ []string, err error) {
-	zr, err := zipguard.Open(zipPath, zipguard.Default)
-	if err != nil {
-		return nil, err
+	if !strings.Contains(n, "frpc") {
+		return false
 	}
-	defer zr.Close()
-	lease, err := diskguard.Acquire(context.Background(), destDir, unzipDisk)
-	if err != nil {
-		return nil, err
+	if frpcPlat.OS == "windows" {
+		return strings.HasSuffix(n, ".exe")
 	}
-	defer lease.Close()
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
-		return nil, err
-	}
-	// 上次留下的临时文件按名字逐个比对，不用 filepath.Glob：destDir 里带 [ ] 这类字符时会被当成通配符，
-	// 匹配到旁边别的文件夹（比如 MineDeck[1] 匹配到 MineDeck1，2026-11-18 Codex 复审）
-	if ents, err := os.ReadDir(destDir); err == nil {
-		pre, suf, _ := strings.Cut(unzipPart, "*")
-		for _, e := range ents {
-			if n := e.Name(); !e.IsDir() && strings.HasPrefix(n, pre) && strings.HasSuffix(n, suf) {
-				_ = os.Remove(filepath.Join(destDir, n))
-			}
-		}
-	}
-	type part struct{ tmp, name string }
-	var parts []part
-	var placed []string // 已经改成正式名字的
-	defer func() {
-		if err == nil {
-			return
-		}
-		for _, p := range parts {
-			_ = os.Remove(p.tmp)
-		}
-		for _, n := range placed {
-			_ = os.Remove(filepath.Join(destDir, n))
-		}
-	}()
-	seen := map[string]int{} // 小写的文件名 → parts 里的位置：Windows 上不分大小写，抹平以后同名的后面那个算数（同以前）
-	for _, f := range zr.File {
-		if err := lease.Check(0); err != nil {
-			return nil, err
-		}
-		if f.FileInfo().IsDir() {
-			continue
-		}
-		base := filepath.Base(strings.ReplaceAll(f.Name, "\\", "/"))
-		if base == "" || base == "." || strings.Contains(base, "..") {
-			continue
-		}
-		if _, err := os.Lstat(filepath.Join(destDir, base)); err == nil {
-			continue
-		}
-		tmp, err := writeZipEntry(f, destDir, lease)
-		if err != nil {
-			return nil, err
-		}
-		if k, ok := seen[strings.ToLower(base)]; ok {
-			_ = os.Remove(parts[k].tmp)
-			parts[k] = part{tmp, base}
-			continue
-		}
-		seen[strings.ToLower(base)] = len(parts)
-		parts = append(parts, part{tmp, base})
-	}
-	for _, p := range parts {
-		dest := filepath.Join(destDir, p.name)
-		if _, err := os.Lstat(dest); err == nil { // 解压的这会儿冒出来的：不覆盖
-			_ = os.Remove(p.tmp)
-			continue
-		}
-		if err := renameFile(p.tmp, dest); err != nil {
-			return nil, err
-		}
-		placed = append(placed, p.name)
-	}
-	return placed, nil
-}
-
-// writeZipEntry 把 zip 里的一个文件写进 dir 下的临时文件，返回临时文件的路径；出错时不留下它。
-// CRC 对不上时读的那一步就会报错（archive/zip 读到结尾时核对）；写出来的字节数也要和 zip 里记的一样。
-func writeZipEntry(f *zip.File, dir string, lease *diskguard.Lease) (string, error) {
-	rc, err := f.Open()
-	if err != nil {
-		return "", err
-	}
-	defer rc.Close()
-	w, err := os.CreateTemp(dir, unzipPart)
-	if err != nil {
-		return "", err
-	}
-	n, err := io.Copy(lease.Writer(w), rc)
-	if cerr := w.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil && uint64(n) != f.UncompressedSize64 {
-		err = fmt.Errorf("%s 解压出来的大小不对（%d / %d 字节）", f.Name, n, f.UncompressedSize64)
-	}
-	if err != nil {
-		_ = os.Remove(w.Name())
-		return "", err
-	}
-	return w.Name(), nil
+	return filepath.Ext(n) == ""
 }
 
 // ---------- OpenFrp（基于 OpenFrp OPENAPI，接入条款要求显著署名） ----------
 
 type openfrpProvider struct{}
 
-// openfrpHTTPClient 只给 OpenFrp 的 frpc zip 下载使用。staticassets.naids.com 的腾讯 EdgeOne
+// openfrpHTTPClient 只给 OpenFrp 的 frpc 压缩包下载使用。staticassets.naids.com 的腾讯 EdgeOne
 // 会把 Go 默认 ClientHello 当机器人并返回 567；只宣告 TLS 1.3 会改变 ClientHello，实测可以过闸。
 // 这是在绕过 CDN 机器人防护，不是普通的 TLS 兼容设置。EdgeOne 随时可能把「只报 TLS 1.3 的 Go 指纹」
 // 也加进黑名单；失效时这里要重新判断，不能当成永久有效的固定配置。
@@ -254,13 +130,16 @@ type openfrpSoftwareMeta struct {
 	} `json:"data"`
 }
 
-// openfrpFrpcZip Windows amd64 定制版 frpc 的文件名（官方文档：windows 用 zip）。
-const openfrpFrpcZip = "frpc_windows_amd64.zip"
+// openfrpArchive 这台设备该下的 OpenFrp frpc 压缩包：frpc_系统_架构，Windows 用 zip、别的系统用 tar.gz。
+// 出处：OPENFRP-APIDOC 的 README 写明下载地址是 {source}/{latest_full}/{file}、文件名是 frpc_{system}_{arch}，
+// Windows 发行版用 zip、别的系统都用 tar.gz；2026-12-05 GET 软件接口，下载列表（soft）里 Windows、Linux、Mac 的 amd64 和 arm64 都在，
+// Mac 写作 darwin（README 的系统表里写成了 drawin，按接口实际给的文件名来）。
+func openfrpArchive() string { return "frpc_" + frpcPlat.key() + frpcPlat.archiveExt() }
 
 // openfrpSoftwareAPI 查 OpenFrp 客户端最新版本和下载源的接口。
 const openfrpSoftwareAPI = "https://api.openfrp.net/commonQuery/get?key=software"
 
-// openfrpFrpcURLs 按官方文档拼下载地址：{source}/{latest_full}/frpc_windows_amd64.zip。
+// openfrpFrpcURLs 按官方文档拼下载地址：{source}/{latest_full}/{这台设备的压缩包}（openfrpArchive）。
 // latest_full 和下载源两端的斜杠去掉。不拼不带版本的地址，那个路径会 404。
 // 下回来的 frpc 没有哈希可对、却是要运行的程序，所以下载源只认 https 的，别的跳过，一个都不剩就报错。
 // latest_full 还要拼进缓存文件名（openfrpZipCache），只认字母、数字和 ._-（frpcVerOK）。
@@ -283,7 +162,7 @@ func openfrpFrpcURLs(meta openfrpSoftwareMeta) ([]string, error) {
 			notHTTPS = append(notHTTPS, base)
 			continue
 		}
-		urls = append(urls, base+"/"+full+"/"+openfrpFrpcZip)
+		urls = append(urls, base+"/"+full+"/"+openfrpArchive())
 	}
 	if len(urls) == 0 && len(notHTTPS) > 0 {
 		return nil, fmt.Errorf("OpenFrp 给的下载地址都不是 https 的，不下载：%s", strings.Join(notHTTPS, "、"))
@@ -299,10 +178,10 @@ func openfrpLatestFull(meta openfrpSoftwareMeta) string {
 	return strings.Trim(strings.TrimSpace(meta.Data.LatestFull), "/")
 }
 
-// openfrpZipCache OpenFrp 的 frpc zip 缓存在哪。文件名带上 latest_full（调用前已经查过字符，见 openfrpFrpcURLs）：
-// dl.Fetch 对没有哈希的文件只看大小，固定名字的话，换了版本、删掉 frpc 想升级时用的还是旧 zip。
+// openfrpZipCache OpenFrp 的 frpc 压缩包缓存在哪。文件名带上 latest_full（调用前已经查过字符，见 openfrpFrpcURLs）：
+// dl.Fetch 对没有哈希的文件只看大小，固定名字的话，换了版本、删掉 frpc 想升级时用的还是旧包。
 func openfrpZipCache(full string) string {
-	return filepath.Join(app.CacheDir, "frpc", "openfrp-frpc-"+full+".zip")
+	return filepath.Join(app.CacheDir, "frpc", "openfrp-"+full+"-"+openfrpArchive())
 }
 
 // openfrpVersionName OpenFrp 的 frpc 的版本记录（见 readFrpcStamp）。文件名不像 exe，findExe 不会把它当成客户端。
@@ -345,7 +224,7 @@ func openfrpLatest(ctx context.Context) (frpcRelease, error) {
 	zipPath := openfrpZipCache(full)
 	return frpcRelease{
 		ver:  full,
-		file: openfrpFrpcZip,
+		file: openfrpArchive(),
 		fetch: func(ctx context.Context, con *procutil.Console) error {
 			return openfrpDownloadZip(ctx, con, urls, zipPath)
 		},
@@ -362,9 +241,14 @@ func openfrpLatest(ctx context.Context) (frpcRelease, error) {
 	}, nil
 }
 
-// openfrpManual 自动下载一直不成时手动放的办法（见 frpcChannel.manual）。
+// openfrpManual 自动下载一直不成时手动放的办法（见 frpcChannel.manual）。包里的可执行文件叫什么只在 Windows amd64 上核对过
+// （frpc_windows_amd64.exe），别的平台说「里面的 frpc」。
 func openfrpManual(dir string) string {
-	return fmt.Sprintf("可以自己从 OpenFrp 官网下载 %s，把里面的 frpc_windows_amd64.exe 放入 %s 文件夹", openfrpFrpcZip, dir)
+	inside := "frpc"
+	if frpcPlat == (frpcPlatform{"windows", "amd64"}) {
+		inside = "frpc_windows_amd64.exe"
+	}
+	return fmt.Sprintf("可以自己从 OpenFrp 官网下载 %s，把里面的 %s 放入 %s 文件夹", openfrpArchive(), inside, dir)
 }
 
 // readOpenfrpVersion 运行 frpc -v。官方客户端是 UPX 压过的，版本号不在文件明文里，只能问它自己。
@@ -405,9 +289,9 @@ func openfrpVersionFromOutput(out []byte) string {
 	return ""
 }
 
-// openfrpInstall 下载（或复用缓存的）zip、解压、挑出 frpc；skip 见 usableFrpc。
-// 这个 zip 没有哈希可对：能解压、里面的 frpc 却是坏的时，以前每次启动都删掉 frpc、再从同一个缓存的 zip 解压出同样坏的一份，
-// 一直循环（A56）。现在解压出来的 frpc 坏了就连同缓存的 zip 一起删掉，重新下载一次；还是坏的就停下报错。
+// openfrpInstall 下载（或复用缓存的）压缩包、解压、挑出 frpc；skip 见 usableFrpc。
+// 这个包没有哈希可对：能解压、里面的 frpc 却是坏的时，以前每次启动都删掉 frpc、再从同一个缓存的包解压出同样坏的一份，
+// 一直循环（A56）。现在解压出来的 frpc 坏了就连同缓存的包一起删掉，重新下载一次；还是坏的就停下报错。
 func openfrpInstall(ctx context.Context, con *procutil.Console, urls []string, zipPath, dir string, skip []string) (string, error) {
 	for try := 1; ; try++ {
 		exe, bad, err := openfrpFetchExtract(ctx, con, urls, zipPath, dir, skip)
@@ -423,15 +307,15 @@ func openfrpInstall(ctx context.Context, con *procutil.Console, urls []string, z
 }
 
 // openfrpFetchExtract 下载一次、解压一次、挑出 frpc。解压出来的 frpc 是坏的时，bad 说明是哪个、怎么坏的（这时 exe 为空）。
-// 这个 zip 没有哈希可对，dl.Fetch 下次见它够大就直接复用：解压不了、里面的 frpc 是坏的、或者里面没有 frpc 的，删掉，下次重新下载；
+// 这个包没有哈希可对，dl.Fetch 下次见它够大就直接复用：解压不了、里面的 frpc 是坏的、或者里面没有 frpc 的，删掉，下次重新下载；
 // 删不掉的照实报出来（dropZipCache）。
-// frpc 解压出来又被杀毒软件删了的（errFrpcGone）不算 zip 坏了，留着。
+// frpc 解压出来又被杀毒软件删了的（errFrpcGone）不算包坏了，留着。
 func openfrpFetchExtract(ctx context.Context, con *procutil.Console, urls []string, zipPath, dir string, skip []string) (exe, bad string, err error) {
 	if err := openfrpDownloadZip(ctx, con, urls, zipPath); err != nil {
 		_ = os.MkdirAll(dir, 0o755) // 提示里叫人把 exe 放进这个文件夹，先建好
 		return "", "", frpcFetchFailed("下载 OpenFrp 的 frpc 没成", err, openfrpManual(dir))
 	}
-	names, err := extractZipFlat(zipPath, dir)
+	names, err := extractFlat(zipPath, dir)
 	if err != nil {
 		return "", "", alsoDropZip(err, zipPath)
 	}
@@ -550,7 +434,7 @@ func dropBadExtracted(con *procutil.Console, dir string, names []string) (bad st
 		if c.changing {
 			noteFrpcChanging(con, n)
 		}
-		if c.state == exeTruncated || c.state == exeNotPE {
+		if c.state == exeTruncated || c.state == exeNotProgram {
 			if bad == "" {
 				bad = fmt.Sprintf("%s（%s）", n, c.why)
 			}
@@ -606,12 +490,35 @@ func (customProvider) ID() string { return "custom" }
 
 const frpVersion = "0.61.1"
 
-// frpSHA256 为 frp_0.61.1_windows_amd64.zip 的官方 SHA-256，取自 fatedier/frp
-// v0.61.1 Release 附带的 frp_sha256_checksums.txt。下载走国内加速镜像也必须
-// 过这道校验，镜像被投毒/劫持时直接拒收（升级 frpVersion 时须同步更新）。是变量只为测试能换成假 zip 的哈希。
-var frpSHA256 = "e0094cd0baf03d5ff9ce9739199406871ad8788cf51e766f00ad3a9e7a836f3a"
+// frpSHA256 frp 官方 v0.61.1 各平台发行包的 SHA-256，键是「系统_架构」（frpcPlatform.key）。
+// 照官方 Release 附带的 frp_sha256_checksums.txt 抄的（https://github.com/fatedier/frp/releases/download/v0.61.1/frp_sha256_checksums.txt，
+// 2026-12-05 核对；Windows amd64 那一条和以前写死的一样）。下载走国内加速镜像也必须过这道校验，镜像被投毒、劫持时直接拒收。
+// 升级 frpVersion 时整张表一起换。是变量只为测试能换成假包的哈希。
+var frpSHA256 = map[string]string{
+	"windows_amd64": "e0094cd0baf03d5ff9ce9739199406871ad8788cf51e766f00ad3a9e7a836f3a",
+	"windows_arm64": "099914b6f66b1d983a9402e3a9a116bccc683c877f6dbfbbb5c0f171b584675f",
+	"linux_amd64":   "bff260b68ca7b1461182a46c4f34e9709ba32764eed30a15dd94ac97f50a2c40",
+	"linux_arm64":   "af6366f2b43920ebfe6235dba6060770399ed1fb18601e5818552bd46a7621f8",
+	"darwin_amd64":  "403a0ee5e92f083a863d984b7af1e9d70ba2aaa28e87f42f1fe085adf76b8491",
+	"darwin_arm64":  "3e65f13a17a284bd6013e6bb6856bc2720074cea6094cc446c1f4c3932154c2d",
+}
 
+// frpPackage 这台设备该下的 frp 官方发行包：frp_版本_系统_架构，Windows 用 zip、别的系统用 tar.gz（同 frp 仓库的 package.sh），
+// 和它的 SHA-256。表里没有这个平台的返回 false。
+func frpPackage() (file, sum string, ok bool) {
+	sum, ok = frpSHA256[frpcPlat.key()]
+	return fmt.Sprintf("frp_%s_%s%s", frpVersion, frpcPlat.key(), frpcPlat.archiveExt()), sum, ok
+}
+
+// customManual 自动下载一直不成时手动放的办法：frp 官方的包里，frpc 就叫 frpc（Windows 上 frpc.exe）。
+func customManual(file, dir string) string {
+	return fmt.Sprintf("可以自己从 frp 的 GitHub 发布页下载 %s，把里面的 %s 放入 %s 文件夹", file, frpcPlat.exe("frpc"), dir)
+}
+
+// EnsureFrpc 自定义 frps 用 frp 官方固定版本的 frpc，不跟着换版本：文件夹里有能用的就用，没有就按平台下载、核对 SHA-256、解压。
 func (customProvider) EnsureFrpc(con *procutil.Console) (string, error) {
+	unlock := lockFrpc("custom")
+	defer unlock()
 	dir := frpcDir("custom")
 	exe, skip, err := usableFrpc(dir, con, true)
 	if err != nil || exe != "" {
@@ -620,31 +527,27 @@ func (customProvider) EnsureFrpc(con *procutil.Console) (string, error) {
 	if !frpcDownloadable {
 		return "", errFrpcNotWindows
 	}
-	con.Append("[MineDeck] 下载标准版 frp 客户端 ...")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	file, sum, ok := frpPackage()
+	if !ok {
+		return "", errNoFrpcBuild(frpcPlat)
+	}
+	con.Append(fmt.Sprintf("[MineDeck] 下载 frp 官方的 frpc（%s）...", file))
+	ctx, cancel := context.WithTimeout(context.Background(), frpcFreshTimeout)
 	defer cancel()
-	file := fmt.Sprintf("frp_%s_windows_amd64.zip", frpVersion)
 	ghPath := fmt.Sprintf("https://github.com/fatedier/frp/releases/download/v%s/%s", frpVersion, file)
-	// 国内加速镜像优先，最后直连。这里的跳转不限 https：下回来的 zip 要对上官方的 SHA-256（frpSHA256），内容换不了；
+	// 国内加速镜像优先，最后直连。这里的跳转不限 https：下回来的包要对上官方的 SHA-256（frpSHA256），内容换不了；
 	// 国内镜像可能跳到 http 的地址，限了反而下不下来
-	urls := dl.GHMirrors(ghPath)
-	zipPath := filepath.Join(app.CacheDir, "frpc", file)
-	if err := dl.Fetch(ctx, dl.Request{URLs: urls, Dest: zipPath, SHA256: frpSHA256, MinSize: 1 << 20}, nil); err != nil {
-		wrapErr := fmt.Errorf("下载 frp 客户端失败（可手动将 frpc.exe 放入 %s）: %w", dir, err)
-		if isLocalIOHint(err) {
-			return "", wrapErr
-		}
-		return "", errhint.Wrap(wrapErr, frpcDownloadHint)
+	pkg := filepath.Join(app.CacheDir, "frpc", file)
+	if err := dl.Fetch(ctx, dl.Request{URLs: dl.GHMirrors(ghPath), Dest: pkg, SHA256: sum, MinSize: 1 << 20}, nil); err != nil {
+		_ = os.MkdirAll(dir, 0o755)
+		return "", frpcFetchFailed("下载 frp 官方的 frpc 没成", err, customManual(file, dir))
 	}
-	names, err := extractZipFlat(zipPath, dir)
+	// 这个包核对过官方的 SHA-256，解压失败不是它坏了（多半是盘满），留着，下次不用重新下载
+	names, err := extractFlat(pkg, dir)
 	if err != nil {
 		return "", err
 	}
-	exe, err = frpcAfterExtract(dir, names, skip, fmt.Errorf("frp 解压后未找到 frpc.exe"))
-	if err != nil {
-		return "", err
-	}
-	return exe, nil
+	return frpcAfterExtract(dir, names, skip, fmt.Errorf("frp 的包里没有找到 frpc"))
 }
 
 // frpTokenEnv 自定义 frps 的 token 放在 frpc 进程的这个环境变量里。

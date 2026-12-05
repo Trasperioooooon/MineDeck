@@ -51,7 +51,7 @@ func newTLSSource(t *testing.T, maxTLS uint16, h http.HandlerFunc) *tlsSource {
 	return s
 }
 
-func (s *tlsSource) zipURL() string { return s.srv.URL + "/client/OF_t1/" + openfrpFrpcZip }
+func (s *tlsSource) zipURL() string { return s.srv.URL + "/client/OF_t1/" + openfrpArchive() }
 
 // httptestCert httptest 起的 https 服务器共用的那张自带测试证书。哪天不是同一张了，下面的下载用例都会因为证书对不上失败，不会悄悄通过。
 func httptestCert(t *testing.T) *x509.Certificate {
@@ -90,7 +90,7 @@ func installOpenfrpFrom(t *testing.T, ctx context.Context, zipURLs ...string) (d
 	con := procutil.NewConsole()
 	base := t.TempDir()
 	dir = filepath.Join(base, "runtimes", "frpc", "openfrp")
-	exe, err = openfrpInstall(ctx, con, zipURLs, filepath.Join(base, "cache", "frpc", "openfrp-frpc-OF_t1.zip"), dir, nil)
+	exe, err = openfrpInstall(ctx, con, zipURLs, filepath.Join(base, "cache", "frpc", "openfrp-OF_t1-"+openfrpArchive()), dir, nil)
 	return dir, exe, strings.Join(con.Lines(), "\n"), err
 }
 
@@ -226,7 +226,7 @@ func testZipFallsBackOnceWhenBothHandshakesFail(t *testing.T) {
 		resetAfterHello(c)
 	})
 
-	_, _, lines, err := installOpenfrpFrom(t, t.Context(), peer+"client/OF_t1/"+openfrpFrpcZip)
+	_, _, lines, err := installOpenfrpFrom(t, t.Context(), peer+"client/OF_t1/"+openfrpArchive())
 	if err == nil || strings.Count(err.Error(), "两种连接方式都试过了") != 1 {
 		t.Fatalf("应报两种方式都试过了：%v", err)
 	}

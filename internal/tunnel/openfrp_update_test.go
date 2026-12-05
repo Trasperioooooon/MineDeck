@@ -32,7 +32,7 @@ func useFrpcMemo(t *testing.T, latestTTL, failTTL, retryAfter time.Duration) {
 func installOpenfrpOld(t *testing.T, f *frpcFake, newZip []byte) (exe, oldBody string) {
 	t.Helper()
 	oldBody = string(fakeFrpcExe()) + "旧版"
-	f.set(func(f *frpcFake) { f.files["/client/OF_t1/"+openfrpFrpcZip] = openfrpZip(t, oldBody) })
+	f.set(func(f *frpcFake) { f.files["/client/OF_t1/"+openfrpArchive()] = openfrpZip(t, oldBody) })
 	exe, err := (openfrpProvider{}).EnsureFrpc(procutil.NewConsole())
 	if err != nil || readFile(t, exe) != oldBody {
 		t.Fatalf("先装上旧版：%s %v", exe, err)
@@ -43,7 +43,7 @@ func installOpenfrpOld(t *testing.T, f *frpcFake, newZip []byte) (exe, oldBody s
 	f.set(func(f *frpcFake) {
 		f.full = "OF_t2"
 		if newZip != nil {
-			f.files["/client/OF_t2/"+openfrpFrpcZip] = newZip
+			f.files["/client/OF_t2/"+openfrpArchive()] = newZip
 		}
 	})
 	return exe, oldBody
@@ -85,7 +85,7 @@ func TestOpenfrpStaleClientIsReplaced(t *testing.T) {
 func TestOpenfrpUnreadableVersionIsReplaced(t *testing.T) {
 	f := newFrpcFake(t)
 	body := string(fakeFrpcExe()) + "新下的"
-	f.set(func(f *frpcFake) { f.files["/client/OF_t1/"+openfrpFrpcZip] = openfrpZip(t, body) })
+	f.set(func(f *frpcFake) { f.files["/client/OF_t1/"+openfrpArchive()] = openfrpZip(t, body) })
 	exe := filepath.Join(frpcDir("openfrp"), "frpc_windows_amd64.exe")
 	writeFile(t, exe, fakeFrpcExe())
 	asked := 0
@@ -111,7 +111,7 @@ func TestOpenfrpProbedOldVersionIsReplaced(t *testing.T) {
 	f := newFrpcFake(t)
 	body := string(fakeFrpcExe()) + "新下的"
 	f.set(func(f *frpcFake) {
-		f.files["/client/OF_t1/"+openfrpFrpcZip] = openfrpZip(t, body)
+		f.files["/client/OF_t1/"+openfrpArchive()] = openfrpZip(t, body)
 	})
 	exe := filepath.Join(frpcDir("openfrp"), "frpc.exe")
 	writeFile(t, exe, append(fakeFrpcExe(), "人手放的旧的"...))
@@ -169,7 +169,7 @@ func TestOpenfrpReplaceDownloadFailureFallsBack(t *testing.T) {
 	frpcReplaceTimeout = 500 * time.Millisecond
 	t.Cleanup(func() { frpcReplaceTimeout = oldTimeout })
 	useFrpcMemo(t, 0, 0, 30*time.Minute)
-	zipURL := "/client/OF_t2/" + openfrpFrpcZip
+	zipURL := "/client/OF_t2/" + openfrpArchive()
 
 	con := procutil.NewConsole()
 	start := time.Now()

@@ -439,7 +439,7 @@ func TestLastErrorTruncatesByRune(t *testing.T) {
 // frpc 跑起来时清掉上一次的失败原因；没报错就自己退出时，记一条「意外退出」（卡片上看得到，不用点开日志）。
 func TestUnexpectedExitShownAsLastError(t *testing.T) {
 	if runtime.GOOS != "windows" {
-		t.Skip("frpc 结构检查只认 Windows PE 程序（Mac 版 frpc 见 D01）")
+		t.Skip("借系统的 ping 冒充 frpc，用例里平台钉成 Windows（见 TestMain），别的系统上的 ping 过不了 frpc 的结构检查")
 	}
 	tempBase(t)
 	ping, err := exec.LookPath("ping") // 替 frpc：参数不对，马上退出
