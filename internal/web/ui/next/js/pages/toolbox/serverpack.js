@@ -49,6 +49,8 @@ function sameList(a, b) {
   return x.length === y.length && x.every((v, i) => v === y[i]);
 }
 
+const defaultOpts = () => ({ stripResourcePacks: true, stripShaders: true, promoteWorld: true });
+
 function sameOpts(a, b) {
   return !!a && !!b && a.stripResourcePacks === b.stripResourcePacks && a.stripShaders === b.stripShaders && a.promoteWorld === b.promoteWorld;
 }
@@ -63,7 +65,7 @@ export function mountServerPack(ctx) {
     taskWhat: "", // analyze、verify、build
     snap: null, // 正在跑的任务快照
     choices: {}, // 文件名 → 是否禁用（只记和默认不一样的）
-    opts: { stripResourcePacks: true, stripShaders: true, promoteWorld: true },
+    opts: defaultOpts(),
     eula: false,
     xmx: 4096,
     wait: 10,
@@ -145,17 +147,23 @@ export function mountServerPack(ctx) {
     try { sessionStorage.setItem(SS_KEY, sid); } catch { /* ignore */ }
   }
 
+  // 这次转换没了（过期、换了新的）：跟着它的选择一起清掉，EULA 回到默认关着（设计说明第三节），「已保存」也不留着
   function forget() {
     st.sid = "";
     st.view = null;
     st.choices = {};
+    st.opts = defaultOpts();
+    st.eula = false;
+    st.savedPath = "";
     try { sessionStorage.removeItem(SS_KEY); } catch { /* ignore */ }
   }
 
-  function discardOld() {
-    if (!st.sid || (st.view && st.view.busy)) return;
-    ctx.api.post(`/api/toolbox/serverpack/${encodeURIComponent(st.sid)}/discard`, {}, { keepalive: true }).catch(() => {});
+  // 新的一次转换建好了才丢掉上一次的：新来源被拒（没有 mods、原版包、已经是服务端包）时上一次的照旧能用。后端也只留最近两次。
+  function adopt(sid) {
+    const old = st.sid;
     forget();
+    remember(sid);
+    if (old && old !== sid) ctx.api.post(`/api/toolbox/serverpack/${encodeURIComponent(old)}/discard`, {}, { keepalive: true }).catch(() => {});
   }
 
   function watchTask(taskId, what) {
@@ -261,7 +269,6 @@ export function mountServerPack(ctx) {
 
   async function startUpload(file) {
     if (!file || busy()) return;
-    discardOld();
     st.uploading = true;
     st.upPct = 0;
     st.err = null;
@@ -278,7 +285,7 @@ export function mountServerPack(ctx) {
       });
       if (destroyed) return;
       st.uploading = false;
-      remember(res.session);
+      adopt(res.session);
       watchTask(res.taskId, "analyze");
       renderStep();
     } catch (e) {
@@ -295,11 +302,10 @@ export function mountServerPack(ctx) {
     try {
       const res = await ctx.api.post("/api/pickdir", { title: "选择客户端的游戏文件夹（.minecraft 或版本文件夹）" });
       if (!res || !res.path || destroyed) return;
-      discardOld();
       st.err = null;
       const r = await ctx.api.post("/api/toolbox/serverpack/analyze", { source: "folder", path: res.path });
       if (destroyed) return;
-      remember(r.session);
+      adopt(r.session);
       watchTask(r.taskId, "analyze");
       renderStep();
     } catch (e) {

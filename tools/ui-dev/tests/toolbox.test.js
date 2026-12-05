@@ -454,6 +454,46 @@ module.exports = {
     await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
   },
 
+  "整合包转服务端包：连着转第二个包时 EULA 和「已保存」不留着；新来源被拒时上一次的转换还在": async t => {
+    t.allowErrors = true; // 被拒的上传是 400
+    const page = await t.open("#/toolbox/serverpack");
+    const upload = name => page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name, mimeType: "application/zip", buffer: Buffer.from("PK") });
+    const next = () => page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await upload("第一个.mrpack");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    await next();
+    await page.click("#sp-eula .k-sw");
+    await next();
+    await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "验证通过", 15000);
+    await next();
+    await next();
+    await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "生成后显示结果", 15000);
+    await page.click('.tb-sp4 .tb-spdrop:has-text("存入本机文件夹")');
+    await t.until(() => page.locator('.tb-sp4 .tb-env:has-text("已保存")').isVisible(), "存好以后显示已保存");
+    const first = Object.keys(t.mock.state.toolbox.sp.sessions)[0];
+    for (let i = 0; i < 3; i++) await page.click(".tb-nav .wbtn-back");
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "退回第 1 步");
+
+    await t.state({ toolbox: { spRejectUpload: "这已经是服务端包了，不用转换，可以直接在「导入整合包」里导入" } });
+    await upload("服务端包.zip");
+    await t.until(() => page.locator(".tb-sp1 .tb-wrow.is-err").isVisible(), "新来源被拒时应说原因");
+    t.ok(!!t.mock.state.toolbox.sp.sessions[first], "新来源被拒时上一次的转换不该先被删掉");
+    t.ok(await page.locator('.tb-sp1 .tb-rnone:has-text("已分析完成")').isVisible(), "上一次的整合包还在右边，可以接着用");
+
+    await t.state({ toolbox: { spRejectUpload: "" } });
+    await upload("第二个.mrpack");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "第二个包分析完进第 2 步", 15000);
+    await t.until(() => !t.mock.state.toolbox.sp.sessions[first], "新的建好以后才丢掉上一次的");
+    await next();
+    await t.until(() => page.locator(".tb-sp3").isVisible(), "进第 3 步");
+    t.eq(await page.locator("#sp-eula .k-sw").getAttribute("aria-checked"), "false", "第二个包的「同意 Minecraft EULA」应默认关着");
+    t.eq(await page.locator(".tb-nav .wbtn-next").getAttribute("aria-disabled"), "true", "没同意 EULA 时开始验证应 hold");
+    await page.click('.tb-sp3 .tb-tbtn:has-text("跳过验证")');
+    await t.until(() => page.locator(".tb-sp4").isVisible(), "跳到第 4 步");
+    t.eq(await page.locator('.tb-sp4 .tb-env:has-text("已保存")').count(), 0, "不该留着上一个包的「已保存」");
+  },
+
   "整合包转服务端包：局域网灰掉本机操作，验证不通过显示原因，改分类后标已改动": async t => {
     await t.state({ local: false, toolbox: { spVerifyPass: false } });
     const page = await t.open("#/toolbox/serverpack");
