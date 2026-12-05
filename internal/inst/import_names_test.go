@@ -229,7 +229,7 @@ func TestModpackImportFailureDropsResultWarnings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sn := waitImportTask(t, m, id)
+	sn := waitTask(t, m, id)
 	if sn.Err == "" || !strings.Contains(strings.Join(sn.Log, "\n"), "只差大小写") {
 		t.Fatalf("应走到写这些结果的地方、随后失败：%+v", sn)
 	}

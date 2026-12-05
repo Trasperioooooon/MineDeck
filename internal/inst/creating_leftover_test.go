@@ -191,7 +191,7 @@ func TestFailedImportInNewRootKeepsNeighbourOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := waitImportTask(t, m, id); !strings.Contains(s.Err, "世界文件夹") {
+	if s := waitTask(t, m, id); !strings.Contains(s.Err, "世界文件夹") {
 		t.Fatalf("应因为世界文件夹指到外面而失败：%+v", s)
 	}
 	if ents, _ := os.ReadDir(root); len(ents) != 1 {
@@ -552,7 +552,7 @@ func TestModpackImportInterruptedLeavesListedLeftover(t *testing.T) {
 		t.Fatal("重开以后应列在「没建完的文件夹」里")
 	}
 	release()
-	if sn := waitImportTask(t, m, id); sn.Err != "" {
+	if sn := waitTask(t, m, id); sn.Err != "" {
 		t.Fatalf("放行以后导入应完成：%+v", sn)
 	}
 	if pathExists(filepath.Join(dir, CreatingMarker)) || listedAfterRestart(dir) {
@@ -623,7 +623,7 @@ func TestModpackImportCleanupFailureKeepsMarker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sn := waitImportTask(t, m, id)
+	sn := waitTask(t, m, id)
 	if held == nil {
 		t.Fatalf("没走到收尾：%+v", sn)
 	}
@@ -1087,7 +1087,7 @@ func TestImportFailedBeforeMarkerKeepsOthersFolder(t *testing.T) {
 	}
 	defer held.Close()
 	release()
-	sn := waitImportTask(t, m, id)
+	sn := waitTask(t, m, id)
 	if !strings.Contains(sn.Err, "清理半成品失败") || !strings.Contains(sn.Err, "不是这次建的") || !sn.CleanupFailed {
 		t.Fatalf("失败原因里要照实说文件夹没删、记上 cleanupFailed：%q %v", sn.Err, sn.CleanupFailed)
 	}
@@ -1166,7 +1166,7 @@ func TestServerImportAndCreateCleanupFailureKeepMarker(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sn := waitImportTask(t, m, id)
+		sn := waitTask(t, m, id)
 		check(t, dirOf(), sn)
 	})
 
@@ -1178,7 +1178,7 @@ func TestServerImportAndCreateCleanupFailureKeepMarker(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sn := waitImportTask(t, m, id)
+		sn := waitTask(t, m, id)
 		check(t, dirOf(), sn)
 	})
 }
@@ -1231,7 +1231,7 @@ func TestCreateDirAppearedAfterReserveLeftAlone(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				sn := waitImportTask(t, m, id)
+				sn := waitTask(t, m, id)
 				var dir string
 				select {
 				case dir = <-placed:

@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
@@ -249,32 +248,22 @@ func TestImportServerArchiveFailCleansUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(60 * time.Second)
-	for {
-		s := m.Tasks.Get(id).Snapshot()
-		if s.Ended {
-			if s.Err == "" || !strings.Contains(s.Err, "世界文件夹") {
-				t.Fatalf("应因为世界文件夹指到外面而失败：%+v", s)
-			}
-			if s.Kind != "server-in" {
-				t.Fatalf("任务的 kind 应是 server-in：%q", s.Kind)
-			}
-			ents, err := os.ReadDir(app.ServersDir)
-			if err != nil && !os.IsNotExist(err) {
-				t.Fatal(err)
-			}
-			if len(ents) != 0 {
-				t.Fatalf("任务显示失败时，半成品文件夹应已删掉：%v", ents)
-			}
-			if _, err := m.Get("坏服"); err == nil {
-				t.Fatal("失败的导入不该留在列表里")
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("任务超时未结束：%+v", s)
-		}
-		time.Sleep(time.Millisecond)
+	s := waitTask(t, m, id)
+	if s.Err == "" || !strings.Contains(s.Err, "世界文件夹") {
+		t.Fatalf("应因为世界文件夹指到外面而失败：%+v", s)
+	}
+	if s.Kind != "server-in" {
+		t.Fatalf("任务的 kind 应是 server-in：%q", s.Kind)
+	}
+	ents, err := os.ReadDir(app.ServersDir)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if len(ents) != 0 {
+		t.Fatalf("任务显示失败时，半成品文件夹应已删掉：%v", ents)
+	}
+	if _, err := m.Get("坏服"); err == nil {
+		t.Fatal("失败的导入不该留在列表里")
 	}
 }
 
@@ -575,7 +564,7 @@ func TestServerImportFailureDropsResultWarnings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sn := waitImportTask(t, m, id)
+	sn := waitTask(t, m, id)
 	if sn.Err == "" {
 		t.Fatalf("应失败：%+v", sn)
 	}

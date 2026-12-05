@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"minedeck/internal/app"
 	"minedeck/internal/mcsrc"
@@ -133,19 +132,12 @@ func TestAdoptCopyModeLeavesSourceUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AdoptAsync(copy) 失败: %v", err)
 	}
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		sn := m.Tasks.Get(id).Snapshot()
-		if sn.Ended {
-			if sn.Err != "" {
-				t.Fatalf("复制接管任务失败: %+v", sn)
-			}
-			if len(sn.Steps) != 4 || sn.Steps[0].Name != "复制服务器文件" {
-				t.Fatalf("复制接管步骤不对: %+v", sn)
-			}
-			break
-		}
-		time.Sleep(30 * time.Millisecond)
+	sn := waitTask(t, m, id)
+	if sn.Err != "" {
+		t.Fatalf("复制接管任务失败: %+v", sn)
+	}
+	if len(sn.Steps) != 4 || sn.Steps[0].Name != "复制服务器文件" {
+		t.Fatalf("复制接管步骤不对: %+v", sn)
 	}
 	got, err := m.Get("复制接管服")
 	if err != nil {

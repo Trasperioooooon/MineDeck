@@ -12,13 +12,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/dl"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
-	"minedeck/internal/tasks"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -54,22 +52,6 @@ func stubWaterfallDownloads(t *testing.T) {
 			return nil, fmt.Errorf("测试不应联网请求：%s", r.URL.String())
 		}
 	})
-}
-
-func waitImportTask(t *testing.T, m *Manager, id string) tasks.Snapshot {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		tk := m.Tasks.Get(id)
-		if tk != nil {
-			if sn := tk.Snapshot(); sn.Ended {
-				return sn
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("等待导入任务 %s 结束超时", id)
-	return tasks.Snapshot{}
 }
 
 func testPendingPack(t *testing.T) *modpack.Pack {
@@ -111,7 +93,7 @@ func TestImportModpackPendingClearedOnFailOrCancel(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sn := waitImportTask(t, m, id)
+		sn := waitTask(t, m, id)
 		if sn.Err == "" || sn.Cancelled {
 			t.Fatalf("应按失败结束：%+v", sn)
 		}
@@ -148,7 +130,7 @@ func TestImportModpackPendingClearedOnFailOrCancel(t *testing.T) {
 			t.Fatal(err)
 		}
 		idCh <- id
-		sn := waitImportTask(t, m, id)
+		sn := waitTask(t, m, id)
 		if !sn.Cancelled {
 			t.Fatalf("应按已取消结束：%+v", sn)
 		}
@@ -172,7 +154,7 @@ func TestImportModpackPendingClearedOnFailOrCancel(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sn := waitImportTask(t, m, id)
+		sn := waitTask(t, m, id)
 		if sn.Err != "" || sn.Result != "成功服" {
 			t.Fatalf("应成功完成：%+v", sn)
 		}
