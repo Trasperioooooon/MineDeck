@@ -543,7 +543,7 @@ func natfrpLatest(ctx context.Context) (frpcRelease, error) {
 // natfrpRequest 核对接口给的这一项，拼出下载请求：
 //   - 地址只认 https 的，下载时的跳转也只跟 https 的；
 //   - 哈希按长度认：32 位十六进制按 MD5、64 位按 SHA-256，别的不下载。官方文档只写了「下载文件哈希值」，没写是哪种算法；
-//     2026-12-05 接口给的都是 32 位，按长度推断是 MD5（未确认）。MD5 防得住传坏、防不住有意伪造，所以地址和跳转都要 https；
+//     2026-12-05 接口给的都是 32 位；当天下了一份 frpc_linux_amd64 核对过，就是整个文件的 MD5。MD5 防得住传坏、防不住有意伪造，所以地址和跳转都要 https；
 //   - 大小要有、不能太大，下回来的不能比它小；
 //   - 版本号只有字母、数字和 ._-：要拼进缓存的文件夹名。缓存的文件名用官方的叫法，不取地址里的。
 func natfrpRequest(ver string, b natfrpBuild) (dl.Request, error) {
