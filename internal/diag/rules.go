@@ -5,8 +5,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"minedeck/internal/mclog"
 )
 
 // rules 规则库第一版（设计文档 §5.3 的 13 类），按顺序检查。每条规则都有 testdata 里的正例和反例。
@@ -149,7 +147,7 @@ var (
 
 // 「不影响启动」的 invalid dist（作者 12-05 定的，搬自整合包转服务端包的开服验证，原来只放过 PlayerEngine 一个模组）：
 // 双端的模组和库在专用服务器上常会去碰客户端的类，碰不到就跳过、服务器照常启动。认两种跳过：
-//   - mixin 找不到目标类、跳过了这个 mixin：「@Mixin target <类> was not found <配置>.json:<mixin>」；
+//   - mixin 找不到目标类、跳过了这个 mixin：WARN 级的「@Mixin target <类> was not found <配置>.json:<mixin>」；
 //   - 事件总线找不到父类、跳过了这个类：「Could not find parent <父类> for class <类>」（随后那行 ClassNotFoundException 也算）。
 //
 // 一行「Attempted to load class <类> for invalid dist」，后面 benignWindow 行以内就说了跳过同一个类的，才算不影响启动
@@ -157,8 +155,15 @@ var (
 // 先被某个库的 mixin 探过、跳过了，后来又被一个真装错的客户端模组加载、崩掉，是常有的（2026-12-05 真机开服验证
 // 香草纪元时就是这样：Forgified Fabric 的界面 API 先跳过了 Screen，随后 searchonmcmod 加载 Screen 崩了），
 // 后面那次跟的是堆栈，照常报。只有「Error loading class」、后面没说跳过的也照常报。
+//
+// 2026-12-06 复审整改收紧了三处：mixin 的说法只认 WARN 级（Mixin 开了 mixin.debug.targets 时找不到目标类打的是 ERROR，
+// 随后抛 InvalidMixinException，配置是 required 的就崩服；没开时是 WARN、跳过——见 Mixin 的 MixinInfo.handleTargetError）；
+// 说了跳过、后面紧跟着同一个 mixin（或配置、目标类）的 InvalidMixinException、MixinPrepareError 的不算；往后找时遇到
+// 新的一行 invalid dist（别的模组又去碰了，不是 mixin 那行「Error loading class」的回显）就停，不借别人的「跳过」。
 var (
-	mixinSkipRe  = regexp.MustCompile(`@Mixin target (\S+) was not found`)
+	mixinSkipRe  = regexp.MustCompile(`@Mixin target (\S+) was not found(?: (\S+))?`)
+	mixinFatalRe = regexp.MustCompile(`InvalidMixinException|MixinPrepareError`)
+	loadEchoRe   = regexp.MustCompile(`Error loading class: (\S+)`)
 	eventSkipRe  = regexp.MustCompile(`Could not find parent (\S+) for class (\S+)`)
 	classNotFdRe = regexp.MustCompile(`^java\.lang\.ClassNotFoundException:\s*(\S+)`)
 )
@@ -170,35 +175,42 @@ const benignWindow = 5
 func slashed(cls string) string { return strings.ReplaceAll(cls, ".", "/") }
 
 // benignDist 「不影响启动」的行（下标）：invalid dist 行后面 benignWindow 行以内，mixin 说跳过了同一个类，
-// 或者事件总线说找不到这个父类（这种情况紧随其后那行同一个类的 ClassNotFoundException 也算）。
-// texts 里 skip 为真的行（聊天、MineDeck 自己的行）不看。
-func benignDist(texts []string, skip func(i int) bool) map[int]bool {
+// 或者事件总线说找不到这个父类（这种情况紧随其后那行同一个类的 ClassNotFoundException 也算）。细则见上面的说明。
+// skip 为真的行（聊天、MineDeck 自己的行）不看。
+func benignDist(ls []line) map[int]bool {
 	benign := map[int]bool{}
+	// near 往后看 benignWindow 行（不看 skip 的行），fn 返回 true 就停
 	near := func(from int, fn func(j int) bool) {
-		for j := from + 1; j < len(texts) && j <= from+benignWindow; j++ {
-			if !skip(j) && fn(j) {
+		for j := from + 1; j < len(ls) && j <= from+benignWindow; j++ {
+			if !ls[j].skip && fn(j) {
 				return
 			}
 		}
 	}
-	for i, t := range texts {
-		if skip(i) {
+	for i, l := range ls {
+		if l.skip {
 			continue
 		}
-		m := distRe.FindStringSubmatch(t)
+		m := distRe.FindStringSubmatch(l.text)
 		if m == nil {
 			continue
 		}
 		cls := slashed(m[1])
 		near(i, func(j int) bool {
-			if s := mixinSkipRe.FindStringSubmatch(texts[j]); s != nil && slashed(s[1]) == cls {
-				benign[i] = true
+			t := ls[j].text
+			if distRe.MatchString(t) {
+				// 又一行 invalid dist：mixin 那行「Error loading class」是这个类的回显，接着往后看；别的都是新的一次，停
+				e := loadEchoRe.FindStringSubmatch(t)
+				return e == nil || slashed(e[1]) != cls
+			}
+			if s := mixinSkipRe.FindStringSubmatch(t); s != nil && slashed(s[1]) == cls {
+				benign[i] = LineLevel(t) == "warn" && !mixinFailsAfter(ls, j, s)
 				return true
 			}
-			if s := eventSkipRe.FindStringSubmatch(texts[j]); s != nil && slashed(s[1]) == cls {
+			if s := eventSkipRe.FindStringSubmatch(t); s != nil && slashed(s[1]) == cls {
 				benign[i] = true
 				near(j, func(k int) bool {
-					if c := classNotFdRe.FindStringSubmatch(strings.TrimSpace(texts[k])); c != nil && slashed(c[1]) == cls {
+					if c := classNotFdRe.FindStringSubmatch(strings.TrimSpace(ls[k].text)); c != nil && slashed(c[1]) == cls {
 						benign[k] = true
 						return true
 					}
@@ -212,28 +224,43 @@ func benignDist(texts []string, skip func(i int) bool) map[int]bool {
 	return benign
 }
 
-// BenignDistLines 日志里「不影响启动」的那几行（规则见 benignDist），按原来的先后，给开服验证的结果单独列出来。
-func BenignDistLines(lines []string) []string {
-	ls := make([]string, len(lines))
-	for i, raw := range lines {
-		ls[i] = mclog.Parse(raw).Text
+// mixinFailsAfter 第 at 行 mixin 说跳过了（s 是 mixinSkipRe 的匹配：目标类、「配置.json:mixin」），后面 benignWindow 行以内
+// 有没有说到同一个 mixin（或同一个配置、同一个目标类）的 InvalidMixinException、MixinPrepareError：有就不是真的跳过了。
+func mixinFailsAfter(ls []line, at int, s []string) bool {
+	keys := []string{s[1], slashed(s[1])}
+	if ref := s[2]; ref != "" {
+		cfg, _, _ := strings.Cut(ref, ":")
+		keys = append(keys, ref, cfg)
 	}
-	benign := benignDist(ls, func(int) bool { return false })
+	for j := at + 1; j < len(ls) && j <= at+benignWindow; j++ {
+		if ls[j].skip || !mixinFatalRe.MatchString(ls[j].text) {
+			continue
+		}
+		for _, k := range keys {
+			if k != "" && strings.Contains(ls[j].text, k) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// BenignDistLines 日志里「不影响启动」的那几行（规则见 benignDist），按原来的先后，给开服验证的结果单独列出来。
+// 聊天和 MineDeck 自己的行同 Analyze 一样不看。
+func BenignDistLines(lines []string) []string {
+	ls := parseLines(lines)
+	benign := benignDist(ls)
 	out := make([]string, 0, len(benign))
-	for i := range ls {
+	for i, l := range ls {
 		if benign[i] {
-			out = append(out, strings.TrimSpace(ls[i]))
+			out = append(out, strings.TrimSpace(l.text))
 		}
 	}
 	return out
 }
 
 func ruleClientOnly(c *ruleCtx) *Finding {
-	texts := make([]string, len(c.ls))
-	for i, l := range c.ls {
-		texts[i] = l.text
-	}
-	benign := benignDist(texts, func(i int) bool { return c.ls[i].skip })
+	benign := benignDist(c.ls)
 	var idx []int
 	for _, i := range c.find(distRe) {
 		if !benign[i] {

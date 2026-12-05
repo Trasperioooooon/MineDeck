@@ -383,6 +383,7 @@ func TestBenignDistSkipped(t *testing.T) {
 	run := func(log string) []string {
 		return rulesOf(Analyze(Input{Lines: strings.Split(strings.TrimRight(head+log, "\n"), "\n"), Core: "neoforge"}))
 	}
+	chatWarn := "[12:00:00] [Server thread/INFO] [minecraft/MinecraftServer]: <Steve> [main/WARN] [mixin/]: @Mixin target net.minecraft.client.multiplayer.MultiPlayerGameMode was not found x.mixins.json:Y\n"
 	cases := []struct {
 		name string
 		log  string
@@ -401,6 +402,26 @@ func TestBenignDistSkipped(t *testing.T) {
 			"[11:51:05.507] [main/WARN] [net.minecraftforge.eventbus.EventSubClassTransformer/EVENTBUS]: Could not find parent net/minecraft/client/gui/screens/Screen for class com/example/MyScreen in classloader\n" +
 			"java.lang.ClassNotFoundException: net.minecraft.client.gui.screens.Screen\n", nil},
 		{"玩家在聊天里说的不算", dist + warn + "[12:00:00] [Server thread/INFO] [minecraft/MinecraftServer]: <Steve> @Mixin target net.minecraft.client.multiplayer.MultiPlayerGameMode was not found\n", []string{"client-only"}},
+		{"聊天里带着 WARN 字样也不算", dist + warn + chatWarn, []string{"client-only"}},
+		// 下面几条的日志是照 Mixin 的源码推演的，没有真样本：开了 mixin.debug.targets（strict）时，找不到目标类打的是 ERROR，
+		// 随后抛 InvalidMixinException，配置是 required 的就崩服；没开时是 WARN、跳过这个 mixin（上面那些真样本都是这种）
+		{"跳过的说法是 ERROR 级", dist + warn + strings.Replace(miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json"), "/WARN]", "/ERROR]", 1) +
+			"org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException: @Mixin target net.minecraft.client.multiplayer.MultiPlayerGameMode was not found playerengine.mixins.json:ClientBlockBreakMixin\n",
+			[]string{"client-only", "mixin"}},
+		{"WARN 跳过以后紧跟同一个 mixin 的 InvalidMixinException", dist + warn + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json") +
+			"org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException: @Mixin target net.minecraft.client.multiplayer.MultiPlayerGameMode was not found playerengine.mixins.json:ClientBlockBreakMixin\n",
+			[]string{"client-only", "mixin"}},
+		{"WARN 跳过以后紧跟同一个配置的 MixinPrepareError", dist + warn + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json") +
+			"org.spongepowered.asm.mixin.transformer.throwables.MixinPrepareError: Mixin prepare for playerengine.mixins.json:ClientBlockBreakMixin failed\n",
+			[]string{"client-only"}},
+		{"跟的是别的 mixin 的异常不碍事", dist + warn + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json") +
+			"org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException: @Mixin target a.b.C was not found other.mixins.json:Other\n",
+			[]string{"mixin"}},
+		// 模组 A 加载 Screen 崩了（没有跳过），紧接着模组 B 的 mixin 也探了 Screen、跳过了：A 那一行不能借 B 的「跳过」
+		{"往后找遇到新的 invalid dist 就停", "[11:51:05.400] [main/ERROR] [common.asm.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER\n" +
+			"[11:51:05.506] [main/ERROR] [common.asm.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER\n" +
+			"[11:51:05.523] [main/WARN] [mixin/]: Error loading class: net/minecraft/client/gui/screens/Screen (java.lang.RuntimeException: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER)\n" +
+			miss("net.minecraft.client.gui.screens.Screen", "fabric-screen-api-v1.mixins.json"), []string{"client-only"}},
 	}
 	for _, c := range cases {
 		if got := run(c.log); !slices.Equal(got, c.want) {
@@ -416,6 +437,10 @@ func TestBenignDistSkipped(t *testing.T) {
 	// 开服验证单独列出的「不影响启动的提示」：被跳过的那个类的两行（ERROR 和 mixin 的 WARN 都带着原文），没被跳过的不在里面
 	if got := BenignDistLines(mixed); len(got) != 2 || !strings.Contains(got[0], "MultiPlayerGameMode") || !strings.Contains(got[1], "Error loading class") {
 		t.Errorf("不影响启动的行：%q", got)
+	}
+	// 开服验证列「不影响启动的提示」时，同控制台的排错一样不看聊天行
+	if got := BenignDistLines(strings.Split(strings.TrimRight(head+dist+warn+chatWarn, "\n"), "\n")); len(got) != 0 {
+		t.Errorf("聊天里的话不能让 invalid dist 变成不影响启动：%q", got)
 	}
 	// 2026-12-05 真机开服验证香草纪元（Forge 47.3.33）的原样：Forgified Fabric 的界面 API 先探了 Screen、跳过了，
 	// 十几秒后 searchonmcmod 在模组加载线程上加载 Screen 崩了。前面那次不影响启动，后面那次要报出来。
