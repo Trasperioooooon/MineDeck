@@ -698,6 +698,30 @@ module.exports = {
     await page.waitForFunction(() => location.hash === "#/task/t-run");
   },
 
+  "B2-07 已取消的任务带着告警也不算「已完成，含提示」，和不带告警的一样折进已结束": async t => {
+    await t.state({
+      taskList: [
+        { id: "t-cancel", title: "创建服务器 取消服", ended: true, cancelled: true, error: "已取消，没有创建服务器" },
+        {
+          id: "t-cancel-warn", title: "导入服务端 取消服（forge 1.20.1）", ended: true, cancelled: true, error: "已取消，没有创建服务器",
+          warnings: [{ kind: "whitelist-uuid", title: "1 位白名单玩家未查到正版 UUID" }],
+        },
+        { id: "t-warn", title: "接管服务器 提示服", ended: true, error: "", warnings: [{ kind: "java-req", title: "Java 提示" }] },
+      ],
+    });
+    const page = await openNavHarness(t, "#/", { theme: "dark" });
+    await waitReady(page);
+    await page.waitForSelector(".hm-ntc:not([hidden])");
+    const pillText = await page.textContent(".hm-ntc");
+    t.ok(pillText.includes("1 项待处理"), "只有没取消的那条提示任务算待处理：" + pillText);
+
+    await page.click(".hm-ntc");
+    await page.waitForSelector("#menus .hm-npanel");
+    t.eq(await page.$$eval("#menus .hm-ncol-tasks .hm-nrow", els => els.map(e => e.dataset.taskId)), ["t-warn"], "已取消的两条都不在待处理里");
+    const foldText = await page.textContent("#menus .hm-nfold");
+    t.ok(foldText.includes("另外 2 个已取消的任务"), "已取消的两条都折进已结束：" + foldText);
+  },
+
   "3 秒轮询数据不变绝不重绘 DOM（保留卡片节点引用与搜索框焦点）": async t => {
     const page = await t.open("#/", { theme: "dark" });
     await waitReady(page);

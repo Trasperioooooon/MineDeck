@@ -553,7 +553,10 @@ func cancelledOr(t *tasks.Task, err error) error {
 // failCreate 新建、导入整合包、导入服务端这几种后台任务出错收尾（半成品已经按 cleanupErr 的结果清过）。
 // 用户点了取消、半成品也清干净了：任务按「已取消」结束（tasks.EndCancelled），界面显示中性的「已取消」，不是失败；
 // 取消以后没清干净的仍是失败，原因里带上清理失败的那句——文件夹里留了东西，要人去看（2026-11-14 复审发现 9，见 FailLeftover）。
+// 没有建出服务器，初始白名单那条告警（whitelist-uuid，说开服后去白名单里改）指着的服务器不存在，不留；
+// 新建、导入整合包、导入现成服务端、导入服务端包都经这里收尾，别的告警各个入口自己去掉。
 func failCreate(t *tasks.Task, err, cleanupErr error) {
+	removeWarnings(t, "whitelist-uuid")
 	err = cancelledOr(t, err)
 	if cleanupErr != nil {
 		FailLeftover(t, err, cleanupErr)
