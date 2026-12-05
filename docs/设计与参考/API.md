@@ -26,7 +26,7 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 | GET | `/api/memcap?inst=` | 当前可分配内存硬上限（操作 `app.memcap`，只读不记日志）：`{capMb, ramMb, availMb, selfMb?, availUnknown?}`。`capMb` 为当前可用物理内存按 512 MB 向下取整（最少 512）；传 `inst` 且该服务器正在运行时，先将其进程自身占用的物理内存（`selfMb`）加回可用内存再算（不超过 `ramMb`）；读不到系统可用内存时 `availUnknown` 为 true，按 `max(512, ramMb - 2048)` 兜底。新建、导入、接管以及修改 `xmxMb` 超过 `capMb` 返回 400；已有超上限实例仅修改其他参数（未改 `xmxMb`）时放行 |
 | GET | `/api/net/interfaces` | 本机筛选后的局域网地址与虚拟局域网网卡（操作 `app.net.interfaces`，只读不记日志）：`{lanIps: [...], vlans: [{name, ip}]}`。已过滤断开、回环、`169.254.*` 自动地址及 WSL/Hyper-V/VMware/VirtualBox/Docker 虚拟网卡；识别 Radmin VPN、ZeroTier、Tailscale、EasyTier、Hamachi、蒲公英、WireGuard 等虚拟局域网网卡。`GET /api/app` 亦附带同名 `lanIps` 与 `vlans` 字段 |
 | PUT | `/api/config` | 局部更新配置（见下方「配置键」；仅传要改的键） |
-| POST | `/api/pickdir` | 弹系统文件夹选择框，返回 `{path}`（取消为空）。对话框关掉之前请求不返回；已经开着一个时再调返回 409；对话框打不开时返回 500（原因在日志里）。**仅本机** |
+| POST | `/api/pickdir` | 弹系统文件夹选择框，返回 `{path}`（取消为空）。请求体可带 `{title}`（对话框标题，最多 60 个字，多的截掉）；不带请求体、不传或传空时标题是「选择文件夹」。对话框关掉之前请求不返回；已经开着一个时再调返回 409；对话框打不开时返回 500（原因在日志里）。**仅本机** |
 | POST | `/api/openpath` | 在资源管理器打开 `{path}` 目录。**仅本机** |
 | GET | `/api/bg` | 列出 `bg/` 目录内壁纸文件名 `{images:[...]}` |
 | POST | `/api/bg` | 上传一张背景图到 `bg/` 目录（multipart `file` 或原始图片请求体，最大 25 MiB，仅支持 PNG/JPG/WebP/GIF/AVIF/BMP 并核对魔数，自动重命名防覆盖），返回 `{name, images}`。**仅本机** |

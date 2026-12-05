@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -125,6 +126,29 @@ type configPatch struct {
 
 // checkResult 检查更新的回包：查到的版本、有没有更新，加上按哪个渠道查的、查到的是不是测试版。
 // ahead：正在用的版本比查到的还新（稳定渠道上用着测试版时常见），不提示更新，任何渠道都不会「更新」回更旧的版本。
+// pickFolder 弹选择文件夹的对话框；测试里换成不弹窗的。
+var pickFolder = hostdlg.PickFolder
+
+// pickDirTitle 选择文件夹对话框的标题：界面传来的（去掉首尾空白和控制字符，最多 maxPickDirTitle 个字），没传或是空的用「选择文件夹」。
+func pickDirTitle(s string) string {
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s))
+	if r := []rune(s); len(r) > maxPickDirTitle {
+		s = strings.TrimSpace(string(r[:maxPickDirTitle]))
+	}
+	if s == "" {
+		return "选择文件夹"
+	}
+	return s
+}
+
+// maxPickDirTitle 对话框标题最多几个字：界面上最长的不到 30 个字，多出来的截掉（标题栏也放不下），不因为它报错。
+const maxPickDirTitle = 60
+
 func checkResult(current string, rel *update.Release, has bool) map[string]any {
 	return map[string]any{
 		"current":           current,
@@ -505,9 +529,16 @@ func (c *cat) appOps() {
 		Name: "host.pickdir", Title: "选择文件夹", Level: ops.HumanOnly, LocalOnly: true, NoLog: true,
 		LocalMsg: "文件夹选择仅支持在本机操作（远程管理时请手动填写路径）",
 		Desc:     "在主机桌面上弹出系统的文件夹选择框，返回所选目录（取消为空）。",
-		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
+		Params:   ops.Object(map[string]*ops.Schema{"title": ops.String("对话框标题，不传或为空时用「选择文件夹」")}),
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[struct {
+				Title string `json:"title"`
+			}](a)
+			if err != nil {
+				return nil, err
+			}
 			// 对话框的实现和后备在 internal/hostdlg：取消返回空路径；打不开时原因进日志，界面上只说「请再试一次」
-			path, err := hostdlg.PickFolder("选择文件夹", log.Printf)
+			path, err := pickFolder(pickDirTitle(p.Title), log.Printf)
 			if errors.Is(err, hostdlg.ErrBusy) {
 				return nil, ops.Wrap(409, err)
 			}
