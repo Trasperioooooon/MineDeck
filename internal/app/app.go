@@ -253,8 +253,14 @@ func loadConfig() {
 		log.Printf("config.json 读不出来（%v），这次先按默认设置运行", err)
 		return
 	}
+	body := bytes.TrimPrefix(b, utf8BOM)
+	if len(bytes.TrimSpace(body)) == 0 {
+		// 只有空白（保存到一半断了电之类）：里面没有能丢的设置，不另存
+		log.Printf("config.json 是空的，这次按默认设置运行")
+		return
+	}
 	var c Config
-	if err := json.Unmarshal(bytes.TrimPrefix(b, utf8BOM), &c); err != nil {
+	if err := json.Unmarshal(body, &c); err != nil {
 		keepBrokenConfig(b, err)
 		return
 	}

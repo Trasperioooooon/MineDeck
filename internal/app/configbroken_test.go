@@ -144,6 +144,25 @@ func TestConfigWithBOMLoads(t *testing.T) {
 	}
 }
 
+// config.json 只有空白（保存到一半断了电之类）：里面没有能丢的设置，照默认设置跑，不另存一份空文件，日志里说一句。
+func TestBlankConfigNotKept(t *testing.T) {
+	for _, body := range []string{"", " \r\n\t", "\xef\xbb\xbf\n"} {
+		tempBase(t)
+		logs := pinBrokenConfigTime(t)
+		writeConfigFile(t, []byte(body))
+		restart()
+		if got := GetConfig(); got.Source != "auto" {
+			t.Fatalf("%q：应照默认设置跑：%+v", body, got)
+		}
+		if got := brokenCopies(t); len(got) != 0 {
+			t.Errorf("%q：空的不该另存：%q", body, got)
+		}
+		if !strings.Contains(logs.String(), "config.json 是空的") {
+			t.Errorf("%q：日志里应说一句：%q", body, logs.String())
+		}
+	}
+}
+
 // 新装（没有 config.json）：照默认设置跑，不另存、不记日志。
 func TestNoConfigFileIsQuiet(t *testing.T) {
 	tempBase(t)
