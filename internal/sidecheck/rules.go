@@ -81,7 +81,7 @@ var knownClientOnlyIDs = toCanonicalSet([]string{
 	"overflowingbars", "particleeffects", "particle_core",
 	"resourcepackoverrides", "yungsmenutweaks", "certain_questing_additions",
 	"itemborders", "advancementplaques", "equipmentcompare",
-	"sdrp", "betterbiomeblend", "betterbiomereblend", "particle_effects",
+	"sdrp", "betterbiomereblend", "particle_effects",
 	"lightspeed", "fastload", "dashloader", "imblocker", "ingameime",
 	"minemenu",
 })

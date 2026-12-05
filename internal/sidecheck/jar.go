@@ -92,14 +92,14 @@ func parseJar(list []*zip.File, fileName, relPath string, size int64, depth int)
 		m.Mixins = appendUnique(m.Mixins, c)
 	}
 	manifest, _ := idx.readText("META-INF/MANIFEST.MF")
-	specTitle := strings.TrimSpace(manifestValue(manifest, "Specification-Title"))
-	implVersion := strings.TrimSpace(manifestValue(manifest, "Implementation-Version"))
+	specTitle := strings.TrimSpace(modinfo.ManifestValue(manifest, "Specification-Title"))
+	implVersion := strings.TrimSpace(modinfo.ManifestValue(manifest, "Implementation-Version"))
 	if m.Loader == "unknown" || m.Loader == "plugin" {
 		// 没有新式描述文件：老式 coremod（coremods.json、清单里的 FMLCorePlugin / TweakClass / FMLModType）、mcmod.info
 		cm, hasCM := idx.readText("META-INF/coremods.json")
 		switch {
-		case (hasCM && strings.TrimSpace(cm) != "") || manifestValue(manifest, "FMLCorePlugin") != "" ||
-			manifestValue(manifest, "TweakClass") != "" || manifestValue(manifest, "FMLModType") != "":
+		case (hasCM && strings.TrimSpace(cm) != "") || modinfo.ManifestValue(manifest, "FMLCorePlugin") != "" ||
+			modinfo.ManifestValue(manifest, "TweakClass") != "" || modinfo.ManifestValue(manifest, "FMLModType") != "":
 			m.Loader, m.Err = "coremod", ""
 			m.ID = fallbackModID(specTitle, fileName)
 			m.Name, m.Version = m.ID, implVersion
@@ -113,7 +113,7 @@ func parseJar(list []*zip.File, fileName, relPath string, size int64, depth int)
 			}
 		}
 	}
-	if mc := manifestValue(manifest, "MixinConfigs"); mc != "" {
+	if mc := modinfo.ManifestValue(manifest, "MixinConfigs"); mc != "" {
 		for _, c := range strings.Split(mc, ",") {
 			if c = strings.TrimSpace(c); c != "" {
 				m.Mixins = appendUnique(m.Mixins, c)
@@ -163,21 +163,6 @@ func fallbackModID(specTitle, fileName string) string {
 	}
 	base := strings.TrimSuffix(fileName, ".disabled")
 	return strings.TrimSuffix(base, ".jar")
-}
-
-// manifestValue 取 MANIFEST.MF 里一项的值（续行以一个空格开头）。
-func manifestValue(manifest, key string) string {
-	lines := strings.Split(strings.ReplaceAll(manifest, "\r\n", "\n"), "\n")
-	for i, l := range lines {
-		if k, v, ok := strings.Cut(l, ":"); ok && strings.EqualFold(strings.TrimSpace(k), key) {
-			v = strings.TrimSpace(v)
-			for j := i + 1; j < len(lines) && strings.HasPrefix(lines[j], " "); j++ {
-				v += lines[j][1:]
-			}
-			return v
-		}
-	}
-	return ""
 }
 
 // parseMcmodInfo 1.12 及更早的 mcmod.info：取第一个模组的 ID、名称、版本。读不懂返回 false。

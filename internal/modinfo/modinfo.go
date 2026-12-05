@@ -167,8 +167,8 @@ func FromZip(zfiles []*zip.File, name string, size int64) Mod {
 		case hasForge:
 			src, m.Loader = forge, "forge"
 		}
-		parseModsTOML(&m, src, manifestValue(manifest, "Implementation-Version"))
-		if mc := manifestValue(manifest, "MixinConfigs"); mc != "" {
+		parseModsTOML(&m, src, ManifestValue(manifest, "Implementation-Version"))
+		if mc := ManifestValue(manifest, "MixinConfigs"); mc != "" {
 			for _, c := range strings.Split(mc, ",") {
 				if c = strings.TrimSpace(c); c != "" && !contains(m.Mixins, c) {
 					m.Mixins = append(m.Mixins, c)
@@ -247,8 +247,8 @@ func contains(ss []string, s string) bool {
 	return false
 }
 
-// manifestValue 取 MANIFEST.MF 里一项的值（续行以一个空格开头）。
-func manifestValue(manifest, key string) string {
+// ManifestValue 取 MANIFEST.MF 里一项的值（续行以一个空格开头）。sidecheck 也用它读清单。
+func ManifestValue(manifest, key string) string {
 	lines := strings.Split(strings.ReplaceAll(manifest, "\r\n", "\n"), "\n")
 	for i, l := range lines {
 		if k, v, ok := strings.Cut(l, ":"); ok && strings.EqualFold(strings.TrimSpace(k), key) {

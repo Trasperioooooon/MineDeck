@@ -11,14 +11,9 @@ import (
 	"strings"
 	"sync"
 
+	"minedeck/internal/modinfo"
 	"minedeck/internal/zipguard"
 )
-
-// IsJar 文件名是不是 jar（含禁用的 .jar.disabled）。
-func IsJar(name string) bool {
-	n := strings.ToLower(name)
-	return strings.HasSuffix(n, ".jar") || strings.HasSuffix(n, ".jar.disabled")
-}
 
 // AnalyzeJar 看一个 jar：声明、名单、class 和 mixin。打不开的 jar 留着（结论是「拿不准」），同时返回错误。
 func AnalyzeJar(ctx context.Context, path string, relPath string, hint *IndexHint) (ModReport, error) {
@@ -69,7 +64,7 @@ func AnalyzeDir(ctx context.Context, modsDir string, opts AnalyzeOptions) (*Pack
 	}
 	var inputs []ModInput
 	for _, e := range ents {
-		if e.IsDir() || !IsJar(e.Name()) {
+		if e.IsDir() || !modinfo.IsJar(e.Name()) {
 			continue
 		}
 		rel := "mods/" + e.Name()
