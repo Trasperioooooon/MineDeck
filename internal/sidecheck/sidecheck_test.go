@@ -515,6 +515,13 @@ func TestFabricCommonEntrypointIsNotClientByRatio(t *testing.T) {
 			"fabric.mod.json":          []byte(`{"schemaVersion":1,"id":"hud","version":"1","entrypoints":{"client":["com.hud.client.Hud"]}}`),
 			"com/hud/client/Hud.class": clientClass("com/hud/client/Hud"),
 		}), DispositionClientOnly},
+		// 同时带 mods.toml 的多加载器 jar 在 Forge 上按 mods.toml 加载，fabric.mod.json 里的 main 不跑：照旧按占比判
+		{"Forge 加 Fabric 的 jar，fabric 那部分有 main", writeTestJar(t, dir, "multi.jar", map[string][]byte{
+			"META-INF/mods.toml":                 []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"multi\"\nversion=\"1\"\n"),
+			"fabric.mod.json":                    []byte(`{"schemaVersion":1,"id":"multi","version":"1","entrypoints":{"main":["com.multi.Multi"],"client":["com.multi.client.MultiClient"]}}`),
+			"com/multi/Multi.class":              initClass("com/multi/Multi", "net/fabricmc/api/ModInitializer"),
+			"com/multi/client/MultiClient.class": clientClass("com/multi/client/MultiClient"),
+		}), DispositionClientOnly},
 		{"写明 environment=client，带 main 也照旧", writeTestJar(t, dir, "zoom.jar", map[string][]byte{
 			"fabric.mod.json":                  []byte(`{"schemaVersion":1,"id":"zoom","version":"1","environment":"client","entrypoints":{"main":["com.zoom.Zoom"],"client":["com.zoom.client.ZoomClient"]}}`),
 			"com/zoom/Zoom.class":              initClass("com/zoom/Zoom", "net/fabricmc/api/ModInitializer"),

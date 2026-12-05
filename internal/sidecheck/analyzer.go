@@ -384,8 +384,10 @@ func classifySingleCore(meta ModMetadata, sig ScanSignals, hint *IndexHint) ModR
 	}
 
 	// Fabric 的 main、Quilt 的 init 两端都跑，有它的不按占比判：发布包里原版的类是 Intermediary 名，注册方块物品的写法
-	// 不一定都认得出来，一个入口类加一个客户端入口类就已经「客户端类占一半」了（宁可多留）
-	if sig.ClassCount > 0 && sig.ClientClassCount > 0 && !hasStaticNonClientMixins(meta) && !hasCommonEntrypoint(meta) {
+	// 不一定都认得出来，一个入口类加一个客户端入口类就已经「客户端类占一半」了（宁可多留）。只看按 fabric.mod.json、
+	// quilt.mod.json 加载的 jar：同时带 mods.toml 的多加载器 jar 在 Forge、NeoForge 上按 mods.toml 加载，那个 main 不跑
+	runsCommon := (meta.Loader == "fabric" || meta.Loader == "quilt") && hasCommonEntrypoint(meta)
+	if sig.ClassCount > 0 && sig.ClientClassCount > 0 && !hasStaticNonClientMixins(meta) && !runsCommon {
 		// Pure client mods without static common/server mixins (including plugin-only client mixin configs
 		// such as IMBlocker) where majority of classes reference client-only APIs and zero server/gameplay/data signals exist.
 		if sig.ClientClassCount == sig.ClassCount || sig.ClientClassCount*2 >= sig.ClassCount {
