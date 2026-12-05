@@ -431,6 +431,29 @@ module.exports = {
     t.ok(!done.build && done.pendingHosts.length === 0 && t.mock.state.stage5.trustedHosts.some(x => x.host === "mediafilez.forgecdn.net"), "做完以后换成新结果、生成作废、站点记进全局");
   },
 
+  "整合包转服务端包：报错只说一句结论、原文进「复制报错信息」，分析中来源按钮真的不可用": async t => {
+    t.allowErrors = true; // 上传被拒是 400
+    await t.state({ toolbox: { spRejectUpload: "无法打开整合包：C:\\Users\\me\\Downloads\\pack.zip: zip: not a valid zip file" } });
+    const page = await t.open("#/toolbox/serverpack");
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "pack.zip", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    const row = page.locator(".tb-sp1 .tb-wrow.is-err");
+    await t.until(() => row.isVisible(), "被拒时第 1 步应写出报错");
+    const said = (await row.textContent()) || "";
+    t.ok(said.includes("识别整合包失败") && !said.includes("C:\\") && !said.includes("zip:"), "页面上只写一句中文结论，不铺原始报错：" + said);
+    t.eq(await row.getAttribute("data-tip"), null, "原始报错也不放进悬停");
+    t.ok(await row.locator('[aria-label="复制报错信息"]').isVisible(), "原文收进「复制报错信息」");
+
+    await t.state({ toolbox: { spRejectUpload: "" } });
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "pack.zip", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp1 .tb-spprog").isVisible(), "上传后应显示分析进度");
+    const drops = page.locator(".tb-sp1 .tb-spdrop");
+    t.ok(await drops.nth(0).isDisabled() && await drops.nth(1).isDisabled(), "分析中上传框和选文件夹按钮应真的不可用（Tab 不到）");
+    await drops.nth(0).dispatchEvent("dragover");
+    t.eq(await page.locator(".tb-sp1 .tb-spdrop.is-drag").count(), 0, "分析中拖文件进来不该亮");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+  },
+
   "整合包转服务端包：局域网灰掉本机操作，验证不通过显示原因，改分类后标已改动": async t => {
     await t.state({ local: false, toolbox: { spVerifyPass: false } });
     const page = await t.open("#/toolbox/serverpack");

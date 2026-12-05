@@ -13,7 +13,7 @@ import { setHold } from "../../kit/hold.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { createSwitch } from "../../kit/switch.js";
-import { toastErr } from "../../kit/toast.js";
+import { errSummary, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { svg as coreSvg } from "../../lib/pixel16.js";
 import { setPendingDraft } from "../stage3-shared/handoff.js";
@@ -71,12 +71,13 @@ export function mountServerPack(ctx) {
     savedPath: "",
     uploading: false,
     upPct: 0,
-    err: "",
+    err: null, // 这一页要说的报错：{ text: 一句中文结论, raw: 原文（进「复制报错信息」）}（errSummary）
   };
   let destroyed = false;
   let stopPoll = null;
   let stepCleanup = [];
   let msgEl = null;
+  let msgCopy = null; // 底条报错后面的「复制报错信息」
   let liveLog = null; // 正在显示任务日志的那一块：轮询时只换它
   let liveProg = null;
 
@@ -97,9 +98,18 @@ export function mountServerPack(ctx) {
   const matches = r => !!r && sameList(r.disabledFiles, disabledFiles()) && sameOpts(r.options, st.opts);
   const planBody = () => ({ choices: { ...st.choices }, options: { ...st.opts } });
 
-  function setMsg(t) {
-    if (msgEl) msgEl.textContent = t || "";
+  const copyErr = raw => createCopyButton({ text: raw, label: "复制报错信息", tip: "复制报错信息" });
+  const taskErr = sn => ({ raw: sn.error, hint: sn.errHint || "" }); // 任务的报错按接口报错的样子交给 errSummary
+
+  // 底条的一句话：拦下一步的原因只有字；报错另给原文（raw），后面跟「复制报错信息」，原文不铺在页面上（MASTER 第 11 节第 8 条）
+  function setMsg(t, raw = "") {
+    if (!msgEl) return;
+    msgEl.textContent = t || "";
+    if (msgCopy) { msgCopy.remove(); msgCopy = null; }
+    if (t && raw) { msgCopy = copyErr(raw); msgEl.after(msgCopy); }
   }
+
+  const showErr = (what, e) => { const er = errSummary(what, e); setMsg(er.text, er.raw); };
 
   function cleanStep() {
     for (const fn of stepCleanup) {
@@ -109,6 +119,7 @@ export function mountServerPack(ctx) {
     liveLog = null;
     liveProg = null;
     msgEl = null;
+    msgCopy = null;
   }
 
   // ---------- 会话和任务 ----------
@@ -152,7 +163,7 @@ export function mountServerPack(ctx) {
     st.taskId = taskId;
     st.taskWhat = what;
     st.snap = null;
-    st.err = "";
+    st.err = null;
     syncNav();
     stopPoll = ctx.poll(async () => {
       if (!st.taskId) return;
@@ -163,8 +174,7 @@ export function mountServerPack(ctx) {
       if (!snap.ended) return;
       if (stopPoll) { stopPoll(); stopPoll = null; }
       st.taskId = "";
-      if (snap.error && !snap.cancelled && what !== "verify") st.err = snap.error;
-      if (snap.cancelled) st.err = "";
+      if (snap.error && !snap.cancelled && what !== "verify") st.err = errSummary(what === "build" ? "生成服务端包失败" : "分析整合包失败", taskErr(snap));
       await loadView();
       if (destroyed) return;
       if (what === "analyze" && st.view && st.view.state === "ready" && !snap.error) {
@@ -254,7 +264,7 @@ export function mountServerPack(ctx) {
     discardOld();
     st.uploading = true;
     st.upPct = 0;
-    st.err = "";
+    st.err = null;
     renderStep();
     const form = new FormData();
     form.append("file", file, file.name);
@@ -274,7 +284,7 @@ export function mountServerPack(ctx) {
     } catch (e) {
       st.uploading = false;
       if (isLeft(e)) return;
-      st.err = (e && (e.hint || e.raw || e.message)) || "识别整合包失败";
+      st.err = errSummary("识别整合包失败", e);
       renderStep();
     }
   }
@@ -286,7 +296,7 @@ export function mountServerPack(ctx) {
       const res = await ctx.api.post("/api/pickdir", { title: "选择客户端的游戏文件夹（.minecraft 或版本文件夹）" });
       if (!res || !res.path || destroyed) return;
       discardOld();
-      st.err = "";
+      st.err = null;
       const r = await ctx.api.post("/api/toolbox/serverpack/analyze", { source: "folder", path: res.path });
       if (destroyed) return;
       remember(r.session);
@@ -294,7 +304,7 @@ export function mountServerPack(ctx) {
       renderStep();
     } catch (e) {
       if (isLeft(e)) return;
-      st.err = (e && (e.hint || e.raw || e.message)) || "读取游戏文件夹失败";
+      st.err = errSummary("读取游戏文件夹失败", e);
       renderStep();
     }
   }
@@ -312,23 +322,26 @@ export function mountServerPack(ctx) {
         if (f) startUpload(f);
       },
     });
+    const off = busy(); // 上传、分析中：两颗都真的不可用（Tab 不到、拖进来不亮）
     const drop = h("button", {
       type: "button",
-      class: "tb-drop tb-spdrop" + (busy() ? " is-off" : ""),
+      class: "tb-drop tb-spdrop" + (off ? " is-off" : ""),
+      disabled: off,
       "data-tip": "支持 Modrinth（.mrpack）与 CurseForge（.zip）整合包，最大 4 GB",
       onclick: () => { if (!busy()) fileInp.click(); },
-      ondragover: e => { e.preventDefault(); drop.classList.add("is-drag"); },
+      ondragover: e => { if (busy()) return; e.preventDefault(); drop.classList.add("is-drag"); },
       ondragleave: () => drop.classList.remove("is-drag"),
       ondrop: e => {
         e.preventDefault();
         drop.classList.remove("is-drag");
-        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        const f = !busy() && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
         if (f) startUpload(f);
       },
     }, ico("upload"), h("span", { text: "选择或拖入整合包文件" }));
     const folderBtn = h("button", {
       type: "button",
-      class: "tb-drop tb-spdrop" + (st.local && !busy() ? "" : " is-off"),
+      class: "tb-drop tb-spdrop" + (st.local && !off ? "" : " is-off"),
+      disabled: off,
       "data-tip": st.local ? "选择客户端的游戏文件夹（.minecraft 或启动器的版本文件夹），只读取、不改动" : LAN_TIP,
       onclick: () => pickFolder(),
     }, ico("folder"), h("span", { text: "选择客户端游戏文件夹" }));
@@ -339,7 +352,7 @@ export function mountServerPack(ctx) {
       drop, folderBtn, fileInp,
     );
     if (st.err) {
-      left.append(h("div", { class: "tb-wrow is-err", "data-tip": st.err }, ico("warn"), h("span", { text: st.err })));
+      left.append(h("div", { class: "tb-wrow is-err", role: "alert" }, ico("warn"), h("span", { text: st.err.text }), h("span", { class: "tb-sp" }), copyErr(st.err.raw)));
     }
 
     const right = h("div", { class: "tb-col" }, h("h3", { class: "tb-col-hd", text: "进度" }));
@@ -480,7 +493,7 @@ export function mountServerPack(ctx) {
       watchTask(r.taskId, "analyze");
       renderStep();
     } catch (e) {
-      if (!isLeft(e)) setMsg((e && (e.hint || e.raw || e.message)) || "信任站点失败");
+      if (!isLeft(e)) showErr("信任站点失败", e);
     }
   }
 
@@ -496,7 +509,7 @@ export function mountServerPack(ctx) {
       renderStep();
     } catch (e) {
       if (isLeft(e)) return;
-      setMsg((e && (e.hint || e.raw || e.message)) || "开服验证没能开始");
+      showErr("开服验证没能开始", e);
     }
   }
 
@@ -596,7 +609,7 @@ export function mountServerPack(ctx) {
       renderStep();
     } catch (e) {
       if (isLeft(e)) return;
-      setMsg((e && (e.hint || e.raw || e.message)) || "生成服务端包失败");
+      showErr("生成服务端包失败", e);
     }
   }
 
@@ -753,7 +766,7 @@ export function mountServerPack(ctx) {
     else if (st.step === 2) renderStep2();
     else renderStep3();
     syncNav();
-    if (st.err && st.step > 0) setMsg(st.err);
+    if (st.err && st.step > 0) setMsg(st.err.text, st.err.raw);
   }
 
   function handleBack() {
