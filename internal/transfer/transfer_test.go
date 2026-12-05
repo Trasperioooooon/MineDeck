@@ -540,6 +540,7 @@ func TestExportCarriesCoreConfigs(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "config", "minedeck", "companion.properties"), "token=这台电脑上的令牌\n")
 	writeFile(t, filepath.Join(dir, "gameai.json"), "{}")
 	writeFile(t, filepath.Join(dir, "log4j2_112-116.xml"), "<Configuration/>")
+	writeFile(t, filepath.Join(dir, "log4j2_112-116_craftbukkit.xml"), "<Configuration/>") // CraftBukkit 系用的那份 MineDeck 自带的
 	writeFile(t, filepath.Join(dir, ".minedeck", "config-backups", "server.properties.1"), "x")
 	// 空文件夹：Forge 装好就有空的 defaultconfigs；清单之外的空文件夹（里面只有空的子文件夹）同理，没有东西可带
 	for _, empty := range []string{"defaultconfigs", filepath.Join("空文件夹", "里面也是空的")} {
@@ -565,7 +566,7 @@ func TestExportCarriesCoreConfigs(t *testing.T) {
 			}
 		}
 		for _, not := range []string{"instance/dynmap/", "instance/我的笔记.txt", "instance/cache/", "instance/usercache.json", "instance/logs/", "instance/run.bat", "instance/instance.json",
-			"instance/config/minedeck/", "instance/gameai.json", "instance/log4j2_112-116.xml", "instance/.minedeck/"} {
+			"instance/config/minedeck/", "instance/gameai.json", "instance/log4j2_112-116.xml", "instance/log4j2_112-116_craftbukkit.xml", "instance/.minedeck/"} {
 			if strings.Contains(ents, not) {
 				t.Errorf("full=%v：%s 不该进包", full, not)
 			}

@@ -840,7 +840,8 @@ func locateLaunchTarget(dir string, core mcsrc.Core, ctx context.Context, mc str
 // noLookups 对 1.7 ~ 1.16.5 不起作用，没有坏处，和以前一样带着：已经建好的服务器里都有它。
 //
 // 上面是按 Minecraft 版本分的。要套官方配置的那两段，再看一眼服务端 jar 自带的 log4j：看得出是修过的版本就不套
-// （2021 年 12 月以后的 Paper 构建；CraftBukkit 系套上 Mojang 的配置控制台没有输出），判断不了的照旧套，见 log4j_bundled.go。
+// （2021 年 12 月以后的 Paper 构建），判断不了的照旧套，见 log4j_bundled.go；CraftBukkit 系（Spigot、老构建的 Paper）套上
+// Mojang 的配置控制台没有输出，改套 MineDeck 自带的那份（见 log4j_craftbukkit.go 的 log4jWantXML）。
 // 新建、接管、导入、交接包（addLog4jFlags）、保存与预览参数（log4jFlagsFor）、程序启动后和启动服务器时的整理（log4j_migrate.go）都按这一条。
 const (
 	log4jNoLookups = "-Dlog4j2.formatMsgNoLookups=true"
@@ -921,7 +922,7 @@ func customLog4jConflictParts(mc, xml string) (title, detail string) {
 
 // addLog4jFlags 往 i.ExtraJVM 里加上该有的参数。要官方配置的先下载，下载不成不加引用：引用一个不存在的配置文件，
 // log4j 会退回只输出 ERROR 的默认配置，控制台和「启动完成」的判断都会失效。
-// 服务端自带的 log4j 看得出是修过的（见 log4j_bundled.go），不套官方配置：用不着，而且 CraftBukkit 系套上以后控制台没有输出。
+// 服务端自带的 log4j 看得出是修过的（见 log4j_bundled.go），不套配置：用不着。CraftBukkit 系套 MineDeck 自带的那份（log4jWantXML），不用下载。
 // 接管已有服务器时，如果文件夹里已经有同名但不是官方那份的日志配置，不替换、不加引用；旧记录里还没有这条引用时在接管结果和控制台说明（A26）。
 func addLog4jFlags(ctx context.Context, t *tasks.Task, i *Instance, noLookups bool, xml string) {
 	if noLookups {
@@ -933,6 +934,10 @@ func addLog4jFlags(ctx context.Context, t *tasks.Task, i *Instance, noLookups bo
 	jar := viewLog4jJar(i.Dir, i.LaunchTarget)
 	if jar.fixed {
 		t.Logf("这个服务端自带的 log4j 是 %s，已经修过 log4shell，不用再套 Mojang 的日志配置（%s）", jar.ver, xml)
+		return
+	}
+	if cb := log4jWantXML(xml, jar); cb != xml {
+		addCraftBukkitLog4j(t, i, cb)
 		return
 	}
 	if i.Adopted {
@@ -947,9 +952,6 @@ func addLog4jFlags(ctx context.Context, t *tasks.Task, i *Instance, noLookups bo
 	}
 	i.ExtraJVM = append(i.ExtraJVM, log4jConfigKey+xml)
 	t.Logf("已启用 log4shell 漏洞缓解（Mojang 官方方案，%s）", xml)
-	if jar.quiet {
-		t.Logf("⚠ %s", log4jQuietNote)
-	}
 }
 
 // warnAdoptedCustomLog4j 接管服务器时目录里已有同名但非官方的日志配置，不覆盖、不强加引用，仅记录告警（A26）。
@@ -996,10 +998,11 @@ func restoreLog4jXML(ctx context.Context, t *tasks.Task, i *Instance) {
 			t.Logf("⚠ 没能确认 log4j 防护配置是官方的那一份（%v）。联网以后可以删掉服务器文件夹里的 %s 再重新导入", err, name)
 		}
 	}
+	restoreCraftBukkitLog4j(t, i)
 }
 
-// checkLog4jSelfFixed 查服务端自带的 log4j 是否已经修过 log4shell（同包测试里可换慢替身验证锁粒度）。
-var checkLog4jSelfFixed = log4jSelfFixed
+// checkLog4jJar 看服务端 jar 自带的 log4j 修没修过、是不是 CraftBukkit 系（同包测试里可换慢替身验证锁粒度）。
+var checkLog4jJar = viewLog4jJar
 
 // log4jFlagsFor 按设置副本与实例目录计算保存/预览 JVM 参数时须强制保留的 log4shell 缓解参数（不依赖 Instance 锁），
 // 判定与 applyLog4jMitigation 一致；只读本地清单不联网（mcsrc.NewerOrEqualCached），判定不了版本时保守沿用已有参数，
@@ -1018,13 +1021,15 @@ func log4jFlagsFor(s Settings, dir string) (flags []string, skippedXML string) {
 		if noLookups {
 			flags = append(flags, log4jNoLookups)
 		}
-		if xml != "" && !checkLog4jSelfFixed(dir, s.LaunchTarget) {
-			flags = append(flags, log4jConfigKey+xml)
+		if xml != "" {
+			if want := log4jWantXML(xml, checkLog4jJar(dir, s.LaunchTarget)); want != "" {
+				flags = append(flags, log4jConfigKey+want)
+			}
 		}
 	}
-	// 官方 xml 只在创建、接管、导入和换配置（log4j_migrate.go）时下载：
+	// 官方 xml 只在创建、接管、导入和换配置（log4j_migrate.go）时下载，自带的那份在这几处和开服前写：
 	// 文件不在（当初下载失败 / 被删）就不强加引用——引用不存在的配置文件会令 log4j 退回只输出 ERROR 的默认配置；
-	// 文件在但内容不是官方那份（A25 保存参数校验）也绝不强加引用，并记下文件名供结果说明。
+	// 文件在但内容不是官方那份（A25 保存参数校验）也绝不强加引用，并记下文件名供结果说明（自带的那份开服前会整份重写，不用说明）。
 	flags = slices.DeleteFunc(flags, func(a string) bool {
 		name, ok := strings.CutPrefix(a, log4jConfigKey)
 		if !ok {
@@ -1032,7 +1037,7 @@ func log4jFlagsFor(s Settings, dir string) (flags []string, skippedXML string) {
 		}
 		exists, official := log4jXMLOnDisk(dir, name)
 		if !official {
-			if exists {
+			if exists && !isCraftBukkitXML(name) {
 				skippedXML = name
 			}
 			return true

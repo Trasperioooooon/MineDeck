@@ -24,7 +24,7 @@ func TestCoreOtherGuards(t *testing.T) {
 	}
 
 	// log4j 迁移应跳过 CoreOther
-	fix, xml := log4jFixOf(Settings{Core: mcsrc.CoreOther, MC: "1.16.5"}, false)
+	fix, xml := log4jFixOf(Settings{Core: mcsrc.CoreOther, MC: "1.16.5"}, log4jJarView{quiet: true})
 	if fix != log4jFixNone || xml != "" {
 		t.Fatalf("CoreOther 不应注入 log4j 配置：fix=%v xml=%q", fix, xml)
 	}

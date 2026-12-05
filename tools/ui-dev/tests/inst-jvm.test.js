@@ -267,4 +267,19 @@ module.exports = {
     const scriptErrs = t.errors.filter(e => !e.includes("Failed to load resource"));
     t.eq(scriptErrs, [], "不应存在未捕获脚本报错");
   },
+
+  "清空、套用 Aikar 时留着 log4shell 防护参数，Spigot 用的 MineDeck 自带日志配置也算（A02）": async t => {
+    const FIX = ["-Dlog4j2.formatMsgNoLookups=true", "-Dlog4j.configurationFile=log4j2_112-116_craftbukkit.xml"];
+    await t.state({ legacy: { name: "机械动力整合包", mc: "1.16.5", extraJvm: ["-XX:+UseG1GC", ...FIX], forceFlags: FIX } });
+    const page = await t.open(jvmUrl("机械动力整合包"));
+    await page.waitForSelector(".st-jv");
+    const rows = () => page.$$eval(".st-jr .st-jt", els => els.map(e => e.textContent));
+    await page.click('.st-hb[data-act="clear"]');
+    t.eq(await rows(), FIX, "清空以后只留两条防护参数");
+    t.eq(await page.locator('.st-hb[data-act="clear"]').getAttribute("aria-disabled"), "true", "只剩防护参数时清空键置灰");
+    await page.click(".st-aik");
+    const after = await rows();
+    t.ok(FIX.every(f => after.includes(f)) && after.includes("-XX:+UseG1GC"), "套用 Aikar 以后防护参数还在：" + JSON.stringify(after));
+    t.ok(await page.evaluate(() => document.querySelector(".st-aik").classList.contains("is-has")), "防护参数不算在 Aikar 参数之外，按钮是已套用态");
+  },
 };

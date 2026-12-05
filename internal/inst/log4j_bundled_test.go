@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -207,44 +208,92 @@ func TestBundledLog4j(t *testing.T) {
 	}
 }
 
-// bundleKinds 三种服务端：自带的 log4j 修过了、没修过、判断不了。
+const (
+	vanillaMain = "Manifest-Version: 1.0\r\nMain-Class: net.minecraft.server.MinecraftServer\r\n\r\n"
+)
+
+// vanillaServerJar 在 dir 里放一个原版那样的 server.jar：带着 log4j 的类、没有版本记录（判断不了修没修过），也不是 CraftBukkit 系。
+func vanillaServerJar(t *testing.T, dir string) {
+	t.Helper()
+	writeJar(t, filepath.Join(dir, "server.jar"), map[string]string{"META-INF/MANIFEST.MF": vanillaMain, "org/apache/logging/log4j/core/LoggerContext.class": "x"})
+}
+
+// tcaServerJar 在 dir 里放一个主类是 CraftBukkit 的、可带着 TerminalConsoleAppender、log4j 是 ver（没修过）的 server.jar
+// （Paper 1.12.2 的老构建那种）。
+func tcaServerJar(t *testing.T, dir, ver string) {
+	t.Helper()
+	writeJar(t, filepath.Join(dir, "server.jar"), map[string]string{"META-INF/MANIFEST.MF": craftMain, "org/apache/logging/log4j/core/LoggerContext.class": "x",
+		log4jCorePom: log4jPom(ver), termConsoleClass: "x"})
+}
+
+// 按版本该用的官方配置 mojang，各种服务端该引用哪份（"" 是不引用）：见 log4jWantXML。
+var (
+	wantNone     = func(string) string { return "" }
+	wantCraft    = craftBukkitXML
+	wantOfficial = func(mojang string) string { return mojang }
+	wantPending  = func(mojang string) string { // paperclip 还没生成过服务端：1.12 以前的按 CraftBukkit 系办，1.12 起照旧
+		if mojang == log4jXML17 {
+			return craftBukkitXML(mojang)
+		}
+		return mojang
+	}
+)
+
+// bundleKinds 几种服务端：自带的 log4j 修过了的；CraftBukkit 系（Spigot、老构建的 Paper，没修过或判断不了）；
+// paperclip 还没生成过服务端的；不是 CraftBukkit 系那一类的（原版、带 TerminalConsoleAppender 的 Paper）。
 var bundleKinds = []struct {
 	name  string
-	fixed bool
+	want  func(mojang string) string
 	setup func(t *testing.T, dir, mc string)
 }{
-	{"修过的 paperclip", true, func(t *testing.T, dir, mc string) { paperclipServer(t, dir, mc, "2.17.0", false) }},
-	{"修过的单个 jar", true, func(t *testing.T, dir, mc string) { plainServerJar(t, dir, "2.17.1") }},
-	{"没修过的 paperclip", false, func(t *testing.T, dir, mc string) { paperclipServer(t, dir, mc, "2.8.1", true) }},
-	{"判断不了", false, func(t *testing.T, dir, mc string) { plainServerJar(t, dir, "") }},
-	{"paperclip 还没启动过", false, func(t *testing.T, dir, mc string) {
+	{"修过的 paperclip", wantNone, func(t *testing.T, dir, mc string) { paperclipServer(t, dir, mc, "2.17.0", false) }},
+	{"修过的单个 jar", wantNone, func(t *testing.T, dir, mc string) { plainServerJar(t, dir, "2.17.1") }},
+	{"没修过的 paperclip（老构建的 Paper）", wantCraft, func(t *testing.T, dir, mc string) { paperclipServer(t, dir, mc, "2.8.1", true) }},
+	{"CraftBukkit 系、判断不了（Spigot 那种）", wantCraft, func(t *testing.T, dir, mc string) { plainServerJar(t, dir, "") }},
+	{"paperclip 还没启动过", wantPending, func(t *testing.T, dir, mc string) {
 		if err := os.Remove(paperclipServer(t, dir, mc, "2.17.0", false)); err != nil {
 			t.Fatal(err)
 		}
 	}},
+	{"原版、判断不了", wantOfficial, func(t *testing.T, dir, mc string) { vanillaServerJar(t, dir) }},
+	{"带 TerminalConsoleAppender 的 Paper、没修过", wantOfficial, func(t *testing.T, dir, mc string) { tcaServerJar(t, dir, "2.8.1") }},
 }
 
 // 各个入口加什么参数：导入现成服务端（applyImportLog4j）、新建和接管（applyLog4jMitigation）、交接包（ApplyLog4jMitigation）、
-// 保存参数时强制保留的（log4jFlagsFor）。自带的 log4j 修过了的不套 Mojang 的配置、也不下载；没修过的、判断不了的照旧。
+// 保存参数时强制保留的（log4jFlagsFor）。自带的 log4j 修过了的不套配置、也不下载；CraftBukkit 系套 MineDeck 自带的那份
+// （写进服务器文件夹，不下载，A02）；别的照旧下载、套官方那份。
 func TestLog4jEntryPointsFollowBundled(t *testing.T) {
 	for _, era := range []struct{ mc, xml string }{{"1.8.9", log4jXML17}, {"1.11.2", log4jXML17}, {"1.12.2", log4jXML}, {"1.16.5", log4jXML}} {
 		for _, k := range bundleKinds {
-			want, wantFetch := []string{log4jNoLookups, log4jConfigKey + era.xml}, []string{era.xml}
-			if k.fixed {
-				want, wantFetch = []string{log4jNoLookups}, nil
+			wantXML := k.want(era.xml)
+			want, wantFetch := []string{log4jNoLookups}, []string(nil)
+			if wantXML != "" {
+				want = append(want, log4jConfigKey+wantXML)
+				if !isCraftBukkitXML(wantXML) {
+					wantFetch = []string{wantXML}
+				}
 			}
 			newInst := func(t *testing.T) *Instance {
 				dir := t.TempDir()
 				k.setup(t, dir, era.mc)
 				return &Instance{Settings: Settings{Name: "t", Core: mcsrc.CorePaper, MC: era.mc, LaunchTarget: "jar:server.jar"}, Dir: dir}
 			}
-			check := func(t *testing.T, got, fetched []string, log string) {
+			check := func(t *testing.T, dir string, got, fetched []string, log string) {
 				t.Helper()
 				if !slices.Equal(got, want) || !slices.Equal(fetched, wantFetch) {
 					t.Fatalf("ExtraJVM=%q 下载了 %q，应为 %q、%q", got, fetched, want, wantFetch)
 				}
-				if k.fixed != strings.Contains(log, "已经修过 log4shell") {
+				if (wantXML == "") != strings.Contains(log, "已经修过 log4shell") {
 					t.Fatalf("任务日志：%s", log)
+				}
+				for _, cb := range []string{log4jXMLCB, log4jXML17CB} { // 自带的那份写进去了、是原样；不该用的不写
+					b, err := os.ReadFile(filepath.Join(dir, cb))
+					if cb == wantXML && (err != nil || string(b) != craftBukkitLog4jBody[cb]) {
+						t.Fatalf("%s 应写进服务器文件夹、内容是原样：%v", cb, err)
+					}
+					if cb != wantXML && err == nil {
+						t.Fatalf("不该写 %s", cb)
+					}
 				}
 			}
 			name := era.mc + "/" + k.name
@@ -253,7 +302,7 @@ func TestLog4jEntryPointsFollowBundled(t *testing.T) {
 				i := newInst(t)
 				tk, _ := tasks.NewManager().New("导入", []string{"导入"})
 				applyImportLog4j(context.Background(), tk, i)
-				check(t, i.ExtraJVM, *fetched, strings.Join(tk.Snapshot().Log, "\n"))
+				check(t, i.Dir, i.ExtraJVM, *fetched, strings.Join(tk.Snapshot().Log, "\n"))
 			})
 			t.Run(name+"/新建和接管", func(t *testing.T) {
 				fetched := stubLog4jFetch(t, nil)
@@ -262,7 +311,7 @@ func TestLog4jEntryPointsFollowBundled(t *testing.T) {
 				if err := applyLog4jMitigation(offline(), tk, i); err != nil {
 					t.Fatal(err)
 				}
-				check(t, i.ExtraJVM, *fetched, strings.Join(tk.Snapshot().Log, "\n"))
+				check(t, i.Dir, i.ExtraJVM, *fetched, strings.Join(tk.Snapshot().Log, "\n"))
 			})
 			t.Run(name+"/交接包", func(t *testing.T) {
 				fetched := stubLog4jFetch(t, nil)
@@ -274,15 +323,20 @@ func TestLog4jEntryPointsFollowBundled(t *testing.T) {
 					t.Fatal(err)
 				}
 				got := s.ExtraJVM
-				if k.fixed { // 没有要强加的同名参数，原来那条不归这里管
+				if wantXML == "" { // 没有要强加的同名参数，原来那条不归这里管
 					got = slices.DeleteFunc(slices.Clone(got), func(a string) bool { return a == log4jConfigKey+"别人包里带来的.xml" })
 				}
-				check(t, got, *fetched, strings.Join(tk.Snapshot().Log, "\n"))
+				check(t, i.Dir, got, *fetched, strings.Join(tk.Snapshot().Log, "\n"))
 			})
 			t.Run(name+"/保存参数", func(t *testing.T) {
 				i := newInst(t)
-				for _, f := range []string{log4jXML, log4jXML17} { // 两份官方配置文件都在：加不加只看该不该套
+				for _, f := range []string{log4jXML, log4jXML17} { // 官方的、自带的四份配置文件都在：加不加、加哪份只看该不该套
 					officialLog4jXMLFile(t, i.Dir, f)
+				}
+				for _, f := range []string{log4jXMLCB, log4jXML17CB} {
+					if err := writeCraftBukkitLog4jXML(i.Dir, f); err != nil {
+						t.Fatal(err)
+					}
 				}
 				if got, _ := log4jFlagsFor(i.Settings, i.Dir); !slices.Equal(got, want) {
 					t.Fatalf("log4jFlagsFor = %q，应为 %q", got, want)
@@ -292,7 +346,8 @@ func TestLog4jEntryPointsFollowBundled(t *testing.T) {
 	}
 }
 
-// 接管整条路走一遍（不联网）：修过的 Paper 1.8 不套配置、不下载，instance.json 和 run.bat 里都没有引用；没修过的照旧套 17-111。
+// 接管整条路走一遍（不联网）：修过的 Paper 1.8 不套配置、不下载，instance.json 和 run.bat 里都没有引用；
+// 没修过的套 MineDeck 自带的 17-111（A02：官方那份套上控制台就没输出），不下载。
 func TestAdoptFollowsBundledLog4j(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -318,34 +373,54 @@ func TestAdoptFollowsBundledLog4j(t *testing.T) {
 				if !slices.Equal(i.ExtraJVM, []string{log4jNoLookups}) || len(*fetched) != 0 || strings.Contains(bat, "log4j.configurationFile") || !slices.Equal(saved.ExtraJVM, i.ExtraJVM) {
 					t.Fatalf("修过的不该套配置：ExtraJVM=%q 下载了 %q\n%s", i.ExtraJVM, *fetched, bat)
 				}
-				if _, err := os.Stat(filepath.Join(dir, log4jXML17)); !os.IsNotExist(err) {
-					t.Fatalf("不该下载配置文件：%v", err)
+				for _, f := range []string{log4jXML17, log4jXML17CB} {
+					if _, err := os.Stat(filepath.Join(dir, f)); !os.IsNotExist(err) {
+						t.Fatalf("不该放 %s：%v", f, err)
+					}
 				}
 				return
 			}
-			if !slices.Equal(i.ExtraJVM, []string{log4jNoLookups, log4jConfig17}) || !slices.Equal(*fetched, []string{log4jXML17}) || !strings.Contains(bat, log4jXML17) {
-				t.Fatalf("没修过的照旧套 17-111：ExtraJVM=%q 下载了 %q\n%s", i.ExtraJVM, *fetched, bat)
+			if !slices.Equal(i.ExtraJVM, []string{log4jNoLookups, log4jConfig17CB}) || len(*fetched) != 0 || !strings.Contains(bat, log4jConfig17CB) ||
+				!slices.Equal(saved.ExtraJVM, i.ExtraJVM) {
+				t.Fatalf("没修过的套自带的 17-111、不下载：ExtraJVM=%q 下载了 %q\n%s", i.ExtraJVM, *fetched, bat)
+			}
+			if got := mustRead(t, filepath.Join(dir, log4jXML17CB)); got != craftBukkitLog4jBody[log4jXML17CB] {
+				t.Fatalf("自带的 17-111 内容不对：%q", got)
+			}
+			if files := i.MineDeckFiles(); !slices.Contains(files, log4jXML17CB) {
+				t.Fatalf("移出列表时要说这份是 MineDeck 写的：%q", files)
 			}
 		})
 	}
 }
 
-// 保存 JVM 参数（整条路）：自带的 log4j 修过了的，清空、套用预设以后不会把 Mojang 配置的引用补回来；没修过的照旧补回。
+// 保存 JVM 参数（整条路）：自带的 log4j 修过了的，清空、套用预设以后不会把配置的引用补回来；
+// CraftBukkit 系补回的是自带的那份，官方那份也在文件夹里也不换成它（不然改一次参数控制台就又没了，A02）；
+// 原版照旧补回官方那份。只改内存（参数不传）时引用照旧。
 func TestUpdateSettingsFollowsBundledLog4j(t *testing.T) {
 	preset := []string{"-XX:+UseG1GC"}
 	for _, c := range []struct {
 		name  string
-		ver   string
+		setup func(t *testing.T, dir string)
 		start []string
 		want  []string
 	}{
-		{"修过的，清空以后只剩 noLookups", "2.17.0", []string{log4jNoLookups}, append(slices.Clone(preset), log4jNoLookups)},
-		{"没修过的，引用补回来", "2.8.1", []string{log4jNoLookups}, append(slices.Clone(preset), log4jNoLookups, log4jConfig)},
+		{"修过的，清空以后只剩 noLookups", func(t *testing.T, dir string) { paperclipServer(t, dir, "1.16.5", "2.17.0", false) },
+			[]string{log4jNoLookups}, append(slices.Clone(preset), log4jNoLookups)},
+		{"没修过的 CraftBukkit 系，补回自带的那份", func(t *testing.T, dir string) { paperclipServer(t, dir, "1.16.5", "2.8.1", false) },
+			[]string{log4jNoLookups, log4jConfigCB}, append(slices.Clone(preset), log4jNoLookups, log4jConfigCB)},
+		{"没修过的 CraftBukkit 系，还引用着官方那份的换成自带的", func(t *testing.T, dir string) { plainServerJar(t, dir, "2.8.1") },
+			[]string{log4jNoLookups, log4jConfig}, append(slices.Clone(preset), log4jNoLookups, log4jConfigCB)},
+		{"原版，补回官方那份", func(t *testing.T, dir string) { vanillaServerJar(t, dir) },
+			[]string{log4jNoLookups}, append(slices.Clone(preset), log4jNoLookups, log4jConfig)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			paperclipServer(t, dir, "1.16.5", c.ver, false)
-			officialLog4jXMLFile(t, dir, log4jXML)
+			c.setup(t, dir)
+			officialLog4jXML(t, dir)
+			if err := writeCraftBukkitLog4jXML(dir, log4jXMLCB); err != nil {
+				t.Fatal(err)
+			}
 			i := &Instance{Settings: Settings{Name: "存参数", Core: mcsrc.CorePaper, MC: "1.16.5", JavaPath: `jdk\bin\java.exe`, XmxMB: 1024, XmsMB: 512,
 				LaunchTarget: "jar:server.jar", ExtraJVM: c.start}, Dir: dir, Console: newConsole()}
 			m := &Manager{insts: map[string]*Instance{i.Name: i}, creating: map[string]bool{}}
@@ -354,6 +429,12 @@ func TestUpdateSettingsFollowsBundledLog4j(t *testing.T) {
 			}
 			if !slices.Equal(i.ExtraJVM, c.want) {
 				t.Fatalf("ExtraJVM = %q，应为 %q", i.ExtraJVM, c.want)
+			}
+			if _, err := m.UpdateSettingsWithResult(i.Name, 2048, 1024, "", nil); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(i.ExtraJVM, c.want) {
+				t.Fatalf("只改内存以后 ExtraJVM = %q，应为 %q", i.ExtraJVM, c.want)
 			}
 		})
 	}
@@ -389,7 +470,10 @@ func TestMigrateLog4jDropsWhenSelfFixed(t *testing.T) {
 	paperclipServer(t, oldRef.Dir, "1.11.2", "2.17.0", true)
 	spigot116 := migrateInst(t, m, "修过的 1.16.5", mcsrc.CorePaper, "1.16.5", []string{log4jNoLookups, log4jConfig})
 	plainServerJar(t, spigot116.Dir, "2.17.1")
-	for _, i := range []*Instance{paper18, oldRef, spigot116} {
+	// 新建的 Paper 1.8.8 第一次开服前 paperclip 还没生成过服务端，套的是自带的那份；开过一次看得出修过了，也摘掉
+	newPaper := migrateInst(t, m, "新建的 Paper 1.8", mcsrc.CorePaper, "1.8.8", []string{log4jNoLookups, log4jConfig17CB})
+	paperclipServer(t, newPaper.Dir, "1.8.8", "2.17.0", false)
+	for _, i := range []*Instance{paper18, oldRef, spigot116, newPaper} {
 		for _, f := range []string{log4jXML, log4jXML17} {
 			if err := os.WriteFile(filepath.Join(i.Dir, f), []byte("<Configuration>原来的</Configuration>"), 0o644); err != nil {
 				t.Fatal(err)
@@ -397,11 +481,16 @@ func TestMigrateLog4jDropsWhenSelfFixed(t *testing.T) {
 		}
 	}
 
+	if err := os.WriteFile(filepath.Join(newPaper.Dir, log4jXML17CB), []byte(craftBukkitLog4jBody[log4jXML17CB]), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	m.MigrateLog4j(context.Background())
 	for i, want := range map[*Instance][]string{
 		paper18:   {"-Xss1M", log4jNoLookups, "-XX:+UseG1GC"},
 		oldRef:    {log4jNoLookups},
 		spigot116: {log4jNoLookups},
+		newPaper:  {log4jNoLookups},
 	} {
 		if !slices.Equal(i.ExtraJVM, want) {
 			t.Errorf("%s：ExtraJVM=%q，应为 %q", i.Name, i.ExtraJVM, want)
@@ -448,16 +537,28 @@ func TestMigrateLog4jAddsMissingConfig(t *testing.T) {
 	paperclipServer(t, oldPaper.Dir, "1.12.2", "2.8.1", true)
 
 	m.MigrateLog4j(context.Background())
-	// 没修过的老 Paper（CraftBukkit 系、不带 TerminalConsoleAppender）不补：套上以后控制台没有输出、定时任务跟着失效，
-	// 照 v3.2.2 不动，启动时提醒（2026-11-19 Codex 复审）
-	if !slices.Equal(oldPaper.ExtraJVM, []string{log4jNoLookups}) {
-		t.Errorf("没修过的老 Paper 不该补：%q", oldPaper.ExtraJVM)
+	// 没修过的老 Paper（CraftBukkit 系、不带 TerminalConsoleAppender）补的是 MineDeck 自带的那份，不下载（A02）：
+	// 官方那份套上以后控制台没有输出、定时任务跟着失效，v3.3.0 以前故意不补
+	if want := []string{log4jNoLookups, log4jConfigCB}; !slices.Equal(oldPaper.ExtraJVM, want) {
+		t.Errorf("没修过的老 Paper 应补上自带的那份：%q", oldPaper.ExtraJVM)
+	}
+	if saved, err := readSettings(oldPaper.Dir); err != nil || !slices.Equal(saved.ExtraJVM, oldPaper.ExtraJVM) {
+		t.Errorf("老 Paper：instance.json：%v %q", err, saved.ExtraJVM)
+	}
+	if bat := mustRead(t, filepath.Join(oldPaper.Dir, "run.bat")); !strings.Contains(bat, log4jConfigCB) {
+		t.Errorf("老 Paper：run.bat 要跟着加上引用：\n%s", bat)
+	}
+	if got := mustRead(t, filepath.Join(oldPaper.Dir, log4jXMLCB)); got != craftBukkitLog4jBody[log4jXMLCB] {
+		t.Errorf("老 Paper：自带的那份要写进去、是原样：%q", got)
 	}
 	if _, err := os.Stat(filepath.Join(oldPaper.Dir, log4jXML)); err == nil {
-		t.Error("没修过的老 Paper 不该去下载配置")
+		t.Error("没修过的老 Paper 不该去下载官方配置")
+	}
+	if lines := strings.Join(oldPaper.Console.Lines(), "\n"); !strings.Contains(lines, "补上了 MineDeck 自带的日志配置") || !strings.Contains(lines, log4jXMLCB) {
+		t.Errorf("老 Paper：控制台要说清楚：%s", lines)
 	}
 	if note := log4jStartNote(oldPaper); note != "" {
-		t.Errorf("不补的就不该说「后台正在下载」：%q", note)
+		t.Errorf("补上以后启动时不该再提示：%q", note)
 	}
 	for i, want := range map[*Instance][]string{
 		v189:  {log4jNoLookups, "-Dmy.flag=1", log4jConfig17},
@@ -544,14 +645,24 @@ func TestMigrateLog4jAddLeavesOthers(t *testing.T) {
 		i    *Instance
 		args []string
 		json string
+		cb   map[string]string // 自带的那两份，动之前在的、内容
 	}
 	var keeps []keep
+	cbFiles := func(dir string) map[string]string {
+		out := map[string]string{}
+		for _, f := range []string{log4jXMLCB, log4jXML17CB} {
+			if b, err := os.ReadFile(filepath.Join(dir, f)); err == nil {
+				out[f] = string(b)
+			}
+		}
+		return out
+	}
 	add := func(name string, core mcsrc.Core, mc string, extra []string, setup func(dir string)) {
 		i := migrateInst(t, m, name, core, mc, extra)
 		if setup != nil {
 			setup(i.Dir)
 		}
-		keeps = append(keeps, keep{i, slices.Clone(extra), mustRead(t, filepath.Join(i.Dir, "instance.json"))})
+		keeps = append(keeps, keep{i, slices.Clone(extra), mustRead(t, filepath.Join(i.Dir, "instance.json")), cbFiles(i.Dir)})
 	}
 	add("自己的配置", mcsrc.CoreVanilla, "1.8.9", []string{log4jNoLookups, log4jConfigKey + "my-log4j2.xml"}, nil)
 	add("自己的配置，在别的文件夹里", mcsrc.CoreForge, "1.12.2", []string{log4jConfigKey + `..\shared\log.xml`, log4jNoLookups}, nil)
@@ -564,6 +675,25 @@ func TestMigrateLog4jAddLeavesOthers(t *testing.T) {
 	add("不认识的版本", mcsrc.CorePaper, "9.9-unknown", []string{log4jNoLookups}, nil)
 	add("代理端", mcsrc.CoreVelocity, "1.16.5", []string{log4jNoLookups}, nil)
 	add("已经套好的", mcsrc.CoreVanilla, "1.12.2", []string{log4jNoLookups, log4jConfig}, nil)
+	add("Spigot，自己的配置", mcsrc.CorePaper, "1.12.2", []string{log4jNoLookups, log4jConfigKey + "my-spigot.xml"}, func(dir string) { plainServerJar(t, dir, "2.8.1") })
+	add("Spigot，已经套好自带的", mcsrc.CorePaper, "1.12.2", []string{log4jNoLookups, log4jConfigCB}, func(dir string) {
+		plainServerJar(t, dir, "2.8.1")
+		if err := writeCraftBukkitLog4jXML(dir, log4jXMLCB); err != nil {
+			t.Fatal(err)
+		}
+	})
+	// 换过 jar、不再是 CraftBukkit 系的：自带的那份对别的服务端也照常，不换回官方那份
+	add("换成了原版，还引用着自带的", mcsrc.CoreVanilla, "1.12.2", []string{log4jNoLookups, log4jConfigCB}, func(dir string) {
+		vanillaServerJar(t, dir)
+		if err := writeCraftBukkitLog4jXML(dir, log4jXMLCB); err != nil {
+			t.Fatal(err)
+		}
+	})
+	add("1.12 起的 paperclip 还没生成过服务端", mcsrc.CorePaper, "1.12.2", []string{log4jNoLookups}, func(dir string) {
+		if err := os.Remove(paperclipServer(t, dir, "1.12.2", "2.8.1", false)); err != nil {
+			t.Fatal(err)
+		}
+	})
 
 	m.MigrateLog4j(context.Background())
 	if len(*fetched) != 0 {
@@ -581,6 +711,9 @@ func TestMigrateLog4jAddLeavesOthers(t *testing.T) {
 				t.Errorf("%s：不该下载 %s（%v）", k.i.Name, f, err)
 			}
 		}
+		if got := cbFiles(k.i.Dir); !maps.Equal(got, k.cb) {
+			t.Errorf("%s：自带的那两份不该动：%d 份", k.i.Name, len(got))
+		}
 		if log4jStartNote(k.i) != "" {
 			t.Errorf("%s：启动时不该提示", k.i.Name)
 		}
@@ -588,16 +721,23 @@ func TestMigrateLog4jAddLeavesOthers(t *testing.T) {
 }
 
 // 判断不了的照旧：paperclip 的 cache 里留着的是别的构建生成的（哈希对不上），不能凭它把引用摘掉。
+// 1.12 以前的照样换成自带的那份（这段版本的 Paper 都是 CraftBukkit 系那一类，防护和官方的一样）；1.12 起的一个不动。
 func TestMigrateLog4jKeepsWhenBundleUnverified(t *testing.T) {
 	fetched := stubLog4jFetch(t, nil)
 	m := newMigrateManager()
-	args := []string{log4jNoLookups, log4jConfig17}
-	i := migrateInst(t, m, "换过 jar", mcsrc.CorePaper, "1.8.9", args)
+	i := migrateInst(t, m, "换过 jar", mcsrc.CorePaper, "1.8.9", []string{log4jNoLookups, log4jConfig17})
 	p := paperclipServer(t, i.Dir, "1.8.9", "2.0-beta9", false)
 	writeJar(t, p, map[string]string{log4jCorePom: log4jPom("2.17.0")})
+	args12 := []string{log4jNoLookups, log4jConfig}
+	i12 := migrateInst(t, m, "换过 jar 的 1.12.2", mcsrc.CorePaper, "1.12.2", args12)
+	p12 := paperclipServer(t, i12.Dir, "1.12.2", "2.8.1", false)
+	writeJar(t, p12, map[string]string{log4jCorePom: log4jPom("2.17.0")})
 	m.MigrateLog4j(context.Background())
-	if !slices.Equal(i.ExtraJVM, args) || len(*fetched) != 0 {
-		t.Fatalf("判断不了的不该动：%q %q", i.ExtraJVM, *fetched)
+	if want := []string{log4jNoLookups, log4jConfig17CB}; !slices.Equal(i.ExtraJVM, want) || len(*fetched) != 0 {
+		t.Fatalf("判断不了的 1.8.9 不该摘，换成自带的那份：%q %q", i.ExtraJVM, *fetched)
+	}
+	if !slices.Equal(i12.ExtraJVM, args12) {
+		t.Fatalf("判断不了的 1.12.2 不该动：%q", i12.ExtraJVM)
 	}
 }
 
@@ -641,8 +781,9 @@ func TestStartDropsLog4jConfigWhenSelfFixed(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.MigrateLog4j(context.Background())
-	if !slices.Contains(i.ExtraJVMSnapshot(), log4jConfig17) {
-		t.Fatalf("判断不了的时候不该摘：%q", i.ExtraJVMSnapshot())
+	// 判断不了的时候不摘；1.12 以前的 paperclip 先换成自带的那份（第一次开服就有输出）
+	if want := []string{log4jNoLookups, log4jConfig17CB, "-Dkeep=1"}; !slices.Equal(i.ExtraJVMSnapshot(), want) {
+		t.Fatalf("判断不了的时候不该摘，换成自带的那份：%q", i.ExtraJVMSnapshot())
 	}
 	if err := os.Rename(hidden, patched); err != nil { // 开过一次，生成出来了
 		t.Fatal(err)
@@ -667,10 +808,11 @@ func TestStartDropsLog4jConfigWhenSelfFixed(t *testing.T) {
 	}
 }
 
-// 套上 Mojang 的配置就没有控制台输出的那一类（CraftBukkit 系、不带 TerminalConsoleAppender）认得出来；
-// 带着这份配置启动时先在控制台里说明，补上配置的那一刻也说；Paper 1.12 起那种（带 TerminalConsoleAppender）和原版不说。
-func TestLog4jQuietConsoleNote(t *testing.T) {
-	const vanillaMain = "Manifest-Version: 1.0\r\nMain-Class: net.minecraft.server.MinecraftServer\r\n\r\n"
+// 套上 Mojang 的配置就没有控制台输出的那一类（CraftBukkit 系、不带 TerminalConsoleAppender）认得出来（A02）：
+//   - 引用着官方那份的，开服前当场换成自带的那份，这一次启动就生效，不下载，instance.json、run.bat 跟着改；
+//   - 没套上配置的，程序启动后那一遍补上自带的那份（不下载），开服就带着它；
+//   - Paper 1.12 起那种（带 TerminalConsoleAppender）和原版照旧官方那份，不提什么「没有输出」。
+func TestLog4jCraftBukkitConsole(t *testing.T) {
 	jars := map[string]map[string]string{
 		"Spigot":     {"META-INF/MANIFEST.MF": craftMain, log4jCorePom: log4jPom("2.8.1")},
 		"Paper 1.12": {"META-INF/MANIFEST.MF": craftMain, log4jCorePom: log4jPom("2.8.1"), termConsoleClass: "x"},
@@ -691,48 +833,139 @@ func TestLog4jQuietConsoleNote(t *testing.T) {
 	if err := os.Remove(filepath.Join(old, "cache", "patched_1.8.9.jar")); err != nil {
 		t.Fatal(err)
 	}
-	if got := viewLog4jJar(old, "jar:server.jar"); got.quiet || got.fixed {
+	if got := viewLog4jJar(old, "jar:server.jar"); got.quiet || got.fixed || !got.clipPending {
 		t.Errorf("还没生成过服务端的 paperclip 判断不了：%+v", got)
 	}
 
 	fetched := stubLog4jFetch(t, nil)
 	m := newMigrateManager()
-	quiet := func(lines []string) bool {
-		return slices.ContainsFunc(lines, func(l string) bool {
-			return strings.Contains(l, "控制台不会有输出") && strings.Contains(l, "latest.log")
-		})
+	silent := func(lines []string) bool {
+		return slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, "控制台不会有输出") })
 	}
-	// 带着配置启动的 Spigot：启动那一行之前先说明，参数不动
-	spigot := migrateInst(t, m, "Spigot 1.8", mcsrc.CorePaper, "1.8.9", []string{log4jNoLookups, log4jConfig17})
+	launchLine := func(t *testing.T, i *Instance) (lines []string, launch int) {
+		t.Helper()
+		lines = i.Console.Lines()
+		launch = slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "启动: java") })
+		if launch < 0 {
+			t.Fatalf("没有启动那一行：%q", lines)
+		}
+		return lines, launch
+	}
+
+	// 带着官方配置的 Spigot（v3.3.0 以前接管、导入来的）：开服前当场换成自带的那份，别的参数原样、位置不变
+	spigot := migrateInst(t, m, "Spigot 1.8", mcsrc.CorePaper, "1.8.9", []string{log4jNoLookups, log4jConfig17, "-Dkeep=1"})
 	writeJar(t, filepath.Join(spigot.Dir, "server.jar"), jars["Spigot"])
+	officialLog4jXMLFile(t, spigot.Dir, log4jXML17)
 	startFake(t, m, spigot)
-	lines := spigot.Console.Lines()
-	launch := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "启动: java") })
-	if launch < 0 || !quiet(lines[:launch]) || !strings.Contains(lines[launch], log4jConfig17) {
-		t.Fatalf("带着配置启动的 Spigot 要先说明、照旧带着配置：%q", lines)
+	lines, launch := launchLine(t, spigot)
+	if !strings.Contains(lines[launch], log4jConfig17CB) || strings.Contains(lines[launch], log4jConfig17+" ") || silent(lines) ||
+		!slices.ContainsFunc(lines[:launch], func(l string) bool {
+			return strings.Contains(l, "换成了 MineDeck 自带的日志配置") && strings.Contains(l, "这次启动就生效")
+		}) {
+		t.Fatalf("带着官方配置的 Spigot：这次启动就换成自带的那份，启动之前说清楚：%q", lines)
 	}
-	// 带 TerminalConsoleAppender 的、原版：不说
+	want := []string{log4jNoLookups, log4jConfig17CB, "-Dkeep=1"}
+	if saved, err := readSettings(spigot.Dir); err != nil || !slices.Equal(saved.ExtraJVM, want) || !slices.Equal(spigot.ExtraJVMSnapshot(), want) {
+		t.Fatalf("instance.json 要跟着换：%v %q", err, saved.ExtraJVM)
+	}
+	if bat := mustRead(t, filepath.Join(spigot.Dir, "run.bat")); !strings.Contains(bat, log4jConfig17CB) || strings.Contains(bat, log4jConfig17+" ") {
+		t.Fatalf("run.bat 要跟着换：\n%s", bat)
+	}
+	if got := mustRead(t, filepath.Join(spigot.Dir, log4jXML17CB)); got != craftBukkitLog4jBody[log4jXML17CB] {
+		t.Fatalf("自带的那份要写进去：%q", got)
+	}
+	if _, official := log4jXMLOnDisk(spigot.Dir, log4jXML17); !official {
+		t.Fatal("换下来的官方那份留在文件夹里不动")
+	}
+
+	// 带 TerminalConsoleAppender 的、原版：照旧官方那份，不说没有输出
 	for _, name := range []string{"Paper 1.12", "原版"} {
 		i := migrateInst(t, m, name, mcsrc.CorePaper, "1.12.2", []string{log4jNoLookups, log4jConfig})
 		writeJar(t, filepath.Join(i.Dir, "server.jar"), jars[name])
+		officialLog4jXML(t, i.Dir)
 		startFake(t, m, i)
-		if quiet(i.Console.Lines()) {
-			t.Errorf("%s：控制台照常，不该说没有输出：%q", name, i.Console.Lines())
+		lines, launch := launchLine(t, i)
+		if !strings.Contains(lines[launch], log4jConfig) || strings.Contains(lines[launch], log4jConfigCB) || silent(lines) {
+			t.Errorf("%s：照旧官方那份、不该说没有输出：%q", name, lines)
+		}
+		for _, f := range []string{log4jXMLCB, log4jXML17CB} {
+			if _, err := os.Stat(filepath.Join(i.Dir, f)); !os.IsNotExist(err) {
+				t.Errorf("%s：不该写 %s", name, f)
+			}
 		}
 	}
-	// 没套上配置的 Spigot：不替它补（套上以后控制台没有输出、定时任务跟着失效），启动时提醒没套、为什么没补，这次照旧不带配置启动
+
+	// 没套上配置的 Spigot：程序启动后那一遍补上自带的那份（不下载），开服就带着它
 	bare := migrateInst(t, m, "没套上的 Spigot", mcsrc.CorePaper, "1.12.2", []string{log4jNoLookups})
 	writeJar(t, filepath.Join(bare.Dir, "server.jar"), jars["Spigot"])
 	m.migrateLog4j(context.Background(), bare)
-	if !slices.Equal(bare.ExtraJVM, []string{log4jNoLookups}) || len(*fetched) != 0 {
-		t.Fatalf("没套上配置的 Spigot 不该补：%q，下载了 %q", bare.ExtraJVM, *fetched)
+	if want := []string{log4jNoLookups, log4jConfigCB}; !slices.Equal(bare.ExtraJVMSnapshot(), want) || len(*fetched) != 0 {
+		t.Fatalf("没套上配置的 Spigot 应补上自带的那份、不下载：%q，下载了 %q", bare.ExtraJVMSnapshot(), *fetched)
 	}
 	startFake(t, m, bare)
-	lines = bare.Console.Lines()
-	launch = slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "启动: java") })
-	if launch < 0 || !slices.Contains(lines[:launch], log4jQuietBareNote) || strings.Contains(lines[launch], "log4j.configurationFile") ||
+	lines, launch = launchLine(t, bare)
+	if !strings.Contains(lines[launch], log4jConfigCB) || silent(lines) ||
 		slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, "后台正在下载") }) || len(*fetched) != 0 {
-		t.Fatalf("启动时要提醒没套上、照旧不带配置启动、也不去下载：%q", lines)
+		t.Fatalf("开服带着自带的那份、不去下载：%q", lines)
+	}
+
+	// 开服时才看到没套上的（程序启动后那一遍没赶上）：当场补上，这一次启动就生效
+	late := migrateInst(t, m, "开服时才补的 Spigot", mcsrc.CorePaper, "1.16.5", []string{log4jNoLookups})
+	writeJar(t, filepath.Join(late.Dir, "server.jar"), jars["Spigot"])
+	startFake(t, m, late)
+	lines, launch = launchLine(t, late)
+	if !strings.Contains(lines[launch], log4jConfigCB) || !slices.ContainsFunc(lines[:launch], func(l string) bool {
+		return strings.Contains(l, "补上了 MineDeck 自带的日志配置") && strings.Contains(l, "这次启动就生效")
+	}) || len(*fetched) != 0 {
+		t.Fatalf("开服时当场补上自带的那份：%q", lines)
+	}
+}
+
+// 启动参数引用着自带的那份，服务器文件夹里的那份却不在了、被改过：开服前换回原样（引用一个不存在的配置文件，log4j 会退回只输出
+// ERROR 的默认配置）。写不进去（比如那个名字被一个文件夹占着）：照旧启动，控制台说清楚；还套着官方那份的 CraftBukkit 系
+// 这一次照旧带着它，再说一句为什么控制台会没有输出。
+func TestLog4jCraftBukkitXMLRestoredBeforeStart(t *testing.T) {
+	fetched := stubLog4jFetch(t, nil)
+	m := newMigrateManager()
+	for name, damage := range map[string]func(p string) error{
+		"不在了": func(p string) error { return os.Remove(p) },
+		"被改过了": func(p string) error {
+			return os.WriteFile(p, []byte("<Configuration>别人改的</Configuration>"), 0o644)
+		},
+	} {
+		i := migrateInst(t, m, "自带的那份"+name, mcsrc.CorePaper, "1.12.2", []string{log4jNoLookups, log4jConfigCB})
+		plainServerJar(t, i.Dir, "2.8.1")
+		if err := writeCraftBukkitLog4jXML(i.Dir, log4jXMLCB); err != nil {
+			t.Fatal(err)
+		}
+		if err := damage(filepath.Join(i.Dir, log4jXMLCB)); err != nil {
+			t.Fatal(err)
+		}
+		startFake(t, m, i)
+		if got := mustRead(t, filepath.Join(i.Dir, log4jXMLCB)); got != craftBukkitLog4jBody[log4jXMLCB] {
+			t.Fatalf("%s：开服前要换回原样：%q", name, got)
+		}
+		if !slices.ContainsFunc(i.Console.Lines(), func(l string) bool { return strings.Contains(l, "已经换回原样") }) {
+			t.Fatalf("%s：控制台要说一声：%q", name, i.Console.Lines())
+		}
+	}
+
+	stuck := migrateInst(t, m, "写不进去", mcsrc.CorePaper, "1.12.2", []string{log4jNoLookups, log4jConfig})
+	plainServerJar(t, stuck.Dir, "2.8.1")
+	officialLog4jXML(t, stuck.Dir)
+	if err := os.Mkdir(filepath.Join(stuck.Dir, log4jXMLCB), 0o755); err != nil { // 这个名字被一个文件夹占着，写不进去
+		t.Fatal(err)
+	}
+	startFake(t, m, stuck)
+	lines := stuck.Console.Lines()
+	launch := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "启动: java") })
+	if launch < 0 || !strings.Contains(lines[launch], log4jConfig) || strings.Contains(lines[launch], log4jConfigCB) ||
+		!slices.ContainsFunc(lines[:launch], func(l string) bool { return strings.Contains(l, "没能写进服务器文件夹") }) ||
+		!slices.ContainsFunc(lines[:launch], func(l string) bool { return strings.Contains(l, "控制台不会有输出") }) || len(*fetched) != 0 {
+		t.Fatalf("写不进去：照旧带着官方那份启动，说清楚为什么、控制台为什么会没有输出：%q", lines)
+	}
+	if !slices.Equal(stuck.ExtraJVMSnapshot(), []string{log4jNoLookups, log4jConfig}) {
+		t.Fatalf("参数不该动：%q", stuck.ExtraJVMSnapshot())
 	}
 }
 
@@ -873,14 +1106,14 @@ func TestLog4jSwapRespectsExistingXML(t *testing.T) {
 	}
 }
 
-// 启动的是 paperclip、它生成的服务端还核对不了（cache 里没有）：看不出是不是套上配置就没输出的那一类，先不补，
-// 开服时也不说「后台正在下载」（2026-11-19 Codex 复审第二轮）。
+// 启动的是 paperclip、它生成的服务端还核对不了（cache 里没有）：看不出是不是套上官方配置就没输出的那一类。
+// 1.12 起的先不补，开服时也不说「后台正在下载」（2026-11-19 Codex 复审第二轮）；1.12 以前的 Paper 都是那一类，补上自带的那份
+// （新建的老 Paper 第一次开服时就是这样，A02），不下载。
 func TestLog4jAddWaitsForPaperclipCache(t *testing.T) {
 	fetched := stubLog4jFetch(t, nil)
 	m := newMigrateManager()
-	i := migrateInst(t, m, "缓存清掉了的老 Paper", mcsrc.CorePaper, "1.8.9", []string{log4jNoLookups})
-	patched := paperclipServer(t, i.Dir, "1.8.9", "", true)
-	if err := os.Remove(patched); err != nil {
+	i := migrateInst(t, m, "缓存清掉了的 Paper 1.12.2", mcsrc.CorePaper, "1.12.2", []string{log4jNoLookups})
+	if err := os.Remove(paperclipServer(t, i.Dir, "1.12.2", "", true)); err != nil {
 		t.Fatal(err)
 	}
 	if v := viewLog4jJar(i.Dir, "jar:server.jar"); !v.clipPending || v.quiet || v.fixed {
@@ -888,11 +1121,24 @@ func TestLog4jAddWaitsForPaperclipCache(t *testing.T) {
 	}
 	m.migrateLog4j(context.Background(), i)
 	if !slices.Equal(i.ExtraJVM, []string{log4jNoLookups}) || len(*fetched) != 0 {
-		t.Fatalf("不该补、不该下载：%q %q", i.ExtraJVM, *fetched)
+		t.Fatalf("1.12 起的不该补、不该下载：%q %q", i.ExtraJVM, *fetched)
 	}
 	startFake(t, m, i)
-	if slices.ContainsFunc(i.Console.Lines(), func(l string) bool { return strings.Contains(l, "后台正在下载") }) || len(*fetched) != 0 {
+	if slices.ContainsFunc(i.Console.Lines(), func(l string) bool { return strings.Contains(l, "后台正在下载") }) || len(*fetched) != 0 ||
+		!slices.Equal(i.ExtraJVMSnapshot(), []string{log4jNoLookups}) {
 		t.Fatalf("开服时也不该去补：%q %q", i.Console.Lines(), *fetched)
+	}
+
+	old := migrateInst(t, m, "缓存清掉了的老 Paper", mcsrc.CorePaper, "1.8.9", []string{log4jNoLookups})
+	if err := os.Remove(paperclipServer(t, old.Dir, "1.8.9", "", true)); err != nil {
+		t.Fatal(err)
+	}
+	m.migrateLog4j(context.Background(), old)
+	if want := []string{log4jNoLookups, log4jConfig17CB}; !slices.Equal(old.ExtraJVMSnapshot(), want) || len(*fetched) != 0 {
+		t.Fatalf("1.12 以前的应补上自带的那份、不下载：%q %q", old.ExtraJVMSnapshot(), *fetched)
+	}
+	if got := mustRead(t, filepath.Join(old.Dir, log4jXML17CB)); got != craftBukkitLog4jBody[log4jXML17CB] {
+		t.Fatalf("自带的那份要写进去：%q", got)
 	}
 }
 
@@ -1100,7 +1346,7 @@ func TestLog4jFixOnDiskFallsBackWhenXMLGone(t *testing.T) {
 	} {
 		i := migrateInst(t, m, fmt.Sprintf("配置没了-%d", c.fix), mcsrc.CoreVanilla, c.mc, c.extra)
 		i.procMu.Lock()
-		done := m.log4jFixOnDiskLocked(i, c.fix, c.xml, false)
+		done := m.log4jFixOnDiskLocked(i, c.fix, c.xml, log4jJarView{})
 		i.procMu.Unlock()
 		if done || slices.ContainsFunc(i.Console.Lines(), func(l string) bool { return strings.Contains(l, "写不进去") }) {
 			t.Fatalf("配置文件没了：应交回去下载，不说写不进去：%v %q", done, i.Console.Lines())

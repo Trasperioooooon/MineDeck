@@ -314,12 +314,12 @@ func TestPreviewSettingsDoesNotHoldProcLockDuringJarCheck(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
-	oldCheck := checkLog4jSelfFixed
-	t.Cleanup(func() { checkLog4jSelfFixed = oldCheck })
-	checkLog4jSelfFixed = func(string, string) bool {
+	oldCheck := checkLog4jJar
+	t.Cleanup(func() { checkLog4jJar = oldCheck })
+	checkLog4jJar = func(string, string) log4jJarView {
 		once.Do(func() { close(entered) })
 		<-release
-		return false
+		return log4jJarView{}
 	}
 
 	i := &Instance{
