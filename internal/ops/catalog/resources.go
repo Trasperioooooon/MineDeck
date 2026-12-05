@@ -166,6 +166,7 @@ func (c *cat) resourceOps() {
 			dest := filepath.Join(i.Dir, destDir, fname)
 			if err := dl.Fetch(ctx, dl.Request{
 				URLs: app.ModrinthCDNURLs(file.URL), Dest: dest, SHA1: file.Hashes.SHA1, MinSize: 1024,
+				Probe: app.ProbeMods(),
 			}, nil); err != nil {
 				return nil, ops.Errorf(502, "下载失败: %w", err)
 			}

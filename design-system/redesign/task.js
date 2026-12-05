@@ -78,7 +78,7 @@
     // 12-05（B5-32）：依赖库由 MineDeck 先按官方校验值下好（BMCLAPI 在前、官方在后，同时下几个），安装器看到文件在、校验对得上就不再下。
     // 进度那一格写「下载依赖库（已下好几个 / 一共几个）」，字节按安装器清单里写的大小算。下不下来的几个不算失败，交给安装器自己再试（照旧带 BMCLAPI 镜像参数）。
     // 安装器自己还会去 Mojang 下一份映射表（MOJMAPS）：实测两个安装器都不认提前放好的那份（NeoForge 先删再下，Forge 的参数里没带跳过），所以不预下，照旧由安装器下
-    { l: `按官方校验值预先下载依赖库：共 ${o.libs} 个，缓存中已有 0 个` }, { p: `下载依赖库（{n}/${o.libs}）`, b: o.libMb * MB, files: o.libs }, { l: "依赖库已就绪" },
+    { l: `按官方校验值预先下载依赖库：共 ${o.libs} 个，已有 0 个` }, { p: `下载依赖库（{n}/${o.libs}）`, b: o.libMb * MB, files: o.libs }, { l: "依赖库已就绪" },
     { l: `[安装器] JVM info: Eclipse Adoptium - ${o.jv} - ${o.jv}+11` }, { l: "[安装器] Target Directory: ." }, { l: "[安装器] Extracting main jar:" },
     { l: `[安装器] Considering library ${o.lib}` }, { l: "[安装器] File exists. Checksum valid." }, { l: "[安装器] Considering library net.minecraftforge:JarJarFileSystems:0.3.19" },
     { l: "……（已省略中间 236 行）……" },

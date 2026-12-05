@@ -108,8 +108,8 @@ func TestPrefetchInstallerLibraries(t *testing.T) {
 	}
 	installer := filepath.Join(dir, "neoforge-21.1.77-installer.jar")
 	makeFakeInstallerJar(t, installer, map[string][]byte{
-		"install_profile.json":  prof,
-		"version.json":          ver,
+		"install_profile.json": prof,
+		"version.json":         ver,
 		"maven/" + relEmbedded: []byte("embedded"),
 	})
 

@@ -192,6 +192,10 @@ func neoOfficialInstallerSHA1(ctx context.Context, ver string) (string, bool) {
 	}
 	escVer := url.PathEscape(ver)
 	u := fmt.Sprintf("%s/%s/neoforge-%s-installer.jar.sha1", strings.TrimRight(neoMavenBase, "/"), escVer, escVer)
+	// 官方 maven 刚刚连不上（大陆实测连接一直建立不起来，见 dl/route.go）：这份校验值可有可无，不再每建一台都白等一次
+	if dl.HostDown(u) {
+		return "", false
+	}
 	sctx, cancel := context.WithTimeout(ctx, neoSidecarWait)
 	defer cancel()
 	b, err := dl.FetchBytesHTTPS(sctx, []string{u})

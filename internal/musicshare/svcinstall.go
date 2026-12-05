@@ -194,7 +194,7 @@ func (s *Service) InstallSVC(ctx context.Context, name string) (*SVCResult, erro
 	if s.d.ModrinthAPI == "" {
 		fileURLs = app.ModrinthCDNURLs(f.URL)
 	}
-	if err := dl.Fetch(ctx, dl.Request{URLs: fileURLs, Dest: tmp, SHA1: f.Hashes.SHA1, MinSize: 1024}, nil); err != nil {
+	if err := dl.Fetch(ctx, dl.Request{URLs: fileURLs, Dest: tmp, SHA1: f.Hashes.SHA1, MinSize: 1024, Probe: app.ProbeMods()}, nil); err != nil {
 		return nil, errorf(502, "下载 Simple Voice Chat %s 失败：%v（检查网络或代理后再试）", v.VersionNumber, err)
 	}
 	isSVC, ver, loader := scanJarForSVC(tmp)

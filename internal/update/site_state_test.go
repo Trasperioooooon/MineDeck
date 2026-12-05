@@ -103,6 +103,10 @@ func TestSiteLatestCheckAndChecksumPolicy(t *testing.T) {
 		if len(rel.DownloadURLs) == 0 || rel.DownloadURLs[0] != "https://dl.minedeck.cn/releases/v3.3.0/MineDeck.exe" {
 			t.Fatalf("dl.minedeck.cn 应排在第一位: %v", rel.DownloadURLs)
 		}
+		// 12-05 起不再用 ghfast.top（两份大陆实测一份很慢、一份超时）：官网下载站、gh-proxy.com、GitHub 直连
+		if len(rel.DownloadURLs) != 3 || !strings.HasPrefix(rel.DownloadURLs[1], "https://gh-proxy.com/") || strings.Contains(strings.Join(rel.DownloadURLs, " "), "ghfast.top") {
+			t.Fatalf("软件更新的备选应是官网下载站、gh-proxy.com、GitHub: %v", rel.DownloadURLs)
+		}
 	})
 
 	t.Run("GitHub SHA256SUMS 404 时拒绝降级", func(t *testing.T) {

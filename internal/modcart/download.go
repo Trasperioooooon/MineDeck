@@ -67,14 +67,14 @@ func (s *Service) Download(ctx context.Context, f File, destDir string, prog fun
 	}
 	if s.official && app.CacheDir != "" {
 		cachePath := filepath.Join(app.CacheDir, "mods", strings.ToLower(f.SHA1)+".jar")
-		if err := dl.Fetch(ctx, dl.Request{URLs: urls, Dest: cachePath, SHA1: f.SHA1, MinSize: minSize}, prog); err != nil {
+		if err := dl.Fetch(ctx, dl.Request{URLs: urls, Dest: cachePath, SHA1: f.SHA1, MinSize: minSize, Probe: app.ProbeMods()}, prog); err != nil {
 			return "", false, errorf(502, "下载 %s 失败：%v", fn, err)
 		}
 		if err := copyFileToTemp(cachePath, tmp); err != nil {
 			return "", false, errorf(500, "复制 %s 失败：%v", fn, err)
 		}
 	} else {
-		if err := dl.Fetch(ctx, dl.Request{URLs: urls, Dest: tmp, SHA1: f.SHA1, MinSize: minSize}, prog); err != nil {
+		if err := dl.Fetch(ctx, dl.Request{URLs: urls, Dest: tmp, SHA1: f.SHA1, MinSize: minSize, Probe: app.ProbeMods()}, prog); err != nil {
 			return "", false, errorf(502, "下载 %s 失败：%v", fn, err)
 		}
 	}
