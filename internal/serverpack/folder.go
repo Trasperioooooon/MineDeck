@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modinfo"
 )
@@ -21,36 +23,53 @@ var reMCInRange = regexp.MustCompile(`\b(\d{1,2}\.\d{1,2}(?:\.\d{1,2})?)\b`)
 
 // ResolveGameDir 用户选的文件夹里，真正放 mods 的那一层：选的就是游戏目录（有 mods）的照用；
 // 选的是 .minecraft、或者它外面那层，而 versions 下面只有一个带 mods 的版本隔离文件夹时用那个；有好几个时报错让用户直接选。
+//
+// 用户亲手选的文件夹本身可以是目录联接（把 .minecraft 挪到了别的盘），跟进去；里面的链接一律不跟（同 internal/worldimport、
+// 接管已有服务器）。往下找的每一层都单独查是不是真文件夹：Lstat 只不跟最后一段，前面哪一层是联接都会被穿过去。
 func ResolveGameDir(dir string) (string, error) {
 	st, err := os.Stat(dir)
 	if err != nil || !st.IsDir() {
 		return "", errors.New("找不到这个文件夹")
 	}
-	if isDir(filepath.Join(dir, "mods")) {
+	if linkmode.IsPlainDir(filepath.Join(dir, "mods")) {
 		return dir, nil
 	}
+	var linked string // 因为是链接没进去的 .minecraft
 	for _, cand := range []string{dir, filepath.Join(dir, ".minecraft"), filepath.Join(dir, "minecraft")} {
-		vers, _ := os.ReadDir(filepath.Join(cand, "versions"))
+		if cand != dir && !linkmode.IsPlainDir(cand) {
+			if st, err := os.Lstat(cand); err == nil && linkmode.IsLink(st.Mode()) && linked == "" {
+				linked = filepath.Base(cand)
+			}
+			continue
+		}
+		versions := filepath.Join(cand, "versions")
 		var hits []string
-		for _, v := range vers {
-			if v.IsDir() && isDir(filepath.Join(cand, "versions", v.Name(), "mods")) {
-				hits = append(hits, v.Name())
+		if linkmode.IsPlainDir(versions) {
+			vers, _ := os.ReadDir(versions)
+			for _, v := range vers {
+				if linkmode.IsPlainDirEntry(v) && linkmode.IsPlainDir(filepath.Join(versions, v.Name(), "mods")) {
+					hits = append(hits, v.Name())
+				}
 			}
 		}
 		switch {
 		case len(hits) == 1:
-			return filepath.Join(cand, "versions", hits[0]), nil
+			return filepath.Join(versions, hits[0]), nil
 		case len(hits) > 1:
 			sort.Strings(hits)
 			return "", fmt.Errorf("这里有 %d 个版本都带模组（%s），请直接选要转换的那个版本文件夹", len(hits), strings.Join(hits, "、"))
 		}
-		if cand != dir && isDir(filepath.Join(cand, "mods")) {
+		if cand != dir && linkmode.IsPlainDir(filepath.Join(cand, "mods")) {
 			return cand, nil
 		}
+	}
+	if linked != "" {
+		return "", fmt.Errorf("这个文件夹里没有 mods。里面的 %s 是指向别处的链接（目录联接），不会跟进去找：请直接选 %s 本身", linked, linked)
 	}
 	return "", errors.New("这个文件夹里没有 mods，不像是装了模组的游戏文件夹")
 }
 
+// isDir 工作区（MineDeck 自己摆出来的）里的文件夹在不在。
 func isDir(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && st.IsDir()
@@ -269,10 +288,30 @@ func readSmall(p string, max int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !st.Mode().IsRegular() || st.Size() > max {
+	if !fileLike(st.Mode()) || st.Size() > max {
 		return nil, errors.New("文件太大或不是普通文件")
 	}
 	return os.ReadFile(p)
+}
+
+// fileLike 按文件读得了的模式：普通文件，或者只带 ModeIrregular 的。后者是 OneDrive 这类云同步的文件：Go 1.23 起它在
+// Windows 上报 ModeIrregular（Windows 11 的桌面、文档默认就在 OneDrive 里），os.Stat 也一样，读起来和普通文件没有两样。
+func fileLike(m fs.FileMode) bool { return m.Type()&^fs.ModeIrregular == 0 }
+
+// cloudFileModes 遍历时报的类型 typ、跟着查（os.Stat）到的模式 followed：是不是云同步的文件。遍历时它和目录联接一样只报
+// ModeIrregular、分不开（见 internal/linkmode 和 internal/inst/backup.go 的说明）；跟着查一次，联接跟过去是文件夹，
+// 云同步的文件跟过去还是它自己。
+func cloudFileModes(typ, followed fs.FileMode) bool {
+	return typ.Type() == fs.ModeIrregular && fileLike(followed)
+}
+
+// cloudFile 遍历到的 p（类型 typ）是不是云同步的文件，见 cloudFileModes。
+func cloudFile(p string, typ fs.FileMode) bool {
+	if typ.Type() != fs.ModeIrregular {
+		return false // 别的样子不用跟着查
+	}
+	st, err := os.Stat(p)
+	return err == nil && cloudFileModes(typ, st.Mode())
 }
 
 // touch 把文件的修改时间改成现在（下载缓存按它修剪）。

@@ -391,6 +391,7 @@ var folderSkipDirs = map[string]bool{
 }
 
 // StageFolder 把客户端的游戏文件夹（gameDir）复制进 stageDir。只读 gameDir；跳过启动器和运行时的文件夹，不跟链接（遇到链接就跳过）。
+// gameDir 本身是目录联接的（ResolveGameDir 只在它是用户亲手选的文件夹时才会这样）照样跟进去。
 // 返回跳过的那几个文件夹（相对 gameDir）。
 func StageFolder(ctx context.Context, gameDir, stageDir string, opt StageOptions) ([]string, error) {
 	if err := os.MkdirAll(stageDir, 0o755); err != nil {
@@ -400,26 +401,33 @@ func StageFolder(ctx context.Context, gameDir, stageDir string, opt StageOptions
 	var skipped []string
 	var count int
 	var total int64
-	err := filepath.WalkDir(gameDir, func(p string, d fs.DirEntry, err error) error {
+	// 末尾带上分隔符：WalkDir 对根做 Lstat，根是目录联接时拿到的不是文件夹，一个文件都不复制；带着分隔符的 Lstat 会跟进最后
+	// 这一段（Go 在 Windows 上照 POSIX 的规矩这样做，macOS 本来就是）。里面的链接照旧不跟
+	root := filepath.Clean(gameDir)
+	if !strings.HasSuffix(root, string(filepath.Separator)) {
+		root += string(filepath.Separator)
+	}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if p == gameDir {
+		if p == root {
 			return nil
 		}
-		rel, err := filepath.Rel(gameDir, p)
+		rel, err := filepath.Rel(root, p)
 		if err != nil {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		if d.Type()&fs.ModeSymlink != 0 || (!d.IsDir() && !d.Type().IsRegular()) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
+		switch {
+		case d.IsDir(): // 真文件夹，含云同步的（它带 ModeDir）；符号链接、目录联接在这里都不算文件夹，不会进去
+		case d.Type().IsRegular():
+		case cloudFile(p, d.Type()): // OneDrive 这类云同步的文件（见 cloudFileModes）
+		default:
+			return nil // 符号链接、目录联接、设备这些：不跟、不复制
 		}
 		if d.IsDir() {
 			if !strings.Contains(rel, "/") && folderSkipDirs[strings.ToLower(d.Name())] {
