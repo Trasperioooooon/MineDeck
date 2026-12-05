@@ -79,6 +79,100 @@ func (s *Server) toolboxRoutes(mux *http.ServeMux) {
 		s.do(w, r, "toolbox.mrpack.build", bodyArgs(r))
 	})
 	mux.HandleFunc("GET /api/toolbox/mrpack/download/{id}", s.handleToolboxDownload)
+
+	// 整合包转服务端包
+	mux.HandleFunc("POST /api/toolbox/serverpack/upload", s.handleServerPackUpload)
+	mux.HandleFunc("POST /api/toolbox/serverpack/analyze", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "toolbox.serverpack.analyze", bodyArgs(r))
+	})
+	mux.HandleFunc("GET /api/toolbox/serverpack/{session}", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "toolbox.serverpack.get", args(map[string]any{"session": r.PathValue("session")}))
+	})
+	for _, act := range []string{"verify", "build", "save"} {
+		op := "toolbox.serverpack." + act
+		mux.HandleFunc("POST /api/toolbox/serverpack/{session}/"+act, func(w http.ResponseWriter, r *http.Request) {
+			s.do(w, r, op, bodyArgs(r, "session", r.PathValue("session")))
+		})
+	}
+	for _, act := range []string{"import", "discard"} {
+		op := "toolbox.serverpack." + act
+		mux.HandleFunc("POST /api/toolbox/serverpack/{session}/"+act, func(w http.ResponseWriter, r *http.Request) {
+			s.do(w, r, op, args(map[string]any{"session": r.PathValue("session")}))
+		})
+	}
+	mux.HandleFunc("GET /api/toolbox/serverpack/{session}/download", s.handleServerPackDownload)
+}
+
+// handleServerPackUpload 收上传的整合包（multipart 的 file），落进暂存文件夹，再交给 toolbox.serverpack.analyze 开始分析。
+// 分析没开始（认不出、已经是服务端包、加载器装不了）时暂存文件当场删掉；开始了由工具箱挪进会话文件夹。
+func (s *Server) handleServerPackUpload(w http.ResponseWriter, r *http.Request) {
+	c := callerOf(r)
+	if err := s.ops.Check(c, "toolbox.serverpack.analyze"); err != nil {
+		writeErr(w, ops.CodeOf(err), err)
+		return
+	}
+	r, cleanup := beginUpload(w, r)
+	defer cleanup()
+	var tmp string
+	s.do(w, r, "toolbox.serverpack.analyze", func() (ops.Args, error) {
+		if err := parseUpload(w, r, modpackUploadLimit, modpackTooLarge); err != nil {
+			return nil, err
+		}
+		file, hdr, err := r.FormFile("file")
+		if err != nil {
+			return nil, ops.Errorf(400, "缺少整合包文件")
+		}
+		defer file.Close()
+		dir := catalog.ServerPackUploadDir()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, ops.Errorf(500, "准备上传文件夹失败")
+		}
+		out, err := os.CreateTemp(dir, "*.zip")
+		if err != nil {
+			return nil, ops.Errorf(500, "保存上传文件失败")
+		}
+		tmp = out.Name()
+		cerr := copyUpload(r, out, file, hdr.Size, modpackTooLarge)
+		if werr := out.Close(); cerr == nil {
+			cerr = ops.Wrap(500, werr)
+		}
+		if cerr != nil {
+			return nil, cerr
+		}
+		return ops.ArgsOf(map[string]any{"source": "upload", "file": tmp, "fileName": hdr.Filename}), nil
+	})
+	if tmp != "" { // 开始分析时已经挪走了；没开始的（报错）这里删掉
+		_ = os.Remove(tmp)
+	}
+}
+
+// handleServerPackDownload 边读边发生成好的服务端包（常有 1 GB 以上，不读进内存）。
+func (s *Server) handleServerPackDownload(w http.ResponseWriter, r *http.Request) {
+	c := callerOf(r)
+	if err := s.ops.Check(c, "toolbox.serverpack.download"); err != nil {
+		writeErr(w, ops.CodeOf(err), err)
+		return
+	}
+	res, err := s.ops.Do(r.Context(), c, "toolbox.serverpack.download", ops.ArgsOf(map[string]any{"session": r.PathValue("session")}))
+	if err != nil {
+		writeErr(w, ops.CodeOf(err), err)
+		return
+	}
+	entry, ok := res.(toolbox.ServerPackFile)
+	if !ok {
+		writeErr(w, 500, fmt.Errorf("下载结果格式不对"))
+		return
+	}
+	f, err := os.Open(entry.Path)
+	if err != nil {
+		writeErr(w, 404, fmt.Errorf("服务端包已经不在了，请重新生成"))
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": entry.FileName}))
+	http.ServeContent(w, r, entry.FileName, entry.At, f)
 }
 
 var skinPackUploadLimit int64 = toolbox.MaxSkinUploadBytes

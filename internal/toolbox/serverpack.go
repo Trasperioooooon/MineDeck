@@ -343,11 +343,13 @@ func (s *Service) AnalyzeServerPack(req SPAnalyzeReq) (SPStart, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return SPStart{}, err
 	}
-	if src == "upload" { // 挪进会话文件夹，会话删了它跟着没
+	if src == "upload" { // 挪进会话文件夹，会话删了它跟着没；网页层在这之后会删暂存文件，挪不走就不开始
 		moved := filepath.Join(dir, "source.zip")
-		if err := os.Rename(packPath, moved); err == nil {
-			pack.ZipPath, packPath = moved, moved
+		if err := os.Rename(packPath, moved); err != nil {
+			_ = os.RemoveAll(dir)
+			return SPStart{}, fmt.Errorf("整理上传的整合包失败：%w", err)
 		}
+		pack.ZipPath, packPath = moved, moved
 	}
 	name := info.Name
 	if name == "" {
@@ -921,6 +923,13 @@ func spFileName(info serverpack.PackInfo) string {
 		stem += "-" + info.Version
 	}
 	return safeFileStem(stem, "整合包") + "-服务端.zip"
+}
+
+// ServerPackFile 生成好的服务端包在哪、叫什么（下载接口边读边发）。
+type ServerPackFile struct {
+	Path     string    `json:"path"`
+	FileName string    `json:"fileName"`
+	At       time.Time `json:"at"`
 }
 
 // ServerPackDownload 生成好的压缩包在哪、叫什么。

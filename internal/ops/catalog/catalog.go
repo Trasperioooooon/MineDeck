@@ -148,11 +148,12 @@ func New(env Env) *ops.Registry {
 	c.portOps()
 	c.portSuggestOps()
 	c.musicOps()
-	c.gameChatOps()  // 第四阶段
-	c.companionOps() // 第七阶段
-	c.modcartOps()   // 自选模组 + 购物车
-	c.worldOps()     // 地图导入
-	c.toolboxOps()   // 工具箱（皮肤包、导出 .mrpack）
+	c.gameChatOps()          // 第四阶段
+	c.companionOps()         // 第七阶段
+	c.modcartOps()           // 自选模组 + 购物车
+	c.worldOps()             // 地图导入
+	c.toolboxOps()           // 工具箱（皮肤包、导出 .mrpack）
+	c.toolboxServerPackOps() // 工具箱：整合包转服务端包
 	// v3.3.0 阶段 3 到 6 并行开发：每个阶段新加的操作登记在自己的文件里（stage3.go … stage6.go），见并行约定第四节
 	c.stage3Ops()
 	c.stage4Ops()
