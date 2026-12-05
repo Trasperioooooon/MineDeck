@@ -84,6 +84,45 @@ module.exports = {
     await page.waitForFunction(() => document.querySelector("#t-title")?.textContent.includes("已取消创建"));
   },
 
+  "导入服务端：只带启动脚本的服务端包（先装核心再解压）页头说明与取消确认框换说法，现成服务端照旧": async t => {
+    const running = (id, title, steps) => ({
+      id, title, kind: "server-in", steps,
+      label: "", done: 0, total: 0, ended: false, canCancel: true, canRetry: false, log: [],
+    });
+    const pending = names => names.map(name => ({ name, status: "pending" }));
+    await t.state({
+      stage3: {
+        tasks: {
+          // 同 Go 的 importServerPackAsync：新建那六步加「解压服务端文件」，运行时步骤名带括号
+          "t-srvpack-run": running("t-srvpack-run", "导入服务端 暮色森林服（forge 1.20.1）", [
+            { name: "解析版本信息", status: "done" },
+            { name: "准备 Java 运行时", status: "done" },
+            { name: "下载服务端核心（Forge 47.4.29）", status: "running" },
+            ...pending(["安装服务端", "写入配置文件", "生成启动脚本", "解压服务端文件"]),
+          ]),
+          "t-srv-run": running("t-srv-run", "导入服务端 生存服", [
+            { name: "解压服务端文件", status: "running" },
+            ...pending(["识别核心和版本", "准备 Java", "登记到 MineDeck"]),
+          ]),
+        },
+      },
+    });
+    const check = async (id, sub, body) => {
+      const page = await t.open(`#/task/${id}`);
+      await page.waitForSelector("#t-title span[data-tip]");
+      t.eq(await page.getAttribute("#t-title span", "data-tip"), sub, `${id} 页头说明`);
+      await page.click("#t-cancel");
+      await page.waitForSelector(".k-dlg .k-dlg-body");
+      t.eq((await page.textContent(".k-dlg .k-dlg-body")).trim(), body, `${id} 取消确认框`);
+    };
+    await check("t-srvpack-run",
+      "正在准备 Java、按包内声明的版本安装服务端，再解压压缩包中的存档、模组、插件和配置。",
+      "将删除未建完的文件夹，已下载的文件会保留在缓存中。");
+    await check("t-srv-run",
+      "正在解压服务端文件并准备 Java，沿用压缩包中的存档、模组、插件和配置。",
+      "将删除未解压完的文件夹。");
+  },
+
   "整合包完成态（A5）与完成后分段：Go 待决字段、外链、trust 带 url、局域网只读与 C10 隧道告警": async t => {
     t.allowErrors = true;
     const baseInsts = (await t.state()).instances || [];

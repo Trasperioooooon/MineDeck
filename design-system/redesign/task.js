@@ -312,8 +312,8 @@
   });
   // 只带启动脚本、没装加载器的服务端包（&core=install，12-05 加的这条路，导入页上叫「服务端包（加载器导入时安装）」，inst/import_serverpack.go）：
   // 核心不在包里，先照包内声明的版本走新建那六步装好核心，再把包里的文件解上去，一共七步（Go 里是 createSteps 加 serverImportSteps[0]）。
-  // 程序里和现成服务端是同一类任务（server-in），页头那句还是「正在解压服务端文件并准备 Java」，和实际步骤对不上。
-  // 这里提议换两句（12-05，等作者定）：页头那句说明（进标题悬停）和取消确认框（同新建：先下载、跑安装器，不是「未解压完」）；别的说法同现成服务端。
+  // 程序里和现成服务端是同一类任务（server-in），原来页头那句还是「正在解压服务端文件并准备 Java」，和实际步骤对不上。
+  // 12-05 换了两句（作者当天定了照用）：页头那句说明（进标题悬停）和取消确认框（同新建：先下载、跑安装器，不是「未解压完」）；别的说法同现成服务端。
   // Forge 的下载、安装器那几步照 forgeOps；进行中、慢、失败停在预放置原版服务端（server.jar）那里。
   // 部分完成：这条路的 JVM 参数读的是包里的 variables.txt（JAVA_ARGS），告警同现成服务端读 start.bat 的那条；包里没写版本，不会有「版本号通过日志识别」。
   const CORE = QS.get("core") === "install" ? "install" : "bundled";
@@ -1021,7 +1021,7 @@
     if (ST !== "gone" && ST !== "lost") ex.push(`<a href="${href(q => q.set("play", "1"))}" title="从第一步自动走到这个状态的结尾（失败就在出错那一步停下，慢就在那里卡一会儿再接着走）">▶ 跑一遍</a>`);
     // 服务端包里带不带装好的核心（12-05）：包里带（现成服务端，四步）/ 导入时装（只带启动脚本的服务端包，七步，页头说明和取消确认框是提议的说法）
     if (KIND === "server") ex.push(`<b>核心</b>${a(href(q => q.delete("core")), "包里带", CORE === "bundled", "", "现成服务端：核心在压缩包里，解压、识别以后直接用（四步）")}`
-      + `${a(href(q => q.set("core", "install")), "导入时装", CORE === "install", "", "只带启动脚本的服务端包：先按包内声明的版本安装加载器，再解压包里的文件（七步；页头说明和取消确认框是 12-05 提议的说法，等作者定）")}`);
+      + `${a(href(q => q.set("core", "install")), "导入时装", CORE === "install", "", "只带启动脚本的服务端包：先按包内声明的版本安装加载器，再解压包里的文件（七步；页头说明和取消确认框是 12-05 作者定的说法）")}`);
     if (KIND === "create" && ["running", "done"].includes(ST)) ex.push(`<a href="${href(q => { q.set("play", "1"); q.set("cart", "1"); q.set("st", "done"); q.set("enter", "1"); })}" title="从向导的「创建服务器」进来，第二步挑过插件：建好以后接着装待装清单">从向导进来 · 带清单</a>`);
     if (ST === "slow" && NET_SLOW.includes(KIND)) ex.push(`<b>慢</b>${a(href(q => q.delete("why")), "在重试", WHY === "net")}${a(href(q => q.set("why", "idle")), "没进度", WHY === "idle")}`);
     if (ST === "failed" && KINDS[KIND].fail.leftover) ex.push(a(href(q => LEFT ? q.delete("leftover") : q.set("leftover", "1")), "没删干净", LEFT, "", "失败以后半成品没清干净（快照里 cleanupFailed）"));
