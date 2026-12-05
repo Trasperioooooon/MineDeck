@@ -789,7 +789,10 @@ type Status struct {
 	Tunnel
 	Running    bool   `json:"running"`
 	LastError  string `json:"lastError,omitempty"`
-	CredBroken bool   `json:"credBroken,omitempty"` // 凭据解不开（换了电脑或 Windows 用户），要重填
+	// FrpcBlocked 最近一次失败是 frpc 被杀毒软件拦下或删掉（lastError 是 frpcBlockedHint 给的那句）。
+	// 窗口版的联机页据此在报错旁边给「加入排除项」的入口（跳到「设置 → 存储位置」）
+	FrpcBlocked bool `json:"frpcBlocked,omitempty"`
+	CredBroken  bool `json:"credBroken,omitempty"` // 凭据解不开（换了电脑或 Windows 用户），要重填
 	Online     bool   `json:"online,omitempty"`     // 运行中，而且这次运行已经连上（报过成功或拿到过公网地址）
 	// HasCredential 存着凭据（凭据本身不下发）。界面靠它决定给不给自定义 frps 的隧道显示「清除凭据」
 	HasCredential bool `json:"hasCredential,omitempty"`
@@ -805,6 +808,7 @@ func (m *Manager) List() []Status {
 		rs := m.running[t.ID]
 		st := Status{Tunnel: *t, Running: rs != nil, Online: rs != nil && rs.online, LastError: m.lastErr[t.ID], CredBroken: m.broken[t.ID],
 			HasCredential: t.Credential != "", ServerFromSettings: t.UsesGlobalFrps()}
+		st.FrpcBlocked = isFrpcBlockedMsg(st.LastError)
 		st.Credential = "" // 凭据绝不下发（前端无需回显）
 		if st.Purpose == "" {
 			st.Purpose = PurposeGame

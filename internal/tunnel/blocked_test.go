@@ -86,9 +86,13 @@ func TestStartShowsAntivirusHint(t *testing.T) {
 		startFrpc = c.start
 		before := len(m.Console(tt.ID).Lines())
 		err := m.Start(tt.ID)
-		le := m.List()[0].LastError
+		st := m.List()[0]
+		le := st.LastError
 		if err == nil || !strings.HasPrefix(le, c.want) || le != "启动失败："+err.Error() {
 			t.Fatalf("%s：返回 %v，卡片上 %q", c.name, err, le)
+		}
+		if st.FrpcBlocked != c.raw { // 认出是被拦下的，列表里带上 frpcBlocked（联机页据此给「加入排除项」的入口）
+			t.Fatalf("%s：frpcBlocked 是 %v，应为 %v", c.name, st.FrpcBlocked, c.raw)
 		}
 		if c.raw && !strings.HasSuffix(le, dir) {
 			t.Fatalf("%s：说明里没有 frpc 的文件夹：%q", c.name, le)
@@ -158,6 +162,28 @@ func TestExtractZipFlatNames(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dest, n)); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// 卡片上的失败原因认不认得出是 frpc 被拦下：frpcBlockedHint 给的两种（直接的、带「启动失败：」的、截短了的）认，别的不认。
+func TestIsFrpcBlockedMsg(t *testing.T) {
+	dir := `C:\MineDeck\runtimes\frpc\openfrp`
+	virus, _ := frpcBlockedHint(errVirusInfected, dir)
+	gone, _ := frpcBlockedHint(errFrpcGone, dir)
+	for _, msg := range []string{virus, gone, "启动失败：" + virus, clipLastErr("启动失败：" + gone + strings.Repeat("长", 400))} {
+		if !isFrpcBlockedMsg(msg) {
+			t.Errorf("应认出来：%q", msg)
+		}
+	}
+	for _, msg := range []string{"", "frpc 意外退出（退出码 1），检查凭据和隧道 ID，或者点「日志」看 frpc 的输出", "启动失败：frpc 启动失败: boom", "frpc 报错：proxy name [x] is already in use"} {
+		if isFrpcBlockedMsg(msg) {
+			t.Errorf("不该认出来：%q", msg)
+		}
+	}
+	// 跑着被掐掉、exe 也没了：noteExitLocked 记的就是 frpcGoneHint，同样认得出
+	m := &Manager{lastErr: map[string]string{}}
+	if line := m.noteExitLocked("t", &runState{}, frpcGoneHint(filepath.Join(t.TempDir(), "frpc.exe")), "frpc 意外退出（退出码 1）"); !isFrpcBlockedMsg(m.lastErr["t"]) {
+		t.Errorf("跑着被掐掉：卡片上 %q（日志 %q）", m.lastErr["t"], line)
 	}
 }
 

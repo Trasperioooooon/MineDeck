@@ -718,12 +718,13 @@ func (f *fakeRun) run(exe, params string) (uint32, error) {
 func TestDoDefenderAction(t *testing.T) {
 	t0 := time.Date(2026, 11, 27, 14, 3, 0, 0, time.Local)
 	base := `D:\我的世界\Tom's MineDeck`
-	targets := []string{base + `\runtimes\frpc`, base + `\cache\frpc`}
-	old := &app.DefenderExclusion{Paths: []string{`E:\旧位置\MineDeck\runtimes\frpc\`, `E:\旧位置\MineDeck\cache\frpc`}, At: t0.Add(-48 * time.Hour)}
-	oldClean := []string{`E:\旧位置\MineDeck\runtimes\frpc`, `E:\旧位置\MineDeck\cache\frpc`}
-	same := &app.DefenderExclusion{Paths: []string{`d:\我的世界\tom's minedeck\CACHE\frpc\`, `d:\我的世界\tom's minedeck\runtimes\frpc`}, At: t0.Add(-time.Hour)}
-	sameClean := []string{`d:\我的世界\tom's minedeck\CACHE\frpc`, `d:\我的世界\tom's minedeck\runtimes\frpc`}
-	half := &app.DefenderExclusion{Paths: []string{targets[0]}, At: t0.Add(-time.Hour)} // 记着的只有其中一条（比如以后多加了一处）
+	dirs := []string{base + `\runtimes\frpc`, base + `\cache\frpc`}
+	targets := append(slices.Clone(dirs), base+`\MineDeck.exe`) // 两个文件夹加上程序本身（同 defenderTargets）
+	old := &app.DefenderExclusion{Paths: []string{`E:\旧位置\MineDeck\runtimes\frpc\`, `E:\旧位置\MineDeck\cache\frpc`, `E:\旧位置\MineDeck\MineDeck.exe`}, At: t0.Add(-48 * time.Hour)}
+	oldClean := []string{`E:\旧位置\MineDeck\runtimes\frpc`, `E:\旧位置\MineDeck\cache\frpc`, `E:\旧位置\MineDeck\MineDeck.exe`}
+	same := &app.DefenderExclusion{Paths: []string{`d:\我的世界\tom's minedeck\minedeck.EXE`, `d:\我的世界\tom's minedeck\CACHE\frpc\`, `d:\我的世界\tom's minedeck\runtimes\frpc`}, At: t0.Add(-time.Hour)}
+	sameClean := []string{`d:\我的世界\tom's minedeck\minedeck.EXE`, `d:\我的世界\tom's minedeck\CACHE\frpc`, `d:\我的世界\tom's minedeck\runtimes\frpc`}
+	half := &app.DefenderExclusion{Paths: dirs, At: t0.Add(-time.Hour)} // 记着的少了一处（比如程序本身是后来才加的）
 	broad := []string{`C:\Users\张三`, `C:\Users\张三\Downloads`}
 	// runtimes 被换成了指到下载文件夹的联接（用替身的 resolve 模拟系统解开以后的样子）
 	junction := func(p string) string {
@@ -773,14 +774,18 @@ func TestDoDefenderAction(t *testing.T) {
 			inDetail: []string{"可能还在跑"}},
 		{name: "加入：记着的是另一处位置（程序文件夹搬过），不替它加、不建文件夹", action: defenderAdd, targets: targets, record: old, kind: dfRefused, paths: targets,
 			inMsg: "请先撤销", inDetail: []string{oldClean[0], targets[0]}},
-		{name: "加入：记着的只有其中一条，也算另一组，先撤销", action: defenderAdd, targets: targets, record: half, kind: dfRefused, paths: targets},
+		{name: "加入：记着的少了一处，也算另一组，先撤销", action: defenderAdd, targets: targets, record: half, kind: dfRefused, paths: targets},
 		{name: "加入：路径是空的记录（手改坏的配置）当没记过，照样加", action: defenderAdd, targets: targets, record: &app.DefenderExclusion{Paths: []string{""}, At: t0},
 			kind: dfOK, paths: targets, ran: true, made: true, changed: true, rec: &app.DefenderExclusion{Paths: targets, At: t0}},
 		{name: "加入：runtimes\\frpc 是指到下载文件夹的联接，不加", action: defenderAdd, targets: targets, resolve: junction, kind: dfRefused, paths: targets, made: true,
 			inMsg: "整个排除不安全", inDetail: []string{`C:\Users\张三\Downloads`}},
-		{name: "加入：程序放在磁盘根目录，里面的两个文件夹照样能加", action: defenderAdd, targets: []string{`D:\runtimes\frpc`, `D:\cache\frpc`}, kind: dfOK,
-			paths: []string{`D:\runtimes\frpc`, `D:\cache\frpc`}, ran: true, made: true, changed: true,
-			rec: &app.DefenderExclusion{Paths: []string{`D:\runtimes\frpc`, `D:\cache\frpc`}, At: t0}},
+		{name: "加入：程序放在磁盘根目录，里面的两个文件夹和程序本身照样能加", action: defenderAdd, targets: []string{`D:\runtimes\frpc`, `D:\cache\frpc`, `D:\MineDeck.exe`},
+			kind: dfOK, paths: []string{`D:\runtimes\frpc`, `D:\cache\frpc`, `D:\MineDeck.exe`}, ran: true, made: true, changed: true,
+			rec: &app.DefenderExclusion{Paths: []string{`D:\runtimes\frpc`, `D:\cache\frpc`, `D:\MineDeck.exe`}, At: t0}},
+		{name: "加入：程序就放在下载文件夹里，程序本身这一个文件照样能加（排除的不是整个下载文件夹）", action: defenderAdd,
+			targets: []string{`C:\Users\张三\Downloads\runtimes\frpc`, `C:\Users\张三\Downloads\MineDeck.exe`}, kind: dfOK,
+			paths: []string{`C:\Users\张三\Downloads\runtimes\frpc`, `C:\Users\张三\Downloads\MineDeck.exe`}, ran: true, made: true, changed: true,
+			rec: &app.DefenderExclusion{Paths: []string{`C:\Users\张三\Downloads\runtimes\frpc`, `C:\Users\张三\Downloads\MineDeck.exe`}, At: t0}},
 		{name: "加入：要加的是磁盘根目录（不该发生），不加", action: defenderAdd, targets: []string{`D:\`}, kind: dfRefused, paths: []string{`D:\`}, made: true,
 			inDetail: []string{"磁盘根目录"}},
 		{name: "加入：末尾带反斜杠、重复的照样认，只加一次", action: defenderAdd, targets: []string{`E:\MineDeck\runtimes\frpc\`, `e:\minedeck\RUNTIMES\frpc`, `E:\MineDeck\cache\frpc`},
@@ -814,8 +819,16 @@ func TestDoDefenderAction(t *testing.T) {
 				resolve = cleanOnly
 			}
 			var made []string
-			env := defenderEnv{targets: c.targets, record: c.record, broad: broad, resolve: resolve, exe: `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
-				mkdir:   func(p string) error { made = append(made, p); return c.mkdirErr },
+			var mkdirs []string // 要先建的：除了程序本身（.exe）都是文件夹
+			for _, p := range c.targets {
+				if !strings.HasSuffix(strings.ToLower(p), ".exe") {
+					mkdirs = append(mkdirs, p)
+				}
+			}
+			wantMade := cleanPaths(mkdirs)
+			env := defenderEnv{targets: c.targets, mkdirs: mkdirs, record: c.record, broad: broad, resolve: resolve,
+				exe:   `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
+				mkdir: func(p string) error { made = append(made, p); return c.mkdirErr },
 				tempDir: dir, run: f.run, now: func() time.Time { return t0 }}
 			res, rec, changed := doDefenderAction(c.action, env)
 			if res.Kind != c.kind || res.Action != c.action {
@@ -824,10 +837,10 @@ func TestDoDefenderAction(t *testing.T) {
 			if c.paths != nil && !slices.Equal(res.Paths, c.paths) {
 				t.Errorf("处理的文件夹 %q，应为 %q", res.Paths, c.paths)
 			}
-			if c.made && c.mkdirErr == nil && !slices.Equal(made, c.paths) {
-				t.Errorf("加入前应先把要加的文件夹都建好：建了 %q，应为 %q", made, c.paths)
+			if c.made && c.mkdirErr == nil && !slices.Equal(made, wantMade) {
+				t.Errorf("加入前应先把要加的文件夹都建好（程序本身不建）：建了 %q，应为 %q", made, wantMade)
 			}
-			if c.made && c.mkdirErr != nil && !slices.Equal(made, c.paths[:1]) {
+			if c.made && c.mkdirErr != nil && !slices.Equal(made, wantMade[:1]) {
 				t.Errorf("头一个就建不了时不再往下建：%q", made)
 			}
 			if !c.made && len(made) != 0 {
@@ -928,12 +941,17 @@ func useTempBase(t *testing.T) {
 	}
 }
 
-// 要加的就是 frpc 落地的两处，都在程序数据文件夹里。
-func TestDefenderTargetsAreFrpcFolders(t *testing.T) {
+// 要加的是 frpc 落地的两个文件夹（在程序数据文件夹里，先建好），加上正在跑的这个程序本身（只是一个文件，不建）。
+func TestDefenderTargets(t *testing.T) {
 	useTempBase(t)
-	want := []string{filepath.Join(app.Base, "runtimes", "frpc"), filepath.Join(app.Base, "cache", "frpc")}
-	if got := defenderTargets(); !slices.Equal(got, want) {
-		t.Errorf("要加的文件夹 %q，应为 %q", got, want)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDirs := []string{filepath.Join(app.Base, "runtimes", "frpc"), filepath.Join(app.Base, "cache", "frpc")}
+	targets, dirs, err := defenderTargets()
+	if err != nil || !slices.Equal(dirs, wantDirs) || !slices.Equal(targets, append(slices.Clone(wantDirs), filepath.Clean(exe))) {
+		t.Errorf("要加的 %q、先建的 %q（%v），应为 %q 加上 %s", targets, dirs, err, wantDirs, exe)
 	}
 }
 
@@ -941,7 +959,10 @@ func TestDefenderTargetsAreFrpcFolders(t *testing.T) {
 // 同一时间只做一件：上一次还没完时再点，回 busy，不再弹第二个 UAC；做完先解锁再交结果。
 func TestStartDefenderExclusionRecordsConfig(t *testing.T) {
 	useTempBase(t)
-	targets := defenderTargets()
+	targets, dirs, err := defenderTargets()
+	if err != nil {
+		t.Fatal(err)
+	}
 	release := make(chan struct{})
 	var code uint32
 	var runErr error
@@ -995,7 +1016,7 @@ func TestStartDefenderExclusionRecordsConfig(t *testing.T) {
 	if r := <-results; r.Kind != dfOK || !slices.Equal(r.Paths, targets) {
 		t.Fatalf("加入：%+v", r)
 	}
-	for _, p := range targets {
+	for _, p := range dirs {
 		if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
 			t.Errorf("加入前应把 %s 建好：%v", p, err)
 		}
@@ -1026,7 +1047,7 @@ func TestStartDefenderExclusionRecordsConfig(t *testing.T) {
 		t.Fatalf("撤销做成了应清掉记录：%+v", got)
 	}
 	if len(seen) != 3 || !strings.Contains(seen[2], "Remove-MpPreference -ExclusionPath $p") || !strings.Contains(seen[2], "$p="+psArray(targets)+";") {
-		t.Errorf("撤销应删记着的那两个文件夹：%q", seen)
+		t.Errorf("撤销应删记着的那几处：%q", seen)
 	}
 
 	// 加入时 Defender 没在工作：不记
@@ -1092,7 +1113,11 @@ func TestWriteDefenderRecordDetectsFailure(t *testing.T) {
 	if err := os.Mkdir(cfg, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	rec := &app.DefenderExclusion{Paths: defenderTargets(), At: time.Date(2026, 11, 27, 14, 3, 0, 0, time.UTC)}
+	targets, _, err := defenderTargets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &app.DefenderExclusion{Paths: targets, At: time.Date(2026, 11, 27, 14, 3, 0, 0, time.UTC)}
 	if err := writeDefenderRecord(rec); err == nil {
 		t.Fatal("config.json 写不进去时应报错")
 	}

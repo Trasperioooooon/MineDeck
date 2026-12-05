@@ -1,11 +1,15 @@
 package main
 
-// 把 frpc 用的文件夹加进 Windows 安全中心（Microsoft Defender）的排除项，或者撤销（窗口版「设置 → 存储位置」）。
+// 把 frpc 用的文件夹和 MineDeck 程序本身加进 Windows 安全中心（Microsoft Defender）的排除项，或者撤销（窗口版「设置 → 存储位置」）。
 //
 // 为什么要：frp 这类内网穿透程序常被误报成风险软件，frpc 下载下来、解压出来几秒就被隔离，跑着也会被掐掉
-// （见 internal/tunnel/blocked.go）。加了排除项，这几个文件夹里的东西就不扫了。加的是 tunnel.FrpcFolders 给的两处：
-// 解压、运行的 runtimes\frpc 和下载缓存 cache\frpc（压缩包、樱花的 exe 先下到这里，只排除前一处的话在这里就被拦了）。
-// 不排除整个程序数据文件夹：服务器、下载来的核心、模组和整合包照常扫。
+// （见 internal/tunnel/blocked.go；作者 2026-12-05 用 v3.3.0 实测，frpc 本身没问题，总被 Defender 杀掉或隔离）。
+// 加了排除项，这几处就不扫了。加哪些是作者 12-05 定的（defenderTargets）：
+//   - tunnel.FrpcFolders 给的两个文件夹：解压、运行的 runtimes\frpc 和下载缓存 cache\frpc（压缩包、樱花的 exe 先下到这里，
+//     只排除前一处的话在这里就被拦了）；
+//   - MineDeck 程序本身：正在跑的这个 exe 文件。排除的只是这一个文件，不是「这个进程读写的文件」（那是进程排除，没有用）：
+//     MineDeck 下载来的核心、模组、整合包照常扫。
+// 不排除整个程序数据文件夹（作者 11-29 说过整个加，12-05 改成上面这几处）：服务器、下载来的东西照常扫。
 //
 // 怎么做：改排除项要管理员权限。用 ShellExecuteEx 的 runas 以管理员身份跑 PowerShell 的 Add-MpPreference /
 // Remove-MpPreference，弹的是系统的 UAC 确认窗口；等它跑完，按结果分成：做成了、没通过 UAC、Defender 没在做实时防护
@@ -98,20 +102,27 @@ type defenderResult struct {
 
 // defenderEnv 做一次加入或撤销要用到的外部东西，测试里全换成假的。
 type defenderEnv struct {
-	targets []string                                 // 这次要加的文件夹（defenderTargets）；撤销时没有记录才用它
+	targets []string                                 // 这次要加的几处（defenderTargets）；撤销时没有记录才用它
+	mkdirs  []string                                 // targets 里的文件夹：加入前先建好（程序本身是文件，不建）
 	record  *app.DefenderExclusion                   // 配置里记着的那一条（没加过是 nil）
 	broad   []string                                 // 不许整个排除的系统文件夹（knownBroadFolders）
 	resolve func(string) string                      // 文件夹的真实路径（nil = canonicalDir）
-	mkdir   func(string) error                       // 加入前把文件夹建好（nil = 不建）：建好了才解得开联接、看得出指到哪
+	mkdir   func(string) error                       // 建 mkdirs 里的文件夹（nil = 不建）：建好了才解得开联接、看得出指到哪
 	exe     string                                   // powershell.exe 的完整路径
 	tempDir string                                   // 结果文件放哪（空 = 系统临时文件夹）
 	run     func(exe, params string) (uint32, error) // 以管理员身份跑 exe 并等它结束，返回退出码
 	now     func() time.Time
 }
 
-// defenderTargets 要加进排除项的文件夹（见文件开头）。
-func defenderTargets() []string {
-	return tunnel.FrpcFolders()
+// defenderTargets 要加进排除项的几处（见文件开头）：frpc 的两个文件夹，最后是 MineDeck 程序本身（正在跑的这个 exe）。
+// dirs 是其中的文件夹，加入前先建好。
+func defenderTargets() (targets, dirs []string, err error) {
+	dirs = tunnel.FrpcFolders()
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, nil, fmt.Errorf("找不到 MineDeck 程序本身在哪：%w", err)
+	}
+	return append(slices.Clone(dirs), filepath.Clean(exe)), dirs, nil
 }
 
 // psQuote 把 s 写成 PowerShell 的单引号字符串字面量：里面的单引号写两遍。PowerShell 把弯引号 ‘ ’ ‚ ‛ 也当单引号，
@@ -339,7 +350,7 @@ func isVolumeRoot(p string) bool {
 }
 
 // broadReason 一个文件夹能不能整个排除：是磁盘根目录，或者就是某个系统文件夹、或者是它的上一层时，返回原因（写进「详情」）；
-// 能加时返回空串。要加的是程序数据文件夹里的 runtimes\frpc 和 cache\frpc，正常不会碰上；防的是这两处（或者它们的上一层）
+// 能加时返回空串。要加的是程序数据文件夹里的 runtimes\frpc、cache\frpc 和程序本身，正常不会碰上；防的是这两处（或者它们的上一层）
 // 被换成了指到别处的目录联接、符号链接，加进排除项等于整个盘、整个下载文件夹都不扫了。broad 是这台电脑上的那些系统文件夹
 // （knownBroadFolders）。两边都按原样写法和真实路径各比一遍：8.3 短名（C:\Users\ADMINI~1）、目录联接、符号链接、subst 盘符绕不过去。
 func broadReason(dir string, broad []string, resolve func(string) string) string {
@@ -529,7 +540,7 @@ func doDefenderAction(action string, env defenderEnv) (res defenderResult, rec *
 			res.Detail = "此前加入的：" + strings.Join(old, "、") + "\n现在要加的：" + strings.Join(paths, "、")
 			return res, env.record, false
 		}
-		for _, p := range paths { // 先都建好，下面才解得开联接
+		for _, p := range cleanPaths(env.mkdirs) { // 先都建好，下面才解得开联接
 			if env.mkdir == nil {
 				break
 			}
@@ -657,8 +668,13 @@ func startDefenderExclusion(action string, hwnd uintptr, done func(defenderResul
 
 // runDefenderAction 用真的环境做一次，做成了就记进配置（只有这里写 defenderExclusion）。记不下来时结果改成 dfUnsaved。
 func runDefenderAction(action string, hwnd uintptr) defenderResult {
+	targets, dirs, err := defenderTargets()
+	if err != nil {
+		return defenderResult{Action: action, Kind: dfFailed, Detail: err.Error()}
+	}
 	env := defenderEnv{
-		targets: defenderTargets(),
+		targets: targets,
+		mkdirs:  dirs,
 		record:  app.GetConfig().DefenderExclusion,
 		broad:   knownBroadFolders(),
 		mkdir:   func(p string) error { return os.MkdirAll(p, 0o755) },
