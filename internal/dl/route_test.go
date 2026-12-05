@@ -1,0 +1,437 @@
+package dl
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha1"
+	"encoding/hex"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// 下载整改第二批（B5-39 测速、B5-40 慢了换线路、连不上的下载站排后）的用例。
+// 都用本机的假服务器：首字节很慢、下得很慢、连接建立不起来（拨号挡住），断言看的是各服务器收到了哪些请求、带没带 Range，不看墙钟时间。
+
+const probeRange = "bytes=0-65535" // 测速请求的 Range（probeBytes = 64 KB）
+
+// quickRoutes 把看门和测速的时间缩短，跑完恢复；测速结果、连不上的记忆每个用例前后都清掉。
+func quickRoutes(t *testing.T) {
+	t.Helper()
+	resetRouteState()
+	oldW, oldTick, oldFloor, oldPW := slowWindow, guardTick, slowFloor, probeWindow
+	oldRF, oldRM, oldRetry := recheckFirst, recheckMax, retryWait
+	slowWindow, guardTick, slowFloor, probeWindow = 300*time.Millisecond, 20*time.Millisecond, float64(1<<20), 500*time.Millisecond
+	recheckFirst, recheckMax = 200*time.Millisecond, 400*time.Millisecond
+	retryWait = func(int) time.Duration { return time.Millisecond }
+	t.Cleanup(func() {
+		slowWindow, guardTick, slowFloor, probeWindow = oldW, oldTick, oldFloor, oldPW
+		recheckFirst, recheckMax, retryWait = oldRF, oldRM, oldRetry
+		resetRouteState()
+	})
+}
+
+// reqLog 一个假服务器收到的请求：每个记下 Range 头（没有就是空串）。
+type reqLog struct {
+	mu     sync.Mutex
+	ranges []string
+}
+
+func (l *reqLog) add(r *http.Request) {
+	l.mu.Lock()
+	l.ranges = append(l.ranges, r.Header.Get("Range"))
+	l.mu.Unlock()
+}
+
+func (l *reqLog) all() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.ranges...)
+}
+
+// probes 测速请求有几个；full 从头下的请求（不带 Range）有几个；resumes 从中间续的请求（bytes=N-，N>0）。
+func (l *reqLog) probes() (n int) {
+	for _, r := range l.all() {
+		if r == probeRange {
+			n++
+		}
+	}
+	return
+}
+
+func (l *reqLog) full() (n int) {
+	for _, r := range l.all() {
+		if r == "" {
+			n++
+		}
+	}
+	return
+}
+
+func (l *reqLog) resumes() (out []int64) {
+	for _, r := range l.all() {
+		if r == "" || r == probeRange || !strings.HasPrefix(r, "bytes=") || !strings.HasSuffix(r, "-") {
+			continue
+		}
+		if n, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(r, "bytes="), "-"), 10, 64); err == nil && n > 0 {
+			out = append(out, n)
+		}
+	}
+	return
+}
+
+func randomData(t *testing.T, n int) ([]byte, string) {
+	t.Helper()
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	s := sha1.Sum(b)
+	return b, hex.EncodeToString(s[:])
+}
+
+// serveFast 正常的下载站：支持 Range，可选先等一会儿再回话（首字节慢）。
+func serveFast(log *reqLog, data []byte, delay time.Duration) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		log.add(r)
+		if delay > 0 {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(delay):
+			}
+		}
+		http.ServeContent(w, r, "f.bin", time.Time{}, bytes.NewReader(data))
+	}))
+}
+
+// serveSlow 很慢的下载站：每隔 every 送 chunk 个字节（不管 Range，从头送）。
+func serveSlow(log *reqLog, data []byte, chunk int, every time.Duration) *httptest.Server {
+	return serveSlowETag(log, data, chunk, every, "")
+}
+
+// serveSlowETag 同 serveSlow，回话带 ETag（没有校验值的文件靠它在同一个地址上续传）。
+func serveSlowETag(log *reqLog, data []byte, chunk int, every time.Duration, etag string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		log.add(r)
+		if etag != "" {
+			w.Header().Set("ETag", etag)
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		w.WriteHeader(http.StatusOK)
+		fl, _ := w.(http.Flusher)
+		for off := 0; off < len(data); off += chunk {
+			if _, err := w.Write(data[off:min(off+chunk, len(data))]); err != nil {
+				return
+			}
+			if fl != nil {
+				fl.Flush()
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(every):
+			}
+		}
+	}))
+}
+
+func checkFile(t *testing.T, path string, want []byte) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("下载下来的内容不对：%d 字节，应为 %d 字节", len(got), len(want))
+	}
+}
+
+// B5-39：设了 Probe 时先测速，首字节慢的那个排到后面，从快的那个整份下；慢的那个只收到一个测速请求。
+func TestProbeReordersCandidates(t *testing.T) {
+	quickRoutes(t)
+	data, sum := randomData(t, 300<<10)
+	var slowLog, fastLog reqLog
+	slow := serveFast(&slowLog, data, 300*time.Millisecond)
+	defer slow.Close()
+	fast := serveFast(&fastLog, data, 0)
+	defer fast.Close()
+
+	dest := filepath.Join(t.TempDir(), "f.bin")
+	if err := Fetch(context.Background(), Request{URLs: []string{slow.URL + "/f", fast.URL + "/f"}, Dest: dest, SHA1: sum, Probe: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, dest, data)
+	if slowLog.probes() != 1 || fastLog.probes() != 1 {
+		t.Fatalf("两个下载站应各收到一个测速请求：慢 %v，快 %v", slowLog.all(), fastLog.all())
+	}
+	if slowLog.full() != 0 || fastLog.full() != 1 {
+		t.Fatalf("应从测出来快的那个整份下：慢 %v，快 %v", slowLog.all(), fastLog.all())
+	}
+}
+
+// 没设 Probe（线路不是「自动」，或者依赖库这类先后定好的）：不测速，照调用方的先后下。
+func TestNoProbeKeepsCallerOrder(t *testing.T) {
+	quickRoutes(t)
+	data, sum := randomData(t, 300<<10)
+	var slowLog, fastLog reqLog
+	slow := serveFast(&slowLog, data, 100*time.Millisecond)
+	defer slow.Close()
+	fast := serveFast(&fastLog, data, 0)
+	defer fast.Close()
+
+	dest := filepath.Join(t.TempDir(), "f.bin")
+	if err := Fetch(context.Background(), Request{URLs: []string{slow.URL + "/f", fast.URL + "/f"}, Dest: dest, SHA1: sum}, nil); err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, dest, data)
+	if slowLog.probes()+fastLog.probes() != 0 {
+		t.Fatalf("没设 Probe 不该测速：%v %v", slowLog.all(), fastLog.all())
+	}
+	if slowLog.full() != 1 || len(fastLog.all()) != 0 {
+		t.Fatalf("应照调用方的先后从第一个下：慢 %v，快 %v", slowLog.all(), fastLog.all())
+	}
+}
+
+// 测过的下载站 probeTTL 之内不重测：第二个文件直接用上次的结果排。
+func TestProbeResultReused(t *testing.T) {
+	quickRoutes(t)
+	data, sum := randomData(t, 200<<10)
+	var slowLog, fastLog reqLog
+	slow := serveFast(&slowLog, data, 300*time.Millisecond)
+	defer slow.Close()
+	fast := serveFast(&fastLog, data, 0)
+	defer fast.Close()
+
+	dir := t.TempDir()
+	for i := range 2 {
+		dest := filepath.Join(dir, "f"+strconv.Itoa(i)+".bin")
+		if err := Fetch(context.Background(), Request{URLs: []string{slow.URL + "/f", fast.URL + "/f"}, Dest: dest, SHA1: sum, Probe: true}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if slowLog.probes() != 1 || fastLog.probes() != 1 {
+		t.Fatalf("两个文件只该测一次速：慢 %v，快 %v", slowLog.all(), fastLog.all())
+	}
+	if fastLog.full() != 2 || slowLog.full() != 0 {
+		t.Fatalf("两个文件都该从快的那个下：慢 %v，快 %v", slowLog.all(), fastLog.all())
+	}
+}
+
+// blockDial 拨号到 dead 那个地址时卡住、到点报「连接超时」（*net.OpError，同真的连不上），别的照常连；记下拨了几次 dead。
+func blockDial(dead string, after time.Duration, n *atomic.Int32) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr == dead {
+			n.Add(1)
+			select {
+			case <-ctx.Done():
+				return nil, &net.OpError{Op: "dial", Net: network, Err: ctx.Err()}
+			case <-time.After(after):
+				return nil, &net.OpError{Op: "dial", Net: network, Err: errors.New("i/o timeout")}
+			}
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+}
+
+// 连接建立不起来的下载站记在内存里：下一个文件把它排到最后，不再先在它上面等一次连接超时（大陆连 maven.neoforged.net 就是这样）。
+func TestDeadHostDemotedForNextFile(t *testing.T) {
+	quickRoutes(t)
+	data, sum := randomData(t, 64<<10)
+	var okLog reqLog
+	ok := serveFast(&okLog, data, 0)
+	defer ok.Close()
+	// 先占一个地址再关掉，当成「连不上」的那个下载站；拨号由 blockDial 挡住，不真的去连
+	deadSrv := httptest.NewServer(http.NotFoundHandler())
+	dead := strings.TrimPrefix(deadSrv.URL, "http://")
+	deadSrv.Close()
+
+	var dials atomic.Int32
+	client := &http.Client{Transport: &http.Transport{DialContext: blockDial(dead, 50*time.Millisecond, &dials)}}
+	dir := t.TempDir()
+	urls := []string{"http://" + dead + "/f", ok.URL + "/f"}
+	for i := range 2 {
+		dest := filepath.Join(dir, "f"+strconv.Itoa(i)+".bin")
+		if err := Fetch(context.Background(), Request{URLs: urls, Dest: dest, SHA1: sum, Client: client}, nil); err != nil {
+			t.Fatal(err)
+		}
+		checkFile(t, dest, data)
+	}
+	if got := dials.Load(); got != 1 {
+		t.Fatalf("连不上的下载站只该拨一次（第二个文件应排到后面、先从别的下好），实际拨了 %d 次", got)
+	}
+	if !HostDown(urls[0]) || HostDown(urls[1]) {
+		t.Fatalf("连不上的记忆不对：dead=%v ok=%v", HostDown(urls[0]), HostDown(urls[1]))
+	}
+}
+
+// 只有它一个地址时不拿掉：照样去连（可能过一会儿就好了）。
+func TestDeadHostStillTriedWhenAlone(t *testing.T) {
+	quickRoutes(t)
+	deadSrv := httptest.NewServer(http.NotFoundHandler())
+	dead := strings.TrimPrefix(deadSrv.URL, "http://")
+	deadSrv.Close()
+	markDown(dead)
+	var dials atomic.Int32
+	client := &http.Client{Transport: &http.Transport{DialContext: blockDial(dead, 10*time.Millisecond, &dials)}}
+	err := Fetch(context.Background(), Request{URLs: []string{"http://" + dead + "/f"}, Dest: filepath.Join(t.TempDir(), "f"), Client: client}, nil)
+	if err == nil {
+		t.Fatal("连不上应报错")
+	}
+	if dials.Load() != 3 {
+		t.Fatalf("唯一的地址每一轮都该试，实际拨了 %d 次", dials.Load())
+	}
+}
+
+// B5-40：下着下着很慢、别的线路快一倍以上，就切过去；有校验值的在新线路上从断的地方续（新线路收到 bytes=N-，N>0）。
+// 换线路不算失败：OnRetry 一次都不调，OnSwitch 调一次。
+func TestSlowSwitchResumesWithHash(t *testing.T) {
+	quickRoutes(t)
+	data, sum := randomData(t, 1<<20)
+	var slowLog, fastLog reqLog
+	slow := serveSlow(&slowLog, data, 8<<10, 20*time.Millisecond) // 约 400 KB/秒，低于用例里的下限 1 MB/秒
+	defer slow.Close()
+	fast := serveFast(&fastLog, data, 0)
+	defer fast.Close()
+
+	var switches []string
+	var retries int
+	dest := filepath.Join(t.TempDir(), "f.bin")
+	err := Fetch(context.Background(), Request{
+		URLs: []string{slow.URL + "/f", fast.URL + "/f"}, Dest: dest, SHA1: sum,
+		OnRetry:  func(string, error) { retries++ },
+		OnSwitch: func(from, to string, bps int64) { switches = append(switches, from+"→"+to) },
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, dest, data)
+	if len(switches) != 1 || !strings.HasSuffix(switches[0], strings.TrimPrefix(fast.URL, "http://")) {
+		t.Fatalf("应换一次线路、换到快的那个：%v", switches)
+	}
+	if retries != 0 {
+		t.Fatalf("换线路不是失败，不该调 OnRetry（调了 %d 次）", retries)
+	}
+	if fastLog.probes() < 1 {
+		t.Fatalf("换之前应先测一下别的线路：%v", fastLog.all())
+	}
+	if r := fastLog.resumes(); len(r) != 1 || fastLog.full() != 0 {
+		t.Fatalf("有校验值的文件应在新线路上从断的地方续：%v", fastLog.all())
+	}
+}
+
+// 没有校验值的文件换线路以后从头下（新线路收到的是不带 Range 的整份请求）。
+// 原线路给了 ETag 也一样：.part.etag 只认原来那个地址，换了地址不能拿它续（拼出来的文件没法核对）。
+func TestSlowSwitchRestartsWithoutHash(t *testing.T) {
+	quickRoutes(t)
+	data, _ := randomData(t, 1<<20)
+	var slowLog, fastLog reqLog
+	slow := serveSlowETag(&slowLog, data, 8<<10, 20*time.Millisecond, `"slow-v1"`)
+	defer slow.Close()
+	fast := serveFast(&fastLog, data, 0)
+	defer fast.Close()
+
+	var switched int
+	dest := filepath.Join(t.TempDir(), "f.bin")
+	err := Fetch(context.Background(), Request{
+		URLs: []string{slow.URL + "/f", fast.URL + "/f"}, Dest: dest,
+		OnSwitch: func(string, string, int64) { switched++ },
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, dest, data)
+	if switched != 1 {
+		t.Fatalf("应换一次线路，实际 %d 次", switched)
+	}
+	if fastLog.full() != 1 || len(fastLog.resumes()) != 0 {
+		t.Fatalf("没有校验值的文件换过去应从头下：%v", fastLog.all())
+	}
+}
+
+// 别的线路快不到一倍：不换，照原线路下完；别的线路只收到测速请求。
+func TestNoSwitchUnderRatio(t *testing.T) {
+	quickRoutes(t)
+	slowWindow, probeWindow = 600*time.Millisecond, 800*time.Millisecond
+	data, sum := randomData(t, 160<<10)
+	var curLog, altLog reqLog
+	cur := serveSlow(&curLog, data, 8<<10, 100*time.Millisecond) // 约 80 KB/秒
+	defer cur.Close()
+	alt := serveSlow(&altLog, data, 8<<10, 80*time.Millisecond) // 约 100 KB/秒：快一点，但不到一倍
+	defer alt.Close()
+
+	var switched int
+	dest := filepath.Join(t.TempDir(), "f.bin")
+	err := Fetch(context.Background(), Request{
+		URLs: []string{cur.URL + "/f", alt.URL + "/f"}, Dest: dest, SHA1: sum,
+		OnSwitch: func(string, string, int64) { switched++ },
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, dest, data)
+	if switched != 0 {
+		t.Fatalf("别的线路快不到一倍时不该换（换了 %d 次）", switched)
+	}
+	if altLog.probes() < 1 || altLog.full() != 0 {
+		t.Fatalf("别的线路应只收到测速请求：%v", altLog.all())
+	}
+}
+
+// 只有一个地址：不看速度、不测速，照旧只有 90 秒的看门。
+func TestSingleCandidateNoGuard(t *testing.T) {
+	quickRoutes(t)
+	data, sum := randomData(t, 64<<10)
+	var log reqLog
+	srv := serveSlow(&log, data, 8<<10, 50*time.Millisecond) // 比下限慢，但只有它一个
+	defer srv.Close()
+	var switched int
+	dest := filepath.Join(t.TempDir(), "f.bin")
+	if err := Fetch(context.Background(), Request{URLs: []string{srv.URL + "/f"}, Dest: dest, SHA1: sum, Probe: true,
+		OnSwitch: func(string, string, int64) { switched++ }}, nil); err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, dest, data)
+	if log.probes() != 0 || len(log.all()) != 1 || switched != 0 {
+		t.Fatalf("只有一个地址时不该测速、不该换：%v，换了 %d 次", log.all(), switched)
+	}
+}
+
+// 测速重排以后，errors.Is 认的「最后一个地址」仍是调用方排在最后的那个（导入整合包靠它分转待决还是整次失败）：
+// 调用方给 [A, B]，测速把 B 排到前面；B 给的内容对不上校验值，A 回 503。B 是调用方的最后一个，所以认得出 ErrVerify。
+func TestLastErrorKeyedToCallerOrder(t *testing.T) {
+	quickRoutes(t)
+	data, _ := randomData(t, 100<<10)
+	_, otherSum := randomData(t, 10)
+	a := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(200 * time.Millisecond) // 测速慢，排到后面
+		if r.Header.Get("Range") == probeRange {
+			http.ServeContent(w, r, "f", time.Time{}, bytes.NewReader(data))
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer a.Close()
+	b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "f", time.Time{}, bytes.NewReader(data)) // 内容对不上 otherSum
+	}))
+	defer b.Close()
+
+	err := Fetch(context.Background(), Request{URLs: []string{a.URL + "/f", b.URL + "/f"}, Dest: filepath.Join(t.TempDir(), "f"), SHA1: otherSum, Probe: true}, nil)
+	if err == nil {
+		t.Fatal("应下载失败")
+	}
+	if !errors.Is(err, ErrVerify) {
+		t.Fatalf("errors.Is 应认调用方排在最后的 B（校验不符），实际：%v", err)
+	}
+}

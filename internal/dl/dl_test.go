@@ -178,7 +178,7 @@ func TestHTTPStatusHints(t *testing.T) {
 				w.WriteHeader(tt.status)
 			}))
 			defer srv.Close()
-			err := fetchOne(context.Background(), srv.URL, Request{Dest: filepath.Join(t.TempDir(), "file")}, nil)
+			err := fetchOne(context.Background(), srv.URL, Request{Dest: filepath.Join(t.TempDir(), "file")}, Client, nil, nil)
 			var statusErr *httpStatusError
 			if !errors.As(err, &statusErr) || statusErr.status != tt.status {
 				t.Fatalf("应保留状态码 %d：%v", tt.status, err)
