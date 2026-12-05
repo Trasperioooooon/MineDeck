@@ -172,6 +172,11 @@ func TestVerifyStagedLaunch(t *testing.T) {
 	if _, err := verifyStagedLaunch(d, "args:libraries/net/f/missing.txt", true); err == nil {
 		t.Error("参数文件不在应报错")
 	}
+	// 参数文件是空的、半截的，一个依赖库都没列：算没装完整（正常的至少几十个）
+	writeTree(t, d, map[string]string{"libraries/net/g/win_args.txt": "--add-modules ALL-MODULE-PATH\n"})
+	if _, err := verifyStagedLaunch(d, "args:libraries/net/g/win_args.txt", true); err == nil || !strings.Contains(err.Error(), "没有列出") {
+		t.Errorf("参数文件里一个依赖库都没有应报错：%v", err)
+	}
 
 	// 老 Forge 的 jar：清单的 Class-Path 折了行也要认全
 	writeTree(t, d, map[string]string{

@@ -435,6 +435,9 @@ func verifyStagedLaunch(newDir, target string, byInstaller bool) (int, error) {
 		if len(missing) > 0 {
 			return 0, fmt.Errorf("安装器装出的文件不全，缺少 %s 等 %d 个启动要用的文件，没有替换服务器的核心", missing[0], len(missing))
 		}
+		if len(seen) == 0 { // 空的、半截的参数文件（正常的至少列着几十个依赖库）
+			return 0, fmt.Errorf("安装器装出的启动参数文件 %s 里一个依赖库都没有列出（没有装完整），没有替换服务器的核心", rest)
+		}
 		return len(seen) + 1, nil // 加上参数文件自己
 	}
 	jar, ok := strings.CutPrefix(target, "jar:")
