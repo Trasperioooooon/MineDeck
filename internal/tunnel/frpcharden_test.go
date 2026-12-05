@@ -182,6 +182,13 @@ func TestFlatNameRejectsTrickyNames(t *testing.T) {
 		{"console", "console"},
 		{"frpc:stream", ""},
 		{"..", ""},
+		{"C:frpc.exe", ""},
+		{"frp_x/C:frpc", ""},
+		{"CONIN$", ""},
+		{"conout$.txt", ""},
+		{"COM¹", ""},
+		{"lpt³.exe", ""},
+		{"COM⁴", "COM⁴"},
 	} {
 		if got := flatName(c.in); got != c.want {
 			t.Errorf("flatName(%q) = %q，应为 %q", c.in, got, c.want)

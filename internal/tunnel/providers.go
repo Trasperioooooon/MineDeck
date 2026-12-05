@@ -159,7 +159,7 @@ func openfrpFrpcURLs(meta openfrpSoftwareMeta) ([]string, error) {
 		return nil, fmt.Errorf("OpenFrp 给的客户端版本 %q 里有不认识的字符，不下载", full)
 	}
 	urls := make([]string, 0, len(meta.Data.Source))
-	var notHTTPS []string
+	var rejected []string
 	for _, s := range meta.Data.Source {
 		base := strings.TrimRight(strings.TrimSpace(s.Value), "/")
 		if base == "" {
@@ -167,13 +167,13 @@ func openfrpFrpcURLs(meta openfrpSoftwareMeta) ([]string, error) {
 		}
 		if u, err := url.Parse(base); err != nil || u.Scheme != "https" || u.Hostname() == "" ||
 			u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(base, "#") || u.User != nil {
-			notHTTPS = append(notHTTPS, base)
+			rejected = append(rejected, base)
 			continue
 		}
 		urls = append(urls, base+"/"+full+"/"+openfrpArchive())
 	}
-	if len(urls) == 0 && len(notHTTPS) > 0 {
-		return nil, fmt.Errorf("OpenFrp 给的下载地址都不能用（不是 https 的，或者带着查询参数、# 片段、账号），不下载：%s", strings.Join(notHTTPS, "、"))
+	if len(urls) == 0 && len(rejected) > 0 {
+		return nil, fmt.Errorf("OpenFrp 给的下载地址都不能用（不是 https 的，或者带着查询参数、# 片段、账号），不下载：%s", strings.Join(rejected, "、"))
 	}
 	if len(urls) == 0 {
 		return nil, fmt.Errorf("OpenFrp 客户端源信息为空")
@@ -621,15 +621,7 @@ func isHexString(s string) bool {
 
 // natfrpSame 已经放着的 frpc 是不是就是樱花当前给的这一份：大小一样、哈希（算法同 natfrpRequest）对得上。不运行它。
 func natfrpSame(exe string, b natfrpBuild) bool {
-	st, err := os.Stat(exe)
-	if err != nil || st.Size() != b.Size {
-		return false
-	}
-	f, err := os.Open(exe)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
+	// 先看樱花给的校验值认不认得：认不出来就不用去开文件
 	var h hash.Hash
 	kind, want := natfrpHashKind(b.Hash)
 	switch kind {
@@ -640,6 +632,15 @@ func natfrpSame(exe string, b natfrpBuild) bool {
 	default:
 		return false
 	}
+	st, err := os.Stat(exe)
+	if err != nil || st.Size() != b.Size {
+		return false
+	}
+	f, err := os.Open(exe)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
 	if _, err := io.Copy(h, f); err != nil {
 		return false
 	}

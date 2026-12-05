@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -192,7 +193,9 @@ func newFlatPlacer(destDir string) (*flatPlacer, error) {
 // Windows 的保留设备名（CON、PRN、AUX、NUL、COM1–9、LPT1–9，不分大小写，带不带扩展名都算）。
 // 不管这台设备是什么系统都这样查：frpc 的包里不会有这样的名字。
 func flatName(entry string) string {
-	base := filepath.Base(strings.ReplaceAll(entry, "\\", "/"))
+	// 用不分系统的 path.Base：Windows 上 filepath.Base 会把「C:frpc.exe」开头的盘符当卷名去掉，只剩 frpc.exe，
+	// 冒号那一关就查不到了；path.Base 在哪个系统上都留着它，下面照样拒掉
+	base := path.Base(strings.ReplaceAll(entry, "\\", "/"))
 	if base == "" || base == "." || base == "/" || strings.Contains(base, "..") || strings.ContainsAny(base, `/\:*?"<>|`) ||
 		strings.ContainsFunc(base, func(r rune) bool { return r < 0x20 }) || strings.TrimRight(base, ". ") != base || reservedDeviceName(base) {
 		return ""
@@ -200,15 +203,20 @@ func flatName(entry string) string {
 	return base
 }
 
-// reservedDeviceName Windows 的保留设备名：点前面那一段（去掉末尾空格）是 CON、PRN、AUX、NUL、COM1–COM9、LPT1–LPT9。
+// reservedDeviceName Windows 的保留设备名：点前面那一段（去掉末尾空格）是 CON、PRN、AUX、NUL、CONIN$、CONOUT$、
+// COM1–COM9、LPT1–LPT9，以及第四个字是上标 ¹²³ 的 COM、LPT（Windows 也把它们当设备，Go 的 filepath.IsLocal 同样拦）。
 func reservedDeviceName(name string) bool {
 	stem, _, _ := strings.Cut(name, ".")
 	stem = strings.ToUpper(strings.TrimRight(stem, " "))
 	switch stem {
-	case "CON", "PRN", "AUX", "NUL":
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
 		return true
 	}
-	return len(stem) == 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) && stem[3] >= '1' && stem[3] <= '9'
+	r := []rune(stem)
+	if len(r) != 4 || !(strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) {
+		return false
+	}
+	return r[3] >= '1' && r[3] <= '9' || r[3] == '¹' || r[3] == '²' || r[3] == '³'
 }
 
 // count 包里又读到一项（跳过的也算）：超过 frpcArchiveEntries 就不解了。
