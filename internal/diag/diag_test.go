@@ -420,6 +420,10 @@ func TestCoreBroken(t *testing.T) {
 		{"@ 参数文件打不开", []string{"Error: could not open `libraries\\net\\neoforged\\neoforge\\21.1.77\\win_args.txt'", exit},
 			"找不到启动文件 libraries\\net\\neoforged\\neoforge\\21.1.77\\win_args.txt，核心可能没有装完整，或文件已被删除"},
 		{"找不到主类不算", []string{"Error: Could not find or load main class MaxGCPauseMillis=200", "Caused by: java.lang.ClassNotFoundException: MaxGCPauseMillis=200", exit}, ""},
+		{"找不到的是 Forge 的启动类（中文系统）", []string{"错误: 找不到或无法加载主类 cpw.mods.bootstraplauncher.BootstrapLauncher", "原因: java.lang.ClassNotFoundException: cpw.mods.bootstraplauncher.BootstrapLauncher", exit},
+			"找不到核心的启动类 cpw.mods.bootstraplauncher.BootstrapLauncher，核心的依赖库可能缺失或已损坏"},
+		{"找不到的是老 Forge 的启动类（英文系统）", []string{"Error: Could not find or load main class net.minecraft.launchwrapper.Launch", "Caused by: java.lang.ClassNotFoundException: net.minecraft.launchwrapper.Launch", exit},
+			"找不到核心的启动类 net.minecraft.launchwrapper.Launch，核心的依赖库可能缺失或已损坏"},
 		{"jvm.cfg 打不开归 Java", []string{"Error: could not open `D:\\MineDeck\\runtimes\\java-21\\lib\\jvm.cfg'", exit}, ""},
 		{"聊天里的同一句不算", []string{"[21:42:17 INFO]: <Steve> Error: Unable to access jarfile server.jar"}, ""},
 	}

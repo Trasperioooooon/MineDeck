@@ -569,10 +569,14 @@ var (
 	coreArgsFileRe   = regexp.MustCompile("(?i)^\\s*Error:\\s*could not open\\s+`([^']*_args\\.txt)'")
 	coreJarAccessRe  = regexp.MustCompile(`(?i)^\s*Error:\s*Unable to access jarfile\s+(.+?)\s*$`)
 	coreJarCorruptRe = regexp.MustCompile(`(?i)^\s*Error:\s*Invalid or corrupt jarfile\s+(.+?)\s*$`)
+	// 找不到的主类是 Forge / NeoForge 自己的启动类时也算（12-05 真机实测：删掉 bootstraplauncher 的 jar 就是这样）：
+	// 启动参数里漏了短横线只会冒出别的名字，不会是这几个。「找不到或无法加载主类」那句随系统语言变（中文系统是「错误: 找不到或无法加载主类」），
+	// 下面跟的「原因: / Caused by: java.lang.ClassNotFoundException: 类名」里类名那一截不变，认那一截。
+	coreMainClassRe = regexp.MustCompile(`java\.lang\.ClassNotFoundException:\s*(cpw\.mods\.bootstraplauncher\.BootstrapLauncher|net\.minecraftforge\.bootstrap\.ForgeBootstrap|net\.minecraft\.launchwrapper\.Launch)\s*$`)
 )
 
 func ruleCoreBroken(c *ruleCtx) *Finding {
-	for _, re := range []*regexp.Regexp{coreArgsFileRe, coreJarAccessRe, coreJarCorruptRe} {
+	for _, re := range []*regexp.Regexp{coreArgsFileRe, coreJarAccessRe, coreJarCorruptRe, coreMainClassRe} {
 		idx := c.find(re)
 		if len(idx) == 0 {
 			continue
@@ -588,9 +592,12 @@ func ruleCoreBroken(c *ruleCtx) *Finding {
 				"若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装",
 			},
 		}
-		if re == coreJarCorruptRe {
+		switch re {
+		case coreJarCorruptRe:
 			f.Summary = fmt.Sprintf("启动文件 %s 已损坏，无法打开", file)
-		} else {
+		case coreMainClassRe:
+			f.Summary = fmt.Sprintf("找不到核心的启动类 %s，核心的依赖库可能缺失或已损坏", file)
+		default:
 			f.Summary = fmt.Sprintf("找不到启动文件 %s，核心可能没有装完整，或文件已被删除", file)
 		}
 		return f
