@@ -563,46 +563,107 @@ func ruleJavaBroken(c *ruleCtx) *Finding {
 
 var (
 	// 只认 Java 启动器自己报的、只会是核心本身出了问题的几句（这几句是启动器里写死的英文，不随系统语言变）：
-	// -jar 的文件找不到、打不开，@ 参数文件打不开（Forge / NeoForge 1.17 起的 win_args.txt）。
-	// 「找不到或无法加载主类」不算：自定义 JVM 参数漏了短横线时 Java 也这么报；模组里的类找不到也不算，多半是模组的问题。
-	// 打不开的 @ 文件只认 *_args.txt：Java 自己的 jvm.cfg 也是这句，归 7a。
-	coreArgsFileRe   = regexp.MustCompile("(?i)^\\s*Error:\\s*could not open\\s+`([^']*_args\\.txt)'")
+	// -jar 的文件找不到、打不开，@ 参数文件打不开（Forge / NeoForge 1.17 起固定是 win_args.txt，Mac 上是 unix_args.txt）。
+	// 「找不到或无法加载主类」一般不算：自定义 JVM 参数漏了短横线时 Java 也这么报；模组里的类找不到也不算，多半是模组的问题
+	// （找不到的是核心自己的启动类时算，见 missingMainClass）。
+	// 打不开的 @ 文件只认这两个名字：Java 自己的 jvm.cfg 也是这句，归 7a；自己在 JVM 参数里写的 @ 别的文件也不算。
+	coreArgsFileRe   = regexp.MustCompile("(?i)^\\s*Error:\\s*could not open\\s+`((?:[^']*[\\\\/])?(?:win|unix)_args\\.txt)'")
 	coreJarAccessRe  = regexp.MustCompile(`(?i)^\s*Error:\s*Unable to access jarfile\s+(.+?)\s*$`)
 	coreJarCorruptRe = regexp.MustCompile(`(?i)^\s*Error:\s*Invalid or corrupt jarfile\s+(.+?)\s*$`)
-	// 找不到的主类是 Forge / NeoForge 自己的启动类时也算（12-05 真机实测：删掉 bootstraplauncher 的 jar 就是这样）：
-	// 启动参数里漏了短横线只会冒出别的名字，不会是这几个。「找不到或无法加载主类」那句随系统语言变（中文系统是「错误: 找不到或无法加载主类」），
-	// 下面跟的「原因: / Caused by: java.lang.ClassNotFoundException: 类名」里类名那一截不变，认那一截。
-	coreMainClassRe = regexp.MustCompile(`java\.lang\.ClassNotFoundException:\s*(cpw\.mods\.bootstraplauncher\.BootstrapLauncher|net\.minecraftforge\.bootstrap\.ForgeBootstrap|net\.minecraft\.launchwrapper\.Launch)\s*$`)
+	// 「原因: / Caused by: java.lang.ClassNotFoundException: 类名」：前面那半句随系统语言变，类名那一截不变
+	cnfeTailRe = regexp.MustCompile(`java\.lang\.ClassNotFoundException:\s*([\w.$]+)\s*$`)
+	// 老 Forge（1.7.10–1.12.2）启动 jar 的主类是 FML 的 ServerLaunchWrapper，它自己去找 launchwrapper，找不到时先打这两句
+	// （英文写死在 jar 里，Forge 1.7.10 的 jar 里核对过），第二句不换行就接着打异常，同一行末尾就是 ClassNotFoundException: 类名
+	forgeMissingLibsRe = regexp.MustCompile(`We appear to be missing one or more essential library files|before FML and Forge will run successfully`)
 )
 
+// coreMainClasses 各核心自己的启动类：Forge 1.17 起和 NeoForge 的 @ 参数文件里写的 BootstrapLauncher（NeoForge 21.1 装出来的也是它）、
+// Forge 新版的 ForgeBootstrap、老 Forge 的 launchwrapper（只属于老 Forge）。NeoForge 新版、Forge 1.13–1.16.5 的启动类没核实，没列。
+var coreMainClasses = map[string][]string{
+	"forge":    {"cpw.mods.bootstraplauncher.BootstrapLauncher", "net.minecraftforge.bootstrap.ForgeBootstrap", "net.minecraft.launchwrapper.Launch"},
+	"neoforge": {"cpw.mods.bootstraplauncher.BootstrapLauncher"},
+}
+
 func ruleCoreBroken(c *ruleCtx) *Finding {
-	for _, re := range []*regexp.Regexp{coreArgsFileRe, coreJarAccessRe, coreJarCorruptRe, coreMainClassRe} {
-		idx := c.find(re)
-		if len(idx) == 0 {
+	at, summary := -1, ""
+	for _, re := range []*regexp.Regexp{coreArgsFileRe, coreJarAccessRe, coreJarCorruptRe} {
+		if idx := c.find(re); len(idx) > 0 {
+			at = idx[0]
+			file := strings.TrimSpace(re.FindStringSubmatch(c.ls[at].text)[1])
+			summary = fmt.Sprintf("找不到启动文件 %s，核心可能没有装完整，或文件已被删除", file)
+			if re == coreJarCorruptRe {
+				summary = fmt.Sprintf("启动文件 %s 已损坏，无法打开", file)
+			}
+			break
+		}
+	}
+	if at < 0 {
+		var cls string
+		if at, cls = c.missingMainClass(); at >= 0 {
+			summary = fmt.Sprintf("找不到核心的启动类 %s，核心的依赖库可能缺失或已损坏", cls)
+		}
+	}
+	if at < 0 {
+		return nil
+	}
+	return &Finding{
+		Rule:       "core-broken",
+		Title:      "核心文件缺失或已损坏",
+		Summary:    summary,
+		Evidence:   c.evidence([]int{at}),
+		CoreBroken: true,
+		Fixes: []string{
+			"重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变",
+			"若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装",
+		},
+	}
+}
+
+// missingMainClass 找不到的是这台服务器的核心自己的启动类（coreMainClasses）：核心的依赖库缺了或坏了
+// （12-05 真机实测：删掉 bootstraplauncher 的 jar 就是这样）。只认最近一次启动以后、服务端还没打出带时间戳的日志以前的这两种：
+//   - Java 启动器报的：上一行是「找不到或无法加载主类 类名」（随系统语言变，类名不一定在行尾，只看有没有完整地写着同一个类），
+//     这一行是「ClassNotFoundException: 类名」，下一行不是栈帧；
+//   - 老 Forge 的 ServerLaunchWrapper 报的 launchwrapper（见 forgeMissingLibsRe）。
+//
+// 服务端起来以后再找不到这几个类，是模组引用了别的版本的东西（1.12 的老模组放进新版 Forge / NeoForge / Fabric 就报 launchwrapper），
+// 重装核心修不好。返回那一行的下标和类名，没有时下标是 -1。
+func (c *ruleCtx) missingMainClass() (int, string) {
+	classes := coreMainClasses[c.in.Core]
+	if len(classes) == 0 {
+		return -1, ""
+	}
+	logged := false
+	for i, l := range c.ls {
+		switch {
+		case strings.HasPrefix(l.text, StartMark):
+			logged = false
+			continue
+		case l.level != "": // 带时间戳的服务端日志
+			logged = true
+			continue
+		case logged || l.skip:
 			continue
 		}
-		file := strings.TrimSpace(re.FindStringSubmatch(c.ls[idx[0]].text)[1])
-		f := &Finding{
-			Rule:       "core-broken",
-			Title:      "核心文件缺失或已损坏",
-			Evidence:   c.evidence(idx[:1]),
-			CoreBroken: true,
-			Fixes: []string{
-				"重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变",
-				"若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装",
-			},
+		m := cnfeTailRe.FindStringSubmatch(l.text)
+		if m == nil || !contains(classes, m[1]) {
+			continue
 		}
-		switch re {
-		case coreJarCorruptRe:
-			f.Summary = fmt.Sprintf("启动文件 %s 已损坏，无法打开", file)
-		case coreMainClassRe:
-			f.Summary = fmt.Sprintf("找不到核心的启动类 %s，核心的依赖库可能缺失或已损坏", file)
-		default:
-			f.Summary = fmt.Sprintf("找不到启动文件 %s，核心可能没有装完整，或文件已被删除", file)
+		prev, next := "", ""
+		if i > 0 {
+			prev = c.ls[i-1].text
 		}
-		return f
+		if i+1 < len(c.ls) {
+			next = strings.TrimSpace(c.ls[i+1].text)
+		}
+		// 类名后面不能接着类名里的字符：栈帧里的「类名.main(」不算
+		named := regexp.MustCompile(regexp.QuoteMeta(m[1]) + `(?:[^\w.$]|$)`).MatchString(prev)
+		launcher := named && !strings.HasPrefix(next, "at ")
+		oldForge := m[1] == "net.minecraft.launchwrapper.Launch" && (forgeMissingLibsRe.MatchString(l.text) || forgeMissingLibsRe.MatchString(prev))
+		if launcher || oldForge {
+			return i, m[1]
+		}
 	}
-	return nil
+	return -1, ""
 }
 
 func extractDiagRelPath(full string) string {
