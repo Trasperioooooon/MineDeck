@@ -137,13 +137,13 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 	dir := i.Dir
 	root := filepath.Join(dir, filepath.FromSlash(ReinstallDir))
 	newDir, oldDir := filepath.Join(root, "new"), filepath.Join(root, "old")
+	if err := checkReinstallRoot(dir); err != nil {
+		return err
+	}
 	if n, err := recoverReinstall(dir); err != nil {
 		return fmt.Errorf("上次重新安装核心留下的临时文件夹清理不掉（%v），请关掉占用服务器文件夹的程序后重试", err)
 	} else if n > 0 {
 		t.Logf("上次重新安装核心没有走完，已把挪开的 %d 个原有文件放回原处", n)
-	}
-	if err := checkReinstallRoot(dir); err != nil {
-		return err
 	}
 	installer := s.Core == mcsrc.CoreForge || s.Core == mcsrc.CoreNeoForge
 	if installer { // libraries 是指到别处的链接时换不了（会改到别的服务器的文件）：装之前就说，不白下载
@@ -624,8 +624,13 @@ func checkSwapTarget(instDir, rel string) error {
 }
 
 // recoverReinstall 上次重新安装核心留下的临时文件夹：old 里挪开了、服务器里又没有的挪回去（换到一半程序退出了），再删掉临时文件夹。
-// 返回挪回去几个。加载实例时（见 NewManager）和每次重新安装开始时调。没有临时文件夹时什么都不做。
+// 返回挪回去几个。加载实例时（见 NewManager）和每次重新安装开始时调。没有临时文件夹时什么都不做；
+// .minedeck 不是普通文件夹（指到别处的链接）时也什么都不做：Lstat 只不跟最后一级，顺着它进去会把别处的文件挪进来、再把别处的 reinstall 删掉
+// （点重新安装时由 checkReinstallRoot 报出来）。
 func recoverReinstall(dir string) (int, error) {
+	if checkReinstallRoot(dir) != nil {
+		return 0, nil
+	}
 	root := filepath.Join(dir, filepath.FromSlash(ReinstallDir))
 	st, err := os.Lstat(root)
 	if errors.Is(err, fs.ErrNotExist) {

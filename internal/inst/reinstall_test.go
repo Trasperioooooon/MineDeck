@@ -363,6 +363,47 @@ func TestRecoverReinstall(t *testing.T) {
 	}
 }
 
+// .minedeck 是指到别处的目录联接：程序启动时的收拾（recoverReinstall）什么都不做，联接那头的 reinstall 不挪进来、也不删；
+// 点重新安装照旧说 .minedeck 不是普通文件夹，不说「临时文件夹清理不掉」（复审 4-6）
+func TestRecoverReinstallSkipsLinkedControlDir(t *testing.T) {
+	base := t.TempDir()
+	elsewhere := filepath.Join(base, "elsewhere")
+	writeTree(t, elsewhere, map[string]string{"reinstall/old/libraries/a/a.jar": "别处的", "reinstall/new/x.jar": "别处的", "keep.txt": "别处的"})
+	m, i := reinstallManager(t, Settings{Name: "联接服", Core: mcsrc.CorePaper, MC: "1.20.1", Build: "196", LaunchTarget: "jar:server.jar"},
+		map[string]string{"server.jar": "OLD", "world/level.dat": "world"})
+	cmd := exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(i.Dir, ".minedeck"), elsewhere)
+	hideWindow(cmd)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("建不了目录联接：%v %s", err, out)
+	}
+	before := treeOf(t, elsewhere)
+	if n, err := recoverReinstall(i.Dir); n != 0 || err != nil {
+		t.Errorf(".minedeck 是联接时应什么都不做：%d %v", n, err)
+	}
+	if got := treeOf(t, elsewhere); !maps2Equal(got, before) {
+		t.Errorf("联接那头的文件被动了：%v", got)
+	}
+	if _, err := os.Stat(filepath.Join(i.Dir, "libraries")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("不该把联接那头的文件挪进服务器：%v", err)
+	}
+	called := false
+	defer stubReinstallInstall(func(context.Context, *tasks.Task, CreateReq, string, func() error) (*Instance, error) {
+		called = true
+		return nil, errors.New("不该走到这里")
+	})()
+	id, err := m.ReinstallCoreAsync(i.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := waitReinstall(t, m, id)
+	if !strings.Contains(snap.Err, ".minedeck 不是普通文件夹") || called {
+		t.Errorf("应在装以前因 .minedeck 是联接而停：%q called=%v", snap.Err, called)
+	}
+	if got := treeOf(t, elsewhere); !maps2Equal(got, before) {
+		t.Errorf("点重新安装以后联接那头的文件被动了：%v", got)
+	}
+}
+
 // libraries 是指到别处的目录联接：不换（会改到别的服务器的文件），联接那头的文件不动；重新安装在下载以前就停。
 func TestReinstallRefusesLinkedLibraries(t *testing.T) {
 	base := t.TempDir()
