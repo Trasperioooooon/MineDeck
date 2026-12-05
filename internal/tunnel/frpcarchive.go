@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"minedeck/internal/diskguard"
+	"minedeck/internal/winname"
 	"minedeck/internal/zipguard"
 )
 
@@ -188,35 +189,18 @@ func newFlatPlacer(destDir string) (*flatPlacer, error) {
 	return &flatPlacer{dir: destDir, lease: lease, seen: map[string]int{}}, nil
 }
 
-// flatName 包里的路径抹平成文件名；不能用的返回空串：空的、带 ..、Windows 上不能做文件名的字符、控制字符（0x00–0x1f）、
-// 末尾是点或空格的（Windows 改名时会把它们去掉：「frpc.exe.」落盘成 frpc.exe，却绕过了 isFrpcExeName 那一关）、
-// Windows 的保留设备名（CON、PRN、AUX、NUL、COM1–9、LPT1–9，不分大小写，带不带扩展名都算）。
+// flatName 包里的路径抹平成文件名；不能用的返回空串：名字里带 .. 的，和在 Windows 上不能原样做文件名的（winname.OK：
+// 空的、Windows 上不能做文件名的字符和控制字符、末尾是点或空格的、保留设备名）。末尾的点和空格 Windows 改名时会去掉：
+// 「frpc.exe.」落盘成 frpc.exe，却绕过了 isFrpcExeName 那一关。
 // 不管这台设备是什么系统都这样查：frpc 的包里不会有这样的名字。
 func flatName(entry string) string {
 	// 用不分系统的 path.Base：Windows 上 filepath.Base 会把「C:frpc.exe」开头的盘符当卷名去掉，只剩 frpc.exe，
 	// 冒号那一关就查不到了；path.Base 在哪个系统上都留着它，下面照样拒掉
 	base := path.Base(strings.ReplaceAll(entry, "\\", "/"))
-	if base == "" || base == "." || base == "/" || strings.Contains(base, "..") || strings.ContainsAny(base, `/\:*?"<>|`) ||
-		strings.ContainsFunc(base, func(r rune) bool { return r < 0x20 }) || strings.TrimRight(base, ". ") != base || reservedDeviceName(base) {
+	if strings.Contains(base, "..") || !winname.OK(base) {
 		return ""
 	}
 	return base
-}
-
-// reservedDeviceName Windows 的保留设备名：点前面那一段（去掉末尾空格）是 CON、PRN、AUX、NUL、CONIN$、CONOUT$、
-// COM1–COM9、LPT1–LPT9，以及第四个字是上标 ¹²³ 的 COM、LPT（Windows 也把它们当设备，Go 的 filepath.IsLocal 同样拦）。
-func reservedDeviceName(name string) bool {
-	stem, _, _ := strings.Cut(name, ".")
-	stem = strings.ToUpper(strings.TrimRight(stem, " "))
-	switch stem {
-	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
-		return true
-	}
-	r := []rune(stem)
-	if len(r) != 4 || !(strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) {
-		return false
-	}
-	return r[3] >= '1' && r[3] <= '9' || r[3] == '¹' || r[3] == '²' || r[3] == '³'
 }
 
 // count 包里又读到一项（跳过的也算）：超过 frpcArchiveEntries 就不解了。
