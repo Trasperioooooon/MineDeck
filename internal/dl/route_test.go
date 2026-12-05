@@ -340,7 +340,7 @@ func TestSlowSwitchResumesWithHash(t *testing.T) {
 	quickRoutes(t)
 	data, sum := randomData(t, 1<<20)
 	var slowLog, fastLog reqLog
-	slow := serveSlow(&slowLog, data, 8<<10, 20*time.Millisecond) // 约 400 KB/秒，低于用例里的下限 1 MB/秒
+	slow := serveSlow(&slowLog, data, 2<<10, 40*time.Millisecond) // 约 50 KB/秒，低于用例里的下限 1 MB/秒；本机测速只要快过 100 KB/秒就换，余量六百毫秒上下
 	defer slow.Close()
 	fast := serveFast(&fastLog, data, 0)
 	defer fast.Close()
@@ -376,7 +376,7 @@ func TestSlowHostDemotedForNextFile(t *testing.T) {
 	quickRoutes(t)
 	data, sum := randomData(t, 1<<20)
 	var slowLog, fastLog reqLog
-	slow := serveSlow(&slowLog, data, 8<<10, 20*time.Millisecond)
+	slow := serveSlow(&slowLog, data, 2<<10, 40*time.Millisecond)
 	defer slow.Close()
 	fast := serveFast(&fastLog, data, 0)
 	defer fast.Close()
@@ -402,7 +402,7 @@ func TestSlowSwitchRestartsWithoutHash(t *testing.T) {
 	quickRoutes(t)
 	data, _ := randomData(t, 1<<20)
 	var slowLog, fastLog reqLog
-	slow := serveSlowETag(&slowLog, data, 8<<10, 20*time.Millisecond, `"slow-v1"`)
+	slow := serveSlowETag(&slowLog, data, 2<<10, 40*time.Millisecond, `"slow-v1"`)
 	defer slow.Close()
 	fast := serveFast(&fastLog, data, 0)
 	defer fast.Close()
@@ -658,20 +658,31 @@ func TestSingleCandidateNoGuard(t *testing.T) {
 
 // 测速重排以后，errors.Is 认的「最后一个地址」仍是调用方排在最后的那个（导入整合包靠它分转待决还是整次失败）：
 // 调用方给 [A, B]，测速把 B 排到前面；B 给的内容对不上校验值，A 回 503。B 是调用方的最后一个，所以认得出 ErrVerify。
+// 实际先试的是 B、后试的是 A 也要断言（复审 5-7）：没重排的话 B 本来就排在最后，只看 ErrVerify 测不到 inCallerOrder。
 func TestLastErrorKeyedToCallerOrder(t *testing.T) {
 	quickRoutes(t)
 	data, _ := randomData(t, 100<<10)
 	_, otherSum := randomData(t, 10)
+	var mu sync.Mutex
+	var order []string // 整份请求（不算测速）的先后
+	got := func(name string) {
+		mu.Lock()
+		order = append(order, name)
+		mu.Unlock()
+	}
 	a := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(200 * time.Millisecond) // 测速慢，排到后面
 		if r.Header.Get("Range") == probeRange {
-			http.ServeContent(w, r, "f", time.Time{}, bytes.NewReader(data))
+			<-r.Context().Done() // 测速时一个字节都不回（速度 0），整个测速窗口都是 B 的余量
 			return
 		}
+		got("A")
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer a.Close()
 	b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != probeRange {
+			got("B")
+		}
 		http.ServeContent(w, r, "f", time.Time{}, bytes.NewReader(data)) // 内容对不上 otherSum
 	}))
 	defer b.Close()
@@ -682,5 +693,10 @@ func TestLastErrorKeyedToCallerOrder(t *testing.T) {
 	}
 	if !errors.Is(err, ErrVerify) {
 		t.Fatalf("errors.Is 应认调用方排在最后的 B（校验不符），实际：%v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(order) < 2 || order[0] != "B" || order[1] != "A" {
+		t.Fatalf("测速应把 B 排到前面、先试 B 再试 A：整份请求的先后是 %v", order)
 	}
 }
