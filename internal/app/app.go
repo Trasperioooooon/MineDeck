@@ -2,7 +2,10 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -238,20 +241,39 @@ func Init() error {
 // ConfigFile 程序目录下的 config.json（全局设置，里面有访问密码的哈希、事件推送地址）。
 func ConfigFile() string { return filepath.Join(Base, "config.json") }
 
+// loadConfig 读 config.json。文件不在（新装）时照默认设置跑；文件在却读不出来时也照默认设置跑，
+// 但先把原文件另存一份（见 keepBrokenConfig），不然这次运行一保存设置就把它整份盖掉了。
+// 记事本存的 UTF-8 可能带 BOM：去掉再读，不算读不出来。
 func loadConfig() {
 	b, err := os.ReadFile(ConfigFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
 	if err != nil {
+		log.Printf("config.json 读不出来（%v），这次先按默认设置运行", err)
+		return
+	}
+	body := bytes.TrimPrefix(b, utf8BOM)
+	if len(bytes.TrimSpace(body)) == 0 {
+		// 只有空白（保存到一半断了电之类）：里面没有能丢的设置，不另存
+		log.Printf("config.json 是空的，这次按默认设置运行")
 		return
 	}
 	var c Config
-	if json.Unmarshal(b, &c) == nil && c.Source != "" {
-		if c.UpdateRepo == "" {
-			c.UpdateRepo = DefaultUpdateRepo // 老配置未填过更新仓库时补上内置源
-		}
-		cfgMu.Lock()
-		cfg = c
-		cfgMu.Unlock()
+	if err := json.Unmarshal(body, &c); err != nil {
+		keepBrokenConfig(b, err)
+		return
 	}
+	if c.Source == "" {
+		keepBrokenConfig(b, errors.New(`里面没有 "source" 这一项，不像是 MineDeck 的设置`))
+		return
+	}
+	if c.UpdateRepo == "" {
+		c.UpdateRepo = DefaultUpdateRepo // 老配置未填过更新仓库时补上内置源
+	}
+	cfgMu.Lock()
+	cfg = c
+	cfgMu.Unlock()
 }
 
 func GetConfig() Config {

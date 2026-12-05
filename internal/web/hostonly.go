@@ -19,8 +19,9 @@ func isLoopbackReq(r *http.Request) bool {
 }
 
 // handlePickDir 弹出系统文件夹选择对话框，返回所选目录（取消则 path 为空）。仅本机可用。
+// 请求体可以带 {"title": …}（对话框标题），也可以不带（旧界面发的是空请求体）。
 func (s *Server) handlePickDir(w http.ResponseWriter, r *http.Request) {
-	s.do(w, r, "host.pickdir", nil)
+	s.do(w, r, "host.pickdir", optionalBodyArgs(r))
 }
 
 // handleOpenPath 在资源管理器中打开指定目录。仅本机可用。

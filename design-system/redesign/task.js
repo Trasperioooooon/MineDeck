@@ -310,6 +310,40 @@
     fail: { pre: ["清华镜像下载失败（读取超时），切换至 Adoptium 官方源"], err: "多次尝试后仍下载失败（github.com: 读取超时；objects.githubusercontent.com: 读取超时）", hint: NET_HINT,
       leftover: `remove ${COPY_DIR}\\world\\session.lock: The process cannot access the file because it is being used by another process.` },
   });
+  // 只带启动脚本、没装加载器的服务端包（&core=install，12-05 加的这条路，导入页上叫「服务端包（加载器导入时安装）」，inst/import_serverpack.go）：
+  // 核心不在包里，先照包内声明的版本走新建那六步装好核心，再把包里的文件解上去，一共七步（Go 里是 createSteps 加 serverImportSteps[0]）。
+  // 程序里和现成服务端是同一类任务（server-in），原来页头那句还是「正在解压服务端文件并准备 Java」，和实际步骤对不上。
+  // 12-05 换了两句（作者当天定了照用）：页头那句说明（进标题悬停）和取消确认框（同新建：先下载、跑安装器，不是「未解压完」）；别的说法同现成服务端。
+  // Forge 的下载、安装器那几步照 forgeOps；进行中、慢、失败停在预放置原版服务端（server.jar）那里。
+  // 部分完成：这条路的 JVM 参数读的是包里的 variables.txt（JAVA_ARGS），告警同现成服务端读 start.bat 的那条；包里没写版本，不会有「版本号通过日志识别」。
+  const CORE = QS.get("core") === "install" ? "install" : "bundled";
+  if (CORE === "install") Object.assign(KINDS.server, {
+    // 核心版本同仿真后端 tools/ui-dev/server.js 里的那份服务端包
+    srv: { name: "暮色森林服", core: "forge", label: "Forge", mc: "1.20.1", detail: "forge", zip: "暮色森林-ServerPack-1.20.1.zip" },
+    T: { ...KINDS.server.T, sub: "正在准备 Java、按包内声明的版本安装服务端，再解压压缩包中的存档、模组、插件和配置。" },
+    ask: { ...KINDS.server.ask, body: "将删除未建完的文件夹，已下载的文件会保留在缓存中。" },
+    steps: [...CREATE_STEPS, "解压服务端文件"],
+    ops: (s, st) => [
+      { s: 0 }, { l: "MC 1.20.1 需要 Java 17（来自官方元数据）" },
+      { s: 1 }, { l: "使用本机已安装的 Java 17（17.0.13）：MineDeck\\runtimes\\java\\jdk-17.0.13+11\\bin\\java.exe" }, { l: "Java 就绪：MineDeck\\runtimes\\java\\jdk-17.0.13+11\\bin\\java.exe" },
+      { s: 2 }, { p: "下载 forge-1.20.1-47.4.29-installer.jar", b: 7.1 * MB }, { l: "预放置原版服务端（加速安装器）" },
+      { m: "cancel", f: .3 }, { m: "run", f: .46 }, { m: "slow", f: .46 }, { m: "fail", f: .46 }, { p: "下载 server.jar", b: 47.4 * MB },
+      { s: 3 }, { l: "运行官方安装器（将从网络下载依赖库，耗时视网络情况可能需数分钟）…" },
+      { l: "[安装器] JVM info: Eclipse Adoptium - 17.0.13 - 17.0.13+11" }, { l: "[安装器] Target Directory: ." }, { l: "……（已省略中间 236 行）……" },
+      { l: "[安装器] The server installed successfully" }, { l: "启动目标：args:@libraries/net/minecraftforge/forge/1.20.1-47.4.29/win_args.txt" },
+      { s: 4 }, { s: 5 },
+      { s: 6 }, { l: "Forge 1.20.1 已安装完成，开始解压压缩包中的存档、模组与配置（文件位于压缩包顶层）" }, { l: "已解压 1069 个文件" },
+      { l: "端口已设为 25565，白名单：关闭。正版验证（开启）与允许飞行（关闭）沿用压缩包中 server.properties 的设置" },
+      ...(st === "partial" ? [{ l: "已将 variables.txt 中的以下 JVM 参数导入至「自定义 JVM 参数」：-XX:+UseG1GC -XX:MaxGCPauseMillis=200 -Dusing.aikars.flags=https://mcflags.emc.gs" },
+        { l: "已忽略 variables.txt 中的以下 JVM 参数：-javaagent:authlib-injector.jar（可使 Java 加载外部程序）" }] : []),
+      { l: "服务端导入完成 ✔ 已沿用压缩包中的存档、模组与配置，Forge 已按包内声明的版本（1.20.1-47.4.29）安装" },
+    ],
+    partial: { warnings: KINDS.server.partial.warnings.filter(w => w.kind === "script-jvm") },
+    slow: { idle: 47 },
+    fail: { pre: ["从 bmclapi2.bangbang93.com 下载 server.jar 失败（读取超时），将切换至下一个下载源或稍后重试"],
+      err: "多次尝试后仍下载失败（bmclapi2.bangbang93.com: 读取超时；piston-data.mojang.com: 读取超时）", hint: NET_HINT,
+      leftover: "remove MineDeck\\servers\\暮色森林服\\libraries: The process cannot access the file because it is being used by another process." },
+  });
   // 并进「没装上的文件」那一块的两条告警（同一件事程序说了三遍：「N 个文件需手动补装」「N 个文件待处理」和处理面板），说明进那一格分段的悬停
   const PEND_TIP = "这些文件无法自动下载，需逐项选择处理方式：用本地文件代替、跳过，或在确认第三方站点可信后下载。已跳过的文件后续仍可在服务器详情页处理。";
   const ACT = { skip: "跳过", local: "用本地文件代替", trust: "信任站点并下载" };
@@ -985,6 +1019,9 @@
     if (KIND === "adopt") ex.push(`<b>放在</b>${a(href(q => q.set("place", "copy")), "复制", PLACE === "copy", "", "复制到 MineDeck 的服务器文件夹再接管：多「复制服务器文件」一步，能取消")}`
       + `${a(href(q => { q.set("place", "inplace"); if (ST === "cancelled") q.delete("st"); }), "原位", PLACE === "inplace", "", "在原位置接管：不复制，不能取消")}`);
     if (ST !== "gone" && ST !== "lost") ex.push(`<a href="${href(q => q.set("play", "1"))}" title="从第一步自动走到这个状态的结尾（失败就在出错那一步停下，慢就在那里卡一会儿再接着走）">▶ 跑一遍</a>`);
+    // 服务端包里带不带装好的核心（12-05）：包里带（现成服务端，四步）/ 导入时装（只带启动脚本的服务端包，七步，页头说明和取消确认框是 12-05 作者定的说法）
+    if (KIND === "server") ex.push(`<b>核心</b>${a(href(q => q.delete("core")), "包里带", CORE === "bundled", "", "现成服务端：核心在压缩包里，解压、识别以后直接用（四步）")}`
+      + `${a(href(q => q.set("core", "install")), "导入时装", CORE === "install", "", "只带启动脚本的服务端包：先按包内声明的版本安装加载器，再解压包里的文件（七步；页头说明和取消确认框是 12-05 作者定的说法）")}`);
     if (KIND === "create" && ["running", "done"].includes(ST)) ex.push(`<a href="${href(q => { q.set("play", "1"); q.set("cart", "1"); q.set("st", "done"); q.set("enter", "1"); })}" title="从向导的「创建服务器」进来，第二步挑过插件：建好以后接着装待装清单">从向导进来 · 带清单</a>`);
     if (ST === "slow" && NET_SLOW.includes(KIND)) ex.push(`<b>慢</b>${a(href(q => q.delete("why")), "在重试", WHY === "net")}${a(href(q => q.set("why", "idle")), "没进度", WHY === "idle")}`);
     if (ST === "failed" && KINDS[KIND].fail.leftover) ex.push(a(href(q => LEFT ? q.delete("leftover") : q.set("leftover", "1")), "没删干净", LEFT, "", "失败以后半成品没清干净（快照里 cleanupFailed）"));

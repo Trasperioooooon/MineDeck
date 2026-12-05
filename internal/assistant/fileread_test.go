@@ -171,6 +171,8 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 		filepath.Join(baseDir, "CONFIG.JSON"),
 		filepath.Join(baseDir, "tunnels.json"),
 		filepath.Join(baseDir, "tunnels.json.bak-20261201-120000"),
+		// config.json 读不出来时另存的原文件（app.keepBrokenConfig），里面有访问密码的哈希
+		filepath.Join(baseDir, "config.json.broken-20261205-153012"),
 		filepath.Join(baseDir, "config.json."),  // 末尾带点，Windows 打开时会去掉
 		filepath.Join(baseDir, "secrets.json "), // 末尾带空格，同上：打开之前就拦，不让拿它试文件在不在
 		filepath.Join(homeDir, "certs", "private.key."),

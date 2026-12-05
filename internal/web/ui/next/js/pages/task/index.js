@@ -318,6 +318,13 @@ function isAdoptCopy(task, meta) {
   return Array.isArray(task?.steps) && task.steps.some(s => String(s.name || "").includes("复制服务器文件"));
 }
 
+// 只带启动脚本的服务端包（inst/import_serverpack.go）：和现成服务端同一类任务（server-in），
+// 步骤是新建那六步（Go 的 createSteps）加「解压服务端文件」，认其中「下载服务端核心」那一步（运行时步骤名后面可能带括号）。
+// 只对 server-in 用：交接包导入也有这一步。
+function isServerPackInstall(task) {
+  return Array.isArray(task?.steps) && task.steps.some(s => String(s.name || "").includes("下载服务端核心"));
+}
+
 function shownProgLabel(task, label) {
   if (!label) return "";
   const cur = (task.steps || []).find(s => s.status === "running" || s.status === "error" || s.status === "cancelled");
@@ -438,6 +445,14 @@ export function mount(ctx) {
         sub: "正在复制服务器文件并准备 Java，原文件夹保持不变。",
         doneSub: "已复制至服务器存放文件夹并添加至 MineDeck，可直接启动和管理",
         failHint: "已清理复制的文件，原文件夹未被改动，可重试。",
+      };
+    }
+    if (k === "server-in" && isServerPackInstall(t)) {
+      // 先下载、安装核心再解压（作者 12-05 定，草图 task.html 的 core=install）；取消确认框同新建
+      return {
+        ...base,
+        sub: "正在准备 Java、按包内声明的版本安装服务端，再解压压缩包中的存档、模组、插件和配置。",
+        askBody: "将删除未建完的文件夹，已下载的文件会保留在缓存中。",
       };
     }
     if (k === "mods") {

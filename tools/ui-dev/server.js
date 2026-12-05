@@ -4838,7 +4838,10 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     const tid = "task-mp-" + (++s3.taskSeq);
     const isSrv = scan.format === "server";
     const steps = isSrv
-      ? ["解压服务端文件", "识别核心和版本", "准备 Java", "登记到 MineDeck"]
+      ? (scan.installCore
+        // 只带启动脚本的服务端包：先走新建那六步装好核心再解压（同 Go 的 importServerPackAsync）
+        ? ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本", "解压服务端文件"]
+        : ["解压服务端文件", "识别核心和版本", "准备 Java", "登记到 MineDeck"])
       : ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本", "下载整合包文件", "应用整合包覆盖"];
     if (b.tunnel) steps.push("配置内网穿透隧道");
     const warnings = [];
@@ -4853,7 +4856,10 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     });
     const entry = {
       id: tid,
-      title: isSrv ? `导入服务端 ${scan.name}` : `导入整合包 ${scan.name}（${scan.core} ${scan.mc}）`,
+      // 同 Go：现成服务端「导入服务端 名字」（importServerAsync）；只带启动脚本的服务端包带上核心和版本（importServerPackAsync），任务页刷新后封面条靠它认
+      title: isSrv
+        ? (scan.installCore ? `导入服务端 ${scan.name}（${scan.core} ${scan.mc}）` : `导入服务端 ${scan.name}`)
+        : `导入整合包 ${scan.name}（${scan.core} ${scan.mc}）`,
       kind: isSrv ? "server-in" : "modpack",
       steps: steps.map(name => ({ name, status: "done" })),
       label: "", done: 0, total: 0, ended: true, canCancel: false, canRetry: false,

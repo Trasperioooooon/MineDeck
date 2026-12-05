@@ -129,7 +129,15 @@ func (m *Manager) PlayerAction(name, action, player string) error {
 	if action == "kick" {
 		return fmt.Errorf("踢出玩家需要服务器运行中")
 	}
-	// 停止状态：直接编辑名单文件
+	// 停止状态：直接编辑名单文件。从名单里拿掉人按名字删，用不着 UUID，不去查 Mojang（断网、名字查不到时照样删得掉）
+	switch action {
+	case "deop":
+		return removeFromPlayerFile(filepath.Join(i.Dir, "ops.json"), player)
+	case "whitelist-remove":
+		return removeFromPlayerFile(filepath.Join(i.Dir, "whitelist.json"), player)
+	case "pardon":
+		return removeFromPlayerFile(filepath.Join(i.Dir, "banned-players.json"), player)
+	}
 	uuid, err := m.lookupUUID(i, player)
 	if err != nil {
 		return err
@@ -139,36 +147,25 @@ func (m *Manager) PlayerAction(name, action, player string) error {
 		return upsertPlayerFile(filepath.Join(i.Dir, "ops.json"), player, map[string]any{
 			"uuid": uuid, "name": player, "level": 4, "bypassesPlayerLimit": false,
 		})
-	case "deop":
-		return removeFromPlayerFile(filepath.Join(i.Dir, "ops.json"), player)
 	case "whitelist-add":
 		return upsertPlayerFile(filepath.Join(i.Dir, "whitelist.json"), player, map[string]any{
 			"uuid": uuid, "name": player,
 		})
-	case "whitelist-remove":
-		return removeFromPlayerFile(filepath.Join(i.Dir, "whitelist.json"), player)
 	case "ban":
 		return upsertPlayerFile(filepath.Join(i.Dir, "banned-players.json"), player, map[string]any{
 			"uuid": uuid, "name": player,
 			"created": time.Now().Format("2006-01-02 15:04:05 -0700"),
 			"source":  "MineDeck", "expires": "forever", "reason": "Banned by an operator.",
 		})
-	case "pardon":
-		return removeFromPlayerFile(filepath.Join(i.Dir, "banned-players.json"), player)
 	}
 	return nil
 }
 
-// lookupUUID 离线模式用确定性 UUID（UUID v3 of "OfflinePlayer:"+名字）；
-// 正版模式查询 Mojang API。
+// lookupUUID 服务器停着时往名单里加人用的 UUID：离线模式用确定性 UUID（UUID v3 of "OfflinePlayer:"+名字），正版模式查询 Mojang API。
+// 正版验证开没开按服务端的读法认（serverOnlineMode：同一项写了几行认最后一行，没写算正版），和导入时写初始白名单同一个读法；
+// server.properties 还没有（或读不出来）时照原来按离线算。
 func (m *Manager) lookupUUID(i *Instance, player string) (string, error) {
-	onlineMode := false
-	if p, err := LoadProps(i.PropsPath()); err == nil {
-		if v, ok := p.Get("online-mode"); ok {
-			onlineMode = v == "true"
-		}
-	}
-	if !onlineMode {
+	if !serverOnlineMode(i.Dir, false) {
 		return offlineUUID(player), nil
 	}
 	var resp struct {
@@ -177,7 +174,7 @@ func (m *Manager) lookupUUID(i *Instance, player string) (string, error) {
 	}
 	ctx, cancel := contextWithTimeout(15 * time.Second)
 	defer cancel()
-	err := dl.FetchJSON(ctx, []string{"https://api.mojang.com/users/profiles/minecraft/" + player}, &resp)
+	err := dl.FetchJSON(ctx, []string{mojangProfileBase + player}, &resp)
 	if err != nil || len(resp.ID) != 32 {
 		return "", fmt.Errorf("查不到这个玩家的正版 UUID。等服务器开着时再试，会改用游戏里的命令查。")
 	}

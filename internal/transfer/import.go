@@ -44,6 +44,10 @@ type ImportReq struct {
 // importEndHook 测试用：导入收尾、就要报任务结果的那一刻调用（这时上传的包应当已经删了、名字的占位应当已经放了）。
 var importEndHook func(name, pack string)
 
+// resolveJava 准备 Java 那一步用的（本机已装的能用就用，不能用就下载）。测试里换成直接给测试用的 Java，
+// 不跑它的 java -version、不联网（见测试里的 useTestJava）。
+var resolveJava = java.Resolve
+
 // ImportAsync 校验请求并在后台导入，返回任务编号；任务成功后 result 是实例名。
 func ImportAsync(m *inst.Manager, path string, req ImportReq) (string, error) {
 	mf, err := ReadManifest(path)
@@ -176,7 +180,7 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 		}
 		t.Logf("MC %s 需要 Java %d（来自官方元数据）", mf.Core.MC, major)
 	}
-	javaPath, err := java.Resolve(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)))
+	javaPath, err := resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)))
 	if err != nil {
 		return err
 	}
