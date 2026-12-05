@@ -136,3 +136,62 @@ func TestHotBackupSaveConfirmation(t *testing.T) {
 		})
 	}
 }
+
+// 1.9 以前的服务端热备发 save-all，不发 save-all flush：Spigot、Paper 1.8.x 收到 flush 会卡死主线程、被看门狗关掉（A02 之后才碰得上）。
+// 确认语照旧认，确认以后等一小会儿让后台把区块写完；1.9 起和判断不了版本的照旧 flush。
+func TestHotBackupSaveCommandByVersion(t *testing.T) {
+	for mc, want := range map[string]string{"1.8.9": "save-all", "1.7.10": "save-all", "1.9": "save-all flush", "1.12.2": "save-all flush", "9.9-unknown": "save-all flush"} {
+		if cmd, settle := hotSaveCommand(mc); cmd != want || (settle > 0) != (want == "save-all") {
+			t.Errorf("%s：%q 等 %v，应为 %q", mc, cmd, settle, want)
+		}
+	}
+	for mc, plain := range map[string]bool{"1.8.9": true, "1.12.2": false} {
+		t.Run(mc, func(t *testing.T) {
+			m, _ := tempInstance(t)
+			i, _ := m.Get("s")
+			exe, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			port := ln.Addr().(*net.TCPAddr).Port
+			ln.Close()
+			i.Core, i.MC, i.JavaPath, i.LaunchTarget = mcsrc.CoreVanilla, mc, exe, "jar:server.jar"
+			if err := os.WriteFile(i.PropsPath(), []byte(fmt.Sprintf("server-port=%d\n", port)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(fakeServerEnv, "1")
+			t.Setenv(fakeSaveEnv, "world")
+			old := hotSaveSettle
+			hotSaveSettle = 50 * time.Millisecond
+			t.Cleanup(func() { hotSaveSettle = old })
+			if err := m.Start("s"); err != nil {
+				t.Fatal(err)
+			}
+			waitStatus(t, i, "running")
+			t.Cleanup(func() {
+				if i.Status() != "stopped" {
+					_ = m.Kill("s")
+					waitStatus(t, i, "stopped")
+				}
+			})
+			started := time.Now()
+			if _, err := m.CreateBackup("s", "版本"); err != nil {
+				t.Fatalf("热备应当成功：%v", err)
+			}
+			log := strings.Join(i.Console.Lines(), "\n")
+			if took := time.Since(started); took > 5*time.Second || strings.Contains(log, "没有等到服务器保存完成的确认") {
+				t.Errorf("确认语应当照常认出来：用时 %v\n%s", took, log)
+			}
+			if got := strings.Contains(log, "Saving..."); got != plain { // 假服务端只在收到不带 flush 的 save-all 时说 Saving...
+				t.Errorf("%s：发的应是 %v（不带 flush=%v）：\n%s", mc, map[bool]string{true: "save-all", false: "save-all flush"}[plain], plain, log)
+			}
+			if !strings.Contains(log, "已恢复自动保存") {
+				t.Error("备份完要把自动保存开回来")
+			}
+		})
+	}
+}

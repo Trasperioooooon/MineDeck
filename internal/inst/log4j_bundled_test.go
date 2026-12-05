@@ -471,8 +471,8 @@ func TestMigrateLog4jDropsWhenSelfFixed(t *testing.T) {
 	spigot116 := migrateInst(t, m, "修过的 1.16.5", mcsrc.CorePaper, "1.16.5", []string{log4jNoLookups, log4jConfig})
 	plainServerJar(t, spigot116.Dir, "2.17.1")
 	// 新建的 Paper 1.8.8 第一次开服前 paperclip 还没生成过服务端，套的是自带的那份；开过一次看得出修过了，也摘掉
-	newPaper := migrateInst(t, m, "新建的 Paper 1.8", mcsrc.CorePaper, "1.8.8", []string{log4jNoLookups, log4jConfig17CB})
-	paperclipServer(t, newPaper.Dir, "1.8.8", "2.17.0", false)
+	newPaper := migrateInst(t, m, "新建的 Paper 1.8", mcsrc.CorePaper, "1.8.9", []string{log4jNoLookups, log4jConfig17CB})
+	paperclipServer(t, newPaper.Dir, "1.8.9", "2.17.0", false)
 	for _, i := range []*Instance{paper18, oldRef, spigot116, newPaper} {
 		for _, f := range []string{log4jXML, log4jXML17} {
 			if err := os.WriteFile(filepath.Join(i.Dir, f), []byte("<Configuration>原来的</Configuration>"), 0o644); err != nil {

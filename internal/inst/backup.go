@@ -20,6 +20,7 @@ import (
 	"minedeck/internal/errhint"
 	"minedeck/internal/events"
 	"minedeck/internal/linkmode"
+	"minedeck/internal/mcsrc"
 	"minedeck/internal/zipguard"
 )
 
@@ -326,8 +327,23 @@ func backupLease(name string) (*diskguard.Lease, error) {
 	return diskguard.Acquire(context.Background(), dir, diskguard.Options{AllowUnknown: true})
 }
 
-// saveConfirmWait 热备时发出 save-all flush 以后，等服务端说保存完了等多久（测试里改短）。
+// saveConfirmWait 热备时发出 save-all flush（1.9 以前是 save-all）以后，等服务端说保存完了等多久（测试里改短）。
 var saveConfirmWait = 15 * time.Second
+
+// hotSaveSettle 1.9 以前发的是 save-all：区块由服务端的后台线程慢慢写，确认以后再等这么久才开始压缩（测试里改短）。
+var hotSaveSettle = 3 * time.Second
+
+// hotSaveCommand 热备时让服务端存盘的命令。1.9 以前（1.8.x）的 CraftBukkit 系（Spigot、Paper）收到 save-all flush 会一直刷
+// 「ThreadedAnvilChunkStorage (world): All chunks are saved」、卡住主线程，一分钟后被 Spigot 的看门狗关掉，日志一分钟写上千万行
+// （2026-12-05 在 Spigot 1.8.8、Paper 1.8.8-445 上实测，用它们自带的日志配置也一样；原版 1.8.9 没事）。A02 修好以后这类服务器的
+// 状态会变成运行中，热备才碰得上。这段版本改发 save-all：确认语照旧，只是区块是后台线程写的，确认以后再等 settle。
+// 版本只看本地清单，判断不了的照旧 save-all flush。
+func hotSaveCommand(mc string) (cmd string, settle time.Duration) {
+	if ge, ok := mcsrc.NewerOrEqualCached(mc, "1.9"); ok && !ge {
+		return "save-all", hotSaveSettle
+	}
+	return "save-all flush", 0
+}
 
 // savedLine 这一行是不是服务端保存完成的确认。1.13 起是「Saved the game」，更早的版本（最低支持的 1.12.2）是「Saved the world」。
 func savedLine(line string) bool {
@@ -402,7 +418,8 @@ func (m *Manager) createBackupWith(i *Instance, label, spare string, lease *disk
 				i.Console.Append("[MineDeck] 热备份操作结束，已恢复自动保存")
 			}
 		}()
-		if err := writeLine(p, "save-all flush"); err != nil {
+		saveCmd, settle := hotSaveCommand(i.SettingsSnapshot().MC)
+		if err := writeLine(p, saveCmd); err != nil {
 			return "", err
 		}
 		timer := time.NewTimer(saveConfirmWait)
@@ -422,6 +439,9 @@ func (m *Manager) createBackupWith(i *Instance, label, spare string, lease *disk
 				i.Console.Append("[MineDeck] 没有等到服务器保存完成的确认，照常备份（最后这一小段时间的改动可能没有进这份备份）")
 				flushed = true
 			}
+		}
+		if settle > 0 {
+			time.Sleep(settle)
 		}
 	}
 	// 文件名里的第一个候选时间在压缩开始前取，避免大世界压了几分钟后文件名时间比开始备份晚一大截；
