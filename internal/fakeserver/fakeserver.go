@@ -15,7 +15,7 @@ const Env = "MINEDECK_FAKE_SERVER"
 const SaveEnv = "MINEDECK_FAKE_SAVE"
 
 // Run 打印启动完成行并读取标准输入响应 stop / opstop / crash / save-all flush / save-all / save-on，返回进程退出码。
-// 收到不带 flush 的 save-all 时先回一行 "Saving..."（真服务端也这么说），测试据此分得清 MineDeck 发的是哪一个。
+// 收到不带 flush 的 save-all 时先回一行 "Saving..."，测试据此分得清 MineDeck 发的是哪一个（只为区分，真服务端两种都可能先说这一句）。
 func Run() int {
 	fmt.Println(`[12:00:00] [Server thread/INFO]: Done (1.0s)! For help, type "help"`)
 	sc := bufio.NewScanner(os.Stdin)

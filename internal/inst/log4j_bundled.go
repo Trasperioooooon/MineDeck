@@ -294,11 +294,6 @@ func bundledLog4j(dir, launchTarget string) (log4jBundle, string) {
 	return classifyLog4jCore(j.log4jCore), j.log4jCore
 }
 
-// log4jSelfFixed 服务端自带的 log4j 是不是确认修过的（是的话不用再套 Mojang 的日志配置）。
-func log4jSelfFixed(dir, launchTarget string) bool {
-	return viewLog4jJar(dir, launchTarget).fixed
-}
-
 // sha256Is 文件的 SHA-256 是不是 want（十六进制，不分大小写）。读不了算不是。
 func sha256Is(path, want string) bool {
 	f, err := os.Open(path)

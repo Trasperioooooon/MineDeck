@@ -225,6 +225,9 @@ func (m *Manager) craftBukkitFixNowLocked(i *Instance, fix log4jFix, xml string,
 	switch {
 	case changed:
 		i.Console.Append("[MineDeck] " + craftBukkitFixNote(i.MC, fix, xml, "这次启动就生效") + runBatNote(err))
+	case err != nil && fix == log4jFixAdd: // 参数改回了原样：这一次启动不带任何日志配置
+		i.Console.Append(fmt.Sprintf("[MineDeck] ⚠ log4shell 防护：要补上 MineDeck 自带的日志配置（%s），可这台服务器的设置文件（instance.json）写不进去（%v）。"+
+			"这次照旧启动，补上之前先别让不认识的人进服；看看服务器文件夹是不是设成了只读、被别的程序占着，下次启动时会再试", xml, err))
 	case err != nil:
 		i.Console.Append(fmt.Sprintf("[MineDeck] ⚠ log4shell 防护：要换成 MineDeck 自带的日志配置（%s），可这台服务器的设置文件（instance.json）写不进去（%v）。"+
 			"这次照旧启动；看看服务器文件夹是不是设成了只读、被别的程序占着，下次启动时会再试", xml, err))

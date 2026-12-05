@@ -986,7 +986,7 @@ var fetchLog4jXML = func(ctx context.Context, dir, name string) error { // 是�
 	return dl.Fetch(ctx, dl.Request{URLs: mcsrc.URLPair(xmlURL), Dest: filepath.Join(dir, name), MinSize: 100, SHA1: sum}, nil)
 }
 
-// restoreLog4jXML 启动参数里引用着官方日志配置的实例，确认那份文件还是官方的（不是就重新下载）。
+// restoreLog4jXML 启动参数里引用着官方日志配置的实例，确认那份文件还是官方的（不是就重新下载）；引用着自带那份的确认是原样（restoreCraftBukkitLog4j）。
 // 整合包导入收尾时调：覆盖目录和清单里的文件是在它下载好以后才写进来的。
 func restoreLog4jXML(ctx context.Context, t *tasks.Task, i *Instance) {
 	args := i.ExtraJVMSnapshot()

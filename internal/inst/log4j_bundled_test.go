@@ -201,8 +201,8 @@ func TestBundledLog4j(t *testing.T) {
 			if got != c.want || (c.want != log4jBundleUnknown && ver != c.ver) {
 				t.Fatalf("bundledLog4j = %d %q，应为 %d %q", got, ver, c.want, c.ver)
 			}
-			if fixed := log4jSelfFixed(dir, c.target); fixed != (c.want == log4jBundleFixed) {
-				t.Fatalf("log4jSelfFixed = %v", fixed)
+			if fixed := viewLog4jJar(dir, c.target).fixed; fixed != (c.want == log4jBundleFixed) {
+				t.Fatalf("viewLog4jJar.fixed = %v", fixed)
 			}
 		})
 	}
