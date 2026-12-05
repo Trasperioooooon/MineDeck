@@ -273,7 +273,7 @@ feed:
 // 待装清单、已装模组的在线更新也用它（ops/catalog）。
 func SwitchLogger(t *tasks.Task, name string) func(from, to string, bytesPerSec int64) {
 	return func(from, to string, bytesPerSec int64) {
-		t.Logf("从 %s 下载 %s 速度过慢（约 %s/秒），已切换至 %s", from, name, dl.RateText(bytesPerSec), to)
+		t.Logf("%s", dl.SwitchLine(name, from, to, bytesPerSec))
 		t.NetSwitch(from, to)
 	}
 }

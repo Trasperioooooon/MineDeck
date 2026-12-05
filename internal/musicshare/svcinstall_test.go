@@ -270,3 +270,15 @@ func TestPickSVC(t *testing.T) {
 		t.Fatal("加载器不对不该选中")
 	}
 }
+
+// 装 SVC 是同步的、没有任务页：下载中换了线路（B5-40）往这台服务器的控制台写一行，说法同任务日志（dl.SwitchLine）。
+// 这里看的是回调落到哪里；dl.Fetch 慢了会不会调 OnSwitch 由 dl 的 TestSlowSwitch* 管。
+func TestSVCSwitchLogWritesConsole(t *testing.T) {
+	e := newEnv(t)
+	e.s.switchLog(instName, "voicechat-neoforge-1.21.1-2.6.27.jar")("mod.mcimirror.top", "cdn.modrinth.com", 38<<10)
+	con, _ := e.inst.Console(instName)
+	want := "[MineDeck] 音乐共享：从 mod.mcimirror.top 下载 voicechat-neoforge-1.21.1-2.6.27.jar 速度过慢（约 38 KB/秒），已切换至 cdn.modrinth.com"
+	if !slices.Contains(con.Lines(), want) {
+		t.Fatalf("控制台里应有「%s」：%q", want, con.Lines())
+	}
+}

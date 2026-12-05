@@ -144,7 +144,7 @@ export async function mount(ctx, shell) {
           return;
         }
         mountPanel();
-        shell.refresh();
+        shell.refreshNoWait();
       }),
     });
     if (node) root.replaceChildren(h("div", { class: "nt-err-state" }, node));
@@ -167,7 +167,7 @@ export async function mount(ctx, shell) {
       }
       if (!skipRerender) panel.rerender();
     }
-    shell.refresh();
+    shell.refreshNoWait();
   }
 
   // ---- 后台移动任务轮询（C9 换节点 / 换平台） ----
@@ -206,7 +206,7 @@ export async function mount(ctx, shell) {
       await ctx.api.put(`/api/tunnels/${encodeURIComponent(t.id)}/autostart`, { autoStart: on });
       t.autoStart = on;
       await refreshTunnelsAndApp();
-      shell.refresh();
+      shell.refreshNoWait();
     } catch (e) {
       if (!isLeft(e)) {
         sw.setChecked(!on, { silent: true });
@@ -1130,7 +1130,7 @@ export async function mount(ctx, shell) {
       onToggleLanBroadcast: async on => {
         try {
           await ctx.api.put(`/api/instances/${encName}/lan-broadcast`, { enabled: on });
-          shell.refresh();
+          shell.refreshNoWait();
         } catch (e) {
           if (!isLeft(e)) toastErr("修改局域网列表显示失败", e);
           throw e;

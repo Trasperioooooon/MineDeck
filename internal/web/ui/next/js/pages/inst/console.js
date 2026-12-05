@@ -434,7 +434,7 @@ export function mountConsole(ctx, shell) {
       diagClosed = true;
       renderDiag();
       pushLine(`[MineDeck] Java ${major} 已重新下载并通过检查，现可启动服务器`);
-      shell.refresh();
+      shell.refreshNoWait();
     } catch (e) {
       javaRedlBusy = false;
       if (isLeft(e)) return;
@@ -621,7 +621,7 @@ export function mountConsole(ctx, shell) {
           try {
             await ctx.api.put(`/api/instances/${encName}/settings`, { consoleEncoding: v });
             toast("已保存编码设置，对后续输出生效");
-            shell.refresh();
+            shell.refreshNoWait();
           } catch (e) {
             if (isLeft(e)) throw e;
             toastErr("无法保存编码设置", e);

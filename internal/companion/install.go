@@ -741,7 +741,7 @@ func (s *Service) download(ctx context.Context, name, mods string, f mrFile) ([]
 	jar := filepath.Base(f.Filename)
 	r := dl.Request{URLs: urls, Dest: tmp, MinSize: f.Size, Client: s.d.HTTP, Probe: app.ProbeMods(),
 		OnSwitch: func(from, to string, bytesPerSec int64) {
-			s.log(name, "从 %s 下载 %s 速度过慢（约 %s/秒），已切换至 %s", from, jar, dl.RateText(bytesPerSec), to)
+			s.log(name, "%s", dl.SwitchLine(jar, from, to, bytesPerSec))
 		}}
 	if _, err := hex.DecodeString(f.Hashes.SHA1); err == nil && len(f.Hashes.SHA1) == 40 {
 		r.SHA1 = f.Hashes.SHA1 // 回退时 Modrinth 给的 sha1 不一定对，不对就只靠下面的 sha512

@@ -75,7 +75,7 @@ export function mount(ctx, shell) {
       await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/restart`);
       pendingRestart = false;
       toast("已发起重启");
-      shell.refresh();
+      shell.refreshNoWait();
     } catch (e) {
       if (isLeft(e)) throw e;
       toastErr("重启服务器失败", e);
@@ -150,7 +150,7 @@ export function mount(ctx, shell) {
       if (isLive()) pendingRestart = true;
       paintSaveNote();
       toast("已保存 server.properties");
-      shell.refresh();
+      shell.refreshNoWait();
       return true;
     } catch (e) {
       if (isLeft(e)) throw e;

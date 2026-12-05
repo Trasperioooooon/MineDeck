@@ -1,10 +1,12 @@
 package update
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -467,5 +469,19 @@ func TestRunStartupCheckLogsAndNotice(t *testing.T) {
 	RunStartupCheck(context.Background(), "invalid-repo", logf)
 	if !slices.ContainsFunc(logs, func(s string) bool { return strings.Contains(s, "稳定版渠道：后台检查更新失败") }) {
 		t.Fatalf("失败日志应写明渠道：%v", logs)
+	}
+}
+
+// 下载新版本时换了线路（B5-40）：「设置 → 关于」里没有地方说，只写程序日志，说法同任务日志（dl.SwitchLine）。
+// 这里看的是回调落到哪里；dl.Fetch 慢了会不会调 OnSwitch 由 dl 的 TestSlowSwitch* 管。
+func TestSwitchLogWritesProgramLog(t *testing.T) {
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(old) })
+	switchLog("v3.3.1")("gh-proxy.com", "github.com", 38<<10)
+	want := "软件更新：从 gh-proxy.com 下载 MineDeck v3.3.1 速度过慢（约 38 KB/秒），已切换至 github.com"
+	if !strings.Contains(buf.String(), want) {
+		t.Fatalf("程序日志里应有「%s」：%q", want, buf.String())
 	}
 }

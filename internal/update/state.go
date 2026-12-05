@@ -169,11 +169,12 @@ func StartDownload(ctx context.Context, repo string) (DownloadState, error) {
 	go func() {
 		defer cancel()
 		err := dl.Fetch(dctx, dl.Request{
-			URLs:    downloadURLsOf(rel),
-			Dest:    newExe,
-			MinSize: minUpdateExeSize,
-			SHA256:  rel.SHA256,
-			Probe:   app.ProbeUpdate(), // 「自动」时先测速（B5-39）
+			URLs:     downloadURLsOf(rel),
+			Dest:     newExe,
+			MinSize:  minUpdateExeSize,
+			SHA256:   rel.SHA256,
+			Probe:    app.ProbeUpdate(),  // 「自动」时先测速（B5-39）
+			OnSwitch: switchLog(rel.Tag), // 慢了换线路（B5-40），界面上没有地方说，只写程序日志
 		}, func(done, total int64) {
 			dlMu.Lock()
 			if dlGen == gen && dlState.Phase == "downloading" {

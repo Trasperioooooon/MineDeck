@@ -620,10 +620,7 @@ module.exports = {
         t.eq(t.mock.state.lastPropsPut, before, `${name}：不保存时不发保存请求`);
       }
     }
-    // 全部配置存好以后顺手刷新页头（shell.refresh 没人接），紧接着离开这一页时那一下会报 PageLeft：
-    // 和重装无关，改了以后换到别的页选「保存」也一样（这次复审整改没动它），这里只放过这一种
-    t.eq(t.errors.filter(e => !e.startsWith("PageLeft: 已离开这一页")), [], "除了离开时的 PageLeft 没有别的页面报错");
-    t.allowErrors = true;
+    // 存好以后顺手刷新页头、紧接着离开这一页：刷新离开就算了，不冒没人接的 PageLeft（跑完统一查页面报错）
   },
 };
 
