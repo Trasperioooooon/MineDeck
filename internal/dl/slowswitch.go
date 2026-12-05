@@ -155,7 +155,11 @@ func (g *speedGuard) run(ctx context.Context) {
 			if !idle && speed >= slowFloor {
 				continue
 			}
-			if to, toSpeed := g.bestAlt(ctx); to != "" && g.worth(speed, toSpeed) {
+			to, toSpeed := g.bestAlt(ctx)
+			if ctx.Err() != nil {
+				return // 测速时这次尝试已经结束或被取消了：不算换线路（复审 5-5）
+			}
+			if to != "" && g.worth(speed, toSpeed) {
 				g.mu.Lock()
 				g.to, g.speed = to, speed
 				g.mu.Unlock()
@@ -216,9 +220,12 @@ func (g *speedGuard) worth(cur, alt float64) bool {
 		return true
 	}
 	total := g.total.Load()
-	done := g.offset.Load() + g.got.Load()
-	if total <= 0 || done >= total {
+	if total <= 0 {
 		return true
+	}
+	done := g.offset.Load() + g.got.Load()
+	if done >= total {
+		return false // 其实已经下完了（复审 5-6）
 	}
 	return float64(total)/alt*switchRatio <= float64(total-done)/cur
 }

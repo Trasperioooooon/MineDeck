@@ -207,6 +207,10 @@ func Fetch(ctx context.Context, r Request, prog Progress) error {
 			err := fetchOne(ctx, u, r, client, prog, alts)
 			var sw *switchError
 			if errors.As(err, &sw) {
+				if ctx.Err() != nil {
+					// 看门刚决定换线路，用户就取消了：按取消算，不把原下载站记慢、不往任务日志里写换线路（复审 5-5）
+					return ctxFail(ctx, tried)
+				}
 				// 换线路不是失败：不记进失败汇总、不调 OnRetry。新线路马上接着下，原线路留在这一轮的最后，新线路也不行时再回来
 				switches++
 				markSlow(hostKey(sw.from)) // 后面的文件先不从它下（见 route.go 的 hostSlowFor）

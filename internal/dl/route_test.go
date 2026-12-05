@@ -457,6 +457,56 @@ func TestNoSwitchBackToFailedSource(t *testing.T) {
 	}
 }
 
+// 看门正在测别的线路时用户取消了（复审 5-5）：不算一次换线路，不把原下载站记慢，也不往任务日志里写「已切换至…」。
+// 三个地址：原线路慢；一个备选很快；另一个备选收到测速请求就不回话，把这次测速拖到取消为止。
+func TestCancelDuringGuardProbeIsNotSwitch(t *testing.T) {
+	quickRoutes(t)
+	probeWindow = 10 * time.Second // 挂住的那个备选把测速拖到取消为止；窗口放长，免得机器忙时窗口先到、真的换了线路
+	data, sum := randomData(t, 1<<20)
+	var slowLog, fastLog reqLog
+	slow := serveSlow(&slowLog, data, 2<<10, 40*time.Millisecond)
+	defer slow.Close()
+	fast := serveFast(&fastLog, data, 0)
+	defer fast.Close()
+	probing := make(chan struct{}, 1)
+	hang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case probing <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	}))
+	defer hang.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var switched atomic.Int32
+	done := make(chan error, 1)
+	go func() {
+		done <- Fetch(ctx, Request{URLs: []string{slow.URL + "/f", fast.URL + "/f", hang.URL + "/f"}, Dest: filepath.Join(t.TempDir(), "f.bin"),
+			SHA1: sum, OnSwitch: func(string, string, int64) { switched.Add(1) }}, nil)
+	}()
+	select {
+	case <-probing: // 看门开始测别的线路了
+	case <-time.After(30 * time.Second):
+		t.Fatal("看门一直没去测别的线路")
+	}
+	for fastLog.probes() == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond) // 让快的那个测速读完（只影响反向验证的把握，不影响这条用例过不过）
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("应按取消返回：%v", err)
+	}
+	if n := switched.Load(); n != 0 {
+		t.Fatalf("取消不是换线路，不该调 OnSwitch（调了 %d 次）", n)
+	}
+	if hostSlow(slow.URL) {
+		t.Fatal("取消时不该把原下载站记成慢")
+	}
+}
+
 // 别的线路不比原线路快：不换，照原线路下完；别的线路只收到测速请求。
 // 「快一倍以上才换」的边界不靠真的网速掐（CI 上忽快忽慢），由 TestSwitchWorth 直接核对。
 func TestNoSwitchUnderRatio(t *testing.T) {
@@ -510,6 +560,7 @@ func TestSwitchWorth(t *testing.T) {
 		{"没有校验值，才下了一点：从头下也快", mk(false, 1000, 100), 10, 40, true},
 		{"没有校验值，不知道多大：只看快不快一倍", mk(false, -1, 100), 10, 25, true},
 		{"没有校验值，原线路不出数据", mk(false, 1000, 900), 0, 5, true},
+		{"没有校验值，其实已经下完了：不换", mk(false, 1000, 1000), 10, 40, false}, // 复审 5-6
 	}
 	for _, c := range cases {
 		if got := c.g.worth(c.cur, c.alt); got != c.want {
