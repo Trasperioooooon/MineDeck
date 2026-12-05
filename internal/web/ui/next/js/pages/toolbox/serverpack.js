@@ -445,7 +445,7 @@ export function mountServerPack(ctx) {
         type: "button",
         class: "tb-tbtn",
         id: "sp-trust",
-        "data-tip": `${n} 个文件的下载地址不在内置的下载来源中：${hosts.join("、")}。信任后重新下载并分析（仅对本次转换有效，下载的文件仍会校验 SHA-1）`,
+        "data-tip": `${n} 个文件的下载地址不在内置的下载来源中：${hosts.join("、")}。信任后重新下载并分析，下载的文件仍会校验 SHA-1。下载成功的站点会记入「设置 → 下载 → 信任的下载站点」，与导入整合包共用`,
         onclick: () => trustHosts(hosts),
       }, ico("shield"), "信任并重新下载");
       if (!st.local) setHold(trustBtn, LAN_TIP);

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"minedeck/internal/diag"
+	"minedeck/internal/dl"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 )
@@ -348,6 +349,69 @@ func TestConvertAndImportBack(t *testing.T) {
 	}
 	if len(plan2.Generated) != 2 { // 没有世界、包里也没带 server.properties：不写它
 		t.Errorf("只写 variables.txt 和说明：%+v", plan2.Generated)
+	}
+}
+
+// 下载下来对不上校验值的（作者 12-05 定的第 11 条）：同导入整合包，列进没下载的文件，别的照常做完，续传残片删掉；
+// 别的下载错误（连不上）仍然整次失败。下载好的文件逐个报给 Fetched（第 6 条记信任站点用）。
+func TestStagePackHashMismatch(t *testing.T) {
+	dir := t.TempDir()
+	packPath, blobs := samplePack(t, dir)
+	var calls []string
+	ok := fakeFetch(blobs, &calls)
+	cache := filepath.Join(dir, "jars")
+	zoomSHA := sha1Hex(blobs["https://cdn.modrinth.com/data/b/zoom.jar"])
+	verifyFail := func(ctx context.Context, f modpack.File, dest string) error {
+		if f.Path == "mods/zoom.jar" {
+			os.MkdirAll(filepath.Dir(dest), 0o755)
+			os.WriteFile(dest+".part", []byte("坏的"), 0o644)
+			return fmt.Errorf("%w：SHA-1 校验失败", dl.ErrVerify)
+		}
+		return ok(ctx, f, dest)
+	}
+	p, _, err := InspectPack(packPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var fetched []string
+	stage := filepath.Join(dir, "stage")
+	missing, err := StagePack(context.Background(), p, stage, StageOptions{Fetch: verifyFail, JarCache: cache,
+		Fetched: func(f modpack.File) { mu.Lock(); fetched = append(fetched, f.Path); mu.Unlock() }})
+	if err != nil {
+		t.Fatalf("校验不符不该让整次失败：%v", err)
+	}
+	var bad *Missing
+	for i := range missing {
+		if missing[i].Path == "mods/zoom.jar" {
+			bad = &missing[i]
+		}
+	}
+	if bad == nil || !strings.Contains(bad.Reason, "校验值") {
+		t.Fatalf("校验不符的应列进没下载的文件：%+v", missing)
+	}
+	if _, err := os.Stat(filepath.Join(stage, "mods", "srv.jar")); err != nil {
+		t.Errorf("别的文件应照常放进工作区：%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(stage, "mods", "zoom.jar")); err == nil {
+		t.Error("校验不符的文件不该放进工作区")
+	}
+	if _, err := os.Stat(filepath.Join(cache, zoomSHA+".part")); err == nil {
+		t.Error("校验不符时续传残片应删掉")
+	}
+	if !slices.Equal(fetched, []string{"mods/srv.jar"}) {
+		t.Errorf("Fetched 只报下好的：%v", fetched)
+	}
+
+	p2, _, _ := InspectPack(packPath)
+	netFail := func(ctx context.Context, f modpack.File, dest string) error {
+		if f.Path == "mods/zoom.jar" {
+			return fmt.Errorf("连不上")
+		}
+		return ok(ctx, f, dest)
+	}
+	if _, err := StagePack(context.Background(), p2, filepath.Join(dir, "stage2"), StageOptions{Fetch: netFail}); err == nil || !strings.Contains(err.Error(), "mods/zoom.jar") {
+		t.Fatalf("连不上的仍应整次失败并说是哪个文件：%v", err)
 	}
 }
 

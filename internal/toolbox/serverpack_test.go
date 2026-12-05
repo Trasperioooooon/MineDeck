@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/dl"
 	"minedeck/internal/inst"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
@@ -306,18 +307,30 @@ func TestServerPackSweepOnStart(t *testing.T) {
 	}
 }
 
-// 下载地址不在内置名单里的文件：列出站点；只信任这次转换里出现过的、公网的站点；信任以后重新下载、重新分析（不记进全局）。
+// 下载地址不在内置名单里的文件：列出站点；只信任这次转换里出现过的、公网的站点；信任以后重新下载、重新分析。
+// 真的下好了文件的站点记进全局的信任站点（和导入整合包共用，作者 12-05 定的第 6 条）；点了信任却一个都没下成的不记。
 func TestServerPackTrustHosts(t *testing.T) {
+	// 记信任站点会写配置：单元测试默认允许落盘，配置文件放进临时文件夹，别写到包目录里
+	oldBase := app.Base
+	app.Base = t.TempDir()
+	resetTrust := func() { app.UpdateConfig(func(c *app.Config) error { c.TrustedHosts = nil; return nil }) }
+	resetTrust()
+	t.Cleanup(func() { resetTrust(); app.Base = oldBase })
 	s, _, tm := spEnv(t)
 	extra := spZip(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"extra\"\nversion=\"1\"\n"), "data/extra/recipes/a.json": []byte("{}")})
 	srv := spZip(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"srv\"\nversion=\"1\"\n"), "data/srv/recipes/a.json": []byte("{}")})
 	blobs := map[string][]byte{"https://files.example.org/extra.jar": extra, "https://cdn.modrinth.com/data/a/srv.jar": srv}
 	var mu sync.Mutex // 下载是 6 路并发的
 	var fetched []string
+	badHash := false // 为真时 files.example.org 上的文件下载下来对不上校验值
 	s.hooks.fetch = func(_ context.Context, f modpack.File, dest string) error {
 		mu.Lock()
 		fetched = append(fetched, f.URLs[0])
+		bad := badHash
 		mu.Unlock()
+		if bad && strings.Contains(f.URLs[0], "files.example.org") {
+			return fmt.Errorf("%w：SHA-1 校验失败", dl.ErrVerify)
+		}
 		os.MkdirAll(filepath.Dir(dest), 0o755)
 		return os.WriteFile(dest, blobs[f.URLs[0]], 0o644)
 	}
@@ -345,6 +358,12 @@ func TestServerPackTrustHosts(t *testing.T) {
 		t.Errorf("不是公网的站点不能信任：%v", err)
 	}
 	public = true
+	trusted := app.TrustedHostFunc(app.TrustScopeModpack)
+
+	// 第一回：信任了，但那个文件下载下来对不上校验值 —— 分析照常做完，文件列进没下载的，站点不记
+	mu.Lock()
+	badHash = true
+	mu.Unlock()
 	tr, err := s.TrustServerPackHosts(start.Session, []string{"files.example.org"})
 	if err != nil {
 		t.Fatal(err)
@@ -353,13 +372,54 @@ func TestServerPackTrustHosts(t *testing.T) {
 		t.Fatalf("重新分析：%+v", sn)
 	}
 	v, _ = s.GetServerPack(start.Session)
+	if len(v.Mods) != 1 || len(v.Missing) != 1 || !strings.Contains(v.Missing[0].Reason, "校验值") {
+		t.Fatalf("校验不符的文件应列进没下载的：%d %+v", len(v.Mods), v.Missing)
+	}
+	if trusted("files.example.org") {
+		t.Fatal("一个文件都没下成的站点不该记进全局")
+	}
+
+	// 第二回：新开一次转换，站点照样要确认；这回下好了，分析做完记进全局
+	mu.Lock()
+	badHash = false
+	mu.Unlock()
+	p2 := filepath.Join(s.ServerPackUploadDir(), "c.mrpack")
+	os.WriteFile(p2, spZip(t, map[string][]byte{"modrinth.index.json": []byte(index)}), 0o644)
+	start2, err := s.AnalyzeServerPack(SPAnalyzeReq{Source: "upload", File: p2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTask(t, tm, start2.TaskID)
+	if v2, _ := s.GetServerPack(start2.Session); len(v2.PendingHosts) != 1 {
+		t.Fatalf("没记进全局的站点下次照样要确认：%v", v2.PendingHosts)
+	}
+	tr, err = s.TrustServerPackHosts(start2.Session, []string{"files.example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, tr.TaskID); sn.Err != "" {
+		t.Fatalf("重新分析：%+v", sn)
+	}
+	v, _ = s.GetServerPack(start2.Session)
 	mu.Lock()
 	got := slices.Clone(fetched)
 	mu.Unlock()
-	if len(v.PendingHosts) != 0 || len(v.Mods) != 2 || !slices.Contains(got, "https://files.example.org/extra.jar") {
-		t.Fatalf("信任以后应下载并分析：%v %d %v", v.PendingHosts, len(v.Mods), got)
+	if len(v.PendingHosts) != 0 || len(v.Mods) != 2 || len(v.Missing) != 0 || !slices.Contains(got, "https://files.example.org/extra.jar") {
+		t.Fatalf("信任以后应下载并分析：%v %d %+v %v", v.PendingHosts, len(v.Mods), v.Missing, got)
 	}
-	if app.TrustedHostFunc(app.TrustScopeModpack)("files.example.org") {
-		t.Errorf("只对这次转换有效，不该记进全局的信任站点")
+	if !trusted("files.example.org") {
+		t.Fatal("下好了文件的站点应记进全局的信任站点（和导入整合包共用）")
+	}
+
+	// 记过以后：再转同一个包，直接下载，不再列成待信任
+	p3 := filepath.Join(s.ServerPackUploadDir(), "d.mrpack")
+	os.WriteFile(p3, spZip(t, map[string][]byte{"modrinth.index.json": []byte(index)}), 0o644)
+	start3, err := s.AnalyzeServerPack(SPAnalyzeReq{Source: "upload", File: p3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTask(t, tm, start3.TaskID)
+	if v3, _ := s.GetServerPack(start3.Session); len(v3.PendingHosts) != 0 || len(v3.Mods) != 2 {
+		t.Fatalf("记进全局以后不该再问：%v %d", v3.PendingHosts, len(v3.Mods))
 	}
 }

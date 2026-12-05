@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"minedeck/internal/app"
@@ -126,7 +127,7 @@ type spSession struct {
 	Verify     *SPVerify               `json:"verify,omitempty"`
 	Build      *SPBuild                `json:"build,omitempty"`
 	SourcePath string                  `json:"sourcePath,omitempty"` // 整合包压缩包在哪（信任站点后重新分析用；接口里不给）
-	TrustHosts []string                `json:"trustHosts,omitempty"` // 这次转换里用户信任的站点（只对这次有效，不记进全局）
+	TrustHosts []string                `json:"trustHosts,omitempty"` // 这次转换里用户信任的站点（下好了文件的，分析做完记进全局）
 	TaskID     string                  `json:"taskId,omitempty"`     // 最近一次的后台任务（重启后任务就没了）
 	Busy       string                  `json:"busy,omitempty"`       // 正在做的：analyze、verify、build
 }
@@ -480,6 +481,21 @@ func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack
 		Logf:     t.Logf,
 		Trusted:  trustedFunc(trust),
 	}
+	// 这次转换里用户信任的站点，真的下好了（校验也过了）一个文件的，分析做完以后记进全局（同导入整合包，作者 12-05 定的第 6 条）。
+	// 点了信任、却一个文件都没下成的站点不记，下次照样要确认。
+	var okMu sync.Mutex
+	okHosts := map[string]bool{}
+	if len(trust) > 0 {
+		opt.Fetched = func(f modpack.File) {
+			for _, h := range modpack.HostOf(f.URLs) {
+				if slices.Contains(trust, h) {
+					okMu.Lock()
+					okHosts[h] = true
+					okMu.Unlock()
+				}
+			}
+		}
+	}
 	if opt.Fetch == nil {
 		opt.Fetch = inst.FetchModpackFile
 	}
@@ -543,6 +559,13 @@ func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack
 	s.spUpdate(id, func(ss *spSession) {
 		ss.State, ss.Mods, ss.Scan, ss.Missing, ss.Skipped, ss.Warnings, ss.Busy = "ready", mods, sc, missing, skipped, rep.Warnings, ""
 	})
+	known := app.TrustedHostFunc(app.TrustScopeModpack)
+	for _, h := range trust {
+		if okHosts[h] && !known(h) {
+			app.TrustHost(h, app.TrustScopeModpack)
+			t.Logf("已把 %s 记进信任的下载站点（设置 → 下载里可以移除）", h)
+		}
+	}
 	t.Logf("分析完成 ✔ 在工具箱里看分类、改选项，然后开服验证或生成服务端包")
 	return nil
 }
@@ -566,7 +589,8 @@ func pendingHosts(ss *spSession) []string {
 }
 
 // TrustServerPackHosts 信任这次转换里没下载的站点，重新下载、重新分析（处置和验证、生成的结果都从头来）。
-// 只对这次转换有效，不记进全局的信任站点；站点要在没下载的文件里出现过，而且是公网地址（同导入整合包的信任）。
+// 站点要在没下载的文件里出现过，而且是公网地址（同导入整合包的信任）；重新分析时真的下好一个文件的站点，
+// 分析做完记进全局的信任站点（作用域 modpack，和导入整合包共用一张表，见 runAnalyze）。
 // 下载照旧过 SHA-1 校验，连接时还有受控客户端拦内网。
 func (s *Service) TrustServerPackHosts(id string, hosts []string) (SPStart, error) {
 	ss, err := s.spGet(id)

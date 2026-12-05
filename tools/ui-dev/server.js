@@ -2794,6 +2794,14 @@ async function serverPackHandler(state, req, res, p, m) {
     if (spBusy(tb)) return err(res, 409, "工具箱正在转换另一个整合包，等它做完再试");
     Object.assign(s, { state: "analyzing", mods: [], verify: undefined, build: undefined, trustHosts: [...(s.trustHosts || []), ...hosts] });
     tb.spLastTrust = hosts;
+    // 真后端：重新分析时真的下好了文件的站点，分析做完记进全局的信任站点（和导入整合包共用，设置 → 下载里能移除）。
+    // 仿真的分析总会成功，这里信任时就记上。
+    const s5 = state.stage5;
+    if (s5 && Array.isArray(s5.trustedHosts)) {
+      for (const h of hosts) {
+        if (!s5.trustedHosts.some(x => x.host === h && x.scope === "modpack")) s5.trustedHosts.push({ host: h, scope: "modpack", at: new Date().toISOString() });
+      }
+    }
     const taskId = spNewTask(state, s, "analyze", `转换整合包 ${s.info.name}（${s.info.core} ${s.info.mc}）`, SP_ANALYZE_STEPS);
     return ok(res, { session: s.id, taskId });
   }

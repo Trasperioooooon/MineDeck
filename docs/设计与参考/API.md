@@ -502,7 +502,7 @@ AI 助手用的读写能力，网页也能直接调。人调用时，写操作�
 | GET | `/api/toolbox/serverpack/{session}/download` | 下载生成的服务端包（`toolbox.serverpack.download`，`Content-Type: application/zip`，边读边发）。还没生成返回 404 |
 | POST | `/api/toolbox/serverpack/{session}/save` | `{destDir, form?: "zip" \| "folder"}`（`toolbox.serverpack.save`，**仅本机**）：把压缩包复制进本机文件夹，或解开成 `<文件名>` 文件夹放进去；已有同名的返回 409、不覆盖。返回 `{path}` |
 | POST | `/api/toolbox/serverpack/{session}/import` | 直接导入成服务器的第一步（`toolbox.serverpack.import`，**仅本机**）：把产物复制一份进 `<cache>/import/`（导入完成后导入那边会删掉它收到的文件，会话里的产物不动），再走 `instance.import.scan`，返回它的扫描结果（`format: "server"`、`installCore: true`），界面带着它进导入页；EULA 由导入页另行同意 |
-| POST | `/api/toolbox/serverpack/{session}/trust` | `{hosts: [站点]}`（`toolbox.serverpack.trust`，**仅本机**）：信任 `pendingHosts` 里的站点，重新下载、重新分析（后台任务，返回 `{session, taskId}`；之前的处置、验证和生成结果作废）。只对这次转换有效，不记进全局的信任站点；站点不在这次没下载的文件里、或者不是公网地址时返回 400。下载照旧过 SHA-1 校验，连接时受控客户端照旧拦内网 |
+| POST | `/api/toolbox/serverpack/{session}/trust` | `{hosts: [站点]}`（`toolbox.serverpack.trust`，**仅本机**）：信任 `pendingHosts` 里的站点，重新下载、重新分析（后台任务，返回 `{session, taskId}`；之前的处置、验证和生成结果作废）。重新分析时真的下好了文件的站点，分析做完记进全局的信任站点（作用域 modpack，和导入整合包共用，`DELETE /api/trusted-hosts` 可移除）；站点不在这次没下载的文件里、或者不是公网地址时返回 400。下载照旧过 SHA-1 校验，连接时受控客户端照旧拦内网 |
 | POST | `/api/toolbox/serverpack/{session}/discard` | 放弃这次转换（`toolbox.serverpack.discard`），删掉工作区、产物和验证日志；正在进行时返回 409 |
 
 ## Webhook 事件

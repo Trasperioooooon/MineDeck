@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"minedeck/internal/mclog"
 )
 
 // rules 规则库第一版（设计文档 §5.3 的 13 类），按顺序检查。每条规则都有 testdata 里的正例和反例。
@@ -145,32 +147,82 @@ var (
 	coreJarRe   = regexp.MustCompile(`(?i)^(forge|neoforge|fmlloader|fmlcore|javafmllanguage|lowcodelanguage|mclanguage|server|minecraft|loader|securejarhandler|bootstraplauncher|modlauncher|mixin|sponge-mixin)[-.]`)
 )
 
-// mixinMissRe mixin 找不到目标类、跳过了这个 mixin：「@Mixin target <类> was not found <配置>.json:<mixin>」。
-var mixinMissRe = regexp.MustCompile(`@Mixin target (\S+) was not found (\S+\.json):`)
+// 「不影响启动」的 invalid dist（作者 12-05 定的，搬自整合包转服务端包的开服验证，原来只放过 PlayerEngine 一个模组）：
+// 双端的模组和库在专用服务器上常会去碰客户端的类，碰不到就跳过、服务器照常启动。认两种跳过：
+//   - mixin 找不到目标类、跳过了这个 mixin：「@Mixin target <类> was not found <配置>.json:<mixin>」；
+//   - 事件总线找不到父类、跳过了这个类：「Could not find parent <父类> for class <类>」（随后那行 ClassNotFoundException 也算）。
+//
+// 被跳过的类引起的「Attempted to load class <类> for invalid dist」不算客户端模组放进了服务端；先后、隔多远、哪个模组都不管，
+// 只认同一个类。只有「Error loading class」、后面没说跳过的不算（那是没下结论的半句）。真崩掉的客户端模组碰的是别的类、
+// 后面跟的是加载失败的堆栈，照常报。
+var (
+	mixinSkipRe  = regexp.MustCompile(`@Mixin target (\S+) was not found`)
+	eventSkipRe  = regexp.MustCompile(`Could not find parent (\S+) for class (\S+)`)
+	classNotFdRe = regexp.MustCompile(`^java\.lang\.ClassNotFoundException:\s*(\S+)`)
+)
 
-// harmlessMixinTarget 唯一的例外：PlayerEngine（AI 伙伴的「身体」）的 mixin playerengine.mixins.json 里有一个只给客户端用的
-// （ClientBlockBreakMixin，目标是 net.minecraft.client.multiplayer.MultiPlayerGameMode），在专用服务器上加载器会先打一行
-// 「Attempted to load class … for invalid dist DEDICATED_SERVER」的 ERROR、mixin 再打一行带同样原文的 WARN，
-// 随后说明目标没找到、跳过了，服务器照常启动（companion/README.md「已知问题」，NeoForge 21.1.265、Forge 47.4.28 实测）。
-// 只放过这种组合：类在 net/minecraft/client/ 下，而且紧跟着 5 行以内就是 playerengine.mixins.json 对同一个类的「was not found」。
-// 别的模组、别的写法（比如带堆栈的加载失败）照常算客户端模组放进了服务端。
-func harmlessMixinTarget(c *ruleCtx, i int, cls string) bool {
-	if !strings.HasPrefix(cls, "net/minecraft/client/") {
-		return false
-	}
-	dotted := strings.ReplaceAll(cls, "/", ".")
-	for j := i + 1; j < len(c.ls) && j <= i+5; j++ {
-		if m := mixinMissRe.FindStringSubmatch(c.ls[j].text); m != nil && m[1] == dotted && m[2] == "playerengine.mixins.json" {
-			return true
+// slashed 类名统一成斜杠写法（日志里两种都有）。
+func slashed(cls string) string { return strings.ReplaceAll(cls, ".", "/") }
+
+// benignDist 找出「不影响启动」的 invalid dist 行和事件总线跳过时打的 ClassNotFoundException 行（下标），
+// 以及被跳过的类（斜杠写法）。texts 里 skip 为真的行（聊天、MineDeck 自己的行）不看。
+func benignDist(texts []string, skip func(i int) bool) (idx []int, skipped map[string]bool) {
+	skipped = map[string]bool{}
+	parents := map[string]bool{}
+	for i, t := range texts {
+		if skip(i) {
+			continue
+		}
+		if m := mixinSkipRe.FindStringSubmatch(t); m != nil {
+			skipped[slashed(m[1])] = true
+		}
+		if m := eventSkipRe.FindStringSubmatch(t); m != nil {
+			// 打 invalid dist 的是那个父类（事件总线去找它、它在专用服务器上加载不了），子类随之跳过：两个都算
+			parents[strings.ReplaceAll(m[1], "/", ".")] = true
+			skipped[slashed(m[1])] = true
+			skipped[slashed(m[2])] = true
 		}
 	}
-	return false
+	if len(skipped) == 0 {
+		return nil, skipped
+	}
+	for i, t := range texts {
+		if skip(i) {
+			continue
+		}
+		t = strings.TrimSpace(t)
+		if m := distRe.FindStringSubmatch(t); m != nil && skipped[slashed(m[1])] {
+			idx = append(idx, i)
+		} else if m := classNotFdRe.FindStringSubmatch(t); m != nil && parents[m[1]] {
+			idx = append(idx, i)
+		}
+	}
+	return idx, skipped
+}
+
+// BenignDistLines 日志里「不影响启动」的那几行（规则见 benignDist），给开服验证的结果单独列出来。
+func BenignDistLines(lines []string) []string {
+	ls := make([]string, len(lines))
+	for i, raw := range lines {
+		ls[i] = mclog.Parse(raw).Text
+	}
+	idx, _ := benignDist(ls, func(int) bool { return false })
+	out := make([]string, 0, len(idx))
+	for _, i := range idx {
+		out = append(out, strings.TrimSpace(ls[i]))
+	}
+	return out
 }
 
 func ruleClientOnly(c *ruleCtx) *Finding {
+	texts := make([]string, len(c.ls))
+	for i, l := range c.ls {
+		texts[i] = l.text
+	}
+	_, skipped := benignDist(texts, func(i int) bool { return c.ls[i].skip })
 	var idx []int
 	for _, i := range c.find(distRe) {
-		if !harmlessMixinTarget(c, i, distRe.FindStringSubmatch(c.ls[i].text)[1]) {
+		if !skipped[slashed(distRe.FindStringSubmatch(c.ls[i].text)[1])] {
 			idx = append(idx, i)
 		}
 	}

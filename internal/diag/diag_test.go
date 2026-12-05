@@ -364,10 +364,10 @@ func TestLineLevel(t *testing.T) {
 	}
 }
 
-// PlayerEngine（AI 伙伴的身体）在专用服务器上启动时打的那一行 dist 报错不算「客户端模组放进了服务端」：例外只认
-// net/minecraft/client/ 下的类、紧跟着 playerengine.mixins.json 对同一个类的「was not found」。真正的客户端模组照样认出来，
-// 和 PlayerEngine 那几行同时出现时，结论里也只有那个客户端模组。
-func TestPlayerEngineDistException(t *testing.T) {
+// mixin 找不到目标类、跳过了（或事件总线找不到父类、跳过了）的那个类引起的 dist 报错不算「客户端模组放进了服务端」
+// （作者 12-05 定的，原来只放过 PlayerEngine）：只认同一个类，先后、隔多远、哪个模组的 mixin 都不管；只有「Error loading class」
+// 没说跳过的、跳过的是别的类的照常报。PlayerEngine 那几行和真正的客户端模组同时出现时，结论里只有那个客户端模组。
+func TestBenignDistSkipped(t *testing.T) {
 	f := find(Analyze(input(t, "testdata/positive/client-only@neoforge-1.21.1-playerengine.log")), "client-only")
 	if f == nil || !slices.Equal(f.Files, []string{"journeymap-neoforge-1.21.1-6.0.0-beta.33.jar"}) || !slices.Equal(f.Mods, []string{"journeymap"}) ||
 		strings.Contains(strings.Join(f.Evidence, "\n"), "MultiPlayerGameMode") || !strings.Contains(f.Summary, "net.minecraft.client.KeyMapping") {
@@ -390,15 +390,30 @@ func TestPlayerEngineDistException(t *testing.T) {
 		{"PlayerEngine 原样的三行", dist + warn + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json"), nil},
 		{"中间隔了几行也认", dist + "[11:51:05.510] [main/INFO] [mixin/]: x\n" + warn + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json"), nil},
 		{"没有 was not found 那一行", dist + warn, []string{"client-only"}},
-		{"别的模组的 mixin", dist + warn + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "xaerominimap.mixins.json"), []string{"client-only"}},
+		{"别的模组的 mixin 也认", dist + warn + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "xaerominimap.mixins.json"), nil},
 		{"was not found 说的是别的类", dist + warn + miss("net.minecraft.client.gui.screens.Screen", "playerengine.mixins.json"), []string{"client-only"}},
-		{"隔得太远", dist + strings.Repeat("[11:51:05.510] [main/INFO] [mixin/]: x\n", 6) + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json"), []string{"client-only"}},
-		{"不是 net/minecraft/client 下的类", "[11:51:05.506] [main/ERROR] [common.asm.RuntimeDistCleaner/DISTXFORM]: Attempted to load class com/example/ClientOnly for invalid dist DEDICATED_SERVER\n" +
-			miss("com.example.ClientOnly", "playerengine.mixins.json"), []string{"client-only"}},
+		{"隔得远也认", dist + strings.Repeat("[11:51:05.510] [main/INFO] [mixin/]: x\n", 30) + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json"), nil},
+		{"was not found 在前面也认", miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "lib.mixins.json") + dist, nil},
+		{"模组自己的类被跳过也认", "[11:51:05.506] [main/ERROR] [common.asm.RuntimeDistCleaner/DISTXFORM]: Attempted to load class com/example/ClientOnly for invalid dist DEDICATED_SERVER\n" +
+			miss("com.example.ClientOnly", "compat.mixins.json"), nil},
+		{"事件总线找不到父类、跳过了", "[11:51:05.506] [main/ERROR] [common.asm.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER\n" +
+			"[11:51:05.507] [main/WARN] [net.minecraftforge.eventbus.EventSubClassTransformer/EVENTBUS]: Could not find parent net/minecraft/client/gui/screens/Screen for class com/example/MyScreen in classloader\n" +
+			"java.lang.ClassNotFoundException: net.minecraft.client.gui.screens.Screen\n", nil},
+		{"玩家在聊天里说的不算", dist + warn + "[12:00:00] [Server thread/INFO] [minecraft/MinecraftServer]: <Steve> @Mixin target net.minecraft.client.multiplayer.MultiPlayerGameMode was not found\n", []string{"client-only"}},
 	}
 	for _, c := range cases {
 		if got := run(c.log); !slices.Equal(got, c.want) {
 			t.Errorf("%s：认出 %v，应为 %v", c.name, got, c.want)
 		}
+	}
+	// 被跳过的类和别的客户端类同时出现：只报没被跳过的那个
+	mixed := strings.Split(strings.TrimRight(head+dist+warn+miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json")+
+		"[11:51:06.000] [main/ERROR] [common.asm.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/Minecraft for invalid dist DEDICATED_SERVER\n", "\n"), "\n")
+	if f := find(Analyze(Input{Lines: mixed, Core: "neoforge"}), "client-only"); f == nil || len(f.Evidence) != 1 || !strings.Contains(f.Evidence[0], "net/minecraft/client/Minecraft") {
+		t.Errorf("只报没被跳过的类：%+v", f)
+	}
+	// 开服验证单独列出的「不影响启动的提示」：被跳过的那个类的两行（ERROR 和 mixin 的 WARN 都带着原文），没被跳过的不在里面
+	if got := BenignDistLines(mixed); len(got) != 2 || !strings.Contains(got[0], "MultiPlayerGameMode") || !strings.Contains(got[1], "Error loading class") {
+		t.Errorf("不影响启动的行：%q", got)
 	}
 }

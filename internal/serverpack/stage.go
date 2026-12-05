@@ -15,10 +15,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 
+	"minedeck/internal/dl"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/winname"
@@ -111,6 +113,7 @@ type StageOptions struct {
 	MaxBytes  int64                                 // 工作区合计上限；0 用 8 GiB
 	MaxFiles  int                                   // 工作区文件个数上限；0 用 20 万
 	OnWrite   func(dest string, size int64) error   // 写每个文件之前调（查磁盘余量用），可以为 nil
+	Fetched   func(f modpack.File)                  // 清单里的一个文件下载好、校验过、放进工作区以后调（并发调用），可以为 nil
 }
 
 func (o *StageOptions) logf(format string, a ...any) {
@@ -172,13 +175,15 @@ func StagePack(ctx context.Context, p *modpack.Pack, stageDir string, opt StageO
 			missing = append(missing, m)
 		}
 	}
-	if err := downloadAll(ctx, files, stageDir, &opt); err != nil {
+	bad, err := downloadAll(ctx, files, stageDir, &opt)
+	if err != nil {
 		return nil, err
 	}
+	missing = append(missing, bad...)
 	maxBytes, maxFiles := opt.limits()
 	var count int
 	var total int64
-	err := modpack.ExtractOverrides(p, stageDir, func(rel string, r io.Reader) error {
+	err = modpack.ExtractOverrides(p, stageDir, func(rel string, r io.Reader) error {
 		count++
 		if count > maxFiles {
 			return fmt.Errorf("整合包的覆盖文件超过 %d 个", maxFiles)
@@ -264,13 +269,15 @@ func writeStageFile(dest string, r io.Reader, budget int64, opt *StageOptions) (
 	return n, err
 }
 
-// downloadAll 并发下载（6 个一起），有 SHA-1 的先下到缓存再复制进工作区。哈希对不上的整次失败（多半是镜像或网络的问题，重试很快）。
-func downloadAll(ctx context.Context, files []modpack.File, stageDir string, opt *StageOptions) error {
+// downloadAll 并发下载（6 个一起），有 SHA-1 的先下到缓存再复制进工作区。
+// 下载下来对不上校验值的（dl.ErrVerify，重试也不会好）不放进工作区，列在返回的清单里，别的照常下完（同导入整合包）；
+// 别的错（连不上、重试完也下不了）整次失败，重来时下好的都在缓存里，很快。
+func downloadAll(ctx context.Context, files []modpack.File, stageDir string, opt *StageOptions) ([]Missing, error) {
 	if len(files) == 0 {
-		return nil
+		return nil, nil
 	}
 	if opt.Fetch == nil {
-		return errors.New("没有下载器")
+		return nil, errors.New("没有下载器")
 	}
 	var total int64
 	for _, f := range files {
@@ -281,6 +288,7 @@ func downloadAll(ctx context.Context, files []modpack.File, stageDir string, opt
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var firstErr error
+	var bad []Missing
 	fail := func(err error) {
 		mu.Lock()
 		if firstErr == nil {
@@ -304,8 +312,17 @@ func downloadAll(ctx context.Context, files []modpack.File, stageDir string, opt
 			defer wg.Done()
 			defer func() { <-sem }()
 			if err := fetchOne(ctx, f, dest, opt); err != nil {
-				fail(fmt.Errorf("下载 %s 失败：%w", f.Path, err))
-				return
+				if errors.Is(err, dl.ErrVerify) {
+					opt.logf("%s 下载下来对不上整合包给的校验值，没有采用", f.Path)
+					mu.Lock()
+					bad = append(bad, Missing{Path: f.Path, Reason: "下载下来的内容对不上整合包给的校验值，没有采用"})
+					mu.Unlock()
+				} else {
+					fail(fmt.Errorf("下载 %s 失败：%w", f.Path, err))
+					return
+				}
+			} else if opt.Fetched != nil {
+				opt.Fetched(f)
 			}
 			if opt.Progress != nil {
 				opt.Progress("下载整合包文件", done.Add(f.Size), total)
@@ -314,22 +331,23 @@ func downloadAll(ctx context.Context, files []modpack.File, stageDir string, opt
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	if firstErr != nil {
-		return firstErr
+		return nil, firstErr
 	}
-	opt.logf("整合包文件下载完成（%d 个）", len(files))
-	return nil
+	sort.Slice(bad, func(a, b int) bool { return bad[a].Path < bad[b].Path })
+	opt.logf("整合包文件下载完成（%d 个）", len(files)-len(bad))
+	return bad, nil
 }
 
 func fetchOne(ctx context.Context, f modpack.File, dest string, opt *StageOptions) error {
 	sha := strings.ToLower(strings.TrimSpace(f.SHA1))
 	if opt.JarCache == "" || !isHex40(sha) {
-		return opt.Fetch(ctx, f, dest)
+		return fetchTo(ctx, f, dest, opt)
 	}
 	cached := filepath.Join(opt.JarCache, sha)
-	if err := opt.Fetch(ctx, f, cached); err != nil {
+	if err := fetchTo(ctx, f, cached, opt); err != nil {
 		return err
 	}
 	touch(cached)
@@ -339,6 +357,16 @@ func fetchOne(ctx context.Context, f modpack.File, dest string, opt *StageOption
 	}
 	defer in.Close()
 	_, err = writeStageFile(dest, in, 1<<40, opt)
+	return err
+}
+
+// fetchTo 下载一个文件到 dest。对不上校验值时把续传用的残片一起删掉：内容本身就不对，留着下次也是拼出同样的坏文件。
+func fetchTo(ctx context.Context, f modpack.File, dest string, opt *StageOptions) error {
+	err := opt.Fetch(ctx, f, dest)
+	if errors.Is(err, dl.ErrVerify) {
+		_ = os.Remove(dest + ".part")
+		_ = os.Remove(dest + ".part.etag")
+	}
 	return err
 }
 

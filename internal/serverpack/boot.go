@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -194,46 +193,6 @@ type Verdict struct {
 	Crash    string         `json:"crash,omitempty"`    // 崩溃报告的摘要
 }
 
-var (
-	distLineRe   = regexp.MustCompile(`Attempted to load class (\S+) for invalid dist DEDICATED_SERVER`)
-	mixinSkipRe  = regexp.MustCompile(`@Mixin target (\S+) was not found`)
-	mixinLoadRe  = regexp.MustCompile(`\[mixin/\]: Error loading class: (\S+)`)
-	eventSkipRe  = regexp.MustCompile(`Could not find parent (\S+) for class (\S+)`)
-	classNotFdRe = regexp.MustCompile(`^java\.lang\.ClassNotFoundException:\s*(\S+)`)
-)
-
-// BenignDistLines 找出「不影响启动」的 invalid dist 行：mixin 找不到目标类、跳过了，或者事件总线找不到父类、跳过了，
-// 同一个类引起的那几行。双端的库在专用服务器上探一下客户端类、探不到就跳过，是常见的，不是把客户端模组放进了服务端。
-// 判断搬自原工具的开服审计。返回这些行，和它们涉及的类（斜杠写法）。
-func BenignDistLines(lines []string) ([]string, map[string]bool) {
-	skipped := map[string]bool{}
-	parents := map[string]bool{}
-	for _, l := range lines {
-		if m := mixinSkipRe.FindStringSubmatch(l); m != nil {
-			skipped[strings.ReplaceAll(m[1], ".", "/")] = true
-		}
-		if m := mixinLoadRe.FindStringSubmatch(l); m != nil {
-			skipped[strings.ReplaceAll(m[1], ".", "/")] = true
-		}
-		if m := eventSkipRe.FindStringSubmatch(l); m != nil {
-			parents[strings.ReplaceAll(m[1], "/", ".")] = true
-			skipped[strings.ReplaceAll(m[2], ".", "/")] = true
-		}
-	}
-	var out []string
-	classes := map[string]bool{}
-	for _, l := range lines {
-		t := strings.TrimSpace(l)
-		if m := distLineRe.FindStringSubmatch(t); m != nil && skipped[strings.ReplaceAll(m[1], ".", "/")] {
-			out = append(out, t)
-			classes[strings.ReplaceAll(m[1], ".", "/")] = true
-		} else if m := classNotFdRe.FindStringSubmatch(t); m != nil && parents[m[1]] {
-			out = append(out, t)
-		}
-	}
-	return out, classes
-}
-
 // JudgeInput 判断要看的东西。
 type JudgeInput struct {
 	Result  BootResult
@@ -247,7 +206,6 @@ type JudgeInput struct {
 // Judge 起服的经过 → 结论。起来了就算通过，本地规则认出来的问题作为提醒；没起来时用本地规则说原因。
 func Judge(in JudgeInput) Verdict {
 	r := in.Result
-	benign, benignCls := BenignDistLines(r.Lines)
 	var mods []modinfo.Mod
 	if in.ModsDir != "" {
 		mods, _ = modinfo.ReadDir(in.ModsDir)
@@ -261,18 +219,16 @@ func Judge(in JudgeInput) Verdict {
 			return modinfo.FindClass(in.ModsDir, class)
 		},
 	})
-	// 客户端模组那条规则认的就是 invalid dist：涉及的类全在「不影响启动」里的，不当问题报
+	// mixin 跳过了目标类引起的 invalid dist，diag 的客户端模组规则本身就不报（作者 12-05 定的，并进了 diag，和控制台的排错一致），
+	// 这里只把那几行单独列成「不影响启动的提示」
 	var findings []diag.Finding
 	for _, f := range rep.Findings {
-		if f.Rule == "client-only" && allBenign(f.Evidence, benignCls) {
-			continue
-		}
 		if f.Rule == "crash" && r.Ready {
 			continue // 验证完是我们发的 stop，不算异常退出
 		}
 		findings = append(findings, f)
 	}
-	v := Verdict{Findings: findings, Benign: benign}
+	v := Verdict{Findings: findings, Benign: diag.BenignDistLines(r.Lines)}
 	if in.Crash != "" {
 		v.Crash = diag.CrashSummary(in.Crash)
 	}
@@ -298,19 +254,6 @@ func Judge(in JudgeInput) Verdict {
 		v.Reason = findings[0].Title + "：" + firstNonEmpty(findings[0].Summary, v.Reason)
 	}
 	return v
-}
-
-func allBenign(evidence []string, cls map[string]bool) bool {
-	if len(evidence) == 0 {
-		return false
-	}
-	for _, e := range evidence {
-		m := distLineRe.FindStringSubmatch(e)
-		if m == nil || !cls[strings.ReplaceAll(m[1], ".", "/")] {
-			return false
-		}
-	}
-	return true
 }
 
 // LatestCrash 验证文件夹 crash-reports 里最新的一份崩溃报告（最多读 1 MB）。没有就是空串。
