@@ -384,7 +384,8 @@ func TestSlowSwitchRestartsWithoutHash(t *testing.T) {
 	}
 }
 
-// 别的线路快不到一倍：不换，照原线路下完；别的线路只收到测速请求。
+// 别的线路不比原线路快：不换，照原线路下完；别的线路只收到测速请求。
+// 「快一倍以上才换」的边界不靠真的网速掐（CI 上忽快忽慢），由 TestSwitchWorth 直接核对。
 func TestNoSwitchUnderRatio(t *testing.T) {
 	quickRoutes(t)
 	slowWindow, probeWindow = 600*time.Millisecond, 800*time.Millisecond
@@ -392,7 +393,7 @@ func TestNoSwitchUnderRatio(t *testing.T) {
 	var curLog, altLog reqLog
 	cur := serveSlow(&curLog, data, 8<<10, 100*time.Millisecond) // 约 80 KB/秒
 	defer cur.Close()
-	alt := serveSlow(&altLog, data, 8<<10, 80*time.Millisecond) // 约 100 KB/秒：快一点，但不到一倍
+	alt := serveSlow(&altLog, data, 8<<10, 400*time.Millisecond) // 约 20 KB/秒：比原线路还慢
 	defer alt.Close()
 
 	var switched int
@@ -410,6 +411,105 @@ func TestNoSwitchUnderRatio(t *testing.T) {
 	}
 	if altLog.probes() < 1 || altLog.full() != 0 {
 		t.Fatalf("别的线路应只收到测速请求：%v", altLog.all())
+	}
+}
+
+// 值不值得换（worth）：快一倍以上才换；原线路一个字节都不出时有能用的就换；
+// 没有校验值的文件换过去要从头下，照新线路下完整个文件还得比照原线路下完剩下的快一倍。
+func TestSwitchWorth(t *testing.T) {
+	mk := func(resumable bool, total, done int64) *speedGuard {
+		g := &speedGuard{resumable: resumable}
+		g.total.Store(total)
+		g.got.Store(done)
+		return g
+	}
+	cases := []struct {
+		name     string
+		g        *speedGuard
+		cur, alt float64
+		want     bool
+	}{
+		{"有校验值，快不到一倍", mk(true, 1000, 100), 100, 199, false},
+		{"有校验值，正好一倍", mk(true, 1000, 100), 100, 200, true},
+		{"原线路不出数据，别的能用", mk(true, 1000, 100), 0, 1, true},
+		{"别的线路也不出数据", mk(true, 1000, 100), 0, 0, false},
+		{"没有校验值，快下完了：从头下不划算", mk(false, 1000, 900), 10, 40, false},
+		{"没有校验值，才下了一点：从头下也快", mk(false, 1000, 100), 10, 40, true},
+		{"没有校验值，不知道多大：只看快不快一倍", mk(false, -1, 100), 10, 25, true},
+		{"没有校验值，原线路不出数据", mk(false, 1000, 900), 0, 5, true},
+	}
+	for _, c := range cases {
+		if got := c.g.worth(c.cur, c.alt); got != c.want {
+			t.Errorf("%s：worth(%v, %v) = %v，应为 %v", c.name, c.cur, c.alt, got, c.want)
+		}
+	}
+}
+
+// 连上了却一直不回话（首字节等不来）：15 秒没有新数据，换到能用的线路；这不是「连不上」，不记进连不上的下载站。
+func TestSwitchWhenHeadersNeverCome(t *testing.T) {
+	quickRoutes(t)
+	data, sum := randomData(t, 256<<10)
+	var hangLog, fastLog reqLog
+	hang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hangLog.add(r)
+		<-r.Context().Done() // 一个字节都不回
+	}))
+	defer hang.Close()
+	fast := serveFast(&fastLog, data, 0)
+	defer fast.Close()
+
+	var switched int
+	dest := filepath.Join(t.TempDir(), "f.bin")
+	err := Fetch(context.Background(), Request{URLs: []string{hang.URL + "/f", fast.URL + "/f"}, Dest: dest, SHA1: sum,
+		OnSwitch: func(string, string, int64) { switched++ }}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, dest, data)
+	if switched != 1 || len(hangLog.all()) != 1 {
+		t.Fatalf("首字节等不来时应换一次线路：换了 %d 次，卡住的收到 %v", switched, hangLog.all())
+	}
+	if HostDown(hang.URL) {
+		t.Fatal("连上了只是不回话，不该记成连不上")
+	}
+}
+
+// 下到一半不动了（连接还开着）：15 秒没有新数据，换过去从断的地方续。
+func TestSwitchWhenBodyStalls(t *testing.T) {
+	quickRoutes(t)
+	data, sum := randomData(t, 512<<10)
+	const sent = 100 << 10
+	var stallLog, fastLog reqLog
+	stall := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stallLog.add(r)
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data[:sent])
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		<-r.Context().Done() // 送完前 100 KB 就不动了
+	}))
+	defer stall.Close()
+	fast := serveFast(&fastLog, data, 0)
+	defer fast.Close()
+
+	var switched int
+	dest := filepath.Join(t.TempDir(), "f.bin")
+	err := Fetch(context.Background(), Request{URLs: []string{stall.URL + "/f", fast.URL + "/f"}, Dest: dest, SHA1: sum,
+		OnSwitch: func(string, string, int64) { switched++ }}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, dest, data)
+	if switched != 1 {
+		t.Fatalf("下到一半不动时应换一次线路，实际 %d 次", switched)
+	}
+	if r := fastLog.resumes(); len(r) != 1 || r[0] != sent {
+		t.Fatalf("应在新线路上从第 %d 个字节续：%v", sent, fastLog.all())
+	}
+	if HostDown(stall.URL) {
+		t.Fatal("下到一半不动不是连不上，不该记成连不上")
 	}
 }
 

@@ -250,6 +250,8 @@ feed:
 	}
 	close(jobs)
 	wg.Wait()
+	// 下完了：进度那一格不再停在「下载依赖库（N/N）」——接下来是安装器自己在跑，不是在下载（任务页拿「下载」开头的进度名选「慢」的说法）
+	t.ProgressFn("")(0, 0)
 	if fatal != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -271,19 +273,7 @@ feed:
 // switchLogger 下载中换了线路（B5-40）：任务日志记一行，任务页那条「慢」写「已切换至 xxx（原线路速度过慢）」。
 func switchLogger(t *tasks.Task, name string) func(from, to string, bytesPerSec int64) {
 	return func(from, to string, bytesPerSec int64) {
-		t.Logf("从 %s 下载 %s 速度过慢（约 %s/秒），已切换至 %s", from, name, rateText(bytesPerSec), to)
+		t.Logf("从 %s 下载 %s 速度过慢（约 %s/秒），已切换至 %s", from, name, dl.RateText(bytesPerSec), to)
 		t.NetSwitch(from, to)
-	}
-}
-
-// rateText 速度写成「38 KB」「1.2 MB」这样（后面由调用方接「/秒」）。
-func rateText(bps int64) string {
-	switch {
-	case bps >= 1<<20:
-		return fmt.Sprintf("%.1f MB", float64(bps)/(1<<20))
-	case bps >= 1<<10:
-		return fmt.Sprintf("%d KB", bps>>10)
-	default:
-		return fmt.Sprintf("%d B", max(bps, 0))
 	}
 }

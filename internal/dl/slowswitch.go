@@ -11,6 +11,7 @@ package dl
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -32,6 +33,18 @@ var (
 	recheckFirst = 15 * time.Second
 	recheckMax   = 4 * time.Minute
 )
+
+// RateText 速度写成「38 KB」「1.2 MB」这样，后面由调用方接「/秒」（换线路的日志用）。
+func RateText(bps int64) string {
+	switch {
+	case bps >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(bps)/(1<<20))
+	case bps >= 1<<10:
+		return fmt.Sprintf("%d KB", bps>>10)
+	default:
+		return fmt.Sprintf("%d B", max(bps, 0))
+	}
+}
 
 // switchError 看门的决定换线路：这次尝试是它取消的，不是失败。
 type switchError struct {

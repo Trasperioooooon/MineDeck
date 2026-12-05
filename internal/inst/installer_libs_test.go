@@ -141,6 +141,9 @@ func TestPrefetchInstallerLibraries(t *testing.T) {
 			t.Fatalf("%s 不该由 MineDeck 下（安装器自带、没有校验值、原版服务端或没有下载地址）", rel)
 		}
 	}
+	if lbl := tk.Snapshot().Label; lbl != "" {
+		t.Fatalf("下完以后进度那一格不该还停在「%s」（接下来是安装器在跑，不是在下载）", lbl)
+	}
 	log := strings.Join(tk.Snapshot().Log, "\n")
 	for _, want := range []string{"按官方校验值预先下载依赖库：共 3 个，已有 0 个", "⚠ 1 个依赖库未能预先下载，将由安装器自行下载：c-3.0.jar"} {
 		if !strings.Contains(log, want) {
