@@ -269,7 +269,7 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 
 	// 4. Inspect Fabric/Quilt entrypoints.
 	if len(meta.Entrypoints) > 0 {
-		hasMain := len(meta.Entrypoints["main"]) > 0
+		hasMain := hasCommonEntrypoint(meta)
 		hasServer := len(meta.Entrypoints["server"]) > 0
 		hasClient := len(meta.Entrypoints["client"]) > 0
 		if hasServer {
@@ -367,6 +367,9 @@ func detectGameplaySignals(pc ParsedClass) []string {
 			"net/minecraft/world/entity/ai/goal/Goal":
 			add("extends:" + filepath.Base(pc.SuperClass))
 		}
+		if name, ok := intermediaryGameplaySupers[pc.SuperClass]; ok {
+			add("extends:" + name)
+		}
 		for _, iface := range pc.Interfaces {
 			switch iface {
 			case "net/minecraft/world/item/crafting/Recipe",
@@ -407,16 +410,16 @@ func detectGameplaySignals(pc ParsedClass) []string {
 			}
 			for _, mr := range pc.MemberRefs {
 				if strings.HasPrefix(mr, "net/minecraftforge/registries/IForgeRegistry.register") ||
-					strings.HasPrefix(mr, "net/minecraftforge/registries/ForgeRegistry.register") ||
-					strings.HasPrefix(mr, "net/minecraft/core/Registry.register") || strings.HasPrefix(mr, "net/minecraft/core/Registry.m_20352_") {
+					strings.HasPrefix(mr, "net/minecraftforge/registries/ForgeRegistry.register") || isRegistryRegister(mr) {
 					add("Forge/NeoForgeRegistries")
 					break
 				}
 			}
 		case strings.HasPrefix(ref, "net/minecraft/core/registries/BuiltInRegistries"):
 			// Only count if actually registering or referencing Registry.register; reading BuiltInRegistries can happen on client too.
+			// Fabric 发布包里的 BuiltInRegistries 是 class_7923，同样光读不算，登记的调用由下面统一认（isRegistryRegister）。
 			for _, mr := range pc.MemberRefs {
-				if strings.HasPrefix(mr, "net/minecraft/core/Registry.register") || strings.HasPrefix(mr, "net/minecraft/core/Registry.m_20352_") {
+				if isRegistryRegister(mr) {
 					add("Registry.register")
 					break
 				}
@@ -478,8 +481,7 @@ func detectGameplaySignals(pc ParsedClass) []string {
 		checkRef(cr)
 	}
 	for _, mr := range pc.MemberRefs {
-		if strings.HasPrefix(mr, "net/minecraft/core/Registry.register") ||
-			strings.HasPrefix(mr, "net/minecraft/core/Registry.m_20352_") {
+		if isRegistryRegister(mr) {
 			add("Registry.register")
 		}
 	}
@@ -491,6 +493,35 @@ func detectGameplaySignals(pc ParsedClass) []string {
 		}
 	}
 	return out
+}
+
+// Modrinth、CurseForge 上正式发布的 Fabric 模组（Loom remapJar 构建），class 里原版的类和方法是 Intermediary 名。
+// 名字照 Yarn 1.20.1 的映射核对过（class_2378 是 Registry，class_7923 是 BuiltInRegistries），method_10230 和
+// class_7923、class_2248、class_1792、class_1747 在一个真实的多加载器模组 jar 里也对上了；没核对过的不加。
+var (
+	// 往注册表里登记：Registry.register 的四个重载，和 Yarn 叫 registerReference 的两个
+	intermediaryRegister = map[string]bool{
+		"net/minecraft/class_2378.method_10226": true,
+		"net/minecraft/class_2378.method_10230": true,
+		"net/minecraft/class_2378.method_10231": true,
+		"net/minecraft/class_2378.method_39197": true,
+		"net/minecraft/class_2378.method_47984": true,
+		"net/minecraft/class_2378.method_47985": true,
+	}
+	// 方块、物品的父类 → Mojang 名（写进理由给人看）
+	intermediaryGameplaySupers = map[string]string{
+		"net/minecraft/class_2248": "Block",
+		"net/minecraft/class_2237": "BaseEntityBlock",
+		"net/minecraft/class_1792": "Item",
+		"net/minecraft/class_1747": "BlockItem",
+	}
+)
+
+// isRegistryRegister 常量池里的这个方法引用（「类.方法」）是不是往原版注册表里登记：Mojang 名、原来就认的 m_20352_、
+// Fabric 的 Intermediary 名。
+func isRegistryRegister(mr string) bool {
+	return strings.HasPrefix(mr, "net/minecraft/core/Registry.register") ||
+		strings.HasPrefix(mr, "net/minecraft/core/Registry.m_20352_") || intermediaryRegister[mr]
 }
 
 func hasServerSignal(pc ParsedClass) bool {
@@ -688,8 +719,13 @@ func isClientNamedHelper(className string) bool {
 	return false
 }
 
+// hasCommonEntrypoint 有没有两端都会跑的入口：Fabric 的 main、Quilt 的 init。
+func hasCommonEntrypoint(meta ModMetadata) bool {
+	return len(meta.Entrypoints["main"]) > 0 || len(meta.Entrypoints["init"]) > 0
+}
+
 func isFabricMainOrServerEntrypoint(className string, meta ModMetadata) bool {
-	for _, key := range []string{"main", "server"} {
+	for _, key := range []string{"main", "init", "server"} {
 		for _, ep := range meta.Entrypoints[key] {
 			if i := strings.Index(ep, "::"); i >= 0 {
 				ep = ep[:i]

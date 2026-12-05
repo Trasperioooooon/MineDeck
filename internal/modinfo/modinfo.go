@@ -534,13 +534,13 @@ func addMixins(m *Mod, dst []string, list []json.RawMessage) []string {
 	return dst
 }
 
-// entrypointsOf 入口表：每类入口是一串类名，或 {value, adapter}；空的不记。
+// entrypointsOf 入口表：每类入口是一串类名，或 {value, adapter}；Quilt 还可以只写一个（不套数组）。空的不记。
 func entrypointsOf(raw map[string]json.RawMessage) map[string][]string {
 	var out map[string][]string
 	for _, k := range sortedKeys(raw) {
 		var items []json.RawMessage
 		if json.Unmarshal(raw[k], &items) != nil {
-			continue
+			items = []json.RawMessage{raw[k]}
 		}
 		var vals []string
 		for _, it := range items {

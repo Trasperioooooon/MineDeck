@@ -484,6 +484,94 @@ func TestForgeRegistriesLookupIsNotGameplay(t *testing.T) {
 	}
 }
 
+// Fabric 发布包里原版的类是 Intermediary 名。
+// 一、有 main 入口（Quilt 是 init）的双端模组：注册方块物品的调用认不出来、客户端类又占一半时，也不能按占比判成客户端；
+// 只有 client 入口的、声明了 environment=client 的照旧判客户端。
+func TestFabricCommonEntrypointIsNotClientByRatio(t *testing.T) {
+	dir := t.TempDir()
+	initClass := func(cls, iface string) []byte {
+		return (&classBuilder{thisClass: cls, interfaces: []string{iface}}).build()
+	}
+	clientClass := func(cls string) []byte {
+		return (&classBuilder{thisClass: cls, interfaces: []string{"net/fabricmc/api/ClientModInitializer"},
+			cpClasses: []string{"net/fabricmc/fabric/api/client/rendering/v1/HudRenderCallback"}}).build()
+	}
+	cases := []struct {
+		name string
+		path string
+		want Disposition
+	}{
+		{"main 加 client 两个入口", writeTestJar(t, dir, "gadgets.jar", map[string][]byte{
+			"fabric.mod.json":                        []byte(`{"schemaVersion":1,"id":"gadgets","version":"1","entrypoints":{"main":["com.gadgets.Gadgets"],"client":["com.gadgets.client.GadgetsClient"]}}`),
+			"com/gadgets/Gadgets.class":              initClass("com/gadgets/Gadgets", "net/fabricmc/api/ModInitializer"),
+			"com/gadgets/client/GadgetsClient.class": clientClass("com/gadgets/client/GadgetsClient"),
+		}), DispositionKeep},
+		{"Quilt 的 init 加 client", writeTestJar(t, dir, "qgadgets.jar", map[string][]byte{
+			"quilt.mod.json":             []byte(`{"schema_version":1,"quilt_loader":{"id":"qgadgets","version":"1","entrypoints":{"init":"com.q.Init","client_init":"com.q.client.QClient"}}}`),
+			"com/q/Init.class":           initClass("com/q/Init", "org/quiltmc/qsl/base/api/entrypoint/ModInitializer"),
+			"com/q/client/QClient.class": clientClass("com/q/client/QClient"),
+		}), DispositionKeep},
+		{"只有 client 入口", writeTestJar(t, dir, "hud.jar", map[string][]byte{
+			"fabric.mod.json":          []byte(`{"schemaVersion":1,"id":"hud","version":"1","entrypoints":{"client":["com.hud.client.Hud"]}}`),
+			"com/hud/client/Hud.class": clientClass("com/hud/client/Hud"),
+		}), DispositionClientOnly},
+		{"写明 environment=client，带 main 也照旧", writeTestJar(t, dir, "zoom.jar", map[string][]byte{
+			"fabric.mod.json":                  []byte(`{"schemaVersion":1,"id":"zoom","version":"1","environment":"client","entrypoints":{"main":["com.zoom.Zoom"],"client":["com.zoom.client.ZoomClient"]}}`),
+			"com/zoom/Zoom.class":              initClass("com/zoom/Zoom", "net/fabricmc/api/ModInitializer"),
+			"com/zoom/client/ZoomClient.class": clientClass("com/zoom/client/ZoomClient"),
+		}), DispositionClientOnly},
+	}
+	for _, c := range cases {
+		rep, err := AnalyzeJar(context.Background(), c.path, "mods/"+filepath.Base(c.path), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Disposition != c.want {
+			t.Errorf("%s：应为 %s，得到 %s（%s %v）", c.name, c.want, rep.Disposition, rep.Layer, rep.Reasons)
+		}
+	}
+}
+
+// 二、Intermediary 名的注册调用（Registry.register 是 class_2378 的 method_10230 等）和方块、物品父类认作游戏内容；
+// 光读注册表（class_7923 是 BuiltInRegistries，取 ID 是 class_2378 的别的方法）不算（同 12-05 定的 ForgeRegistries 那条）。
+// 样本没有 main 入口，客户端类占一半：认不出注册就会按占比判成客户端。
+func TestFabricIntermediaryRegistrations(t *testing.T) {
+	dir := t.TempDir()
+	client := (&classBuilder{thisClass: "com/x/client/XClient",
+		cpClasses: []string{"net/fabricmc/fabric/api/client/rendering/v1/HudRenderCallback"}}).build()
+	mk := func(name string, cls *classBuilder) string {
+		return writeTestJar(t, dir, name+".jar", map[string][]byte{
+			"fabric.mod.json":            []byte(`{"schemaVersion":1,"id":"` + name + `","version":"1"}`),
+			cls.thisClass + ".class":     cls.build(),
+			"com/x/client/XClient.class": client,
+		})
+	}
+	cases := []struct {
+		path  string
+		want  Disposition
+		label string
+	}{
+		{mk("registers", &classBuilder{thisClass: "com/x/Registers", cpClasses: []string{"net/minecraft/class_7923"},
+			cpMembers: [][2]string{{"net/minecraft/class_7923", "field_41175"}, {"net/minecraft/class_2378", "method_10230"}}}), DispositionKeep, "Registry.register"},
+		{mk("registers_key", &classBuilder{thisClass: "com/x/RegistersKey",
+			cpMembers: [][2]string{{"net/minecraft/class_2378", "method_39197"}}}), DispositionKeep, "Registry.register"},
+		{mk("block", &classBuilder{thisClass: "com/x/MyBlock", superClass: "net/minecraft/class_2248"}), DispositionKeep, "extends:Block"},
+		{mk("item", &classBuilder{thisClass: "com/x/MyItem", superClass: "net/minecraft/class_1792"}), DispositionKeep, "extends:Item"},
+		{mk("lookup", &classBuilder{thisClass: "com/x/Lookup", cpClasses: []string{"net/minecraft/class_7923"},
+			cpMembers: [][2]string{{"net/minecraft/class_7923", "field_41178"}, {"net/minecraft/class_2378", "method_10221"}}}), DispositionClientOnly, ""},
+	}
+	for _, c := range cases {
+		rep, err := AnalyzeJar(context.Background(), c.path, "mods/"+filepath.Base(c.path), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Disposition != c.want || (c.label != "" && !slices.Contains(rep.Signals.GameplayRegs, c.label)) ||
+			(c.label == "" && len(rep.Signals.GameplayRegs) != 0) {
+			t.Errorf("%s：应为 %s、认出 %q，得到 %s（%s %v，注册 %v）", filepath.Base(c.path), c.want, c.label, rep.Disposition, rep.Layer, rep.Reasons, rep.Signals.GameplayRegs)
+		}
+	}
+}
+
 func TestDualSideWithClientLeakBecomesSidednessRiskKept(t *testing.T) {
 	dir := t.TempDir()
 
