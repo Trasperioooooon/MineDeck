@@ -7,7 +7,7 @@
 const BASE = "D:\\MineDeck";
 const TARGETS = [`${BASE}\\runtimes\\frpc`, `${BASE}\\cache\\frpc`, `${BASE}\\MineDeck.exe`];
 const BLOCKED = "启动失败：frpc 被杀毒软件拦截（frp 等内网穿透程序常被误报为风险软件）。可将其加入 Windows 安全中心排除项后重新启动隧道；"
-  + "如使用其他杀毒软件，请在该软件中将 frpc 所在文件夹设为信任。frpc 位于：D:\\MineDeck\\runtimes\\frpc\\openfrp";
+  + "如使用其他杀毒软件，请在该软件中将 frpc 所在文件夹设为信任。frpc 位于：D:\\MineDeck\\runtimes\\frpc\\openfrp，下载缓存位于：D:\\MineDeck\\cache\\frpc";
 const netUrl = name => `#/inst/${encodeURIComponent(name)}/net`;
 
 // 假宿主：window.__def.calls 记下点过的动作；busy 为 true 时回「上一次还没做完」

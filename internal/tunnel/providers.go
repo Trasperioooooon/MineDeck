@@ -360,7 +360,10 @@ func openfrpFetchExtract(ctx context.Context, con *procutil.Console, urls []stri
 	}
 	names, err := extractFlat(zipPath, dir)
 	if err != nil {
-		return "", "", alsoDropZip(err, zipPath)
+		if !errors.Is(err, errFrpcGone) { // 包或者解出来的 frpc 转眼不见了（被杀毒软件隔离）：不算包坏了
+			err = alsoDropZip(err, zipPath)
+		}
+		return "", "", err
 	}
 	if bad, err = dropBadExtracted(con, dir, names); err != nil {
 		return "", bad, alsoDropZip(err, zipPath)

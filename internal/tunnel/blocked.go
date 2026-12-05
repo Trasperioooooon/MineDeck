@@ -26,8 +26,17 @@ const (
 )
 
 // errFrpcGone frpc 刚才还在，转眼就没了：解压出来以后找不到，刚找到、启动时却说文件不存在，
-// 或者跑着跑着退出、exe 也没了。多半是杀毒软件把它隔离了。
+// 刚下到下载缓存里、放进 frpc 文件夹时却说文件不存在，或者跑着跑着退出、exe 也没了。多半是杀毒软件把它隔离了。
 var errFrpcGone = errors.New("frpc 不见了")
+
+// goneIfMissing 刚下好、刚放好的 frpc（或者装着它的包）转眼报「文件不存在」时包成 errFrpcGone，系统原文留在后面；
+// 别的错误原样返回。杀毒软件在写完关文件时扫描、隔离，后面再打开拿到的就是「文件不存在」，不是 225、226。
+func goneIfMissing(err error) error {
+	if errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errFrpcGone) {
+		return fmt.Errorf("%w（%w）", errFrpcGone, err)
+	}
+	return err
+}
 
 // isVirusErr 系统报「文件里有病毒或可能不需要的软件」。225、226 是 Windows 的通用错误码，
 // Windows 安全中心和别的杀毒软件拦文件时都会给，所以说明里不咬定是哪一家。
@@ -42,7 +51,8 @@ const (
 	blockedHeadGone  = "frpc 文件已消失，可能已被杀毒软件删除"
 )
 
-// frpcBlockedHint 认出 frpc 被杀毒软件拦下或删掉时，返回给人看的说明；认不出时 ok 为 false。dir 是 frpc 所在的文件夹。
+// frpcBlockedHint 认出 frpc 被杀毒软件拦下或删掉时，返回给人看的说明；认不出时 ok 为 false。dir 是 frpc 所在的文件夹，
+// 说明里再带上下载缓存的文件夹（压缩包、樱花的 exe 先下到这里，用别的杀毒软件时只信任前一处，下载时一样会被拦）。
 // 下载 frpc 的多个源里，有一个写盘时被拦下、最后一个只是 404 的，也要认出来（dl.AnyFailure 逐个看每个源）。
 func frpcBlockedHint(err error, dir string) (hint string, ok bool) {
 	var head string
@@ -56,7 +66,7 @@ func frpcBlockedHint(err error, dir string) (hint string, ok bool) {
 	}
 	// 加进排除项以后再启动，MineDeck 会重新下载、解压 frpc，不用去「保护历史记录」里还原（窗口版联机页在报错旁边给入口）
 	return head + "（frp 等内网穿透程序常被误报为风险软件）。可将其加入 Windows 安全中心排除项后重新启动隧道；" +
-		"如使用其他杀毒软件，请在该软件中将 frpc 所在文件夹设为信任。frpc 位于：" + dir, true
+		"如使用其他杀毒软件，请在该软件中将 frpc 所在文件夹设为信任。frpc 位于：" + dir + "，下载缓存位于：" + frpcCacheDir(), true
 }
 
 // isFrpcBlockedMsg 卡片上记着的失败原因是不是 frpcBlockedHint 给的那种（frpc 被杀毒软件拦下或删掉）。

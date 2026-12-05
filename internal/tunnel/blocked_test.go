@@ -11,10 +11,13 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"minedeck/internal/procutil"
 )
 
-// 被杀毒软件拦下（225、226）和 frpc 不见了，各自认得出来，说明里带着 frpc 的文件夹；别的错误不认。
+// 被杀毒软件拦下（225、226）和 frpc 不见了，各自认得出来，说明里带着 frpc 的文件夹和下载缓存的文件夹（下载时在那里一样会被拦）；别的错误不认。
 func TestFrpcBlockedHint(t *testing.T) {
+	tempBase(t)
 	dir := `C:\MineDeck\runtimes\frpc\openfrp`
 	exe := filepath.Join(dir, "frpc_windows_amd64.exe")
 	cases := []struct {
@@ -38,9 +41,39 @@ func TestFrpcBlockedHint(t *testing.T) {
 			}
 			continue
 		}
-		if !ok || !strings.HasPrefix(hint, c.head) || !strings.Contains(hint, "加入 Windows 安全中心排除项后重新启动隧道") || !strings.HasSuffix(hint, dir) {
+		if !ok || !strings.HasPrefix(hint, c.head) || !strings.Contains(hint, "加入 Windows 安全中心排除项后重新启动隧道") ||
+			!strings.HasSuffix(hint, "frpc 位于："+dir+"，下载缓存位于："+frpcCacheDir()) {
 			t.Fatalf("%s：%q", c.name, hint)
 		}
+	}
+}
+
+// frpc 的包、樱花的 exe 刚下到下载缓存里，放进 frpc 文件夹时却不见了：杀毒软件在下载完关文件时把它隔离了，
+// 报的是「文件不存在」，不是 225、226。三家都经 extractFlat（OpenFrp、自建 frps）或 placeFile（樱花）放进去，
+// 这一步算 frpc 不见了，卡片上给中文说明（Carbon 复审 7-3）；别的解压失败照旧。
+func TestFrpcCacheGoneAfterDownload(t *testing.T) {
+	tempBase(t)
+	gone := func(what string, err error) {
+		t.Helper()
+		hint, ok := frpcBlockedHint(err, frpcDir("openfrp"))
+		if !errors.Is(err, errFrpcGone) || !errors.Is(err, fs.ErrNotExist) || !ok || !strings.HasPrefix(hint, "frpc 文件已消失") {
+			t.Fatalf("%s：应算 frpc 不见了（原文留着）：%v → %q", what, err, hint)
+		}
+	}
+	_, err := natfrpInstall(procutil.NewConsole(), filepath.Join(frpcCacheDir(), "natfrp-0.51.0-sakura-12", "frpc_windows_amd64.exe"),
+		frpcDir("natfrp"), "frpc_windows_amd64.exe", nil)
+	gone("樱花的 exe", err)
+	for _, pkg := range []string{"openfrp-OF_0.61.1_250101-frpc_windows_amd64.zip", "frp_0.61.1_linux_amd64.tar.gz"} {
+		_, err := extractFlat(filepath.Join(frpcCacheDir(), pkg), frpcDir("openfrp"))
+		gone(pkg, err)
+	}
+	// 下成了网页（不是压缩包）：照旧报解不开，不算不见了
+	page := filepath.Join(t.TempDir(), "frpc.zip")
+	if err := os.WriteFile(page, []byte("<html>404</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := extractFlat(page, frpcDir("openfrp")); err == nil || errors.Is(err, errFrpcGone) {
+		t.Fatalf("解不开的包不算不见了：%v", err)
 	}
 }
 
@@ -88,18 +121,22 @@ func TestStartShowsAntivirusHint(t *testing.T) {
 		err := m.Start(tt.ID)
 		st := m.List()[0]
 		le := st.LastError
-		if err == nil || !strings.HasPrefix(le, c.want) || le != "启动失败："+err.Error() {
+		// 卡片上最多 300 个字（clipLastErr）：测试的临时文件夹路径长，说明末尾的下载缓存会被截掉，全文在日志里（下面查）
+		if err == nil || !strings.HasPrefix(le, c.want) || le != clipLastErr("启动失败："+err.Error()) {
 			t.Fatalf("%s：返回 %v，卡片上 %q", c.name, err, le)
 		}
 		if st.FrpcBlocked != c.raw { // 认出是被拦下的，列表里带上 frpcBlocked（联机页据此给「加入排除项」的入口）
 			t.Fatalf("%s：frpcBlocked 是 %v，应为 %v", c.name, st.FrpcBlocked, c.raw)
 		}
-		if c.raw && !strings.HasSuffix(le, dir) {
+		if c.raw && !strings.Contains(le, "frpc 位于："+dir+"，") {
 			t.Fatalf("%s：说明里没有 frpc 的文件夹：%q", c.name, le)
 		}
 		lines := strings.Join(m.Console(tt.ID).Lines()[before:], "\n")
 		if got := strings.Contains(lines, "[MineDeck] 系统报错原文：frpc 启动失败: "); got != c.raw {
 			t.Fatalf("%s：日志里的原文（应有：%v）：\n%s", c.name, c.raw, lines)
+		}
+		if c.raw && !strings.Contains(lines, "下载缓存位于："+frpcCacheDir()+"\n") {
+			t.Fatalf("%s：日志里应是说明全文（带下载缓存的文件夹）：\n%s", c.name, lines)
 		}
 		t.Logf("%s：%s", c.name, lines)
 	}
@@ -191,7 +228,7 @@ func TestIsFrpcBlockedMsg(t *testing.T) {
 func TestFrpcGoneHint(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "frpc.exe")
-	if h := frpcGoneHint(exe); !strings.HasPrefix(h, "frpc 文件已消失") || !strings.HasSuffix(h, dir) {
+	if h := frpcGoneHint(exe); !strings.HasPrefix(h, "frpc 文件已消失") || !strings.Contains(h, "frpc 位于："+dir+"，") {
 		t.Fatalf("exe 没了：%q", h)
 	}
 	if err := os.WriteFile(exe, []byte("x"), 0o755); err != nil {
