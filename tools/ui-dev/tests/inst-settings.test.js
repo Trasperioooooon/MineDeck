@@ -175,4 +175,25 @@ module.exports = {
     const sent = t.mock.state.lastPropsPut.pairs.find(p => p.key === "motd");
     t.eq(sent.value, "Line One\nLine Two", "编辑 MOTD 保存后两行换行原样往返（二.11）");
   },
+
+  "常用设置、全部配置：改了没存就离开这台服务器，选「保存」存好以后马上换页，页面上没有报错（存完顺手刷新页头，离开就算了）": async t => {
+    await t.state({ stage4: { active: true } });
+    for (const [tail, edit, sentKey] of [
+      ["settings/raw", page => page.locator('.rw-row[data-k="pvp"] .k-seg-opt[data-value="false"]').click(), "pvp"],
+      ["settings/common", page => page.locator('.st-f[data-k="server-port"] .st-in').fill("25566"), "server-port"],
+    ]) {
+      const page = await t.open(instUrl("生存服 · 朋友", tail));
+      await page.waitForSelector(tail === "settings/raw" ? ".rw-row" : ".st-cm .st-box");
+      await edit(page);
+      await page.evaluate(() => { location.hash = "#/"; });
+      await t.until(async () => (await page.evaluate(() => document.querySelector("#dialogs .k-dlg-title")?.textContent || "")) === "有未保存的修改",
+        `${tail}：离开前先问有未保存的修改`);
+      await page.click('#dialogs [data-key="save"]');
+      await page.waitForSelector(".hm-hd");
+      t.ok(((t.mock.state.lastPropsPut || {}).pairs || []).some(p => p.key === sentKey), `${tail}：改的那一项存上了`);
+      // 存完顺手发出去的刷新在换页那一刻就作废了，首页装上时没接住的 Promise 早该冒出来；再多等一会儿只是留余量，不是时限
+      await page.waitForTimeout(300);
+      t.eq(t.errors, [], `${tail}：存好以后马上离开，页面上没有报错`);
+    }
+  },
 };

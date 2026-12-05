@@ -1168,7 +1168,7 @@ export async function mount(ctx, shell) {
       if (e && e.status === 400) markBadMemArgRows(e);
       if (savedNames.length > 0) {
         if (isLive()) pendingRestart = true;
-        shell.refresh();
+        shell.refreshNoWait();
         toastErr(`${savedNames.join("、")}已保存，${curStepName || "其余项"}失败`, e);
       } else {
         toastErr(`${curStepName || "设置"}保存失败`, e);

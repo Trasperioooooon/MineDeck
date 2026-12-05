@@ -783,7 +783,11 @@ export function mount(ctx) {
       getTunnelsError: () => tunnelsLoadErr,
       getLanIP: () => lanIP,
       getPending: () => pendingData,
+      // 重新取页头和各标签用的数据。refresh() 给要等它取完再往下走的地方：离开这一页以后抛 PageLeft，await 它的到这里就停下。
+      // 存完、操作完顺手刷一下、不等它的，用 refreshNoWait()：离开了就算了（同 update 里的 ctx.run(fetchAll)），
+      // 不在控制台冒一条没人接的 PageLeft；别的错照旧冒出来。它不返回 Promise，要等就用 refresh()。
       refresh: () => fetchAll(),
+      refreshNoWait: () => { ctx.run(fetchAll); },
       goTab: async (t, s = "", opts = {}) => {
         if (opts && opts.focus) {
           const ok = await router.confirmLeave();

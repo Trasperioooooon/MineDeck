@@ -180,7 +180,7 @@ export function mount(ctx, shell) {
     try {
       await ctx.api.post(`/api/instances/${encName}/players`, { action, player: name });
       await applyOptimistic(action, name);
-      shell.refresh();
+      shell.refreshNoWait();
     } catch (e) {
       if (isLeft(e)) throw e;
       toastErr("玩家操作失败", e);
@@ -247,7 +247,7 @@ export function mount(ctx, shell) {
       if (isRunning()) {
         await ctx.api.post(`/api/instances/${encName}/command`, { cmd: nextOn ? "whitelist on" : "whitelist off" });
       }
-      shell.refresh();
+      shell.refreshNoWait();
     } catch (e) {
       if (isLeft(e)) throw e;
       state.wlOn = prev;
