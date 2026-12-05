@@ -1019,7 +1019,7 @@
     if (KIND === "adopt") ex.push(`<b>放在</b>${a(href(q => q.set("place", "copy")), "复制", PLACE === "copy", "", "复制到 MineDeck 的服务器文件夹再接管：多「复制服务器文件」一步，能取消")}`
       + `${a(href(q => { q.set("place", "inplace"); if (ST === "cancelled") q.delete("st"); }), "原位", PLACE === "inplace", "", "在原位置接管：不复制，不能取消")}`);
     if (ST !== "gone" && ST !== "lost") ex.push(`<a href="${href(q => q.set("play", "1"))}" title="从第一步自动走到这个状态的结尾（失败就在出错那一步停下，慢就在那里卡一会儿再接着走）">▶ 跑一遍</a>`);
-    // 服务端包里带不带装好的核心（12-05）：包里带（现成服务端，四步）/ 导入时装（只带启动脚本的服务端包，七步，页头说明和取消确认框是提议的说法）
+    // 服务端包里带不带装好的核心（12-05）：包里带（现成服务端，四步）/ 导入时装（只带启动脚本的服务端包，七步，页头说明和取消确认框是 12-05 作者定的说法）
     if (KIND === "server") ex.push(`<b>核心</b>${a(href(q => q.delete("core")), "包里带", CORE === "bundled", "", "现成服务端：核心在压缩包里，解压、识别以后直接用（四步）")}`
       + `${a(href(q => q.set("core", "install")), "导入时装", CORE === "install", "", "只带启动脚本的服务端包：先按包内声明的版本安装加载器，再解压包里的文件（七步；页头说明和取消确认框是 12-05 作者定的说法）")}`);
     if (KIND === "create" && ["running", "done"].includes(ST)) ex.push(`<a href="${href(q => { q.set("play", "1"); q.set("cart", "1"); q.set("st", "done"); q.set("enter", "1"); })}" title="从向导的「创建服务器」进来，第二步挑过插件：建好以后接着装待装清单">从向导进来 · 带清单</a>`);
