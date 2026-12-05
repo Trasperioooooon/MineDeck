@@ -73,9 +73,8 @@ func (m *Manager) importServerAsync(pack *modpack.Pack, req CreateReq) (string, 
 		defer os.Remove(pack.ZipPath)
 		if err := m.runServerImport(ctx, t, pack, req, dir); err != nil {
 			// 失败了就没有这台服务器，关于它的文件、参数、版本的结果不留（同导入整合包）
-			for _, kind := range []string{"import-skipped", "import-case", "script-jvm", "mc-from-log"} {
-				t.RemoveWarning(kind)
-			}
+			removeWarnings(t, serverImportWarnings...)
+			removeWarnings(t, "mc-from-log")
 			// 先清后报失败：任务一显示失败，半成品就得已经删干净了（失败框上写着可以重试；交接包导入同样的顺序）
 			failCreate(t, err, m.discardFailed(err, req.Name, dir))
 			return
@@ -238,16 +237,28 @@ func extractServerFiles(ctx context.Context, t *tasks.Task, pack *modpack.Pack, 
 	return extractServerFilesOnto(ctx, t, pack, dir, nil)
 }
 
-// 往已经有东西的文件夹里解时，一个文件怎么办（见 extractServerFilesOnto 的 decide）。
+// ontoAction 往已经有东西的文件夹里解时，一个文件怎么办（见 extractServerFilesOnto 的 decide）。
+type ontoAction int
+
 const (
-	ontoWrite = iota // 照常写（已有的盖掉）
-	ontoQuiet        // 不写，也不用告诉用户
-	ontoTaken        // 不写，记进结果：文件夹里已有的那份说了算
+	ontoWrite ontoAction = iota // 照常写（已有的盖掉）
+	ontoQuiet                   // 不写，也不用告诉用户
+	ontoTaken                   // 不写，记进结果：文件夹里已有的那份说了算
 )
+
+// serverImportWarnings 导入服务端时关于包里文件、JVM 参数的几条结果（任务告警的种类）。导入失败就没有这台服务器，这几条不留。
+var serverImportWarnings = []string{"import-skipped", "import-case", "script-jvm"}
+
+// removeWarnings 去掉任务结果里这几种告警。
+func removeWarnings(t *tasks.Task, kinds ...string) {
+	for _, kind := range kinds {
+		t.RemoveWarning(kind)
+	}
+}
 
 // extractServerFilesOnto 同 extractServerFiles，dir 里已经有东西时用（先装好核心、再解包里的文件，见 applyServerPack）。
 // decide 不是 nil 时，每个要写的文件（控制文件、名字不能用的已经筛掉）先问它怎么办。
-func extractServerFilesOnto(ctx context.Context, t *tasks.Task, pack *modpack.Pack, dir string, decide func(rel string) int) (serverExtract, error) {
+func extractServerFilesOnto(ctx context.Context, t *tasks.Task, pack *modpack.Pack, dir string, decide func(rel string) ontoAction) (serverExtract, error) {
 	var res serverExtract
 	var lease *diskguard.Lease
 	defer func() {
@@ -264,6 +275,12 @@ func extractServerFilesOnto(ctx context.Context, t *tasks.Task, pack *modpack.Pa
 	}, func(rel string, r io.Reader) error {
 		if err := lease.Check(0); err != nil { // 也查取消
 			return err
+		}
+		// 落点必须在 dir 里面。ExtractServer 已经按 safeRelPath 整包拒了越界的路径，这里先查一遍，
+		// 后面的记账（seen、keepOld）和 decide 拿到的都是查过的路径
+		target := filepath.Join(cleanDest, filepath.FromSlash(rel))
+		if target == cleanDest || !strings.HasPrefix(target, cleanDest+string(os.PathSeparator)) {
+			return fmt.Errorf("整合包内含非法路径: %s", rel)
 		}
 		// 和交接包一样：别人给的 instance.json、run.bat 不能落下来，不然下次启动就按包里写的去跑。
 		// 名字在 Windows 上不能用的（CON、CON.txt、COM1.log 这类设备名，结尾是点或空格的）也和整合包覆盖目录一样跳过。
@@ -293,7 +310,8 @@ func extractServerFilesOnto(ctx context.Context, t *tasks.Task, pack *modpack.Pa
 		seen[k] = rel
 		// decide 只问每个名字头一次：再出现时文件夹里那份是本次刚解下的，不是原来就有的
 		if !again && decide != nil {
-			switch decide(rel) {
+			switch a := decide(rel); a {
+			case ontoWrite:
 			case ontoQuiet:
 				keepOld[k] = true
 				return nil
@@ -303,14 +321,9 @@ func extractServerFilesOnto(ctx context.Context, t *tasks.Task, pack *modpack.Pa
 					res.taken = append(res.taken, rel)
 				}
 				return nil
+			default:
+				return fmt.Errorf("解压 %s 时不知道该怎么办（%d）", rel, a)
 			}
-		}
-		if !again {
-			res.n++
-		}
-		target := filepath.Join(cleanDest, filepath.FromSlash(rel))
-		if target == cleanDest || !strings.HasPrefix(target, cleanDest+string(os.PathSeparator)) {
-			return fmt.Errorf("整合包内含非法路径: %s", rel)
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
@@ -322,6 +335,9 @@ func extractServerFilesOnto(ctx context.Context, t *tasks.Task, pack *modpack.Pa
 		_, cerr := io.Copy(lease.Writer(w), r)
 		if werr := w.Close(); cerr == nil {
 			cerr = werr
+		}
+		if cerr == nil && !again {
+			res.n++
 		}
 		return cerr
 	})

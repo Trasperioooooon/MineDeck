@@ -459,6 +459,8 @@ func withCreateWhitelist(t *tasks.Task, req CreateReq, beforePublish func(*Insta
 	return withCreateWhitelistCtx(context.Background(), t, req, beforePublish)
 }
 
+// 先后不能换：beforePublish（整合包覆盖、服务端包解压）会带来别人的 server.properties、server-icon.png、whitelist.json，
+// 白名单开关、图标和初始白名单玩家要按它们落盘以后的样子写（玩家的 UUID 按那时的正版验证设置算）。
 func withCreateWhitelistCtx(ctx context.Context, t *tasks.Task, req CreateReq, beforePublish func(*Instance) error) func(*Instance) error {
 	return func(i *Instance) error {
 		if beforePublish != nil {

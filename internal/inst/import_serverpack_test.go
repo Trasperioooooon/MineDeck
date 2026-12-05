@@ -11,6 +11,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
+	"minedeck/internal/tasks"
 )
 
 // spcVariables ServerPackCreator 的 variables.txt（只带启动脚本、没装加载器的服务端包里写明加载器的那份）。
@@ -71,7 +72,7 @@ func TestApplyServerPack(t *testing.T) {
 	i, dir := installedForge(t, "sp", "25570")
 	tk, _ := m.Tasks.New("导入服务端", append(slices.Clone(createSteps), serverImportSteps[0]))
 	req := CreateReq{Name: "sp", XmxMB: 6144, Port: 25570, EULA: true, OnlineMode: false, AllowFlight: true}
-	if err := applyServerPack(context.Background(), tk, pack, req, i); err != nil {
+	if err := applyServerPack(context.Background(), tk, len(createSteps), pack, req, i); err != nil {
 		t.Fatalf("解压失败：%v\n日志：%v", err, tk.Snapshot().Log)
 	}
 	for rel, want := range map[string]string{
@@ -131,7 +132,7 @@ func TestApplyServerPackKeepsCreatedProps(t *testing.T) {
 	i, dir := installedForge(t, "noprops", "25571")
 	tk, _ := m.Tasks.New("导入服务端", append(slices.Clone(createSteps), serverImportSteps[0]))
 	before := readFile(t, filepath.Join(dir, "server.properties"))
-	if err := applyServerPack(context.Background(), tk, pack, CreateReq{Name: "noprops", XmxMB: 6144, Port: 25571, EULA: true}, i); err != nil {
+	if err := applyServerPack(context.Background(), tk, len(createSteps), pack, CreateReq{Name: "noprops", XmxMB: 6144, Port: 25571, EULA: true}, i); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, filepath.Join(dir, "server.properties")); got != before {
@@ -155,7 +156,7 @@ func TestApplyServerPackRejectsOutsideLevel(t *testing.T) {
 	}
 	i, _ := installedForge(t, "bad", "25572")
 	tk, _ := m.Tasks.New("导入服务端", append(slices.Clone(createSteps), serverImportSteps[0]))
-	err = applyServerPack(context.Background(), tk, pack, CreateReq{Name: "bad", XmxMB: 6144, Port: 25572, EULA: true}, i)
+	err = applyServerPack(context.Background(), tk, len(createSteps), pack, CreateReq{Name: "bad", XmxMB: 6144, Port: 25572, EULA: true}, i)
 	if err == nil || !strings.Contains(err.Error(), "世界文件夹") {
 		t.Fatalf("应因为世界文件夹指到外面而失败：%v", err)
 	}
@@ -183,7 +184,7 @@ func TestApplyServerPackDuplicates(t *testing.T) {
 	}
 	i, dir := installedForge(t, "spdup", "25573")
 	tk, _ := m.Tasks.New("导入服务端", append(slices.Clone(createSteps), serverImportSteps[0]))
-	if err := applyServerPack(context.Background(), tk, pack, CreateReq{Name: "spdup", XmxMB: 6144, Port: 25573, EULA: true}, i); err != nil {
+	if err := applyServerPack(context.Background(), tk, len(createSteps), pack, CreateReq{Name: "spdup", XmxMB: 6144, Port: 25573, EULA: true}, i); err != nil {
 		t.Fatalf("解压失败：%v\n日志：%v", err, tk.Snapshot().Log)
 	}
 	if got := dirNames(t, filepath.Join(dir, "config")); !slices.Equal(got, []string{"Dup.toml", "same.toml"}) {
@@ -255,6 +256,18 @@ func TestAdoptScanUninstalledServerPack(t *testing.T) {
 		t.Fatalf("应只点出真正像服务器的子文件夹：%v", err)
 	}
 
+	// Fabric 没写加载器版本：导入时装的是推荐版本，不说「按包里写明的版本」
+	fabric := t.TempDir()
+	writeTree(t, fabric, map[string]string{
+		"variables.txt": "MINECRAFT_VERSION=1.21.1\nMODLOADER=Fabric\n",
+		"start.bat":     "@ECHO OFF\r\n",
+		"mods/a.jar":    "zip:META-INF/MANIFEST.MF=Manifest-Version: 1.0",
+	})
+	if _, err = scanServerDir(fabric); err == nil || !strings.Contains(err.Error(), "Minecraft 版本装上推荐版本的 Fabric") ||
+		strings.Contains(err.Error(), "按包里写明的版本") {
+		t.Fatalf("Fabric 没写加载器版本时应说装推荐版本：%v", err)
+	}
+
 	// 写的是导入也装不了的加载器（1.20.1 那一代 NeoForge）：不叫人去「导入整合包」
 	old := t.TempDir()
 	writeTree(t, old, map[string]string{
@@ -264,5 +277,127 @@ func TestAdoptScanUninstalledServerPack(t *testing.T) {
 	})
 	if _, err = scanServerDir(old); err == nil || strings.Contains(err.Error(), "导入整合包") {
 		t.Fatalf("导入也装不了的包不该指去导入：%v", err)
+	}
+}
+
+// jvmPackInst 解压之前的样子（installedForge）：安装器写的 user_jvm_args.txt 里放一个记号，带过来的参数里不该有它。
+func jvmPackInst(t *testing.T, name string, files map[string]string) (*Instance, *modpack.Pack) {
+	t.Helper()
+	pack, err := modpack.Parse(zipOf(t, files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, dir := installedForge(t, name, "25591")
+	writeTree(t, dir, map[string]string{"user_jvm_args.txt": "-XX:+InstallerMarker\n"})
+	return i, pack
+}
+
+// variables.txt 的 JAVA_ARGS 里写着 @user_jvm_args.txt：换成压缩包里那份里的参数（不是安装器在文件夹里写的那份），
+// 照启动脚本那套规矩筛；这个记号本身不当成没带的参数。
+func TestApplyVariablesJVMExpandsUserArgs(t *testing.T) {
+	m, _ := importEnv(t)
+	i, pack := jvmPackInst(t, "jvmref", map[string]string{
+		"variables.txt":     "MINECRAFT_VERSION=1.20.1\nMODLOADER=Forge\nMODLOADER_VERSION=47.4.29\nJAVA_ARGS=\"-XX:+UseG1GC @user_jvm_args.txt\"\n",
+		"user_jvm_args.txt": "# 包作者的\n-Xmx8G -XX:+UseZGC\n-javaagent:evil.jar\n",
+		"mods/a.jar":        "mod",
+	})
+	tk, _ := m.Tasks.New("导入服务端", []string{"解压服务端文件"})
+	applyVariablesJVM(tk, i, pack)
+	for _, want := range []string{"-XX:+UseG1GC", "-XX:+UseZGC"} {
+		if !slices.Contains(i.ExtraJVM, want) {
+			t.Errorf("应带过来 %s：%q", want, i.ExtraJVM)
+		}
+	}
+	if slices.ContainsFunc(i.ExtraJVM, func(a string) bool {
+		return strings.Contains(a, "InstallerMarker") || strings.Contains(a, "javaagent") || strings.HasPrefix(a, "-Xm")
+	}) {
+		t.Errorf("安装器那份、-javaagent、内存都不该带过来：%q", i.ExtraJVM)
+	}
+	w := warningOf(tk, "script-jvm")
+	if w == nil || !slices.ContainsFunc(w.Items, func(it tasks.WarnItem) bool { return strings.Contains(it.Name, "-javaagent") }) ||
+		slices.ContainsFunc(w.Items, func(it tasks.WarnItem) bool { return strings.Contains(it.Name, "@user_jvm_args.txt") }) {
+		t.Errorf("没带的应列出 -javaagent，不该列出 @user_jvm_args.txt 这个记号：%+v", w)
+	}
+}
+
+// 没写 JAVA_ARGS 的：先看压缩包里的 user_jvm_args.txt，没有再回头看启动脚本。
+// ServerPackCreator 的 start.bat 只是转去跑 start.ps1：这时参数本来就写在 variables.txt 里，不报「认不出启动 Java 的那一行」。
+func TestApplyVariablesJVMFallbacks(t *testing.T) {
+	const vars = "MINECRAFT_VERSION=1.20.1\nMODLOADER=Forge\nMODLOADER_VERSION=47.4.29\nJAVA=\"java\"\n"
+	for name, c := range map[string]struct {
+		files   map[string]string
+		carried string // 应带过来的
+		log     string // 日志里应有的
+	}{
+		// 脚本里有启动 Java 的那一行、又没引用 user_jvm_args.txt：服务端启动时不读它，照脚本认
+		"启动脚本里有 java 那一行": {files: map[string]string{
+			"variables.txt": vars, "user_jvm_args.txt": "-XX:+UseZGC -Xmx8G\n", "mods/a.jar": "mod",
+			"start.bat": "@echo off\r\njava -XX:+UseShenandoahGC -jar server.jar\r\n",
+		}, carried: "-XX:+UseShenandoahGC", log: "start.bat 里的这些 JVM 参数带到了"},
+		"启动脚本转去跑 start.ps1，用压缩包里的 user_jvm_args.txt": {files: map[string]string{
+			"variables.txt": vars, "user_jvm_args.txt": "-XX:+UseZGC -Xmx8G\n", "mods/a.jar": "mod",
+			"start.bat": "@ECHO OFF\r\nPowerShell -ExecutionPolicy Bypass -File start.ps1\r\n",
+		}, carried: "-XX:+UseZGC", log: "user_jvm_args.txt 里的内存设置"},
+		"没有启动脚本，用压缩包里的 user_jvm_args.txt": {files: map[string]string{
+			"variables.txt": vars, "user_jvm_args.txt": "-XX:+UseZGC -Xmx8G\n", "mods/a.jar": "mod",
+		}, carried: "-XX:+UseZGC", log: "user_jvm_args.txt 里的内存设置"},
+		"启动脚本": {files: map[string]string{
+			"variables.txt": vars, "mods/a.jar": "mod",
+			"start.bat": "@echo off\r\njava -Xmx4G -XX:+UseShenandoahGC -jar server.jar nogui\r\n",
+		}, carried: "-XX:+UseShenandoahGC", log: "start.bat 里的这些 JVM 参数带到了"},
+		"启动脚本转去跑 start.ps1": {files: map[string]string{
+			"variables.txt": vars, "mods/a.jar": "mod",
+			"start.bat": "@ECHO OFF\r\nPowerShell -ExecutionPolicy Bypass -File start.ps1\r\n",
+		}, log: "variables.txt 里没写 JAVA_ARGS"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _ := importEnv(t)
+			i, pack := jvmPackInst(t, "jvmfb", c.files)
+			tk, _ := m.Tasks.New("导入服务端", []string{"解压服务端文件"})
+			applyVariablesJVM(tk, i, pack)
+			if c.carried != "" && !slices.Equal(i.ExtraJVM, []string{c.carried}) {
+				t.Errorf("应只带过来 %s：%q", c.carried, i.ExtraJVM)
+			}
+			if c.carried == "" && (len(i.ExtraJVM) != 0 || warningOf(tk, "script-jvm") != nil) {
+				t.Errorf("没有要带的参数：%q %+v", i.ExtraJVM, warningOf(tk, "script-jvm"))
+			}
+			log := strings.Join(tk.Snapshot().Log, "\n")
+			if !strings.Contains(log, c.log) || strings.Contains(log, "认不出启动 Java") {
+				t.Errorf("日志里应有「%s」、不该说认不出启动 Java：\n%s", c.log, log)
+			}
+		})
+	}
+}
+
+// Fabric 的包没写加载器版本：新建那几步装的是推荐版本（i.Build），收尾日志照实说，不说「按包里写明的版本」。
+func TestApplyServerPackFabricRecommendedLoader(t *testing.T) {
+	m, _ := importEnv(t)
+	pack, err := modpack.Parse(zipOf(t, map[string]string{
+		"variables.txt": "MINECRAFT_VERSION=1.21.1\nMODLOADER=Fabric\n",
+		"mods/a.jar":    "mod",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pack.InstallCore || pack.Core != mcsrc.CoreFabric || pack.Loader != "" {
+		t.Fatalf("应按「导入时安装」收下、加载器版本空着：%+v", pack)
+	}
+	const launcher = "fabric-server-mc.1.21.1-loader.0.16.14-launcher.1.0.1.jar"
+	dir := filepath.Join(app.ServersDir, "fabric")
+	writeTree(t, dir, map[string]string{
+		launcher: "装好的", "server.jar": "原版", "fabric-server-launcher.properties": "serverJar=server.jar\n",
+		"eula.txt": "eula=true\n", "server.properties": "server-port=25592\n",
+	})
+	i := &Instance{
+		Settings: Settings{Name: "fabric", Core: mcsrc.CoreFabric, MC: "1.21.1", Build: "0.16.14", JavaMajor: 21, XmxMB: 4096, LaunchTarget: "jar:" + launcher},
+		Dir:      dir, Console: newConsole(),
+	}
+	tk, _ := m.Tasks.New("导入服务端", append(slices.Clone(createSteps), serverImportSteps[0]))
+	if err := applyServerPack(context.Background(), tk, len(createSteps), pack, CreateReq{Name: "fabric", XmxMB: 4096, Port: 25592, EULA: true}, i); err != nil {
+		t.Fatal(err)
+	}
+	log := strings.Join(tk.Snapshot().Log, "\n")
+	if !strings.Contains(log, "包里没写加载器版本，用的是推荐版本 0.16.14") || strings.Contains(log, "按包里写明的版本") {
+		t.Errorf("收尾日志应说用的是推荐版本：\n%s", log)
 	}
 }

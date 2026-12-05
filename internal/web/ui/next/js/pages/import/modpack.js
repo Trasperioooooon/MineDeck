@@ -378,9 +378,13 @@ export function mountModpack(ctx) {
       // 摘要与文件列表
       const flist = h("div", { class: "imp-flist" });
       if (s.format === "server" && s.installCore) {
+        // 只有 Fabric 可以不写加载器版本：这时装的是包里写明的 Minecraft 版本下的推荐版本
+        const how = s.loader
+          ? "导入时将按包内声明的版本下载并安装"
+          : `导入时将按包内声明的 Minecraft 版本下载并安装推荐版本的 ${coreLabel(s.core)}`;
         flist.appendChild(h("div", {
           class: "imp-fitem",
-          text: `压缩包内未附带 ${[coreLabel(s.core), s.loader].filter(Boolean).join(" ")}，导入时将按包内声明的版本下载并安装（需联网）`,
+          text: `压缩包内未附带 ${[coreLabel(s.core), s.loader].filter(Boolean).join(" ")}，${how}（需联网）`,
         }));
       }
       if (s.format === "server" && Array.isArray(s.files) && s.files.length) {

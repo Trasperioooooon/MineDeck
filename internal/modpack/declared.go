@@ -32,7 +32,7 @@ type Declared struct {
 func (d Declared) Unsupported() error {
 	switch {
 	case d.Quilt:
-		return quiltUnsupported()
+		return quiltPackUnsupported()
 	case d.OldNeo:
 		return oldNeoUnsupported(d.MC, d.Loader)
 	}
@@ -75,6 +75,9 @@ func declaredOf(mc, loader, version string) (Declared, bool) {
 	case "forge":
 		d.Core = mcsrc.CoreForge
 	case "neoforge":
+		if version == "" {
+			return Declared{}, false // 和 Forge 一样没写全：DeclaredCore 再看 manifest.json
+		}
 		// 1.20.1 那一代装出来的是 net/neoforged/forge，下载和找启动文件都对不上，收下的话要等下载、跑安装器几分钟以后才失败
 		if versionLess(mc, mcsrc.NeoFloor) {
 			d.OldNeo = true

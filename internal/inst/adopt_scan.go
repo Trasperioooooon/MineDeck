@@ -990,9 +990,13 @@ func uninstalledPackErr(dir string) error {
 		return nil
 	}
 	what := coreNameOf(d.Core) + " " + coreVersionText(d.MC, d.Loader)
+	how := "MineDeck 会按包里写明的版本把加载器装好"
+	if d.Loader == "" { // 只有 Fabric 可以不写加载器版本（modpack.DeclaredCore）
+		how = "MineDeck 会按包里写明的 Minecraft 版本装上推荐版本的 " + coreNameOf(d.Core)
+	}
 	return fmt.Errorf("这个文件夹是只带启动脚本的服务端包，%s 还没有装进来，所以没有能启动的文件。接管不会替你安装加载器："+
-		"请到「新建服务器 → 导入整合包」选这个包原来的压缩包，MineDeck 会按包里写明的版本把加载器装好；"+
-		"压缩包不在了的话，先运行文件夹里的启动脚本（start.bat）把加载器装好，再来接管", what)
+		"请到「新建服务器 → 导入整合包」选这个包原来的压缩包，%s；"+
+		"压缩包不在了的话，先运行文件夹里的启动脚本（start.bat）把加载器装好，再来接管", what, how)
 }
 
 // noServerErr 文件夹里没找到服务端时的报错：下一层有像服务器的文件夹就点出来（常见的是选到了上一层）。
