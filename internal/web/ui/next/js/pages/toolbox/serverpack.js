@@ -674,7 +674,7 @@ export function mountServerPack(ctx) {
       class: "tb-tbtn",
       text: "跳过验证",
       "data-tip": "不进行开服验证，直接生成服务端包",
-      onclick: () => { if (!busy()) { st.step = 3; renderStep(); } },
+      onclick: () => { if (!busy()) toStep(3); },
     });
     const strip = h("div", { class: "tb-strip" }, msgEl, h("span", { class: "tb-sp" }), running ? null : skip);
     panel.append(left, right, strip);
@@ -862,26 +862,32 @@ export function mountServerPack(ctx) {
     if (st.err && st.step > 0) setMsg(st.err.text, st.err.raw);
   }
 
+  // 换一步：上一步底条里的那句报错不跟过去
+  function toStep(n) {
+    st.step = n;
+    st.err = null;
+    renderStep();
+  }
+
   function handleBack() {
     if (st.taskId) return;
     if (st.step === 0) {
       router.go("/toolbox");
       return;
     }
-    st.step -= 1;
-    renderStep();
+    toStep(st.step - 1);
   }
 
   function handleNext() {
     if (busy()) return;
     const v = st.view;
     if (st.step === 0) {
-      if (v && v.state === "ready") { st.step = 1; renderStep(); }
+      if (v && v.state === "ready") toStep(1);
       return;
     }
-    if (st.step === 1) { st.step = 2; renderStep(); return; }
+    if (st.step === 1) { toStep(2); return; }
     if (st.step === 2) {
-      if (verified()) { st.step = 3; renderStep(); return; }
+      if (verified()) { toStep(3); return; }
       if (st.eula) startVerify();
       return;
     }
@@ -908,7 +914,10 @@ export function mountServerPack(ctx) {
     await loadView();
     if (destroyed || !st.view) { renderStep(); return; }
     const v = st.view;
-    if (v.state === "ready") restorePlan();
+    if (v.state === "ready") {
+      restorePlan();
+      savePlan(); // 还原出来的才是现在的选择：不改就再跑任务、中途离开时，回来别被更早记下的盖掉
+    }
     if (v.busy && v.taskId) {
       watchTask(v.taskId, v.busy);
       st.step = v.busy === "verify" ? 2 : v.busy === "build" ? 3 : 0;

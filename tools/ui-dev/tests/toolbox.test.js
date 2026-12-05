@@ -546,6 +546,52 @@ module.exports = {
     t.eq(await page.locator('.tb-spopts .k-sw-row:has-text("去除光影") .k-sw').getAttribute("aria-checked"), "false", "改过的净化选项还原了");
   },
 
+  "整合包转服务端包：回来按记录还原以后再跑任务、中途又离开，回来不被更早记下的选择盖掉": async t => {
+    const page = await t.open("#/toolbox/serverpack");
+    const next = () => page.click(".tb-nav .wbtn-next");
+    const back = () => page.click(".tb-nav .wbtn-back");
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "两回.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    await page.click('.tb-sprow[data-file="jei-1.20.1-15.3.0.jar"] .k-sw'); // 选择 A
+    await next();
+    await page.click('.tb-sp3 .tb-tbtn:has-text("跳过验证")');
+    await next();
+    await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "按 A 生成", 15000);
+    await back();
+    await back();
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "退回第 2 步");
+    await page.click('.tb-sprow[data-file="tooltipfix-1.1.1.jar"] .k-sw'); // 改成 B，没再跑任务
+
+    await spLeaveAndBack(t, page);
+    await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "回来按生成记录还原成 A、停在第 4 步");
+    await back();
+    await t.until(() => page.locator(".tb-sp3").isVisible(), "到第 3 步");
+    await page.click("#sp-eula .k-sw");
+    await next();
+    await t.until(() => page.locator(".tb-sp3 .tb-spprog").isVisible(), "按 A 验证中");
+    await spLeaveAndBack(t, page);
+    await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "回来接着看、验证跑完", 15000);
+    t.eq(await page.locator('.tb-sp3 .tb-wrow:has-text("验证结果不再对应")').count(), 0, "验证跑的是 A，回来以后的选择也该是 A");
+  },
+
+  "整合包转服务端包：第 3 步磁盘余量和后端一个口径，剩的比 verifyNeed 少就标红": async t => {
+    const need = 734003200 + 2147483648 + 268435456; // 仿真后端的 verifyNeed：产物 + 2 GiB + diskguard 的 256 MiB
+    await t.state({ toolbox: { spCacheFree: need - 1 } });
+    const page = await t.open("#/toolbox/serverpack");
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "余量.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-sp3 .tb-spdisk.is-bad").isVisible(), "剩的比 verifyNeed 少一点也该标红");
+    await t.state({ toolbox: { spCacheFree: need } });
+    await page.reload(); // 余量是进页时读的
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "刷新以后回到第 2 步");
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-sp3 .tb-spdisk").isVisible(), "到第 3 步");
+    t.eq(await page.locator(".tb-sp3 .tb-spdisk.is-bad").count(), 0, "剩的正好够时不标红");
+  },
+
   "整合包转服务端包：开服验证没跑完时第 3 步说没能完成、原文进复制，旧结果不再显示，还能再验证": async t => {
     const page = await t.open("#/toolbox/serverpack");
     const next = () => page.click(".tb-nav .wbtn-next");
@@ -601,6 +647,11 @@ module.exports = {
     t.ok(await page.locator(`${jei}.is-off`).isVisible() && await page.locator(`${jei} .tb-ftag`).isVisible(), "刚才改的模组开关还在");
     t.ok(await page.locator("#sp-trust").isVisible(), "还能再点一次信任并重新下载");
     t.eq(Object.keys(t.mock.state.toolbox.sp.sessions).length, 1, "会话不该被删掉");
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-sp3").isVisible(), "到第 3 步");
+    t.eq(((await page.locator(".tb-sp3 .tb-msg").textContent()) || "").trim(), "", "换一步以后底条不再挂着那句报错");
+    await page.click(".tb-nav .wbtn-back");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "回到第 2 步");
 
     await page.click("#sp-trust");
     await t.until(() => page.locator(".tb-sp1 .tb-spprog").isVisible(), "再点一次又重新分析");
