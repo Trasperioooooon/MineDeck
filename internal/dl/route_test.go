@@ -330,6 +330,31 @@ func TestSlowSwitchResumesWithHash(t *testing.T) {
 	}
 }
 
+// 一个下载站因为太慢被换掉以后，接下来的文件先不从它下（12-05 日本实测：BMCLAPI 给依赖库每秒十几 KB，每个文件都先等 15 秒再换太慢）。
+func TestSlowHostDemotedForNextFile(t *testing.T) {
+	quickRoutes(t)
+	data, sum := randomData(t, 1<<20)
+	var slowLog, fastLog reqLog
+	slow := serveSlow(&slowLog, data, 8<<10, 20*time.Millisecond)
+	defer slow.Close()
+	fast := serveFast(&fastLog, data, 0)
+	defer fast.Close()
+	dir := t.TempDir()
+	urls := []string{slow.URL + "/f", fast.URL + "/f"}
+	var switched int
+	for i := range 2 {
+		dest := filepath.Join(dir, "f"+strconv.Itoa(i)+".bin")
+		if err := Fetch(context.Background(), Request{URLs: urls, Dest: dest, SHA1: sum,
+			OnSwitch: func(string, string, int64) { switched++ }}, nil); err != nil {
+			t.Fatal(err)
+		}
+		checkFile(t, dest, data)
+	}
+	if switched != 1 || len(slowLog.all()) != 1 {
+		t.Fatalf("第二个文件应直接从快的下、不再先在慢的上面等：换了 %d 次，慢的收到 %v", switched, slowLog.all())
+	}
+}
+
 // 没有校验值的文件换线路以后从头下（新线路收到的是不带 Range 的整份请求）。
 // 原线路给了 ETag 也一样：.part.etag 只认原来那个地址，换了地址不能拿它续（拼出来的文件没法核对）。
 func TestSlowSwitchRestartsWithoutHash(t *testing.T) {

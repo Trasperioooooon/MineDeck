@@ -4,7 +4,8 @@ package dl
 //
 //  1. 连不上的下载站不让每个文件都干等。连接超时设短（dialTimeout）；一个下载站连接没建立起来，就在内存里记一段时间（hostDownFor），
 //     之后的下载把它排到候选地址的最后（只是往后排，不拿掉：它可能是唯一的地址，也可能过一会儿就好了）。
-//     大陆实测 maven.neoforged.net 是连接一直建立不起来，36 次全部超时。
+//     大陆实测 maven.neoforged.net 是连接一直建立不起来，36 次全部超时。下载中因为太慢被换掉的下载站（B5-40）也记一阵
+//     （hostSlowFor），之后的文件把它排在正常的后面、连不上的前面。
 //  2. 「自动」线路在下载之前测一下速（B5-39）。对这次的几个候选地址同时发一个只要前 64 KB 的请求，最多等 2.5 秒，按快慢重排。
 //     结果只记在内存里，同一个下载站 30 分钟内不重测（一个字节都没拿到的记 5 分钟）。只有调用方设了 Request.Probe 才测：
 //     线路选「自动」、而且是值得测的大文件（原版服务端、安装器、Java、模组、软件更新）；依赖库和版本列表按 B5-41 固定 BMCLAPI 在前，不测。
@@ -31,6 +32,9 @@ var (
 	dialTimeout = 6 * time.Second
 	// hostDownFor 一个下载站连接没建立起来以后，多久之内把它排到候选地址的最后。
 	hostDownFor = 10 * time.Minute
+	// hostSlowFor 一个下载站下着下着太慢、被换掉以后（B5-40），多久之内后面的文件不再先从它下
+	// （排在正常的后面、连不上的前面）。12-05 在日本实测：BMCLAPI 给依赖库只有每秒十几 KB，每个文件都先等 15 秒再换太慢。
+	hostSlowFor = 5 * time.Minute
 
 	// probeTTL 一个下载站测过速以后，多久之内直接用这次的结果。
 	probeTTL = 30 * time.Minute
@@ -52,6 +56,7 @@ func newDialer() *net.Dialer {
 var (
 	downMu    sync.Mutex
 	downUntil = map[string]time.Time{}
+	slowUntil = map[string]time.Time{} // 刚因为太慢被换掉的下载站，也归 downMu 管
 )
 
 // hostKey 地址的主机部分（带端口，小写），解析不了是空串。
@@ -90,6 +95,35 @@ func markDown(host string) {
 	downMu.Lock()
 	downUntil[host] = time.Now().Add(hostDownFor)
 	downMu.Unlock()
+}
+
+// markSlow 记下这个下载站刚因为太慢被换掉了（见 hostSlowFor）。
+func markSlow(host string) {
+	if host == "" {
+		return
+	}
+	downMu.Lock()
+	slowUntil[host] = time.Now().Add(hostSlowFor)
+	downMu.Unlock()
+}
+
+// hostSlow 这个地址所在的下载站是不是刚因为太慢被换掉过。
+func hostSlow(raw string) bool {
+	h := hostKey(raw)
+	if h == "" {
+		return false
+	}
+	downMu.Lock()
+	defer downMu.Unlock()
+	until, ok := slowUntil[h]
+	if !ok {
+		return false
+	}
+	if time.Now().After(until) {
+		delete(slowUntil, h)
+		return false
+	}
+	return true
 }
 
 func clearDown(host string) {
@@ -140,24 +174,27 @@ func noteReachable(rawURL string, resp *http.Response) {
 	}
 }
 
-// demoteDown 把最近连不上的下载站排到最后，其余的先后不变。一个都不拿掉。
+// demoteDown 把最近连不上的下载站排到最后，刚因为太慢被换掉的排在它们前面，其余的先后不变。一个都不拿掉。
 func demoteDown(urls []string) []string {
 	if len(urls) < 2 {
 		return urls
 	}
 	up := make([]string, 0, len(urls))
-	var down []string
+	var slow, down []string
 	for _, u := range urls {
-		if HostDown(u) {
+		switch {
+		case HostDown(u):
 			down = append(down, u)
-		} else {
+		case hostSlow(u):
+			slow = append(slow, u)
+		default:
 			up = append(up, u)
 		}
 	}
-	if len(down) == 0 {
+	if len(slow)+len(down) == 0 {
 		return urls
 	}
-	return append(up, down...)
+	return append(append(up, slow...), down...)
 }
 
 // ---------- 测速 ----------
@@ -289,6 +326,7 @@ func rankByProbe(ctx context.Context, client *http.Client, urls []string) []stri
 func resetRouteState() {
 	downMu.Lock()
 	downUntil = map[string]time.Time{}
+	slowUntil = map[string]time.Time{}
 	downMu.Unlock()
 	probeMu.Lock()
 	probeCache = map[string]probeEntry{}

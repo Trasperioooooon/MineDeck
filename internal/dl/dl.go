@@ -207,6 +207,7 @@ func Fetch(ctx context.Context, r Request, prog Progress) error {
 			if errors.As(err, &sw) {
 				// 换线路不是失败：不记进失败汇总、不调 OnRetry。新线路马上接着下，原线路留在这一轮的最后，新线路也不行时再回来
 				switches++
+				markSlow(hostKey(sw.from)) // 后面的文件先不从它下（见 route.go 的 hostSlowFor）
 				if r.OnSwitch != nil {
 					r.OnSwitch(shortURL(sw.from), shortURL(sw.to), int64(sw.speed))
 				}
