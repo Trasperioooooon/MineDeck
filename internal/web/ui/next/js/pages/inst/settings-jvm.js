@@ -30,6 +30,8 @@ const LOG4J_FIX = [
   "-Dlog4j2.formatMsgNoLookups=true",
   "-Dlog4j.configurationFile=log4j2_112-116.xml",
   "-Dlog4j.configurationFile=log4j2_17-111.xml",
+  "-Dlog4j.configurationFile=log4j2_112-116_craftbukkit.xml",
+  "-Dlog4j.configurationFile=log4j2_17-111_craftbukkit.xml",
 ];
 const MEM_FLAG = /^-(Xmx|Xms|XX:(MaxHeapSize|InitialHeapSize|MinHeapSize)(=|$))/i;
 const JADD_TIP = "添加参数（以空格分隔可一次添加多项）";

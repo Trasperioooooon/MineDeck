@@ -25,7 +25,8 @@ import (
 //   - user_jvm_args.txt（只有 Forge / NeoForge）：内存由 MineDeck 管，原来的另存为 user_jvm_args.before-minedeck.txt，
 //     里面别的 JVM 参数带到自定义 JVM 参数里
 //   - eula.txt：原来没同意过、这次用户勾了同意时才写
-//   - log4j2_112-116.xml、log4j2_17-111.xml：1.12 ~ 1.16.5、1.7 ~ 1.11.2 的 log4shell 缓解配置，和新建时一样
+//   - log4j2_112-116.xml、log4j2_17-111.xml：1.12 ~ 1.16.5、1.7 ~ 1.11.2 的 log4shell 缓解配置，和新建时一样；
+//     Spigot、老构建的 Paper 这类 CraftBukkit 系服务端写的是 MineDeck 自带的 log4j2_112-116_craftbukkit.xml、log4j2_17-111_craftbukkit.xml
 //   - server.properties 的 server-port：只在请求里的端口和文件里的不一样时改这一项（原来的端口和 MineDeck 里别的服务器撞了，
 //     界面默认换了一个，可用性走查 R08），别的项的值不变（存回去时非 ASCII 的字照 MineDeck 保存设置的一贯做法写成 \uXXXX）
 //
@@ -449,7 +450,7 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 		touched = append(touched, "user_jvm_args.txt", jvmArgsBackup)
 	}
 	if kind != mcsrc.KindProxy {
-		touched = append(touched, "eula.txt", log4jXML, log4jXML17)
+		touched = append(touched, "eula.txt", log4jXML, log4jXML17, log4jXMLCB, log4jXML17CB)
 	}
 	// 接管的是一个没建完的文件夹（带创建记号）：动手之前先去掉记号，失败时和别的文件一起放回去。不去的话，写完 instance.json、
 	// 还没单独登记时程序没了，下次启动会把它当成「登记写到一半」，把上一层补记成扫描根（promoteCreatedRoots）。

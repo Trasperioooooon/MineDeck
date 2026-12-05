@@ -21,6 +21,7 @@ import (
 //     （见 promoteCreatedRoots）。
 //   - log4j2_112-116.xml、log4j2_17-111.xml 是老版本的日志配置：MineDeck 看到这个文件在，就给启动参数加上对它的引用；
 //     老版本 log4j 的配置文件能跑脚本、能发 JNDI 请求，和 JVM 参数是同一类东西。只用官方下载的那份。
+//     两份 *_craftbukkit.xml 是 MineDeck 自带的（见 log4j_craftbukkit.go），同理只用 MineDeck 自己写的那份。
 //   - gameai.json、gameai-state.json 是游戏内 AI 的设置和记账（谁能用、用了多少）：花的是这台电脑主人的钱，不能由包来定。
 //   - 导入待决清单.txt 是整合包导入时没装上的文件的说明（给人看的那份，MineDeck 读的那份在 .minedeck/ 下面，见 pendingstore.go）：
 //     别人给的包带一份进来，就能冒充「这台服务器还缺哪些文件、去哪下」。
@@ -29,6 +30,8 @@ var controlRoot = map[string]bool{
 	"run.bat": true, "run.before-minedeck.bat": true, "user_jvm_args.txt": true,
 	"log4j2_112-116.xml": true,
 	"log4j2_17-111.xml":  true,
+	log4jXMLCB:           true,
+	log4jXML17CB:         true,
 	"gameai.json":        true, "gameai-state.json": true,
 	PendingReportFile: true,
 }

@@ -23,7 +23,7 @@ const testManifest = `{"latest":{"release":"1.20.1","snapshot":"1.20.1"},"versio
 {"id":"1.21.1","type":"release"},
 {"id":"1.20.1","type":"release"},{"id":"1.19","type":"release"},{"id":"1.18.1","type":"release"},{"id":"1.18","type":"release"},
 {"id":"1.17.1","type":"release"},{"id":"1.17","type":"release"},{"id":"1.16.5","type":"release"},
-{"id":"1.12.2","type":"release"},{"id":"1.12","type":"release"},{"id":"1.11.2","type":"release"},{"id":"1.8.9","type":"release"},
+{"id":"1.12.2","type":"release"},{"id":"1.12","type":"release"},{"id":"1.11.2","type":"release"},{"id":"1.9","type":"release"},{"id":"1.8.9","type":"release"},
 {"id":"1.7.10","type":"release"},{"id":"1.7","type":"release"},{"id":"1.6.4","type":"release"}]}`
 
 func fakeJavaBin() string {
@@ -314,12 +314,12 @@ func TestPreviewSettingsDoesNotHoldProcLockDuringJarCheck(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
-	oldCheck := checkLog4jSelfFixed
-	t.Cleanup(func() { checkLog4jSelfFixed = oldCheck })
-	checkLog4jSelfFixed = func(string, string) bool {
+	oldCheck := checkLog4jJar
+	t.Cleanup(func() { checkLog4jJar = oldCheck })
+	checkLog4jJar = func(string, string) log4jJarView {
 		once.Do(func() { close(entered) })
 		<-release
-		return false
+		return log4jJarView{}
 	}
 
 	i := &Instance{

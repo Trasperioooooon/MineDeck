@@ -143,7 +143,7 @@ func (m *Manager) startInstance(i *Instance) error {
 		return err
 	}
 	// log4shell 防护和现在的做法对不上的（程序启动时那一遍没做成，或者之后才看得出来）：该摘的引用当场摘掉，
-	// 要下载的说一声、后台再试，做成了下次启动生效（见 log4j_migrate.go）
+	// CraftBukkit 系该换成、补上自带那份的当场换上（不用下载），要下载官方配置的说一声、后台再试，做成了下次启动生效（见 log4j_migrate.go）
 	m.log4jBeforeStartLocked(i)
 
 	args := launchArgs(i)

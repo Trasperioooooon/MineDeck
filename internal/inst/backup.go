@@ -20,6 +20,7 @@ import (
 	"minedeck/internal/errhint"
 	"minedeck/internal/events"
 	"minedeck/internal/linkmode"
+	"minedeck/internal/mcsrc"
 	"minedeck/internal/zipguard"
 )
 
@@ -326,10 +327,95 @@ func backupLease(name string) (*diskguard.Lease, error) {
 	return diskguard.Acquire(context.Background(), dir, diskguard.Options{AllowUnknown: true})
 }
 
-// saveConfirmWait 热备时发出 save-all flush 以后，等服务端说保存完了等多久（测试里改短）。
+// saveConfirmWait 热备时发出 save-all flush（1.9 以前是 save-all）以后，等服务端说保存完了等多久（测试里改短）。
 var saveConfirmWait = 15 * time.Second
 
-// savedLine 这一行是不是服务端保存完成的确认。1.13 起是「Saved the game」，更早的版本（最低支持的 1.12.2）是「Saved the world」。
+// hotSaveCommand 热备时让服务端存盘的命令；plain 为 true 时发的是不带 flush 的 save-all，确认以后还要等存档文件写完（waitRegionQuiet）。
+//
+// 1.9 以前的 CraftBukkit 系（Spigot、Paper）收到 save-all flush 会一直刷「ThreadedAnvilChunkStorage (world): All chunks are saved」、
+// 卡住主线程，一分钟后被 Spigot 的看门狗关掉，日志一分钟写上千万行（2026-12-05 在 Spigot 1.8.8、Paper 1.8.8-445 上实测，
+// 用它们自带的日志配置也一样）；原版 1.8.9 发 flush 没事，Forge 1.7.10 也一直这么发。A02 修好以后这类服务器的状态会变成运行中，
+// 热备才碰得上。所以只有 1.9 以前、看得出是 CraftBukkit 系的改发 save-all；paperclip 还没生成过服务端的（这段版本的 Paper
+// 都是 CraftBukkit 系）、看不出是什么服务端的也改发：flush 发错了服务器会被关掉，save-all 发错了只是要多等一会儿。
+// 1.9 起、版本判断不了的（只看本地清单）照旧 save-all flush。
+func hotSaveCommand(s Settings, dir string) (cmd string, plain bool) {
+	if ge, ok := mcsrc.NewerOrEqualCached(s.MC, "1.9"); !ok || ge {
+		return "save-all flush", false
+	}
+	if j, known := runningServerJar(dir, s.LaunchTarget); known && !j.craftBukkit {
+		return "save-all flush", false // 原版、Forge 这类
+	}
+	return "save-all", true
+}
+
+// 不带 flush 的 save-all 只是把区块交给服务端的后台线程去写，确认语出来的时候可能还没写完：等世界里的 region 文件
+// 连续 regionQuiet 这么久不再变（个数、大小、修改时间），最多等 regionQuietMax（都是变量：测试里改短）。
+var (
+	regionQuiet    = 2 * time.Second
+	regionQuietMax = 60 * time.Second
+	regionPoll     = 250 * time.Millisecond
+)
+
+// waitRegionQuiet 等这几个世界目录（相对 dir）里的 region 文件不再变；等到了返回 true，等满 regionQuietMax 还在变返回 false。
+// region 文件夹读不出来（regionStamp 回了错误）就不等了，把错误交回去：看不到文件就没法知道写完了没有，等满也白等。
+func waitRegionQuiet(dir string, worlds []string) (bool, error) {
+	deadline := time.Now().Add(regionQuietMax)
+	last, err := regionStamp(dir, worlds)
+	if err != nil {
+		return false, err
+	}
+	since := time.Now()
+	for time.Now().Before(deadline) {
+		time.Sleep(regionPoll)
+		cur, err := regionStamp(dir, worlds)
+		if err != nil {
+			return false, err
+		}
+		if cur != last {
+			last, since = cur, time.Now()
+			continue
+		}
+		if time.Since(since) >= regionQuiet {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// regionStamp 世界目录里 region 文件（主世界、下界、末地三处）的个数、总大小和最晚的修改时间。
+// 文件夹按名字逐个列出来再挑 .mca，不用 filepath.Glob：实例目录、世界名里的方括号会被它当成通配符（国内老服常叫
+// 「[1.8.8]起床战争」），一个文件也找不到。没有这个文件夹的不算（没去过下界、末地）；别的读不出来回错误。
+// 大小和时间逐个 os.Stat，不用目录列表里记的：服务端开着这些文件写，Windows 上目录列表里记的大小和时间会落后。
+func regionStamp(dir string, worlds []string) ([3]int64, error) {
+	var st [3]int64
+	for _, w := range worlds {
+		for _, sub := range []string{"region", filepath.Join("DIM-1", "region"), filepath.Join("DIM1", "region")} {
+			rdir := filepath.Join(dir, w, sub)
+			ents, err := os.ReadDir(rdir)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return st, err
+			}
+			for _, e := range ents {
+				if e.IsDir() || !strings.HasSuffix(e.Name(), ".mca") {
+					continue
+				}
+				fi, err := os.Stat(filepath.Join(rdir, e.Name()))
+				if err != nil {
+					continue
+				}
+				st[0]++
+				st[1] += fi.Size()
+				st[2] = max(st[2], fi.ModTime().UnixNano())
+			}
+		}
+	}
+	return st, nil
+}
+
+// savedLine 这一行是不是服务端保存完成的确认。1.13 起是「Saved the game」，更早的版本（1.12.2，以及接管来的 1.7、1.8）是「Saved the world」。
 func savedLine(line string) bool {
 	return strings.Contains(line, "Saved the game") || strings.Contains(line, "Saved the world")
 }
@@ -402,7 +488,8 @@ func (m *Manager) createBackupWith(i *Instance, label, spare string, lease *disk
 				i.Console.Append("[MineDeck] 热备份操作结束，已恢复自动保存")
 			}
 		}()
-		if err := writeLine(p, "save-all flush"); err != nil {
+		saveCmd, plain := hotSaveCommand(i.SettingsSnapshot(), i.Dir)
+		if err := writeLine(p, saveCmd); err != nil {
 			return "", err
 		}
 		timer := time.NewTimer(saveConfirmWait)
@@ -421,6 +508,18 @@ func (m *Manager) createBackupWith(i *Instance, label, spare string, lease *disk
 				// （2026-11-14 第三轮修复的复审，发现 3）。服务器中途重启的那种作废在下面的 verify 里，不受影响
 				i.Console.Append("[MineDeck] 没有等到服务器保存完成的确认，照常备份（最后这一小段时间的改动可能没有进这份备份）")
 				flushed = true
+			}
+		}
+		if plain {
+			waited := time.Now()
+			switch quiet, err := waitRegionQuiet(i.Dir, worlds); {
+			case err != nil:
+				i.Console.Append(fmt.Sprintf("[MineDeck] 没能查看存档文件写完了没有（%v），照常备份（最后这一小段时间的改动可能没有进这份备份）", err))
+			case quiet:
+				i.Console.Append(fmt.Sprintf("[MineDeck] 1.9 以前的 Spigot、Paper 不能用 save-all flush，等存档文件写完才开始压缩（等了 %.1f 秒）",
+					time.Since(waited).Seconds()))
+			default:
+				i.Console.Append(fmt.Sprintf("[MineDeck] 等了 %d 秒存档文件还在变，照常备份（最后这一小段时间的改动可能没有进这份备份）", int(regionQuietMax/time.Second)))
 			}
 		}
 	}

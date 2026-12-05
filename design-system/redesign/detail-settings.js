@@ -723,7 +723,8 @@
       "-XX:G1MixedGCLiveThresholdPercent=90", "-XX:G1RSetUpdatingPauseTimePercent=5", "-XX:SurvivorRatio=32", "-XX:+PerfDisableSharedMem", "-XX:MaxTenuringThreshold=1",
       "-Dusing.aikars.flags=https://mcflags.emc.gs", "-Daikars.new.flags=true"];
   };
-  const LOG4J_FIX = ["-Dlog4j2.formatMsgNoLookups=true", "-Dlog4j.configurationFile=log4j2_112-116.xml", "-Dlog4j.configurationFile=log4j2_17-111.xml"]; // 同程序：套用、清空时原样留着
+  const LOG4J_FIX = ["-Dlog4j2.formatMsgNoLookups=true", "-Dlog4j.configurationFile=log4j2_112-116.xml", "-Dlog4j.configurationFile=log4j2_17-111.xml",
+    "-Dlog4j.configurationFile=log4j2_112-116_craftbukkit.xml", "-Dlog4j.configurationFile=log4j2_17-111_craftbukkit.xml"]; // 同程序：套用、清空时原样留着（后两条是 Spigot、老 Paper 用的 MineDeck 自带配置，A02）
   const MEM_FLAG = /^-(Xmx|Xms|XX:(MaxHeapSize|InitialHeapSize|MinHeapSize)=)/i; // 同后端 jvmMemoryPrefixes
 
   const JV = {};
