@@ -20,6 +20,7 @@ import (
 	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
+	"minedeck/internal/winname"
 )
 
 // 重新安装核心（B5-34）：核心装坏了（安装器以 0 退出却没装完、核心文件被删或损坏）时，只重新下载核心、重跑安装器，
@@ -375,8 +376,8 @@ func planCoreSwap(newDir string, s Settings, stagedTarget string) (corePlan, err
 	for _, rel := range files {
 		to := rel
 		if single && rel == "server.jar" {
-			if cur, ok := strings.CutPrefix(s.LaunchTarget, "jar:"); ok && cleanRelFile(cur) != "" {
-				to = cleanRelFile(cur)
+			if cur := rootLaunchJar(s.LaunchTarget); cur != "" {
+				to = cur
 			} else {
 				plan.launchTarget = "jar:server.jar"
 			}
@@ -390,6 +391,22 @@ func planCoreSwap(newDir string, s Settings, stagedTarget string) (corePlan, err
 		plan.launchTarget = stagedTarget
 	}
 	return plan, nil
+}
+
+// rootLaunchJar 启动方式「jar:名字」写的是不是服务器文件夹根目录下的一个能换的 jar（只有一个 jar 的核心换进这里）：
+// 不带子目录、名字在 Windows 上能原样落下、.jar 结尾，不是 MineDeck 自己的控制文件，也不是安装器。是就返回名字，不是返回空串。
+// 交接包清单、手改坏的 instance.json 里可能写着 jar:world/level.dat 这种，不能把核心换到它上面、再把原文件删掉。
+func rootLaunchJar(launchTarget string) string {
+	cur, ok := strings.CutPrefix(launchTarget, "jar:")
+	if !ok {
+		return ""
+	}
+	c := cleanRelFile(cur)
+	if c == "" || strings.Contains(c, "/") || !winname.OK(c) || !strings.EqualFold(path.Ext(c), ".jar") ||
+		IsControlFile(c) || strings.HasSuffix(strings.ToLower(c), "installer.jar") {
+		return ""
+	}
+	return c
 }
 
 // cleanRelFile 启动方式里写的文件能不能当成服务器文件夹里的一个相对路径：不能出服务器文件夹、不能是绝对路径。不行返回空串。

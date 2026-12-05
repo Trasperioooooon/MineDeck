@@ -159,8 +159,12 @@ func TestPlanCoreSwap(t *testing.T) {
 	if p, err = planCoreSwap(d, s, "jar:server.jar"); err != nil || !maps2Equal(tos(p), map[string]string{"server.jar": "paper-1.20.1-196.jar"}) || p.launchTarget != "" {
 		t.Errorf("接管来的 Paper：%v %v %q", err, tos(p), p.launchTarget)
 	}
-	// 现在的启动方式指到服务器文件夹外面、或者不是 jar：放成 server.jar 并改用它
-	for _, cur := range []string{"jar:../other/paper.jar", "args:whatever.txt", ""} {
+	// 现在的启动方式指到服务器文件夹外面、或者不是 jar：放成 server.jar 并改用它。
+	// 不是根目录下的一个 jar 的也一样（交接包清单、手改坏的 instance.json 里可能写着）：子目录里的、不是 .jar 的、
+	// MineDeck 自己的控制文件、安装器、Windows 上落不下原样的名字，都不往上换（复审 4-7）
+	for _, cur := range []string{"jar:../other/paper.jar", "args:whatever.txt", "",
+		"jar:world/level.dat", "jar:server.properties", "jar:plugins/x.jar", "jar:.minedeck/reinstall/new/server.jar",
+		"jar:run.bat", "jar:paper.jar.", "jar:CON.jar", "jar:forge-1.20.1-47.3.0-installer.jar"} {
 		s.LaunchTarget = cur
 		if p, err = planCoreSwap(d, s, "jar:server.jar"); err != nil || !maps2Equal(tos(p), map[string]string{"server.jar": "server.jar"}) || p.launchTarget != "jar:server.jar" {
 			t.Errorf("启动方式 %q：%v %v %q", cur, err, tos(p), p.launchTarget)
