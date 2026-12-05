@@ -213,14 +213,22 @@ func TestRegionStampBracketDirs(t *testing.T) {
 
 // 1.8 的 Spigot 热备（整条路，假服务端）：发的是不带 flush 的 save-all，认到确认语以后还要等 region 文件不再变才开始压缩；
 // 原版 1.8.9 照旧 flush、不用等。
+//
+// 服务端的「后台线程」等假服务端回了保存完成才开始写（MineDeck 这时正在等存档文件写完），隔 50 毫秒写一次、一共写 regionWrites 次；
+// 写法有两种：文件变大，和原地覆写（大小不变、只有修改时间变，真服务端改写已有的扇区就是这样）。等不再变的时限调成 1 秒，
+// 比写的间隔大一个数量级。判的是：开始压缩时这些写已经全部写完，而且最后一次写（写之前记的时间）到开始压缩至少隔了这个时限。
+// 以前写协程在备份开始之前就按 600 毫秒倒计时，机器忙时还没走到等存档那一步它就写完了，「写入期间推迟压缩」根本没测到（2026-12-05 复审）。
 func TestHotBackupWaitsForRegionWrites(t *testing.T) {
+	const regionWrites = 12
 	for _, c := range []struct {
-		name  string
-		setup func(t *testing.T, dir string)
-		plain bool
+		name    string
+		setup   func(t *testing.T, dir string)
+		plain   bool
+		inPlace bool // 原地覆写：文件大小不变，只有修改时间变
 	}{
-		{"Spigot 1.8", func(t *testing.T, dir string) { plainServerJar(t, dir, "2.8.1") }, true},
-		{"原版 1.8.9", func(t *testing.T, dir string) { vanillaServerJar(t, dir) }, false},
+		{"Spigot 1.8，文件变大", func(t *testing.T, dir string) { plainServerJar(t, dir, "2.8.1") }, true, false},
+		{"Spigot 1.8，原地覆写", func(t *testing.T, dir string) { plainServerJar(t, dir, "2.8.1") }, true, true},
+		{"原版 1.8.9", func(t *testing.T, dir string) { vanillaServerJar(t, dir) }, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m, dir := tempInstance(t)
@@ -250,7 +258,7 @@ func TestHotBackupWaitsForRegionWrites(t *testing.T) {
 			t.Setenv(fakeServerEnv, "1")
 			t.Setenv(fakeSaveEnv, "world")
 			oldQuiet, oldPoll := regionQuiet, regionPoll
-			regionQuiet, regionPoll = 300*time.Millisecond, 20*time.Millisecond
+			regionQuiet, regionPoll = time.Second, 20*time.Millisecond
 			t.Cleanup(func() { regionQuiet, regionPoll = oldQuiet, oldPoll })
 			if err := m.Start("s"); err != nil {
 				t.Fatal(err)
@@ -262,29 +270,49 @@ func TestHotBackupWaitsForRegionWrites(t *testing.T) {
 					waitStatus(t, i, "stopped")
 				}
 			})
-			// 服务端「后台线程」：备份开始以后的 600 毫秒里一直在往 region 文件里写
-			var lastWrite atomic.Int64
-			stop := make(chan struct{})
-			go func() {
-				end := time.Now().Add(600 * time.Millisecond)
-				for n := 1; time.Now().Before(end); n++ {
-					select {
-					case <-stop:
-						return
-					default:
+			// 服务端「后台线程」：看到假服务端回了保存完成才开始往 region 文件里写（只有不带 flush 的要等它写完，原版不写）
+			var lastWrite atomic.Int64 // 最后一次写之前记的时间：调度慢了只会让量出来的间隔偏大，不会偏小
+			var wrote atomic.Int32
+			writeErrs := make(chan error, regionWrites)
+			stop, done := make(chan struct{}), make(chan struct{})
+			if c.plain {
+				_, lines, unsubscribe := i.Console.Subscribe()
+				t.Cleanup(unsubscribe)
+				go func() {
+					defer close(done)
+					for saved := false; !saved; {
+						select {
+						case line := <-lines:
+							saved = savedLine(line)
+						case <-stop:
+							return
+						}
 					}
-					if err := os.WriteFile(region, make([]byte, 8192+n*4096), 0o644); err == nil {
+					for n := 1; n <= regionWrites; n++ {
 						lastWrite.Store(time.Now().UnixNano())
+						if err := writeRegion(region, n, c.inPlace); err != nil {
+							writeErrs <- err
+						}
+						wrote.Add(1)
+						time.Sleep(50 * time.Millisecond)
 					}
-					time.Sleep(50 * time.Millisecond)
-				}
-			}()
-			t.Cleanup(func() { close(stop) })
+				}()
+			} else {
+				close(done)
+			}
 			var zipAt atomic.Int64
+			var wroteAtZip atomic.Int32
 			oldHook := backupHook
-			backupHook = func() { zipAt.Store(time.Now().UnixNano()) }
+			backupHook = func() { zipAt.Store(time.Now().UnixNano()); wroteAtZip.Store(wrote.Load()) }
 			t.Cleanup(func() { backupHook = oldHook })
-			if _, err := m.CreateBackup("s", "等写完"); err != nil {
+			_, err = m.CreateBackup("s", "等写完")
+			close(stop)
+			<-done
+			close(writeErrs)
+			for err := range writeErrs {
+				t.Fatalf("写 region 文件失败：%v", err)
+			}
+			if err != nil {
 				t.Fatalf("热备应当成功：%v", err)
 			}
 			log := strings.Join(i.Console.Lines(), "\n")
@@ -292,9 +320,15 @@ func TestHotBackupWaitsForRegionWrites(t *testing.T) {
 				t.Fatalf("发的命令不对（不带 flush 应为 %v）：\n%s", c.plain, log)
 			}
 			waitedNote := strings.Contains(log, "等存档文件写完才开始压缩")
-			gap := time.Duration(zipAt.Load() - lastWrite.Load())
-			if c.plain && (!waitedNote || gap < regionQuiet) {
-				t.Fatalf("要等 region 文件不再变（%v）才开始压缩：最后一次写到开始压缩隔了 %v，控制台：\n%s", regionQuiet, gap, log)
+			if c.plain {
+				gap := time.Duration(zipAt.Load() - lastWrite.Load())
+				if n := wroteAtZip.Load(); !waitedNote || n != regionWrites || gap < regionQuiet {
+					t.Fatalf("要等 region 文件不再变才开始压缩：开始压缩时写了 %d 次（共 %d 次），最后一次写到开始压缩隔了 %v（应至少 %v），控制台：\n%s",
+						n, regionWrites, gap, regionQuiet, log)
+				}
+				if fi, err := os.Stat(region); c.inPlace && (err != nil || fi.Size() != 8192) {
+					t.Fatalf("原地覆写的大小应一直是 8192：%v %v", fi, err)
+				}
 			}
 			if !c.plain && waitedNote {
 				t.Fatalf("原版照旧 flush，不用等：\n%s", log)
@@ -304,4 +338,21 @@ func TestHotBackupWaitsForRegionWrites(t *testing.T) {
 			}
 		})
 	}
+}
+
+// writeRegion 服务端往 region 文件里写第 n 次：文件变大（整份重写，每次多 4 KB），或者原地覆写（不截断，在原有的 8192 字节里
+// 改一个字节：大小不变，只有修改时间变）。
+func writeRegion(path string, n int, inPlace bool) error {
+	if !inPlace {
+		return os.WriteFile(path, make([]byte, 8192+n*4096), 0o644)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteAt([]byte{byte(n)}, int64(n*512))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
