@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -99,6 +100,23 @@ func newEnv(t *testing.T) *env {
 		}
 	}
 	return &env{servers: app.ServersDir}
+}
+
+// useTestJava 让导入的「准备 Java」直接用 TestMain 里装的测试 Java 17，不跑它的 java -version、不联网。
+// 不换的话，机器忙时那一下 java -version 可能超过 java 包的 5 秒期限，java.Resolve 就当它坏了、改去下载；
+// 测试里不许联网，导入就在准备 Java 那一步失败，盖过了用例真正要测的东西
+// （2026-12-05 全量时 TestImportDropsRuntimeSettings 的「启动文件越界」这样挂过一次）。要的不是 Java 17 时照实报错。
+func useTestJava(t *testing.T) {
+	t.Helper()
+	old := resolveJava
+	t.Cleanup(func() { resolveJava = old })
+	resolveJava = func(_ context.Context, major int, logf func(string, ...any), _ func(done, total int64)) (string, error) {
+		if major != 17 {
+			return "", fmt.Errorf("测试里只有 Java 17，导入要的是 Java %d", major)
+		}
+		logf("使用测试用的 Java 17: %s", testJava17)
+		return testJava17, nil
+	}
 }
 
 func setConfig(t *testing.T, mutate func(*app.Config)) {
