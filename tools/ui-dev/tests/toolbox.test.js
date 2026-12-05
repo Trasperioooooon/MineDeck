@@ -53,6 +53,14 @@ const PNG_64X64 = makePNG(64, 64);
 const PNG_64X32 = makePNG(64, 32);
 const PNG_128X128 = makePNG(128, 128);
 
+// 整合包转服务端包：去首页（等它真的换下了这一页）再回来，这一页是重新挂上的
+async function spLeaveAndBack(t, page) {
+  await page.evaluate(() => { location.hash = "#/"; });
+  await page.waitForSelector(".hm-hd");
+  await t.until(async () => (await page.locator(".tb-sphost").count()) === 0, "转换页应已换下");
+  await page.evaluate(() => { location.hash = "#/toolbox/serverpack"; });
+}
+
 module.exports = {
   "工具箱入口三卡、旧地址别名与点胶囊回入口": async t => {
     const page = await t.open("#/toolbox");
@@ -510,9 +518,7 @@ module.exports = {
     await t.until(() => page.locator(".tb-sp3 .tb-spprog").isVisible(), "验证中");
 
     // 验证还在跑时去首页再回来：任务没人查就不往前走，回来接着看，跑完的结果对得上刚才的选择
-    await go("#/");
-    await t.until(async () => (await page.evaluate(() => location.hash)) === "#/", "去了首页");
-    await go("#/toolbox/serverpack");
+    await spLeaveAndBack(t, page);
     await t.until(() => page.locator(".tb-sp3").isVisible(), "回来应接着看第 3 步的验证");
     await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "验证跑完显示结果", 15000);
     t.eq(await page.locator('.tb-sp3 .tb-wrow:has-text("验证结果不再对应")').count(), 0, "回来以后验证结果应仍对应刚才的选择");
@@ -538,6 +544,43 @@ module.exports = {
     await t.until(() => page.locator(".tb-sp2").isVisible(), "退回第 2 步");
     t.ok(await page.locator('.tb-sprow[data-file="jei-1.20.1-15.3.0.jar"].is-off').isVisible(), "改过的模组开关还原了");
     t.eq(await page.locator('.tb-spopts .k-sw-row:has-text("去除光影") .k-sw').getAttribute("aria-checked"), "false", "改过的净化选项还原了");
+  },
+
+  "整合包转服务端包：开服验证没跑完时第 3 步说没能完成、原文进复制，旧结果不再显示，还能再验证": async t => {
+    const page = await t.open("#/toolbox/serverpack");
+    const next = () => page.click(".tb-nav .wbtn-next");
+    const nextText = async () => (await page.locator(".tb-nav .wbtn-next").textContent()) || "";
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "装不上.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    await next();
+    await page.click("#sp-eula .k-sw");
+    await next();
+    await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "第一次验证通过", 15000);
+
+    await t.state({ toolbox: { spVerifyError: "下载 Forge 安装器失败：C:\\cache\\forge-installer.jar: connection reset by peer" } });
+    await page.click(".tb-nav .wbtn-back");
+    await page.click('.tb-sprow[data-file="tooltipfix-1.1.1.jar"] .k-sw');
+    await next();
+    await next();
+    await t.until(() => page.locator(".tb-sp3 .tb-spprog").isVisible(), "第二次验证中");
+    t.eq(await page.locator(".tb-spres.is-ok").count(), 0, "验证中不该还挂着上一次的结果");
+    const head = page.locator(".tb-sp3 .tb-spres.is-bad");
+    await t.until(() => head.isVisible(), "装核心出错时第 3 步应写出来", 15000);
+    const said = (await head.textContent()) || "";
+    t.ok(said.includes("开服验证没能完成") && !said.includes("C:\\") && !said.includes("connection"), "只写一句中文结论：" + said);
+    t.ok(await head.locator('[aria-label="复制报错信息"]').isVisible(), "原文收进「复制报错信息」");
+    t.eq(await page.locator(".tb-spres.is-ok").count(), 0, "不再显示上一次通过的结果");
+    t.ok((await nextText()).includes("开始验证"), "没跑完不算验证过，主键还是开始验证");
+
+    await spLeaveAndBack(t, page);
+    await t.until(() => page.locator(".tb-sp3 .tb-spres.is-bad").isVisible(), "回来还在第 3 步、说没能完成");
+
+    await t.state({ toolbox: { spVerifyError: "" } });
+    t.eq(await page.locator("#sp-eula .k-sw").getAttribute("aria-checked"), "false", "回到这一页 EULA 要重新同意（不记）");
+    await page.click("#sp-eula .k-sw");
+    await next();
+    await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "同样的选择再验证一次能通过", 15000);
   },
 
   "整合包转服务端包：局域网灰掉本机操作，验证不通过显示原因，改分类后标已改动": async t => {

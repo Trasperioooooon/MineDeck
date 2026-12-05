@@ -100,6 +100,8 @@ export function mountServerPack(ctx) {
   const disabledFiles = () => mods().filter(disabledOf).map(m => m.file);
   const busy = () => !!st.taskId || st.uploading;
   const matches = r => !!r && sameList(r.disabledFiles, disabledFiles()) && sameOpts(r.options, st.opts);
+  // 验证过、而且对得上现在的选择；没跑完的（带 error）不算，主键照旧是「开始验证」
+  const verified = () => { const r = st.view && st.view.verify; return !!r && !r.error && matches(r); };
   const planBody = () => ({ choices: { ...st.choices }, options: { ...st.opts } });
 
   const copyErr = raw => createCopyButton({ text: raw, label: "复制报错信息", tip: "复制报错信息" });
@@ -217,9 +219,12 @@ export function mountServerPack(ctx) {
       if (!snap.ended) return;
       if (stopPoll) { stopPoll(); stopPoll = null; }
       st.taskId = "";
-      if (snap.error && !snap.cancelled && what !== "verify") st.err = errSummary(what === "build" ? "生成服务端包失败" : "分析整合包失败", taskErr(snap));
       await loadView();
       if (destroyed) return;
+      // 验证的结论（通过、没通过、没跑完）在第 3 步的结果里说；只有连一条结果都没记下时才在底条说
+      if (snap.error && !snap.cancelled && (what !== "verify" || !(st.view && st.view.verify))) {
+        st.err = errSummary(what === "build" ? "生成服务端包失败" : what === "verify" ? "开服验证没能完成" : "分析整合包失败", taskErr(snap));
+      }
       if (what === "analyze" && st.view && st.view.state === "ready" && !snap.error) {
         st.step = 1;
       }
@@ -608,12 +613,19 @@ export function mountServerPack(ctx) {
       right.append(h("h3", { class: "tb-col-hd", text: "验证中" }), progBlock(), logBlock(st.snap?.log || []));
     } else if (r) {
       const stale = !matches(r);
-      const head = h("div", { class: "tb-spres" + (r.passed ? " is-ok" : " is-bad") },
-        h("span", { class: "tb-res-ok", html: icon(r.passed ? "check" : "warn") }),
-        h("div", { class: "tb-fm-body" },
-          h("div", { class: "tb-fm-n" }, h("span", { class: "tb-fm-nt", text: r.title || "" })),
-          r.reason ? h("div", { class: "tb-fm-why", text: r.reason, "data-tip": r.reason }) : null),
-      );
+      // 没跑完的（装核心、起进程时出错）：一句结论，原始报错收进「复制报错信息」
+      const er = r.error ? errSummary(r.title || "开服验证没能完成", { raw: r.error, hint: r.reason || "" }) : null;
+      const head = er
+        ? h("div", { class: "tb-spres is-bad", role: "alert" },
+          h("span", { class: "tb-res-ok", html: icon("warn") }),
+          h("div", { class: "tb-fm-body" }, h("div", { class: "tb-fm-n" }, h("span", { class: "tb-fm-nt", text: er.text }))),
+          copyErr(er.raw))
+        : h("div", { class: "tb-spres" + (r.passed ? " is-ok" : " is-bad") },
+          h("span", { class: "tb-res-ok", html: icon(r.passed ? "check" : "warn") }),
+          h("div", { class: "tb-fm-body" },
+            h("div", { class: "tb-fm-n" }, h("span", { class: "tb-fm-nt", text: r.title || "" })),
+            r.reason ? h("div", { class: "tb-fm-why", text: r.reason, "data-tip": r.reason }) : null),
+        );
       right.append(h("h3", { class: "tb-col-hd", text: "验证结果" }), head);
       if (stale) right.append(h("div", { class: "tb-wrow", text: "分类或选项已改动，验证结果不再对应当前选择" }));
       for (const f of r.findings || []) {
@@ -711,7 +723,7 @@ export function mountServerPack(ctx) {
       ["保留模组", String(kept)],
       ["禁用模组", String(off)],
       ["世界", st.opts.promoteWorld && (sc.worlds || []).length ? "使用整合包自带存档" : "首次启动时生成"],
-      ["开服验证", v.verify && matches(v.verify) ? (v.verify.passed ? "已通过" : "未通过") : "未验证"],
+      ["开服验证", verified() ? (v.verify.passed ? "已通过" : "未通过") : "未验证"],
     ];
     const left = h("div", { class: "tb-col" }, h("h3", { class: "tb-col-hd", text: "服务端包内容" }),
       ...facts.map(([k, val]) => h("div", { class: "tb-spfact" }, h("span", { class: "tb-spfact-k", text: k }), h("span", { class: "tb-spfact-v", text: val }))));
@@ -781,7 +793,7 @@ export function mountServerPack(ctx) {
     if (st.step === 0) {
       if (!v || v.state !== "ready") why = "请先选择整合包";
     } else if (st.step === 2) {
-      if (!(v && v.verify && matches(v.verify))) {
+      if (!verified()) {
         label = "开始验证";
         if (!st.eula) { why = "开服验证前需要同意 Minecraft EULA"; target = "#sp-eula"; }
       }
@@ -831,7 +843,7 @@ export function mountServerPack(ctx) {
     }
     if (st.step === 1) { st.step = 2; renderStep(); return; }
     if (st.step === 2) {
-      if (v.verify && matches(v.verify)) { st.step = 3; renderStep(); return; }
+      if (verified()) { st.step = 3; renderStep(); return; }
       if (st.eula) startVerify();
       return;
     }
