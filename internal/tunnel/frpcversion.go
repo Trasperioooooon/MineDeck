@@ -138,6 +138,12 @@ func (c frpcChannel) ensure(con *procutil.Console) (string, error) {
 	dir := frpcDir(c.id)
 	// 明显坏掉的先处理掉（见 frpcexe.go）；拿到锁以后才看，前一条隧道刚换好的这里就看得到
 	exe, skip, err := usableFrpc(dir, con, c.managed)
+	var kept *frpcKeptError
+	if errors.As(err, &kept) && frpcDownloadable && frpcPlat.supported() && !kept.occupies(frpcPlat.installName()) {
+		// 人放的东西不能运行（多半下错了），又没占着要装的那个名字：不动它，下载官方的放在旁边（挑的时候跳过它，见 skip）
+		con.Append(fmt.Sprintf("[MineDeck] frpc 文件夹里的 %s 不能运行，没有动它，接着自动下载%s的 frpc", kept.list(), c.name))
+		err = nil
+	}
 	if err != nil {
 		return "", err
 	}

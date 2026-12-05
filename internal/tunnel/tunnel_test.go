@@ -406,7 +406,7 @@ func TestFollowStartFailureNotedAndShown(t *testing.T) {
 	m.follow(events.Event{Type: "instance.start", Data: map[string]any{"instance": "S1"}}, func(string) string { return "starting" })
 	select {
 	case a := <-notes:
-		if a.Op != "tunnel.start" || a.Actor != "跟随服务器" || a.Err == nil || !strings.Contains(a.Err.Error(), "首次使用需手动放置樱花 frpc") ||
+		if a.Op != "tunnel.start" || a.Actor != "跟随服务器" || a.Err == nil || !strings.Contains(a.Err.Error(), "没能向樱花穿透查到 frpc 的版本和下载地址") ||
 			a.Args["id"] != tt.ID || a.Args["inst"] != "S1" || a.Args["tunnel"] != "游戏" {
 			t.Fatalf("跟随启动失败的操作记录：%+v", a)
 		}
@@ -414,14 +414,14 @@ func TestFollowStartFailureNotedAndShown(t *testing.T) {
 		t.Fatal("跟随启动失败没有记操作记录")
 	}
 	le := m.List()[0].LastError
-	if !strings.HasPrefix(le, "跟随启动失败：首次使用需手动放置樱花 frpc") || !strings.Contains(le, "文件夹后重试") || !utf8.ValidString(le) {
+	if !strings.HasPrefix(le, "跟随启动失败：没能向樱花穿透查到 frpc 的版本和下载地址") || !strings.Contains(le, "文件夹）") || !utf8.ValidString(le) {
 		t.Fatalf("卡片上的失败原因：%q", le)
 	}
 	// 手动启动失败：说法是「启动失败」，同样记下
 	if err := m.Start(tt.ID); err == nil {
 		t.Fatal("没有 frpc 时应启动失败")
 	}
-	if le := m.List()[0].LastError; !strings.HasPrefix(le, "启动失败：首次使用需手动放置樱花 frpc") {
+	if le := m.List()[0].LastError; !strings.HasPrefix(le, "启动失败：没能向樱花穿透查到 frpc 的版本和下载地址") {
 		t.Fatalf("手动启动失败的原因：%q", le)
 	}
 }

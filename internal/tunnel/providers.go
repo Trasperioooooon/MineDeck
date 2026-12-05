@@ -2,9 +2,14 @@ package tunnel
 
 import (
 	"context"
+	"crypto/md5"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -462,19 +467,163 @@ type natfrpProvider struct{}
 
 func (natfrpProvider) ID() string { return "natfrp" }
 
+// natfrpClientsAPI 樱花穿透公开的客户端下载信息：官方 API 文档（https://api.natfrp.com/docs/ 的 openapi.yaml）里的
+// GET /system/clients，security 是空的，不用登录、不带访问密钥。frpc 那一类按「系统_架构」列出每个平台的下载地址、哈希和大小，
+// 下回来的是程序本身，不是压缩包（2026-12-05 GET 核对：windows、linux、darwin 的 amd64 和 arm64 都在，
+// 文件名是 frpc_系统_架构，Windows 上带 .exe）。
+const natfrpClientsAPI = "https://api.natfrp.com/v4/system/clients"
+
+// natfrpVersionName 樱花 frpc 的版本记录（见 readFrpcStamp）。
+const natfrpVersionName = "natfrp-version.txt"
+
+// natfrpMaxSize 樱花给的 frpc 最大多大：现在各平台都在二十 MB 左右，超过这个的不像 frpc，不下载。
+const natfrpMaxSize = 256 << 20
+
+// natfrpClients /system/clients 里用到的 frpc 那一类。
+type natfrpClients struct {
+	Frpc struct {
+		Ver   string                 `json:"ver"`
+		Archs map[string]natfrpBuild `json:"archs"`
+	} `json:"frpc"`
+}
+
+// natfrpBuild 一个平台的 frpc：下载地址、哈希、大小。
+type natfrpBuild struct {
+	URL  string `json:"url"`
+	Hash string `json:"hash"`
+	Size int64  `json:"size"`
+}
+
+// natfrpChannel 樱花的 frpc 跟着 /system/clients 给的版本走（规矩见 frpcversion.go）。
+var natfrpChannel = frpcChannel{id: "natfrp", name: "樱花穿透", stamp: natfrpVersionName, managed: false,
+	latest: natfrpLatest, manual: natfrpManual}
+
+// EnsureFrpc 樱花的 frpc 以前要用户登录面板自己下、自己放（当时以为樱花没有稳定的下载地址），很多人下错了文件、平台或版本。
+// 现在照官方接口按这台设备自动下载、核对哈希，跟着樱花当前的版本换。
+// 用户自己放过的：标准名的（frpc.exe、frpc_windows_amd64.exe）和樱花当前版本的大小、哈希对得上就照用、记下版本；
+// 对不上的（旧版本、下错了）当旧的去换，换不成照用原来的。不是标准名的、文件夹是链接的不归 MineDeck 换，照用。
 func (natfrpProvider) EnsureFrpc(con *procutil.Console) (string, error) {
-	dir := frpcDir("natfrp")
-	// 这里的 frpc 是用户自己放的：半截的才删，别的拿不准的不删、报出来（见 usableFrpc）
-	if exe, _, err := usableFrpc(dir, con, false); err != nil || exe != "" {
-		return exe, err
+	return natfrpChannel.ensure(con)
+}
+
+// natfrpLatest 问樱花现在发的 frpc，挑出这台设备的那一份。
+func natfrpLatest(ctx context.Context) (frpcRelease, error) {
+	var cl natfrpClients
+	if err := dl.FetchJSONHTTPS(ctx, []string{natfrpClientsAPI}, &cl); err != nil {
+		return frpcRelease{}, err
 	}
-	// 樱花未提供稳定的直链下载 API，引导用户手动放置（一次性操作）。
-	// 放过又不见了的，多半是被杀毒软件删了（见 blocked.go）：程序分不出是没放过还是被删了，两种都说到。
-	_ = os.MkdirAll(dir, 0o755)
-	return "", fmt.Errorf(
-		"首次使用需手动放置樱花 frpc：登录 SakuraFrp 管理面板 → 软件下载 → 下载「frpc」Windows amd64 版，"+
-			"把 exe 放入 %s 文件夹后重试（仅需一次）。放过以后又不见了的，多半是被杀毒软件删了："+
-			"到 Windows 安全中心的「保护历史记录」或杀毒软件的隔离区里恢复它", dir)
+	ver := strings.TrimSpace(cl.Frpc.Ver)
+	b, ok := cl.Frpc.Archs[frpcPlat.key()]
+	if !ok {
+		return frpcRelease{}, fmt.Errorf("樱花穿透的下载列表里没有这台设备（%s）的 frpc", frpcPlat.key())
+	}
+	req, err := natfrpRequest(ver, b)
+	if err != nil {
+		return frpcRelease{}, err
+	}
+	file := frpcPlat.installName()
+	return frpcRelease{
+		ver:  ver,
+		file: file,
+		fetch: func(ctx context.Context, _ *procutil.Console) error {
+			return dl.Fetch(ctx, req, nil)
+		},
+		install: func(_ context.Context, con *procutil.Console, dir string, skip []string) (string, error) {
+			return natfrpInstall(con, req.Dest, dir, file, skip)
+		},
+		probe: func(exe string) string {
+			if natfrpSame(exe, b) {
+				return ver
+			}
+			return ""
+		},
+	}, nil
+}
+
+// natfrpRequest 核对接口给的这一项，拼出下载请求：
+//   - 地址只认 https 的，下载时的跳转也只跟 https 的；
+//   - 哈希按长度认：32 位十六进制按 MD5、64 位按 SHA-256，别的不下载。官方文档只写了「下载文件哈希值」，没写是哪种算法；
+//     2026-12-05 接口给的都是 32 位，按长度推断是 MD5（未确认）。MD5 防得住传坏、防不住有意伪造，所以地址和跳转都要 https；
+//   - 大小要有、不能太大，下回来的不能比它小；
+//   - 版本号只有字母、数字和 ._-：要拼进缓存的文件夹名。缓存的文件名用官方的叫法，不取地址里的。
+func natfrpRequest(ver string, b natfrpBuild) (dl.Request, error) {
+	if !frpcVerOK(ver) {
+		return dl.Request{}, fmt.Errorf("樱花穿透给的 frpc 版本号 %q 里有不认识的字符，不下载", ver)
+	}
+	u, err := url.Parse(strings.TrimSpace(b.URL))
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return dl.Request{}, fmt.Errorf("樱花穿透给的 frpc 下载地址不是 https 的，不下载：%s", b.URL)
+	}
+	if b.Size <= 0 || b.Size > natfrpMaxSize {
+		return dl.Request{}, fmt.Errorf("樱花穿透给的 frpc 大小不对（%d 字节），不下载", b.Size)
+	}
+	c := *dl.Client
+	c.CheckRedirect = dl.HTTPSRedirect
+	req := dl.Request{URLs: []string{u.String()}, Dest: filepath.Join(app.CacheDir, "frpc", "natfrp-"+ver, frpcPlat.installName()),
+		MinSize: b.Size, Client: &c}
+	switch h := strings.ToLower(strings.TrimSpace(b.Hash)); {
+	case len(h) == 32 && isHexString(h):
+		req.MD5 = h
+	case len(h) == 64 && isHexString(h):
+		req.SHA256 = h
+	default:
+		return dl.Request{}, fmt.Errorf("樱花穿透给的 frpc 校验值认不出来（%q），不下载", b.Hash)
+	}
+	return req, nil
+}
+
+func isHexString(s string) bool {
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+// natfrpSame 已经放着的 frpc 是不是就是樱花当前给的这一份：大小一样、哈希（算法同 natfrpRequest）对得上。不运行它。
+func natfrpSame(exe string, b natfrpBuild) bool {
+	st, err := os.Stat(exe)
+	if err != nil || st.Size() != b.Size {
+		return false
+	}
+	f, err := os.Open(exe)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	want := strings.ToLower(strings.TrimSpace(b.Hash))
+	var h hash.Hash
+	switch len(want) {
+	case 32:
+		h = md5.New()
+	case 64:
+		h = sha256.New()
+	default:
+		return false
+	}
+	if _, err := io.Copy(h, f); err != nil {
+		return false
+	}
+	return hex.EncodeToString(h.Sum(nil)) == want
+}
+
+// natfrpInstall 把下好的 frpc 从缓存放进 frpc 文件夹，用官方的文件名：同解压一样先写临时文件、设好可执行位再改名
+// （placeFile），中途失败不留半截的。放进去以后照样查一遍结构：这台设备的系统不认的删掉，连缓存一起。
+func natfrpInstall(con *procutil.Console, cache, dir, file string, skip []string) (string, error) {
+	names, err := placeFile(cache, dir, file)
+	if err != nil {
+		return "", err
+	}
+	bad, err := dropBadExtracted(con, dir, names)
+	if err != nil {
+		return "", alsoDropZip(err, cache)
+	}
+	if bad != "" {
+		return "", alsoDropZip(fmt.Errorf("樱花穿透给的 frpc 在这台设备上不能运行：%s，已经删掉", bad), cache)
+	}
+	return frpcAfterExtract(dir, names, skip, fmt.Errorf("樱花穿透的 frpc 放进文件夹以后没找到"))
+}
+
+// natfrpManual 自动下载一直不成时手动放的办法（见 frpcChannel.manual）。
+func natfrpManual(dir string) string {
+	return fmt.Sprintf("可以登录樱花穿透管理面板，在「软件下载」里下载 %s，放入 %s 文件夹", frpcPlat.installName(), dir)
 }
 
 func (natfrpProvider) Launch(t *Tunnel) ([]string, []string, error) {

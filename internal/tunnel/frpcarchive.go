@@ -257,3 +257,21 @@ func (p *flatPlacer) close(err error) {
 	}
 	p.lease.Close()
 }
+
+// placeFile 把一个文件（樱花下回来的 frpc 就是程序本身，不是压缩包）按解压的规矩放进 dir、改名叫 name（见 flatPlacer），
+// 返回放进去的文件名。同名的已经在就不放（换版本时旧的已经先挪开了）。
+func placeFile(src, dir, name string) (_ []string, err error) {
+	st, err := os.Stat(src)
+	if err != nil {
+		return nil, err
+	}
+	pl, err := newFlatPlacer(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { pl.close(err) }()
+	if err := pl.add(name, st.Size(), func() (io.ReadCloser, error) { return os.Open(src) }); err != nil {
+		return nil, err
+	}
+	return pl.finish()
+}

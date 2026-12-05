@@ -26,7 +26,7 @@ import (
 )
 
 // fullEnv 一套完整的后端，离线可跑：临时程序目录里两个停止的实例（vanilla 核心：搜索 / 安装模组在联网之前就会被拒；
-// 没有 Java：启动在起进程之前就会失败）、一条樱花隧道（启动在下载 frpc 之前就会失败）；
+// 没有 Java：启动在起进程之前就会失败）、一条樱花隧道（测试里不连外网，启动时查樱花的 frpc 下载信息就会失败）；
 // 设好了 CurseForge Key、访问密码（开着局域网访问）和 Webhook。AI 接入层用一拨号就报错的 HTTP 客户端，
 // 记下它想连的地址；Key 用真的 DPAPI 存进 secrets.json。
 type fullEnv struct {
@@ -266,7 +266,7 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"POST", "/api/tunnels", `{"provider":"natfrp","name":"樱花 3","credential":"` + sakuraKey + `","proxyId":"8,9"}`, 400, "隧道 ID 只能是数字", nil},
 		{"PUT", "/api/tunnels/" + e.tunID, `{"proxyId":"8,9"}`, 400, "隧道 ID 只能是数字", nil},
 		{"DELETE", "/api/tunnels/tun999", "", 400, "隧道不存在", nil},
-		{"POST", "/api/tunnels/" + e.tunID + "/start", "", 400, "首次使用需手动放置樱花 frpc", nil},
+		{"POST", "/api/tunnels/" + e.tunID + "/start", "", 400, "没能向樱花穿透查到 frpc 的版本和下载地址", nil},
 		{"POST", "/api/tunnels/" + e.tunID + "/stop", "", 400, "隧道未在运行", nil},
 		{"GET", "/api/tunnels/" + e.tunID + "/console", "", 200, "", nil},
 		{"POST", ip + "/start", "", 400, "找不到这台服务器用的 Java", nil},

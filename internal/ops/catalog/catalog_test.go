@@ -312,7 +312,7 @@ func TestPropsProposalFlow(t *testing.T) {
 }
 
 // 隧道跟着实例自动启停也写操作记录（测试报告第五轮）：来源 schedule、actor「跟随实例」、带实例名，失败的带上错误。
-// 这里是首次使用樱花还没放 frpc 时的跟随启动。
+// 这里是樱花还没有 frpc 时的跟随启动：测试里不连外网（见 TestMain），查樱花的下载信息马上失败。
 func TestTunnelFollowWritesOpLog(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("钥匙串还没做（D01）")
@@ -334,7 +334,7 @@ func TestTunnelFollowWritesOpLog(t *testing.T) {
 		recs, _ := reg.Log.Query(ops.Query{Inst: "生存服", Op: "tunnel."})
 		if len(recs) > 0 {
 			r := recs[0]
-			if r.Op != "tunnel.start" || r.Src != ops.SrcSchedule || r.Actor != "跟随服务器" || r.OK || !strings.Contains(r.Err, "首次使用需手动放置樱花 frpc") ||
+			if r.Op != "tunnel.start" || r.Src != ops.SrcSchedule || r.Actor != "跟随服务器" || r.OK || !strings.Contains(r.Err, "没能向樱花穿透查到 frpc 的版本和下载地址") ||
 				!strings.Contains(string(r.Args), `"id":"`+tt.ID+`"`) || !strings.Contains(string(r.Args), `"tunnel":"游戏"`) {
 				t.Fatalf("跟随启动的操作记录：%+v（args %s）", r, r.Args)
 			}

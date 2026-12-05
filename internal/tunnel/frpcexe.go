@@ -182,23 +182,24 @@ func plainDir(p string) bool {
 	return linkmode.IsPlainDir(p)
 }
 
-// usableFrpc 在 dir 里找一个能用的 frpc，明显坏掉的先处理掉。返回空串和 nil 表示没有可用的，调用方接着走原来的下载、解压或提示。
+// usableFrpc 在 dir 里找一个能用的 frpc，明显坏掉的先处理掉。返回空串和 nil 表示没有可用的，调用方接着下载、解压。
 //
 // managed 说的是这个文件夹里的 frpc 归谁管：
 //   - true（OpenFrp、自定义 frps）：frpc 是 MineDeck 自己下载、解压出来的。半截的、不是这个系统的程序的都删掉，接着重新准备。
-//   - false（樱花）：frpc 是用户自己下载、手动放进去的，MineDeck 没法替他重新下载。只有半截的（文件的开头是个程序、后面缺了，
-//     或者是空文件）才删：这样的文件确实没用了。不是这个系统的程序的（可能是下载成了网页、压缩包没解开、下错了平台，也可能是他有意放的别的东西）
-//     不删，报错里说清楚是哪个文件、怎么回事，让人自己处理；文件夹里另有能用的就用那个。
+//   - false（樱花）：以前樱花的 frpc 要用户自己下载、手动放进去，文件夹里可能有他自己的东西。只有半截的（文件的开头是个程序、
+//     后面缺了，或者是空文件）才删：这样的文件确实没用了。不是这个系统的程序的（可能是下载成了网页、压缩包没解开、下错了平台，
+//     也可能是他有意放的别的东西）不删，都不能用时返回 *frpcKeptError 说清楚是哪个文件、怎么回事；文件夹里另有能用的就用那个。
+//     调用方没被它挡着（要装的名字没被占着）时可以照样下载官方的放在旁边（见 frpcChannel.ensure）。
 //
 // 判断不了的（读不了、被占着）一律当成能用的交回去，和以前一样：启动那一步出了错另有说明（见 blocked.go）。
 // 只动 dir 里文件名像 frpc 的 exe（frpcCandidates），别的文件不碰。OpenFrp、自定义 frps 的文件夹里，自动删的只有两个标准名
 // （MineDeck 解压出来的、提示里叫人放的就是它们）：别的名字可能是人自己留着的东西，坏了也不用、不删。
 // dir 本身是链接或目录联接时一个都不删：里面的东西其实在别处，不归 MineDeck 管（2026-11-19 Codex 复审）。
 //
-// skip 是判坏了却没删的（OpenFrp、自定义 frps 文件夹里不是标准名的）：接下来解压完挑 frpc 时要跳过它们，
-// 不然解压出来的那份不见了时会又挑中它，盖掉本该报的「frpc 不见了」（A56）。
+// skip 是判坏了却没删的（OpenFrp、自定义 frps 文件夹里不是标准名的，樱花文件夹里拿不准的）：接下来解压、放好以后挑 frpc 时要跳过它们，
+// 不然排在前面的坏文件会被先挑中；解压出来的那份不见了时也会又挑中它，盖掉本该报的「frpc 不见了」（A56）。
 func usableFrpc(dir string, con *procutil.Console, managed bool) (exe string, skip []string, err error) {
-	var kept []string // 没删的坏文件：都不能用时报出来
+	var kept []keptFrpc // 没删的坏文件：都不能用时报出来
 	canDelete := plainDir(dir)
 	for _, p := range frpcCandidates(dir) {
 		name := filepath.Base(p)
@@ -221,18 +222,47 @@ func usableFrpc(dir string, con *procutil.Console, managed bool) (exe string, sk
 		case c.removed && managed:
 			con.Append(fmt.Sprintf("[MineDeck] 发现坏掉的 frpc：%s %s（多半是以前解压到一半出了错留下的）。已经删掉，现在重新准备", name, c.why))
 		case c.removed:
-			con.Append(fmt.Sprintf("[MineDeck] 发现坏掉的 frpc：%s %s（多半是复制或下载到一半断了）。已经删掉，请重新下载一份放进来", name, c.why))
+			con.Append(fmt.Sprintf("[MineDeck] 发现坏掉的 frpc：%s %s（多半是复制或下载到一半断了）。已经删掉，现在重新准备", name, c.why))
 		case managed && canDelete:
 			skip = append(skip, p) // 不是 MineDeck 放的名字：不用、不删，接着重新准备（解压出来的是标准名）
 		default:
-			kept = append(kept, fmt.Sprintf("%s（%s）", name, c.why))
+			skip = append(skip, p)
+			kept = append(kept, keptFrpc{name, c.why})
 		}
 	}
 	if len(kept) > 0 {
-		return "", skip, errhint.Wrap(fmt.Errorf("frpc 文件夹里的 %s 不能运行，可能是下载成了网页，或者下载的是压缩包、没有解开。MineDeck 没有动它；"+
-			"请把它换成从服务商下载的 frpc exe 后重试。它在这个文件夹：%s", strings.Join(kept, "、"), dir), frpcDamagedHint)
+		return "", skip, &frpcKeptError{kept: kept, dir: dir}
 	}
 	return "", skip, nil
+}
+
+type keptFrpc struct{ name, why string }
+
+// frpcKeptError 文件夹里的 frpc 都不能用，又有拿不准、没有删的（只有樱花的文件夹会这样，见 usableFrpc）。
+type frpcKeptError struct {
+	kept []keptFrpc
+	dir  string
+}
+
+// list 「文件名（原因）」，几个之间用顿号。
+func (e *frpcKeptError) list() string {
+	s := make([]string, len(e.kept))
+	for i, k := range e.kept {
+		s[i] = k.name + "（" + k.why + "）"
+	}
+	return strings.Join(s, "、")
+}
+
+func (e *frpcKeptError) Error() string {
+	return fmt.Sprintf("frpc 文件夹里的 %s 不能运行，可能是下载成了网页、下载的是压缩包没有解开，或者下错了系统。MineDeck 没有动它；"+
+		"请删掉它（或者换成能用的 frpc）以后再启动隧道，MineDeck 会自动下载。它在这个文件夹：%s", e.list(), e.dir)
+}
+
+func (e *frpcKeptError) Hint() string { return frpcDamagedHint }
+
+// occupies 拿不准的文件里有没有叫 name 的（要装的名字被它占着，就不能把下载的放进去）。
+func (e *frpcKeptError) occupies(name string) bool {
+	return slices.ContainsFunc(e.kept, func(k keptFrpc) bool { return strings.EqualFold(k.name, name) })
 }
 
 // noteFrpcChanging 查 frpc 时文件一直在变、按判断不了交回去的（见 checkFrpc），往隧道日志里说一句：

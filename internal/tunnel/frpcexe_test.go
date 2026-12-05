@@ -419,50 +419,76 @@ func TestCustomBrokenExeIsReplaced(t *testing.T) {
 	}
 }
 
-// 樱花的 frpc 是用户自己放的。半截的确实没用了，删掉、请人重新放；拿不准的（不是 Windows 程序的东西、读不了的）不删：
-// 前一种报出来让人自己处理，后一种照旧交给启动那一步。好的不动。
+// 樱花文件夹里用户自己放的 frpc。好的（就是樱花当前给的那一份）直接用；半截的确实没用了，删掉、下载官方的；
+// 拿不准的（不是 Windows 程序的东西、读不了的）不删：没占着要装的名字就下载官方的放在旁边、挑的时候跳过它，
+// 占着的报出来让人自己处理。读不了的照旧交给启动那一步（在 frpcexe_windows_test.go 里：要靠 Windows 的独占打开）。
 func TestNatfrpBrokenExe(t *testing.T) {
-	frpcTempDirs(t)
+	f := newFrpcFake(t)
+	official := append(fakeFrpcExe(), "樱花官方的"...)
+	f.sakura("0.51.0-sakura-15.1", official)
 	dir := frpcDir("natfrp")
 	exe := filepath.Join(dir, "frpc.exe")
+	installed := filepath.Join(dir, "frpc_windows_amd64.exe")
 
-	// 好的：直接用
-	writeFile(t, exe, fakeFrpcExe())
+	// 好的：直接用，不下载
+	writeFile(t, exe, official)
 	con := procutil.NewConsole()
-	if got, err := (natfrpProvider{}).EnsureFrpc(con); err != nil || got != exe || len(con.Lines()) != 0 {
+	if got, err := (natfrpProvider{}).EnsureFrpc(con); err != nil || got != exe || len(con.Lines()) != 0 || f.hitCount("/natfrp/client/") != 0 {
 		t.Fatalf("好的直接用：%s %v %q", got, err, con.Lines())
 	}
 
-	// 半截的：删掉，回到「请手动放置」
+	// 半截的：删掉，下载官方的
 	writeFile(t, exe, fakeFrpcExe()[:900])
 	got, err := (natfrpProvider{}).EnsureFrpc(con)
-	if got != "" || err == nil || !strings.Contains(err.Error(), "手动放置樱花 frpc") {
-		t.Fatalf("半截的删掉以后应请人重新放：%s %v", got, err)
+	if err != nil || got != installed || readFile(t, got) != string(official) {
+		t.Fatalf("半截的删掉以后应下载官方的：%s %v", got, err)
 	}
 	if _, serr := os.Stat(exe); !os.IsNotExist(serr) {
 		t.Fatalf("半截的应删掉：%v", serr)
 	}
-	if lines := strings.Join(con.Lines(), "\n"); !strings.Contains(lines, "发现坏掉的 frpc：frpc.exe") || !strings.Contains(lines, "请重新下载一份放进来") {
+	if lines := strings.Join(con.Lines(), "\n"); !strings.Contains(lines, "发现坏掉的 frpc：frpc.exe") || !strings.Contains(lines, "已经删掉，现在重新准备") {
 		t.Fatalf("控制台要说清楚：%s", lines)
 	}
 
-	// 拿不准的一：不是 Windows 程序的东西（下载成了压缩包）。不删，报出来
+	// 拿不准的：不是 Windows 程序的东西（下载成了压缩包）放在 frpc.exe。不删、不用，下载官方的放在旁边
+	if err := os.Remove(installed); err != nil {
+		t.Fatal(err)
+	}
 	zipLike := []byte("PK\x03\x04 用户把下载的压缩包直接改了名")
 	writeFile(t, exe, zipLike)
+	con = procutil.NewConsole()
 	got, err = (natfrpProvider{}).EnsureFrpc(con)
-	if got != "" || err == nil || !strings.Contains(err.Error(), "frpc.exe") || !strings.Contains(err.Error(), "MineDeck 没有动它") || !strings.HasSuffix(err.Error(), dir) {
-		t.Fatalf("不是程序的应报出来：%s %v", got, err)
+	if err != nil || got != installed || readFile(t, exe) != string(zipLike) {
+		t.Fatalf("拿不准的不动，下载官方的放旁边：%s %v", got, err)
 	}
-	if readFile(t, exe) != string(zipLike) {
+	if lines := strings.Join(con.Lines(), "\n"); !strings.Contains(lines, "frpc.exe（不是 Windows 程序") || !strings.Contains(lines, "没有动它") {
+		t.Fatalf("控制台要说清楚：%s", lines)
+	}
+	// 下次启动：挑的是官方的那份，不是排在前面的 frpc.exe
+	if got, err := (natfrpProvider{}).EnsureFrpc(procutil.NewConsole()); err != nil || got != installed {
+		t.Fatalf("应用官方的那份：%s %v", got, err)
+	}
+
+	// 拿不准的东西正好占着要装的名字：报出来，不下载、不动它
+	if err := os.Remove(installed); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, installed, zipLike)
+	hits := f.hitCount("")
+	got, err = (natfrpProvider{}).EnsureFrpc(procutil.NewConsole())
+	if got != "" || err == nil || !strings.Contains(err.Error(), "frpc_windows_amd64.exe") || !strings.Contains(err.Error(), "MineDeck 没有动它") ||
+		!strings.HasSuffix(err.Error(), dir) || f.hitCount("") != hits {
+		t.Fatalf("占着要装的名字的应报出来、不联网：%s %v", got, err)
+	}
+	if readFile(t, installed) != string(zipLike) {
 		t.Fatal("拿不准的不该删、不该改")
 	}
-	// 旁边另放了一份好的：用好的，那个拿不准的照旧留着
+	// 旁边另放了一份好的（不是标准名）：用好的，拿不准的照旧留着
 	other := filepath.Join(dir, "SakuraFrp_frpc_windows_amd64.exe")
 	writeFile(t, other, fakeFrpcExe())
-	if got, err := (natfrpProvider{}).EnsureFrpc(con); err != nil || got != other || readFile(t, exe) != string(zipLike) {
+	if got, err := (natfrpProvider{}).EnsureFrpc(procutil.NewConsole()); err != nil || got != other || readFile(t, installed) != string(zipLike) {
 		t.Fatalf("旁边有好的就用好的：%s %v", got, err)
 	}
-	// 拿不准的二（读不了的）在 frpcexe_windows_test.go 里：要靠 Windows 的独占打开
 }
 
 // OpenFrp 查版本那一步被跳转到 http 的地址：不跟，报错，那个 http 地址一次都没请求，也没有去下载 frpc；跳到 https 的照常跟。

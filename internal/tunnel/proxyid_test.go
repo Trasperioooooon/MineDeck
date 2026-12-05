@@ -81,8 +81,8 @@ func TestLegacyNonNumericProxyIDKeptWhenUnchanged(t *testing.T) {
 	if got := proxyIDOf(t, m, "tun1"); got != "abc" || m.List()[0].Name != "改了名" {
 		t.Fatalf("存下的应是改了名、隧道 ID 原样：%+v", m.List())
 	}
-	// 这里没有樱花的 frpc，启动的结果是「首次使用需手动放置」：说明没被隧道 ID 挡下
-	if err := m.Start("tun1"); errors.Is(err, errBadProxyID) || err == nil || !strings.Contains(err.Error(), "首次使用需手动放置樱花 frpc") {
+	// 这里没有樱花的 frpc、也连不了外网，启动的结果是「没能向樱花穿透查到」：说明没被隧道 ID 挡下
+	if err := m.Start("tun1"); errors.Is(err, errBadProxyID) || err == nil || !strings.Contains(err.Error(), "没能向樱花穿透查到 frpc 的版本和下载地址") {
 		t.Fatalf("旧数据照常去启动：%v", err)
 	}
 	if err := m.PatchOpt("tun1", Patch{Provider: twStr("openfrp"), Credential: twStr("fake-openfrp-key")}, UpdateOpts{}); !errors.Is(err, errBadProxyID) {

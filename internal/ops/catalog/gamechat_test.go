@@ -19,17 +19,21 @@ import (
 	"minedeck/internal/ai"
 	"minedeck/internal/app"
 	"minedeck/internal/chatai"
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/inst"
 	"minedeck/internal/ops"
 	"minedeck/internal/tunnel"
 )
 
 // TestMain 端到端测试把这个测试程序自己当成「java」启动，当一个假的服务器进程（见 fakeServer）。
+// 不连外网（dltest.NoInternet）：跟随启动的樱花隧道没有 frpc 时会去查樱花的下载信息、下载 frpc，测试里这一步要马上失败，
+// 不能真的连出去、下一个真的 frpc 来运行。
 func TestMain(m *testing.M) {
 	if os.Getenv("MINEDECK_FAKE_SERVER") == "1" {
 		fakeServer()
 		os.Exit(0)
 	}
+	dltest.NoInternet()
 	os.Exit(m.Run())
 }
 

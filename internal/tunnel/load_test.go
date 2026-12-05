@@ -296,8 +296,8 @@ func TestEachOperationRecoversOnItsOwn(t *testing.T) {
 	})
 	t.Run("启动", func(t *testing.T) {
 		m := setup(t)
-		err := m.Start("tun1") // 这里没有樱花的 frpc：走到「首次使用需手动放置」说明已经读回来、找到了这条隧道
-		if err == nil || errors.As(err, new(*LoadError)) || !strings.Contains(err.Error(), "首次使用需手动放置樱花 frpc") {
+		err := m.Start("tun1") // 这里没有樱花的 frpc、也连不了外网：走到「没能向樱花穿透查到」说明已经读回来、找到了这条隧道
+		if err == nil || errors.As(err, new(*LoadError)) || !strings.Contains(err.Error(), "没能向樱花穿透查到 frpc 的版本和下载地址") {
 			t.Fatalf("启动应先读回来再去找 frpc：%v", err)
 		}
 	})
@@ -361,7 +361,7 @@ func TestRecoveredLoadStillMigratesPlaintext(t *testing.T) {
 }
 
 // 跟随实例启动：开机时没读成、之后又没人打开隧道页，服务器启动时 StartBound 自己再读一次；
-// 还是没读成就什么都不拉，读成了照常去拉跟着这台服务器的隧道（这里没有樱花的 frpc，拉的结果是「首次使用需手动放置」，
+// 还是没读成就什么都不拉，读成了照常去拉跟着这台服务器的隧道（这里没有樱花的 frpc、也连不了外网，拉的结果是「没能向樱花穿透查到」，
 // 说明确实去拉了）。
 // 没读成的那次不能悄无声息（A59）：操作记录里记一条拉不起来的（不知道是哪几条隧道，只带实例名），服务器控制台里说一句。
 func TestStartBoundRetriesLoad(t *testing.T) {
@@ -410,7 +410,7 @@ func TestStartBoundRetriesLoad(t *testing.T) {
 	m.StartBound("S1")
 	select {
 	case a := <-notes:
-		if a.Op != "tunnel.start" || a.Args["id"] != "tun1" || a.Err == nil || !strings.Contains(a.Err.Error(), "首次使用需手动放置樱花 frpc") {
+		if a.Op != "tunnel.start" || a.Args["id"] != "tun1" || a.Err == nil || !strings.Contains(a.Err.Error(), "没能向樱花穿透查到 frpc 的版本和下载地址") {
 			t.Fatalf("读成以后应去拉跟随的隧道：%+v", a)
 		}
 	case <-time.After(3 * time.Second):

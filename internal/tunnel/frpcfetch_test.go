@@ -3,6 +3,7 @@ package tunnel
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -218,7 +219,7 @@ func TestExtractZipFlatStaleCleanupStaysInFolder(t *testing.T) {
 	}
 }
 
-// frpcFake 假的 OpenFrp 接口和下载源。所有请求经 rewrite 指到它（地址里的主机名留着，方便看请求的是哪儿）。
+// frpcFake 假的 OpenFrp、樱花接口和下载源。所有请求经 rewrite 指到它（地址里的主机名留着，方便看请求的是哪儿）。
 type frpcFake struct {
 	mu      sync.Mutex
 	full    string            // 接口返回的 latest_full
@@ -229,6 +230,26 @@ type frpcFake struct {
 	srv     *httptest.Server
 	// queryHook 查版本的请求回之前先调它（不拿着 mu）：测试拿它让接口挂住、或者等几个请求到齐了再一起回
 	queryHook func(r *http.Request)
+	// 樱花的 /system/clients：frpc 的版本和各平台的下载信息（键是「系统_架构」）；auths 记下每次查询带的 Authorization（应一直是空的）
+	sakuraVer   string
+	sakuraArchs map[string]map[string]any
+	auths       []string
+}
+
+// sakuraQuery 樱花查客户端下载信息的路径（natfrpClientsAPI 的路径部分）。
+const sakuraQuery = "/v4/system/clients"
+
+// sakura 让樱花接口给这台设备（frpcPlat）发 ver 这一版，内容是 body：大小、MD5 照实算，下载地址在 nya.test 下。
+func (f *frpcFake) sakura(ver string, body []byte) string {
+	path := "/natfrp/client/frpc/" + ver + "/" + frpcPlat.installName()
+	sum := md5.Sum(body)
+	f.set(func(f *frpcFake) {
+		f.sakuraVer = ver
+		f.sakuraArchs = map[string]map[string]any{frpcPlat.key(): {"title": "测试", "url": "https://nya.test" + path,
+			"hash": hex.EncodeToString(sum[:]), "size": len(body)}}
+		f.files[path] = body
+	})
+	return path
 }
 
 // newFrpcFake 起假服务器，把 runtimes、cache 指到临时文件夹。
@@ -249,12 +270,21 @@ func newFrpcFake(t *testing.T) *frpcFake {
 		f.mu.Lock()
 		hook := f.queryHook
 		f.mu.Unlock()
-		if hook != nil && r.URL.Path == "/commonQuery/get" {
+		if hook != nil && (r.URL.Path == "/commonQuery/get" || r.URL.Path == sakuraQuery) {
 			hook(r)
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.hits = append(f.hits, r.Host+r.URL.Path)
+		if r.URL.Path == sakuraQuery {
+			f.auths = append(f.auths, r.Header.Get("Authorization"))
+			b, _ := json.Marshal(map[string]any{
+				"windows": map[string]any{"ver": "3.2.0.2", "time": 1, "archs": map[string]any{}}, // 别的分类：不该被拿来当 frpc
+				"frpc":    map[string]any{"ver": f.sakuraVer, "time": 1, "archs": f.sakuraArchs},
+			})
+			_, _ = w.Write(b)
+			return
+		}
 		if r.URL.Path == "/commonQuery/get" {
 			src := make([]map[string]string, 0, len(f.sources))
 			for _, s := range f.sources {
