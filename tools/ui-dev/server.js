@@ -4856,7 +4856,10 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     });
     const entry = {
       id: tid,
-      title: isSrv ? `导入服务端 ${scan.name}` : `导入整合包 ${scan.name}（${scan.core} ${scan.mc}）`,
+      // 同 Go：现成服务端「导入服务端 名字」（importServerAsync）；只带启动脚本的服务端包带上核心和版本（importServerPackAsync），任务页刷新后封面条靠它认
+      title: isSrv
+        ? (scan.installCore ? `导入服务端 ${scan.name}（${scan.core} ${scan.mc}）` : `导入服务端 ${scan.name}`)
+        : `导入整合包 ${scan.name}（${scan.core} ${scan.mc}）`,
       kind: isSrv ? "server-in" : "modpack",
       steps: steps.map(name => ({ name, status: "done" })),
       label: "", done: 0, total: 0, ended: true, canCancel: false, canRetry: false,

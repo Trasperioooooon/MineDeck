@@ -121,6 +121,23 @@ module.exports = {
     t.ok(!first.includes("按包内声明的版本"), `不该说按包内声明的（加载器）版本：${first}`);
   },
 
+  "导入整合包：只带启动脚本的服务端包（installCore）的任务标题带核心和版本，现成服务端不带（同 Go 后端）": async t => {
+    await t.state({});
+    const post = async (p, body) => {
+      const r = await fetch(t.url(p), { method: "POST", headers: { "Content-Type": "application/json", "X-Token": "mock" }, body: JSON.stringify(body) });
+      return (await r.json()).data;
+    };
+    const titleOf = async (file, name, port) => {
+      const up = await post("/api/import/modpack/upload", { path: "D:\\packs\\" + file });
+      const created = await post("/api/import/modpack/create", { uploadId: up.uploadId, name, xmxMb: 4096, port, eula: true });
+      return (t.mock.state.taskList.find(x => x.id === created.taskId) || {}).title;
+    };
+    // 同 internal/inst/import_serverpack.go 的「导入服务端 %s（%s %s）」：任务页刷新以后封面条靠它认核心和版本
+    t.eq(await titleOf("QiQi-ServerPack.zip", "七七服", 25601), "导入服务端 QiQi-ServerPack（forge 1.20.1）", "installCore 的任务标题应带核心和版本");
+    // 同 internal/inst/import_server.go 的「导入服务端 %s」
+    t.eq(await titleOf("ready-server.zip", "现成服", 25602), "导入服务端 ready-server", "现成服务端的任务标题照旧不带括号");
+  },
+
   "导入地图存档：B3-11 启动器存档与增删目录、B3-12 版本筛选与升级确认开关、建服带 worldPlan": async t => {
     const page = await t.open("#/import/map");
     await page.waitForSelector("#imp-map-launchers");
