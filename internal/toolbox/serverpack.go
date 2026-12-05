@@ -30,6 +30,7 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/diag"
 	"minedeck/internal/diskguard"
+	"minedeck/internal/errhint"
 	"minedeck/internal/inst"
 	"minedeck/internal/modpack"
 	"minedeck/internal/serverpack"
@@ -95,6 +96,9 @@ type SPVerify struct {
 	Log           []string           `json:"log,omitempty"` // 最后几行（接口里只带 spLogShow 行，全部在 verify.log）
 	LogLines      int                `json:"logLines"`
 	Leftover      string             `json:"leftover,omitempty"` // 临时文件夹没删掉时的原因
+	// Error 没跑完（找端口、装核心、放文件、改配置、起进程时出错）时的原始报错：有它时这条不算验证过（界面照旧是「开始验证」），
+	// 页面上只说 Title、Reason，原文收进「复制报错信息」。
+	Error string `json:"error,omitempty"`
 }
 
 // SPBuild 最近一次生成的结果。
@@ -825,7 +829,7 @@ func (s *Service) VerifyServerPack(req SPVerifyReq) (SPStart, error) {
 	t, ctx := s.spTasks().New(fmt.Sprintf("开服验证 %s（%s %s）", ss.Info.Name, ss.Info.Core, ss.Info.MC), steps)
 	t.EnableCancel()
 	t.SetKind(spTaskKind)
-	s.spUpdate(ss.ID, func(x *spSession) { x.TaskID = t.ID() })
+	s.spUpdate(ss.ID, func(x *spSession) { x.TaskID, x.Verify = t.ID(), nil }) // 新一次开始，上一次的结果作废（失败、取消都不再回到它）
 	go func() {
 		v, err := s.runVerify(ctx, t, ss, plan, key, xmx, wait, req.Choices, optsOf(req.Options))
 		s.spUpdate(ss.ID, func(x *spSession) {
@@ -864,6 +868,12 @@ func (s *Service) runVerify(ctx context.Context, t *tasks.Task, ss *spSession, p
 	t.Logf("开服验证在临时文件夹里进行，验证完就删：%s", dir)
 	t.Logf("产物 %s，加上核心、依赖库和世界大约要占 %s", serverpack.FmtSize(plan.Bytes), serverpack.FmtSize(plan.Bytes+spVerifyExtra))
 	v, err := s.verifyIn(ctx, t, ss, plan, key, xmx, wait, dir, choices, opts)
+	if v == nil && err != nil && ctx.Err() == nil {
+		// 没跑完（找端口、装核心、放文件、改配置、起进程时出错）也记一条：界面照这条说没能完成，原文给「复制报错信息」，不算验证过
+		v = &SPVerify{At: time.Now(), PlanKey: key, DisabledFiles: disabledOf(ss, choices), Options: opts, Title: "开服验证没能完成",
+			Reason: errhint.FromError(err), Error: err.Error(), Log: lastLines(t.Snapshot().Log, spLogKeep)}
+		v.LogLines = len(v.Log)
+	}
 	// 停服以后（成功、失败、取消都一样）删掉临时文件夹；删不掉的记下来，程序下次启动时再清
 	if left := removeAllRetry(dir); left != "" {
 		t.Logf("⚠ 临时文件夹没删干净（%s），下次启动 MineDeck 时会再清一次", left)
@@ -936,15 +946,21 @@ func (s *Service) verifyIn(ctx context.Context, t *tasks.Task, ss *spSession, pl
 		Findings: verdict.Findings, Benign: verdict.Benign, Crash: verdict.Crash, TookSec: int(res.Took / time.Second),
 		Log: res.Lines, LogLines: res.LineCount}
 	_ = atomicfile.Write(filepath.Join(s.spWork(), ss.ID, spVerifyLog), []byte(strings.Join(res.Lines, "\r\n")), 0o644)
-	if len(v.Log) > spLogKeep {
-		v.Log = v.Log[len(v.Log)-spLogKeep:]
-	}
+	v.Log = lastLines(v.Log, spLogKeep)
 	if verdict.Passed {
 		t.Logf("✔ %s", verdict.Title)
 	} else {
 		t.Logf("✘ %s：%s", verdict.Title, verdict.Reason)
 	}
 	return v, nil
+}
+
+// lastLines 最后 n 行。
+func lastLines(lines []string, n int) []string {
+	if len(lines) > n {
+		return lines[len(lines)-n:]
+	}
+	return lines
 }
 
 // removeAllRetry 删临时文件夹；Java 刚退出时 Windows 上文件可能还占着一会儿，隔一下再试。删不掉返回原因。

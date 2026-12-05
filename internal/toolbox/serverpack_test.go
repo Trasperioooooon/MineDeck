@@ -337,6 +337,64 @@ func TestServerPackVerifyNeedMatchesCheck(t *testing.T) {
 	waitTask(t, tm, vs.TaskID)
 }
 
+// 开服验证没跑完（找端口、装核心、放文件、改配置、起进程时出错）也记一条结果：不算通过，带当时的处置和原始报错（error，界面只给
+// 「复制报错信息」，标题里不带原文），任务失败。新一次验证一开始，上一次的结果就作废：跑着的时候、取消以后都不再给旧的。
+func TestServerPackVerifyFailedToRun(t *testing.T) {
+	s, upload, tm := spEnv(t)
+	id := spReady(t, s, tm, upload)
+	install := func(_ context.Context, _ *tasks.Task, _ inst.CoreSpec, dir string) (inst.CoreInstall, error) {
+		os.MkdirAll(dir, 0o755)
+		return inst.CoreInstall{JavaPath: "java"}, nil
+	}
+	s.hooks.installCore = install
+	s.hooks.boot = func(context.Context, serverpack.BootOptions) (serverpack.BootResult, error) {
+		return serverpack.BootResult{Ready: true, Lines: []string{"Done"}, LineCount: 1}, nil
+	}
+	vs, err := s.VerifyServerPack(SPVerifyReq{SPPlanReq: SPPlanReq{Session: id}, EULA: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, vs.TaskID); sn.Err != "" {
+		t.Fatalf("第一次验证：%+v", sn)
+	}
+
+	raw := `下载 Forge 安装器失败：C:\cache\forge-installer.jar: 连接被重置`
+	s.hooks.installCore = func(context.Context, *tasks.Task, inst.CoreSpec, string) (inst.CoreInstall, error) {
+		return inst.CoreInstall{}, errors.New(raw)
+	}
+	vs, err = s.VerifyServerPack(SPVerifyReq{SPPlanReq: SPPlanReq{Session: id, Choices: map[string]bool{"zoom.jar": false}}, EULA: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, vs.TaskID); sn.Err == "" || sn.Cancelled {
+		t.Fatalf("装核心失败时任务应失败：%+v", sn)
+	}
+	v, _ := s.GetServerPack(id)
+	if r := v.Verify; r == nil || r.Passed || r.Error != raw || r.Title == "" || strings.Contains(r.Title+r.Reason, `C:\`) || len(r.DisabledFiles) != 0 {
+		t.Fatalf("没跑完的验证应记成带原始报错、不通过的一条，处置是这次的（zoom.jar 留着）：%+v", r)
+	}
+
+	s.hooks.installCore = install
+	s.hooks.boot = func(ctx context.Context, _ serverpack.BootOptions) (serverpack.BootResult, error) {
+		<-ctx.Done()
+		return serverpack.BootResult{Cancelled: true}, nil
+	}
+	vs, err = s.VerifyServerPack(SPVerifyReq{SPPlanReq: SPPlanReq{Session: id}, EULA: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.GetServerPack(id); v.Verify != nil {
+		t.Errorf("新一次验证开始后不该再给上一次的结果：%+v", v.Verify)
+	}
+	tm.Cancel(vs.TaskID)
+	if sn := waitTask(t, tm, vs.TaskID); !sn.Cancelled {
+		t.Fatalf("取消：%+v", sn)
+	}
+	if v, _ := s.GetServerPack(id); v.Verify != nil {
+		t.Errorf("取消了的验证不记结果，也不回到上一次的：%+v", v.Verify)
+	}
+}
+
 // 整合包自带的 server.properties 写了 level-name=../../x（还用续行藏了一行 server-ip）：开服验证时服务端读到的世界名
 // 是 world、只在本机听，任务日志里说一句；生成的服务端包 MineDeck 自己的导入收得下。
 func TestServerPackUnsafeLevelName(t *testing.T) {
