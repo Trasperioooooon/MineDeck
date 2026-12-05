@@ -227,207 +227,9 @@ func (m *Manager) runCreateWith(ctx context.Context, t *tasks.Task, req CreateRe
 	ctx, cancel := context.WithTimeout(parent, 90*time.Minute)
 	defer cancel()
 
-	// ---- 步骤 0：解析版本信息 ----
-	t.StartStep(0)
-	kind := mcsrc.KindOf(req.Core)
-	var meta *mcsrc.VersionMeta
-	var javaMajor int
-	if kind == mcsrc.KindProxy {
-		javaMajor = mcsrc.FixedJavaOf(req.Core)
-		t.Logf("代理端 %s 使用 Java %d", req.Core, javaMajor)
-	} else {
-		var err error
-		meta, err = mcsrc.GetVersionMeta(ctx, req.MC)
-		if err != nil {
-			return err
-		}
-		javaMajor = meta.JavaMajor
-		t.Logf("MC %s 需要 Java %d（来自官方元数据）", req.MC, javaMajor)
-	}
-
-	// ---- 步骤 1：准备 Java（本机已装 > 便携 > 下载） ----
-	t.StartStep(1)
-	javaPath, err := java.Resolve(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", javaMajor)))
+	inst, err := installCoreSteps(ctx, t, req, dir, func() error { return MkdirCreating(dir, req.Name) })
 	if err != nil {
 		return err
-	}
-	t.Logf("Java 就绪: %s", javaPath)
-
-	if err := MkdirCreating(dir, req.Name); err != nil {
-		return err
-	}
-
-	// ---- 步骤 2：下载核心 ----
-	t.StartStep(2)
-	inst := &Instance{
-		Settings: Settings{
-			Name: req.Name, Core: req.Core, MC: req.MC, Build: req.Build,
-			JavaMajor: javaMajor, JavaPath: javaPath,
-			XmxMB: req.XmxMB, XmsMB: min(1024, req.XmxMB),
-			CreatedAt:    time.Now(),
-			LanBroadcast: cloneBoolPtr(req.LanBroadcast),
-		},
-		Dir: dir, Console: newConsole(),
-	}
-	needInstaller := false
-	switch req.Core {
-	case mcsrc.CoreVanilla:
-		if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC, dir, "server.jar"); err != nil {
-			return err
-		}
-		inst.LaunchTarget = "jar:server.jar"
-
-	case mcsrc.CoreFabric:
-		installerV, err := mcsrc.FabricInstallerVersion(ctx)
-		if err != nil {
-			return err
-		}
-		loader := req.Build
-		if loader == "" || loader == "latest" {
-			loaders, err := mcsrc.FabricLoaders(ctx, req.MC)
-			if err != nil {
-				return err
-			}
-			loader = loaders[0].ID
-			for _, l := range loaders {
-				if l.Recommended {
-					loader = l.ID
-					break
-				}
-			}
-			inst.Build = loader
-		}
-		art := mcsrc.FabricServerArtifact(req.MC, loader, installerV)
-		if err := fetchToInstance(ctx, t, art, "fabric", dir, art.FileName); err != nil {
-			return err
-		}
-		// 预下载原版 server.jar 并指向之，避免 Fabric 首启时从境外源慢速下载
-		t.Logf("预下载原版服务端供 Fabric 使用")
-		if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC, dir, "server.jar"); err != nil {
-			return err
-		}
-		if err := writeFileNoHardlink(filepath.Join(dir, "fabric-server-launcher.properties"),
-			[]byte("serverJar=server.jar\n"), 0o644); err != nil {
-			return err
-		}
-		inst.LaunchTarget = "jar:" + art.FileName
-
-	case mcsrc.CoreForge:
-		art := mcsrc.ForgeInstallerArtifact(ctx, req.MC, req.Build)
-		if err := fetchToInstance(ctx, t, art, "forge", dir, art.FileName); err != nil {
-			return err
-		}
-		// 传统 Forge（<=1.16.5）和现代 Forge（>=1.17）安装器都会直连 Mojang 下载原版服务端，
-		// 预放置到其检查路径可让安装器校验哈希后跳过下载。
-		if newer117, err := mcsrc.NewerOrEqual(ctx, req.MC, "1.17"); err == nil && !newer117 {
-			t.Logf("预放置原版服务端（加速安装器）")
-			if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC,
-				dir, "minecraft_server."+req.MC+".jar"); err != nil {
-				return err
-			}
-		} else {
-			t.Logf("预放置原版服务端（加速安装器）")
-			preDest := ForgeVanillaRelPath(filepath.Join(dir, art.FileName), req.MC)
-			if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC,
-				dir, preDest); err != nil {
-				return err
-			}
-		}
-		needInstaller = true
-
-	case mcsrc.CoreNeoForge:
-		_, paths, err := mcsrc.NeoBuilds(ctx, req.MC)
-		if err != nil {
-			return err
-		}
-		art := mcsrc.NeoInstallerArtifact(ctx, req.Build, paths[req.Build])
-		if err := fetchToInstance(ctx, t, art, "neoforge", dir, art.FileName); err != nil {
-			return err
-		}
-		// 预放置原版服务端到安装器的校验路径，跳过其直连 Mojang 的大文件下载
-		t.Logf("预放置原版服务端（加速安装器）")
-		preDest := filepath.Join("libraries", "net", "minecraft", "server", req.MC, "server-"+req.MC+".jar")
-		if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC, dir, preDest); err != nil {
-			return err
-		}
-		needInstaller = true
-
-	default:
-		// 通用 jar 型核心（Paper/Purpur/Leaves/Folia/Mohist/Banner/Velocity/Waterfall）
-		art, err := mcsrc.GenericArtifact(ctx, req.Core, req.MC, req.Build)
-		if err != nil {
-			return err
-		}
-		if err := fetchToInstance(ctx, t, art, string(req.Core), dir, "server.jar"); err != nil {
-			return err
-		}
-		inst.LaunchTarget = "jar:server.jar"
-	}
-
-	// ---- 步骤 3：运行安装器（仅 Forge/NeoForge） ----
-	t.StartStep(3)
-	if needInstaller {
-		installerName := ""
-		if req.Core == mcsrc.CoreForge {
-			installerName = fmt.Sprintf("forge-%s-%s-installer.jar", req.MC, req.Build)
-		} else {
-			installerName = fmt.Sprintf("neoforge-%s-installer.jar", req.Build)
-		}
-		t.Logf("运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）...")
-		if err := runInstaller(ctx, t, javaPath, dir, installerName); err != nil {
-			return err
-		}
-		target, err := locateLaunchTarget(dir, req.Core, ctx, req.MC)
-		if err != nil {
-			return err
-		}
-		inst.LaunchTarget = target
-		t.Logf("启动目标: %s", target)
-		os.Remove(filepath.Join(dir, installerName))
-	} else {
-		t.Logf("该核心无需安装步骤，跳过")
-	}
-
-	// ---- 步骤 4：写入配置 ----
-	t.StartStep(4)
-	if kind == mcsrc.KindProxy {
-		t.Logf("代理端无需 EULA 与 server.properties，首次启动后在服务器文件夹里编辑它自带的配置文件")
-	} else {
-		if err := writeFileNoHardlink(filepath.Join(dir, "eula.txt"),
-			[]byte("# 用户已在 MineDeck 中确认同意 Minecraft EULA (https://aka.ms/MinecraftEULA)\neula=true\n"), 0o644); err != nil {
-			return err
-		}
-		props, err := LoadProps(filepath.Join(dir, "server.properties"))
-		if err != nil {
-			return err
-		}
-		props.Set("server-port", fmt.Sprintf("%d", req.Port))
-		props.Set("online-mode", strconv.FormatBool(req.OnlineMode))
-		props.Set("allow-flight", strconv.FormatBool(req.AllowFlight))
-		// 离线模式下 1.19+ 显式关闭聊天签名校验，规避代理/插件环境「无法验证安全档案」踢人
-		if !req.OnlineMode {
-			if ge, err := mcsrc.NewerOrEqual(ctx, req.MC, "1.19"); err == nil && ge {
-				props.Set("enforce-secure-profile", "false")
-			}
-		}
-		motd := req.MOTD
-		if motd == "" {
-			motd = "MineDeck 服务器"
-		}
-		props.Set("motd", motd)
-		if req.Difficulty != "" {
-			props.Set("difficulty", req.Difficulty)
-		}
-		if req.Gamemode != "" {
-			props.Set("gamemode", req.Gamemode)
-		}
-		if err := props.Save(filepath.Join(dir, "server.properties")); err != nil {
-			return err
-		}
-		// log4shell 防护（老版本）
-		if err := applyLog4jMitigation(ctx, t, inst); err != nil {
-			return err
-		}
 	}
 
 	// ---- 放地图（用已有地图开服）：在登记实例之前，失败就整台不建 ----
@@ -452,6 +254,216 @@ func (m *Manager) runCreateWith(ctx context.Context, t *tasks.Task, req CreateRe
 		}
 	}
 	return nil
+}
+
+// installCoreSteps 新建流水线的前五步（解析版本信息、准备 Java、下载核心、跑安装器、写 eula.txt 和 server.properties），
+// 返回装好的实例设置（还没登记）。prepareDir 在 Java 准备好、开始往 dir 里写之前调：新建服务器建文件夹并写创建记号，
+// 工具箱的开服验证只建文件夹（见 InstallCoreInto）。从 runCreateWith 原样搬出来，两边共用这一份。
+func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir string, prepareDir func() error) (*Instance, error) {
+	// ---- 步骤 0：解析版本信息 ----
+	t.StartStep(0)
+	kind := mcsrc.KindOf(req.Core)
+	var meta *mcsrc.VersionMeta
+	var javaMajor int
+	if kind == mcsrc.KindProxy {
+		javaMajor = mcsrc.FixedJavaOf(req.Core)
+		t.Logf("代理端 %s 使用 Java %d", req.Core, javaMajor)
+	} else {
+		var err error
+		meta, err = mcsrc.GetVersionMeta(ctx, req.MC)
+		if err != nil {
+			return nil, err
+		}
+		javaMajor = meta.JavaMajor
+		t.Logf("MC %s 需要 Java %d（来自官方元数据）", req.MC, javaMajor)
+	}
+
+	// ---- 步骤 1：准备 Java（本机已装 > 便携 > 下载） ----
+	t.StartStep(1)
+	javaPath, err := java.Resolve(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", javaMajor)))
+	if err != nil {
+		return nil, err
+	}
+	t.Logf("Java 就绪: %s", javaPath)
+
+	if err := prepareDir(); err != nil {
+		return nil, err
+	}
+
+	// ---- 步骤 2：下载核心 ----
+	t.StartStep(2)
+	inst := &Instance{
+		Settings: Settings{
+			Name: req.Name, Core: req.Core, MC: req.MC, Build: req.Build,
+			JavaMajor: javaMajor, JavaPath: javaPath,
+			XmxMB: req.XmxMB, XmsMB: min(1024, req.XmxMB),
+			CreatedAt:    time.Now(),
+			LanBroadcast: cloneBoolPtr(req.LanBroadcast),
+		},
+		Dir: dir, Console: newConsole(),
+	}
+	needInstaller := false
+	switch req.Core {
+	case mcsrc.CoreVanilla:
+		if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC, dir, "server.jar"); err != nil {
+			return nil, err
+		}
+		inst.LaunchTarget = "jar:server.jar"
+
+	case mcsrc.CoreFabric:
+		installerV, err := mcsrc.FabricInstallerVersion(ctx)
+		if err != nil {
+			return nil, err
+		}
+		loader := req.Build
+		if loader == "" || loader == "latest" {
+			loaders, err := mcsrc.FabricLoaders(ctx, req.MC)
+			if err != nil {
+				return nil, err
+			}
+			loader = loaders[0].ID
+			for _, l := range loaders {
+				if l.Recommended {
+					loader = l.ID
+					break
+				}
+			}
+			inst.Build = loader
+		}
+		art := mcsrc.FabricServerArtifact(req.MC, loader, installerV)
+		if err := fetchToInstance(ctx, t, art, "fabric", dir, art.FileName); err != nil {
+			return nil, err
+		}
+		// 预下载原版 server.jar 并指向之，避免 Fabric 首启时从境外源慢速下载
+		t.Logf("预下载原版服务端供 Fabric 使用")
+		if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC, dir, "server.jar"); err != nil {
+			return nil, err
+		}
+		if err := writeFileNoHardlink(filepath.Join(dir, "fabric-server-launcher.properties"),
+			[]byte("serverJar=server.jar\n"), 0o644); err != nil {
+			return nil, err
+		}
+		inst.LaunchTarget = "jar:" + art.FileName
+
+	case mcsrc.CoreForge:
+		art := mcsrc.ForgeInstallerArtifact(ctx, req.MC, req.Build)
+		if err := fetchToInstance(ctx, t, art, "forge", dir, art.FileName); err != nil {
+			return nil, err
+		}
+		// 传统 Forge（<=1.16.5）和现代 Forge（>=1.17）安装器都会直连 Mojang 下载原版服务端，
+		// 预放置到其检查路径可让安装器校验哈希后跳过下载。
+		if newer117, err := mcsrc.NewerOrEqual(ctx, req.MC, "1.17"); err == nil && !newer117 {
+			t.Logf("预放置原版服务端（加速安装器）")
+			if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC,
+				dir, "minecraft_server."+req.MC+".jar"); err != nil {
+				return nil, err
+			}
+		} else {
+			t.Logf("预放置原版服务端（加速安装器）")
+			preDest := ForgeVanillaRelPath(filepath.Join(dir, art.FileName), req.MC)
+			if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC,
+				dir, preDest); err != nil {
+				return nil, err
+			}
+		}
+		needInstaller = true
+
+	case mcsrc.CoreNeoForge:
+		_, paths, err := mcsrc.NeoBuilds(ctx, req.MC)
+		if err != nil {
+			return nil, err
+		}
+		art := mcsrc.NeoInstallerArtifact(ctx, req.Build, paths[req.Build])
+		if err := fetchToInstance(ctx, t, art, "neoforge", dir, art.FileName); err != nil {
+			return nil, err
+		}
+		// 预放置原版服务端到安装器的校验路径，跳过其直连 Mojang 的大文件下载
+		t.Logf("预放置原版服务端（加速安装器）")
+		preDest := filepath.Join("libraries", "net", "minecraft", "server", req.MC, "server-"+req.MC+".jar")
+		if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC, dir, preDest); err != nil {
+			return nil, err
+		}
+		needInstaller = true
+
+	default:
+		// 通用 jar 型核心（Paper/Purpur/Leaves/Folia/Mohist/Banner/Velocity/Waterfall）
+		art, err := mcsrc.GenericArtifact(ctx, req.Core, req.MC, req.Build)
+		if err != nil {
+			return nil, err
+		}
+		if err := fetchToInstance(ctx, t, art, string(req.Core), dir, "server.jar"); err != nil {
+			return nil, err
+		}
+		inst.LaunchTarget = "jar:server.jar"
+	}
+
+	// ---- 步骤 3：运行安装器（仅 Forge/NeoForge） ----
+	t.StartStep(3)
+	if needInstaller {
+		installerName := ""
+		if req.Core == mcsrc.CoreForge {
+			installerName = fmt.Sprintf("forge-%s-%s-installer.jar", req.MC, req.Build)
+		} else {
+			installerName = fmt.Sprintf("neoforge-%s-installer.jar", req.Build)
+		}
+		t.Logf("运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）...")
+		if err := runInstaller(ctx, t, javaPath, dir, installerName); err != nil {
+			return nil, err
+		}
+		target, err := locateLaunchTarget(dir, req.Core, ctx, req.MC)
+		if err != nil {
+			return nil, err
+		}
+		inst.LaunchTarget = target
+		t.Logf("启动目标: %s", target)
+		os.Remove(filepath.Join(dir, installerName))
+	} else {
+		t.Logf("该核心无需安装步骤，跳过")
+	}
+
+	// ---- 步骤 4：写入配置 ----
+	t.StartStep(4)
+	if kind == mcsrc.KindProxy {
+		t.Logf("代理端无需 EULA 与 server.properties，首次启动后在服务器文件夹里编辑它自带的配置文件")
+	} else {
+		if err := writeFileNoHardlink(filepath.Join(dir, "eula.txt"),
+			[]byte("# 用户已在 MineDeck 中确认同意 Minecraft EULA (https://aka.ms/MinecraftEULA)\neula=true\n"), 0o644); err != nil {
+			return nil, err
+		}
+		props, err := LoadProps(filepath.Join(dir, "server.properties"))
+		if err != nil {
+			return nil, err
+		}
+		props.Set("server-port", fmt.Sprintf("%d", req.Port))
+		props.Set("online-mode", strconv.FormatBool(req.OnlineMode))
+		props.Set("allow-flight", strconv.FormatBool(req.AllowFlight))
+		// 离线模式下 1.19+ 显式关闭聊天签名校验，规避代理/插件环境「无法验证安全档案」踢人
+		if !req.OnlineMode {
+			if ge, err := mcsrc.NewerOrEqual(ctx, req.MC, "1.19"); err == nil && ge {
+				props.Set("enforce-secure-profile", "false")
+			}
+		}
+		motd := req.MOTD
+		if motd == "" {
+			motd = "MineDeck 服务器"
+		}
+		props.Set("motd", motd)
+		if req.Difficulty != "" {
+			props.Set("difficulty", req.Difficulty)
+		}
+		if req.Gamemode != "" {
+			props.Set("gamemode", req.Gamemode)
+		}
+		if err := props.Save(filepath.Join(dir, "server.properties")); err != nil {
+			return nil, err
+		}
+		// log4shell 防护（老版本）
+		if err := applyLog4jMitigation(ctx, t, inst); err != nil {
+			return nil, err
+		}
+	}
+
+	return inst, nil
 }
 
 // withCreateWhitelist 发布之前最后一步：把图标、白名单开关与初始白名单玩家写进目录。保持 3 参签名兼容既有测试。
