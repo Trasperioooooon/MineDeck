@@ -125,8 +125,9 @@ func TestFileReadToolVisibilityAndMCPExclusion(t *testing.T) {
 func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 	f, baseDir, homeDir, _ := newFileReadFixture(t)
 
-	// 占位符与环境变量还原
-	got, err := f.as.expandUserPath(`<程序目录>\logs\app.log`)
+	// 占位符与环境变量还原。AI 照本机的写法给路径，下面用 filepath.Join 拼：Windows 上和写死反斜杠一字不差，
+	// macOS 上是斜杠（那边反斜杠是文件名里的普通字符，写死了会去找一个不存在的文件）
+	got, err := f.as.expandUserPath(filepath.Join("<程序目录>", "logs", "app.log"))
 	want := filepath.Join(baseDir, "logs", "app.log")
 	if err != nil || got != want {
 		t.Fatalf("还原 <程序目录> 失败：got=%q want=%q err=%v", got, want, err)
@@ -136,7 +137,7 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 	if err != nil || got != want {
 		t.Fatalf("还原 <用户目录> 失败：got=%q want=%q err=%v", got, want, err)
 	}
-	got, err = f.as.expandUserPath(`%APPDATA%\.minecraft\logs\latest.log`)
+	got, err = f.as.expandUserPath(filepath.Join("%APPDATA%", ".minecraft", "logs", "latest.log"))
 	if err != nil || got != want {
 		t.Fatalf("还原 %%APPDATA%% 失败：got=%q want=%q err=%v", got, want, err)
 	}
@@ -250,10 +251,10 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 	sid := f.open(local)
 	f.ai.queue(
 		toolReply("我先检查一下日志和配置。",
-			call{id: "c1", name: "file_read", args: js(map[string]string{"path": `<程序目录>\servers\s1\logs\custom.log`, "reason": "查看服务器自定义日志"})},
-			call{id: "c2", name: "file_read", args: js(map[string]string{"path": `<程序目录>\secrets.json`, "reason": "尝试读取密钥文件"})},
-			call{id: "c3", name: "file_read", args: js(map[string]string{"path": `<用户目录>\.ssh\config`, "reason": "核对 SSH 配置"})},
-			call{id: "c4", name: "file_read", args: js(map[string]string{"path": `<程序目录>\tunnels.json`, "reason": "查看隧道设置"})},
+			call{id: "c1", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "servers", "s1", "logs", "custom.log"), "reason": "查看服务器自定义日志"})},
+			call{id: "c2", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "secrets.json"), "reason": "尝试读取密钥文件"})},
+			call{id: "c3", name: "file_read", args: js(map[string]string{"path": filepath.Join("<用户目录>", ".ssh", "config"), "reason": "核对 SSH 配置"})},
+			call{id: "c4", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "tunnels.json"), "reason": "查看隧道设置"})},
 		),
 		textReply("已查看自定义日志，敏感文件被安全策略拦截。"),
 	)
@@ -316,7 +317,7 @@ func TestFileReadAskOnceAlwaysRejectCanceledAndNever(t *testing.T) {
 	sid := f.open(local)
 	f.ai.queue(
 		toolReply("", call{id: "c_once", name: "file_read", args: js(map[string]string{
-			"path":   `<用户目录>\AppData\Roaming\.minecraft\logs\latest.log`,
+			"path":   filepath.Join("<用户目录>", "AppData", "Roaming", ".minecraft", "logs", "latest.log"),
 			"reason": "查看客户端连接失败报错",
 		})}),
 		textReply("客户端连了 25575 端口，请改成 25565。"),
