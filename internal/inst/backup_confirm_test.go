@@ -173,6 +173,44 @@ func TestHotSaveCommand(t *testing.T) {
 	}
 }
 
+// 实例文件夹、世界名带方括号（国内老服常叫「[1.8.8]起床战争」），还有没配对的方括号：regionStamp 照样看得到 .mca 的变化，
+// 只改了修改时间（原地覆写、大小不变）也算变。以前用 filepath.Glob 拼路径，方括号被当成通配符，一个文件也找不到，
+// 等存档文件写完退化成固定等两秒（2026-12-05 复审）。
+func TestRegionStampBracketDirs(t *testing.T) {
+	for _, c := range []struct{ inst, world string }{
+		{"[1.8.8]起床战争", "world"},
+		{"[Spigot", "world"},
+		{"server", "[空岛]world"},
+	} {
+		dir := filepath.Join(t.TempDir(), c.inst)
+		region := filepath.Join(dir, c.world, "region", "r.0.0.mca")
+		if err := os.MkdirAll(filepath.Dir(region), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(region, make([]byte, 8192), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, c.world, "region", "r.0.0.mca.tmp"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		before, err := regionStamp(dir, []string{c.world})
+		if err != nil || before[0] != 1 || before[1] != 8192 {
+			t.Errorf("%s/%s：应看到一个 8192 字节的 .mca（没有下界、末地的文件夹不算错）：%v %v", c.inst, c.world, before, err)
+			continue
+		}
+		fi, err := os.Stat(region)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(region, fi.ModTime(), fi.ModTime().Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if after, err := regionStamp(dir, []string{c.world}); err != nil || after == before {
+			t.Errorf("%s/%s：只改了修改时间也该看得出来：%v %v", c.inst, c.world, after, err)
+		}
+	}
+}
+
 // 1.8 的 Spigot 热备（整条路，假服务端）：发的是不带 flush 的 save-all，认到确认语以后还要等 region 文件不再变才开始压缩；
 // 原版 1.8.9 照旧 flush、不用等。
 func TestHotBackupWaitsForRegionWrites(t *testing.T) {

@@ -357,31 +357,52 @@ var (
 )
 
 // waitRegionQuiet 等这几个世界目录（相对 dir）里的 region 文件不再变；等到了返回 true，等满 regionQuietMax 还在变返回 false。
-func waitRegionQuiet(dir string, worlds []string) bool {
+// region 文件夹读不出来（regionStamp 回了错误）就不等了，把错误交回去：看不到文件就没法知道写完了没有，等满也白等。
+func waitRegionQuiet(dir string, worlds []string) (bool, error) {
 	deadline := time.Now().Add(regionQuietMax)
-	last, since := regionStamp(dir, worlds), time.Now()
+	last, err := regionStamp(dir, worlds)
+	if err != nil {
+		return false, err
+	}
+	since := time.Now()
 	for time.Now().Before(deadline) {
 		time.Sleep(regionPoll)
-		if cur := regionStamp(dir, worlds); cur != last {
+		cur, err := regionStamp(dir, worlds)
+		if err != nil {
+			return false, err
+		}
+		if cur != last {
 			last, since = cur, time.Now()
 			continue
 		}
 		if time.Since(since) >= regionQuiet {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
-// regionStamp 世界目录里 region 文件（主世界、下界、末地三处）的个数、总大小和最晚的修改时间。逐个 os.Stat：
-// 服务端开着这些文件写，Windows 上目录列表里记的大小和时间会落后。
-func regionStamp(dir string, worlds []string) [3]int64 {
+// regionStamp 世界目录里 region 文件（主世界、下界、末地三处）的个数、总大小和最晚的修改时间。
+// 文件夹按名字逐个列出来再挑 .mca，不用 filepath.Glob：实例目录、世界名里的方括号会被它当成通配符（国内老服常叫
+// 「[1.8.8]起床战争」），一个文件也找不到。没有这个文件夹的不算（没去过下界、末地）；别的读不出来回错误。
+// 大小和时间逐个 os.Stat，不用目录列表里记的：服务端开着这些文件写，Windows 上目录列表里记的大小和时间会落后。
+func regionStamp(dir string, worlds []string) ([3]int64, error) {
 	var st [3]int64
 	for _, w := range worlds {
 		for _, sub := range []string{"region", filepath.Join("DIM-1", "region"), filepath.Join("DIM1", "region")} {
-			names, _ := filepath.Glob(filepath.Join(dir, w, sub, "*.mca"))
-			for _, n := range names {
-				fi, err := os.Stat(n)
+			rdir := filepath.Join(dir, w, sub)
+			ents, err := os.ReadDir(rdir)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return st, err
+			}
+			for _, e := range ents {
+				if e.IsDir() || !strings.HasSuffix(e.Name(), ".mca") {
+					continue
+				}
+				fi, err := os.Stat(filepath.Join(rdir, e.Name()))
 				if err != nil {
 					continue
 				}
@@ -391,7 +412,7 @@ func regionStamp(dir string, worlds []string) [3]int64 {
 			}
 		}
 	}
-	return st
+	return st, nil
 }
 
 // savedLine 这一行是不是服务端保存完成的确认。1.13 起是「Saved the game」，更早的版本（1.12.2，以及接管来的 1.7、1.8）是「Saved the world」。
@@ -491,10 +512,13 @@ func (m *Manager) createBackupWith(i *Instance, label, spare string, lease *disk
 		}
 		if plain {
 			waited := time.Now()
-			if waitRegionQuiet(i.Dir, worlds) {
+			switch quiet, err := waitRegionQuiet(i.Dir, worlds); {
+			case err != nil:
+				i.Console.Append(fmt.Sprintf("[MineDeck] 没能查看存档文件写完了没有（%v），照常备份（最后这一小段时间的改动可能没有进这份备份）", err))
+			case quiet:
 				i.Console.Append(fmt.Sprintf("[MineDeck] 1.9 以前的 Spigot、Paper 不能用 save-all flush，等存档文件写完才开始压缩（等了 %.1f 秒）",
 					time.Since(waited).Seconds()))
-			} else {
+			default:
 				i.Console.Append(fmt.Sprintf("[MineDeck] 等了 %d 秒存档文件还在变，照常备份（最后这一小段时间的改动可能没有进这份备份）", int(regionQuietMax/time.Second)))
 			}
 		}
