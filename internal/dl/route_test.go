@@ -384,6 +384,38 @@ func TestSlowSwitchRestartsWithoutHash(t *testing.T) {
 	}
 }
 
+// 这一轮已经失败过的地址不当换线路的目标（复审 5-3）：镜像很快、给的文件校验不符，官方对、但慢。
+// 以前看门测出镜像快，就把官方切回坏镜像，坏镜像按 .part 续传拼出坏文件、把官方下好的 .part 删掉，来回换满 maxSwitches 次。
+func TestNoSwitchBackToFailedSource(t *testing.T) {
+	quickRoutes(t)
+	data, sum := randomData(t, 128<<10)
+	bad := bytes.Clone(data)
+	bad[len(bad)-1] ^= 1
+	var mirLog, offLog reqLog
+	mirror := serveFast(&mirLog, bad, 0)
+	defer mirror.Close()
+	official := serveSlow(&offLog, data, 4<<10, 20*time.Millisecond) // 约 200 KB/秒，低于用例里的下限 1 MB/秒
+	defer official.Close()
+
+	var switched int
+	dest := filepath.Join(t.TempDir(), "f.bin")
+	err := Fetch(context.Background(), Request{URLs: []string{mirror.URL + "/f", official.URL + "/f"}, Dest: dest, SHA1: sum,
+		OnSwitch: func(string, string, int64) { switched++ }}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, dest, data)
+	if switched != 0 {
+		t.Fatalf("这一轮校验不符的镜像不该再当换线路的目标，实际换了 %d 次", switched)
+	}
+	if got := mirLog.all(); len(got) != 1 || got[0] != "" {
+		t.Fatalf("镜像只该收到最开始那一个整份请求：%v", got)
+	}
+	if got := offLog.all(); len(got) != 1 || got[0] != "" {
+		t.Fatalf("官方应一次下完（.part 没被删、没有从头重下）：%v", got)
+	}
+}
+
 // 别的线路不比原线路快：不换，照原线路下完；别的线路只收到测速请求。
 // 「快一倍以上才换」的边界不靠真的网速掐（CI 上忽快忽慢），由 TestSwitchWorth 直接核对。
 func TestNoSwitchUnderRatio(t *testing.T) {

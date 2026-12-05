@@ -195,12 +195,14 @@ func Fetch(ctx context.Context, r Request, prog Progress) error {
 		}
 		// 每一轮按当时的情况排：上一轮连不上的下载站排到最后
 		queue := append([]string(nil), demoteDown(urls)...)
+		// 这一轮已经失败过的地址不当换线路的目标：镜像给的文件校验不符、官方又慢时，不切回坏镜像、把官方下好的 .part 删掉（复审 5-3）
+		failed := map[string]bool{}
 		for len(queue) > 0 {
 			u := queue[0]
 			queue = queue[1:]
 			var alts []string
 			if switches < maxSwitches {
-				alts = othersOf(urls, u)
+				alts = othersOf(urls, u, failed)
 			}
 			err := fetchOne(ctx, u, r, client, prog, alts)
 			var sw *switchError
@@ -225,6 +227,7 @@ func Fetch(ctx context.Context, r Request, prog Progress) error {
 				return ctxFail(ctx, tried)
 			}
 			tried = append(tried, err)
+			failed[u] = true
 			if j, ok := failAt[u]; ok {
 				fails[j].err = err
 			} else {
@@ -239,11 +242,11 @@ func Fetch(ctx context.Context, r Request, prog Progress) error {
 	return newFetchFail(inCallerOrder(fails, r.URLs), tried)
 }
 
-// othersOf 除了 u 以外的候选地址（看门的拿它们去比速度）。
-func othersOf(urls []string, u string) []string {
+// othersOf 除了 u 和 skip 里的以外的候选地址（看门的拿它们去比速度）。
+func othersOf(urls []string, u string, skip map[string]bool) []string {
 	out := make([]string, 0, len(urls))
 	for _, x := range urls {
-		if x != u {
+		if x != u && !skip[x] {
 			out = append(out, x)
 		}
 	}
