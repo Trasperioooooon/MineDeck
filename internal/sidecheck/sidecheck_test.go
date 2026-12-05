@@ -434,6 +434,56 @@ version="1.0.0"
 	}
 }
 
+// 光读 ForgeRegistries（查物品名）不算注册了游戏内容（作者 12-05 定的）：照 2026-12-05 真机验证香草纪元时弄崩服务端的
+// searchonmcmod 的样子（@Mod 入口直接引用客户端的界面类，拿 ForgeRegistries 查物品名，没有 data/），要认成只给客户端、默认禁用。
+// 真往注册表里登记的（IForgeRegistry.register、RegisterEvent）照旧算游戏内容，有客户端引用也只是留着并提醒。
+func TestForgeRegistriesLookupIsNotGameplay(t *testing.T) {
+	dir := t.TempDir()
+	modClass := func(cls string, refs []string, members [][2]string) []byte {
+		return (&classBuilder{
+			thisClass: cls,
+			cpClasses: append([]string{"net/minecraft/client/gui/screens/Screen", "net/minecraft/client/KeyMapping"}, refs...),
+			cpMembers: members,
+			visAnns:   []annSpec{{desc: "Lnet/minecraftforge/fml/common/Mod;", strKV: map[string]string{"value": "x"}}},
+		}).build()
+	}
+	toml := func(id string) []byte {
+		return []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"" + id + "\"\nversion=\"0.1.0\"\n")
+	}
+	lookup := writeTestJar(t, dir, "searchlike.jar", map[string][]byte{
+		"META-INF/mods.toml": toml("searchlike"),
+		"com/example/searchlike/SearchLike.class": modClass("com/example/searchlike/SearchLike",
+			[]string{"net/minecraftforge/registries/ForgeRegistries", "net/minecraftforge/registries/IForgeRegistry"},
+			[][2]string{{"net/minecraftforge/registries/ForgeRegistries", "ITEMS"}, {"net/minecraftforge/registries/IForgeRegistry", "getKey"}}),
+	})
+	registers := writeTestJar(t, dir, "registers.jar", map[string][]byte{
+		"META-INF/mods.toml": toml("registers"),
+		"com/example/registers/Registers.class": modClass("com/example/registers/Registers",
+			[]string{"net/minecraftforge/registries/ForgeRegistries", "net/minecraftforge/registries/IForgeRegistry"},
+			[][2]string{{"net/minecraftforge/registries/ForgeRegistries", "ITEMS"}, {"net/minecraftforge/registries/IForgeRegistry", "register"}}),
+	})
+	event := writeTestJar(t, dir, "event.jar", map[string][]byte{
+		"META-INF/mods.toml": toml("event"),
+		"com/example/event/Event.class": modClass("com/example/event/Event",
+			[]string{"net/minecraftforge/registries/RegisterEvent"}, nil),
+	})
+	for _, c := range []struct {
+		path string
+		want Disposition
+	}{{lookup, DispositionClientOnly}, {registers, DispositionKeep}, {event, DispositionKeep}} {
+		rep, err := AnalyzeJar(context.Background(), c.path, "mods/"+filepath.Base(c.path), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Disposition != c.want {
+			t.Errorf("%s：应为 %s，得到 %s（%s %v，注册 %v）", filepath.Base(c.path), c.want, rep.Disposition, rep.Layer, rep.Reasons, rep.Signals.GameplayRegs)
+		}
+		if c.want == DispositionKeep && !slices.Contains(rep.Signals.GameplayRegs, "Forge/NeoForgeRegistries") {
+			t.Errorf("%s：真往注册表里登记的要算注册了游戏内容：%v", filepath.Base(c.path), rep.Signals.GameplayRegs)
+		}
+	}
+}
+
 func TestDualSideWithClientLeakBecomesSidednessRiskKept(t *testing.T) {
 	dir := t.TempDir()
 

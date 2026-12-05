@@ -392,12 +392,26 @@ func detectGameplaySignals(pc ParsedClass) []string {
 			if !pc.HasMixinAnnotation {
 				add("DeferredRegister")
 			}
-		case strings.HasPrefix(ref, "net/minecraftforge/registries/ForgeRegistries"),
-			strings.HasPrefix(ref, "net/neoforged/neoforge/registries/NeoForgeRegistries"),
-			strings.HasPrefix(ref, "net/minecraftforge/registries/RegisterEvent"),
+		case strings.HasPrefix(ref, "net/minecraftforge/registries/RegisterEvent"),
 			strings.HasPrefix(ref, "net/neoforged/neoforge/registries/RegisterEvent"):
 			if !pc.HasMixinAnnotation {
 				add("Forge/NeoForgeRegistries")
+			}
+		case strings.HasPrefix(ref, "net/minecraftforge/registries/ForgeRegistries"),
+			strings.HasPrefix(ref, "net/neoforged/neoforge/registries/NeoForgeRegistries"):
+			// 光读注册表（查物品名、按名字找方块）客户端模组也常做，只有真往里登记东西才算注册了游戏内容（同上面
+			// BuiltInRegistries 的做法；作者 12-05 定的）。2026-12-05 真机验证香草纪元时，纯客户端的 searchonmcmod
+			// 拿 ForgeRegistries 查物品名，被当成双端模组留下，服务端起不来。
+			if pc.HasMixinAnnotation {
+				break
+			}
+			for _, mr := range pc.MemberRefs {
+				if strings.HasPrefix(mr, "net/minecraftforge/registries/IForgeRegistry.register") ||
+					strings.HasPrefix(mr, "net/minecraftforge/registries/ForgeRegistry.register") ||
+					strings.HasPrefix(mr, "net/minecraft/core/Registry.register") || strings.HasPrefix(mr, "net/minecraft/core/Registry.m_20352_") {
+					add("Forge/NeoForgeRegistries")
+					break
+				}
 			}
 		case strings.HasPrefix(ref, "net/minecraft/core/registries/BuiltInRegistries"):
 			// Only count if actually registering or referencing Registry.register; reading BuiltInRegistries can happen on client too.
