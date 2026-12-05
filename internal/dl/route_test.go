@@ -503,8 +503,10 @@ func TestCancelDuringGuardProbeIsNotSwitch(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("看门一直没去测别的线路")
 	}
-	for fastLog.probes() == 0 {
-		time.Sleep(10 * time.Millisecond)
+	for wait := time.Now().Add(30 * time.Second); fastLog.probes() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(wait) {
+			t.Fatal("快的那个备选一直没收到测速请求")
+		}
 	}
 	time.Sleep(100 * time.Millisecond) // 让快的那个测速读完（只影响反向验证的把握，不影响这条用例过不过）
 	cancel()

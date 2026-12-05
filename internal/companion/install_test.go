@@ -478,6 +478,13 @@ func TestInstallFallbackRejects(t *testing.T) {
 			e.mr.serve(cdn+"x/pe.jar", append(bytes.Clone(b[:len(b)-1]), b[len(b)-1]^1))
 			return []map[string]any{v}
 		}, "校验对不上"},
+		// 这个版本的 sha1 不像样（版本列表里是 "x"），下载时没法逐个地址核对：下完以后的大小核对拦下比 Modrinth 说的大的文件
+		"比 Modrinth 说的大": {func(t *testing.T, e *installEnv) []map[string]any {
+			b := modJar(t, "playerengine", "1.21.1-1.4.7")
+			v := version("1.21.1-1.4.7-NeoForge", "release", "2026-03-01T00:00:00Z", "pe.jar", []string{"neoforge"}, b, cdn+"x/pe.jar")
+			e.mr.serve(cdn+"x/pe.jar", append(bytes.Clone(b), 0))
+			return []map[string]any{v}
+		}, "大小"},
 		"不在 Modrinth 的 CDN 上": {func(t *testing.T, e *installEnv) []map[string]any {
 			b := modJar(t, "playerengine", "1.21.1-1.4.7")
 			return []map[string]any{version("1.21.1-1.4.7-NeoForge", "release", "2026-03-01T00:00:00Z", "pe.jar", []string{"neoforge"}, b, "https://evil.example/pe.jar")}
