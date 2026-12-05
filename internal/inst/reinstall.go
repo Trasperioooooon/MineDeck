@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
@@ -239,9 +240,24 @@ func checkReinstallRoot(dir string) error {
 }
 
 // seedInstallerLibraries Forge / NeoForge：把服务器原有的、校验值对得上的依赖库先放进临时文件夹，安装器就只下缺的和坏的。
-// 要先拿到安装器（里面的 install_profile.json、version.json 写着每个库的路径和 SHA-1）：按 installCoreSteps 下载安装器的
-// 同一个缓存位置先下好，那边接着下载时直接用缓存，不会再下一遍。没做成只记一行，不影响重装（安装器自己会下）。
+// 要先拿到安装器（里面的 install_profile.json、version.json 写着每个库的路径和 SHA-1），见 fetchSeedInstaller。
+// 没做成只是不复用，不影响重装（安装器自己会下）。
 func seedInstallerLibraries(ctx context.Context, t *tasks.Task, s Settings, instDir, newDir string) {
+	installer, err := fetchSeedInstaller(ctx, t, s, newDir)
+	if err != nil {
+		return // installCoreSteps 接着下载安装器时会照常报错
+	}
+	if n := copyListedLibraries(ctx, filepath.Join(instDir, "libraries"), newDir, installer); n > 0 {
+		t.Logf("已从服务器原有的依赖库中复用 %d 个（校验通过）", n)
+	}
+}
+
+// fetchSeedInstaller 按 installCoreSteps 下载 Forge / NeoForge 安装器的同一个缓存位置先下好、放进临时文件夹，返回它在临时文件夹里的路径。
+// 那边接着下载时直接用缓存，不会再下一遍。是变量：测试里换成不联网的。
+var fetchSeedInstaller = func(ctx context.Context, t *tasks.Task, s Settings, newDir string) (string, error) {
+	if app.CacheDir == "" {
+		return "", errors.New("没有下载缓存的位置")
+	}
 	var art mcsrc.Artifact
 	cacheKey := ""
 	switch s.Core {
@@ -250,19 +266,16 @@ func seedInstallerLibraries(ctx context.Context, t *tasks.Task, s Settings, inst
 	case mcsrc.CoreNeoForge: // 同 installCoreSteps 的 NeoForge 分支
 		_, paths, err := mcsrc.NeoBuilds(ctx, s.MC)
 		if err != nil {
-			return
+			return "", err
 		}
 		art, cacheKey = mcsrc.NeoInstallerArtifact(ctx, s.Build, paths[s.Build]), "neoforge"
 	default:
-		return
+		return "", errors.New("这个核心没有安装器")
 	}
 	if err := fetchToInstance(ctx, t, art, cacheKey, newDir, art.FileName); err != nil {
-		return // installCoreSteps 下载安装器时会照常报错
+		return "", err
 	}
-	n := copyListedLibraries(ctx, filepath.Join(instDir, "libraries"), newDir, filepath.Join(newDir, art.FileName))
-	if n > 0 {
-		t.Logf("已从服务器原有的依赖库中复用 %d 个（校验通过）", n)
-	}
+	return filepath.Join(newDir, art.FileName), nil
 }
 
 // coreFile 要换进服务器的一个文件：from 是临时文件夹里的相对路径，to 是服务器文件夹里的相对路径（都用斜杠）。

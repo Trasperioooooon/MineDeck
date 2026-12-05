@@ -3,6 +3,8 @@ package inst
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
@@ -354,7 +356,40 @@ func reinstallManager(t *testing.T, s Settings, files map[string]string) (*Manag
 	m := &Manager{insts: map[string]*Instance{}, creating: map[string]bool{}, Tasks: tasks.NewManager()}
 	i := &Instance{Settings: s, Dir: dir, Console: newConsole()}
 	m.insts[s.Name] = i
+	// 不联网：Forge / NeoForge 先下安装器、复用原有依赖库那一步默认跳过（TestSeedInstallerLibraries 单独测）
+	orig := fetchSeedInstaller
+	fetchSeedInstaller = func(context.Context, *tasks.Task, Settings, string) (string, error) {
+		return "", errors.New("测试里不联网")
+	}
+	t.Cleanup(func() { fetchSeedInstaller = orig })
 	return m, i
+}
+
+// 复用服务器原有的依赖库：安装器清单列着、SHA-1 对得上的才放进临时文件夹；对不上的（坏了）、清单里没有的不放，留给安装器重下。
+func TestSeedInstallerLibraries(t *testing.T) {
+	m, i := reinstallManager(t, Settings{Name: "种子", Core: mcsrc.CoreForge, MC: "1.20.1", Build: "47.3.0"}, map[string]string{
+		"libraries/good/good-1.jar": "GOOD", "libraries/bad/bad-1.jar": "坏了", "libraries/extra/extra.jar": "EXTRA",
+	})
+	_ = m
+	sum := func(s string) string { h := sha1.Sum([]byte(s)); return hex.EncodeToString(h[:]) }
+	profile := `{"libraries":[` +
+		`{"name":"x:good:1","downloads":{"artifact":{"path":"good/good-1.jar","sha1":"` + sum("GOOD") + `"}}},` +
+		`{"name":"x:bad:1","downloads":{"artifact":{"path":"bad/bad-1.jar","sha1":"` + sum("BAD") + `"}}},` +
+		`{"name":"x:gone:1","downloads":{"artifact":{"path":"gone/gone-1.jar","sha1":"` + sum("GONE") + `"}}}]}`
+	newDir := filepath.Join(i.Dir, filepath.FromSlash(ReinstallDir), "new")
+	installer := filepath.Join(t.TempDir(), "forge-1.20.1-47.3.0-installer.jar")
+	if err := putTree(filepath.Dir(installer), map[string]string{filepath.Base(installer): "zip:install_profile.json=" + profile}); err != nil {
+		t.Fatal(err)
+	}
+	fetchSeedInstaller = func(context.Context, *tasks.Task, Settings, string) (string, error) { return installer, nil }
+	tk, ctx := tasks.NewManager().New("测试", ReinstallSteps)
+	seedInstallerLibraries(ctx, tk, i.SettingsSnapshot(), i.Dir, newDir)
+	if got := treeOf(t, newDir); !maps2Equal(got, map[string]string{"libraries/good/good-1.jar": "GOOD"}) {
+		t.Errorf("只该放进校验对得上的那一个：%v", got)
+	}
+	if log := strings.Join(tk.Snapshot().Log, "\n"); !strings.Contains(log, "已从服务器原有的依赖库中复用 1 个") {
+		t.Errorf("任务日志应说复用了几个：%q", log)
+	}
 }
 
 func stubReinstallInstall(f func(ctx context.Context, tk *tasks.Task, req CreateReq, dir string, prepare func() error) (*Instance, error)) func() {
@@ -446,7 +481,8 @@ func waitReinstall(t *testing.T, m *Manager, id string) tasks.Snapshot {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatal("任务没结束")
+	s := m.Tasks.Get(id).Snapshot()
+	t.Fatalf("任务没结束（或占位没放）：ended=%v steps=%+v busy=%q log=%q", s.Ended, s.Steps, m.WorldBusy(s.Inst), s.Log)
 	return tasks.Snapshot{}
 }
 
