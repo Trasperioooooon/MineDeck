@@ -69,6 +69,10 @@ type instSummary struct {
 	LanBroadcastHold string `json:"lanBroadcastHold,omitempty"`
 	// IconURL 服务器文件夹里有合格的 64×64 server-icon.png 时给图标接口地址（带文件修改时间防缓存）；没有或不合格时省略
 	IconURL string `json:"iconUrl,omitempty"`
+	// ReinstallWhy 不管开没开，这台服务器的核心为什么不能重新安装（核心是「其他」、没记下版本或构建号）；能装时省略（B5-34）
+	ReinstallWhy string `json:"reinstallWhy,omitempty"`
+	// CoreForeign 核心不是 MineDeck 装的（接管来的、导入现成服务端用包里的核心）：重新安装核心的确认框多一句提醒
+	CoreForeign bool `json:"coreForeign,omitempty"`
 }
 
 func summarize(i *inst.Instance) instSummary {
@@ -88,6 +92,7 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 	}
 	xmx, xms, enc := i.MemSnapshot() // 加锁快照，避免与并发的 UpdateSettings 写入构成数据竞争
 	javaMajor, javaPath := i.JavaSnapshot()
+	snap := i.SettingsSnapshot() // 能不能重新安装核心看核心、版本、构建（更换构建时会改，加锁取）
 	javaSource := "local"
 	if rel, err := filepath.Rel(app.RuntimesDir, javaPath); err == nil && !strings.HasPrefix(rel, "..") {
 		javaSource = "portable"
@@ -120,7 +125,8 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 		JavaMissing: i.JavaMissing(), BackupDir: i.BackupDir(), WorldFrom: i.WorldFromSnapshot(),
 		ImportPending: importPending,
 		LanBroadcast:  i.LanBroadcastSnapshot() && lanHold == "", LanBroadcastHold: lanHold,
-		IconURL: iconURL,
+		IconURL:      iconURL,
+		ReinstallWhy: inst.ReinstallBlock(snap), CoreForeign: inst.CoreForeignOf(snap),
 	}
 }
 

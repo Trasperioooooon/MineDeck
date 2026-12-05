@@ -79,7 +79,7 @@ func TestPositiveSamples(t *testing.T) {
 		covered[want] = true
 	}
 	for _, r := range []string{"missing-deps", "client-only", "wrong-loader", "duplicate-mods", "incompatible-mods", "mixin",
-		"java-broken", "java-version", "jvm-option", "port-in-use", "out-of-memory", "watchdog", "eula", "client-mismatch", "broken-config"} {
+		"java-broken", "java-version", "jvm-option", "core-broken", "port-in-use", "out-of-memory", "watchdog", "eula", "client-mismatch", "broken-config"} {
 		if !covered[r] {
 			t.Errorf("规则 %s 没有样本", r)
 		}
@@ -399,6 +399,44 @@ func TestPlayerEngineDistException(t *testing.T) {
 	for _, c := range cases {
 		if got := run(c.log); !slices.Equal(got, c.want) {
 			t.Errorf("%s：认出 %v，应为 %v", c.name, got, c.want)
+		}
+	}
+}
+
+// 核心文件缺失或已损坏（B5-34）：只认 Java 启动器自己报的那几句，结论带 coreBroken，横幅据此给「重新安装核心」。
+// 找不到主类（自定义 JVM 参数漏了短横线也这么报）、Java 自己的 jvm.cfg 打不开、玩家在聊天里打的同一句都不算。
+func TestCoreBroken(t *testing.T) {
+	run := func(lines ...string) Report {
+		return Analyze(Input{Lines: append([]string{"[MineDeck] 启动: java -Xmx4096M -jar server.jar nogui"}, lines...), Core: "paper"})
+	}
+	exit := "[MineDeck] 服务器进程已退出（exit status 1）"
+	cases := []struct {
+		name    string
+		lines   []string
+		summary string // 空串：不该认成 core-broken
+	}{
+		{"找不到 jar", []string{"Error: Unable to access jarfile server.jar", exit}, "找不到启动文件 server.jar，核心可能没有装完整，或文件已被删除"},
+		{"jar 损坏", []string{"Error: Invalid or corrupt jarfile paper-1.21.4-232.jar", exit}, "启动文件 paper-1.21.4-232.jar 已损坏，无法打开"},
+		{"@ 参数文件打不开", []string{"Error: could not open `libraries\\net\\neoforged\\neoforge\\21.1.77\\win_args.txt'", exit},
+			"找不到启动文件 libraries\\net\\neoforged\\neoforge\\21.1.77\\win_args.txt，核心可能没有装完整，或文件已被删除"},
+		{"找不到主类不算", []string{"Error: Could not find or load main class MaxGCPauseMillis=200", "Caused by: java.lang.ClassNotFoundException: MaxGCPauseMillis=200", exit}, ""},
+		{"jvm.cfg 打不开归 Java", []string{"Error: could not open `D:\\MineDeck\\runtimes\\java-21\\lib\\jvm.cfg'", exit}, ""},
+		{"聊天里的同一句不算", []string{"[21:42:17 INFO]: <Steve> Error: Unable to access jarfile server.jar"}, ""},
+	}
+	for _, c := range cases {
+		f := find(run(c.lines...), "core-broken")
+		if c.summary == "" {
+			if f != nil {
+				t.Errorf("%s：不该认成核心损坏：%+v", c.name, f)
+			}
+			continue
+		}
+		if f == nil {
+			t.Errorf("%s：没认出核心损坏", c.name)
+			continue
+		}
+		if f.Summary != c.summary || !f.CoreBroken || f.Severity != "error" || len(f.Evidence) != 1 || len(f.Fixes) == 0 {
+			t.Errorf("%s：结论不对：%+v", c.name, f)
 		}
 	}
 }

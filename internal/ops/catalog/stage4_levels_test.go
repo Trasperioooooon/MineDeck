@@ -9,6 +9,7 @@ func init() {
 			"instance.addons.list",
 			"instance.mods.update",
 			"instance.build.set",
+			"instance.core.reinstall",
 			"tunnel.autostart.set",
 			"instance.backup.saveas",
 			"tunnel.move",

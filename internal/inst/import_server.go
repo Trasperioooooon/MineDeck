@@ -146,6 +146,7 @@ func (m *Manager) runServerImport(ctx context.Context, t *tasks.Task, pack *modp
 	t.Logf("Java 就绪: %s", javaPath)
 
 	t.StartStep(3)
+	coreFromPack := true
 	inst := &Instance{
 		Settings: Settings{
 			Name: req.Name, Core: core, MC: mc, Build: build,
@@ -154,6 +155,7 @@ func (m *Manager) runServerImport(ctx context.Context, t *tasks.Task, pack *modp
 			LaunchTarget: launch,
 			CreatedAt:    time.Now(),
 			LanBroadcast: cloneBoolPtr(req.LanBroadcast),
+			CoreForeign:  &coreFromPack, // 用的是包里的核心，不是 MineDeck 装的（重新安装核心时提醒，见 CoreForeignOf）
 		},
 		Dir: dir, Console: newConsole(),
 	}

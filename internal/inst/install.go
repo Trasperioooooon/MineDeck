@@ -744,7 +744,7 @@ func runInstallerOnce(ctx context.Context, t *tasks.Task, javaExe, dir, installe
 		return err
 	}
 	if !said.success {
-		t.Logf("⚠ 安装器正常退出了，但没有看到它说安装成功。服务器开不起来的话，删掉这台重新建一次")
+		t.Logf("⚠ 安装器正常退出了，但没有看到它说安装成功。服务器开不起来的话，可以在服务器详情页的「···」里重新安装核心")
 	}
 	return nil
 }

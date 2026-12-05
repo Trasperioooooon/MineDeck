@@ -28,4 +28,8 @@ func (s *Server) stage4Routes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/instances/{name}/build", func(w http.ResponseWriter, r *http.Request) {
 		s.do(w, r, "instance.build.set", bodyArgs(r, "inst", r.PathValue("name")))
 	})
+	// 重新安装核心（B5-34）：没有请求体
+	mux.HandleFunc("POST /api/instances/{name}/core/reinstall", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "instance.core.reinstall", args(map[string]any{"inst": r.PathValue("name")}))
+	})
 }

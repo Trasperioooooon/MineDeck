@@ -17,6 +17,7 @@ var rules = []func(*ruleCtx) *Finding{
 	ruleMixin,          // 6 Mixin 冲突
 	ruleJavaBroken,     // 7a Java 无法启动（缺 jvm.dll / java.dll / 运行时损坏）
 	ruleJava,           // 7b Java 版本不对 / JVM 参数不被支持
+	ruleCoreBroken,     // 7c 核心文件缺失或已损坏（B5-34）
 	rulePort,           // 8 端口被占
 	ruleMemory,         // 9 内存不够
 	ruleWatchdog,       // 10 卡死被看门狗关掉
@@ -556,6 +557,45 @@ func ruleJavaBroken(c *ruleCtx) *Finding {
 		}
 	}
 	return f
+}
+
+// ---------- 7c 核心文件缺失或已损坏（B5-34） ----------
+
+var (
+	// 只认 Java 启动器自己报的、只会是核心本身出了问题的几句（这几句是启动器里写死的英文，不随系统语言变）：
+	// -jar 的文件找不到、打不开，@ 参数文件打不开（Forge / NeoForge 1.17 起的 win_args.txt）。
+	// 「找不到或无法加载主类」不算：自定义 JVM 参数漏了短横线时 Java 也这么报；模组里的类找不到也不算，多半是模组的问题。
+	// 打不开的 @ 文件只认 *_args.txt：Java 自己的 jvm.cfg 也是这句，归 7a。
+	coreArgsFileRe   = regexp.MustCompile("(?i)^\\s*Error:\\s*could not open\\s+`([^']*_args\\.txt)'")
+	coreJarAccessRe  = regexp.MustCompile(`(?i)^\s*Error:\s*Unable to access jarfile\s+(.+?)\s*$`)
+	coreJarCorruptRe = regexp.MustCompile(`(?i)^\s*Error:\s*Invalid or corrupt jarfile\s+(.+?)\s*$`)
+)
+
+func ruleCoreBroken(c *ruleCtx) *Finding {
+	for _, re := range []*regexp.Regexp{coreArgsFileRe, coreJarAccessRe, coreJarCorruptRe} {
+		idx := c.find(re)
+		if len(idx) == 0 {
+			continue
+		}
+		file := strings.TrimSpace(re.FindStringSubmatch(c.ls[idx[0]].text)[1])
+		f := &Finding{
+			Rule:       "core-broken",
+			Title:      "核心文件缺失或已损坏",
+			Evidence:   c.evidence(idx[:1]),
+			CoreBroken: true,
+			Fixes: []string{
+				"重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变",
+				"若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装",
+			},
+		}
+		if re == coreJarCorruptRe {
+			f.Summary = fmt.Sprintf("启动文件 %s 已损坏，无法打开", file)
+		} else {
+			f.Summary = fmt.Sprintf("找不到启动文件 %s，核心可能没有装完整，或文件已被删除", file)
+		}
+		return f
+	}
+	return nil
 }
 
 func extractDiagRelPath(full string) string {

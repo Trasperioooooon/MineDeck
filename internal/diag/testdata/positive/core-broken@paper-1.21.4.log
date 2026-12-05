@@ -1,0 +1,3 @@
+[MineDeck] 启动: java -Xms1024M -Xmx4096M -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -XX:-OmitStackTraceInFastThrow -jar server.jar nogui
+Error: Unable to access jarfile server.jar
+[MineDeck] 服务器进程已退出（exit status 1）

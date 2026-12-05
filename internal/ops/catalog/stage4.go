@@ -94,4 +94,5 @@ func (c *cat) stage4Ops() {
 	c.registerStage4TunnelAutoStartOp()
 	c.registerStage4AddonOps()
 	c.registerStage4BuildOps()
+	c.registerReinstallOps() // 重新安装核心（B5-34）
 }
