@@ -32,6 +32,12 @@
 //     校验值以 GitHub 为准，连不上才用官网的。
 //   · 信任站点的列表和移除（数据已有，缺读取和删除的接口）。
 //   · 下载缓存的占用统计（按核心、Java、模组分项）和清理。
+// 12-05 下载整改第二批（B5-39、B5-40、B5-41、B5-23）：「自动」真的测速了，三条线路「自动」那一段的悬停照实改写：
+//   · 下载前测一下各线路的速度，从快的开始；下载中速度持续过慢就换到更快的线路。测速和下载一样直接连各下载站，结果只记在内存里，
+//     30 分钟内同一个下载站不重测；悬停末尾一句「MineDeck 不收集、不上传任何结果」（不写「不收集 IP」这种管不了下载站的话）。
+//   · 服务端核心与 Java 多一句：依赖库与版本列表优先用 BMCLAPI（大陆实测官方 NeoForge 仓库完全连不上，依赖库又多又小，不值得逐个测）。
+//   · 软件更新：GitHub 加速站只剩 gh-proxy.com（ghfast.top 两份大陆报告里一份很慢、一份超时，拿掉了），悬停里不点名。
+//   「仅国内镜像」「仅官方源」不测速，说明不变。
 // 换分类回来：选过的线路、移除过的站点、清理过的缓存都还在（数据在这个文件里）。
 // 示例数据：信任站点两条（mediafilez.forgecdn.net、edge.forgecdn.net，是 CurseForge 真有的下载域名，日期是草图编的）；缓存占用 612 + 487 + 236 MB 是草图编的。
 // 草图专用：&src=mirror|official、&mod=mirror|official、&upd=site|github 一打开选的是别的线路；&cf=set 已经设置过 Key，&cf=broken 存着的 Key 解不开；
@@ -46,26 +52,28 @@
   };
   const setAttr = (el, k, v) => { if (el.getAttribute(k) !== String(v)) el.setAttribute(k, v); };
 
+  // 「自动」的悬停末尾那句（12-05）：测速连的是什么、结果放在哪、MineDeck 不拿走什么
+  const PROBE_NOTE = "测速与下载一样直接连接各下载站，结果仅保存在本机内存中，MineDeck 不收集、不上传任何结果。";
   // 三项线路。src 同程序 setDownload 的三项和说明；mod、upd 是新加的
   const LINES = {
     src: { name: "服务端核心与 Java",
       tip: "下载服务端核心与 Java 时使用的线路。\nMojang 原版、Forge、NeoForge、Fabric 经 BMCLAPI 等国内镜像下载，Java 经清华镜像下载；Paper、Purpur、Leaves、Mohist 无国内镜像，始终从官方下载。",
       opts: [
-        { v: "auto", t: "自动（推荐）", d: "国内镜像（BMCLAPI / 清华）优先，失败自动切换官方源" },
+        { v: "auto", t: "自动（推荐）", d: "下载前测试国内镜像（BMCLAPI / 清华）与官方源的速度，优先使用较快的线路，下载中速度持续过慢时自动切换；依赖库与版本列表优先使用 BMCLAPI。\n" + PROBE_NOTE },
         { v: "mirror", t: "仅国内镜像", d: "仅使用 BMCLAPI 与清华镜像（Paper、Purpur、Leaves、Mohist 无国内镜像，仍从官方下载）" },
         { v: "official", t: "仅官方源", d: "仅使用 Mojang / Forge / Adoptium 等官方源（海外网络适用）" },
       ] },
     mod: { name: "模组与插件",
       tip: "下载模组与插件时使用的线路，国内镜像为 MCIM（社区维护的 Modrinth 镜像）。\n适用于「模组 / 插件」页的搜索与安装、整合包中的 Modrinth 文件、AI 伙伴模组，以及音乐共享所需的 Simple Voice Chat。",
       opts: [
-        { v: "auto", t: "自动（推荐）", d: "国内镜像（MCIM）优先，失败自动切换 Modrinth 官方" },
+        { v: "auto", t: "自动（推荐）", d: "下载前测试国内镜像（MCIM）与 Modrinth 官方的速度，优先使用较快的线路，下载中速度持续过慢时自动切换。\n" + PROBE_NOTE },
         { v: "mirror", t: "仅国内镜像", d: "仅使用 MCIM 镜像，新上架的文件可能尚未同步" },
         { v: "official", t: "仅官方源", d: "仅使用 Modrinth 官方（海外网络适用）" },
       ] },
     upd: { name: "软件更新",
       tip: "检查与下载 MineDeck 自身更新时使用的线路。\n无论选择哪条线路，均先向 GitHub 核对校验值，无法连接时才使用官网提供的校验值。",
       opts: [
-        { v: "auto", t: "自动（推荐）", d: "官网与 GitHub 均检查，取较新的版本；下载依次尝试官网下载站、GitHub 加速站、GitHub" },
+        { v: "auto", t: "自动（推荐）", d: "官网与 GitHub 均检查，取较新的版本；下载前测试官网下载站、GitHub 加速站与 GitHub 的速度，优先使用较快的线路，下载中速度持续过慢时自动切换。\n" + PROBE_NOTE },
         { v: "site", t: "仅官网", d: "仅从官网检查与下载" },
         { v: "github", t: "仅 GitHub", d: "仅从 GitHub 检查与下载（海外网络适用）" },
       ] },

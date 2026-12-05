@@ -30,8 +30,9 @@
   const AGREE = `我已阅读并同意上述《用户服务协议与免责声明》及 <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener noreferrer" title="在浏览器里打开 aka.ms/MinecraftEULA">Minecraft EULA</a>`;
   // 下载源（作者 11-29 定）：这里选的一项同时应用到全部下载——「设置 → 下载与网络」的三条线路一起设：服务端核心与 Java、模组与插件取同一项，
   // 软件更新按「自动 → 自动、仅国内镜像 → 仅官网、仅官方源 → 仅 GitHub」对上。之后在设置里可以分开调。三段的字同设置页，说明改成管全部下载的说法
+  // 12-05（下载整改第二批）：「自动」真的测速了，说法同「设置 → 下载与网络」三条线路的「自动」，末尾同一句测速说明
   const OPTS = [
-    { v: "auto", t: "自动（推荐）", d: "国内镜像优先，失败时自动切换官方源" },
+    { v: "auto", t: "自动（推荐）", d: "下载前测试国内镜像与官方源的速度，优先使用较快的线路，下载中速度持续过慢时自动切换；依赖库与版本列表优先使用国内镜像。\n测速与下载一样直接连接各下载站，结果仅保存在本机内存中，MineDeck 不收集、不上传任何结果。" },
     { v: "mirror", t: "仅国内镜像", d: "仅使用国内镜像（BMCLAPI、清华镜像、MCIM、MineDeck 官网下载站）；Paper、Purpur、Leaves、Mohist 无国内镜像，仍从官方下载" },
     { v: "official", t: "仅官方源", d: "仅使用官方源（Mojang、Forge、Adoptium、Modrinth、GitHub 等），海外网络适用" },
   ];
