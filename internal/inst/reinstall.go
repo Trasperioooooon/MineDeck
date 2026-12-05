@@ -164,12 +164,16 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 		return err
 	}
 	plan, err := planCoreSwap(newDir, s, staged.LaunchTarget)
+	checked := 0
 	if err == nil {
-		err = verifyStagedLaunch(newDir, plan.stagedTarget, installer)
+		checked, err = verifyStagedLaunch(newDir, plan.stagedTarget, installer)
 	}
 	if err != nil {
 		discard()
 		return err
+	}
+	if checked > 0 {
+		t.Logf("已核对启动要用的 %d 个文件，都在", checked)
 	}
 	if !t.BeginCommit() {
 		discard()
@@ -185,7 +189,11 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 		discard()
 		return err
 	}
-	t.Logf("已替换核心文件 %d 个（被换下的先挪到 %s，全部换好后删除）", n, filepath.FromSlash(ReinstallDir+"/old"))
+	if n == 1 {
+		t.Logf("已替换 %s", filepath.FromSlash(plan.files[0].to))
+	} else {
+		t.Logf("已替换核心文件 %d 个（被换下的先挪到 %s，全部换好后删除）", n, filepath.FromSlash(ReinstallDir+"/old"))
+	}
 
 	i.procMu.Lock()
 	if plan.launchTarget != "" {
@@ -202,13 +210,29 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 	if saveErr != nil {
 		return fmt.Errorf("核心文件已经换好，但没能写入启动设置（%v）。请在「设置 → 启动与内存」里点一次保存", saveErr)
 	}
-	t.Logf("已按这台服务器的设置重新生成 run.bat、user_jvm_args.txt")
-	what := coreLabel(s)
-	t.Logf("核心已重新安装 ✔ 存档与配置均未改动，下次启动生效")
+	if strings.HasPrefix(i.LaunchTarget, "args:") { // Forge / NeoForge 1.17 起：user_jvm_args.txt 也跟着重新生成（同草图，别的核心不说这一句）
+		t.Logf("已按这台服务器的设置重新生成 run.bat、user_jvm_args.txt")
+	}
+	t.Logf("核心已重新安装 ✔ %s均未改动，下次启动生效", keptLabel(s.Core))
 	if i.Console != nil {
-		i.Console.Append(fmt.Sprintf("[MineDeck] 已重新安装核心（%s），下次启动生效", what))
+		i.Console.Append(fmt.Sprintf("[MineDeck] 已重新安装核心（%s），下次启动生效", coreLabel(s)))
 	}
 	return nil
+}
+
+// keptLabel 重装时没动的是哪几样（同界面确认框里那句）：代理端没有存档，原版没有插件、模组。
+func keptLabel(core mcsrc.Core) string {
+	switch {
+	case mcsrc.KindOf(core) == mcsrc.KindProxy:
+		return "插件与配置"
+	case core == mcsrc.CoreVanilla:
+		return "存档与配置"
+	case core == mcsrc.CoreForge, core == mcsrc.CoreNeoForge, core == mcsrc.CoreFabric:
+		return "存档、模组与配置"
+	case core == mcsrc.CoreMohist, core == mcsrc.CoreBanner:
+		return "存档、插件、模组与配置"
+	}
+	return "存档、插件与配置"
 }
 
 // coreLabel 日志里说装的是哪个核心：Forge 1.20.1-47.3.0、NeoForge 21.1.77、原版 1.21.4、Paper 1.21.4 构建 232。
@@ -355,7 +379,7 @@ func planCoreSwap(newDir string, s Settings, stagedTarget string) (corePlan, err
 
 // cleanRelFile 启动方式里写的文件能不能当成服务器文件夹里的一个相对路径：不能出服务器文件夹、不能是绝对路径。不行返回空串。
 func cleanRelFile(p string) string {
-	p = strings.TrimSpace(filepath.ToSlash(p))
+	p = strings.TrimSpace(strings.ReplaceAll(p, `\`, "/")) // 不用 filepath.ToSlash：Mac 上它不换反斜杠
 	if p == "" || strings.Contains(p, ":") || strings.HasPrefix(p, "/") {
 		return ""
 	}
@@ -372,49 +396,57 @@ var argsLibRe = regexp.MustCompile(`libraries[\\/][^\s;"'=]+?\.jar`)
 // verifyStagedLaunch 换进去以前核对临时文件夹里装出来的启动文件都在：@ 参数文件和它写到的每个 jar；
 // 直接启动的 jar 要打得开，安装器装的（老 Forge，1.16.5 以前）还要看它清单里 Class-Path 列的文件都在。
 // 别的核心的 jar 不看 Class-Path：有的启动器 jar 列的是第一次开服时才下载的库。
-// 安装器以 0 退出却没装完（老 Forge 连不上证书服务器那种）就在这里拦下，原有核心不动。
-func verifyStagedLaunch(newDir, target string, byInstaller bool) error {
+// 安装器以 0 退出却没装完（老 Forge 连不上证书服务器那种）就在这里拦下，原有核心不动。返回核对了几个文件（任务日志里说一句）。
+// 参数文件里的路径在 Windows 上可能写成反斜杠：一律换成斜杠再认（filepath.ToSlash 在 Mac 上不换反斜杠）。
+func verifyStagedLaunch(newDir, target string, byInstaller bool) (int, error) {
+	checked := 0
 	if rest, ok := strings.CutPrefix(target, "args:"); ok {
 		argsPath := filepath.Join(newDir, filepath.FromSlash(rest))
 		b, err := os.ReadFile(argsPath)
 		if err != nil {
-			return fmt.Errorf("安装器没有装出启动参数文件 %s，没有替换服务器的核心", rest)
+			return 0, fmt.Errorf("安装器没有装出启动参数文件 %s，没有替换服务器的核心", rest)
 		}
-		var missing []string
+		var missing, seen []string
 		for _, m := range argsLibRe.FindAllString(string(b), -1) {
-			rel := filepath.ToSlash(m)
-			if _, err := os.Stat(filepath.Join(newDir, filepath.FromSlash(rel))); err != nil && !containsStr(missing, rel) {
+			rel := strings.ReplaceAll(m, `\`, "/")
+			if containsStr(seen, rel) {
+				continue
+			}
+			seen = append(seen, rel)
+			if _, err := os.Stat(filepath.Join(newDir, filepath.FromSlash(rel))); err != nil {
 				missing = append(missing, rel)
 			}
 		}
 		if len(missing) > 0 {
-			return fmt.Errorf("安装器装出的文件不全，缺少 %s 等 %d 个启动要用的文件，没有替换服务器的核心", missing[0], len(missing))
+			return 0, fmt.Errorf("安装器装出的文件不全，缺少 %s 等 %d 个启动要用的文件，没有替换服务器的核心", missing[0], len(missing))
 		}
-		return nil
+		return len(seen) + 1, nil // 加上参数文件自己
 	}
 	jar, ok := strings.CutPrefix(target, "jar:")
 	if !ok || cleanRelFile(jar) == "" {
-		return fmt.Errorf("认不出装好的核心怎么启动（%s），没有替换服务器的核心", target)
+		return 0, fmt.Errorf("认不出装好的核心怎么启动（%s），没有替换服务器的核心", target)
 	}
 	jarPath := filepath.Join(newDir, filepath.FromSlash(cleanRelFile(jar)))
 	zr, err := zip.OpenReader(jarPath)
 	if err != nil {
-		return fmt.Errorf("装好的核心文件 %s 打不开（%v），没有替换服务器的核心", jar, err)
+		return 0, fmt.Errorf("装好的核心文件 %s 打不开（%v），没有替换服务器的核心", jar, err)
 	}
 	defer zr.Close()
 	if !byInstaller {
-		return nil
+		return 0, nil // 只有一个 jar 的核心不说「核对了几个」（同草图）
 	}
+	checked = 1
 	for _, cp := range manifestClassPath(zr) {
 		rel := cleanRelFile(path.Join(path.Dir(cleanRelFile(jar)), cp))
 		if rel == "" {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(newDir, filepath.FromSlash(rel))); err != nil {
-			return fmt.Errorf("安装器装出的文件不全，缺少 %s，没有替换服务器的核心", rel)
+			return 0, fmt.Errorf("安装器装出的文件不全，缺少 %s，没有替换服务器的核心", rel)
 		}
+		checked++
 	}
-	return nil
+	return checked, nil
 }
 
 // manifestClassPath jar 的 META-INF/MANIFEST.MF 里 Class-Path 列的条目（相对 jar 所在的文件夹）。没有就是空的。

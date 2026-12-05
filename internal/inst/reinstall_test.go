@@ -129,14 +129,15 @@ func TestVerifyStagedLaunch(t *testing.T) {
 		"libraries/net/f/win_args.txt": "-p libraries/a/a.jar;libraries\\b\\b.jar --add-modules ALL-MODULE-PATH\n-DlegacyClassPath=libraries/c/c.jar;libraries/a/a.jar -DlibraryDirectory=libraries\n",
 		"libraries/a/a.jar":            "a", "libraries/b/b.jar": "b", "libraries/c/c.jar": "c",
 	})
-	if err := verifyStagedLaunch(d, "args:libraries/net/f/win_args.txt", true); err != nil {
-		t.Errorf("都在时应通过：%v", err)
+	// 反斜杠写的路径也认（Mac 上 filepath.ToSlash 不换反斜杠，CI 的 Mac 作业挂过这种）；同一个 jar 写了两次只算一个，加上参数文件自己
+	if n, err := verifyStagedLaunch(d, "args:libraries/net/f/win_args.txt", true); err != nil || n != 4 {
+		t.Errorf("都在时应通过、核对 4 个：%d %v", n, err)
 	}
 	os.Remove(filepath.Join(d, "libraries", "c", "c.jar"))
-	if err := verifyStagedLaunch(d, "args:libraries/net/f/win_args.txt", true); err == nil || !strings.Contains(err.Error(), "libraries/c/c.jar") {
+	if _, err := verifyStagedLaunch(d, "args:libraries/net/f/win_args.txt", true); err == nil || !strings.Contains(err.Error(), "libraries/c/c.jar") {
 		t.Errorf("少了 c.jar 应报出来：%v", err)
 	}
-	if err := verifyStagedLaunch(d, "args:libraries/net/f/missing.txt", true); err == nil {
+	if _, err := verifyStagedLaunch(d, "args:libraries/net/f/missing.txt", true); err == nil {
 		t.Error("参数文件不在应报错")
 	}
 
@@ -145,21 +146,21 @@ func TestVerifyStagedLaunch(t *testing.T) {
 		"forge.jar":  "zip:META-INF/MANIFEST.MF=Manifest-Version: 1.0\r\nClass-Path: libraries/a/a.jar libr\r\n aries/b/b.jar minecraft_server.1.12.2.jar\r\nMain-Class: net.minecraft.launchwrapper.Launch\r\n",
 		"broken.jar": "这不是 zip",
 	})
-	if err := verifyStagedLaunch(d, "jar:forge.jar", true); err == nil || !strings.Contains(err.Error(), "minecraft_server.1.12.2.jar") {
+	if _, err := verifyStagedLaunch(d, "jar:forge.jar", true); err == nil || !strings.Contains(err.Error(), "minecraft_server.1.12.2.jar") {
 		t.Errorf("Class-Path 里的原版服务端不在应报出来：%v", err)
 	}
 	writeTree(t, d, map[string]string{"minecraft_server.1.12.2.jar": "v"})
-	if err := verifyStagedLaunch(d, "jar:forge.jar", true); err != nil {
+	if _, err := verifyStagedLaunch(d, "jar:forge.jar", true); err != nil {
 		t.Errorf("Class-Path 都在时应通过：%v", err)
 	}
 	os.Remove(filepath.Join(d, "minecraft_server.1.12.2.jar"))
-	if err := verifyStagedLaunch(d, "jar:forge.jar", false); err != nil {
+	if _, err := verifyStagedLaunch(d, "jar:forge.jar", false); err != nil {
 		t.Errorf("不是安装器装的核心不看 Class-Path：%v", err)
 	}
-	if err := verifyStagedLaunch(d, "jar:broken.jar", false); err == nil {
+	if _, err := verifyStagedLaunch(d, "jar:broken.jar", false); err == nil {
 		t.Error("打不开的 jar 应报错")
 	}
-	if err := verifyStagedLaunch(d, "jar:../x.jar", false); err == nil {
+	if _, err := verifyStagedLaunch(d, "jar:../x.jar", false); err == nil {
 		t.Error("出了临时文件夹的启动文件应报错")
 	}
 }
@@ -558,6 +559,14 @@ func TestReinstallForge(t *testing.T) {
 	if !strings.Contains(strings.Join(i.Console.Lines(), "\n"), "已重新安装核心（Forge 1.20.1-47.3.0）") {
 		t.Error("控制台应记一行")
 	}
+	// 任务日志的说法同草图（task.js 的 coreOps）
+	logText := strings.Join(snap.Log, "\n")
+	for _, want := range []string{"先在临时文件夹中安装，装好之前不改动服务器文件夹", "已核对启动要用的 3 个文件，都在", "已替换核心文件 3 个",
+		"已按这台服务器的设置重新生成 run.bat、user_jvm_args.txt", "核心已重新安装 ✔ 存档、模组与配置均未改动，下次启动生效"} {
+		if !strings.Contains(logText, want) {
+			t.Errorf("任务日志应有「%s」：%q", want, snap.Log)
+		}
+	}
 	if why := m.WorldBusy(i.Name); why != "" {
 		t.Errorf("装完以后占位应放掉：%s", why)
 	}
@@ -572,8 +581,14 @@ func TestReinstallAdoptedPaper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap := waitReinstall(t, m, id); snap.Err != "" {
+	snap := waitReinstall(t, m, id)
+	if snap.Err != "" {
 		t.Fatalf("应成功：%s", snap.Err)
+	}
+	logText := strings.Join(snap.Log, "\n")
+	if !strings.Contains(logText, "已替换 paper-1.20.1-196.jar") || !strings.Contains(logText, "核心已重新安装 ✔ 存档、插件与配置均未改动") ||
+		strings.Contains(logText, "已核对启动要用的") || strings.Contains(logText, "user_jvm_args.txt") {
+		t.Errorf("只有一个 jar 的核心，任务日志同草图：%q", snap.Log)
 	}
 	got := treeOf(t, i.Dir)
 	if !strings.Contains(got["paper-1.20.1-196.jar"], "paperclip") || got["server.jar"] != "别的东西" || got["plugins/p.jar"] != "plugin" {

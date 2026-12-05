@@ -5333,7 +5333,10 @@ function coreReinstallStart(state, i) {
     id, title: `重新安装核心 ${i.name}（${i.core} ${i.mc}）`, kind: "core", inst: i.name,
     steps: CORE_RE_STEPS.map((name, k) => ({ name, status: k ? "pending" : "running" })),
     label: "", done: 0, total: 0, ended: false, error: "", canCancel: true, canRetry: false, warnings: [], log: [], result: "",
-    _core: { stage: 0, cancelPolls: 0, file, installer: i.core === "forge" || i.core === "neoforge", mc: i.mc, java: i.javaMajor || 21 },
+    _core: { stage: 0, cancelPolls: 0, file, installer: i.core === "forge" || i.core === "neoforge", mc: i.mc, java: i.javaMajor || 21,
+      // 收尾那句里「什么没动」同 inst.keptLabel（代理端没有存档，原版没有插件、模组）
+      kept: i.kind === "proxy" ? "插件与配置" : i.core === "vanilla" ? "存档与配置" : ["forge", "neoforge", "fabric"].includes(i.core) ? "存档、模组与配置"
+        : ["mohist", "banner"].includes(i.core) ? "存档、插件、模组与配置" : "存档、插件与配置" },
   });
   re.last = { inst: i.name, taskId: id };
   return id;
@@ -5364,8 +5367,11 @@ function coreReinstallPoll(state, t) {
     t.log.push(`Java 就绪：MineDeck\\runtimes\\java-${c.java}\\bin\\java.exe`, "先在临时文件夹中安装，装好之前不改动服务器文件夹");
     Object.assign(t, { label: `下载 ${c.file}`, done: 20 * 1048576, total: 48 * 1048576 });
   } else if (c.stage === 3) t.log.push(`已下载 ${c.file}`, c.installer ? "运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）..." : "该核心无需安装步骤，跳过");
-  else if (c.stage === 4) { t.canCancel = false; t.log.push("已核对启动要用的文件，都在"); }
-  else Object.assign(t, { ended: true, canCancel: false, result: t.inst, log: [...t.log, "已替换核心文件", "核心已重新安装 ✔ 存档与配置均未改动，下次启动生效"] });
+  // 后面几句同 inst.runReinstall 的任务日志（也同草图 task.js 的 coreOps）：跑安装器的才说核对了几个文件、重新生成了 user_jvm_args.txt
+  else if (c.stage === 4) { t.canCancel = false; if (c.installer) t.log.push("已核对启动要用的 64 个文件，都在"); }
+  else Object.assign(t, { ended: true, canCancel: false, result: t.inst, log: [...t.log,
+    ...(c.installer ? ["已替换核心文件 203 个（被换下的先挪到 .minedeck\\reinstall\\old，全部换好后删除）", "已按这台服务器的设置重新生成 run.bat、user_jvm_args.txt"] : ["已替换 server.jar"]),
+    `核心已重新安装 ✔ ${c.kept}均未改动，下次启动生效`] });
 }
 // /api/tasks/task-core-N（查询）、…/cancel、…/retry。答了返回 true
 function coreReinstallTaskRoute(state, req, res, m, seg) {
