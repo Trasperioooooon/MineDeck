@@ -600,6 +600,9 @@ func isASCII(s string) bool {
 // fetchToInstance 下载工件到共享缓存，再复制进实例目录。
 func fetchToInstance(ctx context.Context, t *tasks.Task, art mcsrc.Artifact, cacheKey, dir, destName string) error {
 	cachePath := filepath.Join(app.CacheDir, filepath.FromSlash(cacheKey), art.FileName)
+	if art.Note != "" { // 比如 NeoForge 安装器的校验值是从哪来的
+		t.Logf("%s", art.Note)
+	}
 	if err := dl.Fetch(ctx, dl.Request{
 		URLs: art.URLs, Dest: cachePath,
 		SHA1: art.SHA1, SHA256: art.SHA256, MD5: art.MD5, MinSize: art.MinSize,

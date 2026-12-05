@@ -119,3 +119,75 @@ func TestNeoInstallerArtifactOnlyUsesForgeCDNWithOfficialSHA1(t *testing.T) {
 		}
 	}
 }
+
+// 作者 12-05 定：官方 maven 连不上时，改用 neoforged.forgecdn.net 上的 .sha1 校验；文件照旧从原来的下载源下（CDN 不进下载候选）。
+// 官方连上了却没给出合格的校验值（404）时不问 CDN；「仅官方源」不问 CDN；都拿不到时照以前不校验。每种都在 Note 里写明校验值从哪来。
+func TestNeoInstallerSHA1FallsBackToCDNOnlyWhenOfficialUnreachable(t *testing.T) {
+	const ver, cdnSHA = "21.1.265", "1b2e3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+	var cdnHits int
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cdnHits++
+		if r.URL.Path == "/"+ver+"/neoforge-"+ver+"-installer.jar.sha1" {
+			_, _ = w.Write([]byte(cdnSHA + "\n"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer cdn.Close()
+	closedURL := func() string { // 占一个端口再关掉：连接被拒，算「连不上」
+		s := httptest.NewServer(http.NotFoundHandler())
+		u := s.URL
+		s.Close()
+		return u
+	}
+
+	oldMaven, oldCDN, oldBase := neoMavenBase, neoForgeCDNBase, app.Base
+	app.Base = t.TempDir()
+	t.Cleanup(func() {
+		_, _ = app.UpdateConfig(func(c *app.Config) error { c.Source = "auto"; return nil })
+		neoMavenBase, neoForgeCDNBase, app.Base = oldMaven, oldCDN, oldBase
+	})
+	neoForgeCDNBase = cdn.URL
+	_, _ = app.UpdateConfig(func(c *app.Config) error { c.Source = "auto"; return nil })
+
+	// 1. 官方连不上：用 CDN 的校验值，文件仍从 BMCLAPI（在前）和官方下，CDN 不进下载候选
+	neoMavenBase = closedURL()
+	art := NeoInstallerArtifact(context.Background(), ver, "")
+	if art.SHA1 != cdnSHA {
+		t.Fatalf("官方连不上时应改用 CDN 的校验值：%q", art.SHA1)
+	}
+	if !strings.HasPrefix(art.URLs[0], "https://bmclapi2.bangbang93.com/") || strings.Contains(strings.Join(art.URLs, " "), cdn.URL) {
+		t.Fatalf("文件应照旧从 BMCLAPI 下，CDN 不进下载候选：%v", art.URLs)
+	}
+	if !strings.Contains(art.Note, "neoforged.forgecdn.net") {
+		t.Fatalf("Note 应写明校验值来自 forgecdn：%q", art.Note)
+	}
+
+	// 2. 「仅官方源」：不问 CDN，不校验
+	_, _ = app.UpdateConfig(func(c *app.Config) error { c.Source = "official"; return nil })
+	before := cdnHits
+	neoMavenBase = closedURL()
+	artOff := NeoInstallerArtifact(context.Background(), ver, "")
+	if artOff.SHA1 != "" || cdnHits != before || !strings.Contains(artOff.Note, "未经校验") {
+		t.Fatalf("仅官方源时不该问 CDN：sha=%q CDN 多了 %d 次 note=%q", artOff.SHA1, cdnHits-before, artOff.Note)
+	}
+	_, _ = app.UpdateConfig(func(c *app.Config) error { c.Source = "auto"; return nil })
+
+	// 3. 官方连上了、回 404：不问 CDN（连上了却没给，不拿别处的顶替）
+	official404 := httptest.NewServer(http.NotFoundHandler())
+	defer official404.Close()
+	neoMavenBase = official404.URL
+	before = cdnHits
+	art404 := NeoInstallerArtifact(context.Background(), ver, "")
+	if art404.SHA1 != "" || cdnHits != before || !strings.Contains(art404.Note, "官方 maven 未给出有效的 SHA-1") {
+		t.Fatalf("官方回 404 时不该问 CDN：sha=%q CDN 多了 %d 次 note=%q", art404.SHA1, cdnHits-before, art404.Note)
+	}
+
+	// 4. 官方和 CDN 都连不上：照以前不校验，Note 写明
+	neoMavenBase = closedURL()
+	neoForgeCDNBase = closedURL()
+	artNone := NeoInstallerArtifact(context.Background(), ver, "")
+	if artNone.SHA1 != "" || !strings.Contains(artNone.Note, "均未给出") {
+		t.Fatalf("都拿不到时不校验并写明：sha=%q note=%q", artNone.SHA1, artNone.Note)
+	}
+}

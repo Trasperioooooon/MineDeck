@@ -42,4 +42,6 @@ type Artifact struct {
 	MD5      string
 	FileName string
 	MinSize  int64
+	// Note 下载之前要记进任务日志的一句，比如这份校验值是从哪来的（NeoForge 安装器）；没有就是空串
+	Note string
 }
