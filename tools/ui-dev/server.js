@@ -3963,7 +3963,7 @@ function handler(state, ui, portOf) {
           const lp = state.instPending[i.name];
           const pend = lp ? (lp.pending || []).length + (lp.skipped || []).length : Math.floor(Number(importPending) || 0);
           const iconExtra = hasIcon && !i.iconUrl ? { iconUrl: `/api/instances/${encodeURIComponent(i.name)}/icon?v=1730000000` } : {};
-          return { ...i, ...stage3InstExtra(state, i), ...iconExtra, connectPort: i.connectPort ?? i.port, backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name, ...(pend > 0 ? { importPending: pend } : {}) };
+          return { ...i, ...stage3InstExtra(state, i), ...coreReinstallFields(i), ...iconExtra, connectPort: i.connectPort ?? i.port, backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name, ...(pend > 0 ? { importPending: pend } : {}) };
         });
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         return res.end(JSON.stringify({ ok: true, data, duplicates: state.empty ? [] : (state.duplicateDirs || []), broken: state.empty ? [] : (state.brokenInstances || []), local: state.local !== false }));
@@ -5062,6 +5062,7 @@ function stage4MockState(state, b) {
   if ("warnOldPlatformKept" in b) s4.warnOldPlatformKept = !!b.warnOldPlatformKept;
   if ("failModUpdate" in b) s4.failModUpdate = !!b.failModUpdate;
   if ("failBuild" in b) s4.failBuild = !!b.failBuild;
+  if (b.coreReinstall && typeof b.coreReinstall === "object") Object.assign(s4.coreRe || (s4.coreRe = {}), b.coreReinstall); // 重新安装核心：fail / hold / busy
   if (b.consoleLines && typeof b.consoleLines === "object") Object.assign(s4.consoleLines || (s4.consoleLines = {}), b.consoleLines);
   if (b.consoleFill && typeof b.consoleFill === "object") {
     s4.consoleLines = s4.consoleLines || {};
@@ -5287,6 +5288,109 @@ function stage4MockIconPNG() {
   ]);
   return _stage4IconPngBuf;
 }
+// ---- 重新安装核心（B5-34）：发起在 stage4Handler 的「1.8」（紧跟 1.7 指定构建切换）；任务的查询、取消、重试要排在只认 /api/instances 的那道之前，
+// 调用放在 stage4Handler 里其它任务查询的旁边 ----
+// GET /api/instances 每项多两样（列表那里调 coreReinstallFields；同 inst.ReinstallBlock、inst.CoreForeignOf，没有时不带）：
+//   reinstallWhy：不管开没开，这台的核心为什么不能重装：核心是 other、没记下 Minecraft 版本、没记下构建号（原版本来就没有构建号，不算；latest 算没记下）；
+//     /__mock/state 的 inst 直接写了 reinstallWhy 的以写的为准
+//   coreForeign：核心不是 MineDeck 装的（接管、导入现成服务端）；inst 直接写了的为准，没写跟 adopted 走
+// POST /api/instances/{name}/core/reinstall 回 { taskId }（先后同 ReinstallCoreAsync）：核心不能重装回 400（同 reinstallWhy），没停回 409「请先停止服务器再重新安装核心」，
+//   这台正在忙（busy，或已有没结束的重装任务）回 409「这台服务器正在…，请等它完成」。任务编号 task-core-N，kind "core"，inst 是服务器名，标题「重新安装核心 名字（核心 版本）」，五步。
+// 任务按查询次数往前走（同地图导入）：每查一次进一步，约查六次走完；第五步「替换核心文件」开始以后不能取消。
+//   取消：先是 cancelling，再查两次按「已取消」结束（error「已取消，原有核心保持不变」）。失败带 canRetry，重试照原请求另起一个（发起时的检查照样做）。
+// /__mock/state 的 stage4.coreReinstall：{ fail: 下载核心那一步以这句失败（true 用默认那句）, hold: true 停在下载核心那一步不往下走（看进行中、点取消用）,
+//   busy: 发起时回 409 和这句（同后端「这台服务器正在换地图、打包」时给的原因）}，写空串 / false 还原；响应里的 stage4.coreRe.last 是上一次发起的 { inst, taskId }。
+// 控制台横幅「核心文件缺失或已损坏」用 stage4.diag 摆（finding 带 rule: "core-broken"、coreBroken: true，见 1.5 诊断覆写），不另写。
+const CORE_RE_STEPS = ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "替换核心文件"];
+function coreReinstallWhy(i) {
+  if ("reinstallWhy" in i) return String(i.reinstallWhy || "");
+  if (i.core === "other") return "核心为「其他」，MineDeck 无法得知从何处下载，不能重新安装";
+  if (!i.mc) return "未记录该服务器的 Minecraft 版本，无法重新安装";
+  if (i.core !== "vanilla" && (!String(i.build || "").trim() || /^latest$/i.test(String(i.build).trim()))) return "未记录该服务器的构建号，无法按原样重新安装";
+  return "";
+}
+function coreReinstallFields(i) {
+  const why = coreReinstallWhy(i), foreign = "coreForeign" in i ? !!i.coreForeign : !!i.adopted;
+  return { ...(why ? { reinstallWhy: why } : {}), ...(foreign ? { coreForeign: true } : {}) };
+}
+// 发起（和重试）前的检查：不能发起时回 [状态码, 原因]
+function coreReinstallBlock(state, i) {
+  const why = coreReinstallWhy(i);
+  if (why) return [400, why];
+  if (i.status !== "stopped") return [409, "请先停止服务器再重新安装核心"];
+  const re = (state.stage4 && state.stage4.coreRe) || {};
+  if (re.busy) return [409, String(re.busy)];
+  if (state.taskList.some(t => t.kind === "core" && t.inst === i.name && !t.ended)) return [409, "这台服务器正在重新安装核心，请等它完成"];
+  return null;
+}
+function coreReinstallStart(state, i) {
+  const re = state.stage4.coreRe || (state.stage4.coreRe = {});
+  const id = `task-core-${(re.seq = (re.seq || 0) + 1)}`;
+  const b = i.build || "";
+  const file = i.core === "forge" ? `forge-${i.mc}-${b}-installer.jar` : i.core === "neoforge" ? `neoforge-${b}-installer.jar`
+    : i.core === "vanilla" ? `minecraft_server.${i.mc}.jar` : `${i.core}-${i.mc}${b ? "-" + b : ""}.jar`;
+  state.taskList.push({
+    id, title: `重新安装核心 ${i.name}（${i.core} ${i.mc}）`, kind: "core", inst: i.name,
+    steps: CORE_RE_STEPS.map((name, k) => ({ name, status: k ? "pending" : "running" })),
+    label: "", done: 0, total: 0, ended: false, error: "", canCancel: true, canRetry: false, warnings: [], log: [], result: "",
+    _core: { stage: 0, cancelPolls: 0, file, installer: i.core === "forge" || i.core === "neoforge", mc: i.mc, java: i.javaMajor || 21 },
+  });
+  re.last = { inst: i.name, taskId: id };
+  return id;
+}
+// 查一次往前走一步（取消中的数两次后结束）
+function coreReinstallPoll(state, t) {
+  const c = t._core, re = state.stage4.coreRe || {};
+  if (t.ended) return;
+  if (t.cancelling) {
+    if (++c.cancelPolls < 2) return;
+    t.error = "已取消，原有核心保持不变";
+    Object.assign(t, { cancelling: false, cancelled: true, ended: true, canCancel: false, label: "", done: 0, total: 0, log: [...t.log, t.error],
+      steps: t.steps.map(s => s.status === "running" ? { ...s, status: "cancelled" } : s) });
+    return;
+  }
+  if (c.stage === 2 && re.hold) return;
+  if (c.stage === 2 && re.fail) {
+    t.error = typeof re.fail === "string" ? re.fail : "多次尝试后仍下载失败（读取超时）";
+    Object.assign(t, { ended: true, canCancel: false, canRetry: true, label: "", done: 0, total: 0, errHint: "网络请求超时，请检查网络或代理后再试", log: [...t.log, t.error],
+      steps: t.steps.map((s, k) => k === 2 ? { ...s, status: "error" } : s) });
+    return;
+  }
+  c.stage++;
+  t.steps = t.steps.map((s, k) => ({ ...s, status: k < c.stage ? "done" : k === c.stage ? "running" : "pending" }));
+  Object.assign(t, { label: "", done: 0, total: 0 });
+  if (c.stage === 1) t.log.push(`MC ${c.mc} 需要 Java ${c.java}（来自官方元数据）`);
+  else if (c.stage === 2) {
+    t.log.push(`Java 就绪：MineDeck\\runtimes\\java-${c.java}\\bin\\java.exe`, "先在临时文件夹中安装，装好之前不改动服务器文件夹");
+    Object.assign(t, { label: `下载 ${c.file}`, done: 20 * 1048576, total: 48 * 1048576 });
+  } else if (c.stage === 3) t.log.push(`已下载 ${c.file}`, c.installer ? "运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）..." : "该核心无需安装步骤，跳过");
+  else if (c.stage === 4) { t.canCancel = false; t.log.push("已核对启动要用的文件，都在"); }
+  else Object.assign(t, { ended: true, canCancel: false, result: t.inst, log: [...t.log, "已替换核心文件", "核心已重新安装 ✔ 存档与配置均未改动，下次启动生效"] });
+}
+// /api/tasks/task-core-N（查询）、…/cancel、…/retry。答了返回 true
+function coreReinstallTaskRoute(state, req, res, m, seg) {
+  const t = state.taskList.find(x => x.id === seg[3]);
+  if (!t) { err(res, 404, "任务不存在"); return true; }
+  const view = () => { const { _core, ...v } = t; return v; };
+  if (!seg[4] && m === "GET") { coreReinstallPoll(state, t); ok(res, view()); return true; }
+  if (seg[4] === "cancel" && m === "POST") {
+    if (t.ended || !t.canCancel) { err(res, 409, "这个任务已经不能取消了"); return true; }
+    Object.assign(t, { cancelling: true, canCancel: false });
+    ok(res, "正在取消");
+    return true;
+  }
+  if (seg[4] === "retry" && m === "POST") {
+    if (!t.ended || !t.error || t.cancelled || !t.canRetry) { err(res, 409, "该任务不支持重试"); return true; }
+    const i = state.instances.find(x => x.name === t.inst);
+    if (!i) { err(res, 404, "服务器不存在：" + t.inst); return true; }
+    const block = coreReinstallBlock(state, i);
+    if (block) { err(res, block[0], block[1]); return true; }
+    t.canRetry = false;
+    ok(res, { taskId: coreReinstallStart(state, i) });
+    return true;
+  }
+  return false;
+}
 async function stage4Handler(state, req, res, p, m, seg, u) {
   const s4 = state.stage4 || (state.stage4 = {});
 
@@ -5388,6 +5492,8 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     ok(res, t);
     return true;
   }
+  // 重新安装核心的任务（task-core-N）：查询往前走、取消、重试（见 coreReinstallTaskRoute）
+  if (seg[2] === "tasks" && seg[3] && seg[3].startsWith("task-core-") && coreReinstallTaskRoute(state, req, res, m, seg)) return true;
 
   // 以下均为 /api/instances/{name}/...
   if (seg[2] !== "instances" || !seg[3]) return false;
@@ -5615,6 +5721,14 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       result: failed ? "" : build,
     });
     ok(res, { taskId: tid });
+    return true;
+  }
+
+  // 1.8 重新安装核心（POST /api/instances/{name}/core/reinstall，B5-34；任务怎么走见 coreReinstallStart 上面那段说明）
+  if (sub === "core" && seg[5] === "reinstall" && !seg[6] && m === "POST") {
+    const block = coreReinstallBlock(state, i);
+    if (block) { err(res, block[0], block[1]); return true; }
+    ok(res, { taskId: coreReinstallStart(state, i) });
     return true;
   }
 

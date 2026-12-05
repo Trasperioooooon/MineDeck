@@ -444,4 +444,163 @@ module.exports = {
     await page2.waitForSelector("#dialogs .k-dlg");
     t.ok((await page2.textContent("#dialogs .k-dlg")).includes("AI"), "点击「让 AI 分析」应弹出预览确认框");
   },
+
+  "重新安装核心：「···」第四项开着时灰着点了弹原因，停着弹确认框（Forge），取消不发请求、确认后去任务页跑完回到服务器": async t => {
+    let page = await t.open(instUrl("生存服 · 朋友", "console"));
+    await page.waitForSelector(".in-head");
+    await rcOpenMore(page);
+    const labels = await page.$$eval("#menus .k-menu-it .k-menu-lbl", els => els.map(e => e.textContent));
+    t.eq(labels, ["打开服务器文件夹", "导出交接包…", "重新安装核心…", "删除服务器…"], "「···」第四项是「重新安装核心…」，在导出交接包下面");
+    t.eq(await rcItem(page), { dis: "true", tip: "需先停止服务器" }, "开着时灰着并写明原因");
+    await page.click(RC_ITEM, { force: true }); // 灰着的照样能点（aria-disabled，Playwright 默认不点）
+    await t.until(() => page.evaluate(() => document.querySelector(".k-tip.is-on")?.textContent === "需先停止服务器"), "开着时点了在那一项旁边弹出原因");
+    t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "开着时点了不弹确认框");
+
+    page = await t.open(instUrl("机械动力整合包", "console"));
+    await page.waitForSelector(".in-head");
+    await rcOpenMore(page);
+    t.eq(await rcItem(page), { dis: null, tip: null }, "停着、能装时不灰");
+    await page.click(RC_ITEM);
+    await page.waitForSelector("#dialogs .k-dlg");
+    const dlg = await rcDialog(page);
+    t.eq(dlg.title, "重新安装「机械动力整合包」的核心？", "确认框标题");
+    t.eq(dlg.ps, [
+      ["in-rc-p", "将重新下载 Forge 1.20.1-47.3.0，重新运行官方安装器，替换核心文件与依赖库。"],
+      ["in-rc-p is-dim", "存档、模组、配置和启动设置不变；安装失败时保留原有核心。"],
+    ], "Forge 的确认框写全核心、版本、构建，说要跑安装器和什么不变；不是接管来的没有黄字");
+    t.eq(dlg.mono, "Forge 1.20.1-47.3.0", "要装的那个用等宽字");
+    t.ok(dlg.colors[0] !== dlg.colors[1], "第一句正文色、第二句淡：" + dlg.colors.join(" / "));
+    t.eq(dlg.btns, ["取消", "重新安装"], "确认框两颗键");
+    await page.click('#dialogs [data-key="cancel"]');
+    await t.until(async () => (await page.locator("#dialogs .k-dlg").count()) === 0, "点取消关掉确认框");
+    t.eq((t.mock.state.stage4.coreRe || {}).last, undefined, "点取消不发请求");
+
+    await rcOpenMore(page);
+    await page.click(RC_ITEM);
+    await page.waitForSelector("#dialogs .k-dlg");
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(() => page.evaluate(() => location.hash === "#/task/task-core-1"), "确认以后去这次重装的任务页");
+    t.eq(t.mock.state.stage4.coreRe.last, { inst: "机械动力整合包", taskId: "task-core-1" }, "发了 POST .../core/reinstall");
+    await t.until(async () => (await page.textContent("#t-title")) === "核心已重新安装", "任务跑完", 10000);
+    t.eq(await page.textContent("#t-sub"), "下次启动该服务器时生效", "完成后标题下写何时生效");
+    await page.click("#t-go");
+    await t.until(() => page.evaluate(() => decodeURIComponent(location.hash).endsWith("/inst/机械动力整合包/console")), "「完成，返回服务器」回到这台的控制台");
+  },
+
+  "重新安装核心：Paper 与接管来的确认框字样，核心「其他」、没记下构建号灰着弹原因，占位 409 报错不跳": async t => {
+    await t.state({ status: { "生存服 · 朋友": "stopped" } });
+    let page = await t.open(instUrl("生存服 · 朋友", "console"));
+    await page.waitForSelector(".in-head");
+    await rcOpenMore(page);
+    await page.click(RC_ITEM);
+    await page.waitForSelector("#dialogs .k-dlg");
+    t.eq((await rcDialog(page)).ps, [
+      ["in-rc-p", "将重新下载 Paper 1.21.4（构建 232），替换核心文件。"],
+      ["in-rc-p is-dim", "存档、插件、配置和启动设置不变；安装失败时保留原有核心。"],
+    ], "Paper 的确认框写构建号、只换核心文件，插件服说存档、插件、配置不变");
+
+    await t.state({ inst: { name: "机械动力整合包", adopted: true } });
+    page = await t.open(instUrl("机械动力整合包", "console"));
+    await page.waitForSelector(".in-head");
+    await rcOpenMore(page);
+    await page.click(RC_ITEM);
+    await page.waitForSelector("#dialogs .k-dlg");
+    const dlg = await rcDialog(page);
+    t.eq(dlg.ps.length, 3, "接管来的多一句");
+    t.eq(dlg.ps[2], ["in-rc-p is-warn", "该服务器的核心并非由 MineDeck 安装，重新安装后将改用官方发布的版本，对核心文件所做的改动不会保留。"], "接管来的那句是警告色");
+    t.ok(dlg.colors[2] !== dlg.colors[0] && dlg.colors[2] !== dlg.colors[1], "黄字和前两句颜色不同：" + dlg.colors.join(" / "));
+
+    // 占位：这台正在打包交接包之类，后端回 409 和原因，照 toastErr 报，不去任务页
+    await t.state({ stage4: { coreReinstall: { busy: "这台服务器正在打包交接包，请等它完成" } } });
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(() => page.evaluate(() => [...document.querySelectorAll("#toasts .k-toast-msg")]
+      .some(e => e.textContent === "无法重新安装核心：这台服务器正在打包交接包，请等它完成")), "409 时报出后端给的原因");
+    t.ok(await page.evaluate(() => decodeURIComponent(location.hash).endsWith("/inst/机械动力整合包/console")), "409 时留在详情页");
+    t.eq(t.mock.state.taskList.filter(x => x.kind === "core").length, 0, "409 时没有建任务");
+
+    for (const [patch, why] of [
+      [{ core: "other" }, "核心为「其他」，MineDeck 无法得知从何处下载，不能重新安装"],
+      [{ core: "velocity", build: "" }, "未记录该服务器的构建号，无法按原样重新安装"],
+    ]) {
+      await t.state({ inst: { name: "群组代理", ...patch } });
+      page = await t.open(instUrl("群组代理", "console"));
+      await page.waitForSelector(".in-head");
+      await rcOpenMore(page);
+      t.eq(await rcItem(page), { dis: "true", tip: why }, `停着也灰着：${why}`);
+      await page.click(RC_ITEM, { force: true });
+      await t.until(() => page.evaluate(w => document.querySelector(".k-tip.is-on")?.textContent === w, why), "点了弹出后端给的原因：" + why);
+      t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "不能装时点了不弹确认框");
+    }
+    t.eq(t.errors.filter(e => !/409 \(Conflict\)/.test(e)), [], "除预期的 409 外没有别的页面报错");
+    t.allowErrors = true;
+  },
+
+  "重新安装核心：控制台横幅核心坏了给「重新安装核心」，开着时灰着点了弹原因，停着点了弹同一个确认框并去任务页": async t => {
+    await t.state({
+      stage4: {
+        diag: {
+          "机械动力整合包": {
+            findings: [{
+              rule: "core-broken",
+              severity: "error",
+              title: "核心文件缺失或已损坏",
+              summary: "找不到启动文件 libraries\\net\\minecraftforge\\forge\\1.20.1-47.3.0\\win_args.txt，核心可能没有装完整，或文件已被删除",
+              fixes: ["重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变", "若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装"],
+              evidence: ["Error: could not open `libraries\\net\\minecraftforge\\forge\\1.20.1-47.3.0\\win_args.txt'"],
+              coreBroken: true,
+            }],
+            crashed: true,
+            lines: 3,
+          },
+        },
+      },
+      status: { "机械动力整合包": "running" },
+    });
+    const page = await t.open(instUrl("机械动力整合包", "console"));
+    await page.waitForSelector(".in-dg .in-dgr");
+    t.eq(await page.textContent(".in-dgt b"), "核心文件缺失或已损坏", "横幅结论");
+    t.eq((await page.textContent(".in-dgr")).trim(), "重新安装核心", "横幅上一颗「重新安装核心」");
+    t.eq(await page.locator(".in-dgj:not(.in-dgr)").count(), 0, "没有 javaBroken 时不出「重新下载 Java」");
+    t.eq(await page.getAttribute(".in-dgr", "aria-disabled"), "true", "开着时灰着");
+    await page.click(".in-dgr", { force: true });
+    await t.until(() => page.evaluate(() => document.querySelector(".k-tip.is-on")?.textContent === "需先停止服务器"), "开着时点了弹原因");
+    t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "开着时点了不弹确认框");
+
+    await t.state({ status: { "机械动力整合包": "stopped" } });
+    await t.until(async () => (await page.locator(".in-dgr").count()) === 1 && (await page.getAttribute(".in-dgr", "aria-disabled")) === null,
+      "停了以后横幅上的键不再灰", 8000);
+    await page.click(".in-dgr");
+    await page.waitForSelector("#dialogs .k-dlg");
+    const dlg = await rcDialog(page);
+    t.eq(dlg.title, "重新安装「机械动力整合包」的核心？", "同「···」里那一项的确认框");
+    t.eq(dlg.ps[0], ["in-rc-p", "将重新下载 Forge 1.20.1-47.3.0，重新运行官方安装器，替换核心文件与依赖库。"], "确认框正文同菜单那一项");
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(() => page.evaluate(() => location.hash === "#/task/task-core-1"), "确认以后去任务页");
+  },
 };
+
+// ---- 重新安装核心（B5-34）用例共用 ----
+const RC_ITEM = '#menus .k-menu-it:has-text("重新安装核心…")';
+
+async function rcOpenMore(page) {
+  await page.click('.in-tools .in-rb[aria-label="更多操作"]');
+  await page.waitForSelector("#menus .k-menu");
+}
+
+async function rcItem(page) {
+  return page.$eval(RC_ITEM, el => ({ dis: el.getAttribute("aria-disabled"), tip: el.getAttribute("data-tip") }));
+}
+
+async function rcDialog(page) {
+  return page.evaluate(() => {
+    const d = document.querySelector("#dialogs .k-dlg");
+    const ps = [...d.querySelectorAll(".k-dlg-body .in-rc-p")];
+    return {
+      title: d.querySelector(".k-dlg-title").textContent,
+      ps: ps.map(p => [p.className, p.textContent]),
+      colors: ps.map(p => getComputedStyle(p).color),
+      mono: d.querySelector(".k-dlg-body .k-mono")?.textContent,
+      btns: [...d.querySelectorAll(".k-dlg-acts .k-btn")].map(b => b.textContent.trim()),
+    };
+  });
+}
