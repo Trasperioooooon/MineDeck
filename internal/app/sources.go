@@ -21,6 +21,16 @@ const (
 	UpdateSourceGitHub = "github"
 )
 
+// ProbeCore、ProbeMods、ProbeUpdate 这一类下载要不要先测速（dl.Request.Probe，B5-39）：三条下载线路（服务端核心与 Java、
+// 模组与插件、软件更新）各自选「自动」时测、按快慢排先后；「仅国内镜像」「仅官方源」「仅官网」「仅 GitHub」照用户选的，不测。
+func ProbeCore() bool {
+	s := GetConfig().Source
+	return s != "mirror" && s != "official"
+}
+
+func ProbeMods() bool   { return ModSourceOf() == "auto" }
+func ProbeUpdate() bool { return UpdateSourceOf() == UpdateSourceAuto }
+
 // ModSourceOf 返回生效的模组与插件下载线路：auto（默认）、mirror、official。
 func ModSourceOf() string {
 	switch GetConfig().ModSource {

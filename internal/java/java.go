@@ -366,6 +366,9 @@ func fromAdoptiumTo(ctx context.Context, major int, dest string, logf func(strin
 			zipPath := filepath.Join(app.CacheDir, "java", p.Name)
 			if err := dl.Fetch(ctx, dl.Request{
 				URLs: urls, Dest: zipPath, SHA256: p.Checksum, MinSize: javaMinZipSize,
+				OnSwitch: func(from, to string, bps int64) { // B5-40：清华和官方两个地址，慢了会换
+					logf("从 %s 下载 %s 速度过慢（约 %s/秒），已切换至 %s", from, p.Name, dl.RateText(bps), to)
+				},
 			}, prog); err != nil {
 				return err
 			}

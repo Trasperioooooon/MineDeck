@@ -162,7 +162,7 @@ func checkSite(ctx context.Context, repo, channel, current string) (*Release, bo
 	var dlURLs []string
 	dlURLs = appendUniqueURL(dlURLs, chosen.Download)
 	if app.UpdateSourceOf() != app.UpdateSourceSite && isValidHTTPURL(chosen.GitHub) {
-		for _, u := range dl.GHMirrors(strings.TrimSpace(chosen.GitHub)) {
+		for _, u := range updateMirrors(strings.TrimSpace(chosen.GitHub)) {
 			dlURLs = appendUniqueURL(dlURLs, u)
 		}
 	}

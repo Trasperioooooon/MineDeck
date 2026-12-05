@@ -422,7 +422,7 @@ func (s *Service) Install(ctx context.Context, name string) (*InstallResult, err
 			}
 		} else if need {
 			d := depByID(j, m.ID)
-			file, note, err := s.installDep(ctx, mods, d)
+			file, note, err := s.installDep(ctx, name, mods, d)
 			if err != nil {
 				return nil, err
 			}
@@ -456,10 +456,12 @@ func depByID(j companionjar.Jar, id string) companionjar.Dependency {
 // errGone 下载地址回了 404 / 410：这个版本被删了。
 var errGone = errors.New("下载不到（这个版本可能已经被作者删掉了）")
 
-// installDep 按 tested-first 装一个依赖，返回装好的文件名；回退到别的版本时 note 写明换成了哪个。
-func (s *Service) installDep(ctx context.Context, mods string, d companionjar.Dependency) (file, note string, err error) {
+// installDep 按 tested-first 装一个依赖，返回装好的文件名；回退到别的版本时 note 写明换成了哪个。name 是服务器名（见 download）。
+func (s *Service) installDep(ctx context.Context, name, mods string, d companionjar.Dependency) (file, note string, err error) {
 	t := d.Modrinth.Tested
-	data, err := s.download(ctx, t.URL, t.Size, t.SHA512)
+	tf := mrFile{URL: t.URL, Filename: t.File, Size: t.Size}
+	tf.Hashes.SHA1, tf.Hashes.SHA512 = t.SHA1, t.SHA512
+	data, err := s.download(ctx, name, mods, tf)
 	switch {
 	case err == nil:
 		err = placeJar(mods, t.File, data, checkModsToml(d, func(v string) bool { return v == t.ModVersion }, "实测过的 "+t.ModVersion))
@@ -475,15 +477,15 @@ func (s *Service) installDep(ctx context.Context, mods string, d companionjar.De
 	if err != nil {
 		return "", "", &Error{Code: 502, Err: fmt.Errorf("%s 实测过的版本 %s 下载不到，在 Modrinth 上也没找到能用的版本：%w", d.Name, t.VersionNumber, err)}
 	}
-	data, err = s.download(ctx, f.URL, f.Size, f.Hashes.SHA512)
+	data, err = s.download(ctx, name, mods, f)
 	if err != nil {
 		return "", "", &Error{Code: 502, Err: fmt.Errorf("下载 %s %s 失败：%w", d.Name, v.VersionNumber, err)}
 	}
-	name := filepath.Base(f.Filename)
-	if err := placeJarCtx(ctx, mods, name, data, checkModsToml(d, func(ver string) bool { return InRange(ver, d.VersionRange) }, "范围 "+d.VersionRange)); err != nil {
+	jar := filepath.Base(f.Filename)
+	if err := placeJarCtx(ctx, mods, jar, data, checkModsToml(d, func(ver string) bool { return InRange(ver, d.VersionRange) }, "范围 "+d.VersionRange)); err != nil {
 		return "", "", &Error{Code: 502, Err: err}
 	}
-	return name, fmt.Sprintf("%s 实测过的版本 %s 下载不到，换成了 Modrinth 上的 %s（版本在 %s 之内，但没有实测过）", d.Name, t.VersionNumber, v.VersionNumber, d.VersionRange), nil
+	return jar, fmt.Sprintf("%s 实测过的版本 %s 下载不到，换成了 Modrinth 上的 %s（版本在 %s 之内，但没有实测过）", d.Name, t.VersionNumber, v.VersionNumber, d.VersionRange), nil
 }
 
 // checkModsToml 下载下来的 jar 里 mods.toml 的模组 ID 要对、版本要满足 ok。
@@ -713,31 +715,56 @@ func (s *Service) getOnce(ctx context.Context, u string, limit int64) ([]byte, e
 	return b, nil
 }
 
-// download 下载一个 jar，核对大小和 sha512。
-func (s *Service) download(ctx context.Context, u string, size int64, sum string) ([]byte, error) {
-	if size <= 0 || size > 256<<20 {
-		return nil, fmt.Errorf("文件大小不对：%d", size)
+// download 下载一个 jar，核对大小和 sha512。下载走 dl.Fetch（复审 5-1）：线路选「自动」时先测速、下载中持续过慢换线路、
+// 90 秒没有进展换下一个地址；给了 sha1 的每个地址按它核对（镜像给的不对就换官方），换线路时接着续传。
+// 先下到 mods 里一个不以 .jar 结尾的临时文件（加载器不会加载它），大小对了才读进内存交给 placeJar，临时文件不留。
+// 换了线路往这台服务器（name）的控制台写一行：装伙伴模组是同步的操作，没有任务页。
+func (s *Service) download(ctx context.Context, name, mods string, f mrFile) ([]byte, error) {
+	if f.Size <= 0 || f.Size > 256<<20 {
+		return nil, fmt.Errorf("文件大小不对：%d", f.Size)
 	}
-	urls := []string{u}
+	urls := []string{f.URL}
 	if s.d.API == "" && s.d.HTTP == nil {
-		urls = app.ModrinthCDNURLs(u)
+		urls = app.ModrinthCDNURLs(f.URL)
 	}
-	var lastErr error
-	for _, cand := range urls {
-		b, err := s.get(ctx, cand, size)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if int64(len(b)) != size {
-			lastErr = fmt.Errorf("下载的文件大小是 %d 字节，应为 %d（可能没下完，或者被网络改过）", len(b), size)
-			continue
-		}
-		if !strings.EqualFold(sha512Hex(b), sum) {
-			lastErr = errors.New("下载的文件校验对不上（可能被网络改过），没有安装。")
-			continue
-		}
-		return b, nil
+	tf, err := os.CreateTemp(mods, ".minedeck-companion-*.download")
+	if err != nil {
+		return nil, err
 	}
-	return nil, lastErr
+	tmp := tf.Name()
+	_ = tf.Close()
+	defer func() {
+		for _, p := range []string{tmp, tmp + ".part", tmp + ".part.etag"} {
+			_ = os.Remove(p)
+		}
+	}()
+	jar := filepath.Base(f.Filename)
+	r := dl.Request{URLs: urls, Dest: tmp, MinSize: f.Size, Client: s.d.HTTP, Probe: app.ProbeMods(),
+		OnSwitch: func(from, to string, bytesPerSec int64) {
+			s.log(name, "从 %s 下载 %s 速度过慢（约 %s/秒），已切换至 %s", from, jar, dl.RateText(bytesPerSec), to)
+		}}
+	if _, err := hex.DecodeString(f.Hashes.SHA1); err == nil && len(f.Hashes.SHA1) == 40 {
+		r.SHA1 = f.Hashes.SHA1 // 回退时 Modrinth 给的 sha1 不一定对，不对就只靠下面的 sha512
+	}
+	if err := dl.Fetch(ctx, r, nil); err != nil {
+		if st := dl.HTTPStatus(err); st == http.StatusNotFound || st == http.StatusGone {
+			return nil, errGone
+		}
+		return nil, err
+	}
+	st, err := os.Stat(tmp)
+	if err != nil {
+		return nil, err
+	}
+	if st.Size() != f.Size {
+		return nil, fmt.Errorf("下载的文件大小是 %d 字节，应为 %d（可能没下完，或者被网络改过）", st.Size(), f.Size)
+	}
+	b, err := os.ReadFile(tmp)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(sha512Hex(b), f.Hashes.SHA512) {
+		return nil, errors.New("下载的文件校验对不上（可能被网络改过），没有安装。")
+	}
+	return b, nil
 }

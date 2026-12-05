@@ -98,8 +98,12 @@ const maxRedirects = 10
 //   - 跳转只跟 https 的，最多 maxRedirects 次。跳到哪个主机不限：GitHub 的发布文件会跳到
 //     release-assets.githubusercontent.com，CurseForge 的会跳到 mediafilez.forgecdn.net，这些 CDN 域名
 //     会换，列不全；跳转目标一样要过上面两条公网检查，下载内容还要过整合包给的校验值。
+//
+// 连接超时和 dl.Client 一样是 dialTimeout（见 route.go）：连不上的节点尽快换下一个。
+// 走代理的那一路拨的是代理（常在 127.0.0.1），不加 controlPublic。
 func GuardedClient(known func(host string) bool) *http.Client {
-	dialer := &net.Dialer{Timeout: 30 * time.Second, Control: controlPublic}
+	dialer := newDialer()
+	dialer.Control = controlPublic
 	return guardedRedirect(&guardedTransport{
 		direct: &http.Transport{
 			TLSHandshakeTimeout:   15 * time.Second,
@@ -110,6 +114,7 @@ func GuardedClient(known func(host string) bool) *http.Client {
 		},
 		proxied: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           newDialer().DialContext,
 			TLSHandshakeTimeout:   15 * time.Second,
 			ResponseHeaderTimeout: 60 * time.Second,
 			MaxIdleConnsPerHost:   8,

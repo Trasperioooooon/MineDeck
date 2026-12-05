@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha1"
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
@@ -19,8 +20,10 @@ import (
 	"sync"
 	"testing"
 
+	"minedeck/internal/app"
 	"minedeck/internal/companion"
 	companionjar "minedeck/internal/companion/jar"
+	"minedeck/internal/dl"
 	"minedeck/internal/events"
 )
 
@@ -163,6 +166,7 @@ func modJar(t *testing.T, modID, version string) []byte {
 }
 
 func sha512hex(b []byte) string { s := sha512.Sum512(b); return hex.EncodeToString(s[:]) }
+func sha1hex(b []byte) string   { s := sha1.Sum(b); return hex.EncodeToString(s[:]) }
 
 // testManifest 内置的清单，只把 NeoForge 1.21.1 的两个依赖的实测文件换成测试里造的 jar（地址不变，由假 Modrinth 提供）。
 type depJars struct{ pe, arch []byte }
@@ -187,7 +191,7 @@ func testManifest(t *testing.T) (*companionjar.Manifest, depJars) {
 			if d.ModID == "architectury" {
 				b = jars.arch
 			}
-			d.Modrinth.Tested.Size, d.Modrinth.Tested.SHA512 = int64(len(b)), sha512hex(b)
+			d.Modrinth.Tested.Size, d.Modrinth.Tested.SHA512, d.Modrinth.Tested.SHA1 = int64(len(b)), sha512hex(b), sha1hex(b)
 		}
 	}
 	return &cp, jars
@@ -327,8 +331,10 @@ func TestInstallTestedFirst(t *testing.T) {
 	}
 }
 
-// 下载下来的大小或 sha512 对不上：不装，不留下临时文件；不会因此去 Modrinth 上找别的版本。
+// 下载下来的大小或校验值对不上：不装，不留下临时文件；不会因此去 Modrinth 上找别的版本。
+// 清单里有 sha1，下载时每个地址先按它核对（dl.Fetch 报「哈希校验失败」）；没有 sha1 的回退版本靠事后核对 sha512（见 TestInstallFallbackRejects）。
 func TestInstallVerifiesSHA512(t *testing.T) {
+	t.Parallel() // 下载失败时 dl.Fetch 照规矩试满三轮（中间等 2 秒、4 秒），几条下载失败的用例一起跑；都用自己的假 Modrinth，不碰 dl.Client
 	e := newInstallEnv(t)
 	e.serveTested()
 	bad := bytes.Clone(e.jars.pe)
@@ -336,11 +342,11 @@ func TestInstallVerifiesSHA512(t *testing.T) {
 	e.mr.serve(depOf(e.man, "playerengine").Modrinth.Tested.URL, bad)
 	_, err := e.s.Install(context.Background(), "模组服")
 	var ce *companion.Error
-	if !errors.As(err, &ce) || ce.Code != 502 || !strings.Contains(err.Error(), "校验对不上") {
-		t.Fatalf("sha512 对不上应报错：%v", err)
+	if !errors.As(err, &ce) || ce.Code != 502 || !strings.Contains(err.Error(), "校验失败") {
+		t.Fatalf("校验值对不上应报错：%v", err)
 	}
 	for _, f := range modsList(t, e.dir) {
-		if strings.Contains(f, "playerengine") || strings.HasSuffix(f, ".part") {
+		if strings.Contains(f, "playerengine") || strings.Contains(f, ".part") || strings.Contains(f, ".download") {
 			t.Errorf("不该留下 %s", f)
 		}
 	}
@@ -350,8 +356,55 @@ func TestInstallVerifiesSHA512(t *testing.T) {
 		}
 	}
 	e.mr.serve(depOf(e.man, "playerengine").Modrinth.Tested.URL, e.jars.pe[:len(e.jars.pe)-10])
-	if _, err := e.s.Install(context.Background(), "模组服"); err == nil || !strings.Contains(err.Error(), "大小") {
-		t.Errorf("大小不对应报错：%v", err)
+	if _, err := e.s.Install(context.Background(), "模组服"); err == nil || !strings.Contains(err.Error(), "文件过小") {
+		t.Errorf("比清单里的大小小应报错：%v", err)
+	}
+}
+
+// 依赖的下载走 dl.Fetch（复审 5-1）：真的 Modrinth 时展开成国内镜像（MCIM）和官方两个候选，线路选「自动」时先测速，
+// 慢了换线路、90 秒没有进展换下一个也都有了；镜像不行就从官方下，mods 里不留临时文件。
+// 两个域名都由本机的假服务器顶替（换掉 dl.Client 的传输层），不连外网。镜像对什么请求都回 503：
+// 这样的测速结果不记，每次都会再测，同一个进程里多跑几遍也测得到。
+func TestInstallDepsUseBothRoutes(t *testing.T) {
+	e := newInstallEnv(t)
+	e.serveTested()
+	target, _ := url.Parse(e.mr.srv.URL)
+	var mu sync.Mutex
+	var mirror []string // 镜像收到的请求的 Range
+	old := dl.Client.Transport
+	dl.Client.Transport = rt(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Hostname() == app.ModrinthMirrorCDN {
+			mu.Lock()
+			mirror = append(mirror, req.Header.Get("Range"))
+			mu.Unlock()
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Status: "503 Service Unavailable", Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+				Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+		}
+		r := req.Clone(req.Context())
+		r.URL.Scheme, r.URL.Host, r.Host = target.Scheme, target.Host, target.Host
+		return http.DefaultTransport.RoundTrip(r)
+	})
+	t.Cleanup(func() { dl.Client.Transport = old })
+	if !app.ProbeMods() {
+		t.Fatal("用例假定模组线路是默认的「自动」")
+	}
+
+	s := companion.New(companion.Deps{Instances: e.in, Manifest: e.man, Subscribe: func(func(events.Event)) {}}) // 没配 HTTP、API：真的 Modrinth
+	if _, err := s.Install(context.Background(), "模组服"); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string][]byte{"playerengine-neoforge-1.21.1-1.4.0.jar": e.jars.pe, "architectury-13.0.11-neoforge.jar": e.jars.arch} {
+		if b, err := os.ReadFile(filepath.Join(e.dir, "mods", name)); err != nil || !bytes.Equal(b, want) {
+			t.Errorf("%s 的内容不对：%v", name, err)
+		}
+	}
+	if got := modsList(t, e.dir); len(got) != 3 {
+		t.Errorf("mods 里只该有三个模组（没有临时文件）：%v", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Contains(mirror, "bytes=0-65535") {
+		t.Errorf("「自动」时下载之前应先测一下镜像的速度：镜像收到的 %q", mirror)
 	}
 }
 
@@ -364,6 +417,7 @@ func version(number, typ, date, file string, loaders []string, b []byte, fileURL
 // 实测过的版本下载不到（404，作者删了）：才去 Modrinth 上找 release、version_number 匹配规则、发布最晚的那个，
 // 下载后核对 Modrinth 给的 sha512，再确认 mods.toml 里的版本在范围内。beta、不匹配的、别的加载器的都不要。
 func TestInstallFallback(t *testing.T) {
+	t.Parallel() // 同 TestInstallVerifiesSHA512
 	e := newInstallEnv(t)
 	e.mr.serve(depOf(e.man, "architectury").Modrinth.Tested.URL, e.jars.arch) // PlayerEngine 实测的那个不提供：404
 	pe143, pe142, pe145, pe150 := modJar(t, "playerengine", "1.21.1-1.4.3"), modJar(t, "playerengine", "1.21.1-1.4.2"),
@@ -402,6 +456,7 @@ func TestInstallFallback(t *testing.T) {
 
 // 回退时 mods.toml 的版本不在范围内、或者 Modrinth 给的 sha512 对不上、或者一个能用的都没有：不装。
 func TestInstallFallbackRejects(t *testing.T) {
+	t.Parallel() // 同 TestInstallVerifiesSHA512
 	cdn := "https://cdn.modrinth.com/data/nUOXthgN/versions/"
 	cases := map[string]struct {
 		versions func(t *testing.T, e *installEnv) []map[string]any
@@ -423,6 +478,13 @@ func TestInstallFallbackRejects(t *testing.T) {
 			e.mr.serve(cdn+"x/pe.jar", append(bytes.Clone(b[:len(b)-1]), b[len(b)-1]^1))
 			return []map[string]any{v}
 		}, "校验对不上"},
+		// 这个版本的 sha1 不像样（版本列表里是 "x"），下载时没法逐个地址核对：下完以后的大小核对拦下比 Modrinth 说的大的文件
+		"比 Modrinth 说的大": {func(t *testing.T, e *installEnv) []map[string]any {
+			b := modJar(t, "playerengine", "1.21.1-1.4.7")
+			v := version("1.21.1-1.4.7-NeoForge", "release", "2026-03-01T00:00:00Z", "pe.jar", []string{"neoforge"}, b, cdn+"x/pe.jar")
+			e.mr.serve(cdn+"x/pe.jar", append(bytes.Clone(b), 0))
+			return []map[string]any{v}
+		}, "大小"},
 		"不在 Modrinth 的 CDN 上": {func(t *testing.T, e *installEnv) []map[string]any {
 			b := modJar(t, "playerengine", "1.21.1-1.4.7")
 			return []map[string]any{version("1.21.1-1.4.7-NeoForge", "release", "2026-03-01T00:00:00Z", "pe.jar", []string{"neoforge"}, b, "https://evil.example/pe.jar")}
@@ -434,6 +496,7 @@ func TestInstallFallbackRejects(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			e := newInstallEnv(t)
 			e.mr.serve(depOf(e.man, "architectury").Modrinth.Tested.URL, e.jars.arch)
 			e.mr.versions["nUOXthgN"] = c.versions(t, e)

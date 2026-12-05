@@ -49,10 +49,17 @@ func ForgeVanillaRelPath(installerPath, mc string) string {
 		}
 		p := strings.TrimSpace(prof.ServerJarPath)
 		p = strings.ReplaceAll(p, "{ROOT}", ".")
+		// Forge 1.17 以后的安装器写的是 {LIBRARY_DIR}/net/minecraft/server/...（--installServer . 时就是 ./libraries）。
+		// 以前没展开它，原版服务端被放进服务器文件夹里一个叫「{LIBRARY_DIR}」的文件夹，安装器找不到、自己又去 Mojang 下了一份
+		// （12-05 真机建 Forge 1.20.1 时看到的）
+		p = strings.ReplaceAll(p, "{LIBRARY_DIR}", "libraries")
 		p = strings.ReplaceAll(p, "{MINECRAFT_VERSION}", mc)
 		p = strings.ReplaceAll(p, "\\", "/")
 		p = strings.TrimPrefix(p, "./")
 		p = strings.TrimPrefix(p, "/")
+		if strings.ContainsAny(p, "{}") { // 还有不认识的占位符：照约定的路径放
+			return fallback
+		}
 		clean := filepath.Clean(filepath.FromSlash(p))
 		if clean == "." || clean == ".." || filepath.IsAbs(clean) || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 			return fallback

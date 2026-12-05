@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"minedeck/internal/app"
 	"minedeck/internal/dl"
 	"minedeck/internal/modinfo"
 	"minedeck/internal/winname"
@@ -437,8 +438,9 @@ func PlanAddonUpdates(installed []InstalledAddon, targetFiles []string) []AddonU
 }
 
 // DownloadToTemp 将更新包下载到 destDir 内的 .download 临时文件并校验 SHA-1，返回临时文件路径。
-// 调用方负责后续原子落盘或失败清理。
-func (s *Service) DownloadToTemp(ctx context.Context, u UpdateInfo, destDir string, prog func(done, total int64)) (string, error) {
+// 调用方负责后续原子落盘或失败清理。下载线路和待装清单（Download）一样：真的 Modrinth 时展开成镜像和官方两个候选、
+// 「自动」时先测速，onSwitch 同 Download 的（复审 5-2）。
+func (s *Service) DownloadToTemp(ctx context.Context, u UpdateInfo, destDir string, prog func(done, total int64), onSwitch func(from, to string, bytesPerSec int64)) (string, error) {
 	fn := u.FileName
 	if !validJarName(fn) {
 		return "", errorf(502, "Modrinth 给的文件名不对：%q", fn)
@@ -447,7 +449,7 @@ func (s *Service) DownloadToTemp(ctx context.Context, u UpdateInfo, destDir stri
 		return "", errorf(502, "Modrinth 没给 %s 的 SHA-1，不下载", fn)
 	}
 	pu, perr := url.Parse(u.URL)
-	if perr != nil || (s.official && (pu.Scheme != "https" || pu.Hostname() != "cdn.modrinth.com")) {
+	if perr != nil || (s.official && (pu.Scheme != "https" || !app.IsModrinthCDNHost(pu.Hostname()))) {
 		return "", errorf(502, "Modrinth 给的 %s 的下载地址不对", fn)
 	}
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
@@ -463,7 +465,11 @@ func (s *Service) DownloadToTemp(ctx context.Context, u UpdateInfo, destDir stri
 		return "", err
 	}
 	minSize := min(int64(1024), max(u.Size, 1))
-	if err := dl.Fetch(ctx, dl.Request{URLs: []string{u.URL}, Dest: tmp, SHA1: u.SHA1, MinSize: minSize}, prog); err != nil {
+	urls := []string{u.URL}
+	if s.official {
+		urls = app.ModrinthCDNURLs(u.URL)
+	}
+	if err := dl.Fetch(ctx, dl.Request{URLs: urls, Dest: tmp, SHA1: u.SHA1, MinSize: minSize, Probe: app.ProbeMods(), OnSwitch: onSwitch}, prog); err != nil {
 		os.Remove(tmp)
 		return "", errorf(502, "下载 %s 失败：%v", fn, err)
 	}

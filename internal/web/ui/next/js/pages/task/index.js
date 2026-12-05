@@ -42,6 +42,8 @@ const LEFTOVER_HINT = "文件夹未能自动清理：会列在首页上方「未
 const TUNNEL_CLEANUP_HINT = "未能自动清理新建的临时隧道，请前往「设置 → 内网穿透」或服务商后台检查清理。";
 const PEND_TIP = "这些文件无法自动下载，需逐项选择处理方式：用本地文件代替、跳过，或在确认第三方站点可信后下载。已跳过的文件后续仍可在服务器详情页处理。";
 const SLOW_TIP_DL = "下载较慢或正在重试。可检查网络或代理；网络恢复后将自动继续下载，无需重新开始。";
+// 下载中换了线路（B5-40，快照的 netSwitch，后端留 10 秒）：同一块黄条写「已切换至 xxx（原线路速度过慢）」（草图 task.js 的 SWITCH_TIP）
+const SWITCH_TIP = "原线路下载速度持续过慢，已自动切换至测速更快的线路继续下载。";
 const SLOW_TIP_BY_KIND = {
   "transfer-out": "要打包的文件较多或体积较大时，打包耗时较长，请耐心等待。",
   world: "地图文件较多或体积较大时，复制至暂存区耗时较长，请耐心等待。",
@@ -320,6 +322,12 @@ function parentDirOf(filePath) {
   const dir = raw.slice(0, idx);
   if (/^[A-Za-z]:$/.test(dir)) return dir + "\\";
   return dir;
+}
+
+function activeLineSwitch(t) {
+  const sw = t?.netSwitch;
+  if (!sw || typeof sw !== "object" || !sw.host) return null;
+  return sw;
 }
 
 function activeNetRetry(t) {
@@ -979,13 +987,18 @@ export function mount(ctx) {
     }
 
     const net = activeNetRetry(t);
+    const sw = activeLineSwitch(t);
+    // 换线路和重试同时有时，说更近的那一件（ago 小的）
+    const showSw = !!sw && (!net || (Number(sw.ago) || 0) <= (Number(net.ago) || 0));
     const idleMs = Date.now() - lastActivityAt;
-    const isSlow = !t.ended && !t.cancelling && !pollLost && (!!net || idleMs >= slowThresholdMs);
+    const isSlow = !t.ended && !t.cancelling && !pollLost && (showSw || !!net || idleMs >= slowThresholdMs);
     if (isSlow) {
-      const txt = net
-        ? `${net.host ? net.host + " " : ""}${net.what || "下载失败"}，已重试 ${net.count || 1} 次`
-        : formatIdleText(Math.max(1, Math.floor(idleMs / 1000)));
-      const tip = slowTooltipOf(t);
+      const txt = showSw
+        ? `已切换至 ${sw.host}（原线路速度过慢）`
+        : net
+          ? `${net.host ? net.host + " " : ""}${net.what || "下载失败"}，已重试 ${net.count || 1} 次`
+          : formatIdleText(Math.max(1, Math.floor(idleMs / 1000)));
+      const tip = showSw ? SWITCH_TIP : slowTooltipOf(t);
       const sig = `slow|${txt}|${tip}`;
       if (renderedNoteSig === sig) return;
       renderedNoteSig = sig;

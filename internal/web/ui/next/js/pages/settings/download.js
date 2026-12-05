@@ -14,13 +14,16 @@ import { setTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 
+// 「自动」悬停末尾那句（B5-39，草图 settings-download.js 的 PROBE_NOTE）
+const PROBE_NOTE = "测速与下载一样直接连接各下载站，结果仅保存在本机内存中，MineDeck 不收集、不上传任何结果。";
+
 const LINES = [
   {
     key: "source",
     name: "服务端核心与 Java",
     tip: "下载服务端核心与 Java 时使用的线路。\nMojang 原版、Forge、NeoForge、Fabric 经 BMCLAPI 等国内镜像下载，Java 经清华镜像下载；Paper、Purpur、Leaves、Mohist 无国内镜像，始终从官方下载。",
     opts: [
-      { value: "auto", label: "自动（推荐）", tip: "国内镜像（BMCLAPI / 清华）优先，失败时自动切换官方源" },
+      { value: "auto", label: "自动（推荐）", tip: "下载服务端核心前测试国内镜像（BMCLAPI）与官方源的速度，优先使用较快的线路；依赖库与版本列表优先使用 BMCLAPI，Java 优先使用清华镜像。下载中速度持续过慢时自动切换至更快的线路。\n" + PROBE_NOTE },
       { value: "mirror", label: "仅国内镜像", tip: "仅使用 BMCLAPI 与清华镜像（Paper、Purpur、Leaves、Mohist 无国内镜像，仍从官方下载）" },
       { value: "official", label: "仅官方源", tip: "仅使用 Mojang / Forge / Adoptium 等官方源（海外网络适用）" },
     ],
@@ -30,7 +33,7 @@ const LINES = [
     name: "模组与插件",
     tip: "下载模组与插件时使用的线路，国内镜像为 MCIM（社区维护的 Modrinth 镜像）。\n适用于「模组 / 插件」页的搜索与安装、整合包中的 Modrinth 文件、AI 伙伴模组，以及音乐共享所需的 Simple Voice Chat。",
     opts: [
-      { value: "auto", label: "自动（推荐）", tip: "国内镜像（MCIM）优先，失败时自动切换 Modrinth 官方" },
+      { value: "auto", label: "自动（推荐）", tip: "下载前测试国内镜像（MCIM）与 Modrinth 官方的速度，优先使用较快的线路，下载中速度持续过慢时自动切换。\n" + PROBE_NOTE },
       { value: "mirror", label: "仅国内镜像", tip: "仅使用 MCIM 镜像，新上架的文件可能尚未同步" },
       { value: "official", label: "仅官方源", tip: "仅使用 Modrinth 官方（海外网络适用）" },
     ],
@@ -40,7 +43,7 @@ const LINES = [
     name: "软件更新",
     tip: "检查与下载 MineDeck 自身更新时使用的线路。\n无论选择哪条线路，均先向 GitHub 核对校验值，无法连接时才使用官网提供的校验值。",
     opts: [
-      { value: "auto", label: "自动（推荐）", tip: "官网与 GitHub 均检查，取较新的版本；下载依次尝试官网下载站、GitHub 加速站、GitHub" },
+      { value: "auto", label: "自动（推荐）", tip: "官网与 GitHub 均检查，取较新的版本；下载前测试官网下载站、GitHub 加速站与 GitHub 的速度，优先使用较快的线路，下载中速度持续过慢时自动切换。\n" + PROBE_NOTE },
       { value: "site", label: "仅官网", tip: "仅从官网检查与下载" },
       { value: "github", label: "仅 GitHub", tip: "仅从 GitHub 检查与下载（海外网络适用）" },
     ],

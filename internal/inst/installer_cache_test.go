@@ -53,6 +53,31 @@ func TestForgeVanillaRelPath(t *testing.T) {
 		}
 	})
 
+	// 真的 Forge 1.20.1 安装器写的是 {LIBRARY_DIR}（12-05 真机：以前没展开，原版服务端放进了一个叫「{LIBRARY_DIR}」的文件夹）
+	t.Run("展开 {LIBRARY_DIR}", func(t *testing.T) {
+		jar := filepath.Join(tmp, "forge-1.20.1-real.jar")
+		makeFakeInstallerJar(t, jar, map[string][]byte{
+			"install_profile.json": []byte(`{"serverJarPath":"{LIBRARY_DIR}/net/minecraft/server/{MINECRAFT_VERSION}/server-{MINECRAFT_VERSION}.jar"}`),
+		})
+		got := ForgeVanillaRelPath(jar, "1.20.1")
+		want := filepath.Join("libraries", "net", "minecraft", "server", "1.20.1", "server-1.20.1.jar")
+		if got != want {
+			t.Fatalf("ForgeVanillaRelPath = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("不认识的占位符回退默认路径", func(t *testing.T) {
+		jar := filepath.Join(tmp, "forge-unknown-placeholder.jar")
+		makeFakeInstallerJar(t, jar, map[string][]byte{
+			"install_profile.json": []byte(`{"serverJarPath":"{SOMETHING}/server-{MINECRAFT_VERSION}.jar"}`),
+		})
+		got := ForgeVanillaRelPath(jar, "1.20.4")
+		want := filepath.Join("libraries", "net", "minecraft", "server", "1.20.4", "server-1.20.4.jar")
+		if got != want {
+			t.Fatalf("ForgeVanillaRelPath = %q, want %q", got, want)
+		}
+	})
+
 	t.Run("自定义合法相对路径", func(t *testing.T) {
 		jar := filepath.Join(tmp, "forge-custom.jar")
 		makeFakeInstallerJar(t, jar, map[string][]byte{

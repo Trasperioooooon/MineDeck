@@ -621,6 +621,9 @@ func isASCII(s string) bool {
 // fetchToInstance 下载工件到共享缓存，再复制进实例目录。
 func fetchToInstance(ctx context.Context, t *tasks.Task, art mcsrc.Artifact, cacheKey, dir, destName string) error {
 	cachePath := filepath.Join(app.CacheDir, filepath.FromSlash(cacheKey), art.FileName)
+	if art.Note != "" { // 比如 NeoForge 安装器的校验值是从哪来的
+		t.Logf("%s", art.Note)
+	}
 	if err := dl.Fetch(ctx, dl.Request{
 		URLs: art.URLs, Dest: cachePath,
 		SHA1: art.SHA1, SHA256: art.SHA256, MD5: art.MD5, MinSize: art.MinSize,
@@ -628,6 +631,7 @@ func fetchToInstance(ctx context.Context, t *tasks.Task, art mcsrc.Artifact, cac
 			t.Logf("从 %s 下载 %s 没成功（%v），换下一个下载源或稍后重试", host, art.FileName, err)
 			t.NetRetry(host, "下载失败")
 		},
+		Probe: app.ProbeCore(), OnSwitch: SwitchLogger(t, art.FileName), // B5-39、B5-40，见 installer_libs.go、internal/dl
 	}, t.ProgressFn("下载 "+art.FileName)); err != nil {
 		return err
 	}
@@ -673,6 +677,10 @@ func copyFileContext(ctx context.Context, src, dst string) error {
 // 加固：共享库缓存复用 + 镜像参数（--mirror 指向 BMCLAPI）+ 网络抖动自动重试 + 失败时保留安装日志。
 func runInstaller(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string) error {
 	installerPath := filepath.Join(dir, installerJar)
+	// B5-32：依赖库先由 MineDeck 自己下进共享缓存（见 installer_libs.go），下面再放进服务器文件夹
+	if err := prefetchInstallerLibraries(ctx, t, dir, installerPath); err != nil {
+		return err
+	}
 	restoreCachedLibraries(ctx, t, dir, installerPath)
 	var lastErr error
 	for attempt := 1; attempt <= 3; attempt++ {

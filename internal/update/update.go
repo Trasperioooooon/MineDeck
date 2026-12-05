@@ -370,7 +370,7 @@ func checkGitHub(ctx context.Context, repo, channel, current string) (*Release, 
 		if app.UpdateSourceOf() == app.UpdateSourceGitHub {
 			r.DownloadURLs = []string{r.AssetURL}
 		} else {
-			r.DownloadURLs = dl.GHMirrors(r.AssetURL)
+			r.DownloadURLs = updateMirrors(r.AssetURL)
 		}
 	}
 	if r.AssetURL != "" && r.checksumURL != "" {
@@ -561,7 +561,13 @@ func downloadURLsOf(r *Release) []string {
 	if app.UpdateSourceOf() == app.UpdateSourceGitHub {
 		return []string{r.AssetURL}
 	}
-	return dl.GHMirrors(r.AssetURL)
+	return updateMirrors(r.AssetURL)
+}
+
+// updateMirrors 软件更新的 GitHub 加速候选：gh-proxy.com，最后直连。ghfast.top 不再用：12-05 两份大陆实测里
+// 一份很慢（301 字节等了 8 秒）、一份超时。下载 frpc、取 AI 价格数据那两处还走 dl.GHMirrors，不在这次改动里。
+func updateMirrors(u string) []string {
+	return []string{"https://gh-proxy.com/" + u, u}
 }
 
 // Apply 下载新版并写入换血脚本；调用方随后应触发程序退出。
@@ -582,6 +588,7 @@ func Apply(ctx context.Context, r *Release) error {
 	// 经官方源/镜像下载并以 SHA-256 强校验：任何伪造或损坏的 exe 都会校验失败、绝不落地执行
 	if err := dl.Fetch(cctx, dl.Request{
 		URLs: downloadURLsOf(r), Dest: newExe, MinSize: minUpdateExeSize, SHA256: r.SHA256,
+		Probe: app.ProbeUpdate(), // 「自动」时先测速（B5-39）
 	}, nil); err != nil {
 		return wrapUpdateFallbackHint(fmt.Errorf("下载新版本失败: %w", err), "请检查网络后重试，或去发布页手动下载")
 	}

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -131,15 +133,20 @@ func neoMavenVersions(ctx context.Context, mc string) ([]string, error) {
 	return out, nil
 }
 
+// 用例里换成假的。
 var (
 	neoMavenBase    = neoMaven
 	neoForgeCDNBase = neoForgeCDN
-	neoSidecarWait  = 10 * time.Second
 )
 
+const neoSidecarWait = 10 * time.Second
+
 // NeoInstallerArtifact 解析 NeoForge 安装器下载信息。
-// 会向官方 maven 要 installer.jar.sha1（小文件，不下载 jar）。要到了才把 neoforged.forgecdn.net 加进候选，
-// 并且三个地址都按这份官方校验值核对。要不到校验值时不使用 CDN，地址和以前一样（镜像策略决定 BMCLAPI / 官方）。
+// 先向官方 maven 要 installer.jar.sha1（小文件，不下载 jar）。要到了才把 neoforged.forgecdn.net 加进下载候选，
+// 几个地址都按这份官方校验值核对。
+// 官方 maven 连不上时（大陆实测完全连不上），改向 neoforged.forgecdn.net 要同一份 .sha1（作者 12-05 定）：文件照旧从原来的
+// 下载源下（BMCLAPI 在前），CDN 只出校验值、不进下载候选，两边互相印证。官方 maven 连上了却没给出合格的校验值（404、网页）时
+// 不去问 CDN。都拿不到时照以前的做法不校验。这次的校验值从哪来写进 Note，下载前记进任务日志。
 // 安装器自己再用 --mirror 拉依赖的行为没有改：那一步信任的是 BMCLAPI，不是这次没逐个核对过的 CDN。
 func NeoInstallerArtifact(ctx context.Context, ver, installerPath string) Artifact {
 	ver = strings.TrimSpace(ver)
@@ -150,15 +157,27 @@ func NeoInstallerArtifact(ctx context.Context, ver, installerPath string) Artifa
 	mirror := "https://bmclapi2.bangbang93.com" + installerPath
 	official := fmt.Sprintf("%s/%s/neoforge-%s-installer.jar", strings.TrimRight(neoMavenBase, "/"), escVer, escVer)
 	urls := Order2(mirror, official)
-	sha := ""
-	if got, ok := neoOfficialInstallerSHA1(ctx, ver); ok {
-		sha = got
+	sha, note := "", ""
+	got, res := neoSidecarSHA1(ctx, neoMavenBase, ver)
+	switch {
+	case res == sidecarOK:
+		sha, note = got, "NeoForge 安装器按官方 maven 公布的 SHA-1 校验"
 		if !app.OfficialOnly() {
 			// 排在原来的首选后面：forgecdn 在国内的连通性没实测过，排第一的话连不上或很慢时每次都先在它上面耗着。
 			// 首选（BMCLAPI 或官方，看下载源设置）失败了再试它，仍按官方校验值核对。
 			cdn := fmt.Sprintf("%s/%s/neoforge-%s-installer.jar", strings.TrimRight(neoForgeCDNBase, "/"), escVer, escVer)
 			urls = append([]string{urls[0], cdn}, urls[1:]...)
 		}
+	case res == sidecarUnreachable && !app.OfficialOnly():
+		if cdnSHA, r := neoSidecarSHA1(ctx, neoForgeCDNBase, ver); r == sidecarOK {
+			sha, note = cdnSHA, "官方 maven 无法连接，NeoForge 安装器改按 neoforged.forgecdn.net 公布的 SHA-1 校验"
+		} else {
+			note = "官方 maven 与 neoforged.forgecdn.net 均未给出 SHA-1，本次下载的 NeoForge 安装器未经校验"
+		}
+	case res == sidecarUnreachable:
+		note = "官方 maven 无法连接，本次下载的 NeoForge 安装器未经校验"
+	default:
+		note = "官方 maven 未给出有效的 SHA-1，本次下载的 NeoForge 安装器未经校验"
 	}
 	fileName := "neoforge-installer.jar"
 	if validNeoVersion(ver) {
@@ -169,6 +188,7 @@ func NeoInstallerArtifact(ctx context.Context, ver, installerPath string) Artifa
 		SHA1:     sha,
 		FileName: fileName,
 		MinSize:  512 * 1024,
+		Note:     note,
 	}
 }
 
@@ -184,21 +204,42 @@ func validNeoVersion(ver string) bool {
 	return true
 }
 
-// neoOfficialInstallerSHA1 只从官方 maven 读 .sha1。内容必须是 40 位十六进制，HTML 或别的正文不算。
-// 单独设短超时且跳转只跟 https：官方源不通时不让创建流程白等一分钟，也不允许降级跳转篡改校验值。
-func neoOfficialInstallerSHA1(ctx context.Context, ver string) (string, bool) {
+// sidecarResult 向一个 maven 要 .sha1 的结果。
+type sidecarResult int
+
+const (
+	sidecarOK          sidecarResult = iota
+	sidecarUnreachable               // 连不上：连接没建立起来、超时，或者这个下载站刚刚连不上过
+	sidecarInvalid                   // 连上了，但没给出合格的校验值（404、网页、别的正文），或者版本号不合法
+)
+
+// neoSidecarSHA1 从 base（官方 maven 或 forgecdn，同一套 /releases 路径）读 .sha1。内容必须是 40 位十六进制，HTML 或别的正文不算。
+// 单独设短超时且跳转只跟 https：连不上时不让创建流程白等一分钟，也不允许降级跳转篡改校验值。
+func neoSidecarSHA1(ctx context.Context, base, ver string) (string, sidecarResult) {
 	if !validNeoVersion(ver) {
-		return "", false
+		return "", sidecarInvalid
 	}
 	escVer := url.PathEscape(ver)
-	u := fmt.Sprintf("%s/%s/neoforge-%s-installer.jar.sha1", strings.TrimRight(neoMavenBase, "/"), escVer, escVer)
+	u := fmt.Sprintf("%s/%s/neoforge-%s-installer.jar.sha1", strings.TrimRight(base, "/"), escVer, escVer)
+	// 刚刚连不上（大陆连官方 maven 是连接一直建立不起来，见 dl/route.go）：不再每建一台都白等一次
+	if dl.HostDown(u) {
+		return "", sidecarUnreachable
+	}
 	sctx, cancel := context.WithTimeout(ctx, neoSidecarWait)
 	defer cancel()
 	b, err := dl.FetchBytesHTTPS(sctx, []string{u})
 	if err != nil {
-		return "", false
+		// 网络层面的错误（连接被拒、超时、DNS 解析失败）才算连不上；回了话的（404、5xx）算没给出
+		var ne net.Error
+		if errors.As(err, &ne) || dl.HostDown(u) {
+			return "", sidecarUnreachable
+		}
+		return "", sidecarInvalid
 	}
-	return parseSHA1Sidecar(b)
+	if sum, ok := parseSHA1Sidecar(b); ok {
+		return sum, sidecarOK
+	}
+	return "", sidecarInvalid
 }
 
 // parseSHA1Sidecar 认出 maven 的 .sha1 文件。只认单行、第一段恰好 40 位十六进制（可选跟一个文件名）；HTML 或多行正文拒绝。

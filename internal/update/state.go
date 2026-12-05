@@ -173,6 +173,7 @@ func StartDownload(ctx context.Context, repo string) (DownloadState, error) {
 			Dest:    newExe,
 			MinSize: minUpdateExeSize,
 			SHA256:  rel.SHA256,
+			Probe:   app.ProbeUpdate(), // 「自动」时先测速（B5-39）
 		}, func(done, total int64) {
 			dlMu.Lock()
 			if dlGen == gen && dlState.Phase == "downloading" {

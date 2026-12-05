@@ -43,6 +43,11 @@
   // 别的照任务种类换成不提下载的说法：导出卡在打包，换地图卡在复制到暂存区，接管卡在检查文件夹、登记（接管要下 Java 时那一项是「下载 Java 8」，照旧用原话），
   // 导入交接包卡在解包；新建、导入整合包、导入服务端在下载以外卡住（Forge 安装器跑着、写配置）用最后那句通用的。只说会怎样，不许诺程序没有的行为（不自动重试、不提网络）
   const SLOW_TIP = "下载较慢或正在重试。可检查网络或代理；网络恢复后将自动继续下载，无需重新开始。"; // 程序原话
+  // 12-05（下载整改第二批 B5-40）：下载中连续 15 秒低于 100 KB/秒（或 15 秒没有新数据），MineDeck 同时试一下别的线路，明显更快（一倍以上）就切过去。
+  // 切过去以后同一块黄条写「已切换至 xxx（原线路速度过慢）」，xxx 是新线路的主机名；下载照常往下走，这一行留约 10 秒再收起（不跟着下一格进度消失），
+  // 日志里多一行「从 A 下载 B 速度过慢（约 N KB/秒），已切换至 C」。只有有备用线路的下载会换：原版服务端、Forge / NeoForge 安装器、依赖库、Java、模组这些；
+  // Paper 这类只有官方一条线路的不会换。草图放在导入整合包（Forge 1.20.1）下原版服务端那一步：&kind=pack&st=slow&why=switch
+  const SWITCH_TIP = "原线路下载速度持续过慢，已自动切换至测速更快的线路继续下载。";
   const SLOW_TIP_OF = {
     export: "要打包的文件较多或体积较大时，打包耗时较长，请耐心等待。",
     map: "地图文件较多或体积较大时，复制至暂存区耗时较长，请耐心等待。",
@@ -71,10 +76,14 @@
   const forgeOps = o => [
     { s: 0 }, { l: `MC ${o.mc} 需要 Java ${o.java}（来自官方元数据）` },
     { s: 1 }, { l: `使用本机已安装的 Java ${o.java}（${o.jv}）：MineDeck\\runtimes\\java\\${o.jdk}\\bin\\java.exe` }, { l: `Java 就绪：MineDeck\\runtimes\\java\\${o.jdk}\\bin\\java.exe` },
-    { s: 2 }, { p: `下载 ${o.installer}`, b: o.insMb * MB }, { l: "预放置原版服务端（加速安装器）" }, { m: "cancel", f: .55 }, { p: "下载 server.jar", b: o.vanMb * MB },
+    { s: 2 }, { p: `下载 ${o.installer}`, b: o.insMb * MB }, { l: "预放置原版服务端（加速安装器）" }, { m: "cancel", f: .55 }, { m: "sw", f: .37 }, { p: "下载 server.jar", b: o.vanMb * MB },
     { s: 3 }, { l: "运行官方安装器（将从网络下载依赖库，耗时视网络情况可能需数分钟）…" },
+    // 12-05（B5-32）：依赖库由 MineDeck 先按官方校验值下好（BMCLAPI 在前、官方在后，同时下几个），安装器看到文件在、校验对得上就不再下。
+    // 进度那一格写「下载依赖库（已下好几个 / 一共几个）」，字节按安装器清单里写的大小算。下不下来的几个不算失败，交给安装器自己再试（照旧带 BMCLAPI 镜像参数）。
+    // 安装器自己还会去 Mojang 下一份映射表（MOJMAPS）：实测两个安装器都不认提前放好的那份（NeoForge 先删再下，Forge 的参数里没带跳过），所以不预下，照旧由安装器下
+    { l: `按官方校验值预先下载依赖库：共 ${o.libs} 个，已有 0 个` }, { p: `下载依赖库（{n}/${o.libs}）`, b: o.libMb * MB, files: o.libs }, { l: "依赖库已就绪" },
     { l: `[安装器] JVM info: Eclipse Adoptium - ${o.jv} - ${o.jv}+11` }, { l: "[安装器] Target Directory: ." }, { l: "[安装器] Extracting main jar:" },
-    { l: `[安装器] Considering library ${o.lib}` }, { l: "[安装器] Considering library net.minecraftforge:JarJarFileSystems:0.3.19" },
+    { l: `[安装器] Considering library ${o.lib}` }, { l: "[安装器] File exists. Checksum valid." }, { l: "[安装器] Considering library net.minecraftforge:JarJarFileSystems:0.3.19" },
     { l: "……（已省略中间 236 行）……" },
     { l: "[安装器] Processor: net.minecraftforge:binarypatcher:1.1.1:fatjar" }, { l: "[安装器] \tSplitting: done" }, { l: "[安装器] The server installed successfully" },
     { l: `启动目标：args:@libraries/${o.libPath}/win_args.txt` },
@@ -140,11 +149,14 @@
       cover: "导入整合包", steps: [...CREATE_STEPS, "下载整合包文件", "应用整合包覆盖"], cxText: "已取消，未创建服务器",
       ops: s => s === SRV.tinker
         ? forgeOps({ mc: "1.21.1", java: 21, jv: "21.0.5", jdk: "jdk-21.0.5+11", installer: "neoforge-21.1.77-installer.jar", insMb: 5.9, vanMb: 51.6, lib: "net.neoforged:neoforge:21.1.77",
-            libPath: "net/neoforged/neoforge/21.1.77", packMb: 268.3, files: 214, partial: true })
+            libPath: "net/neoforged/neoforge/21.1.77", packMb: 268.3, files: 214, partial: true, libs: 80, libMb: 25.0 })
         : forgeOps({ mc: "1.20.1", java: 17, jv: "17.0.13", jdk: "jdk-17.0.13+11", installer: "forge-1.20.1-47.3.0-installer.jar", insMb: 7.1, vanMb: 47.4, lib: "net.minecraftforge:forge:1.20.1-47.3.0",
-            libPath: "net/minecraftforge/forge/1.20.1-47.3.0", packMb: 312.5, files: 186 }),
-      // 整合包文件的下载不报 NetRetry（dl.Fetch 没传 OnRetry），只会是「多久没有新进度」
-      slow: { idle: 47 },
+            libPath: "net/minecraftforge/forge/1.20.1-47.3.0", packMb: 312.5, files: 186, libs: 63, libMb: 15.1 }),
+      // 整合包文件的下载不报 NetRetry（dl.Fetch 没传 OnRetry），只会是「多久没有新进度」。
+      // 换线路（12-05，&why=switch）：停在下原版服务端那一步（forgeOps 里的 sw 标记），原线路 BMCLAPI 慢、换到 Mojang 官方
+      slow: { idle: 47,
+        sw: { at: { host: "piston-data.mojang.com", ago: 2 },
+          pre: ["从 bmclapi2.bangbang93.com 下载 server.jar 速度过慢（约 38 KB/秒），已切换至 piston-data.mojang.com"] } },
       fail: { pre: [], err: "下载整合包文件失败：create-1.20.1-0.5.1.j.jar：多次尝试后仍下载失败（cdn.modrinth.com: 读取超时）", hint: NET_HINT,
         leftover: "remove MineDeck\\servers\\机械动力：齿轮之城\\mods: The process cannot access the file because it is being used by another process." },
       // 有文件没装上（首页浮层 t4）：换成匠魂整合；文件和原因同共用件页「没装上的文件」那三个
@@ -406,6 +418,7 @@
   // 加上复制一份再接管（11-29，取消只删复制的那份；原位接管照旧不能取消）；
   // 部分完成只有导入整合包（没装上的文件）、接管（log4j）、导入服务端（版本号、JVM 参数）、待装清单（没下载成的）。切不出来的组合在切换条上灰掉，硬写进地址时落到「进行中」
   const CAN_CX = ["create", "pack", "server", "map", ...(PLACE === "copy" ? ["adopt"] : [])], CAN_PART = ["pack", "adopt", "server", "cart"];
+  const SW_SLOW = ["pack"]; // 换线路（12-05，B5-40）只画在导入整合包里（下原版服务端那一步）；程序里凡是有备用线路的下载都可能换
   const NET_SLOW = ["create", "import"]; // 只有下载服务端核心（inst.fetchToInstance，导入交接包经 FetchArtifact 也走它）和 Forge 安装器报 NetRetry；这两种的「慢」停在下核心那里，别的卡住只会是「多久没有新进度」
   const STATES = { running: "进行中", slow: "慢", done: "完成", failed: "失败", cancelled: "取消", partial: "部分", lost: "连不上", gone: "不存在" };
   // 自己标了 cancel 的也能取消（重新安装核心，12-05；别的标了 cancel 的本来就在 CAN_CX 里）
@@ -416,15 +429,15 @@
   const DOCK = QS.get("dock") === "sink" ? "sink" : "float";
   const PLAY = QS.get("play") === "1", ENTER = QS.get("enter") === "1", CART = QS.get("cart") === "1";
   const DRAFT = QS.get("draft") !== "0", LOCAL = QS.get("local") !== "0", LEFT = QS.get("leftover") === "1";
-  const WHY = QS.get("why") === "idle" || !NET_SLOW.includes(KIND) ? "idle" : "net";
+  const WHY = QS.get("why") === "switch" && SW_SLOW.includes(KIND) ? "switch" : QS.get("why") === "idle" || !NET_SLOW.includes(KIND) ? "idle" : "net";
 
   // ================= 任务：照 Go 的 tasks.Task 走 =================
   let T = null;          // 眼下这个任务
   let playTok = 0;       // 自动往下走的那一轮，换了就作废
   const fresh = (kindKey, srv) => { const K = KINDS[kindKey]; return { kind: kindKey, K, srv, steps: K.steps.map(n => ({ name: n, status: "pending" })), log: [], label: "", done: 0, total: 0,
-    ended: false, err: "", errHint: "", cancelled: false, cancelling: false, result: "", warnings: [], pending: [], skipped: [], net: null, idle: 0, leftover: false, last: null }; };
+    ended: false, err: "", errHint: "", cancelled: false, cancelling: false, result: "", warnings: [], pending: [], skipped: [], net: null, sw: null, idle: 0, leftover: false, last: null }; };
   const opsOf = T => T.K.ops(T.srv, ST);
-  function startStep(i) { T.steps.forEach((s, j) => { if (j < i && s.status === "running") s.status = "done"; }); T.steps[i].status = "running"; T.label = ""; T.done = T.total = 0; T.net = null; T.idle = 0; }
+  function startStep(i) { T.steps.forEach((s, j) => { if (j < i && s.status === "running") s.status = "done"; }); T.steps[i].status = "running"; T.label = ""; T.done = T.total = 0; T.net = null; T.sw = null; T.idle = 0; }
   const labelOf = (op, f) => op.p.replace("{n}", Math.round(f * (op.files || 0)));
   function applyOp(op, f = 1) {
     if ("s" in op) startStep(op.s);
@@ -450,7 +463,7 @@
   function snapshot(kindKey, st) {
     const K = KINDS[kindKey];
     T = fresh(kindKey, st === "partial" && K.partial?.srv || K.srv);
-    const ops = opsOf(T), target = { running: "run", lost: "run", slow: "slow", failed: "fail", cancelled: "cancel" }[st];
+    const ops = opsOf(T), target = { running: "run", lost: "run", slow: WHY === "switch" ? "sw" : "slow", failed: "fail", cancelled: "cancel" }[st];
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i];
       if (op.m) {
@@ -463,7 +476,7 @@
     return endAt(st, ops);
   }
   function endAt(st, ops) {
-    if (st === "slow") { const S = T.K.slow; if (WHY === "net" && S.net) { S.pre.forEach(l => T.log.push(l)); T.net = { ...S.net }; } else T.idle = S.idle; }
+    if (st === "slow") { const S = T.K.slow; if (WHY === "switch" && S.sw) { S.sw.pre.forEach(l => T.log.push(l)); T.sw = { ...S.sw.at }; } else if (WHY === "net" && S.net) { S.pre.forEach(l => T.log.push(l)); T.net = { ...S.net }; } else T.idle = S.idle; }
     else if (st === "failed") endFail();
     else if (st === "cancelled") endCancel();
     else if (st === "done") finish(finOf(ops));
@@ -591,16 +604,17 @@
 
   // ---- 提示条：下载慢、失败的原因 ----
   const slowText = () => {
+    if (T.sw) return `已切换至 ${T.sw.host}（原线路速度过慢）`; // 换线路（12-05）：比「在重试」「没进度」都新的那件事
     if (T.net) return `${T.net.host ? T.net.host + " " : ""}${T.net.what}，已重试 ${T.net.count} 次`;
     const sec = T.idle; return sec < 10 ? `已 ${sec} 秒无新进度` : sec < 60 ? `已超过 ${Math.floor(sec / 10) * 10} 秒无新进度` : `已超过 ${Math.floor(sec / 60)} 分钟无新进度`;
   };
   function noteModel() {
-    if (!T.ended && !T.cancelling && ST !== "lost" && (T.net || T.idle >= 30)) return { key: "slow", text: slowText() };
+    if (!T.ended && !T.cancelling && ST !== "lost" && (T.sw || T.net || T.idle >= 30)) return { key: "slow", text: slowText() };
     if (T.ended && T.err && !T.cancelled) return { key: "fail", text: T.err + T.errHint + T.leftover };
     return null;
   }
   // 悬停用哪一句：见 SLOW_TIP_OF 上面的说明
-  const slowTip = () => T.net || /^下载/.test(T.label) ? SLOW_TIP : T.kind === "adopt" && /^复制/.test(T.label) ? SLOW_TIP_OF.adoptCopy : SLOW_TIP_OF[T.kind] || SLOW_TIP_OF[""];
+  const slowTip = () => T.sw ? SWITCH_TIP : T.net || /^下载/.test(T.label) ? SLOW_TIP : T.kind === "adopt" && /^复制/.test(T.label) ? SLOW_TIP_OF.adoptCopy : SLOW_TIP_OF[T.kind] || SLOW_TIP_OF[""];
   function noteHTML(m) {
     if (m.key === "slow") return `<div class="tk2-slow" title="${esc(slowTip())}">${icon("clock")}<span class="tk2-slt">${esc(m.text)}</span></div>`;
     // 「创建失败：」这类前缀不写（标题已经说没建好）；failHint 进右下「重试」的悬停，没删干净时换成 LEFTOVER_HINT 写在这里（要人去处理）
@@ -1016,12 +1030,20 @@
   // 照这一份过程一样一样走：一步一停、日志一行一行加、下载的那一项 0 到 100% 一格一格亮；走到这个 st 的结尾。
   async function play() {
     const tok = ++playTok, ops = opsOf(T), alive = () => tok === playTok && !T.ended && !T.cancelling;
-    const target = ST === "failed" ? "fail" : ST === "slow" ? "slow" : null;
+    const target = ST === "failed" ? "fail" : ST === "slow" ? (WHY === "switch" ? "sw" : "slow") : null;
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i];
       if (op.m) {
         if (op.m !== target || !alive()) continue;
         if (target === "fail") { await wait(op.f != null ? 0 : 400); if (!alive()) return; if (op.f != null) await download(ops.slice(i + 1).find(o => "p" in o), op.f, alive); if (!alive()) return; endFail(); paintAll(false); return; }
+        // 换线路（12-05）：下到 f 那里原线路慢下来，换过去以后照常往下下；黄条留一会儿再收起（程序约 10 秒，草图缩成 4 秒）
+        if (target === "sw") {
+          if (op.f != null) await download(ops.slice(i + 1).find(o => "p" in o), op.f, alive, true);
+          if (!alive()) return;
+          const S = T.K.slow.sw; S.pre.forEach(l => T.log.push(l)); const sw = T.sw = { ...S.at }; paintAll(false);
+          setTimeout(() => { if (T && T.sw === sw) { T.sw = null; paintAll(false); } }, 4000);
+          continue;
+        }
         // 下载慢：卡在这里，程序的轮询每 0.8 秒一轮；net 的每次重试数加一，idle 的「已经 N 多秒」往上走
         if (op.f != null) await download(ops.slice(i + 1).find(o => "p" in o), op.f, alive, true);
         const S = T.K.slow;
@@ -1080,7 +1102,8 @@
     if (KIND === "server") ex.push(`<b>核心</b>${a(href(q => q.delete("core")), "包里带", CORE === "bundled", "", "现成服务端：核心在压缩包里，解压、识别以后直接用（四步）")}`
       + `${a(href(q => q.set("core", "install")), "导入时装", CORE === "install", "", "只带启动脚本的服务端包：先按包内声明的版本安装加载器，再解压包里的文件（七步；页头说明和取消确认框是 12-05 作者定的说法）")}`);
     if (KIND === "create" && ["running", "done"].includes(ST)) ex.push(`<a href="${href(q => { q.set("play", "1"); q.set("cart", "1"); q.set("st", "done"); q.set("enter", "1"); })}" title="从向导的「创建服务器」进来，第二步挑过插件：建好以后接着装待装清单">从向导进来 · 带清单</a>`);
-    if (ST === "slow" && NET_SLOW.includes(KIND)) ex.push(`<b>慢</b>${a(href(q => q.delete("why")), "在重试", WHY === "net")}${a(href(q => q.set("why", "idle")), "没进度", WHY === "idle")}`);
+    if (ST === "slow" && (NET_SLOW.includes(KIND) || SW_SLOW.includes(KIND))) ex.push(`<b>慢</b>${NET_SLOW.includes(KIND) ? a(href(q => q.delete("why")), "在重试", WHY === "net") : ""}${a(href(q => q.set("why", "idle")), "没进度", WHY === "idle")}`
+      + (SW_SLOW.includes(KIND) ? a(href(q => q.set("why", "switch")), "换线路", WHY === "switch", "", "下载中速度持续过慢，换到更快的线路（12-05，B5-40）") : ""));
     if (ST === "failed" && KINDS[KIND].fail.leftover) ex.push(a(href(q => LEFT ? q.delete("leftover") : q.set("leftover", "1")), "没删干净", LEFT, "", "失败以后半成品没清干净（快照里 cleanupFailed）"));
     if ((ST === "failed" && KIND !== "map" && !KINDS[KIND].retry) || (ST === "cancelled" && KINDS[KIND].edit)) ex.push(a(href(q => DRAFT ? q.set("draft", "0") : q.delete("draft")), "没有草稿", !DRAFT, "", "这一页刷新过，或者从首页浮层点进来的：记不得这个任务是拿什么发起的，没有「返回修改」「重试」"));
     if ((KIND === "export" && ST === "done") || (KIND === "pack" && ST === "partial")) ex.push(a(href(q => LOCAL ? q.set("local", "0") : q.delete("local")), "别的设备", !LOCAL, "", "手机远程管理、浏览器打开：没有「打开文件夹」"));
