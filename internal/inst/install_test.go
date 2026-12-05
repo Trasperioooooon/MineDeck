@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/fakeserver"
 	"minedeck/internal/mcsrc"
 )
@@ -43,6 +44,11 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, `openjdk version "17.0.1" 2021-10-19`)
 		os.Exit(0)
 	}
+	// 不连外网（见 dltest.NoInternet）：取版本清单是先试网络、取不到才用下面这份缓存。有网的机器上，走真实 context 的
+	// 接管（AdoptAsync）会真的去连 bmclapi 和 piston-meta 下载整份清单，再把缓存里这份测试用的盖掉；整包跑时第一次连出去
+	// 就落在 TestAdoptPreservesCustomLog4jXMLWithoutReference 的第一个子测试上，要三四秒，机器忙或网慢时超过它等任务的期限，
+	// 报「等待任务结束超时」（2026-12-06 记拨号查出来的）。挡掉以后取清单马上失败、落回这份，有没有网结果都一样。
+	dltest.NoInternet()
 	dir, err := os.MkdirTemp("", "amh-inst-test")
 	if err != nil {
 		panic(err)

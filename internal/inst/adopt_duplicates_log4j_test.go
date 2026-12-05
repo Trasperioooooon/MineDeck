@@ -522,7 +522,7 @@ func TestAdoptPreservesCustomLog4jXMLWithoutReference(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		snap := waitAdoptTask(t, m, taskID)
+		snap := waitTask(t, m, taskID)
 		if snap.Err != "" {
 			t.Fatalf("接管应成功，实际报错：%s", snap.Err)
 		}
@@ -590,7 +590,7 @@ func TestAdoptPreservesCustomLog4jXMLWithoutReference(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		snap := waitAdoptTask(t, m, taskID)
+		snap := waitTask(t, m, taskID)
 		if snap.Err != "" {
 			t.Fatalf("接管应成功，实际报错：%s", snap.Err)
 		}
@@ -664,31 +664,4 @@ func TestAdoptPreservesCustomLog4jXMLWithoutReference(t *testing.T) {
 			t.Fatalf("官方那份文件在时应照旧加引用：ExtraJVM=%q", i2.ExtraJVM)
 		}
 	})
-}
-
-func waitAdoptTask(t *testing.T, m *Manager, id string) (snap struct {
-	Err      string
-	Log      []string
-	Warnings []struct{ Kind, Title, Note string }
-}) {
-	t.Helper()
-	tk := m.Tasks.Get(id)
-	if tk == nil {
-		t.Fatalf("找不到任务 %s", id)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		s := tk.Snapshot()
-		if s.Ended {
-			snap.Err = s.Err
-			snap.Log = s.Log
-			for _, w := range s.Warnings {
-				snap.Warnings = append(snap.Warnings, struct{ Kind, Title, Note string }{w.Kind, w.Title, w.Note})
-			}
-			return snap
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("等待任务 %s 结束超时", id)
-	return snap
 }

@@ -618,20 +618,12 @@ func stepStates(s tasks.Snapshot) []string {
 
 func waitReinstall(t *testing.T, m *Manager, id string) tasks.Snapshot {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		if s := m.Tasks.Get(id).Snapshot(); s.Ended {
-			// 先放占位再标结束：任务一显示结束，马上就能启动、重试，不撞上「正在重新安装核心」
-			if why := m.WorldBusy(s.Inst); why != "" {
-				t.Errorf("任务已经显示结束，占位还没放：%s", why)
-			}
-			return s
-		}
-		time.Sleep(time.Millisecond)
+	s := waitTask(t, m, id)
+	// 先放占位再标结束：任务一显示结束，马上就能启动、重试，不撞上「正在重新安装核心」
+	if why := m.WorldBusy(s.Inst); why != "" {
+		t.Errorf("任务已经显示结束，占位还没放：%s", why)
 	}
-	s := m.Tasks.Get(id).Snapshot()
-	t.Fatalf("任务没结束：ended=%v steps=%+v log=%q", s.Ended, s.Steps, s.Log)
-	return tasks.Snapshot{}
+	return s
 }
 
 const rcForgeArgs = "libraries/net/minecraftforge/forge/1.20.1-47.3.0/win_args.txt"
@@ -852,7 +844,7 @@ func TestReinstallReleasesHoldBeforeEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		deadline := time.Now().Add(15 * time.Second)
+		deadline := time.Now().Add(taskWaitLimit) // 这里不用 waitTask：要不睡地一直查，见上面的说明
 		for !m.Tasks.Get(id).Snapshot().Ended {
 			if time.Now().After(deadline) {
 				t.Fatal("任务没结束")
