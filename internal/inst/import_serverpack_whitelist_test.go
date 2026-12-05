@@ -164,6 +164,32 @@ func TestWriteInitialWhitelist(t *testing.T) {
 	if w == nil || !strings.Contains(w.Note, "Dave") || strings.Contains(w.Note, "Carol") {
 		t.Errorf("只有先写了离线 UUID 的 Dave 该进警告：%+v", w)
 	}
+	// 任务日志按实际写的分开说：查到正版 UUID 的、留着原来那条的、先写离线 UUID 的（2026-12-05 复审：以前一句「3 位玩家，按正版模式算的」
+	// 后面紧跟着「没查到 Carol」，前后矛盾）
+	log := strings.Join(tk.Snapshot().Log, "\n")
+	for _, want := range []string{
+		"已写入初始白名单（1 位玩家，按正版模式查到的 UUID）",
+		"没查到 Carol 的正版 UUID，白名单里原来就有，留着原来那一条",
+		"没查到 Dave 的正版 UUID，先写入了离线 UUID",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("任务日志里应有「%s」：\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "3 位玩家") {
+		t.Errorf("不该说三位都是按正版算的：\n%s", log)
+	}
+
+	// 离线的照旧一句：都按离线算
+	off := t.TempDir()
+	writeTree(t, off, map[string]string{"server.properties": "online-mode=false\n"})
+	tk2, _ := m.Tasks.New("测试", []string{"写入配置"})
+	if err := writeInitialWhitelist(context.Background(), tk2, off, []string{"Alice", "Bob"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if log := strings.Join(tk2.Snapshot().Log, "\n"); !strings.Contains(log, "已写入初始白名单（2 位玩家，按离线模式算的 UUID）") {
+		t.Errorf("离线服应说两位都按离线算：\n%s", log)
+	}
 }
 
 // 查正版 UUID 的时候任务被取消了（或者导入的总时限到了）：不当成连不上 Mojang、接着给后面的玩家写离线 UUID 挂警告，

@@ -236,15 +236,17 @@ func writeInitialWhitelist(ctx context.Context, t *tasks.Task, dir string, playe
 			return fmt.Errorf("写入初始白名单失败：%w", err)
 		}
 	}
-	mode := "离线"
-	if onlineMode {
-		mode = "正版"
+	// 按实际写的分开说：正版服里查到正版 UUID 的、留着原来那条的、先写离线 UUID 的不是一回事
+	if !onlineMode {
+		t.Logf("已写入初始白名单（%d 位玩家，按离线模式算的 UUID）", len(players))
+	} else if n := len(players) - len(kept) - len(fallback); n > 0 {
+		t.Logf("已写入初始白名单（%d 位玩家，按正版模式查到的 UUID）", n)
 	}
-	t.Logf("已写入初始白名单（%d 位玩家，按%s模式算的 UUID）", len(players), mode)
 	if len(kept) > 0 {
 		t.Logf("没查到 %s 的正版 UUID，白名单里原来就有，留着原来那一条", strings.Join(kept, "、"))
 	}
 	if len(fallback) > 0 {
+		t.Logf("没查到 %s 的正版 UUID，先写入了离线 UUID", strings.Join(fallback, "、"))
 		t.AddWarning(tasks.Warning{
 			Kind:  "whitelist-uuid",
 			Title: fmt.Sprintf("%d 位白名单玩家未查到正版 UUID", len(fallback)),
