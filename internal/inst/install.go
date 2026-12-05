@@ -610,7 +610,7 @@ func fetchToInstance(ctx context.Context, t *tasks.Task, art mcsrc.Artifact, cac
 			t.Logf("从 %s 下载 %s 没成功（%v），换下一个下载源或稍后重试", host, art.FileName, err)
 			t.NetRetry(host, "下载失败")
 		},
-		Probe: app.ProbeCore(), OnSwitch: switchLogger(t, art.FileName), // B5-39、B5-40，见 installer_libs.go、internal/dl
+		Probe: app.ProbeCore(), OnSwitch: SwitchLogger(t, art.FileName), // B5-39、B5-40，见 installer_libs.go、internal/dl
 	}, t.ProgressFn("下载 "+art.FileName)); err != nil {
 		return err
 	}

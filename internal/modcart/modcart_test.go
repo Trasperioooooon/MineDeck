@@ -320,20 +320,20 @@ func TestDownload(t *testing.T) {
 	f := plan.Files[0]
 	mods := filepath.Join(t.TempDir(), "mods")
 	var last int64
-	path, skipped, err := s.Download(context.Background(), f, mods, func(done, _ int64) { last = done })
+	path, skipped, err := s.Download(context.Background(), f, mods, func(done, _ int64) { last = done }, nil)
 	if err != nil || skipped || filepath.Base(path) != f.FileName || last == 0 {
 		t.Fatalf("下载：%s %v %v %d", path, skipped, err, last)
 	}
 	if b, _ := os.ReadFile(path); sha1Hex(b) != f.SHA1 {
 		t.Fatal("内容不对")
 	}
-	if _, skipped, err := s.Download(context.Background(), f, mods, nil); err != nil || !skipped {
+	if _, skipped, err := s.Download(context.Background(), f, mods, nil, nil); err != nil || !skipped {
 		t.Fatalf("同名文件已在应跳过：%v %v", skipped, err)
 	}
 	// 哈希对不上：不留下任何文件
 	g := f
 	g.FileName, g.SHA1 = "other.jar", strings.Repeat("0", 40)
-	if _, _, err := s.Download(context.Background(), g, mods, nil); err == nil {
+	if _, _, err := s.Download(context.Background(), g, mods, nil, nil); err == nil {
 		t.Fatal("哈希对不上应失败")
 	}
 	ents, _ := os.ReadDir(mods)
@@ -344,19 +344,19 @@ func TestDownload(t *testing.T) {
 	for _, name := range []string{"../evil.jar", "a/b.jar", ".hidden.jar", "x.zip", "con:.jar", "", "nul.jar", "COM1.jar", "lpt³.jar"} {
 		h := f
 		h.FileName = name
-		if _, _, err := s.Download(context.Background(), h, mods, nil); err == nil {
+		if _, _, err := s.Download(context.Background(), h, mods, nil, nil); err == nil {
 			t.Errorf("文件名 %q 应拒绝", name)
 		}
 	}
 	h := f
 	h.SHA1 = ""
-	if _, _, err := s.Download(context.Background(), h, mods, nil); err == nil {
+	if _, _, err := s.Download(context.Background(), h, mods, nil, nil); err == nil {
 		t.Error("没有 SHA-1 应拒绝")
 	}
 	official := New(t.TempDir(), "")
 	h = f
 	h.FileName = "fresh.jar"
-	if _, _, err := official.Download(context.Background(), h, mods, nil); err == nil || !strings.Contains(err.Error(), "地址") {
+	if _, _, err := official.Download(context.Background(), h, mods, nil, nil); err == nil || !strings.Contains(err.Error(), "地址") {
 		t.Errorf("真的 Modrinth 时只认它的 CDN：%v", err)
 	}
 }

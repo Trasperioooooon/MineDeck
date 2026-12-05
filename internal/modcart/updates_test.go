@@ -2,16 +2,24 @@ package modcart
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"minedeck/internal/app"
+	"minedeck/internal/dl"
 )
 
 func writeFakeFabricJar(t *testing.T, path, modID, name, ver string, depIDs []string) string {
@@ -465,3 +473,52 @@ func TestInspectInstalledNoCandidateDepsWhenUpdateNil(t *testing.T) {
 		t.Fatalf("未提示升级时不应混入候选版本依赖：missing=%v needs=%v", items[0].MissingDeps, items[0].Needs)
 	}
 }
+
+// 已装模组的在线更新和待装清单一样（复审 5-2）：真的 Modrinth 时文件地址展开成国内镜像和官方两个候选，线路选「自动」时先测速；
+// 版本信息是从 MCIM 拿的、文件地址是镜像域名的也认（以前只认 cdn.modrinth.com，直接报「下载地址不对」）。
+// 两个域名都由本机的假服务器顶替（换掉 dl.Client 的传输层），不连外网。
+func TestDownloadToTempUsesBothRoutes(t *testing.T) {
+	data := []byte(strings.Repeat("update-jar ", 300))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "x.jar", time.Time{}, bytes.NewReader(data))
+	}))
+	defer srv.Close()
+	target, _ := url.Parse(srv.URL)
+	var mu sync.Mutex
+	var hits []string // 「主机 Range」
+	old := dl.Client.Transport
+	dl.Client.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+		mu.Lock()
+		hits = append(hits, req.URL.Hostname()+" "+req.Header.Get("Range"))
+		mu.Unlock()
+		r := req.Clone(req.Context())
+		r.URL.Scheme, r.URL.Host, r.Host = target.Scheme, target.Host, target.Host
+		return http.DefaultTransport.RoundTrip(r)
+	})
+	t.Cleanup(func() { dl.Client.Transport = old })
+
+	s := New(t.TempDir(), "") // 真的 Modrinth
+	if !app.ProbeMods() {
+		t.Fatal("用例假定模组线路是默认的「自动」")
+	}
+	u := UpdateInfo{FileName: "x.jar", URL: "https://" + app.ModrinthMirrorCDN + "/data/AABBCCDD/versions/EEFFGGHH/x.jar", SHA1: sha1Hex(data), Size: int64(len(data))}
+	tmp, err := s.DownloadToTemp(context.Background(), u, t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(tmp)
+	if b, _ := os.ReadFile(tmp); !bytes.Equal(b, data) {
+		t.Fatal("下载下来的内容不对")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, want := range []string{app.ModrinthMirrorCDN + " bytes=0-65535", app.ModrinthOfficialCDN + " bytes=0-65535"} {
+		if !slices.Contains(hits, want) {
+			t.Errorf("镜像和官方两个候选都该先测速（缺「%s」）：%v", want, hits)
+		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

@@ -258,7 +258,7 @@ func (m *Manager) applyModpack(ctx context.Context, t *tasks.Task, pack *modpack
 			defer func() { <-sem }()
 			dest := filepath.Join(dir, filepath.FromSlash(f.Path))
 			if err := dl.Fetch(ctx, dl.Request{URLs: expandModpackURLs(f.URLs), Dest: dest, SHA1: f.SHA1, Client: client, Probe: app.ProbeMods(),
-				OnSwitch: switchLogger(t, path.Base(f.Path))}, nil); err != nil {
+				OnSwitch: SwitchLogger(t, path.Base(f.Path))}, nil); err != nil {
 				if errors.Is(err, dl.ErrVerify) {
 					_ = os.Remove(dest + ".part")
 					job.add(pendingJob{

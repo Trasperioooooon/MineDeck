@@ -858,6 +858,19 @@ module.exports = {
             netSwitch: { host: "piston-data.mojang.com", from: "bmclapi2.bangbang93.com", ago: 6 },
             net: { count: 1, host: "piston-data.mojang.com", what: "下载失败", ago: 1 },
           },
+          // 待装清单、已装模组的在线更新也接了换线路（复审 5-2）：任务页照样出这条黄条
+          "t-sw-mods": {
+            ...base, id: "t-sw-mods", title: "安装待装清单 生存服", kind: "mods",
+            steps: [{ name: "下载模组", status: "running" }], label: "下载 sodium-0.5.8.jar",
+            log: ["从 mod.mcimirror.top 下载 sodium-0.5.8.jar 速度过慢（约 38 KB/秒），已切换至 cdn.modrinth.com"],
+            netSwitch: { host: "cdn.modrinth.com", from: "mod.mcimirror.top", ago: 1 },
+          },
+          "t-sw-upd": {
+            ...base, id: "t-sw-upd", title: "更新「生存服」的 sodium-0.5.8.jar", kind: "mods-update",
+            steps: [{ name: "下载新版本文件", status: "running" }], label: "下载 sodium-0.6.0.jar",
+            log: ["从 mod.mcimirror.top 下载 sodium-0.6.0.jar 速度过慢（约 38 KB/秒），已切换至 cdn.modrinth.com"],
+            netSwitch: { host: "cdn.modrinth.com", from: "mod.mcimirror.top", ago: 1 },
+          },
         },
       },
     });
@@ -870,5 +883,11 @@ module.exports = {
     await page.evaluate(() => { location.hash = "#/task/t-sw-retry"; });
     await page.waitForFunction(() => (document.querySelector(".tk-slow-txt")?.textContent || "").includes("已重试"));
     t.ok((await page.textContent(".tk-slow-txt")).includes("piston-data.mojang.com 下载失败，已重试 1 次"), "重试比换线路更近时说重试");
+
+    for (const id of ["t-sw-mods", "t-sw-upd"]) {
+      await page.evaluate(h => { location.hash = h; }, `#/task/${id}`);
+      await page.waitForFunction(() => (document.querySelector(".tk-slow-txt")?.textContent || "").includes("cdn.modrinth.com"));
+      t.eq((await page.textContent(".tk-slow-txt")).trim(), "已切换至 cdn.modrinth.com（原线路速度过慢）", `${id} 的任务页也出换线路的黄条`);
+    }
   },
 };

@@ -207,7 +207,7 @@ func prefetchInstallerLibraries(ctx context.Context, t *tasks.Task, dir, install
 						t.Logf("从 %s 下载 %s 没成功（%v），换下一个下载源或稍后重试", host, name, err)
 						t.NetRetry(host, "下载失败")
 					},
-					OnSwitch: switchLogger(t, name),
+					OnSwitch: SwitchLogger(t, name),
 				}, func(done, _ int64) {
 					inflight[i].Store(done)
 					report()
@@ -269,8 +269,9 @@ feed:
 	return nil
 }
 
-// switchLogger 下载中换了线路（B5-40）：任务日志记一行，任务页那条「慢」写「已切换至 xxx（原线路速度过慢）」。
-func switchLogger(t *tasks.Task, name string) func(from, to string, bytesPerSec int64) {
+// SwitchLogger 给 dl.Request.OnSwitch 用：下载中换了线路（B5-40），任务日志记一行，任务页那条「慢」写「已切换至 xxx（原线路速度过慢）」。
+// 待装清单、已装模组的在线更新也用它（ops/catalog）。
+func SwitchLogger(t *tasks.Task, name string) func(from, to string, bytesPerSec int64) {
 	return func(from, to string, bytesPerSec int64) {
 		t.Logf("从 %s 下载 %s 速度过慢（约 %s/秒），已切换至 %s", from, name, dl.RateText(bytesPerSec), to)
 		t.NetSwitch(from, to)
