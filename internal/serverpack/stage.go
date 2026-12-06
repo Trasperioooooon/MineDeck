@@ -95,7 +95,7 @@ func InspectPack(zipPath string) (*modpack.Pack, PackInfo, error) {
 	return p, info, nil
 }
 
-// FetchFunc 下载清单里的一个文件到 dest（生产环境是 inst.FetchModpackFile；测试换成假的）。
+// FetchFunc 下载清单里的一个文件到 dest，会被并发调（生产环境是 inst.ModpackFetcher 按一次分析造的那个；测试换成假的）。
 type FetchFunc func(ctx context.Context, f modpack.File, dest string) error
 
 // ResolveCFFunc 把 CurseForge 引用换成直链（生产环境是 modpack.ResolveCF）。

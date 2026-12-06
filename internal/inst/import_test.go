@@ -5,12 +5,15 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -356,6 +359,44 @@ func TestResolvePendingInstanceReplaced(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(newDir, "mods", "a.jar")); err == nil {
 		t.Fatal("文件不该落进后来新建的同名实例")
+	}
+}
+
+// 一批整合包文件共用一个下载客户端（复核 R2-1）：工具箱转服务端包以前每个文件新建一套受控客户端（两个传输层、用完不关空闲连接），
+// 几百个模组就是几百套、每个文件重新握手。同导入整合包，一次分析造一个下载函数，并发下的文件都走它。
+func TestModpackFetcherSharesOneClient(t *testing.T) {
+	data := []byte("整合包里的一个文件")
+	var made atomic.Int32
+	old := modpackHTTP
+	modpackHTTP = func() *http.Client {
+		made.Add(1)
+		return dl.GuardedClientWithTransport(fakeTransport{content: data})
+	}
+	t.Cleanup(func() { modpackHTTP = old })
+	tk, ctx := tasks.NewManager().New("测试", []string{"下载整合包文件"})
+	fetch := ModpackFetcher(tk)
+	dir := t.TempDir()
+	errs := make([]error, 4)
+	var wg sync.WaitGroup
+	for k := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			f := modpack.File{Path: fmt.Sprintf("mods/m%d.jar", k), SHA1: sha1Of(t, data), URLs: []string{fmt.Sprintf("https://93.184.216.34/m%d.jar", k)}}
+			errs[k] = fetch(ctx, f, filepath.Join(dir, fmt.Sprintf("m%d.jar", k)))
+		}()
+	}
+	wg.Wait()
+	for k, err := range errs {
+		if err != nil {
+			t.Fatalf("第 %d 个没下成：%v", k, err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, fmt.Sprintf("m%d.jar", k))); !bytes.Equal(b, data) {
+			t.Errorf("第 %d 个下载下来的内容不对：%q", k, b)
+		}
+	}
+	if n := made.Load(); n != 1 {
+		t.Errorf("一批文件应只造一个下载客户端，造了 %d 个", n)
 	}
 }
 

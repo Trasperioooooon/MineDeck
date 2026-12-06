@@ -6,14 +6,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"minedeck/internal/dl"
 	"minedeck/internal/mcsrc"
-	"minedeck/internal/modpack"
 	"minedeck/internal/tasks"
 )
 
-// 给工具箱「整合包转服务端包」用的几样：开服验证要在缓存里装一份临时的核心、照控制台的判断认「启动完成」，
-// 转换前要像导入整合包那样下载清单里的文件。都是现成流水线的一段，不另写一套。
+// 给工具箱「整合包转服务端包」用的几样：开服验证要在缓存里装一份临时的核心、照控制台的判断认「启动完成」
+// （转换前下载清单里的文件和导入整合包共用 ModpackFetcher，见 import.go）。都是现成流水线的一段，不另写一套。
 
 // CoreSpec 要装的核心。
 type CoreSpec struct {
@@ -67,9 +65,3 @@ func (m *Manager) InstallCoreInto(ctx context.Context, t *tasks.Task, spec CoreS
 
 // ServerReady 这一行是不是服务端「启动完成」的那一行（控制台认开服用的同一个判断）。
 func ServerReady(line string) bool { return serverReady(line) }
-
-// FetchModpackFile 照导入整合包的做法下载清单里的一个文件到 dest：受控客户端（只连公网、跳转只跟 https）、Modrinth CDN 的镜像、
-// 有 SHA-1 就校验（对不上是 dl.ErrVerify）。dest 已经是对的文件时直接用。
-func FetchModpackFile(ctx context.Context, f modpack.File, dest string) error {
-	return dl.Fetch(ctx, dl.Request{URLs: expandModpackURLs(f.URLs), Dest: dest, SHA1: f.SHA1, Client: modpackHTTP()}, nil)
-}
