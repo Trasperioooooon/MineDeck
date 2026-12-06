@@ -55,8 +55,10 @@
         · 「移动并重新打开」：把 exe 复制到新文件夹，配置（同意协议、下载源）写在新文件夹里，在桌面建快捷方式，从新位置启动新的进程，旧的进程退出，
           新的再把旧 exe 删掉（同软件更新换 exe 的做法）；旧位置什么都不留。第一次从新位置打开时 Windows 可能再提示一次「来自网络」，是系统正常的保护，不去绕过。
           草图里键上转圈，下面那一条三步一步一步亮，最后盖一层「正在从新位置重新打开…」，再进首页（同这一页原来完成后的去向）。复制失败（没权限、盘满了）的样子没画。
+          （12-06 起新位置上打开以后先出排除项那张，再进首页，见下面 12-06 那段。）
         · 「留在这里」：照原来的完成流程，配置写在 exe 旁边、建文件夹、进首页（&save=fail 时照样弹报错进首页）。以后再打开不再出这张（文件夹里已经有配置了）。
-        · 位置合适（不出卡片）的照原来：点了「同意并开始使用」就写配置、建文件夹、进首页。
+          （12-06 起存好以后先出排除项那张。）
+        · 位置合适（不出卡片）的照原来：点了「同意并开始使用」就写配置、建文件夹、进首页。（12-06 起存好以后先出排除项那张。）
     「服务器存放文件夹」那一格跟着 exe 走：给了 &loc= 时写的是 exe 所在的文件夹下的 servers（服务器建在程序旁边），搬过去以后才是 D:\MineDeck\servers。
   草图参数（11-29 晚加，左上角第二条切换条能点）：
     &loc=desktop|downloads|documents|root|temp|onedrive   exe 放在哪（不给就是位置合适、不出卡片）；路径都是编的，用户名 steve
@@ -70,6 +72,48 @@
   怎么用回原来的设置、备份份数退回默认，放在这一行的悬停里。不加按钮。走完引导进首页，顶上的提示胶囊里接着有一条（home.html 同一个参数）。
   老用户（&user=old）没有那两格，这一行不出；程序里读不出来时用的是默认设置，不会是老用户。
     &cfgbroken=1|nokeep  config.json 读不出来：原文件另存了 / 没能另存（左上角第二条切换条能点）；文件名是编的
+
+  12-06 加（作者要的）：搬家那张后面再加一张「建议将 MineDeck 加入 Windows 安全中心排除项」（下面叫排除项那张）。作者原话：
+  「我想要的增加Windows defender排除项的效果是——紧接着在移动minedeck本体到文件夹后面，再加一页是否添加minedeck.exe为排除项，与此同时让用户选择是否是使用openfrp、
+  樱花frp开隧道的，如果是，那就直接创建空的frpc文件夹并设定为排除项（包含内部文件夹）。至于现在设置里面有的增加排除项的功能也要保留。」
+  「设置 → 存储位置」里那一行、联机页隧道报错里的「加入排除项…」都照旧（settings-storage.js、detail-net.js），这次没动。
+    · 什么时候出：同意（和下载源、存放文件夹）存好以后，exe 位置合适、不用搬的接着出；搬家那张点「留在这里」的，存好接着出；点「移动并重新打开」的，
+      新位置上的程序打开以后直接出这一张（&df=reopen）。只在窗口版、Windows、能加排除项时出，条件同设置那一行（core/host.js 的 hasDefender：
+      窗口版、宿主给了 hostDefenderExclusion 和 hostDefenderTargets）；配置里已经记着排除项（defenderExclusion，在设置里加过）的不出。
+      写配置失败（&save=fail）时不出，照原来弹报错进首页：下次打开从引导页重新走，那时再出。
+      老用户（&user=old，补同意新协议的）默认不出，同搬家那张；&dfold=1 看「也出」的样子。升级上来、早就同意过协议的老用户出不出，要作者定（见下面程序那边第一条）。
+    · 样子照搬家那张：不算一步、不出小点，整页（页头 + 面板）竖着居中。面板里三条，都是 52 高、圆角 18：
+        两条开关（同同意那条，开关在字的左边，只有开关本身能点）。右边淡的等宽字是要加的东西，开关关着时淡到 0.7（先给人看）：
+          「将 MineDeck.exe 加入排除项」，默认开；右边是 exe 的完整路径（放不下先省上级目录）。
+          「使用 OpenFrp 或樱花穿透开设隧道」，默认关；右边是要新建、加入的两个文件夹 runtimes\frpc、cache\frpc（相对程序数据文件夹，完整路径在悬停）。
+          两条互不牵连，开着哪条加哪条；只开第二条时只加 frpc 的两个文件夹（画草图的子代理替作者定的，可否决）。
+        一条状态（同搬家那张的三步那条）：锁图标加一句，字照设置那一行的框；最右一颗说明图标，悬停是设置那一行名字悬停里的句子。
+    · 底下：左边「跳过」（同「留在这里」的位置和样子：不加，进首页），右边主键「加入排除项」（悬停同设置那一行的「加入…」）。
+      两条都关时主键变成「开始使用」（同分两步的最后一步），「跳过」沉下去（两颗做的是同一件事）。
+    · 点「加入排除项」：一次系统确认（UAC）把开着的都加进去。主键转圈（正在进行中的那颗，点了没反应），「跳过」沉下去，两条开关锁住（开关淡到 0.45）；
+      状态换成「等待系统确认…」。
+        加好了：「已加入 · 时间」，主键换成「开始使用」，点了进首页。不自动进首页，让人看见加好了。
+        没加成（在系统确认窗口里点了「否」、Windows 安全中心未运行、别的失败）：状态照设置那一行的字，后面接淡字「；可稍后在「设置 → 存储位置」中加入」，
+        原因和原文在前面那句的悬停；主键回到「加入排除项」（能再试），「跳过」浮上来，开关能再拨。同设置那一行：结果在下一次点之前一直在。
+        设置那一行的另外几种（组策略禁止 PowerShell、加完核对没生效、系统里加了但配置写不进去）这里也照那一行的字，草图没一一画。
+    · 程序那边要做的：
+      一、记住「这一张还没走」：配置里加一项（比如 defenderAsk，取 pending / done）。同意那一下（写 onboarded、tosAccepted 的同一次）写 pending；
+          搬家时它跟着同意、下载源一起写进新文件夹的配置，新位置上的程序启动时照它出这一张，不另外传参数。离开这一张（「跳过」、两条都关点「开始使用」、
+          加好以后点「开始使用」）时写 done。在这一张上关窗口、等系统确认时关窗口都不写，下次打开再出；系统里加进去了、配置写不进去（unsaved）时
+          defenderExclusion 和 done 都没记下，下次打开也会再出（再点一次加入就对上了）。
+          启动时和引导页走完时判断：pending、hasDefender、配置里没有 defenderExclusion，三条都满足才出，否则进首页。
+          升级上来的老用户配置里没有这一项：作者定「也出」就当 pending，定「不出」就当 done。
+      二、宿主：hostDefenderExclusion 现在只收 add / remove，加的固定是 frpc 两个文件夹加 exe（defenderTargets）。这一张要能只加其中一组：页面只说加哪几组
+          （exe、frpc），仍不给路径，路径照旧由宿主定；frpc 那组照旧先建好两个空文件夹再加（doDefenderAction 的 mkdirs）。记下来的是实际加的那几条。
+      三、「设置 → 存储位置」那一行现在认不得只加了一部分的记录：会显示成「当前排除项为旧位置」、只给「撤销…」，宿主也会拒绝再加
+          （「此前加入的是另一处位置」）。要先定怎么补，再改那一行（这次没画）。
+  草图参数（12-06 加，左上角第三条、第一条末尾能点）：
+    &df=none|reopen   none：不出这一张（非窗口版、Mac 版、手机远程，或者已经加过排除项），同意以后照原来进首页；
+                      reopen：搬完从新位置重新打开以后，直接停在这一张（搬到哪跟着 &dd、&pick 走，草图从搬家那张带过来）
+    &dfold=1          老用户（&user=old）同意以后也出这一张
+    &exe=0  &frp=1    两条开关一开始的样子（默认 MineDeck.exe 开、OpenFrp 和樱花关）
+    &dfx=wait|ok|no|off|fail   直接停在这一张，一打开就是这种结尾：等待系统确认（一直等着）/ 加好了 / 在系统确认窗口里点了「否」/ Windows 安全中心未运行 / 别的失败；
+                      后三种再点「加入排除项」还是同样的结果。不给时点了等 1.3 秒算加好了
 -->
 <script>
 // 窗口三键（程序图标里没有，照 home.html、settings.html）
@@ -99,6 +143,8 @@ window.EXTRA_ICONS = {
   .sk i { width: 1px; height: 12px; background: var(--border); margin: 0 4px; }
   /* 第二条（11-29 晚加：程序放在哪、D 盘的情况）：标题栏下面左边，不压页头 */
   .sk2 { position: fixed; left: 16px; top: 46px; z-index: 6; }
+  /* 第三条（12-06 加：排除项那张）：第二条下面 */
+  .sk3 { position: fixed; left: 16px; top: 76px; z-index: 6; }
 </style>
 </head>
 <body class="wl-hide">
@@ -106,6 +152,7 @@ window.EXTRA_ICONS = {
   <span class="brand"><img src="../../internal/web/ui/img/logo-16.png" alt=""></span>
   <div class="sk" id="sk"></div>
   <div class="sk sk2" id="sk2"></div>
+  <div class="sk sk3" id="sk3"></div>
   <span class="sp"></span>
   <div class="win"><span><i data-ic="winMin"></i></span><span><i data-ic="winMax"></i></span><span><i data-ic="winClose"></i></span></div>
 </header>
@@ -114,6 +161,7 @@ window.EXTRA_ICONS = {
   <button type="button" class="wl-b back off" id="wl-back"><i data-ic="chevronRight"></i>上一步</button>
   <button type="button" class="wl-b quit" id="wl-quit" title="不同意本协议时直接退出 MineDeck，不保存任何设置；下次打开时将再次显示本协议">不同意并退出</button>
   <button type="button" class="wl-b quit off" id="wl-stay" title="MineDeck 保留在当前位置，服务器与备份将建在此文件夹中">留在这里</button>
+  <button type="button" class="wl-b quit off" id="wl-skip" title="不加入排除项，直接进入首页">跳过</button>
   <span class="wl-sp"></span><span class="wl-dots" id="wl-dots"></span><span class="wl-sp"></span>
   <button type="button" class="wl-b next" id="wl-next"></button>
 </div></div>

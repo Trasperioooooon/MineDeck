@@ -2,6 +2,7 @@
 // 做法：状态都在 S 里；拨开关、换下载源、点灰着的主键只改变了的那一处（开关的类、主键的 aria-disabled 和悬停、选中块的位置），不重写面板；
 // 只有「分两步」换步时整页按向导的换步动画换一遍（往走的方向挪 16 像素淡掉 0.14 秒，新的一步从另一边进来 0.26 秒）。
 // 11-29 晚加：同意以后 exe 在不合适的地方（&loc=）时，同一种换法换到搬家那张（S.move）；那张上只动变了的（路径那一格、三步的图标、底下两颗键）。
+// 12-06 加：搬家那张后面（或者不用搬的存好以后）再换到「排除项那张」（S.df）；那张上只动变了的（两条开关、状态那一句、底下两颗键）。
 (() => {
   const QS = new URLSearchParams(location.search);
   const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -73,7 +74,8 @@
     reopen: "正在从新位置重新打开…",
   };
   const loc = () => LOCS[S.loc] || null;
-  const exeDir = () => (loc() ? loc().dir : "C:\\MineDeck"); // 没给 loc 时当作已经在 C:\MineDeck（位置合适）
+  // 没给 loc 时当作已经在 C:\MineDeck（位置合适）；12-06：搬完从新位置重新打开以后（&df=reopen）在搬去的地方
+  const exeDir = () => (S.dfMode === "reopen" ? dest() : loc() ? loc().dir : "C:\\MineDeck");
   const withSep = d => (/\\$/.test(d) ? d : d + "\\");
   // 路径拆成「上级（淡、放不下先省）+ 最后一级」，同「设置 → 存储位置」的路径框
   const parts = p => { const m = /^(.*\\)([^\\]+)\\?$/.exec(p); return m ? [m[1], m[2]] : ["", p]; };
@@ -96,6 +98,37 @@
       tip: "如需保留原设置，请先关闭 MineDeck，自行复制一份 config.json。\n"
         + "按默认设置运行期间，备份保留份数为默认值（手动 10 份、定时 24 份），下次备份时将删除超出的旧备份。" },
   };
+  // ---- 排除项那张（12-06 加，作者要的；什么时候出、程序那边要做的写在 welcome.html 开头）。字能照「设置 → 存储位置」排除项那一行（settings-storage.js）的都照抄：
+  //      主键的悬停、状态那一句（未加入 / 等待系统确认… / 已加入 · 时间 / 没加成的几种）、说明里的句子。新写的：标题、两条开关的字、「跳过」、「；可稍后在……中加入」
+  const DF = {
+    head: "建议将 MineDeck 加入 Windows 安全中心排除项",
+    exe: "将 MineDeck.exe 加入排除项",
+    exeTip: "仅排除 MineDeck.exe 这一个文件；MineDeck 下载的服务端核心、模组与整合包仍照常扫描。",
+    frp: "使用 OpenFrp 或樱花穿透开设隧道",
+    frpTip: "frp 等内网穿透程序常被误报为风险软件，frpc 在下载、解压或运行时可能被 Windows 安全中心隔离。OpenFrp、樱花穿透与自建 frps 均通过 frpc 连接。\n"
+      + "开启后将新建右侧两个空的 frpc 文件夹，并将其加入排除项（含其中的子文件夹与文件）。",
+    frpPaths: b => `${b}runtimes\\frpc（frpc 程序）\n${b}cache\\frpc（frpc 下载缓存）`,
+    // 状态那条最右的说明图标：设置那一行名字悬停里的句子（「以下三处」改成「选中的位置」，这里加几处不一定），加一句以后去哪里改
+    tip: "加入后，Windows 安全中心将不再扫描选中的位置，服务器、核心、模组与整合包仍照常扫描。此操作需要管理员权限，会弹出 Windows PowerShell 确认窗口。"
+      + "如果安装了其他杀毒软件，需在该软件中单独设置。\n之后可在「设置 → 存储位置」中加入或撤销。",
+    go: "加入排除项", goTip: "以管理员身份加入（将弹出系统确认窗口）",
+    start: "开始使用",
+    skip: "跳过",
+    idle: "未加入", wait: "等待系统确认…", ok: at => `已加入 · ${at}`,
+    later: "可稍后在「设置 → 存储位置」中加入",
+    // 没加成的几种（同设置那一行 RESULT 的「加入」那一半）：框里那句、是不是提醒色、悬停（Go 给的那句 msg，有原文的接在后面；原文是编的）
+    res: {
+      cancelled: { line: "未加入：在系统确认窗口中选择了「否」", warn: false, tip: "" },
+      unavailable: { line: "加入失败：Windows 安全中心未运行", warn: true,
+        tip: "Windows 安全中心未在进行实时防护（可能安装了其他杀毒软件，或已被关闭），加入后不会生效。使用其他杀毒软件时，可在该软件中将上述位置设为信任。" },
+      failed: { line: "加入失败", warn: true,
+        tip: "等待两分钟仍未完成，PowerShell 可能仍在运行，请稍后再试\n\n没拿到结果：等了两分钟，提权的 PowerShell 还没结束（没有结束它，可能还在跑）" },
+    },
+  };
+  // &dfx= 直接停在排除项那张、一打开就是哪种结尾（no、off、fail 再点「加入排除项」还是同样的结果）
+  const DFX = { wait: "wait", ok: "ok", no: "cancelled", off: "unavailable", fail: "failed" };
+  const P2 = n => String(n).padStart(2, "0");
+  const fmtAt = d => `${d.getFullYear()}-${P2(d.getMonth() + 1)}-${P2(d.getDate())} ${P2(d.getHours())}:${P2(d.getMinutes())}`;
 
   // ---- 状态 ----
   const S = {
@@ -111,19 +144,32 @@
     move: false, moving: false, pick: -1,
     // 12-06 加：config.json 读不出来（kept 另存了，nokeep 没能另存）
     cfg: QS.get("cfgbroken") === "nokeep" ? "nokeep" : QS.get("cfgbroken") ? "kept" : "",
+    // 12-06 加：排除项那张（df）。dfMode：none 不出（非窗口版、Mac 版、已经加过）；reopen 搬完从新位置重新打开以后，直接停在这一张。
+    // dfOld：老用户也出（要作者定，默认不出，同搬家那张）。exe、frp：两条开关；dfState：空（还没点）、wait、ok，或者没加成的那种（DF.res 的键）
+    dfMode: ["none", "reopen"].includes(QS.get("df")) ? QS.get("df") : "",
+    dfOld: QS.get("dfold") === "1",
+    dfx: DFX[QS.get("dfx")] ? QS.get("dfx") : "",
+    df: false, exe: QS.get("exe") !== "0", frp: QS.get("frp") === "1", dfState: "", dfAt: "",
   };
   const wantMove = () => !!S.loc && !S.old;
   const dest = () => (S.pick >= 0 ? PICKS[S.pick] : S.dd ? DEST_C : DEST_D);
+  const wantDf = () => S.dfMode !== "none" && (!S.old || S.dfOld);
+  // 搬完重新打开的（草图从搬家那张带过来搬到了哪：&pick=）、给了 &dfx= 的，一打开就停在排除项那张
+  if (S.dfMode === "reopen" && /^[01]$/.test(QS.get("pick") || "")) S.pick = +QS.get("pick");
+  if (S.dfMode === "reopen" || S.dfx) { S.df = true; S.dfState = S.dfx ? DFX[S.dfx] : ""; if (S.dfState === "ok") S.dfAt = fmtAt(new Date()); }
+  const dfLocked = () => S.dfState === "wait" || S.dfState === "ok"; // 等系统确认时、加好以后两条开关拨不动
+  const dfNone = () => !S.exe && !S.frp; // 两条都关：主键「开始使用」，「跳过」沉下去
   // 有哪几步：老用户只补协议；新用户一页放完（all），或者分两步（协议 terms → 下载源和存放位置 setup）。搬家那张不算一步（不出小点），走完最后一步才出
   const STEPS = () => (S.old ? ["terms"] : S.flow === "steps" ? ["terms", "setup"] : ["all"]);
   if (QS.get("step") === "2" && STEPS().length > 1) { S.step = 1; S.agree = true; }
-  const kind = () => (S.move ? "move" : STEPS()[S.step]);
+  // 排除项那张（df）同搬家那张，不算一步、不出小点
+  const kind = () => (S.df ? "df" : S.move ? "move" : STEPS()[S.step]);
   const isLast = () => S.step === STEPS().length - 1;
-  const needAgree = () => kind() !== "setup" && kind() !== "move" && !S.agree;
+  const needAgree = () => (kind() === "all" || kind() === "terms") && !S.agree;
 
   // ---- 画 ----
-  const headHTML = k => k === "setup" || k === "move"
-    ? `<div class="wl-head"><h1 class="wl-q">${k === "move" ? esc(MV.head) : "确认下载源与存储位置"}</h1></div>`
+  const headHTML = k => k === "setup" || k === "move" || k === "df"
+    ? `<div class="wl-head"><h1 class="wl-q">${k === "move" ? esc(MV.head) : k === "df" ? esc(DF.head) : "确认下载源与存储位置"}</h1></div>`
     : `<div class="wl-head"><img class="wl-logo" src="../../internal/web/ui/img/logo-16.png" alt=""><div class="wl-ht"><h1>欢迎使用 MineDeck</h1><p>Minecraft 开服工具</p></div></div>`;
   // 搬家那张（11-29 晚加）：一栏里「当前位置 → 移动到」左右两格（字 18 + 6 + 框 40，下面一行小字：左边为什么建议搬，黄；右边为什么默认放 C 盘，淡），
   // 下面一条（同同意条，52 高）是移动的三步，平时是淡的预告，点了「移动并重新打开」一步一步亮起来；最右一颗说明图标，悬停说旧文件怎么办、Windows 会不会再提示
@@ -143,6 +189,28 @@
       + MV.steps.map(([k, t], i) => `${i ? KIT.icon("chevronRight", "wl-sep") : ""}<span class="wl-st" role="listitem" data-k="${k}">${stepIc("")}<span>${t}</span></span>`).join("")
       + `<span class="wl-sp"></span><span class="wl-sinfo" title="${esc(MV.stepsTip)}"><i data-ic="info"></i></span></div>`;
   }
+  // 排除项那张（12-06 加）：上面两条开关（同同意那条：52 高、圆角 18、开关在字的左边；类名用 wl-tg，不用 wl-agree，免得被同意的那套点击接走），
+  // 右边淡的等宽字是要加的东西（exe 的完整路径；frpc 的两个文件夹，相对程序数据文件夹，完整路径在悬停）；
+  // 下面一条是状态（同搬家那张的三步那条），锁图标加一句（同「设置 → 存储位置」排除项那一行的框），最右一颗说明图标
+  const dfBase = () => withSep(exeDir());
+  const tgHTML = (k, label, tip, right, rtip) => `<div class="wl-tg${S[k] ? " on" : ""}" role="switch" tabindex="0" aria-checked="${S[k]}" aria-disabled="${dfLocked()}" data-df="${k}">`
+    + `<span class="wl-sw"></span><span class="wl-at" title="${esc(tip)}">${esc(label)}</span><span class="wl-dp" title="${esc(rtip)}">${right}</span></div>`;
+  function dfView() {
+    if (S.dfState === "wait") return { line: DF.wait, warn: false, tip: "", later: false };
+    if (S.dfState === "ok") return { line: DF.ok(S.dfAt), warn: false, tip: "", later: false };
+    const R = DF.res[S.dfState];
+    return R ? { ...R, later: true } : { line: DF.idle, warn: false, tip: "", later: false };
+  }
+  // 没加成时后面接一句以后去哪里加（淡字）；原因、原文在前面那句的悬停
+  const dfLineHTML = v => `<span class="wl-dfl${v.warn ? " warn" : ""}"${v.tip ? ` title="${esc(v.tip)}"` : ""}>${esc(v.line)}</span>`
+    + (v.later ? `<span class="wl-dfm">；${esc(DF.later)}</span>` : "");
+  function dfHTML() {
+    const b = dfBase();
+    return tgHTML("exe", DF.exe, DF.exeTip, pathHTML(b + "MineDeck.exe"), b + "MineDeck.exe")
+      + tgHTML("frp", DF.frp, DF.frpTip, `<span>runtimes\\frpc</span><i>、</i><span>cache\\frpc</span>`, DF.frpPaths(b))
+      + `<div class="wl-steps wl-dfs" role="status" aria-live="polite"><i data-ic="lock" class="wl-dfi"></i><span class="wl-dft" data-s="${S.dfState}">${dfLineHTML(dfView())}</span>`
+      + `<span class="wl-sp"></span><span class="wl-sinfo" title="${esc(DF.tip)}"><i data-ic="info"></i></span></div>`;
+  }
   const termsHTML = () => `<div class="wl-col wl-terms"><h2 class="wl-h">用户服务协议与免责声明</h2>`
     + `<div class="wl-lw"><div class="list wl-tx" tabindex="0" aria-label="用户服务协议与免责声明">${TERMS}</div><i class="thumb"></i></div></div>`;
   const segHTML = () => `<div class="wl-seg" role="radiogroup" aria-label="下载源"><span class="wl-sgl"></span>${OPTS.map(o =>
@@ -157,14 +225,15 @@
     + `<span class="wl-sw"></span><span class="wl-at">${AGREE}</span><span class="wl-msg">请先同意上述协议</span></div>`;
   function pageHTML() {
     const k = kind();
-    const body = k === "move" ? moveHTML() : k === "all" ? termsHTML() + fieldsHTML() + agreeHTML() : k === "terms" ? termsHTML() + agreeHTML() : fieldsHTML();
-    const label = k === "move" ? MV.head : k === "setup" ? "下载源与存储位置" : "用户服务协议与免责声明";
-    return headHTML(k) + `<section class="wl-pnl${k === "setup" || k === "move" ? " fit" : ""}${k === "move" ? " wl-mv" : ""}" aria-label="${esc(label)}">${body}</section>`;
+    const body = k === "df" ? dfHTML() : k === "move" ? moveHTML() : k === "all" ? termsHTML() + fieldsHTML() + agreeHTML() : k === "terms" ? termsHTML() + agreeHTML() : fieldsHTML();
+    const label = k === "df" ? DF.head : k === "move" ? MV.head : k === "setup" ? "下载源与存储位置" : "用户服务协议与免责声明";
+    const cls = k === "setup" || k === "move" || k === "df" ? " fit" : "";
+    return headHTML(k) + `<section class="wl-pnl${cls}${k === "move" ? " wl-mv" : ""}${k === "df" ? " wl-df" + (dfLocked() ? " lock" : "") : ""}" aria-label="${esc(label)}">${body}</section>`;
   }
   function mountPage() {
     const p = $("#wl-page");
     p.innerHTML = pageHTML(); KIT.hydrate(p);
-    p.classList.toggle("mv", kind() === "move");
+    p.classList.toggle("mv", kind() === "move" || kind() === "df"); // 内容少的两张（搬家、排除项）整页竖着居中
     placeSeg(false);
     const lw = $(".wl-lw", p); if (lw) thinBar(lw);
   }
@@ -217,7 +286,9 @@
   // ---- 底下的按钮 ----
   // 主键的字：一页放完和老用户「同意并开始使用」（程序原话）；分两步时第一步「下一步」、第二步「开始使用」（同意已经在第一步拨过了）
   // 11-29 晚加：搬家那张上是「移动并重新打开」（同一颗键，宽度跟着字按整像素变）
-  const NEXT = () => S.move ? { k: "move", html: esc(MV.go) } : !isLast() ? { k: "next", html: `下一步<i data-ic="chevronRight"></i>`, arrow: true }
+  // 12-06 加：排除项那张上是「加入排除项」；两条都关、或者已经加好了是「开始使用」（进首页）
+  const NEXT = () => S.df ? (S.dfState === "ok" || dfNone() ? { k: "dfgo", html: esc(DF.start) } : { k: "df", html: esc(DF.go) })
+    : S.move ? { k: "move", html: esc(MV.go) } : !isLast() ? { k: "next", html: `下一步<i data-ic="chevronRight"></i>`, arrow: true }
     : S.flow === "steps" && !S.old ? { k: "go", html: "开始使用" } : { k: "agree", html: "同意并开始使用" };
   // 字换了时（下一步 ↔ 开始使用）按钮宽度按整像素平滑变，旧字 0.09 秒淡掉、新字淡进来（同向导「下一步」变「创建服务器」）
   let navTok = 0;
@@ -245,14 +316,16 @@
   function paintNext() {
     const b = $("#wl-next"), off = needAgree();
     if (b.getAttribute("aria-disabled") !== String(off)) b.setAttribute("aria-disabled", off);
-    setTip(b, off ? "请先同意《用户服务协议与免责声明》及 Minecraft EULA" : "");
+    setTip(b, off ? "请先同意《用户服务协议与免责声明》及 Minecraft EULA" : S.df && NEXT().k === "df" && !dfLocked() ? DF.goTip : "");
     navLabel();
   }
   function paintNav() {
-    $("#wl-back").classList.toggle("off", S.step === 0 || S.move); // 「上一步」只在分两步的第二步有，从下面浮上来
-    $("#wl-quit").classList.toggle("off", S.step !== 0 || S.move); // 「不同意并退出」只在要同意的那一步有（同一个位置）
+    $("#wl-back").classList.toggle("off", S.step === 0 || S.move || S.df); // 「上一步」只在分两步的第二步有，从下面浮上来
+    $("#wl-quit").classList.toggle("off", S.step !== 0 || S.move || S.df); // 「不同意并退出」只在要同意的那一步有（同一个位置）
     $("#wl-stay").classList.toggle("off", !S.move || S.moving); // 「留在这里」只在搬家那张有（同一个位置）；开始移动以后沉下去
-    $("#wl-dots").classList.toggle("off", S.move); // 搬家那张不算一步，小点淡掉（只有分两步才有小点）
+    // 「跳过」只在排除项那张有（同一个位置）；等系统确认时、加好以后、两条都关时（主键已经是「开始使用」）沉下去
+    $("#wl-skip").classList.toggle("off", !S.df || dfLocked() || dfNone());
+    $("#wl-dots").classList.toggle("off", S.move || S.df); // 搬家、排除项那张不算一步，小点淡掉（只有分两步才有小点）
     paintNext();
   }
   function initDots() {
@@ -326,8 +399,69 @@
       ov.innerHTML = `<img src="../../internal/web/ui/img/logo-32.png" alt="">${KIT.icon("spinner", "wl-spin wl-ovs")}<div class="wl-o1">${esc(MV.reopen)}</div>`
         + `<div class="wl-o2 mono">${esc(withSep(dest()) + "MineDeck.exe")}</div><div class="wl-o3">草图：稍后进入首页</div>`;
       document.body.appendChild(ov);
-      setTimeout(() => { S.leaving = true; location.href = homeURL(); }, 1400);
+      // 12-06：新位置上的程序打开以后先出排除项那张（程序里靠配置里记着「这一张还没走」，见 welcome.html 开头），再进首页
+      setTimeout(() => { S.leaving = true; location.href = wantDf() ? dfURL() : homeURL(); }, 1400);
     }, t);
+  }
+
+  // ---- 排除项那张（12-06 加；程序那边要做的写在 welcome.html 开头） ----
+  // 进来：存好配置以后同换步往前走一步。save() 以前存完就走了，这里要把转着的那颗放回去：主键留着转圈时的宽度，交给 navLabel 按整像素变到新字的宽度；
+  // 「留在这里」换回字（它跟着沉下去）
+  function toDf(b) {
+    S.saving = false;
+    b.classList.remove("busy"); b.removeAttribute("aria-busy");
+    if (b.id === "wl-next") b.dataset.label = "busy";
+    else { b.style.width = ""; b.textContent = MV.stay; }
+    S.move = false; S.df = true;
+    swapPage(1);
+  }
+  // 状态那一句：变了才换，新的从下面淡进来（同设置那一行的 paintDef）；两条开关的开关、锁住没有
+  function paintDf() {
+    const p = $(".wl-df"); if (!p) return;
+    const lock = dfLocked();
+    p.classList.toggle("lock", lock);
+    $$(".wl-tg", p).forEach(t => {
+      const on = S[t.dataset.df];
+      t.classList.toggle("on", on);
+      if (t.getAttribute("aria-checked") !== String(on)) t.setAttribute("aria-checked", on);
+      if (t.getAttribute("aria-disabled") !== String(lock)) t.setAttribute("aria-disabled", lock);
+    });
+    const ln = $(".wl-dft", p);
+    if (ln.dataset.s === S.dfState) return;
+    ln.dataset.s = S.dfState; ln.innerHTML = dfLineHTML(dfView());
+    ln.getAnimations().forEach(a => a.cancel());
+    ln.animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: EASE_OUT });
+  }
+  function toggleDf(k) {
+    if (dfLocked() || S.leaving) return;
+    S[k] = !S[k];
+    paintDf(); paintNav();
+  }
+  // 主键转圈（正在进行中的那颗：点了没反应，规范第九节），转完交给 navLabel 从转圈的宽度变到新字
+  function busyNext(on) {
+    const b = $("#wl-next");
+    if (on) { b.style.width = b.offsetWidth + "px"; b.classList.add("busy"); b.setAttribute("aria-busy", "true"); b.innerHTML = KIT.icon("spinner", "wl-spin"); setTip(b, ""); return; }
+    b.classList.remove("busy"); b.removeAttribute("aria-busy"); b.dataset.label = "busy";
+  }
+  // 加入排除项：程序里交给宿主（一次系统确认，把开着的那几组都加进去），马上进「等待系统确认…」，结果回来再换。
+  // 草图里等 1.3 秒：没给 &dfx= 的算加好了，&dfx=no|off|fail 每次都是那一种
+  let dfTimer = 0;
+  function runDf() {
+    if (dfLocked()) return;
+    S.dfState = "wait";
+    busyNext(true); paintDf(); paintNav();
+    clearTimeout(dfTimer);
+    dfTimer = setTimeout(() => {
+      const r = DF.res[DFX[S.dfx]] ? DFX[S.dfx] : "ok";
+      S.dfState = r;
+      if (r === "ok") S.dfAt = fmtAt(new Date());
+      busyNext(false); paintDf(); paintNav();
+    }, 1300);
+  }
+  // 走：「跳过」、两条都关时的「开始使用」、加好以后的「开始使用」都是进首页（程序里同时记下这一张走过了）
+  function leaveDf() {
+    if (S.leaving || stepping || S.dfState === "wait") return;
+    leavePage(); setTimeout(() => { location.href = homeURL(); }, 320);
   }
 
   // ---- 同意 ----
@@ -356,6 +490,14 @@
     q.set("enter", "1");
     return "home.html?" + q;
   };
+  // 搬完从新位置重新打开（12-06）：同一页、直接停在排除项那张；草图带上搬到了哪（D 盘的情况、更改位置选的哪个）和两条开关一开始的样子
+  const dfURL = () => {
+    const q = new URLSearchParams();
+    ["theme", "scheme", "accent", "corner", "cfgbroken", "dd", "exe", "frp"].forEach(k => { if (QS.get(k)) q.set(k, QS.get(k)); });
+    if (S.pick >= 0) q.set("pick", S.pick);
+    q.set("df", "reopen");
+    return "welcome.html?" + q;
+  };
   function leavePage() {
     S.leaving = true;
     document.body.classList.add("wl-hide");
@@ -368,8 +510,11 @@
     b.style.width = b.offsetWidth + "px"; b.classList.add("busy"); b.setAttribute("aria-busy", "true");
     b.innerHTML = KIT.icon("spinner", "wl-spin");
     setTimeout(() => {
+      // 12-06：存好以后先出排除项那张（不出的照原来进首页）
+      if (!S.fail && wantDf()) { toDf(b); return; }
       if (!S.fail) { leavePage(); setTimeout(() => { location.href = homeURL(); }, 320); return; }
       // 写失败：照程序，弹报错、引导照样收起（下次打开还会再弹）。草图里首页叠一层进来，提示留在它上面
+      // 12-06：这时不出排除项那张（下次打开从引导页重新走，那时再出）
       toast();
       leavePage();
       setTimeout(() => {
@@ -438,6 +583,7 @@
   const page = $("#wl-page");
   page.addEventListener("click", e => {
     if (S.saving || S.leaving) return;
+    const tg = e.target.closest(".wl-tg"); if (tg) { toggleDf(tg.dataset.df); return; } // 只有开关本身点得到（kit.js 第 8 条在前面把别处拦了）
     if (e.target.closest('[data-a="pick"]')) { pickDir(); return; }
     if (e.target.closest(".wl-agree a")) { e.preventDefault(); return; } // 草图里不打开外部网页；点链接也不拨开关（同向导）
     if (e.target.closest(".wl-agree")) { toggleAgree(); return; }
@@ -450,9 +596,11 @@
   });
   page.addEventListener("keydown", e => {
     if (e.target.classList?.contains("wl-agree") && (e.key === " " || e.key === "Enter") && !S.saving && !S.leaving) { e.preventDefault(); toggleAgree(); }
+    if (e.target.classList?.contains("wl-tg") && (e.key === " " || e.key === "Enter")) { e.preventDefault(); toggleDf(e.target.dataset.df); }
   });
   $("#wl-next").addEventListener("click", () => {
     if (S.saving || S.leaving || stepping || S.moving) return;
+    if (S.df) { if (S.dfState !== "wait") { if (NEXT().k === "dfgo") leaveDf(); else runDf(); } return; } // 12-06：排除项那张
     if (S.move) { startMove(); return; }
     if (needAgree()) { block(); return; }
     if (!isLast()) { goStep(S.step + 1); return; }
@@ -461,6 +609,7 @@
   });
   $("#wl-back").addEventListener("click", () => { if (!S.saving && !S.leaving) goStep(S.step - 1); });
   $("#wl-stay").addEventListener("click", () => { if (S.move && !S.moving && !S.saving && !S.leaving && !stepping) save($("#wl-stay")); });
+  $("#wl-skip").addEventListener("click", () => { if (S.df && !dfLocked()) leaveDf(); }); // 12-06：排除项那张的「跳过」：不加，进首页
   // 不同意并退出（作者 11-29 要加）：程序里是直接退出、不写配置，下次打开还是这一页；草图里盖一层说明，点一下回来
   $("#wl-quit").addEventListener("click", () => {
     if (S.saving || S.leaving || document.querySelector(".wl-ov")) return;
@@ -474,10 +623,11 @@
 
   // ---- 草图切换条 ----
   function skBar() {
+    // k 也可以是 { 参数: 值 } 一次改几个（12-06 加，排除项那张两条开关一起设）；值是 null 的删掉
     const link = (k, v, label, on, title = "") => {
-      const q = new URLSearchParams(location.search);
-      if (v === null) q.delete(k); else q.set(k, v);
-      if (k === "flow" || k === "user") q.delete("step");
+      const q = new URLSearchParams(location.search), set = typeof k === "object" ? k : { [k]: v };
+      for (const [kk, vv] of Object.entries(set)) { if (vv === null) q.delete(kk); else q.set(kk, vv); }
+      if ("flow" in set || "user" in set) q.delete("step");
       const s = q.toString();
       return `<a href="${s ? "?" + s : location.pathname}" class="${on ? "on" : ""}"${title ? ` title="${esc(title)}"` : ""}>${label}</a>`;
     };
@@ -485,7 +635,8 @@
     $("#sk").innerHTML = `<b>草图</b><b>主题</b>${link("theme", null, "深", th === "dark")}${link("theme", "light", "浅", th === "light")}<i></i>`
       + `<b>排法</b>${link("flow", null, "一页", S.flow === "one", "主会话推荐这种：下载源、存放位置都有默认值，没什么要选的，不值得多点一下")}`
       + `${link("flow", "steps", "分两步", S.flow === "steps", "① 协议和同意 → ② 下载源和存放位置。老用户两种一样，只有协议")}<i></i>`
-      + `<b>用户</b>${link("user", null, "新用户", !S.old)}${link("user", "old", "老用户", S.old, "已经用过、没同意过协议的老用户：只补协议这一步")}<i></i>`
+      + `<b>用户</b>${link("user", null, "新用户", !S.old)}${link("user", "old", "老用户", S.old, "已经用过、没同意过协议的老用户：只补协议这一步")}`
+      + `${link("dfold", S.dfOld ? null : "1", "也出排除项", S.dfOld, "12-06 加：老用户同意协议以后也出排除项那张；默认不出，同搬家那张（要作者定）")}<i></i>`
       + `<b>保存</b>${link("save", null, "成功", !S.fail)}${link("save", "fail", "失败", S.fail, "写配置失败：照程序，弹报错、照样进首页，下次打开再弹")}`;
     // 11-29 晚加：程序放在哪（不合适的地方同意以后多一张搬家）、D 盘的情况；放在标题栏下面左边第二条，第一条放不下
     const LOCN = [["desktop", "桌面"], ["downloads", "下载"], ["documents", "文档"], ["root", "盘根"], ["temp", "临时"], ["onedrive", "OneDrive"]];
@@ -495,10 +646,25 @@
       + `${link("dd", "usb", "移动盘", S.dd === "usb")}${link("dd", "low", "空间不足", S.dd === "low")}<i></i>`
       + `<b title="config.json 读不出来时程序照默认设置运行（所以又出了这一页），原文件另存在旁边；下载源和存放文件夹下面一行说一句，进首页后胶囊里也有一条">config.json</b>`
       + `${link("cfgbroken", null, "正常", !S.cfg)}${link("cfgbroken", "1", "读不出来", S.cfg === "kept")}${link("cfgbroken", "nokeep", "没能另存", S.cfg === "nokeep")}`;
+    // 12-06 加：排除项那张。第三条（第二条下面，不能长过引导页页头的图标）放出不出、搬完重新打开以后、两条开关一开始的样子；
+    // 几种结尾和老用户出不出放在第一条（标题栏）后面
+    const dx = S.dfx, sel = (e, f) => S.exe === e && S.frp === f;
+    $("#sk3").innerHTML = `<b title="Windows 安全中心排除项那张：同意以后（搬家那张后面）出；只在窗口版、Windows、能加排除项时出">排除项</b>`
+      + link({ df: null, dfx: null }, null, "出", !S.dfMode && !dx, "同意以后接着出（搬家那张点「留在这里」以后也是）")
+      + link({ df: "none", dfx: null }, null, "不出", S.dfMode === "none" && !dx, "非窗口版、Mac 版、手机远程，或者已经在设置里加过：同意以后照原来直接进首页")
+      + link({ df: "reopen", dfx: null }, null, "搬完重开", S.dfMode === "reopen" && !dx, "点了「移动并重新打开」、新位置上的程序打开以后：直接停在这一张（路径跟着「D 盘」走）") + `<i></i>`
+      + `<b title="排除项那张两条开关一开始的样子">开关</b>${link({ exe: null, frp: null }, null, "只 exe", sel(true, false), "默认：MineDeck.exe 开，OpenFrp 和樱花关")}`
+      + `${link({ exe: null, frp: "1" }, null, "两条", sel(true, true))}${link({ exe: "0", frp: "1" }, null, "只 frpc", sel(false, true))}`
+      + `${link({ exe: "0", frp: null }, null, "都关", sel(false, false), "两条都关：主键变成「开始使用」，「跳过」沉下去")}`;
+    $("#sk").insertAdjacentHTML("beforeend", `<i></i><b title="直接停在排除项那张，一打开就是这种结尾">排除项结尾</b>${link("dfx", null, "未点", !dx)}`
+      + `${link("dfx", "wait", "等待", dx === "wait", "等待系统确认（草图里一直等着）")}${link("dfx", "ok", "加好了", dx === "ok")}`
+      + `${link("dfx", "no", "选了否", dx === "no", "在系统确认窗口里点了「否」")}${link("dfx", "off", "未运行", dx === "off", "Windows 安全中心未运行（装了别的杀毒软件、或者被关了）")}`
+      + `${link("dfx", "fail", "失败", dx === "fail", "别的失败（演示等了两分钟没做完）")}`);
   }
 
   KIT_READY.then(() => {
     skBar(); mountPage(); initDots(); paintNav();
+    if (S.df && S.dfState === "wait") busyNext(true); // &dfx=wait：一打开就在等系统确认
     // 进场：底下的按钮从下面浮上来（同向导）
     requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove("wl-hide")));
     document.fonts?.ready.then(() => { placeSeg(false); $(".wl-lw")?._paint?.(); });
