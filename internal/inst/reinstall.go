@@ -74,7 +74,8 @@ func ReinstallBlock(s Settings) string {
 	return ""
 }
 
-// CoreForeignOf 这台服务器的核心是不是 MineDeck 装的以外的（接管来的、导入现成服务端用包里的核心、交接包完整模式随包带来的）。
+// CoreForeignOf 这台服务器的核心是不是 MineDeck 装的以外的（接管来的、导入现成服务端用包里的核心；交接包完整模式照抄原服的，
+// 见 Settings.CoreForeign）。
 // 记过的照记的（重新安装以后记成 false）；以前的接管没记，按接管算。
 func CoreForeignOf(s Settings) bool {
 	if s.CoreForeign != nil {
