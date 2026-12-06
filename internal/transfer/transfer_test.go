@@ -23,8 +23,8 @@ import (
 	"minedeck/internal/tasks"
 )
 
-// 测试环境：缓存目录里有版本清单和一个「本机已装」的假 Java 17（java.Resolve 的 Cached 路径命中它），
-// 都是 inst 包测试的同一套做法。
+// 测试环境：缓存目录里有版本清单和一个「本机已装」的假 Java 17（导入时准备 Java 那一步换成 testResolveJava 直接给它，
+// 别处走 java.Resolve 的 Cached 路径命中它），都是 inst 包测试的同一套做法。
 //
 // 光这样并不是「全程不联网」：取版本清单是先试网络、取不到才用缓存，有网的机器上导入的每条用例都会真的去连
 // 镜像站，取到的是真清单，还会把缓存里这份测试用的盖掉（2026-11-16 用记拨号的办法查出来的：单跑时有五条用例
@@ -73,6 +73,7 @@ func TestMain(m *testing.M) {
 			_ = in.Close()
 		}
 	}
+	resolveJava = testResolveJava
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -102,21 +103,17 @@ func newEnv(t *testing.T) *env {
 	return &env{servers: app.ServersDir}
 }
 
-// useTestJava 让导入的「准备 Java」直接用 TestMain 里装的测试 Java 17，不跑它的 java -version、不联网。
-// 不换的话，机器忙时那一下 java -version 可能超过 java 包的 5 秒期限，java.Resolve 就当它坏了、改去下载；
-// 测试里不许联网，导入就在准备 Java 那一步失败，盖过了用例真正要测的东西
-// （2026-12-05 全量时 TestImportDropsRuntimeSettings 的「启动文件越界」这样挂过一次）。要的不是 Java 17 时照实报错。
-func useTestJava(t *testing.T) {
-	t.Helper()
-	old := resolveJava
-	t.Cleanup(func() { resolveJava = old })
-	resolveJava = func(_ context.Context, major int, logf func(string, ...any), _ func(done, total int64)) (string, error) {
-		if major != 17 {
-			return "", fmt.Errorf("测试里只有 Java 17，导入要的是 Java %d", major)
-		}
-		logf("使用测试用的 Java 17: %s", testJava17)
-		return testJava17, nil
+// testResolveJava 是整个包的用例里导入「准备 Java」那一步用的（TestMain 里换上）：直接给 TestMain 装的测试 Java 17，
+// 不跑它的 java -version、不联网。用真的 java.Resolve 时，机器忙时那一下 java -version 可能超过 java 包的 5 秒期限，
+// 它就当这个 Java 坏了、改去下载；测试里不许联网，导入就在准备 Java 那一步失败，盖过了用例真正要测的东西
+// （12-05 全量时 TestImportDropsRuntimeSettings、12-06 全量时 TestExportModeAndPackingGuard 都这样挂过）。
+// 要的不是 Java 17 时照实报错。
+func testResolveJava(_ context.Context, major int, logf func(string, ...any), _ func(done, total int64)) (string, error) {
+	if major != 17 {
+		return "", fmt.Errorf("测试里只有 Java 17，导入要的是 Java %d", major)
 	}
+	logf("使用测试用的 Java 17: %s", testJava17)
+	return testJava17, nil
 }
 
 func setConfig(t *testing.T, mutate func(*app.Config)) {

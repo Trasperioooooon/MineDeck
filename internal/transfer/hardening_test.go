@@ -263,7 +263,6 @@ func TestExtractSizeLimits(t *testing.T) {
 // 版本号字段写法不对的整包拒绝，eula.txt 里注释掉的同意不算数。
 func TestImportDropsRuntimeSettings(t *testing.T) {
 	newEnv(t)
-	useTestJava(t) // 机器忙时别让准备 Java 那一步先失败，盖过下面要测的「启动文件越界」
 	m, err := inst.NewManager()
 	if err != nil {
 		t.Fatal(err)
