@@ -579,6 +579,29 @@ func TestFabricIntermediaryRegistrations(t *testing.T) {
 	}
 }
 
+// 三、Fabric 模组的方块、物品类（父类是 Intermediary 名）直接引用客户端的类，同 Mojang 名的一样标高风险、留着
+// （2026-12-06 Carbon 复核 R4-2，原来认「玩法类」的那份父类表只有 Mojang 名）。Intermediary 包里原版的客户端类也是
+// class_NNN，认不出来；认得出来的是 Fabric API 的客户端模块、blaze3d、lwjgl 这些不改名的，样本用 Fabric API 的。
+func TestFabricIntermediaryGameplayClientLeak(t *testing.T) {
+	dir := t.TempDir()
+	for _, super := range []string{"net/minecraft/class_2248", "net/minecraft/class_1792"} {
+		path := writeTestJar(t, dir, filepath.Base(super)+".jar", map[string][]byte{
+			"fabric.mod.json": []byte(`{"schemaVersion":1,"id":"leak","version":"1","entrypoints":{"main":["com.leak.Leak"]}}`),
+			"com/leak/Leak.class": (&classBuilder{thisClass: "com/leak/Leak", interfaces: []string{"net/fabricmc/api/ModInitializer"},
+				cpMembers: [][2]string{{"net/minecraft/class_2378", "method_10230"}}}).build(),
+			"com/leak/LeakyBlock.class": (&classBuilder{thisClass: "com/leak/LeakyBlock", superClass: super,
+				cpClasses: []string{"net/fabricmc/fabric/api/client/rendering/v1/ColorProviderRegistry"}}).build(),
+		})
+		rep, err := AnalyzeJar(context.Background(), path, "mods/"+filepath.Base(path), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Disposition != DispositionKeep || !rep.SidednessRisk || rep.Layer != LayerSidednessRisk {
+			t.Errorf("%s：应留着并标高风险，得到 %s %s risk=%v（%v）", super, rep.Disposition, rep.Layer, rep.SidednessRisk, rep.Reasons)
+		}
+	}
+}
+
 func TestDualSideWithClientLeakBecomesSidednessRiskKept(t *testing.T) {
 	dir := t.TempDir()
 
