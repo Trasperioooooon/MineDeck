@@ -219,6 +219,10 @@ func runExport(ctx context.Context, t *tasks.Task, i *inst.Instance, full bool, 
 	// java.exe 的完整路径不进清单：那是这台电脑上的位置（常带着 Windows 用户名），对接手的人没用，
 	// 导入时按 javaMajor 在对方电脑上重新找或下载。
 	mf.Instance.JavaPath = ""
+	// 核心是不是 MineDeck 装的，按这台算好了写进清单（复核 R1-1）：MineDeck 自己新建的服务器没记过这一项，原样写的话，
+	// 完整模式导入那边会把没记的当成「不是这台 MineDeck 装的」（那条规矩是给老版本导出的包留的）
+	foreign := inst.CoreForeignOf(mf.Instance)
+	mf.Instance.CoreForeign = &foreign
 
 	// ---- 步骤 0：收集清单 ----
 	t.StartStep(0)
