@@ -685,10 +685,11 @@ module.exports = {
         boundInstance: "生存服 · 朋友", purpose: "game", running: true, online: true, publicAddr: "frp-x.natfrp.cloud:12345", autoStart: false,
       }],
     });
-    // 仿真的迁移一建就结束、隧道当场换好；真的要一步一步走。这里让任务前 6 轮查询回「还在跑」，
-    // 这期间 /api/tunnels 回迁移前的样子，任务结束那一轮才放开
+    // 仿真的迁移一建就结束、隧道当场换好；真的要一步一步走。这里让任务查询先回第一步在跑、两轮以后一直回第二步在跑，
+    // 用例看完了再放行（release）；没放行之前 /api/tunnels 回迁移前的样子
     let lastTunnels = "";
     let hold = false;
+    let release = false;
     let polls = 0;
     const page = await t.open(netUrl("生存服 · 朋友"), {
       setup: async ctx => {
@@ -704,8 +705,8 @@ module.exports = {
           const resp = await route.fetch();
           const body = await resp.json();
           polls++;
-          if (polls <= 6) {
-            const at = Math.floor((polls - 1) / 2);
+          if (!release) {
+            const at = polls <= 2 ? 0 : 1;
             body.data.steps = body.data.steps.map((s, i) => ({ ...s, status: i < at ? "done" : i === at ? "running" : "pending" }));
             body.data.ended = false;
           } else {
@@ -732,8 +733,13 @@ module.exports = {
     hold = true;
     await page.click(".nt-act-btn");
     await page.focus(".np-nsearch input");
-    // 第二步的字出来，说明点了以后又就地刷过几次
+    // 第二步的字出来，说明点了以后又就地刷过；之后停在第二步再查两轮，主键不该每轮都换一颗（转圈会从头转）
     await t.until(async () => (await page.textContent(".nt-act-btn")).includes("启动并验证连接"), "主键跟着任务走到第二步");
+    await page.evaluate(() => { document.querySelector(".nt-act-btn").__keep = 1; });
+    // 下一轮查询发出来时上一轮的回音已经处理完（pollMoveTask 处理完再等 350 毫秒才查下一轮），所以等到第三轮
+    const markAt = polls;
+    await t.until(() => polls >= markAt + 3, "停在第二步又查了两轮");
+    t.ok(await page.evaluate(() => document.querySelector(".nt-act-btn")?.__keep === 1), "步骤没变时主键不重画");
     const busy = await page.evaluate(() => {
       const inp = document.querySelector(".np-nsearch input");
       return {
@@ -748,7 +754,8 @@ module.exports = {
     t.eq(busy, { btnOff: true, sameList: true, sameSearch: true, q: "宿迁", focused: true, swaps: 0 },
       "任务每走一步只换顶栏的按钮：节点列表、搜索框的字和焦点原样，右边没有整块换");
 
-    await page.waitForSelector(".nt-bound .nt-card", { timeout: 8000 });
+    release = true;
+    await page.waitForSelector(".nt-bound .nt-card");
     t.ok((await page.textContent(".nt-node-tag")).includes("#12"), "切过去以后是 OpenFrp #12 的已绑隧道卡");
     await afterShellPoll(page);
     t.eq(await page.evaluate(() => window.__vdet), [{ dir: "out", cls: "np-panel" }, { dir: "in", cls: "nt-bound-wrap" }],
