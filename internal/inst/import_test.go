@@ -19,6 +19,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/dl"
+	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/tasks"
 )
@@ -507,5 +508,34 @@ func TestCFPendingNoteAndLocalPlacement(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "mods", "我下载的模组.jar")); err != nil || string(b) != "模组" {
 		t.Errorf("没查到文件名的按模组放进 mods：%v", err)
+	}
+}
+
+// 整合包覆盖文件里的 server.properties 用续行藏了一行越界的 level-name（2026-12-06 Carbon 复核 R4-1）：
+// 检查时两边都读不到它，原来放过；现在续行算写法有歧义，不要这个整合包（同现成服务端、服务端包、交接包）。
+func TestModpackOverrideRejectsContinuedLevelName(t *testing.T) {
+	m, root := importEnv(t)
+	for k, props := range []string{
+		"server-port=25565\\\nlevel-name:../../outside\n",
+		"level-name=foo\nserver-port=25565\\\nlevel-name:../../outside\n",
+	} {
+		req := CreateReq{Name: fmt.Sprintf("续行整合包%d", k), Core: mcsrc.CoreVanilla, MC: "1.20.1", EULA: true, Root: root}
+		dir, err := m.validateCreate(&req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTree(t, dir, map[string]string{"server.properties": "server-port=25565\n", "server.jar": "core"})
+		i := &Instance{Settings: Settings{Name: req.Name, Core: req.Core, MC: req.MC, JavaPath: testJava17, JavaMajor: 17, LaunchTarget: "jar:server.jar", CreatedAt: time.Now()}, Dir: dir, Console: newConsole()}
+		task, ctx := m.Tasks.New("导入", append(append([]string{}, createSteps...), "下载", "覆盖"))
+		pack := &modpack.Pack{ZipPath: zipOrdered(t, [][2]string{{"overrides/server.properties", props}}), OverrideDirs: []string{"overrides"}}
+		err = m.completeCreate(ctx, task, i, withCreateWhitelist(task, req, func(i *Instance) error {
+			return m.applyModpack(ctx, task, pack, req, i, "")
+		}))
+		m.releaseCreating(req.Name)
+		m.releaseCreating(dirKey(dir))
+		if err == nil || !strings.Contains(err.Error(), "世界文件夹") {
+			b, _ := os.ReadFile(filepath.Join(dir, "server.properties"))
+			t.Errorf("%q：应因为写法有歧义而失败：%v；服务端会读到 level-name=%q", props, err, JavaProps(b)["level-name"])
+		}
 	}
 }
