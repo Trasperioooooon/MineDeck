@@ -34,6 +34,10 @@ func TestJavaProps(t *testing.T) {
 		{"\\t \\n 这些是控制字符", "k=a\\tb\\nc\n", "k", "a\tb\nc"},
 		{"文件开头的 BOM 会粘在第一个键上（服务端也读不到这一项）", string(rune(0xFEFF)) + "level-name=x\nserver-port=1\n", "level-name", ""},
 		{"服务端存盘时给感叹号加的反斜杠", "level-name=world\\!\n", "level-name", "world!"},
+		{"超出 BMP 的字存成两个 \\u（代理对），读出来是一个字", "level-name=\\ud83c\\udf0d\\u4e16\n", "level-name", "🌍世"},
+		{"代理对的十六进制大写也认", "k=\\uD83C\\uDF0D\n", "k", "🌍"},
+		{"落单的代理照旧是替换字符", "k=\\ud83dx\\ude00\n", "k", "�x�"},
+		{"\\v、不换行空格不是空白，是键里的字", "\vlevel-name=a\n level-name=b\nlevel-name　=c\n", "level-name", ""},
 		{"没写", "server-port=25565\n", "level-name", ""},
 	} {
 		if got := JavaProps([]byte(c.text))[c.key]; got != c.want {
@@ -81,6 +85,9 @@ func TestCheckLevelNameJavaView(t *testing.T) {
 		"中文转义":    {"level-name=\\u6211\\u7684\\u4e16\\u754c\n", "我的世界"},
 		"带感叹号":    {"level-name=world\\!\n", "world!"},
 		"同一项两行相同": {"level-name=world\nlevel-name=world\n", "world"},
+		// MineDeck 和老版本服务端存盘时，超出 BMP 的字写成代理对；MineDeck 改写以后备份、换地图按世界名找文件夹也得找对
+		"Emoji 转义":  {"level-name=\\ud83c\\udf0d\\u4e16\\u754c\n", "🌍世界"},
+		"Emoji 直接写": {"level-name=🌍世界\n", "🌍世界"},
 	} {
 		write(c[0])
 		if got, ok := CheckLevelName(dir); !ok || got != c[1] {
@@ -186,34 +193,44 @@ var hiddenLevelSamples = map[string]string{
 	"值以反斜杠加换页符结尾":         "level-name=w\\\f\n/../../evil\n",
 	"值以 \\u005c 结尾":       "level-name:../../evil\nmotd=hi\\u005c\nlevel-name=world\n",
 	"单独的 CR 后面是以反斜杠结尾的注释": "level-name:../../evil\na=1\r# c\\\nlevel-name=world\n",
+	// N4-1：键两头 Java 不认的空白（\v、不换行空格、全角空格、U+0085）。服务端读成另一个键，MineDeck 原来去掉它们读成
+	// 第二个 level-name；检查只看第一个，写回时去掉了，服务端认最后一行
+	"键前面是 \\v":    "level-name=world\n\vlevel-name=../../evil\n",
+	"键前面是不换行空格":   "level-name=world\n level-name=../../evil\n",
+	"键前面是全角空格":    "level-name=world\n　level-name=../../evil\n",
+	"键前面是 U+0085": "level-name=world\n\u0085level-name=../../evil\n",
+	"键后面是 \\v":    "level-name=world\nlevel-name\v=../../evil\n",
+	"只有一行，键里还带转义": "\vlevel\\-name=../../evil\n",
 }
 
-// TestPropsRewriteKeepsLevelName MineDeck 怎么改写 server.properties（原样写回、改不相干的项、改每一项、ForcePropData），
-// 服务端读到的 level-name 都不变；改写前能通过导入检查的，改写后照样通过。ForcePropData 改 level-name 的，服务端读到的就是新值。
-func TestPropsRewriteKeepsLevelName(t *testing.T) {
-	rewrites := map[string]func([]byte) []byte{
-		"原样读进来再写回": func(b []byte) []byte { return ParseProps(b).bytes() },
-		"改一项不相干的": func(b []byte) []byte {
-			p := ParseProps(b)
-			p.Set("server-port", "25570")
-			return p.bytes()
-		},
-		"level-name 以外的每一项都改一遍": func(b []byte) []byte {
-			p := ParseProps(b)
-			for _, kv := range p.Pairs() {
-				if kv.Key != "level-name" {
-					p.Set(kv.Key, "1")
-				}
+// levelRewrites MineDeck 改写 server.properties 的几种办法：原样写回、改不相干的项、改每一项、ForcePropData。
+var levelRewrites = map[string]func([]byte) []byte{
+	"原样读进来再写回": func(b []byte) []byte { return ParseProps(b).bytes() },
+	"改一项不相干的": func(b []byte) []byte {
+		p := ParseProps(b)
+		p.Set("server-port", "25570")
+		return p.bytes()
+	},
+	"level-name 以外的每一项都改一遍": func(b []byte) []byte {
+		p := ParseProps(b)
+		for _, kv := range p.Pairs() {
+			if kv.Key != "level-name" {
+				p.Set(kv.Key, "1")
 			}
-			return p.bytes()
-		},
-		"ForcePropData 改端口":    func(b []byte) []byte { return ForcePropData(b, "server-port", "25570") },
-		"ForcePropData 加一项没有的": func(b []byte) []byte { return ForcePropData(b, "white-list", "false") },
-	}
+		}
+		return p.bytes()
+	},
+	"ForcePropData 改端口":    func(b []byte) []byte { return ForcePropData(b, "server-port", "25570") },
+	"ForcePropData 加一项没有的": func(b []byte) []byte { return ForcePropData(b, "white-list", "false") },
+}
+
+// TestPropsRewriteKeepsLevelName MineDeck 怎么改写 server.properties，服务端读到的 level-name 都不变；
+// 改写前能通过导入检查的，改写后照样通过。ForcePropData 改 level-name 的，服务端读到的就是新值。
+func TestPropsRewriteKeepsLevelName(t *testing.T) {
 	for name, text := range hiddenLevelSamples {
 		before := strings.TrimSpace(JavaProps([]byte(text))["level-name"])
 		_, okBefore := CheckLevelNameData([]byte(text))
-		for how, rw := range rewrites {
+		for how, rw := range levelRewrites {
 			out := rw([]byte(text))
 			if after := strings.TrimSpace(JavaProps(out)["level-name"]); after != before {
 				t.Errorf("%s / %s：服务端读到的 level-name 从 %q 变成了 %q\n%q", name, how, before, after, out)
@@ -226,6 +243,51 @@ func TestPropsRewriteKeepsLevelName(t *testing.T) {
 		if got, ok := CheckLevelNameData(out); JavaProps(out)["level-name"] != "world" || !ok {
 			t.Errorf("%s：ForcePropData 改成 world 以后服务端读到 %q，检查 %q %v：%q", name, JavaProps(out)["level-name"], got, ok, out)
 		}
+	}
+}
+
+// TestCheckedLevelNameSurvivesRewrite 导入那道关本身守的规矩：检查放过的，MineDeck 怎么改写以后服务端读到的都还是检查过的那个。
+// 上面那条守的是读法（改写不改 level-name），这条守的是关：读法哪天又和服务端对不上，CheckLevelNameData 里按服务端的读法
+// 读改写结果的那一步也要拦住（2026-12-06 主会话把 trimJavaKey 换回 strings.TrimSpace 核过：上面那条挂、这条照样过）。
+func TestCheckedLevelNameSurvivesRewrite(t *testing.T) {
+	samples := map[string]string{
+		"普通":    "server-port=25565\nlevel-name=world\n",
+		"没写":    "server-port=25565\n",
+		"Emoji": "level-name=\\ud83c\\udf0d\n",
+	}
+	for name, text := range hiddenLevelSamples {
+		samples[name] = text
+	}
+	for name, text := range samples {
+		checked, ok := CheckLevelNameData([]byte(text))
+		if !ok {
+			continue
+		}
+		for how, rw := range levelRewrites {
+			out := rw([]byte(text))
+			if after := strings.TrimSpace(JavaProps(out)["level-name"]); after != checked {
+				t.Errorf("%s / %s：检查放过的是 %q，改写以后服务端读到 %q\n%q", name, how, checked, after, out)
+			}
+		}
+	}
+}
+
+// 键里转义的空白（反斜杠加空格）是键的一部分，写回时不能去掉：去掉以后反斜杠转义的就成了后面的等号。
+func TestPropsKeepsEscapedKeySpace(t *testing.T) {
+	for _, text := range []string{"my\\ key\\ =hello\n", "a\\\t=1\n", "b\\\\ =2\n"} {
+		want := JavaProps([]byte(text))
+		if got := JavaProps(ParseProps([]byte(text)).bytes()); len(got) != len(want) {
+			t.Errorf("%q：写回以后服务端读到 %q，原来是 %q", text, got, want)
+		} else {
+			for k, v := range want {
+				if got[k] != v {
+					t.Errorf("%q：写回以后 %q 读成 %q，原来是 %q", text, k, got[k], v)
+				}
+			}
+		}
+	}
+	if v, ok := ParseProps([]byte("level-name =world\n")).Get("level-name"); !ok || v != "world" {
+		t.Errorf("等号前面没转义的空格不算键里的字：%q %v", v, ok)
 	}
 }
 

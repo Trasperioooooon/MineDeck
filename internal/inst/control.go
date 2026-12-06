@@ -164,6 +164,15 @@ func CheckLevelNameData(b []byte) (name string, ok bool) {
 		}
 		return jv + "（这一项在文件里的写法有歧义）", false
 	}
+	// MineDeck 自己改写这个文件（导入时设端口、写白名单，设置页里改一项）以后，服务端读到的也得是这一个。两边分行、去空白、
+	// 解转义的规矩但凡还有一处对不上，改写就可能把检查时没生效的一行变成生效的 level-name：续行（R4-1）、键两头 Java 不认的
+	// 空白（N4-1）都这样骗过检查。直接把改写出来的按服务端的读法再读一遍比，以后再有对不上的也拦得住（2026-12-06 Carbon 复核）
+	if after := strings.TrimSpace(JavaProps(ParseProps(b).bytes())["level-name"]); after != jv {
+		if after == "" {
+			after = jv
+		}
+		return after + "（MineDeck 改写这个文件以后服务端读到的这一项会变，写法有歧义）", false
+	}
 	if jv == "" {
 		return "", true
 	}

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // 按 Minecraft 服务端的读法读 server.properties。
@@ -122,6 +124,18 @@ func unescapeJava(s string) string {
 		case 'u':
 			if i+4 < len(s) {
 				if code, err := strconv.ParseUint(s[i+1:i+5], 16, 16); err == nil {
+					// 超出 BMP 的字（Emoji、扩展区汉字）存成两个 \uXXXX（UTF-16 代理对），服务端读出来是一个字，这里也合成一个。
+					// 原来一个一个写，Go 把单个代理写成替换字符：世界名带 Emoji 的服务器，MineDeck 改写过一次 server.properties
+					// （它也存成代理对）以后，备份、还原、换地图按世界名找到的就是另一个不存在的文件夹（2026-12-06 Carbon 复核 N4-2）
+					if i+10 < len(s) && s[i+5] == '\\' && s[i+6] == 'u' {
+						if lo, err := strconv.ParseUint(s[i+7:i+11], 16, 16); err == nil {
+							if r := utf16.DecodeRune(rune(code), rune(lo)); r != utf8.RuneError {
+								sb.WriteRune(r)
+								i += 10
+								continue
+							}
+						}
+					}
 					sb.WriteRune(rune(code))
 					i += 4
 					continue
