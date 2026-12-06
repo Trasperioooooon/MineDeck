@@ -110,8 +110,8 @@ type StageOptions struct {
 	Progress  func(label string, done, total int64) // 可以为 nil
 	Logf      func(format string, a ...any)         // 可以为 nil
 	Trusted   func(host string) bool                // 用户信任过的站点（同导入整合包）；nil 只认内置名单
-	MaxBytes  int64                                 // 工作区合计上限；0 用 8 GiB
-	MaxFiles  int                                   // 工作区文件个数上限；0 用 20 万
+	MaxBytes  int64                                 // 合计大小上限：StagePack 只管解出来的覆盖文件，StageFolder 管复制的全部文件，清单里下载的不算；0 用 8 GiB
+	MaxFiles  int                                   // 文件个数上限，管的范围同 MaxBytes；0 用 20 万
 	OnWrite   func(dest string, size int64) error   // 写每个文件之前调（查磁盘余量用），可以为 nil
 	Fetched   func(f modpack.File)                  // 清单里的一个文件下载好、校验过、放进工作区以后调（并发调用），可以为 nil
 }

@@ -60,15 +60,6 @@ func StartFailed(line string) bool {
 	return strings.Contains(line, "Failed to start the minecraft server")
 }
 
-// startProcess 起进程（测试里可以换掉）。
-var startProcess = func(cmd *exec.Cmd) error {
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	procutil.AssignToJob(cmd.Process) // MineDeck 退出时连它一起结束
-	return nil
-}
-
 // Boot 起一次服。ctx 取消时立刻结束进程（Cancelled）。只在进程退出以后才返回，返回时临时文件夹可以删了。
 func Boot(ctx context.Context, opt BootOptions) (BootResult, error) {
 	if opt.Timeout <= 0 {
@@ -105,9 +96,10 @@ func Boot(ctx context.Context, opt BootOptions) (BootResult, error) {
 	}
 	cmd.Stderr = cmd.Stdout
 	start := time.Now()
-	if err := startProcess(cmd); err != nil {
+	if err := cmd.Start(); err != nil {
 		return BootResult{}, fmt.Errorf("启动 Java 失败：%w", err)
 	}
+	procutil.AssignToJob(cmd.Process) // MineDeck 退出时连它一起结束
 	var res BootResult
 	var mu sync.Mutex
 	readyCh := make(chan struct{})
