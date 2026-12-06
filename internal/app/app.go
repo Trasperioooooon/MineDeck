@@ -97,15 +97,28 @@ type Config struct {
 	// AIDisabled 仅在对外下发的配置副本里填充（来自 ai.Service.Disabled），不落 config.json（供底栏胶囊显隐 AI 助手）。
 	AIDisabled *bool `json:"aiDisabled,omitempty"`
 
-	// DefenderExclusion MineDeck 替用户加进 Windows 安全中心（Microsoft Defender）排除项的文件夹和时间，
-	// 窗口版「设置 → 存储位置」里点的（见 cmd/minedeck/defender_windows.go）。只记 MineDeck 自己做成的结果：
+	// DefenderExclusion MineDeck 替用户加进 Windows 安全中心（Microsoft Defender）排除项的几处位置和时间，
+	// 窗口版首次引导的排除项那一页、「设置 → 存储位置」里点的（见 cmd/minedeck/defender_windows.go）。只记 MineDeck 自己做成的结果：
 	// 不提权读不到系统里真实的排除项，用户在 Windows 安全中心里手动删了，这里也看不出来。撤销成功后清空。
 	// 只由窗口宿主写，PUT /api/config 不收这个键（AI 助手和 MCP 也就改不了它）。
 	DefenderExclusion *DefenderExclusion `json:"defenderExclusion,omitempty"`
+
+	// DefenderAsk 首次引导里「建议将 MineDeck 加入 Windows 安全中心排除项」那一页走过没有：DefenderAskPending 是还没走
+	// （新用户同意协议的那一次写上，搬家时跟着写进新位置的配置），DefenderAskDone 是走过了（跳过、加好以后点「开始使用」）。
+	// 空 = 当走过：升级上来、早就同意过协议的老用户没有这一项，不出这一页（作者 12-06 定）。
+	// 出不出由窗口版的页面判断（还没走、能加排除项、配置里没有 DefenderExclusion），只在本机改得了。
+	DefenderAsk string `json:"defenderAsk,omitempty"`
 }
 
-// DefenderExclusion 一次加进 Windows 安全中心排除项的几个文件夹。Paths 是加的时候的写法（程序数据文件夹搬走以后
-// 和现在要加的对不上，撤销时删的是这几个旧路径），At 是加成功的时间。
+// DefenderAsk 的两种取值。
+const (
+	DefenderAskPending = "pending"
+	DefenderAskDone    = "done"
+)
+
+// DefenderExclusion 加进 Windows 安全中心排除项的几处位置（frpc 的文件夹，和 MineDeck 程序本身这一个文件）。
+// Paths 是加的时候的写法（程序数据文件夹搬走以后和现在要加的对不上，撤销时删的是这几个旧路径；只加过其中一部分时，
+// 之后再加是在这上面补、合起来记），At 是最近一次加成功的时间。
 type DefenderExclusion struct {
 	Paths []string  `json:"paths"`
 	At    time.Time `json:"at"`

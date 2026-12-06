@@ -1,5 +1,36 @@
-// 第一次打开：首次引导页、新版用户服务协议（B5-18 至 B5-23）与建议搬家卡。
+// 第一次打开：首次引导页、新版用户服务协议（B5-18 至 B5-23）与建议搬家卡；
+// 12-06 加的「建议将 MineDeck 加入 Windows 安全中心排除项」那一页（草图 welcome.html 开头 12-06 那段，下面叫排除项那一页）。
 "use strict";
+
+// 排除项那一页：窗口版、宿主给了排除项那两个函数（helpers.js 的 defenderStub，要加的三处同 hostDefenderTargets）
+const BASE = "D:\\MineDeck";
+const TARGETS = [`${BASE}\\runtimes\\frpc`, `${BASE}\\cache\\frpc`, `${BASE}\\MineDeck.exe`];
+const WIN = { host: true, defender: TARGETS, theme: "dark" };
+const DF_HEAD = "建议将 MineDeck 加入 Windows 安全中心排除项";
+const LATER = "；可稍后在「设置 → 存储位置」中加入";
+// 同意过协议、排除项那一页还没走（搬完从新位置重新打开以后、上次在这一页上关了窗口）
+const AGREED = { onboarded: true, empty: true, defenderAsk: "pending", stage5: { tosVersion: 2 } };
+
+// 排除项那一页眼下的样子：两条开关开着没有、锁住没有，状态那一句，主键的字（转圈时写「转圈」），「跳过」在不在
+const dfLook = page => page.evaluate(() => {
+  const q = s => document.querySelector(s);
+  const next = q('[data-wl="next"]'), skip = q('[data-wl="skip"]');
+  return {
+    head: q(".wl-df") ? q(".wl-q")?.textContent : null,
+    exe: q('.wl-tg[data-df="exe"] .k-sw')?.getAttribute("aria-checked") ?? null,
+    frp: q('.wl-tg[data-df="frp"] .k-sw')?.getAttribute("aria-checked") ?? null,
+    lock: !!q(".wl-df.is-lock"),
+    line: q(".wl-dft")?.textContent ?? null,
+    warn: !!q(".wl-dfl.is-warn"),
+    next: next.classList.contains("is-busy") ? "转圈" : next.textContent.trim(),
+    skip: skip && !skip.classList.contains("is-off") ? skip.textContent.trim() : null,
+  };
+});
+// 等到排除项那一页的某几样是这个样子（主键换字有 0.09 秒的淡出，状态那一句等宿主的结果）
+const dfUntil = (t, page, want, msg) => t.until(async () => {
+  const v = await dfLook(page);
+  return Object.entries(want).every(([k, x]) => v[k] === x);
+}, async () => `${msg}：${JSON.stringify(await dfLook(page))}`);
 
 module.exports = {
   "新用户首次打开：不挂胶囊、不上报窗口底色、未同意点主键拦停晃动、同意后同步写三条下载源进首页": async t => {
@@ -298,5 +329,208 @@ module.exports = {
     await page.click(".hm-ntc");
     await page.waitForSelector("#menus .hm-ncol-cfg");
     t.eq(await page.textContent("#menus .hm-ncol-cfg .hm-nrow-t"), "config.json 无法读取，本次按默认设置运行", "首页那一条的第一行");
+  },
+
+  "排除项那一页：同意以后接着出，默认只开 MineDeck.exe；加入时等系统确认、加好了停在这一页，点「开始使用」进首页并记成走过": async t => {
+    await t.state({ onboarded: false, empty: true, stage5: { tosVersion: 0 } });
+    const page = await t.open("#/", WIN);
+    await page.waitForSelector(".wl-agree");
+    await page.click(".wl-agree .k-sw");
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector(".wl-df");
+    t.eq([t.mock.state.config.onboarded, t.mock.state.config.defenderAsk], [true, "pending"], "同意的那一次一起记下排除项那一页还没走");
+    await dfUntil(t, page, { next: "加入排除项" }, "主键换成「加入排除项」");
+    t.eq(await dfLook(page), { head: DF_HEAD, exe: "true", frp: "false", lock: false, line: "未加入", warn: false, next: "加入排除项", skip: "跳过" },
+      "一进来：两条开关默认 MineDeck.exe 开、OpenFrp 和樱花关，「跳过」浮上来");
+    const look = await page.evaluate(() => ({
+      dock: document.getElementById("dock").hidden,
+      quit: document.querySelector('[data-wl="quit"]').classList.contains("is-off"),
+      logo: !!document.querySelector(".wl-logo"),
+      right: [...document.querySelectorAll(".wl-dp")].map(e => [e.textContent, e.dataset.tip]),
+      labels: [...document.querySelectorAll(".wl-tg .wl-at")].map(e => [e.textContent, e.dataset.tip]),
+      info: document.querySelector(".wl-dfs .wl-sinfo")?.dataset.tip,
+      nextTip: document.querySelector('[data-wl="next"]').dataset.tip,
+      skipTip: document.querySelector('[data-wl="skip"]').dataset.tip,
+    }));
+    t.eq(look, {
+      dock: true, quit: true, logo: false,
+      right: [[TARGETS[2], TARGETS[2]], ["runtimes\\frpc、cache\\frpc", `${TARGETS[0]}（frpc 程序）\n${TARGETS[1]}（frpc 下载缓存）`]],
+      labels: [
+        ["将 MineDeck.exe 加入排除项", "仅排除 MineDeck.exe 这一个文件；MineDeck 下载的服务端核心、模组与整合包仍照常扫描。"],
+        ["使用 OpenFrp 或樱花穿透开设隧道", "frp 等内网穿透程序常被误报为风险软件，frpc 在下载、解压或运行时可能被 Windows 安全中心隔离。OpenFrp、樱花穿透与自建 frps 均通过 frpc 连接。\n"
+          + "开启后将新建右侧两个空的 frpc 文件夹，并将其加入排除项（含其中的子文件夹与文件）。"],
+      ],
+      info: "加入后，Windows 安全中心将不再扫描选中的位置，服务器、核心、模组与整合包仍照常扫描。此操作需要管理员权限，会弹出 Windows PowerShell 确认窗口。"
+        + "如果安装了其他杀毒软件，需在该软件中单独设置。\n之后可在「设置 → 存储位置」中加入或撤销。",
+      nextTip: "以管理员身份加入（将弹出系统确认窗口）",
+      skipTip: "不加入排除项，直接进入首页",
+    }, "胶囊还没装、页头没有图标，路径、悬停照草图");
+
+    // 只有开关本身能点：点旁边的字不拨开关
+    await page.click('.wl-tg[data-df="frp"] .wl-at');
+    t.eq((await dfLook(page)).frp, "false", "点开关旁边的字不拨开关");
+
+    // 加入：等系统确认时主键转圈、「跳过」沉下去、两条开关锁住；只加开着的那一组
+    await page.click('[data-wl="next"]');
+    await dfUntil(t, page, { line: "等待系统确认…", next: "转圈", skip: null, lock: true }, "点了以后等系统确认");
+    t.eq(await page.evaluate(() => window.__def.calls), ["add exe"], "只加开着的那一组（MineDeck.exe）");
+    await page.click('.wl-tg[data-df="frp"] .k-sw', { force: true });
+    await page.click('[data-wl="next"]', { force: true });
+    t.eq([(await dfLook(page)).frp, await page.evaluate(() => window.__def.calls)], ["false", ["add exe"]], "等系统确认时开关拨不动、主键点了没反应");
+
+    // 加好了：「已加入 · 时间」，主键换成「开始使用」，「跳过」沉着，停在这一页不自动进首页
+    await page.evaluate(() => window.__def.finish());
+    await dfUntil(t, page, { next: "开始使用", skip: null, lock: true, warn: false }, "加好了");
+    t.ok(/^已加入 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test((await dfLook(page)).line), "加好了写「已加入 · 时间」：" + (await dfLook(page)).line);
+    t.eq(t.mock.state.config.defenderExclusion.paths, [TARGETS[2]], "记下的是实际加了的那一处");
+    await page.waitForTimeout(400);
+    t.eq([await page.locator(".wl-df").count(), t.mock.state.config.defenderAsk], [1, "pending"], "加好了停在这一页，还没记成走过");
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector("#dock:not([hidden])");
+    await t.until(() => t.mock.state.config.defenderAsk === "done", "点「开始使用」以后记成走过");
+  },
+
+  "排除项那一页：两条开关的几种组合；点了否、安全中心未运行、别的失败照设置那一行的字，能再试；两条都关时主键变「开始使用」；跳过": async t => {
+    // 同意过、这一页还没走：一打开就停在这一页（搬完从新位置重新打开以后就是这样）
+    await t.state(AGREED);
+    const page = await t.open("#/", WIN);
+    await page.waitForSelector(".wl-df");
+    await dfUntil(t, page, { next: "加入排除项", skip: "跳过" }, "一打开就是排除项那一页");
+
+    // 两条都开：一次加两组；在系统确认窗口里点了「否」
+    await page.click('.wl-tg[data-df="frp"] .k-sw');
+    await dfUntil(t, page, { exe: "true", frp: "true", next: "加入排除项" }, "两条都开");
+    await page.click('[data-wl="next"]');
+    await dfUntil(t, page, { line: "等待系统确认…" }, "等系统确认");
+    await page.evaluate(() => window.__def.finish("cancelled"));
+    await dfUntil(t, page, { line: "未加入：在系统确认窗口中选择了「否」" + LATER, warn: false, next: "加入排除项", skip: "跳过", lock: false },
+      "点了「否」：照设置那一行的字，后面接一句以后去哪里加，主键能再试，「跳过」浮上来");
+
+    // 只开 frpc 那一条：安全中心未运行（标黄，原因进悬停）
+    await page.click('.wl-tg[data-df="exe"] .k-sw');
+    await dfUntil(t, page, { exe: "false", frp: "true" }, "只开 frpc 那一条");
+    await page.click('[data-wl="next"]');
+    await dfUntil(t, page, { line: "等待系统确认…" }, "再试一次");
+    await page.evaluate(() => window.__def.finish("unavailable"));
+    await dfUntil(t, page, { line: "加入失败：Windows 安全中心未运行" + LATER, warn: true, next: "加入排除项" }, "安全中心未运行");
+    t.eq(await page.getAttribute(".wl-dfl", "data-tip"), "Windows 安全中心未在进行实时防护（可能安装了其他杀毒软件，或已被关闭），加入后不会生效。"
+      + "使用其他杀毒软件时，可在该软件中将上述位置设为信任。\n\n加入 Windows 安全中心的排除项：D:\\MineDeck\\runtimes\\frpc、D:\\MineDeck\\cache\\frpc\n"
+      + "以管理员身份运行：C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\nPowerShell 退出码：20\nPowerShell 的原话：AMRunningMode: Passive Mode | RealTimeProtectionEnabled: True",
+    "未运行的原因和原文在前面那句的悬停");
+
+    // 别的失败：框里只写结论
+    await page.click('[data-wl="next"]');
+    await dfUntil(t, page, { line: "等待系统确认…" }, "再试一次");
+    await page.evaluate(() => window.__def.finish("failed"));
+    await dfUntil(t, page, { line: "加入失败" + LATER, warn: true }, "别的失败");
+    t.ok((await page.getAttribute(".wl-dfl", "data-tip")).startsWith("等待两分钟仍未完成，PowerShell 可能仍在运行，请稍后再试\n\n"), "别的失败的悬停");
+    t.eq(await page.evaluate(() => window.__def.calls), ["add exe,frpc", "add frpc", "add frpc"], "开着哪组加哪组");
+    t.eq(t.mock.state.config.defenderExclusion, undefined, "没加成不记");
+
+    // 两条都关：主键变「开始使用」、「跳过」沉下去，主键不带悬停；点了进首页、记成走过，不交给宿主
+    await page.click('.wl-tg[data-df="frp"] .k-sw');
+    await dfUntil(t, page, { exe: "false", frp: "false", next: "开始使用", skip: null }, "两条都关");
+    t.eq(await page.getAttribute('[data-wl="next"]', "data-tip"), null, "「开始使用」不带悬停");
+    // 再开一条：又是「加入排除项」，「跳过」浮上来；点「跳过」进首页
+    await page.click('.wl-tg[data-df="exe"] .k-sw');
+    await dfUntil(t, page, { next: "加入排除项", skip: "跳过" }, "再开一条");
+    await page.click('[data-wl="skip"]');
+    await page.waitForSelector("#dock:not([hidden])");
+    await t.until(() => t.mock.state.config.defenderAsk === "done", "跳过以后记成走过");
+    t.eq(await page.evaluate(() => window.__def.calls.length), 3, "跳过不交给宿主");
+
+    // 两条都关时点「开始使用」：同跳过
+    await t.state({ defenderAsk: "pending" });
+    const page2 = await t.open("#/", WIN);
+    await page2.waitForSelector(".wl-df");
+    await page2.click('.wl-tg[data-df="exe"] .k-sw');
+    await dfUntil(t, page2, { next: "开始使用", skip: null }, "两条都关");
+    await page2.click('[data-wl="next"]');
+    await page2.waitForSelector("#dock:not([hidden])");
+    await t.until(() => t.mock.state.config.defenderAsk === "done", "两条都关点「开始使用」以后记成走过");
+    t.eq(await page2.evaluate(() => window.__def.calls), [], "两条都关时不交给宿主");
+  },
+
+  "排除项那一页什么时候出：搬家「留在这里」以后出；点了「移动并重新打开」的在新位置上打开以后直接出；在这一页上关了窗口，再打开照样出": async t => {
+    const suggest = { shouldSuggest: true, loc: "desktop", currentDir: "C:\\Users\\demo\\Desktop", destDir: "D:\\MineDeck", dd: "" };
+    // 留在这里：存好以后接着出，「留在这里」跟着沉下去
+    await t.state({ onboarded: false, empty: true, stage5: { tosVersion: 0, relocate: suggest } });
+    let page = await t.open("#/", WIN);
+    await page.waitForSelector(".wl-agree");
+    await page.click(".wl-agree .k-sw");
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector('[data-wl="stay"]:not(.is-off)');
+    await page.click('[data-wl="stay"]');
+    await page.waitForSelector(".wl-df");
+    await dfUntil(t, page, { head: DF_HEAD, next: "加入排除项", skip: "跳过" }, "留在这里以后出排除项那一页");
+    t.eq([t.mock.state.config.onboarded, t.mock.state.config.defenderAsk], [true, "pending"], "留在这里：配置写在这里，排除项那一页还没走");
+    t.eq(await page.evaluate(() => [...document.querySelectorAll('[data-wl="stay"], [data-wl="quit"]')].map(b => b.classList.contains("is-off"))), [true, true],
+      "「留在这里」「不同意并退出」都沉下去");
+
+    // 在这一页上关了窗口（没点跳过、开始使用）：再打开照样出
+    page = await t.open("#/", WIN);
+    await page.waitForSelector(".wl-df");
+    t.eq(await page.evaluate(() => document.getElementById("dock").hidden), true, "再打开照样停在这一页");
+
+    // 移动并重新打开：新位置的配置里记着还没走；新位置上打开以后直接停在这一页
+    await t.state({ onboarded: false, empty: true, defenderAsk: null, stage5: { tosVersion: 0, relocate: suggest } });
+    page = await t.open("#/", WIN);
+    await page.waitForSelector(".wl-agree");
+    await page.click(".wl-agree .k-sw");
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector(".wl-mvc");
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector(".k-page-state");
+    t.eq(t.mock.state.config.defenderAsk, "pending", "搬家时新位置的配置里记着排除项那一页还没走");
+    page = await t.open("#/", WIN);
+    await page.waitForSelector(".wl-df");
+    await dfUntil(t, page, { head: DF_HEAD, exe: "true", frp: "false", line: "未加入", next: "加入排除项", skip: "跳过" }, "新位置上打开以后直接出");
+  },
+
+  "排除项那一页不出：老用户（配置里没有这一项）、补同意新协议的老用户、加不了排除项、已经加过排除项、写配置失败": async t => {
+    // 升级上来、早就同意过协议的老用户：配置里没有 defenderAsk，当走过，直接进首页
+    await t.state({ onboarded: true, empty: true, stage5: { tosVersion: 2 } });
+    let page = await t.open("#/", WIN);
+    await page.waitForSelector("#dock:not([hidden])");
+    t.eq(await page.locator(".wl-page").count(), 0, "老用户直接进首页");
+
+    // 补同意新协议的老用户：同意以后进首页，不记 defenderAsk
+    await t.state({ stage5: { tosVersion: 1 } });
+    page = await t.open("#/", WIN);
+    await page.waitForSelector(".wl-agree");
+    await page.click(".wl-agree .k-sw");
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector("#dock:not([hidden])");
+    t.eq([await page.locator(".wl-df").count(), t.mock.state.config.defenderAsk], [0, undefined], "补同意新协议的老用户不出、不记");
+
+    // 加不了排除项（窗口版但宿主没给排除项的函数；浏览器里打开）：同意以后照原来进首页
+    for (const o of [{ host: true }, {}]) {
+      await t.state({ onboarded: false, empty: true, defenderAsk: null, stage5: { tosVersion: 0 } });
+      page = await t.open("#/", o);
+      await page.waitForSelector(".wl-agree");
+      await page.click(".wl-agree .k-sw");
+      await page.click('[data-wl="next"]');
+      await page.waitForSelector("#dock:not([hidden])");
+      t.eq(await page.locator(".wl-df").count(), 0, "加不了排除项时不出：" + JSON.stringify(o));
+    }
+
+    // 已经在设置里加过排除项：还没走也不出
+    await t.state({ ...AGREED, defenderExclusion: { paths: TARGETS, at: "2026-12-05T10:20:00Z" } });
+    page = await t.open("#/", WIN);
+    await page.waitForSelector("#dock:not([hidden])");
+    t.eq(await page.locator(".wl-page").count(), 0, "已经加过排除项时不出");
+
+    // 写配置失败：照原来弹报错进首页，不出这一页（下次打开从引导页重新走）
+    t.allowErrors = true;
+    await t.state({ onboarded: false, empty: true, defenderAsk: null, defenderExclusion: null, stage5: { tosVersion: 0 } });
+    page = await t.open("#/", { ...WIN, setup: ctx => ctx.route("**/api/config", r => (r.request().method() === "PUT"
+      ? r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ ok: false, error: "open config.json: Access is denied." }) })
+      : r.continue())) });
+    await page.waitForSelector(".wl-agree");
+    await page.click(".wl-agree .k-sw");
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector("#dock:not([hidden])");
+    await t.until(() => page.evaluate(() => [...document.querySelectorAll("#toasts .k-toast-msg")].some(e => e.textContent.includes("无法保存首次使用的设置"))), "写配置失败照原来弹报错");
+    t.eq(await page.locator(".wl-df").count(), 0, "写配置失败时不出排除项那一页");
   },
 };

@@ -28,6 +28,10 @@
 //     加完核对排除项里没有（命令没报错、系统没照做，电脑归单位管时多半是这种）；别的失败（框里只写「加入失败」，原因和原文在悬停）；
 //     系统里改成了、MineDeck 没能记下来（配置文件写不进去）。篡改防护打开时加不加得进去要真机看，看到什么照实写（12-05 真机验证）。
 //   · 从联机页隧道报错里的「加入排除项…」跳过来时（作者 12-05 定，见 detail-net.js），这一行的框亮一圈强调色、闪两下，不自动点「加入…」。
+//   · 只加了其中一部分（12-06 加：第一次打开的引导页上能只加 MineDeck.exe、或者只加 frpc 的两个文件夹，见 welcome.html 开头 12-06 那段）：
+//     记着的是现在三处里的一部分时，框里照实写加了哪些（「已加入 MineDeck.exe」「已加入 frpc 文件夹」；时间放不下，进悬停第一行），悬停分「已加入」「未加入」列出完整路径；
+//     框里右边两颗：「加入…」补上没加的那几处（宿主在已有的记录上补，记录合起来，加好以后就是「已加入 · 时间」），「撤销…」照旧撤掉记着的全部。
+//     从联机页跳过来时光标落在「加入…」上，开始用 OpenFrp、樱花以后在这里补上 frpc 那组。记着的里有不在这三处里的（程序挪过地方）照旧是「当前排除项为旧位置」。
 //   · 保留份数（作者 11-29 定：定时任务做的备份单独算一个上限，默认 24，不和手动备份、还原前自动备份挤在一起；程序那边在另一个分支上已经改了，
 //     说法参照它的 app.js 改成书面口吻）。两行，样子一样、各管各的：
 //       「每台服务器手动备份保留份数」（默认 10）：手动备份是「立即备份存档」、AI 助手做的、还原前自动留的那份；
@@ -45,6 +49,8 @@
 // 草图专用（左上角的切换条加不进，用地址参数）：
 //   &def=added   已加入 · 2026-11-27 03:10，能「撤销…」
 //   &def=moved   程序数据文件夹搬过（或者 exe 改过名）：记着的是以前的位置（C:\Games\MineDeck 下的三处），只给「撤销…」，撤的是旧位置
+//   &def=part    只加了 MineDeck.exe（引导页上只开了第一条，2026-12-06 10:20 加的）：「已加入 MineDeck.exe」，「加入…」补上 frpc 的两个文件夹，「撤销…」撤掉 exe
+//   &def=partfrp 只加了 frpc 的两个文件夹（引导页上只开了第二条）：「已加入 frpc 文件夹」
 //   &def=denied  刚在 Windows 的确认窗口里点了「否」；&def=policy 组策略不让运行 PowerShell；&def=off Windows 安全中心没在工作；
 //   &def=fail    加完核对排除项里没有（单位的策略）；&def=err 别的失败（演示等了两分钟没做完）；&def=unsaved 系统里加进去了、配置文件写不进去
 //                （这几种一打开就是「刚试过一次」的样子，再点还是同样的结果。unsaved 系统里改成了，照改过以后的样子显示（同程序 parts/defender.js）：
@@ -96,8 +102,9 @@
   // 排除项的几句话（程序里的说法跟着这里：框里那句、悬停，Go 那边给的一句 msg 照 cmd/minedeck/defender_windows.go 的 classifyDefender）。
   // 加的三处由宿主给（程序本身是正在跑的 exe），草图里照 D:\MineDeck 写
   const defTargets = base => [`${base}\\runtimes\\frpc`, `${base}\\cache\\frpc`, `${base}\\MineDeck.exe`];
+  const DEF_NAMES = ["frpc 程序", "frpc 下载缓存", "MineDeck 程序本身"]; // 三处依次的叫法（名字的悬停、只加了一部分时的悬停）
   const DEF_TIP = base => "frp 等内网穿透程序常被误报为风险软件，frpc 在下载、解压或运行时可能被 Windows 安全中心隔离。加入后，Windows 安全中心将不再扫描以下三处：\n"
-    + defTargets(base).map((p, i) => `${p}（${["frpc 程序", "frpc 下载缓存", "MineDeck 程序本身"][i]}）`).join("\n")
+    + defTargets(base).map((p, i) => `${p}（${DEF_NAMES[i]}）`).join("\n")
     + "\n服务器、核心、模组与整合包仍照常扫描。此操作需要管理员权限，会弹出 Windows PowerShell 确认窗口。如果安装了其他杀毒软件，需在该软件中单独设置。"
     + "MineDeck 仅记录自身是否添加过排除项，如果在 Windows 安全中心手动移除，此处无法检测到。";
   const manual = verb => `可在 Windows 安全中心手动${verb}：病毒和威胁防护 → 管理设置 → 排除项`;
@@ -123,7 +130,7 @@
   let C = null, S = null;
   const norm = p => String(p || "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
   const sameDir = (a, b) => !!a && !!b && norm(a) === norm(b);
-  // 记着的那一组和现在要加的是不是同一组（不管先后，大小写、末尾反斜杠不算；同宿主的 samePaths）
+  // 记着的那一组和现在要加的是不是同一组（不管先后，大小写、末尾反斜杠不算；同宿主的 samePath 逐条比）
   const samePaths = (a, b) => a.every(p => b.some(x => sameDir(p, x))) && b.every(p => a.some(x => sameDir(p, x)));
   const join = (base, sub) => (base.endsWith("\\") ? base : base + "\\") + sub;
   // 草图参数 &def= 演示的没做成的几种（见开头）
@@ -138,7 +145,8 @@
     S = { base, servers: "", backups: q.get("same") === "1" ? join(base, "servers") : "",
       k: { m: { v: keep, base: keep, saving: null }, s: { v: skeep, base: skeep, saving: null } },
       rec: def === "added" ? { paths: defTargets(base), at: "2026-11-27 03:10" } : def === "moved" ? { paths: defTargets("C:\\Games\\MineDeck"), at: "2026-11-02 21:47" }
-        : def === "unsaved" ? { paths: defTargets(base), at: fmtAt(new Date()) } : null, // unsaved：系统里刚加进去，照加进去以后的样子
+        : def === "unsaved" ? { paths: defTargets(base), at: fmtAt(new Date()) } // unsaved：系统里刚加进去，照加进去以后的样子
+        : def === "part" ? { paths: defTargets(base).slice(2), at: "2026-12-06 10:20" } : def === "partfrp" ? { paths: defTargets(base).slice(0, 2), at: "2026-12-06 10:20" } : null,
       pending: "", result: res ? { kind: res, action: "add" } : null, pt: 0, flashed: false };
     return S;
   }
@@ -163,22 +171,40 @@
   }
 
   // ---- 排除项 ----
+  // 只加了一部分时（12-06 加）：框里那句写加了哪些——frpc 的两个文件夹都在叫「frpc 文件夹」，只有一个时照名字悬停里的叫法；程序本身写 exe 的文件名。
+  // 时间不进框里那句（框里右边有两颗键，398 宽的框放不下「已加入 MineDeck.exe · 2026-12-06 10:20」，量过差 30 像素），写在悬停第一行；
+  // 悬停分「已加入」「未加入」列出完整路径（叫法同名字的悬停）。has：这一处记着没有
+  const partName = (T, has) => [has(T[2]) ? T[2].slice(T[2].lastIndexOf("\\") + 1) : "",
+    ...(has(T[0]) && has(T[1]) ? ["frpc 文件夹"] : [0, 1].filter(i => has(T[i])).map(i => DEF_NAMES[i]))].filter(Boolean).join("、");
+  const partTip = (T, has, at) => {
+    const rows = on => [0, 1, 2].filter(i => has(T[i]) === on).map(i => `${T[i]}（${DEF_NAMES[i]}）`).join("\n");
+    return `已加入（${at}）：\n${rows(true)}\n未加入：\n${rows(false)}`;
+  };
+  const DEF_ADD = { act: "add", btn: "加入…", btip: "以管理员身份加入（将弹出系统确认窗口）" };
+  const DEF_DEL = { act: "remove", btn: "撤销…", btip: "从排除项中移除（将弹出系统确认窗口）" };
   function defView(s) {
-    const here = s.rec && samePaths(s.rec.paths, defTargets(s.base));
-    const v = { line: "未加入", warn: false, tip: "", btn: s.rec ? "撤销…" : "加入…", act: s.rec ? "remove" : "add",
-      btip: s.rec ? "从排除项中移除（将弹出系统确认窗口）" : "以管理员身份加入（将弹出系统确认窗口）" };
-    if (s.pending) return { ...v, line: "等待系统确认…", btn: s.pending === "add" ? "加入…" : "撤销…", busy: true, btip: "" };
+    const T = defTargets(s.base), has = p => !!s.rec && s.rec.paths.some(x => sameDir(p, x));
+    const here = s.rec && samePaths(s.rec.paths, T);
+    // 只加了一部分：记着的都在现在这三处里、又不是全部（记着的里有别处的，照旧是旧位置）
+    const part = s.rec && !here && s.rec.paths.every(p => T.some(x => sameDir(p, x)));
+    // btns：框里右边的键（只加了一部分时两颗：「加入…」补上没加的，「撤销…」撤掉记着的全部）
+    const v = { line: "未加入", warn: false, tip: "", btns: part ? [{ ...DEF_ADD, btip: "以管理员身份补上未加入的位置（将弹出系统确认窗口）" }, DEF_DEL] : [s.rec ? DEF_DEL : DEF_ADD] };
+    // 等系统确认时：点的那颗转圈，几颗都灰着、点了没反应（正在进行中的那颗，规范第九节），不带悬停
+    if (s.pending) {
+      const bs = v.btns.some(b => b.act === s.pending) ? v.btns : [s.pending === "add" ? DEF_ADD : DEF_DEL];
+      return { ...v, line: "等待系统确认…", btns: bs.map(b => ({ ...b, btip: "", busy: b.act === s.pending, off: true })) };
+    }
     if (here) v.line = `已加入 · ${s.rec.at}`;
+    else if (part) { v.line = `已加入 ${partName(T, has)}`; v.tip = partTip(T, has, s.rec.at); }
     else if (s.rec) { v.line = "当前排除项为旧位置"; v.tip = `此前加入的是以下位置，撤销将移除它们：\n${s.rec.paths.join("\n")}`; }
     if (s.result) { const R = RESULT[s.result.kind], add = s.result.action === "add"; v.line = R.line(add); v.warn = R.warn; v.tip = R.tip(add); }
     return v;
   }
+  const defBtnsHTML = v => v.btns.map(b => `<button type="button" class="ss-btn" data-ss="def" data-act="${b.act}" aria-disabled="${!!b.off}"${b.btip ? ` title="${esc(b.btip)}"` : ""}>`
+    + `${b.busy ? `<i data-ic="spinner" class="ss-spin"></i>` : ""}<span>${b.btn}</span></button>`).join("");
   function defBox(s) {
     const v = defView(s);
-    return `<div class="ss-db"><i data-ic="lock"></i><span class="ss-ds${v.warn ? " warn" : ""}"${v.tip ? ` title="${esc(v.tip)}"` : ""}>${esc(v.line)}</span>`
-      // 等系统确认时灰着、点了没反应（正在进行中的那颗，规范第九节）
-      + `<button type="button" class="ss-btn" data-ss="def" data-act="${v.act}" aria-disabled="${!!v.busy}"${v.btip ? ` title="${esc(v.btip)}"` : ""}>`
-      + `${v.busy ? `<i data-ic="spinner" class="ss-spin"></i>` : ""}<span>${v.btn}</span></button></div>`;
+    return `<div class="ss-db"><i data-ic="lock"></i><span class="ss-ds${v.warn ? " warn" : ""}"${v.tip ? ` title="${esc(v.tip)}"` : ""}>${esc(v.line)}</span>${defBtnsHTML(v)}</div>`;
   }
   // 从联机页隧道报错里的「加入排除项…」跳过来（&flash=def）：框亮一圈强调色、闪两下，光标落到「加入…」上；只闪一次，换分类回来不再闪
   function flashDef() {
@@ -237,15 +263,15 @@
   }
   function paintDef() {
     const r = root(); if (!r) return; const s = data(), v = defView(s), box = r.querySelector(".ss-db");
-    const ln = box.querySelector(".ss-ds"), bt = box.querySelector(".ss-btn");
+    const ln = box.querySelector(".ss-ds");
     if (ln.textContent !== v.line) { // 状态那句逐项换
       ln.getAnimations().forEach(a => a.cancel());
       ln.textContent = v.line; ln.animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: "cubic-bezier(.2, .7, .2, 1)" });
     }
     ln.classList.toggle("warn", v.warn); setTip(ln, v.tip);
-    setAttr(bt, "aria-disabled", !!v.busy); setAttr(bt, "data-act", v.act); setTip(bt, v.btip);
-    const want = `${v.busy ? C.KIT.icon("spinner", "ss-spin") : ""}<span>${v.btn}</span>`;
-    if (bt._h !== want) { bt._h = want; bt.innerHTML = want; }
+    // 框里右边的键（一颗或两颗）：变了才换（键上的悬停由 kit.js 从 title 收走，所以比的是画出来的样子，不比 DOM）
+    const want = defBtnsHTML(v);
+    if (box._b !== want) { box._b = want; box.querySelectorAll(".ss-btn").forEach(b => b.remove()); box.insertAdjacentHTML("beforeend", want); C.KIT.hydrate(box); }
   }
   function paintKeep(id) {
     const f = kRow(id); if (!f) return; const R = KROWS[id], K = data().k[id];
@@ -367,6 +393,7 @@
       if (s.k[id].saving) { const sv = kRow(id).querySelector(".ss-save"); sv.innerHTML = `${C.KIT.icon("spinner", "ss-spin")}保存`; } // 换回来时还在存
       keepEdit(id);
     });
+    const db = r.querySelector(".ss-db"); if (db) db._b = defBtnsHTML(defView(s)); // 排除项那一行的键是 html() 画的：记下样子，没变就不重画
     alignPre(); document.fonts?.ready.then(() => r.isConnected && alignPre());
     if (C.QS.get("flash") === "def") setTimeout(flashDef, 260); // 等这一页淡进来再闪
   }

@@ -1,11 +1,14 @@
 package relocate
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"minedeck/internal/app"
 )
 
 func TestCheckWithEnvLocationsAndDriveFallback(t *testing.T) {
@@ -213,6 +216,34 @@ func TestExecuteRejectsExistingCopyAndHadConfig(t *testing.T) {
 		}
 		if scriptCalled {
 			t.Fatal("拒绝搬家后不应启动搬家脚本")
+		}
+	})
+
+	// 搬家这一下就是同意协议：新位置的 config.json 里记着同意了、下载源，首次引导的排除项那一页记成还没走（新位置上打开以后先出那一页）
+	t.Run("搬过去的配置记着同意了，排除项那一页还没走", func(t *testing.T) {
+		scriptCalled = false
+		hadCfg = false
+		dest := filepath.Join(t.TempDir(), "MineDeck")
+		res, err := Execute(Request{DestDir: dest, Source: "mirror", ModSource: "mirror", UpdateSource: "site"})
+		if err != nil {
+			t.Fatalf("搬家失败：%v", err)
+		}
+		if !scriptCalled || res.DestDir != dest {
+			t.Fatalf("应启动搬家脚本、回新位置：%+v %v", res, scriptCalled)
+		}
+		b, err := os.ReadFile(filepath.Join(dest, "config.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg app.Config
+		if err := json.Unmarshal(b, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.Onboarded || !cfg.TosAccepted || cfg.TosVersion != app.CurrentTosVersion || cfg.Source != "mirror" || cfg.UpdateSource != "site" {
+			t.Errorf("新位置的配置应记着同意了和下载源：%s", b)
+		}
+		if cfg.DefenderAsk != app.DefenderAskPending {
+			t.Errorf("新位置的配置里排除项那一页应是还没走（%q），实际 %q", app.DefenderAskPending, cfg.DefenderAsk)
 		}
 	})
 

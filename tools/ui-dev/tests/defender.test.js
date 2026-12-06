@@ -1,7 +1,8 @@
 // Windows 安全中心（Defender）排除项（作者 12-05 定；草图 design-system/redesign/settings-storage.js、detail-net.js）：
 // 「设置 → 存储位置」那一行（只有窗口版有）、联机页隧道报错里的「加入排除项…」。
-// 加入、撤销本身是窗口宿主的事（cmd/minedeck/defender_windows.go）：这里在页面上注入假的 hostDefenderExclusion / hostDefenderTargets，
-// 记下调过什么，结果由用例自己经 window.__mdDefenderDone 交回去；宿主做成了会写的配置记录用仿真后端的 defenderExclusion 摆。
+// 加入、撤销本身是窗口宿主的事（cmd/minedeck/defender_windows.go）：这里在页面上注入假的 hostDefenderExclusion / hostDefenderTargets
+// （helpers.js 的 defenderStub），记下调过什么，结果由用例自己经 window.__mdDefenderDone 交回去，或者经 window.__def.finish
+// 让仿真后端照宿主的规矩算（POST /__mock/defender）；宿主做成了会写的配置记录用仿真后端的 defenderExclusion 摆。
 "use strict";
 
 const BASE = "D:\\MineDeck";
@@ -10,17 +11,8 @@ const BLOCKED = "启动失败：frpc 被杀毒软件拦截（frp 等内网穿透
   + "如使用其他杀毒软件，请在该软件中将 frpc 所在文件夹设为信任。frpc 位于：D:\\MineDeck\\runtimes\\frpc\\openfrp，下载缓存位于：D:\\MineDeck\\cache\\frpc";
 const netUrl = name => `#/inst/${encodeURIComponent(name)}/net`;
 
-// 假宿主：window.__def.calls 记下点过的动作；busy 为 true 时回「上一次还没做完」
-function defenderStub(targets) {
-  window.__def = { calls: [], busy: false };
-  window.hostDefenderTargets = async () => targets;
-  window.hostDefenderExclusion = async action => {
-    if (action !== "add" && action !== "remove") throw new Error("不认识的动作");
-    window.__def.calls.push(action);
-    return window.__def.busy ? "busy" : "started";
-  };
-}
-const withDefender = { host: true, setup: ctx => ctx.addInitScript(defenderStub, TARGETS) };
+// 窗口版：假宿主的 window.__def.calls 记下点过的动作；busy 为 true 时回「上一次还没做完」
+const withDefender = { host: true, defender: TARGETS };
 
 const lineOf = page => page.evaluate(() => document.querySelector(".ss-db .ss-ds")?.textContent || "");
 const done = (page, r) => page.evaluate(x => window.__mdDefenderDone(x), r);
@@ -94,6 +86,72 @@ module.exports = {
     await t.state({ defenderExclusion: null });
     await done(page, { action: "remove", kind: "ok", paths: [] });
     await t.until(async () => (await lineOf(page)) === "未加入", () => lineOf(page));
+  },
+
+  "存储位置：只加了一部分时照实写加了哪些，「加入…」补上没加的、「撤销…」撤掉记着的全部；联机页跳过来光标落在「加入…」上；有一处是旧位置照旧只给撤销": async t => {
+    // 那一行眼下的样子：状态那一句、它的悬停，主键和「撤销…」那颗（藏着是 null）的字、灰没灰、转没转、悬停
+    const look = page => page.evaluate(() => {
+      const b = s => { const e = document.querySelector(s); return e && !e.hidden ? { t: e.textContent.trim(), off: e.getAttribute("aria-disabled") === "true", spin: !!e.querySelector(".k-spin"), tip: e.dataset.tip || "" } : null; };
+      const ln = document.querySelector(".ss-ds");
+      return { line: ln.textContent, tip: ln.dataset.tip || "", btn: b(".ss-def-btn"), del: b(".ss-def-del") };
+    });
+    const FILL = "以管理员身份补上未加入的位置（将弹出系统确认窗口）", DEL = "从排除项中移除（将弹出系统确认窗口）";
+
+    // 只加了 MineDeck.exe（引导页上只开了第一条）
+    await t.state({ defenderExclusion: { paths: [TARGETS[2]], at: "2026-12-06T01:20:00Z" } });
+    let page = await t.open("#/settings/storage", withDefender);
+    await page.waitForSelector(".ss-db");
+    await t.until(async () => (await lineOf(page)) === "已加入 MineDeck.exe", () => lineOf(page));
+    let v = await look(page);
+    t.eq([v.btn, v.del], [{ t: "加入…", off: false, spin: false, tip: FILL }, { t: "撤销…", off: false, spin: false, tip: DEL }], "只加了一部分时两颗键");
+    t.ok(/^已加入（\d{4}-\d{2}-\d{2} \d{2}:\d{2}）：\nD:\\MineDeck\\MineDeck\.exe（MineDeck 程序本身）\n未加入：\nD:\\MineDeck\\runtimes\\frpc（frpc 程序）\nD:\\MineDeck\\cache\\frpc（frpc 下载缓存）$/.test(v.tip),
+      "悬停分已加入、未加入列出完整路径，时间在第一行：" + v.tip);
+    const fit = await page.evaluate(() => { const e = document.querySelector(".ss-ds"); return e.scrollWidth <= e.clientWidth; });
+    t.ok(fit, "框里那一句放得下（两颗键）");
+
+    // 「加入…」：不分组交给宿主（宿主在记着的上面补齐），等系统确认时这一颗转圈、两颗都灰着
+    await page.click(".ss-def-btn");
+    await t.until(async () => (await lineOf(page)) === "等待系统确认…", () => lineOf(page));
+    v = await look(page);
+    t.eq([v.btn.spin, v.btn.off, v.del.spin, v.del.off], [true, true, false, true], "点的那颗转圈，两颗都灰着");
+    t.eq(await page.evaluate(() => window.__def.calls), ["add"], "补加不分组");
+    await page.evaluate(() => window.__def.finish());
+    await t.until(async () => /^已加入 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(await lineOf(page)), () => lineOf(page));
+    await t.until(async () => (await look(page)).del === null, "补齐以后只剩「撤销…」");
+    t.eq((await look(page)).btn, { t: "撤销…", off: false, spin: false, tip: DEL }, "补齐以后主键是「撤销…」");
+    t.eq(t.mock.state.config.defenderExclusion.paths, TARGETS, "记录合起来是三处");
+
+    // 只加了 frpc 的两个文件夹（引导页上只开了第二条）：「撤销…」撤掉记着的全部
+    await t.state({ defenderExclusion: { paths: TARGETS.slice(0, 2), at: "2026-12-06T01:20:00Z" } });
+    page = await t.open("#/settings/storage", withDefender);
+    await page.waitForSelector(".ss-db");
+    await t.until(async () => (await lineOf(page)) === "已加入 frpc 文件夹", () => lineOf(page));
+    await page.click(".ss-def-del");
+    await t.until(async () => (await lineOf(page)) === "等待系统确认…", () => lineOf(page));
+    v = await look(page);
+    t.eq([v.btn.spin, v.btn.off, v.del.spin, v.del.off], [false, true, true, true], "点的是「撤销…」：它转圈");
+    t.eq(await page.evaluate(() => window.__def.calls), ["remove"], "撤销交给宿主");
+    t.eq((await page.evaluate(() => window.__def.finish())).paths, TARGETS.slice(0, 2), "撤的是记着的那两处");
+    await t.until(async () => (await lineOf(page)) === "未加入", () => lineOf(page));
+    v = await look(page);
+    t.eq([v.btn && v.btn.t, v.del], ["加入…", null], "撤销以后只剩「加入…」");
+
+    // 联机页 frpc 被拦下时跳过来：光标落在「加入…」上（补上 frpc 那组）
+    await t.state({ defenderExclusion: { paths: [TARGETS[2]], at: "2026-12-06T01:20:00Z" }, accounts: { openfrp: { state: "connected" } }, tunnel: { id: "t1", running: false, lastError: BLOCKED } });
+    page = await t.open(netUrl("生存服 · 朋友"), withDefender);
+    await page.waitForSelector(".nt-bound .nt-card .nt-err-bar:not([hidden]) .nt-av-btn:not([hidden])");
+    await page.click(".nt-card .nt-av-btn");
+    await page.waitForSelector(".ss-db.is-flash");
+    await t.until(() => page.evaluate(() => document.activeElement?.classList.contains("ss-def-btn") && document.activeElement.textContent.trim() === "加入…"),
+      "光标落到「加入…」上");
+
+    // 记着的有一处不在现在三处里（程序挪过地方）：照旧是旧位置，只给「撤销…」
+    await t.state({ defenderExclusion: { paths: [TARGETS[0], "C:\\Games\\MineDeck\\MineDeck.exe"], at: "2026-11-02T12:47:00Z" } });
+    page = await t.open("#/settings/storage", withDefender);
+    await page.waitForSelector(".ss-db");
+    await t.until(async () => (await lineOf(page)) === "当前排除项为旧位置", () => lineOf(page));
+    v = await look(page);
+    t.eq([v.btn && v.btn.t, v.del], ["撤销…", null], "旧位置只给「撤销…」");
   },
 
   "联机：frpc 被杀毒软件拦下时报错条给「加入排除项…」，点了跳到存储位置那一行闪两下；别的报错和浏览器里没有这颗键": async t => {

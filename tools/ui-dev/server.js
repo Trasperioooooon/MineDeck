@@ -3661,7 +3661,9 @@ function handler(state, ui, portOf) {
     //     updateFail: 检查更新报这句错。检查更新照 app.update.check 按渠道挑、比版本（见 updateCheck）
     //   credBroken: 隧道编号（如 "t2"），模拟这条隧道的凭据解不开；空串还原
     //   pickDir: 下一次系统文件夹选择框选到的文件夹（空串 = 点了取消，null 还原成 E:\MCServers）
-    //   defenderExclusion: Windows 安全中心排除项的记录 { paths, at }（null 清掉）；加入、撤销本身是窗口宿主的事，界面测试里由页面上注入的假宿主函数模拟
+    //   defenderExclusion: Windows 安全中心排除项的记录 { paths, at }（null 清掉）；加入、撤销本身是窗口宿主的事，界面测试里由页面上注入的假宿主函数模拟，
+    //     假宿主做完一次时调 POST /__mock/defender（见下面）拿结果，配置里的记录由它照宿主的规矩改
+    //   defenderAsk: 首次引导里排除项那一页走过没有（"pending" 还没走 / "done" 走过了；null 删掉 = 升级上来的老用户，当走过）
     //   导出交接包：dest 是 Z 盘开头的、以「\新文件夹」结尾又没建过的算不在；带 mkdir 的「新建并导出」记进响应里的 lastTransferMkdir，
     //     建过的记在 madeDirs（madeDirs: [] 清掉）
     //   tunnel 的 noLog: true 这条隧道还没有任何日志输出（日志接口什么也不推）；修改隧道（PUT）同后端只改传了的项，拦网页端口、凭据留空时沿用存着的那份
@@ -3748,6 +3750,7 @@ function handler(state, ui, portOf) {
       if ("pickDir" in b) state.pickDir = b.pickDir === null ? undefined : b.pickDir; // 系统文件夹选择框选到哪个（空串 = 点了取消；null 还原成 E:\MCServers）
       // Windows 安全中心排除项的记录（同 app.Config.DefenderExclusion：{ paths, at }，只由窗口宿主写；null 清掉）。/api/app 的 config 里带上它
       if ("defenderExclusion" in b) { if (b.defenderExclusion) state.config.defenderExclusion = b.defenderExclusion; else delete state.config.defenderExclusion; }
+      if ("defenderAsk" in b) { if (b.defenderAsk) state.config.defenderAsk = b.defenderAsk; else delete state.config.defenderAsk; }
       if (b.instReset) { const fresh = newState(ui); state.instances = fresh.instances; state.portableJavas = fresh.portableJavas; state.incompleteJavas = []; state.creatingLeftovers = [];
         state.duplicateDirs = []; state.brokenInstances = []; state.adoptTask = null;
         state.creating = false; state.javaBusy = false; state.reservedPorts = [];
@@ -3818,6 +3821,9 @@ function handler(state, ui, portOf) {
       if (b.status) for (const [n, st] of Object.entries(b.status)) { const i = state.instances.find(x => x.name === n); if (i) { i.status = st; i.uptimeSec = st === "stopped" ? 0 : st === "starting" ? 9 : Math.max(i.uptimeSec, 7980); i.onlineCount = st === "running" ? (i.onlineCount || 3) : 0; delete i.startStep; if (st === "running" || st === "starting") i.lastStartedAt = new Date().toISOString(); } }
       return ok(res, state);
     }
+    // 模拟窗口宿主做完一次 Windows 安全中心排除项的加入 / 撤销（宿主那边是 cmd/minedeck/defender_windows.go）：界面测试里注入的假
+    // hostDefenderExclusion 记下动作和组，用例要它做完时调这里，拿回宿主交给 window.__mdDefenderDone 的结果对象。规矩见 defenderMockAction
+    if (p === "/__mock/defender" && m === "POST") return ok(res, defenderMockAction(state, await readBody(req)));
     // ---- 静态 ----
     // 同 internal/web/server.go 挂 ui 的 http.FileServer（Go 的 net/http/fs.go serveFile）：
     //   文件夹回里面的 index.html；没有 index.html 的文件夹 Go 会列出里面的文件，这里也列（同 dirList 的样子）。
@@ -3923,8 +3929,10 @@ function handler(state, ui, portOf) {
         const b = await readBody(req);
         const touchFrps = ("frpsAddr" in b) || ("frpsPort" in b) || ("frpsToken" in b) || ("frpsTokenClear" in b);
         if (touchFrps && !state.local) return err(res, 403, "自建 frps 设置仅支持在本机修改");
-        const touchTos = ("tosAccepted" in b) || ("tosVersion" in b) || ("onboarded" in b);
+        const touchTos = ("tosAccepted" in b) || ("tosVersion" in b) || ("onboarded" in b) || ("defenderAsk" in b);
         if (touchTos && !state.local) return err(res, 403, "协议与首次使用设置仅支持在本机修改");
+        // 同 app.config.set 的参数说明：首次引导的排除项那一页走过没有，只收 pending、done，别的整次拒绝
+        if ("defenderAsk" in b && !["pending", "done"].includes(b.defenderAsk)) return err(res, 400, "参数 defenderAsk 只能是 pending、done 之一");
         if (b.frpsTokenClear && String(b.frpsToken || "").trim()) return err(res, 400, "要清除认证令牌，就不要同时填新的认证令牌");
         if ("frpsToken" in b && /[\r\n]/.test(String(b.frpsToken || ""))) return err(res, 400, "frps 认证令牌不能包含换行");
         if ("frpsAddr" in b) {
@@ -6467,6 +6475,49 @@ function stage5MockState(state, b) {
   if (b.diag && typeof b.diag === "object") s5.diag = { ...s5.diag, ...b.diag };
   if (Array.isArray(b.scannedJavas)) s5.scannedJavas = b.scannedJavas;
 }
+// POST /__mock/defender { action, groups?, kind? }：照窗口宿主的规矩（cmd/minedeck/defender_windows.go 的 doDefenderAction、classifyDefender）
+// 做完一次加入 / 撤销，回宿主交给 window.__mdDefenderDone 的结果 { action, kind, paths, msg?, detail? }。
+//   要加的三处按 state.base 拼（同 hostDefenderTargets：runtimes\frpc、cache\frpc、MineDeck.exe），groups 是页面选的组（"exe"、"frpc"；空 = 全部）；
+//   加入时记着的是三处里的一部分就在上面补、记录合起来，记着的有不在三处里的回 refused（旧位置）；撤销撤记着的全部，没记着时撤三处。
+//   kind 是这一次的结局：不给 = 做成了（加入写 defenderExclusion、撤销清掉）；unsaved 系统里改了、配置不动；
+//   cancelled / unavailable / blocked / unapplied / failed 照宿主的说法回，配置不动
+function defenderMockAction(state, b) {
+  const base = String(state.base || "D:\\MineDeck").replace(/[\\/]+$/, "");
+  const targets = [`${base}\\runtimes\\frpc`, `${base}\\cache\\frpc`, `${base}\\MineDeck.exe`];
+  const norm = p => String(p || "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  const has = (list, p) => list.some(x => norm(x) === norm(p));
+  const action = b.action === "remove" ? "remove" : "add", add = action === "add";
+  const groups = Array.isArray(b.groups) ? b.groups : [];
+  const rec = state.config.defenderExclusion;
+  const old = rec && Array.isArray(rec.paths) ? rec.paths.filter(p => String(p || "").trim()) : [];
+  const pick = groups.length ? targets.filter((p, i) => groups.includes(i < 2 ? "frpc" : "exe")) : targets;
+  if (add && !old.every(p => has(targets, p))) {
+    return { action, kind: "refused", paths: pick, msg: "此前加入的是另一处位置，请先撤销那一条",
+      detail: `此前加入的：${old.join("、")}\n现在要加的：${pick.join("、")}` };
+  }
+  const paths = add ? targets.filter(p => has(old, p) || has(pick, p)) : (old.length ? old : targets);
+  const verb = add ? "添加" : "删除", kind = b.kind || "ok";
+  const detail = tail => `${add ? "加入 Windows 安全中心的排除项：" : "从 Windows 安全中心的排除项里删掉："}${paths.join("、")}\n`
+    + `以管理员身份运行：C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\n${tail}`;
+  const MSG = {
+    cancelled: ["未通过系统的管理员确认（选择了「否」，或确认已被取消）", "PowerShell 没有跑起来（ShellExecuteEx 错误码 1223）：The operation was canceled by the user."],
+    unavailable: [add ? "Windows 安全中心未在进行实时防护（可能安装了其他杀毒软件，或已被关闭），加入后不会生效"
+      : "Windows 安全中心当前未运行（可能安装了其他杀毒软件，或已被关闭），无法撤销", "PowerShell 退出码：20\nPowerShell 的原话：AMRunningMode: Passive Mode | RealTimeProtectionEnabled: True"],
+    blocked: [`本机策略禁止运行 PowerShell，请在 Windows 安全中心手动${verb}`, "PowerShell 没有跑起来（ShellExecuteEx 错误码 1260）"],
+    unapplied: [add ? "加入后核对，排除项中没有这些位置，可能受单位的策略管理" : "撤销后核对，排除项中仍有这些位置，可能受单位的策略管理",
+      `PowerShell 退出码：24\nPowerShell 的原话：verify: ${paths.join(" | ")} ${add ? "not in ExclusionPath after Add-MpPreference" : "still in ExclusionPath after Remove-MpPreference"}`],
+    failed: ["等待两分钟仍未完成，PowerShell 可能仍在运行，请稍后再试", "没拿到结果：等了两分钟，提权的 PowerShell 还没结束（没有结束它，可能还在跑）"],
+  };
+  if (MSG[kind]) return { action, kind, paths, msg: MSG[kind][0], detail: detail(MSG[kind][1]) };
+  if (kind === "unsaved") {
+    const msg = add ? "已加入 Windows 安全中心排除项，但 MineDeck 未能记录：配置文件无法写入" : "已从 Windows 安全中心撤销，但 MineDeck 未能记录：配置文件无法写入";
+    return { action, kind, paths, msg, detail: `${msg}\n位置：${paths.join("、")}\n原因：config.json 里没写进去（写盘失败，原因没有报出来）\n`
+      + "这次运行里照改过以后的样子显示；下次打开 MineDeck 时可能显示不对，到时候点一次「加入」或「撤销」就对上了。" };
+  }
+  if (add) state.config.defenderExclusion = { paths, at: new Date().toISOString() };
+  else delete state.config.defenderExclusion;
+  return { action, kind: "ok", paths };
+}
 async function stage5Handler(state, req, res, p, m, seg, u) {
   const s5 = state.stage5;
   // 开机自启写入失败开关（供 Playwright 测试 about 页开关失败回弹）
@@ -6634,6 +6685,7 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
     state.config.onboarded = true;
     state.config.tosAccepted = true;
     state.config.tosVersion = 2;
+    state.config.defenderAsk = "pending"; // 同 relocate.Execute：新位置的配置里排除项那一页记成还没走（新位置上打开以后先出那一页）
     if (b.source) state.config.source = b.source;
     if (b.modSource) state.config.modSource = b.modSource;
     if (b.updateSource) state.config.updateSource = b.updateSource;

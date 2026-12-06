@@ -1,11 +1,15 @@
 // 第一次打开：首次引导与新版用户服务协议（B5-18 至 B5-23，草图 welcome.js）。
 // 新用户一页放完（协议 + 下载源与存放文件夹 + 同意条）；老用户（tosVersion < 2）只补协议；
 // 同意前零写入，本机新用户位置不合适时先弹出搬家建议卡再决定留在这里或搬过去。
+// 12-06（作者要的，草图 welcome.html 开头 12-06 那段）：同意存好以后（不用搬的、点了「留在这里」的），再出一页「建议将 MineDeck 加入
+// Windows 安全中心排除项」（下面叫排除项那一页）；点了「移动并重新打开」的，新位置上的程序打开以后直接出这一页（main.js 传 df）。
+// 出不出照 parts/defender.js 的 needsAsk（窗口版能加排除项、配置里 defenderAsk 是 pending、还没加过），离开这一页时记成走过（done）。
 
 import { api } from "../../core/api.js";
+import { appInfo } from "../../core/data.js";
 import { esc, h } from "../../core/dom.js";
 import { SHARED } from "../../core/env.js";
-import { play, reduced } from "../../core/motion.js";
+import { cancelTween, easeFn, ms, play, reduced, tweenPx } from "../../core/motion.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
@@ -15,6 +19,7 @@ import { setTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { configBrokenText } from "../../parts/config-broken.js";
+import * as defender from "../../parts/defender.js";
 
 export const styles = ["pages/welcome.css"];
 
@@ -87,6 +92,32 @@ const MV_STEPS = [
 ];
 const MV_STEPS_TIP = "原位置的 MineDeck.exe 将在新位置打开后删除。\n第一次从新位置打开时，Windows 可能再次提示该文件来自网络，这是系统的正常保护，确认运行即可。";
 
+// 排除项那一页的字（12-06，逐字照草图 welcome.js 的 DF；没加成的几种照设置那一行，见 parts/defender.js 的 resultView）
+const DF = {
+  head: "建议将 MineDeck 加入 Windows 安全中心排除项",
+  exe: "将 MineDeck.exe 加入排除项",
+  exeTip: "仅排除 MineDeck.exe 这一个文件；MineDeck 下载的服务端核心、模组与整合包仍照常扫描。",
+  frp: "使用 OpenFrp 或樱花穿透开设隧道",
+  frpTip: "frp 等内网穿透程序常被误报为风险软件，frpc 在下载、解压或运行时可能被 Windows 安全中心隔离。OpenFrp、樱花穿透与自建 frps 均通过 frpc 连接。\n"
+    + "开启后将新建右侧两个空的 frpc 文件夹，并将其加入排除项（含其中的子文件夹与文件）。",
+  frpPaths: (a, b) => `${a}（frpc 程序）\n${b}（frpc 下载缓存）`,
+  // 状态那条最右的说明图标：设置那一行名字悬停里的句子（「以下三处」改成「选中的位置」，这里加几处不一定），加一句以后去哪里改
+  tip: "加入后，Windows 安全中心将不再扫描选中的位置，服务器、核心、模组与整合包仍照常扫描。此操作需要管理员权限，会弹出 Windows PowerShell 确认窗口。"
+    + "如果安装了其他杀毒软件，需在该软件中单独设置。\n之后可在「设置 → 存储位置」中加入或撤销。",
+  go: "加入排除项",
+  goTip: "以管理员身份加入（将弹出系统确认窗口）",
+  start: "开始使用",
+  skip: "跳过",
+  skipTip: "不加入排除项，直接进入首页",
+  idle: "未加入",
+  wait: "等待系统确认…",
+  ok: at => (at ? `已加入 · ${at}` : "已加入"),
+  later: "可稍后在「设置 → 存储位置」中加入",
+};
+
+// frpc 的文件夹在页面上只写最后两级（runtimes\frpc、cache\frpc，相对程序数据文件夹），完整路径在悬停
+const tail2 = p => String(p || "").split(/[\\/]+/).filter(Boolean).slice(-2).join("\\");
+
 function withSep(d) {
   if (!d) return "";
   return /[\\/]$/.test(d) ? d : d + "\\";
@@ -117,8 +148,11 @@ function appendMineDeckDir(dir) {
   return clean + sep + "MineDeck";
 }
 
-/** 挂载首次引导 / 新版协议页（不经路由，完成时回调 onDone）。 */
-export function mountWelcome({ el, info, onDone }) {
+/**
+ * 挂载首次引导 / 新版协议页（不经路由，完成时回调 onDone）。
+ * df 为 true 时直接停在排除项那一页（启动时 parts/defender.js 的 needsAsk 说要出：搬完从新位置重新打开以后、上次在这一页上关了窗口）。
+ */
+export function mountWelcome({ el, info, onDone, df = false }) {
   const cfg = (info && info.config) || {};
   const isOld = !!cfg.onboarded;
   const isLocal = !info || info.local !== false;
@@ -126,19 +160,28 @@ export function mountWelcome({ el, info, onDone }) {
   const state = {
     agree: false,
     src: OPTS.some(o => o.value === cfg.source) ? cfg.source : "auto",
-    mode: "main", // "main" | "move"
+    mode: "main", // "main" | "move" | "df"
     saving: false,
     moving: false,
     leaving: false,
     relocate: null, // GET /api/relocate/check 返回值
     targetDir: "",
     customPicked: false,
+    // 排除项那一页：两条开关（默认 MineDeck.exe 开、OpenFrp 和樱花关，作者 12-06 照草图定）、宿主给的要加的几处（frpc 的两个文件夹在前，程序本身最后）
+    dfExe: true,
+    dfFrp: false,
+    dfTargets: [],
   };
 
   let vscroll = null;
   let segCtl = null;
   let agreeBar = null;
   let agreeSw = null;
+  let dfPnl = null; // 排除项那一页的面板、两条开关、状态那一句（画出来以后才有）
+  let dfRows = [];
+  let dfLine = null;
+  let dfShown = null;
+  let dfUnsub = null;
 
   el.classList.add("is-hide");
   const page = h("main", { class: "wl-page" });
@@ -157,24 +200,96 @@ export function mountWelcome({ el, info, onDone }) {
     "data-tip": "MineDeck 保留在当前位置，服务器与备份将建在此文件夹中",
     text: "留在这里",
   });
+  // 排除项那一页的「跳过」：同「留在这里」的位置和样子（不加，进首页）
+  const skipBtn = h("button", {
+    type: "button",
+    class: "wl-b wl-b-quit is-off",
+    "data-wl": "skip",
+    "data-tip": DF.skipTip,
+    text: DF.skip,
+  });
   const nextBtn = h("button", {
     type: "button",
     class: "wl-b wl-b-next",
     "data-wl": "next",
-    text: "同意并开始使用",
   });
-  const nav = h("div", { class: "wl-nav" }, h("div", { class: "wl-in" }, quitBtn, stayBtn, nextBtn));
+  const nav = h("div", { class: "wl-nav" }, h("div", { class: "wl-in" }, quitBtn, stayBtn, skipBtn, nextBtn));
   el.replaceChildren(page, nav);
+
+  // ---- 主键换字：宽度按整像素平滑变，旧字淡掉、新字淡进来（同草图 navLabel、向导「下一步」变「创建服务器」）。
+  // 转圈（正在进行中的那颗）时 navKey 是 "busy"，转完从转圈时的宽度变到新字的宽度 ----
+  let navKey = "";
+  let navTok = 0;
+  function navLabel(key, text) {
+    if (navKey === key) return;
+    const first = !navKey;
+    const tok = ++navTok;
+    navKey = key;
+    const swap = () => {
+      if (tok !== navTok) return;
+      const w0 = Math.round(nextBtn.offsetWidth);
+      nextBtn.style.width = "";
+      nextBtn.classList.remove("is-busy");
+      nextBtn.removeAttribute("aria-busy");
+      nextBtn.replaceChildren(h("span", { class: "wl-lbl", text }));
+      if (first || reduced()) return;
+      const w1 = Math.round(nextBtn.offsetWidth);
+      play(nextBtn.firstElementChild, [{ opacity: 0 }, { opacity: 1 }], { dur: "--dur-in", delay: 60, ease: "--ease-out", fill: "backwards" });
+      if (w0 === w1 || w0 <= 0) return;
+      nextBtn.style.width = w0 + "px";
+      tweenPx("wl-next", ms("--dur-slide"), easeFn("--ease-slide"), e => {
+        nextBtn.style.width = Math.round(w0 + (w1 - w0) * e) + "px";
+      }, () => {
+        if (tok === navTok) nextBtn.style.width = "";
+      });
+    };
+    const old = nextBtn.querySelector(".wl-lbl");
+    if (first || !old || reduced()) {
+      cancelTween("wl-next");
+      swap();
+      return;
+    }
+    play(old, [{ opacity: 1 }, { opacity: 0 }], { dur: "--dur-out", ease: "--ease-in", fill: "forwards" }).then(swap);
+  }
+  // 键里转圈（正在进行中的那颗，点了没反应）：宽度钉住，字换成转圈
+  function busyBtn(btn) {
+    if (btn === nextBtn) {
+      if (navKey === "busy") return;
+      navKey = "busy";
+      navTok++;
+      cancelTween("wl-next");
+    }
+    const prevW = btn.offsetWidth;
+    if (prevW > 0) btn.style.width = prevW + "px";
+    btn.classList.add("is-busy");
+    btn.setAttribute("aria-busy", "true");
+    btn.innerHTML = icon("spinner", "k-spin");
+  }
 
   function paintNav() {
     const inMove = state.mode === "move";
-    quitBtn.classList.toggle("is-off", inMove);
+    const inDf = state.mode === "df";
+    quitBtn.classList.toggle("is-off", state.mode !== "main");
     stayBtn.classList.toggle("is-off", !inMove || state.moving);
-    const off = !inMove && !state.agree;
+    // 「跳过」：等系统确认时、加好以后、两条都关时（主键已经是「开始使用」，两颗做的是同一件事）沉下去
+    skipBtn.classList.toggle("is-off", !inDf || state.leaving || dfLocked() || dfNone());
+    const off = state.mode === "main" && !state.agree;
     nextBtn.setAttribute("aria-disabled", String(off));
-    setTip(nextBtn, off ? "请先同意《用户服务协议与免责声明》及 Minecraft EULA" : "");
-    if (!state.saving && !state.moving) {
-      nextBtn.textContent = inMove ? "移动并重新打开" : "同意并开始使用";
+    setTip(nextBtn, off ? "请先同意《用户服务协议与免责声明》及 Minecraft EULA"
+      : inDf && !dfLocked() && !dfNone() ? DF.goTip : "");
+    if (inDf && defender.pending()) busyBtn(nextBtn);
+    else if (inDf) navLabel(dfOk() || dfNone() ? "dfgo" : "df", dfOk() || dfNone() ? DF.start : DF.go);
+    else if (!state.saving && !state.moving) navLabel(inMove ? "move" : "agree", inMove ? "移动并重新打开" : "同意并开始使用");
+  }
+
+  // 整页换一张（同向导换步）：往走的方向挪 16 像素淡掉，新的从另一边挪进来
+  async function swapPage(render) {
+    if (!reduced()) {
+      await play(page, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(-16px)" }], { dur: "--dur-page-out", ease: "--ease-in" });
+    }
+    render();
+    if (!reduced()) {
+      play(page, [{ opacity: 0, transform: "translateX(16px)" }, { opacity: 1, transform: "none" }], { dur: "--dur-page-in", ease: "--ease-out" });
     }
   }
 
@@ -384,23 +499,13 @@ export function mountWelcome({ el, info, onDone }) {
       source: state.src,
       modSource: state.src,
       updateSource: mapUpdateSource(state.src),
+      // 12-06：排除项那一页记成「还没走」，和同意写在同一次（老用户补同意新协议时不写：配置里没有这一项的当走过，不出那一页）
+      defenderAsk: "pending",
     };
   }
 
-  async function finishSave(btn) {
-    if (state.saving || state.leaving) return;
-    state.saving = true;
-    const prevW = btn.offsetWidth;
-    if (prevW > 0) btn.style.width = prevW + "px";
-    btn.classList.add("is-busy");
-    btn.setAttribute("aria-busy", "true");
-    btn.innerHTML = icon("spinner", "k-spin");
-    try {
-      await api.put("/api/config", configPayload());
-    } catch (e) {
-      // 照程序与草图：写配置失败弹报错提示，引导照样收起（下次打开再弹）
-      toastErr("无法保存首次使用的设置", e);
-    }
+  // 收起引导、进首页：底下的键沉下去，页面往上 5 像素淡掉（同草图 leavePage）
+  async function leave() {
     state.leaving = true;
     el.classList.add("is-hide");
     if (!reduced()) {
@@ -408,17 +513,43 @@ export function mountWelcome({ el, info, onDone }) {
     }
     if (vscroll) { vscroll.destroy(); vscroll = null; }
     if (segCtl) { segCtl.destroy(); segCtl = null; }
+    if (dfUnsub) { dfUnsub(); dfUnsub = null; }
     if (typeof onDone === "function") onDone();
+  }
+
+  async function finishSave(btn) {
+    if (state.saving || state.leaving) return;
+    state.saving = true;
+    busyBtn(btn);
+    let saved = false;
+    try {
+      await api.put("/api/config", configPayload());
+      saved = true;
+    } catch (e) {
+      // 照程序与草图：写配置失败弹报错提示，引导照样收起（下次打开再弹）；排除项那一页这时不出，下次从引导页重新走时再出
+      toastErr("无法保存首次使用的设置", e);
+    }
+    // 12-06：存好以后，要出排除项那一页的接着出（同启动时的判断），不出的照原来进首页
+    if (saved && await loadDf()) {
+      state.saving = false;
+      if (btn === stayBtn) { // 「留在这里」那颗换回字，跟着沉下去；主键从转圈时的宽度变到新字（paintNav 里的 navLabel）
+        stayBtn.style.width = "";
+        stayBtn.classList.remove("is-busy");
+        stayBtn.removeAttribute("aria-busy");
+        stayBtn.textContent = "留在这里";
+      }
+      state.mode = "df";
+      paintNav();
+      await swapPage(renderDf);
+      return;
+    }
+    leave();
   }
 
   async function startMove() {
     if (state.moving || state.saving) return;
     state.moving = true;
-    const prevW = nextBtn.offsetWidth;
-    if (prevW > 0) nextBtn.style.width = prevW + "px";
-    nextBtn.classList.add("is-busy");
-    nextBtn.setAttribute("aria-busy", "true");
-    nextBtn.innerHTML = icon("spinner", "k-spin");
+    busyBtn(nextBtn);
     const pickBtn = page.querySelector('[data-wl="pick"]');
     if (pickBtn) pickBtn.disabled = true;
     paintNav();
@@ -448,16 +579,121 @@ export function mountWelcome({ el, info, onDone }) {
       });
     } catch (e) {
       state.moving = false;
-      nextBtn.style.width = "";
-      nextBtn.classList.remove("is-busy");
-      nextBtn.removeAttribute("aria-busy");
       if (pickBtn) pickBtn.disabled = false;
       setStep("copy", "");
       setStep("link", "");
       setStep("open", "");
-      paintNav();
+      paintNav(); // 主键从转圈换回「移动并重新打开」（navLabel 把转圈时钉住的宽度、忙着的样子一起放回去）
       toastErr("无法移动 MineDeck", e);
     }
+  }
+
+  // ---- 排除项那一页（12-06，草图 welcome.js 的 dfHTML / paintDf / runDf / leaveDf） ----
+
+  // 要不要出、出的话先取回要加的几处：同启动时的判断（parts/defender.js 的 needsAsk，用刚存好的配置）；宿主给不出要加的位置时不出
+  // （配置里照旧是 pending，下次打开再问）
+  async function loadDf() {
+    if (!defender.available) return false;
+    const fresh = await appInfo.refresh().catch(() => null);
+    if (!defender.needsAsk(fresh)) return false;
+    const t = await defender.targets();
+    if (t.length < 2) return false;
+    state.dfTargets = t;
+    return true;
+  }
+  // 加好了：记录在、没有没加成的结果（加成了宿主写配置，parts/defender.js 先照结果摆、取回来以后照配置）
+  const dfOk = () => !defender.pending() && !defender.result() && !!defender.record();
+  // 等系统确认时、加好以后，两条开关拨不动
+  const dfLocked = () => !!defender.pending() || dfOk();
+  // 两条都关：主键「开始使用」，「跳过」沉下去
+  const dfNone = () => !state.dfExe && !state.dfFrp;
+  // 状态那一句：等待系统确认… / 已加入 · 时间 / 没加成的那种（同设置那一行，后面接淡字「；可稍后在……中加入」，原因、原文在前面那句的悬停）/ 未加入
+  function dfView() {
+    if (defender.pending()) return { line: DF.wait, warn: false, tip: "", later: false };
+    const res = defender.result();
+    if (res) return { ...defender.resultView(res), later: true };
+    const rec = defender.record();
+    if (rec) return { line: DF.ok(defender.fmtAt(rec.at)), warn: false, tip: "", later: false };
+    return { line: DF.idle, warn: false, tip: "", later: false };
+  }
+
+  function renderDf() {
+    if (vscroll) { vscroll.destroy(); vscroll = null; }
+    if (segCtl) { segCtl.destroy(); segCtl = null; }
+    page.classList.add("is-mv"); // 内容少，整页竖着居中（同搬家那张）
+
+    const t = state.dfTargets, exe = t[t.length - 1], [d0, d1] = t;
+    const head = h("div", { class: "wl-head" }, h("h1", { class: "wl-q", text: DF.head }));
+    // 两条开关：同同意那条（52 高、圆角 18、开关在字的左边，只有开关本身能点），右边淡的等宽字是要加的东西，开关关着时淡到 0.7
+    const row = (key, label, tip, right, rtip) => {
+      const sw = createSwitch({
+        ariaLabel: label,
+        checked: state[key],
+        onChange: on => { state[key] = on; paintDf(); },
+      });
+      const el = h("div", { class: "wl-tg", "data-df": key === "dfExe" ? "exe" : "frp" },
+        sw.btn,
+        h("span", { class: "wl-at", "data-tip": tip, text: label }),
+        h("span", { class: "wl-dp", "data-tip": rtip, html: right }),
+      );
+      return { key, sw, el };
+    };
+    dfRows = [
+      row("dfExe", DF.exe, DF.exeTip, pathSpan(exe), exe),
+      row("dfFrp", DF.frp, DF.frpTip, `<span>${esc(tail2(d0))}</span><i>、</i><span>${esc(tail2(d1))}</span>`, DF.frpPaths(d0, d1)),
+    ];
+    // 一条状态（同搬家那张的三步那条）：锁图标加一句，最右一颗说明图标
+    dfLine = h("span", { class: "wl-dft" });
+    dfShown = null;
+    const status = h("div", { class: "wl-steps wl-dfs", role: "status", "aria-live": "polite" },
+      h("span", { html: icon("lock", "wl-dfi") }).firstElementChild,
+      dfLine,
+      h("span", { class: "k-sp" }),
+      h("span", { class: "wl-sinfo", "data-tip": DF.tip, html: icon("info") }),
+    );
+    dfPnl = h("section", { class: "wl-pnl is-fit wl-df", "aria-label": DF.head }, ...dfRows.map(r => r.el), status);
+    page.replaceChildren(head, dfPnl);
+    if (!dfUnsub) dfUnsub = defender.subscribe(paintDf); // 开始等、结果回来、记录取回来
+    paintDf();
+  }
+
+  // 只动变了的：两条开关开着没有、锁住没有，状态那一句（变了才换，新的从下面淡进来），底下两颗键
+  function paintDf() {
+    if (state.mode !== "df" || !dfPnl) return;
+    const lock = dfLocked();
+    dfPnl.classList.toggle("is-lock", lock);
+    for (const r of dfRows) {
+      r.el.classList.toggle("is-on", state[r.key]);
+      r.sw.setDisabled(lock);
+    }
+    const v = dfView();
+    const key = `${v.warn}|${v.line}|${v.later}|${v.tip}`;
+    if (dfShown !== key) {
+      dfLine.replaceChildren(
+        h("span", { class: "wl-dfl" + (v.warn ? " is-warn" : ""), "data-tip": v.tip || undefined, text: v.line }),
+        ...(v.later ? [h("span", { class: "wl-dfm", text: `；${DF.later}` })] : []),
+      );
+      if (dfShown !== null) play(dfLine, [{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { dur: "--dur-in", ease: "--ease-out" });
+      dfShown = key;
+    }
+    paintNav();
+  }
+
+  // 加入排除项：交给宿主（一次系统确认，把开着的那几组都加进去），马上进「等待系统确认…」，结果回来再换
+  function runDf() {
+    if (dfLocked() || dfNone()) return;
+    const groups = [state.dfExe && "exe", state.dfFrp && "frpc"].filter(Boolean);
+    defender.start("add", groups).catch(e => toastErr("加入排除项失败", e));
+  }
+
+  // 走：「跳过」、两条都关时的「开始使用」、加好以后的「开始使用」都进首页，同时记下这一页走过了。
+  // 记不下来（配置写不进去）不报：下次打开再出这一页，什么都没丢
+  async function leaveDf() {
+    if (state.leaving || defender.pending()) return;
+    const mark = api.put("/api/config", { defenderAsk: "done" }).catch(() => {});
+    const out = leave();
+    await mark;
+    await out;
   }
 
   function blockNotAgreed() {
@@ -469,6 +705,12 @@ export function mountWelcome({ el, info, onDone }) {
 
   nextBtn.addEventListener("click", async () => {
     if (state.saving || state.moving || state.leaving) return;
+    if (state.mode === "df") { // 排除项那一页：加好了、两条都关时是「开始使用」，不然是「加入排除项」；等系统确认时点了没反应
+      if (defender.pending()) return;
+      if (dfOk() || dfNone()) leaveDf();
+      else runDf();
+      return;
+    }
     if (state.mode === "move") {
       startMove();
       return;
@@ -484,13 +726,8 @@ export function mountWelcome({ el, info, onDone }) {
           state.relocate = check;
           state.targetDir = check.destDir || "D:\\MineDeck";
           state.mode = "move";
-          if (!reduced()) {
-            await play(page, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(-16px)" }], { dur: "--dur-page-out", ease: "--ease-in" });
-          }
-          renderMove();
-          if (!reduced()) {
-            play(page, [{ opacity: 0, transform: "translateX(16px)" }, { opacity: 1, transform: "none" }], { dur: "--dur-page-in", ease: "--ease-out" });
-          }
+          paintNav(); // 底下的键和页面一起换（主键换字、「不同意并退出」沉下去、「留在这里」浮上来）
+          await swapPage(renderMove);
           return;
         }
       } catch {
@@ -503,6 +740,12 @@ export function mountWelcome({ el, info, onDone }) {
   stayBtn.addEventListener("click", () => {
     if (state.mode !== "move" || state.moving || state.saving || state.leaving) return;
     finishSave(stayBtn);
+  });
+
+  // 排除项那一页的「跳过」：不加，进首页（等系统确认时、加好以后沉下去了，点不到）
+  skipBtn.addEventListener("click", () => {
+    if (state.mode !== "df" || dfLocked() || state.leaving) return;
+    leaveDf();
   });
 
   quitBtn.addEventListener("click", async () => {
@@ -526,6 +769,19 @@ export function mountWelcome({ el, info, onDone }) {
     });
   });
 
-  renderMain();
-  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("is-hide")));
+  // 进场：底下的键从下面浮上来（同向导）
+  const reveal = () => requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("is-hide")));
+  if (!df) {
+    renderMain();
+    reveal();
+    return;
+  }
+  // 直接停在排除项那一页（main.js 启动时判断要出）：先取回要加的几处；宿主给不出时不出，直接进首页（配置里照旧是 pending，下次打开再问）
+  state.mode = "df";
+  defender.targets().then(t => {
+    if (t.length < 2) { onDone(); return; }
+    state.dfTargets = t;
+    renderDf();
+    reveal();
+  });
 }

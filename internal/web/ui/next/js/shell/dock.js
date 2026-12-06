@@ -7,64 +7,11 @@
 import { appInfo } from "../core/data.js";
 import { esc, h } from "../core/dom.js";
 import { SHARED } from "../core/env.js";
-import { curve, ms, play, reduced } from "../core/motion.js";
+import { cancelTween, cancelTweens, easeFn, ms, play, reduced, tweenPx } from "../core/motion.js";
 import { current } from "../core/router.js";
 import { icon } from "../lib/icons.js";
 
-// ---------- 整像素补间（同草图 wizard.html 的 bezier / tweenPx，曲线和时长从 tokens.css 经 core/motion.js 读） ----------
-
-function bezier(x1, y1, x2, y2) {
-  const cx = 3 * x1;
-  const bx = 3 * (x2 - x1) - cx;
-  const ax = 1 - cx - bx;
-  const cy = 3 * y1;
-  const by = 3 * (y2 - y1) - cy;
-  const ay = 1 - cy - by;
-  const X = t => ((ax * t + bx) * t + cx) * t;
-  const Y = t => ((ay * t + by) * t + cy) * t;
-  const dX = t => (3 * ax * t + 2 * bx) * t + cx;
-  return x => {
-    let t = x;
-    for (let i = 0; i < 8; i++) {
-      const d = dX(t);
-      if (Math.abs(d) < 1e-6) break;
-      t -= (X(t) - x) / d;
-    }
-    return Y(Math.min(1, Math.max(0, t)));
-  };
-}
-
-const easeCache = new Map();
-function easeFn(tokenName) {
-  const raw = curve(tokenName);
-  if (easeCache.has(raw)) return easeCache.get(raw);
-  const m = /cubic-bezier\(\s*([\d.-]+)\s*,\s*([\d.-]+)\s*,\s*([\d.-]+)\s*,\s*([\d.-]+)\s*\)/.exec(raw);
-  const fn = m ? bezier(+m[1], +m[2], +m[3], +m[4]) : (x => x);
-  easeCache.set(raw, fn);
-  return fn;
-}
-
-const tweens = Object.create(null);
-function cancelTween(key) {
-  tweens[key] = (tweens[key] || 0) + 1;
-}
-function tweenPx(key, dur, ease, frame, done) {
-  const id = tweens[key] = (tweens[key] || 0) + 1;
-  if (reduced() || !(dur > 0)) {
-    frame(1);
-    if (done) done();
-    return;
-  }
-  const t0 = performance.now();
-  const tick = now => {
-    if (tweens[key] !== id) return;
-    const p = Math.min(1, (now - t0) / dur);
-    frame(ease(p));
-    if (p < 1) requestAnimationFrame(tick);
-    else if (done) done();
-  };
-  requestAnimationFrame(tick);
-}
+// 整像素补间（tweenPx、easeFn）在 core/motion.js：引导页底下的主键换字时也用它
 
 // ---------- 地址匹配 ----------
 
@@ -308,9 +255,7 @@ export function mountDock({ dock, wnav, pages }) {
 
   function cancelDotTweens() {
     cancelTween("dots");
-    for (const k of Object.keys(tweens)) {
-      if (k.startsWith("dotn")) cancelTween(k);
-    }
+    cancelTweens("dotn");
   }
 
   function paintDots(immediate) {
@@ -327,9 +272,7 @@ export function mountDock({ dock, wnav, pages }) {
     const interactive = typeof s.onSelect === "function";
 
     // 停掉上一次增减的补间，把正在缩回去还没移除的点救回来
-    for (const k of Object.keys(tweens)) {
-      if (k.startsWith("dotn")) cancelTween(k);
-    }
+    cancelTweens("dotn");
     for (const x of dotsEl.querySelectorAll(".wnav-dot.out")) {
       x.classList.remove("out");
       x.style.cssText = "";

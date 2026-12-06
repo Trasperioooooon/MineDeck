@@ -108,6 +108,7 @@ type configPatch struct {
 	Onboarded          *bool   `json:"onboarded"`
 	TosAccepted        *bool   `json:"tosAccepted"`
 	TosVersion         *int    `json:"tosVersion"`
+	DefenderAsk        *string `json:"defenderAsk"` // pending | done：首次引导的排除项那一页还没走 / 走过了（仅本机）
 	MinimizeToTray     *bool   `json:"minimizeToTray"`
 	AutoStart          *bool   `json:"autoStart"`
 	ListenLAN          *bool   `json:"listenLan"`
@@ -227,6 +228,7 @@ func (c *cat) appOps() {
 			"onboarded":          ops.Boolean("首次运行的引导已完成"),
 			"tosAccepted":        ops.Boolean("已同意用户协议与免责声明"),
 			"tosVersion":         ops.Integer("已同意的协议版本号"),
+			"defenderAsk":        ops.String("首次引导里「加入 Windows 安全中心排除项」那一页：pending（还没走，新用户同意协议时写）、done（走过了）；仅本机").OneOf(app.DefenderAskPending, app.DefenderAskDone),
 			"minimizeToTray":     ops.Boolean("关窗时最小化到托盘"),
 			"autoStart":          ops.Boolean("开机自动启动"),
 			"listenLan":          ops.Boolean("允许局域网访问（要先设访问密码，重启生效）"),
@@ -253,7 +255,7 @@ func (c *cat) appOps() {
 			if touchFrps && !caller.Local {
 				return nil, ops.Errorf(403, "自建 frps 设置仅支持在本机修改")
 			}
-			if (body.TosAccepted != nil || body.TosVersion != nil || body.Onboarded != nil) && !caller.Local {
+			if (body.TosAccepted != nil || body.TosVersion != nil || body.Onboarded != nil || body.DefenderAsk != nil) && !caller.Local {
 				return nil, ops.Errorf(403, "协议与首次使用设置仅支持在本机修改")
 			}
 			if body.FrpsTokenClear != nil && *body.FrpsTokenClear && body.FrpsToken != nil && strings.TrimSpace(*body.FrpsToken) != "" {
@@ -370,6 +372,9 @@ func (c *cat) appOps() {
 					if *body.TosAccepted {
 						c.TosVersion = app.CurrentTosVersion
 					}
+				}
+				if body.DefenderAsk != nil { // 取值在参数说明里限定了只能是 pending / done
+					c.DefenderAsk = *body.DefenderAsk
 				}
 				if body.MinimizeToTray != nil {
 					c.MinimizeToTray = *body.MinimizeToTray
