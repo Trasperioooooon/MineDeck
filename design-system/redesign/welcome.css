@@ -75,9 +75,10 @@
 .wl-pt .tl { flex-shrink: 0; }
 
 /* ---- 同意：吸在面板底部的一条（同向导第三步 EULA：52 高、圆角 18、开关在字的左边）；没同意就点主键时整条描红、晃一下、右边一句话 ---- */
-.wl-agree { flex: none; height: 52px; border-radius: 18px; padding: 0 20px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; font-size: 13px; line-height: 20px;
+/* 12-06：排除项那张的两条开关（.wl-tg）是同一个样子，选择器写在一起 */
+.wl-agree, .wl-tg { flex: none; height: 52px; border-radius: 18px; padding: 0 20px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; font-size: 13px; line-height: 20px;
             cursor: pointer; user-select: none; outline: none; background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); transition: box-shadow .2s; }
-.wl-agree:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
+.wl-agree:focus-visible, .wl-tg:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
 .wl-agree a { color: var(--accent-text); text-decoration: none; }
 .wl-agree a:hover { text-decoration: underline; }
 .wl-at { min-width: 0; }
@@ -88,8 +89,8 @@
 .wl-sw { width: 36px; height: 20px; border-radius: 10px; flex: none; position: relative; background: color-mix(in srgb, var(--text) 18%, transparent); transition: background .2s; }
 .wl-sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 8px; background: var(--text);
                 transition: transform .26s cubic-bezier(.3, .7, .2, 1), background .2s; }
-.wl-agree.on .wl-sw { background: var(--accent-solid); }
-.wl-agree.on .wl-sw::after { transform: translateX(16px); background: var(--on-accent); }
+.wl-agree.on .wl-sw, .wl-tg.on .wl-sw { background: var(--accent-solid); }
+.wl-agree.on .wl-sw::after, .wl-tg.on .wl-sw::after { transform: translateX(16px); background: var(--on-accent); }
 
 /* ---- 搬家那张（11-29 晚加）：同意以后、exe 在不合适的地方时出。面板同上（外 26 / 内边距 8），只放两样：
    一栏「当前位置 → 移动到」左右两格（字 18 + 6 + 框 40，框下一行 18 的小字），中间一个箭头；一条 52 高的移动三步（同同意条：圆角 18，字 13）。
@@ -124,6 +125,26 @@
 .wl-sep { width: 14px; height: 14px; flex: none; color: var(--faint); }
 .wl-sinfo { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 4px; color: var(--muted); cursor: default; }
 .wl-sinfo .ico { width: 15px; height: 15px; }
+/* ---- 排除项那张（12-06 加）：搬家那张后面（不用搬的存好以后、点了「留在这里」以后、搬完从新位置打开以后）。面板同上，只放三条：
+   两条开关（.wl-tg，同同意那条：52 高、圆角 18、开关在字的左边），右边淡的等宽字是要加的东西（放不下先省上级目录）；
+   一条状态（同移动的三步那条：52 高、圆角 18），锁图标加一句（同「设置 → 存储位置」排除项那一行的框），最右一颗说明图标。整页竖着居中（同搬家那张） ---- */
+.wl-tg .wl-at { flex: none; cursor: default; }
+.wl-dp { margin-left: auto; min-width: 0; display: flex; align-items: center; font-family: var(--mono); font-size: 12.5px; color: var(--muted); white-space: nowrap; cursor: default;
+         transition: opacity .2s; }
+.wl-dp .hd { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1000; }
+.wl-dp .tl { flex-shrink: 0; }
+.wl-dp i { font-style: normal; font-family: var(--font); color: var(--faint); }
+/* 开关关着：要加的东西先给人看（0.7）；等系统确认时、加好以后开关拨不动，开关本身淡到 0.45（暂时用不了） */
+.wl-tg:not(.on) .wl-dp { opacity: .7; }
+.wl-df.lock .wl-tg { cursor: default; }
+.wl-df.lock .wl-tg .wl-sw { opacity: .45; }
+.wl-dfs { gap: 8px; }
+.wl-dfi { width: 15px; height: 15px; flex: none; color: var(--muted); }
+.wl-dft { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-dfl { cursor: default; }
+.wl-dfl.warn { color: var(--warning-text); }
+.wl-dfm { color: var(--muted); }
+
 /* 移动的最后一步：盖一层「正在从新位置重新打开…」（草图里不能点回来，过一下进首页） */
 .wl-ov.wait { cursor: default; }
 .wl-ov .wl-ovs { width: 18px; height: 18px; color: var(--accent-text); margin: -2px 0 2px; }
