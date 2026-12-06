@@ -102,10 +102,11 @@ func (r *recorder) options(dir string) companion.Options {
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	// 等到了马上往下走，最多等 30 秒：机器很忙时 5 秒不够（12-06 起）
+	deadline := time.Now().Add(30 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatalf("等了 5 秒还没有：%s", what)
+			t.Fatalf("等了 30 秒还没有：%s", what)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -331,14 +332,16 @@ func TestBusyAndReconnectRules(t *testing.T) {
 
 // 心跳：MineDeck 每 2 秒（这里缩短了）发一次 PING；10 秒没收到模组的任何帧就断开重连；
 // MineDeck 不发 PING 时模组发 END（心跳超时）断开，MineDeck 重连。
+// 几个间隔都比真的短得多，彼此的比例照真的来；原来是 30/300/40/250 毫秒，机器忙时停上 250 毫秒就算心跳超时、断开重连
+// （12-06 本机压着 CPU 跑时挂过），12-06 起整体放大四倍。PONG 晚 20 毫秒不变：下面要看记下的往返时间。
 func TestHeartbeat(t *testing.T) {
-	m := startMod(t, companiontest.Options{StatusEvery: 30 * time.Millisecond, IdleTimeout: 300 * time.Millisecond, PongDelay: 20 * time.Millisecond})
+	m := startMod(t, companiontest.Options{StatusEvery: 120 * time.Millisecond, IdleTimeout: 1200 * time.Millisecond, PongDelay: 20 * time.Millisecond})
 	dir := t.TempDir()
 	writeCfg(t, dir, m.Port(), token)
 	rec := &recorder{}
 	c := companion.Start(companion.WithOptions(rec.options(dir), func(o *companion.Options) {
 		companion.FastRetry()(o)
-		companion.SetHeartbeat(o, 40*time.Millisecond, 250*time.Millisecond)
+		companion.SetHeartbeat(o, 160*time.Millisecond, time.Second)
 	}))
 	defer c.Stop("测完了")
 	waitFor(t, "连上", c.Live)
@@ -350,11 +353,11 @@ func TestHeartbeat(t *testing.T) {
 	if rtt := c.State().RTTMs; rtt < 10 {
 		t.Errorf("应记下心跳的往返时间（模组 20 毫秒后才回 PONG）：%v 毫秒", rtt)
 	}
-	time.Sleep(400 * time.Millisecond) // 一直有 PING：模组不会断开
+	time.Sleep(1600 * time.Millisecond) // 比模组的空闲时限（1.2 秒）长，一直有 PING：模组不会断开
 	if !c.Live() || m.Accepts() != 1 {
 		t.Fatalf("有心跳时不该断开：live=%v accepts=%d", c.Live(), m.Accepts())
 	}
-	// 模组不说话了（不发 STATUS、不回 PONG）：MineDeck 250 毫秒后断开重连
+	// 模组不说话了（不发 STATUS、不回 PONG）：MineDeck 1 秒后断开重连
 	m.SetSilent(true)
 	waitFor(t, "心跳超时", func() bool { _, _, _, d := rec.snapshot(); return len(d) == 1 })
 	m.SetSilent(false)
@@ -364,7 +367,7 @@ func TestHeartbeat(t *testing.T) {
 	}
 	waitFor(t, "重连", func() bool { return c.Live() && m.Accepts() == 2 })
 
-	// MineDeck 不发 PING：模组 300 毫秒后发 END（心跳超时）
+	// MineDeck 不发 PING：模组 1.2 秒后发 END（心跳超时）
 	rec2 := &recorder{}
 	c.Stop("换一个不发 PING 的")
 	c2 := companion.Start(companion.WithOptions(rec2.options(dir), func(o *companion.Options) {

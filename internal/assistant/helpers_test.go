@@ -365,7 +365,8 @@ func (f *fixture) open(who ops.Caller) string {
 // wait 等后台的这一轮跑完（不忙了，而且 cond 成立）。
 func (f *fixture) wait(id string, cond func(*View) bool) *View {
 	f.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	// 等到了马上往下走，最多等 30 秒：机器很忙时 5 秒不够（12-06 本机压着 CPU 跑时挂过）
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		v, err := f.as.Get(local, id)
 		if err != nil {
