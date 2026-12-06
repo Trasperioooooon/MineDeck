@@ -453,6 +453,13 @@ export async function mount(ctx, shell) {
     busyOp = true;
     busyLabel = snap.swapMode ? "更换中…" : (curGame && curProv !== prov ? `切换至${platIn(prov, " ", "")}…` : "创建中…");
     panel?.rerender();
+    // 迁移任务每查一轮都报一次在跑的那一步：字变了才刷主键（每轮都换一颗的话，转圈每轮从头转、悬停提示也被打掉）
+    const onMoveStep = step => {
+      const label = `${step}…`;
+      if (label === busyLabel) return;
+      busyLabel = label;
+      panel?.rerender();
+    };
 
     try {
       if (snap.swapMode && curGame && curProv === prov) {
@@ -466,10 +473,7 @@ export async function mount(ctx, shell) {
         });
         let snapRes = null;
         if (res && res.taskId) {
-          snapRes = await pollMoveTask(res.taskId, step => {
-            busyLabel = `${step}…`;
-            panel?.rerender();
-          });
+          snapRes = await pollMoveTask(res.taskId, onMoveStep);
         }
         await unbindOtherGameTunnels("platform");
         handleMoveWarnings(snapRes, voiceSkippedWhy);
@@ -492,10 +496,7 @@ export async function mount(ctx, shell) {
         const res = await ctx.api.post(`/api/tunnels/${encodeURIComponent(curGame.id)}/move`, payload);
         let snapRes = null;
         if (res && res.taskId) {
-          snapRes = await pollMoveTask(res.taskId, step => {
-            busyLabel = `${step}…`;
-            panel?.rerender();
-          });
+          snapRes = await pollMoveTask(res.taskId, onMoveStep);
         }
         await unbindOtherGameTunnels("platform");
         const extraNotes = [];
@@ -1129,6 +1130,11 @@ export async function mount(ctx, shell) {
         return null;
       },
       renderBound: (prov, pState) => renderBoundCard(prov, pState),
+      // 和 renderBoundCard 画不画出卡片同一个判断，只是不画（面板拿它决定刷新时就地换还是整块换）
+      hasBound: prov => {
+        const { game } = boundTunnelsOf(tunnels, inst.name);
+        return !!(game && normProv(game.provider) === prov);
+      },
       renderBarLeft: () => {
         const backBtn = h("button", {
           type: "button",
