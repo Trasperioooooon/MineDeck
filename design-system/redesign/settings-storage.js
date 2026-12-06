@@ -130,7 +130,7 @@
   let C = null, S = null;
   const norm = p => String(p || "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
   const sameDir = (a, b) => !!a && !!b && norm(a) === norm(b);
-  // 记着的那一组和现在要加的是不是同一组（不管先后，大小写、末尾反斜杠不算；同宿主的 samePaths）
+  // 记着的那一组和现在要加的是不是同一组（不管先后，大小写、末尾反斜杠不算；同宿主的 samePath 逐条比）
   const samePaths = (a, b) => a.every(p => b.some(x => sameDir(p, x))) && b.every(p => a.some(x => sameDir(p, x)));
   const join = (base, sub) => (base.endsWith("\\") ? base : base + "\\") + sub;
   // 草图参数 &def= 演示的没做成的几种（见开头）

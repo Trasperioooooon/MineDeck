@@ -4,7 +4,7 @@
 // 已接上：标题栏（含未保存关窗拦截）、底部胶囊与向导底栏（ctx.shell）、局域网整页缩放、窗口版冷启动画面、
 // 离开前拦弹窗、关窗确认弹窗、局域网登录框、防拖放另开小窗、全局悬停提示、条件未满足按钮、全局报错提示；
 // 首页、新建、导入、任务进度、详情页、全局设置、工具箱几页的路由，跟着胶囊装的 AI 助手抽屉，
-// 以及第一次打开的引导（没同意协议时不装胶囊、直接画引导页）。
+// 以及第一次打开的引导（没同意协议时不装胶囊、直接画引导页；引导里的排除项那一页还没走的，同意过也先停在那一页）。
 
 import { configure } from "./core/api.js";
 import { appInfo } from "./core/data.js";
@@ -14,6 +14,7 @@ import * as router from "./core/router.js";
 import { installHold } from "./kit/hold.js";
 import { installTip } from "./kit/tip.js";
 import { toastErr } from "./kit/toast.js";
+import { needsAsk as needsDefenderAsk } from "./parts/defender.js";
 import { installCloseAsk } from "./shell/close-ask.js";
 import { mountDock } from "./shell/dock.js";
 import { askLeave } from "./shell/guard.js";
@@ -145,7 +146,8 @@ function startApp() {
   });
 }
 
-async function showWelcome(info) {
+// df：直接停在引导页的排除项那一页（已经同意过协议、配置里记着那一页还没走，见 parts/defender.js 的 needsAsk）
+async function showWelcome(info, { df = false } = {}) {
   welcomeActive = true;
   try {
     const mod = await import("./pages/welcome/index.js");
@@ -157,6 +159,7 @@ async function showWelcome(info) {
     mod.mountWelcome({
       el: hostEl,
       info,
+      df,
       onDone: async () => {
         welcomeActive = false;
         hostEl.remove();
@@ -184,10 +187,15 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", e => {
 });
 
 // 程序信息：未完成引导或未同意新版协议时先出引导页（同意前不装胶囊、不上报窗口底色，保持零写入 B5-18）；
+// 同意过了、引导里的排除项那一页还没走（搬完从新位置重新打开以后、上次在那一页上关了窗口）的，直接出那一页（12-06）；
 // 其余情况或 401/断连直接起主路由，让首页与登录框接手。
 appInfo.refresh().then(info => {
   if (needsWelcome(info)) {
     showWelcome(info);
+    return;
+  }
+  if (needsDefenderAsk(info)) {
+    showWelcome(info, { df: true });
     return;
   }
   startApp();

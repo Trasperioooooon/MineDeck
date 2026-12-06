@@ -375,6 +375,85 @@
   cursor: default;
 }
 
+/* ---- 排除项那一页（12-06，草图 welcome.css 的 .wl-tg、.wl-dp、.wl-dfs）：面板同搬家那张，只放三条。
+   两条开关同同意条（52 高、圆角 18、开关在字的左边，只有开关本身能点），右边淡的等宽字是要加的东西（放不下先省上级目录）；
+   一条状态同移动的三步那条：锁图标加一句，最右一颗说明图标 ---- */
+.wl-tg {
+  flex: none;
+  height: var(--h-bar);
+  border-radius: var(--r-col);
+  padding: 0 var(--sp-20);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  user-select: none;
+  background: var(--col);
+}
+.wl-tg .wl-at {
+  flex: none;
+  cursor: default;
+}
+.wl-dp {
+  margin-left: auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: default;
+  transition: opacity var(--dur-state) var(--ease-std);
+}
+.wl-dp .hd {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1000;
+}
+.wl-dp .tl {
+  flex-shrink: 0;
+}
+.wl-dp i {
+  font-style: normal;
+  font-family: var(--font);
+  color: var(--faint);
+}
+/* 开关关着：要加的东西先给人看（0.7）；等系统确认时、加好以后开关拨不动，开关本身淡到 0.45（暂时用不了） */
+.wl-tg:not(.is-on) .wl-dp {
+  opacity: var(--op-dim);
+}
+.wl-df.is-lock .k-sw {
+  opacity: var(--op-disabled);
+  cursor: default;
+}
+.wl-dfs {
+  gap: var(--sp-8);
+}
+.wl-dfi {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--muted);
+}
+.wl-dft {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wl-dfl {
+  cursor: default;
+}
+.wl-dfl.is-warn {
+  color: var(--warning-text);
+}
+.wl-dfm {
+  color: var(--muted);
+}
+
 /* ---- 底部操作栏（760 对齐，无底部胶囊） ---- */
 .wl-nav {
   position: fixed;
@@ -448,6 +527,12 @@
 }
 .wl-b.is-busy {
   cursor: progress;
+}
+/* 主键里的字（换字时旧字淡掉、新字淡进来，键宽按整像素变） */
+.wl-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
 }
 .wl-pg.is-hide .wl-b {
   transform: translateY(180%);

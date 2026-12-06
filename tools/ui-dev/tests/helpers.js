@@ -23,6 +23,28 @@ function hostStub(dbl) {
   window.hostReady = () => { window.__host.push("hostReady"); window.__readyDepth = depth; };
 }
 
+// 窗口宿主的 Windows 安全中心排除项那两个函数（cmd/minedeck/defender_windows.go，测试里模拟）：hostDefenderTargets 回 targets；
+// hostDefenderExclusion(action, ...groups) 照宿主查参数（动作只认 add / remove，组只认 exe、frpc，撤销不分组，不对就抛错），
+// 记进 window.__def.calls（"add"、"add exe,frpc"、"remove"），busy 为 true 时回「上一次还没做完」。
+// 结果由用例交回去：直接调 window.__mdDefenderDone(结果)，或者 window.__def.finish(kind) 让仿真后端照宿主的规矩算出结果、改记录
+// （POST /__mock/defender，kind 不给是做成了）
+function defenderStub(targets) {
+  window.__def = { calls: [], busy: false, last: null };
+  window.hostDefenderTargets = async () => targets;
+  window.hostDefenderExclusion = async (action, ...groups) => {
+    if (action !== "add" && action !== "remove") throw new Error("不认识的动作");
+    if (groups.some(g => g !== "exe" && g !== "frpc") || (action === "remove" && groups.length)) throw new Error("组不对：" + groups.join(","));
+    window.__def.calls.push(groups.length ? `${action} ${groups.join(",")}` : action);
+    window.__def.last = { action, groups };
+    return window.__def.busy ? "busy" : "started";
+  };
+  window.__def.finish = async kind => {
+    const r = await fetch("/__mock/defender", { method: "POST", body: JSON.stringify({ ...window.__def.last, kind }) }).then(x => x.json());
+    window.__mdDefenderDone(r.data);
+    return r.data;
+  };
+}
+
 class Case {
   constructor(browser) {
     this.browser = browser;
@@ -44,6 +66,7 @@ class Case {
    *   theme   开之前记下的外观偏好（amh_theme），默认 dark；null 不写
    *   token   开之前记下的令牌（amh_token），默认 "mock"；null 不写（测不带令牌的情况）
    *   host    true 时模拟窗口版（注入宿主函数，见 hostStub）；dbl 是宿主给的双击间隔（毫秒），默认 500
+   *   defender  要加进排除项的几处（数组）：再注入排除项那两个宿主函数（见 defenderStub），要和 host 一起给才算窗口版
    *   boot    可选，注入 window.__MD_BOOT（窗口版冷启动编号）
    *   reducedMotion  可选，"reduce" | "no-preference"（模拟系统「减少动态」）
    *   path    默认 "/next/"；query 是查询串（"?theme=light"）
@@ -51,7 +74,7 @@ class Case {
    * 每次开都换一个全新的浏览器上下文。令牌和外观只在开之前写一次（页面里改了、清了再刷新，不会被刷回去）。
    */
   async open(hash = "#/", o = {}) {
-    const { theme = "dark", token = "mock", host = false, dbl = 500, boot = "", reducedMotion = undefined, path = "/next/", query = "", setup = null, viewport = VIEWPORT } = o;
+    const { theme = "dark", token = "mock", host = false, dbl = 500, defender = null, boot = "", reducedMotion = undefined, path = "/next/", query = "", setup = null, viewport = VIEWPORT } = o;
     await this.startMock();
     if (this.ctx) await this.ctx.close();
     const origin = new URL(this.mock.url).origin;
@@ -65,6 +88,7 @@ class Case {
       storageState: { cookies: [], origins: [{ origin, localStorage }] },
     });
     if (host) await this.ctx.addInitScript(hostStub, dbl);
+    if (defender) await this.ctx.addInitScript(defenderStub, defender);
     if (boot) await this.ctx.addInitScript(b => { window.__MD_BOOT = b; }, boot);
     if (setup) await setup(this.ctx);
     const page = this.page = await this.ctx.newPage();

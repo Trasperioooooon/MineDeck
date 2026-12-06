@@ -129,7 +129,7 @@ export function handOffLinks() {
 
 // ---- Windows 安全中心排除项（cmd/minedeck/defender_windows.go）----
 // 只有窗口版有：宿主 Bind 了 hostDefenderExclusion（加入 / 撤销，弹系统的管理员确认，结果过一会儿经 window.__mdDefenderDone 回来）
-// 和 hostDefenderTargets（要加的那几处）。两页共用的状态在 parts/defender.js，这里只管碰宿主。
+// 和 hostDefenderTargets（要加的那几处）。几页共用的状态在 parts/defender.js，这里只管碰宿主。
 
 /** 有没有排除项这一行：窗口版、宿主给了这两个函数（Mac 版和局域网的浏览器里没有）。 */
 export const hasDefender = isWindow && typeof window.hostDefenderExclusion === "function" && typeof window.hostDefenderTargets === "function";
@@ -142,9 +142,13 @@ export async function defenderTargets() {
   } catch { return []; }
 }
 
-/** 开始加入（"add"）或撤销（"remove"）：宿主马上回 "started"，上一次还没做完时回 "busy"（接着等上一次的结果）。动作不对时抛错。 */
-export async function defenderStart(action) {
-  return String(await window.hostDefenderExclusion(action));
+/**
+ * 开始加入（"add"）或撤销（"remove"）：宿主马上回 "started"，上一次还没做完时回 "busy"（接着等上一次的结果）。
+ * 加入时 groups 是要加的那几组（"exe" 程序本身、"frpc" 两个 frpc 文件夹；空 = 全部，路径由宿主定），一组一个参数交过去。
+ * 动作、组不对时抛错。
+ */
+export async function defenderStart(action, groups = []) {
+  return String(await window.hostDefenderExclusion(action, ...groups));
 }
 
 /** 结果回来时调 fn({ action, kind, paths, msg, detail })。只认最后一次交进来的 fn。 */

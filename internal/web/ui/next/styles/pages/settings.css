@@ -1723,8 +1723,13 @@
 .ss-ds.is-warn {
   color: var(--warning-text);
 }
-.ss-def-btn {
+.ss-def-btn,
+.ss-def-del {
   flex: none;
+}
+/* 只加了一部分时框里两颗（「加入…」「撤销…」，草图 settings-storage.css 的 .ss-btn + .ss-btn）：挨着，框里的 gap 8 收成 4 */
+.ss-def-del {
+  margin-left: calc(0px - var(--sp-4));
 }
 /* 从联机页隧道报错里的「加入排除项…」跳过来：框外一圈强调色亮两下（--ring-key：隔一道底色再一圈强调色；
    --dur-blink 1.2 秒，只动这一圈的透明度）。这一层盖住框的边框（inset -1），圆角同框 */
