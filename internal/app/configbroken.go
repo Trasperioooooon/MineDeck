@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"minedeck/internal/atomicfile"
@@ -22,15 +23,36 @@ var (
 	utf8BOM = []byte("\xef\xbb\xbf")
 	// brokenConfigNow 另存的文件名里的时间取哪个钟（测试里钉住）。
 	brokenConfigNow = time.Now
+	// configBroken 这次启动时 config.json 读不出来、照默认设置运行的情况（见 ConfigBroken）；别的情况是 nil。
+	configBroken atomic.Pointer[BrokenConfig]
 )
 
-// keepBrokenConfig 把读不出来的 config.json（orig 是读到的原样字节，why 是读不出来的原因）另存到旁边，日志里说清楚另存到了哪。
+// BrokenConfig 这次启动时 config.json 在、却读不出来（keepBrokenConfig 处理过的）。发布版里日志看不见，
+// 界面靠它在引导页和首页提示一句（GET /api/app 的 configBroken）。只记在内存里，下次启动读得出来就没有了。
+type BrokenConfig struct {
+	Kept   bool   `json:"kept"`             // 原文件另存成功了没有
+	KeptAs string `json:"keptAs,omitempty"` // 另存成的文件名（不带文件夹，和 config.json 在同一个文件夹里）；Kept 为真时才有
+}
+
+// ConfigBroken 这次启动时 config.json 读不出来、照默认设置运行的话，返回那时的情况和 true；文件不在、只有空白、
+// 读文件本身报错、读得出来的，返回 false。
+func ConfigBroken() (BrokenConfig, bool) {
+	if p := configBroken.Load(); p != nil {
+		return *p, true
+	}
+	return BrokenConfig{}, false
+}
+
+// keepBrokenConfig 把读不出来的 config.json（orig 是读到的原样字节，why 是读不出来的原因）另存到旁边，日志里说清楚另存到了哪，
+// 结果记进内存（ConfigBroken）。
 func keepBrokenConfig(orig []byte, why error) {
 	name, err := keepBrokenCopy(ConfigFile(), orig)
 	if err != nil {
+		configBroken.Store(&BrokenConfig{})
 		log.Printf("config.json 读不出来（%v），这次先按默认设置运行；原文件没能另存（%v），下次保存设置时会被盖掉", why, err)
 		return
 	}
+	configBroken.Store(&BrokenConfig{Kept: true, KeptAs: name})
 	log.Printf("config.json 读不出来（%v），这次先按默认设置运行。原文件已另存为 %s；下次保存设置时 config.json 会按默认设置重写，"+
 		"要用回原来的设置，先关掉 MineDeck，把 %s 改好以后改名成 config.json", why, name, name)
 }

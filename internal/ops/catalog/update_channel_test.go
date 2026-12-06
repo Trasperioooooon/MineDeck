@@ -113,3 +113,16 @@ func TestAppInfoStartupUpdateNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// config.json 读得出来（或者没有）时，app.info 不带 configBroken：只有这次启动时读不出来、照默认设置运行的才有
+// （有的时候带什么见 app 包的 TestConfigBrokenRemembered，这里只做转发）。
+func TestAppInfoNoConfigBrokenByDefault(t *testing.T) {
+	reg, _ := newCatalog(t)
+	v, err := reg.Do(context.Background(), ops.Caller{Source: ops.SrcUI, Local: true}, "app.info", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cb, ok := v.(map[string]any)["configBroken"]; ok {
+		t.Fatalf("config.json 读得出来时不该带 configBroken：%v", cb)
+	}
+}

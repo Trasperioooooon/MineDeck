@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -123,6 +124,99 @@ func TestBrokenConfigCopiesNotPiledUp(t *testing.T) {
 	got := brokenCopies(t)
 	if len(got) != 2 || got["config.json.broken-20261205-153012"] != string(first) || got["config.json.broken-20261205-153012-2"] != string(second) {
 		t.Fatalf("内容变了应另存新的一份、不盖掉前一份：%q", got)
+	}
+}
+
+// 界面上的提示（GET /api/app 的 configBroken）：读不出来、走了 keepBrokenConfig 的，这次运行里一直记着另存成了哪个文件，
+// 保存过设置也不清；下次启动读得出来就没有了。
+func TestConfigBrokenRemembered(t *testing.T) {
+	tempBase(t)
+	pinBrokenConfigTime(t)
+	writeConfigFile(t, []byte(`{"source": "auto",}`))
+	restart()
+	want := BrokenConfig{Kept: true, KeptAs: "config.json.broken-20261205-153012"}
+	if got, ok := ConfigBroken(); !ok || got != want {
+		t.Fatalf("读不出来时应记下另存成的文件：%+v %v", got, ok)
+	}
+	if b, err := json.Marshal(want); err != nil || string(b) != `{"kept":true,"keptAs":"config.json.broken-20261205-153012"}` {
+		t.Errorf("接口里的样子不对：%s %v", b, err)
+	}
+	if _, err := UpdateConfig(func(c *Config) error { c.TrayHinted = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := ConfigBroken(); !ok || got != want {
+		t.Errorf("保存过设置以后，这次运行里应照样记着：%+v %v", got, ok)
+	}
+	restart() // 刚才保存时 config.json 已按默认设置重写，读得出来
+	if got, ok := ConfigBroken(); ok {
+		t.Errorf("下次启动读得出来就不该再有：%+v", got)
+	}
+}
+
+// 另存没成功（这里是同一秒的名字全被占了）：照样记下读不出来，标明没另存。
+func TestConfigBrokenNotKeptRemembered(t *testing.T) {
+	tempBase(t)
+	logs := pinBrokenConfigTime(t)
+	const stem = "config.json.broken-20261205-153012"
+	for i := 1; i <= 100; i++ {
+		name := stem
+		if i > 1 {
+			name = fmt.Sprintf("%s-%d", stem, i)
+		}
+		if err := os.WriteFile(filepath.Join(Base, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeConfigFile(t, []byte(`{"source": "auto",}`))
+	restart()
+	if got, ok := ConfigBroken(); !ok || got != (BrokenConfig{}) {
+		t.Fatalf("没能另存时应记下读不出来、没另存：%+v %v", got, ok)
+	}
+	if b, err := json.Marshal(BrokenConfig{}); err != nil || string(b) != `{"kept":false}` {
+		t.Errorf("接口里的样子不对：%s %v", b, err)
+	}
+	if !strings.Contains(logs.String(), "原文件没能另存") {
+		t.Errorf("日志里应说没能另存：%q", logs.String())
+	}
+}
+
+// 文件不在、只有空白、读文件本身报错、读得出来的，都不提示；上一次启动记下的也要清掉。
+func TestConfigBrokenOnlyWhenKept(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T)
+	}{
+		{"文件不在", func(t *testing.T) {
+			if err := os.Remove(ConfigFile()); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"只有空白", func(t *testing.T) { writeConfigFile(t, []byte(" \r\n")) }},
+		{"读文件本身报错", func(t *testing.T) { // config.json 是个文件夹
+			if err := os.Remove(ConfigFile()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(ConfigFile(), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"读得出来（带 BOM）", func(t *testing.T) { writeConfigFile(t, append(append([]byte{}, utf8BOM...), sampleConfig(t)...)) }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tempBase(t)
+			pinBrokenConfigTime(t)
+			writeConfigFile(t, []byte("null"))
+			restart()
+			if _, ok := ConfigBroken(); !ok {
+				t.Fatal("前提：config.json 读不出来时应记着")
+			}
+			c.setup(t)
+			restart()
+			if got, ok := ConfigBroken(); ok {
+				t.Errorf("不该提示：%+v", got)
+			}
+		})
 	}
 }
 

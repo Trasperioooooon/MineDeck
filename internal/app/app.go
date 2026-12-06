@@ -258,6 +258,7 @@ func ConfigFile() string { return filepath.Join(Base, "config.json") }
 // 但先把原文件另存一份（见 keepBrokenConfig），不然这次运行一保存设置就把它整份盖掉了。
 // 记事本存的 UTF-8 可能带 BOM：去掉再读，不算读不出来。
 func loadConfig() {
+	configBroken.Store(nil) // 只有下面两处 keepBrokenConfig 会记上
 	b, err := os.ReadFile(ConfigFile())
 	if errors.Is(err, fs.ErrNotExist) {
 		return
