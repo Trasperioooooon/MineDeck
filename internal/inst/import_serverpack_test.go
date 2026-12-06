@@ -2,6 +2,7 @@ package inst
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -159,6 +160,33 @@ func TestApplyServerPackRejectsOutsideLevel(t *testing.T) {
 	err = applyServerPack(context.Background(), tk, len(createSteps), pack, CreateReq{Name: "bad", XmxMB: 6144, Port: 25572, EULA: true}, i)
 	if err == nil || !strings.Contains(err.Error(), "世界文件夹") {
 		t.Fatalf("应因为世界文件夹指到外面而失败：%v", err)
+	}
+}
+
+// 包里的 server.properties 用续行藏了一行越界的 level-name（2026-12-06 Carbon 复核 R4-1）：检查时两边都读不到它，
+// 原来放过去，按导入页改端口以后那一行露出来，服务端开服时把世界建到服务器文件夹外面。现在续行算写法有歧义，不要这个包。
+func TestApplyServerPackRejectsContinuedLevelName(t *testing.T) {
+	m, _ := importEnv(t)
+	for k, props := range []string{
+		"server-port=25565\\\nlevel-name:../../outside\n",
+		"level-name=foo\nserver-port=25565\\\nlevel-name:../../outside\n",
+	} {
+		pack, err := modpack.Parse(zipOf(t, map[string]string{
+			"variables.txt":     spcVariables,
+			"mods/a.jar":        "mod",
+			"server.properties": props,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := fmt.Sprintf("cont%d", k)
+		i, dir := installedForge(t, name, "25574")
+		tk, _ := m.Tasks.New("导入服务端", append(slices.Clone(createSteps), serverImportSteps[0]))
+		err = applyServerPack(context.Background(), tk, len(createSteps), pack, CreateReq{Name: name, XmxMB: 6144, Port: 25574, EULA: true}, i)
+		if err == nil || !strings.Contains(err.Error(), "世界文件夹") {
+			b, _ := os.ReadFile(filepath.Join(dir, "server.properties"))
+			t.Errorf("%q：应因为写法有歧义而失败：%v；服务端会读到 level-name=%q", props, err, JavaProps(b)["level-name"])
+		}
 	}
 }
 

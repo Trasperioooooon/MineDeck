@@ -150,6 +150,14 @@ func CheckLevelNameData(b []byte) (name string, ok bool) {
 	// MineDeck 自己读的时候只解了 Unicode 转义，别的转义还留着（服务端存盘时会给 ! # : = 前面加反斜杠）：
 	// 解完再比，名字里带感叹号的世界不至于被当成有歧义
 	mv = strings.TrimSpace(unescapeJava(mv))
+	// 有一行以没成对的反斜杠结尾（续行）也算：服务端把下一行接在这一行后面，别的开服工具改写这一行时下一行又露出来。
+	// 服务端存盘时值里的反斜杠是成对的，正常的文件不会有续行（2026-12-06 Carbon 复核 R4-1）
+	if HasContinuation(b) {
+		if jv == "" {
+			jv = mv
+		}
+		return jv + "（文件里有一行以反斜杠结尾、把下一行接了上去，写法有歧义）", false
+	}
 	if jv != mv {
 		if jv == "" {
 			jv = mv

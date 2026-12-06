@@ -267,6 +267,38 @@ func TestImportServerArchiveFailCleansUp(t *testing.T) {
 	}
 }
 
+// 现成服务端的 server.properties 用续行藏了一行越界的 level-name（2026-12-06 Carbon 复核 R4-1）：原来检查放过、
+// 按导入页改端口以后那一行露出来；现在续行算写法有歧义，不要这个包。
+func TestImportServerArchiveRejectsContinuedLevelName(t *testing.T) {
+	m, _ := importEnv(t)
+	for k, props := range []string{
+		"server-port=25565\\\nlevel-name:../../outside\n",
+		"level-name=foo\nserver-port=25565\\\nlevel-name:../../outside\n",
+	} {
+		pack, err := modpack.Parse(zipOf(t, map[string]string{
+			"server.properties":    props,
+			"paper-1.20.1-100.jar": paperJarBytes(t),
+			"eula.txt":             "eula=true\n",
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := fmt.Sprintf("续行%d", k)
+		id, err := m.importServerAsync(pack, CreateReq{Name: name, XmxMB: 2048, Port: 25575 + k, EULA: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := waitTask(t, m, id); !strings.Contains(s.Err, "世界文件夹") {
+			got := ""
+			if i, err := m.Get(name); err == nil {
+				b, _ := os.ReadFile(filepath.Join(i.Dir, "server.properties"))
+				got = JavaProps(b)["level-name"]
+			}
+			t.Errorf("%q：应因为写法有歧义而失败：%+v；服务端会读到 level-name=%q", props, s, got)
+		}
+	}
+}
+
 // 1.12–1.16.5 的服务端：和新建、接管一样加 log4shell 防护，下载官方的日志配置；压缩包里自带的那份不采用。
 func TestImportServerArchiveLog4j(t *testing.T) {
 	m, _ := importEnv(t)

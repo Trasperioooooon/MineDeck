@@ -40,9 +40,25 @@ func LoadProps(path string) (*Props, error) {
 }
 
 // ParseProps 解析一段 server.properties 文本（交接包读包里的端口这类「不落盘」的场景用）。
+//
+// 分行照服务端（java.util.Properties）的规矩：\n、\r\n、单独的 \r 都算换行；行尾没成对的反斜杠把下一行接上来，
+// 接起来的几行算一条（注释行不续）。这样读到的值和服务端一样，改这一项时被接上来的行跟着整条换掉。原来按 \n 一行行切，
+// 被接走的行在 MineDeck 这边是单独一行没有等号的字，改写时被改的那行行尾的反斜杠没了，它就露出来成了生效的一项，
+// 比如 level-name:../../别处（2026-12-06 Carbon 复核 R4-1）。
 func ParseProps(b []byte) *Props {
 	p := &Props{}
-	for _, line := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
+	lines := splitNaturalLines(string(b))
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		if jl := strings.TrimLeft(line, " \t\f"); jl != "" && jl[0] != '#' && jl[0] != '!' {
+			for endsWithOddBackslashes(line) && i+1 < len(lines) {
+				i++
+				line = line[:len(line)-1] + strings.TrimLeft(lines[i], " \t\f")
+			}
+			if endsWithOddBackslashes(line) { // 接到了文件末尾：服务端把这个反斜杠丢掉
+				line = line[:len(line)-1]
+			}
+		}
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "!") {
 			p.lines = append(p.lines, propLine{raw: line})
@@ -104,7 +120,13 @@ func (p *Props) bytes() []byte {
 		if l.isKV {
 			sb.WriteString(l.key)
 			sb.WriteString("=")
-			sb.WriteString(escapeUnicode(l.val))
+			// 行尾不能留一个没成对的反斜杠：那是续行，会把下一行接上来、藏起来。原文的「反斜杠加空白」去掉空白以后、
+			// 用 Unicode 转义写的反斜杠解开以后、调用方给的值本来这样，都会落到这里。去掉它，和服务端读到文件末尾落单的反斜杠一样
+			v := escapeUnicode(l.val)
+			if endsWithOddBackslashes(v) {
+				v = v[:len(v)-1]
+			}
+			sb.WriteString(v)
 		} else {
 			sb.WriteString(l.raw)
 		}
