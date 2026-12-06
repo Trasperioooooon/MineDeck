@@ -3,6 +3,32 @@
 
 const netUrl = name => `#/inst/${encodeURIComponent(name)}/net`;
 
+// 数右边那块（.np-vdet）整块淡出淡入了几次：swapItems 给它的子项 animate，同一拍里的算一次。
+// 开页以前 addInitScript 进去；window.__vdet 按先后记 { dir: "out" | "in", cls: 那一项的类名 }
+function countDetailSwaps() {
+  window.__vdet = [];
+  const orig = Element.prototype.animate;
+  let batch = "";
+  Element.prototype.animate = function (kf, opt) {
+    const p = this.parentElement;
+    if (p && p.classList.contains("np-vdet") && Array.isArray(kf) && kf[0]) {
+      const dir = Number(kf[0].opacity) === 1 ? "out" : "in";
+      if (batch !== dir) {
+        batch = dir;
+        window.__vdet.push({ dir, cls: this.className });
+        queueMicrotask(() => { batch = ""; });
+      }
+    }
+    return orig.call(this, kf, opt);
+  };
+}
+
+// 等下一轮页头的 3 秒轮询回来，再留一会儿给它触发的刷新（看它会不会再整块换一次）
+async function afterShellPoll(page) {
+  await page.waitForResponse(r => new URL(r.url()).pathname === "/api/instances", { timeout: 6000 });
+  await page.waitForTimeout(300);
+}
+
 module.exports = {
   "局域网广播开关、全局自建 frps 与老独立 frps 改用设置（B3-06/B3-07/C1）": async t => {
     await t.state({
@@ -135,10 +161,19 @@ module.exports = {
     await page.click('.nt-card-acts button:has-text("更换节点")');
     await page.waitForSelector(".np-nd");
     await page.click('.np-nd[data-node="17"]');
+    // 先把迁移请求拦住，看忙的样子：顶栏两头就地换，返回键灰着、主键写「更换中…」
+    let release;
+    const gate = new Promise(r => { release = r; });
+    await page.route("**/api/tunnels/*/move", async route => { await gate; await route.continue(); });
     await page.click('.nt-act-btn:has-text("确认更换")');
+    await t.until(async () => (await page.textContent(".nt-act-btn")).includes("更换中"), "主键写更换中");
+    t.ok(await page.locator(".nt-swap-left .k-btn-ico").isDisabled(), "忙的时候返回键灰着");
+    release();
     await page.waitForSelector(".k-toast");
     t.ok((await page.textContent(".k-toast")).includes("原隧道保持不变"), "迁移失败明确提示原隧道保持不变");
     t.ok(t.mock.state.tunnels.some(x => x.id === "tun-keep" && x.nodeId === 12), "后端原隧道未被删除");
+    await t.until(async () => !(await page.locator(".nt-swap-left .k-btn-ico").isDisabled()) && !(await page.locator(".nt-act-btn").isDisabled()),
+      "失败以后返回键和「确认更换」都恢复可点");
   },
 
   "C9 随迁语音隧道、动态语音端口（-1 同游戏端口）、old-platform-kept 告警与草图文案（三.2/三.12）": async t => {
@@ -593,5 +628,130 @@ module.exports = {
     t.ok(warnTxt.includes("未能移除旧隧道的本机记录"), "展示 old-local-kept 对象告警标题（阻塞-1）");
     t.ok(warnTxt.includes("游戏隧道已迁移成功，但语音隧道迁移失败"), "展示 voice-move-failed 对象告警标题（阻塞-1）");
     t.ok(warnTxt.includes("原 OpenFrp 语音隧道已停止并解除本机绑定"), "提示旧平台语音隧道已解绑并提醒重配（建议-17）");
+  },
+
+  "建隧道时节点列表就地不动、忙的样子照旧，右边整块只在换成已绑隧道卡时换一次（12-06 闪烁）": async t => {
+    // 节点多到能滚；搜「电信」藏掉镇江多线
+    const nodes = [
+      { id: 12, name: "宿迁电信", udp: true, comments: "推荐游戏联机", region: 1, bandwidth: 100, bandwidthMul: 1, portRange: [10000, 59999] },
+      { id: 17, name: "镇江多线", udp: true, region: 1, bandwidth: 50, bandwidthMul: 1 },
+      ...Array.from({ length: 24 }, (_, i) => ({ id: 100 + i, name: `测试电信 ${i + 1}`, udp: true, region: 1, bandwidth: 50, bandwidthMul: 1 })),
+    ];
+    await t.state({ accounts: { openfrp: { state: "connected", nodes } }, tunnels: [] });
+    const page = await t.open(netUrl("生存服 · 朋友"), { setup: ctx => ctx.addInitScript(countDetailSwaps) });
+    await page.click('.np-vcard[data-via="openfrp"]');
+    await page.waitForSelector('.np-nd[data-node="17"]');
+    await page.fill(".np-nsearch input", "电信");
+    await t.until(async () => (await page.locator('.np-nd[data-node="17"]').count()) === 0, "搜索生效");
+    await t.until(() => page.evaluate(() => !document.querySelector(".np-nlist").getAnimations({ subtree: true }).length), "列表换完");
+    await page.click('.np-nd[data-node="12"]');
+    await t.until(async () => (await page.locator(".nt-act-btn").getAttribute("aria-disabled")) !== "true", "选完节点建隧道按钮亮起");
+
+    const before = await page.evaluate(() => {
+      const wrap = document.querySelector(".np-nwrap");
+      wrap.scrollTop = 120;
+      document.querySelector(".np-nlist").__keep = 1;
+      document.querySelector(".np-nsearch input").__keep = 1;
+      window.__vdet = [];
+      return { top: wrap.scrollTop, canScroll: wrap.scrollHeight > wrap.clientHeight };
+    });
+    t.ok(before.canScroll && before.top > 0, "节点列表要能滚，才看得出滚动位置保没保住");
+
+    await t.state({ accounts: { openfrp: { writeDelay: 1500 } } }); // 让新建慢一点，看得到忙的样子
+    await page.click(".nt-act-btn");
+    await t.until(async () => (await page.textContent(".nt-act-btn")).includes("创建中"), "主键转圈写创建中");
+    const busy = await page.evaluate(() => ({
+      btnOff: document.querySelector(".nt-act-btn").disabled,
+      sameList: document.querySelector(".np-nlist")?.__keep === 1,
+      sameSearch: document.querySelector(".np-nsearch input")?.__keep === 1,
+      q: document.querySelector(".np-nsearch input")?.value,
+      top: document.querySelector(".np-nwrap")?.scrollTop,
+      swaps: window.__vdet.length,
+    }));
+    t.eq(busy, { btnOff: true, sameList: true, sameSearch: true, q: "电信", top: before.top, swaps: 0 },
+      "忙的时候只换顶栏的按钮：节点列表、搜索框、滚动位置原样，右边没有整块换");
+
+    await page.waitForSelector(".nt-bound .nt-card");
+    await afterShellPoll(page);
+    t.eq(await page.evaluate(() => window.__vdet), [{ dir: "out", cls: "np-panel" }, { dir: "in", cls: "nt-bound-wrap" }],
+      "从点「新建隧道」到建好，右边整块只换一次：节点列表换成已绑隧道卡");
+  },
+
+  "跨平台切换时任务一步一步走，右边就地换（列表、搜索框的字和焦点都在），换成已绑隧道卡时整块换一次（12-06 闪烁）": async t => {
+    await t.state({
+      accounts: { openfrp: { state: "connected" }, natfrp: { state: "connected" } },
+      tunnels: [{
+        id: "tun-nf-game", provider: "natfrp", name: "surv_nf", platformName: "surv_nf", proxyId: "700088", nodeId: 9, nodeName: "某樱花节点",
+        boundInstance: "生存服 · 朋友", purpose: "game", running: true, online: true, publicAddr: "frp-x.natfrp.cloud:12345", autoStart: false,
+      }],
+    });
+    // 仿真的迁移一建就结束、隧道当场换好；真的要一步一步走。这里让任务前 6 轮查询回「还在跑」，
+    // 这期间 /api/tunnels 回迁移前的样子，任务结束那一轮才放开
+    let lastTunnels = "";
+    let hold = false;
+    let polls = 0;
+    const page = await t.open(netUrl("生存服 · 朋友"), {
+      setup: async ctx => {
+        await ctx.addInitScript(countDetailSwaps);
+        await ctx.route("**/api/tunnels", async route => {
+          if (route.request().method() !== "GET") return route.continue();
+          if (hold && lastTunnels) return route.fulfill({ status: 200, contentType: "application/json; charset=utf-8", body: lastTunnels });
+          const resp = await route.fetch();
+          lastTunnels = await resp.text();
+          return route.fulfill({ status: resp.status(), contentType: "application/json; charset=utf-8", body: lastTunnels });
+        });
+        await ctx.route("**/api/tasks/task-tunnel-move-*", async route => {
+          const resp = await route.fetch();
+          const body = await resp.json();
+          polls++;
+          if (polls <= 6) {
+            const at = Math.floor((polls - 1) / 2);
+            body.data.steps = body.data.steps.map((s, i) => ({ ...s, status: i < at ? "done" : i === at ? "running" : "pending" }));
+            body.data.ended = false;
+          } else {
+            hold = false;
+          }
+          return route.fulfill({ status: resp.status(), contentType: "application/json; charset=utf-8", body: JSON.stringify(body) });
+        });
+      },
+    });
+    await page.waitForSelector(".nt-bound .nt-card");
+    await page.click('.np-vcard[data-via="openfrp"]');
+    await page.waitForSelector('.np-nd[data-node="17"]');
+    await page.fill(".np-nsearch input", "宿迁");
+    await t.until(async () => (await page.locator('.np-nd[data-node="17"]').count()) === 0, "搜索生效");
+    await page.click('.np-nd[data-node="12"]');
+    await t.until(async () => (await page.locator(".nt-act-btn").getAttribute("aria-disabled")) !== "true", "选完节点切换按钮亮起");
+    t.ok((await page.textContent(".nt-act-btn")).includes("切换至"), "已绑在樱花穿透，OpenFrp 这边主键写切换至");
+    await page.evaluate(() => {
+      document.querySelector(".np-nlist").__keep = 1;
+      document.querySelector(".np-nsearch input").__keep = 1;
+      window.__vdet = [];
+    });
+
+    hold = true;
+    await page.click(".nt-act-btn");
+    await page.focus(".np-nsearch input");
+    // 第二步的字出来，说明点了以后又就地刷过几次
+    await t.until(async () => (await page.textContent(".nt-act-btn")).includes("启动并验证连接"), "主键跟着任务走到第二步");
+    const busy = await page.evaluate(() => {
+      const inp = document.querySelector(".np-nsearch input");
+      return {
+        btnOff: document.querySelector(".nt-act-btn").disabled,
+        sameList: document.querySelector(".np-nlist")?.__keep === 1,
+        sameSearch: inp?.__keep === 1,
+        q: inp?.value,
+        focused: document.activeElement === inp,
+        swaps: window.__vdet.length,
+      };
+    });
+    t.eq(busy, { btnOff: true, sameList: true, sameSearch: true, q: "宿迁", focused: true, swaps: 0 },
+      "任务每走一步只换顶栏的按钮：节点列表、搜索框的字和焦点原样，右边没有整块换");
+
+    await page.waitForSelector(".nt-bound .nt-card", { timeout: 8000 });
+    t.ok((await page.textContent(".nt-node-tag")).includes("#12"), "切过去以后是 OpenFrp #12 的已绑隧道卡");
+    await afterShellPoll(page);
+    t.eq(await page.evaluate(() => window.__vdet), [{ dir: "out", cls: "np-panel" }, { dir: "in", cls: "nt-bound-wrap" }],
+      "从点「切换至 OpenFrp」到切好，右边整块只换一次：节点列表换成已绑隧道卡");
   },
 };

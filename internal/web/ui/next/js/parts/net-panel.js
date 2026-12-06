@@ -118,6 +118,7 @@ function formatVlanTip(name) {
  *   via?: "lan"|"openfrp"|"natfrp", frpsOn?: boolean, remotePort?: string,
  *   currentNodeId?: number, swapMode?: boolean,
  *   renderBound?: (prov, state) => Node|null,
+ *   hasBound?: (prov) => boolean,  // renderBound 会不会画出东西，不画；rerender() 靠它判断视图换没换，没给就照旧整块换
  *   onToggleLanBroadcast?: (on) => void|Promise<void>,
  *   onSaveFrps?: ({frpsOn, remotePort}) => void|Promise<void>,
  *   onOpenSettings?: () => void,
@@ -174,6 +175,8 @@ export function createNetPanel(opts = {}) {
   let activeSliders = [];
   let activeSegs = [];
   let detailRefs = {};
+  let detailKey = ""; // 右边已经换上的是哪一种视图（viewKey）
+  let detailSwap = null; // 整块换正在淡出、新内容还没换上时是那一次的记号，换上了就清掉
 
   function clearDetailHelpers() {
     for (const sc of activeScrolls) sc.destroy();
@@ -1248,9 +1251,8 @@ export function createNetPanel(opts = {}) {
       publicGame: st.publicGame,
     });
 
-    const leftSlot = st.swapMode && typeof opts.renderBarLeft === "function"
-      ? opts.renderBarLeft(prov, snapOf())
-      : (seg ? seg.el : null);
+    const swapLeft = st.swapMode && typeof opts.renderBarLeft === "function";
+    let leftSlot = swapLeft ? opts.renderBarLeft(prov, snapOf()) : (seg ? seg.el : null);
 
     let rightSlot = null;
     let refreshBarRight = null;
@@ -1264,9 +1266,20 @@ export function createNetPanel(opts = {}) {
       };
       refreshBarRight();
     }
+    // rerender() 还是这一页时只换顶栏两头（宿主那边忙了、字变了），节点列表、滚动位置、搜索框和焦点都不动
+    const refreshBar = () => {
+      if (swapLeft && leftSlot) {
+        const next = opts.renderBarLeft(prov, snapOf());
+        if (next) {
+          leftSlot.replaceWith(next);
+          leftSlot = next;
+        }
+      }
+      if (refreshBarRight) refreshBarRight();
+    };
 
     const nbodyEl = h("div", { class: "np-nbody" });
-    detailRefs = { msgEl, searchInp, refreshBtn, nbodyEl, refreshBarRight };
+    detailRefs = { msgEl, searchInp, refreshBtn, nbodyEl, refreshBarRight, refreshBar };
     nbodyEl.replaceChildren(buildNodeBody(prov));
 
     return h("div", { class: "np-panel" },
@@ -1281,13 +1294,27 @@ export function createNetPanel(opts = {}) {
     );
   }
 
+  // 详情页「联机」不在换节点时，这个平台上绑着隧道的话右边是宿主画的已绑隧道卡
+  const boundSlot = () => mode === "manage" && !st.swapMode && typeof opts.renderBound === "function";
+
+  // 右边是哪一种视图。rerender() 拿它和已经换上的比：同一种就地换，换了才整块淡出淡入
+  function viewKey(bound) {
+    const v = effectiveVia();
+    if (v === "lan") return "lan";
+    if (bound) return `bound:${v}`;
+    if (!st.local) return "readonly";
+    if (st.accounts[v]?.state !== "connected") return `auth:${v}`;
+    return `list:${v}:${st.swapMode ? "swap" : "pick"}`;
+  }
+
   function buildDetailNode() {
     const v = effectiveVia();
+    const bound = v !== "lan" && boundSlot()
+      ? opts.renderBound(v, { accounts: st.accounts, overviews: st.overviews })
+      : null;
+    detailKey = viewKey(!!bound);
     if (v === "lan") return buildLanSplit();
-    if (mode === "manage" && !st.swapMode && typeof opts.renderBound === "function") {
-      const bound = opts.renderBound(v, { accounts: st.accounts, overviews: st.overviews });
-      if (bound) return bound;
-    }
+    if (bound) return bound;
     if (!st.local) return buildLanReadOnlyView();
     const acct = st.accounts[v] || { state: "none" };
     if (acct.state !== "connected") {
@@ -1298,10 +1325,13 @@ export function createNetPanel(opts = {}) {
 
   function renderDetail(dir = 0, axis = "x") {
     if (destroyed) return;
+    const tok = {};
+    detailSwap = tok;
     swapItems(vdetEl, el => {
+      detailSwap = null;
       clearDetailHelpers();
       el.replaceChildren(buildDetailNode());
-    }, { dir, axis });
+    }, { dir, axis }).then(() => { if (detailSwap === tok) detailSwap = null; });
   }
 
   // ---- 数据加载 ----
@@ -1650,7 +1680,17 @@ export function createNetPanel(opts = {}) {
     rerender() {
       if (destroyed) return;
       paintViaMeta();
-      renderDetail(0, "y");
+      // 整块换还在淡出：换上去的时候照那时的状态现画，不再换一次（再换会把淡了一半的打回去重淡，看着就是闪）
+      if (detailSwap) return;
+      const key = viewKey(boundSlot() && !!opts.hasBound?.(effectiveVia()));
+      if (key === detailKey && key.startsWith("list:")) {
+        detailRefs.refreshBar?.();
+      } else if (key === detailKey && key.startsWith("bound:")) {
+        clearDetailHelpers();
+        vdetEl.replaceChildren(buildDetailNode());
+      } else {
+        renderDetail(0, "y");
+      }
     },
     getState() {
       return {

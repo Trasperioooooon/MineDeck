@@ -1129,6 +1129,11 @@ export async function mount(ctx, shell) {
         return null;
       },
       renderBound: (prov, pState) => renderBoundCard(prov, pState),
+      // 和 renderBoundCard 画不画出卡片同一个判断，只是不画（面板拿它决定刷新时就地换还是整块换）
+      hasBound: prov => {
+        const { game } = boundTunnelsOf(tunnels, inst.name);
+        return !!(game && normProv(game.provider) === prov);
+      },
       renderBarLeft: () => {
         const backBtn = h("button", {
           type: "button",
