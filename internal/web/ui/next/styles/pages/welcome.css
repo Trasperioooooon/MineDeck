@@ -156,6 +156,11 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   column-gap: var(--sp-16);
+  row-gap: var(--gap-label);
+}
+/* config.json 读不出来：两格下面一行，横跨两列，样子同搬家那张框下的提醒（.wl-nt.is-warn） */
+.wl-cfg {
+  grid-column: 1 / -1;
 }
 .wl-f {
   display: flex;

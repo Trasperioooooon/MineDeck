@@ -195,6 +195,7 @@ function newState(ui) {
     releases: [{ tag: "v2.8.3" }, { tag: "v2.9.0-beta.1", prerelease: true }, { tag: "v2.9.0-beta.2", prerelease: true }],
     updateFail: "",
     startupUpdate: null,
+    configBroken: null, // 这次「启动」时 config.json 读不出来（同 app.ConfigBroken）：{ kept, keptAs? }；/__mock/state 的 configBroken 改，null 是读得出来
     heldReqs: [], // 界面测试：当前被 holdReq 扣住的请求 [{ id, method, path, body }]
     lanSet: false, // 是否已设局域网访问密码（同 web：密码只写不读，/api/app 只给 lanSet）
     lanActive: false, // 这次「启动」是否已监听在局域网上：改 listenLan 不变（真机要重启），/__mock/state 的 listenLan 模拟重启后
@@ -3757,6 +3758,7 @@ function handler(state, ui, portOf) {
       if ("updateChannel" in b) { if (b.updateChannel) state.config.updateChannel = b.updateChannel; else delete state.config.updateChannel; } // 空 = 没选过
       if ("updateFail" in b) state.updateFail = String(b.updateFail || ""); // 检查更新报这句错（502），空串还原
       if ("startupUpdate" in b) state.startupUpdate = b.startupUpdate || null; // 启动后台查到的新版本通知 {tag, notes?, prerelease?, channel}
+      if ("configBroken" in b) state.configBroken = b.configBroken || null; // config.json 读不出来：{ kept: true, keptAs: "config.json.broken-…" } 或 { kept: false }，null 还原
       if ("holdReq" in b) { // 界面测试：按 "METHOD /path" 或 { method, path, body?, once? } 扣住匹配的请求，null 清规则并全部放行
         if (!b.holdReq) { holdRules = []; await releaseHeld(true); }
         else holdRules = (Array.isArray(b.holdReq) ? b.holdReq : [b.holdReq]).map(normalizeHoldRule);
@@ -3868,7 +3870,7 @@ function handler(state, ui, portOf) {
       if (p === "/api/app") {
         const baseDir = state.base || "D:\\MineDeck";
         const baseSep = /[\\/]$/.test(baseDir) ? baseDir : baseDir + "\\";
-        return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), base: baseDir, ramMb: state.stage3.ramMb, availRamMb: state.stage3.availMb, port: portOf(), serversRoot: state.stage3.serversRoot || state.config.serversDir || (baseSep + "servers"), backupsRoot: state.config.backupsDir || (baseSep + "backups"), config: stage3PublicCfg(state, publicCfg(state)), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, hadConfigOnStart: state.stage5 ? state.stage5.hadConfigOnStart : true, tosVersion: state.config.tosVersion ?? 2, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, frpsTokenSet: !!(state.stage5 && state.stage5.frpsToken) && !(state.stage5 && state.stage5.frpsTokenBroken), frpsTokenBroken: !!(state.stage5 && state.stage5.frpsTokenBroken), autoStart: state.autoStart, ips: (state.stage5 && Array.isArray(state.stage5.ips)) ? state.stage5.ips : ["172.22.48.1", "192.168.1.23", "10.0.0.5"], lanIps: state.stage3.lanIps, vlans: state.stage3.vlans });
+        return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), ...(state.configBroken ? { configBroken: state.configBroken } : {}), base: baseDir, ramMb: state.stage3.ramMb, availRamMb: state.stage3.availMb, port: portOf(), serversRoot: state.stage3.serversRoot || state.config.serversDir || (baseSep + "servers"), backupsRoot: state.config.backupsDir || (baseSep + "backups"), config: stage3PublicCfg(state, publicCfg(state)), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, hadConfigOnStart: state.stage5 ? state.stage5.hadConfigOnStart : true, tosVersion: state.config.tosVersion ?? 2, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, frpsTokenSet: !!(state.stage5 && state.stage5.frpsToken) && !(state.stage5 && state.stage5.frpsTokenBroken), frpsTokenBroken: !!(state.stage5 && state.stage5.frpsTokenBroken), autoStart: state.autoStart, ips: (state.stage5 && Array.isArray(state.stage5.ips)) ? state.stage5.ips : ["172.22.48.1", "192.168.1.23", "10.0.0.5"], lanIps: state.stage3.lanIps, vlans: state.stage3.vlans });
       }
       if (p === "/api/bg") return ok(res, { images: (state.stage5 && state.stage5.bgImages) || [] });
       if (p === "/api/ops/log") {

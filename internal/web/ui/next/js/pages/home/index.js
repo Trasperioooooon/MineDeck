@@ -49,6 +49,7 @@ export function mount(ctx) {
   let leftovers = [];
   let tunnels = [];
   let local = true;
+  let configBroken = (appInfo.value && appInfo.value.configBroken) || null; // 这次启动时 config.json 读不出来（提示胶囊里一条）
   let lanIP = pickLanIP(appInfo.value && appInfo.value.ips);
   let mode = getMode();
   let pins = getPins();
@@ -449,10 +450,10 @@ export function mount(ctx) {
 
   function paint() {
     // 1) 提示胶囊与浮层签名（空首页与正常首页均生效）
-    const noticesSig = JSON.stringify({ tasks, leftovers, duplicates, local });
+    const noticesSig = JSON.stringify({ tasks, leftovers, duplicates, local, configBroken });
     if (noticesSig !== lastNoticesSig) {
       lastNoticesSig = noticesSig;
-      notices.update({ tasks, leftovers, duplicates, local });
+      notices.update({ tasks, leftovers, duplicates, local, configBroken });
     }
 
     if (viewKind === "loading" || viewKind === "error") return;
@@ -578,10 +579,13 @@ export function mount(ctx) {
     paint();
   }
 
-  // 订阅程序信息以实时更新局域网 IP
+  // 订阅程序信息以实时更新局域网 IP，和 config.json 读不出来的那条提示（局域网里打开时 /api/app 可能比首页晚到）
   ctx.sub(appInfo, info => {
     const nextIP = pickLanIP(info && info.ips);
-    if (nextIP !== lanIP) {
+    const nextCfg = (info && info.configBroken) || null;
+    const cfgChanged = JSON.stringify(nextCfg) !== JSON.stringify(configBroken);
+    configBroken = nextCfg;
+    if (nextIP !== lanIP || cfgChanged) {
       lanIP = nextIP;
       if (firstLoaded) paint();
     }

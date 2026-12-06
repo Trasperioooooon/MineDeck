@@ -1,4 +1,5 @@
-// 顶部提示胶囊与三栏浮层（B2-07）：后台任务（干净室实现）、未建完的文件夹、因重名未列出的文件夹。
+// 顶部提示胶囊与三栏浮层（B2-07）：后台任务（干净室实现）、未建完的文件夹、因重名未列出的文件夹；
+// 12-06 加了最上面一栏「全局设置」：这次启动时 config.json 读不出来（/api/app 的 configBroken，草图 home.html 的 CFGB）。
 // 严格依据 design-system/redesign/home.html（第 792–959 行）与 docs/设计与参考/API.md 独立编写。
 
 import { isLeft } from "../../core/api.js";
@@ -10,6 +11,7 @@ import { attachVScroll } from "../../kit/scroll.js";
 import { removeRow, swapEl } from "../../kit/swap.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import { configBrokenText } from "../../parts/config-broken.js";
 import { viewH, viewW, zoomK } from "./util.js";
 
 const LEFTOVER_TIP = "创建过程中断而残留的文件夹（如程序关闭、崩溃、断电或失败后未清理）。\n已接管或手动放入的文件夹不会列出，也不会自动删除。";
@@ -105,8 +107,8 @@ function foldLabel(runCount, lookCount, done) {
   return `${lead}${done.length} 个已结束的任务（${parts.join("，")}）`;
 }
 
-function buildPillHTML({ run, look, done, leftovers, duplicates }) {
-  const need = look.length + leftovers.length + duplicates.length;
+function buildPillHTML({ run, look, done, leftovers, duplicates, cfg }) {
+  const need = look.length + leftovers.length + duplicates.length + (cfg ? 1 : 0);
   const parts = [];
   if (run.length) parts.push(`<span class="hm-nseg is-run">${icon("spinner")}${run.length} 个任务进行中</span>`);
   if (need) parts.push(`<span class="hm-nseg is-need">${icon("warn")}${need} 项待处理</span>`);
@@ -125,7 +127,8 @@ function hasBlockingDialog() {
 /** 创建首页提示胶囊与三栏浮层控制器。 */
 export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
   const dismissed = new Set();
-  let state = { tasks: [], leftovers: [], duplicates: [], local: true };
+  let cfgHidden = false; // config.json 那一条点过 ×（同收起任务，只记在这次打开的首页里）
+  let state = { tasks: [], leftovers: [], duplicates: [], local: true, configBroken: null };
   let pill = null;
   let panel = null;
   let vscroll = null;
@@ -145,11 +148,12 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
       ...groups,
       leftovers: Array.isArray(state.leftovers) ? state.leftovers : [],
       duplicates: Array.isArray(state.duplicates) ? state.duplicates : [],
+      cfg: cfgHidden ? null : configBrokenText(state.configBroken, "hm-mono"),
     };
   }
 
   function totalCount(data) {
-    return data.run.length + data.look.length + data.done.length + data.leftovers.length + data.duplicates.length;
+    return data.run.length + data.look.length + data.done.length + data.leftovers.length + data.duplicates.length + (data.cfg ? 1 : 0);
   }
 
   function placePanel() {
@@ -255,6 +259,25 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
     if (vscroll) vscroll.paint();
   }
 
+  /** 收起 config.json 那一条：整栏往右划掉（同收起任务，栏间 8）；没别的事了就连浮层带胶囊一起收掉。 */
+  async function handleHideCfg() {
+    if (!panel) return;
+    const col = panel.querySelector(".hm-ncol-cfg");
+    if (!col || col.dataset.removing === "1") return;
+    col.dataset.removing = "1";
+    cfgHidden = true;
+    const data = computed();
+    if (totalCount(data) === 0) {
+      closePanel();
+      updatePillContent(data);
+      return;
+    }
+    updatePillContent(data);
+    lastBodySig = bodySig(data);
+    await removeRow(col, { slide: 32, gap: 8 });
+    if (vscroll) vscroll.paint();
+  }
+
   function buildFoldButton(data) {
     const btn = h("button", {
       type: "button",
@@ -350,6 +373,7 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
   /** 浮层的结构：这些变了才重画浮层；进行中任务第二行的字（正在下的那一项）不算，轮询时就地改。 */
   function bodySig(data) {
     return JSON.stringify([
+      data.cfg,
       foldOpen,
       data.run.map(t => [t.id, t.title]),
       data.look.map(t => [t.id, t.title, t.state, t.tone, t.go, t.canHide]),
@@ -377,6 +401,30 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
   function renderPanelBody(listEl, data) {
     lastBodySig = bodySig(data);
     const cols = [];
+    if (data.cfg) {
+      const cb = data.cfg;
+      cols.push(h("div", { class: "hm-ncol hm-ncol-cfg" },
+        h("h3", { class: "hm-ncol-h" },
+          document.createTextNode("全局设置"),
+          h("span", { class: "hm-ncol-info", "data-tip": cb.tip, "aria-label": cb.tip, html: icon("info") }),
+        ),
+        h("div", { class: "hm-nrow" },
+          h("div", { class: "hm-nrow-m" },
+            h("div", { class: "hm-nrow-t", html: cb.head }),
+            h("div", { class: `hm-nrow-s is-${cb.tone}`, html: `<i aria-hidden="true"></i>${cb.sub}` }),
+          ),
+          h("button", {
+            type: "button",
+            class: "k-btn-ico",
+            "data-hide-cfg": "",
+            "aria-label": "收起此提示",
+            "data-tip": "收起此提示",
+            html: icon("x"),
+            onclick: () => handleHideCfg(),
+          }),
+        ),
+      ));
+    }
     if (data.run.length || data.look.length || data.done.length) {
       const col = h("div", { class: "hm-ncol hm-ncol-tasks" },
         h("h3", { class: "hm-ncol-h", text: "后台任务" }),

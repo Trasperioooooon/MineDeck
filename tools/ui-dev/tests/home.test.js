@@ -903,4 +903,75 @@ module.exports = {
     t.ok(src && src.includes("/icon?v=") && src.includes("token="), "首页图标地址应携带版本参数与本机鉴权 token：" + src);
     t.eq(await page.locator('.hm-lc[data-inst="机械动力整合包"] .px-avatar.is-icon img').count(), 0, "无图标的服务器仍用默认像素头像");
   },
+
+  "config.json 读不出来：提示胶囊算一项，浮层最上面一栏「全局设置」（另存了 / 没能另存），× 收起；只剩这一条时连胶囊一起收掉，回到首页又出来": async t => {
+    const CFG = { kept: true, keptAs: "config.json.broken-20261206-153012" };
+    await t.state({
+      configBroken: CFG,
+      taskList: [{ id: "t-fail", title: "创建服务器 失败服", ended: true, error: "下载超时" }],
+    });
+    // 夹具里 /api/app 在首页装上以后才回来：晚到的也要画上
+    const page = await openNavHarness(t, "#/", { theme: "dark" });
+    await waitReady(page);
+    await t.until(async () => ((await page.textContent(".hm-ntc")) || "").includes("2 项待处理"), async () => "提示胶囊应把这一条算进待处理：" + await page.textContent(".hm-ntc"));
+    await page.click(".hm-ntc");
+    await page.waitForSelector("#menus .hm-npanel");
+    const col = await page.evaluate(() => {
+      const p = document.querySelector("#menus .hm-npanel");
+      const c = p.querySelector(".hm-ncol-cfg");
+      const fits = el => el.scrollWidth <= el.clientWidth;
+      const tt = c.querySelector(".hm-nrow-t"), ss = c.querySelector(".hm-nrow-s");
+      return {
+        order: [...p.querySelectorAll(".hm-ncol")].map(e => e.querySelector(".hm-ncol-h").textContent.trim()),
+        t: tt.textContent, s: ss.textContent, warn: ss.classList.contains("is-warn"),
+        monos: [...c.querySelectorAll(".hm-mono")].map(e => e.textContent),
+        tip: c.querySelector(".hm-ncol-info").dataset.tip,
+        fits: fits(tt) && fits(ss),
+        hide: c.querySelector("[data-hide-cfg]").getAttribute("aria-label"),
+      };
+    });
+    t.eq(col, {
+      order: ["全局设置", "后台任务"],
+      t: "config.json 无法读取，本次按默认设置运行",
+      s: "原设置已另存为 config.json.broken-20261206-153012",
+      warn: true,
+      monos: ["config.json", "config.json.broken-20261206-153012"],
+      tip: "如需用回原设置，请先关闭 MineDeck，将另存的文件修正后重命名为 config.json。在此之前，接管的服务器和其他存放位置中的服务器不会显示。\n"
+        + "按默认设置运行期间，备份保留份数为默认值（手动 10 份、定时 24 份），下次备份时将删除超出的旧备份。",
+      fits: true,
+      hide: "收起此提示",
+    }, "「全局设置」那一栏（460 宽的浮层里两行都放得下）");
+
+    // × 收起：那一栏划掉，别的栏留着，胶囊少算一项，浮层不关
+    await page.click("#menus [data-hide-cfg]");
+    await t.until(async () => !(await page.$("#menus .hm-ncol-cfg")), "点 × 应收起「全局设置」那一栏");
+    t.eq(await page.$$eval("#menus .hm-ncol-h", els => els.map(e => e.textContent.trim())), ["后台任务"], "别的栏留着");
+    t.ok((await page.textContent(".hm-ntc")).includes("1 项待处理"), "胶囊少算一项");
+    // 3 秒轮询以后也不再出来
+    await page.waitForTimeout(3300);
+    t.eq(await page.$("#menus .hm-ncol-cfg"), null, "收起以后轮询不再画回来");
+
+    // 离开首页再回来：同收起的任务，只记在这次打开的首页里，又出来了
+    await page.evaluate(() => window.NAV.go("/new"));
+    await page.waitForFunction(() => location.hash === "#/new");
+    await page.evaluate(() => window.NAV.go("/"));
+    await waitReady(page);
+    await t.until(async () => ((await page.textContent(".hm-ntc")) || "").includes("2 项待处理"), "回到首页又算上这一条");
+
+    // 没能另存：第二行换一句、危险色；只剩这一条时点 × 连浮层带胶囊一起收掉
+    await t.state({ configBroken: { kept: false }, taskList: [], empty: true });
+    const page2 = await t.open("#/", { theme: "dark" });
+    await page2.waitForSelector(".hm-hero");
+    await page2.waitForSelector(".hm-ntc:not([hidden])");
+    t.eq((await page2.textContent(".hm-ntc")).trim(), "1 项待处理", "空首页的提示胶囊只有这一项");
+    await page2.click(".hm-ntc");
+    await page2.waitForSelector("#menus .hm-ncol-cfg");
+    t.eq(await page2.evaluate(() => {
+      const ss = document.querySelector("#menus .hm-ncol-cfg .hm-nrow-s");
+      return [ss.textContent, ss.classList.contains("is-bad"), document.querySelector("#menus .hm-ncol-cfg .hm-ncol-info").dataset.tip.split("\n")[0]];
+    }), ["原文件未能另存，下次保存设置时将被覆盖", true, "如需保留原设置，请先关闭 MineDeck，自行复制一份 config.json。"], "没能另存时的第二行和悬停");
+    await page2.click("#menus [data-hide-cfg]");
+    await t.until(async () => !(await page2.$("#menus .hm-npanel")), "只剩这一条时收起以后浮层关掉");
+    t.ok(await page2.$eval(".hm-ntc", el => el.hidden), "只剩这一条时收起以后胶囊也收掉");
+  },
 };

@@ -14,6 +14,7 @@ import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import { configBrokenText } from "../../parts/config-broken.js";
 
 export const styles = ["pages/welcome.css"];
 
@@ -220,6 +221,14 @@ export function mountWelcome({ el, info, onDone }) {
           ),
         ),
       );
+      // config.json 读不出来、照默认设置运行时（所以才又出了这一页）：两格下面一行说一句，横跨两列（草图 welcome.js 的 CFGB）
+      const cb = configBrokenText(info && info.configBroken, "k-mono");
+      if (cb) {
+        fieldsCol.append(h("div", { class: "wl-nt is-warn wl-cfg", "data-tip": cb.tip },
+          h("span", { html: icon("warn") }).firstElementChild,
+          h("span", { html: `${cb.head}；${cb.sub}` }),
+        ));
+      }
     }
 
     agreeSw = createSwitch({
