@@ -1682,7 +1682,12 @@ export function createNetPanel(opts = {}) {
       paintViaMeta();
       // 整块换还在淡出：换上去的时候照那时的状态现画，不再换一次（再换会把淡了一半的打回去重淡，看着就是闪）
       if (detailSwap) return;
-      const key = viewKey(boundSlot() && !!opts.hasBound?.(effectiveVia()));
+      // 给了 renderBound 却没给 hasBound：看不出视图换没换，照旧整块换（同 opts 那里的说法，2026-12-06 Carbon 复核 N3-2）
+      if (boundSlot() && typeof opts.hasBound !== "function") {
+        renderDetail(0, "y");
+        return;
+      }
+      const key = viewKey(boundSlot() && !!opts.hasBound(effectiveVia()));
       if (key === detailKey && key.startsWith("list:")) {
         detailRefs.refreshBar?.();
       } else if (key === detailKey && key.startsWith("bound:")) {

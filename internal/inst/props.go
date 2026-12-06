@@ -70,7 +70,7 @@ func ParseProps(b []byte) *Props {
 			continue
 		}
 		p.lines = append(p.lines, propLine{
-			key: strings.TrimSpace(k), val: unescapeUnicode(strings.TrimSpace(v)), isKV: true,
+			key: trimJavaKey(k), val: unescapeUnicode(strings.TrimSpace(v)), isKV: true,
 		})
 	}
 	// 去掉末尾空行
@@ -78,6 +78,22 @@ func ParseProps(b []byte) *Props {
 		p.lines = p.lines[:len(p.lines)-1]
 	}
 	return p
+}
+
+// javaSpace 是服务端（java.util.Properties）认的空白：空格、制表符、换页符，只有这三个。
+const javaSpace = " \t\f"
+
+// trimJavaKey 去掉键两头服务端认的空白；结尾的空白前面是没成对的反斜杠（转义的空白）时它是键的一部分，留着。
+//
+// 原来用 strings.TrimSpace，连 \v、不换行空格、全角空格这些也去掉了，服务端却把它们当成键里的字：
+// 「\vlevel-name=../../别处」服务端读成另一个键，MineDeck 读成第二个 level-name，检查只看第一个、放过；
+// 写回时键前面的 \v 没了，它就成了生效的 level-name（同一项写几行，服务端认最后一行。2026-12-06 Carbon 复核 N4-1）。
+func trimJavaKey(k string) string {
+	k = strings.TrimLeft(k, javaSpace)
+	for k != "" && strings.IndexByte(javaSpace, k[len(k)-1]) >= 0 && !endsWithOddBackslashes(k[:len(k)-1]) {
+		k = k[:len(k)-1]
+	}
+	return k
 }
 
 func (p *Props) Get(key string) (string, bool) {

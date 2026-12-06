@@ -765,9 +765,9 @@ export async function mount(ctx, shell) {
 
   function patchBoundCardInPlace() {
     if (!boundRefs || !boundRefs.el.isConnected) return false;
-    const { game, voice } = boundTunnelsOf(tunnels, inst.name);
-    if (!game || normProv(game.provider) !== boundRefs.prov) return false;
-    const vt = voice && normProv(voice.provider) === boundRefs.prov ? voice : null;
+    const bound = boundOn(boundRefs.prov);
+    if (!bound) return false;
+    const { game, voice: vt } = bound;
     if (boundRefs.shapeSig !== boundShapeSig(boundRefs.prov, panel?.getState())) return false;
     patchSingleCard(boundRefs.game, game, { emptyAddr: "启动后显示公网地址", isVoice: false });
     if (boundRefs.voice && vt) {
@@ -776,13 +776,21 @@ export async function mount(ctx, shell) {
     return true;
   }
 
+  // 这台服务器在 prov 上绑着的游戏隧道（和语音隧道），没绑是 null。renderBoundCard 画不画卡片、面板的 hasBound 都照它，
+  // 两边只有这一处判断（2026-12-06 Carbon 复核 N3-2：原来各写一遍，以后改了一边，已绑卡就会每次刷新都整块淡出淡入）
+  function boundOn(prov) {
+    const { game, voice } = boundTunnelsOf(tunnels, inst.name);
+    if (!game || normProv(game.provider) !== prov) return null;
+    return { game, voice: voice && normProv(voice.provider) === prov ? voice : null };
+  }
+
   // ---- 渲染已绑定平台视图（游戏隧道 + 可选 Simple Voice Chat 语音隧道；三.12 对齐 detail-net.js） ----
   function renderBoundCard(prov, pState) {
     boundRefs = null;
     lastUnboundAcctState[prov] = pState?.accounts?.[prov]?.state || "none";
-    const { game, voice } = boundTunnelsOf(tunnels, inst.name);
-    if (!game || normProv(game.provider) !== prov) return null;
-    const vt = voice && normProv(voice.provider) === prov ? voice : null;
+    const bound = boundOn(prov);
+    if (!bound) return null;
+    const { game, voice: vt } = bound;
     const pName = provTitle(prov);
 
     const gRef = { curTun: game, addrSig: "" };
@@ -1130,11 +1138,8 @@ export async function mount(ctx, shell) {
         return null;
       },
       renderBound: (prov, pState) => renderBoundCard(prov, pState),
-      // 和 renderBoundCard 画不画出卡片同一个判断，只是不画（面板拿它决定刷新时就地换还是整块换）
-      hasBound: prov => {
-        const { game } = boundTunnelsOf(tunnels, inst.name);
-        return !!(game && normProv(game.provider) === prov);
-      },
+      // 和 renderBoundCard 画不画出卡片同一个判断（boundOn），只是不画（面板拿它决定刷新时就地换还是整块换）
+      hasBound: prov => !!boundOn(prov),
       renderBarLeft: () => {
         const backBtn = h("button", {
           type: "button",

@@ -5646,7 +5646,8 @@ function stage4MockIconPNG() {
 // GET /api/instances 每项多两样（列表那里调 coreReinstallFields；同 inst.ReinstallBlock、inst.CoreForeignOf，没有时不带）：
 //   reinstallWhy：不管开没开，这台的核心为什么不能重装：核心是 other、没记下 Minecraft 版本、没记下构建号（原版本来就没有构建号，不算；latest 算没记下）；
 //     /__mock/state 的 inst 直接写了 reinstallWhy 的以写的为准
-//   coreForeign：核心不是 MineDeck 装的（接管、复制接管、导入现成服务端、交接包完整模式）；inst 直接写了的为准，没写跟 adopted 走；
+//   coreForeign：核心不是 MineDeck 装的（接管、复制接管、导入现成服务端；交接包完整模式照抄原服的，老版本的包没记的算是）；
+//     inst 直接写了的为准，没写跟 adopted 走；
 //     重装完 inst 里记成 false（同后端），列表里为 false 时不带这个键（同后端的 omitempty）
 // POST /api/instances/{name}/core/reinstall 回 { taskId }（先后同 ReinstallCoreAsync）：核心不能重装回 400（同 reinstallWhy），没停回 409「请先停止服务器再重新安装核心」，
 //   这台正在忙（busy，或已有没结束的重装任务）回 409「这台服务器正在…，请等它完成」。任务编号 task-core-N，kind "core"，inst 是服务器名，标题「重新安装核心 名字（核心 版本）」，五步。
