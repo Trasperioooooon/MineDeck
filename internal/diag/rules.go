@@ -565,7 +565,7 @@ var (
 	// 只认 Java 启动器自己报的、只会是核心本身出了问题的几句（这几句是启动器里写死的英文，不随系统语言变）：
 	// -jar 的文件找不到、打不开，@ 参数文件打不开（Forge / NeoForge 1.17 起固定是 win_args.txt，Mac 上是 unix_args.txt）。
 	// 「找不到或无法加载主类」一般不算：自定义 JVM 参数漏了短横线时 Java 也这么报；模组里的类找不到也不算，多半是模组的问题
-	// （找不到的是核心自己的启动类时算，见 missingMainClass）。
+	// （找不到的是核心自己的启动类时算，见 missingMainClass）。Forge 1.13–1.16.5 自己报的缺文件另见 forgeNeedInstallerRe。
 	// 打不开的 @ 文件只认这两个名字：Java 自己的 jvm.cfg 也是这句，归 7a；自己在 JVM 参数里写的 @ 别的文件也不算。
 	coreArgsFileRe   = regexp.MustCompile("(?i)^\\s*Error:\\s*could not open\\s+`((?:[^']*[\\\\/])?(?:win|unix)_args\\.txt)'")
 	coreJarAccessRe  = regexp.MustCompile(`(?i)^\s*Error:\s*Unable to access jarfile\s+(.+?)\s*$`)
@@ -575,10 +575,14 @@ var (
 	// 老 Forge（1.7.10–1.12.2）启动 jar 的主类是 FML 的 ServerLaunchWrapper，它自己去找 launchwrapper，找不到时先打这两句
 	// （英文写死在 jar 里，Forge 1.7.10 的 jar 里核对过），第二句不换行就接着打异常，同一行末尾就是 ClassNotFoundException: 类名
 	forgeMissingLibsRe = regexp.MustCompile(`We appear to be missing one or more essential library files|before FML and Forge will run successfully`)
+	// Forge 1.13–1.16.5 启动 jar 的主类是 ServerMain，它先找 modlauncher、forgespi，找不到时只打这一句就退出（没有 ClassNotFoundException）。
+	// 英文写死在 jar 里；12-06 在 Forge 1.16.5-36.2.34 上核对过 jar 里的字、真机删掉 modlauncher 看到的就是它。1.13–1.15 没核对。
+	forgeNeedInstallerRe = regexp.MustCompile(`^\s*FATAL ERROR, You need to run the installer\. The libraries required to launch a server are missing`)
 )
 
 // coreMainClasses 各核心自己的启动类：Forge 1.17 起和 NeoForge 的 @ 参数文件里写的 BootstrapLauncher（NeoForge 21.1 装出来的也是它）、
-// Forge 新版的 ForgeBootstrap、老 Forge 的 launchwrapper（只属于老 Forge）。NeoForge 新版、Forge 1.13–1.16.5 的启动类没核实，没列。
+// Forge 新版的 ForgeBootstrap、老 Forge 的 launchwrapper（只属于老 Forge）。NeoForge 新版的启动类没核实，没列；
+// Forge 1.13–1.16.5 的启动器缺库时不报找不到类（见 forgeNeedInstallerRe），不在这里列。
 var coreMainClasses = map[string][]string{
 	"forge":    {"cpw.mods.bootstraplauncher.BootstrapLauncher", "net.minecraftforge.bootstrap.ForgeBootstrap", "net.minecraft.launchwrapper.Launch"},
 	"neoforge": {"cpw.mods.bootstraplauncher.BootstrapLauncher"},
@@ -602,6 +606,9 @@ func ruleCoreBroken(c *ruleCtx) *Finding {
 		if at, cls = c.missingMainClass(); at >= 0 {
 			summary = fmt.Sprintf("找不到核心的启动类 %s，核心的依赖库可能缺失或已损坏", cls)
 		}
+	}
+	if at < 0 {
+		at, summary = c.forgeMissingFiles()
 	}
 	if at < 0 {
 		return nil
@@ -662,6 +669,18 @@ func (c *ruleCtx) missingMainClass() (int, string) {
 		if launcher || oldForge {
 			return i, m[1]
 		}
+	}
+	return -1, ""
+}
+
+// forgeMissingFiles Forge 1.13–1.16.5 自己报的核心文件缺失：启动器 ServerMain 找不到依赖库（forgeNeedInstallerRe）。
+// 这句只有 Forge 打，别的核心不认。返回那一行的下标和结论的说法，没有时下标是 -1。
+func (c *ruleCtx) forgeMissingFiles() (int, string) {
+	if c.in.Core != "forge" {
+		return -1, ""
+	}
+	if idx := c.find(forgeNeedInstallerRe); len(idx) > 0 {
+		return idx[0], "找不到核心启动要用的依赖库，核心可能没有装完整，或文件已被删除"
 	}
 	return -1, ""
 }
