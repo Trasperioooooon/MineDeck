@@ -407,7 +407,7 @@ func TestPlayerEngineDistException(t *testing.T) {
 // 找不到主类（自定义 JVM 参数漏了短横线也这么报）、Java 自己的 jvm.cfg 打不开、自己写的 @ 参数文件、玩家在聊天里打的同一句都不算。
 // 找不到的是核心自己的启动类时只认服务端还没打日志以前、启动器（老 Forge 是 FML 的 ServerLaunchWrapper）报的那一种，并且按核心认：
 // 服务端起来以后再找不到 launchwrapper，是 1.12 的老模组放进了新版 Forge / NeoForge / Fabric，重装核心修不好（复审 4-2）。
-// Forge 1.13–1.16.5 缺文件时不报找不到类，是它自己打的（启动器叫你运行安装器），只在 Forge 上认。
+// Forge 1.13–1.16.5 缺文件时不报找不到类，是它自己打的几句（启动器叫你运行安装器、FML 找不到自己的核心文件），只在 Forge 上认。
 func TestCoreBroken(t *testing.T) {
 	run := func(core string, lines ...string) Report {
 		return Analyze(Input{Lines: append([]string{"[MineDeck] 启动: java -Xmx4096M -jar server.jar nogui"}, lines...), Core: core})
@@ -468,6 +468,19 @@ func TestCoreBroken(t *testing.T) {
 			"找不到核心启动要用的依赖库，核心可能没有装完整，或文件已被删除"},
 		{"要运行安装器那句：别的核心不算", "paper", []string{"FATAL ERROR, You need to run the installer. The libraries required to launch a server are missing", exit}, ""},
 		{"要运行安装器那句：聊天里的不算", "forge", []string{"[21:42:17] [Server thread/INFO]: <Steve> FATAL ERROR, You need to run the installer. The libraries required to launch a server are missing"}, ""},
+		// 同一代 Forge 的 FML 开服前核对自己的核心文件（安装器解出来的 universal jar、处理器生成的 srg jar 和打过补丁的服务端 jar），
+		// 不在时打一行 FATAL 再抛异常（12-06 真机 Forge 1.16.5-36.2.34 分别删掉这几个文件，控制台就是下面这样，路径是编的）
+		{"Forge 1.16.5 缺处理器生成的服务端 jar", "forge", []string{
+			"[12:58:41] [main/INFO]: ModLauncher running: args [--gameDir, ., --launchTarget, fmlserver, --fml.forgeVersion, 36.2.34, --fml.mcpVersion, 20210115.111550, --fml.mcVersion, 1.16.5, --fml.forgeGroup, net.minecraftforge, nogui]",
+			"[12:58:41] [main/FATAL]: Failed to find Minecraft resource version 1.16.5-20210115.111550 at C:\\Games\\My Server\\libraries\\net\\minecraftforge\\forge\\1.16.5-36.2.34\\forge-1.16.5-36.2.34-server.jar",
+			"Exception in thread \"main\" [12:58:41] [main/INFO]: [java.lang.ThreadGroup:uncaughtException:1052]: java.lang.RuntimeException: Missing minecraft resource!", exit},
+			"找不到核心文件 forge-1.16.5-36.2.34-server.jar，核心可能没有装完整，或文件已被删除"},
+		{"Forge 1.16.5 缺 universal jar（日志带 logger 段的写法也认）", "forge", []string{
+			"[13:05:50] [main/FATAL] [net.minecraftforge.fml.loading.FMLCommonLaunchHandler/CORE]: Failed to find forge version 36.2.34 for MC 1.16.5 at /srv/mc/libraries/net/minecraftforge/forge/1.16.5-36.2.34/forge-1.16.5-36.2.34-universal.jar",
+			"Exception in thread \"main\" java.lang.RuntimeException: Missing forge!", exit},
+			"找不到核心文件 forge-1.16.5-36.2.34-universal.jar，核心可能没有装完整，或文件已被删除"},
+		{"FML 那句：别的核心不算", "neoforge", []string{"[12:58:41] [main/FATAL]: Failed to find Minecraft resource version 1.16.5-20210115.111550 at C:\\mc\\libraries\\x.jar", exit}, ""},
+		{"FML 那句：聊天里的不算", "forge", []string{"[21:42:17] [Server thread/INFO]: <Steve> Failed to find forge version 36.2.34 for MC 1.16.5 at C:\\x.jar"}, ""},
 		{"老模组放进新版 Forge 不算", "forge", oldMod("[12:00:01] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running"), ""},
 		{"老模组放进 NeoForge 不算", "neoforge", oldMod("[12:00:01] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running"), ""},
 		{"老模组放进 Fabric 不算", "fabric", oldMod("[12:00:01] [main/INFO]: Loading Minecraft 1.20.1 with Fabric Loader 0.16.9"), ""},
