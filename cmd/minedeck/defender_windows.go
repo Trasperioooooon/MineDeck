@@ -1,6 +1,7 @@
 package main
 
-// 把 frpc 用的文件夹和 MineDeck 程序本身加进 Windows 安全中心（Microsoft Defender）的排除项，或者撤销（窗口版「设置 → 存储位置」）。
+// 把 frpc 用的文件夹和 MineDeck 程序本身加进 Windows 安全中心（Microsoft Defender）的排除项，或者撤销
+// （窗口版「设置 → 存储位置」那一行；首次引导的排除项那一页只加用户开着的那几组，见 defenderPick）。
 //
 // 为什么要：frp 这类内网穿透程序常被误报成风险软件，frpc 下载下来、解压出来几秒就被隔离，跑着也会被掐掉
 // （见 internal/tunnel/blocked.go；作者 2026-12-05 用 v3.3.0 实测，frpc 本身没问题，总被 Defender 杀掉或隔离）。
@@ -20,7 +21,8 @@ package main
 //
 // 只能人点：这是改系统安全设置的事。入口是宿主函数 hostDefenderExclusion（webview_windows.go 里 Bind），只有原生窗口里的
 // 页面调得到；没有登记进操作层（internal/ops/catalog），AI 助手、MCP、局域网登录的手机都调不到。页面只说「加入」还是「撤销」，
-// 不给路径：路径由这里定（加的是 defenderTargets，撤销的是记下来的那几条），页面里的脚本借它排除不了别的文件夹。
+// 加入时可以再说加哪几组（程序本身 exe、frpc 的两个文件夹 frpc，不说就是全部），不给路径：路径由这里定（加的是 defenderTargets
+// 里那几组，撤销的是记下来的那几条），页面里的脚本借它排除不了别的文件夹。记着的是现在这几处里的一部分时，加入是在它上面补，记录合起来。
 //
 // 加没加过：不提权读不到排除项（非管理员下 Get-MpPreference 的 ExclusionPath 是一句「N/A: Must be an administrator…」），
 // 所以只记 MineDeck 自己做成的结果（配置里的 defenderExclusion，带时间），界面照这个显示，不假装查得到系统里的真实状态。
@@ -55,6 +57,12 @@ import (
 const (
 	defenderAdd    = "add"    // 加入排除项
 	defenderRemove = "remove" // 撤销
+)
+
+// 加入时页面能选的几组（hostDefenderExclusion 第一个参数后面跟着的），见 defenderPick。不选就是全部。
+const (
+	defenderGroupExe  = "exe"  // MineDeck 程序本身（正在跑的这个 exe）
+	defenderGroupFrpc = "frpc" // frpc 的两个文件夹（runtimes\frpc、cache\frpc）
 )
 
 // 结果的种类，页面按它挑说法和提示的样子（cancelled 是用户自己选的，不按报错提示）。
@@ -96,15 +104,16 @@ var errDefenderTimeout = errors.New("等了两分钟，提权的 PowerShell 还�
 type defenderResult struct {
 	Action string   `json:"action"`           // add | remove
 	Kind   string   `json:"kind"`             // 见上面的 df*
-	Paths  []string `json:"paths"`            // 这次处理的文件夹
+	Paths  []string `json:"paths"`            // 这次处理的几处位置（加入时是加完以后记着的那一组：在已有的记录上补的，连旧的一起）
 	Msg    string   `json:"msg,omitempty"`    // 给人看的一句话：不超过 60 个字、不带路径和英文原文，界面接在结论后面
 	Detail string   `json:"detail,omitempty"` // 原文，放进「详情」
 }
 
 // defenderEnv 做一次加入或撤销要用到的外部东西，测试里全换成假的。
 type defenderEnv struct {
-	targets []string                                 // 这次要加的几处（defenderTargets）；撤销时没有记录才用它
-	mkdirs  []string                                 // targets 里的文件夹：加入前先建好（程序本身是文件，不建）
+	targets []string                                 // 现在能加的全部几处（defenderTargets）：记着的不全在这里面就是旧位置；撤销时没有记录才用它
+	pick    []string                                 // 这次页面选的那几处（targets 的一部分，defenderPick）；nil = 全部
+	mkdirs  []string                                 // targets 里的文件夹：要加的话先建好（程序本身是文件，不建）
 	record  *app.DefenderExclusion                   // 配置里记着的那一条（没加过是 nil）
 	broad   []string                                 // 不许整个排除的系统文件夹（knownBroadFolders）
 	resolve func(string) string                      // 文件夹的真实路径（nil = canonicalDir）
@@ -124,6 +133,38 @@ func defenderTargets() (targets, dirs []string, err error) {
 		return nil, nil, fmt.Errorf("找不到 MineDeck 程序本身在哪：%w", err)
 	}
 	return append(slices.Clone(dirs), filepath.Clean(exe)), dirs, nil
+}
+
+// checkDefenderGroups 页面交来的组对不对：只有加入能选组（撤销撤的是记着的全部，不分组），组只认 defenderGroupExe、
+// defenderGroupFrpc，重复的不算错。
+func checkDefenderGroups(action string, groups []string) error {
+	if len(groups) == 0 {
+		return nil
+	}
+	if action != defenderAdd {
+		return fmt.Errorf("撤销不分组（撤的是记着的全部）：%q", groups)
+	}
+	for _, g := range groups {
+		if g != defenderGroupExe && g != defenderGroupFrpc {
+			return fmt.Errorf("不认识的组：%q", g)
+		}
+	}
+	return nil
+}
+
+// defenderPick 页面选的那几组对应的位置（targets 的一部分，先后同 targets）：frpc 是那两个文件夹（dirs），exe 是程序本身
+// （targets 里不是文件夹的那一个）。没选组返回 nil，表示全部。组先经 checkDefenderGroups 查过。
+func defenderPick(groups, targets, dirs []string) []string {
+	if len(groups) == 0 {
+		return nil
+	}
+	pick := []string{} // 不是 nil：选了组、却一处都对不上时是「什么都不加」，不是「全部」
+	for _, p := range targets {
+		if slices.Contains(dirs, p) && slices.Contains(groups, defenderGroupFrpc) || !slices.Contains(dirs, p) && slices.Contains(groups, defenderGroupExe) {
+			pick = append(pick, p)
+		}
+	}
+	return pick
 }
 
 // psQuote 把 s 写成 PowerShell 的单引号字符串字面量：里面的单引号写两遍。PowerShell 把弯引号 ‘ ’ ‚ ‛ 也当单引号，
@@ -167,7 +208,7 @@ func psArray(items []string) string {
 // 写不进去也不改退出码（-ErrorAction SilentlyContinue），界面照样分得清是哪种失败，只是「详情」里少了原文。
 const psSaveResult = "function Save-Result($t) { Out-File -LiteralPath $o -Encoding UTF8 -ErrorAction SilentlyContinue -InputObject $t }"
 
-// defenderScript 拼出要以管理员身份跑的那段 PowerShell，paths 是这次要加或撤的几个文件夹（写成数组 $p，一次交给 Mp 命令）：
+// defenderScript 拼出要以管理员身份跑的那段 PowerShell，paths 是这次要加或撤的几处位置（写成数组 $p，一次交给 Mp 命令）：
 //  1. WinDefend 服务没装、没在运行，就是 Defender 没在工作（不先查的话 Add-MpPreference 报的是一串十六进制的错误码，看不出是这个原因）；
 //  2. 没有 Defender 的命令（Get-Command 查不到），也算 Defender 没在工作；
 //  3. 加入时再看 Get-MpComputerStatus：装了别的杀毒软件时 Defender 处在被动模式（AMRunningMode 不是 Normal），
@@ -302,18 +343,15 @@ func samePath(a, b string) bool {
 	return strings.EqualFold(filepath.Clean(stripVerbatim(a)), filepath.Clean(stripVerbatim(b)))
 }
 
-// samePaths 两组排除项是不是同一组（不管先后，每一条都按 samePath 比）。
-func samePaths(a, b []string) bool {
-	has := func(list []string, p string) bool {
-		return slices.ContainsFunc(list, func(q string) bool { return samePath(p, q) })
-	}
+// hasPath list 里有没有和 p 是同一条的（按 samePath 比）。
+func hasPath(list []string, p string) bool {
+	return slices.ContainsFunc(list, func(q string) bool { return samePath(p, q) })
+}
+
+// allIn a 里的每一条是不是都在 b 里（不管先后，按 samePath 比）。a 是空的也算。
+func allIn(a, b []string) bool {
 	for _, p := range a {
-		if !has(b, p) {
-			return false
-		}
-	}
-	for _, p := range b {
-		if !has(a, p) {
+		if !hasPath(b, p) {
 			return false
 		}
 	}
@@ -327,8 +365,7 @@ func cleanPaths(paths []string) []string {
 		if p == "" {
 			continue
 		}
-		c := filepath.Clean(p)
-		if !slices.ContainsFunc(out, func(q string) bool { return samePath(c, q) }) {
+		if c := filepath.Clean(p); !hasPath(out, c) {
 			out = append(out, c)
 		}
 	}
@@ -494,7 +531,7 @@ func classifyDefender(action string, code uint32, runErr error) (kind, msg strin
 	return dfFailed, manual
 }
 
-// defenderDetail 「详情」里的原文：做的是什么、哪几个文件夹、怎么跑的、系统和 PowerShell 各自怎么说。
+// defenderDetail 「详情」里的原文：做的是什么、哪几处位置、怎么跑的、系统和 PowerShell 各自怎么说。
 func defenderDetail(action string, paths []string, exe string, code uint32, runErr error, out string) string {
 	what := "加入 Windows 安全中心的排除项："
 	if action == defenderRemove {
@@ -528,22 +565,34 @@ func doDefenderAction(action string, env defenderEnv) (res defenderResult, rec *
 	var paths []string
 	switch action {
 	case defenderAdd:
-		paths = cleanPaths(env.targets)
-		res.Paths = paths
-		if len(paths) == 0 { // 程序数据文件夹没定下来（不该发生）
-			res.Kind, res.Detail = dfFailed, "没有要加的文件夹"
+		all := cleanPaths(env.targets)
+		pick := all
+		if env.pick != nil {
+			pick = cleanPaths(env.pick)
+		}
+		res.Paths = pick
+		// 记着的不全在现在这几处里（程序数据文件夹搬过、exe 改过名）：界面上只给「撤销」，不会走到这里；页面里的脚本直接调过来时
+		// 也不替它加：新的一记，旧的那几条就没人记得了，留在系统里一直不扫
+		old := recordPaths(env.record)
+		if !allIn(old, all) {
+			res.Kind, res.Msg = dfRefused, "此前加入的是另一处位置，请先撤销那一条"
+			res.Detail = "此前加入的：" + strings.Join(old, "、") + "\n现在要加的：" + strings.Join(pick, "、")
 			return res, env.record, false
 		}
-		// 界面上记着别的位置时只给「撤销」，不会走到这里；页面里的脚本直接调过来时也不替它加：
-		// 新的一记，旧的那几条就没人记得了，留在系统里一直不扫
-		if old := recordPaths(env.record); len(old) > 0 && !samePaths(old, paths) {
-			res.Kind, res.Msg = dfRefused, "此前加入的是另一处位置，请先撤销那一条"
-			res.Detail = "此前加入的：" + strings.Join(old, "、") + "\n现在要加的：" + strings.Join(paths, "、")
+		// 记着的是现在这几处里的一部分（比如引导页上只加了程序本身）：在它上面补。记着的那几条也一起再加一遍
+		// （系统里已经有的再加不算错，在安全中心里被手动删了的也补回来），加完记的是合起来的这一组，先后照 targets
+		paths = slices.DeleteFunc(slices.Clone(all), func(p string) bool { return !hasPath(old, p) && !hasPath(pick, p) })
+		res.Paths = paths
+		if len(paths) == 0 { // 程序数据文件夹没定下来（不该发生）
+			res.Kind, res.Detail = dfFailed, "没有要加的位置"
 			return res, env.record, false
 		}
 		for _, p := range cleanPaths(env.mkdirs) { // 先都建好，下面才解得开联接
 			if env.mkdir == nil {
 				break
+			}
+			if !hasPath(paths, p) { // 这次不加的文件夹不建（引导页上只加程序本身时，frpc 的文件夹照旧等用到时再建）
+				continue
 			}
 			if err := env.mkdir(p); err != nil { // 还没去提权：建不了文件夹就不加
 				res.Kind = dfFailed
@@ -640,13 +689,17 @@ var defenderLock sync.Mutex
 
 // startDefenderExclusion 宿主函数 hostDefenderExclusion 的实现。宿主函数在界面线程上被调，UAC 窗口要等用户点完，
 // 所以这里只查参数、占住「正在做」就返回 defenderStarted，在后台做完再调 done 交结果（done 自己切回界面线程）。
-// 上一次还没做完时返回 defenderBusy（不是错误：页面接着等上一次的结果）。动作不对时返回错误，页面那边的 Promise 拿到这句话。
+// groups 是加入时页面选的那几组（见 defenderPick，空 = 全部）。
+// 上一次还没做完时返回 defenderBusy（不是错误：页面接着等上一次的结果）。动作、组不对时返回错误，页面那边的 Promise 拿到这句话。
 //
 // 先解锁、再调 done：页面收到结果时宿主已经空出来，马上再点也不会撞上「还没做完」。解锁放在 defer 里，
 // 做的过程中出了意外（panic）也解得开；意外收成一个失败的结果交给页面，不让整个程序退出。
-func startDefenderExclusion(action string, hwnd uintptr, done func(defenderResult)) (string, error) {
+func startDefenderExclusion(action string, groups []string, hwnd uintptr, done func(defenderResult)) (string, error) {
 	if action != defenderAdd && action != defenderRemove {
 		return "", fmt.Errorf("不认识的动作：%q", action)
+	}
+	if err := checkDefenderGroups(action, groups); err != nil {
+		return "", err
 	}
 	if !defenderLock.TryLock() {
 		return defenderBusy, nil
@@ -660,7 +713,7 @@ func startDefenderExclusion(action string, hwnd uintptr, done func(defenderResul
 					r = defenderResult{Action: action, Kind: dfFailed, Detail: fmt.Sprint("做到一半出了意外：", p)}
 				}
 			}()
-			return runDefenderAction(action, hwnd)
+			return runDefenderAction(action, groups, hwnd)
 		}()
 		done(r)
 	}()
@@ -668,13 +721,15 @@ func startDefenderExclusion(action string, hwnd uintptr, done func(defenderResul
 }
 
 // runDefenderAction 用真的环境做一次，做成了就记进配置（只有这里写 defenderExclusion）。记不下来时结果改成 dfUnsaved。
-func runDefenderAction(action string, hwnd uintptr) defenderResult {
+// groups 是加入时页面选的那几组（空 = 全部）。
+func runDefenderAction(action string, groups []string, hwnd uintptr) defenderResult {
 	targets, dirs, err := defenderTargets()
 	if err != nil {
 		return defenderResult{Action: action, Kind: dfFailed, Detail: err.Error()}
 	}
 	env := defenderEnv{
 		targets: targets,
+		pick:    defenderPick(groups, targets, dirs),
 		mkdirs:  dirs,
 		record:  app.GetConfig().DefenderExclusion,
 		broad:   knownBroadFolders(),

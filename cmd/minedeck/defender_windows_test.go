@@ -725,7 +725,9 @@ func TestDoDefenderAction(t *testing.T) {
 	oldClean := []string{`E:\旧位置\MineDeck\runtimes\frpc`, `E:\旧位置\MineDeck\cache\frpc`, `E:\旧位置\MineDeck\MineDeck.exe`}
 	same := &app.DefenderExclusion{Paths: []string{`d:\我的世界\tom's minedeck\minedeck.EXE`, `d:\我的世界\tom's minedeck\CACHE\frpc\`, `d:\我的世界\tom's minedeck\runtimes\frpc`}, At: t0.Add(-time.Hour)}
 	sameClean := []string{`d:\我的世界\tom's minedeck\minedeck.EXE`, `d:\我的世界\tom's minedeck\CACHE\frpc`, `d:\我的世界\tom's minedeck\runtimes\frpc`}
-	half := &app.DefenderExclusion{Paths: dirs, At: t0.Add(-time.Hour)} // 记着的少了一处（比如程序本身是后来才加的）
+	half := &app.DefenderExclusion{Paths: dirs, At: t0.Add(-time.Hour)}                                               // 记着的少了一处（引导页上只加了 frpc 那组）
+	exeOnly := &app.DefenderExclusion{Paths: []string{base + `\minedeck.exe`}, At: t0.Add(-time.Hour)}                // 只加了程序本身（写法大小写不同）
+	mixed := &app.DefenderExclusion{Paths: []string{dirs[0], `E:\旧位置\MineDeck\MineDeck.exe`}, At: t0.Add(-time.Hour)} // 一处在、一处是旧位置
 	broad := []string{`C:\Users\张三`, `C:\Users\张三\Downloads`}
 	// runtimes 被换成了指到下载文件夹的联接（用替身的 resolve 模拟系统解开以后的样子）
 	junction := func(p string) string {
@@ -739,6 +741,7 @@ func TestDoDefenderAction(t *testing.T) {
 		name     string
 		action   string
 		targets  []string
+		pick     []string // 页面选的那几处（nil = 全部）
 		record   *app.DefenderExclusion
 		resolve  func(string) string
 		mkdirErr error
@@ -775,7 +778,24 @@ func TestDoDefenderAction(t *testing.T) {
 			inDetail: []string{"可能还在跑"}},
 		{name: "加入：记着的是另一处位置（程序文件夹搬过），不替它加、不建文件夹", action: defenderAdd, targets: targets, record: old, kind: dfRefused, paths: targets,
 			inMsg: "请先撤销", inDetail: []string{oldClean[0], targets[0]}},
-		{name: "加入：记着的少了一处，也算另一组，先撤销", action: defenderAdd, targets: targets, record: half, kind: dfRefused, paths: targets},
+		// 12-06 改：记着的是现在几处里的一部分时不再当另一组、要先撤销（引导页上能只加一组），而是在上面补齐，记录合起来
+		{name: "加入：记着的是现在几处里的一部分（只加过 frpc 那组），在上面补齐，记录合起来", action: defenderAdd, targets: targets, record: half,
+			kind: dfOK, paths: targets, ran: true, made: true, changed: true, rec: &app.DefenderExclusion{Paths: targets, At: t0}},
+		{name: "加入：记着的有一处是旧位置，照旧不替它加", action: defenderAdd, targets: targets, record: mixed, kind: dfRefused, paths: targets,
+			inMsg: "请先撤销", inDetail: []string{`E:\旧位置\MineDeck\MineDeck.exe`}},
+		{name: "加入：只选程序本身，只加它、不建 frpc 的文件夹", action: defenderAdd, targets: targets, pick: targets[2:], kind: dfOK, paths: targets[2:],
+			ran: true, changed: true, rec: &app.DefenderExclusion{Paths: targets[2:], At: t0}},
+		{name: "加入：只选 frpc 那组，加那两个文件夹（先建好）", action: defenderAdd, targets: targets, pick: dirs, kind: dfOK, paths: dirs,
+			ran: true, made: true, changed: true, rec: &app.DefenderExclusion{Paths: dirs, At: t0}},
+		{name: "加入：只加过程序本身，这次选 frpc 那组：连记着的一起加，记录合起来（先后照现在的几处）", action: defenderAdd, targets: targets, pick: dirs,
+			record: exeOnly, kind: dfOK, paths: targets, ran: true, made: true, changed: true, rec: &app.DefenderExclusion{Paths: targets, At: t0}},
+		{name: "加入：只加过程序本身，再选程序本身：照样跑，时间更新", action: defenderAdd, targets: targets, pick: targets[2:], record: exeOnly,
+			kind: dfOK, paths: targets[2:], ran: true, changed: true, rec: &app.DefenderExclusion{Paths: targets[2:], At: t0}},
+		{name: "加入：只选程序本身时 UAC 没通过，什么都不记", action: defenderAdd, targets: targets, pick: targets[2:], err: windows.ERROR_CANCELLED,
+			kind: dfCancelled, paths: targets[2:], ran: true, inMsg: "未通过系统的管理员确认"},
+		{name: "加入：选了组却一处都对不上（不该发生），不加", action: defenderAdd, targets: targets, pick: []string{}, kind: dfFailed},
+		{name: "撤销：只加过程序本身，撤的就是它，清掉记录", action: defenderRemove, targets: targets, record: exeOnly, kind: dfOK,
+			paths: []string{base + `\minedeck.exe`}, ran: true, changed: true, rec: nil},
 		{name: "加入：路径是空的记录（手改坏的配置）当没记过，照样加", action: defenderAdd, targets: targets, record: &app.DefenderExclusion{Paths: []string{""}, At: t0},
 			kind: dfOK, paths: targets, ran: true, made: true, changed: true, rec: &app.DefenderExclusion{Paths: targets, At: t0}},
 		{name: "加入：runtimes\\frpc 是指到下载文件夹的联接，不加", action: defenderAdd, targets: targets, resolve: junction, kind: dfRefused, paths: targets, made: true,
@@ -826,8 +846,9 @@ func TestDoDefenderAction(t *testing.T) {
 					mkdirs = append(mkdirs, p)
 				}
 			}
-			wantMade := cleanPaths(mkdirs)
-			env := defenderEnv{targets: c.targets, mkdirs: mkdirs, record: c.record, broad: broad, resolve: resolve,
+			// 只建这次要加的那几个文件夹
+			wantMade := slices.DeleteFunc(cleanPaths(mkdirs), func(p string) bool { return c.paths != nil && !hasPath(c.paths, p) })
+			env := defenderEnv{targets: c.targets, pick: c.pick, mkdirs: mkdirs, record: c.record, broad: broad, resolve: resolve,
 				exe:     `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
 				mkdir:   func(p string) error { made = append(made, p); return c.mkdirErr },
 				tempDir: dir, run: f.run, now: func() time.Time { return t0 }}
@@ -988,7 +1009,7 @@ func TestStartDefenderExclusionRecordsConfig(t *testing.T) {
 	}
 	start := func(action string) defenderResult {
 		t.Helper()
-		if s, err := startDefenderExclusion(action, 0x1234, done); err != nil || s != defenderStarted {
+		if s, err := startDefenderExclusion(action, nil, 0x1234, done); err != nil || s != defenderStarted {
 			t.Fatalf("%s 没开始：%q %v", action, s, err)
 		}
 		release <- struct{}{}
@@ -1001,15 +1022,15 @@ func TestStartDefenderExclusionRecordsConfig(t *testing.T) {
 		return defenderResult{}
 	}
 
-	if _, err := startDefenderExclusion("disable", 0x1234, done); err == nil {
+	if _, err := startDefenderExclusion("disable", nil, 0x1234, done); err == nil {
 		t.Error("不认识的动作应直接拒绝")
 	}
 
 	// 正在做（UAC 窗口开着）时再点：回 busy（不是错误），页面接着等
-	if s, err := startDefenderExclusion(defenderAdd, 0x1234, done); err != nil || s != defenderStarted {
+	if s, err := startDefenderExclusion(defenderAdd, nil, 0x1234, done); err != nil || s != defenderStarted {
 		t.Fatal(s, err)
 	}
-	if s, err := startDefenderExclusion(defenderRemove, 0x1234, done); err != nil || s != defenderBusy {
+	if s, err := startDefenderExclusion(defenderRemove, nil, 0x1234, done); err != nil || s != defenderBusy {
 		t.Errorf("上一次还没完时应回 busy：%q %v", s, err)
 	}
 	before := time.Now()
@@ -1066,12 +1087,97 @@ func TestStartDefenderExclusionRecordsConfig(t *testing.T) {
 	}
 }
 
+// 首次引导的排除项那一页只加开着的那几组（12-06）：组只认 exe、frpc，撤销不分组；只选程序本身时只加它、不建 frpc 的文件夹；
+// 之后（设置那一行补加、或者再选另一组）在记着的上面补，记录合起来；撤销撤掉记着的全部。
+func TestStartDefenderExclusionGroups(t *testing.T) {
+	useTempBase(t)
+	targets, dirs, err := defenderTargets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := targets[len(targets)-1]
+	var seen []string
+	runElevated = func(_ uintptr, _, params string) (uint32, error) { seen = append(seen, params); return 0, nil }
+	results := make(chan defenderResult, 1)
+	done := func(r defenderResult) { results <- r }
+	run := func(action string, groups ...string) defenderResult {
+		t.Helper()
+		if s, err := startDefenderExclusion(action, groups, 0, done); err != nil || s != defenderStarted {
+			t.Fatalf("%s %q 没开始：%q %v", action, groups, s, err)
+		}
+		select {
+		case r := <-results:
+			return r
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s %q 等不到结果", action, groups)
+		}
+		return defenderResult{}
+	}
+	record := func() []string {
+		if r := app.GetConfig().DefenderExclusion; r != nil {
+			return r.Paths
+		}
+		return nil
+	}
+
+	for _, bad := range []struct {
+		action string
+		groups []string
+	}{{defenderAdd, []string{"exe", "java"}}, {defenderAdd, []string{""}}, {defenderRemove, []string{defenderGroupExe}}} {
+		if _, err := startDefenderExclusion(bad.action, bad.groups, 0, done); err == nil {
+			t.Errorf("%s %q 应直接拒绝", bad.action, bad.groups)
+		}
+	}
+	if len(seen) != 0 || record() != nil {
+		t.Fatalf("拒绝的不该去提权、不该记：%q %q", seen, record())
+	}
+
+	// 只开程序本身那一条
+	if r := run(defenderAdd, defenderGroupExe); r.Kind != dfOK || !slices.Equal(r.Paths, []string{exe}) {
+		t.Fatalf("只加程序本身：%+v", r)
+	}
+	if !slices.Equal(record(), []string{exe}) || !strings.Contains(seen[0], "$p="+psArray([]string{exe})+";") {
+		t.Fatalf("只加程序本身：记录 %q，参数 %s", record(), seen[0])
+	}
+	for _, p := range dirs {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("只加程序本身时不该建 %s：%v", p, err)
+		}
+	}
+
+	// 再开 frpc 那组（设置那一行补加时是不分组的全部，结果一样）：连记着的一起加，记录合起来
+	if r := run(defenderAdd, defenderGroupFrpc, defenderGroupFrpc); r.Kind != dfOK || !slices.Equal(r.Paths, targets) {
+		t.Fatalf("补加 frpc 那组：%+v", r)
+	}
+	if !slices.Equal(record(), targets) || !strings.Contains(seen[1], "$p="+psArray(targets)+";") {
+		t.Fatalf("补加以后记录 %q，参数 %s", record(), seen[1])
+	}
+	for _, p := range dirs {
+		if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
+			t.Errorf("加 frpc 那组前应把 %s 建好：%v", p, err)
+		}
+	}
+
+	// 撤销：撤掉记着的全部
+	if r := run(defenderRemove); r.Kind != dfOK || !slices.Equal(r.Paths, targets) || record() != nil {
+		t.Fatalf("撤销：%+v，记录 %q", r, record())
+	}
+
+	// 只开 frpc 那组：只加两个文件夹；设置那一行的「加入…」（不分组）补上程序本身
+	if r := run(defenderAdd, defenderGroupFrpc); r.Kind != dfOK || !slices.Equal(r.Paths, dirs) || !slices.Equal(record(), dirs) {
+		t.Fatalf("只加 frpc 那组：%+v，记录 %q", r, record())
+	}
+	if r := run(defenderAdd); r.Kind != dfOK || !slices.Equal(record(), targets) {
+		t.Fatalf("不分组补加：%+v，记录 %q", r, record())
+	}
+}
+
 // 做到一半出了意外（panic）：锁解得开，页面拿到一个失败的结果，程序不退出。
 func TestStartDefenderExclusionRecoversPanic(t *testing.T) {
 	useTempBase(t)
 	runElevated = func(uintptr, string, string) (uint32, error) { panic("假的执行器出了意外") }
 	results := make(chan defenderResult, 2)
-	if s, err := startDefenderExclusion(defenderAdd, 0, func(r defenderResult) { results <- r }); err != nil || s != defenderStarted {
+	if s, err := startDefenderExclusion(defenderAdd, nil, 0, func(r defenderResult) { results <- r }); err != nil || s != defenderStarted {
 		t.Fatal(s, err)
 	}
 	select {
@@ -1097,7 +1203,7 @@ func TestDefenderUnsavedWhenConfigWriteFails(t *testing.T) {
 	runElevated = func(uintptr, string, string) (uint32, error) { return 0, nil }
 	saveDefenderRecord = func(*app.DefenderExclusion) error { return errors.New("磁盘满了") }
 	for _, action := range []string{defenderAdd, defenderRemove} {
-		r := runDefenderAction(action, 0)
+		r := runDefenderAction(action, nil, 0)
 		verb := map[string]string{defenderAdd: "已加入", defenderRemove: "已从 Windows 安全中心撤销"}[action]
 		if r.Kind != dfUnsaved || !strings.Contains(r.Msg, verb) || !strings.Contains(r.Msg, "未能记录") || !strings.Contains(r.Detail, "磁盘满了") ||
 			len(r.Paths) != 3 || !strings.Contains(r.Detail, "\n位置："+strings.Join(r.Paths, "、")+"\n") {

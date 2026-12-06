@@ -86,13 +86,15 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 	w.Bind("hostOpenURL", func(raw string) error {
 		return openExternalURL(raw, func(err error) { w.Dispatch(func() { w.Eval(openURLFailedJS(err)) }) })
 	})
-	// 「设置 → 存储位置」把 frpc 用的文件夹加进 / 撤出 Windows 安全中心的排除项（见 defender_windows.go）。只有这里的页面调得到，
-	// 没登记进操作层：AI 助手、MCP 碰不到。页面只给 add / remove，路径由宿主自己定；UAC 等用户点完要一会儿，在后台做，
+	// 「设置 → 存储位置」、首次引导的排除项那一页把 frpc 用的文件夹和程序本身加进 / 撤出 Windows 安全中心的排除项（见 defender_windows.go）。
+	// 只有这里的页面调得到，没登记进操作层：AI 助手、MCP 碰不到。页面只给 add / remove，加入时后面可以跟着选的组（exe、frpc，
+	// 不跟就是全部；参数个数不定，所以写成可变参数），路径由宿主自己定；UAC 等用户点完要一会儿，在后台做，
 	// 马上回一句 started 或 busy（上一次还没做完），做完切回界面线程把结果交给页面（window.__mdDefenderDone）
-	w.Bind("hostDefenderExclusion", func(action string) (string, error) {
-		return startDefenderExclusion(action, hwnd, func(r defenderResult) { w.Dispatch(func() { w.Eval(defenderDoneJS(r)) }) })
+	w.Bind("hostDefenderExclusion", func(action string, groups ...string) (string, error) {
+		return startDefenderExclusion(action, groups, hwnd, func(r defenderResult) { w.Dispatch(func() { w.Eval(defenderDoneJS(r)) }) })
 	})
-	// 要加的那几处（frpc 的两个文件夹和程序本身）：设置页拿来写悬停、和记着的那一组比是不是同一组。页面不自己拼，程序本身是正在跑的这个 exe
+	// 要加的那几处（frpc 的两个文件夹和程序本身）：设置页拿来写悬停、和记着的那一组比是不是同一组（或其中一部分），引导页拿来写路径。
+	// 页面不自己拼，程序本身是正在跑的这个 exe
 	w.Bind("hostDefenderTargets", func() ([]string, error) {
 		targets, _, err := defenderTargets()
 		return targets, err

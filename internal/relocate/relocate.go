@@ -254,6 +254,9 @@ func Execute(req Request) (ExecuteResult, error) {
 	cfg.Onboarded = true
 	cfg.TosAccepted = true
 	cfg.TosVersion = app.CurrentTosVersion
+	// 同意协议的这一下就是在这里写进新位置的（旧位置什么都不写）：首次引导的排除项那一页跟着记成「还没走」，
+	// 新位置上的程序打开以后照它先出那一页（同不用搬、点「留在这里」时那次 PUT /api/config 带的 defenderAsk）
+	cfg.DefenderAsk = app.DefenderAskPending
 	cfg.FrpsTokenSet = nil
 	cfg.FrpsTokenBroken = false
 	cfg.AIDisabled = nil
