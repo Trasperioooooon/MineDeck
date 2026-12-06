@@ -673,8 +673,10 @@ var (
 	forgeNeedInstallerRe = regexp.MustCompile(`^\s*FATAL ERROR, You need to run the installer\. The libraries required to launch a server are missing`)
 	// 同一代 Forge 的 FML 开服前核对自己的核心文件：安装器解出来的 universal jar（前一句）、处理器生成的 srg jar 和打过补丁的服务端 jar
 	// （后一句），不在时打一行 FATAL 再抛异常。12-06 在 Forge 1.16.5-36.2.34 上真机分别删掉这几个文件看到的；1.13–1.15 没核对。
-	// 只看「at」后面的路径，不管日志行前面的时间、线程、logger 怎么写。
-	fmlMissingCoreRe = regexp.MustCompile(`Failed to find (?:forge version \S+ for MC \S+|Minecraft resource version \S+) at (.+?)\s*$`)
+	// 日志行前面的时间、线程、logger 怎么写都行，但这句得是正文的开头：在行首，或者紧跟在「]: 」后面。聊天里贴的这句前面是
+	// 玩家名，离线模式下中文名、带连字符的名字认不出是聊天行（mclog 的 chatRe 只认正版名的写法），不锚住就会被当成核心损坏
+	// （2026-12-06 Carbon 复核 N3-1）。
+	fmlMissingCoreRe = regexp.MustCompile(`(?:^\s*|\]:\s+)Failed to find (?:forge version \S+ for MC \S+|Minecraft resource version \S+) at (.+?)\s*$`)
 )
 
 // coreMainClasses 各核心自己的启动类：Forge 1.17 起和 NeoForge 的 @ 参数文件里写的 BootstrapLauncher（NeoForge 21.1 装出来的也是它）、
@@ -781,7 +783,7 @@ func (c *ruleCtx) forgeMissingFiles() (int, string) {
 		return idx[0], "找不到核心启动要用的依赖库，核心可能没有装完整，或文件已被删除"
 	}
 	if idx := c.find(fmlMissingCoreRe); len(idx) > 0 {
-		file := fmlMissingCoreRe.FindStringSubmatch(c.ls[idx[0]].text)[1]
+		file := strings.TrimRight(fmlMissingCoreRe.FindStringSubmatch(c.ls[idx[0]].text)[1], `\/`)
 		file = file[strings.LastIndexAny(file, `\/`)+1:] // 只说文件名：路径是这台电脑上服务器文件夹的绝对路径
 		return idx[0], fmt.Sprintf("找不到核心文件 %s，核心可能没有装完整，或文件已被删除", file)
 	}
