@@ -358,23 +358,26 @@ func TestOpenfrpVersionQueryTimeoutAndShared(t *testing.T) {
 			t.Fatalf("日志：%v", con.Lines())
 		}
 	}
-	if d := time.Since(start); d > 3*time.Second {
+	if d := time.Since(start); d > 6*time.Second { // 要是没用上 frpcQueryTimeout、等的是默认的 8 秒，这里就超了
 		t.Fatalf("两次启动一共不该等这么久：%v", d)
 	}
 	if n := asked.Load(); n != 1 {
 		t.Fatalf("没查到的结果应共用，接口只该问一次，实际 %d 次", n)
 	}
 
-	// 接口好了：查到的结果五分钟内共用
+	// 接口好了：查到的结果五分钟内共用。等的时间换回默认的，机器忙时这一次也查得到。
+	// 用新钩子数请求，不拿 hits 前后相减：上面挂住的那个请求要等连接断了才记进 hits，机器忙时晚到，
+	// 会算进这一段（12-06 发版工作流里多数了一次）。
+	frpcQueryTimeout = oldTimeout
 	resetFrpcMemo(t)
-	f.set(func(f *frpcFake) { f.queryHook = nil })
-	before := f.hitCount("commonQuery")
+	var asked2 atomic.Int32
+	f.set(func(f *frpcFake) { f.queryHook = func(*http.Request) { asked2.Add(1) } })
 	for range 3 {
 		if got, err := (openfrpProvider{}).EnsureFrpc(procutil.NewConsole()); err != nil || got != exe {
 			t.Fatalf("%s %v", got, err)
 		}
 	}
-	if n := f.hitCount("commonQuery") - before; n != 1 {
+	if n := asked2.Load(); n != 1 {
 		t.Fatalf("查到的版本应共用，接口只该问一次，实际 %d 次", n)
 	}
 }
