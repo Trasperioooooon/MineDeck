@@ -733,11 +733,7 @@ func (s *Service) download(ctx context.Context, name, mods string, f mrFile) ([]
 	}
 	tmp := tf.Name()
 	_ = tf.Close()
-	defer func() {
-		for _, p := range []string{tmp, tmp + ".part", tmp + ".part.etag"} {
-			_ = os.Remove(p)
-		}
-	}()
+	defer dl.RemoveDownload(tmp)
 	jar := filepath.Base(f.Filename)
 	r := dl.Request{URLs: urls, Dest: tmp, MinSize: f.Size, Client: s.d.HTTP, Probe: app.ProbeMods(),
 		OnSwitch: func(from, to string, bytesPerSec int64) {

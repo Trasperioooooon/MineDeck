@@ -481,6 +481,14 @@ func parseContentRange(hdr string) (start, total int64, ok bool) {
 	return s, t, true
 }
 
+// RemoveDownload 删掉 dest 和 Fetch 为它留下的续传残片（dest.part、dest.part.etag）。带校验值的下载失败、取消时 Fetch 会留着
+// .part 等下次续传；每次换一个随机名字的临时文件用不上它，下载失败、取消或者用完以后要连残片一起删（不然一直留在 mods 这类文件夹里）。
+func RemoveDownload(dest string) {
+	for _, p := range []string{dest, dest + ".part", dest + ".part.etag"} {
+		_ = os.Remove(p)
+	}
+}
+
 func loadPartMeta(metaPath string) (savedURL, etag string) {
 	b, err := os.ReadFile(metaPath)
 	if err != nil {

@@ -188,7 +188,7 @@ func (s *Service) InstallSVC(ctx context.Context, name string) (*SVCResult, erro
 		os.Remove(tmp)
 		return nil, err
 	}
-	defer os.Remove(tmp)
+	defer dl.RemoveDownload(tmp) // 连续传用的 .part 一起删：下载失败、取消时留着，下次又是新的随机名字，用不上
 
 	fileURLs := []string{f.URL}
 	if s.d.ModrinthAPI == "" {
