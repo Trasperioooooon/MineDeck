@@ -149,7 +149,8 @@ func TestStage5TaskRetryOpAndRestart(t *testing.T) {
 	t1ID := v.(map[string]string)["taskId"]
 	waitEnded := func(m *tasks.Manager, id string) tasks.Snapshot {
 		t.Helper()
-		deadline := time.Now().Add(3 * time.Second)
+		// 这个文件里等任务结束的几处都最多等 30 秒：结束了马上往下走，机器很忙时 3 秒不够（12-06 本机压着 CPU 跑时挂过）
+		deadline := time.Now().Add(30 * time.Second)
 		for time.Now().Before(deadline) {
 			if tk := m.Get(id); tk != nil {
 				if sn := tk.Snapshot(); sn.Ended {
@@ -254,7 +255,7 @@ func TestStage5JavaCheckAndRedownloadOps(t *testing.T) {
 		t.Fatalf("java.redownload 失败：%v", err)
 	}
 	tid := rv.(map[string]string)["taskId"]
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	var sn tasks.Snapshot
 	for time.Now().Before(deadline) {
 		if tk := mgr.Tasks.Get(tid); tk != nil {
@@ -273,7 +274,7 @@ func TestStage5JavaCheckAndRedownloadOps(t *testing.T) {
 		t.Fatalf("重试重新下载失败：%v", err)
 	}
 	tid2 := rv2.(map[string]string)["taskId"]
-	deadline = time.Now().Add(3 * time.Second)
+	deadline = time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if tk := mgr.Tasks.Get(tid2); tk != nil {
 			if sn = tk.Snapshot(); sn.Ended {

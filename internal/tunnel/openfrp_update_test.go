@@ -202,8 +202,11 @@ func TestOpenfrpReplaceDownloadFailureFallsBack(t *testing.T) {
 		t.Fatalf("日志里要说这次不试：%v", con.Lines())
 	}
 
-	// 过了这段时间（这里把时长改成 0）：再试，这次下得到就换上
+	// 过了这段时间（这里把时长改成 0）：再试，这次下得到就换上。
+	// 换版本的总时限换回默认的：上面那半秒只为 404 以后不等下一轮；下载、解压一个 1 MB 多的包，机器忙时半秒不够，
+	// 没换成就照用原来的（12-06 发版工作流挂过一次）
 	frpcRetryAfter = 0
+	frpcReplaceTimeout = oldTimeout
 	newBody := string(fakeFrpcExe()) + "新版"
 	f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, newBody) })
 	if got, err := (openfrpProvider{}).EnsureFrpc(procutil.NewConsole()); err != nil || readFile(t, got) != newBody {

@@ -466,7 +466,7 @@ func TestCustomDarwinDownloadChecksHash(t *testing.T) {
 		f.files["/https://github.com"+file] = evil // ghfast.top / gh-proxy.com 是把 GitHub 地址整个接在后面
 	})
 	useFrpSHA256(t, sha256Hex(pkg))
-	shortFreshTimeout(t)
+	restoreFresh := shortFreshTimeout(t)
 	dir := frpcDir("custom")
 	_, err := (customProvider{}).EnsureFrpc(procutil.NewConsole())
 	if err == nil || !dl.AnyFailure(err, func(e error) bool { return errors.Is(e, dl.ErrVerify) }) ||
@@ -481,6 +481,7 @@ func TestCustomDarwinDownloadChecksHash(t *testing.T) {
 		f.files[file] = pkg
 		f.files["/https://github.com"+file] = pkg
 	})
+	restoreFresh() // 这一次要下成：总时限换回默认的
 	got, err := (customProvider{}).EnsureFrpc(procutil.NewConsole())
 	if err != nil || got != filepath.Join(dir, "frpc") || readFile(t, got) != macho || !isExecutable(t, got) {
 		t.Fatalf("应解出 Mac 的 frpc：%s %v", got, err)
@@ -509,10 +510,14 @@ func TestUnsupportedPlatformDoesNotDownload(t *testing.T) {
 	}
 }
 
-// shortFreshTimeout 这个用例里第一次下载的总时限设成半秒：下不成的（404、哈希对不上）在 dl 等下一轮的那两秒里就停了，不用等完三轮。
-func shortFreshTimeout(t *testing.T) {
+// shortFreshTimeout 这个用例里第一次下载的总时限设成三秒：下不成的（404、哈希对不上）在 dl 等下一轮的时候就停了，
+// 不用等完三轮（轮间要等两秒、四秒）。以前设半秒，机器忙时一个 1 MB 多的包半秒里都下不完、到不了核对那一步（12-06 起）。
+// 返回改回原值的函数：用例后面要真下成一次的，下之前调它。
+func shortFreshTimeout(t *testing.T) (restore func()) {
 	t.Helper()
 	old := frpcFreshTimeout
-	frpcFreshTimeout = 500 * time.Millisecond
-	t.Cleanup(func() { frpcFreshTimeout = old })
+	frpcFreshTimeout = 3 * time.Second
+	restore = func() { frpcFreshTimeout = old }
+	t.Cleanup(restore)
+	return restore
 }

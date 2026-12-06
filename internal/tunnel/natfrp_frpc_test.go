@@ -168,6 +168,7 @@ func TestNatfrpNewVersionReplacedOrFallsBack(t *testing.T) {
 		t.Fatalf("日志：%v", con.Lines())
 	}
 	f.set(func(f *frpcFake) { f.files[path] = v2 })
+	frpcReplaceTimeout = old // 这一次要换成：总时限换回默认的，机器忙时半秒不够（12-06 起）
 	if got, err := (natfrpProvider{}).EnsureFrpc(procutil.NewConsole()); err != nil || got != exe || readFile(t, got) != string(v2) {
 		t.Fatalf("新版下得到以后应换上：%s %v", got, err)
 	}
