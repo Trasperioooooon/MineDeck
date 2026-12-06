@@ -3,7 +3,7 @@
 > MineDeck 是 Windows 上的我的世界（Minecraft Java 版）一键开服工具：单文件 exe，自动下载 Java 和服务端，图形界面管理服务器，整合包一键导入，内置樱花穿透、OpenFrp 内网穿透；可选接入自己的 AI Key，提供 AI 开服助手、游戏内 AI、AI 伙伴，以及音乐共享。MineDeck is a one-click Minecraft (Java Edition) server launcher for Windows. Its interface is Chinese only for now. Licensed under GNU AGPL-3.0 (v3.2.4 and earlier: MIT).
 
 - Platform: Windows 10 / 11 (Windows 11 recommended: music sharing can record a single program there).
-- Distribution: a single `MineDeck.exe` (about 23 MB, no installer, no dependencies), downloaded from GitHub Releases. Current version: 3.3.0 (stable).
+- Distribution: a single `MineDeck.exe` (about 23 MB, no installer, no dependencies), downloaded from GitHub Releases. Current version: 3.3.1 (stable).
 - Server software: Vanilla, Paper, Purpur, Leaves, Folia, Fabric, NeoForge, Forge, Mohist, Taiyitist (formerly Banner), Velocity, Waterfall; Minecraft 1.12.2 to the latest release. Modrinth (`.mrpack`) and CurseForge (zip) modpacks can be imported.
 - Java: picked from Mojang's version metadata and downloaded as a portable runtime; nothing to install by hand.
 - Bringing servers in: adopt an existing server folder in place (the files stay where they are); move a stopped server to MineDeck on another PC as a `.mdpack` handover pack; start a new server from an existing Java Edition world, or swap the world of an existing server (the replaced world is kept as a restore point).
@@ -20,6 +20,7 @@
 ## Docs
 
 - [README](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/README.md): 功能一览、使用、常见问题、从源码构建、架构，末尾有英文简介
+- [v3.3.1 发布说明](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/docs/releases/v3.3.1.md): 和 v3.3.0 相比的变化（工具箱新增「整合包转服务端包」；服务器可以「重新安装核心」；Windows 安全中心排除项，首次引导里加了一页；「自动」下载线路先测速、下得慢会换线路；Forge、NeoForge 的依赖库先从镜像下好再运行安装器；修复 `server.properties` 借续行写法或键名两侧的特殊空白字符把指向服务器文件夹以外的世界路径藏过导入检查的问题，v3.3.0 也受影响；世界名称含 Emoji 时备份、还原找不到世界文件夹；部分 Spigot、旧版 Paper 控制台没有输出、运行中备份卡死），升级方法、升级前须知、尚未实测的部分
 - [v3.3.0 发布说明](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/docs/releases/v3.3.0.md): 和 v3.2.9 相比的变化（整套界面换成新的：窗口底部的导航、新首页、新建向导和四种导入、服务器详情页、八类设置、右侧的 AI 助手抽屉、工具箱；删除服务器连文件夹一起删；定时任务可以每隔多久做一次、分文件夹，定时备份单独算保留份数；只带启动脚本的服务端包照包里写明的加载器装好再导入；OpenFrp 的 frpc 跟着平台换版本、换不成退回原来的，三家的 frpc 按设备自动下载，樱花不用再自己下），升级前要知道的、实际试过的、没实测的、已知问题
 - [v3.2.9 发布说明](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/docs/releases/v3.2.9.md): 和 v3.2.8 相比的变化（往服务器文件夹里写文件时不再经硬链接改到外面的文件：白名单、OP、封禁名单、eula.txt、instance.json 等原地写的查出硬链接就不写，几份备份和游戏内 AI 的文件改成替换写；还原备份之前先看落点，有指向别处的链接就不还原；OneDrive 这类云同步的文件夹不再被当成链接，只改了文件夹、没在真的 OneDrive 上验证；主窗口里的页面要跳去别的网站时主窗口不跟着走、交给默认浏览器；选文件夹的对话框改在窗口的界面线程上弹；官网文档中心补齐英文）
 - [v3.2.8 发布说明](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/docs/releases/v3.2.8.md): 和 v3.2.7 相比的变化（检查更新：启动时查到新版本在侧栏「设置」上亮小圆点、不弹窗，日志写明渠道和结果，更新渠道能选回「跟随当前版本」，稳定渠道不会被误标成 Latest 的测试版带偏，预发布段照语义化版本区分大小写；报错接一句修复提示：磁盘满、文件被占、没有权限、压缩包坏、连不上远端、超时、证书和 TLS，任务页失败时也有；报错横幅里查询端口、RCON 端口被占时改说改 query.port、rcon.port；点了保存还没存完时接着输入的内容不再丢，工具箱整合包草稿两个窗口同时改不被旧值盖回；AI 每日额度只算输入和输出、提示缓存不算；设置文件读不出来的服务器在列表里给一张只读卡片）
