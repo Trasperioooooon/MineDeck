@@ -15,7 +15,7 @@
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/Trasperioooooon/MineDeck"></a>
 </p>
 
-MineDeck is a local server deployment and management utility for Minecraft: Java Edition on Windows. Distributed as a single portable executable, `MineDeck.exe` (current stable release v3.3.0, approximately 23 MB), it automatically provisions Java runtimes and server software, imports modpacks and existing worlds, manages NAT traversal tunnels, and provides optional bring-your-own-key AI assistance and host audio streaming. The application interface is currently in Simplified Chinese only; key on-screen labels are given in parentheses below.
+MineDeck is a local server deployment and management utility for Minecraft: Java Edition on Windows. Distributed as a single portable executable, `MineDeck.exe` (current stable release v3.3.1, approximately 23 MB), it automatically provisions Java runtimes and server software, imports modpacks and existing worlds, manages NAT traversal tunnels, and provides optional bring-your-own-key AI assistance and host audio streaming. The application interface is currently in Simplified Chinese only; key on-screen labels are given in parentheses below.
 
 <p align="center"><img src="docs/images/01-servers.png" width="860" alt="MineDeck server list interface"></p>
 
@@ -36,7 +36,7 @@ MineDeck is a local server deployment and management utility for Minecraft: Java
 
 ## Download and Installation
 
-Download `MineDeck.exe` from the [Official Website](https://minedeck.cn/en/) or [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases) (`Latest` denotes the current stable release, v3.3.0; `Pre-release` denotes beta builds).
+Download `MineDeck.exe` from the [Official Website](https://minedeck.cn/en/) or [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases) (`Latest` denotes the current stable release, v3.3.1; `Pre-release` denotes beta builds).
 
 1. Place `MineDeck.exe` inside a dedicated empty directory. Server instances, downloaded runtimes, backups, and configuration files are stored in this directory by default; only UI preferences are stored under `%LocalAppData%\MineDeck`.
 2. Run `MineDeck.exe`. Because the binary is not commercially code-signed, Windows SmartScreen may display a prompt; select "More info → Run anyway", or build the executable from source.

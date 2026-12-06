@@ -15,7 +15,7 @@
   <a href="LICENSE"><img alt="许可证" src="https://img.shields.io/github/license/Trasperioooooon/MineDeck"></a>
 </p>
 
-MineDeck 是运行于 Windows 平台的 Minecraft: Java Edition 本地开服与服务端管理工具。主程序为单个免安装可执行文件 `MineDeck.exe`（当前正式版 v3.3.0，体积约 23 MB），支持自动准备 Java 运行时与服务端核心、导入整合包与既有世界存档、管理内网穿透隧道，并提供可选的自带密钥 AI 辅助与主机音乐共享功能。
+MineDeck 是运行于 Windows 平台的 Minecraft: Java Edition 本地开服与服务端管理工具。主程序为单个免安装可执行文件 `MineDeck.exe`（当前正式版 v3.3.1，体积约 23 MB），支持自动准备 Java 运行时与服务端核心、导入整合包与既有世界存档、管理内网穿透隧道，并提供可选的自带密钥 AI 辅助与主机音乐共享功能。
 
 <p align="center"><img src="docs/images/01-servers.png" width="860" alt="MineDeck 服务器列表界面"></p>
 
@@ -36,7 +36,7 @@ MineDeck 是运行于 Windows 平台的 Minecraft: Java Edition 本地开服与�
 
 ## 下载和安装
 
-可前往 [官方网站](https://minedeck.cn) 或 [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases) 获取 `MineDeck.exe`（标记为 `Latest` 的为正式稳定版，当前为 v3.3.0；标记为 `Pre-release` 的为测试版）。
+可前往 [官方网站](https://minedeck.cn) 或 [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases) 获取 `MineDeck.exe`（标记为 `Latest` 的为正式稳定版，当前为 v3.3.1；标记为 `Pre-release` 的为测试版）。
 
 1. 将 `MineDeck.exe` 放入单独的空目录。服务端实例、下载的运行时、备份及配置默认均保存在该目录下，仅界面偏好存放于 `%LocalAppData%\MineDeck`。
 2. 双击运行 `MineDeck.exe`。可执行文件未附带商业代码签名，若触发 Windows SmartScreen 拦截提示，可选择「更多信息 → 仍要运行」，或从公开源码自行编译。
