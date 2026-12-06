@@ -37,6 +37,11 @@ const args = process.argv.slice(2);
 const has = name => args.includes(`--${name}`);
 const val = name => { const a = args.find(x => x.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : ""; };
 const die = msg => { console.error(msg); process.exit(2); };
+// 参数写错了就停下，不能猜：`--base origin/main`（中间是空格）、`--al` 要是放过去，会悄悄换成和 main 比，可能得出「都不用跑」。
+for (const a of args) {
+  if (a === "--all" || a === "--list" || /^--base=.+$/.test(a)) continue;
+  die(`不认识的参数：${a}\n用法：node suites.js --base=<提交或分支> | --all　［--list］（选项和值之间用 =）`);
+}
 
 function git(...a) {
   const r = spawnSync("git", ["-C", ROOT, "-c", "core.quotepath=false", ...a], { encoding: "utf8" });

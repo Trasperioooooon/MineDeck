@@ -27,6 +27,8 @@ on:
   workflow_dispatch:
 
 jobs:
+  # 发版工作流靠 go 这个名字认这个任务的结果（.github/scripts/test-gate.sh）：别改名，也别加 name: 字段。
+  # 改了的话发版不会出错，只是认不出来、每次都自己重跑一遍测试。
   go:
     runs-on: windows-latest
     steps:

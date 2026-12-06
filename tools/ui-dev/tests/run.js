@@ -18,7 +18,15 @@ const { Case } = require("./helpers");
 
 const args = process.argv.slice(2);
 const flag = name => { const a = args.find(x => x.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : ""; };
-const pattern = args.find(a => !a.startsWith("--")) || "";
+// 参数写错了就停下，不能猜：`--jobs 1`（中间是空格）要是放过去，「1」会被当成用例名的正则，只跑名字里带 1 的那几十条、还报全过。
+const usage = msg => { console.error(`${msg}\n用法：node tests/run.js [正则] [--jobs=N]`); process.exit(2); };
+for (const a of args) {
+  if (!a.startsWith("--")) continue;
+  if (!/^--(jobs|shard)=.+$/.test(a)) usage(`不认识的参数：${a}（选项和值之间用 =，如 --jobs=1）`);
+}
+const positional = args.filter(a => !a.startsWith("--"));
+if (positional.length > 1) usage(`只能给一个正则，给了 ${positional.length} 个：${positional.join(" ")}`);
+const pattern = positional[0] || "";
 const ONLY = pattern ? new RegExp(pattern) : null;
 const SHARD = flag("shard"); // 内部用：「第几路/一共几路」，父进程起子进程时带上
 const indent = s => String(s).replace(/\n/g, "\n      ");
@@ -35,7 +43,7 @@ function collect() {
   return cases;
 }
 
-// 跑一批用例（一条一条），每条的结果交给 report(ok, 整段要打的字)。返回失败的条数。
+// 跑一批用例（一条一条），每条的结果交给 report(ok, 整段要打的字, 用例的全名)。返回失败的条数。
 async function runCases(cases, report) {
   let failed = 0;
   const browser = await launch();
@@ -67,7 +75,7 @@ function jobsWanted(n) {
   const asked = flag("jobs");
   if (asked) {
     const j = Number(asked);
-    if (!Number.isInteger(j) || j < 1) throw new Error(`--jobs 要给正整数：${asked}`);
+    if (!Number.isInteger(j) || j < 1) usage(`--jobs 要给正整数：${asked}`);
     return Math.min(j, n);
   }
   const cores = os.availableParallelism ? os.availableParallelism() : os.cpus().length; // 前一个要 Node 18.14 以上

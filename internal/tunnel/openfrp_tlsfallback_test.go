@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"minedeck/internal/dl"
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/procutil"
 )
 
@@ -94,11 +95,13 @@ func installOpenfrpFrom(t *testing.T, ctx context.Context, zipURLs ...string) (d
 	return dir, exe, strings.Join(con.Lines(), "\n"), err
 }
 
-// TestOpenfrpZipTLSFallback 退路的几条下载用例。大多要等 dl.Fetch 整次下载失败一到两次，每次固定等两段轮间间隔（2 秒、4 秒，
-// dl 的退避，包外调不了），所以并行跑，一遍的时间是最慢那几条（两次都失败的，12 秒左右）。
+// TestOpenfrpZipTLSFallback 退路的几条下载用例。大多要等 dl.Fetch 整次下载失败一到两次：轮与轮之间的间隔在这里改短了
+// （dltest.FastRetry；以前包外调不了，每次固定等 2 秒、4 秒，两次都失败的那几条要 12 秒左右）。几条照旧并行跑。
 // 两个下载客户端换成认得测试证书的副本只在这里做一次，子用例里不改任何包变量。
+// 「取消以后不等轮间间隔」那条要的是真的间隔，单独放在 TestOpenfrpZipNoFallbackWhenCanceled。
 func TestOpenfrpZipTLSFallback(t *testing.T) {
 	trustTestCert(t, httptestCert(t))
+	dltest.FastRetry(t) // 这一条自己不并行；下面的子用例并行，都跑完了才改回去
 	for _, c := range []struct {
 		name string
 		run  func(t *testing.T)
@@ -109,13 +112,19 @@ func TestOpenfrpZipTLSFallback(t *testing.T) {
 		{"FallbackFailureNamesBothTries", testZipFallbackFailureNamesBothTries},
 		{"FallsBackOnceWhenBothHandshakesFail", testZipFallsBackOnceWhenBothHandshakesFail},
 		{"NoFallbackWhenTLS13Works", testZipNoFallbackWhenTLS13Works},
-		{"NoFallbackWhenCanceled", testZipNoFallbackWhenCanceled},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			c.run(t)
 		})
 	}
+}
+
+// TestOpenfrpZipNoFallbackWhenCanceled 取消了就不退回，也不等 dl 的轮间间隔。靠的是间隔是真的（2 秒、4 秒）：
+// 改短了的话「三秒以内返回」怎么都成立，就测不出东西了，所以不和上面那几条放在一起。
+func TestOpenfrpZipNoFallbackWhenCanceled(t *testing.T) {
+	trustTestCert(t, httptestCert(t))
+	testZipNoFallbackWhenCanceled(t)
 }
 
 // 下载源只会 TLS 1.2（网络出口只支持到 1.2 时就是这样）：只报 TLS 1.3 的那次握不上手，退回以后下成，

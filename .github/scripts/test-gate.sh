@@ -40,7 +40,12 @@ while :; do
       exit 0
       ;;
     completed\ *) run_here "Test 工作流（运行 $run）的 Windows 任务没过（$job）" ;;
-    "") run_here "Test 工作流（运行 $run）里找不到叫 go 的任务" ;;
+    "")
+      # 运行刚建出来的时候里面的任务还没生成（标签紧跟着提交推上来时会碰上）：和「运行还没出现」一样先等一会儿，等不到再算找不到
+      [ $((SECONDS - start)) -ge "$appear_wait" ] && run_here "Test 工作流（运行 $run）里找不到叫 go 的任务"
+      sleep 15
+      continue
+      ;;
   esac
   [ $((SECONDS - start)) -ge "$max_wait" ] && run_here "等了 $max_wait 秒，Test 工作流（运行 $run）还没跑完（$job）"
   sleep 20
