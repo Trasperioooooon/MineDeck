@@ -162,13 +162,13 @@ func TestPortSuggestAndSubmitRecheck(t *testing.T) {
 	t.Cleanup(func() {
 		if surv.Status() != "stopped" {
 			_ = e.mgr.Kill("生存服")
-			deadline := time.Now().Add(5 * time.Second)
+			deadline := time.Now().Add(30 * time.Second)
 			for surv.Status() != "stopped" && time.Now().Before(deadline) {
 				time.Sleep(20 * time.Millisecond)
 			}
 		}
 	})
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second) // 等到了马上往下走；机器很忙时 5 秒不够（12-06 本机压着 CPU 跑时挂过）
 	for surv.Status() != "running" {
 		if time.Now().After(deadline) {
 			t.Fatalf("等待生存服进入 running 超时，当前状态 %s", surv.Status())

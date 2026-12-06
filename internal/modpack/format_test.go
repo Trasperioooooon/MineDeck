@@ -413,8 +413,10 @@ func TestLibraryJarNotGuessedByName(t *testing.T) {
 	}
 }
 
-// 八千个顶层文件夹的压缩包：找服务端在哪一层只扫一遍条目建好各层的样子（zipLayout），serverRoot 只查它、碰不到条目本身。
-// 以前对每个顶层文件夹都把全部条目扫一遍，这样的包要一秒多（A40）；上限放得很宽，只挡回到那种做法。
+// 三万两千个顶层文件夹的压缩包：找服务端在哪一层只扫一遍条目建好各层的样子（zipLayout），serverRoot 只查它、碰不到条目本身。
+// 以前对每个顶层文件夹都把全部条目扫一遍，八千个文件夹的包要一秒多（A40），照平方算这个包要十几秒；上限 5 秒，只挡回到那种做法。
+// （原来用八千个、上限 1 秒：现在的做法平时几十毫秒，可机器很忙时停一下就超了，12-06 本机压着 CPU 跑时用了 1.005 秒，
+// 所以包放大四倍、上限跟着放宽。）
 func TestServerRootManyTopLevelDirs(t *testing.T) {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -427,9 +429,9 @@ func TestServerRootManyTopLevelDirs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for i := 0; i < 8000; i++ {
-		add(fmt.Sprintf("d%04d/readme.txt", i), "x")
-		add(fmt.Sprintf("d%04d/sub/a.txt", i), "x")
+	for i := 0; i < 32000; i++ {
+		add(fmt.Sprintf("d%05d/readme.txt", i), "x")
+		add(fmt.Sprintf("d%05d/sub/a.txt", i), "x")
 	}
 	add("Srv/server.properties", "server-port=25565\n")
 	add("Srv/paper-1.20.1-100.jar", paperJar(t))
@@ -442,7 +444,7 @@ func TestServerRootManyTopLevelDirs(t *testing.T) {
 	}
 	start := time.Now()
 	p, err := parseFiles("内存里的.zip", zr.File)
-	if took := time.Since(start); took > time.Second {
+	if took := time.Since(start); took > 5*time.Second {
 		t.Fatalf("认这个包用了 %v", took)
 	}
 	if err != nil || p.Format != FormatServer || p.Root != "Srv" || p.Core != mcsrc.CorePaper {

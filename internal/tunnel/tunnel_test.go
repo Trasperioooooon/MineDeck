@@ -363,8 +363,13 @@ func TestFollowInstancesStop(t *testing.T) {
 	st := func(n string) string { return status[n] }
 	m.follow(events.Event{Type: "instance.stop", Data: map[string]any{"instance": "S1"}}, st)
 	m.follow(events.Event{Type: "instance.crash", Data: map[string]any{"instance": "S2"}}, st)
-	time.Sleep(300 * time.Millisecond)
 	stopped := func(id string) bool { m.mu.Lock(); defer m.mu.Unlock(); return m.running[id].stopped }
+	// 先等跟着停的那一条真的停了、操作记录也记上了（最多 30 秒；以前固定等 300 毫秒，机器很忙时不够，
+	// 12-06 本机压着 CPU 跑时挂过），再多等 300 毫秒：不该停的两条要是也会被停，这时候也该停了
+	for deadline := time.Now().Add(30 * time.Second); (!stopped(follow) || len(notes) == 0) && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
 	if !stopped(follow) {
 		t.Error("S1 停了，跟随启动的隧道应跟着停")
 	}
