@@ -2627,7 +2627,8 @@ function tbPreviewMrpack(state, b) {
 // spWarnings（分析结果里的 warnings）、spTrustFail（信任站点以后的重新分析出这句错，退回上一次的结果）、spCacheFree（缓存盘还剩多少字节）。
 // 另外总有一个放在 mediafilez.forgecdn.net 上的文件没下载（pendingHosts），信任这个站点（POST …/trust）以后重新分析就有了；
 // 重新分析做完才换上新结果、把站点记进全局的信任站点，出错、取消时退回上一次的结果（同真后端）。
-// planKey、defaultKey 照真后端的算法算；分析中的会话不给磁盘那几项（同 GetServerPack）；存进文件夹时同名的回 409、不是完整路径回 400。
+// planKey、defaultKey 照真后端的算法算；分析中的会话不给磁盘那几项（同 GetServerPack）；存进文件夹时同名的回 409、不是完整路径回 400；
+// 缓存盘（spCacheFree）剩的不够时 trust、verify、build、import 回 507（同 spCheckDisk，要的数同真后端）。
 const SP_LOCAL_ONLY = "选本机的文件、文件夹或直接导入，仅支持在运行 MineDeck 的电脑上操作（局域网打开时请上传整合包文件，生成后下载）";
 const SP_ANALYZE_STEPS = ["读取整合包", "下载整合包里的文件", "分析模组", "整理文件"];
 const SP_VERIFY_STEPS = ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "放入转换后的文件", "启动验证"];
@@ -2657,14 +2658,33 @@ function spPlanKey(s, disabled, opts) {
   return h.digest("hex").slice(0, 16);
 }
 
+const SP_STAGE_BYTES = 734003200; // 仿真的产物大小（不随处置变）
+const SP_VERIFY_EXTRA = 2147483648; // 同 spVerifyExtra：开服验证在产物之外大约还要 2 GiB
+const spNeedFree = bytes => bytes + 268435456; // 同 spNeedFree：另留 diskguard 的 256 MiB
+const spCacheFree = state => state.toolbox.spCacheFree ?? 64424509440;
+
+// 同 serverpack.FmtSize
+function spFmtSize(n) {
+  if (n >= 2 ** 30) return `${(n / 2 ** 30).toFixed(2)} GB`;
+  if (n >= 2 ** 20) return `${(n / 2 ** 20).toFixed(1)} MB`;
+  if (n >= 2 ** 10) return `${(n / 2 ** 10).toFixed(0)} KB`;
+  return `${n} B`;
+}
+
+// 同 spCheckDisk：缓存盘剩的不到 need 时回 507 的那句（够的话是空串）
+function spDiskErr(state, need, what) {
+  const free = spCacheFree(state);
+  return free < need ? `磁盘空间不够：${what}大约要占 ${spFmtSize(need)}，缓存所在的磁盘只剩 ${spFmtSize(free)}` : "";
+}
+
 function spView(state, s) {
   const v = { ...s, prevDisabled: 0, stageBytes: 0, verifyNeed: 0, cacheFree: -1, defaultKey: "" };
   v.pendingHosts = [...new Set((s.missing || []).map(m => m.host).filter(Boolean))].sort();
   if (s.state !== "ready") return v; // 同真后端：分析中不算产物大小和磁盘
   v.prevDisabled = 1;
-  v.stageBytes = 734003200;
-  v.verifyNeed = v.stageBytes + 2147483648 + 268435456; // 同 spNeedFree：另留 diskguard 的 256 MiB
-  v.cacheFree = state.toolbox.spCacheFree ?? 64424509440;
+  v.stageBytes = SP_STAGE_BYTES;
+  v.verifyNeed = spNeedFree(v.stageBytes + SP_VERIFY_EXTRA);
+  v.cacheFree = spCacheFree(state);
   v.defaultKey = spPlanKey(s, s.mods.filter(m => m.disable).map(m => m.file), spDefaultOpts());
   return v;
 }
@@ -2837,6 +2857,8 @@ async function serverPackHandler(state, req, res, p, m) {
     if (!hosts.length) return err(res, 400, "请选择要信任的站点");
     const known = spView(state, s).pendingHosts;
     for (const h of hosts) if (!known.includes(h)) return err(res, 400, "这次转换里没有来自 " + h + " 的文件");
+    const disk = spDiskErr(state, spNeedFree(SP_STAGE_BYTES), "重新下载并分析"); // 新一轮摆在旁边，要多占一份工作区
+    if (disk) return err(res, 507, disk);
     if (spBusy(tb)) return err(res, 409, "工具箱正在转换另一个整合包，等它做完再试");
     // 同真后端：做完之前处置清单、验证和生成的结果都还是上一次的（做完才换，出错、取消时退回去），见 spTick
     s.state = "analyzing";
@@ -2851,6 +2873,8 @@ async function serverPackHandler(state, req, res, p, m) {
     if (s.state !== "ready") return err(res, 409, "整合包还没分析完");
     const c = spChoices(s, b);
     if (c.error) return err(res, 400, c.error);
+    const disk = spDiskErr(state, spNeedFree(SP_STAGE_BYTES + SP_VERIFY_EXTRA), "开服验证");
+    if (disk) return err(res, 507, disk);
     if (spBusy(tb)) return err(res, 409, "工具箱正在转换另一个整合包，等它做完再试");
     tb.spLastVerify = b;
     const taskId = spNewTask(state, s, "verify", `开服验证 ${s.info.name}（${s.info.core} ${s.info.mc}）`, SP_VERIFY_STEPS, { spDisabled: c.disabled, spOpts: c.opts });
@@ -2864,6 +2888,8 @@ async function serverPackHandler(state, req, res, p, m) {
     if (s.state !== "ready") return err(res, 409, "整合包还没分析完");
     const c = spChoices(s, b);
     if (c.error) return err(res, 400, c.error);
+    const disk = spDiskErr(state, spNeedFree(SP_STAGE_BYTES), "生成服务端包");
+    if (disk) return err(res, 507, disk);
     if (spBusy(tb)) return err(res, 409, "工具箱正在转换另一个整合包，等它做完再试");
     tb.spLastBuild = b;
     const taskId = spNewTask(state, s, "build", `生成服务端包 ${s.info.name}（${s.info.core} ${s.info.mc}）`, ["写出服务端包"], { spDisabled: c.disabled, spOpts: c.opts });
@@ -2878,9 +2904,11 @@ async function serverPackHandler(state, req, res, p, m) {
   if (act === "save" && m === "POST") {
     const b = await readBody(req);
     if (!s.build) return err(res, 400, "请先生成服务端包");
-    const dest = String(b.destDir || "").trim().replace(/[\\/]+$/, "");
+    const raw = String(b.destDir || "").trim();
+    const dest = raw.replace(/[\\/]+$/, "");
     if (!dest) return err(res, 400, "缺少参数 destDir");
-    if (!/^(?:[A-Za-z]:[\\/]|\\\\)/.test(dest + "\\")) return err(res, 400, "保存文件夹要写完整路径，或者点「浏览…」选"); // 同真后端的 filepath.IsAbs
+    // 同真后端的 filepath.IsAbs：盘符后面要跟斜杠（"C:" 是盘符相对路径，不算），或者 \\服务器\共享
+    if (!/^(?:[A-Za-z]:[\\/]|\\\\)/.test(raw)) return err(res, 400, "保存文件夹要写完整路径，或者点「浏览…」选");
     const name = b.form === "folder" ? s.build.fileName.replace(/\.zip$/, "") : s.build.fileName;
     const path = `${dest}\\${name}`;
     if (tb.sp.saved.includes(path.toLowerCase())) return err(res, 409, `文件夹里已经有 ${name}，换个文件夹或先挪走它`); // 同真后端：不覆盖
@@ -2890,6 +2918,8 @@ async function serverPackHandler(state, req, res, p, m) {
   }
   if (act === "import" && m === "POST") {
     if (!s.build) return err(res, 404, "还没有生成服务端包");
+    const disk = spDiskErr(state, spNeedFree(s.build.size), "服务端包的副本"); // 同 ImportCopy：复制一份进导入的上传文件夹（在缓存里）
+    if (disk) return err(res, 507, disk);
     const s3 = state.stage3;
     const uploadId = "mp_" + (++s3.modpackSeq);
     const scan = {

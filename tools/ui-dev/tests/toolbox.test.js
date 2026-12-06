@@ -738,6 +738,34 @@ module.exports = {
     t.eq(await page.locator(`${jei}.is-off`).count(), 0, "做完以后之前的处置作废、回到默认");
   },
 
+  // R5-4：仿真后端照真后端，缓存盘不够时 trust、verify、build、import 回 507（spCheckDisk）；"C:" 这种盘符相对路径不是完整路径（filepath.IsAbs）
+  "整合包转服务端包：仿真后端和真后端对齐（缓存盘不够时四个接口回 507，盘符后面没有斜杠的不算完整路径）": async t => {
+    await t.startMock();
+    const call = async (p, method = "GET", body) => {
+      const r = await fetch(t.url(p), { method, headers: { "X-Token": "mock" }, body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body) });
+      return { status: r.status, body: await r.json() };
+    };
+    const until = async taskId => {
+      await t.until(async () => (await call(`/api/tasks/${taskId}`)).body.data.ended, "仿真任务应结束", 5000);
+    };
+    const fd = new FormData();
+    fd.append("file", new Blob([Buffer.from("PK")]), "余量.mrpack");
+    const up = (await call("/api/toolbox/serverpack/upload", "POST", fd)).body.data;
+    const sp = `/api/toolbox/serverpack/${up.session}`;
+    await until(up.taskId);
+    await until((await call(`${sp}/build`, "POST", {})).body.data.taskId);
+
+    await t.state({ toolbox: { spCacheFree: 1024 } });
+    for (const [act, body] of [["trust", { hosts: ["mediafilez.forgecdn.net"] }], ["verify", { eula: true }], ["build", {}], ["import", {}]]) {
+      const r = await call(`${sp}/${act}`, "POST", body);
+      t.ok(r.status === 507 && JSON.stringify(r.body).includes("磁盘空间不够"), `${act}：缓存盘不够时应 507：${r.status} ${JSON.stringify(r.body)}`);
+    }
+    t.eq(Object.values(t.mock.state.toolbox.sp.sessions)[0].busy, "", "507 的不占「正在做」");
+    await t.state({ toolbox: { spCacheFree: 64424509440 } });
+    t.eq((await call(`${sp}/save`, "POST", { destDir: "C:" })).status, 400, "\"C:\" 是盘符相对路径，不算完整路径，应 400");
+    t.eq((await call(`${sp}/save`, "POST", { destDir: "C:\\" })).status, 200, "盘的根是完整路径");
+  },
+
   "整合包转服务端包：第 2 步说分类提醒，第 3 步说崩溃摘要和没删掉的临时文件夹，结论多时日志框不被挤没": async t => {
     const finding = i => ({ rule: "r" + i, title: `第 ${i} 条本地规则认出的问题，原因写得比较长会折行`, summary: "s", files: [`mod-${i}-a.jar`, `mod-${i}-b.jar`, `mod-${i}-c.jar`], severity: "error" });
     await t.state({ toolbox: {
