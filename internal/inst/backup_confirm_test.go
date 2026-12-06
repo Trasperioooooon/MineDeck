@@ -258,7 +258,9 @@ func TestHotBackupWaitsForRegionWrites(t *testing.T) {
 			t.Setenv(fakeServerEnv, "1")
 			t.Setenv(fakeSaveEnv, "world")
 			oldQuiet, oldPoll := regionQuiet, regionPoll
-			regionQuiet, regionPoll = time.Second, 20*time.Millisecond
+			// 「不再变」要连着 3 秒：假服务端每 50 毫秒写一次，机器忙时两次写之间能停上一秒多，
+			// 设 1 秒会被当成写完了、提前开始压缩（12-06 Test 工作流挂过一次：12 次只写了 6 次）
+			regionQuiet, regionPoll = 3*time.Second, 20*time.Millisecond
 			t.Cleanup(func() { regionQuiet, regionPoll = oldQuiet, oldPoll })
 			if err := m.Start("s"); err != nil {
 				t.Fatal(err)

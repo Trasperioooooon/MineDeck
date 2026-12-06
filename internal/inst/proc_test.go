@@ -112,7 +112,8 @@ func TestConsoleStopIsUserStop(t *testing.T) {
 
 func waitStatus(t *testing.T, i *Instance, want string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	// 等到了马上往下走，最多等 30 秒：机器很忙时停假服务端、等它退出 10 秒都不够（12-06 本机压着 CPU 跑时挂过）
+	deadline := time.Now().Add(30 * time.Second)
 	for i.Status() != want {
 		if time.Now().After(deadline) {
 			t.Fatalf("等 %s 超时，现在是 %s：%q", want, i.Status(), i.Console.Lines())
