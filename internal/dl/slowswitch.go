@@ -38,8 +38,8 @@ var (
 	recheckMax   = 4 * time.Minute
 )
 
-// RateText 速度写成「38 KB」「1.2 MB」这样，后面由调用方接「/秒」（换线路的日志用，见 SwitchLine）。
-func RateText(bps int64) string {
+// rateText 速度写成「38 KB」「1.2 MB」这样，后面由调用方接「/秒」（换线路的日志用，见 SwitchLine）。
+func rateText(bps int64) string {
 	switch {
 	case bps >= 1<<20:
 		return fmt.Sprintf("%.1f MB", float64(bps)/(1<<20))
@@ -54,7 +54,7 @@ func RateText(bps int64) string {
 // 任务日志（inst.SwitchLogger）、服务器控制台（伙伴模组、装 Simple Voice Chat、资源页装模组）、Java 下载、软件更新的程序日志
 // 都用这一份说法，别处不另拼。
 func SwitchLine(name, from, to string, bytesPerSec int64) string {
-	return fmt.Sprintf("从 %s 下载 %s 速度过慢（约 %s/秒），已切换至 %s", from, name, RateText(bytesPerSec), to)
+	return fmt.Sprintf("从 %s 下载 %s 速度过慢（约 %s/秒），已切换至 %s", from, name, rateText(bytesPerSec), to)
 }
 
 // switchError 看门的决定换线路：这次尝试是它取消的，不是失败。

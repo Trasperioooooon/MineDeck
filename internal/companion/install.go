@@ -585,7 +585,8 @@ type mrFile struct {
 }
 
 // pickFallback 回退规则：项目 projectId、加载器在 loaders 里、游戏版本在 gameVersions 里、version_type 是 release、
-// version_number 匹配 versionPattern，取发布时间最晚的一个；文件取 primary 的那个（没有就取第一个），下载地址只认 cdn.modrinth.com。
+// version_number 匹配 versionPattern，取发布时间最晚的一个；文件取 primary 的那个（没有就取第一个），
+// 下载地址只认 https 的 Modrinth 官方 CDN 和 MCIM 镜像 CDN（app.IsModrinthCDNHost）。
 func (s *Service) pickFallback(ctx context.Context, d companionjar.Dependency) (mrVersion, mrFile, error) {
 	r := d.Modrinth
 	re, err := regexp.Compile(r.VersionPattern)

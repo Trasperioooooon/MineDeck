@@ -209,8 +209,8 @@ func (c *cat) appOps() {
 		Name: "app.config.set", Title: "修改全局设置", Level: ops.HumanOnly,
 		Desc: "只更新传了的键。存放目录、备份目录只能在本机改。",
 		Params: ops.Object(map[string]*ops.Schema{
-			"source":             ops.String("下载源：auto（国内镜像优先）、mirror（只用国内镜像）、official（只用官方源）"),
-			"modSource":          ops.String("模组与插件下载线路：auto（国内镜像优先）、mirror（只用 MCIM 镜像）、official（只用 Modrinth 官方）").OneOf("", "auto", "mirror", "official"),
+			"source":             ops.String("下载源：auto（下载前先测各线路的速度，从快的开始）、mirror（只用国内镜像）、official（只用官方源）"),
+			"modSource":          ops.String("模组与插件下载线路：auto（下载前先测各线路的速度，从快的开始）、mirror（只用 MCIM 镜像）、official（只用 Modrinth 官方）").OneOf("", "auto", "mirror", "official"),
 			"updateSource":       ops.String("软件更新线路：auto（官网与 GitHub 均检查）、site（仅官网）、github（仅 GitHub）").OneOf("", "auto", "site", "github"),
 			"cfApiKey":           ops.String("CurseForge API Key（只写不读；空串清除）"),
 			"webhookUrl":         ops.String("事件推送地址，以 http(s):// 开头；空串关闭"),
