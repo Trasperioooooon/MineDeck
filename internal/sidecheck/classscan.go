@@ -351,23 +351,7 @@ func detectGameplaySignals(pc ParsedClass) []string {
 	// Superclass / interface extensions of gameplay primitives.
 	// Skip @Mixin classes: mixins often extend Block/Item/Entity solely to match target hierarchy.
 	if !pc.HasMixinAnnotation {
-		switch pc.SuperClass {
-		case "net/minecraft/world/level/block/Block",
-			"net/minecraft/world/level/block/BaseEntityBlock",
-			"net/minecraft/world/item/Item",
-			"net/minecraft/world/item/BlockItem",
-			"net/minecraft/world/entity/Entity",
-			"net/minecraft/world/entity/LivingEntity",
-			"net/minecraft/world/entity/Mob",
-			"net/minecraft/world/level/block/entity/BlockEntity",
-			"net/minecraft/world/inventory/AbstractContainerMenu",
-			"net/minecraft/world/effect/MobEffect",
-			"net/minecraft/world/item/enchantment/Enchantment",
-			"net/minecraft/world/level/levelgen/feature/Feature",
-			"net/minecraft/world/entity/ai/goal/Goal":
-			add("extends:" + filepath.Base(pc.SuperClass))
-		}
-		if name, ok := intermediaryGameplaySupers[pc.SuperClass]; ok {
+		if name, ok := gameplaySupers[pc.SuperClass]; ok {
 			add("extends:" + name)
 		}
 		for _, iface := range pc.Interfaces {
@@ -508,12 +492,27 @@ var (
 		"net/minecraft/class_2378.method_47984": true,
 		"net/minecraft/class_2378.method_47985": true,
 	}
-	// 方块、物品的父类 → Mojang 名（写进理由给人看）
-	intermediaryGameplaySupers = map[string]string{
-		"net/minecraft/class_2248": "Block",
-		"net/minecraft/class_2237": "BaseEntityBlock",
-		"net/minecraft/class_1792": "Item",
-		"net/minecraft/class_1747": "BlockItem",
+	// 方块、物品、实体这些玩法类的父类 → 写进理由给人看的名字。Mojang 名（Forge、NeoForge 的模组）和 Fabric 的
+	// Intermediary 名（只有方块、物品这四个）都在这一份里：认「注册了游戏内容」（detectGameplaySignals）和认「直接引用了
+	// 客户端类的玩法类，标高风险」（isCommonGameplayClass）用的是同一份，原来后者只认 Mojang 名（2026-12-06 Carbon 复核 R4-2）
+	gameplaySupers = map[string]string{
+		"net/minecraft/world/level/block/Block":               "Block",
+		"net/minecraft/world/level/block/BaseEntityBlock":     "BaseEntityBlock",
+		"net/minecraft/world/item/Item":                       "Item",
+		"net/minecraft/world/item/BlockItem":                  "BlockItem",
+		"net/minecraft/world/entity/Entity":                   "Entity",
+		"net/minecraft/world/entity/LivingEntity":             "LivingEntity",
+		"net/minecraft/world/entity/Mob":                      "Mob",
+		"net/minecraft/world/level/block/entity/BlockEntity":  "BlockEntity",
+		"net/minecraft/world/inventory/AbstractContainerMenu": "AbstractContainerMenu",
+		"net/minecraft/world/effect/MobEffect":                "MobEffect",
+		"net/minecraft/world/item/enchantment/Enchantment":    "Enchantment",
+		"net/minecraft/world/level/levelgen/feature/Feature":  "Feature",
+		"net/minecraft/world/entity/ai/goal/Goal":             "Goal",
+		"net/minecraft/class_2248":                            "Block",
+		"net/minecraft/class_2237":                            "BaseEntityBlock",
+		"net/minecraft/class_1792":                            "Item",
+		"net/minecraft/class_1747":                            "BlockItem",
 	}
 )
 
@@ -743,20 +742,7 @@ func isCommonGameplayClass(pc ParsedClass) bool {
 	if pc.HasMixinAnnotation {
 		return false
 	}
-	switch pc.SuperClass {
-	case "net/minecraft/world/level/block/Block",
-		"net/minecraft/world/level/block/BaseEntityBlock",
-		"net/minecraft/world/item/Item",
-		"net/minecraft/world/item/BlockItem",
-		"net/minecraft/world/entity/Entity",
-		"net/minecraft/world/entity/LivingEntity",
-		"net/minecraft/world/entity/Mob",
-		"net/minecraft/world/level/block/entity/BlockEntity",
-		"net/minecraft/world/inventory/AbstractContainerMenu",
-		"net/minecraft/world/effect/MobEffect",
-		"net/minecraft/world/item/enchantment/Enchantment",
-		"net/minecraft/world/level/levelgen/feature/Feature",
-		"net/minecraft/world/entity/ai/goal/Goal":
+	if _, ok := gameplaySupers[pc.SuperClass]; ok {
 		return true
 	}
 	for _, iface := range pc.Interfaces {

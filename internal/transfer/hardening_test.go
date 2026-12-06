@@ -371,6 +371,8 @@ func TestImportDropsRuntimeSettings(t *testing.T) {
 		// 换个写法骗过检查：MineDeck 自己读到的是 world 或者「没写」，服务端读到的是越界的路径
 		"level-name=world\nlevel-name=../other-server", "level-name:../other-server", "level-name ../other-server",
 		`level\-name=../other-server`, "level-name=w\\\n/../../other-server",
+		// 续行藏了一行：两边都读不到，原来放过，导入时改端口以后那一行露出来（2026-12-06 Carbon 复核 R4-1）
+		"server-port=25565\\\nlevel-name:../other-server", "level-name=foo\nserver-port=25565\\\nlevel-name:../other-server",
 	}
 	if runtime.GOOS == "windows" {
 		// Windows 特有的盘符与反斜杠写法在类 Unix 上只是普通文件名，不越界

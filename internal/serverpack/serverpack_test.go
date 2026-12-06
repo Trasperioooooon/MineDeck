@@ -418,6 +418,10 @@ func TestServerPropsLevelName(t *testing.T) {
 		{"提了世界：转义的键", "level-name=foo\nlevel\\-name=../evil\n", true, "world", false},
 		{"提了世界：空白分隔", "level-name ../evil\n", true, "world", false},
 		{"提了世界：行尾续行", "level-name=a\nlevel-\\\nname=../evil\n", true, "world", false},
+		// 续行藏了一行：两边都读不到，原来原样（或者只改了 level-name）打进产物，别的开服工具改端口时那一行露出来（2026-12-06 Carbon 复核 R4-1）
+		{"续行藏了一行越界的", "server-port=25565\\\nlevel-name:../../evil\n", false, "world", true},
+		{"写了世界名、续行又藏了一行越界的", "level-name=foo\nserver-port=25565\\\nlevel-name:../../evil\n", false, "world", true},
+		{"提了世界：续行藏了一行越界的", "level-name=foo\nserver-port=25565\\\nlevel-name:../../evil\n", true, "world", false},
 	}
 	if runtime.GOOS == "windows" { // 盘符路径在 macOS 上只是个普通的文件夹名
 		cases = append(cases,
@@ -463,6 +467,16 @@ func TestServerPropsLevelName(t *testing.T) {
 			t.Errorf("%s：安全的应原样留着：%q", c.name, props)
 		case c.want != "" && got != c.want:
 			t.Errorf("%s：服务端读到 %q，应为 %q：%q", c.name, got, c.want, props)
+		}
+		// 别的开服工具导入时改端口：只把 server-port 那一行换掉，别的行原样。服务端读到的 level-name 不能跟着变
+		lines := strings.Split(string(props), "\n")
+		for k, l := range lines {
+			if strings.HasPrefix(l, "server-port") {
+				lines[k] = "server-port=25570"
+			}
+		}
+		if again := inst.JavaProps([]byte(strings.Join(lines, "\n")))["level-name"]; again != got {
+			t.Errorf("%s：别的工具改了端口以后，服务端读到的 level-name 从 %q 变成了 %q：%q", c.name, got, again, props)
 		}
 		if (plan.LevelNote != "") != c.note || c.note && !strings.Contains(string(readme), plan.LevelNote) || strings.ContainsAny(plan.LevelNote, "\r\n\t") {
 			t.Errorf("%s：说明里该不该说 level-name 换了（%v）：%q / %q", c.name, c.note, plan.LevelNote, readme)

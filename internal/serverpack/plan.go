@@ -347,7 +347,8 @@ func asciiName(s string) bool {
 // 带的这份是整合包从网上带来的：level-name 指到服务端文件夹外面的，开服时世界会建到外面、改写别处的存档，MineDeck 自己
 // 导入时也不收。没提世界时按导入的规矩查（inst.CheckLevelNameData：指到外面、写法有歧义的都不行），不行就换成 world，
 // note 里说一句。改和查都按服务端（java.util.Properties）的读法：同一项写几行、空白或冒号分隔、键里带转义、行尾续行，
-// 服务端认的和按行切出来的不是一回事。
+// 服务端认的和按行切出来的不是一回事。有续行的也算写法有歧义：续行能把一行越界的 level-name 藏过检查，别的开服工具改写
+// 被续的那一行（比如改端口）时它又露出来；inst.ForcePropData 改出来的把接起来的行合成了一行，没有续行。
 func serverProps(stage string, has bool, level string) (data []byte, note string, err error) {
 	if !has {
 		if level == "" {
@@ -365,6 +366,10 @@ func serverProps(stage string, has bool, level string) (data []byte, note string
 	}
 	if level != "" {
 		return inst.ForcePropData(b, "level-name", level), "", nil
+	}
+	if inst.HasContinuation(b) {
+		note = "整合包自带的 server.properties 里有一行以反斜杠结尾、把下一行接了上去，这种写法能把 level-name 藏起来，已经把接起来的行合成一行，level-name 改成 world"
+		return inst.ForcePropData(b, "level-name", "world"), note, nil
 	}
 	if name, ok := inst.CheckLevelNameData(b); !ok {
 		// 原文进说明文件和任务日志：截短，转义出来的换行这类控制字符换成空格

@@ -3,6 +3,7 @@ package inst
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -141,8 +142,9 @@ func TestForceProp(t *testing.T) {
 	}
 }
 
-// ForceProps：几项一起改，改一项让别的项的读法变了（行尾反斜杠把下一行接成续行，改掉以后那行又露出来）也要都改成。
-// 这个样本一项一项改一遍以后，服务端读到的 server-ip 是露出来的那行 0.0.0.0。
+// ForceProps：几项一起改，行尾反斜杠把下一行接成续行的，改掉那一行以后被接走的那行不能露出来。
+// 这个样本原来一项一项改一遍以后，服务端读到的 server-ip 是露出来的那行 0.0.0.0；现在 ForceProp 按服务端的读法
+// 把续行整条换掉，一项一项改也对（2026-12-06 Carbon 复核 R4-1）。
 func TestForceProps(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.properties")
 	text := "server-ip=1.2.3.4\nenable-query=x\\\nserver-ip:0.0.0.0\n"
@@ -155,8 +157,9 @@ func TestForceProps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := javaPropsOf(path)["server-ip"]; got != "0.0.0.0" {
-		t.Fatalf("样本没起作用：一项一项改完，server-ip 应是露出来的 0.0.0.0，得到 %q", got)
+	if got := javaPropsOf(path)["server-ip"]; got != "127.0.0.1" {
+		b, _ := os.ReadFile(path)
+		t.Fatalf("一项一项改完，被接走的 server-ip:0.0.0.0 露出来了：%q\n%s", got, b)
 	}
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
@@ -168,6 +171,103 @@ func TestForceProps(t *testing.T) {
 	if got["server-ip"] != "127.0.0.1" || got["enable-query"] != "false" {
 		b, _ := os.ReadFile(path)
 		t.Errorf("一起改：%v\n%s", got, b)
+	}
+}
+
+// 2026-12-06 Carbon 复核 R4-1：两边都读不到的一行，MineDeck 改写文件以后露了出来。行尾的反斜杠把下一行接成续行，
+// 服务端读成上一项的值、MineDeck 读成一行没有等号的字，检查放过；改写时被改的那一行行尾的反斜杠没了，下一行就成了
+// 生效的 level-name。反过来也一样：值以「反斜杠加空白」结尾、或者以 \u005c 结尾，原来不续行，MineDeck 去掉空白、
+// 解开转义再写回去，行尾多出一个反斜杠，把下一行吞了。
+var hiddenLevelSamples = map[string]string{
+	"续行藏了一行":              "server-port=25565\\\nlevel-name:../../evil\n",
+	"写了世界名、续行又藏了一行":       "level-name=foo\nserver-port=25565\\\nlevel-name:../../evil\n",
+	"值以反斜杠加空格结尾":          "level-name=w\\ \n/../../evil\n",
+	"值以反斜杠加制表符结尾":         "level-name=w\\\t\n/../../evil\n",
+	"值以反斜杠加换页符结尾":         "level-name=w\\\f\n/../../evil\n",
+	"值以 \\u005c 结尾":       "level-name:../../evil\nmotd=hi\\u005c\nlevel-name=world\n",
+	"单独的 CR 后面是以反斜杠结尾的注释": "level-name:../../evil\na=1\r# c\\\nlevel-name=world\n",
+}
+
+// TestPropsRewriteKeepsLevelName MineDeck 怎么改写 server.properties（原样写回、改不相干的项、改每一项、ForcePropData），
+// 服务端读到的 level-name 都不变；改写前能通过导入检查的，改写后照样通过。ForcePropData 改 level-name 的，服务端读到的就是新值。
+func TestPropsRewriteKeepsLevelName(t *testing.T) {
+	rewrites := map[string]func([]byte) []byte{
+		"原样读进来再写回": func(b []byte) []byte { return ParseProps(b).bytes() },
+		"改一项不相干的": func(b []byte) []byte {
+			p := ParseProps(b)
+			p.Set("server-port", "25570")
+			return p.bytes()
+		},
+		"level-name 以外的每一项都改一遍": func(b []byte) []byte {
+			p := ParseProps(b)
+			for _, kv := range p.Pairs() {
+				if kv.Key != "level-name" {
+					p.Set(kv.Key, "1")
+				}
+			}
+			return p.bytes()
+		},
+		"ForcePropData 改端口":    func(b []byte) []byte { return ForcePropData(b, "server-port", "25570") },
+		"ForcePropData 加一项没有的": func(b []byte) []byte { return ForcePropData(b, "white-list", "false") },
+	}
+	for name, text := range hiddenLevelSamples {
+		before := strings.TrimSpace(JavaProps([]byte(text))["level-name"])
+		_, okBefore := CheckLevelNameData([]byte(text))
+		for how, rw := range rewrites {
+			out := rw([]byte(text))
+			if after := strings.TrimSpace(JavaProps(out)["level-name"]); after != before {
+				t.Errorf("%s / %s：服务端读到的 level-name 从 %q 变成了 %q\n%q", name, how, before, after, out)
+			}
+			if got, ok := CheckLevelNameData(out); okBefore && !ok {
+				t.Errorf("%s / %s：改写前通过检查，改写后不通过（%s）：%q", name, how, got, out)
+			}
+		}
+		out := ForcePropData([]byte(text), "level-name", "world")
+		if got, ok := CheckLevelNameData(out); JavaProps(out)["level-name"] != "world" || !ok {
+			t.Errorf("%s：ForcePropData 改成 world 以后服务端读到 %q，检查 %q %v：%q", name, JavaProps(out)["level-name"], got, ok, out)
+		}
+	}
+}
+
+// TestCheckLevelNameContinuation 有一行以没成对的反斜杠结尾（续行）就算写法有歧义：正常的文件不会这样写
+// （服务端存盘时值里的反斜杠是成对的），而这正是藏行的办法。注释行结尾的反斜杠不续行，不算。
+func TestCheckLevelNameContinuation(t *testing.T) {
+	for _, text := range []string{
+		hiddenLevelSamples["续行藏了一行"],
+		hiddenLevelSamples["写了世界名、续行又藏了一行"],
+		"level-name=world\nmotd=hi\\\n",         // 最后一行续到文件末尾的空行
+		"level-name=world\n  \\\nmotd=x\n",      // 只有一个反斜杠的行
+		"level-name=world\nmotd=a\\\\\\\nb=c\n", // 三个反斜杠：两个成对，剩一个续行
+	} {
+		if name, ok := CheckLevelNameData([]byte(text)); ok {
+			t.Errorf("%q：有续行，应算写法有歧义（%q）", text, name)
+		}
+	}
+	for text, want := range map[string]string{
+		"# 说明\\\nlevel-name=world\n":     "world",
+		"level-name=world\nmotd=a\\\\\n": "world",
+		"level-name=w\\!\n":              "w!",
+	} {
+		if name, ok := CheckLevelNameData([]byte(text)); !ok || name != want {
+			t.Errorf("%q：不该算有歧义（%q %v）", text, name, ok)
+		}
+	}
+}
+
+// Props 按服务端的读法把续行并成一条：读到的值和服务端一样，改这一项时被接上来的行一起换掉。
+func TestPropsFoldsContinuation(t *testing.T) {
+	p := ParseProps([]byte("motd=a\\\n   b\nlevel-name=w\n"))
+	if v, _ := p.Get("motd"); v != "ab" {
+		t.Errorf("motd 应读成 %q：%q", "ab", v)
+	}
+	p.Set("motd", "x")
+	if got := string(p.bytes()); got != "motd=x\nlevel-name=w\n" {
+		t.Errorf("改 motd 时接上来的那行应一起换掉：%q", got)
+	}
+	// 写的值以反斜杠结尾时不能把下一行接上
+	p.Set("motd", `C:\`)
+	if got := JavaProps(p.bytes())["level-name"]; got != "w" {
+		t.Errorf("值以反斜杠结尾，下一行被接走了：%q", p.bytes())
 	}
 }
 

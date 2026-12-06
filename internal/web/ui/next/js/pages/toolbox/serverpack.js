@@ -15,6 +15,7 @@ import { setHold } from "../../kit/hold.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { createSwitch } from "../../kit/switch.js";
+import { setTip } from "../../kit/tip.js";
 import { errSummary, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { svg as coreSvg } from "../../lib/pixel16.js";
@@ -109,10 +110,12 @@ export function mountServerPack(ctx) {
   const copyErr = raw => createCopyButton({ text: raw, label: "复制报错信息", tip: "复制报错信息" });
   const taskErr = sn => ({ raw: sn.error, hint: sn.errHint || "" }); // 任务的报错按接口报错的样子交给 errSummary
 
-  // 底条的一句话：拦下一步的原因只有字；报错另给原文（raw），后面跟「复制报错信息」，原文不铺在页面上（MASTER 第 11 节第 8 条）
+  // 底条的一句话：拦下一步的原因只有字；报错另给原文（raw），后面跟「复制报错信息」，原文不铺在页面上（MASTER 第 11 节第 8 条）。
+  // 第 2 步的底条挤（净化开关、提醒、信任键都在），一句结论也会被省略号截掉：悬停看全文，同页上文件名、原因那几处
   function setMsg(t, raw = "") {
     if (!msgEl) return;
     msgEl.textContent = t || "";
+    setTip(msgEl, t || "");
     if (msgCopy) { msgCopy.remove(); msgCopy = null; }
     if (t && raw) { msgCopy = copyErr(raw); msgEl.after(msgCopy); }
   }
@@ -238,6 +241,10 @@ export function mountServerPack(ctx) {
           if (st.trustPrev) st.choices = st.trustPrev;
           else restorePlan(); // 中途离开过这一页：按记录还原
           savePlan();
+        } else if (!snap.error) {
+          // 分析做完（含信任站点后的重新分析）：上一次的产物作废了，同 forget 的口径，「已保存」不留着、EULA 要重新同意
+          st.eula = false;
+          st.savedPath = "";
         }
         st.trustPrev = null;
       }
@@ -304,6 +311,8 @@ export function mountServerPack(ctx) {
     const box = h("div", { class: "tb-splogw" }, list);
     const vs = attachVScroll(list); // 列表先放进框里再挂：包出来的那层 k-scroll（带细滚动条）才落在页面里（同 mrpack.js）
     stepCleanup.push(() => vs.destroy());
+    // 这时还没挂进页面，滚不动（scrollHeight 是 0）：挂上以后的下一帧再滚到底（同 mrpack.js 挂上以后再摆）
+    requestAnimationFrame(() => { if (list.isConnected && !list.dataset.seen) logToBottom(list); });
     return box;
   }
 
@@ -315,10 +324,13 @@ export function mountServerPack(ctx) {
       const cls = /\/(ERROR|FATAL)\]|Exception/.test(s) ? " is-err" : /\/WARN\]/.test(s) ? " is-warn" : "";
       return h("div", { class: "tb-splog-l" + cls, text: s });
     }));
-    if (atBottom || !list.dataset.seen) {
-      list.scrollTop = list.scrollHeight;
-      list.dataset.seen = "1";
-    }
+    // 头一次滚到底、之后停在底下的跟着滚；还没挂进页面时不算「看过」（原来在这时记了，挂上以后停在第一行）
+    if (list.isConnected && (atBottom || !list.dataset.seen)) logToBottom(list);
+  }
+
+  function logToBottom(list) {
+    list.scrollTop = list.scrollHeight;
+    list.dataset.seen = "1";
   }
 
   function paintLive() {
@@ -799,7 +811,8 @@ export function mountServerPack(ctx) {
       if (!st.local) { setHold(saveBtn, LAN_TIP); setHold(impBtn, LAN_TIP); }
       else if (!b) { setHold(saveBtn, "请先生成服务端包"); setHold(impBtn, "请先生成服务端包"); }
       right.append(h("div", { class: "tb-fld" }, h("span", { class: "tb-lb", text: "保存形式" }), formSeg.el), saveBtn, impBtn);
-      if (st.savedPath) right.append(h("div", { class: "tb-env", text: "已保存", "data-tip": st.savedPath }));
+      // 存下的是生成的那份：产物对不上现在的选择（回第 2 步改过）时不说「已保存」
+      if (st.savedPath && b) right.append(h("div", { class: "tb-env", text: "已保存", "data-tip": st.savedPath }));
     }
     msgEl = h("span", { class: "tb-msg" });
     const strip = h("div", { class: "tb-strip" });

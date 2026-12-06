@@ -44,6 +44,17 @@ func splitNaturalLines(s string) []string {
 	return strings.Split(s, "\n")
 }
 
+// HasContinuation 按服务端的读法，data 里有没有一行以没成对的反斜杠结尾、把下一行接了上去（注释行结尾的反斜杠不续行，不算）。
+func HasContinuation(data []byte) bool {
+	for _, line := range splitNaturalLines(string(data)) {
+		line = strings.TrimLeft(line, " \t\f")
+		if line != "" && line[0] != '#' && line[0] != '!' && endsWithOddBackslashes(line) {
+			return true // 前面的行都没续，所以这一行一定是一条的开头
+		}
+	}
+	return false
+}
+
 func endsWithOddBackslashes(s string) bool {
 	n := 0
 	for i := len(s) - 1; i >= 0 && s[i] == '\\'; i-- {
@@ -146,6 +157,7 @@ func ForceProp(path, key, value string) error {
 }
 
 // ForcePropData 同 ForceProp，改的是一段还没落盘的内容（整合包转服务端包时要写进产物的 server.properties），返回改好的。
+// 改出来的没有续行：ParseProps 把续行并成了一条，写回时每条一行、行尾不留落单的反斜杠，补的这一行也不会被上一行接走。
 func ForcePropData(data []byte, key, value string) []byte {
 	p := ParseProps(data)
 	p.Set(key, value)
@@ -153,17 +165,12 @@ func ForcePropData(data []byte, key, value string) []byte {
 	if JavaProps(out)[key] == value {
 		return out
 	}
-	s := string(out)
-	if s != "" && !strings.HasSuffix(s, "\n") {
-		s += "\n"
-	}
-	// 上一行要是以反斜杠结尾，会把补的这一行接成它的续行：先垫一个空行隔开
-	return []byte(s + "\n" + key + "=" + escapeUnicode(value) + "\n")
+	return append(out, key+"="+escapeUnicode(value)+"\n"...)
 }
 
-// ForceProps 把几项一起改成给的值（每项同 ForceProp）。一项一项改的时候，改一项可能让别的项的读法跟着变：行尾的反斜杠
-// 把下一行接成了续行，这一行改掉以后，被接走的那行又露了出来。所以改完按服务端的读法全部核一遍，对不上的再改一轮
-// （再改只会往末尾补行，不会再动别的行的读法）；几轮还对不上就报错。
+// ForceProps 把几项一起改成给的值（每项同 ForceProp）。改完按服务端的读法全部核一遍，对不上的再改一轮，几轮还对不上就报错。
+// 原来一项一项改会让别的项的读法跟着变（行尾的反斜杠把下一行接走，这一行改掉以后被接走的那行又露出来）；
+// 现在 ForceProp 按服务端的读法把续行整条换掉，碰不上了，这里的核对留着兜底。
 func ForceProps(path string, kvs [][2]string) error {
 	for round := 0; round < 3; round++ {
 		for _, kv := range kvs {

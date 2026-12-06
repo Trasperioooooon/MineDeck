@@ -583,6 +583,62 @@ func TestServerPackUnsafeLevelName(t *testing.T) {
 	}
 }
 
+// 整合包自带的 server.properties 用续行藏了一行越界的 level-name（2026-12-06 Carbon 复核 R4-1）：分析、生成、存到本机，
+// 存下来的服务端包里服务端读到的世界名是 world，MineDeck 自己的导入收得下，导入时改端口（ForceProp）以后也还是 world。
+func TestServerPackContinuedLevelName(t *testing.T) {
+	for _, props := range []string{
+		"server-port=25565\\\nlevel-name:../../x\n",
+		"level-name=foo\nserver-port=25565\\\nlevel-name:../../x\n",
+	} {
+		s, upload, tm := spEnv(t)
+		zr, err := zip.OpenReader(upload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := map[string][]byte{"overrides/server.properties": []byte(props)}
+		for _, f := range zr.File {
+			rc, _ := f.Open()
+			b, _ := io.ReadAll(rc)
+			rc.Close()
+			files[f.Name] = b
+		}
+		zr.Close()
+		os.WriteFile(upload, spZip(t, files), 0o644)
+		start, err := s.AnalyzeServerPack(SPAnalyzeReq{Source: "upload", File: upload, FileName: "a.mrpack"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sn := waitTask(t, tm, start.TaskID); sn.Err != "" {
+			t.Fatalf("分析失败：%+v", sn)
+		}
+		bs, err := s.BuildServerPack(SPPlanReq{Session: start.Session, Options: &serverpack.Options{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sn := waitTask(t, tm, bs.TaskID)
+		if sn.Err != "" {
+			t.Fatalf("生成：%+v", sn)
+		}
+		if !slices.ContainsFunc(sn.Log, func(l string) bool { return strings.Contains(l, "反斜杠") && strings.Contains(l, "world") }) {
+			t.Errorf("%q：任务日志里应说续行合成了一行、level-name 改成 world：%q", props, sn.Log)
+		}
+		got, err := s.SaveServerPack(context.Background(), SPSaveReq{Session: start.Session, DestDir: t.TempDir(), Form: "folder"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name, ok := inst.CheckLevelName(got); !ok {
+			t.Errorf("%q：生成的服务端包导入会拒收：%s", props, name)
+		}
+		path := filepath.Join(got, "server.properties")
+		if err := inst.ForceProp(path, "server-port", "25570"); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(path); inst.JavaProps(b)["level-name"] != "world" {
+			t.Errorf("%q：改了端口以后服务端读到的世界名应是 world：%q", props, b)
+		}
+	}
+}
+
 // 开服验证不只靠产物清单把 level-name 改干净：验证文件夹里最后的 server.properties 不管是谁写的（这里是装核心那一步），
 // 服务端读到的世界名都要落在验证文件夹里。
 func TestServerPackVerifyForcesLevelName(t *testing.T) {
