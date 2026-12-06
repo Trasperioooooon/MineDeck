@@ -45,7 +45,7 @@ type ImportReq struct {
 var importEndHook func(name, pack string)
 
 // resolveJava 准备 Java 那一步用的（本机已装的能用就用，不能用就下载）。测试里换成直接给测试用的 Java，
-// 不跑它的 java -version、不联网（见测试里的 useTestJava）。
+// 不跑它的 java -version、不联网（见测试里 TestMain 换上的 testResolveJava）。
 var resolveJava = java.Resolve
 
 // ImportAsync 校验请求并在后台导入，返回任务编号；任务成功后 result 是实例名。
