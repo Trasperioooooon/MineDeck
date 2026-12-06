@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -429,7 +430,7 @@ func verifyStagedLaunch(newDir, target string, byInstaller bool) (int, error) {
 		var missing, seen []string
 		for _, m := range argsLibRe.FindAllString(string(b), -1) {
 			rel := strings.ReplaceAll(m, `\`, "/")
-			if containsStr(seen, rel) {
+			if slices.Contains(seen, rel) {
 				continue
 			}
 			seen = append(seen, rel)
@@ -511,15 +512,6 @@ func manifestClassPath(zr *zip.ReadCloser) []string {
 		return nil
 	}
 	return nil
-}
-
-func containsStr(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // errSwapRollbackFailed 换文件出错以后，有原有文件没能挪回去（还在 .minedeck/reinstall/old 里）。

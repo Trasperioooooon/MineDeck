@@ -71,7 +71,8 @@ type instSummary struct {
 	IconURL string `json:"iconUrl,omitempty"`
 	// ReinstallWhy 不管开没开，这台服务器的核心为什么不能重新安装（核心是「其他」、没记下版本或构建号）；能装时省略（B5-34）
 	ReinstallWhy string `json:"reinstallWhy,omitempty"`
-	// CoreForeign 核心不是 MineDeck 装的（接管来的、导入现成服务端用包里的核心）：重新安装核心的确认框多一句提醒
+	// CoreForeign 核心不是 MineDeck 装的（接管来的，原地接管和复制一份再接管都算；导入现成服务端用包里的核心；交接包完整模式随包带来的）：
+	// 重新安装核心的确认框多一句提醒（见 inst.CoreForeignOf）
 	CoreForeign bool `json:"coreForeign,omitempty"`
 }
 

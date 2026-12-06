@@ -51,8 +51,8 @@ type Settings struct {
 	TotalUptimeSec int64     `json:"totalUptimeSec,omitempty"`
 	// LanBroadcast 服务器运行时是否在局域网列表中广播（B3-07）；nil 表示默认开启
 	LanBroadcast *bool `json:"lanBroadcast,omitempty"`
-	// CoreForeign 核心是不是 MineDeck 装的以外的（导入现成服务端用的是包里的核心）；重新安装核心以后记成 false。
-	// nil 是没记过：接管来的按是算（见 CoreForeignOf）。重新安装核心的确认框据此多一句提醒（B5-34）
+	// CoreForeign 核心是不是 MineDeck 装的以外的（复制一份再接管的、导入现成服务端用包里的核心、交接包完整模式随包带来的）；
+	// 重新安装核心以后记成 false。nil 是没记过：原地接管来的按是算（见 CoreForeignOf）。重新安装核心的确认框据此多一句提醒（B5-34）
 	CoreForeign *bool `json:"coreForeign,omitempty"`
 }
 
