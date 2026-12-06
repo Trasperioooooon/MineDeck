@@ -45,7 +45,7 @@ type Options struct {
 	Tasks    *tasks.Manager // 后台任务（整合包转服务端包用）；不给时用 Mgr 的
 }
 
-// Service 工具箱服务，负责草稿元数据持久化、临时产物管理及两个工具的业务执行。
+// Service 工具箱服务，负责草稿元数据持久化、临时产物管理及三个工具（皮肤包、导出整合包、整合包转服务端包）的业务执行。
 type Service struct {
 	mgr      *inst.Manager
 	cart     *modcart.Service

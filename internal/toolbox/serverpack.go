@@ -123,8 +123,7 @@ type spSession struct {
 	Source     string                  `json:"source"` // upload、file、folder
 	FileName   string                  `json:"fileName,omitempty"`
 	Info       serverpack.PackInfo     `json:"info"`
-	State      string                  `json:"state"` // analyzing、ready、failed
-	Err        string                  `json:"error,omitempty"`
+	State      string                  `json:"state"` // analyzing、ready（分析没做完的会话直接删掉，信任站点后的重新分析没做完退回 ready）
 	Mods       []SPMod                 `json:"mods"`
 	Scan       *serverpack.Scan        `json:"scan,omitempty"`
 	Missing    []serverpack.Missing    `json:"missing,omitempty"`
@@ -919,7 +918,8 @@ func (s *Service) runVerify(ctx context.Context, t *tasks.Task, ss *spSession, p
 	n, _ := newDownloadID()
 	dir := filepath.Join(s.spVerifyDir(), ss.ID+"-"+n[:6])
 	t.Logf("开服验证在临时文件夹里进行，验证完就删：%s", dir)
-	t.Logf("产物 %s，加上核心、依赖库和世界大约要占 %s", serverpack.FmtSize(plan.Bytes), serverpack.FmtSize(plan.Bytes+spVerifyExtra))
+	// 和第 3 步上的「预计占用」（verifyNeed）、余量不够时 507 报错里的是同一个数
+	t.Logf("产物 %s，加上核心、依赖库和世界大约要占 %s", serverpack.FmtSize(plan.Bytes), serverpack.FmtSize(spNeedFree(plan.Bytes+spVerifyExtra)))
 	v, err := s.verifyIn(ctx, t, ss, plan, key, xmx, wait, dir, choices, opts)
 	if v == nil && err != nil && ctx.Err() == nil {
 		// 没跑完（找端口、装核心、放文件、改配置、起进程时出错）也记一条：界面照这条说没能完成，原文给「复制报错信息」，不算验证过
