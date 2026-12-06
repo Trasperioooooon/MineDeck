@@ -470,7 +470,7 @@ func (s *Service) DownloadToTemp(ctx context.Context, u UpdateInfo, destDir stri
 		urls = app.ModrinthCDNURLs(u.URL)
 	}
 	if err := dl.Fetch(ctx, dl.Request{URLs: urls, Dest: tmp, SHA1: u.SHA1, MinSize: minSize, Probe: app.ProbeMods(), OnSwitch: onSwitch}, prog); err != nil {
-		os.Remove(tmp)
+		dl.RemoveDownload(tmp) // 连续传用的 .part 一起删：下次又是新的随机名字，留着用不上
 		return "", errorf(502, "下载 %s 失败：%v", fn, err)
 	}
 	return tmp, nil

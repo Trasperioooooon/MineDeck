@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -344,16 +345,18 @@ func scanArgsTargets(dir string) []adoptCand {
 		{"libraries/net/neoforged/neoforge/*/win_args.txt", mcsrc.CoreNeoForge},
 		{"libraries/net/minecraftforge/forge/*/win_args.txt", mcsrc.CoreForge},
 	} {
-		ms, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(g.pattern)))
+		// 模式只用在服务器文件夹里面那一段：整条路径进了模式，文件夹名里的方括号（「[1.20.1]机械动力」）会被当成通配符，一个也找不到。
+		// 读不了的文件夹当作没有（照旧落到「找不到能启动的文件」）；报错只会是模式写坏了，这里的是写死的
+		ms, err := fs.Glob(os.DirFS(dir), g.pattern)
+		if err != nil {
+			continue
+		}
 		var group []adoptCand
-		for _, m := range ms {
-			rel, err := filepath.Rel(dir, m)
-			if err != nil {
-				continue
-			}
-			ver := filepath.Base(filepath.Dir(m))
+		for _, rel := range ms {
+			m := filepath.Join(dir, filepath.FromSlash(rel))
+			ver := path.Base(path.Dir(rel))
 			var c adoptCand
-			c.Target = "args:" + filepath.ToSlash(rel)
+			c.Target = "args:" + rel
 			c.Core = string(g.core)
 			if b, err := readCapped(m, 1<<20); err == nil {
 				toks := strings.Fields(string(b))

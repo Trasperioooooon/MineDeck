@@ -10,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"minedeck/internal/bridge"
 	"minedeck/internal/mcsrc"
@@ -280,5 +282,56 @@ func TestSVCSwitchLogWritesConsole(t *testing.T) {
 	want := "[MineDeck] 音乐共享：从 mod.mcimirror.top 下载 voicechat-neoforge-1.21.1-2.6.27.jar 速度过慢（约 38 KB/秒），已切换至 cdn.modrinth.com"
 	if !slices.Contains(con.Lines(), want) {
 		t.Fatalf("控制台里应有「%s」：%q", want, con.Lines())
+	}
+}
+
+// 装 SVC 下到一半取消（复核 R2-2）：同在线更新，带校验值的下载取消、失败时 dl.Fetch 留着续传用的 .part，
+// 临时文件下次又是新的随机名字、用不上。取消以后 mods 里不能剩下临时文件和它的残片。
+func TestInstallSVCCancelLeavesNothing(t *testing.T) {
+	e := newEnv(t)
+	mr := newFakeMR(t)
+	e.useModrinth(mr)
+	fname := "voicechat-neoforge-1.21.1-2.6.27.jar"
+	jar := modJarBytes(t, "META-INF/neoforge.mods.toml", "voicechat", "1.21.1-2.6.27")
+	mr.version("neoforge-1.21.1-2.6.27", "release", "2026-10-01T10:00:00Z", []string{"neoforge"}, []string{"1.21.1"}, fname, jar)
+	stall := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(jar)))
+		_, _ = w.Write(jar[:len(jar)/2])
+		w.(http.Flusher).Flush()
+		<-r.Context().Done() // 后一半不给，等那头取消
+	}))
+	defer stall.Close()
+	mr.mu.Lock()
+	mr.versions[0]["files"].([]map[string]any)[0]["url"] = stall.URL + "/files/" + fname
+	mr.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.s.InstallSVC(ctx, instName)
+		done <- err
+	}()
+	mods := filepath.Join(e.dir, "mods")
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if m, _ := filepath.Glob(filepath.Join(mods, "*.part")); len(m) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("等不到下载写盘（没有 .part）")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("取消了应报错")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("取消以后没有返回")
+	}
+	if got := modsFiles(t, e.dir); len(got) != 0 {
+		t.Errorf("取消以后 mods 里不该剩下临时文件：%q", got)
 	}
 }

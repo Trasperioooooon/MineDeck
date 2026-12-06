@@ -609,6 +609,58 @@ func TestImportFullRecordsCoreForeign(t *testing.T) {
 	}
 }
 
+// TestExportImportCarriesCoreForeign 真走导出再导入（复核 R1-1）：MineDeck 自己新建的服务器 coreForeign 没记过，以前原样写进清单，
+// 导入那边看到没记的按「不是这台 MineDeck 装的」算，普通的自建服完整交接过去点「重新安装核心…」多一句不该有的黄字。
+// 导出时把算好的值写进清单：自建服交接过去是 false，接管来的过去仍是 true。
+func TestExportImportCarriesCoreForeign(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		adopted bool
+		want    bool
+	}{
+		{"自建服", false, false},
+		{"接管来的", true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			newEnv(t)
+			dir := fakeInstance(t, "A 的服")
+			if c.adopted {
+				var s inst.Settings
+				b, _ := os.ReadFile(filepath.Join(dir, "instance.json"))
+				if err := json.Unmarshal(b, &s); err != nil {
+					t.Fatal(err)
+				}
+				s.Adopted = true
+				b, _ = json.MarshalIndent(s, "", "  ")
+				writeFile(t, filepath.Join(dir, "instance.json"), string(b))
+			}
+			m := manager(t, "A 的服")
+			id, err := ExportAsync(m, ExportReq{Inst: "A 的服", Full: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap, _, _, _ := waitTask(t, m, id)
+			if snap.Err != "" {
+				t.Fatalf("导出失败：%s", snap.Err)
+			}
+			iid, err := ImportAsync(m, snap.Result, ImportReq{Name: "B 接手", EULA: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if isnap, _, _, _ := waitTask(t, m, iid); isnap.Err != "" {
+				t.Fatalf("导入失败：%s\n日志：%s", isnap.Err, strings.Join(isnap.Log, "\n"))
+			}
+			i, err := m.Get("B 接手")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := inst.CoreForeignOf(i.SettingsSnapshot()); got != c.want {
+				t.Errorf("交接过去以后核心不是 MineDeck 装的 = %v，应为 %v", got, c.want)
+			}
+		})
+	}
+}
+
 // TestImportPlayStatsOnlyForHandover 游玩记录（上次启动、累计运行时长）只在「交接」时跟着服务器走（作者 11-30 定）；
 // 「发给朋友」的一份是朋友另开一台，从零算。包是别人给的文件：时长卡在上限以内，比现在晚一天以上的上次启动时间不要。
 func TestImportPlayStatsOnlyForHandover(t *testing.T) {

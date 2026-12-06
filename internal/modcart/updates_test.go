@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -525,3 +526,58 @@ func TestDownloadToTempUsesBothRoutes(t *testing.T) {
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// 在线更新下到一半取消（复核 R2-2）：带校验值的下载取消、失败时，dl.Fetch 留着续传用的 .part；临时文件每次是新的随机名字，
+// 这个残片下次用不上，以前就一直留在 mods 里。取消（和下载失败走的是同一处清理）以后文件夹里什么都不剩。
+func TestDownloadToTempCancelLeavesNothing(t *testing.T) {
+	data := bytes.Repeat([]byte("update-jar "), 20000)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		_, _ = w.Write(data[:len(data)/2])
+		w.(http.Flusher).Flush()
+		<-r.Context().Done() // 后一半不给，等那头取消
+	}))
+	defer srv.Close()
+	s := New(t.TempDir(), srv.URL) // API 指到本机：不是真的 Modrinth，下载地址照给的用
+	mods := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	u := UpdateInfo{FileName: "x.jar", URL: srv.URL + "/x.jar", SHA1: sha1Hex(data), Size: int64(len(data))}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.DownloadToTemp(ctx, u, mods, nil, nil)
+		done <- err
+	}()
+	waitForPart(t, mods)
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("取消了应报错")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("取消以后没有返回")
+	}
+	if ents, _ := os.ReadDir(mods); len(ents) != 0 {
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		t.Errorf("取消以后 mods 里不该剩下临时文件：%q", names)
+	}
+}
+
+// waitForPart 等 dir 里出现续传残片（*.part）：下载已经开始写盘了。
+func waitForPart(t *testing.T, dir string) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if m, _ := filepath.Glob(filepath.Join(dir, "*.part")); len(m) > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("等不到下载写盘（没有 .part）")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

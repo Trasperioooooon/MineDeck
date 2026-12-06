@@ -63,6 +63,19 @@ func expandModpackURLs(urls []string) []string {
 	return out
 }
 
+// ModpackFetcher 造一批整合包文件的下载函数（导入整合包、工具箱转服务端包共用）：整批共用一个受控客户端（modpackHTTP），
+// 下载地址展开成 Modrinth CDN 的镜像和官方两个候选，「模组与插件」线路是「自动」时先测速；下载中换了线路，
+// 任务 t 的日志记一行、任务页亮那条提示（SwitchLogger）。有 SHA-1 就校验（对不上是 dl.ErrVerify）；dest 已经是对的文件时直接用。
+// 可以并发调。
+func ModpackFetcher(t *tasks.Task) func(ctx context.Context, f modpack.File, dest string) error {
+	client := modpackHTTP()
+	probe := app.ProbeMods()
+	return func(ctx context.Context, f modpack.File, dest string) error {
+		return dl.Fetch(ctx, dl.Request{URLs: expandModpackURLs(f.URLs), Dest: dest, SHA1: f.SHA1, Client: client, Probe: probe,
+			OnSwitch: SwitchLogger(t, path.Base(f.Path))}, nil)
+	}
+}
+
 // ImportModpackAsync 从解析好的整合包创建实例（核心/版本/加载器由整合包决定）。
 // 现成服务端压缩包不走下载核心那条流水线，解压后用接管已有服务器的识别来登记。
 func (m *Manager) ImportModpackAsync(pack *modpack.Pack, req CreateReq, cfKey string) (string, error) {
@@ -229,7 +242,7 @@ func (m *Manager) applyModpack(ctx context.Context, t *tasks.Task, pack *modpack
 	for _, f := range files {
 		total = total + f.Size
 	}
-	client := modpackHTTP()
+	fetch := ModpackFetcher(t)
 	prog := t.ProgressFn("下载整合包文件")
 	var done atomic.Int64
 	sem := make(chan struct{}, 6)
@@ -257,8 +270,7 @@ func (m *Manager) applyModpack(ctx context.Context, t *tasks.Task, pack *modpack
 			defer wg.Done()
 			defer func() { <-sem }()
 			dest := filepath.Join(dir, filepath.FromSlash(f.Path))
-			if err := dl.Fetch(ctx, dl.Request{URLs: expandModpackURLs(f.URLs), Dest: dest, SHA1: f.SHA1, Client: client, Probe: app.ProbeMods(),
-				OnSwitch: SwitchLogger(t, path.Base(f.Path))}, nil); err != nil {
+			if err := fetch(ctx, f, dest); err != nil {
 				if errors.Is(err, dl.ErrVerify) {
 					_ = os.Remove(dest + ".part")
 					job.add(pendingJob{

@@ -545,8 +545,8 @@ func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack
 			}
 		}
 	}
-	if opt.Fetch == nil {
-		opt.Fetch = inst.FetchModpackFile
+	if opt.Fetch == nil { // 这一次分析整批共用一个下载客户端，测速、换线路写进这次的任务（同导入整合包）
+		opt.Fetch = inst.ModpackFetcher(t)
 	}
 	if opt.ResolveCF == nil {
 		opt.ResolveCF = modpack.ResolveCF

@@ -4265,11 +4265,13 @@ function handler(state, ui, portOf) {
       // lastStartError：上一次启动没起来的原因（startFail 那台点启动时记下，成功启动清掉）
       // backupDir 同真后端（当前备份根下面按服务器名）；mods、backups 是仿真自己存的插件 / 模组和备份清单，不在列表里
       if (p === "/api/instances" && m === "GET") {
-        const data = insts().map(({ mods, backups, importPending, hasIcon, ...i }) => {
+        // coreForeign 不原样带出去：仿真里重装完记成 false，真后端是 omitempty、为 true 时才有，由 coreReinstallFields 按原来那份算
+        const data = insts().map(x => {
+          const { mods, backups, importPending, hasIcon, coreForeign, ...i } = x;
           const lp = state.instPending[i.name];
           const pend = lp ? (lp.pending || []).length + (lp.skipped || []).length : Math.floor(Number(importPending) || 0);
           const iconExtra = hasIcon && !i.iconUrl ? { iconUrl: `/api/instances/${encodeURIComponent(i.name)}/icon?v=1730000000` } : {};
-          return { ...i, ...stage3InstExtra(state, i), ...coreReinstallFields(i), ...iconExtra, connectPort: i.connectPort ?? i.port, backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name, ...(pend > 0 ? { importPending: pend } : {}) };
+          return { ...i, ...stage3InstExtra(state, i), ...coreReinstallFields(x), ...iconExtra, connectPort: i.connectPort ?? i.port, backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name, ...(pend > 0 ? { importPending: pend } : {}) };
         });
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         return res.end(JSON.stringify({ ok: true, data, duplicates: state.empty ? [] : (state.duplicateDirs || []), broken: state.empty ? [] : (state.brokenInstances || []), local: state.local !== false }));
@@ -5606,7 +5608,8 @@ function stage4MockIconPNG() {
 // GET /api/instances 每项多两样（列表那里调 coreReinstallFields；同 inst.ReinstallBlock、inst.CoreForeignOf，没有时不带）：
 //   reinstallWhy：不管开没开，这台的核心为什么不能重装：核心是 other、没记下 Minecraft 版本、没记下构建号（原版本来就没有构建号，不算；latest 算没记下）；
 //     /__mock/state 的 inst 直接写了 reinstallWhy 的以写的为准
-//   coreForeign：核心不是 MineDeck 装的（接管、复制接管、导入现成服务端）；inst 直接写了的为准，没写跟 adopted 走；重装完记成 false（同后端）
+//   coreForeign：核心不是 MineDeck 装的（接管、复制接管、导入现成服务端、交接包完整模式）；inst 直接写了的为准，没写跟 adopted 走；
+//     重装完 inst 里记成 false（同后端），列表里为 false 时不带这个键（同后端的 omitempty）
 // POST /api/instances/{name}/core/reinstall 回 { taskId }（先后同 ReinstallCoreAsync）：核心不能重装回 400（同 reinstallWhy），没停回 409「请先停止服务器再重新安装核心」，
 //   这台正在忙（busy，或已有没结束的重装任务）回 409「这台服务器正在…，请等它完成」。任务编号 task-core-N，kind "core"，inst 是服务器名，标题「重新安装核心 名字（核心 版本）」，五步。
 // 任务按查询次数往前走（同地图导入）：每查一次进一步，约查六次走完；第五步「替换核心文件」开始以后不能取消。

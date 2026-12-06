@@ -219,6 +219,10 @@ func runExport(ctx context.Context, t *tasks.Task, i *inst.Instance, full bool, 
 	// java.exe 的完整路径不进清单：那是这台电脑上的位置（常带着 Windows 用户名），对接手的人没用，
 	// 导入时按 javaMajor 在对方电脑上重新找或下载。
 	mf.Instance.JavaPath = ""
+	// 核心是不是 MineDeck 装的，按这台算好了写进清单（复核 R1-1）：MineDeck 自己新建的服务器没记过这一项，原样写的话，
+	// 完整模式导入那边会把没记的当成「不是这台 MineDeck 装的」（那条规矩是给老版本导出的包留的）
+	foreign := inst.CoreForeignOf(mf.Instance)
+	mf.Instance.CoreForeign = &foreign
 
 	// ---- 步骤 0：收集清单 ----
 	t.StartStep(0)
@@ -366,12 +370,16 @@ func runExport(ctx context.Context, t *tasks.Task, i *inst.Instance, full bool, 
 				add(filepath.ToSlash(rel), p, st, nil)
 			}
 		}
-		ms, _ := filepath.Glob(filepath.Join(i.Dir, "minecraft_server*.jar"))
-		for _, p := range ms {
+		// 模式只用在服务器文件夹里面：整条路径进了模式，文件夹名里的方括号（「[1.20.1]机械动力」）会被当成通配符，一个也找不到。
+		// 读不了的当作没有（同上面这几个文件）；报错只会是模式写坏了
+		ms, err := fs.Glob(os.DirFS(i.Dir), "minecraft_server*.jar")
+		if err != nil {
+			return "", err
+		}
+		for _, r := range ms {
+			p := filepath.Join(i.Dir, r)
 			if st, err := os.Stat(p); err == nil && !st.IsDir() {
-				if r, err := filepath.Rel(i.Dir, p); err == nil {
-					add(r, p, st, nil)
-				}
+				add(r, p, st, nil)
 			}
 		}
 		if err := walk("libraries", nil, nil); err != nil {
