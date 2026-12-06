@@ -1,5 +1,40 @@
 [
  {
+  "tag_name": "v3.3.1-beta.1",
+  "name": "v3.3.1-beta.1",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-06T07:08:39Z",
+  "html_url": "https://github.com/Trasperioooooon/MineDeck/releases/tag/v3.3.1-beta.1",
+  "body": "> **这是测试版。** 正式版 v3.3.1 将在测试后发布。\n> - 使用正式版 v3.3.0 的用户默认不会收到测试版更新。如需试用，可在「设置 → 关于与其他」中将更新渠道改为「最新版（包括测试版）」后检查更新，或下载附件中的 `MineDeck.exe` 替换原文件。\n> - 试用前请备份整个 MineDeck 文件夹。\n\n这是 MineDeck v3.3.1 的测试版。本版新增了工具箱「整合包转服务端包」、服务器「重新安装核心」、Windows 安全中心排除项配置与首次引导，以及 `config.json` 无法读取时的界面提示。同时改进了「自动」下载线路测速切换、Forge 与 NeoForge 依赖库预下载、本地排错识别、交接包记录及白名单操作，并修复了部分服务端控制台无输出、运行中备份卡死、含英文方括号路径兼容和 `server.properties` 续行处理等问题。\n\n## 升级方法\n\n使用 v3.3.0 的用户可在程序内更新，更新前请先停止正在运行的服务器。服务器、Java、设置和隧道均保存在程序所在文件夹中，更换程序不会影响原有数据。\n\n## 升级前须知\n\n- **拒绝导入含有续行写法的 `server.properties`**：导入服务端包、现成服务端、整合包和交接包时，若其中的 `server.properties` 含有以反斜杠结尾的续行写法，将被拒绝导入。Minecraft 自身保存的配置文件不会出现此类写法。\n\n## 主要变化\n\n### 新增\n\n- **工具箱「整合包转服务端包」**：支持将 Modrinth（`.mrpack`）、CurseForge（`.zip`）客户端整合包或本机客户端游戏文件夹转换为服务端包，自动识别仅客户端模组并默认禁用（重命名为 `.jar.disabled`，可恢复），并可选择去除资源包、去除光影、将存档提为服务器世界，以及信任下载站点后重新下载缺失文件。生成前可选「开服验证」（需先勾选同意 Minecraft EULA），在缓存中安装核心并试启动一次以检查能否正常开服；生成的服务端包可保存为压缩包或文件夹，也可直接导入为服务器。\n- **重新安装核心**：服务器核心文件缺失或损坏时（例如 Forge、NeoForge 安装器未安装完整，或核心文件被删除），可在详情页页头「···」菜单中选择「重新安装核心…」，或在控制台报错横幅上点击「重新安装核心」；服务器运行时不可使用，接管或导入的服务器会在确认框中增加提醒。该操作仅重新下载核心并运行官方安装器，先在临时文件夹中安装并核对完整后再替换，存档、模组、插件、配置和启动设置保持不变，失败或取消时原有核心不受影响。\n- **Windows 安全中心排除项**：窗口版「设置 → 存储位置」新增排除项设置，经一次系统确认（UAC）即可将 `MineDeck.exe` 及 frpc 使用的两个文件夹（`runtimes\\frpc`、`cache\\frpc`）加入 Windows 安全中心排除项以防止误报和隔离，完成后会核对是否生效，也支持撤销或补齐未加入的位置。当 frpc 被杀毒软件拦截时，详情页「联机」中的隧道卡片会显示中文说明及「加入排除项…」入口。\n- **首次引导新增排除项页**：Windows 窗口版首次启动在同意协议（及移动程序位置）之后，新增「建议将 MineDeck 加入 Windows 安全中心排除项」一页，可选择是否加入 `MineDeck.exe` 以及是否使用 OpenFrp 或樱花穿透开设隧道（选择使用时先新建空的 frpc 文件夹再一并加入），经一次系统确认即可完成，亦可跳过。已在使用的用户升级后不会出现该页，可在「设置 → 存储位置」中加入。\n- **`config.json` 无法读取时的界面提示**：当 `config.json` 无法读取而按默认设置运行时，首次引导页与首页顶部提示中会说明该情况，并给出原文件另存的文件名及恢复方法（此前仅记录在日志中）。\n\n### 改进\n\n- **「自动」下载线路测速与切换**：下载线路设为「自动」时，下载服务端核心、模组与插件及软件更新前会先测试各候选地址的速度并从较快线路开始；下载过程中若某条线路持续过慢（约 15 秒内低于 100 KB/秒），会自动切换至更快的线路，并在相应日志中记录，任务页同时显示提示。新建、导入、伙伴模组、模组更新及 Simple Voice Chat 等处的下载均已适用。\n- **Forge 与 NeoForge 依赖库预下载**：运行安装器前先由 MineDeck 从镜像下载所需依赖库，在中国大陆网络环境下速度更快且更不易失败。\n- **本地排错识别更多核心异常**：可识别更多「核心文件缺失或已损坏」的情况（包括 1.7.10 至 1.16.5 的 Forge 缺少依赖库或核心文件），并在报错横幅上直接给出「重新安装核心」。\n- **交接包记录核心安装来源**：交接包会记录核心是否由 MineDeck 安装，自建服务器以完整模式交接到其他电脑后，重新安装核心时不再出现「核心不是由 MineDeck 安装」的提醒。\n- **联机页节点列表稳定显示**：在详情页「联机」中新建隧道或切换平台时，节点列表不再反复闪烁。\n- **重新安装核心取消后的返回入口**：重新安装核心的任务取消后，任务页提供「返回服务器」按钮。\n- **服务器停止时修改白名单**：判断正版模式的方式已与服务端一致；移出白名单、取消管理员和解除封禁不再需要联网查询玩家 UUID。\n\n### 修复\n\n- **部分 Spigot 与旧版 Paper 控制台无输出**：1.11.2 及以前的 Paper 与各版本 Spigot 套用 Mojang 日志配置后，会出现控制台无输出并一直显示启动中的问题。现改为套用 MineDeck 自带的日志配置，防护效果相同，控制台输出恢复正常。\n- **旧版 Spigot 与 Paper 运行中备份卡死**：1.9 以前的 Spigot 与 Paper 在运行中备份时会卡死并被看门狗关闭。现已改为对其发送 `save-all`，并等待存档文件写入完成后再压缩。\n- **服务器路径含英文方括号的兼容问题**：当服务器文件夹路径含有英文方括号（例如 `[1.20.1]服务器`）时，此前会出现三类问题：接管时无法识别 1.17 及以后版本的 Forge 或 NeoForge；新建、更换构建或重新安装核心完成后提示找不到启动文件；完整模式交接包漏掉老版本 Forge 的原版服务端 jar。现已全部修复。\n- **「仅官方源」下 Forge 构建列表顺序异常**：下载源设为「仅官方源」时，Forge 构建列表可能出现旧构建在前的问题，导致在无推荐构建的版本上默认选中最旧构建。现已一律改为新构建在前。\n- **取消下载后 `mods` 文件夹残留临时文件**：修复了取消模组更新或 Simple Voice Chat 安装后，`mods` 文件夹中残留下载临时文件的问题。\n- **新建服务器查询初始白名单时取消响应慢**：修复了新建服务器时在查询初始白名单玩家正版 UUID 期间取消任务无法及时停止的问题。\n- **安全：`server.properties` 续行写法处理**：`server.properties` 中以反斜杠结尾的续行写法可能隐藏指向服务器文件夹以外的世界路径（`level-name`），并在 MineDeck 修改该文件后生效。现已改为与服务端一致的读写方式，并在导入服务端包、现成服务端、整合包和交接包时拒绝含有此类续行写法的配置。\n\n## 尚未实测的部分\n\n- **Windows 安全中心排除项**：在真机上经系统确认（UAC）实际加入 Windows 安全中心排除项（设置中的「加入…」和首次引导中的「加入排除项」），开发者尚未完成实测。如遇加入失败或加入后不生效，欢迎反馈。\n- **整合包转服务端包**：Forge 整合包已在真机上完成转换与开服验证；CurseForge 格式、Fabric、NeoForge 1.21 整合包及直接选择客户端游戏文件夹几种来源，目前仅有自动测试。\n- **重新安装核心与 NeoForge**：重新安装核心已在真机上使用 Forge 1.12.2、1.16.5、1.20.1 和 Paper 1.20.1 验证；NeoForge 服务器的新建与重新安装尚未在真机上验证。\n\n\n**Full Changelog**: https://github.com/Trasperioooooon/MineDeck/compare/v3.3.0...v3.3.1-beta.1",
+  "assets": [
+   {
+    "name": "minedeck-companion-forge-1.20.1-0.2.1.jar",
+    "size": 121733,
+    "digest": "sha256:06449d8836017a8c2d4ee22a2bcb19b034c08db9877d029bf4f48c0d25014474",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.1-beta.1/minedeck-companion-forge-1.20.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-companion-neoforge-1.21.1-0.2.1.jar",
+    "size": 122991,
+    "digest": "sha256:6ea730abf3616d0853ca07eedd6d3681c741e06f185d4bc5c9595cd5fe8c690e",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.1-beta.1/minedeck-companion-neoforge-1.21.1-0.2.1.jar"
+   },
+   {
+    "name": "MineDeck.exe",
+    "size": 24485376,
+    "digest": "sha256:8bcf0aa75092fb4f96a2c2624643d62b5df9b187a2d8f0a9847b36649b4cf53d",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.1-beta.1/MineDeck.exe"
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 301,
+    "digest": "sha256:e96839302c88b0b9683aba5d6c0add271e97a0115f4d9948aee130370c7c04af",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.1-beta.1/SHA256SUMS"
+   }
+  ]
+ },
+ {
   "tag_name": "v3.3.0",
   "name": "v3.3.0",
   "draft": false,
