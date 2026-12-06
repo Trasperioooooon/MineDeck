@@ -293,8 +293,11 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 		return nil, err
 	}
 
-	// ---- 步骤 2：下载核心 ----
-	t.StartStep(2)
+	// ---- 步骤 2：下载核心（Forge / NeoForge 先放好安装器） ----
+	installer, err := startCoreDownload(ctx, t, req, dir)
+	if err != nil {
+		return nil, err
+	}
 	inst := &Instance{
 		Settings: Settings{
 			Name: req.Name, Core: req.Core, MC: req.MC, Build: req.Build,
@@ -349,10 +352,6 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 		inst.LaunchTarget = "jar:" + art.FileName
 
 	case mcsrc.CoreForge:
-		art := mcsrc.ForgeInstallerArtifact(ctx, req.MC, req.Build)
-		if err := fetchToInstance(ctx, t, art, "forge", dir, art.FileName); err != nil {
-			return nil, err
-		}
 		// 传统 Forge（<=1.16.5）和现代 Forge（>=1.17）安装器都会直连 Mojang 下载原版服务端，
 		// 预放置到其检查路径可让安装器校验哈希后跳过下载。
 		if newer117, err := mcsrc.NewerOrEqual(ctx, req.MC, "1.17"); err == nil && !newer117 {
@@ -363,7 +362,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 			}
 		} else {
 			t.Logf("预放置原版服务端（加速安装器）")
-			preDest := ForgeVanillaRelPath(filepath.Join(dir, art.FileName), req.MC)
+			preDest := ForgeVanillaRelPath(filepath.Join(dir, installer), req.MC)
 			if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC,
 				dir, preDest); err != nil {
 				return nil, err
@@ -372,14 +371,6 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 		needInstaller = true
 
 	case mcsrc.CoreNeoForge:
-		_, paths, err := mcsrc.NeoBuilds(ctx, req.MC)
-		if err != nil {
-			return nil, err
-		}
-		art := mcsrc.NeoInstallerArtifact(ctx, req.Build, paths[req.Build])
-		if err := fetchToInstance(ctx, t, art, "neoforge", dir, art.FileName); err != nil {
-			return nil, err
-		}
 		// 预放置原版服务端到安装器的校验路径，跳过其直连 Mojang 的大文件下载
 		t.Logf("预放置原版服务端（加速安装器）")
 		preDest := filepath.Join("libraries", "net", "minecraft", "server", req.MC, "server-"+req.MC+".jar")
@@ -403,14 +394,8 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 	// ---- 步骤 3：运行安装器（仅 Forge/NeoForge） ----
 	t.StartStep(3)
 	if needInstaller {
-		installerName := ""
-		if req.Core == mcsrc.CoreForge {
-			installerName = fmt.Sprintf("forge-%s-%s-installer.jar", req.MC, req.Build)
-		} else {
-			installerName = fmt.Sprintf("neoforge-%s-installer.jar", req.Build)
-		}
 		t.Logf("运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）...")
-		if err := runInstaller(ctx, t, javaPath, dir, installerName); err != nil {
+		if err := runInstaller(ctx, t, javaPath, dir, installer); err != nil {
 			return nil, err
 		}
 		target, err := locateLaunchTarget(dir, req.Core, ctx, req.MC)
@@ -419,7 +404,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 		}
 		inst.LaunchTarget = target
 		t.Logf("启动目标: %s", target)
-		os.Remove(filepath.Join(dir, installerName))
+		os.Remove(filepath.Join(dir, installer))
 	} else {
 		t.Logf("该核心无需安装步骤，跳过")
 	}
@@ -616,6 +601,53 @@ func isASCII(s string) bool {
 		}
 	}
 	return true
+}
+
+// startCoreDownload 第 2 步「下载服务端核心」的开头：标这一步；Forge / NeoForge 先把官方安装器放进 dir，返回它的文件名（别的核心返回空串）。
+// 重新安装核心（req.CoreOnly）时 prepareDir 已经标了这一步、把校验过的安装器放进 dir 了（见 reinstall.go 的 seedInstallerLibraries）：
+// 直接用，不再解析下载信息（NeoForge 要再取一次构建列表和官方 .sha1，那句校验说明会再打一遍）、不再下一遍，
+// 也不再标这一步（会清掉刚才下载安装器时换线路的提示）。新建服务器、工具箱开服验证的 dir 是新建的，没有这个文件，照常标、照常下。
+func startCoreDownload(ctx context.Context, t *tasks.Task, req CreateReq, dir string) (string, error) {
+	if req.Core != mcsrc.CoreForge && req.Core != mcsrc.CoreNeoForge {
+		t.StartStep(2)
+		return "", nil
+	}
+	if name := installerFile(req); req.CoreOnly && regularFile(filepath.Join(dir, name)) {
+		return name, nil
+	}
+	t.StartStep(2)
+	return fetchInstaller(ctx, t, req, dir)
+}
+
+// installerFile Forge / NeoForge 安装器的文件名（版本号写法正常时同 mcsrc.ForgeInstallerArtifact、NeoInstallerArtifact 的 FileName）。
+func installerFile(req CreateReq) string {
+	if req.Core == mcsrc.CoreForge {
+		return fmt.Sprintf("forge-%s-%s-installer.jar", req.MC, req.Build)
+	}
+	return fmt.Sprintf("neoforge-%s-installer.jar", req.Build)
+}
+
+// fetchInstaller 解析 Forge / NeoForge 官方安装器的下载信息（NeoForge 先取构建列表，再向官方要 .sha1），经下载缓存放进 dir，返回文件名。
+// 新建服务器的第 2 步和重新安装时先下安装器（fetchSeedInstaller）共用这一份。
+func fetchInstaller(ctx context.Context, t *tasks.Task, req CreateReq, dir string) (string, error) {
+	var art mcsrc.Artifact
+	cacheKey := ""
+	switch req.Core {
+	case mcsrc.CoreForge:
+		art, cacheKey = mcsrc.ForgeInstallerArtifact(ctx, req.MC, req.Build), "forge"
+	case mcsrc.CoreNeoForge:
+		_, paths, err := mcsrc.NeoBuilds(ctx, req.MC)
+		if err != nil {
+			return "", err
+		}
+		art, cacheKey = mcsrc.NeoInstallerArtifact(ctx, req.Build, paths[req.Build]), "neoforge"
+	default:
+		return "", errors.New("这个核心没有安装器")
+	}
+	if err := fetchToInstance(ctx, t, art, cacheKey, dir, art.FileName); err != nil {
+		return "", err
+	}
+	return art.FileName, nil
 }
 
 // fetchToInstance 下载工件到共享缓存，再复制进实例目录。

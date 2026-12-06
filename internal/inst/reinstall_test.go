@@ -7,13 +7,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"minedeck/internal/dl"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
 )
@@ -711,6 +714,75 @@ func TestReinstallForge(t *testing.T) {
 	}
 	if why := m.WorldBusy(i.Name); why != "" {
 		t.Errorf("装完以后占位应放掉：%s", why)
+	}
+}
+
+// 重新安装 NeoForge（复核 R1-2）：先下好、放进临时文件夹的安装器，installCoreSteps 第 2 步直接用（startCoreDownload）：
+// 不再解析下载信息、不再下（那句「NeoForge 安装器按……校验」只出一次），也不再标这一步（刚才下安装器时换线路的提示还在）。
+// 先下安装器换成替身，装核心的其余部分照 fakeInstall 的样子；第 2 步开头的 startCoreDownload 是真的，它要是联网就记下来。
+func TestReinstallNeoForgeUsesSeededInstaller(t *testing.T) {
+	const args = "libraries/net/neoforged/neoforge/21.1.77/win_args.txt"
+	const note = "NeoForge 安装器按官方 maven 公布的 SHA-1 校验"
+	m, i := reinstallManager(t, Settings{Name: "新服", Core: mcsrc.CoreNeoForge, MC: "1.21.1", Build: "21.1.77", XmxMB: 2048, LaunchTarget: "args:" + args},
+		map[string]string{args: "-p libraries/a/a.jar\n", "libraries/a/a.jar": "OLD-A", "world/level.dat": "world"})
+	fetchSeedInstaller = func(_ context.Context, tk *tasks.Task, _ Settings, newDir string) (string, error) {
+		tk.Logf("%s", note)                                            // 同 fetchToInstance 下载前记的那句
+		tk.NetSwitch("bmclapi2.bangbang93.com", "maven.neoforged.net") // 下安装器时换了线路
+		p := filepath.Join(newDir, "neoforge-21.1.77-installer.jar")
+		return p, os.WriteFile(p, []byte("installer"), 0o644)
+	}
+	var calls atomic.Int32
+	oldTransport := dl.Client.Transport
+	dl.Client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return nil, errors.New("测试里不联网")
+	})
+	t.Cleanup(func() { dl.Client.Transport = oldTransport })
+	var mid tasks.Snapshot
+	var name string
+	var startErr error
+	defer stubReinstallInstall(func(ctx context.Context, tk *tasks.Task, req CreateReq, dir string, prepare func() error) (*Instance, error) {
+		tk.StartStep(0)
+		tk.StartStep(1)
+		if err := prepare(); err != nil {
+			return nil, err
+		}
+		name, startErr = startCoreDownload(ctx, tk, req, dir)
+		mid = tk.Snapshot()
+		if startErr != nil {
+			return nil, startErr
+		}
+		if err := putTree(dir, map[string]string{args: "-p libraries/a/a.jar\n", "libraries/a/a.jar": "NEW-A"}); err != nil {
+			return nil, err
+		}
+		tk.StartStep(3)
+		return &Instance{Settings: Settings{Name: req.Name, Core: req.Core, MC: req.MC, Build: req.Build, LaunchTarget: "args:" + args}, Dir: dir}, nil
+	})()
+	id, err := m.ReinstallCoreAsync(i.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := waitReinstall(t, m, id)
+	if snap.Err != "" || startErr != nil {
+		t.Fatalf("应装好：%s %v", snap.Err, startErr)
+	}
+	if name != "neoforge-21.1.77-installer.jar" {
+		t.Errorf("第 2 步应直接用放好的安装器：%q", name)
+	}
+	if n := strings.Count(strings.Join(snap.Log, "\n"), note); n != 1 {
+		t.Errorf("安装器的校验说明应只出一次，出了 %d 次：%q", n, snap.Log)
+	}
+	if got := strings.Join(stepStates(mid), " "); got != "done done running pending pending" {
+		t.Errorf("第 2 步开头时应还在「下载服务端核心」：%s", got)
+	}
+	if mid.NetSwitch == nil || mid.NetSwitch.Host != "maven.neoforged.net" {
+		t.Errorf("下安装器时换线路的提示不该被第二次标第 2 步清掉：%+v", mid.NetSwitch)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Errorf("安装器已经放好了，不该再联网解析、下载：%d 次", n)
+	}
+	if got := treeOf(t, i.Dir); got["libraries/a/a.jar"] != "NEW-A" || got["world/level.dat"] != "world" {
+		t.Errorf("依赖库应换成新装的、存档不动：%v", got)
 	}
 }
 

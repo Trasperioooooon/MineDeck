@@ -162,7 +162,7 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 			return err
 		}
 		if installer {
-			t.StartStep(2) // 先下安装器、放服务器原有的依赖库，算在「下载服务端核心」这一步（installCoreSteps 接着也是这一步）
+			t.StartStep(2) // 先下安装器、放服务器原有的依赖库，算在「下载服务端核心」这一步（installCoreSteps 接着下的也算这一步，不再重标）
 			return seedInstallerLibraries(ctx, t, s, dir, newDir)
 		}
 		return nil
@@ -299,30 +299,18 @@ func seedInstallerLibraries(ctx context.Context, t *tasks.Task, s Settings, inst
 	return nil
 }
 
-// fetchSeedInstaller 按 installCoreSteps 下载 Forge / NeoForge 安装器的同一个缓存位置先下好、放进临时文件夹，返回它在临时文件夹里的路径。
-// 那边接着下载时直接用缓存，不会再下一遍。没有下载缓存的位置时不先下，返回空串（installCoreSteps 照常下）。是变量：测试里换成不联网的。
+// fetchSeedInstaller 照新建服务器的做法（fetchInstaller，同一个下载缓存位置）先把 Forge / NeoForge 安装器下好、放进临时文件夹，
+// 返回它在临时文件夹里的路径。installCoreSteps 接着看到它已经在了就直接用（见 startCoreDownload），不再解析、不再下。
+// 没有下载缓存的位置时不先下，返回空串（installCoreSteps 照常下）。是变量：测试里换成不联网的。
 var fetchSeedInstaller = func(ctx context.Context, t *tasks.Task, s Settings, newDir string) (string, error) {
 	if app.CacheDir == "" {
 		return "", nil
 	}
-	var art mcsrc.Artifact
-	cacheKey := ""
-	switch s.Core {
-	case mcsrc.CoreForge: // 同 installCoreSteps 的 Forge 分支
-		art, cacheKey = mcsrc.ForgeInstallerArtifact(ctx, s.MC, s.Build), "forge"
-	case mcsrc.CoreNeoForge: // 同 installCoreSteps 的 NeoForge 分支
-		_, paths, err := mcsrc.NeoBuilds(ctx, s.MC)
-		if err != nil {
-			return "", err
-		}
-		art, cacheKey = mcsrc.NeoInstallerArtifact(ctx, s.Build, paths[s.Build]), "neoforge"
-	default:
-		return "", errors.New("这个核心没有安装器")
-	}
-	if err := fetchToInstance(ctx, t, art, cacheKey, newDir, art.FileName); err != nil {
+	name, err := fetchInstaller(ctx, t, CreateReq{Core: s.Core, MC: s.MC, Build: s.Build}, newDir)
+	if err != nil {
 		return "", err
 	}
-	return filepath.Join(newDir, art.FileName), nil
+	return filepath.Join(newDir, name), nil
 }
 
 // coreFile 要换进服务器的一个文件：from 是临时文件夹里的相对路径，to 是服务器文件夹里的相对路径（都用斜杠）。
