@@ -196,7 +196,7 @@ func TestClientReadsSettingsAndKeyTogether(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second): // 只防真卡死（读的一方拿着锁不放）；换服务商要写盘、刷盘，机器一忙 5 秒都不够（12-06 发版工作流挂过一次）
 		t.Fatal("换服务商卡住了")
 	}
 	close(switched)

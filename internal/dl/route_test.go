@@ -38,12 +38,15 @@ func resetRouteState() {
 }
 
 // quickRoutes 把看门和测速的时间缩短，跑完恢复；测速结果、连不上的记忆每个用例前后都清掉。
+// 看门的标准留了余量：用例里慢的下载站每秒几十 KB，快的是本机，可机器一忙本机的也会停上几百毫秒
+// （12-06 发版工作流里快的那个送完头 512 字节就停了三百多毫秒），窗口太短、下限太高会把快的也判成慢，多测一次速，甚至换回慢的。
+// 所以窗口一秒、下限 256 KB/秒：快的要停将近一整秒才会被误判。测的不是看门的用例另外调 noGuard。
 func quickRoutes(t *testing.T) {
 	t.Helper()
 	resetRouteState()
 	oldW, oldTick, oldFloor, oldPW := slowWindow, guardTick, slowFloor, probeWindow
 	oldRF, oldRM, oldRetry := recheckFirst, recheckMax, retryWait
-	slowWindow, guardTick, slowFloor, probeWindow = 300*time.Millisecond, 20*time.Millisecond, float64(1<<20), 500*time.Millisecond
+	slowWindow, guardTick, slowFloor, probeWindow = time.Second, 20*time.Millisecond, float64(256<<10), time.Second
 	recheckFirst, recheckMax = 200*time.Millisecond, 400*time.Millisecond
 	retryWait = func(int) time.Duration { return time.Millisecond }
 	t.Cleanup(func() {
@@ -52,6 +55,11 @@ func quickRoutes(t *testing.T) {
 		resetRouteState()
 	})
 }
+
+// noGuard 测的不是看门、又有两个以上地址的用例（测速重排、连不上的排后……）在 quickRoutes 之后调：
+// 看门的窗口拉到用例跑不到的长度，免得机器忙时快的下载站被判成慢，多出测速请求、换了线路，把断言搅乱
+// （12-06 发版工作流里挂过两次）。跑完由 quickRoutes 恢复。
+func noGuard() { slowWindow = time.Hour }
 
 // reqLog 一个假服务器收到的请求：每个记下 Range 头（没有就是空串）。
 type reqLog struct {
@@ -134,7 +142,12 @@ func serveSlow(log *reqLog, data []byte, chunk int, every time.Duration) *httpte
 
 // serveSlowETag 同 serveSlow，回话带 ETag（没有校验值的文件靠它在同一个地址上续传）。
 func serveSlowETag(log *reqLog, data []byte, chunk int, every time.Duration, etag string) *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewServer(slowHandler(log, data, chunk, every, etag))
+}
+
+// slowHandler serveSlowETag 的处理函数，单拿出来给要另加花样的用例用（见 TestNoSwitchBackToFailedSource）。
+func slowHandler(log *reqLog, data []byte, chunk int, every time.Duration, etag string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		log.add(r)
 		if etag != "" {
 			w.Header().Set("ETag", etag)
@@ -155,7 +168,7 @@ func serveSlowETag(log *reqLog, data []byte, chunk int, every time.Duration, eta
 			case <-time.After(every):
 			}
 		}
-	}))
+	}
 }
 
 func checkFile(t *testing.T, path string, want []byte) {
@@ -172,9 +185,11 @@ func checkFile(t *testing.T, path string, want []byte) {
 // B5-39：设了 Probe 时先测速，首字节慢的那个排到后面，从快的那个整份下；慢的那个只收到一个测速请求。
 func TestProbeReordersCandidates(t *testing.T) {
 	quickRoutes(t)
+	noGuard()
+	probeWindow = 3 * time.Second // 慢的那个一秒半才回话、窗口三秒：机器忙、两边一起停上一两秒也比得出谁快
 	data, sum := randomData(t, 300<<10)
 	var slowLog, fastLog reqLog
-	slow := serveFast(&slowLog, data, 300*time.Millisecond)
+	slow := serveFast(&slowLog, data, 1500*time.Millisecond)
 	defer slow.Close()
 	fast := serveFast(&fastLog, data, 0)
 	defer fast.Close()
@@ -195,6 +210,7 @@ func TestProbeReordersCandidates(t *testing.T) {
 // 没设 Probe（线路不是「自动」，或者依赖库这类先后定好的）：不测速，照调用方的先后下。
 func TestNoProbeKeepsCallerOrder(t *testing.T) {
 	quickRoutes(t)
+	noGuard()
 	data, sum := randomData(t, 300<<10)
 	var slowLog, fastLog reqLog
 	slow := serveFast(&slowLog, data, 100*time.Millisecond)
@@ -218,9 +234,11 @@ func TestNoProbeKeepsCallerOrder(t *testing.T) {
 // 测过的下载站 probeTTL 之内不重测：第二个文件直接用上次的结果排。
 func TestProbeResultReused(t *testing.T) {
 	quickRoutes(t)
+	noGuard()
+	probeWindow = 3 * time.Second // 同 TestProbeReordersCandidates
 	data, sum := randomData(t, 200<<10)
 	var slowLog, fastLog reqLog
-	slow := serveFast(&slowLog, data, 300*time.Millisecond)
+	slow := serveFast(&slowLog, data, 1500*time.Millisecond)
 	defer slow.Close()
 	fast := serveFast(&fastLog, data, 0)
 	defer fast.Close()
@@ -300,6 +318,7 @@ func blockDial(dead string, after time.Duration, n *atomic.Int32) func(ctx conte
 // 连接建立不起来的下载站记在内存里：下一个文件把它排到最后，不再先在它上面等一次连接超时（大陆连 maven.neoforged.net 就是这样）。
 func TestDeadHostDemotedForNextFile(t *testing.T) {
 	quickRoutes(t)
+	noGuard()
 	data, sum := randomData(t, 64<<10)
 	var okLog reqLog
 	ok := serveFast(&okLog, data, 0)
@@ -352,7 +371,7 @@ func TestSlowSwitchResumesWithHash(t *testing.T) {
 	quickRoutes(t)
 	data, sum := randomData(t, 1<<20)
 	var slowLog, fastLog reqLog
-	slow := serveSlow(&slowLog, data, 2<<10, 40*time.Millisecond) // 约 50 KB/秒，低于用例里的下限 1 MB/秒；本机测速只要快过 100 KB/秒就换，余量六百毫秒上下
+	slow := serveSlow(&slowLog, data, 2<<10, 40*time.Millisecond) // 约 50 KB/秒，低于用例里的下限 256 KB/秒；本机测速只要快过 100 KB/秒就换，余量六百毫秒上下
 	defer slow.Close()
 	fast := serveFast(&fastLog, data, 0)
 	defer fast.Close()
@@ -447,7 +466,19 @@ func TestNoSwitchBackToFailedSource(t *testing.T) {
 	var mirLog, offLog reqLog
 	mirror := serveFast(&mirLog, bad, 0)
 	defer mirror.Close()
-	official := serveSlow(&offLog, data, 4<<10, 20*time.Millisecond) // 约 200 KB/秒，低于用例里的下限 1 MB/秒
+	// 官方对、但慢：约 50 KB/秒，低于用例里的下限 256 KB/秒，128 KB 要下两秒多，看门的窗口（一秒）到点时还没下完。
+	// 没有这一轮的修正的话，看门会去测镜像、切回坏镜像（这条用例就是靠这个查出来的）。
+	// 测速请求一个字节都不给：先下镜像那一趟赶上机器忙、被看门判成慢的话，测官方测不出速度，不会换到官方
+	// （只多一个测速请求，下面不算它；12-06 本机压着 CPU 跑出过一次）。
+	slowOff := slowHandler(&offLog, data, 2<<10, 40*time.Millisecond, "")
+	official := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") == probeRange {
+			offLog.add(r)
+			<-r.Context().Done()
+			return
+		}
+		slowOff(w, r)
+	}))
 	defer official.Close()
 
 	var switched int
@@ -464,8 +495,8 @@ func TestNoSwitchBackToFailedSource(t *testing.T) {
 	if got := mirLog.all(); len(got) != 1 || got[0] != "" {
 		t.Fatalf("镜像只该收到最开始那一个整份请求：%v", got)
 	}
-	if got := offLog.all(); len(got) != 1 || got[0] != "" {
-		t.Fatalf("官方应一次下完（.part 没被删、没有从头重下）：%v", got)
+	if offLog.full() != 1 || len(offLog.all()) != 1+offLog.probes() {
+		t.Fatalf("官方应一次下完（.part 没被删、没有从头重下）：%v", offLog.all())
 	}
 }
 
@@ -526,11 +557,13 @@ func TestCancelDuringGuardProbeIsNotSwitch(t *testing.T) {
 func TestNoSwitchUnderRatio(t *testing.T) {
 	quickRoutes(t)
 	slowWindow, probeWindow = 600*time.Millisecond, 800*time.Millisecond
-	data, sum := randomData(t, 160<<10)
+	data, sum := randomData(t, 320<<10)
 	var curLog, altLog reqLog
-	cur := serveSlow(&curLog, data, 8<<10, 100*time.Millisecond) // 约 80 KB/秒
+	cur := serveSlow(&curLog, data, 8<<10, 50*time.Millisecond) // 约 160 KB/秒，低于用例里的下限 256 KB/秒，要下两秒
 	defer cur.Close()
-	alt := serveSlow(&altLog, data, 8<<10, 400*time.Millisecond) // 约 20 KB/秒：比原线路还慢
+	// 比原线路慢得多：测速窗口里只拿得到头一块 8 KB，约 10 KB/秒。两边差十几倍，机器忙、原线路跟着慢下来也判不成「别的快一倍」
+	// （以前差四倍，12-06 本机压着 CPU 跑时换过线路）
+	alt := serveSlow(&altLog, data, 8<<10, time.Second)
 	defer alt.Close()
 
 	var switched int
@@ -675,6 +708,7 @@ func TestSingleCandidateNoGuard(t *testing.T) {
 // 实际先试的是 B、后试的是 A 也要断言（复审 5-7）：没重排的话 B 本来就排在最后，只看 ErrVerify 测不到 inCallerOrder。
 func TestLastErrorKeyedToCallerOrder(t *testing.T) {
 	quickRoutes(t)
+	noGuard()
 	data, _ := randomData(t, 100<<10)
 	_, otherSum := randomData(t, 10)
 	var mu sync.Mutex
@@ -685,11 +719,11 @@ func TestLastErrorKeyedToCallerOrder(t *testing.T) {
 		mu.Unlock()
 	}
 	a := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Range") == probeRange {
-			<-r.Context().Done() // 测速时一个字节都不回（速度 0），整个测速窗口都是 B 的余量
-			return
+		if r.Header.Get("Range") != probeRange {
+			got("A")
 		}
-		got("A")
+		// 测速时也回 503：测出来是「不能用」，排在最后，跟 B 那边测得快不快无关
+		// （以前测速时一个字节都不回、算速度 0，机器忙时 B 在窗口里也一个字节没拿到，两边一样、照原先后，12-06 本机压着 CPU 跑出过一次）
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer a.Close()
