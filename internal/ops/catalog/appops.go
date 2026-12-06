@@ -164,7 +164,7 @@ func checkResult(current string, rel *update.Release, has bool) map[string]any {
 func (c *cat) appOps() {
 	c.reg.Register(&ops.Op{
 		Name: "app.info", Title: "查看程序信息", Level: ops.Read,
-		Desc: "MineDeck 的版本、本机内存总量和可用量、实际监听端口、实例和备份的存放目录、全局配置（不含任何密钥）、本机的局域网 IP、局域网访问这次启动是否已生效。",
+		Desc: "MineDeck 的版本、本机内存总量和可用量、实际监听端口、实例和备份的存放目录、全局配置（不含任何密钥）、本机的局域网 IP、局域网访问这次启动是否已生效；这次启动时 config.json 读不出来、照默认设置运行的，另给原文件另存成了哪个文件。",
 		Run: func(_ context.Context, caller ops.Caller, _ ops.Args) (any, error) {
 			cfSet, cfBroken := app.CFKeyState()
 			frpsSet, frpsBroken := app.FrpsTokenState()
@@ -200,6 +200,10 @@ func (c *cat) appOps() {
 			out["scheduledBackupKeep"] = app.ScheduledBackupKeep()
 			if su := update.StartupUpdate(); su != nil {
 				out["startupUpdate"] = su
+			}
+			// 这次启动时 config.json 读不出来、照默认设置运行的：原文件另存成了哪个文件（引导页和首页据此提示一句）
+			if cb, ok := app.ConfigBroken(); ok {
+				out["configBroken"] = cb
 			}
 			return out, nil
 		},

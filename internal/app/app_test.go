@@ -16,6 +16,7 @@ func tempBase(t *testing.T) {
 	cfgMu.Lock()
 	oldCfg := cfg
 	cfgMu.Unlock()
+	oldBroken := configBroken.Load()
 	Base = t.TempDir()
 	ServersDir = filepath.Join(Base, "servers")
 	restart()
@@ -24,6 +25,7 @@ func tempBase(t *testing.T) {
 		cfgMu.Lock()
 		cfg = oldCfg
 		cfgMu.Unlock()
+		configBroken.Store(oldBroken)
 	})
 }
 
