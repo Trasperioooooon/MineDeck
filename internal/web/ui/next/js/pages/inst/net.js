@@ -765,9 +765,9 @@ export async function mount(ctx, shell) {
 
   function patchBoundCardInPlace() {
     if (!boundRefs || !boundRefs.el.isConnected) return false;
-    const { game, voice } = boundTunnelsOf(tunnels, inst.name);
-    if (!game || normProv(game.provider) !== boundRefs.prov) return false;
-    const vt = voice && normProv(voice.provider) === boundRefs.prov ? voice : null;
+    const bound = boundOn(boundRefs.prov);
+    if (!bound) return false;
+    const { game, voice: vt } = bound;
     if (boundRefs.shapeSig !== boundShapeSig(boundRefs.prov, panel?.getState())) return false;
     patchSingleCard(boundRefs.game, game, { emptyAddr: "启动后显示公网地址", isVoice: false });
     if (boundRefs.voice && vt) {

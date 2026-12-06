@@ -544,6 +544,9 @@ func TestCoreBroken(t *testing.T) {
 		// 离线模式下中文名、带连字符的玩家名认不出是聊天行（N3-1）：这句得是日志正文的开头才算
 		{"FML 那句：中文名玩家聊天里贴的不算", "forge", []string{"[21:42:17] [Server thread/INFO]: <小明> Failed to find forge version 36.2.34 for MC 1.16.5 at C:\\x.jar"}, ""},
 		{"FML 那句：带连字符的名字也不算", "forge", []string{"[21:42:17] [Server thread/INFO] [minecraft/DedicatedServer]: <Mr-X> Failed to find Minecraft resource version 1.16.5-20210115.111550 at C:\\x.jar"}, ""},
+		// 连日志头整行贴进聊天（N6-1）：聊天内容里的「[main/FATAL]: 」不算日志头
+		{"FML 那句：整行日志贴进聊天也不算", "forge", []string{"[21:42:17] [Server thread/INFO]: <小明> [12:58:41] [main/FATAL]: Failed to find forge version 36.2.34 for MC 1.16.5 at C:\\x.jar"}, ""},
+		{"FML 那句：聊天里只打「]: 」开头也不算", "forge", []string{"[21:42:17] [Server thread/INFO]: <小明> ]: Failed to find forge version 36.2.34 for MC 1.16.5 at C:\\x.jar"}, ""},
 		{"FML 那句：没有日志前缀、路径以斜杠结尾", "forge", []string{"Failed to find forge version 36.2.34 for MC 1.16.5 at /srv/mc/libraries/forge-universal.jar/", exit},
 			"找不到核心文件 forge-universal.jar，核心可能没有装完整，或文件已被删除"},
 		{"老模组放进新版 Forge 不算", "forge", oldMod("[12:00:01] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running"), ""},
