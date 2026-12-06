@@ -21,6 +21,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/diskguard"
 	"minedeck/internal/dl"
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/procutil"
 )
 
@@ -487,6 +488,7 @@ func TestOpenfrpFrpcURLsOnlyHTTPS(t *testing.T) {
 
 // 下 frpc 时被跳转到 http 的地址：不跟，下载失败，那个地址一次都没请求；跳到 https 的照常跟。
 func TestOpenfrpRefusesRedirectToHTTP(t *testing.T) {
+	dltest.FastRetry(t) // 下载失败以后三轮照走，轮与轮之间不等
 	f := newFrpcFake(t)
 	zipURL := "/client/OF_t1/" + openfrpArchive()
 	f.set(func(f *frpcFake) { f.redir[zipURL] = "http://evil.test/frpc.zip" })

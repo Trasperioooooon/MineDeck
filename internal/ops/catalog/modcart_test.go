@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/inst"
 	"minedeck/internal/modcart"
 	"minedeck/internal/ops"
@@ -356,6 +357,7 @@ func mustJSONList(v any) []any {
 // 复审补的：有文件没下载成功时购物车整辆不动（没下成的是 Alpha 的前置，拿掉 Alpha 下次就不会再补它）；
 // 网好了再装一次，已经装上的跳过、只补没装上的，装完才拿掉。
 func TestModCartInstallPartialFailure(t *testing.T) {
+	dltest.FastRetry(t) // 下载失败以后三轮照走，轮与轮之间不等
 	reg, mgr, dir, _ := newCartCatalog(t)
 	brokenDownloads.Store("fabric-api-1.0.jar", true)
 	defer brokenDownloads.Delete("fabric-api-1.0.jar")

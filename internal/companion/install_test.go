@@ -334,7 +334,7 @@ func TestInstallTestedFirst(t *testing.T) {
 // 下载下来的大小或校验值对不上：不装，不留下临时文件；不会因此去 Modrinth 上找别的版本。
 // 清单里有 sha1，下载时每个地址先按它核对（dl.Fetch 报「哈希校验失败」）；没有 sha1 的回退版本靠事后核对 sha512（见 TestInstallFallbackRejects）。
 func TestInstallVerifiesSHA512(t *testing.T) {
-	t.Parallel() // 下载失败时 dl.Fetch 照规矩试满三轮（中间等 2 秒、4 秒），几条下载失败的用例一起跑；都用自己的假 Modrinth，不碰 dl.Client
+	t.Parallel() // 几条下载失败的用例一起跑：当初是为了不各等一遍重试的 2 秒、4 秒，现在整包把间隔改短了（main_test.go）；都用自己的假 Modrinth，不碰 dl.Client
 	e := newInstallEnv(t)
 	e.serveTested()
 	bad := bytes.Clone(e.jars.pe)

@@ -22,6 +22,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/dl"
+	"minedeck/internal/dl/dltest"
 )
 
 func makeJREZipBytes(t *testing.T, marker string) ([]byte, string) {
@@ -49,6 +50,7 @@ func makeJREZipBytes(t *testing.T, marker string) ([]byte, string) {
 }
 
 func TestFromTUNARequiresOfficialAdoptiumSHA256AndPicksNewest(t *testing.T) {
+	dltest.FastRetry(t) // 下载失败以后三轮照走，轮与轮之间不等
 	runtimesIn(t)
 	oldCache, oldBase := app.CacheDir, app.Base
 	app.CacheDir = filepath.Join(t.TempDir(), "cache")

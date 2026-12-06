@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
 )
@@ -386,6 +387,7 @@ func TestRestoreLog4jXML17(t *testing.T) {
 // 真的下载那一段（本机假服务器）：按地址里的 SHA-1 校验；文件对得上不重新下载，被换掉了重新下载；
 // 服务器给的内容对不上时报错，原来的文件不动。
 func TestFetchLog4jXMLVerifies(t *testing.T) {
+	dltest.FastRetry(t) // 下载失败以后三轮照走，轮与轮之间不等
 	body := []byte("<Configuration>17-111</Configuration>" + strings.Repeat(" ", 100))
 	sum := sha1.Sum(body)
 	hexSum := hex.EncodeToString(sum[:])

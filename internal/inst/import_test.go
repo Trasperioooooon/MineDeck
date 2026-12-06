@@ -19,6 +19,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/dl"
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/tasks"
@@ -307,6 +308,7 @@ func TestResolveTrustSecurity(t *testing.T) {
 // TestResolveTrustOnlyAfterVerified 点了确认但文件没下成（内容对不上校验值）：不能把站点记成信任。
 // 记下以后同站点的文件不再问、以后导入别的整合包也直接下，所以要等下载下来、校验也过了才记。
 func TestResolveTrustOnlyAfterVerified(t *testing.T) {
+	dltest.FastRetry(t) // 下载失败以后三轮照走，轮与轮之间不等
 	m, dir := importEnv(t)
 	tk := newImportTask(m, "测试服", dir)
 	m.finishImport(tk, CreateReq{Name: "测试服"}, dir, []modpack.PendingFile{

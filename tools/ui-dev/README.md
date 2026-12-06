@@ -39,9 +39,26 @@ v3.3.0 重写的界面在 `internal/web/ui/next/`，仿真后端打开 `http://1
 ```powershell
 node tests/run.js                   # 跑全部，全部通过时退出码为 0
 node tests/run.js router            # 只跑「文件名 · 用例名」匹配的（参数是正则），如 node tests/run.js 标题栏
+node tests/run.js --jobs=1          # 一条一条跑（查偶发、要看先后的时候用）
 ```
 
+默认分几路同时跑（最多 4 路，`--jobs=N` 可以改）：每一路是一个单独的 node 进程，有自己的浏览器，结果谁先跑完谁先打出来。哪一路中途死了、用例没报回结果，算失败。一条一条跑要八九分钟，四路两三分钟。
+
 一页一个文件：`tests/<页面>.test.js` 导出 `{ "用例名": async t => { … } }`。每条用例都起一份自己的仿真后端、开一个全新的浏览器上下文（1280×800），跑完统一查页面报错。`t` 是 `tests/helpers.js` 里的 `Case`：`t.open(hash, { theme, host, query, setup })` 开页（`host: true` 模拟窗口版，宿主函数调过哪个记在 `window.__host`），`t.state({...})` 摆仿真状态（同 `/__mock/state`），`t.mock.state` 直接读仿真后端的数据，`t.until`、`t.ok`、`t.eq` 等着和断言。`router.test.js` 用 Playwright 的 `route` 托管一张夹具页和几个夹具页面，直接引真的 `js/core/router.js` 测生命周期，夹具不落进 `internal/web/ui`。
+
+## 改完跑哪几套
+
+界面测试一共三套：新界面（`tests/run.js`，两三分钟）、旧界面（`tests.js`，约 17 分钟）、界面原型自检（`proto-check.js`，约 4 分钟，打开的也是旧界面）。旧界面从 v3.3.0 起只留给局域网里的手机用，改动很少，不必每次都跑它那两套：
+
+```powershell
+node suites.js --base=main          # 和 main 比，改了哪些文件就跑对应的几套（没提交的改动也算）；不在 main 上时可以不写 --base
+node suites.js --base=main --list   # 只说要跑哪几套、为什么，不真的跑
+node suites.js --all                # 三套都跑：发版前在最终代码上跑这个
+```
+
+规矩写在 `suites.js` 开头，宁可多跑、不漏跑：`internal/web/ui/` 或 `tools/ui-dev/` 下只要有改动，新界面那套就跑；旧界面的两套只在旧界面的文件（包括两套界面共用的 `img/`、`fonts/`、`themes.css`）、仿真后端（`server.js`）、`browser.js`、依赖，或者它们自己的脚本有改动时跑。新界面的活常常要改 `server.js`，那种时候三套都会跑。两处都没碰（比如只改了 Go）就都不用跑。
+
+这些测试不要和 `go test ./...` 同时跑，也尽量别紧跟着它跑：那种时候偶尔会有一两条用例因为页面报 `net::ERR_NO_BUFFER_SPACE` 没过（2026-12-07 碰上三次，原因没查明，当时本机的连接数并不多）。碰上了单独重跑那一条（`node tests/run.js "<用例名里的几个字>"`），单跑都过。
 
 ## 界面原型
 

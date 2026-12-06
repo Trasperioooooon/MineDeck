@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"minedeck/internal/app"
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/tasks"
 )
 
@@ -76,6 +77,7 @@ func libEntry(rel, url, sum string) map[string]any {
 // B5-32：跑安装器之前由 MineDeck 按清单把依赖库下进共享缓存，BMCLAPI 在前、官方在后；
 // 安装器自带的、没有校验值的、没有下载地址的、原版服务端那一类不管；下不下来的只记一行、不算失败。
 func TestPrefetchInstallerLibraries(t *testing.T) {
+	dltest.FastRetry(t) // 下载失败以后三轮照走，轮与轮之间不等
 	oldCache, oldBase := app.CacheDir, libMirrorBase
 	app.CacheDir = filepath.Join(t.TempDir(), "cache")
 	t.Cleanup(func() { app.CacheDir, libMirrorBase = oldCache, oldBase })
