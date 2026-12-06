@@ -18,6 +18,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/dl"
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/procutil"
 )
 
@@ -136,6 +137,7 @@ func (f openfrpRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error)
 }
 
 func TestOpenfrpEnsureFrpcDownloadFailure(t *testing.T) {
+	dltest.FastRetry(t) // 下载失败以后三轮照走，轮与轮之间不等
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/commonQuery/get":

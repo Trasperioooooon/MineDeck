@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"minedeck/internal/dl/dltest"
 )
 
 var fabric = []string{"fabric"}
@@ -310,6 +312,7 @@ func TestSearchPagesAndCategories(t *testing.T) {
 
 // 下载：核对 SHA-1 后才改成正式文件名，同名文件已经在了就跳过；文件名、哈希、（真的 Modrinth 时）地址不对的不下。
 func TestDownload(t *testing.T) {
+	dltest.FastRetry(t) // 下载失败以后三轮照走，轮与轮之间不等
 	mr := newFakeMR(t)
 	s := New(t.TempDir(), mr.srv.URL)
 	items, _, _ := s.Add(context.Background(), Draft, []string{"aaa"})

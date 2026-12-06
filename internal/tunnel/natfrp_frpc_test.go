@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"minedeck/internal/dl"
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/procutil"
 )
 
@@ -56,7 +57,7 @@ func TestNatfrpHashMismatchRefused(t *testing.T) {
 	f := newFrpcFake(t)
 	path := f.sakura(sakuraV1, append(fakeFrpcExe(), "樱花官方的"...))
 	f.set(func(f *frpcFake) { f.files[path] = append(fakeFrpcExe(), "被换过的！"...) }) // 一样长，内容不同
-	shortFreshTimeout(t)
+	dltest.FastRetry(t)
 	dir := frpcDir("natfrp")
 	_, err := (natfrpProvider{}).EnsureFrpc(procutil.NewConsole())
 	if err == nil || !dl.AnyFailure(err, func(e error) bool { return errors.Is(e, dl.ErrVerify) }) ||

@@ -149,6 +149,14 @@ func verifyFile(r Request) bool {
 // retryWait 第 n 轮开始前等多久（测试里改短）。
 var retryWait = func(round int) time.Duration { return time.Duration(round*2) * time.Second }
 
+// SetRetryWait 换掉「第 n 轮开始前等多久」，返回换回去的函数。只给测试用，程序里不要调：
+// 别的包测「下载失败」时经 dltest.FastRetry 调它，不必真等 2 秒、4 秒。
+func SetRetryWait(f func(round int) time.Duration) (restore func()) {
+	old := retryWait
+	retryWait = f
+	return func() { retryWait = old }
+}
+
 // Fetch 执行多源下载：URLs 依序尝试，整体最多 3 轮，轮间指数退避。
 // 设了 Probe 的先测速重排；最近连不上的下载站排到最后（见 route.go）。有别的候选地址时，下载中持续过慢会换线路（见 slowswitch.go）。
 func Fetch(ctx context.Context, r Request, prog Progress) error {
