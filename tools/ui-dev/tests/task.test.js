@@ -876,7 +876,7 @@ module.exports = {
     t.eq(unexpected, [], "除预期的 502 响应日志外不应有其他页面报错");
   },
 
-  "重新安装核心任务（kind core）：进行中五步、封面与胶囊高亮，取消确认，取消后标题下写原有核心保持不变": async t => {
+  "重新安装核心任务（kind core）：进行中五步、封面与胶囊高亮，取消确认，取消后标题下写原有核心保持不变、右边给返回服务器": async t => {
     await t.state({ stage4: { coreReinstall: { hold: true } } });
     const id = await rcStart(t, "机械动力整合包");
     const page = await t.open(`#/task/${id}`);
@@ -904,6 +904,11 @@ module.exports = {
     t.eq(await page.locator("#t-retry").count(), 0, "取消后没有重试");
     const snap = t.mock.state.taskList.find(x => x.id === id);
     t.eq([snap.cancelled, snap.error], [true, "已取消，原有核心保持不变"], "仿真后端按已取消结束");
+    // 12-06 作者定：和换地图一样，取消以后右边给「返回服务器」，回到这台的控制台
+    t.eq(await page.locator("#t-back-edit").count(), 0, "没有表单可回，不给「返回修改」");
+    t.eq((await page.textContent("#t-go")).trim(), "返回服务器", "取消后右边的键");
+    await page.click("#t-go");
+    await t.until(() => page.evaluate(() => decodeURIComponent(location.hash).endsWith("/inst/机械动力整合包/console")), "回到这台的控制台");
   },
 
   "重新安装核心任务（kind core）：失败标题下写原有核心保持不变，重试另起一个并跑完，完成回到服务器": async t => {

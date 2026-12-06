@@ -887,7 +887,8 @@
       if (DOCK === "sink") R = away();
     } else if (T.cancelled) {
       L = edit("已填写的配置会保留，点击「返回修改」可返回表单继续调整。");
-      if (T.kind === "map") R = { k: "go", t: "返回服务器", pri: true };
+      // 换地图、重新安装核心都是从详情页发起、没有表单草稿的，取消以后右边给「返回服务器」（重装核心这条 12-06 作者定的）
+      if (T.kind === "map" || T.kind === "core") R = { k: "go", t: "返回服务器", pri: true };
     } else if (T.err) {
       const failHint = typeof K.T.failHint === "function" ? K.T.failHint(T.srv) : K.T.failHint;
       L = edit("已填写的配置会保留，点击「返回修改」可返回表单继续调整。");

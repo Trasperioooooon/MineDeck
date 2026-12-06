@@ -1841,7 +1841,8 @@ export function mount(ctx) {
           onClick: doBackEdit,
         };
       }
-      if (t.kind === "world" && inst) {
+      // 换地图、重新安装核心都是从详情页发起、没有表单草稿的，取消以后右边给「返回服务器」（重装核心这条 12-06 作者定的）
+      if ((t.kind === "world" || t.kind === "core") && inst) {
         rightSpec = { id: "t-go", label: "返回服务器", pri: true, onClick: () => go(sp.dest(inst)) };
       }
     } else if (t.error) {
