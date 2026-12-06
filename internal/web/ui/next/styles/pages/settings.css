@@ -1689,6 +1689,62 @@
 .ss-pb .k-btn-ico + .k-btn-ico {
   margin-left: calc(0px - var(--sp-6));
 }
+/* Windows 安全中心排除项：和路径框一样的框，里面锁图标、状态那一句、一颗 28 高胶囊（草图 settings-storage.css 的 .ss-db） */
+.ss-db {
+  position: relative;
+  height: var(--h-field);
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: 0 calc(var(--sp-6) - 1px) 0 var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--field);
+  border: 1px solid var(--border);
+}
+.ss-db > .ico {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--muted);
+}
+.ss-ds {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-text);
+  line-height: var(--lh-small);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+.ss-ds.is-warn {
+  color: var(--warning-text);
+}
+.ss-def-btn {
+  flex: none;
+}
+/* 从联机页隧道报错里的「加入排除项…」跳过来：框外一圈强调色亮两下（--ring-key：隔一道底色再一圈强调色；
+   --dur-blink 1.2 秒，只动这一圈的透明度）。这一层盖住框的边框（inset -1），圆角同框 */
+.ss-db::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: var(--r-block);
+  box-shadow: var(--ring-key);
+  opacity: 0;
+  pointer-events: none;
+}
+.ss-db.is-flash::after {
+  animation: ss-flash var(--dur-blink) var(--ease-std) 1;
+}
+@keyframes ss-flash {
+  0%, 100% { opacity: 0; }
+  18%, 62% { opacity: 1; }
+  40% { opacity: .2; }
+}
 .ss-keep {
   grid-column: 1 / -1;
 }

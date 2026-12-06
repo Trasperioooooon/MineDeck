@@ -55,11 +55,14 @@ var (
 var errArchiveTooLarge = errors.New("压缩包解开以后太大或文件太多，不像 frpc 的发行包")
 
 // extractFlat 按扩展名解开 frpc 的包（.zip 或 .tar.gz），抹平目录层级，返回这次放进去的文件名。
+// 包刚下到下载缓存里、解压时却不见了（解出来的临时文件也一样），算 frpc 不见了（goneIfMissing）。
 func extractFlat(archive, destDir string) ([]string, error) {
+	extract := extractZipFlat
 	if strings.HasSuffix(strings.ToLower(archive), ".tar.gz") {
-		return extractTarGzFlat(archive, destDir)
+		extract = extractTarGzFlat
 	}
-	return extractZipFlat(archive, destDir)
+	names, err := extract(archive, destDir)
+	return names, goneIfMissing(err)
 }
 
 // extractZipFlat 解压 zip（规矩见上）。先过 zipguard：包里申报的文件太多、清单太大的不打开，也不建文件夹。
@@ -304,8 +307,9 @@ func (p *flatPlacer) close(err error) {
 }
 
 // placeFile 把一个文件（樱花下回来的 frpc 就是程序本身，不是压缩包）按解压的规矩放进 dir、改名叫 name（见 flatPlacer），
-// 返回放进去的文件名。同名的已经在就不放（换版本时旧的已经先挪开了）。
+// 返回放进去的文件名。同名的已经在就不放（换版本时旧的已经先挪开了）。刚下到下载缓存里、放的时候却不见了，算 frpc 不见了（goneIfMissing）。
 func placeFile(src, dir, name string) (_ []string, err error) {
+	defer func() { err = goneIfMissing(err) }()
 	st, err := os.Stat(src)
 	if err != nil {
 		return nil, err

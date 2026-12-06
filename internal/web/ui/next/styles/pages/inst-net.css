@@ -163,6 +163,23 @@
   flex: none;
   margin-top: var(--sp-2);
 }
+/* 原因最多三行（卡片定高，长的会压到底下开关那一行），截掉的全文进悬停（草图 detail-net.css 的 .terr .tt） */
+.nt-err-txt {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  cursor: default;
+}
+/* frpc 被杀毒软件拦下时右边的「加入排除项…」：28 高胶囊，和第一行字的中线对齐（行高 18、按钮 28：上下各收 5） */
+.nt-av-btn {
+  flex: none;
+  margin: calc(0px - var(--sp-5)) 0 calc(0px - var(--sp-5)) var(--sp-6);
+  background: var(--surface);
+}
 
 .nt-card-foot {
   display: flex;
@@ -241,6 +258,21 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-8);
+}
+/* 开关拨关时整块变暗、点哪儿都是拨开开关（net-panel.css），启动失败的报错条除外：原因要看得清、悬停看全文，
+   「加入排除项…」点了跳设置、不拨开关（点在键上，外面那一块的点击不管键）。报错条总和状态行一起包在 .nt-frps-extra 里，
+   祖先变暗子元素盖不回来：变暗从外层挪到里面除报错条以外的几行，过渡跟着挪 */
+.nt-page .np-frpp:not(.is-on) .np-lbody > .nt-frps-extra {
+  opacity: 1;
+}
+.nt-page .np-frpp .nt-frps-extra > * {
+  transition: opacity var(--dur-state) var(--ease-std);
+}
+.nt-page .np-frpp:not(.is-on) .nt-frps-extra > :not(.nt-err-bar) {
+  opacity: var(--op-dim);
+}
+.nt-page .np-frpp .nt-err-bar {
+  pointer-events: auto;
 }
 .nt-frps-meta {
   display: flex;

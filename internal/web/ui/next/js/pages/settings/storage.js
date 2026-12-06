@@ -1,15 +1,19 @@
 // 全局设置 -> 存储位置（MASTER 第 4.2、6、12 节；B5-12）。
 // 文件夹路径（服务器存放文件夹、备份存放文件夹、程序数据文件夹）与两类备份保留份数（手动 / 定时，步进 + 快捷预设 + 离开前未保存拦）。
-// 注：Windows 安全中心排除项按 v3.3.0 范围明确不做。
+// 「Windows 安全中心排除项」那一行（作者 12-05 定，草图 design-system/redesign/settings-storage.js）：只有窗口版有，
+// 加的是 frpc 的两个文件夹和程序本身；点了由宿主以管理员身份跑 PowerShell，结果写在那一行里（共用状态在 parts/defender.js）。
 
 import { isLeft } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { ms, reduced } from "../../core/motion.js";
 import { setHold, setIdle } from "../../kit/hold.js";
 import { createStepper } from "../../kit/stepper.js";
+import { swapEl } from "../../kit/swap.js";
 import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import * as defender from "../../parts/defender.js";
 
 const NAME = { servers: "服务器存放文件夹", backups: "备份存放文件夹", base: "程序数据文件夹" };
 const CFG_KEY = { servers: "serversDir", backups: "backupsDir" };
@@ -50,6 +54,44 @@ const KROWS = {
   },
 };
 
+// ---- Windows 安全中心排除项的字（照草图 settings-storage.js；Go 那边给的一句 msg 和原文 detail 接进悬停） ----
+const DEF_NAMES = ["frpc 程序", "frpc 下载缓存", "MineDeck 程序本身"]; // 宿主给的三处依次是 runtimes\frpc、cache\frpc、程序本身
+function defTip(targets) {
+  const list = targets.length
+    ? "加入后，Windows 安全中心将不再扫描以下三处：\n" + targets.map((p, i) => DEF_NAMES[i] ? `${p}（${DEF_NAMES[i]}）` : p).join("\n") + "\n"
+    : "加入后，Windows 安全中心将不再扫描 frpc 所在的两个文件夹和 MineDeck 程序本身。\n";
+  return "frp 等内网穿透程序常被误报为风险软件，frpc 在下载、解压或运行时可能被 Windows 安全中心隔离。" + list
+    + "服务器、核心、模组与整合包仍照常扫描。此操作需要管理员权限，会弹出 Windows PowerShell 确认窗口。如果安装了其他杀毒软件，需在该软件中单独设置。"
+    + "MineDeck 仅记录自身是否添加过排除项，如果在 Windows 安全中心手动移除，此处无法检测到。";
+}
+const defManual = verb => `可在 Windows 安全中心手动${verb}：病毒和威胁防护 → 管理设置 → 排除项`;
+// 没做成的几种：框里那句（短）、悬停（Go 给的那句，后面接手动做的路径和原文）。cancelled 是用户自己选的，不标黄
+function defResultView(r) {
+  const add = r.action !== "remove", verb = add ? "添加" : "删除", msg = String(r.msg || ""), detail = String(r.detail || "");
+  const withDetail = s => [s, detail].filter(Boolean).join("\n\n");
+  switch (r.kind) {
+    case "cancelled":
+      return { warn: false, line: `${add ? "未加入" : "未撤销"}：在系统确认窗口中选择了「否」`, tip: "" };
+    case "blocked":
+      return { warn: true, line: `${add ? "加入失败" : "撤销失败"}：组策略禁止运行 PowerShell`, tip: withDetail(`${msg}。\n${defManual(verb)}`) };
+    case "unavailable":
+      return { warn: true, line: `${add ? "加入失败" : "撤销失败"}：Windows 安全中心未运行`,
+        tip: withDetail(add ? `${msg}。使用其他杀毒软件时，可在该软件中将上述位置设为信任。` : `${msg}。`) };
+    case "unapplied":
+      return { warn: true, line: add ? "加入失败：未生效，可能受单位策略管理" : "撤销失败：仍在排除项中，可能受单位策略管理",
+        tip: withDetail(`${msg}。\n${defManual(verb)}`) };
+    case "unsaved":
+      return { warn: true, line: add ? "已加入，但 MineDeck 未能记录" : "已撤销，但 MineDeck 未能记录", tip: detail || msg };
+    default: // failed、refused：框里只写结论
+      return { warn: true, line: add ? "加入失败" : "撤销失败", tip: withDetail(msg) };
+  }
+}
+const P2 = n => String(n).padStart(2, "0");
+function fmtAt(iso) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : `${d.getFullYear()}-${P2(d.getMonth() + 1)}-${P2(d.getDate())} ${P2(d.getHours())}:${P2(d.getMinutes())}`;
+}
+
 function makeIcon(name, cls = "") {
   const w = h("span", { html: icon(name, cls) });
   return w.firstElementChild;
@@ -57,6 +99,12 @@ function makeIcon(name, cls = "") {
 
 function normPath(p) {
   return String(p || "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+}
+
+// 两组路径是不是同一组（不管先后；大小写、末尾的反斜杠不算，同宿主的 samePaths）
+function samePaths(a, b) {
+  const has = (list, p) => list.some(x => normPath(x) === normPath(p));
+  return a.every(p => has(b, p)) && b.every(p => has(a, p));
 }
 
 function joinSub(base, sub) {
@@ -263,6 +311,69 @@ export function mount(ctx) {
   const fBackups = buildPathField("backups");
   const fBase = buildPathField("base", false);
 
+  // ---- Windows 安全中心排除项（只有窗口版有；作者 12-05 定，草图 settings-storage.js） ----
+  // 一个和路径框一样的框：锁图标、状态那一句、框里右边一颗 28 高的「加入…」或「撤销…」。状态照记录（parts/defender.js 的 record）、
+  // 正在等系统确认、上一次没做成的结果三样定；结果下一次点之前一直在。要加的三处由宿主给，名字的悬停写出来，也拿来和记录比是不是同一组
+  function buildDefField() {
+    let targets = [], targetsLoaded = false, act = "add", shown = null;
+    const lbl = h("span", { text: "Windows 安全中心排除项" });
+    const line = h("span", { class: "ss-ds" });
+    const btn = h("button", { type: "button", class: "k-btn k-btn-sm ss-def-btn", "data-ss": "def" });
+    const box = h("div", { class: "ss-db" }, makeIcon("lock"), line, btn);
+    const field = h("div", { class: "ss-f ss-def" }, h("div", { class: "ss-lb" }, lbl), box);
+
+    function view() {
+      const rec = defender.record(), pend = defender.pending(), res = defender.result();
+      // 记着的和现在要加的是不是同一组：三处还没从宿主取回来时先算同一组，免得一打开闪一下「旧位置」
+      const here = rec && (!targetsLoaded || samePaths(rec.paths, targets));
+      const v = { line: "未加入", warn: false, tip: "", btn: rec ? "撤销…" : "加入…", act: rec ? "remove" : "add", busy: false,
+        btip: rec ? "从排除项中移除（将弹出系统确认窗口）" : "以管理员身份加入（将弹出系统确认窗口）" };
+      if (pend) return { ...v, line: "等待系统确认…", btn: pend === "add" ? "加入…" : "撤销…", busy: true, btip: "" };
+      if (here) v.line = fmtAt(rec.at) ? `已加入 · ${fmtAt(rec.at)}` : "已加入";
+      else if (rec) { v.line = "当前排除项为旧位置"; v.tip = `此前加入的是以下位置，撤销将移除它们：\n${rec.paths.join("\n")}`; }
+      if (res) Object.assign(v, defResultView(res));
+      return v;
+    }
+    function paint() {
+      const v = view();
+      act = v.act;
+      if (shown === null) line.textContent = v.line; // 状态那一句逐项换（第一次直接画）
+      else if (shown !== v.line) swapEl(line, v.line);
+      shown = v.line;
+      line.classList.toggle("is-warn", v.warn);
+      setTip(line, v.tip);
+      setTip(lbl, defTip(targets));
+      btn.replaceChildren(...(v.busy ? [makeIcon("spinner", "k-spin")] : []), v.btn);
+      if (v.busy) { setIdle(btn, true); setTip(btn, ""); } // 正在进行中的那颗：灰着、点了没反应（规范第九节），同草图不带悬停
+      else { setIdle(btn, false); setTip(btn, v.btip); }
+    }
+    btn.addEventListener("click", () => {
+      if (defender.pending()) return;
+      const a = act;
+      ctx.run(async () => {
+        try {
+          await defender.start(a);
+        } catch (e) {
+          toastErr(a === "add" ? "加入排除项失败" : "撤销排除项失败", e);
+        }
+      });
+    });
+    // 从联机页隧道报错里的「加入排除项…」跳过来：框外一圈强调色亮两下，光标落到键上（不替用户点）
+    function flash() {
+      if (!box.isConnected) return;
+      box.classList.remove("is-flash");
+      void box.offsetWidth;
+      box.classList.add("is-flash");
+      btn.focus({ preventScroll: true });
+    }
+    box.addEventListener("animationend", () => box.classList.remove("is-flash"));
+    return {
+      field, paint, flash,
+      setTargets(t) { targets = t; targetsLoaded = true; paint(); },
+    };
+  }
+  const fDef = defender.available ? buildDefField() : null;
+
   // ---- 两行保留份数（B5-12） ----
   const keepRows = {};
 
@@ -406,6 +517,7 @@ export function mount(ctx) {
     fServers.field,
     fBackups.field,
     fBase.field,
+    fDef ? fDef.field : null,
     h("i", { class: "ss-hr" }),
     buildKeepRow("m"),
     buildKeepRow("s"),
@@ -420,6 +532,7 @@ export function mount(ctx) {
     fServers.paint();
     fBackups.paint();
     fBase.paint();
+    if (fDef) fDef.paint();
     keepRows.m.paint();
     keepRows.s.paint();
   }
@@ -454,6 +567,12 @@ export function mount(ctx) {
   ctx.sub(appInfo, syncInfo);
   paintAll();
   ctx.run(() => appInfo.load().then(syncInfo));
+  if (fDef) {
+    ctx.sub(defender, () => fDef.paint()); // 开始等、结果回来、记录取回来
+    ctx.run(async () => { const t = await ctx.wait(defender.targets()); fDef.setTargets(t); });
+    // 等这一页淡进来再闪（路由换页的淡入，「减少动态」开着时不播、不用等）
+    if (defender.takeFlash()) ctx.timer(() => fDef.flash(), reduced() ? 0 : ms("--dur-page-in"));
+  }
 
   return {};
 }

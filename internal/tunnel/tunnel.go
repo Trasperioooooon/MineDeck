@@ -787,10 +787,13 @@ func sameBackup(dir, base string, orig []byte) string {
 // Status 隧道运行状态。
 type Status struct {
 	Tunnel
-	Running    bool   `json:"running"`
-	LastError  string `json:"lastError,omitempty"`
-	CredBroken bool   `json:"credBroken,omitempty"` // 凭据解不开（换了电脑或 Windows 用户），要重填
-	Online     bool   `json:"online,omitempty"`     // 运行中，而且这次运行已经连上（报过成功或拿到过公网地址）
+	Running   bool   `json:"running"`
+	LastError string `json:"lastError,omitempty"`
+	// FrpcBlocked 最近一次失败是 frpc 被杀毒软件拦下或删掉（lastError 是 frpcBlockedHint 给的那句）。
+	// 窗口版的联机页据此在报错旁边给「加入排除项」的入口（跳到「设置 → 存储位置」）
+	FrpcBlocked bool `json:"frpcBlocked,omitempty"`
+	CredBroken  bool `json:"credBroken,omitempty"` // 凭据解不开（换了电脑或 Windows 用户），要重填
+	Online      bool `json:"online,omitempty"`     // 运行中，而且这次运行已经连上（报过成功或拿到过公网地址）
 	// HasCredential 存着凭据（凭据本身不下发）。界面靠它决定给不给自定义 frps 的隧道显示「清除凭据」
 	HasCredential bool `json:"hasCredential,omitempty"`
 	// ServerFromSettings 自建 frps 隧道是否使用全局设置里的服务端（serverAddr 为空且 serverPort 为 0）。
@@ -805,6 +808,7 @@ func (m *Manager) List() []Status {
 		rs := m.running[t.ID]
 		st := Status{Tunnel: *t, Running: rs != nil, Online: rs != nil && rs.online, LastError: m.lastErr[t.ID], CredBroken: m.broken[t.ID],
 			HasCredential: t.Credential != "", ServerFromSettings: t.UsesGlobalFrps()}
+		st.FrpcBlocked = isFrpcBlockedMsg(st.LastError)
 		st.Credential = "" // 凭据绝不下发（前端无需回显）
 		if st.Purpose == "" {
 			st.Purpose = PurposeGame
@@ -1455,10 +1459,7 @@ func (m *Manager) start(id, why string) error {
 	cmd.Stderr = cmd.Stdout
 	con.Append(fmt.Sprintf("[MineDeck] 启动 frpc（%s）...", snap.Provider))
 	if err := startFrpc(cmd); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			// EnsureFrpc 刚找到它，启动时却说文件不存在：转眼被删了
-			err = fmt.Errorf("%w（%w）", errFrpcGone, err)
-		}
+		err = goneIfMissing(err) // EnsureFrpc 刚找到它，启动时却说文件不存在：转眼被删了
 		return failFrpc(errhint.Wrap(fmt.Errorf("frpc 启动失败: %w", err), "可能被安全软件拦截，请点「详情」或查看日志确认"), filepath.Dir(exe))
 	}
 	procutil.AssignToJob(cmd.Process)

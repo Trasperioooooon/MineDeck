@@ -14,9 +14,47 @@ import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import * as defender from "../../parts/defender.js";
 import { createNetPanel, styles as netPanelStyles } from "../../parts/net-panel.js";
 
 export const styles = [...netPanelStyles, "pages/inst-net.css"];
+
+// 「加入排除项…」的悬停（草图 detail-net.js）
+const AV_TIP = "前往「设置 → 存储位置」，将 frpc 与 MineDeck 加入 Windows 安全中心排除项";
+
+// 启动失败的报错条（草图 detail-net.js 的 .terr）：警告图标、原因（最多三行，截掉时全文进悬停）。
+// frpc 被杀毒软件拦下时（隧道的 frpcBlocked）右边一颗「加入排除项…」（作者 12-05 定）：只有窗口版有，
+// 点了跳到「设置 → 存储位置」，那一行闪两下，在那里点「加入…」；不在这里当场提权。
+// 返回 { el, set(隧道) }：set 照隧道的 lastError、frpcBlocked 换字、显隐（没有失败原因时整条藏起来）。
+function createErrBar() {
+  const txt = h("span", { class: "nt-err-txt" });
+  const avBtn = defender.available
+    ? h("button", {
+        type: "button",
+        class: "k-btn k-btn-sm nt-av-btn",
+        hidden: true,
+        text: "加入排除项…",
+        "data-tip": AV_TIP,
+        onclick: () => { defender.requestFlash(); router.go("/settings/storage"); },
+      })
+    : null;
+  const el = h("div", { class: "nt-err-bar", hidden: true }, h("span", { html: icon("warn") }), txt, avBtn);
+  // 截掉了（超过三行）才把全文放进悬停，没截的不重复一遍。条子画出来以前量不到高度：换字时量一次，尺寸变了（挂上页面、显出来）再量
+  let full = "";
+  const fit = () => setTip(txt, full && txt.scrollHeight > txt.clientHeight + 1 ? full : "");
+  if (typeof ResizeObserver === "function") new ResizeObserver(fit).observe(txt);
+  return {
+    el,
+    set(t) {
+      const msg = (t && t.lastError) || "";
+      el.hidden = !msg;
+      if (txt.textContent !== msg) txt.textContent = msg;
+      if (avBtn) avBtn.hidden = !(msg && t.frpcBlocked);
+      full = msg;
+      fit();
+    },
+  };
+}
 
 const PROV_NAME = { openfrp: "OpenFrp", natfrp: "樱花穿透" };
 const CONSOLE_URL = {
@@ -72,6 +110,8 @@ export async function mount(ctx, shell) {
   let panel = null;
   let boundRefs = null;
   let frpsMetaRefs = null;
+  let frpsExtraEl = null;
+  let frpsExtraSigNow = "";
   let lastPort = 0;
   let lastLanB = true;
   let lastLanHold = "";
@@ -712,13 +752,7 @@ export async function mount(ctx, shell) {
       );
     }
 
-    if (t.lastError) {
-      refs.errBar.hidden = false;
-      refs.errTxt.textContent = t.lastError;
-    } else {
-      refs.errBar.hidden = true;
-      refs.errTxt.textContent = "";
-    }
+    refs.err.set(t);
 
     refs.toggleBtn.className = (isVoice ? "k-btn k-btn-sm " : "k-btn ") + (t.running ? "k-btn-sdg" : "k-btn-pri");
     refs.toggleBtn.disabled = busyOp;
@@ -755,8 +789,7 @@ export async function mount(ctx, shell) {
     const gStTxt = h("span", {});
     const gAddrVal = h("span", { class: "nt-addr-val" });
     const gCopySlot = h("span", { class: "nt-copy-slot" });
-    const gErrTxt = h("span", {});
-    const gErrBar = h("div", { class: "nt-err-bar", hidden: true }, h("span", { html: icon("warn") }), gErrTxt);
+    const gErr = createErrBar();
 
     const toggleBtn = h("button", {
       type: "button",
@@ -819,8 +852,7 @@ export async function mount(ctx, shell) {
     gRef.stTxtEl = gStTxt;
     gRef.addrValEl = gAddrVal;
     gRef.copySlot = gCopySlot;
-    gRef.errBar = gErrBar;
-    gRef.errTxt = gErrTxt;
+    gRef.err = gErr;
     gRef.toggleBtn = toggleBtn;
     gRef.autoSw = autoSw;
     patchSingleCard(gRef, game, { emptyAddr: "启动后显示公网地址", isVoice: false });
@@ -843,7 +875,7 @@ export async function mount(ctx, shell) {
           h("span", { class: "nt-meta-name", text: game.platformName || game.name }),
           h("span", { class: "nt-proto-tag", text: "TCP" }),
         ),
-        gErrBar,
+        gErr.el,
       ),
       h("div", { class: "nt-card-foot" }, autoSw.el, toggleBtn),
     );
@@ -858,8 +890,7 @@ export async function mount(ctx, shell) {
         const vStTxt = h("span", {});
         const vAddrVal = h("span", { class: "nt-addr-val is-sm" });
         const vCopySlot = h("span", { class: "nt-copy-slot" });
-        const vErrTxt = h("span", {});
-        const vErrBar = h("div", { class: "nt-err-bar", hidden: true }, h("span", { html: icon("warn") }), vErrTxt);
+        const vErr = createErrBar();
 
         const vToggle = h("button", {
           type: "button",
@@ -885,8 +916,7 @@ export async function mount(ctx, shell) {
         vRef.stTxtEl = vStTxt;
         vRef.addrValEl = vAddrVal;
         vRef.copySlot = vCopySlot;
-        vRef.errBar = vErrBar;
-        vRef.errTxt = vErrTxt;
+        vRef.err = vErr;
         vRef.toggleBtn = vToggle;
         vRef.autoSw = vAuto;
         patchSingleCard(vRef, vt, { emptyAddr: "启动后自动写入 voice_host", isVoice: true });
@@ -908,7 +938,7 @@ export async function mount(ctx, shell) {
               h("span", { class: "nt-meta-name", text: vt.platformName || vt.name }),
               h("span", { class: "nt-proto-tag", text: "UDP" }),
             ),
-            vErrBar,
+            vErr.el,
           ),
           h("div", { class: "nt-card-foot" }, vAuto.el, vToggle),
         );
@@ -970,6 +1000,73 @@ export async function mount(ctx, shell) {
     const wrapEl = h("div", { class: "nt-bound-wrap" }, ...wrapChildren);
     boundRefs = { prov, el: wrapEl, shapeSig: boundShapeSig(prov, pState), game: gRef, voice: vRef };
     return wrapEl;
+  }
+
+  // ---- 自建 frps 那一块下面的几行：老独立服务端提示、状态行和报错条、「保存并连接后将跟随服务器启动」 ----
+  // 哪几行出现由 frpsExtraRows 定（老服务端提示带着地址）；frpsExtraEl 是上一次画的那块（一行都没有时为 null），frpsExtraSigNow 是它的 frpsExtraSig
+  function frpsExtraRows(custom) {
+    return {
+      legacy: custom && !custom.serverFromSettings && custom.serverAddr ? `${custom.serverAddr}:${custom.serverPort}` : "",
+      meta: !!(custom && (custom.running || custom.autoStart || custom.lastError)),
+      hint: !custom && !!frpsCfg,
+    };
+  }
+  const frpsExtraSig = custom => JSON.stringify(frpsExtraRows(custom));
+
+  function buildFrpsExtra() {
+    frpsMetaRefs = null;
+    const { custom } = boundTunnelsOf(tunnels, inst.name);
+    root.classList.toggle("has-custom-frps", !!(custom && (custom.running || custom.autoStart)));
+    const rows = frpsExtraRows(custom);
+    const items = [];
+    if (rows.legacy) {
+      const migBtn = h("button", {
+        type: "button",
+        class: "k-btn k-btn-sm",
+        disabled: busyOp,
+        text: "改用设置里的",
+        onclick: () => ctx.run(() => migrateLegacyFrps(custom)),
+      });
+      if (!frpsCfg) {
+        setHold(migBtn, "请先在「设置 → 内网穿透」中填写自建 frps 的地址与端口");
+      }
+      items.push(h("div", { class: "nt-legacy-frps" },
+        h("span", { html: icon("warn") }),
+        h("span", { class: "nt-legacy-txt", text: `当前使用独立服务端：${rows.legacy}` }),
+        migBtn,
+      ));
+    }
+    if (rows.meta) {
+      const st = tunState(custom);
+      const dotEl = h("i", { class: `nt-dot ${st.cls}` });
+      const stEl = h("span", { text: st.text });
+      const followEl = h("span", { class: "nt-frps-follow", text: custom.autoStart ? "跟随服务器启动" : "未跟随服务器启动" });
+      const err = createErrBar();
+      err.set(custom);
+      frpsMetaRefs = { dotEl, stEl, followEl, err };
+      items.push(h("div", { class: "nt-frps-meta" }, dotEl, stEl, h("span", { class: "nt-frps-follow", text: "·" }), followEl));
+      items.push(err.el);
+    } else if (rows.hint) {
+      items.push(h("div", { class: "nt-frps-meta" },
+        h("span", { class: "nt-frps-follow", text: "保存并连接后将跟随服务器启动" }),
+      ));
+    }
+    queueMicrotask(() => syncFrpsFoot());
+    frpsExtraSigNow = JSON.stringify(rows);
+    frpsExtraEl = !items.length ? null : items.length === 1 ? items[0] : h("div", { class: "nt-frps-extra" }, ...items);
+    return frpsExtraEl;
+  }
+
+  // 轮询刷新时这几行该有的变了（比如打开时没在跑、没报错，之后在别处启动失败）：只换这一块，
+  // 不整块重画（会丢公网端口框的焦点和草稿，见 onInstUpdate 的三.4）
+  function swapFrpsExtra() {
+    const old = frpsExtraEl && frpsExtraEl.isConnected ? frpsExtraEl : null;
+    const body = old ? old.parentNode : root.querySelector(".np-frpp .np-lbody");
+    if (!body) return;
+    const next = buildFrpsExtra();
+    if (old && next) old.replaceWith(next);
+    else if (old) old.remove();
+    else if (next) body.insertBefore(next, body.querySelector(":scope > .np-frps-foot"));
   }
 
   function syncFrpsFoot(frpsOnOverride) {
@@ -1083,47 +1180,7 @@ export async function mount(ctx, shell) {
         }
         return btn;
       },
-      renderFrpsExtra: () => {
-        frpsMetaRefs = null;
-        const { custom } = boundTunnelsOf(tunnels, inst.name);
-        root.classList.toggle("has-custom-frps", !!(custom && (custom.running || custom.autoStart)));
-        const items = [];
-        if (custom && !custom.serverFromSettings && custom.serverAddr) {
-          const migBtn = h("button", {
-            type: "button",
-            class: "k-btn k-btn-sm",
-            disabled: busyOp,
-            text: "改用设置里的",
-            onclick: () => ctx.run(() => migrateLegacyFrps(custom)),
-          });
-          if (!frpsCfg) {
-            setHold(migBtn, "请先在「设置 → 内网穿透」中填写自建 frps 的地址与端口");
-          }
-          items.push(h("div", { class: "nt-legacy-frps" },
-            h("span", { html: icon("warn") }),
-            h("span", { class: "nt-legacy-txt", text: `当前使用独立服务端：${custom.serverAddr}:${custom.serverPort}` }),
-            migBtn,
-          ));
-        }
-        if (custom && (custom.running || custom.autoStart || custom.lastError)) {
-          const st = tunState(custom);
-          const dotEl = h("i", { class: `nt-dot ${st.cls}` });
-          const stEl = h("span", { text: st.text });
-          const followEl = h("span", { class: "nt-frps-follow", text: custom.autoStart ? "跟随服务器启动" : "未跟随服务器启动" });
-          const errTxt = h("span", { text: custom.lastError || "" });
-          const errBar = h("div", { class: "nt-err-bar", hidden: !custom.lastError }, h("span", { html: icon("warn") }), errTxt);
-          frpsMetaRefs = { dotEl, stEl, followEl, errBar, errTxt };
-          items.push(h("div", { class: "nt-frps-meta" }, dotEl, stEl, h("span", { class: "nt-frps-follow", text: "·" }), followEl));
-          items.push(errBar);
-        } else if (!custom && frpsCfg) {
-          items.push(h("div", { class: "nt-frps-meta" },
-            h("span", { class: "nt-frps-follow", text: "保存并连接后将跟随服务器启动" }),
-          ));
-        }
-        queueMicrotask(() => syncFrpsFoot());
-        if (!items.length) return null;
-        return items.length === 1 ? items[0] : h("div", { class: "nt-frps-extra" }, ...items);
-      },
+      renderFrpsExtra: buildFrpsExtra,
       onChange: val => {
         if (val && val.via === "lan") syncFrpsFoot(val.frpsOn);
       },
@@ -1191,15 +1248,13 @@ export async function mount(ctx, shell) {
       if (pState.via === "lan") {
         const { custom } = boundTunnelsOf(tunnels, inst.name);
         root.classList.toggle("has-custom-frps", !!(custom && (custom.running || custom.autoStart)));
-        if (custom && frpsMetaRefs) {
+        if (frpsExtraSig(custom) !== frpsExtraSigNow) swapFrpsExtra();
+        else if (custom && frpsMetaRefs) {
           const st = tunState(custom);
           frpsMetaRefs.dotEl.className = `nt-dot ${st.cls}`;
           frpsMetaRefs.stEl.textContent = st.text;
           frpsMetaRefs.followEl.textContent = custom.autoStart ? "跟随服务器启动" : "未跟随服务器启动";
-          if (frpsMetaRefs.errBar && frpsMetaRefs.errTxt) {
-            frpsMetaRefs.errBar.hidden = !custom.lastError;
-            frpsMetaRefs.errTxt.textContent = custom.lastError || "";
-          }
+          if (frpsMetaRefs.err) frpsMetaRefs.err.set(custom);
         }
         syncFrpsFoot();
         return;

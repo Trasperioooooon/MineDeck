@@ -1,4 +1,4 @@
-// 设置 -> 下载与网络（B5-08、B5-09、B5-23）与 存储位置（B5-12、无 Windows Defender 行）。
+// 设置 -> 下载与网络（B5-08、B5-09、B5-23）与 存储位置（B5-12；浏览器里打开时没有 Windows 安全中心排除项那一行，窗口版的见 defender.test.js）。
 "use strict";
 
 module.exports = {
@@ -96,9 +96,9 @@ module.exports = {
     const page = await t.open("#/settings/storage", { theme: "dark" });
     await page.waitForSelector(".ss");
 
-    // 确认不包含 Windows 安全中心排除项，且两颗保存按钮文字精确为「保存」
+    // 浏览器里打开（不是窗口版）：没有 Windows 安全中心排除项那一行；两颗保存按钮文字精确为「保存」
     const fullText = await page.textContent(".ss");
-    t.ok(!fullText.includes("安全中心") && !fullText.includes("排除项"), "存储位置页不应包含 Windows 安全中心排除项");
+    t.ok(!fullText.includes("安全中心") && !fullText.includes("排除项"), "浏览器里打开时存储位置页不应有 Windows 安全中心排除项（只有窗口版有）");
     const saveTexts = await page.$$eval('[data-ss="save"]', els => els.map(e => e.textContent.trim()));
     t.eq(saveTexts, ["保存", "保存"], "存储位置页两颗保存按钮文本应恰好为「保存」（不含 null）");
 
