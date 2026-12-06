@@ -364,10 +364,11 @@ func TestLineLevel(t *testing.T) {
 	}
 }
 
-// PlayerEngine（AI 伙伴的身体）在专用服务器上启动时打的那一行 dist 报错不算「客户端模组放进了服务端」：例外只认
-// net/minecraft/client/ 下的类、紧跟着 playerengine.mixins.json 对同一个类的「was not found」。真正的客户端模组照样认出来，
-// 和 PlayerEngine 那几行同时出现时，结论里也只有那个客户端模组。
-func TestPlayerEngineDistException(t *testing.T) {
+// mixin 找不到目标类、跳过了（或事件总线找不到父类、跳过了）的那个类引起的 dist 报错不算「客户端模组放进了服务端」
+// （作者 12-05 定的，原来只放过 PlayerEngine）：哪个模组的 mixin 都认，但跳过的说法要紧跟在那一行后面 5 行以内、说的是同一个类；
+// 只有「Error loading class」没说跳过的、跳过的是别的类的、隔得远的、在前面的照常报。PlayerEngine 那几行和真正的客户端模组
+// 同时出现时，结论里只有那个客户端模组。
+func TestBenignDistSkipped(t *testing.T) {
 	f := find(Analyze(input(t, "testdata/positive/client-only@neoforge-1.21.1-playerengine.log")), "client-only")
 	if f == nil || !slices.Equal(f.Files, []string{"journeymap-neoforge-1.21.1-6.0.0-beta.33.jar"}) || !slices.Equal(f.Mods, []string{"journeymap"}) ||
 		strings.Contains(strings.Join(f.Evidence, "\n"), "MultiPlayerGameMode") || !strings.Contains(f.Summary, "net.minecraft.client.KeyMapping") {
@@ -382,6 +383,7 @@ func TestPlayerEngineDistException(t *testing.T) {
 	run := func(log string) []string {
 		return rulesOf(Analyze(Input{Lines: strings.Split(strings.TrimRight(head+log, "\n"), "\n"), Core: "neoforge"}))
 	}
+	chatWarn := "[12:00:00] [Server thread/INFO] [minecraft/MinecraftServer]: <Steve> [main/WARN] [mixin/]: @Mixin target net.minecraft.client.multiplayer.MultiPlayerGameMode was not found x.mixins.json:Y\n"
 	cases := []struct {
 		name string
 		log  string
@@ -390,16 +392,74 @@ func TestPlayerEngineDistException(t *testing.T) {
 		{"PlayerEngine 原样的三行", dist + warn + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json"), nil},
 		{"中间隔了几行也认", dist + "[11:51:05.510] [main/INFO] [mixin/]: x\n" + warn + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json"), nil},
 		{"没有 was not found 那一行", dist + warn, []string{"client-only"}},
-		{"别的模组的 mixin", dist + warn + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "xaerominimap.mixins.json"), []string{"client-only"}},
+		{"别的模组的 mixin 也认", dist + warn + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "xaerominimap.mixins.json"), nil},
 		{"was not found 说的是别的类", dist + warn + miss("net.minecraft.client.gui.screens.Screen", "playerengine.mixins.json"), []string{"client-only"}},
 		{"隔得太远", dist + strings.Repeat("[11:51:05.510] [main/INFO] [mixin/]: x\n", 6) + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json"), []string{"client-only"}},
-		{"不是 net/minecraft/client 下的类", "[11:51:05.506] [main/ERROR] [common.asm.RuntimeDistCleaner/DISTXFORM]: Attempted to load class com/example/ClientOnly for invalid dist DEDICATED_SERVER\n" +
-			miss("com.example.ClientOnly", "playerengine.mixins.json"), []string{"client-only"}},
+		{"was not found 在前面的不算", miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "lib.mixins.json") + dist, []string{"client-only"}},
+		{"模组自己的类被跳过也认", "[11:51:05.506] [main/ERROR] [common.asm.RuntimeDistCleaner/DISTXFORM]: Attempted to load class com/example/ClientOnly for invalid dist DEDICATED_SERVER\n" +
+			miss("com.example.ClientOnly", "compat.mixins.json"), nil},
+		{"事件总线找不到父类、跳过了", "[11:51:05.506] [main/ERROR] [common.asm.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER\n" +
+			"[11:51:05.507] [main/WARN] [net.minecraftforge.eventbus.EventSubClassTransformer/EVENTBUS]: Could not find parent net/minecraft/client/gui/screens/Screen for class com/example/MyScreen in classloader\n" +
+			"java.lang.ClassNotFoundException: net.minecraft.client.gui.screens.Screen\n", nil},
+		{"玩家在聊天里说的不算", dist + warn + "[12:00:00] [Server thread/INFO] [minecraft/MinecraftServer]: <Steve> @Mixin target net.minecraft.client.multiplayer.MultiPlayerGameMode was not found\n", []string{"client-only"}},
+		{"聊天里带着 WARN 字样也不算", dist + warn + chatWarn, []string{"client-only"}},
+		// 下面几条的日志是照 Mixin 的源码推演的，没有真样本：开了 mixin.debug.targets（strict）时，找不到目标类打的是 ERROR，
+		// 随后抛 InvalidMixinException，配置是 required 的就崩服；没开时是 WARN、跳过这个 mixin（上面那些真样本都是这种）
+		{"跳过的说法是 ERROR 级", dist + warn + strings.Replace(miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json"), "/WARN]", "/ERROR]", 1) +
+			"org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException: @Mixin target net.minecraft.client.multiplayer.MultiPlayerGameMode was not found playerengine.mixins.json:ClientBlockBreakMixin\n",
+			[]string{"client-only", "mixin"}},
+		{"WARN 跳过以后紧跟同一个 mixin 的 InvalidMixinException", dist + warn + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json") +
+			"org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException: @Mixin target net.minecraft.client.multiplayer.MultiPlayerGameMode was not found playerengine.mixins.json:ClientBlockBreakMixin\n",
+			[]string{"client-only", "mixin"}},
+		{"WARN 跳过以后紧跟同一个配置的 MixinPrepareError", dist + warn + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json") +
+			"org.spongepowered.asm.mixin.transformer.throwables.MixinPrepareError: Mixin prepare for playerengine.mixins.json:ClientBlockBreakMixin failed\n",
+			[]string{"client-only"}},
+		{"跟的是别的 mixin 的异常不碍事", dist + warn + miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json") +
+			"org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException: @Mixin target a.b.C was not found other.mixins.json:Other\n",
+			[]string{"mixin"}},
+		// 模组 A 加载 Screen 崩了（没有跳过），紧接着模组 B 的 mixin 也探了 Screen、跳过了：A 那一行不能借 B 的「跳过」
+		{"往后找遇到新的 invalid dist 就停", "[11:51:05.400] [main/ERROR] [common.asm.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER\n" +
+			"[11:51:05.506] [main/ERROR] [common.asm.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER\n" +
+			"[11:51:05.523] [main/WARN] [mixin/]: Error loading class: net/minecraft/client/gui/screens/Screen (java.lang.RuntimeException: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER)\n" +
+			miss("net.minecraft.client.gui.screens.Screen", "fabric-screen-api-v1.mixins.json"), []string{"client-only"}},
 	}
 	for _, c := range cases {
 		if got := run(c.log); !slices.Equal(got, c.want) {
 			t.Errorf("%s：认出 %v，应为 %v", c.name, got, c.want)
 		}
+	}
+	// 被跳过的类和别的客户端类同时出现：只报没被跳过的那个
+	mixed := strings.Split(strings.TrimRight(head+dist+warn+miss("net.minecraft.client.multiplayer.MultiPlayerGameMode", "playerengine.mixins.json")+
+		"[11:51:06.000] [main/ERROR] [common.asm.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/Minecraft for invalid dist DEDICATED_SERVER\n", "\n"), "\n")
+	if f := find(Analyze(Input{Lines: mixed, Core: "neoforge"}), "client-only"); f == nil || len(f.Evidence) != 1 || !strings.Contains(f.Evidence[0], "net/minecraft/client/Minecraft") {
+		t.Errorf("只报没被跳过的类：%+v", f)
+	}
+	// 开服验证单独列出的「不影响启动的提示」：被跳过的那个类的两行（ERROR 和 mixin 的 WARN 都带着原文），没被跳过的不在里面
+	if got := BenignDistLines(mixed); len(got) != 2 || !strings.Contains(got[0], "MultiPlayerGameMode") || !strings.Contains(got[1], "Error loading class") {
+		t.Errorf("不影响启动的行：%q", got)
+	}
+	// 开服验证列「不影响启动的提示」时，同控制台的排错一样不看聊天行
+	if got := BenignDistLines(strings.Split(strings.TrimRight(head+dist+warn+chatWarn, "\n"), "\n")); len(got) != 0 {
+		t.Errorf("聊天里的话不能让 invalid dist 变成不影响启动：%q", got)
+	}
+	// 2026-12-05 真机开服验证香草纪元（Forge 47.3.33）的原样：Forgified Fabric 的界面 API 先探了 Screen、跳过了，
+	// 十几秒后 searchonmcmod 在模组加载线程上加载 Screen 崩了。前面那次不影响启动，后面那次要报出来。
+	real := strings.Split(head+
+		"[17:25:50] [main/ERROR] [ne.mi.fm.lo.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER\n"+
+		"[17:25:50] [main/WARN] [mixin/]: Error loading class: net/minecraft/client/gui/screens/Screen (java.lang.RuntimeException: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER)\n"+
+		"[17:25:50] [main/WARN] [mixin/]: @Mixin target net.minecraft.client.gui.screens.Screen was not found fabric-screen-api-v1.mixins.json:ScreenAccessor from mod fabric_screen_api_v1\n"+
+		strings.Repeat("[17:25:51] [main/INFO] [co.si.co.ConnectorEarlyLoader/]: x\n", 40)+
+		"[17:26:03] [modloading-worker-0/ERROR] [ne.mi.fm.lo.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER\n"+
+		"[17:26:03] [modloading-worker-0/ERROR] [ne.mi.fm.ja.FMLModContainer/LOADING]: Failed to create mod instance. ModID: searchonmcmod, class com.yshs.searchonmcmod.SearchOnMcmod\n"+
+		"java.lang.RuntimeException: Attempted to load class net/minecraft/client/gui/screens/Screen for invalid dist DEDICATED_SERVER\n"+
+		"\tat com.yshs.searchonmcmod.SearchOnMcmod.<init>(SearchOnMcmod.java:60) ~[searchonmcmod-forge-1.20.x-0.1.0.jar%23812!/:0.1.0] {re:classloading}", "\n")
+	f = find(Analyze(Input{Lines: real, Core: "forge"}), "client-only")
+	if f == nil || !slices.Contains(f.Mods, "searchonmcmod") || !slices.Contains(f.Files, "searchonmcmod-forge-1.20.x-0.1.0.jar") ||
+		strings.Contains(strings.Join(f.Evidence, "\n"), "17:25:50") {
+		t.Errorf("同一个类先被跳过、后来真崩了：要报后面那次：%+v", f)
+	}
+	if got := BenignDistLines(real); len(got) != 2 || !strings.Contains(got[0], "17:25:50") {
+		t.Errorf("不影响启动的只有前面那两行：%q", got)
 	}
 }
 

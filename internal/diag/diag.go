@@ -81,14 +81,20 @@ type line struct {
 	level string
 }
 
-// Analyze 按规则逐条检查。
-func Analyze(in Input) Report {
-	ls := make([]line, len(in.Lines))
-	for i, raw := range in.Lines {
-		p := mclog.Parse(raw)
+// parseLines 原始输出 → 规则看的行（去掉颜色、认出聊天和 MineDeck 自己的行）。
+func parseLines(raw []string) []line {
+	ls := make([]line, len(raw))
+	for i, r := range raw {
+		p := mclog.Parse(r)
 		say := p.Level == "INFO" && sayRe.MatchString(p.Body) // /say、/me 的广播：玩家或控制台说的话，同样不看
 		ls[i] = line{text: p.Text, skip: p.Kind == mclog.Chat || p.Kind == mclog.MineDeck || say, level: p.Level}
 	}
+	return ls
+}
+
+// Analyze 按规则逐条检查。
+func Analyze(in Input) Report {
+	ls := parseLines(in.Lines)
 	rep := Report{Findings: []Finding{}, Lines: len(ls)}
 	rep.Crashed, rep.Exit = exitState(in.Lines)
 	ctx := &ruleCtx{in: in, ls: ls}

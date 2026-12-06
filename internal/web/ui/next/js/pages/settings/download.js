@@ -52,7 +52,7 @@ const LINES = [
 
 const CF_TIP = "导入 CurseForge 格式整合包并下载其中的模组时使用，Modrinth 格式无需填写。\n密钥加密保存在本机，更换电脑或系统用户后需重新填写。";
 const BROKEN_TIP = "密钥无法解密，可能已更换电脑或系统用户，请重新填写";
-const TRUST_TIP = "导入整合包时，来自 Modrinth、GitHub、GitLab 以外站点的文件需逐个确认；确认过的站点记录在此，之后不再询问。\n移除后，下次遇到该站点时将重新询问。";
+const TRUST_TIP = "导入整合包或在工具箱里转换服务端包时，来自 Modrinth、GitHub、GitLab 以外站点的文件需逐个确认；确认过的站点记录在此，之后不再询问。\n移除后，下次遇到该站点时将重新询问。";
 const CACHE_TIP = "已下载的服务端核心、Java 与模组安装包按校验值保存在此，新建服务器时直接复用。\n清理不影响已建好的服务器，之后用到时重新下载。";
 const KEY_NEED = "请先粘贴 API Key";
 const RO_TRUST = "信任站点仅支持在本机修改";

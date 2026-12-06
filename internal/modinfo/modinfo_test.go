@@ -2,6 +2,8 @@ package modinfo
 
 import (
 	"archive/zip"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -164,5 +166,66 @@ func TestReadDir(t *testing.T) {
 	}
 	if FindClass(dir, "com.simibubi.create.Create") != "create-1.21.1-6.0.4.jar" || FindClass(dir, "a/B") != "library.jar" || FindClass(dir, "x/Y") != "" {
 		t.Error("按类名找 jar")
+	}
+}
+
+// 分清服务端、客户端模组要用的几项声明（json:"-"，不进接口）：clientSideOnly、displayTest、入口、mixin 写明的环境，
+// Forge 和 Fabric 同在一个 jar 里时补上 fabric.mod.json 的环境；Quilt 的环境、依赖、入口。
+func TestSideDeclarations(t *testing.T) {
+	dir := t.TempDir()
+	writeJar(t, dir, "neo.jar", map[string]string{
+		"META-INF/neoforge.mods.toml": "modLoader=\"javafml\"\nclientSideOnly=true\ndisplayTest=\"ignore_all_version\"\n[[mods]]\nmodId=\"zoomy\"\nversion=\"1\"\n",
+		"fabric.mod.json":             `{"id":"zoomy_fabric","environment":"client","entrypoints":{"client":["a.b.Client"]}}`,
+	})
+	writeJar(t, dir, "fab.jar", map[string]string{
+		"fabric.mod.json": `{"id":"lib","environment":"*","mixins":["lib.mixins.json",{"config":"lib.client.mixins.json","environment":"client"}],` +
+			`"entrypoints":{"main":["a.Main"],"client":[{"value":"a.Client","adapter":"kotlin"}]}}`,
+	})
+	writeJar(t, dir, "q.jar", map[string]string{
+		"quilt.mod.json": `{"quilt_loader":{"id":"qm","version":"1","depends":["qsl",{"id":"opt","optional":true}],"provides":[{"id":"qm_alias"}],` +
+			`"entrypoints":{"init":["q.Init"]}},"minecraft":{"environment":"dedicated_server"},"mixin":["qm.mixins.json"]}`,
+	})
+	neo := Read(filepath.Join(dir, "neo.jar"))
+	if !neo.ClientSideOnly || neo.DisplayTest != "IGNORE_ALL_VERSION" || neo.ExtraEnv != "client" ||
+		!reflect.DeepEqual(neo.ExtraAlso, []string{"zoomy_fabric"}) || !reflect.DeepEqual(neo.Entrypoints["client"], []string{"a.b.Client"}) {
+		t.Errorf("NeoForge 加 Fabric 的 jar：%+v", neo)
+	}
+	// fabric.mod.json 那部分不并进模组页看的几项：Forge 实例上不能把 zoomy_fabric 当成已装的模组（modcart.CheckLocal）
+	if neo.Env != "" || len(neo.Also) != 0 || len(neo.Mixins) != 0 {
+		t.Errorf("fabric.mod.json 那部分不该进 Env、Also、Mixins：%+v", neo)
+	}
+	fab := Read(filepath.Join(dir, "fab.jar"))
+	if !reflect.DeepEqual(fab.Mixins, []string{"lib.mixins.json", "lib.client.mixins.json"}) ||
+		!reflect.DeepEqual(fab.MixinEnv, map[string]string{"lib.client.mixins.json": "client"}) ||
+		!reflect.DeepEqual(fab.Entrypoints, map[string][]string{"main": {"a.Main"}, "client": {"a.Client"}}) {
+		t.Errorf("Fabric 的 mixin 环境和入口：%+v", fab)
+	}
+	q := Read(filepath.Join(dir, "q.jar"))
+	if q.ExtraEnv != "server" || !reflect.DeepEqual(q.ExtraAlso, []string{"qm_alias"}) || len(q.ExtraDeps) != 2 || !q.ExtraDeps[0].Required || q.ExtraDeps[1].Required ||
+		!reflect.DeepEqual(q.ExtraMixins, []string{"qm.mixins.json"}) || len(q.Entrypoints["init"]) != 1 {
+		t.Errorf("Quilt：%+v", q)
+	}
+	if q.Env != "" || len(q.Also) != 0 || len(q.Deps) != 0 || len(q.Mixins) != 0 {
+		t.Errorf("Quilt 的这几项模组页以前不读，接口里也不该有：%+v", q)
+	}
+	// 模组页接口返回的 JSON 整段和以前一样（分类用的几项都是 json:"-"）
+	size := func(name string) int64 {
+		st, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Size()
+	}
+	for _, c := range []struct {
+		m    Mod
+		want string
+	}{
+		{neo, fmt.Sprintf(`{"file":"neo.jar","size":%d,"loader":"neoforge","id":"zoomy","version":"1"}`, size("neo.jar"))},
+		{fab, fmt.Sprintf(`{"file":"fab.jar","size":%d,"loader":"fabric","id":"lib","env":"*","mixins":["lib.mixins.json","lib.client.mixins.json"]}`, size("fab.jar"))},
+		{q, fmt.Sprintf(`{"file":"q.jar","size":%d,"loader":"quilt","id":"qm","version":"1"}`, size("q.jar"))},
+	} {
+		if b, _ := json.Marshal(c.m); string(b) != c.want {
+			t.Errorf("接口 JSON：\n得到 %s\n应为 %s", b, c.want)
+		}
 	}
 }

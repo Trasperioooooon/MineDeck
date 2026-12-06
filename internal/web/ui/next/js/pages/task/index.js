@@ -257,6 +257,25 @@ const KIND_SPECS = {
     go: "完成，返回服务器",
     dest: inst => `/inst/${encodeURIComponent(inst)}/addons`,
   },
+  // 工具箱「整合包转服务端包」的分析、开服验证、生成（结果在工具箱那一页看）
+  serverpack: {
+    from: "toolbox",
+    title: "正在处理整合包",
+    sub: "正在下载整合包中的文件、分析模组，或进行开服验证。",
+    done: "已完成",
+    doneSub: "可回到工具箱查看分类、验证结果或下载服务端包",
+    showDoneSub: true,
+    fail: "未能完成",
+    cx: "已取消",
+    cxBtn: "取消",
+    cxSub: "临时文件已清理",
+    failHint: "可回到工具箱查看原因，调整后重试。",
+    go: "返回工具箱",
+    askTitle: () => "取消整合包转换任务？",
+    askBody: "将停止当前步骤并清理临时文件。",
+    askKeep: "继续",
+    dest: () => "/toolbox/serverpack",
+  },
   "tunnel-move": {
     from: "inst",
     title: "正在迁移隧道",
@@ -506,6 +525,7 @@ export function mount(ctx) {
     if (!t) return "";
     if (t.inst) return String(t.inst);
     const k = String(t.kind || "");
+    if (k === "serverpack") return ""; // 结果是转换编号，不是服务器名
     if (k === "build" || k === "mods-update" || k === "tunnel-move") {
       return String(getTaskMeta(taskId)?.inst || "");
     }
@@ -537,7 +557,7 @@ export function mount(ctx) {
       ctx.shell.setDockActive(hasInst ? "home" : "settings");
       return;
     }
-    ctx.shell.setDockActive(sp.from === "inst" ? "home" : "");
+    ctx.shell.setDockActive(sp.from === "inst" ? "home" : sp.from === "toolbox" ? "toolbox" : "");
   }
 
   function clearSubHelpers() {

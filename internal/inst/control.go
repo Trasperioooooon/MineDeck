@@ -140,6 +140,11 @@ func CheckLevelName(dir string) (name string, ok bool) {
 	if err != nil { // 文件在、却读不了：里面写的是什么不知道，不能当成没问题
 		return "（server.properties 读不了：" + err.Error() + "）", false
 	}
+	return CheckLevelNameData(b)
+}
+
+// CheckLevelNameData 同 CheckLevelName，查的是一段还没落盘的 server.properties 内容（整合包转服务端包时要写进产物的那一份）。
+func CheckLevelNameData(b []byte) (name string, ok bool) {
 	jv := strings.TrimSpace(JavaProps(b)["level-name"])
 	mv, _ := ParseProps(b).Get("level-name")
 	// MineDeck 自己读的时候只解了 Unicode 转义，别的转义还留着（服务端存盘时会给 ! # : = 前面加反斜杠）：

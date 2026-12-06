@@ -1,4 +1,4 @@
-// 工具箱页面入口（#/toolbox、#/toolbox/skin、#/toolbox/mrpack，旧地址经 main.js aliases 自动跳转）。
+// 工具箱页面入口（#/toolbox、#/toolbox/skin、#/toolbox/mrpack、#/toolbox/serverpack，旧地址经 main.js aliases 自动跳转）。
 // 三页均保留底部胶囊（不调 ctx.shell.setWizard）；点胶囊里选中的「工具箱」回到入口页。
 
 import { h } from "../../core/dom.js";
@@ -6,6 +6,7 @@ import * as router from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
 import { styles as modCartStyles } from "../../parts/mod-cart.js";
 import { mountMrpack } from "./mrpack.js";
+import { mountServerPack } from "./serverpack.js";
 import { mountSkin } from "./skin.js";
 
 export const styles = ["pages/toolbox.css", ...modCartStyles];
@@ -26,6 +27,14 @@ const TOOLS = [
     ico: "package",
     cover: "neoforge",
     desc: "将模组与配置打包为标准 .mrpack 整合包；支持从已有模组服务器直接导出，或自选模组并由 MineDeck 自动补全前置。",
+  },
+  {
+    id: "serverpack",
+    title: "整合包转服务端包",
+    tag: "自动识别客户端模组",
+    ico: "server",
+    cover: "forge",
+    desc: "将客户端整合包转换为服务端包：识别只在客户端使用的模组并默认禁用，去除光影、纯资源包等客户端文件；可先开服验证，再下载或直接导入为服务器。",
   },
 ];
 
@@ -66,7 +75,7 @@ export function mount(ctx) {
 
   function show(tool) {
     const t = String(tool || "").trim();
-    if (t && t !== "skin" && t !== "mrpack") {
+    if (t && t !== "skin" && t !== "mrpack" && t !== "serverpack") {
       router.go("/toolbox", { replace: true });
       return;
     }
@@ -88,6 +97,11 @@ export function mount(ctx) {
     if (t === "mrpack") {
       subLife = ctx.child(ctx.el);
       subCleanup = mountMrpack(subLife);
+      return;
+    }
+    if (t === "serverpack") {
+      subLife = ctx.child(ctx.el);
+      subCleanup = mountServerPack(subLife);
     }
   }
 

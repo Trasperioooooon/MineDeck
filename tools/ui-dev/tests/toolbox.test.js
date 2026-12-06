@@ -1,4 +1,4 @@
-// 新界面工具箱测试（阶段 6：#/toolbox、#/toolbox/skin、#/toolbox/mrpack 及旧地址兼容）。
+// 新界面工具箱测试（阶段 6：#/toolbox、#/toolbox/skin、#/toolbox/mrpack 及旧地址兼容；#/toolbox/serverpack 整合包转服务端包）。
 "use strict";
 const zlib = require("node:zlib");
 
@@ -53,10 +53,18 @@ const PNG_64X64 = makePNG(64, 64);
 const PNG_64X32 = makePNG(64, 32);
 const PNG_128X128 = makePNG(128, 128);
 
+// 整合包转服务端包：去首页（等它真的换下了这一页）再回来，这一页是重新挂上的
+async function spLeaveAndBack(t, page) {
+  await page.evaluate(() => { location.hash = "#/"; });
+  await page.waitForSelector(".hm-hd");
+  await t.until(async () => (await page.locator(".tb-sphost").count()) === 0, "转换页应已换下");
+  await page.evaluate(() => { location.hash = "#/toolbox/serverpack"; });
+}
+
 module.exports = {
-  "工具箱入口双卡、旧地址别名与点胶囊回入口": async t => {
+  "工具箱入口三卡、旧地址别名与点胶囊回入口": async t => {
     const page = await t.open("#/toolbox");
-    await t.until(() => page.locator(".tb-card").count().then(n => n === 2), "工具箱首页应渲染 2 张工具卡");
+    await t.until(() => page.locator(".tb-card").count().then(n => n === 3), "工具箱首页应渲染 3 张工具卡");
     t.eq(await page.locator(".tb-nav").count(), 0, "入口页不应出现上一步/下一步浮钮");
     t.ok(await page.locator('#dock [data-dock="toolbox"].on').isVisible(), "底部胶囊工具箱项应高亮");
 
@@ -66,7 +74,7 @@ module.exports = {
     await t.until(() => page.locator(".tb-mp1").isVisible(), "应渲染整合包第 1 步配置面板");
     t.eq((await page.locator("h1.tb-q").textContent() || "").trim(), "配置整合包信息", "第 1 步标题应为配置整合包信息");
     await page.click(".tb-nav .wbtn-back");
-    await t.until(() => page.locator(".tb-card").count().then(n => n === 2), "点上一步应返回工具箱入口");
+    await t.until(() => page.locator(".tb-card").count().then(n => n === 3), "点上一步应返回工具箱入口");
 
     // 2. 皮肤包旧地址别名 #/toolbox/skin-pack -> #/toolbox/skin，保留底部胶囊
     await page.evaluate(() => { location.hash = "#/toolbox/skin-pack"; });
@@ -78,7 +86,7 @@ module.exports = {
 
     // 3. 点击底部胶囊选中的「工具箱」回到入口页
     await page.click('#dock [data-dock="toolbox"]');
-    await t.until(() => page.locator(".tb-card").count().then(n => n === 2), "点底部胶囊工具箱应回到入口页");
+    await t.until(() => page.locator(".tb-card").count().then(n => n === 3), "点底部胶囊工具箱应回到入口页");
   },
 
   "版本预设切换（18 槽 / 2 槽）、非法版本拦截与 PNG 尺寸校验（64×64、64×32、128×128）": async t => {
@@ -323,5 +331,483 @@ module.exports = {
     const pageEmpty = await t.open("#/toolbox/mrpack");
     await t.until(() => pageEmpty.locator(".tb-mp1").isVisible(), "空服务器列表应正常打开第 1 步");
     t.eq(await pageEmpty.locator('.k-seg-opt[data-value="instance"]').getAttribute("aria-disabled"), "true", "无模组服时「从已有服务器导出」应被 hold 禁用");
+  },
+
+  "整合包转服务端包：上传分析、三栏改分类、EULA 拦开服验证、验证通过、生成后直接导入": async t => {
+    const page = await t.open("#/toolbox");
+    await t.until(() => page.locator('.tb-card[data-tool="serverpack"]').isVisible(), "首页应有整合包转服务端包的卡片");
+    await page.click('.tb-card[data-tool="serverpack"]');
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步选择整合包");
+    t.eq((await page.locator("h1.tb-q").textContent() || "").trim(), "选择要转换的整合包", "第 1 步标题");
+    t.eq(await page.locator(".tb-nav .wbtn-next").getAttribute("aria-disabled"), "true", "还没选整合包时下一步应 hold");
+
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "测试包.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK\x05\x06" + "\x00".repeat(18)) });
+    await t.until(() => page.locator(".tb-spprog").isVisible(), "上传后应显示分析进度");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完成后应自动进入第 2 步", 15000);
+    t.eq(await page.locator('[data-group="client"] .tb-sprow').count(), 3, "只给客户端的那栏应有 3 个");
+    t.eq(await page.locator('[data-group="unsure"] .tb-sprow').count(), 2, "拿不准的那栏应有 2 个");
+    t.ok(await page.locator('.tb-sprow[data-file="oculus-1.20.1-1.7.0.jar"].is-off').isVisible(), "客户端模组默认禁用");
+    t.ok((await page.locator(".tb-spwarn").textContent() || "").includes("2 个文件未能下载"), "没下载到的文件应在底条提醒");
+
+    // 下载地址不在内置名单里的站点：信任并重新下载，回到第 2 步时只剩作者不许下载的那个
+    await page.click("#sp-trust");
+    await t.until(() => page.locator(".tb-sp1 .tb-spprog").isVisible(), "信任以后应重新分析");
+    t.eq(JSON.stringify(t.mock.state.toolbox.spLastTrust), JSON.stringify(["mediafilez.forgecdn.net"]), "应只信任没下载的文件所在的站点");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "重新分析完应回到第 2 步", 15000);
+    t.ok((await page.locator(".tb-spwarn").textContent() || "").includes("1 个文件未能下载"), "信任以后只剩 1 个没下载");
+    t.eq(await page.locator("#sp-trust").count(), 0, "没有待信任的站点时不再显示信任按钮");
+
+    // 把 JEI 改成禁用：这一行划掉、出现「已改」
+    await page.click('.tb-sprow[data-file="jei-1.20.1-15.3.0.jar"] .k-sw');
+    await t.until(() => page.locator('.tb-sprow[data-file="jei-1.20.1-15.3.0.jar"].is-off').isVisible(), "关掉开关后这一行应标禁用");
+    t.ok(await page.locator('.tb-sprow[data-file="jei-1.20.1-15.3.0.jar"] .tb-ftag').isVisible(), "改过的行应标「已改」");
+
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-sp3").isVisible(), "应进入第 3 步开服验证");
+    t.eq(await page.locator(".tb-nav .wbtn-next").getAttribute("aria-disabled"), "true", "没同意 EULA 时开始验证应 hold");
+    await page.locator(".tb-nav .wbtn-next").click({ force: true });
+    await t.until(() => page.locator("#sp-eula.is-bad").isVisible(), "点 hold 的开始验证应把 EULA 那一行标红");
+    t.eq(t.mock.state.toolbox.spLastVerify, undefined, "没同意 EULA 时不应发出验证请求");
+
+    await page.click("#sp-eula .k-sw");
+    await t.until(async () => (await page.locator(".tb-nav .wbtn-next").getAttribute("aria-disabled")) === null, "同意 EULA 后开始验证应解锁");
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-sp3 .tb-spprog").isVisible(), "验证中应显示进度");
+    await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "验证通过后应显示结果", 15000);
+    const lv = t.mock.state.toolbox.spLastVerify;
+    t.ok(lv.eula === true && lv.choices["jei-1.20.1-15.3.0.jar"] === true && lv.xmxMb === 4096, "验证请求应带同意、改过的处置和内存");
+    t.ok((await page.locator(".tb-sp3 .tb-env").textContent() || "").includes("不影响启动"), "mixin 跳过引起的提示应单独列出");
+
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-sp4").isVisible(), "应进入第 4 步生成");
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(async () => (await page.locator(".tb-sp4 .tb-res-fn").textContent() || "").includes("服务端.zip"), "生成后底条应显示文件名", 15000);
+    t.ok((await page.locator(".tb-nav .wbtn-next").textContent() || "").includes("下载服务端包"), "生成后主键应变成下载");
+
+    await page.click('.tb-sp4 .tb-spdrop:has-text("直接导入为服务器")');
+    await t.until(async () => (await page.evaluate(() => location.hash)) === "#/import/modpack", "直接导入应进入导入页");
+    await t.until(async () => (await page.locator("#imp-q").textContent() || "") === "配置服务器参数", "导入页应接住扫描结果、停在配置服务器参数");
+    await t.until(async () => (await page.evaluate(() => {
+      const st = document.querySelector("#imp-stage");
+      return (st ? st.textContent : "") + [...document.querySelectorAll("#imp-stage input")].map(i => i.value).join(" ");
+    })).includes("测试包-1.0-服务端"), async () => "导入页应带上服务端包的名字：" + (await page.locator("#imp-stage").innerHTML()).slice(0, 600));
+    t.eq(t.mock.state.toolbox.spLastImport, Object.keys(t.mock.state.toolbox.sp.sessions)[0], "应经工具箱的导入接口复制产物");
+  },
+
+  "整合包转服务端包：仿真后端和真后端对齐（planKey、分析中的视图、存进文件夹不覆盖、信任站点做完才记全局）": async t => {
+    await t.state({ stage5: { trustedHosts: [] }, toolbox: { spTrustFail: "连接被重置" } });
+    const call = async (p, method = "GET", body) => {
+      const r = await fetch(t.url(p), { method, headers: { "X-Token": "mock" }, body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body) });
+      return { status: r.status, body: await r.json() };
+    };
+    const until = async taskId => {
+      let sn;
+      await t.until(async () => (sn = (await call(`/api/tasks/${taskId}`)).body.data).ended, "仿真任务应结束", 5000);
+      return sn;
+    };
+    const fd = new FormData();
+    fd.append("file", new Blob([Buffer.from("PK")]), "对齐包.mrpack");
+    const up = (await call("/api/toolbox/serverpack/upload", "POST", fd)).body.data;
+    const sp = `/api/toolbox/serverpack/${up.session}`;
+    const busyView = (await call(sp)).body.data;
+    t.eq([busyView.stageBytes, busyView.verifyNeed, busyView.cacheFree, busyView.defaultKey], [0, 0, -1, ""], "分析中的会话不给产物大小和磁盘（同真后端）");
+    await until(up.taskId);
+    const v = (await call(sp)).body.data;
+    t.ok(/^[0-9a-f]{16}$/.test(v.defaultKey) && v.verifyNeed > v.stageBytes, "分析完给 16 位的 defaultKey 和验证要留的空间");
+
+    const b = (await call(`${sp}/build`, "POST", {})).body.data;
+    await until(b.taskId);
+    t.eq((await call(sp)).body.data.build.planKey, v.defaultKey, "默认处置下生成记录的 planKey 应等于 defaultKey");
+    const vf = (await call(`${sp}/verify`, "POST", { eula: true, choices: { "jei-1.20.1-15.3.0.jar": true } })).body.data;
+    t.eq((await call(sp)).body.data.verify, undefined, "新一次验证开始时上一次的结果作废");
+    await until(vf.taskId);
+    t.ok((await call(sp)).body.data.verify.planKey !== v.defaultKey, "改了处置，planKey 跟着变");
+
+    t.eq((await call(`${sp}/save`, "POST", { destDir: "相对路径" })).status, 400, "保存文件夹不是完整路径应 400");
+    t.eq((await call(`${sp}/save`, "POST", { destDir: "E:\\out" })).status, 200, "第一次存进去");
+    t.eq((await call(`${sp}/save`, "POST", { destDir: "E:\\out\\" })).status, 409, "同名的不覆盖，应 409");
+
+    const tr = (await call(`${sp}/trust`, "POST", { hosts: ["mediafilez.forgecdn.net"] })).body.data;
+    t.eq(t.mock.state.stage5.trustedHosts.length, 0, "点了信任、还没做完时不该记进全局的信任站点");
+    const sn = await until(tr.taskId);
+    t.ok(sn.error.includes("上一次的分析结果原样保留"), "重新分析出错时任务应说退回上一次的结果：" + sn.error);
+    const back = (await call(sp)).body.data;
+    t.ok(back.state === "ready" && back.build && back.pendingHosts.length === 1 && t.mock.state.stage5.trustedHosts.length === 0, "出错时退回上一次的结果、不记全局");
+    await t.state({ toolbox: { spTrustFail: "" } });
+    await until((await call(`${sp}/trust`, "POST", { hosts: ["mediafilez.forgecdn.net"] })).body.data.taskId);
+    const done = (await call(sp)).body.data;
+    t.ok(!done.build && done.pendingHosts.length === 0 && t.mock.state.stage5.trustedHosts.some(x => x.host === "mediafilez.forgecdn.net"), "做完以后换成新结果、生成作废、站点记进全局");
+  },
+
+  "整合包转服务端包：报错只说一句结论、原文进「复制报错信息」，分析中来源按钮真的不可用": async t => {
+    t.allowErrors = true; // 上传被拒是 400
+    await t.state({ toolbox: { spRejectUpload: "无法打开整合包：C:\\Users\\me\\Downloads\\pack.zip: zip: not a valid zip file" } });
+    const page = await t.open("#/toolbox/serverpack");
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "pack.zip", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    const row = page.locator(".tb-sp1 .tb-wrow.is-err");
+    await t.until(() => row.isVisible(), "被拒时第 1 步应写出报错");
+    const said = (await row.textContent()) || "";
+    t.ok(said.includes("识别整合包失败") && !said.includes("C:\\") && !said.includes("zip:"), "页面上只写一句中文结论，不铺原始报错：" + said);
+    t.eq(await row.getAttribute("data-tip"), null, "原始报错也不放进悬停");
+    t.ok(await row.locator('[aria-label="复制报错信息"]').isVisible(), "原文收进「复制报错信息」");
+
+    await t.state({ toolbox: { spRejectUpload: "" } });
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "pack.zip", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp1 .tb-spprog").isVisible(), "上传后应显示分析进度");
+    const drops = page.locator(".tb-sp1 .tb-spdrop");
+    t.ok(await drops.nth(0).isDisabled() && await drops.nth(1).isDisabled(), "分析中上传框和选文件夹按钮应真的不可用（Tab 不到）");
+    await drops.nth(0).dispatchEvent("dragover");
+    t.eq(await page.locator(".tb-sp1 .tb-spdrop.is-drag").count(), 0, "分析中拖文件进来不该亮");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+  },
+
+  "整合包转服务端包：连着转第二个包时 EULA 和「已保存」不留着；新来源被拒时上一次的转换还在": async t => {
+    t.allowErrors = true; // 被拒的上传是 400
+    const page = await t.open("#/toolbox/serverpack");
+    const upload = name => page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name, mimeType: "application/zip", buffer: Buffer.from("PK") });
+    const next = () => page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await upload("第一个.mrpack");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    await next();
+    await page.click("#sp-eula .k-sw");
+    await next();
+    await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "验证通过", 15000);
+    await next();
+    await next();
+    await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "生成后显示结果", 15000);
+    await page.click('.tb-sp4 .tb-spdrop:has-text("存入本机文件夹")');
+    await t.until(() => page.locator('.tb-sp4 .tb-env:has-text("已保存")').isVisible(), "存好以后显示已保存");
+    const first = Object.keys(t.mock.state.toolbox.sp.sessions)[0];
+    for (let i = 0; i < 3; i++) await page.click(".tb-nav .wbtn-back");
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "退回第 1 步");
+
+    await t.state({ toolbox: { spRejectUpload: "这已经是服务端包了，不用转换，可以直接在「导入整合包」里导入" } });
+    await upload("服务端包.zip");
+    await t.until(() => page.locator(".tb-sp1 .tb-wrow.is-err").isVisible(), "新来源被拒时应说原因");
+    t.ok(!!t.mock.state.toolbox.sp.sessions[first], "新来源被拒时上一次的转换不该先被删掉");
+    t.ok(await page.locator('.tb-sp1 .tb-rnone:has-text("已分析完成")').isVisible(), "上一次的整合包还在右边，可以接着用");
+
+    await t.state({ toolbox: { spRejectUpload: "" } });
+    await upload("第二个.mrpack");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "第二个包分析完进第 2 步", 15000);
+    await t.until(() => !t.mock.state.toolbox.sp.sessions[first], "新的建好以后才丢掉上一次的");
+    await next();
+    await t.until(() => page.locator(".tb-sp3").isVisible(), "进第 3 步");
+    t.eq(await page.locator("#sp-eula .k-sw").getAttribute("aria-checked"), "false", "第二个包的「同意 Minecraft EULA」应默认关着");
+    t.eq(await page.locator(".tb-nav .wbtn-next").getAttribute("aria-disabled"), "true", "没同意 EULA 时开始验证应 hold");
+    await page.click('.tb-sp3 .tb-tbtn:has-text("跳过验证")');
+    await t.until(() => page.locator(".tb-sp4").isVisible(), "跳到第 4 步");
+    t.eq(await page.locator('.tb-sp4 .tb-env:has-text("已保存")').count(), 0, "不该留着上一个包的「已保存」");
+  },
+
+  "整合包转服务端包：改过选择、验证或生成时去别的页再回来（含任务页的「返回工具箱」、刷新），结果都还对得上": async t => {
+    const page = await t.open("#/toolbox/serverpack");
+    const next = () => page.click(".tb-nav .wbtn-next");
+    const go = hash => page.evaluate(h => { location.hash = h; }, hash);
+    const sess = () => Object.values(t.mock.state.toolbox.sp.sessions)[0];
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "回来.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    await page.click('.tb-sprow[data-file="jei-1.20.1-15.3.0.jar"] .k-sw');
+    await page.click('.tb-spopts .k-sw-row:has-text("去除光影") .k-sw');
+    await next();
+    await page.click("#sp-eula .k-sw");
+    await next();
+    await t.until(() => page.locator(".tb-sp3 .tb-spprog").isVisible(), "验证中");
+
+    // 验证还在跑时去首页再回来：任务没人查就不往前走，回来接着看，跑完的结果对得上刚才的选择
+    await spLeaveAndBack(t, page);
+    await t.until(() => page.locator(".tb-sp3").isVisible(), "回来应接着看第 3 步的验证");
+    await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "验证跑完显示结果", 15000);
+    t.eq(await page.locator('.tb-sp3 .tb-wrow:has-text("验证结果不再对应")').count(), 0, "回来以后验证结果应仍对应刚才的选择");
+    t.ok(((await page.locator(".tb-nav .wbtn-next").textContent()) || "").includes("下一步"), "验证有效，主键应是下一步");
+
+    await next();
+    await next();
+    await t.until(() => page.locator(".tb-sp4 .tb-spprog").isVisible(), "生成中");
+    // 生成时去任务页，在那里跑完，点「返回工具箱」回来：包还在，存文件夹、直接导入都能点
+    await go("#/task/" + sess().taskId);
+    await t.until(() => page.locator("#t-go").isVisible(), "任务页跑完应出「返回工具箱」", 15000);
+    t.eq(((await page.textContent("#t-go")) || "").trim(), "返回工具箱", "任务页的主按钮");
+    await page.click("#t-go");
+    await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "回来应停在第 4 步、包还在");
+    t.eq(await page.locator('.tb-sp4 .tb-spdrop:has-text("存入本机文件夹")').getAttribute("aria-disabled"), null, "存入文件夹应能点");
+    t.eq(await page.locator('.tb-sp4 .tb-spdrop:has-text("直接导入为服务器")').getAttribute("aria-disabled"), null, "直接导入应能点");
+    t.ok(((await page.locator(".tb-spfact:has-text('开服验证')").textContent()) || "").includes("已通过"), "验证结果也还对应");
+
+    await page.reload();
+    await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "刷新以后也停在第 4 步、包还在");
+    await page.click(".tb-nav .wbtn-back");
+    await page.click(".tb-nav .wbtn-back");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "退回第 2 步");
+    t.ok(await page.locator('.tb-sprow[data-file="jei-1.20.1-15.3.0.jar"].is-off').isVisible(), "改过的模组开关还原了");
+    t.eq(await page.locator('.tb-spopts .k-sw-row:has-text("去除光影") .k-sw').getAttribute("aria-checked"), "false", "改过的净化选项还原了");
+  },
+
+  "整合包转服务端包：回来按记录还原以后再跑任务、中途又离开，回来不被更早记下的选择盖掉": async t => {
+    const page = await t.open("#/toolbox/serverpack");
+    const next = () => page.click(".tb-nav .wbtn-next");
+    const back = () => page.click(".tb-nav .wbtn-back");
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "两回.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    await page.click('.tb-sprow[data-file="jei-1.20.1-15.3.0.jar"] .k-sw'); // 选择 A
+    await next();
+    await page.click('.tb-sp3 .tb-tbtn:has-text("跳过验证")');
+    await next();
+    await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "按 A 生成", 15000);
+    await back();
+    await back();
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "退回第 2 步");
+    await page.click('.tb-sprow[data-file="tooltipfix-1.1.1.jar"] .k-sw'); // 改成 B，没再跑任务
+
+    await spLeaveAndBack(t, page);
+    await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "回来按生成记录还原成 A、停在第 4 步");
+    await back();
+    await t.until(() => page.locator(".tb-sp3").isVisible(), "到第 3 步");
+    await page.click("#sp-eula .k-sw");
+    await next();
+    await t.until(() => page.locator(".tb-sp3 .tb-spprog").isVisible(), "按 A 验证中");
+    await spLeaveAndBack(t, page);
+    await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "回来接着看、验证跑完", 15000);
+    t.eq(await page.locator('.tb-sp3 .tb-wrow:has-text("验证结果不再对应")').count(), 0, "验证跑的是 A，回来以后的选择也该是 A");
+  },
+
+  "整合包转服务端包：先按 A 生成、再改成 B 验证，离开再回来按新的那条（B 的验证）还原、停在第 3 步": async t => {
+    const page = await t.open("#/toolbox/serverpack");
+    const next = () => page.click(".tb-nav .wbtn-next");
+    const back = () => page.click(".tb-nav .wbtn-back");
+    const jei = '.tb-sprow[data-file="jei-1.20.1-15.3.0.jar"]';
+    const tip = '.tb-sprow[data-file="tooltipfix-1.1.1.jar"]';
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "新旧.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    await page.click(`${jei} .k-sw`); // A
+    await next();
+    await page.click('.tb-sp3 .tb-tbtn:has-text("跳过验证")');
+    await next();
+    await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "按 A 生成", 15000);
+    await back();
+    await back();
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "退回第 2 步");
+    await page.click(`${tip} .k-sw`); // B = A 再加开 tooltipfix
+    await next();
+    await page.click("#sp-eula .k-sw");
+    await next();
+    await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "按 B 验证通过", 15000);
+
+    await spLeaveAndBack(t, page);
+    await t.until(() => page.locator(".tb-sp3 .tb-spres.is-ok").isVisible(), "回来按较新的验证记录还原、停在第 3 步");
+    t.eq(await page.locator('.tb-sp3 .tb-wrow:has-text("验证结果不再对应")').count(), 0, "B 的验证有效");
+    t.ok(((await page.locator(".tb-nav .wbtn-next").textContent()) || "").includes("下一步"), "验证有效，主键是下一步");
+    await next();
+    await t.until(() => page.locator(".tb-sp4").isVisible(), "到第 4 步");
+    t.eq(await page.locator(".tb-sp4 .tb-res-fn").count(), 0, "A 的包对不上现在的选择，不当成已生成");
+    t.ok(((await page.locator(".tb-nav .wbtn-next").textContent()) || "").includes("生成服务端包"), "主键回到生成服务端包");
+    await back();
+    await back();
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "退回第 2 步");
+    t.ok(await page.locator(`${jei}.is-off`).isVisible(), "还原的是 B：JEI 关着");
+    t.ok(!(await page.locator(`${tip}.is-off`).count()) && await page.locator(`${tip} .tb-ftag`).isVisible(), "还原的是 B：tooltipfix 开着、标已改");
+  },
+
+  "整合包转服务端包：底条撑开的空位起作用（跳过验证、SHA-1 靠右），日志框和三栏的细滚动条挂在页面里": async t => {
+    const page = await t.open("#/toolbox/serverpack");
+    const next = () => page.click(".tb-nav .wbtn-next");
+    const rightGap = async (sel, strip) => {
+      const a = await page.locator(sel).boundingBox();
+      const b = await page.locator(strip).boundingBox();
+      return Math.round(b.x + b.width - (a.x + a.width));
+    };
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "排版.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp1 .tb-splogw").isVisible(), "分析中显示日志");
+    t.eq(await page.locator(".tb-sp1 .tb-splogw > .k-scroll > .k-thumb").count(), 1, "分析日志的细滚动条挂在页面里");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    t.eq(await page.locator(".tb-sp2 [data-group] > .k-scroll > .k-thumb").count(), 3, "三栏各有自己的细滚动条");
+    const spacer = await page.locator(".tb-sp2 .tb-strip > .tb-sp").boundingBox();
+    t.ok(spacer && spacer.width > 40, "第 2 步底条撑开的空位应占住中间：" + JSON.stringify(spacer));
+    await next();
+    await t.until(() => page.locator(".tb-sp3").isVisible(), "到第 3 步");
+    const skipGap = await rightGap('.tb-sp3 .tb-tbtn:has-text("跳过验证")', ".tb-sp3 .tb-strip");
+    t.ok(skipGap <= 24, "「跳过验证」应在底条右头（离右边 " + skipGap + "px）");
+    await page.click('.tb-sp3 .tb-tbtn:has-text("跳过验证")');
+    await next();
+    await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "生成后显示结果", 15000);
+    const shaGap = await rightGap('.tb-sp4 .tb-strip [aria-label="复制 SHA-1"]', ".tb-sp4 .tb-strip");
+    t.ok(shaGap <= 24, "SHA-1 和复制按钮应在底条右头（离右边 " + shaGap + "px）");
+    await page.click(".tb-nav .wbtn-back");
+    await page.click("#sp-eula .k-sw");
+    await next();
+    await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "验证通过", 15000);
+    t.eq(await page.locator(".tb-sp3 .tb-splogw > .k-scroll > .k-thumb").count(), 1, "验证日志的细滚动条挂在页面里");
+  },
+
+  "整合包转服务端包：第 3 步磁盘余量和后端一个口径，剩的比 verifyNeed 少就标红": async t => {
+    const need = 734003200 + 2147483648 + 268435456; // 仿真后端的 verifyNeed：产物 + 2 GiB + diskguard 的 256 MiB
+    await t.state({ toolbox: { spCacheFree: need - 1 } });
+    const page = await t.open("#/toolbox/serverpack");
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "余量.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-sp3 .tb-spdisk.is-bad").isVisible(), "剩的比 verifyNeed 少一点也该标红");
+    await t.state({ toolbox: { spCacheFree: need } });
+    await page.reload(); // 余量是进页时读的
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "刷新以后回到第 2 步");
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-sp3 .tb-spdisk").isVisible(), "到第 3 步");
+    t.eq(await page.locator(".tb-sp3 .tb-spdisk.is-bad").count(), 0, "剩的正好够时不标红");
+  },
+
+  "整合包转服务端包：开服验证没跑完时第 3 步说没能完成、原文进复制，旧结果不再显示，还能再验证": async t => {
+    const page = await t.open("#/toolbox/serverpack");
+    const next = () => page.click(".tb-nav .wbtn-next");
+    const nextText = async () => (await page.locator(".tb-nav .wbtn-next").textContent()) || "";
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "装不上.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    await next();
+    await page.click("#sp-eula .k-sw");
+    await next();
+    await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "第一次验证通过", 15000);
+
+    await t.state({ toolbox: { spVerifyError: "下载 Forge 安装器失败：C:\\cache\\forge-installer.jar: connection reset by peer" } });
+    await page.click(".tb-nav .wbtn-back");
+    await page.click('.tb-sprow[data-file="tooltipfix-1.1.1.jar"] .k-sw');
+    await next();
+    await next();
+    await t.until(() => page.locator(".tb-sp3 .tb-spprog").isVisible(), "第二次验证中");
+    t.eq(await page.locator(".tb-spres.is-ok").count(), 0, "验证中不该还挂着上一次的结果");
+    const head = page.locator(".tb-sp3 .tb-spres.is-bad");
+    await t.until(() => head.isVisible(), "装核心出错时第 3 步应写出来", 15000);
+    const said = (await head.textContent()) || "";
+    t.ok(said.includes("开服验证没能完成") && !said.includes("C:\\") && !said.includes("connection"), "只写一句中文结论：" + said);
+    t.ok(await head.locator('[aria-label="复制报错信息"]').isVisible(), "原文收进「复制报错信息」");
+    t.eq(await page.locator(".tb-spres.is-ok").count(), 0, "不再显示上一次通过的结果");
+    t.ok((await nextText()).includes("开始验证"), "没跑完不算验证过，主键还是开始验证");
+
+    await spLeaveAndBack(t, page);
+    await t.until(() => page.locator(".tb-sp3 .tb-spres.is-bad").isVisible(), "回来还在第 3 步、说没能完成");
+
+    await t.state({ toolbox: { spVerifyError: "" } });
+    t.eq(await page.locator("#sp-eula .k-sw").getAttribute("aria-checked"), "false", "回到这一页 EULA 要重新同意（不记）");
+    await page.click("#sp-eula .k-sw");
+    await next();
+    await t.until(() => page.locator(".tb-spres.is-ok").isVisible(), "同样的选择再验证一次能通过", 15000);
+  },
+
+  "整合包转服务端包：信任站点后重新下载没做完时退回上一次的结果，选择还在、能再点一次": async t => {
+    await t.state({ toolbox: { spTrustFail: "连接被重置" } });
+    const page = await t.open("#/toolbox/serverpack");
+    const jei = '.tb-sprow[data-file="jei-1.20.1-15.3.0.jar"]';
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "信任.zip", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    await page.click(`${jei} .k-sw`);
+
+    await page.click("#sp-trust");
+    await t.until(() => page.locator(".tb-sp1 .tb-spprog").isVisible(), "信任以后重新分析");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "没做完时应回到第 2 步、用上一次的结果", 15000);
+    const msg = (await page.locator(".tb-sp2 .tb-msg").textContent()) || "";
+    t.ok(msg.includes("已退回上一次的分析结果") && !msg.includes("连接被重置"), "底条应说清楚退回了上一次的结果：" + msg);
+    t.ok(await page.locator('.tb-sp2 .tb-strip [aria-label="复制报错信息"]').isVisible(), "原文收进「复制报错信息」");
+    t.ok(await page.locator(`${jei}.is-off`).isVisible() && await page.locator(`${jei} .tb-ftag`).isVisible(), "刚才改的模组开关还在");
+    t.ok(await page.locator("#sp-trust").isVisible(), "还能再点一次信任并重新下载");
+    t.eq(Object.keys(t.mock.state.toolbox.sp.sessions).length, 1, "会话不该被删掉");
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-sp3").isVisible(), "到第 3 步");
+    t.eq(((await page.locator(".tb-sp3 .tb-msg").textContent()) || "").trim(), "", "换一步以后底条不再挂着那句报错");
+    await page.click(".tb-nav .wbtn-back");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "回到第 2 步");
+
+    await page.click("#sp-trust");
+    await t.until(() => page.locator(".tb-sp1 .tb-spprog").isVisible(), "再点一次又重新分析");
+    await page.click('.tb-sp1 .tb-spprog [aria-label="取消"]');
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "取消以后也回到第 2 步", 15000);
+    t.ok(t.mock.state.taskList.slice(-1)[0].error.includes("上一次的分析结果原样保留"), "取消的任务说上一次的结果留着");
+    t.eq(((await page.locator(".tb-sp2 .tb-msg").textContent()) || "").trim(), "", "取消的不用报错");
+    t.ok(await page.locator(`${jei}.is-off`).isVisible(), "取消以后刚才的选择也还在");
+
+    await t.state({ toolbox: { spTrustFail: "" } });
+    await page.click("#sp-trust");
+    await t.until(() => page.locator(".tb-sp1 .tb-spprog").isVisible(), "第三次重新分析");
+    await t.until(async () => (await page.locator(".tb-sp2").isVisible()) && (await page.locator("#sp-trust").count()) === 0, "做完以后没有待信任的站点了", 15000);
+    t.eq(await page.locator(`${jei}.is-off`).count(), 0, "做完以后之前的处置作废、回到默认");
+  },
+
+  "整合包转服务端包：第 2 步说分类提醒，第 3 步说崩溃摘要和没删掉的临时文件夹，结论多时日志框不被挤没": async t => {
+    const finding = i => ({ rule: "r" + i, title: `第 ${i} 条本地规则认出的问题，原因写得比较长会折行`, summary: "s", files: [`mod-${i}-a.jar`, `mod-${i}-b.jar`, `mod-${i}-c.jar`], severity: "error" });
+    await t.state({ toolbox: {
+      spVerifyPass: false,
+      spWarnings: [
+        { severity: "medium", code: "missing-dependency", modId: "create", file: "create-1.20.1-0.5.1.jar", message: "留下的 create 必需的 flywheel 不在整合包里" },
+        { severity: "high", code: "sidedness-risk", modId: "sophisticatedcore", file: "sophisticatedcore-0.6.4.jar", message: "sophisticatedcore 有服务端内容，也有没加保护的客户端引用" },
+      ],
+      spVerifyFields: {
+        findings: Array.from({ length: 8 }, (_, i) => finding(i + 1)),
+        crash: "---- Minecraft Crash Report ----\n// Oops.\n\nTime: 2026-12-06 10:21:33\nDescription: Exception in server tick loop\n\njava.lang.NoClassDefFoundError: net/minecraft/client/gui/screens/Screen\n\tat a.b.C.<clinit>(C.java:42)",
+        leftover: "remove C:\\MineDeck\\cache\\toolbox\\serverpack\\verify\\abc\\world\\session.lock: The process cannot access the file",
+      },
+    } });
+    const page = await t.open("#/toolbox/serverpack");
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "提醒.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "分析完进第 2 步", 15000);
+    const warn = page.locator('.tb-sp2 .tb-spwarn:has-text("条提醒")');
+    t.ok(await warn.isVisible() && ((await warn.textContent()) || "").includes("2"), "第 2 步底条应说有 2 条分类提醒");
+    t.ok(((await warn.getAttribute("data-tip")) || "").includes("flywheel 不在整合包里"), "提醒的内容进悬停");
+
+    await page.click(".tb-nav .wbtn-next");
+    await page.click("#sp-eula .k-sw");
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-spres.is-bad").isVisible(), "验证不通过显示结果", 15000);
+    const crash = page.locator('.tb-sp3 .tb-wrow:has-text("崩溃报告")');
+    t.ok(((await crash.textContent()) || "").includes("Exception in server tick loop"), "崩溃报告只写一句摘要");
+    t.ok(await crash.locator('[aria-label="复制崩溃报告摘要"]').count() === 1, "崩溃摘要能复制");
+    const left = page.locator('.tb-sp3 .tb-wrow:has-text("临时文件夹没删干净")');
+    t.ok(!((await left.textContent()) || "").includes("C:\\"), "没删掉的原因不铺在页面上");
+    t.ok(await left.locator('[aria-label="复制报错信息"]').count() === 1, "没删掉的原因进「复制报错信息」");
+    const logH = await page.locator(".tb-sp3 .tb-splogw").evaluate(el => el.getBoundingClientRect().height);
+    t.ok(logH >= 100, "八条结论时日志框也不该被挤没（结论那一块自己滚）：" + logH);
+    t.ok(!(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)), "1280×800 下不出页面竖向滚动条");
+  },
+
+  "整合包转服务端包：局域网灰掉本机操作，验证不通过显示原因，改分类后标已改动": async t => {
+    await t.state({ local: false, toolbox: { spVerifyPass: false } });
+    const page = await t.open("#/toolbox/serverpack");
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步");
+    t.eq(await page.locator('.tb-spdrop:has-text("选择客户端游戏文件夹")').getAttribute("aria-disabled"), "true", "局域网下游戏文件夹应灰掉");
+    const lanAnalyze = await fetch(t.url("/api/toolbox/serverpack/analyze"), { method: "POST", headers: { "X-Token": "mock" }, body: JSON.stringify({ source: "folder", path: "C:/x" }) });
+    t.eq(lanAnalyze.status, 403, "局域网分析本机文件夹应 403");
+
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "pack.zip", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "局域网也能上传分析", 15000);
+    t.eq(await page.locator("#sp-trust").getAttribute("aria-disabled"), "true", "局域网下信任站点应灰掉");
+    await page.click(".tb-nav .wbtn-next");
+    await page.click("#sp-eula .k-sw");
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-spres.is-bad").isVisible(), "验证不通过应显示结果", 15000);
+    t.ok((await page.locator(".tb-spres").textContent() || "").includes("客户端模组"), "不通过的原因应写出来");
+    t.ok(await page.locator('.tb-sp3 .tb-wrow:has-text("tooltipfix-1.1.1.jar")').isVisible(), "本地规则的结论应列出相关文件");
+
+    await page.click(".tb-nav .wbtn-back");
+    await t.until(() => page.locator(".tb-sp2").isVisible(), "应能回到分类");
+    await page.click('.tb-sprow[data-file="tooltipfix-1.1.1.jar"] .k-sw');
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator('.tb-sp3 .tb-wrow:has-text("验证结果不再对应")').isVisible(), "改了分类后应标验证结果不再对应");
+    t.ok((await page.locator(".tb-nav .wbtn-next").textContent() || "").includes("开始验证"), "改了分类后主键回到开始验证");
+
+    await page.click('.tb-sp3 .tb-tbtn:has-text("跳过验证")');
+    await t.until(() => page.locator(".tb-sp4").isVisible(), "跳过验证应进入生成");
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "生成后应显示结果", 15000);
+    t.eq(await page.locator('.tb-spdrop:has-text("存入本机文件夹")').getAttribute("aria-disabled"), "true", "局域网下存入文件夹应灰掉");
+    t.eq(await page.locator('.tb-spdrop:has-text("直接导入为服务器")').getAttribute("aria-disabled"), "true", "局域网下直接导入应灰掉");
+    const sid = Object.keys(t.mock.state.toolbox.sp.sessions)[0];
+    const lanImport = await fetch(t.url(`/api/toolbox/serverpack/${sid}/import`), { method: "POST", headers: { "X-Token": "mock" }, body: "{}" });
+    t.eq(lanImport.status, 403, "局域网直接导入应 403");
   },
 };

@@ -1,8 +1,10 @@
 package inst
 
 import (
+	"fmt"
 	"minedeck/internal/atomicfile"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -136,26 +138,46 @@ func javaPropsOf(path string) map[string]string {
 // 在文件末尾再补一行（Java 认最后一行）。文件不存在时新建。
 func ForceProp(path, key, value string) error {
 	defer atomicfile.LockPath(path)() // 和 UpdateProps、别的 ForceProp 排队：这里也是读、改、写
-	p, err := LoadProps(path)
-	if err != nil {
-		return err
-	}
-	p.Set(key, value)
-	if err := p.Save(path); err != nil {
-		return err
-	}
-	if javaPropsOf(path)[key] == value {
-		return nil
-	}
 	b, err := os.ReadFile(path)
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	s := string(b)
+	return writeFileAtomic(path, ForcePropData(b, key, value))
+}
+
+// ForcePropData 同 ForceProp，改的是一段还没落盘的内容（整合包转服务端包时要写进产物的 server.properties），返回改好的。
+func ForcePropData(data []byte, key, value string) []byte {
+	p := ParseProps(data)
+	p.Set(key, value)
+	out := p.bytes()
+	if JavaProps(out)[key] == value {
+		return out
+	}
+	s := string(out)
 	if s != "" && !strings.HasSuffix(s, "\n") {
 		s += "\n"
 	}
 	// 上一行要是以反斜杠结尾，会把补的这一行接成它的续行：先垫一个空行隔开
-	s += "\n" + key + "=" + escapeUnicode(value) + "\n"
-	return writeFileAtomic(path, []byte(s))
+	return []byte(s + "\n" + key + "=" + escapeUnicode(value) + "\n")
+}
+
+// ForceProps 把几项一起改成给的值（每项同 ForceProp）。一项一项改的时候，改一项可能让别的项的读法跟着变：行尾的反斜杠
+// 把下一行接成了续行，这一行改掉以后，被接走的那行又露了出来。所以改完按服务端的读法全部核一遍，对不上的再改一轮
+// （再改只会往末尾补行，不会再动别的行的读法）；几轮还对不上就报错。
+func ForceProps(path string, kvs [][2]string) error {
+	for round := 0; round < 3; round++ {
+		for _, kv := range kvs {
+			if err := ForceProp(path, kv[0], kv[1]); err != nil {
+				return err
+			}
+		}
+		got, ok := javaPropsOf(path), true
+		for _, kv := range kvs {
+			ok = ok && got[kv[0]] == kv[1]
+		}
+		if ok {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s 的写法有歧义，改不成要的值", filepath.Base(path))
 }

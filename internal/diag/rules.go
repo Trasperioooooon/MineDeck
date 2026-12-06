@@ -146,32 +146,125 @@ var (
 	coreJarRe   = regexp.MustCompile(`(?i)^(forge|neoforge|fmlloader|fmlcore|javafmllanguage|lowcodelanguage|mclanguage|server|minecraft|loader|securejarhandler|bootstraplauncher|modlauncher|mixin|sponge-mixin)[-.]`)
 )
 
-// mixinMissRe mixin 找不到目标类、跳过了这个 mixin：「@Mixin target <类> was not found <配置>.json:<mixin>」。
-var mixinMissRe = regexp.MustCompile(`@Mixin target (\S+) was not found (\S+\.json):`)
+// 「不影响启动」的 invalid dist（作者 12-05 定的，搬自整合包转服务端包的开服验证，原来只放过 PlayerEngine 一个模组）：
+// 双端的模组和库在专用服务器上常会去碰客户端的类，碰不到就跳过、服务器照常启动。认两种跳过：
+//   - mixin 找不到目标类、跳过了这个 mixin：WARN 级的「@Mixin target <类> was not found <配置>.json:<mixin>」；
+//   - 事件总线找不到父类、跳过了这个类：「Could not find parent <父类> for class <类>」（随后那行 ClassNotFoundException 也算）。
+//
+// 一行「Attempted to load class <类> for invalid dist」，后面 benignWindow 行以内就说了跳过同一个类的，才算不影响启动
+// （mixin 的「Error loading class」那行自己也带着这句原文，同样看它后面）。只认紧跟着的：同一个类在日志里
+// 先被某个库的 mixin 探过、跳过了，后来又被一个真装错的客户端模组加载、崩掉，是常有的（2026-12-05 真机开服验证
+// 香草纪元时就是这样：Forgified Fabric 的界面 API 先跳过了 Screen，随后 searchonmcmod 加载 Screen 崩了），
+// 后面那次跟的是堆栈，照常报。只有「Error loading class」、后面没说跳过的也照常报。
+//
+// 2026-12-06 复审整改收紧了三处：mixin 的说法只认 WARN 级（Mixin 开了 mixin.debug.targets 时找不到目标类打的是 ERROR，
+// 随后抛 InvalidMixinException，配置是 required 的就崩服；没开时是 WARN、跳过——见 Mixin 的 MixinInfo.handleTargetError）；
+// 说了跳过、后面紧跟着同一个 mixin（或配置、目标类）的 InvalidMixinException、MixinPrepareError 的不算；往后找时遇到
+// 新的一行 invalid dist（别的模组又去碰了，不是 mixin 那行「Error loading class」的回显）就停，不借别人的「跳过」。
+var (
+	mixinSkipRe  = regexp.MustCompile(`@Mixin target (\S+) was not found(?: (\S+))?`)
+	mixinFatalRe = regexp.MustCompile(`InvalidMixinException|MixinPrepareError`)
+	loadEchoRe   = regexp.MustCompile(`Error loading class: (\S+)`)
+	eventSkipRe  = regexp.MustCompile(`Could not find parent (\S+) for class (\S+)`)
+	classNotFdRe = regexp.MustCompile(`^java\.lang\.ClassNotFoundException:\s*(\S+)`)
+)
 
-// harmlessMixinTarget 唯一的例外：PlayerEngine（AI 伙伴的「身体」）的 mixin playerengine.mixins.json 里有一个只给客户端用的
-// （ClientBlockBreakMixin，目标是 net.minecraft.client.multiplayer.MultiPlayerGameMode），在专用服务器上加载器会先打一行
-// 「Attempted to load class … for invalid dist DEDICATED_SERVER」的 ERROR、mixin 再打一行带同样原文的 WARN，
-// 随后说明目标没找到、跳过了，服务器照常启动（companion/README.md「已知问题」，NeoForge 21.1.265、Forge 47.4.28 实测）。
-// 只放过这种组合：类在 net/minecraft/client/ 下，而且紧跟着 5 行以内就是 playerengine.mixins.json 对同一个类的「was not found」。
-// 别的模组、别的写法（比如带堆栈的加载失败）照常算客户端模组放进了服务端。
-func harmlessMixinTarget(c *ruleCtx, i int, cls string) bool {
-	if !strings.HasPrefix(cls, "net/minecraft/client/") {
-		return false
+// benignWindow 跳过的说法离 invalid dist 那一行最多几行。
+const benignWindow = 5
+
+// slashed 类名统一成斜杠写法（日志里两种都有）。
+func slashed(cls string) string { return strings.ReplaceAll(cls, ".", "/") }
+
+// benignDist 「不影响启动」的行（下标）：invalid dist 行后面 benignWindow 行以内，mixin 说跳过了同一个类，
+// 或者事件总线说找不到这个父类（这种情况紧随其后那行同一个类的 ClassNotFoundException 也算）。细则见上面的说明。
+// skip 为真的行（聊天、MineDeck 自己的行）不看。
+func benignDist(ls []line) map[int]bool {
+	benign := map[int]bool{}
+	// near 往后看 benignWindow 行（不看 skip 的行），fn 返回 true 就停
+	near := func(from int, fn func(j int) bool) {
+		for j := from + 1; j < len(ls) && j <= from+benignWindow; j++ {
+			if !ls[j].skip && fn(j) {
+				return
+			}
+		}
 	}
-	dotted := strings.ReplaceAll(cls, "/", ".")
-	for j := i + 1; j < len(c.ls) && j <= i+5; j++ {
-		if m := mixinMissRe.FindStringSubmatch(c.ls[j].text); m != nil && m[1] == dotted && m[2] == "playerengine.mixins.json" {
-			return true
+	for i, l := range ls {
+		if l.skip {
+			continue
+		}
+		m := distRe.FindStringSubmatch(l.text)
+		if m == nil {
+			continue
+		}
+		cls := slashed(m[1])
+		near(i, func(j int) bool {
+			t := ls[j].text
+			if distRe.MatchString(t) {
+				// 又一行 invalid dist：mixin 那行「Error loading class」是这个类的回显，接着往后看；别的都是新的一次，停
+				e := loadEchoRe.FindStringSubmatch(t)
+				return e == nil || slashed(e[1]) != cls
+			}
+			if s := mixinSkipRe.FindStringSubmatch(t); s != nil && slashed(s[1]) == cls {
+				benign[i] = LineLevel(t) == "warn" && !mixinFailsAfter(ls, j, s)
+				return true
+			}
+			if s := eventSkipRe.FindStringSubmatch(t); s != nil && slashed(s[1]) == cls {
+				benign[i] = true
+				near(j, func(k int) bool {
+					if c := classNotFdRe.FindStringSubmatch(strings.TrimSpace(ls[k].text)); c != nil && slashed(c[1]) == cls {
+						benign[k] = true
+						return true
+					}
+					return false
+				})
+				return true
+			}
+			return false
+		})
+	}
+	return benign
+}
+
+// mixinFailsAfter 第 at 行 mixin 说跳过了（s 是 mixinSkipRe 的匹配：目标类、「配置.json:mixin」），后面 benignWindow 行以内
+// 有没有说到同一个 mixin（或同一个配置、同一个目标类）的 InvalidMixinException、MixinPrepareError：有就不是真的跳过了。
+func mixinFailsAfter(ls []line, at int, s []string) bool {
+	keys := []string{s[1], slashed(s[1])}
+	if ref := s[2]; ref != "" {
+		cfg, _, _ := strings.Cut(ref, ":")
+		keys = append(keys, ref, cfg)
+	}
+	for j := at + 1; j < len(ls) && j <= at+benignWindow; j++ {
+		if ls[j].skip || !mixinFatalRe.MatchString(ls[j].text) {
+			continue
+		}
+		for _, k := range keys {
+			if k != "" && strings.Contains(ls[j].text, k) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
+// BenignDistLines 日志里「不影响启动」的那几行（规则见 benignDist），按原来的先后，给开服验证的结果单独列出来。
+// 聊天和 MineDeck 自己的行同 Analyze 一样不看。
+func BenignDistLines(lines []string) []string {
+	ls := parseLines(lines)
+	benign := benignDist(ls)
+	out := make([]string, 0, len(benign))
+	for i, l := range ls {
+		if benign[i] {
+			out = append(out, strings.TrimSpace(l.text))
+		}
+	}
+	return out
+}
+
 func ruleClientOnly(c *ruleCtx) *Finding {
+	benign := benignDist(c.ls)
 	var idx []int
 	for _, i := range c.find(distRe) {
-		if !harmlessMixinTarget(c, i, distRe.FindStringSubmatch(c.ls[i].text)[1]) {
+		if !benign[i] {
 			idx = append(idx, i)
 		}
 	}
