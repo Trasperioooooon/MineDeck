@@ -86,11 +86,42 @@ func ForgeBuilds(ctx context.Context, mc string) ([]BuildInfo, error) {
 		}
 		return nil, errhint.Wrap(fmt.Errorf("获取 Forge 构建列表失败: %w", err), mcsrcFetchHint)
 	}
+	// 不靠文件里的先后：各个 Minecraft 版本排法不一样（1.12.2 是旧的在前，1.16.5 不是），按构建号的数字排、新的在前
+	sort.SliceStable(vers, func(a, b int) bool { return forgeBuildNewer(vers[a], vers[b]) })
 	out := make([]BuildInfo, 0, len(vers))
-	for i := len(vers) - 1; i >= 0; i-- { // metadata 为旧在前
-		out = append(out, BuildInfo{ID: vers[i], Recommended: vers[i] == recommended})
+	for _, v := range vers {
+		out = append(out, BuildInfo{ID: v, Recommended: v == recommended})
 	}
 	return out, nil
+}
+
+// forgeBuildNewer Forge 构建号 a 是不是比 b 新：按里面的数字一段一段比（36.2.34 比 36.2.4 新；14.23.5.2860 这样四段的；
+// 老版本带「-1.7.10」后缀的和不带的混在一起，后缀前面那几段就分出了先后）。数字都一样时按原文比，排出来的先后是确定的。
+func forgeBuildNewer(a, b string) bool {
+	na, nb := digitRuns(a), digitRuns(b)
+	for i := 0; i < len(na) && i < len(nb); i++ {
+		if c := cmpDigits(na[i], nb[i]); c != 0 {
+			return c > 0
+		}
+	}
+	if len(na) != len(nb) {
+		return len(na) > len(nb)
+	}
+	return a > b
+}
+
+// digitRuns 字符串里连续的数字，一段一段取出来（"10.13.4.1614-1.7.10" → 10 13 4 1614 1 7 10）。
+func digitRuns(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r < '0' || r > '9' })
+}
+
+// cmpDigits 按数值比两串数字（不转成整数，多长都不会溢出）。
+func cmpDigits(a, b string) int {
+	a, b = strings.TrimLeft(a, "0"), strings.TrimLeft(b, "0")
+	if len(a) != len(b) {
+		return len(a) - len(b)
+	}
+	return strings.Compare(a, b)
 }
 
 func forgeBuildList(ctx context.Context, mc string) ([]forgeBuild, error) {
