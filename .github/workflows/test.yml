@@ -1,10 +1,29 @@
 name: Test
 
 # 在真正的 Windows 上跑 Go 测试（云端开发时只能借 wine 跑）。前端交互测试见 tools/ui-dev。
+#
+# 只改了文档、官网、介绍页的推送不跑（paths-ignore：一次推送里改的文件全都在这几处才跳过）。这几处不进程序，
+# 三个任务都读不到它们。清单里只放确定无关的：tools/ 里有 Go 包（go vet、go test 管得到），不在里面。
+# 这样的提交上就没有这个工作流的运行；在它上面打标签发版时，发版工作流查不到结果，会自己跑一遍测试（见 release.yml）。
+# 推送和 PR 两处的清单要改就一起改。
 on:
   push:
     branches: ["**"]
+    paths-ignore:
+      - "docs/**"
+      - "website/**"
+      - "site/**"
+      - "design-system/**"
+      - "README.md"
+      - "README_EN.md"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "website/**"
+      - "site/**"
+      - "design-system/**"
+      - "README.md"
+      - "README_EN.md"
   workflow_dispatch:
 
 jobs:

@@ -3,9 +3,13 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # 手动跑一遍是演习：照样查测试结果、编译、算校验值，但不发布（最后 Release 那一步只在推标签时做）。
+  # 改了这个文件以后用它验一遍，免得下次打标签的时候才发现写错了。
+  workflow_dispatch:
 
 permissions:
   contents: write
+  actions: read # 「查 Test 工作流的结果」那一步要读工作流的运行记录
 
 jobs:
   build:
@@ -18,7 +22,18 @@ jobs:
           # check-latest：每次都取 1.27 最新的补丁版。不开的话运行机缓存里有 1.27.x 就直接用，可能比最新的早几个补丁。
           go-version: "1.27"
           check-latest: true
+      # 同一个提交上 Test 工作流（test.yml）的 Windows 任务已经把整套 Go 测试跑过、并且过了，这里就不再跑一遍：
+      # 同样的测试跑两遍，只是多一次被偶发用例挡住的机会（2026-12-06 发 v3.3.1 时连挡了五次）。
+      # 只有「查到了这个提交的运行、跑完了、过了」才不跑；查不到、等不到它跑完、没过、查的时候出错，都照旧在下一步跑。
+      # 认的只是 Windows 那个任务（和以前这里自己跑的是同一套），macOS 和内嵌 jar 两个任务不挡发版，和以前一样。
+      - name: 查 Test 工作流的结果
+        id: gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/test-gate.sh
       - name: Test
+        if: steps.gate.outputs.tested != 'true'
         run: go test ./...
       - name: Build
         run: go build -trimpath -ldflags="-s -w -H windowsgui" -o MineDeck.exe ./cmd/minedeck
@@ -41,6 +56,8 @@ jobs:
           $p = "docs/releases/${{ github.ref_name }}.md"
           if (Test-Path $p) { "path=$p" >> $env:GITHUB_OUTPUT }
       - name: Release
+        # 只有推标签才发布；手动演习（workflow_dispatch，哪怕选的是某个标签）到这里为止，不会重发、不会盖掉已经发出去的附件
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
           files: |
