@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -863,26 +864,30 @@ func (w *installerNet) line(s string) string {
 
 // locateLaunchTarget 在安装完成的目录中定位启动方式。
 func locateLaunchTarget(dir string, core mcsrc.Core, ctx context.Context, mc string) (string, error) {
+	// 模式只用在 dir 里面那一段（fs.Glob 返回斜杠分隔的相对路径）：整条路径进了模式，存放位置或服务器文件夹名里的方括号
+	// （「[1.20.1]机械动力」）会被当成通配符，装好了也一个都找不到。读不了的文件夹当作没有，照旧落到下面「未生成可识别的启动文件」
+	root := os.DirFS(dir)
 	// 现代 Forge / NeoForge：@参数文件
 	for _, pattern := range []string{
 		"libraries/net/minecraftforge/forge/*/win_args.txt",
 		"libraries/net/neoforged/neoforge/*/win_args.txt",
 	} {
-		if ms, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(pattern))); len(ms) > 0 {
-			rel, err := filepath.Rel(dir, ms[0])
-			if err != nil {
-				return "", err
-			}
-			return "args:" + filepath.ToSlash(rel), nil
+		ms, err := fs.Glob(root, pattern)
+		if err != nil {
+			return "", err
+		}
+		if len(ms) > 0 {
+			return "args:" + ms[0], nil
 		}
 	}
 	// 传统 Forge（<=1.16.5）：直接生成的 forge-*.jar
-	if ms, _ := filepath.Glob(filepath.Join(dir, "forge-*.jar")); len(ms) > 0 {
-		for _, m := range ms {
-			base := filepath.Base(m)
-			if !strings.Contains(base, "installer") {
-				return "jar:" + base, nil
-			}
+	ms, err := fs.Glob(root, "forge-*.jar")
+	if err != nil {
+		return "", err
+	}
+	for _, base := range ms {
+		if !strings.Contains(base, "installer") {
+			return "jar:" + base, nil
 		}
 	}
 	if savedLog := preserveInstallerLog(dir, ""); savedLog != "" {

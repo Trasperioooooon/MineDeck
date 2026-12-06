@@ -370,12 +370,16 @@ func runExport(ctx context.Context, t *tasks.Task, i *inst.Instance, full bool, 
 				add(filepath.ToSlash(rel), p, st, nil)
 			}
 		}
-		ms, _ := filepath.Glob(filepath.Join(i.Dir, "minecraft_server*.jar"))
-		for _, p := range ms {
+		// 模式只用在服务器文件夹里面：整条路径进了模式，文件夹名里的方括号（「[1.20.1]机械动力」）会被当成通配符，一个也找不到。
+		// 读不了的当作没有（同上面这几个文件）；报错只会是模式写坏了
+		ms, err := fs.Glob(os.DirFS(i.Dir), "minecraft_server*.jar")
+		if err != nil {
+			return "", err
+		}
+		for _, r := range ms {
+			p := filepath.Join(i.Dir, r)
 			if st, err := os.Stat(p); err == nil && !st.IsDir() {
-				if r, err := filepath.Rel(i.Dir, p); err == nil {
-					add(r, p, st, nil)
-				}
+				add(r, p, st, nil)
 			}
 		}
 		if err := walk("libraries", nil, nil); err != nil {
