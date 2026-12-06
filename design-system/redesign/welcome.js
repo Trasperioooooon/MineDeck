@@ -84,6 +84,18 @@
   const PATH_TIP = "每台服务器独立占用一个子文件夹。如需存放至 D 盘等大容量分区，可在底部导航「设置 → 存储位置」中更改。";
   // 保存失败时「详情」里的原文：编的（程序里是后端写 config.json 时报的错）；写在 exe 旁边
   const RAW = () => `open ${withSep(exeDir())}config.json: Access is denied.`;
+  // ---- config.json 读不出来（12-06 加，&cfgbroken=1|nokeep）：程序照默认设置运行（所以没同意过协议、又出了这一页），原文件另存在旁边。
+  //      在「下载源 ｜ 服务器存放文件夹」那两格下面一行说一句（同搬家那张框下那行：警告图标、提醒色、一行），怎么用回原来的设置、备份份数进悬停。
+  //      首页提示胶囊浮层里那一条用的是同样的两段字（home.html 的 CFGB）。另存成的文件名是编的（程序里是「config.json.broken-年月日-时分秒」）
+  const CFGB = {
+    head: `<span class="mono">config.json</span> 无法读取，本次按默认设置运行`,
+    kept: { s: `原设置已另存为 <span class="mono">config.json.broken-20261206-153012</span>`,
+      tip: "如需用回原设置，请先关闭 MineDeck，将另存的文件修正后重命名为 config.json。在此之前，接管的服务器和其他存放位置中的服务器不会显示。\n"
+        + "按默认设置运行期间，备份保留份数为默认值（手动 10 份、定时 24 份），下次备份时将删除超出的旧备份。" },
+    nokeep: { s: "原文件未能另存，下次保存设置时将被覆盖",
+      tip: "如需保留原设置，请先关闭 MineDeck，自行复制一份 config.json。\n"
+        + "按默认设置运行期间，备份保留份数为默认值（手动 10 份、定时 24 份），下次备份时将删除超出的旧备份。" },
+  };
 
   // ---- 状态 ----
   const S = {
@@ -97,6 +109,8 @@
     loc: LOCS[QS.get("loc")] ? QS.get("loc") : "",
     dd: DDS[QS.get("dd")] ? QS.get("dd") : "",
     move: false, moving: false, pick: -1,
+    // 12-06 加：config.json 读不出来（kept 另存了，nokeep 没能另存）
+    cfg: QS.get("cfgbroken") === "nokeep" ? "nokeep" : QS.get("cfgbroken") ? "kept" : "",
   };
   const wantMove = () => !!S.loc && !S.old;
   const dest = () => (S.pick >= 0 ? PICKS[S.pick] : S.dd ? DEST_C : DEST_D);
@@ -137,6 +151,7 @@
     + `<div class="wl-f"><div class="wl-lb"><span title="${esc(SRC_TIP)}">下载源</span></div>${segHTML()}</div>`
     + `<div class="wl-f" title="${esc(PATH_TIP)}"><div class="wl-lb"><span>服务器存放文件夹</span></div>`
     + `<div class="wl-pb"><i data-ic="folder"></i><span class="wl-pt"><span class="hd">${esc(PATH().hd)}</span><span class="tl">${esc(PATH().tl)}</span></span></div></div>`
+    + (S.cfg ? `<div class="wl-nt warn wl-cfg" title="${esc(CFGB[S.cfg].tip)}"><i data-ic="warn"></i><span>${CFGB.head}；${CFGB[S.cfg].s}</span></div>` : "")
     + `</div>`;
   const agreeHTML = () => `<div class="wl-agree${S.agree ? " on" : ""}" role="switch" tabindex="0" aria-checked="${S.agree}">`
     + `<span class="wl-sw"></span><span class="wl-at">${AGREE}</span><span class="wl-msg">请先同意上述协议</span></div>`;
@@ -336,7 +351,7 @@
   // 落到哪：新用户空首页，老用户有服务器的首页；enter=1 让首页的胶囊从下面浮上来。主题、配色这几个参数跟着带过去
   const homeURL = () => {
     const q = new URLSearchParams();
-    ["theme", "scheme", "accent", "corner"].forEach(k => { if (QS.get(k)) q.set(k, QS.get(k)); });
+    ["theme", "scheme", "accent", "corner", "cfgbroken"].forEach(k => { if (QS.get(k)) q.set(k, QS.get(k)); }); // config.json 读不出来的，首页胶囊里接着提示
     if (!S.old) q.set("empty", "1");
     q.set("enter", "1");
     return "home.html?" + q;
@@ -477,7 +492,9 @@
     $("#sk2").innerHTML = `<b title="MineDeck.exe 放在哪；放在不合适的地方时，同意以后多一张「建议将 MineDeck 移至专门的文件夹」（老用户不出）">位置</b>${link("loc", null, "合适", !S.loc)}`
       + LOCN.map(([v, l]) => link("loc", v, l, S.loc === v)).join("") + `<i></i>`
       + `<b title="默认移到 D:\\MineDeck；D 盘没有、不是本机硬盘、空间不够时默认 C:\\MineDeck">D 盘</b>${link("dd", null, "正常", !S.dd)}${link("dd", "none", "没有", S.dd === "none")}`
-      + `${link("dd", "usb", "移动盘", S.dd === "usb")}${link("dd", "low", "空间不足", S.dd === "low")}`;
+      + `${link("dd", "usb", "移动盘", S.dd === "usb")}${link("dd", "low", "空间不足", S.dd === "low")}<i></i>`
+      + `<b title="config.json 读不出来时程序照默认设置运行（所以又出了这一页），原文件另存在旁边；下载源和存放文件夹下面一行说一句，进首页后胶囊里也有一条">config.json</b>`
+      + `${link("cfgbroken", null, "正常", !S.cfg)}${link("cfgbroken", "1", "读不出来", S.cfg === "kept")}${link("cfgbroken", "nokeep", "没能另存", S.cfg === "nokeep")}`;
   }
 
   KIT_READY.then(() => {
