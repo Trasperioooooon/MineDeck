@@ -6,7 +6,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+
+	"minedeck/internal/linkmode"
 )
 
 // 别人给的文件（交接包、整合包的覆盖目录）落进实例目录之前要过的两道关：
@@ -61,14 +64,72 @@ func IsControlFile(rel string) bool {
 }
 
 // ScrubControlFiles 把 dir 里的控制文件和控制目录删掉（不存在就算了）。交接包解包之后、收尾之前调：
-// 解包时已经按名字跳过了一遍，这里按磁盘上的实际情况再清一遍——名字怎么比由 Windows 自己定，
-// 包里不管用大小写还是别的别名写法，都落不下这几样。只能对刚建出来、还没登记的目录用。
+// 解包时已经按名字跳过了一遍，这里按磁盘上的实际情况再清一遍——Windows 上由系统自己处理大小写与 8.3 短名别名，
+// 非 Windows（尤其区分大小写的 Linux）额外按目录项大小写无关地清掉 controlRoot 与 controlDirs，
+// 确保大小写不同的控制文件（如 RUN.bat、Instance.JSON）不会落进目录并混入跨平台交接包；
+// 全程校验非符号链接/目录联接，绝不跟随链接删到目录外。只能对刚建出来、还没登记的目录用。
 func ScrubControlFiles(dir string) {
 	for name := range controlRoot {
 		_ = os.Remove(filepath.Join(dir, name))
 	}
 	for _, d := range controlDirs {
 		_ = os.RemoveAll(filepath.Join(dir, filepath.FromSlash(d)))
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	scrubControlCaseInsensitive(dir)
+}
+
+func scrubControlCaseInsensitive(dir string) {
+	st, err := os.Lstat(dir)
+	if err != nil || !linkmode.IsPlainDirInfo(st) {
+		return
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		name := e.Name()
+		if controlRoot[strings.ToLower(name)] {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
+	for _, d := range controlDirs {
+		segs := strings.Split(strings.TrimSuffix(d, "/"), "/")
+		scrubControlPath(dir, segs)
+	}
+}
+
+func scrubControlPath(dir string, segs []string) {
+	if len(segs) == 0 {
+		return
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	target := segs[0]
+	for _, e := range ents {
+		if !strings.EqualFold(e.Name(), target) {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		if len(segs) == 1 {
+			if linkmode.IsPlainDirEntry(e) {
+				_ = os.RemoveAll(p)
+			} else {
+				_ = os.Remove(p)
+			}
+			continue
+		}
+		// 中间目录只跟随真实文件夹，绝不穿过符号链接/目录联接往外删
+		if linkmode.IsPlainDirEntry(e) {
+			if info, err := os.Lstat(p); err == nil && linkmode.IsPlainDirInfo(info) {
+				scrubControlPath(p, segs[1:])
+			}
+		}
 	}
 }
 

@@ -171,6 +171,41 @@ func TestScrubControl(t *testing.T) {
 	}
 }
 
+// TestScrubControlSymlinkSafetyAndMarkerKept ScrubControlFiles 绝不跟随符号链接往目录外删，且保留 .minedeck-creating 创建记号。
+func TestScrubControlSymlinkSafetyAndMarkerKept(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		return // Windows 上非管理员建符号链接常无权限，Linux/Mac 必测
+	}
+	outside := t.TempDir()
+	keep := filepath.Join(outside, "minedeck", "secret.txt")
+	writeFile(t, keep, "do-not-delete")
+	keepFile := filepath.Join(outside, "keep.txt")
+	writeFile(t, keepFile, "stay")
+
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, inst.CreatingMarker), "half\n")
+	if err := os.Symlink(outside, filepath.Join(dir, "Config")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(keepFile, filepath.Join(dir, "Instance.JSON")); err != nil {
+		t.Fatal(err)
+	}
+	inst.ScrubControlFiles(dir)
+
+	if _, err := os.Lstat(filepath.Join(dir, inst.CreatingMarker)); err != nil {
+		t.Errorf("ScrubControlFiles 不该删掉 %s：%v", inst.CreatingMarker, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "Instance.JSON")); !os.IsNotExist(err) {
+		t.Errorf("顶层控制文件名符号链接本身应被移除：%v", err)
+	}
+	if b, err := os.ReadFile(keepFile); err != nil || string(b) != "stay" {
+		t.Errorf("符号链接指向的外部文件绝不能受影响：%v %q", err, b)
+	}
+	if b, err := os.ReadFile(keep); err != nil || string(b) != "do-not-delete" {
+		t.Errorf("绝对不能顺着 Config 符号链接删掉外部 minedeck 目录：%v %q", err, b)
+	}
+}
+
 // TestExtractSlimKeepsCore 瘦身模式：服务端核心是导入时刚下载、校验过的，包里的东西顶不掉它，也不能预先埋在它的地盘上。
 func TestExtractSlimKeepsCore(t *testing.T) {
 	pack := rawPack(t, "", [][2]string{

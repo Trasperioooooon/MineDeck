@@ -160,14 +160,14 @@ func (j *Journal) validate() error {
 	}
 	world := map[string]bool{}
 	for _, n := range worldDirNames(j.LevelName) {
-		world[strings.ToLower(n)] = true
+		world[foldWorldRel(n)] = true
 	}
-	tx := strings.ToLower(txRel(j.ID)) + "/"
+	tx := foldWorldRel(txRel(j.ID)) + "/"
 	ok := func(p string, wantWorld bool) bool {
 		if p == "" || !filepath.IsLocal(filepath.FromSlash(p)) || path.Clean(p) != p {
 			return false
 		}
-		low := strings.ToLower(p)
+		low := foldWorldRel(p)
 		if wantWorld {
 			return world[low]
 		}
@@ -500,7 +500,7 @@ func stageIsOurs(stage string, j *Journal) bool {
 		if err != nil || id == "" || id != j.NewDirIDs[strings.ToLower(n)] {
 			return false
 		}
-		roots = append(roots, strings.ToLower(filepath.ToSlash(n)))
+		roots = append(roots, foldWorldRel(filepath.ToSlash(n)))
 	}
 	// A missing overworld does not make sibling dimensions or unrelated files an
 	// empty shell. Only descendants of verified directory objects may be deleted.
@@ -518,7 +518,7 @@ func stageIsOurs(stage string, j *Journal) bool {
 		if err != nil {
 			return err
 		}
-		rel = strings.ToLower(filepath.ToSlash(rel))
+		rel = foldWorldRel(filepath.ToSlash(rel))
 		for _, root := range roots {
 			if rel == root || strings.HasPrefix(rel, root+"/") || d.IsDir() && strings.HasPrefix(root, rel+"/") {
 				return nil
@@ -729,7 +729,7 @@ func arrived(dir string, s Step, out []Step) (bool, error) {
 		return false, err // 还在原处：没移动过
 	}
 	for _, o := range out {
-		if !strings.EqualFold(o.From, s.To) {
+		if foldWorldRel(o.From) != foldWorldRel(s.To) {
 			continue
 		}
 		if there, err := present(filepath.Join(dir, filepath.FromSlash(o.To))); err != nil || !there {

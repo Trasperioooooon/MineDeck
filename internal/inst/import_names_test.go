@@ -126,9 +126,14 @@ func TestModpackImportListsCaseConflictsAndSkipped(t *testing.T) {
 			t.Errorf("第 %d 组：%q，应为 %q", k+1, w.Items[k].Name, want)
 		}
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
 		if b := mustRead(t, filepath.Join(dir, "config", "X.toml")); b != "覆盖的" {
 			t.Errorf("留下的内容应和结果里说的一样，是覆盖文件夹里那份：%q", b)
+		}
+		if runtime.GOOS == "linux" {
+			if _, err := os.Stat(filepath.Join(dir, "CONFIG")); !os.IsNotExist(err) {
+				t.Errorf("Linux 上覆盖目录应沿用已下载文件的目录大小写，不另留 CONFIG 目录：%v", err)
+			}
 		}
 	}
 
@@ -236,6 +241,35 @@ func TestModpackImportFailureDropsResultWarnings(t *testing.T) {
 	for _, w := range sn.Warnings {
 		if w.Kind == "import-case" || w.Kind == "import-skipped" {
 			t.Fatalf("失败以后不该留着这条结果：%+v", w)
+		}
+	}
+}
+
+// 覆盖目录里有跨目录大小写不同的写入（先 config/sub1/a.txt 再 CONFIG/sub2/b.txt）：
+// Linux 上同样沿用先落盘的目录大小写写进同一套目录树，并保持与 Windows/Mac 一致的合并结果。
+func TestOverrideSinkMergesParentDirCaseAcrossWrites(t *testing.T) {
+	z := zipOrdered(t, [][2]string{
+		{"overrides/config/sub1/a.txt", "a1"},
+		{"server-overrides/CONFIG/sub2/b.txt", "b1"},
+		{"server-overrides/CONFIG/sub1/A.TXT", "a2"},
+	})
+	dir := t.TempDir()
+	sink := newOverrideSink(dir)
+	if err := modpack.ExtractOverrides(&modpack.Pack{ZipPath: z, OverrideDirs: []string{"overrides", "server-overrides"}}, dir, sink.write); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRead(t, filepath.Join(dir, "config", "sub1", "a.txt")); got != "a2" {
+		t.Errorf("跨层只差大小写应以后写的为准：%q", got)
+	}
+	if got := mustRead(t, filepath.Join(dir, "config", "sub2", "b.txt")); got != "b1" {
+		t.Errorf("跨层同目录大小写不同的另一个文件应落入 config/sub2：%q", got)
+	}
+	if runtime.GOOS == "linux" {
+		if ents := dirNames(t, dir); !slices.Equal(ents, []string{"config"}) {
+			t.Errorf("Linux 上不应额外生成 CONFIG 目录：%q", ents)
+		}
+		if ents := dirNames(t, filepath.Join(dir, "config", "sub1")); !slices.Equal(ents, []string{"a.txt"}) {
+			t.Errorf("Linux 上 sub1 里只应留下一份 a.txt：%q", ents)
 		}
 	}
 }
