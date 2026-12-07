@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -29,7 +30,7 @@ func (s *Server) mcpRoutes(mux *http.ServeMux) {
 // handleMCPEvents SSE：先推一份等确认的外部 AI 提案 {"type":"pending","items":[…]}，之后每次有变化（新提案、处理完、过期、
 // 关掉 MCP）再推一份完整的。只给本机：外部 AI 的提案只能在主机上处理。
 func (s *Server) handleMCPEvents(w http.ResponseWriter, r *http.Request) {
-	if !callerOf(r).Local {
+	if !callerOfStream(r).Local {
 		writeErr(w, http.StatusForbidden, fmt.Errorf("外部 AI（MCP）的请求只能在运行 MineDeck 的那台电脑上处理"))
 		return
 	}
@@ -40,6 +41,11 @@ func (s *Server) handleMCPEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	ch, cancel := s.mcp.Subscribe()
 	defer cancel()
+
+	sseCtx, sseCancel := context.WithCancel(r.Context())
+	defer sseCancel()
+	unregSSE := sessions.RegisterSSE("", true, sseCancel)
+	defer unregSSE()
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -54,11 +60,11 @@ func (s *Server) handleMCPEvents(w http.ResponseWriter, r *http.Request) {
 	if !send() {
 		return
 	}
-	heartbeat := time.NewTicker(15 * time.Second)
+	heartbeat := time.NewTicker(20 * time.Second)
 	defer heartbeat.Stop()
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-sseCtx.Done():
 			return
 		case <-ch:
 			if !send() {

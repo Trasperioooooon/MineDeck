@@ -48,7 +48,7 @@ func asciiFallbackFilename(name string) string {
 
 // handleBackupDownload 浏览器直接下载指定备份文件（本机与局域网会话均可用，B4-08）。
 func (s *Server) handleBackupDownload(w http.ResponseWriter, r *http.Request) {
-	if err := s.ops.Check(callerOf(r), "instance.backups.list"); err != nil {
+	if err := s.ops.Check(callerOfStream(r), "instance.backups.list"); err != nil {
 		writeErr(w, ops.CodeOf(err), err)
 		return
 	}

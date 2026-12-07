@@ -1,0 +1,825 @@
+package main
+
+import (
+	"bufio"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"minedeck/internal/app"
+	"minedeck/internal/atomicfile"
+	"minedeck/internal/web"
+)
+
+const listenRuntimeFilename = "listen.json"
+
+type listenRuntime struct {
+	PID       int  `json:"pid"`
+	Port      int  `json:"port"`
+	LocalPort int  `json:"localPort,omitempty"`
+	HTTPS     bool `json:"https,omitempty"`
+}
+
+func writeListenRuntime(port, localPort int, isHTTPS bool) {
+	d, err := app.EnsureDataDir()
+	if err != nil {
+		return
+	}
+	b, _ := json.MarshalIndent(listenRuntime{
+		PID:       os.Getpid(),
+		Port:      port,
+		LocalPort: localPort,
+		HTTPS:     isHTTPS,
+	}, "", "  ")
+	_ = atomicfile.Write(filepath.Join(d, listenRuntimeFilename), b, 0o600)
+}
+
+func removeListenRuntime() {
+	if app.Base == "" {
+		return
+	}
+	_ = os.Remove(filepath.Join(app.DataDir(), listenRuntimeFilename))
+}
+
+func readListenRuntime(dataDir string) (listenRuntime, bool) {
+	b, err := os.ReadFile(filepath.Join(dataDir, "data", listenRuntimeFilename))
+	if err != nil {
+		return listenRuntime{}, false
+	}
+	var rt listenRuntime
+	if json.Unmarshal(b, &rt) != nil || rt.Port <= 0 {
+		return listenRuntime{}, false
+	}
+	return rt, true
+}
+
+// maybeRunSubcommand 识别 setup / passwd / auth-unban / url / token-reset / tls-regen / config 子命令。
+func maybeRunSubcommand(args []string) (handled bool, code int) {
+	var globalDataDir string
+	subIdx := -1
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "-datadir" || a == "--datadir" {
+			if i+1 < len(args) {
+				globalDataDir = args[i+1]
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-datadir=") {
+			globalDataDir = strings.TrimPrefix(a, "-datadir=")
+			continue
+		}
+		if strings.HasPrefix(a, "--datadir=") {
+			globalDataDir = strings.TrimPrefix(a, "--datadir=")
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			return false, 0
+		}
+		subIdx = i
+		break
+	}
+	if subIdx < 0 {
+		return false, 0
+	}
+	cmd := args[subIdx]
+	rest := args[subIdx+1:]
+	switch cmd {
+	case "setup":
+		return true, exitOnErr(runSetupCmd(globalDataDir, rest))
+	case "passwd":
+		return true, exitOnErr(runPasswdCmd(globalDataDir, rest))
+	case "auth-unban":
+		return true, exitOnErr(runAuthUnbanCmd(globalDataDir, rest))
+	case "url":
+		return true, exitOnErr(runURLCmd(globalDataDir, rest))
+	case "token-reset":
+		return true, exitOnErr(runTokenResetCmd(globalDataDir, rest))
+	case "tls-regen":
+		return true, exitOnErr(runTLSRegenCmd(globalDataDir, rest))
+	case "config":
+		return true, exitOnErr(runConfigCmd(globalDataDir, rest))
+	default:
+		return false, 0
+	}
+}
+
+// parseInterspersedFlags 支持位置参数与旗标混排（例如 `minedeck auth-unban all --datadir /dir`），
+// 并在遇到 `--` 时停止旗标解析。
+func parseInterspersedFlags(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	rest := args
+	for len(rest) > 0 {
+		if rest[0] == "--" {
+			pos = append(pos, rest[1:]...)
+			break
+		}
+		if err := fs.Parse(rest); err != nil {
+			return nil, err
+		}
+		rem := fs.Args()
+		if len(rem) == 0 {
+			break
+		}
+		consumed := len(rest) - len(rem)
+		if consumed > 0 && rest[consumed-1] == "--" {
+			pos = append(pos, rem...)
+			break
+		}
+		pos = append(pos, rem[0])
+		rest = rem[1:]
+	}
+	return pos, nil
+}
+
+func exitOnErr(err error) int {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "错误：", err)
+		return 1
+	}
+	return 0
+}
+
+func rejectPlainPasswordFlag(args []string) error {
+	for _, a := range args {
+		if a == "-password" || a == "--password" || strings.HasPrefix(a, "-password=") || strings.HasPrefix(a, "--password=") {
+			return errors.New("禁止通过命令行明文参数传递密码，请改用终端无回显交互输入或 --password-stdin")
+		}
+	}
+	return nil
+}
+
+func resolveDataDirForCLI(dirFlag string) (string, error) {
+	if strings.TrimSpace(dirFlag) != "" {
+		app.SetDataDir(dirFlag)
+	}
+	return app.ResolveDataDir()
+}
+
+// runSingleWriter 执行跨进程「单写者」路由：
+// 持有 .minedeck.lock 说明后台主服务未在跑，直接在锁内以 0600 原子写盘；
+// 锁被占用则通过 0600 local.sock 调主服务内存锁原子更新。
+func runSingleWriter(dataDir string, ifRunning func() error, ifStopped func() error) error {
+	rel, acquired, err := probeSingleWriter(dataDir)
+	if err != nil {
+		return fmt.Errorf("检查数据目录锁失败：%w", err)
+	}
+	if acquired {
+		defer rel()
+		if err := app.Init(); err != nil {
+			return err
+		}
+		app.SetStorageReady(true)
+		if err := app.EnsureDirs(); err != nil {
+			return err
+		}
+		if _, err := app.EnsureDataDir(); err != nil {
+			return err
+		}
+		if runtime.GOOS != "windows" {
+			_ = os.MkdirAll(filepath.Join(dataDir, "imports"), 0o750)
+			_ = os.Chmod(filepath.Join(dataDir, "imports"), 0o750)
+		}
+		return ifStopped()
+	}
+	return ifRunning()
+}
+
+func readValidatedPassword(passwordStdin bool) (string, error) {
+	var pw string
+	if passwordStdin {
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, 4096))
+		if err != nil {
+			return "", err
+		}
+		pw = strings.TrimRight(string(raw), "\r\n")
+	} else {
+		p1, err := readPasswordNoEcho("请输入访问密码（至少 12 位）：")
+		if err != nil {
+			return "", err
+		}
+		p2, err := readPasswordNoEcho("请再次输入密码确认：")
+		if err != nil {
+			return "", err
+		}
+		if p1 != p2 {
+			return "", errors.New("两次输入的密码不一致")
+		}
+		pw = p1
+	}
+	if err := app.ValidateAccessPassword(pw); err != nil {
+		return "", err
+	}
+	return pw, nil
+}
+
+func splitCommaList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func runSetupCmd(globalDir string, args []string) error {
+	if err := rejectPlainPasswordFlag(args); err != nil {
+		return err
+	}
+	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
+	dirFlag := fs.String("datadir", globalDir, "数据目录")
+	acceptTOS := fs.Bool("accept-tos", false, "同意《用户服务协议与免责声明》")
+	passwordStdin := fs.Bool("password-stdin", false, "从标准输入读取密码")
+	modeFlag := fs.String("mode", "", "监听模式：local | lan | public")
+	localPortFlag := fs.Int("local-port", app.DefaultLocalPort, "回环反代分口时的本机管理端口")
+	httpsFlag := fs.Bool("https", false, "为 lan/public 自动生成本地自签 HTTPS 证书")
+	hostFlag := fs.String("host", "", "允许的访问地址或域名（逗号分隔，可含端口如 :8443）")
+	certFlag := fs.String("tls-cert", "", "自有 HTTPS 证书文件（PEM）")
+	keyFlag := fs.String("tls-key", "", "自有 HTTPS 私钥文件（PEM）")
+	proxiesFlag := fs.String("trusted-proxies", "", "受信任反向代理 IP/CIDR（逗号分隔）")
+	portFlag := fs.Int("port", app.DefaultWebPort, "主 Web 服务监听端口（用于生成默认 allowedHosts）")
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("setup 不接受额外位置参数：%s", strings.Join(pos, " "))
+	}
+
+	dataDir, err := resolveDataDirForCLI(*dirFlag)
+	if err != nil {
+		return err
+	}
+
+	reader := bufio.NewReader(os.Stdin)
+	if !*acceptTOS {
+		fmt.Println("MineDeck 是一个 Minecraft 服务器本地/远程管理工具。")
+		fmt.Println("使用即表示同意《用户服务协议与免责声明》（含服务器运行沙箱范围及数据目录隔离说明）。")
+		fmt.Print("是否同意以上协议并继续初始化？[y/N]: ")
+		ans, _ := reader.ReadString('\n')
+		ans = strings.ToLower(strings.TrimSpace(ans))
+		if ans != "y" && ans != "yes" {
+			return errors.New("未同意用户协议，已取消初始化")
+		}
+	}
+
+	mode := app.NormalizeListenMode(*modeFlag)
+	if mode == "" {
+		if *modeFlag != "" {
+			return fmt.Errorf("未知监听模式 %q（可选 local | lan | public）", *modeFlag)
+		}
+		if *passwordStdin {
+			mode = app.ListenModeLocal
+		} else {
+			fmt.Println("请选择远程监听模式：")
+			fmt.Println("  1) local  - 仅本机回环（SSH 隧道或同机反代）[默认]")
+			fmt.Println("  2) lan    - 局域网或私有组网直连")
+			fmt.Println("  3) public - 公网加密访问（必须启用 HTTPS 或 HTTPS 反代）")
+			fmt.Print("请输入选项 [1/2/3]（默认 1）：")
+			choice, _ := reader.ReadString('\n')
+			switch strings.TrimSpace(choice) {
+			case "2", "lan":
+				mode = app.ListenModeLAN
+			case "3", "public":
+				mode = app.ListenModePublic
+			default:
+				mode = app.ListenModeLocal
+			}
+		}
+	}
+
+	pw, err := readValidatedPassword(*passwordStdin)
+	if err != nil {
+		return err
+	}
+	hash, err := app.HashAccessPassword(pw)
+	if err != nil {
+		return err
+	}
+
+	hosts := splitCommaList(*hostFlag)
+	proxies := splitCommaList(*proxiesFlag)
+	certPath := strings.TrimSpace(*certFlag)
+	keyPath := strings.TrimSpace(*keyFlag)
+	if (certPath == "") != (keyPath == "") {
+		return errors.New("--tls-cert 与 --tls-key 必须同时提供")
+	}
+
+	wantSelfSigned := *httpsFlag
+	var fingerprint string
+
+	switch mode {
+	case app.ListenModePublic:
+		if certPath != "" {
+			if err := checkTLSKeyPerm(keyPath); err != nil {
+				return err
+			}
+			if _, err := tls.LoadX509KeyPair(certPath, keyPath); err != nil {
+				return fmt.Errorf("证书或私钥无法加载：%w", err)
+			}
+			if len(hosts) == 0 && !*passwordStdin {
+				fmt.Print("请输入公网访问域名或 IP（可含端口，多个以逗号分隔）：")
+				line, _ := reader.ReadString('\n')
+				hosts = splitCommaList(line)
+			}
+			if len(hosts) == 0 {
+				return errors.New("public 模式必须通过 --host 指定至少一个 allowedHosts 访问地址")
+			}
+		} else if len(proxies) > 0 {
+			if len(hosts) == 0 {
+				return errors.New("使用受信任反向代理开启 public 模式时必须同时通过 --host 配置 allowedHosts")
+			}
+		} else {
+			// 作者拍板选项二：无 Nginx 且无外部证书时自动生成本地自签名 HTTPS 证书（公网裸机 IP 开箱即用）
+			wantSelfSigned = true
+			if len(hosts) == 0 && !*passwordStdin {
+				fmt.Print("请输入服务器公网 IP 或域名（将写入证书 SAN 与允许 Host 列表）：")
+				line, _ := reader.ReadString('\n')
+				hosts = splitCommaList(line)
+			}
+			if len(hosts) == 0 {
+				return errors.New("请至少提供一项公网 IP 或域名（--host）以写入证书 SAN 与 allowedHosts")
+			}
+		}
+	case app.ListenModeLAN:
+		if !wantSelfSigned && certPath == "" && !*passwordStdin {
+			fmt.Print("局域网模式下是否生成本地自签 HTTPS 证书（适合校园网/公司共享内网）？[y/N]: ")
+			ans, _ := reader.ReadString('\n')
+			ans = strings.ToLower(strings.TrimSpace(ans))
+			if ans == "y" || ans == "yes" {
+				wantSelfSigned = true
+			}
+		}
+		if certPath != "" {
+			if err := checkTLSKeyPerm(keyPath); err != nil {
+				return err
+			}
+			if _, err := tls.LoadX509KeyPair(certPath, keyPath); err != nil {
+				return fmt.Errorf("证书或私钥无法加载：%w", err)
+			}
+		}
+	}
+
+	if wantSelfSigned && certPath == "" {
+		c, k, fp, _, err := generateSelfSignedCert(dataDir, hosts, mode == app.ListenModeLAN)
+		if err != nil {
+			return fmt.Errorf("生成自签名 HTTPS 证书失败：%w", err)
+		}
+		certPath, keyPath, fingerprint = c, k, fp
+	}
+
+	// 若用户填的地址未带端口且非反代直连非常规端口，为 allowedHosts 自动补齐当前端口（去重）
+	needPortInAllowed := len(proxies) == 0 && ((certPath != "" && *portFlag != 443) || (certPath == "" && *portFlag != 80))
+	allowed := web.MergeAllowedHosts(nil, hosts, *portFlag, needPortInAllowed)
+
+	if *localPortFlag < 1 || *localPortFlag > 65535 {
+		return fmt.Errorf("无效 --local-port：%d", *localPortFlag)
+	}
+
+	tosVersion := app.CurrentTosVersion
+	accept := true
+	onboarded := true
+	err = runSingleWriter(dataDir, func() error {
+		payload := map[string]any{
+			"listenMode":     mode,
+			"localPort":      *localPortFlag,
+			"tlsCertFile":    certPath,
+			"tlsKeyFile":     keyPath,
+			"trustedProxies": proxies,
+			"allowedHosts":   allowed,
+			"passwordHash":   hash,
+			"tosAccepted":    accept,
+			"tosVersion":     tosVersion,
+			"onboarded":      onboarded,
+		}
+		return callLocalSocket(dataDir, "/_local/config", payload, nil)
+	}, func() error {
+		if _, err := web.LoadOrCreateLocalToken(); err != nil {
+			return err
+		}
+		_, err := app.UpdateConfig(func(c *app.Config) error {
+			c.ListenMode = mode
+			c.ListenLAN = mode != app.ListenModeLocal
+			c.LocalPort = *localPortFlag
+			c.TLSCertFile = certPath
+			c.TLSKeyFile = keyPath
+			c.TrustedProxies = append([]string(nil), proxies...)
+			c.AllowedHosts = append([]string(nil), allowed...)
+			c.AccessPasswordHash = hash
+			c.TosAccepted = true
+			c.TosVersion = app.CurrentTosVersion
+			c.Onboarded = true
+			return nil
+		})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("初始化完成：监听模式 = %s，数据目录 = %s\n", mode, dataDir)
+	if fingerprint != "" {
+		fmt.Printf("已生成自签名 HTTPS 证书：%s\n", certPath)
+		fmt.Printf("证书 SHA-256 指纹（首次浏览器访问请核对）：\n  %s\n", fingerprint)
+	}
+	if len(hosts) > 0 {
+		scheme := "https"
+		if certPath == "" && len(proxies) == 0 && mode == app.ListenModeLAN {
+			scheme = "http"
+		}
+		displayHost := strings.TrimSpace(hosts[0])
+		defaultPort := 443
+		if scheme == "http" {
+			defaultPort = 80
+		}
+		if len(proxies) == 0 && !hasExplicitPort(displayHost) && *portFlag != defaultPort {
+			displayHost = web.FormatHostWithPort(displayHost, *portFlag)
+		} else if !hasExplicitPort(displayHost) && strings.Contains(displayHost, ":") && !strings.HasPrefix(displayHost, "[") {
+			displayHost = "[" + displayHost + "]"
+		}
+		fmt.Printf("访问地址：%s://%s\n", scheme, displayHost)
+	}
+	fmt.Println("可运行 `minedeck url` 获取本机管理入口地址。")
+	return nil
+}
+
+func hasExplicitPort(h string) bool {
+	return web.HasExplicitPort(h)
+}
+
+func runPasswdCmd(globalDir string, args []string) error {
+	if err := rejectPlainPasswordFlag(args); err != nil {
+		return err
+	}
+	fs := flag.NewFlagSet("passwd", flag.ContinueOnError)
+	dirFlag := fs.String("datadir", globalDir, "数据目录")
+	passwordStdin := fs.Bool("password-stdin", false, "从标准输入读取新密码")
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("passwd 不接受额外位置参数：%s", strings.Join(pos, " "))
+	}
+	dataDir, err := resolveDataDirForCLI(*dirFlag)
+	if err != nil {
+		return err
+	}
+	pw, err := readValidatedPassword(*passwordStdin)
+	if err != nil {
+		return err
+	}
+	hash, err := app.HashAccessPassword(pw)
+	if err != nil {
+		return err
+	}
+
+	err = runSingleWriter(dataDir, func() error {
+		return callLocalSocket(dataDir, "/_local/passwd", map[string]string{"passwordHash": hash}, nil)
+	}, func() error {
+		if _, err := app.UpdateConfig(func(c *app.Config) error {
+			c.AccessPasswordHash = hash
+			return nil
+		}); err != nil {
+			return err
+		}
+		return atomicfile.Write(filepath.Join(app.DataDir(), "sessions.json"), []byte("{\"version\":1,\"sessions\":[]}\n"), 0o600)
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Println("访问密码已更新，所有远程会话均已失效，登录封禁记录已清零。")
+	return nil
+}
+
+func runAuthUnbanCmd(globalDir string, args []string) error {
+	fs := flag.NewFlagSet("auth-unban", flag.ContinueOnError)
+	dirFlag := fs.String("datadir", globalDir, "数据目录")
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 1 {
+		return fmt.Errorf("auth-unban 最多接受 1 个目标参数（IP、CIDR 或 all），收到多余参数：%s", strings.Join(pos[1:], " "))
+	}
+	target := "all"
+	if len(pos) == 1 {
+		target = pos[0]
+	}
+	dataDir, err := resolveDataDirForCLI(*dirFlag)
+	if err != nil {
+		return err
+	}
+
+	var removed int
+	err = runSingleWriter(dataDir, func() error {
+		var res struct {
+			Data struct {
+				Removed int `json:"removed"`
+			} `json:"data"`
+		}
+		if err := callLocalSocket(dataDir, "/_local/auth-unban", map[string]string{"target": target}, &res); err != nil {
+			return err
+		}
+		removed = res.Data.Removed
+		return nil
+	}, func() error {
+		fmt.Println("主服务当前未在运行，内存中没有活跃封禁记录。")
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("已清除登录限制记录（target=%s, removed=%d）。\n", target, removed)
+	return nil
+}
+
+func runURLCmd(globalDir string, args []string) error {
+	fs := flag.NewFlagSet("url", flag.ContinueOnError)
+	dirFlag := fs.String("datadir", globalDir, "数据目录")
+	portFlag := fs.Int("port", 0, "覆盖显示端口")
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("url 不接受额外位置参数：%s", strings.Join(pos, " "))
+	}
+	dataDir, err := resolveDataDirForCLI(*dirFlag)
+	if err != nil {
+		return err
+	}
+	tok, err := web.ReadLocalTokenForCLI(dataDir)
+	if err != nil {
+		return fmt.Errorf("未能读取本机访问令牌（%w）；若服务未曾初始化，请先启动一次服务或运行 minedeck setup", err)
+	}
+
+	port := app.DefaultWebPort
+	scheme := "http"
+	if rt, ok := readListenRuntime(dataDir); ok {
+		if rt.LocalPort > 0 {
+			port = rt.LocalPort
+			scheme = "http"
+		} else {
+			port = rt.Port
+			if rt.HTTPS {
+				scheme = "https"
+			}
+		}
+	} else {
+		// 离线时读 config.json 推导默认端口
+		app.SetDataDir(dataDir)
+		_ = app.Init()
+		cfg := app.GetConfig()
+		if web.HasLoopbackProxy(cfg.TrustedProxies) {
+			port = cfg.EffectiveLocalPort()
+			scheme = "http"
+		} else if cfg.HasTLS() {
+			scheme = "https"
+		}
+	}
+	if *portFlag > 0 {
+		port = *portFlag
+	}
+	fmt.Printf("%s://127.0.0.1:%d/next/#token=%s\n", scheme, port, tok)
+	return nil
+}
+
+func runTokenResetCmd(globalDir string, args []string) error {
+	fs := flag.NewFlagSet("token-reset", flag.ContinueOnError)
+	dirFlag := fs.String("datadir", globalDir, "数据目录")
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("token-reset 不接受额外位置参数：%s", strings.Join(pos, " "))
+	}
+	dataDir, err := resolveDataDirForCLI(*dirFlag)
+	if err != nil {
+		return err
+	}
+	err = runSingleWriter(dataDir, func() error {
+		return callLocalSocket(dataDir, "/_local/token-reset", nil, nil)
+	}, func() error {
+		_, err := web.ResetLocalToken()
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Println("本机访问令牌已重置，旧本机连接已断开；请运行 `minedeck url` 查看新的管理地址。")
+	return nil
+}
+
+func runTLSRegenCmd(globalDir string, args []string) error {
+	fs := flag.NewFlagSet("tls-regen", flag.ContinueOnError)
+	dirFlag := fs.String("datadir", globalDir, "数据目录")
+	hostFlag := fs.String("host", "", "附加写入 SAN 与 allowedHosts 的 IP/域名（逗号分隔）")
+	lanFlag := fs.Bool("lan", false, "自动将本机当前非回环局域网/私网网卡 IP 写入证书 SAN")
+	portFlag := fs.Int("port", app.DefaultWebPort, "未写端口的 allowedHosts 补齐端口")
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("tls-regen 不接受额外位置参数：%s", strings.Join(pos, " "))
+	}
+	portExplicit := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "port" {
+			portExplicit = true
+		}
+	})
+	dataDir, err := resolveDataDirForCLI(*dirFlag)
+	if err != nil {
+		return err
+	}
+	port := *portFlag
+	if !portExplicit {
+		if rt, ok := readListenRuntime(dataDir); ok && rt.Port > 0 {
+			port = rt.Port
+		}
+	}
+
+	hosts := splitCommaList(*hostFlag)
+	var result web.RegenerateSelfSignedResult
+	err = runSingleWriter(dataDir, func() error {
+		payload := map[string]any{
+			"hosts": hosts,
+			"lan":   *lanFlag,
+			"port":  port,
+		}
+		var res struct {
+			Data web.RegenerateSelfSignedResult `json:"data"`
+		}
+		if err := callLocalSocket(dataDir, "/_local/tls-regen", payload, &res); err != nil {
+			return err
+		}
+		result = res.Data
+		return nil
+	}, func() error {
+		r, err := web.RegenerateSelfSignedTLS(dataDir, hosts, *lanFlag, port)
+		if err != nil {
+			return err
+		}
+		result = r
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("已重新生成自签名证书：%s\n", result.CertFile)
+	fmt.Printf("新证书 SHA-256 指纹：\n  %s\n", result.Fingerprint)
+	if result.HotReloaded {
+		fmt.Println("运行中的主服务已立即热加载新证书，无需重启。")
+	}
+	return nil
+}
+
+func runConfigCmd(globalDir string, args []string) error {
+	if err := rejectPlainPasswordFlag(args); err != nil {
+		return err
+	}
+	fs := flag.NewFlagSet("config", flag.ContinueOnError)
+	dirFlag := fs.String("datadir", globalDir, "数据目录")
+	allowLocalAI := fs.Bool("allow-local-ai-url", false, "Linux 服务模式下是否允许 AI 接口访问本机回环与 ollama 预设")
+	serversDir := fs.String("servers-dir", "", "自定义服务器实例根目录（空字符串恢复默认）")
+	backupsDir := fs.String("backups-dir", "", "自定义备份根目录（空字符串恢复默认）")
+	updateRepo := fs.String("update-repo", "", "软件更新 GitHub 仓库（如 owner/repo）")
+	listenMode := fs.String("listen-mode", "", "监听模式：local | lan | public")
+	localPort := fs.Int("local-port", app.DefaultLocalPort, "回环反代分口时的本机管理端口")
+	trustedProxies := fs.String("trusted-proxies", "", "受信任反向代理 IP/CIDR（逗号分隔）")
+	allowedHosts := fs.String("allowed-hosts", "", "允许访问的 Host 列表（逗号分隔）")
+
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("config 不接受额外位置参数：%s（布尔选项请写 --allow-local-ai-url=true 或 --allow-local-ai-url=false）", strings.Join(pos, " "))
+	}
+
+	visited := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) {
+		visited[f.Name] = true
+	})
+
+	payload := map[string]any{}
+	var changed []string
+	var normalizedMode string
+	var cleanedServersDir, cleanedBackupsDir, cleanedUpdateRepo string
+	var parsedProxies, parsedHosts []string
+
+	if visited["allow-local-ai-url"] {
+		payload["allowLocalAiUrl"] = *allowLocalAI
+		changed = append(changed, fmt.Sprintf("allowLocalAiUrl=%v", *allowLocalAI))
+	}
+	if visited["servers-dir"] {
+		cleanedServersDir = strings.TrimSpace(*serversDir)
+		if cleanedServersDir != "" {
+			cleanedServersDir = filepath.Clean(cleanedServersDir)
+		}
+		payload["serversDir"] = cleanedServersDir
+		changed = append(changed, fmt.Sprintf("serversDir=%q", cleanedServersDir))
+	}
+	if visited["backups-dir"] {
+		cleanedBackupsDir = strings.TrimSpace(*backupsDir)
+		if cleanedBackupsDir != "" {
+			cleanedBackupsDir = filepath.Clean(cleanedBackupsDir)
+		}
+		payload["backupsDir"] = cleanedBackupsDir
+		changed = append(changed, fmt.Sprintf("backupsDir=%q", cleanedBackupsDir))
+	}
+	if visited["update-repo"] {
+		cleanedUpdateRepo = strings.TrimSpace(*updateRepo)
+		payload["updateRepo"] = cleanedUpdateRepo
+		changed = append(changed, fmt.Sprintf("updateRepo=%q", cleanedUpdateRepo))
+	}
+	if visited["listen-mode"] {
+		normalizedMode = app.NormalizeListenMode(*listenMode)
+		if normalizedMode == "" {
+			return fmt.Errorf("未知监听模式 %q（可选 local | lan | public）", *listenMode)
+		}
+		payload["listenMode"] = normalizedMode
+		changed = append(changed, fmt.Sprintf("listenMode=%s", normalizedMode))
+	}
+	if visited["local-port"] {
+		if *localPort < 1 || *localPort > 65535 {
+			return fmt.Errorf("无效 --local-port：%d", *localPort)
+		}
+		payload["localPort"] = *localPort
+		changed = append(changed, fmt.Sprintf("localPort=%d", *localPort))
+	}
+	if visited["trusted-proxies"] {
+		parsedProxies = splitCommaList(*trustedProxies)
+		payload["trustedProxies"] = parsedProxies
+		changed = append(changed, fmt.Sprintf("trustedProxies=%v", parsedProxies))
+	}
+	if visited["allowed-hosts"] {
+		parsedHosts = splitCommaList(*allowedHosts)
+		payload["allowedHosts"] = parsedHosts
+		changed = append(changed, fmt.Sprintf("allowedHosts=%v", parsedHosts))
+	}
+
+	if len(payload) == 0 {
+		return errors.New("请至少指定一项要修改的配置（如 --allow-local-ai-url=true、--servers-dir、--backups-dir、--update-repo）")
+	}
+
+	dataDir, err := resolveDataDirForCLI(*dirFlag)
+	if err != nil {
+		return err
+	}
+
+	err = runSingleWriter(dataDir, func() error {
+		return callLocalSocket(dataDir, "/_local/config", payload, nil)
+	}, func() error {
+		_, err := app.UpdateConfig(func(c *app.Config) error {
+			if visited["allow-local-ai-url"] {
+				c.AllowLocalAIURL = *allowLocalAI
+			}
+			if visited["servers-dir"] {
+				c.ServersDir = cleanedServersDir
+			}
+			if visited["backups-dir"] {
+				c.BackupsDir = cleanedBackupsDir
+			}
+			if visited["update-repo"] {
+				c.UpdateRepo = cleanedUpdateRepo
+			}
+			if visited["listen-mode"] {
+				c.ListenMode = normalizedMode
+				c.ListenLAN = normalizedMode != app.ListenModeLocal
+			}
+			if visited["local-port"] {
+				c.LocalPort = *localPort
+			}
+			if visited["trusted-proxies"] {
+				c.TrustedProxies = append([]string(nil), parsedProxies...)
+			}
+			if visited["allowed-hosts"] {
+				c.AllowedHosts = append([]string(nil), parsedHosts...)
+			}
+			return nil
+		})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("配置已更新：%s\n", strings.Join(changed, ", "))
+	if runtime.GOOS != "windows" && ((visited["servers-dir"] && cleanedServersDir != "") || (visited["backups-dir"] && cleanedBackupsDir != "")) {
+		fmt.Println("提示：若服务运行在 systemd 沙箱中，请将新目录加入 ReadWritePaths drop-in 配置后重启服务。")
+	}
+	return nil
+}

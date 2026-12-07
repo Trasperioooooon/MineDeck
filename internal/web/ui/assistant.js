@@ -378,7 +378,7 @@ window.MDAssist = (() => {
 
   /* 订阅会话的事件：先来一份完整的会话，再来增量。断线时浏览器自己重连，重连后再给一份完整的 */
   function connect(id) {
-    const es = new EventSource(sp(id) + "/events?token=" + enc(TOKEN()));
+    const es = new EventSource(sp(id) + "/events");
     A.es = es;
     es.onmessage = e => {
       if (A.es !== es) return;

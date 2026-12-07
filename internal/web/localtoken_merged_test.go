@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -26,14 +27,26 @@ func TestCookieOnlyLoopbackIsNotLocalForWorldAndAI(t *testing.T) {
 	if cookie == nil {
 		t.Fatal("登录后没有发局域网会话 Cookie")
 	}
+	var lr struct {
+		Data struct {
+			CSRFToken string `json:"csrfToken"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &lr)
 	send := func(method, path, body string, withToken bool) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Host, req.RemoteAddr = "127.0.0.1", "127.0.0.1:52000"
 		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		if withToken {
 			req.Header.Set("X-Token", Token)
 		} else {
 			req.AddCookie(cookie)
+			if lr.Data.CSRFToken != "" {
+				req.Header.Set("X-CSRF-Token", lr.Data.CSRFToken)
+			}
 		}
 		rec := httptest.NewRecorder()
 		e.h.ServeHTTP(rec, req)

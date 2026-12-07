@@ -236,7 +236,7 @@ function normalize(path) {
   return "/" + segs.map(encodeSeg).join("/");
 }
 
-const hashPath = () => normalize(location.hash);
+const hashPath = () => normalize(String(location.hash || "").startsWith("#token=") ? "" : location.hash);
 
 // "/inst/:name/:tab"、"/toolbox/:tool?" 这样的写法 → 匹配函数（参数解码以后给）
 function compile(pattern) {

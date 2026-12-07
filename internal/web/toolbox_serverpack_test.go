@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"encoding/json"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -21,7 +22,18 @@ func TestToolboxServerPackRoutes(t *testing.T) {
 	if len(cookies) == 0 {
 		t.Fatal("登录没有下发 Cookie")
 	}
-	lan := []reqOpt{fromLAN, noToken, func(r *http.Request) { r.AddCookie(cookies[0]) }}
+	var lr struct {
+		Data struct {
+			CSRFToken string `json:"csrfToken"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(login.Body.Bytes(), &lr)
+	lan := []reqOpt{fromLAN, noToken, func(r *http.Request) {
+		r.AddCookie(cookies[0])
+		if lr.Data.CSRFToken != "" {
+			r.Header.Set("X-CSRF-Token", lr.Data.CSRFToken)
+		}
+	}}
 	sid := strings.Repeat("a", 24)
 	for _, c := range []struct{ path, body string }{
 		{"/api/toolbox/serverpack/analyze", `{"source":"file","path":"C:/pack.zip"}`},
@@ -47,6 +59,7 @@ func TestToolboxServerPackRoutes(t *testing.T) {
 	fw.Write([]byte("not a zip"))
 	mw.Close()
 	req := httptest.NewRequest(http.MethodPost, "/api/toolbox/serverpack/upload", &body)
+	req.Host = "192.168.1.5:27333"
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	for _, o := range lan {
 		o(req)

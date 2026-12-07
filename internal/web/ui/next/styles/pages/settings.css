@@ -2413,6 +2413,179 @@ html.sj-dragging * {
 .sr-note > span {
   cursor: default;
 }
+.sr.has-auth .sr-col {
+  overflow-y: auto;
+}
+.sr.has-auth .sr-qrw {
+  flex: none;
+  padding-bottom: var(--sp-8);
+}
+.sr-sec-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-block);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  background: var(--field);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.sr-sec-note .ico {
+  flex: none;
+}
+.sr-sec-note.is-ok {
+  background: var(--success-subtle);
+  color: var(--success-text);
+}
+.sr-sec-note.is-warn {
+  background: var(--warning-subtle);
+  color: var(--warning-text);
+  border-color: var(--line-warning);
+}
+.sr-subnote {
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--muted);
+}
+.sr-cur-in {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: var(--h-field);
+  min-width: 0;
+  padding: 0 var(--sp-12);
+  border-radius: var(--r-block);
+  cursor: text;
+  background: var(--field);
+  border: 1px solid var(--border);
+  transition: border-color var(--dur-state) var(--ease-std), box-shadow var(--dur-state) var(--ease-std);
+}
+.sr-cur-in:focus-within {
+  border-color: var(--line-focus);
+  box-shadow: var(--ring-focus);
+}
+.sr-cur-in.is-bad {
+  border-color: var(--line-danger);
+}
+.sr-cur-in.is-bad:focus-within {
+  box-shadow: var(--ring-danger);
+}
+.sr-cur-in input {
+  flex: 1;
+  min-width: 0;
+  height: var(--h-chip);
+  border: 0;
+  outline: 0;
+  padding: 0;
+  background: transparent;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--text);
+}
+.sr-cur-in input::placeholder {
+  color: var(--faint);
+  font-size: var(--fs-text);
+}
+.sr-cur-msg {
+  display: none;
+  flex: none;
+  font-size: var(--fs-small);
+  line-height: var(--lh-tight);
+  color: var(--danger-text);
+  white-space: nowrap;
+}
+.sr-cur-in.is-bad .sr-cur-msg:not(:empty) {
+  display: block;
+}
+.sr-out {
+  align-self: flex-start;
+  flex: none;
+}
+.sr-sec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+.sr-sec-hd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+.sr-sec-hd .sr-lb {
+  margin-right: auto;
+}
+.sr-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+.sr-empty {
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--field);
+  border: 1px solid var(--border);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--muted);
+}
+.sr-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--field);
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+.sr-item-m {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.sr-item-t {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+  color: var(--text);
+  min-width: 0;
+}
+.sr-item-t > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sr-item-s {
+  font-size: var(--fs-small);
+  line-height: var(--lh-tight);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sr-tag {
+  flex: none;
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-pill);
+  background: var(--success-subtle);
+  color: var(--success-text);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+}
+.sr-aud-ev.is-warn {
+  color: var(--warning-text);
+}
 
 
 /* ================= AI（可选）（.sai-*） ================= */

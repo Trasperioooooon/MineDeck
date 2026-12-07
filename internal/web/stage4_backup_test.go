@@ -128,6 +128,7 @@ func TestStage4BackupDownloadAndSaveAs(t *testing.T) {
 	reqSave.Host = "127.0.0.1"
 	reqSave.RemoteAddr = "127.0.0.1:52001"
 	reqSave.Header.Set("X-Token", Token)
+	reqSave.Header.Set("Content-Type", "application/json")
 	recSave := httptest.NewRecorder()
 	h.ServeHTTP(recSave, reqSave)
 	if recSave.Code != http.StatusOK {
@@ -149,6 +150,7 @@ func TestStage4BackupDownloadAndSaveAs(t *testing.T) {
 	reqCfg.Host = "127.0.0.1"
 	reqCfg.RemoteAddr = "127.0.0.1:52001"
 	reqCfg.Header.Set("X-Token", Token)
+	reqCfg.Header.Set("Content-Type", "application/json")
 	recCfg := httptest.NewRecorder()
 	h.ServeHTTP(recCfg, reqCfg)
 	if recCfg.Code != http.StatusOK {
@@ -158,12 +160,19 @@ func TestStage4BackupDownloadAndSaveAs(t *testing.T) {
 	reqLogin := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"password":"secret-lan-pass"}`))
 	reqLogin.Host = "192.168.1.5:27333"
 	reqLogin.RemoteAddr = "192.168.1.20:54321"
+	reqLogin.Header.Set("Content-Type", "application/json")
 	recLogin := httptest.NewRecorder()
 	h.ServeHTTP(recLogin, reqLogin)
 	if recLogin.Code != http.StatusOK {
 		t.Fatalf("局域网登录失败: %d %s", recLogin.Code, recLogin.Body)
 	}
 	cookies := recLogin.Result().Cookies()
+	var lr struct {
+		Data struct {
+			CSRFToken string `json:"csrfToken"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(recLogin.Body.Bytes(), &lr)
 
 	reqLanDL := httptest.NewRequest("GET", dlURL, nil)
 	reqLanDL.Host = "192.168.1.5:27333"
@@ -180,6 +189,10 @@ func TestStage4BackupDownloadAndSaveAs(t *testing.T) {
 	reqLanSave := httptest.NewRequest("POST", saveURL, strings.NewReader(`{"file":"`+file+`"}`))
 	reqLanSave.Host = "192.168.1.5:27333"
 	reqLanSave.RemoteAddr = "192.168.1.20:54321"
+	reqLanSave.Header.Set("Content-Type", "application/json")
+	if lr.Data.CSRFToken != "" {
+		reqLanSave.Header.Set("X-CSRF-Token", lr.Data.CSRFToken)
+	}
 	for _, c := range cookies {
 		reqLanSave.AddCookie(c)
 	}

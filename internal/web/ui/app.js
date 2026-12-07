@@ -1,21 +1,60 @@
 /* MineDeck 前端（无框架 SPA） */
 "use strict";
 
-/* ---------- Token 与 API ---------- */
+/* ---------- Token、CSRF 与 API ---------- */
 (function initToken() {
-  const p = new URLSearchParams(location.search);
-  const t = p.get("token");
-  if (t) {
-    localStorage.setItem("amh_token", t);
-    history.replaceState(null, "", location.pathname + (location.hash || "#/instances"));
+  let changed = false;
+  let nextHash = location.hash || "";
+  if (nextHash.startsWith("#token=")) {
+    const hp = new URLSearchParams(nextHash.slice(1));
+    const ht = hp.get("token");
+    if (ht) localStorage.setItem("amh_token", ht);
+    nextHash = "#/instances";
+    changed = true;
   }
+  const p = new URLSearchParams(location.search);
+  const qt = p.get("token");
+  if (qt) {
+    if (!localStorage.getItem("amh_token")) localStorage.setItem("amh_token", qt);
+    p.delete("token");
+    changed = true;
+  }
+  if (!changed) return;
+  const rest = String(p);
+  history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + (nextHash || "#/instances"));
 })();
 const TOKEN = () => localStorage.getItem("amh_token") || "";
+let CSRF_TOKEN = "";
+const AUTH_META = { supported: false, authMode: "", https: false, listenMode: "", headless: false, weakPassword: false, localPort: 0 };
+function syncLegacyAuth(obj) {
+  if (!obj || typeof obj !== "object") return;
+  if ("authMode" in obj) {
+    AUTH_META.supported = true;
+    AUTH_META.authMode = String(obj.authMode || "");
+    if (AUTH_META.authMode === "session") localStorage.removeItem("amh_token");
+  }
+  if ("csrfToken" in obj && typeof obj.csrfToken === "string") CSRF_TOKEN = obj.csrfToken.trim();
+  if ("https" in obj) AUTH_META.https = !!obj.https;
+  if ("listenMode" in obj) AUTH_META.listenMode = String(obj.listenMode || "");
+  if ("headless" in obj) AUTH_META.headless = !!obj.headless;
+  if ("weakPassword" in obj) AUTH_META.weakPassword = !!obj.weakPassword;
+  if ("localPort" in obj) AUTH_META.localPort = Number(obj.localPort) || 0;
+}
+function apiHeaders(method, withJsonCT, extra) {
+  const m = String(method || "GET").toUpperCase();
+  const h = {};
+  const t = TOKEN();
+  if (t) h["X-Token"] = t;
+  if (m !== "GET" && m !== "HEAD" && CSRF_TOKEN) h["X-CSRF-Token"] = CSRF_TOKEN;
+  if (withJsonCT) h["Content-Type"] = "application/json";
+  return Object.assign(h, extra || {});
+}
 
 async function api(path, opts = {}) {
+  const m = (opts.method || "GET").toUpperCase();
   const res = await fetch(path, {
-    method: opts.method || "GET",
-    headers: { "X-Token": TOKEN(), ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(opts.headers || {}) },
+    method: m,
+    headers: apiHeaders(m, !!opts.body, opts.headers),
     body: opts.body ? JSON.stringify(opts.body) : undefined,
     ...(opts.keepalive ? { keepalive: true } : {}), // 页面刷新或关掉时发的：页面没了也送得到（见工具箱草稿的 pagehide）
   });
@@ -23,6 +62,10 @@ async function api(path, opts = {}) {
   try { j = await res.json(); } catch { throw new Error(`服务异常 (HTTP ${res.status})`); }
   // needLogin 标记：让 boot() 区分「需要登录」与真正的后端故障
   if (res.status === 401) { showLogin(); throw Object.assign(new Error(j.error || "需要登录"), { needLogin: true }); }
+  if (j && typeof j === "object") {
+    syncLegacyAuth(j);
+    if (j.data && typeof j.data === "object") syncLegacyAuth(j.data);
+  }
   if (!j.ok) throw Object.assign(new Error(j.error || "未知错误"), { status: res.status, hint: j.hint, portBusy: j.portBusy }); // hint：后端另给的一句人话，见 errSummary
   return opts.full ? j : j.data;
 }
@@ -44,8 +87,15 @@ function showLogin() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password: d.querySelector("#login-pw").value }),
       });
-      const j = await res.json();
-      if (!j.ok) throw new Error(j.error || "登录失败");
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j || !j.ok) {
+        const ra = res.headers ? res.headers.get("Retry-After") : "";
+        throw new Error((j && (j.hint || j.error)) || (res.status === 429 && ra ? `尝试次数过多，请 ${ra} 秒后再试` : "登录失败"));
+      }
+      const data = j.data && typeof j.data === "object" ? j.data : null;
+      if (data) syncLegacyAuth(data);
+      const tok = j.token || (data && data.token) || "";
+      if (tok && AUTH_META.authMode !== "session") localStorage.setItem("amh_token", tok);
       d.remove();
       location.reload();
     } catch (e) { toastErr("登录失败", e); }
@@ -493,6 +543,7 @@ function confirmModal({ title, body, okText = "确定", cancelText = "取消", d
       // 表单的值在关弹窗之前读出来交回去：开了「减少动态」时弹窗是立刻移除的，关掉以后再查 DOM 就什么也拿不到
       const checks = {};
       mask.querySelectorAll("input[type=checkbox][data-k]").forEach(c => checks[c.dataset.k] = c.checked);
+      mask.querySelectorAll("input[type=password][data-k]").forEach(c => checks[c.dataset.k] = c.value);
       mask.querySelectorAll("select[data-k]").forEach(c => checks[c.dataset.k] = c.value);
       close(checks);
     };
@@ -665,10 +716,41 @@ function paintThemeBtn() {
 /* 退出 MineDeck：先确认，再请后端保存世界、停掉服务器、退出。侧栏底部和「设置 → 更新与关于」两处共用（可用性走查 R17：
    开了「点关闭按钮时缩到托盘」以后点 × 不退出，以前窗口里唯一的退出藏在「更新与关于」最底下） */
 async function quitApp() {
-  const r = await confirmModal({ title: "退出 MineDeck？", body: "会先保存世界，停掉正在运行的服务器，然后退出程序。", okText: "退出", danger: true, icon: "power" });
+  const isRemote = AUTH_META.supported && AUTH_META.authMode === "session";
+  const body = (isRemote || AUTH_META.headless)
+    ? "会先保存世界，停掉正在运行的服务器，然后退出后台服务。停止后需通过服务器命令行或主机管理台重新启动。"
+    : "会先保存世界，停掉正在运行的服务器，然后退出程序。";
+  const p = confirmModal({
+    title: "退出 MineDeck？",
+    body,
+    okText: "退出",
+    danger: true,
+    icon: "power",
+    extra: isRemote
+      ? `<label class="field" style="margin:0 0 16px"><span>当前访问密码</span>
+          <input type="password" data-k="currentPassword" autocomplete="current-password" placeholder="输入当前访问密码以确认" aria-label="当前访问密码"></label>`
+      : "",
+  });
+  let pwInput = null;
+  if (isRemote && p.el) {
+    pwInput = p.el.querySelector('input[data-k="currentPassword"]');
+    const ok = p.el.querySelector('[data-x="ok"]');
+    const syncBtn = () => { if (ok) ok.disabled = !pwInput.value; };
+    pwInput.addEventListener("input", syncBtn);
+    pwInput.addEventListener("keydown", e => { if (e.key === "Enter" && !ok.disabled) ok.click(); });
+    syncBtn();
+    pwInput.focus();
+  }
+  const r = await p;
   if (!r) return;
-  try { await api("/api/shutdown", { method: "POST" }); document.body.innerHTML = `<div style="padding:80px;text-align:center;color:var(--muted)">MineDeck 正在停止服务器并退出，可以关闭此页面了。</div>`; }
-  catch (e) { toastErr("无法退出 MineDeck", e); }
+  const curPw = isRemote ? String(r.currentPassword || (pwInput ? pwInput.value : "")) : "";
+  if (isRemote && !curPw) return;
+  try {
+    await api("/api/shutdown", isRemote ? { method: "POST", body: { currentPassword: curPw } } : { method: "POST" });
+    document.body.innerHTML = `<div style="padding:80px;text-align:center;color:var(--muted)">MineDeck 正在停止服务器并退出，可以关闭此页面了。</div>`;
+  } catch (e) {
+    if (!e || !e.needLogin) toastErr("无法退出 MineDeck", e);
+  }
 }
 (function initQuit() {
   const b = $("#sb-quit");
@@ -2161,7 +2243,7 @@ async function drawImport() {
     fd.append("root", imRoot);
     fd.append("localSource", draft.src.trim());
     try {
-      const res = await fetch("/api/import/modpack", { method: "POST", headers: { "X-Token": TOKEN() }, body: fd });
+      const res = await fetch("/api/import/modpack", { method: "POST", headers: apiHeaders("POST", false), body: fd });
       const j = await res.json();
       if (!j.ok) throw Object.assign(new Error(j.error || "导入失败"), { hint: j.hint, portBusy: j.portBusy }); // hint：解析报错另给的一句人话，见 errSummary
       formDrafts.set(j.data.taskId, { mode: "import", data: draft }); // 先按任务号记下，再看页面还在不在
@@ -2332,7 +2414,7 @@ async function drawTransfer() {
     const fd = new FormData();
     fd.append("file", f);
     try {
-      const res = await fetch("/api/transfer/upload", { method: "POST", headers: { "X-Token": TOKEN() }, body: fd });
+      const res = await fetch("/api/transfer/upload", { method: "POST", headers: apiHeaders("POST", false), body: fd });
       const j = await res.json();
       if (!j.ok) throw new Error(j.error || "上传失败");
       if (stale(gen) || seq !== upSeq) return;
@@ -3278,12 +3360,14 @@ async function renderTaskPage(taskId) {
     const K = kindOf(t), success = t.ended && !t.error, cancelled = t.ended && !!t.cancelled;
     const canEdit = t.ended && !success && formDrafts.has(taskId);
     const openDir = success && K.openDir && t.result && isLocal;
+    const dlTransfer = success && t.kind === "transfer-out" && t.result;
     // 导入整合包留下了没装上的文件的清单：服务器文件夹里的「导入待决清单.txt」，在处理面板上点了「跳过」的也还记在里面
     // （导入时就没装进来的那些列在上面的「没有装进来」告警里，不在这份清单里）。原版服没有插件 / 模组页，点了跳过以后
     // 详情页也不再提，给个打开服务器文件夹的按钮，导入完了也找得回来（A46）。只在本机（后端也只认本机）
     const openList = success && panel && t.result && isLocal;
     $("#t-foot").innerHTML = `
       ${success ? `<a class="btn primary" href="${K.href(t.result, t)}">${icon("check")} ${esc(typeof K.go === "function" ? K.go(t) : K.go)}</a>` : ""}
+      ${dlTransfer ? `<a class="btn" id="t-dl-transfer" href="/api/transfer/download/${encodeURIComponent(taskId)}" download>${icon("download")} 下载交接包</a>` : ""}
       ${openDir ? `<button type="button" class="btn" id="t-open-dir">${icon("folder")} 打开所在文件夹</button>` : ""}
       ${openList ? `<button type="button" class="btn" id="t-open-inst-dir" title="里面的「导入待决清单.txt」列着没装上的文件，处理时点了「跳过」的也在">${icon("folder")} 打开服务器文件夹</button>` : ""}
       ${canEdit ? `<button type="button" class="btn${cancelled ? " primary" : ""}" id="t-back-edit">${icon("arrowLeft")} 返回修改</button>` : ""}
@@ -3877,7 +3961,7 @@ async function renderDetail(name, path = "console") {
         toast("编码已切换，对之后的新输出生效");
       } catch (e) { toastErr("无法切换控制台编码", e); }
     };
-    consoleES = new EventSource(`/api/instances/${encodeURIComponent(name)}/console?token=${TOKEN()}`);
+    consoleES = new EventSource(`/api/instances/${encodeURIComponent(name)}/console`);
     consoleES.onmessage = e => push(JSON.parse(e.data));
     consoleES.onerror = () => push("[MineDeck] 控制台连接中断，切换页面可重连");
     window.MDAssist?.banner($("#diag-slot"), name, gen);
@@ -5172,7 +5256,7 @@ async function renderTunnels() {
       box.style.display = "";
       box.innerHTML = `<div class="tlog-empty">还没有日志。启动这条隧道以后，frpc 的输出会显示在这里。</div>`;
       let first = true;
-      consoleES = new EventSource(`/api/tunnels/${id}/console?token=${TOKEN()}`);
+      consoleES = new EventSource(`/api/tunnels/${id}/console`);
       consoleES.onmessage = e => {
         if (first) { first = false; box.textContent = ""; }
         box.textContent += JSON.parse(e.data) + "\n";
@@ -5672,19 +5756,34 @@ async function setJava(body, info) {
 const lanIPRank = ip => /^192\.168\./.test(ip) ? 0 : /^10\./.test(ip) ? 1 : /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ? 2 : /^169\.254\./.test(ip) ? 4 : 3;
 function setRemote(body, info) {
   const lanPort = info.port || location.port || "27333"; // 实际监听端口（被占用时会随机化）
-  const fwCmd = `netsh advfirewall firewall add rule name="MineDeck" dir=in action=allow protocol=TCP localport=${lanPort}`;
+  const isHeadless = !!info.headless || info.platform === "linux";
+  const fwCmd = isHeadless
+    ? `sudo ufw allow ${lanPort}/tcp`
+    : `netsh advfirewall firewall add rule name="MineDeck" dir=in action=allow protocol=TCP localport=${lanPort}`;
   const ips = rankIPs(info.ips);
   // 开关点了即时保存（开启前必须先有访问密码，后端也会拒绝）。监听地址只在程序启动时绑定：
   // 开启要重启程序才生效，和这次启动不一致时常驻提示；关闭即时生效（后端不再放行局域网的请求）
   const on = !!info.config.listenLan;
   const live = info.lanActive ?? on; // 这次启动是否已监听在局域网上
+  const needCurPw = info.local === false && !!info.lanSet;
+  const secNotice = info.https
+    ? `<div class="set-note">${icon("shield")}<span>已启用 HTTPS 加密传输${info.listenMode === "public" ? "（公网访问模式）" : ""}。</span></div>`
+    : (on || live || info.listenMode === "lan"
+      ? `<div class="set-note">${icon("info")}<span>当前为局域网明文 HTTP（仅限私网 IP），请在可信局域网内使用。</span></div>`
+      : "");
+  const weakNotice = info.weakPassword
+    ? `<div class="set-note">${icon("warn")}<span>当前访问密码较弱，建议尽快修改为 12 位以上强密码。</span></div>`
+    : "";
   // 页顶先指路：这里是用手机管 MineDeck 的，不是让朋友进游戏的（以前的名字「允许局域网访问」像是后者，可用性走查 U01、U20）
   body.innerHTML = settingsHead("手机远程管理", "用手机、平板或别的电脑的浏览器打开 MineDeck 的管理页，需要访问密码；开启后重启程序生效。") +
     `<div class="set-note" id="lan-not-game">${icon("info")}<span>让朋友进游戏的地址在服务器页上（每台服务器的页头和卡片上的「连接地址」），不在这里。<a href="#/instances">去服务器页</a></span></div>` +
+    secNotice + weakNotice +
     group(
       riRow({ ico: "phone", title: "开启手机远程管理", sub: "手机和这台电脑连在同一个 Wi-Fi 或路由器下，就能打开管理页",
         right: `<label class="switch"><input type="checkbox" id="lan-on" ${on ? "checked" : ""} aria-label="开启手机远程管理"><span class="sw"></span></label>` }) +
-      riRow({ ico: "lock", title: "访问密码", sub: info.lanSet ? "已设置；要修改就输入新密码后保存" : "开启手机远程管理前必须先设置",
+      (needCurPw ? riRow({ ico: "lock", title: "当前访问密码", sub: "远程修改密码或关闭远程管理时需先验证当前密码",
+        field: `<input type="password" id="lan-cur-pw" autocomplete="current-password" placeholder="输入当前访问密码" aria-label="当前访问密码">` }) : "") +
+      riRow({ ico: "lock", title: "访问密码", sub: info.lanSet ? "已设置；要修改就输入新密码后保存（12-72 字节）" : "开启手机远程管理前必须先设置（12-72 字节）",
         field: `<input type="password" id="lan-pw" placeholder="${info.lanSet ? "已设置（输入新密码可修改）" : "设置访问密码（必填）"}" aria-label="访问密码"><button class="btn" id="lan-save">保存</button>`,
         after: `<div class="field-err ri-err" id="lan-pw-err"></div>` }),
       { ico: true }) +
@@ -5699,14 +5798,14 @@ function setRemote(body, info) {
         <div class="hint">本机有多个网络地址：扫码打不开就换一个（家用路由器下通常是 192.168.x.x）。</div>` : ""}
       </div>
     </div>` : `<div class="hint">未检测到本机局域网 IP，请确认已连接网络。</div>`) +
-    `<div class="copy-block" id="lan-fw"><div class="copy-block-h"><span>还是打不开的话，用管理员身份在 CMD 里运行这条命令，放行防火墙。</span><button type="button" class="btn sm" id="lan-fw-copy" data-copy-exact="${errRawAttr(fwCmd)}" data-copy-msg="已复制防火墙命令" aria-label="复制防火墙命令">${icon("copy")} 复制命令</button></div><pre class="copy-block-pre" tabindex="0">${esc(fwCmd)}</pre></div>`;
-  const lanOn = $("#lan-on"), lanPw = $("#lan-pw");
+    `<div class="copy-block" id="lan-fw"><div class="copy-block-h"><span>${isHeadless ? "Linux 若启用防火墙，请放行对应端口。" : "还是打不开的话，用管理员身份在 CMD 里运行这条命令，放行防火墙。"}</span><button type="button" class="btn sm" id="lan-fw-copy" data-copy-exact="${errRawAttr(fwCmd)}" data-copy-msg="已复制防火墙命令" aria-label="复制防火墙命令">${icon("copy")} 复制命令</button></div><pre class="copy-block-pre" tabindex="0">${esc(fwCmd)}</pre></div>`;
+  const lanOn = $("#lan-on"), lanPw = $("#lan-pw"), lanCurPw = $("#lan-cur-pw");
   const pwErr = msg => { lanPw.classList.toggle("invalid", !!msg); $("#lan-pw-err").innerHTML = msg ? icon("warn") + " " + esc(msg) : ""; };
   const effect = turnOn => turnOn ? (live ? "" : "，重启 MineDeck 后生效") : (live ? "，手机和别的设备现在起打不开管理页" : "");
   // 保存要等一个来回：这期间切去了别的分区或页面，就不再把远程访问画回 body（它可能已经不是当前视图的了）；提示照常弹
   const gen = viewGen;
   // 只记这次真发出去的：单独存密码时没带开关，页面上的开关状态照旧（不拿 undefined 当成关了）
-  const saved = b => { if ("listenLan" in b) info.config.listenLan = b.listenLan; if (b.lanPassword) info.lanSet = true; if (!stale(gen)) setRemote(body, info); };
+  const saved = b => { if ("listenLan" in b) info.config.listenLan = b.listenLan; if (b.lanPassword) { info.lanSet = true; info.weakPassword = false; } if (!stale(gen)) setRemote(body, info); };
   let wantOn = false; // 没设密码时拨了开关：记下想开，填好密码点「保存」时一起开
   lanOn.onchange = async () => {
     const turnOn = lanOn.checked;
@@ -5720,6 +5819,10 @@ function setRemote(body, info) {
       }
       b.lanPassword = lanPw.value; // 密码框里已经填了：和开关一起保存
     } else if (lanPw.value) b.lanPassword = lanPw.value; // 已有密码时框里填了新的：也一起保存，不然重画清空了框，用户以为新密码生效了（独立评审发现）
+    if (needCurPw && (!turnOn || b.lanPassword)) {
+      if (!lanCurPw || !lanCurPw.value) { lanOn.checked = !turnOn; pwErr("请先输入当前访问密码"); if (lanCurPw) lanCurPw.focus(); return; }
+      b.currentPassword = lanCurPw.value;
+    }
     const kt = b.lanPassword ? keepTyped(["#lan-pw"], body) : null;
     lanOn.disabled = true;
     try {
@@ -5739,6 +5842,10 @@ function setRemote(body, info) {
     if (!lanPw.value) { pwErr(info.lanSet ? "输入新密码再保存" : "请先输入访问密码"); lanPw.focus(); return; }
     const b = { lanPassword: lanPw.value };
     if (wantOn) b.listenLan = true;
+    if (needCurPw) {
+      if (!lanCurPw || !lanCurPw.value) { pwErr("请先输入当前访问密码"); if (lanCurPw) lanCurPw.focus(); return; }
+      b.currentPassword = lanCurPw.value;
+    }
     const opening = wantOn && !on;
     const kt = keepTyped(["#lan-pw"], body);
     saveBtn.disabled = true;
@@ -5759,7 +5866,7 @@ function setRemote(body, info) {
   if (!(on && live) || !ips.length) return;
   // 二维码纯前端生成（qrcode.js），多地址时点选切换
   const show = i => {
-    const url = `http://${ips[i]}:${lanPort}`;
+    const url = `${info.https ? "https" : "http"}://${ips[i]}:${lanPort}`;
     $("#qr-box").innerHTML = QR.svg(url);
     $("#qr-box").setAttribute("aria-label", "访问地址二维码：" + url);
     $("#qr-url").textContent = url;
