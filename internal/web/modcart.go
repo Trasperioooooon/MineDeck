@@ -91,7 +91,7 @@ func (s *Server) handleModcartLocal(w http.ResponseWriter, r *http.Request) {
 		if err := parseUpload(w, r, modcartLocalLimit, modcartLocalTooLarge); err != nil {
 			return nil, err
 		}
-		file, hdr, err := r.FormFile("file")
+		file, hdr, err := uploadFormFile(r, "file")
 		if err != nil {
 			return nil, fmt.Errorf("没有收到文件")
 		}

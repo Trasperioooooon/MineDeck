@@ -134,17 +134,15 @@ func (c *cat) toolboxServerPackOps() {
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "toolbox.serverpack.save", Title: "把服务端包存进本机文件夹", Level: ops.HumanOnly,
-		Desc: "把生成好的服务端包复制进本机的文件夹（form=zip，默认），或者解开成一个文件夹放进去（form=folder）；目标里已有同名的不覆盖。仅本机。",
+		Name: "toolbox.serverpack.save", Title: "把服务端包存进本机文件夹", Level: ops.HumanOnly, LocalOnly: true,
+		LocalMsg: "保存到本机文件夹仅支持在本机操作（远程管理时请直接下载）",
+		Desc:     "把生成好的服务端包复制进本机的文件夹（form=zip，默认），或者解开成一个文件夹放进去（form=folder）；目标里已有同名的不覆盖。仅本机。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"session": spSessionParam,
 			"destDir": ops.String("本机文件夹（完整路径）").Len(1, 400),
 			"form":    ops.String("保存形式").OneOf("", "zip", "folder"),
 		}, "session", "destDir"),
-		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
-			if !spLocal(caller) {
-				return nil, ops.Errorf(403, "保存到本机文件夹仅支持在本机操作（远程管理时请直接下载）")
-			}
+		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			req, err := bind[toolbox.SPSaveReq](a)
 			if err != nil {
 				return nil, err
@@ -158,14 +156,12 @@ func (c *cat) toolboxServerPackOps() {
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "toolbox.serverpack.import", Title: "把服务端包直接导入成服务器", Level: ops.HumanOnly, NoLog: true,
+		Name: "toolbox.serverpack.import", Title: "把服务端包直接导入成服务器", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, NoLog: true,
+		LocalMsg: "导入整合包仅支持在本机操作",
 		Desc: "「直接导入成服务器」的第一步：把生成好的服务端包复制一份进导入的上传文件夹，再走 instance.import.scan，返回扫描结果（同那个操作），" +
-			"由导入页接着走（导入页另有 EULA 开关，这里不替用户同意）。复制一份是因为导入完成后导入那边会删掉它收到的文件。仅本机。",
+			"由导入页接着走（导入页另有 EULA 开关，这里不替用户同意）。复制一份是因为导入完成后导入那边会删掉它收到的文件。",
 		Params: ops.Object(map[string]*ops.Schema{"session": spSessionParam}, "session"),
 		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
-			if !spLocal(caller) {
-				return nil, ops.Errorf(403, "导入整合包仅支持在本机操作")
-			}
 			p, err := bind[struct {
 				Session string `json:"session"`
 			}](a)
@@ -181,19 +177,17 @@ func (c *cat) toolboxServerPackOps() {
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "toolbox.serverpack.trust", Title: "信任整合包里的下载站点并重新分析", Level: ops.HumanOnly,
+		Name: "toolbox.serverpack.trust", Title: "信任整合包里的下载站点并重新分析", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
+		LocalMsg: "信任下载站点仅支持在本机操作",
 		Desc: "整合包里有的文件下载地址不在内置名单里（比如 CurseForge 的 CDN），分析时没有下载。信任这些站点（站点要在这次没下载的文件里出现过、" +
 			"而且是公网地址）以后重新下载、重新分析，做完以后之前的处置和验证、生成的结果作废；没做完（下载出错、取消）时退回上一次的分析结果。" +
 			"真的下好了文件的站点，分析做完记进全局的信任站点" +
-			"（和导入整合包共用一张表，设置里可以移除）。下载照旧过 SHA-1 校验。走后台任务，返回 {session, taskId}。仅本机。",
+			"（和导入整合包共用一张表，设置里可以移除）。下载照旧过 SHA-1 校验。走后台任务，返回 {session, taskId}。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"session": spSessionParam,
 			"hosts":   ops.Array("要信任的站点（get 返回的 pendingHosts 里的）", ops.String("站点").Len(1, 253)).MaxLen(20),
 		}, "session", "hosts"),
-		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
-			if !spLocal(caller) {
-				return nil, ops.Errorf(403, "信任下载站点仅支持在本机操作")
-			}
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				Session string   `json:"session"`
 				Hosts   []string `json:"hosts"`

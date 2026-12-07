@@ -504,7 +504,7 @@ window.MDModCart = (() => {
             const fd = new FormData();
             fd.append("file", f);
             for (const [k, v] of Object.entries(target())) if (v) fd.append(k, v);
-            const res = await fetch("/api/modcart/local", { method: "POST", headers: { "X-Token": TOKEN() }, body: fd, signal: abort.signal });
+            const res = await fetch("/api/modcart/local", { method: "POST", headers: typeof apiHeaders === "function" ? apiHeaders("POST", false) : { "X-Token": TOKEN() }, body: fd, signal: abort.signal });
             let j;
             try { j = await res.json(); } catch { throw new Error(`服务异常 (HTTP ${res.status})`); }
             if (res.status === 401) { showLogin(); throw new Error(j.error || "需要登录"); }

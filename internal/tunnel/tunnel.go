@@ -47,6 +47,7 @@ type Tunnel struct {
 	RemotePort int    `json:"remotePort,omitempty"` // custom: 公网端口
 	// LocalPort 本地端口，只有自定义 frps 用（写进 frpc 配置）；樱花、OpenFrp 的本地端口和远程端口都在服务商后台填，
 	// 启动时只传隧道 ID，这几项存着反而误导（测试报告第五轮），保存和加载时清掉。
+	LocalIP    string `json:"localIp,omitempty"`
 	LocalPort  int    `json:"localPort,omitempty"`
 	Bound      string `json:"boundInstance,omitempty"`
 	AutoStart  bool   `json:"autoStart"` // 跟随绑定实例启动
@@ -116,6 +117,24 @@ type Manager struct {
 	autoHook func(AutoAction)            // 跟随实例自动启停之后的回调（操作层用它写操作记录）
 	instSay  func(instance, line string) // 往服务器的控制台里写一句（操作层注入：隧道层够不着服务器）
 	pending  []AutoAction                // 排着队、还没交给 autoHook 的操作记录（见 noteSoon）
+	sealFn   func(string) (string, error)
+}
+
+// SetSealer 覆盖本 Manager 加密凭据用的函数（传 nil 恢复默认 secret.Seal）；仅供跨平台单元测试在无 DPAPI 时注入桩。
+func (m *Manager) SetSealer(fn func(string) (string, error)) {
+	m.mu.Lock()
+	m.sealFn = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) sealCredential(plain string) (string, error) {
+	m.mu.Lock()
+	fn := m.sealFn
+	m.mu.Unlock()
+	if fn != nil {
+		return fn(plain)
+	}
+	return secret.Seal(plain)
 }
 
 // AutoAction 隧道层自己做的一次操作，交给操作层写一条操作记录（来源 schedule）：跟着实例自动启停隧道，
@@ -200,10 +219,42 @@ func (m *Manager) SetGuardPort(port int) {
 	m.mu.Unlock()
 }
 
-// checkGuardPort 隧道是不是指向 MineDeck 自己的网页端口 guard。只有自定义 frps 的本地端口由 MineDeck 写进 frpc 配置。
+// checkGuardPort 隧道是不是指向 MineDeck 自己的网页端口 guard 或本机管理端口。只有自定义 frps 的本地端口由 MineDeck 写进 frpc 配置。
 func checkGuardPort(t *Tunnel, guard int) error {
-	if guard > 0 && t.Provider == "custom" && t.LocalPort == guard {
+	if t.Provider != "custom" {
+		return nil
+	}
+	if guard > 0 && t.LocalPort == guard {
 		return fmt.Errorf("本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网：要填的是 Minecraft 服务器的端口", guard)
+	}
+	if lp := app.LocalAdminPort(); lp > 0 && t.LocalPort == lp {
+		return fmt.Errorf("本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网：要填的是 Minecraft 服务器的端口", lp)
+	}
+	return nil
+}
+
+// CheckNonLocalIP 校验非本机请求传入的本地目标 IP（只允许留空或 127.0.0.1）。
+func CheckNonLocalIP(ip string) error {
+	s := strings.TrimSpace(ip)
+	if s == "" || s == "127.0.0.1" {
+		return nil
+	}
+	return fmt.Errorf("非本机请求不允许将隧道本地地址设为 %q（只允许留空或 127.0.0.1）", s)
+}
+
+// CheckNonLocalPort 校验非本机请求使用的本地端口：禁止 1-1023 系统特权端口和 MineDeck 自身监听端口。
+func (m *Manager) CheckNonLocalPort(port int) error {
+	if port < 1024 || port > 65535 {
+		return fmt.Errorf("非本机请求禁止使用特权或无效端口 %d（必须在 1024 到 65535 之间）", port)
+	}
+	m.mu.Lock()
+	guard := m.guardPort
+	m.mu.Unlock()
+	if guard > 0 && port == guard {
+		return fmt.Errorf("本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网", guard)
+	}
+	if lp := app.LocalAdminPort(); lp > 0 && port == lp {
+		return fmt.Errorf("本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网", lp)
 	}
 	return nil
 }
@@ -871,7 +922,7 @@ func (m *Manager) Add(t Tunnel) (*Tunnel, error) {
 	if err := checkProxyID(&t, nil); err != nil {
 		return nil, err
 	}
-	sealed, err := secret.Seal(t.Credential)
+	sealed, err := m.sealCredential(t.Credential)
 	if err != nil {
 		return nil, fmt.Errorf("凭据：%w", err)
 	}
@@ -922,6 +973,7 @@ type Patch struct {
 	ServerAddr *string `json:"serverAddr"`
 	ServerPort *int    `json:"serverPort"`
 	RemotePort *int    `json:"remotePort"`
+	LocalIP    *string `json:"localIp"`
 	LocalPort  *int    `json:"localPort"`
 	Bound      *string `json:"boundInstance"`
 	AutoStart  *bool   `json:"autoStart"`
@@ -948,6 +1000,7 @@ func (p Patch) mergeInto(t Tunnel, cred string) Tunnel {
 	set(&t.ServerAddr, p.ServerAddr)
 	setInt(&t.ServerPort, p.ServerPort)
 	setInt(&t.RemotePort, p.RemotePort)
+	set(&t.LocalIP, p.LocalIP)
 	setInt(&t.LocalPort, p.LocalPort)
 	set(&t.Bound, p.Bound)
 	if p.AutoStart != nil {
@@ -969,7 +1022,7 @@ func (m *Manager) UpdateOpt(id string, t Tunnel, opt UpdateOpts) error {
 	if err := checkEdit(&t, opt); err != nil {
 		return err
 	}
-	sealed, err := secret.Seal(t.Credential)
+	sealed, err := m.sealCredential(t.Credential)
 	if err != nil {
 		return fmt.Errorf("凭据：%w", err)
 	}
@@ -990,7 +1043,7 @@ func (m *Manager) PatchOpt(id string, p Patch, opt UpdateOpts) error {
 	if p.Credential != nil {
 		cred = strings.TrimSpace(*p.Credential)
 	}
-	sealed, err := secret.Seal(cred)
+	sealed, err := m.sealCredential(cred)
 	if err != nil {
 		return fmt.Errorf("凭据：%w", err)
 	}
@@ -1274,6 +1327,7 @@ func (m *Manager) checkDupNameLocked(name, skipID string) error {
 // validateKeep 同 validate；keepCred 为 true 时凭据留空不算缺（修改时沿用存着的那份，由 UpdateOpt 拿锁后核对）。
 func validateKeep(t *Tunnel, keepCred bool) error {
 	t.Name = strings.TrimSpace(t.Name)
+	t.LocalIP = strings.TrimSpace(t.LocalIP)
 	t.Credential = strings.TrimSpace(t.Credential)
 	if t.Name == "" {
 		return fmt.Errorf("请填写隧道名称")
@@ -1340,10 +1394,10 @@ func validateKeep(t *Tunnel, keepCred bool) error {
 // clearUnusedPorts 樱花、OpenFrp 的隧道清掉 frps 地址、端口这几项：启动时只传「凭据 + 隧道 ID」，端口在服务商后台填，
 // 存着的数和后台不一致时会让人误判。返回有没有清掉东西。
 func clearUnusedPorts(t *Tunnel) bool {
-	if t.Provider != "openfrp" && t.Provider != "natfrp" || t.ServerAddr == "" && t.ServerPort == 0 && t.RemotePort == 0 && t.LocalPort == 0 {
+	if t.Provider != "openfrp" && t.Provider != "natfrp" || t.ServerAddr == "" && t.ServerPort == 0 && t.RemotePort == 0 && t.LocalPort == 0 && t.LocalIP == "" {
 		return false
 	}
-	t.ServerAddr, t.ServerPort, t.RemotePort, t.LocalPort = "", 0, 0, 0
+	t.ServerAddr, t.ServerPort, t.RemotePort, t.LocalPort, t.LocalIP = "", 0, 0, 0, ""
 	return true
 }
 

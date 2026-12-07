@@ -3,7 +3,7 @@
 // 含 30 格像素经验条、B3-19 括号归一化步骤名、B3-18 慢提示黄条、A1 日志折行、完成后才展开的待决/提示/日志分段、
 // C2 原请求重试、返回修改草稿恢复、B3-20 建服后自动衔接待装清单安装，以及按任务来源联动底部胶囊高亮。
 
-import { isLeft } from "../../core/api.js";
+import { isLeft, streamURL } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { openURL } from "../../core/host.js";
@@ -1888,6 +1888,24 @@ export function mount(ctx) {
         onClick: () => runModCartHandoff(t),
       };
     } else {
+      if (t.kind === "transfer-out" && t.ended && !t.error && !t.cancelled && t.result) {
+        leftSpec = {
+          id: "t-dl-transfer",
+          label: "下载交接包",
+          ic: "download",
+          tip: "将已导出的 .mdpack 交接包下载到当前设备",
+          onClick: () => {
+            const url = streamURL(`/api/transfer/download/${encodeURIComponent(taskId)}`);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "";
+            a.hidden = true;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          },
+        };
+      }
       const goLabel = (t.kind === "java" || t.kind === "tunnel-move") && !inst ? "完成" : sp.go;
       rightSpec = {
         id: "t-go",

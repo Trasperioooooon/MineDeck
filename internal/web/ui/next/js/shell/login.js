@@ -2,7 +2,7 @@
 // 样子照草图 commons.html 的登录框：宽 360，没有标题，栏里第一行是 48 的应用图标加「MineDeck 手机远程管理」，
 // 下面「访问密码」和输入框，输入框下一行淡字说在哪设置；只有「登录」一颗键，Esc、点遮罩都关不掉。
 
-import { setToken } from "../core/api.js";
+import { setCSRFToken, setToken, syncAuthMeta } from "../core/api.js";
 import { h } from "../core/dom.js";
 import { SHARED } from "../core/env.js";
 import { createField } from "../kit/field.js";
@@ -65,16 +65,25 @@ export function openLogin({ onSuccess } = {}) {
       }
 
       if (!res.ok || !j || !j.ok) {
+        const ra = res.headers ? res.headers.get("Retry-After") : "";
         const msg = (j && (j.hint || j.error))
-          || (res.status === 429 ? "请求太频繁，稍等几秒再试" : `登录失败（HTTP ${res.status}）`);
+          || (res.status === 429 ? (ra ? `尝试次数过多，请 ${ra} 秒后再试` : "请求太频繁，稍等几秒再试") : `登录失败（HTTP ${res.status}）`);
         formApi.setError(msg);
         const errEl = formApi.dlg && formApi.dlg.querySelector(".k-dlg-err");
         if (errEl) shake(errEl);
         return false;
       }
 
-      const tok = (j && j.token) || (j && j.data && typeof j.data === "object" ? j.data.token : "");
-      if (tok) setToken(tok);
+      const data = j && j.data && typeof j.data === "object" ? j.data : null;
+      if (data) syncAuthMeta(data);
+      const mode = (data && data.authMode) || (j && j.authMode) || "";
+      if (mode === "session") {
+        setToken("");
+        if (data && data.csrfToken) setCSRFToken(data.csrfToken);
+      } else {
+        const tok = (j && j.token) || (data ? data.token : "");
+        if (tok) setToken(tok);
+      }
       return true;
     },
   }).then(

@@ -1,14 +1,18 @@
 package web
 
 import (
-	"crypto/rand"
+	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,96 +20,274 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"minedeck/internal/app"
+	"minedeck/internal/atomicfile"
+	"minedeck/internal/mcp"
+	"minedeck/internal/ops"
 )
 
-// Token 每次启动随机生成，通过启动 URL 传入前端。
-var Token = func() string {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}()
+const localMediaCookieName = "amh_local_media"
 
-// hasToken 请求带没带这次启动的令牌（请求头 X-Token，或者查询串 ?token=：EventSource 设不了请求头）。
-// 接口的登录检查（secure）和「算不算本机」（callerOf）都用它。
+var (
+	tokenMu sync.RWMutex
+	// Token 本机访问令牌；桌面端按每次启动随机生成，Linux 服务版经 LoadOrCreateLocalToken 持久存于 data/local.token。
+	Token = newRandomHex(32)
+)
+
+func getLocalToken() string {
+	tokenMu.RLock()
+	t := Token
+	tokenMu.RUnlock()
+	return t
+}
+
+// CurrentLocalToken 并发安全地返回当前生效的本机访问令牌（供运行期脱敏器动态读取，兼容 token-reset 轮换）。
+func CurrentLocalToken() string {
+	return getLocalToken()
+}
+
+func init() {
+	app.SetLocalTokenProvider(CurrentLocalToken)
+}
+
+func setLocalToken(tok string) {
+	tokenMu.Lock()
+	Token = tok
+	tokenMu.Unlock()
+}
+
+func isValidLocalTokenHex(s string) bool {
+	if len(s) != 64 && len(s) != 32 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+// LocalTokenFile 返回持久化本机令牌文件路径。
+func LocalTokenFile() string {
+	return filepath.Join(app.DataDir(), "local.token")
+}
+
+// LoadOrCreateLocalToken 读取并 Fstat 核验 <datadir>/data/local.token（0600）；缺失或权限/属主异常则重建。
+func LoadOrCreateLocalToken() (string, error) {
+	if _, err := app.EnsureDataDir(); err != nil {
+		return "", err
+	}
+	p := LocalTokenFile()
+	if f, err := openTokenFileChecked(p); err == nil {
+		var buf [256]byte
+		n, rerr := f.Read(buf[:])
+		_ = f.Close()
+		if rerr == nil {
+			tok := strings.TrimSpace(string(buf[:n]))
+			if len(tok) == 64 && isValidLocalTokenHex(tok) {
+				setLocalToken(tok)
+				return tok, nil
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		// 权限过宽、属主不对或符号链接：移除不安全条目并按 0600 重建
+		_ = os.Remove(p)
+	}
+	return ResetLocalToken()
+}
+
+// ResetLocalToken 生成新的 32 字节本机令牌并以 0600 原子写入 <datadir>/data/local.token，同时断开旧本机 SSE 流。
+func ResetLocalToken() (string, error) {
+	if _, err := app.EnsureDataDir(); err != nil {
+		return "", err
+	}
+	tok := newRandomHex(32)
+	if err := atomicfile.Write(LocalTokenFile(), []byte(tok+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	setLocalToken(tok)
+	sessions.closeAllLocalSSE()
+	return tok, nil
+}
+
+// ReadLocalTokenForCLI 在不修改文件的前提下只读校验 data/local.token（供 url / CLI 调 local.sock 用）。
+func ReadLocalTokenForCLI(dataRoot string) (string, error) {
+	p := filepath.Join(dataRoot, "data", "local.token")
+	f, err := openTokenFileChecked(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	var buf [256]byte
+	n, err := f.Read(buf[:])
+	if err != nil {
+		return "", err
+	}
+	tok := strings.TrimSpace(string(buf[:n]))
+	if len(tok) != 64 || !isValidLocalTokenHex(tok) {
+		return "", errors.New("local.token 内容无效")
+	}
+	return tok, nil
+}
+
+// hasToken 仅从 X-Token 请求头校验本机令牌，已全面废除 /api/* 查询串 ?token=。
 func hasToken(r *http.Request) bool {
 	tok := r.Header.Get("X-Token")
-	if tok == "" {
-		tok = r.URL.Query().Get("token")
+	cur := getLocalToken()
+	return tok != "" && cur != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(cur)) == 1
+}
+
+func localMediaCookieValue(tok string) string {
+	mac := hmac.New(sha256.New, []byte(tok))
+	mac.Write([]byte("minedeck-local-media-v1"))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func validLocalMediaCookie(r *http.Request) bool {
+	c, err := r.Cookie(localMediaCookieName)
+	if err != nil || c.Value == "" {
+		return false
 	}
-	return tok != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(Token)) == 1
+	want := localMediaCookieValue(getLocalToken())
+	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(want)) == 1
 }
 
-// 局域网登录的会话值：每次启动随机，重启后要重新登录。
-// 关掉过局域网访问、或者换了访问密码，也换一个新的：之前登录过的设备都要重新登录。
-// 以前要到重启才换，关掉局域网访问再打开（中间不重启），拿着旧 Cookie 的设备照样能进（独立评审发现）。
-var sess = struct {
-	sync.Mutex
-	value string
-	lan   bool   // 上次看到的「允许局域网访问」（开着且设了密码）
-	hash  string // 上次看到的访问密码哈希
-}{value: newSessionValue()}
-
-func newSessionValue() string {
-	b := make([]byte, 24)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
-// syncSession 对照现在的配置：局域网访问从开到关、或者访问密码换了，就换会话值。返回现在的会话值。
-// 每个请求进来都先调一次（secure），开关的变化总能在下一次请求时看到，不管配置是从哪条路改的。
-func syncSession(cfg app.Config) string {
-	lan := cfg.ListenLAN && cfg.AccessPasswordHash != ""
-	sess.Lock()
-	defer sess.Unlock()
-	if (sess.lan && !lan) || (sess.hash != "" && cfg.AccessPasswordHash != sess.hash) {
-		sess.value = newSessionValue()
+func issueLocalMediaCookieIfNeeded(w http.ResponseWriter, r *http.Request, isHTTPS bool) {
+	if validLocalMediaCookie(r) {
+		return
 	}
-	sess.lan, sess.hash = lan, cfg.AccessPasswordHash
-	return sess.value
+	http.SetCookie(w, &http.Cookie{
+		Name:     localMediaCookieName,
+		Value:    localMediaCookieValue(getLocalToken()),
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   isHTTPS,
+	})
 }
 
-func validSession(r *http.Request, current string) bool {
-	c, err := r.Cookie("amh_session")
-	return err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(current)) == 1
-}
-
-// loginMaxBody 登录请求里只有一个密码，几 KB 足够。以前整个请求体读完才校验，
-// 没登录的人发几 MB 的 JSON 也会被整份读进内存（v3.1.0 正式版前检查 B-1）。
-const loginMaxBody = 4 << 10
-
-// 校验密码时的并发上限：同一个来源同时只校验一个，全部来源加起来最多 loginMaxConcurrent 个。
-// bcrypt 每次要几十毫秒 CPU，猜错还要等 0.7 秒；以前同时发很多请求，这个等待就形同虚设（B-1）。
-// 全局上限是给换着 IPv6 地址来的情况兜底。
-const loginMaxConcurrent = 8
-
-var loginGate = struct {
-	sync.Mutex
-	busy  map[string]bool // 正在校验的来源
-	count int
-}{busy: map[string]bool{}}
-
-// acquireLogin 占一个校验名额；占不到（这个来源正在校验，或者总数满了）返回 false。
-func acquireLogin(r *http.Request) (release func(), ok bool) {
-	src := r.RemoteAddr
-	if h, _, err := net.SplitHostPort(src); err == nil {
-		src = h
-	}
-	loginGate.Lock()
-	defer loginGate.Unlock()
-	if loginGate.busy[src] || loginGate.count >= loginMaxConcurrent {
+func splitRouteSegments(path string) ([]string, bool) {
+	if strings.Contains(path, "..") || strings.ContainsRune(path, '\\') {
 		return nil, false
 	}
-	loginGate.busy[src] = true
-	loginGate.count++
-	return func() {
-		loginGate.Lock()
-		delete(loginGate.busy, src)
-		loginGate.count--
-		loginGate.Unlock()
-	}, true
+	trimmed := strings.TrimPrefix(path, "/")
+	if trimmed == "" || strings.HasSuffix(trimmed, "/") {
+		return nil, false
+	}
+	parts := strings.Split(trimmed, "/")
+	for _, s := range parts {
+		if s == "" || s == "." || s == ".." {
+			return nil, false
+		}
+	}
+	return parts, true
 }
 
-// handleLogin 局域网访问的密码登录。
+// isMediaOrDownloadRoute 判断路径是否属于只读媒体、流式下载或 SSE 白名单路由（用于 Sec-Fetch-Site 检查）。
+func isMediaOrDownloadRoute(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	segs, ok := splitRouteSegments(r.URL.Path)
+	if !ok {
+		return false
+	}
+	switch {
+	case len(segs) == 2 && segs[0] == "bg":
+		return true
+	case len(segs) == 4 && segs[0] == "api" && segs[1] == "instances" && segs[3] == "icon":
+		return true
+	case len(segs) == 5 && segs[0] == "api" && segs[1] == "instances" && segs[3] == "backups" && segs[4] == "download":
+		return true
+	case len(segs) == 5 && segs[0] == "api" && segs[1] == "instances" && segs[3] == "console" && segs[4] == "text":
+		return true
+	case len(segs) == 5 && segs[0] == "api" && segs[1] == "toolbox" && segs[2] == "skin-pack" && segs[3] == "download":
+		return true
+	case len(segs) == 5 && segs[0] == "api" && segs[1] == "toolbox" && segs[2] == "mrpack" && segs[3] == "download":
+		return true
+	case len(segs) == 5 && segs[0] == "api" && segs[1] == "toolbox" && segs[2] == "serverpack" && segs[4] == "download":
+		return true
+	case len(segs) == 4 && segs[0] == "api" && segs[1] == "transfer" && segs[2] == "download":
+		return true
+	case len(segs) == 4 && segs[0] == "api" && segs[1] == "instances" && segs[3] == "console":
+		return true
+	case len(segs) == 4 && segs[0] == "api" && segs[1] == "tunnels" && segs[3] == "console":
+		return true
+	case len(segs) == 3 && segs[0] == "api" && segs[1] == "mcp" && segs[2] == "events":
+		return true
+	case len(segs) == 5 && segs[0] == "api" && segs[1] == "assistant" && segs[2] == "sessions" && segs[4] == "events":
+		return true
+	default:
+		return false
+	}
+}
+
+// isLocalMediaStream 本机只读流判定函数：
+// 仅限非代理直连回环上的白名单 GET/HEAD 媒体/下载/SSE 路由，凭 X-Token 或 amh_local_media Cookie，
+// 且 Sec-Fetch-Site 仅放行空值、same-origin 或 none（cross-site 与 same-site 一律拒绝）。
+func isLocalMediaStream(r *http.Request, directLocal bool) bool {
+	if !directLocal || !isMediaOrDownloadRoute(r) {
+		return false
+	}
+	sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+	if sfs != "" && sfs != "same-origin" && sfs != "none" {
+		return false
+	}
+	return hasToken(r) || validLocalMediaCookie(r)
+}
+
+func verifyAccessPasswordHash(hash, password string) bool {
+	if strings.HasPrefix(hash, "$2") {
+		return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+	}
+	sum := sha256.Sum256([]byte(password))
+	return subtle.ConstantTimeCompare([]byte(hex.EncodeToString(sum[:])), []byte(hash)) == 1
+}
+
+func verifyCurrentPasswordWithPool(ctx context.Context, sessionID, pw string, addr netip.Addr, ua string) error {
+	rel, ok := loginLimiter.AcquireBcryptPool(ctx, addr)
+	if !ok {
+		return ops.Wrap(http.StatusTooManyRequests, errors.New("密码验证请求过于频繁，请稍后再试"))
+	}
+	defer rel()
+	return sessions.VerifyCurrentPassword(sessionID, pw, addr.Unmap().String(), ua)
+}
+
+const loginMaxBody = 4 << 10
+
+func (s *Server) handleAuthProbe(w http.ResponseWriter, r *http.Request) {
+	info, _ := authInfoOf(r)
+	needLogin := !info.TokenAuth && !info.LocalMedia && info.Session == nil
+	writeJSON(w, map[string]any{
+		"needLogin": needLogin,
+		"https":     info.IsHTTPS,
+	})
+}
+
+func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
+	info, _ := authInfoOf(r)
+	if info.DirectLocal && (info.TokenAuth || info.LocalMedia) {
+		writeJSON(w, map[string]any{
+			"authMode": "token",
+			"local":    true,
+			"https":    info.IsHTTPS,
+		})
+		return
+	}
+	if info.Session != nil {
+		writeJSON(w, map[string]any{
+			"authMode":     "session",
+			"local":        false,
+			"remoteAdmin":  true,
+			"sessionId":    info.Session.ID,
+			"csrfToken":    info.Session.CSRFToken,
+			"device":       info.Session.Device,
+			"ip":           info.Session.LastIP,
+			"weakPassword": info.Session.WeakPassword,
+			"https":        info.IsHTTPS,
+		})
+		return
+	}
+	writeErr(w, http.StatusUnauthorized, errors.New("需要登录"))
+}
+
+// handleLogin 远程访问密码登录（防爆破分桶限流 + 按设备会话）。
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, loginMaxBody)
 	var body struct {
@@ -117,50 +299,393 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Errorf("请求太大"))
 			return
 		}
-		writeErr(w, 400, err)
+		writeErr(w, ops.CodeOf(err), err)
 		return
 	}
-	hash := app.GetConfig().AccessPasswordHash
-	if hash == "" {
-		writeErr(w, 400, fmt.Errorf("还没有开启手机远程管理"))
+
+	cfg := app.GetConfig()
+	if !remoteAccessEnabled(cfg) {
+		writeErr(w, http.StatusForbidden, fmt.Errorf("还没有开启远程访问或尚未设置访问密码"))
 		return
 	}
-	// 读完请求体再占名额：慢慢发请求体的连接不会一直占着名额
-	release, ok := acquireLogin(r)
+
+	info, _ := authInfoOf(r)
+	clientIP := info.ClientIP
+	if !clientIP.IsValid() {
+		clientIP, _ = parseRemoteIP(r.RemoteAddr)
+	}
+
+	// 进入 bcrypt 池之前先查退避/封禁表与严防网段限速
+	if allowed, retryAfter, msg := loginLimiter.CheckBeforeBcrypt(clientIP); !allowed {
+		if retryAfter > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		}
+		writeErr(w, http.StatusTooManyRequests, errors.New(msg))
+		return
+	}
+
+	relSource, ok := loginLimiter.AcquireSourceInflight(clientIP)
 	if !ok {
+		w.Header().Set("Retry-After", "2")
 		writeErr(w, http.StatusTooManyRequests, fmt.Errorf("请求太频繁，稍等几秒再试"))
 		return
 	}
-	defer release()
-	if !checkPassword(hash, body.Password) {
-		time.Sleep(700 * time.Millisecond) // 抑制暴力尝试
-		writeErr(w, 401, fmt.Errorf("密码错误"))
+	defer relSource()
+
+	release, ok := loginLimiter.AcquireBcryptPool(r.Context(), clientIP)
+	if !ok {
+		w.Header().Set("Retry-After", "2")
+		writeErr(w, http.StatusTooManyRequests, fmt.Errorf("请求太频繁，稍等几秒再试"))
 		return
 	}
-	// 旧版无盐 SHA-256 哈希登录成功后就地升级为 bcrypt（哈希被并发改过则不动）
+
+	start := time.Now()
+	hash := cfg.AccessPasswordHash
+	matched := verifyAccessPasswordHash(hash, body.Password)
+	elapsed := time.Since(start)
+	release()
+
+	ua := r.UserAgent()
+	rawIP := clientIP.Unmap().String()
+	if !matched {
+		jitterTarget, banned, retryAfter := loginLimiter.RecordFailure(clientIP, ua)
+		if jitterTarget > elapsed {
+			time.Sleep(jitterTarget - elapsed)
+		}
+		if banned {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+			writeErr(w, http.StatusTooManyRequests, fmt.Errorf("密码错误次数过多，已临时限制该来源，请稍后再试"))
+			return
+		}
+		if retryAfter > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		}
+		writeErr(w, http.StatusUnauthorized, fmt.Errorf("密码错误"))
+		return
+	}
+
+	loginLimiter.RecordSuccess(clientIP)
+
+	// 旧版无盐 SHA-256 哈希登录成功后就地升级为 bcrypt (cost 12)
 	if !strings.HasPrefix(hash, "$2") {
-		if h, err := bcrypt.GenerateFromPassword([]byte(body.Password), bcrypt.DefaultCost); err == nil {
+		if h, err := bcrypt.GenerateFromPassword([]byte(body.Password), app.AccessPasswordBcryptCost); err == nil {
+			newHash := string(h)
 			_, _ = app.UpdateConfig(func(c *app.Config) error {
 				if c.AccessPasswordHash == hash {
-					c.AccessPasswordHash = string(h)
+					c.AccessPasswordHash = newHash
 				}
 				return nil
 			})
+			sessions.NoteHashChangedLocally(app.GetConfig().AccessPasswordHash, true)
 		}
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: "amh_session", Value: syncSession(app.GetConfig()), // 上面就地升级过密码哈希时，这里先换会话值再发，发出去的就是新的
-		Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
+
+	weakPw := app.ValidateAccessPassword(body.Password) != nil
+	rec, rawTok := sessions.Create(rawIP, ua, weakPw)
+	isNewIP := recordKnownIP(rawIP)
+	detail := ""
+	if isNewIP {
+		detail = "新地址登录成功"
+	}
+	appendAuthAudit(AuthAuditEvent{
+		Event:     "login_success",
+		IP:        rawIP,
+		Device:    rec.Device,
+		SessionID: rec.ID,
+		Detail:    detail,
 	})
+
+	writeSessionCookie(w, r, info, rawTok, rec.ExpiresAt)
+	writeJSON(w, map[string]any{
+		"authMode":     "session",
+		"sessionId":    rec.ID,
+		"csrfToken":    rec.CSRFToken,
+		"https":        info.IsHTTPS,
+		"weakPassword": weakPw,
+	})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	info, _ := authInfoOf(r)
+	if info.Session != nil {
+		rawIP := info.ClientIP.Unmap().String()
+		sessions.Revoke(info.Session.ID, rawIP, r.UserAgent(), "logout", "主动登出")
+	}
+	clearSessionCookies(w)
 	writeJSON(w, "ok")
 }
 
-// checkPassword 校验远程访问密码：bcrypt 为主；兼容 v2.3 及更早的无盐
-// SHA-256 hex（登录成功后由调用方就地升级，无需用户重设密码）。
-func checkPassword(hash, password string) bool {
-	if strings.HasPrefix(hash, "$2") {
-		return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+func requireHumanAuth(w http.ResponseWriter, r *http.Request) (reqAuthInfo, bool) {
+	info, _ := authInfoOf(r)
+	c := callerOf(r)
+	if c.Source.AI() || c.Source == ops.SrcMCP {
+		writeErr(w, http.StatusForbidden, errors.New("此安全管理接口只允许管理员人工操作"))
+		return info, false
 	}
-	sum := sha256.Sum256([]byte(password))
-	return subtle.ConstantTimeCompare([]byte(hex.EncodeToString(sum[:])), []byte(hash)) == 1
+	if !info.TokenAuth && info.Session == nil {
+		writeErr(w, http.StatusUnauthorized, errors.New("需要登录"))
+		return info, false
+	}
+	return info, true
+}
+
+func (s *Server) handleAuthSessions(w http.ResponseWriter, r *http.Request) {
+	info, ok := requireHumanAuth(w, r)
+	if !ok {
+		return
+	}
+	curID := ""
+	if info.Session != nil {
+		curID = info.Session.ID
+	}
+	list := sessions.List()
+	type item struct {
+		ID           string    `json:"id"`
+		Current      bool      `json:"current"`
+		Device       string    `json:"device"`
+		CreatedIP    string    `json:"createdIp"`
+		LastIP       string    `json:"lastIp"`
+		CreatedAt    time.Time `json:"createdAt"`
+		LastActiveAt time.Time `json:"lastActiveAt"`
+		ExpiresAt    time.Time `json:"expiresAt"`
+	}
+	out := make([]item, 0, len(list))
+	for _, rec := range list {
+		out = append(out, item{
+			ID:           rec.ID,
+			Current:      curID != "" && rec.ID == curID,
+			Device:       rec.Device,
+			CreatedIP:    rec.CreatedIP,
+			LastIP:       rec.LastIP,
+			CreatedAt:    rec.CreatedAt,
+			LastActiveAt: rec.LastActiveAt,
+			ExpiresAt:    rec.ExpiresAt,
+		})
+	}
+	writeJSON(w, map[string]any{"sessions": out})
+}
+
+func (s *Server) handleAuthSessionRevoke(w http.ResponseWriter, r *http.Request) {
+	info, ok := requireHumanAuth(w, r)
+	if !ok {
+		return
+	}
+	targetID := strings.TrimSpace(r.PathValue("id"))
+	if targetID == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("缺少会话编号"))
+		return
+	}
+	rawIP := info.ClientIP.Unmap().String()
+	if !sessions.Revoke(targetID, rawIP, r.UserAgent(), "session_kicked", "管理员踢出设备会话") {
+		writeErr(w, http.StatusNotFound, errors.New("会话不存在或已过期"))
+		return
+	}
+	if info.Session != nil && info.Session.ID == targetID {
+		clearSessionCookies(w)
+	}
+	writeJSON(w, map[string]any{"revoked": targetID})
+}
+
+func (s *Server) handleAuthAudit(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireHumanAuth(w, r); !ok {
+		return
+	}
+	evs := readAuthAuditEvents()
+	if evs == nil {
+		evs = []AuthAuditEvent{}
+	}
+	if r.URL.Query().Get("markSeen") == "1" {
+		clearUnseenAlerts()
+	}
+	unseen := getUnseenAlertCount()
+	writeJSON(w, map[string]any{
+		"items":        evs,
+		"unseenAlerts": unseen,
+	})
+}
+
+func (s *Server) handleAuthAuditSeen(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireHumanAuth(w, r); !ok {
+		return
+	}
+	clearUnseenAlerts()
+	writeJSON(w, map[string]any{"unseenAlerts": 0})
+}
+
+// ---------- 本机 Unix 域套接字（local.sock）单写者运维管理接口 ----------
+
+func requireLocalSocketAdmin(w http.ResponseWriter, r *http.Request) bool {
+	if !mcp.IsLocalSocketContext(r.Context()) || !hasToken(r) {
+		writeErr(w, http.StatusForbidden, errors.New("仅允许通过本机安全管理套接字执行"))
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleLocalPasswd(w http.ResponseWriter, r *http.Request) {
+	if !requireLocalSocketAdmin(w, r) {
+		return
+	}
+	var body struct {
+		PasswordHash string `json:"passwordHash"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if !strings.HasPrefix(body.PasswordHash, "$2") {
+		writeErr(w, http.StatusBadRequest, errors.New("无效的密码哈希格式"))
+		return
+	}
+	if _, err := app.UpdateConfig(func(c *app.Config) error {
+		c.AccessPasswordHash = body.PasswordHash
+		return nil
+	}); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	sessions.ClearAll("127.0.0.1", "MineDeck CLI", "命令行重置访问密码，全员下线")
+	sessions.NoteHashChangedLocally(app.GetConfig().AccessPasswordHash, remoteAccessEnabled(app.GetConfig()))
+	clearedBans := loginLimiter.Unban("all")
+	writeJSON(w, map[string]any{"ok": true, "clearedBans": clearedBans})
+}
+
+func (s *Server) handleLocalAuthUnban(w http.ResponseWriter, r *http.Request) {
+	if !requireLocalSocketAdmin(w, r) {
+		return
+	}
+	var body struct {
+		Target string `json:"target"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	n := loginLimiter.Unban(body.Target)
+	writeJSON(w, map[string]any{"removed": n})
+}
+
+func (s *Server) handleLocalTokenReset(w http.ResponseWriter, r *http.Request) {
+	if !requireLocalSocketAdmin(w, r) {
+		return
+	}
+	if _, err := ResetLocalToken(); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request) {
+	if !requireLocalSocketAdmin(w, r) {
+		return
+	}
+	var body struct {
+		ListenMode     *string   `json:"listenMode"`
+		LocalPort      *int      `json:"localPort"`
+		TLSCertFile    *string   `json:"tlsCertFile"`
+		TLSKeyFile     *string   `json:"tlsKeyFile"`
+		TrustedProxies *[]string `json:"trustedProxies"`
+		AllowedHosts   *[]string `json:"allowedHosts"`
+		PasswordHash   *string   `json:"passwordHash"`
+		ServersDir      *string   `json:"serversDir"`
+		BackupsDir      *string   `json:"backupsDir"`
+		UpdateRepo      *string   `json:"updateRepo"`
+		AllowLocalAIURL *bool     `json:"allowLocalAiUrl"`
+		AcceptTos       *bool     `json:"tosAccepted"`
+		TosVersion      *int      `json:"tosVersion"`
+		Onboarded       *bool     `json:"onboarded"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	pwChanged := false
+	updated, err := app.UpdateConfig(func(c *app.Config) error {
+		if body.ListenMode != nil {
+			m := app.NormalizeListenMode(*body.ListenMode)
+			if m == "" {
+				return fmt.Errorf("无效监听模式：%s", *body.ListenMode)
+			}
+			c.ListenMode = m
+			c.ListenLAN = m != app.ListenModeLocal
+		}
+		if body.LocalPort != nil {
+			c.LocalPort = *body.LocalPort
+		}
+		if body.TLSCertFile != nil {
+			c.TLSCertFile = strings.TrimSpace(*body.TLSCertFile)
+		}
+		if body.TLSKeyFile != nil {
+			c.TLSKeyFile = strings.TrimSpace(*body.TLSKeyFile)
+		}
+		if body.TrustedProxies != nil {
+			c.TrustedProxies = append([]string(nil), (*body.TrustedProxies)...)
+		}
+		if body.AllowedHosts != nil {
+			c.AllowedHosts = append([]string(nil), (*body.AllowedHosts)...)
+		}
+		if body.PasswordHash != nil {
+			if !strings.HasPrefix(*body.PasswordHash, "$2") {
+				return errors.New("无效的密码哈希格式")
+			}
+			c.AccessPasswordHash = *body.PasswordHash
+			pwChanged = true
+		}
+		if body.ServersDir != nil {
+			c.ServersDir = strings.TrimSpace(*body.ServersDir)
+		}
+		if body.BackupsDir != nil {
+			c.BackupsDir = strings.TrimSpace(*body.BackupsDir)
+		}
+		if body.UpdateRepo != nil {
+			c.UpdateRepo = strings.TrimSpace(*body.UpdateRepo)
+		}
+		if body.AllowLocalAIURL != nil {
+			c.AllowLocalAIURL = *body.AllowLocalAIURL
+		}
+		if body.AcceptTos != nil {
+			c.TosAccepted = *body.AcceptTos
+		}
+		if body.TosVersion != nil {
+			c.TosVersion = *body.TosVersion
+		}
+		if body.Onboarded != nil {
+			c.Onboarded = *body.Onboarded
+		}
+		return nil
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if pwChanged || !remoteAccessEnabled(updated) {
+		sessions.ClearAll("127.0.0.1", "MineDeck CLI", "命令行更新安全配置，现有会话已下线")
+		sessions.NoteHashChangedLocally(updated.AccessPasswordHash, remoteAccessEnabled(updated))
+		if pwChanged {
+			loginLimiter.Unban("all")
+		}
+	}
+	writeJSON(w, map[string]any{"ok": true, "restartRequired": true})
+}
+
+func (s *Server) handleLocalTLSRegen(w http.ResponseWriter, r *http.Request) {
+	if !requireLocalSocketAdmin(w, r) {
+		return
+	}
+	var body struct {
+		Hosts []string `json:"hosts"`
+		LAN   bool     `json:"lan"`
+		Port  int      `json:"port"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	res, err := RegenerateSelfSignedTLS(app.Base, body.Hosts, body.LAN, body.Port)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, res)
 }

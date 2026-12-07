@@ -55,18 +55,27 @@ func TestAISettingsAPI(t *testing.T) {
 	if d := e.dials.list(); len(d) != 0 {
 		t.Fatalf("没配置 AI 却发出了连接：%v", d)
 	}
-	// 局域网：能看（local 为 false），不能改，也不能测试连接、取模型列表
+	// 远程管理员：local 仍为 false；未登录回 401；设计 6.2 节第三组放开的 6 个 AI 设置接口对远程管理员开放，
+	// 但严格 LocalOnly 的 PUT /api/ai/read-files 仍对远程管理员回 403。
 	if v := get(fromLAN); v.Data.Local || v.Data.Quota["assistant"] != 500000 {
 		t.Errorf("局域网看到的：%+v", v.Data)
 	}
-	for _, c := range []struct{ method, path, body string }{
-		{"PUT", "/api/ai/provider", `{"preset":"deepseek","key":"x"}`}, {"POST", "/api/ai/test", ""},
-		{"POST", "/api/ai/models", `{"preset":"deepseek"}`}, {"PUT", "/api/ai/quota", `{"assistant":1}`},
-		{"PUT", "/api/ai/prices", `{"prices":[]}`}, {"POST", "/api/ai/prices/refresh", ""},
+	e.call(t, "PUT", "/api/ai/read-files", `{"mode":"always"}`, 401, fromLAN, noToken)
+	e.call(t, "PUT", "/api/ai/read-files", `{"mode":"always"}`, 403, fromLAN)
+	for _, c := range []struct {
+		method, path, body string
+		remoteCode         int
+	}{
+		{"PUT", "/api/ai/provider", `{"preset":"deepseek"}`, 200},
+		{"PUT", "/api/ai/provider", `{"preset":""}`, 200},
+		{"POST", "/api/ai/test", "", 400},
+		{"POST", "/api/ai/models", `{}`, 400},
+		{"PUT", "/api/ai/quota", `{"assistant":500000,"gamechat":20000}`, 200},
+		{"PUT", "/api/ai/prices", `{"prices":[{"model":"m","currency":"USD","input":1,"output":2,"cacheRead":0.1}]}`, 200},
+		{"POST", "/api/ai/prices/refresh", "", 400},
 	} {
-		if !strings.Contains(e.call(t, c.method, c.path, c.body, 403, fromLAN).Body.String(), "仅支持在本机修改") {
-			t.Errorf("%s %s 应仅本机", c.method, c.path)
-		}
+		e.call(t, c.method, c.path, c.body, 401, fromLAN, noToken)
+		e.call(t, c.method, c.path, c.body, c.remoteCode, fromLAN)
 	}
 	// 本机存 Key：加密进 secrets.json，响应里只有 keySet
 	resp := e.call(t, "PUT", "/api/ai/provider", `{"preset":"deepseek","key":"  `+aiKey+`  "}`, 200, fromUI).Body.String()

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -112,8 +113,9 @@ type configPatch struct {
 	MinimizeToTray     *bool   `json:"minimizeToTray"`
 	AutoStart          *bool   `json:"autoStart"`
 	ListenLAN          *bool   `json:"listenLan"`
-	LanPassword        *string `json:"lanPassword"` // 明文仅在本次请求中出现，存储为 bcrypt 哈希
-	ChromeColor        *string `json:"chromeColor"` // 界面标题栏底色 #rrggbb（下次启动时 WebView2 的默认底色）；空串清除
+	LanPassword        *string `json:"lanPassword"`     // 明文仅在本次请求中出现，存储为 bcrypt 哈希
+	CurrentPassword    *string `json:"currentPassword"` // 非本机改访问密码、listenLan 或停服务时校验
+	ChromeColor        *string `json:"chromeColor"`     // 界面标题栏底色 #rrggbb（下次启动时 WebView2 的默认底色）；空串清除
 
 	// ScheduledBackupKeep 定时备份的保留份数（定时任务做的备份单独计数，不占 backupKeep）
 	ScheduledBackupKeep *int `json:"scheduledBackupKeep"`
@@ -172,6 +174,8 @@ func (c *cat) appOps() {
 			out := map[string]any{
 				"version":          app.Version,
 				"os":               app.OSVersion(),
+				"platform":         runtime.GOOS,
+				"headless":         isLinuxHeadless(),
 				"base":             app.Base,
 				"ramMb":            app.TotalRAMMB(),
 				"availRamMb":       app.AvailRAMMB(),
@@ -233,6 +237,7 @@ func (c *cat) appOps() {
 			"autoStart":          ops.Boolean("开机自动启动"),
 			"listenLan":          ops.Boolean("允许局域网访问（要先设访问密码，重启生效）"),
 			"lanPassword":        ops.String("局域网访问密码（只写不读）"),
+			"currentPassword":    ops.String("非本机修改访问密码或 listenLan 时须传入当前访问密码"),
 			"chromeColor":        ops.String("界面标题栏底色 #rrggbb；空串清除"),
 
 			"scheduledBackupKeep": ops.Integer("每个实例保留的定时备份份数（只算定时任务做的备份），1–1000（超出按边界算）；没设过时取 24 和 backupKeep 里大的"),
@@ -252,11 +257,34 @@ func (c *cat) appOps() {
 				return nil, ops.Errorf(403, "存放文件夹仅支持在本机修改")
 			}
 			touchFrps := body.FrpsAddr != nil || body.FrpsPort != nil || body.FrpsToken != nil || body.FrpsTokenClear != nil
-			if touchFrps && !caller.Local {
-				return nil, ops.Errorf(403, "自建 frps 设置仅支持在本机修改")
+			if touchFrps && !caller.Local && !caller.RemoteAdmin {
+				return nil, ops.Errorf(403, "自建 frps 设置仅支持在本机或由远程管理员修改")
 			}
-			if (body.TosAccepted != nil || body.TosVersion != nil || body.Onboarded != nil || body.DefenderAsk != nil) && !caller.Local {
-				return nil, ops.Errorf(403, "协议与首次使用设置仅支持在本机修改")
+			if body.DefenderAsk != nil && !caller.Local {
+				return nil, ops.Errorf(403, "安全中心排除项设置仅支持在本机修改")
+			}
+			if (body.TosAccepted != nil || body.TosVersion != nil || body.Onboarded != nil) && !caller.Local && !caller.RemoteAdmin {
+				return nil, ops.Errorf(403, "协议与首次使用设置仅支持在本机或由远程管理员修改")
+			}
+			if body.UpdateRepo != nil && !caller.Local {
+				return nil, ops.Errorf(403, "自定义更新仓库仅支持在本机修改")
+			}
+			if (body.LanPassword != nil || body.ListenLAN != nil) && !caller.Local {
+				if !caller.RemoteAdmin {
+					return nil, ops.Errorf(403, "修改远程访问设置需要管理员登录")
+				}
+				if body.CurrentPassword == nil || *body.CurrentPassword == "" {
+					return nil, ops.Errorf(403, "非本机修改访问密码或局域网访问开关必须传入 currentPassword")
+				}
+				if caller.VerifyCurrentPassword == nil {
+					return nil, ops.Errorf(403, "当前会话不支持密码复核")
+				}
+				if err := caller.VerifyCurrentPassword(*body.CurrentPassword); err != nil {
+					if ops.CodeOf(err) != 500 {
+						return nil, err
+					}
+					return nil, ops.Wrap(403, err)
+				}
 			}
 			if body.FrpsTokenClear != nil && *body.FrpsTokenClear && body.FrpsToken != nil && strings.TrimSpace(*body.FrpsToken) != "" {
 				return nil, ops.Errorf(400, "要清除认证令牌，就不要同时填新的认证令牌")
@@ -302,7 +330,10 @@ func (c *cat) appOps() {
 			}
 			var newPassHash string
 			if body.LanPassword != nil && *body.LanPassword != "" {
-				h, err := bcrypt.GenerateFromPassword([]byte(*body.LanPassword), bcrypt.DefaultCost)
+				if err := validateAccessPassword(*body.LanPassword); err != nil {
+					return nil, err
+				}
+				h, err := bcrypt.GenerateFromPassword([]byte(*body.LanPassword), accessPasswordBcryptCost)
 				if err != nil { // 超出 bcrypt 72 字节上限等
 					return nil, fmt.Errorf("密码不可用（最长 72 字节）: %w", err)
 				}
@@ -448,8 +479,38 @@ func (c *cat) appOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "app.shutdown", Title: "退出 MineDeck", Level: ops.HumanOnly,
-		Desc: "优雅停止所有运行中的服务器（保存世界）后退出程序。",
-		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
+		Desc:   "优雅停止所有运行中的服务器（保存世界）后退出程序。",
+		Params: ops.Object(map[string]*ops.Schema{"currentPassword": ops.String("非本机关闭服务时须传入当前访问密码")}),
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			if !caller.Local {
+				if !caller.RemoteAdmin {
+					return nil, ops.Errorf(403, "退出 MineDeck 需要管理员登录")
+				}
+				var p struct {
+					CurrentPassword string `json:"currentPassword"`
+				}
+				if len(a) > 0 {
+					var err error
+					p, err = bind[struct {
+						CurrentPassword string `json:"currentPassword"`
+					}](a)
+					if err != nil {
+						return nil, err
+					}
+				}
+				if p.CurrentPassword == "" {
+					return nil, ops.Errorf(403, "非本机退出服务必须传入 currentPassword")
+				}
+				if caller.VerifyCurrentPassword == nil {
+					return nil, ops.Errorf(403, "当前会话不支持密码复核")
+				}
+				if err := caller.VerifyCurrentPassword(p.CurrentPassword); err != nil {
+					if ops.CodeOf(err) != 500 {
+						return nil, err
+					}
+					return nil, ops.Wrap(403, err)
+				}
+			}
 			if c.Shutdown != nil {
 				go func() {
 					time.Sleep(300 * time.Millisecond) // 先把响应发出去
@@ -540,6 +601,9 @@ func (c *cat) appOps() {
 		Desc:     "在主机桌面上弹出系统的文件夹选择框，返回所选目录（取消为空）。",
 		Params:   ops.Object(map[string]*ops.Schema{"title": ops.String("对话框标题，不传或为空时用「选择文件夹」")}),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			if isLinuxHeadless() {
+				return nil, headlessUnsupportedErr("选择文件夹")
+			}
 			p, err := bind[struct {
 				Title string `json:"title"`
 			}](a)
@@ -563,6 +627,9 @@ func (c *cat) appOps() {
 		LocalMsg: "打开文件夹仅支持在本机操作",
 		Params:   ops.Object(map[string]*ops.Schema{"path": ops.String("要打开的目录")}),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			if isLinuxHeadless() {
+				return nil, headlessUnsupportedErr("打开文件夹")
+			}
 			body, err := bind[struct {
 				Path string `json:"path"`
 			}](a)

@@ -3,6 +3,7 @@ package ai
 import (
 	"bytes"
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -19,6 +21,9 @@ import (
 	"testing"
 	"time"
 )
+
+//go:embed testdata
+var embeddedTestdata embed.FS
 
 // recorded 假服务收到的一次请求。
 type recorded struct {
@@ -77,10 +82,16 @@ func (f *fakeServer) requests() []recorded {
 func sample(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", name))
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		return b
 	}
-	return b
+	if os.IsNotExist(err) {
+		if eb, eerr := embeddedTestdata.ReadFile(path.Join("testdata", filepath.ToSlash(name))); eerr == nil {
+			return eb
+		}
+	}
+	t.Fatal(err)
+	return nil
 }
 
 // serve 把样本写回去：.sse 按事件流，其余按 JSON。

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -99,8 +100,11 @@ func TestMusicOpsPermissions(t *testing.T) {
 	if _, err := reg.Do(ctx, ui, "music.start", ops.Args(`{"inst":"模组服","mode":"radio"}`)); ops.CodeOf(err) != 400 {
 		t.Errorf("采集方式不对应为 400：%v", err)
 	}
-	if _, err := reg.Do(ctx, ui, "music.start", ops.Args(`{"inst":"模组服","mode":"process","pid":1234}`)); ops.CodeOf(err) != 400 ||
-		!strings.Contains(err.Error(), "没在运行") {
+	if _, err := reg.Do(ctx, ui, "music.start", ops.Args(`{"inst":"模组服","mode":"process","pid":1234}`)); runtime.GOOS == "linux" {
+		if ops.CodeOf(err) != 400 || !strings.Contains(err.Error(), "Linux 无界面") {
+			t.Errorf("Linux 无界面下 music.start 应报 400 不支持：%v", err)
+		}
+	} else if ops.CodeOf(err) != 400 || !strings.Contains(err.Error(), "没在运行") {
 		t.Errorf("服务器没开时开始广播：%v", err)
 	}
 	if _, err := reg.Do(ctx, ui, "music.settings.set", ops.Args(`{"inst":"模组服","volume":300}`)); ops.CodeOf(err) != 400 {

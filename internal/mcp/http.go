@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -8,6 +9,50 @@ import (
 	"net/url"
 	"strings"
 )
+
+type localSocketKey struct{}
+type proxyBlockedKey struct{}
+
+// WithLocalSocket 标记请求通过本机 0600 Unix 域套接字（local.sock）接入。
+func WithLocalSocket(ctx context.Context) context.Context {
+	return context.WithValue(ctx, localSocketKey{}, true)
+}
+
+// IsLocalSocketContext 判断连接是否来自 local.sock。
+func IsLocalSocketContext(ctx context.Context) bool {
+	v, _ := ctx.Value(localSocketKey{}).(bool)
+	return v
+}
+
+// WithProxyBlocked 标记请求经反向代理或代理主端口进入，/mcp 必须拒绝。
+func WithProxyBlocked(ctx context.Context) context.Context {
+	return context.WithValue(ctx, proxyBlockedKey{}, true)
+}
+
+// IsProxyBlocked 判断连接是否被代理网关标记为禁止访问 /mcp。
+func IsProxyBlocked(ctx context.Context) bool {
+	v, _ := ctx.Value(proxyBlockedKey{}).(bool)
+	return v
+}
+
+var mcpForwardingHeaders = []string{
+	"X-Forwarded-For",
+	"X-Forwarded-Proto",
+	"X-Forwarded-Host",
+	"Forwarded",
+	"X-Real-IP",
+	"Via",
+	"CF-Connecting-IP",
+}
+
+func hasMCPForwardingHeaders(r *http.Request) bool {
+	for _, h := range mcpForwardingHeaders {
+		if len(r.Header.Values(h)) > 0 {
+			return true
+		}
+	}
+	return false
+}
 
 // maxBody 一个请求体最多多大（改配置文件的整份内容最多 50 万字）。
 const maxBody = 8 << 20
@@ -23,12 +68,16 @@ const (
 // （防 DNS 重绑定）；MCP 接口打开着；Authorization: Bearer <MCP 令牌>。都通过了才解析请求体。
 // 每个请求回一个 JSON（不开 SSE 流，也没有 GET 的事件流）；旧版握手时发一个 Mcp-Session-Id。
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if IsProxyBlocked(r.Context()) || hasMCPForwardingHeaders(r) {
+		writeRPCError(w, http.StatusForbidden, CodeForbidden, "MineDeck 的 MCP 接口禁止经反向代理访问")
+		return
+	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		writeRPCError(w, http.StatusMethodNotAllowed, codeInvalidRequest, "MineDeck 的 MCP 接口只收 POST：不提供 GET 的事件流，也不用 DELETE 结束会话")
 		return
 	}
-	if !loopbackAddr(r.RemoteAddr) {
+	if !IsLocalSocketContext(r.Context()) && !loopbackAddr(r.RemoteAddr) {
 		writeRPCError(w, http.StatusForbidden, CodeForbidden, "MineDeck 的 MCP 接口只接受这台电脑上的连接（局域网的设备不能用）")
 		return
 	}

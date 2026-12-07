@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -122,26 +123,33 @@ func TestStage4BackupDownloadAndSaveAs(t *testing.T) {
 		t.Fatalf("不存在的备份应 404，实际 %d: %s", recMiss.Code, recMiss.Body)
 	}
 
-	// 3. 本机非桌面窗口（-nogui）调 save-as 返回 fallback: true
+	// 3. Linux 无界面服务端模式下 save-as 明确返回 400 不支持；其他平台非桌面窗口（-nogui）返回 fallback: true
 	saveURL := "/api/instances/" + url.PathEscape("生存服") + "/backups/save-as"
 	reqSave := httptest.NewRequest("POST", saveURL, strings.NewReader(`{"file":"`+file+`"}`))
 	reqSave.Host = "127.0.0.1"
 	reqSave.RemoteAddr = "127.0.0.1:52001"
 	reqSave.Header.Set("X-Token", Token)
+	reqSave.Header.Set("Content-Type", "application/json")
 	recSave := httptest.NewRecorder()
 	h.ServeHTTP(recSave, reqSave)
-	if recSave.Code != http.StatusOK {
-		t.Fatalf("save-as fallback HTTP %d: %s", recSave.Code, recSave.Body)
-	}
-	var resp struct {
-		OK   bool `json:"ok"`
-		Data struct {
-			Saved    bool `json:"saved"`
-			Fallback bool `json:"fallback"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(recSave.Body.Bytes(), &resp); err != nil || !resp.OK || !resp.Data.Fallback {
-		t.Fatalf("非桌面窗口应返回 fallback:true，实际: %s", recSave.Body)
+	if runtime.GOOS == "linux" {
+		if recSave.Code != http.StatusBadRequest || !strings.Contains(recSave.Body.String(), "Linux 无界面") {
+			t.Fatalf("Linux 无界面下 save-as 应返回 400 不支持，实际 HTTP %d: %s", recSave.Code, recSave.Body)
+		}
+	} else {
+		if recSave.Code != http.StatusOK {
+			t.Fatalf("save-as fallback HTTP %d: %s", recSave.Code, recSave.Body)
+		}
+		var resp struct {
+			OK   bool `json:"ok"`
+			Data struct {
+				Saved    bool `json:"saved"`
+				Fallback bool `json:"fallback"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(recSave.Body.Bytes(), &resp); err != nil || !resp.OK || !resp.Data.Fallback {
+			t.Fatalf("非桌面窗口应返回 fallback:true，实际: %s", recSave.Body)
+		}
 	}
 
 	// 4. 开启局域网模式后：局域网会话可 download，但 save-as 被拒 403
@@ -149,6 +157,7 @@ func TestStage4BackupDownloadAndSaveAs(t *testing.T) {
 	reqCfg.Host = "127.0.0.1"
 	reqCfg.RemoteAddr = "127.0.0.1:52001"
 	reqCfg.Header.Set("X-Token", Token)
+	reqCfg.Header.Set("Content-Type", "application/json")
 	recCfg := httptest.NewRecorder()
 	h.ServeHTTP(recCfg, reqCfg)
 	if recCfg.Code != http.StatusOK {
@@ -158,12 +167,19 @@ func TestStage4BackupDownloadAndSaveAs(t *testing.T) {
 	reqLogin := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"password":"secret-lan-pass"}`))
 	reqLogin.Host = "192.168.1.5:27333"
 	reqLogin.RemoteAddr = "192.168.1.20:54321"
+	reqLogin.Header.Set("Content-Type", "application/json")
 	recLogin := httptest.NewRecorder()
 	h.ServeHTTP(recLogin, reqLogin)
 	if recLogin.Code != http.StatusOK {
 		t.Fatalf("局域网登录失败: %d %s", recLogin.Code, recLogin.Body)
 	}
 	cookies := recLogin.Result().Cookies()
+	var lr struct {
+		Data struct {
+			CSRFToken string `json:"csrfToken"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(recLogin.Body.Bytes(), &lr)
 
 	reqLanDL := httptest.NewRequest("GET", dlURL, nil)
 	reqLanDL.Host = "192.168.1.5:27333"
@@ -180,6 +196,10 @@ func TestStage4BackupDownloadAndSaveAs(t *testing.T) {
 	reqLanSave := httptest.NewRequest("POST", saveURL, strings.NewReader(`{"file":"`+file+`"}`))
 	reqLanSave.Host = "192.168.1.5:27333"
 	reqLanSave.RemoteAddr = "192.168.1.20:54321"
+	reqLanSave.Header.Set("Content-Type", "application/json")
+	if lr.Data.CSRFToken != "" {
+		reqLanSave.Header.Set("X-CSRF-Token", lr.Data.CSRFToken)
+	}
 	for _, c := range cookies {
 		reqLanSave.AddCookie(c)
 	}

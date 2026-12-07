@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -22,6 +23,15 @@ func TestPickDirUsesTitleFromUI(t *testing.T) {
 		return `D:\MC`, nil
 	}
 	local := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
+	if runtime.GOOS == "linux" {
+		if _, err := reg.Do(context.Background(), local, "host.pickdir", ops.ArgsOf(map[string]any{"title": "选择文件夹"})); ops.CodeOf(err) != 400 || !strings.Contains(err.Error(), "Linux 无界面") {
+			t.Fatalf("Linux 无界面下 host.pickdir 应报 400 不支持：%v", err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("Linux 无界面下不应调用桌面选文件夹回调，实际 %q", got)
+		}
+		return
+	}
 	cases := []struct {
 		name string
 		args ops.Args

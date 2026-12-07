@@ -28,7 +28,7 @@ func (s *Server) handleImportModpack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, ops.CodeOf(err), err)
 		return
 	}
-	file, hdr, err := r.FormFile("file")
+	file, hdr, err := uploadFormFile(r, "file")
 	if err != nil {
 		writeErr(w, 400, fmt.Errorf("缺少整合包文件"))
 		return
@@ -173,6 +173,10 @@ func (s *Server) handleCreateInstance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer r.Body.Close()
+	if err := checkJSONContentType(r, false); err != nil {
+		writeErr(w, ops.CodeOf(err), err)
+		return
+	}
 	var m map[string]any
 	if err := decodeJSON(limitedBody(r, maxJSONBody), &m); err != nil {
 		err = bodyErr(err)

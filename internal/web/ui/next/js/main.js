@@ -194,7 +194,7 @@ appInfo.refresh().then(info => {
     showWelcome(info);
     return;
   }
-  if (needsDefenderAsk(info)) {
+  if (info && !info.headless && needsDefenderAsk(info)) {
     showWelcome(info, { df: true });
     return;
   }

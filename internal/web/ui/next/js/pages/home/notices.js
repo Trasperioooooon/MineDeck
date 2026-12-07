@@ -107,8 +107,8 @@ function foldLabel(runCount, lookCount, done) {
   return `${lead}${done.length} 个已结束的任务（${parts.join("，")}）`;
 }
 
-function buildPillHTML({ run, look, done, leftovers, duplicates, cfg }) {
-  const need = look.length + leftovers.length + duplicates.length + (cfg ? 1 : 0);
+function buildPillHTML({ run, look, done, leftovers, duplicates, cfg, authAlert }) {
+  const need = look.length + leftovers.length + duplicates.length + (cfg ? 1 : 0) + (authAlert ? 1 : 0);
   const parts = [];
   if (run.length) parts.push(`<span class="hm-nseg is-run">${icon("spinner")}${run.length} 个任务进行中</span>`);
   if (need) parts.push(`<span class="hm-nseg is-need">${icon("warn")}${need} 项待处理</span>`);
@@ -128,7 +128,8 @@ function hasBlockingDialog() {
 export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
   const dismissed = new Set();
   let cfgHidden = false; // config.json 那一条点过 ×（同收起任务，只记在这次打开的首页里）
-  let state = { tasks: [], leftovers: [], duplicates: [], local: true, configBroken: null };
+  let authHidden = false;
+  let state = { tasks: [], leftovers: [], duplicates: [], local: true, configBroken: null, unseenAuthAlerts: 0 };
   let pill = null;
   let panel = null;
   let vscroll = null;
@@ -149,11 +150,12 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
       leftovers: Array.isArray(state.leftovers) ? state.leftovers : [],
       duplicates: Array.isArray(state.duplicates) ? state.duplicates : [],
       cfg: cfgHidden ? null : configBrokenText(state.configBroken, "hm-mono"),
+      authAlert: authHidden ? 0 : (Number(state.unseenAuthAlerts) || 0),
     };
   }
 
   function totalCount(data) {
-    return data.run.length + data.look.length + data.done.length + data.leftovers.length + data.duplicates.length + (data.cfg ? 1 : 0);
+    return data.run.length + data.look.length + data.done.length + data.leftovers.length + data.duplicates.length + (data.cfg ? 1 : 0) + (data.authAlert ? 1 : 0);
   }
 
   function placePanel() {
@@ -278,6 +280,25 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
     if (vscroll) vscroll.paint();
   }
 
+  async function handleHideAuthAlert() {
+    if (!panel) return;
+    const col = panel.querySelector(".hm-ncol-auth");
+    if (!col || col.dataset.removing === "1") return;
+    col.dataset.removing = "1";
+    authHidden = true;
+    ctx.api.post("/api/auth/audit/seen", {}).catch(() => {});
+    const data = computed();
+    if (totalCount(data) === 0) {
+      closePanel();
+      updatePillContent(data);
+      return;
+    }
+    updatePillContent(data);
+    lastBodySig = bodySig(data);
+    await removeRow(col, { slide: 32, gap: 8 });
+    if (vscroll) vscroll.paint();
+  }
+
   function buildFoldButton(data) {
     const btn = h("button", {
       type: "button",
@@ -374,6 +395,7 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
   function bodySig(data) {
     return JSON.stringify([
       data.cfg,
+      data.authAlert,
       foldOpen,
       data.run.map(t => [t.id, t.title]),
       data.look.map(t => [t.id, t.title, t.state, t.tone, t.go, t.canHide]),
@@ -421,6 +443,37 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
             "data-tip": "收起此提示",
             html: icon("x"),
             onclick: () => handleHideCfg(),
+          }),
+        ),
+      ));
+    }
+    if (data.authAlert > 0) {
+      cols.push(h("div", { class: "hm-ncol hm-ncol-auth" },
+        h("h3", { class: "hm-ncol-h", text: "安全提醒" }),
+        h("div", { class: "hm-nrow" },
+          h("div", { class: "hm-nrow-m" },
+            h("div", { class: "hm-nrow-t", text: `近期有 ${data.authAlert} 条异常登录记录` }),
+            h("div", { class: "hm-nrow-s is-warn", html: '<i aria-hidden="true"></i>可前往远程管理查看详情' }),
+          ),
+          h("button", {
+            type: "button",
+            class: "hm-nbtn is-go",
+            text: "查看",
+            onclick: () => {
+              authHidden = true;
+              ctx.api.post("/api/auth/audit/seen", {}).catch(() => {});
+              closePanel({ instant: true });
+              router.go("/settings/remote");
+            },
+          }),
+          h("button", {
+            type: "button",
+            class: "k-btn-ico",
+            "data-hide-auth": "",
+            "aria-label": "标为已读",
+            "data-tip": "标为已读",
+            html: icon("x"),
+            onclick: () => handleHideAuthAlert(),
           }),
         ),
       ));

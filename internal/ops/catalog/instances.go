@@ -220,17 +220,23 @@ func (c *cat) instanceOps() {
 				return nil, err
 			}
 			req.XmxMB = xmx
+			if err := checkInstancePortNonLocal(c, caller, req.Port); err != nil {
+				return nil, err
+			}
 			if !caller.Local || caller.Source.AI() {
 				req.Root = "" // 远程 / 局域网请求和 AI 都不得指定主机任意路径，强制落到默认根，防越界写入
-				if req.Tunnel != nil {
-					return nil, ops.Errorf(403, "配置内网穿透隧道仅支持在本机操作")
+				if req.Tunnel != nil && (caller.Source.AI() || !caller.RemoteAdmin) {
+					return nil, ops.Errorf(403, "配置内网穿透隧道仅支持在本机或由远程管理员操作")
 				}
+			}
+			if req.Tunnel != nil {
+				req.Tunnel.NonLocal = !caller.Local
 			}
 			if req.WorldPlan != "" { // 用已有地图开服：计划只认发起检测的那个人，核心和版本要对得上
 				if err := c.worldCreateCheck(caller, req.WorldPlan, req.Core, req.MC, req.WorldAck); err != nil {
 					return nil, err
 				}
-				req.WorldOwner = string(caller.Source) + "|" + caller.Actor
+				req.WorldOwner = worldOwner(caller)
 			}
 			id, err := c.Mgr.CreateAsync(req)
 			if err != nil {
@@ -239,9 +245,13 @@ func (c *cat) instanceOps() {
 				}
 				return nil, err
 			}
+			retryArgs := json.RawMessage(a)
+			if !caller.Local || caller.Source.AI() {
+				retryArgs = stripJSONFields(retryArgs, "root")
+			}
 			spec := tasks.RetrySpec{
 				Op:      "instance.create",
-				Args:    json.RawMessage(a),
+				Args:    retryArgs,
 				Persist: req.WorldPlan == "",
 			}
 			if req.WorldPlan != "" {
@@ -302,12 +312,18 @@ func (c *cat) instanceOps() {
 			}
 			req := p.CreateReq
 			req.XmxMB = xmx
+			if err := checkModpackPortsNonLocal(c, caller, pack, req.Port); err != nil {
+				return nil, err
+			}
 			if !caller.Local {
-				// 同 instance.create：远程 / 局域网请求不得指定主机任意路径（存放根、本地来源目录）或创建穿透隧道
+				// 同 instance.create：远程 / 局域网请求不得指定主机任意路径（存放根、本地来源目录），非远程管理员不得创建穿透隧道
 				req.Root, req.LocalSource = "", ""
-				if req.Tunnel != nil {
-					return nil, ops.Errorf(403, "配置内网穿透隧道仅支持在本机操作")
+				if req.Tunnel != nil && !caller.RemoteAdmin {
+					return nil, ops.Errorf(403, "配置内网穿透隧道仅支持在本机或由远程管理员操作")
 				}
+			}
+			if req.Tunnel != nil {
+				req.Tunnel.NonLocal = !caller.Local
 			}
 			stash, _ := c.Mgr.Tasks.StashUpload(p.File)
 			id, err := c.Mgr.ImportModpackAsync(pack, req, app.CFKey())
@@ -316,9 +332,13 @@ func (c *cat) instanceOps() {
 				os.Remove(p.File)
 				return nil, err
 			}
+			retryArgs := json.RawMessage(a)
+			if !caller.Local {
+				retryArgs = stripJSONFields(retryArgs, "root", "localSource")
+			}
 			c.Mgr.Tasks.SetRetry(id, tasks.RetrySpec{
 				Op:         "instance.import",
-				Args:       json.RawMessage(a),
+				Args:       retryArgs,
 				StashFile:  stash,
 				RestoreRel: filepath.ToSlash(filepath.Join("import", filepath.Base(p.File))),
 				Persist:    true,
@@ -342,10 +362,10 @@ func (c *cat) instanceOps() {
 	// 触到主机上的任意路径（local 的路径、来源目录），和接管一样只许本机的人操作。
 	const importPendingLocalMsg = "处理没装上的文件仅支持在本机操作（要读、要收这台电脑上的文件）"
 	c.reg.Register(&ops.Op{
-		Name: "instance.import.pending", Title: "处理导入任务里没装上的文件", Level: ops.HumanOnly, LocalOnly: true,
+		Name: "instance.import.pending", Title: "处理导入任务里没装上的文件", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
 		LocalMsg: importPendingLocalMsg,
 		Desc: "整合包导入完成后的待决文件（白名单外的下载地址、缺校验值、下载后校验不符、CurseForge 未解析）逐个处置：" +
-			"skip 跳过并记录、local 用本地已有的文件或手动指定的文件原样代替（不校验）、trust 确认信任自定义站点后下载（必须 https、公网，下载后过 SHA-1 校验）。" +
+			"skip 跳过并记录、local 用本地已有的文件或手动指定的文件原样代替（不校验，仅本机）、trust 确认信任自定义站点后下载（必须 https、公网，下载后过 SHA-1 校验）。" +
 			"处置成功的那几项移出清单，失败的留在清单里；一批里单项失败不影响其他项。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"taskId": ops.String("导入任务编号（GET /api/tasks/{id} 的 pending 字段列有待决文件）"),
@@ -357,13 +377,20 @@ func (c *cat) instanceOps() {
 				"ack":  ops.Boolean("act=trust：用户已读过风险说明、确认信任这个站点（每个站点第一次必须确认）"),
 			}, "id", "act")).MaxLen(pendingResolveMax),
 		}, "taskId", "items"),
-		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				TaskID string               `json:"taskId"`
 				Items  []inst.PendingAction `json:"items"`
 			}](a)
 			if err != nil {
 				return nil, err
+			}
+			if !caller.Local {
+				for _, it := range p.Items {
+					if strings.EqualFold(strings.TrimSpace(it.Act), "local") || strings.TrimSpace(it.Path) != "" {
+						return nil, ops.Errorf(403, "非本机或远程管理员禁止传入主机本地路径处理待决文件（仅允许信任站点下载或跳过）")
+					}
+				}
 			}
 			resolved, pending, err := c.Mgr.ResolveImportPending(ctx, p.TaskID, p.Items)
 			if err != nil {
@@ -399,10 +426,10 @@ func (c *cat) instanceOps() {
 		},
 	})
 	c.reg.Register(&ops.Op{
-		Name: "instance.import.pending.resolve", Title: "处理整合包里没装上的文件", Level: ops.HumanOnly, LocalOnly: true,
+		Name: "instance.import.pending.resolve", Title: "处理整合包里没装上的文件", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
 		LocalMsg: importPendingLocalMsg,
 		Desc: "按服务器处置导入整合包时没装上的文件，程序重开以后也能用（不需要导入任务还在）。处理方式同 instance.import.pending：" +
-			"skip 跳过（留在清单里标成已跳过，以后还能改成别的处理）、local 用本地文件原样代替、trust 确认信任站点后下载。" +
+			"skip 跳过（留在清单里标成已跳过，以后还能改成别的处理）、local 用本地文件原样代替（仅本机）、trust 确认信任站点后下载。" +
 			"落点每一次都重新检查（只许 mods、plugins、config 这类九个文件夹，不许世界、server.properties 和 MineDeck 自己的文件），清单里写的不作数。" +
 			"返回处置结果和处置以后的清单。",
 		Params: withInst(map[string]*ops.Schema{
@@ -414,13 +441,20 @@ func (c *cat) instanceOps() {
 				"ack":  ops.Boolean("act=trust：用户已读过风险说明、确认信任这个站点（每个站点第一次必须确认）"),
 			}, "id", "act")).MaxLen(pendingResolveMax),
 		}, "items"),
-		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				Inst  string               `json:"inst"`
 				Items []inst.PendingAction `json:"items"`
 			}](a)
 			if err != nil {
 				return nil, err
+			}
+			if !caller.Local {
+				for _, it := range p.Items {
+					if strings.EqualFold(strings.TrimSpace(it.Act), "local") || strings.TrimSpace(it.Path) != "" {
+						return nil, ops.Errorf(403, "非本机或远程管理员禁止传入主机本地路径处理待决文件（仅允许信任站点下载或跳过）")
+					}
+				}
 			}
 			if _, err := c.get(p.Inst); err != nil {
 				return nil, err
@@ -632,6 +666,9 @@ func (c *cat) instanceOps() {
 		Desc:     "在主机的资源管理器里打开实例目录，或它下面的 mods、plugins、world、logs、crash-reports。",
 		Params:   withInst(map[string]*ops.Schema{"sub": ops.String("子目录；空则打开实例目录本身")}),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			if isLinuxHeadless() {
+				return nil, headlessUnsupportedErr("打开服务器文件夹")
+			}
 			p, err := bind[struct {
 				Inst string `json:"inst"`
 				Sub  string `json:"sub"`
@@ -821,10 +858,22 @@ func (c *cat) instanceOps() {
 			}
 			return plan, nil
 		},
-		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[propsArgs](a)
 			if err != nil {
 				return nil, err
+			}
+			if !caller.Local {
+				for _, kv := range p.Pairs {
+					key, val := cleanProp(kv)
+					lk := strings.ToLower(key)
+					if lk == "server-port" || lk == "query.port" || lk == "rcon.port" {
+						port, perr := strconv.Atoi(strings.TrimSpace(val))
+						if perr != nil || checkInstancePortNonLocal(c, caller, port) != nil {
+							return nil, ops.Errorf(403, "非本机请求禁止将 %s 设为 %q（只允许 1024–65535 且不能占用 MineDeck 端口）", key, val)
+						}
+					}
+				}
 			}
 			i, err := c.get(p.Inst)
 			if err != nil {
@@ -944,14 +993,14 @@ func (c *cat) instanceOps() {
 func (c *cat) adoptOps() {
 	const localMsg = "接管已有服务器仅支持在本机操作（要读这台电脑上的文件夹）"
 	c.reg.Register(&ops.Op{
-		Name: "instance.adopt.scan", Title: "识别已有的服务器文件夹", Level: ops.HumanOnly, LocalOnly: true, NoLog: true,
+		Name: "instance.adopt.scan", Title: "识别已有的服务器文件夹", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, NoLog: true,
 		LocalMsg: localMsg,
 		Desc:     "只读地看一遍文件夹，认出服务端的类型、版本、启动文件、原来分的内存、目录大小与目标盘剩余空间，给接管的表单预填。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"dir":  ops.String("服务器所在的文件夹"),
 			"root": ops.String("可选，复制接管时的目标存放根目录（用于重算剩余空间）"),
 		}, "dir"),
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				Dir  string `json:"dir"`
 				Root string `json:"root"`
@@ -959,14 +1008,37 @@ func (c *cat) adoptOps() {
 			if err != nil {
 				return nil, err
 			}
-			return c.Mgr.ScanAdoptWithRoot(p.Dir, p.Root)
+			dir, root := p.Dir, p.Root
+			if !caller.Local {
+				if strings.TrimSpace(root) != "" {
+					return nil, ops.Errorf(403, "远程管理员禁止指定目标存放根目录")
+				}
+				cleanDir, derr := validateRemoteAdoptDir(dir)
+				if derr != nil {
+					return nil, derr
+				}
+				if perr := checkServerDirPortsNonLocal(c, caller, cleanDir, true); perr != nil {
+					return nil, perr
+				}
+				dir, root = cleanDir, ""
+			}
+			sc, err := c.Mgr.ScanAdoptWithRoot(dir, root)
+			if err != nil {
+				return nil, err
+			}
+			if !caller.Local {
+				if perr := checkInstancePortNonLocal(c, caller, sc.Port); perr != nil {
+					return nil, perr
+				}
+			}
+			return sc, nil
 		},
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "instance.adopt", Title: "接管已有服务器", Level: ops.HumanOnly, LocalOnly: true,
+		Name: "instance.adopt", Title: "接管已有服务器", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
 		LocalMsg: localMsg,
-		Desc: "把一个已有的服务器文件夹就地登记成实例（不搬文件，不改存档和配置，只有给了不一样的 port 时改 server.properties 里的端口；原来的 run.bat 先备份），返回任务编号。" +
+		Desc: "把一个已有的服务器文件夹就地登记成实例（或复制到 MineDeck 存放目录；远程管理员仅限接管 imports/ 下的子目录且强制复制模式），返回任务编号。" +
 			"没有合适的 Java 时在后台下载便携版。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"dir":          ops.String("服务器所在的文件夹"),
@@ -985,10 +1057,31 @@ func (c *cat) adoptOps() {
 			"root":         ops.String("place=copy 时的目标存放根目录（空=全局默认）"),
 			"icon":         createParams["icon"],
 		}, "dir", "name", "core", "mc", "launchTarget"),
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			req, err := bind[inst.AdoptReq](a)
 			if err != nil {
 				return nil, err
+			}
+			if !caller.Local {
+				if strings.TrimSpace(req.Root) != "" {
+					return nil, ops.Errorf(403, "远程管理员禁止指定目标存放根目录")
+				}
+				if strings.EqualFold(strings.TrimSpace(req.Place), "inplace") {
+					return nil, ops.Errorf(403, "远程管理员接管只允许复制到默认服务器存放目录（copy）")
+				}
+				cleanDir, derr := validateRemoteAdoptDir(req.Dir)
+				if derr != nil {
+					return nil, derr
+				}
+				if perr := checkInstancePortNonLocal(c, caller, req.Port); perr != nil {
+					return nil, perr
+				}
+				if perr := checkServerDirPortsNonLocal(c, caller, cleanDir, req.Port == 0 || mcsrc.KindOf(req.Core) == mcsrc.KindProxy); perr != nil {
+					return nil, perr
+				}
+				req.Dir = cleanDir
+				req.Place = "copy"
+				req.Root = ""
 			}
 			xmx, err := c.defaultOrCheckMem(req.XmxMB)
 			if err != nil {
@@ -1006,9 +1099,21 @@ func (c *cat) adoptOps() {
 			if err != nil {
 				return nil, err
 			}
+			retryArgs := json.RawMessage(a)
+			if !caller.Local {
+				var rm map[string]any
+				if json.Unmarshal(a, &rm) == nil && rm != nil {
+					rm["dir"] = req.Dir
+					rm["place"] = "copy"
+					delete(rm, "root")
+					if b, merr := json.Marshal(rm); merr == nil {
+						retryArgs = b
+					}
+				}
+			}
 			c.Mgr.Tasks.SetRetry(id, tasks.RetrySpec{
 				Op:      "instance.adopt",
-				Args:    json.RawMessage(a),
+				Args:    retryArgs,
 				Persist: true,
 			})
 			return map[string]string{"taskId": id}, nil

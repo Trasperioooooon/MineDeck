@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -12,6 +13,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"time"
 
 	"minedeck/internal/app"
@@ -30,12 +33,22 @@ import (
 )
 
 func main() {
+	if handled, code := maybeRunSubcommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	nogui := flag.Bool("nogui", false, "仅启动本地服务，不打开窗口")
 	minimized := flag.Bool("minimized", false, "启动后隐藏窗口到托盘（配合开机自启）")
-	port := flag.Int("port", 27333, "本地 Web 端口（被占用时自动改用随机端口）")
+	port := flag.Int("port", app.DefaultWebPort, "本地 Web 端口")
 	dataDir := flag.String("datadir", "", "数据目录（默认使用程序所在目录；也可用环境变量 MINEDECK_DATA_DIR 指定）")
 	mcpBridge := flag.Bool("mcp", false, "MCP 的 stdio 桥：由 AI 工具当子进程启动，把消息转给同一目录下运行着的 MineDeck（不打开窗口）")
+	allowRoot := flag.Bool("allow-root", false, "允许在特殊容器环境下以 root 身份启动远程监听")
 	flag.Parse()
+	portExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "port" {
+			portExplicit = true
+		}
+	})
 	app.SetDataDir(*dataDir)
 	if *mcpBridge { // 不建窗口、不初始化数据目录，只做 stdio ↔ 本机 HTTP 的转发（见 mcpbridge.go）
 		os.Exit(runMCPBridge())
@@ -54,6 +67,18 @@ func main() {
 
 	if err := app.Init(); err != nil {
 		fatal("初始化数据文件夹失败: " + err.Error())
+	}
+	if runtime.GOOS == "linux" {
+		app.SetStorageReady(true)
+		_ = app.EnsureDirs()
+		if _, err := app.EnsureDataDir(); err != nil {
+			fatal("准备数据目录失败: " + err.Error())
+		}
+		_ = os.MkdirAll(filepath.Join(app.Base, "imports"), 0o750)
+		_ = os.Chmod(filepath.Join(app.Base, "imports"), 0o750)
+		if _, err := web.LoadOrCreateLocalToken(); err != nil {
+			fatal("初始化本机安全令牌失败: " + err.Error())
+		}
 	}
 	procutil.InitJob() // 确保程序退出后不残留 java/frpc 进程
 	if err := autostart.RemoveLegacy(); err != nil {
@@ -81,45 +106,166 @@ func main() {
 	aiSvc := catalog.NewAI()
 	aiSvc.Start()
 
-	bindHost := "127.0.0.1"
-	if cfg := app.GetConfig(); cfg.ListenLAN && cfg.AccessPasswordHash != "" {
-		bindHost = "0.0.0.0"
-		log.Println("局域网访问已启用（密码保护），手机/其他设备可通过本机 IP 访问")
+	cfg := app.GetConfig()
+	mode := cfg.EffectiveListenMode()
+	hasPassword := cfg.AccessPasswordHash != ""
+	var tlsReloader *web.CertReloader
+	if cfg.HasTLS() {
+		if err := checkTLSKeyPerm(cfg.TLSKeyFile); err != nil {
+			fatal("HTTPS 私钥安全校验失败: " + err.Error())
+		}
+		var err error
+		tlsReloader, err = web.NewCertReloader(cfg.TLSCertFile, cfg.TLSKeyFile)
+		if err != nil {
+			fatal("加载 HTTPS 证书或私钥失败: " + err.Error())
+		}
+		web.SetActiveCertReloader(tlsReloader)
+		app.RuntimeTLS = true
 	}
+
+	if !hasPassword {
+		if mode != app.ListenModeLocal {
+			log.Println("警告：未设置访问密码，强制仅绑定 127.0.0.1（本机模式）")
+		}
+		mode = app.ListenModeLocal
+	} else if mode == app.ListenModePublic {
+		hasProxyPublic := len(cfg.TrustedProxies) > 0 && hasNonEmptyCLI(cfg.AllowedHosts)
+		if tlsReloader == nil && !hasProxyPublic {
+			log.Println("错误：public 模式缺少内置 HTTPS 证书或完整的受信任反代（trustedProxies + allowedHosts），自动降级为 lan 私网白名单拦截公网明文连接")
+			mode = app.ListenModeLAN
+		}
+	}
+
+	if currentEUid() == 0 {
+		log.Println("安全警告：检测到正以 root (uid=0) 运行 MineDeck，强烈建议改用无登录 shell 的低权限系统用户 minedeck")
+		if mode != app.ListenModeLocal && !*allowRoot {
+			fatal("拒绝在 root 权限下直接开启远程监听（请改用低权限 minedeck 用户，或仅限特殊容器环境显式传 --allow-root）")
+		}
+	}
+
+	bindHost := "127.0.0.1"
+	if mode != app.ListenModeLocal && hasPassword {
+		bindHost = "0.0.0.0"
+	}
+
 	ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", bindHost, *port))
 	if err != nil {
+		// Linux 无界面、开启远程监听或显式指定 -port 时端口被占直接报错退出，绝不静默退回 :0 随机端口
+		if runtime.GOOS == "linux" || mode != app.ListenModeLocal || portExplicit || *nogui {
+			fatal(fmt.Sprintf("无法监听端口 %s:%d（请检查端口是否已被占用）: %v", bindHost, *port, err))
+		}
 		ln, err = net.Listen("tcp", bindHost+":0")
 		if err != nil {
 			fatal("无法监听本地端口: " + err.Error())
 		}
 	}
 	addr := ln.Addr().(*net.TCPAddr)
-	app.LANListening = bindHost == "0.0.0.0" // 「允许局域网访问」改了要重启才生效，界面拿它和配置比（须在开始服务之前设好）
-	url := uiURL(addr.Port, web.Token)
-	// 穿透平台账户（OpenFrp、樱花穿透）：退出时要停掉在等的授权、清掉只记在内存里的访问密钥
+	app.LANListening = bindHost == "0.0.0.0"
+	app.RuntimeListenMode = mode
+
+	var localLn net.Listener
+	if web.HasLoopbackProxy(cfg.TrustedProxies) {
+		lp := cfg.EffectiveLocalPort()
+		if bindHost == "0.0.0.0" && lp == addr.Port {
+			_ = ln.Close()
+			fatal(fmt.Sprintf("回环管理端口 localPort(%d) 与主监听端口冲突，请修改 config.json 的 localPort", lp))
+		}
+		localLn, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", lp))
+		if err != nil {
+			_ = ln.Close()
+			fatal(fmt.Sprintf("无法监听回环管理端口 127.0.0.1:%d（用于 SSH 端口转发，不可与现有服务冲突）: %v", lp, err))
+		}
+		app.RuntimeLocalPort = localLn.Addr().(*net.TCPAddr).Port
+		app.RuntimeTrustLoopbackProx = true
+		app.SetLocalAdminPort(app.RuntimeLocalPort)
+	} else {
+		app.SetLocalAdminPort(0)
+	}
+
+	effectiveLocalPort := addr.Port
+	if app.RuntimeLocalPort > 0 {
+		effectiveLocalPort = app.RuntimeLocalPort
+	}
+	writeListenRuntime(addr.Port, app.RuntimeLocalPort, app.RuntimeTLS)
+	defer removeListenRuntime()
+
+	if mode == app.ListenModeLAN && !app.RuntimeTLS {
+		log.Println("局域网访问已启用（未配 HTTPS，仅允许局域网/私网地址接入）")
+	} else if mode == app.ListenModeLAN && app.RuntimeTLS {
+		log.Println("局域网访问已启用（已启用 HTTPS，仅允许局域网/私网地址接入）")
+	} else if mode == app.ListenModePublic {
+		log.Println("公网访问已启用（已强制 HTTPS 与 allowedHosts 防护）")
+	}
+
+	tok := web.CurrentLocalToken()
+	url := uiURL(effectiveLocalPort, tok)
+	if app.RuntimeTLS && app.RuntimeLocalPort == 0 {
+		url = fmt.Sprintf("https://127.0.0.1:%d/next/#token=%s", effectiveLocalPort, tok)
+	}
 	accounts := catalog.NewAccounts(tun, addr.Port)
-	// 操作层的注册表在这里建好：网页接口和应用内助手共用同一个（AI 的提案存在里面）
-	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: addr.Port, Token: web.Token, Accounts: accounts, Shutdown: func() {
-		if web.OnShutdown != nil { // OnShutdown 在下面才注入，用到时再取
+	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: addr.Port, Token: tok, Accounts: accounts, Shutdown: func() {
+		if web.OnShutdown != nil {
 			web.OnShutdown()
 		}
 	}})
-	asst := catalog.NewAssistant(reg, aiSvc, web.Token)
-	// MCP 接口（默认关闭）：同一台电脑上的其他 AI 工具经 /mcp 或 MineDeck.exe -mcp 调用操作层，写操作要在界面上确认
-	mcpSvc := catalog.NewMCP(reg, web.Token)
+	asst := catalog.NewAssistant(reg, aiSvc, tok)
+	mcpSvc := catalog.NewMCP(reg, tok)
+	handler := web.New(mgr, tun, reg, asst, web.WithMCP(mcpSvc))
+
 	go func() {
-		// 显式 http.Server 以设 ReadHeaderTimeout，防局域网模式下的 slowloris 半开连接；
-		// 不设 WriteTimeout，以兼容控制台 SSE 长连接。
 		srv := &http.Server{
-			Handler:           web.New(mgr, tun, reg, asst, web.WithMCP(mcpSvc)),
+			Handler:           handler,
 			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       120 * time.Second,
 		}
-		if err := srv.Serve(ln); err != nil {
-			log.Println("HTTP 服务退出:", err)
+		var ser error
+		if tlsReloader != nil {
+			srv.TLSConfig = tlsReloader.TLSConfig()
+			ser = srv.ServeTLS(ln, "", "")
+		} else {
+			ser = srv.Serve(ln)
+		}
+		if ser != nil && !errors.Is(ser, http.ErrServerClosed) {
+			log.Println("HTTP 服务退出:", ser)
 		}
 	}()
-	mcpSvc.Start(addr.Port, *port) // 打开着 MCP 接口时写运行时文件（端口），stdio 桥据此找到这个 MineDeck
-	log.Println("MineDeck 已启动:", url)
+
+	if localLn != nil {
+		go func() {
+			localSrv := &http.Server{
+				Handler:           handler,
+				ReadHeaderTimeout: 10 * time.Second,
+				IdleTimeout:       120 * time.Second,
+				ConnContext: func(ctx context.Context, _ net.Conn) context.Context {
+					return web.WithLocalPort(ctx)
+				},
+			}
+			if ser := localSrv.Serve(localLn); ser != nil && !errors.Is(ser, http.ErrServerClosed) {
+				log.Println("回环管理端口服务退出:", ser)
+			}
+		}()
+	}
+
+	sockPath, stopSock, sockErr := startLocalSocketServer(handler)
+	if sockErr != nil {
+		log.Println("提示：未启用 local.sock:", sockErr)
+	} else {
+		defer stopSock()
+		if sockPath != "" {
+			mcpSvc.SetSocketPath(sockPath)
+		}
+	}
+
+	mcpSvc.Start(effectiveLocalPort, effectiveLocalPort)
+	listenScheme := "http"
+	if app.RuntimeTLS {
+		listenScheme = "https"
+	}
+	if runtime.GOOS == "linux" {
+		log.Printf("MineDeck 已启动，监听 %s://%s:%d；本机令牌已写入数据目录，可运行 minedeck url 查看管理地址", listenScheme, bindHost, addr.Port)
+	} else {
+		log.Printf("MineDeck 已启动: %s://127.0.0.1:%d", listenScheme, addr.Port)
+	}
 
 	// 启动时静默检查更新（可在设置中开关；写渠道与结果日志，查到新版本时记入内存供界面安静提示）
 	if cfg := app.GetConfig(); cfg.CheckUpdateOnStart && cfg.UpdateRepo != "" {
@@ -185,7 +331,22 @@ func sweepStaleTemps(mgr *inst.Manager) {
 
 func fatal(msg string) {
 	log.Println(msg)
-	// GUI 子系统下没有控制台，弹窗提示
-	_ = exec.Command("mshta", "javascript:alert('MineDeck 启动失败：\\n"+msg+"');close()").Run()
+	if runtime.GOOS == "windows" {
+		// GUI 子系统下没有控制台，弹窗提示
+		_ = exec.Command("mshta", "javascript:alert('MineDeck 启动失败：\\n"+msg+"');close()").Run()
+	}
 	os.Exit(1)
+}
+
+func hasNonEmptyCLI(list []string) bool {
+	for _, s := range list {
+		if len(s) > 0 {
+			for _, r := range s {
+				if r != ' ' && r != '\t' {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

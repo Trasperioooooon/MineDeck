@@ -42,6 +42,9 @@ func TestPickDirRouteForwardsTitle(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/api/pickdir", strings.NewReader(c.body))
 		r.RemoteAddr = "127.0.0.1:50000"
 		r.Header.Set("X-Token", Token)
+		if c.body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
 		w := httptest.NewRecorder()
 		s.handlePickDir(w, r)
 		if w.Code != c.code {

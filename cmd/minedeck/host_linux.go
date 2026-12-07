@@ -15,11 +15,11 @@ func bridgeIdle() {}
 
 var runningServers func() int
 
-func openWebView(url string, sig chan os.Signal, minimized bool) bool {
+func openWebView(_ string, sig chan os.Signal, minimized bool) bool {
 	if minimized {
-		log.Println("Linux 无界面服务已就绪（静默模式），地址:", url)
+		log.Println("Linux 无界面服务已就绪（静默模式），请运行 minedeck url 查看本机管理地址")
 	} else {
-		log.Println("Linux 无界面服务已就绪，请在浏览器中打开:", url)
+		log.Println("Linux 无界面服务已就绪，请运行 minedeck url 查看本机管理地址")
 	}
 	<-sig
 	return true

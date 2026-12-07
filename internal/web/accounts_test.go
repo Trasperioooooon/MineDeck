@@ -101,7 +101,7 @@ func (e *acctEnv) call(t *testing.T, method, path, body string, want int, opts .
 	return (&fullEnv{h: e.h}).call(t, method, path, body, want, opts...)
 }
 
-// 账户的接口：局域网会话只能看连接状态，别的回 403（不动平台）；本机照常，没连上时回 409。
+// 账户的接口：未登录回 401；已登录远程管理员按设计 6.2 节第一组放开全部 10 个接口（且不泄露密钥）；本机照常，没连上时回 409。
 func TestAccountRoutesLocalOnly(t *testing.T) {
 	e := newAcctEnv(t)
 	login := e.call(t, "POST", "/api/login", `{"password":"`+lanPass+`"}`, 200, fromLAN, noToken)
@@ -109,20 +109,41 @@ func TestAccountRoutesLocalOnly(t *testing.T) {
 	if len(cookie) == 0 {
 		t.Fatal("登录没有下发 Cookie")
 	}
-	lan := []reqOpt{fromLAN, noToken, func(r *http.Request) { r.AddCookie(cookie[0]) }}
+	var lr struct {
+		Data struct {
+			CSRFToken string `json:"csrfToken"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(login.Body.Bytes(), &lr)
+	lan := []reqOpt{fromLAN, noToken, func(r *http.Request) {
+		r.AddCookie(cookie[0])
+		if lr.Data.CSRFToken != "" {
+			r.Header.Set("X-CSRF-Token", lr.Data.CSRFToken)
+		}
+	}}
 	rec := e.call(t, "GET", "/api/accounts", "", 200, lan...)
 	if !strings.Contains(rec.Body.String(), `"natfrp":{"state":"none"}`) {
 		t.Fatalf("局域网里看连接状态：%s", rec.Body)
 	}
-	for _, c := range [][2]string{
-		{"GET", "/api/accounts/natfrp/overview"}, {"GET", "/api/accounts/openfrp/nodes"}, {"GET", "/api/accounts/natfrp/tunnels?refresh=1"},
-		{"POST", "/api/accounts/openfrp/authorize"}, {"POST", "/api/accounts/openfrp/authorize/cancel"}, {"PUT", "/api/accounts/natfrp/key"},
-		{"DELETE", "/api/accounts/natfrp"}, {"POST", "/api/accounts/natfrp/tunnels"}, {"POST", "/api/accounts/natfrp/tunnels/import"},
-		{"DELETE", "/api/tunnels/tun1/with-platform"},
+	for _, c := range []struct {
+		method, path, body string
+		remoteCode         int
+	}{
+		{"GET", "/api/accounts/natfrp/overview", "", 409},
+		{"GET", "/api/accounts/openfrp/nodes", "", 409},
+		{"GET", "/api/accounts/natfrp/tunnels?refresh=1", "", 409},
+		{"POST", "/api/accounts/openfrp/authorize", "", 502},
+		{"POST", "/api/accounts/openfrp/authorize/cancel", "", 200},
+		{"PUT", "/api/accounts/natfrp/key", `{"accessKey":"` + acctKey + `"}`, 200},
+		{"DELETE", "/api/accounts/natfrp", "", 200},
+		{"POST", "/api/accounts/natfrp/tunnels", `{"accessKey":"` + acctKey + `"}`, 400},
+		{"POST", "/api/accounts/natfrp/tunnels/import", `{"accessKey":"` + acctKey + `"}`, 400},
+		{"DELETE", "/api/tunnels/tun1/with-platform", "", 404},
 	} {
-		rec := e.call(t, c[0], c[1], `{"accessKey":"`+acctKey+`"}`, 403, lan...)
-		if !strings.Contains(rec.Body.String(), "运行 MineDeck 的电脑上") {
-			t.Errorf("%s %s：%s", c[0], c[1], rec.Body)
+		e.call(t, c.method, c.path, c.body, 401, fromLAN, noToken)
+		rec := e.call(t, c.method, c.path, c.body, c.remoteCode, lan...)
+		if strings.Contains(rec.Body.String(), acctKey) {
+			t.Errorf("%s %s 响应泄露密钥：%s", c.method, c.path, rec.Body)
 		}
 	}
 	e.call(t, "GET", "/api/accounts/natfrp/overview", "", 409)
@@ -131,7 +152,7 @@ func TestAccountRoutesLocalOnly(t *testing.T) {
 	e.plat.mu.Lock()
 	defer e.plat.mu.Unlock()
 	if e.plat.made != 0 {
-		t.Fatal("局域网的请求不该动平台")
+		t.Fatal("未传合法建隧道参数时不应在平台上新建隧道")
 	}
 }
 
