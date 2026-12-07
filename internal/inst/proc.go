@@ -498,7 +498,7 @@ func (m *Manager) Stop(name string) error {
 				if i.proc == p {
 					i.Console.Append("[MineDeck] 停止超时，强制结束进程")
 					i.killing = true
-					_ = p.cmd.Process.Kill()
+					_ = procutil.KillProcess(p.cmd.Process)
 				}
 				i.procMu.Unlock()
 				return
@@ -529,7 +529,7 @@ func (m *Manager) Kill(name string) error {
 	i.userStop = true
 	i.killing = true
 	i.Console.Append("[MineDeck] 强制结束进程")
-	return i.proc.cmd.Process.Kill()
+	return procutil.KillProcess(i.proc.cmd.Process)
 }
 
 // Command 向服务器控制台发送命令。命令原样写进服务器的标准输入（Go 的字符串，也就是 UTF-8，不按实例的控制台编码转码），
