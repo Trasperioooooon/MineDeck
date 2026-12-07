@@ -2,9 +2,13 @@ package catalog
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -19,8 +23,10 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"minedeck/internal/app"
+	"minedeck/internal/dl"
 	"minedeck/internal/frpacct"
 	"minedeck/internal/inst"
+	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/ops"
 	"minedeck/internal/secret"
@@ -936,5 +942,246 @@ func TestRemoteAdminPortZeroAndProxyBindSmugglingGuards(t *testing.T) {
 		Provider: frpacct.NatFrp, ProxyID: "700011", NonLocal: false,
 	}); err != nil {
 		t.Errorf("本机 NonLocal=false 导入局域网 IP 平台隧道不应被误拦：%v", err)
+	}
+}
+
+type secRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f secRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func makeStoredJarBytes(t *testing.T, manifest string, padSize int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create("META-INF/MANIFEST.MF")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte(manifest)); err != nil {
+		t.Fatal(err)
+	}
+	pw, err := zw.CreateHeader(&zip.FileHeader{Name: "pad.bin", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pw.Write(make([]byte, padSize)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func waitSecTaskDone(t *testing.T, mgr *inst.Manager, taskID string) {
+	t.Helper()
+	tk := mgr.Tasks.Get(taskID)
+	if tk == nil {
+		t.Fatalf("找不到后台任务 %s", taskID)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		sn := tk.Snapshot()
+		if sn.Ended {
+			if sn.Err != "" {
+				t.Fatalf("任务 %s 失败：%s\n日志：\n%s", taskID, sn.Err, strings.Join(sn.Log, "\n"))
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	sn := tk.Snapshot()
+	t.Fatalf("等待任务 %s 完成超时，当前状态：ended=%v err=%q\n日志：\n%s", taskID, sn.Ended, sn.Err, strings.Join(sn.Log, "\n"))
+}
+
+func TestRemoteAdminCreateAndImportTunnelNonLocalInjection(t *testing.T) {
+	oldDirs := []string{app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir}
+	oldClient := dl.Client
+	t.Cleanup(func() {
+		dl.Client = oldClient
+		app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir =
+			oldDirs[0], oldDirs[1], oldDirs[2], oldDirs[3], oldDirs[4]
+	})
+
+	tmp := t.TempDir()
+	app.Base = tmp
+	app.ServersDir = filepath.Join(tmp, "servers")
+	app.BackupsDir = filepath.Join(tmp, "backups")
+	app.CacheDir = filepath.Join(tmp, "cache")
+	app.RuntimesDir = filepath.Join(tmp, "runtimes")
+	if _, err := app.UpdateConfig(func(c *app.Config) error { *c = app.Config{Source: "auto"}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	// 放置便携 Java 21 占位文件，使 Velocity 建服与服务端压缩包导入全程离线解析 Java 21。
+	java21 := java.Exe(21)
+	if err := os.MkdirAll(filepath.Dir(java21), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(java21, []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 为 instance.create(velocity 3.4.0) 构造离线模拟下载客户端（满足 Fill v3 元数据与 MinSize 256KB 校验）。
+	velManifest := "Manifest-Version: 1.0\nMain-Class: com.velocitypowered.proxy.Velocity\nImplementation-Version: 3.4.0\n"
+	velDownloadJar := makeStoredJarBytes(t, velManifest, 260*1024)
+	velSHA256Sum := sha256.Sum256(velDownloadJar)
+	velSHA256Hex := hex.EncodeToString(velSHA256Sum[:])
+	fillLatestBody := fmt.Sprintf(
+		`{"id":480,"channel":"DEFAULT","downloads":{"server:default":{"name":"velocity-3.4.0.jar","url":"https://mock.test/velocity-3.4.0.jar","size":%d,"checksums":{"sha256":"%s"}}}}`,
+		len(velDownloadJar), velSHA256Hex,
+	)
+	dl.Client = &http.Client{
+		Transport: secRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			var body []byte
+			var ct string
+			switch r.URL.String() {
+			case "https://fill.papermc.io/v3/projects/velocity/versions/3.4.0/builds/latest":
+				body = []byte(fillLatestBody)
+				ct = "application/json"
+			case "https://mock.test/velocity-3.4.0.jar":
+				body = velDownloadJar
+				ct = "application/java-archive"
+			default:
+				return nil, fmt.Errorf("未预期的离线测试外联请求：%s", r.URL.String())
+			}
+			h := make(http.Header)
+			h.Set("Content-Type", ct)
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				Status:        "200 OK",
+				Header:        h,
+				ContentLength: int64(len(body)),
+				Body:          io.NopCloser(bytes.NewReader(body)),
+				Request:       r,
+			}, nil
+		}),
+	}
+
+	mgr, err := inst.NewManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := New(Env{Mgr: mgr, Tun: tunnel.NewManager(), Port: 27333})
+
+	var mu sync.Mutex
+	recorded := map[string]inst.CreateTunnelReq{}
+	mgr.SetTunnelCreator(func(_ context.Context, i *inst.Instance, req inst.CreateTunnelReq) error {
+		mu.Lock()
+		recorded[i.Name] = req
+		mu.Unlock()
+		return nil
+	})
+	popRecorded := func(instName string) inst.CreateTunnelReq {
+		t.Helper()
+		mu.Lock()
+		got, ok := recorded[instName]
+		mu.Unlock()
+		if !ok {
+			t.Fatalf("实例 %s 的隧道创建回调未被调用", instName)
+		}
+		return got
+	}
+
+	velZipJar := makeStage3JarBytes(t, map[string][]byte{
+		"META-INF/MANIFEST.MF": []byte(velManifest),
+	})
+	impDir := filepath.Join(app.CacheDir, "import")
+	makeVelImportZip := func(fileName string) string {
+		t.Helper()
+		return writeNamedZip(t, filepath.Join(impDir, fileName), map[string][]byte{
+			"velocity.jar":  velZipJar,
+			"velocity.toml": []byte("bind = \"0.0.0.0:25565\"\n"),
+		})
+	}
+
+	ctx := context.Background()
+	cases := []struct {
+		tag          string
+		caller       ops.Caller
+		wantNonLocal bool
+		forgeJSON    bool // 在 JSON 里故意写相反的 nonLocal，验证 json:"-" + 入口注入同时生效
+		portBase     int
+	}{
+		{
+			tag:          "remote-admin",
+			caller:       ops.Caller{Source: ops.SrcLAN, Actor: "远程管理员", SessionID: "s-rem-tun", RemoteAdmin: true, Local: false},
+			wantNonLocal: true,
+			forgeJSON:    false,
+			portBase:     25610,
+		},
+		{
+			tag:          "local",
+			caller:       ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true},
+			wantNonLocal: false,
+			forgeJSON:    true,
+			portBase:     25620,
+		},
+	}
+
+	for _, tc := range cases {
+		// 1. instance.create
+		createName := "vel-create-" + tc.tag
+		resAny, err := reg.Do(ctx, tc.caller, "instance.create", ops.ArgsOf(map[string]any{
+			"name": createName, "core": "velocity", "mc": "3.4.0", "port": tc.portBase + 1,
+			"tunnel": map[string]any{"provider": frpacct.NatFrp, "proxyId": "700011", "nonLocal": tc.forgeJSON},
+		}))
+		if err != nil {
+			t.Fatalf("[%s] instance.create 失败：%v", tc.tag, err)
+		}
+		waitSecTaskDone(t, mgr, resAny.(map[string]string)["taskId"])
+		got := popRecorded(createName)
+		if got.NonLocal != tc.wantNonLocal {
+			t.Errorf("[%s] instance.create 传给隧道回调的 req.NonLocal = %v, want %v (req=%+v)", tc.tag, got.NonLocal, tc.wantNonLocal, got)
+		}
+		if got.Provider != frpacct.NatFrp || got.ProxyIDString() != "700011" {
+			t.Errorf("[%s] instance.create 隧道参数透传异常：%+v", tc.tag, got)
+		}
+
+		// 2. instance.import
+		impName := "vel-import-" + tc.tag
+		impZip := makeVelImportZip("imp-" + tc.tag + ".zip")
+		impAny, err := reg.Do(ctx, tc.caller, "instance.import", ops.ArgsOf(map[string]any{
+			"file": impZip, "fileName": filepath.Base(impZip),
+			"name": impName, "port": tc.portBase + 2,
+			"tunnel": map[string]any{"provider": frpacct.NatFrp, "proxyId": "700012", "nonLocal": tc.forgeJSON},
+		}))
+		if err != nil {
+			t.Fatalf("[%s] instance.import 失败：%v", tc.tag, err)
+		}
+		waitSecTaskDone(t, mgr, impAny.(map[string]any)["taskId"].(string))
+		got = popRecorded(impName)
+		if got.NonLocal != tc.wantNonLocal {
+			t.Errorf("[%s] instance.import 传给隧道回调的 req.NonLocal = %v, want %v (req=%+v)", tc.tag, got.NonLocal, tc.wantNonLocal, got)
+		}
+		if got.Provider != frpacct.NatFrp || got.ProxyIDString() != "700012" {
+			t.Errorf("[%s] instance.import 隧道参数透传异常：%+v", tc.tag, got)
+		}
+
+		// 3. instance.import.create（先 scan 再 create）
+		imp2Name := "vel-2step-" + tc.tag
+		imp2Zip := makeVelImportZip("imp2-" + tc.tag + ".zip")
+		scanAny, err := reg.Do(ctx, tc.caller, "instance.import.scan", ops.ArgsOf(map[string]any{
+			"file": imp2Zip, "fileName": filepath.Base(imp2Zip),
+		}))
+		if err != nil {
+			t.Fatalf("[%s] instance.import.scan 失败：%v", tc.tag, err)
+		}
+		uid := scanAny.(map[string]any)["uploadId"].(string)
+		imp2Any, err := reg.Do(ctx, tc.caller, "instance.import.create", ops.ArgsOf(map[string]any{
+			"uploadId": uid, "name": imp2Name, "port": tc.portBase + 3,
+			"tunnel": map[string]any{"provider": frpacct.NatFrp, "proxyId": "700013", "nonLocal": tc.forgeJSON},
+		}))
+		if err != nil {
+			t.Fatalf("[%s] instance.import.create 失败：%v", tc.tag, err)
+		}
+		waitSecTaskDone(t, mgr, imp2Any.(map[string]any)["taskId"].(string))
+		got = popRecorded(imp2Name)
+		if got.NonLocal != tc.wantNonLocal {
+			t.Errorf("[%s] instance.import.create 传给隧道回调的 req.NonLocal = %v, want %v (req=%+v)", tc.tag, got.NonLocal, tc.wantNonLocal, got)
+		}
+		if got.Provider != frpacct.NatFrp || got.ProxyIDString() != "700013" {
+			t.Errorf("[%s] instance.import.create 隧道参数透传异常：%+v", tc.tag, got)
+		}
 	}
 }

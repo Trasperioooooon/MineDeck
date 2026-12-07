@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"minedeck/internal/app"
 )
@@ -209,13 +210,19 @@ func TestLinuxOutboundSSRFBlocksPrivateAndMetadataAddresses(t *testing.T) {
 		"http://192.168.1.1/v1/models",
 		"http://198.18.0.1/v1/models",
 	} {
-		breq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, blockedURL, nil)
+		bctx, bcancel := context.WithTimeout(context.Background(), 2*time.Second)
+		breq, err := http.NewRequestWithContext(bctx, http.MethodGet, blockedURL, nil)
 		if err != nil {
+			bcancel()
 			t.Fatal(err)
 		}
-		if bresp, err := client.Do(breq); err == nil {
+		bresp, err := client.Do(breq)
+		bcancel()
+		if err == nil {
 			bresp.Body.Close()
 			t.Errorf("AllowLocalAIURL=true 时 DefaultHTTPClient 不应连上 %s", blockedURL)
+		} else if !strings.Contains(err.Error(), "已拒绝连接非公网地址") {
+			t.Errorf("AllowLocalAIURL=true 时 DefaultHTTPClient 访问 %s 应在拨号层被拒止，实际错误：%v", blockedURL, err)
 		}
 	}
 	if proxyHits.Load() != 0 {
@@ -271,5 +278,108 @@ func TestLinuxOutboundSSRFBlocksPrivateAndMetadataAddresses(t *testing.T) {
 		if _, err := svc.Models(context.Background(), ModelsRequest{Preset: CustomID, Protocol: OpenAI, BaseURL: stillBadURL}); err == nil {
 			t.Errorf("AllowLocalAIURL=true 时 Models 仍应拒绝 %s", stillBadURL)
 		}
+	}
+}
+
+func TestLinuxOutboundSSRFDialControlPublicOrLoopbackStrict(t *testing.T) {
+	oldBypass := testBypassSSRFForLocalTests
+	oldForce := testForceLinuxSSRF
+	testBypassSSRFForLocalTests = false
+	testForceLinuxSSRF = true
+	app.SetAllowLocalAIURL(true)
+	t.Cleanup(func() {
+		testBypassSSRFForLocalTests = oldBypass
+		testForceLinuxSSRF = oldForce
+		app.ResetAllowLocalAIURL()
+	})
+
+	var loopHits, proxyHits atomic.Int32
+	loopSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		loopHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer loopSrv.Close()
+
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		proxyHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer proxySrv.Close()
+	t.Setenv("HTTP_PROXY", proxySrv.URL)
+	t.Setenv("HTTPS_PROXY", proxySrv.URL)
+
+	directTr := app.NewPublicOrLoopbackStrictTransport(0)
+	defer directTr.CloseIdleConnections()
+
+	dyn, ok := DefaultHTTPClient().Transport.(dynamicOutboundTransport)
+	if !ok {
+		t.Fatalf("DefaultHTTPClient().Transport 类型不是 dynamicOutboundTransport：%T", DefaultHTTPClient().Transport)
+	}
+	pickedTr := dyn.pick()
+	if pickedTr != dyn.loopback {
+		t.Fatalf("AllowLocalAIURL=true 时 dynamicOutboundTransport.pick() 应选中 loopback 线路")
+	}
+
+	transports := []struct {
+		name string
+		rt   http.RoundTripper
+	}{
+		{"NewPublicOrLoopbackStrictTransport", directTr},
+		{"DefaultHTTPClient.Transport.pick(loopback)", pickedTr},
+		{"DefaultHTTPClient.Transport", DefaultHTTPClient().Transport},
+	}
+	blockedTargets := []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://10.0.0.1/v1/models",
+		"http://192.168.1.1/v1/models",
+	}
+
+	var wantLoopHits int32
+	for _, tc := range transports {
+		c := &http.Client{Transport: tc.rt}
+		for _, target := range blockedTargets {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+			if err != nil {
+				cancel()
+				t.Fatal(err)
+			}
+			resp, err := c.Do(req)
+			cancel()
+			if err == nil {
+				resp.Body.Close()
+				t.Errorf("%s 拨号层应拦截 %s，却成功返回 HTTP %d", tc.name, target, resp.StatusCode)
+				continue
+			}
+			if !strings.Contains(err.Error(), "已拒绝连接非公网地址") {
+				t.Errorf("%s 访问 %s 应由 ControlPublicOrLoopbackStrict 拒止并返回「已拒绝连接非公网地址」，实际错误：%v", tc.name, target, err)
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, loopSrv.URL+"/v1/models", nil)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		resp, err := c.Do(req)
+		cancel()
+		if err != nil {
+			t.Errorf("%s 对 127.0.0.1 httptest 服务应直连成功，实际错误：%v", tc.name, err)
+			continue
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s 对 127.0.0.1 返回状态码 %d，期望 200", tc.name, resp.StatusCode)
+		}
+		wantLoopHits++
+	}
+
+	if got := loopHits.Load(); got != wantLoopHits {
+		t.Fatalf("127.0.0.1 httptest 服务收到 %d 次直连请求，期望 %d", got, wantLoopHits)
+	}
+	if got := proxyHits.Load(); got != 0 {
+		t.Fatalf("回环严格传输层不应走 HTTP_PROXY/HTTPS_PROXY，代理却收到 %d 次请求", got)
 	}
 }
