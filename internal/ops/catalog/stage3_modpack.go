@@ -126,70 +126,92 @@ func (c *cat) wireStage3TunnelCreator() {
 	if c.Mgr == nil {
 		return
 	}
-	c.Mgr.SetTunnelCreator(func(ctx context.Context, i *inst.Instance, req inst.CreateTunnelReq) error {
-		localPort := i.ConnectPort()
-		if localPort <= 0 {
+	c.Mgr.SetTunnelCreator(c.createInstanceTunnel)
+}
+
+func (c *cat) createInstanceTunnel(ctx context.Context, i *inst.Instance, req inst.CreateTunnelReq) error {
+	localPort := i.ConnectPort()
+	if localPort <= 0 {
+		if mcsrc.KindOf(i.Core) == mcsrc.KindProxy {
+			localPort = 25565
+		} else {
 			localPort = i.Port()
 		}
-		if localPort <= 0 {
-			localPort = 25565
-		}
-		if (c.Port > 0 && localPort == c.Port) || (func() bool { lp := app.LocalAdminPort(); return lp > 0 && localPort == lp }()) {
-			return fmt.Errorf("本地端口 %d 是 MineDeck 自身监听端口，不能配置穿透隧道", localPort)
-		}
-		switch req.Provider {
-		case "custom":
-			if c.Tun == nil {
-				return fmt.Errorf("隧道管理尚未准备好")
-			}
-			cfg := app.GetConfig()
-			if strings.TrimSpace(cfg.FrpsAddr) == "" || cfg.FrpsPort <= 0 {
-				return fmt.Errorf("尚未配置全局自建 frps 服务端地址与端口，请先在「设置 → 内网穿透」填写")
-			}
-			_, err := c.Tun.Add(tunnel.Tunnel{
-				Provider:   "custom",
-				Name:       i.Name,
-				RemotePort: req.RemotePort,
-				LocalPort:  localPort,
-				Bound:      i.Name,
-				Purpose:    tunnel.PurposeGame,
-				AutoStart:  false,
-			})
-			return err
-		case frpacct.OpenFrp, frpacct.NatFrp:
-			if c.Accounts == nil {
-				return fmt.Errorf("穿透平台账户服务尚未准备好")
-			}
-			if proxyID := req.ProxyIDString(); proxyID != "" {
-				_, err := c.Accounts.ImportTunnel(ctx, frpacct.ImportRequest{
-					Provider:  req.Provider,
-					ProxyID:   proxyID,
-					Purpose:   tunnel.PurposeGame,
-					Bound:     i.Name,
-					LocalPort: localPort,
-					NonLocal:  localPort >= 1024,
-				})
+	}
+	if localPort <= 0 {
+		localPort = 25565
+	}
+	if (c.Port > 0 && localPort == c.Port) || (func() bool { lp := app.LocalAdminPort(); return lp > 0 && localPort == lp }()) {
+		return ops.Errorf(403, "本地端口 %d 是 MineDeck 自身监听端口，不能配置穿透隧道", localPort)
+	}
+	var checkPort func(int) error
+	if req.NonLocal {
+		checkPort = c.nonLocalPortChecker(tunnel.PurposeGame)
+	}
+	switch req.Provider {
+	case "custom":
+		if req.NonLocal {
+			if err := checkNonLocalTunnelTarget(c, ops.Caller{Local: false}, "custom", "", "127.0.0.1", localPort, tunnel.PurposeGame, true); err != nil {
 				return err
 			}
-			pub := false
-			if req.PublicGame != nil {
-				pub = *req.PublicGame
+		}
+		if c.Tun == nil {
+			return fmt.Errorf("隧道管理尚未准备好")
+		}
+		cfg := app.GetConfig()
+		if strings.TrimSpace(cfg.FrpsAddr) == "" || cfg.FrpsPort <= 0 {
+			return fmt.Errorf("尚未配置全局自建 frps 服务端地址与端口，请先在「设置 → 内网穿透」填写")
+		}
+		_, err := c.Tun.Add(tunnel.Tunnel{
+			Provider:   "custom",
+			Name:       i.Name,
+			RemotePort: req.RemotePort,
+			LocalPort:  localPort,
+			Bound:      i.Name,
+			Purpose:    tunnel.PurposeGame,
+			AutoStart:  false,
+		})
+		return err
+	case frpacct.OpenFrp, frpacct.NatFrp:
+		if req.NonLocal {
+			if err := checkNonLocalTunnelTarget(c, ops.Caller{Local: false}, req.Provider, "", "127.0.0.1", localPort, tunnel.PurposeGame, false); err != nil {
+				return err
 			}
-			_, err := c.Accounts.CreateTunnel(ctx, frpacct.CreateRequest{
-				Provider:   req.Provider,
-				Node:       req.NodeID(),
-				LocalPort:  localPort,
-				Purpose:    tunnel.PurposeGame,
-				Bound:      i.Name,
-				NameHint:   i.Name,
-				PublicGame: pub,
-				NonLocal:   localPort >= 1024,
+		}
+		if c.Accounts == nil {
+			return fmt.Errorf("穿透平台账户服务尚未准备好")
+		}
+		if proxyID := req.ProxyIDString(); proxyID != "" {
+			_, err := c.Accounts.ImportTunnel(ctx, frpacct.ImportRequest{
+				Provider:         req.Provider,
+				ProxyID:          proxyID,
+				Purpose:          tunnel.PurposeGame,
+				Bound:            i.Name,
+				LocalPort:        localPort,
+				NonLocal:         req.NonLocal,
+				CheckAllowedPort: checkPort,
 			})
 			return err
-		default:
-			return fmt.Errorf("不支持的内网穿透服务商：%s", req.Provider)
 		}
-	})
+		pub := false
+		if req.PublicGame != nil {
+			pub = *req.PublicGame
+		}
+		_, err := c.Accounts.CreateTunnel(ctx, frpacct.CreateRequest{
+			Provider:         req.Provider,
+			Node:             req.NodeID(),
+			LocalPort:        localPort,
+			Purpose:          tunnel.PurposeGame,
+			Bound:            i.Name,
+			NameHint:         i.Name,
+			PublicGame:       pub,
+			NonLocal:         req.NonLocal,
+			CheckAllowedPort: checkPort,
+		})
+		return err
+	default:
+		return fmt.Errorf("不支持的内网穿透服务商：%s", req.Provider)
+	}
 }
 
 func (c *cat) stage3ModpackOps() {
@@ -334,6 +356,9 @@ func (c *cat) stage3ModpackOps() {
 				}
 				req.Root, req.LocalSource = "", ""
 			}
+			if req.Tunnel != nil {
+				req.Tunnel.NonLocal = !caller.Local
+			}
 			staged, ok := store.get(strings.TrimSpace(p.UploadID))
 			if !ok {
 				return nil, ops.Errorf(404, "整合包暂存已过期或不存在，请重新选择文件")
@@ -354,6 +379,9 @@ func (c *cat) stage3ModpackOps() {
 				if name := modpack.DisplayNameFromUpload(staged.fileName); name != "" {
 					pack.Name = name
 				}
+			}
+			if err := checkModpackPortsNonLocal(c, caller, pack, req.Port); err != nil {
+				return nil, err
 			}
 
 			stash, _ := c.Mgr.Tasks.StashUpload(staged.zipPath)

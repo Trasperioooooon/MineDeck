@@ -1,12 +1,15 @@
 package catalog
 
 import (
+	"archive/zip"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -17,8 +20,12 @@ import (
 	"minedeck/internal/frpacct"
 	"minedeck/internal/inst"
 	"minedeck/internal/linkmode"
+	"minedeck/internal/mcsrc"
+	"minedeck/internal/modpack"
 	"minedeck/internal/ops"
+	"minedeck/internal/transfer"
 	"minedeck/internal/tunnel"
+	"minedeck/internal/zipguard"
 )
 
 const accessPasswordBcryptCost = 12
@@ -77,6 +84,16 @@ func (c *cat) checkNonLocalAllowedTunnelPort(port int, purpose string) error {
 	}
 	isVoice := strings.EqualFold(strings.TrimSpace(purpose), tunnel.PurposeVoice)
 	for _, i := range c.Mgr.List() {
+		if mcsrc.KindOf(i.Core) == mcsrc.KindProxy {
+			cp := i.ConnectPort()
+			if cp == 0 {
+				cp = 25565
+			}
+			if cp >= 1024 && cp == port {
+				return nil
+			}
+			continue
+		}
 		if cp := i.ConnectPort(); cp >= 1024 && cp == port {
 			return nil
 		}
@@ -124,6 +141,306 @@ func checkNonLocalTunnelTarget(c *cat, caller ops.Caller, provider, proxyID, loc
 	}
 	if err := c.checkNonLocalAllowedTunnelPort(localPort, purpose); err != nil {
 		return ops.Errorf(403, "%s", err.Error())
+	}
+	return nil
+}
+
+var (
+	reGuardVelocityBind  = regexp.MustCompile(`(?m)^[ \t]*bind[ \t]*=[ \t]*["']([^"'\r\n]*)["']`)
+	reGuardWaterfallHost = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*host:[ \t]*["']?([^"'\s#]+)`)
+	reGuardWaterfallQry  = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*query_port:[ \t]*["']?(\d+)`)
+)
+
+func parseGuardPortValue(raw string) (int, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, false
+	}
+	if n, err := strconv.Atoi(s); err == nil {
+		return n, true
+	}
+	var n int
+	if _, err := fmt.Sscanf(s, "%d", &n); err == nil {
+		return n, true
+	}
+	return 0, false
+}
+
+func parseGuardAddrPort(addr string) (int, bool) {
+	s := strings.TrimSpace(addr)
+	k := strings.LastIndex(s, ":")
+	if k < 0 {
+		return 0, false
+	}
+	return parseGuardPortValue(s[k+1:])
+}
+
+func parseVelocityBindPorts(raw []byte) []int {
+	var out []int
+	for _, m := range reGuardVelocityBind.FindAllSubmatch(raw, -1) {
+		if n, ok := parseGuardAddrPort(string(m[1])); ok && n != 0 {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func parseWaterfallHostPorts(raw []byte) []int {
+	s := string(raw)
+	if k := strings.Index(s, "listeners:"); k >= 0 {
+		s = s[k:]
+	}
+	var out []int
+	for _, m := range reGuardWaterfallHost.FindAllStringSubmatch(s, -1) {
+		if n, ok := parseGuardAddrPort(m[1]); ok && n != 0 {
+			out = append(out, n)
+		}
+	}
+	for _, m := range reGuardWaterfallQry.FindAllStringSubmatch(s, -1) {
+		if n, ok := parseGuardPortValue(m[1]); ok && n != 0 {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func checkServerPropsBytesNonLocal(c *cat, caller ops.Caller, raw []byte, checkServerPort bool, checkDuplicateServerPort bool) error {
+	if caller.Local || len(raw) == 0 {
+		return nil
+	}
+	jprops := inst.JavaProps(raw)
+	pprops := inst.ParseProps(raw)
+
+	var serverPorts []int
+	if v, ok := jprops["server-port"]; ok {
+		if n, ok := parseGuardPortValue(v); ok && n != 0 {
+			serverPorts = append(serverPorts, n)
+		}
+	}
+	var linePorts []int
+	for _, kv := range pprops.Pairs() {
+		if kv.Key == "server-port" {
+			if n, ok := parseGuardPortValue(kv.Value); ok && n != 0 {
+				linePorts = append(linePorts, n)
+			}
+		}
+	}
+	if checkServerPort {
+		for _, p := range append(serverPorts, linePorts...) {
+			if err := checkInstancePortNonLocal(c, caller, p); err != nil {
+				return err
+			}
+		}
+	} else if checkDuplicateServerPort && len(linePorts) > 1 {
+		// props.Set 仅改写首条 server-port，若有重复条目须拦截其余非法端口，防止末条覆盖生效
+		for _, p := range append(serverPorts, linePorts[1:]...) {
+			if err := checkInstancePortNonLocal(c, caller, p); err != nil {
+				return err
+			}
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(jprops["enable-query"]), "true") {
+		if v, ok := jprops["query.port"]; ok {
+			if n, ok := parseGuardPortValue(v); ok && n != 0 {
+				if err := checkInstancePortNonLocal(c, caller, n); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(jprops["enable-rcon"]), "true") {
+		if v, ok := jprops["rcon.port"]; ok {
+			if n, ok := parseGuardPortValue(v); ok && n != 0 {
+				if err := checkInstancePortNonLocal(c, caller, n); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func readFileCappedGuard(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, limit))
+}
+
+func readZipFileCappedGuard(f *zip.File, limit int64) ([]byte, error) {
+	if f.UncompressedSize64 > uint64(limit) {
+		return nil, fmt.Errorf("配置文件超过大小上限")
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return io.ReadAll(io.LimitReader(rc, limit))
+}
+
+// checkServerDirPortsNonLocal 核验待接管目录里的 server.properties 及代理端配置文件（velocity.toml / config.yml）
+// 解析出的监听端口，防止非本机调用经 port: 0 或代理核心偷渡特权端口或 MineDeck 自身端口。
+func checkServerDirPortsNonLocal(c *cat, caller ops.Caller, dir string, checkServerPort bool) error {
+	if caller.Local {
+		return nil
+	}
+	const maxCfg = 1 << 20
+	if b, err := readFileCappedGuard(filepath.Join(dir, "velocity.toml"), maxCfg); err == nil {
+		for _, p := range parseVelocityBindPorts(b) {
+			if err := checkInstancePortNonLocal(c, caller, p); err != nil {
+				return err
+			}
+		}
+	}
+	if b, err := readFileCappedGuard(filepath.Join(dir, "config.yml"), maxCfg); err == nil {
+		for _, p := range parseWaterfallHostPorts(b) {
+			if err := checkInstancePortNonLocal(c, caller, p); err != nil {
+				return err
+			}
+		}
+	}
+	if b, err := readFileCappedGuard(filepath.Join(dir, "server.properties"), maxCfg); err == nil {
+		if err := checkServerPropsBytesNonLocal(c, caller, b, checkServerPort, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkTransferPackPortsNonLocal 核验交接包（.mdpack）内解析出的端口（含 port: 0 沿用包内端口及代理端配置）。
+func checkTransferPackPortsNonLocal(c *cat, caller ops.Caller, zipPath string, sum *transfer.Summary, reqPort int) error {
+	if caller.Local {
+		return nil
+	}
+	if err := checkInstancePortNonLocal(c, caller, reqPort); err != nil {
+		return err
+	}
+	isProxy := sum != nil && (strings.EqualFold(sum.Kind, string(mcsrc.KindProxy)) || mcsrc.KindOf(mcsrc.Core(sum.Core)) == mcsrc.KindProxy)
+	if (reqPort == 0 || isProxy) && sum != nil && sum.Port != 0 {
+		if err := checkInstancePortNonLocal(c, caller, sum.Port); err != nil {
+			return err
+		}
+	}
+	zr, err := zipguard.Open(zipPath, zipguard.Default)
+	if err != nil {
+		return nil
+	}
+	defer zr.Close()
+	const maxCfg = 1 << 20
+	for _, f := range zr.File {
+		name := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(f.Name, `\`, "/"), "./"))
+		switch name {
+		case "instance/velocity.toml":
+			if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
+				for _, p := range parseVelocityBindPorts(b) {
+					if err := checkInstancePortNonLocal(c, caller, p); err != nil {
+						return err
+					}
+				}
+			}
+		case "instance/config.yml":
+			if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
+				for _, p := range parseWaterfallHostPorts(b) {
+					if err := checkInstancePortNonLocal(c, caller, p); err != nil {
+						return err
+					}
+				}
+			}
+		case "instance/server.properties":
+			if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
+				if err := checkServerPropsBytesNonLocal(c, caller, b, reqPort == 0 || isProxy, false); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// checkModpackPortsNonLocal 核验整合包或现成服务端压缩包中的端口配置（含代理端 velocity.toml / config.yml、
+// 覆盖目录 server.properties 以及 port: 0 或重复 server-port 偷渡场景）。
+func checkModpackPortsNonLocal(c *cat, caller ops.Caller, pack *modpack.Pack, reqPort int) error {
+	if caller.Local {
+		return nil
+	}
+	if err := checkInstancePortNonLocal(c, caller, reqPort); err != nil {
+		return err
+	}
+	if pack == nil || pack.ZipPath == "" {
+		return nil
+	}
+	zr, err := zipguard.Open(pack.ZipPath, zipguard.Default)
+	if err != nil {
+		return nil
+	}
+	defer zr.Close()
+
+	var serverPrefix string
+	hasServerRoot := pack.Format == modpack.FormatServer
+	if hasServerRoot && pack.Root != "" {
+		serverPrefix = strings.ToLower(strings.Trim(strings.ReplaceAll(pack.Root, `\`, "/"), "/")) + "/"
+	}
+	var ovPrefixes []string
+	for _, ov := range pack.OverrideDirs {
+		ov = strings.Trim(strings.ReplaceAll(ov, `\`, "/"), "/")
+		if ov != "" {
+			ovPrefixes = append(ovPrefixes, strings.ToLower(ov)+"/")
+		}
+	}
+	isProxy := mcsrc.KindOf(pack.Core) == mcsrc.KindProxy
+	const maxCfg = 1 << 20
+	for _, f := range zr.File {
+		name := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(f.Name, `\`, "/"), "./"))
+		if name == "" || strings.HasSuffix(name, "/") {
+			continue
+		}
+		rel := ""
+		fromOverride := false
+		if hasServerRoot {
+			if serverPrefix == "" {
+				rel = name
+			} else if strings.HasPrefix(name, serverPrefix) {
+				rel = strings.TrimPrefix(name, serverPrefix)
+			}
+		}
+		if rel == "" {
+			for _, pref := range ovPrefixes {
+				if strings.HasPrefix(name, pref) {
+					rel = strings.TrimPrefix(name, pref)
+					fromOverride = true
+					break
+				}
+			}
+		}
+		switch rel {
+		case "velocity.toml":
+			if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
+				for _, p := range parseVelocityBindPorts(b) {
+					if err := checkInstancePortNonLocal(c, caller, p); err != nil {
+						return err
+					}
+				}
+			}
+		case "config.yml":
+			if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
+				for _, p := range parseWaterfallHostPorts(b) {
+					if err := checkInstancePortNonLocal(c, caller, p); err != nil {
+						return err
+					}
+				}
+			}
+		case "server.properties":
+			if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
+				// 覆盖目录的 server.properties 不会再被 applyServerProps 改写；FormatServer 传 port: 0 或含重复项时同样必须拦截
+				checkAll := fromOverride || reqPort == 0 || isProxy
+				if err := checkServerPropsBytesNonLocal(c, caller, b, checkAll, !fromOverride); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	return nil
 }

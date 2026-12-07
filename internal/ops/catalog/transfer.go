@@ -139,6 +139,9 @@ func (c *cat) transferOps() {
 			if err != nil {
 				return nil, err
 			}
+			if err := checkTransferPackPortsNonLocal(c, caller, p.File, sum, p.Port); err != nil {
+				return nil, err
+			}
 			xmx := p.XmxMB
 			if xmx > 0 {
 				if err := c.checkMemCap("", xmx); err != nil {

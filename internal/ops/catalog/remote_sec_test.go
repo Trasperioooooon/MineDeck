@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,13 +14,17 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
 	"minedeck/internal/app"
 	"minedeck/internal/frpacct"
 	"minedeck/internal/inst"
+	"minedeck/internal/mcsrc"
 	"minedeck/internal/ops"
+	"minedeck/internal/secret"
+	"minedeck/internal/transfer"
 	"minedeck/internal/tunnel"
 )
 
@@ -143,9 +148,6 @@ func TestLinuxHeadlessDisabledOpsAndAppInfo(t *testing.T) {
 }
 
 func TestRemoteAdminConfigPasswordStrengthAndShutdown(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("DPAPI 测试仅在 Windows 上运行")
-	}
 	reg, _ := newCatalog(t)
 	ctx := context.Background()
 
@@ -203,11 +205,15 @@ func TestRemoteAdminConfigPasswordStrengthAndShutdown(t *testing.T) {
 		}
 	}
 
-	// frps* / tosAccepted / onboarded 放行给 RemoteAdmin
-	if _, err := reg.Do(ctx, remoteAdmin, "app.config.set", ops.ArgsOf(map[string]any{
-		"frpsAddr": "frp.example.com", "frpsPort": 7000, "frpsToken": "tok-remote-1",
+	// frps* / tosAccepted / onboarded 放行给 RemoteAdmin（无 DPAPI 环境下仅跳过写 frpsToken，其余项照常实跑）
+	frpsReq := map[string]any{
+		"frpsAddr": "frp.example.com", "frpsPort": 7000,
 		"tosAccepted": true, "onboarded": true,
-	})); err != nil {
+	}
+	if _, serr := secret.Seal("probe"); serr == nil {
+		frpsReq["frpsToken"] = "tok-remote-1"
+	}
+	if _, err := reg.Do(ctx, remoteAdmin, "app.config.set", ops.ArgsOf(frpsReq)); err != nil {
 		t.Fatalf("RemoteAdmin 修改 frps/tos/onboarded 失败：%v", err)
 	}
 
@@ -534,6 +540,14 @@ func TestRemoteAdminAccountTunnelPortGuard(t *testing.T) {
 		t.Fatalf("缺少测试实例生存服：%v", err)
 	}
 	tun := tunnel.NewManager()
+	if _, serr := secret.Seal("probe"); serr != nil {
+		tun.SetSealer(func(s string) (string, error) {
+			if s == "" {
+				return "", nil
+			}
+			return "test-sealed:" + s, nil
+		})
+	}
 	plat := &fakeSecNatFrp{
 		tunnels: []map[string]any{
 			{"id": 700001, "name": "bad-ip", "type": "tcp", "node": 5, "local_ip": "192.168.1.50", "local_port": 25565, "remote": "41001"},
@@ -582,5 +596,345 @@ func TestRemoteAdminAccountTunnelPortGuard(t *testing.T) {
 		"provider": "natfrp", "proxyId": "700004", "bound": "生存服",
 	})); err != nil {
 		t.Fatalf("RemoteAdmin account.tunnel.import 合规隧道 700004 应放行：%v", err)
+	}
+}
+
+func TestProtectedFilesIncludesDataSubdirAndRoot(t *testing.T) {
+	newCatalog(t)
+	got := protectedFiles()
+	for _, name := range []string{"local.token", "sessions.json", "auth-audit.jsonl", "local.sock", "secret.key"} {
+		wantData := filepath.Join(app.Base, "data", name)
+		wantRoot := filepath.Join(app.Base, name)
+		if !slices.Contains(got, wantData) {
+			t.Errorf("protectedFiles 缺少 data 子目录敏感文件 %q：%v", wantData, got)
+		}
+		if !slices.Contains(got, wantRoot) {
+			t.Errorf("protectedFiles 缺少根目录敏感文件 %q：%v", wantRoot, got)
+		}
+	}
+}
+
+func writeNamedZip(t *testing.T, zipPath string, entries map[string][]byte) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(zipPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	for name, data := range entries {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return zipPath
+}
+
+func makeTestTransferPack(t *testing.T, name string, core mcsrc.Core, kind string, extraFiles map[string][]byte) string {
+	t.Helper()
+	mf := transfer.Manifest{
+		FormatVersion: transfer.FormatVersion,
+		Mode:          transfer.ModeHandover,
+		ExportedAt:    time.Now(),
+		Instance:      inst.Settings{Name: name, Core: core, MC: "1.21.4", XmxMB: 2048, LaunchTarget: "jar:server.jar"},
+		Core:          transfer.CoreRef{Core: core, MC: "1.21.4", Kind: kind},
+		Full:          true,
+	}
+	mfBytes, err := json.Marshal(mf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string][]byte{
+		"manifest.json":       mfBytes,
+		"instance/server.jar": []byte("stub"),
+		"instance/eula.txt":   []byte("eula=true\n"),
+	}
+	for k, v := range extraFiles {
+		entries["instance/"+k] = v
+	}
+	outPath := filepath.Join(app.CacheDir, "transfer", "import", name+".mdpack")
+	return writeNamedZip(t, outPath, entries)
+}
+
+func TestRemoteAdminPortZeroAndProxyBindSmugglingGuards(t *testing.T) {
+	reg, mgr := newCatalogMgr(t)
+	ctx := context.Background()
+	app.SetLocalAdminPort(17333)
+	t.Cleanup(func() { app.SetLocalAdminPort(0) })
+
+	remoteAdmin := ops.Caller{Source: ops.SrcLAN, Actor: "远程管理员", SessionID: "s-port0", RemoteAdmin: true}
+	importsDir := filepath.Join(app.Base, "imports")
+
+	// 1. adopt / adopt.scan：port: 0 + server-port=22 / 27333 / 17333 必须全部回 403
+	for _, tc := range []struct {
+		dirName string
+		port    string
+	}{
+		{"ssh-22-srv", "22"},
+		{"web-27333-srv", "27333"},
+		{"admin-17333-srv", "17333"},
+	} {
+		d := filepath.Join(importsDir, tc.dirName)
+		writeTestJar(t, filepath.Join(d, "server.jar"), map[string]string{
+			"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\r\nMain-Class: net.minecraft.bundler.Main\r\n\r\n",
+			"version.json":         `{"id":"1.21.1","java_version":21}`,
+		})
+		_ = os.WriteFile(filepath.Join(d, "eula.txt"), []byte("eula=true\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(d, "server.properties"), []byte("server-port="+tc.port+"\n"), 0o644)
+
+		if _, err := reg.Do(ctx, remoteAdmin, "instance.adopt.scan", ops.ArgsOf(map[string]any{"dir": d})); ops.CodeOf(err) != 403 {
+			t.Errorf("RemoteAdmin adopt.scan(%s, server-port=%s) 应回 403，实际：%v", tc.dirName, tc.port, err)
+		}
+		if _, err := reg.Do(ctx, remoteAdmin, "instance.adopt", ops.ArgsOf(map[string]any{
+			"dir": d, "name": "bad-" + tc.dirName, "core": "vanilla", "mc": "1.21.1",
+			"launchTarget": "jar:server.jar", "port": 0, "place": "copy",
+		})); ops.CodeOf(err) != 403 {
+			t.Errorf("RemoteAdmin adopt(%s, port=0, server-port=%s) 应回 403，实际：%v", tc.dirName, tc.port, err)
+		}
+	}
+
+	// 1b. 正向验证：合规 server-port=25588 在 adopt.scan 与 adopt(port=0) 中仍正常放行
+	okSrvDir := filepath.Join(importsDir, "ok-25588-srv")
+	writeTestJar(t, filepath.Join(okSrvDir, "server.jar"), map[string]string{
+		"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\r\nMain-Class: net.minecraft.bundler.Main\r\n\r\n",
+		"version.json":         `{"id":"1.21.1","java_version":21}`,
+	})
+	_ = os.WriteFile(filepath.Join(okSrvDir, "eula.txt"), []byte("eula=true\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(okSrvDir, "server.properties"), []byte("server-port=25588\n"), 0o644)
+	if _, err := reg.Do(ctx, remoteAdmin, "instance.adopt.scan", ops.ArgsOf(map[string]any{"dir": okSrvDir})); err != nil {
+		t.Errorf("RemoteAdmin adopt.scan(server-port=25588) 应放行：%v", err)
+	}
+	if _, err := reg.Do(ctx, remoteAdmin, "instance.adopt", ops.ArgsOf(map[string]any{
+		"dir": okSrvDir, "name": "ok-port0-adopt", "core": "vanilla", "mc": "1.21.1",
+		"launchTarget": "jar:server.jar", "port": 0, "place": "copy",
+	})); err != nil {
+		t.Errorf("RemoteAdmin adopt(port=0, server-port=25588) 应放行：%v", err)
+	}
+
+	// 2. adopt / adopt.scan：Velocity (bind=":22") 与 Waterfall (host=":22") 即使传 port=25565 也必须回 403
+	velDir := filepath.Join(importsDir, "vel-ssh-22")
+	writeTestJar(t, filepath.Join(velDir, "velocity.jar"), map[string]string{
+		"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\r\nMain-Class: com.velocitypowered.proxy.Velocity\r\nImplementation-Version: 3.4.0\r\n\r\n",
+	})
+	_ = os.WriteFile(filepath.Join(velDir, "velocity.toml"), []byte("config-version = \"2.7\"\nbind = \":22\"\n"), 0o644)
+	if _, err := reg.Do(ctx, remoteAdmin, "instance.adopt.scan", ops.ArgsOf(map[string]any{"dir": velDir})); ops.CodeOf(err) != 403 {
+		t.Errorf("RemoteAdmin adopt.scan(velocity bind=:22) 应回 403，实际：%v", err)
+	}
+	if _, err := reg.Do(ctx, remoteAdmin, "instance.adopt", ops.ArgsOf(map[string]any{
+		"dir": velDir, "name": "vel-bad", "core": "velocity", "mc": "3.4.0",
+		"launchTarget": "jar:velocity.jar", "port": 25565, "place": "copy",
+	})); ops.CodeOf(err) != 403 {
+		t.Errorf("RemoteAdmin adopt(velocity bind=:22, port=25565) 应回 403，实际：%v", err)
+	}
+
+	wfDir := filepath.Join(importsDir, "wf-admin-17333")
+	writeTestJar(t, filepath.Join(wfDir, "waterfall.jar"), map[string]string{
+		"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\r\nMain-Class: io.github.waterfallmc.waterfall.WaterfallBootstrap\r\n\r\n",
+	})
+	_ = os.WriteFile(filepath.Join(wfDir, "config.yml"), []byte("listeners:\n- host: 0.0.0.0:17333\n  query_port: 25577\n"), 0o644)
+	if _, err := reg.Do(ctx, remoteAdmin, "instance.adopt.scan", ops.ArgsOf(map[string]any{"dir": wfDir})); ops.CodeOf(err) != 403 {
+		t.Errorf("RemoteAdmin adopt.scan(waterfall host=17333) 应回 403，实际：%v", err)
+	}
+	if _, err := reg.Do(ctx, remoteAdmin, "instance.adopt", ops.ArgsOf(map[string]any{
+		"dir": wfDir, "name": "wf-bad", "core": "waterfall", "mc": "1.21",
+		"launchTarget": "jar:waterfall.jar", "port": 25565, "place": "copy",
+	})); ops.CodeOf(err) != 403 {
+		t.Errorf("RemoteAdmin adopt(waterfall host=17333) 应回 403，实际：%v", err)
+	}
+
+	// 3. instance.transfer.import：port: 0 偷渡包内 server-port=22 / 重复行末条 22 / 代理 bind=":22" 必须全部回 403
+	tpSSH := makeTestTransferPack(t, "tp-ssh-22", mcsrc.CorePaper, "game", map[string][]byte{
+		"server.properties": []byte("server-port=22\n"),
+	})
+	if _, err := reg.Do(ctx, remoteAdmin, "instance.transfer.import", ops.ArgsOf(map[string]any{
+		"file": tpSSH, "name": "imp-ssh", "port": 0, "eula": true,
+	})); ops.CodeOf(err) != 403 {
+		t.Errorf("RemoteAdmin transfer.import(port=0, sum.Port=22) 应回 403，实际：%v", err)
+	}
+	tpDup := makeTestTransferPack(t, "tp-dup-22", mcsrc.CorePaper, "game", map[string][]byte{
+		"server.properties": []byte("server-port=25565\nserver-port=22\n"),
+	})
+	if _, err := reg.Do(ctx, remoteAdmin, "instance.transfer.import", ops.ArgsOf(map[string]any{
+		"file": tpDup, "name": "imp-dup", "port": 0, "eula": true,
+	})); ops.CodeOf(err) != 403 {
+		t.Errorf("RemoteAdmin transfer.import(port=0, 末条 server-port=22) 应回 403，实际：%v", err)
+	}
+	tpVel := makeTestTransferPack(t, "tp-vel-22", mcsrc.CoreVelocity, "proxy", map[string][]byte{
+		"velocity.toml": []byte("bind = \"0.0.0.0:22\"\n"),
+	})
+	if _, err := reg.Do(ctx, remoteAdmin, "instance.transfer.import", ops.ArgsOf(map[string]any{
+		"file": tpVel, "name": "imp-vel", "port": 25565,
+	})); ops.CodeOf(err) != 403 {
+		t.Errorf("RemoteAdmin transfer.import(velocity bind=22) 应回 403，实际：%v", err)
+	}
+
+	// 4. 两步整合包导入（instance.import.scan -> instance.import.create）与 instance.import：
+	//    覆盖 server-port=22 (port:0)、重复 server-port、Velocity bind=":22"、Waterfall host=":22" 与 mrpack overrides/server.properties
+	impDir := filepath.Join(app.CacheDir, "import")
+	paperJar := makeStage3JarBytes(t, map[string][]byte{
+		"META-INF/MANIFEST.MF":   []byte("Manifest-Version: 1.0\nMain-Class: io.papermc.paperclip.Main\n"),
+		"META-INF/versions.list": []byte("0000\t1.21.4\tpaper-1.21.4.jar\n"),
+	})
+	velJar := makeStage3JarBytes(t, map[string][]byte{
+		"META-INF/MANIFEST.MF": []byte("Manifest-Version: 1.0\nMain-Class: com.velocitypowered.proxy.Velocity\nImplementation-Version: 3.4.0\n"),
+	})
+	wfJar := makeStage3JarBytes(t, map[string][]byte{
+		"META-INF/MANIFEST.MF": []byte("Manifest-Version: 1.0\nMain-Class: io.github.waterfallmc.waterfall.WaterfallBootstrap\n"),
+	})
+	badZips := []struct {
+		label   string
+		zipPath string
+		port    int
+		eula    bool
+	}{
+		{
+			"server-port=22 with port=0",
+			writeNamedZip(t, filepath.Join(impDir, "srv-ssh22.zip"), map[string][]byte{
+				"paper.jar": paperJar, "server.properties": []byte("server-port=22\n"), "eula.txt": []byte("eula=true\n"),
+			}), 0, true,
+		},
+		{
+			"duplicate server-port=22 even with port=25566",
+			writeNamedZip(t, filepath.Join(impDir, "srv-dup22.zip"), map[string][]byte{
+				"paper.jar": paperJar, "server.properties": []byte("server-port=25565\nserver-port=22\n"), "eula.txt": []byte("eula=true\n"),
+			}), 25566, true,
+		},
+		{
+			"velocity bind=:22",
+			writeNamedZip(t, filepath.Join(impDir, "vel-bind22.zip"), map[string][]byte{
+				"velocity.jar": velJar, "velocity.toml": []byte("bind = \":22\"\n"),
+			}), 25565, false,
+		},
+		{
+			"waterfall host=:22",
+			writeNamedZip(t, filepath.Join(impDir, "wf-host22.zip"), map[string][]byte{
+				"waterfall.jar": wfJar, "config.yml": []byte("listeners:\n- host: ':22'\n"),
+			}), 25565, false,
+		},
+		{
+			"mrpack overrides server-port=22",
+			writeNamedZip(t, filepath.Join(impDir, "ov-ssh22.mrpack"), map[string][]byte{
+				"modrinth.index.json":         []byte(`{"formatVersion":1,"game":"minecraft","name":"ov22","dependencies":{"minecraft":"1.21.4","fabric-loader":"0.16.9"},"files":[]}`),
+				"overrides/server.properties": []byte("server-port=22\n"),
+			}), 25565, true,
+		},
+	}
+	for _, tc := range badZips {
+		scanAny, err := reg.Do(ctx, remoteAdmin, "instance.import.scan", ops.ArgsOf(map[string]any{
+			"file": tc.zipPath, "fileName": filepath.Base(tc.zipPath),
+		}))
+		if err != nil {
+			t.Fatalf("%s: instance.import.scan 失败：%v", tc.label, err)
+		}
+		uid := scanAny.(map[string]any)["uploadId"].(string)
+		if _, err := reg.Do(ctx, remoteAdmin, "instance.import.create", ops.ArgsOf(map[string]any{
+			"uploadId": uid, "name": "bad-2step", "port": tc.port, "eula": tc.eula,
+		})); ops.CodeOf(err) != 403 {
+			t.Errorf("%s: RemoteAdmin instance.import.create 应回 403，实际：%v", tc.label, err)
+		}
+		if _, err := reg.Do(ctx, remoteAdmin, "instance.import", ops.ArgsOf(map[string]any{
+			"file": tc.zipPath, "name": "bad-1step", "port": tc.port, "eula": tc.eula,
+		})); ops.CodeOf(err) != 403 {
+			t.Errorf("%s: RemoteAdmin instance.import 应回 403，实际：%v", tc.label, err)
+		}
+		_, _ = reg.Do(ctx, remoteAdmin, "instance.import.discard", ops.ArgsOf(map[string]any{"uploadId": uid}))
+	}
+
+	// 5. CreateTunnelReq.NonLocal 防 JSON 伪造 + wireStage3TunnelCreator (createInstanceTunnel) 双向正确性
+	var forged inst.CreateTunnelReq
+	forged.NonLocal = true
+	if err := json.Unmarshal([]byte(`{"provider":"custom","remotePort":30001,"nonLocal":false}`), &forged); err != nil {
+		t.Fatal(err)
+	}
+	if !forged.NonLocal {
+		t.Fatal("CreateTunnelReq.NonLocal 必须带 json:\"-\" 防止客户端 JSON 覆盖")
+	}
+
+	if _, err := app.UpdateConfig(func(cfg *app.Config) error {
+		cfg.FrpsAddr = "frp.example.com"
+		cfg.FrpsPort = 7000
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tun := tunnel.NewManager()
+	if _, serr := secret.Seal("probe"); serr != nil {
+		tun.SetSealer(func(s string) (string, error) {
+			if s == "" {
+				return "", nil
+			}
+			return "test-sealed:" + s, nil
+		})
+	}
+	plat := &fakeSecNatFrp{
+		tunnels: []map[string]any{
+			{"id": 700011, "name": "lan-ip-mc", "type": "tcp", "node": 5, "local_ip": "192.168.1.50", "local_port": 25565, "remote": "41011"},
+			{"id": 700012, "name": "ssh-22", "type": "tcp", "node": 5, "local_ip": "127.0.0.1", "local_port": 22, "remote": "41012"},
+			{"id": 700013, "name": "ok-mc", "type": "tcp", "node": 5, "local_ip": "127.0.0.1", "local_port": 25565, "remote": "41013"},
+		},
+	}
+	acc := frpacct.New(frpacct.Options{
+		Keys: &acctKeys{m: map[string]string{}}, Tun: tun, WebPort: 27333,
+		HTTP: &http.Client{Transport: plat},
+	})
+	t.Cleanup(acc.Close)
+	if _, err := acc.ConnectNatFrp(ctx, acctFakeKey, true); err != nil {
+		t.Fatal(err)
+	}
+	cObj := &cat{Env: Env{Mgr: mgr, Tun: tun, Port: 27333, Accounts: acc}}
+
+	// 构造一个带 bind="0.0.0.0:22" 的 Velocity 实例，确认 NonLocal=true 时 custom/natfrp/openfrp 全拦 403
+	vel22Dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(vel22Dir, "velocity.toml"), []byte("bind = \"0.0.0.0:22\"\n"), 0o644)
+	vel22Inst := &inst.Instance{Settings: inst.Settings{Name: "vel-22", Core: mcsrc.CoreVelocity}, Dir: vel22Dir}
+	for _, req := range []inst.CreateTunnelReq{
+		{Provider: "custom", RemotePort: 30001, NonLocal: true},
+		{Provider: frpacct.NatFrp, Node: 5, NonLocal: true},
+		{Provider: frpacct.NatFrp, ProxyID: "700012", NonLocal: true},
+		{Provider: frpacct.OpenFrp, Node: 5, NonLocal: true},
+		{Provider: frpacct.OpenFrp, ProxyID: "700012", NonLocal: true},
+	} {
+		if err := cObj.createInstanceTunnel(ctx, vel22Inst, req); ops.CodeOf(err) != 403 {
+			t.Errorf("NonLocal=true 且实例端口为 22 时 %+v 应回 403，实际：%v", req, err)
+		}
+	}
+
+	// 合法 25565 实例：NonLocal=true 必须拦平台侧 local_ip=192.168.1.50（proxyId=700011），放行 127.0.0.1:25565（700013）与 custom
+	mcInst, err := mgr.Get("生存服")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cObj.createInstanceTunnel(ctx, mcInst, inst.CreateTunnelReq{
+		Provider: frpacct.NatFrp, ProxyID: "700011", NonLocal: true,
+	}); frpacct.StatusCode(err) != 403 {
+		t.Errorf("NonLocal=true 导入平台 local_ip=192.168.1.50 的隧道应回 403，实际：%v", err)
+	}
+	if err := cObj.createInstanceTunnel(ctx, mcInst, inst.CreateTunnelReq{
+		Provider: "custom", RemotePort: 30011, NonLocal: true,
+	}); err != nil {
+		t.Errorf("NonLocal=true 为合规 25565 实例建 custom 隧道应放行：%v", err)
+	}
+	if err := cObj.createInstanceTunnel(ctx, mcInst, inst.CreateTunnelReq{
+		Provider: frpacct.NatFrp, ProxyID: "700013", NonLocal: true,
+	}); err != nil {
+		t.Errorf("NonLocal=true 导入 127.0.0.1:25565 隧道应放行：%v", err)
+	}
+	// 反向验证：本机（NonLocal=false）为 25565 实例导入局域网 IP 隧道不应再被误判为非本机而拦截！
+	if err := cObj.createInstanceTunnel(ctx, mcInst, inst.CreateTunnelReq{
+		Provider: frpacct.NatFrp, ProxyID: "700011", NonLocal: false,
+	}); err != nil {
+		t.Errorf("本机 NonLocal=false 导入局域网 IP 平台隧道不应被误拦：%v", err)
 	}
 }

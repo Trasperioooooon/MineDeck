@@ -229,6 +229,9 @@ func (c *cat) instanceOps() {
 					return nil, ops.Errorf(403, "配置内网穿透隧道仅支持在本机或由远程管理员操作")
 				}
 			}
+			if req.Tunnel != nil {
+				req.Tunnel.NonLocal = !caller.Local
+			}
 			if req.WorldPlan != "" { // 用已有地图开服：计划只认发起检测的那个人，核心和版本要对得上
 				if err := c.worldCreateCheck(caller, req.WorldPlan, req.Core, req.MC, req.WorldAck); err != nil {
 					return nil, err
@@ -309,7 +312,7 @@ func (c *cat) instanceOps() {
 			}
 			req := p.CreateReq
 			req.XmxMB = xmx
-			if err := checkInstancePortNonLocal(c, caller, req.Port); err != nil {
+			if err := checkModpackPortsNonLocal(c, caller, pack, req.Port); err != nil {
 				return nil, err
 			}
 			if !caller.Local {
@@ -318,6 +321,9 @@ func (c *cat) instanceOps() {
 				if req.Tunnel != nil && !caller.RemoteAdmin {
 					return nil, ops.Errorf(403, "配置内网穿透隧道仅支持在本机或由远程管理员操作")
 				}
+			}
+			if req.Tunnel != nil {
+				req.Tunnel.NonLocal = !caller.Local
 			}
 			stash, _ := c.Mgr.Tasks.StashUpload(p.File)
 			id, err := c.Mgr.ImportModpackAsync(pack, req, app.CFKey())
@@ -1011,9 +1017,21 @@ func (c *cat) adoptOps() {
 				if derr != nil {
 					return nil, derr
 				}
+				if perr := checkServerDirPortsNonLocal(c, caller, cleanDir, true); perr != nil {
+					return nil, perr
+				}
 				dir, root = cleanDir, ""
 			}
-			return c.Mgr.ScanAdoptWithRoot(dir, root)
+			sc, err := c.Mgr.ScanAdoptWithRoot(dir, root)
+			if err != nil {
+				return nil, err
+			}
+			if !caller.Local {
+				if perr := checkInstancePortNonLocal(c, caller, sc.Port); perr != nil {
+					return nil, perr
+				}
+			}
+			return sc, nil
 		},
 	})
 
@@ -1056,6 +1074,9 @@ func (c *cat) adoptOps() {
 					return nil, derr
 				}
 				if perr := checkInstancePortNonLocal(c, caller, req.Port); perr != nil {
+					return nil, perr
+				}
+				if perr := checkServerDirPortsNonLocal(c, caller, cleanDir, req.Port == 0 || mcsrc.KindOf(req.Core) == mcsrc.KindProxy); perr != nil {
 					return nil, perr
 				}
 				req.Dir = cleanDir

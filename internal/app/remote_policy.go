@@ -55,16 +55,34 @@ func IsPublicStrictAddr(addr netip.Addr) bool {
 	return addr.IsGlobalUnicast()
 }
 
-// IsDisallowedRemoteTargetHost checks obvious local/private hostnames and IP literals
-// before issuing strict outbound AI/Webhook requests or following redirects.
-func IsDisallowedRemoteTargetHost(host string) bool {
+// IsPublicOrLoopbackStrictAddr reports whether addr is either a globally routable public IP
+// or a loopback IP (127.0.0.0/8, ::1, or IPv4-mapped loopback). Cloud metadata, RFC1918/RFC4193
+// private networks, CGNAT, 0.0.0.0/8, 198.18.0.0/15, link-local, and transition ranges remain blocked.
+func IsPublicOrLoopbackStrictAddr(addr netip.Addr) bool {
+	addr = addr.Unmap().WithZone("")
+	if !addr.IsValid() {
+		return false
+	}
+	if addr.IsLoopback() {
+		return true
+	}
+	return IsPublicStrictAddr(addr)
+}
+
+func normalizeTargetHost(host string) string {
 	h := strings.TrimSpace(host)
 	h = strings.TrimPrefix(h, "[")
 	h = strings.TrimSuffix(h, "]")
 	if i := strings.IndexByte(h, '%'); i >= 0 {
 		h = h[:i]
 	}
-	h = strings.TrimSuffix(strings.ToLower(h), ".")
+	return strings.TrimSuffix(strings.ToLower(h), ".")
+}
+
+// IsDisallowedRemoteTargetHost checks obvious local/private hostnames and IP literals
+// before issuing strict outbound AI/Webhook requests or following redirects.
+func IsDisallowedRemoteTargetHost(host string) bool {
+	h := normalizeTargetHost(host)
 	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") ||
 		h == "metadata.google.internal" || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".internal") {
 		return true
@@ -75,9 +93,27 @@ func IsDisallowedRemoteTargetHost(host string) bool {
 	return false
 }
 
-// ControlPublicStrict is a net.Dialer Control hook rejecting all non-public IP addresses
-// after DNS resolution and before TCP connect.
-func ControlPublicStrict(_, address string, _ syscall.RawConn) error {
+// IsDisallowedRemoteTargetHostAllowLoopback checks hostnames and IP literals when Linux
+// AI loopback access (--allow-local-ai-url=true) is enabled: localhost and loopback IPs
+// are permitted, while cloud metadata, private/CGNAT/reserved ranges remain blocked.
+func IsDisallowedRemoteTargetHostAllowLoopback(host string) bool {
+	h := normalizeTargetHost(host)
+	if h == "" {
+		return true
+	}
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return false
+	}
+	if h == "metadata.google.internal" || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".internal") {
+		return true
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return !IsPublicOrLoopbackStrictAddr(addr)
+	}
+	return false
+}
+
+func controlDialAddr(address string, allow func(netip.Addr) bool) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		host = address
@@ -89,10 +125,22 @@ func ControlPublicStrict(_, address string, _ syscall.RawConn) error {
 	if err != nil {
 		return fmt.Errorf("已拦截地址不明的连接: %s", address)
 	}
-	if !IsPublicStrictAddr(addr) {
+	if !allow(addr) {
 		return fmt.Errorf("已拒绝连接非公网地址 %s", address)
 	}
 	return nil
+}
+
+// ControlPublicStrict is a net.Dialer Control hook rejecting all non-public IP addresses
+// after DNS resolution and before TCP connect.
+func ControlPublicStrict(_, address string, _ syscall.RawConn) error {
+	return controlDialAddr(address, IsPublicStrictAddr)
+}
+
+// ControlPublicOrLoopbackStrict is a net.Dialer Control hook allowing only strict public IPs
+// or loopback addresses (127.0.0.0/8, ::1) after DNS resolution and before TCP connect.
+func ControlPublicOrLoopbackStrict(_, address string, _ syscall.RawConn) error {
+	return controlDialAddr(address, IsPublicOrLoopbackStrictAddr)
 }
 
 // NewPublicStrictTransport constructs an HTTP transport that ignores HTTP_PROXY/HTTPS_PROXY
@@ -113,8 +161,26 @@ func NewPublicStrictTransport(responseHeaderTimeout time.Duration) *http.Transpo
 	}
 }
 
-// CheckPublicRedirect validates redirect targets before dialing for strict outbound clients.
-func CheckPublicRedirect(req *http.Request, via []*http.Request) error {
+// NewPublicOrLoopbackStrictTransport constructs an HTTP transport for Linux AI when
+// AllowLocalAIURL is enabled: ignores HTTP_PROXY/HTTPS_PROXY and enforces
+// ControlPublicOrLoopbackStrict (allowing loopback while blocking metadata and private ranges).
+func NewPublicOrLoopbackStrictTransport(responseHeaderTimeout time.Duration) *http.Transport {
+	dialer := &net.Dialer{
+		Timeout:   15 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control:   ControlPublicOrLoopbackStrict,
+	}
+	return &http.Transport{
+		Proxy:                 nil,
+		DialContext:           dialer.DialContext,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: responseHeaderTimeout,
+		MaxIdleConnsPerHost:   4,
+		IdleConnTimeout:       90 * time.Second,
+	}
+}
+
+func checkRedirectWithHostPolicy(req *http.Request, via []*http.Request, disallowed func(string) bool) error {
 	if len(via) >= 10 {
 		return fmt.Errorf("重定向超过 10 次，已中断")
 	}
@@ -124,14 +190,27 @@ func CheckPublicRedirect(req *http.Request, via []*http.Request) error {
 	if req.URL.User != nil {
 		return fmt.Errorf("重定向地址不能携带账号密码")
 	}
-	if IsDisallowedRemoteTargetHost(req.URL.Hostname()) {
-		return fmt.Errorf("已拦截重定向到非公网或本机主机")
+	if disallowed(req.URL.Hostname()) {
+		return fmt.Errorf("已拦截重定向到非公网或受限主机")
 	}
 	return nil
 }
 
-// AllowLocalAIURL reports whether Linux outbound AI and Webhook HTTP clients may
-// connect to loopback/private network addresses (such as local Ollama).
+// CheckPublicRedirect validates redirect targets before dialing for strict outbound clients.
+func CheckPublicRedirect(req *http.Request, via []*http.Request) error {
+	return checkRedirectWithHostPolicy(req, via, IsDisallowedRemoteTargetHost)
+}
+
+// CheckPublicOrLoopbackRedirect validates redirect targets for Linux AI when loopback is permitted,
+// blocking cloud metadata, private networks, and reserved hosts.
+func CheckPublicOrLoopbackRedirect(req *http.Request, via []*http.Request) error {
+	return checkRedirectWithHostPolicy(req, via, IsDisallowedRemoteTargetHostAllowLoopback)
+}
+
+// AllowLocalAIURL reports whether Linux outbound AI HTTP clients may additionally
+// connect to loopback addresses (127.0.0.0/8, ::1, localhost) and enable the local
+// Ollama preset. It never relaxes internal/webhook SSRF checks, nor does it permit
+// cloud metadata or RFC1918/CGNAT private networks.
 // It defaults to false and may be enabled via SetAllowLocalAIURL, a config hook
 // registered by app/web wiring, or MINEDECK_ALLOW_LOCAL_AI_URL.
 func AllowLocalAIURL() bool {

@@ -18,26 +18,31 @@ var (
 	testBypassSSRFForLocalTests bool
 )
 
-func strictOutboundActive() bool {
+func linuxSSRFActive() bool {
 	if testBypassSSRFForLocalTests {
 		return false
 	}
-	if runtime.GOOS != "linux" && !testForceLinuxSSRF {
-		return false
-	}
-	return !app.AllowLocalAIURL()
+	return runtime.GOOS == "linux" || testForceLinuxSSRF
+}
+
+func strictPublicOnlyActive() bool {
+	return linuxSSRFActive() && !app.AllowLocalAIURL()
 }
 
 type dynamicOutboundTransport struct {
-	strict *http.Transport
-	plain  *http.Transport
+	strict   *http.Transport
+	loopback *http.Transport
+	plain    *http.Transport
 }
 
 func (t dynamicOutboundTransport) pick() *http.Transport {
-	if strictOutboundActive() {
-		return t.strict
+	if !linuxSSRFActive() {
+		return t.plain
 	}
-	return t.plain
+	if app.AllowLocalAIURL() {
+		return t.loopback
+	}
+	return t.strict
 }
 
 func (t dynamicOutboundTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -46,6 +51,7 @@ func (t dynamicOutboundTransport) RoundTrip(req *http.Request) (*http.Response, 
 
 func (t dynamicOutboundTransport) CloseIdleConnections() {
 	t.strict.CloseIdleConnections()
+	t.loopback.CloseIdleConnections()
 	t.plain.CloseIdleConnections()
 }
 
@@ -54,9 +60,23 @@ func isDynamicOutboundTransport(rt http.RoundTripper) bool {
 	return ok
 }
 
+func checkAIOutboundRedirect(req *http.Request, via []*http.Request) error {
+	if !linuxSSRFActive() {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	if app.AllowLocalAIURL() {
+		return app.CheckPublicOrLoopbackRedirect(req, via)
+	}
+	return app.CheckPublicRedirect(req, via)
+}
+
 func newDefaultHTTPClient() *http.Client {
 	plainDialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 	strictTransport := app.NewPublicStrictTransport(0)
+	loopbackTransport := app.NewPublicOrLoopbackStrictTransport(0)
 	plainTransport := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           plainDialer.DialContext,
@@ -66,24 +86,17 @@ func newDefaultHTTPClient() *http.Client {
 		IdleConnTimeout:       90 * time.Second,
 	}
 	return &http.Client{
-		Transport: dynamicOutboundTransport{strict: strictTransport, plain: plainTransport},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if strictOutboundActive() {
-				return app.CheckPublicRedirect(req, via)
-			}
-			if len(via) >= 10 {
-				return errors.New("stopped after 10 redirects")
-			}
-			return nil
-		},
+		Transport:     dynamicOutboundTransport{strict: strictTransport, loopback: loopbackTransport, plain: plainTransport},
+		CheckRedirect: checkAIOutboundRedirect,
 	}
 }
 
 func validateOutboundTarget(p Preset, baseURL string, allowCustomHTTP bool) error {
-	if !strictOutboundActive() {
+	if !linuxSSRFActive() {
 		return nil
 	}
-	if p.Local {
+	allowLoopback := app.AllowLocalAIURL()
+	if !allowLoopback && p.Local {
 		return errors.New("Linux 无界面模式下已默认禁用本机 Ollama 预设（仅允许连接公网 AI 服务）")
 	}
 	if allowCustomHTTP {
@@ -92,6 +105,12 @@ func validateOutboundTarget(p Preset, baseURL string, allowCustomHTTP bool) erro
 	u, err := url.Parse(baseURL)
 	if err != nil {
 		return err
+	}
+	if allowLoopback {
+		if app.IsDisallowedRemoteTargetHostAllowLoopback(u.Hostname()) {
+			return errors.New("Linux 无界面模式下即使允许本机 AI 地址，仍禁止将 AI 接口指向云元数据、内网私网或保留地址")
+		}
+		return nil
 	}
 	if app.IsDisallowedRemoteTargetHost(u.Hostname()) {
 		return errors.New("Linux 无界面模式下禁止将 AI 接口指向本机、内网或保留地址")

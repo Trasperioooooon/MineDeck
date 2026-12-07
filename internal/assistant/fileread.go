@@ -150,6 +150,12 @@ var secretFileNames = map[string]bool{
 	"wand.dat":                               true,
 	"ntds.dit":                               true,
 	"shadow":                                 true,
+	// MineDeck 远程认证与加密密钥敏感文件
+	"local.token":      true,
+	"sessions.json":    true,
+	"auth-audit.jsonl": true,
+	"local.sock":       true,
+	"secret.key":       true,
 	// FTP / SFTP 客户端：FileZilla 的站点管理器和最近连接（密码是 base64，脱敏的规则认不出这种 XML 写法），
 	// WinSCP 存在程序旁边的设置（密码只做了简单混淆）
 	"sitemanager.xml":   true,

@@ -19,10 +19,7 @@ import (
 var testForceLinuxSSRF bool
 
 func strictWebhookActive() bool {
-	if runtime.GOOS != "linux" && !testForceLinuxSSRF {
-		return false
-	}
-	return !app.AllowLocalAIURL()
+	return runtime.GOOS == "linux" || testForceLinuxSSRF
 }
 
 var strictWebhookClient = &http.Client{

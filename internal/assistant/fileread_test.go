@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -725,5 +726,32 @@ func TestLinuxFileReadDisabled(t *testing.T) {
 	}
 	if _, err := f.as.DecideFileRead(local, sid, "rd_any", "once"); ops.CodeOf(err) != 403 {
 		t.Fatalf("Linux 下 DecideFileRead 应返回 403，实际：%v", err)
+	}
+}
+
+func TestSecretFileNamesBlocksMineDeckAuthFiles(t *testing.T) {
+	f, baseDir, _, _ := newFileReadFixture(t)
+	names := []string{"local.token", "sessions.json", "auth-audit.jsonl", "local.sock", "secret.key"}
+	for _, name := range names {
+		for _, p := range []string{
+			filepath.Join(baseDir, "data", name),
+			filepath.Join(baseDir, name),
+		} {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("sensitive\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if !isSecretName(p) {
+				t.Errorf("isSecretName(%q) = false, want true", p)
+			}
+			if hf, err := f.as.openHostFile(p); !errors.Is(err, errSecretFile) {
+				if hf != nil {
+					hf.Close()
+				}
+				t.Errorf("openHostFile(%q) = %v, want errSecretFile", p, err)
+			}
+		}
 	}
 }

@@ -13,8 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"minedeck/internal/app"
 )
 
 // Config 一个客户端的配置（由 Service 按设置和预设生成）。
@@ -83,7 +81,7 @@ func NewClient(cfg Config) (*Client, error) {
 		// 浅拷贝：连接池（Transport）照旧共用，只换掉跟随重定向的规则。调用方自己设了规则的，先过我们的再过它的，
 		// 不让传进来的客户端绕开这道检查
 		hc := *cfg.HTTP
-		if hc.Transport == nil && strictOutboundActive() {
+		if hc.Transport == nil && linuxSSRFActive() {
 			hc.Transport = DefaultHTTPClient().Transport
 		}
 		own := hc.CheckRedirect
@@ -92,8 +90,8 @@ func NewClient(cfg Config) (*Client, error) {
 			if err := keepKeyOnSite(req, via); err != nil {
 				return err
 			}
-			if checkPublic && strictOutboundActive() {
-				if err := app.CheckPublicRedirect(req, via); err != nil {
+			if checkPublic && linuxSSRFActive() {
+				if err := checkAIOutboundRedirect(req, via); err != nil {
 					return err
 				}
 			}

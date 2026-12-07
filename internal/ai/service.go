@@ -131,9 +131,13 @@ func NewService(o Options) *Service {
 	customHTTP := o.HTTP != nil && o.HTTP.Transport != nil
 	if o.HTTP == nil {
 		o.HTTP = DefaultHTTPClient()
-	} else if o.HTTP.Transport == nil && strictOutboundActive() {
+	} else if o.HTTP.Transport == nil && linuxSSRFActive() {
 		hc := *o.HTTP
-		hc.Transport = DefaultHTTPClient().Transport
+		def := DefaultHTTPClient()
+		hc.Transport = def.Transport
+		if hc.CheckRedirect == nil {
+			hc.CheckRedirect = def.CheckRedirect
+		}
 		o.HTTP = &hc
 	}
 	if o.Now == nil {

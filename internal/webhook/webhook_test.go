@@ -64,12 +64,34 @@ func TestLinuxWebhookSSRFGuard(t *testing.T) {
 		t.Fatalf("拨号器未拦截本地服务端，收到 %d 次请求", hookHits.Load())
 	}
 
-	// 验证 AllowLocalAIURL(true) 后允许放行本地测试服务
+	// 开启 AllowLocalAIURL=true 仅影响 internal/ai 的回环访问，绝不放松 Webhook 的公网严格 SSRF 拦截
 	app.SetAllowLocalAIURL(true)
-	if !post(srv.URL, []byte(`{"event":"test"}`)) {
-		t.Fatal("AllowLocalAIURL=true 时应允许发送本地 Webhook")
+	for _, u := range []string{
+		srv.URL,
+		"http://localhost:8080/hook",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://[::ffff:169.254.169.254]/hook",
+		"http://100.100.100.200/latest/meta-data/",
+		"http://[fd00:ec2::254]/latest/meta-data/",
+		"http://198.18.0.1/hook",
+		"http://10.0.0.1/hook",
+		"http://192.168.1.1/hook",
+	} {
+		if post(u, []byte(`{"event":"test"}`)) {
+			t.Errorf("AllowLocalAIURL=true 时 Webhook 仍应死拦 %s", u)
+		}
 	}
-	if hookHits.Load() != 1 {
-		t.Fatalf("AllowLocalAIURL=true 后应收到 1 次请求，实际 %d", hookHits.Load())
+	if hookHits.Load() != 0 {
+		t.Fatalf("AllowLocalAIURL=true 时本地 Webhook 测试服务端仍应收到 0 次请求，实际 %d", hookHits.Load())
+	}
+	if proxyHits.Load() != 0 {
+		t.Fatalf("AllowLocalAIURL=true 时 Webhook 仍不应走 HTTP_PROXY，代理收到 %d 次请求", proxyHits.Load())
+	}
+	prevReq, _ := http.NewRequest(http.MethodPost, "https://hooks.example.com/notify", nil)
+	for _, redirURL := range []string{srv.URL, "http://169.254.169.254/latest/meta-data/", "http://192.168.1.1/hook"} {
+		redirReq, _ := http.NewRequest(http.MethodPost, redirURL, nil)
+		if err := strictWebhookClient.CheckRedirect(redirReq, []*http.Request{prevReq}); err == nil {
+			t.Errorf("AllowLocalAIURL=true 时 Webhook 重定向仍应拦截 %s", redirURL)
+		}
 	}
 }

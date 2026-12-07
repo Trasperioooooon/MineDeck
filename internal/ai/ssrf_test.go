@@ -136,7 +136,7 @@ func TestLinuxOutboundSSRFBlocksPrivateAndMetadataAddresses(t *testing.T) {
 		}
 	}
 
-	// 打开 AllowLocalAIURL() 后应恢复允许（并恢复展示 ollama）
+	// 打开 AllowLocalAIURL() 后：仅额外放行回环地址与 ollama，仍死拦云元数据、RFC1918 私网、CGNAT、198.18、0.0.0.0、链路本地与转换段，且仍忽略代理
 	app.SetAllowLocalAIURL(true)
 	foundOllama := false
 	for _, p := range Presets() {
@@ -149,5 +149,127 @@ func TestLinuxOutboundSSRFBlocksPrivateAndMetadataAddresses(t *testing.T) {
 	}
 	if err := svc.SetProvider(ProviderPatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err != nil {
 		t.Fatalf("AllowLocalAIURL=true 时应允许配置 ollama：%v", err)
+	}
+	for _, okLoopback := range []string{
+		"127.0.0.1:11434",
+		"127.1.2.3:80",
+		"[::1]:11434",
+		"[::ffff:127.0.0.1]:11434",
+		"1.1.1.1:443",
+	} {
+		if err := app.ControlPublicOrLoopbackStrict("tcp", okLoopback, nil); err != nil {
+			t.Errorf("AllowLocalAIURL=true 时拨号守卫应放行 %s：%v", okLoopback, err)
+		}
+	}
+	stillBlocked := []string{
+		"0.0.0.0:80",
+		"0.1.2.3:80",
+		"[::]:80",
+		"169.254.169.254:80",
+		"[::ffff:169.254.169.254]:80",
+		"100.100.100.200:80",
+		"[fd00:ec2::254]:80",
+		"10.0.0.1:443",
+		"172.16.0.1:443",
+		"192.168.1.1:443",
+		"100.64.0.1:443",
+		"198.18.0.1:443",
+		"198.19.255.254:443",
+		"[fe80::1]:443",
+		"[64:ff9b::808:808]:443",
+		"[2002:808:808::1]:443",
+		"[2001::1]:443",
+	}
+	for _, addr := range stillBlocked {
+		if err := app.ControlPublicOrLoopbackStrict("tcp", addr, nil); err == nil {
+			t.Errorf("AllowLocalAIURL=true 时拨号守卫仍应拦截 %s，却放行了", addr)
+		}
+	}
+
+	// DefaultHTTPClient 应可直连本机 127.0.0.1 测试服务端，同时仍不走 HTTP_PROXY/HTTPS_PROXY
+	reqLoop, err := http.NewRequestWithContext(context.Background(), http.MethodGet, targetSrv.URL+"/v1/models", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	respLoop, err := client.Do(reqLoop)
+	if err != nil {
+		t.Fatalf("AllowLocalAIURL=true 时 DefaultHTTPClient 应允许直连 127.0.0.1：%v", err)
+	}
+	respLoop.Body.Close()
+	if hits.Load() != 1 {
+		t.Fatalf("AllowLocalAIURL=true 时目标本机服务应收到 1 次直连请求，实际 %d", hits.Load())
+	}
+	if proxyHits.Load() != 0 {
+		t.Fatalf("AllowLocalAIURL=true 时仍应保持 Proxy: nil 忽略环境代理，代理却收到 %d 次请求", proxyHits.Load())
+	}
+	// 实测 DefaultHTTPClient 在 AllowLocalAIURL=true 且配置了 HTTP_PROXY 时，访问云元数据与私网地址仍由拨号守卫直接拒绝，且绝不走代理
+	for _, blockedURL := range []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://100.100.100.200/latest/meta-data/",
+		"http://192.168.1.1/v1/models",
+		"http://198.18.0.1/v1/models",
+	} {
+		breq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, blockedURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bresp, err := client.Do(breq); err == nil {
+			bresp.Body.Close()
+			t.Errorf("AllowLocalAIURL=true 时 DefaultHTTPClient 不应连上 %s", blockedURL)
+		}
+	}
+	if proxyHits.Load() != 0 {
+		t.Fatalf("AllowLocalAIURL=true 访问元数据/私网时绝不能经 HTTP_PROXY 绕过，代理却收到 %d 次请求", proxyHits.Load())
+	}
+
+	// AllowLocalAIURL=true 下，重定向到回环应放行，但重定向到元数据/私网/198.18 仍必须拦截
+	redirLoop, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:11434/v1/models", nil)
+	if err := client.CheckRedirect(redirLoop, []*http.Request{prevReq}); err != nil {
+		t.Errorf("AllowLocalAIURL=true 时重定向到回环应放行：%v", err)
+	}
+	for _, badRedir := range []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://[::ffff:169.254.169.254]/v1",
+		"http://100.100.100.200/latest/meta-data/",
+		"http://[fd00:ec2::254]/latest/meta-data/",
+		"http://192.168.1.1/v1",
+		"http://10.0.0.1/v1",
+		"http://172.16.0.1/v1",
+		"http://198.18.0.1/v1",
+		"http://0.0.0.0:11434/v1",
+		"http://metadata.google.internal/computeMetadata/v1/",
+	} {
+		rr, _ := http.NewRequest(http.MethodGet, badRedir, nil)
+		if err := client.CheckRedirect(rr, []*http.Request{prevReq}); err == nil {
+			t.Errorf("AllowLocalAIURL=true 时应拦截重定向到 %s", badRedir)
+		}
+	}
+
+	// AllowLocalAIURL=true 下，SetProvider 与 Models 应放行本机回环自定义地址，但仍拒绝元数据与私网
+	for _, okURL := range []string{"http://127.0.0.1:11434/v1", "http://localhost:11434/v1", "http://[::1]:11434/v1"} {
+		proto := OpenAI
+		if err := svc.SetProvider(ProviderPatch{Preset: strp(CustomID), Protocol: &proto, BaseURL: strp(okURL), Model: strp("m")}); err != nil {
+			t.Errorf("AllowLocalAIURL=true 时 SetProvider 应放行回环地址 %s：%v", okURL, err)
+		}
+	}
+	for _, stillBadURL := range []string{
+		"http://169.254.169.254/latest",
+		"http://[::ffff:169.254.169.254]/v1",
+		"http://100.100.100.200/latest",
+		"http://[fd00:ec2::254]/v1",
+		"http://192.168.1.1:8080/v1",
+		"http://10.0.0.1/v1",
+		"http://172.16.0.1/v1",
+		"http://198.18.0.1:8080/v1",
+		"http://0.0.0.0:11434/v1",
+		"http://metadata.google.internal/v1",
+	} {
+		proto := OpenAI
+		if err := svc.SetProvider(ProviderPatch{Preset: strp(CustomID), Protocol: &proto, BaseURL: strp(stillBadURL), Model: strp("m")}); err == nil {
+			t.Errorf("AllowLocalAIURL=true 时 SetProvider 仍应拒绝 %s", stillBadURL)
+		}
+		if _, err := svc.Models(context.Background(), ModelsRequest{Preset: CustomID, Protocol: OpenAI, BaseURL: stillBadURL}); err == nil {
+			t.Errorf("AllowLocalAIURL=true 时 Models 仍应拒绝 %s", stillBadURL)
+		}
 	}
 }

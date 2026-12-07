@@ -117,6 +117,24 @@ type Manager struct {
 	autoHook func(AutoAction)            // 跟随实例自动启停之后的回调（操作层用它写操作记录）
 	instSay  func(instance, line string) // 往服务器的控制台里写一句（操作层注入：隧道层够不着服务器）
 	pending  []AutoAction                // 排着队、还没交给 autoHook 的操作记录（见 noteSoon）
+	sealFn   func(string) (string, error)
+}
+
+// SetSealer 覆盖本 Manager 加密凭据用的函数（传 nil 恢复默认 secret.Seal）；仅供跨平台单元测试在无 DPAPI 时注入桩。
+func (m *Manager) SetSealer(fn func(string) (string, error)) {
+	m.mu.Lock()
+	m.sealFn = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) sealCredential(plain string) (string, error) {
+	m.mu.Lock()
+	fn := m.sealFn
+	m.mu.Unlock()
+	if fn != nil {
+		return fn(plain)
+	}
+	return secret.Seal(plain)
 }
 
 // AutoAction 隧道层自己做的一次操作，交给操作层写一条操作记录（来源 schedule）：跟着实例自动启停隧道，
@@ -904,7 +922,7 @@ func (m *Manager) Add(t Tunnel) (*Tunnel, error) {
 	if err := checkProxyID(&t, nil); err != nil {
 		return nil, err
 	}
-	sealed, err := secret.Seal(t.Credential)
+	sealed, err := m.sealCredential(t.Credential)
 	if err != nil {
 		return nil, fmt.Errorf("凭据：%w", err)
 	}
@@ -1004,7 +1022,7 @@ func (m *Manager) UpdateOpt(id string, t Tunnel, opt UpdateOpts) error {
 	if err := checkEdit(&t, opt); err != nil {
 		return err
 	}
-	sealed, err := secret.Seal(t.Credential)
+	sealed, err := m.sealCredential(t.Credential)
 	if err != nil {
 		return fmt.Errorf("凭据：%w", err)
 	}
@@ -1025,7 +1043,7 @@ func (m *Manager) PatchOpt(id string, p Patch, opt UpdateOpts) error {
 	if p.Credential != nil {
 		cred = strings.TrimSpace(*p.Credential)
 	}
-	sealed, err := secret.Seal(cred)
+	sealed, err := m.sealCredential(cred)
 	if err != nil {
 		return fmt.Errorf("凭据：%w", err)
 	}

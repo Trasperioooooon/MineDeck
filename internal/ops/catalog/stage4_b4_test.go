@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"minedeck/internal/app"
@@ -64,6 +66,13 @@ func TestStage4BackupSaveAsOp(t *testing.T) {
 	})
 
 	local := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
+
+	if runtime.GOOS == "linux" {
+		if _, err := reg.Do(context.Background(), local, "instance.backup.saveas", ops.ArgsOf(map[string]any{"inst": "测试服", "file": file})); ops.CodeOf(err) != 400 || !strings.Contains(err.Error(), "Linux 无界面") {
+			t.Fatalf("Linux 无界面下 instance.backup.saveas 应报 400 不支持：%v", err)
+		}
+		return
+	}
 
 	// 1. 非桌面窗口返回 fallback: true
 	stage4HasWindow = func() bool { return false }

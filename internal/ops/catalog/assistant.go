@@ -25,6 +25,11 @@ func NewAssistant(reg *ops.Registry, aiSvc *ai.Service, token string) *assistant
 func protectedFiles() []string {
 	return []string{
 		app.ConfigFile(), app.SecretsFile(), tunnel.ListFile(), mcp.DataDir(app.Base),
+		filepath.Join(app.Base, "data", "local.token"),
+		filepath.Join(app.Base, "data", "sessions.json"),
+		filepath.Join(app.Base, "data", "auth-audit.jsonl"),
+		filepath.Join(app.Base, "data", "local.sock"),
+		filepath.Join(app.Base, "data", "secret.key"),
 		filepath.Join(app.Base, "local.token"),
 		filepath.Join(app.Base, "sessions.json"),
 		filepath.Join(app.Base, "auth-audit.jsonl"),
