@@ -103,6 +103,7 @@ var secretPathParts = []string{
 }
 
 var secretFileNames = map[string]bool{
+	"secret.key":                             true,
 	"secrets.json":                           true,
 	"secrets.yaml":                           true,
 	"secrets.yml":                            true,
@@ -152,6 +153,8 @@ var secretFileNames = map[string]bool{
 
 var secretFilePrefixes = []string{
 	".env.",
+	"secret.key.",
+	".secret.key-",
 	"secrets.json.",
 	"launcher_accounts",
 	"launcher_msa_credentials",

@@ -284,6 +284,7 @@ func Init() error {
 		return serr
 	}
 	Base = base
+	secret.SetKeyDir(base)
 	RuntimesDir = filepath.Join(base, "runtimes")
 	CacheDir = filepath.Join(base, "cache")
 	ServersDir = filepath.Join(base, "servers")
@@ -450,18 +451,21 @@ func TrustHost(host, scope string) {
 	})
 }
 
-// ---------- 密钥（secrets.json，DPAPI 加密） ----------
+// ---------- 密钥（secrets.json，Windows 用 DPAPI、Linux 用 secret.key AES-256-GCM 加密） ----------
 
 const (
 	cfKeyName     = "cf.key"     // secrets.json 里 CurseForge API Key 的键名（AI 的 Key 叫 ai.key，见 internal/ai）
 	frpsTokenName = "frps.token" // secrets.json 里全局自建 frps 认证令牌的键名
 )
 
-// Secrets 程序目录下的 secrets.json（DPAPI 加密的密钥都放这里）。
+// Secrets 程序目录下的 secrets.json（加密后的密钥都放这里）。
 func Secrets() *secret.Store { return secret.NewStore(SecretsFile()) }
 
 // SecretsFile secrets.json 的完整路径（见 Secrets）。
 func SecretsFile() string { return filepath.Join(Base, "secrets.json") }
+
+// SecretKeyFile 数据目录下的 secret.key（Linux 上存放主密钥的文件）。
+func SecretKeyFile() string { return filepath.Join(Base, secret.KeyFileName) }
 
 // FrpsToken 返回全局自建 frps 的认证令牌明文；没设置或解不开时返回空串。
 func FrpsToken() string {

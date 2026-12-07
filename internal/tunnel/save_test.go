@@ -39,7 +39,7 @@ func openfrpTunnel(name string) Tunnel {
 // Mac 上还没有加密存储（钥匙串还没做，D01）：新增、修改先给凭据加密，加密失败就报错，走不到要测的那一步；
 // 所以换成不带凭据的自定义 frps，空凭据不用加密。
 func anyTunnel(name string) Tunnel {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
 		return openfrpTunnel(name)
 	}
 	return Tunnel{Provider: "custom", Name: name, ServerAddr: "frp.example.com", ServerPort: 7000, RemotePort: 30001, LocalPort: 25565}
@@ -63,7 +63,7 @@ func wantSaveError(t *testing.T, err error) {
 
 // 新增：报错，内存里没有多出这条，编号也退回去；磁盘上的文件一字不变；恢复以后再加，编号接着原来的用，重启后都在。
 func TestAddFailsAndRollsBackWhenSaveFails(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	tempBase(t)
@@ -136,7 +136,7 @@ func TestAddFailsWhenTunnelsJSONReadOnly(t *testing.T) {
 
 // 修改：报错，隧道的内容原样退回；「凭据解不开」的标记也留着（换凭据、清凭据都要写进磁盘以后才算数）。
 func TestUpdateFailsAndRollsBackWhenSaveFails(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	tempBase(t)
@@ -182,7 +182,7 @@ func TestUpdateFailsAndRollsBackWhenSaveFails(t *testing.T) {
 
 // 删除：报错，隧道原样留在原位（删第一条、中间那条都试：原地挪动的写法会把列表弄成 [甲, 丙, 丙]），标记也留着。
 func TestDeleteFailsAndRollsBackWhenSaveFails(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	tempBase(t)
@@ -232,7 +232,7 @@ func TestDeleteFailsAndRollsBackWhenSaveFails(t *testing.T) {
 // 公网地址存不进去：内存里照样是新地址（隧道确实连上了），控制台里说一声，不记成卡片上的红字，也不卡住；
 // 之后哪次保存成功，地址一起写进去。
 func TestPublicAddrKeptAndReportedWhenSaveFails(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	tempBase(t)

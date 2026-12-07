@@ -44,12 +44,13 @@ func newFileReadFixture(t *testing.T) (*fixture, string, string, *time.Time) {
 	return f, baseDir, homeDir, &now
 }
 
-// testProtected 产品里 MineDeck 自己的敏感文件的布局（catalog.protectedFiles）：config.json、secrets.json、tunnels.json
+// testProtected 产品里 MineDeck 自己的敏感文件的布局（catalog.protectedFiles）：config.json、secrets.json、secret.key、tunnels.json
 // 在程序目录根下，MCP 的设置在 data/mcp。
 func testProtected(baseDir string) []string {
 	return []string{
 		filepath.Join(baseDir, "config.json"),
 		filepath.Join(baseDir, "secrets.json"),
+		filepath.Join(baseDir, "secret.key"),
 		filepath.Join(baseDir, "tunnels.json"),
 		filepath.Join(baseDir, "data", "mcp"),
 	}
@@ -167,6 +168,11 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 	// 密钥与密码黑名单（MineDeck 自身 + .ssh + 浏览器 + 密码库 + 启动器账号 + .env）
 	secretCases := []string{
 		filepath.Join(baseDir, "secrets.json"),
+		filepath.Join(baseDir, "secret.key"),
+		filepath.Join(baseDir, "SECRET.KEY"),
+		filepath.Join(baseDir, "secret.key "),
+		filepath.Join(baseDir, "secret.key.bak-20261207-120000"),
+		filepath.Join(baseDir, ".secret.key-0123456789abcdef.tmp"),
 		filepath.Join(baseDir, "config.json"),
 		filepath.Join(baseDir, "CONFIG.JSON"),
 		filepath.Join(baseDir, "tunnels.json"),
@@ -234,11 +240,14 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 	if err := os.WriteFile(secretPath, []byte(`{"ai.key":"topsecret"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(baseDir, "secret.key"), []byte("0123456789abcdef0123456789abcdef"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(baseDir, "tunnels.json"), []byte(`{"tunnels":[{"credential":"TUNNEL_CRED"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	// 即使设为 always，MineDeck 内的 secrets.json 和 .ssh/config 仍被拦截为 secret
+	// 即使设为 always，MineDeck 内的 secrets.json、secret.key 和 .ssh/config 仍被拦截为 secret
 	if err := f.svc.SetReadFiles(ai.ReadFilesAlways); err != nil {
 		t.Fatal(err)
 	}
@@ -257,6 +266,7 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 			call{id: "c2", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "secrets.json"), "reason": "尝试读取密钥文件"})},
 			call{id: "c3", name: "file_read", args: js(map[string]string{"path": filepath.Join("<用户目录>", ".ssh", "config"), "reason": "核对 SSH 配置"})},
 			call{id: "c4", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "tunnels.json"), "reason": "查看隧道设置"})},
+			call{id: "c5", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "secret.key"), "reason": "尝试读取主密钥"})},
 		),
 		textReply("已查看自定义日志，敏感文件被安全策略拦截。"),
 	)
@@ -265,7 +275,7 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 	}
 	v := f.wait(sid, func(v *View) bool { return len(v.Items) >= 3 && !v.Waiting })
 
-	var t1, t2, t3, t4 *ToolItem
+	var t1, t2, t3, t4, t5 *ToolItem
 	for _, it := range v.Items {
 		for _, ti := range it.Tools {
 			switch ti.ID {
@@ -277,11 +287,16 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 				t3 = ti
 			case "c4":
 				t4 = ti
+			case "c5":
+				t5 = ti
 			}
 		}
 	}
 	if t4 == nil || t4.Status != "secret" {
 		t.Fatalf("程序目录根下的 tunnels.json 应拦为 secret：%+v", t4)
+	}
+	if t5 == nil || t5.Status != "secret" {
+		t.Fatalf("程序目录根下的 secret.key 应拦为 secret：%+v", t5)
 	}
 	if t1 == nil || t1.Status != "done" || t1.Proposal != nil {
 		t.Fatalf("MineDeck 目录内普通文件应直接完成、不出确认卡片：%+v", t1)
@@ -302,7 +317,7 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 		t.Fatalf("返回给 AI 的文件内容未正确脱敏或未套数据边界：%s", sent1)
 	}
 	reqs := f.ai.requests()
-	if len(reqs) < 2 || strings.Contains(string(reqs[1]), "topsecret") || strings.Contains(string(reqs[1]), "IdentityFile") || strings.Contains(string(reqs[1]), "TUNNEL_CRED") {
+	if len(reqs) < 2 || strings.Contains(string(reqs[1]), "topsecret") || strings.Contains(string(reqs[1]), "IdentityFile") || strings.Contains(string(reqs[1]), "TUNNEL_CRED") || strings.Contains(string(reqs[1]), "0123456789abcdef") {
 		t.Fatalf("敏感文件内容绝不能出现在发给 AI 的请求中：%s", string(reqs[len(reqs)-1]))
 	}
 }

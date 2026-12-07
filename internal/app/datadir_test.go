@@ -4,11 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"minedeck/internal/secret"
 )
 
 func restoreAppState(t *testing.T) {
 	t.Helper()
 	oldBase, oldRt, oldCache, oldServers, oldBackups := Base, RuntimesDir, CacheDir, ServersDir, BackupsDir
+	oldKeyDir := secret.KeyDir()
 	oldReady := storageReady.Load()
 	oldHad := hadConfigOnStart.Load()
 	oldBroken := configBroken.Load()
@@ -21,6 +24,7 @@ func restoreAppState(t *testing.T) {
 
 	t.Cleanup(func() {
 		SetDataDir(oldCustom)
+		secret.SetKeyDir(oldKeyDir)
 		Base, RuntimesDir, CacheDir, ServersDir, BackupsDir = oldBase, oldRt, oldCache, oldServers, oldBackups
 		storageReady.Store(oldReady)
 		hadConfigOnStart.Store(oldHad)

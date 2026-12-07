@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"minedeck/internal/app"
 	"minedeck/internal/secret"
 	"minedeck/internal/tunnel"
 )
@@ -164,8 +165,8 @@ func TestDisconnectDropsLegacy(t *testing.T) {
 // 用真的密钥存储（secrets.json、DPAPI）走一遍：挪完以后文件里没有老版本的键名，新的键名下是加密存的同一串。
 func TestLegacyKeysMigratedRealStore(t *testing.T) {
 	needDPAPI(t)
-	dir := t.TempDir()
-	p := filepath.Join(dir, "secrets.json")
+	tempBase(t)
+	p := filepath.Join(app.Base, "secrets.json")
 	sealed, err := secret.Seal(fakeAuth)
 	if err != nil {
 		t.Fatal(err)
@@ -176,7 +177,9 @@ func TestLegacyKeysMigratedRealStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := secret.NewStore(p)
-	s, _ := newSvcWith(t, store)
+	f := newFakePlat(t)
+	s := New(Options{Keys: store, Tun: tunnel.NewManager(), HTTP: f.client(), WebPort: 27333})
+	t.Cleanup(s.Close)
 	if st := s.Status(); st.OpenFrp.State != "connected" || st.NatFrp.State != "none" {
 		t.Fatalf("状态：%+v", st)
 	}

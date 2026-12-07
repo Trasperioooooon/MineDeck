@@ -871,6 +871,10 @@ func (m *Manager) Add(t Tunnel) (*Tunnel, error) {
 	if err := checkProxyID(&t, nil); err != nil {
 		return nil, err
 	}
+	// tunnels.json 没读成时先拦下，避免 Seal 在目录缺失时触盘或白做加密。
+	if err := m.LoadErr(); err != nil {
+		return nil, err
+	}
 	sealed, err := secret.Seal(t.Credential)
 	if err != nil {
 		return nil, fmt.Errorf("凭据：%w", err)
@@ -969,6 +973,9 @@ func (m *Manager) UpdateOpt(id string, t Tunnel, opt UpdateOpts) error {
 	if err := checkEdit(&t, opt); err != nil {
 		return err
 	}
+	if err := m.LoadErr(); err != nil {
+		return err
+	}
 	sealed, err := secret.Seal(t.Credential)
 	if err != nil {
 		return fmt.Errorf("凭据：%w", err)
@@ -985,6 +992,9 @@ func (m *Manager) UpdateOpt(id string, t Tunnel, opt UpdateOpts) error {
 // 合并在 m.mu 里做：拿锁以后再取存着的那份，两个窗口先后保存，后一个合在前一个存下的结果上，不会把它改回去。
 // 合好以后的检查和写盘和 UpdateOpt 是同一段（checkEdit、replaceLocked）。
 func (m *Manager) PatchOpt(id string, p Patch, opt UpdateOpts) error {
+	if err := m.LoadErr(); err != nil {
+		return err
+	}
 	// 凭据在拿锁前加密（DPAPI 不快，不占着锁）。先去掉前后空白：UpdateOpt 那边是 validateKeep 修剪过以后才加密的
 	cred := ""
 	if p.Credential != nil {

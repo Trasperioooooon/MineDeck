@@ -22,6 +22,7 @@ import (
 	"minedeck/internal/mcp"
 	"minedeck/internal/ops"
 	"minedeck/internal/ops/catalog"
+	"minedeck/internal/secret"
 	"minedeck/internal/tunnel"
 )
 
@@ -76,14 +77,17 @@ const (
 
 func newFullEnv(t *testing.T) *fullEnv {
 	t.Helper()
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	old := []string{app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir}
+	oldKeyDir := secret.KeyDir()
 	t.Cleanup(func() {
 		app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir = old[0], old[1], old[2], old[3], old[4]
+		secret.SetKeyDir(oldKeyDir)
 	})
 	app.Base = t.TempDir()
+	secret.SetKeyDir(app.Base)
 	app.ServersDir = filepath.Join(app.Base, "servers")
 	app.BackupsDir = filepath.Join(app.Base, "backups")
 	app.CacheDir = filepath.Join(app.Base, "cache")
@@ -186,6 +190,15 @@ func pattern(path string) string {
 func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 	e := newFullEnv(t)
 	ip := "/api/instances/%E7%94%9F%E5%AD%98%E6%9C%8D" // 生存服
+	rootDir := `C:\\`
+	updateApplyErr := "未配置更新仓库"
+	tunnelStartErr := "没能向樱花穿透查到 frpc 的版本和下载地址"
+	if runtime.GOOS != "windows" {
+		rootDir = "/"
+		// 阶段二仅接入密钥存储，Linux 自动更新（阶段五）与 frpc 下载闸门（阶段三）尚未放开时兼容阶段门禁提示；放开后仍沿用原预期。
+		updateApplyErr = "未配置更新仓库|不能在程序里自动更新"
+		tunnelStartErr = "没能向樱花穿透查到 frpc 的版本和下载地址|内网穿透目前只支持 Windows"
+	}
 	cases := []struct {
 		method, path, body string
 		code               int
@@ -208,7 +221,7 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"PUT", "/api/config", `{"webhookUrl":"https://exa mple.com/x"}`, 400, "Webhook 地址的格式不对", nil},
 		{"PUT", "/api/config", ``, 400, "EOF", nil},
 		{"POST", "/api/update/check", "", 502, "未配置更新仓库", nil},
-		{"POST", "/api/update/apply", "", 502, "未配置更新仓库", nil},
+		{"POST", "/api/update/apply", "", 502, updateApplyErr, nil},
 		{"GET", ip + "/resources/search?q=jei", "", 400, "该核心不支持安装模组/插件", nil},
 		{"GET", "/api/instances/nope/resources/search?q=jei", "", 404, "服务器「nope」不存在", nil},
 		{"POST", ip + "/resources/install", `{}`, 400, "缺少项目 ID", nil},
@@ -233,7 +246,7 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		// 接管已有服务器：要读主机上的文件夹，别的设备一律不行；本机上文件夹不对时就地说明
 		{"POST", "/api/adopt/scan", `{"dir":"C:\\"}`, 403, "接管已有服务器仅支持在本机操作", []reqOpt{fromLAN}},
 		{"POST", "/api/adopt", `{"dir":"C:\\srv","name":"x","core":"paper","mc":"1.21.4","launchTarget":"jar:server.jar"}`, 403, "接管已有服务器仅支持在本机操作", []reqOpt{fromLAN}},
-		{"POST", "/api/adopt/scan", `{"dir":"C:\\"}`, 400, "不能选整个磁盘", nil},
+		{"POST", "/api/adopt/scan", `{"dir":"` + rootDir + `"}`, 400, "不能选整个磁盘", nil},
 		{"POST", "/api/adopt/scan", `{}`, 400, "", nil},
 		{"POST", "/api/adopt", `{"dir":"relative","name":"x","core":"paper","mc":"1.21.4","launchTarget":"jar:server.jar"}`, 400, "请填完整的路径", nil},
 		{"GET", "/api/tasks", "", 200, "", nil},
@@ -266,7 +279,7 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"POST", "/api/tunnels", `{"provider":"natfrp","name":"樱花 3","credential":"` + sakuraKey + `","proxyId":"8,9"}`, 400, "隧道 ID 只能是数字", nil},
 		{"PUT", "/api/tunnels/" + e.tunID, `{"proxyId":"8,9"}`, 400, "隧道 ID 只能是数字", nil},
 		{"DELETE", "/api/tunnels/tun999", "", 400, "隧道不存在", nil},
-		{"POST", "/api/tunnels/" + e.tunID + "/start", "", 400, "没能向樱花穿透查到 frpc 的版本和下载地址", nil},
+		{"POST", "/api/tunnels/" + e.tunID + "/start", "", 400, tunnelStartErr, nil},
 		{"POST", "/api/tunnels/" + e.tunID + "/stop", "", 400, "隧道未在运行", nil},
 		{"GET", "/api/tunnels/" + e.tunID + "/console", "", 200, "", nil},
 		{"POST", ip + "/start", "", 400, "找不到这台服务器用的 Java", nil},
@@ -314,8 +327,17 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		if resp.OK != (c.code == 200) || (c.code == 200 && len(resp.Data) == 0) {
 			t.Errorf("%s %s：响应结构不对：%s", c.method, c.path, rec.Body)
 		}
-		if c.errHas != "" && !strings.Contains(resp.Error, c.errHas) {
-			t.Errorf("%s %s：错误「%s」里应有「%s」", c.method, c.path, resp.Error, c.errHas)
+		if c.errHas != "" {
+			matched := false
+			for _, want := range strings.Split(c.errHas, "|") {
+				if strings.Contains(resp.Error, want) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				t.Errorf("%s %s：错误「%s」里应有「%s」", c.method, c.path, resp.Error, c.errHas)
+			}
 		}
 	}
 	// 壁纸图片（免令牌）

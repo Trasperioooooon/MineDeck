@@ -1,8 +1,11 @@
-// Package secret 用 Windows DPAPI 加密存放密钥：CurseForge API Key、穿透凭据，以后还有 AI 的 Key。
+// Package secret 加密存放密钥：CurseForge API Key、穿透凭据、AI Key 与 MCP 令牌等。
 //
-// 密文绑定当前 Windows 用户的登录凭据，换一台电脑或换一个 Windows 用户就解不开。MineDeck 是便携软件，
-// 整个文件夹拷到别的电脑后要重填密钥，这是有意的。它防的是 config.json、tunnels.json 被拷走、
-// 同步到网盘或发给别人时把密钥一起带出去；挡不住同一个 Windows 用户下运行的恶意程序。
+//   - Windows：使用当前用户的 DPAPI 加密（前缀 "dpapi:"），绑定当前 Windows 登录凭据。
+//   - Linux：使用数据目录下的 32 字节随机主密钥文件（secret.key，0600 权限）配合 AES-256-GCM 加密（前缀 "keyfile:"）。
+//   - 其他平台（如 macOS 钥匙串未实现前）：暂不支持加密，密文读取一律返回 ErrUnreadable。
+//
+// 它防的是 config.json、secrets.json、tunnels.json 单独泄露（备份、交接包、网盘同步或贴日志）时把密钥一起带出去；
+// 挡不住能读取主密钥文件或以同一账户运行的恶意程序。
 package secret
 
 import (
@@ -12,13 +15,27 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
 	"minedeck/internal/errhint"
 )
 
-const prefix = "dpapi:"
+const (
+	// KeyFileName Linux 主密钥文件名（位于数据目录下，与 secrets.json 同级）。
+	KeyFileName = "secret.key"
+
+	dpapiPrefix   = "dpapi:"
+	keyfilePrefix = "keyfile:"
+)
+
+var knownPrefixes = []string{dpapiPrefix, keyfilePrefix}
+
+var (
+	errKeyUnusable = errors.New("主密钥不可用")
+	errUnsupported = errors.New("当前平台暂不支持密钥加密存储")
+)
 
 type unreadableError string
 
@@ -27,37 +44,91 @@ func (e unreadableError) Hint() string {
 	return "保存的密钥无法解开，可能换了电脑或系统账户，请重新填写"
 }
 
-// ErrUnreadable 密文解不开：多半是换了电脑或 Windows 用户。调用方按「没设置」处理，并提示用户重填。
+// ErrUnreadable 密文解不开：多半是换了电脑、系统账户，或丢失/更换了主密钥文件。调用方按「没设置」处理，并提示用户重填。
 var ErrUnreadable error = unreadableError("保存的密钥读不出来。可能换了电脑或 Windows 用户。请重新填写。")
 
-// IsSealed 是否已是加密后的写法（"dpapi:" 开头）。
-func IsSealed(s string) bool { return strings.HasPrefix(s, prefix) }
+// IsSealed 是否已是加密后的写法（识别各平台已知的密文前缀 "dpapi:"、"keyfile:" 等）。
+// 跨平台拷来的密文也必须判为已加密，绝不能被 Unseal 当成旧版明文返回。
+func IsSealed(s string) bool {
+	for _, p := range knownPrefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
 
-// Seal 加密明文，返回 "dpapi:BASE64"；空串原样返回。
+func stripActivePrefix(s string) (string, bool) {
+	if prefix == "" || !strings.HasPrefix(s, prefix) {
+		return "", false
+	}
+	return s[len(prefix):], true
+}
+
+// SetKeyDir 绑定主密钥文件所在的数据目录，并清空可读缓存（防止测试连续切换目录时命中旧缓存）。
+func SetKeyDir(dir string) {
+	dir = strings.TrimSpace(dir)
+	if dir != "" {
+		dir = filepath.Clean(dir)
+	}
+	keyDirMu.Lock()
+	keyDir = dir
+	keyDirMu.Unlock()
+
+	readableMu.Lock()
+	readable = map[string]bool{}
+	readableDir = dir
+	readableMu.Unlock()
+}
+
+// KeyDir 返回当前绑定的主密钥目录（未绑定时为空串）。
+func KeyDir() string {
+	keyDirMu.RLock()
+	defer keyDirMu.RUnlock()
+	return keyDir
+}
+
+// Seal 加密明文，返回带当前平台前缀的 BASE64 密文；空串原样返回。
 func Seal(plain string) (string, error) {
+	return sealWithDir(plain, KeyDir())
+}
+
+func sealWithDir(plain, dir string) (string, error) {
 	if plain == "" {
 		return "", nil
 	}
+	if prefix == "" {
+		return "", fmt.Errorf("加密失败: %w", errUnsupported)
+	}
 	b := []byte(plain)
 	defer clear(b)
-	out, err := protect(b)
+	out, err := protectWithDir(b, dir)
 	if err != nil {
 		return "", fmt.Errorf("加密失败: %w", err)
 	}
 	return prefix + base64.StdEncoding.EncodeToString(out), nil
 }
 
-// Unseal 解开 Seal 的结果。不是 "dpapi:" 开头的按明文原样返回（迁移前的旧数据）；解不开返回 ErrUnreadable。
-// 系统交回的明文缓冲区用完即清零；返回的 string 没法清零，调用方用完尽快丢掉。
+// Unseal 解开 Seal 的结果。不带任何已知密文前缀的按旧版明文原样返回；
+// 带当前平台前缀但解不开，或带其他平台前缀的，一律返回 ErrUnreadable。
+// 明文缓冲区用完即清零；返回的 string 没法清零，调用方用完尽快丢掉。
 func Unseal(s string) (string, error) {
+	return unsealWithDir(s, KeyDir())
+}
+
+func unsealWithDir(s, dir string) (string, error) {
 	if !IsSealed(s) {
 		return s, nil
 	}
-	blob, err := base64.StdEncoding.DecodeString(s[len(prefix):])
+	encoded, ok := stripActivePrefix(s)
+	if !ok {
+		return "", fmt.Errorf("%w（非当前系统的加密格式）", ErrUnreadable)
+	}
+	blob, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return "", ErrUnreadable
 	}
-	b, err := unprotect(blob)
+	b, err := unprotectWithDir(blob, dir)
 	if err != nil {
 		return "", fmt.Errorf("%w（%v）", ErrUnreadable, err)
 	}
@@ -65,36 +136,59 @@ func Unseal(s string) (string, error) {
 	return string(b), nil
 }
 
-// Readable 只判断密文能不能解开（不是 "dpapi:" 开头的旧明文算能）：解出来的明文缓冲区立即清零，不转成字符串。
-// 结果按密文缓存（同一个 Windows 用户下，同一段密文能不能解开不会变），查状态不必每次都解密。
+// Readable 只判断密文能不能解开（不带已知密文前缀的旧明文算能）：解出来的明文缓冲区立即清零，不转成字符串。
+// 结果按密文及主密钥目录缓存，查状态不必每次都解密；主密钥文件暂时不可用（如权限异常）时不缓存 false，
+// 以便修复权限后自动恢复。
 func Readable(s string) bool {
+	return readableWithDir(s, KeyDir())
+}
+
+func readableWithDir(s, dir string) bool {
 	if !IsSealed(s) {
 		return true
 	}
+	encoded, ok := stripActivePrefix(s)
+	if !ok {
+		return false
+	}
 	readableMu.Lock()
+	if dir != readableDir {
+		readable = map[string]bool{}
+		readableDir = dir
+	}
 	ok, hit := readable[s]
 	readableMu.Unlock()
 	if hit {
 		return ok
 	}
-	if blob, err := base64.StdEncoding.DecodeString(s[len(prefix):]); err == nil {
-		if b, err := unprotect(blob); err == nil {
+	cacheable := true
+	if blob, err := base64.StdEncoding.DecodeString(encoded); err == nil {
+		if b, err := unprotectWithDir(blob, dir); err == nil {
 			clear(b)
 			ok = true
+		} else if errors.Is(err, errKeyUnusable) {
+			cacheable = false
 		}
 	}
-	readableMu.Lock()
-	readable[s] = ok
-	readableMu.Unlock()
+	if cacheable {
+		readableMu.Lock()
+		if readableDir == dir {
+			readable[s] = ok
+		}
+		readableMu.Unlock()
+	}
 	return ok
 }
 
 var (
-	readableMu sync.Mutex
-	readable   = map[string]bool{}
+	keyDirMu    sync.RWMutex
+	keyDir      string
+	readableMu  sync.Mutex
+	readableDir string
+	readable    = map[string]bool{}
 )
 
-// Store 一个 JSON 文件里的一组密钥，形如 {"cf.key": "dpapi:…"}，文件权限 0600。
+// Store 一个 JSON 文件里的一组密钥，形如 {"cf.key": "dpapi:…"} 或 {"cf.key": "keyfile:…"}，文件权限 0600。
 // 每次读写都直接读写文件，内存里不留明文。
 type Store struct{ path string }
 
@@ -105,6 +199,21 @@ var fileMu sync.Mutex
 var errCorrupt = errors.New("格式不对")
 
 func NewStore(path string) *Store { return &Store{path: path} }
+
+func (s *Store) resolveKeyDir() string {
+	if d := KeyDir(); d != "" {
+		return d
+	}
+	if s.path == "" {
+		return ""
+	}
+	d := filepath.Dir(s.path)
+	// 若传入无目录的裸文件名且尚未调用 SetKeyDir，避免误把 secret.key 落到当前工作目录。
+	if d == "." && !strings.HasPrefix(s.path, "."+string(filepath.Separator)) && !strings.HasPrefix(s.path, "./") {
+		return ""
+	}
+	return d
+}
 
 func (s *Store) load() (map[string]string, error) {
 	m := map[string]string{}
@@ -132,7 +241,7 @@ func (s *Store) Get(name string) (string, error) {
 	if m[name] == "" {
 		return "", nil
 	}
-	return Unseal(m[name])
+	return unsealWithDir(m[name], s.resolveKeyDir())
 }
 
 // State 不解出明文，只说这一项是否已设置、能否解开。文件读不了或格式坏了，也按「解不开、要重填」报。
@@ -145,7 +254,7 @@ func (s *Store) State(name string) (set, unreadable bool) {
 		return false, true
 	case m[name] == "":
 		return false, false
-	case !Readable(m[name]):
+	case !readableWithDir(m[name], s.resolveKeyDir()):
 		return false, true
 	}
 	return true, false
@@ -156,7 +265,7 @@ func (s *Store) Set(name, plain string) error {
 	var sealed string
 	if plain != "" {
 		var err error
-		if sealed, err = Seal(plain); err != nil {
+		if sealed, err = sealWithDir(plain, s.resolveKeyDir()); err != nil {
 			return err
 		}
 	}
@@ -184,5 +293,9 @@ func (s *Store) Set(name, plain string) error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	if err := os.Rename(tmp, s.path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }

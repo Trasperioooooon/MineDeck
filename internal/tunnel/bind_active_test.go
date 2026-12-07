@@ -7,12 +7,18 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/events"
+	"minedeck/internal/secret"
 )
 
 func TestBindActiveUpdatesWhileRunningAndRepublishesUp(t *testing.T) {
 	origBase := app.Base
+	oldKeyDir := secret.KeyDir()
 	app.Base = t.TempDir()
-	t.Cleanup(func() { app.Base = origBase })
+	secret.SetKeyDir(app.Base)
+	t.Cleanup(func() {
+		app.Base = origBase
+		secret.SetKeyDir(oldKeyDir)
+	})
 
 	m := NewManager()
 	added, err := m.Add(Tunnel{

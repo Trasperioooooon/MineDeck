@@ -21,8 +21,8 @@ import (
 )
 
 func TestGlobalFrpsConfigOps(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("DPAPI 测试仅在 Windows 上运行")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("钥匙串还没做（D01）")
 	}
 	reg, _ := newCatalog(t)
 	ctx := context.Background()

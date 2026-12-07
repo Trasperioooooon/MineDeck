@@ -8,18 +8,22 @@ import (
 	"testing"
 
 	"minedeck/internal/app"
+	"minedeck/internal/secret"
 )
 
 func setupGlobalFrpsBase(t *testing.T) string {
 	t.Helper()
 	oldBase := app.Base
+	oldKeyDir := secret.KeyDir()
 	oldCfg := app.GetConfig()
 	dir := t.TempDir()
 	app.Base = dir
+	secret.SetKeyDir(dir)
 	// 重置内存里的配置但不落盘，验证「没有老自建隧道时不写 config.json」
 	t.Cleanup(func() {
 		_, _ = app.UpdateConfig(func(c *app.Config) error { *c = oldCfg; return nil })
 		app.Base = oldBase
+		secret.SetKeyDir(oldKeyDir)
 	})
 	return dir
 }
@@ -32,8 +36,8 @@ func resetMemConfig(t *testing.T) {
 }
 
 func TestGlobalFrpsAddUpdateAndPublicAddr(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("DPAPI 测试仅在 Windows 上运行")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("钥匙串还没做（D01）")
 	}
 	setupGlobalFrpsBase(t)
 	resetMemConfig(t)
@@ -82,8 +86,8 @@ func TestGlobalFrpsAddUpdateAndPublicAddr(t *testing.T) {
 }
 
 func TestMigrateGlobalFrps(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("DPAPI 测试仅在 Windows 上运行")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("钥匙串还没做（D01）")
 	}
 	dir := setupGlobalFrpsBase(t)
 	resetMemConfig(t)

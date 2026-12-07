@@ -21,7 +21,10 @@ import (
 )
 
 func TestMCPBridgeOptionsAndBridgeUseUnifiedDataDir(t *testing.T) {
-	t.Cleanup(func() { app.SetDataDir("") })
+	t.Cleanup(func() {
+		app.SetDataDir("")
+		secret.SetKeyDir("")
+	})
 
 	envDir := filepath.Join(t.TempDir(), "env-data")
 	flagDir := filepath.Join(t.TempDir(), "flag-data")
@@ -52,7 +55,8 @@ func TestMCPBridgeOptionsAndBridgeUseUnifiedDataDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	const wantToken = "mcp-datadir-secret-token"
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
+		secret.SetKeyDir(flagDir)
 		if err := secret.NewStore(filepath.Join(flagDir, "secrets.json")).Set(mcp.KeyName, wantToken); err != nil {
 			t.Fatalf("写入 secrets.json 失败: %v", err)
 		}

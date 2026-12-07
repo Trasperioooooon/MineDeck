@@ -15,6 +15,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/inst"
 	"minedeck/internal/ops"
+	"minedeck/internal/secret"
 	"minedeck/internal/tunnel"
 )
 
@@ -22,10 +23,13 @@ import (
 func newCatalog(t *testing.T) (*ops.Registry, string) {
 	t.Helper()
 	old := []string{app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir}
+	oldKeyDir := secret.KeyDir()
 	t.Cleanup(func() {
 		app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir = old[0], old[1], old[2], old[3], old[4]
+		secret.SetKeyDir(oldKeyDir)
 	})
 	app.Base = t.TempDir()
+	secret.SetKeyDir(app.Base)
 	app.ServersDir = filepath.Join(app.Base, "servers")
 	app.BackupsDir = filepath.Join(app.Base, "backups")
 	app.CacheDir = filepath.Join(app.Base, "cache")
@@ -317,7 +321,7 @@ func TestPropsProposalFlow(t *testing.T) {
 // 隧道跟着实例自动启停也写操作记录（测试报告第五轮）：来源 schedule、actor「跟随实例」、带实例名，失败的带上错误。
 // 这里是樱花还没有 frpc 时的跟随启动：测试里不连外网（见 TestMain），查樱花的下载信息马上失败。
 func TestTunnelFollowWritesOpLog(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	newCatalog(t) // 只用它准备好临时程序目录
@@ -337,7 +341,9 @@ func TestTunnelFollowWritesOpLog(t *testing.T) {
 		recs, _ := reg.Log.Query(ops.Query{Inst: "生存服", Op: "tunnel."})
 		if len(recs) > 0 {
 			r := recs[0]
-			if r.Op != "tunnel.start" || r.Src != ops.SrcSchedule || r.Actor != "跟随服务器" || r.OK || !strings.Contains(r.Err, "没能向樱花穿透查到 frpc 的版本和下载地址") ||
+			errOK := strings.Contains(r.Err, "没能向樱花穿透查到 frpc 的版本和下载地址") ||
+				(runtime.GOOS == "linux" && strings.Contains(r.Err, "内网穿透目前只支持 Windows"))
+			if r.Op != "tunnel.start" || r.Src != ops.SrcSchedule || r.Actor != "跟随服务器" || r.OK || !errOK ||
 				!strings.Contains(string(r.Args), `"id":"`+tt.ID+`"`) || !strings.Contains(string(r.Args), `"tunnel":"游戏"`) {
 				t.Fatalf("跟随启动的操作记录：%+v（args %s）", r, r.Args)
 			}

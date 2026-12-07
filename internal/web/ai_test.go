@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -77,10 +78,14 @@ func TestAISettingsAPI(t *testing.T) {
 	if !v.Data.Enabled || !v.Data.KeySet || v.Data.Provider.BaseURL != "https://api.deepseek.com" || v.Data.Provider.Model != "deepseek-v4-flash" || !v.Data.PriceNeeded {
 		t.Fatalf("存好之后：%+v", v.Data)
 	}
+	wantPrefix := "dpapi:"
+	if runtime.GOOS == "linux" {
+		wantPrefix = "keyfile:"
+	}
 	var secrets map[string]string
 	b, _ := os.ReadFile(filepath.Join(app.Base, "secrets.json"))
-	if err := json.Unmarshal(b, &secrets); err != nil || !strings.HasPrefix(secrets["ai.key"], "dpapi:") || strings.Contains(string(b), aiKey) {
-		t.Fatalf("secrets.json 里 ai.key 应是 DPAPI 密文：%s", b)
+	if err := json.Unmarshal(b, &secrets); err != nil || !strings.HasPrefix(secrets["ai.key"], wantPrefix) || strings.Contains(string(b), aiKey) {
+		t.Fatalf("secrets.json 里 ai.key 应是平台加密密文（前缀 %s）：%s", wantPrefix, b)
 	}
 	if settings, _ := os.ReadFile(filepath.Join(app.Base, "data", "ai", "settings.json")); strings.Contains(string(settings), aiKey) || !strings.Contains(string(settings), `"preset": "deepseek"`) {
 		t.Errorf("settings.json：%s", settings)
