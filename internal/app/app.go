@@ -71,6 +71,7 @@ type Config struct {
 	TrustedProxies     []string `json:"trustedProxies,omitempty"`     // 受信任反向代理 IP / CIDR（默认空）
 	AllowedHosts       []string `json:"allowedHosts,omitempty"`       // 允许的 Host / X-Forwarded-Host 列表
 	AccessPasswordHash string   `json:"accessPasswordHash,omitempty"` // 远程访问密码哈希（bcrypt；兼容旧版 SHA-256 hex，登录成功自动升级）
+	AllowLocalAIURL    bool     `json:"allowLocalAiUrl,omitempty"`    // Linux 服务模式下是否允许 AI 接口访问本机回环与 ollama 预设（仅命令行可改）
 	MinimizeToTray     bool   `json:"minimizeToTray,omitempty"`     // 关闭窗口时最小化到托盘（服务器不停），默认关
 	// TrayHinted 第一次点关闭按钮把窗口缩到托盘时，已经用系统通知提醒过一次（可用性走查 R17）。只由 TrayHintOnce 写，
 	// PUT /api/config 不收这个键

@@ -11,7 +11,7 @@ import (
 )
 
 func openTokenFileChecked(path string) (*os.File, error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -33,5 +33,6 @@ func openTokenFileChecked(path string) (*os.File, error) {
 		f.Close()
 		return nil, fmt.Errorf("令牌文件属主与当前服务用户不一致（uid=%d）", st.Uid)
 	}
+	_, _ = unix.FcntlInt(uintptr(fd), unix.F_SETFL, 0)
 	return f, nil
 }

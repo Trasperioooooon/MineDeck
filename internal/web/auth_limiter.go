@@ -49,8 +49,9 @@ type bucketRateState struct {
 }
 
 type loginPoolWaiter struct {
-	bucket string
-	ch     chan struct{}
+	bucket  string
+	ch      chan struct{}
+	granted bool
 }
 
 type loginRateLimiter struct {
@@ -62,10 +63,12 @@ type loginRateLimiter struct {
 	globalFails      []time.Time
 	globalStrictTill time.Time
 
-	poolActive  int
-	busySources map[string]bool
-	waiters     []*loginPoolWaiter
-	rrCursor    int
+	poolActive       int
+	poolWaitMax      time.Duration
+	beforeSelectHook func() // 仅测试注入：在入队后、select 前触发，用于确定性复现并发唤醒与取消竞态
+	busySources      map[string]bool
+	bucketQueues     map[string][]*loginPoolWaiter
+	bucketOrder      []string
 }
 
 var loginLimiter = newLoginRateLimiter()
@@ -76,7 +79,9 @@ func newLoginRateLimiter() *loginRateLimiter {
 		sources:          make(map[string]*sourceLimitState),
 		strictBuckets:    make(map[string]*bucketRateState),
 		knownGoodSubnets: make(map[string]time.Time),
+		poolWaitMax:      loginPoolWaitMax,
 		busySources:      make(map[string]bool),
+		bucketQueues:     make(map[string][]*loginPoolWaiter),
 	}
 }
 
@@ -95,8 +100,10 @@ func resetLoginLimiterForTest() {
 	loginLimiter.globalFails = nil
 	loginLimiter.globalStrictTill = time.Time{}
 	loginLimiter.poolActive = 0
+	loginLimiter.poolWaitMax = loginPoolWaitMax
 	loginLimiter.busySources = make(map[string]bool)
-	loginLimiter.waiters = nil
+	loginLimiter.bucketQueues = make(map[string][]*loginPoolWaiter)
+	loginLimiter.bucketOrder = nil
 	loginLimiter.mu.Unlock()
 }
 
@@ -278,37 +285,102 @@ func acquireLogin(r *http.Request) (release func(), ok bool) {
 	}
 	loginLimiter.mu.Lock()
 	defer loginLimiter.mu.Unlock()
-	if loginLimiter.busySources[src] || loginLimiter.poolActive >= loginMaxConcurrent {
+	if loginLimiter.busySources[src] || loginLimiter.poolActive >= loginMaxConcurrent || len(loginLimiter.bucketOrder) > 0 {
 		return nil, false
 	}
 	loginLimiter.busySources[src] = true
 	loginLimiter.poolActive++
+	var once sync.Once
 	return func() {
-		loginLimiter.mu.Lock()
-		delete(loginLimiter.busySources, src)
-		loginLimiter.poolActive--
-		loginLimiter.wakeNextLocked()
-		loginLimiter.mu.Unlock()
+		once.Do(func() {
+			loginLimiter.mu.Lock()
+			delete(loginLimiter.busySources, src)
+			loginLimiter.releasePoolLocked()
+			loginLimiter.mu.Unlock()
+		})
 	}, true
 }
 
-func (l *loginRateLimiter) wakeNextLocked() {
-	if l.poolActive >= loginMaxConcurrent || len(l.waiters) == 0 {
+func (l *loginRateLimiter) enqueueWaiterLocked(w *loginPoolWaiter) {
+	if l.bucketQueues == nil {
+		l.bucketQueues = make(map[string][]*loginPoolWaiter)
+	}
+	if len(l.bucketQueues[w.bucket]) == 0 {
+		l.bucketOrder = append(l.bucketOrder, w.bucket)
+	}
+	l.bucketQueues[w.bucket] = append(l.bucketQueues[w.bucket], w)
+}
+
+func (l *loginRateLimiter) removeWaiterLocked(w *loginPoolWaiter) bool {
+	q := l.bucketQueues[w.bucket]
+	for i, item := range q {
+		if item == w {
+			q = append(q[:i], q[i+1:]...)
+			if len(q) == 0 {
+				delete(l.bucketQueues, w.bucket)
+				for j, b := range l.bucketOrder {
+					if b == w.bucket {
+						l.bucketOrder = append(l.bucketOrder[:j], l.bucketOrder[j+1:]...)
+						break
+					}
+				}
+			} else {
+				l.bucketQueues[w.bucket] = q
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// popNextWaiterLocked 优先唤醒 30 天内曾成功登录过的熟客网段，其次在不同来源网段（/24 或 /48）间公平轮转。
+func (l *loginRateLimiter) popNextWaiterLocked(now time.Time) *loginPoolWaiter {
+	if len(l.bucketOrder) == 0 {
+		return nil
+	}
+	chosenIdx := -1
+	for i, b := range l.bucketOrder {
+		if len(l.bucketQueues[b]) > 0 && l.isKnownGoodLocked(b, now) {
+			chosenIdx = i
+			break
+		}
+	}
+	if chosenIdx < 0 {
+		for i, b := range l.bucketOrder {
+			if len(l.bucketQueues[b]) > 0 {
+				chosenIdx = i
+				break
+			}
+		}
+	}
+	if chosenIdx < 0 {
+		l.bucketOrder = nil
+		return nil
+	}
+	b := l.bucketOrder[chosenIdx]
+	q := l.bucketQueues[b]
+	w := q[0]
+	q = q[1:]
+	l.bucketOrder = append(l.bucketOrder[:chosenIdx], l.bucketOrder[chosenIdx+1:]...)
+	if len(q) > 0 {
+		l.bucketQueues[b] = q
+		l.bucketOrder = append(l.bucketOrder, b)
+	} else {
+		delete(l.bucketQueues, b)
+	}
+	return w
+}
+
+func (l *loginRateLimiter) releasePoolLocked() {
+	if w := l.popNextWaiterLocked(l.now()); w != nil {
+		// 直接移交并发槽所有权给下一个等待者（poolActive 不减不增），消除丢唤醒与抢槽竞态
+		w.granted = true
+		close(w.ch)
 		return
 	}
-	// 轮转按网段分桶公平唤醒不同网段等待者
-	n := len(l.waiters)
-	if l.rrCursor >= n {
-		l.rrCursor = 0
+	if l.poolActive > 0 {
+		l.poolActive--
 	}
-	w := l.waiters[l.rrCursor]
-	l.waiters = append(l.waiters[:l.rrCursor], l.waiters[l.rrCursor+1:]...)
-	if len(l.waiters) > 0 {
-		l.rrCursor = l.rrCursor % len(l.waiters)
-	} else {
-		l.rrCursor = 0
-	}
-	close(w.ch)
 }
 
 func (l *loginRateLimiter) AcquireSourceInflight(addr netip.Addr) (release func(), ok bool) {
@@ -327,51 +399,58 @@ func (l *loginRateLimiter) AcquireSourceInflight(addr netip.Addr) (release func(
 	}, true
 }
 
-// AcquireBcryptPool 按来源网段分桶公平排队获取 bcrypt 槽位（最长等 2 秒）。
+// AcquireBcryptPool 按来源网段分桶公平排队（30 天熟客网段优先）获取 bcrypt 槽位（最长等 2 秒）。
 func (l *loginRateLimiter) AcquireBcryptPool(ctx context.Context, addr netip.Addr) (release func(), ok bool) {
+	if ctx.Err() != nil {
+		return nil, false
+	}
 	bucket := NormalizeSubnetBucket(addr)
 
 	l.mu.Lock()
-	if l.poolActive < loginMaxConcurrent && len(l.waiters) == 0 {
+	if l.poolActive < loginMaxConcurrent && len(l.bucketOrder) == 0 {
 		l.poolActive++
 		l.mu.Unlock()
-		return func() { l.releasePool() }, true
+		var once sync.Once
+		return func() { once.Do(l.releasePool) }, true
+	}
+	waitMax := l.poolWaitMax
+	if waitMax <= 0 {
+		waitMax = loginPoolWaitMax
 	}
 	w := &loginPoolWaiter{bucket: bucket, ch: make(chan struct{})}
-	l.waiters = append(l.waiters, w)
+	l.enqueueWaiterLocked(w)
+	hook := l.beforeSelectHook
 	l.mu.Unlock()
 
-	timer := time.NewTimer(loginPoolWaitMax)
+	if hook != nil {
+		hook()
+	}
+
+	timer := time.NewTimer(waitMax)
 	defer timer.Stop()
 	select {
 	case <-w.ch:
-		l.mu.Lock()
-		if l.poolActive < loginMaxConcurrent {
-			l.poolActive++
-			l.mu.Unlock()
-			return func() { l.releasePool() }, true
-		}
-		l.mu.Unlock()
-		return nil, false
+		var once sync.Once
+		return func() { once.Do(l.releasePool) }, true
 	case <-timer.C:
 	case <-ctx.Done():
 	}
 
 	l.mu.Lock()
-	for i, item := range l.waiters {
-		if item == w {
-			l.waiters = append(l.waiters[:i], l.waiters[i+1:]...)
-			break
-		}
+	if w.granted {
+		// 竞态兜底：w 已被唤醒移交槽位却同时命中超时/取消，必须立即将槽位转交给下一个等待者或归还池
+		l.releasePoolLocked()
+		l.mu.Unlock()
+		return nil, false
 	}
+	l.removeWaiterLocked(w)
 	l.mu.Unlock()
 	return nil, false
 }
 
 func (l *loginRateLimiter) releasePool() {
 	l.mu.Lock()
-	l.poolActive--
-	l.wakeNextLocked()
+	l.releasePoolLocked()
 	l.mu.Unlock()
 }
 

@@ -259,7 +259,7 @@ var (
 	prefixCGNAT  = netip.MustParsePrefix("100.64.0.0/10")
 )
 
-// IsAllowedLANClient 判断客户端 IP 在无 HTTPS 的 lan 模式下是否允许接入。
+// IsAllowedLANClient 判断客户端 IP 在 lan 模式下（无论 HTTP 还是 HTTPS）是否允许接入。
 // 拒绝公网 IP 及 NAT64/6to4/Teredo，仅允许回环、RFC1918、CGNAT(100.64.0.0/10)、ULA(fc00::/7) 与链路本地。
 func IsAllowedLANClient(addr netip.Addr) bool {
 	if !addr.IsValid() {
@@ -279,10 +279,18 @@ func IsAllowedLANClient(addr netip.Addr) bool {
 }
 
 var (
-	ifAddrsMu   sync.Mutex
-	ifAddrsAt   time.Time
-	ifAddrsList []netip.Addr
+	ifAddrsMu        sync.Mutex
+	ifAddrsAt        time.Time
+	ifAddrsList      []netip.Addr
+	interfaceAddrsFn = net.InterfaceAddrs
 )
+
+func resetLocalInterfaceIPsCacheForTest() {
+	ifAddrsMu.Lock()
+	ifAddrsList = nil
+	ifAddrsAt = time.Time{}
+	ifAddrsMu.Unlock()
+}
 
 func localInterfaceIPs() []netip.Addr {
 	ifAddrsMu.Lock()
@@ -291,16 +299,19 @@ func localInterfaceIPs() []netip.Addr {
 		return ifAddrsList
 	}
 	var ips []netip.Addr
-	if addrs, err := net.InterfaceAddrs(); err == nil {
+	if addrs, err := interfaceAddrsFn(); err == nil {
 		for _, a := range addrs {
+			var rawIP net.IP
 			switch v := a.(type) {
 			case *net.IPNet:
-				if ip, ok := netip.AddrFromSlice(v.IP); ok {
-					ips = append(ips, ip.Unmap())
-				}
+				rawIP = v.IP
 			case *net.IPAddr:
-				if ip, ok := netip.AddrFromSlice(v.IP); ok {
-					ips = append(ips, ip.Unmap())
+				rawIP = v.IP
+			}
+			if ip, ok := netip.AddrFromSlice(rawIP); ok {
+				u := ip.Unmap()
+				if IsAllowedLANClient(u) {
+					ips = append(ips, u)
 				}
 			}
 		}
@@ -412,7 +423,7 @@ func isAllowedHostValue(rawHost string, cfg app.Config, mode string, directLocal
 				return true
 			}
 			for _, nic := range localInterfaceIPs() {
-				if nic == a {
+				if nic == a && IsAllowedLANClient(nic) {
 					return true
 				}
 			}
@@ -503,6 +514,46 @@ func (cr *CertReloader) SetPollInterval(d time.Duration) {
 	cr.mu.Lock()
 	defer cr.mu.Unlock()
 	cr.pollEvery = d
+}
+
+// ReloadNow 立即重新读取证书与私钥文件（供运行期 tls-regen 热切换使用）。
+func (cr *CertReloader) ReloadNow() error {
+	cr.mu.Lock()
+	defer cr.mu.Unlock()
+	return cr.reloadLocked(true)
+}
+
+// Paths 返回当前 CertReloader 绑定的证书与私钥路径。
+func (cr *CertReloader) Paths() (string, string) {
+	cr.mu.RLock()
+	defer cr.mu.RUnlock()
+	return cr.certFile, cr.keyFile
+}
+
+var (
+	activeCertMu       sync.RWMutex
+	activeCertReloader *CertReloader
+)
+
+// SetActiveCertReloader 登记主服务当前使用的热重载证书提供器，便于 /_local/tls-regen 后立即生效。
+func SetActiveCertReloader(cr *CertReloader) {
+	activeCertMu.Lock()
+	activeCertReloader = cr
+	activeCertMu.Unlock()
+}
+
+func reloadActiveCertIfMatching(certPath, keyPath string) bool {
+	activeCertMu.RLock()
+	cr := activeCertReloader
+	activeCertMu.RUnlock()
+	if cr == nil {
+		return false
+	}
+	c, k := cr.Paths()
+	if c != certPath || k != keyPath {
+		return false
+	}
+	return cr.ReloadNow() == nil
 }
 
 // TLSConfig 返回 TLS 1.2+ 并挂载热重载 GetCertificate 的服务端配置。

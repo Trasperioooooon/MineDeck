@@ -40,6 +40,11 @@ func getLocalToken() string {
 	return t
 }
 
+// CurrentLocalToken 并发安全地返回当前生效的本机访问令牌（供运行期脱敏器动态读取，兼容 token-reset 轮换）。
+func CurrentLocalToken() string {
+	return getLocalToken()
+}
+
 func setLocalToken(tok string) {
 	tokenMu.Lock()
 	Token = tok
@@ -234,7 +239,7 @@ func verifyAccessPasswordHash(hash, password string) bool {
 func verifyCurrentPasswordWithPool(ctx context.Context, sessionID, pw string, addr netip.Addr, ua string) error {
 	rel, ok := loginLimiter.AcquireBcryptPool(ctx, addr)
 	if !ok {
-		return errors.New("密码验证请求过于频繁，请稍后再试")
+		return ops.Wrap(http.StatusTooManyRequests, errors.New("密码验证请求过于频繁，请稍后再试"))
 	}
 	defer rel()
 	return sessions.VerifyCurrentPassword(sessionID, pw, addr.Unmap().String(), ua)
@@ -579,12 +584,13 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		TrustedProxies *[]string `json:"trustedProxies"`
 		AllowedHosts   *[]string `json:"allowedHosts"`
 		PasswordHash   *string   `json:"passwordHash"`
-		ServersDir     *string   `json:"serversDir"`
-		BackupsDir     *string   `json:"backupsDir"`
-		UpdateRepo     *string   `json:"updateRepo"`
-		AcceptTos      *bool     `json:"tosAccepted"`
-		TosVersion     *int      `json:"tosVersion"`
-		Onboarded      *bool     `json:"onboarded"`
+		ServersDir      *string   `json:"serversDir"`
+		BackupsDir      *string   `json:"backupsDir"`
+		UpdateRepo      *string   `json:"updateRepo"`
+		AllowLocalAIURL *bool     `json:"allowLocalAiUrl"`
+		AcceptTos       *bool     `json:"tosAccepted"`
+		TosVersion      *int      `json:"tosVersion"`
+		Onboarded       *bool     `json:"onboarded"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -631,6 +637,9 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		if body.UpdateRepo != nil {
 			c.UpdateRepo = strings.TrimSpace(*body.UpdateRepo)
 		}
+		if body.AllowLocalAIURL != nil {
+			c.AllowLocalAIURL = *body.AllowLocalAIURL
+		}
 		if body.AcceptTos != nil {
 			c.TosAccepted = *body.AcceptTos
 		}
@@ -654,4 +663,25 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	writeJSON(w, map[string]any{"ok": true, "restartRequired": true})
+}
+
+func (s *Server) handleLocalTLSRegen(w http.ResponseWriter, r *http.Request) {
+	if !requireLocalSocketAdmin(w, r) {
+		return
+	}
+	var body struct {
+		Hosts []string `json:"hosts"`
+		LAN   bool     `json:"lan"`
+		Port  int      `json:"port"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	res, err := RegenerateSelfSignedTLS(app.Base, body.Hosts, body.LAN, body.Port)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, res)
 }

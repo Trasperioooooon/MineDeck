@@ -119,6 +119,7 @@ func main() {
 		if err != nil {
 			fatal("加载 HTTPS 证书或私钥失败: " + err.Error())
 		}
+		web.SetActiveCertReloader(tlsReloader)
 		app.RuntimeTLS = true
 	}
 
@@ -187,6 +188,8 @@ func main() {
 
 	if mode == app.ListenModeLAN && !app.RuntimeTLS {
 		log.Println("局域网访问已启用（未配 HTTPS，仅允许局域网/私网地址接入）")
+	} else if mode == app.ListenModeLAN && app.RuntimeTLS {
+		log.Println("局域网访问已启用（已启用 HTTPS，仅允许局域网/私网地址接入）")
 	} else if mode == app.ListenModePublic {
 		log.Println("公网访问已启用（已强制 HTTPS 与 allowedHosts 防护）")
 	}

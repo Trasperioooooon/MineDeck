@@ -77,6 +77,7 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	mux.HandleFunc("POST /_local/auth-unban", s.handleLocalAuthUnban)
 	mux.HandleFunc("POST /_local/token-reset", s.handleLocalTokenReset)
 	mux.HandleFunc("POST /_local/config", s.handleLocalConfigUpdate)
+	mux.HandleFunc("POST /_local/tls-regen", s.handleLocalTLSRegen)
 	mux.HandleFunc("POST /api/shutdown", s.handleShutdown)
 	mux.HandleFunc("PUT /api/config", s.handleSetConfig)
 	mux.HandleFunc("POST /api/update/check", s.handleUpdateCheck)
@@ -247,12 +248,12 @@ func secure(s *Server, next http.Handler) http.Handler {
 					}
 				}
 			case app.ListenModeLAN:
-				if !info.IsHTTPS && !IsAllowedLANClient(info.ClientIP) {
-					writeErr(w, http.StatusForbidden, fmt.Errorf("未启用 HTTPS 时仅允许局域网与私有网络设备访问"))
+				if !info.DirectLocal && !IsAllowedLANClient(info.ClientIP) {
+					writeErr(w, http.StatusForbidden, fmt.Errorf("局域网模式仅允许局域网与私有网络设备访问"))
 					return
 				}
 			case app.ListenModePublic:
-				if !info.IsHTTPS {
+				if !info.DirectLocal && !info.IsHTTPS {
 					writeErr(w, http.StatusForbidden, fmt.Errorf("公网模式强制要求使用 HTTPS 连接"))
 					return
 				}

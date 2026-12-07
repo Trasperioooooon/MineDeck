@@ -16,6 +16,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/ops"
 )
 
 const (
@@ -406,22 +407,36 @@ func (m *sessionManager) List() []SessionRecord {
 }
 
 // VerifyCurrentPassword 校验当前密码；同一 sessionId 连续 5 次输错当场吊销会话、断 SSE 并记审计。
+// 状态码：缺少/失效会话或第 5 次失败吊销返回 401，未设密码或前 4 次输错返回 403。
 func (m *sessionManager) VerifyCurrentPassword(sessionID, currentPassword, ip, ua string) error {
 	if sessionID == "" {
-		return errors.New("缺少有效登录会话")
+		return ops.Wrap(http.StatusUnauthorized, errors.New("缺少有效登录会话"))
 	}
 	hash := app.GetConfig().AccessPasswordHash
 	if hash == "" {
-		return errors.New("未设置访问密码")
+		return ops.Wrap(http.StatusForbidden, errors.New("未设置访问密码"))
 	}
+	m.mu.Lock()
+	m.ensureLoadedLocked()
+	rec := m.byID[sessionID]
+	if rec == nil || m.isExpiredLocked(rec, m.now().UTC()) {
+		m.mu.Unlock()
+		return ops.Wrap(http.StatusUnauthorized, errors.New("会话已失效，请重新登录"))
+	}
+	m.mu.Unlock()
+
 	if currentPassword == "" {
 		return m.recordCurrentPwFail(sessionID, ip, ua)
 	}
 	if checkPassword(hash, currentPassword) {
 		m.mu.Lock()
-		if rec := m.byID[sessionID]; rec != nil {
-			rec.FailedCurrentPw = 0
+		m.ensureLoadedLocked()
+		rec := m.byID[sessionID]
+		if rec == nil || m.isExpiredLocked(rec, m.now().UTC()) {
+			m.mu.Unlock()
+			return ops.Wrap(http.StatusUnauthorized, errors.New("会话已失效，请重新登录"))
 		}
+		rec.FailedCurrentPw = 0
 		m.mu.Unlock()
 		return nil
 	}
@@ -433,9 +448,9 @@ func (m *sessionManager) recordCurrentPwFail(sessionID, ip, ua string) error {
 	m.mu.Lock()
 	m.ensureLoadedLocked()
 	rec := m.byID[sessionID]
-	if rec == nil {
+	if rec == nil || m.isExpiredLocked(rec, m.now().UTC()) {
 		m.mu.Unlock()
-		return errors.New("会话已失效，请重新登录")
+		return ops.Wrap(http.StatusUnauthorized, errors.New("会话已失效，请重新登录"))
 	}
 	rec.FailedCurrentPw++
 	if rec.FailedCurrentPw >= sessionMaxCurrentPwFail() {
@@ -455,7 +470,7 @@ func (m *sessionManager) recordCurrentPwFail(sessionID, ip, ua string) error {
 			SessionID: sessionID,
 			Detail:    "校验当前密码连续失败 5 次，已强制吊销该会话",
 		})
-		return errors.New("当前密码连续验证失败次数过多，会话已强制退出，请重新登录")
+		return ops.Wrap(http.StatusUnauthorized, errors.New("当前密码连续验证失败次数过多，会话已强制退出，请重新登录"))
 	}
 	appendAuthAudit(AuthAuditEvent{
 		Event:     "login_failed",
@@ -464,7 +479,7 @@ func (m *sessionManager) recordCurrentPwFail(sessionID, ip, ua string) error {
 		SessionID: sessionID,
 		Detail:    "操作前核验当前密码失败",
 	})
-	return errors.New("当前密码错误")
+	return ops.Wrap(http.StatusForbidden, errors.New("当前密码错误"))
 }
 
 func sessionMaxCurrentPwFail() int { return sessionCurrentPwMaxFail }

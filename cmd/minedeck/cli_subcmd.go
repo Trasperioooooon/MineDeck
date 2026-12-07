@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -61,7 +60,7 @@ func readListenRuntime(dataDir string) (listenRuntime, bool) {
 	return rt, true
 }
 
-// maybeRunSubcommand 识别 setup / passwd / auth-unban / url / token-reset / tls-regen 子命令。
+// maybeRunSubcommand 识别 setup / passwd / auth-unban / url / token-reset / tls-regen / config 子命令。
 func maybeRunSubcommand(args []string) (handled bool, code int) {
 	var globalDataDir string
 	subIdx := -1
@@ -106,9 +105,39 @@ func maybeRunSubcommand(args []string) (handled bool, code int) {
 		return true, exitOnErr(runTokenResetCmd(globalDataDir, rest))
 	case "tls-regen":
 		return true, exitOnErr(runTLSRegenCmd(globalDataDir, rest))
+	case "config":
+		return true, exitOnErr(runConfigCmd(globalDataDir, rest))
 	default:
 		return false, 0
 	}
+}
+
+// parseInterspersedFlags 支持位置参数与旗标混排（例如 `minedeck auth-unban all --datadir /dir`），
+// 并在遇到 `--` 时停止旗标解析。
+func parseInterspersedFlags(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	rest := args
+	for len(rest) > 0 {
+		if rest[0] == "--" {
+			pos = append(pos, rest[1:]...)
+			break
+		}
+		if err := fs.Parse(rest); err != nil {
+			return nil, err
+		}
+		rem := fs.Args()
+		if len(rem) == 0 {
+			break
+		}
+		consumed := len(rest) - len(rem)
+		if consumed > 0 && rest[consumed-1] == "--" {
+			pos = append(pos, rem...)
+			break
+		}
+		pos = append(pos, rem[0])
+		rest = rem[1:]
+	}
+	return pos, nil
 }
 
 func exitOnErr(err error) int {
@@ -219,8 +248,12 @@ func runSetupCmd(globalDir string, args []string) error {
 	keyFlag := fs.String("tls-key", "", "自有 HTTPS 私钥文件（PEM）")
 	proxiesFlag := fs.String("trusted-proxies", "", "受信任反向代理 IP/CIDR（逗号分隔）")
 	portFlag := fs.Int("port", app.DefaultWebPort, "主 Web 服务监听端口（用于生成默认 allowedHosts）")
-	if err := fs.Parse(args); err != nil {
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
 		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("setup 不接受额外位置参数：%s", strings.Join(pos, " "))
 	}
 
 	dataDir, err := resolveDataDirForCLI(*dirFlag)
@@ -345,18 +378,9 @@ func runSetupCmd(globalDir string, args []string) error {
 		certPath, keyPath, fingerprint = c, k, fp
 	}
 
-	// 若用户填的公网地址未带端口且使用内置直连 HTTPS 非 443 端口，为 allowedHosts 自动补齐当前端口
-	var allowed []string
-	for _, h := range hosts {
-		allowed = append(allowed, h)
-		if certPath != "" && *portFlag != 443 && !hasExplicitPort(h) {
-			if strings.Contains(h, ":") {
-				allowed = append(allowed, fmt.Sprintf("[%s]:%d", strings.Trim(h, "[]"), *portFlag))
-			} else {
-				allowed = append(allowed, fmt.Sprintf("%s:%d", h, *portFlag))
-			}
-		}
-	}
+	// 若用户填的地址未带端口且非反代直连非常规端口，为 allowedHosts 自动补齐当前端口（去重）
+	needPortInAllowed := len(proxies) == 0 && ((certPath != "" && *portFlag != 443) || (certPath == "" && *portFlag != 80))
+	allowed := web.MergeAllowedHosts(nil, hosts, *portFlag, needPortInAllowed)
 
 	if *localPortFlag < 1 || *localPortFlag > 65535 {
 		return fmt.Errorf("无效 --local-port：%d", *localPortFlag)
@@ -408,20 +432,29 @@ func runSetupCmd(globalDir string, args []string) error {
 		fmt.Printf("已生成自签名 HTTPS 证书：%s\n", certPath)
 		fmt.Printf("证书 SHA-256 指纹（首次浏览器访问请核对）：\n  %s\n", fingerprint)
 	}
-	if len(allowed) > 0 {
+	if len(hosts) > 0 {
 		scheme := "https"
-		if certPath == "" && mode == app.ListenModeLAN {
+		if certPath == "" && len(proxies) == 0 && mode == app.ListenModeLAN {
 			scheme = "http"
 		}
-		fmt.Printf("访问地址：%s://%s\n", scheme, allowed[0])
+		displayHost := strings.TrimSpace(hosts[0])
+		defaultPort := 443
+		if scheme == "http" {
+			defaultPort = 80
+		}
+		if len(proxies) == 0 && !hasExplicitPort(displayHost) && *portFlag != defaultPort {
+			displayHost = web.FormatHostWithPort(displayHost, *portFlag)
+		} else if !hasExplicitPort(displayHost) && strings.Contains(displayHost, ":") && !strings.HasPrefix(displayHost, "[") {
+			displayHost = "[" + displayHost + "]"
+		}
+		fmt.Printf("访问地址：%s://%s\n", scheme, displayHost)
 	}
 	fmt.Println("可运行 `minedeck url` 获取本机管理入口地址。")
 	return nil
 }
 
 func hasExplicitPort(h string) bool {
-	_, p, err := net.SplitHostPort(h)
-	return err == nil && p != ""
+	return web.HasExplicitPort(h)
 }
 
 func runPasswdCmd(globalDir string, args []string) error {
@@ -431,8 +464,12 @@ func runPasswdCmd(globalDir string, args []string) error {
 	fs := flag.NewFlagSet("passwd", flag.ContinueOnError)
 	dirFlag := fs.String("datadir", globalDir, "数据目录")
 	passwordStdin := fs.Bool("password-stdin", false, "从标准输入读取新密码")
-	if err := fs.Parse(args); err != nil {
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
 		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("passwd 不接受额外位置参数：%s", strings.Join(pos, " "))
 	}
 	dataDir, err := resolveDataDirForCLI(*dirFlag)
 	if err != nil {
@@ -468,12 +505,16 @@ func runPasswdCmd(globalDir string, args []string) error {
 func runAuthUnbanCmd(globalDir string, args []string) error {
 	fs := flag.NewFlagSet("auth-unban", flag.ContinueOnError)
 	dirFlag := fs.String("datadir", globalDir, "数据目录")
-	if err := fs.Parse(args); err != nil {
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
 		return err
 	}
+	if len(pos) > 1 {
+		return fmt.Errorf("auth-unban 最多接受 1 个目标参数（IP、CIDR 或 all），收到多余参数：%s", strings.Join(pos[1:], " "))
+	}
 	target := "all"
-	if fs.NArg() > 0 {
-		target = fs.Arg(0)
+	if len(pos) == 1 {
+		target = pos[0]
 	}
 	dataDir, err := resolveDataDirForCLI(*dirFlag)
 	if err != nil {
@@ -507,8 +548,12 @@ func runURLCmd(globalDir string, args []string) error {
 	fs := flag.NewFlagSet("url", flag.ContinueOnError)
 	dirFlag := fs.String("datadir", globalDir, "数据目录")
 	portFlag := fs.Int("port", 0, "覆盖显示端口")
-	if err := fs.Parse(args); err != nil {
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
 		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("url 不接受额外位置参数：%s", strings.Join(pos, " "))
 	}
 	dataDir, err := resolveDataDirForCLI(*dirFlag)
 	if err != nil {
@@ -553,8 +598,12 @@ func runURLCmd(globalDir string, args []string) error {
 func runTokenResetCmd(globalDir string, args []string) error {
 	fs := flag.NewFlagSet("token-reset", flag.ContinueOnError)
 	dirFlag := fs.String("datadir", globalDir, "数据目录")
-	if err := fs.Parse(args); err != nil {
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
 		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("token-reset 不接受额外位置参数：%s", strings.Join(pos, " "))
 	}
 	dataDir, err := resolveDataDirForCLI(*dirFlag)
 	if err != nil {
@@ -577,65 +626,189 @@ func runTLSRegenCmd(globalDir string, args []string) error {
 	fs := flag.NewFlagSet("tls-regen", flag.ContinueOnError)
 	dirFlag := fs.String("datadir", globalDir, "数据目录")
 	hostFlag := fs.String("host", "", "附加写入 SAN 与 allowedHosts 的 IP/域名（逗号分隔）")
-	lanFlag := fs.Bool("lan", false, "自动将本机当前非回环网卡 IP 写入证书 SAN")
+	lanFlag := fs.Bool("lan", false, "自动将本机当前非回环局域网/私网网卡 IP 写入证书 SAN")
 	portFlag := fs.Int("port", app.DefaultWebPort, "未写端口的 allowedHosts 补齐端口")
-	if err := fs.Parse(args); err != nil {
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
 		return err
 	}
+	if len(pos) > 0 {
+		return fmt.Errorf("tls-regen 不接受额外位置参数：%s", strings.Join(pos, " "))
+	}
+	portExplicit := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "port" {
+			portExplicit = true
+		}
+	})
+	dataDir, err := resolveDataDirForCLI(*dirFlag)
+	if err != nil {
+		return err
+	}
+	port := *portFlag
+	if !portExplicit {
+		if rt, ok := readListenRuntime(dataDir); ok && rt.Port > 0 {
+			port = rt.Port
+		}
+	}
+
+	hosts := splitCommaList(*hostFlag)
+	var result web.RegenerateSelfSignedResult
+	err = runSingleWriter(dataDir, func() error {
+		payload := map[string]any{
+			"hosts": hosts,
+			"lan":   *lanFlag,
+			"port":  port,
+		}
+		var res struct {
+			Data web.RegenerateSelfSignedResult `json:"data"`
+		}
+		if err := callLocalSocket(dataDir, "/_local/tls-regen", payload, &res); err != nil {
+			return err
+		}
+		result = res.Data
+		return nil
+	}, func() error {
+		r, err := web.RegenerateSelfSignedTLS(dataDir, hosts, *lanFlag, port)
+		if err != nil {
+			return err
+		}
+		result = r
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("已重新生成自签名证书：%s\n", result.CertFile)
+	fmt.Printf("新证书 SHA-256 指纹：\n  %s\n", result.Fingerprint)
+	if result.HotReloaded {
+		fmt.Println("运行中的主服务已立即热加载新证书，无需重启。")
+	}
+	return nil
+}
+
+func runConfigCmd(globalDir string, args []string) error {
+	if err := rejectPlainPasswordFlag(args); err != nil {
+		return err
+	}
+	fs := flag.NewFlagSet("config", flag.ContinueOnError)
+	dirFlag := fs.String("datadir", globalDir, "数据目录")
+	allowLocalAI := fs.Bool("allow-local-ai-url", false, "Linux 服务模式下是否允许 AI 接口访问本机回环与 ollama 预设")
+	serversDir := fs.String("servers-dir", "", "自定义服务器实例根目录（空字符串恢复默认）")
+	backupsDir := fs.String("backups-dir", "", "自定义备份根目录（空字符串恢复默认）")
+	updateRepo := fs.String("update-repo", "", "软件更新 GitHub 仓库（如 owner/repo）")
+	listenMode := fs.String("listen-mode", "", "监听模式：local | lan | public")
+	localPort := fs.Int("local-port", app.DefaultLocalPort, "回环反代分口时的本机管理端口")
+	trustedProxies := fs.String("trusted-proxies", "", "受信任反向代理 IP/CIDR（逗号分隔）")
+	allowedHosts := fs.String("allowed-hosts", "", "允许访问的 Host 列表（逗号分隔）")
+
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("config 不接受额外位置参数：%s（布尔选项请写 --allow-local-ai-url=true 或 --allow-local-ai-url=false）", strings.Join(pos, " "))
+	}
+
+	visited := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) {
+		visited[f.Name] = true
+	})
+
+	payload := map[string]any{}
+	var changed []string
+	var normalizedMode string
+	var cleanedServersDir, cleanedBackupsDir, cleanedUpdateRepo string
+	var parsedProxies, parsedHosts []string
+
+	if visited["allow-local-ai-url"] {
+		payload["allowLocalAiUrl"] = *allowLocalAI
+		changed = append(changed, fmt.Sprintf("allowLocalAiUrl=%v", *allowLocalAI))
+	}
+	if visited["servers-dir"] {
+		cleanedServersDir = strings.TrimSpace(*serversDir)
+		if cleanedServersDir != "" {
+			cleanedServersDir = filepath.Clean(cleanedServersDir)
+		}
+		payload["serversDir"] = cleanedServersDir
+		changed = append(changed, fmt.Sprintf("serversDir=%q", cleanedServersDir))
+	}
+	if visited["backups-dir"] {
+		cleanedBackupsDir = strings.TrimSpace(*backupsDir)
+		if cleanedBackupsDir != "" {
+			cleanedBackupsDir = filepath.Clean(cleanedBackupsDir)
+		}
+		payload["backupsDir"] = cleanedBackupsDir
+		changed = append(changed, fmt.Sprintf("backupsDir=%q", cleanedBackupsDir))
+	}
+	if visited["update-repo"] {
+		cleanedUpdateRepo = strings.TrimSpace(*updateRepo)
+		payload["updateRepo"] = cleanedUpdateRepo
+		changed = append(changed, fmt.Sprintf("updateRepo=%q", cleanedUpdateRepo))
+	}
+	if visited["listen-mode"] {
+		normalizedMode = app.NormalizeListenMode(*listenMode)
+		if normalizedMode == "" {
+			return fmt.Errorf("未知监听模式 %q（可选 local | lan | public）", *listenMode)
+		}
+		payload["listenMode"] = normalizedMode
+		changed = append(changed, fmt.Sprintf("listenMode=%s", normalizedMode))
+	}
+	if visited["local-port"] {
+		if *localPort < 1 || *localPort > 65535 {
+			return fmt.Errorf("无效 --local-port：%d", *localPort)
+		}
+		payload["localPort"] = *localPort
+		changed = append(changed, fmt.Sprintf("localPort=%d", *localPort))
+	}
+	if visited["trusted-proxies"] {
+		parsedProxies = splitCommaList(*trustedProxies)
+		payload["trustedProxies"] = parsedProxies
+		changed = append(changed, fmt.Sprintf("trustedProxies=%v", parsedProxies))
+	}
+	if visited["allowed-hosts"] {
+		parsedHosts = splitCommaList(*allowedHosts)
+		payload["allowedHosts"] = parsedHosts
+		changed = append(changed, fmt.Sprintf("allowedHosts=%v", parsedHosts))
+	}
+
+	if len(payload) == 0 {
+		return errors.New("请至少指定一项要修改的配置（如 --allow-local-ai-url=true、--servers-dir、--backups-dir、--update-repo）")
+	}
+
 	dataDir, err := resolveDataDirForCLI(*dirFlag)
 	if err != nil {
 		return err
 	}
 
-	hosts := splitCommaList(*hostFlag)
-	var certPath, keyPath, fp string
 	err = runSingleWriter(dataDir, func() error {
-		var err error
-		certPath, keyPath, fp, _, err = generateSelfSignedCert(dataDir, hosts, *lanFlag)
-		if err != nil {
-			return err
-		}
-		payload := map[string]any{
-			"tlsCertFile": certPath,
-			"tlsKeyFile":  keyPath,
-		}
-		if len(hosts) > 0 {
-			var allowed []string
-			for _, h := range hosts {
-				allowed = append(allowed, h)
-				if *portFlag != 443 && !hasExplicitPort(h) {
-					if strings.Contains(h, ":") {
-						allowed = append(allowed, fmt.Sprintf("[%s]:%d", strings.Trim(h, "[]"), *portFlag))
-					} else {
-						allowed = append(allowed, fmt.Sprintf("%s:%d", h, *portFlag))
-					}
-				}
-			}
-			payload["allowedHosts"] = allowed
-		}
 		return callLocalSocket(dataDir, "/_local/config", payload, nil)
 	}, func() error {
-		cfg := app.GetConfig()
-		combined := append([]string(nil), hosts...)
-		combined = append(combined, cfg.AllowedHosts...)
-		includeNIC := *lanFlag || cfg.EffectiveListenMode() == app.ListenModeLAN
-		var err error
-		certPath, keyPath, fp, _, err = generateSelfSignedCert(dataDir, combined, includeNIC)
-		if err != nil {
-			return err
-		}
-		_, err = app.UpdateConfig(func(c *app.Config) error {
-			c.TLSCertFile = certPath
-			c.TLSKeyFile = keyPath
-			for _, h := range hosts {
-				c.AllowedHosts = append(c.AllowedHosts, h)
-				if *portFlag != 443 && !hasExplicitPort(h) {
-					if strings.Contains(h, ":") {
-						c.AllowedHosts = append(c.AllowedHosts, fmt.Sprintf("[%s]:%d", strings.Trim(h, "[]"), *portFlag))
-					} else {
-						c.AllowedHosts = append(c.AllowedHosts, fmt.Sprintf("%s:%d", h, *portFlag))
-					}
-				}
+		_, err := app.UpdateConfig(func(c *app.Config) error {
+			if visited["allow-local-ai-url"] {
+				c.AllowLocalAIURL = *allowLocalAI
+			}
+			if visited["servers-dir"] {
+				c.ServersDir = cleanedServersDir
+			}
+			if visited["backups-dir"] {
+				c.BackupsDir = cleanedBackupsDir
+			}
+			if visited["update-repo"] {
+				c.UpdateRepo = cleanedUpdateRepo
+			}
+			if visited["listen-mode"] {
+				c.ListenMode = normalizedMode
+				c.ListenLAN = normalizedMode != app.ListenModeLocal
+			}
+			if visited["local-port"] {
+				c.LocalPort = *localPort
+			}
+			if visited["trusted-proxies"] {
+				c.TrustedProxies = append([]string(nil), parsedProxies...)
+			}
+			if visited["allowed-hosts"] {
+				c.AllowedHosts = append([]string(nil), parsedHosts...)
 			}
 			return nil
 		})
@@ -644,7 +817,9 @@ func runTLSRegenCmd(globalDir string, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("已重新生成自签名证书：%s\n", certPath)
-	fmt.Printf("新证书 SHA-256 指纹：\n  %s\n", fp)
+	fmt.Printf("配置已更新：%s\n", strings.Join(changed, ", "))
+	if runtime.GOOS != "windows" && ((visited["servers-dir"] && cleanedServersDir != "") || (visited["backups-dir"] && cleanedBackupsDir != "")) {
+		fmt.Println("提示：若服务运行在 systemd 沙箱中，请将新目录加入 ReadWritePaths drop-in 配置后重启服务。")
+	}
 	return nil
 }

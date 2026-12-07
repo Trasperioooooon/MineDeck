@@ -39,7 +39,7 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
-	s.do(w, r, "app.shutdown", nil)
+	s.do(w, r, "app.shutdown", optionalBodyArgs(r))
 }
 
 func (s *Server) handleSetConfig(w http.ResponseWriter, r *http.Request) {

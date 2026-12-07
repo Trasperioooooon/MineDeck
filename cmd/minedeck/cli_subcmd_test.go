@@ -155,7 +155,7 @@ func TestSubcommandsSetupPasswdURLTokenResetTLSRegen(t *testing.T) {
 		t.Fatalf("setup weak password should fail: handled=%v code=%d", handled, code)
 	}
 
-	// 2. 公网 setup 自动生成 P-256 自签证书、写 0600 config.json 与 local.token
+	// 2. 公网 setup 自动生成 P-256 自签证书、写 0600 config.json 与 local.token，且访问地址包含非标端口 :8443
 	handled, code, out := runSubcmdWithIO(t, strongPw+"\n",
 		"setup", "--datadir", dir, "--accept-tos", "--password-stdin",
 		"--mode", "public", "--host", "203.0.113.5", "--port", "8443",
@@ -165,6 +165,9 @@ func TestSubcommandsSetupPasswdURLTokenResetTLSRegen(t *testing.T) {
 	}
 	if !strings.Contains(out, "SHA-256") {
 		t.Fatalf("setup output missing SHA-256 fingerprint: %s", out)
+	}
+	if !strings.Contains(out, "访问地址：https://203.0.113.5:8443") {
+		t.Fatalf("setup output missing non-standard port in access URL: %s", out)
 	}
 
 	app.SetDataDir(dir)
@@ -228,5 +231,113 @@ func TestSubcommandsSetupPasswdURLTokenResetTLSRegen(t *testing.T) {
 	sessBytes, _ := os.ReadFile(sessFile)
 	if strings.Contains(string(sessBytes), "abc") {
 		t.Fatalf("passwd must clear existing sessions.json, got %s", string(sessBytes))
+	}
+}
+
+func TestSubcommandSetupDefaultPortAuthUnbanFlagsAndConfig(t *testing.T) {
+	saveCLIEnv(t)
+	dir := t.TempDir()
+	strongPw := "Str0ng!Setup#2026"
+
+	// 1. 默认端口 27333（非 443）setup --mode public --host 203.0.113.5 打印的访问地址必须带 :27333
+	handled, code, out := runSubcmdWithIO(t, strongPw+"\n",
+		"setup", "--datadir", dir, "--accept-tos", "--password-stdin",
+		"--mode", "public", "--host", "203.0.113.5",
+	)
+	if !handled || code != 0 {
+		t.Fatalf("setup default port failed: handled=%v code=%d out=%s", handled, code, out)
+	}
+	if !strings.Contains(out, "访问地址：https://203.0.113.5:27333\n") {
+		t.Fatalf("setup default port output missing :27333: %s", out)
+	}
+
+	// 2. 443 端口不赘写 :443
+	dir443 := t.TempDir()
+	handled, code, out443 := runSubcmdWithIO(t, strongPw+"\n",
+		"setup", "--datadir", dir443, "--accept-tos", "--password-stdin",
+		"--mode", "public", "--host", "203.0.113.5", "--port", "443",
+	)
+	if !handled || code != 0 {
+		t.Fatalf("setup port 443 failed: handled=%v code=%d out=%s", handled, code, out443)
+	}
+	if !strings.Contains(out443, "访问地址：https://203.0.113.5\n") {
+		t.Fatalf("setup port 443 output unexpected: %s", out443)
+	}
+
+	// 3. auth-unban 位置参数后传 --datadir 必须生效，多余位置参数必须报错
+	handled, code, unbanOut := runSubcmdWithIO(t, "", "auth-unban", "all", "--datadir", dir)
+	if !handled || code != 0 || !strings.Contains(unbanOut, "target=all") {
+		t.Fatalf("auth-unban positional before --datadir failed: handled=%v code=%d out=%s", handled, code, unbanOut)
+	}
+	if handled, code, _ := runSubcmdWithIO(t, "", "auth-unban", "all", "extra-arg", "--datadir", dir); !handled || code == 0 {
+		t.Fatalf("auth-unban with extra positional arg should fail: handled=%v code=%d", handled, code)
+	}
+
+	// 4. tls-regen 无参离线执行必须保留既有 AllowedHosts，追加重复主机时去重
+	handled, code, _ = runSubcmdWithIO(t, "", "tls-regen", "--datadir", dir)
+	if !handled || code != 0 {
+		t.Fatalf("tls-regen without --host failed: handled=%v code=%d", handled, code)
+	}
+	app.SetDataDir(dir)
+	_ = app.Init()
+	cfg := app.GetConfig()
+	if len(cfg.AllowedHosts) == 0 {
+		t.Fatal("tls-regen without --host cleared AllowedHosts")
+	}
+	certPEM, err := os.ReadFile(cfg.TLSCertFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blk, _ := pem.Decode(certPEM)
+	cert, err := x509.ParseCertificate(blk.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found203 := false
+	for _, ip := range cert.IPAddresses {
+		if ip.String() == "203.0.113.5" {
+			found203 = true
+		}
+	}
+	if !found203 {
+		t.Fatalf("tls-regen without --host dropped 203.0.113.5 from SANs: %v", cert.IPAddresses)
+	}
+
+	// 5. minedeck config 修改 --allow-local-ai-url、--servers-dir、--backups-dir
+	customSrv := filepath.Join(dir, "srv-disk2")
+	customBak := filepath.Join(dir, "bak-disk2")
+	handled, code, cfgOut := runSubcmdWithIO(t, "",
+		"config", "--datadir", dir,
+		"--allow-local-ai-url=true",
+		"--servers-dir", customSrv,
+		"--backups-dir", customBak,
+	)
+	if !handled || code != 0 {
+		t.Fatalf("config subcommand failed: handled=%v code=%d out=%s", handled, code, cfgOut)
+	}
+	app.SetDataDir(dir)
+	_ = app.Init()
+	cfg = app.GetConfig()
+	if !cfg.AllowLocalAIURL || cfg.ServersDir != filepath.Clean(customSrv) || cfg.BackupsDir != filepath.Clean(customBak) {
+		t.Fatalf("config subcommand did not persist expected fields: %+v", cfg)
+	}
+	// 仅改 --allow-local-ai-url=false 不得覆盖已设置的 serversDir/backupsDir
+	handled, code, _ = runSubcmdWithIO(t, "", "config", "--allow-local-ai-url=false", "--datadir", dir)
+	if !handled || code != 0 {
+		t.Fatalf("config toggle allow-local-ai-url=false failed: handled=%v code=%d", handled, code)
+	}
+	app.SetDataDir(dir)
+	_ = app.Init()
+	cfg = app.GetConfig()
+	if cfg.AllowLocalAIURL || cfg.ServersDir != filepath.Clean(customSrv) || cfg.BackupsDir != filepath.Clean(customBak) {
+		t.Fatalf("config partial update clobbered unrelated fields: %+v", cfg)
+	}
+	// 拦截 --allow-local-ai-url false 这类带空格误用位置参数
+	if handled, code, _ := runSubcmdWithIO(t, "", "config", "--datadir", dir, "--allow-local-ai-url", "false"); !handled || code == 0 {
+		t.Fatalf("config space-separated bool arg must error: handled=%v code=%d", handled, code)
+	}
+	// 拦截无参 config
+	if handled, code, _ := runSubcmdWithIO(t, "", "config", "--datadir", dir); !handled || code == 0 {
+		t.Fatalf("config with no options must error: handled=%v code=%d", handled, code)
 	}
 }

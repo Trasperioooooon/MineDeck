@@ -543,6 +543,7 @@ function confirmModal({ title, body, okText = "确定", cancelText = "取消", d
       // 表单的值在关弹窗之前读出来交回去：开了「减少动态」时弹窗是立刻移除的，关掉以后再查 DOM 就什么也拿不到
       const checks = {};
       mask.querySelectorAll("input[type=checkbox][data-k]").forEach(c => checks[c.dataset.k] = c.checked);
+      mask.querySelectorAll("input[type=password][data-k]").forEach(c => checks[c.dataset.k] = c.value);
       mask.querySelectorAll("select[data-k]").forEach(c => checks[c.dataset.k] = c.value);
       close(checks);
     };
@@ -715,10 +716,41 @@ function paintThemeBtn() {
 /* 退出 MineDeck：先确认，再请后端保存世界、停掉服务器、退出。侧栏底部和「设置 → 更新与关于」两处共用（可用性走查 R17：
    开了「点关闭按钮时缩到托盘」以后点 × 不退出，以前窗口里唯一的退出藏在「更新与关于」最底下） */
 async function quitApp() {
-  const r = await confirmModal({ title: "退出 MineDeck？", body: "会先保存世界，停掉正在运行的服务器，然后退出程序。", okText: "退出", danger: true, icon: "power" });
+  const isRemote = AUTH_META.supported && AUTH_META.authMode === "session";
+  const body = (isRemote || AUTH_META.headless)
+    ? "会先保存世界，停掉正在运行的服务器，然后退出后台服务。停止后需通过服务器命令行或主机管理台重新启动。"
+    : "会先保存世界，停掉正在运行的服务器，然后退出程序。";
+  const p = confirmModal({
+    title: "退出 MineDeck？",
+    body,
+    okText: "退出",
+    danger: true,
+    icon: "power",
+    extra: isRemote
+      ? `<label class="field" style="margin:0 0 16px"><span>当前访问密码</span>
+          <input type="password" data-k="currentPassword" autocomplete="current-password" placeholder="输入当前访问密码以确认" aria-label="当前访问密码"></label>`
+      : "",
+  });
+  let pwInput = null;
+  if (isRemote && p.el) {
+    pwInput = p.el.querySelector('input[data-k="currentPassword"]');
+    const ok = p.el.querySelector('[data-x="ok"]');
+    const syncBtn = () => { if (ok) ok.disabled = !pwInput.value; };
+    pwInput.addEventListener("input", syncBtn);
+    pwInput.addEventListener("keydown", e => { if (e.key === "Enter" && !ok.disabled) ok.click(); });
+    syncBtn();
+    pwInput.focus();
+  }
+  const r = await p;
   if (!r) return;
-  try { await api("/api/shutdown", { method: "POST" }); document.body.innerHTML = `<div style="padding:80px;text-align:center;color:var(--muted)">MineDeck 正在停止服务器并退出，可以关闭此页面了。</div>`; }
-  catch (e) { toastErr("无法退出 MineDeck", e); }
+  const curPw = isRemote ? String(r.currentPassword || (pwInput ? pwInput.value : "")) : "";
+  if (isRemote && !curPw) return;
+  try {
+    await api("/api/shutdown", isRemote ? { method: "POST", body: { currentPassword: curPw } } : { method: "POST" });
+    document.body.innerHTML = `<div style="padding:80px;text-align:center;color:var(--muted)">MineDeck 正在停止服务器并退出，可以关闭此页面了。</div>`;
+  } catch (e) {
+    if (!e || !e.needLogin) toastErr("无法退出 MineDeck", e);
+  }
 }
 (function initQuit() {
   const b = $("#sb-quit");
