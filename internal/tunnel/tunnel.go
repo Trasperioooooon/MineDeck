@@ -1469,7 +1469,7 @@ func (m *Manager) start(id, why string) error {
 	// 对不上就把刚起来的 frpc 结束掉——它照着旧配置在跑，登记上的话卡片、跟随关系说的都是新的那份
 	if cur := m.get(id); cur != t || !sameConfig(*cur, orig) {
 		m.mu.Unlock()
-		_ = cmd.Process.Kill()
+		_ = procutil.KillProcess(cmd.Process)
 		_ = cmd.Wait()
 		return fail(fmt.Errorf("启动的这段时间里这条隧道被改过或删掉了，这次没有启动，请再启动一次"))
 	}
@@ -1827,7 +1827,7 @@ func (m *Manager) Stop(id string) error {
 	}
 	rs.stopped = true
 	m.mu.Unlock()
-	_ = rs.cmd.Process.Kill() // frpc 无状态，直接结束
+	_ = procutil.KillProcess(rs.cmd.Process) // frpc 无状态，直接结束
 	return nil
 }
 

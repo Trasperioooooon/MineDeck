@@ -12,8 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"os/signal"
-	"path/filepath"
 	"time"
 
 	"minedeck/internal/app"
@@ -35,8 +33,10 @@ func main() {
 	nogui := flag.Bool("nogui", false, "仅启动本地服务，不打开窗口")
 	minimized := flag.Bool("minimized", false, "启动后隐藏窗口到托盘（配合开机自启）")
 	port := flag.Int("port", 27333, "本地 Web 端口（被占用时自动改用随机端口）")
+	dataDir := flag.String("datadir", "", "数据目录（默认使用程序所在目录；也可用环境变量 MINEDECK_DATA_DIR 指定）")
 	mcpBridge := flag.Bool("mcp", false, "MCP 的 stdio 桥：由 AI 工具当子进程启动，把消息转给同一目录下运行着的 MineDeck（不打开窗口）")
 	flag.Parse()
+	app.SetDataDir(*dataDir)
 	if *mcpBridge { // 不建窗口、不初始化数据目录，只做 stdio ↔ 本机 HTTP 的转发（见 mcpbridge.go）
 		os.Exit(runMCPBridge())
 	}
@@ -44,7 +44,7 @@ func main() {
 
 	// 同一个文件夹里只许同时开一份 MineDeck，避免两份进程互相覆盖配置和数据。
 	// 放在 -mcp 之后（stdio 桥本来就要和运行中的主程序并存）、app.Init 之前（被拦下的第二份不碰任何数据文件）。
-	if baseDir, err := exeBaseDir(); err == nil {
+	if baseDir, err := app.ResolveDataDir(); err == nil {
 		releaseInstance, ok := ensureSingleInstance(baseDir, *nogui || *minimized)
 		if !ok {
 			os.Exit(1)
@@ -131,7 +131,7 @@ func main() {
 	}
 
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
+	notifyShutdownSignals(sig)
 	web.OnShutdown = func() {
 		select {
 		case sig <- os.Interrupt:
@@ -181,21 +181,6 @@ func sweepStaleTemps(mgr *inst.Manager) {
 	if r := tmpsweep.Startup(app.Base, app.CacheDir, app.RuntimesDir, app.AllBackupRoots(), insts, staleTempAge); r.Files > 0 {
 		log.Printf("清掉了 %d 个以前没写完留下的临时文件，共 %.1f MB", r.Files, float64(r.Bytes)/(1<<20))
 	}
-}
-
-func exeBaseDir() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	base := filepath.Dir(exe)
-	// 与 app.Init 对齐：仅 go run / go test 的临时二进制退回工作目录，不拦截从压缩包临时目录运行的 MineDeck.exe（B5-20）
-	if app.IsDevBinary(exe, base) {
-		if wd, werr := os.Getwd(); werr == nil {
-			base = wd
-		}
-	}
-	return base, nil
 }
 
 func fatal(msg string) {
