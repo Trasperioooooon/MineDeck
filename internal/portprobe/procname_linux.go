@@ -9,10 +9,10 @@ import (
 	"strings"
 )
 
-// ProcessName 进程的程序名（如 java）；查不到返回空串。
+// processName 取 Linux 进程的程序名（如 java）；查不到返回空串。
 // 先读 /proc/<pid>/exe 拿完整程序路径的基名（不受 comm 15 字节截断限制，也能匹配长名字的可执行文件），
 // 读不到（内核线程或其他用户进程无权限读 exe）时退回读 /proc/<pid>/comm。
-func ProcessName(pid int) string {
+func processName(pid int) string {
 	return linuxProcessName("/proc", pid)
 }
 

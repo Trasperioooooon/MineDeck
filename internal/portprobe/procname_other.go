@@ -2,5 +2,5 @@
 
 package portprobe
 
-// ProcessName 非 Windows/macOS/Linux 平台默认不解析进程名。
-func ProcessName(int) string { return "" }
+// processName 非 Windows/macOS/Linux 平台默认不解析进程名。
+func processName(int) string { return "" }
