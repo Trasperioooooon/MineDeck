@@ -357,10 +357,15 @@ func checkGitHub(ctx context.Context, repo, channel, current string) (*Release, 
 			}
 		}
 	}
+	wantAsset := platformAssetName()
 	r := &Release{Tag: rel.TagName, Notes: rel.Body, Prerelease: rel.Prerelease || isPre(rel.TagName), Channel: channel, Source: "github"}
 	for _, a := range rel.Assets {
 		low := strings.ToLower(a.Name)
-		if strings.HasSuffix(low, ".exe") {
+		if runtime.GOOS == "linux" {
+			if wantAsset != "" && strings.EqualFold(a.Name, wantAsset) {
+				r.AssetURL, r.Size = a.URL, a.Size
+			}
+		} else if strings.HasSuffix(low, ".exe") {
 			r.AssetURL, r.Size = a.URL, a.Size
 		}
 		if low == "sha256sums" || strings.HasSuffix(low, ".sha256") {
@@ -374,8 +379,8 @@ func checkGitHub(ctx context.Context, repo, channel, current string) (*Release, 
 			r.DownloadURLs = updateMirrors(r.AssetURL)
 		}
 	}
-	if r.AssetURL != "" && r.checksumURL != "" {
-		r.SHA256 = fetchChecksum(ctx, r.checksumURL, "MineDeck.exe")
+	if r.AssetURL != "" && r.checksumURL != "" && wantAsset != "" {
+		r.SHA256 = fetchChecksum(ctx, r.checksumURL, wantAsset)
 		if r.SHA256 != "" {
 			r.SHA256Source = "github"
 		}
@@ -384,7 +389,7 @@ func checkGitHub(ctx context.Context, repo, channel, current string) (*Release, 
 }
 
 // fetchChecksum 直连（绝不经镜像）拉取官方 checksums 资产并取出 filename 的 SHA-256。
-// 校验和必须来自可信源：若走第三方镜像，镜像可同时伪造 exe 与其校验和，防护形同虚设。
+// 校验和必须来自可信源：若走第三方镜像，镜像可同时伪造发布包与其校验和，防护形同虚设。
 func fetchChecksum(ctx context.Context, url, filename string) string {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -399,10 +404,15 @@ func fetchChecksum(ctx context.Context, url, filename string) string {
 		return ""
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	for _, line := range strings.Split(string(body), "\n") {
+	return parseChecksumLine(string(body), filename)
+}
+
+func parseChecksumLine(body, filename string) string {
+	body = strings.TrimPrefix(body, "\xef\xbb\xbf")
+	for _, line := range strings.Split(body, "\n") {
 		fields := strings.Fields(line) // 兼容 "<hash>  file" 与 "<hash> *file"
 		if len(fields) >= 2 && strings.TrimPrefix(strings.TrimSpace(fields[len(fields)-1]), "*") == filename {
-			return fields[0]
+			return strings.TrimSpace(fields[0])
 		}
 	}
 	return ""
@@ -527,8 +537,38 @@ func compare(a, b string) int {
 	return 0
 }
 
-// errNoSelfUpdate 换程序的那一步（run_windows.go）只有 Windows 版有；Mac 版先拦下，不白下一个 Windows 的 exe。
+// errNoSelfUpdate 换程序的那一步（run_windows.go / run_linux.go）仅支持 Windows 与 Linux；Mac 版先拦下。
 var errNoSelfUpdate = errors.New("Mac 版还不能在程序里自动更新，请到发布页下载新版本")
+
+func platformAssetName() string {
+	switch runtime.GOOS {
+	case "linux":
+		switch runtime.GOARCH {
+		case "amd64":
+			return "minedeck-linux-amd64.tar.gz"
+		case "arm64":
+			return "minedeck-linux-arm64.tar.gz"
+		default:
+			return ""
+		}
+	default:
+		return "MineDeck.exe"
+	}
+}
+
+func ensureSelfUpdateSupported() error {
+	switch runtime.GOOS {
+	case "windows":
+		return nil
+	case "linux":
+		if platformAssetName() == "" {
+			return fmt.Errorf("当前 Linux 架构（%s）暂不支持程序内自动更新，请到发布页手动下载", runtime.GOARCH)
+		}
+		return nil
+	default:
+		return errNoSelfUpdate
+	}
+}
 
 // validateReleaseForDownload 下载或安装前统一校验 Release 具备可下载源和可信校验和。
 func validateReleaseForDownload(r *Release) error {
@@ -536,13 +576,19 @@ func validateReleaseForDownload(r *Release) error {
 		return fmt.Errorf("未查到可用更新")
 	}
 	if len(downloadURLsOf(r)) == 0 {
+		if runtime.GOOS == "linux" {
+			if name := platformAssetName(); name != "" {
+				return fmt.Errorf("这个版本没有附带 %s 安装包", name)
+			}
+			return fmt.Errorf("这个版本没有附带适用于当前 Linux 架构的安装包")
+		}
 		return fmt.Errorf("这个版本没有附带 exe 文件")
 	}
 	if r.checksumErr != nil {
 		return r.checksumErr
 	}
 	if r.SHA256 == "" {
-		// 无官方校验和则拒绝：避免经第三方镜像下载并执行未经校验的 exe（供应链/MITM RCE）
+		// 无官方校验和则拒绝：避免经第三方镜像下载并执行未经校验的包（供应链/MITM RCE）
 		return fmt.Errorf("拿不到这个版本的 SHA256SUMS（文件没有，或下不下来）。没有这份校验，已取消更新。")
 	}
 	return nil
@@ -571,13 +617,29 @@ func updateMirrors(u string) []string {
 	return []string{"https://gh-proxy.com/" + u, u}
 }
 
-// Apply 下载新版并写入换血脚本；调用方随后应触发程序退出。
+// Apply 下载新版并完成换血准备；调用方随后应触发程序退出。
 func Apply(ctx context.Context, r *Release) error {
-	if runtime.GOOS != "windows" {
-		return errNoSelfUpdate
+	if err := ensureSelfUpdateSupported(); err != nil {
+		return err
 	}
 	if err := validateReleaseForDownload(r); err != nil {
 		return err
+	}
+	if runtime.GOOS == "linux" {
+		archivePath := filepath.Join(linuxUpdateDir(), platformAssetName())
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		if err := dl.Fetch(cctx, dl.Request{
+			URLs: downloadURLsOf(r), Dest: archivePath, MinSize: minUpdateExeSize, SHA256: r.SHA256,
+			Probe: app.ProbeUpdate(), OnSwitch: switchLog(r.Tag),
+		}, nil); err != nil {
+			return wrapUpdateFallbackHint(fmt.Errorf("下载新版本失败: %w", err), "请检查网络后重试，或去发布页手动下载")
+		}
+		if err := applyLinuxArchive(archivePath); err != nil {
+			dl.RemoveDownload(archivePath)
+			return err
+		}
+		return nil
 	}
 	exe, err := os.Executable()
 	if err != nil {

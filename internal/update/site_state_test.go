@@ -22,13 +22,14 @@ import (
 
 func setupUpdateTestEnv(t *testing.T) {
 	t.Helper()
-	oldBase, oldVer := app.Base, currentVersion
+	oldBase, oldCache, oldVer := app.Base, app.CacheDir, currentVersion
 	oldCfg := app.GetConfig()
 	oldSite, oldGHWeb, oldAPI := siteBase, githubWebBase, apiBase
 	oldTimeout, oldMinSize := siteChecksumTimeout, minUpdateExeSize
 	oldSwap, oldExe := swapRunner, currentExePath
 
 	app.Base = t.TempDir()
+	app.CacheDir = ""
 	ResetDownload()
 	ClearStartupUpdate()
 
@@ -36,7 +37,7 @@ func setupUpdateTestEnv(t *testing.T) {
 		ResetDownload()
 		ClearStartupUpdate()
 		_, _ = app.UpdateConfig(func(c *app.Config) error { *c = oldCfg; return nil })
-		app.Base, currentVersion = oldBase, oldVer
+		app.Base, app.CacheDir, currentVersion = oldBase, oldCache, oldVer
 		siteBase, githubWebBase, apiBase = oldSite, oldGHWeb, oldAPI
 		siteChecksumTimeout, minUpdateExeSize = oldTimeout, oldMinSize
 		swapRunner, currentExePath = oldSwap, oldExe
@@ -54,10 +55,11 @@ func TestSiteLatestCheckAndChecksumPolicy(t *testing.T) {
 	exeSum := sha256Hex(exeBytes)
 
 	t.Run("latest 渠道在 stable 和 beta 间按 SemVer 取最大，且 dl 优先", func(t *testing.T) {
+		wantAsset := platformAssetName()
 		var ghSumHit atomic.Int32
 		ghWeb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ghSumHit.Add(1)
-			fmt.Fprintf(w, "%s  MineDeck.exe\n", exeSum)
+			fmt.Fprintf(w, "%s  MineDeck.exe\n%s  %s\n", exeSum, exeSum, wantAsset)
 		}))
 		defer ghWeb.Close()
 		githubWebBase = ghWeb.URL
@@ -75,6 +77,14 @@ func TestSiteLatestCheckAndChecksumPolicy(t *testing.T) {
 					"download": "https://dl.minedeck.cn/releases/v3.3.0/MineDeck.exe",
 					"github":   "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.0/MineDeck.exe",
 					"notes":    "正式版说明",
+					"linux": map[string]any{
+						runtime.GOARCH: map[string]any{
+							"sha256":   exeSum,
+							"size":     len(exeBytes),
+							"download": "https://dl.minedeck.cn/releases/v3.3.0/" + wantAsset,
+							"github":   "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.0/" + wantAsset,
+						},
+					},
 				},
 				"beta": map[string]any{
 					"tag":      "v3.3.0-beta.2",
@@ -83,6 +93,14 @@ func TestSiteLatestCheckAndChecksumPolicy(t *testing.T) {
 					"download": "https://dl.minedeck.cn/releases/v3.3.0-beta.2/MineDeck.exe",
 					"github":   "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.0-beta.2/MineDeck.exe",
 					"notes":    "测试版说明",
+					"linux": map[string]any{
+						runtime.GOARCH: map[string]any{
+							"sha256":   exeSum,
+							"size":     len(exeBytes),
+							"download": "https://dl.minedeck.cn/releases/v3.3.0-beta.2/" + wantAsset,
+							"github":   "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.0-beta.2/" + wantAsset,
+						},
+					},
 				},
 			})
 		}))
@@ -100,7 +118,7 @@ func TestSiteLatestCheckAndChecksumPolicy(t *testing.T) {
 		if rel.SHA256 != exeSum || rel.SHA256Source != "github" || ghSumHit.Load() == 0 {
 			t.Fatalf("应优先经 GitHub 直连核对 SHA256SUMS: %+v hits=%d", rel, ghSumHit.Load())
 		}
-		if len(rel.DownloadURLs) == 0 || rel.DownloadURLs[0] != "https://dl.minedeck.cn/releases/v3.3.0/MineDeck.exe" {
+		if len(rel.DownloadURLs) == 0 || rel.DownloadURLs[0] != "https://dl.minedeck.cn/releases/v3.3.0/"+wantAsset {
 			t.Fatalf("dl.minedeck.cn 应排在第一位: %v", rel.DownloadURLs)
 		}
 		// 12-05 起不再用 ghfast.top（两份大陆实测一份很慢、一份超时）：官网下载站、gh-proxy.com、GitHub 直连
@@ -141,9 +159,10 @@ func TestSiteLatestCheckAndChecksumPolicy(t *testing.T) {
 	})
 
 	t.Run("GitHub SHA256SUMS 与官网不一致时直接拒绝且不静默回退", func(t *testing.T) {
+		wantAsset := platformAssetName()
 		otherSum := sha256Hex([]byte("different"))
 		ghWeb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprintf(w, "%s  MineDeck.exe\n", otherSum)
+			fmt.Fprintf(w, "%s  MineDeck.exe\n%s  %s\n", otherSum, otherSum, wantAsset)
 		}))
 		defer ghWeb.Close()
 		githubWebBase = ghWeb.URL
@@ -155,6 +174,13 @@ func TestSiteLatestCheckAndChecksumPolicy(t *testing.T) {
 					"sha256":   exeSum,
 					"size":     len(exeBytes),
 					"download": "https://dl.minedeck.cn/releases/v3.3.2/MineDeck.exe",
+					"linux": map[string]any{
+						runtime.GOARCH: map[string]any{
+							"sha256":   exeSum,
+							"size":     len(exeBytes),
+							"download": "https://dl.minedeck.cn/releases/v3.3.2/" + wantAsset,
+						},
+					},
 				},
 			})
 		}))
@@ -169,6 +195,7 @@ func TestSiteLatestCheckAndChecksumPolicy(t *testing.T) {
 	})
 
 	t.Run("GitHub SHA256SUMS 不可达时降级使用官网 latest.json 的 sha256", func(t *testing.T) {
+		wantAsset := platformAssetName()
 		// 关闭后的监听地址必定 connection refused
 		dead := httptest.NewServer(http.NotFoundHandler())
 		deadURL := dead.URL
@@ -183,6 +210,13 @@ func TestSiteLatestCheckAndChecksumPolicy(t *testing.T) {
 					"size":     len(exeBytes),
 					"download": "https://dl.minedeck.cn/releases/v3.3.3/MineDeck.exe",
 					"summary":  "简短摘要",
+					"linux": map[string]any{
+						runtime.GOARCH: map[string]any{
+							"sha256":   exeSum,
+							"size":     len(exeBytes),
+							"download": "https://dl.minedeck.cn/releases/v3.3.3/" + wantAsset,
+						},
+					},
 				},
 			})
 		}))
@@ -200,6 +234,7 @@ func TestSiteLatestCheckAndChecksumPolicy(t *testing.T) {
 	})
 
 	t.Run("自动模式同时问官网与 GitHub，取较新的版本，一侧不可达用另一侧", func(t *testing.T) {
+		wantAsset := platformAssetName()
 		// 1. GitHub 比官网新时取 GitHub
 		ghMux := http.NewServeMux()
 		ghMux.HandleFunc("/repos/"+app.DefaultUpdateRepo+"/releases/latest", func(w http.ResponseWriter, r *http.Request) {
@@ -208,6 +243,7 @@ func TestSiteLatestCheckAndChecksumPolicy(t *testing.T) {
 				"body":     "GitHub 最新说明",
 				"assets": []map[string]any{
 					{"name": "MineDeck.exe", "browser_download_url": "https://github.com/x/MineDeck.exe", "size": 100},
+					{"name": wantAsset, "browser_download_url": "https://github.com/x/" + wantAsset, "size": 100},
 				},
 			})
 		})
@@ -216,7 +252,7 @@ func TestSiteLatestCheckAndChecksumPolicy(t *testing.T) {
 		apiBase = ghAPI.URL
 
 		ghWeb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprintf(w, "%s  MineDeck.exe\n", exeSum)
+			fmt.Fprintf(w, "%s  MineDeck.exe\n%s  %s\n", exeSum, exeSum, wantAsset)
 		}))
 		defer ghWeb.Close()
 		githubWebBase = ghWeb.URL
@@ -228,6 +264,13 @@ func TestSiteLatestCheckAndChecksumPolicy(t *testing.T) {
 					"sha256":   exeSum,
 					"size":     len(exeBytes),
 					"download": "https://dl.minedeck.cn/releases/v3.3.4/MineDeck.exe",
+					"linux": map[string]any{
+						runtime.GOARCH: map[string]any{
+							"sha256":   exeSum,
+							"size":     len(exeBytes),
+							"download": "https://dl.minedeck.cn/releases/v3.3.4/" + wantAsset,
+						},
+					},
 				},
 			})
 		}))

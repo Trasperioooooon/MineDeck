@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
+	"runtime"
 	"strings"
 	"time"
 
@@ -32,16 +34,28 @@ type siteLatestDoc struct {
 	Beta        *siteLatestEntry `json:"beta"`
 }
 
+type siteAssetEntry struct {
+	SHA256   string `json:"sha256,omitempty"`
+	Size     int64  `json:"size,omitempty"`
+	Download string `json:"download,omitempty"`
+	GitHub   string `json:"github,omitempty"`
+}
+
 type siteLatestEntry struct {
-	Tag      string `json:"tag"`
-	Date     string `json:"date"`
-	URL      string `json:"url"`
-	SHA256   string `json:"sha256"`
-	Size     int64  `json:"size"`
-	Download string `json:"download"`
-	GitHub   string `json:"github"`
-	Notes    string `json:"notes"`
-	Summary  string `json:"summary"`
+	Tag        string                     `json:"tag"`
+	Date       string                     `json:"date"`
+	URL        string                     `json:"url"`
+	SHA256     string                     `json:"sha256"`
+	Size       int64                      `json:"size"`
+	Download   string                     `json:"download"`
+	GitHub     string                     `json:"github"`
+	Notes      string                     `json:"notes"`
+	Summary    string                     `json:"summary"`
+	Linux      map[string]*siteAssetEntry `json:"linux,omitempty"`
+	LinuxAMD64 *siteAssetEntry            `json:"linux_amd64,omitempty"`
+	LinuxARM64 *siteAssetEntry            `json:"linux_arm64,omitempty"`
+	Platforms  map[string]*siteAssetEntry `json:"platforms,omitempty"`
+	Assets     map[string]*siteAssetEntry `json:"assets,omitempty"`
 }
 
 type checksumStatus int
@@ -86,11 +100,8 @@ func fetchChecksumStrict(ctx context.Context, rawURL, filename string) (string, 
 		if rerr != nil {
 			return "", checksumUnreachable
 		}
-		for _, line := range strings.Split(string(body), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) >= 2 && strings.TrimPrefix(strings.TrimSpace(fields[len(fields)-1]), "*") == filename {
-				return strings.TrimSpace(fields[0]), checksumOK
-			}
+		if sum := parseChecksumLine(string(body), filename); sum != "" {
+			return sum, checksumOK
 		}
 		return "", checksumMissing
 	case http.StatusNotFound, http.StatusGone:
@@ -116,6 +127,84 @@ func appendUniqueURL(dst []string, u string) []string {
 		}
 	}
 	return append(dst, u)
+}
+
+func deriveSiblingAssetURL(raw, targetFile string) string {
+	raw = strings.TrimSpace(raw)
+	if !isValidHTTPURL(raw) || targetFile == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	base := path.Base(u.Path)
+	if !strings.EqualFold(base, "MineDeck.exe") {
+		return ""
+	}
+	dir := path.Dir(u.Path)
+	if dir == "." || dir == "/" {
+		u.Path = "/" + targetFile
+	} else {
+		u.Path = strings.TrimRight(dir, "/") + "/" + targetFile
+	}
+	return u.String()
+}
+
+func findOptionalLinuxEntry(chosen *siteLatestEntry, wantAsset string) *siteAssetEntry {
+	if chosen == nil {
+		return nil
+	}
+	for k, v := range chosen.Assets {
+		if v != nil && strings.EqualFold(strings.TrimSpace(k), wantAsset) {
+			return v
+		}
+	}
+	for k, v := range chosen.Linux {
+		if v != nil && strings.EqualFold(strings.TrimSpace(k), runtime.GOARCH) {
+			return v
+		}
+	}
+	for k, v := range chosen.Platforms {
+		if v == nil {
+			continue
+		}
+		kl := strings.ToLower(strings.TrimSpace(k))
+		if kl == "linux-"+runtime.GOARCH || kl == "linux/"+runtime.GOARCH {
+			return v
+		}
+	}
+	switch runtime.GOARCH {
+	case "amd64":
+		return chosen.LinuxAMD64
+	case "arm64":
+		return chosen.LinuxARM64
+	default:
+		return nil
+	}
+}
+
+func resolveSiteAsset(chosen *siteLatestEntry) (downloadURL, githubURL, siteSum string, size int64, wantAsset string) {
+	if runtime.GOOS != "linux" {
+		return chosen.Download, chosen.GitHub, strings.ToLower(strings.TrimSpace(chosen.SHA256)), chosen.Size, "MineDeck.exe"
+	}
+	wantAsset = platformAssetName()
+	if wantAsset == "" {
+		return "", "", "", 0, ""
+	}
+	if entry := findOptionalLinuxEntry(chosen, wantAsset); entry != nil {
+		downloadURL = strings.TrimSpace(entry.Download)
+		githubURL = strings.TrimSpace(entry.GitHub)
+		siteSum = strings.ToLower(strings.TrimSpace(entry.SHA256))
+		size = entry.Size
+	}
+	if downloadURL == "" {
+		downloadURL = deriveSiblingAssetURL(chosen.Download, wantAsset)
+	}
+	if githubURL == "" {
+		githubURL = deriveSiblingAssetURL(chosen.GitHub, wantAsset)
+	}
+	return downloadURL, githubURL, siteSum, size, wantAsset
 }
 
 func checkSite(ctx context.Context, repo, channel, current string) (*Release, bool, error) {
@@ -159,16 +248,18 @@ func checkSite(ctx context.Context, repo, channel, current string) (*Release, bo
 		notes = strings.TrimSpace(chosen.Summary)
 	}
 
+	downloadURL, githubURL, siteSum, assetSize, wantAsset := resolveSiteAsset(chosen)
+
 	var dlURLs []string
-	dlURLs = appendUniqueURL(dlURLs, chosen.Download)
-	if app.UpdateSourceOf() != app.UpdateSourceSite && isValidHTTPURL(chosen.GitHub) {
-		for _, u := range updateMirrors(strings.TrimSpace(chosen.GitHub)) {
+	dlURLs = appendUniqueURL(dlURLs, downloadURL)
+	if app.UpdateSourceOf() != app.UpdateSourceSite && isValidHTTPURL(githubURL) {
+		for _, u := range updateMirrors(strings.TrimSpace(githubURL)) {
 			dlURLs = appendUniqueURL(dlURLs, u)
 		}
 	}
-	assetURL := strings.TrimSpace(chosen.GitHub)
+	assetURL := strings.TrimSpace(githubURL)
 	if !isValidHTTPURL(assetURL) {
-		assetURL = strings.TrimSpace(chosen.Download)
+		assetURL = strings.TrimSpace(downloadURL)
 	}
 
 	ghSumURL := strings.TrimRight(githubWebBase, "/") + "/" + repo + "/releases/download/" + url.PathEscape(chosen.Tag) + "/SHA256SUMS"
@@ -177,17 +268,20 @@ func checkSite(ctx context.Context, repo, channel, current string) (*Release, bo
 		Notes:        notes,
 		AssetURL:     assetURL,
 		DownloadURLs: dlURLs,
-		Size:         chosen.Size,
+		Size:         assetSize,
 		Prerelease:   prerelease,
 		Channel:      channel,
 		Source:       "site",
 		checksumURL:  ghSumURL,
 	}
 
-	siteSum := strings.ToLower(strings.TrimSpace(chosen.SHA256))
-	sumCtx, cancel := context.WithTimeout(ctx, siteChecksumTimeout)
-	ghSum, st := fetchChecksumStrict(sumCtx, ghSumURL, "MineDeck.exe")
-	cancel()
+	var ghSum string
+	st := checksumMissing
+	if wantAsset != "" {
+		sumCtx, cancel := context.WithTimeout(ctx, siteChecksumTimeout)
+		ghSum, st = fetchChecksumStrict(sumCtx, ghSumURL, wantAsset)
+		cancel()
+	}
 
 	switch st {
 	case checksumOK:

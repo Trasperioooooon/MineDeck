@@ -37,6 +37,29 @@ jobs:
         run: go test ./...
       - name: Build
         run: go build -trimpath -ldflags="-s -w -H windowsgui" -o MineDeck.exe ./cmd/minedeck
+      - name: Build Linux packages
+        shell: pwsh
+        run: |
+          go build -o pack-linux-release.exe ./tools/pack-linux-release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:CGO_ENABLED = "0"
+          $env:GOOS = "linux"
+          try {
+            foreach ($arch in @("amd64", "arm64")) {
+              $env:GOARCH = $arch
+              $bin = "minedeck-linux-$arch.bin"
+              go build -trimpath -ldflags="-s -w" -o $bin ./cmd/minedeck
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              ./pack-linux-release.exe -bin $bin -install deploy/linux/install.sh -service deploy/linux/minedeck.service -out "minedeck-linux-$arch.tar.gz"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              Remove-Item $bin -Force
+            }
+          } finally {
+            Remove-Item pack-linux-release.exe -Force -ErrorAction SilentlyContinue
+            Remove-Item Env:\GOOS -ErrorAction SilentlyContinue
+            Remove-Item Env:\GOARCH -ErrorAction SilentlyContinue
+            Remove-Item Env:\CGO_ENABLED -ErrorAction SilentlyContinue
+          }
       - name: Companion mods
         shell: pwsh
         run: |
@@ -46,7 +69,7 @@ jobs:
       - name: Checksums
         shell: pwsh
         run: |
-          $files = @("MineDeck.exe") + @(Get-ChildItem minedeck-companion-*.jar | ForEach-Object Name)
+          $files = @("MineDeck.exe", "minedeck-linux-amd64.tar.gz", "minedeck-linux-arm64.tar.gz") + @(Get-ChildItem minedeck-companion-*.jar | ForEach-Object Name)
           $files | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower()) *$_" } | Out-File -Encoding ascii SHA256SUMS
       - name: Release notes
         id: notes
@@ -62,6 +85,8 @@ jobs:
         with:
           files: |
             MineDeck.exe
+            minedeck-linux-amd64.tar.gz
+            minedeck-linux-arm64.tar.gz
             minedeck-companion-*.jar
             SHA256SUMS
           body_path: ${{ steps.notes.outputs.path }}

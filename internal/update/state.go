@@ -64,6 +64,7 @@ func ResetDownload() {
 	readyRel = nil
 	readyPath = ""
 	dlMu.Unlock()
+	resetPlatformState()
 	if cancel != nil {
 		cancel()
 	}
@@ -92,11 +93,18 @@ func verifyFileSHA256(path, want string, minSize int64) (int64, bool) {
 	return st.Size(), true
 }
 
+func stagedDownloadPath() string {
+	if runtime.GOOS == "linux" {
+		return filepath.Join(linuxUpdateDir(), platformAssetName())
+	}
+	return filepath.Join(app.Base, "MineDeck.new.exe")
+}
+
 // StartDownload 发起后台下载新版本（两步更新的第一步）：下载期间持续更新 Done/Total，
 // 下载校验通过后进入 ready 状态，由 ApplyReady 触发换血重启。重复调用在下载中直接返回当前进度。
 func StartDownload(ctx context.Context, repo string) (DownloadState, error) {
-	if runtime.GOOS != "windows" {
-		return Status(), errNoSelfUpdate
+	if err := ensureSelfUpdateSupported(); err != nil {
+		return Status(), err
 	}
 	dlMu.Lock()
 	if dlState.Phase == "downloading" {
@@ -118,7 +126,7 @@ func StartDownload(ctx context.Context, repo string) (DownloadState, error) {
 	}
 	SetStartupUpdate(rel)
 
-	newExe := filepath.Join(app.Base, "MineDeck.new.exe")
+	newExe := stagedDownloadPath()
 	if sz, ok := verifyFileSHA256(newExe, rel.SHA256, minUpdateExeSize); ok {
 		dlMu.Lock()
 		dlGen++
@@ -216,8 +224,8 @@ func StartDownload(ctx context.Context, repo string) (DownloadState, error) {
 
 // ApplyReady 安装已下载并校验通过的新版本（两步更新的第二步）；若尚未预下载则兼容旧流程直接检查、下载并安装。
 func ApplyReady(ctx context.Context, repo string) error {
-	if runtime.GOOS != "windows" {
-		return errNoSelfUpdate
+	if err := ensureSelfUpdateSupported(); err != nil {
+		return err
 	}
 	dlMu.Lock()
 	phase := dlState.Phase
@@ -237,6 +245,24 @@ func ApplyReady(ctx context.Context, repo string) error {
 			readyPath = ""
 			dlMu.Unlock()
 			return fmt.Errorf("已下载的更新文件不存在或校验未通过，请重新下载")
+		}
+		if runtime.GOOS == "linux" {
+			if err := applyLinuxArchive(path); err != nil {
+				dl.RemoveDownload(path)
+				dlMu.Lock()
+				dlState.Phase = "error"
+				dlState.Error = err.Error()
+				dlState.ErrHint = errhint.FromError(err)
+				readyRel = nil
+				readyPath = ""
+				dlMu.Unlock()
+				return err
+			}
+			dlMu.Lock()
+			readyRel = nil
+			readyPath = ""
+			dlMu.Unlock()
+			return nil
 		}
 		exe, err := currentExePath()
 		if err != nil {
