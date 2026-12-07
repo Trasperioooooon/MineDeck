@@ -177,6 +177,9 @@ func main() {
 		}
 		app.RuntimeLocalPort = localLn.Addr().(*net.TCPAddr).Port
 		app.RuntimeTrustLoopbackProx = true
+		app.SetLocalAdminPort(app.RuntimeLocalPort)
+	} else {
+		app.SetLocalAdminPort(0)
 	}
 
 	effectiveLocalPort := addr.Port
@@ -194,18 +197,19 @@ func main() {
 		log.Println("公网访问已启用（已强制 HTTPS 与 allowedHosts 防护）")
 	}
 
-	url := uiURL(effectiveLocalPort, web.Token)
+	tok := web.CurrentLocalToken()
+	url := uiURL(effectiveLocalPort, tok)
 	if app.RuntimeTLS && app.RuntimeLocalPort == 0 {
-		url = fmt.Sprintf("https://127.0.0.1:%d/next/#token=%s", effectiveLocalPort, web.Token)
+		url = fmt.Sprintf("https://127.0.0.1:%d/next/#token=%s", effectiveLocalPort, tok)
 	}
 	accounts := catalog.NewAccounts(tun, addr.Port)
-	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: addr.Port, Token: web.Token, Accounts: accounts, Shutdown: func() {
+	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: addr.Port, Token: tok, Accounts: accounts, Shutdown: func() {
 		if web.OnShutdown != nil {
 			web.OnShutdown()
 		}
 	}})
-	asst := catalog.NewAssistant(reg, aiSvc, web.Token)
-	mcpSvc := catalog.NewMCP(reg, web.Token)
+	asst := catalog.NewAssistant(reg, aiSvc, tok)
+	mcpSvc := catalog.NewMCP(reg, tok)
 	handler := web.New(mgr, tun, reg, asst, web.WithMCP(mcpSvc))
 
 	go func() {

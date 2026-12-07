@@ -45,6 +45,10 @@ func CurrentLocalToken() string {
 	return getLocalToken()
 }
 
+func init() {
+	app.SetLocalTokenProvider(CurrentLocalToken)
+}
+
 func setLocalToken(tok string) {
 	tokenMu.Lock()
 	Token = tok

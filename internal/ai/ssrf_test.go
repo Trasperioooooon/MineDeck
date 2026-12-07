@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -381,5 +382,80 @@ func TestLinuxOutboundSSRFDialControlPublicOrLoopbackStrict(t *testing.T) {
 	}
 	if got := proxyHits.Load(); got != 0 {
 		t.Fatalf("回环严格传输层不应走 HTTP_PROXY/HTTPS_PROXY，代理却收到 %d 次请求", got)
+	}
+}
+
+func TestConfigAllowLocalAIURLWiring(t *testing.T) {
+	oldBypass := testBypassSSRFForLocalTests
+	oldForce := testForceLinuxSSRF
+	oldBase := app.Base
+	oldReady := app.StorageReady()
+	oldCfg := app.GetConfig()
+	testBypassSSRFForLocalTests = false
+	testForceLinuxSSRF = true
+	app.ResetAllowLocalAIURL()
+	t.Cleanup(func() {
+		testBypassSSRFForLocalTests = oldBypass
+		testForceLinuxSSRF = oldForce
+		app.ResetAllowLocalAIURL()
+		app.SetStorageReady(false)
+		_, _ = app.UpdateConfig(func(c *app.Config) error {
+			*c = oldCfg
+			return nil
+		})
+		app.Base = oldBase
+		app.SetStorageReady(oldReady)
+	})
+
+	app.Base = t.TempDir()
+	app.SetStorageReady(true)
+	if _, err := app.UpdateConfig(func(c *app.Config) error {
+		*c = app.Config{Source: "auto", AllowLocalAIURL: false}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MINEDECK_ALLOW_LOCAL_AI_URL", "")
+
+	if app.AllowLocalAIURL() {
+		t.Fatal("expected AllowLocalAIURL() == false when Config.AllowLocalAIURL is false")
+	}
+	for _, p := range Presets() {
+		if p.ID == "ollama" {
+			t.Fatal("Presets() must hide ollama when Config.AllowLocalAIURL is false")
+		}
+	}
+	dyn := DefaultHTTPClient().Transport.(dynamicOutboundTransport)
+	if dyn.pick() != dyn.strict {
+		t.Fatal("expected strict transport when Config.AllowLocalAIURL is false")
+	}
+	svc := NewService(Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: &memKeys{m: map[string]string{}}})
+	if err := svc.SetProvider(ProviderPatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err == nil {
+		t.Fatal("expected SetProvider(ollama) to fail when Config.AllowLocalAIURL is false")
+	}
+
+	if _, err := app.UpdateConfig(func(c *app.Config) error {
+		c.AllowLocalAIURL = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !app.AllowLocalAIURL() {
+		t.Fatal("expected AllowLocalAIURL() == true after Config.AllowLocalAIURL=true")
+	}
+	foundOllama := false
+	for _, p := range Presets() {
+		if p.ID == "ollama" {
+			foundOllama = true
+		}
+	}
+	if !foundOllama {
+		t.Fatal("Presets() must include ollama when Config.AllowLocalAIURL is true")
+	}
+	if dyn.pick() != dyn.loopback {
+		t.Fatal("expected loopback transport when Config.AllowLocalAIURL is true")
+	}
+	if err := svc.SetProvider(ProviderPatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err != nil {
+		t.Fatalf("expected SetProvider(ollama) to succeed when Config.AllowLocalAIURL is true: %v", err)
 	}
 }

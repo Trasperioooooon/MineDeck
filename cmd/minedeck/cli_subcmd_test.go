@@ -19,12 +19,13 @@ import (
 func saveCLIEnv(t *testing.T) {
 	t.Helper()
 	oldBase, oldSrv, oldBak, oldCache, oldRt := app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir
-	oldMode, oldLocalPort, oldTLS, oldLoop := app.RuntimeListenMode, app.RuntimeLocalPort, app.RuntimeTLS, app.RuntimeTrustLoopbackProx
+	oldMode, oldLocalPort, oldAdminPort, oldTLS, oldLoop := app.RuntimeListenMode, app.RuntimeLocalPort, app.LocalAdminPort(), app.RuntimeTLS, app.RuntimeTrustLoopbackProx
 	oldReady := app.StorageReady()
 	oldCfg := app.GetConfig()
 	oldTok := web.Token
 	oldEnv := os.Getenv("MINEDECK_DATA_DIR")
 	t.Cleanup(func() {
+		app.ResetAllowLocalAIURL()
 		app.SetStorageReady(false)
 		_, _ = app.UpdateConfig(func(c *app.Config) error {
 			*c = oldCfg
@@ -32,6 +33,7 @@ func saveCLIEnv(t *testing.T) {
 		})
 		app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir = oldBase, oldSrv, oldBak, oldCache, oldRt
 		app.RuntimeListenMode, app.RuntimeLocalPort, app.RuntimeTLS, app.RuntimeTrustLoopbackProx = oldMode, oldLocalPort, oldTLS, oldLoop
+		app.SetLocalAdminPort(oldAdminPort)
 		app.SetStorageReady(oldReady)
 		app.SetDataDir("")
 		web.Token = oldTok

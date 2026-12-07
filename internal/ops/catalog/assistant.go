@@ -46,6 +46,9 @@ func NewRedactor(token string) *assistant.Redactor {
 	return &assistant.Redactor{Base: app.Base, Home: home, User: os.Getenv("USERNAME"), Computer: os.Getenv("COMPUTERNAME"), IPs: allIPs(),
 		Secrets: func() []string {
 			out := []string{token, app.CFKey(), app.GetConfig().AccessPasswordHash}
+			if live := app.CurrentLocalTokenFromProvider(); live != "" && live != token {
+				out = append(out, live)
+			}
 			for _, name := range []string{ai.KeyName, mcp.KeyName} {
 				if k, err := app.Secrets().Get(name); err == nil {
 					out = append(out, k)

@@ -83,7 +83,7 @@ type secEnv struct {
 func newSecurityEnv(t *testing.T) *secEnv {
 	t.Helper()
 	oldBase, oldSrv, oldBak, oldCache, oldRt := app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir
-	oldMode, oldLocalPort, oldTLS, oldLoop := app.RuntimeListenMode, app.RuntimeLocalPort, app.RuntimeTLS, app.RuntimeTrustLoopbackProx
+	oldMode, oldLocalPort, oldAdminPort, oldTLS, oldLoop := app.RuntimeListenMode, app.RuntimeLocalPort, app.LocalAdminPort(), app.RuntimeTLS, app.RuntimeTrustLoopbackProx
 	oldTok := getLocalToken()
 	oldPopulate := populateRemoteCaller
 	oldReady := app.StorageReady()
@@ -106,6 +106,7 @@ func newSecurityEnv(t *testing.T) *secEnv {
 		})
 		app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir = oldBase, oldSrv, oldBak, oldCache, oldRt
 		app.RuntimeListenMode, app.RuntimeLocalPort, app.RuntimeTLS, app.RuntimeTrustLoopbackProx = oldMode, oldLocalPort, oldTLS, oldLoop
+		app.SetLocalAdminPort(oldAdminPort)
 		app.SetStorageReady(oldReady)
 	})
 

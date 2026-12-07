@@ -48,6 +48,9 @@ func WithMCP(m *mcp.Service) Option { return func(s *Server) { s.mcp = m } }
 
 // New 建好路由。reg 是操作层的注册表，asst 是应用内助手，都在 main 里建好：两者共用同一个注册表（提案存在里面）。
 func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assistant.Service, opts ...Option) http.Handler {
+	if app.RuntimeLocalPort > 0 {
+		app.SetLocalAdminPort(app.RuntimeLocalPort)
+	}
 	s := &Server{mgr: mgr, tun: tun, ops: reg, asst: asst}
 	for _, o := range opts {
 		o(s)
@@ -553,7 +556,15 @@ func decodeJSON(r io.Reader, v any) error {
 
 // ---------- 接到操作层 ----------
 
-var populateRemoteCaller = func(c *ops.Caller, sessionID string, remoteAdmin bool, verifyCurrentPw func(string) error) {}
+var populateRemoteCaller = func(c *ops.Caller, sessionID string, remoteAdmin bool, verifyCurrentPw func(string) error) {
+	if c == nil {
+		return
+	}
+	c.Local = false
+	c.SessionID = sessionID
+	c.RemoteAdmin = remoteAdmin
+	c.VerifyCurrentPassword = verifyCurrentPw
+}
 
 // callerOf 网页请求的调用方：非代理直连本机或 local.sock 且携带有效 X-Token 请求头时才算 Local；
 // 携带有效多设备会话 Cookie 时通过 populateRemoteCaller 注入 RemoteAdmin、SessionID 与密码二次校验回调。

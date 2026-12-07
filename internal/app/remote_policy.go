@@ -16,6 +16,7 @@ var (
 	allowLocalAIURLOverride atomic.Int32 // 0=unset, 1=false, 2=true
 	allowLocalAIURLHook     atomic.Pointer[func() bool]
 	localAdminPort          atomic.Int32
+	localTokenProvider      atomic.Pointer[func() string]
 )
 
 var strictNonPublicPrefixes = []netip.Prefix{
@@ -211,8 +212,8 @@ func CheckPublicOrLoopbackRedirect(req *http.Request, via []*http.Request) error
 // connect to loopback addresses (127.0.0.0/8, ::1, localhost) and enable the local
 // Ollama preset. It never relaxes internal/webhook SSRF checks, nor does it permit
 // cloud metadata or RFC1918/CGNAT private networks.
-// It defaults to false and may be enabled via SetAllowLocalAIURL, a config hook
-// registered by app/web wiring, or MINEDECK_ALLOW_LOCAL_AI_URL.
+// It defaults to false and may be enabled via SetAllowLocalAIURL, a custom hook
+// registered with SetAllowLocalAIURLHook, Config.AllowLocalAIURL, or MINEDECK_ALLOW_LOCAL_AI_URL.
 func AllowLocalAIURL() bool {
 	switch allowLocalAIURLOverride.Load() {
 	case 1:
@@ -222,6 +223,9 @@ func AllowLocalAIURL() bool {
 	}
 	if fn := allowLocalAIURLHook.Load(); fn != nil && *fn != nil {
 		return (*fn)()
+	}
+	if GetConfig().AllowLocalAIURL {
+		return true
 	}
 	v := strings.TrimSpace(os.Getenv("MINEDECK_ALLOW_LOCAL_AI_URL"))
 	return v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes")
@@ -263,4 +267,23 @@ func SetLocalAdminPort(port int) {
 		port = 0
 	}
 	localAdminPort.Store(int32(port))
+}
+
+// SetLocalTokenProvider registers a dynamic reader for the current local access token
+// so redactors stay updated after runtime token-reset without introducing import cycles.
+func SetLocalTokenProvider(fn func() string) {
+	if fn == nil {
+		localTokenProvider.Store(nil)
+		return
+	}
+	localTokenProvider.Store(&fn)
+}
+
+// CurrentLocalTokenFromProvider returns the active local access token from the registered
+// provider, or "" when no provider is registered.
+func CurrentLocalTokenFromProvider() string {
+	if fn := localTokenProvider.Load(); fn != nil && *fn != nil {
+		return (*fn)()
+	}
+	return ""
 }

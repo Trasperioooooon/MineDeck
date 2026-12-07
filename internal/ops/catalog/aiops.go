@@ -13,8 +13,17 @@ import (
 func (c *cat) aiOps() {
 	const localMsg = "AI 设置仅支持在本机修改（含 Key 和接口地址）"
 	presetIDs := []string{""}
+	hasOllama := false
 	for _, p := range ai.Presets() {
 		presetIDs = append(presetIDs, p.ID)
+		if p.ID == "ollama" {
+			hasOllama = true
+		}
+	}
+	if !hasOllama {
+		if p, ok := ai.PresetByID("ollama"); ok {
+			presetIDs = append(presetIDs, p.ID)
+		}
 	}
 	view := func(caller ops.Caller) ai.View {
 		v := c.AI.View()

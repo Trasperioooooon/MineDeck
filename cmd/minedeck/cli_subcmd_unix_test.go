@@ -149,4 +149,22 @@ func TestRuntimeCLISubcommandsOverLocalSockInPublicMode(t *testing.T) {
 	if st.Mode().Perm() != 0o600 {
 		t.Fatalf("config.json perm=%o want 0600", st.Mode().Perm())
 	}
+	if !app.AllowLocalAIURL() {
+		t.Fatal("app.AllowLocalAIURL() must become true after runtime minedeck config --allow-local-ai-url=true")
+	}
+
+	// 4. public 运行态下 minedeck token-reset 经 /_local/token-reset 轮换后，既有 Redactor 立即脱敏新令牌
+	origTok := web.CurrentLocalToken()
+	redactor := catalog.NewRedactor(origTok)
+	handled, code, tokOut := runSubcmdWithIO(t, "", "token-reset", "--datadir", dir)
+	if !handled || code != 0 {
+		t.Fatalf("runtime token-reset failed: handled=%v code=%d out=%s", handled, code, tokOut)
+	}
+	newTok := web.CurrentLocalToken()
+	if newTok == "" || newTok == origTok {
+		t.Fatalf("token-reset did not rotate token: orig=%q new=%q", origTok, newTok)
+	}
+	if got := redactor.Text("X-Token=" + newTok); got != "X-Token=***" || strings.Contains(got, newTok) {
+		t.Fatalf("Redactor failed to mask rotated token after minedeck token-reset: got %q", got)
+	}
 }

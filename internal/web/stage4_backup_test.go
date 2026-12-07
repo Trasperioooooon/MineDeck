@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -122,7 +123,7 @@ func TestStage4BackupDownloadAndSaveAs(t *testing.T) {
 		t.Fatalf("不存在的备份应 404，实际 %d: %s", recMiss.Code, recMiss.Body)
 	}
 
-	// 3. 本机非桌面窗口（-nogui）调 save-as 返回 fallback: true
+	// 3. Linux 无界面服务端模式下 save-as 明确返回 400 不支持；其他平台非桌面窗口（-nogui）返回 fallback: true
 	saveURL := "/api/instances/" + url.PathEscape("生存服") + "/backups/save-as"
 	reqSave := httptest.NewRequest("POST", saveURL, strings.NewReader(`{"file":"`+file+`"}`))
 	reqSave.Host = "127.0.0.1"
@@ -131,18 +132,24 @@ func TestStage4BackupDownloadAndSaveAs(t *testing.T) {
 	reqSave.Header.Set("Content-Type", "application/json")
 	recSave := httptest.NewRecorder()
 	h.ServeHTTP(recSave, reqSave)
-	if recSave.Code != http.StatusOK {
-		t.Fatalf("save-as fallback HTTP %d: %s", recSave.Code, recSave.Body)
-	}
-	var resp struct {
-		OK   bool `json:"ok"`
-		Data struct {
-			Saved    bool `json:"saved"`
-			Fallback bool `json:"fallback"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(recSave.Body.Bytes(), &resp); err != nil || !resp.OK || !resp.Data.Fallback {
-		t.Fatalf("非桌面窗口应返回 fallback:true，实际: %s", recSave.Body)
+	if runtime.GOOS == "linux" {
+		if recSave.Code != http.StatusBadRequest || !strings.Contains(recSave.Body.String(), "Linux 无界面") {
+			t.Fatalf("Linux 无界面下 save-as 应返回 400 不支持，实际 HTTP %d: %s", recSave.Code, recSave.Body)
+		}
+	} else {
+		if recSave.Code != http.StatusOK {
+			t.Fatalf("save-as fallback HTTP %d: %s", recSave.Code, recSave.Body)
+		}
+		var resp struct {
+			OK   bool `json:"ok"`
+			Data struct {
+				Saved    bool `json:"saved"`
+				Fallback bool `json:"fallback"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(recSave.Body.Bytes(), &resp); err != nil || !resp.OK || !resp.Data.Fallback {
+			t.Fatalf("非桌面窗口应返回 fallback:true，实际: %s", recSave.Body)
+		}
 	}
 
 	// 4. 开启局域网模式后：局域网会话可 download，但 save-as 被拒 403
