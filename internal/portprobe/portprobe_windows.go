@@ -67,8 +67,8 @@ func portTable(udp bool, fn func(port, pid int)) {
 	}
 }
 
-// ProcessName 进程的程序名（如 java.exe）；查不到返回空串。
-func ProcessName(pid int) string {
+// processName 取 Windows 进程的程序名（如 java.exe）；查不到返回空串。
+func processName(pid int) string {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		return ""

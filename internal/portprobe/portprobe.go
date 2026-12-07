@@ -11,6 +11,14 @@ func BaseExe(p string) string {
 	return filepath.Base(strings.ReplaceAll(p, `\`, "/"))
 }
 
+// ProcessName 进程的程序名（如 java / java.exe）；无效进程编号（<= 0）或查不到返回空串。
+func ProcessName(pid int) string {
+	if pid <= 0 {
+		return ""
+	}
+	return processName(pid)
+}
+
 // PortOwners 查哪些进程在监听或绑定这个端口（TCP 只看监听的，UDP 看绑定的），IPv4 和 IPv6 都查。查不到返回空。
 func PortOwners(port int, udp bool) []int {
 	if port <= 0 || port > 65535 {
