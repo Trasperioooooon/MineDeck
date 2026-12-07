@@ -35,6 +35,9 @@ __pycache__/
 .mimocode/
 .mimocode-project-id
 
+# 大陆下载测试收回来的结果（tools/cn-net-test 的脚本跑出来的，里面有测试的人的网络情况，不进仓库）
+/tools/cn-net-test/*结果*.txt
+
 # 宣传图的输出（tools/promo/shoot.js）
 /tools/promo/out/
 
