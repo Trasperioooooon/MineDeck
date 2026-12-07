@@ -94,3 +94,12 @@ func startSwap(dir, exe, newExe string, pid int) error {
 	// 不加入 Job Object：脚本要在本进程退出以后接着跑
 	return c.Start()
 }
+
+// ExitCode Windows 版通过 update.bat 换血重启，主进程正常退出码为 0。
+func ExitCode() int { return 0 }
+
+func resetPlatformState() {}
+
+func linuxUpdateDir() string { return "" }
+
+func applyLinuxArchive(string) error { return errNoSelfUpdate }

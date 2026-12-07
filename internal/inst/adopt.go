@@ -102,6 +102,9 @@ func (m *Manager) checkAdoptDir(dir string) (string, error) {
 	if dir == filepath.Dir(dir) || real == filepath.Dir(real) {
 		return "", fmt.Errorf("不能选整个磁盘，请选服务器所在的那个文件夹")
 	}
+	if isMountPoint(real) {
+		return "", fmt.Errorf("不能选择整个磁盘或挂载点，请在里面新建一个子文件夹")
+	}
 	if within(realPath(app.Base), real) {
 		return "", fmt.Errorf("不能选 MineDeck 自己的程序文件夹（或它的上层）。服务器和 MineDeck.exe 放在同一个文件夹里的话，请先把 MineDeck.exe 挪到一个单独的文件夹")
 	}

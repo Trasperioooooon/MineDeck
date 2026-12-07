@@ -114,13 +114,17 @@ type fakeRel struct {
 }
 
 // fakeGitHub 起一个假的 GitHub：/repos/o/r/releases（列表，按给的顺序）、/repos/o/r/releases/latest（stable），
-// 附件 /dl/<标签>/MineDeck.exe 和 /dl/<标签>/SHA256SUMS（里面的哈希是「hash-<标签>」）。返回列表接口收到的查询串。
+// 附件 /dl/<标签>/MineDeck.exe、Linux 双架构压缩包与 /dl/<标签>/SHA256SUMS（里面的哈希是「hash-<标签>」）。返回列表接口收到的查询串。
 func fakeGitHub(t *testing.T, stable string, list []fakeRel) *[]string {
 	t.Helper()
 	var queries []string
 	var base string // 假 GitHub 的地址，起来以后才知道；处理请求时已经填好
 	asJSON := func(r fakeRel) map[string]any {
-		assets := []map[string]any{{"name": "MineDeck.exe", "browser_download_url": base + "/dl/" + r.tag + "/MineDeck.exe", "size": 12 << 20}}
+		assets := []map[string]any{
+			{"name": "MineDeck.exe", "browser_download_url": base + "/dl/" + r.tag + "/MineDeck.exe", "size": 12 << 20},
+			{"name": "minedeck-linux-amd64.tar.gz", "browser_download_url": base + "/dl/" + r.tag + "/minedeck-linux-amd64.tar.gz", "size": 10 << 20},
+			{"name": "minedeck-linux-arm64.tar.gz", "browser_download_url": base + "/dl/" + r.tag + "/minedeck-linux-arm64.tar.gz", "size": 10 << 20},
+		}
 		if !r.noChecksums {
 			assets = append(assets, map[string]any{"name": "SHA256SUMS", "browser_download_url": base + "/dl/" + r.tag + "/SHA256SUMS", "size": 100})
 		}
@@ -150,7 +154,7 @@ func fakeGitHub(t *testing.T, stable string, list []fakeRel) *[]string {
 			http.NotFound(w, r)
 			return
 		}
-		fmt.Fprintf(w, "hash-other *MineDeck-portable.zip\nhash-%s *MineDeck.exe\n", tag)
+		fmt.Fprintf(w, "hash-other *MineDeck-portable.zip\nhash-%s *MineDeck.exe\nhash-%s *minedeck-linux-amd64.tar.gz\nhash-%s *minedeck-linux-arm64.tar.gz\n", tag, tag, tag)
 	})
 	srv := httptest.NewServer(mux)
 	base = srv.URL
@@ -208,8 +212,9 @@ func TestCheckChannels(t *testing.T) {
 			if rel.Channel != wantCh {
 				t.Errorf("渠道 %q，应为 %q", rel.Channel, wantCh)
 			}
-			// 附件和校验和的处理两条渠道一样：exe 地址、官方 SHA256SUMS 里对应 MineDeck.exe 的那一行
-			if !strings.HasSuffix(rel.AssetURL, "/dl/"+tc.tag+"/MineDeck.exe") || rel.SHA256 != "hash-"+tc.tag || rel.Notes != "说明 "+tc.tag {
+			// 附件和校验和的处理两条渠道一样：按平台匹配安装包地址、官方 SHA256SUMS 里对应条目的那一行
+			wantAsset := platformAssetName()
+			if !strings.HasSuffix(rel.AssetURL, "/dl/"+tc.tag+"/"+wantAsset) || rel.SHA256 != "hash-"+tc.tag || rel.Notes != "说明 "+tc.tag {
 				t.Errorf("附件 %q 校验和 %q 说明 %q", rel.AssetURL, rel.SHA256, rel.Notes)
 			}
 		})
@@ -230,8 +235,8 @@ func TestLatestChannelStillNeedsChecksums(t *testing.T) {
 		t.Fatalf("没有 SHA256SUMS 时不该有校验和：%q", rel.SHA256)
 	}
 	err = Apply(context.Background(), rel)
-	// Mac 版还不能在程序里换程序，Apply 一进来就拦下（不白下一个 Windows 的 exe），走不到看校验和那一步
-	if runtime.GOOS != "windows" {
+	// Mac 版还不能在程序里换程序，Apply 一进来就拦下（不白下安装包），走不到看校验和那一步
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		if !errors.Is(err, errNoSelfUpdate) {
 			t.Fatalf("Mac 版应先拦下「不能在程序里自动更新」：%v", err)
 		}

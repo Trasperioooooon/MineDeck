@@ -1,0 +1,42 @@
+[Unit]
+Description=MineDeck Minecraft Server Manager
+Documentation=https://minedeck.cn
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=minedeck
+Group=minedeck
+WorkingDirectory=/var/lib/minedeck
+ExecStart=/var/lib/minedeck/bin/minedeck -nogui -datadir /var/lib/minedeck
+UMask=0027
+
+# 安全沙箱隔离（不开启 MemoryDenyWriteExecute，以兼容 Java JIT 编译器）
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/minedeck
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+
+# 停止与更新重启衔接（42 为应用内自更新后的约定重启退出码）
+TimeoutStopSec=90s
+KillMode=control-group
+Restart=on-failure
+RestartSec=2s
+RestartForceExitStatus=42
+SuccessExitStatus=42
+
+[Install]
+WantedBy=multi-user.target
