@@ -74,10 +74,11 @@ func New(o Options) *Service {
 
 // ---------- 会话 ----------
 
-// Origin 会话是谁开的：本机，还是局域网的哪台设备。
+// Origin 会话是谁开的：本机，还是局域网/远程管理员。
 type Origin struct {
-	Local bool   `json:"local"`
-	Actor string `json:"actor"`
+	Local       bool   `json:"local"`
+	RemoteAdmin bool   `json:"remoteAdmin,omitempty"`
+	Actor       string `json:"actor"`
 }
 
 // Session 一个会话。存盘的字段带 json 标签；会话历史（ai.Conversation）原样存在 Conv 里。
@@ -202,7 +203,13 @@ func newID(prefix string) string {
 }
 
 func (sess *Session) caller() ops.Caller {
-	return ops.Caller{Source: ops.SrcAssistant, Actor: sess.Origin.Actor, Session: sess.ID, Local: sess.Origin.Local}
+	return ops.Caller{
+		Source:      ops.SrcAssistant,
+		Actor:       sess.Origin.Actor,
+		Session:     sess.ID,
+		Local:       sess.Origin.Local,
+		RemoteAdmin: !sess.Origin.Local && sess.Origin.RemoteAdmin,
+	}
 }
 
 func (sess *Session) newItem(kind string, now time.Time) *Item {
@@ -287,8 +294,19 @@ func (s *Service) allow(who ops.Caller) error {
 	return nil
 }
 
-// visible 这个会话对请求的人可见：本机都看得见；局域网的设备只看得见局域网开的会话。
-func visible(who ops.Caller, sess *Session) bool { return who.Local || !sess.Origin.Local }
+// visible 这个会话对请求的人可见：本机都看得见；远程管理员看得见全部非本机会话；普通局域网只看得见非远程管理员的非本机会话。
+func visible(who ops.Caller, sess *Session) bool {
+	if who.Local {
+		return true
+	}
+	if sess.Origin.Local {
+		return false
+	}
+	if sess.Origin.RemoteAdmin && !who.RemoteAdmin {
+		return false
+	}
+	return true
+}
 
 // get 取会话并检查权限。
 func (s *Service) get(who ops.Caller, id string) (*Session, error) {
@@ -315,6 +333,9 @@ func (s *Service) CanDecide(who ops.Caller, p *ops.Proposal) error {
 	}
 	if p.Caller.Local {
 		return ops.Errorf(403, "这张确认卡片来自主机上的会话，只能在主机上处理。")
+	}
+	if p.Caller.RemoteAdmin && !who.RemoteAdmin {
+		return ops.Errorf(403, "这张确认卡片来自远程管理员会话，需要远程管理员或本机确认。")
 	}
 	return nil
 }
@@ -382,8 +403,9 @@ func (s *Service) Create(who ops.Caller, inst string) (*View, error) {
 		return nil, ops.Wrap(400, err)
 	}
 	now := s.now()
-	sess := &Session{ID: newID("s_"), Inst: inst, Created: now, Updated: now, Origin: Origin{Local: who.Local, Actor: who.Actor},
-		AI: s.ai.Current(), Items: []*Item{}}
+	sess := &Session{ID: newID("s_"), Inst: inst, Created: now, Updated: now,
+		Origin: Origin{Local: who.Local, RemoteAdmin: !who.Local && who.RemoteAdmin, Actor: who.Actor},
+		AI:     s.ai.Current(), Items: []*Item{}}
 	if sess.Origin.Actor == "" {
 		sess.Origin.Actor = "本机"
 	}

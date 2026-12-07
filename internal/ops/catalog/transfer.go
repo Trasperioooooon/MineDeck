@@ -86,8 +86,10 @@ func (c *cat) transferOps() {
 				return nil, err
 			}
 			dest := p.Dest
+			retryArgs := json.RawMessage(a)
 			if !caller.Local || caller.Source.AI() {
 				dest = "" // 远程 / 局域网请求和 AI 不能决定写主机哪个目录，落缓存目录
+				retryArgs = stripJSONFields(retryArgs, "dest")
 			}
 			id, err := transfer.ExportAsync(c.Mgr, transfer.ExportReq{Inst: p.Inst, Full: p.Full, Mode: p.Mode, Dest: dest})
 			if err != nil {
@@ -95,7 +97,7 @@ func (c *cat) transferOps() {
 			}
 			c.Mgr.Tasks.SetRetry(id, tasks.RetrySpec{
 				Op:      "instance.transfer.export",
-				Args:    json.RawMessage(a),
+				Args:    retryArgs,
 				Persist: true,
 			})
 			return map[string]string{"taskId": id}, nil
@@ -124,9 +126,14 @@ func (c *cat) transferOps() {
 			if err := inUploadDir(p.File); err != nil {
 				return nil, err
 			}
+			if err := checkInstancePortNonLocal(c, caller, p.Port); err != nil {
+				return nil, err
+			}
 			root := p.Root
+			retryArgs := json.RawMessage(a)
 			if !caller.Local {
 				root = "" // 同 instance.import：远程 / 局域网请求不得指定主机任意路径
+				retryArgs = stripJSONFields(retryArgs, "root")
 			}
 			sum, err := transfer.Summarize(p.File)
 			if err != nil {
@@ -157,7 +164,7 @@ func (c *cat) transferOps() {
 			}
 			c.Mgr.Tasks.SetRetry(id, tasks.RetrySpec{
 				Op:         "instance.transfer.import",
-				Args:       json.RawMessage(a),
+				Args:       retryArgs,
 				StashFile:  stash,
 				RestoreRel: filepath.ToSlash(filepath.Join("transfer", "import", filepath.Base(p.File))),
 				Persist:    true,

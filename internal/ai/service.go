@@ -107,12 +107,13 @@ type CustomPrice struct {
 
 // Service AI 接入层的门面：设置、Key、客户端、测试连接、模型列表、价格、记账和额度。
 type Service struct {
-	dir    string
-	keys   KeyStore
-	http   *http.Client
-	now    func() time.Time
-	prices *PriceBook
-	ledger *Ledger
+	dir        string
+	keys       KeyStore
+	http       *http.Client
+	customHTTP bool
+	now        func() time.Time
+	prices     *PriceBook
+	ledger     *Ledger
 
 	mu sync.Mutex
 	st Settings
@@ -127,8 +128,13 @@ type Service struct {
 
 // NewService 读设置，不联网。
 func NewService(o Options) *Service {
+	customHTTP := o.HTTP != nil && o.HTTP.Transport != nil
 	if o.HTTP == nil {
 		o.HTTP = DefaultHTTPClient()
+	} else if o.HTTP.Transport == nil && strictOutboundActive() {
+		hc := *o.HTTP
+		hc.Transport = DefaultHTTPClient().Transport
+		o.HTTP = &hc
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -140,7 +146,7 @@ func NewService(o Options) *Service {
 	if o.Mirrors != nil {
 		urls = o.Mirrors(o.PriceURL)
 	}
-	s := &Service{dir: o.Dir, keys: o.Keys, http: o.HTTP, now: o.Now,
+	s := &Service{dir: o.Dir, keys: o.Keys, http: o.HTTP, customHTTP: customHTTP, now: o.Now,
 		prices: newPriceBook(filepath.Join(o.Dir, "prices.json"), o.HTTP, urls, o.Now),
 		ledger: newLedger(filepath.Join(o.Dir, "usage.json"), o.Now)}
 	if b, err := os.ReadFile(s.settingsPath()); err == nil {
@@ -432,6 +438,10 @@ func (s *Service) Client(stream bool) (*Client, error) {
 	if missingWithKey(st, key) != "" {
 		return nil, ErrDisabled
 	}
+	p, _ := PresetByID(st.Preset)
+	if err := validateOutboundTarget(p, st.BaseURL, s.customHTTP); err != nil {
+		return nil, err
+	}
 	return NewClient(s.config(st, key, stream))
 }
 
@@ -654,6 +664,9 @@ func (s *Service) setProvider(pt ProviderPatch, saved *Settings) (err error) {
 		st.BaseURL = p.BaseURL
 	}
 	if _, err := ParseBaseURL(st.BaseURL); err != nil {
+		return err
+	}
+	if err := validateOutboundTarget(p, st.BaseURL, s.customHTTP); err != nil {
 		return err
 	}
 	if p.ID != CustomID {
@@ -1075,6 +1088,9 @@ func (s *Service) Models(ctx context.Context, req ModelsRequest) (ModelList, err
 	if _, err := ParseBaseURL(base); err != nil {
 		return ModelList{}, err
 	}
+	if err := validateOutboundTarget(p, base, s.customHTTP); err != nil {
+		return ModelList{}, err
+	}
 	if ep, ok := p.matchURL(base); ok && ep.NoModels {
 		return ModelList{Models: suggestedModels(p), Source: "preset",
 			Warning: "这个地址的官方文档没有模型列表，下面是预设里的建议，也可以直接填写模型名。"}, nil
@@ -1152,6 +1168,9 @@ func (s *Service) Test(ctx context.Context) (*TestResult, error) {
 		return nil, ErrDisabled
 	}
 	p, _ := PresetByID(st.Preset)
+	if err := validateOutboundTarget(p, st.BaseURL, s.customHTTP); err != nil {
+		return nil, err
+	}
 	limit := 90 * time.Second
 	if p.Local {
 		limit = 2 * time.Minute // 本机模型可能要先加载进内存，再跑两轮

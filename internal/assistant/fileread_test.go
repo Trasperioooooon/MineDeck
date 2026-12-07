@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,9 @@ func waitCards(f *fixture, sid string) *View {
 }
 
 func TestFileReadToolVisibilityAndMCPExclusion(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux 服务端模式默认关闭 file_read 工具")
+	}
 	f, _, _, _ := newFileReadFixture(t)
 
 	// 1. ToolOps（应用内助手与 MCP 共用）绝不包含 file.read
@@ -219,6 +223,9 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 }
 
 func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux 服务端模式默认关闭 file_read 工具")
+	}
 	f, baseDir, homeDir, _ := newFileReadFixture(t)
 
 	// 在 MineDeck 目录内放一个普通日志与一个 secrets.json
@@ -308,6 +315,9 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 }
 
 func TestFileReadAskOnceAlwaysRejectCanceledAndNever(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux 服务端模式默认关闭 file_read 工具")
+	}
 	f, _, homeDir, now := newFileReadFixture(t)
 
 	clientLog := filepath.Join(homeDir, "AppData", "Roaming", ".minecraft", "logs", "latest.log")
@@ -518,6 +528,9 @@ func TestFileReadStaysUnder64KB(t *testing.T) {
 
 // 读文件卡片不过期：程序重启过（会话从盘上读回来）以后照样能批准，批准时按存下的落点核对，读到的内容交给 AI。
 func TestFileReadApproveAfterRestart(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux 服务端模式默认关闭 file_read 工具")
+	}
 	f, _, homeDir, _ := newFileReadFixture(t)
 	clientLog := filepath.Join(homeDir, "AppData", "Roaming", ".minecraft", "logs", "latest.log")
 	if err := os.WriteFile(clientLog, []byte("RESTART_MARKER Connection refused\n"), 0o644); err != nil {
@@ -614,6 +627,9 @@ func TestFileReadBinaryOversizeAndLogGzTruncation(t *testing.T) {
 // 符号链接：Mac 上照常跑；Windows 上建符号链接要开发者模式或管理员，没有权限就跳过——目录联接、8.3 短名、
 // 末尾带点和批准前改指向这几条不要权限，见 fileread_windows_test.go。
 func TestFileReadSymlinkEscapeBlocked(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux 服务端模式默认关闭 file_read 工具")
+	}
 	f, baseDir, homeDir, _ := newFileReadFixture(t)
 
 	outside := filepath.Join(homeDir, "outside.log")
@@ -667,5 +683,47 @@ func TestFileReadSymlinkEscapeBlocked(t *testing.T) {
 	}
 	if tSec == nil || tSec.Status != "secret" {
 		t.Fatalf("指向 .ssh/config 的符号链接必须拦为 secret，实际：%+v", tSec)
+	}
+}
+
+func TestLinuxFileReadDisabled(t *testing.T) {
+	old := testForceLinuxDisableFileRead
+	testForceLinuxDisableFileRead = true
+	t.Cleanup(func() { testForceLinuxDisableFileRead = old })
+
+	f, baseDir, _, _ := newFileReadFixture(t)
+	insideLog := filepath.Join(baseDir, "logs", "app.log")
+	_ = os.MkdirAll(filepath.Dir(insideLog), 0o755)
+	_ = os.WriteFile(insideLog, []byte("hello\n"), 0o644)
+
+	// 即使 caller.Local=true，Linux 也不注入 file_read
+	tl, names := tools(f.reg, ops.Caller{Source: ops.SrcAssistant, Local: true})
+	if _, ok := names[fileReadToolName]; ok {
+		t.Fatalf("Linux 下不应注册 %s 工具：%v", fileReadToolName, names)
+	}
+	for _, x := range tl {
+		if x.Name == fileReadToolName {
+			t.Fatalf("Linux 下工具列表不应包含 %s", fileReadToolName)
+		}
+	}
+	if !strings.Contains(sessionPrompt("生存服", true), "file_read") {
+		t.Fatalf("Linux 下本机系统提示应说明关闭了 file_read")
+	}
+
+	sid := f.open(local)
+	f.ai.queue(
+		toolReply("", call{id: "c_linux_fr", name: fileReadToolName, args: js(map[string]string{"path": insideLog, "reason": "尝试读文件"})}),
+		textReply("无法读取。"),
+	)
+	if err := f.as.Send(local, sid, "看下文件", false); err != nil {
+		t.Fatal(err)
+	}
+	v := f.wait(sid, func(v *View) bool { return !v.Busy && len(v.Items) >= 3 })
+	ti := tool(v, fileReadToolName)
+	if ti == nil || ti.Status != "error" || !strings.Contains(ti.Error, "Linux") {
+		t.Fatalf("Linux 下模型强行调 file_read 应报错，实际：%+v", ti)
+	}
+	if _, err := f.as.DecideFileRead(local, sid, "rd_any", "once"); ops.CodeOf(err) != 403 {
+		t.Fatalf("Linux 下 DecideFileRead 应返回 403，实际：%v", err)
 	}
 }

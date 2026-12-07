@@ -176,7 +176,7 @@ func (r *Registry) ConfirmWith(ctx context.Context, approver Caller, id string, 
 	case !approver.Source.Human():
 		r.mu.Unlock()
 		return nil, Errorf(403, "提案只能由人确认")
-	case op.LocalOnly && !approver.Local:
+	case op.LocalOnly && !approver.allowLocalOnly(op):
 		r.mu.Unlock()
 		return nil, Errorf(403, "「%s」仅支持在本机确认", op.Title)
 	case op.Level == Danger && !in.Ack:
@@ -219,7 +219,13 @@ func (r *Registry) ConfirmWith(ctx context.Context, approver Caller, id string, 
 	if p.Consent != nil {
 		args = setParam(args, p.Consent.Param, true)
 	}
-	res, err := r.exec(ctx, p.Caller, op, args, p.ID, approver.Actor)
+	// 确认时把当前人的非本机身份限制同步到执行上下文，防止非本机确认者借主机 AI 提案拿到 Local=true 权限。
+	execCaller := p.Caller
+	if !approver.Local {
+		execCaller.Local = false
+		execCaller.RemoteAdmin = approver.RemoteAdmin
+	}
+	res, err := r.exec(ctx, execCaller, op, args, p.ID, approver.Actor)
 	out := OutDone
 	if err != nil {
 		out = OutFailed

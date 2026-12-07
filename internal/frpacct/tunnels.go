@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"minedeck/internal/app"
 	"minedeck/internal/tunnel"
 )
 
@@ -23,6 +24,9 @@ type CreateRequest struct {
 	NameHint  string // 隧道名的提示，只取其中的字母、数字（平台的隧道名不支持中文），可以为空
 	// PublicGame 樱花：公开招人的服务器（发到论坛、服务器列表、群里招人），平台规定只能用公开游戏节点
 	PublicGame bool
+	// NonLocal 与 CheckAllowedPort：非本机请求必须验证端口非特权/非 MineDeck 端口且命中已登记实例端口
+	NonLocal         bool            `json:"-"`
+	CheckAllowedPort func(int) error `json:"-"`
 }
 
 // ImportRequest 把平台上已经建好的一条隧道导入本机的隧道列表。
@@ -32,6 +36,9 @@ type ImportRequest struct {
 	Purpose   string // game（默认，要 TCP 隧道）或 voice（要 UDP 隧道）
 	Bound     string
 	LocalPort int // 给了就核对平台上这条的本地端口和它一样（服务器的端口）
+	// NonLocal 与 CheckAllowedPort：非本机请求必须验证平台返回的 localIp 与 localPort
+	NonLocal         bool            `json:"-"`
+	CheckAllowedPort func(int) error `json:"-"`
 }
 
 // DeleteResult 连平台一起删的结果：deleted 平台上的那条也删了；missing 当前连接的账户下没有这条，只删了本机记录。
@@ -50,7 +57,7 @@ func purposeOf(p string) (purpose, proto string, err error) {
 	return "", "", newErr(400, fmt.Sprintf("未知的用途：%q（可选 game 游戏、voice 语音）", clipText(p, 20)), nil)
 }
 
-// checkLocalPort 本地端口要合法，而且不能是 MineDeck 自己的网页端口：经 frpc 转发进来的请求在 MineDeck 看来都来自本机，
+// checkLocalPort 本地端口要合法，而且不能是 MineDeck 自己的网页/管理端口：经 frpc 转发进来的请求在 MineDeck 看来都来自本机，
 // 网页端口映射到公网，就等于把管理界面摆到了公网上。
 func (s *Service) checkLocalPort(port int) error {
 	if port < 1 || port > 65535 {
@@ -58,6 +65,31 @@ func (s *Service) checkLocalPort(port int) error {
 	}
 	if s.webPort > 0 && port == s.webPort {
 		return newErr(400, fmt.Sprintf("本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网：要填的是 Minecraft 服务器的端口", port), nil)
+	}
+	if lp := app.LocalAdminPort(); lp > 0 && port == lp {
+		return newErr(400, fmt.Sprintf("本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网", port), nil)
+	}
+	return nil
+}
+
+// checkNonLocalTarget 非本机隧道目标端口守卫：禁止任意内网地址、1-1023 特权端口、MineDeck 自身端口及未关联实例端口。
+func (s *Service) checkNonLocalTarget(localIP string, port int, checkPort func(int) error) error {
+	if err := tunnel.CheckNonLocalIP(localIP); err != nil {
+		return newErr(403, err.Error(), nil)
+	}
+	if port < 1024 || port > 65535 {
+		return newErr(403, fmt.Sprintf("非本机请求禁止映射系统特权或无效本地端口 %d（只允许 1024 到 65535）", port), nil)
+	}
+	if s.webPort > 0 && port == s.webPort {
+		return newErr(403, fmt.Sprintf("本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网", port), nil)
+	}
+	if lp := app.LocalAdminPort(); lp > 0 && port == lp {
+		return newErr(403, fmt.Sprintf("本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网", port), nil)
+	}
+	if checkPort != nil {
+		if err := checkPort(port); err != nil {
+			return newErr(403, err.Error(), err)
+		}
 	}
 	return nil
 }
@@ -118,6 +150,11 @@ func (s *Service) CreateTunnel(ctx context.Context, r CreateRequest) (tunnel.Sta
 	}
 	if r.Node <= 0 {
 		return tunnel.Status{}, newErr(400, "请先选择节点", nil)
+	}
+	if r.NonLocal {
+		if err := s.checkNonLocalTarget("127.0.0.1", r.LocalPort, r.CheckAllowedPort); err != nil {
+			return tunnel.Status{}, err
+		}
 	}
 	if err := s.checkLocalPort(r.LocalPort); err != nil {
 		return tunnel.Status{}, err
@@ -293,6 +330,11 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 		return tunnel.Status{}, newErr(400, "隧道 ID 只能是数字", nil)
 	}
 	if r.LocalPort != 0 {
+		if r.NonLocal {
+			if err := s.checkNonLocalTarget("127.0.0.1", r.LocalPort, r.CheckAllowedPort); err != nil {
+				return tunnel.Status{}, err
+			}
+		}
 		if err := s.checkLocalPort(r.LocalPort); err != nil { // 同新建：合法、不是 MineDeck 自己的网页端口
 			return tunnel.Status{}, err
 		}
@@ -340,8 +382,16 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 		return tunnel.Status{}, newErr(400, fmt.Sprintf("平台上这条隧道的本地端口是 %d，和服务器端口 %d 不一致；请先在平台把本地端口改成 %d",
 			pt.LocalPort, r.LocalPort, r.LocalPort), nil)
 	}
+	if r.NonLocal {
+		if err := s.checkNonLocalTarget(pt.LocalIP, pt.LocalPort, r.CheckAllowedPort); err != nil {
+			return tunnel.Status{}, err
+		}
+	}
 	if s.webPort > 0 && pt.LocalPort == s.webPort {
 		return tunnel.Status{}, newErr(400, fmt.Sprintf("平台上这条隧道的本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网", pt.LocalPort), nil)
+	}
+	if lp := app.LocalAdminPort(); lp > 0 && pt.LocalPort == lp {
+		return tunnel.Status{}, newErr(400, fmt.Sprintf("平台上这条隧道的本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网", pt.LocalPort), nil)
 	}
 	credential := c.value
 	if p == OpenFrp {

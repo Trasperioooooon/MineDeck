@@ -699,3 +699,113 @@ func TestConfirmPassesPreToRun(t *testing.T) {
 		t.Fatalf("人直接调用时不该有确认的前置条件：%v", got)
 	}
 }
+
+func TestRemoteAdminAllowlistAndProposalGuard(t *testing.T) {
+	r := NewRegistry(nil)
+	var execCallers []Caller
+	recordRun := func(name string) func(context.Context, Caller, Args) (any, error) {
+		return func(_ context.Context, c Caller, _ Args) (any, error) {
+			execCallers = append(execCallers, c)
+			return name, nil
+		}
+	}
+	r.Register(&Op{Name: "op.strict_human", Title: "严格本机人工", Level: HumanOnly, LocalOnly: true, Run: recordRun("op.strict_human")})
+	r.Register(&Op{Name: "op.remote_human", Title: "远程管理员人工", Level: HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, Run: recordRun("op.remote_human")})
+	r.Register(&Op{Name: "op.strict_write", Title: "严格本机写", Level: Write, LocalOnly: true, Run: recordRun("op.strict_write")})
+	r.Register(&Op{Name: "op.remote_write", Title: "远程管理员写", Level: Write, LocalOnly: true, AllowRemoteAdmin: true, Run: recordRun("op.remote_write")})
+	r.Register(&Op{Name: "op.shared_write", Title: "普通写", Level: Write, Run: recordRun("op.shared_write")})
+
+	remoteAdmin := Caller{Source: SrcLAN, Actor: "远程管理员", SessionID: "sess-1", RemoteAdmin: true, VerifyCurrentPassword: func(string) error { return nil }}
+	plainLAN := Caller{Source: SrcLAN, Actor: "192.168.1.99"}
+	aiRemote := Caller{Source: SrcAssistant, Actor: "远程管理员", Session: "s-rem", SessionID: "sess-1", RemoteAdmin: true}
+
+	// JSON 序列化不能带上 SessionID / RemoteAdmin / 回调
+	rawCaller, err := json.Marshal(remoteAdmin)
+	if err != nil {
+		t.Fatalf("marshal caller: %v", err)
+	}
+	if strings.Contains(string(rawCaller), "sess-1") || strings.Contains(string(rawCaller), "RemoteAdmin") {
+		t.Fatalf("Caller 敏感字段泄露进 JSON：%s", rawCaller)
+	}
+
+	ctx := context.Background()
+	// 严格仅本机对 RemoteAdmin 和 plainLAN 都必须 403，且 Check 与 Do 一致
+	for _, cl := range []Caller{remoteAdmin, plainLAN, aiRemote} {
+		for _, opName := range []string{"op.strict_human", "op.strict_write"} {
+			if err := r.Check(cl, opName); CodeOf(err) != 403 {
+				t.Errorf("Check(%+v, %s) = %v, want 403", cl.Source, opName, err)
+			}
+			if _, err := r.Do(ctx, cl, opName, nil); CodeOf(err) != 403 {
+				t.Errorf("Do(%+v, %s) = %v, want 403", cl.Source, opName, err)
+			}
+		}
+	}
+
+	// AllowRemoteAdmin + HumanOnly：RemoteAdmin 放行，plainLAN 和 aiRemote 均 403
+	if _, err := r.Do(ctx, remoteAdmin, "op.remote_human", nil); err != nil {
+		t.Fatalf("RemoteAdmin 应放行 op.remote_human：%v", err)
+	}
+	for _, cl := range []Caller{plainLAN, aiRemote} {
+		if _, err := r.Do(ctx, cl, "op.remote_human", nil); CodeOf(err) != 403 {
+			t.Errorf("%s 不应执行 op.remote_human：%v", cl.Source, err)
+		}
+	}
+
+	// 非交互/非人来源即使误设 RemoteAdmin=true 也不得通过 AllowRemoteAdmin 白名单
+	for _, src := range []Source{SrcMCP, SrcGameChat, SrcCompanion, SrcSchedule} {
+		forged := Caller{Source: src, Actor: "forged", RemoteAdmin: true}
+		if _, err := r.Do(ctx, forged, "op.remote_write", nil); CodeOf(err) != 403 {
+			t.Errorf("伪造 RemoteAdmin 的来源 %s 不应放行 op.remote_write：%v", src, err)
+		}
+	}
+
+	// Available：aiRemote 能看到 op.remote_write 和 op.shared_write，看不到严格 LocalOnly 或 HumanOnly
+	var avail []string
+	for _, op := range r.Available(aiRemote) {
+		avail = append(avail, op.Name)
+	}
+	if strings.Join(avail, ",") != "op.remote_write,op.shared_write" {
+		t.Fatalf("aiRemote Available = %v", avail)
+	}
+
+	// 严格 LocalOnly 提案（由 aiLocal 提出）：RemoteAdmin 禁止确认（403）
+	res, err := r.Do(ctx, aiLocal, "op.strict_write", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pStrict := res.(*Proposal)
+	if _, err := r.Confirm(ctx, remoteAdmin, pStrict.ID, false); CodeOf(err) != 403 {
+		t.Fatalf("RemoteAdmin 确认严格 LocalOnly 提案应回 403，实际 %v", err)
+	}
+
+	// AllowRemoteAdmin 提案（由 aiRemote 提出）：plainLAN 禁止确认，RemoteAdmin 允许确认
+	res, err = r.Do(ctx, aiRemote, "op.remote_write", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pRem := res.(*Proposal)
+	if _, err := r.Confirm(ctx, plainLAN, pRem.ID, false); CodeOf(err) != 403 {
+		t.Fatalf("普通 LAN 确认 op.remote_write 应回 403，实际 %v", err)
+	}
+	if _, err := r.Confirm(ctx, remoteAdmin, pRem.ID, false); err != nil {
+		t.Fatalf("RemoteAdmin 确认 op.remote_write 失败：%v", err)
+	}
+
+	// aiLocal 提出的普通写操作由 RemoteAdmin 确认执行时，exec 拿到的 Local 必须降级为 false
+	res, err = r.Do(ctx, aiLocal, "op.shared_write", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pShared := res.(*Proposal)
+	beforeCount := len(execCallers)
+	if _, err := r.Confirm(ctx, remoteAdmin, pShared.ID, false); err != nil {
+		t.Fatalf("RemoteAdmin 确认 op.shared_write 失败：%v", err)
+	}
+	if len(execCallers) != beforeCount+1 {
+		t.Fatalf("exec 未被调用")
+	}
+	gotExec := execCallers[len(execCallers)-1]
+	if gotExec.Local || !gotExec.RemoteAdmin {
+		t.Fatalf("远程确认后执行上下文应为 Local=false, RemoteAdmin=true，实际 %+v", gotExec)
+	}
+}

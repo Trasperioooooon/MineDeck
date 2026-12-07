@@ -66,10 +66,13 @@ func (s Source) AI() bool {
 
 // Caller 谁在调用。
 type Caller struct {
-	Source  Source `json:"src"`
-	Actor   string `json:"actor,omitempty"`   // "本机"、局域网设备的地址、玩家名、"定时任务"、MCP 客户端报的名字
-	Session string `json:"session,omitempty"` // 助手会话编号等
-	Local   bool   `json:"-"`                 // 发起的人就在这台电脑上：「仅本机」的操作只认这个
+	Source                Source            `json:"src"`
+	Actor                 string            `json:"actor,omitempty"`   // "本机"、局域网设备的地址、玩家名、"定时任务"、MCP 客户端报的名字
+	Session               string            `json:"session,omitempty"` // 助手会话编号等
+	SessionID             string            `json:"-"`                 // 网页登录会话编号（不写进操作记录，仅用于绑定同会话待确认计划）
+	Local                 bool              `json:"-"`                 // 发起的人就在这台电脑上：「仅本机」的操作只认这个
+	RemoteAdmin           bool              `json:"-"`                 // 远程管理员：通过网页密码登录会话确认身份（不能替代 Local）
+	VerifyCurrentPassword func(string) error `json:"-"`                // 可选密码复核回调：供高危操作校验 currentPassword 并触发会话层防爆破
 }
 
 // Op 一个操作。
@@ -78,9 +81,10 @@ type Op struct {
 	Title     string  // "修改 server.properties"
 	Desc      string  // 给 AI 看的说明
 	Params    *Schema // 参数说明；nil 表示没有参数
-	Level     Level
-	LocalOnly bool   // 仅本机：只认 Caller.Local（网页接口要连接来自本机、并且带着这次启动的令牌，见 web.callerOf）
-	LocalMsg  string // 从别的设备调用「仅本机」操作时的提示；空则用通用说法
+	Level            Level
+	LocalOnly        bool   // 仅本机：只认 Caller.Local（网页接口要连接来自本机、并且带着这次启动的令牌，见 web.callerOf）
+	AllowRemoteAdmin bool   // 白名单：LocalOnly 操作额外允许已认证远程管理员（Caller.RemoteAdmin）调用/确认
+	LocalMsg         string // 从别的设备调用「仅本机」操作时的提示；空则用通用说法
 	InGame    bool   // 游戏内 AI、AI 伙伴也能调用（只对读操作有效）；默认不开放
 	NoLog     bool   // 不写操作记录：不改任何状态的仅人工操作（打开目录、选择文件夹）
 	// HumanParams 只能由人决定的参数：AI 发起时一律去掉（给 AI 的工具说明里也没有），比如新建实例的 eula、root。
@@ -272,9 +276,18 @@ func (r *Registry) Available(c Caller) []*Op {
 	return out
 }
 
+// allowLocalOnly 判断调用方是否满足 LocalOnly 操作（或确认）的身份门槛。
+// 绝不将 RemoteAdmin 当成 Local；只有白名单标了 AllowRemoteAdmin 且来自人工网页会话或应用内助手的远程管理员才放行。
+func (c Caller) allowLocalOnly(op *Op) bool {
+	if c.Local {
+		return true
+	}
+	return op.AllowRemoteAdmin && c.RemoteAdmin && (c.Source.Human() || c.Source == SrcAssistant)
+}
+
 // allow 判断 c 能不能调用 op（来源 × 风险等级 × 仅本机）：propose 为 true 表示要先生成提案、等人确认。
 func allow(c Caller, op *Op) (propose bool, err error) {
-	if op.LocalOnly && !c.Local {
+	if op.LocalOnly && !c.allowLocalOnly(op) {
 		if op.LocalMsg != "" {
 			return false, &Error{Code: 403, Err: errors.New(op.LocalMsg)}
 		}

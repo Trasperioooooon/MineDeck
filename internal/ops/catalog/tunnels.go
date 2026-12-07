@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
+	"minedeck/internal/frpacct"
 	"minedeck/internal/ops"
 	"minedeck/internal/tunnel"
 )
@@ -19,6 +21,7 @@ var tunnelFields = map[string]*ops.Schema{
 	"serverAddr":    ops.String("自建 frps 的地址"),
 	"serverPort":    ops.Integer("自建 frps 的端口"),
 	"remotePort":    ops.Integer("自建 frps 上的公网端口"),
+	"localIp":       ops.String("本地目标 IP（非本机只允许留空或 127.0.0.1）"),
 	"localPort":     ops.Integer("本地端口（MC 服务器端口），只有自建 frps 用；樱花、OpenFrp 的端口在服务商后台填，这几项传了也不存"),
 	"boundInstance": ops.String("绑定的实例名"),
 	"autoStart":     ops.Boolean("绑定的实例启动时跟着启动"),
@@ -64,9 +67,12 @@ func (c *cat) tunnelOps() {
 	c.reg.Register(&ops.Op{
 		Name: "tunnel.add", Title: "新增隧道", Level: ops.HumanOnly,
 		Params: ops.Object(tunnelFields),
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			t, err := bind[tunnel.Tunnel](a)
 			if err != nil {
+				return nil, err
+			}
+			if err := checkNonLocalTunnelTarget(c, caller, t.Provider, t.ProxyID, t.LocalIP, t.LocalPort, t.Purpose, true); err != nil {
 				return nil, err
 			}
 			return c.Tun.Add(t)
@@ -84,7 +90,7 @@ func (c *cat) tunnelOps() {
 		Name: "tunnel.update", Title: "修改隧道", Level: ops.HumanOnly,
 		Desc:   "只改传了的项（运行中不能改）；凭据不传或留空表示不改，要删掉存着的凭据传 clearCredential；公网地址是运行中记下的，这里不改。",
 		Params: ops.Object(updateFields, "id"),
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			// 只取传了的项（两个窗口同时开着时，没刷新的那一边只发自己改的，不把另一边刚存的改回去，2026-11-17）。
 			// clearCredential 不是隧道配置，单独取出来；请求里带了 publicAddr 也不收（Patch 里没有这一项）
 			t, err := bind[struct {
@@ -94,6 +100,46 @@ func (c *cat) tunnelOps() {
 			}](a)
 			if err != nil {
 				return nil, err
+			}
+			if !caller.Local {
+				old, err := c.tunnelState(t.ID)
+				if err != nil {
+					return nil, err
+				}
+				targetProvider := strings.ToLower(strings.TrimSpace(old.Provider))
+				if t.Provider != nil {
+					targetProvider = strings.ToLower(strings.TrimSpace(*t.Provider))
+				}
+				if t.ProxyID != nil && strings.TrimSpace(*t.ProxyID) != strings.TrimSpace(old.ProxyID) {
+					return nil, ops.Errorf(403, "非本机请求禁止直接修改平台隧道 proxyId，请改用账户导入或迁移接口以核验本地端口")
+				}
+				if (targetProvider == frpacct.OpenFrp || targetProvider == frpacct.NatFrp) && targetProvider != strings.ToLower(strings.TrimSpace(old.Provider)) {
+					return nil, ops.Errorf(403, "非本机请求禁止在此切换为平台隧道，请改用账户导入或迁移接口")
+				}
+				targetIP := old.LocalIP
+				if t.LocalIP != nil {
+					targetIP = *t.LocalIP
+				}
+				if err := tunnel.CheckNonLocalIP(targetIP); err != nil {
+					return nil, ops.Errorf(403, "%s", err.Error())
+				}
+				targetPurpose := old.Purpose
+				if t.Purpose != nil {
+					targetPurpose = *t.Purpose
+				}
+				if targetProvider == "custom" {
+					targetPort := old.LocalPort
+					if t.LocalPort != nil {
+						targetPort = *t.LocalPort
+					}
+					if err := checkNonLocalTunnelTarget(c, caller, targetProvider, "", targetIP, targetPort, targetPurpose, false); err != nil {
+						return nil, err
+					}
+				} else if t.LocalPort != nil && *t.LocalPort != 0 {
+					if err := c.checkNonLocalAllowedTunnelPort(*t.LocalPort, targetPurpose); err != nil {
+						return nil, ops.Errorf(403, "%s", err.Error())
+					}
+				}
 			}
 			if err := c.Tun.PatchOpt(t.ID, t.Patch, tunnel.UpdateOpts{ClearCredential: t.ClearCredential}); err != nil {
 				return nil, err
@@ -134,10 +180,28 @@ func (c *cat) tunnelOps() {
 		Name: "tunnel.start", Title: "启动隧道", Level: ops.Write, Params: idOnly,
 		Desc:    "启动这条隧道的 frpc，公网地址稍后显示在隧道列表里。",
 		Preview: preview(func(st tunnel.Status) string { return fmt.Sprintf("启动隧道「%s」", st.Name) }, ""),
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[tunnelArgs](a)
 			if err != nil {
 				return nil, err
+			}
+			if !caller.Local {
+				st, err := c.tunnelState(p.ID)
+				if err != nil {
+					return nil, err
+				}
+				if err := tunnel.CheckNonLocalIP(st.LocalIP); err != nil {
+					return nil, ops.Errorf(403, "%s", err.Error())
+				}
+				if st.Provider == "custom" {
+					if err := checkNonLocalTunnelTarget(c, caller, st.Provider, "", st.LocalIP, st.LocalPort, st.Purpose, false); err != nil {
+						return nil, err
+					}
+				} else if st.LocalPort > 0 {
+					if err := c.checkNonLocalAllowedTunnelPort(st.LocalPort, st.Purpose); err != nil {
+						return nil, ops.Errorf(403, "%s", err.Error())
+					}
+				}
 			}
 			if err := c.Tun.Start(p.ID); err != nil {
 				return nil, err

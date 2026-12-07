@@ -115,11 +115,12 @@ type tunnelMoveArgs struct {
 
 func (c *cat) registerTunnelMoveOp() {
 	c.reg.Register(&ops.Op{
-		Name:      "tunnel.move",
-		Title:     "迁移隧道节点或平台",
-		Level:     ops.HumanOnly,
-		LocalOnly: true,
-		LocalMsg:  accountLocalMsg,
+		Name:             "tunnel.move",
+		Title:            "迁移隧道节点或平台",
+		Level:            ops.HumanOnly,
+		LocalOnly:        true,
+		AllowRemoteAdmin: true,
+		LocalMsg:         accountLocalMsg,
 		Desc: "原子换节点或换平台：在保留旧隧道运行与绑定的前提下先创建/导入新隧道并验证连上，成功后再停止清理旧隧道并无中断切换绑定；" +
 			"中途失败或取消则自动清理新隧道，原隧道保持不变。返回后台任务编号 taskId。",
 		Params: ops.Object(map[string]*ops.Schema{
@@ -136,17 +137,21 @@ func (c *cat) registerTunnelMoveOp() {
 			"voiceNode":           ops.Integer("同步迁移语音隧道时的目标节点 ID").Range(0, 1<<31-1),
 			"voiceProxyId":        ops.String("同步迁移语音隧道时的平台隧道 ID").Len(0, 32),
 		}, "id", "provider"),
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[tunnelMoveArgs](a)
 			if err != nil {
 				return nil, err
 			}
-			return c.startTunnelMove(p, c.Tun, c.Accounts, defaultMoveTiming)
+			return c.startTunnelMoveWithCaller(caller, p, c.Tun, c.Accounts, defaultMoveTiming)
 		},
 	})
 }
 
 func (c *cat) startTunnelMove(p tunnelMoveArgs, tun moveTunnelStore, acct movePlatformAcct, timing tunnelMoveTiming) (map[string]any, error) {
+	return c.startTunnelMoveWithCaller(ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}, p, tun, acct, timing)
+}
+
+func (c *cat) startTunnelMoveWithCaller(caller ops.Caller, p tunnelMoveArgs, tun moveTunnelStore, acct movePlatformAcct, timing tunnelMoveTiming) (map[string]any, error) {
 	if tun == nil || acct == nil || c.Mgr == nil {
 		return nil, ops.Errorf(500, "隧道或实例服务尚未就绪")
 	}
@@ -191,9 +196,14 @@ func (c *cat) startTunnelMove(p tunnelMoveArgs, tun moveTunnelStore, acct movePl
 	if purpose == "" {
 		purpose = tunnel.PurposeGame
 	}
-	localPort, err := c.resolveMovePort(old, purpose, p.LocalPort)
+	localPort, err := c.resolveMovePort(caller.Local, old, purpose, p.LocalPort)
 	if err != nil {
 		return nil, err
+	}
+	if !caller.Local {
+		if err := c.checkNonLocalAllowedTunnelPort(localPort, purpose); err != nil {
+			return nil, ops.Errorf(403, "%s", err.Error())
+		}
 	}
 
 	// 检查是否同步迁移伴随的语音隧道
@@ -208,9 +218,14 @@ func (c *cat) startTunnelMove(p tunnelMoveArgs, tun moveTunnelStore, acct movePl
 			}
 		}
 		if oldVoice != nil {
-			vp, err := c.resolveMovePort(*oldVoice, tunnel.PurposeVoice, 0)
+			vp, err := c.resolveMovePort(caller.Local, *oldVoice, tunnel.PurposeVoice, 0)
 			if err != nil {
 				return nil, err
+			}
+			if !caller.Local {
+				if err := c.checkNonLocalAllowedTunnelPort(vp, tunnel.PurposeVoice); err != nil {
+					return nil, ops.Errorf(403, "%s", err.Error())
+				}
 			}
 			voicePort = vp
 		}
@@ -261,30 +276,38 @@ func (c *cat) startTunnelMove(p tunnelMoveArgs, tun moveTunnelStore, acct movePl
 	}
 	t.EnableCancel()
 
+	var checkMainPort, checkVoicePort func(int) error
+	if !caller.Local {
+		checkMainPort = c.nonLocalPortChecker(purpose)
+		checkVoicePort = c.nonLocalPortChecker(tunnel.PurposeVoice)
+	}
 	go func() {
 		defer release()
 		runTunnelMoveTask(ctx, t, tun, acct, timing, moveJob{
-			old:        old,
-			purpose:    purpose,
-			provider:   provider,
-			mode:       mode,
-			node:       p.Node,
-			proxyID:    strings.TrimSpace(p.ProxyID),
-			localPort:  localPort,
-			nameHint:   nameHint,
-			publicGame: p.PublicGame,
-			deleteOld:  deleteOld,
-			oldVoice:   oldVoice,
-			voicePort:  voicePort,
-			voiceNode:  p.VoiceNode,
-			voiceProxy: strings.TrimSpace(p.VoiceProxyID),
+			old:              old,
+			purpose:          purpose,
+			provider:         provider,
+			mode:             mode,
+			node:             p.Node,
+			proxyID:          strings.TrimSpace(p.ProxyID),
+			localPort:        localPort,
+			nameHint:         nameHint,
+			publicGame:       p.PublicGame,
+			deleteOld:        deleteOld,
+			oldVoice:         oldVoice,
+			voicePort:        voicePort,
+			voiceNode:        p.VoiceNode,
+			voiceProxy:       strings.TrimSpace(p.VoiceProxyID),
+			nonLocal:         !caller.Local,
+			checkMainPort:    checkMainPort,
+			checkVoicePort:   checkVoicePort,
 		})
 	}()
 
 	return map[string]any{"taskId": t.ID()}, nil
 }
 
-func (c *cat) resolveMovePort(old tunnel.Status, purpose string, override int) (int, error) {
+func (c *cat) resolveMovePort(local bool, old tunnel.Status, purpose string, override int) (int, error) {
 	port := override
 	if port <= 0 && old.Bound != "" {
 		instObj, err := c.Mgr.Get(old.Bound)
@@ -319,7 +342,11 @@ func (c *cat) resolveMovePort(old tunnel.Status, purpose string, override int) (
 		return 0, ops.Errorf(400, "无法确定本地端口，请填写 1–65535 的 localPort")
 	}
 	if c.Port > 0 && port == c.Port {
-		return 0, ops.Errorf(400, "本地端口 %d 是 MineDeck 网页端口，不能映射到公网", port)
+		code := 400
+		if !local {
+			code = 403
+		}
+		return 0, ops.Errorf(code, "本地端口 %d 是 MineDeck 网页端口，不能映射到公网", port)
 	}
 	return port, nil
 }
@@ -332,13 +359,16 @@ type moveJob struct {
 	node       int
 	proxyID    string
 	localPort  int
-	nameHint   string
-	publicGame bool
-	deleteOld  bool
-	oldVoice   *tunnel.Status
-	voicePort  int
-	voiceNode  int
-	voiceProxy string
+	nameHint       string
+	publicGame     bool
+	deleteOld      bool
+	oldVoice       *tunnel.Status
+	voicePort      int
+	voiceNode      int
+	voiceProxy     string
+	nonLocal       bool
+	checkMainPort  func(int) error
+	checkVoicePort func(int) error
 }
 
 func runTunnelMoveTask(ctx context.Context, t *tasks.Task, tun moveTunnelStore, acct movePlatformAcct, timing tunnelMoveTiming, job moveJob) {
@@ -359,22 +389,26 @@ func runTunnelMoveTask(ctx context.Context, t *tasks.Task, tun moveTunnelStore, 
 	if job.mode == "import" {
 		t.Logf("正在从 %s 导入隧道 #%s（本地端口 %d）…", moveProviderTitle(job.provider), job.proxyID, job.localPort)
 		created, err = acct.ImportTunnel(ctx, frpacct.ImportRequest{
-			Provider:  job.provider,
-			ProxyID:   job.proxyID,
-			Purpose:   job.purpose,
-			Bound:     "",
-			LocalPort: job.localPort,
+			Provider:         job.provider,
+			ProxyID:          job.proxyID,
+			Purpose:          job.purpose,
+			Bound:            "",
+			LocalPort:        job.localPort,
+			NonLocal:         job.nonLocal,
+			CheckAllowedPort: job.checkMainPort,
 		})
 	} else {
 		t.Logf("正在 %s 节点 #%d 创建新隧道（本地端口 %d）…", moveProviderTitle(job.provider), job.node, job.localPort)
 		created, err = acct.CreateTunnel(ctx, frpacct.CreateRequest{
-			Provider:   job.provider,
-			Node:       job.node,
-			LocalPort:  job.localPort,
-			Purpose:    job.purpose,
-			Bound:      "",
-			NameHint:   job.nameHint,
-			PublicGame: job.publicGame,
+			Provider:         job.provider,
+			Node:             job.node,
+			LocalPort:        job.localPort,
+			Purpose:          job.purpose,
+			Bound:            "",
+			NameHint:         job.nameHint,
+			PublicGame:       job.publicGame,
+			NonLocal:         job.nonLocal,
+			CheckAllowedPort: job.checkMainPort,
 		})
 	}
 	if err != nil {
@@ -506,22 +540,26 @@ func moveVoiceTunnel(t *tasks.Task, tun moveTunnelStore, acct movePlatformAcct, 
 	if vMode == "import" {
 		t.Logf("正在导入语音隧道 #%s（UDP 端口 %d）…", job.voiceProxy, job.voicePort)
 		created, err = acct.ImportTunnel(context.Background(), frpacct.ImportRequest{
-			Provider:  job.provider,
-			ProxyID:   job.voiceProxy,
-			Purpose:   tunnel.PurposeVoice,
-			Bound:     "",
-			LocalPort: job.voicePort,
+			Provider:         job.provider,
+			ProxyID:          job.voiceProxy,
+			Purpose:          tunnel.PurposeVoice,
+			Bound:            "",
+			LocalPort:        job.voicePort,
+			NonLocal:         job.nonLocal,
+			CheckAllowedPort: job.checkVoicePort,
 		})
 	} else {
 		t.Logf("正在 %s 节点 #%d 创建语音隧道（UDP 端口 %d）…", moveProviderTitle(job.provider), job.voiceNode, job.voicePort)
 		created, err = acct.CreateTunnel(context.Background(), frpacct.CreateRequest{
-			Provider:   job.provider,
-			Node:       job.voiceNode,
-			LocalPort:  job.voicePort,
-			Purpose:    tunnel.PurposeVoice,
-			Bound:      "",
-			NameHint:   job.nameHint,
-			PublicGame: job.publicGame,
+			Provider:         job.provider,
+			Node:             job.voiceNode,
+			LocalPort:        job.voicePort,
+			Purpose:          tunnel.PurposeVoice,
+			Bound:            "",
+			NameHint:         job.nameHint,
+			PublicGame:       job.publicGame,
+			NonLocal:         job.nonLocal,
+			CheckAllowedPort: job.checkVoicePort,
 		})
 	}
 	if err != nil {

@@ -168,7 +168,7 @@ func (c *cat) mcOps() {
 
 	// 只删 MineDeck 装在 runtimes/java-N 的便携运行时。系统里扫描到的 Java 不在这里，也没有路径参数可传。
 	c.reg.Register(&ops.Op{
-		Name: "java.remove", Title: "卸载便携 Java", Level: ops.HumanOnly, LocalOnly: true,
+		Name: "java.remove", Title: "卸载便携 Java", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
 		LocalMsg: "卸载便携 Java 仅支持在本机操作",
 		Desc: "删除 MineDeck 自己下载的某一版便携 Java（runtimes/java-N）。不删除系统里安装的 Java。" +
 			"有服务器还配着它、正在用它启动、或者正在换成它时拒绝。confirm 必须为 true。删到一半会留下「没装完」记号，不会把半截当成已装好。",

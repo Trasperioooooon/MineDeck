@@ -31,7 +31,7 @@ func (c *cat) accountOps() {
 	reg := func(op *ops.Op) {
 		op.Level = ops.HumanOnly
 		if op.Name != "account.status" {
-			op.LocalOnly, op.LocalMsg = true, accountLocalMsg
+			op.LocalOnly, op.AllowRemoteAdmin, op.LocalMsg = true, true, accountLocalMsg
 		}
 		c.reg.Register(op)
 	}
@@ -165,7 +165,7 @@ func (c *cat) accountOps() {
 			"nameHint":      ops.String("隧道名的提示，只取其中的字母和数字，可以不填").Len(0, 64),
 			"publicGame":    ops.Boolean("樱花穿透：公开招人的服务器（只能用公开游戏节点）"),
 		}, "provider", "node", "localPort"),
-		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				Provider   string `json:"provider"`
 				Node       int    `json:"node"`
@@ -178,8 +178,13 @@ func (c *cat) accountOps() {
 			if err != nil {
 				return nil, err
 			}
+			var checkPort func(int) error
+			if !caller.Local {
+				checkPort = c.nonLocalPortChecker(p.Purpose)
+			}
 			st, err := acc.CreateTunnel(ctx, frpacct.CreateRequest{Provider: p.Provider, Node: p.Node, LocalPort: p.LocalPort,
-				Purpose: p.Purpose, Bound: p.Bound, NameHint: p.NameHint, PublicGame: p.PublicGame})
+				Purpose: p.Purpose, Bound: p.Bound, NameHint: p.NameHint, PublicGame: p.PublicGame,
+				NonLocal: !caller.Local, CheckAllowedPort: checkPort})
 			if err != nil {
 				return nil, wrap(err)
 			}
@@ -195,7 +200,7 @@ func (c *cat) accountOps() {
 			"boundInstance": bound,
 			"localPort":     ops.Integer("服务器的端口：给了就核对平台上这条的本地端口和它一样").Range(0, 65535),
 		}, "provider", "proxyId"),
-		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				Provider  string `json:"provider"`
 				ProxyID   string `json:"proxyId"`
@@ -206,8 +211,12 @@ func (c *cat) accountOps() {
 			if err != nil {
 				return nil, err
 			}
+			var checkPort func(int) error
+			if !caller.Local {
+				checkPort = c.nonLocalPortChecker(p.Purpose)
+			}
 			st, err := acc.ImportTunnel(ctx, frpacct.ImportRequest{Provider: p.Provider, ProxyID: p.ProxyID, Purpose: p.Purpose,
-				Bound: p.Bound, LocalPort: p.LocalPort})
+				Bound: p.Bound, LocalPort: p.LocalPort, NonLocal: !caller.Local, CheckAllowedPort: checkPort})
 			if err != nil {
 				return nil, wrap(err)
 			}

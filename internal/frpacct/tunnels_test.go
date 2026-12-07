@@ -448,3 +448,75 @@ func TestDeletePartial(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestNonLocalImportAndCreatePortGuard(t *testing.T) {
+	needDPAPI(t)
+	e := newEnv(t).connected()
+	ctx := context.Background()
+	allow25566 := func(port int) error {
+		if port != 25566 {
+			return errors.New("端口未对应任何已登记实例")
+		}
+		return nil
+	}
+
+	// NonLocal CreateTunnel: 禁止 22、网页端口、未对应实例端口（3306）
+	for _, badPort := range []int{22, 27333, 3306} {
+		if _, err := e.svc.CreateTunnel(ctx, CreateRequest{
+			Provider: OpenFrp, Node: 2, LocalPort: badPort, NonLocal: true, CheckAllowedPort: allow25566,
+		}); codeOf(err) != 403 {
+			t.Errorf("NonLocal CreateTunnel(%d) code=%d (%v), want 403", badPort, codeOf(err), err)
+		}
+	}
+
+	// OpenFrp ImportTunnel: localIp 非 127.0.0.1 / localPort 不在白名单 -> 403
+	e.mu.Lock()
+	e.ofProxies[0]["localIp"] = "192.168.1.50"
+	e.mu.Unlock()
+	if _, err := e.svc.ImportTunnel(ctx, ImportRequest{
+		Provider: OpenFrp, ProxyID: "204518", NonLocal: true, CheckAllowedPort: allow25566,
+	}); codeOf(err) != 403 {
+		t.Fatalf("非 127.0.0.1 localIp 应被拦为 403，实际：%v", err)
+	}
+
+	// OpenFrp 恢复 localIp=127.0.0.1 但端口改为 3306 -> 403
+	e.mu.Lock()
+	e.ofProxies[0]["localIp"] = "127.0.0.1"
+	e.ofProxies[0]["localPort"] = 3306
+	e.mu.Unlock()
+	if _, err := e.svc.ImportTunnel(ctx, ImportRequest{
+		Provider: OpenFrp, ProxyID: "204518", NonLocal: true, CheckAllowedPort: allow25566,
+	}); codeOf(err) != 403 {
+		t.Fatalf("未绑定实例端口 3306 应被拦为 403，实际：%v", err)
+	}
+
+	// NatFrp 特权端口 22 与内网 local_ip -> 403
+	e.mu.Lock()
+	e.nfTunnels[0]["local_port"] = 22
+	e.nfTunnels[0]["local_ip"] = "127.0.0.1"
+	e.mu.Unlock()
+	if _, err := e.svc.ImportTunnel(ctx, ImportRequest{
+		Provider: NatFrp, ProxyID: "778899", NonLocal: true, CheckAllowedPort: allow25566,
+	}); codeOf(err) != 403 {
+		t.Fatalf("NatFrp 特权端口 22 应被拦为 403，实际：%v", err)
+	}
+	e.mu.Lock()
+	e.nfTunnels[0]["local_port"] = 25566
+	e.nfTunnels[0]["local_ip"] = "10.0.0.8"
+	e.mu.Unlock()
+	if _, err := e.svc.ImportTunnel(ctx, ImportRequest{
+		Provider: NatFrp, ProxyID: "778899", NonLocal: true, CheckAllowedPort: allow25566,
+	}); codeOf(err) != 403 {
+		t.Fatalf("NatFrp 内网 local_ip 应被拦为 403，实际：%v", err)
+	}
+
+	// 合规 127.0.0.1 + 25566 成功导入
+	e.mu.Lock()
+	e.ofProxies[0]["localPort"] = 25566
+	e.mu.Unlock()
+	if _, err := e.svc.ImportTunnel(ctx, ImportRequest{
+		Provider: OpenFrp, ProxyID: "204518", NonLocal: true, CheckAllowedPort: allow25566,
+	}); err != nil {
+		t.Fatalf("合规 NonLocal ImportTunnel 失败：%v", err)
+	}
+}

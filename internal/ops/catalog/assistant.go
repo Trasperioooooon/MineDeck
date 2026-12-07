@@ -23,7 +23,14 @@ func NewAssistant(reg *ops.Registry, aiSvc *ai.Service, token string) *assistant
 // protectedFiles MineDeck 自己存放密钥、凭据和敏感配置的文件和文件夹：助手读本机文件（file.read）时不论哪一档都不读，
 // 它们的备份（原名后面接点的）也不读。从各自定义的地方取，挪了位置这里跟着变。
 func protectedFiles() []string {
-	return []string{app.ConfigFile(), app.SecretsFile(), tunnel.ListFile(), mcp.DataDir(app.Base)}
+	return []string{
+		app.ConfigFile(), app.SecretsFile(), tunnel.ListFile(), mcp.DataDir(app.Base),
+		filepath.Join(app.Base, "local.token"),
+		filepath.Join(app.Base, "sessions.json"),
+		filepath.Join(app.Base, "auth-audit.jsonl"),
+		filepath.Join(app.Base, "local.sock"),
+		filepath.Join(app.Base, "secret.key"),
+	}
 }
 
 // NewRedactor 发给 AI 之前的脱敏（设计文档 §5.3、§10.1），应用内助手、游戏内 AI 和 MCP 接口共用：路径里的 Windows 用户名、
