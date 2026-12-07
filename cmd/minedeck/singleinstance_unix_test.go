@@ -129,6 +129,9 @@ func TestSingleInstanceFlockCrossProcessAndCloexec(t *testing.T) {
 	if err := p3.Run(); err != nil {
 		t.Fatalf("子进程 1 退出后（孙进程仍在），O_CLOEXEC 应保证新进程立刻拿到锁: %v (%s)", err, p3Err.String())
 	}
+	if err := syscall.Kill(childPID, 0); err != nil {
+		t.Fatalf("子进程 3 拿锁成功后孙进程 %d 已提前退出，未能确认孙进程全程存活: %v", childPID, err)
+	}
 }
 
 func TestSingleInstanceFlockRejectsInvalidTargets(t *testing.T) {

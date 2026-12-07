@@ -1,6 +1,7 @@
 package procutil
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -31,6 +32,11 @@ func TestMain(m *testing.M) {
 		case <-time.After(15 * time.Second):
 		}
 		os.Exit(0)
+	case "sleep-independent":
+		// 仅回显就绪后独立休眠，不读 os.Stdin，避免父进程被仅杀父进程导致管道写端关闭时读到 EOF 自行退出。
+		_, _ = os.Stdout.WriteString("ready\n")
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
 	case "group-leader":
 		runGroupLeaderHelper()
 	case "pdeath-parent":
@@ -43,8 +49,8 @@ func TestMain(m *testing.M) {
 
 func runGroupLeaderHelper() {
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), helperEnv+"=sleep")
-	in, err := cmd.StdinPipe()
+	cmd.Env = append(os.Environ(), helperEnv+"=sleep-independent")
+	out, err := cmd.StdoutPipe()
 	if err != nil {
 		os.Exit(2)
 	}
@@ -52,12 +58,16 @@ func runGroupLeaderHelper() {
 		os.Exit(3)
 	}
 	defer func() {
-		_ = in.Close()
+		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	}()
+	ready, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil || ready != "ready\n" {
+		os.Exit(4)
+	}
+	_ = out.Close()
 	fmt.Printf("%d %d\n", os.Getpid(), cmd.Process.Pid)
-	time.Sleep(15 * time.Second)
-	_ = cmd.Process.Kill()
+	time.Sleep(30 * time.Second)
 }
 
 func runPdeathParentHelper() {

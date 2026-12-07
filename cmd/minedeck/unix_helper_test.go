@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"os"
@@ -24,8 +25,10 @@ func TestMain(m *testing.M) {
 		runFlockHoldWithChildHelper()
 	case "flock-try":
 		runFlockTryHelper()
-	case "sleep":
-		_, _ = io.ReadAll(os.Stdin)
+	case "sleep-independent":
+		// 仅回显就绪后独立休眠，不读 os.Stdin，避免父进程被强杀后管道写端关闭触发 EOF 自行退出。
+		_, _ = os.Stdout.WriteString("ready\n")
+		time.Sleep(30 * time.Second)
 		os.Exit(0)
 	case "sig-wait":
 		runSigWaitHelper()
@@ -53,8 +56,8 @@ func runFlockHoldWithChildHelper() {
 	defer rel()
 
 	child := exec.Command(os.Args[0])
-	child.Env = append(os.Environ(), cmdHelperEnv+"=sleep")
-	in, err := child.StdinPipe()
+	child.Env = append(os.Environ(), cmdHelperEnv+"=sleep-independent")
+	out, err := child.StdoutPipe()
 	if err != nil {
 		os.Exit(3)
 	}
@@ -62,10 +65,14 @@ func runFlockHoldWithChildHelper() {
 		os.Exit(4)
 	}
 	defer func() {
-		_ = in.Close()
 		_ = child.Process.Kill()
 		_ = child.Wait()
 	}()
+	ready, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil || ready != "ready\n" {
+		os.Exit(5)
+	}
+	_ = out.Close()
 
 	fmt.Printf("locked %d\n", child.Process.Pid)
 	_, _ = io.ReadAll(os.Stdin)
