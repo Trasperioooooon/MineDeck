@@ -283,7 +283,7 @@ func NewManager() (*Manager, error) {
 		if os.IsNotExist(err) {
 			return // 不是实例目录，或者这个文件夹现在不在
 		}
-		key := strings.ToLower(realPath(dir))
+		key := foldPathKey(realPath(dir))
 		if err != nil {
 			if !seen[key] {
 				seen[key] = true
@@ -381,7 +381,7 @@ func (m *Manager) SkippedDuplicates() []SkippedDuplicate {
 	}
 	loaded := make(map[string]bool, len(instDirs))
 	for _, dir := range instDirs {
-		loaded[strings.ToLower(realPath(dir))] = true
+		loaded[foldPathKey(realPath(dir))] = true
 	}
 	out := make([]SkippedDuplicate, 0, len(dups))
 	for _, d := range dups {
@@ -389,7 +389,7 @@ func (m *Manager) SkippedDuplicates() []SkippedDuplicate {
 		if !ok {
 			continue
 		}
-		if loaded[strings.ToLower(realPath(d.Dir))] {
+		if loaded[foldPathKey(realPath(d.Dir))] {
 			continue
 		}
 		s, err := readSettings(d.Dir)
@@ -420,11 +420,11 @@ func (m *Manager) BrokenInstances() []BrokenInstance {
 	}
 	loaded := make(map[string]bool, len(instDirs))
 	for _, dir := range instDirs {
-		loaded[strings.ToLower(realPath(dir))] = true
+		loaded[foldPathKey(realPath(dir))] = true
 	}
 	out := make([]BrokenInstance, 0, len(dirs))
 	for _, dir := range dirs {
-		if loaded[strings.ToLower(realPath(dir))] {
+		if loaded[foldPathKey(realPath(dir))] {
 			continue
 		}
 		_, err := readSettings(dir)
@@ -551,7 +551,7 @@ func (m *Manager) Delete(name string, files bool) error {
 	if dirs := app.InstanceDirs(); len(dirs) > 0 {
 		real := realPath(i.Dir)
 		for _, d := range dirs {
-			if strings.EqualFold(realPath(d), real) {
+			if sameRealPath(realPath(d), real) {
 				registered = append(registered, d)
 			}
 		}
@@ -666,7 +666,7 @@ func removeInstanceDirMarkerLast(dir string) (emptyDirErr error, err error) {
 	}
 	var markers []string
 	for _, e := range ents {
-		if strings.EqualFold(e.Name(), "instance.json") {
+		if sameFileName(e.Name(), "instance.json") {
 			markers = append(markers, e.Name())
 			continue
 		}

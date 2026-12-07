@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -176,7 +177,30 @@ func (m *Manager) freeName(name string) string {
 // 实例名里不能有冒号，不会和名字的占位撞上。
 const dirKeyPrefix = "dir:"
 
-func dirKey(dir string) string { return dirKeyPrefix + strings.ToLower(realPath(dir)) }
+func dirKey(dir string) string { return dirKeyPrefix + foldPathKey(realPath(dir)) }
+
+// foldPathKey 比较或索引两个真实路径用的键：Windows 与 Mac（默认 APFS 不分大小写）折成小写，
+// Linux 区分大小写保留原样，避免 Foo 与 foo 两个不同服务器目录互相误判。
+func foldPathKey(p string) string {
+	if runtime.GOOS == "linux" {
+		return p
+	}
+	return strings.ToLower(p)
+}
+
+func sameRealPath(a, b string) bool {
+	if runtime.GOOS == "linux" {
+		return a == b
+	}
+	return strings.EqualFold(a, b)
+}
+
+func sameFileName(a, b string) bool {
+	if runtime.GOOS == "linux" {
+		return a == b
+	}
+	return strings.EqualFold(a, b)
+}
 
 // AdoptAsync 校验请求并在后台接管，返回任务编号。
 func (m *Manager) AdoptAsync(req AdoptReq) (string, error) {
@@ -326,17 +350,17 @@ func (m *Manager) validateAdopt(req *AdoptReq) (*AdoptScan, error) {
 			return nil, err
 		}
 	}
-	// 键是小写的，这边也按小写比：Windows 的 filepath.Rel 本来不分大小写，Mac 上的要两边一样才认得出
-	lower := strings.ToLower(real)
+	// Windows 与 Mac（默认 APFS 不分大小写）折成小写比；Linux 区分大小写保留原样，Foo 与 foo 不互相撞车
+	keyNorm := foldPathKey(real)
 	for k := range m.creating {
-		if other, ok := strings.CutPrefix(k, dirKeyPrefix); ok && (within(lower, other) || within(other, lower)) {
+		if other, ok := strings.CutPrefix(k, dirKeyPrefix); ok && (within(keyNorm, other) || within(other, keyNorm)) {
 			return nil, fmt.Errorf("这个文件夹（或它的上层、下层）正在新建或接管中，请稍候")
 		}
 	}
 	if destKey != "" && m.creating[destKey] {
 		return nil, fmt.Errorf("另一个服务器正在创建同名目标文件夹，请稍后再试")
 	}
-	sc.key = dirKeyPrefix + lower
+	sc.key = dirKeyPrefix + keyNorm
 	m.creating[req.Name], m.creating[sc.key] = true, true
 	if destKey != "" {
 		sc.destDir, sc.destKey = destDir, destKey

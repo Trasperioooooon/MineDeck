@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -295,7 +296,7 @@ func TestCheckAdoptDir(t *testing.T) {
 
 	// 整个磁盘、结尾带分隔符按本机的写法：Windows 上是 C:\ 和 …\，Mac 上是 / 和 …/
 	sep := string(filepath.Separator)
-	for dir, want := range map[string]string{
+	cases := map[string]string{
 		"":                              "请先选择",
 		"relative\\dir":                 "完整的路径",
 		filepath.Join(user, "nope"):     "找不到这个文件夹",
@@ -305,9 +306,16 @@ func TestCheckAdoptDir(t *testing.T) {
 		app.ServersDir:                  "总文件夹",
 		filepath.Join(app.CacheDir, "vanilla", "1.21.1"): "MineDeck 自己用的",
 		mine:                         "已经在列表里了，就是「mine」",
-		strings.ToUpper(mine):        "已经在列表里了",
 		filepath.Join(mine, "world"): "在服务器「mine」的文件夹里面",
-	} {
+	}
+	// 不区分大小写的文件系统（Windows、默认 APFS 的 Mac）上全大写的路径仍指向 mine，应当拒绝；
+	// 区分大小写的系统（Linux）上它是另一个独立路径（不存在时按「找不到」拒绝，真存在时可单独接管）。
+	if _, err := os.Stat(strings.ToUpper(mine)); err == nil {
+		cases[strings.ToUpper(mine)] = "已经在列表里了"
+	} else {
+		cases[strings.ToUpper(mine)] = "找不到这个文件夹"
+	}
+	for dir, want := range cases {
 		if _, err := m.checkAdoptDir(dir); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q 应拒绝（%s）：%v", dir, want, err)
 		}
@@ -692,5 +700,77 @@ func TestAdoptRefusesHalfRemovedPortableJava(t *testing.T) {
 	}
 	if _, err := m.Get("接管的服"); err == nil {
 		t.Fatal("被拒的接管不该登记")
+	}
+}
+
+// Linux 区分大小写的文件系统上 Foo 与 foo 是两台完全独立的服务器：接管判重、并发占位、启动加载与删服都不得互相误伤。
+func TestCaseSensitiveInstanceDirsDistinctOnLinux(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("仅 Linux 按区分大小写区分 Foo 与 foo")
+	}
+	m, user := adoptEnv(t)
+	upper := filepath.Join(user, "Foo")
+	lower := filepath.Join(user, "foo")
+	writeTree(t, upper, map[string]string{
+		"server.jar":    vanilla21,
+		"eula.txt":      "eula=true\n",
+		"instance.json": `{"name":"大写服","core":"vanilla","mc":"1.21.1","javaMajor":21,"launchTarget":"jar:server.jar","adopted":true}`,
+	})
+	if _, err := os.Lstat(lower); err == nil {
+		t.Skip("当前测试卷不区分大小写")
+	}
+	writeTree(t, lower, map[string]string{
+		"server.jar":    vanilla21,
+		"eula.txt":      "eula=true\n",
+		"instance.json": `{"name":"小写服","core":"vanilla","mc":"1.21.1","javaMajor":21,"launchTarget":"jar:server.jar","adopted":true}`,
+	})
+
+	// 1. validateAdopt 并发占位（dirKey）不碰撞
+	reqU := AdoptReq{Dir: upper, Name: "大写服", Core: mcsrc.CoreVanilla, MC: "1.21.1", LaunchTarget: "jar:server.jar"}
+	reqL := AdoptReq{Dir: lower, Name: "小写服", Core: mcsrc.CoreVanilla, MC: "1.21.1", LaunchTarget: "jar:server.jar"}
+	scU, err := m.validateAdopt(&reqU)
+	if err != nil {
+		t.Fatalf("validateAdopt(Foo) 失败：%v", err)
+	}
+	defer m.releaseCreating(reqU.Name)
+	defer m.releaseCreating(scU.key)
+	scL, err := m.validateAdopt(&reqL)
+	if err != nil {
+		t.Fatalf("validateAdopt(foo) 不该与 Foo 冲突：%v", err)
+	}
+	m.releaseCreating(reqL.Name)
+	m.releaseCreating(scL.key)
+	m.releaseCreating(reqU.Name)
+	m.releaseCreating(scU.key)
+
+	// 2. 启动加载两台同时存在，不互相顶掉或串目录；checkAdoptDir 对各自与已登记的判重互不误伤
+	app.RememberInstanceDir(upper)
+	app.RememberInstanceDir(lower)
+	m2, err := NewManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m2.ShutdownAll(0) })
+	gotU, err := m2.Get("大写服")
+	if err != nil || gotU.Dir != upper {
+		t.Fatalf("大写服加载失败或目录串了：err=%v inst=%+v", err, gotU)
+	}
+	gotL, err := m2.Get("小写服")
+	if err != nil || gotL.Dir != lower {
+		t.Fatalf("小写服加载失败或目录串了：err=%v inst=%+v", err, gotL)
+	}
+
+	// 3. 删掉 Foo（连文件一起删）绝不能误删 foo 或取消 foo 的登记
+	if err := m2.Delete("大写服", true); err != nil {
+		t.Fatalf("删除大写服失败：%v", err)
+	}
+	if _, err := os.Stat(upper); !os.IsNotExist(err) {
+		t.Fatalf("大写服目录应已删除：%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(lower, "instance.json")); err != nil {
+		t.Fatalf("小写服不应受删服影响：%v", err)
+	}
+	if got := app.InstanceDirs(); !slices.Equal(got, []string{lower}) {
+		t.Fatalf("删除大写服后小写服的单独登记必须保留：%v", got)
 	}
 }
