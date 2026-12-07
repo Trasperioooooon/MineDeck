@@ -77,8 +77,187 @@ done
 [ "$(id -u)" -eq 0 ] || die "请使用 root 或 sudo 运行此脚本"
 command -v systemctl >/dev/null 2>&1 || die "未检测到 systemd（systemctl），当前系统暂不支持此服务安装脚本"
 
+stop_service_if_running() {
+  local active_line active_state
+  active_line="$(systemctl show -p ActiveState "$SERVICE_NAME" 2>/dev/null || true)"
+  active_state="${active_line#ActiveState=}"
+  case "$active_state" in
+    ""|inactive|failed)
+      return 0
+      ;;
+    *)
+      echo "正在停止运行中的 ${SERVICE_NAME}..."
+      systemctl stop "$SERVICE_NAME"
+      ;;
+  esac
+}
+
+check_data_paths_not_symlinks() {
+  [ ! -L "$DATA_DIR" ] || die "安全检查失败: ${DATA_DIR} 不能是符号链接"
+  if [ -e "$DATA_DIR" ] && [ ! -d "$DATA_DIR" ]; then
+    die "安全检查失败: ${DATA_DIR} 已存在但不是目录"
+  fi
+  [ ! -L "$BIN_DIR" ] || die "安全检查失败: ${BIN_DIR} 不能是符号链接"
+  if [ -e "$BIN_DIR" ] && [ ! -d "$BIN_DIR" ]; then
+    die "安全检查失败: ${BIN_DIR} 已存在但不是目录"
+  fi
+  [ ! -L "$WRITABLE_BIN" ] || die "安全检查失败: ${WRITABLE_BIN} 不能是符号链接"
+  if [ -e "$WRITABLE_BIN" ] && [ ! -f "$WRITABLE_BIN" ]; then
+    die "安全检查失败: ${WRITABLE_BIN} 已存在但不是普通文件"
+  fi
+}
+
+ensure_data_dir_safe() {
+  [ ! -L "$DATA_DIR" ] || die "安全检查失败: ${DATA_DIR} 不能是符号链接"
+  if [ -e "$DATA_DIR" ]; then
+    [ -d "$DATA_DIR" ] || die "安全检查失败: ${DATA_DIR} 已存在但不是目录"
+  else
+    mkdir -p "$(dirname "$DATA_DIR")"
+    mkdir -m 0750 "$DATA_DIR"
+  fi
+  [ ! -L "$DATA_DIR" ] && [ -d "$DATA_DIR" ] || die "安全检查失败: ${DATA_DIR} 状态异常"
+  chown -h "${SERVICE_USER}:${SERVICE_GROUP}" "$DATA_DIR"
+  chmod 0750 "$DATA_DIR"
+}
+
+run_as_service_user() {
+  local script="$1"
+  shift
+  if command -v runuser >/dev/null 2>&1; then
+    if getent group "$SERVICE_GROUP" >/dev/null 2>&1; then
+      (cd / && runuser -u "$SERVICE_USER" -g "$SERVICE_GROUP" -- /bin/sh -eu -c "$script" minedeck-install "$@")
+    else
+      (cd / && runuser -u "$SERVICE_USER" -- /bin/sh -eu -c "$script" minedeck-install "$@")
+    fi
+  elif command -v su >/dev/null 2>&1; then
+    local qscript qargs arg escaped
+    qscript="$(printf '%s' "$script" | sed "s/'/'\\\\''/g")"
+    qargs=""
+    for arg in "$@"; do
+      escaped="$(printf '%s' "$arg" | sed "s/'/'\\\\''/g")"
+      qargs="${qargs} '${escaped}'"
+    done
+    (cd / && su -s /bin/sh "$SERVICE_USER" -c "exec /bin/sh -eu -c '${qscript}' minedeck-install${qargs}")
+  else
+    die "缺少 runuser 或 su 命令，无法降权至 ${SERVICE_USER} 执行目录操作"
+  fi
+}
+
+install_writable_bin_as_service_user() {
+  local src_bin="$1"
+  check_data_paths_not_symlinks
+  run_as_service_user '
+    set -eu
+    umask 027
+    data_dir="$1"
+    bin_dir="$2"
+    target_bin="$3"
+
+    if [ -L "$data_dir" ] || [ ! -d "$data_dir" ]; then
+      echo "错误: 安全检查失败: ${data_dir} 不是合法目录" >&2
+      exit 1
+    fi
+    if [ -L "$bin_dir" ]; then
+      echo "错误: 安全检查失败: ${bin_dir} 不能是符号链接" >&2
+      exit 1
+    fi
+    if [ -e "$bin_dir" ] && [ ! -d "$bin_dir" ]; then
+      echo "错误: 安全检查失败: ${bin_dir} 已存在但不是目录" >&2
+      exit 1
+    fi
+    if [ ! -e "$bin_dir" ]; then
+      mkdir -m 0750 -- "$bin_dir"
+    else
+      chmod 0750 -- "$bin_dir"
+    fi
+    if [ -L "$bin_dir" ] || [ ! -d "$bin_dir" ]; then
+      echo "错误: 安全检查失败: ${bin_dir} 状态异常" >&2
+      exit 1
+    fi
+    if [ -L "$target_bin" ]; then
+      echo "错误: 安全检查失败: ${target_bin} 不能是符号链接" >&2
+      exit 1
+    fi
+    if [ -e "$target_bin" ] && [ ! -f "$target_bin" ]; then
+      echo "错误: 安全检查失败: ${target_bin} 已存在但不是普通文件" >&2
+      exit 1
+    fi
+
+    tmp_bin="$(mktemp "${target_bin}.tmp.XXXXXX")"
+    cleanup_tmp() {
+      if [ -n "${tmp_bin:-}" ]; then
+        rm -f -- "$tmp_bin"
+      fi
+    }
+    trap cleanup_tmp EXIT
+    cat > "$tmp_bin"
+    if [ ! -s "$tmp_bin" ]; then
+      echo "错误: 写入临时程序文件失败（内容为空）" >&2
+      exit 1
+    fi
+    chmod 0750 -- "$tmp_bin"
+    if [ -L "$target_bin" ]; then
+      echo "错误: 安全检查失败: ${target_bin} 不能是符号链接" >&2
+      exit 1
+    fi
+    mv -f -- "$tmp_bin" "$target_bin"
+    tmp_bin=""
+    trap - EXIT
+  ' "$DATA_DIR" "$BIN_DIR" "$WRITABLE_BIN" < "$src_bin"
+}
+
+remove_writable_bin_as_service_user() {
+  check_data_paths_not_symlinks
+  if [ ! -e "$BIN_DIR" ] && [ ! -L "$BIN_DIR" ]; then
+    return 0
+  fi
+  if ! getent passwd "$SERVICE_USER" >/dev/null 2>&1; then
+    die "系统用户 ${SERVICE_USER} 不存在，拒绝以 root 清理 ${BIN_DIR}，请手动检查后处理"
+  fi
+  run_as_service_user '
+    set -eu
+    data_dir="$1"
+    bin_dir="$2"
+    target_bin="$3"
+
+    if [ -L "$data_dir" ] || [ ! -d "$data_dir" ]; then
+      echo "错误: 安全检查失败: ${data_dir} 不是合法目录" >&2
+      exit 1
+    fi
+    if [ -L "$bin_dir" ]; then
+      echo "错误: 安全检查失败: ${bin_dir} 不能是符号链接" >&2
+      exit 1
+    fi
+    if [ ! -e "$bin_dir" ]; then
+      exit 0
+    fi
+    if [ ! -d "$bin_dir" ]; then
+      echo "错误: 安全检查失败: ${bin_dir} 已存在但不是目录" >&2
+      exit 1
+    fi
+    if [ -L "$target_bin" ]; then
+      echo "错误: 安全检查失败: ${target_bin} 不能是符号链接" >&2
+      exit 1
+    fi
+    if [ -e "$target_bin" ]; then
+      if [ ! -f "$target_bin" ]; then
+        echo "错误: 安全检查失败: ${target_bin} 已存在但不是普通文件" >&2
+        exit 1
+      fi
+      rm -f -- "$target_bin"
+    fi
+    if [ ! -L "$bin_dir" ] && [ -d "$bin_dir" ]; then
+      rmdir -- "$bin_dir" 2>/dev/null || true
+    fi
+  ' "$DATA_DIR" "$BIN_DIR" "$WRITABLE_BIN" < /dev/null
+}
+
 if [ "$MODE" = "uninstall" ]; then
-  echo "正在停止并移除 MineDeck 系统服务..."
+  echo "正在停止并校验 MineDeck 系统服务与程序路径..."
+  stop_service_if_running
+  remove_writable_bin_as_service_user
+
+  echo "正在移除 MineDeck 系统服务..."
   if systemctl list-unit-files "$SERVICE_NAME" >/dev/null 2>&1; then
     systemctl disable --now "$SERVICE_NAME" >/dev/null 2>&1 || true
   fi
@@ -87,8 +266,7 @@ if [ "$MODE" = "uninstall" ]; then
   systemctl reset-failed "$SERVICE_NAME" >/dev/null 2>&1 || true
 
   # 只删除程序二进制与符号链接本身，绝不动 /var/lib/minedeck 下任何用户服务器存档、备份或配置。
-  rm -f "$PUBLIC_BIN" "$WRITABLE_BIN"
-  rmdir "$BIN_DIR" >/dev/null 2>&1 || true
+  rm -f "$PUBLIC_BIN"
 
   echo "MineDeck 服务与程序文件已卸载。"
   echo "已完整保留数据目录 ${DATA_DIR}（服务器存档、备份与配置文件均未删除）。"
@@ -187,9 +365,14 @@ STAGING_DIR=""
 UNIT_TMP=""
 BIN_TMP=""
 cleanup() {
-  rm -f "${UNIT_TMP:-}" "${BIN_TMP:-}"
+  if [ -n "${UNIT_TMP:-}" ]; then
+    rm -f -- "$UNIT_TMP"
+  fi
+  if [ -n "${BIN_TMP:-}" ]; then
+    rm -f -- "$BIN_TMP"
+  fi
   if [ -n "${STAGING_DIR:-}" ] && [ -d "$STAGING_DIR" ]; then
-    rm -rf "$STAGING_DIR"
+    rm -rf -- "$STAGING_DIR"
   fi
 }
 trap cleanup EXIT
@@ -266,35 +449,42 @@ else
 fi
 
 echo "正在准备系统用户与数据目录..."
+stop_service_if_running
+check_data_paths_not_symlinks
 ensure_service_user
-install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 "$DATA_DIR"
+ensure_data_dir_safe
 
 UNIT_TMP="$(mktemp "${UNIT_PATH}.tmp.XXXXXX")"
 tr -d '\r' < "${SRC_DIR}/${SERVICE_NAME}" > "$UNIT_TMP"
 
 if [ "$READONLY_BIN" -eq 1 ]; then
   echo "正在以只读程序模式安装到 ${PUBLIC_BIN}..."
+  remove_writable_bin_as_service_user
+  mkdir -p "$(dirname "$PUBLIC_BIN")"
   if [ -L "$PUBLIC_BIN" ]; then
-    rm -f "$PUBLIC_BIN"
+    rm -f -- "$PUBLIC_BIN"
+  elif [ -d "$PUBLIC_BIN" ]; then
+    die "安全检查失败: ${PUBLIC_BIN} 已存在且为目录"
   fi
   BIN_TMP="$(mktemp "${PUBLIC_BIN}.tmp.XXXXXX")"
   install -o root -g root -m 0755 "${SRC_DIR}/minedeck" "$BIN_TMP"
-  mv -f "$BIN_TMP" "$PUBLIC_BIN"
-  rm -f "$WRITABLE_BIN"
-  rmdir "$BIN_DIR" >/dev/null 2>&1 || true
+  mv -f -- "$BIN_TMP" "$PUBLIC_BIN"
+  BIN_TMP=""
   sed -i "s|^ExecStart=.*|ExecStart=${PUBLIC_BIN} -nogui -datadir ${DATA_DIR}|" "$UNIT_TMP"
 else
   echo "正在安装程序到 ${WRITABLE_BIN} 并创建符号链接 ${PUBLIC_BIN}..."
-  install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 "$BIN_DIR"
-  BIN_TMP="$(mktemp "${WRITABLE_BIN}.tmp.XXXXXX")"
-  install -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 "${SRC_DIR}/minedeck" "$BIN_TMP"
-  mv -f "$BIN_TMP" "$WRITABLE_BIN"
+  install_writable_bin_as_service_user "${SRC_DIR}/minedeck"
+  mkdir -p "$(dirname "$PUBLIC_BIN")"
+  if [ -d "$PUBLIC_BIN" ] && [ ! -L "$PUBLIC_BIN" ]; then
+    die "安全检查失败: ${PUBLIC_BIN} 已存在且为目录"
+  fi
   ln -sfn "$WRITABLE_BIN" "$PUBLIC_BIN"
 fi
 
 chmod 0644 "$UNIT_TMP"
 chown root:root "$UNIT_TMP"
 mv -f "$UNIT_TMP" "$UNIT_PATH"
+UNIT_TMP=""
 
 echo "正在启用并启动 ${SERVICE_NAME}..."
 systemctl daemon-reload
