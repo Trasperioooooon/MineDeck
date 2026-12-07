@@ -20,4 +20,8 @@ func init() {
 			"app.relocate.execute",
 		},
 	})
+	stageLocalOnly = append(stageLocalOnly,
+		"java.check", "java.redownload", "java.download",
+		"ai.readfiles.set", "app.trustedhost.remove", "app.cache.clean", "app.relocate.execute",
+	)
 }

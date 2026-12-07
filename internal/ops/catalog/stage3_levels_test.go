@@ -11,4 +11,8 @@ func init() {
 			"world.launchers.list", "world.launchers.add", "world.launchers.remove",
 		},
 	})
+	stageLocalOnly = append(stageLocalOnly,
+		"instance.import.scan", "instance.import.discard", "instance.import.create",
+		"world.launchers.list", "world.launchers.add", "world.launchers.remove",
+	)
 }

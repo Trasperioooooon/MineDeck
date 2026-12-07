@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,6 +28,12 @@ const (
 	fileReadRejectedText = "用户拒绝了本次读取请求，没有读取该文件。不要反复请求读取同一个文件；如需其中的信息，请改用文字引导用户自行查看或作为附件发送。"
 	fileReadCanceledText = "用户没有处理这张读取文件确认卡片，直接发了新消息，本次读取已取消。"
 )
+
+var testForceLinuxDisableFileRead bool
+
+func fileReadPlatformAllowed() bool {
+	return runtime.GOOS != "linux" && !testForceLinuxDisableFileRead
+}
 
 var fileReadSchema = json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"要读取的本机文本文件完整路径（可使用 <程序目录>、<用户目录>、<用户名> 或 %USERPROFILE% / %APPDATA% / %LOCALAPPDATA% 开头）"},"reason":{"type":"string","description":"说明为什么要读取这个文件（一句话，面向用户，显示在确认卡片上）"}},"required":["path","reason"],"additionalProperties":false}`)
 
@@ -143,6 +150,12 @@ var secretFileNames = map[string]bool{
 	"wand.dat":                               true,
 	"ntds.dit":                               true,
 	"shadow":                                 true,
+	// MineDeck 远程认证与加密密钥敏感文件
+	"local.token":      true,
+	"sessions.json":    true,
+	"auth-audit.jsonl": true,
+	"local.sock":       true,
+	"secret.key":       true,
 	// FTP / SFTP 客户端：FileZilla 的站点管理器和最近连接（密码是 base64，脱敏的规则认不出这种 XML 写法），
 	// WinSCP 存在程序旁边的设置（密码只做了简单混淆）
 	"sitemanager.xml":   true,
@@ -580,6 +593,10 @@ func (s *Service) formatHostFile(hf *hostFile, display string) (string, error) {
 
 // runFileRead 处理 AI 调用的 file_read 工具（仅本机助手会话）。
 func (s *Service) runFileRead(sess *Session, w *Wait, ti *ToolItem, tc ai.ToolCall) {
+	if !fileReadPlatformAllowed() {
+		s.finishFileReadError(sess, w, ti, tc.ID, "Linux 服务端模式下已关闭读取主机其它文件的 file_read 工具")
+		return
+	}
 	var args fileReadArgs
 	if err := json.Unmarshal(tc.Args, &args); err != nil {
 		s.finishFileReadError(sess, w, ti, tc.ID, "参数格式不对，请提供 path 和 reason")
@@ -758,6 +775,9 @@ func (s *Service) readApproved(path, wantReal, decision string) (status, content
 
 // DecideFileRead 处理用户对本机文件读取确认卡片的决定（once / always / reject，仅本机）。
 func (s *Service) DecideFileRead(who ops.Caller, sessID, readID, decision string) (*View, error) {
+	if !fileReadPlatformAllowed() {
+		return nil, ops.Errorf(403, "Linux 服务端模式下已关闭读取主机其它文件")
+	}
 	if !who.Source.Human() || !who.Local {
 		return nil, ops.Errorf(403, "读取本机文件的确认只能在主机上操作")
 	}

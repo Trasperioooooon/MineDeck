@@ -49,6 +49,9 @@ func (c *cat) stage4Ops() {
 			"file": ops.String("备份文件名（.zip）").Len(1, 255),
 		}, "file"),
 		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			if isLinuxHeadless() {
+				return nil, headlessUnsupportedErr("备份另存为")
+			}
 			p, err := bind[struct {
 				Inst string `json:"inst"`
 				File string `json:"file"`

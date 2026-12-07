@@ -177,6 +177,7 @@ func TestLevelsFollowDesign(t *testing.T) {
 		"gameai.set,gameai.whitelist,"+ // 第四阶段：授权名单和命令模板只能在本机改（§3.3）
 		"host.openpath,host.pickdir,instance.adopt,instance.adopt.scan,instance.creating.discard,instance.creating.list,instance.import.pending,instance.import.pending.resolve,instance.opendir,java.add,java.remove"+
 		",music.sources,music.start,music.system.confirm"+ // 第五阶段
+		",toolbox.serverpack.import,toolbox.serverpack.save,toolbox.serverpack.trust"+
 		",world.import.scanpath", ",") // 地图导入：读本机文件夹
 	wantLocal = append(wantLocal, stageLocalOnly...)
 	slices.Sort(wantLocal)

@@ -215,6 +215,7 @@ type nfTunnel struct {
 	Name         string     `json:"name"`
 	Type         string     `json:"type"`
 	Node         flexInt    `json:"node"`
+	LocalIP      flexString `json:"local_ip"`
 	LocalPort    flexInt    `json:"local_port"`
 	Remote       flexString `json:"remote"` // 远程信息：端口或绑定的域名
 	Status       flexInt    `json:"status"` // 0 正常、2 封禁
@@ -248,7 +249,7 @@ func (s *Service) nfTunnels(ctx context.Context, c cred, nodes []Node) ([]Platfo
 		n := byID[int(t.Node)]
 		pt := PlatformTunnel{
 			ProxyID: strconv.FormatInt(int64(t.ID), 10), Name: clipText(t.Name, 64), Type: strings.ToLower(t.Type),
-			NodeID: int(t.Node), NodeName: n.Name, LocalPort: int(t.LocalPort), Address: natfrpAddr(n.host, string(t.Remote)),
+			NodeID: int(t.Node), NodeName: n.Name, LocalIP: clipText(strings.TrimSpace(string(t.LocalIP)), 64), LocalPort: int(t.LocalPort), Address: natfrpAddr(n.host, string(t.Remote)),
 		}
 		if t.Status == 2 {
 			pt.Banned = platformSays(string(t.StatusReason), s.secretsOf(c)...)
