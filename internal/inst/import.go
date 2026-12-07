@@ -563,10 +563,19 @@ func (s *overrideSink) write(rel string, r io.Reader) error {
 }
 
 // resolveCaseTarget 在 Linux 下沿 root 内已有真实目录查找只差大小写的同路径条目：
-// 找到则沿用磁盘上已有的大小写（例如先下载了 config/X.toml、覆盖目录写了 CONFIG/x.toml），绝不跟随链接。
+// 找到则沿用磁盘上已有的大小写（例如先下载了 config/X.toml、覆盖目录写了 CONFIG/x.toml），
+// 绝不跟随根目录、中间目录或末段文件的符号链接/目录联接。
 func resolveCaseTarget(root, rel string) string {
-	segs := strings.Split(path.Clean(filepath.ToSlash(rel)), "/")
-	cur := root
+	cleanRel := path.Clean(filepath.ToSlash(rel))
+	if cleanRel == "" || cleanRel == "." || strings.HasPrefix(cleanRel, "/") || cleanRel == ".." || strings.HasPrefix(cleanRel, "../") {
+		return cleanRel
+	}
+	rootClean := filepath.Clean(root)
+	if st, err := os.Lstat(rootClean); err != nil || !linkmode.IsPlainDirInfo(st) {
+		return cleanRel
+	}
+	segs := strings.Split(cleanRel, "/")
+	cur := rootClean
 	out := make([]string, 0, len(segs))
 	followDisk := true
 	for i, seg := range segs {
@@ -592,12 +601,28 @@ func resolveCaseTarget(root, rel string) string {
 		}
 		matched := ""
 		for _, e := range ents {
-			if strings.EqualFold(e.Name(), seg) {
-				matched = e.Name()
-				if last || linkmode.IsPlainDirEntry(e) {
-					break
-				}
+			if !strings.EqualFold(e.Name(), seg) {
+				continue
 			}
+			next := filepath.Join(cur, e.Name())
+			if !last {
+				if !linkmode.IsPlainDirEntry(e) {
+					continue
+				}
+				if st, err := os.Lstat(next); err != nil || !linkmode.IsPlainDirInfo(st) {
+					continue
+				}
+				matched = e.Name()
+				break
+			}
+			if linkmode.IsLink(e.Type()) {
+				continue
+			}
+			if st, err := os.Lstat(next); err != nil || linkmode.IsLink(st.Mode()) {
+				continue
+			}
+			matched = e.Name()
+			break
 		}
 		if matched == "" {
 			followDisk = false
@@ -605,13 +630,7 @@ func resolveCaseTarget(root, rel string) string {
 			continue
 		}
 		out = append(out, matched)
-		next := filepath.Join(cur, matched)
-		if !last {
-			if st, err := os.Lstat(next); err != nil || !linkmode.IsPlainDirInfo(st) {
-				followDisk = false
-			}
-		}
-		cur = next
+		cur = filepath.Join(cur, matched)
 	}
 	return path.Join(out...)
 }

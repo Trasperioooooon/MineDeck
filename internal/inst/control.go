@@ -64,21 +64,58 @@ func IsControlFile(rel string) bool {
 }
 
 // ScrubControlFiles 把 dir 里的控制文件和控制目录删掉（不存在就算了）。交接包解包之后、收尾之前调：
-// 解包时已经按名字跳过了一遍，这里按磁盘上的实际情况再清一遍——Windows 上由系统自己处理大小写与 8.3 短名别名，
-// 非 Windows（尤其区分大小写的 Linux）额外按目录项大小写无关地清掉 controlRoot 与 controlDirs，
-// 确保大小写不同的控制文件（如 RUN.bat、Instance.JSON）不会落进目录并混入跨平台交接包；
-// 全程校验非符号链接/目录联接，绝不跟随链接删到目录外。只能对刚建出来、还没登记的目录用。
+// 入口先确认 dir 本身是真实目录（绝不跟随链接目录往外删）；Windows 上按控制名单直接删（保留系统对大小写与
+// 8.3 短名别名的处理，同时对多段控制目录逐级校验中间父目录非符号链接/目录联接）；非 Windows（含 Linux 与
+// macOS）一律走目录项大小写无关清理，全程校验非符号链接/目录联接，绝不跟随链接删到目录外。只能对刚建出来、
+// 还没登记的目录用。
 func ScrubControlFiles(dir string) {
+	if dir == "" {
+		return
+	}
+	dir = filepath.Clean(dir)
+	st, err := os.Lstat(dir)
+	if err != nil || !linkmode.IsPlainDirInfo(st) {
+		return
+	}
+	if runtime.GOOS == "windows" {
+		scrubControlWindows(dir)
+		return
+	}
+	scrubControlCaseInsensitive(dir)
+}
+
+func scrubControlWindows(dir string) {
 	for name := range controlRoot {
 		_ = os.Remove(filepath.Join(dir, name))
 	}
 	for _, d := range controlDirs {
-		_ = os.RemoveAll(filepath.Join(dir, filepath.FromSlash(d)))
+		segs := strings.Split(strings.TrimSuffix(d, "/"), "/")
+		if len(segs) == 0 {
+			continue
+		}
+		cur := dir
+		plain := true
+		for _, seg := range segs[:len(segs)-1] {
+			cur = filepath.Join(cur, seg)
+			if !linkmode.IsPlainDir(cur) {
+				plain = false
+				break
+			}
+		}
+		if !plain {
+			continue
+		}
+		target := filepath.Join(cur, segs[len(segs)-1])
+		st, err := os.Lstat(target)
+		if err != nil {
+			continue
+		}
+		if linkmode.IsPlainDirInfo(st) {
+			_ = os.RemoveAll(target)
+		} else {
+			_ = os.Remove(target)
+		}
 	}
-	if runtime.GOOS == "windows" {
-		return
-	}
-	scrubControlCaseInsensitive(dir)
 }
 
 func scrubControlCaseInsensitive(dir string) {
@@ -118,10 +155,12 @@ func scrubControlPath(dir string, segs []string) {
 		p := filepath.Join(dir, e.Name())
 		if len(segs) == 1 {
 			if linkmode.IsPlainDirEntry(e) {
-				_ = os.RemoveAll(p)
-			} else {
-				_ = os.Remove(p)
+				if info, err := os.Lstat(p); err == nil && linkmode.IsPlainDirInfo(info) {
+					_ = os.RemoveAll(p)
+					continue
+				}
 			}
+			_ = os.Remove(p)
 			continue
 		}
 		// 中间目录只跟随真实文件夹，绝不穿过符号链接/目录联接往外删
