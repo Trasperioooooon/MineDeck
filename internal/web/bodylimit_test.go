@@ -97,6 +97,7 @@ func TestJSONBodyIsCapped(t *testing.T) {
 
 func TestJSONBodyKeepsNumberPrecisionAndWhitespace(t *testing.T) {
 	r := httptest.NewRequest("POST", "/", strings.NewReader(" {\"n\":9007199254740993} \r\n"))
+	r.Header.Set("Content-Type", "application/json")
 	a, err := bodyArgs(r)()
 	if err != nil || !strings.Contains(string(a), "9007199254740993") {
 		t.Fatalf("合法的单值及整数精度应当保留：%s %v", a, err)

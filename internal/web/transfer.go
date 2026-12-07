@@ -1,10 +1,15 @@
 package web
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,19 +17,98 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/diskguard"
+	"minedeck/internal/inst"
 	"minedeck/internal/ops"
 	"minedeck/internal/transfer"
 )
 
-// transferRoutes 实例交接包（.mdpack）的三个 HTTP 适配：导出、上传 + 摘要、导入。
+// transferRoutes 实例交接包（.mdpack）的 HTTP 适配：导出、流式下载、上传 + 摘要、导入。
 // 上传路径和整合包导入（/api/import/modpack）对称：multipart 里的 file 存进缓存目录的独立子目录，
 // 再把缓存路径交给操作层——操作层只认这个子目录。
 func (s *Server) transferRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/instances/{name}/transfer/export", s.handleTransferExport)
+	mux.HandleFunc("GET /api/transfer/download/{taskId}", s.handleTransferDownload)
 	mux.HandleFunc("POST /api/transfer/upload", s.handleTransferUpload)
 	mux.HandleFunc("POST /api/transfer/import", func(w http.ResponseWriter, r *http.Request) {
 		s.do(w, r, "instance.transfer.import", bodyArgs(r))
 	})
+}
+
+func (s *Server) handleTransferDownload(w http.ResponseWriter, r *http.Request) {
+	c := callerOfStream(r)
+	if c.Source.AI() || c.Source == ops.SrcMCP {
+		writeErr(w, http.StatusForbidden, errors.New("交接包可能包含敏感凭据，禁止由 AI 调用下载"))
+		return
+	}
+	if err := s.ops.Check(c, "instance.transfer.export"); err != nil {
+		writeErr(w, ops.CodeOf(err), err)
+		return
+	}
+	taskID := strings.TrimSpace(r.PathValue("taskId"))
+	if taskID == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("缺少任务编号"))
+		return
+	}
+	transferDir := filepath.Join(app.CacheDir, "transfer")
+	sweepUploads(transferDir)
+
+	tk := s.mgr.Tasks.Get(taskID)
+	if tk == nil {
+		writeErr(w, http.StatusNotFound, errors.New("找不到该交接包导出任务，可能已随重启清除"))
+		return
+	}
+	snap := tk.Snapshot()
+	if snap.Kind != "transfer-out" {
+		writeErr(w, http.StatusBadRequest, errors.New("指定任务不是交接包导出"))
+		return
+	}
+	if !snap.Ended || snap.Err != "" || snap.Cancelled || strings.TrimSpace(snap.Result) == "" {
+		writeErr(w, http.StatusConflict, errors.New("交接包尚未导出完成或已失败"))
+		return
+	}
+	if !strings.EqualFold(filepath.Ext(snap.Result), ".mdpack") {
+		writeErr(w, http.StatusForbidden, errors.New("仅允许下载受控缓存目录内的 .mdpack 交接包"))
+		return
+	}
+	f, err := inst.OpenFileInside(snap.Result, transferDir)
+	if err != nil {
+		if errors.Is(err, inst.ErrOutside) {
+			writeErr(w, http.StatusForbidden, errors.New("交接包不在可下载缓存目录中，请在本机保存目录获取"))
+			return
+		}
+		writeErr(w, http.StatusNotFound, errors.New("交接包文件已不存在或已过期清理"))
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		writeErr(w, http.StatusNotFound, errors.New("交接包文件不可读取"))
+		return
+	}
+
+	dlName := filepath.Base(snap.Result)
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`,
+		asciiFallbackTransferFilename(dlName), url.PathEscape(dlName)))
+	http.ServeContent(w, r, dlName, st.ModTime(), f)
+}
+
+func asciiFallbackTransferFilename(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		if r >= 0x20 && r <= 0x7e && r != '"' && r != '\\' && r != ';' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	s := strings.TrimSpace(b.String())
+	if s == "" || !strings.HasSuffix(strings.ToLower(s), ".mdpack") {
+		return "server.mdpack"
+	}
+	return s
 }
 
 // handleTransferExport 导出交接包。请求体比操作层的参数多一个 mkdir（「新建并导出」，可用性走查 R20）：
@@ -38,10 +122,14 @@ func (s *Server) handleTransferExport(w http.ResponseWriter, r *http.Request) {
 	rec := &statusRecorder{ResponseWriter: w}
 	s.do(rec, r, "instance.transfer.export", func() (ops.Args, error) {
 		defer r.Body.Close()
+		if err := checkJSONContentType(r, false); err != nil {
+			return nil, err
+		}
 		var m map[string]any
 		if err := decodeJSON(limitedBody(r, maxJSONBody), &m); err != nil {
 			return nil, bodyErr(err)
 		}
+		sweepUploads(filepath.Join(app.CacheDir, "transfer"))
 		if m == nil {
 			m = map[string]any{}
 		}
@@ -89,7 +177,7 @@ func (s *Server) handleTransferUpload(w http.ResponseWriter, r *http.Request) {
 		if err := parseUpload(w, r, transferUploadLimit, transferTooLarge); err != nil {
 			return nil, err
 		}
-		file, hdr, err := r.FormFile("file")
+		file, hdr, err := uploadFormFile(r, "file")
 		if err != nil {
 			return nil, fmt.Errorf("缺少交接包文件")
 		}
@@ -144,44 +232,236 @@ const (
 	modpackTooLarge  = "这个整合包超过了 4 GB 的上限，导不进来。"
 )
 
-// parseUpload 解析 multipart 上传。超过 limit 时返回 tooLarge 这句话：请求头里写明了大小的，不等传完就拒掉；
-// 没写或者写小了的，读到上限时拒掉。
+type uploadedFile struct {
+	Filename string
+	Header   textproto.MIMEHeader
+	Size     int64
+	data     []byte
+	tmpPath  string
+}
+
+func (u *uploadedFile) Open() (multipart.File, error) {
+	if u.tmpPath != "" {
+		return os.Open(u.tmpPath)
+	}
+	return memUploadedFile{Reader: bytes.NewReader(u.data)}, nil
+}
+
+type memUploadedFile struct {
+	*bytes.Reader
+}
+
+func (memUploadedFile) Close() error { return nil }
+
+func uploadSpoolDir() string {
+	if app.CacheDir != "" {
+		return filepath.Join(app.CacheDir, "uploads")
+	}
+	return os.TempDir()
+}
+
+func uploadFormFile(r *http.Request, field string) (multipart.File, *uploadedFile, error) {
+	if b := uploadOf(r); b != nil {
+		if files := b.getParsedFiles(); files != nil {
+			if list := files[field]; len(list) > 0 {
+				f, err := list[0].Open()
+				return f, list[0], err
+			}
+			return nil, nil, http.ErrMissingFile
+		}
+	}
+	f, hdr, err := r.FormFile(field)
+	if err != nil {
+		return nil, nil, err
+	}
+	return f, &uploadedFile{Filename: hdr.Filename, Header: hdr.Header, Size: hdr.Size}, nil
+}
+
+func uploadFormFiles(r *http.Request) map[string][]*uploadedFile {
+	if b := uploadOf(r); b != nil {
+		if files := b.getParsedFiles(); files != nil {
+			return files
+		}
+	}
+	if r.MultipartForm == nil {
+		return nil
+	}
+	out := make(map[string][]*uploadedFile, len(r.MultipartForm.File))
+	for k, list := range r.MultipartForm.File {
+		for _, hdr := range list {
+			_ = hdr
+			out[k] = append(out[k], &uploadedFile{Filename: hdr.Filename, Header: hdr.Header, Size: hdr.Size, tmpPath: ""})
+		}
+	}
+	return out
+}
+
+// parseUpload 解析 multipart 上传，大文件分片直接落盘到 <CacheDir>/uploads/（绝不写入内存盘 /tmp）。
 func parseUpload(w http.ResponseWriter, r *http.Request, limit int64, tooLarge string) (err error) {
+	spoolDir := uploadSpoolDir()
 	defer func() {
 		var space *diskguard.NoSpace
 		if errors.As(err, &space) {
-			err = tempNoSpaceError(space)
+			err = tempNoSpaceError(spoolDir, space)
 		}
 		err = uploadError(r, err, tooLarge)
 	}()
-	// 请求体比文件本身多出 multipart 的分隔线和别的表单项。界面是按文件大小拦的，这里留 1 MiB 余量，
-	// 免得一个刚好卡在上限以内的文件，界面放行、传完了又被这里拒掉。
 	limit += 1 << 20
 	if r.ContentLength > limit {
 		return ops.Errorf(http.StatusRequestEntityTooLarge, "%s", tooLarge)
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
-	// 请求体总长在 multipartMemory 以内时，ParseMultipartForm 整段留在内存、不写系统临时目录，
-	// 不查临时盘余量（免得临时盘偏紧时连小文件也传不进来）；长度未知（-1）或超出时仍按临时盘查。
-	// 只查余量，不占那个盘的独占名额：请求体是按对方的网速进来的，占着名额会让同盘的其他写盘操作等它传完，
-	// 自己排队等名额的时间又会被算成「上传没有进展」
-	if r.ContentLength < 0 || r.ContentLength > multipartMemory {
-		lease, err := diskguard.Acquire(r.Context(), os.TempDir(), diskguard.Options{Shared: true, Need: max(r.ContentLength, 0), Query: uploadDiskFree})
-		if err != nil {
-			return err
+
+	var lease *diskguard.Lease
+	needSpoolCheck := r.ContentLength < 0 || r.ContentLength > multipartMemory
+	if needSpoolCheck {
+		if merr := os.MkdirAll(spoolDir, 0o750); merr != nil {
+			return fmt.Errorf("准备上传暂存目录失败: %w", merr)
 		}
+		l, lerr := diskguard.Acquire(r.Context(), spoolDir, diskguard.Options{Shared: true, Need: max(r.ContentLength, 0), Query: uploadDiskFree})
+		if lerr != nil {
+			return lerr
+		}
+		lease = l
 		defer lease.Close()
 		r.Body = &readerCloser{Reader: lease.Reader(r.Body), Closer: r.Body}
 	}
-	if err := r.ParseMultipartForm(multipartMemory); err != nil {
-		var big *http.MaxBytesError
-		if errors.As(err, &big) || strings.Contains(err.Error(), "request body too large") {
-			return ops.Errorf(http.StatusRequestEntityTooLarge, "%s", tooLarge)
-		}
-		return fmt.Errorf("上传解析失败: %w", err)
+
+	mr, merr := r.MultipartReader()
+	if merr != nil {
+		return fmt.Errorf("上传解析失败: %w", merr)
 	}
-	// multipart 的结束边界后还可能有请求尾部；在同一限长 reader 上读完，
-	// 让 HTTP 能感知客户端断开，再撤销网络空闲期限，进入本机复制阶段。
+
+	formValues := make(url.Values)
+	filesMap := make(map[string][]*uploadedFile)
+	remFieldMem := multipartMemory + (10 << 20)
+	remFileMem := multipartMemory
+	spoolCleaned := false
+
+	for {
+		part, perr := mr.NextPart()
+		if errors.Is(perr, io.EOF) {
+			break
+		}
+		if perr != nil {
+			var big *http.MaxBytesError
+			if errors.As(perr, &big) || strings.Contains(perr.Error(), "request body too large") {
+				return ops.Errorf(http.StatusRequestEntityTooLarge, "%s", tooLarge)
+			}
+			return fmt.Errorf("上传解析失败: %w", perr)
+		}
+
+		name := part.FormName()
+		if name == "" {
+			_ = part.Close()
+			continue
+		}
+		if part.FileName() == "" {
+			var buf bytes.Buffer
+			n, rerr := io.CopyN(&buf, part, remFieldMem+1)
+			_ = part.Close()
+			if rerr != nil && !errors.Is(rerr, io.EOF) {
+				var big *http.MaxBytesError
+				if errors.As(rerr, &big) || strings.Contains(rerr.Error(), "request body too large") {
+					return ops.Errorf(http.StatusRequestEntityTooLarge, "%s", tooLarge)
+				}
+				return fmt.Errorf("上传解析失败: %w", rerr)
+			}
+			remFieldMem -= n
+			if remFieldMem < 0 {
+				return fmt.Errorf("上传附带表单字段过多")
+			}
+			formValues.Add(name, buf.String())
+			continue
+		}
+
+		// 文件段：先尝读入内存预算；超出 multipartMemory 则流式落到 <CacheDir>/uploads/ 临时文件
+		var headBuf bytes.Buffer
+		limitMem := max(remFileMem, 0)
+		_, rerr := io.CopyN(&headBuf, part, limitMem+1)
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			_ = part.Close()
+			var big *http.MaxBytesError
+			if errors.As(rerr, &big) || strings.Contains(rerr.Error(), "request body too large") {
+				return ops.Errorf(http.StatusRequestEntityTooLarge, "%s", tooLarge)
+			}
+			return fmt.Errorf("上传解析失败: %w", rerr)
+		}
+		if int64(headBuf.Len()) <= limitMem {
+			_ = part.Close()
+			b := headBuf.Bytes()
+			remFileMem -= int64(len(b))
+			filesMap[name] = append(filesMap[name], &uploadedFile{
+				Filename: part.FileName(),
+				Header:   part.Header,
+				Size:     int64(len(b)),
+				data:     b,
+			})
+			continue
+		}
+
+		// 超出内存预算：落盘到 <CacheDir>/uploads/
+		if lease == nil {
+			l, lerr := diskguard.Acquire(r.Context(), spoolDir, diskguard.Options{Shared: true, Need: max(r.ContentLength, 0), Query: uploadDiskFree})
+			if lerr != nil {
+				_ = part.Close()
+				return lerr
+			}
+			lease = l
+			defer lease.Close()
+		}
+		if err := os.MkdirAll(spoolDir, 0o750); err != nil {
+			_ = part.Close()
+			return fmt.Errorf("准备上传暂存目录失败: %w", err)
+		}
+		if !spoolCleaned {
+			sweepUploads(spoolDir)
+			spoolCleaned = true
+		}
+		tmpF, cerr := os.CreateTemp(spoolDir, ".upload-*")
+		if cerr != nil {
+			_ = part.Close()
+			return fmt.Errorf("创建上传暂存文件失败: %w", cerr)
+		}
+		tmpPath := tmpF.Name()
+		if ub := uploadOf(r); ub != nil {
+			ub.addSpoolPath(tmpPath)
+		}
+		n1, werr := tmpF.Write(headBuf.Bytes())
+		var n2 int64
+		if werr == nil {
+			n2, werr = io.Copy(lease.Writer(tmpF), part)
+		}
+		_ = part.Close()
+		if cerr2 := tmpF.Close(); werr == nil {
+			werr = cerr2
+		}
+		if werr != nil {
+			_ = os.Remove(tmpPath)
+			var big *http.MaxBytesError
+			if errors.As(werr, &big) || strings.Contains(werr.Error(), "request body too large") {
+				return ops.Errorf(http.StatusRequestEntityTooLarge, "%s", tooLarge)
+			}
+			var noSpace *diskguard.NoSpace
+			if errors.As(werr, &noSpace) {
+				return werr
+			}
+			return fmt.Errorf("保存上传暂存文件失败: %w", werr)
+		}
+		filesMap[name] = append(filesMap[name], &uploadedFile{
+			Filename: part.FileName(),
+			Header:   part.Header,
+			Size:     int64(n1) + n2,
+			tmpPath:  tmpPath,
+		})
+	}
+
+	r.Form = formValues
+	r.PostForm = formValues
+	if ub := uploadOf(r); ub != nil {
+		ub.setParsedFiles(filesMap)
+	}
+
 	if _, err := io.Copy(io.Discard, r.Body); err != nil {
 		return err
 	}
@@ -193,7 +473,7 @@ func parseUpload(w http.ResponseWriter, r *http.Request, limit int64, tooLarge s
 	return nil
 }
 
-var multipartMemory int64 = 64 << 20 // 测试调小，以实际触发标准库的临时文件落盘。
+var multipartMemory int64 = 64 << 20 // 测试调小，以触发暂存目录落盘。
 var uploadDiskFree = diskguard.Free  // 测试注入查询失败和余量不足，生产使用真实卷查询。
 
 type readerCloser struct {
@@ -201,12 +481,14 @@ type readerCloser struct {
 	io.Closer
 }
 
-func tempNoSpaceError(space *diskguard.NoSpace) error {
-	if vol := filepath.VolumeName(os.TempDir()); vol != "" {
-		return ops.Errorf(http.StatusInsufficientStorage, "系统临时文件夹所在的磁盘（%s）空间不足，请先腾出空间：%v", vol, space)
+func tempNoSpaceError(spoolDir string, space *diskguard.NoSpace) error {
+	if vol := filepath.VolumeName(spoolDir); vol != "" {
+		return ops.Errorf(http.StatusInsufficientStorage, "上传暂存目录（%s，磁盘 %s）空间不足，请先腾出空间：%v", spoolDir, vol, space)
 	}
-	return ops.Errorf(http.StatusInsufficientStorage, "系统临时文件夹所在的磁盘空间不足，请先腾出空间：%v", space)
+	return ops.Errorf(http.StatusInsufficientStorage, "上传暂存目录（%s）所在磁盘空间不足，请先腾出空间：%v", spoolDir, space)
 }
+
+var _ = mime.FormatMediaType
 
 // copyUpload 仅覆盖系统临时文件／内存到缓存的复制，不持锁解析包或启动后续导入。
 // 同样只查余量、不排队：文件已经收完了，这时候再让请求挂着等别的操作，对方只会看到传到头却不结束。

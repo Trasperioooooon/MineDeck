@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,6 +74,39 @@ type uploadBody struct {
 	timer            *time.Timer
 	stopCancel       func() bool
 	expired, stopped bool
+	spoolMu          sync.Mutex
+	spoolPaths       []string
+	parsedFiles      map[string][]*uploadedFile
+}
+
+func (b *uploadBody) addSpoolPath(p string) {
+	b.spoolMu.Lock()
+	b.spoolPaths = append(b.spoolPaths, p)
+	b.spoolMu.Unlock()
+}
+
+func (b *uploadBody) setParsedFiles(m map[string][]*uploadedFile) {
+	b.spoolMu.Lock()
+	b.parsedFiles = m
+	b.spoolMu.Unlock()
+}
+
+func (b *uploadBody) getParsedFiles() map[string][]*uploadedFile {
+	b.spoolMu.Lock()
+	m := b.parsedFiles
+	b.spoolMu.Unlock()
+	return m
+}
+
+func (b *uploadBody) removeSpoolFiles() {
+	b.spoolMu.Lock()
+	paths := append([]string(nil), b.spoolPaths...)
+	b.spoolPaths = nil
+	b.parsedFiles = nil
+	b.spoolMu.Unlock()
+	for _, p := range paths {
+		_ = os.Remove(p)
+	}
 }
 
 type uploadBodyKey struct{}
@@ -98,6 +132,7 @@ func beginUpload(w http.ResponseWriter, r *http.Request) (*http.Request, func())
 		if r.MultipartForm != nil {
 			_ = r.MultipartForm.RemoveAll()
 		}
+		body.removeSpoolFiles()
 	}
 }
 
@@ -112,6 +147,13 @@ func guardUploads(next http.Handler) http.Handler {
 				var cleanup func()
 				r, cleanup = beginUpload(w, r)
 				defer cleanup()
+			case "/api/import/modpack/upload":
+				ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+				if !strings.HasPrefix(ct, "application/json") {
+					var cleanup func()
+					r, cleanup = beginUpload(w, r)
+					defer cleanup()
+				}
 			}
 		}
 		next.ServeHTTP(w, r)

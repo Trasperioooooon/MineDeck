@@ -1,0 +1,645 @@
+package web
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"minedeck/internal/app"
+	"minedeck/internal/atomicfile"
+)
+
+const (
+	sessionsFilename        = "sessions.json"
+	sessionCookieHTTPS      = "__Host-minedeck_session"
+	sessionCookieHTTP       = "amh_session"
+	sessionIdleExpiry       = 7 * 24 * time.Hour
+	sessionAbsoluteExpiry   = 30 * 24 * time.Hour
+	sessionMaxActive        = 20
+	sessionTouchSaveGap     = 5 * time.Minute
+	sessionCurrentPwMaxFail = 5
+)
+
+// SessionRecord 持久化在 sessions.json 中的单设备会话元数据（绝不存原始令牌明文）。
+type SessionRecord struct {
+	ID              string    `json:"id"`
+	TokenHash       string    `json:"tokenHash"` // 32 字节会话令牌的 SHA-256 hex
+	CSRFToken       string    `json:"csrfToken"` // 绑定该会话的 CSRF 令牌
+	CreatedAt       time.Time `json:"createdAt"`
+	LastActiveAt    time.Time `json:"lastActiveAt"`
+	ExpiresAt       time.Time `json:"expiresAt"` // CreatedAt + 30 天绝对上限
+	CreatedIP       string    `json:"createdIp"`
+	LastIP          string    `json:"lastIp"`
+	Device          string    `json:"device"`
+	WeakPassword    bool      `json:"weakPassword,omitempty"`
+	FailedCurrentPw int       `json:"-"` // 内存计次：连续 5 次输错当前密码即吊销
+}
+
+type sessionsDisk struct {
+	Version  int              `json:"version"`
+	Sessions []*SessionRecord `json:"sessions"`
+}
+
+type activeSSE struct {
+	sessionID string
+	local     bool
+	cancel    func()
+}
+
+type sessionManager struct {
+	mu       sync.Mutex
+	nowFn    func() time.Time
+	loadedAt string // 按当前 app.Base 区分已加载的数据目录
+	byHash   map[string]*SessionRecord
+	byID     map[string]*SessionRecord
+	lastSave time.Time
+
+	lastCfgHash   string
+	lastCfgRemote bool
+
+	sseMu   sync.Mutex
+	sseSeq  uint64
+	sseMap  map[uint64]activeSSE
+	sseByID map[string]map[uint64]func()
+}
+
+var sessions = newSessionManager()
+
+func newSessionManager() *sessionManager {
+	return &sessionManager{
+		nowFn:   time.Now,
+		byHash:  make(map[string]*SessionRecord),
+		byID:    make(map[string]*SessionRecord),
+		sseMap:  make(map[uint64]activeSSE),
+		sseByID: make(map[string]map[uint64]func()),
+	}
+}
+
+func (m *sessionManager) now() time.Time {
+	if m.nowFn != nil {
+		return m.nowFn()
+	}
+	return time.Now()
+}
+
+func sessionsFilePath() string {
+	if app.Base == "" {
+		return ""
+	}
+	return filepath.Join(app.DataDir(), sessionsFilename)
+}
+
+func hashSessionToken(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+func newRandomHex(nBytes int) string {
+	b := make([]byte, nBytes)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (m *sessionManager) ensureLoadedLocked() {
+	base := app.Base
+	if m.loadedAt == base {
+		return
+	}
+	m.byHash = make(map[string]*SessionRecord)
+	m.byID = make(map[string]*SessionRecord)
+	m.loadedAt = base
+	m.lastSave = time.Time{}
+	p := sessionsFilePath()
+	if p == "" {
+		return
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	var disk sessionsDisk
+	if json.Unmarshal(b, &disk) != nil {
+		return
+	}
+	now := m.now()
+	for _, rec := range disk.Sessions {
+		if rec == nil || rec.ID == "" || rec.TokenHash == "" {
+			continue
+		}
+		if m.isExpiredLocked(rec, now) {
+			continue
+		}
+		m.byHash[rec.TokenHash] = rec
+		m.byID[rec.ID] = rec
+	}
+}
+
+func (m *sessionManager) isExpiredLocked(rec *SessionRecord, now time.Time) bool {
+	if rec == nil {
+		return true
+	}
+	if now.After(rec.ExpiresAt) {
+		return true
+	}
+	if now.Sub(rec.LastActiveAt) > sessionIdleExpiry {
+		return true
+	}
+	return false
+}
+
+func (m *sessionManager) pruneExpiredLocked(now time.Time) (changed bool, expiredIDs []string) {
+	for id, rec := range m.byID {
+		if m.isExpiredLocked(rec, now) {
+			delete(m.byID, id)
+			delete(m.byHash, rec.TokenHash)
+			expiredIDs = append(expiredIDs, id)
+			changed = true
+		}
+	}
+	return changed, expiredIDs
+}
+
+func (m *sessionManager) persistLocked() {
+	p := sessionsFilePath()
+	if p == "" || !app.StorageReady() {
+		return
+	}
+	if _, err := app.EnsureDataDir(); err != nil {
+		return
+	}
+	list := make([]*SessionRecord, 0, len(m.byID))
+	for _, rec := range m.byID {
+		cp := *rec
+		list = append(list, &cp)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].LastActiveAt.After(list[j].LastActiveAt)
+	})
+	b, _ := json.MarshalIndent(sessionsDisk{Version: 1, Sessions: list}, "", "  ")
+	_ = atomicfile.Write(p, b, 0o600)
+	m.lastSave = m.now()
+}
+
+// Create 生成新设备会话，返回完整会话记录及仅此次下发给 Cookie 的 32 字节原始令牌明文。
+func (m *sessionManager) Create(ip, ua string, weakPw bool) (rec SessionRecord, rawToken string) {
+	rawToken = newRandomHex(32)
+	id := newRandomHex(6) // 12 hex chars
+	csrf := newRandomHex(32)
+	now := m.now().UTC()
+
+	m.mu.Lock()
+	m.ensureLoadedLocked()
+	_, expiredIDs := m.pruneExpiredLocked(now)
+
+	var kicked []string
+	kicked = append(kicked, expiredIDs...)
+	for len(m.byID) >= sessionMaxActive {
+		var oldest *SessionRecord
+		for _, item := range m.byID {
+			if oldest == nil || item.LastActiveAt.Before(oldest.LastActiveAt) {
+				oldest = item
+			}
+		}
+		if oldest == nil {
+			break
+		}
+		delete(m.byID, oldest.ID)
+		delete(m.byHash, oldest.TokenHash)
+		kicked = append(kicked, oldest.ID)
+	}
+
+	r := &SessionRecord{
+		ID:           id,
+		TokenHash:    hashSessionToken(rawToken),
+		CSRFToken:    csrf,
+		CreatedAt:    now,
+		LastActiveAt: now,
+		ExpiresAt:    now.Add(sessionAbsoluteExpiry),
+		CreatedIP:    ip,
+		LastIP:       ip,
+		Device:       deviceFromUA(ua),
+		WeakPassword: weakPw,
+	}
+	m.byID[r.ID] = r
+	m.byHash[r.TokenHash] = r
+	m.persistLocked()
+	cp := *r
+	m.mu.Unlock()
+
+	for _, sid := range kicked {
+		m.closeSSEForSession(sid)
+	}
+	return cp, rawToken
+}
+
+// Authenticate 验证原始会话令牌（仅由服务端比较 SHA-256 摘要），有效则返回副本并节流刷新活跃时间。
+func (m *sessionManager) Authenticate(rawToken, ip string) (*SessionRecord, bool) {
+	if rawToken == "" {
+		return nil, false
+	}
+	h := hashSessionToken(rawToken)
+	now := m.now().UTC()
+
+	m.mu.Lock()
+	m.ensureLoadedLocked()
+	rec := m.byHash[h]
+	if rec == nil || m.isExpiredLocked(rec, now) {
+		var expiredID string
+		if rec != nil {
+			expiredID = rec.ID
+			delete(m.byHash, h)
+			delete(m.byID, rec.ID)
+			m.persistLocked()
+		}
+		m.mu.Unlock()
+		if expiredID != "" {
+			m.closeSSEForSession(expiredID)
+		}
+		return nil, false
+	}
+	rec.LastActiveAt = now
+	if ip != "" {
+		rec.LastIP = ip
+	}
+	if m.lastSave.IsZero() || now.Sub(m.lastSave) >= sessionTouchSaveGap {
+		m.persistLocked()
+	}
+	cp := *rec
+	m.mu.Unlock()
+	return &cp, true
+}
+
+// Revoke 踢出指定 sessionId 并立刻中断该会话的全部活跃 SSE 连接。
+func (m *sessionManager) Revoke(sessionID, actorIP, ua, eventName, detail string) bool {
+	if sessionID == "" {
+		return false
+	}
+	m.mu.Lock()
+	m.ensureLoadedLocked()
+	rec := m.byID[sessionID]
+	if rec == nil {
+		m.mu.Unlock()
+		return false
+	}
+	delete(m.byID, sessionID)
+	delete(m.byHash, rec.TokenHash)
+	m.persistLocked()
+	m.mu.Unlock()
+
+	m.closeSSEForSession(sessionID)
+	if eventName != "" {
+		appendAuthAudit(AuthAuditEvent{
+			Event:     eventName,
+			IP:        actorIP,
+			Device:    deviceFromUA(ua),
+			SessionID: sessionID,
+			Detail:    detail,
+		})
+	}
+	return true
+}
+
+// ClearAll 清空所有设备会话并立即断开全部非本机 SSE 长连接。
+func (m *sessionManager) ClearAll(actorIP, ua, detail string) int {
+	m.mu.Lock()
+	m.ensureLoadedLocked()
+	n := len(m.byID)
+	m.byID = make(map[string]*SessionRecord)
+	m.byHash = make(map[string]*SessionRecord)
+	m.persistLocked()
+	m.mu.Unlock()
+
+	m.closeAllNonLocalSSE()
+	if n > 0 && detail != "" {
+		appendAuthAudit(AuthAuditEvent{
+			Event:  "password_reset",
+			IP:     actorIP,
+			Device: deviceFromUA(ua),
+			Detail: detail,
+		})
+	}
+	return n
+}
+
+// RotateAfterPasswordChange 网页已登录会话修改密码后：踢掉其他所有设备并断开其 SSE，同时为当前会话换发新令牌与新 CSRF 令牌（防会话固定）。
+func (m *sessionManager) RotateAfterPasswordChange(curSessionID, ip, ua string) (rec SessionRecord, rawToken string, ok bool) {
+	now := m.now().UTC()
+	rawToken = newRandomHex(32)
+	newCSRF := newRandomHex(32)
+
+	m.mu.Lock()
+	m.ensureLoadedLocked()
+	cur := m.byID[curSessionID]
+	if cur == nil {
+		m.mu.Unlock()
+		return SessionRecord{}, "", false
+	}
+	var revokedIDs []string
+	for id := range m.byID {
+		if id != curSessionID {
+			revokedIDs = append(revokedIDs, id)
+		}
+	}
+	delete(m.byHash, cur.TokenHash)
+	newRec := &SessionRecord{
+		ID:           cur.ID,
+		TokenHash:    hashSessionToken(rawToken),
+		CSRFToken:    newCSRF,
+		CreatedAt:    now,
+		LastActiveAt: now,
+		ExpiresAt:    now.Add(sessionAbsoluteExpiry),
+		CreatedIP:    ip,
+		LastIP:       ip,
+		Device:       deviceFromUA(ua),
+		WeakPassword: false,
+	}
+	m.byID = map[string]*SessionRecord{newRec.ID: newRec}
+	m.byHash = map[string]*SessionRecord{newRec.TokenHash: newRec}
+	m.persistLocked()
+	cp := *newRec
+	m.mu.Unlock()
+
+	for _, id := range revokedIDs {
+		m.closeSSEForSession(id)
+	}
+	appendAuthAudit(AuthAuditEvent{
+		Event:     "password_reset",
+		IP:        ip,
+		Device:    deviceFromUA(ua),
+		SessionID: newRec.ID,
+		Detail:    "已修改访问密码并下线其他设备",
+	})
+	return cp, rawToken, true
+}
+
+// List 返回当前全部未过期会话副本。
+func (m *sessionManager) List() []SessionRecord {
+	now := m.now().UTC()
+	m.mu.Lock()
+	m.ensureLoadedLocked()
+	changed, expiredIDs := m.pruneExpiredLocked(now)
+	if changed {
+		m.persistLocked()
+	}
+	out := make([]SessionRecord, 0, len(m.byID))
+	for _, rec := range m.byID {
+		out = append(out, *rec)
+	}
+	m.mu.Unlock()
+
+	for _, id := range expiredIDs {
+		m.closeSSEForSession(id)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].LastActiveAt.After(out[j].LastActiveAt)
+	})
+	return out
+}
+
+// VerifyCurrentPassword 校验当前密码；同一 sessionId 连续 5 次输错当场吊销会话、断 SSE 并记审计。
+func (m *sessionManager) VerifyCurrentPassword(sessionID, currentPassword, ip, ua string) error {
+	if sessionID == "" {
+		return errors.New("缺少有效登录会话")
+	}
+	hash := app.GetConfig().AccessPasswordHash
+	if hash == "" {
+		return errors.New("未设置访问密码")
+	}
+	if currentPassword == "" {
+		return m.recordCurrentPwFail(sessionID, ip, ua)
+	}
+	if checkPassword(hash, currentPassword) {
+		m.mu.Lock()
+		if rec := m.byID[sessionID]; rec != nil {
+			rec.FailedCurrentPw = 0
+		}
+		m.mu.Unlock()
+		return nil
+	}
+	return m.recordCurrentPwFail(sessionID, ip, ua)
+}
+
+func (m *sessionManager) recordCurrentPwFail(sessionID, ip, ua string) error {
+	var revokeNow bool
+	m.mu.Lock()
+	m.ensureLoadedLocked()
+	rec := m.byID[sessionID]
+	if rec == nil {
+		m.mu.Unlock()
+		return errors.New("会话已失效，请重新登录")
+	}
+	rec.FailedCurrentPw++
+	if rec.FailedCurrentPw >= sessionMaxCurrentPwFail() {
+		revokeNow = true
+		delete(m.byID, sessionID)
+		delete(m.byHash, rec.TokenHash)
+		m.persistLocked()
+	}
+	m.mu.Unlock()
+
+	if revokeNow {
+		m.closeSSEForSession(sessionID)
+		appendAuthAudit(AuthAuditEvent{
+			Event:     "session_revoked",
+			IP:        ip,
+			Device:    deviceFromUA(ua),
+			SessionID: sessionID,
+			Detail:    "校验当前密码连续失败 5 次，已强制吊销该会话",
+		})
+		return errors.New("当前密码连续验证失败次数过多，会话已强制退出，请重新登录")
+	}
+	appendAuthAudit(AuthAuditEvent{
+		Event:     "login_failed",
+		IP:        ip,
+		Device:    deviceFromUA(ua),
+		SessionID: sessionID,
+		Detail:    "操作前核验当前密码失败",
+	})
+	return errors.New("当前密码错误")
+}
+
+func sessionMaxCurrentPwFail() int { return sessionCurrentPwMaxFail }
+
+// SyncConfig 监听配置开关与密码哈希变动：关闭远程监听或外部修改密码时清会话与断 SSE。
+func (m *sessionManager) SyncConfig(cfg app.Config) {
+	remote := remoteAccessEnabled(cfg)
+	m.mu.Lock()
+	m.ensureLoadedLocked()
+	shouldClear := (m.lastCfgRemote && !remote) || (m.lastCfgHash != "" && cfg.AccessPasswordHash != m.lastCfgHash)
+	m.lastCfgRemote = remote
+	m.lastCfgHash = cfg.AccessPasswordHash
+	if !shouldClear {
+		m.mu.Unlock()
+		return
+	}
+	m.byID = make(map[string]*SessionRecord)
+	m.byHash = make(map[string]*SessionRecord)
+	m.persistLocked()
+	m.mu.Unlock()
+
+	m.closeAllNonLocalSSE()
+}
+
+// NoteHashChangedLocally 记录由网页已登录会话自身完成密码修改，避免下个请求重复全清当前会话。
+func (m *sessionManager) NoteHashChangedLocally(newHash string, remote bool) {
+	m.mu.Lock()
+	m.lastCfgHash = newHash
+	m.lastCfgRemote = remote
+	m.mu.Unlock()
+}
+
+// RegisterSSE 登记活跃 SSE 流取消回调，被踢出/重置密码/token-reset 时可即时关闭。
+func (m *sessionManager) RegisterSSE(sessionID string, isLocal bool, cancel func()) func() {
+	m.sseMu.Lock()
+	m.sseSeq++
+	seq := m.sseSeq
+	m.sseMap[seq] = activeSSE{sessionID: sessionID, local: isLocal, cancel: cancel}
+	if sessionID != "" {
+		sub := m.sseByID[sessionID]
+		if sub == nil {
+			sub = make(map[uint64]func())
+			m.sseByID[sessionID] = sub
+		}
+		sub[seq] = cancel
+	}
+	m.sseMu.Unlock()
+
+	return func() {
+		m.sseMu.Lock()
+		entry, ok := m.sseMap[seq]
+		if ok {
+			delete(m.sseMap, seq)
+			if entry.sessionID != "" {
+				if sub := m.sseByID[entry.sessionID]; sub != nil {
+					delete(sub, seq)
+					if len(sub) == 0 {
+						delete(m.sseByID, entry.sessionID)
+					}
+				}
+			}
+		}
+		m.sseMu.Unlock()
+	}
+}
+
+func (m *sessionManager) closeSSEForSession(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	m.sseMu.Lock()
+	var cancels []func()
+	for _, fn := range m.sseByID[sessionID] {
+		cancels = append(cancels, fn)
+	}
+	m.sseMu.Unlock()
+	for _, fn := range cancels {
+		fn()
+	}
+}
+
+func (m *sessionManager) closeAllNonLocalSSE() {
+	m.sseMu.Lock()
+	var cancels []func()
+	for _, entry := range m.sseMap {
+		if !entry.local {
+			cancels = append(cancels, entry.cancel)
+		}
+	}
+	m.sseMu.Unlock()
+	for _, fn := range cancels {
+		fn()
+	}
+}
+
+func (m *sessionManager) closeAllLocalSSE() {
+	m.sseMu.Lock()
+	var cancels []func()
+	for _, entry := range m.sseMap {
+		if entry.local {
+			cancels = append(cancels, entry.cancel)
+		}
+	}
+	m.sseMu.Unlock()
+	for _, fn := range cancels {
+		fn()
+	}
+}
+
+func remoteAccessEnabled(cfg app.Config) bool {
+	if cfg.AccessPasswordHash == "" {
+		return false
+	}
+	mode := cfg.EffectiveListenMode()
+	return mode != app.ListenModeLocal || len(cfg.TrustedProxies) > 0
+}
+
+// useHostCookieOnly 返回是否必须严格仅使用 __Host-minedeck_session 并忽略 amh_session。
+func useHostCookieOnly(info reqAuthInfo, cfg app.Config) bool {
+	return info.IsHTTPS || info.Mode == app.ListenModePublic || cfg.EffectiveListenMode() == app.ListenModePublic
+}
+
+func readSessionCookie(r *http.Request, info reqAuthInfo, cfg app.Config) string {
+	name := sessionCookieHTTP
+	if useHostCookieOnly(info, cfg) {
+		name = sessionCookieHTTPS
+	}
+	c, err := r.Cookie(name)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(c.Value)
+}
+
+func writeSessionCookie(w http.ResponseWriter, r *http.Request, info reqAuthInfo, rawToken string, expiresAt time.Time) {
+	maxAge := int(sessionIdleExpiry.Seconds())
+	if rem := int(time.Until(expiresAt).Seconds()); rem > 0 && rem < maxAge {
+		maxAge = rem
+	}
+	c := &http.Cookie{
+		Name:     sessionCookieHTTP,
+		Value:    rawToken,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   maxAge,
+	}
+	if info.IsHTTPS {
+		c.Name = sessionCookieHTTPS
+		c.Secure = true
+	}
+	http.SetCookie(w, c)
+}
+
+func clearSessionCookies(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieHTTP,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieHTTPS,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
+}
+
+func checkPassword(hash, password string) bool {
+	// Kept in auth.go if needed, declared in auth.go
+	return verifyAccessPasswordHash(hash, password)
+}

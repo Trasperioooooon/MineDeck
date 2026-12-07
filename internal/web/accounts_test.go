@@ -109,7 +109,18 @@ func TestAccountRoutesLocalOnly(t *testing.T) {
 	if len(cookie) == 0 {
 		t.Fatal("登录没有下发 Cookie")
 	}
-	lan := []reqOpt{fromLAN, noToken, func(r *http.Request) { r.AddCookie(cookie[0]) }}
+	var lr struct {
+		Data struct {
+			CSRFToken string `json:"csrfToken"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(login.Body.Bytes(), &lr)
+	lan := []reqOpt{fromLAN, noToken, func(r *http.Request) {
+		r.AddCookie(cookie[0])
+		if lr.Data.CSRFToken != "" {
+			r.Header.Set("X-CSRF-Token", lr.Data.CSRFToken)
+		}
+	}}
 	rec := e.call(t, "GET", "/api/accounts", "", 200, lan...)
 	if !strings.Contains(rec.Body.String(), `"natfrp":{"state":"none"}`) {
 		t.Fatalf("局域网里看连接状态：%s", rec.Body)

@@ -11,7 +11,7 @@ import (
 // handleInstanceIcon 返回服务器文件夹里的 server-icon.png（补 4）。
 // 仅认普通文件且须过 64×64 PNG 校验，不收任何额外路径参数；不存在、链接或不合格一律回 404。
 func (s *Server) handleInstanceIcon(w http.ResponseWriter, r *http.Request) {
-	if err := s.ops.Check(callerOf(r), "instance.list"); err != nil {
+	if err := s.ops.Check(callerOfStream(r), "instance.list"); err != nil {
 		writeErr(w, ops.CodeOf(err), err)
 		return
 	}

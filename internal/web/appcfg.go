@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"minedeck/internal/app"
@@ -13,7 +14,28 @@ import (
 var OnShutdown func()
 
 func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
-	s.do(w, r, "app.info", nil)
+	info, _ := authInfoOf(r)
+	cfg := app.GetConfig()
+	s.do(w, r, "app.info", nil, func(body map[string]any) {
+		body["platform"] = runtime.GOOS
+		body["headless"] = runtime.GOOS == "linux"
+		body["https"] = info.IsHTTPS
+		body["tlsActive"] = app.RuntimeTLS || info.IsHTTPS
+		body["listenMode"] = app.RuntimeListenMode
+		body["effectiveListenMode"] = cfg.EffectiveListenMode()
+		body["localPort"] = app.RuntimeLocalPort
+		if info.Session != nil {
+			body["authMode"] = "session"
+			body["csrfToken"] = info.Session.CSRFToken
+			body["sessionId"] = info.Session.ID
+			body["weakPassword"] = info.Session.WeakPassword
+		} else {
+			body["authMode"] = "token"
+		}
+		if n := getUnseenAlertCount(); n > 0 {
+			body["unseenAuthAlerts"] = n
+		}
+	})
 }
 
 func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
@@ -21,7 +43,36 @@ func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSetConfig(w http.ResponseWriter, r *http.Request) {
-	s.do(w, r, "app.config.set", bodyArgs(r))
+	info, _ := authInfoOf(r)
+	beforeCfg := app.GetConfig()
+	var rotatedToken string
+	var rotatedCSRF string
+	var rotated bool
+
+	s.do(w, r, "app.config.set", bodyArgs(r), func(body map[string]any) {
+		afterCfg := app.GetConfig()
+		if afterCfg.AccessPasswordHash != beforeCfg.AccessPasswordHash {
+			if info.Session != nil {
+				ipStr := info.ClientIP.Unmap().String()
+				if rec, rawTok, ok := sessions.RotateAfterPasswordChange(info.Session.ID, ipStr, r.UserAgent()); ok {
+					rotatedToken = rawTok
+					rotatedCSRF = rec.CSRFToken
+					rotated = true
+					writeSessionCookie(w, r, info, rotatedToken, rec.ExpiresAt)
+					body["csrfToken"] = rotatedCSRF
+					body["weakPassword"] = false
+				}
+			} else {
+				sessions.ClearAll(info.ClientIP.Unmap().String(), r.UserAgent(), "修改访问密码，现有会话全部下线")
+			}
+			sessions.NoteHashChangedLocally(afterCfg.AccessPasswordHash, remoteAccessEnabled(afterCfg))
+			loginLimiter.Unban("all")
+		} else if remoteAccessEnabled(beforeCfg) && !remoteAccessEnabled(afterCfg) {
+			sessions.ClearAll(info.ClientIP.Unmap().String(), r.UserAgent(), "关闭远程访问，所有会话已下线")
+			sessions.NoteHashChangedLocally(afterCfg.AccessPasswordHash, false)
+		}
+		_ = rotated
+	})
 }
 
 func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {

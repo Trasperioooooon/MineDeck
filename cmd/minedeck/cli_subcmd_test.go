@@ -1,0 +1,232 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/x509"
+	"encoding/pem"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"minedeck/internal/app"
+	"minedeck/internal/web"
+)
+
+func saveCLIEnv(t *testing.T) {
+	t.Helper()
+	oldBase, oldSrv, oldBak, oldCache, oldRt := app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir
+	oldMode, oldLocalPort, oldTLS, oldLoop := app.RuntimeListenMode, app.RuntimeLocalPort, app.RuntimeTLS, app.RuntimeTrustLoopbackProx
+	oldReady := app.StorageReady()
+	oldCfg := app.GetConfig()
+	oldTok := web.Token
+	oldEnv := os.Getenv("MINEDECK_DATA_DIR")
+	t.Cleanup(func() {
+		app.SetStorageReady(false)
+		_, _ = app.UpdateConfig(func(c *app.Config) error {
+			*c = oldCfg
+			return nil
+		})
+		app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir = oldBase, oldSrv, oldBak, oldCache, oldRt
+		app.RuntimeListenMode, app.RuntimeLocalPort, app.RuntimeTLS, app.RuntimeTrustLoopbackProx = oldMode, oldLocalPort, oldTLS, oldLoop
+		app.SetStorageReady(oldReady)
+		app.SetDataDir("")
+		web.Token = oldTok
+		if oldEnv == "" {
+			_ = os.Unsetenv("MINEDECK_DATA_DIR")
+		} else {
+			_ = os.Setenv("MINEDECK_DATA_DIR", oldEnv)
+		}
+	})
+}
+
+func runSubcmdWithIO(t *testing.T, stdinText string, args ...string) (handled bool, code int, stdout string) {
+	t.Helper()
+	rIn, wIn, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.WriteString(wIn, stdinText)
+	_ = wIn.Close()
+
+	rOut, wOut, err := os.Pipe()
+	if err != nil {
+		_ = rIn.Close()
+		t.Fatal(err)
+	}
+
+	oldIn, oldOut := os.Stdin, os.Stdout
+	os.Stdin, os.Stdout = rIn, wOut
+	defer func() {
+		os.Stdin, os.Stdout = oldIn, oldOut
+		_ = rIn.Close()
+		_ = rOut.Close()
+	}()
+
+	handled, code = maybeRunSubcommand(args)
+	_ = wOut.Close()
+	var buf bytes.Buffer
+	_, _ = io.Copy(&buf, rOut)
+	return handled, code, buf.String()
+}
+
+func TestRejectPlainPasswordFlag(t *testing.T) {
+	bad := [][]string{
+		{"--password", "secret"},
+		{"-password=secret"},
+		{"--password=secret"},
+	}
+	for _, args := range bad {
+		if err := rejectPlainPasswordFlag(args); err == nil {
+			t.Errorf("rejectPlainPasswordFlag(%v) = nil, want error", args)
+		}
+	}
+	if err := rejectPlainPasswordFlag([]string{"--password-stdin", "--mode", "local"}); err != nil {
+		t.Fatalf("unexpected error for --password-stdin: %v", err)
+	}
+}
+
+func TestGenerateSelfSignedCertSANsAndPerm(t *testing.T) {
+	dir := t.TempDir()
+	certPath, keyPath, fp, sans, err := generateSelfSignedCert(dir, []string{"panel.example.com:8443", "203.0.113.10"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if certPath == "" || keyPath == "" || !strings.Contains(fp, ":") {
+		t.Fatalf("unexpected result cert=%q key=%q fp=%q sans=%v", certPath, keyPath, fp, sans)
+	}
+	certPEM, err := os.ReadFile(certPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blk, _ := pem.Decode(certPEM)
+	if blk == nil {
+		t.Fatal("failed to decode cert PEM")
+	}
+	cert, err := x509.ParseCertificate(blk.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cert.PublicKey.(*ecdsa.PublicKey); !ok {
+		t.Fatalf("expected ECDSA public key, got %T", cert.PublicKey)
+	}
+	hasDNS := false
+	for _, d := range cert.DNSNames {
+		if d == "panel.example.com" {
+			hasDNS = true
+		}
+	}
+	if !hasDNS {
+		t.Fatalf("DNS SAN missing panel.example.com: %v", cert.DNSNames)
+	}
+	hasIP := false
+	for _, ip := range cert.IPAddresses {
+		if ip.String() == "203.0.113.10" {
+			hasIP = true
+		}
+	}
+	if !hasIP {
+		t.Fatalf("IP SAN missing 203.0.113.10: %v", cert.IPAddresses)
+	}
+	if runtime.GOOS != "windows" {
+		st, err := os.Stat(keyPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm() != 0o600 {
+			t.Fatalf("self-signed key perm=%o, want 0600", st.Mode().Perm())
+		}
+	}
+}
+
+func TestSubcommandsSetupPasswdURLTokenResetTLSRegen(t *testing.T) {
+	saveCLIEnv(t)
+	dir := t.TempDir()
+	strongPw := "Str0ng!Setup#2026"
+
+	// 1. 拒绝明文 --password 参数与弱密码
+	if handled, code, _ := runSubcmdWithIO(t, "", "setup", "--datadir", dir, "--password", strongPw); !handled || code == 0 {
+		t.Fatalf("setup --password should fail cleanly: handled=%v code=%d", handled, code)
+	}
+	if handled, code, _ := runSubcmdWithIO(t, "short123\n", "setup", "--datadir", dir, "--accept-tos", "--password-stdin", "--mode", "local"); !handled || code == 0 {
+		t.Fatalf("setup weak password should fail: handled=%v code=%d", handled, code)
+	}
+
+	// 2. 公网 setup 自动生成 P-256 自签证书、写 0600 config.json 与 local.token
+	handled, code, out := runSubcmdWithIO(t, strongPw+"\n",
+		"setup", "--datadir", dir, "--accept-tos", "--password-stdin",
+		"--mode", "public", "--host", "203.0.113.5", "--port", "8443",
+	)
+	if !handled || code != 0 {
+		t.Fatalf("setup public failed: handled=%v code=%d out=%s", handled, code, out)
+	}
+	if !strings.Contains(out, "SHA-256") {
+		t.Fatalf("setup output missing SHA-256 fingerprint: %s", out)
+	}
+
+	app.SetDataDir(dir)
+	_ = app.Init()
+	cfg := app.GetConfig()
+	if cfg.ListenMode != app.ListenModePublic || cfg.TLSCertFile == "" || cfg.TLSKeyFile == "" {
+		t.Fatalf("unexpected setup config: %+v", cfg)
+	}
+	hasHost8443 := false
+	for _, h := range cfg.AllowedHosts {
+		if h == "203.0.113.5:8443" {
+			hasHost8443 = true
+		}
+	}
+	if !hasHost8443 {
+		t.Fatalf("expected 203.0.113.5:8443 in AllowedHosts: %v", cfg.AllowedHosts)
+	}
+
+	// 3. url 读取持久化令牌并支持 listen.json 回环分口输出
+	handled, code, urlOut := runSubcmdWithIO(t, "", "url", "--datadir", dir)
+	if !handled || code != 0 || !strings.HasPrefix(strings.TrimSpace(urlOut), "https://127.0.0.1:27333/next/#token=") {
+		t.Fatalf("url failed: handled=%v code=%d out=%q", handled, code, urlOut)
+	}
+
+	// 写入模拟运行中 listen.json 带回环分口，检查 url 切换输出到 http://127.0.0.1:27334
+	writeListenRuntime(8443, 27334, true)
+	handled, code, splitOut := runSubcmdWithIO(t, "", "url", "--datadir", dir)
+	if !handled || code != 0 || !strings.HasPrefix(strings.TrimSpace(splitOut), "http://127.0.0.1:27334/next/#token=") {
+		t.Fatalf("url with localPort failed: handled=%v code=%d out=%q", handled, code, splitOut)
+	}
+	removeListenRuntime()
+
+	// 4. token-reset 重置令牌
+	oldTok, err := web.ReadLocalTokenForCLI(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handled, code, _ = runSubcmdWithIO(t, "", "token-reset", "--datadir", dir)
+	if !handled || code != 0 {
+		t.Fatalf("token-reset failed: handled=%v code=%d", handled, code)
+	}
+	newTok, err := web.ReadLocalTokenForCLI(dir)
+	if err != nil || newTok == oldTok || len(newTok) != 64 {
+		t.Fatalf("token did not reset cleanly: old=%q new=%q err=%v", oldTok, newTok, err)
+	}
+
+	// 5. tls-regen 重新签发证书
+	handled, code, regenOut := runSubcmdWithIO(t, "", "tls-regen", "--datadir", dir, "--host", "example.org", "--port", "8443")
+	if !handled || code != 0 || !strings.Contains(regenOut, "SHA-256") {
+		t.Fatalf("tls-regen failed: handled=%v code=%d out=%s", handled, code, regenOut)
+	}
+
+	// 6. passwd 更新密码并清空 sessions.json
+	sessFile := filepath.Join(dir, "data", "sessions.json")
+	_ = os.WriteFile(sessFile, []byte(`{"version":1,"sessions":[{"id":"abc"}]}`), 0o600)
+	nextPw := "An0ther!Str0ngPass"
+	handled, code, _ = runSubcmdWithIO(t, nextPw+"\n", "passwd", "--datadir", dir, "--password-stdin")
+	if !handled || code != 0 {
+		t.Fatalf("passwd failed: handled=%v code=%d", handled, code)
+	}
+	sessBytes, _ := os.ReadFile(sessFile)
+	if strings.Contains(string(sessBytes), "abc") {
+		t.Fatalf("passwd must clear existing sessions.json, got %s", string(sessBytes))
+	}
+}

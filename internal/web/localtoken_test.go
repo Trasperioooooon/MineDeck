@@ -35,7 +35,17 @@ func TestLocalNeedsTokenNotJustLoopback(t *testing.T) {
 	if cookie == nil {
 		t.Fatal("登录后没有发局域网会话 Cookie")
 	}
+	var loginResp struct {
+		Data struct {
+			CSRFToken string `json:"csrfToken"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	withCookie := func(r *http.Request) { r.AddCookie(cookie) }
+	withCookieCSRF := func(r *http.Request) {
+		r.AddCookie(cookie)
+		r.Header.Set("X-CSRF-Token", loginResp.Data.CSRFToken)
+	}
 	wrongToken := func(r *http.Request) { r.Header.Set("X-Token", strings.Repeat("0", len(Token))) }
 	tunnelHost := func(r *http.Request) { r.Host = "frp.example.com:30001" }
 
@@ -59,13 +69,11 @@ func TestLocalNeedsTokenNotJustLoopback(t *testing.T) {
 		opts  []reqOpt
 		local bool
 	}{
-		{"本机 + 只带 Cookie", []reqOpt{noToken, withCookie}, false},
-		{"本机 + Cookie + 界面的请求头", []reqOpt{noToken, withCookie, fromUI}, false},
-		{"本机 + Cookie + 隧道的 Host", []reqOpt{noToken, withCookie, tunnelHost}, false},
-		{"本机 + Cookie + 错的令牌", []reqOpt{withCookie, wrongToken}, false},
+		{"本机 + 只带 Cookie", []reqOpt{noToken, withCookieCSRF}, false},
+		{"本机 + Cookie + 界面的请求头", []reqOpt{noToken, withCookieCSRF, fromUI}, false},
+		{"本机 + Cookie + 错的令牌", []reqOpt{withCookieCSRF, wrongToken}, false},
 		{"本机 + 令牌（请求头）", nil, true},
-		{"本机 + 令牌（请求头）+ Cookie", []reqOpt{withCookie}, true},
-		{"局域网地址 + 令牌", []reqOpt{fromLAN}, false},
+		{"本机 + 令牌（请求头）+ Cookie", []reqOpt{withCookieCSRF}, true},
 	}
 	for _, c := range cases {
 		if got := local(c.opts...); got != c.local {
@@ -79,17 +87,44 @@ func TestLocalNeedsTokenNotJustLoopback(t *testing.T) {
 			t.Errorf("%s：打开文件夹应报「%s」：%s", c.name, msg, body)
 		}
 	}
-
-	// 只带 ?token=（EventSource 设不了请求头，界面的控制台流就这么带）：仍算本机
-	if body := e.call(t, "POST", "/api/openpath?token="+Token, nope, 400, noToken).Body.String(); !strings.Contains(body, "文件夹不存在") {
-		t.Errorf("只带 ?token= 的本机请求应算本机：%s", body)
+	// lan 模式禁止外部未登记域名作为 Host（防 DNS Rebinding）
+	e.call(t, "GET", "/api/app", "", 403, noToken, withCookie, tunnelHost)
+	// 非本机 IP 带本机 X-Token 绝不能通过认证或授予本机身份（直接发裸请求验证不被测试辅助替换）
+	rawReq := httptest.NewRequest("GET", "/api/app", nil)
+	rawReq.Host = "192.168.1.10:27333"
+	rawReq.RemoteAddr = "192.168.1.23:52000"
+	rawReq.Header.Set("X-Token", Token)
+	rawRec := httptest.NewRecorder()
+	e.h.ServeHTTP(rawRec, rawReq)
+	if rawRec.Code != http.StatusUnauthorized {
+		t.Errorf("非本机 IP 仅凭本机 X-Token 应被 401 拒绝，实际 %d: %s", rawRec.Code, rawRec.Body.String())
 	}
-	if body := e.call(t, "POST", "/api/openpath?token=bogus", nope, 403, noToken, withCookie).Body.String(); !strings.Contains(body, "仅支持在本机操作") {
-		t.Errorf("?token= 不对、只靠 Cookie 进来的不算本机：%s", body)
+
+	// 全面废除 ?token=：?token= 不再被认证、也不再赋予 Local
+	e.call(t, "POST", "/api/openpath?token="+Token, nope, 401, noToken)
+	if body := e.call(t, "POST", "/api/openpath?token="+Token, nope, 403, noToken, withCookieCSRF).Body.String(); !strings.Contains(body, "仅支持在本机操作") {
+		t.Errorf("?token= 加 Cookie 也不算本机：%s", body)
 	}
 
-	// 不走操作层、自己看 callerOf 的 SSE：外部 AI 的提案事件流只给本机。只带 Cookie 的本机请求被拒；
-	// 界面的 EventSource 只能用 ?token= 带令牌，这样照样能连上
+	// 直连本机带 X-Token 访问时签发 amh_local_media 辅助 Cookie，专供白名单只读流（含 SSE）使用
+	appRec := e.call(t, "GET", "/api/app", "", 200)
+	var mediaCookie *http.Cookie
+	for _, c := range appRec.Result().Cookies() {
+		if c.Name == localMediaCookieName {
+			mediaCookie = c
+		}
+	}
+	if mediaCookie == nil || !mediaCookie.HttpOnly || mediaCookie.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("直连本机携有效 X-Token 应下发 HttpOnly+SameSite=Lax 的 amh_local_media：%v", mediaCookie)
+	}
+	withMedia := func(r *http.Request) { r.AddCookie(mediaCookie) }
+
+	// amh_local_media 绝不能用于普通 API 或写接口
+	e.call(t, "GET", "/api/app", "", 401, noToken, withMedia)
+	e.call(t, "POST", "/api/openpath", nope, 401, noToken, withMedia)
+
+	// 不走操作层、自己看 callerOfStream 的 SSE：外部 AI 的提案事件流只给本机。
+	// 只带会话 Cookie 仍被拒；?token= 已被废除也回 401；直连本机凭 amh_local_media（且 Sec-Fetch-Site 非跨站）可连通
 	sse := func(path string, opts ...reqOpt) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest("GET", path, nil)
@@ -104,14 +139,22 @@ func TestLocalNeedsTokenNotJustLoopback(t *testing.T) {
 		return rec
 	}
 	if rec := sse("/api/mcp/events", withCookie, fromUI); rec.Code != 403 || !strings.Contains(rec.Body.String(), "只能在运行 MineDeck 的那台电脑上处理") {
-		t.Errorf("只带 Cookie 的本机请求不该连上 MCP 提案事件流：HTTP %d %s", rec.Code, rec.Body)
+		t.Errorf("只带会话 Cookie 的本机请求不该连上 MCP 提案事件流：HTTP %d %s", rec.Code, rec.Body)
 	}
-	if rec := sse("/api/mcp/events?token="+Token, withCookie); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"type":"pending"`) {
-		t.Errorf("带 ?token= 的本机 EventSource 应能连上 MCP 提案事件流：HTTP %d %s", rec.Code, rec.Body)
+	if rec := sse("/api/mcp/events?token=" + Token); rec.Code != 401 {
+		t.Errorf("?token= 已被废除，仅带 ?token= 的 SSE 应回 401：HTTP %d %s", rec.Code, rec.Body)
+	}
+	if rec := sse("/api/mcp/events", withMedia, fromUI); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"type":"pending"`) {
+		t.Errorf("带 amh_local_media 的本机 EventSource 应能连上 MCP 提案事件流：HTTP %d %s", rec.Code, rec.Body)
+	}
+	for _, badSite := range []string{"cross-site", "same-site"} {
+		if rec := sse("/api/mcp/events", withMedia, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", badSite) }); rec.Code != 403 {
+			t.Errorf("Sec-Fetch-Site=%s 跨站请求 MCP SSE 应被 403 拒绝：HTTP %d", badSite, rec.Code)
+		}
 	}
 
-	// 只带 Cookie 的本机请求照样能用局域网能用的接口，操作记录里记作局域网，不记成「本机」
-	e.call(t, "PUT", "/api/config", `{"backupKeep":7}`, 200, noToken, withCookie, fromUI)
+	// 凭会话 Cookie + X-CSRF-Token 的本机请求照样能用局域网接口，操作记录记作局域网
+	e.call(t, "PUT", "/api/config", `{"backupKeep":7}`, 200, noToken, withCookieCSRF, fromUI)
 	var logs struct {
 		Data []struct {
 			Op    string `json:"op"`

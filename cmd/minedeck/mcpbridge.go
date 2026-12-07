@@ -45,6 +45,7 @@ func mcpBridgeOptions(in io.Reader, out, errOut io.Writer) (mcp.BridgeOptions, e
 	return mcp.BridgeOptions{
 		Dir:     mcp.DataDir(dataDir),
 		Base:    filepath.Dir(exe),
+		Sock:    filepath.Join(dataDir, "data", "local.sock"),
 		In:      in,
 		Out:     out,
 		Err:     errOut,

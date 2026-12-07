@@ -111,6 +111,7 @@ function splitPathParts(p) {
 export function mount(ctx) {
   const st = {
     local: true,
+    headless: false,
     base: "D:\\MineDeck",
     serversRoot: "D:\\MineDeck\\servers",
     backupsRoot: "D:\\MineDeck\\backups",
@@ -283,6 +284,7 @@ export function mount(ctx) {
       } else {
         setTip(box, p);
       }
+      openBtn.hidden = st.headless;
       if (!st.local) {
         setHold(openBtn, REMOTE);
       } else {
@@ -549,6 +551,7 @@ export function mount(ctx) {
   const syncInfo = info => {
     if (!info || typeof info !== "object") return;
     st.local = info.local !== false;
+    st.headless = !!info.headless;
     const cfg = info.config || {};
     st.base = info.base || "D:\\MineDeck";
     st.serversRaw = cfg.serversDir || "";

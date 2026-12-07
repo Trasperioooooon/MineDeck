@@ -30,13 +30,15 @@ import (
 // 设好了 CurseForge Key、访问密码（开着局域网访问）和 Webhook。AI 接入层用一拨号就报错的 HTTP 客户端，
 // 记下它想连的地址；Key 用真的 DPAPI 存进 secrets.json。
 type fullEnv struct {
-	h       http.Handler
-	mgr     *inst.Manager
-	secrets []string // 任何响应里都不能出现的东西
-	tunID   string
-	dials   *noDial
-	asst    *assistant.Service
-	mcp     *mcp.Service // MCP 接口（默认关着）
+	h         http.Handler
+	mgr       *inst.Manager
+	secrets   []string // 任何响应里都不能出现的东西
+	tunID     string
+	dials     *noDial
+	asst      *assistant.Service
+	mcp       *mcp.Service // MCP 接口（默认关着）
+	lanCookie *http.Cookie
+	lanCSRF   string
 }
 
 // noDial 一拨号就报错，记下想连的地址：用来证明没配置 AI 时没有任何对外连接。
@@ -80,7 +82,9 @@ func newFullEnv(t *testing.T) *fullEnv {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	old := []string{app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir}
+	resetLoginLimiterForTest()
 	t.Cleanup(func() {
+		resetLoginLimiterForTest()
 		app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir = old[0], old[1], old[2], old[3], old[4]
 	})
 	app.Base = t.TempDir()
@@ -130,6 +134,19 @@ func newFullEnv(t *testing.T) *fullEnv {
 	e := &fullEnv{h: New(mgr, tun, reg, asst, WithMCP(mcpSvc)), mgr: mgr, tunID: tt.ID, dials: nd, asst: asst, mcp: mcpSvc}
 	e.call(t, "PUT", "/api/config", `{"lanPassword":"`+lanPass+`","listenLan":true,"webhookUrl":"https://hook.example/x?access_token=`+hookToken+`"}`, 200)
 	e.secrets = []string{cfKey, lanPass, sakuraKey, frpsToken, app.GetConfig().AccessPasswordHash}
+	loginRec := e.call(t, "POST", "/api/login", `{"password":"`+lanPass+`"}`, 200, fromLAN, noToken)
+	for _, c := range loginRec.Result().Cookies() {
+		if c.Name == sessionCookieHTTP || c.Name == sessionCookieHTTPS {
+			e.lanCookie = c
+		}
+	}
+	var lr struct {
+		Data struct {
+			CSRFToken string `json:"csrfToken"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(loginRec.Body.Bytes(), &lr)
+	e.lanCSRF = lr.Data.CSRFToken
 	return e
 }
 
@@ -148,8 +165,19 @@ func (e *fullEnv) call(t *testing.T, method, path, body string, want int, opts .
 	req.Host = "127.0.0.1"
 	req.RemoteAddr = "127.0.0.1:52000"
 	req.Header.Set("X-Token", Token)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	for _, o := range opts {
 		o(req)
+	}
+	// 如果调用方仅切到了局域网地址、未主动删掉令牌也没另带 Cookie，自动代发已登录的局域网会话 Cookie + CSRF，以符合新安全模型下非本机仅凭会话鉴权的约定。
+	if req.RemoteAddr != "127.0.0.1:52000" && req.Header.Get("X-Token") == Token && len(req.Cookies()) == 0 && e.lanCookie != nil {
+		req.Header.Del("X-Token")
+		req.AddCookie(e.lanCookie)
+		if e.lanCSRF != "" {
+			req.Header.Set("X-CSRF-Token", e.lanCSRF)
+		}
 	}
 	if strings.HasSuffix(path, "/console") { // SSE 一直开着：请求的上下文先取消，回放完就返回
 		ctx, cancel := context.WithCancel(req.Context())
@@ -318,9 +346,20 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 			t.Errorf("%s %s：错误「%s」里应有「%s」", c.method, c.path, resp.Error, c.errHas)
 		}
 	}
-	// 壁纸图片（免令牌）
+	// 壁纸图片（本机直连凭 X-Token 握手后的 amh_local_media，非本机未登录禁止读取）
+	reqUnauthBG := httptest.NewRequest("GET", "/bg/x.png", nil)
+	reqUnauthBG.Host = "192.168.1.10:27333"
+	reqUnauthBG.RemoteAddr = "192.168.1.23:52000"
+	recUnauthBG := httptest.NewRecorder()
+	e.h.ServeHTTP(recUnauthBG, reqUnauthBG)
+	if recUnauthBG.Code != http.StatusUnauthorized {
+		t.Errorf("非本机未登录访问 GET /bg/x.png 应返回 401，实际 %d", recUnauthBG.Code)
+	}
+
 	req := httptest.NewRequest("GET", "/bg/x.png", nil)
 	req.Host = "127.0.0.1"
+	req.RemoteAddr = "127.0.0.1:52000"
+	req.Header.Set("X-Token", Token)
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/png" {

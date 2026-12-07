@@ -174,7 +174,7 @@ func TestMultipartFieldsSurviveDiskSpooling(t *testing.T) {
 	if r.FormValue("before") != "保留前面的字段" || r.FormValue("after") != "保留后面的字段" {
 		t.Fatal("文件前后的表单值未保留")
 	}
-	f, _, err := r.FormFile("file")
+	f, _, err := uploadFormFile(r, "file")
 	if err != nil {
 		t.Fatal(err)
 	}

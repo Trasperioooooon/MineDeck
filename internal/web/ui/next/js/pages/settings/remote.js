@@ -2,9 +2,10 @@
 // 左栏：总开关（未设密码时点击即就地拦下并记住想开）、访问密码（离开前未保存拦）、放行防火墙命令。
 // 右栏：手机扫码访问二维码（离线 ES 模块 qrSvg 生成，四态切换 + 局域网 IP 排序与切换持久化）。
 
-import { isLeft } from "../../core/api.js";
+import { hasAuthMeta, isLeft } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { env } from "../../core/env.js";
 import { curve, ms, reduced } from "../../core/motion.js";
 import { copyText } from "../../kit/copy.js";
 import { closeMenu, openMenu } from "../../kit/menu.js";
@@ -28,6 +29,25 @@ const TIP_IPS = "切换局域网地址：若当前二维码无法访问，可切
 const TIP_RESTART = "手机远程管理已开启，重启 MineDeck 后生效；重启后此处将显示扫码地址与二维码。";
 const TIP_FW = "若局域网设备仍无法访问，请以管理员身份在 CMD 中运行此命令，放行防火墙端口。";
 const NEED_PW = "请先设置访问密码；输入并点击保存后，将同时开启手机远程管理";
+
+const AUDIT_LABELS = {
+  login_success: "登录成功",
+  login_failed: "密码错误",
+  ban_triggered: "触发封禁",
+  ban_suppressed_summary: "高频拦截摘要",
+  logout: "退出登录",
+  password_reset: "重置密码",
+  session_kicked: "踢出设备",
+  session_revoked: "会话吊销",
+};
+
+function fmtTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const pad = n => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 function makeIcon(name, cls = "") {
   const wrap = h("span", { html: icon(name, cls) });
@@ -77,15 +97,32 @@ export function mount(ctx) {
     saving: false,
     lastUnderState: "",
     lastQrUrl: "",
+    https: false,
+    listenMode: "",
+    headless: false,
+    weakPassword: false,
+    authMode: "",
+    localPort: 0,
+    unseenAuthAlerts: 0,
+    sessions: [],
+    audit: [],
+    authLoaded: false,
   };
 
   let saveTickTimer = 0;
 
-  const curUrl = () => (st.ips[st.ipIdx] ? `http://${st.ips[st.ipIdx]}:${st.port}` : "");
+  const curUrl = () => (st.ips[st.ipIdx] ? `${st.https ? "https" : "http"}://${st.ips[st.ipIdx]}:${st.port}` : "");
   const curState = () => (!st.on ? "off" : !st.live ? "restart" : st.ips.length ? "live" : "noip");
-  const fwCmd = () => `netsh advfirewall firewall add rule name="MineDeck" dir=in action=allow protocol=TCP localport=${st.port}`;
+  const fwCmd = () => {
+    if (st.headless) {
+      return st.listenMode === "public"
+        ? `公网 HTTPS 模式请放行端口 ${st.port}/tcp，并确认反代或 TLS 证书路径有效。`
+        : `Linux 可执行 sudo ufw allow ${st.port}/tcp（或通过 firewalld 放行该端口）。`;
+    }
+    return `netsh advfirewall firewall add rule name="MineDeck" dir=in action=allow protocol=TCP localport=${st.port}`;
+  };
   const pwTip = () => (st.set ? "已设置访问密码；如需修改，输入新密码并保存即可" : "开启手机远程管理前必须先设置访问密码");
-  const pwPh = () => (st.set ? "已设置（输入新密码可修改）" : "设置访问密码（必填）");
+  const pwPh = () => (st.set ? "已设置（12-72 字节，输入新密码可修改）" : "设置访问密码（12-72 字节，必填）");
   const pwNeed = () => (st.set ? "请输入新密码" : "请先输入访问密码");
   const tgNeedsPw = () => !st.on && !st.set && !st.draft;
   const qrAria = s => (
@@ -104,7 +141,27 @@ export function mount(ctx) {
       ctx.run(() => handleToggle(next));
     },
   });
+  const secBanner = h("div", { class: "sr-sec-note", hidden: true });
+  const weakBanner = h("div", { class: "sr-sec-note is-warn", hidden: true },
+    makeIcon("warn"),
+    h("span", { text: "当前访问密码较弱，建议修改为 12 位以上强密码" }),
+  );
+
   const swWrap = h("div", { class: "sr-tg-row" }, sw.el);
+
+  const curInput = h("input", {
+    type: "password",
+    autocomplete: "current-password",
+    spellcheck: "false",
+    placeholder: "输入当前访问密码以确认身份",
+    "aria-label": "当前访问密码",
+  });
+  const curMsg = h("span", { class: "sr-cur-msg" });
+  const curBox = h("label", { class: "sr-cur-in" }, curInput, curMsg);
+  const curField = h("div", { class: "sr-fld sr-cur", hidden: true },
+    h("span", { class: "sr-lb" }, h("span", { text: "当前访问密码" })),
+    curBox,
+  );
 
   const pwLblSpan = h("span", { "data-sr-k": "pwtip", text: "访问密码" });
   const pwInput = h("input", {
@@ -127,6 +184,9 @@ export function mount(ctx) {
     pwBox,
   );
 
+  const localPortNote = h("div", { class: "sr-subnote", hidden: true });
+
+  const fwLabelSpan = h("span", { "data-tip": TIP_FW, text: "放行防火墙" });
   const fwTextNode = document.createTextNode(fwCmd());
   const fwCopyBtn = h("button", {
     type: "button",
@@ -139,13 +199,28 @@ export function mount(ctx) {
   });
   const fwBox = h("div", { class: "sr-cmd" }, fwTextNode, fwCopyBtn);
   const fwField = h("div", { class: "sr-fld sr-fw" },
-    h("span", { class: "sr-lb" }, h("span", { "data-tip": TIP_FW, text: "放行防火墙" })),
+    h("span", { class: "sr-lb" }, fwLabelSpan),
     fwBox,
   );
 
-  const leftCol = h("section", { class: "sr-col", "aria-label": "手机远程管理" }, swWrap, pwField, fwField);
+  const logoutBtn = h("button", {
+    type: "button",
+    class: "k-btn k-btn-sdg sr-out",
+    hidden: true,
+    onclick: () => ctx.run(async () => {
+      try {
+        await ctx.api.post("/api/logout", {});
+        location.reload();
+      } catch (e) {
+        if (!isLeft(e)) toastErr("退出登录失败", e);
+      }
+    }),
+  }, makeIcon("kick"), "退出当前登录");
 
-  // ---- 右栏：扫码区 ----
+  const leftCol = h("section", { class: "sr-col", "aria-label": "手机远程管理" },
+    secBanner, weakBanner, swWrap, curField, pwField, localPortNote, fwField, logoutBtn);
+
+  // ---- 右栏：扫码区 + 在线设备 + 登录记录 ----
   const qrBox = h("div", {
     class: "sr-qr is-dim",
     role: "img",
@@ -154,13 +229,190 @@ export function mount(ctx) {
   });
   st.lastQrUrl = DUMMY_QR;
   const underEl = h("div", { class: "sr-under", "data-st": "off" });
+
+  const sessRefreshBtn = h("button", {
+    type: "button",
+    class: "k-btn-ico",
+    "aria-label": "刷新在线设备",
+    "data-tip": "刷新",
+    html: icon("refresh"),
+    onclick: () => ctx.run(() => loadAuthPanels()),
+  });
+  const sessListEl = h("div", { class: "sr-list" });
+  const sessSection = h("div", { class: "sr-sec", hidden: true },
+    h("div", { class: "sr-sec-hd" },
+      h("span", { class: "sr-lb" }, h("span", { text: "在线设备" })),
+      sessRefreshBtn,
+    ),
+    sessListEl,
+  );
+
+  const auditSeenBtn = h("button", {
+    type: "button",
+    class: "k-btn k-btn-sm",
+    hidden: true,
+    text: "全部已读",
+    onclick: () => ctx.run(async () => {
+      try {
+        await ctx.api.post("/api/auth/audit/seen", {});
+        st.unseenAuthAlerts = 0;
+        paintAuthPanels();
+        await appInfo.refresh().catch(() => {});
+      } catch (e) {
+        if (!isLeft(e)) toastErr("标记已读失败", e);
+      }
+    }),
+  });
+  const auditRefreshBtn = h("button", {
+    type: "button",
+    class: "k-btn-ico",
+    "aria-label": "刷新登录记录",
+    "data-tip": "刷新",
+    html: icon("refresh"),
+    onclick: () => ctx.run(() => loadAuthPanels()),
+  });
+  const auditListEl = h("div", { class: "sr-list" });
+  const auditSection = h("div", { class: "sr-sec", hidden: true },
+    h("div", { class: "sr-sec-hd" },
+      h("span", { class: "sr-lb" }, h("span", { text: "最近登录记录" })),
+      auditSeenBtn,
+      auditRefreshBtn,
+    ),
+    auditListEl,
+  );
+
   const rightCol = h("section", { class: "sr-col", "aria-label": "手机扫码访问" },
     h("span", { class: "sr-lb" }, h("span", { "data-tip": TIP_QR, text: "手机扫码访问" })),
     h("div", { class: "sr-qrw" }, qrBox, underEl),
+    sessSection,
+    auditSection,
   );
 
   const root = h("div", { class: "sr" }, leftCol, rightCol);
   ctx.el.replaceChildren(root);
+
+  function showCurBad(msg) {
+    curBox.classList.add("is-bad");
+    curMsg.textContent = msg;
+    curInput.focus();
+    shake(curBox);
+  }
+
+  function clearCurBad() {
+    curBox.classList.remove("is-bad");
+    curMsg.textContent = "";
+  }
+
+  function paintAuthPanels() {
+    const authOk = hasAuthMeta();
+    root.classList.toggle("has-auth", authOk);
+    sessSection.hidden = !authOk;
+    auditSection.hidden = !authOk;
+    logoutBtn.hidden = !(authOk && st.authMode === "session");
+
+    if (!authOk) {
+      secBanner.hidden = true;
+      weakBanner.hidden = true;
+      curField.hidden = true;
+      localPortNote.hidden = true;
+      return;
+    }
+
+    if (st.https) {
+      secBanner.hidden = false;
+      secBanner.className = "sr-sec-note is-ok";
+      secBanner.replaceChildren(makeIcon("shield"), h("span", { text: st.listenMode === "public" ? "已启用公网 HTTPS 加密访问" : "已启用 HTTPS 加密访问" }));
+    } else if (st.on || st.live || st.listenMode === "lan") {
+      secBanner.hidden = false;
+      secBanner.className = "sr-sec-note is-warn";
+      secBanner.replaceChildren(makeIcon("info"), h("span", { text: "当前为局域网明文访问（仅限私网 IP），请在可信局域网内使用" }));
+    } else {
+      secBanner.hidden = true;
+    }
+
+    weakBanner.hidden = !st.weakPassword;
+    curField.hidden = !(!env.isLocal && st.set);
+    if (st.localPort > 0) {
+      localPortNote.hidden = false;
+      localPortNote.textContent = `已启用反向代理回环分口，本机维护端口：127.0.0.1:${st.localPort}`;
+    } else {
+      localPortNote.hidden = true;
+    }
+
+    auditSeenBtn.hidden = !(st.unseenAuthAlerts > 0);
+
+    if (!st.sessions.length) {
+      sessListEl.replaceChildren(h("div", { class: "sr-empty", text: "暂无在线登录设备" }));
+    } else {
+      sessListEl.replaceChildren(...st.sessions.map(s => {
+        const kickBtn = h("button", {
+          type: "button",
+          class: "k-btn k-btn-sm",
+          text: s.current ? "退出" : "下线",
+          onclick: () => ctx.run(async () => {
+            try {
+              await ctx.api.del(`/api/auth/sessions/${encodeURIComponent(s.id)}`);
+              if (s.current) {
+                location.reload();
+                return;
+              }
+              await loadAuthPanels();
+            } catch (e) {
+              if (!isLeft(e)) toastErr("踢出设备失败", e);
+            }
+          }),
+        });
+        const name = String(s.device || "浏览器设备").slice(0, 48);
+        const sub = `${s.lastIp || s.createdIp || "未知地址"} · 最近活跃 ${fmtTime(s.lastActiveAt || s.createdAt)}`;
+        return h("div", { class: "sr-item" },
+          h("div", { class: "sr-item-m" },
+            h("div", { class: "sr-item-t" },
+              h("span", { text: name }),
+              s.current ? h("span", { class: "sr-tag", text: "当前设备" }) : null,
+            ),
+            h("div", { class: "sr-item-s", text: sub }),
+          ),
+          kickBtn,
+        );
+      }));
+    }
+
+    const latestAudit = st.audit.slice(0, 12);
+    if (!latestAudit.length) {
+      auditListEl.replaceChildren(h("div", { class: "sr-empty", text: "暂无登录记录" }));
+    } else {
+      auditListEl.replaceChildren(...latestAudit.map(ev => {
+        const label = AUDIT_LABELS[ev.event] || ev.event || "记录";
+        const warn = ev.event === "login_failed" || ev.event === "ban_triggered" || ev.event === "ban_suppressed_summary" || ev.event === "session_revoked";
+        const meta = [fmtTime(ev.ts), ev.ip, ev.detail].filter(Boolean).join(" · ");
+        return h("div", { class: "sr-item" },
+          h("div", { class: "sr-item-m" },
+            h("div", { class: "sr-item-t" },
+              h("span", { class: "sr-aud-ev" + (warn ? " is-warn" : ""), text: label }),
+            ),
+            h("div", { class: "sr-item-s", text: meta }),
+          ),
+        );
+      }));
+    }
+  }
+
+  async function loadAuthPanels() {
+    if (!hasAuthMeta() || !alive) return;
+    try {
+      const [sr, ar] = await Promise.all([
+        ctx.api.get("/api/auth/sessions").catch(e => { if (isLeft(e)) throw e; return null; }),
+        ctx.api.get("/api/auth/audit").catch(e => { if (isLeft(e)) throw e; return null; }),
+      ]);
+      if (!alive) return;
+      if (sr && Array.isArray(sr.sessions)) st.sessions = sr.sessions;
+      if (ar && Array.isArray(ar.items)) st.audit = ar.items;
+      if (ar && "unseenAlerts" in ar) st.unseenAuthAlerts = Number(ar.unseenAlerts) || 0;
+      paintAuthPanels();
+    } catch (e) {
+      if (isLeft(e)) throw e;
+    }
+  }
 
   // ---- 辅助反馈 ----
   function untickSave() {
@@ -220,8 +472,12 @@ export function mount(ctx) {
     if (pwInput.placeholder !== pwPh()) pwInput.placeholder = pwPh();
     setTip(pwLblSpan, pwTip());
     pwBox.classList.toggle("is-dirty", !!st.draft);
+    fwLabelSpan.textContent = st.headless ? "放行端口说明" : "放行防火墙";
+    setTip(fwLabelSpan, st.headless ? "Linux 环境可通过防火墙命令或路由器端口转发说明检查连通性。" : TIP_FW);
+    fwCopyBtn.hidden = st.headless;
     fwTextNode.nodeValue = fwCmd();
     paintHoldState();
+    paintAuthPanels();
   }
 
   // ---- 绘右栏（二维码 + 下方地址/状态） ----
@@ -366,6 +622,14 @@ export function mount(ctx) {
       }
       body.lanPassword = v;
     }
+    if (hasAuthMeta() && !env.isLocal && st.set && (!turnOn || v)) {
+      if (!curInput.value) {
+        sw.setChecked(st.on, { silent: true });
+        showCurBad("请先输入当前密码");
+        return;
+      }
+      body.currentPassword = curInput.value;
+    }
     st.saving = true;
     try {
       await ctx.api.put("/api/config", body);
@@ -374,14 +638,20 @@ export function mount(ctx) {
         st.set = true;
         st.draft = "";
         pwInput.value = "";
+        st.weakPassword = false;
         clearBad();
         tickSave();
+      }
+      if (body.currentPassword) {
+        curInput.value = "";
+        clearCurBad();
       }
       st.on = turnOn;
       st.want = false;
       paintLeft();
       paintRight(true);
       await appInfo.refresh().catch(() => {});
+      if (hasAuthMeta()) await loadAuthPanels().catch(() => {});
     } catch (e) {
       if (!alive) return;
       sw.setChecked(st.on, { silent: true });
@@ -404,6 +674,13 @@ export function mount(ctx) {
     }
     const body = { lanPassword: v };
     if (st.want) body.listenLan = true;
+    if (hasAuthMeta() && !env.isLocal && st.set) {
+      if (!curInput.value) {
+        showCurBad("请先输入当前密码");
+        return false;
+      }
+      body.currentPassword = curInput.value;
+    }
     st.saving = true;
     try {
       await ctx.api.put("/api/config", body);
@@ -411,7 +688,10 @@ export function mount(ctx) {
       st.set = true;
       st.draft = "";
       pwInput.value = "";
+      st.weakPassword = false;
+      curInput.value = "";
       clearBad();
+      clearCurBad();
       tickSave();
       if (st.want) {
         st.on = true;
@@ -420,6 +700,7 @@ export function mount(ctx) {
       paintLeft();
       paintRight(true);
       await appInfo.refresh().catch(() => {});
+      if (hasAuthMeta()) await loadAuthPanels().catch(() => {});
       return true;
     } catch (e) {
       if (!alive) return false;
@@ -438,6 +719,7 @@ export function mount(ctx) {
     paintLeft();
   }
 
+  curInput.addEventListener("input", () => clearCurBad());
   pwInput.addEventListener("input", () => {
     st.draft = pwInput.value;
     clearBad();
@@ -471,6 +753,13 @@ export function mount(ctx) {
     st.live = info.lanActive !== undefined ? !!info.lanActive : st.on;
     st.set = !!info.lanSet;
     st.port = Number(info.port) || 27333;
+    st.https = !!info.https;
+    st.listenMode = String(info.listenMode || "");
+    st.headless = !!info.headless;
+    st.weakPassword = !!info.weakPassword;
+    st.authMode = String(info.authMode || "");
+    st.localPort = Number(info.localPort) || 0;
+    st.unseenAuthAlerts = Number(info.unseenAuthAlerts) || 0;
 
     const prevIP = st.ips[st.ipIdx] || readSavedIP();
     st.ips = rankIPs(info.ips);
@@ -479,6 +768,10 @@ export function mount(ctx) {
 
     paintLeft();
     paintRight(false);
+    if (hasAuthMeta() && !st.authLoaded) {
+      st.authLoaded = true;
+      ctx.run(() => loadAuthPanels());
+    }
   };
 
   ctx.sub(appInfo, syncInfo);

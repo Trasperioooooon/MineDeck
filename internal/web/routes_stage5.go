@@ -13,7 +13,7 @@ func optionalBodyArgs(r *http.Request, kv ...string) func() (ops.Args, error) {
 	return func() (ops.Args, error) {
 		defer r.Body.Close()
 		var m map[string]any
-		if err := decodeJSON(limitedBody(r, maxJSONBody), &m); err != nil && !errors.Is(err, io.EOF) {
+		if err := decodeOptionalJSON(r, maxJSONBody, &m); err != nil && !errors.Is(err, io.EOF) {
 			return nil, bodyErr(err)
 		}
 		if m == nil {

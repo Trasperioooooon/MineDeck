@@ -1,0 +1,560 @@
+package web
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"minedeck/internal/app"
+)
+
+type localPortCtxKey struct{}
+type reqAuthCtxKey struct{}
+
+// WithLocalPort 标记请求来自 trustedProxies 含回环时单独开放的本机管理端口。
+func WithLocalPort(ctx context.Context) context.Context {
+	return context.WithValue(ctx, localPortCtxKey{}, true)
+}
+
+// IsLocalPort 判断连接是否来自独立的仅本机回环端口。
+func IsLocalPort(r *http.Request) bool {
+	v, _ := r.Context().Value(localPortCtxKey{}).(bool)
+	return v
+}
+
+type reqAuthInfo struct {
+	ClientIP      netip.Addr
+	PeerAddr      netip.Addr
+	Proxied       bool
+	OnProxyMain   bool
+	DirectLocal   bool
+	IsHTTPS       bool
+	Mode          string
+	TokenAuth     bool
+	LocalMedia    bool
+	Session       *SessionRecord
+	ForwardedHost string
+}
+
+func withReqAuthInfo(ctx context.Context, info reqAuthInfo) context.Context {
+	return context.WithValue(ctx, reqAuthCtxKey{}, info)
+}
+
+func authInfoOf(r *http.Request) (reqAuthInfo, bool) {
+	v, ok := r.Context().Value(reqAuthCtxKey{}).(reqAuthInfo)
+	return v, ok
+}
+
+var forwardingHeaders = []string{
+	"X-Forwarded-For",
+	"X-Forwarded-Proto",
+	"X-Forwarded-Host",
+	"Forwarded",
+	"X-Real-IP",
+	"Via",
+	"CF-Connecting-IP",
+}
+
+// HasForwardingHeaders 报告请求是否携带任意反向代理转发头（一经发现则不得授 Local 权限）。
+func HasForwardingHeaders(r *http.Request) bool {
+	for _, h := range forwardingHeaders {
+		if len(r.Header.Values(h)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseTrustedProxies 解析 trustedProxies（单 IP 或 CIDR，归一化 IPv4-mapped IPv6）。
+func ParseTrustedProxies(list []string) []netip.Prefix {
+	var out []netip.Prefix
+	for _, raw := range list {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(s); err == nil {
+			a := p.Addr().Unmap()
+			if a != p.Addr() && p.Bits() >= 96 {
+				out = append(out, netip.PrefixFrom(a, p.Bits()-96))
+			} else {
+				out = append(out, netip.PrefixFrom(a, p.Bits()))
+			}
+			continue
+		}
+		if a, err := netip.ParseAddr(s); err == nil {
+			a = a.Unmap()
+			bits := 128
+			if a.Is4() {
+				bits = 32
+			}
+			out = append(out, netip.PrefixFrom(a, bits))
+		}
+	}
+	return out
+}
+
+// HasLoopbackProxy 报告 trustedProxies 中是否包含任何回环地址（如 127.0.0.1 或 ::1）。
+func HasLoopbackProxy(list []string) bool {
+	for _, p := range ParseTrustedProxies(list) {
+		if p.Addr().IsLoopback() || p.Contains(netip.MustParseAddr("127.0.0.1")) || p.Contains(netip.IPv6Loopback()) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesPrefixes(addr netip.Addr, list []netip.Prefix) bool {
+	if !addr.IsValid() {
+		return false
+	}
+	a := addr.Unmap()
+	for _, p := range list {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseRemoteIP(remote string) (netip.Addr, bool) {
+	host := strings.TrimSpace(remote)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	// 去除 IPv6 link-local zone
+	if i := strings.IndexByte(host, '%'); i >= 0 {
+		host = host[:i]
+	}
+	a, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return a.Unmap(), true
+}
+
+func firstForwardedProto(r *http.Request) string {
+	vals := r.Header.Values("X-Forwarded-Proto")
+	if len(vals) == 0 {
+		return ""
+	}
+	part := strings.Split(vals[0], ",")[0]
+	return strings.ToLower(strings.TrimSpace(part))
+}
+
+// ResolveClientIP 按 3.3 节规则解析请求对端、转发头、是否经代理及协议。
+func ResolveClientIP(r *http.Request, cfg app.Config, effectiveMode string, onLocalPort, onLocalSock bool) (info reqAuthInfo, status int, err error) {
+	info.Mode = effectiveMode
+	hasFwd := HasForwardingHeaders(r)
+	trusted := ParseTrustedProxies(cfg.TrustedProxies)
+	loopbackTrusted := HasLoopbackProxy(cfg.TrustedProxies)
+
+	if onLocalSock {
+		info.PeerAddr = netip.MustParseAddr("127.0.0.1")
+		info.ClientIP = info.PeerAddr
+		info.IsHTTPS = r.TLS != nil
+		if hasFwd {
+			info.Proxied = true
+			return info, 0, nil
+		}
+		info.DirectLocal = true
+		return info, 0, nil
+	}
+
+	peer, ok := parseRemoteIP(r.RemoteAddr)
+	if !ok {
+		return info, http.StatusBadRequest, errors.New("无法解析连接来源地址")
+	}
+	info.PeerAddr = peer
+	peerTrusted := matchesPrefixes(peer, trusted)
+
+	if loopbackTrusted && !onLocalPort {
+		info.OnProxyMain = true
+	}
+
+	// 若在代理主端口收到了来自受信任代理的连接，或任一来源匹配 trustedProxies（且不在专属 localPort）
+	if peerTrusted && !onLocalPort {
+		info.Proxied = true
+		xffVals := r.Header.Values("X-Forwarded-For")
+		if len(xffVals) > 0 {
+			var hops []netip.Addr
+			for _, headerVal := range xffVals {
+				parts := strings.Split(headerVal, ",")
+				for _, rawHop := range parts {
+					seg := strings.TrimSpace(rawHop)
+					if seg == "" {
+						return info, http.StatusBadRequest, errors.New("X-Forwarded-For 包含空字段")
+					}
+					a, err := netip.ParseAddr(strings.Trim(seg, "[]"))
+					if err != nil {
+						return info, http.StatusBadRequest, errors.New("X-Forwarded-For 格式无效")
+					}
+					hops = append(hops, a.Unmap())
+				}
+			}
+			var found netip.Addr
+			for i := len(hops) - 1; i >= 0; i-- {
+				if !matchesPrefixes(hops[i], trusted) {
+					found = hops[i]
+					break
+				}
+			}
+			if !found.IsValid() {
+				// 全部跳数均属可信代理，严禁回退读 X-Real-IP
+				return info, http.StatusBadRequest, errors.New("X-Forwarded-For 缺少外部客户端地址")
+			}
+			info.ClientIP = found
+		} else {
+			xriVals := r.Header.Values("X-Real-IP")
+			if len(xriVals) != 1 {
+				return info, http.StatusBadRequest, errors.New("受信任反向代理未传递有效的客户端地址")
+			}
+			a, err := netip.ParseAddr(strings.Trim(strings.TrimSpace(xriVals[0]), "[]"))
+			if err != nil {
+				return info, http.StatusBadRequest, errors.New("X-Real-IP 格式无效")
+			}
+			info.ClientIP = a.Unmap()
+		}
+
+		xfp := firstForwardedProto(r)
+		if effectiveMode == app.ListenModePublic && xfp != "https" {
+			return info, http.StatusForbidden, errors.New("公网反向代理模式必须经 HTTPS 转发（X-Forwarded-Proto: https）")
+		}
+		info.IsHTTPS = r.TLS != nil || xfp == "https"
+		if xfh := r.Header.Values("X-Forwarded-Host"); len(xfh) > 0 {
+			if len(xfh) > 1 || strings.Contains(xfh[0], ",") {
+				return info, http.StatusBadRequest, errors.New("X-Forwarded-Host 格式无效")
+			}
+			info.ForwardedHost = strings.TrimSpace(xfh[0])
+		}
+		return info, 0, nil
+	}
+
+	// 非可信代理直连（或在 localPort 上）
+	info.ClientIP = peer
+	info.IsHTTPS = r.TLS != nil
+	if hasFwd || info.OnProxyMain {
+		info.Proxied = true
+	} else if peer.IsLoopback() {
+		info.DirectLocal = true
+	}
+	return info, 0, nil
+}
+
+var (
+	prefixNAT64  = netip.MustParsePrefix("64:ff9b::/96")
+	prefixNAT64L = netip.MustParsePrefix("64:ff9b:1::/48")
+	prefix6to4   = netip.MustParsePrefix("2002::/16")
+	prefixTeredo = netip.MustParsePrefix("2001::/32")
+	prefixCGNAT  = netip.MustParsePrefix("100.64.0.0/10")
+)
+
+// IsAllowedLANClient 判断客户端 IP 在无 HTTPS 的 lan 模式下是否允许接入。
+// 拒绝公网 IP 及 NAT64/6to4/Teredo，仅允许回环、RFC1918、CGNAT(100.64.0.0/10)、ULA(fc00::/7) 与链路本地。
+func IsAllowedLANClient(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return false
+	}
+	a := addr.Unmap()
+	if prefixNAT64.Contains(a) || prefixNAT64L.Contains(a) || prefix6to4.Contains(a) || prefixTeredo.Contains(a) {
+		return false
+	}
+	if a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() {
+		return true
+	}
+	if a.Is4() && prefixCGNAT.Contains(a) {
+		return true
+	}
+	return false
+}
+
+var (
+	ifAddrsMu   sync.Mutex
+	ifAddrsAt   time.Time
+	ifAddrsList []netip.Addr
+)
+
+func localInterfaceIPs() []netip.Addr {
+	ifAddrsMu.Lock()
+	defer ifAddrsMu.Unlock()
+	if time.Since(ifAddrsAt) < 15*time.Second && ifAddrsList != nil {
+		return ifAddrsList
+	}
+	var ips []netip.Addr
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			switch v := a.(type) {
+			case *net.IPNet:
+				if ip, ok := netip.AddrFromSlice(v.IP); ok {
+					ips = append(ips, ip.Unmap())
+				}
+			case *net.IPAddr:
+				if ip, ok := netip.AddrFromSlice(v.IP); ok {
+					ips = append(ips, ip.Unmap())
+				}
+			}
+		}
+	}
+	ifAddrsList = ips
+	ifAddrsAt = time.Now()
+	return ips
+}
+
+func isLoopbackHostOnly(rawHost string) bool {
+	h, _, err := splitHostPort(strings.TrimSpace(rawHost))
+	if err != nil {
+		return false
+	}
+	h = strings.ToLower(strings.Trim(h, "[]"))
+	if h == "localhost" || h == "::1" || h == "127.0.0.1" {
+		return true
+	}
+	if a, err := netip.ParseAddr(h); err == nil {
+		return a.Unmap().IsLoopback()
+	}
+	return false
+}
+
+func normalizeHostPort(rawHost string, isHTTPS bool) (string, bool) {
+	s := strings.ToLower(strings.TrimSpace(rawHost))
+	if s == "" || strings.ContainsAny(s, "/\\ \t\r\n") {
+		return "", false
+	}
+	h, p, err := net.SplitHostPort(s)
+	if err != nil {
+		// 可能无端口（或裸 IPv6）
+		h = strings.Trim(s, "[]")
+		p = ""
+		if strings.Count(h, ":") == 1 {
+			return "", false
+		}
+	} else {
+		h = strings.Trim(h, "[]")
+	}
+	if h == "" {
+		return "", false
+	}
+	if a, err := netip.ParseAddr(h); err == nil {
+		a = a.Unmap()
+		if a.Is6() {
+			h = "[" + a.String() + "]"
+		} else {
+			h = a.String()
+		}
+	}
+	if p == "" {
+		if isHTTPS {
+			p = "443"
+		} else {
+			p = "80"
+		}
+	}
+	return h + ":" + p, true
+}
+
+func hostMatchesAllowedList(rawHost string, isHTTPS bool, allowed []string) bool {
+	normReq, ok := normalizeHostPort(rawHost, isHTTPS)
+	if !ok {
+		return false
+	}
+	for _, entry := range allowed {
+		e := strings.TrimSpace(entry)
+		if e == "" {
+			continue
+		}
+		// 若配置项未写端口，既按当前协议默认端口比对，也允许省略端口仅比 host 部分？
+		// 按 3.3 节 4 项：若写的是域名（不带端口）代表默认 80/443；若写了 :8443 则必须精确匹配 :8443
+		if normAllow, ok := normalizeHostPort(e, isHTTPS); ok && normAllow == normReq {
+			return true
+		}
+	}
+	return false
+}
+
+func isAllowedHostValue(rawHost string, cfg app.Config, mode string, directLocal, isHTTPS bool) bool {
+	if strings.TrimSpace(rawHost) == "" {
+		return false
+	}
+	if isLoopbackHostOnly(rawHost) {
+		if directLocal || mode == app.ListenModeLAN {
+			return true
+		}
+		if mode == app.ListenModePublic {
+			return hostMatchesAllowedList(rawHost, isHTTPS, cfg.AllowedHosts)
+		}
+		return false
+	}
+	switch mode {
+	case app.ListenModeLocal:
+		if len(cfg.AllowedHosts) > 0 && hostMatchesAllowedList(rawHost, isHTTPS, cfg.AllowedHosts) {
+			return true
+		}
+		return false
+	case app.ListenModeLAN:
+		h, _, _ := splitHostPort(strings.TrimSpace(rawHost))
+		hLow := strings.ToLower(strings.Trim(h, "[]"))
+		if strings.HasSuffix(hLow, ".local") && len(hLow) > len(".local") && !strings.ContainsAny(hLow, "/\\ ") {
+			return true
+		}
+		if a, err := netip.ParseAddr(hLow); err == nil {
+			a = a.Unmap()
+			if IsAllowedLANClient(a) {
+				return true
+			}
+			for _, nic := range localInterfaceIPs() {
+				if nic == a {
+					return true
+				}
+			}
+		}
+		return hostMatchesAllowedList(rawHost, isHTTPS, cfg.AllowedHosts)
+	case app.ListenModePublic:
+		return hostMatchesAllowedList(rawHost, isHTTPS, cfg.AllowedHosts)
+	default:
+		return false
+	}
+}
+
+// EffectiveHostForOrigin 返回用于校验 Origin / Referer 的外部权威 Host。
+func EffectiveHostForOrigin(r *http.Request, info reqAuthInfo) string {
+	if info.Proxied && info.ForwardedHost != "" {
+		return info.ForwardedHost
+	}
+	return r.Host
+}
+
+// CheckSameOriginNonIdempotent 对非幂等请求校验 Sec-Fetch-Site 与 Origin/Referer 全等同源。
+func CheckSameOriginNonIdempotent(r *http.Request, info reqAuthInfo) error {
+	sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+	if sfs != "" && sfs != "same-origin" && sfs != "none" {
+		return errors.New("拒绝跨站或跨子域写请求")
+	}
+	wantScheme := "http"
+	if info.IsHTTPS {
+		wantScheme = "https"
+	}
+	wantHost, ok := normalizeHostPort(EffectiveHostForOrigin(r, info), info.IsHTTPS)
+	if !ok {
+		return errors.New("Host 请求头格式无效")
+	}
+
+	if orig := strings.TrimSpace(r.Header.Get("Origin")); orig != "" {
+		u, err := url.Parse(orig)
+		if err != nil || !strings.EqualFold(u.Scheme, wantScheme) || u.Host == "" {
+			return errors.New("Origin 与服务协议或域名不匹配")
+		}
+		gotHost, ok := normalizeHostPort(u.Host, info.IsHTTPS)
+		if !ok || gotHost != wantHost {
+			return errors.New("Origin 与当前访问端口或主机名不一致")
+		}
+		return nil
+	}
+	if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+		u, err := url.Parse(ref)
+		if err != nil || !strings.EqualFold(u.Scheme, wantScheme) || u.Host == "" {
+			return errors.New("Referer 与服务协议或域名不匹配")
+		}
+		gotHost, ok := normalizeHostPort(u.Host, info.IsHTTPS)
+		if !ok || gotHost != wantHost {
+			return errors.New("Referer 与当前访问端口或主机名不一致")
+		}
+	}
+	return nil
+}
+
+// CertReloader 支持按文件 mtime 自动无停服热重载的 TLS 1.2+ 证书提供器。
+type CertReloader struct {
+	certFile string
+	keyFile  string
+
+	mu          sync.RWMutex
+	cert        *tls.Certificate
+	certMtime   time.Time
+	keyMtime    time.Time
+	lastChecked time.Time
+	pollEvery   time.Duration
+}
+
+// NewCertReloader 加载初始证书与私钥并返回支持热重载的 CertReloader。
+func NewCertReloader(certFile, keyFile string) (*CertReloader, error) {
+	cr := &CertReloader{
+		certFile:  certFile,
+		keyFile:   keyFile,
+		pollEvery: time.Minute,
+	}
+	if err := cr.reloadLocked(true); err != nil {
+		return nil, err
+	}
+	return cr, nil
+}
+
+// SetPollInterval 仅供测试缩短 mtime 探测节流间隔。
+func (cr *CertReloader) SetPollInterval(d time.Duration) {
+	cr.mu.Lock()
+	defer cr.mu.Unlock()
+	cr.pollEvery = d
+}
+
+// TLSConfig 返回 TLS 1.2+ 并挂载热重载 GetCertificate 的服务端配置。
+func (cr *CertReloader) TLSConfig() *tls.Config {
+	return &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return cr.getCertificate()
+		},
+	}
+}
+
+func (cr *CertReloader) getCertificate() (*tls.Certificate, error) {
+	cr.mu.RLock()
+	cert := cr.cert
+	due := time.Since(cr.lastChecked) >= cr.pollEvery
+	cr.mu.RUnlock()
+	if !due && cert != nil {
+		return cert, nil
+	}
+
+	cr.mu.Lock()
+	defer cr.mu.Unlock()
+	if time.Since(cr.lastChecked) >= cr.pollEvery || cr.cert == nil {
+		_ = cr.reloadLocked(false) // 热重载失败保留内存旧证书继续服务，避免续签瞬时写半截掉线
+	}
+	if cr.cert == nil {
+		return nil, errors.New("没有可用的 HTTPS 证书")
+	}
+	return cr.cert, nil
+}
+
+func (cr *CertReloader) reloadLocked(initial bool) error {
+	now := time.Now()
+	cr.lastChecked = now
+	cSt, err := os.Stat(cr.certFile)
+	if err != nil {
+		return fmt.Errorf("读取证书失败: %w", err)
+	}
+	kSt, err := os.Stat(cr.keyFile)
+	if err != nil {
+		return fmt.Errorf("读取私钥失败: %w", err)
+	}
+	if !initial && cr.cert != nil && cSt.ModTime().Equal(cr.certMtime) && kSt.ModTime().Equal(cr.keyMtime) {
+		return nil
+	}
+	pair, err := tls.LoadX509KeyPair(cr.certFile, cr.keyFile)
+	if err != nil {
+		return fmt.Errorf("解析证书或私钥失败: %w", err)
+	}
+	cr.cert = &pair
+	cr.certMtime = cSt.ModTime()
+	cr.keyMtime = kSt.ModTime()
+	return nil
+}

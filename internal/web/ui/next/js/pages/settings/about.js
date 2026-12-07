@@ -118,11 +118,12 @@ export function mount(ctx) {
   // =========================================================================
   // 左栏：品牌 + 三组设置 + 退出 MineDeck
   // =========================================================================
+  const brandTag = h("div", { class: "sab-tag", text: "Windows 本地 Minecraft 开服工具" });
   const brand = h("div", { class: "sab-brand" },
     h("img", { src: `${SHARED}img/logo-48.png`, alt: "", width: 48, height: 48, draggable: "false" }),
     h("div", null,
       h("div", { class: "sab-name", text: "MineDeck" }),
-      h("div", { class: "sab-tag", text: "Windows 本地 Minecraft 开服工具" }),
+      brandTag,
     ),
   );
 
@@ -215,10 +216,11 @@ export function mount(ctx) {
     "data-tip": "先保存存档并停止正在运行的服务器，随后退出程序",
   }, makeIcon("power"), "退出 MineDeck");
 
+  const grpStartupHr = h("i", { class: "sab-hr" });
   const leftCol = h("section", { class: "sab-col sab-main", "aria-label": "更新与其他" },
     brand,
     grpUpdate,
-    h("i", { class: "sab-hr" }),
+    grpStartupHr,
     grpStartup,
     h("i", { class: "sab-hr" }),
     grpNotify,
@@ -750,8 +752,14 @@ export function mount(ctx) {
   const syncInfo = info => {
     if (!info || typeof info !== "object") return;
     const cfg = info.config || {};
+    const headless = !!info.headless;
     st.local = info.local !== false;
     st.version = info.version || "";
+    brandTag.textContent = headless
+      ? "无界面服务端 · Minecraft 开服工具"
+      : info.platform === "linux" ? "Linux 本地 Minecraft 开服工具" : "Windows 本地 Minecraft 开服工具";
+    grpStartupHr.hidden = headless;
+    grpStartup.hidden = headless;
     st.chRaw = cfg.updateChannel || "";
     st.chEff = info.updateChannel || (/-/.test(st.version) ? "latest" : "stable");
     st.silent = !!cfg.checkUpdateOnStart;

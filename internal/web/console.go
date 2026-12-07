@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -42,6 +43,16 @@ func (s *Server) streamConsole(w http.ResponseWriter, r *http.Request, con *proc
 	poll, wake, cancel := con.SubscribeCursor()
 	defer cancel()
 
+	sseCtx, sseCancel := context.WithCancel(r.Context())
+	defer sseCancel()
+	info, _ := authInfoOf(r)
+	sessID := ""
+	if info.Session != nil {
+		sessID = info.Session.ID
+	}
+	unregSSE := sessions.RegisterSSE(sessID, callerOfStream(r).Local, sseCancel)
+	defer unregSSE()
+
 	sendRaw := func(line string) bool {
 		b, _ := json.Marshal(line)
 		_, err := fmt.Fprintf(w, "data: %s\n\n", b)
@@ -67,11 +78,11 @@ func (s *Server) streamConsole(w http.ResponseWriter, r *http.Request, con *proc
 	}
 	fl.Flush()
 
-	heartbeat := time.NewTicker(15 * time.Second)
+	heartbeat := time.NewTicker(20 * time.Second)
 	defer heartbeat.Stop()
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-sseCtx.Done():
 			return
 		case <-wake:
 			lines, _ := poll()
