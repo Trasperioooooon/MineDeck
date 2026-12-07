@@ -39,12 +39,17 @@ func TestToolboxServerPackRoutes(t *testing.T) {
 		{"/api/toolbox/serverpack/analyze", `{"source":"file","path":"C:/pack.zip"}`},
 		{"/api/toolbox/serverpack/analyze", `{"source":"folder","path":"C:/.minecraft"}`},
 		{"/api/toolbox/serverpack/" + sid + "/save", `{"destDir":"C:/out"}`},
-		{"/api/toolbox/serverpack/" + sid + "/import", ``},
-		{"/api/toolbox/serverpack/" + sid + "/trust", `{"hosts":["mediafilez.forgecdn.net"]}`},
 	} {
 		if rec := e.call(t, "POST", c.path, c.body, 403, lan...); !strings.Contains(rec.Body.String(), "本机") {
 			t.Errorf("%s 局域网应 403：%s", c.path, rec.Body.String())
 		}
+	}
+	for _, c := range []struct{ path, body string }{
+		{"/api/toolbox/serverpack/" + sid + "/import", ``},
+		{"/api/toolbox/serverpack/" + sid + "/trust", `{"hosts":["mediafilez.forgecdn.net"]}`},
+	} {
+		e.call(t, "POST", c.path, c.body, 401, fromLAN, noToken)
+		e.call(t, "POST", c.path, c.body, 404, lan...)
 	}
 	e.call(t, "GET", "/api/toolbox/serverpack/"+sid, "", 404, lan...)
 	e.call(t, "GET", "/api/toolbox/serverpack/bad", "", 400)

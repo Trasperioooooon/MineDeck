@@ -247,20 +247,24 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"GET", "/api/javas", "", 200, "", nil},
 		{"POST", "/api/javas/scan", "", 200, "", nil},
 		{"POST", "/api/javas/add", `{"path":"C:\\java.exe"}`, 403, "添加本机 Java 仅支持在本机操作", []reqOpt{fromLAN}},
-		{"POST", "/api/javas/remove", `{"major":21,"confirm":true}`, 403, "卸载便携 Java 仅支持在本机操作", []reqOpt{fromLAN}},
-		{"GET", "/api/creating-leftovers", "", 403, "查看没建完的文件夹仅支持在本机操作", []reqOpt{fromLAN}},
-		{"POST", "/api/creating-leftovers/discard", `{"id":"0/x","confirm":true}`, 403, "删除没建完的文件夹仅支持在本机操作", []reqOpt{fromLAN}},
+		{"POST", "/api/javas/remove", `{"major":21,"confirm":true}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
+		{"POST", "/api/javas/remove", `{"major":21,"confirm":true}`, 400, "没有安装 Java 21 的便携运行时", []reqOpt{fromLAN}},
+		{"GET", "/api/creating-leftovers", "", 401, "需要登录", []reqOpt{fromLAN, noToken}},
+		{"GET", "/api/creating-leftovers", "", 200, "", []reqOpt{fromLAN}},
+		{"POST", "/api/creating-leftovers/discard", `{"id":"0/x","confirm":true}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
+		{"POST", "/api/creating-leftovers/discard", `{"id":"0/x","confirm":true}`, 400, "没有这一项", []reqOpt{fromLAN}},
 		{"GET", "/api/instances", "", 200, "", nil},
 		{"POST", "/api/instances", `{"name":"","core":"paper","mc":"1.21.4","eula":true}`, 400, "服务器名称需为 1~40 个字符", nil},
 		{"POST", "/api/import/modpack", "", 400, "上传解析失败", nil},
-		// 处置导入的待决文件：别的设备不行；空动作清单 400；任务不在 404
-		{"POST", "/api/import/pending/t999", `{"items":[{"id":"p1","act":"skip"}]}`, 403, "处理没装上的文件仅支持在本机操作", []reqOpt{fromLAN}},
+		// 处置导入的待决文件：未登录 401；远程管理员非本地路径分支放行（任务不在 404）；空动作清单 400
+		{"POST", "/api/import/pending/t999", `{"items":[{"id":"p1","act":"skip"}]}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
+		{"POST", "/api/import/pending/t999", `{"items":[{"id":"p1","act":"skip"}]}`, 404, "任务不存在", []reqOpt{fromLAN}},
 		{"POST", "/api/import/pending/t999", `{"items":[]}`, 400, "没有要处理的项", nil},
 		{"POST", "/api/import/pending/t999", `{"items":[{"id":"p1","act":"skip"}]}`, 404, "任务不存在", nil},
 		{"POST", "/api/import/pending/t999", `{"items":[{"id":"p1","act":"毁掉"}]}`, 400, "", nil},
-		// 接管已有服务器：要读主机上的文件夹，别的设备一律不行；本机上文件夹不对时就地说明
-		{"POST", "/api/adopt/scan", `{"dir":"C:\\"}`, 403, "接管已有服务器仅支持在本机操作", []reqOpt{fromLAN}},
-		{"POST", "/api/adopt", `{"dir":"C:\\srv","name":"x","core":"paper","mc":"1.21.4","launchTarget":"jar:server.jar"}`, 403, "接管已有服务器仅支持在本机操作", []reqOpt{fromLAN}},
+		// 接管已有服务器：远程管理员传非 imports/ 路径回 403；本机上文件夹不对时就地说明
+		{"POST", "/api/adopt/scan", `{"dir":"C:\\"}`, 403, "远程管理员只允许扫描和接管 imports/ 目录下的一级子目录", []reqOpt{fromLAN}},
+		{"POST", "/api/adopt", `{"dir":"C:\\srv","name":"x","core":"paper","mc":"1.21.4","launchTarget":"jar:server.jar"}`, 403, "远程管理员只允许扫描和接管 imports/ 目录下的一级子目录", []reqOpt{fromLAN}},
 		{"POST", "/api/adopt/scan", `{"dir":"C:\\"}`, 400, "不能选整个磁盘", nil},
 		{"POST", "/api/adopt/scan", `{}`, 400, "", nil},
 		{"POST", "/api/adopt", `{"dir":"relative","name":"x","core":"paper","mc":"1.21.4","launchTarget":"jar:server.jar"}`, 400, "请填完整的路径", nil},
@@ -317,7 +321,8 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"POST", "/api/ai/models", `{}`, 400, "先选择服务商", nil},
 		{"PUT", "/api/ai/quota", `{"assistant":200000}`, 200, "", nil},
 		{"PUT", "/api/ai/prices", `{"prices":[{"model":"deepseek-v4-flash","currency":"CNY","input":2,"output":8}]}`, 200, "", nil},
-		{"PUT", "/api/ai/provider", `{"preset":"deepseek"}`, 403, "AI 设置仅支持在本机修改", []reqOpt{fromLAN}},
+		{"PUT", "/api/ai/provider", `{"preset":"deepseek"}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
+		{"PUT", "/api/ai/provider", `{"preset":"deepseek"}`, 200, "", []reqOpt{fromLAN}},
 		{"PUT", "/api/ai/provider", `{"preset":"ollama","model":"qwen3:8b"}`, 200, "", nil},
 	}
 	seen := map[string]bool{}

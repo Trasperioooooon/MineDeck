@@ -19,7 +19,11 @@ func TestStage5Batch1RoutesEndToEnd(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"frpsAddr":""`) || !strings.Contains(rec.Body.String(), `"frpsTokenSet":false`) {
 		t.Fatalf("GET /api/app 应带初始 frps 字段：%s", rec.Body)
 	}
-	e.call(t, "PUT", "/api/config", `{"frpsAddr":"frp.example.com","frpsPort":7000,"frpsToken":"frps-only-tok-999"}`, 403, fromLAN)
+	e.call(t, "PUT", "/api/config", `{"frpsAddr":"frp.example.com","frpsPort":7000,"frpsToken":"frps-only-tok-999"}`, 401, fromLAN, noToken)
+	rec = e.call(t, "PUT", "/api/config", `{"frpsAddr":"frp.example.com","frpsPort":7000,"frpsToken":"frps-only-tok-999"}`, 200, fromLAN)
+	if !strings.Contains(rec.Body.String(), `"frpsAddr":"frp.example.com"`) || !strings.Contains(rec.Body.String(), `"frpsTokenSet":true`) || strings.Contains(rec.Body.String(), "frps-only-tok-999") {
+		t.Fatalf("远程管理员 PUT /api/config 设置 frps 返回异常：%s", rec.Body)
+	}
 	rec = e.call(t, "PUT", "/api/config", `{"frpsAddr":"frp.example.com","frpsPort":7000,"frpsToken":"frps-only-tok-999"}`, 200)
 	if !strings.Contains(rec.Body.String(), `"frpsAddr":"frp.example.com"`) || !strings.Contains(rec.Body.String(), `"frpsTokenSet":true`) || strings.Contains(rec.Body.String(), "frps-only-tok-999") {
 		t.Fatalf("PUT /api/config 设置 frps 返回异常：%s", rec.Body)
@@ -43,9 +47,11 @@ func TestStage5Batch1RoutesEndToEnd(t *testing.T) {
 	}
 
 	// ---- C3: POST /api/javas/check, POST /api/javas/redownload, GET /api/instances/{name}/diag ----
-	e.call(t, "POST", "/api/javas/check", `{}`, 403, fromLAN)
+	e.call(t, "POST", "/api/javas/check", `{}`, 401, fromLAN, noToken)
+	e.call(t, "POST", "/api/javas/check", `{}`, 400, fromLAN)
 	e.call(t, "POST", "/api/javas/check", `{"path":"C:\\not-in-list\\java.exe"}`, 400)
-	e.call(t, "POST", "/api/javas/redownload", `{}`, 403, fromLAN)
+	e.call(t, "POST", "/api/javas/redownload", `{}`, 401, fromLAN, noToken)
+	e.call(t, "POST", "/api/javas/redownload", `{}`, 400, fromLAN)
 	e.call(t, "POST", "/api/javas/redownload", `{"major":3}`, 400)
 
 	// 往「生存服」（配便携 Java 17）控制台写入缺失 jvm.dll 的 JVM 报错，验证 GET /api/instances/生存服/diag 带出 javaBroken:{major:17}
@@ -100,15 +106,24 @@ func TestStage5Batch2RoutesEndToEnd(t *testing.T) {
 
 	// ---- B5-08: DELETE /api/trusted-hosts ----
 	app.TrustHost("mediafilez.forgecdn.net", app.TrustScopeModpack)
-	e.call(t, "DELETE", "/api/trusted-hosts?host=mediafilez.forgecdn.net", "", 403, fromLAN)
-	rec := e.call(t, "DELETE", "/api/trusted-hosts?host=mediafilez.forgecdn.net", "", 200)
+	e.call(t, "DELETE", "/api/trusted-hosts?host=mediafilez.forgecdn.net", "", 401, fromLAN, noToken)
+	rec := e.call(t, "DELETE", "/api/trusted-hosts?host=mediafilez.forgecdn.net", "", 200, fromLAN)
+	if !strings.Contains(rec.Body.String(), `"removed":true`) {
+		t.Fatalf("远程管理员 DELETE /api/trusted-hosts 返回异常：%s", rec.Body)
+	}
+	app.TrustHost("mediafilez.forgecdn.net", app.TrustScopeModpack)
+	rec = e.call(t, "DELETE", "/api/trusted-hosts?host=mediafilez.forgecdn.net", "", 200)
 	if !strings.Contains(rec.Body.String(), `"removed":true`) {
 		t.Fatalf("DELETE /api/trusted-hosts 返回异常：%s", rec.Body)
 	}
 
 	// ---- B5-09: GET /api/cache & POST /api/cache/clean ----
 	e.call(t, "GET", "/api/cache", "", 200)
-	e.call(t, "POST", "/api/cache/clean", "", 403, fromLAN)
+	e.call(t, "POST", "/api/cache/clean", "", 401, fromLAN, noToken)
+	rec = e.call(t, "POST", "/api/cache/clean", "", 200, fromLAN)
+	if !strings.Contains(rec.Body.String(), `"total":0`) {
+		t.Fatalf("远程管理员 POST /api/cache/clean 返回异常：%s", rec.Body)
+	}
 	rec = e.call(t, "POST", "/api/cache/clean", "", 200)
 	if !strings.Contains(rec.Body.String(), `"total":0`) {
 		t.Fatalf("POST /api/cache/clean 返回异常：%s", rec.Body)
@@ -121,18 +136,27 @@ func TestStage5Batch2RoutesEndToEnd(t *testing.T) {
 	}
 
 	// ---- B5-11: POST /api/javas/download ----
-	e.call(t, "POST", "/api/javas/download", `{"major":21}`, 403, fromLAN)
+	e.call(t, "POST", "/api/javas/download", `{"major":21}`, 401, fromLAN, noToken)
+	e.call(t, "POST", "/api/javas/download", `{"major":3}`, 400, fromLAN)
 	e.call(t, "POST", "/api/javas/download", `{"major":3}`, 400)
 
 	// ---- B5-17: POST /api/bg & DELETE /api/bg/{name} ----
 	pngBytes := "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
-	e.call(t, "POST", "/api/bg?name=sky.png", pngBytes, 403, fromLAN)
+	e.call(t, "POST", "/api/bg?name=sky.png", pngBytes, 401, fromLAN, noToken)
+	rec = e.call(t, "POST", "/api/bg?name=remote-sky.png", pngBytes, 200, fromLAN)
+	if !strings.Contains(rec.Body.String(), `"name":"remote-sky.png"`) {
+		t.Fatalf("远程管理员 POST /api/bg 返回异常：%s", rec.Body)
+	}
+	e.call(t, "DELETE", "/api/bg/remote-sky.png", "", 401, fromLAN, noToken)
+	rec = e.call(t, "DELETE", "/api/bg/remote-sky.png", "", 200, fromLAN)
+	if !strings.Contains(rec.Body.String(), `"removed":true`) {
+		t.Fatalf("远程管理员 DELETE /api/bg/remote-sky.png 返回异常：%s", rec.Body)
+	}
 	e.call(t, "POST", "/api/bg?name=bad.svg", "<svg></svg>", 400)
 	rec = e.call(t, "POST", "/api/bg?name=sky.png", pngBytes, 200)
 	if !strings.Contains(rec.Body.String(), `"name":"sky.png"`) {
 		t.Fatalf("POST /api/bg 返回异常：%s", rec.Body)
 	}
-	e.call(t, "DELETE", "/api/bg/sky.png", "", 403, fromLAN)
 	rec = e.call(t, "DELETE", "/api/bg/sky.png", "", 200)
 	if !strings.Contains(rec.Body.String(), `"removed":true`) {
 		t.Fatalf("DELETE /api/bg/sky.png 返回异常：%s", rec.Body)

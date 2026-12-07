@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/ops"
 )
 
 const maxBGUploadBytes = 25 << 20 // 25 MiB
@@ -93,10 +94,38 @@ func sanitizeBGBaseName(raw string) string {
 	return stem
 }
 
-// handleBGUpload 上传一张背景图到 <app.Base>/bg/（仅本机，最大 25 MiB，支持 multipart file 或原始图片请求体）。
+func allowBGCaller(c ops.Caller) bool {
+	if !c.Source.Human() || c.Source.AI() || c.Source == ops.SrcMCP {
+		return false
+	}
+	return c.Local || c.RemoteAdmin
+}
+
+func allowBGManage(w http.ResponseWriter, r *http.Request, action string) bool {
+	c := callerOf(r)
+	if !c.Source.Human() || c.Source.AI() || c.Source == ops.SrcMCP {
+		writeErr(w, http.StatusForbidden, fmt.Errorf("%s仅支持人工操作", action))
+		return false
+	}
+	if allowBGCaller(c) {
+		return true
+	}
+	if info, ok := authInfoOf(r); ok {
+		if !info.TokenAuth && !info.LocalMedia && info.Session == nil {
+			writeErr(w, http.StatusUnauthorized, fmt.Errorf("需要登录"))
+			return false
+		}
+	} else if !hasToken(r) {
+		writeErr(w, http.StatusUnauthorized, fmt.Errorf("需要登录"))
+		return false
+	}
+	writeErr(w, http.StatusForbidden, fmt.Errorf("%s仅支持在本机或远程管理员会话下操作", action))
+	return false
+}
+
+// handleBGUpload 上传一张背景图到 <app.Base>/bg/（本机或已登录远程管理员，最大 25 MiB，支持 multipart file 或原始图片请求体）。
 func (s *Server) handleBGUpload(w http.ResponseWriter, r *http.Request) {
-	if !callerOf(r).Local {
-		writeErr(w, http.StatusForbidden, fmt.Errorf("更换背景图仅支持在本机操作"))
+	if !allowBGManage(w, r, "更换背景图") {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBGUploadBytes+64*1024)
@@ -175,10 +204,9 @@ func (s *Server) handleBGUpload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"name": name, "images": listBGImages()})
 }
 
-// handleBGDelete 删除 bg/ 目录内指定的一张背景图（仅本机）。
+// handleBGDelete 删除 bg/ 目录内指定的一张背景图（本机或已登录远程管理员）。
 func (s *Server) handleBGDelete(w http.ResponseWriter, r *http.Request) {
-	if !callerOf(r).Local {
-		writeErr(w, http.StatusForbidden, fmt.Errorf("删除背景图仅支持在本机操作"))
+	if !allowBGManage(w, r, "删除背景图") {
 		return
 	}
 	raw := r.PathValue("name")

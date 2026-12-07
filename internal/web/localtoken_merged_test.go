@@ -57,14 +57,14 @@ func TestCookieOnlyLoopbackIsNotLocalForWorldAndAI(t *testing.T) {
 	cases := []struct {
 		method, path, body string
 		// withTokenToo 这条带上令牌再发一遍，确认 403 是「不算本机」造成的，不是这个接口本来就拒绝。
-		// 只挑不会联网的：检测一个不存在的文件夹、存一份不完整的 AI 设置。
+		// 只挑严格 LocalOnly（未对 RemoteAdmin 放开）且不会联网的路由。
 		withTokenToo bool
 	}{
-		// PR #18：读本机文件夹的检测
+		// 严格 LocalOnly：读本机文件夹的地图扫描、AI 读取本机文件权限、添加本机 Java、读取 MCP 配置
 		{"POST", "/api/world/scan", nope, true},
-		// PR #19：拉模型列表会带着 Key 去请求；改服务商
-		{"POST", "/api/ai/models", `{}`, false},
-		{"PUT", "/api/ai/provider", `{}`, true},
+		{"PUT", "/api/ai/read-files", `{"mode":"always"}`, true},
+		{"POST", "/api/javas/add", `{"path":"` + strings.ReplaceAll(filepath.Join(app.Base, "no-java.exe"), `\`, `\\`) + `"}`, true},
+		{"GET", "/api/mcp/config", "", true},
 	}
 	for _, c := range cases {
 		if got := send(c.method, c.path, c.body, false); got.Code != http.StatusForbidden {
@@ -75,6 +75,15 @@ func TestCookieOnlyLoopbackIsNotLocalForWorldAndAI(t *testing.T) {
 		}
 		if got := send(c.method, c.path, c.body, true); got.Code == http.StatusForbidden || got.Code == http.StatusUnauthorized {
 			t.Errorf("%s %s：带令牌的本机请求不该被当成外人，得到 %d：%s", c.method, c.path, got.Code, got.Body)
+		}
+	}
+	// 设计 6.2 节第三组已对远程管理员放开的 AI 路由：带会话 Cookie+CSRF 不应回 403/401（参数空时正常走到业务校验 400）
+	for _, c := range []struct{ method, path, body string }{
+		{"POST", "/api/ai/models", `{}`},
+		{"PUT", "/api/ai/provider", `{}`},
+	} {
+		if got := send(c.method, c.path, c.body, false); got.Code != http.StatusBadRequest {
+			t.Errorf("%s %s：已登录远程管理员会话应放行至业务校验 400，得到 %d：%s", c.method, c.path, got.Code, got.Body)
 		}
 	}
 }
