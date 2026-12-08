@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/zipguard"
@@ -78,6 +79,8 @@ type AdoptScan struct {
 	DiskDrive     string           `json:"diskDrive,omitempty"`
 	CanCopy       bool             `json:"canCopy"`
 	MCSMNickname  string           `json:"mcsmNickname,omitempty"`
+	// MCDR 这个文件夹（或它的上一级）对得上 MCDReforged 时才有。只读识别，不改变启动方式。
+	MCDR *mcdr.Info `json:"mcdr,omitempty"`
 
 	prev    *Settings // Managed 时原来的设置
 	key     string    // validateAdopt 登记的源目录占位键（见 dirKey），任务结束时释放
@@ -122,6 +125,11 @@ var (
 
 // scanServerDir 识别 dir（已经是清理过的绝对路径）。里面找不到能启动的东西时报错。
 func scanServerDir(dir string) (*AdoptScan, error) {
+	// MCDR 根目录的游戏文件通常在 working_directory 里。选中根目录时不把它当成服务器接管，
+	// 免得直接启动根上碰巧留下的 jar，和 MCDR 真正要拉起的服务端不是同一个。
+	if err := mcdr.AdoptBlock(dir); err != nil {
+		return nil, err
+	}
 	sc := &AdoptScan{Dir: dir, Targets: []AdoptTarget{}, ExtraJVM: []string{}, Notes: []string{}}
 
 	if s, err := readSettings(dir); err == nil {
@@ -331,6 +339,13 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 	}
 	if hints.otherFlags && sc.prev == nil {
 		sc.Notes = append(sc.Notes, "原来的启动脚本里还有别的 JVM 参数，不会自动带过来。需要的话，接管后在「设置 → 启动与内存」里补上。")
+	}
+	if info := mcdr.Inspect(dir); info != nil {
+		sc.MCDR = info
+		sc.Notes = append(sc.Notes, info.Note)
+		if info.Where == mcdr.WhereParent {
+			sc.Notes = append(sc.Notes, "选择「复制到 MineDeck」时只复制这个游戏文件夹，MCDR 的 config.yml、permission.yml 和插件留在原处，不会被复制，也不会被改写。")
+		}
 	}
 	return sc, nil
 }

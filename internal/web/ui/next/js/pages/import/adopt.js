@@ -277,6 +277,12 @@ export function mountAdopt(ctx) {
           h("div", { class: "imp-cs imp-mono", text: s.dir }),
         ),
         s.mcsmNickname ? h("span", { class: "imp-mcsm-tag", id: "imp-adopt-mcsm", text: "已识别 MCSManager 名称" }) : null,
+        s.mcdr ? h("span", {
+          class: "imp-mcdr-tag",
+          id: "imp-adopt-mcdr",
+          text: "已识别 MCDR",
+          "data-tip": s.mcdr.note || "MineDeck 仍直接启动游戏核心，不会启动 MCDR",
+        }) : null,
         h("button", {
           type: "button",
           class: "k-btn-ico",
@@ -637,8 +643,15 @@ export function mountAdopt(ctx) {
       paintPortStatus();
     }
 
+    const mcdrNote = s?.mcdr?.note
+      ? h("div", { class: "imp-nt is-warn", id: "imp-adopt-mcdr-step" },
+          h("span", { html: icon("warn") }),
+          h("span", { text: s.mcdr.note }),
+        )
+      : null;
     const leftCol = h("div", { class: "s3-col" },
       h("h3", { class: "s3-col-h", text: "服务器配置" }),
+      mcdrNote,
       h("div", { class: "s3-lgrid" + (proxy ? " is-proxy" : "") },
         h("div", { class: "s3-g-mem" }, memGrid.el),
         h("div", { class: "s3-fld s3-g-path" }, h("span", { class: "s3-fld-lb", text: "存储路径" }), pathBtnEl, pathNoteEl),
