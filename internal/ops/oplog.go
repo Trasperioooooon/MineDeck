@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// forwardingSecretLine 代理端主配置里的转发密钥。整行的值记进操作记录时换成 ***，其余配置原样留着。
+var forwardingSecretLine = regexp.MustCompile(`(?i)(forwarding[-_]secret\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)`)
+
 // Record 操作记录的一行（设计文档 §3.4）。
 type Record struct {
 	T          string          `json:"t"` // RFC 3339，本地时区
@@ -194,6 +197,37 @@ func redactArgs(obj map[string]any) map[string]any {
 	out := redact(obj).(map[string]any)
 	if v, ok := obj["key"]; ok {
 		out["key"] = mask(v)
+	}
+	// 代理端转发密钥：forwarding.secret 整份都是密钥；velocity.toml 里 forwarding-secret = "…" 这一项也是。
+	// 字段名 content / find / replace 本身不像密钥，不遮的话保存时原文会进操作记录。
+	if path, _ := obj["path"].(string); path == "forwarding.secret" || path == "velocity.toml" {
+		maskCfgText := func(v any) any {
+			if path == "forwarding.secret" {
+				return mask(v)
+			}
+			s, ok := v.(string)
+			if !ok {
+				return v
+			}
+			return forwardingSecretLine.ReplaceAllString(s, `${1}"***"`)
+		}
+		if _, ok := out["content"]; ok {
+			out["content"] = maskCfgText(obj["content"])
+		}
+		if edits, ok := out["edits"].([]any); ok {
+			for _, it := range edits {
+				m, ok := it.(map[string]any)
+				if !ok {
+					continue
+				}
+				if _, ok := m["find"]; ok {
+					m["find"] = maskCfgText(m["find"])
+				}
+				if _, ok := m["replace"]; ok {
+					m["replace"] = maskCfgText(m["replace"])
+				}
+			}
+		}
 	}
 	return out
 }

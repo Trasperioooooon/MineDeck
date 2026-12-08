@@ -47,6 +47,29 @@ func TestRedactPairAndSiblingFields(t *testing.T) {
 	}
 }
 
+// 代理端转发密钥不进操作记录：forwarding.secret 整份遮住；velocity.toml 只遮 forwarding-secret 那一项，监听地址还在。
+func TestRedactProxyForwardingSecret(t *testing.T) {
+	toml := redactArgs(map[string]any{
+		"path":    "velocity.toml",
+		"mode":    "replace",
+		"content": "bind = \"0.0.0.0:25580\"\nforwarding-secret = \"new-inline-secret\"\nmotd = \"大厅\"\n",
+	})
+	b, _ := json.Marshal(toml)
+	if strings.Contains(string(b), "new-inline-secret") || !strings.Contains(string(b), "25580") || !strings.Contains(string(b), `***`) {
+		t.Fatalf("velocity.toml 的密钥应遮住、端口应留下：%s", b)
+	}
+	sec := redactArgs(map[string]any{
+		"path":    "forwarding.secret",
+		"mode":    "replace",
+		"content": "brand-new-forwarding-secret\n",
+		"edits":   []any{map[string]any{"find": "old-forwarding-secret", "replace": "brand-new-forwarding-secret"}},
+	})
+	b, _ = json.Marshal(sec)
+	if strings.Contains(string(b), "brand-new-forwarding-secret") || strings.Contains(string(b), "old-forwarding-secret") {
+		t.Fatalf("forwarding.secret 的原文不该留下：%s", b)
+	}
+}
+
 // 操作参数最外层的 key 是 AI 设置的 API Key 这类真密钥：多传一个 value，也不能被当成键值对的键名原样记下
 // （Codex 复审 8de04b2 时指出，main 原有）。清除用的空串照旧留着；pairs 里的键名照旧留着。
 func TestOpLogTopLevelKeyAlwaysMasked(t *testing.T) {

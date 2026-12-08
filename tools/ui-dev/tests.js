@@ -6803,7 +6803,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       cur: (document.querySelector(".tabs:not(.sub-tabs) > .tab.cur") || {}).dataset?.t || "", sub: (document.querySelector(".sub-tabs > .tab.cur") || {}).dataset?.t || "",
       subs: [...document.querySelectorAll(".sub-tabs > .tab")].map(a => a.dataset.t + ":" + a.textContent.trim()) }));
 
-    await run("beta.3 详情 R06：七个标签和子页按术语文件排；插件服叫「插件」、模组服叫「模组」、Mohist 叫「插件和模组」，原版没有；代理端只有控制台、插件、定时任务、设置（只有启动与内存）", async () => {
+    await run("beta.3 详情 R06：七个标签和子页按术语文件排；插件服叫「插件」、模组服叫「模组」、Mohist 叫「插件和模组」，原版没有；代理端只有控制台、插件、定时任务、设置（启动与内存、代理配置）", async () => {
       await dState({ instReset: true });
       try {
         await open(SURV, "console");
@@ -6820,7 +6820,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
           await hashNow() === `#/inst/${VAN}/settings/common`, "原版：" + JSON.stringify(t));
         await open(PROXY, "settings");
         t = await tabsNow();
-        assert(JSON.stringify(t.tabs) === JSON.stringify(["console:控制台", "addons:插件", "tasks:定时任务", "settings:设置"]) && t.sub === "jvm" && JSON.stringify(t.subs) === JSON.stringify(["jvm:启动与内存"]) &&
+        assert(JSON.stringify(t.tabs) === JSON.stringify(["console:控制台", "addons:插件", "tasks:定时任务", "settings:设置"]) && t.sub === "jvm" && JSON.stringify(t.subs) === JSON.stringify(["jvm:启动与内存", "proxy:代理配置"]) &&
           await hashNow() === `#/inst/${PROXY}/settings/jvm`, "代理端：" + JSON.stringify(t));
         await dState({ inst: { name: PACK0, core: "mohist" } });
         await open(PACK0, "addons");
@@ -9821,6 +9821,18 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     } finally {
       await mState({ instReset: true, local: true });
     }
+  });
+
+  await run("代理配置：旧界面能打开并保存 velocity.toml，更深的插件配置不列", async () => {
+    await page.goto(url("#/inst/" + encodeURIComponent("群组代理") + "/settings/proxy"));
+    await page.waitForSelector("#px-ed");
+    const chips = await page.$$eval(".px-files .cp-chip", els => els.map(b => b.getAttribute("data-px")));
+    assert(JSON.stringify(chips) === JSON.stringify(["velocity.toml", "forwarding.secret", "plugins/ViaVersion/config.yml"]), "列出的文件：" + JSON.stringify(chips));
+    assert((await page.$eval("#px-ed", el => el.value)).includes('bind = "0.0.0.0:25577"'), "打开 velocity.toml");
+    assert((await page.textContent("#tab-body")).includes("不能上传、删除"), "写明不是文件管理器");
+    await page.fill("#px-ed", 'bind = "0.0.0.0:25581"\n');
+    await page.click('[data-sb="save"]');
+    await page.waitForFunction(() => fetch("/__mock/state", { method: "POST", body: "{}" }).then(r => r.json()).then(j => String((j.data.lastProxyCfg || {}).content || "").includes("25581")));
   });
 
   await run("全程无页面报错", async () => { assert(errors.length === 0, errors.slice(0, 3).join(" | ")); });

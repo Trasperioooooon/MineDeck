@@ -1309,10 +1309,13 @@ export async function mount(ctx, shell) {
     const isProxy = inst.kind === "proxy";
     const portText = String(isProxy ? (inst.connectPort || inst.port || "未生成") : (inst.port || 25565));
     const portEl = isProxy
-      ? h("div", {
-        class: "st-port is-off",
-        "data-tip": "请在代理端配置文件中修改（Velocity 为 velocity.toml，Waterfall 为 config.yml）",
-      }, h("b", { text: portText }))
+      ? h("button", {
+        type: "button",
+        class: "st-port",
+        "data-tip": "到「设置 → 代理配置」里改（Velocity 为 velocity.toml，Waterfall 为 config.yml）",
+        "aria-label": `端口 ${portText}，前往代理配置`,
+        onclick: () => ctx.run(() => shell.goTab("settings", "proxy")),
+      }, h("b", { text: portText }), h("span", { html: icon("arrowRight") }))
       : h("button", {
         type: "button",
         class: "st-port",

@@ -20,6 +20,7 @@ import (
 
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/inst"
+	"minedeck/internal/mcsrc"
 	"minedeck/internal/modinfo"
 	"minedeck/internal/ops"
 )
@@ -247,13 +248,15 @@ func (c *cat) fileOps() {
 	c.reg.Register(&ops.Op{
 		Name: "instance.config.read", Title: "读取模组配置文件", Level: ops.Read,
 		Desc: "读 config/、defaultconfigs/、<世界>/serverconfig/ 和 plugins/<插件>/ 下的配置文件。path 为空或是目录时列出里面的文件；" +
-			"是文件时返回内容（从 start 行起最多 lines 行）。",
+			"是文件时返回内容（从 start 行起最多 lines 行）。" +
+			"代理端根目录的主配置也能读：Velocity 的 velocity.toml、forwarding.secret，Waterfall 的 config.yml。" +
+			"这几份只给人在界面里看（本机或已登录的远程管理），AI 调用会拒绝。不是文件管理器，服务器文件夹里别的路径一律不读。",
 		Params: withInst(map[string]*ops.Schema{
 			"path":  ops.String("相对实例目录的路径，如 config/create-common.toml、world/serverconfig；空串列出可读的目录").Len(0, 300),
 			"start": ops.Integer("从第几行起（从 1 起），默认 1").Range(1, 1e7),
 			"lines": ops.Integer("最多几行，默认 400").Range(1, 2000),
 		}),
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[cfgReadArgs](a)
 			if err != nil {
 				return nil, err
@@ -277,6 +280,9 @@ func (c *cat) fileOps() {
 			}
 			rel, abs, err := configPath(i, p.Path, false)
 			if err != nil {
+				return nil, err
+			}
+			if err := refuseProxyMainAI(caller, rel); err != nil {
 				return nil, err
 			}
 			st, err := os.Stat(abs)
@@ -385,6 +391,10 @@ func (c *cat) fileOps() {
 			}
 			pl.next = *p.Content
 		case "reset":
+			if proxyMainFile(i, rel) {
+				err = ops.Errorf(400, "代理端主配置不能在这里删除")
+				return
+			}
 			if !exists {
 				err = ops.Errorf(404, "没有 %s，不用恢复默认", rel)
 				return
@@ -419,7 +429,9 @@ func (c *cat) fileOps() {
 		Name: "instance.config.write", Title: "修改模组配置文件", Level: ops.Write,
 		Desc: "改 config/、defaultconfigs/、<世界>/serverconfig/ 或 plugins/<插件>/ 下的配置文件，改之前自动备份原文件，可以撤销。" +
 			"mode：edit（默认，按 edits 逐处替换，每处的 find 要和文件里一字不差且只出现一次）、replace（用 content 整体替换或新建）、" +
-			"reset（备份后删掉，让模组下次启动时重新生成默认配置）、undo（恢复到上一次修改之前）。",
+			"reset（备份后删掉，让模组下次启动时重新生成默认配置）、undo（恢复到上一次修改之前）。" +
+			"代理端根目录的主配置（Velocity 的 velocity.toml、forwarding.secret，Waterfall 的 config.yml）同样能改，规则一样：先备份，可以撤销，但不能 reset 删掉。" +
+			"这几份只给人在界面里改（本机或已登录的远程管理），AI 调用会拒绝。不是文件管理器，白名单以外的路径一律不写。",
 		Params: withInst(map[string]*ops.Schema{
 			"path": ops.String("相对实例目录的路径，如 config/create-common.toml").Len(1, 300),
 			"mode": ops.String("edit、replace、reset、undo，默认 edit").OneOf("", "edit", "replace", "reset", "undo"),
@@ -429,13 +441,16 @@ func (c *cat) fileOps() {
 			}, "find", "replace")).MaxLen(20),
 			"content": ops.String("mode=replace 时的完整新内容").Len(0, 500000),
 		}, "path"),
-		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
+		Preview: func(_ context.Context, caller ops.Caller, a ops.Args) (*ops.Plan, error) {
 			p, err := bind[cfgWriteArgs](a)
 			if err != nil {
 				return nil, err
 			}
 			cp, err := plan(p)
 			if err != nil {
+				return nil, err
+			}
+			if err := refuseProxyMainAI(caller, cp.rel); err != nil {
 				return nil, err
 			}
 			i, rel, old, next, exists := cp.i, cp.rel, cp.old, cp.next, cp.exists
@@ -461,7 +476,7 @@ func (c *cat) fileOps() {
 			}
 			return pl, nil
 		},
-		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[cfgWriteArgs](a)
 			if err != nil {
 				return nil, err
@@ -488,6 +503,9 @@ func (c *cat) fileOps() {
 			defer unlock()
 			cp, err := plan(p)
 			if err != nil {
+				return nil, err
+			}
+			if err := refuseProxyMainAI(caller, cp.rel); err != nil {
 				return nil, err
 			}
 			if cfgPlannedHook != nil {
@@ -543,8 +561,41 @@ func configRoots(i *inst.Instance) []string {
 	return []string{"config", "defaultconfigs", level + "/serverconfig", "plugins"}
 }
 
-// configPath 检查并解析配置文件的路径：只能在 configRoots 下面，不能往上跳、不能是绝对路径、不能经符号链接跑出实例目录；
-// 文件（file 为 true 时必须是文件）的扩展名要在白名单里。plugins 下只认插件自己的子目录（不碰 jar）。
+// proxyMainFile 是不是这台代理端根目录里允许读写的主配置。精确到文件名，不放开根目录里的别的文件。
+// Velocity：velocity.toml（监听、后端、转发方式）、forwarding.secret（整份都是转发密钥）。
+// Waterfall：config.yml。游戏服即使文件夹里碰巧有同名文件也不算。
+func proxyMainFile(i *inst.Instance, clean string) bool {
+	if i == nil || mcsrc.KindOf(i.Core) != mcsrc.KindProxy {
+		return false
+	}
+	switch i.Core {
+	case mcsrc.CoreVelocity:
+		return clean == "velocity.toml" || clean == "forwarding.secret"
+	case mcsrc.CoreWaterfall:
+		return clean == "config.yml"
+	default:
+		return false
+	}
+}
+
+// refuseProxyMainAI 代理端主配置只给人在界面里看和改。远程管理（局域网登录）算人，应用内助手、MCP、游戏内 AI 不算。
+// 转发密钥和写在主配置里的后端列表不进 AI 的上下文。
+func refuseProxyMainAI(c ops.Caller, rel string) error {
+	switch rel {
+	case "velocity.toml", "forwarding.secret", "config.yml":
+	default:
+		return nil
+	}
+	if c.Source.Human() {
+		return nil
+	}
+	return ops.Errorf(403, "代理端主配置只能在界面里查看和修改")
+}
+
+// configPath 检查并解析配置文件的路径：只能在 configRoots 下面，或是这台代理端的主配置文件，
+// 不能往上跳、不能是绝对路径、不能经符号链接跑出实例目录；
+// 文件（file 为 true 时必须是文件）的扩展名要在白名单里（代理端主配置按文件名放行，forwarding.secret 没有常见扩展名）。
+// plugins 下只认插件自己的子目录（不碰 jar）。
 func configPath(i *inst.Instance, p string, file bool) (rel, abs string, err error) {
 	p = strings.TrimSpace(strings.ReplaceAll(p, `\`, "/"))
 	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(p)))
@@ -552,24 +603,26 @@ func configPath(i *inst.Instance, p string, file bool) (rel, abs string, err err
 		clean == ".." || strings.HasPrefix(clean, "../") {
 		return "", "", ops.Errorf(400, "路径不对：要写相对服务器文件夹的路径，如 config/xxx.toml")
 	}
-	ok := false
-	for _, r := range configRoots(i) {
-		if clean == r || strings.HasPrefix(clean, r+"/") {
-			ok = true
-			// plugins 下只认插件自己的文件夹（plugins/<插件>/…），直接放在 plugins 里的是 jar，不碰
-			sub := strings.TrimPrefix(clean, "plugins/")
-			if r == "plugins" && clean != "plugins" && !strings.Contains(sub, "/") && (file || filepath.Ext(sub) != "") {
-				return "", "", ops.Errorf(400, "plugins 下只能读写插件自己文件夹里的配置，如 plugins/Essentials/config.yml")
+	if !proxyMainFile(i, clean) {
+		ok := false
+		for _, r := range configRoots(i) {
+			if clean == r || strings.HasPrefix(clean, r+"/") {
+				ok = true
+				// plugins 下只认插件自己的文件夹（plugins/<插件>/…），直接放在 plugins 里的是 jar，不碰
+				sub := strings.TrimPrefix(clean, "plugins/")
+				if r == "plugins" && clean != "plugins" && !strings.Contains(sub, "/") && (file || filepath.Ext(sub) != "") {
+					return "", "", ops.Errorf(400, "plugins 下只能读写插件自己文件夹里的配置，如 plugins/Essentials/config.yml")
+				}
 			}
 		}
-	}
-	if !ok {
-		return "", "", ops.Errorf(400, "只能读写 %s 下的配置文件", strings.Join(configRoots(i), "、"))
-	}
-	ext := strings.ToLower(filepath.Ext(clean))
-	if (file || ext != "") && !configExts[ext] {
-		if file || !isDir(filepath.Join(i.Dir, filepath.FromSlash(clean))) {
-			return "", "", ops.Errorf(400, "不是配置文件（只认 .toml .json .yml .cfg .properties .txt 等）：%s", clean)
+		if !ok {
+			return "", "", ops.Errorf(400, "只能读写 %s 下的配置文件", strings.Join(configRoots(i), "、"))
+		}
+		ext := strings.ToLower(filepath.Ext(clean))
+		if (file || ext != "") && !configExts[ext] {
+			if file || !isDir(filepath.Join(i.Dir, filepath.FromSlash(clean))) {
+				return "", "", ops.Errorf(400, "不是配置文件（只认 .toml .json .yml .cfg .properties .txt 等）：%s", clean)
+			}
 		}
 	}
 	abs = filepath.Join(i.Dir, filepath.FromSlash(clean))

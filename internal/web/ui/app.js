@@ -3494,7 +3494,9 @@ function detailTabs(info) {
   }
   if (window.MDModCart && MDModCart.applies(info)) tabs.push({ id: "addons", label: MDModCart.tabLabel(info.core) }); // 已安装 + 热门、搜索、从电脑添加、待装清单，见 modcart.js
   tabs.push({ id: "tasks", label: "定时任务" });
-  tabs.push({ id: "settings", label: "设置", subs: proxy ? [["jvm", "启动与内存"]] : [["common", "常用"], ["jvm", "启动与内存"], ["raw", "全部配置"]] });
+  tabs.push({ id: "settings", label: "设置", subs: proxy
+    ? [["jvm", "启动与内存"], ["proxy", "代理配置"]]
+    : [["common", "常用"], ["jvm", "启动与内存"], ["raw", "全部配置"]] });
   const ext = [];
   if (window.MDGameChat && MDGameChat.applies(info)) ext.push(["gameai", "游戏内 AI"]);    // 第四阶段，见 gamechat.js
   if (window.MDCompanion && MDCompanion.applies(info)) ext.push(["companion", "AI 伙伴"]);  // 第七阶段，见 companion.js
@@ -3505,6 +3507,8 @@ function detailTabs(info) {
 
 /* 设置 → 常用里要一进来就滚到、点亮的那一项（「启动与内存」页顶的端口点过来时用），用过就清 */
 let focusPropKey = "";
+/* 「代理配置」里正在看的那一份（相对服务器文件夹）。换文件时记在这里，整页重画以后还停在同一份上 */
+let proxyCfgPick = "";
 
 /* 停止、重启之前：有玩家在线就先问一声，写出几个人会掉线（可用性走查 R07）。没人在线直接返回 true */
 async function confirmKick(info, what) {
@@ -4463,6 +4467,112 @@ async function renderDetail(name, path = "console") {
   } else if (view === "companion" && window.MDCompanion) { // 扩展 → AI 伙伴（第七阶段）：整块在 companion.js
     await MDCompanion.render(body, info, gen);
 
+  } else if (view === "proxy") {
+    const local = await api("/api/app").then(a => a.local !== false).catch(() => true);
+    if (stale(gen)) return;
+    const mains = info.core === "waterfall"
+      ? [{ path: "config.yml", note: "监听地址、后端服务器、是否转发。改完要重启代理端才生效。" }]
+      : [
+        { path: "velocity.toml", note: "监听地址、后端服务器列表、转发方式。改完要重启代理端才生效。" },
+        { path: "forwarding.secret", note: "转发密钥，要和每台子服对上。整份都是密钥，操作记录里不会留下原文。" },
+      ];
+    let plugFiles = [];
+    try {
+      const listed = await api(`/api/instances/${enc}/config?path=plugins`);
+      const re = /^plugins\/[^/]+\/[^/]+\.(toml|json|json5|jsonc|yml|yaml|cfg|conf|properties|txt|ini|snbt)$/i;
+      plugFiles = (listed.files || []).map(f => f.path).filter(p => re.test(p)).sort((a, b) => a.localeCompare(b, "en"));
+    } catch (e) {
+      if (!(e && e.status === 404)) {
+        if (!stale(gen)) body.innerHTML = errBox("无法读取插件配置", e);
+        return;
+      }
+    }
+    if (stale(gen)) return;
+    const clipped = plugFiles.length > 40;
+    if (clipped) plugFiles = plugFiles.slice(0, 40);
+    const all = [...mains.map(m => m.path), ...plugFiles];
+    if (!all.includes(proxyCfgPick)) proxyCfgPick = all[0] || "";
+    const meta = mains.find(m => m.path === proxyCfgPick);
+    let file = null, missing = false, truncated = false;
+    if (proxyCfgPick) {
+      try {
+        file = await api(`/api/instances/${enc}/config?path=${encodeURIComponent(proxyCfgPick)}&lines=2000`);
+        truncated = !!file.more;
+      } catch (e) {
+        if (e && e.status === 404) missing = true;
+        else {
+          if (!stale(gen)) body.innerHTML = errBox("无法读取配置", e);
+          return;
+        }
+      }
+    }
+    if (stale(gen)) return;
+    const fileNote = meta
+      ? meta.note
+      : "插件自己文件夹里的文本配置。再往里一层的文件这里不列。改完通常要重启才生效。" + (clipped ? " 插件配置较多，这里只列出前 40 个。" : "");
+    const chips = all.map(p => {
+      const label = p.startsWith("plugins/") ? p.slice("plugins/".length) : p;
+      return `<button type="button" class="cp-chip${p === proxyCfgPick ? " cur" : ""}" data-px="${esc(p)}">${esc(label)}</button>`;
+    }).join("");
+    let editor = `<div class="sub">这台代理端没有可改的配置。</div>`;
+    if (proxyCfgPick && missing) {
+      editor = `<div class="sub">还没有 ${esc(proxyCfgPick)}。代理端第一次启动时会自己生成，生成以后就可以在这里改。</div>`;
+    } else if (proxyCfgPick && truncated) {
+      editor = `<div class="warn-text">${icon("warn")} 这份配置超过 2000 行，这一页改不了。</div><textarea class="px-ed" readonly spellcheck="false">${esc(file.content || "")}</textarea>`;
+    } else if (proxyCfgPick && file) {
+      editor = `<textarea id="px-ed" class="px-ed" spellcheck="false" wrap="off" aria-label="${esc(proxyCfgPick)}">${esc(file.content || "")}</textarea>
+        ${saveBar("保存配置", liveBarNote())}
+        <div class="px-acts"><button type="button" class="btn sm ghost" id="px-undo">恢复上一份</button></div>`;
+    }
+    body.innerHTML = `<div style="max-width:900px">
+      <div class="sub">只改列出的这些文本配置：代理端自己的主配置，以及插件文件夹里直接放着的配置。不能上传、删除，也不能浏览整个服务器文件夹。保存前会自动留一份备份。</div>
+      ${local ? "" : `<div class="sub">正在远程管理：这些配置可以改；打开服务器文件夹只能在运行 MineDeck 的电脑上。</div>`}
+      <div class="cp-chips px-files">${chips}</div>
+      <div class="sub">${esc(fileNote)}</div>
+      ${editor}
+    </div>`;
+    body.querySelectorAll("[data-px]").forEach(btn => btn.onclick = async () => {
+      const next = btn.getAttribute("data-px");
+      if (!next || next === proxyCfgPick) return;
+      if (dirtyCheck && dirtyCheck() > 0) {
+        const okLeave = await confirmModal({
+          title: "放弃未保存的修改？", danger: true,
+          body: "当前这份配置还有修改没保存，换文件后会丢掉。",
+          okText: "放弃修改", cancelText: "继续编辑",
+        });
+        if (!okLeave) return;
+        dirtyCheck = null;
+      }
+      proxyCfgPick = next;
+      navigate();
+    });
+    const ed = $("#px-ed", body);
+    if (ed) {
+      const lb = wireLiveBar(body, "代理端正在运行：保存后要重启才生效");
+      wireSaveBar(body, gen, () => ({ text: ed.value }), async sent => {
+        await api(`/api/instances/${enc}/config`, { method: "PUT", body: { path: proxyCfgPick, mode: "replace", content: sent.text } });
+        toast("已保存 " + proxyCfgPick + (info.status !== "stopped" ? "（重启代理端以后生效）" : ""));
+        lb.saved(true);
+      });
+      $("#px-undo", body).onclick = async () => {
+        if (dirtyCheck && dirtyCheck() > 0) {
+          const okUndo = await confirmModal({
+            title: "恢复上一份备份？", danger: true,
+            body: "页面上还没保存的修改会丢掉，文件会回到 MineDeck 上次保存前留的那一份。",
+            okText: "恢复上一份", cancelText: "取消",
+          });
+          if (!okUndo) return;
+          dirtyCheck = null;
+        }
+        try {
+          await api(`/api/instances/${enc}/config`, { method: "PUT", body: { path: proxyCfgPick, mode: "undo" } });
+          toast("已恢复上一份 " + proxyCfgPick);
+          dirtyCheck = null;
+          navigate();
+        } catch (e) { toastErr("没能恢复上一份", e); }
+      };
+    }
+
   } else if (view === "jvm") {
     const appInfo = await api("/api/app").catch(() => ({ ramMb: 8192, availRamMb: 4096 }));
     if (gen !== viewGen) return;
@@ -4489,7 +4599,9 @@ async function renderDetail(name, path = "console") {
           <div class="jm-fact"><span class="jm-k">核心</span><span class="jm-v">${esc(coreName(info.core))}${info.build ? ` <span class="hint">${esc(info.build)}</span>` : ""}</span></div>
           <div class="jm-fact"><span class="jm-k">版本</span><span class="jm-v">${proxy ? "" : "Minecraft "}${esc(info.mc)}</span></div>
           <div class="jm-fact"><span class="jm-k">端口</span><span class="jm-v">${proxy
-            ? (port ? `${port} <span class="hint">（在代理端自己的配置文件里改）</span>` : `<span class="hint">第一次启动、生成配置文件以后才知道</span>`)
+            ? (port
+              ? `${port} <a href="${base}settings/proxy">在「代理配置」里改</a>`
+              : `<span class="hint">第一次启动、生成配置文件以后才知道。</span> <a href="${base}settings/proxy">打开「代理配置」</a>`)
             : `<button type="button" class="link-btn mono" id="jm-port" aria-label="端口 ${port}，去「设置 → 常用」里改">${port}</button> <span class="hint">点了去「设置 → 常用」里改</span>`}</span></div>
           <div class="jm-fact"><span class="jm-k">Java</span><span class="jm-v" id="jm-java-now">Java ${info.javaMajor}${info.javaMissing ? ` <span class="tag warn">找不到</span>` : ""}</span></div>
           <div class="jm-fact jm-dir"><span class="jm-k">服务器文件夹</span><span class="jm-v"><span class="mono" id="jm-dir">${esc(info.dir)}</span>
