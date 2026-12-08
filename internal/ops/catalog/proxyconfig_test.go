@@ -192,4 +192,40 @@ func TestProxyMainConfigWhitelist(t *testing.T) {
 	if err := do(t, reg, human, "instance.config.read", `{"inst":"生存服","path":"config/create-common.toml"}`, &got); err != nil || !strings.Contains(got.Content, "a = 1") {
 		t.Fatalf("游戏服原来的配置目录不受影响：%v %q", err, got.Content)
 	}
+
+	// 远程改密钥必须确认。路径写成 ./ 、plugins/..、末尾斜杠，收成同一份文件，没确认就不写，确认了也不把原文记进操作记录。
+	before, _ := os.ReadFile(filepath.Join(dirs["大厅"], "forwarding.secret"))
+	for _, path := range []string{"./forwarding.secret", "plugins/../forwarding.secret", "forwarding.secret/"} {
+		if _, err := reg.Do(ctx, lan, "instance.config.write", ops.ArgsOf(map[string]any{
+			"inst": "大厅", "path": path, "mode": "replace", "content": "lan-secret-skipped\n",
+		})); err == nil || !strings.Contains(err.Error(), "确认") {
+			t.Fatalf("%s 远程没确认应拒绝：%v", path, err)
+		}
+	}
+	if now, _ := os.ReadFile(filepath.Join(dirs["大厅"], "forwarding.secret")); string(now) != string(before) {
+		t.Fatalf("没确认不应改密钥：%q", now)
+	}
+	if _, err := reg.Do(ctx, lan, "instance.config.write", ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "./forwarding.secret", "mode": "replace", "content": "lan-secret-acked\n", "ack": true,
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := os.ReadFile(filepath.Join(dirs["大厅"], "forwarding.secret")); string(now) != "lan-secret-acked\n" {
+		t.Fatalf("确认后应写上：%q", now)
+	}
+	// 本机改普通配置、以及本机改密钥，都不强制 ack（界面上仍会先问）。
+	if _, err := reg.Do(ctx, human, "instance.config.write", ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "forwarding.secret", "mode": "replace", "content": "local-secret-no-ack\n",
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := do(t, reg, human, "ops.log", `{"inst":"大厅","op":"instance.config.write","limit":20}`, &log); err != nil {
+		t.Fatal(err)
+	}
+	blob, _ = json.Marshal(log)
+	for _, secret := range []string{"lan-secret-acked", "local-secret-no-ack", "lan-secret-skipped"} {
+		if strings.Contains(string(blob), secret) {
+			t.Errorf("操作记录里不该有 %s：%s", secret, blob)
+		}
+	}
 }

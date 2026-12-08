@@ -19,6 +19,26 @@ module.exports = {
     t.eq(t.mock.state.lastProxyCfg.mode, "replace", "整份替换");
     t.ok(t.mock.state.lastProxyCfg.content.includes("25580"), "新的监听端口写进去了");
     await t.until(async () => (await page.locator(".k-sbar.is-dirty").count()) === 0, "保存后不再算未保存");
+    t.eq(t.mock.state.lastProxyCfg.ack, false, "普通配置不用确认");
+  },
+
+  "保存转发密钥要先确认，取消不写入": async t => {
+    const page = await t.open(instUrl("群组代理", "settings/proxy"));
+    await page.waitForSelector('.px-files .st-chip[data-px="forwarding.secret"]');
+    await page.click('.px-files .st-chip[data-px="forwarding.secret"]');
+    await t.until(async () => (await page.inputValue(".px-ed")).includes("secret-from-velocity"), "打开转发密钥");
+    await page.fill(".px-ed", "new-secret-value\n");
+    await page.click(".k-sbar-save");
+    await page.waitForSelector("#dialogs .k-dlg");
+    t.ok((await page.textContent("#dialogs .k-dlg")).includes("保存转发密钥"), "先问一句");
+    await page.click('#dialogs .k-dlg button:has-text("取消")');
+    await t.until(async () => (await page.locator("#dialogs .k-dlg").count()) === 0, "取消关掉确认框");
+    t.eq(t.mock.state.lastProxyCfg, null, "取消不应写入");
+    await page.click(".k-sbar-save");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("确认保存")');
+    await t.until(() => t.mock.state.lastProxyCfg && t.mock.state.lastProxyCfg.path === "forwarding.secret", "确认后才保存");
+    t.eq(t.mock.state.lastProxyCfg.ack, true, "确认以后带上 ack");
+    t.ok(t.mock.state.lastProxyCfg.content.includes("new-secret-value"), "新密钥写进去了");
   },
 
   "还没有主配置时说明要等第一次启动，远程管理写明能改不能开文件夹": async t => {

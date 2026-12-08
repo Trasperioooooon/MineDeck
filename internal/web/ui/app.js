@@ -3509,6 +3509,11 @@ function detailTabs(info) {
 let focusPropKey = "";
 /* 「代理配置」里正在看的那一份（相对服务器文件夹）。换文件时记在这里，整页重画以后还停在同一份上 */
 let proxyCfgPick = "";
+// 整份都是转发密钥或令牌的文件。和后端 SecretConfigFile 同一套文件名；普通 toml/yml 不算。
+function proxySecretFile(path) {
+  const base = String(path || "").split("/").pop().toLowerCase();
+  return base === "forwarding.secret" || base === "forwarding-secret" || base === "forwarding_secret" || base.endsWith(".secret");
+}
 
 /* 停止、重启之前：有玩家在线就先问一声，写出几个人会掉线（可用性走查 R07）。没人在线直接返回 true */
 async function confirmKick(info, what) {
@@ -4550,22 +4555,34 @@ async function renderDetail(name, path = "console") {
     if (ed) {
       const lb = wireLiveBar(body, "代理端正在运行：保存后要重启才生效");
       wireSaveBar(body, gen, () => ({ text: ed.value }), async sent => {
-        await api(`/api/instances/${enc}/config`, { method: "PUT", body: { path: proxyCfgPick, mode: "replace", content: sent.text } });
+        const secret = proxySecretFile(proxyCfgPick);
+        if (secret) {
+          const okSave = await confirmModal({
+            title: "保存转发密钥？", danger: true,
+            body: "这份文件是转发密钥，要和每台子服对上。保存会盖掉现在的内容，旧的一份会先备份。",
+            okText: "确认保存", cancelText: "取消",
+          });
+          if (!okSave) return false;
+        }
+        await api(`/api/instances/${enc}/config`, { method: "PUT", body: { path: proxyCfgPick, mode: "replace", content: sent.text, ...(secret ? { ack: true } : {}) } });
         toast("已保存 " + proxyCfgPick + (info.status !== "stopped" ? "（重启代理端以后生效）" : ""));
         lb.saved(true);
       });
       $("#px-undo", body).onclick = async () => {
-        if (dirtyCheck && dirtyCheck() > 0) {
+        const secret = proxySecretFile(proxyCfgPick);
+        if (secret || (dirtyCheck && dirtyCheck() > 0)) {
           const okUndo = await confirmModal({
-            title: "恢复上一份备份？", danger: true,
-            body: "页面上还没保存的修改会丢掉，文件会回到 MineDeck 上次保存前留的那一份。",
-            okText: "恢复上一份", cancelText: "取消",
+            title: secret ? "恢复上一份转发密钥？" : "恢复上一份备份？", danger: true,
+            body: secret
+              ? "会用上次保存前留下的备份盖掉现在的密钥。"
+              : "页面上还没保存的修改会丢掉，文件会回到 MineDeck 上次保存前留的那一份。",
+            okText: secret ? "确认恢复" : "恢复上一份", cancelText: "取消",
           });
           if (!okUndo) return;
           dirtyCheck = null;
         }
         try {
-          await api(`/api/instances/${enc}/config`, { method: "PUT", body: { path: proxyCfgPick, mode: "undo" } });
+          await api(`/api/instances/${enc}/config`, { method: "PUT", body: { path: proxyCfgPick, mode: "undo", ...(secret ? { ack: true } : {}) } });
           toast("已恢复上一份 " + proxyCfgPick);
           dirtyCheck = null;
           navigate();

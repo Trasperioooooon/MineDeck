@@ -68,6 +68,21 @@ func TestRedactProxyForwardingSecret(t *testing.T) {
 	if strings.Contains(string(b), "brand-new-forwarding-secret") || strings.Contains(string(b), "old-forwarding-secret") {
 		t.Fatalf("forwarding.secret 的原文不该留下：%s", b)
 	}
+	for _, path := range []string{"./forwarding.secret", `plugins\..\forwarding.secret`, "forwarding.secret/", "plugins/../forwarding.secret"} {
+		got := redactArgs(map[string]any{"path": path, "content": "odd-path-secret"})
+		raw, _ := json.Marshal(got)
+		if strings.Contains(string(raw), "odd-path-secret") {
+			t.Errorf("%s 收成密钥文件以后原文不该留下：%s", path, raw)
+		}
+	}
+	oddToml := redactArgs(map[string]any{
+		"path":    "./velocity.toml",
+		"content": "bind = \"0.0.0.0:25580\"\nforwarding-secret = \"toml-odd-secret\"\n",
+	})
+	raw, _ := json.Marshal(oddToml)
+	if strings.Contains(string(raw), "toml-odd-secret") || !strings.Contains(string(raw), "25580") {
+		t.Fatalf("./velocity.toml 应遮住密钥、留下端口：%s", raw)
+	}
 }
 
 // 操作参数最外层的 key 是 AI 设置的 API Key 这类真密钥：多传一个 value，也不能被当成键值对的键名原样记下

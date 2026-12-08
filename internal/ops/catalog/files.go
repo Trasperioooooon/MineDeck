@@ -323,6 +323,7 @@ func (c *cat) fileOps() {
 		Mode    string    `json:"mode"`
 		Edits   []cfgEdit `json:"edits"`
 		Content *string   `json:"content"`
+		Ack     bool      `json:"ack"`
 	}
 	// cfgPlan 一次修改算出来的结果。old、next 是统一成 UTF-8、\n 换行的文本（和读给 AI 看的一样）；
 	// 写回时按原文件的编码和换行还原，备份存原文件的字节，撤销时原样写回备份。
@@ -431,7 +432,8 @@ func (c *cat) fileOps() {
 			"mode：edit（默认，按 edits 逐处替换，每处的 find 要和文件里一字不差且只出现一次）、replace（用 content 整体替换或新建）、" +
 			"reset（备份后删掉，让模组下次启动时重新生成默认配置）、undo（恢复到上一次修改之前）。" +
 			"代理端根目录的主配置（Velocity 的 velocity.toml、forwarding.secret，Waterfall 的 config.yml）同样能改，规则一样：先备份，可以撤销，但不能 reset 删掉。" +
-			"这几份只给人在界面里改（本机或已登录的远程管理），AI 调用会拒绝。不是文件管理器，白名单以外的路径一律不写。",
+			"这几份只给人在界面里改（本机或已登录的远程管理），AI 调用会拒绝。不是文件管理器，白名单以外的路径一律不写。" +
+			"forwarding.secret 这类整份都是密钥的文件，已登录的远程管理必须带 ack=true（界面上先确认再保存）；本机不强制这个参数。",
 		Params: withInst(map[string]*ops.Schema{
 			"path": ops.String("相对实例目录的路径，如 config/create-common.toml").Len(1, 300),
 			"mode": ops.String("edit、replace、reset、undo，默认 edit").OneOf("", "edit", "replace", "reset", "undo"),
@@ -440,6 +442,7 @@ func (c *cat) fileOps() {
 				"replace": ops.String("换成的内容").Len(0, 20000),
 			}, "find", "replace")).MaxLen(20),
 			"content": ops.String("mode=replace 时的完整新内容").Len(0, 500000),
+			"ack":     ops.Boolean("确认要修改转发密钥。远程管理改 forwarding.secret 这类文件时必须为 true"),
 		}, "path"),
 		Preview: func(_ context.Context, caller ops.Caller, a ops.Args) (*ops.Plan, error) {
 			p, err := bind[cfgWriteArgs](a)
@@ -451,6 +454,9 @@ func (c *cat) fileOps() {
 				return nil, err
 			}
 			if err := refuseProxyMainAI(caller, cp.rel); err != nil {
+				return nil, err
+			}
+			if err := refuseSecretWithoutAck(caller, cp.rel, p.Ack); err != nil {
 				return nil, err
 			}
 			i, rel, old, next, exists := cp.i, cp.rel, cp.old, cp.next, cp.exists
@@ -506,6 +512,9 @@ func (c *cat) fileOps() {
 				return nil, err
 			}
 			if err := refuseProxyMainAI(caller, cp.rel); err != nil {
+				return nil, err
+			}
+			if err := refuseSecretWithoutAck(caller, cp.rel, p.Ack); err != nil {
 				return nil, err
 			}
 			if cfgPlannedHook != nil {
@@ -578,6 +587,15 @@ func proxyMainFile(i *inst.Instance, clean string) bool {
 	}
 }
 
+// refuseSecretWithoutAck 已登录的远程管理改整份密钥文件（forwarding.secret 这类）必须带上确认。
+// 本机不强制：界面上仍会先问一句，和重启、删除一样；接口上不拦本机脚本。普通 toml/yml 不用确认。
+func refuseSecretWithoutAck(c ops.Caller, rel string, ack bool) error {
+	if c.Local || ack || !ops.SecretConfigFile(rel) {
+		return nil
+	}
+	return ops.Errorf(400, "修改转发密钥需要确认")
+}
+
 // refuseProxyMainAI 代理端主配置只给人在界面里看和改。远程管理（局域网登录）算人，应用内助手、MCP、游戏内 AI 不算。
 // 转发密钥和写在主配置里的后端列表不进 AI 的上下文。
 func refuseProxyMainAI(c ops.Caller, rel string) error {
@@ -597,10 +615,8 @@ func refuseProxyMainAI(c ops.Caller, rel string) error {
 // 文件（file 为 true 时必须是文件）的扩展名要在白名单里（代理端主配置按文件名放行，forwarding.secret 没有常见扩展名）。
 // plugins 下只认插件自己的子目录（不碰 jar）。
 func configPath(i *inst.Instance, p string, file bool) (rel, abs string, err error) {
-	p = strings.TrimSpace(strings.ReplaceAll(p, `\`, "/"))
-	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(p)))
-	if p == "" || filepath.IsAbs(filepath.FromSlash(p)) || strings.Contains(p, ":") || strings.HasPrefix(p, "/") ||
-		clean == ".." || strings.HasPrefix(clean, "../") {
+	clean, okPath := ops.CleanConfigRel(p)
+	if !okPath {
 		return "", "", ops.Errorf(400, "路径不对：要写相对服务器文件夹的路径，如 config/xxx.toml")
 	}
 	if !proxyMainFile(i, clean) {

@@ -4956,6 +4956,26 @@ function proxyCfgAllowed(i, path) {
   if (/^(config|defaultconfigs)\/.+\.(toml|json|json5|jsonc|yml|yaml|cfg|conf|properties|txt|ini|snbt)$/i.test(path)) return true;
   return false;
 }
+// 和 ops.CleanConfigRel 同一套：./forwarding.secret、plugins/../forwarding.secret、forwarding.secret/ 都收成 forwarding.secret。
+function cleanCfgPath(p) {
+  p = String(p || "").trim().replace(/\\/g, "/");
+  if (!p || p.includes(":") || p.startsWith("/")) return "";
+  const parts = [];
+  for (const seg of p.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      if (!parts.length) return "";
+      parts.pop();
+      continue;
+    }
+    parts.push(seg);
+  }
+  return parts.join("/");
+}
+function secretCfgFile(path) {
+  const base = cleanCfgPath(path).split("/").pop().toLowerCase();
+  return base === "forwarding.secret" || base === "forwarding-secret" || base === "forwarding_secret" || base.endsWith(".secret");
+}
 
 function stage3InitState(state, ui) {
   state.stage3 = {
@@ -6252,13 +6272,14 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
   if (sub === "config" && !seg[5]) {
     const store = proxyCfgStore(state, i);
     if (m === "GET") {
-      const path = String(u.searchParams.get("path") || "");
-      if (path === "plugins") {
+      const raw = String(u.searchParams.get("path") || "");
+      if (raw === "plugins") {
         const files = Object.keys(store).filter(p => p.startsWith("plugins/")).sort().map(p => ({ path: p, size: String(store[p] || "").length }));
         ok(res, { path: "plugins", files });
         return true;
       }
-      if (!proxyCfgAllowed(i, path)) { err(res, 400, "只能读写 config、defaultconfigs、world/serverconfig、plugins 下的配置文件"); return true; }
+      const path = cleanCfgPath(raw);
+      if (!path || !proxyCfgAllowed(i, path)) { err(res, 400, "只能读写 config、defaultconfigs、world/serverconfig、plugins 下的配置文件"); return true; }
       if (!(path in store)) { err(res, 404, "没有 " + path); return true; }
       const content = String(store[path] ?? "");
       const lines = content.split("\n");
@@ -6267,8 +6288,9 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     }
     if (m === "PUT") {
       const b = await readBody(req);
-      const path = String(b.path || "");
-      if (!proxyCfgAllowed(i, path)) { err(res, 400, "只能读写 config、defaultconfigs、world/serverconfig、plugins 下的配置文件"); return true; }
+      const path = cleanCfgPath(b.path);
+      if (!path || !proxyCfgAllowed(i, path)) { err(res, 400, "只能读写 config、defaultconfigs、world/serverconfig、plugins 下的配置文件"); return true; }
+      if (!state.local && secretCfgFile(path) && b.ack !== true) { err(res, 400, "修改转发密钥需要确认"); return true; }
       const mode = b.mode || "replace";
       if (mode === "reset") { err(res, 400, "代理端主配置不能在这里删除"); return true; }
       if (mode === "undo") {
@@ -6285,7 +6307,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       state.proxyCfgBak[i.name] = state.proxyCfgBak[i.name] || {};
       if (path in store) state.proxyCfgBak[i.name][path] = store[path];
       store[path] = String(b.content ?? "");
-      state.lastProxyCfg = { inst: i.name, path, mode, content: store[path] };
+      state.lastProxyCfg = { inst: i.name, path, mode, content: store[path], ack: b.ack === true };
       ok(res, { path, mode, backup: path in (state.proxyCfgBak[i.name] || {}) ? ".minedeck/config-backups/" + path : undefined });
       return true;
     }

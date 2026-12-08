@@ -28,6 +28,12 @@ const MAIN = {
 
 const enc = name => encodeURIComponent(name);
 
+// 整份都是转发密钥或令牌的文件。普通 velocity.toml / config.yml 不算。和后端 SecretConfigFile 同一套文件名。
+function isSecretCfg(path) {
+  const base = String(path || "").split("/").pop().toLowerCase();
+  return base === "forwarding.secret" || base === "forwarding-secret" || base === "forwarding_secret" || base.endsWith(".secret");
+}
+
 export function mount(ctx, shell) {
   let inst = shell.getInst();
   let files = [];
@@ -183,8 +189,22 @@ export function mount(ctx, shell) {
     if (!dirty()) return true;
     const path = current;
     const next = cur;
+    const secret = isSecretCfg(path);
+    if (secret) {
+      const ch = await ctx.wait(confirm({
+        icon: "warn",
+        danger: true,
+        title: "保存转发密钥？",
+        body: "这份文件是转发密钥，要和每台子服对上。保存会盖掉现在的内容，旧的一份会先备份。",
+        okText: "确认保存",
+        cancelText: "取消",
+      }));
+      if (ch !== "ok") return false;
+    }
     try {
-      await ctx.api.put(`/api/instances/${enc(inst.name)}/config`, { path, mode: "replace", content: next });
+      await ctx.api.put(`/api/instances/${enc(inst.name)}/config`, {
+        path, mode: "replace", content: next, ...(secret ? { ack: true } : {}),
+      });
       if (path === current) {
         base = next;
         cur = next;
@@ -212,19 +232,24 @@ export function mount(ctx, shell) {
 
   async function undo() {
     if (!current || missing) return;
-    if (dirty()) {
+    const secret = isSecretCfg(current);
+    if (secret || dirty()) {
       const ch = await ctx.wait(confirm({
         icon: "warn",
         danger: true,
-        title: "恢复上一份备份？",
-        body: "页面上还没保存的修改会丢掉，文件会回到 MineDeck 上次保存前留的那一份。",
-        okText: "恢复上一份",
+        title: secret ? "恢复上一份转发密钥？" : "恢复上一份备份？",
+        body: secret
+          ? "会用上次保存前留下的备份盖掉现在的密钥。" + (dirty() ? "页面上还没保存的修改也会丢掉。" : "")
+          : "页面上还没保存的修改会丢掉，文件会回到 MineDeck 上次保存前留的那一份。",
+        okText: secret ? "确认恢复" : "恢复上一份",
         cancelText: "取消",
       }));
       if (ch !== "ok") return;
     }
     try {
-      await ctx.api.put(`/api/instances/${enc(inst.name)}/config`, { path: current, mode: "undo" });
+      await ctx.api.put(`/api/instances/${enc(inst.name)}/config`, {
+        path: current, mode: "undo", ...(secret ? { ack: true } : {}),
+      });
       toast(`已恢复上一份 ${current}`);
       await loadCurrent();
       pendingRestart = live();

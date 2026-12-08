@@ -190,6 +190,35 @@ func splitArgs(a Args) (inst string, rest json.RawMessage) {
 	return inst, json.RawMessage(encode(redactArgs(obj)))
 }
 
+// CleanConfigRel 配置路径的规范形，和 instance.config.write 认路径用的是同一套：
+// 反斜杠换成斜杠，去掉 . 和 ..，去掉末尾斜杠。空、绝对路径、盘符、跳出上级的返回空串和 false。
+// ./forwarding.secret、plugins/../forwarding.secret、forwarding.secret/ 都收成 forwarding.secret。
+func CleanConfigRel(p string) (string, bool) {
+	p = strings.TrimSpace(strings.ReplaceAll(p, `\`, "/"))
+	if p == "" || strings.Contains(p, ":") || strings.HasPrefix(p, "/") || filepath.IsAbs(filepath.FromSlash(p)) {
+		return "", false
+	}
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(p)))
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", false
+	}
+	return clean, true
+}
+
+// SecretConfigFile 规范路径是不是整份都是转发密钥或令牌的文件（不是 velocity.toml / config.yml 这种普通配置）。
+// 文件名是 forwarding.secret、forwarding-secret、forwarding_secret，或以 .secret 结尾。
+func SecretConfigFile(clean string) bool {
+	if clean == "" {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(clean))
+	switch base {
+	case "forwarding.secret", "forwarding-secret", "forwarding_secret":
+		return true
+	}
+	return strings.HasSuffix(base, ".secret")
+}
+
 // redactArgs 操作参数的最外层：和 redact 一样，只是最外层的 key 一律遮住，不当键值对的键名留着。
 // 没有哪个操作的参数本身就是一组 {"key","value"}（server.properties 的键值对都放在 pairs 数组里），最外层的 key
 // 是 AI 设置的 API Key 这类真密钥；以前多传一个 value，它就被当成键名原样记下了（2026-11-14 Codex 复审时指出，main 原有）。
@@ -198,11 +227,15 @@ func redactArgs(obj map[string]any) map[string]any {
 	if v, ok := obj["key"]; ok {
 		out["key"] = mask(v)
 	}
-	// 代理端转发密钥：forwarding.secret 整份都是密钥；velocity.toml 里 forwarding-secret = "…" 这一项也是。
+	// 代理端转发密钥：先把 path 收成和写入同一套的规范形，再判断。
+	// forwarding.secret 整份都是密钥；velocity.toml 里 forwarding-secret = "…" 这一项也是。
 	// 字段名 content / find / replace 本身不像密钥，不遮的话保存时原文会进操作记录。
-	if path, _ := obj["path"].(string); path == "forwarding.secret" || path == "velocity.toml" {
+	rawPath, _ := obj["path"].(string)
+	cleanPath, pathOK := CleanConfigRel(rawPath)
+	if pathOK && (SecretConfigFile(cleanPath) || cleanPath == "velocity.toml") {
+		whole := SecretConfigFile(cleanPath)
 		maskCfgText := func(v any) any {
-			if path == "forwarding.secret" {
+			if whole {
 				return mask(v)
 			}
 			s, ok := v.(string)

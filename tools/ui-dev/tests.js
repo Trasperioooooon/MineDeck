@@ -9835,6 +9835,28 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     await page.waitForFunction(() => fetch("/__mock/state", { method: "POST", body: "{}" }).then(r => r.json()).then(j => String((j.data.lastProxyCfg || {}).content || "").includes("25581")));
   });
 
+  await run("代理配置：保存转发密钥要先确认，取消不写入", async () => {
+    await page.goto(url("#/inst/" + encodeURIComponent("群组代理") + "/settings/proxy"));
+    await page.waitForSelector('#tab-body [data-px="forwarding.secret"]');
+    await page.click('#tab-body [data-px="forwarding.secret"]');
+    await page.waitForFunction(() => {
+      const ed = document.querySelector("#px-ed");
+      return ed && ed.value.includes("secret-from-velocity");
+    });
+    await page.fill("#px-ed", "old-ui-secret\n");
+    await page.click('[data-sb="save"]');
+    await page.waitForSelector('#modal-root [data-x="ok"]');
+    assert((await page.textContent("#modal-root")).includes("保存转发密钥"), "先问一句");
+    await page.click('#modal-root [data-x="cancel"]');
+    await settle(200);
+    const wrote = await page.evaluate(() => fetch("/__mock/state", { method: "POST", body: "{}" }).then(r => r.json()).then(j => String((j.data.lastProxyCfg || {}).content || "").includes("old-ui-secret")));
+    assert(!wrote, "取消不应写入");
+    await page.click('[data-sb="save"]');
+    await page.waitForSelector('#modal-root [data-x="ok"]');
+    await page.click('#modal-root [data-x="ok"]');
+    await page.waitForFunction(() => fetch("/__mock/state", { method: "POST", body: "{}" }).then(r => r.json()).then(j => j.data.lastProxyCfg && j.data.lastProxyCfg.ack === true && String(j.data.lastProxyCfg.content || "").includes("old-ui-secret")));
+  });
+
   await run("全程无页面报错", async () => { assert(errors.length === 0, errors.slice(0, 3).join(" | ")); });
 
   await browser.close();
