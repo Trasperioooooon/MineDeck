@@ -768,6 +768,15 @@
   color: var(--accent-text);
   font-weight: var(--fw-medium);
 }
+.imp-mcdr-tag {
+  flex: none;
+  font-size: var(--fs-mini);
+  padding: var(--sp-2) var(--sp-6);
+  border-radius: var(--r-chip);
+  background: var(--warning-subtle);
+  color: var(--warning-text);
+  font-weight: var(--fw-medium);
+}
 .s3-ist.is-chg {
   color: var(--accent-text);
 }

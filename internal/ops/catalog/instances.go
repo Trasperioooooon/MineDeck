@@ -13,6 +13,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/inst"
+	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/ops"
@@ -75,6 +76,8 @@ type instSummary struct {
 	// 记着的原服这一项，老版本导出的包没记的算是）：
 	// 重新安装核心的确认框多一句提醒（见 inst.CoreForeignOf）
 	CoreForeign bool `json:"coreForeign,omitempty"`
+	// MCDR 目录对得上 MCDReforged 时才有。只读，不表示 MineDeck 会启动 MCDR。
+	MCDR *mcdr.Info `json:"mcdr,omitempty"`
 }
 
 func summarize(i *inst.Instance) instSummary {
@@ -129,6 +132,7 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 		LanBroadcast:  i.LanBroadcastSnapshot() && lanHold == "", LanBroadcastHold: lanHold,
 		IconURL:      iconURL,
 		ReinstallWhy: inst.ReinstallBlock(snap), CoreForeign: inst.CoreForeignOf(snap),
+		MCDR: mcdr.Inspect(i.Dir),
 	}
 }
 
@@ -173,7 +177,9 @@ func (c *cat) instanceOps() {
 			"其中 carried 为 true 的是随交接包带来的：还原是在交出服务器的那台电脑上做的，那份备份不在这台电脑的备份列表里；" +
 			"importPending 是导入整合包时没装上的文件个数（还没处理的加上跳过了的，没有时省略）；" +
 			"uptimeSec 是这次启动以来过了多少秒（启动中、运行中、停止中都算，停着为 0）；startStep 为 world 表示启动中已经开始加载存档；" +
-			"lastStartedAt 是上次启动的时间（从没启动过时省略），totalUptimeSec 是历史累计运行秒数（没停着时含这一次已经过的，为 0 时省略）。",
+			"lastStartedAt 是上次启动的时间（从没启动过时省略），totalUptimeSec 是历史累计运行秒数（没停着时含这一次已经过的，为 0 时省略）。" +
+			"mcdr 仅在目录对得上 MCDReforged 时出现（where 为 self / parent / root / unset）：只读识别，MineDeck 不会启动 MCDR，也不会读改 permission.yml；" +
+			"!! 插件在 MineDeck 直接启动时不加载。不要据此去执行 !! 指令、安装 Python 或下载 MCDR 插件。",
 		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
 			out := []instSummary{}
 			for _, i := range c.Mgr.List() {

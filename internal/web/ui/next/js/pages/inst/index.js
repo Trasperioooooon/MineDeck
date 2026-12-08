@@ -361,6 +361,20 @@ export function mount(ctx) {
     const sCount = pendingData.skipped.length;
     const fallbackPending = Math.floor(Number(inst.importPending) || 0);
     const totalPending = pCount + sCount > 0 ? (pCount + sCount) : fallbackPending;
+    if (inst.mcdr && inst.mcdr.note) {
+      const n = Math.floor(Number(inst.mcdr.plugins) || 0);
+      const extra = n > 0
+        ? `${inst.mcdr.pluginsAtLeast ? "至少认得出 " : "认得出 "}${n} 个 MCDR 插件文件。`
+        : "";
+      list.push({
+        id: "mcdr",
+        short: "有 MCDR 配置，直接启动不会加载 !! 插件",
+        full: extra ? `${inst.mcdr.note}${extra}` : inst.mcdr.note,
+        fixLabel: "",
+        copy: false,
+        close: false,
+      });
+    }
     if (totalPending > 0) {
       const short = pCount > 0
         ? `有 ${pCount} 个整合包文件没装上`
@@ -502,7 +516,7 @@ export function mount(ctx) {
     const sig = JSON.stringify([
       inst.name, inst.core, inst.mc || "", inst.kind || "", inst.status, inst.iconUrl || "",
       inst.startStep || "", pinned, local, addr.kind, addr.addr, addr.reason,
-      notices.map(n => [n.id, n.short, n.fixLabel]),
+      notices.map(n => [n.id, n.short, n.fixLabel, n.id === "mcdr" ? (inst.mcdr && inst.mcdr.plugins) : ""]),
     ]);
     if (sig === lastHeadSig) {
       patchHeaderLive();
