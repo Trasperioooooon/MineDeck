@@ -65,6 +65,9 @@ window.EXTRA_ICONS = {
 <script src="kit.js"></script>
 <script src="pixel16.js"></script>
 <link rel="stylesheet" href="kit.css">
+<!-- 12-09（#48）：点「启动」时问一次「开启远程语音」的对话框，和联机页语音卡里就地跑的那几步，共用这一份 -->
+<script src="voice-ask.js"></script>
+<link rel="stylesheet" href="voice-ask.css">
 <!-- 控制台写在这个文件里；别的标签各一份（11-27 起）：往 window.DETAIL_TABS 里登记 { html(ctx), mount(ctx) }，见下面 content() -->
 <script src="detail-players.js"></script>
 <link rel="stylesheet" href="detail-players.css">
@@ -987,6 +990,7 @@ async function goTab(id) {
   swapContent();
 }
 document.addEventListener("click", e => {
+  if (e.target.closest("#dh .btn.go")) { startClick(); return; }
   const t = e.target.closest("[data-t]"), s = e.target.closest("[data-s]"), g = e.target.closest("[data-go]");
   if (t || g) { goTab((t || g).dataset.t || g.dataset.go); return; }
   if (s) {
@@ -1015,6 +1019,18 @@ document.addEventListener("click", e => {
   if (rc) { if (rc.getAttribute("aria-disabled") === "true") return; closeMenu(); askReinstall(); return; }
   if (!e.target.closest(".dm")) closeMenu();
 });
+// 点「启动」（12-09，#48）：这台绑了游戏隧道、装得了 Simple Voice Chat、还没有语音隧道、没回答过时，先问一次「开启远程语音」（voice-ask.js，条件见那里）。
+// 草图四台里只有 Paper 那台绑了游戏隧道（OpenFrp #2 香港-2，同 detail-net.js），默认装了 Simple Voice Chat；地址参数同联机页：&svc=0 没装，&vsk=fail 新建隧道失败；
+// &voiceask=no 是回答过「不需要」（不再问，直接开服）。开服在草图里是换成「启动中」那一帧（地址带上 st=starting）；不问的几台点了照旧没反应（草图原来就不模拟开服）
+async function startClick() {
+  const ask = kind === "paper" && QS.get("voiceask") !== "no" && QS.get("from") !== "lan";
+  if (!ask) return;
+  const svc = QS.get("svc") !== "0", k = await VOICE_ASK.open({ name: S.name, loader: `${S.label} ${S.mc}`, plugin: true, svcVer: svc ? "2.6.25" : "",
+    plat: "openfrp", where: "OpenFrp · #2 香港-2", music: false, fail: QS.get("vsk") === "fail" ? "tunnel" : "" });
+  if (k === "cancel") return;
+  const q = new URLSearchParams(location.search); q.set("st", "starting"); if (k === "no") q.set("voiceask", "no");
+  GUARD.go("?" + q);
+}
 // 重新安装核心（12-05，B5-34）：灰着的原因，没有就是能装。开着的先说停服（同导出、删除）；核心是「其他」、没记下构建号的按原样装不回来
 function reinstallWhy() {
   if (st !== "stopped") return "需先停止服务器";

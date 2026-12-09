@@ -166,6 +166,8 @@
 .tk-sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 8px; background: var(--text); transition: transform .26s cubic-bezier(.3, .7, .2, 1); }
 .tk-tg.on .tk-sw { background: var(--accent-solid); }
 .tk-tg.on .tk-sw::after { transform: translateX(16px); background: var(--on-accent); }
+.tk-tg2 { margin-left: 16px; } /* 两个开关之间 24（8 的间距加 16），同设置页一组开关里隔开两件事的距离 */
+.tk-tg[aria-disabled="true"] { opacity: .45; cursor: default; } /* 拨不动（端口和另一台随 MineDeck 启动的相同）：整颗 0.45，同联机页拨不动的「自建 frps」 */
 /* 有改动时：「N 项修改未保存」和「放弃修改」淡进来（0.22 秒、从下 5 像素），没了淡掉（0.09 秒）；位置一直占着，「保存」不挪 */
 .tk-n { display: inline-flex; align-items: center; gap: 7px; margin-right: 4px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 .tk-n > i { width: 7px; height: 7px; border-radius: 2px; background: var(--accent); }
