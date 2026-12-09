@@ -948,13 +948,27 @@ export function createModCart(opts = {}) {
     }
   }
 
+  // 待装清单满了：剩下的 jar 不再一个个传上去、一个个被拒（一次拖进几十个时会弹几十条一样的报错），合成一条说明
+  function reportFull(rest) {
+    const max = Number(st.cart.max) || 0;
+    const left = rest.filter(f => f.name.toLowerCase().endsWith(".jar")).length;
+    toastErr(`待装清单已满，还有 ${left} 个文件没有添加`, max ? `待装清单最多放 ${max} 项（Modrinth 上挑的和从电脑添加的合计）` : "");
+  }
+
   async function uploadLocalFiles(files) {
     await awaitPendingClear();
     if (destroyed) return;
-    for (const file of Array.from(files || [])) {
+    const list = Array.from(files || []);
+    for (let i = 0; i < list.length; i++) {
+      const file = list[i];
       if (!file.name.toLowerCase().endsWith(".jar")) {
         toastErr(`「${file.name}」不是 .jar 文件`, "请拖入或选择 .jar 格式的插件或模组文件");
         continue;
+      }
+      const max = Number(st.cart.max) || 0;
+      if (max > 0 && (Number(st.cart.total) || 0) >= max) {
+        reportFull(list.slice(i));
+        break;
       }
       const fd = new FormData();
       fd.append("file", file);
@@ -968,7 +982,13 @@ export function createModCart(opts = {}) {
         st.cart = res || st.cart;
         paintCart(false);
       } catch (e) {
-        if (!isLeft(e) && !destroyed) toastErr(`添加本地文件「${file.name}」失败`, e);
+        if (isLeft(e) || destroyed) return;
+        // 清单在别处被加满了（这边的计数还没跟上）：同上，剩下的不再传
+        if (e?.status === 400 && String(e.raw || e.message || "").includes("待装清单最多放")) {
+          reportFull(list.slice(i));
+          break;
+        }
+        toastErr(`添加本地文件「${file.name}」失败`, e);
       }
     }
     if (!destroyed) await refreshDeps();

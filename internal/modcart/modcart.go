@@ -31,6 +31,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"minedeck/internal/errhint"
 )
 
 // ModrinthAPI 默认的 Modrinth 接口地址（公开接口，不需要 Key）。
@@ -85,6 +87,12 @@ func (e *Error) Unwrap() error { return e.Err }
 
 func errorf(code int, format string, a ...any) error {
 	return &Error{Code: code, Err: fmt.Errorf(format, a...)}
+}
+
+// hinted 同 errorf，另带一句给界面报错正文接的短话（60 字以内、不带文件名，见 errhint）：原文带着文件名、比较长时，
+// 界面只写得下结论，原因要点「详情」才看得到；带上这句，几种添加失败（同名、不是完整的 jar……）一眼分得清。
+func hinted(code int, hint, format string, a ...any) error {
+	return &Error{Code: code, Err: errhint.Wrap(fmt.Errorf(format, a...), hint)}
 }
 
 // Service 购物车和 Modrinth 客户端。并发安全。
