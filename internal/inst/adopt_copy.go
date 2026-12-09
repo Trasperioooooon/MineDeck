@@ -402,6 +402,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 	if p := sc.prev; p != nil {
 		inst.ExtraJVM = append([]string{}, p.ExtraJVM...)
 		inst.Policies, inst.ConsoleEncoding = p.Policies, p.ConsoleEncoding
+		inst.Policies.AutoStart = false // 复制出来的是另一台：原来那台要是也在列表里，两台一起随 MineDeck 启动会抢端口（#47）
 		if !p.CreatedAt.IsZero() {
 			inst.CreatedAt = p.CreatedAt
 		}
