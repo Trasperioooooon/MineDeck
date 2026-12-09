@@ -783,9 +783,8 @@ export function createModCart(opts = {}) {
     cartCol.classList.toggle("is-has", totalCount > 0);
     // 上限写在标题的悬停里，数字用后端给的（modcart.MaxItems），不另抄一份
     const max = Number(st.cart.max) || 0;
-    if (max > 0 && cartTitleEl.dataset.tip !== `最多 ${max} 项（Modrinth 上挑的和从电脑添加的合计）`) {
-      setTip(cartTitleEl, `最多 ${max} 项（Modrinth 上挑的和从电脑添加的合计）`);
-    }
+    const limitTip = `最多 ${max} 项（Modrinth 上挑的和从电脑添加的合计）`;
+    if (max > 0 && cartTitleEl.dataset.tip !== limitTip) setTip(cartTitleEl, limitTip);
 
     const conflicts = (st.deps.conflicts || []).length;
     const unresolved = (st.deps.unresolved || []).length;
