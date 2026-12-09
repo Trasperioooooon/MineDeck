@@ -27,7 +27,8 @@ module.exports = {
               recognized: true,
               projectId: "sophbp",
               needs: ["sophisticatedcore-1.0.jar"],
-              missingDeps: ["Curios"],
+              missingDeps: ["Curios", "kotlinforforge"],
+              missingSlugs: { Curios: "curios" },
               update: { from: "1.0.0", to: "1.2.0", versionId: "v2", fileName: "sophisticatedbackpacks-1.2.jar", url: "https://cdn.modrinth.com/b.jar", sha1: "2222222222222222222222222222222222222222", size: 2000 },
             },
             {
@@ -73,10 +74,16 @@ module.exports = {
     t.ok((await page.textContent('.ad-row[data-file="sophisticatedcore-1.2.jar"]')).includes("随 Sophisticated Backpacks 更新"), "联动前置显示随源项更新标签");
     t.eq(t.mock.state.stage4.modTrash["机械动力整合包"].length, 3, "旧包移入已删除列表");
 
-    // 点击「缺前置 Curios」跳到「添加」并填入搜索词
+    // 点击「缺前置 Curios」跳到「添加」并填入搜索词：后端知道它在 Modrinth 上的 slug（missingSlugs）就搜 slug，并带上 dep（#46）
     await page.click('.ad-dep-chip:has-text("缺前置 Curios")');
     await t.until(async () => await page.evaluate(() => document.querySelector(".ad-page").classList.contains("ad-mode-add")), "点缺前置自动切到添加视图");
-    t.eq(await page.inputValue(".mc-findin input"), "Curios", "自动填入缺前置名称到搜索框");
+    t.eq(await page.inputValue(".mc-findin input"), "curios", "知道 slug 的按 slug 搜");
+    await t.until(() => t.mock.state.modcart.searches.some(x => x.q === "curios" && x.dep === true), "缺前置的搜索带上 dep");
+    // 不知道 slug 的（只有模组 ID）原样搜，后端会自己推
+    await page.click('.mc-browse .k-seg button:first-of-type');
+    await page.click('.ad-dep-chip:has-text("缺前置 kotlinforforge")');
+    await t.until(async () => (await page.inputValue(".mc-findin input")) === "kotlinforforge", "只有模组 ID 的按模组 ID 搜");
+    await t.until(() => t.mock.state.modcart.searches.some(x => x.q === "kotlinforforge" && x.dep === true), "同样带上 dep");
 
     // 切回已安装，删除停用项
     await page.click('.mc-browse .k-seg button:first-of-type');

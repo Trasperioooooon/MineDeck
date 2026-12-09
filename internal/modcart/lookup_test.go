@@ -419,6 +419,8 @@ func TestParseNameAndCandidates(t *testing.T) {
 		{"sodium-fabric-0.5.8+mc1.20.1.jar.disabled", "sodium", []string{"sodium-fabric", "sodium"}},
 		{"kotlin-for-forge-4.10.0.jar", "kotlin for", []string{"kotlin-for-forge"}},
 		{"yet_another_config_lib_v3", "yet another config lib v3", []string{"yacl"}},
+		{"Botania 2", "Botania 2", []string{"botania-2"}}, // 不是文件名：单独的数字不当版本号拆掉
+		{"somemod-2.jar", "somemod", []string{"somemod"}}, // 文件名里的才拆
 	}
 	for _, c := range cases {
 		p := parseName(c.q)

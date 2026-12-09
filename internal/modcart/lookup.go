@@ -61,8 +61,11 @@ var peelWords = []string{"library", "config", "common", "forge", "fabric", "core
 var fileLoaderWords = []string{"fabric", "forge", "neoforge", "quilt", "paper", "spigot", "bukkit", "folia", "purpur",
 	"velocity", "waterfall", "bungee", "bungeecord", "mc", "universal", "all", "server"}
 
-// versionTok 文件名里的版本号：1.20.1、0.92.2、mc1.20.1、v2.0、单独的数字。
-var versionTok = regexp.MustCompile(`^(?:v|mc)?\d+(?:\.\w+)+$|^\d+$`)
+// versionTok 文件名里的版本号：1.20.1、0.92.2、mc1.20.1、v2.0。单独的数字只在以 .jar 结尾的名字里算（Botania 2 这种不拆）。
+var (
+	versionTok = regexp.MustCompile(`^(?:v|mc)?\d+(?:\.\w+)+$`)
+	digitsTok  = regexp.MustCompile(`^\d+$`)
+)
 
 // bracketHead 文件名开头的「[1.20.1]」这种标记。
 var bracketHead = regexp.MustCompile(`^\[[^\]]*\]\s*`)
@@ -90,7 +93,7 @@ func parseName(q string) parsedName {
 	sep := func(r rune) bool { return r == '-' || r == '_' || r == '+' || r == ' ' }
 	toks := strings.FieldsFunc(s, sep)
 	for i := 1; i < len(toks); i++ {
-		if versionTok.MatchString(strings.ToLower(toks[i])) {
+		if t := strings.ToLower(toks[i]); versionTok.MatchString(t) || file && digitsTok.MatchString(t) {
 			toks, file = toks[:i], true
 			break
 		}

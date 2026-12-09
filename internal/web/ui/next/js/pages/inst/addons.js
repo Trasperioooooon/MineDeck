@@ -199,8 +199,10 @@ export async function mount(ctx, shell) {
       }
       if (!cur.disabled && Array.isArray(bg.missingDeps) && bg.missingDeps.length) {
         cur.missingDeps = [...bg.missingDeps];
+        cur.missingSlugs = bg.missingSlugs ? { ...bg.missingSlugs } : undefined;
       } else {
         cur.missingDeps = undefined;
+        cur.missingSlugs = undefined;
       }
       cur.update = bg.update ? { ...bg.update } : undefined;
     }
@@ -672,6 +674,9 @@ export async function mount(ctx, shell) {
     }
     if (!(addonsData && addonsData.noBrowse) && Array.isArray(it.missingDeps)) {
       for (const dep of it.missingDeps) {
+        // 模组 ID 和 Modrinth 上的名字常常不一样：后端知道是哪个项目的（missingSlugs）拿 slug 搜，不知道的拿模组 ID 搜（后端会推 slug）；
+        // 带上 dep，搜不到同名的时结果区会说明
+        const slug = it.missingSlugs && Object.prototype.hasOwnProperty.call(it.missingSlugs, dep) ? it.missingSlugs[dep] : "";
         const depBtn = h("button", {
           type: "button",
           class: "ad-dep-chip",
@@ -679,7 +684,7 @@ export async function mount(ctx, shell) {
           onclick: () => {
             if (seg) seg.setValue("add", { animate: true });
             setViewMode("add");
-            if (modCart) modCart.searchFor(dep);
+            if (modCart) modCart.searchFor(slug || dep, { dep: true });
           },
         });
         setTip(depBtn, `点击前往「添加」搜索前置 ${dep}`);

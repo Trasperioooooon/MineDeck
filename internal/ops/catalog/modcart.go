@@ -989,8 +989,13 @@ func (c *cat) installCart(ctx context.Context, task *tasks.Task, t cartTarget, p
 		task.AddWarning(w)
 	}
 	if len(plan.Manual) > 0 {
+		tab := "模组"
+		if t.rtype == "plugin" {
+			tab = "插件"
+		}
 		w := tasks.Warning{Kind: "manual-deps", Title: fmt.Sprintf("有 %d 个前置要自己去找", len(plan.Manual)),
-			Note: "这些前置是你添加的本地文件自己写明要的，我们只知道它的名字（模组 ID），没法替你下载。找到对应的 jar 以后，用「从电脑添加…」放进清单再装一次。"}
+			Note: "这些前置是你添加的本地文件自己写明要的，我们只知道它的名字（模组 ID），没法替你下载。先到这台服务器的「" + tab +
+				"」标签里按这个名字搜索（模组 ID 也搜得到），加进清单再装一次；Modrinth 上没有的，找到对应的 jar 以后拖进待装清单。"}
 		for _, m := range plan.Manual {
 			w.Items = append(w.Items, tasks.WarnItem{Name: m.ID + "（" + m.RequiredBy + " 需要）"})
 		}

@@ -9,7 +9,7 @@ import { icon } from "../lib/icons.js";
 import { setHold } from "../kit/hold.js";
 import { attachStrip, attachVScroll } from "../kit/scroll.js";
 import { createSlider } from "../kit/slide.js";
-import { errorState } from "../kit/states.js";
+import { emptyState, errorState } from "../kit/states.js";
 import { removeRow, swapBatch } from "../kit/swap.js";
 import { setTip } from "../kit/tip.js";
 import { toastErr } from "../kit/toast.js";
@@ -102,6 +102,11 @@ function sideTagOf(hit, noun, isToolbox) {
   return hit.client_side && hit.client_side !== "required" ? "仅服务端" : "";
 }
 
+// 后端给的项目页地址（Modrinth 官网的六种项目页）才给「在 Modrinth 查看」
+function modrinthPage(url) {
+  return typeof url === "string" && /^https:\/\/modrinth\.com\/(mod|plugin|datapack|shader|resourcepack|modpack)\/[A-Za-z0-9._-]+$/.test(url) ? url : "";
+}
+
 function safeModrinthURL(hit) {
   if (hit.project_url && /^https:\/\/modrinth\.com\/(mod|plugin)\/[A-Za-z0-9._-]+$/.test(hit.project_url)) {
     return hit.project_url;
@@ -141,6 +146,8 @@ export function createModCart(opts = {}) {
     installedIds: new Set(opts.installedIds || []),
     cat: "",
     q: "",
+    dep: false, // 这次搜的是报缺的前置（从「缺前置」点过来）：第一页没有同名的也要后端说明
+    note: null, // 这次搜索后端给的说明（{ note, exact }），重画卡片时带上
     hits: [],
     offset: 0,
     total: 0,
@@ -333,6 +340,7 @@ export function createModCart(opts = {}) {
         const prevIdx = cats.findIndex(([k]) => k === st.cat);
         const nextIdx = cats.findIndex(([k]) => k === key);
         st.cat = key;
+        st.dep = false;
         chipsTrack.querySelectorAll(".mc-chip").forEach(c => c.classList.toggle("is-on", c.dataset.cat === key));
         chipsSlider.place(true);
         paintTitle();
@@ -422,6 +430,34 @@ export function createModCart(opts = {}) {
     return card;
   }
 
+  // 后端给的说明（关键词对上的项目没列出来、搜不到）：结果是空的时用空状态，有结果时在最上面占一行
+  function noteLink(res) {
+    const url = modrinthPage(res?.exact?.project_url);
+    return url ? { label: "在 Modrinth 查看", onClick: () => openURL(url) } : null;
+  }
+
+  function makeNoteEl(res) {
+    const note = res.note;
+    const link = noteLink(res);
+    return h("div", { class: "mc-gnote", role: "note" },
+      h("span", { html: icon("info") }),
+      h("span", { class: "mc-gnote-t", text: [note.why, note.next].filter(Boolean).join("") }),
+      link ? h("button", { type: "button", class: "k-link", text: link.label, onclick: link.onClick }) : null,
+    );
+  }
+
+  function makeEmptyEl(res) {
+    if (res?.note?.why) {
+      return h("div", { class: "mc-grid-msg" }, emptyState({
+        icon: "search",
+        title: res.note.why,
+        subtitle: res.note.next || "",
+        secondary: noteLink(res),
+      }));
+    }
+    return h("div", { class: "mc-grid-msg", text: `未找到匹配的${noun()}，请更换关键词或分类` });
+  }
+
   function makeEndEl() {
     const shown = st.hits.length;
     const text = !st.cat && !st.q.trim() && st.total > CAP
@@ -463,23 +499,25 @@ export function createModCart(opts = {}) {
     }
 
     try {
-      const qs = queryParams({ q: st.q.trim(), category: st.cat, offset: 0 });
+      const qs = queryParams({ q: st.q.trim(), category: st.cat, offset: 0, dep: st.dep && st.q.trim() ? "1" : "" });
       const res = await api.get(`/api/modcart/search?${qs}`);
       if (destroyed || seq !== st.searchSeq) return;
       st.loading = false;
       const rawHits = Array.isArray(res?.hits) ? res.hits : [];
       for (const hit of rawHits) st.hitMeta.set(hit.project_id, hit);
       st.hits = filterVisibleHits(rawHits);
+      st.note = res?.note?.why ? { note: res.note, exact: res.exact || null } : null;
       st.total = Number(res?.total) || st.hits.length;
       st.offset = (Number(res?.offset) || 0) + PAGE_SIZE;
       st.more = !!res?.more && st.offset < CAP;
 
       await swapBatch(gridEl, el => {
         if (!st.hits.length) {
-          el.replaceChildren(h("div", { class: "mc-grid-msg", text: `未找到匹配的${noun()}，请更换关键词或分类` }));
+          el.replaceChildren(makeEmptyEl(res));
           return;
         }
         const frag = document.createDocumentFragment();
+        if (res?.note?.why) frag.appendChild(makeNoteEl(res));
         for (const hit of st.hits) frag.appendChild(makeCardEl(hit));
         if (!st.more) frag.appendChild(makeEndEl());
         el.replaceChildren(frag);
@@ -933,6 +971,7 @@ export function createModCart(opts = {}) {
   // ---- 事件绑定 ----
   searchInp.addEventListener("input", () => {
     st.q = searchInp.value;
+    st.dep = false;
     paintTitle();
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
@@ -1035,14 +1074,17 @@ export function createModCart(opts = {}) {
       // 更新现有卡片的「已安装」状态
       if (st.hits.length) {
         const frag = document.createDocumentFragment();
+        if (st.note) frag.appendChild(makeNoteEl(st.note));
         for (const hit of st.hits) frag.appendChild(makeCardEl(hit));
         if (!st.more) frag.appendChild(makeEndEl());
         gridEl.replaceChildren(frag);
       }
     },
-    searchFor(query) {
+    // opts.dep：搜的是报缺的前置（「缺前置」标记点过来的）。改搜索词、换类别以后就不算了
+    searchFor(query, { dep = false } = {}) {
       if (destroyed) return;
       st.q = String(query || "");
+      st.dep = !!dep;
       st.cat = "";
       searchInp.value = st.q;
       chipsTrack.querySelectorAll(".mc-chip").forEach(c => c.classList.toggle("is-on", c.dataset.cat === ""));
