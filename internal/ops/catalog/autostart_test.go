@@ -43,7 +43,7 @@ func TestPoliciesAutoStart(t *testing.T) {
 	}
 
 	// AI、MCP：只生成提案，预览写出改前改后，没确认前不改
-	for _, c := range []ops.Caller{asst, mcp} {
+	for _, c := range []ops.Caller{mcp, asst} { // MCP 的提案不确认（作废），助手的确认
 		res, err := reg.Do(ctx, c, "instance.policies.set", ops.Args(`{"inst":"生存服","autoStart":true}`))
 		if err != nil {
 			t.Fatalf("%s：%v", c.Source, err)
