@@ -83,8 +83,18 @@ func TestProxyMainConfigWhitelist(t *testing.T) {
 	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &got); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got.Content, "25577") || strings.Contains(got.Content, "\r") {
-		t.Fatalf("读出来应是去掉 \\r 的正文：%q", got.Content)
+	if !strings.Contains(got.Content, "25577") || strings.Contains(got.Content, "\r") || strings.Contains(got.Content, "old-inline-secret") {
+		t.Fatalf("远程读 velocity.toml 应留下端口、遮住行内密钥：%q", got.Content)
+	}
+	var secRead struct {
+		Content string `json:"content"`
+		Secret  bool   `json:"secret"`
+	}
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"forwarding.secret"}`, &secRead); err != nil || secRead.Content != "" || !secRead.Secret {
+		t.Fatalf("远程不该读到转发密钥原文：%v %+v", err, secRead)
+	}
+	if err := do(t, reg, human, "instance.config.read", `{"inst":"大厅","path":"forwarding.secret"}`, &secRead); err != nil || !strings.Contains(secRead.Content, "old-forwarding-secret") {
+		t.Fatalf("本机应能读到转发密钥：%v %+v", err, secRead)
 	}
 	if _, err := reg.Do(ctx, bot, "instance.config.read", ops.Args(`{"inst":"大厅","path":"velocity.toml"}`)); err == nil || !strings.Contains(err.Error(), "界面") {
 		t.Fatalf("AI 不该读到代理端主配置：%v", err)
@@ -161,8 +171,11 @@ func TestProxyMainConfigWhitelist(t *testing.T) {
 			t.Errorf("操作记录里不该有转发密钥 %s：%s", secret, blob)
 		}
 	}
-	if !strings.Contains(string(blob), "25580") || !strings.Contains(string(blob), "***") {
-		t.Errorf("监听地址应留在记录里，密钥换成 ***：%s", blob)
+	if strings.Contains(string(blob), "25580") || strings.Contains(string(blob), "bind") {
+		t.Errorf("主配置正文不该进操作记录：%s", blob)
+	}
+	if !strings.Contains(string(blob), "行") {
+		t.Errorf("操作记录应有行数变化：%s", blob)
 	}
 
 	// 撤销回到备份。密钥文件用掉的是最近一份。
@@ -227,5 +240,46 @@ func TestProxyMainConfigWhitelist(t *testing.T) {
 		if strings.Contains(string(blob), secret) {
 			t.Errorf("操作记录里不该有 %s：%s", secret, blob)
 		}
+	}
+
+	// AI 用不同的 find 试，报错必须一字不差，不能从「找不到 / 出现了几次」里猜密钥。
+	var aiErr string
+	for _, find := range []string{"zzz", "e", "old-f", "old-forwarding-secret", "local-secret-no-ack"} {
+		_, err := reg.Do(ctx, bot, "instance.config.write", ops.ArgsOf(map[string]any{
+			"inst": "大厅", "path": "forwarding.secret", "mode": "edit",
+			"edits": []any{map[string]any{"find": find, "replace": "x"}},
+		}))
+		if err == nil {
+			t.Fatal("AI 不该改成")
+		}
+		if aiErr == "" {
+			aiErr = err.Error()
+		} else if err.Error() != aiErr {
+			t.Fatalf("AI 的报错应相同：%q vs %q", aiErr, err.Error())
+		}
+	}
+	if !strings.Contains(aiErr, "界面") {
+		t.Fatalf("应在读文件前拒绝：%s", aiErr)
+	}
+
+	// 指纹对不上就拒绝，不盖掉别人刚写的。
+	if _, err := reg.Do(ctx, human, "instance.config.write", ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "replace", "content": "bind = \"0.0.0.0:1\"\n", "base": "不是这份",
+	})); err == nil || ops.CodeOf(err) != 409 {
+		t.Fatalf("指纹不对应 409：%v", err)
+	}
+
+	// 恢复之前把当前内容另留一份，不进撤销队列。
+	if _, err := reg.Do(ctx, human, "instance.config.write", ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "forwarding.secret", "mode": "undo",
+	})); err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := filepath.Glob(filepath.Join(dirs["大厅"], ".minedeck", "config-backups", "forwarding.secret.kept~*"))
+	if len(kept) == 0 {
+		t.Fatal("恢复前应另留当前内容")
+	}
+	if b, _ := os.ReadFile(kept[0]); !strings.Contains(string(b), "local-secret-no-ack") {
+		t.Fatalf("另留的应是恢复前的内容：%q", b)
 	}
 }

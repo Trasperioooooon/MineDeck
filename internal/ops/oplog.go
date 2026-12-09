@@ -219,6 +219,16 @@ func SecretConfigFile(clean string) bool {
 	return strings.HasSuffix(base, ".secret")
 }
 
+// RedactForwardingSecretText 把文本里 forwarding-secret / forwarding_secret 的值换成 "***"。其余行不动。
+func RedactForwardingSecretText(s string) string {
+	return forwardingSecretLine.ReplaceAllString(s, `${1}"***"`)
+}
+
+// ProxyMainLogPath 规范路径是不是写操作记录时不能留正文的代理端主配置或密钥文件。
+func ProxyMainLogPath(clean string) bool {
+	return clean == "velocity.toml" || clean == "config.yml" || SecretConfigFile(clean)
+}
+
 // redactArgs 操作参数的最外层：和 redact 一样，只是最外层的 key 一律遮住，不当键值对的键名留着。
 // 没有哪个操作的参数本身就是一组 {"key","value"}（server.properties 的键值对都放在 pairs 数组里），最外层的 key
 // 是 AI 设置的 API Key 这类真密钥；以前多传一个 value，它就被当成键名原样记下了（2026-11-14 Codex 复审时指出，main 原有）。
@@ -227,40 +237,12 @@ func redactArgs(obj map[string]any) map[string]any {
 	if v, ok := obj["key"]; ok {
 		out["key"] = mask(v)
 	}
-	// 代理端转发密钥：先把 path 收成和写入同一套的规范形，再判断。
-	// forwarding.secret 整份都是密钥；velocity.toml 里 forwarding-secret = "…" 这一项也是。
-	// 字段名 content / find / replace 本身不像密钥，不遮的话保存时原文会进操作记录。
+	// 代理端主配置和整份密钥文件：先收成和写入同一套的规范形。正文、逐处替换的原文和替换文都不进记录。
+	// 行数变化由写入那边算好放在 lines 里（PrepareLog），这里只负责拿掉正文。
 	rawPath, _ := obj["path"].(string)
-	cleanPath, pathOK := CleanConfigRel(rawPath)
-	if pathOK && (SecretConfigFile(cleanPath) || cleanPath == "velocity.toml") {
-		whole := SecretConfigFile(cleanPath)
-		maskCfgText := func(v any) any {
-			if whole {
-				return mask(v)
-			}
-			s, ok := v.(string)
-			if !ok {
-				return v
-			}
-			return forwardingSecretLine.ReplaceAllString(s, `${1}"***"`)
-		}
-		if _, ok := out["content"]; ok {
-			out["content"] = maskCfgText(obj["content"])
-		}
-		if edits, ok := out["edits"].([]any); ok {
-			for _, it := range edits {
-				m, ok := it.(map[string]any)
-				if !ok {
-					continue
-				}
-				if _, ok := m["find"]; ok {
-					m["find"] = maskCfgText(m["find"])
-				}
-				if _, ok := m["replace"]; ok {
-					m["replace"] = maskCfgText(m["replace"])
-				}
-			}
-		}
+	if cleanPath, pathOK := CleanConfigRel(rawPath); pathOK && ProxyMainLogPath(cleanPath) {
+		delete(out, "content")
+		delete(out, "edits")
 	}
 	return out
 }

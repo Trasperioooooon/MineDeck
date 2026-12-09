@@ -49,39 +49,29 @@ func TestRedactPairAndSiblingFields(t *testing.T) {
 
 // 代理端转发密钥不进操作记录：forwarding.secret 整份遮住；velocity.toml 只遮 forwarding-secret 那一项，监听地址还在。
 func TestRedactProxyForwardingSecret(t *testing.T) {
-	toml := redactArgs(map[string]any{
-		"path":    "velocity.toml",
-		"mode":    "replace",
-		"content": "bind = \"0.0.0.0:25580\"\nforwarding-secret = \"new-inline-secret\"\nmotd = \"大厅\"\n",
-	})
-	b, _ := json.Marshal(toml)
-	if strings.Contains(string(b), "new-inline-secret") || !strings.Contains(string(b), "25580") || !strings.Contains(string(b), `***`) {
-		t.Fatalf("velocity.toml 的密钥应遮住、端口应留下：%s", b)
-	}
-	sec := redactArgs(map[string]any{
-		"path":    "forwarding.secret",
-		"mode":    "replace",
-		"content": "brand-new-forwarding-secret\n",
-		"edits":   []any{map[string]any{"find": "old-forwarding-secret", "replace": "brand-new-forwarding-secret"}},
-	})
-	b, _ = json.Marshal(sec)
-	if strings.Contains(string(b), "brand-new-forwarding-secret") || strings.Contains(string(b), "old-forwarding-secret") {
-		t.Fatalf("forwarding.secret 的原文不该留下：%s", b)
-	}
-	for _, path := range []string{"./forwarding.secret", `plugins\..\forwarding.secret`, "forwarding.secret/", "plugins/../forwarding.secret"} {
-		got := redactArgs(map[string]any{"path": path, "content": "odd-path-secret"})
+	for _, path := range []string{
+		"velocity.toml", "./velocity.toml", "forwarding.secret", "./forwarding.secret",
+		`plugins\..\forwarding.secret`, "forwarding.secret/", "plugins/../forwarding.secret", "config.yml",
+	} {
+		got := redactArgs(map[string]any{
+			"path": path, "mode": "replace", "lines": "+1 −1 行",
+			"content": "bind = \"0.0.0.0:25580\"\nforwarding-secret = \"new-inline-secret\"\n",
+			"edits":   []any{map[string]any{"find": "old-forwarding-secret", "replace": "brand-new-forwarding-secret"}},
+		})
 		raw, _ := json.Marshal(got)
-		if strings.Contains(string(raw), "odd-path-secret") {
-			t.Errorf("%s 收成密钥文件以后原文不该留下：%s", path, raw)
+		for _, secret := range []string{"new-inline-secret", "old-forwarding-secret", "brand-new-forwarding-secret", "25580", "content", "edits"} {
+			if strings.Contains(string(raw), secret) {
+				t.Errorf("%s 的记录不该留下 %s：%s", path, secret, raw)
+			}
+		}
+		if !strings.Contains(string(raw), "行") {
+			t.Errorf("%s 应留下行数变化：%s", path, raw)
 		}
 	}
-	oddToml := redactArgs(map[string]any{
-		"path":    "./velocity.toml",
-		"content": "bind = \"0.0.0.0:25580\"\nforwarding-secret = \"toml-odd-secret\"\n",
-	})
-	raw, _ := json.Marshal(oddToml)
-	if strings.Contains(string(raw), "toml-odd-secret") || !strings.Contains(string(raw), "25580") {
-		t.Fatalf("./velocity.toml 应遮住密钥、留下端口：%s", raw)
+	plain := redactArgs(map[string]any{"path": "config/motd.toml", "content": "motd = hello"})
+	raw, _ := json.Marshal(plain)
+	if !strings.Contains(string(raw), "motd = hello") {
+		t.Fatalf("普通配置的正文应留着：%s", raw)
 	}
 }
 

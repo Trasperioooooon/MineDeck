@@ -6282,8 +6282,17 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       if (!path || !proxyCfgAllowed(i, path)) { err(res, 400, "只能读写 config、defaultconfigs、world/serverconfig、plugins 下的配置文件"); return true; }
       if (!(path in store)) { err(res, 404, "没有 " + path); return true; }
       const content = String(store[path] ?? "");
-      const lines = content.split("\n");
-      ok(res, { path, size: content.length, totalLines: lines.length, start: 1, content, more: false });
+      const hash = "h" + content.length;
+      if (!state.local && secretCfgFile(path)) {
+        ok(res, { path, size: content.length, secret: true, exists: true, hash });
+        return true;
+      }
+      let shown = content;
+      if (!state.local && (path === "velocity.toml" || path === "config.yml")) {
+        shown = shown.replace(/(forwarding[-_]secret\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)/gi, '$1"***"');
+      }
+      const lines = shown.split("\n");
+      ok(res, { path, size: content.length, totalLines: lines.length, start: 1, content: shown, more: false, hash });
       return true;
     }
     if (m === "PUT") {
@@ -6291,6 +6300,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       const path = cleanCfgPath(b.path);
       if (!path || !proxyCfgAllowed(i, path)) { err(res, 400, "只能读写 config、defaultconfigs、world/serverconfig、plugins 下的配置文件"); return true; }
       if (!state.local && secretCfgFile(path) && b.ack !== true) { err(res, 400, "修改转发密钥需要确认"); return true; }
+      if (b.base && b.base !== "h" + String(store[path] ?? "").length) { err(res, 409, "这份配置在别处改过了，请重新打开后再改"); return true; }
       const mode = b.mode || "replace";
       if (mode === "reset") { err(res, 400, "代理端主配置不能在这里删除"); return true; }
       if (mode === "undo") {

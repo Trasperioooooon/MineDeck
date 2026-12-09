@@ -56,6 +56,21 @@ module.exports = {
     t.eq(other, [], "除了还没有的配置文件，不该有别的报错");
   },
 
+  "浅色主题下编辑框的字和底色分得开": async t => {
+    const page = await t.open(instUrl("群组代理", "settings/proxy"), { theme: "light" });
+    await page.waitForSelector(".px-ed");
+    const ratio = await page.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector(".px-ed"));
+      const nums = c => (String(c).match(/\d+/g) || []).slice(0, 3).map(Number);
+      const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+      const L = c => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+      const a = L(nums(cs.color));
+      const b = L(nums(cs.backgroundColor));
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    });
+    t.ok(ratio >= 4.5, "对比度应至少 4.5，实际 " + ratio);
+  },
+
   "游戏服的设置里没有代理配置": async t => {
     const page = await t.open(instUrl("生存服 · 朋友", "settings/proxy"));
     await page.waitForSelector(".st-cm, .rw, .st-jv");

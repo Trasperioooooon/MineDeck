@@ -900,13 +900,6 @@ a.inst-name:hover { text-decoration: underline; text-decoration-color: color-mix
   transition: background-color var(--dur-2);
 }
 .cp-chip:hover { background: var(--control-hov); }
-.cp-chip.cur { color: var(--accent-text); background: var(--accent-subtle); border-color: var(--accent); }
-.px-files { margin: 10px 0; }
-.px-ed {
-  width: 100%; min-height: 320px; resize: vertical; font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.5;
-  white-space: pre; overflow: auto;
-}
-.px-acts { margin-top: 8px; }
 .cp-group { margin-bottom: 24px; }
 .cp-gh { display: flex; align-items: center; gap: 8px; margin: 2px 0 10px; font-size: var(--fs-h3); font-weight: var(--fw-semibold); }
 .cp-gn { font: var(--fw-medium) var(--fs-xs) var(--mono); color: var(--muted); padding: 0 6px; height: 20px; display: inline-grid; place-items: center; border-radius: var(--r-full); background: color-mix(in srgb, var(--text) 6%, transparent); }

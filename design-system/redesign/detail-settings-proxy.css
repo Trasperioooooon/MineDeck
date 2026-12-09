@@ -1,0 +1,36 @@
+/* 「设置 → 代理配置」草图。字色用终端前景，深浅主题都压在深色底上。 */
+.px { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.px-files { display: flex; flex-wrap: wrap; gap: 4px; }
+.px-chip {
+  height: 28px; padding: 0 10px; border: 0; border-radius: 999px; background: transparent;
+  color: var(--muted, #8a918c); cursor: pointer;
+}
+.px-chip.on { color: var(--accent-text, #d7ff6a); background: var(--accent-subtle, rgba(184, 242, 70, .16)); }
+.px-box {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px;
+  padding: 8px; border-radius: 18px; background: var(--col, rgba(255,255,255,.04));
+}
+.px-ed {
+  flex: 1; min-height: 160px; width: 100%; resize: none; border: 1px solid var(--border, transparent);
+  border-radius: 10px; background: var(--term-bg, #0c100e); color: var(--term-fg, #c5d3c8);
+  caret-color: var(--term-fg, #c5d3c8); font-family: var(--mono, ui-monospace, monospace); font-size: 13px; line-height: 22px; padding: 10px;
+}
+.px-new {
+  height: 40px; border-radius: 10px; border: 1px solid var(--border, transparent);
+  background: var(--field, rgba(0,0,0,.2)); color: var(--text, #e8eee9);
+  font-family: var(--mono, ui-monospace, monospace); font-size: 13px; padding: 0 12px;
+}
+.px-hint, .px-empty span { color: var(--muted, #8a918c); font-size: 12px; margin: 0; }
+.px-empty { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 12px; }
+.px-empty b { font-weight: 600; }
+.px-acts { display: flex; justify-content: flex-end; }
+.px-undo, .px-save {
+  height: 32px; padding: 0 12px; border-radius: 10px; border: 0; cursor: pointer;
+}
+.px-bar {
+  height: 52px; display: flex; align-items: center; gap: 8px; padding: 0 12px;
+  border-radius: 18px; background: var(--col, rgba(255,255,255,.04));
+}
+.px-sp { flex: 1; }
+.px-save { background: var(--accent, #b8f246); color: #1a1c16; }
+.px-save:disabled { opacity: .45; cursor: default; }

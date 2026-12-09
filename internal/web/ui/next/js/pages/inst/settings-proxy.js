@@ -42,6 +42,8 @@ export function mount(ctx, shell) {
   let cur = "";
   let missing = false;
   let truncated = false;
+  let secretOnly = false;
+  let fileHash = "";
   let loaded = false;
   let loadErr = null;
   let pendingRestart = false;
@@ -113,7 +115,13 @@ export function mount(ctx, shell) {
   async function readConfig(path) {
     try {
       const data = await ctx.api.get(`/api/instances/${enc(inst.name)}/config?path=${enc(path)}&lines=${READ_LINES}`);
-      return { missing: false, truncated: !!data.more, content: String(data.content ?? "") };
+      return {
+        missing: false,
+        truncated: !!data.more,
+        content: String(data.content ?? ""),
+        hash: String(data.hash || ""),
+        secret: !!data.secret,
+      };
     } catch (e) {
       if (isLeft(e)) throw e;
       if (e && e.status === 404) return { missing: true, truncated: false, content: "" };
@@ -148,6 +156,8 @@ export function mount(ctx, shell) {
     if (!current) {
       missing = true;
       truncated = false;
+      secretOnly = false;
+      fileHash = "";
       base = "";
       cur = "";
       return;
@@ -155,6 +165,8 @@ export function mount(ctx, shell) {
     const got = await readConfig(current);
     missing = got.missing;
     truncated = got.truncated;
+    secretOnly = !!got.secret;
+    fileHash = got.hash || "";
     base = got.content;
     cur = got.content;
   }
@@ -203,7 +215,9 @@ export function mount(ctx, shell) {
     }
     try {
       await ctx.api.put(`/api/instances/${enc(inst.name)}/config`, {
-        path, mode: "replace", content: next, ...(secret ? { ack: true } : {}),
+        path, mode: "replace", content: next,
+        ...(secret ? { ack: true } : {}),
+        ...(fileHash ? { base: fileHash } : {}),
       });
       if (path === current) {
         base = next;
@@ -217,6 +231,11 @@ export function mount(ctx, shell) {
       return true;
     } catch (e) {
       if (isLeft(e)) throw e;
+      if (e && e.status === 409) {
+        toastErr("这份配置在别处改过了", e);
+        try { await loadCurrent(); render(); } catch (err) { if (!isLeft(err)) loadErr = err; }
+        return false;
+      }
       toastErr("保存配置失败", e);
       return false;
     }
@@ -233,19 +252,15 @@ export function mount(ctx, shell) {
   async function undo() {
     if (!current || missing) return;
     const secret = isSecretCfg(current);
-    if (secret || dirty()) {
-      const ch = await ctx.wait(confirm({
-        icon: "warn",
-        danger: true,
-        title: secret ? "恢复上一份转发密钥？" : "恢复上一份备份？",
-        body: secret
-          ? "会用上次保存前留下的备份盖掉现在的密钥。" + (dirty() ? "页面上还没保存的修改也会丢掉。" : "")
-          : "页面上还没保存的修改会丢掉，文件会回到 MineDeck 上次保存前留的那一份。",
-        okText: secret ? "确认恢复" : "恢复上一份",
-        cancelText: "取消",
-      }));
-      if (ch !== "ok") return;
-    }
+    const ch = await ctx.wait(confirm({
+      icon: "warn",
+      danger: true,
+      title: secret ? "恢复上一份转发密钥？" : "恢复上一份？",
+      body: "会用上次保存前留下的备份盖掉现在磁盘上的内容。现在这份会另存一份，但不会成为下一次「恢复上一份」的目标。",
+      okText: "确认恢复",
+      cancelText: "取消",
+    }));
+    if (ch !== "ok") return;
     try {
       await ctx.api.put(`/api/instances/${enc(inst.name)}/config`, {
         path: current, mode: "undo", ...(secret ? { ack: true } : {}),
@@ -310,6 +325,26 @@ export function mount(ctx, shell) {
         title: `还没有 ${current}`,
         subtitle: "代理端第一次启动时会自己生成。生成以后就可以在这里改，不必打开服务器文件夹。",
       }));
+    } else if (secretOnly) {
+      const inp = h("input", {
+        type: "text",
+        class: "px-new",
+        spellcheck: "false",
+        autocomplete: "off",
+        placeholder: "输入新的转发密钥",
+        "aria-label": "新的转发密钥，整份替换",
+      });
+      inp.addEventListener("input", () => {
+        cur = inp.value;
+        if (savebar) savebar.update();
+        paintSaveNote();
+      });
+      const undoBtn = h("button", { type: "button", class: "k-btn", text: "恢复上一份", onclick: () => ctx.run(undo) });
+      box.append(
+        h("p", { class: "px-note" }, "远程管理看不到现在的密钥，只能整份换成新的。保存前仍会先确认。"),
+        inp,
+        h("div", { class: "px-acts" }, undoBtn),
+      );
     } else {
       const ta = h("textarea", {
         class: "px-ed",
