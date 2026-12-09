@@ -276,10 +276,11 @@ func TestProxyMainConfigWhitelist(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept, _ := filepath.Glob(filepath.Join(dirs["大厅"], ".minedeck", "config-backups", "forwarding.secret.kept~*"))
+	sort.Strings(kept)
 	if len(kept) == 0 {
 		t.Fatal("恢复前应另留当前内容")
 	}
-	if b, _ := os.ReadFile(kept[0]); !strings.Contains(string(b), "local-secret-no-ack") {
+	if b, _ := os.ReadFile(kept[len(kept)-1]); !strings.Contains(string(b), "local-secret-no-ack") {
 		t.Fatalf("另留的应是恢复前的内容：%q", b)
 	}
 }

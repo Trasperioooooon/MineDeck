@@ -833,6 +833,9 @@ func prepareProxyConfigLog(args ops.Args, res any, _ error) ops.Args {
 		return args
 	}
 	out := map[string]any{"path": raw}
+	if inst, _ := obj["inst"].(string); inst != "" {
+		out["inst"] = inst
+	}
 	if mode, _ := obj["mode"].(string); mode != "" {
 		out["mode"] = mode
 	}
