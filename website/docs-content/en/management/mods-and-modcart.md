@@ -33,7 +33,7 @@ If a server came from a modpack with skipped or failed downloads, the **「整�
 
 The lower half combines Modrinth discovery, local uploads, and automatic dependency resolution (**待装清单**, formerly called "Shopping Cart"; the Create Server wizard includes the same optional step for non-Vanilla loaders):
 
-1. **Popular list & keyword search**: Searches **Modrinth** filtered automatically to the server's loader (modded servers also filter by Minecraft version; plugin searches stay flexible across minor versions). Popular sorting loads 20 items per page (up to top 100) with category filters, automatically **filtering out items marked client-side only**.
+1. **Popular list & keyword search**: Searches **Modrinth** filtered automatically to the server's loader (modded servers also filter by Minecraft version; plugin searches stay flexible across minor versions). Popular sorting loads 20 items per page (up to top 100) with category filters, automatically **filtering out items marked client-side only**. You can also type a mod ID (such as `fabric_api` or `kotlinforforge`) or a jar file name: the project whose name matches goes first, and if it cannot go on this server (client-only, no build for this loader or Minecraft version) or nothing is found on Modrinth, the results area explains why and what to do next.
 2. **「从电脑添加」 (Add from PC)**:
    - Pick or drag-and-drop pre-downloaded `.jar` files straight into the queue.
    - **Limits**: Combined online + local queue cap is **50 items** per server, max **256 MB** per local file, staged under `data\modcart\local\` (adding local files works from the desktop or mobile browser, never via AI/MCP).

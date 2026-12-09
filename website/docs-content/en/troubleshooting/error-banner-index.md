@@ -46,8 +46,9 @@ When a server fails to boot, crashes, or kicks a friend over mismatched mods, th
 - **Clue**: Missing required library mod or incompatible dependency version range.
 - **Fix**:
   1. Read the listed missing mod ID(s) and dependents in the banner.
-  2. Search and install that dependency from the server's **Mods** tab (or run a queue dependency check), or upgrade an outdated version.
-  3. Share newly installed server mods/libraries with joining friends too.
+  2. Open the server's **「模组」** (Mods) tab, switch to **「添加」** (Add), search the mod ID shown in the banner, add the result to the install queue and install it (clicking a **「缺前置 …」** (missing prerequisite) tag in the installed list does the same search for you). Mod IDs often differ from Modrinth names (`fabric_api` is Fabric API, `kotlinforforge` is Kotlin for Forge); MineDeck's search recognizes them, while searching the raw ID on the Modrinth website usually finds nothing.
+  3. If nothing can be installed, the page says why: the mod is client-only (not needed on the server; the mod that asks for it is usually client-only too), it has no build for this loader or Minecraft version, or it is not on Modrinth (download the jar from CurseForge, SpigotMC or similar and drag it into the queue). Replace outdated versions with ones in the required range.
+  4. Share newly installed server mods/libraries with joining friends too.
 
 ## 2. Client-Only Mod on Server {#client-only}
 
