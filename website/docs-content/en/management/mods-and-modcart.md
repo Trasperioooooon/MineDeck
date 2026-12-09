@@ -29,6 +29,16 @@ The top half lists every file currently inside `mods` or `plugins` (**stop the s
 
 If a server came from a modpack with skipped or failed downloads, the **「整合包里没装上的」** panel appears here so you can retry or install missing entries anytime. See [Import Modpacks and Existing Server Packs](../server-setup/modpack-and-serverpack.md#pending).
 
+### Install Queue vs. "Files Not Installed" {#cart-vs-pending}
+
+Both are lists of files that are not on the server yet, but they are different features with different limits:
+
+| | Install queue (「待装清单」) | Files not installed (「没装上的文件」) |
+| --- | --- | --- |
+| What it is | Mods or plugins you picked and have not installed yet (from Modrinth, plus `.jar` files added from your PC) | Files a modpack import could not download automatically and that you handle one by one |
+| Where | Right side of **「添加」** (Add) on this page; the **「选模组 / 选插件」** step of the Create Server wizard | **「整合包里没装上的」** on this page, the server header notice, and the import task page |
+| Limit | Up to **50 items** per queue (Modrinth projects and local files combined), **256 MB** per local file | No limit on the count; up to **500 items** per submission, larger batches are split automatically |
+
 ## Lower Section: Browse, Search, and Install Queue {#modcart}
 
 The lower half combines Modrinth discovery, local uploads, and automatic dependency resolution (**待装清单**, formerly called "Shopping Cart"; the Create Server wizard includes the same optional step for non-Vanilla loaders):

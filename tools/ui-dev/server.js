@@ -1840,7 +1840,7 @@ function modcartLocalWarn(loader, core) {
 /* 整张清单的样子（同后端 cartView）：items 是 Modrinth 项目，local 是本地文件，count 是 items 的个数，total 是两样合计 */
 function modcartView(state, inst, core) {
   const items = modcartBucket(state, inst), locals = modcartLocals(state, inst), c = modcartCore(state, inst, core);
-  return { count: items.length, total: items.length + locals.length,
+  return { count: items.length, total: items.length + locals.length, max: MODCART_MAX_ITEMS, // max 同后端 modcart.list：清单最多几项
     ...(inst === "" && state.modcart.draftInst ? { draftInst: state.modcart.draftInst } : {}),
     items,
     local: locals.map(lf => { const warn = modcartLocalWarn(lf.loader, c); return { ...lf, ...(warn ? { warn } : {}) }; }) };
@@ -2023,9 +2023,11 @@ async function modcartHandler(state, req, res, p, m, u) {
     const cart = bucket(key);
     // 草稿车记下挑的时候的核心和版本（同后端 draftOrigin）：核心归一成小写，认不出来的连同版本都不记
     const pickedCore = String(b.core || "").trim().toLowerCase(), known = key === "" && CORES.some(c => c.id === pickedCore);
-    for (const id of b.projectIds) {
-      if (!cart.some(x => x.projectId === id)) cart.push(modCartItem(id, known ? pickedCore : "", known ? String(b.mc || "").trim() : ""));
-    }
+    const adding = [...new Set(b.projectIds)].filter(id => !cart.some(x => x.projectId === id));
+    // 本地文件和 Modrinth 项目合起来算（同后端 AddFor）
+    const n = cart.length + modcartLocals(state, key).length;
+    if (n + adding.length > MODCART_MAX_ITEMS) return err(res, 400, `待装清单最多放 ${MODCART_MAX_ITEMS} 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 ${n} 项`);
+    for (const id of adding) cart.push(modCartItem(id, known ? pickedCore : "", known ? String(b.mc || "").trim() : ""));
     return ok(res, modcartView(state, key, b.core));
   }
   // 记下草稿车是给哪台新服务器挑的（同 modcart.draft.target，仅人工）：草稿车空着时不记
@@ -2065,7 +2067,7 @@ async function modcartHandler(state, req, res, p, m, u) {
       const clash = locals.find(x => x.fileName.toLowerCase() === low);
       if (clash) return err(res, 409, `清单里已经有一个叫「${clash.fileName}」的文件，内容和这个不一样。想换成这一份，先把清单里那个移除，再添加一次`);
       const n = bucket(inst).length + locals.length;
-      if (n >= MODCART_MAX_ITEMS) return err(res, 400, `待装清单最多放 ${MODCART_MAX_ITEMS} 项，现在已经有 ${n} 项`);
+      if (n >= MODCART_MAX_ITEMS) return err(res, 400, `待装清单最多放 ${MODCART_MAX_ITEMS} 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 ${n} 项`);
       const core = modcartCore(state, inst, fields.core);
       const loader = low.includes("unknown") ? "unknown" : low.includes("neoforge") ? "neoforge" : low.includes("forge") ? "forge" : low.includes("fabric") ? "fabric"
         : low.includes("plugin") ? "plugin" : PLUGIN_CORES.has(core) ? "plugin" : ["fabric", "forge", "neoforge"].includes(core) ? core : "fabric";

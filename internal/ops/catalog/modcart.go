@@ -203,7 +203,8 @@ func cartView(items []modcart.Item, locals []modcart.LocalFile, t *cartTarget, a
 		}
 		lv = append(lv, v)
 	}
-	out := map[string]any{"count": len(items), "items": items, "local": lv, "total": len(items) + len(locals)}
+	// max 是这张清单最多放几项（modcart.MaxItems）：界面拿它写上限，不另抄一份数
+	out := map[string]any{"count": len(items), "items": items, "local": lv, "total": len(items) + len(locals), "max": modcart.MaxItems}
 	if len(lv) < len(locals) {
 		out["localNote"] = fmt.Sprintf("本地文件一共 %d 个，这里只列了前 %d 个", len(locals), len(lv))
 	}
@@ -373,7 +374,7 @@ func (c *cat) modcartOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "modcart.list", Title: "查看待装清单", Level: ops.Read,
-		Desc: "待装清单里有什么（按加入的先后，两样合计最多 50 项）：items 是 Modrinth 项目，local 是用户自己从电脑上添加的 jar" +
+		Desc: "待装清单里有什么（按加入的先后，两样合计最多 " + fmt.Sprint(modcart.MaxItems) + " 项，即结果里的 max）：items 是 Modrinth 项目，local 是用户自己从电脑上添加的 jar" +
 			"（只有文件名、大小和读出来的模组信息；这部分只有用户能加、能移除）。不给 inst 看草稿清单（草稿清单里的项目会带上挑的时候记下的 pickedCore 和 pickedMc；" +
 			"记过目标新建服务器时还带 draftInst）。清单的存档文件在却没读出来（被别的程序占着、或者内容坏了）时报错，不返回空清单：这期间不能往清单里加、移除或安装。",
 		Params: ops.Object(map[string]*ops.Schema{"inst": cartInst, "cart": cartWhich, "core": cartCore, "mc": cartMC}),
@@ -393,13 +394,13 @@ func (c *cat) modcartOps() {
 		Name: "modcart.add", Title: "把模组或插件加进待装清单", Level: ops.Read,
 		Desc: "把 Modrinth 项目加进待装清单（一次可以加多个），只是暂存，不下载、不改服务器。加入时会向 Modrinth 核对：" +
 			"查不到的、只在客户端用的模组不放进去，在 skipped 里说明原因；往草稿清单里加时可带 core 和 mc 记下挑的时候针对的核心和版本" +
-			"（核心认不出来就都不记）。返回整份清单。每份清单最多 50 项（连本地文件一起算）。",
+			"（核心认不出来就都不记）。返回整份清单。每份待装清单最多 " + fmt.Sprint(modcart.MaxItems) + " 项（连本地文件一起算）。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"inst":       cartInst,
 			"cart":       cartWhich,
 			"core":       ops.String("往草稿清单里加时记下是给哪种核心挑的（可选，如 fabric、forge、neoforge、paper）").Len(0, 20),
 			"mc":         ops.String("往草稿清单里加时记下是给哪个 Minecraft 版本挑的（可选，如 1.20.1）").Len(0, 40),
-			"projectIds": ops.Array("要加入的 Modrinth 项目 ID 或 slug", projectID).MaxLen(modcart.MaxItems),
+			"projectIds": ops.Array(fmt.Sprintf("要加入待装清单的 Modrinth 项目 ID 或 slug（一次最多 %d 个，加完以后整张清单也不能超过 %d 项）", modcart.MaxItems, modcart.MaxItems), projectID).MaxLen(modcart.MaxItems),
 		}, "projectIds"),
 		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bindCart(a)

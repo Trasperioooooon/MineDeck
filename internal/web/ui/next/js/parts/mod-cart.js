@@ -258,8 +258,9 @@ export function createModCart(opts = {}) {
   // 右栏：待装清单
   const cntEl = h("span", { class: "mc-cnt" });
   const clrBtn = h("button", { type: "button", class: "mc-clr", text: "清空" });
+  const cartTitleEl = h("h3", { class: "mc-title" }, opts.cartTitle || "待装清单", cntEl);
   const cartHead = h("div", { class: "mc-head" },
-    h("h3", { class: "mc-title" }, opts.cartTitle || "待装清单", cntEl),
+    cartTitleEl,
     h("span", { class: "mc-sp" }),
     clrBtn,
     opts.cartHeadExtra || null,
@@ -780,6 +781,11 @@ export function createModCart(opts = {}) {
       + (st.deps.files || []).filter(f => f.fromDep && !(st.cart.items || []).some(i => i.projectId === f.projectId)).length;
     cntEl.textContent = totalCount ? ` · ${totalCount}` : "";
     cartCol.classList.toggle("is-has", totalCount > 0);
+    // 上限写在标题的悬停里，数字用后端给的（modcart.MaxItems），不另抄一份
+    const max = Number(st.cart.max) || 0;
+    if (max > 0 && cartTitleEl.dataset.tip !== `最多 ${max} 项（Modrinth 上挑的和从电脑添加的合计）`) {
+      setTip(cartTitleEl, `最多 ${max} 项（Modrinth 上挑的和从电脑添加的合计）`);
+    }
 
     const conflicts = (st.deps.conflicts || []).length;
     const unresolved = (st.deps.unresolved || []).length;

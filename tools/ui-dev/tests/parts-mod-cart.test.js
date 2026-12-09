@@ -350,4 +350,12 @@ module.exports = {
     const overflow = await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight);
     t.ok(!overflow, "1280x800 下不应出现竖向滚动条");
   },
+
+  "待装清单的上限写在标题的悬停里，数字用后端给的（#44）": async t => {
+    const page = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
+    await t.until(() => page.evaluate(() => (document.querySelector(".mc-cart .mc-title")?.dataset.tip || "") !== ""), "清单读回来以后标题带悬停");
+    t.eq(await page.evaluate(() => document.querySelector(".mc-cart .mc-title").dataset.tip), "最多 50 项（Modrinth 上挑的和从电脑添加的合计）", "悬停写明上限和算法");
+    await page.hover(".mc-cart .mc-title");
+    await t.until(() => page.evaluate(() => (document.querySelector("#tips")?.textContent || "").includes("最多 50 项")), "悬停能看到");
+  },
 };

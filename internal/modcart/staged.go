@@ -275,7 +275,7 @@ func (s *Service) AddLocal(inst, src, name string) (lf LocalFile, dup bool, err 
 		}
 	}
 	if n := len(s.carts[inst]) + len(list); n >= MaxItems {
-		return lf, false, errorf(400, "待装清单最多放 %d 项，现在已经有 %d 项", MaxItems, n)
+		return lf, false, errorf(400, "待装清单最多放 %d 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 %d 项", MaxItems, n)
 	}
 	if err := os.MkdirAll(s.stagedDir(inst), 0o755); err != nil {
 		return lf, false, errorf(500, "暂存「%s」失败：%v", name, noPath(err))
