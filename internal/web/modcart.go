@@ -25,6 +25,14 @@ func (s *Server) modcartRoutes(mux *http.ServeMux) {
 				}
 				m["offset"] = n
 			}
+			// dep（从「缺前置」点过来的）同理：查询串里是字符串，参数说明要的是布尔值
+			if v := r.URL.Query().Get("dep"); v != "" {
+				b, err := strconv.ParseBool(v)
+				if err != nil {
+					return nil, ops.Errorf(400, "参数 dep 应为布尔值")
+				}
+				m["dep"] = b
+			}
 			return ops.ArgsOf(m), nil
 		})
 	})

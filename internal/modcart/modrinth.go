@@ -37,6 +37,10 @@ type mrProject struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"license"`
+	// Loaders、GameVersions 这个项目所有版本合起来支持的加载器和 Minecraft 版本：关键词对上了项目、它却没列出来时
+	// 拿来说为什么（见 lookup.go）。两样各自都有、合起来没有的（有 NeoForge 版、有 1.20.1 版，却没有 NeoForge 1.20.1 版）看不出来
+	Loaders      []string `json:"loaders"`
+	GameVersions []string `json:"game_versions"`
 }
 
 type projectSet []mrProject
@@ -296,18 +300,22 @@ type SearchQuery struct {
 	Category string   // 空串不按类别筛；否则必须在 Categories(Type) 里
 	Offset   int      // 从第几条开始，0 到 MaxOffset；按 PageSize 对齐（Modrinth 自己也是按页取的）
 	ClientOK bool     // 只在客户端用的模组也列出来（工具箱给客户端挑模组时用；装进服务器的清单不要）
+	Dep      bool     // Q 是缺的前置（模组 ID、插件名或文件名）：第一页里没有同名的也要说明（见 lookup.go）
 }
 
-// SearchResult 一页结果。Hits 最多 PageSize 条，不会是 nil。
+// SearchResult 一页结果。Hits 最多 PageSize 条（关键词对上的项目不在第一页、另外排上去时多一条），不会是 nil。
 type SearchResult struct {
-	Hits   []Hit `json:"hits"`
-	Offset int   `json:"offset"` // 这一页实际从第几条开始
-	Total  int   `json:"total"`  // Modrinth 上一共有多少条符合
-	More   bool  `json:"more"`   // 还能不能往后翻（没到头，也没到 MaxOffset）
+	Hits   []Hit  `json:"hits"`
+	Offset int    `json:"offset"`          // 这一页实际从第几条开始
+	Total  int    `json:"total"`           // Modrinth 上一共有多少条符合
+	More   bool   `json:"more"`            // 还能不能往后翻（没到头，也没到 MaxOffset）
+	Exact  *Exact `json:"exact,omitempty"` // 关键词就是某个项目时（见 lookup.go）
+	Note   *Note  `json:"note,omitempty"`  // 要说明的时候才有：对上的项目没列出来，或者搜不到
 }
 
 // Search 在 Modrinth 搜索，按下载量排序，一页 PageSize 条。只在客户端用的模组不列出来：装到服务器上没用
 // （让 Modrinth 那边就筛掉，这样每页条数是齐的、翻页不会重复或漏；回来以后再筛一遍兜底）。
+// 带关键词时模组 ID、文件名也搜得到，关键词对上的项目排第一个，没列出来时说明原因（见 lookup.go）。
 func (s *Service) Search(ctx context.Context, q SearchQuery) (*SearchResult, error) {
 	if q.Category != "" && !slices.Contains(Categories(q.Type), q.Category) {
 		return nil, errorf(400, "没有「%s」这个类别", q.Category)
@@ -327,20 +335,66 @@ func (s *Service) Search(ctx context.Context, q SearchQuery) (*SearchResult, err
 	if q.Category != "" {
 		facets = append(facets, []string{"categories:" + q.Category})
 	}
-	fb, _ := json.Marshal(facets)
+	text, look := q.Q, false
+	var name parsedName
+	var cands []string
+	var aliased map[string]bool
+	if strings.TrimSpace(q.Q) != "" {
+		name = parseName(q.Q)
+		text = name.text
+		look = offset == 0 && q.Category == ""
+		if look {
+			cands, aliased = slugCandidates(name)
+		}
+	}
+	// 推出来的 slug 和全文搜索同时问：多等的只是两个请求里慢的那个
+	var ps projectSet
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if len(cands) > 0 {
+			if got, err := s.projects(ctx, cands); err == nil {
+				ps = got
+			}
+		}
+	}()
+	raw, total, err := s.searchRaw(ctx, text, facets, offset, PageSize)
+	<-done
+	if err != nil {
+		return nil, err
+	}
+	hits := s.keepHits(raw, q)
+	if len(hits) > PageSize {
+		hits = hits[:PageSize]
+	}
+	res := &SearchResult{Hits: hits, Offset: offset, Total: total,
+		More: len(raw) > 0 && offset+PageSize < total && offset < MaxOffset}
+	if look {
+		s.lookup(ctx, q, name, facets, cands, aliased, ps, res)
+	}
+	return res, nil
+}
+
+// searchRaw 问一次 Modrinth 的 /search（按下载量排），原样返回这一页和一共多少条。facets 为空不带筛选。
+func (s *Service) searchRaw(ctx context.Context, text string, facets []any, offset, limit int) ([]Hit, int, error) {
+	v := url.Values{"query": {text}, "limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}, "index": {"downloads"}}
+	if len(facets) > 0 {
+		fb, _ := json.Marshal(facets)
+		v.Set("facets", string(fb))
+	}
 	var resp struct {
 		Hits      []Hit `json:"hits"`
 		TotalHits int   `json:"total_hits"`
 	}
-	err := s.getJSON(ctx, "/search", url.Values{"query": {q.Q}, "limit": {strconv.Itoa(PageSize)}, "offset": {strconv.Itoa(offset)},
-		"index": {"downloads"}, "facets": {string(fb)}}, &resp)
-	if err != nil {
-		return nil, err
+	if err := s.getJSON(ctx, "/search", v, &resp); err != nil {
+		return nil, 0, err
 	}
-	hits := slices.DeleteFunc(resp.Hits, func(h Hit) bool { return q.Type == "mod" && !q.ClientOK && h.ServerSide == "unsupported" })
-	if len(hits) > PageSize {
-		hits = hits[:PageSize]
-	}
+	return resp.Hits, resp.TotalHits, nil
+}
+
+// keepHits 回来以后再筛一遍只在客户端用的模组（兜底），补上项目页地址、拿掉 server_side。返回新的切片，不会是 nil。
+func (s *Service) keepHits(raw []Hit, q SearchQuery) []Hit {
+	hits := slices.DeleteFunc(slices.Clone(raw), func(h Hit) bool { return q.Type == "mod" && !q.ClientOK && h.ServerSide == "unsupported" })
 	for i := range hits {
 		hits[i].ProjectURL = ProjectPageURL(hits[i].ProjectType, hits[i].Slug)
 		hits[i].ServerSide = ""
@@ -348,8 +402,7 @@ func (s *Service) Search(ctx context.Context, q SearchQuery) (*SearchResult, err
 	if hits == nil {
 		hits = []Hit{}
 	}
-	return &SearchResult{Hits: hits, Offset: offset, Total: resp.TotalHits,
-		More: len(resp.Hits) > 0 && offset+PageSize < resp.TotalHits && offset < MaxOffset}, nil
+	return hits
 }
 
 // versions 一个项目在这些加载器（和 MC 版本）下的全部版本。

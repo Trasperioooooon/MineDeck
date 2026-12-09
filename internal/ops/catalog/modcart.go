@@ -48,6 +48,7 @@ type modcartArgs struct {
 	MC           string   `json:"mc"`
 	Category     string   `json:"category"`
 	Offset       int      `json:"offset"`
+	Dep          bool     `json:"dep"` // modcart.search：q 是报缺的前置（见 modcart.SearchQuery.Dep）
 	ProjectIDs   []string `json:"projectIds"`
 	ProjectID    string   `json:"projectId"`
 	WithDeps     *bool    `json:"withDeps"`
@@ -330,12 +331,15 @@ func (c *cat) modcartOps() {
 		Name: "modcart.search", Title: "在 Modrinth 搜索模组或插件（待装清单）", Level: ops.Read,
 		Desc: "按核心对应的加载器和 MC 版本搜 Modrinth（要联网），按下载量排序，一次 20 个，只在客户端用的模组不列出来。" +
 			"q 留空就是这个核心和版本下最热门的；category 按类别筛；offset 往后翻（结果里 more=true 才有下一页，最多到第 5 页）。" +
+			"q 也可以直接给模组 ID（如 fabric_api、kotlinforforge）、插件名或 jar 文件名：对得上的项目排在第一个，结果里的 exact 写着是哪个项目；" +
+			"它没列出来时（只在客户端用、没有这个加载器或 MC 版本）exact.listed=false、reason 是原因，note 里有一句说明和下一步；搜不到时 note 也会说明。" +
 			"给 inst 按实例的核心和版本搜；服务器还没建好时给 core 和 mc。结果的 project_id 用于 modcart_add。",
-		Params: ops.Object(map[string]*ops.Schema{"q": ops.String("搜索词（英文名效果更好）；留空 = 最热门的").Len(0, 100),
+		Params: ops.Object(map[string]*ops.Schema{"q": ops.String("搜索词（英文名效果更好），也可以是模组 ID、插件名或 jar 文件名；留空 = 最热门的").Len(0, 100),
 			"inst": cartInst, "cart": cartWhich, "core": cartCore, "mc": cartMC,
 			"category": ops.String("只看这个类别（可选）。模组能用：" + strings.Join(modcart.Categories("mod"), "、") +
 				"；插件能用：" + strings.Join(modcart.Categories("plugin"), "、")).OneOf(modcart.AllCategories()...),
-			"offset": ops.Integer("从第几条开始（可选，默认 0）：0、20、40、60、80，每次返回 20 条以内").Range(0, modcart.MaxOffset)}),
+			"offset": ops.Integer("从第几条开始（可选，默认 0）：0、20、40、60、80，每次返回 20 条以内").Range(0, modcart.MaxOffset),
+			"dep":    ops.Boolean("q 是报缺的前置（模组 ID、插件名或文件名）时给 true：第一页里没有同名的项目也会在 note 里说明 Modrinth 上没有它、该去哪儿找（可选，默认 false）")}),
 		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bindCart(a)
 			if err != nil {
@@ -352,11 +356,18 @@ func (c *cat) modcartOps() {
 					p.Category, strings.Join(modcart.Categories(t.rtype), "、"))
 			}
 			res, err := c.ModCart.Search(ctx, modcart.SearchQuery{Q: p.Q, Type: t.rtype, Loaders: t.loaders, MC: t.mc,
-				Category: p.Category, Offset: p.Offset, ClientOK: p.key == modcart.Toolbox})
+				Category: p.Category, Offset: p.Offset, ClientOK: p.key == modcart.Toolbox, Dep: p.Dep})
 			if err != nil {
 				return nil, cartErr(err)
 			}
-			return map[string]any{"type": t.rtype, "hits": res.Hits, "offset": res.Offset, "total": res.Total, "more": res.More}, nil
+			out := map[string]any{"type": t.rtype, "hits": res.Hits, "offset": res.Offset, "total": res.Total, "more": res.More}
+			if res.Exact != nil {
+				out["exact"] = res.Exact
+			}
+			if res.Note != nil {
+				out["note"] = res.Note
+			}
+			return out, nil
 		},
 	})
 
@@ -783,7 +794,8 @@ func (c *cat) modcartOps() {
 	c.reg.Register(&ops.Op{
 		Name: "instance.mods.deps", Title: "核对已装模组的依赖", Level: ops.Read,
 		Desc: "不联网：读 mods（插件服读 plugins）里每个模组自己声明的必需依赖，对照目录里实际有的模组 ID。" +
-			"missing 是一个都没有的，stale 是有但版本不在要求范围里的，checked 是读了几个模组。手动放进来的、不在 Modrinth 上的模组按模组 ID 也算满足。",
+			"missing 是一个都没有的，stale 是有但版本不在要求范围里的，checked 是读了几个模组。手动放进来的、不在 Modrinth 上的模组按模组 ID 也算满足；" +
+			"只在客户端加载的模组（Fabric 的 environment=client，专用服务器不加载它）要的前置不查。缺的前置可以把 id 原样给 modcart_search（带 dep=true）去找。",
 		Params: withInst(nil),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[modcartArgs](a)
