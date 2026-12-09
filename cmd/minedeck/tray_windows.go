@@ -41,6 +41,8 @@ const (
 	_NIF_INFO    = 0x10 // 气泡提示（Windows 10 起显示成系统通知）
 	_NIIF_INFO   = 0x1  // 气泡里的图标：信息
 
+	_NIN_BALLOONUSERCLICK = 0x0405 // 用户点了气泡（WM_USER + 5）：打开窗口（随 MineDeck 启动没开成时的那个气泡说「点击查看原因」）
+
 	_MF_STRING       = 0x0
 	_TPM_RIGHTBUTTON = 0x2
 	_TPM_RETURNCMD   = 0x100
@@ -175,7 +177,7 @@ func trayWndProc(hwnd, msg, wparam, lparam uintptr) (ret uintptr) {
 		// closeDefault → 落到原过程（销毁窗口 → 退出）
 	case _WM_TRAYCALLBACK:
 		switch lparam {
-		case _WM_LBUTTONUP, _WM_LBUTTONDBLCLK:
+		case _WM_LBUTTONUP, _WM_LBUTTONDBLCLK, _NIN_BALLOONUSERCLICK:
 			restoreWindow(hwnd)
 		case _WM_RBUTTONUP:
 			showTrayMenu(hwnd)

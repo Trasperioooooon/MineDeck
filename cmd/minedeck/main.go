@@ -120,6 +120,10 @@ func main() {
 	}()
 	mcpSvc.Start(addr.Port, *port) // 打开着 MCP 接口时写运行时文件（端口），stdio 桥据此找到这个 MineDeck
 	log.Println("MineDeck 已启动:", url)
+	// 随 MineDeck 启动（#47）：每次启动（开机自动启动、手动打开、更新以后重开）都把开了这一项的服务器依次开一遍。
+	// 放在这里：换地图的恢复、开服前的回调（catalog.New）都已经接好，网页服务起来了界面看得到状态；不等窗口（托盘里、-nogui 照样开）。
+	// 没成的弹一次托盘气泡（见 autostart_notice*.go）
+	go mgr.AutoStartAll(inst.AutoStartOptions{Notify: notifyAutoStartFailed})
 
 	// 启动时静默检查更新（可在设置中开关；写渠道与结果日志，查到新版本时记入内存供界面安静提示）
 	if cfg := app.GetConfig(); cfg.CheckUpdateOnStart && cfg.UpdateRepo != "" {
