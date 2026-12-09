@@ -48,6 +48,7 @@ type modcartArgs struct {
 	MC           string   `json:"mc"`
 	Category     string   `json:"category"`
 	Offset       int      `json:"offset"`
+	Dep          bool     `json:"dep"` // modcart.search：q 是报缺的前置（见 modcart.SearchQuery.Dep）
 	ProjectIDs   []string `json:"projectIds"`
 	ProjectID    string   `json:"projectId"`
 	WithDeps     *bool    `json:"withDeps"`
@@ -202,7 +203,8 @@ func cartView(items []modcart.Item, locals []modcart.LocalFile, t *cartTarget, a
 		}
 		lv = append(lv, v)
 	}
-	out := map[string]any{"count": len(items), "items": items, "local": lv, "total": len(items) + len(locals)}
+	// max 是这张清单最多放几项（modcart.MaxItems）：界面拿它写上限，不另抄一份数
+	out := map[string]any{"count": len(items), "items": items, "local": lv, "total": len(items) + len(locals), "max": modcart.MaxItems}
 	if len(lv) < len(locals) {
 		out["localNote"] = fmt.Sprintf("本地文件一共 %d 个，这里只列了前 %d 个", len(locals), len(lv))
 	}
@@ -330,12 +332,15 @@ func (c *cat) modcartOps() {
 		Name: "modcart.search", Title: "在 Modrinth 搜索模组或插件（待装清单）", Level: ops.Read,
 		Desc: "按核心对应的加载器和 MC 版本搜 Modrinth（要联网），按下载量排序，一次 20 个，只在客户端用的模组不列出来。" +
 			"q 留空就是这个核心和版本下最热门的；category 按类别筛；offset 往后翻（结果里 more=true 才有下一页，最多到第 5 页）。" +
+			"q 也可以直接给模组 ID（如 fabric_api、kotlinforforge）、插件名或 jar 文件名：对得上的项目排在第一个，结果里的 exact 写着是哪个项目；" +
+			"它没列出来时（只在客户端用、没有这个加载器或 MC 版本）exact.listed=false、reason 是原因，note 里有一句说明和下一步；搜不到时 note 也会说明。" +
 			"给 inst 按实例的核心和版本搜；服务器还没建好时给 core 和 mc。结果的 project_id 用于 modcart_add。",
-		Params: ops.Object(map[string]*ops.Schema{"q": ops.String("搜索词（英文名效果更好）；留空 = 最热门的").Len(0, 100),
+		Params: ops.Object(map[string]*ops.Schema{"q": ops.String("搜索词（英文名效果更好），也可以是模组 ID、插件名或 jar 文件名；留空 = 最热门的").Len(0, 100),
 			"inst": cartInst, "cart": cartWhich, "core": cartCore, "mc": cartMC,
 			"category": ops.String("只看这个类别（可选）。模组能用：" + strings.Join(modcart.Categories("mod"), "、") +
 				"；插件能用：" + strings.Join(modcart.Categories("plugin"), "、")).OneOf(modcart.AllCategories()...),
-			"offset": ops.Integer("从第几条开始（可选，默认 0）：0、20、40、60、80，每次返回 20 条以内").Range(0, modcart.MaxOffset)}),
+			"offset": ops.Integer("从第几条开始（可选，默认 0）：0、20、40、60、80，每次返回 20 条以内").Range(0, modcart.MaxOffset),
+			"dep":    ops.Boolean("q 是报缺的前置（模组 ID、插件名或文件名）时给 true：第一页里没有同名的项目也会在 note 里说明 Modrinth 上没有它、该去哪儿找（可选，默认 false）")}),
 		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bindCart(a)
 			if err != nil {
@@ -352,17 +357,24 @@ func (c *cat) modcartOps() {
 					p.Category, strings.Join(modcart.Categories(t.rtype), "、"))
 			}
 			res, err := c.ModCart.Search(ctx, modcart.SearchQuery{Q: p.Q, Type: t.rtype, Loaders: t.loaders, MC: t.mc,
-				Category: p.Category, Offset: p.Offset, ClientOK: p.key == modcart.Toolbox})
+				Category: p.Category, Offset: p.Offset, ClientOK: p.key == modcart.Toolbox, Dep: p.Dep})
 			if err != nil {
 				return nil, cartErr(err)
 			}
-			return map[string]any{"type": t.rtype, "hits": res.Hits, "offset": res.Offset, "total": res.Total, "more": res.More}, nil
+			out := map[string]any{"type": t.rtype, "hits": res.Hits, "offset": res.Offset, "total": res.Total, "more": res.More}
+			if res.Exact != nil {
+				out["exact"] = res.Exact
+			}
+			if res.Note != nil {
+				out["note"] = res.Note
+			}
+			return out, nil
 		},
 	})
 
 	c.reg.Register(&ops.Op{
 		Name: "modcart.list", Title: "查看待装清单", Level: ops.Read,
-		Desc: "待装清单里有什么（按加入的先后，两样合计最多 50 项）：items 是 Modrinth 项目，local 是用户自己从电脑上添加的 jar" +
+		Desc: "待装清单里有什么（按加入的先后，两样合计最多 " + fmt.Sprint(modcart.MaxItems) + " 项，即结果里的 max）：items 是 Modrinth 项目，local 是用户自己从电脑上添加的 jar" +
 			"（只有文件名、大小和读出来的模组信息；这部分只有用户能加、能移除）。不给 inst 看草稿清单（草稿清单里的项目会带上挑的时候记下的 pickedCore 和 pickedMc；" +
 			"记过目标新建服务器时还带 draftInst）。清单的存档文件在却没读出来（被别的程序占着、或者内容坏了）时报错，不返回空清单：这期间不能往清单里加、移除或安装。",
 		Params: ops.Object(map[string]*ops.Schema{"inst": cartInst, "cart": cartWhich, "core": cartCore, "mc": cartMC}),
@@ -382,13 +394,13 @@ func (c *cat) modcartOps() {
 		Name: "modcart.add", Title: "把模组或插件加进待装清单", Level: ops.Read,
 		Desc: "把 Modrinth 项目加进待装清单（一次可以加多个），只是暂存，不下载、不改服务器。加入时会向 Modrinth 核对：" +
 			"查不到的、只在客户端用的模组不放进去，在 skipped 里说明原因；往草稿清单里加时可带 core 和 mc 记下挑的时候针对的核心和版本" +
-			"（核心认不出来就都不记）。返回整份清单。每份清单最多 50 项（连本地文件一起算）。",
+			"（核心认不出来就都不记）。返回整份清单。每份待装清单最多 " + fmt.Sprint(modcart.MaxItems) + " 项（连本地文件一起算）。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"inst":       cartInst,
 			"cart":       cartWhich,
 			"core":       ops.String("往草稿清单里加时记下是给哪种核心挑的（可选，如 fabric、forge、neoforge、paper）").Len(0, 20),
 			"mc":         ops.String("往草稿清单里加时记下是给哪个 Minecraft 版本挑的（可选，如 1.20.1）").Len(0, 40),
-			"projectIds": ops.Array("要加入的 Modrinth 项目 ID 或 slug", projectID).MaxLen(modcart.MaxItems),
+			"projectIds": ops.Array(fmt.Sprintf("要加入待装清单的 Modrinth 项目 ID 或 slug（一次最多 %d 个，加完以后整张清单也不能超过 %d 项）", modcart.MaxItems, modcart.MaxItems), projectID).MaxLen(modcart.MaxItems),
 		}, "projectIds"),
 		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bindCart(a)
@@ -783,7 +795,8 @@ func (c *cat) modcartOps() {
 	c.reg.Register(&ops.Op{
 		Name: "instance.mods.deps", Title: "核对已装模组的依赖", Level: ops.Read,
 		Desc: "不联网：读 mods（插件服读 plugins）里每个模组自己声明的必需依赖，对照目录里实际有的模组 ID。" +
-			"missing 是一个都没有的，stale 是有但版本不在要求范围里的，checked 是读了几个模组。手动放进来的、不在 Modrinth 上的模组按模组 ID 也算满足。",
+			"missing 是一个都没有的，stale 是有但版本不在要求范围里的，checked 是读了几个模组。手动放进来的、不在 Modrinth 上的模组按模组 ID 也算满足；" +
+			"只在客户端加载的模组（Fabric 的 environment=client，专用服务器不加载它）要的前置不查。缺的前置可以把 id 原样给 modcart_search（带 dep=true）去找。",
 		Params: withInst(nil),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[modcartArgs](a)
@@ -977,8 +990,13 @@ func (c *cat) installCart(ctx context.Context, task *tasks.Task, t cartTarget, p
 		task.AddWarning(w)
 	}
 	if len(plan.Manual) > 0 {
+		tab := "模组"
+		if t.rtype == "plugin" {
+			tab = "插件"
+		}
 		w := tasks.Warning{Kind: "manual-deps", Title: fmt.Sprintf("有 %d 个前置要自己去找", len(plan.Manual)),
-			Note: "这些前置是你添加的本地文件自己写明要的，我们只知道它的名字（模组 ID），没法替你下载。找到对应的 jar 以后，用「从电脑添加…」放进清单再装一次。"}
+			Note: "这些前置是你添加的本地文件自己写明要的，我们只知道它的名字（模组 ID），没法替你下载。先到这台服务器的「" + tab +
+				"」标签里按这个名字搜索（模组 ID 也搜得到），加进清单再装一次；Modrinth 上没有的，找到对应的 jar 以后拖进待装清单。"}
 		for _, m := range plan.Manual {
 			w.Items = append(w.Items, tasks.WarnItem{Name: m.ID + "（" + m.RequiredBy + " 需要）"})
 		}

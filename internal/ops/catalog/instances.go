@@ -349,7 +349,7 @@ func (c *cat) instanceOps() {
 			"处置成功的那几项移出清单，失败的留在清单里；一批里单项失败不影响其他项。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"taskId": ops.String("导入任务编号（GET /api/tasks/{id} 的 pending 字段列有待决文件）"),
-			"items": ops.Array("一批处置动作", ops.Object(map[string]*ops.Schema{
+			"items": ops.Array(fmt.Sprintf("这一批要处理的「没装上的文件」（整合包导入时没能自动装上的）：一次最多 %d 项，多的分批提交；和待装清单的条数上限无关", pendingResolveMax), ops.Object(map[string]*ops.Schema{
 				"id":   ops.String("待决文件编号（p1、p2…）"),
 				"act":  ops.String("处理方式：skip 跳过、local 用本地文件代替、trust 信任站点后下载").OneOf("skip", "local", "trust"),
 				"path": ops.String("act=local：本地文件路径，或目录路径（按待决文件的相对路径和 mods 下的同名文件找）").Len(0, 300),
@@ -406,7 +406,7 @@ func (c *cat) instanceOps() {
 			"落点每一次都重新检查（只许 mods、plugins、config 这类九个文件夹，不许世界、server.properties 和 MineDeck 自己的文件），清单里写的不作数。" +
 			"返回处置结果和处置以后的清单。",
 		Params: withInst(map[string]*ops.Schema{
-			"items": ops.Array("一批处置动作", ops.Object(map[string]*ops.Schema{
+			"items": ops.Array(fmt.Sprintf("这一批要处理的「没装上的文件」（整合包导入时没能自动装上的）：一次最多 %d 项，多的分批提交；和待装清单的条数上限无关", pendingResolveMax), ops.Object(map[string]*ops.Schema{
 				"id":   ops.String("文件编号（p1、p2…，见 instance.import.pending.get）"),
 				"act":  ops.String("处理方式：skip 跳过、local 用本地文件代替、trust 信任站点后下载").OneOf("skip", "local", "trust"),
 				"path": ops.String("act=local：本地文件路径，或目录路径（按文件的相对路径和 mods 下的同名文件找）").Len(0, 300),

@@ -128,7 +128,9 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 	f.Mods, f.Files = uniq(f.Mods), uniq(f.Files)
 	f.Summary = fmt.Sprintf("少装了前置模组，或者前置的版本不对：%s", strings.Join(uniq(names), "、"))
 	f.Fixes = []string{
-		"按模组 ID 去 Modrinth 搜这个前置（选和服务器一样的加载器和 MC 版本），装进 mods 文件夹",
+		// 模组 ID 和 Modrinth 上的名字常常不一样（fabric_api / Fabric API），拿到 Modrinth 网站上原样搜多半搜不到；
+		// 程序里的搜索认模组 ID，搜不到也会说明原因（modcart 的 lookup.go）。所以指去程序里搜
+		"在这台服务器的「模组」标签切到「添加」，按模组 ID 搜索该前置，加入待装清单后安装；搜不到时那里会说明原因",
 		"版本不对的，换成满足版本范围的那一版",
 		"好友的客户端也要装同样的前置",
 	}

@@ -113,6 +113,11 @@ func TestModCartRoutes(t *testing.T) {
 	}
 	e.call(t, "GET", "/api/modcart/search?q=alpha", "", 400)
 	e.call(t, "GET", "/api/modcart/search?q=alpha&inst=nope", "", 404)
+	// 关键词就是某个项目：结果里带 exact（界面拿它说明、排序）；dep 只认布尔值
+	if d := data(t, e.call(t, "GET", "/api/modcart/search?q=alpha&dep=1&core=fabric&mc=1.20.1", "", 200)); d["exact"] == nil || d["exact"].(map[string]any)["listed"] != true {
+		t.Errorf("搜 alpha 应认出是 Alpha：%v", d)
+	}
+	e.call(t, "GET", "/api/modcart/search?q=alpha&dep=abc&core=fabric&mc=1.20.1", "", 400)
 
 	if d := data(t, e.call(t, "POST", "/api/modcart", `{"projectIds":["alpha"]}`, 200)); d["count"].(float64) != 1 {
 		t.Errorf("加进草稿车：%v", d)

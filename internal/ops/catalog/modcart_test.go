@@ -155,6 +155,18 @@ func TestModCartReadOps(t *testing.T) {
 	if _, err := cartDo(t, reg, cartUI, "modcart.search", map[string]any{"q": "x", "inst": "没有这台"}); ops.CodeOf(err) != 404 {
 		t.Errorf("实例不存在应报 404：%v", err)
 	}
+	// 关键词对上了项目：结果带 exact；dep（报缺的前置）时第一页没有同名的，note 里说 Modrinth 上没有它（#46）
+	if m, err := cartDo(t, reg, cartUI, "modcart.search", map[string]any{"q": "alpha", "core": "fabric", "mc": "1.20.1", "dep": true}); err != nil ||
+		m["exact"] == nil || m["exact"].(map[string]any)["listed"] != true || m["note"] != nil {
+		t.Errorf("搜 alpha：%v %v", m, err)
+	}
+	if m, err := cartDo(t, reg, cartUI, "modcart.search", map[string]any{"q": "zzz_lib", "core": "fabric", "mc": "1.20.1", "dep": true}); err != nil ||
+		m["exact"] != nil || m["note"] == nil || !strings.Contains(fmt.Sprint(m["note"]), "Modrinth 上没有叫「zzz_lib」的模组") {
+		t.Errorf("缺前置 zzz_lib：%v %v", m, err)
+	}
+	if m, err := cartDo(t, reg, cartUI, "modcart.list", map[string]any{"core": "fabric", "mc": "1.20.1"}); err != nil || m["max"] != float64(modcart.MaxItems) {
+		t.Errorf("清单要带上限 max（#44）：%v %v", m, err)
+	}
 
 	m, err = cartDo(t, reg, cartUI, "modcart.add", map[string]any{"projectIds": []string{"alpha", "nope"}})
 	if err != nil || m["count"].(float64) != 1 || len(m["skipped"].([]any)) != 1 {

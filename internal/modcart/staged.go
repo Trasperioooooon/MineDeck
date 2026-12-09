@@ -240,7 +240,8 @@ func (s *Service) AddLocal(inst, src, name string) (lf LocalFile, dup bool, err 
 	}
 	zr, err := zipguard.Open(src, zipguard.Default)
 	if err != nil {
-		return lf, false, errorf(400, "「%s」打不开：它不是一个完整的 jar 文件（可能没下载完整，或者其实是别的格式）。重新下载一份再添加", name)
+		return lf, false, hinted(400, "不是完整的 jar 文件（可能没下载完整），重新下载一份再添加",
+			"「%s」打不开：它不是一个完整的 jar 文件（可能没下载完整，或者其实是别的格式）。重新下载一份再添加", name)
 	}
 	zr.Close()
 	sum, err := fileSHA1(src)
@@ -271,11 +272,12 @@ func (s *Service) AddLocal(inst, src, name string) (lf LocalFile, dup bool, err 
 	}
 	for _, x := range list {
 		if strings.EqualFold(x.FileName, name) { // Windows 上文件名不分大小写
-			return lf, false, errorf(409, "清单里已经有一个叫「%s」的文件，内容和这个不一样。想换成这一份，先把清单里那个移除，再添加一次", x.FileName)
+			return lf, false, hinted(409, "清单里已有同名的文件，内容不一样。先移除清单里那个再添加",
+				"清单里已经有一个叫「%s」的文件，内容和这个不一样。想换成这一份，先把清单里那个移除，再添加一次", x.FileName)
 		}
 	}
 	if n := len(s.carts[inst]) + len(list); n >= MaxItems {
-		return lf, false, errorf(400, "待装清单最多放 %d 项，现在已经有 %d 项", MaxItems, n)
+		return lf, false, errorf(400, "待装清单最多放 %d 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 %d 项", MaxItems, n)
 	}
 	if err := os.MkdirAll(s.stagedDir(inst), 0o755); err != nil {
 		return lf, false, errorf(500, "暂存「%s」失败：%v", name, noPath(err))

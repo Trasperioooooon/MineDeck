@@ -80,7 +80,7 @@ func TestAddChecksWithModrinth(t *testing.T) {
 	}
 }
 
-// 每辆车最多 50 项。
+// 每辆车最多 MaxItems 项。
 func TestCartLimit(t *testing.T) {
 	mr := newFakeMR(t)
 	for i := range MaxItems {

@@ -1840,7 +1840,7 @@ function modcartLocalWarn(loader, core) {
 /* 整张清单的样子（同后端 cartView）：items 是 Modrinth 项目，local 是本地文件，count 是 items 的个数，total 是两样合计 */
 function modcartView(state, inst, core) {
   const items = modcartBucket(state, inst), locals = modcartLocals(state, inst), c = modcartCore(state, inst, core);
-  return { count: items.length, total: items.length + locals.length,
+  return { count: items.length, total: items.length + locals.length, max: MODCART_MAX_ITEMS, // max 同后端 modcart.list：清单最多几项
     ...(inst === "" && state.modcart.draftInst ? { draftInst: state.modcart.draftInst } : {}),
     items,
     local: locals.map(lf => { const warn = modcartLocalWarn(lf.loader, c); return { ...lf, ...(warn ? { warn } : {}) }; }) };
@@ -1920,33 +1920,97 @@ const MODCART_LOAD_FAIL = {
   },
 };
 const cartOf = o => (o && o.cart === "toolbox") ? TOOLBOX_CART : ((o && o.inst) || "");
+/* 关键词就是某个项目（同后端 modcart 的 lookup.go，简化了：推 slug 只推原样、连字符、去掉末尾数字、加 -api / -lib 这几种，
+   不查表、不拆连写；只在同一种项目（模组 / 插件）的目录里找；没有加载器、版本，装不了的只有「只在客户端用」这一种）。
+   jar 文件名去掉 .jar、版本号和版本号前面的加载器字样，下划线换成空格，再拿去搜 */
+const MODCART_LOADER_WORDS = ["fabric", "forge", "neoforge", "quilt", "paper", "spigot", "bukkit", "folia", "purpur", "velocity", "waterfall", "bungee", "bungeecord", "mc", "universal", "all", "server"];
+function modcartParseName(q) {
+  let s = String(q || "").trim(), file = false;
+  if (/\.disabled$/i.test(s)) s = s.slice(0, -".disabled".length);
+  if (/\.jar$/i.test(s)) { s = s.slice(0, -4); file = true; }
+  s = s.replace(/^\[[^\]]*\]\s*/, "");
+  let toks = s.split(/[-_+ ]+/).filter(Boolean);
+  const cut = toks.findIndex((t, i) => i > 0 && (/^(?:v|mc)?\d+(?:\.\w+)+$/i.test(t) || file && /^\d+$/.test(t)));
+  if (cut > 0) { toks = toks.slice(0, cut); file = true; }
+  const full = toks.slice();
+  if (file) while (toks.length > 1 && MODCART_LOADER_WORDS.includes(toks[toks.length - 1].toLowerCase())) toks.pop();
+  const names = [];
+  const add = v => { v = String(v || "").toLowerCase(); if (v && !names.includes(v)) names.push(v); };
+  if (!file) add(s.toLowerCase().split(/\s+/).filter(Boolean).join("-"));
+  add(full.join("-")); add(toks.join("-"));
+  return { text: toks.join(" ") || s, names };
+}
+const modcartKeys = v => {
+  const k = String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!k) return [];
+  const out = [k];
+  for (const suf of ["api", "lib"]) if (k.endsWith(suf) && k.length - suf.length >= 3) out.push(k.slice(0, -suf.length));
+  const d = k.replace(/\d+$/, "");
+  if (d !== k && d.length >= 3) out.push(d);
+  return out;
+};
+const modcartNameMatch = (pn, slug, title) => {
+  const want = pn.names.flatMap(modcartKeys);
+  return [...modcartKeys(slug), ...modcartKeys(title)].some(k => want.includes(k));
+};
+function modcartCandidates(pn) {
+  const out = [];
+  const add = v => { if (/^[a-z0-9._-]{3,64}$/.test(v) && !out.includes(v)) out.push(v); };
+  for (const n of pn.names) { add(n); add(n.replace(/_/g, "-")); add(n.replace(/_/g, "-").replace(/\d+$/, "").replace(/[-_]+$/, "")); }
+  for (const n of pn.names) { const h = n.replace(/_/g, "-"); if (!h.includes("-") && h.length >= 3) { add(h + "-api"); add(h + "-lib"); } }
+  return out;
+}
+const modcartHit = (x, type) => ({
+  project_id: x.projectId, slug: x.slug, project_type: type, title: x.title, description: x.description,
+  downloads: x.downloads, icon_url: "", license: x.license,
+  ...(x.server_side ? { server_side: x.server_side } : {}),
+  ...(x.client_side ? { client_side: x.client_side } : {}),
+  ...(x.cats ? { categories: x.cats } : {}),
+  ...(x.slug && /^[A-Za-z0-9._-]+$/.test(x.slug) && x.slug !== "." && x.slug !== ".." ? { project_url: `https://modrinth.com/${type}/${x.slug}` } : {}),
+});
 async function modcartHandler(state, req, res, p, m, u) {
   const q = u.searchParams, mc = state.modcart;
   const bucket = inst => modcartBucket(state, inst);
   const qCart = cartOf({ cart: q.get("cart"), inst: q.get("inst") });
   // 热门清单和搜索（同 modcart.search）：关键词留空就是最热门的；始终按下载量排，一页 20 条，最多翻到第 5 页
   if (p === "/api/modcart/search") {
-    const word = (q.get("q") || "").toLowerCase(), cat = q.get("category") || "", offRaw = q.get("offset") || "0";
+    const raw = (q.get("q") || "").trim(), pn = modcartParseName(raw), word = raw ? pn.text.toLowerCase() : "";
+    const cat = q.get("category") || "", offRaw = q.get("offset") || "0", dep = q.get("dep") === "1" || q.get("dep") === "true";
     const type = modcartType(state, modcartCore(state, qCart, q.get("core")));
-    mc.searches.push({ q: q.get("q") || "", category: cat, offset: offRaw });
+    mc.searches.push({ q: q.get("q") || "", category: cat, offset: offRaw, ...(dep ? { dep: true } : {}) });
     if (mc.searchDelay) await new Promise(r => setTimeout(r, mc.searchDelay));
     if (mc.searchFail) return err(res, 502, mc.searchFail);
     if (!/^\d+$/.test(offRaw) || +offRaw > MODCART_MAX_OFFSET) return err(res, 400, "参数 offset 应在 0 到 80 之间");
     if (cat && !(type === "plugin" ? PLUGIN_CATS : MOD_CATS).includes(cat)) return err(res, 400, `${type === "plugin" ? "插件" : "模组"}没有「${cat}」这个类别`);
     const offset = Math.floor(+offRaw / MODCART_PAGE) * MODCART_PAGE;
     const isToolbox = q.get("cart") === "toolbox";
-    const all = (type === "plugin" ? PLUGIN_CATALOG : MOD_CATALOG)
-      .filter(x => (isToolbox || x.server_side !== "unsupported") && (!word || x.title.toLowerCase().includes(word) || x.slug.includes(word)) && (!cat || x.cats.includes(cat)));
-    const hits = all.slice(offset, offset + MODCART_PAGE)
-      .map(x => ({
-        project_id: x.projectId, slug: x.slug, project_type: type, title: x.title, description: x.description,
-        downloads: x.downloads, icon_url: "", license: x.license,
-        ...(x.server_side ? { server_side: x.server_side } : {}),
-        ...(x.client_side ? { client_side: x.client_side } : {}),
-        ...(x.cats ? { categories: x.cats } : {}),
-        ...(x.slug && /^[A-Za-z0-9._-]+$/.test(x.slug) && x.slug !== "." && x.slug !== ".." ? { project_url: `https://modrinth.com/${type}/${x.slug}` } : {}),
-      }));
-    return ok(res, { type, hits, offset, total: all.length, more: hits.length > 0 && offset + MODCART_PAGE < all.length && offset < MODCART_MAX_OFFSET });
+    const catalog = type === "plugin" ? PLUGIN_CATALOG : MOD_CATALOG;
+    const textHit = x => !word || x.title.toLowerCase().includes(word) || x.slug.includes(word);
+    const all = catalog.filter(x => (isToolbox || x.server_side !== "unsupported") && textHit(x) && (!cat || x.cats.includes(cat)));
+    let hits = all.slice(offset, offset + MODCART_PAGE).map(x => modcartHit(x, type));
+    const out = { type, hits, offset, total: all.length, more: hits.length > 0 && offset + MODCART_PAGE < all.length && offset < MODCART_MAX_OFFSET };
+    if (raw && offset === 0 && !cat) {
+      const noun = type === "plugin" ? "插件" : "模组", name = `「${raw.length > 40 ? raw.slice(0, 40) + "…" : raw}」`;
+      const next = `不在 Modrinth 上的${noun}，可以到 ${type === "plugin" ? "SpigotMC" : "CurseForge"} 等网站下载 jar，再拖进待装清单。`;
+      const ex = modcartCandidates(pn).map(c => catalog.find(x => x.slug === c)).find(x => x && modcartNameMatch(pn, x.slug, x.title))
+        || catalog.find(x => hits.some(h => h.project_id === x.projectId) && modcartNameMatch(pn, x.slug, x.title));
+      if (ex) {
+        out.exact = { project_id: ex.projectId, slug: ex.slug, title: ex.title, project_type: type, project_url: `https://modrinth.com/${type}/${ex.slug}`, listed: true };
+        if (type === "mod" && !isToolbox && ex.server_side === "unsupported") {
+          Object.assign(out.exact, { listed: false, reason: "client" });
+          out.note = { why: `「${ex.title}」只在客户端用，服务器上不用装。`, next: "报缺它的模组多半也只在客户端用，可以在服务器上停用那个模组。" };
+        } else {
+          out.hits = hits = [modcartHit(ex, type), ...hits.filter(h => h.project_id !== ex.projectId)];
+        }
+      } else if (!hits.length) {
+        out.note = [...MOD_CATALOG, ...PLUGIN_CATALOG].some(textHit)
+          ? { why: `Modrinth 上搜到的${name}都不适合这台服务器：加载器或版本对不上${type === "mod" && !isToolbox ? "，或者只在客户端用" : ""}。` }
+          : { why: `Modrinth 上搜不到${name}。`, next };
+      } else if (dep) {
+        out.note = { why: `Modrinth 上没有叫${name}的${noun}。`, next };
+      }
+    }
+    return ok(res, out);
   }
   const unread = MODCART_LOAD_FAIL[mc.loadFail];
   if (unread) return err(res, 503, unread.raw, unread.hint);
@@ -1959,9 +2023,11 @@ async function modcartHandler(state, req, res, p, m, u) {
     const cart = bucket(key);
     // 草稿车记下挑的时候的核心和版本（同后端 draftOrigin）：核心归一成小写，认不出来的连同版本都不记
     const pickedCore = String(b.core || "").trim().toLowerCase(), known = key === "" && CORES.some(c => c.id === pickedCore);
-    for (const id of b.projectIds) {
-      if (!cart.some(x => x.projectId === id)) cart.push(modCartItem(id, known ? pickedCore : "", known ? String(b.mc || "").trim() : ""));
-    }
+    const adding = [...new Set(b.projectIds)].filter(id => !cart.some(x => x.projectId === id));
+    // 本地文件和 Modrinth 项目合起来算（同后端 AddFor）
+    const n = cart.length + modcartLocals(state, key).length;
+    if (n + adding.length > MODCART_MAX_ITEMS) return err(res, 400, `待装清单最多放 ${MODCART_MAX_ITEMS} 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 ${n} 项`);
+    for (const id of adding) cart.push(modCartItem(id, known ? pickedCore : "", known ? String(b.mc || "").trim() : ""));
     return ok(res, modcartView(state, key, b.core));
   }
   // 记下草稿车是给哪台新服务器挑的（同 modcart.draft.target，仅人工）：草稿车空着时不记
@@ -2001,7 +2067,7 @@ async function modcartHandler(state, req, res, p, m, u) {
       const clash = locals.find(x => x.fileName.toLowerCase() === low);
       if (clash) return err(res, 409, `清单里已经有一个叫「${clash.fileName}」的文件，内容和这个不一样。想换成这一份，先把清单里那个移除，再添加一次`);
       const n = bucket(inst).length + locals.length;
-      if (n >= MODCART_MAX_ITEMS) return err(res, 400, `待装清单最多放 ${MODCART_MAX_ITEMS} 项，现在已经有 ${n} 项`);
+      if (n >= MODCART_MAX_ITEMS) return err(res, 400, `待装清单最多放 ${MODCART_MAX_ITEMS} 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 ${n} 项`);
       const core = modcartCore(state, inst, fields.core);
       const loader = low.includes("unknown") ? "unknown" : low.includes("neoforge") ? "neoforge" : low.includes("forge") ? "forge" : low.includes("fabric") ? "fabric"
         : low.includes("plugin") ? "plugin" : PLUGIN_CORES.has(core) ? "plugin" : ["fabric", "forge", "neoforge"].includes(core) ? core : "fabric";

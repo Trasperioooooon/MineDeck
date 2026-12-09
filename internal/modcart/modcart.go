@@ -4,10 +4,10 @@
 // 接口路径 /api/modcart、存盘文件 cart.json 和下面的注释都还沿用 cart / 购物车 / 车，指的是同一个东西。
 //
 // 购物车存在后端（<程序目录>/data/modcart/cart.json），不放浏览器里：应用内 AI 助手和 MCP 也要能看、能加，
-// 新建服务器时实例还不存在，挑好的东西要先放进「草稿车」（键是空串），等实例建好再装。每辆车最多 50 项。
+// 新建服务器时实例还不存在，挑好的东西要先放进「草稿车」（键是空串），等实例建好再装。每辆车最多 MaxItems 项。
 //
 // 车里有两样东西：Modrinth 上的项目（Item），和人从自己电脑上添加的 jar（LocalFile，见 staged.go）。
-// 本地文件暂存在 <程序目录>/data/modcart/local/ 下面，每辆车一个文件夹，登记在同一份 cart.json 里；两样合计不超过 50 项。
+// 本地文件暂存在 <程序目录>/data/modcart/local/ 下面，每辆车一个文件夹，登记在同一份 cart.json 里；两样合计不超过 MaxItems 项。
 // 删服务器时 cart.json 读不出来，「这台的车要清」先记在旁边的 cart-pending-removals.json，读出来以后补清（见 forget.go）。
 //
 // 这个包只管购物车、Modrinth 查询、前置闭包、下载、暂存本地文件和本地依赖核对，不认识实例和任务；
@@ -31,12 +31,16 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"minedeck/internal/errhint"
 )
 
 // ModrinthAPI 默认的 Modrinth 接口地址（公开接口，不需要 Key）。
 const ModrinthAPI = "https://api.modrinth.com/v2"
 
-// MaxItems 一辆购物车最多放几项：AI 一次能看完整辆车（工具结果有 16KB 上限），装一次也不会太久。
+// MaxItems 一辆购物车（界面上的「待装清单」）最多放几项，Modrinth 项目和从电脑添加的本地文件合计。定的时候是为了 AI 一次能看完整辆车、
+// 装一次也不会太久；当时工具结果的上限是 16KB，后来（阶段 6）提到了 64KB。数字只在这里写：界面从 modcart.list 的 max 读，
+// 操作的参数说明、报错都用它拼。和整合包导入「没装上的文件」那边一次提交最多 500 项（ops/catalog 的 pendingResolveMax）不是一回事。
 const MaxItems = 50
 
 // Draft 草稿车的键：新建服务器向导、AI 帮人开服时实例还不存在，先放这里。
@@ -83,6 +87,12 @@ func (e *Error) Unwrap() error { return e.Err }
 
 func errorf(code int, format string, a ...any) error {
 	return &Error{Code: code, Err: fmt.Errorf(format, a...)}
+}
+
+// hinted 同 errorf，另带一句给界面报错正文接的短话（60 字以内、不带文件名，见 errhint）：原文带着文件名、比较长时，
+// 界面只写得下结论，原因要点「详情」才看得到；带上这句，几种添加失败（同名、不是完整的 jar……）一眼分得清。
+func hinted(code int, hint, format string, a ...any) error {
+	return &Error{Code: code, Err: errhint.Wrap(fmt.Errorf(format, a...), hint)}
 }
 
 // Service 购物车和 Modrinth 客户端。并发安全。
@@ -410,7 +420,7 @@ func (s *Service) AddFor(ctx context.Context, inst, core, mc string, ids []strin
 		return nil, nil, errorf(400, "没有给要加入的项目")
 	}
 	if len(want) > MaxItems {
-		return nil, nil, errorf(400, "一次最多加 %d 项", MaxItems)
+		return nil, nil, errorf(400, "一次最多往待装清单里加 %d 项", MaxItems)
 	}
 	if err := s.LoadErr(); err != nil { // 存不进去就不用先去问 Modrinth 了
 		return nil, nil, err
@@ -467,7 +477,7 @@ func (s *Service) AddFor(ctx context.Context, inst, core, mc string, ids []strin
 		}
 	}
 	if nl := len(s.locals[inst]); len(cart)+nl > MaxItems { // 本地文件和 Modrinth 项目合起来算
-		return nil, nil, errorf(400, "待装清单最多放 %d 项，现在已经有 %d 项", MaxItems, n+nl)
+		return nil, nil, errorf(400, "待装清单最多放 %d 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 %d 项", MaxItems, n+nl)
 	}
 	if len(cart) > n { // 都已经在车里了就不用写盘
 		if err := s.putLocked(inst, cart); err != nil {
