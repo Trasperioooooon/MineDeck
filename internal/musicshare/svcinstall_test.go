@@ -206,9 +206,9 @@ func TestInstallSVCRejects(t *testing.T) {
 	if got := modsFiles(t, e.dir); len(got) != 0 {
 		t.Fatalf("加载器不对时 mods 里留下了：%q", got)
 	}
-	e.inst.add(InstInfo{Name: "插件服", Dir: t.TempDir(), Core: mcsrc.CorePaper, MC: "1.21.1"})
-	if _, err := e.s.InstallSVC(context.Background(), "插件服"); codeOf(err) != 400 {
-		t.Fatalf("Paper：%v", err)
+	e.inst.add(InstInfo{Name: "原版服", Dir: t.TempDir(), Core: mcsrc.CoreVanilla, MC: "1.21.1"})
+	if _, err := e.s.InstallSVC(context.Background(), "原版服"); codeOf(err) != 400 {
+		t.Fatalf("原版：%v", err)
 	}
 	if _, err := e.s.InstallSVC(context.Background(), "没有这个服"); codeOf(err) != 404 {
 		t.Fatalf("实例不存在：%v", err)

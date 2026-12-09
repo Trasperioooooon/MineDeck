@@ -133,7 +133,7 @@ func (s *Service) Start(req StartReq) (*BroadcastView, error) {
 	if bridgePending {
 		return nil, errorf(400, "桥接模组装好以后还没重启服务器：重启后才能广播")
 	}
-	if svc := s.detectSVC(info.Dir); !svc.Installed {
+	if svc := s.detectSVC(info.Dir, info.Core); !svc.Installed {
 		return nil, errorf(400, "mods 里没有 Simple Voice Chat：音乐要靠它推给玩家")
 	}
 
