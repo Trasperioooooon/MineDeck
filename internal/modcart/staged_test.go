@@ -477,9 +477,9 @@ func TestClosureRecognizedLocal(t *testing.T) {
 	if !strings.Contains(plan.Local[0].Warn, "Minecraft 1.20.1") || !strings.Contains(plan.Local[0].Warn, "1.21.1") {
 		t.Fatalf("MC 版本对不上：%q", plan.Local[0].Warn)
 	}
-	// 这次连不上 Modrinth 的 /version_files：按认不出处理，并说明
+	// 这次连不上 Modrinth 的 /version_files：按认不出处理，并说明（Fresh：不用前面几次记下的结果，见 cache.go）
 	mr.noFiles = true
-	plan, err = s.ClosureWith(ctx, nil, s.Locals(Draft), Local{}, fabric, "1.20.1")
+	plan, err = s.ClosureWith(Fresh(ctx), nil, s.Locals(Draft), Local{}, fabric, "1.20.1")
 	mr.noFiles = false
 	if err != nil || plan.Local[0].Recognized || plan.LocalNote == "" || len(plan.Manual) != 1 || plan.Manual[0].ID != "fabric-api" {
 		t.Fatalf("认不了的时候按 jar 自己写的查：%+v %v note=%q manual=%+v", plan.Local, err, plan.LocalNote, plan.Manual)

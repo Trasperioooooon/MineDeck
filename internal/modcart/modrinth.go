@@ -144,38 +144,56 @@ func (s *Service) doJSONSub(ctx context.Context, method, sub string, body []byte
 	return last
 }
 
+// doJSON 发一个请求、解开回复。按限流头排队（见 ratelimit.go）：撞上带着重置时间的 429 等到重置再试（最多 rateRetries 次）；
+// 网络错误、5xx、没说等多久的 429 等 retryWait 再试一次。
 func (s *Service) doJSON(ctx context.Context, method, u string, body []byte, out any) error {
+	host := ""
+	if pu, err := url.Parse(u); err == nil {
+		host = pu.Host
+	}
 	var last error
-	for try := 0; try < 2; try++ {
-		if try > 0 { // 429、5xx 多半一会儿就好：等一下再试，别马上又撞上
-			select {
-			case <-ctx.Done():
-				return ctxErr(ctx)
-			case <-time.After(retryWait):
-			}
+	retried, rateWaits := false, 0
+	for {
+		if err := s.acquire(ctx, host); err != nil {
+			return err
 		}
-		code, b, err := s.roundTrip(ctx, method, u, body)
+		sentAt := s.now()
+		code, hdr, b, err := s.roundTrip(ctx, method, u, body)
+		wait := time.Duration(0)
+		if err == nil {
+			wait = s.observe(host, hdr, code, sentAt)
+		}
 		switch {
 		case err != nil:
 			if ctx.Err() != nil {
 				return ctxErr(ctx)
 			}
 			last = errorf(502, "连不上 Modrinth：%v", err)
-			continue
 		case code == http.StatusNotFound:
 			return errorf(404, "Modrinth 上没有这个（HTTP 404）")
+		case code == http.StatusTooManyRequests && wait > 0 && rateWaits < rateRetries:
+			rateWaits++ // 等到重置（acquire 里等）再试，不算一次「重试」
+			continue
 		case code == http.StatusTooManyRequests || code >= 500:
 			last = errorf(502, "Modrinth 暂时不可用（HTTP %d），稍后再试", code)
-			continue
 		case code != http.StatusOK:
 			return errorf(502, "Modrinth 返回了 HTTP %d", code)
+		default:
+			if err := json.Unmarshal(b, out); err != nil {
+				return errorf(502, "Modrinth 的回复看不懂：%v", err)
+			}
+			return nil
 		}
-		if err := json.Unmarshal(b, out); err != nil {
-			return errorf(502, "Modrinth 的回复看不懂：%v", err)
+		if retried {
+			return last
 		}
-		return nil
+		retried = true
+		select { // 5xx、网络错误多半一会儿就好：等一下再试，别马上又撞上
+		case <-ctx.Done():
+			return ctxErr(ctx)
+		case <-time.After(retryWait):
+		}
 	}
-	return last
 }
 
 // ctxErr 调用方的 ctx 结束了：取消（比如任务被停）原样返回，不算 Modrinth 的问题；
@@ -214,7 +232,7 @@ func validID(id string) bool {
 	})
 }
 
-func (s *Service) roundTrip(ctx context.Context, method, u string, body []byte) (int, []byte, error) {
+func (s *Service) roundTrip(ctx context.Context, method, u string, body []byte) (int, http.Header, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var rd io.Reader
@@ -223,7 +241,7 @@ func (s *Service) roundTrip(ctx context.Context, method, u string, body []byte) 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	req.Header.Set("User-Agent", dl.UA)
 	req.Header.Set("Accept", "application/json")
@@ -232,11 +250,11 @@ func (s *Service) roundTrip(ctx context.Context, method, u string, body []byte) 
 	}
 	resp, err := dl.Client.Do(req)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-	return resp.StatusCode, b, err
+	return resp.StatusCode, resp.Header, b, err
 }
 
 func jsonList(ss []string) string {
@@ -244,17 +262,39 @@ func jsonList(ss []string) string {
 	return string(b)
 }
 
-// projects 批量查项目（每次最多 100 个）。查不到的不在结果里。
+// projects 批量查项目（每次最多 100 个）。查不到的不在结果里。查到过的记几分钟（按 ID 和 slug，见 cache.go），只问没记着的。
 func (s *Service) projects(ctx context.Context, ids []string) (projectSet, error) {
 	var out projectSet
-	for len(ids) > 0 {
-		n := min(len(ids), 100)
+	var need []string
+	for _, id := range ids {
+		if !isFresh(ctx) {
+			if v, ok := s.cacheGet(projectKeyID(id)); ok {
+				out = append(out, v.(mrProject))
+				continue
+			}
+			if v, ok := s.cacheGet(projectKeySlug(id)); ok {
+				out = append(out, v.(mrProject))
+				continue
+			}
+		}
+		if !slices.Contains(need, id) {
+			need = append(need, id)
+		}
+	}
+	for len(need) > 0 {
+		n := min(len(need), 100)
 		var ps []mrProject
-		if err := s.getJSON(ctx, "/projects", url.Values{"ids": {jsonList(ids[:n])}}, &ps); err != nil {
+		if err := s.getJSON(ctx, "/projects", url.Values{"ids": {jsonList(need[:n])}}, &ps); err != nil {
 			return nil, err
 		}
+		for _, p := range ps {
+			s.cachePut(projectKeyID(p.ID), p)
+			if p.Slug != "" {
+				s.cachePut(projectKeySlug(p.Slug), p)
+			}
+		}
 		out = append(out, ps...)
-		ids = ids[n:]
+		need = need[n:]
 	}
 	return out, nil
 }
@@ -405,38 +445,115 @@ func (s *Service) keepHits(raw []Hit, q SearchQuery) []Hit {
 	return hits
 }
 
-// versions 一个项目在这些加载器（和 MC 版本）下的全部版本。
+// versions 一个项目在这些加载器（和 MC 版本）下的全部版本。记几分钟（见 cache.go）；几处同时问同一个项目时只发一个请求。
 func (s *Service) versions(ctx context.Context, project string, loaders []string, mc string) ([]mrVersion, error) {
 	if !validID(project) {
 		return nil, errorf(404, "项目 ID「%s」不对", project)
 	}
-	q := url.Values{"loaders": {jsonList(loaders)}}
-	if mc != "" {
-		q.Set("game_versions", jsonList([]string{mc}))
+	v, err := s.cached(ctx, versionsKey(project, loaders, mc), func() (any, error) {
+		q := url.Values{"loaders": {jsonList(loaders)}}
+		if mc != "" {
+			q.Set("game_versions", jsonList([]string{mc}))
+		}
+		var vs []mrVersion
+		err := s.getJSON(ctx, "/project/"+url.PathEscape(project)+"/version", q, &vs)
+		return vs, err
+	})
+	if err != nil {
+		return nil, err
 	}
-	var vs []mrVersion
-	err := s.getJSON(ctx, "/project/"+url.PathEscape(project)+"/version", q, &vs)
-	return vs, err
+	return slices.Clone(v.([]mrVersion)), nil
 }
 
-// version 查单个版本（依赖只写了版本 ID 时用）。
+// version 查单个版本（依赖只写了版本 ID 时用）。记几分钟。
 func (s *Service) version(ctx context.Context, id string) (mrVersion, error) {
-	var v mrVersion
 	if !validID(id) {
-		return v, errorf(404, "版本 ID「%s」不对", id)
+		return mrVersion{}, errorf(404, "版本 ID「%s」不对", id)
 	}
-	err := s.getJSON(ctx, "/version/"+url.PathEscape(id), nil, &v)
-	return v, err
+	v, err := s.cached(ctx, versionKey(id), func() (any, error) {
+		var v mrVersion
+		err := s.getJSON(ctx, "/version/"+url.PathEscape(id), nil, &v)
+		return v, err
+	})
+	if err != nil {
+		return mrVersion{}, err
+	}
+	return v.(mrVersion), nil
 }
 
-// versionFiles 按 SHA-1 查文件属于哪个版本（Modrinth 上没有的不在结果里）。
+// versionsBatch 一次查几个版本（/versions?ids=[…]，每次最多 100 个），查到的记进缓存，返回版本 ID → 版本。
+// 查不到的不在结果里；出错时返回错误，调用方退回一个一个查（version）。
+func (s *Service) versionsBatch(ctx context.Context, ids []string) (map[string]mrVersion, error) {
+	out := map[string]mrVersion{}
+	var need []string
+	for _, id := range ids {
+		if !validID(id) || slices.Contains(need, id) {
+			continue
+		}
+		if !isFresh(ctx) {
+			if v, ok := s.cacheGet(versionKey(id)); ok {
+				out[id] = v.(mrVersion)
+				continue
+			}
+		}
+		need = append(need, id)
+	}
+	for len(need) > 0 {
+		n := min(len(need), 100)
+		var vs []mrVersion
+		if err := s.getJSON(ctx, "/versions", url.Values{"ids": {jsonList(need[:n])}}, &vs); err != nil {
+			return out, err
+		}
+		for _, v := range vs {
+			if v.ID != "" {
+				s.cachePut(versionKey(v.ID), v)
+				out[v.ID] = v
+			}
+		}
+		need = need[n:]
+	}
+	return out, nil
+}
+
+// versionFiles 按 SHA-1 查文件属于哪个版本（Modrinth 上没有的不在结果里）。每次最多问 100 个；查过的（连查不到的）记几分钟。
 func (s *Service) versionFiles(ctx context.Context, sha1s []string) (map[string]mrVersion, error) {
 	out := map[string]mrVersion{}
-	if len(sha1s) == 0 {
-		return out, nil
+	var need []string
+	for _, h := range sha1s {
+		h = strings.ToLower(h)
+		if h == "" || slices.Contains(need, h) {
+			continue
+		}
+		if !isFresh(ctx) {
+			if v, ok := s.cacheGet(hashKey(h)); ok {
+				if hit := v.(hashHit); hit.ok {
+					out[h] = hit.v
+				}
+				continue
+			}
+		}
+		need = append(need, h)
 	}
-	err := s.postJSON(ctx, "/version_files", map[string]any{"hashes": sha1s, "algorithm": "sha1"}, &out)
-	return out, err
+	for len(need) > 0 {
+		n := min(len(need), 100)
+		part := map[string]mrVersion{}
+		if err := s.postJSON(ctx, "/version_files", map[string]any{"hashes": need[:n], "algorithm": "sha1"}, &part); err != nil {
+			return nil, err
+		}
+		got := map[string]mrVersion{}
+		for k, v := range part {
+			got[strings.ToLower(k)] = v
+		}
+		for _, h := range need[:n] {
+			v, ok := got[h]
+			s.cachePut(hashKey(h), hashHit{v: v, ok: ok})
+			if ok {
+				out[h] = v
+			}
+		}
+		need = need[n:]
+	}
+	return out, nil
 }
 
 // SHA1Match 按文件 SHA-1 在 Modrinth 查到的版本、下载文件与项目客户端/服务端兼容性信息。

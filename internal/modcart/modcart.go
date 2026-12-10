@@ -118,6 +118,28 @@ type Service struct {
 
 	installMu  sync.Mutex
 	installing map[string]bool
+
+	cache *mrCache  // Modrinth 查询结果的短时缓存（cache.go）
+	gate  *rateGate // 按 Modrinth 的限流头排队（ratelimit.go）
+	// now、sleepUntil 缓存过期和限流排队用的时钟：测试里换成假的，不真等
+	now        func() time.Time
+	sleepUntil func(ctx context.Context, until time.Time) error
+}
+
+// sleepCtx 等到 until；ctx 先结束时返回它的错误。
+func sleepCtx(ctx context.Context, until time.Time) error {
+	d := time.Until(until)
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 // 启动时 cart.json 读不出来（多半是杀毒、同步盘这类程序刚好占着）隔多久再读、再读几次（同 tunnel 包）。做成变量是为了测试能调小。
@@ -131,7 +153,7 @@ var (
 // cart.json 在却没读成时不当空清单（见 LoadError）：读成之前不写 cart.json、不清暂存的本地文件。
 func New(dir, endpoint string) *Service {
 	s := &Service{dir: dir, api: strings.TrimRight(endpoint, "/"), carts: map[string][]Item{}, locals: map[string][]LocalFile{},
-		installing: map[string]bool{}}
+		installing: map[string]bool{}, cache: newCache(), gate: newRateGate(), now: time.Now, sleepUntil: sleepCtx}
 	if s.api == "" {
 		s.api = ModrinthAPI
 	}

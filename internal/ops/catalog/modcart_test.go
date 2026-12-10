@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +32,9 @@ import (
 
 // brokenDownloads 假 Modrinth 上下载不了的文件名（测试下载失败用）。
 var brokenDownloads sync.Map
+
+// alphaVersionHits 假 Modrinth 收到几次「Alpha 有哪些版本」（看缓存、fresh 用）。
+var alphaVersionHits atomic.Int64
 
 // fakeModrinth 只有两个项目的假 Modrinth：Alpha（aaa）必装 Fabric API（fapi），都只有 fabric 1.20.1 的版本。
 func fakeModrinth(t *testing.T) *httptest.Server {
@@ -70,6 +74,7 @@ func fakeModrinth(t *testing.T) *httptest.Server {
 			}
 			reply(out)
 		case p == "/project/aaa/version":
+			alphaVersionHits.Add(1)
 			reply([]map[string]any{version("aaa", "alpha-1.0.jar", map[string]any{"project_id": "fapi", "dependency_type": "required"})})
 		case p == "/project/fapi/version":
 			reply([]map[string]any{version("fapi", "fabric-api-1.0.jar")})
@@ -186,6 +191,14 @@ func TestModCartReadOps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Modrinth 上查到的版本记几分钟：再查一遍不再问；fresh（人点了「检查前置」）重新问（#45）
+	hits := alphaVersionHits.Load()
+	if _, err := cartDo(t, reg, cartUI, "modcart.deps", map[string]any{"core": "fabric", "mc": "1.20.1"}); err != nil || alphaVersionHits.Load() != hits {
+		t.Errorf("再查一遍不该再问 Modrinth：%d → %d %v", hits, alphaVersionHits.Load(), err)
+	}
+	if _, err := cartDo(t, reg, cartUI, "modcart.deps", map[string]any{"core": "fabric", "mc": "1.20.1", "fresh": true}); err != nil || alphaVersionHits.Load() != hits+1 {
+		t.Errorf("fresh 要重新问：%d → %d %v", hits, alphaVersionHits.Load(), err)
+	}
 	files := m["files"].([]any)
 	if len(files) != 2 || len(m["missing"].([]any)) != 1 {
 		t.Fatalf("前置：%v", m)
@@ -241,6 +254,11 @@ func TestModCartInstall(t *testing.T) {
 	if _, err := cartDo(t, reg, cartUI, "modcart.add", map[string]any{"projectIds": []string{"aaa"}}); err != nil {
 		t.Fatal(err)
 	}
+	// 刚查过前置（版本记着了），真装的那一次也要重新问 Modrinth：装的是那一刻最新的版本（#45）
+	if _, err := cartDo(t, reg, cartUI, "modcart.deps", map[string]any{"inst": "模组服", "includeDraft": true}); err != nil {
+		t.Fatal(err)
+	}
+	hits := alphaVersionHits.Load()
 	m, err := cartDo(t, reg, cartUI, "modcart.install", map[string]any{"inst": "模组服", "includeDraft": true})
 	if err != nil {
 		t.Fatal(err)
@@ -248,6 +266,9 @@ func TestModCartInstall(t *testing.T) {
 	s := waitTask(t, mgr, m["taskId"].(string))
 	if s.Err != "" || s.Kind != "mods" || s.Result != "模组服" {
 		t.Fatalf("任务：%+v", s)
+	}
+	if alphaVersionHits.Load() != hits+1 {
+		t.Errorf("安装时要重新问版本：%d → %d", hits, alphaVersionHits.Load())
 	}
 	for _, fn := range []string{"alpha-1.0.jar", "fabric-api-1.0.jar"} {
 		if _, err := os.Stat(filepath.Join(dir, "mods", fn)); err != nil {
