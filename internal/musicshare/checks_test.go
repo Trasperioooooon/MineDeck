@@ -45,7 +45,7 @@ func TestSupportAndVersions(t *testing.T) {
 func TestDetectSVC(t *testing.T) {
 	e := newEnv(t)
 	mods := filepath.Join(e.dir, "mods")
-	if svc := e.s.detectSVC(e.dir); svc.Installed {
+	if svc := e.s.detectSVC(e.dir, mcsrc.CoreNeoForge); svc.Installed {
 		t.Fatal("没有 mods 目录时不该认出 SVC")
 	}
 	writeZip(t, filepath.Join(mods, "jei-1.21.1.jar"), map[string]string{"META-INF/neoforge.mods.toml": "[[mods]]\nmodId=\"jei\"\nversion=\"19.0\"\n"})
@@ -53,20 +53,20 @@ func TestDetectSVC(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(mods, "voicechat-old.jar.disabled"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if svc := e.s.detectSVC(e.dir); svc.Installed || !slices.Equal(svc.Disabled, []string{"voicechat-old.jar.disabled"}) {
+	if svc := e.s.detectSVC(e.dir, mcsrc.CoreNeoForge); svc.Installed || !slices.Equal(svc.Disabled, []string{"voicechat-old.jar.disabled"}) {
 		t.Fatalf("依赖里写着 voicechat 的不算；停用的另列：%+v", svc)
 	}
 	writeZip(t, filepath.Join(mods, "改过名的语音.jar"), map[string]string{
 		"META-INF/mods.toml":   "modLoader=\"javafml\"\n[[mods]]\n  modId = 'voicechat'\n  version = \"${file.jarVersion}\"\n",
 		"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\r\nImplementation-Version: 1.20.1-2.6.27\r\n",
 	})
-	svc := e.s.detectSVC(e.dir)
+	svc := e.s.detectSVC(e.dir, mcsrc.CoreNeoForge)
 	if !svc.Installed || svc.File != "改过名的语音.jar" || svc.Version != "1.20.1-2.6.27" || svc.Loader != "forge" {
 		t.Fatalf("Forge 版：%+v", svc)
 	}
 	os.Remove(filepath.Join(mods, "改过名的语音.jar"))
 	writeZip(t, filepath.Join(mods, "voicechat-fabric-1.21.1-2.6.27.jar"), map[string]string{"fabric.mod.json": `{"id":"voicechat","version":"1.21.1-2.6.27"}`})
-	if svc := e.s.detectSVC(e.dir); !svc.Installed || svc.Loader != "fabric" {
+	if svc := e.s.detectSVC(e.dir, mcsrc.CoreNeoForge); !svc.Installed || svc.Loader != "fabric" {
 		t.Fatalf("Fabric 版：%+v", svc)
 	}
 	if v, ok := tomlModVersion([]byte("[[mods]]\nmodId=\"a\"\nversion=\"1\"\n[[mods]]\nmodId=\"voicechat\"\nversion=\"2\"\n[[dependencies.voicechat]]\nversion=\"3\""), "voicechat"); !ok || v != "2" {

@@ -341,6 +341,28 @@
       slow: { idle: 47 },
       fail: { pre: [], err: "导入中断，已退回导入前的存档：rename MineDeck\\servers\\生存服 · 朋友\\world: Access is denied.", hint: "没有读写权限，请检查文件夹权限或关闭占用它的程序" },
       go: s => link("detail.html", { kind: s.detail, tab: "world", sub: "map" }) },
+
+    // 开启远程语音（12-09，#48）：首页、详情页点「启动」时问的对话框里点了「开启并启动」，或者联机页语音卡里点了以后，后端走的就是这个任务
+    // （instance.voice.setup，kind=voice）。对话框、语音卡自己画进度；人走开了（换页、刷新），从首页提示里点进来看到的是这一页。
+    // 三步（能用音乐共享、开关开着时多一步「安装音乐共享组件」）；再做一遍时做完的那几步跳过。不能取消（每一步都很快，平台上建隧道发出去了也收不回）。
+    // 例子是 Paper 那台（插件服：装进 plugins，配置在 plugins\voicechat）。失败停在新建隧道那一步（隧道数量到了账户上限）
+    voice: { label: "语音", from: "inst", srv: SRV.friend,
+      T: { title: "正在开启远程语音", sub: "正在安装 Simple Voice Chat、新建语音隧道并写入语音地址，不改动其他配置。", done: "远程语音已开启",
+        doneSub: "好友安装同版本的 Simple Voice Chat 后，即可在游戏内语音", fail: "远程语音未能开启",
+        failHint: "已完成的步骤会保留，下次开启时从未完成的那一步继续。", go: "完成，返回服务器" },
+      cover: "Simple Voice Chat", steps: ["安装 Simple Voice Chat", "新建语音隧道", "写入语音地址"], showDoneSub: true,
+      ops: () => [
+        { s: 0 }, { l: "查找 Modrinth 上 Paper 1.21.4 可用的 Simple Voice Chat（Bukkit 版）" },
+        { m: "run", f: .5 }, { m: "slow", f: .5 }, { p: "下载 voicechat-bukkit-2.6.25.jar", b: .9 * MB },
+        { l: "已安装 Simple Voice Chat 2.6.25：plugins\\voicechat-bukkit-2.6.25.jar" },
+        { s: 1 }, { m: "fail" }, { l: "语音端口：UDP 24454" }, { l: "已在 OpenFrp #2 香港-2 新建 UDP 隧道 survival_voice；跟随服务器启动：开（同游戏隧道）" },
+        { s: 2 }, { l: "已写入 voice_host=frp-hk.openfrp.net:31241（plugins\\voicechat\\voicechat-server.properties）" },
+        { l: "远程语音已开启 ✔ 下次启动服务器时生效" },
+      ],
+      slow: { idle: 47 },
+      fail: { pre: ["语音端口：UDP 24454"], err: "OpenFrp：隧道数量已达上限，无法新建隧道",
+        hint: "可在 OpenFrp 控制台删除不用的隧道后重试，或在「联机」页改用平台上已有的隧道" },
+      go: s => link("detail.html", { kind: s.detail, tab: "net" }) },
   };
   // 接管时文件夹里已经有一份不是官方的 log4j 配置（inst/install.go warnAdoptedCustomLog4j、log4j_migrate.go log4jXMLConflictParts 拼出来的原话）
   var LOG4J_TITLE = "log4shell 防护未生效：此 1.16.5 服务器未应用 Mojang 官方日志配置";

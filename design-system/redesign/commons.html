@@ -16,6 +16,8 @@ window.EXTRA_ICONS = {
 <script src="kit.js"></script>
 <script src="pixel16.js"></script>
 <link rel="stylesheet" href="kit.css">
+<script src="voice-ask.js"></script>
+<link rel="stylesheet" href="voice-ask.css">
 <style>
 /* 共用件对照页（11-26 第一稿，主会话派子代理照临时规范和首页、向导的做法画的，作者还没逐处看）：
    各页都会用到的弹窗、右上角的提示、下拉菜单、加载 / 空 / 错误三态、整页状态画在一页上。顶上一排分段切七块（也能用 ?part=confirm|form|ask|toast|menu|states|pages 直达），
@@ -54,7 +56,10 @@ window.EXTRA_ICONS = {
      · 删除服务器：输名字那一栏一直摆着（关着时淡着），程序是打开开关才出来；名字没对上时主键能点、点了拦下来晃一下，程序是键灰着点不动。
      · 没装上的文件：程序在一个都没选、或者选了「用本地文件代替」没给路径时，是在右上角出一条报错提示（「先给至少一个文件选处理方式」「… 选了「用本地文件代替」但没给路径」）；
        这里改成就地拦下（框标红、晃一下；一个都没选时上面那行换成那句话、列表晃一下），照 MASTER 第 11 节第 3 条「表单校验不用 toast」。
-   要后端补的：没有。这一页画的东西程序现在都有，只是换了排法、换了几处字。 */
+   要后端补的：没有。这一页画的东西程序现在都有，只是换了排法、换了几处字。
+   12-09 加第八块「开启远程语音」（#48，作者定点「启动」时问一次）：对话框是共用确认框（kit.js 的 .kit-md）加栏里几步，写在 voice-ask.js（首页、详情页也引它），
+   这里把四种样子摆在一起：问（Forge 1.20.1 能用音乐共享，多一个开关）、进行中、新建隧道失败、插件服已装 Simple Voice Chat（第一步跳过、没有音乐共享的开关）。
+   ▶ 真弹一次、从头走（失败那格照样在新建隧道那一步失败）。这一块要后端补：instance.voice.get / setup / ask.set，见后端那一阶段的汇报。 */
 :root { --elev-4: 0 28px 64px -16px rgb(var(--shadow-rgb) / .32), 0 8px 20px -4px rgb(var(--shadow-rgb) / .10); --scrim: rgb(var(--shadow-rgb) / .32); }
 [data-theme="dark"] { --elev-4: 0 32px 72px -16px rgb(0 0 0 / .72), 0 8px 24px -4px rgb(0 0 0 / .40); --scrim: rgb(0 0 0 / .56); }
 body { background: var(--bg); overflow: hidden; }
@@ -90,6 +95,7 @@ body { background: var(--bg); overflow: hidden; }
 .stage { position: absolute; top: 100px; left: 16px; right: 16px; bottom: 16px; border-radius: 26px; }
 .stage::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--scrim); opacity: 0; transition: opacity .22s cubic-bezier(.2, .7, .2, 1); }
 .stage.dim::before { opacity: 1; }
+.vslot .kit-md { box-shadow: var(--elev-4); } /* 「开启远程语音」那一块：托盘上的对话框（真弹出来时投影在 .kit-mask 里） */
 .stage > .in { position: relative; z-index: 1; height: 100%; display: flex; flex-direction: column; align-items: center; padding-top: 14px; box-sizing: border-box; }
 .rowx { display: flex; gap: 24px; align-items: flex-start; justify-content: center; }
 .rowx + .rowx { margin-top: 14px; }
@@ -959,6 +965,16 @@ function openPage(id) {
 /* ================= 七块的内容 ================= */
 const cap = (text, open, extra = "") => `<div class="cap"><span>${text}</span><span class="sp"></span>${extra}${open ? `<button class="ib" data-open="${open}" title="在窗口里弹出，看进出场"><i data-ic="play"></i></button>` : ""}</div>`;
 const cellM = (kind, text, extra = "") => `<div class="cell" data-cell="${kind}">${cap(text, kind, extra)}<div class="slot" data-slot="${kind}"></div></div>`;
+// 「开启远程语音」那一块（12-09，#48）：四格的数据和每格停在哪一步（voice-ask.js 的 html(o, phase, st)）
+const VA_PACK = { name: "机械动力整合包", loader: "Forge 1.20.1", svcVer: "", plat: "openfrp", where: "OpenFrp · #8 镇江多线", music: true };
+const VA = {
+  ask: { o: VA_PACK, phase: "ask", st: {} },
+  busy: { o: VA_PACK, phase: "busy", st: { svc: "ok", tunnel: "run" } },
+  fail: { o: { ...VA_PACK, svcVer: "2.6.27", fail: "tunnel" }, phase: "fail", st: { svc: "ok", tunnel: "bad" } }, // 第一步刚装好（版本是装上的那份）
+  plug: { o: { name: "生存服 · 朋友", loader: "Paper 1.21.4", plugin: true, svcVer: "2.6.25", plat: "openfrp", where: "OpenFrp · #2 香港-2", music: false }, phase: "ask", st: {} },
+};
+const vaCell = (k, text) => `<div class="cell">${cap(text, "", `<button class="ib" data-vopen="${k}" title="在窗口里弹出，从头走一遍"><i data-ic="play"></i></button>`)}`
+  + `<div class="vslot">${VOICE_ASK.html(VA[k].o, VA[k].phase, VA[k].st)}</div></div>`;
 const PARTS = [
   { id: "confirm", t: "确认框", dim: true, html: () => `<div class="rowx">${cellM("normal", "普通 · 装上前置（默认聚焦主键）")}${cellM("backup", "危险 · 删除备份（默认聚焦取消）")}${cellM("leftover", "危险 · 删除没建完的文件夹")}</div>`
       + `<div class="rowx">${cellM("delete", "删除服务器 · 自己建的（开关默认关）")}${cellM("delete-adopted", "删除服务器 · 接管来的（开关打开、名字没输完）")}</div>` },
@@ -984,6 +1000,8 @@ const PARTS = [
       + `<div class="ra">${btn(`<i data-ic="copy"></i>`, "c", 'data-act="copy2" title="复制报错信息"')}</div></div></div></div>`
       + `<div class="pnl"><div class="col"><div class="state"><span class="si bad"><i data-ic="warn"></i></span><div class="st1">无法读取这台服务器的地图信息</div>`
       + `<div class="ra">${btn(`<i data-ic="refresh"></i>重试`, "auto", 'data-act="retry"')}${btn(`<i data-ic="copy"></i>`, "c", 'data-act="copy2" title="复制报错信息"')}</div></div></div></div></div></div>` },
+  { id: "voice", t: "开启远程语音", dim: true, html: () => `<div class="rowx">${vaCell("ask", "问 · 点「启动」时（能用音乐共享的核心多一个开关）")}${vaCell("fail", "新建隧道失败 · 装好的留着，可仅启动服务器")}</div>`
+      + `<div class="rowx">${vaCell("busy", "进行中 · 关不掉，两颗键灰着")}${vaCell("plug", "插件服、已装 Simple Voice Chat（第一步跳过）")}</div>` },
   { id: "pages", t: "整页状态", html: () => `<div class="thumbs">${Object.entries(PAGES).map(([id, p]) => `<div class="thc"><div class="cap" style="height:22px"><span>${p.t}</span><span class="sp"></span><span style="color:var(--faint)">点开看原大</span></div><div class="th${p.phone ? " phone" : ""}" data-page="${id}"></div></div>`).join("")}</div>` },
 ];
 // 列表行的骨架（程序 skeletonRows 约 1532 行），行高照向导的版本列表 36；加载完换成版本行
@@ -1042,6 +1060,8 @@ $("#parts").insertAdjacentHTML("beforeend", PARTS.map(p => `<span data-v="${p.id
 $("#parts").addEventListener("click", e => { const s = e.target.closest("span"); if (s) showPart(s.dataset.v); });
 // 舞台里的点击：▶ 真弹、小字右边的草图开关、提示的按钮、三态的重新加载、整页状态的缩略图
 $("#stage").addEventListener("click", e => {
+  const vo = e.target.closest("[data-vopen]");
+  if (vo) { const v = VA[vo.dataset.vopen], o = { ...v.o, svcVer: vo.dataset.vopen === "plug" ? v.o.svcVer : "" }; VOICE_ASK.open(o); return; }
   const op = e.target.closest("[data-open]");
   if (op) { const slot = $(`[data-slot="${op.dataset.open}"] .md`); return openLayer(op.dataset.open, slot ? JSON.parse(JSON.stringify(slot._st, (k, v) => k === "items" || k === "skipped" ? undefined : v)) : undefined); }
   const sg = e.target.closest(".cap .seg span");

@@ -110,6 +110,16 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 
 还可能有 `netSwitch: {host, from?, ago}`：当前这一步里刚换过线路（下载中原线路连续 15 秒低于 100 KB/秒或没有新数据，别的候选地址测出来快一倍以上），`host` 是换到的下载站、`from` 是原来的（都只到主机名），`ago` 是几秒前换的。换过以后留 10 秒，下载又有了进度也不清掉（和 `net` 不一样）；换了步骤或任务结束就不再有。任务页照「慢」那一行写「已切换至 host（原线路速度过慢）」；同时有 `net` 时看 `ago` 哪个更近。任务日志里另有一行「从 A 下载 X 速度过慢（约 N KB/秒），已切换至 B」。Forge / NeoForge 安装那一步，MineDeck 先按安装器清单预下依赖库，进度标签是「下载依赖库（n/N）」，字节按清单里写的大小算。
 
+### 随 MineDeck 启动（#47，2026-12-09）
+
+- 服务器策略多一项 `autoStart`（布尔，默认 false）：`GET/PUT /api/instances/{name}/policies` 读写它，同 `crashRestart` 一样给了才改、不给不动（操作 `instance.policies.set`，权限也同它：局域网会话能改，AI 助手、MCP 提出、人确认，预览里一行「随 MineDeck 启动：关 → 开」）。`GET /api/instances` 每项开着时带 `autoStart: true`（没开时没有这一项）。
+- 打开时，另一台也开着这一项、朋友连的端口（`connectPort`）又相同的，整次不改、回 400：「「生存服」也随 MineDeck 启动，且端口同为 25565，两台无法同时运行」。端口认不出来的（代理端还没生成配置）不算；已经开着的不再查，关掉不查。
+- MineDeck 每次启动（开机自动启动、手动打开、更新以后重开都算）网页服务起来以后，后台先等 10 秒、再最多等 60 秒网络（有一个不是回环、不是自动分配地址的网卡地址就算好了，等不到照样开），把开了这一项、正停着的服务器依次启动：游戏服、混合服在前，代理端在后，同类按名字；一台最多等 90 秒离开「启动中」再开下一台，超时不算失败。没同意用户协议（还没落盘）时不开；程序正在退出时不再往下开。
+- 每台只试一次。没开成的——启动报错（端口被占、找不到 Java、正在换地图……），或进程起来了、在启动完成前就退出了（「启动过程中服务器进程已退出（详见控制台）」）——记成 `lastStartError`，同手动启动没起来一样留在 `.minedeck/start-fail.json` 里。开着崩溃自动重启的，进程退出以后崩溃自动重启照它自己的规矩再试，这里不另外重试。
+- 每台试过的记一条操作记录：操作 `instance.start`，来源 `schedule`，操作者「随 MineDeck 启动」，没成的带原因。没成的另发 Webhook 事件 `instance.startfail`：`{"instance": "生存服", "error": "…", "auto": true}`（目前只有随 MineDeck 启动没成时发，手动启动没成的不发）。窗口版有没成的弹一次托盘气泡（标题「有服务器未能自动启动」，正文「「生存服」「创造服」未能随 MineDeck 启动，点击查看原因。」，多于三台写前三台加「等 N 台服务器」），点气泡打开窗口；托盘图标没登记上时只写程序日志。
+- 「复制一份再接管」出来的服务器不带这一项（原来那台还在列表里时两台会抢端口）；交接包本来就不带策略。
+- 全局的 `PUT /api/config` `autoStart`（开机自动启动 MineDeck）只启动 MineDeck 本身、不启动服务器，并改成**仅本机**：局域网会话带着这个键整次回 403「开机自动启动仅支持在本机修改」，注册表不碰，同一次里的别的键也不改；不带它的照旧能改别的。
+
 ### 穿透
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -220,6 +230,22 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 - **自动做的事**：开服前（手动、定时重启、崩溃重启都算）补好桥接模组的配置；语音隧道拿到公网地址时（`tunnel.up`）和开服前，把地址写进 voice_host——只在 voice_host 为空、或者还是 MineDeck 上次写的值时写，用户自己填的不覆盖。服务器停止、音乐软件退出、连不上桥接模组、退出 MineDeck 时广播自己停下，并记一条操作记录：`op` 为 `music.stop`，`src` 为 `schedule`，`actor` 为「自动停止」，`args` 里有 `reason`；出错停下的记为失败。
 - **存放**：整机录音的确认、播放设备、每个实例的音量和上次的选择存在 `<程序目录>/data/music/settings.json`；排除名单、端口和令牌在实例的 `config/minedeck/voicebridge.properties`。
 - **隧道的新字段**（`/api/tunnels`）：`purpose` 为 `game`（游戏，默认，老数据没有这一项也按游戏算）或 `voice`（SVC 的 UDP 隧道，公网地址会写进绑定实例的 voice_host）；自定义 frps 的 `proto` 为 `tcp`（默认）或 `udp`，樱花和 OpenFrp 的协议在服务商后台定，传了也会清掉。Webhook 和事件流里的 `tunnel.up` 多了隧道编号 `id`。
+
+### 远程语音（#48，2026-12-09）
+
+点「启动」时问一次「开启远程语音」、联机页的语音卡一键开启，共用下面三个接口（界面还没做，见草图 `design-system/redesign/voice-ask.js`）。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/instances/{name}/voice` | 操作 `instance.voice.get`，读操作（局域网、AI 都能看），不联网。字段：<br>• `capable`、`why`：这种核心装不装得了 Simple Voice Chat（SVC）、为什么。能装的是 Forge、NeoForge、Mohist（不看版本，Modrinth 上那个版本有没有，装的时候才知道）、Fabric、Paper、Purpur、Leaves、Folia；原版、代理端、Banner、其他不能。<br>• `loader`：在 Modrinth 上按哪个加载器找（`neoforge`、`forge`、`fabric`、`paper`、`purpur`、`folia`）；`mc`。<br>• `svc`：`{installed, file?, version?, loader?, disabled?, place}`，`place` 是 `mods` 或 `plugins`（Paper 系装的是 Bukkit 插件版，`loader` 为 `bukkit`）。<br>• `config`：SVC 的服务端配置 `{found, port, voiceHost, path}`，`path` 在 Paper 系上是 `plugins/voicechat/voicechat-server.properties`，别的是 `config/voicechat/voicechat-server.properties`。<br>• `port`：语音的本地 UDP 端口，`portFrom` 为 `config`（取自配置，`-1` 已换成服务器端口）或 `default`（还没有配置，按默认的 24454；开启时可能另挑一个）。<br>• `remote`：语音隧道和 voice_host 的状态，同 `GET .../music` 的 `remote`。<br>• `game`（可选）：绑定的游戏隧道 `{id, name, provider, nodeId?, nodeName?, autoStart, running, remotePort?, globalFrps?}`，运行中的优先。<br>• `ask`：点「启动」时问过没有，`""`、`no`（选了「不需要」）、`yes`（开启过）。<br>• `music`：能不能用音乐共享（对话框里出「同时安装音乐共享组件」）；`bridge`：已经装着桥接模组。<br>• `block`（可选）：现在开不了的原因，界面照它灰掉按钮：装不了 SVC 时同 `why`；不在本机时「开启远程语音仅支持在运行 MineDeck 的电脑上操作」；隧道配置没读出来；还没有语音隧道时再看——没有游戏隧道「先为这台服务器开启游戏隧道，再开启远程语音」、平台账户没连「请先在「设置 → 内网穿透」连接 OpenFrp 账户」（樱花穿透同）、平台隧道没记下节点、自建 frps 用的是单独填写的服务端（只支持全局设置里的那个）、全局自建 frps 没填。<br>• `askNow`：点「启动」时该不该问，`block` 为空、有游戏隧道、还没有语音隧道、`ask` 为空时为 true。<br>• `local`：看的人在不在这台电脑前 |
+| POST | `/api/instances/{name}/voice/setup` | 操作 `instance.voice.setup`，**仅人工、仅本机**（要建平台隧道、占账户的隧道名额，同 `tunnel.move`），记操作记录。请求体可省，`{bridge?}`：`true` 时最后再装音乐共享的桥接模组（`music` 为 false 的服务器回 400「这台服务器用不了音乐共享组件」）。先同步查一遍 `block` 里那几条，开不了时回 400（账户没连、全局 frps 没填是 409，隧道配置没读出来是 503）；同一台服务器正在迁移隧道或开启远程语音时 409。能开时返回 `{taskId}`，后台任务 `kind: "voice"`、`inst` 是这台服务器，不能取消，步骤：<br>1. 「安装 Simple Voice Chat」：已经装着的跳过；没装的从 Modrinth 装（同 `POST .../music/svc`）。<br>2. 「新建语音隧道」：已经有绑定到它的语音隧道就不再建。没有时先定语音端口：SVC 的配置已经有了就用里面的；还没有、装着的 SVC 认得预写的配置时，从 24454 起挑一个别的服务器的 SVC、联机端口、桥接模组、MineDeck 网页端口都没用、UDP 也绑得上的，连同空的 `voice_host` 预先写进配置（只写 `port`、`voice_host` 两行，SVC 第一次启动时补上其余各项）；不能预写时按 24454。再建隧道：OpenFrp、樱花建在游戏隧道的节点上（`account.tunnel.create`，`purpose: voice`，节点不支持 UDP 时报「这个节点不支持 UDP，建不了语音隧道」），游戏隧道跟随服务器启动时把它也设成跟随；自建 frps 建一条 UDP 隧道，公网端口号和游戏隧道一样，名字是游戏隧道的名字加 `-voice`，跟随同游戏隧道，`publicAddr` 按全局 frps 地址加公网端口先填上。不跟随、或者服务器开着时，当场启动它。<br>3. 「写入语音地址」：同开服前那一道，把语音隧道的公网地址写进 voice_host（服务器停着时跟随启动的隧道也算），只在 voice_host 空着、或者还是 MineDeck 上次写的值时写；SVC 的配置还没生成（又不能预写）时留到第一次开服、隧道连上以后写，那次要再重启一次。<br>4. 「安装音乐共享组件」（`bridge` 为 true 时才有）：已经装着的跳过。<br>做完记下 `ask: "yes"`，任务结果是「远程语音已开启」，服务器开着时加「：服务器正在运行，重启后生效」。某一步失败时任务失败、那一步标 `error`、前面的标 `done`，没有记 `ask`；再调一次从没做完的那一步接着做。平台上建好了、本机没存进来时同 `account.tunnel.create`，报错里带平台的那句 |
+| PUT | `/api/instances/{name}/voice/ask` | 操作 `instance.voice.ask.set`，仅人工（局域网会话能记），不记操作记录：`{ask}`，`no` 表示选了「不需要」，以后点「启动」不再问；空串清掉，下次再问。别的值回 400。存在 `<程序目录>/data/music/settings.json` 每台服务器那一项的 `voiceAsk` |
+
+同一次（#48）改的现有行为：
+
+- 装 SVC（`POST .../music/svc`、开启远程语音的第一步）不再要求能用音乐共享：按上面的核心找加载器，Paper 系装进 `plugins`，认 jar 里的 `plugin.yml`（`name: voicechat`）；NeoForge 1.20.5 以前 Modrinth 给的是 Forge 版（`META-INF/mods.toml`），也认。原版这类装不了的核心报 400「原版服务器装不了模组和插件，用不了 Simple Voice Chat」。
+- voice_host 的配置路径按核心选：Paper 系是 `plugins/voicechat/voicechat-server.properties`（以前一律写 `config/voicechat/`，Paper 系上从来没自动写成过）。开服前写 voice_host 那一道对上面所有装得了 SVC 的核心都做（以前只对 NeoForge、Forge、Mohist 做）；桥接模组的配置照旧只对这三种写。
+- 预写配置的依据（2026-12-09 核对，没有跑服务端）：SVC 2.6.27 的 Forge、Fabric、Bukkit 三种 jar 都打包着它自己的配置库 configbuilder 2.1.0，2.4.10 的 Bukkit 版打包着 1.1.2；两版里每一项都是文件里有这个键就用文件里的值、没有才补默认值，再整份存回去（反编译的字节码和这个库公开源码 2.1.0 标签一致）。所以只在 jar 里带着 `de/maxhenkel/voicechat/configbuilder/` 时预写。Fabric 的配置在服务端工作目录的 `config/voicechat/` 下，Bukkit 版在插件数据文件夹 `plugins/voicechat/` 下（`Voicechat.class` 用 `getDataFolder()`，`plugin.yml` 里 `name: voicechat`）。
 
 ### 自选模组和待装清单
 

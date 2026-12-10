@@ -29,7 +29,7 @@ func TestMusicRoutes(t *testing.T) {
 		{"PUT", ip + "/music/settings", `{"volume":80,"exclude":"房主"}`, 200, "", nil},
 		{"PUT", ip + "/music/settings", `{"exclude":"a=b"}`, 400, "", nil},
 		{"POST", ip + "/music/install", `{}`, 400, "只支持 NeoForge、Forge 服", nil},
-		{"POST", ip + "/music/svc", "", 400, "只支持 NeoForge、Forge 服", nil},
+		{"POST", ip + "/music/svc", "", 400, "原版服务器装不了模组和插件", nil}, // #48 起 SVC 按核心判断（Fabric、Paper 系也能装）
 		{"PUT", ip + "/music/voicehost", `{"value":"frp-abc.example.com:34567"}`, 400, "先开一次服", nil},
 		{"GET", "/api/music/sources", "", 403, "只能在这台电脑上开始", []reqOpt{fromLAN}},
 		{"GET", "/api/music/sources", "", 200, "", nil},

@@ -128,6 +128,9 @@ type configPatch struct {
 // pickFolder 弹选择文件夹的对话框；测试里换成不弹窗的。
 var pickFolder = hostdlg.PickFolder
 
+// setAutoStart 写或删开机自启的注册表项；测试里换成不碰注册表的。
+var setAutoStart = autostart.Set
+
 // pickDirTitle 选择文件夹对话框的标题：界面传来的（去掉首尾空白和控制字符，最多 maxPickDirTitle 个字），没传或是空的用「选择文件夹」。
 func pickDirTitle(s string) string {
 	s = strings.TrimSpace(strings.Map(func(r rune) rune {
@@ -212,7 +215,7 @@ func (c *cat) appOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "app.config.set", Title: "修改全局设置", Level: ops.HumanOnly,
-		Desc: "只更新传了的键。存放目录、备份目录只能在本机改。",
+		Desc: "只更新传了的键。存放目录、备份目录、开机自动启动只能在本机改。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"source":             ops.String("下载源：auto（下载前先测各线路的速度，从快的开始）、mirror（只用国内镜像）、official（只用官方源）"),
 			"modSource":          ops.String("模组与插件下载线路：auto（下载前先测各线路的速度，从快的开始）、mirror（只用 MCIM 镜像）、official（只用 Modrinth 官方）").OneOf("", "auto", "mirror", "official"),
@@ -230,7 +233,7 @@ func (c *cat) appOps() {
 			"tosVersion":         ops.Integer("已同意的协议版本号"),
 			"defenderAsk":        ops.String("首次引导里「加入 Windows 安全中心排除项」那一页：pending（还没走，新用户同意协议时写）、done（走过了）；仅本机").OneOf(app.DefenderAskPending, app.DefenderAskDone),
 			"minimizeToTray":     ops.Boolean("关窗时最小化到托盘"),
-			"autoStart":          ops.Boolean("开机自动启动"),
+			"autoStart":          ops.Boolean("开机自动启动 MineDeck（只启动 MineDeck 本身，不启动服务器；仅本机）"),
 			"listenLan":          ops.Boolean("允许局域网访问（要先设访问密码，重启生效）"),
 			"lanPassword":        ops.String("局域网访问密码（只写不读）"),
 			"chromeColor":        ops.String("界面标题栏底色 #rrggbb；空串清除"),
@@ -257,6 +260,11 @@ func (c *cat) appOps() {
 			}
 			if (body.TosAccepted != nil || body.TosVersion != nil || body.Onboarded != nil || body.DefenderAsk != nil) && !caller.Local {
 				return nil, ops.Errorf(403, "协议与首次使用设置仅支持在本机修改")
+			}
+			// 开机自动启动写的是这台电脑当前用户的启动项（注册表）：同存放目录，局域网带着这个键整次拒绝（作者 2026-12-09 定，#47）。
+			// 新界面在局域网里本来就灰着这个开关；手机用的旧界面拨了会收到这句报错、开关拨回去
+			if body.AutoStart != nil && !caller.Local {
+				return nil, ops.Errorf(403, "开机自动启动仅支持在本机修改")
 			}
 			if body.FrpsTokenClear != nil && *body.FrpsTokenClear && body.FrpsToken != nil && strings.TrimSpace(*body.FrpsToken) != "" {
 				return nil, ops.Errorf(400, "要清除认证令牌，就不要同时填新的认证令牌")
@@ -434,7 +442,7 @@ func (c *cat) appOps() {
 			// 开机自启是注册表副作用（不落 config.json）：放在所有校验与配置保存成功之后再执行，
 			// 避免上面任一校验失败提前 return 时已经改动了注册表（否则会「报错却已悄悄改了自启」）
 			if body.AutoStart != nil {
-				if err := autostart.Set(*body.AutoStart); err != nil {
+				if err := setAutoStart(*body.AutoStart); err != nil {
 					return nil, ops.Errorf(500, "设置开机自启失败: %w", err)
 				}
 			}

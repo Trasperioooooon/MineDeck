@@ -830,3 +830,16 @@ func readPipeLines(r io.Reader, fn func([]byte)) {
 		}
 	}
 }
+
+// noteStartFailure 记下「上次没能启动」（没经过 startFailed 的：正在换地图这类，随 MineDeck 启动时进程在启动完成前退出）。
+// 已经记着原因（startFailed 刚记的）、或者服务器已经不是停着的（有人又开起来了），都不动。
+func (i *Instance) noteStartFailure(msg string) {
+	i.procMu.Lock()
+	defer i.procMu.Unlock()
+	if i.startErr != "" || (i.state != "" && i.state != "stopped") {
+		return
+	}
+	i.startErr, i.startBusy = msg, nil
+	saveStartFail(i.Dir, msg, nil)
+	i.Console.Append("[MineDeck] 无法启动：" + msg)
+}
