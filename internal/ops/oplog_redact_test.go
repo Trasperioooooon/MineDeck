@@ -47,6 +47,34 @@ func TestRedactPairAndSiblingFields(t *testing.T) {
 	}
 }
 
+// 代理端转发密钥不进操作记录：forwarding.secret 整份遮住；velocity.toml 只遮 forwarding-secret 那一项，监听地址还在。
+func TestRedactProxyForwardingSecret(t *testing.T) {
+	for _, path := range []string{
+		"velocity.toml", "./velocity.toml", "forwarding.secret", "./forwarding.secret",
+		`plugins\..\forwarding.secret`, "forwarding.secret/", "plugins/../forwarding.secret", "config.yml",
+	} {
+		got := redactArgs(map[string]any{
+			"path": path, "mode": "replace", "lines": "+1 −1 行",
+			"content": "bind = \"0.0.0.0:25580\"\nforwarding-secret = \"new-inline-secret\"\n",
+			"edits":   []any{map[string]any{"find": "old-forwarding-secret", "replace": "brand-new-forwarding-secret"}},
+		})
+		raw, _ := json.Marshal(got)
+		for _, secret := range []string{"new-inline-secret", "old-forwarding-secret", "brand-new-forwarding-secret", "25580", "content", "edits"} {
+			if strings.Contains(string(raw), secret) {
+				t.Errorf("%s 的记录不该留下 %s：%s", path, secret, raw)
+			}
+		}
+		if !strings.Contains(string(raw), "行") {
+			t.Errorf("%s 应留下行数变化：%s", path, raw)
+		}
+	}
+	plain := redactArgs(map[string]any{"path": "config/motd.toml", "content": "motd = hello"})
+	raw, _ := json.Marshal(plain)
+	if !strings.Contains(string(raw), "motd = hello") {
+		t.Fatalf("普通配置的正文应留着：%s", raw)
+	}
+}
+
 // 操作参数最外层的 key 是 AI 设置的 API Key 这类真密钥：多传一个 value，也不能被当成键值对的键名原样记下
 // （Codex 复审 8de04b2 时指出，main 原有）。清除用的空串照旧留着；pairs 里的键名照旧留着。
 func TestOpLogTopLevelKeyAlwaysMasked(t *testing.T) {

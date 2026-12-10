@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// forwardingSecretLine 代理端主配置里的转发密钥。整行的值记进操作记录时换成 ***，其余配置原样留着。
+var forwardingSecretLine = regexp.MustCompile(`(?i)(forwarding[-_]secret\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)`)
+
 // Record 操作记录的一行（设计文档 §3.4）。
 type Record struct {
 	T          string          `json:"t"` // RFC 3339，本地时区
@@ -187,6 +190,45 @@ func splitArgs(a Args) (inst string, rest json.RawMessage) {
 	return inst, json.RawMessage(encode(redactArgs(obj)))
 }
 
+// CleanConfigRel 配置路径的规范形，和 instance.config.write 认路径用的是同一套：
+// 反斜杠换成斜杠，去掉 . 和 ..，去掉末尾斜杠。空、绝对路径、盘符、跳出上级的返回空串和 false。
+// ./forwarding.secret、plugins/../forwarding.secret、forwarding.secret/ 都收成 forwarding.secret。
+func CleanConfigRel(p string) (string, bool) {
+	p = strings.TrimSpace(strings.ReplaceAll(p, `\`, "/"))
+	if p == "" || strings.Contains(p, ":") || strings.HasPrefix(p, "/") || filepath.IsAbs(filepath.FromSlash(p)) {
+		return "", false
+	}
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(p)))
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", false
+	}
+	return clean, true
+}
+
+// SecretConfigFile 规范路径是不是整份都是转发密钥或令牌的文件（不是 velocity.toml / config.yml 这种普通配置）。
+// 文件名是 forwarding.secret、forwarding-secret、forwarding_secret，或以 .secret 结尾。
+func SecretConfigFile(clean string) bool {
+	if clean == "" {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(clean))
+	switch base {
+	case "forwarding.secret", "forwarding-secret", "forwarding_secret":
+		return true
+	}
+	return strings.HasSuffix(base, ".secret")
+}
+
+// RedactForwardingSecretText 把文本里 forwarding-secret / forwarding_secret 的值换成 "***"。其余行不动。
+func RedactForwardingSecretText(s string) string {
+	return forwardingSecretLine.ReplaceAllString(s, `${1}"***"`)
+}
+
+// ProxyMainLogPath 规范路径是不是写操作记录时不能留正文的代理端主配置或密钥文件。
+func ProxyMainLogPath(clean string) bool {
+	return clean == "velocity.toml" || clean == "config.yml" || SecretConfigFile(clean)
+}
+
 // redactArgs 操作参数的最外层：和 redact 一样，只是最外层的 key 一律遮住，不当键值对的键名留着。
 // 没有哪个操作的参数本身就是一组 {"key","value"}（server.properties 的键值对都放在 pairs 数组里），最外层的 key
 // 是 AI 设置的 API Key 这类真密钥；以前多传一个 value，它就被当成键名原样记下了（2026-11-14 Codex 复审时指出，main 原有）。
@@ -194,6 +236,13 @@ func redactArgs(obj map[string]any) map[string]any {
 	out := redact(obj).(map[string]any)
 	if v, ok := obj["key"]; ok {
 		out["key"] = mask(v)
+	}
+	// 代理端主配置和整份密钥文件：先收成和写入同一套的规范形。正文、逐处替换的原文和替换文都不进记录。
+	// 行数变化由写入那边算好放在 lines 里（PrepareLog），这里只负责拿掉正文。
+	rawPath, _ := obj["path"].(string)
+	if cleanPath, pathOK := CleanConfigRel(rawPath); pathOK && ProxyMainLogPath(cleanPath) {
+		delete(out, "content")
+		delete(out, "edits")
 	}
 	return out
 }

@@ -81,6 +81,8 @@ window.EXTRA_ICONS = {
 <link rel="stylesheet" href="detail-settings.css">
 <script src="detail-settings-raw.js"></script>
 <link rel="stylesheet" href="detail-settings-raw.css">
+<script src="detail-settings-proxy.js"></script>
+<link rel="stylesheet" href="detail-settings-proxy.css">
 <script src="detail-ext.js"></script>
 <link rel="stylesheet" href="detail-ext.css">
 <style>
@@ -470,7 +472,7 @@ function tabsOf(s) {
   if (!s.proxy) t.push({ id: "world", label: "世界与备份", ic: "map", subs: [["backups", "备份"], ["map", "换地图"]] });
   if (s.core !== "vanilla") t.push({ id: "addons", label: hybrid ? "插件和模组" : plug ? "插件" : "模组", ic: plug ? "plug" : "package" });
   t.push({ id: "tasks", label: "定时任务", ic: "clock" });
-  t.push({ id: "settings", label: "设置", ic: "gear", subs: s.proxy ? [["jvm", "启动与内存"]] : [["common", "常用"], ["jvm", "启动与内存"], ["raw", "全部配置"]] });
+  t.push({ id: "settings", label: "设置", ic: "gear", subs: s.proxy ? [["jvm", "启动与内存"], ["proxy", "代理配置"]] : [["common", "常用"], ["jvm", "启动与内存"], ["raw", "全部配置"]] });
   const ext = [];
   if (!s.proxy) ext.push(["gameai", "游戏内 AI"]);
   if (["forge", "neoforge"].includes(s.core)) ext.push(["companion", "AI 伙伴"]);

@@ -92,6 +92,8 @@ type Op struct {
 	// 没有 Preview 的写操作，提案只带标题，没有前置条件可查。
 	Preview func(ctx context.Context, c Caller, a Args) (*Plan, error)
 	Run     func(ctx context.Context, c Caller, a Args) (any, error)
+	// PrepareLog 写操作记录前改参数。nil 表示用调用时的参数（仍会走脱敏）。
+	PrepareLog func(args Args, res any, err error) Args
 }
 
 // ToolName 给 AI 用的工具名：点换成下划线（两家的工具名都只允许字母、数字、下划线和横线）。
@@ -422,7 +424,11 @@ func (r *Registry) exec(ctx context.Context, c Caller, op *Op, args Args, propos
 	start := time.Now()
 	res, err := op.Run(ctx, c, args)
 	if op.Level != Read && !op.NoLog {
-		r.record(c, op.Name, args, "", proposal, approvedBy, err, time.Since(start))
+		logArgs := args
+		if op.PrepareLog != nil {
+			logArgs = op.PrepareLog(args, res, err)
+		}
+		r.record(c, op.Name, logArgs, "", proposal, approvedBy, err, time.Since(start))
 	}
 	return res, err
 }

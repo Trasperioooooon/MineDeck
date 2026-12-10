@@ -66,7 +66,7 @@ export function tabsOf(inst) {
     label: "设置",
     ic: "gear",
     subs: proxy
-      ? [["jvm", "启动与内存"]]
+      ? [["jvm", "启动与内存"], ["proxy", "代理配置"]]
       : [["common", "常用"], ["jvm", "启动与内存"], ["raw", "全部配置"]],
   });
   const ext = [];
@@ -112,6 +112,7 @@ const TAB_LOADERS = {
   tasks: () => import("./tasks.js"),
   "settings/common": () => import("./settings-common.js"),
   "settings/jvm": () => import("./settings-jvm.js"),
+  "settings/proxy": () => import("./settings-proxy.js"),
   "settings/raw": () => import("./settings-raw.js"),
   "ext/gameai": () => import("./ext-gameai.js"),
   "ext/companion": () => import("./ext-companion.js"),

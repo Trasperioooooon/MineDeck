@@ -196,6 +196,8 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 		filepath.Join(homeDir, "AppData", "Roaming", "FileZilla", "sitemanager.xml"),
 		filepath.Join(homeDir, "AppData", "Roaming", "FileZilla", "recentservers.xml"),
 		filepath.Join(homeDir, "Tools", "WinSCP", "WinSCP.ini"),
+		filepath.Join(baseDir, "servers", "vel", ".minedeck", "config-backups", "forwarding.secret~20260101"),
+		filepath.Join(baseDir, "servers", "vel", ".minedeck", "config-backups", "velocity.toml~20260101"),
 	}
 	for _, sc := range secretCases {
 		if !f.as.isSecretPath(sc) {

@@ -248,6 +248,8 @@ function newState(ui) {
   state.adoptTask = null;
   state.adoptScan = state.lastAdopt = state.lastJava = state.lastDelete = null; // 接管、换 Java、删除：见 /__mock/state 的说明
   state.lastTunnelPut = null; // 上一次修改隧道（PUT /api/tunnels/{id}）的请求体，见 /__mock/state 的说明
+  state.proxyCfg = null; // 代理配置编辑器读到的文本（实例名 → 相对路径 → 内容）；null 时按核心给一份默认
+  state.lastProxyCfg = null; // 上一次 PUT /api/instances/{name}/config 的 { inst, path, mode, content }
   state.tunnelsLoadFail = ""; // "locked" | "corrupt"：tunnels.json 没读出来，见 LOAD_FAIL
   // v3.3.0 阶段 3 到 6 各自的默认数据（文件末尾各阶段的分区，并行约定第四节）
   stage3InitState(state, ui);
@@ -3755,6 +3757,7 @@ function handler(state, ui, portOf) {
         state.duplicateDirs = []; state.brokenInstances = []; state.adoptTask = null;
         state.creating = false; state.javaBusy = false; state.reservedPorts = [];
         state.lastAdopt = state.lastJava = state.lastDelete = state.lastOpenDir = null;
+        state.proxyCfg = null; state.proxyCfgBak = null; state.lastProxyCfg = null;
         state.lifecycle = []; state.modOps = []; state.lastRestore = state.lastBackup = null; state.modsProjects = 0; } // beta.3 详情页记下的请求一起清掉
       if ("reservedPorts" in b) state.reservedPorts = b.reservedPorts || []; // [[起, 止]] 系统保留的端口范围（Hyper-V / WSL 等），放在 instReset 之后以免同次调用被冲掉
       if (Array.isArray(b.duplicateDirs)) state.duplicateDirs = b.duplicateDirs;
@@ -3785,6 +3788,7 @@ function handler(state, ui, portOf) {
       if ("cfKey" in b) state.cfKey = String(b.cfKey || "");
       if ("cfKeyBroken" in b) state.cfKeyBroken = !!b.cfKeyBroken;
       if ("local" in b) state.local = !!b.local; // false 模拟从局域网打开（Webhook 地址只给开头）
+      if ("proxyCfg" in b) state.proxyCfg = b.proxyCfg || {}; // 整份换掉代理配置编辑器读到的文本；空对象表示一份都没有
       if ("webhookUrl" in b) state.config.webhookUrl = String(b.webhookUrl || ""); // 直接改存着的 Webhook 地址
       if ("version" in b) state.version = String(b.version); // 正在用的版本（检查更新的 current，没选过渠道时据此定默认渠道）
       if (Array.isArray(b.releases)) state.releases = b.releases; // GitHub 上的发布 [{tag, prerelease?, draft?}]
@@ -4925,6 +4929,54 @@ function stage3ServerDir(state, root, name) {
   const base = String(root || (state.stage3 && state.stage3.serversRoot) || (state.config && state.config.serversDir) || String(state.base || "D:\\MineDeck").replace(/[\\/]+$/, "") + "\\servers").replace(/[\\/]+$/, "");
   return `${base}\\${stage3Slugify(name)}`;
 }
+// 代理配置编辑器的仿真数据。主配置按核心给默认内容；插件配置只放一份一层的和一份更深的，界面应只列出一层的。
+function defaultProxyCfg(i) {
+  if (i.kind === "proxy" && i.core === "waterfall") {
+    return { "config.yml": "listeners:\n- host: 0.0.0.0:25577\nonline_mode: true\n" };
+  }
+  if (i.kind === "proxy") {
+    return {
+      "velocity.toml": 'bind = "0.0.0.0:25577"\nmotd = "大厅"\nplayer-info-forwarding-mode = "modern"\n',
+      "forwarding.secret": "secret-from-velocity\n",
+      "plugins/ViaVersion/config.yml": "check-for-updates: true\n",
+      "plugins/ViaVersion/config/deep.yml": "nested: true\n",
+    };
+  }
+  return {};
+}
+function proxyCfgStore(state, i) {
+  if (!state.proxyCfg) state.proxyCfg = {};
+  if (!state.proxyCfg[i.name]) state.proxyCfg[i.name] = defaultProxyCfg(i);
+  return state.proxyCfg[i.name];
+}
+function proxyCfgAllowed(i, path) {
+  if (i.core === "velocity" && (path === "velocity.toml" || path === "forwarding.secret")) return true;
+  if (i.core === "waterfall" && path === "config.yml") return true;
+  if (/^plugins\/[^/]+\/.+\.(toml|json|json5|jsonc|yml|yaml|cfg|conf|properties|txt|ini|snbt)$/i.test(path)) return true;
+  if (/^(config|defaultconfigs)\/.+\.(toml|json|json5|jsonc|yml|yaml|cfg|conf|properties|txt|ini|snbt)$/i.test(path)) return true;
+  return false;
+}
+// 和 ops.CleanConfigRel 同一套：./forwarding.secret、plugins/../forwarding.secret、forwarding.secret/ 都收成 forwarding.secret。
+function cleanCfgPath(p) {
+  p = String(p || "").trim().replace(/\\/g, "/");
+  if (!p || p.includes(":") || p.startsWith("/")) return "";
+  const parts = [];
+  for (const seg of p.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      if (!parts.length) return "";
+      parts.pop();
+      continue;
+    }
+    parts.push(seg);
+  }
+  return parts.join("/");
+}
+function secretCfgFile(path) {
+  const base = cleanCfgPath(path).split("/").pop().toLowerCase();
+  return base === "forwarding.secret" || base === "forwarding-secret" || base === "forwarding_secret" || base.endsWith(".secret");
+}
+
 function stage3InitState(state, ui) {
   state.stage3 = {
     ramMb: 16384,
@@ -6213,6 +6265,62 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     if (cmd) stage4EmitConsole(state, i, "> " + cmd);
     ok(res, "ok");
     return true;
+  }
+
+  // 代理端「设置 → 代理配置」（GET/PUT /api/instances/{name}/config）。
+  // 仿真只放行主配置和 plugins/ 下的文本配置，和真后端的白名单同一条边界；不提供整棵目录的上传删除。
+  if (sub === "config" && !seg[5]) {
+    const store = proxyCfgStore(state, i);
+    if (m === "GET") {
+      const raw = String(u.searchParams.get("path") || "");
+      if (raw === "plugins") {
+        const files = Object.keys(store).filter(p => p.startsWith("plugins/")).sort().map(p => ({ path: p, size: String(store[p] || "").length }));
+        ok(res, { path: "plugins", files });
+        return true;
+      }
+      const path = cleanCfgPath(raw);
+      if (!path || !proxyCfgAllowed(i, path)) { err(res, 400, "只能读写 config、defaultconfigs、world/serverconfig、plugins 下的配置文件"); return true; }
+      if (!(path in store)) { err(res, 404, "没有 " + path); return true; }
+      const content = String(store[path] ?? "");
+      const hash = "h" + content.length;
+      if (!state.local && secretCfgFile(path)) {
+        ok(res, { path, size: content.length, secret: true, exists: true, hash });
+        return true;
+      }
+      let shown = content;
+      if (!state.local && (path === "velocity.toml" || path === "config.yml")) {
+        shown = shown.replace(/(forwarding[-_]secret\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)/gi, '$1"***"');
+      }
+      const lines = shown.split("\n");
+      ok(res, { path, size: content.length, totalLines: lines.length, start: 1, content: shown, more: false, hash });
+      return true;
+    }
+    if (m === "PUT") {
+      const b = await readBody(req);
+      const path = cleanCfgPath(b.path);
+      if (!path || !proxyCfgAllowed(i, path)) { err(res, 400, "只能读写 config、defaultconfigs、world/serverconfig、plugins 下的配置文件"); return true; }
+      if (!state.local && secretCfgFile(path) && b.ack !== true) { err(res, 400, "修改转发密钥需要确认"); return true; }
+      if (b.base && b.base !== "h" + String(store[path] ?? "").length) { err(res, 409, "这份配置在别处改过了，请重新打开后再改"); return true; }
+      const mode = b.mode || "replace";
+      if (mode === "reset") { err(res, 400, "代理端主配置不能在这里删除"); return true; }
+      if (mode === "undo") {
+        const bak = state.proxyCfgBak && state.proxyCfgBak[i.name] && state.proxyCfgBak[i.name][path];
+        if (!bak) { err(res, 404, path + " 没有 MineDeck 留下的备份，撤销不了"); return true; }
+        store[path] = bak;
+        delete state.proxyCfgBak[i.name][path];
+        state.lastProxyCfg = { inst: i.name, path, mode: "undo" };
+        ok(res, { path, mode: "undo" });
+        return true;
+      }
+      if (!(path in store) && mode !== "replace") { err(res, 404, "没有 " + path); return true; }
+      state.proxyCfgBak = state.proxyCfgBak || {};
+      state.proxyCfgBak[i.name] = state.proxyCfgBak[i.name] || {};
+      if (path in store) state.proxyCfgBak[i.name][path] = store[path];
+      store[path] = String(b.content ?? "");
+      state.lastProxyCfg = { inst: i.name, path, mode, content: store[path], ack: b.ack === true };
+      ok(res, { path, mode, backup: path in (state.proxyCfgBak[i.name] || {}) ? ".minedeck/config-backups/" + path : undefined });
+      return true;
+    }
   }
 
   // 8. 仅当测试显式开启 stage4.active 时生效的有状态增强（不影响旧 tests.js）

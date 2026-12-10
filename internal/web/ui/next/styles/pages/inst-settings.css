@@ -1,4 +1,4 @@
-/* 服务器详情页 →「设置 → 常用」「设置 → 全部配置」（B4-17 / B4-18 / B4-22）。
+/* 服务器详情页 →「设置 → 常用」「设置 → 全部配置」「设置 → 代理配置」（B4-17 / B4-18 / B4-22）。
    对照 design-system/redesign/detail-settings.css 与 detail-settings-raw.css，数值与颜色全部引用 tokens.css。 */
 
 .st-cm,
@@ -1243,4 +1243,79 @@
 .rw [hidden],
 .rw .rw-row[hidden] {
   display: none;
+}
+
+/* 代理端「设置 → 代理配置」 */
+.px {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-col);
+}
+.px-note {
+  flex: none;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-small);
+  line-height: var(--lh-body);
+}
+.px-files {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+}
+.px-box {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  padding: var(--pad-panel);
+  border-radius: var(--r-col);
+  background: var(--col);
+}
+.px-ed {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  resize: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r-block);
+  background: var(--term-bg);
+  color: var(--term-fg);
+  caret-color: var(--term-fg);
+  font-family: var(--mono);
+  font-size: var(--fs-text);
+  line-height: var(--lh-body);
+  padding: var(--sp-10);
+}
+.px-ed:focus {
+  outline: none;
+  box-shadow: var(--ring-focus);
+}
+.px-ed[readonly] {
+  opacity: var(--op-dim);
+}
+.px-new {
+  flex: none;
+  width: 100%;
+  height: var(--h-field);
+  padding: 0 var(--sp-12);
+  border: 1px solid var(--border);
+  border-radius: var(--r-block);
+  background: var(--field);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: var(--fs-text);
+}
+.px-new:focus {
+  outline: none;
+  box-shadow: var(--ring-focus);
+}
+.px-acts {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
 }
