@@ -261,6 +261,8 @@ func TestLocalLimitRemoveClear(t *testing.T) {
 	}
 	if _, _, err := s.AddLocal(Draft, upload(t, fabricJar(t, "over", "Over", nil)), "over.jar"); codeOf(err) != 400 || !strings.Contains(err.Error(), fmt.Sprintf("待装清单最多放 %d 项", MaxItems)) {
 		t.Fatalf("合计超过 %d 项应报 400：%v", MaxItems, err)
+	} else if h := errhint.FromError(err); h != fmt.Sprintf("待装清单已满（最多 %d 项）。先安装这一批，装完清单会空出来", MaxItems) || !strings.Contains(err.Error(), "先安装这一批") {
+		t.Fatalf("满了要说下一步，界面放得下的那句也要有：%q / %v", h, err)
 	}
 	if _, _, err := s.Add(ctx, Draft, []string{"fapi"}); codeOf(err) != 400 || !strings.Contains(err.Error(), fmt.Sprintf("已经有 %d 项", MaxItems)) {
 		t.Fatalf("本地文件占满以后再加 Modrinth 项目应报 400：%v", err)

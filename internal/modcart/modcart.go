@@ -89,6 +89,13 @@ func errorf(code int, format string, a ...any) error {
 	return &Error{Code: code, Err: fmt.Errorf(format, a...)}
 }
 
+// fullErr 待装清单满了（现在有 n 项）：说清上限和算法，再给下一步（作者 12-10 定：只说先装这一批，不引导直接往 mods 里拷，
+// 那样绕过了前置检查）。原话太长、界面的报错正文放不下，另带一句短的。
+func fullErr(n int) error {
+	return hinted(400, fmt.Sprintf("待装清单已满（最多 %d 项）。先安装这一批，装完清单会空出来", MaxItems),
+		"待装清单最多放 %d 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 %d 项。先安装这一批，装完清单会空出来", MaxItems, n)
+}
+
 // hinted 同 errorf，另带一句给界面报错正文接的短话（60 字以内、不带文件名，见 errhint）：原文带着文件名、比较长时，
 // 界面只写得下结论，原因要点「详情」才看得到；带上这句，几种添加失败（同名、不是完整的 jar……）一眼分得清。
 func hinted(code int, hint, format string, a ...any) error {
@@ -477,7 +484,7 @@ func (s *Service) AddFor(ctx context.Context, inst, core, mc string, ids []strin
 		}
 	}
 	if nl := len(s.locals[inst]); len(cart)+nl > MaxItems { // 本地文件和 Modrinth 项目合起来算
-		return nil, nil, errorf(400, "待装清单最多放 %d 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 %d 项", MaxItems, n+nl)
+		return nil, nil, fullErr(n + nl)
 	}
 	if len(cart) > n { // 都已经在车里了就不用写盘
 		if err := s.putLocked(inst, cart); err != nil {

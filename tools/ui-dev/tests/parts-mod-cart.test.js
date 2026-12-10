@@ -369,6 +369,7 @@ module.exports = {
     await page.locator(".mc-cart input[type=file]").setInputFiles([jar("a-1.0.jar"), jar("b-1.0.jar"), jar("c-1.0.jar")]);
     await t.until(() => page.evaluate(() => (document.querySelector("#toasts")?.textContent || "").includes("待装清单已满，还有 2 个文件没有添加")), "满了以后合成一条说明");
     t.ok((await page.textContent("#toasts")).includes("最多放 50 项"), "说明里写上限");
+    t.ok((await page.textContent("#toasts")).includes("先安装这一批，装完清单会空出来"), "说明里给下一步");
     t.eq(t.mock.state.modcart.localDraft.map(x => x.fileName), ["a-1.0.jar"], "只传了放得下的那一个");
     t.ok(!(await page.textContent("#toasts")).includes("添加本地文件「b-1.0.jar」失败"), "不一个个报失败");
   },
