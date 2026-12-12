@@ -111,7 +111,7 @@ func (c *cat) registerStage4AddonOps() {
 							ct.mc = i.MC
 						}
 					}
-					out["draft"] = cartView(dItems, dLocals, ct, caller.Source.AI())
+					out["draft"] = cartView(dItems, dLocals, ct, caller.Source.AI(), 0)
 				}
 			}
 			return out, nil

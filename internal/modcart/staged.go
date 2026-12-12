@@ -44,7 +44,7 @@ const MaxLocalSize = 256 << 20
 // maxLocalSize 实际用的上限（测试里改小）。
 var maxLocalSize int64 = MaxLocalSize
 
-// 文件名长度上限：字数和字节数各卡一道（中文一个字 3 字节）。给 AI 的清单有 16KB 上限，名字不能太长。
+// 文件名长度上限：字数和字节数各卡一道（中文一个字 3 字节）。给 AI 的结果有上限（单个工具结果 64 KB），名字不能太长。
 const (
 	maxLocalNameRunes = 100
 	maxLocalNameBytes = 200

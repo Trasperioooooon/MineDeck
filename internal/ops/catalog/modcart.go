@@ -177,18 +177,35 @@ type localView struct {
 	AddedAt  time.Time `json:"addedAt"`
 }
 
-// aiLocalBudget 给 AI 的清单里，本地文件那一段最多多大（整个工具结果有 16KB 上限，Modrinth 项目那一段还要地方）。
-const aiLocalBudget = 6 << 10
+// aiBudget 给 AI 的待装清单类结果（modcart.list、add、remove、clear、draft.target 的清单，modcart.deps）最多多大。
+// 单个工具结果超过 64 KB 会被从中间截断（assistant.maxResult，MCP 同），JSON 就断在半截；脱敏会把路径、用户名这些换成
+// <用户名> 之类（可能稍长），外面还有边界标记，所以留出 8 KB。清单 200 项（modcart.MaxItems）时按精简的样子都列得下，
+// 放不下时少列几个、用 itemsNote / localNote / note 写明「一共几个、只列了前几个」，不悄悄丢。
+const aiBudget = 56 << 10
+
+// aiItem 给 AI 看的清单里的一个 Modrinth 项目：去掉图标地址、加入时间和 server_side（AI 用不上，满车时占地方）。
+type aiItem struct {
+	ProjectID  string `json:"projectId"`
+	Slug       string `json:"slug,omitempty"`
+	Title      string `json:"title"`
+	Kind       string `json:"kind,omitempty"`
+	License    string `json:"license,omitempty"`
+	ClientSide string `json:"clientSide,omitempty"` // 客户端要不要也装（required 时要告诉玩家）
+	PickedCore string `json:"pickedCore,omitempty"`
+	PickedMC   string `json:"pickedMc,omitempty"`
+}
+
+func jsonSize(v any) int { b, _ := json.Marshal(v); return len(b) }
 
 // cartView 列表类结果的形状：items 是 Modrinth 项目，local 是本地文件，count 是 items 的个数，total 是两样合计。
 // 两个切片都不是 nil（JSON 里是 []）。t 给了就按那台服务器的加载器给本地文件写提醒。
-// 给 AI 的（ai=true）本地文件不带 SHA-1，文件名很长、放不下时少列几个并在 localNote 里说明。
-func cartView(items []modcart.Item, locals []modcart.LocalFile, t *cartTarget, ai bool) map[string]any {
+// 给 AI 的（ai=true）：项目只留 aiItem 那几样，本地文件不带 SHA-1 和加入时间；连同 reserve（同一个结果里另外要放的，
+// 比如 add 的 skipped）超过 aiBudget 时，先少列本地文件、再少列项目，在 localNote、itemsNote 里写明。
+func cartView(items []modcart.Item, locals []modcart.LocalFile, t *cartTarget, ai bool, reserve int) map[string]any {
 	if items == nil {
 		items = []modcart.Item{}
 	}
 	lv := make([]localView, 0, len(locals))
-	size := 0
 	for _, lf := range locals {
 		v := localView{SHA1: lf.SHA1, FileName: lf.FileName, Size: lf.Size, Title: lf.Title, ModID: lf.ModID, Version: lf.Version,
 			Loader: lf.Loader, AddedAt: lf.AddedAt}
@@ -196,31 +213,50 @@ func cartView(items []modcart.Item, locals []modcart.LocalFile, t *cartTarget, a
 			v.Warn = modcart.LoaderWarn(lf.Loader, t.loaders, t.mc)
 		}
 		if ai {
-			v.SHA1 = ""
-			b, _ := json.Marshal(v)
-			if size += len(b) + 1; size > aiLocalBudget {
-				break
-			}
+			v.SHA1, v.AddedAt = "", time.Time{}
 		}
 		lv = append(lv, v)
 	}
 	// max 是这张清单最多放几项（modcart.MaxItems）：界面拿它写上限，不另抄一份数
-	out := map[string]any{"count": len(items), "items": items, "local": lv, "total": len(items) + len(locals), "max": modcart.MaxItems}
-	if len(lv) < len(locals) {
+	out := map[string]any{"count": len(items), "local": lv, "total": len(items) + len(locals), "max": modcart.MaxItems}
+	if !ai {
+		out["items"] = items
+		return out
+	}
+	short := make([]aiItem, 0, len(items))
+	for _, it := range items {
+		short = append(short, aiItem{ProjectID: it.ProjectID, Slug: it.Slug, Title: it.Title, Kind: it.Kind, License: it.License,
+			ClientSide: it.ClientSide, PickedCore: it.PickedCore, PickedMC: it.PickedMC})
+	}
+	out["items"] = short
+	budget := aiBudget - reserve
+	for jsonSize(out) > budget && len(lv) > 0 {
+		lv = lv[:len(lv)*3/4]
+		out["local"] = lv
 		out["localNote"] = fmt.Sprintf("本地文件一共 %d 个，这里只列了前 %d 个", len(locals), len(lv))
+	}
+	for jsonSize(out) > budget && len(short) > 0 {
+		short = short[:len(short)*3/4]
+		out["items"] = short
+		out["itemsNote"] = fmt.Sprintf("Modrinth 项目一共 %d 个，这里只列了前 %d 个", len(items), len(short))
 	}
 	return out
 }
 
 // view 一辆车现在的样子（见 cartView）。p 里给了 inst 或 core 就带上加载器提醒；给得不对（实例不存在之类）不报错，只是没有提醒。
-func (c *cat) view(p modcartArgs, caller ops.Caller) map[string]any {
+// reserve 是同一个结果里另外要放的有多大（给 AI 的要一起算进 aiBudget）。
+func (c *cat) view(p modcartArgs, caller ops.Caller, reserve ...int) map[string]any {
 	var t *cartTarget
 	if p.Inst != "" || p.Core != "" {
 		if ct, err := c.cartTarget(p); err == nil {
 			t = &ct
 		}
 	}
-	v := cartView(c.ModCart.List(p.key), c.ModCart.Locals(p.key), t, caller.Source.AI())
+	r := 0
+	for _, n := range reserve {
+		r += n
+	}
+	v := cartView(c.ModCart.List(p.key), c.ModCart.Locals(p.key), t, caller.Source.AI(), r)
 	if p.key == modcart.Draft {
 		if di := c.ModCart.DraftInst(); di != "" {
 			v["draftInst"] = di
@@ -423,7 +459,11 @@ func (c *cat) modcartOps() {
 			if err != nil {
 				return nil, cartErr(err)
 			}
-			v := c.view(p, caller)
+			reserve := 0
+			if len(skipped) > 0 {
+				reserve = jsonSize(skipped)
+			}
+			v := c.view(p, caller, reserve)
 			if len(skipped) > 0 {
 				v["skipped"] = skipped
 			}
@@ -830,12 +870,10 @@ const (
 	installClosureTimeout = 6 * time.Minute
 )
 
-// aiBudget 给 AI 的 modcart.deps 结果最多多大：工具结果超过 16 KB 会被截断，留出脱敏和边界标记的余量。
-const aiBudget = 14 << 10
-
 // depsView modcart.deps 的结果。界面要文件名、大小来画清单；给 AI 的只留它用得上的（项目 ID、名称、版本、许可证、谁需要它），
-// 满满一车（50 项，每项再带一两个前置）时还放不下，就先不逐个列车里的（modcart_list 能看），再不行只给个数，
-// 保证结果完整、不被截成半截 JSON。
+// 不超过 aiBudget：满满一车（200 项，每项再带一两个前置）一般都列得下；还放不下时先不逐个列本地文件和车里的
+// （modcart_list 能看），再不行 files 只给个数，最后前置、冲突这些也从后往前少列。每少列一样都在 note / localNote 里写明
+// 一共几个、列了几个，保证结果完整、不被截成半截 JSON。
 func depsView(n int, plan *modcart.Plan, ai bool) map[string]any {
 	locals, manual := plan.Local, plan.Manual
 	if locals == nil { // 界面直接 .map：不能是 null
@@ -912,7 +950,35 @@ func depsView(n int, plan *modcart.Plan, ai bool) map[string]any {
 			v["note"] = fmt.Sprintf("结果太长：一共要下载 %d 个文件（其中 %d 个是自动补的前置），没有逐个列出；要补的前置见 missing", len(files), len(deps))
 		}
 	}
+	// 还放不下（前置、冲突、找不到的都很多）：这几样从后往前少列，写明一共几个、列了几个
+	var cut []string
+	for _, k := range []string{"optional", "localHits", "conflicts", "unresolved", "manual", "missing"} {
+		if fits() {
+			break
+		}
+		list := asList(v[k])
+		total := len(list)
+		for !fits() && len(list) > 0 {
+			list = list[:len(list)*3/4]
+			v[k] = list
+		}
+		if len(list) < total {
+			cut = append(cut, fmt.Sprintf("%s 一共 %d 个，只列了前 %d 个", k, total, len(list)))
+		}
+	}
+	if len(cut) > 0 {
+		note, _ := v["note"].(string)
+		v["note"] = strings.TrimSpace(note + " 结果太长：" + strings.Join(cut, "；"))
+	}
 	return v
+}
+
+// asList 把一个切片换成 []any（JSON 来回一趟），给 depsView 少列用。
+func asList(v any) []any {
+	var out []any
+	b, _ := json.Marshal(v)
+	_ = json.Unmarshal(b, &out)
+	return out
 }
 
 // filesPrint 要装的确切文件（项目@版本）、要拷进去的本地文件（按内容）加上要跳过的已有文件的指纹，不看顺序。

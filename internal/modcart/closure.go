@@ -494,7 +494,7 @@ func (r *resolver) version(ctx context.Context, id string) (mrVersion, error) {
 	return v, err
 }
 
-// brief 列进 Missing / Optional 时去掉下载地址、哈希和依赖：给 AI 看的结果要短（16KB 上限）。
+// brief 列进 Missing / Optional 时去掉下载地址、哈希和依赖：给 AI 看的结果要短（单个工具结果 64 KB，见 ops/catalog 的 aiBudget）。
 func brief(f File) File {
 	f.URL, f.SHA1, f.SHA512, f.ServerSide, f.ClientSide, f.Deps = "", "", "", "", "", nil
 	return f
