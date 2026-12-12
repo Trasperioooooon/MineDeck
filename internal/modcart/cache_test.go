@@ -87,14 +87,17 @@ func TestModrinthCache(t *testing.T) {
 	if _, err := s.Closure(ctx, items, Local{}, fabric, "1.21.1"); err != nil || mr.count("/project/aaa/version") != 3 {
 		t.Fatalf("换了 MC 版本是另一份：%d %v", mr.count("/project/aaa/version"), err)
 	}
+	if _, err := s.Closure(ctx, items, Local{}, []string{"quilt", "fabric"}, "1.20.1"); err != nil || mr.count("/project/aaa/version") != 4 {
+		t.Fatalf("换了加载器也是另一份：%d %v", mr.count("/project/aaa/version"), err)
+	}
 	clock.advance(cacheTTL - time.Second)
 	_, _ = s.Closure(ctx, items, Local{}, fabric, "1.20.1")
-	if mr.count("/project/aaa/version") != 3 {
+	if mr.count("/project/aaa/version") != 4 {
 		t.Fatalf("没过期（Fresh 那次刚写回去）不该问：%d", mr.count("/project/aaa/version"))
 	}
 	clock.advance(2 * time.Second)
 	_, _ = s.Closure(ctx, items, Local{}, fabric, "1.20.1")
-	if mr.count("/project/aaa/version") != 4 {
+	if mr.count("/project/aaa/version") != 5 {
 		t.Fatalf("过期了要重新问：%d", mr.count("/project/aaa/version"))
 	}
 }
