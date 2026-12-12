@@ -37,7 +37,7 @@ Both are lists of files that are not on the server yet, but they are different f
 | --- | --- | --- |
 | What it is | Mods or plugins you picked and have not installed yet (from Modrinth, plus `.jar` files added from your PC) | Files a modpack import could not download automatically and that you handle one by one |
 | Where | Right side of **「添加」** (Add) on this page; the **「选模组 / 选插件」** step of the Create Server wizard | **「整合包里没装上的」** on this page, the server header notice, and the import task page |
-| Limit | Up to **50 items** per queue (Modrinth projects and local files combined), **256 MB** per local file | No limit on the count; up to **500 items** per submission, larger batches are split automatically |
+| Limit | Up to **200 items** per queue (Modrinth projects and local files combined), **256 MB** per local file | No limit on the count; up to **500 items** per submission, larger batches are split automatically |
 
 ## Lower Section: Browse, Search, and Install Queue {#modcart}
 
@@ -46,7 +46,7 @@ The lower half combines Modrinth discovery, local uploads, and automatic depende
 1. **Popular list & keyword search**: Searches **Modrinth** filtered automatically to the server's loader (modded servers also filter by Minecraft version; plugin searches stay flexible across minor versions). Popular sorting loads 20 items per page (up to top 100) with category filters, automatically **filtering out items marked client-side only**. You can also type a mod ID (such as `fabric_api` or `kotlinforforge`) or a jar file name: the project whose name matches goes first, and if it cannot go on this server (client-only, no build for this loader or Minecraft version) or nothing is found on Modrinth, the results area explains why and what to do next.
 2. **「从电脑添加」 (Add from PC)**:
    - Pick or drag-and-drop pre-downloaded `.jar` files straight into the queue.
-   - **Limits**: Combined online + local queue cap is **50 items** per server, max **256 MB** per local file, staged under `data\modcart\local\` (adding local files works from the desktop or mobile browser, never via AI/MCP).
+   - **Limits**: Combined online + local queue cap is **200 items** per server, max **256 MB** per local file (with a full queue, the first dependency check and the install can take an extra minute or two: Modrinth allows 300 requests per minute and MineDeck waits for the next minute instead of failing), staged under `data\modcart\local\` (adding local files works from the desktop or mobile browser, never via AI/MCP).
    - If a `.jar` with the same name but different contents already exists on the server, MineDeck keeps the existing file and reports it on the task log.
 3. **Automatic dependency check & completion**:
    - Click check dependencies after selecting Modrinth entries to preview required libraries—or skip right to Install, which checks automatically before downloading.

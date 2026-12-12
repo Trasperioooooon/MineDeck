@@ -1785,7 +1785,7 @@ const PLUGIN_CATALOG = [
   }),
 ];
 const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]); // 搜出来的是插件，其余是模组（同后端 resourceSpec：Mohist、Banner 按模组算）
-const MODCART_PAGE = 20, MODCART_MAX_OFFSET = 80, MODCART_MAX_ITEMS = 50; // 同后端 modcart.PageSize / MaxOffset / MaxItems
+const MODCART_PAGE = 20, MODCART_MAX_OFFSET = 80, MODCART_MAX_ITEMS = 200; // 同后端 modcart.PageSize / MaxOffset / MaxItems
 // 待装清单满了（同后端 modcart.fullErr：原话 + 一句放得进报错正文的 hint）
 const modcartFullMsg = n => `待装清单最多放 ${MODCART_MAX_ITEMS} 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 ${n} 项。先安装这一批，装完清单会空出来`;
 const modCartItem = (id, pickedCore = "", pickedMc = "") => {

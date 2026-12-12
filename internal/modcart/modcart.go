@@ -38,10 +38,13 @@ import (
 // ModrinthAPI 默认的 Modrinth 接口地址（公开接口，不需要 Key）。
 const ModrinthAPI = "https://api.modrinth.com/v2"
 
-// MaxItems 一辆购物车（界面上的「待装清单」）最多放几项，Modrinth 项目和从电脑添加的本地文件合计。定的时候是为了 AI 一次能看完整辆车、
-// 装一次也不会太久；当时工具结果的上限是 16KB，后来（阶段 6）提到了 64KB。数字只在这里写：界面从 modcart.list 的 max 读，
-// 操作的参数说明、报错都用它拼。和整合包导入「没装上的文件」那边一次提交最多 500 项（ops/catalog 的 pendingResolveMax）不是一回事。
-const MaxItems = 50
+// MaxItems 一辆购物车（界面上的「待装清单」）最多放几项，Modrinth 项目和从电脑添加的本地文件合计。
+// 原来是 50（当时工具结果的上限是 16KB，要让 AI 一次看完整辆车）；作者 12-10 定放到 200（#45），先做了三件前置：
+// Modrinth 的查询结果记几分钟、按限流头排队（cache.go、ratelimit.go：200 项的冷检查要三四百个请求，超过一分钟 300 个的额度），
+// 给 AI 的结果按 64 KB 重定预算、放不下时写明少列了几个（ops/catalog 的 aiBudget），按 SHA-1 认文件一次最多 100 个。
+// 数字只在这里写：界面从 modcart.list 的 max 读，操作的参数说明、报错都用它拼（仿真后端另抄一份 MODCART_MAX_ITEMS）。
+// 和整合包导入「没装上的文件」那边一次提交最多 500 项（ops/catalog 的 pendingResolveMax）不是一回事。
+const MaxItems = 200
 
 // Draft 草稿车的键：新建服务器向导、AI 帮人开服时实例还不存在，先放这里。
 const Draft = ""
