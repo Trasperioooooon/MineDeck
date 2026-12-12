@@ -32,7 +32,7 @@ import {
 } from "../../parts/inst-util.js";
 import { openPendingDialog } from "../../parts/pending-dialog.js";
 import { openReinstallCoreDialog, reinstallWhyOf } from "../../parts/reinstall-core-dialog.js";
-import { styles as voiceStyles } from "../../parts/voice-setup.js";
+import { askVoiceBeforeStart, styles as voiceStyles } from "../../parts/voice-setup.js";
 import { mountConsole } from "./console.js";
 
 export const styles = ["pages/inst.css", ...voiceStyles];

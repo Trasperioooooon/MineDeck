@@ -290,8 +290,8 @@ export function openVoiceAsk(ctx, name, v) {
  */
 export async function askVoiceBeforeStart(ctx, inst) {
   if (!inst || !svcCore(inst.core)) return "start";
-  const info = appInfo.value;
-  if (info && info.local === false) return "start";
+  const info = await ctx.wait(appInfo.load().catch(() => null)); // 局域网里打开不问（建不了平台隧道），也不去取语音状态
+  if (!info || info.local === false) return "start";
   const enc = encodeURIComponent(inst.name);
   let v = null;
   try {
