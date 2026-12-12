@@ -207,7 +207,7 @@ module.exports = {
     // 三.12：已绑卡片起停按钮写「停止隧道」，未建语音卡按钮写「新建语音隧道」且提示与游戏同端口（25577）
     t.eq(await page.locator(".nt-card:not(.nt-voice-card) .nt-lb").getAttribute("data-tip"), "公网玩家在多人游戏中添加服务器时使用此地址", "游戏隧道地址标签含 data-tip（建议-19）");
     t.ok((await page.textContent(".nt-card:not(.nt-voice-card) .nt-card-foot")).includes("停止隧道"), "起停按钮写停止隧道（三.12）");
-    t.ok((await page.textContent(".nt-voice-card")).includes("与游戏同端口（25577）"), "语音端口 -1 显示同游戏端口 25577（三.2）");
+    t.ok((await page.textContent(".nt-voice-card")).includes("已安装 Simple Voice Chat（与游戏同端口 25577）"), "语音端口 -1 显示同游戏端口 25577（三.2）");
     t.ok((await page.textContent(".nt-voice-card button.k-btn-pri")).includes("新建语音隧道"), "语音按钮写新建语音隧道（三.12）");
 
     // 切到樱花穿透核对跨平台按钮写「切换至 樱花穿透」/「切换至樱花穿透」和「使用此隧道」
@@ -217,16 +217,12 @@ module.exports = {
     await page.click('.np-vcard[data-via="openfrp"]');
     await page.waitForSelector(".nt-voice-card.is-empty button.k-btn-pri");
 
-    // 新建语音隧道应带上 localPort: 25577（不是写死的 24454）
-    let voicePostBody = null;
-    await page.route("**/api/accounts/openfrp/tunnels", async route => {
-      if (route.request().method() === "POST") voicePostBody = JSON.parse(route.request().postData() || "{}");
-      await route.continue();
-    });
+    // 新建语音隧道（#48 起交给后端一个任务：instance.voice.setup）：语音隧道的本地端口是当前游戏端口 25577（不是写死的 24454）
     await page.click(".nt-voice-card.is-empty button.k-btn-pri");
-    await t.until(() => voicePostBody && voicePostBody.purpose === "voice", "提交新建语音隧道请求");
-    t.eq(voicePostBody.localPort, 25577, "voice.port=-1 时语音隧道使用当前游戏端口 25577（三.2）");
-    await page.waitForSelector(".nt-voice-card:not(.is-empty)");
+    await page.waitForSelector(".nt-voice-card .vs-steps");
+    await t.until(() => t.mock.state.tunnels.some(x => x.purpose === "voice" && x.boundInstance === "机械动力整合包"), "建好语音隧道");
+    t.eq(t.mock.state.tunnels.find(x => x.purpose === "voice" && x.boundInstance === "机械动力整合包").localPort, 25577, "voice.port=-1 时语音隧道使用当前游戏端口 25577（三.2）");
+    await page.waitForSelector(".nt-voice-card:not(.is-empty)", { timeout: 6000 });
     t.eq(await page.locator(".nt-voice-card .nt-lb").getAttribute("data-tip"), "MineDeck 已自动写入 Simple Voice Chat 的 voice_host，玩家无需手动填写", "语音地址标签含 data-tip（建议-19）");
     t.eq(await page.locator(".nt-voice-card .nt-kv-row").getAttribute("data-tip"), "在 OpenFrp 控制台中对应的隧道名称", "语音隧道行含 data-tip（建议-19）");
 

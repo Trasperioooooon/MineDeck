@@ -470,6 +470,12 @@
   font-size: var(--fs-text);
   font-weight: var(--fw-regular);
 }
+/* 两个开关（崩溃自动重启、随 MineDeck 启动）之间 24，同设置页一组开关里隔开两件事的距离 */
+.tk-sws {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-24);
+}
 
 /* ---- 菜单内就地新建文件夹输入框 ---- */
 .tk-nf {

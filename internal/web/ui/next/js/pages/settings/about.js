@@ -3,7 +3,7 @@
 // 右栏：关于（OpenFrp OPENAPI、字体许可、GNU AGPL-3.0、Mojang 免责声明）。
 
 import { isLeft } from "../../core/api.js";
-import { appInfo } from "../../core/data.js";
+import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { SHARED } from "../../core/env.js";
 import * as host from "../../core/host.js";
@@ -31,7 +31,14 @@ const CH_OPTS = [
 const TIP_SILENT = "程序启动后将在后台按所选更新渠道检查一次新版本";
 const TIP_TRAY = "开启后，点击关闭按钮将最小化至系统托盘，程序与服务器继续运行；点击托盘图标可恢复窗口（首次最小化时将发送一次系统通知）。"
   + "如需退出，可右键托盘图标，或在本页底部点击「退出 MineDeck」。关闭后，点击关闭按钮将停止服务器并退出程序（有运行中的服务器时会先确认）。";
-const TIP_AUTO = "登录 Windows 后自动在系统托盘静默启动，无需管理员权限（若移动过程序文件夹，需重新切换此开关以更新启动路径）。";
+// 「开机自动启动 MineDeck」（#47，作者 12-09 定）：写清它只启动 MineDeck、不启动服务器，指路到详情页「定时任务」；
+// 悬停最后一行列出眼下随 MineDeck 启动的服务器（服务器列表里的 autoStart），只列出、不在这里改
+const TIP_AUTO = "登录 Windows 后在系统托盘中静默启动 MineDeck，无需管理员权限（若移动过程序文件夹，需重新切换此开关以更新启动路径）。"
+  + "此项不会启动服务器；需要随 MineDeck 启动的服务器，请在其详情页「定时任务」中开启「随 MineDeck 启动」。";
+const autoTip = list => {
+  const names = (Array.isArray(list) ? list : []).filter(s => s && s.autoStart).map(s => s.name);
+  return `${TIP_AUTO}\n${names.length ? `当前随 MineDeck 启动：${names.join(" · ")}` : "当前没有服务器随 MineDeck 启动"}`;
+};
 const TIP_HOOK = "支持将服务器启停 / 崩溃、玩家进出、备份完成、隧道上线等事件推送至群机器人等外部服务。\n触发事件时将向该地址 POST 一条 JSON；留空即关闭推送。";
 const TIP_HOOK_LAN = "\n通过局域网访问时仅显示地址前缀（路径与参数已隐藏），如需修改请重新填写完整地址。";
 
@@ -168,9 +175,9 @@ export function mount(ctx) {
     onChange: next => ctx.run(() => saveSimpleSwitch("minimizeToTray", "tray", traySw, next)),
   });
   const autoSw = createSwitch({
-    label: "开机自动启动",
+    label: "开机自动启动 MineDeck",
     checked: false,
-    tip: TIP_AUTO,
+    tip: autoTip(servers.value),
     onChange: next => ctx.run(() => saveAutoStart(next)),
   });
   const autoErrEl = h("span", { class: "sab-sm" });
@@ -602,7 +609,7 @@ export function mount(ctx) {
       autoSw.setChecked(prev, { silent: true });
       if (!isLeft(e)) {
         autoErrEl.textContent = next ? "开启失败" : "关闭失败";
-        setTip(autoErrEl, (e && e.message) || (next ? "无法开启「开机自动启动」" : "无法关闭「开机自动启动」"));
+        setTip(autoErrEl, (e && e.message) || (next ? "无法开启「开机自动启动 MineDeck」" : "无法关闭「开机自动启动 MineDeck」"));
         autoRow.classList.add("is-bad");
         shake(autoRow);
       }
@@ -781,6 +788,7 @@ export function mount(ctx) {
   };
 
   ctx.sub(appInfo, syncInfo);
+  ctx.sub(servers, list => autoSw.setTip(autoTip(list)));
   paintUpdate(false);
   paintHook();
 
@@ -788,6 +796,7 @@ export function mount(ctx) {
     const [info, upStatus] = await Promise.all([
       appInfo.load().catch(() => null),
       ctx.api.get("/api/update/status").catch(() => null),
+      servers.refresh().catch(() => null), // 「开机自动启动 MineDeck」悬停里列的随 MineDeck 启动的服务器
     ]);
     if (!alive) return;
     if (info) syncInfo(info);
