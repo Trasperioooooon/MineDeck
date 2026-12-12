@@ -201,3 +201,21 @@ func TestAutoStartSkips(t *testing.T) {
 		t.Errorf("程序正在退出时不该开：%+v %q", got, i.LastStartError())
 	}
 }
+
+// 名单是一开始定的，轮到某一台之前有人把它的「随 MineDeck 启动」关了：不再开它（等网络、等前面几台加起来可能有几分钟）。
+func TestAutoStartSkipsTurnedOffWhileWaiting(t *testing.T) {
+	shortAutoPoll(t)
+	i := autoInst(t, "等的时候关了", mcsrc.CoreVanilla, filepath.Join(t.TempDir(), "java.exe"), true)
+	m := autoManager(i)
+	turnOff := func() bool { // 等网络的那一步里关掉（这时名单已经定了）
+		i.procMu.Lock()
+		i.Policies.AutoStart = false
+		i.procMu.Unlock()
+		return true
+	}
+	fails := m.AutoStartAll(AutoStartOptions{Delay: time.Millisecond, NetReady: turnOff})
+	if fails != nil || i.LastStartError() != "" ||
+		slices.ContainsFunc(i.Console.Lines(), func(l string) bool { return strings.Contains(l, AutoStartActor) }) {
+		t.Fatalf("等的时候关掉的不该再开：%+v %q %q", fails, i.LastStartError(), i.Console.Lines())
+	}
+}

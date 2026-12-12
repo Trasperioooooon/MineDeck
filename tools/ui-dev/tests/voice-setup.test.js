@@ -198,6 +198,38 @@ module.exports = {
     t.eq((await lan.textContent(".k-tip")).trim(), "仅支持在运行 MineDeck 的电脑上操作", "局域网拦下");
   },
 
+  "一键装不了 SVC 的核心（Banner）：自己装好了的，联机页照样给新建语音隧道，点「启动」不问；没装的不出语音卡": async t => {
+    // 仿真后端里「机械动力整合包」装着 SVC；把它的核心换成 Banner（一键装不了，v3.3.x 的联机页认得出自己装的 SVC、给新建语音隧道）
+    await t.state({ accounts: { openfrp: { state: "connected" } }, startflow: { stepMs: 150 },
+      tunnels: [gameTunnel(CREATE, { running: true, online: true })], inst: { name: CREATE, core: "banner", importPending: 0 } });
+    const page = await t.open(`#/inst/${enc(CREATE)}/net`, { theme: "light" });
+    await page.waitForSelector(".nt-voice-card.is-empty .k-btn-pri");
+    t.ok((await page.textContent(".nt-voice-card .nt-vline")).trim().startsWith("已安装 Simple Voice Chat"), "认出自己装的 SVC");
+    t.eq((await page.textContent(".nt-voice-card .k-btn-pri")).trim(), "新建语音隧道", "给新建语音隧道");
+    await t.until(async () => (await page.locator(".nt-voice-card .k-btn-pri").getAttribute("aria-disabled")) !== "true", "能点");
+    await page.click(".nt-voice-card .k-btn-pri");
+    await page.waitForSelector(".nt-voice-card:not(.is-empty)", { timeout: 6000 });
+    t.ok(t.mock.state.tunnels.some(x => x.purpose === "voice" && x.boundInstance === CREATE), "建了语音隧道");
+    t.eq(t.mock.state.music.inst[CREATE].voiceHost, t.mock.state.tunnels.find(x => x.purpose === "voice" && x.boundInstance === CREATE).publicAddr, "写了 voice_host");
+
+    // 点「启动」不问：只对一键装得了的核心问
+    await t.state({ tunnels: [gameTunnel(CREATE)], startflow: { reset: true } });
+    const home = await t.open("#/");
+    const view = n => home.evaluate(x => fetch(`/api/instances/${encodeURIComponent(x)}/voice`, { headers: { "X-Token": "mock" } }).then(r => r.json()), n);
+    const v = await view(CREATE);
+    t.ok(!v.data.capable && !v.data.askNow && !v.data.block, "后端：一键装不了、不问，但开得了");
+    await home.locator(startBtn(CREATE)).first().click();
+    await t.until(() => starts(t, CREATE) === 1, "照常开服");
+    t.ok(await home.locator(dlg).count() === 0, "不问");
+
+    // 没装 SVC 的 Banner：不出语音卡，后端说原因
+    await t.state({ music: { inst: { [CREATE]: { svc: false } } } });
+    t.eq((await view(CREATE)).data.block, "这种核心暂不支持一键安装 Simple Voice Chat", "没装的说原因");
+    const p2 = await t.open(`#/inst/${enc(CREATE)}/net`);
+    await p2.waitForSelector(".nt-bound .nt-card");
+    t.ok(await p2.locator(".nt-voice-card").count() === 0, "没装 SVC：不出语音卡");
+  },
+
   "自建 frps 的「语音 UDP」一行：开启、走的时候写哪一步、失败一句短话加重试、开了以后状态和删除": async t => {
     await t.state({ stage3: { frps: { addr: "frp.global.example", port: 7000, tokenSet: true } }, startflow: { fail: "svc", stepMs: 250 },
       tunnels: [{ id: "cus1", name: "生存服-frps", provider: "custom", serverAddr: "", serverPort: 0, localPort: 25565, remotePort: 30001,

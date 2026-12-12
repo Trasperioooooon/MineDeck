@@ -18,7 +18,7 @@ import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import * as defender from "../../parts/defender.js";
 import { createNetPanel, styles as netPanelStyles } from "../../parts/net-panel.js";
-import { createVoiceSteps, failWhat, runVoiceSetup, STEP_DOING, styles as voiceStyles, svcCore, voiceErrEl } from "../../parts/voice-setup.js";
+import { createVoiceSteps, failWhat, runVoiceSetup, STEP_DOING, styles as voiceStyles, voiceErrEl } from "../../parts/voice-setup.js";
 
 export const styles = [...netPanelStyles, ...voiceStyles, "pages/inst-net.css"];
 
@@ -144,6 +144,11 @@ export async function mount(ctx, shell) {
     return Number(inst.port) || 25565;
   }
 
+  // 这台服务器开得了远程语音：一键装得了 SVC 的核心，或者别的核心上自己装好了 SVC（同后端 voiceBlock）
+  function voiceUsable() {
+    return !!(voiceView && (voiceView.capable || hasSVC));
+  }
+
   function effectiveVoicePort() {
     if (rawVoicePort === -1) return gamePortOf() || 25565;
     return rawVoicePort > 0 ? rawVoicePort : 24454;
@@ -151,7 +156,8 @@ export async function mount(ctx, shell) {
 
   async function refreshTunnelsAndApp() {
     let tunErr = null;
-    const canVoice = !!(inst && svcCore(inst.core));
+    // 语音状态对装得了模组或插件的核心都取：一键装不了 SVC 的（Banner、「其他」）自己装好了，照样给新建语音隧道的入口（同 v3.3.x）
+    const canVoice = !!(inst && inst.core !== "vanilla" && inst.kind !== "proxy");
     const [tu, appRes, voiceRes] = await Promise.all([
       ctx.api.get("/api/tunnels").catch(e => { if (isLeft(e)) throw e; tunErr = e; return null; }),
       ctx.api.get("/api/app").catch(e => { if (isLeft(e)) throw e; return null; }),
@@ -948,10 +954,10 @@ export async function mount(ctx, shell) {
       h("div", { class: "nt-card-foot" }, autoSw.el, toggleBtn),
     );
 
-    // 右侧：Simple Voice Chat 语音隧道卡片（#48：装得了 SVC 的核心一直显示；正在开启、开启失败时照旧画那几步）
+    // 右侧：Simple Voice Chat 语音隧道卡片（#48：装得了 SVC 的核心一直显示，别的核心自己装好了 SVC 才显示；正在开启、开启失败时照旧画那几步）
     let voiceCard = null;
     let vRef = null;
-    if ((voiceView && voiceView.capable) || vt) {
+    if (voiceUsable() || vt) {
       if (vt && !voiceRun) {
         vRef = { curTun: vt, addrSig: "" };
         const vDot = h("i", { class: "nt-dot" });
@@ -1092,10 +1098,10 @@ export async function mount(ctx, shell) {
   }
 
   // 「语音 UDP」那一行（#48，草图 detail-net.js 的 fvoiceRow）：自建 frps 开着（这台的自建 frps 隧道跟随服务器启动、用的是设置里的服务端）、
-  // 核心装得了 Simple Voice Chat 才有。没开时一颗「开启」；走的时候写正在做哪一步；失败一句短话（原句进悬停）加「重试」；
+  // 核心一键装得了 Simple Voice Chat、或者已经自己装好（voiceUsable）才有。没开时一颗「开启」；走的时候写正在做哪一步；失败一句短话（原句进悬停）加「重试」；
   // 开了以后状态同自建 frps 那条，右边删除。签名变了才重画这一块（见 swapFrpsExtra）
   function fvoiceShown(custom) {
-    return !!(custom && custom.autoStart && !custom.serverAddr && voiceView && voiceView.capable);
+    return !!(custom && custom.autoStart && !custom.serverAddr && voiceUsable());
   }
   function fvoiceSig(custom) {
     if (!fvoiceShown(custom)) return "";

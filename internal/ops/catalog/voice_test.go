@@ -3,6 +3,7 @@ package catalog
 import (
 	"archive/zip"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,8 +13,11 @@ import (
 	"sync"
 	"testing"
 
+	"minedeck/internal/app"
 	"minedeck/internal/bridge"
 	"minedeck/internal/frpacct"
+	"minedeck/internal/inst"
+	"minedeck/internal/mcsrc"
 	"minedeck/internal/musicshare"
 	"minedeck/internal/ops"
 	"minedeck/internal/tunnel"
@@ -359,5 +363,114 @@ func TestVoiceOpsPermissions(t *testing.T) {
 	}
 	if v := get(ui); !v.AskNow {
 		t.Fatalf("清掉以后又问：%+v", v)
+	}
+}
+
+// voiceRegCore 把夹具里的「生存服」换成别的核心（1.20.1，停着），用真的隧道列表。withSVC 时在 mods 里放一个 Fabric 版的 SVC
+// （带 configbuilder，自己装的那种）。
+func voiceRegCore(t *testing.T, core mcsrc.Core, withSVC bool) (*ops.Registry, *inst.Manager, string) {
+	t.Helper()
+	newCatalog(t) // 定好数据目录，写好「生存服」的文件夹
+	dir := filepath.Join(app.ServersDir, "s1")
+	s, _ := json.Marshal(inst.Settings{Name: "生存服", Core: core, MC: "1.20.1", XmxMB: 2048, XmsMB: 1024})
+	if err := os.WriteFile(filepath.Join(dir, "instance.json"), s, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if withSVC {
+		jar := filepath.Join(dir, "mods", "voicechat-fabric-1.20.1-2.5.26.jar")
+		if err := os.MkdirAll(filepath.Dir(jar), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(jar)
+		if err != nil {
+			t.Fatal(err)
+		}
+		zw := zip.NewWriter(f)
+		for name, body := range map[string]string{
+			"fabric.mod.json": `{"id":"voicechat","version":"1.20.1-2.5.26"}`,
+			"de/maxhenkel/voicechat/configbuilder/ConfigBuilder.class": "x",
+		} {
+			w, _ := zw.Create(name)
+			_, _ = w.Write([]byte(body))
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	mgr, err := inst.NewManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(Env{Mgr: mgr, Tun: tunnel.NewManager(), Port: 27333}), mgr, dir
+}
+
+// 一键装不了 SVC 的核心（Banner、「其他」）：自己装好了 SVC 的照样能开（v3.3.x 的联机页对它们就给「新建语音隧道」），
+// 不用装那一步，建隧道、写地址照做；只是点「启动」时不问。没装的同步报原因、不起任务、不建隧道。
+func TestVoiceSetupManualSVCOnOtherCores(t *testing.T) {
+	ctx := context.Background()
+	ui := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
+	const addGame = `{"provider":"custom","name":"生存服游戏","remotePort":30001,"localPort":25565,"boundInstance":"生存服","autoStart":true}`
+	voiceTunnels := func(reg *ops.Registry) int {
+		t.Helper()
+		v, err := reg.Do(ctx, ui, "instance.voice.get", ops.Args(`{"inst":"生存服"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(v.(*voiceView).Remote.Tunnels)
+	}
+	for _, core := range []mcsrc.Core{mcsrc.CoreBanner, mcsrc.CoreOther} {
+		t.Run(string(core)+"/自己装好了", func(t *testing.T) {
+			stubFrps(t, "frps.example.com")
+			reg, mgr, dir := voiceRegCore(t, core, true)
+			if _, err := reg.Do(ctx, ui, "tunnel.add", ops.Args(addGame)); err != nil {
+				t.Fatal(err)
+			}
+			got, err := reg.Do(ctx, ui, "instance.voice.get", ops.Args(`{"inst":"生存服"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v := got.(*voiceView); v.Capable || v.Why == "" || !v.SVC.Installed || v.Block != "" || v.AskNow || v.Game == nil {
+				t.Fatalf("一键装不了、自己装好了：应开得了（block 为空）、点启动不问：%+v", v)
+			}
+			res, err := reg.Do(ctx, ui, "instance.voice.setup", ops.Args(`{"inst":"生存服"}`))
+			if err != nil {
+				t.Fatalf("自己装好了 SVC 应开得了：%v", err)
+			}
+			snap := waitTaskEnded(t, mgr.Tasks, res.(map[string]any)["taskId"].(string))
+			if snap.Err != "" || !slices.ContainsFunc(snap.Log, func(l string) bool { return strings.Contains(l, "已经装着 Simple Voice Chat") }) {
+				t.Fatalf("任务：%+v", snap)
+			}
+			if n := voiceTunnels(reg); n != 1 {
+				t.Fatalf("应建好一条语音隧道，现在 %d 条", n)
+			}
+			p, err := bridge.LoadProps(filepath.Join(dir, "config", "voicechat", "voicechat-server.properties"))
+			if err != nil {
+				t.Fatalf("SVC 的配置（模组版在 config/voicechat/）：%v", err)
+			}
+			if host, _ := p.Get("voice_host"); host != "frps.example.com:30001" {
+				t.Fatalf("voice_host：%q", host)
+			}
+		})
+		t.Run(string(core)+"/没装", func(t *testing.T) {
+			stubFrps(t, "frps.example.com")
+			reg, _, _ := voiceRegCore(t, core, false)
+			if _, err := reg.Do(ctx, ui, "tunnel.add", ops.Args(addGame)); err != nil {
+				t.Fatal(err)
+			}
+			got, err := reg.Do(ctx, ui, "instance.voice.get", ops.Args(`{"inst":"生存服"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v := got.(*voiceView); v.Capable || v.SVC.Installed || !strings.Contains(v.Block, "暂不支持一键安装") || v.AskNow {
+				t.Fatalf("一键装不了、也没装：应说原因、不问：%+v", v)
+			}
+			if _, err := reg.Do(ctx, ui, "instance.voice.setup", ops.Args(`{"inst":"生存服"}`)); ops.CodeOf(err) != 400 || !strings.Contains(err.Error(), "暂不支持一键安装") {
+				t.Fatalf("没装 SVC 应 400 说原因：%v", err)
+			}
+			if n := voiceTunnels(reg); n != 0 {
+				t.Fatalf("开不了时不该建隧道，现在 %d 条", n)
+			}
+		})
 	}
 }

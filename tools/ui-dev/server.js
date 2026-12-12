@@ -7271,7 +7271,7 @@ const sfFrpsAddr = state => String(stage3PublicCfg(state, publicCfg(state)).frps
 // 同 catalog.voiceBlock：[原因, 状态码]
 function sfBlock(state, i, local, game, voice) {
   const [cap, why] = sfCapable(i);
-  if (!cap) return [why, 400];
+  if (!cap && !musicInst(state.music, i.name).svc) return [why, 400]; // 一键装不了、自己装好了 SVC 的照样能开
   if (!local) return [SF_LOCAL, 403];
   if (LOAD_FAIL[state.tunnelsLoadFail]) return [LOAD_FAIL[state.tunnelsLoadFail].hint || "隧道配置没读出来，请先到「联机」页处理", 503];
   if (voice) return ["", 0];
@@ -7318,7 +7318,7 @@ function sfVoiceView(state, i) {
   }
   const [block] = sfBlock(state, i, local, game, voice);
   if (block) v.block = block;
-  v.askNow = !block && !!game && !voice && !v.ask;
+  v.askNow = capable && !block && !!game && !voice && !v.ask;
   return v;
 }
 // 让各个开启远程语音的任务按时间往前走；做完一步才改那一步的东西（同后端：做过的不撤回）
@@ -7434,7 +7434,6 @@ async function startflowHandler(state, req, res, p, m, seg) {
     if (!local) return err(res, 403, SF_LOCAL), true;
     const b = await readBody(req);
     const v = sfVoiceView(state, i);
-    if (!v.capable) return err(res, 400, v.why), true;
     if (b.bridge && !v.music) return err(res, 400, "这台服务器用不了音乐共享组件"), true;
     if (LOAD_FAIL[state.tunnelsLoadFail]) return err(res, 503, LOAD_FAIL[state.tunnelsLoadFail].raw, LOAD_FAIL[state.tunnelsLoadFail].hint), true;
     const { game, voice } = sfTunnels(state, name);

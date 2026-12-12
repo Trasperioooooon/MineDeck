@@ -18,9 +18,10 @@ import { icon } from "../lib/icons.js";
 
 export const styles = ["parts/voice-setup.css"];
 
-// 装得了 Simple Voice Chat 的核心（同后端 musicshare.svcTarget）：别的核心点「启动」时不去问后端
+// 一键装得了 Simple Voice Chat 的核心（同后端 musicshare.svcTarget）：别的核心点「启动」时不问、也不去问后端
+// （联机页不看这张表：别的核心上自己装好了 SVC 的，那边照样给新建语音隧道的入口）
 const SVC_CORES = new Set(["neoforge", "forge", "mohist", "fabric", "paper", "leaves", "purpur", "folia"]);
-export const svcCore = core => SVC_CORES.has(String(core || ""));
+const svcCore = core => SVC_CORES.has(String(core || ""));
 
 const PLAT = { openfrp: "OpenFrp", natfrp: "樱花穿透" };
 const LOADER = { neoforge: "NeoForge", forge: "Forge", fabric: "Fabric", paper: "Paper", purpur: "Purpur", folia: "Folia" };

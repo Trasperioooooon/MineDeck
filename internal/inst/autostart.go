@@ -106,6 +106,9 @@ func (m *Manager) AutoStartAll(opt AutoStartOptions) []AutoStartFailure {
 		if cur, err := m.Get(i.Name); err != nil || cur != i || i.Status() != "stopped" {
 			continue // 删掉了、换成同名的另一台了，或者已经有人把它开起来了
 		}
+		if !i.PoliciesSnapshot().AutoStart {
+			continue // 名单是一开始定的：等网络、等前面几台的这段时间里，有人把这台的「随 MineDeck 启动」关了
+		}
 		if msg := m.autoStartOne(i, opt.StepWait); msg != "" {
 			fails = append(fails, AutoStartFailure{Name: i.Name, Err: msg})
 			events.Publish("instance.startfail", map[string]any{"instance": i.Name, "error": msg, "auto": true})

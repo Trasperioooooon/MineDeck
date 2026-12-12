@@ -97,9 +97,11 @@ func platformTitle(p string) string {
 }
 
 // voiceBlock 现在开不了远程语音的原因和对应的状态码；能开时为空。已经有语音隧道时只差装 SVC、写地址，不再看游戏隧道和账户。
+// 一键装不了 SVC 的核心（Banner、「其他」）上，自己装好了 SVC 的照样能开：只是不用装那一步，建语音隧道、写地址照做
+// （v3.3.x 的联机页对它们就给「新建语音隧道」，不能因为加了一键安装反而没了入口）。
 func voiceBlock(v *musicshare.VoiceInfo, local bool, game, voice *tunnel.Status, acct voiceAcct) (string, int) {
 	switch {
-	case !v.Capable:
+	case !v.Capable && !v.SVC.Installed:
 		return v.Why, 400
 	case !local:
 		return voiceLocalMsg, 403
@@ -147,7 +149,7 @@ type voiceAskArgs struct {
 func (c *cat) voiceOps() {
 	c.reg.Register(&ops.Op{
 		Name: "instance.voice.get", Title: "查看远程语音", Level: ops.Read,
-		Desc: "远程语音（Simple Voice Chat 和语音隧道）现在的样子，不联网：capable 这种核心装不装得了 SVC（why 是原因）；" +
+		Desc: "远程语音（Simple Voice Chat 和语音隧道）现在的样子，不联网：capable 这种核心能不能一键装 SVC（why 是原因；装不了但自己装好了的照样能开）；" +
 			"svc 装没装（place 是 mods 还是 plugins）；config 是 SVC 的服务端配置（found、port、voiceHost、path）；port 是语音的本地 UDP 端口，" +
 			"portFrom 为 config 表示取自配置、default 表示还没有配置；remote 是语音隧道和 voice_host 的状态（同 music.status 的 remote）；" +
 			"game 是绑定的游戏隧道；ask 是点「启动」时问过没有（空、no、yes）；block 是现在开不了的原因；askNow 是点「启动」时该不该问。",
@@ -181,7 +183,8 @@ func (c *cat) voiceOps() {
 				acct = c.Accounts
 			}
 			out.Block, _ = voiceBlock(v, caller.Local, game, voice, acct)
-			out.AskNow = out.Block == "" && game != nil && voice == nil && v.Ask == ""
+			// 点「启动」时只对一键装得了 SVC 的核心问；自己装好 SVC 的别种核心不问，要开去联机页
+			out.AskNow = v.Capable && out.Block == "" && game != nil && voice == nil && v.Ask == ""
 			return out, nil
 		},
 	})
