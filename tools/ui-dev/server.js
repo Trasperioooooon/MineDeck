@@ -5034,7 +5034,7 @@ function stage3CheckMemCap(state, instName, xmxMb) {
   return "";
 }
 function stage3MinJavaOf(core, mc) {
-  if (core === "velocity") return 21;
+  if (core === "velocity") return parseInt(mc, 10) >= 4 ? 25 : 21;
   if (core === "waterfall") return 17;
   const m = String(mc || "").match(/^(\d+)\.(\d+)(?:\.(\d+))?/);
   if (!m) return 21;

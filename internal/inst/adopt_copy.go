@@ -342,8 +342,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 	case major != 0:
 		t.Logf("按你选的用 Java %d", major)
 	case kind == mcsrc.KindProxy:
-		major = mcsrc.FixedJavaOf(req.Core)
-		t.Logf("代理端 %s 使用 Java %d", req.Core, major)
+		major = mcsrc.ProxyJava(ctx, req.Core, req.MC, t.Logf)
 	default:
 		if known {
 			if meta, merr := mcsrc.GetVersionMeta(ctx, req.MC); merr == nil {

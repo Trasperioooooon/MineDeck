@@ -35,9 +35,7 @@ type fillBuild struct {
 func fillVersions(ctx context.Context, project string, game bool) ([]string, error) {
 	var resp struct {
 		Versions []struct {
-			Version struct {
-				ID string `json:"id"`
-			} `json:"version"`
+			Version fillVersionInfo `json:"version"`
 		} `json:"versions"`
 	}
 	if err := dl.FetchJSON(ctx, []string{fillRoot + project + "/versions"}, &resp); err != nil {
@@ -48,6 +46,9 @@ func fillVersions(ctx context.Context, project string, game bool) ([]string, err
 		id := v.Version.ID
 		if game && (strings.Contains(id, "-rc") || strings.Contains(id, "-pre") || strings.Contains(id, "snapshot")) {
 			continue
+		}
+		if !game {
+			v.Version.noteJava(project, id) // 设置页要按版本说「需要 Java 几」，那里不能联网（见 proxyjava.go）
 		}
 		ids = append(ids, id)
 	}

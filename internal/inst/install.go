@@ -270,8 +270,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 	var meta *mcsrc.VersionMeta
 	var javaMajor int
 	if kind == mcsrc.KindProxy {
-		javaMajor = mcsrc.FixedJavaOf(req.Core)
-		t.Logf("代理端 %s 使用 Java %d", req.Core, javaMajor)
+		javaMajor = mcsrc.ProxyJava(ctx, req.Core, req.MC, t.Logf)
 	} else {
 		var err error
 		meta, err = mcsrc.GetVersionMeta(ctx, req.MC)

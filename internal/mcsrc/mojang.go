@@ -220,10 +220,10 @@ func VersionOrder(ctx context.Context, id string) int {
 }
 
 // MinJavaCached 返回指定核心与 MC 版本的最低 Java 大版本（不联网，供 GET /api/instances 等即时路径）。
-// 代理端返回其固定 Java 版本；其余核心优先按本地清单索引推算，无缓存或自定义版本按版本号规则兜底。
+// 代理端见 ProxyJavaCached；其余核心优先按本地清单索引推算，无缓存或自定义版本按版本号规则兜底。
 func MinJavaCached(core Core, mc string) int {
-	if fixed := FixedJavaOf(core); fixed > 0 {
-		return fixed
+	if major := ProxyJavaCached(core, mc); major > 0 {
+		return major
 	}
 	mc = strings.TrimSpace(mc)
 	if mc == "" {
