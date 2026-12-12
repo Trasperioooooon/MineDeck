@@ -7395,6 +7395,12 @@ function sfApply(state, i, key, x, t) {
 }
 async function startflowHandler(state, req, res, p, m, seg) {
   sfAdvance(state);
+  // #47：全局「开机自动启动 MineDeck」仅本机（同 app.config.set：局域网带着 autoStart 整次 403，别的键也不改）
+  if (p === "/api/config" && m === "PUT" && state.local === false) {
+    const b = await readBody(req);
+    if ("autoStart" in b) return err(res, 403, "开机自动启动仅支持在本机修改"), true;
+    return false;
+  }
   if (seg[2] === "tasks" && seg[3] && seg[3].startsWith("task-voice-") && m === "GET") {
     const t = state.taskList.find(x => x.id === seg[3]);
     if (!t) return err(res, 404, "任务不存在"), true;
