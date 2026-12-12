@@ -346,3 +346,49 @@ func TestRateLimitDeadlineAnd429(t *testing.T) {
 		t.Fatalf("撞上 429 要等到重置再查：%v %v 等了 %v", vs, err, clock.now().Sub(before))
 	}
 }
+
+// 按 SHA-1 认文件（服务器里已有的、清单里从电脑添加的）一次最多问 100 个：清单 200 项全是本地文件时分两批（#45）。
+// 问过的记着，再认一遍不再问。
+func TestVersionFilesInBatches(t *testing.T) {
+	var mu sync.Mutex
+	var sizes []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Hashes []string `json:"hashes"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		sizes = append(sizes, len(body.Hashes))
+		mu.Unlock()
+		out := map[string]mrVersion{}
+		for i, h := range body.Hashes {
+			if i%2 == 0 {
+				out[h] = mrVersion{ID: "v-" + h[:6], ProjectID: "p-" + h[:6]}
+			}
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	t.Cleanup(srv.Close)
+	s := New(t.TempDir(), srv.URL)
+	var hashes []string
+	for i := range 250 {
+		hashes = append(hashes, fmt.Sprintf("%040x", i+1))
+	}
+	got, err := s.versionFiles(context.Background(), hashes)
+	if err != nil || len(got) != 125 {
+		t.Fatalf("认出来一半：%d %v", len(got), err)
+	}
+	mu.Lock()
+	if fmt.Sprint(sizes) != "[100 100 50]" {
+		t.Fatalf("应分三批、每批最多 100 个：%v", sizes)
+	}
+	mu.Unlock()
+	if again, _ := s.versionFiles(context.Background(), hashes); len(again) != 125 {
+		t.Fatalf("再认一遍：%d", len(again))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sizes) != 3 {
+		t.Fatalf("问过的（连认不出的）记着，不该再问：%v", sizes)
+	}
+}
