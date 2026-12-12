@@ -186,7 +186,9 @@ export async function runVoiceSetup(ctx, name, { bridge = false, steps = null, o
     list.forEach((s, i) => {
       const k = keys[i];
       if (!k) return;
-      const st = s.status === "running" ? "run" : s.status === "done" ? (steps && steps.state[k] === "skip" ? "skip" : "ok") : s.status === "error" ? "bad" : (done.has(k) ? steps.state[k] : "wait");
+      // 一开始就跳过的（已装的 SVC）一直画跳过：后端那一步只是看一眼，不转圈
+      const skip = steps && steps.state[k] === "skip";
+      const st = s.status === "error" ? "bad" : skip ? "skip" : s.status === "running" ? "run" : s.status === "done" ? "ok" : (done.has(k) ? steps.state[k] : "wait");
       if (steps) steps.set(k, st);
       if (st === "run" && lastRun !== k) {
         lastRun = k;

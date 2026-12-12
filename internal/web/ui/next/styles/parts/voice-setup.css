@@ -35,6 +35,7 @@
   width: 9px;
   height: 9px;
   border-radius: var(--r-pill);
+  corner-shape: round; /* 全局的圆角是 squircle，9 像素的小圈会画成方块（草图同） */
   box-sizing: border-box;
   border: 1.5px solid var(--line-check);
 }

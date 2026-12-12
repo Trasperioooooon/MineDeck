@@ -7328,7 +7328,7 @@ function sfAdvance(state) {
     const t = state.taskList.find(e => e.id === id);
     if (!t || t.ended) continue;
     const i = state.instances.find(e => e.name === x.inst);
-    const idx = Math.floor((Date.now() - x.t0) / x.stepMs);
+    const idx = Math.floor((Date.now() - x.t0) / x.stepMs) + (x.svcSkip ? 1 : 0); // 已装着 SVC：那一步同真后端一下就过
     for (let k = 0; k < x.keys.length; k++) {
       const key = x.keys[k], step = t.steps[k];
       if (k < idx && step.status !== "done" && step.status !== "error") {
@@ -7447,7 +7447,7 @@ async function startflowHandler(state, req, res, p, m, seg) {
     const keys = ["svc", "tunnel", "host", ...(b.bridge ? ["bridge"] : [])];
     const NAMES = { svc: "安装 Simple Voice Chat", tunnel: "新建语音隧道", host: "写入语音地址", bridge: "安装音乐共享组件" };
     const id = `task-voice-${++s.seq}`;
-    s.tasks[id] = { id, inst: name, keys, t0: Date.now(), stepMs: Math.max(20, +s.stepMs || 300), failKey: s.fail || "" };
+    s.tasks[id] = { id, inst: name, keys, t0: Date.now(), stepMs: Math.max(20, +s.stepMs || 300), failKey: s.fail || "", svcSkip: !!musicInst(state.music, name).svc };
     state.taskList.push({ id, title: `为「${name}」开启远程语音`, kind: "voice", inst: name, steps: keys.map(k => ({ name: NAMES[k], status: "pending" })),
       log: [], label: "", warnings: [], ended: false, error: "", result: "" });
     return ok(res, { taskId: id }), true;
