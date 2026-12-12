@@ -155,9 +155,10 @@ module.exports = {
   },
 
   "联机：frpc 被杀毒软件拦下时报错条给「加入排除项…」，点了跳到存储位置那一行闪两下；别的报错和浏览器里没有这颗键": async t => {
-    // 原因放得下时不截、不重复进悬停；太长的截成三行，全文进悬停（这台没有语音隧道，游戏隧道那块是整宽的）
+    // 原因放得下时不截、不重复进悬停；太长的截成三行，全文进悬停。要看整宽的游戏隧道那块：#48 起装得了 Simple Voice Chat 的核心
+    // 语音卡一直在（游戏隧道那块只剩半宽），这里把这台换成装不了的原版
     const LONG = BLOCKED.replace("openfrp", "openfrp" + "\\很长很长的文件夹名字".repeat(16));
-    await t.state({ accounts: { openfrp: { state: "connected" } }, tunnel: { id: "t1", running: false, lastError: LONG } });
+    await t.state({ accounts: { openfrp: { state: "connected" } }, tunnel: { id: "t1", running: false, lastError: LONG }, inst: { name: "生存服 · 朋友", core: "vanilla" } });
     let page = await t.open(netUrl("生存服 · 朋友"), withDefender);
     await page.waitForSelector(".nt-bound .nt-card .nt-err-bar:not([hidden])");
     await t.until(async () => (await page.getAttribute(".nt-card .nt-err-txt", "data-tip")) === LONG, "截掉的全文进悬停");
