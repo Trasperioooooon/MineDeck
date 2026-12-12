@@ -402,7 +402,8 @@ func TestScanLocal(t *testing.T) {
 }
 
 // A32：扫描 mods 目录算 jar 的 SHA-1 时按「完整路径 + 大小 + 修改时间」做进程内缓存。
-// 同一个文件三样没变时第二次不再读文件内容，但联网查 /version_files 不缓存；修改时间或大小变化则重算；超出上限清掉最旧的且并发安全。
+// 同一个文件三样没变时第二次不再读文件内容；修改时间或大小变化则重算；超出上限清掉最旧的且并发安全。
+// 联网查 /version_files 的结果另有几分钟的缓存（#45，cache.go）：第二次扫描不再联网，Fresh（安装、重新检查）时照常联网。
 func TestScanLocalCachesFileSHA1(t *testing.T) {
 	mr := newFakeMR(t)
 	s := New(t.TempDir(), mr.srv.URL)
@@ -442,7 +443,7 @@ func TestScanLocalCachesFileSHA1(t *testing.T) {
 		t.Fatalf("第一次扫描应请求 1 次 /version_files，实际 %d", got)
 	}
 
-	// 第二次扫描（路径、大小、修改时间都没变）：命中缓存不再读文件内容，但照常联网查 /version_files
+	// 第二次扫描（路径、大小、修改时间都没变）：命中缓存不再读文件内容，/version_files 的结果也还记着
 	l2 := s.ScanLocal(context.Background(), dir)
 	if l2.Projects["fapi"] != "fabric-api.jar" {
 		t.Fatalf("第二次扫描未认出 fapi：%+v", l2.Projects)
@@ -450,8 +451,11 @@ func TestScanLocalCachesFileSHA1(t *testing.T) {
 	if got := readCount(jarPath); got != 1 {
 		t.Fatalf("文件未变时第二次扫描不应再读文件内容，实际读了 %d 次", got)
 	}
-	if got := mr.count("/version_files") - beforeNet; got != 2 {
-		t.Fatalf("联网查 /version_files 不缓存，第二次扫描后应累计请求 2 次，实际 %d", got)
+	if got := mr.count("/version_files") - beforeNet; got != 1 {
+		t.Fatalf("几分钟之内再扫描不该再问 /version_files，累计应是 1 次，实际 %d", got)
+	}
+	if l := s.ScanLocal(Fresh(context.Background()), dir); l.Projects["fapi"] != "fabric-api.jar" || mr.count("/version_files")-beforeNet != 2 {
+		t.Fatalf("Fresh 时要照常联网：%+v，累计 %d 次", l.Projects, mr.count("/version_files")-beforeNet)
 	}
 
 	// 改了修改时间（内容和大小不变）：必须重算

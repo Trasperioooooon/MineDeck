@@ -951,7 +951,7 @@ export function createModCart(opts = {}) {
   function reportFull(rest) {
     const max = Number(st.cart.max) || 0;
     const left = rest.filter(f => f.name.toLowerCase().endsWith(".jar")).length;
-    toastErr(`待装清单已满，还有 ${left} 个文件没有添加`, max ? `待装清单最多放 ${max} 项（Modrinth 上挑的和从电脑添加的合计）` : "");
+    toastErr(`待装清单已满，还有 ${left} 个文件没有添加`, `${max ? `待装清单最多放 ${max} 项（Modrinth 上挑的和从电脑添加的合计）。` : ""}先安装这一批，装完清单会空出来`);
   }
 
   async function uploadLocalFiles(files) {

@@ -225,10 +225,11 @@ export async function mount(ctx, shell) {
     return { addedMissing: hasSnapshotGap };
   }
 
-  async function fetchAddons(checkUpdates = true) {
+  // fresh：人点了「刷新」，后端不用几分钟内记下的 Modrinth 查询结果、重新检查更新
+  async function fetchAddons(checkUpdates = true, fresh = false) {
     const seq = ++fetchSeq;
     const startMutGen = mutGen;
-    const qs = checkUpdates ? "?updates=1" : "?updates=0";
+    const qs = (checkUpdates ? "?updates=1" : "?updates=0") + (fresh ? "&fresh=1" : "");
     const data = await ctx.api.get(`/api/instances/${encName}/addons${qs}`);
     if (seq !== fetchSeq) return null;
     if (!addonsData || mutGen === startMutGen) {
@@ -849,7 +850,7 @@ export async function mount(ctx, shell) {
         try {
           bgInFlight = false;
           checkingUpdates = false;
-          const fresh = await fetchAddons(true);
+          const fresh = await fetchAddons(true, true);
           if (fresh) {
             syncSegAndCartIds();
             paintDraftBox();

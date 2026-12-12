@@ -44,7 +44,7 @@ const MaxLocalSize = 256 << 20
 // maxLocalSize 实际用的上限（测试里改小）。
 var maxLocalSize int64 = MaxLocalSize
 
-// 文件名长度上限：字数和字节数各卡一道（中文一个字 3 字节）。给 AI 的清单有 16KB 上限，名字不能太长。
+// 文件名长度上限：字数和字节数各卡一道（中文一个字 3 字节）。给 AI 的结果有上限（单个工具结果 64 KB），名字不能太长。
 const (
 	maxLocalNameRunes = 100
 	maxLocalNameBytes = 200
@@ -277,7 +277,7 @@ func (s *Service) AddLocal(inst, src, name string) (lf LocalFile, dup bool, err 
 		}
 	}
 	if n := len(s.carts[inst]) + len(list); n >= MaxItems {
-		return lf, false, errorf(400, "待装清单最多放 %d 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 %d 项", MaxItems, n)
+		return lf, false, fullErr(n)
 	}
 	if err := os.MkdirAll(s.stagedDir(inst), 0o755); err != nil {
 		return lf, false, errorf(500, "暂存「%s」失败：%v", name, noPath(err))
