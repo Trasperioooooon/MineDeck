@@ -2,7 +2,7 @@
 // 把本地 MC 服务器端口映射到公网。OpenFrp、樱花穿透的隧道可以在服务商官网建好后手动添加，
 // 连着平台账户时也可以在 MineDeck 里新建、导入、连平台上的一起删（那一块在 internal/frpacct，经本包落进列表）。
 // 本包负责凭据保存、frpc 下载、一键启动、公网地址提取与状态管理。
-// 凭据用 DPAPI 加密后存进 tunnels.json（"dpapi:…"），只在启动 frpc 时解开。
+// 凭据加密后存进 tunnels.json，Windows 用 DPAPI，Linux 用数据目录下的主密钥文件，启动 frpc 时解开。
 package tunnel
 
 import (
@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,7 +41,7 @@ type Tunnel struct {
 	ID         string `json:"id"`
 	Provider   string `json:"provider"` // openfrp | natfrp | custom
 	Name       string `json:"name"`
-	Credential string `json:"credential"`           // openfrp 用户密钥 / natfrp 访问密钥 / custom auth token；存盘和内存里都是 DPAPI 密文
+	Credential string `json:"credential"`           // openfrp 用户密钥 / natfrp 访问密钥 / custom auth token；存盘和内存里都是密文
 	ProxyID    string `json:"proxyId,omitempty"`    // openfrp 隧道ID / natfrp 隧道ID
 	ServerAddr string `json:"serverAddr,omitempty"` // custom: frps 地址
 	ServerPort int    `json:"serverPort,omitempty"` // custom: frps 端口
@@ -102,7 +103,7 @@ type Manager struct {
 	starting map[string]bool // 正在启动中的隧道ID（登记进 running 前的占位，防并发/重复 Start 双启 frpc）
 	consoles map[string]*procutil.Console
 	lastErr  map[string]string // 隧道ID → 最近一次失败原因（启动前的失败、frpc 报的错、意外退出；运行态，不持久化）
-	broken   map[string]bool   // 隧道ID → 凭据解不开（换了电脑或 Windows 用户），不能启动
+	broken   map[string]bool   // 隧道ID → 凭据解不开，不能启动；主密钥文件暂时不可用不算
 	// guardPort MineDeck 自己的网页端口（0 表示不查）：自定义 frps 的隧道不许指向它，见 SetGuardPort
 	guardPort int
 	// loadErr tunnels.json 在、却没读成（见 LoadError）。不为空时列表是空的，一律不许保存；
@@ -231,7 +232,7 @@ func NewManager() *Manager {
 
 func (m *Manager) file() string { return ListFile() }
 
-// ListFile 隧道列表 tunnels.json 的完整路径（程序目录下；凭据是 DPAPI 密文，旁边的「tunnels.json.bak-…」是它的备份）。
+// ListFile 隧道列表 tunnels.json 的完整路径（数据目录下，凭据加密保存，旁边的「tunnels.json.bak-…」是它的备份）。
 func ListFile() string { return filepath.Join(app.Base, "tunnels.json") }
 
 // LoadError tunnels.json 在，却没读成：读不出来（被别的程序占着、没有读取权限），或者读出来了解析不了（文件坏了）。
@@ -344,7 +345,8 @@ func (m *Manager) load() {
 				t.Credential, migrated = sealed, true
 			}
 		default:
-			if !secret.Readable(t.Credential) {
+			// 主密钥文件暂时不可用时，启动隧道再读一次，不让用户误删隧道。
+			if err := secret.CheckReadable(t.Credential); err != nil && !errors.Is(err, secret.ErrKeyUnusable) {
 				m.broken[t.ID] = true
 			}
 		}
@@ -719,7 +721,7 @@ func encodeTunnels(seq int, tunnels []*Tunnel) ([]byte, error) {
 	}{seq, tunnels}, "", "  ")
 }
 
-// dropBackup 写回没成时删掉刚留的、凭据这次加密过的那种备份，返回还在的备份名（删掉了是空的）。DPAPI 每次加密的密文
+// dropBackup 写回没成时删掉刚留的、凭据这次加密过的那种备份，返回还在的备份名（删掉了是空的）。同一份凭据每次加密的密文
 // 都不一样，这种备份 keepBackup 认不出「内容一样的旧备份」，tunnels.json 只读时不删就每次启动多一份；
 // 写回没成，原文件还在，用不着它，下次写之前会再留一份。删不掉就留着，照实报它的名字。
 func dropBackup(path, name string) string {
@@ -792,7 +794,7 @@ type Status struct {
 	// FrpcBlocked 最近一次失败是 frpc 被杀毒软件拦下或删掉（lastError 是 frpcBlockedHint 给的那句）。
 	// 窗口版的联机页据此在报错旁边给「加入排除项」的入口（跳到「设置 → 存储位置」）
 	FrpcBlocked bool `json:"frpcBlocked,omitempty"`
-	CredBroken  bool `json:"credBroken,omitempty"` // 凭据解不开（换了电脑或 Windows 用户），要重填
+	CredBroken  bool `json:"credBroken,omitempty"` // 凭据解不开，要重填；主密钥文件暂时不可用时不标记
 	Online      bool `json:"online,omitempty"`     // 运行中，而且这次运行已经连上（报过成功或拿到过公网地址）
 	// HasCredential 存着凭据（凭据本身不下发）。界面靠它决定给不给自定义 frps 的隧道显示「清除凭据」
 	HasCredential bool `json:"hasCredential,omitempty"`
@@ -869,6 +871,10 @@ func (m *Manager) Add(t Tunnel) (*Tunnel, error) {
 		return nil, err
 	}
 	if err := checkProxyID(&t, nil); err != nil {
+		return nil, err
+	}
+	// tunnels.json 没读成时先拦下，避免 Seal 在目录缺失时触盘或白做加密。
+	if err := m.LoadErr(); err != nil {
 		return nil, err
 	}
 	sealed, err := secret.Seal(t.Credential)
@@ -969,6 +975,9 @@ func (m *Manager) UpdateOpt(id string, t Tunnel, opt UpdateOpts) error {
 	if err := checkEdit(&t, opt); err != nil {
 		return err
 	}
+	if err := m.LoadErr(); err != nil {
+		return err
+	}
 	sealed, err := secret.Seal(t.Credential)
 	if err != nil {
 		return fmt.Errorf("凭据：%w", err)
@@ -985,7 +994,10 @@ func (m *Manager) UpdateOpt(id string, t Tunnel, opt UpdateOpts) error {
 // 合并在 m.mu 里做：拿锁以后再取存着的那份，两个窗口先后保存，后一个合在前一个存下的结果上，不会把它改回去。
 // 合好以后的检查和写盘和 UpdateOpt 是同一段（checkEdit、replaceLocked）。
 func (m *Manager) PatchOpt(id string, p Patch, opt UpdateOpts) error {
-	// 凭据在拿锁前加密（DPAPI 不快，不占着锁）。先去掉前后空白：UpdateOpt 那边是 validateKeep 修剪过以后才加密的
+	if err := m.LoadErr(); err != nil {
+		return err
+	}
+	// 凭据在拿锁前加密（加密可能耗时，不占着锁）。先去掉前后空白：UpdateOpt 那边是 validateKeep 修剪过以后才加密的
 	cred := ""
 	if p.Credential != nil {
 		cred = strings.TrimSpace(*p.Credential)
@@ -1405,7 +1417,9 @@ func (m *Manager) start(id, why string) error {
 	}
 	// 先解凭据再准备 frpc：解不开就不必下载 frpc
 	var cred string
-	if snap.UsesGlobalFrps() {
+	var err error
+	global := snap.UsesGlobalFrps()
+	if global {
 		cfg := app.GetConfig()
 		addr := normServerAddr(cfg.FrpsAddr)
 		if addr == "" || cfg.FrpsPort < 1 || cfg.FrpsPort > 65535 {
@@ -1414,21 +1428,39 @@ func (m *Manager) start(id, why string) error {
 		if err := checkServerAddr(addr); err != nil {
 			return fail(err)
 		}
-		if _, broken := app.FrpsTokenState(); broken {
-			return fail(fmt.Errorf("自建 frps 的连接密钥读不出来（可能换了电脑或 Windows 用户），请到「全局设置 → 内网穿透」重新填写"))
-		}
 		snap.ServerAddr = addr
 		snap.ServerPort = cfg.FrpsPort
-		cred = app.FrpsToken()
-		snap.Credential = cred
-	} else {
-		var err error
-		cred, err = secret.Unseal(snap.Credential)
-		if err != nil {
-			return fail(fmt.Errorf("这条隧道的凭据读不出来（可能换了电脑或 Windows 用户）。请重新填写。也可以删掉这条隧道再加一次。"))
+		if runtime.GOOS == "linux" {
+			// 启动时按这次实际读令牌的结果判断，不能用缓存的可读状态代替。
+			cred, err = app.ReadFrpsToken()
+		} else if _, broken := app.FrpsTokenState(); broken {
+			err = secret.ErrUnreadable
+		} else {
+			cred = app.FrpsToken()
 		}
-		snap.Credential = cred
+	} else {
+		cred, err = secret.Unseal(snap.Credential)
 	}
+	if errors.Is(err, secret.ErrKeyUnusable) {
+		return fail(fmt.Errorf("%w。请检查数据目录下的 secret.key，将权限改回 0600，属主改回运行 MineDeck 的用户。修复后可直接重新启动隧道", err))
+	}
+	if runtime.GOOS == "linux" && !global {
+		// 读入时主密钥文件不可用的，可能到这里才知道凭据是否真的解不开。
+		m.mu.Lock()
+		if err != nil {
+			m.broken[id] = true
+		} else {
+			delete(m.broken, id)
+		}
+		m.mu.Unlock()
+	}
+	if err != nil {
+		if global {
+			return fail(fmt.Errorf("自建 frps 的连接密钥读不出来（%s），请到「全局设置 → 内网穿透」重新填写", secret.UnreadableReason()))
+		}
+		return fail(fmt.Errorf("这条隧道的凭据读不出来（%s）。请重新填写。也可以删掉这条隧道再加一次。", secret.UnreadableReason()))
+	}
+	snap.Credential = cred
 	p := providerOf(snap.Provider)
 	if p == nil {
 		return fail(fmt.Errorf("未知服务商: %s", snap.Provider))

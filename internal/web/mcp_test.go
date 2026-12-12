@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -111,8 +112,12 @@ func TestMCPRoutes(t *testing.T) {
 	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(tok) || len(cfg.Data.Snippets) < 5 {
 		t.Fatalf("配置：%+v", cfg.Data)
 	}
-	if b, _ := os.ReadFile(filepath.Join(app.Base, "secrets.json")); !strings.Contains(string(b), `"mcp.token": "dpapi:`) || strings.Contains(string(b), tok) {
-		t.Fatalf("令牌要 DPAPI 加密：%s", b)
+	wantPrefix := `"mcp.token": "dpapi:`
+	if runtime.GOOS == "linux" {
+		wantPrefix = `"mcp.token": "keyfile:`
+	}
+	if b, _ := os.ReadFile(filepath.Join(app.Base, "secrets.json")); !strings.Contains(string(b), wantPrefix) || strings.Contains(string(b), tok) {
+		t.Fatalf("令牌要加密存盘（前缀 %s）：%s", wantPrefix, b)
 	}
 	if rt, err := os.ReadFile(filepath.Join(app.Base, "data", "mcp", "runtime.json")); err != nil || !strings.Contains(string(rt), `"port": 27333`) || strings.Contains(string(rt), tok) {
 		t.Fatalf("运行时文件：%v %s", err, rt)

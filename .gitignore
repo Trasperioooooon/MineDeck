@@ -9,6 +9,7 @@
 /update.bat
 # 配置和密钥，连同保存时的临时文件和手工备份（secrets.json.tmp、config.json.bak 之类）
 /config.json*
+/secret.key*
 /secrets.json*
 /tunnels.json*
 

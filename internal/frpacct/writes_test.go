@@ -6,15 +6,18 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 
 	"minedeck/internal/app"
+	"minedeck/internal/secret"
 	"minedeck/internal/tunnel"
 )
 
 // readOnlyTunnels tunnels.json 读得出来、写不进去（只读），隧道管理重新读一遍。
+// POSIX 上原子改名受父目录写权限控制（目标文件 0444 仍可被 rename 替换），因此非 Windows 上收紧 app.Base 为 0555。
 func readOnlyTunnels(t *testing.T) {
 	t.Helper()
 	p := filepath.Join(app.Base, "tunnels.json")
@@ -23,10 +26,24 @@ func readOnlyTunnels(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Chmod(p, 0o444); err != nil {
+	if runtime.GOOS == "windows" {
+		if err := os.Chmod(p, 0o444); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
+		return
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root 用户忽略目录只读权限")
+	}
+	// 先确保主密钥已建好，后续 CreateTunnel 才能走到写 tunnels.json 报 SaveError 的那一关。
+	if _, err := secret.Seal("seed"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
+	if err := os.Chmod(app.Base, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(app.Base, 0o755) })
 }
 
 func hasProxy(ts []PlatformTunnel, id string) bool {

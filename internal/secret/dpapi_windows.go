@@ -6,11 +6,18 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const prefix = dpapiPrefix
+
 // entropy 加解密时带上的程序专用附加口令：别的程序不带它调用 CryptUnprotectData 就解不开。
 // 它写在程序里，算不上秘密，只是多一道门槛。改了它，已有的密文就全部解不开，不要改。
 var entropy = []byte("MineDeck/secret/v1")
 
 var description, _ = windows.UTF16PtrFromString("MineDeck")
+
+func protectWithDir(plain []byte, _ string) ([]byte, error) { return protect(plain) }
+func unprotectWithDir(sealed []byte, _ string) ([]byte, error) {
+	return unprotect(sealed)
+}
 
 func blob(b []byte) windows.DataBlob {
 	if len(b) == 0 {

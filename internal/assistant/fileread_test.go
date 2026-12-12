@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -44,12 +45,13 @@ func newFileReadFixture(t *testing.T) (*fixture, string, string, *time.Time) {
 	return f, baseDir, homeDir, &now
 }
 
-// testProtected 产品里 MineDeck 自己的敏感文件的布局（catalog.protectedFiles）：config.json、secrets.json、tunnels.json
+// testProtected 产品里 MineDeck 自己的敏感文件的布局（catalog.protectedFiles）：config.json、secrets.json、secret.key、tunnels.json
 // 在程序目录根下，MCP 的设置在 data/mcp。
 func testProtected(baseDir string) []string {
 	return []string{
 		filepath.Join(baseDir, "config.json"),
 		filepath.Join(baseDir, "secrets.json"),
+		filepath.Join(baseDir, "secret.key"),
 		filepath.Join(baseDir, "tunnels.json"),
 		filepath.Join(baseDir, "data", "mcp"),
 	}
@@ -88,7 +90,11 @@ func TestFileReadToolVisibilityAndMCPExclusion(t *testing.T) {
 
 	// 2. tools() 仅在 SrcAssistant + Local 时注入 file_read
 	localTools, localNames := tools(f.reg, ops.Caller{Source: ops.SrcAssistant, Local: true})
-	if localNames[fileReadToolName] != fileReadOp {
+	if runtime.GOOS == "linux" {
+		if _, ok := localNames[fileReadToolName]; ok {
+			t.Fatal("Linux 本机助手不应提供 file_read")
+		}
+	} else if localNames[fileReadToolName] != fileReadOp {
 		t.Fatalf("本机助手应提供 %s 工具，实际 names=%v", fileReadToolName, localNames)
 	}
 	found := false
@@ -97,8 +103,14 @@ func TestFileReadToolVisibilityAndMCPExclusion(t *testing.T) {
 			found = true
 		}
 	}
-	if !found {
+	if runtime.GOOS == "linux" {
+		if found || !strings.Contains(sessionPrompt("", true), "当前运行于 Linux 服务端模式") {
+			t.Fatal("Linux 应关闭 file_read 并在本机会话中说明")
+		}
+	} else if !found {
 		t.Fatalf("本机助手工具定义缺少 %s", fileReadToolName)
+	} else if strings.Contains(sessionPrompt("", true), "Linux 服务端模式") {
+		t.Fatal("非 Linux 的本机会话不应提示已关闭 file_read")
 	}
 
 	// 3. 局域网助手会话不提供 file_read，且系统提示带局域网限制说明
@@ -119,6 +131,70 @@ func TestFileReadToolVisibilityAndMCPExclusion(t *testing.T) {
 	_, mcpNames := tools(f.reg, ops.Caller{Source: ops.SrcMCP, Local: true})
 	if _, ok := mcpNames[fileReadToolName]; ok {
 		t.Fatalf("MCP 调用方不应拿到 %s", fileReadToolName)
+	}
+}
+
+// 模型即使自行发出了调用，也应在分派工具时被拒绝，不生成读取确认卡片。
+func checkLinuxFileReadDisabled(t *testing.T, v *View, want int) {
+	t.Helper()
+	n := 0
+	for _, it := range v.Items {
+		for _, ti := range it.Tools {
+			if ti.Name == fileReadToolName {
+				n++
+				if ti.Status != "error" || ti.Proposal != nil || ti.Error != "Linux 服务端模式已禁用读取主机其它文件的 file_read 工具。" {
+					t.Fatalf("Linux 应拒绝读取文件，实际状态为 %q，错误为 %q", ti.Status, ti.Error)
+				}
+			}
+		}
+	}
+	if v.Waiting || n != want {
+		t.Fatalf("应直接拒绝 %d 次 file_read 调用，实际为 %d 次，等待确认=%v", want, n, v.Waiting)
+	}
+}
+
+func TestLinuxFileReadDisabled(t *testing.T) {
+	old := testForceLinuxDisableFileRead
+	testForceLinuxDisableFileRead = true
+	t.Cleanup(func() { testForceLinuxDisableFileRead = old })
+
+	f, baseDir, _, _ := newFileReadFixture(t)
+	tl, names := tools(f.reg, ops.Caller{Source: ops.SrcAssistant, Local: true})
+	if _, ok := names[fileReadToolName]; ok {
+		t.Fatalf("Linux 下不应注册 %s 工具", fileReadToolName)
+	}
+	for _, x := range tl {
+		if x.Name == fileReadToolName {
+			t.Fatalf("Linux 下工具列表不应包含 %s", fileReadToolName)
+		}
+	}
+	if !strings.Contains(sessionPrompt("生存服", true), "当前运行于 Linux 服务端模式：已关闭直接读取主机其它文件的 file_read 工具，如需查看主机上的其它日志或配置，请让用户作为附件发给你。") {
+		t.Fatal("Linux 下本机系统提示应说明关闭了 file_read")
+	}
+
+	insideLog := filepath.Join(baseDir, "app.log")
+	if err := os.WriteFile(insideLog, []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args := js(map[string]string{"path": insideLog, "reason": "尝试读文件"})
+	w := &Wait{Results: map[string]ai.ToolResult{}}
+	ti := &ToolItem{}
+	f.as.runFileRead(&Session{}, w, ti, ai.ToolCall{ID: "c_linux_fr", Name: fileReadToolName, Args: json.RawMessage(args)})
+	if res := w.Results["c_linux_fr"]; !res.IsError || res.Content != "Linux 服务端模式下已关闭读取主机其它文件的 file_read 工具" || ti.Status != "error" || ti.Error != res.Content {
+		t.Fatal("Linux 下直接调用 runFileRead 也应返回关闭提示")
+	}
+
+	sid := f.open(local)
+	f.ai.queue(
+		toolReply("", call{id: "c_linux_fr", name: fileReadToolName, args: args}),
+		textReply("无法读取。"),
+	)
+	if err := f.as.Send(local, sid, "看下文件", false); err != nil {
+		t.Fatal(err)
+	}
+	checkLinuxFileReadDisabled(t, f.wait(sid, nil), 1)
+	if _, err := f.as.DecideFileRead(local, sid, "rd_any", "once"); ops.CodeOf(err) != 403 || err.Error() != "Linux 服务端模式下已关闭读取主机其它文件" {
+		t.Fatalf("Linux 下 DecideFileRead 应返回 403 和关闭提示，实际：%v", err)
 	}
 }
 
@@ -167,6 +243,11 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 	// 密钥与密码黑名单（MineDeck 自身 + .ssh + 浏览器 + 密码库 + 启动器账号 + .env）
 	secretCases := []string{
 		filepath.Join(baseDir, "secrets.json"),
+		filepath.Join(baseDir, "secret.key"),
+		filepath.Join(baseDir, "SECRET.KEY"),
+		filepath.Join(baseDir, "secret.key "),
+		filepath.Join(baseDir, "secret.key.bak-20261207-120000"),
+		filepath.Join(baseDir, ".secret.key-0123456789abcdef.tmp"),
 		filepath.Join(baseDir, "config.json"),
 		filepath.Join(baseDir, "CONFIG.JSON"),
 		filepath.Join(baseDir, "tunnels.json"),
@@ -234,11 +315,14 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 	if err := os.WriteFile(secretPath, []byte(`{"ai.key":"topsecret"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(baseDir, "secret.key"), []byte("0123456789abcdef0123456789abcdef"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(baseDir, "tunnels.json"), []byte(`{"tunnels":[{"credential":"TUNNEL_CRED"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	// 即使设为 always，MineDeck 内的 secrets.json 和 .ssh/config 仍被拦截为 secret
+	// 即使设为 always，MineDeck 内的 secrets.json、secret.key 和 .ssh/config 仍被拦截为 secret
 	if err := f.svc.SetReadFiles(ai.ReadFilesAlways); err != nil {
 		t.Fatal(err)
 	}
@@ -257,6 +341,7 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 			call{id: "c2", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "secrets.json"), "reason": "尝试读取密钥文件"})},
 			call{id: "c3", name: "file_read", args: js(map[string]string{"path": filepath.Join("<用户目录>", ".ssh", "config"), "reason": "核对 SSH 配置"})},
 			call{id: "c4", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "tunnels.json"), "reason": "查看隧道设置"})},
+			call{id: "c5", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "secret.key"), "reason": "尝试读取主密钥"})},
 		),
 		textReply("已查看自定义日志，敏感文件被安全策略拦截。"),
 	)
@@ -265,7 +350,19 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 	}
 	v := f.wait(sid, func(v *View) bool { return len(v.Items) >= 3 && !v.Waiting })
 
-	var t1, t2, t3, t4 *ToolItem
+	reqs := f.ai.requests()
+	if len(reqs) < 2 || strings.Contains(string(reqs[1]), "topsecret") || strings.Contains(string(reqs[1]), "IdentityFile") || strings.Contains(string(reqs[1]), "TUNNEL_CRED") || strings.Contains(string(reqs[1]), "0123456789abcdef") {
+		t.Fatal("敏感文件内容绝不能出现在发给 AI 的请求中")
+	}
+	if runtime.GOOS == "linux" {
+		checkLinuxFileReadDisabled(t, v, 5)
+		if bytes.Contains(reqs[1], []byte("Connecting ")) {
+			t.Fatal("Linux 下不应把普通日志内容发给 AI")
+		}
+		return
+	}
+
+	var t1, t2, t3, t4, t5 *ToolItem
 	for _, it := range v.Items {
 		for _, ti := range it.Tools {
 			switch ti.ID {
@@ -277,11 +374,16 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 				t3 = ti
 			case "c4":
 				t4 = ti
+			case "c5":
+				t5 = ti
 			}
 		}
 	}
 	if t4 == nil || t4.Status != "secret" {
 		t.Fatalf("程序目录根下的 tunnels.json 应拦为 secret：%+v", t4)
+	}
+	if t5 == nil || t5.Status != "secret" {
+		t.Fatalf("程序目录根下的 secret.key 应拦为 secret：%+v", t5)
 	}
 	if t1 == nil || t1.Status != "done" || t1.Proposal != nil {
 		t.Fatalf("MineDeck 目录内普通文件应直接完成、不出确认卡片：%+v", t1)
@@ -300,10 +402,6 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 	}
 	if !strings.Contains(sent1, dataBegin) || !strings.Contains(sent1, phIP) || strings.Contains(sent1, aiSecret) || strings.Contains(sent1, lanIP) {
 		t.Fatalf("返回给 AI 的文件内容未正确脱敏或未套数据边界：%s", sent1)
-	}
-	reqs := f.ai.requests()
-	if len(reqs) < 2 || strings.Contains(string(reqs[1]), "topsecret") || strings.Contains(string(reqs[1]), "IdentityFile") || strings.Contains(string(reqs[1]), "TUNNEL_CRED") {
-		t.Fatalf("敏感文件内容绝不能出现在发给 AI 的请求中：%s", string(reqs[len(reqs)-1]))
 	}
 }
 
@@ -326,6 +424,18 @@ func TestFileReadAskOnceAlwaysRejectCanceledAndNever(t *testing.T) {
 	)
 	if err := f.as.Send(local, sid, "我本机连不上服务器", false); err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "linux" {
+		checkLinuxFileReadDisabled(t, f.wait(sid, nil), 1)
+		for _, decision := range []string{"once", "always", "reject"} {
+			if _, err := f.as.DecideFileRead(local, sid, "rd_any", decision); ops.CodeOf(err) != 403 {
+				t.Fatalf("Linux 下 %s 应被拒绝：%v", decision, err)
+			}
+		}
+		if recs, err := f.reg.Log.Query(ops.Query{Op: fileReadOp}); err != nil || len(recs) != 0 {
+			t.Fatalf("Linux 下不应有读取记录：%d 条，%v", len(recs), err)
+		}
+		return
 	}
 	v := waitCards(f, sid)
 	ti := tool(v, "file_read")
@@ -531,9 +641,14 @@ func TestFileReadApproveAfterRestart(t *testing.T) {
 	if err := f.as.Send(local, sid, "看看客户端日志", false); err != nil {
 		t.Fatal(err)
 	}
-	ti := tool(waitCards(f, sid), "file_read")
-	if ti == nil || ti.Status != "pending" || ti.Proposal == nil {
-		t.Fatalf("应先挂读取卡片：%+v", ti)
+	var ti *ToolItem
+	if runtime.GOOS == "linux" {
+		checkLinuxFileReadDisabled(t, f.wait(sid, nil), 1)
+	} else {
+		ti = tool(waitCards(f, sid), "file_read")
+		if ti == nil || ti.Status != "pending" || ti.Proposal == nil {
+			t.Fatalf("应先挂读取卡片：%+v", ti)
+		}
 	}
 
 	// 照 TestSaveAndLoad 的做法换一个注册表、从同一个文件夹重新读回会话
@@ -541,6 +656,13 @@ func TestFileReadApproveAfterRestart(t *testing.T) {
 	f.reg = ops.NewRegistry(ops.NewLog(filepath.Join(f.dir, "logs-after-restart")))
 	f.register()
 	f.as = New(Options{Ops: f.reg, AI: f.svc, Dir: old.dir, Redact: old.redact, Now: old.now, Protected: old.protected})
+	if runtime.GOOS == "linux" {
+		if _, err := f.as.DecideFileRead(local, sid, "rd_any", "once"); ops.CodeOf(err) != 403 {
+			t.Fatalf("Linux 下重启后也不能批准读取：%v", err)
+		}
+		checkLinuxFileReadDisabled(t, f.wait(sid, nil), 1)
+		return
+	}
 	if _, err := f.as.DecideFileRead(local, sid, ti.Proposal.ID, "once"); err != nil {
 		t.Fatal(err)
 	}
@@ -648,6 +770,10 @@ func TestFileReadSymlinkEscapeBlocked(t *testing.T) {
 	)
 	if err := f.as.Send(local, sid, "读这两个链接", false); err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "linux" {
+		checkLinuxFileReadDisabled(t, f.wait(sid, nil), 2)
+		return
 	}
 	v := waitCards(f, sid)
 
