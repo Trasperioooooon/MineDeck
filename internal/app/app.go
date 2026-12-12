@@ -285,6 +285,9 @@ func Init() error {
 	}
 	Base = base
 	secret.SetKeyDir(base)
+	if problem := secret.KeyFileProblem(); problem != "" {
+		log.Printf("%s。修复前，已保存的密钥无法读取。请检查数据目录下的 secret.key，将权限改回 0600，属主改回运行 MineDeck 的用户，然后重启 MineDeck。", problem)
+	}
 	RuntimesDir = filepath.Join(base, "runtimes")
 	CacheDir = filepath.Join(base, "cache")
 	ServersDir = filepath.Join(base, "servers")
@@ -469,8 +472,13 @@ func SecretKeyFile() string { return filepath.Join(Base, secret.KeyFileName) }
 
 // FrpsToken 返回全局自建 frps 的认证令牌明文；没设置或解不开时返回空串。
 func FrpsToken() string {
-	k, _ := Secrets().Get(frpsTokenName)
+	k, _ := ReadFrpsToken()
 	return k
+}
+
+// ReadFrpsToken 启动隧道时现读全局令牌，区分没有设置、主密钥文件不可用和令牌解不开。
+func ReadFrpsToken() (string, error) {
+	return Secrets().Get(frpsTokenName)
 }
 
 // FrpsTokenState 返回全局自建 frps 的认证令牌是否已设置，以及是否解不开（换了电脑或 Windows 用户）。

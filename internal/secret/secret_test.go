@@ -12,6 +12,35 @@ import (
 	"minedeck/internal/errhint/hintcheck"
 )
 
+func TestKeyFileProblemByPlatform(t *testing.T) {
+	old := KeyDir()
+	dir := t.TempDir()
+	SetKeyDir(dir)
+	t.Cleanup(func() { SetKeyDir(old) })
+	if err := os.Mkdir(filepath.Join(dir, KeyFileName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if problem := KeyFileProblem(); (problem != "") != (runtime.GOOS == "linux") {
+		t.Fatalf("%s 上检查主密钥文件的结果不符：%q", runtime.GOOS, problem)
+	}
+	if runtime.GOOS == "windows" {
+		if ErrUnreadable.Error() != "保存的密钥读不出来。可能换了电脑或 Windows 用户。请重新填写。" {
+			t.Fatal("Windows 的密钥报错不应变化")
+		}
+	} else if !strings.Contains(ErrUnreadable.Error(), "secret.key") || strings.Contains(ErrUnreadable.Error(), "Windows 用户") {
+		t.Fatal("非 Windows 应提示主密钥文件可能丢失或被替换")
+	}
+	// 密文格式错误或来自其他系统，不应被同时存在的文件问题盖掉。
+	for _, s := range []string{"dpapi:@@", "keyfile:@@"} {
+		_, err := Unseal(s)
+		for _, e := range []error{err, CheckReadable(s)} {
+			if !errors.Is(e, ErrUnreadable) || errors.Is(e, ErrKeyUnusable) {
+				t.Fatalf("密文错误分类不对：%v", e)
+			}
+		}
+	}
+}
+
 func TestStoreCorruptJSONAndUnreadableHints(t *testing.T) {
 	oldDir := KeyDir()
 	SetKeyDir("")

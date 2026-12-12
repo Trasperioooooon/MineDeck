@@ -9,10 +9,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"minedeck/internal/secret"
 )
 
 // memKeys 内存里的 Key 存放处（Windows 上的 DPAPI 加密由 web 包的测试在 wine 里验证）。
@@ -246,11 +249,36 @@ func TestProviderSettingsAndKeyRules(t *testing.T) {
 	keys.broken = true
 	if v := s.View(); v.Enabled || !v.KeyBroken || !strings.Contains(v.Missing, "解不开") {
 		t.Errorf("Key 解不开时：%+v", v)
+	} else if runtime.GOOS == "windows" {
+		if v.Missing != "重新填写 Key（原来的 Key 解不开，可能换了电脑或 Windows 用户）" {
+			t.Fatal("Windows 的 Key 提示不应变化")
+		}
+	} else if !strings.Contains(v.Missing, "secret.key") || strings.Contains(v.Missing, "Windows 用户") {
+		t.Fatal("非 Windows 应说明主密钥文件可能丢失或被替换")
 	}
 	// 手改坏的设置文件：当作没配置
 	_ = os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"preset":"claude","protocol":"openai","baseUrl":"https://api.anthropic.com","model":"x"}`), 0o644)
 	if v := NewService(Options{Dir: dir, Keys: keys}).View(); v.Provider.Preset != "" {
 		t.Errorf("协议和预设对不上的设置应当作没配置：%+v", v.Provider)
+	}
+}
+
+func TestProviderKeyFileProblem(t *testing.T) {
+	dir := t.TempDir()
+	old := secret.KeyDir()
+	secret.SetKeyDir(dir)
+	t.Cleanup(func() { secret.SetKeyDir(old) })
+	if err := os.Mkdir(filepath.Join(dir, secret.KeyFileName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st := Settings{Preset: "openai", BaseURL: "https://example.com", Model: "test"}
+	got := missingWith(st, func() (bool, bool) { return false, true })
+	if runtime.GOOS == "linux" {
+		if !strings.Contains(got, "普通文件") || strings.Contains(got, "重新填写") {
+			t.Fatal("主密钥文件不可用时应说明原因，不应提示重新填写 Key")
+		}
+	} else if !strings.Contains(got, "重新填写 Key") {
+		t.Fatal("非 Linux 不应受同名文件夹影响")
 	}
 }
 

@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"minedeck/internal/secret"
 )
 
 // KeyStore Key 的存放处（Windows 上是 secret.Store：DPAPI 加密存进 secrets.json）。Key 不落盘明文，
@@ -244,7 +246,10 @@ func missingWith(st Settings, keyState func() (set, broken bool)) string {
 	}
 	if !p.NoKey && p.ID != CustomID {
 		if set, broken := keyState(); broken {
-			return "重新填写 Key（原来的 Key 解不开，可能换了电脑或 Windows 用户）"
+			if problem := secret.KeyFileProblem(); problem != "" {
+				return problem
+			}
+			return "重新填写 Key（原来的 Key 解不开，" + secret.UnreadableReason() + "）"
 		} else if !set {
 			return "填写 Key"
 		}

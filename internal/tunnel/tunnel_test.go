@@ -144,6 +144,52 @@ func TestMigratePlaintextTunnels(t *testing.T) {
 	}
 }
 
+func prepareTunnelCredentialTest(t *testing.T) {
+	t.Helper()
+	tempBase(t)
+	old := app.GetConfig()
+	t.Cleanup(func() {
+		_, _ = app.UpdateConfig(func(c *app.Config) error { *c = old; return nil })
+	})
+	if _, err := app.UpdateConfig(func(c *app.Config) error {
+		c.FrpsAddr, c.FrpsPort = "frp.example.com", 7000
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 单条隧道与全局设置里的密文确实损坏时，不能误报为主密钥文件的问题。
+func TestBrokenTunnelCredentialMessages(t *testing.T) {
+	prepareTunnelCredentialTest(t)
+	data := `{"tunnels":[{"id":"tun1","provider":"openfrp","credential":"dpapi:@@","proxyId":"42"},{"id":"tun2","provider":"custom","localPort":25565,"remotePort":30001}]}`
+	if err := os.WriteFile(ListFile(), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(app.SecretsFile(), []byte(`{"frps.token":"dpapi:@@"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager()
+	if !statusOf(t, m, "tun1").CredBroken || statusOf(t, m, "tun2").CredBroken {
+		t.Fatal("只有单独保存了损坏凭据的隧道应标记 credBroken")
+	}
+	for id, winMsg := range map[string]string{
+		"tun1": "这条隧道的凭据读不出来（可能换了电脑或 Windows 用户）。请重新填写。也可以删掉这条隧道再加一次。",
+		"tun2": "自建 frps 的连接密钥读不出来（可能换了电脑或 Windows 用户），请到「全局设置 → 内网穿透」重新填写",
+	} {
+		err := m.Start(id)
+		if err == nil || !strings.Contains(err.Error(), "重新填写") {
+			t.Fatalf("%s 的密文损坏时应拒绝启动并提示重填", id)
+		}
+		if runtime.GOOS == "windows" && err.Error() != winMsg {
+			t.Fatalf("%s 的 Windows 提示不应变化", id)
+		}
+		if runtime.GOOS != "windows" && (!strings.Contains(err.Error(), "secret.key") || strings.Contains(err.Error(), "Windows 用户")) {
+			t.Fatalf("%s 应提示检查主密钥文件", id)
+		}
+	}
+}
+
 // 换了电脑或 Windows 用户：凭据解不开，列表里标出来，启动直接报错（不去下载 frpc、不起进程）。
 func TestUnreadableCredential(t *testing.T) {
 	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {

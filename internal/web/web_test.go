@@ -25,6 +25,52 @@ func bareServer() http.Handler {
 	return New(nil, nil, reg, catalog.NewAssistant(reg, aiSvc, Token))
 }
 
+func TestAppKeyFileError(t *testing.T) {
+	oldBase, oldKeyDir := app.Base, secret.KeyDir()
+	t.Cleanup(func() {
+		app.Base = oldBase
+		secret.SetKeyDir(oldKeyDir)
+	})
+	app.Base = t.TempDir()
+	secret.SetKeyDir(app.Base)
+	h := bareServer()
+	const fake = "0123456789abcdef0123456789abcdef"
+	check := func(want bool) {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/api/app", nil)
+		req.Host, req.RemoteAddr = "127.0.0.1", "127.0.0.1:52000"
+		req.Header.Set("X-Token", Token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		var resp struct {
+			Data map[string]any `json:"data"`
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &resp) != nil || resp.Data == nil {
+			t.Fatalf("应用信息响应异常，HTTP %d", rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), fake) {
+			t.Fatal("应用信息不应包含主密钥")
+		}
+		value, ok := resp.Data["keyFileError"]
+		got, _ := value.(string)
+		if ok != want || want && (got != secret.KeyFileProblem() || !strings.Contains(got, "0644")) {
+			t.Fatal("keyFileError 应仅在主密钥文件不可用时给出当前原因")
+		}
+	}
+	check(false)
+	if err := os.WriteFile(app.SecretKeyFile(), []byte(fake), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(app.SecretKeyFile(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check(runtime.GOOS == "linux")
+	if err := os.Chmod(app.SecretKeyFile(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}
+
 // 下发配置的响应一律不得含访问密码哈希（回归：PUT /api/config 曾原样回传整个 app.Config，
 // 每次保存设置都把 accessPasswordHash 发给前端，局域网登录的手机也不例外）。
 func TestConfigResponsesHidePasswordHash(t *testing.T) {
