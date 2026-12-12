@@ -721,7 +721,7 @@ function consoleLog() {
 // 四条报错的字原是 internal/diag/rules.go 的原话，11-28 照 Gemini 清单的方向改成书面口吻（Gemini 只给了方向，句子主会话补的），程序跟着草图改
 const F_MISSING = { title: "缺少前置模组", summary: "缺少前置模组或版本不匹配：geckolib、create",
   details: ["mowziesmobs 需要 geckolib（版本 [4.2,)），但未安装", "createaddition 需要 create（版本 [0.5.1.f,0.5.2)），当前为 0.5.0.i，版本不匹配"],
-  fixes: ["按模组 ID 在 Modrinth 搜索该前置（选择与服务器相同的加载器和 Minecraft 版本），放入 mods 文件夹", "若版本不匹配，请更换为符合版本范围的版本", "玩家的客户端也需安装相同的前置"],
+  fixes: ["在这台服务器的「模组」标签切到「添加」，按模组 ID 搜索该前置，加入待装清单后安装；搜不到时那里会说明原因", "若版本不匹配，请更换为符合版本范围的版本", "玩家的客户端也需安装相同的前置"],
   evidence: [FORGE_MISSING[5].trim(), FORGE_MISSING[6].trim()] };
 const F_MISMATCH = { title: "玩家无法加入（模组不一致）", warn: true, summary: "TesterA 连接时因客户端与服务端的模组不一致被断开", details: ["客户端与服务端安装的模组不一致"],
   fixes: ["请玩家将整合包（或模组）更新至与服务端一致，加载器也需相同（NeoForge / Forge）", "若服务端近期新增了模组，请将新模组一并发送给玩家安装"], evidence: [MISMATCH] };

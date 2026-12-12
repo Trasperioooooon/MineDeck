@@ -231,6 +231,38 @@ module.exports = {
     await t.until(() => page.locator(".as-ext").isHidden(), "外部待确认清空后顶条应隐藏");
   },
 
+  "改动很多的确认卡片（装满满一张待装清单）：改动清单限高、能滚到最后一行，确认键不用往下翻（#45）": async t => {
+    await t.state({ ai: AI_ON });
+    const page = await t.open("#/");
+    await t.until(() => page.locator('[data-dock="ai"]').isVisible(), "胶囊应渲染");
+    await page.waitForTimeout(200);
+    const changes = Array.from({ length: 300 }, (_, i) => ({ what: `安装 Some Fairly Long Mod Name Number ${i} 1.2.${i}`, before: "未安装", after: `mods/some-long-mod-${i}-1.2.${i}.jar（许可证 MIT）` }));
+    await t.state({
+      mcp: {
+        propose: {
+          actor: "Claude Code", op: "modcart.install", title: "安装待装清单里的模组或插件", level: "W",
+          args: { inst: "生存服 · 朋友" },
+          plan: { summary: "把待装清单里的 200 项装进「生存服 · 朋友」（另补 100 个必装前置），共下载 300 个文件约 600.0 MB", changes },
+        },
+      },
+    });
+    await page.click('#toasts .k-toast button:has-text("去查看")');
+    const card = page.locator(".as-ext:not([hidden]) .as-cd.is-pending");
+    await t.until(() => card.isVisible(), "外部待确认卡片");
+    await t.until(() => card.locator(".as-cdc").evaluate(el => el.getBoundingClientRect().height > 0), "改动清单排好");
+    const box = await card.locator(".as-cdc").evaluate(el => ({ h: el.getBoundingClientRect().height, sh: el.scrollHeight, ch: el.clientHeight }));
+    // 左边是长句（安装 名称 版本）时折行，右边不被挤成一个字一行
+    const rowH = await card.locator(".as-cdc dd").first().evaluate(el => el.getBoundingClientRect().height);
+    t.ok(rowH < 80, `每一行不该被挤得很高：${rowH}`);
+    t.ok(box.h <= 230 && box.sh > box.ch, `改动清单要限高、能滚：${JSON.stringify(box)}`);
+    t.eq(await card.locator(".as-cdc dt").count(), 300, "每个文件都列着");
+    await card.locator(".as-cdc").evaluate(el => { el.scrollTop = el.scrollHeight; });
+    t.ok(await card.locator(".as-cdc dt").last().isVisible(), "能滚到最后一行");
+    const ok = card.locator('button:has-text("确认执行")');
+    const ob = await ok.boundingBox();
+    t.ok(ob && ob.y + ob.height <= 800, `确认键在窗口里：${JSON.stringify(ob)}`);
+  },
+
   "附件上传（图片/.log/.log.gz 脱敏与发送内容弹窗）、不支持图片判断与额度预估拦截": async t => {
     // 1. B6-03：模型不支持图片时，回形针菜单「上传图片」置灰
     await t.state({ ai: AI_ON, stage6: { vision: false } });

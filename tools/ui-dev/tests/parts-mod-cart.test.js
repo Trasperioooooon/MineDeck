@@ -354,21 +354,22 @@ module.exports = {
   "待装清单的上限写在标题的悬停里，数字用后端给的（#44）": async t => {
     const page = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
     await t.until(() => page.evaluate(() => (document.querySelector(".mc-cart .mc-title")?.dataset.tip || "") !== ""), "清单读回来以后标题带悬停");
-    t.eq(await page.evaluate(() => document.querySelector(".mc-cart .mc-title").dataset.tip), "最多 50 项（Modrinth 上挑的和从电脑添加的合计）", "悬停写明上限和算法");
+    t.eq(await page.evaluate(() => document.querySelector(".mc-cart .mc-title").dataset.tip), "最多 200 项（Modrinth 上挑的和从电脑添加的合计）", "悬停写明上限和算法");
     await page.hover(".mc-cart .mc-title");
-    await t.until(() => page.evaluate(() => (document.querySelector("#tips")?.textContent || "").includes("最多 50 项")), "悬停能看到");
+    await t.until(() => page.evaluate(() => (document.querySelector("#tips")?.textContent || "").includes("最多 200 项")), "悬停能看到");
   },
 
   "从电脑一次拖进很多个、清单满了：剩下的不再上传，只出一条说明（#45）": async t => {
     const at = new Date().toISOString();
-    const draft = Array.from({ length: 49 }, (_, i) => ({ projectId: `full${i}`, slug: `full-${i}`, title: `Full ${i}`, icon: "", kind: "mod", license: "MIT", addedAt: at }));
+    const draft = Array.from({ length: 199 }, (_, i) => ({ projectId: `full${i}`, slug: `full-${i}`, title: `Full ${i}`, icon: "", kind: "mod", license: "MIT", addedAt: at }));
     await t.state({ modCart: { reset: true, draft } });
     const page = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
-    await t.until(() => page.evaluate(() => document.querySelector(".mc-cart .mc-cnt").textContent.includes("49")), "清单里先有 49 项");
+    await t.until(() => page.evaluate(() => document.querySelector(".mc-cart .mc-cnt").textContent.includes("199")), "清单里先有 199 项");
     const jar = name => ({ name, mimeType: "application/java-archive", buffer: Buffer.from("PK" + name) });
     await page.locator(".mc-cart input[type=file]").setInputFiles([jar("a-1.0.jar"), jar("b-1.0.jar"), jar("c-1.0.jar")]);
     await t.until(() => page.evaluate(() => (document.querySelector("#toasts")?.textContent || "").includes("待装清单已满，还有 2 个文件没有添加")), "满了以后合成一条说明");
-    t.ok((await page.textContent("#toasts")).includes("最多放 50 项"), "说明里写上限");
+    t.ok((await page.textContent("#toasts")).includes("最多放 200 项"), "说明里写上限");
+    t.ok((await page.textContent("#toasts")).includes("先安装这一批，装完清单会空出来"), "说明里给下一步");
     t.eq(t.mock.state.modcart.localDraft.map(x => x.fileName), ["a-1.0.jar"], "只传了放得下的那一个");
     t.ok(!(await page.textContent("#toasts")).includes("添加本地文件「b-1.0.jar」失败"), "不一个个报失败");
   },

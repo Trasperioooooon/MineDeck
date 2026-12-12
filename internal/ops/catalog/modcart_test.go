@@ -17,10 +17,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/assistant"
 	"minedeck/internal/dl/dltest"
 	"minedeck/internal/inst"
 	"minedeck/internal/modcart"
@@ -31,6 +33,9 @@ import (
 
 // brokenDownloads 假 Modrinth 上下载不了的文件名（测试下载失败用）。
 var brokenDownloads sync.Map
+
+// alphaVersionHits 假 Modrinth 收到几次「Alpha 有哪些版本」（看缓存、fresh 用）。
+var alphaVersionHits atomic.Int64
 
 // fakeModrinth 只有两个项目的假 Modrinth：Alpha（aaa）必装 Fabric API（fapi），都只有 fabric 1.20.1 的版本。
 func fakeModrinth(t *testing.T) *httptest.Server {
@@ -70,6 +75,7 @@ func fakeModrinth(t *testing.T) *httptest.Server {
 			}
 			reply(out)
 		case p == "/project/aaa/version":
+			alphaVersionHits.Add(1)
 			reply([]map[string]any{version("aaa", "alpha-1.0.jar", map[string]any{"project_id": "fapi", "dependency_type": "required"})})
 		case p == "/project/fapi/version":
 			reply([]map[string]any{version("fapi", "fabric-api-1.0.jar")})
@@ -186,6 +192,14 @@ func TestModCartReadOps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Modrinth 上查到的版本记几分钟：再查一遍不再问；fresh（人点了「检查前置」）重新问（#45）
+	hits := alphaVersionHits.Load()
+	if _, err := cartDo(t, reg, cartUI, "modcart.deps", map[string]any{"core": "fabric", "mc": "1.20.1"}); err != nil || alphaVersionHits.Load() != hits {
+		t.Errorf("再查一遍不该再问 Modrinth：%d → %d %v", hits, alphaVersionHits.Load(), err)
+	}
+	if _, err := cartDo(t, reg, cartUI, "modcart.deps", map[string]any{"core": "fabric", "mc": "1.20.1", "fresh": true}); err != nil || alphaVersionHits.Load() != hits+1 {
+		t.Errorf("fresh 要重新问：%d → %d %v", hits, alphaVersionHits.Load(), err)
+	}
 	files := m["files"].([]any)
 	if len(files) != 2 || len(m["missing"].([]any)) != 1 {
 		t.Fatalf("前置：%v", m)
@@ -241,6 +255,11 @@ func TestModCartInstall(t *testing.T) {
 	if _, err := cartDo(t, reg, cartUI, "modcart.add", map[string]any{"projectIds": []string{"aaa"}}); err != nil {
 		t.Fatal(err)
 	}
+	// 刚查过前置（版本记着了），真装的那一次也要重新问 Modrinth：装的是那一刻最新的版本（#45）
+	if _, err := cartDo(t, reg, cartUI, "modcart.deps", map[string]any{"inst": "模组服", "includeDraft": true}); err != nil {
+		t.Fatal(err)
+	}
+	hits := alphaVersionHits.Load()
 	m, err := cartDo(t, reg, cartUI, "modcart.install", map[string]any{"inst": "模组服", "includeDraft": true})
 	if err != nil {
 		t.Fatal(err)
@@ -248,6 +267,9 @@ func TestModCartInstall(t *testing.T) {
 	s := waitTask(t, mgr, m["taskId"].(string))
 	if s.Err != "" || s.Kind != "mods" || s.Result != "模组服" {
 		t.Fatalf("任务：%+v", s)
+	}
+	if alphaVersionHits.Load() != hits+1 {
+		t.Errorf("安装时要重新问版本：%d → %d", hits, alphaVersionHits.Load())
 	}
 	for _, fn := range []string{"alpha-1.0.jar", "fabric-api-1.0.jar"} {
 		if _, err := os.Stat(filepath.Join(dir, "mods", fn)); err != nil {
@@ -322,41 +344,109 @@ func TestModCartInstallProposal(t *testing.T) {
 	}
 }
 
-// 给 AI 的 modcart.deps 结果放得进 16 KB：一般大小的车逐个列出；满满一车（50 项各带一个前置，名字都很长）时
-// 先不列车里的、再不行只给个数，JSON 始终完整。界面拿到的仍是带文件名和大小的完整结果。
-func TestDepsViewForAI(t *testing.T) {
-	plan := func(n int) *modcart.Plan {
-		p := &modcart.Plan{Files: []modcart.File{}, Missing: []modcart.DepInfo{}, Optional: []modcart.DepInfo{},
-			Conflicts: []string{}, LocalHits: []string{}, Unresolved: []modcart.Unresolved{}}
-		for i := range n {
-			title := fmt.Sprintf("Some Fairly Long Mod Name Number %02d (Fabric Edition)", i)
-			p.Files = append(p.Files, modcart.File{ProjectID: fmt.Sprintf("P%07d", i), Slug: fmt.Sprintf("some-long-mod-%02d", i), Title: title,
-				VersionID: "abcdefgh", VersionNumber: "12.1.785+fabric-1.20.1", VersionType: "release", FileName: fmt.Sprintf("some-long-mod-%02d-12.1.785+fabric-1.20.1.jar", i),
-				URL: "https://cdn.modrinth.com/data/x/versions/y/file.jar", SHA1: strings.Repeat("a", 40), Size: 2 << 20, License: "LGPL-3.0-or-later"})
-			dep := modcart.File{ProjectID: fmt.Sprintf("D%07d", i), Title: fmt.Sprintf("Library Dependency Number %02d API", i), VersionNumber: "0.92.2+1.20.1",
-				FileName: fmt.Sprintf("library-dependency-%02d-0.92.2+1.20.1.jar", i), License: "Apache-2.0", FromDep: true, DependencyOf: title}
-			p.Files = append(p.Files, dep)
-			p.Missing = append(p.Missing, modcart.DepInfo{Project: dep, DependencyType: "required", DependencyOf: title})
-		}
-		return p
+// fullCart 满满一车给 AI 看的样子用：n 项，名字都比较长，每项带一个必装前置；另带 n 个本地文件。
+func fullCartPlan(n int) *modcart.Plan {
+	p := &modcart.Plan{Files: []modcart.File{}, Missing: []modcart.DepInfo{}, Optional: []modcart.DepInfo{},
+		Conflicts: []string{}, LocalHits: []string{}, Unresolved: []modcart.Unresolved{}}
+	for i := range n {
+		title := fmt.Sprintf("Some Fairly Long Mod Name Number %03d (Fabric Edition)", i)
+		p.Files = append(p.Files, modcart.File{ProjectID: fmt.Sprintf("P%07d", i), Slug: fmt.Sprintf("some-long-mod-%03d", i), Title: title,
+			VersionID: "abcdefgh", VersionNumber: "12.1.785+fabric-1.20.1", VersionType: "release", FileName: fmt.Sprintf("some-long-mod-%03d-12.1.785+fabric-1.20.1.jar", i),
+			URL: "https://cdn.modrinth.com/data/x/versions/y/file.jar", SHA1: strings.Repeat("a", 40), Size: 2 << 20, License: "LGPL-3.0-or-later"})
+		dep := modcart.File{ProjectID: fmt.Sprintf("D%07d", i), Title: fmt.Sprintf("Library Dependency Number %03d API", i), VersionNumber: "0.92.2+1.20.1",
+			FileName: fmt.Sprintf("library-dependency-%03d-0.92.2+1.20.1.jar", i), License: "Apache-2.0", FromDep: true, DependencyOf: title}
+		p.Files = append(p.Files, dep)
+		p.Missing = append(p.Missing, modcart.DepInfo{Project: dep, DependencyType: "required", DependencyOf: title})
 	}
-	size := func(v any) int { return len(mustJSON(v)) }
-	small := depsView(10, plan(10), true)
+	return p
+}
+
+// 给 AI 的 modcart.deps 结果不超过 aiBudget（单个工具结果 64 KB 再留出脱敏和边界标记的余量，#45）：一般大小的车逐个列出；
+// 满满一车（200 项各带一个前置，名字都很长）时先不列车里的、再不行只给个数，前置、冲突特别多时也从后往前少列，
+// 每一处都写明一共几个、列了几个，JSON 始终完整，交给 AI 时不会被截断。界面拿到的仍是带文件名和大小的完整结果。
+func TestDepsViewForAI(t *testing.T) {
+	small := depsView(10, fullCartPlan(10), true)
 	if small["note"] != nil {
 		t.Fatalf("10 项不该省略：%v", small["note"])
 	}
 	if got := len(mustJSONList(small["files"])); got != 20 {
 		t.Fatalf("10 项应逐个列出 20 个文件：%d", got)
 	}
-	full := depsView(50, plan(50), true)
-	if size(full) > 16<<10 || full["note"] == nil {
-		t.Fatalf("满车给 AI 的结果 %d 字节，应在 16 KB 以内并注明省略：%v", size(full), full["note"])
+	red := NewRedactor("tok")
+	fitsTool := func(v any) bool {
+		out := assistant.FormatResult(red, v)
+		return len(out) <= 64<<10 && !strings.Contains(out, "已截断")
 	}
-	if !strings.Contains(string(mustJSON(full["missing"])), "D0000049") {
+	full := depsView(200, fullCartPlan(200), true)
+	if jsonSize(full) > aiBudget || full["note"] == nil || !fitsTool(full) {
+		t.Fatalf("满车给 AI 的结果 %d 字节，应在 %d 以内、注明省略、交给 AI 时不被截断：%v", jsonSize(full), aiBudget, full["note"])
+	}
+	if !strings.Contains(string(mustJSON(full["missing"])), "D0000199") {
 		t.Fatal("要补的前置不能省")
 	}
-	if ui := depsView(50, plan(50), false); len(mustJSONList(ui["files"])) != 100 || strings.Contains(string(mustJSON(ui)), "cdn.modrinth.com") {
+	if ui := depsView(200, fullCartPlan(200), false); len(mustJSONList(ui["files"])) != 400 || strings.Contains(string(mustJSON(ui)), "cdn.modrinth.com") {
 		t.Fatal("界面拿到的应是完整清单（不带下载地址）")
+	}
+	// 前置、冲突、找不到的都特别多：从后往前少列，note 里写明
+	huge := fullCartPlan(200)
+	for i := range 600 {
+		huge.Conflicts = append(huge.Conflicts, fmt.Sprintf("Some Fairly Long Mod Name Number %03d 和 Another Long Library %03d 不兼容，不能一起装", i, i))
+		huge.Unresolved = append(huge.Unresolved, modcart.Unresolved{ProjectID: fmt.Sprintf("U%07d", i), Title: fmt.Sprintf("Unresolved Thing %03d", i), Reason: "没有 fabric 1.20.1 能用的版本"})
+	}
+	hv := depsView(200, huge, true)
+	note, _ := hv["note"].(string)
+	if jsonSize(hv) > aiBudget || !fitsTool(hv) || !strings.Contains(note, "conflicts 一共 600 个，只列了前") {
+		t.Fatalf("特别多时：%d 字节，note=%q", jsonSize(hv), note)
+	}
+}
+
+// 给 AI 的清单（modcart.list，加入、移除、清空也返回它）：200 项只留 AI 用得上的几样，连同本地文件都列得下；
+// 放不下时少列，localNote、itemsNote 写明一共几个、列了几个；加入时 skipped 那一段一起算（#45）。
+func TestCartViewForAI(t *testing.T) {
+	items := make([]modcart.Item, 0, 200)
+	locals := make([]modcart.LocalFile, 0, 200)
+	for i := range 200 {
+		items = append(items, modcart.Item{ProjectID: fmt.Sprintf("P%07d", i), Slug: fmt.Sprintf("some-long-mod-%03d", i),
+			Title: fmt.Sprintf("Some Fairly Long Mod Name Number %03d", i), Icon: "https://cdn.modrinth.com/data/P0000000/0123456789abcdef0123456789abcdef.png",
+			Kind: "mod", License: "LGPL-3.0-or-later", ServerSide: "required", ClientSide: "required", PickedCore: "fabric", PickedMC: "1.20.1", AddedAt: time.Now()})
+		locals = append(locals, modcart.LocalFile{SHA1: strings.Repeat("b", 40), FileName: fmt.Sprintf("some-client-mod-%03d-1.20.1-fabric-4.2.1+build.77.jar", i),
+			Size: 3 << 20, Title: fmt.Sprintf("Some Client Mod %03d", i), ModID: fmt.Sprintf("someclientmod%03d", i), Version: "4.2.1+build.77", Loader: "fabric", AddedAt: time.Now()})
+	}
+	red := NewRedactor("tok")
+	tool := func(v any) int {
+		out := assistant.FormatResult(red, v)
+		if strings.Contains(out, "已截断") {
+			t.Fatalf("交给 AI 时被截断了：%d 字节", len(out))
+		}
+		return len(out)
+	}
+	v := cartView(items, nil, nil, true, 0)
+	if v["itemsNote"] != nil || len(mustJSONList(v["items"])) != 200 || strings.Contains(string(mustJSON(v)), "cdn.modrinth.com") {
+		t.Fatalf("200 项都要列出、不带图标：%v", v["itemsNote"])
+	}
+	t.Logf("200 个 Modrinth 项目：%d 字节（交给 AI %d）", jsonSize(v), tool(v))
+	half := cartView(items[:100], locals[:100], nil, true, 0)
+	t.Logf("100 个项目 + 100 个本地文件：%d 字节（交给 AI %d），localNote=%v", jsonSize(half), tool(half), half["localNote"])
+	if half["localNote"] != nil || half["itemsNote"] != nil {
+		t.Fatalf("满车（两样合计 200）都要列得下：%v %v", half["localNote"], half["itemsNote"])
+	}
+	all := cartView(nil, locals, nil, true, 0)
+	t.Logf("200 个本地文件：%d 字节（交给 AI %d），localNote=%v", jsonSize(all), tool(all), all["localNote"])
+	if all["localNote"] != nil || jsonSize(all) > aiBudget {
+		t.Fatalf("200 个本地文件也要列得下：%v", all["localNote"])
+	}
+	for _, lv := range mustJSONList(all["local"]) {
+		if m := lv.(map[string]any); m["sha1"] != nil {
+			t.Fatal("给 AI 的本地文件不带 SHA-1")
+		}
+	}
+	// 放不下时（这里人为占掉大半预算，好比加入时 skipped 很长）：少列，并写明
+	tight := cartView(items, locals, nil, true, aiBudget-20<<10)
+	if jsonSize(tight) > 20<<10 || tight["localNote"] == nil || !strings.Contains(fmt.Sprint(tight["localNote"]), "本地文件一共 200 个，这里只列了前") {
+		t.Fatalf("放不下时要少列并写明：%d 字节 %v %v", jsonSize(tight), tight["localNote"], tight["itemsNote"])
+	}
+	if ui := cartView(items, locals, nil, false, 0); len(mustJSONList(ui["items"])) != 200 || len(mustJSONList(ui["local"])) != 200 {
+		t.Fatal("界面拿到的是完整的")
 	}
 }
 

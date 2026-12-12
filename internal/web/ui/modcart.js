@@ -81,13 +81,13 @@ window.MDModCart = (() => {
     const c = { res: null, sig: "", seq: 0, inFlight: null };
     c.clear = () => { c.res = null; c.sig = ""; };
     c.fresh = () => !!c.res && c.sig === o.sig();
-    c.run = rethrow => {
+    c.run = (rethrow, extra) => { // extra：查询串里另加的（人点「检查前置」时 fresh=true，不用后端记着的 Modrinth 查询结果）
       const seq = ++c.seq, reqSig = o.sig();
       const outdated = () => seq !== c.seq || o.gone();
       if (o.onStart) o.onStart();
       const p = (async () => {
         try {
-          const d = await api("/api/modcart/deps?" + o.query());
+          const d = await api("/api/modcart/deps?" + o.query(extra));
           if (outdated()) return "superseded";
           c.res = d; c.sig = reqSig;
           if (o.onOk) o.onOk();
@@ -597,7 +597,7 @@ window.MDModCart = (() => {
       depBox.querySelectorAll(".mc-opt-add").forEach(b => b.onclick = () => add([b.dataset.pid], [b]));
     };
     /* 只查这台的清单：「检查前置」按钮和「全部安装」用；结果画在前置那一块，本地文件那几行的提示也换成这次查出来的 */
-    const depChk = depChecker({ gone, query: () => targetQuery(), sig: () => cartSig(),
+    const depChk = depChecker({ gone, query: extra => targetQuery(extra), sig: () => cartSig(),
       onStart: () => { depBtn.disabled = true; depState.textContent = "检查中…"; },
       onOk: () => { depState.textContent = ""; paintList(); }, // paintList 里会接着画前置这一块
       onErr: e => {
@@ -720,7 +720,7 @@ window.MDModCart = (() => {
     };
     const insBtn = $("#mc-install", root);
     if (insBtn) insBtn.onclick = () => installFrom({ chk: depChk, snapshot: cartSnapshot, again: "全部安装" });
-    depBtn.onclick = checkDeps;
+    depBtn.onclick = () => depChk.run(false, { fresh: "true" }); // 人点的：不用后端几分钟内记下的查询结果
     ctx.repaint = () => { if (!gone()) paintHits(); }; // 外面拿到「已经装了哪些」以后重画一下浏览区（见 render 的 opts.installedOf）
     reload();
     load(false); // 一打开就列出最热门的。失败或很慢都只影响左边这一块
