@@ -213,15 +213,100 @@
   font-weight: var(--fw-bold);
   color: var(--text);
 }
+/* 语音隧道还没建（#48，草图 detail-net.css 的 .vadd）：虚线框里一行淡字说装没装 Simple Voice Chat，下面一颗主键（为什么要单独一条、
+   建好以后会怎样写在悬停里）；点了以后虚线框里换成那几步（parts/voice-setup.css 的 .vs-steps，左右离虚线 12），失败时下面一条报错和「重试」 */
 .nt-voice-empty {
-  align-items: flex-start;
+  display: grid;
+  place-items: center;
+  align-content: center;
   gap: var(--sp-12);
+  margin-top: var(--sp-12);
+  border-radius: var(--r-block);
+  border: 1px dashed var(--line-dashed);
 }
-.nt-voice-empty p {
-  margin: 0;
-  font-size: var(--fs-text);
-  line-height: var(--lh-text);
+.nt-vline {
+  font-size: var(--fs-label);
   color: var(--muted);
+}
+.nt-voice-empty.is-run {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  gap: var(--sp-8);
+  padding: var(--sp-12) var(--sp-20);
+  min-width: 0;
+}
+/* 卡片窄：右边那一列不写（建在哪个节点同左边游戏隧道，悬停里说怎么做） */
+.nt-voice-empty.is-run .vs-v {
+  display: none;
+}
+.nt-vretry {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* 自建 frps 的「语音」那一行（#48，草图 detail-net.css 的 .fvoice）：在服务端那一行下面，一道线隔开；左边图标、「语音」、UDP 标签
+   （说明进悬停），右边一颗「开启」；走的时候写正在做哪一步，失败时一句短的红字（原句进悬停）加「重试」，开了以后是状态和删除 */
+.nt-fvoice {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  height: var(--h-chip);
+  margin-top: var(--sp-6);
+  padding-top: var(--sp-12);
+  border-top: 1px solid var(--border);
+  box-sizing: content-box;
+  min-width: 0;
+}
+.nt-fv-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+  flex: none;
+}
+.nt-fv-ic {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.nt-fv-ic .ico {
+  width: 15px;
+  height: 15px;
+}
+.nt-fv-t {
+  font-size: var(--fs-text);
+  font-weight: var(--fw-bold);
+}
+.nt-fv-sp {
+  flex: 1;
+  min-width: 0;
+}
+.nt-fv-st {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-small);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.nt-fv-spin {
+  display: grid;
+  place-items: center;
+  color: var(--accent-text);
+}
+.nt-fv-spin .ico {
+  width: 14px;
+  height: 14px;
+}
+.nt-fv-bad {
+  font-size: var(--fs-small);
+  color: var(--danger-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  cursor: default;
 }
 
 /* 老独立自建 frps 提示条（C1）、设置入口与已启用的保存栏：开关拨关后仍可点保存停用 */

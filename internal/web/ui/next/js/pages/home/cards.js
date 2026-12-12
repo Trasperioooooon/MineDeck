@@ -12,6 +12,7 @@ import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { avatar, CORE_COLORS } from "../../lib/pixel16.js";
+import { askVoiceBeforeStart } from "../../parts/voice-setup.js";
 import { openDeleteDialog } from "./delete.js";
 import {
   coreLabel,
@@ -127,6 +128,8 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     if (busy.has(inst.name)) return;
     busy.add(inst.name);
     try {
+      // 开启远程语音（#48）：该问的先问一次；点遮罩、按 Esc 是这次不开服
+      if (await askVoiceBeforeStart(ctx, inst) !== "start") return;
       await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/start`);
       await onRefresh();
     } catch (e) {

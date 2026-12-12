@@ -1,5 +1,7 @@
 // 服务器详情页 · 联机标签（B3-06 / B3-07 / B4-07 / C1 / C9）。
 // 按穿透平台官方公开 API 文档与 docs/设计与参考/API.md 独立实现，复用 parts/net-panel.js（mode: "manage"）。
+// 语音（#48，作者 12-09 定）：装得了 Simple Voice Chat 的核心，已绑平台游戏隧道时语音那一块一直在——没装时给「安装并新建语音隧道」，
+// 点了在这块里一行一行走（parts/voice-setup.js，后端 instance.voice.setup），失败给「重试」；自建 frps 开着时那一块下面多一行「语音 UDP」。
 
 import { isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
@@ -7,7 +9,7 @@ import { openURL } from "../../core/host.js";
 import * as router from "../../core/router.js";
 import { confirm } from "../../kit/confirm.js";
 import { createCopyButton } from "../../kit/copy.js";
-import { setHold } from "../../kit/hold.js";
+import { setHold, setIdle } from "../../kit/hold.js";
 import { openMenu } from "../../kit/menu.js";
 import { errorState } from "../../kit/states.js";
 import { createSwitch } from "../../kit/switch.js";
@@ -16,8 +18,17 @@ import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import * as defender from "../../parts/defender.js";
 import { createNetPanel, styles as netPanelStyles } from "../../parts/net-panel.js";
+import { createVoiceSteps, failWhat, runVoiceSetup, STEP_DOING, styles as voiceStyles, svcCore, voiceErrEl } from "../../parts/voice-setup.js";
 
-export const styles = [...netPanelStyles, "pages/inst-net.css"];
+export const styles = [...netPanelStyles, ...voiceStyles, "pages/inst-net.css"];
+
+// 语音那一块（草图 detail-net.js 的 VADD_TIP、voiceWhy、FV_TIP）
+const VADD_TIP_SVC = "Simple Voice Chat 语音使用 UDP 协议，需单独创建隧道。MineDeck 将在游戏隧道所在节点创建，并自动写入 voice_host，玩家无需手动填写";
+const VADD_TIP = "从 Modrinth 安装 Simple Voice Chat，在游戏隧道所在节点新建 UDP 隧道，并自动写入 voice_host，玩家无需手动填写";
+const VOICE_LOCAL = "仅支持在运行 MineDeck 的电脑上操作";
+const VOICE_NO_UDP = "当前节点不支持 UDP，请先为游戏隧道更换支持 UDP 的节点";
+const RETRY_TIP = "从未完成的那一步继续";
+const FV_TIP = "Simple Voice Chat 的 UDP 隧道，与公网联机地址使用同一端口，开启后自动写入 voice_host；跟随服务器启动";
 
 // 「加入排除项…」的悬停（草图 detail-net.js）
 const AV_TIP = "前往「设置 → 存储位置」，将 frpc 与 MineDeck 加入 Windows 安全中心排除项";
@@ -89,7 +100,8 @@ function boundTunnelsOf(tunnels, instName) {
   const game = mine.find(t => t.purpose !== "voice" && (normProv(t.provider) === "openfrp" || normProv(t.provider) === "natfrp")) || null;
   const voice = mine.find(t => t.purpose === "voice" && (normProv(t.provider) === "openfrp" || normProv(t.provider) === "natfrp")) || null;
   const custom = mine.find(t => t.provider === "custom" && t.purpose !== "voice") || null;
-  return { game, voice, custom };
+  const customVoice = mine.find(t => t.provider === "custom" && t.purpose === "voice") || null;
+  return { game, voice, custom, customVoice };
 }
 
 export async function mount(ctx, shell) {
@@ -104,6 +116,11 @@ export async function mount(ctx, shell) {
   let hasSVC = false;
   let rawVoicePort = 24454;
   let voicePortFound = false;
+  // instance.voice.get 的结果（装得了 SVC 的核心才取）；voiceRun / fvRun：平台语音卡、自建 frps 那一行里正在走或停下的那一次
+  // （{ phase: "run" | "fail", steps, fail, step }），重画时照它画，不丢进度
+  let voiceView = null;
+  let voiceRun = null;
+  let fvRun = null;
   let moveWarnText = "";
   let busyOp = false;
   let busyLabel = "";
@@ -134,15 +151,12 @@ export async function mount(ctx, shell) {
 
   async function refreshTunnelsAndApp() {
     let tunErr = null;
-    const canMusic = !!(inst && inst.core !== "vanilla" && inst.kind !== "proxy");
-    const [tu, appRes, modsRes, musicRes] = await Promise.all([
+    const canVoice = !!(inst && svcCore(inst.core));
+    const [tu, appRes, voiceRes] = await Promise.all([
       ctx.api.get("/api/tunnels").catch(e => { if (isLeft(e)) throw e; tunErr = e; return null; }),
       ctx.api.get("/api/app").catch(e => { if (isLeft(e)) throw e; return null; }),
-      canMusic
-        ? ctx.api.get(`/api/instances/${encName}/mods`).catch(e => { if (isLeft(e)) throw e; return null; })
-        : Promise.resolve(null),
-      canMusic
-        ? ctx.api.get(`/api/instances/${encName}/music`).catch(e => { if (isLeft(e)) throw e; return null; })
+      canVoice
+        ? ctx.api.get(`/api/instances/${encName}/voice`).catch(e => { if (isLeft(e)) throw e; return null; })
         : Promise.resolve(null),
     ]);
     if (Array.isArray(tu)) {
@@ -157,18 +171,16 @@ export async function mount(ctx, shell) {
       : null;
     if (appRes && Array.isArray(appRes.lanIps)) lanIps = appRes.lanIps.slice();
     if (appRes && Array.isArray(appRes.vlans)) vlans = appRes.vlans.slice();
-    if (modsRes && Array.isArray(modsRes.mods)) {
-      hasSVC = modsRes.mods.some(m => !m.disabled && (
-        String(m.id || "").toLowerCase() === "voicechat" ||
-        String(m.file || "").toLowerCase().includes("voicechat")
-      ));
-    }
-    if (musicRes && typeof musicRes === "object") {
-      if (musicRes.svc && musicRes.svc.installed) hasSVC = true;
-      if (musicRes.voice && musicRes.voice.found && typeof musicRes.voice.port === "number") {
-        voicePortFound = true;
-        rawVoicePort = musicRes.voice.port;
-      }
+    // 装没装 Simple Voice Chat、语音端口：后端读 mods（Paper 系是 plugins）里 jar 的元数据和 SVC 的配置（#48，instance.voice.get）
+    if (voiceRes && typeof voiceRes === "object") {
+      voiceView = voiceRes;
+      hasSVC = !!(voiceRes.svc && voiceRes.svc.installed);
+      const cfg = voiceRes.config || {};
+      voicePortFound = !!cfg.found;
+      rawVoicePort = cfg.found && typeof cfg.port === "number" ? cfg.port : 24454;
+    } else if (!canVoice) {
+      voiceView = null;
+      hasSVC = false;
     }
   }
 
@@ -570,33 +582,80 @@ export async function mount(ctx, shell) {
     }
   }
 
-  // ---- Simple Voice Chat 同节点创建语音隧道 ----
-  async function createVoiceTunnel(prov, gameTun) {
-    if (busyOp || !gameTun) return;
-    busyOp = true;
+  // ---- 开启远程语音（#48）：后端一个任务装 SVC、在游戏隧道旁边建语音隧道、写 voice_host，这里一行一行跟着走 ----
+  // 平台那一块：就地走，做完换成语音隧道那一块；失败停在那一步，下面一条报错加「重试」（从没做完的那一步接着做）
+  async function startVoiceRun() {
+    if (busyOp || !voiceView || (voiceRun && voiceRun.phase === "run") || (fvRun && fvRun.phase === "run")) return;
+    if (!voiceRun) voiceRun = { phase: "run", steps: createVoiceSteps(voiceView), fail: null };
+    else {
+      voiceRun.phase = "run";
+      voiceRun.fail = null;
+      voiceRun.steps.reset();
+    }
     panel?.rerender();
+    const res = await runVoiceSetup(ctx, inst.name, { steps: voiceRun.steps });
+    if (res.ok) voiceRun = null;
+    else {
+      voiceRun.phase = "fail";
+      voiceRun.fail = res;
+    }
+    await syncAll();
+    panel?.rerender();
+  }
+
+  // 自建 frps 那一行：走的时候写正在做哪一步，失败一句短话（原句进悬停）加「重试」
+  async function startFvRun() {
+    if (busyOp || !voiceView || (fvRun && fvRun.phase === "run") || (voiceRun && voiceRun.phase === "run")) return;
+    const steps = createVoiceSteps(voiceView);
+    if (fvRun && fvRun.steps) for (const [k, st] of Object.entries(fvRun.steps.state)) if (st === "ok") steps.set(k, "ok", { animate: false });
+    fvRun = { phase: "run", steps, step: "", fail: null };
+    swapFrpsExtra();
+    const res = await runVoiceSetup(ctx, inst.name, {
+      steps,
+      onStep: k => {
+        if (!fvRun) return;
+        fvRun.step = k;
+        swapFrpsExtra();
+      },
+    });
+    if (res.ok) fvRun = null;
+    else {
+      fvRun.phase = "fail";
+      fvRun.fail = res;
+    }
+    await syncAll({ skipRerender: true });
+    swapFrpsExtra();
+  }
+
+  async function deleteCustomVoice(t) {
+    if (busyOp || !t) return;
+    const choice = await ctx.wait(confirm({
+      icon: "trash",
+      danger: true,
+      title: `删除语音隧道「${t.name}」？`,
+      body: "voice_host 将同时清空，好友需在服务器重启后重新连接语音。",
+      okText: "删除隧道",
+      cancelText: "取消",
+    }));
+    if (choice !== "ok") return;
+    busyOp = true;
     try {
-      const res = await ctx.api.post(`/api/accounts/${prov}/tunnels`, {
-        node: Number(gameTun.nodeId),
-        localPort: effectiveVoicePort(),
-        purpose: "voice",
-        boundInstance: inst.name,
-        nameHint: inst.name,
-      });
-      const vid = res && res.tunnel ? res.tunnel.id : "";
-      if (vid) {
-        await ctx.api.post(`/api/tunnels/${encodeURIComponent(vid)}/start`).catch(e => {
-          if (isLeft(e)) throw e;
-          toastErr("语音隧道已创建，但自动启动失败", e);
-        });
-      }
-      await syncAll();
+      if (t.running) await ctx.api.post(`/api/tunnels/${encodeURIComponent(t.id)}/stop`);
+      await ctx.api.del(`/api/tunnels/${encodeURIComponent(t.id)}`);
+      await syncAll({ skipRerender: true });
     } catch (e) {
-      if (!isLeft(e)) toastErr("创建语音隧道失败", e);
+      if (!isLeft(e)) toastErr("无法删除语音隧道", e);
     } finally {
       busyOp = false;
-      panel?.rerender();
+      swapFrpsExtra();
     }
+  }
+
+  // 开启远程语音的键拦下的原因（空串是能点）：局域网、节点不支持 UDP，其余照后端给的 block
+  function voiceWhy(noUdp) {
+    if (!local) return VOICE_LOCAL;
+    if (noUdp) return VOICE_NO_UDP;
+    return (voiceView && voiceView.block) || "";
   }
 
   function nextCustomFrpsName() {
@@ -730,6 +789,7 @@ export async function mount(ctx, shell) {
     const acctState = pState?.accounts?.[prov]?.state || "none";
     return JSON.stringify([
       prov, local, acctState, hasSVC, voicePortFound && rawVoicePort === -1, effectiveVoicePort(),
+      !!(voiceView && voiceView.capable), (voiceView && voiceView.block) || "", voiceRun ? voiceRun.phase : "",
       !!moveWarnText, moveWarnText,
       g ? [g.id, g.nodeId, g.nodeName, g.name, g.platformName] : null,
       v ? [v.id, v.nodeId, v.nodeName, v.name, v.platformName] : null,
@@ -791,7 +851,6 @@ export async function mount(ctx, shell) {
     const bound = boundOn(prov);
     if (!bound) return null;
     const { game, voice: vt } = bound;
-    const pName = provTitle(prov);
 
     const gRef = { curTun: game, addrSig: "" };
     const gDot = h("i", { class: "nt-dot" });
@@ -889,11 +948,11 @@ export async function mount(ctx, shell) {
       h("div", { class: "nt-card-foot" }, autoSw.el, toggleBtn),
     );
 
-    // 右侧：Simple Voice Chat 语音隧道卡片（仅装了 SVC 且启用时显示）
+    // 右侧：Simple Voice Chat 语音隧道卡片（#48：装得了 SVC 的核心一直显示；正在开启、开启失败时照旧画那几步）
     let voiceCard = null;
     let vRef = null;
-    if (hasSVC || vt) {
-      if (vt) {
+    if ((voiceView && voiceView.capable) || vt) {
+      if (vt && !voiceRun) {
         vRef = { curTun: vt, addrSig: "" };
         const vDot = h("i", { class: "nt-dot" });
         const vStTxt = h("span", {});
@@ -954,22 +1013,35 @@ export async function mount(ctx, shell) {
       } else {
         const nodes = panel?.getState()?.nodes?.[prov] || [];
         const nodeObj = nodes.find(n => Number(n.id) === Number(game.nodeId));
-        const noUdp = nodeObj && nodeObj.udp === false;
-        const canCreate = local && pState?.accounts?.[prov]?.state === "connected" && !noUdp && Number(game.nodeId) > 0;
+        const noUdp = !!(nodeObj && nodeObj.udp === false);
+        const why = voiceWhy(noUdp);
         const vPortEff = effectiveVoicePort();
-        const portDesc = voicePortFound && rawVoicePort === -1 ? `与游戏同端口（${vPortEff}）` : `UDP ${vPortEff}`;
-        const createBtn = h("button", {
-          type: "button",
-          class: "k-btn k-btn-pri",
-          disabled: busyOp,
-          "data-tip": `Simple Voice Chat 语音使用 UDP 协议（本地 ${portDesc}），需单独创建隧道。MineDeck 将在游戏隧道所在节点创建，并自动写入 voice_host，玩家无需手动填写`,
-          onclick: () => ctx.run(() => createVoiceTunnel(prov, game)),
-        }, h("span", { class: "k-btn-lbl", html: icon(busyOp ? "spinner" : "plus", busyOp ? "k-spin" : "") }, busyOp ? "创建中" : "新建语音隧道"));
-        if (!local) setHold(createBtn, "仅支持在运行 MineDeck 的电脑上创建平台隧道");
-        else if (pState?.accounts?.[prov]?.state !== "connected") setHold(createBtn, `请先连接 ${pName} 账户`);
-        else if (noUdp) setHold(createBtn, "当前节点不支持 UDP，请先为游戏隧道更换支持 UDP 的节点");
-        else if (!canCreate) setHold(createBtn, "未识别游戏隧道所在节点，无法自动在同节点创建");
-
+        const portDesc = voicePortFound && rawVoicePort === -1 ? `与游戏同端口 ${vPortEff}` : `本地 UDP ${vPortEff}`;
+        const voiceBtn = (label, tip, sm) => {
+          const b = h("button", {
+            type: "button",
+            class: sm ? "k-btn k-btn-sm" : "k-btn k-btn-pri",
+            "data-tip": tip,
+            onclick: () => ctx.run(startVoiceRun),
+          }, h("span", { class: "k-btn-lbl", html: sm ? "" : icon("plus") }, label));
+          if (why) setHold(b, why);
+          else if (busyOp) setIdle(b, true, tip);
+          return b;
+        };
+        let body;
+        if (voiceRun) {
+          // 正在开启（那几步一行一行换）或停在某一步（报错加「重试」）
+          const kids = [voiceRun.steps.el];
+          if (voiceRun.phase === "fail" && voiceRun.fail) {
+            kids.push(voiceErrEl(voiceRun.fail), h("div", { class: "nt-vretry" }, voiceBtn("重试", RETRY_TIP, true)));
+          }
+          body = h("div", { class: "nt-card-body nt-voice-empty is-run" }, ...kids);
+        } else {
+          body = h("div", { class: "nt-card-body nt-voice-empty" },
+            h("div", { class: "nt-vline", text: hasSVC ? `已安装 Simple Voice Chat（${portDesc}）` : "未安装 Simple Voice Chat" }),
+            voiceBtn(hasSVC ? "新建语音隧道" : "安装并新建语音隧道", hasSVC ? VADD_TIP_SVC : VADD_TIP, false),
+          );
+        }
         voiceCard = h("div", { class: "nt-card nt-voice-card is-empty" },
           h("div", { class: "nt-card-head" },
             h("div", { class: "nt-card-title" },
@@ -978,10 +1050,7 @@ export async function mount(ctx, shell) {
               h("span", { class: "nt-voice-sub", text: "Simple Voice Chat" }),
             ),
           ),
-          h("div", { class: "nt-card-body nt-voice-empty" },
-            h("p", { text: `检测到已安装 Simple Voice Chat（本地 ${portDesc}）。创建同节点 UDP 语音隧道后，MineDeck 会自动同步 voice_host 配置，公网好友即可使用游戏内语音。` }),
-            createBtn,
-          ),
+          body,
         );
       }
     }
@@ -1018,7 +1087,66 @@ export async function mount(ctx, shell) {
       legacy: custom && !custom.serverFromSettings && custom.serverAddr ? `${custom.serverAddr}:${custom.serverPort}` : "",
       meta: !!(custom && (custom.running || custom.autoStart || custom.lastError)),
       hint: !custom && !!frpsCfg,
+      voice: fvoiceSig(custom),
     };
+  }
+
+  // 「语音 UDP」那一行（#48，草图 detail-net.js 的 fvoiceRow）：自建 frps 开着（这台的自建 frps 隧道跟随服务器启动、用的是设置里的服务端）、
+  // 核心装得了 Simple Voice Chat 才有。没开时一颗「开启」；走的时候写正在做哪一步；失败一句短话（原句进悬停）加「重试」；
+  // 开了以后状态同自建 frps 那条，右边删除。签名变了才重画这一块（见 swapFrpsExtra）
+  function fvoiceShown(custom) {
+    return !!(custom && custom.autoStart && !custom.serverAddr && voiceView && voiceView.capable);
+  }
+  function fvoiceSig(custom) {
+    if (!fvoiceShown(custom)) return "";
+    const { customVoice: cv } = boundTunnelsOf(tunnels, inst.name);
+    return JSON.stringify([local, hasSVC, (voiceView && voiceView.block) || "", busyOp,
+      fvRun ? [fvRun.phase, fvRun.step, fvRun.fail ? fvRun.fail.summary.text : ""] : null,
+      cv ? [cv.id, cv.name, tunState(cv).cls] : null]);
+  }
+  function buildFvoiceRow(custom) {
+    const { customVoice: cv } = boundTunnelsOf(tunnels, inst.name);
+    const why = !local ? VOICE_LOCAL : ((voiceView && voiceView.block) || "");
+    const smBtn = (label, tip) => {
+      const b = h("button", { type: "button", class: "k-btn k-btn-sm", "data-tip": tip, text: label, onclick: () => ctx.run(startFvRun) });
+      if (why) setHold(b, why);
+      else if (busyOp) setIdle(b, true, tip);
+      return b;
+    };
+    let right;
+    if (fvRun && fvRun.phase === "run") {
+      right = [h("span", { class: "nt-fv-st" },
+        h("span", { class: "nt-fv-spin", html: icon("spinner", "k-spin") }),
+        h("span", { text: STEP_DOING[fvRun.step] || STEP_DOING.svc }))];
+    } else if (fvRun && fvRun.phase === "fail") {
+      right = [
+        h("span", { class: "nt-fv-bad", text: failWhat(fvRun.fail.key), "data-tip": fvRun.fail.summary.raw || fvRun.fail.summary.text }),
+        smBtn("重试", RETRY_TIP),
+      ];
+    } else if (cv) {
+      const st = tunState(cv);
+      const del = h("button", {
+        type: "button",
+        class: "k-btn-ico",
+        "aria-label": "删除语音隧道",
+        "data-tip": "删除语音隧道",
+        html: icon("trash"),
+        onclick: () => ctx.run(() => deleteCustomVoice(cv)),
+      });
+      if (!local) setHold(del, VOICE_LOCAL);
+      right = [h("span", { class: "nt-fv-st" }, h("i", { class: `nt-dot ${st.cls}` }), h("span", { text: st.text })), del];
+    } else {
+      right = [smBtn("开启", hasSVC ? "新建 UDP 隧道，并自动写入 voice_host" : "从 Modrinth 安装 Simple Voice Chat，新建 UDP 隧道，并自动写入 voice_host")];
+    }
+    return h("div", { class: "nt-fvoice" },
+      h("span", { class: "nt-fv-name", "data-tip": FV_TIP },
+        h("span", { class: "nt-fv-ic", html: icon("voice") }),
+        h("span", { class: "nt-fv-t", text: "语音" }),
+        h("span", { class: "nt-proto-tag", text: "UDP" }),
+      ),
+      h("span", { class: "nt-fv-sp" }),
+      ...right,
+    );
   }
   const frpsExtraSig = custom => JSON.stringify(frpsExtraRows(custom));
 
@@ -1060,6 +1188,7 @@ export async function mount(ctx, shell) {
         h("span", { class: "nt-frps-follow", text: "保存并连接后将跟随服务器启动" }),
       ));
     }
+    if (rows.voice) items.push(buildFvoiceRow(custom));
     queueMicrotask(() => syncFrpsFoot());
     frpsExtraSigNow = JSON.stringify(rows);
     frpsExtraEl = !items.length ? null : items.length === 1 ? items[0] : h("div", { class: "nt-frps-extra" }, ...items);
