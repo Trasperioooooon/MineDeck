@@ -233,7 +233,7 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 
 ### 远程语音（#48，2026-12-09）
 
-点「启动」时问一次「开启远程语音」、联机页的语音卡一键开启，共用下面三个接口（界面还没做，见草图 `design-system/redesign/voice-ask.js`）。
+点「启动」时问一次「开启远程语音」、联机页的语音卡一键开启，共用下面三个接口（界面见 `internal/web/ui/next/js/parts/voice-setup.js`，草图 `design-system/redesign/voice-ask.js`）。界面只在本机打开、核心装得了 SVC 时去取 `GET …/voice`，`askNow` 为 true 才问。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
