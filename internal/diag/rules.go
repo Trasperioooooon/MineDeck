@@ -3,6 +3,7 @@ package diag
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -37,17 +38,48 @@ var (
 	// 版本范围空着时只有「Mod continuity requires fabric_api 」
 	neoReqRe = regexp.MustCompile(`Mod (\S+) requires (\S+)(?: (.+?))?\s*$`)
 	neoCurRe = regexp.MustCompile(`Currently, (\S+) is (not installed|\S+)`)
-	// Fabric：「Mod 'Create' (create) 0.5.1 requires version 0.6 or later of 'Flywheel' (flywheel), which is missing!」
-	// 两种写法：「of fabric-api, which is missing」和「of mod 'Flywheel' (flywheel), which is missing」
-	fabricReqRe = regexp.MustCompile(`Mod '(.+?)' \((\S+)\) \S+ requires (?:version (.+?)|any version) of (?:mod '.+?' \((\S+)\)|(\S+)), which is missing`)
+	// Fabric Loader 的缺前置、前置版本不对。它的报错跟着系统语言走（jar 里的 net/fabricmc/loader/Messages*.properties，
+	// 键是 resolution.depends.missing 和 resolution.depends.mismatch）：繁体中文从 0.15.2、简体中文从 0.15.4 起有，
+	// 到 0.20.1 没改过字；日、韩、西、越几种没收。每种语言一条，没装时 have 是空的；前置只写 ID，装了的写成「模组 '名字' (ID)」。
+	// 都从行首的「- 」锚住：中文名玩家的聊天认不出是聊天行，聊天里贴的这句不能算。末尾的「但没有安装它！」和「建议安装」
+	// （recommends，照常开服的警告）共用，所以「需要」不能省。模组名里可以有空格、括号、单引号，版本号里不会有单引号。
+	fabricDepRes = []*regexp.Regexp{
+		regexp.MustCompile(`^\s*- Mod '.+?' \((?P<by>[^\s()]+)\) [^']+? requires (?:version )?(?P<want>.+?) of (?P<dep>(?:mod )?'.+?' \([^\s()]+\)|\S+), (?:which is missing|but only the wrong versions? (?:is|are) present: (?P<have>.+?))!`),
+		regexp.MustCompile(`^\s*- 模组 '.+?' \((?P<by>[^\s()]+)\) [^']+? 需要 (?P<dep>(?:模组 )?'.+?' \([^\s()]+\)|\S+) 的 (?P<want>.+?)(?: 版本)?，但(?:没有安装它|已经安装了的版本 (?P<have>.+?) 不对)！`),
+		regexp.MustCompile(`^\s*- 模組 '.+?' \((?P<by>[^\s()]+)\) [^']+? 需要 (?:版本 )?(?P<want>.+?) (?P<dep>(?:模組 )?'.+?' \([^\s()]+\)|\S+)，但(?:該版本缺失|只有錯誤的版本可用：(?P<have>.+?))！`),
+	}
 )
 
+// depMiss 一条没满足的前置：谁（by）要哪个模组（dep）的哪个版本（want），现在装的是哪一版（have，没装是 [MISSING]）。
+type depMiss struct{ dep, by, want, have string }
+
+// fabricDep 这一行是不是 Fabric Loader 说的缺前置、前置版本不对（见 fabricDepRes）。
+func fabricDep(text string) (depMiss, bool) {
+	for _, re := range fabricDepRes {
+		g := re.FindStringSubmatch(text)
+		if g == nil {
+			continue
+		}
+		m := depMiss{by: g[re.SubexpIndex("by")], dep: g[re.SubexpIndex("dep")], want: g[re.SubexpIndex("want")], have: g[re.SubexpIndex("have")]}
+		if i := strings.LastIndex(m.dep, " ("); i >= 0 { // 「模组 'Axiom' (axiom)」只留 axiom
+			m.dep = strings.TrimSuffix(m.dep[i+2:], ")")
+		}
+		if m.want == "any version" || m.want == "所有版本" {
+			m.want = "任意版本"
+		}
+		if m.have == "" {
+			m.have = "[MISSING]"
+		}
+		return m, true
+	}
+	return depMiss{}, false
+}
+
 func ruleMissingDeps(c *ruleCtx) *Finding {
-	type miss struct{ dep, by, want, have string }
-	var ms []miss
+	var ms []depMiss
 	var hit []int
 	seen := map[string]bool{}
-	add := func(m miss, i int) {
+	add := func(m depMiss, i int) {
 		if k := m.by + "→" + m.dep; !seen[k] {
 			seen[k] = true
 			ms = append(ms, m)
@@ -70,16 +102,14 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 		}
 		if m := depLineRe.FindStringSubmatch(l.text); m != nil {
 			if block != "incomp" {
-				add(miss{dep: m[1], by: m[2], want: m[3], have: m[4]}, i)
+				add(depMiss{dep: m[1], by: m[2], want: m[3], have: m[4]}, i)
 			}
 			continue
 		}
-		if m := fabricReqRe.FindStringSubmatch(l.text); m != nil {
-			want := m[3]
-			if want == "" {
-				want = "任意版本"
+		if m, ok := fabricDep(l.text); ok {
+			if m.dep != "java" { // 要更高的 Java 是同一个句式，不是缺模组；Fabric 的这一类还没有规则认
+				add(m, i)
 			}
-			add(miss{dep: m[4] + m[5], by: m[2], want: want, have: "[MISSING]"}, i)
 			continue
 		}
 		if m := neoReqRe.FindStringSubmatch(l.text); m != nil && !strings.Contains(l.text, "is incompatible") {
@@ -93,7 +123,7 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 				if have == "not installed" {
 					have = "[MISSING]"
 				}
-				add(miss{dep: m[2], by: m[1], want: strings.TrimSpace(m[3]), have: have}, i)
+				add(depMiss{dep: m[2], by: m[1], want: strings.TrimSpace(m[3]), have: have}, i)
 			}
 			continue
 		}
@@ -131,6 +161,9 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 		"按模组 ID 去 Modrinth 搜这个前置（选和服务器一样的加载器和 MC 版本），装进 mods 文件夹",
 		"版本不对的，换成满足版本范围的那一版",
 		"好友的客户端也要装同样的前置",
+	}
+	if slices.Contains(names, "minecraft") { // 模组不是给这个 Minecraft 版本用的，加载器也写成「前置 minecraft 版本不对」
+		f.Fixes = append(f.Fixes, "版本不对的是 minecraft 时，要换的是提出要求的那个模组：换成适合这台服务器 Minecraft 版本的那一版")
 	}
 	return f
 }

@@ -1,0 +1,49 @@
+[MineDeck] 启动: java -Xms1024M -Xmx4096M -Dfile.encoding=UTF-8 -jar fabric-server-mc.1.21.1-loader.0.20.1-launcher.1.1.2.jar nogui
+[02:28:48] [main/INFO]: Loading Minecraft 1.21.1 with Fabric Loader 0.20.1
+[02:28:48] [main/ERROR]: Incompatible mods found!
+net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!
+确定了一种可能的解决方法，这样做可能会解决你的问题：
+	 - 安装 ftbquests，任意版本。
+	 - 将 模组 'Moonrise' (moonrise) 0.1.0-beta.15+2eae1b1 替换为与这一模组兼容的 任意版本：
+		 - notenoughcrashes 4.4.9+1.21.1
+		 - c2me 0.4.0-alpha.0.30+1.21.1
+	 - 将 模组 'Concurrent Chunk Management Engine (Optimizations/Acceleration/OpenCL)' (c2me-opts-accel-opencl) 0.4.0-alpha.0.30+1.21.1 替换为与这一模组兼容的 任意版本：
+		 - java 21
+	 - 将 模组 'HariEntity' (harimt) 2.1.0+1.21.1 替换为与这一模组兼容的 任意版本：
+		 - moonrise，任意版本
+		 - openpartiesandclaims 0.34.1
+	 - 将 模组 'Axiom' (axiom) 6.2.1 替换为 6.2.0 版本。
+	 - 将 模组 'Fast Noise' (zfastnoise) 1.0.14+1.21 替换为与这一模组兼容的 任意版本：
+		 - moonrise，任意版本
+		 - noisium 2.7.0+mc1.21-1.21.1
+		 - noisiumed 3.0.6-fabric-1.21.1
+	 - 将 模组 'Async' (async) 0.2.0+alpha-1.21.1 替换为与这一模组兼容的 任意版本：
+		 - moonrise，任意版本
+		 - openpartiesandclaims 0.34.1
+更多信息：
+	 - 模组 'Async' (async) 0.2.0+alpha-1.21.1 与 模组 'Moonrise' (moonrise) 的 任意版本 不兼容，但已经安装了的版本是 0.1.0-beta.15+2eae1b1！
+	 - 模组 'Async' (async) 0.2.0+alpha-1.21.1 与 模组 'Open Parties and Claims' (openpartiesandclaims) 的 任意版本 不兼容，但已经安装了的版本是 0.34.1！
+	 - 模组 'Moonrise' (moonrise) 0.1.0-beta.15+2eae1b1 与 模组 'Not Enough Crashes' (notenoughcrashes) 的 任意版本 不兼容，但已经安装了的版本是 4.4.9+1.21.1！
+	 - 模组 'Moonrise' (moonrise) 0.1.0-beta.15+2eae1b1 与 模组 'ScalableLux' (scalablelux) 的 任意版本 不兼容，但已经安装了的版本是 0.1.0.1+fabric.d0d58ab！
+	 - 模组 'Moonrise' (moonrise) 0.1.0-beta.15+2eae1b1 与 模组 'Concurrent Chunk Management Engine' (c2me) 的 任意版本 不兼容，但已经安装了的版本是 0.4.0-alpha.0.30+1.21.1！
+	 - 模组 'Concurrent Chunk Management Engine (Optimizations/Acceleration/OpenCL)' (c2me-opts-accel-opencl) 0.4.0-alpha.0.30+1.21.1 需要 'OpenJDK 64-Bit Server VM' (java) 的 25 及以上版本，但已经安装了的版本 21 不对！
+	 - 模组 'dbtools' (dbtools) 2.4.6+MC1.21.1-AX6.2.0 需要 模组 'Axiom' (axiom) 的 6.2.0 版本，但已经安装了的版本 6.2.1 不对！
+	 - 模组 'FTBQuestsOptimizer' (ftbqopt) 3.2.0-1.21.1 需要 ftbquests 的 任意版本，但没有安装它！
+	 - 模组 'HariEntity' (harimt) 2.1.0+1.21.1 与 模组 'Moonrise' (moonrise) 的 任意版本 不兼容，但已经安装了的版本是 0.1.0-beta.15+2eae1b1！
+	 - 模组 'HariEntity' (harimt) 2.1.0+1.21.1 与 模组 'Open Parties and Claims' (openpartiesandclaims) 的 任意版本 不兼容，但已经安装了的版本是 0.34.1！
+	 - 模组 'fabric-permissions-api' (fabric-permissions-api-v0) 0.4.0 需要 'Minecraft' (minecraft) 的 1.21.6 及以上版本，但已经安装了的版本 1.21.1 不对！
+	 - 模组 'Fast Noise' (zfastnoise) 1.0.14+1.21 与 模组 'Moonrise' (moonrise) 的 任意版本 不兼容，但已经安装了的版本是 0.1.0-beta.15+2eae1b1！
+	 - 模组 'Fast Noise' (zfastnoise) 1.0.14+1.21 与 模组 'Noisium' (noisium) 的 任意版本 不兼容，但已经安装了的版本是 2.7.0+mc1.21-1.21.1！
+	 - 模组 'Fast Noise' (zfastnoise) 1.0.14+1.21 与 模组 'Noisiumed' (noisiumed) 的 任意版本 不兼容，但已经安装了的版本是 3.0.6-fabric-1.21.1！
+	 - 模组 'Concurrent Chunk Management Engine (Optimizations/Natives Math)' (c2me-opts-natives-math) 0.4.0-alpha.0.30+1.21.1 需要 'OpenJDK 64-Bit Server VM' (java) 的 25 及以上版本，但已经安装了的版本 21 不对！
+	 - 模组 'GrimAC for 1.21.2+ built against 1.21.5' (grimac-mc1215) 2.3.72-326e200 需要 'Minecraft' (minecraft) 的 1.21.2 及以上版本，但已经安装了的版本 1.21.1 不对！
+	 - 模组 'PacketEvents Fabric (Official Mappings)' (packetevents-fabric-official) 2.15.0 需要 'Minecraft' (minecraft) 的 1.21.11 以上任意版本，但已经安装了的版本 1.21.1 不对！
+	 - 模组 'PacketEvents Fabric (Official Mappings)' (packetevents-fabric-official) 2.15.0 需要 'OpenJDK 64-Bit Server VM' (java) 的 25 及以上版本，但已经安装了的版本 21 不对！
+	at net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.FabricLoaderImpl.load(FabricLoaderImpl.java:207) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.Knot.init(Knot.java:142) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:66) [fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.KnotServer.main(KnotServer.java:23) [fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.server.FabricServerLauncher.main(FabricServerLauncher.java:69) [fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.installer.ServerLauncher.main(ServerLauncher.java:69) [fabric-server-mc.1.21.1-loader.0.20.1-launcher.1.1.2.jar:1.1.2]
+[MineDeck] 服务器进程已退出（exit status 1）
