@@ -84,7 +84,7 @@ func Boot(ctx context.Context, opt BootOptions) (BootResult, error) {
 	}
 	cmd := exec.Command(opt.Java, opt.Args...)
 	cmd.Dir = opt.Dir
-	cmd.Env = procutil.CleanEnv()
+	cmd.Env = procutil.JavaEnv()
 	procutil.HideWindow(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -136,7 +136,7 @@ func Boot(ctx context.Context, opt BootOptions) (BootResult, error) {
 		<-readDone
 		exited <- cmd.Wait()
 	}()
-	kill := func() { _ = cmd.Process.Kill() }
+	kill := func() { _ = procutil.KillProcess(cmd.Process) }
 	finish := func(werr error) (BootResult, error) {
 		mu.Lock()
 		defer mu.Unlock()

@@ -20,6 +20,44 @@ import (
 	"minedeck/internal/secret"
 )
 
+func TestRootWarning(t *testing.T) {
+	msg := rootWarning("linux", 0)
+	for _, want := range []string{"服务器和插件", "root", "普通用户", "安装脚本", "服务"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("root 提醒缺少 %q：%q", want, msg)
+		}
+	}
+	if rootWarning("linux", 1000) != "" || rootWarning("darwin", 0) != "" || rootWarning("windows", 0) != "" {
+		t.Fatal("仅在 Linux 上有效用户为 root 时才应提醒")
+	}
+}
+
+func TestValidateDataDir(t *testing.T) {
+	for _, tc := range []struct {
+		goos, flagDir, envDir, want string
+	}{
+		{"windows", "data", "", "参数 -datadir"},
+		{"windows", "", "data", "环境变量 MINEDECK_DATA_DIR"},
+		{"windows", "data", "env", "参数 -datadir"},
+		{"windows", "", "", ""},
+		{"linux", "data", "env", ""},
+		{"linux", "", "env", ""},
+		{"linux", "", "", ""},
+		{"darwin", "data", "env", ""},
+		{"darwin", "", "env", ""},
+		{"darwin", "", "", ""},
+	} {
+		err := validateDataDir(tc.goos, tc.flagDir, tc.envDir)
+		if tc.want == "" {
+			if err != nil {
+				t.Errorf("%+v 应放行：%v", tc, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "仅在 Linux 和 macOS 上可用") {
+			t.Errorf("%+v 应指出不支持的数据目录入口，实际为 %v", tc, err)
+		}
+	}
+}
+
 func TestMCPBridgeOptionsAndBridgeUseUnifiedDataDir(t *testing.T) {
 	t.Cleanup(func() { app.SetDataDir("") })
 

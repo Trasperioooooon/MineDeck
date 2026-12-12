@@ -36,7 +36,8 @@ func newConsole() *Console { return procutil.NewConsole() }
 
 func assignToJob(p *os.Process) { procutil.AssignToJob(p) }
 
-func cleanEnv() []string { return procutil.CleanEnv() }
+// 启动服务器和运行核心安装器时都需要 Java 能读写中文路径。
+func cleanEnv() []string { return procutil.JavaEnv() }
 
 func hideWindow(cmd *exec.Cmd) { procutil.HideWindow(cmd) }
 

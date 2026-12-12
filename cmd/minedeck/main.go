@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"time"
 
 	"minedeck/internal/app"
@@ -33,12 +34,22 @@ func main() {
 	nogui := flag.Bool("nogui", false, "仅启动本地服务，不打开窗口")
 	minimized := flag.Bool("minimized", false, "启动后隐藏窗口到托盘（配合开机自启）")
 	port := flag.Int("port", 27333, "本地 Web 端口（被占用时自动改用随机端口）")
-	dataDir := flag.String("datadir", "", "数据目录（默认使用程序所在目录；也可用环境变量 MINEDECK_DATA_DIR 指定）")
+	dataDir := flag.String("datadir", "", "数据目录（仅 Linux、macOS，默认使用程序所在目录，也可用环境变量 MINEDECK_DATA_DIR 指定）")
 	mcpBridge := flag.Bool("mcp", false, "MCP 的 stdio 桥：由 AI 工具当子进程启动，把消息转给同一目录下运行着的 MineDeck（不打开窗口）")
 	flag.Parse()
+	if err := validateDataDir(runtime.GOOS, *dataDir, os.Getenv(app.EnvDataDir)); err != nil {
+		if *mcpBridge {
+			fmt.Fprintln(os.Stderr, "MineDeck MCP："+err.Error())
+			os.Exit(1)
+		}
+		fatal(err.Error())
+	}
 	app.SetDataDir(*dataDir)
 	if *mcpBridge { // 不建窗口、不初始化数据目录，只做 stdio ↔ 本机 HTTP 的转发（见 mcpbridge.go）
 		os.Exit(runMCPBridge())
+	}
+	if msg := rootWarning(runtime.GOOS, os.Geteuid()); msg != "" {
+		log.Println(msg)
 	}
 	setDPIAware() // 高 DPI 屏清晰渲染：必须在任何窗口创建前声明 DPI 感知（解析命令行参数不建窗口，放在后面也一样）
 
@@ -181,6 +192,26 @@ func sweepStaleTemps(mgr *inst.Manager) {
 	if r := tmpsweep.Startup(app.Base, app.CacheDir, app.RuntimesDir, app.AllBackupRoots(), insts, staleTempAge); r.Files > 0 {
 		log.Printf("清掉了 %d 个以前没写完留下的临时文件，共 %.1f MB", r.Files, float64(r.Bytes)/(1<<20))
 	}
+}
+
+// Windows 上更新、搬家等操作仍要求数据和程序在同一目录。
+func validateDataDir(goos, flagDir, envDir string) error {
+	if goos == "windows" {
+		if flagDir != "" {
+			return fmt.Errorf("参数 -datadir 仅在 Linux 和 macOS 上可用")
+		}
+		if envDir != "" {
+			return fmt.Errorf("环境变量 %s 仅在 Linux 和 macOS 上可用", app.EnvDataDir)
+		}
+	}
+	return nil
+}
+
+func rootWarning(goos string, euid int) string {
+	if goos == "linux" && euid == 0 {
+		return "【安全提醒】MineDeck 正在以 root 身份运行，服务器和插件也会以 root 身份运行。建议改用专门的普通用户，或用安装脚本将 MineDeck 安装为服务。"
+	}
+	return ""
 }
 
 func fatal(msg string) {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 )
 
 // Linux 上的 Java：程序名是 java，位于安装目录的 bin/java。
@@ -99,7 +100,11 @@ func autoInstallErr(major int) error {
 	if autoInstallOK {
 		return nil
 	}
+	dnfVersion := strconv.Itoa(major)
+	if major == 8 {
+		dnfVersion = "1.8.0"
+	}
 	return fmt.Errorf("Linux 版还不能自动下载 Java %d。请先用系统的包管理器安装"+
-		"（例如 Debian/Ubuntu：sudo apt install openjdk-%d-jre-headless；RHEL/Fedora：sudo dnf install java-%d-openjdk-headless；Arch：sudo pacman -S jre%d-openjdk-headless），"+
-		"装好后到「设置 → Java 运行时」里点「重新扫描本机 Java」", major, major, major, major)
+		"（例如 Debian/Ubuntu：sudo apt install openjdk-%d-jre-headless；RHEL/Fedora：sudo dnf install java-%s-openjdk-headless；Arch：sudo pacman -S jre%d-openjdk-headless），"+
+		"装好后到「设置 → Java 运行时」里点「重新扫描本机 Java」", major, major, dnfVersion, major)
 }
