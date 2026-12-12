@@ -126,6 +126,21 @@ func TestFindingDetails(t *testing.T) {
 	if len(f.Details) != 2 || !strings.Contains(f.Details[0], "sodium-extra 需要 fabric-api（版本 任意版本）") || !strings.Contains(f.Details[1], "create 需要 flywheel（版本 0.6.10 or later）") {
 		t.Errorf("缺少前置（Fabric）：%+v", f.Details)
 	}
+	// 中文 Windows 上的 Fabric（2026-12-13 真机日志，Fabric Loader 0.20.1）：同一段里还有「不兼容」和「要更高的 Java」，都不算缺前置
+	f = get("missing-deps@fabric-1.21.1-zh.log", "missing-deps", modinfo.Mod{File: "dbtools-2.4.6.jar", ID: "dbtools"})
+	if want := []string{
+		"dbtools 需要 axiom（版本 6.2.0），装的是 6.2.1，版本不对",
+		"ftbqopt 需要 ftbquests（版本 任意版本），但没有装",
+		"fabric-permissions-api-v0 需要 minecraft（版本 1.21.6 及以上版本），装的是 1.21.1，版本不对",
+		"grimac-mc1215 需要 minecraft（版本 1.21.2 及以上版本），装的是 1.21.1，版本不对",
+		"packetevents-fabric-official 需要 minecraft（版本 1.21.11 以上任意版本），装的是 1.21.1，版本不对",
+	}; !slices.Equal(f.Details, want) {
+		t.Errorf("缺少前置（Fabric 中文）：%s", strings.Join(f.Details, "\n"))
+	}
+	if f.Summary != "少装了前置模组，或者前置的版本不对：axiom、ftbquests、minecraft" || slices.Contains(f.Mods, "java") || slices.Contains(f.Mods, "moonrise") ||
+		!slices.Equal(f.Files, []string{"dbtools-2.4.6.jar"}) || !strings.Contains(strings.Join(f.Fixes, ""), "是 minecraft 时") {
+		t.Errorf("缺少前置（Fabric 中文）：%+v", f)
+	}
 	// Connector 转过来的 Fabric 模组：版本范围是空的，前置装了但加载器说不满足（测试报告 E-06，S2 实测日志）
 	f = get("missing-deps@forge-1.20.1-connector.log", "missing-deps")
 	if len(f.Details) != 2 || !strings.Contains(f.Details[0], "continuity 需要 fabric_api，装的是 0.92.6+1.11.14+1.20.1，加载器认为版本不对") ||
@@ -227,6 +242,57 @@ func TestFindingDetails(t *testing.T) {
 	})
 	if sf := find(sysRep, "java-broken"); sf == nil || sf.JavaBroken != nil || !strings.Contains(sf.Summary, "本机 Java") {
 		t.Errorf("本机 Java 无法启动不应挂 javaBroken：%+v", sf)
+	}
+}
+
+// Fabric Loader 缺前置、前置版本不对的报错跟着系统语言走：英文、简体、繁体，各种版本范围的写法都认，结论一样。
+// 除了 missing-deps@fabric-1.21.1-zh.log 里的几句，这里的行是照 Fabric Loader 0.20.1 的语言文件（Messages*.properties）拼的，不是真机日志。
+func TestFabricMissingDepsLocalized(t *testing.T) {
+	for _, c := range []struct{ name, line, want string }{ // want 是 Details 里的那一句；空串表示不该认
+		{"英文：没装", "\t - Mod 'A' (a) 1.0 requires any version of b, which is missing!", "a 需要 b（版本 任意版本），但没有装"},
+		{"英文：任意小版本", "\t - Mod 'A' (a) 1.0 requires any 1.2.x version of b, which is missing!", "a 需要 b（版本 any 1.2.x version），但没有装"},
+		{"英文：一段范围", "\t - Mod 'A' (a) 1.0 requires any version between 1.2 (inclusive) and 2 (exclusive) of b, which is missing!",
+			"a 需要 b（版本 any version between 1.2 (inclusive) and 2 (exclusive)），但没有装"},
+		{"英文：版本不对", "\t - Mod 'A' (a) 1.0 requires version 6.2.0 of mod 'Axiom' (axiom), but only the wrong version is present: 6.2.1!", "a 需要 axiom（版本 6.2.0），装的是 6.2.1，版本不对"},
+		{"英文：装了两份都不对", "\t - Mod 'A' (a) 1.0 requires version 3 or later of mod 'B' (b), but only the wrong versions are present: 1/2!", "a 需要 b（版本 3 or later），装的是 1/2，版本不对"},
+		{"英文：Java 不算", "\t - Mod 'A' (a) 1.0 requires version 25 or later of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 21!", ""},
+		{"英文：建议安装不算", "\t - Mod 'A' (a) 1.0 recommends any version of b, which is missing!", ""},
+		{"英文：不兼容不算", "\t - Mod 'A' (a) 1.0 is incompatible with any version of mod 'B' (b), yet a conflicting version is present: 2.0!", ""},
+
+		{"简体：没装", "\t - 模组 'A' (a) 1.0 需要 b 的 任意版本，但没有安装它！", "a 需要 b（版本 任意版本），但没有装"},
+		{"简体：没装，指定版本", "\t - 模组 'A' (a) 1.0 需要 b 的 1.2.0 版本，但没有安装它！", "a 需要 b（版本 1.2.0），但没有装"},
+		{"简体：任意小版本", "\t - 模组 'A' (a) 1.0 需要 b 的 任意 1.2.x 版本，但没有安装它！", "a 需要 b（版本 任意 1.2.x），但没有装"},
+		{"简体：一段范围", "\t - 模组 'A' (a) 1.0 需要 b 的 从 1.2（含）到 2（不含）的任意版本，但没有安装它！", "a 需要 b（版本 从 1.2（含）到 2（不含）的任意版本），但没有装"},
+		{"简体：几个范围", "\t - 模组 'A' (a) 1.0 需要 b 的 1.2 以下任意版本、任意 2.x 版本 或 3 及以上版本，但没有安装它！",
+			"a 需要 b（版本 1.2 以下任意版本、任意 2.x 版本 或 3 及以上版本），但没有装"},
+		{"简体：装了两份都不对", "\t - 模组 'A' (a) 1.0 需要 模组 'B' (b) 的 3 及以下版本，但已经安装了的版本 4/5 不对！", "a 需要 b（版本 3 及以下版本），装的是 4/5，版本不对"},
+		{"简体：名字里有「的」「需要」、括号和单引号", "\t - 模组 '我的 的 'X' (测试) 需要 b 的 包' (a) 1.0 beta 需要 模组 '它 的 (C) 前置' (b-c_d) 的 2 及以上版本，但已经安装了的版本 1 不对！",
+			"a 需要 b-c_d（版本 2 及以上版本），装的是 1，版本不对"},
+		{"简体：Java 不算", "\t - 模组 'A' (a) 1.0 需要 'OpenJDK 64-Bit Server VM' (java) 的 25 及以上版本，但已经安装了的版本 21 不对！", ""},
+		{"简体：建议安装不算", " - 模组 'A' (a) 1.0 建议安装 b 的 任意版本，但没有安装它！", ""},
+		{"简体：建议的版本不对也不算", " - 模组 'A' (a) 1.0 建议安装 模组 'B' (b) 的 2 及以上版本，但已经安装了的版本 1 不对！", ""},
+		{"简体：不兼容不算", "\t - 模组 'A' (a) 1.0 与 模组 'B' (b) 的 任意版本 不兼容，但已经安装了的版本是 2.0！", ""},
+		{"简体：在服务端被停用、载入不了的不算没装", "\t - 模组 'A' (a) 1.0 需要 b 的 任意版本，但它在此环境中被停用（仅适用于用户端／服务器）！", ""},
+		{"简体：中文名玩家在聊天里贴的不算", "[21:42:17] [Server thread/INFO]: <小明> - 模组 'A' (a) 1.0 需要 b 的 任意版本，但没有安装它！", ""},
+
+		{"繁体：没装", "\t - 模組 'A' (a) 1.0 需要 所有版本 b，但該版本缺失！", "a 需要 b（版本 任意版本），但没有装"},
+		{"繁体：没装，要更高版本", "\t - 模組 'A' (a) 1.0 需要 版本 1.2 以上（含） b，但該版本缺失！", "a 需要 b（版本 1.2 以上（含）），但没有装"},
+		{"繁体：任意小版本", "\t - 模組 'A' (a) 1.0 需要 任何 1.2.x 版本 b，但該版本缺失！", "a 需要 b（版本 任何 1.2.x 版本），但没有装"},
+		{"繁体：版本不对", "\t - 模組 'A' (a) 1.0 需要 版本 6.2.0 模組 'Axiom Tool' (axiom)，但只有錯誤的版本可用：6.2.1！", "a 需要 axiom（版本 6.2.0），装的是 6.2.1，版本不对"},
+		{"繁体：Minecraft 版本不对", "\t - 模組 'A' (a) 1.0 需要 任何大於 1.21.1 的版本 'Minecraft' (minecraft)，但只有錯誤的版本可用：1.21.1！",
+			"a 需要 minecraft（版本 任何大於 1.21.1 的版本），装的是 1.21.1，版本不对"},
+		{"繁体：Java 不算", "\t - 模組 'A' (a) 1.0 需要 版本 25 以上（含） 'OpenJDK 64-Bit Server VM' (java)，但只有錯誤的版本可用：21！", ""},
+		{"繁体：建议安装不算", " - 模組 'A' (a) 1.0 建議安裝 所有版本 b，但該版本缺失！", ""},
+	} {
+		f := find(Analyze(Input{Core: "fabric", Lines: []string{c.line}}), "missing-deps")
+		switch {
+		case c.want == "" && f != nil:
+			t.Errorf("%s：不该认成缺前置：%v", c.name, f.Details)
+		case c.want != "" && f == nil:
+			t.Errorf("%s：没认出来", c.name)
+		case c.want != "" && !slices.Equal(f.Details, []string{c.want}):
+			t.Errorf("%s：%q，应为 %q", c.name, f.Details, c.want)
+		}
 	}
 }
 
