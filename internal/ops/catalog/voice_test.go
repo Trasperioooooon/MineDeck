@@ -366,9 +366,9 @@ func TestVoiceOpsPermissions(t *testing.T) {
 	}
 }
 
-// voiceRegCore 把夹具里的「生存服」换成别的核心（1.20.1，停着），用真的隧道列表。withSVC 时在 mods 里放一个 Fabric 版的 SVC
-// （带 configbuilder，自己装的那种）。
-func voiceRegCore(t *testing.T, core mcsrc.Core, withSVC bool) (*ops.Registry, *inst.Manager, string) {
+// voiceRegCore 把夹具里的「生存服」换成别的核心（1.20.1，停着），用真的隧道列表。svc 是自己装的 SVC 的样子（都带 configbuilder）：
+// "mod" 在 mods 里放一个 Fabric 版，"plugin" 只建 plugins 文件夹、放一个 Bukkit 插件版，空串不装。
+func voiceRegCore(t *testing.T, core mcsrc.Core, svc string) (*ops.Registry, *inst.Manager, string) {
 	t.Helper()
 	newCatalog(t) // 定好数据目录，写好「生存服」的文件夹
 	dir := filepath.Join(app.ServersDir, "s1")
@@ -376,8 +376,11 @@ func voiceRegCore(t *testing.T, core mcsrc.Core, withSVC bool) (*ops.Registry, *
 	if err := os.WriteFile(filepath.Join(dir, "instance.json"), s, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if withSVC {
-		jar := filepath.Join(dir, "mods", "voicechat-fabric-1.20.1-2.5.26.jar")
+	if svc != "" {
+		jar, meta, body := filepath.Join(dir, "mods", "voicechat-fabric-1.20.1-2.5.26.jar"), "fabric.mod.json", `{"id":"voicechat","version":"1.20.1-2.5.26"}`
+		if svc == "plugin" {
+			jar, meta, body = filepath.Join(dir, "plugins", "voicechat-bukkit-2.6.27.jar"), "plugin.yml", "name: voicechat\nversion: 2.6.27\nmain: de.maxhenkel.voicechat.Voicechat\n"
+		}
 		if err := os.MkdirAll(filepath.Dir(jar), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -387,7 +390,7 @@ func voiceRegCore(t *testing.T, core mcsrc.Core, withSVC bool) (*ops.Registry, *
 		}
 		zw := zip.NewWriter(f)
 		for name, body := range map[string]string{
-			"fabric.mod.json": `{"id":"voicechat","version":"1.20.1-2.5.26"}`,
+			meta: body,
 			"de/maxhenkel/voicechat/configbuilder/ConfigBuilder.class": "x",
 		} {
 			w, _ := zw.Create(name)
@@ -422,7 +425,7 @@ func TestVoiceSetupManualSVCOnOtherCores(t *testing.T) {
 	for _, core := range []mcsrc.Core{mcsrc.CoreBanner, mcsrc.CoreOther} {
 		t.Run(string(core)+"/自己装好了", func(t *testing.T) {
 			stubFrps(t, "frps.example.com")
-			reg, mgr, dir := voiceRegCore(t, core, true)
+			reg, mgr, dir := voiceRegCore(t, core, "mod")
 			if _, err := reg.Do(ctx, ui, "tunnel.add", ops.Args(addGame)); err != nil {
 				t.Fatal(err)
 			}
@@ -454,7 +457,7 @@ func TestVoiceSetupManualSVCOnOtherCores(t *testing.T) {
 		})
 		t.Run(string(core)+"/没装", func(t *testing.T) {
 			stubFrps(t, "frps.example.com")
-			reg, _, _ := voiceRegCore(t, core, false)
+			reg, _, _ := voiceRegCore(t, core, "")
 			if _, err := reg.Do(ctx, ui, "tunnel.add", ops.Args(addGame)); err != nil {
 				t.Fatal(err)
 			}
@@ -472,5 +475,42 @@ func TestVoiceSetupManualSVCOnOtherCores(t *testing.T) {
 				t.Fatalf("开不了时不该建隧道，现在 %d 条", n)
 			}
 		})
+	}
+}
+
+// 「其他」核心上只有 plugins 文件夹的（按原样接管的 Spigot 一类插件服），自己装的是 Bukkit 插件版：照样认得出、开得了，
+// 配置按插件版的位置（plugins/voicechat/）读写。v3.3.x 的联机页是照模组清单认的，那份清单对这种服务器读的就是 plugins。
+func TestVoiceSetupManualPluginSVCOnOtherCore(t *testing.T) {
+	ctx := context.Background()
+	ui := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
+	stubFrps(t, "frps.example.com")
+	reg, mgr, dir := voiceRegCore(t, mcsrc.CoreOther, "plugin")
+	if _, err := reg.Do(ctx, ui, "tunnel.add", ops.Args(`{"provider":"custom","name":"生存服游戏","remotePort":30001,"localPort":25565,"boundInstance":"生存服","autoStart":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := reg.Do(ctx, ui, "instance.voice.get", ops.Args(`{"inst":"生存服"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := got.(*voiceView); v.Capable || !v.SVC.Installed || v.SVC.Place != "plugins" || v.SVC.Loader != "bukkit" ||
+		v.Config.Path != "plugins/voicechat/voicechat-server.properties" || v.Block != "" || v.AskNow {
+		t.Fatalf("只有 plugins 的「其他」核心、插件版 SVC：%+v", v)
+	}
+	res, err := reg.Do(ctx, ui, "instance.voice.setup", ops.Args(`{"inst":"生存服"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap := waitTaskEnded(t, mgr.Tasks, res.(map[string]any)["taskId"].(string)); snap.Err != "" {
+		t.Fatalf("任务：%+v", snap)
+	}
+	p, err := bridge.LoadProps(filepath.Join(dir, "plugins", "voicechat", "voicechat-server.properties"))
+	if err != nil {
+		t.Fatalf("插件版的配置应在 plugins/voicechat/：%v", err)
+	}
+	if host, _ := p.Get("voice_host"); host != "frps.example.com:30001" {
+		t.Fatalf("voice_host：%q", host)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "config", "voicechat")); err == nil {
+		t.Fatal("不该在 config/voicechat/ 下再写一份")
 	}
 }

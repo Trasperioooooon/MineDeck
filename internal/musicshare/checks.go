@@ -94,12 +94,22 @@ func SVCCapable(core mcsrc.Core) (bool, string) {
 	return false, "这种核心暂不支持一键安装 Simple Voice Chat"
 }
 
-// svcPlace SVC 在这种核心上放在哪一层（mods 或 plugins）；装不了的核心按 mods 算（以前只看 mods）。
-func svcPlace(core mcsrc.Core) string {
+// svcPlace SVC 在这台服务器上放在哪一层（mods 或 plugins）。一键装得了的核心照 svcTarget。
+// 「其他」核心（按原样接管的）看文件夹：没有 mods、有 plugins 的（多半是 Spigot 一类的插件服）算 plugins，
+// 同模组清单认文件夹的办法（catalog.modsDir）；v3.3.x 的联机页就是照那份清单认出自己装的 SVC 的。别的按 mods 算。
+func svcPlace(dir string, core mcsrc.Core) string {
 	if _, place := svcTarget(core); place != "" {
 		return place
 	}
+	if core == mcsrc.CoreOther && !isDir(filepath.Join(dir, "mods")) && isDir(filepath.Join(dir, "plugins")) {
+		return "plugins"
+	}
 	return "mods"
+}
+
+func isDir(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.IsDir()
 }
 
 // svcLoaderOK 下载来的 jar 里认出的加载器（scanJarForSVC 的第三项）能不能用在这种核心上。
@@ -176,7 +186,7 @@ type svcEntry struct {
 // detectSVC 读 mods（Paper 系是 plugins，见 svcPlace）里每个 jar 的元数据找模组 ID（插件名）voicechat
 // （不看文件名：整合包里可能改过名）。结果按文件大小和修改时间缓存；名字里带 voice 的先看。
 func (s *Service) detectSVC(dir string, core mcsrc.Core) SVCInfo {
-	out := SVCInfo{Place: svcPlace(core)}
+	out := SVCInfo{Place: svcPlace(dir, core)}
 	mods := filepath.Join(dir, out.Place)
 	ents, err := os.ReadDir(mods)
 	if err != nil {
@@ -353,9 +363,9 @@ const svcConfigRel = "config/voicechat/voicechat-server.properties"
 // 以前一律写 config/voicechat/，Paper 系上 voice_host 从来没自动写成过。
 const svcPluginConfigRel = "plugins/voicechat/voicechat-server.properties"
 
-// svcConfigRelOf 这种核心上 SVC 服务端配置的相对路径。
-func svcConfigRelOf(core mcsrc.Core) string {
-	if svcPlace(core) == "plugins" {
+// svcConfigRelOf 这台服务器上 SVC 服务端配置的相对路径。
+func svcConfigRelOf(dir string, core mcsrc.Core) string {
+	if svcPlace(dir, core) == "plugins" {
 		return svcPluginConfigRel
 	}
 	return svcConfigRel
@@ -370,11 +380,11 @@ type VoiceConfig struct {
 }
 
 func svcConfigPath(dir string, core mcsrc.Core) string {
-	return filepath.Join(dir, filepath.FromSlash(svcConfigRelOf(core)))
+	return filepath.Join(dir, filepath.FromSlash(svcConfigRelOf(dir, core)))
 }
 
 func readVoiceConfig(dir string, core mcsrc.Core) VoiceConfig {
-	vc := VoiceConfig{Port: 24454, Path: svcConfigRelOf(core)}
+	vc := VoiceConfig{Port: 24454, Path: svcConfigRelOf(dir, core)}
 	p, err := bridge.LoadProps(svcConfigPath(dir, core))
 	if err != nil {
 		return vc
@@ -531,7 +541,8 @@ func (s *Service) syncVoiceHost(name string, starting bool) {
 	if err != nil {
 		return
 	}
-	addr := tunnelAddr(liveTunnels(s.voiceTunnels(name), starting))
+	voices := s.voiceTunnels(name)
+	addr := tunnelAddr(liveTunnels(voices, starting))
 	if addr == "" && !starting {
 		return
 	}
@@ -546,6 +557,15 @@ func (s *Service) syncVoiceHost(name string, starting bool) {
 	is := s.instSet(name)
 	written := is.VoiceHostWritten
 	if addr == "" { // 马上开服，语音隧道却没开、也不会跟着开：上次写进去的隧道地址清回空，不然谁都连不上语音（测试报告 G-07）
+		// 语音隧道还在、只是这会儿没开：清回空只对能用音乐共享的三种核心做（同 v3.3.x）。#48 起开服前这一道对 Fabric、Paper 系也跑，
+		// 但它们在 v3.3.x 开服前不动 voice_host，「先开服、后手动开隧道」（隧道默认不跟随）的人靠的就是配置里留着的地址。
+		// 在这里清掉的话，隧道后开时地址没变、不会再有 tunnel.up，这次运行里写不回去，远程语音要等下次带着隧道开服才恢复
+		// （2026-12-13 在真的 Paper 服务器上验过：自己填的地址和隧道地址一样、被认成 MineDeck 写的以后，就是这样丢的）。
+		// 语音隧道已经删了（一条都没有）的不在此列：留着的地址再也用不上，哪种核心都清。
+		if !supported(info.Core) && len(voices) > 0 {
+			s.mu.Unlock()
+			return
+		}
 		managed := cur != "" && cur == written
 		if managed {
 			is.VoiceHostWritten = ""
@@ -655,7 +675,7 @@ func (s *Service) VoiceHostPlan(name, value string, fromTunnel bool) (VoiceHostC
 	}
 	b, err := os.ReadFile(svcConfigPath(info.Dir, info.Core))
 	if err != nil {
-		return VoiceHostChange{}, "", errorf(400, "Simple Voice Chat 的配置还没生成。先开一次服。第一次启动时会生成 %s。", svcConfigRelOf(info.Core))
+		return VoiceHostChange{}, "", errorf(400, "Simple Voice Chat 的配置还没生成。先开一次服。第一次启动时会生成 %s。", svcConfigRelOf(info.Dir, info.Core))
 	}
 	cur, _ := bridge.ParseProps(b).Get("voice_host")
 	cur = strings.TrimSpace(cur)

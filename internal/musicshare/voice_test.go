@@ -64,8 +64,8 @@ func TestSVCTargets(t *testing.T) {
 	}
 	for _, c := range cases {
 		l, p := svcTarget(c.core)
-		if ok, why := SVCCapable(c.core); l != c.loader || p != c.place || !ok || why != "" || svcConfigRelOf(c.core) != c.cfg {
-			t.Errorf("%s：%s %s %v %q %s", c.core, l, p, ok, why, svcConfigRelOf(c.core))
+		if ok, why := SVCCapable(c.core); l != c.loader || p != c.place || !ok || why != "" || svcConfigRelOf(t.TempDir(), c.core) != c.cfg {
+			t.Errorf("%s：%s %s %v %q %s", c.core, l, p, ok, why, svcConfigRelOf(t.TempDir(), c.core))
 		}
 	}
 	for _, c := range []mcsrc.Core{mcsrc.CoreVanilla, mcsrc.CoreVelocity, mcsrc.CoreWaterfall, mcsrc.CoreBanner, mcsrc.CoreOther} {
@@ -123,6 +123,39 @@ func TestPaperSVCAndVoiceHost(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(svcConfigRel))); !os.IsNotExist(err) {
 		t.Fatalf("Paper 上不该再写 config/voicechat/：%v", err)
+	}
+	// 隧道停着、也不跟随时开服：Paper 上不清（v3.3.x 开服前不动 Paper 的 voice_host，先开服、后手动开隧道的人靠它留着；
+	// 清回空只对能用音乐共享的三种核心做，见 TestVoiceHostWhenTunnelStopped）
+	e.tun.set(tunnel.Status{Tunnel: tunnel.Tunnel{ID: "tun9", Name: "语音", Provider: "natfrp", Bound: "插件服", Purpose: tunnel.PurposeVoice,
+		PublicAddr: "frp-abc.natfrp.cloud:31234"}})
+	e.s.BeforeStart("插件服")
+	if p, _ := bridge.LoadProps(cfg); p == nil {
+		t.Fatal("配置读不出来")
+	} else if v, _ := p.Get("voice_host"); v != "frp-abc.natfrp.cloud:31234" {
+		t.Fatalf("Paper 上隧道没开时开服，不该把 voice_host 清掉：%q", v)
+	}
+	// 自己填的地址（和隧道的一样、MineDeck 没写过）：隧道开着时开服被认成 MineDeck 管的以后，隧道没开时开服也不清
+	e.s.mu.Lock()
+	e.s.instSet("插件服").VoiceHostWritten = ""
+	e.s.mu.Unlock()
+	e.tun.set(tunnel.Status{Tunnel: tunnel.Tunnel{ID: "tun9", Name: "语音", Provider: "natfrp", Bound: "插件服", Purpose: tunnel.PurposeVoice,
+		PublicAddr: "frp-abc.natfrp.cloud:31234"}, Running: true})
+	e.s.BeforeStart("插件服")
+	e.tun.set(tunnel.Status{Tunnel: tunnel.Tunnel{ID: "tun9", Name: "语音", Provider: "natfrp", Bound: "插件服", Purpose: tunnel.PurposeVoice,
+		PublicAddr: "frp-abc.natfrp.cloud:31234"}})
+	e.s.BeforeStart("插件服")
+	if p, _ := bridge.LoadProps(cfg); p == nil {
+		t.Fatal("配置读不出来")
+	} else if v, _ := p.Get("voice_host"); v != "frp-abc.natfrp.cloud:31234" {
+		t.Fatalf("自己填的地址被认成 MineDeck 管的以后，隧道没开时开服也不该清：%q", v)
+	}
+	// 语音隧道删掉了（一条都没有）：MineDeck 管着的那个地址再也用不上，Paper 上也清回空
+	e.tun.set()
+	e.s.BeforeStart("插件服")
+	if p, _ := bridge.LoadProps(cfg); p == nil {
+		t.Fatal("配置读不出来")
+	} else if v, _ := p.Get("voice_host"); v != "" {
+		t.Fatalf("语音隧道删了以后开服，MineDeck 管着的 voice_host 应清回空：%q", v)
 	}
 }
 
