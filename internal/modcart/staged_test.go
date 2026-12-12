@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"minedeck/internal/errhint"
 )
 
 // zipBytes 一个真的 jar（zip）：entries 是包内路径 → 内容。
@@ -138,6 +140,8 @@ func TestAddLocal(t *testing.T) {
 	other := fabricJar(t, "custom", "Custom Mod", map[string]string{"ghost": ">=2"})
 	if _, _, err := s.AddLocal(Draft, upload(t, other), "custom-1.0.JAR"); codeOf(err) != 409 || !strings.Contains(err.Error(), "内容和这个不一样") {
 		t.Fatalf("同名不同内容应报 409：%v", err)
+	} else if h := errhint.FromError(err); h != "清单里已有同名的文件，内容不一样。先移除清单里那个再添加" {
+		t.Fatalf("同名不同内容要带一句界面上放得下的原因（原文带文件名，太长）：%q", h)
 	}
 	// 别的车里可以有同名文件：每辆车各存各的
 	if _, _, err := s.AddLocal("生存服", upload(t, other), "Custom-1.0.jar"); err != nil {
@@ -153,8 +157,12 @@ func TestAddLocal(t *testing.T) {
 		"empty.jar":   {nil, 400, "空文件"},
 		"x.zip":       {body, 400, ".jar"},
 	} {
-		if _, _, err := s.AddLocal(Draft, upload(t, c.body), name); codeOf(err) != c.code || !strings.Contains(err.Error(), c.say) {
+		_, _, err := s.AddLocal(Draft, upload(t, c.body), name)
+		if codeOf(err) != c.code || !strings.Contains(err.Error(), c.say) {
 			t.Errorf("%s 应报 %d「%s」：%v", name, c.code, c.say, err)
+		}
+		if name == "not-zip.jar" && !strings.Contains(errhint.FromError(err), "不是完整的 jar 文件") {
+			t.Errorf("不是 zip 的要带一句界面上放得下的原因：%q", errhint.FromError(err))
 		}
 	}
 	if _, _, err := s.AddLocal(Draft, filepath.Join(t.TempDir(), "没有这个文件"), "gone.jar"); codeOf(err) != 400 {
@@ -251,10 +259,12 @@ func TestLocalLimitRemoveClear(t *testing.T) {
 	for i := range MaxItems - 2 {
 		last = addLocal(t, s, Draft, fmt.Sprintf("m%02d.jar", i), fabricJar(t, fmt.Sprintf("m%02d", i), "M", nil))
 	}
-	if _, _, err := s.AddLocal(Draft, upload(t, fabricJar(t, "over", "Over", nil)), "over.jar"); codeOf(err) != 400 || !strings.Contains(err.Error(), "最多放 50 项") {
-		t.Fatalf("合计超过 50 项应报 400：%v", err)
+	if _, _, err := s.AddLocal(Draft, upload(t, fabricJar(t, "over", "Over", nil)), "over.jar"); codeOf(err) != 400 || !strings.Contains(err.Error(), fmt.Sprintf("待装清单最多放 %d 项", MaxItems)) {
+		t.Fatalf("合计超过 %d 项应报 400：%v", MaxItems, err)
+	} else if h := errhint.FromError(err); h != fmt.Sprintf("待装清单已满（最多 %d 项）。先安装这一批，装完清单会空出来", MaxItems) || !strings.Contains(err.Error(), "先安装这一批") {
+		t.Fatalf("满了要说下一步，界面放得下的那句也要有：%q / %v", h, err)
 	}
-	if _, _, err := s.Add(ctx, Draft, []string{"fapi"}); codeOf(err) != 400 || !strings.Contains(err.Error(), "已经有 50 项") {
+	if _, _, err := s.Add(ctx, Draft, []string{"fapi"}); codeOf(err) != 400 || !strings.Contains(err.Error(), fmt.Sprintf("已经有 %d 项", MaxItems)) {
 		t.Fatalf("本地文件占满以后再加 Modrinth 项目应报 400：%v", err)
 	}
 	// 移除一个：登记和暂存文件都没了；清单里没有的不报错
@@ -467,9 +477,9 @@ func TestClosureRecognizedLocal(t *testing.T) {
 	if !strings.Contains(plan.Local[0].Warn, "Minecraft 1.20.1") || !strings.Contains(plan.Local[0].Warn, "1.21.1") {
 		t.Fatalf("MC 版本对不上：%q", plan.Local[0].Warn)
 	}
-	// 这次连不上 Modrinth 的 /version_files：按认不出处理，并说明
+	// 这次连不上 Modrinth 的 /version_files：按认不出处理，并说明（Fresh：不用前面几次记下的结果，见 cache.go）
 	mr.noFiles = true
-	plan, err = s.ClosureWith(ctx, nil, s.Locals(Draft), Local{}, fabric, "1.20.1")
+	plan, err = s.ClosureWith(Fresh(ctx), nil, s.Locals(Draft), Local{}, fabric, "1.20.1")
 	mr.noFiles = false
 	if err != nil || plan.Local[0].Recognized || plan.LocalNote == "" || len(plan.Manual) != 1 || plan.Manual[0].ID != "fabric-api" {
 		t.Fatalf("认不了的时候按 jar 自己写的查：%+v %v note=%q manual=%+v", plan.Local, err, plan.LocalNote, plan.Manual)

@@ -161,6 +161,18 @@ func (f *fakeMR) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		reply(out)
+	case p == "/versions": // 一次查几个版本（同真的：查不到的略过，顺序不定）
+		var ids []string
+		_ = json.Unmarshal([]byte(r.URL.Query().Get("ids")), &ids)
+		out := []mrVersion{}
+		for _, vs := range f.versions {
+			for _, v := range vs {
+				if slices.Contains(ids, v.ID) {
+					out = append(out, v)
+				}
+			}
+		}
+		reply(out)
 	case strings.HasPrefix(p, "/version/"):
 		id := strings.TrimPrefix(p, "/version/")
 		for _, vs := range f.versions {

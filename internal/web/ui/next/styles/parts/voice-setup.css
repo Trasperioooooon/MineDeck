@@ -1,0 +1,85 @@
+/* 开启远程语音（parts/voice-setup.js，草图 design-system/redesign/voice-ask.css）：对话框沿用共用弹窗，这里只管栏里的几步、
+   报错那一条和开关；联机页语音卡、自建 frps 那一行里就地走的几步用同一套行。 */
+
+.k-dlg-title .vs-nw { white-space: nowrap; }
+
+/* 几步：一行 36 高、圆角 10（栏里的块），左边状态、中间这一步、右边这一步用的是什么（淡字），说明进悬停 */
+.vs-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0 calc(0px - var(--sp-8));
+  min-width: 0;
+}
+.vs-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  height: var(--h-btn);
+  padding: 0 var(--sp-8);
+  border-radius: var(--r-block);
+  min-width: 0;
+  cursor: default;
+}
+.vs-st {
+  width: var(--ico);
+  height: var(--ico);
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+}
+.vs-st .ico { width: 15px; height: 15px; }
+.vs-ring {
+  display: block;
+  width: 9px;
+  height: 9px;
+  border-radius: var(--r-pill);
+  corner-shape: round; /* 全局的圆角是 squircle，9 像素的小圈会画成方块（草图同） */
+  box-sizing: border-box;
+  border: 1.5px solid var(--line-check);
+}
+.vs-row.is-run .vs-st { color: var(--accent-text); }
+.vs-row.is-ok .vs-st, .vs-row.is-skip .vs-st { color: var(--success-text); }
+.vs-row.is-bad .vs-st { color: var(--danger-text); }
+.vs-nm {
+  font-size: var(--fs-text);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  flex: none;
+  color: var(--text);
+}
+.vs-row.is-skip .vs-nm, .vs-row.is-wait .vs-nm { color: var(--muted); }
+.vs-v {
+  margin-left: auto;
+  min-width: 0;
+  font-size: var(--fs-small);
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vs-v.is-mono { font-family: var(--mono); }
+
+/* 失败：一条危险色浅底的块（圆角 10，同共用弹窗的提交报错块），一句结论，右边一颗复制（28 见方、圆角 4） */
+.vs-err {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-height: var(--h-field);
+  padding: var(--sp-6) var(--sp-6) var(--sp-6) var(--sp-12);
+  border-radius: var(--r-block);
+  box-sizing: border-box;
+  background: var(--danger-subtle);
+  color: var(--danger-text);
+  font-size: var(--fs-label);
+  line-height: var(--lh-text);
+}
+.vs-err-ico { display: grid; place-items: center; flex: none; }
+.vs-err-ico .ico { width: 15px; height: 15px; }
+.vs-err-txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.vs-err .k-btn-ico { flex: none; color: inherit; }
+
+/* 对话框里的几步和开关 */
+.vs-ask { display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; }
+.vs-music .k-sw-lbl { font-size: var(--fs-text); font-weight: var(--fw-regular); }

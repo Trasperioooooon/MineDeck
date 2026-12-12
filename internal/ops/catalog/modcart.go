@@ -48,6 +48,8 @@ type modcartArgs struct {
 	MC           string   `json:"mc"`
 	Category     string   `json:"category"`
 	Offset       int      `json:"offset"`
+	Dep          bool     `json:"dep"`   // modcart.search：q 是报缺的前置（见 modcart.SearchQuery.Dep）
+	Fresh        bool     `json:"fresh"` // modcart.deps：不用记着的 Modrinth 查询结果（见 modcart.Fresh）
 	ProjectIDs   []string `json:"projectIds"`
 	ProjectID    string   `json:"projectId"`
 	WithDeps     *bool    `json:"withDeps"`
@@ -175,18 +177,35 @@ type localView struct {
 	AddedAt  time.Time `json:"addedAt"`
 }
 
-// aiLocalBudget 给 AI 的清单里，本地文件那一段最多多大（整个工具结果有 16KB 上限，Modrinth 项目那一段还要地方）。
-const aiLocalBudget = 6 << 10
+// aiBudget 给 AI 的待装清单类结果（modcart.list、add、remove、clear、draft.target 的清单，modcart.deps）最多多大。
+// 单个工具结果超过 64 KB 会被从中间截断（assistant.maxResult，MCP 同），JSON 就断在半截；脱敏会把路径、用户名这些换成
+// <用户名> 之类（可能稍长），外面还有边界标记，所以留出 8 KB。清单 200 项（modcart.MaxItems）时按精简的样子都列得下，
+// 放不下时少列几个、用 itemsNote / localNote / note 写明「一共几个、只列了前几个」，不悄悄丢。
+const aiBudget = 56 << 10
+
+// aiItem 给 AI 看的清单里的一个 Modrinth 项目：去掉图标地址、加入时间和 server_side（AI 用不上，满车时占地方）。
+type aiItem struct {
+	ProjectID  string `json:"projectId"`
+	Slug       string `json:"slug,omitempty"`
+	Title      string `json:"title"`
+	Kind       string `json:"kind,omitempty"`
+	License    string `json:"license,omitempty"`
+	ClientSide string `json:"clientSide,omitempty"` // 客户端要不要也装（required 时要告诉玩家）
+	PickedCore string `json:"pickedCore,omitempty"`
+	PickedMC   string `json:"pickedMc,omitempty"`
+}
+
+func jsonSize(v any) int { b, _ := json.Marshal(v); return len(b) }
 
 // cartView 列表类结果的形状：items 是 Modrinth 项目，local 是本地文件，count 是 items 的个数，total 是两样合计。
 // 两个切片都不是 nil（JSON 里是 []）。t 给了就按那台服务器的加载器给本地文件写提醒。
-// 给 AI 的（ai=true）本地文件不带 SHA-1，文件名很长、放不下时少列几个并在 localNote 里说明。
-func cartView(items []modcart.Item, locals []modcart.LocalFile, t *cartTarget, ai bool) map[string]any {
+// 给 AI 的（ai=true）：项目只留 aiItem 那几样，本地文件不带 SHA-1 和加入时间；连同 reserve（同一个结果里另外要放的，
+// 比如 add 的 skipped）超过 aiBudget 时，先少列本地文件、再少列项目，在 localNote、itemsNote 里写明。
+func cartView(items []modcart.Item, locals []modcart.LocalFile, t *cartTarget, ai bool, reserve int) map[string]any {
 	if items == nil {
 		items = []modcart.Item{}
 	}
 	lv := make([]localView, 0, len(locals))
-	size := 0
 	for _, lf := range locals {
 		v := localView{SHA1: lf.SHA1, FileName: lf.FileName, Size: lf.Size, Title: lf.Title, ModID: lf.ModID, Version: lf.Version,
 			Loader: lf.Loader, AddedAt: lf.AddedAt}
@@ -194,30 +213,50 @@ func cartView(items []modcart.Item, locals []modcart.LocalFile, t *cartTarget, a
 			v.Warn = modcart.LoaderWarn(lf.Loader, t.loaders, t.mc)
 		}
 		if ai {
-			v.SHA1 = ""
-			b, _ := json.Marshal(v)
-			if size += len(b) + 1; size > aiLocalBudget {
-				break
-			}
+			v.SHA1, v.AddedAt = "", time.Time{}
 		}
 		lv = append(lv, v)
 	}
-	out := map[string]any{"count": len(items), "items": items, "local": lv, "total": len(items) + len(locals)}
-	if len(lv) < len(locals) {
+	// max 是这张清单最多放几项（modcart.MaxItems）：界面拿它写上限，不另抄一份数
+	out := map[string]any{"count": len(items), "local": lv, "total": len(items) + len(locals), "max": modcart.MaxItems}
+	if !ai {
+		out["items"] = items
+		return out
+	}
+	short := make([]aiItem, 0, len(items))
+	for _, it := range items {
+		short = append(short, aiItem{ProjectID: it.ProjectID, Slug: it.Slug, Title: it.Title, Kind: it.Kind, License: it.License,
+			ClientSide: it.ClientSide, PickedCore: it.PickedCore, PickedMC: it.PickedMC})
+	}
+	out["items"] = short
+	budget := aiBudget - reserve
+	for jsonSize(out) > budget && len(lv) > 0 {
+		lv = lv[:len(lv)*3/4]
+		out["local"] = lv
 		out["localNote"] = fmt.Sprintf("本地文件一共 %d 个，这里只列了前 %d 个", len(locals), len(lv))
+	}
+	for jsonSize(out) > budget && len(short) > 0 {
+		short = short[:len(short)*3/4]
+		out["items"] = short
+		out["itemsNote"] = fmt.Sprintf("Modrinth 项目一共 %d 个，这里只列了前 %d 个", len(items), len(short))
 	}
 	return out
 }
 
 // view 一辆车现在的样子（见 cartView）。p 里给了 inst 或 core 就带上加载器提醒；给得不对（实例不存在之类）不报错，只是没有提醒。
-func (c *cat) view(p modcartArgs, caller ops.Caller) map[string]any {
+// reserve 是同一个结果里另外要放的有多大（给 AI 的要一起算进 aiBudget）。
+func (c *cat) view(p modcartArgs, caller ops.Caller, reserve ...int) map[string]any {
 	var t *cartTarget
 	if p.Inst != "" || p.Core != "" {
 		if ct, err := c.cartTarget(p); err == nil {
 			t = &ct
 		}
 	}
-	v := cartView(c.ModCart.List(p.key), c.ModCart.Locals(p.key), t, caller.Source.AI())
+	r := 0
+	for _, n := range reserve {
+		r += n
+	}
+	v := cartView(c.ModCart.List(p.key), c.ModCart.Locals(p.key), t, caller.Source.AI(), r)
 	if p.key == modcart.Draft {
 		if di := c.ModCart.DraftInst(); di != "" {
 			v["draftInst"] = di
@@ -330,12 +369,15 @@ func (c *cat) modcartOps() {
 		Name: "modcart.search", Title: "在 Modrinth 搜索模组或插件（待装清单）", Level: ops.Read,
 		Desc: "按核心对应的加载器和 MC 版本搜 Modrinth（要联网），按下载量排序，一次 20 个，只在客户端用的模组不列出来。" +
 			"q 留空就是这个核心和版本下最热门的；category 按类别筛；offset 往后翻（结果里 more=true 才有下一页，最多到第 5 页）。" +
+			"q 也可以直接给模组 ID（如 fabric_api、kotlinforforge）、插件名或 jar 文件名：对得上的项目排在第一个，结果里的 exact 写着是哪个项目；" +
+			"它没列出来时（只在客户端用、没有这个加载器或 MC 版本）exact.listed=false、reason 是原因，note 里有一句说明和下一步；搜不到时 note 也会说明。" +
 			"给 inst 按实例的核心和版本搜；服务器还没建好时给 core 和 mc。结果的 project_id 用于 modcart_add。",
-		Params: ops.Object(map[string]*ops.Schema{"q": ops.String("搜索词（英文名效果更好）；留空 = 最热门的").Len(0, 100),
+		Params: ops.Object(map[string]*ops.Schema{"q": ops.String("搜索词（英文名效果更好），也可以是模组 ID、插件名或 jar 文件名；留空 = 最热门的").Len(0, 100),
 			"inst": cartInst, "cart": cartWhich, "core": cartCore, "mc": cartMC,
 			"category": ops.String("只看这个类别（可选）。模组能用：" + strings.Join(modcart.Categories("mod"), "、") +
 				"；插件能用：" + strings.Join(modcart.Categories("plugin"), "、")).OneOf(modcart.AllCategories()...),
-			"offset": ops.Integer("从第几条开始（可选，默认 0）：0、20、40、60、80，每次返回 20 条以内").Range(0, modcart.MaxOffset)}),
+			"offset": ops.Integer("从第几条开始（可选，默认 0）：0、20、40、60、80，每次返回 20 条以内").Range(0, modcart.MaxOffset),
+			"dep":    ops.Boolean("q 是报缺的前置（模组 ID、插件名或文件名）时给 true：第一页里没有同名的项目也会在 note 里说明 Modrinth 上没有它、该去哪儿找（可选，默认 false）")}),
 		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bindCart(a)
 			if err != nil {
@@ -352,17 +394,24 @@ func (c *cat) modcartOps() {
 					p.Category, strings.Join(modcart.Categories(t.rtype), "、"))
 			}
 			res, err := c.ModCart.Search(ctx, modcart.SearchQuery{Q: p.Q, Type: t.rtype, Loaders: t.loaders, MC: t.mc,
-				Category: p.Category, Offset: p.Offset, ClientOK: p.key == modcart.Toolbox})
+				Category: p.Category, Offset: p.Offset, ClientOK: p.key == modcart.Toolbox, Dep: p.Dep})
 			if err != nil {
 				return nil, cartErr(err)
 			}
-			return map[string]any{"type": t.rtype, "hits": res.Hits, "offset": res.Offset, "total": res.Total, "more": res.More}, nil
+			out := map[string]any{"type": t.rtype, "hits": res.Hits, "offset": res.Offset, "total": res.Total, "more": res.More}
+			if res.Exact != nil {
+				out["exact"] = res.Exact
+			}
+			if res.Note != nil {
+				out["note"] = res.Note
+			}
+			return out, nil
 		},
 	})
 
 	c.reg.Register(&ops.Op{
 		Name: "modcart.list", Title: "查看待装清单", Level: ops.Read,
-		Desc: "待装清单里有什么（按加入的先后，两样合计最多 50 项）：items 是 Modrinth 项目，local 是用户自己从电脑上添加的 jar" +
+		Desc: "待装清单里有什么（按加入的先后，两样合计最多 " + fmt.Sprint(modcart.MaxItems) + " 项，即结果里的 max）：items 是 Modrinth 项目，local 是用户自己从电脑上添加的 jar" +
 			"（只有文件名、大小和读出来的模组信息；这部分只有用户能加、能移除）。不给 inst 看草稿清单（草稿清单里的项目会带上挑的时候记下的 pickedCore 和 pickedMc；" +
 			"记过目标新建服务器时还带 draftInst）。清单的存档文件在却没读出来（被别的程序占着、或者内容坏了）时报错，不返回空清单：这期间不能往清单里加、移除或安装。",
 		Params: ops.Object(map[string]*ops.Schema{"inst": cartInst, "cart": cartWhich, "core": cartCore, "mc": cartMC}),
@@ -382,13 +431,13 @@ func (c *cat) modcartOps() {
 		Name: "modcart.add", Title: "把模组或插件加进待装清单", Level: ops.Read,
 		Desc: "把 Modrinth 项目加进待装清单（一次可以加多个），只是暂存，不下载、不改服务器。加入时会向 Modrinth 核对：" +
 			"查不到的、只在客户端用的模组不放进去，在 skipped 里说明原因；往草稿清单里加时可带 core 和 mc 记下挑的时候针对的核心和版本" +
-			"（核心认不出来就都不记）。返回整份清单。每份清单最多 50 项（连本地文件一起算）。",
+			"（核心认不出来就都不记）。返回整份清单。每份待装清单最多 " + fmt.Sprint(modcart.MaxItems) + " 项（连本地文件一起算）。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"inst":       cartInst,
 			"cart":       cartWhich,
 			"core":       ops.String("往草稿清单里加时记下是给哪种核心挑的（可选，如 fabric、forge、neoforge、paper）").Len(0, 20),
 			"mc":         ops.String("往草稿清单里加时记下是给哪个 Minecraft 版本挑的（可选，如 1.20.1）").Len(0, 40),
-			"projectIds": ops.Array("要加入的 Modrinth 项目 ID 或 slug", projectID).MaxLen(modcart.MaxItems),
+			"projectIds": ops.Array(fmt.Sprintf("要加入待装清单的 Modrinth 项目 ID 或 slug（一次最多 %d 个，加完以后整张清单也不能超过 %d 项）", modcart.MaxItems, modcart.MaxItems), projectID).MaxLen(modcart.MaxItems),
 		}, "projectIds"),
 		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bindCart(a)
@@ -410,7 +459,11 @@ func (c *cat) modcartOps() {
 			if err != nil {
 				return nil, cartErr(err)
 			}
-			v := c.view(p, caller)
+			reserve := 0
+			if len(skipped) > 0 {
+				reserve = jsonSize(skipped)
+			}
+			v := c.view(p, caller, reserve)
 			if len(skipped) > 0 {
 				v["skipped"] = skipped
 			}
@@ -555,9 +608,11 @@ func (c *cat) modcartOps() {
 			"localHits 是服务器里已经有、安装时跳过的，unresolved 是找不到能装的版本的。清单里有用户添加的本地文件时：local 逐个列出" +
 			"（recognized 表示在 Modrinth 上认出来了，它的前置已经一起算进去；warn 是加载器或版本对不上的提醒），" +
 			"manual 是本地文件自己声明、哪儿都没找到的前置（只知道模组 ID，没法代为下载，要用户自己去找）。给 inst 时会对照服务器里已有的文件；" +
-			"includeDraft=true 把草稿清单也算进来（和 modcart_install 带 includeDraft 时装的一样）。清单很满时 files 会少列，note 里说明。",
+			"includeDraft=true 把草稿清单也算进来（和 modcart_install 带 includeDraft 时装的一样）。清单很满时 files 会少列，note 里说明。" +
+			"Modrinth 上查到的版本会记几分钟，连着查很快；fresh=true 不用记着的、重新问一遍。清单很满、又没查过时，Modrinth 每分钟只给 300 次，要等一两分钟。",
 		Params: ops.Object(map[string]*ops.Schema{"inst": cartInst, "cart": cartWhich, "core": cartCore, "mc": cartMC,
-			"includeDraft": ops.Boolean("给 inst 时把草稿清单也算进来（默认 false）")}),
+			"includeDraft": ops.Boolean("给 inst 时把草稿清单也算进来（默认 false）"),
+			"fresh":        ops.Boolean("不用几分钟内记下的 Modrinth 查询结果，全部重新问（默认 false；人点了「检查前置」时界面会带上）")}),
 		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bindCart(a)
 			if err != nil {
@@ -571,8 +626,11 @@ func (c *cat) modcartOps() {
 				return nil, err
 			}
 			items, locals := c.installItems(p), c.installLocals(p)
-			ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+			ctx, cancel := context.WithTimeout(ctx, closureTimeout)
 			defer cancel()
+			if p.Fresh {
+				ctx = modcart.Fresh(ctx)
+			}
 			var local modcart.Local
 			if t.inst != nil {
 				local = c.ModCart.ScanLocal(ctx, filepath.Join(t.inst.Dir, t.sub))
@@ -616,7 +674,7 @@ func (c *cat) modcartOps() {
 			if len(items) == 0 && len(locals) == 0 {
 				return nil, ops.Errorf(400, "待装清单是空的")
 			}
-			ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+			ctx, cancel := context.WithTimeout(ctx, closureTimeout)
 			defer cancel()
 			local := c.ModCart.ScanLocal(ctx, filepath.Join(t.inst.Dir, t.sub))
 			plan, err := c.ModCart.ClosureWith(ctx, items, locals, local, t.loaders, t.mc)
@@ -783,7 +841,8 @@ func (c *cat) modcartOps() {
 	c.reg.Register(&ops.Op{
 		Name: "instance.mods.deps", Title: "核对已装模组的依赖", Level: ops.Read,
 		Desc: "不联网：读 mods（插件服读 plugins）里每个模组自己声明的必需依赖，对照目录里实际有的模组 ID。" +
-			"missing 是一个都没有的，stale 是有但版本不在要求范围里的，checked 是读了几个模组。手动放进来的、不在 Modrinth 上的模组按模组 ID 也算满足。",
+			"missing 是一个都没有的，stale 是有但版本不在要求范围里的，checked 是读了几个模组。手动放进来的、不在 Modrinth 上的模组按模组 ID 也算满足；" +
+			"只在客户端加载的模组（Fabric 的 environment=client，专用服务器不加载它）要的前置不查。缺的前置可以把 id 原样给 modcart_search（带 dep=true）去找。",
 		Params: withInst(nil),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[modcartArgs](a)
@@ -803,12 +862,18 @@ func (c *cat) modcartOps() {
 	})
 }
 
-// aiBudget 给 AI 的 modcart.deps 结果最多多大：工具结果超过 16 KB 会被截断，留出脱敏和边界标记的余量。
-const aiBudget = 14 << 10
+// closureTimeout 检查前置（界面、AI、安装前的确认卡片）最多等多久；installClosureTimeout 安装任务里那一次。
+// 清单 200 项、Modrinth 上什么都没记着时，一次要三四百个请求，超过 Modrinth 一分钟 300 个的额度，要等到下一分钟
+// （最坏等两个窗口，见 modcart 的 ratelimit.go）；安装那一次不用记着的结果，前面刚查过的话额度可能已经用掉了一大半。
+const (
+	closureTimeout        = 4 * time.Minute
+	installClosureTimeout = 6 * time.Minute
+)
 
 // depsView modcart.deps 的结果。界面要文件名、大小来画清单；给 AI 的只留它用得上的（项目 ID、名称、版本、许可证、谁需要它），
-// 满满一车（50 项，每项再带一两个前置）时还放不下，就先不逐个列车里的（modcart_list 能看），再不行只给个数，
-// 保证结果完整、不被截成半截 JSON。
+// 不超过 aiBudget：满满一车（200 项，每项再带一两个前置）一般都列得下；还放不下时先不逐个列本地文件和车里的
+// （modcart_list 能看），再不行 files 只给个数，最后前置、冲突这些也从后往前少列。每少列一样都在 note / localNote 里写明
+// 一共几个、列了几个，保证结果完整、不被截成半截 JSON。
 func depsView(n int, plan *modcart.Plan, ai bool) map[string]any {
 	locals, manual := plan.Local, plan.Manual
 	if locals == nil { // 界面直接 .map：不能是 null
@@ -885,7 +950,35 @@ func depsView(n int, plan *modcart.Plan, ai bool) map[string]any {
 			v["note"] = fmt.Sprintf("结果太长：一共要下载 %d 个文件（其中 %d 个是自动补的前置），没有逐个列出；要补的前置见 missing", len(files), len(deps))
 		}
 	}
+	// 还放不下（前置、冲突、找不到的都很多）：这几样从后往前少列，写明一共几个、列了几个
+	var cut []string
+	for _, k := range []string{"optional", "localHits", "conflicts", "unresolved", "manual", "missing"} {
+		if fits() {
+			break
+		}
+		list := asList(v[k])
+		total := len(list)
+		for !fits() && len(list) > 0 {
+			list = list[:len(list)*3/4]
+			v[k] = list
+		}
+		if len(list) < total {
+			cut = append(cut, fmt.Sprintf("%s 一共 %d 个，只列了前 %d 个", k, total, len(list)))
+		}
+	}
+	if len(cut) > 0 {
+		note, _ := v["note"].(string)
+		v["note"] = strings.TrimSpace(note + " 结果太长：" + strings.Join(cut, "；"))
+	}
 	return v
+}
+
+// asList 把一个切片换成 []any（JSON 来回一趟），给 depsView 少列用。
+func asList(v any) []any {
+	var out []any
+	b, _ := json.Marshal(v)
+	_ = json.Unmarshal(b, &out)
+	return out
 }
 
 // filesPrint 要装的确切文件（项目@版本）、要拷进去的本地文件（按内容）加上要跳过的已有文件的指纹，不看顺序。
@@ -946,7 +1039,12 @@ func (c *cat) installCart(ctx context.Context, task *tasks.Task, t cartTarget, p
 	if len(locals) > 0 {
 		task.Logf("待装清单里有 %d 个从电脑上添加的本地文件：%s", len(locals), localNames(locals))
 	}
-	rctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	// 真装的这一次不用记着的查询结果（cache.go）：装的要是这一刻最新的版本。清单很满时 Modrinth 的额度不够一分钟用完，
+	// 要排队等；等的时候日志里写一句，免得人以为卡住了
+	rctx, cancel := context.WithTimeout(modcart.Fresh(ctx), installClosureTimeout)
+	rctx = modcart.WithWaitNotice(rctx, func(d time.Duration) {
+		task.Logf("Modrinth 每分钟最多查 300 次，等 %d 秒再接着查", int(d.Seconds()+0.999))
+	})
 	local := c.ModCart.ScanLocal(rctx, dir)
 	plan, err := c.ModCart.ClosureWith(rctx, items, locals, local, t.loaders, t.mc)
 	cancel()
@@ -977,8 +1075,13 @@ func (c *cat) installCart(ctx context.Context, task *tasks.Task, t cartTarget, p
 		task.AddWarning(w)
 	}
 	if len(plan.Manual) > 0 {
+		tab := "模组"
+		if t.rtype == "plugin" {
+			tab = "插件"
+		}
 		w := tasks.Warning{Kind: "manual-deps", Title: fmt.Sprintf("有 %d 个前置要自己去找", len(plan.Manual)),
-			Note: "这些前置是你添加的本地文件自己写明要的，我们只知道它的名字（模组 ID），没法替你下载。找到对应的 jar 以后，用「从电脑添加…」放进清单再装一次。"}
+			Note: "这些前置是你添加的本地文件自己写明要的，我们只知道它的名字（模组 ID），没法替你下载。先到这台服务器的「" + tab +
+				"」标签里按这个名字搜索（模组 ID 也搜得到），加进清单再装一次；Modrinth 上没有的，找到对应的 jar 以后拖进待装清单。"}
 		for _, m := range plan.Manual {
 			w.Items = append(w.Items, tasks.WarnItem{Name: m.ID + "（" + m.RequiredBy + " 需要）"})
 		}

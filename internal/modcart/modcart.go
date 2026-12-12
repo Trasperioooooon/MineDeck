@@ -4,10 +4,10 @@
 // 接口路径 /api/modcart、存盘文件 cart.json 和下面的注释都还沿用 cart / 购物车 / 车，指的是同一个东西。
 //
 // 购物车存在后端（<程序目录>/data/modcart/cart.json），不放浏览器里：应用内 AI 助手和 MCP 也要能看、能加，
-// 新建服务器时实例还不存在，挑好的东西要先放进「草稿车」（键是空串），等实例建好再装。每辆车最多 50 项。
+// 新建服务器时实例还不存在，挑好的东西要先放进「草稿车」（键是空串），等实例建好再装。每辆车最多 MaxItems 项。
 //
 // 车里有两样东西：Modrinth 上的项目（Item），和人从自己电脑上添加的 jar（LocalFile，见 staged.go）。
-// 本地文件暂存在 <程序目录>/data/modcart/local/ 下面，每辆车一个文件夹，登记在同一份 cart.json 里；两样合计不超过 50 项。
+// 本地文件暂存在 <程序目录>/data/modcart/local/ 下面，每辆车一个文件夹，登记在同一份 cart.json 里；两样合计不超过 MaxItems 项。
 // 删服务器时 cart.json 读不出来，「这台的车要清」先记在旁边的 cart-pending-removals.json，读出来以后补清（见 forget.go）。
 //
 // 这个包只管购物车、Modrinth 查询、前置闭包、下载、暂存本地文件和本地依赖核对，不认识实例和任务；
@@ -31,13 +31,20 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"minedeck/internal/errhint"
 )
 
 // ModrinthAPI 默认的 Modrinth 接口地址（公开接口，不需要 Key）。
 const ModrinthAPI = "https://api.modrinth.com/v2"
 
-// MaxItems 一辆购物车最多放几项：AI 一次能看完整辆车（工具结果有 16KB 上限），装一次也不会太久。
-const MaxItems = 50
+// MaxItems 一辆购物车（界面上的「待装清单」）最多放几项，Modrinth 项目和从电脑添加的本地文件合计。
+// 原来是 50（当时工具结果的上限是 16KB，要让 AI 一次看完整辆车）；作者 12-10 定放到 200（#45），先做了三件前置：
+// Modrinth 的查询结果记几分钟、按限流头排队（cache.go、ratelimit.go：200 项的冷检查要三四百个请求，超过一分钟 300 个的额度），
+// 给 AI 的结果按 64 KB 重定预算、放不下时写明少列了几个（ops/catalog 的 aiBudget），按 SHA-1 认文件一次最多 100 个。
+// 数字只在这里写：界面从 modcart.list 的 max 读，操作的参数说明、报错都用它拼（仿真后端另抄一份 MODCART_MAX_ITEMS）。
+// 和整合包导入「没装上的文件」那边一次提交最多 500 项（ops/catalog 的 pendingResolveMax）不是一回事。
+const MaxItems = 200
 
 // Draft 草稿车的键：新建服务器向导、AI 帮人开服时实例还不存在，先放这里。
 const Draft = ""
@@ -85,6 +92,19 @@ func errorf(code int, format string, a ...any) error {
 	return &Error{Code: code, Err: fmt.Errorf(format, a...)}
 }
 
+// fullErr 待装清单满了（现在有 n 项）：说清上限和算法，再给下一步（作者 12-10 定：只说先装这一批，不引导直接往 mods 里拷，
+// 那样绕过了前置检查）。原话太长、界面的报错正文放不下，另带一句短的。
+func fullErr(n int) error {
+	return hinted(400, fmt.Sprintf("待装清单已满（最多 %d 项）。先安装这一批，装完清单会空出来", MaxItems),
+		"待装清单最多放 %d 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 %d 项。先安装这一批，装完清单会空出来", MaxItems, n)
+}
+
+// hinted 同 errorf，另带一句给界面报错正文接的短话（60 字以内、不带文件名，见 errhint）：原文带着文件名、比较长时，
+// 界面只写得下结论，原因要点「详情」才看得到；带上这句，几种添加失败（同名、不是完整的 jar……）一眼分得清。
+func hinted(code int, hint, format string, a ...any) error {
+	return &Error{Code: code, Err: errhint.Wrap(fmt.Errorf(format, a...), hint)}
+}
+
 // Service 购物车和 Modrinth 客户端。并发安全。
 type Service struct {
 	dir      string // cart.json 所在的目录
@@ -101,6 +121,28 @@ type Service struct {
 
 	installMu  sync.Mutex
 	installing map[string]bool
+
+	cache *mrCache  // Modrinth 查询结果的短时缓存（cache.go）
+	gate  *rateGate // 按 Modrinth 的限流头排队（ratelimit.go）
+	// now、sleepUntil 缓存过期和限流排队用的时钟：测试里换成假的，不真等
+	now        func() time.Time
+	sleepUntil func(ctx context.Context, until time.Time) error
+}
+
+// sleepCtx 等到 until；ctx 先结束时返回它的错误。
+func sleepCtx(ctx context.Context, until time.Time) error {
+	d := time.Until(until)
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 // 启动时 cart.json 读不出来（多半是杀毒、同步盘这类程序刚好占着）隔多久再读、再读几次（同 tunnel 包）。做成变量是为了测试能调小。
@@ -114,7 +156,7 @@ var (
 // cart.json 在却没读成时不当空清单（见 LoadError）：读成之前不写 cart.json、不清暂存的本地文件。
 func New(dir, endpoint string) *Service {
 	s := &Service{dir: dir, api: strings.TrimRight(endpoint, "/"), carts: map[string][]Item{}, locals: map[string][]LocalFile{},
-		installing: map[string]bool{}}
+		installing: map[string]bool{}, cache: newCache(), gate: newRateGate(), now: time.Now, sleepUntil: sleepCtx}
 	if s.api == "" {
 		s.api = ModrinthAPI
 	}
@@ -410,7 +452,7 @@ func (s *Service) AddFor(ctx context.Context, inst, core, mc string, ids []strin
 		return nil, nil, errorf(400, "没有给要加入的项目")
 	}
 	if len(want) > MaxItems {
-		return nil, nil, errorf(400, "一次最多加 %d 项", MaxItems)
+		return nil, nil, errorf(400, "一次最多往待装清单里加 %d 项", MaxItems)
 	}
 	if err := s.LoadErr(); err != nil { // 存不进去就不用先去问 Modrinth 了
 		return nil, nil, err
@@ -467,7 +509,7 @@ func (s *Service) AddFor(ctx context.Context, inst, core, mc string, ids []strin
 		}
 	}
 	if nl := len(s.locals[inst]); len(cart)+nl > MaxItems { // 本地文件和 Modrinth 项目合起来算
-		return nil, nil, errorf(400, "待装清单最多放 %d 项，现在已经有 %d 项", MaxItems, n+nl)
+		return nil, nil, fullErr(n + nl)
 	}
 	if len(cart) > n { // 都已经在车里了就不用写盘
 		if err := s.putLocked(inst, cart); err != nil {

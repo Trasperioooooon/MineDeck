@@ -1,10 +1,12 @@
 // 服务器详情页 →「定时任务」（B4-13/14/15/16，对应 design-system/redesign/detail-tasks.js）。
 // 左任务列表（未分组在上、文件夹在下，可收起/重命名/删除、行菜单移动与新建文件夹）+
 // 右添加表单（两颗预设、类型分段、每天/每隔分段、时刻框/步进、命令框、文件夹下拉、添加键）+
-// 底部保存条（左崩溃自动重启开关，右未保存数、放弃修改、保存 + 离开前未保存拦截）。
+// 底部保存条（左崩溃自动重启、随 MineDeck 启动两个开关，右未保存数、放弃修改、保存 + 离开前未保存拦截）。
+// 随 MineDeck 启动（#47，作者 12-09 定）：同崩溃自动重启进草稿、只发改过的那一项（autoStart）；另一台也开着、联机端口又相同时
+// 关着的开关照「条件没满足的键」拦下（点了弹原因，原因同后端那句），已经开着的照常能关。
 
 import { isLeft } from "../../core/api.js";
-import { appInfo } from "../../core/data.js";
+import { appInfo, servers } from "../../core/data.js";
 import { h, viewH, viewW, zoomK } from "../../core/dom.js";
 import { curve as ease, ms, reduced } from "../../core/motion.js";
 import { confirm } from "../../kit/confirm.js";
@@ -35,6 +37,9 @@ const STEPS = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, MAX_EVERY
 const SWEEP = "kill @e[type=item]";
 
 const CRASH_TIP = "异常退出后依次间隔 10 秒、30 秒、60 秒自动重启；连续崩溃 3 次后停止重试并提示";
+const AUTO_TIP = "MineDeck 启动后自动启动这台服务器（包括开机自动启动 MineDeck 时），多台时依次启动。启动失败不会重试，原因显示在这台服务器的提示中。";
+// 另一台也随 MineDeck 启动、联机端口又相同：字同后端 PatchPolicies 拦下时那句
+const autoClashText = (other, port) => `「${other}」也随 MineDeck 启动，且端口同为 ${port}，两台无法同时运行`;
 const AT_TIP = "每天在指定时间执行一次（24 小时制）";
 const EVERY_TIP = "从每日 00:00 起对齐周期（如每隔 1 小时即整点执行）\n最短间隔：命令 5 分钟、备份 30 分钟、重启 1 小时；最长 12 小时，更长周期请选「每天」";
 const AT_BAD = "请按 24 小时制填写时:分，如 04:00 或 21:30";
@@ -153,10 +158,11 @@ export function mount(ctx, shell) {
 
   const state = {
     crash: false,
+    auto: false,
     list: [],
     order: [],
     shut: new Set(),
-    base: { crash: false, list: [], order: [], map: new Map() },
+    base: { crash: false, auto: false, list: [], order: [], map: new Map() },
     form: { type: "restart", mode: "at", at: "04:00", every: 60, args: "", group: "" },
   };
 
@@ -177,6 +183,7 @@ export function mount(ctx, shell) {
   let folderValEl = null;
   let addBtnEl = null;
   let crashSw = null;
+  let autoSw = null;
   let savebar = null;
 
   const isProxy = () => inst && inst.kind === "proxy";
@@ -207,6 +214,7 @@ export function mount(ctx, shell) {
   function commitBase() {
     state.base = {
       crash: state.crash,
+      auto: state.auto,
       list: state.list.map(t => ({ ...t })),
       order: [...state.order],
       map: new Map(keyedList(state.list)),
@@ -224,7 +232,7 @@ export function mount(ctx, shell) {
   function dirtyCount() {
     if (!loaded) return 0;
     const now = new Map(keyedList(state.list));
-    let n = state.crash !== state.base.crash ? 1 : 0;
+    let n = (state.crash !== state.base.crash ? 1 : 0) + (state.auto !== state.base.auto ? 1 : 0);
     const all = new Set([...state.base.map.keys(), ...now.keys()]);
     for (const k of all) {
       if (state.base.map.get(k) !== now.get(k)) n++;
@@ -947,6 +955,7 @@ export function mount(ctx, shell) {
   function buildPatchPayload() {
     const patch = {};
     if (state.crash !== state.base.crash) patch.crashRestart = state.crash;
+    if (state.auto !== state.base.auto) patch.autoStart = state.auto;
 
     const countByFull = list => {
       const m = new Map();
@@ -1004,9 +1013,12 @@ export function mount(ctx, shell) {
   function discardPolicies() {
     if (!dirtyCount()) return;
     state.crash = state.base.crash;
+    state.auto = state.base.auto;
     state.list = state.base.list.map(t => ({ ...t }));
     state.order = [...state.base.order];
     if (crashSw) crashSw.setChecked(state.crash, { silent: true });
+    if (autoSw) autoSw.setChecked(state.auto, { silent: true });
+    paintAuto();
     onDataChanged();
   }
 
@@ -1014,6 +1026,7 @@ export function mount(ctx, shell) {
     const prevOrder = keepOrder ? [...state.order] : [];
     const prevShut = keepOrder ? new Set(state.shut) : new Set();
     state.crash = !!data.crashRestart;
+    state.auto = !!data.autoStart;
     state.list = (Array.isArray(data.schedules) ? data.schedules : []).map(s => ({
       id: ++seq,
       type: s.type || "command",
@@ -1027,6 +1040,8 @@ export function mount(ctx, shell) {
     fixOrder();
     commitBase();
     if (crashSw) crashSw.setChecked(state.crash, { silent: true });
+    if (autoSw) autoSw.setChecked(state.auto, { silent: true });
+    paintAuto();
     if (listEl) syncList(0, { animate: false });
     paintPresets();
     if (savebar) savebar.update();
@@ -1249,13 +1264,23 @@ export function mount(ctx, shell) {
         if (savebar) savebar.update();
       },
     });
+    autoSw = createSwitch({
+      label: "随 MineDeck 启动",
+      checked: state.auto,
+      tip: AUTO_TIP,
+      onChange: on => {
+        state.auto = on;
+        if (savebar) savebar.update();
+      },
+    });
+    paintAuto();
     savebar = createSavebar({
       ctx,
       dirty: dirtyCount,
       save: savePolicies,
       discard: discardPolicies,
     });
-    savebar.setNote(crashSw.el, "crash", { animate: false });
+    savebar.setNote(h("div", { class: "tk-sws" }, crashSw.el, autoSw.el), "crash", { animate: false });
 
     root = h("div", { class: "tk" }, boxEl, addSection, savebar.el);
     ctx.el.replaceChildren(root);
@@ -1282,6 +1307,23 @@ export function mount(ctx, shell) {
     }
   }
 
+  // 随 MineDeck 启动：另一台也开着、联机端口又相同时（服务器列表里的 autoStart、connectPort），关着的开关拦下
+  function autoClash() {
+    const list = servers.value;
+    const port = Number(inst && inst.connectPort) || 0;
+    if (!Array.isArray(list) || port <= 0) return "";
+    const other = list.find(s => s && s.name !== inst.name && s.autoStart && Number(s.connectPort) === port);
+    return other ? autoClashText(other.name, port) : "";
+  }
+
+  function paintAuto() {
+    if (!autoSw) return;
+    const why = state.auto ? "" : autoClash();
+    autoSw.setDisabled(!!why, why);
+  }
+
+  ctx.sub(servers, () => paintAuto());
+
   function renderLoading() {
     ctx.el.replaceChildren(h("div", { class: "tk-state" }, skeletonRows({ count: 5, widths: [70, 56, 64, 48, 60] })));
   }
@@ -1297,6 +1339,7 @@ export function mount(ctx, shell) {
       const data = await ctx.api.get(`/api/instances/${encodeURIComponent(inst.name)}/policies`);
       loaded = true;
       state.crash = !!data.crashRestart;
+      state.auto = !!data.autoStart;
       state.list = (Array.isArray(data.schedules) ? data.schedules : []).map(s => ({
         id: ++seq,
         type: s.type || "command",
@@ -1325,6 +1368,7 @@ export function mount(ctx, shell) {
       if (loaded && prevStatus !== (inst && inst.status)) {
         syncList(0, { animate: false });
       }
+      paintAuto();
     },
     destroy() {
       clearTimeout(noneTimer);

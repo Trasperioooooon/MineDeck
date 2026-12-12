@@ -123,7 +123,8 @@ module.exports = {
     await t.until(() => tbPage.evaluate(() => !!document.querySelector(".k-state")), "搜索失败时应展示错误三态");
     await t.state({ modCart: { searchFail: "" } });
     await tbPage.click(".k-state .k-btn");
-    await t.until(() => tbPage.evaluate(() => !document.querySelector(".k-state")), "点击重试后应恢复正常");
+    // 重试以后 failtest 照样搜不到：报错（带「重试」的那一种）没了，换成后端说明「搜不到」的空状态
+    await t.until(() => tbPage.evaluate(() => !document.querySelector(".k-state .k-btn") && (document.querySelector(".mc-grid-msg .k-state-t1")?.textContent || "").includes("搜不到")), "点击重试后应恢复正常");
     t.ok(t.errors.every(e => e.includes("502")), "不应出现 502 以外的页面报错：" + t.errors.join("; "));
   },
 
@@ -309,5 +310,67 @@ module.exports = {
 
     const unexpected = t.errors.filter(e => !String(e).includes("500 (Internal Server Error)"));
     t.eq(unexpected, [], "除预期的 500 响应日志外不应有其他页面报错");
+  },
+
+  "搜索认模组 ID，只在客户端用、搜不到、缺前置没有同名的都说明原因（#46）": async t => {
+    const page = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".mc-card:not(.is-skel)").length >= 10), "应加载热门模组卡片");
+    const firstCard = () => page.evaluate(() => document.querySelector(".mc-grid .mc-card[data-pid]")?.dataset.pid || "");
+
+    // 模组 ID 带下划线：对上的 Cloth Config API 排第一个，不多说一句
+    await page.fill(".mc-findin input", "cloth_config");
+    await t.until(async () => (await firstCard()) === "cloth-config", "搜 cloth_config 应把 Cloth Config API 排第一个");
+    t.eq(await page.evaluate(() => !!document.querySelector(".mc-gnote")), false, "能装的不出说明");
+    // 连写的模组 ID（architectury → architectury-api）
+    await page.fill(".mc-findin input", "architectury");
+    await t.until(async () => (await firstCard()) === "architectury", "搜 architectury 应把 Architectury API 排第一个");
+
+    // 只在客户端用的 Sodium：服务器上不列，空状态里说为什么，「在 Modrinth 查看」打开项目页
+    await page.fill(".mc-findin input", "sodium");
+    await t.until(() => page.evaluate(() => (document.querySelector(".mc-grid-msg .k-state-t1")?.textContent || "") === "「Sodium」只在客户端用，服务器上不用装。"), "搜 sodium 应说明只在客户端用");
+    t.ok((await page.textContent(".mc-grid-msg .k-state-t2")).includes("停用那个模组"), "给下一步");
+    await page.click(".mc-grid-msg .k-link");
+    await t.until(() => page.evaluate(() => (window.__host || []).some(x => x.includes("modrinth.com/mod/sodium"))), "「在 Modrinth 查看」打开项目页");
+
+    // Modrinth 上没有的：说搜不到，下一步去别的网站下载、拖进待装清单
+    await page.fill(".mc-findin input", "ProtocolLib");
+    await t.until(() => page.evaluate(() => (document.querySelector(".mc-grid-msg .k-state-t1")?.textContent || "") === "Modrinth 上搜不到「ProtocolLib」。"), "搜不到时说明");
+    t.ok((await page.textContent(".mc-grid-msg .k-state-t2")).includes("拖进待装清单"), "给下一步");
+    t.eq(await page.evaluate(() => !!document.querySelector(".mc-grid-msg .k-link")), false, "没认出项目时不给项目页");
+
+    // 从「缺前置」点过来（dep）：搜到的都不同名，结果上面一行说明 Modrinth 上没有它，结果照常列
+    await page.evaluate(() => window.MC.cart.searchFor("Hot", { dep: true }));
+    await t.until(() => page.evaluate(() => (document.querySelector(".mc-grid .mc-gnote")?.textContent || "").includes("Modrinth 上没有叫「Hot」的模组。")), "缺前置没有同名的要说明");
+    t.ok(await page.evaluate(() => document.querySelector(".mc-grid > :first-child").classList.contains("mc-gnote") && document.querySelectorAll(".mc-grid .mc-card[data-pid]").length > 0), "说明在最上面，结果照常列");
+    t.eq(t.mock.state.modcart.searches.at(-1).dep, true, "请求带上 dep");
+    // 自己改搜索词以后不算缺前置了
+    await page.fill(".mc-findin input", "Hot");
+    await t.until(() => page.evaluate(() => !document.querySelector(".mc-gnote") && document.querySelectorAll(".mc-card[data-pid]").length > 0), "自己搜的不再说明");
+    t.ok(!t.mock.state.modcart.searches.at(-1).dep, "自己搜的不带 dep");
+    const overflow = await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight);
+    t.ok(!overflow, "1280x800 下不应出现竖向滚动条");
+  },
+
+  "待装清单的上限写在标题的悬停里，数字用后端给的（#44）": async t => {
+    const page = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
+    await t.until(() => page.evaluate(() => (document.querySelector(".mc-cart .mc-title")?.dataset.tip || "") !== ""), "清单读回来以后标题带悬停");
+    t.eq(await page.evaluate(() => document.querySelector(".mc-cart .mc-title").dataset.tip), "最多 200 项（Modrinth 上挑的和从电脑添加的合计）", "悬停写明上限和算法");
+    await page.hover(".mc-cart .mc-title");
+    await t.until(() => page.evaluate(() => (document.querySelector("#tips")?.textContent || "").includes("最多 200 项")), "悬停能看到");
+  },
+
+  "从电脑一次拖进很多个、清单满了：剩下的不再上传，只出一条说明（#45）": async t => {
+    const at = new Date().toISOString();
+    const draft = Array.from({ length: 199 }, (_, i) => ({ projectId: `full${i}`, slug: `full-${i}`, title: `Full ${i}`, icon: "", kind: "mod", license: "MIT", addedAt: at }));
+    await t.state({ modCart: { reset: true, draft } });
+    const page = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
+    await t.until(() => page.evaluate(() => document.querySelector(".mc-cart .mc-cnt").textContent.includes("199")), "清单里先有 199 项");
+    const jar = name => ({ name, mimeType: "application/java-archive", buffer: Buffer.from("PK" + name) });
+    await page.locator(".mc-cart input[type=file]").setInputFiles([jar("a-1.0.jar"), jar("b-1.0.jar"), jar("c-1.0.jar")]);
+    await t.until(() => page.evaluate(() => (document.querySelector("#toasts")?.textContent || "").includes("待装清单已满，还有 2 个文件没有添加")), "满了以后合成一条说明");
+    t.ok((await page.textContent("#toasts")).includes("最多放 200 项"), "说明里写上限");
+    t.ok((await page.textContent("#toasts")).includes("先安装这一批，装完清单会空出来"), "说明里给下一步");
+    t.eq(t.mock.state.modcart.localDraft.map(x => x.fileName), ["a-1.0.jar"], "只传了放得下的那一个");
+    t.ok(!(await page.textContent("#toasts")).includes("添加本地文件「b-1.0.jar」失败"), "不一个个报失败");
   },
 };

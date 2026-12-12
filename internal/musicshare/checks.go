@@ -55,6 +55,76 @@ func supportOf(core mcsrc.Core, mc string) (bool, string) {
 	return false, "音乐共享要用 Simple Voice Chat 和桥接模组，只支持 NeoForge、Forge 服"
 }
 
+// ---- Simple Voice Chat 装在哪（#48，作者 2026-12-09 定：Forge、NeoForge、Mohist 含老版本，Fabric，Paper 系；不做代理端和 Banner）----
+
+// svcTarget 这种核心上的 SVC 是什么形态：Modrinth 上按哪个加载器找、装进服务器文件夹里的哪一层（mods 或 plugins）。
+// 装不了时 loader 为空。桥接模组只有 Forge 系的（见 supported），SVC 本身 Fabric、Paper 系也有：
+// Paper 系上它是 Bukkit 插件（Modrinth 上同一个 bukkit-* 版本同时标着 bukkit、paper、purpur、folia、spigot），
+// 配置在 plugins/voicechat/ 下（见 svcConfigRelOf）。Mohist 是 Forge 加 Bukkit 的混合服，装 Forge 版的模组（同以前）；
+// Leaves 是 Paper 的分支，按 paper 找。不看 MC 版本：Modrinth 上那个版本有没有 SVC，装的时候才知道。
+func svcTarget(core mcsrc.Core) (loader, place string) {
+	switch core {
+	case mcsrc.CoreNeoForge:
+		return "neoforge", "mods"
+	case mcsrc.CoreForge, mcsrc.CoreMohist:
+		return "forge", "mods"
+	case mcsrc.CoreFabric:
+		return "fabric", "mods"
+	case mcsrc.CorePaper, mcsrc.CoreLeaves:
+		return "paper", "plugins"
+	case mcsrc.CorePurpur:
+		return "purpur", "plugins"
+	case mcsrc.CoreFolia:
+		return "folia", "plugins"
+	}
+	return "", ""
+}
+
+// SVCCapable 这种核心能不能一键装 Simple Voice Chat、开远程语音；不能时给原因。
+func SVCCapable(core mcsrc.Core) (bool, string) {
+	if l, _ := svcTarget(core); l != "" {
+		return true, ""
+	}
+	switch {
+	case mcsrc.KindOf(core) == mcsrc.KindProxy:
+		return false, "代理端暂不支持一键开启远程语音，请在后端服务器上开启"
+	case core == mcsrc.CoreVanilla:
+		return false, "原版服务器装不了模组和插件，用不了 Simple Voice Chat"
+	}
+	return false, "这种核心暂不支持一键安装 Simple Voice Chat"
+}
+
+// svcPlace SVC 在这台服务器上放在哪一层（mods 或 plugins）。一键装得了的核心照 svcTarget。
+// 「其他」核心（按原样接管的）看文件夹：没有 mods、有 plugins 的（多半是 Spigot 一类的插件服）算 plugins，
+// 同模组清单认文件夹的办法（catalog.modsDir）；v3.3.x 的联机页就是照那份清单认出自己装的 SVC 的。别的按 mods 算。
+func svcPlace(dir string, core mcsrc.Core) string {
+	if _, place := svcTarget(core); place != "" {
+		return place
+	}
+	if core == mcsrc.CoreOther && !isDir(filepath.Join(dir, "mods")) && isDir(filepath.Join(dir, "plugins")) {
+		return "plugins"
+	}
+	return "mods"
+}
+
+func isDir(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.IsDir()
+}
+
+// svcLoaderOK 下载来的 jar 里认出的加载器（scanJarForSVC 的第三项）能不能用在这种核心上。
+// NeoForge 1.20.5 以前读的是 Forge 的 mods.toml，Modrinth 上给它的也是 Forge 版（标着 neoforge），所以那以前 forge 也认。
+func svcLoaderOK(core mcsrc.Core, mc, got string) bool {
+	want, place := svcTarget(core)
+	switch {
+	case place == "plugins":
+		return got == "bukkit"
+	case core == mcsrc.CoreNeoForge && got == "forge":
+		return versionLess(mc, "1.20.5")
+	}
+	return got == want
+}
+
 // versionLess 比较 Minecraft 版本号（1.20.1、1.21、26.1 这类，按数字逐段比；快照等后缀忽略）。
 func versionLess(a, b string) bool {
 	pa, pb := versionParts(a), versionParts(b)
@@ -98,23 +168,26 @@ type SVCInfo struct {
 	Installed bool     `json:"installed"`
 	File      string   `json:"file,omitempty"`
 	Version   string   `json:"version,omitempty"`  // 模组版本，如 1.21.1-2.6.27
-	Loader    string   `json:"loader,omitempty"`   // neoforge / forge / fabric：从哪份元数据认出来的
+	Loader    string   `json:"loader,omitempty"`   // neoforge / forge / fabric / bukkit：从哪份元数据认出来的
 	Disabled  []string `json:"disabled,omitempty"` // 被停用的（改成了 .disabled）
+	Place     string   `json:"place"`              // 装在哪一层：mods，或者 Paper 系的 plugins（#48）
+	prewrite  bool     // jar 里带着 configbuilder：能在它第一次启动前预先写好配置（见 PrewriteVoiceConfig）
 }
 
 type svcEntry struct {
-	size    int64
-	mod     time.Time
-	isSVC   bool
-	version string
-	loader  string
+	size     int64
+	mod      time.Time
+	isSVC    bool
+	version  string
+	loader   string
+	prewrite bool // jar 里带着 configbuilder（见 jarHasConfigBuilder）
 }
 
-// detectSVC 读 mods 里每个 jar 的元数据找模组 ID voicechat（不看文件名：整合包里可能改过名）。
-// 结果按文件大小和修改时间缓存；名字里带 voice 的先看。
-func (s *Service) detectSVC(dir string) SVCInfo {
-	var out SVCInfo
-	mods := modsDir(dir)
+// detectSVC 读 mods（Paper 系是 plugins，见 svcPlace）里每个 jar 的元数据找模组 ID（插件名）voicechat
+// （不看文件名：整合包里可能改过名）。结果按文件大小和修改时间缓存；名字里带 voice 的先看。
+func (s *Service) detectSVC(dir string, core mcsrc.Core) SVCInfo {
+	out := SVCInfo{Place: svcPlace(dir, core)}
+	mods := filepath.Join(dir, out.Place)
 	ents, err := os.ReadDir(mods)
 	if err != nil {
 		return out
@@ -145,12 +218,13 @@ func (s *Service) detectSVC(dir string) SVCInfo {
 		if !ok || ce.size != fi.Size() || !ce.mod.Equal(fi.ModTime()) {
 			ce = svcEntry{size: fi.Size(), mod: fi.ModTime()}
 			ce.isSVC, ce.version, ce.loader = scanJarForSVC(path)
+			ce.prewrite = ce.isSVC && jarHasConfigBuilder(path)
 			s.mu.Lock()
 			s.svcCache[path] = ce
 			s.mu.Unlock()
 		}
 		if ce.isSVC {
-			out.Installed, out.File, out.Version, out.Loader = true, e.Name(), ce.version, ce.loader
+			out.Installed, out.File, out.Version, out.Loader, out.prewrite = true, e.Name(), ce.version, ce.loader, ce.prewrite
 			return out
 		}
 	}
@@ -205,7 +279,51 @@ func scanJarForSVC(path string) (bool, string, string) {
 			return true, fm.Version, "fabric"
 		}
 	}
+	// Paper 系上的 Bukkit 插件版（#48）：plugin.yml 里 name: voicechat（2.6.27 的 jar 里就是这样写的）
+	if b := read("plugin.yml"); b != nil {
+		if name, ver := pluginYML(b); name == "voicechat" {
+			return true, ver, "bukkit"
+		}
+	}
 	return false, "", ""
+}
+
+// pluginYML 从 plugin.yml 里取顶层的 name 和 version（只认「键: 值」这种一行的写法，够认 SVC 了）。
+func pluginYML(b []byte) (name, version string) {
+	for _, l := range strings.Split(string(b), "\n") {
+		if l == "" || l[0] == ' ' || l[0] == '\t' || l[0] == '#' {
+			continue
+		}
+		k, v, ok := strings.Cut(strings.TrimRight(l, "\r"), ":")
+		if !ok {
+			continue
+		}
+		v = strings.Trim(strings.TrimSpace(v), `"'`)
+		switch strings.TrimSpace(k) {
+		case "name":
+			name = v
+		case "version":
+			version = v
+		}
+	}
+	return name, version
+}
+
+// jarHasConfigBuilder SVC 的 jar 里带没带它自己的配置库（de.maxhenkel.configbuilder，打包进 de/maxhenkel/voicechat/configbuilder/）。
+// 带着的版本读配置文件时，文件里已有的键照读、缺的键才补默认值再存回去（核对过 2.6.27 带的 2.1.0、2.4.10 带的 1.1.2，见 PrewriteVoiceConfig），
+// MineDeck 才敢在它第一次启动前先写一份只有端口和 voice_host 两行的配置。
+func jarHasConfigBuilder(path string) bool {
+	zr, err := zipguard.Open(path, zipguard.Default)
+	if err != nil {
+		return false
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if strings.HasPrefix(f.Name, "de/maxhenkel/voicechat/configbuilder/") {
+			return true
+		}
+	}
+	return false
 }
 
 var tomlKV = regexp.MustCompile(`^\s*([A-Za-z_]+)\s*=\s*["']([^"']*)["']`)
@@ -240,6 +358,19 @@ func tomlModVersion(b []byte, modID string) (string, bool) {
 
 const svcConfigRel = "config/voicechat/voicechat-server.properties"
 
+// svcPluginConfigRel Paper 系上 SVC（Bukkit 插件）的服务端配置：插件自己的数据文件夹 plugins/voicechat/ 下（#48）。
+// 依据：SVC Bukkit 2.6.27 的 Voicechat.class 用 getDataFolder() 加上 "voicechat-server.properties"，plugin.yml 里 name 是 voicechat。
+// 以前一律写 config/voicechat/，Paper 系上 voice_host 从来没自动写成过。
+const svcPluginConfigRel = "plugins/voicechat/voicechat-server.properties"
+
+// svcConfigRelOf 这台服务器上 SVC 服务端配置的相对路径。
+func svcConfigRelOf(dir string, core mcsrc.Core) string {
+	if svcPlace(dir, core) == "plugins" {
+		return svcPluginConfigRel
+	}
+	return svcConfigRel
+}
+
 // VoiceConfig SVC 服务端配置里和音乐共享有关的两项。
 type VoiceConfig struct {
 	Found     bool   `json:"found"`     // 文件存在（SVC 第一次启动后才生成）
@@ -248,11 +379,13 @@ type VoiceConfig struct {
 	Path      string `json:"path"`      // 相对实例目录
 }
 
-func svcConfigPath(dir string) string { return filepath.Join(dir, filepath.FromSlash(svcConfigRel)) }
+func svcConfigPath(dir string, core mcsrc.Core) string {
+	return filepath.Join(dir, filepath.FromSlash(svcConfigRelOf(dir, core)))
+}
 
-func readVoiceConfig(dir string) VoiceConfig {
-	vc := VoiceConfig{Port: 24454, Path: svcConfigRel}
-	p, err := bridge.LoadProps(svcConfigPath(dir))
+func readVoiceConfig(dir string, core mcsrc.Core) VoiceConfig {
+	vc := VoiceConfig{Port: 24454, Path: svcConfigRelOf(dir, core)}
+	p, err := bridge.LoadProps(svcConfigPath(dir, core))
 	if err != nil {
 		return vc
 	}
@@ -408,11 +541,12 @@ func (s *Service) syncVoiceHost(name string, starting bool) {
 	if err != nil {
 		return
 	}
-	addr := tunnelAddr(liveTunnels(s.voiceTunnels(name), starting))
+	voices := s.voiceTunnels(name)
+	addr := tunnelAddr(liveTunnels(voices, starting))
 	if addr == "" && !starting {
 		return
 	}
-	path := svcConfigPath(info.Dir)
+	path := svcConfigPath(info.Dir, info.Core)
 	p, err := bridge.LoadProps(path)
 	if err != nil {
 		return // SVC 还没生成配置：开过一次服之后再写
@@ -423,6 +557,15 @@ func (s *Service) syncVoiceHost(name string, starting bool) {
 	is := s.instSet(name)
 	written := is.VoiceHostWritten
 	if addr == "" { // 马上开服，语音隧道却没开、也不会跟着开：上次写进去的隧道地址清回空，不然谁都连不上语音（测试报告 G-07）
+		// 语音隧道还在、只是这会儿没开：清回空只对能用音乐共享的三种核心做（同 v3.3.x）。#48 起开服前这一道对 Fabric、Paper 系也跑，
+		// 但它们在 v3.3.x 开服前不动 voice_host，「先开服、后手动开隧道」（隧道默认不跟随）的人靠的就是配置里留着的地址。
+		// 在这里清掉的话，隧道后开时地址没变、不会再有 tunnel.up，这次运行里写不回去，远程语音要等下次带着隧道开服才恢复
+		// （2026-12-13 在真的 Paper 服务器上验过：自己填的地址和隧道地址一样、被认成 MineDeck 写的以后，就是这样丢的）。
+		// 语音隧道已经删了（一条都没有）的不在此列：留着的地址再也用不上，哪种核心都清。
+		if !supported(info.Core) && len(voices) > 0 {
+			s.mu.Unlock()
+			return
+		}
 		managed := cur != "" && cur == written
 		if managed {
 			is.VoiceHostWritten = ""
@@ -530,9 +673,9 @@ func (s *Service) VoiceHostPlan(name, value string, fromTunnel bool) (VoiceHostC
 	if err := ValidVoiceHost(value); err != nil {
 		return VoiceHostChange{}, "", &Error{Code: 400, Err: err}
 	}
-	b, err := os.ReadFile(svcConfigPath(info.Dir))
+	b, err := os.ReadFile(svcConfigPath(info.Dir, info.Core))
 	if err != nil {
-		return VoiceHostChange{}, "", errorf(400, "Simple Voice Chat 的配置还没生成。先开一次服。第一次启动时会生成 %s。", svcConfigRel)
+		return VoiceHostChange{}, "", errorf(400, "Simple Voice Chat 的配置还没生成。先开一次服。第一次启动时会生成 %s。", svcConfigRelOf(info.Dir, info.Core))
 	}
 	cur, _ := bridge.ParseProps(b).Get("voice_host")
 	cur = strings.TrimSpace(cur)
@@ -549,7 +692,7 @@ func (s *Service) SetVoiceHost(name, value string, fromTunnel bool) (VoiceHostCh
 	}
 	info, _ := s.d.Instances.Info(name)
 	if ch.Changed {
-		path := svcConfigPath(info.Dir)
+		path := svcConfigPath(info.Dir, info.Core)
 		p, err := bridge.LoadProps(path)
 		if err != nil {
 			return ch, errorf(500, "读 SVC 的配置失败：%v", err)
@@ -612,7 +755,7 @@ func (s *Service) PreviewInstall(name string, v bridge.Variant) (*InstallPreview
 	if err != nil {
 		return nil, errorf(500, "读取 mods 文件夹失败：%v", err)
 	}
-	if svc := s.detectSVC(info.Dir); !svc.Installed {
+	if svc := s.detectSVC(info.Dir, info.Core); !svc.Installed {
 		return nil, errorf(400, "先装 Simple Voice Chat。桥接模组需要它。没装的话服务器起不来。")
 	}
 	p := &InstallPreview{Current: st, File: bridge.JarName(v), Running: info.Status != "stopped", Status: info.Status}

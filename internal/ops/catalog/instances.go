@@ -75,6 +75,8 @@ type instSummary struct {
 	// 记着的原服这一项，老版本导出的包没记的算是）：
 	// 重新安装核心的确认框多一句提醒（见 inst.CoreForeignOf）
 	CoreForeign bool `json:"coreForeign,omitempty"`
+	// AutoStart 随 MineDeck 启动（#47，策略里的 autoStart）：界面拿它判断「另一台也开着、端口相同」、在全局设置的悬停里列出这几台
+	AutoStart bool `json:"autoStart,omitempty"`
 }
 
 func summarize(i *inst.Instance) instSummary {
@@ -129,6 +131,7 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 		LanBroadcast:  i.LanBroadcastSnapshot() && lanHold == "", LanBroadcastHold: lanHold,
 		IconURL:      iconURL,
 		ReinstallWhy: inst.ReinstallBlock(snap), CoreForeign: inst.CoreForeignOf(snap),
+		AutoStart: snap.Policies.AutoStart,
 	}
 }
 
@@ -173,7 +176,8 @@ func (c *cat) instanceOps() {
 			"其中 carried 为 true 的是随交接包带来的：还原是在交出服务器的那台电脑上做的，那份备份不在这台电脑的备份列表里；" +
 			"importPending 是导入整合包时没装上的文件个数（还没处理的加上跳过了的，没有时省略）；" +
 			"uptimeSec 是这次启动以来过了多少秒（启动中、运行中、停止中都算，停着为 0）；startStep 为 world 表示启动中已经开始加载存档；" +
-			"lastStartedAt 是上次启动的时间（从没启动过时省略），totalUptimeSec 是历史累计运行秒数（没停着时含这一次已经过的，为 0 时省略）。",
+			"lastStartedAt 是上次启动的时间（从没启动过时省略），totalUptimeSec 是历史累计运行秒数（没停着时含这一次已经过的，为 0 时省略）；" +
+			"autoStart 为 true 表示开了「随 MineDeck 启动」（MineDeck 每次启动时自动启动它，见 instance.policies.set）。",
 		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
 			out := []instSummary{}
 			for _, i := range c.Mgr.List() {
@@ -349,7 +353,7 @@ func (c *cat) instanceOps() {
 			"处置成功的那几项移出清单，失败的留在清单里；一批里单项失败不影响其他项。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"taskId": ops.String("导入任务编号（GET /api/tasks/{id} 的 pending 字段列有待决文件）"),
-			"items": ops.Array("一批处置动作", ops.Object(map[string]*ops.Schema{
+			"items": ops.Array(fmt.Sprintf("这一批要处理的「没装上的文件」（整合包导入时没能自动装上的）：一次最多 %d 项，多的分批提交；和待装清单的条数上限无关", pendingResolveMax), ops.Object(map[string]*ops.Schema{
 				"id":   ops.String("待决文件编号（p1、p2…）"),
 				"act":  ops.String("处理方式：skip 跳过、local 用本地文件代替、trust 信任站点后下载").OneOf("skip", "local", "trust"),
 				"path": ops.String("act=local：本地文件路径，或目录路径（按待决文件的相对路径和 mods 下的同名文件找）").Len(0, 300),
@@ -406,7 +410,7 @@ func (c *cat) instanceOps() {
 			"落点每一次都重新检查（只许 mods、plugins、config 这类九个文件夹，不许世界、server.properties 和 MineDeck 自己的文件），清单里写的不作数。" +
 			"返回处置结果和处置以后的清单。",
 		Params: withInst(map[string]*ops.Schema{
-			"items": ops.Array("一批处置动作", ops.Object(map[string]*ops.Schema{
+			"items": ops.Array(fmt.Sprintf("这一批要处理的「没装上的文件」（整合包导入时没能自动装上的）：一次最多 %d 项，多的分批提交；和待装清单的条数上限无关", pendingResolveMax), ops.Object(map[string]*ops.Schema{
 				"id":   ops.String("文件编号（p1、p2…，见 instance.import.pending.get）"),
 				"act":  ops.String("处理方式：skip 跳过、local 用本地文件代替、trust 信任站点后下载").OneOf("skip", "local", "trust"),
 				"path": ops.String("act=local：本地文件路径，或目录路径（按文件的相对路径和 mods 下的同名文件找）").Len(0, 300),
@@ -854,6 +858,7 @@ func (c *cat) instanceOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "instance.policies.get", Title: "查看崩溃重启与定时任务", Level: ops.Read,
+		Desc:   "崩溃自动重启（crashRestart）、随 MineDeck 启动（autoStart）和定时任务（schedules）。",
 		Params: withInst(nil),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[instArgs](a)
@@ -890,13 +895,16 @@ func (c *cat) instanceOps() {
 	}
 	c.reg.Register(&ops.Op{
 		Name: "instance.policies.set", Title: "修改崩溃重启与定时任务", Level: ops.Write,
-		Desc: "只改传了的：crashRestart 给了才改；schedules 给了就整张替换定时任务（重启、命令、备份）；" +
+		Desc: "只改传了的：crashRestart、autoStart 给了才改；schedules 给了就整张替换定时任务（重启、命令、备份）；" +
 			"removeSchedules、addSchedules 按条删、加（删的是类型、时刻或间隔、命令、文件夹都一样的那一条，找不到不算错；" +
 			"挪文件夹就是删掉原来那条、加一条换了 group 的）。先整张替换，再删，再加。" +
 			"每条任务填 at（每天几点）或 every（每隔多少分钟）其中一个；每隔多久的备份在服务器停着时不做。" +
-			"例：每小时备份 {type:backup, every:60, group:存档}；每小时清掉落物 {type:command, every:60, args:kill @e[type=item], group:扫地}。",
+			"例：每小时备份 {type:backup, every:60, group:存档}；每小时清掉落物 {type:command, every:60, args:kill @e[type=item], group:扫地}。" +
+			"autoStart 是「随 MineDeck 启动」：MineDeck 每次启动（包括开机自动启动 MineDeck）时依次启动开了这一项的服务器，失败不重试；" +
+			"另一台也开着这一项、联机端口又相同时打不开。",
 		Params: withInst(map[string]*ops.Schema{
 			"crashRestart":    ops.Boolean("崩溃后自动重启（10 / 30 / 60 秒退避，连续 3 次放弃）"),
+			"autoStart":       ops.Boolean("随 MineDeck 启动：MineDeck 每次启动时自动启动这台服务器"),
 			"schedules":       ops.Array("定时任务（给了就整张替换）", schedItem()),
 			"removeSchedules": ops.Array("要删掉的定时任务，每项删一条完全相同的", schedItem()),
 			"addSchedules":    ops.Array("要加上的定时任务", schedItem()),
@@ -920,6 +928,9 @@ func (c *cat) instanceOps() {
 			plan := &ops.Plan{Summary: fmt.Sprintf("修改「%s」的崩溃重启与定时任务", p.Inst), Pre: map[string]string{"运维策略": string(fp)}}
 			if cur.CrashRestart != next.CrashRestart {
 				plan.Changes = append(plan.Changes, ops.Change{What: "崩溃自动重启", Before: onOff(cur.CrashRestart), After: onOff(next.CrashRestart)})
+			}
+			if cur.AutoStart != next.AutoStart {
+				plan.Changes = append(plan.Changes, ops.Change{What: "随 MineDeck 启动", Before: onOff(cur.AutoStart), After: onOff(next.AutoStart)})
 			}
 			if before, after := schedText(cur.Schedules), schedText(next.Schedules); before != after {
 				plan.Changes = append(plan.Changes, ops.Change{What: "定时任务", Before: before, After: after})

@@ -1785,7 +1785,9 @@ const PLUGIN_CATALOG = [
   }),
 ];
 const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]); // 搜出来的是插件，其余是模组（同后端 resourceSpec：Mohist、Banner 按模组算）
-const MODCART_PAGE = 20, MODCART_MAX_OFFSET = 80, MODCART_MAX_ITEMS = 50; // 同后端 modcart.PageSize / MaxOffset / MaxItems
+const MODCART_PAGE = 20, MODCART_MAX_OFFSET = 80, MODCART_MAX_ITEMS = 200; // 同后端 modcart.PageSize / MaxOffset / MaxItems
+// 待装清单满了（同后端 modcart.fullErr：原话 + 一句放得进报错正文的 hint）
+const modcartFullMsg = n => `待装清单最多放 ${MODCART_MAX_ITEMS} 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 ${n} 项。先安装这一批，装完清单会空出来`;
 const modCartItem = (id, pickedCore = "", pickedMc = "") => {
   const m = [...MOD_CATALOG, ...PLUGIN_CATALOG].find(x => x.projectId === id) || { slug: id, title: id, kind: "mod", license: "" };
   return { projectId: id, slug: m.slug, title: m.title, icon: "", kind: m.kind, license: m.license,
@@ -1840,7 +1842,7 @@ function modcartLocalWarn(loader, core) {
 /* 整张清单的样子（同后端 cartView）：items 是 Modrinth 项目，local 是本地文件，count 是 items 的个数，total 是两样合计 */
 function modcartView(state, inst, core) {
   const items = modcartBucket(state, inst), locals = modcartLocals(state, inst), c = modcartCore(state, inst, core);
-  return { count: items.length, total: items.length + locals.length,
+  return { count: items.length, total: items.length + locals.length, max: MODCART_MAX_ITEMS, // max 同后端 modcart.list：清单最多几项
     ...(inst === "" && state.modcart.draftInst ? { draftInst: state.modcart.draftInst } : {}),
     items,
     local: locals.map(lf => { const warn = modcartLocalWarn(lf.loader, c); return { ...lf, ...(warn ? { warn } : {}) }; }) };
@@ -1920,33 +1922,97 @@ const MODCART_LOAD_FAIL = {
   },
 };
 const cartOf = o => (o && o.cart === "toolbox") ? TOOLBOX_CART : ((o && o.inst) || "");
+/* 关键词就是某个项目（同后端 modcart 的 lookup.go，简化了：推 slug 只推原样、连字符、去掉末尾数字、加 -api / -lib 这几种，
+   不查表、不拆连写；只在同一种项目（模组 / 插件）的目录里找；没有加载器、版本，装不了的只有「只在客户端用」这一种）。
+   jar 文件名去掉 .jar、版本号和版本号前面的加载器字样，下划线换成空格，再拿去搜 */
+const MODCART_LOADER_WORDS = ["fabric", "forge", "neoforge", "quilt", "paper", "spigot", "bukkit", "folia", "purpur", "velocity", "waterfall", "bungee", "bungeecord", "mc", "universal", "all", "server"];
+function modcartParseName(q) {
+  let s = String(q || "").trim(), file = false;
+  if (/\.disabled$/i.test(s)) s = s.slice(0, -".disabled".length);
+  if (/\.jar$/i.test(s)) { s = s.slice(0, -4); file = true; }
+  s = s.replace(/^\[[^\]]*\]\s*/, "");
+  let toks = s.split(/[-_+ ]+/).filter(Boolean);
+  const cut = toks.findIndex((t, i) => i > 0 && (/^(?:v|mc)?\d+(?:\.\w+)+$/i.test(t) || file && /^\d+$/.test(t)));
+  if (cut > 0) { toks = toks.slice(0, cut); file = true; }
+  const full = toks.slice();
+  if (file) while (toks.length > 1 && MODCART_LOADER_WORDS.includes(toks[toks.length - 1].toLowerCase())) toks.pop();
+  const names = [];
+  const add = v => { v = String(v || "").toLowerCase(); if (v && !names.includes(v)) names.push(v); };
+  if (!file) add(s.toLowerCase().split(/\s+/).filter(Boolean).join("-"));
+  add(full.join("-")); add(toks.join("-"));
+  return { text: toks.join(" ") || s, names };
+}
+const modcartKeys = v => {
+  const k = String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!k) return [];
+  const out = [k];
+  for (const suf of ["api", "lib"]) if (k.endsWith(suf) && k.length - suf.length >= 3) out.push(k.slice(0, -suf.length));
+  const d = k.replace(/\d+$/, "");
+  if (d !== k && d.length >= 3) out.push(d);
+  return out;
+};
+const modcartNameMatch = (pn, slug, title) => {
+  const want = pn.names.flatMap(modcartKeys);
+  return [...modcartKeys(slug), ...modcartKeys(title)].some(k => want.includes(k));
+};
+function modcartCandidates(pn) {
+  const out = [];
+  const add = v => { if (/^[a-z0-9._-]{3,64}$/.test(v) && !out.includes(v)) out.push(v); };
+  for (const n of pn.names) { add(n); add(n.replace(/_/g, "-")); add(n.replace(/_/g, "-").replace(/\d+$/, "").replace(/[-_]+$/, "")); }
+  for (const n of pn.names) { const h = n.replace(/_/g, "-"); if (!h.includes("-") && h.length >= 3) { add(h + "-api"); add(h + "-lib"); } }
+  return out;
+}
+const modcartHit = (x, type) => ({
+  project_id: x.projectId, slug: x.slug, project_type: type, title: x.title, description: x.description,
+  downloads: x.downloads, icon_url: "", license: x.license,
+  ...(x.server_side ? { server_side: x.server_side } : {}),
+  ...(x.client_side ? { client_side: x.client_side } : {}),
+  ...(x.cats ? { categories: x.cats } : {}),
+  ...(x.slug && /^[A-Za-z0-9._-]+$/.test(x.slug) && x.slug !== "." && x.slug !== ".." ? { project_url: `https://modrinth.com/${type}/${x.slug}` } : {}),
+});
 async function modcartHandler(state, req, res, p, m, u) {
   const q = u.searchParams, mc = state.modcart;
   const bucket = inst => modcartBucket(state, inst);
   const qCart = cartOf({ cart: q.get("cart"), inst: q.get("inst") });
   // 热门清单和搜索（同 modcart.search）：关键词留空就是最热门的；始终按下载量排，一页 20 条，最多翻到第 5 页
   if (p === "/api/modcart/search") {
-    const word = (q.get("q") || "").toLowerCase(), cat = q.get("category") || "", offRaw = q.get("offset") || "0";
+    const raw = (q.get("q") || "").trim(), pn = modcartParseName(raw), word = raw ? pn.text.toLowerCase() : "";
+    const cat = q.get("category") || "", offRaw = q.get("offset") || "0", dep = q.get("dep") === "1" || q.get("dep") === "true";
     const type = modcartType(state, modcartCore(state, qCart, q.get("core")));
-    mc.searches.push({ q: q.get("q") || "", category: cat, offset: offRaw });
+    mc.searches.push({ q: q.get("q") || "", category: cat, offset: offRaw, ...(dep ? { dep: true } : {}) });
     if (mc.searchDelay) await new Promise(r => setTimeout(r, mc.searchDelay));
     if (mc.searchFail) return err(res, 502, mc.searchFail);
     if (!/^\d+$/.test(offRaw) || +offRaw > MODCART_MAX_OFFSET) return err(res, 400, "参数 offset 应在 0 到 80 之间");
     if (cat && !(type === "plugin" ? PLUGIN_CATS : MOD_CATS).includes(cat)) return err(res, 400, `${type === "plugin" ? "插件" : "模组"}没有「${cat}」这个类别`);
     const offset = Math.floor(+offRaw / MODCART_PAGE) * MODCART_PAGE;
     const isToolbox = q.get("cart") === "toolbox";
-    const all = (type === "plugin" ? PLUGIN_CATALOG : MOD_CATALOG)
-      .filter(x => (isToolbox || x.server_side !== "unsupported") && (!word || x.title.toLowerCase().includes(word) || x.slug.includes(word)) && (!cat || x.cats.includes(cat)));
-    const hits = all.slice(offset, offset + MODCART_PAGE)
-      .map(x => ({
-        project_id: x.projectId, slug: x.slug, project_type: type, title: x.title, description: x.description,
-        downloads: x.downloads, icon_url: "", license: x.license,
-        ...(x.server_side ? { server_side: x.server_side } : {}),
-        ...(x.client_side ? { client_side: x.client_side } : {}),
-        ...(x.cats ? { categories: x.cats } : {}),
-        ...(x.slug && /^[A-Za-z0-9._-]+$/.test(x.slug) && x.slug !== "." && x.slug !== ".." ? { project_url: `https://modrinth.com/${type}/${x.slug}` } : {}),
-      }));
-    return ok(res, { type, hits, offset, total: all.length, more: hits.length > 0 && offset + MODCART_PAGE < all.length && offset < MODCART_MAX_OFFSET });
+    const catalog = type === "plugin" ? PLUGIN_CATALOG : MOD_CATALOG;
+    const textHit = x => !word || x.title.toLowerCase().includes(word) || x.slug.includes(word);
+    const all = catalog.filter(x => (isToolbox || x.server_side !== "unsupported") && textHit(x) && (!cat || x.cats.includes(cat)));
+    let hits = all.slice(offset, offset + MODCART_PAGE).map(x => modcartHit(x, type));
+    const out = { type, hits, offset, total: all.length, more: hits.length > 0 && offset + MODCART_PAGE < all.length && offset < MODCART_MAX_OFFSET };
+    if (raw && offset === 0 && !cat) {
+      const noun = type === "plugin" ? "插件" : "模组", name = `「${raw.length > 40 ? raw.slice(0, 40) + "…" : raw}」`;
+      const next = `不在 Modrinth 上的${noun}，可以到 ${type === "plugin" ? "SpigotMC" : "CurseForge"} 等网站下载 jar，再拖进待装清单。`;
+      const ex = modcartCandidates(pn).map(c => catalog.find(x => x.slug === c)).find(x => x && modcartNameMatch(pn, x.slug, x.title))
+        || catalog.find(x => hits.some(h => h.project_id === x.projectId) && modcartNameMatch(pn, x.slug, x.title));
+      if (ex) {
+        out.exact = { project_id: ex.projectId, slug: ex.slug, title: ex.title, project_type: type, project_url: `https://modrinth.com/${type}/${ex.slug}`, listed: true };
+        if (type === "mod" && !isToolbox && ex.server_side === "unsupported") {
+          Object.assign(out.exact, { listed: false, reason: "client" });
+          out.note = { why: `「${ex.title}」只在客户端用，服务器上不用装。`, next: "报缺它的模组多半也只在客户端用，可以在服务器上停用那个模组。" };
+        } else {
+          out.hits = hits = [modcartHit(ex, type), ...hits.filter(h => h.project_id !== ex.projectId)];
+        }
+      } else if (!hits.length) {
+        out.note = [...MOD_CATALOG, ...PLUGIN_CATALOG].some(textHit)
+          ? { why: `Modrinth 上搜到的${name}都不适合这台服务器：加载器或版本对不上${type === "mod" && !isToolbox ? "，或者只在客户端用" : ""}。` }
+          : { why: `Modrinth 上搜不到${name}。`, next };
+      } else if (dep) {
+        out.note = { why: `Modrinth 上没有叫${name}的${noun}。`, next };
+      }
+    }
+    return ok(res, out);
   }
   const unread = MODCART_LOAD_FAIL[mc.loadFail];
   if (unread) return err(res, 503, unread.raw, unread.hint);
@@ -1959,9 +2025,11 @@ async function modcartHandler(state, req, res, p, m, u) {
     const cart = bucket(key);
     // 草稿车记下挑的时候的核心和版本（同后端 draftOrigin）：核心归一成小写，认不出来的连同版本都不记
     const pickedCore = String(b.core || "").trim().toLowerCase(), known = key === "" && CORES.some(c => c.id === pickedCore);
-    for (const id of b.projectIds) {
-      if (!cart.some(x => x.projectId === id)) cart.push(modCartItem(id, known ? pickedCore : "", known ? String(b.mc || "").trim() : ""));
-    }
+    const adding = [...new Set(b.projectIds)].filter(id => !cart.some(x => x.projectId === id));
+    // 本地文件和 Modrinth 项目合起来算（同后端 AddFor）
+    const n = cart.length + modcartLocals(state, key).length;
+    if (n + adding.length > MODCART_MAX_ITEMS) return err(res, 400, modcartFullMsg(n), `待装清单已满（最多 ${MODCART_MAX_ITEMS} 项）。先安装这一批，装完清单会空出来`);
+    for (const id of adding) cart.push(modCartItem(id, known ? pickedCore : "", known ? String(b.mc || "").trim() : ""));
     return ok(res, modcartView(state, key, b.core));
   }
   // 记下草稿车是给哪台新服务器挑的（同 modcart.draft.target，仅人工）：草稿车空着时不记
@@ -2001,7 +2069,7 @@ async function modcartHandler(state, req, res, p, m, u) {
       const clash = locals.find(x => x.fileName.toLowerCase() === low);
       if (clash) return err(res, 409, `清单里已经有一个叫「${clash.fileName}」的文件，内容和这个不一样。想换成这一份，先把清单里那个移除，再添加一次`);
       const n = bucket(inst).length + locals.length;
-      if (n >= MODCART_MAX_ITEMS) return err(res, 400, `待装清单最多放 ${MODCART_MAX_ITEMS} 项，现在已经有 ${n} 项`);
+      if (n >= MODCART_MAX_ITEMS) return err(res, 400, modcartFullMsg(n), `待装清单已满（最多 ${MODCART_MAX_ITEMS} 项）。先安装这一批，装完清单会空出来`);
       const core = modcartCore(state, inst, fields.core);
       const loader = low.includes("unknown") ? "unknown" : low.includes("neoforge") ? "neoforge" : low.includes("forge") ? "forge" : low.includes("fabric") ? "fabric"
         : low.includes("plugin") ? "plugin" : PLUGIN_CORES.has(core) ? "plugin" : ["fabric", "forge", "neoforge"].includes(core) ? core : "fabric";
@@ -3818,6 +3886,7 @@ function handler(state, ui, portOf) {
       if (b.stage4) stage4MockState(state, b.stage4);
       if (b.stage5) stage5MockState(state, b.stage5);
       if (b.stage6) stage6MockState(state, b.stage6);
+      if (b.startflow) startflowMockState(state, b.startflow); // #47、#48
       if (b.status) for (const [n, st] of Object.entries(b.status)) { const i = state.instances.find(x => x.name === n); if (i) { i.status = st; i.uptimeSec = st === "stopped" ? 0 : st === "starting" ? 9 : Math.max(i.uptimeSec, 7980); i.onlineCount = st === "running" ? (i.onlineCount || 3) : 0; delete i.startStep; if (st === "running" || st === "starting") i.lastStartedAt = new Date().toISOString(); } }
       return ok(res, state);
     }
@@ -3899,6 +3968,7 @@ function handler(state, ui, portOf) {
       // 比如 /api/ai/ 整段交给 aiHandler，排在它后面就走不到），认得的请求处理完回 true，不认得的回 false 往下走。
       // 只认自己新加的路径；要改已有接口的行为（比如 /api/app 加全局 frps、隧道认「用设置里的」），去改下面那个处理，
       // 改动集中、尽量小；已有接口先查的那几道（tunnels.json 读不出来之类）新接口要的话自己调（并行约定第四节）
+      if (await startflowHandler(state, req, res, p, m, seg)) return; // #47 随 MineDeck 启动、#48 开启远程语音（文件末尾那一段）
       if (await stage3Handler(state, req, res, p, m, seg, u)) return;
       if (await stage4Handler(state, req, res, p, m, seg, u)) return;
       if (await stage5Handler(state, req, res, p, m, seg, u)) return;
@@ -4669,7 +4739,7 @@ function handler(state, ui, portOf) {
         // 每条任务填 at（每天几点）或 every（每隔多少分钟，命令最短 5、备份 30、重启 60，最长 720）；group 是文件夹名（2026-11-27）
         if (sub === "policies") {
           const pol = i.policies || (i.policies = { crashRestart: true, schedules: [{ type: "restart", at: "04:00", args: "" }, { type: "command", at: "20:00", args: "say 今晚 8 点打龙集合！" }] });
-          if (m === "GET") return ok(res, { crashRestart: pol.crashRestart, schedules: pol.schedules.map(s => ({ ...s })) });
+          if (m === "GET") return ok(res, { crashRestart: pol.crashRestart, ...(i.autoStart ? { autoStart: true } : {}), schedules: pol.schedules.map(s => ({ ...s })) });
           if (m === "PUT") {
             const b = await readBody(req);
             const hm = s => { const x = String(s || "").trim().match(/^(\d{1,2}):(\d{1,2})$/); return x && +x[1] < 24 && +x[2] < 60 ? String(+x[1]).padStart(2, "0") + ":" + String(+x[2]).padStart(2, "0") : ""; };
@@ -4710,6 +4780,7 @@ function handler(state, ui, portOf) {
             next = next.concat((b.addSchedules || []).map(norm));
             pol.schedules = next;
             if (typeof b.crashRestart === "boolean") pol.crashRestart = b.crashRestart;
+            if (typeof b.autoStart === "boolean") { if (b.autoStart) i.autoStart = true; else delete i.autoStart; } // #47，端口检查在 startflowHandler
             return ok(res, "ok");
           }
         }
@@ -6255,6 +6326,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     // 未含备份时将请求交回原 handler（但 req body 已读，直接更新）
     const pol = i.policies || (i.policies = { crashRestart: true, schedules: [] });
     if (typeof b.crashRestart === "boolean") pol.crashRestart = b.crashRestart;
+    if (typeof b.autoStart === "boolean") { if (b.autoStart) i.autoStart = true; else delete i.autoStart; } // #47
     if (Array.isArray(b.schedules)) pol.schedules = b.schedules.slice();
     for (const r of b.removeSchedules || []) {
       const k = pol.schedules.findIndex(s => s.type === r.type && (s.at || "") === (r.at || "") && (+s.every || 0) === (+r.every || 0) && (s.args || "") === (r.args || "") && (s.group || "") === (r.group || ""));
@@ -7151,6 +7223,237 @@ async function stage6Handler(state, req, res, p, m, seg, u) {
   return false;
 }
 // ==================== 阶段 6 结束 ====================
+
+// ==================== #47 随 MineDeck 启动、#48 开启远程语音（2026-12-09 作者定；同 docs/设计与参考/API.md 的两节）====================
+// #47：服务器策略多一项 autoStart（存在这台服务器的 autoStart 上，服务器列表跟着带，同 instance.list 只在开着时有）；
+//   打开时另一台也开着、朋友连的端口又相同的，整次 400（同 inst.PatchPolicies），其余照原来的 policies 处理（请求体已缓存，往下走）。
+// #48：GET /api/instances/{name}/voice（instance.voice.get）、POST .../voice/setup（instance.voice.setup，后台任务 kind voice）、
+//   PUT .../voice/ask（instance.voice.ask.set）。SVC 装没装、配置、voice_host 用音乐共享那一份（musicInst），隧道、账户、全局 frps 用现成的。
+//   任务按时间往前走（每步 stepMs，默认 300 毫秒）：做完一步才改那一步的东西（装上 SVC、建语音隧道、写 voice_host、装桥接模组）。
+// /__mock/state 的 startflow：{ reset, ask: { 名称: "no" | "yes" | "" }, fail: "svc" | "tunnel" | "host" | "bridge" | ""（只失败一次，再开就好）,
+//   failStay（一直失败）, stepMs }
+const SF_LOADER = { neoforge: "neoforge", forge: "forge", mohist: "forge", fabric: "fabric", paper: "paper", leaves: "paper", purpur: "purpur", folia: "folia" };
+const SF_LOCAL = "开启远程语音仅支持在运行 MineDeck 的电脑上操作";
+const SF_FAIL = {
+  svc: "下载 Simple Voice Chat 失败：多次尝试后仍下载失败（api.modrinth.com: 读取超时）（检查网络或代理后再试）",
+  tunnel: "隧道数量已达账户上限",
+  host: "写 voice_host 失败：备份原配置 voicechat-server.properties.bak 失败：拒绝访问。",
+  bridge: "安装 minedeck-voicebridge-0.2.0.jar 失败（可能正被占用，停服后再试）：拒绝访问。",
+};
+function newStartflowState() { return { ask: {}, fail: "", failStay: false, stepMs: 300, seq: 0, tasks: {} }; }
+function sfState(state) { return state.startflow || (state.startflow = newStartflowState()); }
+function startflowMockState(state, b) {
+  if (b.reset) state.startflow = newStartflowState();
+  const s = sfState(state);
+  if (b.ask) for (const [n, v] of Object.entries(b.ask)) { if (v) s.ask[n] = v; else delete s.ask[n]; }
+  for (const k of ["fail", "failStay", "stepMs"]) if (k in b) s[k] = b[k];
+}
+const sfPort = i => +(i.connectPort ?? i.port) || 0;
+// 同 musicshare.SVCCapable
+function sfCapable(i) {
+  if (SF_LOADER[i.core]) return [true, ""];
+  if (i.kind === "proxy") return [false, "代理端暂不支持一键开启远程语音，请在后端服务器上开启"];
+  if (i.core === "vanilla") return [false, "原版服务器装不了模组和插件，用不了 Simple Voice Chat"];
+  return [false, "这种核心暂不支持一键安装 Simple Voice Chat"];
+}
+const sfPlugin = i => ["paper", "leaves", "purpur", "folia"].includes(i.core);
+// 绑定的游戏隧道（运行中的优先）和语音隧道（同 catalog.voiceTunnelsOf）
+function sfTunnels(state, name) {
+  let game = null, voice = null;
+  for (const t of state.tunnels) {
+    if (t.boundInstance !== name) continue;
+    if (t.purpose === "voice") { if (!voice) voice = t; continue; }
+    if (!game || (t.running && !game.running)) game = t;
+  }
+  return { game, voice };
+}
+const sfFrpsAddr = state => String(stage3PublicCfg(state, publicCfg(state)).frpsAddr || "").trim();
+// 同 catalog.voiceBlock：[原因, 状态码]
+function sfBlock(state, i, local, game, voice) {
+  const [cap, why] = sfCapable(i);
+  if (!cap && !musicInst(state.music, i.name).svc) return [why, 400]; // 一键装不了、自己装好了 SVC 的照样能开
+  if (!local) return [SF_LOCAL, 403];
+  if (LOAD_FAIL[state.tunnelsLoadFail]) return [LOAD_FAIL[state.tunnelsLoadFail].hint || "隧道配置没读出来，请先到「联机」页处理", 503];
+  if (voice) return ["", 0];
+  if (!game) return ["先为这台服务器开启游戏隧道，再开启远程语音", 400];
+  const prov = game.provider === "sakura" ? "natfrp" : game.provider;
+  if (prov === "openfrp" || prov === "natfrp") {
+    if (!state.accounts || state.accounts[prov].state !== "connected") return [`请先在「设置 → 内网穿透」连接 ${ACCT_NAME[prov]} 账户`, 409];
+    if (!(+game.nodeId > 0)) return ["游戏隧道没有记下所在的节点，请在「联机」页手动新建语音隧道", 400];
+    return ["", 0];
+  }
+  if (prov === "custom") {
+    if (game.serverAddr || +game.serverPort) return ["游戏隧道用的是单独填写的 frps 服务端，请在「联机」页手动添加 UDP 语音隧道", 400];
+    if (!sfFrpsAddr(state)) return ["请先在「设置 → 内网穿透」填写自建 frps 服务端", 409];
+    return ["", 0];
+  }
+  return ["这种穿透方式暂不支持一键开启远程语音", 400];
+}
+// 同 instance.voice.get
+function sfVoiceView(state, i) {
+  const mi = musicInst(state.music, i.name), s4 = state.stage4 || {};
+  const [capable, why] = sfCapable(i);
+  const plugin = sfPlugin(i), place = plugin ? "plugins" : "mods";
+  const path = plugin ? "plugins/voicechat/voicechat-server.properties" : "config/voicechat/voicechat-server.properties";
+  let found = !!mi.voiceFound, port = mi.voicePort || 24454;
+  if (s4.musicVoicePort && i.name in s4.musicVoicePort) { found = true; port = s4.musicVoicePort[i.name]; }
+  const ms = musicStatus(state, i);
+  const { game, voice } = LOAD_FAIL[state.tunnelsLoadFail] ? { game: null, voice: null } : sfTunnels(state, i.name);
+  const local = state.local !== false;
+  const v = {
+    capable, ...(why ? { why } : {}), ...(SF_LOADER[i.core] ? { loader: SF_LOADER[i.core] } : {}), mc: i.mc,
+    svc: mi.svc ? { installed: true, file: plugin ? `voicechat-bukkit-${mi.svcVersion}.jar` : `voicechat-${SF_LOADER[i.core] || "forge"}-${mi.svcVersion}.jar`,
+      version: mi.svcVersion, loader: plugin ? "bukkit" : (SF_LOADER[i.core] === "neoforge" ? "neoforge" : SF_LOADER[i.core] || "forge"), place } : { installed: false, place },
+    config: { found, port, voiceHost: mi.voiceHost || "", path },
+    port: found ? (port === -1 ? sfPort(i) : port) : 24454, portFrom: found ? "config" : "default",
+    ask: sfState(state).ask[i.name] || "",
+    music: MUSIC_CORES.includes(i.core), bridge: !!mi.bridge,
+    remote: ms.remote, local,
+  };
+  if (game) {
+    const prov = game.provider === "sakura" ? "natfrp" : game.provider;
+    v.game = { id: game.id, name: game.name, provider: prov, ...(+game.nodeId ? { nodeId: +game.nodeId } : {}), ...(game.nodeName ? { nodeName: game.nodeName } : {}),
+      autoStart: !!game.autoStart, running: !!game.running };
+    if (prov === "custom") Object.assign(v.game, { remotePort: +game.remotePort || 0, globalFrps: !game.serverAddr && !+game.serverPort });
+  }
+  const [block] = sfBlock(state, i, local, game, voice);
+  if (block) v.block = block;
+  v.askNow = capable && !block && !!game && !voice && !v.ask;
+  return v;
+}
+// 让各个开启远程语音的任务按时间往前走；做完一步才改那一步的东西（同后端：做过的不撤回）
+function sfAdvance(state) {
+  const s = sfState(state);
+  for (const [id, x] of Object.entries(s.tasks)) {
+    const t = state.taskList.find(e => e.id === id);
+    if (!t || t.ended) continue;
+    const i = state.instances.find(e => e.name === x.inst);
+    const idx = Math.floor((Date.now() - x.t0) / x.stepMs) + (x.svcSkip ? 1 : 0); // 已装着 SVC：那一步同真后端一下就过
+    for (let k = 0; k < x.keys.length; k++) {
+      const key = x.keys[k], step = t.steps[k];
+      if (k < idx && step.status !== "done" && step.status !== "error") {
+        if (x.failKey === key) {
+          step.status = "error"; t.ended = true; t.error = SF_FAIL[key]; t.log.push("❌ " + SF_FAIL[key]);
+          if (!s.failStay) s.fail = "";
+          break;
+        }
+        step.status = "done";
+        if (i) sfApply(state, i, key, x, t);
+      } else if (k === idx && step.status === "pending") step.status = "running";
+    }
+    if (!t.ended && idx >= x.keys.length) {
+      t.ended = true;
+      s.ask[x.inst] = "yes";
+      t.result = i && i.status !== "stopped" ? "远程语音已开启：服务器正在运行，重启后生效" : "远程语音已开启";
+    }
+  }
+}
+function sfApply(state, i, key, x, t) {
+  const mi = musicInst(state.music, i.name);
+  if (key === "svc") {
+    if (mi.svc) { t.log.push("已经装着 Simple Voice Chat，跳过"); return; }
+    mi.svc = true; mi.svcVersion = sfPlugin(i) ? "2.6.27" : `${i.mc}-2.6.27`;
+    t.log.push(`已从 Modrinth 安装 Simple Voice Chat ${mi.svcVersion}（${sfPlugin(i) ? "plugins" : "mods"}）`);
+    return;
+  }
+  if (key === "tunnel") {
+    const { game, voice } = sfTunnels(state, i.name);
+    if (voice) { t.log.push(`已经有语音隧道「${voice.name}」，不再新建`); return; }
+    if (!game) return;
+    const s4 = state.stage4 || {};
+    let port = 24454;
+    if (s4.musicVoicePort && i.name in s4.musicVoicePort) port = s4.musicVoicePort[i.name] === -1 ? sfPort(i) : s4.musicVoicePort[i.name];
+    else if (mi.voiceFound) port = mi.voicePort === -1 ? sfPort(i) : mi.voicePort;
+    else { mi.voiceFound = true; mi.voicePort = port; t.log.push(`语音端口选了 ${port}（UDP），已预先写进 Simple Voice Chat 的配置`); }
+    x.localPort = port;
+    const prov = game.provider === "sakura" ? "natfrp" : game.provider;
+    const running = !game.autoStart || i.status !== "stopped";
+    const id = "t-voice-" + (++sfState(state).seq);
+    if (prov === "custom") {
+      const addr = `${sfFrpsAddr(state)}:${game.remotePort}`;
+      state.tunnels.push({ id, name: `${game.name}-voice`.slice(0, 30), provider: "custom", running, online: running, boundInstance: i.name, autoStart: !!game.autoStart,
+        publicAddr: addr, purpose: "voice", proto: "udp", remotePort: +game.remotePort, localPort: port, lastError: "", hasCredential: false });
+      t.log.push(`已新建自建 frps 语音隧道「${game.name}-voice」（UDP，公网端口 ${game.remotePort}）`);
+    } else {
+      const nm = `mc_voice_${port}_${Math.random().toString(36).slice(2, 6)}`;
+      state.tunnels.push({ id, name: nm, provider: prov, proxyId: String(800000 + sfState(state).seq), running, online: running, boundInstance: i.name,
+        autoStart: !!game.autoStart, publicAddr: prov === "openfrp" ? "cn-zj-bgp-1.openfrp.top:34570" : "frp-voice.natfrp.cloud:34571", purpose: "voice",
+        platformName: nm, nodeId: +game.nodeId, nodeName: game.nodeName || "", lastError: "", hasCredential: true, localPort: port });
+      t.log.push(`已在 ${ACCT_NAME[prov]} 的「${game.nodeName || "#" + game.nodeId}」节点上新建语音隧道「${nm}」`);
+    }
+    return;
+  }
+  if (key === "host") {
+    const { voice } = sfTunnels(state, i.name);
+    if (voice && voice.publicAddr && (!mi.voiceHost)) mi.voiceHost = voice.publicAddr;
+    t.log.push(mi.voiceHost ? `已写入 voice_host=${mi.voiceHost}` : "语音隧道还没拿到公网地址：它第一次连上时 MineDeck 会写进 voice_host");
+    return;
+  }
+  if (key === "bridge") {
+    if (!mi.bridge) { mi.bridge = "main"; t.log.push("已安装音乐共享组件 minedeck-voicebridge-0.2.0.jar"); } else t.log.push("已经装着音乐共享组件，跳过");
+  }
+}
+async function startflowHandler(state, req, res, p, m, seg) {
+  sfAdvance(state);
+  // #47：全局「开机自动启动 MineDeck」仅本机（同 app.config.set：局域网带着 autoStart 整次 403，别的键也不改）
+  if (p === "/api/config" && m === "PUT" && state.local === false) {
+    const b = await readBody(req);
+    if ("autoStart" in b) return err(res, 403, "开机自动启动仅支持在本机修改"), true;
+    return false;
+  }
+  if (seg[2] === "tasks" && seg[3] && seg[3].startsWith("task-voice-") && m === "GET") {
+    const t = state.taskList.find(x => x.id === seg[3]);
+    if (!t) return err(res, 404, "任务不存在"), true;
+    return ok(res, { ...t, steps: t.steps.map(x => ({ ...x })), log: t.log.slice(), canCancel: false, canRetry: false }), true;
+  }
+  if (seg[2] !== "instances" || !seg[3]) return false;
+  const name = seg[3], sub = seg[4] || "";
+  const i = state.instances.find(x => x.name === name);
+  if (!i) return false;
+  const local = state.local !== false;
+  // #47：autoStart 打开时的端口检查（其余照原来的 policies 处理：请求体已缓存，返回 false 往下走）
+  if (sub === "policies" && m === "PUT" && !seg[5]) {
+    const b = await readBody(req);
+    if (b.autoStart === true && !i.autoStart) {
+      const port = sfPort(i);
+      const other = port > 0 && state.instances.find(o => o !== i && o.autoStart && sfPort(o) === port);
+      if (other) return err(res, 400, `「${other.name}」也随 MineDeck 启动，且端口同为 ${port}，两台无法同时运行`), true;
+    }
+    return false;
+  }
+  if (sub !== "voice") return false;
+  if (!seg[5] && m === "GET") return ok(res, sfVoiceView(state, i)), true;
+  if (seg[5] === "ask" && m === "PUT") {
+    const b = await readBody(req);
+    const v = b.ask ?? "";
+    if (v !== "" && v !== "no") return err(res, 400, "参数 ask 只能是 、no 之一"), true;
+    if (v) sfState(state).ask[name] = v; else delete sfState(state).ask[name];
+    return ok(res, "ok"), true;
+  }
+  if (seg[5] === "setup" && m === "POST") {
+    if (!local) return err(res, 403, SF_LOCAL), true;
+    const b = await readBody(req);
+    const v = sfVoiceView(state, i);
+    if (b.bridge && !v.music) return err(res, 400, "这台服务器用不了音乐共享组件"), true;
+    if (LOAD_FAIL[state.tunnelsLoadFail]) return err(res, 503, LOAD_FAIL[state.tunnelsLoadFail].raw, LOAD_FAIL[state.tunnelsLoadFail].hint), true;
+    const { game, voice } = sfTunnels(state, name);
+    const [why, code] = sfBlock(state, i, true, game, voice);
+    if (why) return err(res, code, why), true;
+    const s = sfState(state);
+    if (Object.values(s.tasks).some(x => x.inst === name && !(state.taskList.find(e => e.id === x.id) || {}).ended)) {
+      return err(res, 409, "这台服务器正在迁移隧道或开启远程语音，请等它做完"), true;
+    }
+    const keys = ["svc", "tunnel", "host", ...(b.bridge ? ["bridge"] : [])];
+    const NAMES = { svc: "安装 Simple Voice Chat", tunnel: "新建语音隧道", host: "写入语音地址", bridge: "安装音乐共享组件" };
+    const id = `task-voice-${++s.seq}`;
+    s.tasks[id] = { id, inst: name, keys, t0: Date.now(), stepMs: Math.max(20, +s.stepMs || 300), failKey: s.fail || "", svcSkip: !!musicInst(state.music, name).svc };
+    state.taskList.push({ id, title: `为「${name}」开启远程语音`, kind: "voice", inst: name, steps: keys.map(k => ({ name: NAMES[k], status: "pending" })),
+      log: [], label: "", warnings: [], ended: false, error: "", result: "" });
+    return ok(res, { taskId: id }), true;
+  }
+  return false;
+}
+// ==================== #47、#48 结束 ====================
 
 module.exports = { start, newState, UI_DEFAULT, MOD_CATALOG, PLUGIN_CATALOG };
 

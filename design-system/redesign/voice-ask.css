@@ -1,0 +1,37 @@
+/* 「开启远程语音」（voice-ask.js）：对话框沿用共用确认框（kit.css 的 .kit-md），这里只管栏里的几步、报错那一条和开关；联机页语音卡里就地跑的几步用同一套行。 */
+.va-md h3 { flex-wrap: wrap; display: flex; align-items: center; }
+.va-nw { white-space: nowrap; }
+/* 几步：一行 36 高、圆角 10（栏里的块，规范第三节），左边状态、中间这一步、右边这一步用的是什么（淡字），说明进悬停 */
+.va-steps { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; }
+.va-row { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 8px; border-radius: 10px; min-width: 0; }
+.va-st { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--faint); }
+.va-st .ico { width: 15px; height: 15px; }
+.va-ring { display: block; width: 9px; height: 9px; border-radius: 50%; corner-shape: round; box-sizing: border-box; border: 1.5px solid color-mix(in srgb, var(--text) 28%, transparent); }
+.va-row.is-run .va-st { color: var(--accent-text); }
+.va-row.is-ok .va-st { color: var(--success-text); }
+.va-row.is-bad .va-st { color: var(--danger-text); }
+.va-nm { font-size: 13px; font-weight: 500; white-space: nowrap; flex: none; }
+.va-row.is-skip .va-nm, .va-row.is-wait .va-nm { color: var(--muted); }
+.va-row.is-run .va-nm, .va-row.is-ok .va-nm, .va-row.is-bad .va-nm { color: var(--text); }
+.va-v { margin-left: auto; min-width: 0; font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.va-v.mono { font-family: var(--mono); }
+.va-spin { animation: va-spin .8s linear infinite; }
+@keyframes va-spin { to { transform: rotate(360deg); } }
+/* 失败：栏里一条危险色浅底的块（圆角 10，同共用件页弹窗里的 .merr），一句结论，右边一颗复制（28 见方、圆角 4） */
+.va-err { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 6px 6px 12px; border-radius: 10px; box-sizing: border-box;
+  background: var(--danger-subtle); color: var(--danger-text); font-size: 12.5px; line-height: 19px; }
+.va-err > .ico { width: 15px; height: 15px; flex: none; }
+.va-err > span { flex: 1; min-width: 0; }
+.va-cp { flex: none; width: 28px; height: 28px; border-radius: 4px; border: 0; padding: 0; display: grid; place-items: center; background: none; color: inherit; cursor: pointer; }
+.va-cp:hover { background: color-mix(in srgb, var(--danger-text) 12%, transparent); }
+.va-cp .ico { width: 15px; height: 15px; }
+/* 开关（36 × 20，在字的左边，只认开关本身：kit.js 第 8 条认 .va-sw） */
+.va-tg { display: inline-flex; align-items: center; gap: 10px; width: fit-content; border: 0; padding: 0; background: none; font: inherit; font-size: 13px; color: var(--text); }
+.va-sw { position: relative; width: 36px; height: 20px; border-radius: 10px; flex: none; background: color-mix(in srgb, var(--text) 18%, transparent); transition: background .2s; }
+.va-sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 8px; background: var(--text); transition: transform .26s cubic-bezier(.3, .7, .2, 1); }
+.va-tg.on .va-sw { background: var(--accent-solid); }
+.va-tg.on .va-sw::after { transform: translateX(16px); background: var(--on-accent); }
+.va-tg[aria-disabled="true"] { opacity: .45; }
+/* 进行中那两颗：没东西可做，照旧灰着、点了没反应（MASTER 第 6 节：灰着的主键是中性灰，不是淡了的强调色） */
+.va-md .kit-b.busy, .va-md .kit-b.busy:hover { background: var(--control); color: var(--muted); border-color: var(--border); font-weight: 500; cursor: default; }
+.kit-b .ico { width: 15px; height: 15px; margin-right: 6px; }

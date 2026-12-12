@@ -65,6 +65,9 @@ window.EXTRA_ICONS = {
 <script src="kit.js"></script>
 <script src="pixel16.js"></script>
 <link rel="stylesheet" href="kit.css">
+<!-- 12-09（#48）：点「启动」时问一次「开启远程语音」的对话框，和联机页语音卡里就地跑的那几步，共用这一份 -->
+<script src="voice-ask.js"></script>
+<link rel="stylesheet" href="voice-ask.css">
 <!-- 控制台写在这个文件里；别的标签各一份（11-27 起）：往 window.DETAIL_TABS 里登记 { html(ctx), mount(ctx) }，见下面 content() -->
 <script src="detail-players.js"></script>
 <link rel="stylesheet" href="detail-players.css">
@@ -718,7 +721,7 @@ function consoleLog() {
 // 四条报错的字原是 internal/diag/rules.go 的原话，11-28 照 Gemini 清单的方向改成书面口吻（Gemini 只给了方向，句子主会话补的），程序跟着草图改
 const F_MISSING = { title: "缺少前置模组", summary: "缺少前置模组或版本不匹配：geckolib、create",
   details: ["mowziesmobs 需要 geckolib（版本 [4.2,)），但未安装", "createaddition 需要 create（版本 [0.5.1.f,0.5.2)），当前为 0.5.0.i，版本不匹配"],
-  fixes: ["按模组 ID 在 Modrinth 搜索该前置（选择与服务器相同的加载器和 Minecraft 版本），放入 mods 文件夹", "若版本不匹配，请更换为符合版本范围的版本", "玩家的客户端也需安装相同的前置"],
+  fixes: ["在这台服务器的「模组」标签切到「添加」，按模组 ID 搜索该前置，加入待装清单后安装；搜不到时那里会说明原因", "若版本不匹配，请更换为符合版本范围的版本", "玩家的客户端也需安装相同的前置"],
   evidence: [FORGE_MISSING[5].trim(), FORGE_MISSING[6].trim()] };
 const F_MISMATCH = { title: "玩家无法加入（模组不一致）", warn: true, summary: "TesterA 连接时因客户端与服务端的模组不一致被断开", details: ["客户端与服务端安装的模组不一致"],
   fixes: ["请玩家将整合包（或模组）更新至与服务端一致，加载器也需相同（NeoForge / Forge）", "若服务端近期新增了模组，请将新模组一并发送给玩家安装"], evidence: [MISMATCH] };
@@ -987,6 +990,7 @@ async function goTab(id) {
   swapContent();
 }
 document.addEventListener("click", e => {
+  if (e.target.closest("#dh .btn.go")) { startClick(); return; }
   const t = e.target.closest("[data-t]"), s = e.target.closest("[data-s]"), g = e.target.closest("[data-go]");
   if (t || g) { goTab((t || g).dataset.t || g.dataset.go); return; }
   if (s) {
@@ -1015,6 +1019,18 @@ document.addEventListener("click", e => {
   if (rc) { if (rc.getAttribute("aria-disabled") === "true") return; closeMenu(); askReinstall(); return; }
   if (!e.target.closest(".dm")) closeMenu();
 });
+// 点「启动」（12-09，#48）：这台绑了游戏隧道、装得了 Simple Voice Chat、还没有语音隧道、没回答过时，先问一次「开启远程语音」（voice-ask.js，条件见那里）。
+// 草图四台里只有 Paper 那台绑了游戏隧道（OpenFrp #2 香港-2，同 detail-net.js），默认装了 Simple Voice Chat；地址参数同联机页：&svc=0 没装，&vsk=fail 新建隧道失败；
+// &voiceask=no 是回答过「不需要」（不再问，直接开服）。开服在草图里是换成「启动中」那一帧（地址带上 st=starting）；不问的几台点了照旧没反应（草图原来就不模拟开服）
+async function startClick() {
+  const ask = kind === "paper" && QS.get("voiceask") !== "no" && QS.get("from") !== "lan";
+  if (!ask) return;
+  const svc = QS.get("svc") !== "0", k = await VOICE_ASK.open({ name: S.name, loader: `${S.label} ${S.mc}`, plugin: true, svcVer: svc ? "2.6.25" : "",
+    plat: "openfrp", where: "OpenFrp · #2 香港-2", music: false, fail: QS.get("vsk") === "fail" ? "tunnel" : "" });
+  if (k === "cancel") return;
+  const q = new URLSearchParams(location.search); q.set("st", "starting"); if (k === "no") q.set("voiceask", "no");
+  GUARD.go("?" + q);
+}
 // 重新安装核心（12-05，B5-34）：灰着的原因，没有就是能装。开着的先说停服（同导出、删除）；核心是「其他」、没记下构建号的按原样装不回来
 function reinstallWhy() {
   if (st !== "stopped") return "需先停止服务器";
