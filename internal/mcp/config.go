@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"strings"
 
 	"minedeck/internal/ops"
@@ -28,6 +30,10 @@ type Config struct {
 
 // Config 见 Config 类型。MCP 接口要先打开（打开时才有令牌）。
 func (s *Service) Config() (*Config, error) {
+	return s.config(runtime.GOOS)
+}
+
+func (s *Service) config(goos string) (*Config, error) {
 	if !s.Enabled() {
 		return nil, ops.Errorf(400, "先打开 MCP 接口")
 	}
@@ -51,10 +57,20 @@ func (s *Service) Config() (*Config, error) {
 		Headers map[string]string `json:"headers"`
 	}
 	wrap := func(key string, v any) string { return pretty(map[string]any{key: map[string]any{"minedeck": v}}) }
+	args := []string{"-mcp"}
+	argText, exeName := "-mcp", "MineDeck.exe"
 	if s.exe != "" {
+		// 从 <数据目录>/data/mcp 还原数据目录。客户端启动桥时未必继承 MineDeck 的环境变量。
+		// Windows 入口不接受 -datadir，即便 go run 时数据和程序不在同一目录也不能传。
+		base := filepath.Dir(filepath.Dir(s.dir))
+		if goos != "windows" && s.dir == DataDir(base) && base != filepath.Dir(s.exe) {
+			args = append(args, "-datadir", base)
+			argText = fmt.Sprintf("-mcp -datadir %q", base)
+			exeName = filepath.Base(s.exe)
+		}
 		c.Snippets = append(c.Snippets, Snippet{ID: "claude", Name: "Claude Desktop", Transport: "stdio",
 			Where: "Claude Desktop：「设置 → 开发者 → 编辑配置」打开 claude_desktop_config.json，把 minedeck 这一项合并进 mcpServers，保存后完全退出 Claude Desktop 再打开。stdio 方式不用填令牌，MineDeck 换了端口也不受影响。",
-			Text:  wrap("mcpServers", stdioEntry{Command: s.exe, Args: []string{"-mcp"}})})
+			Text:  wrap("mcpServers", stdioEntry{Command: s.exe, Args: args})})
 	}
 	c.Snippets = append(c.Snippets,
 		Snippet{ID: "cherry", Name: "Cherry Studio", Transport: "http",
@@ -72,8 +88,8 @@ func (s *Service) Config() (*Config, error) {
 	)
 	if s.exe != "" {
 		c.Snippets = append(c.Snippets, Snippet{ID: "stdio", Name: "其他（stdio）", Transport: "stdio",
-			Where: "其他支持 stdio 的客户端：命令填 MineDeck.exe 的完整路径，参数填 -mcp。",
-			Text:  fmt.Sprintf("命令：%s\n参数：-mcp", s.exe)})
+			Where: fmt.Sprintf("其他支持 stdio 的客户端：命令填 %s 的完整路径，参数填 %s。", exeName, argText),
+			Text:  fmt.Sprintf("命令：%s\n参数：%s", s.exe, argText)})
 	}
 	return c, nil
 }

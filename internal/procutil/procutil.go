@@ -3,7 +3,10 @@
 package procutil
 
 import (
+	"cmp"
 	"os"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -147,4 +150,37 @@ func CleanEnv() []string {
 		}
 	}
 	return out
+}
+
+// JavaEnv 给服务器、核心安装器和开服验证用。Linux 上 Java 按区域设置转换文件名，
+// 仅设 -Dfile.encoding=UTF-8 仍可能无法读写中文路径。
+func JavaEnv() []string {
+	return javaEnvForOS(runtime.GOOS, CleanEnv())
+}
+
+func javaEnvForOS(goos string, env []string) []string {
+	out := slices.Clone(env)
+	if goos != "linux" {
+		return out
+	}
+	var all, ctype, lang string
+	for _, kv := range env {
+		key, value, _ := strings.Cut(kv, "=")
+		switch key {
+		case "LC_ALL":
+			all = value
+		case "LC_CTYPE":
+			ctype = value
+		case "LANG":
+			lang = value
+		}
+	}
+	// 区域名可以带修饰符（如 zh_CN.UTF-8@...），只看生效的字符集。
+	locale, _, _ := strings.Cut(cmp.Or(all, ctype, lang), "@")
+	charset := locale[strings.LastIndexByte(locale, '.')+1:]
+	if strings.EqualFold(charset, "UTF-8") || strings.EqualFold(charset, "UTF8") {
+		return out
+	}
+	out = slices.DeleteFunc(out, func(kv string) bool { return strings.HasPrefix(kv, "LC_ALL=") })
+	return append(out, "LC_ALL=C.UTF-8")
 }

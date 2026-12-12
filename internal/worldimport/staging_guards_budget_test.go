@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -1026,6 +1027,17 @@ func blindTo(t *testing.T, suffix string) (restore func()) {
 	return restore
 }
 
+func TestFoldWorldRelByPlatform(t *testing.T) {
+	const rel = "worlds/Main/DIM-1"
+	want := "worlds/main/dim-1"
+	if runtime.GOOS == "linux" {
+		want = rel
+	}
+	if got := foldWorldRel(rel); got != want {
+		t.Errorf("%s 上 foldWorldRel(%q) = %q，期望 %q", runtime.GOOS, rel, got, want)
+	}
+}
+
 // 复制完以后搬哪些目录，从「要复制的文件清单」推出来，再逐个确认真的在：看不了、少了、多了都报错。
 func TestStagedDirsComeFromTheCopyList(t *testing.T) {
 	stage := t.TempDir()
@@ -1057,11 +1069,22 @@ func TestStagedDirsComeFromTheCopyList(t *testing.T) {
 	if _, err := stagedDirs(stage, "world", append(files, stagedFile{to: "worldx/a"})); err == nil || !strings.Contains(err.Error(), "不在任何一个世界文件夹下面") {
 		t.Errorf("落在世界目录外面的文件应当报错：%v", err)
 	}
-	// 世界名带子目录、大小写不同也认
+	// 世界名带子目录；不区分大小写的文件系统上大小写不同也认，区分大小写的卷上只认准确大小写
 	stage2 := t.TempDir()
-	write(t, stage2, map[string]string{"worlds/Main/level.dat": "L"})
-	if got, err := stagedDirs(stage2, "worlds/main", []stagedFile{{to: "worlds/main/level.dat"}}); err != nil || len(got) != 1 {
+	write(t, stage2, map[string]string{"worlds/main/level.dat": "L"})
+	if got, err := stagedDirs(stage2, "worlds/main", []stagedFile{{to: "worlds/main/level.dat"}}); err != nil || len(got) != 1 || got[0] != "worlds/main" {
 		t.Errorf("带子目录的世界名：%v %v", got, err)
+	}
+	stageCase := t.TempDir()
+	write(t, stageCase, map[string]string{"worlds/Main/level.dat": "L"})
+	if _, err := os.Lstat(filepath.Join(stageCase, "worlds", "main")); err == nil {
+		if got, err := stagedDirs(stageCase, "worlds/main", []stagedFile{{to: "worlds/main/level.dat"}}); err != nil || len(got) != 1 {
+			t.Errorf("带子目录的世界名：%v %v", got, err)
+		}
+	} else {
+		if _, err := stagedDirs(stageCase, "worlds/main", []stagedFile{{to: "worlds/main/level.dat"}}); err == nil || !strings.Contains(err.Error(), "少了「worlds/main」") {
+			t.Errorf("区分大小写卷上 worlds/Main 不应被认成 worlds/main：%v", err)
+		}
 	}
 }
 

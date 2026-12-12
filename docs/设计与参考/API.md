@@ -479,10 +479,11 @@ AI 助手用的读写能力，网页也能直接调。人调用时，写操作�
   - 参数不对、执行失败按工具的错误（`isError: true`）交回；没有这个工具回 -32602。
 - 外部 AI 的提案只能在本机确认或拒绝（`/api/ops/proposals/{id}/confirm|reject`，局域网会话 403，`GET /api/ops/proposals` 也不列给局域网）。操作记录里 `src` 是 `mcp`，`actor` 是客户端在 `clientInfo` 里报的名字（清理过、最长 40 个字，不知道就写「MCP 客户端」），确认后执行的那条带 `approvedBy`。
 
-**stdio 桥**：`MineDeck.exe -mcp`。MCP 客户端把它当子进程启动，标准输入输出一行一条 JSON-RPC 消息，转给同一目录下运行着的 MineDeck 的 `/mcp`。
+**stdio 桥**：MCP 客户端按 `/api/mcp/config` 给出的命令和参数启动子进程，标准输入输出一行一条 JSON-RPC 消息，转给使用同一数据目录的 MineDeck 的 `/mcp`。
 
-- 端口从 `<程序目录>/data/mcp/runtime.json` 读（`{v, pid, port, exe, version, started}`，打开着 MCP 时由运行着的 MineDeck 写，关掉或退出时删掉）。桥会核对里面的进程还在、是同一目录下的程序。
-- 令牌由桥自己从 `secrets.json` 用 DPAPI 解出来，所以 stdio 的配置里不用填令牌。
+- 数据在程序所在目录时，参数仍为 `["-mcp"]`（Windows 上即 `MineDeck.exe -mcp`）。Linux、macOS 上若用 `-datadir` 或 `MINEDECK_DATA_DIR` 指定了其他目录，生成的参数为 `["-mcp", "-datadir", "<数据目录的绝对路径>"]`。文字版也会列出这三个参数，含空格的路径作为一个参数传入。
+- 端口从 `<数据目录>/data/mcp/runtime.json` 读（`{v, pid, port, exe, version, started}`，打开着 MCP 时由运行着的 MineDeck 写，关掉或退出时删掉）。桥会核对进程还在，Windows 上还会核对程序所在目录。
+- 令牌由桥自己从 `<数据目录>/secrets.json` 读取（Windows 上用 DPAPI 解密），所以 stdio 的配置里不用填令牌。
 - 桥转发时带 `X-MineDeck-Bridge`（版本号）和 `X-MineDeck-Client`（客户端在 initialize 里报的名字，URL 编码）：前者让「连过的 AI 工具」显示 stdio，后者在 MineDeck 重启、认不出旧会话时用来记名字。都是自报的，只用来显示和记录。
 - MineDeck 没运行时回 -31000，令牌读不出来时回 -31002，MCP 没打开时转回 -31001。都带原来请求的 id，同时写到标准错误。
 

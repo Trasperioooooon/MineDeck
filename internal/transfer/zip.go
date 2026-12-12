@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -312,6 +314,29 @@ func extractPrefix(ctx context.Context, src, destDir string, opts extractOpts,
 		return res, fmt.Errorf("交接包里有 %d 个文件，超过了一次能导入的上限（%d 个）", len(ents), maxEntries)
 	}
 	cleanDest := filepath.Clean(destDir)
+	var preExisting map[string]bool
+	if opts.slim && runtime.GOOS == "linux" {
+		// Linux 文件系统区分大小写，瘦身模式解包前先记录已装好的核心与配置文件的小写折算路径，
+		// 避免包里大小写不同的同名文件（如 Fabric-Server-Launcher.properties）落在旁边。
+		preExisting = map[string]bool{}
+		_ = filepath.WalkDir(cleanDest, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || p == cleanDest {
+				return nil
+			}
+			if d.Type()&fs.ModeSymlink != 0 {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !d.IsDir() {
+				if rel, rerr := filepath.Rel(cleanDest, p); rerr == nil {
+					preExisting[winname.Fold(filepath.ToSlash(rel))] = true
+				}
+			}
+			return nil
+		})
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -358,7 +383,7 @@ func extractPrefix(ctx context.Context, src, destDir string, opts extractOpts,
 			return res, fmt.Errorf("交接包里有越界路径: %s", e.f.Name)
 		}
 		if opts.slim {
-			if _, err := os.Lstat(target); err == nil {
+			if _, err := os.Lstat(target); err == nil || preExisting[winname.Fold(filepath.ToSlash(e.name))] {
 				res.kept = append(res.kept, filepath.ToSlash(e.name))
 				done += e.size
 				progress(done, total)
