@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"minedeck/internal/dl"
+	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
 )
@@ -810,6 +811,71 @@ func TestReinstallAdoptedPaper(t *testing.T) {
 	}
 	if s := i.SettingsSnapshot(); s.LaunchTarget != "jar:paper-1.20.1-196.jar" {
 		t.Errorf("启动方式不该变：%q", s.LaunchTarget)
+	}
+}
+
+// 代理端重装：流水线准备的 Java 比服务器现在用的高就一起换上（以前给 Velocity 4 配了 21），用户自己选的更高的不动；
+// 便携的那套装不完整时不换、重装照样算成。别的核心重装不改 Java。
+func TestReinstallRaisesProxyJava(t *testing.T) {
+	adoptEnv(t) // 便携 Java 放在临时的 runtimes 里
+	portable := java.Exe(25)
+	for _, c := range []struct {
+		name      string
+		core      mcsrc.Core
+		have      int
+		installed bool
+		want      int
+		log       string
+	}{
+		{"配低了", mcsrc.CoreVelocity, 21, true, 25, "已从 Java 21 换成它"},
+		{"自己选了更高的", mcsrc.CoreVelocity, 26, true, 26, ""},
+		{"便携的已经卸了", mcsrc.CoreVelocity, 21, false, 21, "没能自动换上"},
+		{"不是代理端", mcsrc.CorePaper, 21, true, 21, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_ = os.RemoveAll(java.Dir(25))
+			if c.installed {
+				writeTree(t, filepath.Dir(portable), map[string]string{filepath.Base(portable): "java"})
+			}
+			oldJava := filepath.Join(t.TempDir(), "old", fakeJavaBin())
+			m, i := reinstallManager(t, Settings{Name: "代理", Core: c.core, MC: "4.3.2-SNAPSHOT", Build: "59", XmxMB: 1024, XmsMB: 512,
+				JavaMajor: c.have, JavaPath: oldJava, LaunchTarget: "jar:server.jar"}, map[string]string{"server.jar": "OLD"})
+			install := fakeInstall(map[string]string{"server.jar": "zip:META-INF/MANIFEST.MF=Main-Class: x.Main\r\n"}, "jar:server.jar", nil, nil)
+			defer stubReinstallInstall(func(ctx context.Context, tk *tasks.Task, req CreateReq, dir string, prepare func() error) (*Instance, error) {
+				staged, err := install(ctx, tk, req, dir, prepare)
+				if err == nil {
+					staged.JavaMajor, staged.JavaPath = 25, portable
+				}
+				return staged, err
+			})()
+			id, err := m.ReinstallCoreAsync(i.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap := waitReinstall(t, m, id)
+			if snap.Err != "" {
+				t.Fatalf("应成功：%s", snap.Err)
+			}
+			wantPath := oldJava
+			if c.want == 25 {
+				wantPath = portable
+			}
+			if major, p := i.JavaSnapshot(); major != c.want || p != wantPath {
+				t.Errorf("Java %d %s，应为 %d %s", major, p, c.want, wantPath)
+			}
+			log := strings.Join(snap.Log, "\n")
+			if (c.log == "") == strings.Contains(log, "这个版本需要 Java") || !strings.Contains(log, c.log) {
+				t.Errorf("日志应含 %q：%s", c.log, log)
+			}
+			if c.want == 25 {
+				if got := mustRead(t, filepath.Join(i.Dir, "run.bat")); !strings.Contains(got, "java-25") {
+					t.Errorf("run.bat 应跟着换：%s", got)
+				}
+				if got := mustRead(t, filepath.Join(i.Dir, "instance.json")); !strings.Contains(got, `"javaMajor": 25`) {
+					t.Errorf("应存进 instance.json：%s", got)
+				}
+			}
+		})
 	}
 }
 

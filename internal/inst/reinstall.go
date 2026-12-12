@@ -18,6 +18,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/java"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
@@ -226,6 +227,7 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 	if saveErr != nil {
 		return fmt.Errorf("核心文件已经换好，但没能写入启动设置（%v）。请在「设置 → 启动与内存」里点一次保存", saveErr)
 	}
+	m.raiseProxyJava(t, i, staged)
 	if strings.HasPrefix(i.LaunchTarget, "args:") { // Forge / NeoForge 1.17 起：user_jvm_args.txt 也跟着重新生成（同草图，别的核心不说这一句）
 		t.Logf("已按这台服务器的设置重新生成 run.bat、user_jvm_args.txt")
 	}
@@ -234,6 +236,36 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 		i.Console.Append(fmt.Sprintf("[MineDeck] 已重新安装核心（%s），下次启动生效", coreLabel(s)))
 	}
 	return nil
+}
+
+// raiseProxyJava 代理端重新安装以后，这个版本要的 Java 比服务器现在用的高，就换成流水线刚准备好的那个：以前的 MineDeck
+// 给 Velocity 4.0 起的版本配了 Java 21，起不来。只往上换，用户自己选的更高的不动；别的核心重装不改 Java。
+// 没换成只记日志，不算重装失败：核心已经换好了，Java 可以到设置里换。
+func (m *Manager) raiseProxyJava(t *tasks.Task, i *Instance, staged *Instance) {
+	old, _ := i.JavaSnapshot()
+	if mcsrc.KindOf(i.Core) != mcsrc.KindProxy || staged.JavaPath == "" || staged.JavaMajor <= old {
+		return
+	}
+	set := func() error {
+		i.procMu.Lock()
+		defer i.procMu.Unlock()
+		i.JavaMajor, i.JavaPath = staged.JavaMajor, staged.JavaPath
+		if err := m.saveInstance(i); err != nil {
+			return err
+		}
+		return writeRunBat(i)
+	}
+	var err error
+	if JavaPathInside(staged.JavaPath, java.Dir(staged.JavaMajor)) { // 便携 Java 和卸载互斥，同设置里换 Java
+		err = java.UsePortable(staged.JavaMajor, set)
+	} else {
+		err = set()
+	}
+	if err != nil {
+		t.Logf("这个版本需要 Java %d，没能自动换上（%v），请在「设置 → 启动与内存」中更换", staged.JavaMajor, err)
+		return
+	}
+	t.Logf("这个版本需要 Java %d，已从 Java %d 换成它", staged.JavaMajor, old)
 }
 
 // keptLabel 重装时没动的是哪几样（同界面确认框里那句）：代理端没有存档，原版没有插件、模组。

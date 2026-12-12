@@ -166,6 +166,9 @@ func TestFindingDetails(t *testing.T) {
 	if f = get("java-version@neoforge-1.21.1.log", "java-version"); !strings.Contains(f.Summary, "需要 Java 21 或更高版本，当前使用的是 Java 17") || !strings.Contains(f.Fixes[0], "Java 21") {
 		t.Errorf("Java 版本：%+v", f)
 	}
+	if f = get("java-version@velocity-4.3.2.log", "java-version"); !strings.Contains(f.Summary, "需要 Java 25 或更高版本，当前使用的是 Java 21") || !strings.Contains(f.Fixes[0], "Java 25") {
+		t.Errorf("Velocity 4 用 Java 21 起：%+v", f)
+	}
 	if f = get("java-version@forge-1.16.5.log", "java-version"); !strings.Contains(f.Fixes[0], "Java 8") {
 		t.Errorf("老 Forge：%+v", f)
 	}

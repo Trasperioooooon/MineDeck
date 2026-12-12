@@ -1,0 +1,4 @@
+[MineDeck] 启动: java -Xms512M -Xmx1024M -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -XX:-OmitStackTraceInFastThrow -jar server.jar nogui
+错误: 加载主类 com.velocitypowered.proxy.Velocity 时出现 LinkageError
+	java.lang.UnsupportedClassVersionError: com/velocitypowered/proxy/Velocity has been compiled by a more recent version of the Java Runtime (class file version 69.0), this version of the Java Runtime only recognizes class file versions up to 65.0
+[MineDeck] 服务器进程已退出（exit status 1）
