@@ -20,11 +20,18 @@ const (
 
 var singleInstanceStderr = io.Writer(os.Stderr)
 
+func lockPermissionHint(err error) string {
+	if errors.Is(err, os.ErrPermission) {
+		return "。数据目录或其中的文件可能属于其他用户（例如曾以 root 身份运行过 MineDeck），请检查属主。"
+	}
+	return ""
+}
+
 // ensureSingleInstance 在数据目录 dir 内对锁文件使用非阻塞独占 flock，保证同一数据目录同时只开一份 MineDeck。
 func ensureSingleInstance(dir string, _ bool) (release func(), ok bool) {
 	rel, acquired, err := acquireSingleInstance(dir)
 	if err != nil {
-		_, _ = fmt.Fprintf(singleInstanceStderr, "无法在数据目录（%s）加单实例锁，已停止启动：%v\n", dir, err)
+		_, _ = fmt.Fprintf(singleInstanceStderr, "无法在数据目录（%s）加单实例锁，已停止启动：%v%s\n", dir, err, lockPermissionHint(err))
 		return nil, false
 	}
 	if !acquired {

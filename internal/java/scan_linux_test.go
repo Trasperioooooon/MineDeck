@@ -82,6 +82,12 @@ func TestAutoInstallGateDefaultOffAndHint(t *testing.T) {
 			t.Errorf("错误提示缺少 %q：%s", want, msg)
 		}
 	}
+	if !strings.Contains(msg, "dnf install java-21-openjdk-headless") {
+		t.Errorf("Java 21 的 dnf 包名不对：%s", msg)
+	}
+	if err := autoInstallErr(8); err == nil || !strings.Contains(err.Error(), "dnf install java-1.8.0-openjdk-headless") {
+		t.Errorf("Java 8 的 dnf 包名不对：%v", err)
+	}
 }
 
 func TestScanJavaGlobsSkipsBrokenSymlinksAndOrdersRealAfterLink(t *testing.T) {

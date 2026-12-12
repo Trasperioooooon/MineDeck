@@ -133,7 +133,7 @@ func TestInitKeyFileWarning(t *testing.T) {
 	}
 }
 
-func TestInitRespectsDataDirAndZeroDiskWrite(t *testing.T) {
+func TestInitRespectsDataDirAndDefersStorageUntilConsent(t *testing.T) {
 	restoreAppState(t)
 
 	// 已有 config.json 的数据目录：Init() 读入配置并创建标准子目录。
@@ -168,7 +168,8 @@ func TestInitRespectsDataDirAndZeroDiskWrite(t *testing.T) {
 		}
 	}
 
-	// 全新尚未建目录的 -datadir：Init() 保持零落盘，直到同意协议才建目录。
+	// 这里单独调用 Init()，全新数据目录要等同意协议后才由应用创建。
+	// 实际启动时，类 Unix 上的单实例检查会在 Init() 之前创建数据目录和 .minedeck.lock。
 	freshDir := filepath.Join(t.TempDir(), "fresh")
 	SetDataDir(freshDir)
 	if err := Init(); err != nil {
