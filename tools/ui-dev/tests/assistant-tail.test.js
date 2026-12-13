@@ -69,7 +69,7 @@ async function waitIdle(t, sid) {
 // 好确认抽屉自己的那条事件流也收到并处理过了
 async function pushStateByRename(t, sid, title) {
   await t.page.evaluate(async ({ sid, title }) => {
-    const es = new EventSource(`/api/assistant/sessions/${encodeURIComponent(sid)}/events?token=mock`);
+    const es = new EventSource(`/api/assistant/sessions/${encodeURIComponent(sid)}/events`);
     try {
       await new Promise((resolve, reject) => {
         es.onopen = resolve;

@@ -746,7 +746,7 @@ export function mount(ctx) {
           label: "当前访问密码",
           type: "password",
           autocomplete: "current-password",
-          placeholder: "输入当前访问密码",
+          placeholder: "输入当前访问密码以确认",
           validate: v => (v ? "" : "请输入当前访问密码"),
         });
         try {
@@ -810,6 +810,9 @@ export function mount(ctx) {
     brandTag.textContent = headless
       ? "无界面服务端 · Minecraft 开服工具"
       : info.platform === "linux" ? "Linux 本地 Minecraft 开服工具" : "Windows 本地 Minecraft 开服工具";
+    quitBtn.dataset.tip = (headless || !st.local)
+      ? "先保存存档并停止正在运行的服务器，随后退出后台服务"
+      : "先保存存档并停止正在运行的服务器，随后退出程序";
     grpStartupHr.hidden = headless;
     grpStartup.hidden = headless;
     st.chRaw = cfg.updateChannel || "";

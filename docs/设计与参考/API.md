@@ -61,7 +61,7 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 | GET | `/api/auth/me` | 获取当前认证上下文（未登录返回 `401`）。本机返回 `{authMode: "token", local: true, https}`；密码会话返回 `{authMode: "session", local: false, remoteAdmin, sessionId, csrfToken, device, ip, weakPassword, https}`（`remoteAdmin` 仅 Linux 无界面版为 `true`） |
 | GET | `/api/auth/sessions` | 列出全部未过期的已登录设备会话（**仅人工**，AI 与 MCP 回 `403`）：`{sessions: [{id, current, device, createdIp, lastIp, createdAt, lastActiveAt, expiresAt}]}`，按最近活跃降序排列 |
 | DELETE | `/api/auth/sessions/{id}` | 踢出指定编号的设备会话（**仅人工**，会话调用须带 `X-CSRF-Token`），立即持久化移除会话并切断该会话下所有活跃 SSE 长连接；踢出自己时一并清除 Cookie。返回 `{revoked}` |
-| GET | `/api/auth/audit` | 读取最近登录与安全审计记录（**仅人工**，`500` 行上限，`data/auth-audit.jsonl`）：`{items: [{ts, event, ip, device, sessionId?, detail?}], unseenAlerts}`（可选 `?markSeen=1` 读取后清零未读告警）。`event` 含 `login_success`、`login_failed`、`ban_triggered`、`ban_suppressed_summary`、`logout`、`session_kicked`、`session_revoked`、`password_reset` |
+| GET | `/api/auth/audit` | 读取最近登录与安全审计记录（**仅人工、纯只读**，`500` 行上限，`data/auth-audit.jsonl`）：`{items: [{ts, event, ip, device, sessionId?, detail?}], unseenAlerts}`（清零未读告警请使用 `POST /api/auth/audit/seen`）。`event` 含 `login_success`、`login_failed`、`ban_triggered`、`ban_suppressed_summary`、`logout`、`session_kicked`、`session_revoked`、`password_reset` |
 | POST | `/api/auth/audit/seen` | 清除安全提示未读计数（**仅人工**，会话调用须带 `X-CSRF-Token`），返回 `{unseenAlerts: 0}` |
 | GET | `/api/cores` | 13 种核心元数据（id/name/tag/desc/kind），含 `other`（「其他（按原样启动）」，仅用于接管或导入现成服务端，不能从零新建） |
 | GET | `/api/mcversions?core=&snapshots=` | 版本列表；每项 `{id, type, latest, releaseTime?, order?}`，`releaseTime` 为 Mojang 清单的发布时间（ISO 8601），`order` 为在 Mojang 清单中的顺序号（从 1 起，数字越小越新；不在清单里省略） |

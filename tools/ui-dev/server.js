@@ -32,6 +32,9 @@ const publicCfg = state => {
     updateSource: base.updateSource || "auto",
     tosVersion: base.tosVersion ?? 2,
     trustedHosts: Array.isArray(s5.trustedHosts) ? s5.trustedHosts : [],
+    ...(state.headless || (Array.isArray(state.trustedProxies) && state.trustedProxies.length)
+      ? { trustedProxies: Array.isArray(state.trustedProxies) ? state.trustedProxies : [] }
+      : {}),
     frpsAddr: base.frpsAddr || "",
     frpsPort: base.frpsPort || 0,
     frpsTokenSet: !!s5.frpsToken && !s5.frpsTokenBroken,
@@ -43,6 +46,72 @@ const publicCfg = state => {
   if (!out.minimizeToTray) delete out.minimizeToTray;
   return out;
 };
+
+const ACCESS_PASSWORD_WEAK_BASES = new Set([
+  "minedeck", "minecraft", "password", "passw0rd", "admin", "administrator",
+  "root", "server", "qwerty", "asdfgh", "zxcvbn", "letmein", "welcome",
+  "changeme", "default", "iloveyou", "dragon", "monkey", "master", "shadow", "sunshine",
+]);
+const ACCESS_PASSWORD_SEQS = [
+  "01234567890", "09876543210", "abcdefghijklmnopqrstuvwxyz", "zyxwvutsrqponmlkjihgfedcba",
+  "qwertyuiop", "poiuytrewq", "asdfghjkl", "lkjhgfdsa", "zxcvbnm", "mnbvcxz",
+  "1qaz2wsx3edc", "qazwsxedc", "1q2w3e4r",
+];
+function validateAccessPasswordMock(pw) {
+  if (!pw) return "密码不能为空";
+  if (/[\u0000-\u001F\u007F-\u009F]/.test(pw)) return "访问密码不能包含控制字符或换行";
+  const runes = [...pw];
+  if (runes.length < 12) return "访问密码至少需要 12 个字符";
+  if (Buffer.byteLength(pw, "utf8") > 72) return "访问密码不能超过 72 字节（避免 bcrypt 静默截断）";
+  const uniq = new Set(runes);
+  const hasCycle = () => {
+    for (let p = 1; p <= 4 && p * 3 <= runes.length; p++) {
+      let ok = true;
+      for (let i = p; i < runes.length; i++) {
+        if (runes[i] !== runes[i % p]) { ok = false; break; }
+      }
+      if (ok) return true;
+    }
+    return false;
+  };
+  if (uniq.size <= 2 || hasCycle()) return "访问密码过于简单，不能仅由单一或周期重复字符组成";
+  let upper = false, lower = false, digit = false, sym = false;
+  for (const ch of runes) {
+    if (/[A-Z]/.test(ch)) upper = true;
+    else if (/[a-z]/.test(ch)) lower = true;
+    else if (/[0-9]/.test(ch)) digit = true;
+    else sym = true;
+  }
+  const classes = (upper ? 1 : 0) + (lower ? 1 : 0) + (digit ? 1 : 0) + (sym ? 1 : 0);
+  if (runes.length < 16 && classes < 2) return "12–15 位访问密码至少需包含大写字母、小写字母、数字或符号中的两类";
+  let asc = 1, desc = 1;
+  for (let i = 1; i < runes.length; i++) {
+    const a = runes[i - 1], b = runes[i];
+    if (a >= "0" && a <= "9" && b >= "0" && b <= "9") {
+      const da = a.charCodeAt(0) - 48, db = b.charCodeAt(0) - 48;
+      asc = ((db - da + 10) % 10 === 1) ? asc + 1 : 1;
+      desc = ((da - db + 10) % 10 === 1) ? desc + 1 : 1;
+      if (asc >= 6 || desc >= 6) return "访问密码包含常见弱口令、连续数字或键盘序列，请更换更强的口令";
+    } else { asc = 1; desc = 1; }
+  }
+  const low = pw.toLowerCase();
+  for (const seq of ACCESS_PASSWORD_SEQS) {
+    for (let i = 0; i + 6 <= seq.length; i++) {
+      if (low.includes(seq.slice(i, i + 6))) return "访问密码包含常见弱口令、连续数字或键盘序列，请更换更强的口令";
+    }
+  }
+  const letters = low.replace(/[^a-z]/g, "");
+  if (ACCESS_PASSWORD_WEAK_BASES.has(letters) || ACCESS_PASSWORD_WEAK_BASES.has(low.trim())) {
+    return "访问密码包含常见弱口令、连续数字或键盘序列，请更换更强的口令";
+  }
+  const compact = low.replace(/[-_ .]/g, "");
+  for (const w of ACCESS_PASSWORD_WEAK_BASES) {
+    if (compact.startsWith(w) && /^[0-9]*$/.test(compact.slice(w.length))) {
+      return "访问密码包含常见弱口令、连续数字或键盘序列，请更换更强的口令";
+    }
+  }
+  return "";
+}
 
 // ---- 更新渠道（同 internal/update 和 app.UpdateChannelFor）----
 // 版本比较照严格的语义化版本（A84）：先比三段数字；数字相同时正式版比预发布版新；都是预发布时逐段比后缀（纯数字按数字比，
@@ -201,6 +270,24 @@ function newState(ui) {
     lanActive: false, // 这次「启动」是否已监听在局域网上：改 listenLan 不变（真机要重启），/__mock/state 的 listenLan 模拟重启后
     requireLogin: false, // true 时模拟局域网登录拦截：除 /api/login 外，无有效 X-Token 或会话 Cookie 的 /api/* 回 401
     lanPassword: "123456", // 局域网登录仿真校验密码（POST /api/login）
+    platform: "windows",
+    headless: false,
+    https: false,
+    tlsActive: false,
+    listenMode: "",
+    localPort: 0,
+    weakPassword: false,
+    keyFileError: "",
+    trustedProxies: [],
+    unseenAuthAlerts: 0,
+    auditSeq: 1,
+    authSessions: [
+      { id: "sess-cur", device: "桌面浏览器 · Chrome（Windows）", lastIp: "192.168.1.42", createdIp: "192.168.1.42", createdAt: isoAgo(1800), lastActiveAt: isoAgo(60), current: true, csrfToken: "csrf-mock-cur", token: "mock-session" },
+      { id: "sess-mob", device: "手机浏览器 · Safari（iOS）", lastIp: "192.168.1.18", createdIp: "192.168.1.18", createdAt: isoAgo(7200), lastActiveAt: isoAgo(300), current: false, csrfToken: "csrf-mock-mob", token: "mock-session-mob" },
+    ],
+    authAudit: [
+      { id: 1, event: "login_success", ts: isoAgo(60), ip: "192.168.1.42", device: "桌面浏览器 · Chrome", detail: "密码登录" },
+    ],
     cfKey: "", // 同 web：CurseForge API Key 只写不读，不放进 config，/api/app 只给 cfKeySet
     cfKeyBroken: false,
     local: true, // false 模拟从局域网打开：/api/app 的 local 为 false，config 里的 Webhook 地址是遮掉的（同 ops/catalog 的 publicConfig）
@@ -3840,6 +3927,24 @@ function handler(state, ui, portOf) {
       if ("lanActive" in b) state.lanActive = !!b.lanActive;
       if ("requireLogin" in b) state.requireLogin = !!b.requireLogin;
       if ("lanPassword" in b) state.lanPassword = String(b.lanPassword ?? "");
+      if ("platform" in b) state.platform = String(b.platform || "windows");
+      if ("headless" in b) state.headless = !!b.headless;
+      if ("https" in b) state.https = !!b.https;
+      if ("tlsActive" in b) state.tlsActive = !!b.tlsActive;
+      if ("listenMode" in b) state.listenMode = String(b.listenMode || "");
+      if ("localPort" in b) state.localPort = Number(b.localPort) || 0;
+      if ("weakPassword" in b) state.weakPassword = !!b.weakPassword;
+      if ("keyFileError" in b) state.keyFileError = String(b.keyFileError || "");
+      if (Array.isArray(b.trustedProxies)) state.trustedProxies = b.trustedProxies.map(String);
+      if ("unseenAuthAlerts" in b) state.unseenAuthAlerts = Math.max(0, Number(b.unseenAuthAlerts) || 0);
+      if (Array.isArray(b.authSessions)) {
+        state.authSessions = b.authSessions.map((s, idx) => ({
+          ...s,
+          token: s.token || (s.current ? "mock-session" : `mock-session-${s.id || idx}`),
+          csrfToken: s.csrfToken || `csrf-mock-${s.id || idx}`,
+        }));
+      }
+      if (Array.isArray(b.authAudit)) state.authAudit = b.authAudit.map((x, idx) => ({ id: x.id || idx + 1, ...x }));
       // 模拟老版本实例：保存 / 预览 JVM 参数时后端强制补回 log4shell 缓解参数（同 inst.UpdateSettingsWithResult / PreviewSettings）
       if (b.legacy) {
         const i = state.instances.find(x => x.name === b.legacy.name);
@@ -3951,18 +4056,127 @@ function handler(state, ui, portOf) {
           clearTimeout(timer);
         }
       }
+      // PR #43 鉴权边界：/api/* 和 /bg/* 一律拒绝 URL ?token= 查询参数
+      if ((p.startsWith("/api/") || p.startsWith("/bg/")) && u.searchParams.has("token")) {
+        return err(res, 401, "?token= 查询参数认证已废除，请改用 X-Token 请求头或登录会话");
+      }
+      const cookies = {};
+      for (const part of String(req.headers.cookie || "").split(";")) {
+        const eq = part.indexOf("=");
+        if (eq > 0) {
+          const k = part.slice(0, eq).trim();
+          const rawV = part.slice(eq + 1).trim();
+          try { cookies[k] = decodeURIComponent(rawV); } catch { cookies[k] = rawV; }
+        }
+      }
+      const reqTok = String(req.headers["x-token"] || "");
+      const hasTokenAuth = reqTok === "mock";
+      const sessCookie = cookies["__Host-minedeck_session"] || cookies.amh_session || "";
+      const activeSess = sessCookie ? (state.authSessions || []).find(s => s.token === sessCookie) || null : null;
+      const isMediaOrDl = m === "GET" && (p.startsWith("/bg/") || p.endsWith("/icon") || p.endsWith("/events") || p.endsWith("/logs") || p.includes("/download/"));
+      const hasMediaCookie = cookies[`amh_local_media_${portOf()}`] === "mock-media";
+      if (hasTokenAuth) {
+        res.setHeader("Set-Cookie", `amh_local_media_${portOf()}=mock-media; Path=/; HttpOnly; SameSite=Lax`);
+      }
+
+      if (p === "/api/auth/probe" && m === "GET") {
+        return ok(res, {
+          lanEnabled: !!state.config.listenLan,
+          lanSet: !!state.lanSet,
+          listenMode: state.listenMode || (state.config.listenLan ? "lan" : (state.headless ? "local" : "")),
+          headless: !!state.headless,
+          https: !!(state.https || state.tlsActive),
+        });
+      }
       if (p === "/api/login" && m === "POST") {
         const b = await readBody(req);
-        if (b.password !== state.lanPassword) return err(res, 401, "密码错误");
-        res.setHeader("Set-Cookie", "amh_session=mock-session; Path=/; HttpOnly");
+        const nowIso = new Date().toISOString();
+        if (b.password !== state.lanPassword) {
+          state.authAudit = [{ id: ++state.auditSeq, event: "login_failed", ts: nowIso, ip: "192.168.1.42", device: "浏览器设备", detail: "访问密码校验未通过" }, ...(state.authAudit || [])];
+          return err(res, 401, "密码错误");
+        }
+        for (const s of (state.authSessions || [])) s.current = false;
+        let cur = (state.authSessions || []).find(s => s.id === "sess-cur");
+        if (!cur) {
+          cur = { id: "sess-cur", device: "桌面浏览器 · Chrome（Windows）", lastIp: "192.168.1.42", createdIp: "192.168.1.42", createdAt: nowIso, lastActiveAt: nowIso, current: true, csrfToken: "csrf-mock-cur", token: "mock-session" };
+          state.authSessions = [cur, ...(state.authSessions || [])];
+        } else {
+          cur.current = true;
+          cur.lastActiveAt = nowIso;
+          cur.csrfToken = cur.csrfToken || "csrf-mock-cur";
+          cur.token = cur.token || "mock-session";
+        }
+        state.authAudit = [{ id: ++state.auditSeq, event: "login_success", ts: nowIso, ip: cur.lastIp, device: cur.device, detail: "密码登录" }, ...(state.authAudit || [])];
+        res.setHeader("Set-Cookie", `amh_session=${cur.token}; Path=/; HttpOnly; SameSite=Lax`);
+        return ok(res, { authMode: "session", csrfToken: cur.csrfToken, sessionId: cur.id });
+      }
+      if (state.requireLogin) {
+        if (!hasTokenAuth && !activeSess && !(isMediaOrDl && hasMediaCookie)) {
+          return err(res, 401, "需要登录");
+        }
+      }
+      // 会话认证下的非幂等写请求强制校验 X-CSRF-Token（持有 X-Token 的本机宿主除外）
+      if (activeSess && !hasTokenAuth && !["GET", "HEAD", "OPTIONS"].includes(m)) {
+        if (String(req.headers["x-csrf-token"] || "") !== activeSess.csrfToken) {
+          return err(res, 403, "CSRF 校验失败：缺少或无效的 X-CSRF-Token");
+        }
+      }
+
+      if (p === "/api/logout" && m === "POST") {
+        const nowIso = new Date().toISOString();
+        if (activeSess) {
+          state.authSessions = (state.authSessions || []).filter(s => s.id !== activeSess.id);
+        }
+        state.authAudit = [{ id: ++state.auditSeq, event: "logout", ts: nowIso, ip: "192.168.1.42", device: "当前设备", detail: "退出当前登录" }, ...(state.authAudit || [])];
+        res.setHeader("Set-Cookie", "amh_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
         return ok(res, "ok");
       }
-      if (state.requireLogin && p.startsWith("/api/") && p !== "/api/login") {
-        const tok = String(req.headers["x-token"] || "");
-        const qTok = u.searchParams.get("token") || "";
-        const cookie = String(req.headers.cookie || "");
-        const hasSession = cookie.split(";").some(c => c.trim() === "amh_session=mock-session");
-        if (tok !== "mock" && qTok !== "mock" && !hasSession) return err(res, 401, "需要登录");
+      if (p === "/api/auth/me" && m === "GET") {
+        const isSess = !!activeSess && !hasTokenAuth;
+        const callerLocal = hasTokenAuth ? (state.local !== false) : (isSess ? false : state.local !== false);
+        return ok(res, {
+          local: callerLocal,
+          remoteAdmin: !callerLocal && !!state.headless && isSess,
+          authMode: isSess ? "session" : "token",
+          sessionId: activeSess ? activeSess.id : "",
+        });
+      }
+      if (p === "/api/auth/sessions" && m === "GET") {
+        return ok(res, {
+          sessions: (state.authSessions || []).map(({ token, csrfToken, ...pub }) => pub),
+        });
+      }
+      if (seg[2] === "auth" && seg[3] === "sessions" && seg[4] && m === "DELETE") {
+        const sid = seg[4];
+        const idx = (state.authSessions || []).findIndex(s => s.id === sid);
+        if (idx < 0) return err(res, 404, "会话不存在");
+        const removed = state.authSessions[idx];
+        state.authSessions.splice(idx, 1);
+        const nowIso = new Date().toISOString();
+        state.authAudit = [{ id: ++state.auditSeq, event: removed.current ? "logout" : "session_kicked", ts: nowIso, ip: removed.lastIp || "192.168.1.42", device: removed.device, detail: removed.current ? "当前设备退出登录" : `已踢下线 ${removed.device}` }, ...(state.authAudit || [])];
+        if (activeSess && activeSess.id === sid) {
+          res.setHeader("Set-Cookie", "amh_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
+        }
+        return ok(res, "ok");
+      }
+      if (p === "/api/auth/audit" && m === "GET") {
+        // 严格只读：忽略 ?markSeen=1，仅返回当前审计记录与未读告警数
+        return ok(res, { items: state.authAudit || [], unseenAlerts: Number(state.unseenAuthAlerts) || 0 });
+      }
+      if (p === "/api/auth/audit/seen" && m === "POST") {
+        state.unseenAuthAlerts = 0;
+        return ok(res, { unseenAlerts: 0 });
+      }
+      if (seg[2] === "transfer" && seg[3] === "download" && seg[4] && m === "GET") {
+        const tid = seg[4];
+        const task = (state.taskList || []).find(x => x.id === tid && x.kind === "transfer-out" && x.ended && !x.error && !x.cancelled && x.result);
+        if (!task) return err(res, 404, "交接包不存在或尚未完成导出");
+        const zipBuf = Buffer.from("PK\x05\x06" + "\x00".repeat(18));
+        res.writeHead(200, {
+          "Content-Type": "application/zip",
+          "Content-Disposition": `attachment; filename="handover-${encodeURIComponent(tid)}.mdpack"`,
+        });
+        return res.end(zipBuf);
       }
       // v3.3.0 阶段 3 到 6 各自新加的接口（文件末尾各阶段的分区）：排在所有已有的分发前面（下面有整段前缀的，
       // 比如 /api/ai/ 整段交给 aiHandler，排在它后面就走不到），认得的请求处理完回 true，不认得的回 false 往下走。
@@ -3976,7 +4190,47 @@ function handler(state, ui, portOf) {
       if (p === "/api/app") {
         const baseDir = state.base || "D:\\MineDeck";
         const baseSep = /[\\/]$/.test(baseDir) ? baseDir : baseDir + "\\";
-        return ok(res, { version: state.version, updateChannel: updateChannelOf(state), ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}), ...(state.configBroken ? { configBroken: state.configBroken } : {}), base: baseDir, ramMb: state.stage3.ramMb, availRamMb: state.stage3.availMb, port: portOf(), serversRoot: state.stage3.serversRoot || state.config.serversDir || (baseSep + "servers"), backupsRoot: state.config.backupsDir || (baseSep + "backups"), config: stage3PublicCfg(state, publicCfg(state)), scheduledBackupKeep: schedKeepOf(state.config), local: state.local, hadConfigOnStart: state.stage5 ? state.stage5.hadConfigOnStart : true, tosVersion: state.config.tosVersion ?? 2, lanSet: state.lanSet, lanActive: state.lanActive, cfKeySet: !!state.cfKey && !state.cfKeyBroken, cfKeyBroken: state.cfKeyBroken, frpsTokenSet: !!(state.stage5 && state.stage5.frpsToken) && !(state.stage5 && state.stage5.frpsTokenBroken), frpsTokenBroken: !!(state.stage5 && state.stage5.frpsTokenBroken), autoStart: state.autoStart, ips: (state.stage5 && Array.isArray(state.stage5.ips)) ? state.stage5.ips : ["172.22.48.1", "192.168.1.23", "10.0.0.5"], lanIps: state.stage3.lanIps, vlans: state.stage3.vlans });
+        const effListen = state.listenMode || ((state.lanActive ?? state.config.listenLan) ? "lan" : (state.headless ? "local" : ""));
+        const isSessCaller = !!activeSess && !hasTokenAuth;
+        return ok(res, {
+          version: state.version,
+          platform: state.platform || "windows",
+          headless: !!state.headless,
+          https: !!(state.https || state.tlsActive),
+          tlsActive: !!(state.tlsActive || state.https),
+          listenMode: state.listenMode || (state.config.listenLan ? "lan" : (state.headless ? "local" : "")),
+          effectiveListenMode: effListen,
+          localPort: Number(state.localPort) || 0,
+          authMode: isSessCaller ? "session" : "token",
+          ...(isSessCaller ? { csrfToken: activeSess.csrfToken, sessionId: activeSess.id } : {}),
+          weakPassword: !!state.weakPassword,
+          unseenAuthAlerts: Number(state.unseenAuthAlerts) || 0,
+          ...(state.keyFileError ? { keyFileError: state.keyFileError } : {}),
+          updateChannel: updateChannelOf(state),
+          ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}),
+          ...(state.configBroken ? { configBroken: state.configBroken } : {}),
+          base: baseDir,
+          ramMb: state.stage3.ramMb,
+          availRamMb: state.stage3.availMb,
+          port: portOf(),
+          serversRoot: state.stage3.serversRoot || state.config.serversDir || (baseSep + "servers"),
+          backupsRoot: state.config.backupsDir || (baseSep + "backups"),
+          config: stage3PublicCfg(state, publicCfg(state)),
+          scheduledBackupKeep: schedKeepOf(state.config),
+          local: state.local,
+          hadConfigOnStart: state.stage5 ? state.stage5.hadConfigOnStart : true,
+          tosVersion: state.config.tosVersion ?? 2,
+          lanSet: state.lanSet,
+          lanActive: state.lanActive,
+          cfKeySet: !!state.cfKey && !state.cfKeyBroken,
+          cfKeyBroken: state.cfKeyBroken,
+          frpsTokenSet: !!(state.stage5 && state.stage5.frpsToken) && !(state.stage5 && state.stage5.frpsTokenBroken),
+          frpsTokenBroken: !!(state.stage5 && state.stage5.frpsTokenBroken),
+          autoStart: state.autoStart,
+          ips: (state.stage5 && Array.isArray(state.stage5.ips)) ? state.stage5.ips : ["172.22.48.1", "192.168.1.23", "10.0.0.5"],
+          lanIps: state.stage3.lanIps,
+          vlans: state.stage3.vlans,
+        });
       }
       if (p === "/api/bg") return ok(res, { images: (state.stage5 && state.stage5.bgImages) || [] });
       if (p === "/api/ops/log") {
@@ -4055,10 +4309,28 @@ function handler(state, ui, portOf) {
         } else delete b.backupKeep;
         if (b.scheduledBackupKeep != null) b.scheduledBackupKeep = clampKeep(b.scheduledBackupKeep); else delete b.scheduledBackupKeep;
         if ("autoStart" in b) state.autoStart = !!b.autoStart;
-        // 同 appops.go：局域网访问密码只存哈希、不进 config；开启局域网访问前必须已有密码（同一次请求里带上也算），否则整次拒绝
+        // 同 appops.go：远程修改访问密码或关闭远程访问时必须校验 currentPassword；密码规则同 ValidateAccessPassword
+        if (!state.local && state.lanSet && (b.listenLan === false || ("lanPassword" in b && b.lanPassword))) {
+          if (String(b.currentPassword || "") !== state.lanPassword) {
+            return err(res, 403, "当前访问密码错误");
+          }
+        }
+        delete b.currentPassword;
+        if ("lanPassword" in b && b.lanPassword !== "") {
+          const pwErrMsg = validateAccessPasswordMock(String(b.lanPassword));
+          if (pwErrMsg) return err(res, 400, pwErrMsg);
+        }
         const lanSetNow = state.lanSet || !!b.lanPassword;
         if (b.listenLan && !lanSetNow) return err(res, 400, "请先设置访问密码");
-        if (b.lanPassword) state.lanSet = true;
+        if (b.lanPassword) {
+          state.lanPassword = String(b.lanPassword);
+          state.lanSet = true;
+          state.weakPassword = false;
+        }
+        if (state.headless && b.listenLan === false) {
+          state.listenMode = "local";
+          state.lanActive = false;
+        }
         delete b.lanPassword;
         // 同 web：Key 加密另存、不进 config，传空串清除；响应里永远没有 Key
         if ("cfApiKey" in b) { state.cfKey = String(b.cfApiKey || "").trim(); state.cfKeyBroken = false; delete b.cfApiKey; }
@@ -6865,6 +7137,12 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
   }
   // 退出程序（POST /api/shutdown，供 about / welcome 页测试断言）
   if (p === "/api/shutdown" && m === "POST") {
+    if (!state.local) {
+      const b = await readBody(req);
+      if (String((b && b.currentPassword) || "") !== state.lanPassword) {
+        return err(res, 403, "当前访问密码错误"), true;
+      }
+    }
     if (s5.shutdownFail) return err(res, 500, s5.shutdownFail), true;
     s5.shutdownCalled = true;
     return ok(res, "shutting_down"), true;

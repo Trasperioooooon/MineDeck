@@ -236,6 +236,33 @@ func TestAuthAuditRingProtectsCriticalEventsAndAlertRules(t *testing.T) {
 	}
 }
 
+func TestAuthAuditGetDoesNotClearAlerts(t *testing.T) {
+	e := newFullEnv(t)
+	clearUnseenAlerts()
+	appendAuthAudit(AuthAuditEvent{Event: "ban_triggered", IP: "203.0.113.9", Device: "bot", Detail: "触发临时封禁"})
+	if got := getUnseenAlertCount(); got != 1 {
+		t.Fatalf("前置条件异常：unseenAlerts 应为 1，实际=%d", got)
+	}
+
+	// GET /api/auth/audit 必须严格只读，即使传了 markSeen=1 也不能清零未读计数
+	recGet := e.call(t, "GET", "/api/auth/audit?markSeen=1", "", 200)
+	if !strings.Contains(recGet.Body.String(), `"unseenAlerts":1`) {
+		t.Fatalf("GET /api/auth/audit?markSeen=1 不应清空未读警报：%s", recGet.Body.String())
+	}
+	if got := getUnseenAlertCount(); got != 1 {
+		t.Fatalf("GET /api/auth/audit?markSeen=1 后 unseenAlerts 应仍为 1，实际=%d", got)
+	}
+
+	// 只有 POST /api/auth/audit/seen 才会显式标为已读
+	recPost := e.call(t, "POST", "/api/auth/audit/seen", "", 200)
+	if !strings.Contains(recPost.Body.String(), `"unseenAlerts":0`) {
+		t.Fatalf("POST /api/auth/audit/seen 应清零 unseenAlerts：%s", recPost.Body.String())
+	}
+	if got := getUnseenAlertCount(); got != 0 {
+		t.Fatalf("POST /api/auth/audit/seen 后 unseenAlerts 应为 0，实际=%d", got)
+	}
+}
+
 func TestLocalMediaCookieIsolatedByPort(t *testing.T) {
 	e := newFullEnv(t)
 

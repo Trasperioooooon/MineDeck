@@ -257,7 +257,7 @@ module.exports = {
       return !!(img && img.complete && img.naturalWidth === 64 && img.naturalHeight === 64);
     }), "详情页头应成功加载 64×64 自定义图标");
     const src = await page.getAttribute(".in-head .px-avatar.is-icon img", "src");
-    t.ok(src && src.includes("/icon?v=") && src.includes("token="), "详情页头图标地址应携带版本参数与本机鉴权 token：" + src);
+    t.ok(src && src.includes("/icon?v=") && !src.includes("token="), "详情页头图标地址应携带版本参数且不泄漏 token：" + src);
   },
 
   "控制台 5 万行回放 30 秒内完成，且过滤与贴底均正常（二.1 / 三.11）": async t => {

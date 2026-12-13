@@ -161,7 +161,7 @@ module.exports = {
     // 验证后端下载接口可用（200 且以 PK 开头）
     const dlIds = Object.keys(t.mock.state.toolbox.downloads || {});
     t.eq(dlIds.length, 1, "仿真后端应生成一份可下载的 zip");
-    const dlRes = await fetch(t.url(`/api/toolbox/skin-pack/download/${dlIds[0]}?token=mock`));
+    const dlRes = await fetch(t.url(`/api/toolbox/skin-pack/download/${dlIds[0]}`), { headers: { "X-Token": "mock" } });
     t.eq(dlRes.status, 200, "下载接口应返回 200");
     const dlBuf = Buffer.from(await dlRes.arrayBuffer());
     t.eq(dlBuf.subarray(0, 2).toString("ascii"), "PK", "下载内容应为 zip 文件");
@@ -269,7 +269,7 @@ module.exports = {
 
     const dlIds = Object.keys(t.mock.state.toolbox.downloads || {});
     t.eq(dlIds.length, 1, "仿真后端应生成 1 份可下载的 .mrpack");
-    const dlRes = await fetch(t.url(`/api/toolbox/mrpack/download/${dlIds[0]}?token=mock`));
+    const dlRes = await fetch(t.url(`/api/toolbox/mrpack/download/${dlIds[0]}`), { headers: { "X-Token": "mock" } });
     t.eq(dlRes.status, 200, "下载接口应返回 200");
     const dlBuf = Buffer.from(await dlRes.arrayBuffer());
     t.eq(dlBuf.subarray(0, 2).toString("ascii"), "PK", "下载的 .mrpack 应为有效 zip 头");

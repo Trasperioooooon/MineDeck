@@ -510,9 +510,6 @@ func (s *Server) handleAuthAudit(w http.ResponseWriter, r *http.Request) {
 	if evs == nil {
 		evs = []AuthAuditEvent{}
 	}
-	if r.URL.Query().Get("markSeen") == "1" {
-		clearUnseenAlerts()
-	}
 	unseen := getUnseenAlertCount()
 	writeJSON(w, map[string]any{
 		"items":        evs,

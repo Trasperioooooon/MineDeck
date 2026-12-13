@@ -277,9 +277,7 @@ export function bindApi(signal) {
   };
 }
 
-/** 流式通道与下载路由的地址：连接真实后端时凭 HttpOnly Cookie 鉴权，不再把令牌拼进 URL 查询串。 */
+/** 流式通道与下载路由的地址：凭 HttpOnly Cookie（或本机按端口隔离的媒体 Cookie）鉴权，不再把令牌拼进 URL 查询串。 */
 export function streamURL(path) {
-  if (authMeta.supported) return String(path || "");
-  const t = token();
-  return t ? path + (path.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(t) : String(path || "");
+  return String(path || "");
 }

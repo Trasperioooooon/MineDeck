@@ -5419,19 +5419,20 @@ const SETTINGS_SECTIONS = [
 
 async function renderSettings(section) {
   const gen = viewGen;
-  if (!SETTINGS_SECTIONS.some(s => s.id === section)) section = "appearance";
+  let sections = AUTH_META.headless ? SETTINGS_SECTIONS.filter(s => s.id !== "startup") : SETTINGS_SECTIONS;
+  if (!sections.some(s => s.id === section)) section = "appearance";
   // 壳（标题 + 左导航）常驻：切分区只换右侧 body 并播局部入场动效，不整页重建、导航不闪不跳。
   // #set-body 仅存在于设置视图内，可据此判断壳是否已挂载。
   // 不套独立居中容器（旧 .settings-page 令标题与其他页错位、导航随内容横跳），直接落在全站内容列上
   if (!$("#set-body")) {
     Main().innerHTML = pageHead("设置", "", "", "", "", "set-eyebrow") + `
       <div class="settings-layout">
-        <nav class="settings-nav" aria-label="设置分区">${SETTINGS_SECTIONS.map(s => `
+        <nav class="settings-nav" aria-label="设置分区">${sections.map(s => `
           <a class="set-nav" data-sec="${s.id}" href="#/settings/${s.id}"><span class="sn-ico">${icon(s.icon)}</span>${s.label}${s.id === "about" ? `<i class="nav-dot" id="set-about-dot" hidden aria-hidden="true"></i>` : ""}</a>`).join("")}</nav>
         <div class="settings-body" id="set-body"><div class="sub">加载中…</div></div>
       </div>`;
   }
-  $("#set-eyebrow").innerHTML = `设置<span class="sep">/</span>${esc(SETTINGS_SECTIONS.find(s => s.id === section).label)}`;
+  $("#set-eyebrow").innerHTML = `设置<span class="sep">/</span>${esc(sections.find(s => s.id === section).label)}`;
   document.querySelectorAll(".set-nav").forEach(a => {
     const on = a.dataset.sec === section;
     a.classList.toggle("cur", on);
@@ -5442,6 +5443,9 @@ async function renderSettings(section) {
   let info;
   try { info = await api("/api/app"); } catch (e) { if (!stale(gen)) body.innerHTML = errBox("无法读取设置", e); return; }
   if (stale(gen)) return; // 快速连点分区时，先发后至的旧响应不得覆盖当前分区
+  const startupNav = document.querySelector('.set-nav[data-sec="startup"]');
+  if (startupNav) startupNav.hidden = !!info.headless;
+  if (info.headless && section === "startup") section = "about";
   syncUpdateDot(info);
   ({ appearance: setAppearance, download: setDownload, storage: setStorage, java: setJava, remote: setRemote, notify: setNotify, ai: setAI, startup: setStartup, about: setAbout }[section])(body, info);
   playClass(body, "sec-enter"); // 只动被替换的分区内容（上移 4px 淡入）
@@ -5783,7 +5787,7 @@ function setRemote(body, info) {
         right: `<label class="switch"><input type="checkbox" id="lan-on" ${on ? "checked" : ""} aria-label="开启手机远程管理"><span class="sw"></span></label>` }) +
       (needCurPw ? riRow({ ico: "lock", title: "当前访问密码", sub: "远程修改密码或关闭远程管理时需先验证当前密码",
         field: `<input type="password" id="lan-cur-pw" autocomplete="current-password" placeholder="输入当前访问密码" aria-label="当前访问密码">` }) : "") +
-      riRow({ ico: "lock", title: "访问密码", sub: info.lanSet ? "已设置；要修改就输入新密码后保存（12-72 字节）" : "开启手机远程管理前必须先设置（12-72 字节）",
+      riRow({ ico: "lock", title: "访问密码", sub: info.lanSet ? "已设置；要修改就输入新密码后保存（至少 12 个字符，最长 72 字节）" : "开启手机远程管理前必须先设置（至少 12 个字符，最长 72 字节）",
         field: `<input type="password" id="lan-pw" placeholder="${info.lanSet ? "已设置（输入新密码可修改）" : "设置访问密码（必填）"}" aria-label="访问密码"><button class="btn" id="lan-save">保存</button>`,
         after: `<div class="field-err ri-err" id="lan-pw-err"></div>` }),
       { ico: true }) +
@@ -6474,14 +6478,20 @@ function setAbout(body, info) {
   const selCh = () => rawCh || "auto";
   const chCheck = on => `<span class="ri-check${on ? " on" : ""}" aria-hidden="true">${icon("check")}</span>`;
   const su = info.startupUpdate && info.startupUpdate.tag && info.startupUpdate.tag !== seenStartupTag ? info.startupUpdate : null;
-  body.innerHTML = `<div class="brand-head about-head">${logoImg()}<div><h2>MineDeck</h2><div class="sub">Windows 本地 Minecraft 开服工具 · v${esc(info.version)}</div></div></div>` +
+  const isHeadless = !!info.headless;
+  const platTag = isHeadless
+    ? "无界面服务端 · Minecraft 开服工具"
+    : info.platform === "linux" ? "Linux 本地 Minecraft 开服工具" : "Windows 本地 Minecraft 开服工具";
+  body.innerHTML = `<div class="brand-head about-head">${logoImg()}<div><h2>MineDeck</h2><div class="sub">${esc(platTag)} · v${esc(info.version)}</div></div></div>` +
     settingsHead("版本与更新", "") +
     group(
-      riRow({ ico: "info", title: "当前版本", sub: "MineDeck · Windows 本地 Minecraft 开服工具", right: `<span class="badge core">v${esc(info.version)}</span>` }) +
-      riRow({ ico: "arrowUp", title: "更新仓库", sub: "从该 GitHub 仓库的 Releases 检查新版本（国内加速镜像兜底）",
+      riRow({ ico: "info", title: "当前版本", sub: esc(`MineDeck · ${platTag}`), right: `<span class="badge core">v${esc(info.version)}</span>` }) +
+      (isHeadless ? "" : riRow({ ico: "arrowUp", title: "更新仓库", sub: "从该 GitHub 仓库的 Releases 检查新版本（国内加速镜像兜底）",
         field: `<input type="text" id="up-repo" value="${esc(info.config.updateRepo || "")}" placeholder="GitHub 仓库，如 yourname/MineDeck" aria-label="更新仓库">
-          <button class="btn" id="up-save">保存</button><button class="btn" id="up-check">${icon("search")} 检查更新</button>` }) +
-      riRow({ ico: "refresh", title: "启动时静默检查更新", sub: "程序启动后在后台按下面选的更新渠道检查一次新版本（需已填写更新仓库）",
+          <button class="btn" id="up-save">保存</button><button class="btn" id="up-check">${icon("search")} 检查更新</button>` })) +
+      (isHeadless ? riRow({ ico: "refresh", title: "检查更新", sub: "从 GitHub Releases 检查新版本（国内加速镜像兜底）",
+        right: `<button class="btn" id="up-check">${icon("search")} 检查更新</button>` }) : "") +
+      riRow({ ico: "refresh", title: "启动时静默检查更新", sub: "程序启动后在后台按下面选的更新渠道检查一次新版本",
         right: `<label class="switch"><input type="checkbox" id="up-silent" ${info.config.checkUpdateOnStart ? "checked" : ""} aria-label="启动时静默检查更新"><span class="sw"></span></label>` }),
       { ico: true }) +
     (su ? `<div class="set-note up-startup" id="up-startup" role="status">${icon("info")}<span>启动时查到新版本 <b>${esc(su.tag)}</b></span><button type="button" class="btn sm" id="up-startup-view">查看</button></div>` : "") +
@@ -6500,10 +6510,12 @@ function setAbout(body, info) {
     </div>` +
     group(riRow({ ico: "power", title: "退出程序", sub: "先保存世界，停掉正在运行的服务器，然后退出",
       right: `<button class="btn danger" id="quit-app">${icon("power")} 停止服务器并退出</button>` }), { ico: true, cls: "danger-zone", attrs: `style="margin-top:28px"` });
-  bindSaveInput($("#up-repo"), $("#up-save"), async v => {
-    await api("/api/config", { method: "PUT", body: { updateRepo: v.trim() } });
-    toast("更新仓库已保存");
-  }, viewGen);
+  if ($("#up-repo")) {
+    bindSaveInput($("#up-repo"), $("#up-save"), async v => {
+      await api("/api/config", { method: "PUT", body: { updateRepo: v.trim() } });
+      toast("更新仓库已保存");
+    }, viewGen);
+  }
   $("#up-silent").onchange = async () => {
     try { await api("/api/config", { method: "PUT", body: { checkUpdateOnStart: $("#up-silent").checked } }); toast($("#up-silent").checked ? "已开启启动时检查更新" : "已关闭启动时检查更新"); }
     catch (e) { toastErr($("#up-silent").checked ? "无法开启启动时检查更新" : "无法关闭启动时检查更新", e); $("#up-silent").checked = !$("#up-silent").checked; }
