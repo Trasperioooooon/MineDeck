@@ -61,6 +61,9 @@ type CreateReq struct {
 	// CoreOnly 只装核心（重新安装核心用，接口填不进来）：installCoreSteps 装完第四步「安装服务端」就返回，
 	// 不写 eula.txt、server.properties，不做 log4j 防护，也不标第五步（见 runReinstall）
 	CoreOnly bool `json:"-"`
+	// HaveJavaMajor、HaveJavaPath 这台服务器现在用的 Java，同样只有重新安装核心填：代理端够用就接着用，不另外准备（见 reinstallProxyJava）
+	HaveJavaMajor int    `json:"-"`
+	HaveJavaPath  string `json:"-"`
 }
 
 // createSteps 创建流水线的步骤名（整合包导入在其后追加额外步骤）。
@@ -269,10 +272,18 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 	kind := mcsrc.KindOf(req.Core)
 	var meta *mcsrc.VersionMeta
 	var javaMajor int
-	if kind == mcsrc.KindProxy {
-		javaMajor = mcsrc.ProxyJava(ctx, req.Core, req.MC, t.Logf)
-	} else {
-		var err error
+	var javaPath string // 不为空 = 已经有能用的，第 1 步不用准备
+	var err error
+	switch {
+	case kind == mcsrc.KindProxy && req.CoreOnly:
+		if javaMajor, javaPath, err = reinstallProxyJava(ctx, t, req); err != nil {
+			return nil, err
+		}
+	case kind == mcsrc.KindProxy:
+		if javaMajor, err = mcsrc.ProxyJava(ctx, req.Core, req.MC, t.Logf); err != nil {
+			return nil, err
+		}
+	default:
 		meta, err = mcsrc.GetVersionMeta(ctx, req.MC)
 		if err != nil {
 			return nil, err
@@ -283,11 +294,13 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 
 	// ---- 步骤 1：准备 Java（本机已装 > 便携 > 下载） ----
 	t.StartStep(1)
-	javaPath, err := java.Resolve(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", javaMajor)))
-	if err != nil {
-		return nil, err
+	if javaPath == "" {
+		javaPath, err = java.Resolve(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", javaMajor)))
+		if err != nil {
+			return nil, err
+		}
+		t.Logf("Java 就绪: %s", javaPath)
 	}
-	t.Logf("Java 就绪: %s", javaPath)
 
 	if err := prepareDir(); err != nil {
 		return nil, err

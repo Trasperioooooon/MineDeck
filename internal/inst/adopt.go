@@ -367,7 +367,10 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 	case major != 0:
 		t.Logf("按你选的用 Java %d", major)
 	case kind == mcsrc.KindProxy:
-		major = mcsrc.ProxyJava(ctx, req.Core, req.MC, t.Logf)
+		var err error
+		if major, err = mcsrc.ProxyJava(ctx, req.Core, req.MC, t.Logf); err != nil {
+			return err
+		}
 	default:
 		if known {
 			if meta, err := mcsrc.GetVersionMeta(ctx, req.MC); err == nil {

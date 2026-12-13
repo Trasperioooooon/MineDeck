@@ -168,7 +168,10 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 	case major != 0:
 		t.Logf("交接的那台用 Java %d（来自 A 的 instance.json）", major)
 	case kind == mcsrc.KindProxy:
-		major = mcsrc.ProxyJava(ctx, mf.Core.Core, mf.Core.MC, t.Logf)
+		var err error
+		if major, err = mcsrc.ProxyJava(ctx, mf.Core.Core, mf.Core.MC, t.Logf); err != nil {
+			return err
+		}
 	default:
 		if known {
 			if meta, err := mcsrc.GetVersionMeta(ctx, mf.Core.MC); err == nil {

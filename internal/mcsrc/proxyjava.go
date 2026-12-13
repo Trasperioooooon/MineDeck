@@ -13,15 +13,18 @@ import (
 )
 
 // 代理端该用哪个 Java。代理端的版本号是它自己的，不能查 Minecraft 的官方元数据，以前每种写死一个（FixedJava）。
-// Velocity 4.0 起要 Java 25，写死的 21 起不来（UnsupportedClassVersionError），所以改成：取 FixedJava 和这个版本
-// 要的最低 Java 里大的那个。只往上加、不往下降：老版本照旧用 FixedJava，和以前一样。
+// Velocity 4.0 起要 Java 25，写死的 21 起不来（UnsupportedClassVersionError）。这里分清两个数：
 //
-// 「这个版本要的最低 Java」先问 Fill v3（版本信息里的 java.version.minimum），问不到时用本次运行里问到过的，
-// 再不行按版本号推（velocityJavaByVersion）。Waterfall 不问：Fill 给它每个版本都写 8，而 1.21 的 jar 里
-// 主类是 Java 11 的、另有五百多个类是 Java 17 的（2026-12-13 看过 615 这个构建），写死的 17 才对。
+//   - 这个版本真的要求的最低 Java（ProxyNeedJava）：先问 Fill v3（版本信息里的 java.version.minimum），问不到时用本次运行里
+//     问到过的，再不行按版本号推（velocityJavaByVersion）；不知道时是 0。判断「现有的 Java 够不够」只能用它。
+//   - MineDeck 替用户挑的（ProxyJava）：FixedJava 和上面那个里大的。新建、接管、导入时没有指定 Java 就用它。
+//     只往上加、不往下降：Velocity 3.x 照旧用 21。
+//
+// Waterfall 不问，算不知道：Fill 给它每个版本都写 8，而 1.21 的 jar 里主类是 Java 11 的、另有五百多个类是 Java 17 的
+// （2026-12-13 看过 615 这个构建），替用户挑时照旧用 17。
 
 // proxyJavaTimeout 问一次 Fill 最多等多久。问不到只是退回按版本号推，不值得让新建、接管停在那里等。
-const proxyJavaTimeout = 10 * time.Second
+var proxyJavaTimeout = 10 * time.Second // 是变量：测试里改短
 
 // fillJavaSeen 本次运行里从 Fill 看到过的最低 Java：键是「项目/版本」，值是 int。给不能联网的 MinJavaCached 用。
 var fillJavaSeen sync.Map
@@ -62,46 +65,79 @@ func fillMinJava(ctx context.Context, project, ver string) (int, error) {
 	return 0, fmt.Errorf("版本信息里没有写")
 }
 
-// velocityJavaByVersion 按版本号推 Velocity 要的最低 Java，只认得比 FixedJava 高的（4.0 起 25）；别的返回 0。
+// velocityJavaByVersion 按版本号推 Velocity 要的最低 Java，照 Fill v3 在 2026-12-13 写的；比 4 更新的按 25，没列的返回 0（不知道）。
 func velocityJavaByVersion(ver string) int {
-	major, _, _ := strings.Cut(ver, ".")
-	if n, err := strconv.Atoi(major); err == nil && n >= 4 {
+	majorStr, rest, _ := strings.Cut(ver, ".")
+	minorStr, _, _ := strings.Cut(rest, ".")
+	major, err := strconv.Atoi(majorStr)
+	if err != nil {
+		return 0
+	}
+	minor, _ := strconv.Atoi(minorStr)
+	switch {
+	case major >= 4:
 		return 25
+	case major == 3 && minor >= 5:
+		return 21
+	case major == 3 && minor >= 3:
+		return 17
+	case major == 3 && minor >= 1:
+		return 11
 	}
 	return 0
 }
 
-// ProxyJava 代理类核心的 ver 这个版本该用哪个 Java 大版本（见文件开头），把依据记进日志。非代理类返回 0。
-func ProxyJava(ctx context.Context, core Core, ver string, logf func(string, ...any)) int {
-	fixed := FixedJavaOf(core)
-	if fixed == 0 {
+// ProxyNeedJava 代理类核心的 ver 这个版本真的要求的最低 Java 大版本（见文件开头），把依据记进日志；不知道返回 0，非代理类也是 0。
+// 出错只有一种：ctx 被取消或到了总时限，调用方应当直接结束。问 PaperMC 自己的那点时限到了不算出错，按问不到处理。
+func ProxyNeedJava(ctx context.Context, core Core, ver string, logf func(string, ...any)) (int, error) {
+	if core != CoreVelocity {
+		return 0, ctx.Err()
+	}
+	ver = strings.TrimSpace(ver)
+	need, err := fillMinJava(ctx, "velocity", ver)
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+	if err == nil {
+		logf("代理端 %s %s 需要 Java %d 或更高（来自 PaperMC 的版本信息）", core, ver, need)
+		return need, nil
+	}
+	if need = ProxyNeedJavaCached(core, ver); need > 0 {
+		logf("没能从 PaperMC 查到 %s %s 需要的 Java（%v），按需要 Java %d 或更高处理", core, ver, err, need)
+	} else {
+		logf("没能从 PaperMC 查到 %s %s 需要的 Java（%v）", core, ver, err)
+	}
+	return need, nil
+}
+
+// ProxyNeedJavaCached 同 ProxyNeedJava，但不联网：用本次运行里问到过的，没有就按版本号推。
+func ProxyNeedJavaCached(core Core, ver string) int {
+	if core != CoreVelocity {
 		return 0
 	}
 	ver = strings.TrimSpace(ver)
-	if core == CoreVelocity {
-		need, err := fillMinJava(ctx, "velocity", ver)
-		if err != nil {
-			major := ProxyJavaCached(core, ver)
-			logf("没能从 PaperMC 查到 %s %s 需要的 Java（%v），按 Java %d 准备", core, ver, err, major)
-			return major
-		}
-		if need > fixed {
-			logf("代理端 %s %s 需要 Java %d（来自 PaperMC 的版本信息）", core, ver, need)
-			return need
-		}
+	if n, ok := fillJavaSeen.Load("velocity/" + ver); ok {
+		return n.(int)
 	}
-	logf("代理端 %s 使用 Java %d", core, fixed)
-	return fixed
+	return velocityJavaByVersion(ver)
 }
 
-// ProxyJavaCached 同 ProxyJava，但不联网：用本次运行里问到过的，没有就按版本号推。非代理类返回 0。
+// ProxyJava 没有指定 Java 时，代理类核心的 ver 这个版本用哪个大版本（见文件开头），把依据记进日志。非代理类返回 0。出错同 ProxyNeedJava。
+func ProxyJava(ctx context.Context, core Core, ver string, logf func(string, ...any)) (int, error) {
+	fixed := FixedJavaOf(core)
+	if fixed == 0 {
+		return 0, nil
+	}
+	need, err := ProxyNeedJava(ctx, core, ver, logf)
+	if err != nil {
+		return 0, err
+	}
+	major := max(fixed, need)
+	logf("代理端 %s 使用 Java %d", core, major)
+	return major, nil
+}
+
+// ProxyJavaCached 同 ProxyJava，但不联网（见 ProxyNeedJavaCached）。非代理类返回 0。
 func ProxyJavaCached(core Core, ver string) int {
-	major, ver := FixedJavaOf(core), strings.TrimSpace(ver)
-	if core != CoreVelocity {
-		return major
-	}
-	if n, ok := fillJavaSeen.Load("velocity/" + ver); ok {
-		return max(major, n.(int))
-	}
-	return max(major, velocityJavaByVersion(ver))
+	return max(FixedJavaOf(core), ProxyNeedJavaCached(core, ver))
 }

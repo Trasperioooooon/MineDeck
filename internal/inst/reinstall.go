@@ -26,7 +26,8 @@ import (
 )
 
 // 重新安装核心（B5-34）：核心装坏了（安装器以 0 退出却没装完、核心文件被删或损坏）时，只重新下载核心、重跑安装器，
-// 存档、模组、插件、配置和启动设置不动。作者 12-05 定的做法：
+// 存档、模组、插件、配置和启动设置不动（只有一处例外：代理端配的 Java 低于这个版本的要求、起不来时一起换上，见 reinstallProxyJava）。
+// 作者 12-05 定的做法：
 //
 //   - 先在服务器文件夹里的 .minedeck/reinstall/new 另装一份，走新建服务器那条流水线（installCoreSteps：官方元数据、镜像、校验值、
 //     Forge / NeoForge 跑官方安装器）。Forge / NeoForge 先把服务器原有的、校验值对得上的依赖库放进去，安装器只补缺的和坏的。
@@ -159,7 +160,8 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 
 	// 只装核心：不写 eula.txt、server.properties，不做 log4j 防护（服务器原有的都不动，老版本也不白下一份 log4j 配置），
 	// 也不标第五步「写入配置文件」；最后一步「替换核心文件」在下面 BeginCommit 以后自己标
-	req := CreateReq{Name: s.Name, Core: s.Core, MC: s.MC, Build: s.Build, XmxMB: max(s.XmxMB, 512), CoreOnly: true}
+	req := CreateReq{Name: s.Name, Core: s.Core, MC: s.MC, Build: s.Build, XmxMB: max(s.XmxMB, 512), CoreOnly: true,
+		HaveJavaMajor: s.JavaMajor, HaveJavaPath: s.JavaPath}
 	staged, err := reinstallInstall(ctx, t, req, newDir, func() error {
 		if err := os.MkdirAll(newDir, 0o755); err != nil {
 			return err
@@ -238,21 +240,51 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 	return nil
 }
 
-// raiseProxyJava 代理端重新安装以后，这个版本要的 Java 比服务器现在用的高，就换成流水线刚准备好的那个：以前的 MineDeck
-// 给 Velocity 4.0 起的版本配了 Java 21，起不来。只往上换，用户自己选的更高的不动；别的核心重装不改 Java。
+// reinstallProxyJava 重新安装代理端的核心时用哪个 Java。服务器现在用的够这个版本真的要求（mcsrc.ProxyNeedJava）就接着用它，
+// path 就是它的路径：不换，也不为此准备、下载另一份（代理端装核心用不着运行 Java）。不够时返回要换上的大版本，
+// 同新建时替用户挑的，path 为空，由安装流水线去准备，装好以后 raiseProxyJava 换上。
+func reinstallProxyJava(ctx context.Context, t *tasks.Task, req CreateReq) (major int, path string, err error) {
+	need, err := mcsrc.ProxyNeedJava(ctx, req.Core, req.MC, t.Logf)
+	if err != nil {
+		return 0, "", err
+	}
+	if req.HaveJavaMajor >= need {
+		t.Logf("继续使用这台服务器现在的 Java %d", req.HaveJavaMajor)
+		return req.HaveJavaMajor, req.HaveJavaPath, nil
+	}
+	major = max(mcsrc.FixedJavaOf(req.Core), need)
+	t.Logf("这台服务器现在的 Java %d 不够，装好核心以后换成 Java %d", req.HaveJavaMajor, major)
+	return major, "", nil
+}
+
+// ReinstallJava 重新安装这台服务器的核心时会连 Java 一起换成哪个大版本；0 = 不换。给确认框、预览用，不联网
+// （规则同 reinstallProxyJava，只是用本次运行里问到过的、或者按版本号推的要求）。
+func ReinstallJava(s Settings) int {
+	need := mcsrc.ProxyNeedJavaCached(s.Core, s.MC)
+	if s.JavaMajor >= need {
+		return 0
+	}
+	return max(mcsrc.FixedJavaOf(s.Core), need)
+}
+
+// raiseProxyJava 代理端原来的 Java 不够时（见 reinstallProxyJava），核心换好以后把 Java 换成流水线准备好的 staged 那个：
+// 以前的 MineDeck 给 Velocity 4.0 起的版本配了 Java 21，起不来。够用的、别的核心都不动。
 // 没换成只记日志，不算重装失败：核心已经换好了，Java 可以到设置里换。
 func (m *Manager) raiseProxyJava(t *tasks.Task, i *Instance, staged *Instance) {
-	old, _ := i.JavaSnapshot()
-	if mcsrc.KindOf(i.Core) != mcsrc.KindProxy || staged.JavaPath == "" || staged.JavaMajor <= old {
+	oldMajor, oldPath := i.JavaSnapshot()
+	if mcsrc.KindOf(i.Core) != mcsrc.KindProxy || staged.JavaPath == "" || staged.JavaMajor <= oldMajor {
 		return
 	}
+	saved := false // 新的 Java 存进 instance.json 了
 	set := func() error {
 		i.procMu.Lock()
 		defer i.procMu.Unlock()
 		i.JavaMajor, i.JavaPath = staged.JavaMajor, staged.JavaPath
 		if err := m.saveInstance(i); err != nil {
+			i.JavaMajor, i.JavaPath = oldMajor, oldPath // 没存上：内存里也放回去，免得现在是新的、重开又变回旧的
 			return err
 		}
+		saved = true
 		return writeRunBat(i)
 	}
 	var err error
@@ -261,11 +293,17 @@ func (m *Manager) raiseProxyJava(t *tasks.Task, i *Instance, staged *Instance) {
 	} else {
 		err = set()
 	}
-	if err != nil {
-		t.Logf("这个版本需要 Java %d，没能自动换上（%v），请在「设置 → 启动与内存」中更换", staged.JavaMajor, err)
-		return
+	need := mcsrc.ProxyNeedJavaCached(i.Core, i.MC) // 刚问过，问到的已经记下了
+	switch {
+	case err == nil:
+		t.Logf("这个版本需要 Java %d 或更高，已从 Java %d 换成 Java %d", need, oldMajor, staged.JavaMajor)
+	case saved:
+		t.Logf("这个版本需要 Java %d 或更高，已从 Java %d 换成 Java %d，在 MineDeck 中启动时生效；但没能更新 run.bat（%v），里面仍是原来的 Java。请在「设置 → 启动与内存」里点一次保存",
+			need, oldMajor, staged.JavaMajor, err)
+	default:
+		t.Logf("核心已经换好，但没能把 Java %d 换成 Java %d（%v），设置里仍是原来的。这个版本需要 Java %d 或更高，请在「设置 → 启动与内存」中更换以后再启动",
+			oldMajor, staged.JavaMajor, err, need)
 	}
-	t.Logf("这个版本需要 Java %d，已从 Java %d 换成它", staged.JavaMajor, old)
 }
 
 // keptLabel 重装时没动的是哪几样（同界面确认框里那句）：代理端没有存档，原版没有插件、模组。

@@ -1,44 +1,76 @@
 package inst
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"minedeck/internal/dl"
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
 )
 
-// stubVelocity 让 Fill v3 有一个 ver 版本的 Velocity，要 Java need（0 = 查不到这个版本要什么）；别的地址一律不通。
-func stubVelocity(t *testing.T, ver string, need int) {
+// stubProxyFill 让 Fill v3 有一个 ver 版本的代理端 project（构建 59），写着要 Java need（0 = 查不到这个版本要什么）；
+// 别的地址一律不通，Java 的下载源也是。返回问过哪些地址。
+func stubProxyFill(t *testing.T, project, ver string, need int) func() []string {
 	t.Helper()
-	jar := bytes.Repeat([]byte("V"), 256*1024)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: "pad", Method: zip.Store}) // 不压缩：核心太小会被当成没下全
+	if err == nil {
+		_, err = w.Write(bytes.Repeat([]byte("V"), 256*1024))
+	}
+	if err = errors.Join(err, zw.Close()); err != nil {
+		t.Fatal(err)
+	}
+	jar := buf.Bytes()
 	sum := sha256.Sum256(jar)
-	root := "https://fill.papermc.io/v3/projects/velocity/versions/" + ver
+	root := "https://fill.papermc.io/v3/projects/" + project + "/versions/" + ver
+	build := fmt.Sprintf(`{"id":59,"channel":"BETA","downloads":{"server:default":{"name":"%s.jar","url":"https://fill-data.example/%s.jar","size":%d,"checksums":{"sha256":%q}}}}`,
+		project, project, len(jar), hex.EncodeToString(sum[:]))
 	replies := map[string][]byte{
-		root + "/builds/latest": fmt.Appendf(nil, `{"id":59,"channel":"BETA","downloads":{"server:default":{"name":"velocity.jar","url":"https://fill-data.example/velocity.jar","size":%d,"checksums":{"sha256":%q}}}}`,
-			len(jar), hex.EncodeToString(sum[:])),
-		"https://fill-data.example/velocity.jar": jar,
+		root + "/builds/latest":                         []byte(build),
+		root + "/builds":                                []byte("[" + build + "]"),
+		"https://fill-data.example/" + project + ".jar": jar,
 	}
 	if need > 0 {
 		replies[root] = fmt.Appendf(nil, `{"version":{"id":%q,"java":{"version":{"minimum":%d}}},"builds":[59]}`, ver, need)
 	}
+	var mu sync.Mutex
+	var asked []string
 	old := dl.Client.Transport
 	t.Cleanup(func() { dl.Client.Transport = old })
 	dl.Client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		asked = append(asked, r.URL.String())
+		mu.Unlock()
 		b, ok := replies[r.URL.String()]
 		if !ok {
 			return nil, fmt.Errorf("测试不应联网请求：%s", r.URL)
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(b))}, nil
 	})
+	return func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(asked) }
+}
+
+// putPortable 放一套装好的便携 Java（假的）：要用时直接用，不下载。
+func putPortable(t *testing.T, major int) string {
+	t.Helper()
+	p := java.Exe(major)
+	writeTree(t, filepath.Dir(p), map[string]string{filepath.Base(p): "java"})
+	return p
 }
 
 // 新建、接管 Velocity 都按这个版本要的 Java 准备和登记：Fill 说了算，问不到时 4.0 起按 25；3.x 照旧 21。
@@ -54,10 +86,9 @@ func TestProxyUsesJavaItsVersionNeeds(t *testing.T) {
 		t.Run(c.ver, func(t *testing.T) {
 			m, user := adoptEnv(t)
 			for _, major := range []int{21, 25} { // 装好的便携 Java：直接用，不下载
-				p := java.Exe(major)
-				writeTree(t, filepath.Dir(p), map[string]string{filepath.Base(p): "java"})
+				putPortable(t, major)
 			}
-			stubVelocity(t, c.ver, c.need)
+			stubProxyFill(t, "velocity", c.ver, c.need)
 
 			id, err := m.CreateAsync(CreateReq{Name: "新建的", Core: mcsrc.CoreVelocity, MC: c.ver})
 			if err != nil {
@@ -69,8 +100,13 @@ func TestProxyUsesJavaItsVersionNeeds(t *testing.T) {
 
 			dir := filepath.Join(user, "proxy")
 			writeTree(t, dir, map[string]string{"velocity.jar": "zip:" + manifestOf("com.velocitypowered.proxy.Velocity")})
-			if log, err := adopt(t, m, AdoptReq{Dir: dir, Name: "接管的", Core: mcsrc.CoreVelocity, MC: c.ver, LaunchTarget: "jar:velocity.jar"}); err != nil {
-				t.Fatalf("接管失败：%v\n%s", err, log)
+			// 不用 adopt：它拿已经取消的 ctx 当「不联网」，问不到 PaperMC
+			id, err = m.AdoptAsync(AdoptReq{Dir: dir, Name: "接管的", Core: mcsrc.CoreVelocity, MC: c.ver, LaunchTarget: "jar:velocity.jar"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sn := waitTask(t, m, id); sn.Err != "" {
+				t.Fatalf("接管失败：%s\n%s", sn.Err, strings.Join(sn.Log, "\n"))
 			}
 
 			for _, name := range []string{"新建的", "接管的"} {
@@ -83,5 +119,173 @@ func TestProxyUsesJavaItsVersionNeeds(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// 重装代理端走真的安装流水线（只替换网络上的回答）：服务器现在用的 Java 够这个版本真的要求（PaperMC 写的最低版本）就原样留着，
+// 不换、也不去准备别的；不够才换。MineDeck 自己的默认（Velocity 21、Waterfall 17）不是版本的要求，不能拿来比。
+func TestReinstallProxyKeepsUsableJava(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		core      mcsrc.Core
+		ver       string
+		need      int // PaperMC 写的最低版本，0 = 问不到
+		have      int
+		installed int // 本机有哪套便携 Java，0 = 都没有（要用就得下，下载源不通）
+		want      int
+		log       string
+	}{
+		{"3.x 手选了较低的", mcsrc.CoreVelocity, "3.4.0-SNAPSHOT", 17, 17, 21, 17, ""},
+		{"配着更高的、本机没有 25、下载源不通", mcsrc.CoreVelocity, "4.3.2-SNAPSHOT", 25, 26, 0, 26, ""},
+		{"正好够的也不准备另一份", mcsrc.CoreVelocity, "3.5.1", 21, 21, 0, 21, ""},
+		{"旧的 4.x 配着 21", mcsrc.CoreVelocity, "4.3.1", 25, 21, 25, 25, "需要 Java 25"},
+		{"问不到时按版本号推", mcsrc.CoreVelocity, "4.9.0", 0, 21, 25, 25, "需要 Java 25"},
+		{"3.x 配得比要求还低：说真的要求，换成默认的", mcsrc.CoreVelocity, "3.3.0-SNAPSHOT", 17, 11, 21, 21, "需要 Java 17"},
+		{"Waterfall 不知道要求，不换", mcsrc.CoreWaterfall, "1.21", 8, 11, 17, 11, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dltest.FastRetry(t)
+			adoptEnv(t) // 便携 Java 放在临时的 runtimes 里
+			if c.installed > 0 {
+				putPortable(t, c.installed)
+			}
+			asked := stubProxyFill(t, string(c.core), c.ver, c.need)
+			oldJava := filepath.Join(t.TempDir(), "old", fakeJavaBin())
+			m, i := reinstallManager(t, Settings{Name: "代理", Core: c.core, MC: c.ver, Build: "59", XmxMB: 1024, XmsMB: 512,
+				JavaMajor: c.have, JavaPath: oldJava, LaunchTarget: "jar:server.jar"}, map[string]string{"server.jar": "OLD"})
+			id, err := m.ReinstallCoreAsync(i.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap := waitReinstall(t, m, id)
+			log := strings.Join(snap.Log, "\n")
+			if snap.Err != "" {
+				t.Fatalf("应成功：%s\n%s", snap.Err, log)
+			}
+			wantPath := oldJava
+			if c.want != c.have {
+				wantPath = java.Exe(c.want)
+			}
+			if major, p := i.JavaSnapshot(); major != c.want || p != wantPath {
+				t.Errorf("Java %d %s，应为 %d %s", major, p, c.want, wantPath)
+			}
+			if got := mustRead(t, filepath.Join(i.Dir, "instance.json")); !strings.Contains(got, fmt.Sprintf(`"javaMajor": %d`, c.want)) {
+				t.Errorf("instance.json 应是 Java %d：%s", c.want, got)
+			}
+			if got := mustRead(t, filepath.Join(i.Dir, "run.bat")); !strings.Contains(got, wantPath) {
+				t.Errorf("run.bat 应用 %s：%s", wantPath, got)
+			}
+			swapped := fmt.Sprintf("已从 Java %d 换成 Java %d", c.have, c.want)
+			if c.log == "" && strings.Contains(log, "换成") || c.log != "" && !(strings.Contains(log, c.log) && strings.Contains(log, swapped)) {
+				t.Errorf("日志应含 %q（空 = 没换），换了的写 %q：%s", c.log, swapped, log)
+			}
+			for _, u := range asked() { // 只该问 PaperMC，不去找 Java
+				if !strings.HasPrefix(u, "https://fill") {
+					t.Errorf("不该去下载 Java：%s", u)
+				}
+			}
+			if marks, _ := filepath.Glob(filepath.Join(filepath.Dir(java.Dir(25)), "*.incomplete")); len(marks) > 0 {
+				t.Errorf("不该留下「没装完整」的记号：%v", marks)
+			}
+			if b, err := os.ReadFile(filepath.Join(i.Dir, "server.jar")); err != nil || len(b) < 256*1024 {
+				t.Errorf("核心应换成新装的：%d 字节 %v", len(b), err)
+			}
+		})
+	}
+}
+
+// 换 Java 时写盘失败：instance.json 没存上的，内存里也放回原来的 Java；只是 run.bat 没写上的，Java 已经换好了，日志分别说清。
+func TestRaiseProxyJavaWriteFails(t *testing.T) {
+	for _, c := range []struct {
+		name, block string // block 换成非空文件夹，写不进去
+		want        int
+		log         string
+	}{
+		{"instance.json 没存上", "instance.json", 21, "没能把 Java 21 换成 Java 25"},
+		{"run.bat 没写上", "run.bat", 25, "已从 Java 21 换成 Java 25，在 MineDeck 中启动时生效；但没能更新 run.bat"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			adoptEnv(t)
+			staged := &Instance{Settings: Settings{JavaMajor: 25, JavaPath: putPortable(t, 25)}}
+			oldJava := filepath.Join(t.TempDir(), fakeJavaBin())
+			m, i := reinstallManager(t, Settings{Name: "代理", Core: mcsrc.CoreVelocity, MC: "4.3.2-SNAPSHOT", Build: "59",
+				JavaMajor: 21, JavaPath: oldJava, LaunchTarget: "jar:server.jar"}, map[string]string{c.block + "/x": "占着"})
+			tk, _ := m.Tasks.New("重装", ReinstallSteps)
+			m.raiseProxyJava(tk, i, staged)
+			wantPath := oldJava
+			if c.want == 25 {
+				wantPath = staged.JavaPath
+			}
+			if major, p := i.JavaSnapshot(); major != c.want || p != wantPath {
+				t.Errorf("内存里是 Java %d %s，应为 %d %s", major, p, c.want, wantPath)
+			}
+			if log := strings.Join(tk.Snapshot().Log, "\n"); !strings.Contains(log, c.log) || !strings.Contains(log, "设置 → 启动与内存") {
+				t.Errorf("日志应含 %q，并说到哪里补：%s", c.log, log)
+			}
+		})
+	}
+}
+
+// 确认框、预览里说的「会连 Java 一起换」：不联网，拿版本真的要求比，不拿 MineDeck 的默认比。
+func TestReinstallJava(t *testing.T) {
+	for _, c := range []struct {
+		core       mcsrc.Core
+		ver        string
+		have, want int
+	}{
+		{mcsrc.CoreVelocity, "4.7.0", 21, 25},
+		{mcsrc.CoreVelocity, "4.7.0", 25, 0},
+		{mcsrc.CoreVelocity, "4.7.0", 26, 0},
+		{mcsrc.CoreVelocity, "3.4.9", 17, 0},
+		{mcsrc.CoreVelocity, "3.4.9", 11, 21}, // 要 17，换的话用默认的 21
+		{mcsrc.CoreVelocity, "认不出的版本", 8, 0},
+		{mcsrc.CoreWaterfall, "1.21", 11, 0},
+		{mcsrc.CorePaper, "1.21.4", 17, 0},
+	} {
+		if got := ReinstallJava(Settings{Core: c.core, MC: c.ver, JavaMajor: c.have}); got != c.want {
+			t.Errorf("%s %s 配着 Java %d：换成 %d，应为 %d", c.core, c.ver, c.have, got, c.want)
+		}
+	}
+}
+
+// 等 PaperMC 回答时点了取消：直接按已取消结束，不接着走备用规则去准备 Java（会留下「没装完整」的记号）。
+func TestCreateProxyCancelWhileAsking(t *testing.T) {
+	dltest.FastRetry(t)
+	m, _ := adoptEnv(t)
+	asking := make(chan struct{}, 8)
+	var mu sync.Mutex
+	var others []string
+	old := dl.Client.Transport
+	t.Cleanup(func() { dl.Client.Transport = old })
+	dl.Client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "fill.papermc.io" {
+			mu.Lock()
+			others = append(others, r.URL.String())
+			mu.Unlock()
+			return nil, fmt.Errorf("测试不应联网请求：%s", r.URL)
+		}
+		asking <- struct{}{}
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	id, err := m.CreateAsync(CreateReq{Name: "代理", Core: mcsrc.CoreVelocity, MC: "4.6.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-asking
+	if !m.Tasks.Cancel(id) {
+		t.Fatal("应能取消")
+	}
+	snap := waitTask(t, m, id)
+	if !snap.Cancelled {
+		t.Errorf("应按已取消结束：%+v", snap)
+	}
+	if log := strings.Join(snap.Log, "\n"); strings.Contains(log, "需要 Java") || strings.Contains(log, "使用 Java") {
+		t.Errorf("取消了就不该接着选 Java：%s", log)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if _, err := os.Stat(java.Dir(25) + ".incomplete"); err == nil || len(others) > 0 {
+		t.Errorf("不该去准备 Java：记号 %v，请求 %v", err == nil, others)
 	}
 }

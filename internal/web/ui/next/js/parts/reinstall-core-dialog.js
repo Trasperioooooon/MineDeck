@@ -1,7 +1,7 @@
 // 重新安装核心（B5-34，design-system/redesign/detail.html 的 reinstallWhy、askReinstall）：
 // 详情页「···」的「重新安装核心…」和控制台横幅「核心文件缺失或已损坏」上的那颗共用。
 // 灰着的原因先看服务器停没停（同导出、删除），再看后端给的 reinstallWhy（核心是「其他」、没记下构建号或版本）；
-// 确认框写明要装的是哪个（核心、版本、构建）和什么不变，核心不是 MineDeck 装的（coreForeign）多一句黄字；
+// 确认框写明要装的是哪个（核心、版本、构建）和什么不变，会连 Java 一起换时（reinstallJava）写明从几换成几，核心不是 MineDeck 装的（coreForeign）多一句黄字；
 // 确认以后先过离开前拦（有没保存的修改先存或丢），再 POST /api/instances/{name}/core/reinstall，拿到 taskId 去任务页。
 
 import { isLeft } from "../core/api.js";
@@ -54,7 +54,10 @@ export async function openReinstallCoreDialog(ctx, inst) {
       h("span", { class: "k-mono", text: targetOf(inst) }),
       INSTALLER_CORES.has(inst.core) ? "，重新运行官方安装器，替换核心文件与依赖库。" : "，替换核心文件。",
     ),
-    h("p", { class: "in-rc-p is-dim", text: `${keptOf(inst)}和启动设置不变；安装失败时保留原有核心。` }),
+    inst.reinstallJava
+      ? h("p", { class: "in-rc-p", text: `当前的 Java ${inst.javaMajor} 低于该版本的要求，将一并更换为 Java ${inst.reinstallJava}。` })
+      : null,
+    h("p", { class: "in-rc-p is-dim", text: `${keptOf(inst)}和${inst.reinstallJava ? "其他" : ""}启动设置不变；安装失败时保留原有核心。` }),
     inst.coreForeign
       ? h("p", { class: "in-rc-p is-warn", text: "该服务器的核心并非由 MineDeck 安装，重新安装后将改用官方发布的版本，对核心文件所做的改动不会保留。" })
       : null,

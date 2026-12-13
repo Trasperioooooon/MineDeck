@@ -2,12 +2,14 @@ package mcsrc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"minedeck/internal/dl"
 )
@@ -64,7 +66,7 @@ func TestProxyJava(t *testing.T) {
 		want int
 		log  string
 	}{
-		{CoreVelocity, "4.3.2-SNAPSHOT", 25, "需要 Java 25（来自 PaperMC"},
+		{CoreVelocity, "4.3.2-SNAPSHOT", 25, "需要 Java 25 或更高（来自 PaperMC"},
 		{CoreVelocity, "5.0.0", 29, "需要 Java 29"},
 		{CoreVelocity, "3.5.1", 21, "使用 Java 21"},
 		{CoreVelocity, "3.4.0", 21, "使用 Java 21"},     // 只往上加：老版本照旧 21
@@ -77,8 +79,8 @@ func TestProxyJava(t *testing.T) {
 		{CorePaper, "1.21.4", 0, ""},
 	} {
 		var log strings.Builder
-		got := ProxyJava(context.Background(), c.core, c.ver, func(f string, a ...any) { fmt.Fprintf(&log, f+"\n", a...) })
-		if got != c.want || !strings.Contains(log.String(), c.log) || (c.log == "" && log.Len() > 0) {
+		got, err := ProxyJava(context.Background(), c.core, c.ver, func(f string, a ...any) { fmt.Fprintf(&log, f+"\n", a...) })
+		if err != nil || got != c.want || !strings.Contains(log.String(), c.log) || (c.log == "" && log.Len() > 0) {
 			t.Errorf("%s %s：Java %d（应为 %d），日志 %q（应含 %q）", c.core, c.ver, got, c.want, log.String(), c.log)
 		}
 	}
@@ -86,6 +88,73 @@ func TestProxyJava(t *testing.T) {
 		if !strings.HasPrefix(p, "velocity/") {
 			t.Errorf("只该问 Velocity 的：%s", p)
 		}
+	}
+}
+
+// 版本真的要求的最低 Java：PaperMC 写多少是多少，不和 MineDeck 的默认取大；问不到先用问到过的，再按版本号推；Waterfall 不知道。
+func TestProxyNeedJava(t *testing.T) {
+	replies := map[string]string{
+		"velocity/versions/4.3.2-SNAPSHOT": fillVer("4.3.2-SNAPSHOT", 25),
+		"velocity/versions/3.4.0":          fillVer("3.4.0", 17),
+		"velocity/versions/5.0.0":          fillVer("5.0.0", 29),
+		"waterfall/versions/1.21":          fillVer("1.21", 8),
+	}
+	stubFill(t, replies)
+	ask := func(core Core, ver string) int {
+		t.Helper()
+		n, err := ProxyNeedJava(context.Background(), core, ver, func(string, ...any) {})
+		if err != nil {
+			t.Errorf("%s %s：%v", core, ver, err)
+		}
+		if c := ProxyNeedJavaCached(core, ver); c != n {
+			t.Errorf("%s %s：问完以后不联网的应一样，%d 和 %d", core, ver, c, n)
+		}
+		return n
+	}
+	for _, c := range []struct {
+		core Core
+		ver  string
+		want int
+	}{
+		{CoreVelocity, "4.3.2-SNAPSHOT", 25}, {CoreVelocity, "3.4.0", 17}, {CoreVelocity, "5.0.0", 29},
+		// 下面几个问不到，按版本号推
+		{CoreVelocity, "4.9.0", 25}, {CoreVelocity, "3.6.0-SNAPSHOT", 21}, {CoreVelocity, "3.5.9", 21}, {CoreVelocity, "3.3.0-SNAPSHOT", 17},
+		{CoreVelocity, "3.1.1", 11}, {CoreVelocity, "3.0.0-dev", 0}, {CoreVelocity, "1.1.9", 0}, {CoreVelocity, "认不出的版本", 0},
+		{CoreWaterfall, "1.21", 0}, {CorePaper, "1.21.4", 0},
+	} {
+		if got := ask(c.core, c.ver); got != c.want {
+			t.Errorf("%s %s：要 Java %d，应为 %d", c.core, c.ver, got, c.want)
+		}
+	}
+	delete(replies, "velocity/versions/5.0.0")
+	if got := ask(CoreVelocity, "5.0.0"); got != 29 {
+		t.Errorf("这次问不到，应用本次运行里问到过的 29：%d", got)
+	}
+}
+
+// 调用方取消了（或到了总时限）要报出来，不能当成「没问到」接着走；只是问 PaperMC 自己的时限到了才走备用规则。
+func TestProxyJavaCancelled(t *testing.T) {
+	stubFill(t, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	dl.Client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		cancel()
+		return nil, r.Context().Err()
+	})
+	var log strings.Builder
+	n, err := ProxyJava(ctx, CoreVelocity, "4.3.2", func(f string, a ...any) { fmt.Fprintf(&log, f+"\n", a...) })
+	if !errors.Is(err, context.Canceled) || n != 0 || log.Len() > 0 {
+		t.Errorf("取消了应报出来：%d %v %q", n, err, log.String())
+	}
+
+	old := proxyJavaTimeout
+	proxyJavaTimeout = 20 * time.Millisecond
+	defer func() { proxyJavaTimeout = old }()
+	dl.Client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	if n, err := ProxyJava(context.Background(), CoreVelocity, "4.3.2", func(string, ...any) {}); err != nil || n != 25 {
+		t.Errorf("只是问 PaperMC 超时，应按版本号推：%d %v", n, err)
 	}
 }
 

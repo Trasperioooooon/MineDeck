@@ -71,6 +71,8 @@ type instSummary struct {
 	IconURL string `json:"iconUrl,omitempty"`
 	// ReinstallWhy 不管开没开，这台服务器的核心为什么不能重新安装（核心是「其他」、没记下版本或构建号）；能装时省略（B5-34）
 	ReinstallWhy string `json:"reinstallWhy,omitempty"`
+	// ReinstallJava 重新安装核心时会连 Java 一起换成哪个大版本（代理端现有的 Java 低于这个版本的要求时）；不换时省略（见 inst.ReinstallJava）
+	ReinstallJava int `json:"reinstallJava,omitempty"`
 	// CoreForeign 核心不是 MineDeck 装的（接管来的，原地接管和复制一份再接管都算；导入现成服务端用包里的核心；交接包完整模式照抄包里
 	// 记着的原服这一项，老版本导出的包没记的算是）：
 	// 重新安装核心的确认框多一句提醒（见 inst.CoreForeignOf）
@@ -130,7 +132,7 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 		ImportPending: importPending,
 		LanBroadcast:  i.LanBroadcastSnapshot() && lanHold == "", LanBroadcastHold: lanHold,
 		IconURL:      iconURL,
-		ReinstallWhy: inst.ReinstallBlock(snap), CoreForeign: inst.CoreForeignOf(snap),
+		ReinstallWhy: inst.ReinstallBlock(snap), ReinstallJava: inst.ReinstallJava(snap), CoreForeign: inst.CoreForeignOf(snap),
 		AutoStart: snap.Policies.AutoStart,
 	}
 }
