@@ -718,6 +718,36 @@ func TestReinstallForge(t *testing.T) {
 	}
 }
 
+// 中了「换构建以后启动的还是旧版本」的服务器（v3.3.0、v3.3.1 换过构建的 Forge / NeoForge）：记下的构建是 47.4.29，
+// 启动方式还指着 47.4.20，两个版本的文件夹都在。重新安装核心是按记下的构建在空的临时文件夹里装，装出来只有 47.4.29 这一个，
+// 换进去以后启动方式、run.bat 跟着改过来；旧版本的文件夹照旧留着。
+func TestReinstallRepointsStaleLaunchTarget(t *testing.T) {
+	const oldArgs = "libraries/net/minecraftforge/forge/1.20.1-47.4.20/win_args.txt"
+	const newArgs = "libraries/net/minecraftforge/forge/1.20.1-47.4.29/win_args.txt"
+	m, i := reinstallManager(t, Settings{Name: "换过构建", Core: mcsrc.CoreForge, MC: "1.20.1", Build: "47.4.29", XmxMB: 4096, XmsMB: 1024,
+		JavaPath: `C:\Java\bin\java.exe`, LaunchTarget: "args:" + oldArgs}, map[string]string{
+		oldArgs: "-p libraries/a/a.jar\n", newArgs: "-p libraries/a/a.jar\n", "libraries/a/a.jar": "OLD-A", "world/level.dat": "world", "run.bat": "old",
+	})
+	defer stubReinstallInstall(fakeInstall(map[string]string{newArgs: "-p libraries/a/a.jar\n", "libraries/a/a.jar": "NEW-A"}, "args:"+newArgs, nil, nil))()
+	id, err := m.ReinstallCoreAsync(i.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap := waitReinstall(t, m, id); snap.Err != "" {
+		t.Fatalf("任务应成功：%+v", snap)
+	}
+	if s := i.SettingsSnapshot(); s.Build != "47.4.29" || s.LaunchTarget != "args:"+newArgs {
+		t.Errorf("启动方式应跟上记下的构建：%s、%s", s.Build, s.LaunchTarget)
+	}
+	got := treeOf(t, i.Dir)
+	if bat := got["run.bat"]; !strings.Contains(bat, filepath.FromSlash(newArgs)) || strings.Contains(bat, filepath.FromSlash(oldArgs)) {
+		t.Errorf("run.bat 应启动 47.4.29：%q", bat)
+	}
+	if _, ok := got[oldArgs]; !ok {
+		t.Error("旧版本的文件夹不该动")
+	}
+}
+
 // 重新安装 NeoForge（复核 R1-2）：先下好、放进临时文件夹的安装器，installCoreSteps 第 2 步直接用（startCoreDownload）：
 // 不再解析下载信息、不再下（那句「NeoForge 安装器按……校验」只出一次），也不再标这一步（刚才下安装器时换线路的提示还在）。
 // 先下安装器换成替身，装核心的其余部分照 fakeInstall 的样子；第 2 步开头的 startCoreDownload 是真的，它要是联网就记下来。

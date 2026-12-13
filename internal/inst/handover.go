@@ -94,8 +94,9 @@ func RunInstaller(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar
 }
 
 // LocateLaunchTarget 在安装完成的目录里探测启动方式（"args:…" 或 "jar:…"）。
+// 不带构建号：文件夹里并排放着几个版本时取按名字排的第一个（locateLaunchTarget 的 build 为空那一种）。
 func LocateLaunchTarget(dir string, core mcsrc.Core, ctx context.Context, mc string) (string, error) {
-	return locateLaunchTarget(dir, core, ctx, mc)
+	return locateLaunchTarget(dir, core, ctx, mc, "")
 }
 
 // WorldDirs 返回实例的世界存档目录（vanilla 单目录 / bukkit 三目录，读 server.properties 的 level-name）。
