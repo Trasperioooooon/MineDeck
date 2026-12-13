@@ -126,21 +126,6 @@ func TestFindingDetails(t *testing.T) {
 	if len(f.Details) != 2 || !strings.Contains(f.Details[0], "sodium-extra 需要 fabric-api（版本 任意版本）") || !strings.Contains(f.Details[1], "create 需要 flywheel（版本 0.6.10 or later）") {
 		t.Errorf("缺少前置（Fabric）：%+v", f.Details)
 	}
-	// 中文 Windows 上的 Fabric（2026-12-13 真机日志，Fabric Loader 0.20.1）：同一段里还有「不兼容」和「要更高的 Java」，都不算缺前置
-	f = get("missing-deps@fabric-1.21.1-zh.log", "missing-deps", modinfo.Mod{File: "dbtools-2.4.6.jar", ID: "dbtools"})
-	if want := []string{
-		"dbtools 需要 axiom（版本 6.2.0），装的是 6.2.1，版本不对",
-		"ftbqopt 需要 ftbquests（版本 任意版本），但没有装",
-		"fabric-permissions-api-v0 需要 minecraft（版本 1.21.6 及以上版本），装的是 1.21.1，版本不对",
-		"grimac-mc1215 需要 minecraft（版本 1.21.2 及以上版本），装的是 1.21.1，版本不对",
-		"packetevents-fabric-official 需要 minecraft（版本 1.21.11 以上任意版本），装的是 1.21.1，版本不对",
-	}; !slices.Equal(f.Details, want) {
-		t.Errorf("缺少前置（Fabric 中文）：%s", strings.Join(f.Details, "\n"))
-	}
-	if f.Summary != "少装了前置模组，或者前置的版本不对：axiom、ftbquests、minecraft" || slices.Contains(f.Mods, "java") || slices.Contains(f.Mods, "moonrise") ||
-		!slices.Equal(f.Files, []string{"dbtools-2.4.6.jar"}) || !strings.Contains(strings.Join(f.Fixes, ""), "是 minecraft 时") {
-		t.Errorf("缺少前置（Fabric 中文）：%+v", f)
-	}
 	// Connector 转过来的 Fabric 模组：版本范围是空的，前置装了但加载器说不满足（测试报告 E-06，S2 实测日志）
 	f = get("missing-deps@forge-1.20.1-connector.log", "missing-deps")
 	if len(f.Details) != 2 || !strings.Contains(f.Details[0], "continuity 需要 fabric_api，装的是 0.92.6+1.11.14+1.20.1，加载器认为版本不对") ||
@@ -245,53 +230,163 @@ func TestFindingDetails(t *testing.T) {
 	}
 }
 
-// Fabric Loader 缺前置、前置版本不对的报错跟着系统语言走：英文、简体、繁体，各种版本范围的写法都认，结论一样。
-// 除了 missing-deps@fabric-1.21.1-zh.log 里的几句，这里的行是照 Fabric Loader 0.20.1 的语言文件（Messages*.properties）拼的，不是真机日志。
-func TestFabricMissingDepsLocalized(t *testing.T) {
-	for _, c := range []struct{ name, line, want string }{ // want 是 Details 里的那一句；空串表示不该认
-		{"英文：没装", "\t - Mod 'A' (a) 1.0 requires any version of b, which is missing!", "a 需要 b（版本 任意版本），但没有装"},
-		{"英文：任意小版本", "\t - Mod 'A' (a) 1.0 requires any 1.2.x version of b, which is missing!", "a 需要 b（版本 any 1.2.x version），但没有装"},
-		{"英文：一段范围", "\t - Mod 'A' (a) 1.0 requires any version between 1.2 (inclusive) and 2 (exclusive) of b, which is missing!",
-			"a 需要 b（版本 any version between 1.2 (inclusive) and 2 (exclusive)），但没有装"},
-		{"英文：版本不对", "\t - Mod 'A' (a) 1.0 requires version 6.2.0 of mod 'Axiom' (axiom), but only the wrong version is present: 6.2.1!", "a 需要 axiom（版本 6.2.0），装的是 6.2.1，版本不对"},
-		{"英文：装了两份都不对", "\t - Mod 'A' (a) 1.0 requires version 3 or later of mod 'B' (b), but only the wrong versions are present: 1/2!", "a 需要 b（版本 3 or later），装的是 1/2，版本不对"},
-		{"英文：Java 不算", "\t - Mod 'A' (a) 1.0 requires version 25 or later of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 21!", ""},
-		{"英文：建议安装不算", "\t - Mod 'A' (a) 1.0 recommends any version of b, which is missing!", ""},
-		{"英文：不兼容不算", "\t - Mod 'A' (a) 1.0 is incompatible with any version of mod 'B' (b), yet a conflicting version is present: 2.0!", ""},
+// 中文 Windows 上的 Fabric（2026-12-13 真机日志，Fabric Loader 0.20.1）：一段报错里缺前置、版本不对、不兼容、要更高的 Java 都有，
+// 三条规则各认各的。
+func TestFabricChineseLog(t *testing.T) {
+	in := input(t, "testdata/multi/fabric-1.21.1-zh.log")
+	in.Mods = []modinfo.Mod{{File: "dbtools-2.4.6.jar", ID: "dbtools"}, {File: "moonrise-0.1.0.jar", ID: "moonrise"}, {File: "packetevents-2.15.0.jar", ID: "packetevents-fabric-official"}}
+	rep := Analyze(in)
+	if got := rulesOf(rep); !slices.Equal(got, []string{"missing-deps", "incompatible-mods", "java-version"}) {
+		t.Fatalf("认出 %v", got)
+	}
+	for _, c := range []struct {
+		rule, summary string
+		details       []string
+		files         []string
+		fixes         []string // 修复建议里该有的几处字样
+	}{
+		{"missing-deps", "少装了前置模组，或者前置的版本不对：axiom、ftbquests、minecraft", []string{
+			"dbtools 需要 axiom（版本 6.2.0），装的是 6.2.1，版本不对",
+			"ftbqopt 需要 ftbquests（版本 任意版本），但没有装",
+			"fabric-permissions-api-v0 需要 minecraft（版本 1.21.6 及以上版本），装的是 1.21.1，版本不对",
+			"grimac-mc1215 需要 minecraft（版本 1.21.2 及以上版本），装的是 1.21.1，版本不对",
+			"packetevents-fabric-official 需要 minecraft（版本 1.21.11 以上任意版本），装的是 1.21.1，版本不对",
+		}, []string{"dbtools-2.4.6.jar", "packetevents-2.15.0.jar"}, []string{"版本不对的是 minecraft 时"}},
+		{"incompatible-mods", "有模组声明了不能和另一个模组一起装：async 声明和 moonrise（0.1.0-beta.15+2eae1b1）不兼容；async 声明和 openpartiesandclaims（0.34.1）不兼容；" +
+			"moonrise 声明和 notenoughcrashes（4.4.9+1.21.1）不兼容 等 10 处", []string{
+			"async 声明和 moonrise（0.1.0-beta.15+2eae1b1）不兼容",
+			"async 声明和 openpartiesandclaims（0.34.1）不兼容",
+			"moonrise 声明和 notenoughcrashes（4.4.9+1.21.1）不兼容",
+			"moonrise 声明和 scalablelux（0.1.0.1+fabric.d0d58ab）不兼容",
+			"moonrise 声明和 c2me（0.4.0-alpha.0.30+1.21.1）不兼容",
+			"harimt 声明和 moonrise（0.1.0-beta.15+2eae1b1）不兼容",
+			"harimt 声明和 openpartiesandclaims（0.34.1）不兼容",
+			"zfastnoise 声明和 moonrise（0.1.0-beta.15+2eae1b1）不兼容",
+			"zfastnoise 声明和 noisium（2.7.0+mc1.21-1.21.1）不兼容",
+			"zfastnoise 声明和 noisiumed（3.0.6-fabric-1.21.1）不兼容",
+		}, []string{"moonrise-0.1.0.jar"}, []string{"两个里面留一个"}},
+		{"java-version", "c2me-opts-accel-opencl、c2me-opts-natives-math、packetevents-fabric-official 需要 Java 25 或更高版本，当前使用的是 Java 21", []string{
+			"c2me-opts-accel-opencl 需要 Java 25 及以上版本，当前为 Java 21",
+			"c2me-opts-natives-math 需要 Java 25 及以上版本，当前为 Java 21",
+			"packetevents-fabric-official 需要 Java 25 及以上版本，当前为 Java 21",
+		}, []string{"packetevents-2.15.0.jar"}, []string{"切换为 Java 25", "支持 Java 21 的版本"}},
+	} {
+		f := find(rep, c.rule)
+		if f.Summary != c.summary || !slices.Equal(f.Details, c.details) || !slices.Equal(f.Files, c.files) || len(f.Evidence) != len(c.details) {
+			t.Errorf("%s：%s\n%s\n文件 %v，原文 %d 行", c.rule, f.Summary, strings.Join(f.Details, "\n"), f.Files, len(f.Evidence))
+		}
+		for _, w := range c.fixes {
+			if !strings.Contains(strings.Join(f.Fixes, "\n"), w) {
+				t.Errorf("%s：修复建议里没有「%s」：%q", c.rule, w, f.Fixes)
+			}
+		}
+	}
+}
 
-		{"简体：没装", "\t - 模组 'A' (a) 1.0 需要 b 的 任意版本，但没有安装它！", "a 需要 b（版本 任意版本），但没有装"},
-		{"简体：没装，指定版本", "\t - 模组 'A' (a) 1.0 需要 b 的 1.2.0 版本，但没有安装它！", "a 需要 b（版本 1.2.0），但没有装"},
-		{"简体：任意小版本", "\t - 模组 'A' (a) 1.0 需要 b 的 任意 1.2.x 版本，但没有安装它！", "a 需要 b（版本 任意 1.2.x），但没有装"},
-		{"简体：一段范围", "\t - 模组 'A' (a) 1.0 需要 b 的 从 1.2（含）到 2（不含）的任意版本，但没有安装它！", "a 需要 b（版本 从 1.2（含）到 2（不含）的任意版本），但没有装"},
+// Fabric Loader 的报错跟着系统语言走：英文、简体、繁体，各种版本范围的写法都认，结论一样。
+// 除了真机日志（testdata/multi/fabric-1.21.1-zh.log）里有的句式，这里的行是照 Fabric Loader 的语言文件（Messages*.properties）拼的。
+func TestFabricLocalizedLines(t *testing.T) {
+	const (
+		miss = "missing-deps: "
+		inc  = "incompatible-mods: "
+		java = "java-version: "
+	)
+	for _, c := range []struct{ name, line, want string }{ // want 是「规则: Details 里的那一句」；空串表示哪条都不该认
+		{"英文：没装", "\t - Mod 'A' (a) 1.0 requires any version of b, which is missing!", miss + "a 需要 b（版本 任意版本），但没有装"},
+		{"英文：任意小版本", "\t - Mod 'A' (a) 1.0 requires any 1.2.x version of b, which is missing!", miss + "a 需要 b（版本 any 1.2.x version），但没有装"},
+		{"英文：一段范围", "\t - Mod 'A' (a) 1.0 requires any version between 1.2 (inclusive) and 2 (exclusive) of b, which is missing!",
+			miss + "a 需要 b（版本 any version between 1.2 (inclusive) and 2 (exclusive)），但没有装"},
+		{"英文：版本不对", "\t - Mod 'A' (a) 1.0 requires version 6.2.0 of mod 'Axiom' (axiom), but only the wrong version is present: 6.2.1!", miss + "a 需要 axiom（版本 6.2.0），装的是 6.2.1，版本不对"},
+		{"英文：装了两份都不对", "\t - Mod 'A' (a) 1.0 requires version 3 or later of mod 'B' (b), but only the wrong versions are present: 1/2!", miss + "a 需要 b（版本 3 or later），装的是 1/2，版本不对"},
+		{"英文：Java", "\t - Mod 'A' (a) 1.0 requires version 25 or later of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 21!", java + "a 需要 Java 25 or later，当前为 Java 21"},
+		{"英文：建议安装不算", "\t - Mod 'A' (a) 1.0 recommends any version of b, which is missing!", ""},
+		{"英文：不兼容（0.19.3 起）", "\t - Mod 'A' (a) 1.0 is incompatible with any version of mod 'B' (b), yet a conflicting version is present: 2.0!", inc + "a 声明和 b（2.0）不兼容"},
+		{"英文：不兼容（0.19.2 以前）", "\t - Mod 'A' (a) 1.0 is incompatible with any version before 2 of mod 'B' (b), but a matching version is present: 1.0!",
+			inc + "a 声明和 b（版本 any version before 2）不兼容，装的是 1.0"},
+		{"英文：不兼容，装了两份", "\t - Mod 'A' (a) 1.0 is incompatible with any version of mod 'B' (b), but matching versions are present: 1/2!", inc + "a 声明和 b（1/2）不兼容"},
+		{"英文：冲突只是警告", " - Mod 'A' (a) 1.0 conflicts with any version of mod 'B' (b), which is present with the following version: 2.0!", ""},
+
+		{"简体：没装", "\t - 模组 'A' (a) 1.0 需要 b 的 任意版本，但没有安装它！", miss + "a 需要 b（版本 任意版本），但没有装"},
+		{"简体：没装，指定版本", "\t - 模组 'A' (a) 1.0 需要 b 的 1.2.0 版本，但没有安装它！", miss + "a 需要 b（版本 1.2.0），但没有装"},
+		{"简体：任意小版本", "\t - 模组 'A' (a) 1.0 需要 b 的 任意 1.2.x 版本，但没有安装它！", miss + "a 需要 b（版本 任意 1.2.x），但没有装"},
+		{"简体：一段范围", "\t - 模组 'A' (a) 1.0 需要 b 的 从 1.2（含）到 2（不含）的任意版本，但没有安装它！", miss + "a 需要 b（版本 从 1.2（含）到 2（不含）的任意版本），但没有装"},
 		{"简体：几个范围", "\t - 模组 'A' (a) 1.0 需要 b 的 1.2 以下任意版本、任意 2.x 版本 或 3 及以上版本，但没有安装它！",
-			"a 需要 b（版本 1.2 以下任意版本、任意 2.x 版本 或 3 及以上版本），但没有装"},
-		{"简体：装了两份都不对", "\t - 模组 'A' (a) 1.0 需要 模组 'B' (b) 的 3 及以下版本，但已经安装了的版本 4/5 不对！", "a 需要 b（版本 3 及以下版本），装的是 4/5，版本不对"},
+			miss + "a 需要 b（版本 1.2 以下任意版本、任意 2.x 版本 或 3 及以上版本），但没有装"},
+		{"简体：装了两份都不对", "\t - 模组 'A' (a) 1.0 需要 模组 'B' (b) 的 3 及以下版本，但已经安装了的版本 4/5 不对！", miss + "a 需要 b（版本 3 及以下版本），装的是 4/5，版本不对"},
 		{"简体：名字里有「的」「需要」、括号和单引号", "\t - 模组 '我的 的 'X' (测试) 需要 b 的 包' (a) 1.0 beta 需要 模组 '它 的 (C) 前置' (b-c_d) 的 2 及以上版本，但已经安装了的版本 1 不对！",
-			"a 需要 b-c_d（版本 2 及以上版本），装的是 1，版本不对"},
-		{"简体：Java 不算", "\t - 模组 'A' (a) 1.0 需要 'OpenJDK 64-Bit Server VM' (java) 的 25 及以上版本，但已经安装了的版本 21 不对！", ""},
+			miss + "a 需要 b-c_d（版本 2 及以上版本），装的是 1，版本不对"},
+		{"简体：Java", "\t - 模组 'A' (a) 1.0 需要 'OpenJDK 64-Bit Server VM' (java) 的 25 及以上版本，但已经安装了的版本 21 不对！", java + "a 需要 Java 25 及以上版本，当前为 Java 21"},
 		{"简体：建议安装不算", " - 模组 'A' (a) 1.0 建议安装 b 的 任意版本，但没有安装它！", ""},
 		{"简体：建议的版本不对也不算", " - 模组 'A' (a) 1.0 建议安装 模组 'B' (b) 的 2 及以上版本，但已经安装了的版本 1 不对！", ""},
-		{"简体：不兼容不算", "\t - 模组 'A' (a) 1.0 与 模组 'B' (b) 的 任意版本 不兼容，但已经安装了的版本是 2.0！", ""},
-		{"简体：在服务端被停用、载入不了的不算没装", "\t - 模组 'A' (a) 1.0 需要 b 的 任意版本，但它在此环境中被停用（仅适用于用户端／服务器）！", ""},
+		{"简体：不兼容，写明了版本", "\t - 模组 'A' (a) 1.0 与 模组 'B 与 C' (b) 的 1.2.0 版本 不兼容，但已经安装了的版本是 1.2.0！", inc + "a 声明和 b（版本 1.2.0）不兼容，装的是 1.2.0"},
+		{"简体：冲突只是警告", " - 模组 'A' (a) 1.0 与 模组 'B' (b) 的 任意版本 冲突，但已经安装了的版本是 2.0！", ""},
+		{"简体：在服务端被停用的不算没装", "\t - 模组 'A' (a) 1.0 需要 b 的 任意版本，但它在此环境中被停用（仅适用于用户端／服务器）！", ""},
 		{"简体：中文名玩家在聊天里贴的不算", "[21:42:17] [Server thread/INFO]: <小明> - 模组 'A' (a) 1.0 需要 b 的 任意版本，但没有安装它！", ""},
+		{"简体：聊天里贴的不兼容也不算", "[21:42:17] [Server thread/INFO]: <小明> - 模组 'A' (a) 1.0 与 模组 'B' (b) 的 任意版本 不兼容，但已经安装了的版本是 2.0！", ""},
 
-		{"繁体：没装", "\t - 模組 'A' (a) 1.0 需要 所有版本 b，但該版本缺失！", "a 需要 b（版本 任意版本），但没有装"},
-		{"繁体：没装，要更高版本", "\t - 模組 'A' (a) 1.0 需要 版本 1.2 以上（含） b，但該版本缺失！", "a 需要 b（版本 1.2 以上（含）），但没有装"},
-		{"繁体：任意小版本", "\t - 模組 'A' (a) 1.0 需要 任何 1.2.x 版本 b，但該版本缺失！", "a 需要 b（版本 任何 1.2.x 版本），但没有装"},
-		{"繁体：版本不对", "\t - 模組 'A' (a) 1.0 需要 版本 6.2.0 模組 'Axiom Tool' (axiom)，但只有錯誤的版本可用：6.2.1！", "a 需要 axiom（版本 6.2.0），装的是 6.2.1，版本不对"},
+		{"繁体：没装", "\t - 模組 'A' (a) 1.0 需要 所有版本 b，但該版本缺失！", miss + "a 需要 b（版本 任意版本），但没有装"},
+		{"繁体：没装，要更高版本", "\t - 模組 'A' (a) 1.0 需要 版本 1.2 以上（含） b，但該版本缺失！", miss + "a 需要 b（版本 1.2 以上（含）），但没有装"},
+		{"繁体：任意小版本", "\t - 模組 'A' (a) 1.0 需要 任何 1.2.x 版本 b，但該版本缺失！", miss + "a 需要 b（版本 任何 1.2.x 版本），但没有装"},
+		{"繁体：版本不对", "\t - 模組 'A' (a) 1.0 需要 版本 6.2.0 模組 'Axiom Tool' (axiom)，但只有錯誤的版本可用：6.2.1！", miss + "a 需要 axiom（版本 6.2.0），装的是 6.2.1，版本不对"},
 		{"繁体：Minecraft 版本不对", "\t - 模組 'A' (a) 1.0 需要 任何大於 1.21.1 的版本 'Minecraft' (minecraft)，但只有錯誤的版本可用：1.21.1！",
-			"a 需要 minecraft（版本 任何大於 1.21.1 的版本），装的是 1.21.1，版本不对"},
-		{"繁体：Java 不算", "\t - 模組 'A' (a) 1.0 需要 版本 25 以上（含） 'OpenJDK 64-Bit Server VM' (java)，但只有錯誤的版本可用：21！", ""},
+			miss + "a 需要 minecraft（版本 任何大於 1.21.1 的版本），装的是 1.21.1，版本不对"},
+		{"繁体：Java", "\t - 模組 'A' (a) 1.0 需要 版本 25 以上（含） 'OpenJDK 64-Bit Server VM' (java)，但只有錯誤的版本可用：21！", java + "a 需要 Java 25 以上（含），当前为 Java 21"},
 		{"繁体：建议安装不算", " - 模組 'A' (a) 1.0 建議安裝 所有版本 b，但該版本缺失！", ""},
+		{"繁体：不兼容", "\t - 模組 'A' (a) 1.0 與 所有版本 模組 'B' (b) 不相容，但有匹配的版本可用：2.0！", inc + "a 声明和 b（2.0）不兼容"},
+		{"繁体：冲突只是警告", " - 模組 'A' (a) 1.0 與 所有版本 模組 'B' (b) 衝突，其具體版本為：2.0！", ""},
 	} {
-		f := find(Analyze(Input{Core: "fabric", Lines: []string{c.line}}), "missing-deps")
-		switch {
-		case c.want == "" && f != nil:
-			t.Errorf("%s：不该认成缺前置：%v", c.name, f.Details)
-		case c.want != "" && f == nil:
+		got := ""
+		for _, f := range Analyze(Input{Core: "fabric", Lines: []string{c.line}}).Findings {
+			got += f.Rule + ": " + strings.Join(f.Details, "|")
+		}
+		if got != c.want {
+			t.Errorf("%s：%q，应为 %q", c.name, got, c.want)
+		}
+	}
+}
+
+// Fabric 的不兼容、Java 版本不对，修复建议跟着情形走。行是照 Fabric Loader 的语言文件拼的。
+func TestFabricFixesFollowCase(t *testing.T) {
+	const (
+		keepOne  = "两个里面留一个"
+		outRange = "不在这个范围里的一版"
+		platform = "和 minecraft、java、fabricloader 不兼容的"
+		anyMod   = "\t - 模组 'A' (a) 1.0 与 模组 'B' (b) 的 任意版本 不兼容，但已经安装了的版本是 2.0！"
+		oldMod   = "\t - 模组 'A' (a) 1.0 与 模组 'C' (c) 的 3 以下任意版本 不兼容，但已经安装了的版本是 2.0！"
+		oldMC    = "\t - 模组 'D' (d) 1.0 与 'Minecraft' (minecraft) 的 1.21.4 以下任意版本 不兼容，但已经安装了的版本是 1.21.1！"
+		java25   = "\t - 模组 'A' (a) 1.0 需要 'OpenJDK 64-Bit Server VM' (java) 的 25 及以上版本，但已经安装了的版本 21 不对！"
+		java22   = "\t - 模组 'B' (b) 1.0 需要 'OpenJDK 64-Bit Server VM' (java) 的 22 及以上版本，但已经安装了的版本 21 不对！"
+		javaLow  = "\t - 模组 'C' (c) 1.0 需要 'OpenJDK 64-Bit Server VM' (java) 的 21 以下任意版本，但已经安装了的版本 21 不对！"
+	)
+	for _, c := range []struct {
+		name  string
+		lines []string
+		rule  string
+		has   []string
+		not   []string
+	}{
+		{"两个模组", []string{anyMod}, "incompatible-mods", []string{keepOne}, []string{outRange, platform}},
+		{"写明了版本范围", []string{anyMod, oldMod}, "incompatible-mods", []string{keepOne, outRange}, []string{platform}},
+		{"只和 Minecraft 不兼容：没有「留一个」", []string{oldMC}, "incompatible-mods", []string{platform}, []string{keepOne, outRange}},
+		{"和 Minecraft 的范围不算模组之间的范围", []string{anyMod, oldMC}, "incompatible-mods", []string{keepOne, platform}, []string{outRange}},
+		{"Java：按要求最高的那个换", []string{java22, java25, java22}, "java-version", []string{"切换为 Java 25", "支持 Java 21 的版本"}, []string{"Java 22"}},
+		{"Java：有要更低的就不说换成哪一版", []string{java25, javaLow}, "java-version", []string{"按要求为此服务器切换 Java"}, []string{"切换为 Java"}},
+	} {
+		f := find(Analyze(Input{Core: "fabric", Lines: c.lines}), c.rule)
+		if f == nil {
 			t.Errorf("%s：没认出来", c.name)
-		case c.want != "" && !slices.Equal(f.Details, []string{c.want}):
-			t.Errorf("%s：%q，应为 %q", c.name, f.Details, c.want)
+			continue
+		}
+		fixes := strings.Join(f.Fixes, "\n")
+		for _, w := range c.has {
+			if !strings.Contains(fixes, w) {
+				t.Errorf("%s：修复建议里没有「%s」：%q", c.name, w, f.Fixes)
+			}
+		}
+		for _, w := range c.not {
+			if strings.Contains(fixes, w) {
+				t.Errorf("%s：修复建议里不该有「%s」：%q", c.name, w, f.Fixes)
+			}
 		}
 	}
 }

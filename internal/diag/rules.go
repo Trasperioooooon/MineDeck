@@ -27,6 +27,58 @@ var rules = []func(*ruleCtx) *Finding{
 	ruleBrokenConfig,   // 13 配置文件被改坏
 }
 
+// ---------- Fabric Loader 的模组要求（规则 1、5、7b 共用） ----------
+
+// Fabric Loader 列出来的每一条没满足的要求。它的报错跟着系统语言走（jar 里的 net/fabricmc/loader/Messages*.properties）：
+// 繁体中文从 0.15.2、简体中文从 0.15.4 起有，到 0.20.1 没改过字；日、韩、西、越几种没收。每种语言一条，取出来的东西一样。
+// 装了的模组写成「模组 '名字' (ID)」，没装的前置只写 ID，Minecraft 和 Java 没有「模组」两个字。
+// 都从行首的「- 」锚住：中文名玩家的聊天认不出是聊天行，聊天里贴的这句不能算。模组名里可以有空格、括号、单引号，版本号里不会有单引号。
+var (
+	// 没装、版本不对（resolution.depends.missing、.mismatch），没装时 have 是空的。要更高的 Java 也是这个句式，dep 是 java。
+	// 末尾的「但没有安装它！」和「建议安装」（recommends，照常开服的警告）共用，所以「需要」不能省。
+	fabricDepRes = []*regexp.Regexp{
+		regexp.MustCompile(`^\s*- Mod '.+?' \((?P<by>[^\s()]+)\) [^']+? requires (?:version )?(?P<want>.+?) of (?P<dep>(?:mod )?'.+?' \([^\s()]+\)|\S+), (?:which is missing|but only the wrong versions? (?:is|are) present: (?P<have>.+?))!`),
+		regexp.MustCompile(`^\s*- 模组 '.+?' \((?P<by>[^\s()]+)\) [^']+? 需要 (?P<dep>(?:模组 )?'.+?' \([^\s()]+\)|\S+) 的 (?P<want>.+?)(?: 版本)?，但(?:没有安装它|已经安装了的版本 (?P<have>.+?) 不对)！`),
+		regexp.MustCompile(`^\s*- 模組 '.+?' \((?P<by>[^\s()]+)\) [^']+? 需要 (?:版本 )?(?P<want>.+?) (?P<dep>(?:模組 )?'.+?' \([^\s()]+\)|\S+)，但(?:該版本缺失|只有錯誤的版本可用：(?P<have>.+?))！`),
+	}
+	// 不兼容（resolution.breaks.invalid），英文从 0.19.3 起把 but … matching 改成了 yet … conflicting。
+	// 「冲突」（conflicts）只是警告，服务器照常开得起来，不收。
+	fabricBreakRes = []*regexp.Regexp{
+		regexp.MustCompile(`^\s*- Mod '.+?' \((?P<by>[^\s()]+)\) [^']+? is incompatible with (?:version )?(?P<want>.+?) of (?P<dep>(?:mod )?'.+?' \([^\s()]+\)|\S+), (?:but|yet)(?: a)? (?:matching|conflicting) versions? (?:is|are) present: (?P<have>.+?)!`),
+		regexp.MustCompile(`^\s*- 模组 '.+?' \((?P<by>[^\s()]+)\) [^']+? 与 (?P<dep>(?:模组 )?'.+?' \([^\s()]+\)|\S+) 的 (?P<want>.+?)(?: 版本)? 不兼容，但已经安装了的版本是 (?P<have>.+?)！`),
+		regexp.MustCompile(`^\s*- 模組 '.+?' \((?P<by>[^\s()]+)\) [^']+? 與 (?:版本 )?(?P<want>.+?) (?P<dep>(?:模組 )?'.+?' \([^\s()]+\)|\S+) 不相容，但有匹配的版本可用：(?P<have>.+?)！`),
+	}
+)
+
+// anyVersion 没限定版本时 modReq.want 的写法。
+const anyVersion = "任意版本"
+
+// modReq 一条没满足的要求：模组 by 对 dep 的版本要求 want（缺前置时是要装这些版本，不兼容时是不能装这些版本），
+// 现在装的是 have（没装是 [MISSING]）。
+type modReq struct{ dep, by, want, have string }
+
+// fabricReq 用 res（fabricDepRes 或 fabricBreakRes）认这一行。
+func fabricReq(res []*regexp.Regexp, text string) (modReq, bool) {
+	for _, re := range res {
+		g := re.FindStringSubmatch(text)
+		if g == nil {
+			continue
+		}
+		m := modReq{by: g[re.SubexpIndex("by")], dep: g[re.SubexpIndex("dep")], want: g[re.SubexpIndex("want")], have: g[re.SubexpIndex("have")]}
+		if i := strings.LastIndex(m.dep, " ("); i >= 0 { // 「模组 'Axiom' (axiom)」只留 axiom
+			m.dep = strings.TrimSuffix(m.dep[i+2:], ")")
+		}
+		if m.want == "any version" || m.want == "所有版本" {
+			m.want = anyVersion
+		}
+		if m.have == "" {
+			m.have = "[MISSING]"
+		}
+		return m, true
+	}
+	return modReq{}, false
+}
+
 // ---------- 1 缺少前置模组 ----------
 
 var (
@@ -38,48 +90,13 @@ var (
 	// 版本范围空着时只有「Mod continuity requires fabric_api 」
 	neoReqRe = regexp.MustCompile(`Mod (\S+) requires (\S+)(?: (.+?))?\s*$`)
 	neoCurRe = regexp.MustCompile(`Currently, (\S+) is (not installed|\S+)`)
-	// Fabric Loader 的缺前置、前置版本不对。它的报错跟着系统语言走（jar 里的 net/fabricmc/loader/Messages*.properties，
-	// 键是 resolution.depends.missing 和 resolution.depends.mismatch）：繁体中文从 0.15.2、简体中文从 0.15.4 起有，
-	// 到 0.20.1 没改过字；日、韩、西、越几种没收。每种语言一条，没装时 have 是空的；前置只写 ID，装了的写成「模组 '名字' (ID)」。
-	// 都从行首的「- 」锚住：中文名玩家的聊天认不出是聊天行，聊天里贴的这句不能算。末尾的「但没有安装它！」和「建议安装」
-	// （recommends，照常开服的警告）共用，所以「需要」不能省。模组名里可以有空格、括号、单引号，版本号里不会有单引号。
-	fabricDepRes = []*regexp.Regexp{
-		regexp.MustCompile(`^\s*- Mod '.+?' \((?P<by>[^\s()]+)\) [^']+? requires (?:version )?(?P<want>.+?) of (?P<dep>(?:mod )?'.+?' \([^\s()]+\)|\S+), (?:which is missing|but only the wrong versions? (?:is|are) present: (?P<have>.+?))!`),
-		regexp.MustCompile(`^\s*- 模组 '.+?' \((?P<by>[^\s()]+)\) [^']+? 需要 (?P<dep>(?:模组 )?'.+?' \([^\s()]+\)|\S+) 的 (?P<want>.+?)(?: 版本)?，但(?:没有安装它|已经安装了的版本 (?P<have>.+?) 不对)！`),
-		regexp.MustCompile(`^\s*- 模組 '.+?' \((?P<by>[^\s()]+)\) [^']+? 需要 (?:版本 )?(?P<want>.+?) (?P<dep>(?:模組 )?'.+?' \([^\s()]+\)|\S+)，但(?:該版本缺失|只有錯誤的版本可用：(?P<have>.+?))！`),
-	}
 )
 
-// depMiss 一条没满足的前置：谁（by）要哪个模组（dep）的哪个版本（want），现在装的是哪一版（have，没装是 [MISSING]）。
-type depMiss struct{ dep, by, want, have string }
-
-// fabricDep 这一行是不是 Fabric Loader 说的缺前置、前置版本不对（见 fabricDepRes）。
-func fabricDep(text string) (depMiss, bool) {
-	for _, re := range fabricDepRes {
-		g := re.FindStringSubmatch(text)
-		if g == nil {
-			continue
-		}
-		m := depMiss{by: g[re.SubexpIndex("by")], dep: g[re.SubexpIndex("dep")], want: g[re.SubexpIndex("want")], have: g[re.SubexpIndex("have")]}
-		if i := strings.LastIndex(m.dep, " ("); i >= 0 { // 「模组 'Axiom' (axiom)」只留 axiom
-			m.dep = strings.TrimSuffix(m.dep[i+2:], ")")
-		}
-		if m.want == "any version" || m.want == "所有版本" {
-			m.want = "任意版本"
-		}
-		if m.have == "" {
-			m.have = "[MISSING]"
-		}
-		return m, true
-	}
-	return depMiss{}, false
-}
-
 func ruleMissingDeps(c *ruleCtx) *Finding {
-	var ms []depMiss
+	var ms []modReq
 	var hit []int
 	seen := map[string]bool{}
-	add := func(m depMiss, i int) {
+	add := func(m modReq, i int) {
 		if k := m.by + "→" + m.dep; !seen[k] {
 			seen[k] = true
 			ms = append(ms, m)
@@ -102,12 +119,12 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 		}
 		if m := depLineRe.FindStringSubmatch(l.text); m != nil {
 			if block != "incomp" {
-				add(depMiss{dep: m[1], by: m[2], want: m[3], have: m[4]}, i)
+				add(modReq{dep: m[1], by: m[2], want: m[3], have: m[4]}, i)
 			}
 			continue
 		}
-		if m, ok := fabricDep(l.text); ok {
-			if m.dep != "java" { // 要更高的 Java 是同一个句式，不是缺模组；Fabric 的这一类还没有规则认
+		if m, ok := fabricReq(fabricDepRes, l.text); ok {
+			if m.dep != "java" { // Java 版本不对不是缺模组，归规则 7b
 				add(m, i)
 			}
 			continue
@@ -123,7 +140,7 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 				if have == "not installed" {
 					have = "[MISSING]"
 				}
-				add(depMiss{dep: m[2], by: m[1], want: strings.TrimSpace(m[3]), have: have}, i)
+				add(modReq{dep: m[2], by: m[1], want: strings.TrimSpace(m[3]), have: have}, i)
 			}
 			continue
 		}
@@ -144,7 +161,7 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 		}
 		want := m.want
 		if want == "" {
-			want = "任意版本"
+			want = anyVersion
 		}
 		switch {
 		case m.have == "[MISSING]" || m.have == "":
@@ -464,16 +481,29 @@ func ruleDuplicate(c *ruleCtx) *Finding {
 		Fixes:   []string{"每个模组只留版本新的那一份，旧的禁用（改名成 .jar.disabled）或删掉"}}
 }
 
-// ---------- 5 模组之间声明不兼容（NeoForge） ----------
+// ---------- 5 模组之间声明不兼容 ----------
 
 var (
 	incompHeadRe = regexp.MustCompile(`Incompatibilities between mods|Found incompatible mods`)
 	incompNeoRe  = regexp.MustCompile(`Mod (\S+) is incompatible with (\S+)`)
+	// platformIDs 加载器也按模组 ID 写、但不是模组的：和它们不兼容时没有「两个里面留一个」
+	platformIDs = map[string]bool{"minecraft": true, "java": true, "fabricloader": true}
 )
 
 func ruleIncompatible(c *ruleCtx) *Finding {
 	var idx []int
 	var mods, details []string
+	pair, ranged, platform := false, false, false // 有没有：两个模组之间的、写明了版本范围的、和 platformIDs 不兼容的
+	add := func(i int, by, dep, detail string) {
+		idx = append(idx, i)
+		mods = append(mods, by, dep)
+		details = append(details, detail)
+		if platformIDs[dep] {
+			platform = true
+		} else {
+			pair = true
+		}
+	}
 	inBlock := false
 	for i, l := range c.ls {
 		if l.skip {
@@ -488,16 +518,21 @@ func ruleIncompatible(c *ruleCtx) *Finding {
 			inBlock = false
 			continue
 		}
+		if m, ok := fabricReq(fabricBreakRes, l.text); ok {
+			if m.want == anyVersion {
+				add(i, m.by, m.dep, fmt.Sprintf("%s 声明和 %s（%s）不兼容", m.by, m.dep, m.have))
+			} else {
+				ranged = ranged || !platformIDs[m.dep]
+				add(i, m.by, m.dep, fmt.Sprintf("%s 声明和 %s（版本 %s）不兼容，装的是 %s", m.by, m.dep, m.want, m.have))
+			}
+			continue
+		}
 		if m := incompNeoRe.FindStringSubmatch(l.text); m != nil {
-			idx = append(idx, i)
-			mods = append(mods, m[1], m[2])
-			details = append(details, fmt.Sprintf("%s 声明和 %s 不兼容", m[1], m[2]))
+			add(i, m[1], m[2], fmt.Sprintf("%s 声明和 %s 不兼容", m[1], m[2]))
 			continue
 		}
 		if m := depLineRe.FindStringSubmatch(l.text); m != nil && inBlock {
-			idx = append(idx, i)
-			mods = append(mods, m[2], m[1])
-			details = append(details, fmt.Sprintf("%s 声明和 %s（%s）不兼容", m[2], m[1], m[4]))
+			add(i, m[2], m[1], fmt.Sprintf("%s 声明和 %s（%s）不兼容", m[2], m[1], m[4]))
 			continue
 		}
 		if !strings.HasPrefix(l.text, "\t") && !strings.HasPrefix(l.text, " ") {
@@ -507,9 +542,22 @@ func ruleIncompatible(c *ruleCtx) *Finding {
 	if len(details) == 0 {
 		return nil
 	}
-	f := &Finding{Rule: "incompatible-mods", Title: "模组之间声明不兼容", Mods: uniq(mods), Details: uniq(details), Evidence: c.evidence(idx),
-		Summary: "有模组声明了不能和另一个模组一起装：" + strings.Join(uniq(details), "；"),
-		Fixes:   []string{"两个里面留一个：想留哪个由你决定，另一个禁用（改名成 .jar.disabled）"}}
+	details = uniq(details)
+	summary := strings.Join(details, "；")
+	if len(details) > 3 { // 横幅上只有一行，逐项的在 Details 里
+		summary = fmt.Sprintf("%s 等 %d 处", strings.Join(details[:3], "；"), len(details))
+	}
+	f := &Finding{Rule: "incompatible-mods", Title: "模组之间声明不兼容", Mods: uniq(mods), Details: details, Evidence: c.evidence(idx),
+		Summary: "有模组声明了不能和另一个模组一起装：" + summary}
+	if pair {
+		f.Fixes = append(f.Fixes, "两个里面留一个：想留哪个由你决定，另一个禁用（改名成 .jar.disabled）")
+		if ranged {
+			f.Fixes = append(f.Fixes, "写明了版本范围的，也可以两个都留：把对方换成不在这个范围里的一版")
+		}
+	}
+	if platform {
+		f.Fixes = append(f.Fixes, "和 minecraft、java、fabricloader 不兼容的，是提出来的那个模组不支持现在的版本：把它换成适合的那一版")
+	}
 	for _, m := range f.Mods {
 		f.Files = append(f.Files, c.modFile(m))
 	}
@@ -843,6 +891,8 @@ var (
 	featureReq  = regexp.MustCompile(`It requires (.+?) but (.+?) is available`)
 	vmOptRe     = regexp.MustCompile(`Unrecognized VM option '(.+?)'|Unrecognized option: (\S+)`)
 	noJVMRe     = regexp.MustCompile(`Could not create the Java Virtual Machine`)
+	// Fabric Loader 写的「N 及以上」，三种语言（英文、简体、繁体，去掉了开头的「version / 版本」）
+	javaMinRe = regexp.MustCompile(`^(\d+)\S*(?: or later| 及以上版本| 以上（含）)$`)
 )
 
 func ruleJava(c *ruleCtx) *Finding {
@@ -881,6 +931,9 @@ func ruleJava(c *ruleCtx) *Finding {
 		}
 		return f
 	}
+	if f := c.fabricJava(); f != nil {
+		return f
+	}
 	if idx := c.find(vmOptRe); len(idx) > 0 && len(c.find(noJVMRe)) > 0 {
 		var opts []string
 		for _, i := range idx {
@@ -893,6 +946,50 @@ func ruleJava(c *ruleCtx) *Finding {
 			Fixes:   []string{"在「设置 → 启动与内存」中移除这些 JVM 参数，或更换支持它们的 Java 版本"}}
 	}
 	return nil
+}
+
+// fabricJava Fabric Loader 说模组要求的 Java 版本不对（和缺前置同一个句式，见 fabricDepRes）。
+func (c *ruleCtx) fabricJava() *Finding {
+	var idx []int
+	var mods, details []string
+	have, need, onlyMin := "", 0, true // need：几个模组要的最低版本里最高的；onlyMin：要求全是「N 及以上」
+	for i, l := range c.ls {
+		if l.skip {
+			continue
+		}
+		m, ok := fabricReq(fabricDepRes, l.text)
+		if !ok || m.dep != "java" {
+			continue
+		}
+		idx = append(idx, i)
+		mods = append(mods, m.by)
+		details = append(details, fmt.Sprintf("%s 需要 Java %s，当前为 Java %s", m.by, m.want, m.have))
+		have = m.have
+		if n := javaMinRe.FindStringSubmatch(m.want); n != nil {
+			v, _ := strconv.Atoi(n[1])
+			need = max(need, v)
+		} else {
+			onlyMin = false
+		}
+	}
+	if len(idx) == 0 {
+		return nil
+	}
+	f := &Finding{Rule: "java-version", Title: "Java 版本不对", Mods: uniq(mods), Details: uniq(details), Evidence: c.evidence(idx)}
+	for _, id := range f.Mods {
+		f.Files = append(f.Files, c.modFile(id))
+	}
+	f.Files = uniq(f.Files)
+	who := strings.Join(f.Mods, "、")
+	if onlyMin {
+		f.Summary = fmt.Sprintf("%s 需要 Java %d 或更高版本，当前使用的是 Java %s", who, need, have)
+		f.Fixes = []string{fmt.Sprintf("请将此服务器切换为 Java %d（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）", need)}
+	} else {
+		f.Summary = fmt.Sprintf("%s 要求的 Java 版本和当前使用的 Java %s 不符", who, have)
+		f.Fixes = []string{"请按要求为此服务器切换 Java（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）"}
+	}
+	f.Fixes = append(f.Fixes, fmt.Sprintf("不想更换 Java 时，将提出要求的模组换成支持 Java %s 的版本", have))
+	return f
 }
 
 // ---------- 8 端口被占 ----------
