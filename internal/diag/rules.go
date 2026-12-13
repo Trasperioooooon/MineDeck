@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"minedeck/internal/modinfo"
 )
 
 // rules 规则库第一版（设计文档 §5.3 的 13 类），按顺序检查。每条规则都有 testdata 里的正例和反例。
@@ -152,10 +154,22 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 		return nil
 	}
 	f := &Finding{Rule: "missing-deps", Title: "缺少前置模组", Evidence: c.evidence(hit)}
-	var names []string
+	var names, hosts []string      // 要的是哪些；其中不是模组、是服务器本身的（minecraft、加载器）
+	missing, wrong := false, false // 有没有：没装的模组、装了但版本不对的模组
 	for _, m := range ms {
 		names = append(names, m.dep)
-		f.Mods = append(f.Mods, m.dep, m.by)
+		absent := m.have == "[MISSING]" || m.have == ""
+		switch {
+		case modinfo.HostID(m.dep):
+			hosts = append(hosts, m.dep)
+		case absent:
+			missing = true
+			f.Mods = append(f.Mods, m.dep)
+		default:
+			wrong = true
+			f.Mods = append(f.Mods, m.dep)
+		}
+		f.Mods = append(f.Mods, m.by)
 		if file := c.modFile(m.by); file != "" {
 			f.Files = append(f.Files, file)
 		}
@@ -164,7 +178,7 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 			want = anyVersion
 		}
 		switch {
-		case m.have == "[MISSING]" || m.have == "":
+		case absent:
 			f.Details = append(f.Details, fmt.Sprintf("%s 需要 %s（版本 %s），但没有装", m.by, m.dep, want))
 		case m.want == "": // 装了却说不满足：模组没写清要哪一版（多见于 Connector 转过来的 Fabric 模组）
 			f.Details = append(f.Details, fmt.Sprintf("%s 需要 %s，装的是 %s，加载器认为版本不对（这个模组没写清要哪一版，一般是要更新的 %s）", m.by, m.dep, m.have, m.dep))
@@ -172,19 +186,44 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 			f.Details = append(f.Details, fmt.Sprintf("%s 需要 %s（版本 %s），装的是 %s，版本不对", m.by, m.dep, m.want, m.have))
 		}
 	}
+	names, hosts = uniq(names), uniq(hosts)
 	f.Mods, f.Files = uniq(f.Mods), uniq(f.Files)
-	f.Summary = fmt.Sprintf("少装了前置模组，或者前置的版本不对：%s", strings.Join(uniq(names), "、"))
-	f.Fixes = []string{
+	f.Summary = "少装了前置模组，或者前置的版本不对：" + strings.Join(names, "、")
+	if !missing && !wrong {
+		f.Summary = "有模组要求的版本和这台服务器的不符：" + strings.Join(names, "、")
+	}
+	if missing {
 		// 模组 ID 和 Modrinth 上的名字常常不一样（fabric_api / Fabric API），拿到 Modrinth 网站上原样搜多半搜不到；
 		// 程序里的搜索认模组 ID，搜不到也会说明原因（modcart 的 lookup.go）。所以指去程序里搜
-		"在这台服务器的「模组」标签切到「添加」，按模组 ID 搜索该前置，加入待装清单后安装；搜不到时那里会说明原因",
-		"版本不对的，换成满足版本范围的那一版",
-		"好友的客户端也要装同样的前置",
+		fix := "在这台服务器的「模组」标签切到「添加」，按模组 ID 搜索该前置，加入待装清单后安装；搜不到时那里会说明原因"
+		if wrong || len(hosts) > 0 { // 装着的搜出来是「已安装」，minecraft 和加载器搜不到
+			fix = "没有装的前置：" + fix
+		}
+		f.Fixes = append(f.Fixes, fix)
 	}
-	if slices.Contains(names, "minecraft") { // 模组不是给这个 Minecraft 版本用的，加载器也写成「前置 minecraft 版本不对」
-		f.Fixes = append(f.Fixes, "版本不对的是 minecraft 时，要换的是提出要求的那个模组：换成适合这台服务器 Minecraft 版本的那一版")
+	if wrong {
+		f.Fixes = append(f.Fixes, "装了但版本不对的前置，换成满足版本范围的那一版")
+	}
+	if missing || wrong {
+		f.Fixes = append(f.Fixes, "好友的客户端也要装同样的前置")
+	}
+	for _, id := range hosts {
+		f.Fixes = append(f.Fixes, c.hostFix(id))
 	}
 	return f
+}
+
+// hostFix 模组要求的不是另一个模组、是服务器本身的版本（见 modinfo.HostID）时怎么修。
+func (c *ruleCtx) hostFix(id string) string {
+	switch {
+	case id == "minecraft": // 模组不是给这个 Minecraft 版本用的
+		return "版本不对的是 minecraft 时，要换的是提出要求的那个模组：换成适合这台服务器 Minecraft 版本的那一版"
+	case id == "java":
+		return followJava
+	case id == c.in.Core, id == "fabricloader" && c.in.Core == "fabric": // 这几种核心的「构建」就是加载器的版本；Banner 的不是
+		return fmt.Sprintf("版本不对的是 %s 时，要换的是加载器的版本：在「设置 → 启动与内存」的「构建」中换成满足要求的那一版，或者将提出要求的模组换成支持当前加载器版本的那一版", id)
+	}
+	return fmt.Sprintf("要求 %s 的模组，换成适合这台服务器的加载器和版本的那一版", id)
 }
 
 // ---------- 2 客户端模组放进了服务端 ----------
@@ -488,22 +527,20 @@ func ruleDuplicate(c *ruleCtx) *Finding {
 var (
 	incompHeadRe = regexp.MustCompile(`Incompatibilities between mods|Found incompatible mods`)
 	incompNeoRe  = regexp.MustCompile(`Mod (\S+) is incompatible with (\S+)`)
-	// platformIDs 加载器也按模组 ID 写、但不是模组的：和它们不兼容时没有「两个里面留一个」
-	platformIDs = map[string]bool{"minecraft": true, "java": true, "fabricloader": true}
 )
 
 func ruleIncompatible(c *ruleCtx) *Finding {
 	var idx []int
-	var mods, details []string
-	pair, ranged, platform := false, false, false // 有没有：两个模组之间的、写明了版本范围的、和 platformIDs 不兼容的
-	add := func(i int, by, dep, detail string) {
+	var ms []modReq
+	at := map[string]int{} // 谁声明的→和谁：在 ms 里的下标
+	add := func(i int, m modReq) {
 		idx = append(idx, i)
-		mods = append(mods, by, dep)
-		details = append(details, detail)
-		if platformIDs[dep] {
-			platform = true
-		} else {
-			pair = true
+		k := m.by + "→" + m.dep
+		if j, ok := at[k]; !ok {
+			at[k] = len(ms)
+			ms = append(ms, m)
+		} else if ms[j].have == "" { // NeoForge 把同一对用两种格式各报一遍，只有一种写了装的是哪一版：留写了的
+			ms[j] = m
 		}
 	}
 	inBlock := false
@@ -521,44 +558,69 @@ func ruleIncompatible(c *ruleCtx) *Finding {
 			continue
 		}
 		if m, ok := fabricReq(fabricBreakRes, l.text); ok {
-			if m.want == anyVersion {
-				add(i, m.by, m.dep, fmt.Sprintf("%s 声明和 %s（%s）不兼容", m.by, m.dep, m.have))
-			} else {
-				ranged = ranged || !platformIDs[m.dep]
-				add(i, m.by, m.dep, fmt.Sprintf("%s 声明和 %s（版本 %s）不兼容，装的是 %s", m.by, m.dep, m.want, m.have))
-			}
+			add(i, m)
 			continue
 		}
 		if m := incompNeoRe.FindStringSubmatch(l.text); m != nil {
-			add(i, m[1], m[2], fmt.Sprintf("%s 声明和 %s 不兼容", m[1], m[2]))
+			add(i, modReq{by: m[1], dep: m[2], want: anyVersion})
 			continue
 		}
 		if m := depLineRe.FindStringSubmatch(l.text); m != nil && inBlock {
-			add(i, m[2], m[1], fmt.Sprintf("%s 声明和 %s（%s）不兼容", m[2], m[1], m[4]))
+			add(i, modReq{by: m[2], dep: m[1], want: anyVersion, have: m[4]})
 			continue
 		}
 		if !strings.HasPrefix(l.text, "\t") && !strings.HasPrefix(l.text, " ") {
 			inBlock = false
 		}
 	}
-	if len(details) == 0 {
+	if len(ms) == 0 {
 		return nil
 	}
-	details = uniq(details)
-	summary := strings.Join(details, "；")
+	var mods, hosts, details []string // hosts：和服务器本身（minecraft、加载器）不兼容的，没有「两个里面留一个」
+	pair, ranged := false, false      // 有没有：两个模组之间的、其中写明了版本范围的
+	for _, m := range ms {
+		switch {
+		case m.have == "":
+			details = append(details, fmt.Sprintf("%s 声明和 %s 不兼容", m.by, m.dep))
+		case m.want == anyVersion:
+			details = append(details, fmt.Sprintf("%s 声明和 %s（%s）不兼容", m.by, m.dep, m.have))
+		default:
+			details = append(details, fmt.Sprintf("%s 声明和 %s（版本 %s）不兼容，装的是 %s", m.by, m.dep, m.want, m.have))
+		}
+		mods = append(mods, m.by)
+		if modinfo.HostID(m.dep) {
+			hosts = append(hosts, m.dep)
+			continue
+		}
+		mods = append(mods, m.dep)
+		pair, ranged = true, ranged || m.want != anyVersion
+	}
+	host := strings.Join(uniq(hosts), "、")
+	what := "不能和另一个模组一起装"
+	switch {
+	case !pair:
+		what = fmt.Sprintf("不支持现在的 %s 版本", host)
+	case host != "":
+		what += fmt.Sprintf("，或者不支持现在的 %s 版本", host)
+	}
+	list := strings.Join(details, "；")
 	if len(details) > 3 { // 横幅上只有一行，逐项的在 Details 里
-		summary = fmt.Sprintf("%s 等 %d 处", strings.Join(details[:3], "；"), len(details))
+		list = fmt.Sprintf("%s 等 %d 处", strings.Join(details[:3], "；"), len(details))
 	}
 	f := &Finding{Rule: "incompatible-mods", Title: "模组之间声明不兼容", Mods: uniq(mods), Details: details, Evidence: c.evidence(idx),
-		Summary: "有模组声明了不能和另一个模组一起装：" + summary}
+		Summary: fmt.Sprintf("有模组声明了%s：%s", what, list)}
 	if pair {
-		f.Fixes = append(f.Fixes, "两个里面留一个：想留哪个由你决定，另一个禁用（改名成 .jar.disabled）")
+		keep := "两个里面留一个：想留哪个由你决定，另一个禁用（改名成 .jar.disabled）"
+		if host != "" {
+			keep = "两个模组不兼容的，" + keep
+		}
+		f.Fixes = append(f.Fixes, keep)
 		if ranged {
 			f.Fixes = append(f.Fixes, "写明了版本范围的，也可以两个都留：把对方换成不在这个范围里的一版")
 		}
 	}
-	if platform {
-		f.Fixes = append(f.Fixes, "和 minecraft、java、fabricloader 不兼容的，是提出来的那个模组不支持现在的版本：把它换成适合的那一版")
+	if host != "" {
+		f.Fixes = append(f.Fixes, fmt.Sprintf("和 %s 不兼容的，是提出来的那个模组不支持现在的版本：把它换成适合的那一版", host))
 	}
 	for _, m := range f.Mods {
 		f.Files = append(f.Files, c.modFile(m))
@@ -893,9 +955,29 @@ var (
 	featureReq  = regexp.MustCompile(`It requires (.+?) but (.+?) is available`)
 	vmOptRe     = regexp.MustCompile(`Unrecognized VM option '(.+?)'|Unrecognized option: (\S+)`)
 	noJVMRe     = regexp.MustCompile(`Could not create the Java Virtual Machine`)
-	// Fabric Loader 写的「N 及以上」，三种语言（英文、简体、繁体，去掉了开头的「version / 版本」）
-	javaMinRe = regexp.MustCompile(`^(\d+)\S*(?: or later| 及以上版本| 以上（含）)$`)
+	// Fabric Loader 写的「N 及以上」，三种语言（英文、简体、繁体，去掉了开头的「version / 版本」）。
+	// 只认整数：加载器拿来比的当前版本只有大版本（日志里就写 21），要「25.0.1 及以上」的，换成 Java 25 还是不满足
+	javaMinRe = regexp.MustCompile(`^(\d+)(?: or later| 及以上版本| 以上（含）)$`)
 )
+
+// javaDownloads 「设置 → 启动与内存」里能下载的 Java 大版本，从低到高。名单是界面上的（settings-jvm.js 的 JAVA_DOWNLOADABLE），
+// 后端没有；两边对不上时 TestJavaDownloadsMatchUI 会失败。
+var javaDownloads = []int{8, 11, 16, 17, 21, 25}
+
+// followJava 说不出该换成哪一版 Java 时的修法（要求是一段范围、带小版本……）。
+const followJava = "请按要求为此服务器切换 Java（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）"
+
+// switchJava 要 Java need 或更高时的修法：指到能下载的、满足要求的那一版。
+func switchJava(need int) string {
+	i := slices.IndexFunc(javaDownloads, func(v int) bool { return v >= need })
+	switch {
+	case i < 0:
+		return fmt.Sprintf("请将此服务器切换为 Java %d 或更高版本（MineDeck 的下载列表里没有这样的版本，需自行安装）", need)
+	case javaDownloads[i] > need:
+		return fmt.Sprintf("请将此服务器切换为 Java %d 或更高版本（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java %d）", need, javaDownloads[i])
+	}
+	return fmt.Sprintf("请将此服务器切换为 Java %d（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）", need)
+}
 
 func ruleJava(c *ruleCtx) *Finding {
 	if idx := c.find(classVerRe); len(idx) > 0 {
@@ -905,7 +987,7 @@ func ruleJava(c *ruleCtx) *Finding {
 		need, have = need-44, have-44 // 类文件版本 52 是 Java 8，61 是 Java 17，65 是 Java 21
 		return &Finding{Rule: "java-version", Title: "Java 版本不对", Evidence: c.evidence(idx),
 			Summary: fmt.Sprintf("%s 需要 Java %d 或更高版本，当前使用的是 Java %d", strings.ReplaceAll(m[1], "/", "."), need, have),
-			Fixes:   []string{fmt.Sprintf("请将此服务器切换为 Java %d（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）", need)}}
+			Fixes:   []string{switchJava(need)}}
 	}
 	if idx := c.find(urlLoaderRe); len(idx) > 0 {
 		return &Finding{Rule: "java-version", Title: "Java 版本不对", Evidence: c.evidence(idx),
@@ -927,7 +1009,7 @@ func ruleJava(c *ruleCtx) *Finding {
 		}
 		f.Mods = uniq(mods)
 		f.Summary = "模组声明的运行环境要求未满足（通常为 Java 版本不匹配）：" + strings.Join(f.Mods, "、")
-		f.Fixes = []string{"请按要求为此服务器切换 Java（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）"}
+		f.Fixes = []string{followJava}
 		if need != "" {
 			f.Fixes[0] = fmt.Sprintf("请将此服务器切换为满足 %s 的 Java", need)
 		}
@@ -985,10 +1067,10 @@ func (c *ruleCtx) fabricJava() *Finding {
 	who := strings.Join(f.Mods, "、")
 	if onlyMin {
 		f.Summary = fmt.Sprintf("%s 需要 Java %d 或更高版本，当前使用的是 Java %s", who, need, have)
-		f.Fixes = []string{fmt.Sprintf("请将此服务器切换为 Java %d（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）", need)}
+		f.Fixes = []string{switchJava(need)}
 	} else {
 		f.Summary = fmt.Sprintf("%s 要求的 Java 版本和当前使用的 Java %s 不符", who, have)
-		f.Fixes = []string{"请按要求为此服务器切换 Java（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）"}
+		f.Fixes = []string{followJava}
 	}
 	f.Fixes = append(f.Fixes, fmt.Sprintf("不想更换 Java 时，将提出要求的模组换成支持 Java %s 的版本", have))
 	return f
