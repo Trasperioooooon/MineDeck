@@ -35,6 +35,7 @@ type fakeVoiceEnv struct {
 	createErr error
 	added     []tunnel.Tunnel
 	started   []string
+	stopped   []string
 	bound     map[string]bool // 隧道编号 → BindActive 设的跟随
 }
 
@@ -67,6 +68,18 @@ func (f *fakeVoiceEnv) Start(id string) error {
 	for i := range f.list {
 		if f.list[i].ID == id {
 			f.list[i].Running = true
+		}
+	}
+	return nil
+}
+
+func (f *fakeVoiceEnv) Stop(id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stopped = append(f.stopped, id)
+	for i := range f.list {
+		if f.list[i].ID == id {
+			f.list[i].Running = false
 		}
 	}
 	return nil
@@ -512,5 +525,164 @@ func TestVoiceSetupManualPluginSVCOnOtherCore(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "config", "voicechat")); err == nil {
 		t.Fatal("不该在 config/voicechat/ 下再写一份")
+	}
+}
+
+// 语音隧道只认和游戏隧道同一家的。游戏隧道换了一家以后还绑着的旧语音隧道不算「已经有了」：
+// 在新的这一家照常新建，旧的那条停掉、解除绑定（隧道本身留着）。以前不分哪家，会直接复用旧的、报成功。
+func TestVoiceSetupDoesNotReuseOtherProvidersVoiceTunnel(t *testing.T) {
+	find := func(env *fakeVoiceEnv, id string) tunnel.Status {
+		t.Helper()
+		for _, st := range env.List() {
+			if st.ID == id {
+				return st
+			}
+		}
+		t.Fatalf("列表里没有 %s", id)
+		return tunnel.Status{}
+	}
+	t.Run("从平台换到自建 frps", func(t *testing.T) {
+		stubFrps(t, "frps.example.com")
+		game := tunnel.Status{Tunnel: tunnel.Tunnel{ID: "g1", Provider: "custom", Name: "生存服-frps", Bound: "生存服", RemotePort: 30001,
+			LocalPort: 25565, AutoStart: true, Purpose: tunnel.PurposeGame, Proto: "tcp"}}
+		old := tunnel.Status{Tunnel: tunnel.Tunnel{ID: "old", Provider: frpacct.OpenFrp, Name: "mc_voice_old", Bound: "生存服", AutoStart: true,
+			Purpose: tunnel.PurposeVoice, NodeID: 42, PublicAddr: "old.example.net:41000"}, Running: true}
+		env := newFakeVoiceEnv(game, old)
+		c, dir := voiceCat(t, env)
+		res, err := c.startVoiceSetup(voiceSetupArgs{Inst: "生存服"}, env, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap := waitTaskEnded(t, c.Mgr.Tasks, res["taskId"].(string))
+		if snap.Err != "" {
+			t.Fatalf("任务：%+v", snap)
+		}
+		if len(env.added) != 1 || env.added[0].Provider != "custom" || env.added[0].Proto != "udp" || len(env.created) != 0 {
+			t.Fatalf("应在自建 frps 上新建一条 UDP 语音隧道：added=%+v created=%+v", env.added, env.created)
+		}
+		if o := find(env, "old"); o.Bound != "" || o.AutoStart || o.Running || !slices.Contains(env.stopped, "old") {
+			t.Fatalf("旧的平台语音隧道应停掉、解除绑定：%+v（停过的 %v）", o.Tunnel, env.stopped)
+		}
+		if !slices.ContainsFunc(snap.Log, func(l string) bool {
+			return strings.Contains(l, "mc_voice_old") && strings.Contains(l, "已停止并解除绑定")
+		}) {
+			t.Fatalf("任务日志里应说旧的那条怎么处理了：%q", snap.Log)
+		}
+		if host, _ := voiceCfg(t, dir).Get("voice_host"); host != "frps.example.com:30001" {
+			t.Fatalf("voice_host 应是新隧道的地址：%q", host)
+		}
+	})
+	t.Run("从自建 frps 换到平台", func(t *testing.T) {
+		stubFrps(t, "frps.example.com")
+		game := tunnel.Status{Tunnel: tunnel.Tunnel{ID: "g1", Provider: frpacct.OpenFrp, Name: "生存服", PlatformName: "survival", Bound: "生存服",
+			AutoStart: true, Purpose: tunnel.PurposeGame, NodeID: 42, NodeName: "镇江多线"}}
+		old := tunnel.Status{Tunnel: tunnel.Tunnel{ID: "old", Provider: "custom", Name: "生存服-frps-voice", Bound: "生存服", AutoStart: true,
+			Purpose: tunnel.PurposeVoice, Proto: "udp", RemotePort: 30001, LocalPort: 24454, PublicAddr: "frps.example.com:30001"}}
+		env := newFakeVoiceEnv(game, old)
+		c, _ := voiceCat(t, env)
+		res, err := c.startVoiceSetup(voiceSetupArgs{Inst: "生存服"}, env, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snap := waitTaskEnded(t, c.Mgr.Tasks, res["taskId"].(string)); snap.Err != "" {
+			t.Fatalf("任务：%+v", snap)
+		}
+		if len(env.created) != 1 || env.created[0].Provider != frpacct.OpenFrp || env.created[0].Node != 42 || len(env.added) != 0 {
+			t.Fatalf("应在游戏隧道的平台和节点上新建：created=%+v added=%+v", env.created, env.added)
+		}
+		if o := find(env, "old"); o.Bound != "" || o.AutoStart {
+			t.Fatalf("旧的自建 frps 语音隧道应解除绑定：%+v", o.Tunnel)
+		}
+		if len(env.stopped) != 0 {
+			t.Fatalf("旧的那条没在运行，不该去停它：%v", env.stopped)
+		}
+	})
+	t.Run("同一家的照旧复用，没有游戏隧道时第一条算数", func(t *testing.T) {
+		list := []tunnel.Status{
+			{Tunnel: tunnel.Tunnel{ID: "g", Provider: frpacct.NatFrp, Bound: "生存服", Purpose: tunnel.PurposeGame, NodeID: 7}},
+			{Tunnel: tunnel.Tunnel{ID: "vc", Provider: "custom", Bound: "生存服", Purpose: tunnel.PurposeVoice}},
+			{Tunnel: tunnel.Tunnel{ID: "vn", Provider: frpacct.NatFrp, Bound: "生存服", Purpose: tunnel.PurposeVoice}},
+			{Tunnel: tunnel.Tunnel{ID: "x", Provider: frpacct.NatFrp, Bound: "别的服", Purpose: tunnel.PurposeVoice}},
+		}
+		game, voice, others := voiceTunnelsOf(list, "生存服")
+		if game == nil || game.ID != "g" || voice == nil || voice.ID != "vn" || len(others) != 1 || others[0].ID != "vc" {
+			t.Fatalf("有游戏隧道：game=%v voice=%v others=%v", game, voice, others)
+		}
+		game, voice, others = voiceTunnelsOf(list[1:], "生存服")
+		if game != nil || voice == nil || voice.ID != "vc" || len(others) != 0 {
+			t.Fatalf("没有游戏隧道：第一条算数，分不出别家的：game=%v voice=%v others=%v", game, voice, others)
+		}
+		// 同一家多出来的第二条不算别家的（照旧不管它，不会被停掉解绑）
+		two := append(slices.Clone(list[:1]), list[2], tunnel.Status{Tunnel: tunnel.Tunnel{ID: "vn2", Provider: frpacct.NatFrp, Bound: "生存服", Purpose: tunnel.PurposeVoice}})
+		if _, voice, others = voiceTunnelsOf(two, "生存服"); voice == nil || voice.ID != "vn" || len(others) != 0 {
+			t.Fatalf("同一家的两条：voice=%v others=%v", voice, others)
+		}
+	})
+	// 游戏走平台、语音特意另走自建 frps 的人，试着在平台上新建一次语音隧道却失败了（额度、网络）：原来的那条不能跟着没了
+	t.Run("新的没建成时不动旧的", func(t *testing.T) {
+		stubFrps(t, "frps.example.com")
+		game := tunnel.Status{Tunnel: tunnel.Tunnel{ID: "g1", Provider: frpacct.OpenFrp, Name: "生存服", Bound: "生存服",
+			AutoStart: true, Purpose: tunnel.PurposeGame, NodeID: 42, NodeName: "镇江多线"}}
+		old := tunnel.Status{Tunnel: tunnel.Tunnel{ID: "old", Provider: "custom", Name: "自己配的语音", Bound: "生存服", AutoStart: true,
+			Purpose: tunnel.PurposeVoice, Proto: "udp", ServerAddr: "voice.example.org", ServerPort: 7000, RemotePort: 31000, LocalPort: 24454,
+			PublicAddr: "voice.example.org:31000"}, Running: true}
+		env := newFakeVoiceEnv(game, old)
+		env.createErr = errors.New("隧道数量已达账户上限")
+		c, _ := voiceCat(t, env)
+		res, err := c.startVoiceSetup(voiceSetupArgs{Inst: "生存服"}, env, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snap := waitTaskEnded(t, c.Mgr.Tasks, res["taskId"].(string)); snap.Err != "隧道数量已达账户上限" {
+			t.Fatalf("应停在建隧道那一步：%+v", snap)
+		}
+		if o := find(env, "old"); o.Bound != "生存服" || !o.AutoStart || !o.Running || len(env.stopped) != 0 {
+			t.Fatalf("新的没建成，原来的语音隧道应原样留着：%+v（停过的 %v）", o.Tunnel, env.stopped)
+		}
+		// 修好再来：这回建成了，再交接
+		env.createErr = nil
+		res, err = c.startVoiceSetup(voiceSetupArgs{Inst: "生存服"}, env, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snap := waitTaskEnded(t, c.Mgr.Tasks, res["taskId"].(string)); snap.Err != "" {
+			t.Fatalf("修好再来：%+v", snap)
+		}
+		if o := find(env, "old"); o.Bound != "" || o.AutoStart || o.Running {
+			t.Fatalf("新的建成以后，原来的那条应停掉、解除绑定：%+v", o.Tunnel)
+		}
+	})
+}
+
+// 游戏走平台、语音另走自建 frps（平台节点不支持 UDP 时有人这样配）：已经绑着语音隧道，点「启动」时不问。
+func TestVoiceAskNowFalseWhenVoiceGoesThroughAnotherProvider(t *testing.T) {
+	reg, _ := newCatalog(t)
+	stubFrps(t, "frps.example.com")
+	ctx := context.Background()
+	ui := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
+	for _, body := range []string{
+		`{"provider":"custom","name":"生存服游戏","remotePort":30001,"localPort":25565,"boundInstance":"生存服"}`,
+	} {
+		if _, err := reg.Do(ctx, ui, "tunnel.add", ops.Args(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func() *voiceView {
+		t.Helper()
+		v, err := reg.Do(ctx, ui, "instance.voice.get", ops.Args(`{"inst":"生存服"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.(*voiceView)
+	}
+	if v := get(); !v.AskNow {
+		t.Fatalf("只有游戏隧道、没问过：应当问：%+v", v)
+	}
+	// 再绑一条别家的语音隧道（这里用樱花的，手动添加的那种）
+	if _, err := reg.Do(ctx, ui, "tunnel.add", ops.Args(`{"provider":"natfrp","name":"语音","credential":"test-credential-000","proxyId":"12345","purpose":"voice","boundInstance":"生存服"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if v := get(); v.AskNow || len(v.Remote.Tunnels) != 1 {
+		t.Fatalf("已经绑着语音隧道（走另一家）：不该再问：askNow=%v 语音隧道 %d 条", v.AskNow, len(v.Remote.Tunnels))
 	}
 }

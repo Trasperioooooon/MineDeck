@@ -100,7 +100,9 @@ function boundTunnelsOf(tunnels, instName) {
   const game = mine.find(t => t.purpose !== "voice" && (normProv(t.provider) === "openfrp" || normProv(t.provider) === "natfrp")) || null;
   const voice = mine.find(t => t.purpose === "voice" && (normProv(t.provider) === "openfrp" || normProv(t.provider) === "natfrp")) || null;
   const custom = mine.find(t => t.provider === "custom" && t.purpose !== "voice") || null;
-  const customVoice = mine.find(t => t.provider === "custom" && t.purpose === "voice") || null;
+  // 自建 frps 的语音隧道：用设置里那个 frps 服务端的（「语音 UDP」那一行开出来的）优先，其次才是单独填了服务端的
+  const customVoices = mine.filter(t => t.provider === "custom" && t.purpose === "voice");
+  const customVoice = customVoices.find(t => !t.serverAddr && !Number(t.serverPort)) || customVoices[0] || null;
   return { game, voice, custom, customVoice };
 }
 
@@ -408,6 +410,8 @@ export async function mount(ctx, shell) {
     t.autoStart = false;
   }
 
+  // 这次启用的是 targetScope 这一边（custom：自建 frps；platform：OpenFrp、樱花），把另一边还绑着这台服务器的游戏隧道停掉、解绑。
+  // 返回解绑了的那几条（没有就是空的）：有，才说明这次是真的从另一边换过来。
   async function unbindOtherGameTunnels(targetScope) {
     const targets = (tunnels || []).filter(t => {
       if (!t || t.boundInstance !== inst.name || t.purpose === "voice") return false;
@@ -415,16 +419,42 @@ export async function mount(ctx, shell) {
       if (targetScope === "custom") return p === "openfrp" || p === "natfrp";
       return p === "custom";
     });
-    if (!targets.length) return;
+    const done = [];
     try {
       for (const old of targets) {
         await stopAndUnbindTunnel(old);
+        done.push(old);
       }
     } catch (e) {
       if (isLeft(e)) throw e;
       toastErr("已启用新隧道，但停止或解绑旧隧道失败", e);
     }
+    return done;
   }
+
+  // 在自建 frps 和平台之间真的换了一边（上面那一步解绑了另一边的游戏隧道）以后，另一边的语音隧道也停掉、解绑（#48）：
+  // 它是跟着那条游戏隧道的（自建 frps 的和游戏用同一个公网端口，平台的建在游戏隧道的节点上），还绑着的话语音地址会一直指着它，
+  // 在新的这一边开启远程语音也轮不到新建。scope 是要解绑的那一边：custom 或 platform。返回解绑了的名字。
+  // 游戏隧道本来就不在那一边的不走这里（比如平台节点不支持 UDP、语音特意另走自建 frps 的）。
+  async function unbindVoiceTunnelsOf(scope) {
+    const targets = (tunnels || []).filter(t => {
+      if (!t || t.boundInstance !== inst.name || t.purpose !== "voice") return false;
+      const p = normProv(t.provider);
+      return scope === "custom" ? p === "custom" : (p === "openfrp" || p === "natfrp");
+    });
+    const names = [];
+    try {
+      for (const old of targets) {
+        await stopAndUnbindTunnel(old);
+        names.push(old.name || old.id);
+      }
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      toastErr("游戏隧道已切换，但停止或解绑原语音隧道失败", e);
+    }
+    return names;
+  }
+  const CUSTOM_VOICE_GONE = "原自建 frps 的语音隧道已停止并解除绑定，如需语音请在此处重新开启。";
 
   async function unbindOtherPlatformVoiceTunnels(targetProv) {
     const targets = (tunnels || []).filter(t => {
@@ -493,8 +523,9 @@ export async function mount(ctx, shell) {
         if (res && res.taskId) {
           snapRes = await pollMoveTask(res.taskId, onMoveStep);
         }
-        await unbindOtherGameTunnels("platform");
-        handleMoveWarnings(snapRes, voiceSkippedWhy);
+        const gone = await unbindOtherGameTunnels("platform");
+        const goneVoices = gone.length ? await unbindVoiceTunnelsOf("custom") : [];
+        handleMoveWarnings(snapRes, [voiceSkippedWhy, goneVoices.length ? CUSTOM_VOICE_GONE : ""]);
         panel.setSwapMode(false);
         await syncAll();
         return;
@@ -516,8 +547,9 @@ export async function mount(ctx, shell) {
         if (res && res.taskId) {
           snapRes = await pollMoveTask(res.taskId, onMoveStep);
         }
-        await unbindOtherGameTunnels("platform");
+        const gone = await unbindOtherGameTunnels("platform");
         const extraNotes = [];
+        if (gone.length && (await unbindVoiceTunnelsOf("custom")).length) extraNotes.push(CUSTOM_VOICE_GONE);
         if (voiceSkippedWhy) extraNotes.push(voiceSkippedWhy);
         if (!voiceExtra.moveVoice) {
           const unboundVoices = await unbindOtherPlatformVoiceTunnels(prov);
@@ -562,11 +594,13 @@ export async function mount(ctx, shell) {
         newId = res && res.tunnel ? res.tunnel.id : "";
       }
 
-      await unbindOtherGameTunnels("platform");
+      const gone = await unbindOtherGameTunnels("platform");
+      const goneVoices = gone.length ? await unbindVoiceTunnelsOf("custom") : [];
       const unboundVoices = await unbindOtherPlatformVoiceTunnels(prov);
-      handleMoveWarnings(null, unboundVoices.length
-        ? [`原平台语音隧道已停止并解除本机绑定（保留平台记录），如需语音请在新平台重新配置。`]
-        : []);
+      handleMoveWarnings(null, [
+        unboundVoices.length ? "原平台语音隧道已停止并解除本机绑定（保留平台记录），如需语音请在新平台重新配置。" : "",
+        goneVoices.length ? CUSTOM_VOICE_GONE : "",
+      ]);
       if (newId) {
         await ctx.api.post(`/api/tunnels/${encodeURIComponent(newId)}/start`).catch(e => {
           if (isLeft(e)) throw e;
@@ -625,7 +659,7 @@ export async function mount(ctx, shell) {
       },
     });
     if (res.ok) fvRun = null;
-    else {
+    else if (fvRun) {
       fvRun.phase = "fail";
       fvRun.fail = res;
     }
@@ -677,22 +711,87 @@ export async function mount(ctx, shell) {
     return `frps-${Date.now()}`;
   }
 
+  // 「语音 UDP」那一行开出来的语音隧道和游戏那条用的是同一个 frps 服务端（设置里的那个）。单独填了服务端的自建 frps 语音隧道
+  // 是人特意另配的（老界面里可以这样加），关、开、改端口都不带它。
+  const followsFrps = t => !!t && !t.serverAddr && !Number(t.serverPort);
+
+  // 动 voice_host 以前现取一次语音状态：这一页开着的时候，人可能在别处（另一个窗口、音乐共享页）刚改过它，照页面上记着的旧样子去清、去写会盖掉。
+  async function freshVoice() {
+    try {
+      return await ctx.api.get(`/api/instances/${encName}/voice`);
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      return null;
+    }
+  }
+
+  // 自建 frps 的语音隧道跟着游戏那条走（#48）：一起连上、一起跟随服务器；公网端口原来和游戏的一样（oldGamePort）的，游戏的改了它也跟着改，
+  // 本来就不一样的（人自己另定的端口）不碰。端口没动、voice_host 又空着（关掉自建 frps 时清过）的，把隧道的地址写回去；
+  // 端口变了的等它连上、拿到新地址，程序自己会写。走到这里时游戏隧道已经连上了：语音这一条出错不拦它，把错交回去由调用处提示一句。
+  async function bringCustomVoiceAlong(cv, rPort, oldGamePort) {
+    if (!followsFrps(cv)) return null;
+    const id = encodeURIComponent(cv.id);
+    try {
+      const moved = oldGamePort != null && Number(cv.remotePort) === Number(oldGamePort) && Number(cv.remotePort) !== rPort;
+      if (moved) {
+        if (cv.running) await ctx.api.post(`/api/tunnels/${id}/stop`);
+        await ctx.api.put(`/api/tunnels/${id}`, { remotePort: rPort });
+      }
+      if (moved || !cv.running) await ctx.api.post(`/api/tunnels/${id}/start`);
+      if (!cv.autoStart) await ctx.api.put(`/api/tunnels/${id}/autostart`, { autoStart: true });
+      if (!moved) {
+        const cfg = (await freshVoice() || {}).config;
+        if (cfg && cfg.found && !cfg.voiceHost) {
+          // 取不到地址这类报错不用管：下次开服前程序会再写一遍
+          await ctx.api.put(`/api/instances/${encName}/music/voicehost`, { fromTunnel: true }).catch(e => { if (isLeft(e)) throw e; });
+        }
+      }
+      return null;
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      return e;
+    }
+  }
+
   // ---- 自建 frps 保存 / 迁移老独立服务端（C1 + 补 2） ----
   async function handleSaveFrps({ frpsOn, remotePort }) {
     if (busyOp) return;
-    const { custom } = boundTunnelsOf(tunnels, inst.name);
+    // 远程语音正在开启（它要在这条游戏隧道旁边建语音隧道）：等它做完，不然这边关了、那边还在建
+    if ((fvRun && fvRun.phase === "run") || (voiceRun && voiceRun.phase === "run")) {
+      toast("正在开启远程语音，请稍后再保存");
+      return;
+    }
+    const { custom, customVoice } = boundTunnelsOf(tunnels, inst.name);
+    // 语音那一条算不算「跟着这条游戏隧道」：两条用的都得是设置里的 frps 服务端。游戏隧道还是老的单独填服务端的那种时
+    // （它下面也不出「语音 UDP」那一行），语音隧道哪怕端口碰巧一样也不带。还没有游戏隧道（马上新建）的照设置里的算
+    const cv = followsFrps(customVoice) && (!custom || followsFrps(custom)) ? customVoice : null;
     const localPort = gamePortOf() || 25565;
     const rPort = remotePort ? Number(remotePort) : localPort;
 
     busyOp = true;
     try {
       if (!frpsOn) {
-        if (custom && custom.running) {
-          await ctx.api.post(`/api/tunnels/${encodeURIComponent(custom.id)}/stop`);
+        // 语音那一条跟着一起关（#48）：不然它还连着、还跟随服务器启动，这一页上却没有地方管它了
+        for (const t of [custom, cv]) {
+          if (t && t.running) {
+            await ctx.api.post(`/api/tunnels/${encodeURIComponent(t.id)}/stop`);
+          }
+          if (t && t.autoStart) {
+            await ctx.api.put(`/api/tunnels/${encodeURIComponent(t.id)}/autostart`, { autoStart: false });
+          }
         }
-        if (custom && custom.autoStart) {
-          await ctx.api.put(`/api/tunnels/${encodeURIComponent(custom.id)}/autostart`, { autoStart: false });
+        // voice_host 是 MineDeck 照这条语音隧道写的就清掉：自建 frps 关了以后那个地址连不上，留着的话局域网里的玩家也连不上语音。
+        // 自己填的别的值不动（现取一次状态再判断）；清不掉不拦关闭
+        if (cv) {
+          const v = await freshVoice();
+          // 还要核对写着的就是这一条的地址：同时绑着另一条还开着的语音隧道（比如单独配的）时，地址可能是照那一条写的
+          const mine = v && v.remote && (v.remote.tunnels || []).find(x => x.id === cv.id);
+          const cur = v && v.config ? v.config.voiceHost : "";
+          if (v && v.remote && v.remote.managed && cur && mine && mine.publicAddr === cur) {
+            await ctx.api.put(`/api/instances/${encName}/music/voicehost`, { value: "" }).catch(e => { if (isLeft(e)) throw e; });
+          }
         }
+        fvRun = null;
         toast("已关闭自建 frps");
       } else if (!custom) {
         const res = await ctx.api.post("/api/tunnels", {
@@ -718,11 +817,16 @@ export async function mount(ctx, shell) {
             autoErr = ae;
           }
         }
-        await unbindOtherGameTunnels("custom");
+        // 真的从平台换过来的，平台的语音隧道也解绑；以前留下、还绑着的自建 frps 语音隧道跟着新的这条走
+        const gone = await unbindOtherGameTunnels("custom");
+        const goneVoices = gone.length ? await unbindVoiceTunnelsOf("platform") : [];
+        const voiceErr = await bringCustomVoiceAlong(cv, rPort, null);
         if (autoErr) toastErr("自建 frps 隧道已连接，但开启跟随服务器启动失败", autoErr);
-        else toast("自建 frps 隧道已连接，并已开启跟随服务器启动");
+        else if (voiceErr) toastErr("自建 frps 隧道已连接，但语音隧道未能一起启动", voiceErr);
+        else toast("自建 frps 隧道已连接，并已开启跟随服务器启动" + (goneVoices.length ? "；原平台语音隧道已停止并解除本机绑定，如需语音请在下方重新开启" : ""));
       } else {
         const needPatch = Number(custom.remotePort) !== rPort || Number(custom.localPort) !== localPort;
+        const oldGamePort = Number(custom.remotePort);
         if (custom.running) {
           await ctx.api.post(`/api/tunnels/${encodeURIComponent(custom.id)}/stop`);
         }
@@ -742,9 +846,13 @@ export async function mount(ctx, shell) {
             autoErr = ae;
           }
         }
-        await unbindOtherGameTunnels("custom");
+        const gone = await unbindOtherGameTunnels("custom");
+        const goneVoices = gone.length ? await unbindVoiceTunnelsOf("platform") : [];
+        // 语音那一条跟着：一起连上、一起跟随，公网端口原来和游戏一样的一起改
+        const voiceErr = await bringCustomVoiceAlong(cv, rPort, oldGamePort);
         if (autoErr) toastErr("自建 frps 隧道已更新并启动，但开启跟随服务器启动失败", autoErr);
-        else toast("自建 frps 隧道已更新并启动，已开启跟随服务器启动");
+        else if (voiceErr) toastErr("自建 frps 隧道已更新并启动，但语音隧道未能一起启动", voiceErr);
+        else toast("自建 frps 隧道已更新并启动，已开启跟随服务器启动" + (goneVoices.length ? "；原平台语音隧道已停止并解除本机绑定，如需语音请在下方重新开启" : ""));
       }
       await syncAll({ skipRerender: true });
     } catch (e) {

@@ -33,6 +33,7 @@ type voiceTunnelStore interface {
 	List() []tunnel.Status
 	Add(t tunnel.Tunnel) (*tunnel.Tunnel, error)
 	Start(id string) error
+	Stop(id string) error
 	BindActive(id, bound string, autoStart *bool) error
 }
 
@@ -69,24 +70,35 @@ type voiceView struct {
 	Local  bool `json:"local"`
 }
 
-// voiceTunnelsOf 绑定到 inst 的游戏隧道（运行中的优先，其次第一条）和语音隧道（第一条）。
-func voiceTunnelsOf(list []tunnel.Status, inst string) (game, voice *tunnel.Status) {
+// voiceTunnelsOf 绑定到 inst 的游戏隧道（运行中的优先，其次第一条）、跟着它的语音隧道 voice、别家的语音隧道 others。
+// 语音隧道是跟着游戏隧道的（平台的建在游戏隧道的节点上，自建 frps 的和游戏用同一个公网端口），所以 voice 只认和游戏隧道
+// 同一家的那条；游戏隧道换了一家以后还绑着的旧语音隧道算 others，不能当成「已经有语音隧道」（不然在新的这一家开启时会直接
+// 复用旧的、报成功，语音地址却还指着旧的）。同一家多出来的第二条不算 others（照旧不管它）。
+// 没有游戏隧道时分不出哪条是跟着谁的，第一条算 voice，others 为空。
+func voiceTunnelsOf(list []tunnel.Status, inst string) (game, voice *tunnel.Status, others []*tunnel.Status) {
+	var voices []*tunnel.Status
 	for i := range list {
 		st := &list[i]
 		if st.Bound != inst {
 			continue
 		}
 		if st.IsVoice() {
-			if voice == nil {
-				voice = st
-			}
+			voices = append(voices, st)
 			continue
 		}
 		if game == nil || (st.Running && !game.Running) {
 			game = st
 		}
 	}
-	return game, voice
+	for _, v := range voices {
+		switch {
+		case game != nil && v.Provider != game.Provider:
+			others = append(others, v)
+		case voice == nil:
+			voice = v
+		}
+	}
+	return game, voice, others
 }
 
 func platformTitle(p string) string {
@@ -94,6 +106,14 @@ func platformTitle(p string) string {
 		return "OpenFrp"
 	}
 	return "樱花穿透"
+}
+
+// voiceProvTitle 隧道是哪一家的（任务日志里用）：自建 frps 或者平台的名字。
+func voiceProvTitle(p string) string {
+	if p == "custom" {
+		return "自建 frps"
+	}
+	return platformTitle(p)
 }
 
 // voiceBlock 现在开不了远程语音的原因和对应的状态码；能开时为空。已经有语音隧道时只差装 SVC、写地址，不再看游戏隧道和账户。
@@ -168,8 +188,9 @@ func (c *cat) voiceOps() {
 			}
 			out := &voiceView{VoiceInfo: v, Local: caller.Local}
 			var game, voice *tunnel.Status
+			var others []*tunnel.Status
 			if c.Tun != nil && v.Remote.State != "unknown" {
-				game, voice = voiceTunnelsOf(c.Tun.List(), p.Inst)
+				game, voice, others = voiceTunnelsOf(c.Tun.List(), p.Inst)
 			}
 			if game != nil {
 				out.Game = &voiceGame{ID: game.ID, Name: game.Name, Provider: game.Provider, NodeID: game.NodeID, NodeName: game.NodeName,
@@ -183,8 +204,9 @@ func (c *cat) voiceOps() {
 				acct = c.Accounts
 			}
 			out.Block, _ = voiceBlock(v, caller.Local, game, voice, acct)
-			// 点「启动」时只对一键装得了 SVC 的核心问；自己装好 SVC 的别种核心不问，要开去联机页
-			out.AskNow = v.Capable && out.Block == "" && game != nil && voice == nil && v.Ask == ""
+			// 点「启动」时只对一键装得了 SVC 的核心问；自己装好 SVC 的别种核心不问，要开去联机页。
+			// 已经绑着语音隧道的不问，哪怕它走的是另一家（游戏走平台、语音另走自建 frps 是有人特意这样配的）
+			out.AskNow = v.Capable && out.Block == "" && game != nil && voice == nil && len(others) == 0 && v.Ask == ""
 			return out, nil
 		},
 	})
@@ -193,7 +215,8 @@ func (c *cat) voiceOps() {
 		Name: "instance.voice.setup", Title: "开启远程语音", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: voiceLocalMsg,
 		Desc: "给服务器开启远程语音，返回后台任务编号 taskId（kind voice）：装好 Simple Voice Chat（从 Modrinth，已经装着的跳过）；" +
 			"在游戏隧道旁边建一条语音隧道（平台隧道建在游戏隧道的节点上，自建 frps 用 UDP、公网端口号和游戏的一样；跟随服务器启动同游戏隧道，" +
-			"不跟随或服务器开着时马上启动；已经有了的不再建）；把隧道的公网地址写进 voice_host；bridge 为 true 时再装音乐共享的桥接模组。" +
+			"不跟随或服务器开着时马上启动；已经有了的不再建——只认和游戏隧道同一家的，游戏隧道换过一家以后还绑着的旧语音隧道会先停掉、解除绑定）；" +
+			"把隧道的公网地址写进 voice_host；bridge 为 true 时再装音乐共享的桥接模组。" +
 			"做过的步骤会跳过，失败后再调一次从没做完的那一步接着做。做完记下「开启过」，点「启动」时不再问。",
 		Params: withInst(map[string]*ops.Schema{
 			"bridge": ops.Boolean("同时安装音乐共享组件（MineDeck 桥接模组，只有能用音乐共享的服务器能装）"),
@@ -250,7 +273,7 @@ func (c *cat) startVoiceSetup(p voiceSetupArgs, tun voiceTunnelStore, acct voice
 	if err := tun.LoadErr(); err != nil {
 		return nil, ops.Wrap(503, err)
 	}
-	game, voice := voiceTunnelsOf(tun.List(), p.Inst)
+	game, voice, _ := voiceTunnelsOf(tun.List(), p.Inst)
 	if why, code := voiceBlock(v, true, game, voice, acct); why != "" {
 		return nil, ops.Errorf(code, "%s", why)
 	}
@@ -355,9 +378,30 @@ func (c *cat) ensureVoiceTunnel(ctx context.Context, t *tasks.Task, tun voiceTun
 	if err := tun.LoadErr(); err != nil {
 		return tunnel.Status{}, err
 	}
-	game, voice := voiceTunnelsOf(tun.List(), inst)
+	game, voice, others := voiceTunnelsOf(tun.List(), inst)
+	// 游戏隧道换过一家以后还绑着的旧语音隧道：等同一家的语音隧道有了（本来就有，或者下面新建成功）再停掉、解除绑定，
+	// 隧道本身留着（「设置 → 内网穿透」里还看得到）。新的没建成时不动旧的：游戏走平台、语音特意另走自建 frps 的人
+	// 试着在平台上新建一次失败了，原来能用的语音不能跟着没了。留着绑定不放的话，开服前写 voice_host 时可能挑到旧的地址
+	handOver := func() error {
+		for _, old := range others {
+			if old.Running {
+				if err := tun.Stop(old.ID); err != nil {
+					return fmt.Errorf("新的语音隧道有了，但原来的语音隧道「%s」没能停掉：%w", old.Name, err)
+				}
+			}
+			off := false
+			if err := tun.BindActive(old.ID, "", &off); err != nil {
+				return fmt.Errorf("新的语音隧道有了，但原来的语音隧道「%s」没能解除绑定：%w", old.Name, err)
+			}
+			t.Logf("原来的语音隧道「%s」走的是%s，和现在的游戏隧道不是同一家：已停止并解除绑定", old.Name, voiceProvTitle(old.Provider))
+		}
+		return nil
+	}
 	if voice != nil {
 		t.Logf("已经有语音隧道「%s」，不再新建", voice.Name)
+		if err := handOver(); err != nil {
+			return tunnel.Status{}, err
+		}
 		return *voice, nil
 	}
 	if game == nil {
@@ -411,6 +455,9 @@ func (c *cat) ensureVoiceTunnel(ctx context.Context, t *tasks.Task, tun voiceTun
 		t.Logf("已新建自建 frps 语音隧道「%s」（UDP，公网端口 %d）", added.Name, added.RemotePort)
 	default:
 		return tunnel.Status{}, errors.New("这种穿透方式暂不支持一键开启远程语音")
+	}
+	if err := handOver(); err != nil {
+		return tunnel.Status{}, err
 	}
 	for _, st := range tun.List() {
 		if st.ID == id {

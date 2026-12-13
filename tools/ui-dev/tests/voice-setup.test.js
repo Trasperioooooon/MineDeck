@@ -259,6 +259,160 @@ module.exports = {
     await page.waitForSelector(".nt-fvoice button:has-text(\"开启\")");
   },
 
+  "自建 frps 的语音隧道跟着游戏隧道：关掉一起关并清语音地址，再开一起开、地址写回，改公网端口跟着改": async t => {
+    const FRPS = { stage3: { frps: { addr: "frp.global.example", port: 7000, tokenSet: true } } };
+    await t.state({ ...FRPS, tunnels: [
+      { id: "cus1", name: "生存服-frps", provider: "custom", serverAddr: "", serverPort: 0, localPort: 25565, remotePort: 30001, boundInstance: SURV,
+        autoStart: true, running: true, online: true, purpose: "game", proto: "tcp", hasCredential: false, publicAddr: "frp.global.example:30001" },
+      { id: "cusv", name: "生存服-frps-voice", provider: "custom", serverAddr: "", serverPort: 0, localPort: 24454, remotePort: 30001, boundInstance: SURV,
+        autoStart: true, running: true, online: true, purpose: "voice", proto: "udp", hasCredential: false, publicAddr: "frp.global.example:30001" },
+    ], music: { inst: { [SURV]: { svc: true, svcVersion: "2.6.27", voiceFound: true, voicePort: 24454, voiceHost: "frp.global.example:30001" } } } });
+    const page = await t.open(`#/inst/${enc(SURV)}/net`, { theme: "light" });
+    await page.waitForSelector(".nt-fvoice .nt-fv-st");
+    const tun = id => t.mock.state.tunnels.find(x => x.id === id);
+    const host = () => t.mock.state.music.inst[SURV].voiceHost;
+
+    // 关掉自建 frps：语音那一条一起停、一起取消跟随（还绑着，再开时接着用），MineDeck 照它写的语音地址清掉
+    await page.click(".np-frpp .k-sw");
+    await page.click(".np-frps-foot button");
+    await t.until(() => tun("cus1").running === false && tun("cus1").autoStart === false && tun("cusv").running === false && tun("cusv").autoStart === false,
+      "语音隧道跟着一起停、一起取消跟随");
+    t.eq(tun("cusv").boundInstance, SURV, "语音隧道还绑着这台服务器");
+    await t.until(() => host() === "", "语音地址清掉");
+    await t.until(async () => (await page.locator(".nt-fvoice").count()) === 0, "关着的时候没有「语音 UDP」那一行");
+
+    // 再开（公网端口没变）：两条一起连上、一起跟随，语音地址写回去
+    await page.click(".np-frpp .k-sw");
+    await page.click(".np-frps-foot button");
+    await t.until(() => tun("cus1").running && tun("cus1").autoStart && tun("cusv").running && tun("cusv").autoStart, "两条一起连上、一起跟随");
+    await t.until(() => host() === "frp.global.example:30001", "语音地址写回去");
+    await page.waitForSelector(".nt-fvoice .nt-fv-st");
+
+    // 改公网端口：语音那一条跟着改、重新连上；连上以后语音地址换成新的
+    await page.locator('.np-frpp input[aria-label="公网端口"]').first().fill("30077");
+    await page.click(".np-frps-foot button");
+    await t.until(() => +tun("cus1").remotePort === 30077 && +tun("cusv").remotePort === 30077 && tun("cusv").running && tun("cusv").autoStart,
+      "语音隧道的公网端口跟着改、重新连上");
+    await t.until(() => host() === "frp.global.example:30077", "连上以后语音地址换成新的");
+
+    // 这一页开着的时候，人在别处把语音地址改成了自己填的（页面上记着的还是旧样子）：关掉自建 frps 时不动它
+    await t.state({ music: { inst: { [SURV]: { voiceHost: "voice.example.org:24454" } } } });
+    await page.click(".np-frpp .k-sw");
+    await page.click(".np-frps-foot button");
+    await t.until(() => tun("cusv").running === false && tun("cusv").autoStart === false, "照样一起停");
+    t.eq(host(), "voice.example.org:24454", "自己填的语音地址没有动");
+    // 关着的时候语音地址是空的、页面上记着的也是空的，之后人在别处填了自己的地址：再打开时现取一次，不拿隧道地址盖它
+    await t.state({ music: { inst: { [SURV]: { voiceHost: "" } } } });
+    await page.reload();
+    await page.waitForSelector(".np-frps-foot button");
+    await t.state({ music: { inst: { [SURV]: { voiceHost: "voice.example.org:24454" } } } });
+    await page.click(".np-frpp .k-sw");
+    await page.click(".np-frps-foot button");
+    await t.until(() => tun("cus1").running && tun("cusv").running && tun("cusv").autoStart, "照样一起开");
+    await t.until(async () => (await page.textContent(".np-frps-foot button")).trim() === "保存", "这次保存做完了");
+    t.eq(host(), "voice.example.org:24454", "再打开也不盖自己填的");
+  },
+
+  "特意另配的自建 frps 语音隧道不跟着动：单独填了服务端的、公网端口本来就和游戏不一样的": async t => {
+    const game = { id: "cus1", name: "生存服-frps", provider: "custom", serverAddr: "", serverPort: 0, localPort: 25565, remotePort: 30001, boundInstance: SURV,
+      autoStart: true, running: true, online: true, purpose: "game", proto: "tcp", hasCredential: false, publicAddr: "frp.global.example:30001" };
+    const own = { id: "own", name: "自己配的语音", provider: "custom", serverAddr: "voice.example.org", serverPort: 7000, localPort: 24454, remotePort: 31000,
+      boundInstance: SURV, autoStart: true, running: true, online: true, purpose: "voice", proto: "udp", hasCredential: false, publicAddr: "voice.example.org:31000" };
+    await t.state({ stage3: { frps: { addr: "frp.global.example", port: 7000, tokenSet: true } }, tunnels: [game, own],
+      music: { inst: { [SURV]: { svc: true, svcVersion: "2.6.27", voiceFound: true, voicePort: 24454, voiceHost: "voice.example.org:31000" } } } });
+    const page = await t.open(`#/inst/${enc(SURV)}/net`, { theme: "light" });
+    await page.waitForSelector(".np-frps-foot button");
+    const tun = id => t.mock.state.tunnels.find(x => x.id === id);
+    const host = () => t.mock.state.music.inst[SURV].voiceHost;
+    const untouched = id => { const v = tun(id); return v.running === true && v.autoStart === true && v.boundInstance === SURV; };
+
+    // 单独填了服务端的：改游戏的公网端口、关掉自建 frps，它的端口、运行、跟随、语音地址都不变
+    await page.locator('.np-frpp input[aria-label="公网端口"]').first().fill("30002");
+    await page.click(".np-frps-foot button");
+    await t.until(() => +tun("cus1").remotePort === 30002 && tun("cus1").running, "游戏隧道改了端口、连上了");
+    t.ok(untouched("own") && +tun("own").remotePort === 31000, "另配的语音隧道没有被改端口");
+    await page.click(".np-frpp .k-sw");
+    await page.click(".np-frps-foot button");
+    await t.until(() => tun("cus1").running === false && tun("cus1").autoStart === false, "游戏隧道关了");
+    t.ok(untouched("own") && +tun("own").remotePort === 31000, "另配的语音隧道没有跟着停");
+    t.eq(host(), "voice.example.org:31000", "语音地址没有动");
+
+    // 用的是同一个 frps、公网端口却是自己另定的：一起关、一起开，端口不跟着游戏的改
+    await t.state({ tunnels: [{ ...game, remotePort: 30002 }, { ...own, id: "same", name: "同一台的语音", serverAddr: "", serverPort: 0, publicAddr: "frp.global.example:31000" }],
+      music: { inst: { [SURV]: { voiceHost: "frp.global.example:31000" } } } });
+    await page.reload();
+    await page.waitForSelector(".nt-fvoice .nt-fv-st");
+    await page.locator('.np-frpp input[aria-label="公网端口"]').first().fill("30003");
+    await page.click(".np-frps-foot button");
+    await t.until(() => +tun("cus1").remotePort === 30003 && tun("cus1").running, "游戏隧道改了端口");
+    t.ok(untouched("same") && +tun("same").remotePort === 31000, "端口本来就不一样的语音隧道不跟着改");
+    t.eq(host(), "frp.global.example:31000", "语音地址没有动");
+
+    // 游戏隧道还是老的、单独填了服务端的那种，语音走设置里的 frps、端口碰巧和游戏的一样：改游戏的端口不带它
+    await t.state({ tunnels: [{ ...game, serverAddr: "old.example.net", serverPort: 7000, remotePort: 30001, publicAddr: "old.example.net:30001" },
+      { ...own, id: "gv", name: "设置里那台的语音", serverAddr: "", serverPort: 0, remotePort: 30001, publicAddr: "frp.global.example:30001" }],
+      music: { inst: { [SURV]: { voiceHost: "frp.global.example:30001" } } } });
+    await page.reload();
+    await page.waitForSelector(".np-frps-foot button");
+    await page.locator('.np-frpp input[aria-label="公网端口"]').first().fill("30077");
+    await page.click(".np-frps-foot button");
+    await t.until(() => +tun("cus1").remotePort === 30077 && tun("cus1").running, "老的游戏隧道改了端口");
+    t.ok(untouched("gv") && +tun("gv").remotePort === 30001, "走设置里那台 frps 的语音隧道不跟着改");
+
+    // 同时绑着两条语音隧道，语音地址是照单独配的那条（还开着）写的：关掉自建 frps 只停设置里那台的，不清这个地址
+    await t.state({ tunnels: [{ ...game }, { ...own }, { ...own, id: "gv", name: "设置里那台的语音", serverAddr: "", serverPort: 0, remotePort: 30001, publicAddr: "frp.global.example:30001" }],
+      music: { inst: { [SURV]: { voiceHost: "voice.example.org:31000" } } } });
+    await page.reload();
+    await page.waitForSelector(".np-frps-foot button");
+    await page.click(".np-frpp .k-sw");
+    await page.click(".np-frps-foot button");
+    await t.until(() => tun("cus1").running === false && tun("gv").running === false && tun("gv").autoStart === false, "设置里那台的语音隧道跟着游戏隧道关了");
+    await t.until(async () => (await page.textContent(".np-frps-foot button")).trim() !== "保存", "这次保存做完了");
+    t.ok(untouched("own"), "单独配的那条照旧开着");
+    t.eq(host(), "voice.example.org:31000", "照单独那条写的语音地址没有清");
+  },
+
+  "在自建 frps 和平台之间换：另一边的语音隧道跟着停掉、解绑，新的这一边能新建": async t => {
+    await t.state({ accounts: { openfrp: { state: "connected" } }, stage3: { frps: { addr: "frp.global.example", port: 7000, tokenSet: true } },
+      startflow: { stepMs: 120 }, inst: { name: CREATE, importPending: 0 }, tunnels: [
+        { id: "cus1", name: "create-frps", provider: "custom", serverAddr: "", serverPort: 0, localPort: 25565, remotePort: 30001, boundInstance: CREATE,
+          autoStart: true, running: true, online: true, purpose: "game", proto: "tcp", hasCredential: false, publicAddr: "frp.global.example:30001" },
+        { id: "cusv", name: "create-frps-voice", provider: "custom", serverAddr: "", serverPort: 0, localPort: 24454, remotePort: 30001, boundInstance: CREATE,
+          autoStart: true, running: true, online: true, purpose: "voice", proto: "udp", hasCredential: false, publicAddr: "frp.global.example:30001" },
+      ] });
+    const page = await t.open(`#/inst/${enc(CREATE)}/net`, { theme: "light" });
+    const tun = id => t.mock.state.tunnels.find(x => x.id === id);
+    const ofVoice = () => t.mock.state.tunnels.find(x => x.purpose === "voice" && x.provider === "openfrp" && x.boundInstance === CREATE);
+
+    // 自建 frps → OpenFrp：自建 frps 的游戏隧道解绑，它的语音隧道也一起停掉、解绑，提示里说一句
+    await page.click('.np-vcard[data-via="openfrp"]');
+    await page.waitForSelector('.np-nd[data-node="12"]');
+    await page.click('.np-nd[data-node="12"]');
+    await t.until(async () => (await page.locator(".nt-act-btn").getAttribute("aria-disabled")) !== "true", "选定节点后新建按钮亮起");
+    await page.click(".nt-act-btn");
+    await t.until(() => !tun("cus1").boundInstance && !tun("cusv").boundInstance && tun("cusv").running === false && tun("cusv").autoStart === false,
+      "自建 frps 的语音隧道跟着停掉、解绑");
+    await page.waitForSelector(".nt-warn-bar");
+    t.ok((await page.textContent(".nt-warn-bar")).includes("原自建 frps 的语音隧道已停止并解除绑定"), "提示里说了语音隧道的去向");
+    // 这时 OpenFrp 的语音卡给「新建语音隧道」，点了真的在 OpenFrp 上新建（以前会复用自建 frps 的那条、报成功、卡片不变）
+    await page.waitForSelector(".nt-voice-card.is-empty .k-btn-pri");
+    await t.until(async () => (await page.locator(".nt-voice-card .k-btn-pri").getAttribute("aria-disabled")) !== "true", "能点");
+    await page.click(".nt-voice-card.is-empty .k-btn-pri");
+    await t.until(() => !!ofVoice(), "在 OpenFrp 上新建了语音隧道");
+    await page.waitForSelector(".nt-voice-card:not(.is-empty)", { timeout: 6000 });
+    t.eq(t.mock.state.music.inst[CREATE].voiceHost, ofVoice().publicAddr, "语音地址换成 OpenFrp 那条的");
+
+    // OpenFrp → 自建 frps：平台的游戏隧道解绑，平台的语音隧道也一起停掉、解绑
+    const ofId = ofVoice().id;
+    await page.click('.np-vcard[data-via="lan"]');
+    await page.waitForSelector(".np-frpp .k-sw");
+    await page.click(".np-frpp .k-sw");
+    await page.locator('.np-frpp input[aria-label="公网端口"]').first().fill("30055");
+    await page.click(".np-frps-foot button");
+    await t.until(() => { const v = tun(ofId); return v && !v.boundInstance && v.running === false && v.autoStart === false; }, "平台的语音隧道跟着停掉、解绑");
+    t.ok(t.mock.state.tunnels.some(x => x.provider === "custom" && x.purpose !== "voice" && x.boundInstance === CREATE && x.running), "自建 frps 的游戏隧道连上了");
+  },
+
   "任务页认得 voice：进行中、失败（返回服务器，没有重试）": async t => {
     t.allowErrors = true; // 下面故意撞一次 409，浏览器控制台记一条加载失败
     await t.state({ accounts: { openfrp: { state: "connected" } }, startflow: { stepMs: 60000 },

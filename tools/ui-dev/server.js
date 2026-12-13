@@ -4442,7 +4442,18 @@ function handler(state, ui, portOf) {
         if (t.running) return err(res, 400, "隧道已在运行");
         if (t.startError) { t.lastError = "启动失败：" + t.startError; return err(res, 400, t.startError); }
         t.running = true; t.lastError = ""; t.online = false; // 上次的 publicAddr 留着（同真后端），这次还没连上
-        if (t.nextAddr) tunnelTimers.set(t, setTimeout(() => { if (t.running) { t.publicAddr = t.nextAddr; t.online = true; } }, t.addrDelay ?? 1500));
+        // 自建 frps（用全局设置里的服务端）连上以后，公网地址是「frps 地址:公网端口」（同 tunnel.handleLine）
+        if (t.provider === "custom" && !t.serverAddr && !+t.serverPort && sfFrpsAddr(state) && +t.remotePort) t.nextAddr = `${sfFrpsAddr(state)}:${+t.remotePort}`;
+        if (t.nextAddr) tunnelTimers.set(t, setTimeout(() => {
+          if (!t.running) return;
+          const old = t.publicAddr;
+          t.publicAddr = t.nextAddr; t.online = true;
+          // 语音隧道的地址变了：voice_host 空着、或者还是上次照它写的，就跟着改（同 musicshare 收到 tunnel.up）
+          if (t.purpose === "voice" && t.boundInstance && old !== t.publicAddr) {
+            const mi = musicInst(state.music, t.boundInstance);
+            if (mi.voiceFound && (!mi.voiceHost || mi.voiceHost === old)) mi.voiceHost = t.publicAddr;
+          }
+        }, t.addrDelay ?? 1500));
         return ok(res, "ok");
       }
       // 修改（同 tunnel.Manager.PatchOpt）：只改传了的项，合到存着的配置上再查；运行中不能改；clearCredential 只有自定义 frps 能用、
@@ -7257,15 +7268,21 @@ function sfCapable(i) {
   return [false, "这种核心暂不支持一键安装 Simple Voice Chat"];
 }
 const sfPlugin = i => ["paper", "leaves", "purpur", "folia"].includes(i.core);
-// 绑定的游戏隧道（运行中的优先）和语音隧道（同 catalog.voiceTunnelsOf）
+// 绑定的游戏隧道（运行中的优先）、跟着它的语音隧道（只认同一家的；没有游戏隧道时第一条算数）、别家的语音隧道（同 catalog.voiceTunnelsOf）
+const sfProv = t => (t.provider === "sakura" ? "natfrp" : t.provider);
 function sfTunnels(state, name) {
   let game = null, voice = null;
+  const voices = [], others = [];
   for (const t of state.tunnels) {
     if (t.boundInstance !== name) continue;
-    if (t.purpose === "voice") { if (!voice) voice = t; continue; }
+    if (t.purpose === "voice") { voices.push(t); continue; }
     if (!game || (t.running && !game.running)) game = t;
   }
-  return { game, voice };
+  for (const v of voices) {
+    if (game && sfProv(v) !== sfProv(game)) others.push(v); // 别家的；同一家多出来的第二条不算（照旧不管它）
+    else if (!voice) voice = v;
+  }
+  return { game, voice, others };
 }
 const sfFrpsAddr = state => String(stage3PublicCfg(state, publicCfg(state)).frpsAddr || "").trim();
 // 同 catalog.voiceBlock：[原因, 状态码]
@@ -7298,7 +7315,7 @@ function sfVoiceView(state, i) {
   let found = !!mi.voiceFound, port = mi.voicePort || 24454;
   if (s4.musicVoicePort && i.name in s4.musicVoicePort) { found = true; port = s4.musicVoicePort[i.name]; }
   const ms = musicStatus(state, i);
-  const { game, voice } = LOAD_FAIL[state.tunnelsLoadFail] ? { game: null, voice: null } : sfTunnels(state, i.name);
+  const { game, voice, others } = LOAD_FAIL[state.tunnelsLoadFail] ? { game: null, voice: null, others: [] } : sfTunnels(state, i.name);
   const local = state.local !== false;
   const v = {
     capable, ...(why ? { why } : {}), ...(SF_LOADER[i.core] ? { loader: SF_LOADER[i.core] } : {}), mc: i.mc,
@@ -7318,7 +7335,7 @@ function sfVoiceView(state, i) {
   }
   const [block] = sfBlock(state, i, local, game, voice);
   if (block) v.block = block;
-  v.askNow = capable && !block && !!game && !voice && !v.ask;
+  v.askNow = capable && !block && !!game && !voice && !others.length && !v.ask;
   return v;
 }
 // 让各个开启远程语音的任务按时间往前走；做完一步才改那一步的东西（同后端：做过的不撤回）
@@ -7357,7 +7374,11 @@ function sfApply(state, i, key, x, t) {
     return;
   }
   if (key === "tunnel") {
-    const { game, voice } = sfTunnels(state, i.name);
+    const { game, voice, others } = sfTunnels(state, i.name);
+    for (const old of others) {
+      old.running = false; delete old.online; old.boundInstance = ""; old.autoStart = false;
+      t.log.push(`原来的语音隧道「${old.name}」走的是${sfProv(old) === "custom" ? "自建 frps" : ACCT_NAME[sfProv(old)]}，和现在的游戏隧道不是同一家：已停止并解除绑定`);
+    }
     if (voice) { t.log.push(`已经有语音隧道「${voice.name}」，不再新建`); return; }
     if (!game) return;
     const s4 = state.stage4 || {};
@@ -7385,7 +7406,8 @@ function sfApply(state, i, key, x, t) {
   }
   if (key === "host") {
     const { voice } = sfTunnels(state, i.name);
-    if (voice && voice.publicAddr && (!mi.voiceHost)) mi.voiceHost = voice.publicAddr;
+    const managed = !mi.voiceHost || state.tunnels.some(x => x.purpose === "voice" && x.publicAddr === mi.voiceHost && (!x.boundInstance || x.boundInstance === i.name));
+    if (voice && voice.publicAddr && managed) mi.voiceHost = voice.publicAddr;
     t.log.push(mi.voiceHost ? `已写入 voice_host=${mi.voiceHost}` : "语音隧道还没拿到公网地址：它第一次连上时 MineDeck 会写进 voice_host");
     return;
   }
