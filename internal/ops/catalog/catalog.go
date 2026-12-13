@@ -148,6 +148,7 @@ func New(env Env) *ops.Registry {
 	c.portOps()
 	c.portSuggestOps()
 	c.musicOps()
+	c.voiceOps()             // 开启远程语音（#48），见 voice.go
 	c.gameChatOps()          // 第四阶段
 	c.companionOps()         // 第七阶段
 	c.modcartOps()           // 自选模组 + 购物车
