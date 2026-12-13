@@ -20,6 +20,9 @@ func (s *Server) stage4Routes(mux *http.ServeMux) {
 		if v := r.URL.Query().Get("updates"); v != "" {
 			m["updates"] = v != "0" && v != "false"
 		}
+		if v := r.URL.Query().Get("fresh"); v != "" { // 人点了「刷新」：不用记着的 Modrinth 查询结果
+			m["fresh"] = v != "0" && v != "false"
+		}
 		s.do(w, r, "instance.addons.list", args(m))
 	})
 	mux.HandleFunc("POST /api/instances/{name}/mods/update", func(w http.ResponseWriter, r *http.Request) {

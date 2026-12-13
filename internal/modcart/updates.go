@@ -32,21 +32,24 @@ type UpdateInfo struct {
 
 // InstalledAddon 已安装列表里的一项（含 .jar 与停用的 .jar.disabled）。
 type InstalledAddon struct {
-	File        string      `json:"file"`
-	ID          string      `json:"id,omitempty"`
-	Name        string      `json:"name"`
-	Version     string      `json:"version,omitempty"`
-	Disabled    bool        `json:"disabled,omitempty"`
-	Size        int64       `json:"size"`
-	Err         string      `json:"err,omitempty"`
-	Recognized  bool        `json:"recognized,omitempty"`
-	ProjectID   string      `json:"projectId,omitempty"`
-	Slug        string      `json:"slug,omitempty"`
-	ProjectURL  string      `json:"projectUrl,omitempty"`
-	IconURL     string      `json:"iconUrl,omitempty"`
-	Needs       []string    `json:"needs,omitempty"`       // 依赖的本机已安装文件（file 名）
-	MissingDeps []string    `json:"missingDeps,omitempty"` // 缺失的必需前置名称或模组 ID（仅启用项检查）
-	Update      *UpdateInfo `json:"update,omitempty"`
+	File        string   `json:"file"`
+	ID          string   `json:"id,omitempty"`
+	Name        string   `json:"name"`
+	Version     string   `json:"version,omitempty"`
+	Disabled    bool     `json:"disabled,omitempty"`
+	Size        int64    `json:"size"`
+	Err         string   `json:"err,omitempty"`
+	Recognized  bool     `json:"recognized,omitempty"`
+	ProjectID   string   `json:"projectId,omitempty"`
+	Slug        string   `json:"slug,omitempty"`
+	ProjectURL  string   `json:"projectUrl,omitempty"`
+	IconURL     string   `json:"iconUrl,omitempty"`
+	Needs       []string `json:"needs,omitempty"`       // 依赖的本机已安装文件（file 名）
+	MissingDeps []string `json:"missingDeps,omitempty"` // 缺失的必需前置名称或模组 ID（仅启用项检查）
+	// MissingSlugs MissingDeps 里在 Modrinth 上知道是哪个项目的：名称或模组 ID → 项目的 slug。界面点「缺前置」时拿 slug 去搜，
+	// 一定搜得到（模组 ID 和 Modrinth 上的名字常常不一样，见 lookup.go）；不在这里的拿名字本身去搜
+	MissingSlugs map[string]string `json:"missingSlugs,omitempty"`
+	Update       *UpdateInfo       `json:"update,omitempty"`
 }
 
 // AddonUpdateItem 计划更新的一项（含联动拉入的前置或被依赖项）。
@@ -289,7 +292,7 @@ func (s *Service) InspectInstalled(ctx context.Context, dir, rtype string, loade
 				if tf != it.File && !slices.Contains(needs, tf) {
 					needs = append(needs, tf)
 				}
-			} else if !it.Disabled {
+			} else if !it.Disabled && !clientOnly(mods[idx]) { // 专用服务器不加载只在客户端用的模组，它在 Modrinth 上写的前置也不算服务器缺的
 				if !slices.Contains(missingPIDsByFile[it.File], d.ProjectID) {
 					missingPIDsByFile[it.File] = append(missingPIDsByFile[it.File], d.ProjectID)
 				}
@@ -303,11 +306,11 @@ func (s *Service) InspectInstalled(ctx context.Context, dir, rtype string, loade
 		}
 	}
 
-	missingProjTitle := map[string]string{}
+	missingProj := map[string]mrProject{}
 	if s != nil && len(missingDepPIDs) > 0 {
 		if ps, perr := s.projects(ctx, missingDepPIDs); perr == nil {
 			for _, p := range ps {
-				missingProjTitle[p.ID] = orID(p.Title, p.Slug)
+				missingProj[p.ID] = p
 			}
 		}
 	}
@@ -317,27 +320,36 @@ func (s *Service) InspectInstalled(ctx context.Context, dir, rtype string, loade
 			continue
 		}
 		var miss []string
+		slugs := map[string]string{}
 		for _, id := range localMissingByFile[it.File] {
 			if !slices.Contains(miss, id) {
 				miss = append(miss, id)
 			}
 		}
 		for _, pid := range missingPIDsByFile[it.File] {
-			label := orID(missingProjTitle[pid], pid)
-			// 避免与本地 modinfo 已报出的同名前置重复
-			dup := false
+			p := missingProj[pid]
+			label := orID(orID(p.Title, p.Slug), pid)
+			// 和本地 modinfo 已报出的同名前置合成一条：留模组 ID（和服务器日志里报的一样），记上 Modrinth 的 slug
+			dup := ""
 			for _, ex := range miss {
-				if strictKey(ex) == strictKey(label) || looseKey(ex) == looseKey(label) {
-					dup = true
+				if strictKey(ex) == strictKey(label) || looseKey(ex) == looseKey(label) || (p.Slug != "" && sameName(ex, p.Slug)) {
+					dup = ex
 					break
 				}
 			}
-			if !dup {
+			if dup == "" {
 				miss = append(miss, label)
+				dup = label
+			}
+			if p.Slug != "" && slugs[dup] == "" {
+				slugs[dup] = p.Slug
 			}
 		}
 		if len(miss) > 0 {
 			it.MissingDeps = miss
+		}
+		if len(slugs) > 0 {
+			it.MissingSlugs = slugs
 		}
 	}
 

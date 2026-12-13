@@ -81,13 +81,13 @@ window.MDModCart = (() => {
     const c = { res: null, sig: "", seq: 0, inFlight: null };
     c.clear = () => { c.res = null; c.sig = ""; };
     c.fresh = () => !!c.res && c.sig === o.sig();
-    c.run = rethrow => {
+    c.run = (rethrow, extra) => { // extra：查询串里另加的（人点「检查前置」时 fresh=true，不用后端记着的 Modrinth 查询结果）
       const seq = ++c.seq, reqSig = o.sig();
       const outdated = () => seq !== c.seq || o.gone();
       if (o.onStart) o.onStart();
       const p = (async () => {
         try {
-          const d = await api("/api/modcart/deps?" + o.query());
+          const d = await api("/api/modcart/deps?" + o.query(extra));
           if (outdated()) return "superseded";
           c.res = d; c.sig = reqSig;
           if (o.onOk) o.onOk();
@@ -175,6 +175,7 @@ window.MDModCart = (() => {
         nextOffset = 0, more = false,
         hitState = "loading",   // loading | ok | error
         hitErr = "", moreErr = "", loadingMore = false,
+        note = null,            // 后端对这次搜索的说明（关键词对上的项目装不了、Modrinth 上搜不到），一条都没有时显示
         searchReq = 0;
     const ids = () => new Set(cart.map(it => it.projectId));
     /* 发安装请求时交给后端核对的「人看到的那些」：只装这台的清单，或者连同新建时留下的草稿清单（A31） */
@@ -407,7 +408,7 @@ window.MDModCart = (() => {
           ${pageLink(h.project_type, h.slug, h.title)}
           <button class="btn sm mc-add${installed ? " mc-installed" : ""}" data-pid="${esc(h.project_id)}" data-t="${esc(h.title)}" aria-label="${installed ? "已安装" : inCart ? "已在清单" : "加入清单"} ${esc(h.title)}"${inCart ? " disabled" : ""}>${icon(inCart ? "check" : "plus")} ${installed ? "已安装" : inCart ? "已在清单" : "加入清单"}</button>
         </div>`;
-      }).join("") : `<div class="sub" id="mc-hits-empty">${query || cat ? `没有找到合适的${noun}。换个关键词或类别试试。` : `这个核心和版本下，Modrinth 上暂时没有能装的${noun}。`}</div>`;
+      }).join("") : `<div class="sub" id="mc-hits-empty">${note ? esc(note.why + (note.next || "")) : query || cat ? `没有找到合适的${noun}。换个关键词或类别试试。` : `这个核心和版本下，Modrinth 上暂时没有能装的${noun}。`}</div>`;
       hitsEl.querySelectorAll(".mc-add").forEach(b => b.onclick = () => add([b.dataset.pid], [b]));
       /* 往后翻：还有下一页给按钮；翻到头了（最多 5 页）说一声去哪儿找别的 */
       moreRow.hidden = !hits.length;
@@ -425,13 +426,14 @@ window.MDModCart = (() => {
       const outdated = () => gone() || req !== searchReq;
       moreErr = "";
       if (append) { loadingMore = true; }
-      else { hitState = "loading"; hits = []; nextOffset = 0; more = false; loadingMore = false; paintTitle(); }
+      else { hitState = "loading"; hits = []; nextOffset = 0; more = false; loadingMore = false; note = null; paintTitle(); }
       paintHits();
       try {
         const r = await api("/api/modcart/search?" + targetQuery({ q: query, category: cat, offset: append ? String(nextOffset) : "" }));
         if (outdated()) return;
         const got = r.hits || [];
         hits = append ? hits.concat(got.filter(h => !hits.some(x => x.project_id === h.project_id))) : got;
+        if (!append) note = r.note && r.note.why ? r.note : null;
         nextOffset = (Number.isFinite(r.offset) ? r.offset : (append ? nextOffset : 0)) + 20;
         more = !!r.more;
         hitState = "ok"; loadingMore = false;
@@ -574,7 +576,7 @@ window.MDModCart = (() => {
         ${manual.length ? `<div class="warn-card" id="mc-dep-manual" style="margin:8px 0">
           <div class="wc-title">${icon("warn")} 有 ${manual.length} 个前置要自己去找</div>
           <ul class="wc-list">${manual.map(x => `<li><b>${esc(x.id)}</b>（${esc(x.requiredBy)} 需要）</li>`).join("")}</ul>
-          <div class="wc-note">这是你添加的本地文件自己写明要的前置。我们只知道它的名字，没法替你下载：到 Modrinth 或 CurseForge 搜这个名字，下载对应的 jar，再用「从电脑添加…」放进清单。</div></div>` : ""}
+          <div class="wc-note">这是你添加的本地文件自己写明要的前置。我们只知道它的名字（模组 ID），没法替你下载：先在上面按这个名字搜索（模组 ID 也搜得到）；Modrinth 上没有的，到 CurseForge 下载对应的 jar，再用「从电脑添加…」放进清单。</div></div>` : ""}
         ${(dep.optional || []).length ? `<div class="mc-dep-sec"><b class="mc-dep-t">可选前置（按需加入）</b>${optRows}</div>` : ""}
         ${(dep.conflicts || []).length ? `<div class="warn-card" style="margin:8px 0">
           <div class="wc-title">${icon("warn")} 有冲突，装之前先看一眼</div>
@@ -595,7 +597,7 @@ window.MDModCart = (() => {
       depBox.querySelectorAll(".mc-opt-add").forEach(b => b.onclick = () => add([b.dataset.pid], [b]));
     };
     /* 只查这台的清单：「检查前置」按钮和「全部安装」用；结果画在前置那一块，本地文件那几行的提示也换成这次查出来的 */
-    const depChk = depChecker({ gone, query: () => targetQuery(), sig: () => cartSig(),
+    const depChk = depChecker({ gone, query: extra => targetQuery(extra), sig: () => cartSig(),
       onStart: () => { depBtn.disabled = true; depState.textContent = "检查中…"; },
       onOk: () => { depState.textContent = ""; paintList(); }, // paintList 里会接着画前置这一块
       onErr: e => {
@@ -718,7 +720,7 @@ window.MDModCart = (() => {
     };
     const insBtn = $("#mc-install", root);
     if (insBtn) insBtn.onclick = () => installFrom({ chk: depChk, snapshot: cartSnapshot, again: "全部安装" });
-    depBtn.onclick = checkDeps;
+    depBtn.onclick = () => depChk.run(false, { fresh: "true" }); // 人点的：不用后端几分钟内记下的查询结果
     ctx.repaint = () => { if (!gone()) paintHits(); }; // 外面拿到「已经装了哪些」以后重画一下浏览区（见 render 的 opts.installedOf）
     reload();
     load(false); // 一打开就列出最热门的。失败或很慢都只影响左边这一块
@@ -740,7 +742,7 @@ window.MDModCart = (() => {
           <div class="warn-card">
             <div class="wc-title">${icon("warn")} 已装的${nounOf(info.core)}里缺 ${d.count} 项前置</div>
             <ul class="wc-list">${(d.missing || []).map(m => `<li>${esc(m.id)}（${esc(m.requiredBy)} 需要）</li>`).join("")}</ul>
-            <div class="wc-note">缺前置的${nounOf(info.core)}可能让服务器起不来。可以在下面搜到它们，加进清单装上。</div>
+            <div class="wc-note">缺前置的${nounOf(info.core)}可能让服务器起不来。在下面按模组 ID 搜索，加进清单装上；搜不到时会说明原因。</div>
           </div>`;
       } catch {}
     })();

@@ -1849,7 +1849,12 @@ func (m *Manager) setPublicAddr(t *Tunnel, addr string) {
 	}
 }
 
-// Stop 停止隧道。
+// stopWait Stop 结束 frpc 以后最多等「运行中」的登记撤掉多久（测试里改短）。
+var stopWait = 3 * time.Second
+
+// Stop 停止隧道，等「运行中」的登记撤掉再返回（frpc 退出以后由等它的那个协程撤，平时几毫秒；最多等 stopWait）。
+// 界面上都是「停了紧接着改、紧接着解绑」，登记还在的话下一步会被「请先停止隧道再修改」拒掉：以前 Stop 结束进程就返回，
+// 机器忙的时候两步之间赶不上（2026-12-13 在真窗口里改自建 frps 的公网端口时碰到，游戏隧道停了却没改成、也没再起来）。
 func (m *Manager) Stop(id string) error {
 	m.mu.Lock()
 	rs := m.running[id]
@@ -1860,6 +1865,14 @@ func (m *Manager) Stop(id string) error {
 	rs.stopped = true
 	m.mu.Unlock()
 	_ = procutil.KillProcess(rs.cmd.Process) // frpc 无状态，直接结束
+	for end := time.Now().Add(stopWait); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		m.mu.Lock()
+		gone := m.running[id] != rs
+		m.mu.Unlock()
+		if gone {
+			break
+		}
+	}
 	return nil
 }
 

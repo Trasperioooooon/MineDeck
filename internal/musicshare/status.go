@@ -61,14 +61,14 @@ func (s *Service) Status(name string) (*Status, error) {
 	if st.Supported && info.Core == "mohist" {
 		st.Note = "Mohist 上还没测过音乐共享"
 	}
-	st.SVC = s.detectSVC(info.Dir)
+	st.SVC = s.detectSVC(info.Dir, info.Core)
 	jar, _ := bridge.InspectJar(modsDir(info.Dir))
 	st.Bridge = BridgeView{JarStatus: jar}
 	if c, err := bridge.ReadConfig(info.Dir); err == nil {
 		st.Bridge.Config = &c
 		st.Settings.Exclude = c.Exclude
 	}
-	st.Voice = readVoiceConfig(info.Dir)
+	st.Voice = readVoiceConfig(info.Dir, info.Core)
 	st.Remote = s.remoteView(name, st.Voice)
 	st.Capability = s.capability()
 

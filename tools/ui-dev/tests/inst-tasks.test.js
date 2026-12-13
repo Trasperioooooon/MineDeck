@@ -14,7 +14,7 @@ module.exports = {
     t.ok(!(await page.locator(".tk .k-sbar").evaluate(el => el.classList.contains("is-dirty"))), "初始保存条干净");
 
     // 崩溃自动重启开关（B4-16）
-    const crashBtn = page.locator(".tk .k-sbar .k-sw");
+    const crashBtn = page.getByRole("switch", { name: "崩溃自动重启" }); // 保存条里另有「随 MineDeck 启动」（#47）
     const initChecked = await crashBtn.getAttribute("aria-checked");
     await crashBtn.click();
     await t.until(async () => (await crashBtn.getAttribute("aria-checked")) !== initChecked, "切换崩溃自动重启");
@@ -109,7 +109,7 @@ module.exports = {
     await page.locator('.in-tab[data-tab="tasks"]').click();
     await page.waitForSelector(".tk-box");
     await t.until(async () => (await page.locator('.tk-fd[data-folder="日常"]').count()) === 1, "切回定时任务保留日常文件夹");
-    t.ok((await page.locator(".tk .k-sbar .k-sw").getAttribute("aria-checked")) !== initChecked, "崩溃自动重启保存后持久化");
+    t.ok((await page.getByRole("switch", { name: "崩溃自动重启" }).getAttribute("aria-checked")) !== initChecked, "崩溃自动重启保存后持久化");
   },
 
   "代理端：禁用定时备份与两颗预设，后端拒绝含 backup 的策略（B4-14）": async t => {

@@ -658,3 +658,44 @@ func TestUnusedPortsNotStored(t *testing.T) {
 		}
 	}
 }
+
+// Stop 要等「运行中」的登记撤掉再返回：界面上停了紧接着就改（改公网端口、解绑），登记还在会被「请先停止隧道再修改」拒掉。
+// 这里让撤登记故意慢 150 毫秒（真的是 frpc 退出以后由等它的协程撤，机器忙时也会慢），Stop 返回以后马上改应当改得成。
+func TestStopWaitsUntilDeregistered(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("钥匙串还没做（D01）")
+	}
+	tempBase(t)
+	old := stopWait
+	stopWait = 5 * time.Second
+	t.Cleanup(func() { stopWait = old })
+	m := NewManager()
+	tt, err := m.Add(Tunnel{Provider: "custom", Name: "游戏", ServerAddr: "frps.example.com", ServerPort: 7000, RemotePort: 30001, LocalPort: 25565})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("ping", "-n", "30", "127.0.0.1") // 替 frpc 占着一个进程
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	rs := &runState{cmd: cmd}
+	m.mu.Lock()
+	m.running[tt.ID] = rs
+	m.mu.Unlock()
+	go func() { // 等进程退出以后过一会儿才撤登记
+		_ = cmd.Wait()
+		time.Sleep(150 * time.Millisecond)
+		m.mu.Lock()
+		if m.running[tt.ID] == rs {
+			delete(m.running, tt.ID)
+		}
+		m.mu.Unlock()
+	}()
+	if err := m.Stop(tt.ID); err != nil {
+		t.Fatal(err)
+	}
+	port := 30002
+	if err := m.PatchOpt(tt.ID, Patch{RemotePort: &port}, UpdateOpts{}); err != nil {
+		t.Fatalf("Stop 返回以后马上改应当改得成：%v", err)
+	}
+}

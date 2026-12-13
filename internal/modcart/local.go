@@ -30,8 +30,13 @@ type MissingMod struct {
 	File       string `json:"file"`            // 需要它的那个模组的文件
 }
 
+// clientOnly 这个模组自己写明只在客户端加载（fabric.mod.json 的 environment 是 client）：专用服务器不加载它，
+// 它要的前置服务器上也不用有（Iris 要 Sodium，两个都只在客户端用，不该报成服务器缺前置）。
+func clientOnly(m modinfo.Mod) bool { return strings.EqualFold(m.Env, "client") }
+
 // CheckLocal 核对目录里模组的必需依赖：missing 是一个都没有的，stale 是有但版本不在要求范围里的，checked 是读了几个模组。
-// 停用的模组不算已装，它自己的依赖也不查；只在客户端用的依赖（side=CLIENT）不查。目录不存在时三样都是空的。
+// 停用的模组不算已装，它自己的依赖也不查；只在客户端用的依赖（side=CLIENT）不查；只在客户端加载的模组（clientOnly）算已装，
+// 它自己的依赖不查。目录不存在时三样都是空的。
 func CheckLocal(dir string) (missing, stale []MissingMod, checked int, err error) {
 	mods, err := modinfo.ReadDir(dir)
 	if err != nil {
@@ -51,7 +56,7 @@ func CheckLocal(dir string) (missing, stale []MissingMod, checked int, err error
 	}
 	missing, stale = []MissingMod{}, []MissingMod{}
 	for _, m := range mods {
-		if m.Disabled || m.ID == "" {
+		if m.Disabled || m.ID == "" || clientOnly(m) {
 			continue
 		}
 		checked++

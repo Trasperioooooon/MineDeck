@@ -26,6 +26,7 @@ func TestMain(m *testing.M) {
 	dltest.NoInternet()
 	frpcLatestTTL, frpcLatestFailTTL, frpcRetryAfter = 0, 0, 0
 	frpcPlat = frpcPlatform{"windows", "amd64"}
+	stopWait = 20 * time.Millisecond // 用例里手工登记的「运行中」没有人去撤，别每次 Stop 都等满；要测等待的用例自己改回来
 	os.Exit(m.Run())
 }
 
