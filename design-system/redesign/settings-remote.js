@@ -121,8 +121,8 @@
   const scheme = () => (S.https ? "https" : "http");
   const url = () => (S.ips.length ? `${scheme()}://${S.ips[S.ip]}:${PORT}` : "");
   const state = () => !S.on ? "off" : !S.live ? "restart" : S.ips.length ? "live" : "noip";
-  const pwTip = () => S.set ? "已设置访问密码（12-72 字节）；如需修改，输入新密码并保存即可" : "开启手机远程管理前必须先设置访问密码（12-72 字节）";
-  const pwPh = () => S.set ? "已设置（12-72 字节，输入新密码可修改）" : "设置访问密码（12-72 字节，必填）";
+  const pwTip = () => S.set ? "已设置访问密码（至少 12 个字符，最长 72 字节）；如需修改，输入新密码并保存即可" : "开启手机远程管理前必须先设置访问密码（至少 12 个字符，最长 72 字节）";
+  const pwPh = () => S.set ? "已设置（至少 12 个字符，最长 72 字节）" : "至少 12 个字符，最长 72 字节（必填）";
   const pwNeed = () => S.set ? "请输入新密码" : "请先输入访问密码";
   const tgOff = () => !S.on && !S.set && !S.draft;
   const utf8Len = v => new TextEncoder().encode(v).length;
@@ -130,12 +130,13 @@
   // ================= 画 =================
   function bannersHTML() {
     const items = [];
-    if (S.https) {
-      items.push(`<div class="sr-sec-note ok"><i data-ic="shield"></i><span>${S.mode === "public" ? "已启用公网 HTTPS 加密访问" : "已启用 HTTPS 加密访问"}</span></div>`);
-    } else if (S.on || S.live || S.mode === "lan") {
-      items.push(`<div class="sr-sec-note warn"><i data-ic="info"></i><span>当前为局域网明文访问（仅限私网 IP），请在可信局域网内使用</span></div>`);
-    } else if (S.host === "linux" && S.mode === "local") {
+    const active = S.on || S.live;
+    if (S.host === "linux" && (!active || S.mode === "local")) {
       items.push(`<div class="sr-sec-note"><i data-ic="shield"></i><span>当前仅监听本机回环地址，外部设备无法直连</span></div>`);
+    } else if (active && S.https) {
+      items.push(`<div class="sr-sec-note ok"><i data-ic="shield"></i><span>${S.mode === "public" ? "已启用公网 HTTPS 加密访问" : "已启用 HTTPS 加密访问"}</span></div>`);
+    } else if (active) {
+      items.push(`<div class="sr-sec-note warn"><i data-ic="info"></i><span>当前为局域网明文访问（仅限私网 IP），请在可信局域网内使用</span></div>`);
     }
     if (S.weak && S.set) {
       items.push(`<div class="sr-sec-note warn"><i data-ic="warn"></i><span>当前访问密码较弱，建议修改为 12 位以上强密码</span></div>`);
@@ -150,7 +151,7 @@
       ? "监听公网或反代入口，仅通过 HTTPS 或受信任反向代理提供访问"
       : S.mode === "lan" ? "仅允许私网网段与合法 Host 访问，不暴露公网" : "仅监听 127.0.0.1，需在本机或通过 SSH 端口转发访问";
     const certText = S.https ? (S.localPort ? "由反向代理终止 TLS" : "已配置自定义证书") : "未启用（明文 HTTP）";
-    const certCls = S.https ? " ok" : S.mode === "lan" ? " warn" : "";
+    const certCls = S.mode === "local" ? "" : S.https ? " ok" : S.mode === "lan" ? " warn" : "";
     const proxyText = (S.mode === "public" || S.localPort) ? "127.0.0.1/32" : "未配置";
     return `<div class="sr-fld">`
       + `<span class="sr-lb"><span title="${esc(TIP_CLI)}">服务端接入配置</span><span class="sr-lb-tag" title="${esc(TIP_CLI)}">由命令行管理</span></span>`
@@ -162,14 +163,14 @@
       + `</div></div>`;
   }
 
-  function fwBlockHTML() {
+  function fwBlockInnerHTML() {
     if (S.host === "linux") {
       const cmd = S.mode === "public" ? FW_LINUX_PUB : FW_LINUX_LAN;
-      return `<div class="sr-fld sr-fw"><span class="sr-lb"><span title="${esc(TIP_FW_LINUX)}">放行端口说明</span></span>`
-        + `<div class="sr-cmd txt">${esc(cmd)}</div></div>`;
+      return `<span class="sr-lb"><span title="${esc(TIP_FW_LINUX)}">放行端口说明</span></span>`
+        + `<div class="sr-cmd txt">${esc(cmd)}</div>`;
     }
-    return `<div class="sr-fld sr-fw"><span class="sr-lb"><span title="${esc(TIP_FW)}">放行防火墙</span></span>`
-      + `<div class="sr-cmd has-copy">${esc(FW_WIN)}<button type="button" class="sr-ib" data-sr-act="fw" title="复制"><i data-ic="copy"></i></button></div></div>`;
+    return `<span class="sr-lb"><span title="${esc(TIP_FW)}">放行防火墙</span></span>`
+      + `<div class="sr-cmd has-copy">${esc(FW_WIN)}<button type="button" class="sr-ib" data-sr-act="fw" title="复制"><i data-ic="copy"></i></button></div>`;
   }
 
   function underHTML(st) {
@@ -221,7 +222,7 @@
     const logoutHtml = !S.local
       ? `<button type="button" class="sr-out" data-sr-act="logout" title="结束当前会话并清除登录状态"><i data-ic="kick"></i>退出当前登录</button>`
       : "";
-    const left = `<section class="sr-col sr-set" aria-label="手机远程管理">`
+    const left = `<section class="sr-col sr-set" aria-label="手机远程管理"><div class="sr-lw"><div class="list">`
       + `<div data-sr-slot="banners">${bannersHTML()}</div>`
       + `<button type="button" class="sr-tg${S.on ? " on" : ""}" role="switch" aria-checked="${S.on}" data-sr-act="toggle"${tgOff() ? ` aria-disabled="true" title="${esc(NEED_PW)}"` : ` title="${esc(TIP_ON)}"`}>`
       + `<span class="sr-sw"></span><span class="sr-tl">开启手机远程管理</span></button>`
@@ -229,30 +230,37 @@
       + `<div class="sr-fld"><span class="sr-lb"><span data-sr-k="pwtip" title="${esc(pwTip())}">访问密码</span></span>`
       + `<label class="sr-in${S.draft ? " dirty" : ""}"><input type="password" value="${esc(S.draft)}" placeholder="${esc(pwPh())}" autocomplete="new-password" spellcheck="false" aria-label="访问密码">`
       + `<span class="sr-msg"></span><button type="button" class="sr-ib sr-save" data-sr-act="save"${S.draft ? ` title="保存"` : ` aria-disabled="true" title="${esc(pwNeed())}"`}><i data-ic="save"></i></button></label></div>`
-      + cliCardHTML()
+      + `<div data-sr-slot="cli">${cliCardHTML()}</div>`
       + localPortHtml
-      + fwBlockHTML()
+      + `<div class="sr-fld sr-fw" data-sr-slot="fw">${fwBlockInnerHTML()}</div>`
       + logoutHtml
-      + `</section>`;
-    const right = `<section class="sr-col sr-scan" aria-label="手机扫码访问"><span class="sr-lb"><span title="${esc(TIP_QR)}">手机扫码访问</span></span>`
+      + `</div><span class="thumb"></span></div></section>`;
+    const right = `<section class="sr-col sr-scan" aria-label="手机扫码访问"><div class="sr-lw"><div class="list"><span class="sr-lb"><span title="${esc(TIP_QR)}">手机扫码访问</span></span>`
       + `<div class="sr-qrw"><div class="sr-qr${live ? "" : " dim"}" role="img" aria-label="${esc(qrLabel(st))}" data-u="${esc(qu)}">${qrSVG(qu)}</div>`
       + `<div class="sr-under" data-st="${st}">${underHTML(st)}</div></div>`
       + `<div data-sr-slot="sessions">${sessionsHTML()}</div>`
       + `<div data-sr-slot="audit">${auditHTML()}</div>`
-      + `</section>`;
+      + `</div><span class="thumb"></span></div></section>`;
     return `<div class="sr${panels ? " has-panels" : ""}">${left}${right}</div>`;
   }
 
   // ================= 挂上去 =================
   const root = () => document.querySelector(".cp > .sr:not(.fade-out)");
+  function paintBars() {
+    const r = root(); if (!r || !C?.thinBar) return;
+    r.querySelectorAll(".sr-lw").forEach(w => C.thinBar(w));
+  }
   function mount(ctx) {
     C = ctx;
     const r = root(); if (!r) return;
+    paintBars();
+    document.fonts?.ready?.then(() => { if (r.isConnected) paintBars(); });
     r.addEventListener("click", onClick);
     r.addEventListener("keydown", onKey);
     r.addEventListener("input", onInput);
-    QR_READY.then(() => { const q = r.isConnected && $(".sr-qr", r); if (q && !q.firstElementChild) q.innerHTML = qrSVG(q.dataset.u); });
+    QR_READY.then(() => { const q = r.isConnected && $(".sr-qr", r); if (q && !q.firstElementChild) { q.innerHTML = qrSVG(q.dataset.u); paintBars(); } });
   }
+  addEventListener("resize", paintBars);
 
   // ================= 只换变了的那一处 =================
   function swapIn(el, html, after) {
@@ -285,12 +293,20 @@
     if (!slot) return;
     slot.innerHTML = bannersHTML(); hy(slot);
   }
+  function paintCLIAndFW() {
+    const r = root(); if (!r) return;
+    const cli = $('[data-sr-slot="cli"]', r);
+    if (cli) { cli.innerHTML = cliCardHTML(); hy(cli); }
+    const fw = $('[data-sr-slot="fw"]', r);
+    if (fw) { fw.innerHTML = fwBlockInnerHTML(); hy(fw); }
+  }
   function paintPanels() {
     const r = root(); if (!r) return;
     r.classList.toggle("has-panels", !!showPanels());
     const ss = $('[data-sr-slot="sessions"]', r), au = $('[data-sr-slot="audit"]', r);
     if (ss) { ss.innerHTML = sessionsHTML(); hy(ss); }
     if (au) { au.innerHTML = auditHTML(); hy(au); }
+    paintBars();
   }
   function paintLeft() {
     const r = root(); if (!r) return;
@@ -300,7 +316,9 @@
     setTip($('[data-sr-k="pwtip"]', r), pwTip());
     box.classList.toggle("dirty", !!inp.value);
     paintBanners();
+    paintCLIAndFW();
     paintHold(r);
+    paintBars();
   }
   function paintHold(r) {
     const sv = $(".sr-save", r), tg = $(".sr-tg", r);
@@ -371,7 +389,12 @@
     if (!checkCur(!turnOn || !!v)) return;
     if (v) takePw(box); else if (!turnOn) clearCur();
     S.on = turnOn; S.want = false;
-    if (!turnOn) S.live = false;
+    if (!turnOn) {
+      S.live = false;
+      if (S.host === "linux") S.mode = "local";
+    } else if (S.host === "linux" && S.mode !== "public") {
+      S.mode = "lan";
+    }
     paintLeft(); paintRight();
   }
   function savePw() {
@@ -380,7 +403,10 @@
     if (!validateNewPw(box, v)) return false;
     if (!checkCur(true)) return false;
     takePw(box);
-    if (S.want) { S.on = true; S.want = false; }
+    if (S.want) {
+      S.on = true; S.want = false;
+      if (S.host === "linux" && S.mode !== "public") S.mode = "lan";
+    }
     paintLeft(); paintRight();
     return true;
   }

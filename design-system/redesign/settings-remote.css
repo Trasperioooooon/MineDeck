@@ -3,12 +3,25 @@
 
 .sr { --sr-qr-dark: #18181b; --sr-qr-light: #ffffff; /* 同 app.css 的 --qr-dark / --qr-light：二维码恒深码浅底，扫得出来 */
       flex: 1; min-height: 0; display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 8px; }
-.sr [hidden] { display: none !important; }
+.sr [hidden], .sr [data-sr-slot]:empty { display: none !important; }
 .sr .mono, .sr-dm .mono { font-family: var(--mono); }
 
-.sr-col { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 20px; padding: 16px 20px 20px; box-sizing: border-box; border-radius: 18px;
+.sr-col { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 8px; box-sizing: border-box; border-radius: 18px;
           background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); }
-.sr.has-panels .sr-col { overflow-y: auto; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 28%, transparent) transparent; gap: 16px; }
+/* 栏内可滚区：隐藏系统原生滚动条，改用 settings.html 的 ctx.thinBar 自绘 4px 细滚动条与 28px 边缘淡出 */
+.sr-lw { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sr-lw .list { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none;
+               display: flex; flex-direction: column; gap: 20px; padding: 8px 12px 12px; box-sizing: border-box;
+               --ft: 0px; --fb: 0px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%);
+               mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%); }
+.sr-lw .list::-webkit-scrollbar { display: none; }
+.sr.has-panels .sr-lw .list { gap: 16px; }
+.sr-lw.can-up .list { --ft: 28px; }
+.sr-lw.can-down .list { --fb: 28px; }
+.sr-lw .thumb { position: absolute; right: -6px; width: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text) 38%, transparent); opacity: 0; transition: opacity .2s, width .15s, right .15s; cursor: pointer; }
+.sr-lw:hover .thumb, .sr-lw.scrolling .thumb, .sr-lw .thumb.drag { opacity: 1; }
+.sr-lw .thumb:hover, .sr-lw .thumb.drag { width: 6px; right: -7px; background: color-mix(in srgb, var(--text) 55%, transparent); }
+.sr-lw.fits .thumb { display: none; }
 
 /* 顶部连接安全状态 & 弱密码提示 */
 .sr-banners { display: flex; flex-direction: column; gap: 8px; flex: none; }
@@ -117,7 +130,7 @@
 
 .sr-under { flex: none; height: 36px; display: flex; align-items: center; justify-content: center; min-width: 0; max-width: 100%; }
 .sr-url { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.sr-u { min-width: 0; margin-right: 6px; font-family: var(--mono); font-size: 22px; font-weight: 600; line-height: 30px; letter-spacing: -.01em; white-space: nowrap;
+.sr-u { min-width: 0; margin-right: 6px; font-family: var(--mono); font-size: var(--fs-addr, 24px); font-weight: 600; line-height: 32px; letter-spacing: -.01em; white-space: nowrap;
         overflow: hidden; text-overflow: ellipsis; -webkit-user-select: all; user-select: all; }
 .sr-note { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--warning-text); white-space: nowrap; }
 .sr-note > .ico { width: 15px; height: 15px; flex: none; }
