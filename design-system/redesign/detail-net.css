@@ -149,7 +149,21 @@
 .nmd .mb { font-size: 13px; line-height: 21px; color: var(--muted); }
 .nmd .mb b { color: var(--text); font-weight: 600; }
 /* 语音隧道还没建：块里只有一个按钮（为什么要单独一条、建好以后会怎样写在悬停里） */
-.netv .tunp.empty .vadd { flex: 1; display: grid; place-items: center; margin-top: 12px; border-radius: 10px; border: 1px dashed color-mix(in srgb, var(--text) 18%, transparent); }
+.netv .tunp.empty .vadd { flex: 1; display: grid; place-items: center; align-content: center; gap: 12px; margin-top: 12px; border-radius: 10px; border: 1px dashed color-mix(in srgb, var(--text) 18%, transparent); }
+/* 12-09（#48）：主键上面一行淡字说装没装 Simple Voice Chat；点了以后虚线框里换成那几步（voice-ask.css 的 .va-steps，左右离虚线 12），失败时下面一条报错和「重试」 */
+.netv .tunp.empty .vline { font-size: 12.5px; color: var(--muted); }
+.netv .tunp.empty .vadd.run { display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 12px 20px; min-width: 0; }
+.netv .tunp.empty .vadd.run .va-v { display: none; } /* 卡片窄：右边那一列不写（建在哪个节点同左边游戏隧道，悬停里说怎么做） */
+.netv .vadd .vretry { display: flex; justify-content: flex-end; }
+/* 自建 frps 的「语音」那一行（12-09，#48）：在服务端那一行下面，一道线隔开；左边图标、「语音」、UDP 标签（说明进悬停），右边一颗「开启」，
+   走的时候写正在做哪一步，失败时一句短的红字（原文进悬停）加「重试」，开了以后是状态（同自建 frps 那条）和删除 */
+.netv .fvoice { display: flex; align-items: center; gap: 8px; height: 28px; margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--border); box-sizing: content-box; min-width: 0; }
+.netv .fvn { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.netv .fvn .ico { width: 15px; height: 15px; color: var(--muted); }
+.netv .fvn .t { font-size: 13px; font-weight: 600; }
+.netv .fvst { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.netv .fvst .ico { width: 14px; height: 14px; color: var(--accent-text); }
+.netv .fvbad { font-size: 12px; color: var(--danger-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; cursor: default; }
 
 /* 节点面板：同向导第四步 */
 .netv .nbar { display: flex; align-items: center; gap: 12px; flex: none; }

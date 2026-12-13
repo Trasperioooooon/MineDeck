@@ -195,8 +195,9 @@ func TestAIToolLists(t *testing.T) {
 	}
 	// +4：音乐共享（第五阶段）的读 1 + 写 3；+1：game.info（第四阶段，助手的工具清单里另外去掉了）；+6：AI 伙伴（第七阶段）的读 1 + 写 5；
 	// +2：交接包的读摘要 + 写导出（导入是仅人工）；+8：自选模组 + 购物车的读 7 + 写 1；+1：地图导入只有世界状态（读）
-	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 24+13+11+4+1+6+2+8+1 {
-		t.Errorf("助手能用 %d 个操作，应为读 24 + 写 13 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1", n)
+	// +1：远程语音（#48）只有看状态（读），开启和记「不需要」仅人工
+	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 24+13+11+4+1+6+2+8+1+1 {
+		t.Errorf("助手能用 %d 个操作，应为读 24 + 写 13 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1 + 远程语音 1", n)
 	}
 	if l := reg.Available(ops.Caller{Source: ops.SrcGameChat, Actor: "Steve"}); len(l) != 1 || l[0].Name != "game.info" {
 		t.Errorf("游戏内 AI 只能调 game.info：%v", l)

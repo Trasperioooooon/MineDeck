@@ -27,11 +27,13 @@ func (c *cat) registerStage4AddonOps() {
 			"核心为 other 时不联网查询、仅列本地文件（noBrowse: true）；草稿清单指向本服时附带 draft（A31）。",
 		Params: withInst(map[string]*ops.Schema{
 			"updates": ops.Boolean("是否联网检查 Modrinth 可用更新（默认 true）"),
+			"fresh":   ops.Boolean("不用几分钟内记下的 Modrinth 查询结果、全部重新问（人点了「刷新」时界面带上，默认 false）"),
 		}),
 		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				Inst    string `json:"inst"`
 				Updates *bool  `json:"updates"`
+				Fresh   bool   `json:"fresh"`
 			}](a)
 			if err != nil {
 				return nil, err
@@ -54,6 +56,9 @@ func (c *cat) registerStage4AddonOps() {
 			checkUpdates := !noBrowse && (p.Updates == nil || *p.Updates)
 			qctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 			defer cancel()
+			if p.Fresh {
+				qctx = modcart.Fresh(qctx)
+			}
 
 			var (
 				items    []modcart.InstalledAddon
@@ -106,7 +111,7 @@ func (c *cat) registerStage4AddonOps() {
 							ct.mc = i.MC
 						}
 					}
-					out["draft"] = cartView(dItems, dLocals, ct, caller.Source.AI())
+					out["draft"] = cartView(dItems, dLocals, ct, caller.Source.AI(), 0)
 				}
 			}
 			return out, nil
@@ -225,7 +230,8 @@ func (c *cat) runAddonsUpdate(ctx context.Context, t *tasks.Task, i *inst.Instan
 
 	destDir := filepath.Join(i.Dir, sub)
 	t.StartStep(0)
-	installed, _, err := c.ModCart.InspectInstalled(ctx, destDir, rtype, loaders, inspectMC(i), true)
+	// 真更新的这一次不用记着的查询结果（modcart 的 cache.go）：换上的要是这一刻最新的版本
+	installed, _, err := c.ModCart.InspectInstalled(modcart.Fresh(ctx), destDir, rtype, loaders, inspectMC(i), true)
 	if err != nil {
 		t.Fail(err)
 		return
