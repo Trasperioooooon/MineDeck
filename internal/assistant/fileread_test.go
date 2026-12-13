@@ -449,6 +449,22 @@ func TestFileReadForwardingSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := f.wait(sid, func(v *View) bool { return len(v.Items) >= 3 && !v.Waiting })
+	for _, req := range f.ai.requests() {
+		for _, leak := range []string{"Xk9pQ2rT7wLm", "OldSecret123", "InlineSecret99"} {
+			if strings.Contains(string(req), leak) {
+				t.Fatalf("转发密钥 %s 不能出现在发给 AI 的请求里：%s", leak, req)
+			}
+		}
+	}
+	if runtime.GOOS == "linux" {
+		checkLinuxFileReadDisabled(t, v, len(calls))
+		for _, req := range f.ai.requests() {
+			if strings.Contains(string(req), "25577") {
+				t.Fatalf("Linux 下不应把 velocity.toml 内容发给 AI：%s", req)
+			}
+		}
+		return
+	}
 	got := map[string]*ToolItem{}
 	itemOf := map[string]string{}
 	for _, it := range v.Items {
@@ -468,13 +484,6 @@ func TestFileReadForwardingSecret(t *testing.T) {
 		t.Errorf("velocity.toml 应直接读出：%+v", ti)
 	} else if sent, err := f.as.Sent(local, sid, itemOf["c3"], "c3"); err != nil || !strings.Contains(sent, `forwarding-secret = "***"`) || !strings.Contains(sent, "25577") {
 		t.Errorf("velocity.toml 里的 forwarding-secret 那一行应遮住、别的行照常：%v %s", err, sent)
-	}
-	for _, req := range f.ai.requests() {
-		for _, leak := range []string{"Xk9pQ2rT7wLm", "OldSecret123", "InlineSecret99"} {
-			if strings.Contains(string(req), leak) {
-				t.Fatalf("转发密钥 %s 不能出现在发给 AI 的请求里：%s", leak, req)
-			}
-		}
 	}
 }
 
