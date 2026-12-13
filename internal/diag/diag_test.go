@@ -476,6 +476,49 @@ func TestAdviceFollowsCase(t *testing.T) {
 	}
 }
 
+// 加载器、Java 版本不对：登记了的服务器指到设置页去换；开服验证的临时服务器（Input.Temp）没有设置页，说那里走得通的办法。
+// NeoForge 的两行取自 testdata/positive/missing-deps@neoforge-1.21.1.log，Fabric 的照语言文件拼。
+func TestTempServerAdvice(t *testing.T) {
+	const settings = "设置 → 启动与内存"
+	for _, c := range []struct {
+		name, core string
+		lines      []string
+		rule       string
+		inst, temp string // 第一条修复建议：登记了的服务器、开服验证
+	}{
+		{"NeoForge 的版本不对", "neoforge", []string{"\t- Mod farmersdelight requires neoforge 21.1.90 or above", "\t\tCurrently, neoforge is 21.1.77"}, "missing-deps",
+			"版本不对的是 neoforge 时，要换的是加载器的版本：在「设置 → 启动与内存」的「构建」中换成满足要求的那一版，或者将提出要求的模组换成支持当前加载器版本的那一版",
+			"版本不对的是 neoforge 时，是整合包的加载器版本不满足要求：更新整合包的加载器，或者将提出要求的模组换成支持当前加载器版本的那一版，然后重新选择整合包转换；服务端不需要该模组时，也可以返回上一步将其禁用，再重新验证"},
+		{"Fabric Loader 的版本不对", "fabric", []string{"\t - 模组 'Example Core' (example_core) 1.0 需要 模组 'Fabric Loader' (fabricloader) 的 0.19.3 及以上版本，但已经安装了的版本 0.16.5 不对！"}, "missing-deps",
+			"版本不对的是 fabricloader 时，要换的是加载器的版本：在「设置 → 启动与内存」的「构建」中换成满足要求的那一版，或者将提出要求的模组换成支持当前加载器版本的那一版",
+			"版本不对的是 fabricloader 时，是整合包的加载器版本不满足要求：更新整合包的加载器，或者将提出要求的模组换成支持当前加载器版本的那一版，然后重新选择整合包转换；服务端不需要该模组时，也可以返回上一步将其禁用，再重新验证"},
+		{"要更高的 Java", "fabric", []string{"\t - 模组 'A' (a) 1.0 需要 'OpenJDK 64-Bit Server VM' (java) 的 25 及以上版本，但已经安装了的版本 21 不对！"}, "java-version",
+			"请将此服务器切换为 Java 25（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）",
+			"开服验证使用 MineDeck 按 Minecraft 版本选定的 Java，不能在此更换；正式开服时请使用 Java 25 或更高版本"},
+		{"要别的 Java，说不出哪一版", "fabric", []string{"\t - 模组 'A' (a) 1.0 需要 'OpenJDK 64-Bit Server VM' (java) 的 21 以下任意版本，但已经安装了的版本 21 不对！"}, "java-version",
+			"请按要求为此服务器切换 Java（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）",
+			"开服验证使用 MineDeck 按 Minecraft 版本选定的 Java，不能在此更换；正式开服时请使用满足要求的 Java"},
+	} {
+		in := Input{Core: c.core, Lines: c.lines}
+		inst := find(Analyze(in), c.rule)
+		in.Temp = true
+		temp := find(Analyze(in), c.rule)
+		if inst == nil || temp == nil {
+			t.Errorf("%s：没认出来", c.name)
+			continue
+		}
+		if inst.Fixes[0] != c.inst {
+			t.Errorf("%s，登记了的服务器：%q", c.name, inst.Fixes)
+		}
+		if temp.Fixes[0] != c.temp || strings.Contains(strings.Join(temp.Fixes, "\n"), settings) {
+			t.Errorf("%s，开服验证：%q", c.name, temp.Fixes)
+		}
+		if inst.Summary != temp.Summary || !slices.Equal(inst.Details, temp.Details) || !slices.Equal(inst.Fixes[1:], temp.Fixes[1:]) {
+			t.Errorf("%s：两种场合只该差第一条修复建议：\n%+v\n%+v", c.name, inst, temp)
+		}
+	}
+}
+
 // NeoForge 把同一对不兼容用两种格式各报一遍（ModSorter 和加载失败的汇总），算一处，留写了版本的那条，先后颠倒也一样。
 // 两种格式取自 testdata/positive/incompatible-mods@neoforge-1.21.1.log，第二对是照着加的。
 func TestIncompatiblePairCountedOnce(t *testing.T) {

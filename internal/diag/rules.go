@@ -219,8 +219,11 @@ func (c *ruleCtx) hostFix(id string) string {
 	case id == "minecraft": // 模组不是给这个 Minecraft 版本用的
 		return "版本不对的是 minecraft 时，要换的是提出要求的那个模组：换成适合这台服务器 Minecraft 版本的那一版"
 	case id == "java":
-		return followJava
+		return c.followJava()
 	case id == c.in.Core, id == "fabricloader" && c.in.Core == "fabric": // 这几种核心的「构建」就是加载器的版本；Banner 的不是
+		if c.in.Temp {
+			return fmt.Sprintf("版本不对的是 %s 时，是整合包的加载器版本不满足要求：更新整合包的加载器，或者将提出要求的模组换成支持当前加载器版本的那一版，然后重新选择整合包转换；服务端不需要该模组时，也可以返回上一步将其禁用，再重新验证", id)
+		}
 		return fmt.Sprintf("版本不对的是 %s 时，要换的是加载器的版本：在「设置 → 启动与内存」的「构建」中换成满足要求的那一版，或者将提出要求的模组换成支持当前加载器版本的那一版", id)
 	}
 	return fmt.Sprintf("要求 %s 的模组，换成适合这台服务器的加载器和版本的那一版", id)
@@ -965,10 +968,21 @@ var (
 var javaDownloads = []int{8, 11, 16, 17, 21, 25}
 
 // followJava 说不出该换成哪一版 Java 时的修法（要求是一段范围、带小版本……）。
-const followJava = "请按要求为此服务器切换 Java（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）"
+func (c *ruleCtx) followJava() string {
+	if c.in.Temp {
+		return tempJava + "满足要求的 Java"
+	}
+	return "请按要求为此服务器切换 Java（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）"
+}
+
+// tempJava 开服验证时 Java 版本不对的修法，后面接要哪一版。
+const tempJava = "开服验证使用 MineDeck 按 Minecraft 版本选定的 Java，不能在此更换；正式开服时请使用"
 
 // switchJava 要 Java need 或更高时的修法：指到能下载的、满足要求的那一版。
-func switchJava(need int) string {
+func (c *ruleCtx) switchJava(need int) string {
+	if c.in.Temp {
+		return fmt.Sprintf("%s Java %d 或更高版本", tempJava, need)
+	}
 	i := slices.IndexFunc(javaDownloads, func(v int) bool { return v >= need })
 	switch {
 	case i < 0:
@@ -987,7 +1001,7 @@ func ruleJava(c *ruleCtx) *Finding {
 		need, have = need-44, have-44 // 类文件版本 52 是 Java 8，61 是 Java 17，65 是 Java 21
 		return &Finding{Rule: "java-version", Title: "Java 版本不对", Evidence: c.evidence(idx),
 			Summary: fmt.Sprintf("%s 需要 Java %d 或更高版本，当前使用的是 Java %d", strings.ReplaceAll(m[1], "/", "."), need, have),
-			Fixes:   []string{switchJava(need)}}
+			Fixes:   []string{c.switchJava(need)}}
 	}
 	if idx := c.find(urlLoaderRe); len(idx) > 0 {
 		return &Finding{Rule: "java-version", Title: "Java 版本不对", Evidence: c.evidence(idx),
@@ -1009,7 +1023,7 @@ func ruleJava(c *ruleCtx) *Finding {
 		}
 		f.Mods = uniq(mods)
 		f.Summary = "模组声明的运行环境要求未满足（通常为 Java 版本不匹配）：" + strings.Join(f.Mods, "、")
-		f.Fixes = []string{followJava}
+		f.Fixes = []string{c.followJava()}
 		if need != "" {
 			f.Fixes[0] = fmt.Sprintf("请将此服务器切换为满足 %s 的 Java", need)
 		}
@@ -1067,10 +1081,10 @@ func (c *ruleCtx) fabricJava() *Finding {
 	who := strings.Join(f.Mods, "、")
 	if onlyMin {
 		f.Summary = fmt.Sprintf("%s 需要 Java %d 或更高版本，当前使用的是 Java %s", who, need, have)
-		f.Fixes = []string{switchJava(need)}
+		f.Fixes = []string{c.switchJava(need)}
 	} else {
 		f.Summary = fmt.Sprintf("%s 要求的 Java 版本和当前使用的 Java %s 不符", who, have)
-		f.Fixes = []string{followJava}
+		f.Fixes = []string{c.followJava()}
 	}
 	f.Fixes = append(f.Fixes, fmt.Sprintf("不想更换 Java 时，将提出要求的模组换成支持 Java %s 的版本", have))
 	return f
