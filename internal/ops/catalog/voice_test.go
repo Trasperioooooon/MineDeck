@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -656,6 +657,9 @@ func TestVoiceSetupDoesNotReuseOtherProvidersVoiceTunnel(t *testing.T) {
 
 // 游戏走平台、语音另走自建 frps（平台节点不支持 UDP 时有人这样配）：已经绑着语音隧道，点「启动」时不问。
 func TestVoiceAskNowFalseWhenVoiceGoesThroughAnotherProvider(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("钥匙串还没做（D01）：下面要存一条平台隧道的凭据")
+	}
 	reg, _ := newCatalog(t)
 	stubFrps(t, "frps.example.com")
 	ctx := context.Background()
