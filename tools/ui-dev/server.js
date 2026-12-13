@@ -16,7 +16,7 @@ const PORT_DEFAULT = 27390; // 避开 MineDeck 自己的默认端口 27333，本
 const ok = (res, data) => { if (!res.headersSent) res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify({ ok: true, data })); };
 // hint：同后端 writeErr，报错链上另给的一句人话（没有就不带）；extra 是错误自己另带的几项（同后端 ErrorFields），
 // 比如穿透平台账户的 { alreadyOnPlatform: {…} }、{ platformDeleted: true }、{ reason: "expired" }
-const err = (res, code, msg, hint, extra) => { res.writeHead(code, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify({ ok: false, error: msg, ...(hint ? { hint } : {}), ...extra })); };
+const err = (res, code, msg, hint, extra) => { if (!res.headersSent) res.writeHead(code, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify({ ok: false, error: msg, ...(hint ? { hint } : {}), ...extra })); };
 const readBody = req => req._bodyPromise || (req._bodyPromise = new Promise(r => { let b = ""; req.on("data", c => b += c); req.on("end", () => { try { r(JSON.parse(b || "{}")); } catch { r({}); } }); }));
 // 同 ops/catalog 的 maskWebhook：只留协议和主机（含端口），后面常带着令牌，换成 ***；解析不了的整个遮掉，空串还是空串
 const maskWebhook = u => { if (!u) return ""; try { const x = new URL(u); return x.host ? `${x.protocol}//${x.host}/***` : "***"; } catch { return "***"; } };
@@ -4032,6 +4032,29 @@ function handler(state, ui, portOf) {
     const seg = p.split("/").map(decodeURIComponent); // ["", "api", "instances", name, sub...]
     let heldId = 0;
     try {
+      // PR #43 鉴权边界：/api/* 和 /bg/* 一律拒绝 URL ?token= 查询参数（早于 holdRules，避免被挂起或刷出 200 头）
+      if ((p.startsWith("/api/") || p.startsWith("/bg/")) && u.searchParams.has("token")) {
+        return err(res, 401, "?token= 查询参数认证已废除，请改用 X-Token 请求头或登录会话");
+      }
+      const cookies = {};
+      for (const part of String(req.headers.cookie || "").split(";")) {
+        const eq = part.indexOf("=");
+        if (eq > 0) {
+          const k = part.slice(0, eq).trim();
+          const rawV = part.slice(eq + 1).trim();
+          try { cookies[k] = decodeURIComponent(rawV); } catch { cookies[k] = rawV; }
+        }
+      }
+      const reqTok = String(req.headers["x-token"] || "");
+      const hasTokenAuth = reqTok === "mock";
+      const sessCookie = cookies["__Host-minedeck_session"] || cookies.amh_session || "";
+      const activeSess = sessCookie ? (state.authSessions || []).find(s => s.token === sessCookie) || null : null;
+      const isMediaOrDl = m === "GET" && (p.startsWith("/bg/") || p.endsWith("/icon") || p.endsWith("/events") || p.endsWith("/logs") || p.includes("/download/"));
+      const hasMediaCookie = cookies[`amh_local_media_${portOf()}`] === "mock-media";
+      if (hasTokenAuth && !res.headersSent) {
+        res.setHeader("Set-Cookie", `amh_local_media_${portOf()}=mock-media; Path=/; HttpOnly; SameSite=Lax`);
+      }
+
       const candidates = holdRules.filter(r => (!r.method || r.method === m) && (r.path === dp || r.path === p));
       if (candidates.length) {
         const reqBody = String(req.headers["content-type"] || "").startsWith("multipart/") ? null : await readBody(req);
@@ -4055,28 +4078,6 @@ function handler(state, ui, portOf) {
           await gate;
           clearTimeout(timer);
         }
-      }
-      // PR #43 鉴权边界：/api/* 和 /bg/* 一律拒绝 URL ?token= 查询参数
-      if ((p.startsWith("/api/") || p.startsWith("/bg/")) && u.searchParams.has("token")) {
-        return err(res, 401, "?token= 查询参数认证已废除，请改用 X-Token 请求头或登录会话");
-      }
-      const cookies = {};
-      for (const part of String(req.headers.cookie || "").split(";")) {
-        const eq = part.indexOf("=");
-        if (eq > 0) {
-          const k = part.slice(0, eq).trim();
-          const rawV = part.slice(eq + 1).trim();
-          try { cookies[k] = decodeURIComponent(rawV); } catch { cookies[k] = rawV; }
-        }
-      }
-      const reqTok = String(req.headers["x-token"] || "");
-      const hasTokenAuth = reqTok === "mock";
-      const sessCookie = cookies["__Host-minedeck_session"] || cookies.amh_session || "";
-      const activeSess = sessCookie ? (state.authSessions || []).find(s => s.token === sessCookie) || null : null;
-      const isMediaOrDl = m === "GET" && (p.startsWith("/bg/") || p.endsWith("/icon") || p.endsWith("/events") || p.endsWith("/logs") || p.includes("/download/"));
-      const hasMediaCookie = cookies[`amh_local_media_${portOf()}`] === "mock-media";
-      if (hasTokenAuth) {
-        res.setHeader("Set-Cookie", `amh_local_media_${portOf()}=mock-media; Path=/; HttpOnly; SameSite=Lax`);
       }
 
       if (p === "/api/auth/probe" && m === "GET") {
@@ -4107,7 +4108,7 @@ function handler(state, ui, portOf) {
           cur.token = cur.token || "mock-session";
         }
         state.authAudit = [{ id: ++state.auditSeq, event: "login_success", ts: nowIso, ip: cur.lastIp, device: cur.device, detail: "密码登录" }, ...(state.authAudit || [])];
-        res.setHeader("Set-Cookie", `amh_session=${cur.token}; Path=/; HttpOnly; SameSite=Lax`);
+        if (!res.headersSent) res.setHeader("Set-Cookie", `amh_session=${cur.token}; Path=/; HttpOnly; SameSite=Lax`);
         return ok(res, { authMode: "session", csrfToken: cur.csrfToken, sessionId: cur.id });
       }
       if (state.requireLogin) {
@@ -4128,7 +4129,7 @@ function handler(state, ui, portOf) {
           state.authSessions = (state.authSessions || []).filter(s => s.id !== activeSess.id);
         }
         state.authAudit = [{ id: ++state.auditSeq, event: "logout", ts: nowIso, ip: "192.168.1.42", device: "当前设备", detail: "退出当前登录" }, ...(state.authAudit || [])];
-        res.setHeader("Set-Cookie", "amh_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
+        if (!res.headersSent) res.setHeader("Set-Cookie", "amh_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
         return ok(res, "ok");
       }
       if (p === "/api/auth/me" && m === "GET") {
@@ -4154,7 +4155,7 @@ function handler(state, ui, portOf) {
         state.authSessions.splice(idx, 1);
         const nowIso = new Date().toISOString();
         state.authAudit = [{ id: ++state.auditSeq, event: removed.current ? "logout" : "session_kicked", ts: nowIso, ip: removed.lastIp || "192.168.1.42", device: removed.device, detail: removed.current ? "当前设备退出登录" : `已踢下线 ${removed.device}` }, ...(state.authAudit || [])];
-        if (activeSess && activeSess.id === sid) {
+        if (activeSess && activeSess.id === sid && !res.headersSent) {
           res.setHeader("Set-Cookie", "amh_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
         }
         return ok(res, "ok");
