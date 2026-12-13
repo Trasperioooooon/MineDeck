@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -40,5 +41,21 @@ func TestCheckNonLocalIPAndPortGuard(t *testing.T) {
 	_, err := m.Add(Tunnel{Provider: "custom", Name: "bad-admin", ServerAddr: "frp.example.com", ServerPort: 7000, RemotePort: 30001, LocalPort: 17333})
 	if err == nil || !strings.Contains(err.Error(), "本机管理端口") {
 		t.Errorf("Add targeting LocalAdminPort = %v, want guard error", err)
+	}
+
+	// validateKeep 必须校验 custom 隧道非空 LocalIP 格式（含使用全局 frps 的分支）
+	for i, badIP := range []string{"not-an-ip", "localhost", "192.168.1.50:80", "[::1]", "fe80::1%eth0", "127.0.0.1\nlocalPort = 22"} {
+		if _, err := m.Add(Tunnel{Provider: "custom", Name: fmt.Sprintf("bad-ip-%d", i), ServerAddr: "frp.example.com", ServerPort: 7000, RemotePort: 30001, LocalIP: badIP, LocalPort: 25565}); err == nil || !strings.Contains(err.Error(), "本地目标 IP 格式无效") {
+			t.Errorf("Add custom with invalid LocalIP %q = %v, want format error", badIP, err)
+		}
+		if _, err := m.Add(Tunnel{Provider: "custom", Name: fmt.Sprintf("bad-g-%d", i), RemotePort: 30002, LocalIP: badIP, LocalPort: 25565}); err == nil || !strings.Contains(err.Error(), "本地目标 IP 格式无效") {
+			t.Errorf("Add global-frps custom with invalid LocalIP %q = %v, want format error", badIP, err)
+		}
+	}
+	for i, okIP := range []string{"", "127.0.0.1", "10.0.0.5", "::1"} {
+		tun := Tunnel{Provider: "custom", Name: fmt.Sprintf("ok-ip-%d", i), ServerAddr: "frp.example.com", ServerPort: 7000, RemotePort: 30010 + i, LocalIP: okIP, LocalPort: 25565}
+		if err := validateKeep(&tun, false); err != nil {
+			t.Errorf("validateKeep custom with valid LocalIP %q = %v, want nil", okIP, err)
+		}
 	}
 }

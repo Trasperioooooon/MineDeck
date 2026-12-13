@@ -134,11 +134,14 @@ func (c *cat) checkNonLocalAllowedTunnelPort(port int, purpose string) error {
 }
 
 func checkNonLocalTunnelTarget(c *cat, caller ops.Caller, provider, proxyID, localIP string, localPort int, purpose string, checkProxy bool) error {
-	if caller.Local || !isLinuxHeadless() {
+	if caller.Local {
 		return nil
 	}
 	if err := tunnel.CheckNonLocalIP(localIP); err != nil {
 		return ops.Errorf(403, "%s", err.Error())
+	}
+	if !isLinuxHeadless() {
+		return nil
 	}
 	p := strings.ToLower(strings.TrimSpace(provider))
 	if checkProxy && (p == frpacct.OpenFrp || p == frpacct.NatFrp || strings.TrimSpace(proxyID) != "") {

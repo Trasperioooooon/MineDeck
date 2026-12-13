@@ -1,10 +1,13 @@
 package webhook
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"minedeck/internal/app"
 )
@@ -129,6 +132,23 @@ func TestLinuxWebhookSSRFGuard(t *testing.T) {
 	for _, blockedAddr := range []string{"169.254.169.254:80", "[::ffff:169.254.169.254]:80", "169.254.1.2:80", "[fe80::1]:80", "100.100.100.200:80", "[fd00:ec2::254]:80"} {
 		if err := app.ControlWebhookAllowLocal("", blockedAddr, nil); err == nil {
 			t.Errorf("AllowLocalWebhookURL=true 时拨号层仍应死拦云元数据/链路本地 %s", blockedAddr)
+		}
+	}
+
+	// 直接经 allowLocalWebhookClient.Transport.DialContext 拨号云元数据地址，验证 ControlWebhookAllowLocal 确实挂载在拨号器上（防 DNS 重绑定绕过预检）
+	allowTr, ok := allowLocalWebhookClient.Transport.(*http.Transport)
+	if !ok || allowTr.DialContext == nil {
+		t.Fatal("allowLocalWebhookClient.Transport 必须是带 DialContext 的 *http.Transport")
+	}
+	for _, blockedDialAddr := range []string{"169.254.169.254:80", "100.100.100.200:80"} {
+		dialCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		conn, dialErr := allowTr.DialContext(dialCtx, "tcp", blockedDialAddr)
+		cancel()
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if dialErr == nil || !strings.Contains(dialErr.Error(), "已拒绝连接受限地址（云元数据或链路本地）") {
+			t.Fatalf("allowLocalWebhookClient.Transport.DialContext(%s) 应由拨号层 Control 拒绝受限地址，实际 err=%v", blockedDialAddr, dialErr)
 		}
 	}
 	for _, redirURL := range []string{"http://169.254.169.254/latest/meta-data/", "http://100.100.100.200/x", "http://[fe80::1]/x", "http://[fd00:ec2::254]/x", "http://metadata.google.internal/x"} {

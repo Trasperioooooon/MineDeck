@@ -325,13 +325,21 @@ func ParseAndValidateTrustedProxies(list []string) ([]netip.Prefix, error) {
 		if p, err := netip.ParsePrefix(s); err == nil {
 			a := p.Addr().Unmap()
 			bits := p.Bits()
-			if a != p.Addr() && bits >= 96 {
-				bits -= 96
+			if p.Addr().Is4In6() {
+				if bits <= 96 {
+					bits = 0
+				} else {
+					bits -= 96
+				}
 			}
 			if bits == 0 {
 				return nil, fmt.Errorf("受信任反向代理（trustedProxies）不能填写全网段 %q：这等于把所有来源都当成可信反向代理，任何人都能伪造转发头里的来源地址，使「仅本机」和登录限流失守，请只填写反向代理服务器本身的地址或网段", s)
 			}
-			out = append(out, netip.PrefixFrom(a, bits))
+			norm := netip.PrefixFrom(a, bits)
+			if !norm.IsValid() {
+				return nil, fmt.Errorf("受信任反向代理（trustedProxies）条目 %q 格式无效：请填写 IP 地址或 CIDR 网段", s)
+			}
+			out = append(out, norm)
 			continue
 		}
 		if a, err := netip.ParseAddr(s); err == nil {
@@ -340,7 +348,11 @@ func ParseAndValidateTrustedProxies(list []string) ([]netip.Prefix, error) {
 			if a.Is4() {
 				bits = 32
 			}
-			out = append(out, netip.PrefixFrom(a, bits))
+			norm := netip.PrefixFrom(a, bits)
+			if !norm.IsValid() {
+				return nil, fmt.Errorf("受信任反向代理（trustedProxies）条目 %q 格式无效：请填写 IP 地址或 CIDR 网段", s)
+			}
+			out = append(out, norm)
 			continue
 		}
 		return nil, fmt.Errorf("受信任反向代理（trustedProxies）条目 %q 格式无效：请填写 IP 地址或 CIDR 网段", s)

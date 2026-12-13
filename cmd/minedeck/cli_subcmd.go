@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -566,6 +567,19 @@ func runAuthUnbanCmd(globalDir string, args []string) error {
 	return nil
 }
 
+func readConfigReadOnly(dataDir string) (app.Config, bool) {
+	b, err := os.ReadFile(filepath.Join(dataDir, "config.json"))
+	if err != nil {
+		return app.Config{}, false
+	}
+	b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
+	var cfg app.Config
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		return app.Config{}, false
+	}
+	return cfg, true
+}
+
 func runURLCmd(globalDir string, args []string) error {
 	fs := flag.NewFlagSet("url", flag.ContinueOnError)
 	dirFlag := fs.String("datadir", globalDir, "数据目录")
@@ -598,11 +612,8 @@ func runURLCmd(globalDir string, args []string) error {
 				scheme = "https"
 			}
 		}
-	} else {
-		// 离线时读 config.json 推导默认端口
-		app.SetDataDir(dataDir)
-		_ = app.Init()
-		cfg := app.GetConfig()
+	} else if cfg, ok := readConfigReadOnly(dataDir); ok {
+		// 离线时只读解析 config.json 推导默认端口与协议，绝不调用 app.Init() 触发建目录或密钥迁移写盘
 		if web.HasLoopbackProxy(cfg.TrustedProxies) {
 			port = cfg.EffectiveLocalPort()
 			scheme = "http"

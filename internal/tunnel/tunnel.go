@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"log"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -1376,6 +1377,12 @@ func validateKeep(t *Tunnel, keepCred bool) error {
 		t.NodeID = max(t.NodeID, 0)
 	case "custom":
 		t.PlatformName, t.NodeID, t.NodeName = "", 0, "" // 平台上的名字和节点只有樱花、OpenFrp 有
+		if t.LocalIP != "" {
+			addr, err := netip.ParseAddr(t.LocalIP)
+			if err != nil || addr.Zone() != "" {
+				return fmt.Errorf("本地目标 IP 格式无效：%q（请填写合法 IP 地址，留空默认 127.0.0.1）", t.LocalIP)
+			}
+		}
 		t.ServerAddr = normServerAddr(t.ServerAddr)
 		if t.ServerAddr == "" && t.ServerPort == 0 {
 			// 使用全局设置里的自建 frps 服务端：单条隧道只需公网远程端口和本地端口，凭据清空

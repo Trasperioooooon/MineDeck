@@ -1279,22 +1279,49 @@ func TestNonLinuxLANRestoresMainPermissionsAndLinuxAutoStartSplit(t *testing.T) 
 		}
 	}
 
-	// 恢复 Windows LAN 原有权限：手动添加/修改 OpenFrp、樱花及任意端口自建 frps 隧道
+	// 恢复 Windows LAN 原有权限：手动添加/修改 OpenFrp、樱花及本机 127.0.0.1 任意端口自建 frps 隧道，
+	// 但全平台非本机请求严禁将 localIp 指向局域网/元数据的非本机地址（防止新增横向内网代理跳板）。
 	if _, err := reg.Do(ctx, winLAN, "tunnel.add", ops.Args(
 		`{"provider":"natfrp","name":"樱花","credential":"cred-sakura-123","proxyId":"9","localPort":25565}`,
 	)); err != nil {
 		t.Fatalf("非 Linux LAN 手动添加樱花隧道应放行：%v", err)
 	}
+	if _, err := reg.Do(ctx, winLAN, "tunnel.add", ops.Args(
+		`{"provider":"custom","name":"横向跳板","serverAddr":"frp.example.com","serverPort":7000,"remotePort":30001,"localIp":"192.168.1.50","localPort":3306}`,
+	)); ops.CodeOf(err) != 403 {
+		t.Fatalf("非 Linux LAN 传非本机 localIp 新增隧道必须返回 403，实际：%v", err)
+	}
 	addedCustom, err := reg.Do(ctx, winLAN, "tunnel.add", ops.Args(
-		`{"provider":"custom","name":"自建","serverAddr":"frp.example.com","serverPort":7000,"remotePort":30001,"localIp":"192.168.1.50","localPort":3306}`,
+		`{"provider":"custom","name":"自建","serverAddr":"frp.example.com","serverPort":7000,"remotePort":30001,"localIp":"127.0.0.1","localPort":3306}`,
 	))
 	if err != nil {
-		t.Fatalf("非 Linux LAN 手动添加自定义端口 frps 隧道应放行：%v", err)
+		t.Fatalf("非 Linux LAN 手动添加本机 127.0.0.1 自定义端口 frps 隧道应放行：%v", err)
 	}
 	if _, err := reg.Do(ctx, winLAN, "tunnel.update", ops.ArgsOf(map[string]any{
 		"id": addedCustom.(*tunnel.Tunnel).ID, "localPort": 3307, "localIp": "10.0.0.8",
+	})); ops.CodeOf(err) != 403 {
+		t.Fatalf("非 Linux LAN 修改自建隧道为非本机 localIp 必须返回 403，实际：%v", err)
+	}
+	if _, err := reg.Do(ctx, winLAN, "tunnel.update", ops.ArgsOf(map[string]any{
+		"id": addedCustom.(*tunnel.Tunnel).ID, "localPort": 3307, "localIp": "127.0.0.1",
 	})); err != nil {
-		t.Fatalf("非 Linux LAN 修改自建隧道端口与 IP 应放行：%v", err)
+		t.Fatalf("非 Linux LAN 修改本机 127.0.0.1 自建隧道端口应放行：%v", err)
+	}
+
+	// 本机新建的非本机 localIp 隧道，非 Linux LAN 既不可启动也不可在不改回 127.0.0.1 时改端口
+	localCaller := ops.Caller{Local: true, Source: ops.SrcUI, Actor: "本机"}
+	localLANTarget, err := reg.Do(ctx, localCaller, "tunnel.add", ops.Args(
+		`{"provider":"custom","name":"本机跨机转发","serverAddr":"frp.example.com","serverPort":7000,"remotePort":30002,"localIp":"192.168.1.50","localPort":25565}`,
+	))
+	if err != nil {
+		t.Fatalf("本机添加指定内网 localIp 的自建隧道应放行：%v", err)
+	}
+	localLANTargetID := localLANTarget.(*tunnel.Tunnel).ID
+	if _, err := reg.Do(ctx, winLAN, "tunnel.start", ops.ArgsOf(map[string]any{"id": localLANTargetID})); ops.CodeOf(err) != 403 {
+		t.Fatalf("非 Linux LAN 启动非本机 localIp 隧道必须返回 403，实际：%v", err)
+	}
+	if _, err := reg.Do(ctx, winLAN, "tunnel.update", ops.ArgsOf(map[string]any{"id": localLANTargetID, "localPort": 445})); ops.CodeOf(err) != 403 {
+		t.Fatalf("非 Linux LAN 修改非本机 localIp 隧道端口必须返回 403，实际：%v", err)
 	}
 
 	// 恢复非 Linux LAN 改 updateRepo，以及携 currentPassword 改 listenLan / lanPassword / shutdown

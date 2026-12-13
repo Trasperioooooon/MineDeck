@@ -137,24 +137,55 @@ func TestTrustedProxiesRejectZeroPrefix(t *testing.T) {
 	}
 	setLocalToken(tok)
 
-	// ParseTrustedProxies 过滤 /0 全网段，仅保留安全项
-	parsed := ParseTrustedProxies([]string{"0.0.0.0/0", "::/0", "::ffff:0.0.0.0/96", "127.0.0.1"})
-	if len(parsed) != 1 || parsed[0].Addr() != netip.MustParseAddr("127.0.0.1") {
-		t.Fatalf("ParseTrustedProxies 必须忽略全网段 /0，实际：%v", parsed)
+	// ParseTrustedProxies 过滤 /0 全网段与 IPv4-mapped IPv6 <= /96 等效全网段，仅保留安全项并正确归一化
+	parsed := ParseTrustedProxies([]string{
+		"0.0.0.0/0", "::/0",
+		"::ffff:0.0.0.0/0", "::ffff:0.0.0.0/1", "::ffff:0.0.0.0/16",
+		"::ffff:0.0.0.0/64", "::ffff:0.0.0.0/95", "::ffff:0.0.0.0/96",
+		"127.0.0.1", "::ffff:127.0.0.1/128",
+	})
+	if len(parsed) != 2 ||
+		!parsed[0].IsValid() || parsed[0] != netip.MustParsePrefix("127.0.0.1/32") ||
+		!parsed[1].IsValid() || parsed[1] != netip.MustParsePrefix("127.0.0.1/32") {
+		t.Fatalf("ParseTrustedProxies 必须忽略全网段且保留合法 IPv4-mapped 窄前缀，实际：%v", parsed)
 	}
 
-	for _, badProxy := range []string{"0.0.0.0/0", "::/0", "::ffff:0.0.0.0/96"} {
-		if err := ValidateTrustedProxies([]string{badProxy}); err == nil || !strings.Contains(err.Error(), "全网段") {
-			t.Errorf("ValidateTrustedProxies(%q) 应明确报错解释原因，实际：%v", badProxy, err)
+	// 合法的 IPv4-mapped IPv6 窄前缀（> /96）应通过校验并归一化为对应 IPv4 前缀
+	narrow, err := app.ParseAndValidateTrustedProxies([]string{"::ffff:127.0.0.1/128", "::ffff:10.0.0.0/104"})
+	if err != nil || len(narrow) != 2 ||
+		!narrow[0].IsValid() || narrow[0] != netip.MustParsePrefix("127.0.0.1/32") ||
+		!narrow[1].IsValid() || narrow[1] != netip.MustParsePrefix("10.0.0.0/8") {
+		t.Fatalf("合法 IPv4-mapped 窄前缀应归一化为 IPv4 前缀，实际 narrow=%v err=%v", narrow, err)
+	}
+
+	badLists := [][]string{
+		{"0.0.0.0/0"},
+		{"::/0"},
+		{"::ffff:0.0.0.0/0"},
+		{"::ffff:0.0.0.0/1"},
+		{"::ffff:0.0.0.0/16"},
+		{"::ffff:0.0.0.0/64"},
+		{"::ffff:0.0.0.0/95"},
+		{"::ffff:0.0.0.0/96"},
+		{"127.0.0.1", "0.0.0.0/0"},
+		{"127.0.0.1", "::/0"},
+	}
+	for _, badList := range badLists {
+		if err := ValidateTrustedProxies(badList); err == nil || !strings.Contains(err.Error(), "全网段") {
+			t.Errorf("ValidateTrustedProxies(%v) 应明确报错解释原因，实际：%v", badList, err)
 		}
 		if _, err := app.UpdateConfig(func(c *app.Config) error {
-			c.TrustedProxies = []string{badProxy}
+			c.TrustedProxies = append([]string(nil), badList...)
 			return nil
 		}); err == nil {
-			t.Errorf("app.UpdateConfig 不应允许设置 %q", badProxy)
+			t.Errorf("app.UpdateConfig 不应允许设置 %v", badList)
 		}
 
-		req := httptest.NewRequest(http.MethodPost, "http://localhost/_local/config", strings.NewReader(fmt.Sprintf(`{"trustedProxies":[%q]}`, badProxy)))
+		quoted := make([]string, len(badList))
+		for i, item := range badList {
+			quoted[i] = fmt.Sprintf("%q", item)
+		}
+		req := httptest.NewRequest(http.MethodPost, "http://localhost/_local/config", strings.NewReader(fmt.Sprintf(`{"trustedProxies":[%s]}`, strings.Join(quoted, ","))))
 		req = req.WithContext(mcp.WithLocalSocket(req.Context()))
 		req.RemoteAddr = "@"
 		req.Host = "localhost"
@@ -163,7 +194,7 @@ func TestTrustedProxiesRejectZeroPrefix(t *testing.T) {
 		rec := httptest.NewRecorder()
 		e.h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "全网段") {
-			t.Errorf("/_local/config 提交 %q 应回 400 并说明原因，实际 %d: %s", badProxy, rec.Code, rec.Body.String())
+			t.Errorf("/_local/config 提交 %v 应回 400 并说明原因，实际 %d: %s", badList, rec.Code, rec.Body.String())
 		}
 	}
 }

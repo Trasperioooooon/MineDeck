@@ -72,9 +72,14 @@ func (c *cat) tunnelOps() {
 			if err != nil {
 				return nil, err
 			}
-			if !caller.Local && isLinuxHeadless() {
-				if err := checkNonLocalTunnelTarget(c, caller, t.Provider, t.ProxyID, t.LocalIP, t.LocalPort, t.Purpose, true); err != nil {
-					return nil, err
+			if !caller.Local {
+				if err := tunnel.CheckNonLocalIP(t.LocalIP); err != nil {
+					return nil, ops.Errorf(403, "%s", err.Error())
+				}
+				if isLinuxHeadless() {
+					if err := checkNonLocalTunnelTarget(c, caller, t.Provider, t.ProxyID, t.LocalIP, t.LocalPort, t.Purpose, true); err != nil {
+						return nil, err
+					}
 				}
 			}
 			return c.Tun.Add(t)
@@ -103,20 +108,10 @@ func (c *cat) tunnelOps() {
 			if err != nil {
 				return nil, err
 			}
-			if !caller.Local && isLinuxHeadless() {
+			if !caller.Local {
 				old, err := c.tunnelState(t.ID)
 				if err != nil {
 					return nil, err
-				}
-				targetProvider := strings.ToLower(strings.TrimSpace(old.Provider))
-				if t.Provider != nil {
-					targetProvider = strings.ToLower(strings.TrimSpace(*t.Provider))
-				}
-				if t.ProxyID != nil && strings.TrimSpace(*t.ProxyID) != strings.TrimSpace(old.ProxyID) {
-					return nil, ops.Errorf(403, "非本机请求禁止直接修改平台隧道 proxyId，请改用账户导入或迁移接口以核验本地端口")
-				}
-				if (targetProvider == frpacct.OpenFrp || targetProvider == frpacct.NatFrp) && targetProvider != strings.ToLower(strings.TrimSpace(old.Provider)) {
-					return nil, ops.Errorf(403, "非本机请求禁止在此切换为平台隧道，请改用账户导入或迁移接口")
 				}
 				targetIP := old.LocalIP
 				if t.LocalIP != nil {
@@ -125,21 +120,33 @@ func (c *cat) tunnelOps() {
 				if err := tunnel.CheckNonLocalIP(targetIP); err != nil {
 					return nil, ops.Errorf(403, "%s", err.Error())
 				}
-				targetPurpose := old.Purpose
-				if t.Purpose != nil {
-					targetPurpose = *t.Purpose
-				}
-				if targetProvider == "custom" {
-					targetPort := old.LocalPort
-					if t.LocalPort != nil {
-						targetPort = *t.LocalPort
+				if isLinuxHeadless() {
+					targetProvider := strings.ToLower(strings.TrimSpace(old.Provider))
+					if t.Provider != nil {
+						targetProvider = strings.ToLower(strings.TrimSpace(*t.Provider))
 					}
-					if err := checkNonLocalTunnelTarget(c, caller, targetProvider, "", targetIP, targetPort, targetPurpose, false); err != nil {
-						return nil, err
+					if t.ProxyID != nil && strings.TrimSpace(*t.ProxyID) != strings.TrimSpace(old.ProxyID) {
+						return nil, ops.Errorf(403, "非本机请求禁止直接修改平台隧道 proxyId，请改用账户导入或迁移接口以核验本地端口")
 					}
-				} else if t.LocalPort != nil && *t.LocalPort != 0 {
-					if err := c.checkNonLocalAllowedTunnelPort(*t.LocalPort, targetPurpose); err != nil {
-						return nil, ops.Errorf(403, "%s", err.Error())
+					if (targetProvider == frpacct.OpenFrp || targetProvider == frpacct.NatFrp) && targetProvider != strings.ToLower(strings.TrimSpace(old.Provider)) {
+						return nil, ops.Errorf(403, "非本机请求禁止在此切换为平台隧道，请改用账户导入或迁移接口")
+					}
+					targetPurpose := old.Purpose
+					if t.Purpose != nil {
+						targetPurpose = *t.Purpose
+					}
+					if targetProvider == "custom" {
+						targetPort := old.LocalPort
+						if t.LocalPort != nil {
+							targetPort = *t.LocalPort
+						}
+						if err := checkNonLocalTunnelTarget(c, caller, targetProvider, "", targetIP, targetPort, targetPurpose, false); err != nil {
+							return nil, err
+						}
+					} else if t.LocalPort != nil && *t.LocalPort != 0 {
+						if err := c.checkNonLocalAllowedTunnelPort(*t.LocalPort, targetPurpose); err != nil {
+							return nil, ops.Errorf(403, "%s", err.Error())
+						}
 					}
 				}
 			}
@@ -187,7 +194,7 @@ func (c *cat) tunnelOps() {
 			if err != nil {
 				return nil, err
 			}
-			if !caller.Local && isLinuxHeadless() {
+			if !caller.Local {
 				st, err := c.tunnelState(p.ID)
 				if err != nil {
 					return nil, err
@@ -195,13 +202,15 @@ func (c *cat) tunnelOps() {
 				if err := tunnel.CheckNonLocalIP(st.LocalIP); err != nil {
 					return nil, ops.Errorf(403, "%s", err.Error())
 				}
-				if st.Provider == "custom" {
-					if err := checkNonLocalTunnelTarget(c, caller, st.Provider, "", st.LocalIP, st.LocalPort, st.Purpose, false); err != nil {
-						return nil, err
-					}
-				} else if st.LocalPort > 0 {
-					if err := c.checkNonLocalAllowedTunnelPort(st.LocalPort, st.Purpose); err != nil {
-						return nil, ops.Errorf(403, "%s", err.Error())
+				if isLinuxHeadless() {
+					if st.Provider == "custom" {
+						if err := checkNonLocalTunnelTarget(c, caller, st.Provider, "", st.LocalIP, st.LocalPort, st.Purpose, false); err != nil {
+							return nil, err
+						}
+					} else if st.LocalPort > 0 {
+						if err := c.checkNonLocalAllowedTunnelPort(st.LocalPort, st.Purpose); err != nil {
+							return nil, ops.Errorf(403, "%s", err.Error())
+						}
 					}
 				}
 			}

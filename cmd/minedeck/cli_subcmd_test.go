@@ -46,7 +46,7 @@ func saveCLIEnv(t *testing.T) {
 	})
 }
 
-func runSubcmdWithIO(t *testing.T, stdinText string, args ...string) (handled bool, code int, stdout string) {
+func runSubcmdWithAllIO(t *testing.T, stdinText string, args ...string) (handled bool, code int, stdout, stderr string) {
 	t.Helper()
 	rIn, wIn, err := os.Pipe()
 	if err != nil {
@@ -60,20 +60,47 @@ func runSubcmdWithIO(t *testing.T, stdinText string, args ...string) (handled bo
 		_ = rIn.Close()
 		t.Fatal(err)
 	}
-
-	oldIn, oldOut := os.Stdin, os.Stdout
-	os.Stdin, os.Stdout = rIn, wOut
-	defer func() {
-		os.Stdin, os.Stdout = oldIn, oldOut
+	rErr, wErr, err := os.Pipe()
+	if err != nil {
 		_ = rIn.Close()
 		_ = rOut.Close()
+		_ = wOut.Close()
+		t.Fatal(err)
+	}
+
+	oldIn, oldOut, oldErr := os.Stdin, os.Stdout, os.Stderr
+	os.Stdin, os.Stdout, os.Stderr = rIn, wOut, wErr
+	defer func() {
+		os.Stdin, os.Stdout, os.Stderr = oldIn, oldOut, oldErr
+		_ = rIn.Close()
+		_ = rOut.Close()
+		_ = rErr.Close()
+	}()
+
+	var outBuf, errBuf bytes.Buffer
+	outDone := make(chan struct{})
+	errDone := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(&outBuf, rOut)
+		close(outDone)
+	}()
+	go func() {
+		_, _ = io.Copy(&errBuf, rErr)
+		close(errDone)
 	}()
 
 	handled, code = maybeRunSubcommand(args)
 	_ = wOut.Close()
-	var buf bytes.Buffer
-	_, _ = io.Copy(&buf, rOut)
-	return handled, code, buf.String()
+	_ = wErr.Close()
+	<-outDone
+	<-errDone
+	return handled, code, outBuf.String(), errBuf.String()
+}
+
+func runSubcmdWithIO(t *testing.T, stdinText string, args ...string) (handled bool, code int, stdout string) {
+	t.Helper()
+	handled, code, stdout, _ = runSubcmdWithAllIO(t, stdinText, args...)
+	return handled, code, stdout
 }
 
 func TestRejectPlainPasswordFlag(t *testing.T) {
@@ -398,8 +425,21 @@ func TestTrustedProxiesRejectZeroInCLI(t *testing.T) {
 	dir := t.TempDir()
 	pw := "Str0ng!Proxy#2026"
 
-	for _, cidr := range []string{"0.0.0.0/0", "::/0", "::ffff:0.0.0.0/96"} {
-		if err := web.ValidateTrustedProxies([]string{cidr}); err == nil || !strings.Contains(err.Error(), "全网段") {
+	badArgs := []string{
+		"0.0.0.0/0",
+		"::/0",
+		"::ffff:0.0.0.0/0",
+		"::ffff:0.0.0.0/1",
+		"::ffff:0.0.0.0/16",
+		"::ffff:0.0.0.0/64",
+		"::ffff:0.0.0.0/95",
+		"::ffff:0.0.0.0/96",
+		"127.0.0.1,0.0.0.0/0",
+		"127.0.0.1,::/0",
+	}
+
+	for _, cidr := range badArgs {
+		if err := web.ValidateTrustedProxies(splitCommaList(cidr)); err == nil || !strings.Contains(err.Error(), "全网段") {
 			t.Fatalf("ValidateTrustedProxies(%q) = %v, want 全网段 error", cidr, err)
 		}
 		handled, code, _ := runSubcmdWithIO(t, pw+"\n",
@@ -409,12 +449,12 @@ func TestTrustedProxiesRejectZeroInCLI(t *testing.T) {
 		if !handled || code == 0 {
 			t.Fatalf("setup with trusted-proxies=%q unexpectedly succeeded", cidr)
 		}
-		if _, statErr := os.Stat(filepath.Join(dir, "data", "config.json")); !os.IsNotExist(statErr) {
+		if _, statErr := os.Stat(filepath.Join(dir, "config.json")); !os.IsNotExist(statErr) {
 			t.Fatalf("failed setup with %q must not write config.json", cidr)
 		}
 	}
 
-	// 初始化一个合法配置后，再用 config --trusted-proxies 0.0.0.0/0 / ::/0 验证也会拒绝且不覆盖原配置
+	// 初始化一个合法配置后，验证 config 拒绝各类全网段/IPv4-mapped <= /96 及混合列表且不覆盖原配置
 	handled, code, out := runSubcmdWithIO(t, pw+"\n",
 		"setup", "--datadir", dir, "--accept-tos", "--password-stdin",
 		"--mode", "public", "--host", "mc.example.com", "--trusted-proxies", "127.0.0.1",
@@ -422,14 +462,14 @@ func TestTrustedProxiesRejectZeroInCLI(t *testing.T) {
 	if !handled || code != 0 {
 		t.Fatalf("valid setup failed: code=%d out=%s", code, out)
 	}
-	for _, cidr := range []string{"0.0.0.0/0", "::/0"} {
+	for _, cidr := range badArgs {
 		handled, code, _ = runSubcmdWithIO(t, "", "config", "--datadir", dir, "--trusted-proxies", cidr)
 		if !handled || code == 0 {
 			t.Fatalf("config --trusted-proxies %q must fail", cidr)
 		}
 		err := runConfigCmd(dir, []string{"--datadir", dir, "--trusted-proxies", cidr})
 		if err == nil || !strings.Contains(err.Error(), "全网段") {
-			t.Fatalf("runConfigCmd error = %v, want clear Chinese rejection mentioning 全网段", err)
+			t.Fatalf("runConfigCmd(%q) error = %v, want clear Chinese rejection mentioning 全网段", cidr, err)
 		}
 	}
 	app.SetDataDir(dir)
@@ -437,6 +477,15 @@ func TestTrustedProxiesRejectZeroInCLI(t *testing.T) {
 	cfg := app.GetConfig()
 	if len(cfg.TrustedProxies) != 1 || cfg.TrustedProxies[0] != "127.0.0.1" {
 		t.Fatalf("rejected config update modified TrustedProxies: %v", cfg.TrustedProxies)
+	}
+
+	// 合法的 IPv4-mapped 窄前缀（::ffff:127.0.0.1/128）应正常通过并归一化为 127.0.0.1/32
+	if err := runConfigCmd(dir, []string{"--datadir", dir, "--trusted-proxies", "::ffff:127.0.0.1/128"}); err != nil {
+		t.Fatalf("valid IPv4-mapped narrow prefix must be accepted, got %v", err)
+	}
+	prefixes, err := app.ParseAndValidateTrustedProxies([]string{"::ffff:127.0.0.1/128"})
+	if err != nil || len(prefixes) != 1 || !prefixes[0].IsValid() || prefixes[0].String() != "127.0.0.1/32" {
+		t.Fatalf("expected ::ffff:127.0.0.1/128 -> 127.0.0.1/32, got %v err=%v", prefixes, err)
 	}
 }
 
@@ -509,5 +558,166 @@ func TestConfigAllowLocalWebhookURL(t *testing.T) {
 	cfg = app.GetConfig()
 	if cfg.AllowLocalWebhookURL || app.AllowLocalWebhookURL() || cfg.ServersDir != filepath.Clean(customSrv) {
 		t.Fatalf("config --allow-local-webhook-url=false failed or clobbered serversDir: %+v active=%v", cfg, app.AllowLocalWebhookURL())
+	}
+}
+
+// TestUnixRootRefusesNonRootDataDirBeforeLockOrWrite 跨平台验证以 root 操作非 root 属主数据目录时：
+// 1. setup、passwd、config、tls-regen、token-reset、auth-unban 与 runSingleWriter 均在触碰 .minedeck.lock 或写任何文件前立即拒绝并提示 sudo -u 降权命令；
+// 2. 只读子命令 minedeck url 在离线分支直接只读解析 config.json，不在非 root 数据目录内新建任何子目录或修改 config.json。
+func TestUnixRootRefusesNonRootDataDirBeforeLockOrWrite(t *testing.T) {
+	saveCLIEnv(t)
+	dir := t.TempDir()
+
+	origEUid := cliEUidFn
+	origStat := cliStatOwnerFn
+	origLookup := cliLookupUserFn
+	t.Cleanup(func() {
+		cliEUidFn = origEUid
+		cliStatOwnerFn = origStat
+		cliLookupUserFn = origLookup
+	})
+
+	cliEUidFn = func() int { return 0 }
+	cliStatOwnerFn = func(d string) (int, bool, error) {
+		return 1000, true, nil
+	}
+	cliLookupUserFn = func(uid int) string {
+		if uid == 1000 {
+			return "minedeck"
+		}
+		return ""
+	}
+
+	err := ensureDataDirOwnerForRoot(dir, "setup")
+	if err == nil || !strings.Contains(err.Error(), "sudo -u minedeck minedeck setup --datadir ") {
+		t.Fatalf("expected sudo -u minedeck guidance, got %v", err)
+	}
+
+	if err := runSingleWriter(dir, func() error { return nil }, func() error { return nil }); err == nil || !strings.Contains(err.Error(), "sudo -u minedeck minedeck write --datadir ") {
+		t.Fatalf("runSingleWriter must refuse root targeting non-root datadir before locking, got %v", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("runSingleWriter left files inside datadir despite owner protection: entries=%v err=%v", entries, err)
+	}
+
+	cases := []struct {
+		name  string
+		stdin string
+		args  []string
+	}{
+		{
+			name:  "setup",
+			stdin: "Str0ng!Owner#2026\n",
+			args:  []string{"setup", "--datadir", dir, "--accept-tos", "--password-stdin", "--mode", "lan", "--https"},
+		},
+		{
+			name:  "passwd",
+			stdin: "Str0ng!Owner#2026\n",
+			args:  []string{"passwd", "--datadir", dir, "--password-stdin"},
+		},
+		{
+			name: "config",
+			args: []string{"config", "--datadir", dir, "--allow-local-webhook-url=true"},
+		},
+		{
+			name: "tls-regen",
+			args: []string{"tls-regen", "--datadir", dir, "--lan"},
+		},
+		{
+			name: "token-reset",
+			args: []string{"token-reset", "--datadir", dir},
+		},
+		{
+			name: "auth-unban",
+			args: []string{"auth-unban", "--datadir", dir, "all"},
+		},
+	}
+
+	for _, tc := range cases {
+		handled, code, out, errOut := runSubcmdWithAllIO(t, tc.stdin, tc.args...)
+		if !handled || code == 0 {
+			t.Fatalf("%s must fail when root targets non-root owned datadir: handled=%v code=%d out=%s err=%s", tc.name, handled, code, out, errOut)
+		}
+		wantHint := "sudo -u minedeck minedeck " + tc.name + " --datadir "
+		if !strings.Contains(errOut, wantHint) {
+			t.Fatalf("%s error must cite owner-protection guidance %q, got stderr=%q", tc.name, wantHint, errOut)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("%s created/modified files inside datadir despite owner protection: %v", tc.name, entries)
+		}
+	}
+
+	// 只读子命令 minedeck url 离线分支（含触发 app.Init() 建目录与 cfApiKey 迁移的字段）必须严格零写盘
+	urlDir := t.TempDir()
+	dataSub := filepath.Join(urlDir, "data")
+	if err := os.MkdirAll(dataSub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.Repeat("a", 64)
+	if err := os.WriteFile(filepath.Join(dataSub, "local.token"), []byte(tok+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfgRaw := `{"source":"auto","tosAccepted":true,"cfApiKey":"legacy-cf-key","tlsCertFile":"cert.pem","tlsKeyFile":"key.pem"}`
+	cfgPath := filepath.Join(urlDir, "config.json")
+	if err := os.WriteFile(cfgPath, []byte(cfgRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	handled, code, urlOut, urlErr := runSubcmdWithAllIO(t, "", "url", "--datadir", urlDir)
+	if !handled || code != 0 {
+		t.Fatalf("offline url failed: handled=%v code=%d out=%q err=%q", handled, code, urlOut, urlErr)
+	}
+	wantURL := "https://127.0.0.1:27333/next/#token=" + tok
+	if strings.TrimSpace(urlOut) != wantURL {
+		t.Fatalf("offline url output = %q, want %q", strings.TrimSpace(urlOut), wantURL)
+	}
+	rootEntries, err := os.ReadDir(urlDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rootEntries) != 2 {
+		names := make([]string, 0, len(rootEntries))
+		for _, e := range rootEntries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("offline url must not create subdirectories or files in datadir, got entries: %v", names)
+	}
+	dataEntries, err := os.ReadDir(dataSub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dataEntries) != 1 || dataEntries[0].Name() != "local.token" {
+		t.Fatalf("offline url modified data/ directory: %v", dataEntries)
+	}
+	if afterCfg, err := os.ReadFile(cfgPath); err != nil || string(afterCfg) != cfgRaw {
+		t.Fatalf("offline url modified config.json: got=%q err=%v", string(afterCfg), err)
+	}
+
+	// 离线 config.json 配置了回环反代与自定义 localPort 时，只读解析同样应推导出 http://127.0.0.1:<localPort> 且零写盘
+	cfgProxyRaw := `{"source":"auto","tosAccepted":true,"trustedProxies":["127.0.0.1"],"localPort":27444,"tlsCertFile":"cert.pem","tlsKeyFile":"key.pem"}`
+	if err := os.WriteFile(cfgPath, []byte(cfgProxyRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handled, code, proxyURLOut, proxyURLErr := runSubcmdWithAllIO(t, "", "url", "--datadir", urlDir)
+	if !handled || code != 0 {
+		t.Fatalf("offline url (loopback proxy) failed: handled=%v code=%d out=%q err=%q", handled, code, proxyURLOut, proxyURLErr)
+	}
+	wantProxyURL := "http://127.0.0.1:27444/next/#token=" + tok
+	if strings.TrimSpace(proxyURLOut) != wantProxyURL {
+		t.Fatalf("offline url (loopback proxy) output = %q, want %q", strings.TrimSpace(proxyURLOut), wantProxyURL)
+	}
+	if rootEntries2, err := os.ReadDir(urlDir); err != nil || len(rootEntries2) != 2 {
+		t.Fatalf("offline url (loopback proxy) created unexpected entries: %v err=%v", rootEntries2, err)
+	}
+
+	// 验证 user.LookupId 解析不到用户名时自动退回 #UID 提示
+	cliLookupUserFn = func(uid int) string { return "" }
+	err = ensureDataDirOwnerForRoot(dir, "config")
+	if err == nil || !strings.Contains(err.Error(), "sudo -u #1000 minedeck config") {
+		t.Fatalf("expected #1000 fallback guidance, got %v", err)
 	}
 }

@@ -2,6 +2,14 @@
 
 package main
 
-func ensureDataDirOwnerForRoot(_, _ string) error {
-	return nil
+func defaultCLIEUid() int {
+	return -1
+}
+
+func defaultCLIStatOwner(_ string) (uid int, exists bool, err error) {
+	return 0, false, nil
+}
+
+func defaultCLILookupUser(_ int) string {
+	return ""
 }
