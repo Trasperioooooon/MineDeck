@@ -220,8 +220,21 @@ func TestDeleteFilesRejectsMountpointAndNestedMountpoint(t *testing.T) {
 	}
 
 	// 3. 实例路径本身是符号链接时，只删链接本身而不跟进目标目录做挂载点拦截
+	symTargetDir := filepath.Join(user, "sym-target-mnt")
+	symNestedDir := filepath.Join(symTargetDir, "world")
+	writeTree(t, symTargetDir, map[string]string{
+		"instance.json":   `{"name":"符号链接服","core":"vanilla","mc":"1.21.1","launchTarget":"jar:server.jar"}`,
+		"world/level.dat": "keep-sym-world-safe",
+		"server.jar":      "keep-sym-jar-safe",
+	})
+	if err := os.WriteFile(miPath, []byte(
+		"92 27 8:1 / "+strings.ReplaceAll(realPath(symTargetDir), " ", `\040`)+" rw - ext4 /dev/sdd1 rw\n"+
+			"93 27 8:1 / "+strings.ReplaceAll(realPath(symNestedDir), " ", `\040`)+" rw - ext4 /dev/sde1 rw\n",
+	), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	symSrv := filepath.Join(user, "sym-mnt-srv")
-	if err := os.Symlink(srvDir, symSrv); err != nil {
+	if err := os.Symlink(symTargetDir, symSrv); err != nil {
 		t.Fatal(err)
 	}
 	m.mu.Lock()
@@ -234,10 +247,19 @@ func TestDeleteFilesRejectsMountpointAndNestedMountpoint(t *testing.T) {
 	if err := m.Delete("符号链接服", true); err != nil {
 		t.Fatalf("符号链接实例删除只应删链接本身，不应误拦，实际：%v", err)
 	}
+	if _, err := m.Get("符号链接服"); err == nil {
+		t.Fatal("符号链接实例删除后应已移出列表")
+	}
 	if _, err := os.Lstat(symSrv); !os.IsNotExist(err) {
 		t.Fatalf("符号链接本身应已被删除，实际 err=%v", err)
 	}
-	if _, err := os.Stat(filepath.Join(nestedDir, "level.dat")); err != nil {
+	if _, err := os.Stat(filepath.Join(symTargetDir, "instance.json")); err != nil {
+		t.Fatalf("删除符号链接绝不能碰目标目录内的 instance.json：%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(symTargetDir, "server.jar")); err != nil {
+		t.Fatalf("删除符号链接绝不能碰目标目录内的 server.jar：%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(symNestedDir, "level.dat")); err != nil {
 		t.Fatalf("删除符号链接绝不能碰目标目录内的文件：%v", err)
 	}
 }

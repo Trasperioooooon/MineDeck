@@ -166,14 +166,7 @@ run_as_service_user() {
       (cd / && runuser -u "$SERVICE_USER" -- /bin/sh -eu -c "$script" minedeck-install "$@")
     fi
   elif command -v su >/dev/null 2>&1; then
-    local qscript qargs arg escaped
-    qscript="$(printf '%s' "$script" | sed "s/'/'\\\\''/g")"
-    qargs=""
-    for arg in "$@"; do
-      escaped="$(printf '%s' "$arg" | sed "s/'/'\\\\''/g")"
-      qargs="${qargs} '${escaped}'"
-    done
-    (cd / && su -s /bin/sh "$SERVICE_USER" -c "exec /bin/sh -eu -c '${qscript}' minedeck-install${qargs}")
+    (cd / && su -s /bin/sh -c "$script" -- "$SERVICE_USER" minedeck-install "$@")
   else
     die "缺少 runuser 或 su 命令，无法降权至 ${SERVICE_USER} 执行目录操作"
   fi
@@ -339,7 +332,7 @@ if [ "$uid" -eq 0 ]; then
       exec runuser -u "$SERVICE_USER" -- /usr/bin/env "MINEDECK_DATA_DIR=${MINEDECK_DATA_DIR}" "$TARGET_BIN" "$@"
     fi
   elif command -v su >/dev/null 2>&1; then
-    exec su -s /bin/sh "$SERVICE_USER" -c 'MINEDECK_DATA_DIR="$1"; target="$2"; shift 2; export MINEDECK_DATA_DIR; exec "$target" "$@"' minedeck-wrap "${MINEDECK_DATA_DIR}" "$TARGET_BIN" "$@"
+    exec su -s /bin/sh -c 'MINEDECK_DATA_DIR="$1"; target="$2"; shift 2; export MINEDECK_DATA_DIR; exec "$target" "$@"' -- "$SERVICE_USER" minedeck-wrap "${MINEDECK_DATA_DIR}" "$TARGET_BIN" "$@"
   else
     echo "错误: 缺少 runuser 或 su 命令，无法降权至 ${SERVICE_USER} 用户执行" >&2
     exit 1
@@ -434,7 +427,7 @@ fetch_stdout() {
   if command -v curl >/dev/null 2>&1; then
     curl -fsSL --connect-timeout 15 --max-time 30 "$url"
   elif command -v wget >/dev/null 2>&1; then
-    wget -q -T 30 -O - "$url"
+    wget -q -t 1 -T 30 -O - "$url"
   else
     die "缺少 curl 或 wget 命令，无法查询版本信息"
   fi
@@ -463,7 +456,7 @@ fetch_with_http_status() {
   elif command -v wget >/dev/null 2>&1; then
     hdr_tmp="$(mktemp)"
     rc=0
-    wget -S -q -T 30 -O "$dest" "$url" 2>"$hdr_tmp" || rc=$?
+    wget -S -q -t 1 -T 30 -O "$dest" "$url" 2>"$hdr_tmp" || rc=$?
     code="$(awk '/^[[:space:]]*HTTP\/[0-9.]+[[:space:]]+[0-9]{3}/ { c=$2 } END { print c }' "$hdr_tmp" 2>/dev/null || true)"
     rm -f -- "$hdr_tmp"
     if [ "$rc" -ne 0 ] && [ "$rc" -ne 8 ]; then
