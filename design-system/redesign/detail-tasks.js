@@ -23,7 +23,7 @@
 //     下面是表单（同向导第三步：字 18 + 6 + 框 40）：类型（分段：重启、命令、备份）、时间（分段：每天、每隔；每天是「时:分」框，
 //     每隔是步进，一下一档）、命令（不是「命令」类型时灰着、悬停说只有命令要填）、文件夹（自己画的下拉，同「···」那张菜单），右下「添加」
 //     （11-29 晚起时刻认不出来、命令类型没写命令时灰着、悬停说原因，点了那个框标红、晃一下、光标落过去，见 addWhy）。
-//   · 保存条：左边「崩溃自动重启」（说明进悬停）；右边有改动时淡进来「N 项修改未保存」「放弃修改」，「保存」亮起来。干净时只有灰着的「保存」，
+//   · 保存条：左边「崩溃自动重启」「随 MineDeck 启动」两个开关（说明进悬停）；右边有改动时淡进来「N 项修改未保存」「放弃修改」，「保存」亮起来。干净时只有灰着的「保存」，
 //     保存条和列表的大小一像素不变。改动的那几行有个强调色小点（程序是「未保存」标签）。
 // 程序的「5 分钟后」那三颗（作者以前的清单 A72：意思不清）这里拿掉了：它们只是把「每天」的时刻填成几分钟后，加出来的是一条天天执行的任务。
 // 「每隔多久」和两颗预设管了反复做的事；要「过几分钟只做一次」得另加功能，写在汇报里等作者定。
@@ -37,6 +37,10 @@
 //   · 离开前拦未保存：登记 dirty / save / discard（见文件末尾），外壳在换标签、刷新、跳页前问「有未保存的修改」。
 //   · 「每隔」步进中间的数点进去就地打字（KIT.numEdit）：框里带着单位（「1 小时」「90 分钟」），只填数字时照框里原来的单位算；
 //     分钟数不在档位上的也收（后端收任意整数），之后点加减往那个方向落到最近一档。
+// 12-09 作者定（#47）：保存条左边「崩溃自动重启」旁边加一个开关「随 MineDeck 启动」：MineDeck 每次启动（开机自动启动、手动打开、更新以后重开都算）
+//   都把开了这一项的服务器依次启动一遍。和「崩溃自动重启」一样进草稿、点保存才生效（只发改了的那一项，两个窗口同时开着不互相改回），
+//   局域网远程也能改，AI 提出、人确认。另一台也开着这一项、端口又相同时：开关看着灰、还能点，点了在开关上弹出原因（规范第九节「条件没满足的键」），
+//   已经开着的照常能关。草图 &auto=clash 看这个样子（左下角第二条）。
 // 示例数据：Paper 照任务单给的那份（每天 4 点重启、「存档」里每隔 1 小时和每天 3 点的备份、「扫地」里每隔 1 小时 kill @e[type=item]）；
 // Forge 三条不放文件夹的（一条很长的 tellraw 看截断）；原版没有任务（看空的样子）；代理端一条每天重启。外壳的接口见 detail.html 的 content()。
 (() => {
@@ -63,14 +67,18 @@
   ];
   const SAMPLE = {
     // 和「世界与备份 → 备份」对得上（主会话 11-27 改）：Paper 只有每天 04:00 一个定时备份（备份列表里标「定时」的都是 04:00），Forge 没有定时备份
-    paper: { crash: true, list: [{ type: "restart", at: "05:00" }, { type: "backup", at: "04:00", group: "存档" },
+    paper: { crash: true, auto: true, list: [{ type: "restart", at: "05:00" }, { type: "backup", at: "04:00", group: "存档" },
       { type: "command", every: 60, args: SWEEP, group: "扫地" }] },
-    forge: { crash: false, list: [{ type: "command", at: "05:25", args: 'tellraw @a {"text":"服务器 5 分钟后自动重启，请先找个安全的地方下线","color":"yellow"}' },
+    forge: { crash: false, auto: false, list: [{ type: "command", at: "05:25", args: 'tellraw @a {"text":"服务器 5 分钟后自动重启，请先找个安全的地方下线","color":"yellow"}' },
       { type: "restart", at: "05:30" }] },
-    vanilla: { crash: false, list: [] },
-    proxy: { crash: true, list: [{ type: "restart", at: "05:00" }] },
+    vanilla: { crash: false, auto: false, list: [] },
+    proxy: { crash: true, auto: false, list: [{ type: "restart", at: "05:00" }] },
   };
   const CRASH_TIP = "异常退出后依次间隔 10 秒、30 秒、60 秒自动重启；连续崩溃 3 次后停止重试并提示";
+  const AUTO_TIP = "MineDeck 启动后自动启动这台服务器（包括开机自动启动 MineDeck 时），多台时依次启动。启动失败不会重试，原因显示在这台服务器的提示中。";
+  // 另一台也随 MineDeck 启动、端口又相同（草图 &auto=clash；名字、端口同控制台那句「被服务器「空岛生存」占用」）
+  const AUTO_CLASH = "「空岛生存」也随 MineDeck 启动，且端口同为 25565，两台无法同时运行";
+  const clash = D => C.QS.get("auto") === "clash" && !D.auto;
   const AT_TIP = "每天在指定时间执行一次（24 小时制）";
   const EVERY_TIP = "从每日 00:00 起对齐周期（如每隔 1 小时即整点执行）\n最短间隔：命令 5 分钟、备份 30 分钟、重启 1 小时；最长 12 小时，更长周期请选「每天」";
 
@@ -106,7 +114,7 @@
     const k = C.kind;
     if (!DATA[k]) {
       const s = SAMPLE[k] || SAMPLE.paper;
-      const D = { crash: s.crash, list: s.list.map(t => ({ ...t, id: ++seq })), order: [], shut: new Set(), saving: false, // shut：收起着的文件夹（只是看的样子，不进基线）
+      const D = { crash: s.crash, auto: C.QS.get("auto") === "clash" ? false : s.auto, list: s.list.map(t => ({ ...t, id: ++seq })), order: [], shut: new Set(), saving: false, // shut：收起着的文件夹（只是看的样子，不进基线）
         form: { type: "restart", mode: "at", at: "04:00", every: 60, args: "", group: "" } };
       fixOrder(D); commit(D);
       DATA[k] = D;
@@ -122,11 +130,11 @@
   // 存下来的样子（基线）：保存、放弃都照它。算改了几项同程序：一条任务的键是「类型、时刻、间隔、命令」加第几条一样的，值是在哪个文件夹——
   // 加一条、删一条各算一项，挪了文件夹算一项，删掉又加回一模一样的不算
   const keyed = list => { const n = {}; return list.map(t => { const k = what(t); n[k] = (n[k] || 0) + 1; return [k + "#" + n[k], t.group || ""]; }); };
-  function commit(D) { D.base = { crash: D.crash, list: D.list.map(t => ({ ...t })), order: [...D.order], map: new Map(keyed(D.list)) }; }
+  function commit(D) { D.base = { crash: D.crash, auto: D.auto, list: D.list.map(t => ({ ...t })), order: [...D.order], map: new Map(keyed(D.list)) }; }
   const drafts = D => new Set(keyed(D.list).flatMap(([k, g], i) => (D.base.map.get(k) !== g ? [D.list[i].id] : []))); // 还没保存的那几条（id）
   function dirtyCount(D) {
     const now = new Map(keyed(D.list));
-    let n = D.crash !== D.base.crash ? 1 : 0;
+    let n = (D.crash !== D.base.crash ? 1 : 0) + (D.auto !== D.base.auto ? 1 : 0);
     new Set([...D.base.map.keys(), ...now.keys()]).forEach(k => { if (D.base.map.get(k) !== now.get(k)) n++; });
     return n;
   }
@@ -234,6 +242,7 @@
   function bar(D) {
     const n = dirtyCount(D), on = n ? " on" : "";
     return `<div class="tk-bar"><button type="button" class="tk-tg${D.crash ? " on" : ""}" data-tk="crash" role="switch" aria-checked="${D.crash}" title="${CRASH_TIP}"><span class="tk-sw"></span>崩溃自动重启</button>`
+      + autoSw(D)
       + `<span class="tk-sp"></span><span class="tk-n${on}" aria-live="polite"><i></i><span>${n} 项修改未保存</span></span>`
       + `<button type="button" class="tk-discard${on}" data-tk="discard"${n ? "" : ' tabindex="-1"'}>放弃修改</button>`
       + `<button type="button" class="tk-save${on}" data-tk="save"${n ? "" : ' aria-disabled="true" title="暂无未保存的修改"'}>保存</button></div>`;
@@ -363,7 +372,13 @@
     s.classList.toggle("on", on);
     if (on) { s.removeAttribute("aria-disabled"); setTip(s, ""); } else { s.setAttribute("aria-disabled", "true"); setTip(s, "暂无未保存的修改"); }
   }
-  function paintCrash(D) { const b = root()?.querySelector(".tk-tg"); if (b) { b.classList.toggle("on", D.crash); b.setAttribute("aria-checked", D.crash); } }
+  function paintCrash(D) {
+    const b = root()?.querySelector('.tk-tg[data-tk="crash"]'); if (b) { b.classList.toggle("on", D.crash); b.setAttribute("aria-checked", D.crash); }
+    const a = root()?.querySelector('.tk-tg[data-tk="auto"]'); if (a) { a.classList.toggle("on", D.auto); a.setAttribute("aria-checked", D.auto); }
+  }
+  // 「随 MineDeck 启动」：端口撞了时看着灰、点了弹原因（kit.js 第 9 条，没有能当场改的那一处）
+  const autoSw = D => `<button type="button" class="tk-tg tk-tg2${D.auto ? " on" : ""}" data-tk="auto" role="switch" aria-checked="${D.auto}"`
+    + (clash(D) ? ` aria-disabled="true" data-hold="${AUTO_CLASH}" title="${AUTO_CLASH}"` : ` title="${AUTO_TIP}"`) + `><span class="tk-sw"></span>随 MineDeck 启动</button>`;
   function paintCmd(D) {
     const w = root()?.querySelector(".tk-cmd"); if (!w) return;
     const off = cmdOff(D);
@@ -494,7 +509,7 @@
   }
   function discard(D) {
     if (!dirtyCount(D)) return;
-    D.list = D.base.list.map(t => ({ ...t })); D.crash = D.base.crash; D.order = [...D.base.order];
+    D.list = D.base.list.map(t => ({ ...t })); D.crash = D.base.crash; D.auto = D.base.auto; D.order = [...D.base.order];
     paintCrash(D); changed(D);
   }
 
@@ -558,6 +573,7 @@
       case "ev-": stepEvery(D, -1); break;
       case "ev+": stepEvery(D, 1); break;
       case "crash": D.crash = !D.crash; paintCrash(D); paintBar(D); break;
+      case "auto": D.auto = !D.auto; paintCrash(D); paintBar(D); break;
       case "discard": discard(D); break;
       case "save": save(D); break;
       case "fsel": {
@@ -603,5 +619,6 @@
   }
 
   // dirty / save / discard：外壳离开这一页之前用（kit.js 第 6 条）。项数就是保存条上的那个数；还没画过（C 是空的）算干净
-  window.DETAIL_TABS.tasks = { html, mount, dirty: () => (C ? dirtyCount(data()) : 0), save: () => save(data()), discard: () => discard(data()) };
+  window.DETAIL_TABS.tasks = { html, mount,
+    sk: [{ t: "随 MineDeck 启动", k: "auto", opts: [[null, "能开"], ["clash", "端口相同", "另一台也开着这一项、端口又相同：开关看着灰，点了说原因"]] }], dirty: () => (C ? dirtyCount(data()) : 0), save: () => save(data()), discard: () => discard(data()) };
 })();

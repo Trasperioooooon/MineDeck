@@ -196,6 +196,13 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 		filepath.Join(homeDir, "AppData", "Roaming", "FileZilla", "sitemanager.xml"),
 		filepath.Join(homeDir, "AppData", "Roaming", "FileZilla", "recentservers.xml"),
 		filepath.Join(homeDir, "Tools", "WinSCP", "WinSCP.ini"),
+		// Velocity 的转发密钥（服务器默认在程序目录里，不在名单上就会不问直接读），大小写、末尾的点、副本和改配置时留的备份
+		filepath.Join(baseDir, "servers", "vel", "forwarding.secret"),
+		filepath.Join(baseDir, "servers", "vel", "FORWARDING.SECRET"),
+		filepath.Join(baseDir, "servers", "vel", "forwarding.secret."),
+		filepath.Join(baseDir, "servers", "vel", "forwarding.secret.bak"),
+		filepath.Join(baseDir, "servers", "vel", ".minedeck", "config-backups", "forwarding.secret~20261209-150405.000"),
+		filepath.Join(homeDir, "proxy", "my-network.secret"),
 	}
 	for _, sc := range secretCases {
 		if !f.as.isSecretPath(sc) {
@@ -210,6 +217,8 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 		filepath.Join(baseDir, "servers", "s1", "config", "paper-global.yml"),
 		filepath.Join(baseDir, "logs", "config.json.log"),
 		filepath.Join(homeDir, "Desktop", "crash-2026.txt"),
+		// 代理端的主配置照常读（老写法里的 forwarding-secret 那一行靠脱敏遮住，见 TestFileReadForwardingSecret）
+		filepath.Join(baseDir, "servers", "vel", "velocity.toml"),
 	}
 	for _, nc := range normalCases {
 		if f.as.isSecretPath(nc) {
@@ -304,6 +313,70 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 	reqs := f.ai.requests()
 	if len(reqs) < 2 || strings.Contains(string(reqs[1]), "topsecret") || strings.Contains(string(reqs[1]), "IdentityFile") || strings.Contains(string(reqs[1]), "TUNNEL_CRED") {
 		t.Fatalf("敏感文件内容绝不能出现在发给 AI 的请求中：%s", string(reqs[len(reqs)-1]))
+	}
+}
+
+// Velocity 代理端的转发密钥：服务器默认放在程序目录的 servers/ 下面，程序目录里的普通文本文件不问就读。
+// forwarding.secret 整份就是一串随机字符，脱敏认不出来，只能靠名单拦；它的副本、改配置时留的备份、
+// 指到它的链接也一样。velocity.toml 照常能读，老写法里直接写着的 forwarding-secret 那一行由脱敏遮住。
+func TestFileReadForwardingSecret(t *testing.T) {
+	f, baseDir, _, _ := newFileReadFixture(t)
+	vel := filepath.Join(baseDir, "servers", "vel")
+	files := map[string]string{
+		filepath.Join(vel, "forwarding.secret"):                                                    "Xk9pQ2rT7wLm\n",
+		filepath.Join(vel, ".minedeck", "config-backups", "forwarding.secret~20261209-150405.000"): "OldSecret123\n",
+		filepath.Join(vel, "velocity.toml"):                                                        "bind = \"0.0.0.0:25577\"\nforwarding-secret = \"InlineSecret99\"\nmotd = \"lobby\"\n",
+	}
+	for p, body := range files {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := []call{
+		{id: "c1", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "servers", "vel", "forwarding.secret"), "reason": "核对转发密钥"})},
+		{id: "c2", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "servers", "vel", ".minedeck", "config-backups", "forwarding.secret~20261209-150405.000"), "reason": "看旧的密钥"})},
+		{id: "c3", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "servers", "vel", "velocity.toml"), "reason": "看代理端配置"})},
+	}
+	// 换个名字的链接指到密钥：按打开以后的真实位置再查一次名单（建不了符号链接的环境跳过这一项）
+	linked := os.Symlink(filepath.Join(vel, "forwarding.secret"), filepath.Join(vel, "notes.txt")) == nil
+	if linked {
+		calls = append(calls, call{id: "c4", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "servers", "vel", "notes.txt"), "reason": "看说明"})})
+	}
+	sid := f.open(local)
+	f.ai.queue(toolReply("我看一下代理端的文件。", calls...), textReply("看完了。"))
+	if err := f.as.Send(local, sid, "帮我看看代理端", false); err != nil {
+		t.Fatal(err)
+	}
+	v := f.wait(sid, func(v *View) bool { return len(v.Items) >= 3 && !v.Waiting })
+	got := map[string]*ToolItem{}
+	itemOf := map[string]string{}
+	for _, it := range v.Items {
+		for _, ti := range it.Tools {
+			got[ti.ID], itemOf[ti.ID] = ti, it.ID
+		}
+	}
+	for _, id := range []string{"c1", "c2", "c4"} {
+		if id == "c4" && !linked {
+			continue
+		}
+		if ti := got[id]; ti == nil || ti.Status != "secret" {
+			t.Errorf("%s 应拦为 secret：%+v", id, ti)
+		}
+	}
+	if ti := got["c3"]; ti == nil || ti.Status != "done" {
+		t.Errorf("velocity.toml 应直接读出：%+v", ti)
+	} else if sent, err := f.as.Sent(local, sid, itemOf["c3"], "c3"); err != nil || !strings.Contains(sent, `forwarding-secret = "***"`) || !strings.Contains(sent, "25577") {
+		t.Errorf("velocity.toml 里的 forwarding-secret 那一行应遮住、别的行照常：%v %s", err, sent)
+	}
+	for _, req := range f.ai.requests() {
+		for _, leak := range []string{"Xk9pQ2rT7wLm", "OldSecret123", "InlineSecret99"} {
+			if strings.Contains(string(req), leak) {
+				t.Fatalf("转发密钥 %s 不能出现在发给 AI 的请求里：%s", leak, req)
+			}
+		}
 	}
 }
 
