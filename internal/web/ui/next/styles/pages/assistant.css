@@ -504,11 +504,15 @@
 .as-exp.is-soon { color: var(--warning-text); }
 .as-cds { font-size: var(--fs-text); line-height: var(--lh-text); color: var(--text); overflow-wrap: anywhere; }
 
+/* 改动清单：和下面的 diff 一样限高、超出能滚（安装满满一张待装清单时逐个列着三百来个文件，不限高的话确认键要往下翻很远，#45）。
+   左边那一列最多占四成多、长了折行：装模组时左边是「安装 名称 版本（前置，谁需要）」这样的长句，不折行会把右边挤成一个字一行 */
 .as-cdc {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: fit-content(45%) minmax(0, 1fr);
   row-gap: var(--sp-2);
   column-gap: var(--sp-12);
+  max-height: 220px;
+  overflow: auto;
   margin: 0;
   padding: calc(var(--sp-8) - 1px) var(--sp-10);
   border-radius: var(--r-chip);
@@ -517,7 +521,7 @@
   font-size: var(--fs-small);
   line-height: var(--lh-text);
 }
-.as-cdc dt { color: var(--muted); white-space: nowrap; }
+.as-cdc dt { color: var(--muted); overflow-wrap: anywhere; }
 .as-cdc dd { margin: 0; overflow-wrap: anywhere; }
 .as-cdc del { color: var(--danger-text); }
 .as-cdc ins { color: var(--success-text); text-decoration: none; font-weight: var(--fw-bold); }

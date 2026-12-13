@@ -32,9 +32,10 @@ import {
 } from "../../parts/inst-util.js";
 import { openPendingDialog } from "../../parts/pending-dialog.js";
 import { openReinstallCoreDialog, reinstallWhyOf } from "../../parts/reinstall-core-dialog.js";
+import { askVoiceBeforeStart, styles as voiceStyles } from "../../parts/voice-setup.js";
 import { mountConsole } from "./console.js";
 
-export const styles = ["pages/inst.css"];
+export const styles = ["pages/inst.css", ...voiceStyles];
 
 const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]);
 const HYBRID_CORES = new Set(["mohist", "banner"]);
@@ -235,6 +236,8 @@ export function mount(ctx) {
     if (actionBusy || !inst) return;
     actionBusy = true;
     try {
+      // 开启远程语音（#48）：该问的先问一次；点遮罩、按 Esc 是这次不开服（「改成 N 并启动」不问）
+      if (await askVoiceBeforeStart(ctx, inst) !== "start") return;
       await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/start`);
       await fetchAll();
     } catch (e) {

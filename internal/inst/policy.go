@@ -45,6 +45,9 @@ var typeTitles = map[string]string{"restart": "定时重启", "command": "定时
 type Policies struct {
 	CrashRestart bool       `json:"crashRestart"`
 	Schedules    []Schedule `json:"schedules,omitempty"`
+	// AutoStart 随 MineDeck 启动（#47）：MineDeck 每次启动（开机自动启动、手动打开、更新以后重开都算）都把开了这一项的服务器
+	// 依次启动一遍，见 autostart.go。交接包导入不带（同定时任务），复制一份再接管时清掉（免得原服和副本一起开）。
+	AutoStart bool `json:"autoStart,omitempty"`
 }
 
 // AutoAction 程序自己执行的一次操作（定时任务、崩溃自动重启），交给操作层写一条操作记录（来源 schedule），
@@ -87,9 +90,10 @@ func normHHMM(s string) (string, bool) {
 //
 // 两个窗口同时开着同一台服务器的「定时任务」时，以前每次保存都把整页的开关和整张任务表发过来、整个换掉，
 // 没刷新的那一边一保存，就把另一边刚加的任务删掉、刚删的又加回来（2026-11-17）。现在界面只发改了什么：
-// 加一条发 Add，删一条发 Remove，拨开关发 CrashRestart；Schedules 是老写法（AI、MCP 或者还开着旧页面的人），给了就整张替换。
+// 加一条发 Add，删一条发 Remove，拨开关发 CrashRestart、AutoStart；Schedules 是老写法（AI、MCP 或者还开着旧页面的人），给了就整张替换。
 type PolicyPatch struct {
 	CrashRestart *bool       `json:"crashRestart"`    // 给了才改
+	AutoStart    *bool       `json:"autoStart"`       // 给了才改（随 MineDeck 启动）
 	Schedules    *[]Schedule `json:"schedules"`       // 给了就整张替换
 	Remove       []Schedule  `json:"removeSchedules"` // 每一项删掉一条完全相同的，找不到的不算错
 	Add          []Schedule  `json:"addSchedules"`    // 按条追加
@@ -184,6 +188,9 @@ func (p PolicyPatch) Apply(cur Policies) (Policies, error) {
 	if p.CrashRestart != nil {
 		out.CrashRestart = *p.CrashRestart
 	}
+	if p.AutoStart != nil {
+		out.AutoStart = *p.AutoStart
+	}
 	if p.Schedules != nil {
 		ss, err := checkSchedules(*p.Schedules)
 		if err != nil {
@@ -236,6 +243,13 @@ func (m *Manager) PatchPolicies(name string, p PolicyPatch) (Policies, error) {
 	// 不看现状就能查出来的错（类型、时刻、命令为空、代理端定时备份）先报，和以前一样不必先去登记「保存实例设置」
 	if _, err := p.ApplyForCore(Policies{}, i.Core); err != nil {
 		return Policies{}, err
+	}
+	// 打开「随 MineDeck 启动」时，另一台也开着这一项、端口又相同：两台一起开，后开的那台一定起不来，存之前就拦下。
+	// 要拿别的服务器的锁，所以在拿自己的锁之前查（同 portPeers）；已经开着的照常能关、照常能改别的项
+	if p.AutoStart != nil && *p.AutoStart && !i.PoliciesSnapshot().AutoStart {
+		if other, port := m.autoStartClash(i); other != "" {
+			return Policies{}, fmt.Errorf("「%s」也随 MineDeck 启动，且端口同为 %d，两台无法同时运行", other, port)
+		}
 	}
 	release, err := m.UseWorldInstance(i, "保存实例设置")
 	if err != nil {

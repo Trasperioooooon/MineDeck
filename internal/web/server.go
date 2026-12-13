@@ -112,6 +112,7 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	mux.HandleFunc("GET /api/tunnels/{id}/console", s.handleTunnelConsole)
 
 	s.musicRoutes(mux)     // 音乐共享（第五阶段），见 music.go
+	s.voiceRoutes(mux)     // 开启远程语音（#48），见 voice.go
 	s.gameChatRoutes(mux)  // 游戏内 AI（第四阶段），见 gamechat.go
 	s.companionRoutes(mux) // AI 伙伴（第七阶段），见 companion.go
 	s.transferRoutes(mux)  // 实例交接包（.mdpack），见 transfer.go

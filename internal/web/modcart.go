@@ -25,6 +25,14 @@ func (s *Server) modcartRoutes(mux *http.ServeMux) {
 				}
 				m["offset"] = n
 			}
+			// dep（从「缺前置」点过来的）同理：查询串里是字符串，参数说明要的是布尔值
+			if v := r.URL.Query().Get("dep"); v != "" {
+				b, err := strconv.ParseBool(v)
+				if err != nil {
+					return nil, ops.Errorf(400, "参数 dep 应为布尔值")
+				}
+				m["dep"] = b
+			}
 			return ops.ArgsOf(m), nil
 		})
 	})
@@ -50,12 +58,14 @@ func (s *Server) modcartRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/modcart/deps", func(w http.ResponseWriter, r *http.Request) {
 		s.do(w, r, "modcart.deps", func() (ops.Args, error) {
 			m := queryMap(r, "inst", "cart", "core", "mc")
-			if v := r.URL.Query().Get("includeDraft"); v != "" {
-				b, err := strconv.ParseBool(v)
-				if err != nil {
-					return nil, ops.Errorf(400, "参数 includeDraft 应为布尔值")
+			for _, k := range []string{"includeDraft", "fresh"} { // fresh：人点了「检查前置」，不用记着的 Modrinth 查询结果
+				if v := r.URL.Query().Get(k); v != "" {
+					b, err := strconv.ParseBool(v)
+					if err != nil {
+						return nil, ops.Errorf(400, "参数 %s 应为布尔值", k)
+					}
+					m[k] = b
 				}
-				m["includeDraft"] = b
 			}
 			return ops.ArgsOf(m), nil
 		})

@@ -880,7 +880,7 @@ side="SERVER"
 
 ### 8.8 远程好友的语音（樱花 UDP 隧道）
 
-用户的好友一般通过樱花穿透（SakuraFrp）连服。游戏走的是 TCP 隧道；SVC 的声音走单独的 UDP 端口（默认 24454，以实例 `config/voicechat/voicechat-server.properties` 里的 `port` 为准，§2.5），TCP 隧道带不过去。所以要在樱花再建一条 UDP 隧道，再把它的公网地址告诉 SVC（已定：以樱花为主）。
+用户的好友一般通过樱花穿透（SakuraFrp）连服。游戏走的是 TCP 隧道；SVC 的声音走单独的 UDP 端口（默认 24454，以 SVC 服务端配置里的 `port` 为准，§2.5；配置在 Forge、NeoForge、Mohist、Fabric 上是实例的 `config/voicechat/voicechat-server.properties`，Paper、Purpur、Leaves、Folia 上 SVC 是 Bukkit 插件，在 `plugins/voicechat/voicechat-server.properties`，2026-12-09 #48 改准，见 API.md「远程语音」一节），TCP 隧道带不过去。所以要在樱花再建一条 UDP 隧道，再把它的公网地址告诉 SVC（已定：以樱花为主）。
 
 **用户要做的（只做一次）**：
 
