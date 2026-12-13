@@ -411,6 +411,34 @@
   color: var(--faint);
 }
 
+/* 搜索结果最上面那一行说明（关键词对上的项目没列出来、从「缺前置」点过来却没有同名的）：样子同清单底下的 .mc-cnote */
+.mc-gnote {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  padding: 0 var(--sp-6);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--muted);
+}
+
+.mc-gnote .ico {
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+  flex: none;
+}
+
+.mc-gnote-t {
+  flex: 1;
+  min-width: 0;
+}
+
+.mc-gnote .k-link {
+  flex: none;
+}
+
 /* 右栏：待装清单 */
 .mc-cnt {
   font-family: var(--mono);

@@ -8,8 +8,12 @@ import (
 	"syscall"
 )
 
-// notifyShutdownSignals 在类 Unix 上监听 SIGINT、SIGTERM 与 SIGHUP，
-// 让 systemd stop、kill 和终端断开都走完整的关隧道与 30 秒存盘关服流程。
+// notifyShutdownSignals 让 SIGINT、SIGTERM 和通常的终端断开都走完整的关服流程。
 func notifyShutdownSignals(sig chan<- os.Signal) {
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	// nohup 启动时继承了对 SIGHUP 的忽略，订阅它会撤销这项设置。
+	if !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	signal.Notify(sig, signals...)
 }

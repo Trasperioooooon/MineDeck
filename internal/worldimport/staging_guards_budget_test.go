@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -1024,6 +1025,17 @@ func blindTo(t *testing.T, suffix string) (restore func()) {
 	restore = func() { statFn = os.Lstat }
 	t.Cleanup(restore)
 	return restore
+}
+
+func TestFoldWorldRelByPlatform(t *testing.T) {
+	const rel = "worlds/Main/DIM-1"
+	want := "worlds/main/dim-1"
+	if runtime.GOOS == "linux" {
+		want = rel
+	}
+	if got := foldWorldRel(rel); got != want {
+		t.Errorf("%s 上 foldWorldRel(%q) = %q，期望 %q", runtime.GOOS, rel, got, want)
+	}
 }
 
 // 复制完以后搬哪些目录，从「要复制的文件清单」推出来，再逐个确认真的在：看不了、少了、多了都报错。

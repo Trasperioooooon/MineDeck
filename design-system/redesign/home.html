@@ -22,6 +22,9 @@ window.EXTRA_ICONS = {
 <script src="pixel16.js"></script>
 <script src="wordmark.js"></script>
 <link rel="stylesheet" href="kit.css">
+<!-- 12-09（#48）：点「启动」时问一次「开启远程语音」（同详情页、共用件页「语音」那一块） -->
+<script src="voice-ask.js"></script>
+<link rel="stylesheet" href="voice-ask.css">
 <style>
   body { background: var(--bg); overflow-x: hidden; }
 
@@ -613,14 +616,15 @@ if (QS.get("cfgbroken")) document.body.classList.add("cfgbroken"); // 12-06：co
   <a class="new" href="#" aria-label="新建服务器" data-tip="新建服务器"><i data-ic="plus"></i></a>
 </nav>
 
-<div class="tip">草图 · 基准窗口 1280×800 · <a href="?empty=1">第一次打开（空）</a> · <a href="?ai=0">关掉 AI 按钮</a> · 点胶囊最右的 + 进向导 · 字标 <a href="?cell=7">大</a> <a href="?cell=6">中</a> <a href="?">小</a> · <a href="?mode=pin">收藏超过 3 台</a> · 页头 <a href="?head=0">原来</a> <a href="?head=a">A</a> <a href="?head=b">B</a> <a href="?head=c">C</a> <a href="?">D（定了）</a>（<a href="head-options.html">对比</a>）· 胶囊在下面 <a href="?nav=top">放进标题栏</a> · <a href="?">放回下面</a> · 配色 <a href="?scheme=craft&theme=light">方块浅色</a> <a href="?">Nord 深色</a> · 圆角 <a href="?">连续曲率</a> <a href="?corner=round">普通圆弧</a> · <a href="?guides=1">辅助线</a> · 爱心 <a href="?">跳</a> <a href="?hop=0">不跳（设置里关掉）</a> · config.json 读不出来 <a href="?empty=1&cfgbroken=1">另存了</a> <a href="?empty=1&cfgbroken=nokeep">没能另存</a> <a href="?notices=1&cfgbroken=1">和别的提示一起</a></div>
+<div class="tip">草图 · 基准窗口 1280×800 · <a href="?empty=1">第一次打开（空）</a> · <a href="?ai=0">关掉 AI 按钮</a> · 点胶囊最右的 + 进向导 · 字标 <a href="?cell=7">大</a> <a href="?cell=6">中</a> <a href="?">小</a> · <a href="?mode=pin">收藏超过 3 台</a> · 页头 <a href="?head=0">原来</a> <a href="?head=a">A</a> <a href="?head=b">B</a> <a href="?head=c">C</a> <a href="?">D（定了）</a>（<a href="head-options.html">对比</a>）· 胶囊在下面 <a href="?nav=top">放进标题栏</a> · <a href="?">放回下面</a> · 配色 <a href="?scheme=craft&theme=light">方块浅色</a> <a href="?">Nord 深色</a> · 圆角 <a href="?">连续曲率</a> <a href="?corner=round">普通圆弧</a> · <a href="?guides=1">辅助线</a> · 爱心 <a href="?">跳</a> <a href="?hop=0">不跳（设置里关掉）</a> · 开启远程语音（点「机械动力整合包」的启动）<a href="?">都成</a> <a href="?vsk=svc">装 SVC 失败</a> <a href="?vsk=tunnel">建隧道失败</a> · config.json 读不出来 <a href="?empty=1&cfgbroken=1">另存了</a> <a href="?empty=1&cfgbroken=nokeep">没能另存</a> <a href="?notices=1&cfgbroken=1">和别的提示一起</a></div>
 
 <script>
 // 假数据：recent 越小越近（正在开着的算「现在」），hours 是一共开过的小时数，pin 是置顶，icon 是服务器自己的 server-icon.png（这里用 16 格的假图代替）
 const SERVERS = [
   { name: "原版快照测试", core: "vanilla", label: "原版", mc: "26.2", st: "starting", port: 25567, last: "现在", hours: 3, recent: 0, pin: false },
   { name: "生存服 · 朋友", core: "paper", label: "Paper", mc: "1.21.4", st: "running", players: 3, max: 20, up: "2:13", port: 25565, tunnel: "frp-hk.openfrp.net:31234", last: "现在", hours: 128, recent: 1, pin: true, icon: "sunset" },
-  { name: "机械动力整合包", core: "forge", label: "Forge", mc: "1.20.1", st: "stopped", port: 25566, last: "昨天", hours: 36, recent: 2, pin: false },
+  // 12-09（#48）：这台绑了 OpenFrp 的游戏隧道、还没有语音隧道、没回答过，点「启动」先问一次「开启远程语音」（Forge 1.20.1 能用音乐共享，对话框里多一个开关）
+  { name: "机械动力整合包", core: "forge", label: "Forge", mc: "1.20.1", st: "stopped", port: 25566, tunnel: "frp-8.openfrp.net:30566", voiceAsk: true, last: "昨天", hours: 36, recent: 2, pin: false },
   { name: "空岛生存", core: "purpur", label: "Purpur", mc: "1.21.4", st: "running", players: 7, max: 30, up: "5:02", port: 25570, last: "现在", hours: 212, recent: 3, pin: true },
   { name: "红石科技服", core: "leaves", label: "Leaves", mc: "1.21.4", st: "stopped", port: 25571, last: "3 天前", hours: 54, recent: 4, pin: true },
   { name: "匠魂与暮色", core: "neoforge", label: "NeoForge", mc: "1.21.1", st: "stopped", port: 25574, last: "上周", hours: 90, recent: 5, pin: true, icon: "gem" },
@@ -670,7 +674,7 @@ function big(s, i) {
   } else {
     body = `<div class="stats"><div><div class="k">上次启动</div><div class="v">${s.last}</div></div><div><div class="k">时长总计</div><div class="v">${s.hours}<small> 小时</small></div></div></div>`;
     st = `<span class="stbr off"><i></i>已停止</span>`;
-    acts = `${console_}${st}<span class="sp"></span><span class="btn go"><i data-ic="play"></i>启动</span>${link}`;
+    acts = `${console_}${st}<span class="sp"></span><span class="btn go" data-start="${i}"><i data-ic="play"></i>启动</span>${link}`;
   }
   return `<div class="lc" style="--c:${MDPixel16.CORE_COLORS[s.core]}">
     <div class="cover">${av(s)}<div class="title"><div class="nm">${s.name}</div><div class="meta">${s.label} · ${s.mc}</div></div><span class="tools">${star(s, i)}<span class="mini" title="更多"><i data-ic="more"></i></span></span></div>
@@ -678,7 +682,7 @@ function big(s, i) {
 }
 function tile(s, i) {
   const meta = s.st === "running" ? `<div class="meta on"><i></i>${s.players} 人在线</div>` : `<div class="meta">${s.label} · ${s.mc}</div>`;
-  const act = s.st === "stopped" ? `<span class="play" title="启动"><i data-ic="play"></i></span>` : `<span class="play stop" title="停止"><i data-ic="stop"></i></span>`;
+  const act = s.st === "stopped" ? `<span class="play" data-start="${i}" title="启动"><i data-ic="play"></i></span>` : `<span class="play stop" title="停止"><i data-ic="stop"></i></span>`;
   return `<div class="rc">${av(s, "sm")}<div><div class="nm">${s.name}</div>${meta}</div>${star(s, i)}${act}</div>`;
 }
 function render() {
@@ -728,6 +732,19 @@ function placeSegHL() {
 }
 document.querySelector(".seg").addEventListener("click", e => { const b = e.target.closest("button"); if (b && b.dataset.mode !== mode) { mode = b.dataset.mode; carS.reset(); restS.reset(); render(); } });
 document.querySelector(".page").addEventListener("click", e => { const p = e.target.closest(".pin"); if (p) { const s = SERVERS[+p.dataset.i]; s.pin = !s.pin; render(); } });
+// 点「启动」（12-09，#48）：要问的那台先弹「开启远程语音」（voice-ask.js，条件见那里）；不需要、做完了、仅启动服务器都接着开服（草图里换成启动中），取消就不开。
+// 别的停着的台点了直接开服。草图参数：&vsk=svc 安装 Simple Voice Chat 那一步失败、&vsk=tunnel 新建隧道那一步失败
+document.querySelector(".page").addEventListener("click", async e => {
+  const b = e.target.closest("[data-start]"); if (!b) return;
+  const s = SERVERS[+b.dataset.start]; if (s.st !== "stopped") return;
+  if (s.voiceAsk) {
+    const k = await VOICE_ASK.open({ name: s.name, loader: `${s.label} ${s.mc}`, svcVer: "", plat: "openfrp", where: "OpenFrp · #8 镇江多线", music: true,
+      fail: ["svc", "tunnel"].includes(QS.get("vsk")) ? QS.get("vsk") : "" });
+    if (k === "cancel") return;
+    s.voiceAsk = false;
+  }
+  s.st = "starting"; render();
+});
 // 左右滑（收藏那一排、「其他」那两行共用）：两边有没看到的才显示那一边的渐隐和箭头；箭头一次挪一张（一列）的宽度；
 // 按住拖也能滑，松手顺着甩的速度再滑一段、慢慢停下，停在哪儿就是哪儿，不吸附（作者 11-26 要无极滑动）；
 // 悬停是普通箭头，真拖起来才变抓手；按钮上按下不开始拖；拖完松手那一下不算点击。Shift+滚轮、触控板横扫是浏览器自带的

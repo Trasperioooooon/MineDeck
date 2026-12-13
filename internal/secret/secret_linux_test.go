@@ -144,6 +144,12 @@ func TestLinuxUnsealFailures(t *testing.T) {
 	dir := bindTempKeyDir(t)
 
 	// 密钥文件尚不存在时，Unseal 与 Readable 绝不能悄悄创建新主密钥。
+	if problem := KeyFileProblem(); problem != "" {
+		t.Fatalf("主密钥文件还不存在时不应报警：%s", problem)
+	}
+	if err := CheckReadable("keyfile:AAAA"); !errors.Is(err, ErrUnreadable) || errors.Is(err, ErrKeyUnusable) {
+		t.Fatalf("主密钥文件缺失不应误报为文件暂时不可用：%v", err)
+	}
 	if got, err := Unseal("keyfile:AAAA"); !errors.Is(err, ErrUnreadable) || got != "" {
 		t.Fatalf("缺失主密钥时 Unseal 应返回 ErrUnreadable: got=%q err=%v", got, err)
 	}
@@ -188,6 +194,9 @@ func TestLinuxUnsealFailures(t *testing.T) {
 	}
 	for _, tc := range badInputs {
 		got, err := Unseal(tc.input)
+		if errors.Is(err, ErrKeyUnusable) || errors.Is(CheckReadable(tc.input), ErrKeyUnusable) {
+			t.Fatalf("%s: 密文解不开不应误报为主密钥文件不可用", tc.name)
+		}
 		if !errors.Is(err, ErrUnreadable) || got != "" {
 			t.Fatalf("%s: 预期 ErrUnreadable，实际 got=%q err=%v", tc.name, got, err)
 		}
@@ -201,6 +210,9 @@ func TestLinuxUnsealFailures(t *testing.T) {
 	SetKeyDir(otherDir)
 	if _, err := Seal("other-secret"); err != nil {
 		t.Fatal(err)
+	}
+	if err := CheckReadable(sealed); !errors.Is(err, ErrUnreadable) || errors.Is(err, ErrKeyUnusable) || KeyFileProblem() != "" {
+		t.Fatal("换了一把有效的主密钥，只应报密文解不开")
 	}
 	if got, err := Unseal(sealed); !errors.Is(err, ErrUnreadable) || got != "" {
 		t.Fatalf("不同主密钥目录应返回 ErrUnreadable: got=%q err=%v", got, err)
@@ -228,6 +240,33 @@ func TestLinuxUnsealFailures(t *testing.T) {
 	}
 }
 
+func TestKeyFileProblemAndStoreRecovery(t *testing.T) {
+	dir := bindTempKeyDir(t)
+	st := NewStore(filepath.Join(dir, "secrets.json"))
+	const plain = "temporary-test-value"
+	if err := st.Set("ai.key", plain); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, KeyFileName)
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problem := KeyFileProblem()
+	if !strings.Contains(problem, "权限过宽（0644）") || !strings.Contains(problem, "0600") || strings.Contains(problem, plain) {
+		t.Fatal("权限异常应说明当前权限和所需权限，不应包含密钥")
+	}
+	got, err := st.Get("ai.key")
+	if got != "" || !errors.Is(err, ErrKeyUnusable) || !errors.Is(err, ErrUnreadable) || strings.Contains(err.Error(), "重新填写") || strings.Contains(err.Error(), plain) {
+		t.Fatal("主密钥文件不可用时应保留错误原因，不应返回密钥或提示重填")
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.Get("ai.key"); err != nil || got != plain || KeyFileProblem() != "" {
+		t.Fatal("修复权限后应立即可以读出原值并清除提示")
+	}
+}
+
 func TestKeyFileValidationRejectsWeakModeSymlinkTypeAndSize(t *testing.T) {
 	// 1. 宽松权限（含组或其他人任意权限位）必须拒绝读取、拒绝 Readable、且拒绝 Seal 覆盖；改回 0600 后能恢复读取（未误缓存 unusable）。
 	for _, badMode := range []os.FileMode{0o644, 0o640, 0o604, 0o777, 0o601, 0o610} {
@@ -245,6 +284,9 @@ func TestKeyFileValidationRejectsWeakModeSymlinkTypeAndSize(t *testing.T) {
 
 			if err := os.Chmod(keyPath, badMode); err != nil {
 				t.Fatal(err)
+			}
+			if !errors.Is(CheckReadable(sealed), ErrKeyUnusable) || KeyFileProblem() == "" {
+				t.Fatalf("mode %04o: 应能区分主密钥文件不可用", badMode)
 			}
 			if got, err := Unseal(sealed); !errors.Is(err, ErrUnreadable) || got != "" {
 				t.Fatalf("mode %04o: Unseal 应返回 ErrUnreadable，实际 got=%q err=%v", badMode, got, err)
@@ -310,6 +352,9 @@ func TestKeyFileValidationRejectsWeakModeSymlinkTypeAndSize(t *testing.T) {
 		ct := gcm.Seal(nonce, nonce, []byte("symlink-secret"), nil)
 		sealed := "keyfile:" + base64.StdEncoding.EncodeToString(ct)
 
+		if !errors.Is(CheckReadable(sealed), ErrKeyUnusable) || !strings.Contains(KeyFileProblem(), "符号链接") {
+			t.Fatal("主密钥文件是符号链接时应说明原因")
+		}
 		if got, err := Unseal(sealed); !errors.Is(err, ErrUnreadable) || got != "" {
 			t.Fatalf("符号链接必须被拒绝并返回 ErrUnreadable: got=%q err=%v", got, err)
 		}
@@ -352,6 +397,9 @@ func TestKeyFileValidationRejectsWeakModeSymlinkTypeAndSize(t *testing.T) {
 			if err := os.Chmod(keyPath, 0o600); err != nil {
 				t.Fatal(err)
 			}
+			if !errors.Is(CheckReadable("keyfile:AAAA"), ErrKeyUnusable) || !strings.Contains(KeyFileProblem(), "长度") {
+				t.Fatalf("size %d: 应说明主密钥文件长度异常", badSize)
+			}
 			if got, err := Unseal("keyfile:AAAA"); !errors.Is(err, ErrUnreadable) || got != "" {
 				t.Fatalf("size %d: Unseal 应返回 ErrUnreadable: got=%q err=%v", badSize, got, err)
 			}
@@ -371,6 +419,9 @@ func TestKeyFileValidationRejectsWeakModeSymlinkTypeAndSize(t *testing.T) {
 		keyPath := filepath.Join(dir, KeyFileName)
 		if err := os.Mkdir(keyPath, 0o700); err != nil {
 			t.Fatal(err)
+		}
+		if !errors.Is(CheckReadable("keyfile:AAAA"), ErrKeyUnusable) || !strings.Contains(KeyFileProblem(), "普通文件") {
+			t.Fatal("主密钥文件是目录时应说明原因")
 		}
 		if got, err := Unseal("keyfile:AAAA"); !errors.Is(err, ErrUnreadable) || got != "" {
 			t.Fatalf("目录应被拒绝: got=%q err=%v", got, err)
@@ -483,9 +534,18 @@ func TestKeyFileConcurrentMultiProcessSeal(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	created := 0
 	for i, p := range procs {
 		if err := p.cmd.Wait(); err != nil {
 			t.Fatalf("worker %d failed: %v (stderr=%q)", i, err, p.stderr.String())
+		}
+		msg := p.stderr.String()
+		created += strings.Count(msg, "已创建主密钥文件")
+		if strings.Contains(msg, "worker-secret-") || strings.Contains(msg, "keyfile:") {
+			t.Fatal("建钥日志中不得包含密钥或密文")
+		}
+		if strings.Contains(msg, "已创建主密钥文件") && (!strings.Contains(msg, filepath.Join(dir, KeyFileName)) || !strings.Contains(msg, "丢失") || !strings.Contains(msg, "重新填写")) {
+			t.Fatal("建钥日志应说明文件位置和原主密钥丢失的后果")
 		}
 		out := strings.TrimSpace(p.stdout.String())
 		if !strings.HasPrefix(out, "keyfile:") {
@@ -498,6 +558,9 @@ func TestKeyFileConcurrentMultiProcessSeal(t *testing.T) {
 		}
 	}
 
+	if created != 1 {
+		t.Fatalf("只有成功创建主密钥文件的进程应记录一次，实际记录了 %d 次", created)
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)

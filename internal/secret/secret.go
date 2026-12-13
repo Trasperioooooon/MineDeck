@@ -33,9 +33,19 @@ const (
 var knownPrefixes = []string{dpapiPrefix, keyfilePrefix}
 
 var (
-	errKeyUnusable = errors.New("主密钥不可用")
+	// ErrKeyUnusable 主密钥文件暂时无法使用。先修复文件，不必重新填写密钥。
+	ErrKeyUnusable = errors.New("主密钥文件不可用")
 	errUnsupported = errors.New("当前平台暂不支持密钥加密存储")
 )
+
+// 主密钥文件有问题时，兼容原来只认 ErrUnreadable 的调用方，但不提示重填。
+type keyReadError struct{ error }
+
+func (e keyReadError) Unwrap() error        { return e.error }
+func (e keyReadError) Is(target error) bool { return target == ErrUnreadable }
+func (e keyReadError) Hint() string {
+	return "请检查数据目录下的主密钥文件，权限应为 0600，属主应为运行 MineDeck 的用户"
+}
 
 type unreadableError string
 
@@ -44,8 +54,16 @@ func (e unreadableError) Hint() string {
 	return "保存的密钥无法解开，可能换了电脑或系统账户，请重新填写"
 }
 
-// ErrUnreadable 密文解不开：多半是换了电脑、系统账户，或丢失/更换了主密钥文件。调用方按「没设置」处理，并提示用户重填。
-var ErrUnreadable error = unreadableError("保存的密钥读不出来。可能换了电脑或 Windows 用户。请重新填写。")
+// UnreadableReason 密文解不开时，按当前平台提示可能的原因。
+func UnreadableReason() string {
+	if prefix == dpapiPrefix {
+		return "可能换了电脑或 Windows 用户"
+	}
+	return "数据目录下的主密钥文件 secret.key 可能已丢失或被替换"
+}
+
+// ErrUnreadable 保存的密钥读不出来。提示重填前先用 errors.Is 检查 ErrKeyUnusable。
+var ErrUnreadable error = unreadableError("保存的密钥读不出来。" + UnreadableReason() + "。请重新填写。")
 
 // IsSealed 是否已是加密后的写法（识别各平台已知的密文前缀 "dpapi:"、"keyfile:" 等）。
 // 跨平台拷来的密文也必须判为已加密，绝不能被 Unseal 当成旧版明文返回。
@@ -110,7 +128,7 @@ func sealWithDir(plain, dir string) (string, error) {
 }
 
 // Unseal 解开 Seal 的结果。不带任何已知密文前缀的按旧版明文原样返回；
-// 带当前平台前缀但解不开，或带其他平台前缀的，一律返回 ErrUnreadable。
+// 解不开时返回 ErrUnreadable；主密钥文件在却不能用的，还能用 errors.Is 认出 ErrKeyUnusable。
 // 明文缓冲区用完即清零；返回的 string 没法清零，调用方用完尽快丢掉。
 func Unseal(s string) (string, error) {
 	return unsealWithDir(s, KeyDir())
@@ -130,26 +148,41 @@ func unsealWithDir(s, dir string) (string, error) {
 	}
 	b, err := unprotectWithDir(blob, dir)
 	if err != nil {
-		return "", fmt.Errorf("%w（%v）", ErrUnreadable, err)
+		return "", unsealError(err)
 	}
 	defer clear(b)
 	return string(b), nil
+}
+
+func unsealError(err error) error {
+	if errors.Is(err, ErrKeyUnusable) {
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrUnreadable
+		}
+		return keyReadError{err}
+	}
+	return fmt.Errorf("%w（%v）", ErrUnreadable, err)
 }
 
 // Readable 只判断密文能不能解开（不带已知密文前缀的旧明文算能）：解出来的明文缓冲区立即清零，不转成字符串。
 // 结果按密文及主密钥目录缓存，查状态不必每次都解密；主密钥文件暂时不可用（如权限异常）时不缓存 false，
 // 以便修复权限后自动恢复。
 func Readable(s string) bool {
-	return readableWithDir(s, KeyDir())
+	return CheckReadable(s) == nil
 }
 
-func readableWithDir(s, dir string) bool {
+// CheckReadable 同 Readable，但能区分主密钥文件暂时不可用和密文本身解不开。
+func CheckReadable(s string) error {
+	return checkReadableWithDir(s, KeyDir())
+}
+
+func checkReadableWithDir(s, dir string) error {
 	if !IsSealed(s) {
-		return true
+		return nil
 	}
 	encoded, ok := stripActivePrefix(s)
 	if !ok {
-		return false
+		return ErrUnreadable
 	}
 	readableMu.Lock()
 	if dir != readableDir {
@@ -158,26 +191,25 @@ func readableWithDir(s, dir string) bool {
 	}
 	ok, hit := readable[s]
 	readableMu.Unlock()
-	if hit {
-		return ok
-	}
-	cacheable := true
-	if blob, err := base64.StdEncoding.DecodeString(encoded); err == nil {
-		if b, err := unprotectWithDir(blob, dir); err == nil {
-			clear(b)
-			ok = true
-		} else if errors.Is(err, errKeyUnusable) {
-			cacheable = false
+	if !hit {
+		if blob, err := base64.StdEncoding.DecodeString(encoded); err == nil {
+			if b, err := unprotectWithDir(blob, dir); err == nil {
+				clear(b)
+				ok = true
+			} else if errors.Is(err, ErrKeyUnusable) {
+				return unsealError(err) // 主密钥文件缺失或不可用时不缓存
+			}
 		}
-	}
-	if cacheable {
 		readableMu.Lock()
 		if readableDir == dir {
 			readable[s] = ok
 		}
 		readableMu.Unlock()
 	}
-	return ok
+	if !ok {
+		return ErrUnreadable
+	}
+	return nil
 }
 
 var (
@@ -254,7 +286,7 @@ func (s *Store) State(name string) (set, unreadable bool) {
 		return false, true
 	case m[name] == "":
 		return false, false
-	case !readableWithDir(m[name], s.resolveKeyDir()):
+	case checkReadableWithDir(m[name], s.resolveKeyDir()) != nil:
 		return false, true
 	}
 	return true, false

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -89,7 +90,11 @@ func TestFileReadToolVisibilityAndMCPExclusion(t *testing.T) {
 
 	// 2. tools() 仅在 SrcAssistant + Local 时注入 file_read
 	localTools, localNames := tools(f.reg, ops.Caller{Source: ops.SrcAssistant, Local: true})
-	if localNames[fileReadToolName] != fileReadOp {
+	if runtime.GOOS == "linux" {
+		if _, ok := localNames[fileReadToolName]; ok {
+			t.Fatal("Linux 本机助手不应提供 file_read")
+		}
+	} else if localNames[fileReadToolName] != fileReadOp {
 		t.Fatalf("本机助手应提供 %s 工具，实际 names=%v", fileReadToolName, localNames)
 	}
 	found := false
@@ -98,8 +103,14 @@ func TestFileReadToolVisibilityAndMCPExclusion(t *testing.T) {
 			found = true
 		}
 	}
-	if !found {
+	if runtime.GOOS == "linux" {
+		if found || !strings.Contains(sessionPrompt("", true), "当前运行于 Linux 服务端模式") {
+			t.Fatal("Linux 应关闭 file_read 并在本机会话中说明")
+		}
+	} else if !found {
 		t.Fatalf("本机助手工具定义缺少 %s", fileReadToolName)
+	} else if strings.Contains(sessionPrompt("", true), "Linux 服务端模式") {
+		t.Fatal("非 Linux 的本机会话不应提示已关闭 file_read")
 	}
 
 	// 3. 局域网助手会话不提供 file_read，且系统提示带局域网限制说明
@@ -120,6 +131,70 @@ func TestFileReadToolVisibilityAndMCPExclusion(t *testing.T) {
 	_, mcpNames := tools(f.reg, ops.Caller{Source: ops.SrcMCP, Local: true})
 	if _, ok := mcpNames[fileReadToolName]; ok {
 		t.Fatalf("MCP 调用方不应拿到 %s", fileReadToolName)
+	}
+}
+
+// 模型即使自行发出了调用，也应在分派工具时被拒绝，不生成读取确认卡片。
+func checkLinuxFileReadDisabled(t *testing.T, v *View, want int) {
+	t.Helper()
+	n := 0
+	for _, it := range v.Items {
+		for _, ti := range it.Tools {
+			if ti.Name == fileReadToolName {
+				n++
+				if ti.Status != "error" || ti.Proposal != nil || ti.Error != "Linux 服务端模式已禁用读取主机其它文件的 file_read 工具。" {
+					t.Fatalf("Linux 应拒绝读取文件，实际状态为 %q，错误为 %q", ti.Status, ti.Error)
+				}
+			}
+		}
+	}
+	if v.Waiting || n != want {
+		t.Fatalf("应直接拒绝 %d 次 file_read 调用，实际为 %d 次，等待确认=%v", want, n, v.Waiting)
+	}
+}
+
+func TestLinuxFileReadDisabled(t *testing.T) {
+	old := testForceLinuxDisableFileRead
+	testForceLinuxDisableFileRead = true
+	t.Cleanup(func() { testForceLinuxDisableFileRead = old })
+
+	f, baseDir, _, _ := newFileReadFixture(t)
+	tl, names := tools(f.reg, ops.Caller{Source: ops.SrcAssistant, Local: true})
+	if _, ok := names[fileReadToolName]; ok {
+		t.Fatalf("Linux 下不应注册 %s 工具", fileReadToolName)
+	}
+	for _, x := range tl {
+		if x.Name == fileReadToolName {
+			t.Fatalf("Linux 下工具列表不应包含 %s", fileReadToolName)
+		}
+	}
+	if !strings.Contains(sessionPrompt("生存服", true), "当前运行于 Linux 服务端模式：已关闭直接读取主机其它文件的 file_read 工具，如需查看主机上的其它日志或配置，请让用户作为附件发给你。") {
+		t.Fatal("Linux 下本机系统提示应说明关闭了 file_read")
+	}
+
+	insideLog := filepath.Join(baseDir, "app.log")
+	if err := os.WriteFile(insideLog, []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args := js(map[string]string{"path": insideLog, "reason": "尝试读文件"})
+	w := &Wait{Results: map[string]ai.ToolResult{}}
+	ti := &ToolItem{}
+	f.as.runFileRead(&Session{}, w, ti, ai.ToolCall{ID: "c_linux_fr", Name: fileReadToolName, Args: json.RawMessage(args)})
+	if res := w.Results["c_linux_fr"]; !res.IsError || res.Content != "Linux 服务端模式下已关闭读取主机其它文件的 file_read 工具" || ti.Status != "error" || ti.Error != res.Content {
+		t.Fatal("Linux 下直接调用 runFileRead 也应返回关闭提示")
+	}
+
+	sid := f.open(local)
+	f.ai.queue(
+		toolReply("", call{id: "c_linux_fr", name: fileReadToolName, args: args}),
+		textReply("无法读取。"),
+	)
+	if err := f.as.Send(local, sid, "看下文件", false); err != nil {
+		t.Fatal(err)
+	}
+	checkLinuxFileReadDisabled(t, f.wait(sid, nil), 1)
+	if _, err := f.as.DecideFileRead(local, sid, "rd_any", "once"); ops.CodeOf(err) != 403 || err.Error() != "Linux 服务端模式下已关闭读取主机其它文件" {
+		t.Fatalf("Linux 下 DecideFileRead 应返回 403 和关闭提示，实际：%v", err)
 	}
 }
 
@@ -202,6 +277,13 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 		filepath.Join(homeDir, "AppData", "Roaming", "FileZilla", "sitemanager.xml"),
 		filepath.Join(homeDir, "AppData", "Roaming", "FileZilla", "recentservers.xml"),
 		filepath.Join(homeDir, "Tools", "WinSCP", "WinSCP.ini"),
+		// Velocity 的转发密钥（服务器默认在程序目录里，不在名单上就会不问直接读），大小写、末尾的点、副本和改配置时留的备份
+		filepath.Join(baseDir, "servers", "vel", "forwarding.secret"),
+		filepath.Join(baseDir, "servers", "vel", "FORWARDING.SECRET"),
+		filepath.Join(baseDir, "servers", "vel", "forwarding.secret."),
+		filepath.Join(baseDir, "servers", "vel", "forwarding.secret.bak"),
+		filepath.Join(baseDir, "servers", "vel", ".minedeck", "config-backups", "forwarding.secret~20261209-150405.000"),
+		filepath.Join(homeDir, "proxy", "my-network.secret"),
 	}
 	for _, sc := range secretCases {
 		if !f.as.isSecretPath(sc) {
@@ -216,6 +298,8 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 		filepath.Join(baseDir, "servers", "s1", "config", "paper-global.yml"),
 		filepath.Join(baseDir, "logs", "config.json.log"),
 		filepath.Join(homeDir, "Desktop", "crash-2026.txt"),
+		// 代理端的主配置照常读（老写法里的 forwarding-secret 那一行靠脱敏遮住，见 TestFileReadForwardingSecret）
+		filepath.Join(baseDir, "servers", "vel", "velocity.toml"),
 	}
 	for _, nc := range normalCases {
 		if f.as.isSecretPath(nc) {
@@ -275,6 +359,18 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 	}
 	v := f.wait(sid, func(v *View) bool { return len(v.Items) >= 3 && !v.Waiting })
 
+	reqs := f.ai.requests()
+	if len(reqs) < 2 || strings.Contains(string(reqs[1]), "topsecret") || strings.Contains(string(reqs[1]), "IdentityFile") || strings.Contains(string(reqs[1]), "TUNNEL_CRED") || strings.Contains(string(reqs[1]), "0123456789abcdef") {
+		t.Fatal("敏感文件内容绝不能出现在发给 AI 的请求中")
+	}
+	if runtime.GOOS == "linux" {
+		checkLinuxFileReadDisabled(t, v, 5)
+		if bytes.Contains(reqs[1], []byte("Connecting ")) {
+			t.Fatal("Linux 下不应把普通日志内容发给 AI")
+		}
+		return
+	}
+
 	var t1, t2, t3, t4, t5 *ToolItem
 	for _, it := range v.Items {
 		for _, ti := range it.Tools {
@@ -316,9 +412,78 @@ func TestFileReadInsideBaseAndSecretBlocking(t *testing.T) {
 	if !strings.Contains(sent1, dataBegin) || !strings.Contains(sent1, phIP) || strings.Contains(sent1, aiSecret) || strings.Contains(sent1, lanIP) {
 		t.Fatalf("返回给 AI 的文件内容未正确脱敏或未套数据边界：%s", sent1)
 	}
-	reqs := f.ai.requests()
-	if len(reqs) < 2 || strings.Contains(string(reqs[1]), "topsecret") || strings.Contains(string(reqs[1]), "IdentityFile") || strings.Contains(string(reqs[1]), "TUNNEL_CRED") || strings.Contains(string(reqs[1]), "0123456789abcdef") {
-		t.Fatalf("敏感文件内容绝不能出现在发给 AI 的请求中：%s", string(reqs[len(reqs)-1]))
+}
+
+// Velocity 代理端的转发密钥：服务器默认放在程序目录的 servers/ 下面，程序目录里的普通文本文件不问就读。
+// forwarding.secret 整份就是一串随机字符，脱敏认不出来，只能靠名单拦；它的副本、改配置时留的备份、
+// 指到它的链接也一样。velocity.toml 照常能读，老写法里直接写着的 forwarding-secret 那一行由脱敏遮住。
+func TestFileReadForwardingSecret(t *testing.T) {
+	f, baseDir, _, _ := newFileReadFixture(t)
+	vel := filepath.Join(baseDir, "servers", "vel")
+	files := map[string]string{
+		filepath.Join(vel, "forwarding.secret"):                                                    "Xk9pQ2rT7wLm\n",
+		filepath.Join(vel, ".minedeck", "config-backups", "forwarding.secret~20261209-150405.000"): "OldSecret123\n",
+		filepath.Join(vel, "velocity.toml"):                                                        "bind = \"0.0.0.0:25577\"\nforwarding-secret = \"InlineSecret99\"\nmotd = \"lobby\"\n",
+	}
+	for p, body := range files {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := []call{
+		{id: "c1", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "servers", "vel", "forwarding.secret"), "reason": "核对转发密钥"})},
+		{id: "c2", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "servers", "vel", ".minedeck", "config-backups", "forwarding.secret~20261209-150405.000"), "reason": "看旧的密钥"})},
+		{id: "c3", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "servers", "vel", "velocity.toml"), "reason": "看代理端配置"})},
+	}
+	// 换个名字的链接指到密钥：按打开以后的真实位置再查一次名单（建不了符号链接的环境跳过这一项）
+	linked := os.Symlink(filepath.Join(vel, "forwarding.secret"), filepath.Join(vel, "notes.txt")) == nil
+	if linked {
+		calls = append(calls, call{id: "c4", name: "file_read", args: js(map[string]string{"path": filepath.Join("<程序目录>", "servers", "vel", "notes.txt"), "reason": "看说明"})})
+	}
+	sid := f.open(local)
+	f.ai.queue(toolReply("我看一下代理端的文件。", calls...), textReply("看完了。"))
+	if err := f.as.Send(local, sid, "帮我看看代理端", false); err != nil {
+		t.Fatal(err)
+	}
+	v := f.wait(sid, func(v *View) bool { return len(v.Items) >= 3 && !v.Waiting })
+	for _, req := range f.ai.requests() {
+		for _, leak := range []string{"Xk9pQ2rT7wLm", "OldSecret123", "InlineSecret99"} {
+			if strings.Contains(string(req), leak) {
+				t.Fatalf("转发密钥 %s 不能出现在发给 AI 的请求里：%s", leak, req)
+			}
+		}
+	}
+	if runtime.GOOS == "linux" {
+		checkLinuxFileReadDisabled(t, v, len(calls))
+		for _, req := range f.ai.requests() {
+			if strings.Contains(string(req), "25577") {
+				t.Fatalf("Linux 下不应把 velocity.toml 内容发给 AI：%s", req)
+			}
+		}
+		return
+	}
+	got := map[string]*ToolItem{}
+	itemOf := map[string]string{}
+	for _, it := range v.Items {
+		for _, ti := range it.Tools {
+			got[ti.ID], itemOf[ti.ID] = ti, it.ID
+		}
+	}
+	for _, id := range []string{"c1", "c2", "c4"} {
+		if id == "c4" && !linked {
+			continue
+		}
+		if ti := got[id]; ti == nil || ti.Status != "secret" {
+			t.Errorf("%s 应拦为 secret：%+v", id, ti)
+		}
+	}
+	if ti := got["c3"]; ti == nil || ti.Status != "done" {
+		t.Errorf("velocity.toml 应直接读出：%+v", ti)
+	} else if sent, err := f.as.Sent(local, sid, itemOf["c3"], "c3"); err != nil || !strings.Contains(sent, `forwarding-secret = "***"`) || !strings.Contains(sent, "25577") {
+		t.Errorf("velocity.toml 里的 forwarding-secret 那一行应遮住、别的行照常：%v %s", err, sent)
 	}
 }
 
@@ -341,6 +506,18 @@ func TestFileReadAskOnceAlwaysRejectCanceledAndNever(t *testing.T) {
 	)
 	if err := f.as.Send(local, sid, "我本机连不上服务器", false); err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "linux" {
+		checkLinuxFileReadDisabled(t, f.wait(sid, nil), 1)
+		for _, decision := range []string{"once", "always", "reject"} {
+			if _, err := f.as.DecideFileRead(local, sid, "rd_any", decision); ops.CodeOf(err) != 403 {
+				t.Fatalf("Linux 下 %s 应被拒绝：%v", decision, err)
+			}
+		}
+		if recs, err := f.reg.Log.Query(ops.Query{Op: fileReadOp}); err != nil || len(recs) != 0 {
+			t.Fatalf("Linux 下不应有读取记录：%d 条，%v", len(recs), err)
+		}
+		return
 	}
 	v := waitCards(f, sid)
 	ti := tool(v, "file_read")
@@ -546,9 +723,14 @@ func TestFileReadApproveAfterRestart(t *testing.T) {
 	if err := f.as.Send(local, sid, "看看客户端日志", false); err != nil {
 		t.Fatal(err)
 	}
-	ti := tool(waitCards(f, sid), "file_read")
-	if ti == nil || ti.Status != "pending" || ti.Proposal == nil {
-		t.Fatalf("应先挂读取卡片：%+v", ti)
+	var ti *ToolItem
+	if runtime.GOOS == "linux" {
+		checkLinuxFileReadDisabled(t, f.wait(sid, nil), 1)
+	} else {
+		ti = tool(waitCards(f, sid), "file_read")
+		if ti == nil || ti.Status != "pending" || ti.Proposal == nil {
+			t.Fatalf("应先挂读取卡片：%+v", ti)
+		}
 	}
 
 	// 照 TestSaveAndLoad 的做法换一个注册表、从同一个文件夹重新读回会话
@@ -556,6 +738,13 @@ func TestFileReadApproveAfterRestart(t *testing.T) {
 	f.reg = ops.NewRegistry(ops.NewLog(filepath.Join(f.dir, "logs-after-restart")))
 	f.register()
 	f.as = New(Options{Ops: f.reg, AI: f.svc, Dir: old.dir, Redact: old.redact, Now: old.now, Protected: old.protected})
+	if runtime.GOOS == "linux" {
+		if _, err := f.as.DecideFileRead(local, sid, "rd_any", "once"); ops.CodeOf(err) != 403 {
+			t.Fatalf("Linux 下重启后也不能批准读取：%v", err)
+		}
+		checkLinuxFileReadDisabled(t, f.wait(sid, nil), 1)
+		return
+	}
 	if _, err := f.as.DecideFileRead(local, sid, ti.Proposal.ID, "once"); err != nil {
 		t.Fatal(err)
 	}
@@ -663,6 +852,10 @@ func TestFileReadSymlinkEscapeBlocked(t *testing.T) {
 	)
 	if err := f.as.Send(local, sid, "读这两个链接", false); err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "linux" {
+		checkLinuxFileReadDisabled(t, f.wait(sid, nil), 2)
+		return
 	}
 	v := waitCards(f, sid)
 

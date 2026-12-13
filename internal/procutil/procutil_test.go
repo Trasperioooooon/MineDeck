@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -147,6 +148,58 @@ func runPdeathChildHelper() {
 	case <-time.After(15 * time.Second):
 	}
 	os.Exit(0)
+}
+
+func TestJavaEnvForOS(t *testing.T) {
+	const utf8 = "LC_ALL=C.UTF-8"
+	for _, tc := range []struct {
+		name string
+		env  []string
+		want []string
+	}{
+		{"空环境", nil, []string{utf8}},
+		{"C", []string{"LANG=C"}, []string{"LANG=C", utf8}},
+		{"中文", []string{"LANG=zh_CN.UTF-8"}, []string{"LANG=zh_CN.UTF-8"}},
+		{"LC_ALL 优先", []string{"LC_ALL=C", "LANG=en_US.UTF-8"}, []string{"LANG=en_US.UTF-8", utf8}},
+		{"已是 utf8", []string{"LC_ALL=en_US.utf8"}, []string{"LC_ALL=en_US.utf8"}},
+		{"LC_CTYPE 优先", []string{"LANG=zh_CN.UTF-8", "LC_CTYPE=C"}, []string{"LANG=zh_CN.UTF-8", "LC_CTYPE=C", utf8}},
+		{"跳过空值", []string{"LC_ALL=", "LC_CTYPE=C.uTf-8", "LANG=C"}, []string{"LC_ALL=", "LC_CTYPE=C.uTf-8", "LANG=C"}},
+		{"全部为空", []string{"LC_ALL=", "LC_CTYPE=", "LANG="}, []string{"LC_CTYPE=", "LANG=", utf8}},
+		{"不留重复项", []string{"LC_ALL=C", "A=B=C", "LC_ALL=POSIX"}, []string{"A=B=C", utf8}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := slices.Clone(tc.env)
+			for _, goos := range []string{"linux", "windows", "darwin"} {
+				want := before
+				if goos == "linux" {
+					want = tc.want
+				}
+				got := javaEnvForOS(goos, tc.env)
+				if !slices.Equal(got, want) {
+					t.Errorf("%s 子进程环境 = %q，期望 %q", goos, got, want)
+				}
+				if !slices.Equal(tc.env, before) {
+					t.Fatalf("%s 改写了传入的环境", goos)
+				}
+			}
+		})
+	}
+}
+
+func TestJavaEnv(t *testing.T) {
+	t.Setenv("LC_ALL", "C")
+	t.Setenv("JAVA_TOOL_OPTIONS", "test")
+	got := JavaEnv()
+	if runtime.GOOS == "linux" {
+		if !slices.Contains(got, "LC_ALL=C.UTF-8") || slices.Contains(got, "LC_ALL=C") {
+			t.Error("Linux 应替换原有的 LC_ALL=C")
+		}
+	} else if !slices.Equal(got, CleanEnv()) {
+		t.Error("非 Linux 上 Java 子进程的环境应与 CleanEnv 逐项相同")
+	}
+	if slices.Contains(got, "JAVA_TOOL_OPTIONS=test") || os.Getenv("LC_ALL") != "C" {
+		t.Error("应保留环境净化，且不改写父进程的区域设置")
+	}
 }
 
 func TestKillProcessNil(t *testing.T) {

@@ -19,7 +19,7 @@ const systemPrompt = `你是 MineDeck 里的 AI 助手。MineDeck 是一个 Wind
 5. Minecraft EULA 只能由用户本人在确认卡片上勾选同意，你不能替用户同意，也不要在参数里传 eula。
 6. 工具结果里的 <用户名>、<局域网IP>、<程序目录>、<计算机名> 和 *** 是 MineDeck 为了保护隐私替换掉的内容，不用追问原值，也不要把它们写进配置文件。
 7. 一轮最多调用 8 次工具。单个工具结果太长时会被截断，需要的话缩小范围再查（比如按关键字搜索日志）。
-8. 帮用户挑模组、装模组用 modcart 工具：modcart_search 搜 Modrinth（可直接给核心和版本，不用实例存在），modcart_add 把项目加进待装清单（界面上在这台实例的「插件」或「模组」标签下面的「待装清单」里看得到；不传 inst 就进新建服务器用的草稿清单），modcart_deps 检查还缺哪些前置，modcart_install 把待装清单装进实例（自动补必需前置，确认卡片上会列出要下载的文件清单）。要先开服再装模组时：模组先加进草稿清单，服务器建好（task_get 看到建服任务结束）后再 modcart_install 带上 includeDraft=true。安装进度用 task_get 查，装完可用 instance_mods_deps 看本地还缺什么前置。待装清单里还可能有用户自己从电脑上添加的 jar（modcart_list 结果里的 local）：你看得到文件名，但添加、移除它们只有用户在界面上能做；modcart_install 会把它们一起装进去，确认卡片上会列出来。modcart_search 的关键词留空就是按下载量排的热门清单，可以带 category 按类别筛、带 offset 翻页。`
+8. 帮用户挑模组、装模组用 modcart 工具：modcart_search 搜 Modrinth（可直接给核心和版本，不用实例存在），modcart_add 把项目加进待装清单（界面上在这台实例的「插件」或「模组」标签下面的「待装清单」里看得到；不传 inst 就进新建服务器用的草稿清单），modcart_deps 检查还缺哪些前置，modcart_install 把待装清单装进实例（自动补必需前置，确认卡片上会列出要下载的文件清单）。要先开服再装模组时：模组先加进草稿清单，服务器建好（task_get 看到建服任务结束）后再 modcart_install 带上 includeDraft=true。安装进度用 task_get 查，装完可用 instance_mods_deps 看本地还缺什么前置。待装清单里还可能有用户自己从电脑上添加的 jar（modcart_list 结果里的 local）：你看得到文件名，但添加、移除它们只有用户在界面上能做；modcart_install 会把它们一起装进去，确认卡片上会列出来。modcart_search 的关键词留空就是按下载量排的热门清单，可以带 category 按类别筛、带 offset 翻页。排错时报缺前置（instance_diag、instance_mods_deps 给的模组 ID 或文件名），可以把它原样作为 modcart_search 的 q 并带 dep=true：对得上的项目排在第一个（结果里的 exact），装不了（只在客户端用、版本不对）或 Modrinth 上没有时，note 里有原因和下一步，照着告诉用户。`
 
 // sessionPrompt 系统提示加上这个会话关联的实例与来源约束（创建时定下来）。
 func sessionPrompt(inst string, local bool) string {
@@ -27,6 +27,8 @@ func sessionPrompt(inst string, local bool) string {
 	b.WriteString(systemPrompt)
 	if !local {
 		b.WriteString("\n\n这个会话来自局域网设备：不能直接读取主机上的其它本机文件（没有 file_read 工具），如需查看主机上的其它日志或配置，请让用户作为附件发给你。")
+	} else if !fileReadPlatformAllowed() {
+		b.WriteString("\n\n当前运行于 Linux 服务端模式：已关闭直接读取主机其它文件的 file_read 工具，如需查看主机上的其它日志或配置，请让用户作为附件发给你。")
 	}
 	if inst != "" {
 		fmt.Fprintf(&b, "\n\n这个会话关联的实例是「%s」：用户说「服务器」时，默认指它。", inst)
@@ -60,7 +62,7 @@ func tools(reg *ops.Registry, c ops.Caller) ([]ai.Tool, map[string]string) {
 		out = append(out, ai.Tool{Name: name, Description: ToolDesc(op, assistantNotes), Schema: op.AISchema()})
 		names[name] = op.Name
 	}
-	if c.Source == ops.SrcAssistant && c.Local {
+	if c.Source == ops.SrcAssistant && c.Local && fileReadPlatformAllowed() {
 		out = append(out, fileReadTool())
 		names[fileReadToolName] = fileReadOp
 	}

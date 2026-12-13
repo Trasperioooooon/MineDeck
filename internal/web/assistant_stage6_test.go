@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -102,6 +103,26 @@ func TestAssistantStage6RenameAndMultipartAttachments(t *testing.T) {
 	}
 }
 
+func checkLinuxFileReadDenied(t *testing.T, v assistant.View, ids ...string) {
+	t.Helper()
+	if v.Waiting {
+		t.Fatal("Linux 下不应等待确认读取文件")
+	}
+	for _, id := range ids {
+		var found bool
+		for _, it := range v.Items {
+			for _, ti := range it.Tools {
+				if ti.ID == id {
+					found = ti.Status == "error" && ti.Proposal == nil && strings.Contains(ti.Error, "Linux 服务端模式已禁用")
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("Linux 下应直接拒绝 file_read 调用 %s", id)
+		}
+	}
+}
+
 func TestAssistantStage6FileReadEndpointAndLANExclusion(t *testing.T) {
 	e := newFullEnv(t)
 	llm := e.useFakeLLM(t)
@@ -124,37 +145,48 @@ func TestAssistantStage6FileReadEndpointAndLANExclusion(t *testing.T) {
 	)
 	e.call(t, "POST", "/api/assistant/sessions/"+sid+"/messages", `{"text":"我连不上自己的服务器"}`, 200)
 	v := e.settle(t, sid)
-	if !v.Waiting {
-		t.Fatalf("ask 档下读取外部文件应挂起等待确认：%+v", v)
-	}
-	var readID string
-	for _, it := range v.Items {
-		for _, ti := range it.Tools {
-			if ti.Proposal != nil && ti.Proposal.Kind == "read" {
-				readID = ti.Proposal.ID
+	if runtime.GOOS == "linux" {
+		checkLinuxFileReadDenied(t, v, "c_rd1")
+		reqs := llm.requests()
+		if len(reqs) == 0 || strings.Contains(reqs[0], `"file_read"`) || !strings.Contains(reqs[0], "当前运行于 Linux 服务端模式") {
+			t.Fatal("Linux 本机会话应说明 file_read 已关闭，且工具清单中不能有它")
+		}
+		path := "/api/assistant/sessions/" + sid + "/fileread"
+		e.call(t, "POST", path, `{"id":"rd_missing","decision":"once"}`, 403, fromLAN)
+		e.call(t, "POST", path, `{"id":"rd_missing","decision":"always"}`, 403)
+	} else {
+		if !v.Waiting {
+			t.Fatalf("ask 档下读取外部文件应挂起等待确认：%+v", v)
+		}
+		var readID string
+		for _, it := range v.Items {
+			for _, ti := range it.Tools {
+				if ti.Proposal != nil && ti.Proposal.Kind == "read" {
+					readID = ti.Proposal.ID
+				}
 			}
 		}
-	}
-	if readID == "" {
-		t.Fatalf("未找到 file.read 确认卡片：%+v", v.Items)
-	}
+		if readID == "" {
+			t.Fatalf("未找到 file.read 确认卡片：%+v", v.Items)
+		}
 
-	// 局域网请求 POST /fileread 必须 403
-	e.call(t, "POST", "/api/assistant/sessions/"+sid+"/fileread", `{"id":"`+readID+`","decision":"once"}`, 403, fromLAN)
-	// 非法 decision 400
-	e.call(t, "POST", "/api/assistant/sessions/"+sid+"/fileread", `{"id":"`+readID+`","decision":"bogus"}`, 400)
-	// 未知卡片 404
-	e.call(t, "POST", "/api/assistant/sessions/"+sid+"/fileread", `{"id":"rd_missing","decision":"once"}`, 404)
+		// 局域网请求 POST /fileread 必须 403
+		e.call(t, "POST", "/api/assistant/sessions/"+sid+"/fileread", `{"id":"`+readID+`","decision":"once"}`, 403, fromLAN)
+		// 非法 decision 400
+		e.call(t, "POST", "/api/assistant/sessions/"+sid+"/fileread", `{"id":"`+readID+`","decision":"bogus"}`, 400)
+		// 未知卡片 404
+		e.call(t, "POST", "/api/assistant/sessions/"+sid+"/fileread", `{"id":"rd_missing","decision":"once"}`, 404)
 
-	// 本机批准 always，并校验 /api/ai/settings 同步更新为 always
-	e.call(t, "POST", "/api/assistant/sessions/"+sid+"/fileread", `{"id":"`+readID+`","decision":"always"}`, 200)
-	vAfter := e.settle(t, sid)
-	if vAfter.Waiting || lastText(vAfter) != "日志显示客户端连的是 25575。" {
-		t.Fatalf("批准后未正常继续回复：%+v", vAfter)
-	}
-	settingsBody := e.call(t, "GET", "/api/ai/settings", "", 200).Body.String()
-	if !strings.Contains(settingsBody, `"readFiles":"always"`) {
-		t.Fatalf("批准 always 后 GET /api/ai/settings 应返回 readFiles=always：%s", settingsBody)
+		// 本机批准 always，并校验 /api/ai/settings 同步更新为 always
+		e.call(t, "POST", "/api/assistant/sessions/"+sid+"/fileread", `{"id":"`+readID+`","decision":"always"}`, 200)
+		vAfter := e.settle(t, sid)
+		if vAfter.Waiting || lastText(vAfter) != "日志显示客户端连的是 25575。" {
+			t.Fatalf("批准后未正常继续回复：%+v", vAfter)
+		}
+		settingsBody := e.call(t, "GET", "/api/ai/settings", "", 200).Body.String()
+		if !strings.Contains(settingsBody, `"readFiles":"always"`) {
+			t.Fatalf("批准 always 后 GET /api/ai/settings 应返回 readFiles=always：%s", settingsBody)
+		}
 	}
 
 	// 确认局域网会话请求给 AI 的工具列表里不包含 file_read
@@ -198,7 +230,9 @@ func TestAssistantFileReadProtectsOwnFilesInRealAssembly(t *testing.T) {
 			got[ti.ID] = ti.Status
 		}
 	}
-	if got["c_cfg"] != "secret" || got["c_tun"] != "secret" {
+	if runtime.GOOS == "linux" {
+		checkLinuxFileReadDenied(t, v, "c_cfg", "c_tun")
+	} else if got["c_cfg"] != "secret" || got["c_tun"] != "secret" {
 		t.Fatalf("程序目录根下的 config.json、tunnels.json 应拦为 secret：%v", got)
 	}
 	for _, r := range llm.requests() {
