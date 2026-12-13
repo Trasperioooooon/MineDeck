@@ -98,6 +98,9 @@ func startSwap(dir, exe, newExe string, pid int) error {
 // ExitCode Windows 版通过 update.bat 换血重启，主进程正常退出码为 0。
 func ExitCode() int { return 0 }
 
+// SystemdEnvWarning 非 Linux systemd 环境无需告警。
+func SystemdEnvWarning() string { return "" }
+
 func resetPlatformState() {}
 
 func linuxUpdateDir() string { return "" }

@@ -180,7 +180,7 @@ func allocateAdoptCopyDir(name, root, srcDir string) (string, error) {
 	}
 	baseRoot = filepath.Clean(baseRoot)
 	if err := os.MkdirAll(baseRoot, 0o755); err != nil {
-		return "", fmt.Errorf("存放文件夹不可用：%w", err)
+		return "", withReadOnlyFSSandboxDetail(fmt.Errorf("存放文件夹不可用：%w", err))
 	}
 	slug := slugify(name)
 	dest := filepath.Join(baseRoot, slug)
@@ -306,7 +306,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 	t.Logf("原文件夹：%s", req.Dir)
 	t.Logf("复制目标：%s", destDir)
 	if err := MkdirCreating(destDir, req.Name); err != nil {
-		return err
+		return withReadOnlyFSSandboxDetail(err)
 	}
 	totalBytes := sc.DirBytes
 	if totalBytes <= 0 {
@@ -323,7 +323,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 	copyErr := copyDirForAdopt(ctx, req.Dir, destDir, totalBytes, lease, t.ProgressFn("复制服务器文件"))
 	lease.Close()
 	if copyErr != nil {
-		return copyErr
+		return withReadOnlyFSSandboxDetail(copyErr)
 	}
 	t.Logf("服务器文件复制完成（原文件夹未作任何修改）")
 

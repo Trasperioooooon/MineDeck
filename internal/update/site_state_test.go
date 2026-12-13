@@ -409,3 +409,73 @@ func TestTwoStepDownloadAndApplyReady(t *testing.T) {
 		t.Fatalf("文件被篡改后 ApplyReady 必须拒绝")
 	}
 }
+
+func TestResolveSiteAssetForPlatformsAndStrictLinuxMap(t *testing.T) {
+	amdSum := sha256Hex([]byte("linux-amd64"))
+	armSum := sha256Hex([]byte("linux-arm64"))
+	winSum := sha256Hex([]byte("windows-exe"))
+
+	chosen := &siteLatestEntry{
+		Tag:      "v3.4.0",
+		SHA256:   winSum,
+		Size:     1000,
+		Download: "https://dl.minedeck.cn/releases/v3.4.0/MineDeck.exe",
+		GitHub:   "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.4.0/MineDeck.exe",
+		Linux: map[string]*siteAssetEntry{
+			"amd64": {
+				SHA256:   amdSum,
+				Size:     2001,
+				Download: "https://dl.minedeck.cn/releases/v3.4.0/minedeck-linux-amd64.tar.gz",
+				GitHub:   "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.4.0/minedeck-linux-amd64.tar.gz",
+			},
+			"arm64": {
+				SHA256:   armSum,
+				Size:     2002,
+				Download: "https://dl.minedeck.cn/releases/v3.4.0/minedeck-linux-arm64.tar.gz",
+				GitHub:   "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.4.0/minedeck-linux-arm64.tar.gz",
+			},
+		},
+	}
+
+	cases := []struct {
+		goos      string
+		goarch    string
+		wantAsset string
+		wantSum   string
+		wantSize  int64
+		wantDL    string
+	}{
+		{"linux", "amd64", "minedeck-linux-amd64.tar.gz", amdSum, 2001, "https://dl.minedeck.cn/releases/v3.4.0/minedeck-linux-amd64.tar.gz"},
+		{"linux", "arm64", "minedeck-linux-arm64.tar.gz", armSum, 2002, "https://dl.minedeck.cn/releases/v3.4.0/minedeck-linux-arm64.tar.gz"},
+		{"linux", "386", "", "", 0, ""},
+		{"windows", "amd64", "MineDeck.exe", winSum, 1000, "https://dl.minedeck.cn/releases/v3.4.0/MineDeck.exe"},
+		{"darwin", "arm64", "MineDeck.exe", winSum, 1000, "https://dl.minedeck.cn/releases/v3.4.0/MineDeck.exe"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.goos+"/"+tc.goarch, func(t *testing.T) {
+			dlURL, _, sum, sz, asset := resolveSiteAssetFor(chosen, tc.goos, tc.goarch)
+			if asset != tc.wantAsset || sum != tc.wantSum || sz != tc.wantSize || dlURL != tc.wantDL {
+				t.Fatalf("resolveSiteAssetFor(%q, %q) = (%q, %q, %d, %q), 期望 (%q, %q, %d, %q)",
+					tc.goos, tc.goarch, dlURL, sum, sz, asset, tc.wantDL, tc.wantSum, tc.wantSize, tc.wantAsset)
+			}
+		})
+	}
+
+	// 仅保留唯一 linux[arch] 字段，旧版冗余写法（linux_amd64/linux_arm64/platforms/assets）不应再被解析。
+	legacyJSON := `{
+		"tag": "v3.4.0",
+		"sha256": "` + winSum + `",
+		"download": "https://dl.minedeck.cn/releases/v3.4.0/MineDeck.exe",
+		"linux_amd64": {"sha256": "` + amdSum + `", "size": 2001},
+		"linux_arm64": {"sha256": "` + armSum + `", "size": 2002},
+		"platforms": {"linux-amd64": {"sha256": "` + amdSum + `"}},
+		"assets": {"minedeck-linux-amd64.tar.gz": {"sha256": "` + amdSum + `"}}
+	}`
+	var parsed siteLatestEntry
+	if err := json.Unmarshal([]byte(legacyJSON), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, sum, _, _ := resolveSiteAssetFor(&parsed, "linux", "amd64"); sum != "" {
+		t.Fatalf("冗余字段不应再被读取，实际得到 sum=%q", sum)
+	}
+}

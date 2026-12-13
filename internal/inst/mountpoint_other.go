@@ -2,4 +2,5 @@
 
 package inst
 
-func isMountPoint(string) bool { return false }
+func isMountPoint(string) bool        { return false }
+func hasNestedMountPoint(string) bool { return false }

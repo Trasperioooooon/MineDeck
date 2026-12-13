@@ -541,9 +541,13 @@ func compare(a, b string) int {
 var errNoSelfUpdate = errors.New("Mac 版还不能在程序里自动更新，请到发布页下载新版本")
 
 func platformAssetName() string {
-	switch runtime.GOOS {
+	return platformAssetNameFor(runtime.GOOS, runtime.GOARCH)
+}
+
+func platformAssetNameFor(goos, goarch string) string {
+	switch goos {
 	case "linux":
-		switch runtime.GOARCH {
+		switch goarch {
 		case "amd64":
 			return "minedeck-linux-amd64.tar.gz"
 		case "arm64":
@@ -557,12 +561,16 @@ func platformAssetName() string {
 }
 
 func ensureSelfUpdateSupported() error {
-	switch runtime.GOOS {
+	return ensureSelfUpdateSupportedFor(runtime.GOOS, runtime.GOARCH)
+}
+
+func ensureSelfUpdateSupportedFor(goos, goarch string) error {
+	switch goos {
 	case "windows":
 		return nil
 	case "linux":
-		if platformAssetName() == "" {
-			return fmt.Errorf("当前 Linux 架构（%s）暂不支持程序内自动更新，请到发布页手动下载", runtime.GOARCH)
+		if platformAssetNameFor(goos, goarch) == "" {
+			return fmt.Errorf("当前 Linux 架构（%s）暂不支持程序内自动更新，请到发布页手动下载", goarch)
 		}
 		return nil
 	default:

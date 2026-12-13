@@ -38,6 +38,7 @@ jobs:
       - name: Build
         run: go build -trimpath -ldflags="-s -w -H windowsgui" -o MineDeck.exe ./cmd/minedeck
       - name: Build Linux packages
+        if: vars.RELEASE_LINUX == 'true'
         shell: pwsh
         run: |
           go build -o pack-linux-release.exe ./tools/pack-linux-release
@@ -67,10 +68,54 @@ jobs:
           $m = Get-Content internal/companion/jar/manifest.json -Raw | ConvertFrom-Json
           foreach ($j in $m.jars) { Copy-Item "internal/companion/jar/$($j.file)" $j.installName }
       - name: Checksums
+        id: checksums
+        shell: pwsh
+        env:
+          RELEASE_LINUX: ${{ vars.RELEASE_LINUX }}
+        run: |
+          $files = @("MineDeck.exe")
+          if ($env:RELEASE_LINUX -eq 'true') {
+            $files += @("minedeck-linux-amd64.tar.gz", "minedeck-linux-arm64.tar.gz")
+          }
+          $files += @(Get-ChildItem minedeck-companion-*.jar | ForEach-Object Name)
+          $files | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower()) *$_" } | Out-File -Encoding ascii SHA256SUMS
+          $releaseFiles = $files + @("SHA256SUMS")
+          Add-Content -Path $env:GITHUB_OUTPUT -Encoding utf8 -Value (@("files<<EOF") + $releaseFiles + @("EOF"))
+      - name: Rehearse Linux packages (workflow_dispatch dry-run)
+        if: github.event_name == 'workflow_dispatch' && vars.RELEASE_LINUX != 'true'
         shell: pwsh
         run: |
-          $files = @("MineDeck.exe", "minedeck-linux-amd64.tar.gz", "minedeck-linux-arm64.tar.gz") + @(Get-ChildItem minedeck-companion-*.jar | ForEach-Object Name)
-          $files | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower()) *$_" } | Out-File -Encoding ascii SHA256SUMS
+          $dir = "_rehearsal_linux"
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          try {
+            $packExe = Join-Path $dir "pack-linux-release.exe"
+            go build -o $packExe ./tools/pack-linux-release
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $env:CGO_ENABLED = "0"
+            $env:GOOS = "linux"
+            $pkgs = @()
+            foreach ($arch in @("amd64", "arm64")) {
+              $env:GOARCH = $arch
+              $bin = Join-Path $dir "minedeck-linux-$arch.bin"
+              $pkg = Join-Path $dir "minedeck-linux-$arch.tar.gz"
+              go build -trimpath -ldflags="-s -w" -o $bin ./cmd/minedeck
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              & $packExe -bin $bin -install deploy/linux/install.sh -service deploy/linux/minedeck.service -out $pkg
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              Remove-Item $bin -Force
+              $pkgs += $pkg
+            }
+            $pkgs | ForEach-Object {
+              $hash = (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower()
+              if ($hash -notmatch '^[0-9a-f]{64}$') { throw "Invalid SHA-256 for $_" }
+              "$hash *$(Split-Path $_ -Leaf)"
+            }
+          } finally {
+            Remove-Item Env:\GOOS -ErrorAction SilentlyContinue
+            Remove-Item Env:\GOARCH -ErrorAction SilentlyContinue
+            Remove-Item Env:\CGO_ENABLED -ErrorAction SilentlyContinue
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          }
       - name: Release notes
         id: notes
         shell: pwsh
@@ -83,12 +128,7 @@ jobs:
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
-          files: |
-            MineDeck.exe
-            minedeck-linux-amd64.tar.gz
-            minedeck-linux-arm64.tar.gz
-            minedeck-companion-*.jar
-            SHA256SUMS
+          files: ${{ steps.checksums.outputs.files }}
           body_path: ${{ steps.notes.outputs.path }}
           # 标签里带「-」（如 v2.9.0-beta.1）的发成预发布：不算 Latest，老版本的检查更新也看不到它
           prerelease: ${{ contains(github.ref_name, '-') }}

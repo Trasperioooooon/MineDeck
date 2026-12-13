@@ -320,6 +320,17 @@ func TestCheckAdoptDir(t *testing.T) {
 			t.Errorf("%q 应拒绝（%s）：%v", dir, want, err)
 		}
 	}
+	if _, err := m.checkAdoptDir(app.Base); err == nil {
+		t.Fatal("app.Base 应被拒绝")
+	} else if runtime.GOOS == "windows" {
+		if !strings.Contains(err.Error(), "MineDeck.exe") {
+			t.Errorf("Windows 上提示应保留 MineDeck.exe，实际：%v", err)
+		}
+	} else {
+		if !strings.Contains(err.Error(), "MineDeck 主程序") || strings.Contains(err.Error(), "MineDeck.exe") {
+			t.Errorf("非 Windows 上提示应使用 MineDeck 主程序，实际：%v", err)
+		}
+	}
 	for _, dir := range []string{user, orphan, user + sep} {
 		if got, err := m.checkAdoptDir(dir); err != nil || got != filepath.Clean(dir) {
 			t.Errorf("%q 应可以接管：%q %v", dir, got, err)

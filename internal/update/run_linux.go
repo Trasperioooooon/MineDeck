@@ -4,12 +4,14 @@ package update
 
 import (
 	"archive/tar"
+	"cmp"
 	"compress/gzip"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path"
@@ -45,6 +47,28 @@ var (
 // ExitCode 返回退出前应使用的约定退出码（Linux systemd 更新重启时为 42，其余情况为 0）。
 func ExitCode() int {
 	return int(exitCode.Load())
+}
+
+// SystemdEnvWarning 检查在 systemd 服务环境下运行时当前进程是否已配置 UTF-8 语言环境。
+// 若缺失则提示重新运行安装脚本以同步包含 LANG=C.UTF-8 的最新服务单元文件。
+func SystemdEnvWarning() string {
+	if !isSystemdService() {
+		return ""
+	}
+	if hasUTF8Locale(os.Getenv("LC_ALL"), os.Getenv("LC_CTYPE"), os.Getenv("LANG")) {
+		return ""
+	}
+	return "检测到当前 systemd 服务单元未配置 UTF-8 语言环境（如 LANG=C.UTF-8）；程序内更新不会替换系统服务单元文件，请在服务器终端重新运行安装脚本以同步最新服务配置"
+}
+
+func hasUTF8Locale(all, ctype, lang string) bool {
+	locale, _, _ := strings.Cut(cmp.Or(all, ctype, lang), "@")
+	dot := strings.LastIndexByte(locale, '.')
+	if dot < 0 {
+		return false
+	}
+	charset := locale[dot+1:]
+	return strings.EqualFold(charset, "UTF-8") || strings.EqualFold(charset, "UTF8")
 }
 
 func resetPlatformState() {
@@ -108,8 +132,8 @@ func startLinuxRelay(realExe, lockPath string, pid int, args []string) error {
 		Setsid: true,
 	}
 	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
 	if wd, err := os.Getwd(); err == nil {
 		cmd.Dir = wd
 	}
@@ -161,14 +185,18 @@ func resolveWritableLinuxBinary() (realExe, dir string, err error) {
 	}
 	if err := probeDirWritable(dir); err != nil {
 		if isReadOnlyOrPermErr(err) {
-			return "", "", errhint.Wrap(
-				fmt.Errorf("当前程序安装在系统只读目录（%s），无法在程序内直接升级，请在服务器终端重新运行安装脚本升级", dir),
-				"请登录服务器终端重新运行安装脚本完成升级",
-			)
+			return "", "", readOnlyDirUpdateErr(dir)
 		}
 		return "", "", fmt.Errorf("当前程序所在目录不可写（%s）: %w", dir, err)
 	}
 	return realExe, dir, nil
+}
+
+func readOnlyDirUpdateErr(dir string) error {
+	return errhint.Wrap(
+		fmt.Errorf("当前程序安装在系统只读目录（%s），无法在程序内直接升级，请在服务器终端重新运行安装脚本升级", dir),
+		"请登录服务器终端重新运行安装脚本完成升级",
+	)
 }
 
 func probeDirWritable(dir string) error {
@@ -188,15 +216,22 @@ func isReadOnlyOrPermErr(err error) bool {
 		errors.Is(err, unix.EPERM)
 }
 
-func openExclusiveTempFile(dir, prefix string, mode uint32) (*os.File, string, error) {
+func randomTempPath(dir, prefix string) (string, error) {
 	var rnd [12]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, prefix+hex.EncodeToString(rnd[:])+".tmp"), nil
+}
+
+func openExclusiveTempFile(dir, prefix string, mode uint32) (*os.File, string, error) {
 	for attempt := 0; attempt < 16; attempt++ {
-		if _, err := rand.Read(rnd[:]); err != nil {
+		tmpPath, err := randomTempPath(dir, prefix)
+		if err != nil {
 			return nil, "", err
 		}
-		tmpPath := filepath.Join(dir, prefix+hex.EncodeToString(rnd[:])+".tmp")
 		var fd int
-		err := ignoringEINTR(func() error {
+		err = ignoringEINTR(func() error {
 			var e error
 			fd, e = unix.Open(tmpPath, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, mode)
 			return e
@@ -305,10 +340,7 @@ func extractAndReplaceLinuxBinary(archivePath, realExe, dir string) error {
 		tmpFile, pathCreated, err := openExclusiveTempFile(dir, ".minedeck-update-", 0o600)
 		if err != nil {
 			if isReadOnlyOrPermErr(err) {
-				return errhint.Wrap(
-					fmt.Errorf("当前程序安装在系统只读目录（%s），无法在程序内直接升级，请在服务器终端重新运行安装脚本升级", dir),
-					"请登录服务器终端重新运行安装脚本完成升级",
-				)
+				return readOnlyDirUpdateErr(dir)
 			}
 			return fmt.Errorf("创建更新临时文件失败: %w", err)
 		}
@@ -348,12 +380,13 @@ func extractAndReplaceLinuxBinary(archivePath, realExe, dir string) error {
 		return fmt.Errorf("更新包内缺少 %s 可执行文件", linuxTargetBinaryName)
 	}
 
+	if err := backupLinuxPrevBinary(realExe, dir); err != nil {
+		return err
+	}
+
 	if err := os.Rename(tmpPath, realExe); err != nil {
 		if isReadOnlyOrPermErr(err) {
-			return errhint.Wrap(
-				fmt.Errorf("当前程序安装在系统只读目录（%s），无法在程序内直接升级，请在服务器终端重新运行安装脚本升级", dir),
-				"请登录服务器终端重新运行安装脚本完成升级",
-			)
+			return readOnlyDirUpdateErr(dir)
 		}
 		return fmt.Errorf("替换当前程序失败: %w", err)
 	}
@@ -362,6 +395,133 @@ func extractAndReplaceLinuxBinary(archivePath, realExe, dir string) error {
 		return fmt.Errorf("同步程序目录元数据失败: %w", err)
 	}
 	return nil
+}
+
+func backupLinuxPrevBinary(realExe, dir string) error {
+	return backupLinuxPrevBinaryWith(realExe, dir, os.Link)
+}
+
+func backupLinuxPrevBinaryWith(realExe, dir string, linkFn func(string, string) error) error {
+	srcSt, err := os.Lstat(realExe)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("检查当前程序状态失败: %w", err)
+	}
+	if !srcSt.Mode().IsRegular() {
+		return fmt.Errorf("当前程序路径不是普通文件，无法备份旧版: %s", realExe)
+	}
+
+	prevPath := realExe + ".prev"
+	if st, err := os.Lstat(prevPath); err == nil {
+		if st.IsDir() {
+			return fmt.Errorf("旧版备份路径 %s 不能是目录", prevPath)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("检查旧版备份路径失败: %w", err)
+	}
+
+	var prevTmp string
+	committed := false
+	defer func() {
+		if !committed && prevTmp != "" {
+			_ = os.Remove(prevTmp)
+		}
+	}()
+
+	linked := false
+	for attempt := 0; attempt < 16; attempt++ {
+		cand, err := randomTempPath(dir, ".minedeck-prev-")
+		if err != nil {
+			return err
+		}
+		err = linkFn(realExe, cand)
+		if err == nil {
+			prevTmp = cand
+			linked = true
+			break
+		}
+		if errors.Is(err, os.ErrExist) || errors.Is(err, unix.EEXIST) {
+			continue
+		}
+		if isHardlinkUnsupportedErr(err) {
+			break
+		}
+		if isReadOnlyOrPermErr(err) {
+			return readOnlyDirUpdateErr(dir)
+		}
+		return fmt.Errorf("备份旧版程序失败: %w", err)
+	}
+
+	if !linked {
+		copied, err := copyLinuxPrevBinary(realExe, dir)
+		if err != nil {
+			if isReadOnlyOrPermErr(err) {
+				return readOnlyDirUpdateErr(dir)
+			}
+			return fmt.Errorf("复制备份旧版程序失败: %w", err)
+		}
+		prevTmp = copied
+	}
+
+	if err := os.Rename(prevTmp, prevPath); err != nil {
+		if isReadOnlyOrPermErr(err) {
+			return readOnlyDirUpdateErr(dir)
+		}
+		return fmt.Errorf("写入旧版备份 %s 失败: %w", prevPath, err)
+	}
+	committed = true
+	return nil
+}
+
+func isHardlinkUnsupportedErr(err error) bool {
+	return errors.Is(err, unix.EXDEV) ||
+		errors.Is(err, unix.EPERM) ||
+		errors.Is(err, unix.ENOTSUP) ||
+		errors.Is(err, unix.EOPNOTSUPP) ||
+		errors.Is(err, unix.EMLINK)
+}
+
+func copyLinuxPrevBinary(realExe, dir string) (string, error) {
+	var fd int
+	err := ignoringEINTR(func() error {
+		var e error
+		fd, e = unix.Open(realExe, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		return e
+	})
+	if err != nil {
+		return "", &os.PathError{Op: "open", Path: realExe, Err: err}
+	}
+	src := os.NewFile(uintptr(fd), realExe)
+	defer src.Close()
+
+	dst, prevTmp, err := openExclusiveTempFile(dir, ".minedeck-prev-", 0o755)
+	if err != nil {
+		return "", err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = dst.Close()
+			_ = os.Remove(prevTmp)
+		}
+	}()
+
+	if _, err := io.Copy(dst, src); err != nil {
+		return "", err
+	}
+	if err := ignoringEINTR(func() error { return unix.Fchmod(int(dst.Fd()), 0o755) }); err != nil {
+		return "", err
+	}
+	if err := dst.Sync(); err != nil {
+		return "", err
+	}
+	if err := dst.Close(); err != nil {
+		return "", err
+	}
+	committed = true
+	return prevTmp, nil
 }
 
 func validateArchiveEntry(hdr *tar.Header) (string, error) {
@@ -434,6 +594,7 @@ func syncDir(dir string) error {
 
 func triggerLinuxRestart(realExe string) error {
 	if isSystemdService() {
+		log.Println("程序文件已更新，正以约定退出码 42 退出并交由 systemd 重新拉起新进程（若使用自定义单元文件请确保包含 RestartForceExitStatus=42）")
 		exitCode.Store(systemdRestartExitCode)
 		return nil
 	}

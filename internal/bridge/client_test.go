@@ -311,7 +311,9 @@ func TestClientReconnects(t *testing.T) {
 func TestClientBadToken(t *testing.T) {
 	m := newFakeMod(t, tok)
 	dir := instDir(t, m.port(), "wrong-token-000000000000")
-	c := Start(fastOpts(dir))
+	o := fastOpts(dir)
+	o.Grace = time.Minute
+	c := Start(o)
 	waitFor(t, "被拒几次", 2*time.Second, func() bool { h, _, _, _ := m.snapshot(); return len(h) >= 2 })
 	if s := c.State(); s.Phase != PhaseConnecting || !strings.Contains(s.LastError, "令牌不对") {
 		t.Fatalf("宽限期内：%+v", s)

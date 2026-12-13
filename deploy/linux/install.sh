@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# MineDeck Linux 服务安装与卸载脚本
+# 当前仅支持基于 systemd 的 Debian / Ubuntu（amd64、arm64）；RHEL 系（SELinux）暂未支持。
 set -euo pipefail
 
 REPO="Trasperioooooon/MineDeck"
@@ -11,15 +13,26 @@ PUBLIC_BIN="/usr/local/bin/minedeck"
 SERVICE_USER="minedeck"
 SERVICE_GROUP="minedeck"
 
+GITHUB_WEB_BASE="${MINEDECK_GITHUB_WEB:-https://github.com}"
+GITHUB_API_BASE="${MINEDECK_GITHUB_API:-https://api.github.com}"
+SITE_BASE="${MINEDECK_SITE_BASE:-https://minedeck.cn}"
+DL_BASE="${MINEDECK_DL_BASE:-https://dl.minedeck.cn}"
+OS_RELEASE_FILE="${MINEDECK_TEST_OS_RELEASE:-/etc/os-release}"
+
 MODE="install"
 READONLY_BIN=0
 TARGET_VERSION=""
 LOCAL_ARCHIVE=""
 EXPECTED_SHA256=""
+SERVICE_WAS_ACTIVE=0
+INSTALL_COMPLETED=0
 
 usage() {
   cat <<'EOF'
 MineDeck Linux 服务安装脚本
+
+支持系统:
+  当前仅支持基于 systemd 的 Debian / Ubuntu（amd64、arm64）；RHEL 系（SELinux）暂未支持
 
 用法:
   sudo bash install.sh [选项]
@@ -27,9 +40,9 @@ MineDeck Linux 服务安装脚本
 选项:
   --version <标签>     从官方发布下载指定版本安装（如 v3.3.1）并核验 SHA-256
   --archive <压缩包>   从本地 minedeck-linux-<arch>.tar.gz 压缩包安装
-  --sha256 <哈希>      配合 --archive 指定期望的 SHA-256 校验值
+  --sha256 <哈希>      配合 --archive 指定期望的 SHA-256 校验值（64 位十六进制）
   --readonly-bin       将二进制以 root:root 0755 装到 /usr/local/bin/minedeck（禁网页自更新，防同用户改写主程序）
-  --uninstall          卸载 systemd 服务与程序二进制（保留 /var/lib/minedeck 内所有服务器存档、备份与配置数据）
+  --uninstall          卸载 systemd 服务与程序二进制（保留系统用户与 /var/lib/minedeck 数据目录）
   -h, --help           显示此帮助说明
 EOF
 }
@@ -74,8 +87,19 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if [ -n "$EXPECTED_SHA256" ] && [ -z "$LOCAL_ARCHIVE" ]; then
+  die "--sha256 只能配合 --archive 使用"
+fi
+if [ -n "$EXPECTED_SHA256" ] && ! printf '%s' "$EXPECTED_SHA256" | grep -Eq '^[0-9A-Fa-f]{64}$'; then
+  die "--sha256 格式无效，必须为 64 位十六进制哈希"
+fi
+if [ -n "$LOCAL_ARCHIVE" ] && [ -n "$TARGET_VERSION" ]; then
+  die "--archive 与 --version 不能同时使用"
+fi
+
 [ "$(id -u)" -eq 0 ] || die "请使用 root 或 sudo 运行此脚本"
 command -v systemctl >/dev/null 2>&1 || die "未检测到 systemd（systemctl），当前系统暂不支持此服务安装脚本"
+[ -d "${MINEDECK_TEST_SYSTEMD_RUNDIR:-/run/systemd/system}" ] || die "当前环境未以 systemd 作为初始化系统运行（如容器或未启用 systemd 的 WSL），无法安装系统服务"
 
 stop_service_if_running() {
   local active_line active_state
@@ -86,7 +110,12 @@ stop_service_if_running() {
       return 0
       ;;
     *)
-      echo "正在停止运行中的 ${SERVICE_NAME}..."
+      if [ "$MODE" = "install" ]; then
+        echo "检测到 ${SERVICE_NAME} 正在运行，升级前将先停止服务（运行中的 Minecraft 服务器会保存并关闭）..."
+        SERVICE_WAS_ACTIVE=1
+      else
+        echo "正在停止运行中的 ${SERVICE_NAME}..."
+      fi
       systemctl stop "$SERVICE_NAME"
       ;;
   esac
@@ -118,6 +147,13 @@ ensure_data_dir_safe() {
   [ ! -L "$DATA_DIR" ] && [ -d "$DATA_DIR" ] || die "安全检查失败: ${DATA_DIR} 状态异常"
   chown -h "${SERVICE_USER}:${SERVICE_GROUP}" "$DATA_DIR"
   chmod 0750 "$DATA_DIR"
+
+  local foreign_entry
+  foreign_entry="$(find "$DATA_DIR" -mindepth 1 \( ! -user "$SERVICE_USER" -o ! -group "$SERVICE_GROUP" \) -print -quit 2>/dev/null || true)"
+  if [ -n "$foreign_entry" ]; then
+    echo "警告: 检测到 ${DATA_DIR} 内存在非 ${SERVICE_USER}:${SERVICE_GROUP} 属主的条目（首个发现: ${foreign_entry}）。" >&2
+    echo "      若此前曾用其他用户直接运行过 MineDeck，可能导致服务无权读写世界或配置，请人工核对非符号链接后修正属主。" >&2
+  fi
 }
 
 run_as_service_user() {
@@ -195,7 +231,7 @@ install_writable_bin_as_service_user() {
       echo "错误: 写入临时程序文件失败（内容为空）" >&2
       exit 1
     fi
-    chmod 0750 -- "$tmp_bin"
+    chmod 0755 -- "$tmp_bin"
     if [ -L "$target_bin" ]; then
       echo "错误: 安全检查失败: ${target_bin} 不能是符号链接" >&2
       exit 1
@@ -235,21 +271,87 @@ remove_writable_bin_as_service_user() {
       echo "错误: 安全检查失败: ${bin_dir} 已存在但不是目录" >&2
       exit 1
     fi
-    if [ -L "$target_bin" ]; then
-      echo "错误: 安全检查失败: ${target_bin} 不能是符号链接" >&2
-      exit 1
-    fi
-    if [ -e "$target_bin" ]; then
-      if [ ! -f "$target_bin" ]; then
-        echo "错误: 安全检查失败: ${target_bin} 已存在但不是普通文件" >&2
+    for item in "$target_bin" "${target_bin}.prev"; do
+      if [ -L "$item" ]; then
+        echo "错误: 安全检查失败: ${item} 不能是符号链接" >&2
         exit 1
       fi
-      rm -f -- "$target_bin"
-    fi
+      if [ -e "$item" ]; then
+        if [ ! -f "$item" ]; then
+          echo "错误: 安全检查失败: ${item} 已存在但不是普通文件" >&2
+          exit 1
+        fi
+        rm -f -- "$item"
+      fi
+    done
     if [ ! -L "$bin_dir" ] && [ -d "$bin_dir" ]; then
       rmdir -- "$bin_dir" 2>/dev/null || true
     fi
   ' "$DATA_DIR" "$BIN_DIR" "$WRITABLE_BIN" < /dev/null
+}
+
+write_public_wrapper() {
+  local dest="$1"
+  mkdir -p "$(dirname "$dest")"
+  if [ -d "$dest" ] && [ ! -L "$dest" ]; then
+    die "安全检查失败: ${dest} 已存在且为目录"
+  fi
+  BIN_TMP="$(mktemp "${dest}.tmp.XXXXXX")"
+  cat > "$BIN_TMP" <<'WRAP_EOF'
+#!/bin/sh
+set -eu
+
+DATA_DIR="/var/lib/minedeck"
+TARGET_BIN="/var/lib/minedeck/bin/minedeck"
+SERVICE_USER="minedeck"
+SERVICE_GROUP="minedeck"
+
+if [ -z "${MINEDECK_DATA_DIR:-}" ]; then
+  MINEDECK_DATA_DIR="$DATA_DIR"
+fi
+export MINEDECK_DATA_DIR
+
+uid="$(id -u)"
+uname="$(id -un 2>/dev/null || true)"
+if [ "$uid" -ne 0 ] && [ "$uname" != "$SERVICE_USER" ]; then
+  echo "错误: 请改用 sudo minedeck ... 执行（会自动切换为 ${SERVICE_USER} 用户运行）" >&2
+  exit 1
+fi
+
+if [ -L "$DATA_DIR" ] || [ ! -d "$DATA_DIR" ]; then
+  echo "错误: 安全检查失败: ${DATA_DIR} 不是合法目录" >&2
+  exit 1
+fi
+if [ -L "${DATA_DIR}/bin" ] || [ ! -d "${DATA_DIR}/bin" ]; then
+  echo "错误: 安全检查失败: ${DATA_DIR}/bin 不是合法目录" >&2
+  exit 1
+fi
+if [ -L "$TARGET_BIN" ] || [ ! -f "$TARGET_BIN" ] || [ ! -x "$TARGET_BIN" ]; then
+  echo "错误: 安全检查失败: ${TARGET_BIN} 不存在、是符号链接或不可执行" >&2
+  exit 1
+fi
+
+if [ "$uid" -eq 0 ]; then
+  if command -v runuser >/dev/null 2>&1; then
+    if getent group "$SERVICE_GROUP" >/dev/null 2>&1; then
+      exec runuser -u "$SERVICE_USER" -g "$SERVICE_GROUP" -- /usr/bin/env "MINEDECK_DATA_DIR=${MINEDECK_DATA_DIR}" "$TARGET_BIN" "$@"
+    else
+      exec runuser -u "$SERVICE_USER" -- /usr/bin/env "MINEDECK_DATA_DIR=${MINEDECK_DATA_DIR}" "$TARGET_BIN" "$@"
+    fi
+  elif command -v su >/dev/null 2>&1; then
+    exec su -s /bin/sh "$SERVICE_USER" -c 'MINEDECK_DATA_DIR="$1"; target="$2"; shift 2; export MINEDECK_DATA_DIR; exec "$target" "$@"' minedeck-wrap "${MINEDECK_DATA_DIR}" "$TARGET_BIN" "$@"
+  else
+    echo "错误: 缺少 runuser 或 su 命令，无法降权至 ${SERVICE_USER} 用户执行" >&2
+    exit 1
+  fi
+fi
+
+exec "$TARGET_BIN" "$@"
+WRAP_EOF
+  chown root:root "$BIN_TMP"
+  chmod 0755 "$BIN_TMP"
+  mv -f -- "$BIN_TMP" "$dest"
+  BIN_TMP=""
 }
 
 if [ "$MODE" = "uninstall" ]; then
@@ -265,13 +367,30 @@ if [ "$MODE" = "uninstall" ]; then
   systemctl daemon-reload || true
   systemctl reset-failed "$SERVICE_NAME" >/dev/null 2>&1 || true
 
-  # 只删除程序二进制与符号链接本身，绝不动 /var/lib/minedeck 下任何用户服务器存档、备份或配置。
+  # 只删除程序二进制与包装脚本/软链本身，绝不动 /var/lib/minedeck 下任何用户服务器存档、备份或配置。
   rm -f "$PUBLIC_BIN"
 
   echo "MineDeck 服务与程序文件已卸载。"
-  echo "已完整保留数据目录 ${DATA_DIR}（服务器存档、备份与配置文件均未删除）。"
+  echo "已保留系统用户与组 ${SERVICE_USER}:${SERVICE_GROUP} 以及数据目录 ${DATA_DIR}（服务器存档、备份与配置文件均未删除）。"
   exit 0
 fi
+
+check_supported_distro() {
+  if [ ! -r "$OS_RELEASE_FILE" ]; then
+    return 0
+  fi
+  local os_id os_id_like
+  os_id="$(awk -F= '/^[[:space:]]*ID=/{v=$2; gsub(/["'\''[:space:]]/, "", v); print tolower(v); exit}' "$OS_RELEASE_FILE" 2>/dev/null || true)"
+  os_id_like="$(awk -F= '/^[[:space:]]*ID_LIKE=/{v=$2; gsub(/["'\'']/, "", v); print tolower(v); exit}' "$OS_RELEASE_FILE" 2>/dev/null || true)"
+  case "${os_id} ${os_id_like}" in
+    *debian*|*ubuntu*)
+      return 0
+      ;;
+    *)
+      echo "提示: 当前发行版未在支持列表内（当前仅支持 Debian / Ubuntu；RHEL 等系统开启 SELinux 时，/var/lib/minedeck/bin 可能被拦截）。"
+      ;;
+  esac
+}
 
 detect_arch() {
   case "$(uname -m)" in
@@ -321,6 +440,165 @@ fetch_stdout() {
   fi
 }
 
+# fetch_with_http_status 下载 url 到 dest，并向 stdout 输出 HTTP 状态码（网络不可达/超时/断流输出 000）。
+fetch_with_http_status() {
+  local url="$1"
+  local dest="$2"
+  local code rc hdr_tmp
+  if command -v curl >/dev/null 2>&1; then
+    rc=0
+    code="$(curl -sSL --connect-timeout 15 --max-time 30 -w '%{http_code}' -o "$dest" "$url" 2>/dev/null)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      case "$code" in
+        404|410|5[0-9][0-9])
+          echo "$code"
+          ;;
+        *)
+          echo "000"
+          ;;
+      esac
+      return 0
+    fi
+    echo "${code:-000}"
+  elif command -v wget >/dev/null 2>&1; then
+    hdr_tmp="$(mktemp)"
+    rc=0
+    wget -S -q -T 30 -O "$dest" "$url" 2>"$hdr_tmp" || rc=$?
+    code="$(awk '/^[[:space:]]*HTTP\/[0-9.]+[[:space:]]+[0-9]{3}/ { c=$2 } END { print c }' "$hdr_tmp" 2>/dev/null || true)"
+    rm -f -- "$hdr_tmp"
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 8 ]; then
+      echo "000"
+      return 0
+    fi
+    echo "${code:-000}"
+  else
+    die "缺少 curl 或 wget 命令，无法查询校验信息"
+  fi
+}
+
+query_site_latest() {
+  local mode="$1"
+  local want_tag="${2:-}"
+  local want_arch="${3:-}"
+  LC_ALL=C awk -v mode="$mode" -v want_tag="$want_tag" -v want_arch="$want_arch" '
+    function norm_tag(t) {
+      if (substr(t, 1, 1) == "V") return "v" substr(t, 2)
+      return t
+    }
+    BEGIN { s = "" }
+    { s = s $0 "\n" }
+    END {
+      n = length(s)
+      pos = 1
+      depth = 0
+      while (pos <= n) {
+        c = substr(s, pos, 1)
+        if (c == " " || c == "\t" || c == "\r" || c == "\n") {
+          pos++; continue
+        }
+        if (c == "{") {
+          if (depth > 0 && stack[depth] == "{" && state[depth] == 2) state[depth] = 3
+          else if (depth > 0 && stack[depth] == "[" && state[depth] == 0) state[depth] = 1
+          depth++
+          stack[depth] = "{"
+          state[depth] = 0
+          key[depth] = ""
+          pos++; continue
+        }
+        if (c == "}") {
+          if (depth > 0) depth--
+          pos++; continue
+        }
+        if (c == "[") {
+          if (depth > 0 && stack[depth] == "{" && state[depth] == 2) state[depth] = 3
+          else if (depth > 0 && stack[depth] == "[" && state[depth] == 0) state[depth] = 1
+          depth++
+          stack[depth] = "["
+          state[depth] = 0
+          key[depth] = ""
+          pos++; continue
+        }
+        if (c == "]") {
+          if (depth > 0) depth--
+          pos++; continue
+        }
+        if (c == ":") {
+          if (depth > 0 && stack[depth] == "{" && state[depth] == 1) state[depth] = 2
+          pos++; continue
+        }
+        if (c == ",") {
+          if (depth > 0 && (stack[depth] == "{" || stack[depth] == "[")) state[depth] = 0
+          pos++; continue
+        }
+        if (c == "\"") {
+          pos++
+          val = ""
+          closed = 0
+          while (pos <= n) {
+            ch = substr(s, pos, 1)
+            if (ch == "\\") {
+              pos++
+              if (pos <= n) {
+                val = val substr(s, pos, 1)
+              }
+              pos++
+              continue
+            }
+            if (ch == "\"") {
+              closed = 1
+              pos++
+              break
+            }
+            val = val ch
+            pos++
+          }
+          if (!closed) exit 1
+          if (depth > 0 && stack[depth] == "{") {
+            if (state[depth] == 0) {
+              key[depth] = val
+              state[depth] = 1
+            } else if (state[depth] == 2) {
+              if (depth == 2 && (key[1] == "stable" || key[1] == "beta") && key[2] == "tag") {
+                tags[key[1]] = val
+              } else if (depth == 4 && (key[1] == "stable" || key[1] == "beta") && key[2] == "linux" && tolower(key[3]) == want_arch && key[4] == "sha256") {
+                shas[key[1]] = val
+              }
+              state[depth] = 3
+            }
+          } else if (depth > 0 && stack[depth] == "[" && state[depth] == 0) {
+            state[depth] = 1
+          }
+          continue
+        }
+        while (pos <= n) {
+          ch = substr(s, pos, 1)
+          if (ch == "," || ch == "}" || ch == "]" || ch == " " || ch == "\t" || ch == "\r" || ch == "\n") break
+          pos++
+        }
+        if (depth > 0 && stack[depth] == "{" && state[depth] == 2) state[depth] = 3
+        else if (depth > 0 && stack[depth] == "[" && state[depth] == 0) state[depth] = 1
+      }
+
+      if (mode == "stable_tag") {
+        if (tags["stable"] != "") print tags["stable"]
+        exit 0
+      }
+      if (mode == "linux_sha256") {
+        wt = norm_tag(want_tag)
+        if (norm_tag(tags["stable"]) == wt && shas["stable"] ~ /^[0-9A-Fa-f]{64}$/) {
+          print tolower(shas["stable"])
+          exit 0
+        }
+        if (norm_tag(tags["beta"]) == wt && shas["beta"] ~ /^[0-9A-Fa-f]{64}$/) {
+          print tolower(shas["beta"])
+          exit 0
+        }
+        exit 1
+      }
+    }
+  '
+}
+
 resolve_nologin_shell() {
   for sh_path in /usr/sbin/nologin /sbin/nologin /bin/false; do
     if [ -x "$sh_path" ]; then
@@ -332,7 +610,7 @@ resolve_nologin_shell() {
 }
 
 ensure_service_user() {
-  local nologin
+  local nologin passwd_entry existing_uid existing_shell
   nologin="$(resolve_nologin_shell)"
   if ! getent group "$SERVICE_GROUP" >/dev/null 2>&1; then
     if command -v groupadd >/dev/null 2>&1; then
@@ -341,13 +619,155 @@ ensure_service_user() {
       addgroup --system "$SERVICE_GROUP"
     fi
   fi
-  if ! getent passwd "$SERVICE_USER" >/dev/null 2>&1; then
+  if passwd_entry="$(getent passwd "$SERVICE_USER" 2>/dev/null)"; then
+    existing_uid="$(printf '%s' "$passwd_entry" | awk -F: '{print $3}')"
+    existing_shell="$(printf '%s' "$passwd_entry" | awk -F: '{print $7}')"
+    case "$existing_shell" in
+      nologin|false|*/nologin|*/false)
+        ;;
+      *)
+        if [ -n "$existing_uid" ] && [ "$existing_uid" -ge 1000 ] 2>/dev/null; then
+          die "系统中已存在名为 ${SERVICE_USER} 的普通登录账户（UID=${existing_uid}，Shell=${existing_shell}），拒绝直接复用该账户运行服务"
+        fi
+        ;;
+    esac
+  else
     if command -v useradd >/dev/null 2>&1; then
       useradd --system --gid "$SERVICE_GROUP" --home-dir "$DATA_DIR" --no-create-home --shell "$nologin" "$SERVICE_USER"
     else
       adduser --system --ingroup "$SERVICE_GROUP" --home "$DATA_DIR" --no-create-home --shell "$nologin" "$SERVICE_USER"
     fi
   fi
+}
+
+verify_tar_archive_members() {
+  local archive="$1"
+  [ -s "$archive" ] || die "压缩包文件不存在或为空: ${archive}"
+  gzip -t "$archive" >/dev/null 2>&1 || die "压缩包不是有效的 gzip 文件: ${archive}"
+
+  local list_dir list_t list_tv err_msg
+  list_dir="$(mktemp -d)"
+  list_t="${list_dir}/list_t"
+  list_tv="${list_dir}/list_tv"
+
+  if ! LC_ALL=C tar -ztf "$archive" >"$list_t" 2>/dev/null; then
+    rm -rf -- "$list_dir"
+    die "读取压缩包条目列表失败（无效的 tar 归档）"
+  fi
+  if ! LC_ALL=C tar -ztvf "$archive" >"$list_tv" 2>/dev/null; then
+    rm -rf -- "$list_dir"
+    die "读取压缩包条目详情失败（无效的 tar 归档）"
+  fi
+  if [ ! -s "$list_t" ]; then
+    rm -rf -- "$list_dir"
+    die "压缩包内容为空"
+  fi
+  if [ "$(LC_ALL=C tr -cd '\000' < "$list_t" | wc -c)" -ne 0 ] || [ "$(LC_ALL=C tr -cd '\000' < "$list_tv" | wc -c)" -ne 0 ]; then
+    rm -rf -- "$list_dir"
+    die "压缩包条目包含非法空字符，已拒绝"
+  fi
+
+  if ! err_msg="$(LC_ALL=C awk -v tv_file="$list_tv" '
+    BEGIN {
+      n_tv = 0
+      while ((getline line < tv_file) > 0) {
+        n_tv++
+        tv[n_tv] = line
+      }
+      close(tv_file)
+      n_t = 0
+    }
+    {
+      n_t++
+      name = $0
+      if (n_t > n_tv) {
+        print "压缩包条目数量与详细列表不一致，已拒绝"
+        bad = 1; exit 1
+      }
+      tvline = tv[n_t]
+      if (name == "") {
+        print "压缩包包含空路径条目，已拒绝"
+        bad = 1; exit 1
+      }
+      if (index(name, "\\") > 0) {
+        print "压缩包条目包含反斜杠（" name "），已拒绝"
+        bad = 1; exit 1
+      }
+      if (name ~ /[\001-\037\177]/) {
+        print "压缩包条目包含控制字符，已拒绝"
+        bad = 1; exit 1
+      }
+      if (substr(name, 1, 1) == "/") {
+        print "压缩包包含绝对路径条目（" name "），已拒绝"
+        bad = 1; exit 1
+      }
+      nseg = split(name, segs, "/")
+      for (i = 1; i <= nseg; i++) {
+        if (segs[i] == "..") {
+          print "压缩包包含路径穿越条目（" name "），已拒绝"
+          bad = 1; exit 1
+        }
+      }
+      if (split(tvline, f, /[ \t]+/) < 4) {
+        print "压缩包条目详情格式异常（" name "），已拒绝"
+        bad = 1; exit 1
+      }
+      mode = f[1]
+      tchar = substr(mode, 1, 1)
+      perms = substr(mode, 2, 9)
+      tail = substr(mode, 11)
+      if (length(mode) < 10 || perms !~ /^[rwxstST-]+$/ || (tail != "" && tail != "+" && tail != ".")) {
+        print "压缩包条目权限字段异常（" mode " " name "），已拒绝"
+        bad = 1; exit 1
+      }
+      if (tchar != "-" && tchar != "d") {
+        print "压缩包包含不允许的非普通文件/目录条目（类型 " tchar "：" name "），已拒绝"
+        bad = 1; exit 1
+      }
+      if (length(tvline) <= length(name) || substr(tvline, length(tvline) - length(name)) != " " name) {
+        print "压缩包条目名称与详情不匹配（" name "），已拒绝"
+        bad = 1; exit 1
+      }
+      if (tchar == "d") {
+        if (name != "." && name != "./") {
+          print "压缩包包含不允许的子目录条目（" name "），已拒绝"
+          bad = 1; exit 1
+        }
+      } else {
+        clean = name
+        if (substr(clean, 1, 2) == "./") {
+          clean = substr(clean, 3)
+        }
+        if (clean != "minedeck" && clean != "minedeck.service" && clean != "install.sh") {
+          print "压缩包包含白名单外的条目（" name "），已拒绝"
+          bad = 1; exit 1
+        }
+        if (seen[clean]++) {
+          print "压缩包包含重复条目（" clean "），已拒绝"
+          bad = 1; exit 1
+        }
+      }
+    }
+    END {
+      if (bad) exit 1
+      if (n_t != n_tv) {
+        print "压缩包条目数量不一致，已拒绝"
+        exit 1
+      }
+      if (!seen["minedeck"]) {
+        print "压缩包缺少必需的普通文件 minedeck"
+        exit 1
+      }
+      if (!seen["minedeck.service"]) {
+        print "压缩包缺少必需的普通文件 minedeck.service"
+        exit 1
+      }
+    }
+  ' "$list_t")"; then
+    rm -rf -- "$list_dir"
+    die "${err_msg:-压缩包安全检查未通过}"
+  fi
+  rm -rf -- "$list_dir"
 }
 
 verify_extracted_dir() {
@@ -365,6 +785,7 @@ STAGING_DIR=""
 UNIT_TMP=""
 BIN_TMP=""
 cleanup() {
+  local rc=$?
   if [ -n "${UNIT_TMP:-}" ]; then
     rm -f -- "$UNIT_TMP"
   fi
@@ -374,12 +795,13 @@ cleanup() {
   if [ -n "${STAGING_DIR:-}" ] && [ -d "$STAGING_DIR" ]; then
     rm -rf -- "$STAGING_DIR"
   fi
+  if [ "$rc" -ne 0 ] && [ "${MODE:-}" = "install" ] && [ "${SERVICE_WAS_ACTIVE:-0}" -eq 1 ] && [ "${INSTALL_COMPLETED:-0}" -eq 0 ]; then
+    echo "提示: 安装/升级过程中断，原运行中的 ${SERVICE_NAME} 已停止；排查问题后可执行: sudo systemctl start minedeck" >&2
+  fi
 }
 trap cleanup EXIT
 
-if [ -n "$LOCAL_ARCHIVE" ] && [ -n "$TARGET_VERSION" ]; then
-  die "--archive 与 --version 不能同时使用"
-fi
+check_supported_distro
 
 SCRIPT_DIR=""
 if [ -n "${BASH_SOURCE[0]:-}" ]; then
@@ -393,9 +815,21 @@ if [ -n "$LOCAL_ARCHIVE" ]; then
     actual_sum="$(calc_sha256 "$LOCAL_ARCHIVE")"
     want_sum="$(printf '%s' "$EXPECTED_SHA256" | tr '[:upper:]' '[:lower:]')"
     [ "$actual_sum" = "$want_sum" ] || die "压缩包 SHA-256 校验失败（期望 ${want_sum}，实际 ${actual_sum}）"
+  else
+    echo "警告: 未提供 --sha256，无法核验本地压缩包完整性与来源，而安装过程将以 root 权限更新系统服务！" >&2
+    if [ ! -t 0 ]; then
+      die "非交互环境必须附带 --sha256 <64位哈希> 后重试"
+    fi
+    printf '请输入 yes 确认继续安装（其他任意输入取消）: ' >&2
+    confirm=""
+    if ! IFS= read -r confirm; then
+      confirm=""
+    fi
+    [ "$confirm" = "yes" ] || die "已取消安装"
   fi
+  verify_tar_archive_members "$LOCAL_ARCHIVE"
   STAGING_DIR="$(mktemp -d)"
-  tar --no-same-owner -xzf "$LOCAL_ARCHIVE" -C "$STAGING_DIR"
+  tar --no-same-owner --no-same-permissions -xzf "$LOCAL_ARCHIVE" -C "$STAGING_DIR"
   verify_extracted_dir "$STAGING_DIR"
   SRC_DIR="$STAGING_DIR"
 elif [ -z "$TARGET_VERSION" ] && [ -n "$SCRIPT_DIR" ] && [ -f "${SCRIPT_DIR}/minedeck" ] && [ -f "${SCRIPT_DIR}/minedeck.service" ]; then
@@ -406,11 +840,13 @@ else
   TAG="$TARGET_VERSION"
   if [ -z "$TAG" ]; then
     echo "正在查询官方最新版本..."
-    rel_json="$(fetch_stdout "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null || true)"
+    rel_json="$(fetch_stdout "${GITHUB_API_BASE%/}/repos/${REPO}/releases/latest" 2>/dev/null || true)"
     TAG="$(printf '%s' "$rel_json" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || true)"
     if [ -z "$TAG" ]; then
-      site_json="$(fetch_stdout "https://minedeck.cn/data/latest.json" 2>/dev/null || true)"
-      TAG="$(printf '%s' "$site_json" | tr '\r\n' '  ' | sed -n 's/.*"stable"[[:space:]]*:[[:space:]]*{//p' | grep -o '"tag"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/.*"tag"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || true)"
+      site_json="$(fetch_stdout "${SITE_BASE%/}/data/latest.json" 2>/dev/null || true)"
+      if [ -n "$site_json" ]; then
+        TAG="$(printf '%s' "$site_json" | query_site_latest stable_tag || true)"
+      fi
     fi
     [ -n "$TAG" ] || die "无法获取官方最新版本号，请使用 --version vX.Y.Z 显式指定"
   fi
@@ -426,15 +862,36 @@ else
   ARCHIVE_FILE="${STAGING_DIR}/${ASSET}"
 
   echo "正在从 GitHub 官方发布获取 ${TAG} 校验清单..."
-  SUMS_URL="https://github.com/${REPO}/releases/download/${TAG}/SHA256SUMS"
-  fetch_to_file "$SUMS_URL" "$SUMS_FILE" || die "获取官方 SHA256SUMS 失败（${SUMS_URL}）"
-
-  WANT_SUM="$(tr -d '\r' < "$SUMS_FILE" | awk -v f="$ASSET" '{name=$NF; sub(/^\*/, "", name); if (name==f) {print tolower($1); exit}}')"
-  printf '%s' "$WANT_SUM" | grep -Eq '^[0-9a-f]{64}$' || die "SHA256SUMS 中未找到 ${ASSET} 的有效校验值"
+  SUMS_URL="${GITHUB_WEB_BASE%/}/${REPO}/releases/download/${TAG}/SHA256SUMS"
+  SUMS_CODE="$(fetch_with_http_status "$SUMS_URL" "$SUMS_FILE")"
+  WANT_SUM=""
+  case "$SUMS_CODE" in
+    200)
+      WANT_SUM="$(tr -d '\r' < "$SUMS_FILE" | awk -v f="$ASSET" '{name=$NF; sub(/^\*/, "", name); if (name==f) {print tolower($1); exit}}')"
+      printf '%s' "$WANT_SUM" | grep -Eq '^[0-9a-f]{64}$' || die "GitHub SHA256SUMS (HTTP 200) 中未找到 ${ASSET} 的有效校验值（该官方发布未附带此 Linux 安装包），已拒绝降级"
+      ;;
+    404|410)
+      die "获取 GitHub 官方 SHA256SUMS 失败（HTTP ${SUMS_CODE}：${SUMS_URL}），拒绝降级安装"
+      ;;
+    000|5[0-9][0-9])
+      SITE_JSON="$(fetch_stdout "${SITE_BASE%/}/data/latest.json" 2>/dev/null || true)"
+      if [ -n "$SITE_JSON" ]; then
+        WANT_SUM="$(printf '%s' "$SITE_JSON" | query_site_latest linux_sha256 "$TAG" "$ARCH" || true)"
+      fi
+      if printf '%s' "$WANT_SUM" | grep -Eq '^[0-9a-f]{64}$'; then
+        echo "提示: 无法连接 GitHub 获取官方 SHA256SUMS，本次使用官网版本清单（minedeck.cn/data/latest.json）中的 ${ASSET} SHA-256 校验值。"
+      else
+        die "无法从 GitHub 获取官方 SHA256SUMS（状态 ${SUMS_CODE}），且官网版本清单中未找到 ${TAG} 对应的 ${ASSET} 校验值；可手动下载压缩包后使用 --archive <压缩包> --sha256 <哈希> 安装"
+      fi
+      ;;
+    *)
+      die "获取 GitHub 官方 SHA256SUMS 失败（HTTP ${SUMS_CODE}：${SUMS_URL}）"
+      ;;
+  esac
 
   echo "正在下载 ${ASSET} (${TAG})..."
-  SITE_DL="https://dl.minedeck.cn/releases/${TAG}/${ASSET}"
-  GH_DL="https://github.com/${REPO}/releases/download/${TAG}/${ASSET}"
+  SITE_DL="${DL_BASE%/}/releases/${TAG}/${ASSET}"
+  GH_DL="${GITHUB_WEB_BASE%/}/${REPO}/releases/download/${TAG}/${ASSET}"
   if ! fetch_to_file "$SITE_DL" "$ARCHIVE_FILE"; then
     rm -f "$ARCHIVE_FILE"
     fetch_to_file "$GH_DL" "$ARCHIVE_FILE" || die "下载 ${ASSET} 失败"
@@ -443,7 +900,8 @@ else
   ACTUAL_SUM="$(calc_sha256 "$ARCHIVE_FILE")"
   [ "$ACTUAL_SUM" = "$WANT_SUM" ] || die "${ASSET} SHA-256 校验失败（期望 ${WANT_SUM}，实际 ${ACTUAL_SUM}）"
 
-  tar --no-same-owner -xzf "$ARCHIVE_FILE" -C "$STAGING_DIR"
+  verify_tar_archive_members "$ARCHIVE_FILE"
+  tar --no-same-owner --no-same-permissions -xzf "$ARCHIVE_FILE" -C "$STAGING_DIR"
   verify_extracted_dir "$STAGING_DIR"
   SRC_DIR="$STAGING_DIR"
 fi
@@ -472,13 +930,9 @@ if [ "$READONLY_BIN" -eq 1 ]; then
   BIN_TMP=""
   sed -i "s|^ExecStart=.*|ExecStart=${PUBLIC_BIN} -nogui -datadir ${DATA_DIR}|" "$UNIT_TMP"
 else
-  echo "正在安装程序到 ${WRITABLE_BIN} 并创建符号链接 ${PUBLIC_BIN}..."
+  echo "正在安装程序到 ${WRITABLE_BIN} 并安装降权包装脚本 ${PUBLIC_BIN}..."
   install_writable_bin_as_service_user "${SRC_DIR}/minedeck"
-  mkdir -p "$(dirname "$PUBLIC_BIN")"
-  if [ -d "$PUBLIC_BIN" ] && [ ! -L "$PUBLIC_BIN" ]; then
-    die "安全检查失败: ${PUBLIC_BIN} 已存在且为目录"
-  fi
-  ln -sfn "$WRITABLE_BIN" "$PUBLIC_BIN"
+  write_public_wrapper "$PUBLIC_BIN"
 fi
 
 chmod 0644 "$UNIT_TMP"
@@ -490,6 +944,7 @@ echo "正在启用并启动 ${SERVICE_NAME}..."
 systemctl daemon-reload
 systemctl enable "$SERVICE_NAME"
 systemctl restart "$SERVICE_NAME"
+INSTALL_COMPLETED=1
 
 cat <<EOF
 
@@ -498,10 +953,31 @@ MineDeck 已安装并启动。
 - 服务状态: sudo systemctl status minedeck
 - 实时日志: sudo journalctl -u minedeck -f
 
-首次使用与设置访问密码（以 minedeck 用户执行）:
+EOF
+
+if [ "$READONLY_BIN" -eq 1 ]; then
+  cat <<EOF
+首次使用与设置访问密码（以 ${SERVICE_USER} 用户执行）:
   sudo -u ${SERVICE_USER} MINEDECK_DATA_DIR=${DATA_DIR} minedeck setup
   sudo -u ${SERVICE_USER} MINEDECK_DATA_DIR=${DATA_DIR} minedeck passwd
   sudo -u ${SERVICE_USER} MINEDECK_DATA_DIR=${DATA_DIR} minedeck url
+EOF
+else
+  cat <<EOF
+首次使用与设置访问密码（${PUBLIC_BIN} 包装脚本会自动降权为 ${SERVICE_USER} 用户并绑定数据目录）:
+  sudo minedeck setup
+  sudo minedeck passwd
+  sudo minedeck url
+EOF
+fi
+
+cat <<EOF
+
+沙箱与外部目录说明:
+  服务默认开启严格沙箱（仅允许写入 ${DATA_DIR} 且隐藏 /home）。
+  如需将服务器或备份放到其他挂载盘，或接管外部目录，请执行:
+    sudo systemctl edit minedeck
+  写入 [Service] 与 ReadWritePaths=/你的目录 后重启服务（sudo systemctl restart minedeck）。
 
 若当前版本尚未合并命令行初始化子命令，可先通过日志查看本机启动令牌并用 SSH 端口转发访问:
   sudo journalctl -u minedeck -n 50 --no-pager

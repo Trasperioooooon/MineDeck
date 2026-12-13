@@ -490,3 +490,41 @@ func TestSwitchLogWritesProgramLog(t *testing.T) {
 		t.Fatalf("程序日志里应有「%s」：%q", want, buf.String())
 	}
 }
+
+func TestPlatformAssetAndSelfUpdateSupportFor(t *testing.T) {
+	cases := []struct {
+		goos      string
+		goarch    string
+		wantAsset string
+		wantErr   error
+		wantSub   string
+	}{
+		{"linux", "amd64", "minedeck-linux-amd64.tar.gz", nil, ""},
+		{"linux", "arm64", "minedeck-linux-arm64.tar.gz", nil, ""},
+		{"linux", "386", "", nil, "386"},
+		{"windows", "amd64", "MineDeck.exe", nil, ""},
+		{"darwin", "arm64", "MineDeck.exe", errNoSelfUpdate, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.goos+"/"+tc.goarch, func(t *testing.T) {
+			if got := platformAssetNameFor(tc.goos, tc.goarch); got != tc.wantAsset {
+				t.Fatalf("platformAssetNameFor(%q, %q) = %q，应为 %q", tc.goos, tc.goarch, got, tc.wantAsset)
+			}
+			err := ensureSelfUpdateSupportedFor(tc.goos, tc.goarch)
+			switch {
+			case tc.wantErr != nil:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("ensureSelfUpdateSupportedFor(%q, %q) = %v，应为 %v", tc.goos, tc.goarch, err, tc.wantErr)
+				}
+			case tc.wantSub != "":
+				if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+					t.Fatalf("ensureSelfUpdateSupportedFor(%q, %q) = %v，应包含 %q", tc.goos, tc.goarch, err, tc.wantSub)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("ensureSelfUpdateSupportedFor(%q, %q) 意外失败: %v", tc.goos, tc.goarch, err)
+				}
+			}
+		})
+	}
+}

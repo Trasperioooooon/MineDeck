@@ -42,20 +42,16 @@ type siteAssetEntry struct {
 }
 
 type siteLatestEntry struct {
-	Tag        string                     `json:"tag"`
-	Date       string                     `json:"date"`
-	URL        string                     `json:"url"`
-	SHA256     string                     `json:"sha256"`
-	Size       int64                      `json:"size"`
-	Download   string                     `json:"download"`
-	GitHub     string                     `json:"github"`
-	Notes      string                     `json:"notes"`
-	Summary    string                     `json:"summary"`
-	Linux      map[string]*siteAssetEntry `json:"linux,omitempty"`
-	LinuxAMD64 *siteAssetEntry            `json:"linux_amd64,omitempty"`
-	LinuxARM64 *siteAssetEntry            `json:"linux_arm64,omitempty"`
-	Platforms  map[string]*siteAssetEntry `json:"platforms,omitempty"`
-	Assets     map[string]*siteAssetEntry `json:"assets,omitempty"`
+	Tag      string                     `json:"tag"`
+	Date     string                     `json:"date"`
+	URL      string                     `json:"url"`
+	SHA256   string                     `json:"sha256"`
+	Size     int64                      `json:"size"`
+	Download string                     `json:"download"`
+	GitHub   string                     `json:"github"`
+	Notes    string                     `json:"notes"`
+	Summary  string                     `json:"summary"`
+	Linux    map[string]*siteAssetEntry `json:"linux,omitempty"`
 }
 
 type checksumStatus int
@@ -151,48 +147,34 @@ func deriveSiblingAssetURL(raw, targetFile string) string {
 	return u.String()
 }
 
-func findOptionalLinuxEntry(chosen *siteLatestEntry, wantAsset string) *siteAssetEntry {
-	if chosen == nil {
+func findOptionalLinuxEntry(chosen *siteLatestEntry, goarch string) *siteAssetEntry {
+	if chosen == nil || goarch == "" {
 		return nil
-	}
-	for k, v := range chosen.Assets {
-		if v != nil && strings.EqualFold(strings.TrimSpace(k), wantAsset) {
-			return v
-		}
 	}
 	for k, v := range chosen.Linux {
-		if v != nil && strings.EqualFold(strings.TrimSpace(k), runtime.GOARCH) {
+		if v != nil && strings.EqualFold(strings.TrimSpace(k), goarch) {
 			return v
 		}
 	}
-	for k, v := range chosen.Platforms {
-		if v == nil {
-			continue
-		}
-		kl := strings.ToLower(strings.TrimSpace(k))
-		if kl == "linux-"+runtime.GOARCH || kl == "linux/"+runtime.GOARCH {
-			return v
-		}
-	}
-	switch runtime.GOARCH {
-	case "amd64":
-		return chosen.LinuxAMD64
-	case "arm64":
-		return chosen.LinuxARM64
-	default:
-		return nil
-	}
+	return nil
 }
 
 func resolveSiteAsset(chosen *siteLatestEntry) (downloadURL, githubURL, siteSum string, size int64, wantAsset string) {
-	if runtime.GOOS != "linux" {
+	return resolveSiteAssetFor(chosen, runtime.GOOS, runtime.GOARCH)
+}
+
+func resolveSiteAssetFor(chosen *siteLatestEntry, goos, goarch string) (downloadURL, githubURL, siteSum string, size int64, wantAsset string) {
+	if chosen == nil {
+		return "", "", "", 0, ""
+	}
+	if goos != "linux" {
 		return chosen.Download, chosen.GitHub, strings.ToLower(strings.TrimSpace(chosen.SHA256)), chosen.Size, "MineDeck.exe"
 	}
-	wantAsset = platformAssetName()
+	wantAsset = platformAssetNameFor(goos, goarch)
 	if wantAsset == "" {
 		return "", "", "", 0, ""
 	}
-	if entry := findOptionalLinuxEntry(chosen, wantAsset); entry != nil {
+	if entry := findOptionalLinuxEntry(chosen, goarch); entry != nil {
 		downloadURL = strings.TrimSpace(entry.Download)
 		githubURL = strings.TrimSpace(entry.GitHub)
 		siteSum = strings.ToLower(strings.TrimSpace(entry.SHA256))

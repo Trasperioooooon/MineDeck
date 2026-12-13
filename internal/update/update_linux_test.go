@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,8 +31,9 @@ const (
 	updateHelperEnv     = "MINEDECK_UPDATE_TEST_HELPER"
 	updateHelperLockEnv = "MINEDECK_UPDATE_TEST_LOCK"
 	updateHelperOutEnv  = "MINEDECK_UPDATE_TEST_OUT"
-	updateHelperExeEnv  = "MINEDECK_UPDATE_TEST_EXE"
-	updateHelperArgsEnv = "MINEDECK_UPDATE_TEST_ARGS"
+	updateHelperExeEnv   = "MINEDECK_UPDATE_TEST_EXE"
+	updateHelperArgsEnv  = "MINEDECK_UPDATE_TEST_ARGS"
+	updateHelperStdioEnv = "MINEDECK_UPDATE_TEST_STDIO"
 )
 
 func maybeRunUpdateTestHelper() {
@@ -78,6 +80,10 @@ func runUpdateNewMarkerHelper() {
 	}
 	outPath := os.Getenv(updateHelperOutEnv)
 	body := fmt.Sprintf("pid=%d\nargs=%s\n", os.Getpid(), strings.Join(os.Args[1:], "|"))
+	if os.Getenv(updateHelperStdioEnv) == "1" {
+		fmt.Fprintln(os.Stdout, "relay-inherited-stdout")
+		fmt.Fprintln(os.Stderr, "relay-inherited-stderr")
+	}
 	if err := os.WriteFile(outPath, []byte(body), 0o644); err != nil {
 		os.Exit(13)
 	}
@@ -344,8 +350,16 @@ func TestLinuxSelfUpdateSymlinkResolveAtomicReplaceAndSystemdExit42(t *testing.T
 	if err != nil || st.Mode().Perm() != 0o755 {
 		t.Fatalf("新版二进制权限应为 0755，实际 %v (%v)", st.Mode().Perm(), err)
 	}
-	if ents, _ := os.ReadDir(binDir); len(ents) != 1 || ents[0].Name() != "minedeck" {
-		t.Fatalf("更新完成后目录里不应残留临时文件: %v", ents)
+	if ents, _ := os.ReadDir(binDir); len(ents) != 2 {
+		t.Fatalf("更新完成后目录里只应有 minedeck 与 minedeck.prev: %v", ents)
+	} else {
+		names := []string{ents[0].Name(), ents[1].Name()}
+		if !(names[0] == "minedeck" && names[1] == "minedeck.prev") && !(names[0] == "minedeck.prev" && names[1] == "minedeck") {
+			t.Fatalf("更新完成后目录里不应残留临时文件: %v", names)
+		}
+	}
+	if gotPrev, err := os.ReadFile(realBin + ".prev"); err != nil || !bytes.Equal(gotPrev, oldBytes) {
+		t.Fatalf("更新后应保留旧版备份 minedeck.prev: err=%v len=%d", err, len(gotPrev))
 	}
 	if _, err := os.Stat(filepath.Join(app.CacheDir, platformAssetName())); !os.IsNotExist(err) {
 		t.Fatalf("替换完成后暂存压缩包应已清理: %v", err)
@@ -892,5 +906,220 @@ func TestLinuxManualRelayWaitsExitReleasesLockForwardsArgsAndNoPdeathsig(t *test
 	}
 	if !strings.Contains(string(marker2), "args=-nogui|-port|28555") {
 		t.Fatalf("直接父进程退出后透传参数不对: %q", string(marker2))
+	}
+}
+
+func TestLinuxManualRelayInheritsStdoutAndStderr(t *testing.T) {
+	testExe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binDir := t.TempDir()
+	realExe := filepath.Join(binDir, "minedeck")
+	exeBytes, err := os.ReadFile(testExe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(realExe, exeBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	tmpDir := t.TempDir()
+	stdoutFilePath := filepath.Join(tmpDir, "stdout.log")
+	stderrFilePath := filepath.Join(tmpDir, "stderr.log")
+	outMarker := filepath.Join(tmpDir, "done.txt")
+	lockPath := filepath.Join(tmpDir, ".minedeck.lock")
+
+	stdoutFile, err := os.Create(stdoutFilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderrFile, err := os.Create(stderrFilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = stdoutFile.Close()
+		_ = stderrFile.Close()
+	})
+
+	parent := exec.Command(realExe)
+	parent.Stdout = stdoutFile
+	parent.Stderr = stderrFile
+	parent.Env = append(os.Environ(),
+		updateHelperEnv+"=spawn-relay-and-exit",
+		updateHelperLockEnv+"="+lockPath,
+		updateHelperOutEnv+"="+outMarker,
+		updateHelperExeEnv+"="+realExe,
+		updateHelperArgsEnv+"=-nogui",
+		updateHelperStdioEnv+"=1",
+	)
+	if err := parent.Run(); err != nil {
+		t.Fatalf("父进程 helper 失败: %v", err)
+	}
+	_ = stdoutFile.Close()
+	_ = stderrFile.Close()
+
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(outMarker); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := os.Stat(outMarker); err != nil {
+		t.Fatalf("接棒进程未成功运行新程序: %v", err)
+	}
+
+	// 等新进程写完并退出
+	deadline = time.Now().Add(3 * time.Second)
+	var gotOut, gotErr []byte
+	for time.Now().Before(deadline) {
+		gotOut, _ = os.ReadFile(stdoutFilePath)
+		gotErr, _ = os.ReadFile(stderrFilePath)
+		if strings.Contains(string(gotOut), "relay-inherited-stdout") && strings.Contains(string(gotErr), "relay-inherited-stderr") {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !strings.Contains(string(gotOut), "relay-inherited-stdout") {
+		t.Fatalf("手动接棒新进程未继承父进程标准输出，stdout=%q", string(gotOut))
+	}
+	if !strings.Contains(string(gotErr), "relay-inherited-stderr") {
+		t.Fatalf("手动接棒新进程未继承父进程标准错误，stderr=%q", string(gotErr))
+	}
+}
+
+func TestLinuxSelfUpdatePrevBinaryBackup(t *testing.T) {
+	setupUpdateTestEnv(t)
+	minUpdateExeSize = 16
+
+	binDir := t.TempDir()
+	realBin := filepath.Join(binDir, "minedeck")
+	prevBin := realBin + ".prev"
+
+	v1 := validFakeELF("version-one", 64)
+	v2 := validFakeELF("version-two", 64)
+	v3 := validFakeELF("version-three", 64)
+	if err := os.WriteFile(realBin, v1, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	writeArchive := func(name string, content []byte) string {
+		p := filepath.Join(t.TempDir(), name+".tar.gz")
+		if err := os.WriteFile(p, buildTarGz(t, []tarItem{{name: "minedeck", body: content, mode: 0o755}}), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	// 1. 首次更新（v1 -> v2）：生成 minedeck.prev 且内容等于 v1
+	if err := extractAndReplaceLinuxBinary(writeArchive("v2", v2), realBin, binDir); err != nil {
+		t.Fatalf("首次替换失败: %v", err)
+	}
+	if got, _ := os.ReadFile(realBin); !bytes.Equal(got, v2) {
+		t.Fatalf("首次更新后 minedeck 应为 v2")
+	}
+	if gotPrev, _ := os.ReadFile(prevBin); !bytes.Equal(gotPrev, v1) {
+		t.Fatalf("首次更新后 minedeck.prev 应等于 v1")
+	}
+
+	// 2. 二次更新（v2 -> v3）：原子覆盖旧 minedeck.prev 为 v2
+	if err := extractAndReplaceLinuxBinary(writeArchive("v3", v3), realBin, binDir); err != nil {
+		t.Fatalf("二次替换失败: %v", err)
+	}
+	if got, _ := os.ReadFile(realBin); !bytes.Equal(got, v3) {
+		t.Fatalf("二次更新后 minedeck 应为 v3")
+	}
+	if gotPrev, _ := os.ReadFile(prevBin); !bytes.Equal(gotPrev, v2) {
+		t.Fatalf("二次更新后 minedeck.prev 应覆盖为 v2")
+	}
+
+	// 3. minedeck.prev 预先是指向外部敏感文件的恶意软链：必须原子替换软链本身，绝不跟随改写外部目标
+	victimPath := filepath.Join(t.TempDir(), "victim.txt")
+	victimOrig := []byte("sensitive-do-not-overwrite")
+	if err := os.WriteFile(victimPath, victimOrig, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(prevBin); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victimPath, prevBin); err != nil {
+		t.Fatal(err)
+	}
+	v4 := validFakeELF("version-four", 64)
+	if err := extractAndReplaceLinuxBinary(writeArchive("v4", v4), realBin, binDir); err != nil {
+		t.Fatalf("存在恶意 .prev 软链时替换失败: %v", err)
+	}
+	if lst, err := os.Lstat(prevBin); err != nil || lst.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("minedeck.prev 应被原子替换为普通文件而非保留软链: err=%v mode=%v", err, lst)
+	}
+	if gotPrev, _ := os.ReadFile(prevBin); !bytes.Equal(gotPrev, v3) {
+		t.Fatalf("原子替换软链后 minedeck.prev 内容应等于 v3")
+	}
+	if gotVictim, _ := os.ReadFile(victimPath); !bytes.Equal(gotVictim, victimOrig) {
+		t.Fatalf("绝不能跟随 minedeck.prev 软链改写外部目标文件")
+	}
+
+	// 4. 跨文件系统不支持硬链接时回退复制到 0755 普通文件并原子替换
+	if err := backupLinuxPrevBinaryWith(realBin, binDir, func(string, string) error { return unix.EXDEV }); err != nil {
+		t.Fatalf("EXDEV 回退复制失败: %v", err)
+	}
+	if st, err := os.Stat(prevBin); err != nil || st.Mode().Perm() != 0o755 {
+		t.Fatalf("回退复制的 minedeck.prev 权限应为 0755: err=%v mode=%v", err, st.Mode().Perm())
+	}
+	if gotPrev, _ := os.ReadFile(prevBin); !bytes.Equal(gotPrev, v4) {
+		t.Fatalf("回退复制的 minedeck.prev 内容应等于 v4")
+	}
+}
+
+func TestSystemdEnvWarningAndRestartLog(t *testing.T) {
+	setupUpdateTestEnv(t)
+
+	t.Setenv("INVOCATION_ID", "")
+	t.Setenv("MINEDECK_SYSTEMD", "")
+	t.Setenv("LC_ALL", "")
+	t.Setenv("LC_CTYPE", "")
+	t.Setenv("LANG", "")
+	if w := SystemdEnvWarning(); w != "" {
+		t.Fatalf("非 systemd 环境不应返回告警: %q", w)
+	}
+
+	t.Setenv("INVOCATION_ID", "unit-test-invocation")
+	if w := SystemdEnvWarning(); !strings.Contains(w, "LANG=C.UTF-8") || !strings.Contains(w, "安装脚本") {
+		t.Fatalf("systemd 缺少 UTF-8 locale 应给出明确告警: %q", w)
+	}
+
+	t.Setenv("LANG", "C")
+	if w := SystemdEnvWarning(); w == "" {
+		t.Fatal("LANG=C 应触发 systemd UTF-8 环境告警")
+	}
+
+	t.Setenv("LANG", "C.UTF-8")
+	if w := SystemdEnvWarning(); w != "" {
+		t.Fatalf("LANG=C.UTF-8 不应触发告警: %q", w)
+	}
+
+	t.Setenv("LANG", "C")
+	t.Setenv("LC_CTYPE", "en_US.utf8@euro")
+	if w := SystemdEnvWarning(); w != "" {
+		t.Fatalf("LC_CTYPE=en_US.utf8@euro 应覆盖 LANG=C 且不告警: %q", w)
+	}
+
+	t.Setenv("LC_ALL", "C")
+	t.Setenv("LANG", "zh_CN.UTF-8")
+	if w := SystemdEnvWarning(); w == "" {
+		t.Fatal("LC_ALL=C 优先级高于 LANG，应触发告警")
+	}
+
+	var buf bytes.Buffer
+	oldLog := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(oldLog) })
+	if err := triggerLinuxRestart("/var/lib/minedeck/bin/minedeck"); err != nil {
+		t.Fatalf("triggerLinuxRestart 失败: %v", err)
+	}
+	if ExitCode() != 42 || !strings.Contains(buf.String(), "42") || !strings.Contains(buf.String(), "RestartForceExitStatus=42") {
+		t.Fatalf("systemd 重启日志或退出码不对: code=%d log=%q", ExitCode(), buf.String())
 	}
 }

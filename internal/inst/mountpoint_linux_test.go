@@ -3,10 +3,15 @@
 package inst
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+
+	"minedeck/internal/app"
+	"minedeck/internal/errhint"
 )
 
 func TestUnescapeMountinfoField(t *testing.T) {
@@ -109,5 +114,149 @@ func TestCheckAdoptDirRejectsLinuxMountpoints(t *testing.T) {
 	}
 	if got, err := m.checkAdoptDir(subDir); err != nil || got != subDir {
 		t.Fatalf("挂载点内子文件夹 %q 应允许接管：%q %v", subDir, got, err)
+	}
+
+	// 3. 文件夹内部含嵌套挂载点时（无论直接路径还是经符号链接），checkAdoptDir 均应拦截
+	parentWithNested := filepath.Join(user, "parent-with-nested")
+	nestedMount := filepath.Join(parentWithNested, "mods")
+	if err := os.MkdirAll(nestedMount, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symToParent := filepath.Join(user, "link-to-nested-parent")
+	if err := os.Symlink(parentWithNested, symToParent); err != nil {
+		t.Fatal(err)
+	}
+	miNested := "91 27 8:1 /srv/mods " + strings.ReplaceAll(realPath(nestedMount), " ", `\040`) + " rw,relatime shared:1 - ext4 /dev/root rw\n"
+	if err := os.WriteFile(miPath, []byte(miLine+miNested), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{parentWithNested, symToParent} {
+		if _, err := m.checkAdoptDir(bad); err == nil || !strings.Contains(err.Error(), "内部包含系统挂载点") {
+			t.Fatalf("包含嵌套挂载点的目录 %q 应被 checkAdoptDir 拦截，实际：%v", bad, err)
+		}
+	}
+}
+
+func TestHasNestedMountPointWith(t *testing.T) {
+	miPath := filepath.Join(t.TempDir(), "mountinfo")
+	miContent := strings.Join([]string{
+		"27 1 8:1 / / rw,relatime shared:1 - ext4 /dev/root rw",
+		"90 27 8:2 / /srv/mc/mods rw,relatime - ext4 /dev/sdb1 rw",
+		`91 27 8:3 / /srv/mc/my\040world rw,relatime - ext4 /dev/sdc1 rw`,
+		"92 27 8:4 / /srv/mc2/world rw,relatime - ext4 /dev/sdd1 rw",
+	}, "\n")
+	if err := os.WriteFile(miPath, []byte(miContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if !hasNestedMountPointWith("/srv/mc", miPath) {
+		t.Fatal("/srv/mc 含子挂载点 /srv/mc/mods 与 /srv/mc/my world，应返回 true")
+	}
+	if !hasNestedMountPointWith("/srv", miPath) {
+		t.Fatal("/srv 含多层子挂载点，应返回 true")
+	}
+	if hasNestedMountPointWith("/srv/mc/mods", miPath) {
+		t.Fatal("挂载点本身不应误判为包含嵌套挂载点")
+	}
+	if hasNestedMountPointWith("/srv/mc20", miPath) {
+		t.Fatal("前缀相似的兄弟目录 /srv/mc20 不应误判")
+	}
+	if hasNestedMountPointWith("/srv/other", miPath) {
+		t.Fatal("不含挂载点的目录应返回 false")
+	}
+}
+
+func TestDeleteFilesRejectsMountpointAndNestedMountpoint(t *testing.T) {
+	_, user := adoptEnv(t)
+
+	srvDir := filepath.Join(app.ServersDir, "mnt-srv")
+	nestedDir := filepath.Join(srvDir, "world")
+	writeTree(t, srvDir, map[string]string{
+		"instance.json":   `{"name":"挂载保护服","core":"vanilla","mc":"1.21.1","launchTarget":"jar:server.jar"}`,
+		"world/level.dat": "keep-world-safe",
+		"server.jar":      "keep-jar-safe",
+	})
+
+	m, err := NewManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.ShutdownAll(0) })
+
+	miPath := filepath.Join(t.TempDir(), "mountinfo")
+	oldMI := procSelfMountinfo
+	procSelfMountinfo = miPath
+	t.Cleanup(func() { procSelfMountinfo = oldMI })
+
+	// 1. 实例目录本身成为挂载点：连同文件删除前必须拦截，不删任何文件、不移出列表
+	if err := os.WriteFile(miPath, []byte("90 27 8:1 / "+strings.ReplaceAll(realPath(srvDir), " ", `\040`)+" rw - ext4 /dev/sdb1 rw\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Delete("挂载保护服", true); err == nil || !strings.Contains(err.Error(), "挂载点") {
+		t.Fatalf("挂载点目录删除应被拦截，实际：%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(srvDir, "instance.json")); err != nil {
+		t.Fatalf("拦截后 instance.json 不应被删：%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(nestedDir, "level.dat")); err != nil {
+		t.Fatalf("拦截后 world/level.dat 不应被删：%v", err)
+	}
+	if _, err := m.Get("挂载保护服"); err != nil {
+		t.Fatalf("拦截后实例仍应留在列表里：%v", err)
+	}
+
+	// 2. 实例目录内部有嵌套挂载点：同样在动任何文件前拦截
+	if err := os.WriteFile(miPath, []byte("91 27 8:1 / "+strings.ReplaceAll(realPath(nestedDir), " ", `\040`)+" rw - ext4 /dev/sdc1 rw\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Delete("挂载保护服", true); err == nil || !strings.Contains(err.Error(), "挂载点") {
+		t.Fatalf("含嵌套挂载点的目录删除应被拦截，实际：%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(srvDir, "server.jar")); err != nil {
+		t.Fatalf("拦截嵌套挂载点后 server.jar 不应被删：%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(srvDir, "instance.json")); err != nil {
+		t.Fatalf("拦截嵌套挂载点后 instance.json 不应被删：%v", err)
+	}
+
+	// 3. 实例路径本身是符号链接时，只删链接本身而不跟进目标目录做挂载点拦截
+	symSrv := filepath.Join(user, "sym-mnt-srv")
+	if err := os.Symlink(srvDir, symSrv); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.insts["符号链接服"] = &Instance{
+		Settings: Settings{Name: "符号链接服"},
+		Dir:      symSrv,
+		Console:  newConsole(),
+	}
+	m.mu.Unlock()
+	if err := m.Delete("符号链接服", true); err != nil {
+		t.Fatalf("符号链接实例删除只应删链接本身，不应误拦，实际：%v", err)
+	}
+	if _, err := os.Lstat(symSrv); !os.IsNotExist(err) {
+		t.Fatalf("符号链接本身应已被删除，实际 err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(nestedDir, "level.dat")); err != nil {
+		t.Fatalf("删除符号链接绝不能碰目标目录内的文件：%v", err)
+	}
+}
+
+func TestInstEROFSIncludesReadWritePathsDetail(t *testing.T) {
+	rawErr := &os.PathError{Op: "open", Path: "/mnt/ext/server/instance.json", Err: syscall.EROFS}
+	wrapped := withReadOnlyFSSandboxDetail(rawErr)
+	if !errors.Is(wrapped, syscall.EROFS) {
+		t.Fatalf("withReadOnlyFSSandboxDetail 应保留 EROFS 错误链：%v", wrapped)
+	}
+	if !strings.Contains(wrapped.Error(), "sudo systemctl edit minedeck") || !strings.Contains(wrapped.Error(), "ReadWritePaths=/你的目录") {
+		t.Fatalf("EROFS 原文应包含 ReadWritePaths 可复制命令：%v", wrapped)
+	}
+	// 再次包装不应重复拼接命令文本
+	twice := withReadOnlyFSSandboxDetail(wrapped)
+	if strings.Count(twice.Error(), "sudo systemctl edit minedeck") != 1 {
+		t.Fatalf("不应重复拼接 ReadWritePaths 提示：%v", twice)
+	}
+	if hint := errhint.FromError(wrapped); !strings.Contains(hint, "ReadWritePaths") {
+		t.Fatalf("errhint.FromError(EROFS) 提示不对：%q", hint)
 	}
 }
