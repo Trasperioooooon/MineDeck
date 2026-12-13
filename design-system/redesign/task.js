@@ -916,7 +916,10 @@
       L = edit("已填写的配置会保留，点击「返回修改」可返回表单继续调整。");
       if (T.kind === "map") R = { k: "go", t: "返回服务器", pri: true, tip: failHint };
       else if (DRAFT || K.retry) R = { k: "retry", t: "重试", ic: "refresh", pri: true, tip: T.leftover ? "" : failHint };
-    } else R = { k: "go", t: K.T.go, ic: "check", pri: true };
+    } else {
+      if (T.kind === "export") L = { k: "dl", t: "下载交接包", ic: "download", tip: "将已导出的 .mdpack 交接包下载到当前设备" };
+      R = { k: "go", t: K.T.go, ic: "check", pri: true };
+    }
     if (DOCK === "sink" && !L && !R) R = away();
     return [L, R];
   }
@@ -1035,6 +1038,7 @@
     else if (act === "copyerr") { copyText(T.err); flashOk(a); }
     else if (act === "copylost") { copyText("无法连接 MineDeck（Failed to fetch）"); flashOk(a); }
     else if (act === "copypath") { copyText(T.result); flashOk(a); }
+    else if (act === "dl") { flashOk(a); }
     else if (act === "opendir" || act === "openinst" || act === "ext") { e.preventDefault(); a.animate([{ opacity: 1 }, { opacity: .4 }, { opacity: 1 }], { duration: 300 }); } // 程序里打开文件夹、外链；草图里只闪一下
     else if (act === "trustall") trustAll();
     else if (act === "ackall") ackAll();
