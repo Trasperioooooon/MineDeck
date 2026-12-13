@@ -107,6 +107,8 @@ func maybeRunSubcommand(args []string) (handled bool, code int) {
 		return true, exitOnErr(runTLSRegenCmd(globalDataDir, rest))
 	case "config":
 		return true, exitOnErr(runConfigCmd(globalDataDir, rest))
+	case "tos":
+		return true, exitOnErr(runTOSCmd(rest))
 	default:
 		return false, 0
 	}
@@ -168,6 +170,9 @@ func resolveDataDirForCLI(dirFlag string) (string, error) {
 // 持有 .minedeck.lock 说明后台主服务未在跑，直接在锁内以 0600 原子写盘；
 // 锁被占用则通过 0600 local.sock 调主服务内存锁原子更新。
 func runSingleWriter(dataDir string, ifRunning func() error, ifStopped func() error) error {
+	if err := ensureDataDirOwnerForRoot(dataDir, "write"); err != nil {
+		return err
+	}
 	rel, acquired, err := probeSingleWriter(dataDir)
 	if err != nil {
 		return fmt.Errorf("检查数据目录锁失败：%w", err)
@@ -238,7 +243,8 @@ func runSetupCmd(globalDir string, args []string) error {
 	}
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	dirFlag := fs.String("datadir", globalDir, "数据目录")
-	acceptTOS := fs.Bool("accept-tos", false, "同意《用户服务协议与免责声明》")
+	showTOS := fs.Bool("show-tos", false, "显示第 2 版《MineDeck 用户服务协议与免责声明》全文并退出")
+	acceptTOS := fs.Bool("accept-tos", false, "确认已阅读并同意第 2 版《MineDeck 用户服务协议与免责声明》（开源按现状提供、非官方声明、遵守 EULA 与运营合规责任）")
 	passwordStdin := fs.Bool("password-stdin", false, "从标准输入读取密码")
 	modeFlag := fs.String("mode", "", "监听模式：local | lan | public")
 	localPortFlag := fs.Int("local-port", app.DefaultLocalPort, "回环反代分口时的本机管理端口")
@@ -255,16 +261,23 @@ func runSetupCmd(globalDir string, args []string) error {
 	if len(pos) > 0 {
 		return fmt.Errorf("setup 不接受额外位置参数：%s", strings.Join(pos, " "))
 	}
+	if *showTOS {
+		printFullTOS(os.Stdout)
+		return nil
+	}
 
 	dataDir, err := resolveDataDirForCLI(*dirFlag)
 	if err != nil {
 		return err
 	}
+	if err := ensureDataDirOwnerForRoot(dataDir, "setup"); err != nil {
+		return err
+	}
 
 	reader := bufio.NewReader(os.Stdin)
 	if !*acceptTOS {
-		fmt.Println("MineDeck 是一个 Minecraft 服务器本地/远程管理工具。")
-		fmt.Println("使用即表示同意《用户服务协议与免责声明》（含服务器运行沙箱范围及数据目录隔离说明）。")
+		fmt.Println("MineDeck 是开源免费的 Minecraft Java 版服务端部署与管理工具，仅从公开上游渠道获取服务端并遵循 GNU AGPL-3.0 协议按“现状”提供。")
+		fmt.Println("继续初始化即表示同意第 2 版《用户服务协议与免责声明》（全文可运行 minedeck tos 或 minedeck setup --show-tos 查看，亦见官网 https://minedeck.cn ）。")
 		fmt.Print("是否同意以上协议并继续初始化？[y/N]: ")
 		ans, _ := reader.ReadString('\n')
 		ans = strings.ToLower(strings.TrimSpace(ans))
@@ -309,6 +322,9 @@ func runSetupCmd(globalDir string, args []string) error {
 
 	hosts := splitCommaList(*hostFlag)
 	proxies := splitCommaList(*proxiesFlag)
+	if err := web.ValidateTrustedProxies(proxies); err != nil {
+		return err
+	}
 	certPath := strings.TrimSpace(*certFlag)
 	keyPath := strings.TrimSpace(*keyFlag)
 	if (certPath == "") != (keyPath == "") {
@@ -475,6 +491,9 @@ func runPasswdCmd(globalDir string, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := ensureDataDirOwnerForRoot(dataDir, "passwd"); err != nil {
+		return err
+	}
 	pw, err := readValidatedPassword(*passwordStdin)
 	if err != nil {
 		return err
@@ -518,6 +537,9 @@ func runAuthUnbanCmd(globalDir string, args []string) error {
 	}
 	dataDir, err := resolveDataDirForCLI(*dirFlag)
 	if err != nil {
+		return err
+	}
+	if err := ensureDataDirOwnerForRoot(dataDir, "auth-unban"); err != nil {
 		return err
 	}
 
@@ -609,6 +631,9 @@ func runTokenResetCmd(globalDir string, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := ensureDataDirOwnerForRoot(dataDir, "token-reset"); err != nil {
+		return err
+	}
 	err = runSingleWriter(dataDir, func() error {
 		return callLocalSocket(dataDir, "/_local/token-reset", nil, nil)
 	}, func() error {
@@ -643,6 +668,9 @@ func runTLSRegenCmd(globalDir string, args []string) error {
 	})
 	dataDir, err := resolveDataDirForCLI(*dirFlag)
 	if err != nil {
+		return err
+	}
+	if err := ensureDataDirOwnerForRoot(dataDir, "tls-regen"); err != nil {
 		return err
 	}
 	port := *portFlag
@@ -694,6 +722,7 @@ func runConfigCmd(globalDir string, args []string) error {
 	fs := flag.NewFlagSet("config", flag.ContinueOnError)
 	dirFlag := fs.String("datadir", globalDir, "数据目录")
 	allowLocalAI := fs.Bool("allow-local-ai-url", false, "Linux 服务模式下是否允许 AI 接口访问本机回环与 ollama 预设")
+	allowLocalWebhook := fs.Bool("allow-local-webhook-url", false, "Linux 服务模式下是否允许事件推送（Webhook）访问本机回环与内网私网地址（仍拦截云元数据与链路本地地址）")
 	serversDir := fs.String("servers-dir", "", "自定义服务器实例根目录（空字符串恢复默认）")
 	backupsDir := fs.String("backups-dir", "", "自定义备份根目录（空字符串恢复默认）")
 	updateRepo := fs.String("update-repo", "", "软件更新 GitHub 仓库（如 owner/repo）")
@@ -707,7 +736,7 @@ func runConfigCmd(globalDir string, args []string) error {
 		return err
 	}
 	if len(pos) > 0 {
-		return fmt.Errorf("config 不接受额外位置参数：%s（布尔选项请写 --allow-local-ai-url=true 或 --allow-local-ai-url=false）", strings.Join(pos, " "))
+		return fmt.Errorf("config 不接受额外位置参数：%s（布尔选项请写 --allow-local-ai-url=true 或 --allow-local-webhook-url=false 等）", strings.Join(pos, " "))
 	}
 
 	visited := map[string]bool{}
@@ -724,6 +753,10 @@ func runConfigCmd(globalDir string, args []string) error {
 	if visited["allow-local-ai-url"] {
 		payload["allowLocalAiUrl"] = *allowLocalAI
 		changed = append(changed, fmt.Sprintf("allowLocalAiUrl=%v", *allowLocalAI))
+	}
+	if visited["allow-local-webhook-url"] {
+		payload["allowLocalWebhookUrl"] = *allowLocalWebhook
+		changed = append(changed, fmt.Sprintf("allowLocalWebhookUrl=%v", *allowLocalWebhook))
 	}
 	if visited["servers-dir"] {
 		cleanedServersDir = strings.TrimSpace(*serversDir)
@@ -763,6 +796,9 @@ func runConfigCmd(globalDir string, args []string) error {
 	}
 	if visited["trusted-proxies"] {
 		parsedProxies = splitCommaList(*trustedProxies)
+		if err := web.ValidateTrustedProxies(parsedProxies); err != nil {
+			return err
+		}
 		payload["trustedProxies"] = parsedProxies
 		changed = append(changed, fmt.Sprintf("trustedProxies=%v", parsedProxies))
 	}
@@ -773,11 +809,14 @@ func runConfigCmd(globalDir string, args []string) error {
 	}
 
 	if len(payload) == 0 {
-		return errors.New("请至少指定一项要修改的配置（如 --allow-local-ai-url=true、--servers-dir、--backups-dir、--update-repo）")
+		return errors.New("请至少指定一项要修改的配置（如 --allow-local-ai-url=true、--allow-local-webhook-url=true、--servers-dir、--backups-dir、--update-repo）")
 	}
 
 	dataDir, err := resolveDataDirForCLI(*dirFlag)
 	if err != nil {
+		return err
+	}
+	if err := ensureDataDirOwnerForRoot(dataDir, "config"); err != nil {
 		return err
 	}
 
@@ -787,6 +826,9 @@ func runConfigCmd(globalDir string, args []string) error {
 		_, err := app.UpdateConfig(func(c *app.Config) error {
 			if visited["allow-local-ai-url"] {
 				c.AllowLocalAIURL = *allowLocalAI
+			}
+			if visited["allow-local-webhook-url"] {
+				c.AllowLocalWebhookURL = *allowLocalWebhook
 			}
 			if visited["servers-dir"] {
 				c.ServersDir = cleanedServersDir
@@ -822,4 +864,33 @@ func runConfigCmd(globalDir string, args []string) error {
 		fmt.Println("提示：若服务运行在 systemd 沙箱中，请将新目录加入 ReadWritePaths drop-in 配置后重启服务。")
 	}
 	return nil
+}
+
+func runTOSCmd(args []string) error {
+	fs := flag.NewFlagSet("tos", flag.ContinueOnError)
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("tos 不接受额外位置参数：%s", strings.Join(pos, " "))
+	}
+	printFullTOS(os.Stdout)
+	return nil
+}
+
+func printFullTOS(w io.Writer) {
+	fmt.Fprintln(w, "《MineDeck 用户服务协议与免责声明》（第 2 版）")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "在下载、安装或使用 MineDeck（以下简称“本软件”）前，请仔细阅读本协议。您点击同意或实际使用本软件，即视为您已充分理解并同意接受本协议的全部约束。")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "本软件为开源、免费的 Minecraft Java 版服务端部署与管理辅助工具，仅从 Mojang、PaperMC 等公开上游渠道获取服务端程序并在本地配置运行环境。本软件不包含、不托管亦不分发任何游戏客户端，不修改游戏程序本体，亦不提供任何绕过或破解正版验证的功能。")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "1. 非官方声明与主体说明：本软件为独立开源项目，由个人作者发起并由开源社区贡献者共同参与开发与维护；随迹（杭州）信息技术有限公司仅为其提供官网托管、合规备案及相关基础设施支持，不改变本软件的社区开源属性。本项目及上述各方与 Mojang Studios、Microsoft 及网易公司（中国大陆地区《我的世界》运营方）均无任何隶属、合作、赞助或授权关系。NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT. “Minecraft”及相关商标归其各自权利人所有。")
+	fmt.Fprintln(w, "2. 第三方协议遵守：使用本软件搭建与运行服务端，您须严格遵守 Minecraft 最终用户许可协议（EULA）、Microsoft 服务协议及上游服务端项目的相关条款。本软件仅适配国际 Java 版服务端架构，与中国版《我的世界》账号体系互不相通；如涉及中国版相关服务，请另行遵守网易用户协议。")
+	fmt.Fprintln(w, "3. 正版合规与参数配置：本项目强烈建议您使用正版授权账号并开启正版验证。本软件仅提供对服务端原生配置文件的标准参数管理接口，不对任何规避验证的行为提供支持或引导；是否调整离线模式等配置由您自行决定并独立承担全部法律与安全后果。")
+	fmt.Fprintln(w, "4. 第三方服务与对外运营责任：本软件不对其引导下载或接入的第三方服务端核心、运行环境及内网穿透工具的可用性、合法性与安全性作任何担保。当您通过公网映射或内网穿透向他人开放服务器时，您即作为该服务器的实际运营者，须独立遵守所在地法律法规（含网络安全、数据合规及未成年人保护相关规定），并对服务器内容与运营行为承担全部责任。")
+	fmt.Fprintln(w, "5. 开源许可与责任限制：本软件源代码遵循 GNU AGPL-3.0 协议按“现状（AS IS）”提供，不附带任何明示或默示担保；本协议不构成对 AGPL-3.0 所赋予源代码权利的额外限制。在法律允许的最大范围内，因使用或无法使用本软件引发的任何数据丢失、账号异常、设备故障或其他直接/间接损失，项目作者、全体社区贡献者及随迹（杭州）信息技术有限公司均不承担赔偿责任。")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "官网查看：https://minedeck.cn")
 }

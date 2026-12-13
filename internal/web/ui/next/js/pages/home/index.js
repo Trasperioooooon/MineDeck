@@ -13,6 +13,7 @@ import { errorState, skeletonCard } from "../../kit/states.js";
 import { icon } from "../../lib/icons.js";
 import { svg as wordmarkSvg } from "../../lib/wordmark.js";
 import { createCardActions, partitionInstances } from "./cards.js";
+import { styles as voiceStyles } from "../../parts/voice-setup.js";
 import { createNotices } from "./notices.js";
 import { createSponsor } from "./sponsor.js";
 import {
@@ -26,7 +27,7 @@ import {
   zoomK,
 } from "./util.js";
 
-export const styles = ["pages/home.css"];
+export const styles = ["pages/home.css", ...voiceStyles];
 
 const MODE_META = {
   recent: { title: "最近游玩", label: "最近启动", icon: "clock" },

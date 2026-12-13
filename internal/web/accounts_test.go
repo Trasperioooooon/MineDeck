@@ -21,6 +21,7 @@ import (
 	"minedeck/internal/frpacct"
 	"minedeck/internal/inst"
 	"minedeck/internal/ops/catalog"
+	"minedeck/internal/secret"
 	"minedeck/internal/tunnel"
 )
 
@@ -65,14 +66,17 @@ type acctEnv struct {
 
 func newAcctEnv(t *testing.T) *acctEnv {
 	t.Helper()
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	old := []string{app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir}
+	oldKeyDir := secret.KeyDir()
 	t.Cleanup(func() {
 		app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir = old[0], old[1], old[2], old[3], old[4]
+		secret.SetKeyDir(oldKeyDir)
 	})
 	app.Base = t.TempDir()
+	secret.SetKeyDir(app.Base)
 	app.ServersDir = filepath.Join(app.Base, "servers")
 	app.BackupsDir = filepath.Join(app.Base, "backups")
 	app.CacheDir = filepath.Join(app.Base, "cache")
@@ -103,6 +107,10 @@ func (e *acctEnv) call(t *testing.T, method, path, body string, want int, opts .
 
 // 账户的接口：未登录回 401；已登录远程管理员按设计 6.2 节第一组放开全部 10 个接口（且不泄露密钥）；本机照常，没连上时回 409。
 func TestAccountRoutesLocalOnly(t *testing.T) {
+	oldForceRemote := testForceLinuxRemoteAdmin
+	testForceLinuxRemoteAdmin = true
+	t.Cleanup(func() { testForceLinuxRemoteAdmin = oldForceRemote })
+
 	e := newAcctEnv(t)
 	login := e.call(t, "POST", "/api/login", `{"password":"`+lanPass+`"}`, 200, fromLAN, noToken)
 	cookie := login.Result().Cookies()
@@ -168,10 +176,20 @@ func TestAccountCreateAlreadyOnPlatform(t *testing.T) {
 	if err := os.WriteFile(p, []byte(`{"seq":0,"tunnels":[]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(p, 0o444); err != nil {
-		t.Fatal(err)
+	if runtime.GOOS == "windows" {
+		if err := os.Chmod(p, 0o444); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
+	} else {
+		if os.Geteuid() == 0 {
+			t.Skip("root 用户忽略目录只读权限")
+		}
+		if err := os.Chmod(app.Base, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(app.Base, 0o755) })
 	}
-	t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
 	rec := e.call(t, "POST", "/api/accounts/natfrp/tunnels", `{"node":5,"localPort":25565}`, 500, fromUI)
 	var body struct {
 		OK                bool           `json:"ok"`

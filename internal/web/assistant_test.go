@@ -199,6 +199,10 @@ func TestAssistantRoutes(t *testing.T) {
 	f := e.useFakeLLM(t)
 	sid := e.newSession(t, "生存服")
 	sp := "/api/assistant/sessions/" + sid
+	lanAssistantCode, lanAssistantErr := 403, "仅支持在本机修改"
+	if isRemoteAdminPlatformAllowed() {
+		lanAssistantCode, lanAssistantErr = 200, ""
+	}
 	cases := []struct {
 		method, path, body string
 		code               int
@@ -219,7 +223,7 @@ func TestAssistantRoutes(t *testing.T) {
 		{"POST", "/api/ops/proposals/p_nope/confirm", `{"ack":true}`, 404, "提案不存在", nil},
 		{"POST", "/api/ops/proposals/p_nope/reject", `{"reason":"不要"}`, 404, "提案不存在", nil},
 		{"PUT", "/api/ai/assistant", `{"lan":false}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
-		{"PUT", "/api/ai/assistant", `{"lan":false}`, 200, "", []reqOpt{fromLAN}},
+		{"PUT", "/api/ai/assistant", `{"lan":false}`, lanAssistantCode, lanAssistantErr, []reqOpt{fromLAN}},
 		{"PUT", "/api/ai/assistant", `{"lan":true}`, 200, "", nil},
 		{"GET", ip + "/console/tail?lines=50&level=warn", "", 200, "", nil},
 		{"GET", ip + "/console/tail?lines=abc", "", 400, "参数 lines", nil},
@@ -405,6 +409,9 @@ func TestAssistantLAN(t *testing.T) {
 	e.call(t, "POST", "/api/ops/proposals/"+pid+"/confirm", `{}`, 403, fromLAN)
 	e.call(t, "POST", "/api/ops/proposals/"+pid+"/reject", `{}`, 403, fromLAN)
 	e.call(t, "PUT", "/api/ai/assistant", `{"lan":true}`, 401, fromLAN, noToken)
+	if !isRemoteAdminPlatformAllowed() {
+		e.call(t, "PUT", "/api/ai/assistant", `{"lan":true}`, 403, fromLAN)
+	}
 	e.call(t, "PUT", "/api/ai/read-files", `{"mode":"always"}`, 403, fromLAN)
 	if count() != 2 {
 		t.Error("本机照常能用")
@@ -418,7 +425,11 @@ func TestAssistantLAN(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(app.ServersDir, "s1", "server.properties")); !strings.Contains(string(b), "max-players=20") {
 		t.Errorf("拒绝了还改了文件：%s", b)
 	}
-	e.call(t, "PUT", "/api/ai/assistant", `{"lan":true}`, 200, fromLAN)
+	reopenOpt := fromUI
+	if isRemoteAdminPlatformAllowed() {
+		reopenOpt = fromLAN
+	}
+	e.call(t, "PUT", "/api/ai/assistant", `{"lan":true}`, 200, reopenOpt)
 	_ = json.Unmarshal(e.call(t, "GET", "/api/assistant", "", 200, fromLAN).Body.Bytes(), &st)
 	if !st.Data.Allowed {
 		t.Errorf("重新打开后局域网能用：%+v", st.Data)

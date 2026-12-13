@@ -166,14 +166,7 @@ func onPlatform(t *testing.T, err error) *OnPlatformError {
 func TestCreateSavedFailIsOnPlatform(t *testing.T) {
 	needDPAPI(t)
 	e := newEnv(t).connected()
-	p := filepath.Join(app.Base, "tunnels.json")
-	if err := os.WriteFile(p, []byte(`{"seq":0,"tunnels":[]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(p, 0o444); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
+	readOnlyTunnels(t)
 	e.svc.tun = tunnel.NewManager()
 	_, err := e.svc.CreateTunnel(context.Background(), CreateRequest{Provider: OpenFrp, Node: 2, LocalPort: 25565})
 	op := onPlatform(t, err)
@@ -437,11 +430,7 @@ func TestDeletePartial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(app.Base, "tunnels.json")
-	if err := os.Chmod(p, 0o444); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
+	readOnlyTunnels(t)
 	_, err = e.svc.DeleteWithPlatform(context.Background(), a.ID)
 	var pd *PartialDeleteError
 	if !errors.As(err, &pd) || pd.Code != 500 || pd.ErrorFields()["platformDeleted"] != true {

@@ -598,20 +598,34 @@ func remoteAccessEnabled(cfg app.Config) bool {
 }
 
 // useHostCookieOnly 返回是否必须严格仅使用 __Host-minedeck_session 并忽略 amh_session。
+// 注：public 模式下仅直连回环明文 HTTP 允许使用写下的 amh_session（也可兼容带入 __Host-minedeck_session）；
+// 经 HTTPS 或非直连回环请求仍严格仅认 __Host-minedeck_session。
 func useHostCookieOnly(info reqAuthInfo, cfg app.Config) bool {
-	return info.IsHTTPS || info.Mode == app.ListenModePublic || cfg.EffectiveListenMode() == app.ListenModePublic
+	if info.IsHTTPS {
+		return true
+	}
+	return (info.Mode == app.ListenModePublic || cfg.EffectiveListenMode() == app.ListenModePublic) && !info.DirectLocal
 }
 
 func readSessionCookie(r *http.Request, info reqAuthInfo, cfg app.Config) string {
-	name := sessionCookieHTTP
 	if useHostCookieOnly(info, cfg) {
-		name = sessionCookieHTTPS
+		c, err := r.Cookie(sessionCookieHTTPS)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(c.Value)
 	}
-	c, err := r.Cookie(name)
-	if err != nil {
-		return ""
+	if c, err := r.Cookie(sessionCookieHTTP); err == nil {
+		if v := strings.TrimSpace(c.Value); v != "" {
+			return v
+		}
 	}
-	return strings.TrimSpace(c.Value)
+	if info.DirectLocal {
+		if c, err := r.Cookie(sessionCookieHTTPS); err == nil {
+			return strings.TrimSpace(c.Value)
+		}
+	}
+	return ""
 }
 
 func writeSessionCookie(w http.ResponseWriter, r *http.Request, info reqAuthInfo, rawToken string, expiresAt time.Time) {

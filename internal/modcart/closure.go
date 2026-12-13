@@ -219,7 +219,21 @@ func (s *Service) ClosureWith(ctx context.Context, items []Item, staged []LocalF
 			}
 		}
 		// 只写了版本 ID 的依赖：先查出是哪个项目。必装的还要看钉死的那个版本能不能用，能用就装它
-		// （可选和不兼容的钉死版本不能拿来当必装前置的版本）。
+		// （可选和不兼容的钉死版本不能拿来当必装前置的版本）。这一层要查的版本先一次批量查好（#45：少用 Modrinth 的额度）
+		var vids []string
+		for _, d := range req {
+			if d.dep.VersionID != "" && (d.dep.ProjectID == "" || !(inCart[d.dep.ProjectID] || planned[d.dep.ProjectID])) {
+				vids = append(vids, d.dep.VersionID)
+			}
+		}
+		for _, list := range [][]need{opt, embedded} {
+			for _, d := range list {
+				if d.dep.ProjectID == "" && d.dep.VersionID != "" {
+					vids = append(vids, d.dep.VersionID)
+				}
+			}
+		}
+		r.prefetch(ctx, vids)
 		pinned := map[string]File{}
 		for i := range req {
 			d := &req[i].dep
@@ -375,6 +389,13 @@ func (s *Service) ClosureWith(ctx context.Context, items []Item, staged []LocalF
 	for pid, i := range st.byProject {
 		toInstall[pid] = st.files[i].ver.ID
 	}
+	var ivids []string
+	for _, n := range incompat {
+		if n.dep.ProjectID == "" && n.dep.VersionID != "" {
+			ivids = append(ivids, n.dep.VersionID)
+		}
+	}
+	r.prefetch(ctx, ivids)
 	var ipids []string
 	for i := range incompat {
 		if err := r.fillProject(ctx, &incompat[i].dep); err != nil {
@@ -443,6 +464,24 @@ func (r *resolver) fillProject(ctx context.Context, d *MRDep) error {
 	return nil
 }
 
+// prefetch 把这些版本一次批量查好（/versions?ids=[…]），之后 r.version 直接用。只有一个要查时和单查一样，不批量；
+// 批量查失败就算了，照旧一个一个查（查不到的版本也是一个一个查，好报「那个版本已经没有了」）。只在主流程里调。
+func (r *resolver) prefetch(ctx context.Context, ids []string) {
+	var need []string
+	for _, id := range ids {
+		if _, ok := r.byVersion[id]; !ok && id != "" && !slices.Contains(need, id) {
+			need = append(need, id)
+		}
+	}
+	if len(need) < 2 {
+		return
+	}
+	got, _ := r.s.versionsBatch(ctx, need)
+	for id, v := range got {
+		r.byVersion[id] = v
+	}
+}
+
 // version 查单个版本（同一次计算里查过的不再查）。只在 Closure 的主流程里调，不用加锁。
 func (r *resolver) version(ctx context.Context, id string) (mrVersion, error) {
 	if v, ok := r.byVersion[id]; ok {
@@ -455,7 +494,7 @@ func (r *resolver) version(ctx context.Context, id string) (mrVersion, error) {
 	return v, err
 }
 
-// brief 列进 Missing / Optional 时去掉下载地址、哈希和依赖：给 AI 看的结果要短（16KB 上限）。
+// brief 列进 Missing / Optional 时去掉下载地址、哈希和依赖：给 AI 看的结果要短（单个工具结果 64 KB，见 ops/catalog 的 aiBudget）。
 func brief(f File) File {
 	f.URL, f.SHA1, f.SHA512, f.ServerSide, f.ClientSide, f.Deps = "", "", "", "", "", nil
 	return f

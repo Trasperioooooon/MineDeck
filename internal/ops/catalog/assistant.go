@@ -24,17 +24,17 @@ func NewAssistant(reg *ops.Registry, aiSvc *ai.Service, token string) *assistant
 // 它们的备份（原名后面接点的）也不读。从各自定义的地方取，挪了位置这里跟着变。
 func protectedFiles() []string {
 	return []string{
-		app.ConfigFile(), app.SecretsFile(), tunnel.ListFile(), mcp.DataDir(app.Base),
+		app.ConfigFile(), app.SecretsFile(), app.SecretKeyFile(), tunnel.ListFile(), mcp.DataDir(app.Base),
 		filepath.Join(app.Base, "data", "local.token"),
 		filepath.Join(app.Base, "data", "sessions.json"),
 		filepath.Join(app.Base, "data", "auth-audit.jsonl"),
 		filepath.Join(app.Base, "data", "local.sock"),
-		filepath.Join(app.Base, "data", "secret.key"),
+		filepath.Join(app.Base, "data", "tls-selfsigned.key"),
 		filepath.Join(app.Base, "local.token"),
 		filepath.Join(app.Base, "sessions.json"),
 		filepath.Join(app.Base, "auth-audit.jsonl"),
 		filepath.Join(app.Base, "local.sock"),
-		filepath.Join(app.Base, "secret.key"),
+		filepath.Join(app.Base, "tls-selfsigned.key"),
 	}
 }
 

@@ -19,6 +19,10 @@ import (
 )
 
 func TestBGManageRemoteAdminAndAuth(t *testing.T) {
+	oldForceRemote := testForceLinuxRemoteAdmin
+	testForceLinuxRemoteAdmin = true
+	t.Cleanup(func() { testForceLinuxRemoteAdmin = oldForceRemote })
+
 	oldBase, oldSrv, oldBak, oldCache, oldRt := app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir
 	oldReady := app.StorageReady()
 	oldCfg := app.GetConfig()

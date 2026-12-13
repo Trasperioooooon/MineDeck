@@ -22,6 +22,7 @@ import (
 	"minedeck/internal/mcp"
 	"minedeck/internal/ops"
 	"minedeck/internal/ops/catalog"
+	"minedeck/internal/secret"
 	"minedeck/internal/tunnel"
 )
 
@@ -78,16 +79,19 @@ const (
 
 func newFullEnv(t *testing.T) *fullEnv {
 	t.Helper()
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	old := []string{app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir}
 	resetLoginLimiterForTest()
+	oldKeyDir := secret.KeyDir()
 	t.Cleanup(func() {
 		resetLoginLimiterForTest()
 		app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir = old[0], old[1], old[2], old[3], old[4]
+		secret.SetKeyDir(oldKeyDir)
 	})
 	app.Base = t.TempDir()
+	secret.SetKeyDir(app.Base)
 	app.ServersDir = filepath.Join(app.Base, "servers")
 	app.BackupsDir = filepath.Join(app.Base, "backups")
 	app.CacheDir = filepath.Join(app.Base, "cache")
@@ -214,6 +218,36 @@ func pattern(path string) string {
 func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 	e := newFullEnv(t)
 	ip := "/api/instances/%E7%94%9F%E5%AD%98%E6%9C%8D" // 生存服
+	rootDir := `C:\\`
+	updateApplyErr := "未配置更新仓库"
+	tunnelStartErr := "没能向樱花穿透查到 frpc 的版本和下载地址"
+	if runtime.GOOS != "windows" {
+		rootDir = "/"
+		// 阶段二仅接入密钥存储，Linux 自动更新（阶段五）与 frpc 下载闸门（阶段三）尚未放开时兼容阶段门禁提示；放开后仍沿用原预期。
+		updateApplyErr = "未配置更新仓库|不能在程序里自动更新"
+		tunnelStartErr = "没能向樱花穿透查到 frpc 的版本和下载地址|内网穿透目前只支持 Windows"
+	}
+	openPathLocalErr := "文件夹不存在"
+	ollamaCode := 200
+	if runtime.GOOS == "linux" {
+		openPathLocalErr = "Linux 无界面服务端模式不支持「打开文件夹」"
+		ollamaCode = 400
+	}
+	remoteAdminAllowed := isRemoteAdminPlatformAllowed()
+	javasRemoveRemoteCode, javasRemoveRemoteErr := 403, "仅支持在本机操作"
+	leftoversRemoteCode := 403
+	leftoversDiscardRemoteCode, leftoversDiscardRemoteErr := 403, "仅支持在本机操作"
+	pendingRemoteCode, pendingRemoteErr := 403, "仅支持在本机操作"
+	adoptRemoteErr := "接管已有服务器仅支持在本机操作"
+	aiProviderRemoteCode := 403
+	if remoteAdminAllowed {
+		javasRemoveRemoteCode, javasRemoveRemoteErr = 400, "没有安装 Java 21 的便携运行时"
+		leftoversRemoteCode = 200
+		leftoversDiscardRemoteCode, leftoversDiscardRemoteErr = 400, "没有这一项"
+		pendingRemoteCode, pendingRemoteErr = 404, "任务不存在"
+		adoptRemoteErr = "远程管理员只允许扫描和接管 imports/ 目录下的一级子目录"
+		aiProviderRemoteCode = 200
+	}
 	cases := []struct {
 		method, path, body string
 		code               int
@@ -224,7 +258,7 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"GET", "/api/bg", "", 200, "", nil},
 		{"POST", "/api/pickdir", "", 403, "文件夹选择仅支持在本机操作（远程管理时请手动填写路径）", []reqOpt{fromLAN}},
 		{"POST", "/api/openpath", `{"path":"C:\\"}`, 403, "打开文件夹仅支持在本机操作", []reqOpt{fromLAN}},
-		{"POST", "/api/openpath", `{"path":"` + strings.ReplaceAll(filepath.Join(app.Base, "nope"), `\`, `\\`) + `"}`, 400, "文件夹不存在", nil},
+		{"POST", "/api/openpath", `{"path":"` + strings.ReplaceAll(filepath.Join(app.Base, "nope"), `\`, `\\`) + `"}`, 400, openPathLocalErr, nil},
 		{"POST", "/api/login", `{"password":"wrong"}`, 401, "密码错误", []reqOpt{fromLAN, noToken}},
 		{"POST", "/api/shutdown", "", 200, "", nil},
 		{"PUT", "/api/config", `{"backupKeep":5000}`, 200, "", nil},
@@ -236,7 +270,7 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"PUT", "/api/config", `{"webhookUrl":"https://exa mple.com/x"}`, 400, "Webhook 地址的格式不对", nil},
 		{"PUT", "/api/config", ``, 400, "EOF", nil},
 		{"POST", "/api/update/check", "", 502, "未配置更新仓库", nil},
-		{"POST", "/api/update/apply", "", 502, "未配置更新仓库", nil},
+		{"POST", "/api/update/apply", "", 502, updateApplyErr, nil},
 		{"GET", ip + "/resources/search?q=jei", "", 400, "该核心不支持安装模组/插件", nil},
 		{"GET", "/api/instances/nope/resources/search?q=jei", "", 404, "服务器「nope」不存在", nil},
 		{"POST", ip + "/resources/install", `{}`, 400, "缺少项目 ID", nil},
@@ -248,24 +282,24 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"POST", "/api/javas/scan", "", 200, "", nil},
 		{"POST", "/api/javas/add", `{"path":"C:\\java.exe"}`, 403, "添加本机 Java 仅支持在本机操作", []reqOpt{fromLAN}},
 		{"POST", "/api/javas/remove", `{"major":21,"confirm":true}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
-		{"POST", "/api/javas/remove", `{"major":21,"confirm":true}`, 400, "没有安装 Java 21 的便携运行时", []reqOpt{fromLAN}},
+		{"POST", "/api/javas/remove", `{"major":21,"confirm":true}`, javasRemoveRemoteCode, javasRemoveRemoteErr, []reqOpt{fromLAN}},
 		{"GET", "/api/creating-leftovers", "", 401, "需要登录", []reqOpt{fromLAN, noToken}},
-		{"GET", "/api/creating-leftovers", "", 200, "", []reqOpt{fromLAN}},
+		{"GET", "/api/creating-leftovers", "", leftoversRemoteCode, "", []reqOpt{fromLAN}},
 		{"POST", "/api/creating-leftovers/discard", `{"id":"0/x","confirm":true}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
-		{"POST", "/api/creating-leftovers/discard", `{"id":"0/x","confirm":true}`, 400, "没有这一项", []reqOpt{fromLAN}},
+		{"POST", "/api/creating-leftovers/discard", `{"id":"0/x","confirm":true}`, leftoversDiscardRemoteCode, leftoversDiscardRemoteErr, []reqOpt{fromLAN}},
 		{"GET", "/api/instances", "", 200, "", nil},
 		{"POST", "/api/instances", `{"name":"","core":"paper","mc":"1.21.4","eula":true}`, 400, "服务器名称需为 1~40 个字符", nil},
 		{"POST", "/api/import/modpack", "", 400, "上传解析失败", nil},
-		// 处置导入的待决文件：未登录 401；远程管理员非本地路径分支放行（任务不在 404）；空动作清单 400
+		// 处置导入的待决文件：未登录 401；远程管理员放行至任务不在 404（非 Linux 普通 LAN 403）；空动作清单 400
 		{"POST", "/api/import/pending/t999", `{"items":[{"id":"p1","act":"skip"}]}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
-		{"POST", "/api/import/pending/t999", `{"items":[{"id":"p1","act":"skip"}]}`, 404, "任务不存在", []reqOpt{fromLAN}},
+		{"POST", "/api/import/pending/t999", `{"items":[{"id":"p1","act":"skip"}]}`, pendingRemoteCode, pendingRemoteErr, []reqOpt{fromLAN}},
 		{"POST", "/api/import/pending/t999", `{"items":[]}`, 400, "没有要处理的项", nil},
 		{"POST", "/api/import/pending/t999", `{"items":[{"id":"p1","act":"skip"}]}`, 404, "任务不存在", nil},
 		{"POST", "/api/import/pending/t999", `{"items":[{"id":"p1","act":"毁掉"}]}`, 400, "", nil},
-		// 接管已有服务器：远程管理员传非 imports/ 路径回 403；本机上文件夹不对时就地说明
-		{"POST", "/api/adopt/scan", `{"dir":"C:\\"}`, 403, "远程管理员只允许扫描和接管 imports/ 目录下的一级子目录", []reqOpt{fromLAN}},
-		{"POST", "/api/adopt", `{"dir":"C:\\srv","name":"x","core":"paper","mc":"1.21.4","launchTarget":"jar:server.jar"}`, 403, "远程管理员只允许扫描和接管 imports/ 目录下的一级子目录", []reqOpt{fromLAN}},
-		{"POST", "/api/adopt/scan", `{"dir":"C:\\"}`, 400, "不能选整个磁盘", nil},
+		// 接管已有服务器：Linux 远程管理员传非 imports/ 路径回 403（非 Linux 回仅本机 403）；本机上文件夹不对时就地说明
+		{"POST", "/api/adopt/scan", `{"dir":"C:\\"}`, 403, adoptRemoteErr, []reqOpt{fromLAN}},
+		{"POST", "/api/adopt", `{"dir":"C:\\srv","name":"x","core":"paper","mc":"1.21.4","launchTarget":"jar:server.jar"}`, 403, adoptRemoteErr, []reqOpt{fromLAN}},
+		{"POST", "/api/adopt/scan", `{"dir":"` + rootDir + `"}`, 400, "不能选整个磁盘", nil},
 		{"POST", "/api/adopt/scan", `{}`, 400, "", nil},
 		{"POST", "/api/adopt", `{"dir":"relative","name":"x","core":"paper","mc":"1.21.4","launchTarget":"jar:server.jar"}`, 400, "请填完整的路径", nil},
 		{"GET", "/api/tasks", "", 200, "", nil},
@@ -298,7 +332,7 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"POST", "/api/tunnels", `{"provider":"natfrp","name":"樱花 3","credential":"` + sakuraKey + `","proxyId":"8,9"}`, 400, "隧道 ID 只能是数字", nil},
 		{"PUT", "/api/tunnels/" + e.tunID, `{"proxyId":"8,9"}`, 400, "隧道 ID 只能是数字", nil},
 		{"DELETE", "/api/tunnels/tun999", "", 400, "隧道不存在", nil},
-		{"POST", "/api/tunnels/" + e.tunID + "/start", "", 400, "没能向樱花穿透查到 frpc 的版本和下载地址", nil},
+		{"POST", "/api/tunnels/" + e.tunID + "/start", "", 400, tunnelStartErr, nil},
 		{"POST", "/api/tunnels/" + e.tunID + "/stop", "", 400, "隧道未在运行", nil},
 		{"GET", "/api/tunnels/" + e.tunID + "/console", "", 200, "", nil},
 		{"POST", ip + "/start", "", 400, "找不到这台服务器用的 Java", nil},
@@ -322,8 +356,8 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"PUT", "/api/ai/quota", `{"assistant":200000}`, 200, "", nil},
 		{"PUT", "/api/ai/prices", `{"prices":[{"model":"deepseek-v4-flash","currency":"CNY","input":2,"output":8}]}`, 200, "", nil},
 		{"PUT", "/api/ai/provider", `{"preset":"deepseek"}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
-		{"PUT", "/api/ai/provider", `{"preset":"deepseek"}`, 200, "", []reqOpt{fromLAN}},
-		{"PUT", "/api/ai/provider", `{"preset":"ollama","model":"qwen3:8b"}`, 200, "", nil},
+		{"PUT", "/api/ai/provider", `{"preset":"deepseek"}`, aiProviderRemoteCode, "", []reqOpt{fromLAN}},
+		{"PUT", "/api/ai/provider", `{"preset":"ollama","model":"qwen3:8b"}`, ollamaCode, "", nil},
 	}
 	seen := map[string]bool{}
 	for _, c := range cases {
@@ -347,8 +381,17 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		if resp.OK != (c.code == 200) || (c.code == 200 && len(resp.Data) == 0) {
 			t.Errorf("%s %s：响应结构不对：%s", c.method, c.path, rec.Body)
 		}
-		if c.errHas != "" && !strings.Contains(resp.Error, c.errHas) {
-			t.Errorf("%s %s：错误「%s」里应有「%s」", c.method, c.path, resp.Error, c.errHas)
+		if c.errHas != "" {
+			matched := false
+			for _, want := range strings.Split(c.errHas, "|") {
+				if strings.Contains(resp.Error, want) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				t.Errorf("%s %s：错误「%s」里应有「%s」", c.method, c.path, resp.Error, c.errHas)
+			}
 		}
 	}
 	// 壁纸图片（本机直连凭 X-Token 握手后的 amh_local_media，非本机未登录禁止读取）

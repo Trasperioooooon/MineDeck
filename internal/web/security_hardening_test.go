@@ -589,6 +589,8 @@ func TestSessionHardeningSingleSourceCookieAndSSECancel(t *testing.T) {
 	}
 
 	// 验证踢除设备同样立即断开对应 SSE，并达到 20 设备上限淘汰最旧设备
+	oldForceRemote := testForceLinuxRemoteAdmin
+	testForceLinuxRemoteAdmin = true
 	var hooked bool
 	populateRemoteCaller = func(c *ops.Caller, sid string, remoteAdmin bool, fn func(string) error) {
 		hooked = sid != "" && remoteAdmin && fn != nil
@@ -611,6 +613,7 @@ func TestSessionHardeningSingleSourceCookieAndSSECancel(t *testing.T) {
 	if probeRec.Code != http.StatusOK || !hooked {
 		t.Fatalf("session auth / populateRemoteCaller hook failed: code=%d hooked=%v", probeRec.Code, hooked)
 	}
+	testForceLinuxRemoteAdmin = oldForceRemote
 
 	// 创建 20 个后续会话触发淘汰最旧会话 rec1
 	for i := 0; i < sessionMaxActive; i++ {
@@ -654,9 +657,10 @@ func TestSecurityHeadersCSRFCrossSiteOriginAndNoQueryToken(t *testing.T) {
 	if xRec.Code != http.StatusOK {
 		t.Fatalf("direct local X-Token expected 200, got %d", xRec.Code)
 	}
+	wantMediaCookieName := localMediaCookieName + "_27333"
 	var mediaCookie *http.Cookie
 	for _, c := range xRec.Result().Cookies() {
-		if c.Name == localMediaCookieName {
+		if c.Name == wantMediaCookieName {
 			mediaCookie = c
 		}
 	}

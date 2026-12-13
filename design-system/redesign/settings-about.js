@@ -47,6 +47,9 @@
 // 草图专用：外壳的 &update=1 是启动时查到新版本；&up=downloading 一打开就在下载，&up=ready 一打开就是下载好了等重启；
 // &fail=1 让「开机自动启动」打开时写注册表失败（看拦下来的样子）；&from=lan 看从局域网打开时的 Webhook（地址是 https://example.com/***，点进框全选，悬停多一句）。
 // 外链在草图里不跳转（悬停看地址），两份许可原文能打开。没画的：Webhook 读取失败。
+// 12-09 作者定（#47 自动开服）：开关名改成「开机自动启动 MineDeck」，悬停里写清它只启动 MineDeck、不启动服务器，指路到详情页「定时任务」的
+//   「随 MineDeck 启动」，最后一段列出眼下开着这一项的服务器（程序从服务器列表的 autoStart 取；一个值只在详情页那一处改，这里只在悬停里说）。
+//   草图里列的是详情页草图那台开着的「生存服 · 朋友」；&autosrv=0 看一台都没有时的说法。
 (() => {
   window.SETTINGS_SECS = window.SETTINGS_SECS || {};
   const EASE_IN = "cubic-bezier(.4, 0, 1, 1)", EASE_OUT = "cubic-bezier(.2, .7, .2, 1)", SLIDE = "cubic-bezier(.3, .7, .2, 1)";
@@ -81,10 +84,14 @@
     { k: "tray", label: "关闭窗口时最小化到托盘（不退出）",
       tip: "开启后，点击关闭按钮将最小化至系统托盘，程序与服务器继续运行；点击托盘图标可恢复窗口（首次最小化时将发送一次系统通知）。"
         + "如需退出，可右键托盘图标，或在本页底部点击「退出 MineDeck」。关闭后，点击关闭按钮将停止服务器并退出程序（有运行中的服务器时会先确认）。" },
-    { k: "auto", label: "开机自动启动",
-      tip: "登录 Windows 后自动在系统托盘静默启动，无需管理员权限（若移动过程序文件夹，需重新切换此开关以更新启动路径）。" },
+    { k: "auto", label: "开机自动启动 MineDeck",
+      tip: "登录 Windows 后在系统托盘中静默启动 MineDeck，无需管理员权限（若移动过程序文件夹，需重新切换此开关以更新启动路径）。"
+        + "此项不会启动服务器；需要随 MineDeck 启动的服务器，请在其详情页「定时任务」中开启「随 MineDeck 启动」。" },
   ];
-  const swHTML = r => `<button type="button" class="sab-swr${r.sep ? " sep" : ""}${W[r.k] ? " on" : ""}" data-sab="sw" data-k="${r.k}" role="switch" aria-checked="${W[r.k]}" title="${esc(r.tip)}">`
+  // 「开机自动启动 MineDeck」悬停的最后一段：眼下随 MineDeck 启动的服务器（草图：&autosrv=0 一台都没有）
+  const autoList = () => C?.QS.get("autosrv") === "0" ? "当前没有服务器随 MineDeck 启动" : "当前随 MineDeck 启动：生存服 · 朋友";
+  const swTip = r => r.k === "auto" ? `${r.tip}\n${autoList()}` : r.tip;
+  const swHTML = r => `<button type="button" class="sab-swr${r.sep ? " sep" : ""}${W[r.k] ? " on" : ""}" data-sab="sw" data-k="${r.k}" role="switch" aria-checked="${W[r.k]}" title="${esc(swTip(r))}">`
     + `<span class="sab-sw"></span><span class="sab-sl">${esc(r.label)}</span><span class="sab-sm"></span></button>`;
   const paintSw = el => { const on = W[el.dataset.k]; el.classList.toggle("on", on); el.setAttribute("aria-checked", on); };
   function toggleSw(el) {

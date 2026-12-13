@@ -139,8 +139,24 @@ func localMediaCookieValue(tok string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+func localMediaCookieNameFor(r *http.Request) string {
+	if r != nil {
+		_, port, err := splitHostPort(strings.TrimSpace(r.Host))
+		if err == nil && port != "" {
+			return localMediaCookieName + "_" + port
+		}
+		if lp := app.RuntimeLocalPort; lp > 0 {
+			return localMediaCookieName + "_" + strconv.Itoa(lp)
+		}
+		if r.TLS != nil {
+			return localMediaCookieName + "_443"
+		}
+	}
+	return localMediaCookieName + "_80"
+}
+
 func validLocalMediaCookie(r *http.Request) bool {
-	c, err := r.Cookie(localMediaCookieName)
+	c, err := r.Cookie(localMediaCookieNameFor(r))
 	if err != nil || c.Value == "" {
 		return false
 	}
@@ -153,7 +169,7 @@ func issueLocalMediaCookieIfNeeded(w http.ResponseWriter, r *http.Request, isHTT
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     localMediaCookieName,
+		Name:     localMediaCookieNameFor(r),
 		Value:    localMediaCookieValue(getLocalToken()),
 		Path:     "/",
 		HttpOnly: true,
@@ -274,7 +290,7 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{
 			"authMode":     "session",
 			"local":        false,
-			"remoteAdmin":  true,
+			"remoteAdmin":  isRemoteAdminPlatformAllowed(),
 			"sessionId":    info.Session.ID,
 			"csrfToken":    info.Session.CSRFToken,
 			"device":       info.Session.Device,
@@ -588,11 +604,12 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		TrustedProxies *[]string `json:"trustedProxies"`
 		AllowedHosts   *[]string `json:"allowedHosts"`
 		PasswordHash   *string   `json:"passwordHash"`
-		ServersDir      *string   `json:"serversDir"`
-		BackupsDir      *string   `json:"backupsDir"`
-		UpdateRepo      *string   `json:"updateRepo"`
-		AllowLocalAIURL *bool     `json:"allowLocalAiUrl"`
-		AcceptTos       *bool     `json:"tosAccepted"`
+		ServersDir           *string   `json:"serversDir"`
+		BackupsDir           *string   `json:"backupsDir"`
+		UpdateRepo           *string   `json:"updateRepo"`
+		AllowLocalAIURL      *bool     `json:"allowLocalAiUrl"`
+		AllowLocalWebhookURL *bool     `json:"allowLocalWebhookUrl"`
+		AcceptTos            *bool     `json:"tosAccepted"`
 		TosVersion      *int      `json:"tosVersion"`
 		Onboarded       *bool     `json:"onboarded"`
 	}
@@ -643,6 +660,9 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		}
 		if body.AllowLocalAIURL != nil {
 			c.AllowLocalAIURL = *body.AllowLocalAIURL
+		}
+		if body.AllowLocalWebhookURL != nil {
+			c.AllowLocalWebhookURL = *body.AllowLocalWebhookURL
 		}
 		if body.AcceptTos != nil {
 			c.TosAccepted = *body.AcceptTos

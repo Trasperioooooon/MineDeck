@@ -34,7 +34,7 @@ func TestCheckServerAddr(t *testing.T) {
 
 // 新增、修改隧道时不许用模板写法的地址；以前存下的，启动时也拒绝，不生成配置。
 func TestTemplateAddrRejected(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	tempBase(t)
@@ -70,7 +70,7 @@ func TestTemplateAddrRejected(t *testing.T) {
 // 凭据留空表示不改；但换了服务商，或者 frps 换了地址、端口，要重新填，免得旧令牌被带到新的服务器（B-5）。
 // 真正会把令牌带走的是改成自定义 frps 的那几种：改成服务商的，本来就要填凭据（validate 会拦）。
 func TestCredentialRebindOnTargetChange(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	tempBase(t)
@@ -133,7 +133,7 @@ func TestCredentialRebindOnTargetChange(t *testing.T) {
 // 自定义 frps 存过的凭据能明说清掉（clearCredential）：tunnels.json 和内存里都不再有，启动时配置里没有 auth.token、
 // 也不往 frpc 传令牌；换地址、端口时选清除也放行。凭据留空照旧是「不改」；服务商的隧道不能清。
 func TestClearCredential(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	tempBase(t)
@@ -204,7 +204,7 @@ func TestClearCredential(t *testing.T) {
 			t.Fatalf("tunnels.json 里还留着凭据：%s", disk)
 		}
 	}
-	if strings.Count(disk, `"dpapi:`) != 1 {
+	if strings.Count(disk, wantSecretPrefix()) != 1 {
 		t.Fatalf("tunnels.json 里应只剩服务商那一条的密文：%s", disk)
 	}
 	// 重新读一遍（程序重启）也还是没有

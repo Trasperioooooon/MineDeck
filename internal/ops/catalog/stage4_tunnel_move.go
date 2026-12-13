@@ -343,7 +343,7 @@ func (c *cat) resolveMovePort(local bool, old tunnel.Status, purpose string, ove
 	}
 	if c.Port > 0 && port == c.Port {
 		code := 400
-		if !local {
+		if !local && isLinuxHeadless() {
 			code = 403
 		}
 		return 0, ops.Errorf(code, "本地端口 %d 是 MineDeck 网页端口，不能映射到公网", port)

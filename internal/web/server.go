@@ -12,12 +12,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
 	"maps"
 	"mime"
 	"net"
 	"net/http"
+	"runtime"
 	"strings"
 
 	"minedeck/internal/app"
@@ -127,6 +129,7 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	mux.HandleFunc("GET /api/tunnels/{id}/console", s.handleTunnelConsole)
 
 	s.musicRoutes(mux)     // 音乐共享（第五阶段），见 music.go
+	s.voiceRoutes(mux)     // 开启远程语音（#48），见 voice.go
 	s.gameChatRoutes(mux)  // 游戏内 AI（第四阶段），见 gamechat.go
 	s.companionRoutes(mux) // AI 伙伴（第七阶段），见 companion.go
 	s.transferRoutes(mux)  // 实例交接包（.mdpack），见 transfer.go
@@ -201,10 +204,37 @@ func isNonIdempotentMethod(m string) bool {
 	return m != http.MethodGet && m != http.MethodHead && m != http.MethodOptions
 }
 
+var testForceLinuxRemoteAdmin bool
+
+func isRemoteAdminPlatformAllowed() bool {
+	return runtime.GOOS == "linux" || testForceLinuxRemoteAdmin
+}
+
+func setSecurityResponseHeaders(w http.ResponseWriter, isHTTPS bool) {
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if isHTTPS {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+	}
+}
+
+func writeForbiddenHost(w http.ResponseWriter, r *http.Request, host string) {
+	if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/") {
+		writeErr(w, http.StatusForbidden, fmt.Errorf("当前访问的主机名 %q 未在允许列表中，可直接改用局域网 IP 打开，或在服务器上执行 minedeck config --allowed-hosts 登记该名称", host))
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	escHost := html.EscapeString(host)
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>无法访问 - 主机名未登记</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:64px auto;padding:0 20px;line-height:1.7;color:#1f2937}code{background:#f3f4f6;padding:2px 6px;border-radius:4px}</style></head><body><h2>当前访问的主机名未在允许列表中</h2><p>你正在通过主机名 <code>%s</code> 访问 MineDeck，该名称当前未被允许。</p><p>可以直接改用服务器的局域网 IP 打开，或在服务器上通过以下命令将该名称加入允许列表后重试：</p><p><code>minedeck config --allowed-hosts %s</code></p></body></html>`, escHost, escHost)
+}
+
 // secure 统一入口安全网关：代理头/真实 IP 解析、三档监听范围与私网门禁、Host/allowedHosts、
 // /mcp 防反代穿透、严格单源 Cookie 与 amh_local_media、Origin/Sec-Fetch-Site/X-CSRF-Token 防跨站。
 func secure(s *Server, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		setSecurityResponseHeaders(w, r.TLS != nil)
 		cfg := app.GetConfig()
 		sessions.SyncConfig(cfg)
 
@@ -213,6 +243,9 @@ func secure(s *Server, next http.Handler) http.Handler {
 		onLocalPort := IsLocalPort(r)
 
 		info, status, err := ResolveClientIP(r, cfg, mode, onLocalPort, onLocalSock)
+		if info.IsHTTPS {
+			setSecurityResponseHeaders(w, true)
+		}
 
 		// /mcp 在任何代理/非直连回环下直接回 403，禁止经由反代穿透
 		if r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/") {
@@ -265,12 +298,12 @@ func secure(s *Server, next http.Handler) http.Handler {
 
 		// Host / X-Forwarded-Host 校验
 		if !isAllowedHostValue(r.Host, cfg, mode, info.DirectLocal, info.IsHTTPS) {
-			http.Error(w, "forbidden host", http.StatusForbidden)
+			writeForbiddenHost(w, r, r.Host)
 			return
 		}
 		if info.Proxied && info.ForwardedHost != "" {
 			if !isAllowedHostValue(info.ForwardedHost, cfg, mode, false, info.IsHTTPS) {
-				http.Error(w, "forbidden host", http.StatusForbidden)
+				writeForbiddenHost(w, r, info.ForwardedHost)
 				return
 			}
 		}
@@ -351,7 +384,7 @@ func secure(s *Server, next http.Handler) http.Handler {
 				gotCSRF := r.Header.Get("X-CSRF-Token")
 				if gotCSRF == "" || len(gotCSRF) != len(info.Session.CSRFToken) ||
 					!constantTimeEqual(gotCSRF, info.Session.CSRFToken) {
-					writeErr(w, http.StatusForbidden, fmt.Errorf("CSRF 校验失败"))
+					writeErr(w, http.StatusForbidden, fmt.Errorf("安全校验未通过，请刷新页面后重试"))
 					return
 				}
 			}
@@ -586,7 +619,7 @@ func callerOf(r *http.Request) ops.Caller {
 			sessID := info.Session.ID
 			ua := r.UserAgent()
 			clientIP := info.ClientIP
-			populateRemoteCaller(&c, sessID, true, func(pw string) error {
+			populateRemoteCaller(&c, sessID, isRemoteAdminPlatformAllowed(), func(pw string) error {
 				return verifyCurrentPasswordWithPool(r.Context(), sessID, pw, clientIP, ua)
 			})
 		}

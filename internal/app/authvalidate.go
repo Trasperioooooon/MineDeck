@@ -5,14 +5,13 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 )
 
 const (
-	// AccessPasswordMinBytes 远程访问密码最小长度（字节）。
-	AccessPasswordMinBytes = 12
+	// AccessPasswordMinRunes 远程访问密码最小长度（字符数 / rune）。
+	AccessPasswordMinRunes = 12
 	// AccessPasswordMaxBytes bcrypt 仅处理前 72 字节，超过直接拒绝以免尾部静默截断。
 	AccessPasswordMaxBytes = 72
 	// AccessPasswordBcryptCost 远程访问密码 bcrypt cost。
@@ -56,24 +55,27 @@ var sequencePatterns = []string{
 	"mnbvcxz",
 	"1qaz2wsx3edc",
 	"qazwsxedc",
+	"1q2w3e4r",
 }
 
-// ValidateAccessPassword 校验远程访问密码强度（12-72 字节、字符类别、防重复与常见弱口令）。
+// ValidateAccessPassword 校验远程访问密码强度（至少 12 字符、最长 72 字节、禁控制字符、字符类别、防重复与常见弱口令）。
 func ValidateAccessPassword(pw string) error {
 	if pw == "" {
 		return errors.New("密码不能为空")
 	}
-	if strings.ContainsRune(pw, 0) {
-		return errors.New("密码不能包含空字符")
+	for _, r := range pw {
+		if unicode.IsControl(r) {
+			return errors.New("访问密码不能包含控制字符或换行")
+		}
 	}
-	if len(pw) < AccessPasswordMinBytes {
-		return fmt.Errorf("密码长度至少为 %d 位", AccessPasswordMinBytes)
+	runes := []rune(pw)
+	if len(runes) < AccessPasswordMinRunes {
+		return fmt.Errorf("访问密码至少需要 %d 个字符", AccessPasswordMinRunes)
 	}
 	if len(pw) > AccessPasswordMaxBytes {
-		return fmt.Errorf("密码长度不能超过 %d 字节", AccessPasswordMaxBytes)
+		return fmt.Errorf("访问密码不能超过 %d 字节（避免 bcrypt 静默截断）", AccessPasswordMaxBytes)
 	}
 
-	runes := []rune(pw)
 	var hasUpper, hasLower, hasDigit, hasSymbol bool
 	uniq := make(map[rune]struct{}, len(runes))
 	for _, r := range runes {
@@ -90,11 +92,8 @@ func ValidateAccessPassword(pw string) error {
 		}
 	}
 
-	if len(uniq) <= 2 {
-		return errors.New("密码过于简单，不能仅由少数重复字符组成")
-	}
-	if hasRepeatingCycle(runes, 4) {
-		return errors.New("密码过于简单，请避免周期性重复模式")
+	if len(uniq) <= 2 || hasRepeatingCycle(runes, 4) {
+		return errors.New("访问密码过于简单，不能仅由单一或周期重复字符组成")
 	}
 
 	classes := 0
@@ -103,12 +102,12 @@ func ValidateAccessPassword(pw string) error {
 			classes++
 		}
 	}
-	if utf8.RuneCountInString(pw) < 16 && classes < 2 {
-		return errors.New("12 到 15 位密码至少需包含大写字母、小写字母、数字或符号中的两类")
+	if len(runes) < 16 && classes < 2 {
+		return errors.New("12–15 位访问密码至少需包含大写字母、小写字母、数字或符号中的两类")
 	}
 
-	if isWeakPasswordContent(pw) {
-		return errors.New("密码包含常见弱口令、连续数字或键盘序列，请更换更强的口令")
+	if hasSequentialDigits(runes, 6) || isWeakPasswordContent(pw) {
+		return errors.New("访问密码包含常见弱口令、连续数字或键盘序列，请更换更强的口令")
 	}
 	return nil
 }
@@ -142,6 +141,40 @@ func hasRepeatingCycle(runes []rune, maxPeriod int) bool {
 	return false
 }
 
+func hasSequentialDigits(runes []rune, minLen int) bool {
+	ascRun, descRun := 1, 1
+	for i := 1; i < len(runes); i++ {
+		prev, cur := runes[i-1], runes[i]
+		if prev >= '0' && prev <= '9' && cur >= '0' && cur <= '9' {
+			if (cur-prev+10)%10 == 1 {
+				ascRun++
+			} else {
+				ascRun = 1
+			}
+			if (prev-cur+10)%10 == 1 {
+				descRun++
+			} else {
+				descRun = 1
+			}
+			if ascRun >= minLen || descRun >= minLen {
+				return true
+			}
+		} else {
+			ascRun, descRun = 1, 1
+		}
+	}
+	return false
+}
+
+func isDigitsOrEmpty(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func isWeakPasswordContent(pw string) bool {
 	low := strings.ToLower(pw)
 	for _, seq := range sequencePatterns {
@@ -162,6 +195,17 @@ func isWeakPasswordContent(pw string) bool {
 	base := lettersOnly.String()
 	if _, bad := weakPasswordBases[base]; bad {
 		return true
+	}
+	compact := strings.Map(func(r rune) rune {
+		if r == '-' || r == '_' || r == ' ' || r == '.' {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, pw)
+	for weak := range weakPasswordBases {
+		if rest, ok := strings.CutPrefix(compact, weak); ok && isDigitsOrEmpty(rest) {
+			return true
+		}
 	}
 	if _, bad := weakPasswordBases[strings.TrimSpace(low)]; bad {
 		return true

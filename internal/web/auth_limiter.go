@@ -531,9 +531,11 @@ func (l *loginRateLimiter) RecordFailure(addr netip.Addr, ua string) (jitterTarg
 	case nFails == 4:
 		st.cooldownUntil = now.Add(15 * time.Second)
 		retryAfter = 15
+		jitterTarget = randomJitter(500*time.Millisecond, 800*time.Millisecond)
 	case nFails == 3:
 		st.cooldownUntil = now.Add(5 * time.Second)
 		retryAfter = 5
+		jitterTarget = randomJitter(500*time.Millisecond, 800*time.Millisecond)
 	default:
 		jitterTarget = randomJitter(500*time.Millisecond, 800*time.Millisecond)
 	}

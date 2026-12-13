@@ -13,8 +13,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"minedeck/internal/app"
 	"minedeck/internal/frpacct"
@@ -32,6 +30,13 @@ const accessPasswordBcryptCost = 12
 
 var testForceLinuxPlatform bool
 
+// SetForceLinuxPlatformForTest 在跨包集成测试中临时开启或关闭 Linux 无界面平台模拟，返回恢复函数。
+func SetForceLinuxPlatformForTest(force bool) func() {
+	old := testForceLinuxPlatform
+	testForceLinuxPlatform = force
+	return func() { testForceLinuxPlatform = old }
+}
+
 func isLinuxHeadless() bool {
 	return runtime.GOOS == "linux" || testForceLinuxPlatform
 }
@@ -48,17 +53,17 @@ func worldOwner(cl ops.Caller) string {
 }
 
 func checkInstancePortNonLocal(c *cat, caller ops.Caller, port int) error {
-	if caller.Local || port == 0 {
+	if caller.Local || port == 0 || !isLinuxHeadless() {
 		return nil
 	}
 	if port < 1024 || port > 65535 {
-		return ops.Errorf(403, "非本机请求禁止将实例端口设为 %d（只允许 1024 到 65535）", port)
+		return ops.Errorf(403, "非本机请求禁止将服务器端口设为 %d（只允许 1024 到 65535）", port)
 	}
 	if c != nil && c.Port > 0 && port == c.Port {
-		return ops.Errorf(403, "端口 %d 是 MineDeck 自己的网页端口，不能设为实例端口", port)
+		return ops.Errorf(403, "端口 %d 是 MineDeck 自己的网页端口，不能设为服务器端口", port)
 	}
 	if lp := app.LocalAdminPort(); lp > 0 && port == lp {
-		return ops.Errorf(403, "端口 %d 是 MineDeck 自己的本机管理端口，不能设为实例端口", port)
+		return ops.Errorf(403, "端口 %d 是 MineDeck 自己的本机管理端口，不能设为服务器端口", port)
 	}
 	return nil
 }
@@ -80,7 +85,7 @@ func (c *cat) checkNonLocalAllowedTunnelPort(port int, purpose string) error {
 		return fmt.Errorf("本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网", port)
 	}
 	if c == nil || c.Mgr == nil {
-		return fmt.Errorf("实例管理尚未就绪，无法校验隧道目标端口 %d", port)
+		return fmt.Errorf("服务器管理尚未就绪，无法校验隧道目标端口 %d", port)
 	}
 	isVoice := strings.EqualFold(strings.TrimSpace(purpose), tunnel.PurposeVoice)
 	for _, i := range c.Mgr.List() {
@@ -125,11 +130,11 @@ func (c *cat) checkNonLocalAllowedTunnelPort(port int, purpose string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("非本机请求的隧道本地端口 %d 未匹配任何已登记实例的游戏端口或附属端口", port)
+	return fmt.Errorf("非本机请求的隧道本地端口 %d 未匹配任何已登记服务器的游戏端口或附属端口", port)
 }
 
 func checkNonLocalTunnelTarget(c *cat, caller ops.Caller, provider, proxyID, localIP string, localPort int, purpose string, checkProxy bool) error {
-	if caller.Local {
+	if caller.Local || !isLinuxHeadless() {
 		return nil
 	}
 	if err := tunnel.CheckNonLocalIP(localIP); err != nil {
@@ -205,7 +210,7 @@ func parseWaterfallHostPorts(raw []byte) []int {
 }
 
 func checkServerPropsBytesNonLocal(c *cat, caller ops.Caller, raw []byte, checkServerPort bool, checkDuplicateServerPort bool) error {
-	if caller.Local || len(raw) == 0 {
+	if caller.Local || !isLinuxHeadless() || len(raw) == 0 {
 		return nil
 	}
 	jprops := inst.JavaProps(raw)
@@ -284,7 +289,7 @@ func readZipFileCappedGuard(f *zip.File, limit int64) ([]byte, error) {
 // checkServerDirPortsNonLocal 核验待接管目录里的 server.properties 及代理端配置文件（velocity.toml / config.yml）
 // 解析出的监听端口，防止非本机调用经 port: 0 或代理核心偷渡特权端口或 MineDeck 自身端口。
 func checkServerDirPortsNonLocal(c *cat, caller ops.Caller, dir string, checkServerPort bool) error {
-	if caller.Local {
+	if caller.Local || !isLinuxHeadless() {
 		return nil
 	}
 	const maxCfg = 1 << 20
@@ -312,7 +317,7 @@ func checkServerDirPortsNonLocal(c *cat, caller ops.Caller, dir string, checkSer
 
 // checkTransferPackPortsNonLocal 核验交接包（.mdpack）内解析出的端口（含 port: 0 沿用包内端口及代理端配置）。
 func checkTransferPackPortsNonLocal(c *cat, caller ops.Caller, zipPath string, sum *transfer.Summary, reqPort int) error {
-	if caller.Local {
+	if caller.Local || !isLinuxHeadless() {
 		return nil
 	}
 	if err := checkInstancePortNonLocal(c, caller, reqPort); err != nil {
@@ -363,7 +368,7 @@ func checkTransferPackPortsNonLocal(c *cat, caller ops.Caller, zipPath string, s
 // checkModpackPortsNonLocal 核验整合包或现成服务端压缩包中的端口配置（含代理端 velocity.toml / config.yml、
 // 覆盖目录 server.properties 以及 port: 0 或重复 server-port 偷渡场景）。
 func checkModpackPortsNonLocal(c *cat, caller ops.Caller, pack *modpack.Pack, reqPort int) error {
-	if caller.Local {
+	if caller.Local || !isLinuxHeadless() {
 		return nil
 	}
 	if err := checkInstancePortNonLocal(c, caller, reqPort); err != nil {
@@ -516,124 +521,6 @@ func validateRemoteAdoptDir(rawDir string) (string, error) {
 		return "", err
 	}
 	return cleanDir, nil
-}
-
-func validateAccessPassword(pw string) error {
-	if utf8.RuneCountInString(pw) < 12 {
-		return ops.Errorf(400, "访问密码至少需要 12 个字符")
-	}
-	if len(pw) > 72 {
-		return ops.Errorf(400, "访问密码不能超过 72 字节（避免 bcrypt 静默截断）")
-	}
-	var hasUpper, hasLower, hasDigit, hasSpecial bool
-	runes := []rune(pw)
-	distinct := make(map[rune]bool, len(runes))
-	for _, r := range runes {
-		if unicode.IsControl(r) {
-			return ops.Errorf(400, "访问密码不能包含控制字符或换行")
-		}
-		distinct[r] = true
-		switch {
-		case unicode.IsUpper(r):
-			hasUpper = true
-		case unicode.IsLower(r):
-			hasLower = true
-		case unicode.IsDigit(r):
-			hasDigit = true
-		default:
-			hasSpecial = true
-		}
-	}
-	if len(runes) < 16 {
-		classes := 0
-		for _, ok := range []bool{hasUpper, hasLower, hasDigit, hasSpecial} {
-			if ok {
-				classes++
-			}
-		}
-		if classes < 2 {
-			return ops.Errorf(400, "12–15 位访问密码须至少包含大写字母、小写字母、数字、特殊符号中的两类")
-		}
-	}
-	if len(distinct) <= 2 || isSimpleRepeat(runes, 1) || isSimpleRepeat(runes, 2) {
-		return ops.Errorf(400, "访问密码不能是单一字符或简单双字符重复")
-	}
-	if hasSequentialDigits(runes, 6) {
-		return ops.Errorf(400, "访问密码不能包含连续递增或递减数字串")
-	}
-	low := strings.ToLower(pw)
-	for _, walk := range []string{"qwertyuiop", "poiuytrewq", "asdfghjkl", "lkjhgfdsa", "zxcvbnm", "mnbvcxz", "1qaz2wsx", "qazwsxedc", "1q2w3e4r"} {
-		if containsSubstrMinLen(low, walk, 6) {
-			return ops.Errorf(400, "访问密码过于常见（包含连续键盘顺手串）")
-		}
-	}
-	compact := strings.Map(func(r rune) rune {
-		if r == '-' || r == '_' || r == ' ' || r == '.' {
-			return -1
-		}
-		return unicode.ToLower(r)
-	}, pw)
-	for _, weak := range []string{"minedeck", "minecraft", "password", "passw0rd", "admin", "qwerty", "letmein", "welcome"} {
-		if rest, ok := strings.CutPrefix(compact, weak); ok && isDigitsOrEmpty(rest) {
-			return ops.Errorf(400, "访问密码过于常见，请勿使用常见词加简单数字组合")
-		}
-	}
-	return nil
-}
-
-func isSimpleRepeat(runes []rune, period int) bool {
-	if len(runes) <= period {
-		return false
-	}
-	for i := period; i < len(runes); i++ {
-		if runes[i] != runes[i%period] {
-			return false
-		}
-	}
-	return true
-}
-
-func hasSequentialDigits(runes []rune, minLen int) bool {
-	ascRun, descRun := 1, 1
-	for i := 1; i < len(runes); i++ {
-		prev, cur := runes[i-1], runes[i]
-		if prev >= '0' && prev <= '9' && cur >= '0' && cur <= '9' {
-			if (cur-prev+10)%10 == 1 {
-				ascRun++
-			} else {
-				ascRun = 1
-			}
-			if (prev-cur+10)%10 == 1 {
-				descRun++
-			} else {
-				descRun = 1
-			}
-			if ascRun >= minLen || descRun >= minLen {
-				return true
-			}
-		} else {
-			ascRun, descRun = 1, 1
-		}
-	}
-	return false
-}
-
-func containsSubstrMinLen(haystack, seq string, minLen int) bool {
-	for i := 0; i+minLen <= len(seq); i++ {
-		if strings.Contains(haystack, seq[i:i+minLen]) {
-			return true
-		}
-	}
-	return false
-}
-
-func isDigitsOrEmpty(s string) bool {
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 func stripJSONFields(raw json.RawMessage, keys ...string) json.RawMessage {

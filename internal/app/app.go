@@ -71,7 +71,8 @@ type Config struct {
 	TrustedProxies     []string `json:"trustedProxies,omitempty"`     // 受信任反向代理 IP / CIDR（默认空）
 	AllowedHosts       []string `json:"allowedHosts,omitempty"`       // 允许的 Host / X-Forwarded-Host 列表
 	AccessPasswordHash string   `json:"accessPasswordHash,omitempty"` // 远程访问密码哈希（bcrypt；兼容旧版 SHA-256 hex，登录成功自动升级）
-	AllowLocalAIURL    bool     `json:"allowLocalAiUrl,omitempty"`    // Linux 服务模式下是否允许 AI 接口访问本机回环与 ollama 预设（仅命令行可改）
+	AllowLocalAIURL      bool `json:"allowLocalAiUrl,omitempty"`      // Linux 服务模式下是否允许 AI 接口访问本机回环与 ollama 预设（仅命令行可改）
+	AllowLocalWebhookURL bool `json:"allowLocalWebhookUrl,omitempty"` // Linux 服务模式下是否允许事件推送访问本机回环与内网私网地址（仅命令行可改）
 	MinimizeToTray     bool   `json:"minimizeToTray,omitempty"`     // 关闭窗口时最小化到托盘（服务器不停），默认关
 	// TrayHinted 第一次点关闭按钮把窗口缩到托盘时，已经用系统通知提醒过一次（可用性走查 R17）。只由 TrayHintOnce 写，
 	// PUT /api/config 不收这个键
@@ -307,6 +308,10 @@ func Init() error {
 		return serr
 	}
 	Base = base
+	secret.SetKeyDir(base)
+	if problem := secret.KeyFileProblem(); problem != "" {
+		log.Printf("%s。修复前，已保存的密钥无法读取。请检查数据目录下的 secret.key，将权限改回 0600，属主改回运行 MineDeck 的用户，然后重启 MineDeck。", problem)
+	}
 	RuntimesDir = filepath.Join(base, "runtimes")
 	CacheDir = filepath.Join(base, "cache")
 	ServersDir = filepath.Join(base, "servers")
@@ -474,6 +479,9 @@ func UpdateConfig(mutate func(*Config) error) (Config, error) {
 	if c.BackupsDir != cfg.BackupsDir {
 		addBackupRoot(&c, cfg.BackupsDir)
 	}
+	if _, err := ParseAndValidateTrustedProxies(c.TrustedProxies); err != nil {
+		return cfg, err
+	}
 	// 首次运行同意协议后才放开落盘并创建四个标准目录（B5-18）
 	if !storageReady.Load() && (c.TosAccepted || c.Onboarded) {
 		if err := EnsureDirs(); err != nil {
@@ -546,23 +554,31 @@ func TrustHost(host, scope string) {
 	})
 }
 
-// ---------- 密钥（secrets.json，DPAPI 加密） ----------
+// ---------- 密钥（secrets.json，Windows 用 DPAPI、Linux 用 secret.key AES-256-GCM 加密） ----------
 
 const (
 	cfKeyName     = "cf.key"     // secrets.json 里 CurseForge API Key 的键名（AI 的 Key 叫 ai.key，见 internal/ai）
 	frpsTokenName = "frps.token" // secrets.json 里全局自建 frps 认证令牌的键名
 )
 
-// Secrets 程序目录下的 secrets.json（DPAPI 加密的密钥都放这里）。
+// Secrets 程序目录下的 secrets.json（加密后的密钥都放这里）。
 func Secrets() *secret.Store { return secret.NewStore(SecretsFile()) }
 
 // SecretsFile secrets.json 的完整路径（见 Secrets）。
 func SecretsFile() string { return filepath.Join(Base, "secrets.json") }
 
+// SecretKeyFile 数据目录下的 secret.key（Linux 上存放主密钥的文件）。
+func SecretKeyFile() string { return filepath.Join(Base, secret.KeyFileName) }
+
 // FrpsToken 返回全局自建 frps 的认证令牌明文；没设置或解不开时返回空串。
 func FrpsToken() string {
-	k, _ := Secrets().Get(frpsTokenName)
+	k, _ := ReadFrpsToken()
 	return k
+}
+
+// ReadFrpsToken 启动隧道时现读全局令牌，区分没有设置、主密钥文件不可用和令牌解不开。
+func ReadFrpsToken() (string, error) {
+	return Secrets().Get(frpsTokenName)
 }
 
 // FrpsTokenState 返回全局自建 frps 的认证令牌是否已设置，以及是否解不开（换了电脑或 Windows 用户）。

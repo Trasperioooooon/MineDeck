@@ -13,10 +13,12 @@ import (
 )
 
 var (
-	allowLocalAIURLOverride atomic.Int32 // 0=unset, 1=false, 2=true
-	allowLocalAIURLHook     atomic.Pointer[func() bool]
-	localAdminPort          atomic.Int32
-	localTokenProvider      atomic.Pointer[func() string]
+	allowLocalAIURLOverride      atomic.Int32 // 0=unset, 1=false, 2=true
+	allowLocalAIURLHook          atomic.Pointer[func() bool]
+	allowLocalWebhookURLOverride atomic.Int32 // 0=unset, 1=false, 2=true
+	allowLocalWebhookURLHook     atomic.Pointer[func() bool]
+	localAdminPort               atomic.Int32
+	localTokenProvider           atomic.Pointer[func() string]
 )
 
 var strictNonPublicPrefixes = []netip.Prefix{
@@ -208,6 +210,144 @@ func CheckPublicOrLoopbackRedirect(req *http.Request, via []*http.Request) error
 	return checkRedirectWithHostPolicy(req, via, IsDisallowedRemoteTargetHostAllowLoopback)
 }
 
+var (
+	cloudMetadataPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("169.254.0.0/16"),  // IPv4 link-local / AWS, GCP, Azure, Tencent IMDS
+		netip.MustParsePrefix("100.100.100.0/24"), // Alibaba Cloud metadata (100.100.100.200)
+		netip.MustParsePrefix("fd00:ec2::/32"),   // AWS IPv6 IMDS (fd00:ec2::254)
+		netip.MustParsePrefix("fe80::/10"),       // IPv6 link-local
+	}
+	cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+)
+
+func isCloudMetadataOrLinkLocalAddr(addr netip.Addr) bool {
+	addr = addr.Unmap().WithZone("")
+	if !addr.IsValid() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
+		return true
+	}
+	for _, p := range cloudMetadataPrefixes {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsAllowedWebhookLocalOrPrivateAddr reports whether addr is permitted for Linux webhook
+// outbound delivery when AllowLocalWebhookURL is enabled: permits loopback, private LAN
+// networks (RFC1918/RFC4193/Tailscale CGNAT), and public strict IPs, while strictly blocking
+// cloud metadata (169.254.169.254, 100.100.100.200, fd00:ec2::254) and link-local ranges.
+func IsAllowedWebhookLocalOrPrivateAddr(addr netip.Addr) bool {
+	addr = addr.Unmap().WithZone("")
+	if !addr.IsValid() || addr.IsUnspecified() || addr.IsMulticast() || addr.IsInterfaceLocalMulticast() {
+		return false
+	}
+	if isCloudMetadataOrLinkLocalAddr(addr) {
+		return false
+	}
+	if addr.IsLoopback() || addr.IsPrivate() {
+		return true
+	}
+	if cgnatPrefix.Contains(addr) {
+		return true
+	}
+	return IsPublicStrictAddr(addr)
+}
+
+// IsDisallowedWebhookTargetHostAllowLocal checks obvious blocked hosts/IP literals before dialing
+// when AllowLocalWebhookURL is true; permits localhost and RFC1918/loopback IPs while blocking
+// known cloud metadata hosts/IPs and link-local addresses.
+func IsDisallowedWebhookTargetHostAllowLocal(host string) bool {
+	h := normalizeTargetHost(host)
+	if h == "" || h == "metadata.google.internal" || h == "metadata.goog" ||
+		h == "metadata.tencentyun.com" || h == "instance-data" {
+		return true
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return !IsAllowedWebhookLocalOrPrivateAddr(addr)
+	}
+	return false
+}
+
+// ControlWebhookAllowLocal is a net.Dialer Control hook enforcing IsAllowedWebhookLocalOrPrivateAddr
+// after DNS resolution and before TCP connect.
+func ControlWebhookAllowLocal(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		host = address
+	}
+	if i := strings.IndexByte(host, '%'); i >= 0 {
+		host = host[:i]
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return fmt.Errorf("已拦截地址不明的连接: %s", address)
+	}
+	if !IsAllowedWebhookLocalOrPrivateAddr(addr) {
+		return fmt.Errorf("已拒绝连接受限地址（云元数据或链路本地）%s", address)
+	}
+	return nil
+}
+
+// NewWebhookAllowLocalTransport constructs an HTTP transport for Linux Webhook when
+// AllowLocalWebhookURL is enabled: ignores HTTP_PROXY/HTTPS_PROXY, allows loopback and private LAN
+// targets, and dead-blocks cloud metadata and link-local addresses at dial time.
+func NewWebhookAllowLocalTransport(responseHeaderTimeout time.Duration) *http.Transport {
+	dialer := &net.Dialer{
+		Timeout:   15 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control:   ControlWebhookAllowLocal,
+	}
+	return &http.Transport{
+		Proxy:                 nil,
+		DialContext:           dialer.DialContext,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: responseHeaderTimeout,
+		MaxIdleConnsPerHost:   4,
+		IdleConnTimeout:       90 * time.Second,
+	}
+}
+
+// CheckWebhookAllowLocalRedirect validates redirect targets for Linux Webhook when AllowLocalWebhookURL is true.
+func CheckWebhookAllowLocalRedirect(req *http.Request, via []*http.Request) error {
+	return checkRedirectWithHostPolicy(req, via, IsDisallowedWebhookTargetHostAllowLocal)
+}
+
+// ParseAndValidateTrustedProxies 解析并校验受信任反代列表（单 IP 或 CIDR，归一化 IPv4-mapped IPv6），
+// 拒绝 0.0.0.0/0、::/0（含等效 /0 前缀）以及非法 IP/CIDR 字符串。
+func ParseAndValidateTrustedProxies(list []string) ([]netip.Prefix, error) {
+	out := make([]netip.Prefix, 0, len(list))
+	for _, raw := range list {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(s); err == nil {
+			a := p.Addr().Unmap()
+			bits := p.Bits()
+			if a != p.Addr() && bits >= 96 {
+				bits -= 96
+			}
+			if bits == 0 {
+				return nil, fmt.Errorf("受信任反向代理（trustedProxies）不能填写全网段 %q：这等于把所有来源都当成可信反向代理，任何人都能伪造转发头里的来源地址，使「仅本机」和登录限流失守，请只填写反向代理服务器本身的地址或网段", s)
+			}
+			out = append(out, netip.PrefixFrom(a, bits))
+			continue
+		}
+		if a, err := netip.ParseAddr(s); err == nil {
+			a = a.Unmap()
+			bits := 128
+			if a.Is4() {
+				bits = 32
+			}
+			out = append(out, netip.PrefixFrom(a, bits))
+			continue
+		}
+		return nil, fmt.Errorf("受信任反向代理（trustedProxies）条目 %q 格式无效：请填写 IP 地址或 CIDR 网段", s)
+	}
+	return out, nil
+}
+
 // AllowLocalAIURL reports whether Linux outbound AI HTTP clients may additionally
 // connect to loopback addresses (127.0.0.0/8, ::1, localhost) and enable the local
 // Ollama preset. It never relaxes internal/webhook SSRF checks, nor does it permit
@@ -253,6 +393,49 @@ func SetAllowLocalAIURLHook(fn func() bool) {
 		return
 	}
 	allowLocalAIURLHook.Store(&fn)
+}
+
+// AllowLocalWebhookURL reports whether Linux outbound webhook HTTP clients may additionally
+// connect to loopback and private LAN targets (while still blocking cloud metadata and link-local).
+func AllowLocalWebhookURL() bool {
+	switch allowLocalWebhookURLOverride.Load() {
+	case 1:
+		return false
+	case 2:
+		return true
+	}
+	if fn := allowLocalWebhookURLHook.Load(); fn != nil && *fn != nil {
+		return (*fn)()
+	}
+	if GetConfig().AllowLocalWebhookURL {
+		return true
+	}
+	v := strings.TrimSpace(os.Getenv("MINEDECK_ALLOW_LOCAL_WEBHOOK_URL"))
+	return v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes")
+}
+
+// SetAllowLocalWebhookURL explicitly overrides AllowLocalWebhookURL until ResetAllowLocalWebhookURL is called.
+func SetAllowLocalWebhookURL(allow bool) {
+	if allow {
+		allowLocalWebhookURLOverride.Store(2)
+	} else {
+		allowLocalWebhookURLOverride.Store(1)
+	}
+}
+
+// ResetAllowLocalWebhookURL clears any explicit override set by SetAllowLocalWebhookURL.
+func ResetAllowLocalWebhookURL() {
+	allowLocalWebhookURLOverride.Store(0)
+}
+
+// SetAllowLocalWebhookURLHook registers a callback used to read Config.AllowLocalWebhookURL
+// when no explicit override has been set.
+func SetAllowLocalWebhookURLHook(fn func() bool) {
+	if fn == nil {
+		allowLocalWebhookURLHook.Store(nil)
+		return
+	}
+	allowLocalWebhookURLHook.Store(&fn)
 }
 
 // LocalAdminPort returns MineDeck's dedicated local-only loopback control port (0 if unset).

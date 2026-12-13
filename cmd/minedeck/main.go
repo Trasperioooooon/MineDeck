@@ -38,8 +38,8 @@ func main() {
 	}
 	nogui := flag.Bool("nogui", false, "仅启动本地服务，不打开窗口")
 	minimized := flag.Bool("minimized", false, "启动后隐藏窗口到托盘（配合开机自启）")
-	port := flag.Int("port", app.DefaultWebPort, "本地 Web 端口")
-	dataDir := flag.String("datadir", "", "数据目录（默认使用程序所在目录；也可用环境变量 MINEDECK_DATA_DIR 指定）")
+	port := flag.Int("port", app.DefaultWebPort, "本地 Web 端口（Windows/macOS 未显式指定且被占用时自动改用随机端口）")
+	dataDir := flag.String("datadir", "", "数据目录（仅 Linux、macOS，默认使用程序所在目录；也可用环境变量 MINEDECK_DATA_DIR 指定）")
 	mcpBridge := flag.Bool("mcp", false, "MCP 的 stdio 桥：由 AI 工具当子进程启动，把消息转给同一目录下运行着的 MineDeck（不打开窗口）")
 	allowRoot := flag.Bool("allow-root", false, "允许在特殊容器环境下以 root 身份启动远程监听")
 	flag.Parse()
@@ -49,9 +49,19 @@ func main() {
 			portExplicit = true
 		}
 	})
+	if err := validateDataDir(runtime.GOOS, *dataDir, os.Getenv(app.EnvDataDir)); err != nil {
+		if *mcpBridge {
+			fmt.Fprintln(os.Stderr, "MineDeck MCP："+err.Error())
+			os.Exit(1)
+		}
+		fatal(err.Error())
+	}
 	app.SetDataDir(*dataDir)
 	if *mcpBridge { // 不建窗口、不初始化数据目录，只做 stdio ↔ 本机 HTTP 的转发（见 mcpbridge.go）
 		os.Exit(runMCPBridge())
+	}
+	if msg := rootWarning(runtime.GOOS, os.Geteuid()); msg != "" {
+		log.Println(msg)
 	}
 	setDPIAware() // 高 DPI 屏清晰渲染：必须在任何窗口创建前声明 DPI 感知（解析命令行参数不建窗口，放在后面也一样）
 
@@ -143,15 +153,12 @@ func main() {
 		}
 	}
 
-	bindHost := "127.0.0.1"
-	if mode != app.ListenModeLocal && hasPassword {
-		bindHost = "0.0.0.0"
-	}
+	bindHost := resolveMainBindHost(mode, hasPassword, tlsReloader != nil, cfg.TrustedProxies)
 
 	ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", bindHost, *port))
 	if err != nil {
-		// Linux 无界面、开启远程监听或显式指定 -port 时端口被占直接报错退出，绝不静默退回 :0 随机端口
-		if runtime.GOOS == "linux" || mode != app.ListenModeLocal || portExplicit || *nogui {
+		// 仅 Linux 无界面版或命令行显式指定 -port 时端口被占直接报错退出；Windows/macOS 未传 -port 时维持自动改用随机端口
+		if shouldFailOnPortBusy(runtime.GOOS, portExplicit) {
 			fatal(fmt.Sprintf("无法监听端口 %s:%d（请检查端口是否已被占用）: %v", bindHost, *port, err))
 		}
 		ln, err = net.Listen("tcp", bindHost+":0")
@@ -166,7 +173,7 @@ func main() {
 	var localLn net.Listener
 	if web.HasLoopbackProxy(cfg.TrustedProxies) {
 		lp := cfg.EffectiveLocalPort()
-		if bindHost == "0.0.0.0" && lp == addr.Port {
+		if lp == addr.Port {
 			_ = ln.Close()
 			fatal(fmt.Sprintf("回环管理端口 localPort(%d) 与主监听端口冲突，请修改 config.json 的 localPort", lp))
 		}
@@ -229,7 +236,6 @@ func main() {
 			log.Println("HTTP 服务退出:", ser)
 		}
 	}()
-
 	if localLn != nil {
 		go func() {
 			localSrv := &http.Server{
@@ -256,7 +262,8 @@ func main() {
 		}
 	}
 
-	mcpSvc.Start(effectiveLocalPort, effectiveLocalPort)
+	serveMCPPort, wantedMCPPort := mcpPortArgs(addr.Port, *port, app.RuntimeLocalPort)
+	mcpSvc.Start(serveMCPPort, wantedMCPPort) // 打开着 MCP 接口时写运行时文件（端口），stdio 桥据此找到这个 MineDeck
 	listenScheme := "http"
 	if app.RuntimeTLS {
 		listenScheme = "https"
@@ -266,6 +273,10 @@ func main() {
 	} else {
 		log.Printf("MineDeck 已启动: %s://127.0.0.1:%d", listenScheme, addr.Port)
 	}
+	// 随 MineDeck 启动（#47）：每次启动（开机自动启动、手动打开、更新以后重开）都把开了这一项的服务器依次开一遍。
+	// 放在这里：换地图的恢复、开服前的回调（catalog.New）都已经接好，网页服务起来了界面看得到状态；不等窗口（托盘里、-nogui 照样开）。
+	// 没成的弹一次托盘气泡（见 autostart_notice*.go）
+	go mgr.AutoStartAll(inst.AutoStartOptions{Notify: notifyAutoStartFailed})
 
 	// 启动时静默检查更新（可在设置中开关；写渠道与结果日志，查到新版本时记入内存供界面安静提示）
 	if cfg := app.GetConfig(); cfg.CheckUpdateOnStart && cfg.UpdateRepo != "" {
@@ -329,6 +340,26 @@ func sweepStaleTemps(mgr *inst.Manager) {
 	}
 }
 
+// Windows 上更新、搬家等操作仍要求数据和程序在同一目录。
+func validateDataDir(goos, flagDir, envDir string) error {
+	if goos == "windows" {
+		if flagDir != "" {
+			return fmt.Errorf("参数 -datadir 仅在 Linux 和 macOS 上可用")
+		}
+		if envDir != "" {
+			return fmt.Errorf("环境变量 %s 仅在 Linux 和 macOS 上可用", app.EnvDataDir)
+		}
+	}
+	return nil
+}
+
+func rootWarning(goos string, euid int) string {
+	if goos == "linux" && euid == 0 {
+		return "【安全提醒】MineDeck 正在以 root 身份运行，服务器和插件也会以 root 身份运行。建议改用专门的普通用户，或用安装脚本将 MineDeck 安装为服务。"
+	}
+	return ""
+}
+
 func fatal(msg string) {
 	log.Println(msg)
 	if runtime.GOOS == "windows" {
@@ -336,6 +367,28 @@ func fatal(msg string) {
 		_ = exec.Command("mshta", "javascript:alert('MineDeck 启动失败：\\n"+msg+"');close()").Run()
 	}
 	os.Exit(1)
+}
+
+func resolveMainBindHost(mode string, hasPassword, hasTLS bool, trustedProxies []string) string {
+	if mode == app.ListenModeLocal || !hasPassword {
+		return "127.0.0.1"
+	}
+	// public 模式下若未配内置/外部 TLS 证书且受信任反代全为本机回环地址，主监听只绑 127.0.0.1，避免暴露明文服务给同网段其他主机
+	if mode == app.ListenModePublic && !hasTLS && web.AllLoopbackProxies(trustedProxies) {
+		return "127.0.0.1"
+	}
+	return "0.0.0.0"
+}
+
+func shouldFailOnPortBusy(goos string, portExplicit bool) bool {
+	return goos == "linux" || portExplicit
+}
+
+func mcpPortArgs(mainPort, requestedPort, localAdminPort int) (servePort, wantedPort int) {
+	if localAdminPort > 0 {
+		return localAdminPort, localAdminPort
+	}
+	return mainPort, requestedPort
 }
 
 func hasNonEmptyCLI(list []string) bool {

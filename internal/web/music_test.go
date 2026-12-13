@@ -4,6 +4,7 @@ package web
 
 import (
 	"encoding/json"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -13,6 +14,14 @@ import (
 func TestMusicRoutes(t *testing.T) {
 	e := newFullEnv(t)
 	ip := "/api/instances/%E7%94%9F%E5%AD%98%E6%9C%8D" // 生存服（vanilla）
+	musicStartLocalErr := "只支持 NeoForge、Forge 服"
+	sourcesLocalCode, sourcesLocalErr := 200, ""
+	confirmLocalCode, confirmLocalErr := 200, ""
+	if runtime.GOOS == "linux" {
+		musicStartLocalErr = "Linux 无界面服务端模式不支持"
+		sourcesLocalCode, sourcesLocalErr = 400, "Linux 无界面服务端模式不支持"
+		confirmLocalCode, confirmLocalErr = 400, "Linux 无界面服务端模式不支持"
+	}
 	cases := []struct {
 		method, path, body string
 		code               int
@@ -22,19 +31,19 @@ func TestMusicRoutes(t *testing.T) {
 		{"GET", ip + "/music", "", 200, "", nil},
 		{"GET", ip + "/music", "", 200, "", []reqOpt{fromLAN}},
 		{"GET", "/api/instances/nope/music", "", 404, "服务器「nope」不存在", nil},
-		{"POST", ip + "/music/start", `{"mode":"process","pid":4242,"exe":"cloudmusic.exe"}`, 400, "只支持 NeoForge、Forge 服", nil},
+		{"POST", ip + "/music/start", `{"mode":"process","pid":4242,"exe":"cloudmusic.exe"}`, 400, musicStartLocalErr, nil},
 		{"POST", ip + "/music/start", `{"mode":"process","pid":4242}`, 403, "只能在这台电脑上开始", []reqOpt{fromLAN}},
 		{"POST", ip + "/music/start", `{"mode":"radio"}`, 400, "mode", nil},
 		{"POST", ip + "/music/stop", "", 400, "没在给「生存服」广播", []reqOpt{fromLAN}},
 		{"PUT", ip + "/music/settings", `{"volume":80,"exclude":"房主"}`, 200, "", nil},
 		{"PUT", ip + "/music/settings", `{"exclude":"a=b"}`, 400, "", nil},
 		{"POST", ip + "/music/install", `{}`, 400, "只支持 NeoForge、Forge 服", nil},
-		{"POST", ip + "/music/svc", "", 400, "只支持 NeoForge、Forge 服", nil},
+		{"POST", ip + "/music/svc", "", 400, "原版服务器装不了模组和插件", nil}, // #48 起 SVC 按核心判断（Fabric、Paper 系也能装）
 		{"PUT", ip + "/music/voicehost", `{"value":"frp-abc.example.com:34567"}`, 400, "先开一次服", nil},
 		{"GET", "/api/music/sources", "", 403, "只能在这台电脑上开始", []reqOpt{fromLAN}},
-		{"GET", "/api/music/sources", "", 200, "", nil},
+		{"GET", "/api/music/sources", "", sourcesLocalCode, sourcesLocalErr, nil},
 		{"POST", "/api/music/confirm-system", "", 403, "要在这台电脑上确认", []reqOpt{fromLAN}},
-		{"POST", "/api/music/confirm-system", "", 200, "", nil},
+		{"POST", "/api/music/confirm-system", "", confirmLocalCode, confirmLocalErr, nil},
 	}
 	for _, c := range cases {
 		rec := e.call(t, c.method, c.path, c.body, c.code, c.opts...)
@@ -72,7 +81,8 @@ func TestMusicRoutes(t *testing.T) {
 	if err := json.Unmarshal(e.call(t, "GET", ip+"/music", "", 200).Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
-	if d := st.Data; !d.Local || d.Supported || d.Reason == "" || !d.SystemConfirmed || d.Settings.Volume != 80 || d.Settings.Exclude != "房主" || d.Guide == "" {
+	wantConfirmed := runtime.GOOS != "linux"
+	if d := st.Data; !d.Local || d.Supported || d.Reason == "" || d.SystemConfirmed != wantConfirmed || d.Settings.Volume != 80 || d.Settings.Exclude != "房主" || d.Guide == "" {
 		t.Errorf("状态：%+v", d)
 	}
 	if err := json.Unmarshal(e.call(t, "GET", ip+"/music", "", 200, fromLAN).Body.Bytes(), &lan); err != nil || lan.Data.Local {

@@ -44,12 +44,16 @@ func TestToolboxServerPackRoutes(t *testing.T) {
 			t.Errorf("%s 局域网应 403：%s", c.path, rec.Body.String())
 		}
 	}
+	remoteCode := 403
+	if isRemoteAdminPlatformAllowed() {
+		remoteCode = 404
+	}
 	for _, c := range []struct{ path, body string }{
 		{"/api/toolbox/serverpack/" + sid + "/import", ``},
 		{"/api/toolbox/serverpack/" + sid + "/trust", `{"hosts":["mediafilez.forgecdn.net"]}`},
 	} {
 		e.call(t, "POST", c.path, c.body, 401, fromLAN, noToken)
-		e.call(t, "POST", c.path, c.body, 404, lan...)
+		e.call(t, "POST", c.path, c.body, remoteCode, lan...)
 	}
 	e.call(t, "GET", "/api/toolbox/serverpack/"+sid, "", 404, lan...)
 	e.call(t, "GET", "/api/toolbox/serverpack/bad", "", 400)

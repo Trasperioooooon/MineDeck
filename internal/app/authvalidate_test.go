@@ -28,6 +28,10 @@ func TestValidateAccessPassword(t *testing.T) {
 		{"weak admin+digits", "admin!202601"},
 		{"sequential digits", "Alpha!123456!"},
 		{"keyboard walk", "Alpha!qwerty!"},
+		{"cjk 8 runes 12 bytes", "测试Test1!"},
+		{"alpha sequence", "abcdef-Xy12!"},
+		{"keyboard walk 1q2w3e4r", "1q2w3e4r-AbCd"},
+		{"newline control char", "ValidPass123\n!"},
 	}
 	for _, tc := range bad {
 		if err := ValidateAccessPassword(tc.pw); err == nil {

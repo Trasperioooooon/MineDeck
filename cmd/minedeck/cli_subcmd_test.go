@@ -26,6 +26,7 @@ func saveCLIEnv(t *testing.T) {
 	oldEnv := os.Getenv("MINEDECK_DATA_DIR")
 	t.Cleanup(func() {
 		app.ResetAllowLocalAIURL()
+		app.ResetAllowLocalWebhookURL()
 		app.SetStorageReady(false)
 		_, _ = app.UpdateConfig(func(c *app.Config) error {
 			*c = oldCfg
@@ -341,5 +342,172 @@ func TestSubcommandSetupDefaultPortAuthUnbanFlagsAndConfig(t *testing.T) {
 	// 拦截无参 config
 	if handled, code, _ := runSubcmdWithIO(t, "", "config", "--datadir", dir); !handled || code == 0 {
 		t.Fatalf("config with no options must error: handled=%v code=%d", handled, code)
+	}
+}
+
+func TestShouldFailOnPortBusyAndMCPPortArgs(t *testing.T) {
+	if !shouldFailOnPortBusy("linux", false) {
+		t.Fatal("linux must fail when port is busy even without explicit -port")
+	}
+	if !shouldFailOnPortBusy("linux", true) {
+		t.Fatal("linux with explicit -port must fail when port is busy")
+	}
+	if shouldFailOnPortBusy("windows", false) {
+		t.Fatal("windows without explicit -port should keep auto random port fallback")
+	}
+	if shouldFailOnPortBusy("darwin", false) {
+		t.Fatal("darwin without explicit -port should keep auto random port fallback")
+	}
+	if !shouldFailOnPortBusy("windows", true) || !shouldFailOnPortBusy("darwin", true) {
+		t.Fatal("windows/darwin with explicit -port must fail when port is busy")
+	}
+
+	serve, wanted := mcpPortArgs(27335, 27333, 0)
+	if serve != 27335 || wanted != 27333 {
+		t.Fatalf("mcpPortArgs desktop fallback = (%d,%d), want (27335,27333)", serve, wanted)
+	}
+	serve, wanted = mcpPortArgs(27333, 27333, 27334)
+	if serve != 27334 || wanted != 27334 {
+		t.Fatalf("mcpPortArgs loopback admin port = (%d,%d), want (27334,27334)", serve, wanted)
+	}
+}
+
+func TestResolveMainBindHost(t *testing.T) {
+	if got := resolveMainBindHost(app.ListenModeLocal, true, false, nil); got != "127.0.0.1" {
+		t.Fatalf("local mode bindHost = %q, want 127.0.0.1", got)
+	}
+	if got := resolveMainBindHost(app.ListenModeLAN, false, false, nil); got != "127.0.0.1" {
+		t.Fatalf("without password bindHost = %q, want 127.0.0.1", got)
+	}
+	if got := resolveMainBindHost(app.ListenModeLAN, true, false, nil); got != "0.0.0.0" {
+		t.Fatalf("lan mode bindHost = %q, want 0.0.0.0", got)
+	}
+	if got := resolveMainBindHost(app.ListenModePublic, true, false, []string{"127.0.0.1", "::1"}); got != "127.0.0.1" {
+		t.Fatalf("public mode with only loopback trustedProxies and no TLS must bind 127.0.0.1, got %q", got)
+	}
+	if got := resolveMainBindHost(app.ListenModePublic, true, false, []string{"127.0.0.1", "10.0.0.5"}); got != "0.0.0.0" {
+		t.Fatalf("public mode with non-loopback proxy must bind 0.0.0.0, got %q", got)
+	}
+	if got := resolveMainBindHost(app.ListenModePublic, true, true, []string{"127.0.0.1"}); got != "0.0.0.0" {
+		t.Fatalf("public mode with TLS enabled must bind 0.0.0.0, got %q", got)
+	}
+}
+
+func TestTrustedProxiesRejectZeroInCLI(t *testing.T) {
+	saveCLIEnv(t)
+	dir := t.TempDir()
+	pw := "Str0ng!Proxy#2026"
+
+	for _, cidr := range []string{"0.0.0.0/0", "::/0", "::ffff:0.0.0.0/96"} {
+		if err := web.ValidateTrustedProxies([]string{cidr}); err == nil || !strings.Contains(err.Error(), "全网段") {
+			t.Fatalf("ValidateTrustedProxies(%q) = %v, want 全网段 error", cidr, err)
+		}
+		handled, code, _ := runSubcmdWithIO(t, pw+"\n",
+			"setup", "--datadir", dir, "--accept-tos", "--password-stdin",
+			"--mode", "public", "--host", "mc.example.com", "--trusted-proxies", cidr,
+		)
+		if !handled || code == 0 {
+			t.Fatalf("setup with trusted-proxies=%q unexpectedly succeeded", cidr)
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, "data", "config.json")); !os.IsNotExist(statErr) {
+			t.Fatalf("failed setup with %q must not write config.json", cidr)
+		}
+	}
+
+	// 初始化一个合法配置后，再用 config --trusted-proxies 0.0.0.0/0 / ::/0 验证也会拒绝且不覆盖原配置
+	handled, code, out := runSubcmdWithIO(t, pw+"\n",
+		"setup", "--datadir", dir, "--accept-tos", "--password-stdin",
+		"--mode", "public", "--host", "mc.example.com", "--trusted-proxies", "127.0.0.1",
+	)
+	if !handled || code != 0 {
+		t.Fatalf("valid setup failed: code=%d out=%s", code, out)
+	}
+	for _, cidr := range []string{"0.0.0.0/0", "::/0"} {
+		handled, code, _ = runSubcmdWithIO(t, "", "config", "--datadir", dir, "--trusted-proxies", cidr)
+		if !handled || code == 0 {
+			t.Fatalf("config --trusted-proxies %q must fail", cidr)
+		}
+		err := runConfigCmd(dir, []string{"--datadir", dir, "--trusted-proxies", cidr})
+		if err == nil || !strings.Contains(err.Error(), "全网段") {
+			t.Fatalf("runConfigCmd error = %v, want clear Chinese rejection mentioning 全网段", err)
+		}
+	}
+	app.SetDataDir(dir)
+	_ = app.Init()
+	cfg := app.GetConfig()
+	if len(cfg.TrustedProxies) != 1 || cfg.TrustedProxies[0] != "127.0.0.1" {
+		t.Fatalf("rejected config update modified TrustedProxies: %v", cfg.TrustedProxies)
+	}
+}
+
+func TestSetupShowTOSAndTOSSubcommand(t *testing.T) {
+	saveCLIEnv(t)
+	handled1, code1, showOut := runSubcmdWithIO(t, "", "setup", "--show-tos")
+	if !handled1 || code1 != 0 {
+		t.Fatalf("setup --show-tos failed: handled=%v code=%d out=%s", handled1, code1, showOut)
+	}
+	handled2, code2, tosOut := runSubcmdWithIO(t, "", "tos")
+	if !handled2 || code2 != 0 {
+		t.Fatalf("tos subcommand failed: handled=%v code=%d out=%s", handled2, code2, tosOut)
+	}
+	if showOut != tosOut {
+		t.Fatalf("setup --show-tos output differs from tos subcommand")
+	}
+	for _, want := range []string{
+		"《MineDeck 用户服务协议与免责声明》（第 2 版）",
+		"GNU AGPL-3.0",
+		"NOT AN OFFICIAL MINECRAFT PRODUCT",
+		"随迹（杭州）信息技术有限公司",
+		"https://minedeck.cn",
+	} {
+		if !strings.Contains(tosOut, want) {
+			t.Fatalf("full ToS missing %q:\n%s", want, tosOut)
+		}
+	}
+
+	dir := t.TempDir()
+	handled3, code3, promptOut := runSubcmdWithIO(t, "n\n", "setup", "--datadir", dir)
+	if !handled3 || code3 == 0 {
+		t.Fatalf("declined interactive setup must exit non-zero: handled=%v code=%d", handled3, code3)
+	}
+	if strings.Contains(promptOut, "服务器运行沙箱范围") {
+		t.Fatalf("setup prompt still contains removed fabricated wording: %s", promptOut)
+	}
+	for _, want := range []string{"minedeck tos", "minedeck setup --show-tos", "https://minedeck.cn"} {
+		if !strings.Contains(promptOut, want) {
+			t.Fatalf("setup prompt missing %q: %s", want, promptOut)
+		}
+	}
+}
+
+func TestConfigAllowLocalWebhookURL(t *testing.T) {
+	saveCLIEnv(t)
+	dir := t.TempDir()
+	handled, code, out := runSubcmdWithIO(t, "Str0ng!Webhook#2026\n",
+		"setup", "--datadir", dir, "--accept-tos", "--password-stdin", "--mode", "local")
+	if !handled || code != 0 {
+		t.Fatalf("setup failed: code=%d out=%s", code, out)
+	}
+	customSrv := filepath.Join(dir, "srv-wh")
+	handled, code, out = runSubcmdWithIO(t, "", "config", "--datadir", dir, "--servers-dir", customSrv, "--allow-local-webhook-url=true")
+	if !handled || code != 0 {
+		t.Fatalf("config --allow-local-webhook-url=true failed: code=%d out=%s", code, out)
+	}
+	app.SetDataDir(dir)
+	_ = app.Init()
+	cfg := app.GetConfig()
+	if !cfg.AllowLocalWebhookURL || !app.AllowLocalWebhookURL() || cfg.ServersDir != filepath.Clean(customSrv) {
+		t.Fatalf("unexpected config after enabling webhook local url: %+v active=%v", cfg, app.AllowLocalWebhookURL())
+	}
+
+	handled, code, _ = runSubcmdWithIO(t, "", "config", "--datadir", dir, "--allow-local-webhook-url=false")
+	if !handled || code != 0 {
+		t.Fatalf("config --allow-local-webhook-url=false failed: code=%d", code)
+	}
+	app.SetDataDir(dir)
+	_ = app.Init()
+	cfg = app.GetConfig()
+	if cfg.AllowLocalWebhookURL || app.AllowLocalWebhookURL() || cfg.ServersDir != filepath.Clean(customSrv) {
+		t.Fatalf("config --allow-local-webhook-url=false failed or clobbered serversDir: %+v active=%v", cfg, app.AllowLocalWebhookURL())
 	}
 }

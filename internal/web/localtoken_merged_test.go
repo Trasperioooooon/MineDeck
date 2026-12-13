@@ -77,7 +77,20 @@ func TestCookieOnlyLoopbackIsNotLocalForWorldAndAI(t *testing.T) {
 			t.Errorf("%s %s：带令牌的本机请求不该被当成外人，得到 %d：%s", c.method, c.path, got.Code, got.Body)
 		}
 	}
-	// 设计 6.2 节第三组已对远程管理员放开的 AI 路由：带会话 Cookie+CSRF 不应回 403/401（参数空时正常走到业务校验 400）
+	// 非 Linux 平台：普通密码会话未赋 RemoteAdmin，调 AI 设置应回 403；Linux（或测试模拟 Linux 远程管理员）放行至业务校验 400
+	if !isRemoteAdminPlatformAllowed() {
+		for _, c := range []struct{ method, path, body string }{
+			{"POST", "/api/ai/models", `{}`},
+			{"PUT", "/api/ai/provider", `{}`},
+		} {
+			if got := send(c.method, c.path, c.body, false); got.Code != http.StatusForbidden {
+				t.Errorf("%s %s：非 Linux 未授 RemoteAdmin 的会话应当 403，得到 %d：%s", c.method, c.path, got.Code, got.Body)
+			}
+		}
+		oldForce := testForceLinuxRemoteAdmin
+		testForceLinuxRemoteAdmin = true
+		t.Cleanup(func() { testForceLinuxRemoteAdmin = oldForce })
+	}
 	for _, c := range []struct{ method, path, body string }{
 		{"POST", "/api/ai/models", `{}`},
 		{"PUT", "/api/ai/provider", `{}`},

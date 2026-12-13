@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -32,6 +34,8 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	case "sig-wait":
 		runSigWaitHelper()
+	case "mcp-bridge":
+		main()
 	}
 	os.Exit(m.Run())
 }
@@ -90,10 +94,16 @@ func runFlockTryHelper() {
 
 func runSigWaitHelper() {
 	sig := make(chan os.Signal, 2)
+	ignored := signal.Ignored(syscall.SIGHUP)
 	notifyShutdownSignals(sig)
 	fmt.Println("ready")
 	select {
 	case s := <-sig:
+		// 两个信号可能紧挨着到，即使先读到 SIGTERM，也要确认没有撤销继承来的忽略。
+		if ignored && !signal.Ignored(syscall.SIGHUP) {
+			fmt.Println("SIGHUP 不再被忽略")
+			os.Exit(2)
+		}
 		fmt.Printf("got:%s\n", s.String())
 		os.Exit(0)
 	case <-time.After(5 * time.Second):

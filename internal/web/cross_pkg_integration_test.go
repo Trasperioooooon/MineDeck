@@ -36,12 +36,18 @@ func TestCrossPackageRemoteAdminFullChain(t *testing.T) {
 	oldCfg := app.GetConfig()
 	oldReloader := activeCertReloader
 
+	oldForceRemote := testForceLinuxRemoteAdmin
+	testForceLinuxRemoteAdmin = true
+	restoreLinuxCatalog := catalog.SetForceLinuxPlatformForTest(true)
+
 	resetLoginLimiterForTest()
 	sessions = newSessionManager()
 	clearUnseenAlerts()
 	app.ResetAllowLocalAIURL()
 
 	t.Cleanup(func() {
+		testForceLinuxRemoteAdmin = oldForceRemote
+		restoreLinuxCatalog()
 		SetActiveCertReloader(oldReloader)
 		resetLoginLimiterForTest()
 		sessions = newSessionManager()

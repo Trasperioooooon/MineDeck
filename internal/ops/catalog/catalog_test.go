@@ -15,6 +15,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/inst"
 	"minedeck/internal/ops"
+	"minedeck/internal/secret"
 	"minedeck/internal/tunnel"
 )
 
@@ -22,10 +23,13 @@ import (
 func newCatalog(t *testing.T) (*ops.Registry, string) {
 	t.Helper()
 	old := []string{app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir}
+	oldKeyDir := secret.KeyDir()
 	t.Cleanup(func() {
 		app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir = old[0], old[1], old[2], old[3], old[4]
+		secret.SetKeyDir(oldKeyDir)
 	})
 	app.Base = t.TempDir()
+	secret.SetKeyDir(app.Base)
 	app.ServersDir = filepath.Join(app.Base, "servers")
 	app.BackupsDir = filepath.Join(app.Base, "backups")
 	app.CacheDir = filepath.Join(app.Base, "cache")
@@ -196,8 +200,9 @@ func TestAIToolLists(t *testing.T) {
 	}
 	// +4：音乐共享（第五阶段）的读 1 + 写 3；+1：game.info（第四阶段，助手的工具清单里另外去掉了）；+6：AI 伙伴（第七阶段）的读 1 + 写 5；
 	// +2：交接包的读摘要 + 写导出（导入是仅人工）；+8：自选模组 + 购物车的读 7 + 写 1；+1：地图导入只有世界状态（读）
-	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 24+13+11+4+1+6+2+8+1 {
-		t.Errorf("助手能用 %d 个操作，应为读 24 + 写 13 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1", n)
+	// +1：远程语音（#48）只有看状态（读），开启和记「不需要」仅人工
+	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 24+13+11+4+1+6+2+8+1+1 {
+		t.Errorf("助手能用 %d 个操作，应为读 24 + 写 13 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1 + 远程语音 1", n)
 	}
 	if l := reg.Available(ops.Caller{Source: ops.SrcGameChat, Actor: "Steve"}); len(l) != 1 || l[0].Name != "game.info" {
 		t.Errorf("游戏内 AI 只能调 game.info：%v", l)
@@ -318,7 +323,7 @@ func TestPropsProposalFlow(t *testing.T) {
 // 隧道跟着实例自动启停也写操作记录（测试报告第五轮）：来源 schedule、actor「跟随实例」、带实例名，失败的带上错误。
 // 这里是樱花还没有 frpc 时的跟随启动：测试里不连外网（见 TestMain），查樱花的下载信息马上失败。
 func TestTunnelFollowWritesOpLog(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	newCatalog(t) // 只用它准备好临时程序目录
@@ -338,7 +343,9 @@ func TestTunnelFollowWritesOpLog(t *testing.T) {
 		recs, _ := reg.Log.Query(ops.Query{Inst: "生存服", Op: "tunnel."})
 		if len(recs) > 0 {
 			r := recs[0]
-			if r.Op != "tunnel.start" || r.Src != ops.SrcSchedule || r.Actor != "跟随服务器" || r.OK || !strings.Contains(r.Err, "没能向樱花穿透查到 frpc 的版本和下载地址") ||
+			errOK := strings.Contains(r.Err, "没能向樱花穿透查到 frpc 的版本和下载地址") ||
+				(runtime.GOOS == "linux" && strings.Contains(r.Err, "内网穿透目前只支持 Windows"))
+			if r.Op != "tunnel.start" || r.Src != ops.SrcSchedule || r.Actor != "跟随服务器" || r.OK || !errOK ||
 				!strings.Contains(string(r.Args), `"id":"`+tt.ID+`"`) || !strings.Contains(string(r.Args), `"tunnel":"游戏"`) {
 				t.Fatalf("跟随启动的操作记录：%+v（args %s）", r, r.Args)
 			}

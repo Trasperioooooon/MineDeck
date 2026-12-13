@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"minedeck/internal/app"
+	"minedeck/internal/secret"
 )
 
 // OnShutdown 由 main 注入：前端「退出程序」按钮触发（浏览器回退模式下唯一的退出途径）。
@@ -34,6 +35,25 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 		}
 		if n := getUnseenAlertCount(); n > 0 {
 			body["unseenAuthAlerts"] = n
+		}
+		if data, ok := body["data"].(map[string]any); ok {
+			if problem := secret.KeyFileProblem(); problem != "" {
+				data["keyFileError"] = problem
+			}
+			data["https"] = body["https"]
+			data["tlsActive"] = body["tlsActive"]
+			data["listenMode"] = body["listenMode"]
+			data["effectiveListenMode"] = body["effectiveListenMode"]
+			data["localPort"] = body["localPort"]
+			data["authMode"] = body["authMode"]
+			if info.Session != nil {
+				data["csrfToken"] = info.Session.CSRFToken
+				data["sessionId"] = info.Session.ID
+				data["weakPassword"] = info.Session.WeakPassword
+			}
+			if n, has := body["unseenAuthAlerts"]; has {
+				data["unseenAuthAlerts"] = n
+			}
 		}
 	})
 }

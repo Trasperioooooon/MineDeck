@@ -703,6 +703,15 @@ func TestAdoptRefusesHalfRemovedPortableJava(t *testing.T) {
 	}
 }
 
+func TestSameFileNameByPlatform(t *testing.T) {
+	if got, want := sameFileName("Instance.json", "instance.json"), runtime.GOOS != "linux"; got != want {
+		t.Errorf("%s 上仅大小写不同的文件名比较结果为 %v，期望 %v", runtime.GOOS, got, want)
+	}
+	if !sameFileName("instance.json", "instance.json") || sameFileName("instance.json.bak", "instance.json") {
+		t.Error("同名文件应匹配，备份文件不应匹配")
+	}
+}
+
 // Linux 区分大小写的文件系统上 Foo 与 foo 是两台完全独立的服务器：接管判重、并发占位、启动加载与删服都不得互相误伤。
 func TestCaseSensitiveInstanceDirsDistinctOnLinux(t *testing.T) {
 	if runtime.GOOS != "linux" {

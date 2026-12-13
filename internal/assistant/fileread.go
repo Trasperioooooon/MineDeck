@@ -110,6 +110,7 @@ var secretPathParts = []string{
 }
 
 var secretFileNames = map[string]bool{
+	"secret.key":                             true,
 	"secrets.json":                           true,
 	"secrets.yaml":                           true,
 	"secrets.yml":                            true,
@@ -155,7 +156,6 @@ var secretFileNames = map[string]bool{
 	"sessions.json":    true,
 	"auth-audit.jsonl": true,
 	"local.sock":       true,
-	"secret.key":       true,
 	// FTP / SFTP 客户端：FileZilla 的站点管理器和最近连接（密码是 base64，脱敏的规则认不出这种 XML 写法），
 	// WinSCP 存在程序旁边的设置（密码只做了简单混淆）
 	"sitemanager.xml":   true,
@@ -165,6 +165,8 @@ var secretFileNames = map[string]bool{
 
 var secretFilePrefixes = []string{
 	".env.",
+	"secret.key.",
+	".secret.key-",
 	"secrets.json.",
 	"launcher_accounts",
 	"launcher_msa_credentials",
@@ -174,9 +176,13 @@ var secretFilePrefixes = []string{
 	"id_ed25519.",
 	"id_ecdsa.",
 	"id_dsa.",
+	// Velocity 的转发密钥：整份就是那串密钥，子服靠它认代理端。服务器默认放在程序目录的 servers/ 下面，
+	// 程序目录里的文件不问就读，所以必须在名单上。以它开头的也算（自己留的 .bak、改配置时留的「forwarding.secret~时间」）
+	"forwarding.secret",
 }
 
 var secretFileExts = map[string]bool{
+	".secret":   true, // 同上；velocity.toml 的 forwarding-secret-file 可以改成别的名字，常见的还是 .secret 结尾
 	".kdbx":     true,
 	".kdb":      true,
 	".key":      true,

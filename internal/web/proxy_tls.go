@@ -74,33 +74,29 @@ func HasForwardingHeaders(r *http.Request) bool {
 	return false
 }
 
-// ParseTrustedProxies 解析 trustedProxies（单 IP 或 CIDR，归一化 IPv4-mapped IPv6）。
+// ParseTrustedProxies 解析 trustedProxies（单 IP 或 CIDR，归一化 IPv4-mapped IPv6）；
+// 显式拒绝前缀长度为 0 的全网段（0.0.0.0/0、::/0）与无效项。
 func ParseTrustedProxies(list []string) []netip.Prefix {
+	if prefixes, err := app.ParseAndValidateTrustedProxies(list); err == nil {
+		return prefixes
+	}
 	var out []netip.Prefix
 	for _, raw := range list {
 		s := strings.TrimSpace(raw)
 		if s == "" {
 			continue
 		}
-		if p, err := netip.ParsePrefix(s); err == nil {
-			a := p.Addr().Unmap()
-			if a != p.Addr() && p.Bits() >= 96 {
-				out = append(out, netip.PrefixFrom(a, p.Bits()-96))
-			} else {
-				out = append(out, netip.PrefixFrom(a, p.Bits()))
-			}
-			continue
-		}
-		if a, err := netip.ParseAddr(s); err == nil {
-			a = a.Unmap()
-			bits := 128
-			if a.Is4() {
-				bits = 32
-			}
-			out = append(out, netip.PrefixFrom(a, bits))
+		if prefixes, err := app.ParseAndValidateTrustedProxies([]string{s}); err == nil {
+			out = append(out, prefixes...)
 		}
 	}
 	return out
+}
+
+// ValidateTrustedProxies 校验受信任反代配置，拒绝 0.0.0.0/0、::/0 及格式错误项。
+func ValidateTrustedProxies(list []string) error {
+	_, err := app.ParseAndValidateTrustedProxies(list)
+	return err
 }
 
 // HasLoopbackProxy 报告 trustedProxies 中是否包含任何回环地址（如 127.0.0.1 或 ::1）。
@@ -111,6 +107,27 @@ func HasLoopbackProxy(list []string) bool {
 		}
 	}
 	return false
+}
+
+// AllLoopbackProxies 报告 trustedProxies 是否非空且全部为回环地址/回环网段（如 127.0.0.1、::1、127.0.0.0/8）。
+func AllLoopbackProxies(list []string) bool {
+	prefixes := ParseTrustedProxies(list)
+	if len(prefixes) == 0 {
+		return false
+	}
+	for _, p := range prefixes {
+		a := p.Addr().Unmap()
+		if !a.IsLoopback() {
+			return false
+		}
+		if a.Is4() && p.Bits() < 8 {
+			return false
+		}
+		if a.Is6() && p.Bits() != 128 {
+			return false
+		}
+	}
+	return true
 }
 
 func matchesPrefixes(addr netip.Addr, list []netip.Prefix) bool {
@@ -392,6 +409,93 @@ func hostMatchesAllowedList(rawHost string, isHTTPS bool, allowed []string) bool
 	return false
 }
 
+const lanHostLookupTimeout = 300 * time.Millisecond
+
+var lookupLANHostIPs = func(ctx context.Context, host string) ([]netip.Addr, error) {
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]netip.Addr, 0, len(ips))
+	for _, ip := range ips {
+		if a, ok := netip.AddrFromSlice(ip.IP); ok {
+			out = append(out, a.Unmap().WithZone(""))
+		}
+	}
+	return out, nil
+}
+
+func isValidHostLabel(label string) bool {
+	if len(label) == 0 || len(label) > 63 {
+		return false
+	}
+	if label[0] == '-' || label[len(label)-1] == '-' {
+		return false
+	}
+	for i := 0; i < len(label); i++ {
+		c := label[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func isDigitsOnlyHost(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+func isValidSingleLabelHostname(host string) bool {
+	if strings.Contains(host, ".") || isDigitsOnlyHost(host) || strings.HasPrefix(host, "0x") {
+		return false
+	}
+	return isValidHostLabel(host)
+}
+
+func isValidDottedHostname(host string) bool {
+	h := strings.TrimSuffix(host, ".")
+	if h == "" || len(h) > 253 || !strings.Contains(h, ".") {
+		return false
+	}
+	for _, part := range strings.Split(h, ".") {
+		if !isValidHostLabel(part) {
+			return false
+		}
+	}
+	return true
+}
+
+func allResolvedOnLocalLAN(addrs []netip.Addr) bool {
+	if len(addrs) == 0 {
+		return false
+	}
+	localSet := make(map[netip.Addr]struct{})
+	for _, nic := range localInterfaceIPs() {
+		u := nic.Unmap().WithZone("")
+		if IsAllowedLANClient(u) {
+			localSet[u] = struct{}{}
+		}
+	}
+	if len(localSet) == 0 {
+		return false
+	}
+	for _, a := range addrs {
+		u := a.Unmap().WithZone("")
+		if !IsAllowedLANClient(u) {
+			return false
+		}
+		if _, ok := localSet[u]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func isAllowedHostValue(rawHost string, cfg app.Config, mode string, directLocal, isHTTPS bool) bool {
 	if strings.TrimSpace(rawHost) == "" {
 		return false
@@ -412,7 +516,10 @@ func isAllowedHostValue(rawHost string, cfg app.Config, mode string, directLocal
 		}
 		return false
 	case app.ListenModeLAN:
-		h, _, _ := splitHostPort(strings.TrimSpace(rawHost))
+		h, _, err := splitHostPort(strings.TrimSpace(rawHost))
+		if err != nil {
+			return false
+		}
 		hLow := strings.ToLower(strings.Trim(h, "[]"))
 		if strings.HasSuffix(hLow, ".local") && len(hLow) > len(".local") && !strings.ContainsAny(hLow, "/\\ ") {
 			return true
@@ -426,6 +533,18 @@ func isAllowedHostValue(rawHost string, cfg app.Config, mode string, directLocal
 				if nic == a && IsAllowedLANClient(nic) {
 					return true
 				}
+			}
+			return hostMatchesAllowedList(rawHost, isHTTPS, cfg.AllowedHosts)
+		}
+		if isValidSingleLabelHostname(hLow) {
+			return true
+		}
+		if isValidDottedHostname(hLow) {
+			ctx, cancel := context.WithTimeout(context.Background(), lanHostLookupTimeout)
+			addrs, lerr := lookupLANHostIPs(ctx, strings.TrimSuffix(hLow, "."))
+			cancel()
+			if lerr == nil && allResolvedOnLocalLAN(addrs) {
+				return true
 			}
 		}
 		return hostMatchesAllowedList(rawHost, isHTTPS, cfg.AllowedHosts)

@@ -15,6 +15,18 @@ import (
 	"time"
 )
 
+func TestLockPermissionHint(t *testing.T) {
+	for _, err := range []error{syscall.EACCES, &os.PathError{Op: "flock", Path: singleInstanceLockFile, Err: syscall.EPERM}} {
+		got := lockPermissionHint(err)
+		if !strings.Contains(got, "root") || !strings.Contains(got, "检查属主") {
+			t.Errorf("%v 的提示缺少属主说明：%q", err, got)
+		}
+	}
+	if got := lockPermissionHint(syscall.ELOOP); got != "" {
+		t.Errorf("非权限错误不应提示检查属主：%q", got)
+	}
+}
+
 func TestSingleInstanceFlockSameDirAndDifferentDir(t *testing.T) {
 	oldStderr := singleInstanceStderr
 	var errBuf bytes.Buffer

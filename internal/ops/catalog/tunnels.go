@@ -72,8 +72,10 @@ func (c *cat) tunnelOps() {
 			if err != nil {
 				return nil, err
 			}
-			if err := checkNonLocalTunnelTarget(c, caller, t.Provider, t.ProxyID, t.LocalIP, t.LocalPort, t.Purpose, true); err != nil {
-				return nil, err
+			if !caller.Local && isLinuxHeadless() {
+				if err := checkNonLocalTunnelTarget(c, caller, t.Provider, t.ProxyID, t.LocalIP, t.LocalPort, t.Purpose, true); err != nil {
+					return nil, err
+				}
 			}
 			return c.Tun.Add(t)
 		},
@@ -101,7 +103,7 @@ func (c *cat) tunnelOps() {
 			if err != nil {
 				return nil, err
 			}
-			if !caller.Local {
+			if !caller.Local && isLinuxHeadless() {
 				old, err := c.tunnelState(t.ID)
 				if err != nil {
 					return nil, err
@@ -185,7 +187,7 @@ func (c *cat) tunnelOps() {
 			if err != nil {
 				return nil, err
 			}
-			if !caller.Local {
+			if !caller.Local && isLinuxHeadless() {
 				st, err := c.tunnelState(p.ID)
 				if err != nil {
 					return nil, err

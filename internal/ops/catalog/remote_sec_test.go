@@ -54,6 +54,7 @@ func TestRemoteAdminAllowlistMatrix(t *testing.T) {
 		"java.check", "java.redownload", "java.download", "java.remove",
 		"app.cache.clean", "instance.creating.list", "instance.creating.discard",
 		"instance.adopt.scan", "instance.adopt",
+		"instance.voice.setup",
 	}
 	wantStrictLocal := []string{
 		"mcp.set", "mcp.token.reset", "mcp.config",
@@ -115,10 +116,15 @@ func TestRemoteAdminAllowlistMatrix(t *testing.T) {
 	}
 }
 
-func TestLinuxHeadlessDisabledOpsAndAppInfo(t *testing.T) {
-	oldForce := testForceLinuxPlatform
+func forceLinuxPlatform(t *testing.T) {
+	t.Helper()
+	old := testForceLinuxPlatform
 	testForceLinuxPlatform = true
-	t.Cleanup(func() { testForceLinuxPlatform = oldForce })
+	t.Cleanup(func() { testForceLinuxPlatform = old })
+}
+
+func TestLinuxHeadlessDisabledOpsAndAppInfo(t *testing.T) {
+	forceLinuxPlatform(t)
 
 	reg, _ := newCatalog(t)
 	ctx := context.Background()
@@ -154,6 +160,7 @@ func TestLinuxHeadlessDisabledOpsAndAppInfo(t *testing.T) {
 }
 
 func TestRemoteAdminConfigPasswordStrengthAndShutdown(t *testing.T) {
+	forceLinuxPlatform(t)
 	reg, _ := newCatalog(t)
 	ctx := context.Background()
 
@@ -171,6 +178,9 @@ func TestRemoteAdminConfigPasswordStrengthAndShutdown(t *testing.T) {
 		"minecraft2026",
 		"password1234",
 		"admin12345678",
+		"测试Test1!",
+		"abcdef-Xy12!",
+		"1q2w3e4r-AbCd",
 	}
 	for _, pw := range weakPasswords {
 		if _, err := reg.Do(ctx, localUI, "app.config.set", ops.ArgsOf(map[string]any{"lanPassword": pw})); err == nil {
@@ -253,7 +263,9 @@ func TestRemoteAdminConfigPasswordStrengthAndShutdown(t *testing.T) {
 }
 
 func TestRemoteAdminAdoptAndPendingAndPortGuards(t *testing.T) {
-	reg, _ := newCatalog(t)
+	forceLinuxPlatform(t)
+	reg, mgr := newCatalogMgr(t)
+	seedPortableJavaStub(t, 21)
 	ctx := context.Background()
 	app.SetLocalAdminPort(17333)
 	t.Cleanup(func() { app.SetLocalAdminPort(0) })
@@ -295,11 +307,13 @@ func TestRemoteAdminAdoptAndPendingAndPortGuards(t *testing.T) {
 	if _, err := reg.Do(ctx, remoteAdmin, "instance.adopt.scan", ops.ArgsOf(map[string]any{"dir": srvSub})); err != nil {
 		t.Fatalf("RemoteAdmin 扫描 imports/ 一级子目录失败：%v", err)
 	}
-	if _, err := reg.Do(ctx, remoteAdmin, "instance.adopt", ops.ArgsOf(map[string]any{
+	adoptRes, err := reg.Do(ctx, remoteAdmin, "instance.adopt", ops.ArgsOf(map[string]any{
 		"dir": srvSub, "name": "ok-adopt", "core": "vanilla", "mc": "1.21.1", "launchTarget": "jar:server.jar", "port": 25566,
-	})); err != nil {
+	}))
+	if err != nil {
 		t.Fatalf("RemoteAdmin 接管 imports/ 一级子目录应放行（默认复制进 servers）：%v", err)
 	}
+	waitSecTaskDone(t, mgr, adoptRes.(map[string]string)["taskId"])
 	if runtime.GOOS != "windows" {
 		symDir := filepath.Join(importsDir, "sym-escape")
 		_ = os.Symlink(outside, symDir)
@@ -408,6 +422,7 @@ func TestRemoteAdminAdoptAndPendingAndPortGuards(t *testing.T) {
 }
 
 func TestRemoteAdminTwoStepImportAndTunnelMoveGuards(t *testing.T) {
+	forceLinuxPlatform(t)
 	reg, _ := newCatalog(t)
 	ctx := context.Background()
 	remoteAdmin := ops.Caller{Source: ops.SrcLAN, Actor: "远程管理员", SessionID: "s-rem2", RemoteAdmin: true}
@@ -536,6 +551,7 @@ func (f *fakeSecNatFrp) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestRemoteAdminAccountTunnelPortGuard(t *testing.T) {
+	forceLinuxPlatform(t)
 	newCatalog(t)
 	mgr, err := inst.NewManager()
 	if err != nil {
@@ -608,7 +624,7 @@ func TestRemoteAdminAccountTunnelPortGuard(t *testing.T) {
 func TestProtectedFilesIncludesDataSubdirAndRoot(t *testing.T) {
 	newCatalog(t)
 	got := protectedFiles()
-	for _, name := range []string{"local.token", "sessions.json", "auth-audit.jsonl", "local.sock", "secret.key"} {
+	for _, name := range []string{"local.token", "sessions.json", "auth-audit.jsonl", "local.sock", "tls-selfsigned.key"} {
 		wantData := filepath.Join(app.Base, "data", name)
 		wantRoot := filepath.Join(app.Base, name)
 		if !slices.Contains(got, wantData) {
@@ -617,6 +633,9 @@ func TestProtectedFilesIncludesDataSubdirAndRoot(t *testing.T) {
 		if !slices.Contains(got, wantRoot) {
 			t.Errorf("protectedFiles 缺少根目录敏感文件 %q：%v", wantRoot, got)
 		}
+	}
+	if !slices.Contains(got, app.SecretKeyFile()) {
+		t.Errorf("protectedFiles 缺少加密密钥文件 %q：%v", app.SecretKeyFile(), got)
 	}
 }
 
@@ -675,7 +694,9 @@ func makeTestTransferPack(t *testing.T, name string, core mcsrc.Core, kind strin
 }
 
 func TestRemoteAdminPortZeroAndProxyBindSmugglingGuards(t *testing.T) {
+	forceLinuxPlatform(t)
 	reg, mgr := newCatalogMgr(t)
+	seedPortableJavaStub(t, 21)
 	ctx := context.Background()
 	app.SetLocalAdminPort(17333)
 	t.Cleanup(func() { app.SetLocalAdminPort(0) })
@@ -722,11 +743,13 @@ func TestRemoteAdminPortZeroAndProxyBindSmugglingGuards(t *testing.T) {
 	if _, err := reg.Do(ctx, remoteAdmin, "instance.adopt.scan", ops.ArgsOf(map[string]any{"dir": okSrvDir})); err != nil {
 		t.Errorf("RemoteAdmin adopt.scan(server-port=25588) 应放行：%v", err)
 	}
-	if _, err := reg.Do(ctx, remoteAdmin, "instance.adopt", ops.ArgsOf(map[string]any{
+	if okAdoptRes, err := reg.Do(ctx, remoteAdmin, "instance.adopt", ops.ArgsOf(map[string]any{
 		"dir": okSrvDir, "name": "ok-port0-adopt", "core": "vanilla", "mc": "1.21.1",
 		"launchTarget": "jar:server.jar", "port": 0, "place": "copy",
 	})); err != nil {
 		t.Errorf("RemoteAdmin adopt(port=0, server-port=25588) 应放行：%v", err)
+	} else {
+		waitSecTaskDone(t, mgr, okAdoptRes.(map[string]string)["taskId"])
 	}
 
 	// 2. adopt / adopt.scan：Velocity (bind=":22") 与 Waterfall (host=":22") 即使传 port=25565 也必须回 403
@@ -973,6 +996,17 @@ func makeStoredJarBytes(t *testing.T, manifest string, padSize int) []byte {
 	return buf.Bytes()
 }
 
+func seedPortableJavaStub(t *testing.T, major int) {
+	t.Helper()
+	exe := java.Exe(major)
+	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, []byte("stub-java"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func waitSecTaskDone(t *testing.T, mgr *inst.Manager, taskID string) {
 	t.Helper()
 	tk := mgr.Tasks.Get(taskID)
@@ -1120,6 +1154,11 @@ func TestRemoteAdminCreateAndImportTunnelNonLocalInjection(t *testing.T) {
 	}
 
 	for _, tc := range cases {
+		if tc.wantNonLocal {
+			testForceLinuxPlatform = true
+		} else {
+			testForceLinuxPlatform = false
+		}
 		// 1. instance.create
 		createName := "vel-create-" + tc.tag
 		resAny, err := reg.Do(ctx, tc.caller, "instance.create", ops.ArgsOf(map[string]any{
@@ -1183,5 +1222,94 @@ func TestRemoteAdminCreateAndImportTunnelNonLocalInjection(t *testing.T) {
 		if got.Provider != frpacct.NatFrp || got.ProxyIDString() != "700013" {
 			t.Errorf("[%s] instance.import.create 隧道参数透传异常：%+v", tc.tag, got)
 		}
+	}
+}
+
+// 验证非 Linux 平台（如 Windows/macOS）下：
+// 1. RemoteAdmin 为 false 的局域网密码会话无法调用 AllowRemoteAdmin 标记的仅本机操作；
+// 2. 但原有非本机可做的操作（手动添加/修改/启动 OpenFrp、樱花与自定义端口隧道，修改 updateRepo，
+// 修改 server-port、携带 currentPassword 修改 listenLan/lanPassword/app.shutdown）均保持与 origin/main 一致；
+// 3. Linux 无界面远程管理员可正常设置单台服务器 autoStart（随 MineDeck 启动），全局 autoStart 仍严格禁止。
+func TestNonLinuxLANRestoresMainPermissionsAndLinuxAutoStartSplit(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Run("linux instance autoStart allowed, global autoStart blocked", func(t *testing.T) {
+			reg, _ := newCatalog(t)
+			ctx := context.Background()
+			remoteAdmin := ops.Caller{Source: ops.SrcLAN, Actor: "远程管理员", SessionID: "s-auto", RemoteAdmin: true}
+			if _, err := reg.Do(ctx, remoteAdmin, "instance.policies.set", ops.Args(`{"inst":"生存服","autoStart":true}`)); err != nil {
+				t.Fatalf("Linux RemoteAdmin 设置单台服务器 autoStart 应放行：%v", err)
+			}
+			if _, err := reg.Do(ctx, remoteAdmin, "app.config.set", ops.Args(`{"autoStart":true}`)); ops.CodeOf(err) != 403 {
+				t.Fatalf("Linux RemoteAdmin 修改全局开机自启应回 403，实际：%v", err)
+			}
+		})
+		return
+	}
+
+	// 1. 先验证显式开启 Linux 无界面模式时，单台 autoStart 放行而全局 autoStart 拦截
+	oldForce := testForceLinuxPlatform
+	testForceLinuxPlatform = true
+	regLinux, _ := newCatalog(t)
+	ctx := context.Background()
+	remoteAdmin := ops.Caller{Source: ops.SrcLAN, Actor: "远程管理员", SessionID: "s-auto", RemoteAdmin: true}
+	if _, err := regLinux.Do(ctx, remoteAdmin, "instance.policies.set", ops.Args(`{"inst":"生存服","autoStart":true}`)); err != nil {
+		t.Fatalf("Linux RemoteAdmin 设置单台服务器 autoStart 应放行：%v", err)
+	}
+	if _, err := regLinux.Do(ctx, remoteAdmin, "app.config.set", ops.Args(`{"autoStart":true}`)); ops.CodeOf(err) != 403 {
+		t.Fatalf("Linux RemoteAdmin 修改全局开机自启应回 403，实际：%v", err)
+	}
+	testForceLinuxPlatform = oldForce
+
+	// 2. 非 Linux 平台（Windows/macOS）：非本机密码会话 Local=false, RemoteAdmin=false
+	reg, _ := newCatalog(t)
+	winLAN := ops.Caller{
+		Source: ops.SrcLAN, Actor: "192.168.1.33", SessionID: "s-win", RemoteAdmin: false,
+		VerifyCurrentPassword: func(pw string) error {
+			if pw != "MineDeck!Strong99" {
+				return ops.Errorf(401, "密码不对")
+			}
+			return nil
+		},
+	}
+
+	// 40+ AllowRemoteAdmin 操作在非 Linux LAN 下必须维持 403
+	for _, opName := range []string{"ai.provider.set", "java.remove", "instance.creating.list", "instance.adopt.scan", "instance.voice.setup"} {
+		if _, err := reg.Do(ctx, winLAN, opName, ops.Args(`{}`)); ops.CodeOf(err) != 403 {
+			t.Errorf("非 Linux 普通局域网会话调 %s 应维持 403，实际：%v", opName, err)
+		}
+	}
+
+	// 恢复 Windows LAN 原有权限：手动添加/修改 OpenFrp、樱花及任意端口自建 frps 隧道
+	if _, err := reg.Do(ctx, winLAN, "tunnel.add", ops.Args(
+		`{"provider":"natfrp","name":"樱花","credential":"cred-sakura-123","proxyId":"9","localPort":25565}`,
+	)); err != nil {
+		t.Fatalf("非 Linux LAN 手动添加樱花隧道应放行：%v", err)
+	}
+	addedCustom, err := reg.Do(ctx, winLAN, "tunnel.add", ops.Args(
+		`{"provider":"custom","name":"自建","serverAddr":"frp.example.com","serverPort":7000,"remotePort":30001,"localIp":"192.168.1.50","localPort":3306}`,
+	))
+	if err != nil {
+		t.Fatalf("非 Linux LAN 手动添加自定义端口 frps 隧道应放行：%v", err)
+	}
+	if _, err := reg.Do(ctx, winLAN, "tunnel.update", ops.ArgsOf(map[string]any{
+		"id": addedCustom.(*tunnel.Tunnel).ID, "localPort": 3307, "localIp": "10.0.0.8",
+	})); err != nil {
+		t.Fatalf("非 Linux LAN 修改自建隧道端口与 IP 应放行：%v", err)
+	}
+
+	// 恢复非 Linux LAN 改 updateRepo，以及携 currentPassword 改 listenLan / lanPassword / shutdown
+	if _, err := reg.Do(ctx, winLAN, "app.config.set", ops.Args(`{"updateRepo":"owner/repo"}`)); err != nil {
+		t.Fatalf("非 Linux LAN 修改 updateRepo 应放行：%v", err)
+	}
+	if _, err := reg.Do(ctx, winLAN, "app.config.set", ops.Args(`{"listenLan":true,"lanPassword":"MineDeck!Next99","currentPassword":"MineDeck!Strong99"}`)); err != nil {
+		t.Fatalf("非 Linux LAN 凭 currentPassword 改 listenLan/密码应放行：%v", err)
+	}
+	if _, err := reg.Do(ctx, winLAN, "app.shutdown", ops.Args(`{"currentPassword":"MineDeck!Strong99"}`)); err != nil {
+		t.Fatalf("非 Linux LAN 凭 currentPassword 退出服务应放行：%v", err)
+	}
+
+	// 恢复非 Linux LAN 改 server.properties 端口（如清空或自定义端口）
+	if _, err := reg.Do(ctx, winLAN, "instance.props.set", ops.Args(`{"inst":"生存服","pairs":[{"key":"server-port","value":"25566"}]}`)); err != nil {
+		t.Fatalf("非 Linux LAN 修改 server-port 应放行：%v", err)
 	}
 }

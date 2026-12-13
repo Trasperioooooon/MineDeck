@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	authAuditFilename = "auth-audit.jsonl"
-	authAuditMaxLines = 500
+	authAuditFilename    = "auth-audit.jsonl"
+	authAuditMaxLines    = 500
+	authAuditCriticalMax = 300
 )
 
 // AuthAuditEvent 表示认证与会话安全审计日志单条记录（不记录任何提交的密码原文）。
@@ -106,22 +107,70 @@ func appendAuthAudit(ev AuthAuditEvent) {
 	auditMu.Lock()
 	defer auditMu.Unlock()
 
-	var lines [][]byte
+	type auditLine struct {
+		raw      []byte
+		critical bool
+	}
+	isCritical := func(event string) bool {
+		return event != "login_failed"
+	}
+	var entries []auditLine
 	if raw, err := os.ReadFile(p); err == nil {
 		for _, ln := range bytes.Split(raw, []byte("\n")) {
 			ln = bytes.TrimSpace(ln)
-			if len(ln) > 0 {
-				lines = append(lines, ln)
+			if len(ln) == 0 {
+				continue
 			}
+			var parsed struct {
+				Event string `json:"event"`
+			}
+			crit := false
+			if json.Unmarshal(ln, &parsed) == nil && parsed.Event != "" {
+				crit = isCritical(parsed.Event)
+			}
+			entries = append(entries, auditLine{raw: ln, critical: crit})
 		}
 	}
-	lines = append(lines, lineBytes)
-	if len(lines) > authAuditMaxLines {
-		lines = lines[len(lines)-authAuditMaxLines:]
+	entries = append(entries, auditLine{raw: lineBytes, critical: isCritical(ev.Event)})
+
+	// 关键事件（登录成功、封禁、撤销、改密等）与普通 login_failed 分池配额，防失败登录洪泛顶掉关键审计记录。
+	var critCount int
+	for _, e := range entries {
+		if e.critical {
+			critCount++
+		}
 	}
+	if critCount > authAuditCriticalMax {
+		dropCrit := critCount - authAuditCriticalMax
+		filtered := entries[:0]
+		for _, e := range entries {
+			if e.critical && dropCrit > 0 {
+				dropCrit--
+				continue
+			}
+			filtered = append(filtered, e)
+		}
+		entries = filtered
+	}
+	if len(entries) > authAuditMaxLines {
+		dropNonCrit := len(entries) - authAuditMaxLines
+		filtered := entries[:0]
+		for _, e := range entries {
+			if !e.critical && dropNonCrit > 0 {
+				dropNonCrit--
+				continue
+			}
+			filtered = append(filtered, e)
+		}
+		entries = filtered
+	}
+	if len(entries) > authAuditMaxLines {
+		entries = entries[len(entries)-authAuditMaxLines:]
+	}
+
 	var out bytes.Buffer
-	for _, ln := range lines {
-		out.Write(ln)
+	for _, e := range entries {
+		out.Write(e.raw)
 		out.WriteByte('\n')
 	}
 	_ = atomicfile.Write(p, out.Bytes(), 0o600)
@@ -135,8 +184,6 @@ func isSecurityAlertEvent(ev AuthAuditEvent) bool {
 	switch ev.Event {
 	case "ban_triggered", "ban_suppressed_summary", "session_revoked":
 		return true
-	case "login_success":
-		return strings.Contains(ev.Detail, "新地址")
 	default:
 		return false
 	}

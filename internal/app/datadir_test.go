@@ -1,14 +1,20 @@
 package app
 
 import (
+	"log"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+
+	"minedeck/internal/secret"
 )
 
 func restoreAppState(t *testing.T) {
 	t.Helper()
 	oldBase, oldRt, oldCache, oldServers, oldBackups := Base, RuntimesDir, CacheDir, ServersDir, BackupsDir
+	oldKeyDir := secret.KeyDir()
 	oldReady := storageReady.Load()
 	oldHad := hadConfigOnStart.Load()
 	oldBroken := configBroken.Load()
@@ -21,6 +27,7 @@ func restoreAppState(t *testing.T) {
 
 	t.Cleanup(func() {
 		SetDataDir(oldCustom)
+		secret.SetKeyDir(oldKeyDir)
 		Base, RuntimesDir, CacheDir, ServersDir, BackupsDir = oldBase, oldRt, oldCache, oldServers, oldBackups
 		storageReady.Store(oldReady)
 		hadConfigOnStart.Store(oldHad)
@@ -95,7 +102,38 @@ func TestResolveDataDirPriorityAndNormalization(t *testing.T) {
 	}
 }
 
-func TestInitRespectsDataDirAndZeroDiskWrite(t *testing.T) {
+func TestInitKeyFileWarning(t *testing.T) {
+	restoreAppState(t)
+	dir := t.TempDir()
+	SetDataDir(dir)
+	if err := os.Mkdir(filepath.Join(dir, secret.KeyFileName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+	if err := Init(); err != nil {
+		t.Fatal(err)
+	}
+	msg := buf.String()
+	if runtime.GOOS != "linux" {
+		if strings.Contains(msg, "主密钥") {
+			t.Fatal("非 Linux 不应提示主密钥文件异常")
+		}
+		return
+	}
+	if strings.Count(msg, "主密钥必须是普通文件") != 1 {
+		t.Fatal("启动时应记录一次主密钥文件不可用的原因")
+	}
+	for _, want := range []string{"已保存的密钥无法读取", "secret.key", "0600", "属主", "运行 MineDeck 的用户", "重启 MineDeck"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("启动提醒缺少 %q", want)
+		}
+	}
+}
+
+func TestInitRespectsDataDirAndDefersStorageUntilConsent(t *testing.T) {
 	restoreAppState(t)
 
 	// 已有 config.json 的数据目录：Init() 读入配置并创建标准子目录。
@@ -110,6 +148,9 @@ func TestInitRespectsDataDirAndZeroDiskWrite(t *testing.T) {
 	t.Setenv(EnvDataDir, existingDir)
 	if err := Init(); err != nil {
 		t.Fatalf("Init(existing) 失败: %v", err)
+	}
+	if got := secret.KeyDir(); got != existingDir {
+		t.Fatalf("Init 后主密钥目录为 %q，应为 %q", got, existingDir)
 	}
 	if Base != existingDir || ServersDir != filepath.Join(existingDir, "servers") || BackupsDir != filepath.Join(existingDir, "backups") ||
 		CacheDir != filepath.Join(existingDir, "cache") || RuntimesDir != filepath.Join(existingDir, "runtimes") {
@@ -127,11 +168,15 @@ func TestInitRespectsDataDirAndZeroDiskWrite(t *testing.T) {
 		}
 	}
 
-	// 全新尚未建目录的 -datadir：Init() 保持零落盘，直到同意协议才建目录。
+	// 这里单独调用 Init()，全新数据目录要等同意协议后才由应用创建。
+	// 实际启动时，类 Unix 上的单实例检查会在 Init() 之前创建数据目录和 .minedeck.lock。
 	freshDir := filepath.Join(t.TempDir(), "fresh")
 	SetDataDir(freshDir)
 	if err := Init(); err != nil {
 		t.Fatalf("Init(fresh) 失败: %v", err)
+	}
+	if got := secret.KeyDir(); got != freshDir {
+		t.Fatalf("切换数据目录后主密钥目录为 %q，应为 %q", got, freshDir)
 	}
 	if Base != freshDir {
 		t.Fatalf("Base = %q, want %q", Base, freshDir)

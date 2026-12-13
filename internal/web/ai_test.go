@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +44,11 @@ func TestAISettingsAPI(t *testing.T) {
 	}
 	// 没配置：只能看、能存额度和自填单价，测试连接和刷新价格报「未启用」，全程不联网
 	e.call(t, "GET", "/api/app", "", 200)
-	if v := get(); v.Data.Enabled || !v.Data.Local || v.Data.Missing != "选择服务商" || len(v.Data.Presets) != 9 || v.Data.Provider.Preset != "" {
+	wantPresets := 9
+	if runtime.GOOS == "linux" {
+		wantPresets = 8
+	}
+	if v := get(); v.Data.Enabled || !v.Data.Local || v.Data.Missing != "选择服务商" || len(v.Data.Presets) != wantPresets || v.Data.Provider.Preset != "" {
 		t.Fatalf("没配置时：%+v", v.Data)
 	}
 	e.call(t, "PUT", "/api/ai/quota", `{"assistant":500000,"gamechat":20000}`, 200)
@@ -55,13 +60,14 @@ func TestAISettingsAPI(t *testing.T) {
 	if d := e.dials.list(); len(d) != 0 {
 		t.Fatalf("没配置 AI 却发出了连接：%v", d)
 	}
-	// 远程管理员：local 仍为 false；未登录回 401；设计 6.2 节第三组放开的 6 个 AI 设置接口对远程管理员开放，
-	// 但严格 LocalOnly 的 PUT /api/ai/read-files 仍对远程管理员回 403。
+	// 远程管理员：local 仍为 false；未登录回 401；Linux 下远程管理员放开 6 组 AI 设置，Windows/macOS 局域网仍保持 403。
+	// 严格 LocalOnly 的 PUT /api/ai/read-files 一律对非本机回 403。
 	if v := get(fromLAN); v.Data.Local || v.Data.Quota["assistant"] != 500000 {
 		t.Errorf("局域网看到的：%+v", v.Data)
 	}
 	e.call(t, "PUT", "/api/ai/read-files", `{"mode":"always"}`, 401, fromLAN, noToken)
 	e.call(t, "PUT", "/api/ai/read-files", `{"mode":"always"}`, 403, fromLAN)
+	remoteAllowed := isRemoteAdminPlatformAllowed()
 	for _, c := range []struct {
 		method, path, body string
 		remoteCode         int
@@ -75,7 +81,11 @@ func TestAISettingsAPI(t *testing.T) {
 		{"POST", "/api/ai/prices/refresh", "", 400},
 	} {
 		e.call(t, c.method, c.path, c.body, 401, fromLAN, noToken)
-		e.call(t, c.method, c.path, c.body, c.remoteCode, fromLAN)
+		wantCode := 403
+		if remoteAllowed {
+			wantCode = c.remoteCode
+		}
+		e.call(t, c.method, c.path, c.body, wantCode, fromLAN)
 	}
 	// 本机存 Key：加密进 secrets.json，响应里只有 keySet
 	resp := e.call(t, "PUT", "/api/ai/provider", `{"preset":"deepseek","key":"  `+aiKey+`  "}`, 200, fromUI).Body.String()
@@ -86,10 +96,14 @@ func TestAISettingsAPI(t *testing.T) {
 	if !v.Data.Enabled || !v.Data.KeySet || v.Data.Provider.BaseURL != "https://api.deepseek.com" || v.Data.Provider.Model != "deepseek-v4-flash" || !v.Data.PriceNeeded {
 		t.Fatalf("存好之后：%+v", v.Data)
 	}
+	wantPrefix := "dpapi:"
+	if runtime.GOOS == "linux" {
+		wantPrefix = "keyfile:"
+	}
 	var secrets map[string]string
 	b, _ := os.ReadFile(filepath.Join(app.Base, "secrets.json"))
-	if err := json.Unmarshal(b, &secrets); err != nil || !strings.HasPrefix(secrets["ai.key"], "dpapi:") || strings.Contains(string(b), aiKey) {
-		t.Fatalf("secrets.json 里 ai.key 应是 DPAPI 密文：%s", b)
+	if err := json.Unmarshal(b, &secrets); err != nil || !strings.HasPrefix(secrets["ai.key"], wantPrefix) || strings.Contains(string(b), aiKey) {
+		t.Fatalf("secrets.json 里 ai.key 应是平台加密密文（前缀 %s）：%s", wantPrefix, b)
 	}
 	if settings, _ := os.ReadFile(filepath.Join(app.Base, "data", "ai", "settings.json")); strings.Contains(string(settings), aiKey) || !strings.Contains(string(settings), `"preset": "deepseek"`) {
 		t.Errorf("settings.json：%s", settings)

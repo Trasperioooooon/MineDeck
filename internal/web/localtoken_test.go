@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -81,7 +82,12 @@ func TestLocalNeedsTokenNotJustLoopback(t *testing.T) {
 		}
 		want, msg := 403, "仅支持在本机操作"
 		if c.local {
-			want, msg = 400, "文件夹不存在"
+			want = 400
+			if runtime.GOOS == "linux" {
+				msg = "Linux 无界面服务端模式不支持「打开文件夹」"
+			} else {
+				msg = "文件夹不存在"
+			}
 		}
 		if body := e.call(t, "POST", "/api/openpath", nope, want, c.opts...).Body.String(); !strings.Contains(body, msg) {
 			t.Errorf("%s：打开文件夹应报「%s」：%s", c.name, msg, body)
@@ -106,16 +112,17 @@ func TestLocalNeedsTokenNotJustLoopback(t *testing.T) {
 		t.Errorf("?token= 加 Cookie 也不算本机：%s", body)
 	}
 
-	// 直连本机带 X-Token 访问时签发 amh_local_media 辅助 Cookie，专供白名单只读流（含 SSE）使用
+	// 直连本机带 X-Token 访问时签发按端口隔离的 amh_local_media_<port> 辅助 Cookie，专供白名单只读流（含 SSE）使用
 	appRec := e.call(t, "GET", "/api/app", "", 200)
+	wantMediaCookieName := localMediaCookieName + "_80"
 	var mediaCookie *http.Cookie
 	for _, c := range appRec.Result().Cookies() {
-		if c.Name == localMediaCookieName {
+		if c.Name == wantMediaCookieName {
 			mediaCookie = c
 		}
 	}
 	if mediaCookie == nil || !mediaCookie.HttpOnly || mediaCookie.SameSite != http.SameSiteLaxMode {
-		t.Fatalf("直连本机携有效 X-Token 应下发 HttpOnly+SameSite=Lax 的 amh_local_media：%v", mediaCookie)
+		t.Fatalf("直连本机携有效 X-Token 应下发 HttpOnly+SameSite=Lax 的 %s：%v", wantMediaCookieName, mediaCookie)
 	}
 	withMedia := func(r *http.Request) { r.AddCookie(mediaCookie) }
 

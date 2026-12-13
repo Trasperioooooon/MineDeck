@@ -19,6 +19,10 @@ func TestGameChatRoutes(t *testing.T) {
 	ip := "/api/instances/%E7%94%9F%E5%AD%98%E6%9C%8D" // 生存服
 	line := `[20:15:31] [Server thread/INFO]: [Not Secure] <Steve> @AI /私 今晚怎么打末影龙`
 	test, _ := json.Marshal(map[string]any{"line": line, "aliases": []string{"@小助手"}})
+	lanPermCode, lanPermErr := 403, "仅支持在本机修改"
+	if isRemoteAdminPlatformAllowed() {
+		lanPermCode, lanPermErr = 200, ""
+	}
 	cases := []struct {
 		method, path, body string
 		code               int
@@ -28,7 +32,7 @@ func TestGameChatRoutes(t *testing.T) {
 		{"GET", ip + "/gameai", "", 200, "", nil},
 		{"GET", ip + "/gameai", "", 200, "", []reqOpt{fromLAN}},
 		{"GET", "/api/instances/nope/gameai", "", 404, "服务器「nope」不存在", nil},
-		{"PUT", ip + "/gameai", `{"enabled":true}`, 200, "", []reqOpt{fromLAN}},
+		{"PUT", ip + "/gameai", `{"enabled":true}`, lanPermCode, lanPermErr, []reqOpt{fromLAN}},
 		{"PUT", ip + "/gameai", `{"prefix":"/ai"}`, 400, "前缀", nil},
 		{"PUT", ip + "/gameai", `{"templates":{"op":true}}`, 400, "没有这个命令模板", nil},
 		{"PUT", ip + "/gameai", `{"cooldown":99999}`, 400, "cooldown", nil},
@@ -37,7 +41,7 @@ func TestGameChatRoutes(t *testing.T) {
 		{"POST", ip + "/gameai/test", `{}`, 400, "line", nil},
 		{"GET", ip + "/gameai/log?limit=5", "", 200, "", []reqOpt{fromLAN}},
 		{"GET", ip + "/gameai/log?limit=x", "", 400, "limit", nil},
-		{"POST", ip + "/gameai/whitelist", `{"players":["Steve"]}`, 200, "", []reqOpt{fromLAN}},
+		{"POST", ip + "/gameai/whitelist", `{"players":["Steve"]}`, lanPermCode, lanPermErr, []reqOpt{fromLAN}},
 		{"POST", ip + "/gameai/whitelist", `{"players":["Steve","Alex"]}`, 200, "", nil},
 		{"PUT", ip + "/gameai", `{"enabled":false}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
 		{"POST", ip + "/gameai/whitelist", `{"players":["Steve"]}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
@@ -135,7 +139,13 @@ func TestGameAIAllowedPatchAPI(t *testing.T) {
 		t.Errorf("不合格的名字：%s", b)
 	}
 	e.call(t, "PUT", ip+"/gameai", `{"addAllowed":["Mallory"]}`, 401, fromLAN, noToken)
-	e.call(t, "PUT", ip+"/gameai", `{"addAllowed":["Eve"]}`, 200, fromLAN)
+	wantAllowed := "Alex,Bob"
+	if isRemoteAdminPlatformAllowed() {
+		e.call(t, "PUT", ip+"/gameai", `{"addAllowed":["Eve"]}`, 200, fromLAN)
+		wantAllowed = "Alex,Bob,Eve"
+	} else {
+		e.call(t, "PUT", ip+"/gameai", `{"addAllowed":["Eve"]}`, 403, fromLAN)
+	}
 	var v struct {
 		Data struct {
 			Settings struct {
@@ -146,7 +156,7 @@ func TestGameAIAllowedPatchAPI(t *testing.T) {
 	if err := json.Unmarshal(e.call(t, "GET", ip+"/gameai", "", 200).Body.Bytes(), &v); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(v.Data.Settings.Allowed, ","); got != "Alex,Bob,Eve" {
-		t.Errorf("名单应是 Alex,Bob,Eve：%s", got)
+	if got := strings.Join(v.Data.Settings.Allowed, ","); got != wantAllowed {
+		t.Errorf("名单应是 %s：%s", wantAllowed, got)
 	}
 }

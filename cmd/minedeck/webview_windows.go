@@ -61,6 +61,9 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 	defer stopPageZoom()
 	setupTray(hwnd)          // 子类化窗口过程（含去标题栏、最小尺寸、页面缩放）+ 挂托盘图标（关窗最小化 / 右键菜单）
 	placeInitialWindow(hwnd) // 默认窗口：客户区 1280×800，放不下时铺满工作区，在窗口所在显示器的工作区里居中（见 minsize_windows.go）
+	// 随 MineDeck 启动有服务器没开成时的托盘气泡（见 autostart_notice_windows.go）：交给窗口线程弹，点气泡打开窗口
+	setAutoStartNoticeSink(func(title, text string) { w.Dispatch(func() { showTrayBalloon(hwnd, title, text) }) })
+	defer setAutoStartNoticeSink(nil)
 	if minimized && !trayActive {
 		// 静默启动却没登记上托盘图标（开机时外壳还没就绪最常见）：窗口一直藏着就再也找不回来，退到任务栏最小化；
 		// 用 SHOWMINNOACTIVE，开机时不改动前台窗口（独立评审发现）

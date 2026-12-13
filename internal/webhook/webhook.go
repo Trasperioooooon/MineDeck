@@ -27,6 +27,11 @@ var strictWebhookClient = &http.Client{
 	CheckRedirect: app.CheckPublicRedirect,
 }
 
+var allowLocalWebhookClient = &http.Client{
+	Transport:     app.NewWebhookAllowLocalTransport(15 * time.Second),
+	CheckRedirect: app.CheckWebhookAllowLocalRedirect,
+}
+
 // Init 订阅事件总线（URL 实时读取配置，改配置即时生效）。
 func Init() {
 	events.Subscribe(func(e events.Event) {
@@ -53,10 +58,20 @@ func post(rawURL string, body []byte) bool {
 	client := dl.Client
 	if strictWebhookActive() {
 		u, err := url.Parse(strings.TrimSpace(rawURL))
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || app.IsDisallowedRemoteTargetHost(u.Hostname()) {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
 			return false
 		}
-		client = strictWebhookClient
+		if app.AllowLocalWebhookURL() {
+			if app.IsDisallowedWebhookTargetHostAllowLocal(u.Hostname()) {
+				return false
+			}
+			client = allowLocalWebhookClient
+		} else {
+			if app.IsDisallowedRemoteTargetHost(u.Hostname()) {
+				return false
+			}
+			client = strictWebhookClient
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
