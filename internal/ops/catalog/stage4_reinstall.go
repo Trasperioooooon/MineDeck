@@ -40,8 +40,8 @@ func (c *cat) registerReinstallOps() {
 				return nil, ops.Errorf(400, "%s", why)
 			}
 			kept := "存档、模组、插件、配置和启动设置不变"
-			if j := inst.ReinstallJava(s); j > 0 {
-				kept = fmt.Sprintf("当前的 Java %d 低于该版本的要求，将一并更换为 Java %d；插件、配置和其他启动设置不变", s.JavaMajor, j)
+			if from, to := inst.ReinstallJava(s); to > 0 {
+				kept = fmt.Sprintf("当前的 Java %d 低于该版本的要求，将一并更换为 Java %d；插件、配置和其他启动设置不变", from, to)
 			}
 			pl := &ops.Plan{Summary: fmt.Sprintf("重新安装「%s」的核心（%s %s，构建 %s）；%s", i.Name, s.Core, s.MC, s.Build, kept)}
 			if i.Status() != "stopped" {

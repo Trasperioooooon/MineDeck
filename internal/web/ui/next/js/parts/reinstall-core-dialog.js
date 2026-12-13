@@ -55,7 +55,7 @@ export async function openReinstallCoreDialog(ctx, inst) {
       INSTALLER_CORES.has(inst.core) ? "，重新运行官方安装器，替换核心文件与依赖库。" : "，替换核心文件。",
     ),
     inst.reinstallJava
-      ? h("p", { class: "in-rc-p", text: `当前的 Java ${inst.javaMajor} 低于该版本的要求，将一并更换为 Java ${inst.reinstallJava}。` })
+      ? h("p", { class: "in-rc-p", text: `当前的 Java ${inst.reinstallJavaFrom || inst.javaMajor} 低于该版本的要求，将一并更换为 Java ${inst.reinstallJava}。` })
       : null,
     h("p", { class: "in-rc-p is-dim", text: `${keptOf(inst)}和${inst.reinstallJava ? "其他" : ""}启动设置不变；安装失败时保留原有核心。` }),
     inst.coreForeign

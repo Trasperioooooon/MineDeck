@@ -73,6 +73,8 @@ type instSummary struct {
 	ReinstallWhy string `json:"reinstallWhy,omitempty"`
 	// ReinstallJava 重新安装核心时会连 Java 一起换成哪个大版本（代理端现有的 Java 低于这个版本的要求时）；不换时省略（见 inst.ReinstallJava）
 	ReinstallJava int `json:"reinstallJava,omitempty"`
+	// ReinstallJavaFrom 同上，从哪个大版本换：现有那个路径上实际的版本，可能和 javaMajor（配置里记的）不一样；不换时省略
+	ReinstallJavaFrom int `json:"reinstallJavaFrom,omitempty"`
 	// CoreForeign 核心不是 MineDeck 装的（接管来的，原地接管和复制一份再接管都算；导入现成服务端用包里的核心；交接包完整模式照抄包里
 	// 记着的原服这一项，老版本导出的包没记的算是）：
 	// 重新安装核心的确认框多一句提醒（见 inst.CoreForeignOf）
@@ -99,6 +101,7 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 	xmx, xms, enc := i.MemSnapshot() // 加锁快照，避免与并发的 UpdateSettings 写入构成数据竞争
 	javaMajor, javaPath := i.JavaSnapshot()
 	snap := i.SettingsSnapshot() // 能不能重新安装核心看核心、版本、构建（更换构建时会改，加锁取）
+	reJavaFrom, reJavaTo := inst.ReinstallJava(snap)
 	javaSource := "local"
 	if rel, err := filepath.Rel(app.RuntimesDir, javaPath); err == nil && !strings.HasPrefix(rel, "..") {
 		javaSource = "portable"
@@ -132,7 +135,7 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 		ImportPending: importPending,
 		LanBroadcast:  i.LanBroadcastSnapshot() && lanHold == "", LanBroadcastHold: lanHold,
 		IconURL:      iconURL,
-		ReinstallWhy: inst.ReinstallBlock(snap), ReinstallJava: inst.ReinstallJava(snap), CoreForeign: inst.CoreForeignOf(snap),
+		ReinstallWhy: inst.ReinstallBlock(snap), ReinstallJava: reJavaTo, ReinstallJavaFrom: reJavaFrom, CoreForeign: inst.CoreForeignOf(snap),
 		AutoStart: snap.Policies.AutoStart,
 	}
 }

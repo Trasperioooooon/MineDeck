@@ -240,31 +240,72 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 	return nil
 }
 
+// proxyJavaChange 代理端现有的 Java（配置里记的 major、path）够不够 need 这个要求：不够时 to 是要换成的大版本（同新建时替用户挑的），
+// 够用时 to 是 0。have 是它实际的大版本：同一个路径上的 Java 可能被升级过，扫描结果里查得到就以它为准，查不到才用记的。
+// 重装的任务和确认框共用这一份，两边说的才一样。
+func proxyJavaChange(core mcsrc.Core, need, major int, path string) (have, to int) {
+	have = major
+	if n := java.MajorAt(path); n > 0 {
+		have = n
+	}
+	if have >= need {
+		return have, 0
+	}
+	return have, max(mcsrc.FixedJavaOf(core), need)
+}
+
 // reinstallProxyJava 重新安装代理端的核心时用哪个 Java。服务器现在用的够这个版本真的要求（mcsrc.ProxyNeedJava）就接着用它，
 // path 就是它的路径：不换，也不为此准备、下载另一份（代理端装核心用不着运行 Java）。不够时返回要换上的大版本，
-// 同新建时替用户挑的，path 为空，由安装流水线去准备，装好以后 raiseProxyJava 换上。
+// path 为空，由安装流水线去准备，装好以后 raiseProxyJava 换上。
 func reinstallProxyJava(ctx context.Context, t *tasks.Task, req CreateReq) (major int, path string, err error) {
 	need, err := mcsrc.ProxyNeedJava(ctx, req.Core, req.MC, t.Logf)
 	if err != nil {
 		return 0, "", err
 	}
-	if req.HaveJavaMajor >= need {
-		t.Logf("继续使用这台服务器现在的 Java %d", req.HaveJavaMajor)
-		return req.HaveJavaMajor, req.HaveJavaPath, nil
+	have, to := proxyJavaChange(req.Core, need, req.HaveJavaMajor, req.HaveJavaPath)
+	if to > 0 {
+		t.Logf("这台服务器现在的 Java %d 不够，装好核心以后换成 Java %d", have, to)
+		return to, "", nil
 	}
-	major = max(mcsrc.FixedJavaOf(req.Core), need)
-	t.Logf("这台服务器现在的 Java %d 不够，装好核心以后换成 Java %d", req.HaveJavaMajor, major)
-	return major, "", nil
+	if st, serr := os.Stat(req.HaveJavaPath); (serr != nil || st.IsDir()) && java.PortableAt(req.HaveJavaPath) == 0 {
+		// 用户自己的 Java 不替他换，只说清楚；便携的由 refillPortableJava 补回来
+		t.Logf("找不到这台服务器使用的 Java %d（%s），核心装好以后也无法启动，请在「设置 → 启动与内存」中更换 Java", have, req.HaveJavaPath)
+	} else {
+		t.Logf("继续使用这台服务器现在的 Java %d", have)
+	}
+	return req.HaveJavaMajor, req.HaveJavaPath, nil
 }
 
-// ReinstallJava 重新安装这台服务器的核心时会连 Java 一起换成哪个大版本；0 = 不换。给确认框、预览用，不联网
-// （规则同 reinstallProxyJava，只是用本次运行里问到过的、或者按版本号推的要求）。
-func ReinstallJava(s Settings) int {
-	need := mcsrc.ProxyNeedJavaCached(s.Core, s.MC)
-	if s.JavaMajor >= need {
-		return 0
+// ensurePortable 装好某个大版本的便携 Java（是变量：测试里换成不联网的）。
+var ensurePortable = java.Ensure
+
+// refillPortableJava 接着用现有的 Java 时，它要是 MineDeck 的便携 Java、文件却没了（或者没装完整），照原来的大版本补回原来的位置，
+// 服务器的设置不用动。已经在的、用户自己的都不管。
+func refillPortableJava(ctx context.Context, t *tasks.Task, path string) error {
+	major := java.PortableAt(path)
+	if major == 0 || java.IsInstalled(major) {
+		return nil
 	}
-	return max(mcsrc.FixedJavaOf(s.Core), need)
+	t.Logf("MineDeck 下载的 Java %d 已不在原来的位置或不完整，重新下载", major)
+	p, err := ensurePortable(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)))
+	if err != nil {
+		return err
+	}
+	t.Logf("Java 就绪: %s", p)
+	return nil
+}
+
+// ReinstallJava 重新安装这台服务器的核心时会连 Java 一起换的话，从哪个大版本换成哪个；不换时都是 0。给确认框、预览用，不联网
+// （规则同 reinstallProxyJava，只是用本次运行里问到过的、或者按版本号推的要求）。
+func ReinstallJava(s Settings) (from, to int) {
+	need := mcsrc.ProxyNeedJavaCached(s.Core, s.MC)
+	if need == 0 {
+		return 0, 0
+	}
+	if from, to = proxyJavaChange(s.Core, need, s.JavaMajor, s.JavaPath); to == 0 {
+		return 0, 0
+	}
+	return from, to
 }
 
 // raiseProxyJava 代理端原来的 Java 不够时（见 reinstallProxyJava），核心换好以后把 Java 换成流水线准备好的 staged 那个：
@@ -272,9 +313,11 @@ func ReinstallJava(s Settings) int {
 // 没换成只记日志，不算重装失败：核心已经换好了，Java 可以到设置里换。
 func (m *Manager) raiseProxyJava(t *tasks.Task, i *Instance, staged *Instance) {
 	oldMajor, oldPath := i.JavaSnapshot()
-	if mcsrc.KindOf(i.Core) != mcsrc.KindProxy || staged.JavaPath == "" || staged.JavaMajor <= oldMajor {
+	if mcsrc.KindOf(i.Core) != mcsrc.KindProxy || staged.JavaPath == "" || staged.JavaPath == oldPath { // 路径没变 = 流水线认为够用
 		return
 	}
+	need := mcsrc.ProxyNeedJavaCached(i.Core, i.MC) // 刚问过，问到的已经记下了
+	have, _ := proxyJavaChange(i.Core, need, oldMajor, oldPath)
 	saved := false // 新的 Java 存进 instance.json 了
 	set := func() error {
 		i.procMu.Lock()
@@ -293,16 +336,15 @@ func (m *Manager) raiseProxyJava(t *tasks.Task, i *Instance, staged *Instance) {
 	} else {
 		err = set()
 	}
-	need := mcsrc.ProxyNeedJavaCached(i.Core, i.MC) // 刚问过，问到的已经记下了
 	switch {
 	case err == nil:
-		t.Logf("这个版本需要 Java %d 或更高，已从 Java %d 换成 Java %d", need, oldMajor, staged.JavaMajor)
+		t.Logf("这个版本需要 Java %d 或更高，已从 Java %d 换成 Java %d", need, have, staged.JavaMajor)
 	case saved:
 		t.Logf("这个版本需要 Java %d 或更高，已从 Java %d 换成 Java %d，在 MineDeck 中启动时生效；但没能更新 run.bat（%v），里面仍是原来的 Java。请在「设置 → 启动与内存」里点一次保存",
-			need, oldMajor, staged.JavaMajor, err)
+			need, have, staged.JavaMajor, err)
 	default:
 		t.Logf("核心已经换好，但没能把 Java %d 换成 Java %d（%v），设置里仍是原来的。这个版本需要 Java %d 或更高，请在「设置 → 启动与内存」中更换以后再启动",
-			oldMajor, staged.JavaMajor, err, need)
+			have, staged.JavaMajor, err, need)
 	}
 }
 

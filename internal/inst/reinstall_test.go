@@ -814,8 +814,8 @@ func TestReinstallAdoptedPaper(t *testing.T) {
 	}
 }
 
-// 代理端重装：流水线准备好了更高的 Java 就一起换上（以前给 Velocity 4 配了 21），用户自己选的更高的不动；
-// 这里的流水线是假的，只看换上这一步；该不该准备、该不该换见 TestReinstallProxyKeepsUsableJava。
+// 代理端重装：流水线另外准备了 Java 就一起换上（以前给 Velocity 4 配了 21）；
+// 这里的流水线是假的，只看换上这一步；该不该准备、该不该换（比如用户自己选了更高的）见 TestReinstallProxyKeepsUsableJava。
 // 便携的那套装不完整时不换、重装照样算成。别的核心重装不改 Java。
 func TestReinstallRaisesProxyJava(t *testing.T) {
 	adoptEnv(t) // 便携 Java 放在临时的 runtimes 里
@@ -829,7 +829,6 @@ func TestReinstallRaisesProxyJava(t *testing.T) {
 		log       string
 	}{
 		{"配低了", mcsrc.CoreVelocity, 21, true, 25, "已从 Java 21 换成 Java 25"},
-		{"自己选了更高的", mcsrc.CoreVelocity, 26, true, 26, ""},
 		{"便携的已经卸了", mcsrc.CoreVelocity, 21, false, 21, "没能把 Java 21 换成 Java 25"},
 		{"不是代理端", mcsrc.CorePaper, 21, true, 21, ""},
 	} {

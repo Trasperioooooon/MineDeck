@@ -3,6 +3,8 @@ package inst
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -132,16 +134,20 @@ func TestReinstallProxyKeepsUsableJava(t *testing.T) {
 		need      int // PaperMC 写的最低版本，0 = 问不到
 		have      int
 		installed int // 本机有哪套便携 Java，0 = 都没有（要用就得下，下载源不通）
-		want      int
+		want      int // 重装完配的大版本；和 have 一样 = 路径也应原样
 		log       string
+		path      string // 现有 Java 的路径，空 = 用户自己的一个、文件在、扫描结果里没有
+		actual    int    // 那个路径上实际的大版本，0 = 同 have
 	}{
-		{"3.x 手选了较低的", mcsrc.CoreVelocity, "3.4.0-SNAPSHOT", 17, 17, 21, 17, ""},
-		{"配着更高的、本机没有 25、下载源不通", mcsrc.CoreVelocity, "4.3.2-SNAPSHOT", 25, 26, 0, 26, ""},
-		{"正好够的也不准备另一份", mcsrc.CoreVelocity, "3.5.1", 21, 21, 0, 21, ""},
-		{"旧的 4.x 配着 21", mcsrc.CoreVelocity, "4.3.1", 25, 21, 25, 25, "需要 Java 25"},
-		{"问不到时按版本号推", mcsrc.CoreVelocity, "4.9.0", 0, 21, 25, 25, "需要 Java 25"},
-		{"3.x 配得比要求还低：说真的要求，换成默认的", mcsrc.CoreVelocity, "3.3.0-SNAPSHOT", 17, 11, 21, 21, "需要 Java 17"},
-		{"Waterfall 不知道要求，不换", mcsrc.CoreWaterfall, "1.21", 8, 11, 17, 11, ""},
+		{"3.x 手选了较低的", mcsrc.CoreVelocity, "3.4.0-SNAPSHOT", 17, 17, 21, 17, "", "", 0},
+		{"配着更高的、本机没有 25、下载源不通", mcsrc.CoreVelocity, "4.3.2-SNAPSHOT", 25, 26, 0, 26, "", "", 0},
+		{"正好够的也不准备另一份", mcsrc.CoreVelocity, "3.5.1", 21, 21, 0, 21, "", "", 0},
+		{"旧的 4.x 配着 21", mcsrc.CoreVelocity, "4.3.1", 25, 21, 25, 25, "需要 Java 25", "", 0},
+		{"问不到时按版本号推", mcsrc.CoreVelocity, "4.9.0", 0, 21, 25, 25, "需要 Java 25", "", 0},
+		{"3.x 配得比要求还低：说真的要求，换成默认的", mcsrc.CoreVelocity, "3.3.0-SNAPSHOT", 17, 11, 21, 21, "需要 Java 17", "", 0},
+		{"Waterfall 不知道要求，不换", mcsrc.CoreWaterfall, "1.21", 8, 11, 17, 11, "", "", 0},
+		{"原路径上升级过，记的还是 21、实际是 26", mcsrc.CoreVelocity, "4.3.2-SNAPSHOT", 25, 21, 25, 21, "", testJava26, 26},
+		{"原路径上换成了更低的，记的是 25、实际是 17", mcsrc.CoreVelocity, "4.3.2-SNAPSHOT", 25, 25, 25, 25, "需要 Java 25", testJava17, 17},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dltest.FastRetry(t)
@@ -150,9 +156,15 @@ func TestReinstallProxyKeepsUsableJava(t *testing.T) {
 				putPortable(t, c.installed)
 			}
 			asked := stubProxyFill(t, string(c.core), c.ver, c.need)
-			oldJava := filepath.Join(t.TempDir(), "old", fakeJavaBin())
+			actual := cmp.Or(c.actual, c.have)
+			oldJava := c.path
+			if oldJava == "" {
+				oldJava = filepath.Join(t.TempDir(), "old", fakeJavaBin())
+				writeTree(t, filepath.Dir(oldJava), map[string]string{filepath.Base(oldJava): "java"})
+			}
 			m, i := reinstallManager(t, Settings{Name: "代理", Core: c.core, MC: c.ver, Build: "59", XmxMB: 1024, XmsMB: 512,
 				JavaMajor: c.have, JavaPath: oldJava, LaunchTarget: "jar:server.jar"}, map[string]string{"server.jar": "OLD"})
+			dlgFrom, dlgTo := ReinstallJava(i.SettingsSnapshot()) // 确认框说的
 			id, err := m.ReinstallCoreAsync(i.Name)
 			if err != nil {
 				t.Fatal(err)
@@ -163,8 +175,13 @@ func TestReinstallProxyKeepsUsableJava(t *testing.T) {
 				t.Fatalf("应成功：%s\n%s", snap.Err, log)
 			}
 			wantPath := oldJava
-			if c.want != c.have {
+			if c.log != "" {
 				wantPath = java.Exe(c.want)
+				if dlgFrom != actual || dlgTo != c.want {
+					t.Errorf("确认框说从 %d 换成 %d，任务里是从 %d 换成 %d", dlgFrom, dlgTo, actual, c.want)
+				}
+			} else if dlgTo != 0 || !strings.Contains(log, fmt.Sprintf("继续使用这台服务器现在的 Java %d", actual)) {
+				t.Errorf("不换时确认框不该提（说换成 %d），日志应写继续使用 Java %d：%s", dlgTo, actual, log)
 			}
 			if major, p := i.JavaSnapshot(); major != c.want || p != wantPath {
 				t.Errorf("Java %d %s，应为 %d %s", major, p, c.want, wantPath)
@@ -175,7 +192,7 @@ func TestReinstallProxyKeepsUsableJava(t *testing.T) {
 			if got := mustRead(t, filepath.Join(i.Dir, "run.bat")); !strings.Contains(got, wantPath) {
 				t.Errorf("run.bat 应用 %s：%s", wantPath, got)
 			}
-			swapped := fmt.Sprintf("已从 Java %d 换成 Java %d", c.have, c.want)
+			swapped := fmt.Sprintf("已从 Java %d 换成 Java %d", actual, c.want)
 			if c.log == "" && strings.Contains(log, "换成") || c.log != "" && !(strings.Contains(log, c.log) && strings.Contains(log, swapped)) {
 				t.Errorf("日志应含 %q（空 = 没换），换了的写 %q：%s", c.log, swapped, log)
 			}
@@ -189,6 +206,70 @@ func TestReinstallProxyKeepsUsableJava(t *testing.T) {
 			}
 			if b, err := os.ReadFile(filepath.Join(i.Dir, "server.jar")); err != nil || len(b) < 256*1024 {
 				t.Errorf("核心应换成新装的：%d 字节 %v", len(b), err)
+			}
+		})
+	}
+}
+
+// 现有的 Java 够用、文件却没了：MineDeck 的便携 Java 照原来的大版本补回原来的位置，补不回来就算重装失败、原有核心不动；
+// 用户自己的不替他换，日志说清找不到了、到哪里换。两种都不动服务器的设置。
+func TestReinstallProxyJavaFileGone(t *testing.T) {
+	portableGone := func(t *testing.T) string { return java.Exe(21) }
+	for _, c := range []struct {
+		name     string
+		path     func(t *testing.T) string
+		offline  bool // 便携 Java 下不下来
+		refilled []int
+		err, log string
+	}{
+		{"便携的没了，补回来", portableGone, false, []int{21}, "", "Java 就绪: "},
+		{"便携的没装完整，补回来", func(t *testing.T) string {
+			p := putPortable(t, 21)
+			if err := os.WriteFile(java.Dir(21)+".incomplete", nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}, false, []int{21}, "", "Java 就绪: "},
+		{"便携的没了，下载源不通", portableGone, true, nil, "Java 21", "重新下载"},
+		{"便携的还在，不重下", func(t *testing.T) string { return putPortable(t, 21) }, false, nil, "", "继续使用这台服务器现在的 Java 21"},
+		{"用户自己的没了", func(t *testing.T) string { return filepath.Join(t.TempDir(), "jdk", fakeJavaBin()) }, false, nil, "", "找不到这台服务器使用的 Java 21"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dltest.FastRetry(t)
+			adoptEnv(t)
+			p := c.path(t)
+			stubProxyFill(t, "velocity", "3.4.0-SNAPSHOT", 17)
+			var refilled []int
+			if !c.offline { // 真的去下要几份假的官方清单，这里只换掉「装好一套便携 Java」这一步
+				old := ensurePortable
+				t.Cleanup(func() { ensurePortable = old })
+				ensurePortable = func(_ context.Context, major int, _ func(string, ...any), _ dl.Progress) (string, error) {
+					refilled = append(refilled, major)
+					return putPortable(t, major), nil
+				}
+			}
+			m, i := reinstallManager(t, Settings{Name: "代理", Core: mcsrc.CoreVelocity, MC: "3.4.0-SNAPSHOT", Build: "59", XmxMB: 1024, XmsMB: 512,
+				JavaMajor: 21, JavaPath: p, LaunchTarget: "jar:server.jar"}, map[string]string{"server.jar": "OLD"})
+			id, err := m.ReinstallCoreAsync(i.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap := waitReinstall(t, m, id)
+			log := strings.Join(snap.Log, "\n")
+			if (c.err == "") != (snap.Err == "") || !strings.Contains(snap.Err, c.err) || !strings.Contains(log, c.log) {
+				t.Errorf("结束时应是 %q、日志应含 %q：%q\n%s", c.err, c.log, snap.Err, log)
+			}
+			if !slices.Equal(refilled, c.refilled) {
+				t.Errorf("补了 %v，应为 %v", refilled, c.refilled)
+			}
+			if major, got := i.JavaSnapshot(); major != 21 || got != p {
+				t.Errorf("设置不该动：Java %d %s", major, got)
+			}
+			if core := mustRead(t, filepath.Join(i.Dir, "server.jar")); (core == "OLD") != (c.err != "") {
+				t.Errorf("没装成才留着原来的核心：%d 字节", len(core))
+			}
+			if c.name == "用户自己的没了" && (strings.Contains(log, "继续使用") || !strings.Contains(log, p) || !strings.Contains(log, "设置 → 启动与内存")) {
+				t.Errorf("应说清是哪个路径找不到了、到哪里换，不能写成继续使用：%s", log)
 			}
 		})
 	}
@@ -242,8 +323,9 @@ func TestReinstallJava(t *testing.T) {
 		{mcsrc.CoreWaterfall, "1.21", 11, 0},
 		{mcsrc.CorePaper, "1.21.4", 17, 0},
 	} {
-		if got := ReinstallJava(Settings{Core: c.core, MC: c.ver, JavaMajor: c.have}); got != c.want {
-			t.Errorf("%s %s 配着 Java %d：换成 %d，应为 %d", c.core, c.ver, c.have, got, c.want)
+		from, to := ReinstallJava(Settings{Core: c.core, MC: c.ver, JavaMajor: c.have})
+		if to != c.want || (to > 0 && from != c.have) || (to == 0 && from != 0) {
+			t.Errorf("%s %s 配着 Java %d：从 %d 换成 %d，应换成 %d", c.core, c.ver, c.have, from, to, c.want)
 		}
 	}
 }

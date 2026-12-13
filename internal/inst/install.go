@@ -272,7 +272,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 	kind := mcsrc.KindOf(req.Core)
 	var meta *mcsrc.VersionMeta
 	var javaMajor int
-	var javaPath string // 不为空 = 已经有能用的，第 1 步不用准备
+	var javaPath string // 不为空 = 接着用服务器现有的（只有重新安装核心），第 1 步不另外准备
 	var err error
 	switch {
 	case kind == mcsrc.KindProxy && req.CoreOnly:
@@ -300,6 +300,8 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 			return nil, err
 		}
 		t.Logf("Java 就绪: %s", javaPath)
+	} else if err := refillPortableJava(ctx, t, javaPath); err != nil {
+		return nil, err
 	}
 
 	if err := prepareDir(); err != nil {
