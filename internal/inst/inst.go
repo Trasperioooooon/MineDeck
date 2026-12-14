@@ -135,13 +135,15 @@ type Instance struct {
 	userStop  bool   // 本次退出是否用户主动触发（区分崩溃）
 	startedAt time.Time
 	// worldLoading 这次启动已经开始加载存档（控制台出现了 Preparing level 那一行），见 StartStep；每次 Start 清掉
-	worldLoading bool
-	crashCount   int
-	runGen       int64     // 每次 Start 自增，用于让崩溃重启只作用于其对应的那次运行
-	killing      bool      // 这次运行是被强制结束的（Kill、停止超时）
-	lastExit     string    // 上一次进程怎么结束的，见 LastExit
-	startErr     string    // 上一次启动没起来的原因，见 LastStartError；下一次进程起来了就清掉
-	startBusy    *PortBusy // 上一次没起来是因为端口被占着：哪个端口、谁占着、能改成哪个（见 LastStartPortBusy），跟着 startErr 一起清
+	worldLoading    bool
+	crashCount      int
+	runGen          int64        // 每次 Start 自增，用于让崩溃重启只作用于其对应的那次运行
+	killing         bool         // 这次运行是被强制结束的（Kill、停止超时）
+	lastExit        string       // 上一次进程怎么结束的，见 LastExit
+	startErr        string       // 上一次启动没起来的原因，见 LastStartError；下一次进程起来了就清掉
+	startBusy       *PortBusy    // 上一次没起来是因为端口被占着：哪个端口、谁占着、能改成哪个（见 LastStartPortBusy），跟着 startErr 一起清
+	runningPortsSet bool         // 本次启动时是否已记录进程实际占用的端口快照（防止运行期篡改磁盘配置伪造归属）
+	runningPorts    map[int]bool // 本次启动实际监听的游戏/查询/RCON 端口快照，停服时清空
 
 	onlineMu sync.Mutex
 	online   map[string]bool
@@ -160,6 +162,70 @@ func (i *Instance) Status() string {
 		return "stopped"
 	}
 	return i.state
+}
+
+// RunningOwnsPort 判断该实例本次运行启动时记录的端口快照是否包含 port。
+// 若实例已停服返回 (true, false)；若运行中且持有启动快照则返回 (true, owned)；
+// 若仅测试手工置位 state 而未经过启动快照则返回 (false, false)。
+func (i *Instance) RunningOwnsPort(port int) (known, owned bool) {
+	i.procMu.Lock()
+	defer i.procMu.Unlock()
+	if i.state == "" || i.state == "stopped" {
+		return true, false
+	}
+	if !i.runningPortsSet {
+		return false, false
+	}
+	return true, i.runningPorts[port]
+}
+
+// SetRunningPortsForTest 仅用于单元测试模拟已启动进程的运行态与启动端口快照，返回恢复函数。
+func (i *Instance) SetRunningPortsForTest(state string, ports ...int) func() {
+	i.procMu.Lock()
+	oldState := i.state
+	oldSet := i.runningPortsSet
+	oldPorts := i.runningPorts
+	i.state = state
+	i.runningPortsSet = true
+	i.runningPorts = make(map[int]bool, len(ports))
+	for _, p := range ports {
+		if p >= 1 && p <= 65535 {
+			i.runningPorts[p] = true
+		}
+	}
+	i.procMu.Unlock()
+	return func() {
+		i.procMu.Lock()
+		i.state = oldState
+		i.runningPortsSet = oldSet
+		i.runningPorts = oldPorts
+		i.procMu.Unlock()
+	}
+}
+
+func (i *Instance) captureRunningPortsLocked() {
+	ports := map[int]bool{}
+	if cp := i.ConnectPort(); cp >= 1024 && cp <= 65535 {
+		ports[cp] = true
+	}
+	if gp := i.Port(); gp >= 1024 && gp <= 65535 {
+		ports[gp] = true
+	}
+	jp := javaPropsOf(i.PropsPath())
+	if strings.EqualFold(strings.TrimSpace(jp["enable-query"]), "true") {
+		var qp int
+		if _, err := fmt.Sscanf(strings.TrimSpace(jp["query.port"]), "%d", &qp); err == nil && qp >= 1024 && qp <= 65535 {
+			ports[qp] = true
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(jp["enable-rcon"]), "true") {
+		var rp int
+		if _, err := fmt.Sscanf(strings.TrimSpace(jp["rcon.port"]), "%d", &rp); err == nil && rp >= 1024 && rp <= 65535 {
+			ports[rp] = true
+		}
+	}
+	i.runningPorts = ports
+	i.runningPortsSet = true
 }
 
 func (i *Instance) PropsPath() string { return filepath.Join(i.Dir, "server.properties") }

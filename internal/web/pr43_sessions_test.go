@@ -108,6 +108,17 @@ func TestPR43Audit_Verified_PasswordChangeCleanup(t *testing.T) {
 		t.Fatalf("invalid config response=%d", w.Code)
 	}
 	check(1)
+	// 普通不改密码的 PUT /api/config 不应增加改密过渡计数（N5）。
+	rPlain := httptest.NewRequest("PUT", "http://127.0.0.1/api/config", strings.NewReader(`{"backupKeep":12}`))
+	rPlain.RemoteAddr = "127.0.0.1:30000"
+	rPlain.Header.Set("X-Token", getLocalToken())
+	rPlain.Header.Set("Content-Type", "application/json")
+	wPlain := httptest.NewRecorder()
+	h.ServeHTTP(wPlain, rPlain)
+	if wPlain.Code != 200 {
+		t.Fatalf("non-password config response=%d", wPlain.Code)
+	}
+	check(1)
 	var wg sync.WaitGroup
 	for range 12 {
 		wg.Go(func() {

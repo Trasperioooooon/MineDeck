@@ -673,7 +673,7 @@ func (c *cat) registerStage4TunnelAutoStartOp() {
 			"id":        ops.String("隧道编号").Len(1, 100),
 			"autoStart": ops.Boolean("是否跟随绑定的服务器一起启动"),
 		}, "id", "autoStart"),
-		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
+		Preview: func(ctx context.Context, caller ops.Caller, a ops.Args) (*ops.Plan, error) {
 			p, err := bind[struct {
 				ID        string `json:"id"`
 				AutoStart bool   `json:"autoStart"`
@@ -685,6 +685,11 @@ func (c *cat) registerStage4TunnelAutoStartOp() {
 			if !ok {
 				return nil, ops.Errorf(404, "隧道不存在：%s", p.ID)
 			}
+			if p.AutoStart {
+				if err := c.checkNonLocalTunnelRunTarget(ctx, caller, st); err != nil {
+					return nil, err
+				}
+			}
 			act := "关闭"
 			if p.AutoStart {
 				act = "开启"
@@ -693,7 +698,7 @@ func (c *cat) registerStage4TunnelAutoStartOp() {
 				Summary: fmt.Sprintf("%s隧道「%s」的跟随服务器启动", act, st.Name),
 			}, nil
 		},
-		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				ID        string `json:"id"`
 				AutoStart bool   `json:"autoStart"`
@@ -712,7 +717,7 @@ func (c *cat) registerStage4TunnelAutoStartOp() {
 				return nil, ops.Errorf(404, "隧道不存在：%s", p.ID)
 			}
 			if p.AutoStart {
-				if err := c.checkNonLocalTunnelRunTarget(caller, st); err != nil {
+				if err := c.checkNonLocalTunnelRunTarget(ctx, caller, st); err != nil {
 					return nil, err
 				}
 			}

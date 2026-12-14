@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"minedeck/internal/app"
+	"minedeck/internal/ops"
 	"minedeck/internal/secret"
 )
 
@@ -82,10 +84,28 @@ func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSetConfig(w http.ResponseWriter, r *http.Request) {
 	info, _ := authInfoOf(r)
 	beforeCfg := app.GetConfig()
-	finishPwChange := sessions.BeginWebPasswordChange()
-	defer finishPwChange()
+	var finishPwChange func()
+	defer func() {
+		if finishPwChange != nil {
+			finishPwChange()
+		}
+	}()
 
-	s.do(w, r, "app.config.set", bodyArgs(r), func(body map[string]any) {
+	parse := func() (ops.Args, error) {
+		a, err := bodyArgs(r)()
+		if err != nil {
+			return nil, err
+		}
+		var probe struct {
+			LANPassword string `json:"lanPassword"`
+		}
+		if json.Unmarshal(a, &probe) == nil && probe.LANPassword != "" {
+			finishPwChange = sessions.BeginWebPasswordChange()
+		}
+		return a, nil
+	}
+
+	s.do(w, r, "app.config.set", parse, func(body map[string]any) {
 		afterCfg := app.GetConfig()
 		if afterCfg.AccessPasswordHash != beforeCfg.AccessPasswordHash {
 			if info.Session != nil {
@@ -104,7 +124,9 @@ func (s *Server) handleSetConfig(w http.ResponseWriter, r *http.Request) {
 			sessions.ClearAll(info.ClientIP.Unmap().String(), r.UserAgent(), "关闭远程访问，所有会话已下线")
 			sessions.NoteHashChangedLocally(afterCfg.AccessPasswordHash, false)
 		}
-		finishPwChange()
+		if finishPwChange != nil {
+			finishPwChange()
+		}
 	})
 }
 

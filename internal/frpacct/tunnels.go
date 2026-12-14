@@ -94,6 +94,40 @@ func (s *Service) checkNonLocalTarget(localIP string, port int, checkPort func(i
 	return nil
 }
 
+// VerifyPlatformTunnelNonLocal 在 Linux 远程管理启动或开启跟随平台隧道前，实时向平台核验该隧道当前的
+// local_ip 与 local_port，防止导入后在平台后台篡改目标地址或端口绕过端口守卫。
+func (s *Service) VerifyPlatformTunnelNonLocal(ctx context.Context, provider, proxyID string, checkPort func(int) error) error {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	if !knownProvider(p) {
+		return errUnknownProvider(p)
+	}
+	id, ok := tunnel.ParseProxyID(proxyID)
+	if !ok {
+		return newErr(403, "平台隧道编号无效，远程管理无法核验目标端口", nil)
+	}
+	c, err := s.beginRead(p)
+	if err != nil {
+		return newErr(403, "远程管理操作平台隧道前须连接对应穿透账户并实时核验目标端口："+err.Error(), err)
+	}
+	ts, err := s.tunnels(ctx, c, 0)
+	if err != nil {
+		return newErr(403, "远程管理操作平台隧道前须连接对应穿透账户并实时核验目标端口："+err.Error(), err)
+	}
+	if err := s.settle(c); err != nil {
+		return newErr(403, "远程管理操作平台隧道前须连接对应穿透账户并实时核验目标端口："+err.Error(), err)
+	}
+	pid := strconv.Itoa(id)
+	for i := range ts {
+		if ts[i].ProxyID == pid {
+			if ts[i].Banned != "" {
+				return newErr(403, "这条平台隧道已被封禁："+ts[i].Banned, nil)
+			}
+			return s.checkNonLocalTarget(ts[i].LocalIP, ts[i].LocalPort, checkPort)
+		}
+	}
+	return newErr(403, "当前穿透账户下找不到这条隧道，远程管理无法核验本地目标端口", nil)
+}
+
 func checkBound(b string) (string, error) {
 	b = strings.TrimSpace(b)
 	if utf8.RuneCountInString(b) > 100 {

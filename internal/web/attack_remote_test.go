@@ -1030,3 +1030,101 @@ func TestAttack_T16_AIProposalPlaneAndPromptInjection(t *testing.T) {
 		t.Errorf("T16 结束后待确认提案队列必须为空，实际 %d", len(e.reg.Pending("")))
 	}
 }
+
+// TestAttack_T7B_PropsJavaKeyEscapeAndRunningPortOwnership 覆盖 R2-F3-Escape：
+// 1. Java Properties 转义键名（server\-port、server\u002dport、server-port:<p>、query\.port）在 props.set 中全部回 403；
+// 2. 既有磁盘 query.port 指向宿主机占用端口且 enable-query=false 时，单独开启 enable-query=true 仍按完整候选文件 JavaProps 拦下回 403；
+// 3. Linux 下 AI 来源（SrcAssistant / SrcMCP）提交转义端口键在提案阶段即回 403 且零提案；
+// 4. 运行中实例按启动端口快照判定归属：运行期间磁盘 server.properties 被改为外部监听端口时，tunnel.add 仍回 403 拒止。
+func TestAttack_T7B_PropsJavaKeyEscapeAndRunningPortOwnership(t *testing.T) {
+	t.Cleanup(app.SetLinuxHeadlessForTest(true))
+	e, _, _ := attackSeedEnv(t, app.ListenModePublic, []string{"127.0.0.1"}, []string{"panel.example.com"})
+	sessRec, rawCookie := sessions.Create("198.51.100.32", "RemoteAdmin/1.0", false)
+
+	sentinelLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sentinelLn.Close()
+	go func() {
+		for {
+			c, err := sentinelLn.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	sentinelPort := sentinelLn.Addr().(*net.TCPAddr).Port
+
+	instObj, err := e.mgr.Get("生存服")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 转义键名与冒号/空白变形全部回 403，且实例端口维持 25565
+	for _, pairs := range [][]map[string]string{
+		{{"key": `server\-port`, "value": strconv.Itoa(sentinelPort)}},
+		{{"key": `server\u002dport`, "value": strconv.Itoa(sentinelPort)}},
+		{{"key": fmt.Sprintf("server-port:%d", sentinelPort), "value": ""}},
+		{{"key": `query\.port`, "value": strconv.Itoa(sentinelPort)}, {"key": "enable-query", "value": "true"}},
+		{{"key": `rcon\.port`, "value": "2375"}, {"key": "enable-rcon", "value": "true"}},
+	} {
+		raw, _ := json.Marshal(map[string]any{"pairs": pairs})
+		code, resp := attackSessionReq(t, e.h, "PUT", "/api/instances/生存服/properties", rawCookie, sessRec.CSRFToken, raw, "")
+		if code != 403 || instObj.Port() != 25565 {
+			t.Errorf("转义键名 %v 必须回 403 且不改端口，实际 HTTP=%d port=%d resp=%s", pairs, code, instObj.Port(), resp)
+		}
+	}
+
+	// 2. AI 提案途径提交转义键名必须在提案前 403 拒止且零提案
+	for _, cl := range []ops.Caller{
+		{Source: ops.SrcAssistant, Actor: "AI", Session: "s-esc", SessionID: sessRec.ID, RemoteAdmin: true},
+		{Source: ops.SrcMCP, Actor: "MCP", Local: true},
+	} {
+		res, err := e.reg.Do(context.Background(), cl, "instance.props.set", ops.ArgsOf(map[string]any{
+			"inst":  "生存服",
+			"pairs": []map[string]string{{"key": `server\-port`, "value": strconv.Itoa(sentinelPort)}},
+		}))
+		if ops.CodeOf(err) != 403 || res != nil || len(e.reg.Pending("")) != 0 {
+			t.Errorf("AI(%s) 提交转义键名必须 403 且零提案: res=%v err=%v pending=%d", cl.Source, res, err, len(e.reg.Pending("")))
+		}
+	}
+
+	// 3. 模拟导入包预置 enable-query=false + query.port=sentinelPort，单独开启 enable-query=true 必须被候选字节 JavaProps 拦下
+	origProps, err := os.ReadFile(instObj.PropsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.WriteFile(instObj.PropsPath(), origProps, 0o644) })
+	seeded := fmt.Sprintf("server-port=25565\nenable-query=false\nquery.port=%d\n", sentinelPort)
+	if err := os.WriteFile(instObj.PropsPath(), []byte(seeded), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	toggleQuery, _ := json.Marshal(map[string]any{
+		"pairs": []map[string]string{{"key": "enable-query", "value": "true"}},
+	})
+	if code, resp := attackSessionReq(t, e.h, "PUT", "/api/instances/生存服/properties", rawCookie, sessRec.CSRFToken, toggleQuery, ""); code != 403 {
+		t.Errorf("单独开启 enable-query 激活已占用的 query.port=%d 必须回 403，实际 HTTP=%d resp=%s", sentinelPort, code, resp)
+	}
+
+	// 4. 运行中实例启动快照端口为 25565；即便磁盘 server.properties 被改为 sentinelPort，
+	// isPortOwnedByRunningInstance 仍以启动快照为准，tunnel.add 指向 sentinelPort 必须回 403
+	restoreRun := instObj.SetRunningPortsForTest("running", 25565)
+	defer restoreRun()
+	if err := os.WriteFile(instObj.PropsPath(), []byte(fmt.Sprintf("server-port=%d\n", sentinelPort)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	addTunBody, _ := json.Marshal(map[string]any{
+		"provider":   "custom",
+		"name":       "running-spoof",
+		"serverAddr": "127.0.0.1",
+		"serverPort": 17000,
+		"remotePort": 25596,
+		"localIp":    "127.0.0.1",
+		"localPort":  sentinelPort,
+	})
+	if code, resp := attackSessionReq(t, e.h, "POST", "/api/tunnels", rawCookie, sessRec.CSRFToken, addTunBody, ""); code != 403 {
+		t.Errorf("运行中实例启动快照为 25565 时，改磁盘 server-port=%d 后建隧道必须回 403，实际 HTTP=%d resp=%s", sentinelPort, code, resp)
+	}
+}

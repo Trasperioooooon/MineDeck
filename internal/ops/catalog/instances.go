@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"minedeck/internal/app"
 	"minedeck/internal/inst"
@@ -863,23 +864,11 @@ func (c *cat) instanceOps() {
 			if err != nil {
 				return nil, err
 			}
-			if !caller.Local && isLinuxHeadless() {
-				for _, kv := range p.Pairs {
-					key, val := cleanProp(kv)
-					lk := strings.ToLower(key)
-					if lk == "server-port" || lk == "query.port" || lk == "rcon.port" {
-						port, perr := strconv.Atoi(strings.TrimSpace(val))
-						if perr != nil {
-							return nil, ops.Errorf(403, "非本机请求禁止将 %s 设为 %q（只允许 1024–65535 且不能占用受保护端口）", key, val)
-						}
-						if gerr := checkInstancePortNonLocal(c, caller, port); gerr != nil {
-							return nil, gerr
-						}
-					}
-				}
-			}
 			i, err := c.get(p.Inst)
 			if err != nil {
+				return nil, err
+			}
+			if err := checkPropsUpdateGuard(c, caller, i, p.Pairs); err != nil {
 				return nil, err
 			}
 			props, err := inst.LoadProps(i.PropsPath())
@@ -907,23 +896,11 @@ func (c *cat) instanceOps() {
 			if err != nil {
 				return nil, err
 			}
-			if !caller.Local && isLinuxHeadless() {
-				for _, kv := range p.Pairs {
-					key, val := cleanProp(kv)
-					lk := strings.ToLower(key)
-					if lk == "server-port" || lk == "query.port" || lk == "rcon.port" {
-						port, perr := strconv.Atoi(strings.TrimSpace(val))
-						if perr != nil {
-							return nil, ops.Errorf(403, "非本机请求禁止将 %s 设为 %q（只允许 1024–65535 且不能占用受保护端口）", key, val)
-						}
-						if gerr := checkInstancePortNonLocal(c, caller, port); gerr != nil {
-							return nil, gerr
-						}
-					}
-				}
-			}
 			i, err := c.get(p.Inst)
 			if err != nil {
+				return nil, err
+			}
+			if err := checkPropsUpdateGuard(c, caller, i, p.Pairs); err != nil {
 				return nil, err
 			}
 			// 换地图到一半，世界和设置都可能在动。读、改、存的这段时间登记着：换地图也会改这个文件，不能穿插进来
@@ -939,9 +916,19 @@ func (c *cat) instanceOps() {
 						props.Set(key, val)
 					}
 				}
+				if isLinuxHeadless() && (!caller.Local || caller.Source.AI()) {
+					guardCaller := caller
+					guardCaller.Local = false
+					if gerr := checkServerPropsBytesNonLocal(c, guardCaller, props.Bytes(), true, true); gerr != nil {
+						return gerr
+					}
+				}
 				return nil
 			})
 			if err != nil {
+				if ops.CodeOf(err) != 500 {
+					return nil, err
+				}
 				return nil, ops.Wrap(500, err)
 			}
 			return "ok", nil
@@ -1184,6 +1171,58 @@ func (c *cat) adoptOps() {
 			return map[string]string{"taskId": id}, nil
 		},
 	})
+}
+
+// checkPropsUpdateGuard 在 Linux 非本机或 AI 写 server.properties 时拦截转义/畸形键名，
+// 并将候选写入在内存中合成后交由 JavaProps 端口守卫整体核验，堵住 server\-port / server\u002dport / 冒号分隔 / 激活既有 query.port 等绕过。
+func checkPropsUpdateGuard(c *cat, caller ops.Caller, i *inst.Instance, pairs []inst.KV) error {
+	if !isLinuxHeadless() || (caller.Local && !caller.Source.AI()) {
+		return nil
+	}
+	guardCaller := caller
+	guardCaller.Local = false
+	for _, kv := range pairs {
+		rawKey := strings.TrimSpace(kv.Key)
+		if rawKey == "" {
+			continue
+		}
+		if hasMalformedPropKey(rawKey) {
+			return ops.Errorf(403, "非本机或 AI 请求禁止在 server.properties 键名中使用转义、冒号或空白字符：%q", kv.Key)
+		}
+		key, val := cleanProp(kv)
+		lk := strings.ToLower(key)
+		if lk == "server-port" || lk == "query.port" || lk == "rcon.port" {
+			port, perr := strconv.Atoi(strings.TrimSpace(val))
+			if perr != nil {
+				return ops.Errorf(403, "非本机请求禁止将 %s 设为 %q（只允许 1024–65535 且不能占用受保护端口）", key, val)
+			}
+			if gerr := checkInstancePortNonLocal(c, guardCaller, port); gerr != nil {
+				return gerr
+			}
+		}
+	}
+	if i == nil {
+		return nil
+	}
+	props, err := inst.LoadProps(i.PropsPath())
+	if err != nil {
+		return ops.Wrap(500, err)
+	}
+	for _, kv := range pairs {
+		if key, val := cleanProp(kv); key != "" {
+			props.Set(key, val)
+		}
+	}
+	return checkServerPropsBytesNonLocal(c, guardCaller, props.Bytes(), true, true)
+}
+
+func hasMalformedPropKey(key string) bool {
+	for _, r := range key {
+		if r == '\\' || r == ':' || r == '=' || unicode.IsSpace(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // cleanProp 规整一项 server.properties 的修改：键名为空或含 = 和换行的丢弃；

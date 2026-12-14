@@ -96,7 +96,7 @@
       const hasProxy = ctx.QS.get("proxy") === "1" || localPort > 0;
       const tlsSelfSigned = ctx.QS.get("cert") === "self";
       const keyFileError = ctx.QS.get("keyerr") === "1"
-        ? "open data/secret.key: permission denied (mode 0644, want 0600)"
+        ? "请检查数据文件夹下 secret.key 的文件属主与 0600 读写权限"
         : "";
       const active = mode !== "local";
       S = {
@@ -154,7 +154,7 @@
       items.push(`<div class="sr-sec-note warn"><i data-ic="warn"></i><span>当前访问密码较弱，建议修改为 12 位以上强密码</span></div>`);
     }
     if (S.keyFileError) {
-      items.push(`<div class="sr-sec-note warn" title="${esc(S.keyFileError)}"><i data-ic="warn"></i><span>主密钥文件（data/secret.key）权限或读取异常，已保存的 API Key 与穿透令牌暂无法读写；请检查数据目录下 secret.key 的属主与 0600 权限</span></div>`);
+      items.push(`<div class="sr-sec-note warn" title="${esc(S.keyFileError)}"><i data-ic="warn"></i><span>主密钥文件（data/secret.key）权限或读取异常，已保存的 API Key 与穿透令牌暂无法读写；请检查数据文件夹下 secret.key 的属主与 0600 权限</span></div>`);
     }
     return items.length ? `<div class="sr-banners">${items.join("")}</div>` : "";
   }

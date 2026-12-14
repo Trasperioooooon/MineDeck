@@ -1460,3 +1460,124 @@ func TestLinuxPublicOrProxyLocksRemoteSwitch(t *testing.T) {
 		t.Fatalf("rejected switch must preserve public + trustedProxies config: %+v", cfg)
 	}
 }
+
+type mockRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f mockRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestLinuxRemotePlatformTunnelReverifiesTargetOnStartAndAutoStart 覆盖 N1：
+// 平台隧道（openfrp/natfrp）导入本机后 LocalIP/LocalPort 会被清空，若导入后在平台后台将目标篡改为云元数据或宿主机敏感端口，
+// Linux 远程管理员在 tunnel.start 与 tunnel.autostart.set(true) 时必须实时复验平台目标并返回 403。
+func TestLinuxRemotePlatformTunnelReverifiesTargetOnStartAndAutoStart(t *testing.T) {
+	forceLinuxPlatform(t)
+	newCatalog(t)
+	mgr := newTestMgrOnly(t)
+	tun := tunnel.NewManager()
+
+	var mu sync.Mutex
+	curLocalIP := "127.0.0.1"
+	curLocalPort := 25565
+	setTarget := func(ip string, port int) {
+		mu.Lock()
+		curLocalIP, curLocalPort = ip, port
+		mu.Unlock()
+	}
+
+	httpCli := &http.Client{
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			var payload string
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/user/info"):
+				payload = `{"id":1,"name":"tester","group":{"id":1,"name":"普通","tunnels":5},"tunnels":1}`
+			case strings.HasSuffix(r.URL.Path, "/nodes"):
+				payload = `{"1":{"id":1,"name":"测试节点","host":"node1.example.test","flag":0,"vip":0}}`
+			case strings.HasSuffix(r.URL.Path, "/tunnels"):
+				mu.Lock()
+				ip, port := curLocalIP, curLocalPort
+				mu.Unlock()
+				payload = fmt.Sprintf(`[{"id":9001,"name":"mc-plat","type":"tcp","node":1,"local_ip":%q,"local_port":%d,"remote":"30001"}]`, ip, port)
+			default:
+				return &http.Response{
+					StatusCode: 404,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"code":404,"msg":"not found"}`)),
+					Request:    r,
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: 200,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(payload)),
+				Request:    r,
+			}, nil
+		}),
+	}
+	acct := frpacct.New(frpacct.Options{
+		Keys:    app.Secrets(),
+		Tun:     tun,
+		HTTP:    httpCli,
+		WebPort: 27333,
+	})
+	t.Cleanup(acct.Close)
+
+	reg := New(Env{Mgr: mgr, Tun: tun, Accounts: acct, Port: 27333})
+	ctx := context.Background()
+	remoteAdmin := ops.Caller{Source: ops.SrcLAN, Actor: "198.51.100.77", SessionID: "s-plat-n1", RemoteAdmin: true}
+	asstAdmin := ops.Caller{Source: ops.SrcAssistant, Actor: "AI", Session: "s-plat-ai", SessionID: "s-plat-n1", RemoteAdmin: true}
+
+	if _, err := acct.ConnectNatFrp(ctx, "test-natfrp-access-key", false); err != nil {
+		t.Fatalf("ConnectNatFrp: %v", err)
+	}
+	imported, err := acct.ImportTunnel(ctx, frpacct.ImportRequest{
+		Provider: frpacct.NatFrp,
+		ProxyID:  "9001",
+		Purpose:  tunnel.PurposeGame,
+		Bound:    "生存服",
+		NonLocal: true,
+	})
+	if err != nil {
+		t.Fatalf("ImportTunnel: %v", err)
+	}
+	// 确认落盘后平台隧道本地目标已清零（正是 N1 触发条件）
+	if imported.LocalPort != 0 || imported.LocalIP != "" {
+		t.Fatalf("expected cleared local target for platform tunnel, got ip=%q port=%d", imported.LocalIP, imported.LocalPort)
+	}
+
+	// 1. 平台后台篡改为云元数据 169.254.169.254:80 或 Docker API 127.0.0.1:2375 -> start 与 autostart.set(true) 全回 403
+	for _, bad := range []struct {
+		name string
+		ip   string
+		port int
+	}{
+		{"cloud-metadata", "169.254.169.254", 80},
+		{"docker-api", "127.0.0.1", 2375},
+	} {
+		setTarget(bad.ip, bad.port)
+		if _, err := reg.Do(ctx, remoteAdmin, "tunnel.start", ops.ArgsOf(map[string]any{"id": imported.ID})); ops.CodeOf(err) != 403 {
+			t.Errorf("%s: RemoteAdmin tunnel.start expected 403, got %v", bad.name, err)
+		}
+		if res, err := reg.Do(ctx, asstAdmin, "tunnel.start", ops.ArgsOf(map[string]any{"id": imported.ID})); ops.CodeOf(err) != 403 || res != nil || len(reg.Pending("")) != 0 {
+			t.Errorf("%s: AI tunnel.start expected 403 & 0 proposal, got res=%v err=%v", bad.name, res, err)
+		}
+		if _, err := reg.Do(ctx, remoteAdmin, "tunnel.autostart.set", ops.ArgsOf(map[string]any{"id": imported.ID, "autoStart": true})); ops.CodeOf(err) != 403 {
+			t.Errorf("%s: RemoteAdmin tunnel.autostart.set(true) expected 403, got %v", bad.name, err)
+		}
+	}
+
+	// 2. 平台目标恢复为合规 MC 端口 127.0.0.1:25565 -> autostart.set(true) 放行
+	setTarget("127.0.0.1", 25565)
+	if _, err := reg.Do(ctx, remoteAdmin, "tunnel.autostart.set", ops.ArgsOf(map[string]any{"id": imported.ID, "autoStart": true})); err != nil {
+		t.Fatalf("valid platform target autostart.set(true) failed: %v", err)
+	}
+
+	// 3. 断开平台账户后无法实时核验 -> fail-closed 回 403
+	if err := acct.Disconnect(frpacct.NatFrp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Do(ctx, remoteAdmin, "tunnel.start", ops.ArgsOf(map[string]any{"id": imported.ID})); ops.CodeOf(err) != 403 {
+		t.Errorf("disconnected platform account tunnel.start expected 403, got %v", err)
+	}
+	if _, err := reg.Do(ctx, remoteAdmin, "tunnel.autostart.set", ops.ArgsOf(map[string]any{"id": imported.ID, "autoStart": true})); ops.CodeOf(err) != 403 {
+		t.Errorf("disconnected platform account tunnel.autostart.set(true) expected 403, got %v", err)
+	}
+}

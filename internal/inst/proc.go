@@ -173,6 +173,7 @@ func (m *Manager) startInstance(i *Instance) error {
 	pr := &proc{cmd: cmd, stdin: bufio.NewWriter(stdin)}
 	i.proc = pr
 	i.state = "starting"
+	i.captureRunningPortsLocked()
 	i.userStop = false
 	i.killing = false
 	i.worldLoading = false
@@ -247,6 +248,8 @@ func (m *Manager) startInstance(i *Instance) error {
 		}
 		i.state = "stopped"
 		i.proc = nil
+		i.runningPortsSet = false
+		i.runningPorts = nil
 		if saveErr := m.saveInstance(i); saveErr != nil {
 			i.Console.Append("[MineDeck] 没能把累计运行时长记进 instance.json：" + saveErr.Error())
 		}

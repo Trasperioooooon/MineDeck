@@ -188,7 +188,7 @@ func (c *cat) tunnelOps() {
 	c.reg.Register(&ops.Op{
 		Name: "tunnel.start", Title: "启动隧道", Level: ops.Write, Params: idOnly,
 		Desc: "启动这条隧道的 frpc，公网地址稍后显示在隧道列表里。",
-		Preview: func(_ context.Context, caller ops.Caller, a ops.Args) (*ops.Plan, error) {
+		Preview: func(ctx context.Context, caller ops.Caller, a ops.Args) (*ops.Plan, error) {
 			p, err := bind[tunnelArgs](a)
 			if err != nil {
 				return nil, err
@@ -198,13 +198,13 @@ func (c *cat) tunnelOps() {
 				return nil, err
 			}
 			if !caller.Local {
-				if err := c.checkNonLocalTunnelRunTarget(caller, st); err != nil {
+				if err := c.checkNonLocalTunnelRunTarget(ctx, caller, st); err != nil {
 					return nil, err
 				}
 			}
 			return &ops.Plan{Summary: fmt.Sprintf("启动隧道「%s」", st.Name), Pre: map[string]string{"隧道状态": strconv.FormatBool(st.Running)}}, nil
 		},
-		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[tunnelArgs](a)
 			if err != nil {
 				return nil, err
@@ -214,7 +214,7 @@ func (c *cat) tunnelOps() {
 				if err != nil {
 					return nil, err
 				}
-				if err := c.checkNonLocalTunnelRunTarget(caller, st); err != nil {
+				if err := c.checkNonLocalTunnelRunTarget(ctx, caller, st); err != nil {
 					return nil, err
 				}
 			}
@@ -240,7 +240,7 @@ func (c *cat) tunnelOps() {
 	})
 }
 
-func (c *cat) checkNonLocalTunnelRunTarget(caller ops.Caller, st tunnel.Status) error {
+func (c *cat) checkNonLocalTunnelRunTarget(ctx context.Context, caller ops.Caller, st tunnel.Status) error {
 	if caller.Local {
 		return nil
 	}
@@ -248,8 +248,18 @@ func (c *cat) checkNonLocalTunnelRunTarget(caller ops.Caller, st tunnel.Status) 
 		return ops.Errorf(403, "%s", err.Error())
 	}
 	if isLinuxHeadless() {
-		if st.Provider == "custom" {
+		p := strings.ToLower(strings.TrimSpace(st.Provider))
+		if p == "custom" {
 			return checkNonLocalTunnelTarget(c, caller, st.Provider, "", st.LocalIP, st.LocalPort, st.Purpose, false)
+		}
+		if p == frpacct.OpenFrp || p == frpacct.NatFrp {
+			if c.Accounts == nil {
+				return ops.Errorf(403, "穿透平台账户服务未就绪，远程管理无法核验平台隧道目标端口")
+			}
+			if err := c.Accounts.VerifyPlatformTunnelNonLocal(ctx, p, st.ProxyID, c.nonLocalPortChecker(st.Purpose)); err != nil {
+				return ops.Errorf(403, "%s", err.Error())
+			}
+			return nil
 		}
 		if st.LocalPort > 0 {
 			if err := c.checkNonLocalAllowedTunnelPort(st.LocalPort, st.Purpose); err != nil {

@@ -125,19 +125,16 @@ func instanceMatchesPort(c *cat, i *inst.Instance, port int, allowVoice bool) bo
 	if gp := i.Port(); gp >= 1024 && gp == port {
 		return true
 	}
-	if props, err := inst.LoadProps(i.PropsPath()); err == nil {
-		if eq, ok := props.Get("enable-query"); ok && strings.EqualFold(strings.TrimSpace(eq), "true") {
-			if qv, ok := props.Get("query.port"); ok {
-				if qp, perr := strconv.Atoi(strings.TrimSpace(qv)); perr == nil && qp >= 1024 && qp == port {
-					return true
-				}
+	if raw, err := readFileCappedGuard(i.PropsPath(), 1<<20); err == nil {
+		jp := inst.JavaProps(raw)
+		if strings.EqualFold(strings.TrimSpace(jp["enable-query"]), "true") {
+			if qp, ok := parseGuardPortValue(jp["query.port"]); ok && qp >= 1024 && qp == port {
+				return true
 			}
 		}
-		if er, ok := props.Get("enable-rcon"); ok && strings.EqualFold(strings.TrimSpace(er), "true") {
-			if rv, ok := props.Get("rcon.port"); ok {
-				if rp, perr := strconv.Atoi(strings.TrimSpace(rv)); perr == nil && rp >= 1024 && rp == port {
-					return true
-				}
+		if strings.EqualFold(strings.TrimSpace(jp["enable-rcon"]), "true") {
+			if rp, ok := parseGuardPortValue(jp["rcon.port"]); ok && rp >= 1024 && rp == port {
+				return true
 			}
 		}
 	}
@@ -167,7 +164,13 @@ func isPortOwnedByRunningInstance(c *cat, port int) bool {
 		if i.Status() == "stopped" {
 			continue
 		}
-		if instanceMatchesPort(c, i, port, true) {
+		if known, owned := i.RunningOwnsPort(port); known {
+			if owned {
+				return true
+			}
+			continue
+		}
+		if instanceMatchesPort(c, i, port, false) {
 			return true
 		}
 	}
@@ -240,13 +243,12 @@ func (c *cat) checkNonLocalAllowedTunnelPort(port int, purpose string) error {
 			matched = true
 			break
 		}
-		if props, err := inst.LoadProps(i.PropsPath()); err == nil {
-			if eq, ok := props.Get("enable-query"); ok && strings.EqualFold(strings.TrimSpace(eq), "true") {
-				if qv, ok := props.Get("query.port"); ok {
-					if qp, perr := strconv.Atoi(strings.TrimSpace(qv)); perr == nil && qp >= 1024 && qp == port {
-						matched = true
-						break
-					}
+		if raw, err := readFileCappedGuard(i.PropsPath(), 1<<20); err == nil {
+			jp := inst.JavaProps(raw)
+			if strings.EqualFold(strings.TrimSpace(jp["enable-query"]), "true") {
+				if qp, ok := parseGuardPortValue(jp["query.port"]); ok && qp >= 1024 && qp == port {
+					matched = true
+					break
 				}
 			}
 		}
