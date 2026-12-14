@@ -245,7 +245,7 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		leftoversRemoteCode = 200
 		leftoversDiscardRemoteCode, leftoversDiscardRemoteErr = 400, "没有这一项"
 		pendingRemoteCode, pendingRemoteErr = 404, "任务不存在"
-		adoptRemoteErr = "远程管理员只允许扫描和接管 imports/ 目录下的一级子目录"
+		adoptRemoteErr = "只允许扫描和接管 imports 文件夹下的一级子文件夹"
 		aiProviderRemoteCode = 200
 	}
 	cases := []struct {

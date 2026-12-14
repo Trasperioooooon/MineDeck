@@ -1556,15 +1556,15 @@ func TestAcquireBcryptPoolFairBucketsKnownGoodPriorityAndNoLostWakeup(t *testing
 		enqueue("C", netip.MustParseAddr("2001:db8:cafe::1"))
 		waitForQueued(t, lim, 8)
 
-		// 依次放 3 个槽（不立刻释放新获槽者，确保逐槽可控观察唤醒顺序）
+		// 依次经单槽接力移交观察前 3 次唤醒顺序（兼容 1~2 核机器 loginMaxConcurrent()==2 的场景）
 		var firstThree []string
-		var toRelease []func()
+		nextRelease := holds[0]
 		for i := 0; i < 3; i++ {
-			holds[i]()
+			nextRelease()
 			select {
 			case w := <-wokenCh:
 				firstThree = append(firstThree, w.tag)
-				toRelease = append(toRelease, w.rel)
+				nextRelease = w.rel
 			case <-time.After(2 * time.Second):
 				t.Fatalf("timed out waiting for release #%d", i+1)
 			}
@@ -1575,10 +1575,8 @@ func TestAcquireBcryptPoolFairBucketsKnownGoodPriorityAndNoLostWakeup(t *testing
 			t.Fatalf("bucket round-robin order = %s, want A,B,C", gotSeq)
 		}
 
-		for _, r := range holds[3:] {
-			r()
-		}
-		for _, r := range toRelease {
+		nextRelease()
+		for _, r := range holds[1:] {
 			r()
 		}
 		for i := 0; i < 5; i++ {
