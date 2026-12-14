@@ -238,7 +238,7 @@
         { s: 0 }, { l: "含存档、配置、模组与名单（不包含 logs、崩溃报告与锁定文件）" }, { l: "插件 12 个" }, { l: "待打包 1834 个文件、486.2 MB" },
         { s: 1 }, { m: "run", f: .44 }, { m: "slow", f: .44 }, { m: "fail", f: .81 }, { p: "打包交接包（已打包 {n} 个文件）", b: 486.2 * MB, files: 1834 },
         { l: "交接包大小：402.7 MB（含存档 388.1 MB）" }, { l: "将此文件发送给接收方，对方在「新建服务器」页选择「交接包」导入即可" },
-        { s: 2 }, { l: `交接包已生成：${EXPORT_PATH}` }, { fin: EXPORT_PATH },
+        { s: 2 }, { l: `交接包已生成：${EXPORT_PATH}` }, ...(HOST === "linux" && !LOCAL ? [{ l: "远程导出的交接包在服务器下载缓存中保留 24 小时，请及时下载" }] : []), { fin: EXPORT_PATH },
       ],
       slow: { idle: 47 },
       fail: { pre: [], err: `write ${EXPORT_PATH}.part: There is not enough space on the disk.`, hint: DISK_HINT },
@@ -451,6 +451,7 @@
   const DOCK = QS.get("dock") === "sink" ? "sink" : "float";
   const PLAY = QS.get("play") === "1", ENTER = QS.get("enter") === "1", CART = QS.get("cart") === "1";
   const DRAFT = QS.get("draft") !== "0", LOCAL = QS.get("local") !== "0", LEFT = QS.get("leftover") === "1";
+  const HOST = QS.get("host") === "linux" ? "linux" : "win";
   const WHY = QS.get("why") === "switch" && SW_SLOW.includes(KIND) ? "switch" : QS.get("why") === "idle" || !NET_SLOW.includes(KIND) ? "idle" : "net";
 
   // ================= 任务：照 Go 的 tasks.Task 走 =================
@@ -564,7 +565,8 @@
     if (T.cancelled) return esc((K.T.cxSub || "未留下未完成文件。").replace(/。$/, ""));
     if (T.err) return K.T.failSub ? esc(K.T.failSub) : ""; // 重新安装核心（12-05）：失败了服务器照旧能开，这句会改变人接下来做什么，写在页面上
     if (T.kind === "export") return `<span><span class="mono">${esc(T.result)}</span><button type="button" class="tk2-ib" data-act="copypath" title="复制路径">${icon("copy")}</button>`
-      + (LOCAL ? `<button type="button" class="tk2-ib" data-act="opendir" title="打开所在文件夹">${icon("folder")}</button>` : "") + `</span>`;
+      + (LOCAL ? `<button type="button" class="tk2-ib" data-act="opendir" title="打开所在文件夹">${icon("folder")}</button>` : "")
+      + (HOST === "linux" && !LOCAL ? `<span>· 服务器下载缓存保留 24 小时，请及时下载</span>` : "") + `</span>`;
     if (T.kind === "map") return esc(T.result);
     // 复制一份再接管做完（11-29）：原文件夹还在、和这台互不相干（原来的开服工具接着开它时会以为两边同步），一句短的，整句进悬停
     if (K.doneLine) return `<span title="${esc(K.doneLine.tip)}">${esc(K.doneLine.text)}</span>`;
@@ -917,7 +919,7 @@
       if (T.kind === "map") R = { k: "go", t: "返回服务器", pri: true, tip: failHint };
       else if (DRAFT || K.retry) R = { k: "retry", t: "重试", ic: "refresh", pri: true, tip: T.leftover ? "" : failHint };
     } else {
-      if (T.kind === "export") L = { k: "dl", t: "下载交接包", ic: "download", tip: "将已导出的 .mdpack 交接包下载到当前设备" };
+      if (T.kind === "export" && HOST === "linux" && !LOCAL) L = { k: "dl", t: "下载交接包", ic: "download", tip: "将已导出的 .mdpack 交接包下载到当前设备（在服务器下载缓存中保留 24 小时，请及时下载）" };
       R = { k: "go", t: K.T.go, ic: "check", pri: true };
     }
     if (DOCK === "sink" && !L && !R) R = away();
@@ -1133,7 +1135,11 @@
       + (SW_SLOW.includes(KIND) ? a(href(q => q.set("why", "switch")), "换线路", WHY === "switch", "", "下载中速度持续过慢，换到更快的线路（12-05，B5-40）") : ""));
     if (ST === "failed" && KINDS[KIND].fail.leftover) ex.push(a(href(q => LEFT ? q.delete("leftover") : q.set("leftover", "1")), "没删干净", LEFT, "", "失败以后半成品没清干净（快照里 cleanupFailed）"));
     if ((ST === "failed" && KIND !== "map" && !KINDS[KIND].retry) || (ST === "cancelled" && KINDS[KIND].edit)) ex.push(a(href(q => DRAFT ? q.set("draft", "0") : q.delete("draft")), "没有草稿", !DRAFT, "", "这一页刷新过，或者从首页浮层点进来的：记不得这个任务是拿什么发起的，没有「返回修改」「重试」"));
-    if ((KIND === "export" && ST === "done") || (KIND === "pack" && ST === "partial")) ex.push(a(href(q => LOCAL ? q.set("local", "0") : q.delete("local")), "别的设备", !LOCAL, "", "手机远程管理、浏览器打开：没有「打开文件夹」"));
+    if (KIND === "export" && ST === "done") ex.push(`<b>查看端</b>`
+      + a(href(q => { q.delete("host"); q.delete("local"); }), "桌面本机", HOST !== "linux" && LOCAL, "", "在本机打开：有导出路径与「打开文件夹」，不显示「下载交接包」")
+      + a(href(q => { q.delete("host"); q.set("local", "0"); }), "桌面 · 别的设备", HOST !== "linux" && !LOCAL, "", "桌面版局域网别的设备：无「打开文件夹」也不提供交接包下载")
+      + a(href(q => { q.set("host", "linux"); q.set("local", "0"); }), "Linux 远程", HOST === "linux" && !LOCAL, "", "Linux 无界面远程管理员：显示「下载交接包」（服务器缓存保留 24 小时）"));
+    if (KIND === "pack" && ST === "partial") ex.push(a(href(q => LOCAL ? q.set("local", "0") : q.delete("local")), "别的设备", !LOCAL, "", "手机远程管理、浏览器打开：没有「打开文件夹」"));
     $("#tk2-sk2").innerHTML = ex.join("<i></i>");
   }
 
