@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 )
 
 // Linux 上的 Java：程序名是 java，位于安装目录的 bin/java。
 //
-// 当前阶段只扫描本机已安装的 Java；便携 Java 自动下载需要按平台与架构拼接源并实现 .tar.gz 解压及可执行权限，
-// 暂不开启（见 autoInstallErr）。
+// amd64 与 arm64 支持便携 Java 自动下载（.tar.gz），其他架构需由系统包管理器安装（见 autoInstallErr）。
 
 const exeName = "java"
 
@@ -92,10 +92,10 @@ func scanJavaGlobs(globs []string, add func(string)) {
 	}
 }
 
-// autoInstallOK 自动下载便携 Java 闸门。Linux 版还没接上下载源，默认关闭；测试里打开以验证平台无关的下载、解压与状态机逻辑。
-var autoInstallOK = false
+// autoInstallOK 自动下载便携 Java 闸门：Linux 上 amd64 与 arm64 默认放开；其他架构默认关闭，测试可按需开关。
+var autoInstallOK = runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64"
 
-// autoInstallErr Linux 版还不能自动下载便携 Java：给出清晰的包管理器安装提示。
+// autoInstallErr 当前架构或闸门关闭时不支持自动下载便携 Java：给出清晰的包管理器安装提示。
 func autoInstallErr(major int) error {
 	if autoInstallOK {
 		return nil
@@ -104,7 +104,7 @@ func autoInstallErr(major int) error {
 	if major == 8 {
 		dnfVersion = "1.8.0"
 	}
-	return fmt.Errorf("Linux 版还不能自动下载 Java %d。请先用系统的包管理器安装"+
+	return fmt.Errorf("当前架构（%s）或设置暂不支持自动下载便携 Java %d。请先用系统的包管理器安装"+
 		"（例如 Debian/Ubuntu：sudo apt install openjdk-%d-jre-headless；RHEL/Fedora：sudo dnf install java-%s-openjdk-headless；Arch：sudo pacman -S jre%d-openjdk-headless），"+
-		"装好后到「设置 → Java 运行时」里点「重新扫描本机 Java」", major, major, dnfVersion, major)
+		"装好后到「设置 → Java 运行时」里点「重新扫描本机 Java」", runtime.GOARCH, major, major, dnfVersion, major)
 }

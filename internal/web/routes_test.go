@@ -195,9 +195,11 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 	tunnelStartErr := "没能向樱花穿透查到 frpc 的版本和下载地址"
 	if runtime.GOOS != "windows" {
 		rootDir = "/"
-		// 阶段二仅接入密钥存储，Linux 自动更新（阶段五）与 frpc 下载闸门（阶段三）尚未放开时兼容阶段门禁提示；放开后仍沿用原预期。
+		// Linux 自动更新（阶段五）尚未放开时兼容阶段门禁提示；frpc 下载闸门已在阶段三对 Linux 放开。
 		updateApplyErr = "未配置更新仓库|不能在程序里自动更新"
-		tunnelStartErr = "没能向樱花穿透查到 frpc 的版本和下载地址|内网穿透目前只支持 Windows"
+		if runtime.GOOS != "linux" {
+			tunnelStartErr = "没能向樱花穿透查到 frpc 的版本和下载地址|内网穿透目前只支持 Windows"
+		}
 	}
 	cases := []struct {
 		method, path, body string
