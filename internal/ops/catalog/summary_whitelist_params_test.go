@@ -16,7 +16,8 @@ import (
 // 服务器列表：代理端的连接端口读它自己的配置（port 仍是旧的 25565）；接管来的服务器带上移出后会留下的文件；没失败过时没有 lastStartError。
 func TestSummaryConnectPortAndLeftovers(t *testing.T) {
 	dir := t.TempDir()
-	for name, body := range map[string]string{"velocity.toml": "bind = \"0.0.0.0:25590\"\n", "run.bat": "x", "run.before-minedeck.bat": "old"} {
+	scriptName, scriptBak := testRunScript(), testRunScriptBackup()
+	for name, body := range map[string]string{"velocity.toml": "bind = \"0.0.0.0:25590\"\n", scriptName: "x", scriptBak: "old"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -26,11 +27,12 @@ func TestSummaryConnectPortAndLeftovers(t *testing.T) {
 	if s.ConnectPort != 25590 || s.Port != 25565 {
 		t.Fatalf("代理端：connectPort=%d port=%d", s.ConnectPort, s.Port)
 	}
-	if strings.Join(s.MineDeckFiles, ",") != "run.bat,run.before-minedeck.bat" {
+	if strings.Join(s.MineDeckFiles, ",") != scriptName+","+scriptBak {
 		t.Fatalf("接管来的服务器留下的文件：%q", s.MineDeckFiles)
 	}
 	b, _ := json.Marshal(s)
-	if !strings.Contains(string(b), `"connectPort":25590`) || !strings.Contains(string(b), `"mdFiles":["run.bat","run.before-minedeck.bat"]`) || strings.Contains(string(b), "lastStartError") {
+	wantMDFiles := `"mdFiles":["` + scriptName + `","` + scriptBak + `"]`
+	if !strings.Contains(string(b), `"connectPort":25590`) || !strings.Contains(string(b), wantMDFiles) || strings.Contains(string(b), "lastStartError") {
 		t.Fatalf("JSON：%s", b)
 	}
 	// 游戏服务器：connectPort 就是 server-port；不是接管来的没有 mdFiles
