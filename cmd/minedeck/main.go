@@ -193,10 +193,16 @@ func main() {
 	if app.RuntimeLocalPort > 0 {
 		effectiveLocalPort = app.RuntimeLocalPort
 	}
-	writeListenRuntime(addr.Port, app.RuntimeLocalPort, app.RuntimeTLS)
-	defer removeListenRuntime()
+	if runtime.GOOS == "linux" {
+		writeListenRuntime(addr.Port, app.RuntimeLocalPort, app.RuntimeTLS)
+		defer removeListenRuntime()
+	}
 
-	if mode == app.ListenModeLAN && !app.RuntimeTLS {
+	if runtime.GOOS != "linux" {
+		if app.LANListening {
+			log.Println("局域网访问已启用（密码保护），手机/其他设备可通过本机 IP 访问")
+		}
+	} else if mode == app.ListenModeLAN && !app.RuntimeTLS {
 		log.Println("局域网访问已启用（未配 HTTPS，仅允许局域网/私网地址接入）")
 	} else if mode == app.ListenModeLAN && app.RuntimeTLS {
 		log.Println("局域网访问已启用（已启用 HTTPS，仅允许局域网/私网地址接入）")
@@ -264,14 +270,14 @@ func main() {
 
 	serveMCPPort, wantedMCPPort := mcpPortArgs(addr.Port, *port, app.RuntimeLocalPort)
 	mcpSvc.Start(serveMCPPort, wantedMCPPort) // 打开着 MCP 接口时写运行时文件（端口），stdio 桥据此找到这个 MineDeck
-	listenScheme := "http"
-	if app.RuntimeTLS {
-		listenScheme = "https"
-	}
 	if runtime.GOOS == "linux" {
+		listenScheme := "http"
+		if app.RuntimeTLS {
+			listenScheme = "https"
+		}
 		log.Printf("MineDeck 已启动，监听 %s://%s:%d；本机令牌已写入数据目录，可运行 minedeck url 查看管理地址", listenScheme, bindHost, addr.Port)
 	} else {
-		log.Printf("MineDeck 已启动: %s://127.0.0.1:%d", listenScheme, addr.Port)
+		log.Println("MineDeck 已启动:", url)
 	}
 	// 随 MineDeck 启动（#47）：每次启动（开机自动启动、手动打开、更新以后重开）都把开了这一项的服务器依次开一遍。
 	// 放在这里：换地图的恢复、开服前的回调（catalog.New）都已经接好，网页服务起来了界面看得到状态；不等窗口（托盘里、-nogui 照样开）。
