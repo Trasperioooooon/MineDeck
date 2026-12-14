@@ -75,12 +75,12 @@ func TestLocateLaunchTargetCrossOS(t *testing.T) {
 				goos string
 				want string
 			}{{"windows", tc.wantWin}, {"linux", tc.wantNix}, {"darwin", tc.wantNix}} {
-				got, err := locateLaunchTargetForOS(dir, tc.core, context.Background(), "1.20.1", osCheck.goos)
+				got, err := locateLaunchTargetForOS(dir, tc.core, context.Background(), "1.20.1", "", osCheck.goos)
 				if err != nil || got != osCheck.want {
 					t.Errorf("%s：got=(%q, %v)，want=%q", osCheck.goos, got, err, osCheck.want)
 				}
 			}
-			gotNow, err := locateLaunchTarget(dir, tc.core, context.Background(), "1.20.1")
+			gotNow, err := locateLaunchTarget(dir, tc.core, context.Background(), "1.20.1", "")
 			wantNow := tc.wantNix
 			if runtime.GOOS == "windows" {
 				wantNow = tc.wantWin

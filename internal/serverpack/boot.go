@@ -239,7 +239,7 @@ func Judge(in JudgeInput) Verdict {
 		mods, _ = modinfo.ReadDir(in.ModsDir)
 	}
 	rep := diag.Analyze(diag.Input{
-		Lines: r.Lines, Core: in.Core, MC: in.MC, Mods: mods,
+		Lines: r.Lines, Core: in.Core, MC: in.MC, Mods: mods, Temp: true,
 		FindClass: func(class string) string {
 			if in.ModsDir == "" {
 				return ""

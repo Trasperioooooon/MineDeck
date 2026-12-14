@@ -35,6 +35,7 @@ func fakeJavaBin() string {
 }
 
 var testJava17 string // 假的本机 Java 17 的路径，TestMain 里准备
+var testJava26 string // 扫描结果里是 Java 26 的本机路径，文件也在（空的，跑不起来）：看「路径上实际是哪个版本」用，TestMain 里准备
 
 func quoteRunScriptArg(s string) string {
 	if runtime.GOOS == "linux" {
@@ -80,8 +81,14 @@ func TestMain(m *testing.M) {
 	}
 	// adopt_test.go：一个「本机已安装」的假 Java 17（复制测试可执行文件以便通过 java -version 检查）
 	testJava17 = filepath.Join(dir, "jdk17", "bin", fakeJavaBin())
-	javas, _ := json.Marshal([]map[string]any{{"path": testJava17, "major": 17, "version": "17.0.1"}})
-	if err := os.MkdirAll(filepath.Dir(testJava17), 0o755); err != nil {
+	testJava26 = filepath.Join(dir, "jdk-latest", "bin", fakeJavaBin())
+	javas, _ := json.Marshal([]map[string]any{{"path": testJava17, "major": 17, "version": "17.0.1"}, {"path": testJava26, "major": 26, "version": "26.0.1"}})
+	for _, p := range []string{testJava17, testJava26} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			panic(err)
+		}
+	}
+	if err := os.WriteFile(testJava26, nil, 0o755); err != nil {
 		panic(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "javas.json"), javas, 0o644); err != nil {

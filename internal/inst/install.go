@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -62,6 +63,9 @@ type CreateReq struct {
 	// CoreOnly 只装核心（重新安装核心用，接口填不进来）：installCoreSteps 装完第四步「安装服务端」就返回，
 	// 不写 eula.txt、server.properties，不做 log4j 防护，也不标第五步（见 runReinstall）
 	CoreOnly bool `json:"-"`
+	// HaveJavaMajor、HaveJavaPath 这台服务器现在用的 Java，同样只有重新安装核心填：代理端够用就接着用，不另外准备（见 reinstallProxyJava）
+	HaveJavaMajor int    `json:"-"`
+	HaveJavaPath  string `json:"-"`
 }
 
 // createSteps 创建流水线的步骤名（整合包导入在其后追加额外步骤）。
@@ -270,11 +274,18 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 	kind := mcsrc.KindOf(req.Core)
 	var meta *mcsrc.VersionMeta
 	var javaMajor int
-	if kind == mcsrc.KindProxy {
-		javaMajor = mcsrc.FixedJavaOf(req.Core)
-		t.Logf("代理端 %s 使用 Java %d", req.Core, javaMajor)
-	} else {
-		var err error
+	var javaPath string // 不为空 = 接着用服务器现有的（只有重新安装核心），第 1 步不另外准备
+	var err error
+	switch {
+	case kind == mcsrc.KindProxy && req.CoreOnly:
+		if javaMajor, javaPath, err = reinstallProxyJava(ctx, t, req); err != nil {
+			return nil, err
+		}
+	case kind == mcsrc.KindProxy:
+		if javaMajor, err = mcsrc.ProxyJava(ctx, req.Core, req.MC, t.Logf); err != nil {
+			return nil, err
+		}
+	default:
 		meta, err = mcsrc.GetVersionMeta(ctx, req.MC)
 		if err != nil {
 			return nil, err
@@ -285,11 +296,15 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 
 	// ---- 步骤 1：准备 Java（本机已装 > 便携 > 下载） ----
 	t.StartStep(1)
-	javaPath, err := java.Resolve(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", javaMajor)))
-	if err != nil {
+	if javaPath == "" {
+		javaPath, err = java.Resolve(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", javaMajor)))
+		if err != nil {
+			return nil, err
+		}
+		t.Logf("Java 就绪: %s", javaPath)
+	} else if err := refillPortableJava(ctx, t, javaPath); err != nil {
 		return nil, err
 	}
-	t.Logf("Java 就绪: %s", javaPath)
 
 	if err := prepareDir(); err != nil {
 		return nil, err
@@ -400,7 +415,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 		if err := runInstaller(ctx, t, javaPath, dir, installer); err != nil {
 			return nil, err
 		}
-		target, err := locateLaunchTarget(dir, req.Core, ctx, req.MC)
+		target, err := locateLaunchTarget(dir, req.Core, ctx, req.MC, req.Build)
 		if err != nil {
 			return nil, err
 		}
@@ -870,14 +885,20 @@ func preferredArgsFiles(goos string) (primary, fallback string) {
 	return "unix_args.txt", "win_args.txt"
 }
 
-// locateLaunchTarget 在安装完成的目录中定位启动方式。
-func locateLaunchTarget(dir string, core mcsrc.Core, ctx context.Context, mc string) (string, error) {
-	return locateLaunchTargetForOS(dir, core, ctx, mc, runtime.GOOS)
+// locateLaunchTarget 在安装完成的目录中定位启动方式。build 是这一次装的构建号。
+// 服务器文件夹里可能并排放着几个版本：换构建是在原地跑安装器，旧版本的文件夹（老 Forge 是根目录的旧 jar）都还留着。
+// 要认这一次装的那个，不能见到第一个就用——以前就是取第一个，按字面排旧的在前时（47.4.20 换 47.4.29），
+// 换完构建启动的还是旧版本，界面上却显示换好了。
+// 没有对得上的：只有一个候选时用它（新建、重新安装核心都是在空文件夹里装，只会有一个）；有好几个就报错，不猜。
+// build 为空（调用方不知道装的是哪个构建）时同以前，取第一个。
+func locateLaunchTarget(dir string, core mcsrc.Core, ctx context.Context, mc, build string) (string, error) {
+	return locateLaunchTargetForOS(dir, core, ctx, mc, build, runtime.GOOS)
 }
 
-func locateLaunchTargetForOS(dir string, core mcsrc.Core, ctx context.Context, mc, goos string) (string, error) {
+func locateLaunchTargetForOS(dir string, core mcsrc.Core, ctx context.Context, mc, build, goos string) (string, error) {
 	// 模式只用在 dir 里面那一段（fs.Glob 返回斜杠分隔的相对路径）：整条路径进了模式，存放位置或服务器文件夹名里的方括号
-	// （「[1.20.1]机械动力」）会被当成通配符，装好了也一个都找不到。读不了的文件夹当作没有，照旧落到下面「未生成可识别的启动文件」
+	// （「[1.20.1]机械动力」）会被当成通配符，装好了也一个都找不到。读不了的文件夹当作没有，照旧落到下面「未生成可识别的启动文件」。
+	// 构建号不放进模式：找出来以后再按名字比（launchTargetIsBuild）
 	root := os.DirFS(dir)
 	primary, fallback := preferredArgsFiles(goos)
 	// 现代 Forge / NeoForge：@参数文件（当前系统原生优先，仅当首选不存在时才回退备选）
@@ -891,7 +912,7 @@ func locateLaunchTargetForOS(dir string, core mcsrc.Core, ctx context.Context, m
 				return "", err
 			}
 			if len(ms) > 0 {
-				return "args:" + ms[0], nil
+				return pickLaunchTarget("args:", ms, mc, build)
 			}
 		}
 	}
@@ -900,15 +921,49 @@ func locateLaunchTargetForOS(dir string, core mcsrc.Core, ctx context.Context, m
 	if err != nil {
 		return "", err
 	}
-	for _, base := range ms {
-		if !strings.Contains(base, "installer") {
-			return "jar:" + base, nil
-		}
+	ms = slices.DeleteFunc(ms, func(base string) bool { return strings.Contains(base, "installer") })
+	if len(ms) > 0 {
+		return pickLaunchTarget("jar:", ms, mc, build)
 	}
 	if savedLog := preserveInstallerLog(dir, ""); savedLog != "" {
 		return "", fmt.Errorf("安装器未生成可识别的服务端启动文件，安装日志已保存到 %s", savedLog)
 	}
 	return "", fmt.Errorf("安装器未生成可识别的服务端启动文件，请展开任务日志查看安装器输出")
+}
+
+// pickLaunchTarget 从并排的几个启动文件里（cands 是服务器文件夹里的相对路径，kind 是 "args:" 或 "jar:"）挑出构建 build 的那个。
+// 规则见 locateLaunchTarget。
+func pickLaunchTarget(kind string, cands []string, mc, build string) (string, error) {
+	if build != "" {
+		for _, c := range cands {
+			if launchTargetIsBuild(kind+c, mc, build) {
+				return kind + c, nil
+			}
+		}
+		if len(cands) > 1 {
+			return "", fmt.Errorf("没有找到构建 %s 的启动文件：服务器文件夹里有 %d 个别的版本（%s 等），不确定该用哪一个", build, len(cands), cands[0])
+		}
+	}
+	return kind + cands[0], nil
+}
+
+// launchTargetIsBuild 启动方式 target 指的是不是 Minecraft mc 下构建 build 装出来的文件，按安装器起的名字认：
+//   - 参数文件所在的文件夹：Forge 是「<mc>-<构建>」（1.20.1-47.4.29），NeoForge 就是构建号（21.1.77）；
+//   - 老 Forge 根目录的 jar：forge-<mc>-<构建>.jar，更老的后面还带一段（-universal.jar）。
+//     只比前缀不行：构建 36.2.3 会对上 forge-1.16.5-36.2.34.jar。
+func launchTargetIsBuild(target, mc, build string) bool {
+	if build == "" {
+		return false
+	}
+	if rel, ok := strings.CutPrefix(target, "args:"); ok {
+		ver := path.Base(path.Dir(rel))
+		return ver == build || ver == mc+"-"+build
+	}
+	if jar, ok := strings.CutPrefix(target, "jar:"); ok {
+		rest, ok := strings.CutPrefix(jar, "forge-"+mc+"-"+build)
+		return ok && (rest == ".jar" || strings.HasPrefix(rest, "-"))
+	}
+	return false
 }
 
 // log4shell 缓解参数（Mojang 官方方案，见 minecraft.net 2021-12-10 的公告）：

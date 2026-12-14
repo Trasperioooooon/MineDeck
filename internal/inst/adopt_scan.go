@@ -378,17 +378,7 @@ func scanArgsTargetsForOS(dir, goos string) []adoptCand {
 			var c adoptCand
 			c.Target = "args:" + rel
 			c.Core = string(g.core)
-			if b, err := readCapped(m, 1<<20); err == nil {
-				toks := strings.Fields(string(b))
-				for i := 0; i+1 < len(toks); i++ {
-					switch toks[i] {
-					case "--fml.mcVersion":
-						c.MC = toks[i+1]
-					case "--fml.forgeVersion", "--fml.neoForgeVersion":
-						c.Build = toks[i+1]
-					}
-				}
-			}
+			c.MC, c.Build = argsFileVersions(m)
 			if g.core == mcsrc.CoreForge { // 目录名是 <mc>-<forge>
 				if mc, build, ok := strings.Cut(ver, "-"); ok {
 					if c.MC == "" {
@@ -411,6 +401,25 @@ func scanArgsTargetsForOS(dir, goos string) []adoptCand {
 		out = append(out, group...)
 	}
 	return out
+}
+
+// argsFileVersions Forge / NeoForge 的参数文件（win_args.txt）里自己写着的 Minecraft 版本和加载器版本
+// （--fml.mcVersion、--fml.forgeVersion 或 --fml.neoForgeVersion 后面那一个）。没写的、读不了的是空串。
+func argsFileVersions(p string) (mc, build string) {
+	b, err := readCapped(p, 1<<20)
+	if err != nil {
+		return "", ""
+	}
+	toks := strings.Fields(string(b))
+	for i := 0; i+1 < len(toks); i++ {
+		switch toks[i] {
+		case "--fml.mcVersion":
+			mc = toks[i+1]
+		case "--fml.forgeVersion", "--fml.neoForgeVersion":
+			build = toks[i+1]
+		}
+	}
+	return mc, build
 }
 
 // scanRootJars 根目录里的 jar，逐个认。安装器、BuildTools 不算；读不开的（不是 zip）跳过。

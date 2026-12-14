@@ -73,6 +73,8 @@ func TestVersionOrderAndMinJavaCached(t *testing.T) {
 		want int
 	}{
 		{CoreVelocity, "3.3.0", 21},
+		{CoreVelocity, "4.0.0", 25},
+		{CoreVelocity, "4.3.2-SNAPSHOT", 25},
 		{CoreWaterfall, "1.20", 17},
 		{CorePaper, "26.1", 25},
 		{CorePaper, "1.21.4", 21},

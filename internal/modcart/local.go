@@ -1,7 +1,6 @@
 package modcart
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 
@@ -13,12 +12,9 @@ import (
 // 不联网：用 modinfo 读服务器目录里每个模组自己声明的依赖（fabric.mod.json 的 depends、mods.toml 的 required 依赖），
 // 对照目录里实际有的模组 ID（含 provides）。所以手动放进来的、魔改的、不在 Modrinth 上的模组，只要模组 ID 对得上就算满足。
 
-// hostIDs 不是模组、由服务器本身提供的依赖：不算缺失。
-var hostIDs = []string{"minecraft", "java", "forge", "neoforge", "fabricloader", "fabric-loader", "quilt_loader", "mohist"}
-
 // mustHave 这条依赖是不是「服务器上必须另有一个模组」：必需的、不是不兼容声明、不是只在客户端要的、不是服务器本身提供的。
 func mustHave(d modinfo.Dep) bool {
-	return d.Required && d.Kind == "" && !strings.EqualFold(d.Side, "CLIENT") && !slices.Contains(hostIDs, strings.ToLower(d.ID))
+	return d.Required && d.Kind == "" && !strings.EqualFold(d.Side, "CLIENT") && !modinfo.HostID(d.ID)
 }
 
 // MissingMod 缺的或版本不对的依赖。

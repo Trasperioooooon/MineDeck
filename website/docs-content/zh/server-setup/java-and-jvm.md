@@ -24,7 +24,7 @@ draft: false
 | `1.18` ～ `1.20.4` | **Java 17** |
 | `1.20.5` ～ `1.21.x` | **Java 21** |
 | `26.1` 及更新年份版本 | **Java 25** |
-| **Velocity**（群组代理） | 固定 **Java 21** |
+| **Velocity**（群组代理） | 至少 **Java 21**，4.0 起为 **Java 25** |
 | **Waterfall**（群组代理） | 固定 **Java 17** |
 
 ## 自动扫描与便携 Java 运行时 {#portable-java}
