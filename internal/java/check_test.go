@@ -45,7 +45,7 @@ func TestCheckForStartRecognizesLinuxMissingCoreFiles(t *testing.T) {
 		{
 			name:    "missing_server_jvm_so",
 			out:     "Error: missing `server' JVM at `/opt/runtimes/java-21/lib/server/libjvm.so'.",
-			wantSub: filepath.FromSlash("lib/server/libjvm.so"),
+			wantSub: "lib/server/libjvm.so",
 		},
 		{
 			name:    "missing_custom_jvm_so_no_anchor",
@@ -116,17 +116,22 @@ func TestExtractMissingRel(t *testing.T) {
 		{
 			name: "unix_lib_anchor",
 			full: "/opt/runtimes/java-21/lib/server/libjvm.so",
-			want: filepath.FromSlash("lib/server/libjvm.so"),
+			want: "lib/server/libjvm.so",
 		},
 		{
 			name: "unix_bin_anchor",
 			full: "/opt/runtimes/java-21/bin/server/jvm.dll",
-			want: filepath.FromSlash("bin/server/jvm.dll"),
+			want: "bin/server/jvm.dll",
 		},
 		{
 			name: "windows_bin_anchor",
 			full: `Z:\runtimes\java-21\bin\server\jvm.dll`,
-			want: filepath.FromSlash("bin/server/jvm.dll"),
+			want: `bin\server\jvm.dll`,
+		},
+		{
+			name: "unicode_dir_anchor",
+			full: "/opt/İdir/java-21/lib/server/libjvm.so",
+			want: "lib/server/libjvm.so",
 		},
 		{
 			name: "unix_no_anchor_basename",

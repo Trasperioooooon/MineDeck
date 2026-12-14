@@ -265,10 +265,16 @@ func formatJavaCheckErr(out []byte, err error) string {
 
 func extractMissingRel(full string) string {
 	norm := strings.ReplaceAll(full, `\`, "/")
-	low := strings.ToLower(norm)
+	lowBytes := []byte(norm)
+	for i, b := range lowBytes {
+		if b >= 'A' && b <= 'Z' {
+			lowBytes[i] = b + ('a' - 'A')
+		}
+	}
+	low := string(lowBytes)
 	for _, anchor := range []string{"/bin/", "/lib/"} {
 		if idx := strings.LastIndex(low, anchor); idx >= 0 {
-			return filepath.FromSlash(norm[idx+1:])
+			return full[idx+1:]
 		}
 	}
 	return path.Base(norm)
