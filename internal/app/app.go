@@ -29,7 +29,7 @@ const (
 	DefaultLocalPort = 27334
 )
 
-const Version = "3.3.1"
+const Version = "3.3.2-beta.1"
 
 // CurrentTosVersion 当前《用户服务协议与免责声明》版本号（v3.3.0 升级到新版协议，老用户仅补签协议）。
 const CurrentTosVersion = 2
@@ -53,27 +53,27 @@ var (
 )
 
 type Config struct {
-	Source             string   `json:"source"`                       // auto | mirror | official
-	ModSource          string   `json:"modSource,omitempty"`          // auto | mirror | official（模组与插件下载线路，默认 auto）
-	UpdateSource       string   `json:"updateSource,omitempty"`       // auto | site | github（软件更新线路，默认 auto）
-	CFApiKey           string   `json:"cfApiKey,omitempty"`           // 旧版明文 CurseForge API Key：启动时加密挪进 secrets.json 后清空，只有迁移失败时才留着（读写走 CFKey / SetCFKey）
-	WebhookURL         string   `json:"webhookUrl,omitempty"`         // 事件推送地址（选填）
-	UpdateRepo         string   `json:"updateRepo,omitempty"`         // GitHub 更新仓库，如 user/MineDeck
-	CheckUpdateOnStart bool     `json:"checkUpdateOnStart,omitempty"` // 启动时后台静默检查更新
+	Source             string `json:"source"`                       // auto | mirror | official
+	ModSource          string `json:"modSource,omitempty"`          // auto | mirror | official（模组与插件下载线路，默认 auto）
+	UpdateSource       string `json:"updateSource,omitempty"`       // auto | site | github（软件更新线路，默认 auto）
+	CFApiKey           string `json:"cfApiKey,omitempty"`           // 旧版明文 CurseForge API Key：启动时加密挪进 secrets.json 后清空，只有迁移失败时才留着（读写走 CFKey / SetCFKey）
+	WebhookURL         string `json:"webhookUrl,omitempty"`         // 事件推送地址（选填）
+	UpdateRepo         string `json:"updateRepo,omitempty"`         // GitHub 更新仓库，如 user/MineDeck
+	CheckUpdateOnStart bool   `json:"checkUpdateOnStart,omitempty"` // 启动时后台静默检查更新
 	// UpdateChannel 用户选的更新渠道：stable（只收正式版）或 latest（正式版和测试版都收）。空 = 没选过，
 	// 生效的渠道每次读的时候按正在用的版本算（见 UpdateChannelFor），不回填进配置：测试版用户以后装回正式版，默认跟着变
-	UpdateChannel      string   `json:"updateChannel,omitempty"`
-	ListenLAN          bool     `json:"listenLan,omitempty"`          // 允许局域网访问（需设置密码，重启生效；兼容旧配置）
-	ListenMode         string   `json:"listenMode,omitempty"`         // local | lan | public（空时按 listenLan 推导）
-	LocalPort          int      `json:"localPort,omitempty"`          // trustedProxies 含回环时另绑定的仅本机端口（0=默认 27334）
-	TLSCertFile        string   `json:"tlsCertFile,omitempty"`        // 自有 HTTPS 证书路径（PEM）
-	TLSKeyFile         string   `json:"tlsKeyFile,omitempty"`         // 自有 HTTPS 私钥路径（PEM）
-	TrustedProxies     []string `json:"trustedProxies,omitempty"`     // 受信任反向代理 IP / CIDR（默认空）
-	AllowedHosts       []string `json:"allowedHosts,omitempty"`       // 允许的 Host / X-Forwarded-Host 列表
-	AccessPasswordHash string   `json:"accessPasswordHash,omitempty"` // 远程访问密码哈希（bcrypt；兼容旧版 SHA-256 hex，登录成功自动升级）
-	AllowLocalAIURL      bool `json:"allowLocalAiUrl,omitempty"`      // Linux 服务模式下是否允许 AI 接口访问本机回环与 ollama 预设（仅命令行可改）
-	AllowLocalWebhookURL bool `json:"allowLocalWebhookUrl,omitempty"` // Linux 服务模式下是否允许事件推送访问本机回环与内网私网地址（仅命令行可改）
-	MinimizeToTray     bool   `json:"minimizeToTray,omitempty"`     // 关闭窗口时最小化到托盘（服务器不停），默认关
+	UpdateChannel        string   `json:"updateChannel,omitempty"`
+	ListenLAN            bool     `json:"listenLan,omitempty"`            // 允许局域网访问（需设置密码，重启生效；兼容旧配置）
+	ListenMode           string   `json:"listenMode,omitempty"`           // local | lan | public（空时按 listenLan 推导）
+	LocalPort            int      `json:"localPort,omitempty"`            // trustedProxies 含回环时另绑定的仅本机端口（0=默认 27334）
+	TLSCertFile          string   `json:"tlsCertFile,omitempty"`          // 自有 HTTPS 证书路径（PEM）
+	TLSKeyFile           string   `json:"tlsKeyFile,omitempty"`           // 自有 HTTPS 私钥路径（PEM）
+	TrustedProxies       []string `json:"trustedProxies,omitempty"`       // 受信任反向代理 IP / CIDR（默认空）
+	AllowedHosts         []string `json:"allowedHosts,omitempty"`         // 允许的 Host / X-Forwarded-Host 列表
+	AccessPasswordHash   string   `json:"accessPasswordHash,omitempty"`   // 远程访问密码哈希（bcrypt；兼容旧版 SHA-256 hex，登录成功自动升级）
+	AllowLocalAIURL      bool     `json:"allowLocalAiUrl,omitempty"`      // Linux 服务模式下是否允许 AI 接口访问本机回环与 ollama 预设（仅命令行可改）
+	AllowLocalWebhookURL bool     `json:"allowLocalWebhookUrl,omitempty"` // Linux 服务模式下是否允许事件推送访问本机回环与内网私网地址（仅命令行可改）
+	MinimizeToTray       bool     `json:"minimizeToTray,omitempty"`       // 关闭窗口时最小化到托盘（服务器不停），默认关
 	// TrayHinted 第一次点关闭按钮把窗口缩到托盘时，已经用系统通知提醒过一次（可用性走查 R17）。只由 TrayHintOnce 写，
 	// PUT /api/config 不收这个键
 	TrayHinted bool `json:"trayHinted,omitempty"`

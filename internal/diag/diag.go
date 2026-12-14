@@ -31,6 +31,9 @@ type Input struct {
 	// LastStartError 上一次点启动没起来的原因（端口被占、找不到 Java……，MineDeck 自己记的，见 inst.LastStartError）。
 	// 有的话排在结论最前面：这类失败发生在服务端起来之前，控制台里没有服务端的报错可认
 	LastStartError string
+	// Temp 工具箱开服验证的临时服务器（serverpack.Judge）：没登记进服务器列表、验证完就删，没有「设置 → 启动与内存」，
+	// 加载器版本跟着整合包、Java 由 MineDeck 选。加载器和 Java 版本不对时，修复建议不指到设置页去
+	Temp bool
 }
 
 // JavaBroken 认出便携 Java 损坏或无法启动时附带的大版本号，供控制台横幅直接挂「重新下载 Java N」。

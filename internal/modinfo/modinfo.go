@@ -31,6 +31,16 @@ type Dep struct {
 	Side     string `json:"side,omitempty"`  // BOTH / CLIENT / SERVER
 }
 
+// HostID 这个 ID 说的是服务器本身（Minecraft、Java、加载器），不是模组：模组的依赖、加载器的报错里都拿它当模组 ID 写，
+// 但它不在 mods 目录里，也搜不到、装不了。
+func HostID(id string) bool {
+	switch strings.ToLower(id) {
+	case "minecraft", "java", "forge", "neoforge", "fabricloader", "fabric-loader", "quilt_loader", "mohist":
+		return true
+	}
+	return false
+}
+
 // Mod 一个 jar 的解析结果。一个 jar 里登记了几个模组时，第一个作为主模组，其余的 ID 放进 Also。
 type Mod struct {
 	File     string   `json:"file"`
