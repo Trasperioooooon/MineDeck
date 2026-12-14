@@ -416,6 +416,9 @@ func (m *sessionManager) RotateAfterPasswordChange(curSessionID, ip, ua string) 
 	}
 	m.byID = map[string]*SessionRecord{newRec.ID: newRec}
 	m.byHash = map[string]*SessionRecord{newRec.TokenHash: newRec}
+	curCfg := app.GetConfig()
+	m.lastCfgHash = curCfg.AccessPasswordHash
+	m.lastCfgRemote = remoteAccessEnabled(curCfg)
 	m.persistLocked()
 	cp := *newRec
 	m.mu.Unlock()
@@ -555,9 +558,11 @@ func (m *sessionManager) BeginWebPasswordChange() func() {
 }
 
 // SyncConfig 监听配置开关与密码哈希变动：关闭远程监听或外部修改密码时清会话与断 SSE。
-func (m *sessionManager) SyncConfig(cfg app.Config) {
-	remote := remoteAccessEnabled(cfg)
+// 注意：必须在持有 m.mu 后再读取最新 app.GetConfig()，防止高并发下被抢占的请求持旧快照把 lastCfgHash 回滚并误清刚轮换的新会话。
+func (m *sessionManager) SyncConfig(_ app.Config) {
 	m.mu.Lock()
+	cfg := app.GetConfig()
+	remote := remoteAccessEnabled(cfg)
 	m.ensureLoadedLocked()
 	if m.webPwChanging > 0 && remote && m.lastCfgHash != "" && cfg.AccessPasswordHash != m.lastCfgHash && cfg.AccessPasswordHash != "" {
 		m.mu.Unlock()
