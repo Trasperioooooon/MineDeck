@@ -124,7 +124,9 @@ func (m *Manager) runServerImport(ctx context.Context, t *tasks.Task, pack *modp
 
 	t.StartStep(2)
 	if major == 0 && kind == mcsrc.KindProxy {
-		major = mcsrc.FixedJavaOf(core)
+		if major, err = mcsrc.ProxyJava(ctx, core, mc, t.Logf); err != nil {
+			return err
+		}
 	}
 	if major == 0 {
 		major = javaFromCachedManifest(mc)

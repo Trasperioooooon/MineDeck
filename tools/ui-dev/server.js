@@ -4073,7 +4073,7 @@ function handler(state, ui, portOf) {
         const core = String(u.searchParams.get("core") || "vanilla").toLowerCase();
         const snaps = u.searchParams.get("snapshots") === "1" && (core === "vanilla" || !u.searchParams.get("core"));
         if (core === "velocity") {
-          return ok(res, ["3.4.0-SNAPSHOT", "3.3.0-SNAPSHOT"].map((id, i) => ({ id, type: "release", latest: i === 0, order: i + 1 })));
+          return ok(res, ["4.3.2-SNAPSHOT", "3.4.0-SNAPSHOT", "3.3.0-SNAPSHOT"].map((id, i) => ({ id, type: "release", latest: i === 0, order: i + 1 })));
         }
         if (core === "waterfall") {
           return ok(res, ["1.21", "1.20", "1.19"].map((id, i) => ({ id, type: "release", latest: i === 0, order: i + 1 })));
@@ -4409,12 +4409,12 @@ function handler(state, ui, portOf) {
           }
         }
         if (b.worldPlan) delete state.world.plans[b.worldPlan];
-        const instName = String(b.name || "新服务器");
+        const instName = String(b.name || "新服务器"), java = mockNewJava(b.core, b.mc);
         state.instances.push({ name: instName, core: b.core || "paper", kind, mc: b.mc || "1.21.4", build: b.build || "",
-          javaMajor: 21, xmxMb: +b.xmxMb || 4096, xmsMb: 0, port: +b.port || 25565, status: "stopped", motd: b.motd || "",
+          javaMajor: java, xmxMb: +b.xmxMb || 4096, xmsMb: 0, port: +b.port || 25565, status: "stopped", motd: b.motd || "",
           dir: stage3ServerDir(state, b.root, instName), createdAt: new Date().toISOString(), consoleEncoding: "auto",
           onlineCount: 0, uptimeSec: 0, maxPlayers: kind === "proxy" ? 0 : 20, extraJvm: [],
-          javaSource: "portable", javaPath: "D:\\MineDeck\\runtimes\\java-21\\bin\\java.exe", adopted: false });
+          javaSource: "portable", javaPath: mockJavaPath(java), adopted: false });
         const t1 = { id: "task-1", title: `创建服务器 ${instName}`, kind: "", result: instName };
         const t1Idx = state.taskList.findIndex(t => t.id === "task-1");
         if (t1Idx >= 0) state.taskList[t1Idx] = { ...state.taskList[t1Idx], ...t1 };
@@ -5116,7 +5116,7 @@ function stage3CheckMemCap(state, instName, xmxMb) {
   return "";
 }
 function stage3MinJavaOf(core, mc) {
-  if (core === "velocity") return 21;
+  if (core === "velocity") return parseInt(mc, 10) >= 4 ? 25 : 21;
   if (core === "waterfall") return 17;
   const m = String(mc || "").match(/^(\d+)\.(\d+)(?:\.(\d+))?/);
   if (!m) return 21;
@@ -5126,6 +5126,15 @@ function stage3MinJavaOf(core, mc) {
   if (a === 1 && b >= 18) return 17;
   if (a === 1 && b === 17) return 16;
   return 8;
+}
+// 新建、接管、导入时没指定 Java 用哪个：代理端同 mcsrc.ProxyJava；游戏服在仿真里一律写 21，不按版本算
+const mockNewJava = (core, mc) => core === "velocity" || core === "waterfall" ? stage3MinJavaOf(core, mc) : 21;
+const mockJavaPath = major => `D:\\MineDeck\\runtimes\\java-${major}\\bin\\java.exe`;
+// 代理端这个版本真的要求的最低 Java，0 = 不知道（同 mcsrc.ProxyNeedJavaCached：Velocity 照 PaperMC 写的，Waterfall 不看）
+function mockProxyNeedJava(core, mc) {
+  if (core !== "velocity") return 0;
+  const [a, b] = String(mc || "").split(".").map(x => parseInt(x, 10) || 0);
+  return a >= 4 ? 25 : a !== 3 ? 0 : b >= 5 ? 21 : b >= 3 ? 17 : b >= 1 ? 11 : 0;
 }
 function stage3InstExtra(state, i) {
   const s = state.stage3;
@@ -5274,13 +5283,13 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     if (b.tunnel) steps.push("配置内网穿透隧道");
     const warnings = [];
     if (b.tunnel && s3.tunnelFail) warnings.push(stage3TunnelWarning(s3.tunnelFail));
-    const instName = String(b.name || scan.name || "整合包服");
+    const instName = String(b.name || scan.name || "整合包服"), java = mockNewJava(scan.core, scan.mc);
     state.instances.push({
       name: instName, core: scan.core || "fabric", kind: scan.kind || "game", mc: scan.mc || "1.21.4", build: scan.loader || "",
-      javaMajor: 21, xmxMb: +b.xmxMb || 4096, xmsMb: 1024, port: +b.port || 25565, status: "stopped", motd: b.motd || "",
+      javaMajor: java, xmxMb: +b.xmxMb || 4096, xmsMb: 1024, port: +b.port || 25565, status: "stopped", motd: b.motd || "",
       dir: stage3ServerDir(state, b.root, instName), createdAt: new Date().toISOString(), consoleEncoding: "auto",
       onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: [],
-      javaSource: "portable", javaPath: "D:\\MineDeck\\runtimes\\java-21\\bin\\java.exe", adopted: false,
+      javaSource: "portable", javaPath: mockJavaPath(java), adopted: false,
     });
     const entry = {
       id: tid,
@@ -5404,12 +5413,13 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
       };
       s3.tasks[tid] = entry;
       state.taskList.push(entry);
+      const java = b.javaMajor || mockNewJava(b.core, b.mc);
       state.instances.push({
         name: b.name, core: b.core || "paper", kind: b.core === "velocity" ? "proxy" : "game", mc: b.mc || "1.21.4", build: b.build || "",
-        javaMajor: b.javaMajor || 21, xmxMb: +b.xmxMb || 4096, xmsMb: 1024, port: +b.port || 25565, status: "stopped", motd: "",
+        javaMajor: java, xmxMb: +b.xmxMb || 4096, xmsMb: 1024, port: +b.port || 25565, status: "stopped", motd: "",
         dir: stage3ServerDir(state, b.root, b.name), createdAt: new Date().toISOString(), consoleEncoding: "auto",
         onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: [],
-        javaSource: "portable", javaPath: "D:\\MineDeck\\runtimes\\java-21\\bin\\java.exe", adopted: false,
+        javaSource: "portable", javaPath: mockJavaPath(java), adopted: false,
         coreForeign: true, // 同后端：复制来的核心不是 MineDeck 装的（重新安装核心的确认框多一句提醒）
       });
       return ok(res, { taskId: tid }), true;
@@ -5431,13 +5441,13 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     const tid = "task-tun-" + (++s3.taskSeq);
     const steps = ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本", "配置内网穿透隧道"];
     const warnings = b.tunnel ? [stage3TunnelWarning(s3.tunnelFail)] : [];
-    const instName = String(b.name || "新服务器");
+    const instName = String(b.name || "新服务器"), java = mockNewJava(b.core, b.mc);
     state.instances.push({
       name: instName, core: b.core || "paper", kind: b.core === "velocity" ? "proxy" : "game", mc: b.mc || "1.21.4", build: b.build || "",
-      javaMajor: 21, xmxMb: +b.xmxMb || 4096, xmsMb: 1024, port: +b.port || 25565, status: "stopped", motd: b.motd || "",
+      javaMajor: java, xmxMb: +b.xmxMb || 4096, xmsMb: 1024, port: +b.port || 25565, status: "stopped", motd: b.motd || "",
       dir: stage3ServerDir(state, b.root, instName), createdAt: new Date().toISOString(), consoleEncoding: "auto",
       onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: [],
-      javaSource: "portable", javaPath: "D:\\MineDeck\\runtimes\\java-21\\bin\\java.exe", adopted: false,
+      javaSource: "portable", javaPath: mockJavaPath(java), adopted: false,
     });
     const entry = {
       id: tid, title: `创建服务器 ${instName}（${b.core || "paper"} ${b.mc || "1.21.4"}）`, kind: "",
@@ -5725,7 +5735,9 @@ function stage4MockIconPNG() {
 }
 // ---- 重新安装核心（B5-34）：发起在 stage4Handler 的「1.8」（紧跟 1.7 指定构建切换）；任务的查询、取消、重试要排在只认 /api/instances 的那道之前，
 // 调用放在 stage4Handler 里其它任务查询的旁边 ----
-// GET /api/instances 每项多两样（列表那里调 coreReinstallFields；同 inst.ReinstallBlock、inst.CoreForeignOf，没有时不带）：
+// GET /api/instances 每项多三样（列表那里调 coreReinstallFields；同 inst.ReinstallBlock、inst.CoreForeignOf，没有时不带）：
+//   reinstallJava：重装时会连 Java 一起换成几（代理端现有的低于版本要求时，同 inst.ReinstallJava）；重装完 inst 的 javaMajor、javaPath 跟着换。
+//     摆「旧版给 4.x 配了 21」：/__mock/state 的 inst 写 { name: "群组代理", mc: "4.3.2-SNAPSHOT", build: "59" }
 //   reinstallWhy：不管开没开，这台的核心为什么不能重装：核心是 other、没记下 Minecraft 版本、没记下构建号（原版本来就没有构建号，不算；latest 算没记下）；
 //     /__mock/state 的 inst 直接写了 reinstallWhy 的以写的为准
 //   coreForeign：核心不是 MineDeck 装的（接管、复制接管、导入现成服务端；交接包完整模式照抄原服的，老版本的包没记的算是）；
@@ -5746,9 +5758,12 @@ function coreReinstallWhy(i) {
   if (i.core !== "vanilla" && (!String(i.build || "").trim() || /^latest$/i.test(String(i.build).trim()))) return "未记录该服务器的构建号，无法按原样重新安装";
   return "";
 }
+function coreReinstallJava(i) {
+  return i.javaMajor >= mockProxyNeedJava(i.core, i.mc) ? 0 : stage3MinJavaOf(i.core, i.mc);
+}
 function coreReinstallFields(i) {
-  const why = coreReinstallWhy(i), foreign = "coreForeign" in i ? !!i.coreForeign : !!i.adopted;
-  return { ...(why ? { reinstallWhy: why } : {}), ...(foreign ? { coreForeign: true } : {}) };
+  const why = coreReinstallWhy(i), java = coreReinstallJava(i), foreign = "coreForeign" in i ? !!i.coreForeign : !!i.adopted;
+  return { ...(why ? { reinstallWhy: why } : {}), ...(java ? { reinstallJava: java } : {}), ...(foreign ? { coreForeign: true } : {}) };
 }
 // 发起（和重试）前的检查：不能发起时回 [状态码, 原因]
 function coreReinstallBlock(state, i) {
@@ -5771,6 +5786,7 @@ function coreReinstallStart(state, i) {
     steps: CORE_RE_STEPS.map((name, k) => ({ name, status: k ? "pending" : "running" })),
     label: "", done: 0, total: 0, ended: false, error: "", canCancel: true, canRetry: false, warnings: [], log: [], result: "",
     _core: { stage: 0, cancelPolls: 0, file, installer: i.core === "forge" || i.core === "neoforge", mc: i.mc, java: i.javaMajor || 21,
+      core: i.core, proxy: i.kind === "proxy", need: mockProxyNeedJava(i.core, i.mc), newJava: coreReinstallJava(i),
       // 收尾那句里「什么没动」同 inst.keptLabel（代理端没有存档，原版没有插件、模组）
       kept: i.kind === "proxy" ? "插件与配置" : i.core === "vanilla" ? "存档与配置" : ["forge", "neoforge", "fabric"].includes(i.core) ? "存档、模组与配置"
         : ["mohist", "banner"].includes(i.core) ? "存档、插件、模组与配置" : "存档、插件与配置" },
@@ -5799,9 +5815,15 @@ function coreReinstallPoll(state, t) {
   c.stage++;
   t.steps = t.steps.map((s, k) => ({ ...s, status: k < c.stage ? "done" : k === c.stage ? "running" : "pending" }));
   Object.assign(t, { label: "", done: 0, total: 0 });
-  if (c.stage === 1) t.log.push(`MC ${c.mc} 需要 Java ${c.java}（来自官方元数据）`);
-  else if (c.stage === 2) {
-    t.log.push(`Java 就绪：MineDeck\\runtimes\\java-${c.java}\\bin\\java.exe`, "先在临时文件夹中安装，装好之前不改动服务器文件夹");
+  if (c.stage === 1) {
+    if (!c.proxy) t.log.push(`MC ${c.mc} 需要 Java ${c.java}（来自官方元数据）`);
+    else { // 代理端同 inst.reinstallProxyJava：现有的够用就接着用，不准备别的
+      if (c.core === "velocity") t.log.push(c.need ? `代理端 velocity ${c.mc} 需要 Java ${c.need} 或更高（来自 PaperMC 的版本信息）` : `没能从 PaperMC 查到 velocity ${c.mc} 需要的 Java（HTTP 404）`);
+      t.log.push(c.newJava ? `这台服务器现在的 Java ${c.java} 不够，装好核心以后换成 Java ${c.newJava}` : `继续使用这台服务器现在的 Java ${c.java}`);
+    }
+  } else if (c.stage === 2) {
+    if (!c.proxy || c.newJava) t.log.push(`Java 就绪：MineDeck\\runtimes\\java-${c.newJava || c.java}\\bin\\java.exe`);
+    t.log.push("先在临时文件夹中安装，装好之前不改动服务器文件夹");
     Object.assign(t, { label: `下载 ${c.file}`, done: 20 * 1048576, total: 48 * 1048576 });
   } else if (c.stage === 3) t.log.push(`已下载 ${c.file}`, c.installer ? "运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）..." : "该核心无需安装步骤，跳过");
   // 后面几句同 inst.runReinstall 的任务日志（也同草图 task.js 的 coreOps）：跑安装器的才说核对了几个文件、重新生成了 user_jvm_args.txt
@@ -5809,8 +5831,10 @@ function coreReinstallPoll(state, t) {
   else {
     Object.assign(t, { ended: true, canCancel: false, result: t.inst, log: [...t.log,
       ...(c.installer ? ["已替换核心文件 203 个（被换下的先挪到 .minedeck\\reinstall\\old，全部换好后删除）", "已按这台服务器的设置重新生成 run.bat、user_jvm_args.txt"] : ["已替换 server.jar"]),
+      ...(c.newJava ? [`这个版本需要 Java ${c.need} 或更高，已从 Java ${c.java} 换成 Java ${c.newJava}`] : []),
       `核心已重新安装 ✔ ${c.kept}均未改动，下次启动生效`] });
     const i = state.instances.find(x => x.name === t.inst);
+    if (i && c.newJava) Object.assign(i, { javaMajor: c.newJava, javaSource: "portable", javaPath: mockJavaPath(c.newJava) });
     if (i) i.coreForeign = false; // 同后端：现在的核心是 MineDeck 装的了，确认框不再多那句黄字
   }
 }

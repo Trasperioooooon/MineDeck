@@ -31,7 +31,7 @@ Pick from all 12 supported cores spanning Minecraft `1.12.2` up to current `26.x
 - **Plugin servers**: `Paper`, `Purpur`, `Leaves`, `Folia` — optimized Bukkit/Paper plugin ecosystems (`Folia` uses multithreaded regions and requires Folia-compatible plugins).
 - **Modded servers**: `Fabric` (lightweight, fast boot), `NeoForge` (modern `1.20.2+` mod loader), `Forge` (classic mods and `1.20.1`/`1.12.2` favorites).
 - **Hybrid servers**: `Mohist` (Forge + Plugins), `Taiyitist` (formerly Banner, Fabric + Plugins)—note both require **ASCII-only paths with no non-English characters**.
-- **Proxies**: `Velocity` (fixed **Java 21**) and `Waterfall` (fixed **Java 17**) link multiple backend servers and hold no world save of their own.
+- **Proxies**: `Velocity` (**Java 21** or later; **Java 25** from version 4.0) and `Waterfall` (fixed **Java 17**) link multiple backend servers and hold no world save of their own.
 
 ## Step 2: Pick Minecraft Version, Build, and Java {#version}
 
