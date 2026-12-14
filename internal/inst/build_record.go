@@ -12,6 +12,7 @@ import (
 )
 
 // 记下的构建和启动方式对不上的 Forge / NeoForge 服务器：加载时把记录改成实际在启动的那个（作者 2026-12-14 定）。
+// 「实际在启动的那个」说的是启动方式现在指着的构建：程序只看得到这一点，不知道这台服务器以前启动过什么、启动过没有。
 //
 // 来历：v3.3.0、v3.3.1 在「设置 → 启动与内存」里换构建，装完找启动文件时取的是按名字排的第一个（见 locateLaunchTarget），
 // 旧的排在前时（47.4.20 换 47.4.29）启动方式仍指着旧构建，记下的构建却成了新选的那个。界面上「当前使用」显示的是
@@ -93,7 +94,8 @@ func launchTargetBuild(core mcsrc.Core, mc, target string) (build, rel string, o
 // 下面任何一条不满足都不动：
 //   - 记下的构建不为空、不是 latest，启动方式认得出是哪个构建的（launchTargetBuild，只有 Forge / NeoForge 认得出）；
 //   - 记下的构建按 launchTargetIsBuild 确实对不上启动方式，认出来的那个对得上；
-//   - 启动文件是服务器文件夹里的一个普通文件（不出文件夹、不是链接、不是文件夹）；
+//   - 启动文件按相对路径算在服务器文件夹里面，本身是一个普通文件（不是链接、不是文件夹）。libraries 或中间哪一层是
+//     目录联接时不拦：会顺着读到文件夹外面的那个文件，只读不写；
 //   - 参数文件自己写着版本号的（--fml.forgeVersion、--fml.neoForgeVersion、--fml.mcVersion），要和文件夹名、记下的
 //     Minecraft 版本一致。没写的只按文件夹名认。
 //
@@ -129,7 +131,7 @@ func recordedBuildFix(s Settings, dir string) (actual string, ok bool) {
 
 // recordedBuildNote 记录改过以后，在这台服务器的控制台里说的那一句（不带 [MineDeck] 前缀）。
 func recordedBuildNote(recorded, actual string) string {
-	return fmt.Sprintf("已更正构建记录：此前记录的构建为 %s，实际启动的一直是 %s。现已将记录改为 %s，启动方式未作改动；"+
+	return fmt.Sprintf("已更正构建记录：此前记录的构建为 %s，而启动方式指向的是 %s。现已将记录改为 %s，启动方式未作改动；"+
 		"如需使用 %s，请在「设置 → 启动与内存」中重新选择构建。", recorded, actual, actual, recorded)
 }
 
@@ -147,7 +149,7 @@ func (m *Manager) fixRecordedBuild(i *Instance) bool {
 	i.Build = actual
 	if err := m.saveInstance(i); err != nil {
 		i.Build = recorded
-		log.Printf("「%s」记录的构建（%s）和启动方式对不上，实际启动的是 %s；这次没能把记录改过来（%v），下次打开 MineDeck 时再试", i.Name, recorded, actual, err)
+		log.Printf("「%s」记录的构建（%s）和启动方式对不上，启动方式指向的是 %s；这次没能把记录改过来（%v），下次打开 MineDeck 时再试", i.Name, recorded, actual, err)
 		return false
 	}
 	note := recordedBuildNote(recorded, actual)

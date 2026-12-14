@@ -186,9 +186,14 @@ func TestRecordedBuildFixedOnLoad(t *testing.T) {
 				t.Errorf("%s「%s」：控制台里的更正提示应有 %d 行，实际 %d 行：%q", round, c.name, wantNotes, got, i.Console.Lines())
 			}
 			switch {
-			case afterFirst != nil: // 第二遍：谁的文件都不该再写
+			case afterFirst != nil:
+				// 第二遍：谁的文件都不该再写。光比内容证明不了（第一遍存过以后，再存一遍字节也一样），所以还看修改时间：
+				// 第一遍以后每个 instance.json 的修改时间都拨到了 recPinned，只要又存过一次就会变
 				if after[n] != afterFirst[n] {
 					t.Errorf("%s「%s」：instance.json 不该再写：%s", round, c.name, after[n])
+				}
+				if st, err := os.Stat(filepath.Join(dirs[n], "instance.json")); err != nil || !st.ModTime().Equal(recPinned) {
+					t.Errorf("%s「%s」：instance.json 又被写了一次：修改时间应还是 %s，实际 %v（%v）", round, c.name, recPinned.Format(time.DateTime), st.ModTime().UTC().Format(time.DateTime), err)
 				}
 			case !changed:
 				if after[n] != before[n] {
@@ -216,8 +221,16 @@ func TestRecordedBuildFixedOnLoad(t *testing.T) {
 		return after
 	}
 	first := check(loadManager(t), "第一遍", nil)
+	for _, dir := range dirs {
+		if err := os.Chtimes(filepath.Join(dir, "instance.json"), recPinned, recPinned); err != nil {
+			t.Fatal(err)
+		}
+	}
 	check(loadManager(t), "第二遍", first)
 }
+
+// recPinned 两遍加载之间把 instance.json 的修改时间拨到的一个固定的旧时间（整秒、偶数秒，各种文件系统都存得准）。
+var recPinned = time.Date(2020, 1, 2, 3, 4, 6, 0, time.UTC)
 
 // 改过的 instance.json 和原来的比，只有构建那一行不一样（原来的是程序自己存的那种写法，各项设置都有值）。
 func TestRecordedBuildOnlyTouchesBuildLine(t *testing.T) {
@@ -252,6 +265,12 @@ func TestRecordedBuildOnlyTouchesBuildLine(t *testing.T) {
 	}
 	if len(diff) != 1 || strings.TrimSpace(diff[0]) != `"build": "47.4.20",` || i.SettingsSnapshot().Build != "47.4.20" {
 		t.Errorf("只该有构建那一行变成 47.4.20，实际变了的行：%q", diff)
+	}
+	// 提示的原文逐字写在这里。别处核对用的预期值是 recordedBuildNote 自己算出来的，两个构建号写反了它也跟着反，查不出来
+	const wantNote = "[MineDeck] 已更正构建记录：此前记录的构建为 47.4.29，而启动方式指向的是 47.4.20。现已将记录改为 47.4.20，启动方式未作改动；" +
+		"如需使用 47.4.29，请在「设置 → 启动与内存」中重新选择构建。"
+	if lines := i.Console.Lines(); recNoteCount(i) != 1 || !slices.Contains(lines, wantNote) {
+		t.Errorf("控制台里应正好有这一行：\n%s\n实际：%q", wantNote, lines)
 	}
 }
 
