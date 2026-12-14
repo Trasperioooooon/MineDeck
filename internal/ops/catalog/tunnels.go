@@ -187,8 +187,23 @@ func (c *cat) tunnelOps() {
 	}
 	c.reg.Register(&ops.Op{
 		Name: "tunnel.start", Title: "启动隧道", Level: ops.Write, Params: idOnly,
-		Desc:    "启动这条隧道的 frpc，公网地址稍后显示在隧道列表里。",
-		Preview: preview(func(st tunnel.Status) string { return fmt.Sprintf("启动隧道「%s」", st.Name) }, ""),
+		Desc: "启动这条隧道的 frpc，公网地址稍后显示在隧道列表里。",
+		Preview: func(_ context.Context, caller ops.Caller, a ops.Args) (*ops.Plan, error) {
+			p, err := bind[tunnelArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			st, err := c.tunnelState(p.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !caller.Local {
+				if err := c.checkNonLocalTunnelRunTarget(caller, st); err != nil {
+					return nil, err
+				}
+			}
+			return &ops.Plan{Summary: fmt.Sprintf("启动隧道「%s」", st.Name), Pre: map[string]string{"隧道状态": strconv.FormatBool(st.Running)}}, nil
+		},
 		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[tunnelArgs](a)
 			if err != nil {

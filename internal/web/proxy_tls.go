@@ -161,13 +161,23 @@ func parseRemoteIP(remote string) (netip.Addr, bool) {
 	return a.Unmap(), true
 }
 
-func firstForwardedProto(r *http.Request) string {
+func resolveForwardedProto(r *http.Request) (string, bool) {
 	vals := r.Header.Values("X-Forwarded-Proto")
 	if len(vals) == 0 {
-		return ""
+		return "", true
 	}
-	part := strings.Split(vals[0], ",")[0]
-	return strings.ToLower(strings.TrimSpace(part))
+	var last string
+	for _, headerVal := range vals {
+		parts := strings.Split(headerVal, ",")
+		for _, raw := range parts {
+			seg := strings.ToLower(strings.TrimSpace(raw))
+			if seg != "http" && seg != "https" {
+				return "", false
+			}
+			last = seg
+		}
+	}
+	return last, true
 }
 
 // ResolveClientIP 按 3.3 节规则解析请求对端、转发头、是否经代理及协议。
@@ -245,7 +255,10 @@ func ResolveClientIP(r *http.Request, cfg app.Config, effectiveMode string, onLo
 			info.ClientIP = a.Unmap()
 		}
 
-		xfp := firstForwardedProto(r)
+		xfp, xfpOK := resolveForwardedProto(r)
+		if !xfpOK {
+			return info, http.StatusBadRequest, errors.New("X-Forwarded-Proto 格式无效")
+		}
 		if effectiveMode == app.ListenModePublic && xfp != "https" {
 			return info, http.StatusForbidden, errors.New("公网反向代理模式必须经 HTTPS 转发（X-Forwarded-Proto: https）")
 		}

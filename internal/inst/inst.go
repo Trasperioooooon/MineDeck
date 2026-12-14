@@ -739,6 +739,10 @@ type SettingsSaveResult struct {
 // computeSettingsUpdate 按同一套规则校验并算出更新后的运行参数（PreviewSettings 与 UpdateSettingsWithResult 共用，A28）。
 // 只读 cur 值副本与磁盘上的服务端 jar / 日志配置文件，不碰 Instance 锁。
 func computeSettingsUpdate(cur Settings, dir string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string) (Settings, SettingsSaveResult, error) {
+	return computeSettingsUpdateRestricted(cur, dir, xmxMB, xmsMB, consoleEnc, extraJVM, false)
+}
+
+func computeSettingsUpdateRestricted(cur Settings, dir string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM bool) (Settings, SettingsSaveResult, error) {
 	switch consoleEnc {
 	case "auto", "utf-8", "gbk", "":
 	default:
@@ -747,6 +751,11 @@ func computeSettingsUpdate(cur Settings, dir string, xmxMB, xmsMB int, consoleEn
 	if extraJVM != nil {
 		if err := validateJVMArgs(*extraJVM, cur.ExtraJVM); err != nil {
 			return Settings{}, SettingsSaveResult{}, err
+		}
+		if restrictJVM {
+			if err := ValidateRestrictedExtraJVM(*extraJVM, cur.ExtraJVM); err != nil {
+				return Settings{}, SettingsSaveResult{}, err
+			}
 		}
 	}
 	next := cur
@@ -787,8 +796,13 @@ func computeSettingsUpdate(cur Settings, dir string, xmxMB, xmsMB int, consoleEn
 // PreviewSettings 不落盘地算出修改运行参数后实际会存、会用的参数（AI 确认卡片和界面「启动与内存」预览共用，A28）。
 // 只在取当前设置快照时短暂持 procMu，开包检查服务端 jar 与读日志配置文件都在锁外完成，不阻塞 Status 等状态查询。
 func (i *Instance) PreviewSettings(xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string) (SettingsSaveResult, error) {
+	return i.PreviewSettingsRestricted(xmxMB, xmsMB, consoleEnc, extraJVM, false)
+}
+
+// PreviewSettingsRestricted 同 PreviewSettings，当 restrictJVM 为真时额外对新增/修改的 JVM 参数执行安全白名单校验。
+func (i *Instance) PreviewSettingsRestricted(xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM bool) (SettingsSaveResult, error) {
 	cur := i.SettingsSnapshot()
-	_, res, err := computeSettingsUpdate(cur, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM)
+	_, res, err := computeSettingsUpdateRestricted(cur, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM)
 	return res, err
 }
 
@@ -804,6 +818,11 @@ func (m *Manager) PreviewSettings(name string, xmxMB, xmsMB int, consoleEnc stri
 // UpdateSettingsWithResult 调整实例运行参数（内存、控制台编码、自定义 JVM 参数）、重新生成启动脚本，并返回补齐后的实际参数与说明（A28，A25 保存参数校验）。
 // xmxMB<=0 表示不修改内存；consoleEnc 为空表示不修改编码；extraJVM 为 nil 表示不修改 JVM 参数。
 func (m *Manager) UpdateSettingsWithResult(name string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string) (SettingsSaveResult, error) {
+	return m.UpdateSettingsWithResultRestricted(name, xmxMB, xmsMB, consoleEnc, extraJVM, false)
+}
+
+// UpdateSettingsWithResultRestricted 同 UpdateSettingsWithResult，当 restrictJVM 为真时在实例锁内对新增/修改的 JVM 参数执行安全白名单校验。
+func (m *Manager) UpdateSettingsWithResultRestricted(name string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM bool) (SettingsSaveResult, error) {
 	i, err := m.Get(name)
 	if err != nil {
 		return SettingsSaveResult{}, err
@@ -818,7 +837,7 @@ func (m *Manager) UpdateSettingsWithResult(name string, xmxMB, xmsMB int, consol
 	// 避免与并发的 UpdateSettingsWithResult 竞争地读写 i.Settings
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
-	next, res, err := computeSettingsUpdate(i.Settings, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM)
+	next, res, err := computeSettingsUpdateRestricted(i.Settings, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM)
 	if err != nil {
 		return SettingsSaveResult{}, err
 	}

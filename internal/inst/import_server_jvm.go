@@ -741,3 +741,56 @@ func clipArg(a string) string {
 	}
 	return a
 }
+
+// ValidateRestrictedExtraJVM 校验受限调用方（Linux 非本机会话或任何平台的 AI 助手/MCP）提交的自定义 JVM 参数：
+// 相比当前已保存的 keep 列表，任何新增或改动的参数均须通过 judgeScriptJVM 白名单。
+func ValidateRestrictedExtraJVM(args, keep []string) error {
+	old := make(map[string]bool, len(keep)*2)
+	for _, k := range keep {
+		old[k] = true
+		if t := strings.TrimSpace(k); t != "" {
+			old[t] = true
+		}
+	}
+	for _, raw := range args {
+		a := strings.TrimSpace(raw)
+		if a == "" || old[raw] || old[a] || strings.EqualFold(a, fullStackTraceFlag) {
+			continue
+		}
+		why, memory := judgeScriptJVM(a)
+		if memory {
+			return fmt.Errorf("JVM 参数无需填写 %s：请在左侧设置内存", a)
+		}
+		if why != "" {
+			return fmt.Errorf("当前访问权限不允许添加该 JVM 参数 %s（%s）", clipArg(a), why)
+		}
+	}
+	return nil
+}
+
+// NonLoopbackDebugJVMWarning 检查参数中是否包含监听非回环地址的 JDWP 调试端口或 JMX 远程管理端口，供本机人工预览告警。
+func NonLoopbackDebugJVMWarning(args []string) string {
+	for _, raw := range args {
+		a := strings.TrimSpace(raw)
+		low := strings.ToLower(a)
+		if strings.HasPrefix(low, "-dcom.sun.management.jmxremote.port=") {
+			return "⚠ 检测到开启了 JMX 远程管理端口，请确认已开启鉴权并切勿暴露在公网，否则攻击者可远程执行任意代码"
+		}
+		if strings.HasPrefix(low, "-agentlib:jdwp") || strings.HasPrefix(low, "-xrunjdwp") {
+			if idx := strings.Index(low, "address="); idx >= 0 {
+				rest := low[idx+len("address="):]
+				if comma := strings.IndexByte(rest, ','); comma >= 0 {
+					rest = rest[:comma]
+				}
+				host := ""
+				if colon := strings.LastIndexByte(rest, ':'); colon >= 0 {
+					host = strings.Trim(strings.TrimSpace(rest[:colon]), "[]")
+				}
+				if host != "" && host != "127.0.0.1" && host != "localhost" && host != "::1" {
+					return "⚠ 检测到 JDWP 调试端口监听非本机地址（" + host + "），Java 调试协议无任何密码保护，暴露在外部网络将导致远程任意代码执行"
+				}
+			}
+		}
+	}
+	return ""
+}

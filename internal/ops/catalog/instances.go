@@ -708,7 +708,7 @@ func (c *cat) instanceOps() {
 			"consoleEncoding": ops.String("控制台编码：auto、utf-8、gbk；空表示不改"),
 			"extraJvm":        ops.Array("自定义 JVM 参数，一行一个，传了就整体替换（老版本的 log4shell 缓解参数始终保留）", ops.String("一个参数")),
 		}),
-		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
+		Preview: func(_ context.Context, caller ops.Caller, a ops.Args) (*ops.Plan, error) {
 			p, err := bind[settingsArgs](a)
 			if err != nil {
 				return nil, err
@@ -724,7 +724,8 @@ func (c *cat) instanceOps() {
 				}
 			}
 			jvm := i.ExtraJVMSnapshot()
-			prev, err := i.PreviewSettings(p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM)
+			restrictJVM := (isLinuxHeadless() && !caller.Local) || caller.Source.AI()
+			prev, err := i.PreviewSettingsRestricted(p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM, restrictJVM)
 			if err != nil {
 				return nil, ops.Wrap(400, err)
 			}
@@ -742,9 +743,18 @@ func (c *cat) instanceOps() {
 			if prev.Note != "" {
 				plan.Warning = prev.Note
 			}
+			if !restrictJVM {
+				if warn := inst.NonLoopbackDebugJVMWarning(prev.ExtraJVM); warn != "" {
+					if plan.Warning != "" {
+						plan.Warning += "；" + warn
+					} else {
+						plan.Warning = warn
+					}
+				}
+			}
 			return plan, nil
 		},
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[settingsArgs](a)
 			if err != nil {
 				return nil, err
@@ -759,8 +769,17 @@ func (c *cat) instanceOps() {
 					return nil, err
 				}
 			}
-			res, err := c.Mgr.UpdateSettingsWithResult(p.Inst, p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM)
+			restrictJVM := (isLinuxHeadless() && !caller.Local) || caller.Source.AI()
+			if restrictJVM && p.ExtraJVM != nil {
+				if err := inst.ValidateRestrictedExtraJVM(*p.ExtraJVM, i.ExtraJVMSnapshot()); err != nil {
+					return nil, ops.Wrap(400, err)
+				}
+			}
+			res, err := c.Mgr.UpdateSettingsWithResultRestricted(p.Inst, p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM, restrictJVM)
 			if err != nil {
+				if restrictJVM && strings.Contains(err.Error(), "JVM 参数") {
+					return nil, ops.Wrap(400, err)
+				}
 				return nil, err
 			}
 			return res, nil
@@ -777,7 +796,7 @@ func (c *cat) instanceOps() {
 			"consoleEncoding": ops.String("控制台编码：auto、utf-8、gbk；空表示不改"),
 			"extraJvm":        ops.Array("自定义 JVM 参数，一行一个，传了就整体替换", ops.String("一个参数")),
 		}),
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[settingsArgs](a)
 			if err != nil {
 				return nil, err
@@ -792,7 +811,8 @@ func (c *cat) instanceOps() {
 					return nil, err
 				}
 			}
-			res, err := i.PreviewSettings(p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM)
+			restrictJVM := (isLinuxHeadless() && !caller.Local) || caller.Source.AI()
+			res, err := i.PreviewSettingsRestricted(p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM, restrictJVM)
 			if err != nil {
 				return nil, ops.Wrap(400, err)
 			}
@@ -838,10 +858,25 @@ func (c *cat) instanceOps() {
 				"value": ops.String("新的值（一律写成字符串）"),
 			}, "key", "value")),
 		}),
-		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
+		Preview: func(_ context.Context, caller ops.Caller, a ops.Args) (*ops.Plan, error) {
 			p, err := bind[propsArgs](a)
 			if err != nil {
 				return nil, err
+			}
+			if !caller.Local && isLinuxHeadless() {
+				for _, kv := range p.Pairs {
+					key, val := cleanProp(kv)
+					lk := strings.ToLower(key)
+					if lk == "server-port" || lk == "query.port" || lk == "rcon.port" {
+						port, perr := strconv.Atoi(strings.TrimSpace(val))
+						if perr != nil {
+							return nil, ops.Errorf(403, "非本机请求禁止将 %s 设为 %q（只允许 1024–65535 且不能占用受保护端口）", key, val)
+						}
+						if gerr := checkInstancePortNonLocal(c, caller, port); gerr != nil {
+							return nil, gerr
+						}
+					}
+				}
 			}
 			i, err := c.get(p.Inst)
 			if err != nil {
@@ -878,8 +913,11 @@ func (c *cat) instanceOps() {
 					lk := strings.ToLower(key)
 					if lk == "server-port" || lk == "query.port" || lk == "rcon.port" {
 						port, perr := strconv.Atoi(strings.TrimSpace(val))
-						if perr != nil || checkInstancePortNonLocal(c, caller, port) != nil {
-							return nil, ops.Errorf(403, "非本机请求禁止将 %s 设为 %q（只允许 1024–65535 且不能占用 MineDeck 端口）", key, val)
+						if perr != nil {
+							return nil, ops.Errorf(403, "非本机请求禁止将 %s 设为 %q（只允许 1024–65535 且不能占用受保护端口）", key, val)
+						}
+						if gerr := checkInstancePortNonLocal(c, caller, port); gerr != nil {
+							return nil, gerr
 						}
 					}
 				}
@@ -1041,7 +1079,7 @@ func (c *cat) adoptOps() {
 				}
 				dir, root = cleanDir, ""
 			}
-			sc, err := c.Mgr.ScanAdoptWithRoot(dir, root)
+			sc, err := c.Mgr.ScanAdoptWithRootTrusted(dir, root, caller.Local)
 			if err != nil {
 				return nil, err
 			}
@@ -1120,6 +1158,8 @@ func (c *cat) adoptOps() {
 				}
 				req.JavaPath = jp
 			}
+			trusted := caller.Local
+			req.Trusted = &trusted
 			id, err := c.Mgr.AdoptAsync(req)
 			if err != nil {
 				return nil, err

@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -137,7 +139,32 @@ func (m *sessionManager) ensureLoadedLocked() {
 	if p == "" {
 		return
 	}
-	b, err := os.ReadFile(p)
+	lst, err := os.Lstat(p)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(p)
+			m.persistLocked()
+		}
+		return
+	}
+	if lst.Mode()&os.ModeSymlink != 0 || !lst.Mode().IsRegular() || (runtime.GOOS != "windows" && lst.Mode().Perm()&0o077 != 0) {
+		_ = os.Remove(p)
+		m.persistLocked()
+		return
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return
+	}
+	fst, statErr := f.Stat()
+	if statErr != nil || !fst.Mode().IsRegular() || !os.SameFile(lst, fst) || (runtime.GOOS != "windows" && fst.Mode().Perm()&0o077 != 0) {
+		_ = f.Close()
+		_ = os.Remove(p)
+		m.persistLocked()
+		return
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	_ = f.Close()
 	if err != nil {
 		return
 	}

@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"minedeck/internal/app"
 	"minedeck/internal/frpacct"
@@ -74,6 +76,104 @@ func worldOwner(cl ops.Caller) string {
 	return string(cl.Source) + "|" + cl.Actor
 }
 
+var nonLocalBlockedServicePorts = map[int]bool{
+	22: true, 80: true, 443: true,
+	2375: true, 2376: true, // Docker API
+	2379: true, 2380: true, // etcd
+	3306: true,             // MySQL / MariaDB
+	5432: true,             // PostgreSQL
+	5984: true,             // CouchDB
+	6379: true,             // Redis
+	6443: true,             // Kubernetes API
+	8500: true,             // Consul
+	9200: true, 9300: true, // Elasticsearch
+	10250: true, // Kubelet
+	11211: true, // Memcached
+	27017: true, // MongoDB
+}
+
+func hasLoopbackTCPListener(port int) bool {
+	if port < 1 || port > 65535 {
+		return false
+	}
+	portStr := strconv.Itoa(port)
+	if conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", portStr), 60*time.Millisecond); err == nil {
+		_ = conn.Close()
+		return true
+	}
+	if conn, err := net.DialTimeout("tcp", net.JoinHostPort("::1", portStr), 30*time.Millisecond); err == nil {
+		_ = conn.Close()
+		return true
+	}
+	return false
+}
+
+func instanceMatchesPort(c *cat, i *inst.Instance, port int, allowVoice bool) bool {
+	if i == nil || port < 1024 {
+		return false
+	}
+	if mcsrc.KindOf(i.Core) == mcsrc.KindProxy {
+		cp := i.ConnectPort()
+		if cp == 0 {
+			cp = 25565
+		}
+		return cp >= 1024 && cp == port
+	}
+	if cp := i.ConnectPort(); cp >= 1024 && cp == port {
+		return true
+	}
+	if gp := i.Port(); gp >= 1024 && gp == port {
+		return true
+	}
+	if props, err := inst.LoadProps(i.PropsPath()); err == nil {
+		if eq, ok := props.Get("enable-query"); ok && strings.EqualFold(strings.TrimSpace(eq), "true") {
+			if qv, ok := props.Get("query.port"); ok {
+				if qp, perr := strconv.Atoi(strings.TrimSpace(qv)); perr == nil && qp >= 1024 && qp == port {
+					return true
+				}
+			}
+		}
+		if er, ok := props.Get("enable-rcon"); ok && strings.EqualFold(strings.TrimSpace(er), "true") {
+			if rv, ok := props.Get("rcon.port"); ok {
+				if rp, perr := strconv.Atoi(strings.TrimSpace(rv)); perr == nil && rp >= 1024 && rp == port {
+					return true
+				}
+			}
+		}
+	}
+	if c != nil && c.Music != nil {
+		if ms, err := c.Music.Status(i.Name); err == nil && ms != nil {
+			if ms.Voice.Found || allowVoice {
+				vp := ms.Voice.Port
+				if vp == 0 {
+					vp = 24454
+				}
+				if vp >= 1024 && vp == port {
+					return true
+				}
+			}
+		}
+	} else if allowVoice && port == 24454 {
+		return true
+	}
+	return false
+}
+
+func isPortOwnedByRunningInstance(c *cat, port int) bool {
+	if c == nil || c.Mgr == nil {
+		return false
+	}
+	for _, i := range c.Mgr.List() {
+		if i.Status() == "stopped" {
+			continue
+		}
+		if instanceMatchesPort(c, i, port, true) {
+			return true
+		}
+	}
+	return false
+}
+
 func checkInstancePortNonLocal(c *cat, caller ops.Caller, port int) error {
 	if caller.Local || port == 0 || !isLinuxHeadless() {
 		return nil
@@ -86,6 +186,12 @@ func checkInstancePortNonLocal(c *cat, caller ops.Caller, port int) error {
 	}
 	if lp := app.LocalAdminPort(); lp > 0 && port == lp {
 		return ops.Errorf(403, "端口 %d 是 MineDeck 自己的本机管理端口，不能设为服务器端口", port)
+	}
+	if nonLocalBlockedServicePorts[port] {
+		return ops.Errorf(403, "端口 %d 属于主机常见敏感服务端口，远程管理禁止使用该端口", port)
+	}
+	if hasLoopbackTCPListener(port) && !isPortOwnedByRunningInstance(c, port) {
+		return ops.Errorf(403, "该端口当前已被主机上的其他服务占用，远程管理禁止绑定已有外部服务端口")
 	}
 	return nil
 }
@@ -106,10 +212,14 @@ func (c *cat) checkNonLocalAllowedTunnelPort(port int, purpose string) error {
 	if lp := app.LocalAdminPort(); lp > 0 && port == lp {
 		return fmt.Errorf("本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网", port)
 	}
+	if nonLocalBlockedServicePorts[port] {
+		return fmt.Errorf("本地端口 %d 属于主机常见敏感服务端口，远程管理禁止映射到公网", port)
+	}
 	if c == nil || c.Mgr == nil {
 		return fmt.Errorf("服务器管理尚未就绪，无法校验隧道目标端口 %d", port)
 	}
 	isVoice := strings.EqualFold(strings.TrimSpace(purpose), tunnel.PurposeVoice)
+	matched := false
 	for _, i := range c.Mgr.List() {
 		if mcsrc.KindOf(i.Core) == mcsrc.KindProxy {
 			cp := i.ConnectPort()
@@ -117,21 +227,25 @@ func (c *cat) checkNonLocalAllowedTunnelPort(port int, purpose string) error {
 				cp = 25565
 			}
 			if cp >= 1024 && cp == port {
-				return nil
+				matched = true
+				break
 			}
 			continue
 		}
 		if cp := i.ConnectPort(); cp >= 1024 && cp == port {
-			return nil
+			matched = true
+			break
 		}
 		if gp := i.Port(); gp >= 1024 && gp == port {
-			return nil
+			matched = true
+			break
 		}
 		if props, err := inst.LoadProps(i.PropsPath()); err == nil {
 			if eq, ok := props.Get("enable-query"); ok && strings.EqualFold(strings.TrimSpace(eq), "true") {
 				if qv, ok := props.Get("query.port"); ok {
 					if qp, perr := strconv.Atoi(strings.TrimSpace(qv)); perr == nil && qp >= 1024 && qp == port {
-						return nil
+						matched = true
+						break
 					}
 				}
 			}
@@ -144,15 +258,23 @@ func (c *cat) checkNonLocalAllowedTunnelPort(port int, purpose string) error {
 						vp = 24454
 					}
 					if vp >= 1024 && vp == port {
-						return nil
+						matched = true
+						break
 					}
 				}
 			}
 		} else if isVoice && port == 24454 {
-			return nil
+			matched = true
+			break
 		}
 	}
-	return fmt.Errorf("非本机请求的隧道本地端口 %d 未匹配任何已登记服务器的游戏端口或附属端口", port)
+	if !matched {
+		return fmt.Errorf("非本机请求的隧道本地端口 %d 未匹配任何已登记服务器的游戏端口或附属端口", port)
+	}
+	if hasLoopbackTCPListener(port) && !isPortOwnedByRunningInstance(c, port) {
+		return fmt.Errorf("该端口当前已被主机上的其他服务占用，远程管理禁止绑定已有外部服务端口")
+	}
+	return nil
 }
 
 func checkNonLocalTunnelTarget(c *cat, caller ops.Caller, provider, proxyID, localIP string, localPort int, purpose string, checkProxy bool) error {
