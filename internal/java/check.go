@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -263,12 +264,12 @@ func formatJavaCheckErr(out []byte, err error) string {
 }
 
 func extractMissingRel(full string) string {
-	norm := strings.ReplaceAll(full, "/", `\`)
+	norm := strings.ReplaceAll(full, `\`, "/")
 	low := strings.ToLower(norm)
-	for _, anchor := range []string{`\bin\`, `\lib\`} {
+	for _, anchor := range []string{"/bin/", "/lib/"} {
 		if idx := strings.LastIndex(low, anchor); idx >= 0 {
-			return norm[idx+1:]
+			return filepath.FromSlash(norm[idx+1:])
 		}
 	}
-	return filepath.Base(norm)
+	return path.Base(norm)
 }

@@ -5,15 +5,23 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
 
 	"minedeck/internal/diskguard"
 	"minedeck/internal/linkmode"
+)
+
+const (
+	maxSymlinkHops         = 40
+	maxSymlinkResolveSteps = 4096
 )
 
 var (
@@ -23,7 +31,7 @@ var (
 	tarGunzipSlack   = int64(128 << 20) // tar 头、PAX 扩展头与尾部填充余量
 )
 
-type tarScanLink struct {
+type tarScanEntry struct {
 	typ      byte
 	norm     string
 	origName string
@@ -155,17 +163,218 @@ func sanitizeTarPath(raw string) (string, error) {
 	return cleaned, nil
 }
 
-func sanitizeTarSymlinkTarget(linkname string) error {
+func sanitizeSymlinkTarget(label, linkname string) error {
 	if linkname == "" {
-		return fmt.Errorf("tar.gz 符号链接目标为空")
+		return fmt.Errorf("%s目标为空", label)
 	}
 	for _, r := range linkname {
 		if r < 0x20 || r == 0x7f || r == '\\' {
-			return fmt.Errorf("tar.gz 符号链接含非法字符: %q", linkname)
+			return fmt.Errorf("%s含非法字符: %q", label, linkname)
 		}
 	}
 	if strings.HasPrefix(linkname, "/") || hasDrivePrefix(linkname) {
-		return fmt.Errorf("tar.gz 符号链接不允许绝对路径: %s", linkname)
+		return fmt.Errorf("%s不允许绝对路径: %s", label, linkname)
+	}
+	return nil
+}
+
+func sanitizeTarSymlinkTarget(linkname string) error {
+	return sanitizeSymlinkTarget("tar.gz 符号链接", linkname)
+}
+
+// validateSymlinkGraph 按 POSIX VFS 语义对整套相对符号链接图做逐分量模拟解析：
+// 1. 禁止任何软链的父路径经过另一条软链；
+// 2. 遇到 ".." 且深度栈已为空（试图退到目标根目录之上再折返或越界）立即拒绝；
+// 3. 每走一步若命中软链表则展开并计总跳数，超过 maxSymlinkHops 判循环拒绝；
+// 4. 最终落点必须严格位于目标根目录之内（len(stack) > 0），对悬空软链前缀同样成立。
+func validateSymlinkGraph(label string, symlinks map[string]string) error {
+	if len(symlinks) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(symlinks))
+	for k := range symlinks {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	foldCase := runtime.GOOS != "linux"
+	var lowerMap map[string]string
+	if foldCase {
+		lowerMap = make(map[string]string, len(symlinks))
+		for _, k := range keys {
+			lk := strings.ToLower(k)
+			if _, dup := lowerMap[lk]; dup {
+				return fmt.Errorf("%s含大小写冲突路径: %s", label, k)
+			}
+			lowerMap[lk] = symlinks[k]
+		}
+	}
+	lookup := func(rel string) (string, bool) {
+		if v, ok := symlinks[rel]; ok {
+			return v, true
+		}
+		if foldCase {
+			v, ok := lowerMap[strings.ToLower(rel)]
+			return v, ok
+		}
+		return "", false
+	}
+
+	for _, rel := range keys {
+		linkTarget := symlinks[rel]
+		if err := sanitizeSymlinkTarget(label, linkTarget); err != nil {
+			return err
+		}
+		for parent := pathDirSlash(rel); parent != ""; parent = pathDirSlash(parent) {
+			if _, isLink := lookup(parent); isLink {
+				return fmt.Errorf("%s路径经过符号链接父目录: %s", label, rel)
+			}
+		}
+
+		var stack []string
+		if dir := pathDirSlash(rel); dir != "" {
+			stack = append(stack, strings.Split(dir, "/")...)
+		}
+		queue := strings.Split(linkTarget, "/")
+		hops := 1
+		steps := 0
+		for len(queue) > 0 {
+			steps++
+			if steps > maxSymlinkResolveSteps {
+				return fmt.Errorf("%s解析步骤过多（可能存在循环）: %s -> %s", label, rel, linkTarget)
+			}
+			seg := queue[0]
+			queue = queue[1:]
+			if seg == "" || seg == "." {
+				continue
+			}
+			if seg == ".." {
+				if len(stack) == 0 {
+					return fmt.Errorf("%s目标越界: %s -> %s", label, rel, linkTarget)
+				}
+				stack = stack[:len(stack)-1]
+				continue
+			}
+			if len(stack) == 0 && hasDrivePrefix(seg) {
+				return fmt.Errorf("%s不允许驱动器路径: %s -> %s", label, rel, linkTarget)
+			}
+			stack = append(stack, seg)
+			cur := strings.Join(stack, "/")
+			if nextTarget, isLink := lookup(cur); isLink {
+				hops++
+				if hops > maxSymlinkHops {
+					return fmt.Errorf("%s存在循环或跳转层数过多: %s -> %s", label, rel, linkTarget)
+				}
+				if err := sanitizeSymlinkTarget(label, nextTarget); err != nil {
+					return err
+				}
+				stack = stack[:len(stack)-1]
+				nextSegs := strings.Split(nextTarget, "/")
+				if len(nextSegs)+len(queue) > maxSymlinkResolveSteps {
+					return fmt.Errorf("%s解析路径过长: %s -> %s", label, rel, linkTarget)
+				}
+				merged := make([]string, 0, len(nextSegs)+len(queue))
+				merged = append(merged, nextSegs...)
+				merged = append(merged, queue...)
+				queue = merged
+			}
+		}
+		if len(stack) == 0 {
+			return fmt.Errorf("%s目标越界（不能指向根目录）: %s -> %s", label, rel, linkTarget)
+		}
+	}
+	return nil
+}
+
+// verifyExtractedSymlinksOnDisk 在软链落盘后扫描 cleanDest 内所有链接做磁盘侧兜底校验，
+// 既防残留旧软链借跳，也在真实文件系统上核对所有非悬空软链的最终目标严格位于 cleanDest 内。
+func verifyExtractedSymlinksOnDisk(label, cleanDest string) error {
+	onDisk := map[string]string{}
+	err := filepath.WalkDir(cleanDest, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if p == cleanDest {
+			return nil
+		}
+		if !linkmode.IsLink(d.Type()) {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink == 0 {
+			return fmt.Errorf("%s目录内含非法重解析点: %s", label, p)
+		}
+		raw, rerr := os.Readlink(p)
+		if rerr != nil {
+			return fmt.Errorf("读取%s失败: %w", label, rerr)
+		}
+		if raw == "" || filepath.IsAbs(raw) || strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, `\`) || hasDrivePrefix(raw) {
+			return fmt.Errorf("%s磁盘实测非法目标: %s -> %q", label, p, raw)
+		}
+		normTarget := raw
+		if os.PathSeparator == '\\' {
+			normTarget = filepath.ToSlash(raw)
+		}
+		if err := sanitizeSymlinkTarget(label, normTarget); err != nil {
+			return err
+		}
+		rel, rerr := filepath.Rel(cleanDest, p)
+		if rerr != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			return fmt.Errorf("%s路径越界: %s", label, p)
+		}
+		onDisk[filepath.ToSlash(rel)] = normTarget
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(onDisk) == 0 {
+		return nil
+	}
+	if err := validateSymlinkGraph(label, onDisk); err != nil {
+		return err
+	}
+	realDest, err := filepath.EvalSymlinks(cleanDest)
+	if err != nil {
+		return fmt.Errorf("校验%s目标目录失败: %w", label, err)
+	}
+	keys := make([]string, 0, len(onDisk))
+	for k := range onDisk {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, rel := range keys {
+		full := filepath.Join(cleanDest, filepath.FromSlash(rel))
+		resolved, err := filepath.EvalSymlinks(full)
+		if err == nil {
+			if !isStrictlyUnder(realDest, resolved) {
+				return fmt.Errorf("%s磁盘实测越界: %s", label, rel)
+			}
+			continue
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%s磁盘实测校验失败 (%s): %w", label, rel, err)
+		}
+	}
+	return nil
+}
+
+func validateTarEntriesTree(relType map[string]byte) error {
+	keys := make([]string, 0, len(relType))
+	for k := range relType {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, rel := range keys {
+		for parent := pathDirSlash(rel); parent != ""; parent = pathDirSlash(parent) {
+			pt, ok := relType[parent]
+			if !ok || pt == tar.TypeDir {
+				continue
+			}
+			if pt == tar.TypeSymlink {
+				return fmt.Errorf("tar.gz 路径经过符号链接父目录: %s（父路径 %s）", rel, parent)
+			}
+			return fmt.Errorf("tar.gz 路径父目录与非目录条目冲突: %s（父路径 %s）", rel, parent)
+		}
 	}
 	return nil
 }
@@ -194,9 +403,8 @@ func validateTarLink(cleanDest, top, norm, origName string, typ byte, linkOrig s
 		if err := sanitizeTarSymlinkTarget(linkOrig); err != nil {
 			return tarPendingLink{}, err
 		}
-		resolved := filepath.Clean(filepath.Join(filepath.Dir(target), filepath.FromSlash(linkOrig)))
-		if !isStrictlyUnder(cleanDest, resolved) {
-			return tarPendingLink{}, fmt.Errorf("tar.gz 符号链接目标越界: %s -> %s", origName, linkOrig)
+		if err := validateSymlinkGraph("tar.gz 符号链接", map[string]string{rel: linkOrig}); err != nil {
+			return tarPendingLink{}, err
 		}
 		return tarPendingLink{typ: typ, rel: rel, target: target, linkOrig: linkOrig}, nil
 	case tar.TypeLink:
@@ -244,7 +452,8 @@ func scanTarGz(ctx context.Context, tarGzPath, cleanDest string) (total int64, t
 	uniform := true
 	hasSlash := false
 	bareNonDir := map[string]bool{}
-	var links []tarScanLink
+	seenNorm := map[string]byte{}
+	var items []tarScanEntry
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -276,6 +485,13 @@ func scanTarGz(ctx context.Context, tarGzPath, cleanDest string) (total int64, t
 			}
 			continue
 		}
+		if prev, dup := seenNorm[norm]; dup {
+			if prev == tar.TypeDir && hdr.Typeflag == tar.TypeDir {
+				continue
+			}
+			return 0, "", fmt.Errorf("tar.gz 内含重复路径条目: %s", hdr.Name)
+		}
+		seenNorm[norm] = hdr.Typeflag
 		hasNonEmpty = true
 		first, _, slash := strings.Cut(norm, "/")
 		if slash {
@@ -301,13 +517,12 @@ func scanTarGz(ctx context.Context, tarGzPath, cleanDest string) (total int64, t
 			if err := sanitizeTarSymlinkTarget(hdr.Linkname); err != nil {
 				return 0, "", err
 			}
-			links = append(links, tarScanLink{typ: hdr.Typeflag, norm: norm, origName: hdr.Name, linkOrig: hdr.Linkname})
 		case tar.TypeLink:
 			if _, err := sanitizeTarPath(hdr.Linkname); err != nil {
 				return 0, "", fmt.Errorf("tar.gz 硬链接目标非法 (%s -> %s): %w", hdr.Name, hdr.Linkname, err)
 			}
-			links = append(links, tarScanLink{typ: hdr.Typeflag, norm: norm, origName: hdr.Name, linkOrig: hdr.Linkname})
 		}
+		items = append(items, tarScanEntry{typ: hdr.Typeflag, norm: norm, origName: hdr.Name, linkOrig: hdr.Linkname})
 	}
 	if _, err := io.Copy(io.Discard, stream); err != nil {
 		return 0, "", fmt.Errorf("校验 tar.gz 压缩流失败: %w", err)
@@ -321,10 +536,46 @@ func scanTarGz(ctx context.Context, tarGzPath, cleanDest string) (total int64, t
 	if top != "" && bareNonDir[top] {
 		return 0, "", fmt.Errorf("tar.gz 顶层目录与非目录条目同名冲突: %s", top)
 	}
-	for _, l := range links {
-		if _, err := validateTarLink(cleanDest, top, l.norm, l.origName, l.typ, l.linkOrig); err != nil {
-			return 0, "", err
+
+	relType := make(map[string]byte, len(items))
+	symlinks := map[string]string{}
+	var hardlinks []tarPendingLink
+	for _, it := range items {
+		rel := stripTarTop(it.norm, top)
+		if rel == "" {
+			continue
 		}
+		target := filepath.Join(cleanDest, filepath.FromSlash(rel))
+		if !isStrictlyUnder(cleanDest, target) {
+			return 0, "", fmt.Errorf("tar.gz 内含非法路径: %s", it.origName)
+		}
+		relType[rel] = it.typ
+		switch it.typ {
+		case tar.TypeSymlink:
+			lnk, err := validateTarLink(cleanDest, top, it.norm, it.origName, it.typ, it.linkOrig)
+			if err != nil {
+				return 0, "", err
+			}
+			symlinks[lnk.rel] = lnk.linkOrig
+		case tar.TypeLink:
+			lnk, err := validateTarLink(cleanDest, top, it.norm, it.origName, it.typ, it.linkOrig)
+			if err != nil {
+				return 0, "", err
+			}
+			hardlinks = append(hardlinks, lnk)
+		}
+	}
+	if err := validateTarEntriesTree(relType); err != nil {
+		return 0, "", err
+	}
+	for _, hl := range hardlinks {
+		t, ok := relType[hl.linkRel]
+		if !ok || (t != tar.TypeReg && t != tar.TypeRegA) {
+			return 0, "", fmt.Errorf("tar.gz 硬链接源不是归档内普通文件: %s -> %s", hl.rel, hl.linkRel)
+		}
+	}
+	if err := validateSymlinkGraph("tar.gz 符号链接", symlinks); err != nil {
+		return 0, "", err
 	}
 	return total, top, nil
 }
@@ -385,6 +636,8 @@ func extractTarGzCtx(ctx context.Context, tarGzPath, destDir string, logf func(s
 	seenEntries := 0
 	var writtenTotal int64
 	var pendingLinks []tarPendingLink
+	seenRel := map[string]byte{}
+	pass2Symlinks := map[string]string{}
 
 	for {
 		if err := lease.Check(0); err != nil {
@@ -417,6 +670,13 @@ func extractTarGzCtx(ctx context.Context, tarGzPath, destDir string, logf func(s
 			}
 			continue
 		}
+		if prev, dup := seenRel[rel]; dup {
+			if prev == tar.TypeDir && hdr.Typeflag == tar.TypeDir {
+				continue
+			}
+			return fmt.Errorf("tar.gz 内含重复路径条目: %s", rel)
+		}
+		seenRel[rel] = hdr.Typeflag
 		target := filepath.Join(cleanDest, filepath.FromSlash(rel))
 		if !isStrictlyUnder(cleanDest, target) {
 			return fmt.Errorf("tar.gz 内含非法路径: %s", hdr.Name)
@@ -436,13 +696,8 @@ func extractTarGzCtx(ctx context.Context, tarGzPath, destDir string, logf func(s
 			if err := ensurePlainDirPath(cleanDest, pathDirSlash(rel)); err != nil {
 				return err
 			}
-			if st, lerr := os.Lstat(target); lerr == nil {
-				if st.IsDir() {
-					return fmt.Errorf("tar.gz 文件与目录同名冲突: %s", rel)
-				}
-				if rerr := os.Remove(target); rerr != nil {
-					return rerr
-				}
+			if _, lerr := os.Lstat(target); lerr == nil {
+				return fmt.Errorf("tar.gz 文件与已有条目同名冲突: %s", rel)
 			}
 			mode := os.FileMode(0o644)
 			if hdr.Mode&0o111 != 0 || rel == "bin/java" || strings.HasSuffix(rel, "/jspawnhelper") || rel == "jspawnhelper" {
@@ -474,12 +729,21 @@ func extractTarGzCtx(ctx context.Context, tarGzPath, destDir string, logf func(s
 			if err != nil {
 				return err
 			}
+			if hdr.Typeflag == tar.TypeSymlink {
+				pass2Symlinks[lnk.rel] = lnk.linkOrig
+			}
 			pendingLinks = append(pendingLinks, lnk)
 		}
 	}
 
 	if _, err := io.Copy(io.Discard, stream); err != nil {
 		return fmt.Errorf("校验 tar.gz 压缩流失败: %w", err)
+	}
+	if err := validateTarEntriesTree(seenRel); err != nil {
+		return err
+	}
+	if err := validateSymlinkGraph("tar.gz 符号链接", pass2Symlinks); err != nil {
+		return err
 	}
 
 	for _, lnk := range pendingLinks {
@@ -489,13 +753,8 @@ func extractTarGzCtx(ctx context.Context, tarGzPath, destDir string, logf func(s
 		if err := ensurePlainDirPath(cleanDest, pathDirSlash(lnk.rel)); err != nil {
 			return err
 		}
-		if st, lerr := os.Lstat(lnk.target); lerr == nil {
-			if st.IsDir() {
-				return fmt.Errorf("tar.gz 链接与目录同名冲突: %s", lnk.rel)
-			}
-			if rerr := os.Remove(lnk.target); rerr != nil {
-				return rerr
-			}
+		if _, lerr := os.Lstat(lnk.target); lerr == nil {
+			return fmt.Errorf("tar.gz 链接与已有条目同名冲突: %s", lnk.rel)
 		}
 		switch lnk.typ {
 		case tar.TypeSymlink:
@@ -503,17 +762,24 @@ func extractTarGzCtx(ctx context.Context, tarGzPath, destDir string, logf func(s
 				return err
 			}
 		case tar.TypeLink:
+			t, ok := seenRel[lnk.linkRel]
+			if !ok || (t != tar.TypeReg && t != tar.TypeRegA) {
+				return fmt.Errorf("tar.gz 硬链接源不是归档内普通文件: %s -> %s", lnk.rel, lnk.linkRel)
+			}
 			if err := ensurePlainDirPath(cleanDest, pathDirSlash(lnk.linkRel)); err != nil {
 				return err
 			}
 			lst, lerr := os.Lstat(lnk.linkTarget)
-			if lerr != nil || !lst.Mode().IsRegular() {
+			if lerr != nil || linkmode.IsLink(lst.Mode()) || !lst.Mode().IsRegular() {
 				return fmt.Errorf("tar.gz 硬链接源不是普通文件: %s -> %s", lnk.rel, lnk.linkRel)
 			}
 			if err := os.Link(lnk.linkTarget, lnk.target); err != nil {
 				return err
 			}
 		}
+	}
+	if err := verifyExtractedSymlinksOnDisk("tar.gz 符号链接", cleanDest); err != nil {
+		return err
 	}
 	return nil
 }

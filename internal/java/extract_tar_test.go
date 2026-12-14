@@ -729,3 +729,357 @@ func TestLinuxAmd64MojangManifestFilesLinksAndSecurity(t *testing.T) {
 		t.Fatalf("应建出符号链接：%v %v", st, err)
 	}
 }
+
+func TestExtractTarGzBlocksSymlinkHopBounceCycleAndDuplicateEntries(t *testing.T) {
+	cases := []struct {
+		name     string
+		destName string
+		entries  []tarFixtureEntry
+	}{
+		{
+			name: "多跳软链放大逃逸",
+			entries: []tarFixtureEntry{
+				{name: "jdk/d1/d2/s1", typ: tar.TypeSymlink, linkname: ".."},
+				{name: "jdk/escape", typ: tar.TypeSymlink, linkname: "d1/d2/s1/../../outside_secret"},
+			},
+		},
+		{
+			name: "悬空多跳软链逃逸",
+			entries: []tarFixtureEntry{
+				{name: "jdk/d1/d2/s1", typ: tar.TypeSymlink, linkname: ".."},
+				{name: "jdk/escape", typ: tar.TypeSymlink, linkname: "d1/d2/s1/../../nonexistent/x"},
+			},
+		},
+		{
+			name:     "父目录借名折返重命名逃逸",
+			destName: ".java-21-redownload",
+			entries: []tarFixtureEntry{
+				{name: "jdk/bin/java", body: "ok"},
+				{name: "jdk/bin/bounce", typ: tar.TypeSymlink, linkname: "../../.java-21-redownload/target_outside"},
+			},
+		},
+		{
+			name: "指向根目录软链",
+			entries: []tarFixtureEntry{
+				{name: "jdk/bin/java", body: "ok"},
+				{name: "jdk/bin/root", typ: tar.TypeSymlink, linkname: ".."},
+			},
+		},
+		{
+			name: "点路径指向根目录软链",
+			entries: []tarFixtureEntry{
+				{name: "jdk/bin/java", body: "ok"},
+				{name: "jdk/dot", typ: tar.TypeSymlink, linkname: "."},
+			},
+		},
+		{
+			name: "互相循环软链",
+			entries: []tarFixtureEntry{
+				{name: "jdk/a", typ: tar.TypeSymlink, linkname: "b"},
+				{name: "jdk/b", typ: tar.TypeSymlink, linkname: "a"},
+			},
+		},
+		{
+			name: "自循环软链",
+			entries: []tarFixtureEntry{
+				{name: "jdk/a", typ: tar.TypeSymlink, linkname: "a"},
+			},
+		},
+		{
+			name: "间接目录循环软链",
+			entries: []tarFixtureEntry{
+				{name: "jdk/d/s", typ: tar.TypeSymlink, linkname: ".."},
+				{name: "jdk/d/loop", typ: tar.TypeSymlink, linkname: "s/d/loop"},
+			},
+		},
+		{
+			name: "先软链后普通文件同名乱序覆盖",
+			entries: []tarFixtureEntry{
+				{name: "jdk/bin/dummy", body: "WRONG_DUMMY", mode: 0o644},
+				{name: "jdk/bin/java", typ: tar.TypeSymlink, linkname: "dummy"},
+				{name: "jdk/bin/java", body: "REAL_JAVA_BIN", mode: 0o755},
+			},
+		},
+		{
+			name: "先普通文件后软链同名覆盖",
+			entries: []tarFixtureEntry{
+				{name: "jdk/bin/dummy", body: "WRONG_DUMMY", mode: 0o644},
+				{name: "jdk/bin/java", body: "REAL_JAVA_BIN", mode: 0o755},
+				{name: "jdk/bin/java", typ: tar.TypeSymlink, linkname: "dummy"},
+			},
+		},
+		{
+			name: "重复普通文件条目",
+			entries: []tarFixtureEntry{
+				{name: "jdk/bin/java", body: "first", mode: 0o755},
+				{name: "jdk/bin/java", body: "second", mode: 0o644},
+			},
+		},
+		{
+			name: "目录与软链同名冲突",
+			entries: []tarFixtureEntry{
+				{name: "jdk/real/f", body: "ok"},
+				{name: "jdk/sub", typ: tar.TypeDir},
+				{name: "jdk/sub", typ: tar.TypeSymlink, linkname: "real"},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, _ := makeTarGzBytes(t, true, tc.entries...)
+			destName := tc.destName
+			if destName == "" {
+				destName = "java-21"
+			}
+			dest := filepath.Join(t.TempDir(), destName)
+			keep := filepath.Join(dest, "keep.txt")
+			touch(t, keep)
+			if err := extractTarGz(writeTempTarGz(t, raw), dest); err == nil {
+				t.Fatalf("%s 应被拦截", tc.name)
+			}
+			if b, err := os.ReadFile(keep); err != nil || string(b) != "x" {
+				t.Fatalf("%s 预检拒绝前不应碰原有 dest 目录：%v %q", tc.name, err, b)
+			}
+		})
+	}
+
+	// 重复目录头应幂等放行
+	t.Run("重复目录头幂等放行", func(t *testing.T) {
+		raw, _ := makeTarGzBytes(t, true,
+			tarFixtureEntry{name: "jdk/", typ: tar.TypeDir},
+			tarFixtureEntry{name: "jdk/bin/", typ: tar.TypeDir},
+			tarFixtureEntry{name: "jdk/bin", typ: tar.TypeDir},
+			tarFixtureEntry{name: "jdk/bin/java", body: "ok", mode: 0o755},
+		)
+		dest := filepath.Join(t.TempDir(), "java-dupdir")
+		if err := extractTarGz(writeTempTarGz(t, raw), dest); err != nil {
+			t.Fatalf("重复普通目录头不应误杀：%v", err)
+		}
+		if b, err := os.ReadFile(filepath.Join(dest, "bin", "java")); err != nil || string(b) != "ok" {
+			t.Fatalf("解压结果不对：%v %q", err, b)
+		}
+	})
+
+	// 仍在 dest 内的合法多跳软链应放行
+	t.Run("合法内部多跳软链放行", func(t *testing.T) {
+		raw, _ := makeTarGzBytes(t, true,
+			tarFixtureEntry{name: "jdk/d1/ok.txt", body: "SAFE"},
+			tarFixtureEntry{name: "jdk/d1/d2/s1", typ: tar.TypeSymlink, linkname: ".."},
+			tarFixtureEntry{name: "jdk/good", typ: tar.TypeSymlink, linkname: "d1/d2/s1/ok.txt"},
+		)
+		dest := filepath.Join(t.TempDir(), "java-multihop-ok")
+		err := extractTarGz(writeTempTarGz(t, raw), dest)
+		if err != nil {
+			if os.Getenv("CI") == "" && runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+				t.Skip("当前 Windows 环境无建符号链接权限：" + err.Error())
+			}
+			t.Fatalf("合法内部多跳软链应放行：%v", err)
+		}
+		if b, err := os.ReadFile(filepath.Join(dest, "good")); err != nil || string(b) != "SAFE" {
+			t.Fatalf("多跳软链读取失败：%v %q", err, b)
+		}
+	})
+}
+
+func TestMojangManifestSymlinkGraphDuplicatesAndCleanup(t *testing.T) {
+	useJavaPlatform(t, "linux", "amd64")
+	runtimesIn(t)
+
+	javaBody := []byte("#!/bin/sh\necho java\n")
+	sha1Hex := func(b []byte) string {
+		s := sha1.Sum(b)
+		return hex.EncodeToString(s[:])
+	}
+
+	var srvURL string
+	var manifestFiles map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/all.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"linux": map[string]any{
+					"java-runtime-delta": []map[string]any{{
+						"manifest": map[string]any{"url": srvURL + "/manifest.json"},
+						"version":  map[string]any{"name": "21.0.3"},
+					}},
+				},
+			})
+		case "/manifest.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"files": manifestFiles})
+		case "/files/java":
+			_, _ = w.Write(javaBody)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	oldAll := mojangRuntimeAll
+	mojangRuntimeAll = srv.URL + "/all.json"
+	t.Cleanup(func() { mojangRuntimeAll = oldAll })
+
+	oldDL := dl.Client
+	dl.Client = srv.Client()
+	t.Cleanup(func() { dl.Client = oldDL })
+
+	fileEntry := func(urlPath string) map[string]any {
+		return map[string]any{
+			"type":       "file",
+			"executable": true,
+			"downloads": map[string]any{
+				"raw": map[string]any{
+					"url":  srv.URL + urlPath,
+					"sha1": sha1Hex(javaBody),
+					"size": len(javaBody),
+				},
+			},
+		}
+	}
+
+	// 1. 多跳逃逸、父目录折返、循环软链、斜杠别名重复键与软链父目录冲突均须在触碰 dest 前拦截
+	for _, tc := range []struct {
+		name     string
+		destName string
+		files    map[string]any
+	}{
+		{
+			name: "多跳软链逃逸",
+			files: map[string]any{
+				"d1/d2/s1": map[string]any{"type": "link", "target": ".."},
+				"escape":   map[string]any{"type": "link", "target": "d1/d2/s1/../../outside_secret"},
+			},
+		},
+		{
+			name: "悬空多跳软链逃逸",
+			files: map[string]any{
+				"d1/d2/s1": map[string]any{"type": "link", "target": ".."},
+				"escape":   map[string]any{"type": "link", "target": "d1/d2/s1/../../nonexistent/x"},
+			},
+		},
+		{
+			name:     "父目录借名折返逃逸",
+			destName: ".java-21-redownload",
+			files: map[string]any{
+				"bin/bounce": map[string]any{"type": "link", "target": "../../.java-21-redownload/target_outside"},
+			},
+		},
+		{
+			name: "循环软链",
+			files: map[string]any{
+				"a": map[string]any{"type": "link", "target": "b"},
+				"b": map[string]any{"type": "link", "target": "a"},
+			},
+		},
+		{
+			name: "斜杠别名重复文件键",
+			files: map[string]any{
+				"bin/java":  fileEntry("/files/java"),
+				"bin/java/": fileEntry("/files/java"),
+			},
+		},
+		{
+			name: "斜杠别名文件与软链冲突",
+			files: map[string]any{
+				"bin/java":  fileEntry("/files/java"),
+				"bin/java/": map[string]any{"type": "link", "target": "../other"},
+			},
+		},
+		{
+			name: "软链父目录与子文件冲突",
+			files: map[string]any{
+				"sub":     map[string]any{"type": "link", "target": "real"},
+				"sub/pwn": fileEntry("/files/java"),
+			},
+		},
+		{
+			name: "清单路径含控制字符",
+			files: map[string]any{
+				"bin/bad\nname": fileEntry("/files/java"),
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manifestFiles = tc.files
+			destName := tc.destName
+			if destName == "" {
+				destName = "java-21"
+			}
+			dest := filepath.Join(t.TempDir(), destName)
+			if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil); err == nil {
+				t.Fatalf("%s 应被拦截", tc.name)
+			}
+			if _, err := os.Stat(dest); !os.IsNotExist(err) {
+				t.Fatalf("%s 预检拒绝前不应创建 dest：%v", tc.name, err)
+			}
+		})
+	}
+
+	// 2. 落盘前先清空旧残留文件与旧软链，不让新软链借旧残留跳出
+	t.Run("落盘前清理残留旧目录", func(t *testing.T) {
+		dest := filepath.Join(t.TempDir(), "java-21-clean")
+		stale := filepath.Join(dest, "stale.txt")
+		touch(t, stale)
+		if err := os.MkdirAll(filepath.Join(dest, "d1", "d2"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// 若本机允许建软链，再额外埋一条旧软链验证会被清除
+		_ = os.Symlink("..", filepath.Join(dest, "d1", "d2", "s1"))
+
+		manifestFiles = map[string]any{
+			"bin/java": fileEntry("/files/java"),
+		}
+		if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil); err != nil {
+			t.Fatalf("正常清单应成功：%v", err)
+		}
+		if _, err := os.Lstat(stale); !os.IsNotExist(err) {
+			t.Fatalf("残留旧文件应已清理：%v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(dest, "d1", "d2", "s1")); !os.IsNotExist(err) {
+			t.Fatalf("残留旧软链应已清理：%v", err)
+		}
+		if b, err := os.ReadFile(filepath.Join(dest, "bin", "java")); err != nil || string(b) != string(javaBody) {
+			t.Fatalf("新下载的 bin/java 不对：%v %q", err, b)
+		}
+	})
+
+	// 3. 中途下载失败应回滚清理半截产物
+	t.Run("中途下载失败回滚半截目录", func(t *testing.T) {
+		dltest.FastRetry(t)
+		dest := filepath.Join(t.TempDir(), "java-21-partial")
+		manifestFiles = map[string]any{
+			"bin/java":   fileEntry("/files/java"),
+			"lib/broken": fileEntry("/files/not-found"),
+		}
+		if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil); err == nil {
+			t.Fatal("缺少文件时应返回错误")
+		}
+		if _, err := os.Stat(dest); !os.IsNotExist(err) {
+			t.Fatalf("中途失败后不应残留半截 dest 目录：%v", err)
+		}
+	})
+}
+
+func TestVerifyExtractedSymlinksOnDiskDetectsTamperedEscape(t *testing.T) {
+	parent := t.TempDir()
+	dest := filepath.Join(parent, "java-21")
+	if err := os.MkdirAll(filepath.Join(dest, "d1", "d2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parent, "outside_secret"), []byte("SECRET"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("..", filepath.Join(dest, "d1", "d2", "s1")); err != nil {
+		if os.Getenv("CI") == "" && runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+			t.Skip("当前 Windows 环境无建符号链接权限：" + err.Error())
+		}
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.FromSlash("d1/d2/s1/../../outside_secret"), filepath.Join(dest, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyExtractedSymlinksOnDisk("测试软链", dest); err == nil {
+		t.Fatal("磁盘侧兜底校验应识别多跳逃逸软链")
+	}
+}

@@ -25,7 +25,6 @@ import (
 	"minedeck/internal/diskguard"
 	"minedeck/internal/dl"
 	"minedeck/internal/errhint"
-	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/winname"
 	"minedeck/internal/zipguard"
@@ -594,8 +593,13 @@ func fromMojang(ctx context.Context, major int, logf func(string, ...any), prog 
 }
 
 func safeMojangRel(cleanDest, raw string) (string, string, error) {
-	if raw == "" || strings.ContainsAny(raw, "\\\x00") || strings.HasPrefix(raw, "/") || hasDrivePrefix(raw) {
+	if raw == "" || strings.HasPrefix(raw, "/") || hasDrivePrefix(raw) {
 		return "", "", fmt.Errorf("Mojang 运行时清单含非法路径: %q", raw)
+	}
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f || r == '\\' {
+			return "", "", fmt.Errorf("Mojang 运行时清单含非法路径: %q", raw)
+		}
 	}
 	trimmed := strings.TrimSuffix(raw, "/")
 	if trimmed == "" {
@@ -613,18 +617,14 @@ func safeMojangRel(cleanDest, raw string) (string, string, error) {
 	return trimmed, target, nil
 }
 
-func sanitizeMojangLinkTarget(cleanDest, destPath, rel, linkTarget string) error {
-	if linkTarget == "" || strings.ContainsAny(linkTarget, "\\\x00") || strings.HasPrefix(linkTarget, "/") || hasDrivePrefix(linkTarget) {
-		return fmt.Errorf("Mojang 运行时链接目标非法: %s -> %q", rel, linkTarget)
+func sanitizeMojangLinkTarget(rel, linkTarget string) error {
+	if err := sanitizeSymlinkTarget("Mojang 运行时链接", linkTarget); err != nil {
+		return fmt.Errorf("%w (%s)", err, rel)
 	}
-	resolved := filepath.Clean(filepath.Join(filepath.Dir(destPath), filepath.FromSlash(linkTarget)))
-	if !isStrictlyUnder(cleanDest, resolved) {
-		return fmt.Errorf("Mojang 运行时链接目标越界: %s -> %s", rel, linkTarget)
-	}
-	return nil
+	return validateSymlinkGraph("Mojang 运行时链接", map[string]string{rel: linkTarget})
 }
 
-func fromMojangTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) error {
+func fromMojangTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) (retErr error) {
 	mojangKey, err := javaPlat.mojangKey(major)
 	if err != nil {
 		return err
@@ -687,11 +687,36 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 	var jobs []job
 	var links []linkJob
 	var total int64
-	for rel, f := range mf.Files {
+	seen := make(map[string]string, len(mf.Files))
+	var seenLower map[string]string
+	if runtime.GOOS != "linux" {
+		seenLower = make(map[string]string, len(mf.Files))
+	}
+	symlinkMap := map[string]string{}
+
+	rawKeys := make([]string, 0, len(mf.Files))
+	for rel := range mf.Files {
+		rawKeys = append(rawKeys, rel)
+	}
+	sort.Strings(rawKeys)
+
+	for _, rel := range rawKeys {
+		f := mf.Files[rel]
 		normRel, destPath, err := safeMojangRel(cleanDest, rel)
 		if err != nil {
 			return err
 		}
+		if _, dup := seen[normRel]; dup {
+			return fmt.Errorf("Mojang 运行时清单含重复路径: %s", normRel)
+		}
+		if seenLower != nil {
+			lk := strings.ToLower(normRel)
+			if _, dup := seenLower[lk]; dup {
+				return fmt.Errorf("Mojang 运行时清单含大小写冲突路径: %s", normRel)
+			}
+			seenLower[lk] = f.Type
+		}
+		seen[normRel] = f.Type
 		switch f.Type {
 		case "directory":
 			dirs = append(dirs, normRel)
@@ -709,12 +734,45 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 			})
 			total += f.Downloads.Raw.Size
 		case "link":
-			if err := sanitizeMojangLinkTarget(cleanDest, destPath, normRel, f.Target); err != nil {
+			if err := sanitizeMojangLinkTarget(normRel, f.Target); err != nil {
 				return err
 			}
+			symlinkMap[normRel] = f.Target
 			links = append(links, linkJob{rel: normRel, destPath: destPath, linkTarget: f.Target})
 		}
 	}
+	seenKeys := make([]string, 0, len(seen))
+	for k := range seen {
+		seenKeys = append(seenKeys, k)
+	}
+	sort.Strings(seenKeys)
+	for _, rel := range seenKeys {
+		for parent := pathDirSlash(rel); parent != ""; parent = pathDirSlash(parent) {
+			pt, ok := seen[parent]
+			if !ok && seenLower != nil {
+				pt, ok = seenLower[strings.ToLower(parent)]
+			}
+			if !ok || pt == "directory" {
+				continue
+			}
+			if pt == "link" {
+				return fmt.Errorf("Mojang 运行时清单路径经过符号链接父目录: %s（父路径 %s）", rel, parent)
+			}
+			return fmt.Errorf("Mojang 运行时清单路径父目录与非目录条目冲突: %s（父路径 %s）", rel, parent)
+		}
+	}
+	if err := validateSymlinkGraph("Mojang 运行时链接", symlinkMap); err != nil {
+		return err
+	}
+
+	if err := os.RemoveAll(cleanDest); err != nil {
+		return err
+	}
+	defer func() {
+		if retErr != nil {
+			_ = os.RemoveAll(cleanDest)
+		}
+	}()
 	if err := ensurePlainDirPath(cleanDest, ""); err != nil {
 		return err
 	}
@@ -724,14 +782,13 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 			return err
 		}
 	}
+	sort.Slice(jobs, func(i, j int) bool { return jobs[i].rel < jobs[j].rel })
 	for _, j := range jobs {
 		if err := ensurePlainDirPath(cleanDest, pathDirSlash(j.rel)); err != nil {
 			return err
 		}
-		if st, lerr := os.Lstat(j.target); lerr == nil && linkmode.IsLink(st.Mode()) {
-			if rerr := os.Remove(j.target); rerr != nil {
-				return rerr
-			}
+		if _, lerr := os.Lstat(j.target); lerr == nil {
+			return fmt.Errorf("Mojang 运行时文件路径冲突: %s", j.rel)
 		}
 	}
 
@@ -785,17 +842,15 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 		if err := ensurePlainDirPath(cleanDest, pathDirSlash(l.rel)); err != nil {
 			return err
 		}
-		if st, lerr := os.Lstat(l.destPath); lerr == nil {
-			if st.IsDir() {
-				return fmt.Errorf("Mojang 运行时链接与目录同名冲突: %s", l.rel)
-			}
-			if rerr := os.Remove(l.destPath); rerr != nil {
-				return rerr
-			}
+		if _, lerr := os.Lstat(l.destPath); lerr == nil {
+			return fmt.Errorf("Mojang 运行时链接与已有条目同名冲突: %s", l.rel)
 		}
 		if err := os.Symlink(filepath.FromSlash(l.linkTarget), l.destPath); err != nil {
 			return err
 		}
+	}
+	if err := verifyExtractedSymlinksOnDisk("Mojang 运行时链接", cleanDest); err != nil {
+		return err
 	}
 	return nil
 }
