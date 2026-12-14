@@ -608,6 +608,7 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		UpdateRepo           *string   `json:"updateRepo"`
 		AllowLocalAIURL      *bool     `json:"allowLocalAiUrl"`
 		AllowLocalWebhookURL *bool     `json:"allowLocalWebhookUrl"`
+		AllowRemoteJavaAgent *bool     `json:"allowRemoteJavaAgent"`
 		AcceptTos            *bool     `json:"tosAccepted"`
 		TosVersion           *int      `json:"tosVersion"`
 		Onboarded            *bool     `json:"onboarded"`
@@ -693,6 +694,9 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		}
 		if body.AllowLocalWebhookURL != nil {
 			c.AllowLocalWebhookURL = *body.AllowLocalWebhookURL
+		}
+		if body.AllowRemoteJavaAgent != nil {
+			c.AllowRemoteJavaAgent = *body.AllowRemoteJavaAgent
 		}
 		if body.AcceptTos != nil {
 			c.TosAccepted = *body.AcceptTos

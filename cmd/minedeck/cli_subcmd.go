@@ -796,6 +796,7 @@ func runConfigCmd(globalDir string, args []string) error {
 	dirFlag := fs.String("datadir", globalDir, "数据目录")
 	allowLocalAI := fs.Bool("allow-local-ai-url", false, "Linux 服务模式下是否允许 AI 接口访问本机回环与 ollama 预设")
 	allowLocalWebhook := fs.Bool("allow-local-webhook-url", false, "Linux 服务模式下是否允许事件推送（Webhook）访问本机回环与内网私网地址（仍拦截云元数据与链路本地地址）")
+	allowRemoteJavaAgent := fs.Bool("allow-remote-javaagent", false, "Linux 服务模式下是否允许远程管理员为服务器配置其文件夹内的 -javaagent 代理")
 	serversDir := fs.String("servers-dir", "", "自定义服务器实例根目录（空字符串恢复默认）")
 	backupsDir := fs.String("backups-dir", "", "自定义备份根目录（空字符串恢复默认）")
 	updateRepo := fs.String("update-repo", "", "软件更新 GitHub 仓库（如 owner/repo）")
@@ -810,7 +811,7 @@ func runConfigCmd(globalDir string, args []string) error {
 		return err
 	}
 	if len(pos) > 0 {
-		return fmt.Errorf("config 不接受额外位置参数：%s（布尔选项请写 --allow-local-ai-url=true 或 --allow-local-webhook-url=false 等）", strings.Join(pos, " "))
+		return fmt.Errorf("config 不接受额外位置参数：%s（布尔选项请写 --allow-local-ai-url=true、--allow-local-webhook-url=false 或 --allow-remote-javaagent=true 等）", strings.Join(pos, " "))
 	}
 
 	visited := map[string]bool{}
@@ -831,6 +832,10 @@ func runConfigCmd(globalDir string, args []string) error {
 	if visited["allow-local-webhook-url"] {
 		payload["allowLocalWebhookUrl"] = *allowLocalWebhook
 		changed = append(changed, fmt.Sprintf("allowLocalWebhookUrl=%v", *allowLocalWebhook))
+	}
+	if visited["allow-remote-javaagent"] {
+		payload["allowRemoteJavaAgent"] = *allowRemoteJavaAgent
+		changed = append(changed, fmt.Sprintf("allowRemoteJavaAgent=%v", *allowRemoteJavaAgent))
 	}
 	if visited["servers-dir"] {
 		cleanedServersDir = strings.TrimSpace(*serversDir)
@@ -899,7 +904,7 @@ func runConfigCmd(globalDir string, args []string) error {
 	}
 
 	if len(payload) == 0 {
-		return errors.New("请至少指定一项要修改的配置（如 --allow-local-ai-url=true、--allow-local-webhook-url=true、--servers-dir、--backups-dir、--update-repo）")
+		return errors.New("请至少指定一项要修改的配置（如 --allow-local-ai-url=true、--allow-local-webhook-url=true、--allow-remote-javaagent=true、--servers-dir、--backups-dir、--update-repo）")
 	}
 
 	dataDir, err := resolveDataDirForCLI(*dirFlag)
@@ -938,6 +943,9 @@ func runConfigCmd(globalDir string, args []string) error {
 			}
 			if visited["allow-local-webhook-url"] {
 				c.AllowLocalWebhookURL = *allowLocalWebhook
+			}
+			if visited["allow-remote-javaagent"] {
+				c.AllowRemoteJavaAgent = *allowRemoteJavaAgent
 			}
 			if visited["servers-dir"] {
 				c.ServersDir = cleanedServersDir

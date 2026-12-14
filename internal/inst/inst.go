@@ -805,10 +805,10 @@ type SettingsSaveResult struct {
 // computeSettingsUpdate 按同一套规则校验并算出更新后的运行参数（PreviewSettings 与 UpdateSettingsWithResult 共用，A28）。
 // 只读 cur 值副本与磁盘上的服务端 jar / 日志配置文件，不碰 Instance 锁。
 func computeSettingsUpdate(cur Settings, dir string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string) (Settings, SettingsSaveResult, error) {
-	return computeSettingsUpdateRestricted(cur, dir, xmxMB, xmsMB, consoleEnc, extraJVM, false)
+	return computeSettingsUpdateRestricted(cur, dir, xmxMB, xmsMB, consoleEnc, extraJVM, false, false)
 }
 
-func computeSettingsUpdateRestricted(cur Settings, dir string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM bool) (Settings, SettingsSaveResult, error) {
+func computeSettingsUpdateRestricted(cur Settings, dir string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM, allowJavaAgent bool) (Settings, SettingsSaveResult, error) {
 	switch consoleEnc {
 	case "auto", "utf-8", "gbk", "":
 	default:
@@ -819,7 +819,11 @@ func computeSettingsUpdateRestricted(cur Settings, dir string, xmxMB, xmsMB int,
 			return Settings{}, SettingsSaveResult{}, err
 		}
 		if restrictJVM {
-			if err := ValidateRestrictedExtraJVM(*extraJVM, cur.ExtraJVM); err != nil {
+			allowDir := ""
+			if allowJavaAgent {
+				allowDir = dir
+			}
+			if err := ValidateRestrictedExtraJVMWithDir(*extraJVM, cur.ExtraJVM, allowDir); err != nil {
 				return Settings{}, SettingsSaveResult{}, err
 			}
 		}
@@ -867,8 +871,13 @@ func (i *Instance) PreviewSettings(xmxMB, xmsMB int, consoleEnc string, extraJVM
 
 // PreviewSettingsRestricted 同 PreviewSettings，当 restrictJVM 为真时额外对新增/修改的 JVM 参数执行安全白名单校验。
 func (i *Instance) PreviewSettingsRestricted(xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM bool) (SettingsSaveResult, error) {
+	return i.PreviewSettingsRestrictedWithJavaAgent(xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM, false)
+}
+
+// PreviewSettingsRestrictedWithJavaAgent 同 PreviewSettingsRestricted，allowJavaAgent 为真时允许实例文件夹内的 -javaagent 代理包。
+func (i *Instance) PreviewSettingsRestrictedWithJavaAgent(xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM, allowJavaAgent bool) (SettingsSaveResult, error) {
 	cur := i.SettingsSnapshot()
-	_, res, err := computeSettingsUpdateRestricted(cur, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM)
+	_, res, err := computeSettingsUpdateRestricted(cur, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM, allowJavaAgent)
 	return res, err
 }
 
@@ -889,6 +898,11 @@ func (m *Manager) UpdateSettingsWithResult(name string, xmxMB, xmsMB int, consol
 
 // UpdateSettingsWithResultRestricted 同 UpdateSettingsWithResult，当 restrictJVM 为真时在实例锁内对新增/修改的 JVM 参数执行安全白名单校验。
 func (m *Manager) UpdateSettingsWithResultRestricted(name string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM bool) (SettingsSaveResult, error) {
+	return m.UpdateSettingsWithResultRestrictedWithJavaAgent(name, xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM, false)
+}
+
+// UpdateSettingsWithResultRestrictedWithJavaAgent 同 UpdateSettingsWithResultRestricted，allowJavaAgent 为真时允许实例文件夹内的 -javaagent 代理包。
+func (m *Manager) UpdateSettingsWithResultRestrictedWithJavaAgent(name string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM, allowJavaAgent bool) (SettingsSaveResult, error) {
 	i, err := m.Get(name)
 	if err != nil {
 		return SettingsSaveResult{}, err
@@ -903,7 +917,7 @@ func (m *Manager) UpdateSettingsWithResultRestricted(name string, xmxMB, xmsMB i
 	// 避免与并发的 UpdateSettingsWithResult 竞争地读写 i.Settings
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
-	next, res, err := computeSettingsUpdateRestricted(i.Settings, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM)
+	next, res, err := computeSettingsUpdateRestricted(i.Settings, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM, allowJavaAgent)
 	if err != nil {
 		return SettingsSaveResult{}, err
 	}

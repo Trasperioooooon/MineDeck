@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 
+	"minedeck/internal/linkmode"
 	"minedeck/internal/modpack"
 	"minedeck/internal/tasks"
 )
@@ -742,9 +745,31 @@ func clipArg(a string) string {
 	return a
 }
 
+// ErrRestrictedJavaAgentDisabled 表示受限模式下新增或修改了 -javaagent 参数，
+// 但未允许针对当前服务器文件夹挂载代理。
+var ErrRestrictedJavaAgentDisabled = errors.New("restricted javaagent disabled")
+
+type restrictedJavaAgentDisabledError struct {
+	arg string
+}
+
+func (e restrictedJavaAgentDisabledError) Error() string {
+	return fmt.Sprintf("当前访问权限不允许添加该 JVM 参数 %s（%s）", clipArg(e.arg), whyLoads)
+}
+
+func (e restrictedJavaAgentDisabledError) Unwrap() error {
+	return ErrRestrictedJavaAgentDisabled
+}
+
 // ValidateRestrictedExtraJVM 校验受限调用方（Linux 非本机会话或任何平台的 AI 助手/MCP）提交的自定义 JVM 参数：
 // 相比当前已保存的 keep 列表，任何新增或改动的参数均须通过 judgeScriptJVM 白名单。
 func ValidateRestrictedExtraJVM(args, keep []string) error {
+	return ValidateRestrictedExtraJVMWithDir(args, keep, "")
+}
+
+// ValidateRestrictedExtraJVMWithDir 同 ValidateRestrictedExtraJVM；当 allowJavaAgentInstDir 非空时，
+// 仅放行严格位于 allowJavaAgentInstDir 内且路径经逐级 os.Lstat 与 EvalSymlinks 验证的 -javaagent:<relpath>.jar[=<options>] 参数。
+func ValidateRestrictedExtraJVMWithDir(args, keep []string, allowJavaAgentInstDir string) error {
 	old := make(map[string]bool, len(keep)*2)
 	for _, k := range keep {
 		old[k] = true
@@ -757,6 +782,15 @@ func ValidateRestrictedExtraJVM(args, keep []string) error {
 		if a == "" || old[raw] || old[a] || strings.EqualFold(a, fullStackTraceFlag) {
 			continue
 		}
+		if strings.HasPrefix(a, "-javaagent") {
+			if allowJavaAgentInstDir == "" {
+				return restrictedJavaAgentDisabledError{arg: a}
+			}
+			if err := validateAllowedJavaAgentArg(allowJavaAgentInstDir, a); err != nil {
+				return err
+			}
+			continue
+		}
 		why, memory := judgeScriptJVM(a)
 		if memory {
 			return fmt.Errorf("JVM 参数无需填写 %s：请在左侧设置内存", a)
@@ -766,6 +800,101 @@ func ValidateRestrictedExtraJVM(args, keep []string) error {
 		}
 	}
 	return nil
+}
+
+func validateAllowedJavaAgentArg(instDir, arg string) error {
+	if !strings.HasPrefix(arg, "-javaagent:") {
+		return fmt.Errorf("Java 代理 JVM 参数 %s 格式无效：必须以 -javaagent: 开头", clipArg(arg))
+	}
+	if strings.ContainsRune(arg, 0) || strings.IndexFunc(arg, unicode.IsControl) >= 0 || strings.Contains(arg, `"`) {
+		return fmt.Errorf("Java 代理 JVM 参数 %s 包含非法字符", clipArg(arg))
+	}
+	rest := strings.TrimPrefix(arg, "-javaagent:")
+	jarRel, _, _ := strings.Cut(rest, "=")
+	if jarRel == "" {
+		return fmt.Errorf("Java 代理 JVM 参数 %s 缺少代理文件路径", clipArg(arg))
+	}
+	if strings.ContainsRune(jarRel, 0) {
+		return fmt.Errorf("Java 代理路径 %s 包含非法空字节", clipArg(jarRel))
+	}
+	if strings.Contains(jarRel, `\`) {
+		return fmt.Errorf("Java 代理路径 %s 不能包含反斜杠 \\，请使用 / 分隔的相对路径", clipArg(jarRel))
+	}
+	if strings.HasPrefix(jarRel, "/") || strings.HasPrefix(jarRel, "~") || strings.HasSuffix(jarRel, "/") {
+		return fmt.Errorf("Java 代理路径 %s 必须为当前服务器文件夹内的相对文件路径", clipArg(jarRel))
+	}
+	if hasDrivePrefix(jarRel) {
+		return fmt.Errorf("Java 代理路径 %s 不能包含盘符", clipArg(jarRel))
+	}
+	// 先检查原始段里是否有 ".."，避免带有符号链接父目录时被 path.Clean 提前折叠。
+	if slices.Contains(strings.Split(jarRel, "/"), "..") {
+		return fmt.Errorf("Java 代理路径 %s 不能包含上级路径引用 ..", clipArg(jarRel))
+	}
+	cleanSlash := path.Clean(jarRel)
+	cleanRel := filepath.FromSlash(cleanSlash)
+	if cleanSlash == "." || !filepath.IsLocal(cleanRel) {
+		return fmt.Errorf("Java 代理路径 %s 超出当前服务器文件夹范围", clipArg(jarRel))
+	}
+	if !strings.EqualFold(path.Ext(cleanSlash), ".jar") {
+		return fmt.Errorf("Java 代理文件 %s 扩展名必须为 .jar", clipArg(cleanSlash))
+	}
+
+	rootInfo, err := os.Lstat(instDir)
+	if err != nil {
+		return fmt.Errorf("无法检查当前服务器文件夹：%v", err)
+	}
+	if rootInfo.Mode()&os.ModeSymlink != 0 || linkmode.IsLink(rootInfo.Mode()) {
+		return fmt.Errorf("当前服务器文件夹不能为符号链接，禁止挂载 Java 代理")
+	}
+	if !rootInfo.IsDir() {
+		return fmt.Errorf("当前服务器路径不是有效文件夹")
+	}
+
+	segs := strings.Split(cleanSlash, "/")
+	cur := instDir
+	for idx, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Errorf("Java 代理路径 %s 包含无效路径段", clipArg(jarRel))
+		}
+		cur = filepath.Join(cur, seg)
+		st, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return fmt.Errorf("当前服务器文件夹内不存在代理文件 %s", clipArg(cleanSlash))
+			}
+			return fmt.Errorf("无法检查代理文件 %s：%v", clipArg(cleanSlash), err)
+		}
+		if st.Mode()&os.ModeSymlink != 0 || linkmode.IsLink(st.Mode()) {
+			return fmt.Errorf("Java 代理路径 %s 不能经过或指向符号链接", clipArg(cleanSlash))
+		}
+		if idx < len(segs)-1 {
+			if !st.IsDir() {
+				return fmt.Errorf("Java 代理路径中的 %s 不是文件夹", clipArg(seg))
+			}
+		} else if !st.Mode().IsRegular() {
+			return fmt.Errorf("Java 代理目标 %s 必须为普通文件", clipArg(cleanSlash))
+		}
+	}
+
+	realRoot, err := filepath.EvalSymlinks(instDir)
+	if err != nil {
+		return fmt.Errorf("无法解析服务器文件夹真实路径：%v", err)
+	}
+	realTarget, err := filepath.EvalSymlinks(cur)
+	if err != nil {
+		return fmt.Errorf("无法解析代理文件真实路径：%v", err)
+	}
+	if !InsideReal(realRoot, realTarget) || realTarget == realRoot {
+		return fmt.Errorf("Java 代理真实路径超出当前服务器文件夹范围")
+	}
+	return nil
+}
+
+func hasDrivePrefix(p string) bool {
+	if len(p) >= 2 && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) && p[1] == ':' {
+		return true
+	}
+	return filepath.VolumeName(filepath.FromSlash(p)) != ""
 }
 
 // NonLoopbackDebugJVMWarning 检查参数中是否包含监听非回环地址的 JDWP 调试端口或 JMX 远程管理端口，供本机人工预览告警。

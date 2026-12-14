@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -726,9 +727,10 @@ func (c *cat) instanceOps() {
 			}
 			jvm := i.ExtraJVMSnapshot()
 			restrictJVM := (isLinuxHeadless() && !caller.Local) || caller.Source.AI()
-			prev, err := i.PreviewSettingsRestricted(p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM, restrictJVM)
+			allowJavaAgent := restrictedJavaAgentAllowed(caller)
+			prev, err := i.PreviewSettingsRestrictedWithJavaAgent(p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM, restrictJVM, allowJavaAgent)
 			if err != nil {
-				return nil, ops.Wrap(400, err)
+				return nil, wrapRestrictedJVMError(caller, err)
 			}
 			plan := &ops.Plan{Summary: fmt.Sprintf("修改「%s」的运行参数（下次启动生效）", p.Inst),
 				Pre: map[string]string{"运行参数": fmt.Sprintf("%d/%d/%s/%q", xmx, xms, enc, jvm)}}
@@ -771,15 +773,20 @@ func (c *cat) instanceOps() {
 				}
 			}
 			restrictJVM := (isLinuxHeadless() && !caller.Local) || caller.Source.AI()
+			allowJavaAgent := restrictedJavaAgentAllowed(caller)
 			if restrictJVM && p.ExtraJVM != nil {
-				if err := inst.ValidateRestrictedExtraJVM(*p.ExtraJVM, i.ExtraJVMSnapshot()); err != nil {
-					return nil, ops.Wrap(400, err)
+				allowDir := ""
+				if allowJavaAgent {
+					allowDir = i.Dir
+				}
+				if err := inst.ValidateRestrictedExtraJVMWithDir(*p.ExtraJVM, i.ExtraJVMSnapshot(), allowDir); err != nil {
+					return nil, wrapRestrictedJVMError(caller, err)
 				}
 			}
-			res, err := c.Mgr.UpdateSettingsWithResultRestricted(p.Inst, p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM, restrictJVM)
+			res, err := c.Mgr.UpdateSettingsWithResultRestrictedWithJavaAgent(p.Inst, p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM, restrictJVM, allowJavaAgent)
 			if err != nil {
-				if restrictJVM && strings.Contains(err.Error(), "JVM 参数") {
-					return nil, ops.Wrap(400, err)
+				if restrictJVM && (errors.Is(err, inst.ErrRestrictedJavaAgentDisabled) || strings.Contains(err.Error(), "JVM 参数") || strings.Contains(err.Error(), "Java 代理")) {
+					return nil, wrapRestrictedJVMError(caller, err)
 				}
 				return nil, err
 			}
@@ -813,9 +820,10 @@ func (c *cat) instanceOps() {
 				}
 			}
 			restrictJVM := (isLinuxHeadless() && !caller.Local) || caller.Source.AI()
-			res, err := i.PreviewSettingsRestricted(p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM, restrictJVM)
+			allowJavaAgent := restrictedJavaAgentAllowed(caller)
+			res, err := i.PreviewSettingsRestrictedWithJavaAgent(p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM, restrictJVM, allowJavaAgent)
 			if err != nil {
-				return nil, ops.Wrap(400, err)
+				return nil, wrapRestrictedJVMError(caller, err)
 			}
 			return res, nil
 		},
@@ -1267,4 +1275,19 @@ func schedText(ss []inst.Schedule) string {
 		parts = append(parts, t)
 	}
 	return strings.Join(parts, "；")
+}
+
+func restrictedJavaAgentAllowed(caller ops.Caller) bool {
+	if caller.Source.AI() || !isLinuxHeadless() || caller.Local || !caller.RemoteAdmin {
+		return false
+	}
+	return app.GetConfig().AllowRemoteJavaAgent
+}
+
+func wrapRestrictedJVMError(caller ops.Caller, err error) error {
+	if errors.Is(err, inst.ErrRestrictedJavaAgentDisabled) &&
+		!caller.Source.AI() && isLinuxHeadless() && !caller.Local && caller.RemoteAdmin && !app.GetConfig().AllowRemoteJavaAgent {
+		return ops.Errorf(400, "默认禁止远程挂载 Java 代理；确需使用当前服务器文件夹内的代理包（如外置登录），请在服务器终端执行 sudo minedeck config --allow-remote-javaagent=true 开启")
+	}
+	return ops.Wrap(400, err)
 }

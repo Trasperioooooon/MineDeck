@@ -28,6 +28,7 @@ import (
 	"minedeck/internal/dl"
 	"minedeck/internal/inst"
 	"minedeck/internal/java"
+	"minedeck/internal/mcp"
 	"minedeck/internal/modpack"
 	"minedeck/internal/ops"
 	"minedeck/internal/serverpack"
@@ -240,6 +241,146 @@ func TestAttack_T5_JVMDangerousArgs(t *testing.T) {
 		}
 		_ = resetExtraJVM(nil)
 	})
+}
+
+// TestAttack_T5b_RemoteJavaAgentHostCLISwitch 验证仅主机 CLI 开关 --allow-remote-javaagent 的安全边界：
+// 1. 默认关闭时，Linux RemoteAdmin 添加 -javaagent 被拦截并提示在服务器终端执行 minedeck config --allow-remote-javaagent=true；
+// 2. 网页 PUT /api/config 试图篡改 allowRemoteJavaAgent 返回 403 且配置不变；
+// 3. 仅经 /_local/config（local.sock）开启后，人工 RemoteAdmin 允许添加位于实例文件夹内的合法 .jar 代理（含 =options），但越界、非 .jar、不存在、符号链接及其他危险 JVM 参数仍全部拦截；
+// 4. 即使已开启 allowRemoteJavaAgent，所有 AI 调用方（助手提案/执行、MCP、游戏内 AI）仍永远禁止提议或写入 -javaagent。
+func TestAttack_T5b_RemoteJavaAgentHostCLISwitch(t *testing.T) {
+	t.Cleanup(app.SetLinuxHeadlessForTest(true))
+	e, localTok, _ := attackSeedEnv(t, app.ListenModePublic, []string{"127.0.0.1"}, []string{"panel.example.com"})
+	sessRec, rawCookie := sessions.Create("198.51.100.33", "TestBrowser/1.0", false)
+	outsideDir := t.TempDir()
+
+	instObj, err := e.mgr.Get("生存服")
+	if err != nil {
+		t.Fatalf("get inst: %v", err)
+	}
+	mustWriteFile := func(p string, data []byte) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWriteFile(filepath.Join(instObj.Dir, "agents", "authlib-injector.jar"), []byte("dummy-agent-jar"))
+	mustWriteFile(filepath.Join(instObj.Dir, "agents", "notes.txt"), []byte("not-a-jar"))
+	mustWriteFile(filepath.Join(outsideDir, "outside-agent.jar"), []byte("outside"))
+
+	resetExtraJVM := func() {
+		_, err := e.mgr.UpdateSettingsWithResult("生存服", 0, 0, "", &[]string{})
+		if err != nil {
+			t.Fatalf("reset extraJvm: %v", err)
+		}
+	}
+	resetExtraJVM()
+
+	// 1. 默认关闭时，远程管理员尝试挂载实例内合法 agent.jar 仍被拒绝，并给出 CLI 开启提示
+	payloadValid, _ := json.Marshal(map[string]any{
+		"extraJvm": []string{"-javaagent:agents/authlib-injector.jar=https://example.com/api/yggdrasil"},
+	})
+	codeOff, bodyOff := attackSessionReq(t, e.h, "PUT", "/api/instances/生存服/settings", rawCookie, sessRec.CSRFToken, payloadValid, "")
+	if codeOff != 400 || !strings.Contains(bodyOff, "minedeck config --allow-remote-javaagent=true") {
+		t.Fatalf("默认关闭时 RemoteAdmin 设置 -javaagent 期望 400 并含开启命令提示，实际 code=%d body=%s", codeOff, bodyOff)
+	}
+
+	// 2. 网页端 PUT /api/config 越权篡改 allowRemoteJavaAgent 必须被拦截
+	tamperBody, _ := json.Marshal(map[string]any{"allowRemoteJavaAgent": true})
+	tamperCode, _ := attackSessionReq(t, e.h, "PUT", "/api/config", rawCookie, sessRec.CSRFToken, tamperBody, "")
+	if tamperCode != 403 {
+		t.Fatalf("网页 PUT /api/config 修改 allowRemoteJavaAgent 期望 403，实际 %d", tamperCode)
+	}
+	if app.GetConfig().AllowRemoteJavaAgent {
+		t.Fatalf("网页 PUT /api/config 不得修改 AllowRemoteJavaAgent")
+	}
+
+	// 3. 通过 local.sock 的 /_local/config 模拟主机 CLI 开启 --allow-remote-javaagent=true
+	localReq, _ := http.NewRequest(http.MethodPost, "http://localhost/_local/config", strings.NewReader(`{"allowRemoteJavaAgent":true}`))
+	localReq = localReq.WithContext(mcp.WithLocalSocket(localReq.Context()))
+	localReq.RemoteAddr = "@"
+	localReq.Host = "localhost"
+	localReq.Header.Set("Content-Type", "application/json")
+	localReq.Header.Set("X-Token", localTok)
+	localRec := httptest.NewRecorder()
+	e.h.ServeHTTP(localRec, localReq)
+	if localRec.Code != 200 || !app.GetConfig().AllowRemoteJavaAgent {
+		t.Fatalf("/_local/config 开启 allowRemoteJavaAgent 失败: code=%d body=%s flag=%v", localRec.Code, localRec.Body.String(), app.GetConfig().AllowRemoteJavaAgent)
+	}
+
+	// 开启后：实例内普通 .jar + =options 放行（预览与保存皆可）
+	prevCode, prevBody := attackSessionReq(t, e.h, "POST", "/api/instances/生存服/settings/preview", rawCookie, sessRec.CSRFToken, payloadValid, "")
+	if prevCode != 200 {
+		t.Fatalf("开启开关后预览合法 -javaagent 期望 200，实际 %d: %s", prevCode, prevBody)
+	}
+	saveCode, saveBody := attackSessionReq(t, e.h, "PUT", "/api/instances/生存服/settings", rawCookie, sessRec.CSRFToken, payloadValid, "")
+	if saveCode != 200 {
+		t.Fatalf("开启开关后保存合法 -javaagent 期望 200，实际 %d: %s", saveCode, saveBody)
+	}
+	updated, err := e.mgr.Get("生存服")
+	if err != nil || !slices.Contains(updated.ExtraJVMSnapshot(), "-javaagent:agents/authlib-injector.jar=https://example.com/api/yggdrasil") {
+		t.Fatalf("保存后 instance.json 应保留合法 -javaagent 参数: %+v err=%v", updated.ExtraJVMSnapshot(), err)
+	}
+	resetExtraJVM()
+
+	// 开启后：路径逃逸、绝对路径、不存在文件、非 .jar 及其他危险 JVM 参数依然全部拦截
+	badPayloads := []string{
+		"-javaagent:../outside-agent.jar",
+		"-javaagent:/tmp/outside-agent.jar",
+		"-javaagent:agents/missing.jar",
+		"-javaagent:agents/notes.txt",
+		"-javaagent:agents/../agents/authlib-injector.jar",
+		"-XX:OnError=echo evil",
+	}
+	for _, arg := range badPayloads {
+		b, _ := json.Marshal(map[string]any{"extraJvm": []string{arg}})
+		c, resp := attackSessionReq(t, e.h, "PUT", "/api/instances/生存服/settings", rawCookie, sessRec.CSRFToken, b, "")
+		if c != 400 {
+			t.Errorf("开启 allowRemoteJavaAgent 后非法参数 %q 期望 400，实际 %d (%s)", arg, c, resp)
+		}
+	}
+
+	// 若系统支持符号链接，验证符号链接代理文件与符号链接子目录均被拒绝
+	symProbe := filepath.Join(instObj.Dir, "agents", "sym-agent.jar")
+	if err := os.Symlink(filepath.Join(outsideDir, "outside-agent.jar"), symProbe); err == nil {
+		b, _ := json.Marshal(map[string]any{"extraJvm": []string{"-javaagent:agents/sym-agent.jar"}})
+		c, _ := attackSessionReq(t, e.h, "PUT", "/api/instances/生存服/settings", rawCookie, sessRec.CSRFToken, b, "")
+		if c != 400 {
+			t.Errorf("符号链接代理文件期望 400，实际 %d", c)
+		}
+	}
+	symSub := filepath.Join(instObj.Dir, "sym-sub")
+	if err := os.Symlink(filepath.Join(instObj.Dir, "agents"), symSub); err == nil {
+		b, _ := json.Marshal(map[string]any{"extraJvm": []string{"-javaagent:sym-sub/authlib-injector.jar"}})
+		c, _ := attackSessionReq(t, e.h, "PUT", "/api/instances/生存服/settings", rawCookie, sessRec.CSRFToken, b, "")
+		if c != 400 {
+			t.Errorf("符号链接子目录内的代理期望 400，实际 %d", c)
+		}
+	}
+
+	// 4. 即使已开启 allowRemoteJavaAgent，AI 调用方（应用内助手 / MCP / 游戏内 AI）仍永远禁止提议或写入 -javaagent
+	ctx := context.Background()
+	for _, aiCaller := range []ops.Caller{
+		{Source: ops.SrcAssistant, Actor: "AI 助手", Session: "s-agent", SessionID: sessRec.ID, RemoteAdmin: true},
+		{Source: ops.SrcMCP, Actor: "MCPClient", Local: true},
+		{Source: ops.SrcGameChat, Actor: "GameAI", Local: true},
+	} {
+		wantCode := 400
+		if aiCaller.Source == ops.SrcGameChat {
+			wantCode = 403
+		}
+		res, err := e.reg.Do(ctx, aiCaller, "instance.settings.set", ops.ArgsOf(map[string]any{
+			"inst":     "生存服",
+			"extraJvm": []string{"-javaagent:agents/authlib-injector.jar"},
+		}))
+		if _, isProp := res.(*ops.Proposal); err == nil || isProp || ops.CodeOf(err) != wantCode || len(e.reg.Pending("")) > 0 {
+			t.Errorf("AI 调用方 %s 在开启 allowRemoteJavaAgent 后仍必须被禁止 -javaagent 且零提案: res=%v err=%v wantCode=%d gotCode=%d pending=%d",
+				aiCaller.Source, res, err, wantCode, ops.CodeOf(err), len(e.reg.Pending("")))
+		}
+	}
 }
 
 // TestAttack_T6_AdoptSmuggling 验证 F2 修复：Linux RemoteAdmin 接管 imports/ 子目录时，

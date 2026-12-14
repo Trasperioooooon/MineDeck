@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -255,6 +256,12 @@ func (c *cat) appOps() {
 			"frpsTokenClear":      ops.Boolean("为 true 时清除已保存的全局自建 frps 认证令牌（仅本机）"),
 		}),
 		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			var rawKeys map[string]json.RawMessage
+			if json.Unmarshal(a, &rawKeys) == nil {
+				if _, has := rawKeys["allowRemoteJavaAgent"]; has {
+					return nil, ops.Errorf(403, "远程挂载 Java 代理开关仅支持在服务器终端执行 minedeck config --allow-remote-javaagent 修改，禁止通过网页修改")
+				}
+			}
 			body, err := bind[configPatch](a)
 			if err != nil {
 				return nil, err

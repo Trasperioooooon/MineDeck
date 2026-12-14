@@ -171,4 +171,12 @@ func TestRuntimeCLISubcommandsOverLocalSockInPublicMode(t *testing.T) {
 	if got := redactor.Text("X-Token=" + newTok); got != "X-Token=***" || strings.Contains(got, newTok) {
 		t.Fatalf("Redactor failed to mask rotated token after minedeck token-reset: got %q", got)
 	}
+
+	// 5. runtime config --allow-remote-javaagent 热更新
+	if handled, code, out := runSubcmdWithIO(t, "", "config", "--datadir", dir, "--allow-remote-javaagent=true"); !handled || code != 0 || !app.GetConfig().AllowRemoteJavaAgent {
+		t.Fatalf("runtime --allow-remote-javaagent=true failed: handled=%v code=%d active=%v out=%s", handled, code, app.GetConfig().AllowRemoteJavaAgent, out)
+	}
+	if handled, code, out := runSubcmdWithIO(t, "", "config", "--datadir", dir, "--allow-remote-javaagent=false"); !handled || code != 0 || app.GetConfig().AllowRemoteJavaAgent {
+		t.Fatalf("runtime --allow-remote-javaagent=false failed: handled=%v code=%d active=%v out=%s", handled, code, app.GetConfig().AllowRemoteJavaAgent, out)
+	}
 }

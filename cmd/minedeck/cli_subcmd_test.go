@@ -588,6 +588,38 @@ func TestConfigAllowLocalWebhookURL(t *testing.T) {
 	}
 }
 
+func TestConfigAllowRemoteJavaAgent(t *testing.T) {
+	saveCLIEnv(t)
+	dir := t.TempDir()
+	handled, code, out := runSubcmdWithIO(t, "Str0ng!Agent#2026\n",
+		"setup", "--datadir", dir, "--accept-tos", "--password-stdin", "--mode", "local")
+	if !handled || code != 0 {
+		t.Fatalf("setup failed: code=%d out=%s", code, out)
+	}
+	customSrv := filepath.Join(dir, "srv-agent")
+	handled, code, out = runSubcmdWithIO(t, "", "config", "--datadir", dir, "--servers-dir", customSrv, "--allow-remote-javaagent=true")
+	if !handled || code != 0 {
+		t.Fatalf("config --allow-remote-javaagent=true failed: code=%d out=%s", code, out)
+	}
+	app.SetDataDir(dir)
+	_ = app.Init()
+	cfg := app.GetConfig()
+	if !cfg.AllowRemoteJavaAgent || cfg.ServersDir != filepath.Clean(customSrv) {
+		t.Fatalf("unexpected config after enabling allowRemoteJavaAgent: %+v", cfg)
+	}
+
+	handled, code, out = runSubcmdWithIO(t, "", "config", "--datadir", dir, "--allow-remote-javaagent=false")
+	if !handled || code != 0 {
+		t.Fatalf("config --allow-remote-javaagent=false failed: code=%d out=%s", code, out)
+	}
+	app.SetDataDir(dir)
+	_ = app.Init()
+	cfg = app.GetConfig()
+	if cfg.AllowRemoteJavaAgent || cfg.ServersDir != filepath.Clean(customSrv) {
+		t.Fatalf("config --allow-remote-javaagent=false failed or clobbered serversDir: %+v", cfg)
+	}
+}
+
 // TestUnixRootRefusesNonRootDataDirBeforeLockOrWrite 跨平台验证以 root 操作非 root 属主数据目录时：
 // 1. setup、passwd、config、tls-regen、token-reset、auth-unban 与 runSingleWriter 均在触碰 .minedeck.lock 或写任何文件前立即拒绝并提示 sudo -u 降权命令；
 // 2. 只读子命令 minedeck url 在离线分支直接只读解析 config.json，不在非 root 数据目录内新建任何子目录或修改 config.json。
@@ -935,5 +967,14 @@ func TestWriteListenRuntimeNonLinuxCreatesNothingAndConfigAndTLSGuards(t *testin
 	}
 	if !strings.Contains(strings.ToLower(setupRunOut), "restart") || !strings.Contains(setupRunOut, "sudo systemctl restart minedeck") {
 		t.Fatalf("running setup must print restart hint with sudo systemctl restart minedeck, got:\n%s", setupRunOut)
+	}
+
+	handled, code, agentOnOut := runSubcmdWithIO(t, "", "config", "--datadir", rtDir, "--allow-remote-javaagent=true")
+	if !handled || code != 0 || !app.GetConfig().AllowRemoteJavaAgent {
+		t.Fatalf("running config --allow-remote-javaagent=true failed: handled=%v code=%d active=%v out=%s", handled, code, app.GetConfig().AllowRemoteJavaAgent, agentOnOut)
+	}
+	handled, code, agentOffOut := runSubcmdWithIO(t, "", "config", "--datadir", rtDir, "--allow-remote-javaagent=false")
+	if !handled || code != 0 || app.GetConfig().AllowRemoteJavaAgent {
+		t.Fatalf("running config --allow-remote-javaagent=false failed: handled=%v code=%d active=%v out=%s", handled, code, app.GetConfig().AllowRemoteJavaAgent, agentOffOut)
 	}
 }

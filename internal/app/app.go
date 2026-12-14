@@ -73,6 +73,7 @@ type Config struct {
 	AccessPasswordHash   string   `json:"accessPasswordHash,omitempty"`   // 远程访问密码哈希（bcrypt；兼容旧版 SHA-256 hex，登录成功自动升级）
 	AllowLocalAIURL      bool     `json:"allowLocalAiUrl,omitempty"`      // Linux 服务模式下是否允许 AI 接口访问本机回环与 ollama 预设（仅命令行可改）
 	AllowLocalWebhookURL bool     `json:"allowLocalWebhookUrl,omitempty"` // Linux 服务模式下是否允许事件推送访问本机回环与内网私网地址（仅命令行可改）
+	AllowRemoteJavaAgent bool     `json:"allowRemoteJavaAgent,omitempty"` // Linux 服务模式下是否允许远程管理员设置服务器文件夹内的 -javaagent 代理（仅命令行可改）
 	MinimizeToTray       bool     `json:"minimizeToTray,omitempty"`       // 关闭窗口时最小化到托盘（服务器不停），默认关
 	// TrayHinted 第一次点关闭按钮把窗口缩到托盘时，已经用系统通知提醒过一次（可用性走查 R17）。只由 TrayHintOnce 写，
 	// PUT /api/config 不收这个键
