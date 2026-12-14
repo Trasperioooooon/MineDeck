@@ -804,11 +804,7 @@ SRC_DIR=""
 
 if [ -n "$LOCAL_ARCHIVE" ]; then
   [ -f "$LOCAL_ARCHIVE" ] || die "找不到指定的压缩包: $LOCAL_ARCHIVE"
-  if [ -n "$EXPECTED_SHA256" ]; then
-    actual_sum="$(calc_sha256 "$LOCAL_ARCHIVE")"
-    want_sum="$(printf '%s' "$EXPECTED_SHA256" | tr '[:upper:]' '[:lower:]')"
-    [ "$actual_sum" = "$want_sum" ] || die "压缩包 SHA-256 校验失败（期望 ${want_sum}，实际 ${actual_sum}）"
-  else
+  if [ -z "$EXPECTED_SHA256" ]; then
     echo "警告: 未提供 --sha256，无法核验本地压缩包完整性与来源，而安装过程将以 root 权限更新系统服务！" >&2
     if [ ! -t 0 ]; then
       die "非交互环境必须附带 --sha256 <64位哈希> 后重试"
@@ -820,11 +816,25 @@ if [ -n "$LOCAL_ARCHIVE" ]; then
     fi
     [ "$confirm" = "yes" ] || die "已取消安装"
   fi
-  verify_tar_archive_members "$LOCAL_ARCHIVE"
   STAGING_DIR="$(mktemp -d)"
-  tar --no-same-owner --no-same-permissions -xzf "$LOCAL_ARCHIVE" -C "$STAGING_DIR"
-  verify_extracted_dir "$STAGING_DIR"
-  SRC_DIR="$STAGING_DIR"
+  chmod 0700 "$STAGING_DIR"
+  EXTRACTED_DIR="${STAGING_DIR}/extracted"
+  mkdir "$EXTRACTED_DIR"
+  chmod 0700 "$EXTRACTED_DIR"
+  ARCHIVE_COPY="${STAGING_DIR}/archive.tar.gz"
+  # 一次性复制到私有临时目录后再核验哈希、成员与解包，消除外部路径 TOCTOU 替换风险。
+  cp -L -- "$LOCAL_ARCHIVE" "$ARCHIVE_COPY" || die "复制压缩包失败: $LOCAL_ARCHIVE"
+  [ ! -L "$ARCHIVE_COPY" ] && [ -f "$ARCHIVE_COPY" ] && [ -s "$ARCHIVE_COPY" ] || die "压缩包副本无效或为空: $ARCHIVE_COPY"
+  chmod 0600 "$ARCHIVE_COPY"
+  if [ -n "$EXPECTED_SHA256" ]; then
+    actual_sum="$(calc_sha256 "$ARCHIVE_COPY")"
+    want_sum="$(printf '%s' "$EXPECTED_SHA256" | tr '[:upper:]' '[:lower:]')"
+    [ "$actual_sum" = "$want_sum" ] || die "压缩包 SHA-256 校验失败（期望 ${want_sum}，实际 ${actual_sum}）"
+  fi
+  verify_tar_archive_members "$ARCHIVE_COPY"
+  tar --no-same-owner --no-same-permissions -xzf "$ARCHIVE_COPY" -C "$EXTRACTED_DIR"
+  verify_extracted_dir "$EXTRACTED_DIR"
+  SRC_DIR="$EXTRACTED_DIR"
 elif [ -z "$TARGET_VERSION" ] && [ -n "$SCRIPT_DIR" ] && [ -f "${SCRIPT_DIR}/minedeck" ] && [ -f "${SCRIPT_DIR}/minedeck.service" ]; then
   verify_extracted_dir "$SCRIPT_DIR"
   SRC_DIR="$SCRIPT_DIR"
@@ -952,6 +962,7 @@ if [ "$READONLY_BIN" -eq 1 ]; then
   cat <<EOF
 首次使用与设置访问密码（以 ${SERVICE_USER} 用户执行）:
   sudo -u ${SERVICE_USER} MINEDECK_DATA_DIR=${DATA_DIR} minedeck setup
+  （执行 setup 修改监听模式或证书后，需执行 sudo systemctl restart minedeck 重启服务生效）
   sudo -u ${SERVICE_USER} MINEDECK_DATA_DIR=${DATA_DIR} minedeck passwd
   sudo -u ${SERVICE_USER} MINEDECK_DATA_DIR=${DATA_DIR} minedeck url
 EOF
@@ -959,6 +970,7 @@ else
   cat <<EOF
 首次使用与设置访问密码（${PUBLIC_BIN} 包装脚本会自动降权为 ${SERVICE_USER} 用户并绑定数据目录）:
   sudo minedeck setup
+  （执行 setup 修改监听模式或证书后，需执行 sudo systemctl restart minedeck 重启服务生效）
   sudo minedeck passwd
   sudo minedeck url
 EOF
@@ -971,8 +983,4 @@ cat <<EOF
   如需将服务器或备份放到其他挂载盘，或接管外部目录，请执行:
     sudo systemctl edit minedeck
   写入 [Service] 与 ReadWritePaths=/你的目录 后重启服务（sudo systemctl restart minedeck）。
-
-若当前版本尚未合并命令行初始化子命令，可先通过日志查看本机启动令牌并用 SSH 端口转发访问:
-  sudo journalctl -u minedeck -n 50 --no-pager
-  ssh -L 27333:127.0.0.1:27333 <你的服务器>
 EOF

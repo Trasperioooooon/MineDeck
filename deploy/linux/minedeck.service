@@ -30,6 +30,11 @@ ProtectHostname=yes
 RestrictNamespaces=yes
 LockPersonality=yes
 CapabilityBoundingSet=
+SystemCallArchitectures=native
+RestrictRealtime=yes
+RemoveIPC=yes
+# 封禁云厂商链路本地与实例元数据地址，防止恶意模组或插件窃取云主机凭据
+IPAddressDeny=169.254.0.0/16 100.100.100.200/32 fd00:ec2::254/128
 
 # 停止与更新重启衔接（42 为应用内自更新后的约定重启退出码）
 TimeoutStopSec=90s

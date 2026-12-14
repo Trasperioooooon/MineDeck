@@ -20,8 +20,10 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 		if problem := secret.KeyFileProblem(); ok && problem != "" {
 			data["keyFileError"] = problem
 		}
-		if warn := update.SystemdEnvWarning(); ok && warn != "" {
-			data["serviceUnitWarning"] = warn
+		if data, ok := body["data"].(map[string]any); ok {
+			if warn := update.SystemdEnvWarning(); warn != "" {
+				data["serviceUnitWarning"] = warn
+			}
 		}
 	})
 }

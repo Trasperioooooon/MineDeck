@@ -16,11 +16,11 @@ import (
 
 func TestUnescapeMountinfoField(t *testing.T) {
 	cases := map[string]string{
-		"/mnt/data":              "/mnt/data",
-		`/mnt/my\040disk`:        "/mnt/my disk",
-		`/mnt/a\011b\012c\134d`:  "/mnt/a\tb\nc\\d",
-		`/mnt/bad\999escape`:     `/mnt/bad\999escape`,
-		`/mnt/trailing\04`:       `/mnt/trailing\04`,
+		"/mnt/data":             "/mnt/data",
+		`/mnt/my\040disk`:       "/mnt/my disk",
+		`/mnt/a\011b\012c\134d`: "/mnt/a\tb\nc\\d",
+		`/mnt/bad\999escape`:    `/mnt/bad\999escape`,
+		`/mnt/trailing\04`:      `/mnt/trailing\04`,
 	}
 	for in, want := range cases {
 		if got := unescapeMountinfoField(in); got != want {

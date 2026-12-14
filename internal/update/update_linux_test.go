@@ -28,9 +28,9 @@ import (
 )
 
 const (
-	updateHelperEnv     = "MINEDECK_UPDATE_TEST_HELPER"
-	updateHelperLockEnv = "MINEDECK_UPDATE_TEST_LOCK"
-	updateHelperOutEnv  = "MINEDECK_UPDATE_TEST_OUT"
+	updateHelperEnv      = "MINEDECK_UPDATE_TEST_HELPER"
+	updateHelperLockEnv  = "MINEDECK_UPDATE_TEST_LOCK"
+	updateHelperOutEnv   = "MINEDECK_UPDATE_TEST_OUT"
 	updateHelperExeEnv   = "MINEDECK_UPDATE_TEST_EXE"
 	updateHelperArgsEnv  = "MINEDECK_UPDATE_TEST_ARGS"
 	updateHelperStdioEnv = "MINEDECK_UPDATE_TEST_STDIO"
