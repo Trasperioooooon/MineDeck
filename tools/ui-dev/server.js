@@ -32,13 +32,14 @@ function authOf(state, req) {
     hasTokenAuth: false,
   };
 }
-const effListenModeOf = s => s.listenMode || ((s.lanActive ?? s.config.listenLan) ? "lan" : (s.headless ? "local" : ""));
-const rawListenModeOf = s => s.listenMode || (s.config.listenLan ? "lan" : (s.headless ? "local" : ""));
+const runtimeListenModeOf = s => s.listenMode || ((s.lanActive ?? s.config.listenLan) ? "lan" : (s.headless ? "local" : ""));
+const configuredListenModeOf = s => s.listenMode || (s.config.listenLan ? "lan" : (s.headless ? "local" : ""));
 const isRemoteSwitchLocked = s => Boolean(
   s && s.headless && (
     (Array.isArray(s.trustedProxies) && s.trustedProxies.length > 0)
     || s.listenMode === "public"
-    || effListenModeOf(s) === "public"
+    || runtimeListenModeOf(s) === "public"
+    || configuredListenModeOf(s) === "public"
   )
 );
 function isLocalMediaOrDownloadRoute(m, p) {
@@ -4166,7 +4167,7 @@ function handler(state, ui, portOf) {
 
       if (p === "/api/auth/probe" && m === "GET") {
         const needLogin = Boolean(state.requireLogin && !hasTokenAuth && !activeSess && !(isMediaOrDl && hasMediaCookie));
-        const https = Boolean(state.https || state.tlsActive);
+        const https = Boolean(state.https);
         return okTop(res, { needLogin, https }, { needLogin, https });
       }
       if (p === "/api/login" && m === "POST") {
@@ -4271,9 +4272,9 @@ function handler(state, ui, portOf) {
       if (p === "/api/app") {
         const baseDir = state.base || "D:\\MineDeck";
         const baseSep = /[\\/]$/.test(baseDir) ? baseDir : baseDir + "\\";
-        const effListen = effListenModeOf(state);
-        const listenMode = rawListenModeOf(state);
-        const httpsOn = !!(state.https || state.tlsActive);
+        const listenMode = runtimeListenModeOf(state);
+        const effListen = configuredListenModeOf(state);
+        const httpsOn = !!state.https;
         const tlsActiveOn = !!(state.tlsActive || state.https);
         const tlsSelfSigned = "tlsSelfSigned" in state ? !!state.tlsSelfSigned : true;
         const remoteSwitchLocked = isRemoteSwitchLocked(state);
@@ -4315,7 +4316,7 @@ function handler(state, ui, portOf) {
           remoteSwitchLocked,
           authMode,
           ...sessExtra,
-          unseenAuthAlerts: unseenAlerts,
+          ...(unseenAlerts > 0 ? { unseenAuthAlerts: unseenAlerts } : {}),
           ...keyErrExtra,
           updateChannel: updateChannelOf(state),
           ...(state.startupUpdate ? { startupUpdate: state.startupUpdate } : {}),

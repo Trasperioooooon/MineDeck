@@ -236,7 +236,7 @@ func readValidatedPassword(passwordStdin bool) (string, error) {
 }
 
 func splitCommaList(s string) []string {
-	var out []string
+	out := []string{}
 	for _, p := range strings.Split(s, ",") {
 		p = strings.TrimSpace(p)
 		if p != "" {
@@ -273,6 +273,12 @@ func runSetupCmd(globalDir string, args []string) error {
 	if *showTOS {
 		printFullTOS(os.Stdout)
 		return nil
+	}
+	if *localPortFlag < 1 || *localPortFlag > 65535 {
+		return fmt.Errorf("无效 --local-port：%d（有效范围 1-65535）", *localPortFlag)
+	}
+	if *portFlag < 1 || *portFlag > 65535 {
+		return fmt.Errorf("无效 --port：%d（有效范围 1-65535）", *portFlag)
 	}
 
 	dataDir, err := resolveDataDirForCLI(*dirFlag)
@@ -400,6 +406,11 @@ func runSetupCmd(globalDir string, args []string) error {
 		}
 	}
 
+	if len(hosts) > 0 {
+		if err := web.ValidateAllowedHostEntries(hosts); err != nil {
+			return err
+		}
+	}
 	if wantSelfSigned && certPath == "" {
 		c, k, fp, _, err := generateSelfSignedCert(dataDir, hosts, mode == app.ListenModeLAN)
 		if err != nil {
@@ -411,9 +422,8 @@ func runSetupCmd(globalDir string, args []string) error {
 	// 若用户填的地址未带端口且非反代直连非常规端口，为 allowedHosts 自动补齐当前端口（去重）
 	needPortInAllowed := len(proxies) == 0 && ((certPath != "" && *portFlag != 443) || (certPath == "" && *portFlag != 80))
 	allowed := web.MergeAllowedHosts(nil, hosts, *portFlag, needPortInAllowed)
-
-	if *localPortFlag < 1 || *localPortFlag > 65535 {
-		return fmt.Errorf("无效 --local-port：%d", *localPortFlag)
+	if allowed == nil {
+		allowed = []string{}
 	}
 
 	tosVersion := app.CurrentTosVersion
@@ -712,6 +722,9 @@ func runTLSRegenCmd(globalDir string, args []string) error {
 			portExplicit = true
 		}
 	})
+	if portExplicit && (*portFlag < 1 || *portFlag > 65535) {
+		return fmt.Errorf("无效 --port：%d（有效范围 1-65535）", *portFlag)
+	}
 	hosts := splitCommaList(*hostFlag)
 	if len(hosts) > 0 {
 		if err := web.ValidateAllowedHostEntries(hosts); err != nil {
@@ -727,9 +740,12 @@ func runTLSRegenCmd(globalDir string, args []string) error {
 	}
 	port := *portFlag
 	if !portExplicit {
-		if rt, ok := readListenRuntime(dataDir); ok && rt.Port > 0 {
+		if rt, ok := readListenRuntime(dataDir); ok && rt.Port >= 1 && rt.Port <= 65535 {
 			port = rt.Port
 		}
+	}
+	if port < 1 || port > 65535 {
+		return fmt.Errorf("无效 --port：%d（有效范围 1-65535）", port)
 	}
 
 	var result web.RegenerateSelfSignedResult
@@ -896,7 +912,7 @@ func runConfigCmd(globalDir string, args []string) error {
 
 	activePort := app.DefaultWebPort
 	rt, running := readListenRuntime(dataDir)
-	if running && rt.Port > 0 {
+	if running && rt.Port >= 1 && rt.Port <= 65535 {
 		activePort = rt.Port
 	}
 	if visited["add-allowed-host"] {

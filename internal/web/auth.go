@@ -616,6 +616,10 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if body.LocalPort != nil && (*body.LocalPort < 1 || *body.LocalPort > 65535) {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("无效 localPort：%d（有效范围 1-65535）", *body.LocalPort))
+		return
+	}
 	if body.AllowedHosts != nil && len(*body.AllowedHosts) > 0 {
 		if err := ValidateAllowedHostEntries(*body.AllowedHosts); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
@@ -623,6 +627,10 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	if body.AddAllowedHosts != nil {
+		if body.Port < 0 || body.Port > 65535 {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("无效端口：%d（有效范围 1-65535）", body.Port))
+			return
+		}
 		if len(*body.AddAllowedHosts) == 0 {
 			writeErr(w, http.StatusBadRequest, errors.New("addAllowedHosts 不能为空"))
 			return
@@ -726,10 +734,14 @@ func (s *Server) handleLocalTLSRegen(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if body.Port < 0 || body.Port > 65535 {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("无效端口：%d（有效范围 1-65535）", body.Port))
+		return
+	}
 	res, err := RegenerateSelfSignedTLS(app.Base, body.Hosts, body.LAN, body.Port, body.Force)
 	if err != nil {
 		code := http.StatusInternalServerError
-		if errors.Is(err, ErrTLSRegenRequiresForce) {
+		if errors.Is(err, ErrTLSRegenRequiresForce) || errors.Is(err, ErrTLSRegenInvalidArg) {
 			code = http.StatusBadRequest
 		}
 		writeErr(w, code, err)

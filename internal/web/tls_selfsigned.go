@@ -38,6 +38,9 @@ func IsSelfSignedTLS(cfg app.Config) bool {
 // ErrTLSRegenRequiresForce 表示未传入 --force 时拒绝覆盖自定义证书或擅自开启内置 HTTPS。
 var ErrTLSRegenRequiresForce = errors.New("未传入 --force 拒绝更改当前 TLS 证书状态")
 
+// ErrTLSRegenInvalidArg 表示自签证书重签请求的端口或主机参数不合法。
+var ErrTLSRegenInvalidArg = errors.New("自签证书重签参数无效")
+
 // ValidateAllowedHostEntries 校验 allowedHosts 条目格式，拒绝协议头、路径、查询串、锚点、空白与非法 host:port。
 func ValidateAllowedHostEntries(hosts []string) error {
 	for _, raw := range hosts {
@@ -345,8 +348,16 @@ func RegenerateSelfSignedTLS(dataDir string, extraHosts []string, forceLAN bool,
 	selfSignedMu.Lock()
 	defer selfSignedMu.Unlock()
 
-	if port <= 0 {
+	if port < 0 || port > 65535 {
+		return RegenerateSelfSignedResult{}, fmt.Errorf("%w：端口超出范围（%d），有效范围 1-65535", ErrTLSRegenInvalidArg, port)
+	}
+	if port == 0 {
 		port = app.DefaultWebPort
+	}
+	if len(extraHosts) > 0 {
+		if err := ValidateAllowedHostEntries(extraHosts); err != nil {
+			return RegenerateSelfSignedResult{}, fmt.Errorf("%w：%v", ErrTLSRegenInvalidArg, err)
+		}
 	}
 	cfg := app.GetConfig()
 	if !force {

@@ -508,7 +508,16 @@ const (
 
 // IsSelfSignedTLS 判断当前配置是否启用了 MineDeck 内置生成的自签 TLS 证书。
 func IsSelfSignedTLS(cfg Config) bool {
-	return cfg.HasTLS() && filepath.Base(strings.TrimSpace(cfg.TLSCertFile)) == SelfSignedCertFilename
+	if !cfg.HasTLS() {
+		return false
+	}
+	cert := filepath.Clean(strings.TrimSpace(cfg.TLSCertFile))
+	key := filepath.Clean(strings.TrimSpace(cfg.TLSKeyFile))
+	if strings.TrimSpace(Base) != "" {
+		return cert == filepath.Clean(filepath.Join(DataDir(), SelfSignedCertFilename)) &&
+			key == filepath.Clean(filepath.Join(DataDir(), SelfSignedKeyFilename))
+	}
+	return filepath.Base(cert) == SelfSignedCertFilename && filepath.Base(key) == SelfSignedKeyFilename
 }
 
 // IsRemoteSwitchLocked 判断 Linux 无界面模式下是否因反向代理或 public 模式而禁止在网页中切换远程开关。
