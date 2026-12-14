@@ -33,6 +33,7 @@ const TIP_RESTART = "手机远程管理已开启，重启 MineDeck 后生效；�
 const TIP_FW = "若局域网设备仍无法访问，请以管理员身份在 CMD 中运行此命令，放行防火墙端口。";
 const TIP_FW_LINUX = "Linux 环境可通过防火墙命令或路由器端口转发说明检查连通性。";
 const TIP_CLI = "Linux 无界面版中，监听模式、TLS 证书与可信反向代理通过服务器命令行（minedeck setup / minedeck config）管理；修改后重启服务生效。";
+const TIP_RO_LOCKED = "已配置可信反向代理或公网模式，不能在网页中开关；请在服务器命令行执行 minedeck config 修改并执行 sudo systemctl restart minedeck 重启服务生效。";
 const NEED_PW = "请先设置访问密码；输入并点击保存后，将同时开启手机远程管理";
 
 const AUDIT_LABELS = {
@@ -107,6 +108,8 @@ export function mount(ctx) {
     local: true,
     headless: false,
     weakPassword: false,
+    remoteSwitchLocked: false,
+    tlsSelfSigned: false,
     authMode: "",
     localPort: 0,
     keyFileError: "",
@@ -129,10 +132,18 @@ export function mount(ctx) {
     }
     return `netsh advfirewall firewall add rule name="MineDeck" dir=in action=allow protocol=TCP localport=${st.port}`;
   };
-  const pwTip = () => (st.set
-    ? "已设置访问密码（至少 12 个字符，最长 72 字节）；如需修改，输入新密码并保存即可"
-    : "开启手机远程管理前必须先设置访问密码（至少 12 个字符，最长 72 字节）");
-  const pwPh = () => (st.set ? "已设置（至少 12 个字符，最长 72 字节）" : "至少 12 个字符，最长 72 字节（必填）");
+  const isSwitchLocked = () => st.headless
+    && (st.remoteSwitchLocked || st.listenMode === "public" || st.trustedProxies.length > 0 || st.localPort > 0);
+  const pwTip = () => st.headless
+    ? (st.set
+      ? "已设置访问密码（至少 12 个字符，最长 72 字节）；如需修改，输入新密码并保存即可"
+      : "开启手机远程管理前必须先设置访问密码（至少 12 个字符，最长 72 字节）")
+    : (st.set
+      ? "已设置访问密码（最长 72 字节）；如需修改，输入新密码并保存即可"
+      : "开启手机远程管理前必须先设置访问密码（最长 72 字节）");
+  const pwPh = () => st.headless
+    ? (st.set ? "已设置（至少 12 个字符，最长 72 字节）" : "至少 12 个字符，最长 72 字节（必填）")
+    : (st.set ? "已设置（最长 72 字节）" : "输入访问密码（必填）");
   const pwNeed = () => (st.set ? "请输入新密码" : "请先输入访问密码");
   const tgNeedsPw = () => !st.on && !st.set && !st.draft;
   const qrAria = s => (
@@ -156,9 +167,19 @@ export function mount(ctx) {
     makeIcon("warn"),
     h("span", { text: "当前访问密码较弱，建议修改为 12 位以上强密码" }),
   );
-  const bannersWrap = h("div", { class: "sr-banners", hidden: true }, secBanner, weakBanner);
+  const keyBanner = h("div", { class: "sr-sec-note is-warn", hidden: true },
+    makeIcon("warn"),
+    h("span", { text: "主密钥文件（data/secret.key）权限或读取异常，已保存的 API Key 与穿透令牌暂无法读写；请检查数据文件夹下 secret.key 的属主与 0600 权限" }),
+  );
+  const bannersWrap = h("div", { class: "sr-banners", hidden: true }, secBanner, weakBanner, keyBanner);
 
   const swWrap = h("div", { class: "sr-tg-row" }, sw.el);
+  const roSwitchText = h("span", { class: "sr-ro-txt" });
+  const roSwitchRow = h("div", { class: "sr-ro-row", hidden: true, "data-tip": TIP_RO_LOCKED },
+    makeIcon("lock"),
+    roSwitchText,
+    h("span", { class: "sr-ro-tag", text: "由命令行管理" }),
+  );
 
   const curInput = h("input", {
     type: "password",
@@ -198,7 +219,7 @@ export function mount(ctx) {
   const cliModeVal = h("span", { class: "sr-cli-v" });
   const cliModeRow = h("div", { class: "sr-cli-r" }, h("span", { class: "sr-cli-k", text: "监听模式" }), cliModeVal);
   const cliCertVal = h("span", { class: "sr-cli-v" });
-  const cliCertRow = h("div", { class: "sr-cli-r", "data-tip": "通过 minedeck setup、minedeck tls-regen 或 tlsCertFile / tlsKeyFile 配置" },
+  const cliCertRow = h("div", { class: "sr-cli-r", "data-tip": "通过 minedeck setup、minedeck tls-regen 或安装自定义 TLS 证书配置" },
     h("span", { class: "sr-cli-k", text: "HTTPS 证书" }),
     cliCertVal,
   );
@@ -206,6 +227,10 @@ export function mount(ctx) {
   const cliProxyRow = h("div", { class: "sr-cli-r", "data-tip": "拒绝 0.0.0.0/0 与 ::/0，仅填写可信反代地址或窄网段" },
     h("span", { class: "sr-cli-k", text: "可信反向代理" }),
     cliProxyVal,
+  );
+  const cliKeyRow = h("div", { class: "sr-cli-r", hidden: true },
+    h("span", { class: "sr-cli-k", text: "主密钥文件" }),
+    h("span", { class: "sr-cli-v is-warn", text: "读取异常" }),
   );
   const cliCopyBtn = h("button", {
     type: "button",
@@ -225,6 +250,7 @@ export function mount(ctx) {
       cliModeRow,
       cliCertRow,
       cliProxyRow,
+      cliKeyRow,
       h("div", { class: "sr-cli-cmd" }, h("code", { text: CLI_CMD }), cliCopyBtn),
     ),
   );
@@ -274,7 +300,7 @@ export function mount(ctx) {
   }, makeIcon("kick"), "退出当前登录");
 
   const leftBody = h("div", { class: "sr-body" },
-    bannersWrap, swWrap, curField, pwField, cliField, localPortNote, fwField, logoutBtn);
+    bannersWrap, swWrap, roSwitchRow, curField, pwField, cliField, localPortNote, fwField, logoutBtn);
   const leftCol = h("section", { class: "sr-col", "aria-label": "手机远程管理" },
     h("div", { class: "sr-lw" }, leftBody),
   );
@@ -381,6 +407,7 @@ export function mount(ctx) {
     if (!authOk) {
       secBanner.hidden = true;
       weakBanner.hidden = true;
+      keyBanner.hidden = true;
       bannersWrap.hidden = true;
       curField.hidden = true;
       cliField.hidden = true;
@@ -402,14 +429,18 @@ export function mount(ctx) {
     } else if (active) {
       secBanner.hidden = false;
       secBanner.className = "sr-sec-note is-warn";
-      secBanner.replaceChildren(makeIcon("info"), h("span", { text: "当前为局域网明文访问（仅限私网 IP），请在可信局域网内使用" }));
+      secBanner.replaceChildren(makeIcon("info"), h("span", {
+        text: st.headless ? "当前为局域网明文访问（仅限私网 IP），请在可信局域网内使用" : "当前为局域网明文访问，请在可信网络中使用",
+      }));
     } else {
       secBanner.hidden = true;
     }
 
-    weakBanner.hidden = !(st.weakPassword && st.set);
-    bannersWrap.hidden = secBanner.hidden && weakBanner.hidden;
-    curField.hidden = !(!st.local && st.set);
+    weakBanner.hidden = !(st.headless && st.weakPassword && st.set);
+    keyBanner.hidden = !st.keyFileError;
+    if (st.keyFileError) setTip(keyBanner, st.keyFileError);
+    bannersWrap.hidden = secBanner.hidden && weakBanner.hidden && keyBanner.hidden;
+    curField.hidden = !(st.headless && !st.local && st.set);
 
     cliField.hidden = !st.headless;
     if (st.headless) {
@@ -421,11 +452,10 @@ export function mount(ctx) {
       cliModeVal.textContent = modeLabel;
       setTip(cliModeRow, modeTip);
 
-      if (st.keyFileError) {
-        cliCertVal.textContent = "证书异常";
-        cliCertVal.className = "sr-cli-v is-warn";
-      } else if (st.https) {
-        cliCertVal.textContent = st.localPort > 0 ? "由反向代理终止 TLS" : "已配置自定义证书";
+      if (st.https) {
+        cliCertVal.textContent = st.localPort > 0
+          ? "由反向代理终止 TLS"
+          : st.tlsSelfSigned ? "已启用自签证书" : "已配置自定义证书";
         cliCertVal.className = "sr-cli-v is-ok";
       } else {
         cliCertVal.textContent = "未启用（明文 HTTP）";
@@ -434,6 +464,8 @@ export function mount(ctx) {
       cliProxyVal.textContent = st.trustedProxies.length
         ? st.trustedProxies.join(", ")
         : (st.localPort > 0 || m === "public" ? "已配置" : "未配置");
+      cliKeyRow.hidden = !st.keyFileError;
+      if (st.keyFileError) setTip(cliKeyRow, st.keyFileError);
     }
 
     if (st.localPort > 0) {
@@ -494,7 +526,7 @@ export function mount(ctx) {
         const warn = ev.event === "login_failed" || ev.event === "ban_triggered" || ev.event === "ban_suppressed_summary" || ev.event === "session_revoked";
         const meta = [fmtTime(ev.ts), ev.ip, ev.detail].filter(Boolean).join(" · ");
         const evTip = ev.event === "login_success" && ev.detail && ev.detail.includes("新")
-          ? "主人切换网络后的正常登录成功不会触发安全警报"
+          ? "设备切换网络后正常登录成功不会触发安全警报"
           : undefined;
         return h("div", { class: "sr-item" },
           h("div", { class: "sr-item-m" },
@@ -581,6 +613,18 @@ export function mount(ctx) {
   }
 
   function paintLeft() {
+    const locked = isSwitchLocked();
+    swWrap.hidden = locked;
+    roSwitchRow.hidden = !locked;
+    if (locked) {
+      const roOn = st.listenMode === "public" || st.listenMode === "lan" || st.on;
+      roSwitchRow.classList.toggle("is-on", roOn);
+      roSwitchText.textContent = st.listenMode === "public"
+        ? "远程访问已开启（公网模式）"
+        : st.listenMode === "lan"
+          ? "远程访问已开启（反代局域网模式）"
+          : "远程访问由反向代理接管";
+    }
     sw.setChecked(st.on, { silent: true });
     if (pwInput.placeholder !== pwPh()) pwInput.placeholder = pwPh();
     setTip(pwLblSpan, pwTip());
@@ -716,7 +760,7 @@ export function mount(ctx) {
 
   // ---- 交互：开关 / 保存密码 / 放弃 ----
   async function handleToggle(turnOn) {
-    if (st.saving) {
+    if (st.saving || isSwitchLocked()) {
       sw.setChecked(st.on, { silent: true });
       return;
     }
@@ -734,14 +778,14 @@ export function mount(ctx) {
         showBad("最长 72 字节", "访问密码不能超过 72 字节（避免静默截断）");
         return;
       }
-      if ([...v].length < 12) {
+      if (st.headless && [...v].length < 12) {
         sw.setChecked(st.on, { silent: true });
         showBad("至少 12 个字符", "访问密码至少需要 12 个字符，建议包含字母、数字或符号");
         return;
       }
       body.lanPassword = v;
     }
-    if (hasAuthMeta() && !st.local && st.set && (!turnOn || v)) {
+    if (hasAuthMeta() && st.headless && !st.local && st.set) {
       if (!curInput.value) {
         sw.setChecked(st.on, { silent: true });
         showCurBad("请先输入当前密码");
@@ -803,13 +847,13 @@ export function mount(ctx) {
       showBad("最长 72 字节", "访问密码不能超过 72 字节（避免静默截断）");
       return false;
     }
-    if ([...v].length < 12) {
+    if (st.headless && [...v].length < 12) {
       showBad("至少 12 个字符", "访问密码至少需要 12 个字符，建议包含字母、数字或符号");
       return false;
     }
     const body = { lanPassword: v };
     if (st.want) body.listenLan = true;
-    if (hasAuthMeta() && !st.local && st.set) {
+    if (hasAuthMeta() && st.headless && !st.local && st.set) {
       if (!curInput.value) {
         showCurBad("请先输入当前密码");
         return false;
@@ -899,6 +943,8 @@ export function mount(ctx) {
     st.local = info.local !== false;
     st.headless = !!info.headless;
     st.weakPassword = !!info.weakPassword;
+    st.remoteSwitchLocked = !!info.remoteSwitchLocked;
+    st.tlsSelfSigned = !!info.tlsSelfSigned;
     st.authMode = String(info.authMode || "");
     st.localPort = Number(info.localPort) || 0;
     st.keyFileError = String(info.keyFileError || "");

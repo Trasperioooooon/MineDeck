@@ -183,7 +183,11 @@ export function mount(ctx, shell) {
     });
   }
 
-  const isLocalHost = () => !(view && view.local === false);
+  const canEditHost = () => {
+    if (view && typeof view.canManage === "boolean") return view.canManage;
+    if (view && typeof view.local === "boolean") return view.local;
+    return typeof shell.canManage === "function" ? shell.canManage() : shell.isLocal();
+  };
 
   function paintDraftIndicators() {
     if (!root) return;
@@ -201,7 +205,7 @@ export function mount(ctx, shell) {
   // ---- 三个分段渲染 ----
   function renderSetPane() {
     const s = view.settings;
-    const isLocal = view.local !== false;
+    const canEdit = canEditHost();
 
     // 左栏：提问 + 限流和额度
     const prefInp = h("input", {
@@ -260,7 +264,7 @@ export function mount(ctx, shell) {
         min: 0,
         max: isCooldown ? l.max : INF_SENTINEL,
         int: true,
-        disabled: !isLocal,
+        disabled: !canEdit,
         label: l.title,
         format: sv => {
           const real = fromStepVal(sv);
@@ -380,7 +384,7 @@ export function mount(ctx, shell) {
       const sw = createSwitch({
         label: p.name,
         checked: hasCI(draft.allowed, p.name),
-        disabled: !isLocal,
+        disabled: !canEdit,
         tip: `允许 ${p.name} 让 AI 执行命令`,
         onChange: on => {
           if (on) {
@@ -465,7 +469,7 @@ export function mount(ctx, shell) {
       h("div", { class: "ex-hd" }, h("span", { class: "ex-t", text: "能执行命令的玩家" }), authCountEl),
       wlSlot,
       authScrollBox,
-      isLocal ? addBox : null,
+      canEdit ? addBox : null,
     );
 
     // 右栏：命令模板
@@ -476,7 +480,7 @@ export function mount(ctx, shell) {
       const sw = createSwitch({
         ariaLabel: t.title,
         checked: !!draft.templates[t.id],
-        disabled: !isLocal,
+        disabled: !canEdit,
         tip: `${t.usage}\n限制：${t.limit}`,
         onChange: on => {
           draft.templates[t.id] = on;
@@ -501,7 +505,7 @@ export function mount(ctx, shell) {
 
     paneEl.className = "ex-pane is-g3";
     paneEl.replaceChildren(askCol, authCol, tplCol);
-    if (!isLocal && s) {
+    if (!canEdit && s) {
       paneEl.querySelectorAll("button, input, textarea").forEach(el => {
         el.disabled = true;
         if (el.getAttribute("role") === "switch") el.setAttribute("aria-disabled", "true");
@@ -697,7 +701,7 @@ export function mount(ctx, shell) {
     );
 
     // 下方：高级识别（进草稿；三.8 局域网只读时禁用编辑，保持上方识别测试可用）
-    const canEdit = isLocalHost();
+    const canEdit = canEditHost();
     const looseSw = createSwitch({
       label: "放宽名字规则",
       checked: draft.looseNames,
@@ -872,7 +876,7 @@ export function mount(ctx, shell) {
   }
 
   function renderPage() {
-    const canEdit = isLocalHost();
+    const canEdit = canEditHost();
     masterSw = createSwitch({
       label: "游戏内 AI",
       checked: !!view.settings.enabled,

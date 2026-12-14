@@ -61,7 +61,7 @@ async function resolveBatches(ctx, instName, actions) {
 }
 
 /** 打开「没装上的文件」处理弹窗。 */
-export async function openPendingDialog(ctx, instName, { local = true, onChanged = null } = {}) {
+export async function openPendingDialog(ctx, instName, { local = true, canManage = local, onChanged = null } = {}) {
   let pending = [];
   let skipped = [];
   let skippedOpen = false;
@@ -149,8 +149,8 @@ export async function openPendingDialog(ctx, instName, { local = true, onChanged
       }));
     }
 
-    if (local) {
-      if (opts.includes("local")) {
+    if (canManage) {
+      if (local && opts.includes("local")) {
         acts.appendChild(h("button", {
           type: "button",
           class: "k-btn k-btn-sm",
@@ -251,7 +251,7 @@ export async function openPendingDialog(ctx, instName, { local = true, onChanged
     toolbar.replaceChildren();
     listWrap.replaceChildren();
 
-    if (!local) {
+    if (!canManage) {
       toolbar.appendChild(h("div", { class: "k-dlg-warn" },
         h("span", { html: icon("info") }).firstElementChild,
         h("span", { text: "远程管理仅可查看清单；处理文件请在运行 MineDeck 的电脑上操作。" }),
@@ -260,22 +260,24 @@ export async function openPendingDialog(ctx, instName, { local = true, onChanged
       toolbar.append(
         h("span", { class: "in-pend-cnt", text: `待处理 ${pending.length} 项` }),
         h("span", { class: "k-sp" }),
-        h("button", {
-          type: "button",
-          class: "k-btn k-btn-sm",
-          text: "从文件夹批量匹配",
-          onclick: () => ctx.run(async () => {
-            try {
-              const r = await ctx.api.post("/api/pickdir", {});
-              if (!r || !r.path) return;
-              const acts = pending.map(it => ({ id: it.id, act: "local", path: r.path }));
-              await applyActions(acts, "已完成本地文件夹匹配");
-            } catch (e) {
-              if (isLeft(e)) throw e;
-              toastErr("无法选择文件夹", e);
-            }
-          }),
-        }),
+        ...(local
+          ? [h("button", {
+              type: "button",
+              class: "k-btn k-btn-sm",
+              text: "从文件夹批量匹配",
+              onclick: () => ctx.run(async () => {
+                try {
+                  const r = await ctx.api.post("/api/pickdir", {});
+                  if (!r || !r.path) return;
+                  const acts = pending.map(it => ({ id: it.id, act: "local", path: r.path }));
+                  await applyActions(acts, "已完成本地文件夹匹配");
+                } catch (e) {
+                  if (isLeft(e)) throw e;
+                  toastErr("无法选择文件夹", e);
+                }
+              }),
+            })]
+          : []),
         h("button", {
           type: "button",
           class: "k-btn k-btn-sm k-btn-ghost",

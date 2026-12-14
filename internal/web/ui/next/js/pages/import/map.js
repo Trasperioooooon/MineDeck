@@ -165,11 +165,13 @@ export function mountMap(ctx) {
   let memInfo = memInfoFromApp(appInfo.value);
   let serversDir = resolveServersRoot(appInfo.value);
   let isLocal = appInfo.value?.local !== false;
+  let canManage = Boolean(appInfo.value?.canManage ?? isLocal);
   let globalFrps = readFrpsFromInfo(appInfo.value);
 
   ctx.sub(appInfo, info => {
     if (!info) return;
     if (typeof info.local === "boolean") isLocal = info.local;
+    canManage = Boolean(info.canManage ?? isLocal);
     serversDir = resolveServersRoot(info, serversDir);
     if (!(memInfo.ramMb > 0)) {
       const fromApp = memInfoFromApp(info);
@@ -182,7 +184,7 @@ export function mountMap(ctx) {
     if (pathTxtEl) paintPathDisplay();
     if (netPanel) {
       netPanel.setFrps(globalFrps);
-      netPanel.setLocal(isLocal);
+      netPanel.setLocal(canManage);
     }
   });
   ctx.sub(servers, () => {
@@ -684,7 +686,7 @@ export function mountMap(ctx) {
             onclick: () => { discardScan(s); st.scan = null; go("/import/modpack"); },
           })
         : null;
-      if (altBtn && !isLocal) setHold(altBtn, "导入整合包仅支持在本机操作");
+      if (altBtn && !canManage) setHold(altBtn, "导入整合包仅支持在本机操作");
       stageEl.replaceChildren(h("div", { class: "imp-srcp is-tall" },
         h("div", { class: "imp-zone" },
           h("div", { class: "imp-dz is-bad is-busy" },
@@ -1310,7 +1312,7 @@ export function mountMap(ctx) {
       frps: globalFrps,
       frpsOn: st.frpsOn,
       remotePort: st.remotePort,
-      local: isLocal,
+      local: canManage,
       ctx: stepCtx,
       onChange: v => {
         st.via = v.via;

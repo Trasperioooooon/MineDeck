@@ -160,6 +160,7 @@ export function mount(ctx) {
   let alive = true;
   const st = {
     local: appInfo.value ? appInfo.value.local !== false : true,
+    canManage: appInfo.value ? (appInfo.value.canManage ?? appInfo.value.local) !== false : true,
     base: (appInfo.value && appInfo.value.base) || "D:\\MineDeck",
     loaded: false,
     portable: [],   // [{ major, path, check?, usedBy? }]
@@ -495,7 +496,7 @@ export function mount(ctx) {
       "aria-label": `重新下载 MineDeck 下载的 Java ${m}`,
       html: icon(job && job.stage === "dl" ? "spinner" : "download", job && job.stage === "dl" ? "k-spin" : ""),
     });
-    if (!st.local) {
+    if (!st.canManage) {
       setHold(rdBtn, REMOTE_MSG);
     } else if (job) {
       setIdle(rdBtn, true, job.stage === "wait" ? "正在等待下载…" : job.stage === "check" ? "正在检查…" : "正在下载…");
@@ -514,7 +515,7 @@ export function mount(ctx) {
       "aria-label": `卸载 MineDeck 下载的 Java ${m}`,
       html: icon("trash"),
     });
-    if (!st.local) {
+    if (!st.canManage) {
       setHold(rmBtn, REMOTE_MSG);
     } else if (job) {
       setIdle(rmBtn, true, job.stage === "wait" ? "正在等待下载，完成后才能卸载" : "正在下载，完成后才能卸载");
@@ -546,7 +547,7 @@ export function mount(ctx) {
       "aria-label": `清理 MineDeck 下载的 Java ${m} 的残留文件夹`,
       html: icon("trash"),
     });
-    if (!st.local) setHold(cleanBtn, REMOTE_MSG);
+    if (!st.canManage) setHold(cleanBtn, REMOTE_MSG);
     else setTip(cleanBtn, "清理");
     cleanBtn.addEventListener("click", () => askRemove(m, true));
 
@@ -623,7 +624,7 @@ export function mount(ctx) {
 
   function paintChrome() {
     checkBtn.classList.toggle("is-busy", st.checkingAll);
-    if (!st.local) {
+    if (!st.canManage) {
       setIdle(checkBtn, false);
       setHold(checkBtn, REMOTE_MSG);
     } else if (st.checkingAll) {
@@ -643,13 +644,17 @@ export function mount(ctx) {
       setTip(scanBtn, "重新扫描本机 Java");
     }
 
-    if (!st.local) {
+    if (!st.canManage) {
       setHold(dlBtn, REMOTE_MSG);
+    } else {
+      setHold(dlBtn, "");
+    }
+
+    if (!st.local) {
       setHold(addBtn, REMOTE_MSG);
       addInput.disabled = true;
       setTip(addBox, REMOTE_MSG);
     } else {
-      setHold(dlBtn, "");
       setHold(addBtn, "");
       setTip(addBtn, "添加");
       addInput.disabled = false;
@@ -692,7 +697,7 @@ export function mount(ctx) {
   }
 
   async function checkOnePath(path) {
-    if (!st.local || !path) return;
+    if (!st.canManage || !path) return;
     const key = normKey(path);
     st.checkingPaths.add(key);
     try {
@@ -707,7 +712,7 @@ export function mount(ctx) {
   }
 
   async function checkAll() {
-    if (!st.local || st.checkingAll) return;
+    if (!st.canManage || st.checkingAll) return;
     const paths = [...st.portable, ...st.scanned].map(j => j.path).filter(Boolean);
     if (!paths.length) return;
     st.checkingAll = true;
@@ -728,7 +733,7 @@ export function mount(ctx) {
 
   // ---- 卸载 / 清理（POST /api/javas/remove） ----
   async function askRemove(major, isIncomplete) {
-    if (!st.local) return;
+    if (!st.canManage) return;
     const ans = await confirm({
       icon: "trash",
       danger: true,
@@ -775,7 +780,7 @@ export function mount(ctx) {
         await loadJavas();
         if (alive) {
           const item = st.portable.find(j => j.major === major);
-          if (item && st.local) {
+          if (item && st.canManage) {
             await checkOnePath(item.path);
             if (alive) paintLeft();
           }
@@ -809,7 +814,7 @@ export function mount(ctx) {
   }
 
   async function startJavaTask(major, kind) {
-    if (!st.local || st.jobs.has(major)) return;
+    if (!st.canManage || st.jobs.has(major)) return;
     const hasActive = st.jobs.size > 0;
     st.jobs.set(major, { kind, stage: hasActive ? "wait" : "wait", pct: 0, label: "" });
     paintLeft();
@@ -836,7 +841,7 @@ export function mount(ctx) {
 
   // ---- 下载菜单 ----
   dlBtn.addEventListener("click", () => {
-    if (!st.local) return;
+    if (!st.canManage) return;
     const items = DL_MAJORS.map(m => {
       const job = st.jobs.get(m);
       const has = st.portable.some(j => j.major === m);
@@ -857,7 +862,7 @@ export function mount(ctx) {
 
   // ---- 重新检查 / 重新扫描 ----
   checkBtn.addEventListener("click", () => {
-    if (!st.local || st.checkingAll) return;
+    if (!st.canManage || st.checkingAll) return;
     ctx.run(() => checkAll());
   });
 
@@ -870,7 +875,7 @@ export function mount(ctx) {
         await ctx.api.post("/api/javas/scan", {});
         if (!alive) return;
         await loadJavas({ animateRight: true });
-        if (alive && st.local) await checkAll();
+        if (alive && st.canManage) await checkAll();
       } catch (e) {
         if (!isLeft(e)) toastErr("扫描本机 Java 失败", e);
       } finally {
@@ -963,10 +968,12 @@ export function mount(ctx) {
   const syncInfo = info => {
     if (!info || typeof info !== "object") return;
     const prevLocal = st.local;
+    const prevManage = st.canManage;
     st.local = info.local !== false;
+    st.canManage = Boolean(info.canManage ?? st.local);
     st.base = info.base || "D:\\MineDeck";
     paintChrome();
-    if (prevLocal !== st.local && st.loaded) {
+    if ((prevLocal !== st.local || prevManage !== st.canManage) && st.loaded) {
       paintLeft();
       paintRight();
     }
@@ -1008,7 +1015,7 @@ export function mount(ctx) {
     if (ok && alive) {
       setSplit(st.split, false);
       await resumeRunningJavaTasks();
-      if (alive && st.local) await checkAll();
+      if (alive && st.canManage) await checkAll();
     }
   });
 

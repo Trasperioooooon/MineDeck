@@ -67,15 +67,22 @@ function notify() {
 function probe(name) {
   if (!name) return;
   const seq = ++probeSeq;
-  const img = new Image();
-  img.onerror = () => {
-    if (seq !== probeSeq || state.name !== name) return;
-    state = { ...state, name: "", uploaded: false };
-    writeStorage();
-    paint();
-    notify();
-  };
-  img.src = wallpaperUrl(name);
+  fetch(wallpaperUrl(name), { credentials: "same-origin" })
+    .then(res => {
+      if (seq !== probeSeq || state.name !== name) return;
+      if (res.status === 404 || res.status === 410) {
+        state = { ...state, name: "", uploaded: false };
+        writeStorage();
+        paint();
+        notify();
+        return;
+      }
+      if (res.ok && document.body) {
+        document.body.style.removeProperty("--wp-url");
+        paint();
+      }
+    })
+    .catch(() => { /* 登录过期或临时断网时不清除已保存的背景图 */ });
 }
 
 /** 读取当前壁纸与卡片透明度状态副本。 */
@@ -131,5 +138,14 @@ export function mountWallpaper() {
   state = readStorage();
   paint();
   if (state.name) probe(state.name);
+  return getWallpaperState();
+}
+
+/** 登录后重新挂载并校验已保存的背景图。 */
+export function reloadWallpaper() {
+  state = readStorage();
+  paint();
+  if (state.name) probe(state.name);
+  notify();
   return getWallpaperState();
 }

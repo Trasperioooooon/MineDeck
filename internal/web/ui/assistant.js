@@ -70,7 +70,7 @@ window.MDAssist = (() => {
     const b = document.getElementById("ai-btn");
     if (!b) return;
     // 局域网打开时：主机关了「局域网可用 AI 助手」或者还没配置 AI，就没有入口
-    b.hidden = !A.st || (!A.st.local && !A.st.allowed);
+    b.hidden = !A.st || (!A.st.local && !A.st.canManage && !A.st.allowed);
     b.classList.toggle("on", !!A.panel);
     b.setAttribute("aria-expanded", A.panel ? "true" : "false");
     const n = extList().length; // 外部 AI 等你确认的操作
@@ -264,7 +264,7 @@ window.MDAssist = (() => {
     q("#ap-back").hidden = true;
     let title, text, action = "";
     if (!st) { title = "连不上 MineDeck"; text = "刷新页面再试一次。"; }
-    else if (!st.enabled && st.local) {
+    else if (!st.enabled && (st.canManage ?? st.local)) {
       title = "AI 还没配置";
       text = "AI 是可选的。在「设置 → AI」里选好服务商、填好 Key 和模型之后就能用。不配置 AI，其他功能照常用。控制台里的报错提示仍会显示本地规则的分析。";
       action = `<button class="btn primary" data-x="setup">${icon("gear")} 去设置</button>`;
@@ -315,9 +315,9 @@ window.MDAssist = (() => {
   }
 
   async function clearAll() {
-    const local = A.st && A.st.local;
+    const canManage = !!(A.st && (A.st.canManage ?? A.st.local));
     const ok = await confirmModal({ title: "清空全部会话？", danger: true, icon: "trash", okText: "清空",
-      body: local ? "会删掉这台电脑上保存的全部助手会话（包括局域网设备开的），删掉之后找不回来。" : "会删掉局域网设备开的全部会话，删掉之后找不回来。" });
+      body: canManage ? "会删掉这台电脑上保存的全部助手会话（包括局域网设备开的），删掉之后找不回来。" : "会删掉局域网设备开的全部会话，删掉之后找不回来。" });
     if (!ok) return false;
     try {
       const r = await api("/api/assistant/sessions", { method: "DELETE" });
@@ -1049,7 +1049,7 @@ window.MDAssist = (() => {
 
   function settings(slot, v, gen) {
     if (!slot) return;
-    const ro = !v.local;
+    const ro = !(v.canManage ?? v.local);
     slot.innerHTML = settingsHead("AI 助手", "在标题栏右上角打开。AI 会先查日志和配置再回答。要改东西时，先给你一张确认卡片，你点了才执行。") +
       group(
         riRow({ ico: "phone", title: "局域网可用 AI 助手",

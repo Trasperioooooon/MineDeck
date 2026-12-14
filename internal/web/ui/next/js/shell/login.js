@@ -2,7 +2,7 @@
 // 样子照草图 commons.html 的登录框：宽 360，没有标题，栏里第一行是 48 的应用图标加「MineDeck 手机远程管理」，
 // 下面「访问密码」和输入框，输入框下一行淡字说在哪设置；只有「登录」一颗键，Esc、点遮罩都关不掉。
 
-import { setCSRFToken, setToken, syncAuthMeta } from "../core/api.js";
+import { getAuthMeta, setCSRFToken, setToken, syncAuthMeta } from "../core/api.js";
 import { h } from "../core/dom.js";
 import { SHARED } from "../core/env.js";
 import { createField } from "../kit/field.js";
@@ -11,6 +11,15 @@ import { shake } from "../kit/shake.js";
 
 let pending = null;
 
+function isHeadlessEnv() {
+  if (getAuthMeta().headless) return true;
+  try {
+    return localStorage.getItem("amh_headless") === "1";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 打开局域网访问密码登录框。已打开时复用同一 Promise，不叠第二个。
  * onSuccess：登录成功并关窗后调用。返回 Promise<boolean>（true 表示登录成功）。
@@ -18,11 +27,14 @@ let pending = null;
 export function openLogin({ onSuccess } = {}) {
   if (pending) return pending;
 
+  const headless = isHeadlessEnv();
   const pwField = createField({
     label: "访问密码",
     type: "password",
     autocomplete: "current-password",
-    note: "在主机的「设置 → 手机远程管理」里设置",
+    note: headless
+      ? "可在服务器终端执行 minedeck passwd 设置或重置密码"
+      : "在主机的「设置 → 手机远程管理」里设置",
     validate: v => (v ? "" : "请输入访问密码"),
   });
 

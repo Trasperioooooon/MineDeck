@@ -741,7 +741,7 @@ export function mount(ctx) {
   quitBtn.addEventListener("click", () => {
     ctx.run(async () => {
       const isRemote = hasAuthMeta() && !st.local;
-      if (isRemote) {
+      if (isRemote && st.headless) {
         const pwField = createField({
           label: "当前访问密码",
           type: "password",
@@ -785,7 +785,9 @@ export function mount(ctx) {
         title: "退出 MineDeck？",
         body: st.headless
           ? "将先保存存档并停止正在运行的服务器，随后退出后台服务。停止后需通过服务器命令行或主机管理台重新启动。"
-          : "将先保存存档并停止正在运行的服务器，随后退出程序。",
+          : isRemote
+            ? "将先保存存档并停止正在运行的服务器，随后退出程序。退出后需回到运行 MineDeck 的电脑前重新打开程序，确定停止正在运行的服务器并退出吗？"
+            : "将先保存存档并停止正在运行的服务器，随后退出程序。",
         okText: "退出",
       });
       if (ans !== "ok" || !alive) return;
@@ -809,8 +811,8 @@ export function mount(ctx) {
     st.version = info.version || "";
     brandTag.textContent = headless
       ? "无界面服务端 · Minecraft 开服工具"
-      : info.platform === "linux" ? "Linux 本地 Minecraft 开服工具" : "Windows 本地 Minecraft 开服工具";
-    quitBtn.dataset.tip = (headless || !st.local)
+      : "Windows 本地 Minecraft 开服工具";
+    quitBtn.dataset.tip = headless
       ? "先保存存档并停止正在运行的服务器，随后退出后台服务"
       : "先保存存档并停止正在运行的服务器，随后退出程序";
     grpStartupHr.hidden = headless;

@@ -52,6 +52,8 @@ const authMeta = {
   https: false,
   listenMode: "",
   headless: false,
+  remoteAdmin: false,
+  canManage: false,
   weakPassword: false,
   unseenAuthAlerts: 0,
   localPort: 0,
@@ -81,7 +83,15 @@ export function syncAuthMeta(obj) {
   }
   if ("https" in obj) authMeta.https = !!obj.https;
   if ("listenMode" in obj) authMeta.listenMode = String(obj.listenMode || "");
-  if ("headless" in obj) authMeta.headless = !!obj.headless;
+  if ("headless" in obj) {
+    authMeta.headless = !!obj.headless;
+    try {
+      if (authMeta.headless) localStorage.setItem("amh_headless", "1");
+      else localStorage.removeItem("amh_headless");
+    } catch { /* 忽略隐私模式限制 */ }
+  }
+  if ("remoteAdmin" in obj) authMeta.remoteAdmin = !!obj.remoteAdmin;
+  if ("canManage" in obj) authMeta.canManage = !!obj.canManage;
   if ("weakPassword" in obj) authMeta.weakPassword = !!obj.weakPassword;
   if ("unseenAuthAlerts" in obj) authMeta.unseenAuthAlerts = Number(obj.unseenAuthAlerts) || 0;
   if ("localPort" in obj) authMeta.localPort = Number(obj.localPort) || 0;

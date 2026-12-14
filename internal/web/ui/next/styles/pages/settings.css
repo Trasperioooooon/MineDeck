@@ -2225,6 +2225,46 @@ html.sj-dragging * {
   border-radius: var(--r-block);
   transition: background-color var(--dur-hover) var(--ease-std);
 }
+.sr-ro-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  min-height: var(--h-field);
+  padding: var(--sp-8) var(--sp-12);
+  box-sizing: border-box;
+  border-radius: var(--r-block);
+  background: var(--field);
+  border: 1px solid var(--border);
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  color: var(--text);
+  cursor: default;
+}
+.sr-ro-row .ico {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--muted);
+}
+.sr-ro-row.is-on .ico,
+.sr-ro-row.on .ico {
+  color: var(--success-text);
+}
+.sr-ro-txt {
+  flex: 1;
+  min-width: 0;
+  font-weight: var(--fw-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sr-ro-tag {
+  flex: none;
+  font-size: var(--fs-mini);
+  color: var(--faint);
+  white-space: nowrap;
+}
 .sr-tg-row:hover {
   background: var(--hover);
 }
