@@ -1473,6 +1473,14 @@ func TestLinuxRemotePlatformTunnelReverifiesTargetOnStartAndAutoStart(t *testing
 	newCatalog(t)
 	mgr := newTestMgrOnly(t)
 	tun := tunnel.NewManager()
+	if _, serr := secret.Seal("probe"); serr != nil {
+		tun.SetSealer(func(s string) (string, error) {
+			if s == "" {
+				return "", nil
+			}
+			return "test-sealed:" + s, nil
+		})
+	}
 
 	var mu sync.Mutex
 	curLocalIP := "127.0.0.1"
@@ -1513,7 +1521,7 @@ func TestLinuxRemotePlatformTunnelReverifiesTargetOnStartAndAutoStart(t *testing
 		}),
 	}
 	acct := frpacct.New(frpacct.Options{
-		Keys:    app.Secrets(),
+		Keys:    &acctKeys{m: map[string]string{}},
 		Tun:     tun,
 		HTTP:    httpCli,
 		WebPort: 27333,
