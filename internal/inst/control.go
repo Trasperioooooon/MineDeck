@@ -32,7 +32,7 @@ var controlRoot = map[string]bool{
 	"instance.json": true, "instance.json.tmp": true, "instance.json.bak": true,
 	"run.bat": true, "run.before-minedeck.bat": true,
 	"run.sh": true, "run.before-minedeck.sh": true,
-	"user_jvm_args.txt": true,
+	"user_jvm_args.txt":  true,
 	"log4j2_112-116.xml": true,
 	"log4j2_17-111.xml":  true,
 	log4jXMLCB:           true,

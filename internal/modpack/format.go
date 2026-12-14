@@ -744,6 +744,10 @@ func serverCandsForOS(files []*zip.File, root, goos string) (out []srvCand, unre
 		}
 		low := strings.ToLower(rel)
 		if m := reArgsFile.FindStringSubmatch(low); m != nil {
+			isPref := path.Base(low) == prefer
+			if goos == "windows" && !isPref {
+				continue
+			}
 			c := srvCand{rank: rankArgs, launch: "args:" + rel}
 			if m[1] == "neoforged/neoforge" {
 				c.core = mcsrc.CoreNeoForge
@@ -756,7 +760,6 @@ func serverCandsForOS(files []*zip.File, root, goos string) (out []srvCand, unre
 			}
 			fillFromArgs(f, &c)
 			dirKey := "libraries/net/" + m[1] + "/" + m[2]
-			isPref := path.Base(low) == prefer
 			if idx, seen := argsIdx[dirKey]; !seen {
 				argsIdx[dirKey] = len(out)
 				argsPref[dirKey] = isPref

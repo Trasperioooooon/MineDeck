@@ -336,7 +336,7 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 	return sc, nil
 }
 
-// scanArgsTargets Forge / NeoForge（1.17 起）装好后留下的参数文件。同一版本目录下同时存在 win_args.txt 与 unix_args.txt 时去重只留当前系统首选的一条。
+// scanArgsTargets Forge / NeoForge（1.17 起）装好后留下的参数文件。Windows 只认 win_args.txt；非 Windows 同一版本目录下同时存在 win_args.txt 与 unix_args.txt 时去重只留 unix_args.txt，缺失时回退 win_args.txt。
 func scanArgsTargets(dir string) []adoptCand {
 	return scanArgsTargetsForOS(dir, runtime.GOOS)
 }
@@ -357,6 +357,9 @@ func scanArgsTargetsForOS(dir, goos string) []adoptCand {
 		byDir := map[string]string{}
 		var dirs []string
 		for _, argsName := range []string{primary, fallback} {
+			if argsName == "" {
+				continue
+			}
 			ms, err := fs.Glob(root, g.base+"/"+argsName)
 			if err != nil {
 				continue

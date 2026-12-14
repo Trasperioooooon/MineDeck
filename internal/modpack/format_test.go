@@ -739,10 +739,10 @@ func TestServerCandsArgsDedupCrossOS(t *testing.T) {
 			core:    mcsrc.CoreNeoForge, mc: "1.21.1", build: "21.1.265",
 		},
 		{
-			name:    "仅 unix_args.txt 时双端兜底保留",
+			name:    "仅 unix_args.txt 时 Windows 拒绝、非 Windows 兜底保留",
 			root:    "",
 			entries: [][2]string{{"server.properties", "x"}, {neoUnix, neoArgs}},
-			wantWin: "args:libraries/net/neoforged/neoforge/21.1.265/unix_args.txt",
+			wantWin: "",
 			wantNix: "args:libraries/net/neoforged/neoforge/21.1.265/unix_args.txt",
 			core:    mcsrc.CoreNeoForge, mc: "1.21.1", build: "21.1.265",
 		},
@@ -762,6 +762,12 @@ func TestServerCandsArgsDedupCrossOS(t *testing.T) {
 				want string
 			}{{"windows", tc.wantWin}, {"linux", tc.wantNix}, {"darwin", tc.wantNix}} {
 				cands, _ := serverCandsForOS(files, tc.root, osCheck.goos)
+				if osCheck.want == "" {
+					if len(cands) != 0 {
+						t.Fatalf("%s 应不产出候选，实际 %d：%+v", osCheck.goos, len(cands), cands)
+					}
+					continue
+				}
 				if len(cands) != 1 {
 					t.Fatalf("%s 应去重为 1 条候选，实际 %d：%+v", osCheck.goos, len(cands), cands)
 				}
@@ -770,12 +776,18 @@ func TestServerCandsArgsDedupCrossOS(t *testing.T) {
 				}
 			}
 			p, err := Parse(zipPath)
-			if err != nil {
-				t.Fatal(err)
-			}
 			wantNow := tc.wantNix
 			if runtime.GOOS == "windows" {
 				wantNow = tc.wantWin
+			}
+			if wantNow == "" {
+				if !errors.Is(err, errServerUnknown) {
+					t.Fatalf("当前系统 Parse 应报错 errServerUnknown，实际 p=%+v err=%v", p, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
 			}
 			if p.Format != FormatServer || p.Core != tc.core || p.MC != tc.mc || p.Loader != tc.build || p.Launch != wantNow {
 				t.Fatalf("Parse 结果不对：%+v，期望 launch=%s", p, wantNow)

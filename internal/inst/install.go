@@ -880,7 +880,7 @@ func (w *installerNet) line(s string) string {
 
 func preferredArgsFiles(goos string) (primary, fallback string) {
 	if goos == "windows" {
-		return "win_args.txt", "unix_args.txt"
+		return "win_args.txt", ""
 	}
 	return "unix_args.txt", "win_args.txt"
 }
@@ -901,19 +901,34 @@ func locateLaunchTargetForOS(dir string, core mcsrc.Core, ctx context.Context, m
 	// 构建号不放进模式：找出来以后再按名字比（launchTargetIsBuild）
 	root := os.DirFS(dir)
 	primary, fallback := preferredArgsFiles(goos)
-	// 现代 Forge / NeoForge：@参数文件（当前系统原生优先，仅当首选不存在时才回退备选）
+	// 现代 Forge / NeoForge：@参数文件（Windows 只认 win_args.txt；非 Windows 按版本目录挑 unix_args.txt，缺失时回退 win_args.txt，汇总后再按构建号挑）
 	for _, baseDir := range []string{
 		"libraries/net/minecraftforge/forge/*",
 		"libraries/net/neoforged/neoforge/*",
 	} {
-		for _, argsName := range []string{primary, fallback} {
-			ms, err := fs.Glob(root, baseDir+"/"+argsName)
+		primaryMatches, err := fs.Glob(root, baseDir+"/"+primary)
+		if err != nil {
+			return "", err
+		}
+		var cands []string
+		seenDir := make(map[string]bool, len(primaryMatches))
+		for _, rel := range primaryMatches {
+			seenDir[path.Dir(rel)] = true
+			cands = append(cands, rel)
+		}
+		if fallback != "" {
+			fbMatches, err := fs.Glob(root, baseDir+"/"+fallback)
 			if err != nil {
 				return "", err
 			}
-			if len(ms) > 0 {
-				return pickLaunchTarget("args:", ms, mc, build)
+			for _, rel := range fbMatches {
+				if !seenDir[path.Dir(rel)] {
+					cands = append(cands, rel)
+				}
 			}
+		}
+		if len(cands) > 0 {
+			return pickLaunchTarget("args:", cands, mc, build)
 		}
 	}
 	// 传统 Forge（<=1.16.5）：直接生成的 forge-*.jar

@@ -57,10 +57,10 @@ func TestLocateLaunchTargetCrossOS(t *testing.T) {
 			wantNix: "args:" + forgeWin,
 		},
 		{
-			name:    "仅 unix_args.txt 时双端兜底保留",
+			name:    "仅 unix_args.txt 时 Windows 拒绝、非 Windows 兜底保留",
 			core:    mcsrc.CoreNeoForge,
 			files:   []string{neoUnix},
-			wantWin: "args:" + neoUnix,
+			wantWin: "",
 			wantNix: "args:" + neoUnix,
 		},
 	} {
@@ -76,6 +76,12 @@ func TestLocateLaunchTargetCrossOS(t *testing.T) {
 				want string
 			}{{"windows", tc.wantWin}, {"linux", tc.wantNix}, {"darwin", tc.wantNix}} {
 				got, err := locateLaunchTargetForOS(dir, tc.core, context.Background(), "1.20.1", "", osCheck.goos)
+				if osCheck.want == "" {
+					if err == nil || got != "" {
+						t.Errorf("%s：应报错且不返回候选，实际 got=(%q, %v)", osCheck.goos, got, err)
+					}
+					continue
+				}
 				if err != nil || got != osCheck.want {
 					t.Errorf("%s：got=(%q, %v)，want=%q", osCheck.goos, got, err, osCheck.want)
 				}
@@ -85,10 +91,63 @@ func TestLocateLaunchTargetCrossOS(t *testing.T) {
 			if runtime.GOOS == "windows" {
 				wantNow = tc.wantWin
 			}
+			if wantNow == "" {
+				if err == nil || gotNow != "" {
+					t.Errorf("当前系统 locateLaunchTarget 应报错，实际 got=(%q, %v)", gotNow, err)
+				}
+				return
+			}
 			if err != nil || gotNow != wantNow {
 				t.Errorf("当前系统 locateLaunchTarget：got=(%q, %v)，want=%q", gotNow, err, wantNow)
 			}
 		})
+	}
+}
+
+func TestLocateLaunchTargetMultiBuildMixedArgs(t *testing.T) {
+	const (
+		oldDir  = "libraries/net/minecraftforge/forge/1.20.1-47.4.20"
+		newDir  = "libraries/net/minecraftforge/forge/1.20.1-47.4.29"
+		oldUnix = oldDir + "/unix_args.txt"
+		oldWin  = oldDir + "/win_args.txt"
+		newWin  = newDir + "/win_args.txt"
+	)
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		oldUnix: "-p old.jar\n",
+		oldWin:  "-p old.jar\n",
+		newWin:  "-p new.jar\n",
+	})
+
+	// 旧目录有 unix_args.txt、合成测试的新目录只写了 win_args.txt：
+	// 非 Windows 不应第一轮仅凭旧目录命中单元素提前返回旧构建，而应汇总后按构建号挑出新构建。
+	if got, err := locateLaunchTargetForOS(dir, mcsrc.CoreForge, context.Background(), "1.20.1", "47.4.29", "linux"); err != nil || got != "args:"+newWin {
+		t.Errorf("linux 换到 47.4.29 应命中新构建 %s，实际 (%q, %v)", newWin, got, err)
+	}
+	if got, err := locateLaunchTargetForOS(dir, mcsrc.CoreForge, context.Background(), "1.20.1", "47.4.20", "linux"); err != nil || got != "args:"+oldUnix {
+		t.Errorf("linux 换到 47.4.20 应命中旧构建首选 %s，实际 (%q, %v)", oldUnix, got, err)
+	}
+	if got, err := locateLaunchTargetForOS(dir, mcsrc.CoreForge, context.Background(), "1.20.1", "47.4.99", "linux"); err == nil || !strings.Contains(err.Error(), "没有找到构建 47.4.99 的启动文件") {
+		t.Errorf("linux 找不到构建时有 2 个候选应报错不猜，实际 (%q, %v)", got, err)
+	}
+	if got, err := locateLaunchTargetForOS(dir, mcsrc.CoreForge, context.Background(), "1.20.1", "47.4.29", "windows"); err != nil || got != "args:"+newWin {
+		t.Errorf("windows 换到 47.4.29 应命中 %s，实际 (%q, %v)", newWin, got, err)
+	}
+
+	// 只有 unix_args.txt 的旧目录 + 只有 win_args.txt 的新目录：Windows 只认 win_args.txt，Linux 两者都收进候选按构建挑
+	onlyMixed := t.TempDir()
+	writeTree(t, onlyMixed, map[string]string{
+		oldUnix: "-p old.jar\n",
+		newWin:  "-p new.jar\n",
+	})
+	if got, err := locateLaunchTargetForOS(onlyMixed, mcsrc.CoreForge, context.Background(), "1.20.1", "47.4.20", "linux"); err != nil || got != "args:"+oldUnix {
+		t.Errorf("linux 混排 47.4.20 应命中 %s，实际 (%q, %v)", oldUnix, got, err)
+	}
+	if got, err := locateLaunchTargetForOS(onlyMixed, mcsrc.CoreForge, context.Background(), "1.20.1", "47.4.29", "linux"); err != nil || got != "args:"+newWin {
+		t.Errorf("linux 混排 47.4.29 应命中 %s，实际 (%q, %v)", newWin, got, err)
+	}
+	if got, err := locateLaunchTargetForOS(onlyMixed, mcsrc.CoreForge, context.Background(), "1.20.1", "47.4.29", "windows"); err != nil || got != "args:"+newWin {
+		t.Errorf("windows 应只认 %s，实际 (%q, %v)", newWin, got, err)
 	}
 }
 
@@ -123,6 +182,32 @@ func TestScanArgsTargetsDedupAndScriptsCrossOS(t *testing.T) {
 		}
 		if cands[0].Target != osCheck.wantNeo || cands[1].Target != osCheck.wantForge {
 			t.Errorf("%s 候选目标不对：%+v", osCheck.goos, cands)
+		}
+	}
+
+	// 仅 unix_args.txt 时：Windows 不认，非 Windows 兜底保留；仅 win_args.txt 时双端均认
+	onlyUnixDir := t.TempDir()
+	writeTree(t, onlyUnixDir, map[string]string{neoUnix: neoArgs})
+	if cands := scanArgsTargetsForOS(onlyUnixDir, "windows"); len(cands) != 0 {
+		t.Errorf("Windows 不应把仅含 unix_args.txt 的目录识别为候选：%+v", cands)
+	}
+	for _, goos := range []string{"linux", "darwin"} {
+		cands := scanArgsTargetsForOS(onlyUnixDir, goos)
+		if len(cands) != 1 || cands[0].Target != "args:"+neoUnix {
+			t.Errorf("%s 应保留仅存的 unix_args.txt：%+v", goos, cands)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		if _, err := scanServerDir(onlyUnixDir); err == nil {
+			t.Error("Windows 上 scanServerDir 应拒绝仅含 unix_args.txt 的目录")
+		}
+	}
+	onlyWinDir := t.TempDir()
+	writeTree(t, onlyWinDir, map[string]string{neoWin: neoArgs})
+	for _, goos := range []string{"windows", "linux", "darwin"} {
+		cands := scanArgsTargetsForOS(onlyWinDir, goos)
+		if len(cands) != 1 || cands[0].Target != "args:"+neoWin {
+			t.Errorf("%s 应保留仅存的 win_args.txt：%+v", goos, cands)
 		}
 	}
 

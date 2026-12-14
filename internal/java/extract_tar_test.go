@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -1044,8 +1045,8 @@ func TestMojangManifestSymlinkGraphDuplicatesAndCleanup(t *testing.T) {
 		}
 	})
 
-	// 3. 中途下载失败应回滚清理半截产物
-	t.Run("中途下载失败回滚半截目录", func(t *testing.T) {
+	// 3. 中途下载失败应保留已校验落盘的文件供下次复用（由 Ensure 外层 .incomplete 记号防误判就绪）
+	t.Run("中途下载失败保留已下好文件供复用", func(t *testing.T) {
 		dltest.FastRetry(t)
 		dest := filepath.Join(t.TempDir(), "java-21-partial")
 		manifestFiles = map[string]any{
@@ -1055,10 +1056,276 @@ func TestMojangManifestSymlinkGraphDuplicatesAndCleanup(t *testing.T) {
 		if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil); err == nil {
 			t.Fatal("缺少文件时应返回错误")
 		}
-		if _, err := os.Stat(dest); !os.IsNotExist(err) {
-			t.Fatalf("中途失败后不应残留半截 dest 目录：%v", err)
+		if b, err := os.ReadFile(filepath.Join(dest, "bin", "java")); err != nil || string(b) != string(javaBody) {
+			t.Fatalf("中途失败后已下好的 bin/java 应保留供复用：%v %q", err, b)
+		}
+		if _, err := os.Lstat(filepath.Join(dest, "lib", "broken")); !os.IsNotExist(err) {
+			t.Fatalf("未下成的 lib/broken 不应存在：%v", err)
 		}
 	})
+}
+
+func TestFromMojangToReusesVerifiedFilesAndPrunesStaleEntries(t *testing.T) {
+	useJavaPlatform(t, "linux", "amd64")
+	runtimesIn(t)
+	dltest.FastRetry(t)
+
+	probeDir := t.TempDir()
+	probeErr := os.Symlink("target", filepath.Join(probeDir, "probe-link"))
+	canSymlink := probeErr == nil
+	if !canSymlink && (runtime.GOOS != "windows" || os.Getenv("CI") != "" || !errors.Is(probeErr, syscall.Errno(1314))) {
+		t.Fatalf("探测建符号链接失败：%v", probeErr)
+	}
+
+	sha1Hex := func(b []byte) string {
+		s := sha1.Sum(b)
+		return hex.EncodeToString(s[:])
+	}
+
+	bodies := map[string][]byte{
+		"/files/1": []byte("#!/bin/sh\necho java\n"),
+		"/files/2": []byte("jar-a-content"),
+		"/files/3": []byte("jar-b-content"),
+		"/files/4": []byte("jar-c-content"),
+	}
+
+	var failThird atomic.Bool
+	failThird.Store(true)
+	var hitsMu sync.Mutex
+	hits := map[string]int{}
+
+	var srvURL string
+	var manifestFiles map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/all.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"linux": map[string]any{
+					"java-runtime-delta": []map[string]any{{
+						"manifest": map[string]any{"url": srvURL + "/manifest.json"},
+						"version":  map[string]any{"name": "21.0.3"},
+					}},
+				},
+			})
+		case "/manifest.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"files": manifestFiles})
+		default:
+			body, ok := bodies[r.URL.Path]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			hitsMu.Lock()
+			hits[r.URL.Path]++
+			hitsMu.Unlock()
+			if failThird.Load() && r.URL.Path == "/files/3" {
+				http.Error(w, "simulated 500", http.StatusInternalServerError)
+				return
+			}
+			_, _ = w.Write(body)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	oldAll := mojangRuntimeAll
+	mojangRuntimeAll = srv.URL + "/all.json"
+	t.Cleanup(func() { mojangRuntimeAll = oldAll })
+
+	oldDL := dl.Client
+	dl.Client = srv.Client()
+	t.Cleanup(func() { dl.Client = oldDL })
+
+	fileEntry := func(urlPath string, executable bool) map[string]any {
+		b := bodies[urlPath]
+		return map[string]any{
+			"type":       "file",
+			"executable": executable,
+			"downloads": map[string]any{
+				"raw": map[string]any{
+					"url":  srv.URL + urlPath,
+					"sha1": sha1Hex(b),
+					"size": len(b),
+				},
+			},
+		}
+	}
+
+	manifestFiles = map[string]any{
+		"conf":      map[string]any{"type": "directory"},
+		"bin/java":  fileEntry("/files/1", true),
+		"lib/a.jar": fileEntry("/files/2", false),
+		"lib/b.jar": fileEntry("/files/3", false),
+		"lib/c.jar": fileEntry("/files/4", false),
+	}
+	if canSymlink {
+		manifestFiles["lib/latest.jar"] = map[string]any{"type": "link", "target": "c.jar"}
+	}
+
+	dest := filepath.Join(t.TempDir(), "java-21")
+	if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil); err == nil {
+		t.Fatal("第 1 次下载第 3 个文件返回 500，应当失败")
+	}
+
+	hitsMu.Lock()
+	h1Before, h2Before := hits["/files/1"], hits["/files/2"]
+	hitsMu.Unlock()
+	if h1Before != 1 || h2Before != 1 {
+		t.Fatalf("第 1 次结束后前两个文件请求次数应均为 1，实际 %d / %d", h1Before, h2Before)
+	}
+
+	// 植入：清单外多余文件、与清单 directory 同名冲突的文件、与清单 file 同名冲突的目录，以及残留旧软链（若本机允许）
+	touch(t, filepath.Join(dest, "extra", "junk.txt"))
+	if err := os.Remove(filepath.Join(dest, "conf")); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, filepath.Join(dest, "conf"))
+	if err := os.MkdirAll(filepath.Join(dest, "lib", "b.jar", "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if canSymlink {
+		if err := os.Symlink("..", filepath.Join(dest, "stale-link")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("../escape", filepath.Join(dest, "lib", "latest.jar")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 恢复正常，第 2 次重试
+	failThird.Store(false)
+	if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil); err != nil {
+		t.Fatalf("第 2 次重试应成功：%v", err)
+	}
+
+	hitsMu.Lock()
+	h1After, h2After := hits["/files/1"], hits["/files/2"]
+	h3After, h4After := hits["/files/3"], hits["/files/4"]
+	hitsMu.Unlock()
+	if h1After != 1 || h2After != 1 {
+		t.Fatalf("第 1、第 2 个已下好文件不得重下！期望下载次数严格等于 1，实际 /files/1=%d /files/2=%d", h1After, h2After)
+	}
+	if h3After == 0 || h4After == 0 {
+		t.Fatalf("第 3、第 4 个文件应完成下载，实际 /files/3=%d /files/4=%d", h3After, h4After)
+	}
+
+	for rel, urlPath := range map[string]string{
+		"bin/java":  "/files/1",
+		"lib/a.jar": "/files/2",
+		"lib/b.jar": "/files/3",
+		"lib/c.jar": "/files/4",
+	} {
+		b, err := os.ReadFile(filepath.Join(dest, filepath.FromSlash(rel)))
+		if err != nil || !bytes.Equal(b, bodies[urlPath]) {
+			t.Fatalf("%s 内容不对：%v %q", rel, err, b)
+		}
+	}
+
+	if _, err := os.Lstat(filepath.Join(dest, "extra")); !os.IsNotExist(err) {
+		t.Fatalf("多余目录/文件 extra/junk.txt 应已清理：%v", err)
+	}
+	if st, err := os.Lstat(filepath.Join(dest, "conf")); err != nil || !st.IsDir() {
+		t.Fatalf("同名冲突的 conf 应变成真实目录：%v", err)
+	}
+	if runtime.GOOS != "windows" {
+		st, err := os.Lstat(filepath.Join(dest, "bin", "java"))
+		if err != nil || st.Mode().Perm() != 0o755 {
+			t.Fatalf("复用的可执行文件应具备 0755 权限：err=%v mode=%v", err, st.Mode().Perm())
+		}
+	}
+	if canSymlink {
+		if _, err := os.Lstat(filepath.Join(dest, "stale-link")); !os.IsNotExist(err) {
+			t.Fatalf("残留旧软链应已清理：%v", err)
+		}
+		lst, err := os.Lstat(filepath.Join(dest, "lib", "latest.jar"))
+		if err != nil || lst.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("新内部软链应重建完成：err=%v st=%v", err, lst)
+		}
+		target, err := os.Readlink(filepath.Join(dest, "lib", "latest.jar"))
+		if err != nil || target != "c.jar" {
+			t.Fatalf("新内部软链目标不对：err=%v target=%q", err, target)
+		}
+	}
+}
+
+func TestPruneMojangDestSafetyAndConflictCleanup(t *testing.T) {
+	parent := t.TempDir()
+	dest := filepath.Join(parent, "java-21")
+	outsideDir := filepath.Join(parent, "outside-keep")
+	outsideFile := filepath.Join(outsideDir, "secret.txt")
+	touch(t, outsideFile)
+
+	// 1. dest 内保留清单文件及其 .part；清掉多余文件、多余 .part、与 link 同名的 .part、冲突文件与冲突目录，且不跟进软链
+	touch(t, filepath.Join(dest, "lib", "keep.jar"))
+	touch(t, filepath.Join(dest, "lib", "pending.jar.part"))
+	touch(t, filepath.Join(dest, "lib", "extra.jar.part"))
+	touch(t, filepath.Join(dest, "lib", "sym.part"))
+	touch(t, filepath.Join(dest, "extra", "junk.txt"))
+	touch(t, filepath.Join(dest, "conf"))
+	if err := os.MkdirAll(filepath.Join(dest, "lib", "file-vs-dir", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dest, "lib", "sym", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	probeCanSymlink := os.Symlink("x", filepath.Join(t.TempDir(), "p")) == nil
+	if probeCanSymlink {
+		if err := os.Symlink(outsideDir, filepath.Join(dest, "escape-dir-link")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dirs := []string{"conf"}
+	files := []string{"lib/keep.jar", "lib/pending.jar", "lib/file-vs-dir"}
+	links := []string{"lib/sym"}
+	if err := pruneMojangDest(dest, dirs, files, links); err != nil {
+		t.Fatalf("pruneMojangDest 失败：%v", err)
+	}
+
+	for _, kept := range []string{"lib/keep.jar", "lib/pending.jar.part"} {
+		if _, err := os.Lstat(filepath.Join(dest, filepath.FromSlash(kept))); err != nil {
+			t.Errorf("应保留 %s：%v", kept, err)
+		}
+	}
+	for _, gone := range []string{"lib/extra.jar.part", "lib/sym.part", "extra", "conf", "lib/file-vs-dir", "lib/sym"} {
+		if _, err := os.Lstat(filepath.Join(dest, filepath.FromSlash(gone))); !os.IsNotExist(err) {
+			t.Errorf("应清理 %s：%v", gone, err)
+		}
+	}
+	if probeCanSymlink {
+		if _, err := os.Lstat(filepath.Join(dest, "escape-dir-link")); !os.IsNotExist(err) {
+			t.Errorf("旧软链应被删除：%v", err)
+		}
+		if _, err := os.Stat(outsideFile); err != nil {
+			t.Fatalf("绝不能跟随旧软链删除外部文件：%v", err)
+		}
+	}
+
+	// 2. dest 本身不是普通目录（普通文件 / 符号链接）时，安全移除 dest 自身而不删外头目标
+	fileDest := filepath.Join(parent, "file-dest")
+	touch(t, fileDest)
+	if err := pruneMojangDest(fileDest, dirs, files, links); err != nil {
+		t.Fatalf("清理普通文件 dest 失败：%v", err)
+	}
+	if _, err := os.Lstat(fileDest); !os.IsNotExist(err) {
+		t.Fatalf("普通文件 dest 应已删：%v", err)
+	}
+	if probeCanSymlink {
+		linkDest := filepath.Join(parent, "link-dest")
+		if err := os.Symlink(outsideDir, linkDest); err != nil {
+			t.Fatal(err)
+		}
+		if err := pruneMojangDest(linkDest, dirs, files, links); err != nil {
+			t.Fatalf("清理软链 dest 失败：%v", err)
+		}
+		if _, err := os.Lstat(linkDest); !os.IsNotExist(err) {
+			t.Fatalf("软链 dest 应已删：%v", err)
+		}
+		if _, err := os.Stat(outsideFile); err != nil {
+			t.Fatalf("软链 dest 指向的外部目录不应受影响：%v", err)
+		}
+	}
 }
 
 func TestVerifyExtractedSymlinksOnDiskDetectsTamperedEscape(t *testing.T) {

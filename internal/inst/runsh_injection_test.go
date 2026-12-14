@@ -16,20 +16,20 @@ import (
 
 func TestShQuoteArg(t *testing.T) {
 	cases := map[string]string{
-		"":                         `''`,
-		"simple":                   `'simple'`,
-		"a'b":                      `'a'\''b'`,
-		"'":                        `''\'''`,
-		`say "hi"`:                 `'say "hi"'`,
-		`$(touch injected)`:        `'$(touch injected)'`,
-		"`id`":                     "'`id`'",
-		"$PATH/${IFS}":             `'$PATH/${IFS}'`,
-		`a\b\c`:                    `'a\b\c'`,
-		"*?[a-z]~":                 `'*?[a-z]~'`,
-		"x; echo pwn | cat > y":    `'x; echo pwn | cat > y'`,
-		"-leading-dash":            `'-leading-dash'`,
-		"a\nb\rc\td\x00e":          `'a b c de'`,
-		`!PATH!`:                   `'!PATH!'`,
+		"":                      `''`,
+		"simple":                `'simple'`,
+		"a'b":                   `'a'\''b'`,
+		"'":                     `''\'''`,
+		`say "hi"`:              `'say "hi"'`,
+		`$(touch injected)`:     `'$(touch injected)'`,
+		"`id`":                  "'`id`'",
+		"$PATH/${IFS}":          `'$PATH/${IFS}'`,
+		`a\b\c`:                 `'a\b\c'`,
+		"*?[a-z]~":              `'*?[a-z]~'`,
+		"x; echo pwn | cat > y": `'x; echo pwn | cat > y'`,
+		"-leading-dash":         `'-leading-dash'`,
+		"a\nb\rc\td\x00e":       `'a b c de'`,
+		`!PATH!`:                `'!PATH!'`,
 	}
 	for in, want := range cases {
 		if got := shQuoteArg(in); got != want {

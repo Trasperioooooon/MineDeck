@@ -735,7 +735,7 @@ func TestReinstallRepointsStaleLaunchTarget(t *testing.T) {
 	const newArgs = "libraries/net/minecraftforge/forge/1.20.1-47.4.29/win_args.txt"
 	m, i := reinstallManager(t, Settings{Name: "换过构建", Core: mcsrc.CoreForge, MC: "1.20.1", Build: "47.4.29", XmxMB: 4096, XmsMB: 1024,
 		JavaPath: `C:\Java\bin\java.exe`, LaunchTarget: "args:" + oldArgs}, map[string]string{
-		oldArgs: "-p libraries/a/a.jar\n", newArgs: "-p libraries/a/a.jar\n", "libraries/a/a.jar": "OLD-A", "world/level.dat": "world", "run.bat": "old",
+		oldArgs: "-p libraries/a/a.jar\n", newArgs: "-p libraries/a/a.jar\n", "libraries/a/a.jar": "OLD-A", "world/level.dat": "world", runScriptName(): "old",
 	})
 	defer stubReinstallInstall(fakeInstall(map[string]string{newArgs: "-p libraries/a/a.jar\n", "libraries/a/a.jar": "NEW-A"}, "args:"+newArgs, nil, nil))()
 	id, err := m.ReinstallCoreAsync(i.Name)
@@ -749,8 +749,8 @@ func TestReinstallRepointsStaleLaunchTarget(t *testing.T) {
 		t.Errorf("启动方式应跟上记下的构建：%s、%s", s.Build, s.LaunchTarget)
 	}
 	got := treeOf(t, i.Dir)
-	if bat := got["run.bat"]; !strings.Contains(bat, filepath.FromSlash(newArgs)) || strings.Contains(bat, filepath.FromSlash(oldArgs)) {
-		t.Errorf("run.bat 应启动 47.4.29：%q", bat)
+	if bat := got[runScriptName()]; !strings.Contains(bat, filepath.FromSlash(newArgs)) || strings.Contains(bat, filepath.FromSlash(oldArgs)) {
+		t.Errorf("%s 应启动 47.4.29：%q", runScriptName(), bat)
 	}
 	if _, ok := got[oldArgs]; !ok {
 		t.Error("旧版本的文件夹不该动")
@@ -907,8 +907,8 @@ func TestReinstallRaisesProxyJava(t *testing.T) {
 				t.Errorf("日志应含 %q：%s", c.log, log)
 			}
 			if c.want == 25 {
-				if got := mustRead(t, filepath.Join(i.Dir, "run.bat")); !strings.Contains(got, "java-25") {
-					t.Errorf("run.bat 应跟着换：%s", got)
+				if got := mustRead(t, filepath.Join(i.Dir, runScriptName())); !strings.Contains(got, "java-25") {
+					t.Errorf("%s 应跟着换：%s", runScriptName(), got)
 				}
 				if got := mustRead(t, filepath.Join(i.Dir, "instance.json")); !strings.Contains(got, `"javaMajor": 25`) {
 					t.Errorf("应存进 instance.json：%s", got)

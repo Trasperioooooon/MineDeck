@@ -25,6 +25,7 @@ import (
 	"minedeck/internal/diskguard"
 	"minedeck/internal/dl"
 	"minedeck/internal/errhint"
+	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/winname"
 	"minedeck/internal/zipguard"
@@ -624,7 +625,7 @@ func sanitizeMojangLinkTarget(rel, linkTarget string) error {
 	return validateSymlinkGraph("Mojang 运行时链接", map[string]string{rel: linkTarget})
 }
 
-func fromMojangTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) (retErr error) {
+func fromMojangTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) error {
 	mojangKey, err := javaPlat.mojangKey(major)
 	if err != nil {
 		return err
@@ -765,14 +766,17 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 		return err
 	}
 
-	if err := os.RemoveAll(cleanDest); err != nil {
+	fileRels := make([]string, 0, len(jobs))
+	for _, j := range jobs {
+		fileRels = append(fileRels, j.rel)
+	}
+	linkRels := make([]string, 0, len(links))
+	for _, l := range links {
+		linkRels = append(linkRels, l.rel)
+	}
+	if err := pruneMojangDest(cleanDest, dirs, fileRels, linkRels); err != nil {
 		return err
 	}
-	defer func() {
-		if retErr != nil {
-			_ = os.RemoveAll(cleanDest)
-		}
-	}()
 	if err := ensurePlainDirPath(cleanDest, ""); err != nil {
 		return err
 	}
@@ -787,8 +791,12 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 		if err := ensurePlainDirPath(cleanDest, pathDirSlash(j.rel)); err != nil {
 			return err
 		}
-		if _, lerr := os.Lstat(j.target); lerr == nil {
-			return fmt.Errorf("Mojang 运行时文件路径冲突: %s", j.rel)
+		if st, lerr := os.Lstat(j.target); lerr == nil {
+			if linkmode.IsLink(st.Mode()) || !st.Mode().IsRegular() {
+				return fmt.Errorf("Mojang 运行时文件路径冲突: %s", j.rel)
+			}
+		} else if !os.IsNotExist(lerr) {
+			return lerr
 		}
 	}
 
@@ -853,6 +861,110 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 		return err
 	}
 	return nil
+}
+
+// pruneMojangDest 在不跟随任何符号链接或重解析点的前提下清理 cleanDest：
+// 保留属于本次清单且校验复用候选的普通文件（及其 .part 续传临时文件）与所需真实目录，
+// 清除旧软链、特殊条目、清单外多余条目及与目录/文件/链接冲突的同名条目。
+func pruneMojangDest(cleanDest string, dirs, fileRels, linkRels []string) error {
+	st, err := os.Lstat(cleanDest)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !linkmode.IsPlainDirInfo(st) {
+		return os.Remove(cleanDest)
+	}
+
+	foldCase := runtime.GOOS != "linux"
+	keyFn := func(rel string) string {
+		if foldCase {
+			return strings.ToLower(rel)
+		}
+		return rel
+	}
+
+	wantFiles := make(map[string]bool, len(fileRels))
+	wantDirs := make(map[string]bool, len(dirs)+len(fileRels)+len(linkRels))
+	addParents := func(rel string) {
+		for parent := pathDirSlash(rel); parent != ""; parent = pathDirSlash(parent) {
+			wantDirs[keyFn(parent)] = true
+		}
+	}
+	for _, d := range dirs {
+		wantDirs[keyFn(d)] = true
+		addParents(d)
+	}
+	for _, rel := range fileRels {
+		wantFiles[keyFn(rel)] = true
+		addParents(rel)
+	}
+	for _, rel := range linkRels {
+		addParents(rel)
+	}
+
+	var pruneDir func(absDir, relDir string) error
+	pruneDir = func(absDir, relDir string) error {
+		ents, err := os.ReadDir(absDir)
+		if err != nil {
+			return err
+		}
+		for _, e := range ents {
+			name := e.Name()
+			full := filepath.Join(absDir, name)
+			rel := name
+			if relDir != "" {
+				rel = relDir + "/" + name
+			}
+			est, err := os.Lstat(full)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if linkmode.IsLink(est.Mode()) {
+				if err := os.Remove(full); err != nil {
+					return err
+				}
+				continue
+			}
+			if linkmode.IsPlainDirInfo(est) {
+				if err := pruneDir(full, rel); err != nil {
+					return err
+				}
+				if !wantDirs[keyFn(rel)] {
+					if err := os.Remove(full); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if !est.Mode().IsRegular() || !shouldKeepMojangFile(rel, wantFiles, keyFn, foldCase) {
+				if err := os.Remove(full); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return pruneDir(cleanDest, "")
+}
+
+func shouldKeepMojangFile(rel string, wantFiles map[string]bool, keyFn func(string) string, foldCase bool) bool {
+	if wantFiles[keyFn(rel)] {
+		return true
+	}
+	if len(rel) > len(".part") {
+		suffix := rel[len(rel)-len(".part"):]
+		if suffix == ".part" || (foldCase && strings.EqualFold(suffix, ".part")) {
+			base := rel[:len(rel)-len(".part")]
+			return wantFiles[keyFn(base)]
+		}
+	}
+	return false
 }
 
 // runtimeMajor 解析 "1.8.0_51" / "16.0.1.9.1" / "21.0.3" 形式的主版本号。

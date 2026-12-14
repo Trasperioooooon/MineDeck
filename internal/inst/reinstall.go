@@ -328,7 +328,7 @@ func (m *Manager) raiseProxyJava(t *tasks.Task, i *Instance, staged *Instance) {
 			return err
 		}
 		saved = true
-		return writeRunBat(i)
+		return writeRunScript(i)
 	}
 	var err error
 	if JavaPathInside(staged.JavaPath, java.Dir(staged.JavaMajor)) { // 便携 Java 和卸载互斥，同设置里换 Java
@@ -340,8 +340,8 @@ func (m *Manager) raiseProxyJava(t *tasks.Task, i *Instance, staged *Instance) {
 	case err == nil:
 		t.Logf("这个版本需要 Java %d 或更高，已从 Java %d 换成 Java %d", need, have, staged.JavaMajor)
 	case saved:
-		t.Logf("这个版本需要 Java %d 或更高，已从 Java %d 换成 Java %d，在 MineDeck 中启动时生效；但没能更新 run.bat（%v），里面仍是原来的 Java。请在「设置 → 启动与内存」里点一次保存",
-			need, have, staged.JavaMajor, err)
+		t.Logf("这个版本需要 Java %d 或更高，已从 Java %d 换成 Java %d，在 MineDeck 中启动时生效；但没能更新 %s（%v），里面仍是原来的 Java。请在「设置 → 启动与内存」里点一次保存",
+			need, have, staged.JavaMajor, runScriptName(), err)
 	default:
 		t.Logf("核心已经换好，但没能把 Java %d 换成 Java %d（%v），设置里仍是原来的。这个版本需要 Java %d 或更高，请在「设置 → 启动与内存」中更换以后再启动",
 			have, staged.JavaMajor, err, need)
