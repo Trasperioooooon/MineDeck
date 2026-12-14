@@ -3,6 +3,7 @@ package java
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -10,7 +11,7 @@ import (
 
 var defaultAutoInstallOK bool
 
-// Linux 版平时不自动下载 Java（见 autoInstallErr）；下载、解压、「还没装完」记号那几步和平台无关，测试里照样测。
+// Linux 仅在 amd64 / arm64 默认放开自动下载（见 autoInstallErr）；其他架构跑测试时也打开以验证平台无关的状态机逻辑。
 func init() {
 	defaultAutoInstallOK = autoInstallOK
 	autoInstallOK = true
@@ -61,12 +62,13 @@ func TestLinuxJavaHelpers(t *testing.T) {
 	}
 }
 
-func TestAutoInstallGateDefaultOffAndHint(t *testing.T) {
-	if defaultAutoInstallOK {
-		t.Fatal("autoInstallOK 在生产默认应为 false")
+func TestAutoInstallGateDefaultAndHint(t *testing.T) {
+	wantDefault := runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64"
+	if defaultAutoInstallOK != wantDefault {
+		t.Fatalf("autoInstallOK 默认值 = %v, want %v (GOARCH=%s)", defaultAutoInstallOK, wantDefault, runtime.GOARCH)
 	}
 	if err := autoInstallErr(21); err != nil {
-		t.Fatalf("测试初始化后 autoInstallErr 应返回 nil，实际: %v", err)
+		t.Fatalf("开启闸门时 autoInstallErr 应返回 nil，实际: %v", err)
 	}
 	old := autoInstallOK
 	t.Cleanup(func() { autoInstallOK = old })

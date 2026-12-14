@@ -25,12 +25,19 @@ import (
 	"minedeck/internal/dl/dltest"
 )
 
+func useJavaPlatform(t *testing.T, goos, goarch string) {
+	t.Helper()
+	old := javaPlat
+	javaPlat = javaPlatform{goos, goarch}
+	t.Cleanup(func() { javaPlat = old })
+}
+
 func makeJREZipBytes(t *testing.T, marker string) ([]byte, string) {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	for _, entry := range []struct{ name, body string }{
-		{"jdk-17.0.14+7-jre/bin/" + exeName, "jvm-" + marker}, // 程序名跟着平台走：Windows 是 java.exe，Mac 是 java
+		{"jdk-17.0.14+7-jre/bin/" + javaPlat.exeName(), "jvm-" + marker},
 		{"jdk-17.0.14+7-jre/lib/modules", strings.Repeat(marker, 1024)},
 	} {
 		w, err := zw.Create(entry.name)
@@ -50,6 +57,7 @@ func makeJREZipBytes(t *testing.T, marker string) ([]byte, string) {
 }
 
 func TestFromTUNARequiresOfficialAdoptiumSHA256AndPicksNewest(t *testing.T) {
+	useJavaPlatform(t, "windows", "amd64")
 	dltest.FastRetry(t) // 下载失败以后三轮照走，轮与轮之间不等
 	runtimesIn(t)
 	oldCache, oldBase := app.CacheDir, app.Base
@@ -151,6 +159,7 @@ func TestFromTUNARequiresOfficialAdoptiumSHA256AndPicksNewest(t *testing.T) {
 }
 
 func TestFromAdoptiumUsesImageTypeInMirrorPathAndHonorsOfficialOnly(t *testing.T) {
+	useJavaPlatform(t, "windows", "amd64")
 	runtimesIn(t)
 	oldCache, oldBase := app.CacheDir, app.Base
 	app.CacheDir = filepath.Join(t.TempDir(), "cache")
@@ -250,6 +259,7 @@ func TestFromAdoptiumUsesImageTypeInMirrorPathAndHonorsOfficialOnly(t *testing.T
 
 func TestJavaZipLessComparesVersionThenBuild(t *testing.T) {
 	const p = "OpenJDK17U-jre_x64_windows_hotspot_"
+	const lp = "OpenJDK17U-jre_x64_linux_hotspot_"
 	cases := []struct{ older, newer string }{
 		{p + "17.0.9_9.zip", p + "17.0.14_7.zip"},
 		{p + "17.0.21_9.zip", p + "17.0.21.1_2.zip"}, // 第四段的 .1 比构建号 9 要紧
@@ -258,10 +268,22 @@ func TestJavaZipLessComparesVersionThenBuild(t *testing.T) {
 		{"OpenJDK8U-jre_x64_windows_hotspot_8u92b14.zip", "OpenJDK8U-jre_x64_windows_hotspot_8u442b06.zip"},
 		{"OpenJDK8U-jre_x64_windows_hotspot_8u442b06.zip", "OpenJDK8U-jre_x64_windows_hotspot_8u442b07.zip"},
 		{"bellsoft-jre17.0.2.zip", "bellsoft-jre17.0.14.zip"}, // 没有 hotspot_ 的名字不能切在前缀的 b 上
+		{lp + "17.0.9_9.tar.gz", lp + "17.0.21.1_2.tar.gz"},
+		{lp + "17.0.21_9.tar.gz", lp + "17.0.21.1_2.tar.gz"},
+		{"OpenJDK8U-jre_aarch64_linux_hotspot_8u442b06.tar.gz", "OpenJDK8U-jre_aarch64_linux_hotspot_8u514b01.tar.gz"},
+		{"OpenJDK21U-jre_aarch64_linux_hotspot_21_35.tgz", "OpenJDK21U-jre_aarch64_linux_hotspot_21.0.5_11.tgz"},
 	}
 	for _, c := range cases {
 		if !javaZipLess(c.older, c.newer) || javaZipLess(c.newer, c.older) {
 			t.Errorf("应判 %s 比 %s 旧", c.older, c.newer)
+		}
+	}
+	if !safeJavaArchiveName("OpenJDK21U-jre_aarch64_linux_hotspot_21.0.13.1_2.tar.gz", ".tar.gz") {
+		t.Error("合法 tar.gz 文件名应通过校验")
+	}
+	for _, bad := range []string{".tar.gz", "a/b.tar.gz", `a\b.tar.gz`, "evil.zip", "COM1.tar.gz"} {
+		if safeJavaArchiveName(bad, ".tar.gz") {
+			t.Errorf("非法 tar.gz 文件名不应通过：%q", bad)
 		}
 	}
 }
@@ -336,6 +358,7 @@ func sourcesIn(t *testing.T, source string) {
 // 清华镜像和 Adoptium 接口都连不上（或者下载源选「官方」而 Adoptium 接口连不上）时：第一次问 Adoptium 的接口就确认连不上，
 // 同一个主机的下一问（jdk）不再问，很快走到 Mojang 运行时，任务日志里说明（A35）。原来这一步按默认时限等，两问各两轮三十秒。
 func TestEnsureSkipsAdoptiumWhenUnreachable(t *testing.T) {
+	useJavaPlatform(t, "windows", "amd64")
 	const tunaHost, apiHost = "mirror.tuna.example", "api.adoptium.example"
 	for name, source := range map[string]string{"两个源都连不上": "auto", "下载源选官方": "official"} {
 		t.Run(name, func(t *testing.T) {
@@ -376,6 +399,7 @@ func TestEnsureSkipsAdoptiumWhenUnreachable(t *testing.T) {
 
 // Adoptium 的接口回了话、只是没有（404）：不算连不上，清华那条路要不到校验值以后，Adoptium 官方源那条路照常试，jre 没有再问 jdk（A35）。
 func TestEnsureKeepsAdoptiumWhenItReplies(t *testing.T) {
+	useJavaPlatform(t, "windows", "amd64")
 	sourcesIn(t, "auto")
 	offlineNet(t)
 	const name = "OpenJDK17U-jre_x64_windows_hotspot_17.0.14_7.zip"
@@ -414,6 +438,7 @@ func TestEnsureKeepsAdoptiumWhenItReplies(t *testing.T) {
 // Adoptium 的接口连不上（请求挂住不回）时，清华这条路要在短时限内放弃，并报成「连不上接口」，
 // 让 Ensure 不再走同一个接口的 Adoptium 官方源空等；也不去下清华上的压缩包。
 func TestFromTUNAGivesUpQuicklyWhenAdoptiumUnreachable(t *testing.T) {
+	useJavaPlatform(t, "windows", "amd64")
 	runtimesIn(t)
 	oldCache := app.CacheDir
 	app.CacheDir = filepath.Join(t.TempDir(), "cache")
