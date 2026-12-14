@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -14,9 +15,8 @@ import (
 )
 
 const (
-	authAuditFilename    = "auth-audit.jsonl"
-	authAuditMaxLines    = 500
-	authAuditCriticalMax = 300
+	authAuditFilename = "auth-audit.jsonl"
+	authAuditPoolMax  = 200
 )
 
 // AuthAuditEvent 表示认证与会话安全审计日志单条记录（不记录任何提交的密码原文）。
@@ -36,13 +36,6 @@ func auditLogPath() string {
 		return ""
 	}
 	return filepath.Join(app.DataDir(), authAuditFilename)
-}
-
-func auditPathOverride(dir string) string {
-	if dir != "" {
-		return filepath.Join(dir, authAuditFilename)
-	}
-	return auditLogPath()
 }
 
 // deviceFromUA 从 User-Agent 提取简明设备描述（绝不存原始超长 UA）。
@@ -108,13 +101,21 @@ func appendAuthAudit(ev AuthAuditEvent) {
 	defer auditMu.Unlock()
 
 	type auditLine struct {
-		raw      []byte
-		critical bool
+		raw  []byte
+		ts   time.Time
+		pool int // 0=身份池 1=封禁池 2=失败池
 	}
-	isCritical := func(event string) bool {
-		return event != "login_failed"
+	poolOf := func(event string) int {
+		switch event {
+		case "login_success", "logout", "password_reset", "session_kicked", "session_revoked":
+			return 0
+		case "ban_triggered", "ban_suppressed_summary":
+			return 1
+		default:
+			return 2
+		}
 	}
-	var entries []auditLine
+	var pools [3][]auditLine
 	if raw, err := os.ReadFile(p); err == nil {
 		for _, ln := range bytes.Split(raw, []byte("\n")) {
 			ln = bytes.TrimSpace(ln)
@@ -122,54 +123,32 @@ func appendAuthAudit(ev AuthAuditEvent) {
 				continue
 			}
 			var parsed struct {
-				Event string `json:"event"`
+				TS    time.Time `json:"ts"`
+				Event string    `json:"event"`
 			}
-			crit := false
-			if json.Unmarshal(ln, &parsed) == nil && parsed.Event != "" {
-				crit = isCritical(parsed.Event)
+			if json.Unmarshal(ln, &parsed) != nil || parsed.Event == "" {
+				continue
 			}
-			entries = append(entries, auditLine{raw: ln, critical: crit})
+			pl := poolOf(parsed.Event)
+			pools[pl] = append(pools[pl], auditLine{raw: ln, ts: parsed.TS, pool: pl})
 		}
 	}
-	entries = append(entries, auditLine{raw: lineBytes, critical: isCritical(ev.Event)})
+	plNew := poolOf(ev.Event)
+	pools[plNew] = append(pools[plNew], auditLine{raw: lineBytes, ts: ev.TS, pool: plNew})
 
-	// 关键事件（登录成功、封禁、撤销、改密等）与普通 login_failed 分池配额，防失败登录洪泛顶掉关键审计记录。
-	var critCount int
-	for _, e := range entries {
-		if e.critical {
-			critCount++
+	var merged []auditLine
+	for i := range pools {
+		if len(pools[i]) > authAuditPoolMax {
+			pools[i] = pools[i][len(pools[i])-authAuditPoolMax:]
 		}
+		merged = append(merged, pools[i]...)
 	}
-	if critCount > authAuditCriticalMax {
-		dropCrit := critCount - authAuditCriticalMax
-		filtered := entries[:0]
-		for _, e := range entries {
-			if e.critical && dropCrit > 0 {
-				dropCrit--
-				continue
-			}
-			filtered = append(filtered, e)
-		}
-		entries = filtered
-	}
-	if len(entries) > authAuditMaxLines {
-		dropNonCrit := len(entries) - authAuditMaxLines
-		filtered := entries[:0]
-		for _, e := range entries {
-			if !e.critical && dropNonCrit > 0 {
-				dropNonCrit--
-				continue
-			}
-			filtered = append(filtered, e)
-		}
-		entries = filtered
-	}
-	if len(entries) > authAuditMaxLines {
-		entries = entries[len(entries)-authAuditMaxLines:]
-	}
+	sort.SliceStable(merged, func(i, j int) bool {
+		return merged[i].ts.Before(merged[j].ts)
+	})
 
 	var out bytes.Buffer
-	for _, e := range entries {
+	for _, e := range merged {
 		out.Write(e.raw)
 		out.WriteByte('\n')
 	}
@@ -212,15 +191,14 @@ func readAuthAuditEvents() []AuthAuditEvent {
 		}
 	}
 	// 最新在前
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].TS.After(out[j].TS)
+	})
 	return out
 }
 
 var alertStateMu sync.Mutex
 var unseenAlertCount int
-var lastAlertViewedAt time.Time
 var knownLoginIPs = map[string]struct{}{}
 
 func recordKnownIP(ip string) bool {
@@ -264,6 +242,5 @@ func getUnseenAlertCount() int {
 func clearUnseenAlerts() {
 	alertStateMu.Lock()
 	unseenAlertCount = 0
-	lastAlertViewedAt = time.Now().UTC()
 	alertStateMu.Unlock()
 }

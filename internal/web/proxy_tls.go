@@ -32,17 +32,18 @@ func IsLocalPort(r *http.Request) bool {
 }
 
 type reqAuthInfo struct {
-	ClientIP      netip.Addr
-	PeerAddr      netip.Addr
-	Proxied       bool
-	OnProxyMain   bool
-	DirectLocal   bool
-	IsHTTPS       bool
-	Mode          string
-	TokenAuth     bool
-	LocalMedia    bool
-	Session       *SessionRecord
-	ForwardedHost string
+	ClientIP         netip.Addr
+	PeerAddr         netip.Addr
+	Proxied          bool
+	FromTrustedProxy bool
+	OnProxyMain      bool
+	DirectLocal      bool
+	IsHTTPS          bool
+	Mode             string
+	TokenAuth        bool
+	LocalMedia       bool
+	Session          *SessionRecord
+	ForwardedHost    string
 }
 
 func withReqAuthInfo(ctx context.Context, info reqAuthInfo) context.Context {
@@ -202,6 +203,7 @@ func ResolveClientIP(r *http.Request, cfg app.Config, effectiveMode string, onLo
 	// 若在代理主端口收到了来自受信任代理的连接，或任一来源匹配 trustedProxies（且不在专属 localPort）
 	if peerTrusted && !onLocalPort {
 		info.Proxied = true
+		info.FromTrustedProxy = true
 		xffVals := r.Header.Values("X-Forwarded-For")
 		if len(xffVals) > 0 {
 			var hops []netip.Addr
@@ -258,6 +260,9 @@ func ResolveClientIP(r *http.Request, cfg app.Config, effectiveMode string, onLo
 	}
 
 	// 非可信代理直连（或在 localPort 上）
+	if app.IsLinuxHeadless() && hasFwd && !onLocalPort {
+		return info, http.StatusForbidden, errors.New("检测到反向代理转发请求头，但代理来源未登记；如需通过反向代理访问，请在服务器上执行 minedeck config --trusted-proxies 登记受信任反向代理地址")
+	}
 	info.ClientIP = peer
 	info.IsHTTPS = r.TLS != nil
 	if hasFwd || info.OnProxyMain {
@@ -307,9 +312,10 @@ func resetLocalInterfaceIPsCacheForTest() {
 	ifAddrsList = nil
 	ifAddrsAt = time.Time{}
 	ifAddrsMu.Unlock()
+	resetLANHostDNSCache()
 }
 
-func localInterfaceIPs() []netip.Addr {
+func allLocalInterfaceIPs() []netip.Addr {
 	ifAddrsMu.Lock()
 	defer ifAddrsMu.Unlock()
 	if time.Since(ifAddrsAt) < 15*time.Second && ifAddrsList != nil {
@@ -326,8 +332,8 @@ func localInterfaceIPs() []netip.Addr {
 				rawIP = v.IP
 			}
 			if ip, ok := netip.AddrFromSlice(rawIP); ok {
-				u := ip.Unmap()
-				if IsAllowedLANClient(u) {
+				u := ip.Unmap().WithZone("")
+				if u.IsValid() && !u.IsUnspecified() && !u.IsLoopback() && !u.IsMulticast() {
 					ips = append(ips, u)
 				}
 			}
@@ -335,6 +341,17 @@ func localInterfaceIPs() []netip.Addr {
 	}
 	ifAddrsList = ips
 	ifAddrsAt = time.Now()
+	return ips
+}
+
+func localInterfaceIPs() []netip.Addr {
+	all := allLocalInterfaceIPs()
+	var ips []netip.Addr
+	for _, u := range all {
+		if IsAllowedLANClient(u) {
+			ips = append(ips, u)
+		}
+	}
 	return ips
 }
 
@@ -409,7 +426,28 @@ func hostMatchesAllowedList(rawHost string, isHTTPS bool, allowed []string) bool
 	return false
 }
 
-const lanHostLookupTimeout = 300 * time.Millisecond
+const (
+	lanHostLookupTimeout = 300 * time.Millisecond
+	lanHostDNSCacheTTL   = time.Minute
+	lanHostDNSCacheMax   = 512
+)
+
+type lanHostDNSEntry struct {
+	addrs     []netip.Addr
+	failed    bool
+	expiresAt time.Time
+}
+
+var (
+	lanHostDNSMu    sync.Mutex
+	lanHostDNSCache = make(map[string]lanHostDNSEntry)
+)
+
+func resetLANHostDNSCache() {
+	lanHostDNSMu.Lock()
+	lanHostDNSCache = make(map[string]lanHostDNSEntry)
+	lanHostDNSMu.Unlock()
+}
 
 var lookupLANHostIPs = func(ctx context.Context, host string) ([]netip.Addr, error) {
 	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
@@ -425,6 +463,52 @@ var lookupLANHostIPs = func(ctx context.Context, host string) ([]netip.Addr, err
 	return out, nil
 }
 
+func lookupLANHostIPsCached(ctx context.Context, host string) ([]netip.Addr, error) {
+	key := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	now := time.Now()
+	lanHostDNSMu.Lock()
+	if ent, ok := lanHostDNSCache[key]; ok && now.Before(ent.expiresAt) {
+		addrsCopy := append([]netip.Addr(nil), ent.addrs...)
+		failed := ent.failed
+		lanHostDNSMu.Unlock()
+		if failed {
+			return nil, errors.New("dns lookup failed (cached)")
+		}
+		return addrsCopy, nil
+	}
+	lanHostDNSMu.Unlock()
+
+	addrs, err := lookupLANHostIPs(ctx, host)
+	lanHostDNSMu.Lock()
+	if len(lanHostDNSCache) >= lanHostDNSCacheMax {
+		for k, v := range lanHostDNSCache {
+			if !now.Before(v.expiresAt) {
+				delete(lanHostDNSCache, k)
+			}
+		}
+		if len(lanHostDNSCache) >= lanHostDNSCacheMax {
+			var oldestK string
+			var oldestT time.Time
+			for k, v := range lanHostDNSCache {
+				if oldestK == "" || v.expiresAt.Before(oldestT) {
+					oldestK = k
+					oldestT = v.expiresAt
+				}
+			}
+			if oldestK != "" {
+				delete(lanHostDNSCache, oldestK)
+			}
+		}
+	}
+	lanHostDNSCache[key] = lanHostDNSEntry{
+		addrs:     append([]netip.Addr(nil), addrs...),
+		failed:    err != nil,
+		expiresAt: time.Now().Add(lanHostDNSCacheTTL),
+	}
+	lanHostDNSMu.Unlock()
+	return addrs, err
+}
+
 func isValidHostLabel(label string) bool {
 	if len(label) == 0 || len(label) > 63 {
 		return false
@@ -434,7 +518,7 @@ func isValidHostLabel(label string) bool {
 	}
 	for i := 0; i < len(label); i++ {
 		c := label[i]
-		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
 			return false
 		}
 	}
@@ -475,23 +559,29 @@ func allResolvedOnLocalLAN(addrs []netip.Addr) bool {
 		return false
 	}
 	localSet := make(map[netip.Addr]struct{})
-	for _, nic := range localInterfaceIPs() {
+	hasAllowedLAN := false
+	for _, nic := range allLocalInterfaceIPs() {
 		u := nic.Unmap().WithZone("")
+		localSet[u] = struct{}{}
 		if IsAllowedLANClient(u) {
-			localSet[u] = struct{}{}
+			hasAllowedLAN = true
 		}
 	}
 	if len(localSet) == 0 {
 		return false
 	}
+	seenAllowedLAN := false
 	for _, a := range addrs {
 		u := a.Unmap().WithZone("")
-		if !IsAllowedLANClient(u) {
-			return false
-		}
 		if _, ok := localSet[u]; !ok {
 			return false
 		}
+		if IsAllowedLANClient(u) {
+			seenAllowedLAN = true
+		}
+	}
+	if app.IsLinuxHeadless() && (!hasAllowedLAN || !seenAllowedLAN) {
+		return false
 	}
 	return true
 }
@@ -526,6 +616,9 @@ func isAllowedHostValue(rawHost string, cfg app.Config, mode string, directLocal
 		}
 		if a, err := netip.ParseAddr(hLow); err == nil {
 			a = a.Unmap()
+			if !app.IsLinuxHeadless() {
+				return !a.IsUnspecified()
+			}
 			if IsAllowedLANClient(a) {
 				return true
 			}
@@ -541,7 +634,7 @@ func isAllowedHostValue(rawHost string, cfg app.Config, mode string, directLocal
 		}
 		if isValidDottedHostname(hLow) {
 			ctx, cancel := context.WithTimeout(context.Background(), lanHostLookupTimeout)
-			addrs, lerr := lookupLANHostIPs(ctx, strings.TrimSuffix(hLow, "."))
+			addrs, lerr := lookupLANHostIPsCached(ctx, strings.TrimSuffix(hLow, "."))
 			cancel()
 			if lerr == nil && allResolvedOnLocalLAN(addrs) {
 				return true

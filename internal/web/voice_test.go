@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"minedeck/internal/app"
 )
 
 // 三个接口都通、都走操作层：看状态局域网也能看；开启在非 Linux 局域网回 403，Linux 无界面版远程管理员放行并走到原版服务器业务校验；记「不需要」只收 no 和空。
@@ -58,9 +60,7 @@ func TestVoiceRoutes(t *testing.T) {
 		t.Fatalf("原版服务器的语音状态：%+v", got.Data)
 	}
 	if !isRemoteAdminPlatformAllowed() {
-		oldForce := testForceLinuxRemoteAdmin
-		testForceLinuxRemoteAdmin = true
-		t.Cleanup(func() { testForceLinuxRemoteAdmin = oldForce })
+		t.Cleanup(app.SetLinuxHeadlessForTest(true))
 		rec := e.call(t, "POST", ip+"/voice/setup", `{"bridge":true}`, 400, fromLAN)
 		var resp struct {
 			OK    bool   `json:"ok"`

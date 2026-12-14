@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"runtime"
 	"strings"
 	"time"
 
@@ -16,10 +15,8 @@ import (
 	"minedeck/internal/events"
 )
 
-var testForceLinuxSSRF bool
-
 func strictWebhookActive() bool {
-	return runtime.GOOS == "linux" || testForceLinuxSSRF
+	return app.IsLinuxHeadless()
 }
 
 var strictWebhookClient = &http.Client{

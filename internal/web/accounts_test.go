@@ -107,9 +107,7 @@ func (e *acctEnv) call(t *testing.T, method, path, body string, want int, opts .
 
 // 账户的接口：未登录回 401；已登录远程管理员按设计 6.2 节第一组放开全部 10 个接口（且不泄露密钥）；本机照常，没连上时回 409。
 func TestAccountRoutesLocalOnly(t *testing.T) {
-	oldForceRemote := testForceLinuxRemoteAdmin
-	testForceLinuxRemoteAdmin = true
-	t.Cleanup(func() { testForceLinuxRemoteAdmin = oldForceRemote })
+	t.Cleanup(app.SetLinuxHeadlessForTest(true))
 
 	e := newAcctEnv(t)
 	login := e.call(t, "POST", "/api/login", `{"password":"`+lanPass+`"}`, 200, fromLAN, noToken)

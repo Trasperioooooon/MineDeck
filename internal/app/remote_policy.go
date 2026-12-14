@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -212,10 +214,10 @@ func CheckPublicOrLoopbackRedirect(req *http.Request, via []*http.Request) error
 
 var (
 	cloudMetadataPrefixes = []netip.Prefix{
-		netip.MustParsePrefix("169.254.0.0/16"),  // IPv4 link-local / AWS, GCP, Azure, Tencent IMDS
+		netip.MustParsePrefix("169.254.0.0/16"),   // IPv4 link-local / AWS, GCP, Azure, Tencent IMDS
 		netip.MustParsePrefix("100.100.100.0/24"), // Alibaba Cloud metadata (100.100.100.200)
-		netip.MustParsePrefix("fd00:ec2::/32"),   // AWS IPv6 IMDS (fd00:ec2::254)
-		netip.MustParsePrefix("fe80::/10"),       // IPv6 link-local
+		netip.MustParsePrefix("fd00:ec2::/32"),    // AWS IPv6 IMDS (fd00:ec2::254)
+		netip.MustParsePrefix("fe80::/10"),        // IPv6 link-local
 	}
 	cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
 )
@@ -481,4 +483,46 @@ func CurrentLocalTokenFromProvider() string {
 		return (*fn)()
 	}
 	return ""
+}
+
+// linuxHeadlessOverride：0=未覆盖（使用 runtime.GOOS == "linux"），1=强制 false，2=强制 true。
+var linuxHeadlessOverride atomic.Int32
+
+// IsLinuxHeadless 返回当前是否处于 Linux 无界面版（生产下即 runtime.GOOS == "linux"）。
+func IsLinuxHeadless() bool {
+	switch linuxHeadlessOverride.Load() {
+	case 1:
+		return false
+	case 2:
+		return true
+	default:
+		return runtime.GOOS == "linux"
+	}
+}
+
+// SelfSignedCertFilename 与 SelfSignedKeyFilename 是 MineDeck 内置自签证书的固定文件名。
+const (
+	SelfSignedCertFilename = "tls-selfsigned.crt"
+	SelfSignedKeyFilename  = "tls-selfsigned.key"
+)
+
+// IsSelfSignedTLS 判断当前配置是否启用了 MineDeck 内置生成的自签 TLS 证书。
+func IsSelfSignedTLS(cfg Config) bool {
+	return cfg.HasTLS() && filepath.Base(strings.TrimSpace(cfg.TLSCertFile)) == SelfSignedCertFilename
+}
+
+// IsRemoteSwitchLocked 判断 Linux 无界面模式下是否因反向代理或 public 模式而禁止在网页中切换远程开关。
+func IsRemoteSwitchLocked(cfg Config) bool {
+	return IsLinuxHeadless() && (len(cfg.TrustedProxies) > 0 || cfg.EffectiveListenMode() == ListenModePublic || RuntimeListenMode == ListenModePublic)
+}
+
+// SetLinuxHeadlessForTest 在测试中临时覆盖 IsLinuxHeadless()，返回恢复函数。
+func SetLinuxHeadlessForTest(force bool) func() {
+	old := linuxHeadlessOverride.Load()
+	if force {
+		linuxHeadlessOverride.Store(2)
+	} else {
+		linuxHeadlessOverride.Store(1)
+	}
+	return func() { linuxHeadlessOverride.Store(old) }
 }

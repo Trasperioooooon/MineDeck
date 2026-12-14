@@ -66,8 +66,9 @@ type voiceView struct {
 	// Block 现在开不了的原因（界面据此灰掉按钮，悬停说明）；能开时为空
 	Block string `json:"block,omitempty"`
 	// AskNow 点「启动」时该不该问：本机打开、装得了 SVC、有游戏隧道、还没有语音隧道、开得了、没回答过
-	AskNow bool `json:"askNow"`
-	Local  bool `json:"local"`
+	AskNow    bool `json:"askNow"`
+	Local     bool `json:"local"`
+	CanManage bool `json:"canManage"`
 }
 
 // voiceTunnelsOf 绑定到 inst 的游戏隧道（运行中的优先，其次第一条）、跟着它的语音隧道 voice、别家的语音隧道 others。
@@ -186,7 +187,7 @@ func (c *cat) voiceOps() {
 			if err != nil {
 				return nil, musicErr(err)
 			}
-			out := &voiceView{VoiceInfo: v, Local: caller.Local}
+			out := &voiceView{VoiceInfo: v, Local: caller.Local, CanManage: caller.Local || caller.RemoteAdmin}
 			var game, voice *tunnel.Status
 			var others []*tunnel.Status
 			if c.Tun != nil && v.Remote.State != "unknown" {

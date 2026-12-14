@@ -5,15 +5,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"runtime"
 	"time"
 
 	"minedeck/internal/app"
 )
 
 var (
-	// testForceLinuxSSRF 在单元测试中模拟 Linux 出站 SSRF 防护开启。
-	testForceLinuxSSRF bool
 	// testBypassSSRFForLocalTests 仅由同包 *_test.go 打开，避免破坏历史 httptest(127.0.0.1) 单测。
 	testBypassSSRFForLocalTests bool
 )
@@ -22,7 +19,7 @@ func linuxSSRFActive() bool {
 	if testBypassSSRFForLocalTests {
 		return false
 	}
-	return runtime.GOOS == "linux" || testForceLinuxSSRF
+	return app.IsLinuxHeadless()
 }
 
 func strictPublicOnlyActive() bool {

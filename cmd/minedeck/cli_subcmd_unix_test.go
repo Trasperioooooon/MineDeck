@@ -134,9 +134,13 @@ func TestRuntimeCLISubcommandsOverLocalSockInPublicMode(t *testing.T) {
 		"--allow-local-ai-url=true",
 		"--servers-dir", newSrv,
 		"--backups-dir", newBak,
+		"--listen-mode", "lan",
 	)
 	if !handled || code != 0 {
 		t.Fatalf("runtime config subcommand failed: handled=%v code=%d out=%s", handled, code, cfgOut)
+	}
+	if !strings.Contains(cfgOut, "sudo systemctl restart minedeck") {
+		t.Fatalf("runtime config --listen-mode must remind sudo systemctl restart minedeck, got:\n%s", cfgOut)
 	}
 	liveCfg := app.GetConfig()
 	if !liveCfg.AllowLocalAIURL || liveCfg.ServersDir != newSrv || liveCfg.BackupsDir != newBak {

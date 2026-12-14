@@ -118,9 +118,7 @@ func TestRemoteAdminAllowlistMatrix(t *testing.T) {
 
 func forceLinuxPlatform(t *testing.T) {
 	t.Helper()
-	old := testForceLinuxPlatform
-	testForceLinuxPlatform = true
-	t.Cleanup(func() { testForceLinuxPlatform = old })
+	t.Cleanup(app.SetLinuxHeadlessForTest(true))
 }
 
 func TestLinuxHeadlessDisabledOpsAndAppInfo(t *testing.T) {
@@ -1154,11 +1152,7 @@ func TestRemoteAdminCreateAndImportTunnelNonLocalInjection(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		if tc.wantNonLocal {
-			testForceLinuxPlatform = true
-		} else {
-			testForceLinuxPlatform = false
-		}
+		restoreLinux := app.SetLinuxHeadlessForTest(tc.wantNonLocal)
 		// 1. instance.create
 		createName := "vel-create-" + tc.tag
 		resAny, err := reg.Do(ctx, tc.caller, "instance.create", ops.ArgsOf(map[string]any{
@@ -1220,15 +1214,18 @@ func TestRemoteAdminCreateAndImportTunnelNonLocalInjection(t *testing.T) {
 			t.Errorf("[%s] instance.import.create 传给隧道回调的 req.NonLocal = %v, want %v (req=%+v)", tc.tag, got.NonLocal, tc.wantNonLocal, got)
 		}
 		if got.Provider != frpacct.NatFrp || got.ProxyIDString() != "700013" {
+			restoreLinux()
 			t.Errorf("[%s] instance.import.create 隧道参数透传异常：%+v", tc.tag, got)
+			continue
 		}
+		restoreLinux()
 	}
 }
 
 // 验证非 Linux 平台（如 Windows/macOS）下：
 // 1. RemoteAdmin 为 false 的局域网密码会话无法调用 AllowRemoteAdmin 标记的仅本机操作；
 // 2. 但原有非本机可做的操作（手动添加/修改/启动 OpenFrp、樱花与自定义端口隧道，修改 updateRepo，
-// 修改 server-port、携带 currentPassword 修改 listenLan/lanPassword/app.shutdown）均保持与 origin/main 一致；
+// 修改 server-port、不带 currentPassword 修改 listenLan/lanPassword/app.shutdown、设短密码 123456）均保持与 origin/main 一致；
 // 3. Linux 无界面远程管理员可正常设置单台服务器 autoStart（随 MineDeck 启动），全局 autoStart 仍严格禁止。
 func TestNonLinuxLANRestoresMainPermissionsAndLinuxAutoStartSplit(t *testing.T) {
 	if runtime.GOOS == "linux" {
@@ -1247,20 +1244,23 @@ func TestNonLinuxLANRestoresMainPermissionsAndLinuxAutoStartSplit(t *testing.T) 
 	}
 
 	// 1. 先验证显式开启 Linux 无界面模式时，单台 autoStart 放行而全局 autoStart 拦截
-	oldForce := testForceLinuxPlatform
-	testForceLinuxPlatform = true
+	restoreLinux := app.SetLinuxHeadlessForTest(true)
 	regLinux, _ := newCatalog(t)
 	ctx := context.Background()
 	remoteAdmin := ops.Caller{Source: ops.SrcLAN, Actor: "远程管理员", SessionID: "s-auto", RemoteAdmin: true}
 	if _, err := regLinux.Do(ctx, remoteAdmin, "instance.policies.set", ops.Args(`{"inst":"生存服","autoStart":true}`)); err != nil {
+		restoreLinux()
 		t.Fatalf("Linux RemoteAdmin 设置单台服务器 autoStart 应放行：%v", err)
 	}
 	if _, err := regLinux.Do(ctx, remoteAdmin, "app.config.set", ops.Args(`{"autoStart":true}`)); ops.CodeOf(err) != 403 {
+		restoreLinux()
 		t.Fatalf("Linux RemoteAdmin 修改全局开机自启应回 403，实际：%v", err)
 	}
-	testForceLinuxPlatform = oldForce
+	restoreLinux()
 
 	// 2. 非 Linux 平台（Windows/macOS）：非本机密码会话 Local=false, RemoteAdmin=false
+	restoreNonLinux := app.SetLinuxHeadlessForTest(false)
+	defer restoreNonLinux()
 	reg, _ := newCatalog(t)
 	winLAN := ops.Caller{
 		Source: ops.SrcLAN, Actor: "192.168.1.33", SessionID: "s-win", RemoteAdmin: false,
@@ -1327,19 +1327,136 @@ func TestNonLinuxLANRestoresMainPermissionsAndLinuxAutoStartSplit(t *testing.T) 
 		t.Fatalf("非 Linux LAN 修改非本机 localIp 隧道端口必须返回 403，实际：%v", err)
 	}
 
-	// 恢复非 Linux LAN 改 updateRepo，以及携 currentPassword 改 listenLan / lanPassword / shutdown
+	// 非 Linux 报错文案绝不提及「远程管理员」
+	if _, err := reg.Do(ctx, winLAN, "app.config.set", ops.Args(`{"frpsAddr":"frp.example.com"}`)); ops.CodeOf(err) != 403 || strings.Contains(err.Error(), "远程管理员") || !strings.Contains(err.Error(), "仅支持在本机修改") {
+		t.Fatalf("非 Linux AllowRemoteAdmin 拒绝文案应仅说本机修改、不提远程管理员，实际：%v", err)
+	}
+
+	// 收回非 Linux 上的三处收紧：修改 updateRepo、不带 currentPassword 修改 listenLan/lanPassword（含短密码 123456）、不带 currentPassword 退出，全部恢复与 main 一致
 	if _, err := reg.Do(ctx, winLAN, "app.config.set", ops.Args(`{"updateRepo":"owner/repo"}`)); err != nil {
 		t.Fatalf("非 Linux LAN 修改 updateRepo 应放行：%v", err)
 	}
-	if _, err := reg.Do(ctx, winLAN, "app.config.set", ops.Args(`{"listenLan":true,"lanPassword":"MineDeck!Next99","currentPassword":"MineDeck!Strong99"}`)); err != nil {
-		t.Fatalf("非 Linux LAN 凭 currentPassword 改 listenLan/密码应放行：%v", err)
+	if _, err := reg.Do(ctx, localUI, "app.config.set", ops.Args(`{"lanPassword":"123456"}`)); err != nil {
+		t.Fatalf("非 Linux 本机设短密码 123456 应放行：%v", err)
 	}
-	if _, err := reg.Do(ctx, winLAN, "app.shutdown", ops.Args(`{"currentPassword":"MineDeck!Strong99"}`)); err != nil {
-		t.Fatalf("非 Linux LAN 凭 currentPassword 退出服务应放行：%v", err)
+	if _, err := reg.Do(ctx, winLAN, "app.config.set", ops.Args(`{"listenLan":true,"lanPassword":"123456"}`)); err != nil {
+		t.Fatalf("非 Linux LAN 不带 currentPassword 改 listenLan/短密码 123456 应放行：%v", err)
+	}
+	if _, err := reg.Do(ctx, winLAN, "app.shutdown", nil); err != nil {
+		t.Fatalf("非 Linux LAN 不带 currentPassword 退出服务应放行：%v", err)
 	}
 
 	// 恢复非 Linux LAN 改 server.properties 端口（如清空或自定义端口）
 	if _, err := reg.Do(ctx, winLAN, "instance.props.set", ops.Args(`{"inst":"生存服","pairs":[{"key":"server-port","value":"25566"}]}`)); err != nil {
 		t.Fatalf("非 Linux LAN 修改 server-port 应放行：%v", err)
+	}
+}
+
+func TestLinuxTunnelAutoStartPortGuard(t *testing.T) {
+	forceLinuxPlatform(t)
+	reg, _ := newCatalog(t)
+	ctx := context.Background()
+
+	remoteAdmin := ops.Caller{Source: ops.SrcLAN, Actor: "远程管理员", SessionID: "s-autostart", RemoteAdmin: true}
+
+	// 本机预设三条隧道：指向 3306 非 MC 端口、指向非回环 IP、以及合法游戏端口 25565
+	badPortRes, err := reg.Do(ctx, localUI, "tunnel.add", ops.Args(
+		`{"provider":"custom","name":"db-3306","serverAddr":"frp.example.com","serverPort":7000,"remotePort":30101,"localPort":3306}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	badPortID := badPortRes.(*tunnel.Tunnel).ID
+
+	badIPRes, err := reg.Do(ctx, localUI, "tunnel.add", ops.Args(
+		`{"provider":"custom","name":"lan-ip","serverAddr":"frp.example.com","serverPort":7000,"remotePort":30102,"localIp":"192.168.1.50","localPort":25565}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	badIPID := badIPRes.(*tunnel.Tunnel).ID
+
+	okRes, err := reg.Do(ctx, localUI, "tunnel.add", ops.Args(
+		`{"provider":"custom","name":"mc-ok","serverAddr":"frp.example.com","serverPort":7000,"remotePort":30103,"localIp":"127.0.0.1","localPort":25565}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	okID := okRes.(*tunnel.Tunnel).ID
+
+	// Linux 远程管理员开启跟随（autoStart=true）指向 3306 / 192.168.1.50 均必须回 403 拦截
+	for _, badID := range []string{badPortID, badIPID} {
+		if _, err := reg.Do(ctx, remoteAdmin, "tunnel.autostart.set", ops.ArgsOf(map[string]any{"id": badID, "autoStart": true})); ops.CodeOf(err) != 403 {
+			t.Fatalf("RemoteAdmin tunnel.autostart.set(true) for %s expected 403, got %v", badID, err)
+		}
+	}
+	// 关闭跟随（autoStart=false）始终允许
+	if _, err := reg.Do(ctx, remoteAdmin, "tunnel.autostart.set", ops.ArgsOf(map[string]any{"id": badPortID, "autoStart": false})); err != nil {
+		t.Fatalf("RemoteAdmin tunnel.autostart.set(false) expected nil, got %v", err)
+	}
+	// 合规游戏端口隧道开启跟随放行
+	if _, err := reg.Do(ctx, remoteAdmin, "tunnel.autostart.set", ops.ArgsOf(map[string]any{"id": okID, "autoStart": true})); err != nil {
+		t.Fatalf("RemoteAdmin tunnel.autostart.set(true) for valid MC tunnel failed: %v", err)
+	}
+}
+
+func TestLinuxPublicOrProxyLocksRemoteSwitch(t *testing.T) {
+	forceLinuxPlatform(t)
+	reg, _ := newCatalog(t)
+	ctx := context.Background()
+
+	hash, err := bcrypt.GenerateFromPassword([]byte("MineDeck!Strong99"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.UpdateConfig(func(c *app.Config) error {
+		c.ListenMode = app.ListenModePublic
+		c.ListenLAN = true
+		c.TrustedProxies = []string{"127.0.0.1/32"}
+		c.AllowedHosts = []string{"mc.example.com"}
+		c.AccessPasswordHash = string(hash)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	remoteAdmin := ops.Caller{
+		Source:      ops.SrcLAN,
+		Actor:       "198.51.100.10",
+		SessionID:   "s-pub-lock",
+		RemoteAdmin: true,
+		VerifyCurrentPassword: func(pw string) error {
+			if pw != "MineDeck!Strong99" {
+				return ops.Errorf(401, "密码不对")
+			}
+			return nil
+		},
+	}
+
+	infoAny, err := reg.Do(ctx, remoteAdmin, "app.info", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := infoAny.(map[string]any)
+	for _, k := range []string{"remoteAdmin", "canManage", "remoteSwitchLocked"} {
+		if got, _ := info[k].(bool); !got {
+			t.Fatalf("app.info %s = %v, want true (info=%+v)", k, info[k], info)
+		}
+	}
+	if got, _ := info["local"].(bool); got {
+		t.Fatalf("app.info local should be false for remoteAdmin")
+	}
+
+	for _, body := range []string{
+		`{"listenLan":false,"currentPassword":"MineDeck!Strong99"}`,
+		`{"listenLan":true,"currentPassword":"MineDeck!Strong99"}`,
+	} {
+		if _, err := reg.Do(ctx, remoteAdmin, "app.config.set", ops.Args(body)); ops.CodeOf(err) != 403 {
+			t.Fatalf("public/proxy mode should reject %s with 403, got %v", body, err)
+		}
+	}
+	if _, err := reg.Do(ctx, localUI, "app.config.set", ops.Args(`{"listenLan":false}`)); ops.CodeOf(err) != 403 {
+		t.Fatalf("public/proxy mode should also reject local UI listenLan switch with 403, got %v", err)
+	}
+	cfg := app.GetConfig()
+	if cfg.ListenMode != app.ListenModePublic || !cfg.ListenLAN || len(cfg.TrustedProxies) != 1 {
+		t.Fatalf("rejected switch must preserve public + trustedProxies config: %+v", cfg)
 	}
 }

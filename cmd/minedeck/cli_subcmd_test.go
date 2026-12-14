@@ -3,16 +3,29 @@ package main
 import (
 	"bytes"
 	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/inst"
+	"minedeck/internal/mcp"
+	"minedeck/internal/ops/catalog"
+	"minedeck/internal/tunnel"
 	"minedeck/internal/web"
 )
 
@@ -223,12 +236,15 @@ func TestSubcommandsSetupPasswdURLTokenResetTLSRegen(t *testing.T) {
 	}
 
 	// 写入模拟运行中 listen.json 带回环分口，检查 url 切换输出到 http://127.0.0.1:27334
-	writeListenRuntime(8443, 27334, true)
+	listenFile := filepath.Join(dir, "data", listenRuntimeFilename)
+	if err := os.WriteFile(listenFile, []byte(`{"pid":1,"port":8443,"localPort":27334,"https":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	handled, code, splitOut := runSubcmdWithIO(t, "", "url", "--datadir", dir)
 	if !handled || code != 0 || !strings.HasPrefix(strings.TrimSpace(splitOut), "http://127.0.0.1:27334/next/#token=") {
 		t.Fatalf("url with localPort failed: handled=%v code=%d out=%q", handled, code, splitOut)
 	}
-	removeListenRuntime()
+	_ = os.Remove(listenFile)
 
 	// 4. token-reset 重置令牌
 	oldTok, err := web.ReadLocalTokenForCLI(dir)
@@ -261,6 +277,17 @@ func TestSubcommandsSetupPasswdURLTokenResetTLSRegen(t *testing.T) {
 	sessBytes, _ := os.ReadFile(sessFile)
 	if strings.Contains(string(sessBytes), "abc") {
 		t.Fatalf("passwd must clear existing sessions.json, got %s", string(sessBytes))
+	}
+
+	// 7. 必须修 #10：离线 setup 更换密码同样须清掉既有 sessions.json，并在服务加载后使旧会话失效
+	_ = os.WriteFile(sessFile, []byte(`{"version":1,"passwordHashDigest":"olddigest","sessions":[{"id":"stale-setup-sess"}]}`), 0o600)
+	setupNextPw := "SetupN3w!Pass#2026"
+	if handled, code, out := runSubcmdWithIO(t, setupNextPw+"\n", "setup", "--datadir", dir, "--accept-tos", "--password-stdin", "--mode", "lan"); !handled || code != 0 {
+		t.Fatalf("offline setup reset failed: handled=%v code=%d out=%s", handled, code, out)
+	}
+	afterSetupSess, _ := os.ReadFile(sessFile)
+	if strings.Contains(string(afterSetupSess), "stale-setup-sess") {
+		t.Fatalf("offline setup must clear existing sessions.json, got %s", string(afterSetupSess))
 	}
 }
 
@@ -719,5 +746,194 @@ func TestUnixRootRefusesNonRootDataDirBeforeLockOrWrite(t *testing.T) {
 	err = ensureDataDirOwnerForRoot(dir, "config")
 	if err == nil || !strings.Contains(err.Error(), "sudo -u #1000 minedeck config") {
 		t.Fatalf("expected #1000 fallback guidance, got %v", err)
+	}
+}
+
+func TestWriteListenRuntimeNonLinuxCreatesNothingAndConfigAndTLSGuards(t *testing.T) {
+	saveCLIEnv(t)
+
+	// 1. 必须修 #8：非 Linux 调 writeListenRuntime 不得在空目录创建任何文件或文件夹
+	if runtime.GOOS != "linux" {
+		emptyDir := t.TempDir()
+		app.SetDataDir(emptyDir)
+		writeListenRuntime(27333, 27334, true)
+		ents, err := os.ReadDir(emptyDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ents) != 0 {
+			t.Fatalf("non-Linux writeListenRuntime must not create any files/dirs in %q, got %d entries", emptyDir, len(ents))
+		}
+		removeListenRuntime()
+	}
+
+	dir := t.TempDir()
+	strongPw := "Str0ng!Cli#2026Valid"
+
+	// 2. 建议改 #8：public 模式无内置 TLS 且无反代+hosts 时离线与运行态均直接报错拒绝
+	if handled, code, _ := runSubcmdWithIO(t, "", "config", "--datadir", dir, "--listen-mode", "public"); !handled || code == 0 {
+		t.Fatalf("offline config --listen-mode public without TLS or proxy+hosts should fail, got handled=%v code=%d", handled, code)
+	}
+
+	// 3. 建议改 #8：--allowed-hosts 与 --add-allowed-host 拒绝带协议/路径/空白/非法端口的条目
+	for _, badArgs := range [][]string{
+		{"config", "--datadir", dir, "--allowed-hosts", "https://example.com/"},
+		{"config", "--datadir", dir, "--allowed-hosts", "example.com/path"},
+		{"config", "--datadir", dir, "--add-allowed-host", "example.com?q=1"},
+		{"config", "--datadir", dir, "--add-allowed-host", "example.com#frag"},
+		{"config", "--datadir", dir, "--add-allowed-host", "bad host"},
+		{"config", "--datadir", dir, "--add-allowed-host", "example.com:notaport"},
+	} {
+		handled, code, out := runSubcmdWithIO(t, "", badArgs...)
+		if !handled || code == 0 {
+			t.Fatalf("expected validation error for %v, got handled=%v code=%d out=%s", badArgs, handled, code, out)
+		}
+	}
+
+	// 4. 建议改 #1：--add-allowed-host 追加保留原有域名，--allowed-hosts 整份替换
+	if handled, code, out := runSubcmdWithIO(t, "", "config", "--datadir", dir, "--allowed-hosts", "a.example.com"); !handled || code != 0 {
+		t.Fatalf("config --allowed-hosts failed: handled=%v code=%d out=%s", handled, code, out)
+	}
+	if handled, code, out := runSubcmdWithIO(t, "", "config", "--datadir", dir, "--add-allowed-host", "b.example.com,c.example.com:8443"); !handled || code != 0 {
+		t.Fatalf("config --add-allowed-host failed: handled=%v code=%d out=%s", handled, code, out)
+	}
+	app.SetDataDir(dir)
+	if err := app.Init(); err != nil {
+		t.Fatal(err)
+	}
+	app.SetStorageReady(true)
+	cfg := app.GetConfig()
+	gotMap := map[string]bool{}
+	for _, h := range cfg.AllowedHosts {
+		gotMap[h] = true
+	}
+	for _, want := range []string{"a.example.com", "b.example.com", "b.example.com:27333", "c.example.com:8443"} {
+		if !gotMap[want] {
+			t.Fatalf("--add-allowed-host missing %q, got %v", want, cfg.AllowedHosts)
+		}
+	}
+	// --allowed-hosts 整份替换
+	if handled, code, _ := runSubcmdWithIO(t, "", "config", "--datadir", dir, "--allowed-hosts", "only.example.com"); !handled || code != 0 {
+		t.Fatal("config --allowed-hosts replace failed")
+	}
+	_ = app.Init()
+	if got := app.GetConfig().AllowedHosts; len(got) != 1 || got[0] != "only.example.com" {
+		t.Fatalf("expected --allowed-hosts to replace list cleanly, got %v", got)
+	}
+
+	// 5. tls-regen --force 保护：① 未启用内置 TLS 时拒绝开启；② 自定义证书时拒绝覆盖；传 --force 放行
+	if handled, code, _ := runSubcmdWithIO(t, "", "tls-regen", "--datadir", dir, "--host", "lan.example.com"); !handled || code == 0 {
+		t.Fatalf("tls-regen without --force when TLSCertFile is empty must fail")
+	}
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "custom"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kder, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	customCert := filepath.Join(dir, "custom.crt")
+	customKey := filepath.Join(dir, "custom.key")
+	_ = os.WriteFile(customCert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
+	_ = os.WriteFile(customKey, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kder}), 0o600)
+	_, _ = app.UpdateConfig(func(c *app.Config) error {
+		c.TLSCertFile = customCert
+		c.TLSKeyFile = customKey
+		return nil
+	})
+	if handled, code, _ := runSubcmdWithIO(t, "", "tls-regen", "--datadir", dir); !handled || code == 0 {
+		t.Fatalf("tls-regen without --force on custom cert must fail")
+	}
+	if handled, code, out := runSubcmdWithIO(t, "", "tls-regen", "--datadir", dir, "--force", "--host", "self.example.com"); !handled || code != 0 {
+		t.Fatalf("tls-regen --force failed: handled=%v code=%d out=%s", handled, code, out)
+	}
+	_ = app.Init()
+	if !web.IsSelfSignedTLS(app.GetConfig()) {
+		t.Fatalf("tls-regen --force should switch to self-signed cert, got %+v", app.GetConfig())
+	}
+
+	// 6. 必须修 #3 + 建议改 #8 在线态：运行中守护进程调 setup / config 必须输出重启提示与 sudo systemctl restart minedeck，且 /_local/config 拒绝无条件切 public
+	rtDir := t.TempDir()
+	app.SetDataDir(rtDir)
+	_ = app.Init()
+	app.SetStorageReady(true)
+	_ = app.EnsureDirs()
+	_, _ = app.EnsureDataDir()
+	tok, err := web.LoadOrCreateLocalToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := inst.NewManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tun := tunnel.NewManager()
+	aiSvc := catalog.NewAI()
+	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: 27333, Token: tok})
+	asst := catalog.NewAssistant(reg, aiSvc, tok)
+	srvHandler := web.New(mgr, tun, reg, asst)
+
+	oldProbe := probeSingleWriterFn
+	oldCall := callLocalSocketFn
+	t.Cleanup(func() {
+		probeSingleWriterFn = oldProbe
+		callLocalSocketFn = oldCall
+	})
+	probeSingleWriterFn = func(string) (func(), bool, error) { return nil, false, nil }
+	callLocalSocketFn = func(_ string, apiPath string, payload any, out any) error {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		req := httptest.NewRequest(http.MethodPost, "http://localhost"+apiPath, bytes.NewReader(raw))
+		req = req.WithContext(mcp.WithLocalSocket(req.Context()))
+		req.RemoteAddr = "@"
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Token", tok)
+		rec := httptest.NewRecorder()
+		srvHandler.ServeHTTP(rec, req)
+		if rec.Code >= 400 {
+			var errResp struct {
+				Error string `json:"error"`
+			}
+			_ = json.Unmarshal(rec.Body.Bytes(), &errResp)
+			if errResp.Error == "" {
+				errResp.Error = rec.Body.String()
+			}
+			return errors.New(errResp.Error)
+		}
+		if out != nil {
+			return json.Unmarshal(rec.Body.Bytes(), out)
+		}
+		return nil
+	}
+	_ = os.WriteFile(filepath.Join(rtDir, "data", listenRuntimeFilename), []byte(`{"pid":1,"port":27333}`), 0o600)
+
+	// 在线无 TLS/反代切 public 被 /_local/config 拒绝
+	if handled, code, _ := runSubcmdWithIO(t, "", "config", "--datadir", rtDir, "--listen-mode", "public"); !handled || code == 0 {
+		t.Fatalf("running daemon config --listen-mode public without TLS or proxy+hosts must fail")
+	}
+
+	handled, code, cfgRunOut := runSubcmdWithIO(t, "", "config", "--datadir", rtDir, "--listen-mode", "lan")
+	if !handled || code != 0 {
+		t.Fatalf("running config --listen-mode lan failed: handled=%v code=%d out=%s", handled, code, cfgRunOut)
+	}
+	if !strings.Contains(strings.ToLower(cfgRunOut), "restart") || !strings.Contains(cfgRunOut, "sudo systemctl restart minedeck") {
+		t.Fatalf("running config must print restart hint with sudo systemctl restart minedeck, got:\n%s", cfgRunOut)
+	}
+
+	handled, code, setupRunOut := runSubcmdWithIO(t, strongPw+"\n", "setup", "--datadir", rtDir, "--accept-tos", "--password-stdin", "--mode", "lan")
+	if !handled || code != 0 {
+		t.Fatalf("running setup failed: handled=%v code=%d out=%s", handled, code, setupRunOut)
+	}
+	if !strings.Contains(strings.ToLower(setupRunOut), "restart") || !strings.Contains(setupRunOut, "sudo systemctl restart minedeck") {
+		t.Fatalf("running setup must print restart hint with sudo systemctl restart minedeck, got:\n%s", setupRunOut)
 	}
 }

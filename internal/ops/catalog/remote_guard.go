@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -28,17 +27,40 @@ import (
 
 const accessPasswordBcryptCost = 12
 
-var testForceLinuxPlatform bool
-
 // SetForceLinuxPlatformForTest 在跨包集成测试中临时开启或关闭 Linux 无界面平台模拟，返回恢复函数。
 func SetForceLinuxPlatformForTest(force bool) func() {
-	old := testForceLinuxPlatform
-	testForceLinuxPlatform = force
-	return func() { testForceLinuxPlatform = old }
+	return app.SetLinuxHeadlessForTest(force)
 }
 
 func isLinuxHeadless() bool {
-	return runtime.GOOS == "linux" || testForceLinuxPlatform
+	return app.IsLinuxHeadless()
+}
+
+func localOrRemoteAdminErr(action string, verb string) error {
+	if isLinuxHeadless() {
+		return ops.Errorf(403, "%s仅支持在本机或由远程管理员%s", action, verb)
+	}
+	return ops.Errorf(403, "%s仅支持在本机%s", action, verb)
+}
+
+func localOrRemoteAdminModifyErr(action string) error {
+	return localOrRemoteAdminErr(action, "修改")
+}
+
+func verifyRemoteAdminCurrentPassword(caller ops.Caller, curPw *string, missingMsg, unauthMsg string) error {
+	if !caller.RemoteAdmin || caller.VerifyCurrentPassword == nil {
+		return ops.Errorf(403, "%s", unauthMsg)
+	}
+	if curPw == nil || *curPw == "" {
+		return ops.Errorf(403, "%s", missingMsg)
+	}
+	if err := caller.VerifyCurrentPassword(*curPw); err != nil {
+		if ops.CodeOf(err) != 500 {
+			return err
+		}
+		return ops.Wrap(403, err)
+	}
+	return nil
 }
 
 func headlessUnsupportedErr(feature string) error {
@@ -145,7 +167,7 @@ func checkNonLocalTunnelTarget(c *cat, caller ops.Caller, provider, proxyID, loc
 	}
 	p := strings.ToLower(strings.TrimSpace(provider))
 	if checkProxy && (p == frpacct.OpenFrp || p == frpacct.NatFrp || strings.TrimSpace(proxyID) != "") {
-		return ops.Errorf(403, "非本机请求禁止在此直接绑定平台隧道 proxyId，请改用账户新建或导入接口以核验本地端口")
+		return ops.Errorf(403, "非本机请求禁止在此直接绑定平台隧道编号，请改用穿透账户创建或导入隧道以核验本地端口")
 	}
 	if err := c.checkNonLocalAllowedTunnelPort(localPort, purpose); err != nil {
 		return ops.Errorf(403, "%s", err.Error())
@@ -456,27 +478,27 @@ func checkModpackPortsNonLocal(c *cat, caller ops.Caller, pack *modpack.Pack, re
 func validateRemoteAdoptDir(rawDir string) (string, error) {
 	trimmed := strings.TrimSpace(rawDir)
 	if trimmed == "" {
-		return "", ops.Errorf(403, "远程管理员只允许扫描和接管 imports/ 目录下的一级子目录")
+		return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
 	}
 	cleanDir := filepath.Clean(trimmed)
 	if !filepath.IsAbs(cleanDir) {
-		return "", ops.Errorf(403, "远程管理员只允许扫描和接管 imports/ 目录下的一级子目录")
+		return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
 	}
 	importsRoot := filepath.Clean(filepath.Join(app.Base, "imports"))
 	rel, err := filepath.Rel(importsRoot, cleanDir)
 	if err != nil || rel == "" || rel == "." || rel == ".." || strings.HasPrefix(rel, "..") || strings.ContainsAny(rel, `/\`) {
-		return "", ops.Errorf(403, "远程管理员只允许扫描和接管 imports/ 目录下的一级子目录")
+		return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
 	}
 	if lst, lerr := os.Lstat(cleanDir); lerr != nil {
 		if errors.Is(lerr, fs.ErrPermission) {
-			return "", ops.Errorf(403, "读取导入目录权限不足，请在服务器执行：sudo chown -R minedeck:minedeck %s", cleanDir)
+			return "", ops.Errorf(403, "读取导入文件夹权限不足，请在服务器执行：sudo chown -R minedeck:minedeck %s", cleanDir)
 		}
 		if os.IsNotExist(lerr) {
-			return "", ops.Errorf(404, "导入目录不存在：%s", rel)
+			return "", ops.Errorf(404, "导入文件夹不存在：%s", rel)
 		}
 		return "", ops.Wrap(400, lerr)
 	} else if linkmode.IsLink(lst.Mode()) {
-		return "", ops.Errorf(403, "不允许接管符号链接目录")
+		return "", ops.Errorf(403, "不允许接管符号链接文件夹")
 	} else if !lst.IsDir() {
 		return "", ops.Errorf(400, "接管目标必须是文件夹")
 	}
@@ -484,25 +506,25 @@ func validateRemoteAdoptDir(rawDir string) (string, error) {
 	realImports, err := inst.RealPathStrict(importsRoot)
 	if err != nil {
 		if errors.Is(err, fs.ErrPermission) {
-			return "", ops.Errorf(403, "读取导入根目录权限不足，请在服务器执行：sudo chown -R minedeck:minedeck %s", importsRoot)
+			return "", ops.Errorf(403, "读取导入根文件夹权限不足，请在服务器执行：sudo chown -R minedeck:minedeck %s", importsRoot)
 		}
-		return "", ops.Errorf(403, "远程管理员只允许扫描和接管 imports/ 目录下的一级子目录")
+		return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
 	}
 	realDir, err := inst.RealPathStrict(cleanDir)
 	if err != nil {
 		if errors.Is(err, fs.ErrPermission) {
-			return "", ops.Errorf(403, "读取导入目录权限不足，请在服务器执行：sudo chown -R minedeck:minedeck %s", cleanDir)
+			return "", ops.Errorf(403, "读取导入文件夹权限不足，请在服务器执行：sudo chown -R minedeck:minedeck %s", cleanDir)
 		}
-		return "", ops.Errorf(403, "接管目录校验失败：%v", err)
+		return "", ops.Errorf(403, "接管文件夹校验失败：%v", err)
 	}
 	if !inst.InsideReal(realImports, realDir) || inst.SameReal(realImports, realDir) {
-		return "", ops.Errorf(403, "接管目录实际落点不在 imports/ 目录内")
+		return "", ops.Errorf(403, "接管文件夹实际落点不在 imports 文件夹内")
 	}
 
 	err = filepath.WalkDir(cleanDir, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
 			if errors.Is(werr, fs.ErrPermission) {
-				return ops.Errorf(403, "读取导入目录文件权限不足，请在服务器执行：sudo chown -R minedeck:minedeck %s", cleanDir)
+				return ops.Errorf(403, "读取导入文件夹内文件权限不足，请在服务器执行：sudo chown -R minedeck:minedeck %s", cleanDir)
 			}
 			return werr
 		}
@@ -515,7 +537,7 @@ func validateRemoteAdoptDir(rawDir string) (string, error) {
 		if isLink {
 			target, rerr := inst.RealPathStrict(path)
 			if rerr != nil || !inst.InsideReal(realDir, target) {
-				return ops.Errorf(403, "导入目录内包含指向外部位置的符号链接，已拒绝")
+				return ops.Errorf(403, "导入文件夹内包含指向外部位置的符号链接，已拒绝")
 			}
 		}
 		return nil

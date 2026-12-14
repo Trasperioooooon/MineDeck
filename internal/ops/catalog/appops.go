@@ -174,25 +174,30 @@ func (c *cat) appOps() {
 		Run: func(_ context.Context, caller ops.Caller, _ ops.Args) (any, error) {
 			cfSet, cfBroken := app.CFKeyState()
 			frpsSet, frpsBroken := app.FrpsTokenState()
+			cfg := app.GetConfig()
 			out := map[string]any{
-				"version":          app.Version,
-				"os":               app.OSVersion(),
-				"platform":         runtime.GOOS,
-				"headless":         isLinuxHeadless(),
-				"base":             app.Base,
-				"ramMb":            app.TotalRAMMB(),
-				"availRamMb":       app.AvailRAMMB(),
-				"port":             c.Port,
-				"serversRoot":      app.ServersRoot(),
-				"backupsRoot":      app.BackupsRoot(),
-				"config":           c.publicConfig(caller),
-				"local":            caller.Local, // 请求来自本机；不是本机时 config 里的 Webhook 地址是遮掉的
-				"hadConfigOnStart": app.HadConfigOnStart(),
-				"tosVersion":       app.GetConfig().TosVersion,
-				"lanSet":           app.GetConfig().AccessPasswordHash != "",
-				"lanActive":        app.LANListening, // 局域网访问这次启动是否已生效（listenLan 改了要重启才变）
-				"cfKeySet":         cfSet,            // CurseForge API Key 是否已设置（Key 本身从不下发）
-				"cfKeyBroken":      cfBroken,         // 已存的 Key 解不开（换了电脑或 Windows 用户），要重填
+				"version":            app.Version,
+				"os":                 app.OSVersion(),
+				"platform":           runtime.GOOS,
+				"headless":           isLinuxHeadless(),
+				"base":               app.Base,
+				"ramMb":              app.TotalRAMMB(),
+				"availRamMb":         app.AvailRAMMB(),
+				"port":               c.Port,
+				"serversRoot":        app.ServersRoot(),
+				"backupsRoot":        app.BackupsRoot(),
+				"config":             c.publicConfig(caller),
+				"local":              caller.Local, // 请求来自本机；不是本机时 config 里的 Webhook 地址是遮掉的
+				"remoteAdmin":        caller.RemoteAdmin,
+				"canManage":          caller.Local || caller.RemoteAdmin,
+				"remoteSwitchLocked": app.IsRemoteSwitchLocked(cfg),
+				"tlsSelfSigned":      app.IsSelfSignedTLS(cfg),
+				"hadConfigOnStart":   app.HadConfigOnStart(),
+				"tosVersion":         cfg.TosVersion,
+				"lanSet":             cfg.AccessPasswordHash != "",
+				"lanActive":          app.LANListening, // 局域网访问这次启动是否已生效（listenLan 改了要重启才变）
+				"cfKeySet":           cfSet,            // CurseForge API Key 是否已设置（Key 本身从不下发）
+				"cfKeyBroken":        cfBroken,         // 已存的 Key 解不开（换了电脑或 Windows 用户），要重填
 				// 全局自建 frps 认证令牌状态（令牌本身从不下发）
 				"frpsTokenSet":    frpsSet && !frpsBroken,
 				"frpsTokenBroken": frpsBroken,
@@ -261,33 +266,24 @@ func (c *cat) appOps() {
 			}
 			touchFrps := body.FrpsAddr != nil || body.FrpsPort != nil || body.FrpsToken != nil || body.FrpsTokenClear != nil
 			if touchFrps && !caller.Local && !caller.RemoteAdmin {
-				return nil, ops.Errorf(403, "自建 frps 设置仅支持在本机或由远程管理员修改")
+				return nil, localOrRemoteAdminModifyErr("自建 frps 设置")
 			}
 			if body.DefenderAsk != nil && !caller.Local {
 				return nil, ops.Errorf(403, "安全中心排除项设置仅支持在本机修改")
 			}
 			if (body.TosAccepted != nil || body.TosVersion != nil || body.Onboarded != nil) && !caller.Local && !caller.RemoteAdmin {
-				return nil, ops.Errorf(403, "协议与首次使用设置仅支持在本机或由远程管理员修改")
+				return nil, localOrRemoteAdminModifyErr("协议与首次使用设置")
 			}
 			if body.UpdateRepo != nil && !caller.Local && isLinuxHeadless() {
 				return nil, ops.Errorf(403, "自定义更新仓库仅支持在本机修改")
 			}
-			if (body.LanPassword != nil || body.ListenLAN != nil) && !caller.Local {
-				if (isLinuxHeadless() && !caller.RemoteAdmin) || caller.VerifyCurrentPassword == nil {
-					return nil, ops.Errorf(403, "修改远程访问设置需要管理员登录")
+			if (body.LanPassword != nil || body.ListenLAN != nil) && !caller.Local && isLinuxHeadless() {
+				if err := verifyRemoteAdminCurrentPassword(caller, body.CurrentPassword, "非本机修改访问密码或局域网访问开关时，请输入当前访问密码", "修改远程访问设置需要管理员登录"); err != nil {
+					return nil, err
 				}
-				if body.CurrentPassword == nil || *body.CurrentPassword == "" {
-					return nil, ops.Errorf(403, "非本机修改访问密码或局域网访问开关时，请输入当前访问密码")
-				}
-				if caller.VerifyCurrentPassword == nil {
-					return nil, ops.Errorf(403, "当前会话不支持密码复核")
-				}
-				if err := caller.VerifyCurrentPassword(*body.CurrentPassword); err != nil {
-					if ops.CodeOf(err) != 500 {
-						return nil, err
-					}
-					return nil, ops.Wrap(403, err)
-				}
+			}
+			if body.ListenLAN != nil && app.IsRemoteSwitchLocked(app.GetConfig()) {
+				return nil, ops.Errorf(403, "当前已配置反向代理或公网访问模式，不能在网页中切换远程开关；请在服务器命令行执行 minedeck config --listen-mode 修改并重启服务")
 			}
 			// 开机自动启动写的是这台电脑当前用户的启动项（注册表）：同存放目录，局域网带着这个键整次拒绝（作者 2026-12-09 定，#47）。
 			// 新界面在局域网里本来就灰着这个开关；手机用的旧界面拨了会收到这句报错、开关拨回去
@@ -338,8 +334,10 @@ func (c *cat) appOps() {
 			}
 			var newPassHash string
 			if body.LanPassword != nil && *body.LanPassword != "" {
-				if err := app.ValidateAccessPassword(*body.LanPassword); err != nil {
-					return nil, ops.Errorf(400, "%s", err.Error())
+				if isLinuxHeadless() {
+					if err := app.ValidateAccessPassword(*body.LanPassword); err != nil {
+						return nil, ops.Errorf(400, "%s", err.Error())
+					}
 				}
 				h, err := bcrypt.GenerateFromPassword([]byte(*body.LanPassword), accessPasswordBcryptCost)
 				if err != nil { // 超出 bcrypt 72 字节上限等
@@ -425,6 +423,9 @@ func (c *cat) appOps() {
 					c.ChromeColor = chromeColor
 				}
 				if body.ListenLAN != nil {
+					if app.IsRemoteSwitchLocked(*c) {
+						return ops.Errorf(403, "当前已配置反向代理或公网访问模式，不能在网页中切换远程开关；请在服务器命令行执行 minedeck config --listen-mode 修改并重启服务")
+					}
 					if *body.ListenLAN && c.AccessPasswordHash == "" {
 						return fmt.Errorf("请先设置访问密码") // 界面上接在「无法开启局域网访问：」后面
 					}
@@ -490,33 +491,21 @@ func (c *cat) appOps() {
 		Desc:   "优雅停止所有运行中的服务器（保存世界）后退出程序。",
 		Params: ops.Object(map[string]*ops.Schema{"currentPassword": ops.String("非本机关闭服务时须传入当前访问密码")}),
 		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
-			if !caller.Local {
-				if (isLinuxHeadless() && !caller.RemoteAdmin) || caller.VerifyCurrentPassword == nil {
-					return nil, ops.Errorf(403, "退出 MineDeck 需要管理员登录")
-				}
+			if !caller.Local && isLinuxHeadless() {
 				var p struct {
-					CurrentPassword string `json:"currentPassword"`
+					CurrentPassword *string `json:"currentPassword"`
 				}
 				if len(a) > 0 {
 					var err error
 					p, err = bind[struct {
-						CurrentPassword string `json:"currentPassword"`
+						CurrentPassword *string `json:"currentPassword"`
 					}](a)
 					if err != nil {
 						return nil, err
 					}
 				}
-				if p.CurrentPassword == "" {
-					return nil, ops.Errorf(403, "非本机退出服务时，请输入当前访问密码")
-				}
-				if caller.VerifyCurrentPassword == nil {
-					return nil, ops.Errorf(403, "当前会话不支持密码复核")
-				}
-				if err := caller.VerifyCurrentPassword(p.CurrentPassword); err != nil {
-					if ops.CodeOf(err) != 500 {
-						return nil, err
-					}
-					return nil, ops.Wrap(403, err)
+				if err := verifyRemoteAdminCurrentPassword(caller, p.CurrentPassword, "非本机退出服务时，请输入当前访问密码", "退出 MineDeck 需要管理员登录"); err != nil {
+					return nil, err
 				}
 			}
 			if c.Shutdown != nil {

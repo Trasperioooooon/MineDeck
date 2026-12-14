@@ -184,6 +184,7 @@ func (c *cat) gameChatOps() {
 			return nil, c.gameErr(name, err)
 		}
 		v.Local = caller.Local
+		v.CanManage = caller.Local || caller.RemoteAdmin
 		return v, nil
 	}
 

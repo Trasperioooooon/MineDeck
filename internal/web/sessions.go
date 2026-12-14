@@ -46,8 +46,9 @@ type SessionRecord struct {
 }
 
 type sessionsDisk struct {
-	Version  int              `json:"version"`
-	Sessions []*SessionRecord `json:"sessions"`
+	Version            int              `json:"version"`
+	PasswordHashDigest string           `json:"passwordHashDigest,omitempty"`
+	Sessions           []*SessionRecord `json:"sessions"`
 }
 
 type activeSSE struct {
@@ -66,6 +67,7 @@ type sessionManager struct {
 
 	lastCfgHash   string
 	lastCfgRemote bool
+	webPwChanging int
 
 	sseMu   sync.Mutex
 	sseSeq  uint64
@@ -110,6 +112,15 @@ func newRandomHex(nBytes int) string {
 	return hex.EncodeToString(b)
 }
 
+func digestPasswordHash(hash string) string {
+	trimmed := strings.TrimSpace(hash)
+	if trimmed == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(trimmed))
+	return hex.EncodeToString(sum[:])
+}
+
 func (m *sessionManager) ensureLoadedLocked() {
 	base := app.Base
 	if m.loadedAt == base {
@@ -119,6 +130,9 @@ func (m *sessionManager) ensureLoadedLocked() {
 	m.byID = make(map[string]*SessionRecord)
 	m.loadedAt = base
 	m.lastSave = time.Time{}
+	curCfg := app.GetConfig()
+	m.lastCfgHash = curCfg.AccessPasswordHash
+	m.lastCfgRemote = remoteAccessEnabled(curCfg)
 	p := sessionsFilePath()
 	if p == "" {
 		return
@@ -129,6 +143,12 @@ func (m *sessionManager) ensureLoadedLocked() {
 	}
 	var disk sessionsDisk
 	if json.Unmarshal(b, &disk) != nil {
+		return
+	}
+	wantDigest := digestPasswordHash(curCfg.AccessPasswordHash)
+	if curCfg.AccessPasswordHash == "" || disk.PasswordHashDigest == "" || disk.PasswordHashDigest != wantDigest {
+		// 离线修改或清除了密码，或旧版/不匹配的摘要文件：作废全部旧会话并重写空表
+		m.persistLocked()
 		return
 	}
 	now := m.now()
@@ -185,7 +205,11 @@ func (m *sessionManager) persistLocked() {
 	sort.Slice(list, func(i, j int) bool {
 		return list[i].LastActiveAt.After(list[j].LastActiveAt)
 	})
-	b, _ := json.MarshalIndent(sessionsDisk{Version: 1, Sessions: list}, "", "  ")
+	b, _ := json.MarshalIndent(sessionsDisk{
+		Version:            1,
+		PasswordHashDigest: digestPasswordHash(app.GetConfig().AccessPasswordHash),
+		Sessions:           list,
+	}, "", "  ")
 	_ = atomicfile.Write(p, b, 0o600)
 	m.lastSave = m.now()
 }
@@ -484,11 +508,34 @@ func (m *sessionManager) recordCurrentPwFail(sessionID, ip, ua string) error {
 
 func sessionMaxCurrentPwFail() int { return sessionCurrentPwMaxFail }
 
+// BeginWebPasswordChange 登记网页改密正在进行，使并发请求在 app.config.set 写入新哈希后、
+// 尚未完成 RotateAfterPasswordChange 的过渡窗口内不会误将正在改密的管理员踢下线。
+func (m *sessionManager) BeginWebPasswordChange() func() {
+	m.mu.Lock()
+	m.webPwChanging++
+	m.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.mu.Lock()
+			if m.webPwChanging > 0 {
+				m.webPwChanging--
+			}
+			m.mu.Unlock()
+			m.SyncConfig(app.GetConfig())
+		})
+	}
+}
+
 // SyncConfig 监听配置开关与密码哈希变动：关闭远程监听或外部修改密码时清会话与断 SSE。
 func (m *sessionManager) SyncConfig(cfg app.Config) {
 	remote := remoteAccessEnabled(cfg)
 	m.mu.Lock()
 	m.ensureLoadedLocked()
+	if m.webPwChanging > 0 && remote && m.lastCfgHash != "" && cfg.AccessPasswordHash != m.lastCfgHash && cfg.AccessPasswordHash != "" {
+		m.mu.Unlock()
+		return
+	}
 	shouldClear := (m.lastCfgRemote && !remote) || (m.lastCfgHash != "" && cfg.AccessPasswordHash != m.lastCfgHash)
 	m.lastCfgRemote = remote
 	m.lastCfgHash = cfg.AccessPasswordHash
@@ -527,6 +574,29 @@ func (m *sessionManager) RegisterSSE(sessionID string, isLocal bool, cancel func
 		sub[seq] = cancel
 	}
 	m.sseMu.Unlock()
+
+	if sessionID != "" {
+		now := m.now().UTC()
+		m.mu.Lock()
+		rec := m.byID[sessionID]
+		valid := rec != nil && !m.isExpiredLocked(rec, now)
+		m.mu.Unlock()
+		if !valid {
+			m.sseMu.Lock()
+			delete(m.sseMap, seq)
+			if sub := m.sseByID[sessionID]; sub != nil {
+				delete(sub, seq)
+				if len(sub) == 0 {
+					delete(m.sseByID, sessionID)
+				}
+			}
+			m.sseMu.Unlock()
+			if cancel != nil {
+				cancel()
+			}
+			return func() {}
+		}
+	}
 
 	return func() {
 		m.sseMu.Lock()

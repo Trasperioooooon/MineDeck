@@ -9,12 +9,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"minedeck/internal/ai"
+	"minedeck/internal/app"
 	"minedeck/internal/inst"
 	"minedeck/internal/ops"
 )
@@ -29,10 +29,8 @@ const (
 	fileReadCanceledText = "用户没有处理这张读取文件确认卡片，直接发了新消息，本次读取已取消。"
 )
 
-var testForceLinuxDisableFileRead bool
-
 func fileReadPlatformAllowed() bool {
-	return runtime.GOOS != "linux" && !testForceLinuxDisableFileRead
+	return !app.IsLinuxHeadless()
 }
 
 var fileReadSchema = json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"要读取的本机文本文件完整路径（可使用 <程序目录>、<用户目录>、<用户名> 或 %USERPROFILE% / %APPDATA% / %LOCALAPPDATA% 开头）"},"reason":{"type":"string","description":"说明为什么要读取这个文件（一句话，面向用户，显示在确认卡片上）"}},"required":["path","reason"],"additionalProperties":false}`)

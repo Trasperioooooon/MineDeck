@@ -29,6 +29,9 @@ type listenRuntime struct {
 }
 
 func writeListenRuntime(port, localPort int, isHTTPS bool) {
+	if runtime.GOOS != "linux" {
+		return
+	}
 	d, err := app.EnsureDataDir()
 	if err != nil {
 		return
@@ -43,7 +46,7 @@ func writeListenRuntime(port, localPort int, isHTTPS bool) {
 }
 
 func removeListenRuntime() {
-	if app.Base == "" {
+	if runtime.GOOS != "linux" || app.Base == "" {
 		return
 	}
 	_ = os.Remove(filepath.Join(app.DataDir(), listenRuntimeFilename))
@@ -167,6 +170,11 @@ func resolveDataDirForCLI(dirFlag string) (string, error) {
 	return app.ResolveDataDir()
 }
 
+var (
+	callLocalSocketFn   = callLocalSocket
+	probeSingleWriterFn = probeSingleWriter
+)
+
 // runSingleWriter 执行跨进程「单写者」路由：
 // 持有 .minedeck.lock 说明后台主服务未在跑，直接在锁内以 0600 原子写盘；
 // 锁被占用则通过 0600 local.sock 调主服务内存锁原子更新。
@@ -174,7 +182,7 @@ func runSingleWriter(dataDir string, ifRunning func() error, ifStopped func() er
 	if err := ensureDataDirOwnerForRoot(dataDir, "write"); err != nil {
 		return err
 	}
-	rel, acquired, err := probeSingleWriter(dataDir)
+	rel, acquired, err := probeSingleWriterFn(dataDir)
 	if err != nil {
 		return fmt.Errorf("检查数据目录锁失败：%w", err)
 	}
@@ -322,6 +330,11 @@ func runSetupCmd(globalDir string, args []string) error {
 	}
 
 	hosts := splitCommaList(*hostFlag)
+	if len(hosts) > 0 {
+		if err := web.ValidateAllowedHostEntries(hosts); err != nil {
+			return err
+		}
+	}
 	proxies := splitCommaList(*proxiesFlag)
 	if err := web.ValidateTrustedProxies(proxies); err != nil {
 		return err
@@ -406,6 +419,7 @@ func runSetupCmd(globalDir string, args []string) error {
 	tosVersion := app.CurrentTosVersion
 	accept := true
 	onboarded := true
+	var restartRequired bool
 	err = runSingleWriter(dataDir, func() error {
 		payload := map[string]any{
 			"listenMode":     mode,
@@ -419,12 +433,21 @@ func runSetupCmd(globalDir string, args []string) error {
 			"tosVersion":     tosVersion,
 			"onboarded":      onboarded,
 		}
-		return callLocalSocket(dataDir, "/_local/config", payload, nil)
+		var res struct {
+			Data struct {
+				RestartRequired bool `json:"restartRequired"`
+			} `json:"data"`
+		}
+		if err := callLocalSocketFn(dataDir, "/_local/config", payload, &res); err != nil {
+			return err
+		}
+		restartRequired = res.Data.RestartRequired
+		return nil
 	}, func() error {
 		if _, err := web.LoadOrCreateLocalToken(); err != nil {
 			return err
 		}
-		_, err := app.UpdateConfig(func(c *app.Config) error {
+		if _, err := app.UpdateConfig(func(c *app.Config) error {
 			c.ListenMode = mode
 			c.ListenLAN = mode != app.ListenModeLocal
 			c.LocalPort = *localPortFlag
@@ -436,12 +459,19 @@ func runSetupCmd(globalDir string, args []string) error {
 			c.TosAccepted = true
 			c.TosVersion = app.CurrentTosVersion
 			c.Onboarded = true
-			return nil
-		})
-		return err
+			return web.ValidateListenConfig(*c)
+		}); err != nil {
+			return err
+		}
+		return atomicfile.Write(filepath.Join(app.DataDir(), "sessions.json"), []byte("{\"version\":1,\"sessions\":[]}\n"), 0o600)
 	})
 	if err != nil {
 		return err
+	}
+	if !restartRequired {
+		if _, running := readListenRuntime(dataDir); running {
+			restartRequired = true
+		}
 	}
 
 	fmt.Printf("初始化完成：监听模式 = %s，数据目录 = %s\n", mode, dataDir)
@@ -465,6 +495,10 @@ func runSetupCmd(globalDir string, args []string) error {
 			displayHost = "[" + displayHost + "]"
 		}
 		fmt.Printf("访问地址：%s://%s\n", scheme, displayHost)
+	}
+	if restartRequired {
+		fmt.Println("注意：运行中的 MineDeck 服务尚未切换监听设置，请重启服务使其生效（restart）：")
+		fmt.Println("  sudo systemctl restart minedeck")
 	}
 	fmt.Println("可运行 `minedeck url` 获取本机管理入口地址。")
 	return nil
@@ -664,6 +698,7 @@ func runTLSRegenCmd(globalDir string, args []string) error {
 	hostFlag := fs.String("host", "", "附加写入 SAN 与 allowedHosts 的 IP/域名（逗号分隔）")
 	lanFlag := fs.Bool("lan", false, "自动将本机当前非回环局域网/私网网卡 IP 写入证书 SAN")
 	portFlag := fs.Int("port", app.DefaultWebPort, "未写端口的 allowedHosts 补齐端口")
+	forceFlag := fs.Bool("force", false, "强制覆盖自定义证书或未启用内置 TLS 时启用自签证书")
 	pos, err := parseInterspersedFlags(fs, args)
 	if err != nil {
 		return err
@@ -677,6 +712,12 @@ func runTLSRegenCmd(globalDir string, args []string) error {
 			portExplicit = true
 		}
 	})
+	hosts := splitCommaList(*hostFlag)
+	if len(hosts) > 0 {
+		if err := web.ValidateAllowedHostEntries(hosts); err != nil {
+			return err
+		}
+	}
 	dataDir, err := resolveDataDirForCLI(*dirFlag)
 	if err != nil {
 		return err
@@ -691,24 +732,24 @@ func runTLSRegenCmd(globalDir string, args []string) error {
 		}
 	}
 
-	hosts := splitCommaList(*hostFlag)
 	var result web.RegenerateSelfSignedResult
 	err = runSingleWriter(dataDir, func() error {
 		payload := map[string]any{
 			"hosts": hosts,
 			"lan":   *lanFlag,
 			"port":  port,
+			"force": *forceFlag,
 		}
 		var res struct {
 			Data web.RegenerateSelfSignedResult `json:"data"`
 		}
-		if err := callLocalSocket(dataDir, "/_local/tls-regen", payload, &res); err != nil {
+		if err := callLocalSocketFn(dataDir, "/_local/tls-regen", payload, &res); err != nil {
 			return err
 		}
 		result = res.Data
 		return nil
 	}, func() error {
-		r, err := web.RegenerateSelfSignedTLS(dataDir, hosts, *lanFlag, port)
+		r, err := web.RegenerateSelfSignedTLS(dataDir, hosts, *lanFlag, port, *forceFlag)
 		if err != nil {
 			return err
 		}
@@ -722,6 +763,11 @@ func runTLSRegenCmd(globalDir string, args []string) error {
 	fmt.Printf("新证书 SHA-256 指纹：\n  %s\n", result.Fingerprint)
 	if result.HotReloaded {
 		fmt.Println("运行中的主服务已立即热加载新证书，无需重启。")
+	} else if result.RestartRequired {
+		if _, running := readListenRuntime(dataDir); running {
+			fmt.Println("注意：运行中的 MineDeck 服务尚未切换证书，请重启服务使其生效：")
+			fmt.Println("  sudo systemctl restart minedeck")
+		}
 	}
 	return nil
 }
@@ -740,7 +786,8 @@ func runConfigCmd(globalDir string, args []string) error {
 	listenMode := fs.String("listen-mode", "", "监听模式：local | lan | public")
 	localPort := fs.Int("local-port", app.DefaultLocalPort, "回环反代分口时的本机管理端口")
 	trustedProxies := fs.String("trusted-proxies", "", "受信任反向代理 IP/CIDR（逗号分隔）")
-	allowedHosts := fs.String("allowed-hosts", "", "允许访问的 Host 列表（逗号分隔）")
+	allowedHosts := fs.String("allowed-hosts", "", "整份替换允许访问的 Host 列表（逗号分隔）")
+	addAllowedHost := fs.String("add-allowed-host", "", "向允许访问的 Host 列表追加一项或多项（逗号分隔，保留既有项）")
 
 	pos, err := parseInterspersedFlags(fs, args)
 	if err != nil {
@@ -759,7 +806,7 @@ func runConfigCmd(globalDir string, args []string) error {
 	var changed []string
 	var normalizedMode string
 	var cleanedServersDir, cleanedBackupsDir, cleanedUpdateRepo string
-	var parsedProxies, parsedHosts []string
+	var parsedProxies, parsedHosts, addHosts []string
 
 	if visited["allow-local-ai-url"] {
 		payload["allowLocalAiUrl"] = *allowLocalAI
@@ -815,8 +862,24 @@ func runConfigCmd(globalDir string, args []string) error {
 	}
 	if visited["allowed-hosts"] {
 		parsedHosts = splitCommaList(*allowedHosts)
+		if len(parsedHosts) > 0 {
+			if err := web.ValidateAllowedHostEntries(parsedHosts); err != nil {
+				return err
+			}
+		}
 		payload["allowedHosts"] = parsedHosts
 		changed = append(changed, fmt.Sprintf("allowedHosts=%v", parsedHosts))
+	}
+	if visited["add-allowed-host"] {
+		addHosts = splitCommaList(*addAllowedHost)
+		if len(addHosts) == 0 {
+			return errors.New("--add-allowed-host 不能为空，请传入要追加的域名、IP 或「域名:端口」")
+		}
+		if err := web.ValidateAllowedHostEntries(addHosts); err != nil {
+			return err
+		}
+		payload["addAllowedHosts"] = addHosts
+		changed = append(changed, fmt.Sprintf("addAllowedHosts=%v", addHosts))
 	}
 
 	if len(payload) == 0 {
@@ -831,8 +894,27 @@ func runConfigCmd(globalDir string, args []string) error {
 		return err
 	}
 
+	activePort := app.DefaultWebPort
+	rt, running := readListenRuntime(dataDir)
+	if running && rt.Port > 0 {
+		activePort = rt.Port
+	}
+	if visited["add-allowed-host"] {
+		payload["port"] = activePort
+	}
+
+	var restartRequired bool
 	err = runSingleWriter(dataDir, func() error {
-		return callLocalSocket(dataDir, "/_local/config", payload, nil)
+		var res struct {
+			Data struct {
+				RestartRequired bool `json:"restartRequired"`
+			} `json:"data"`
+		}
+		if err := callLocalSocketFn(dataDir, "/_local/config", payload, &res); err != nil {
+			return err
+		}
+		restartRequired = res.Data.RestartRequired
+		return nil
 	}, func() error {
 		_, err := app.UpdateConfig(func(c *app.Config) error {
 			if visited["allow-local-ai-url"] {
@@ -863,14 +945,25 @@ func runConfigCmd(globalDir string, args []string) error {
 			if visited["allowed-hosts"] {
 				c.AllowedHosts = append([]string(nil), parsedHosts...)
 			}
-			return nil
+			if visited["add-allowed-host"] {
+				c.AllowedHosts = web.MergeAllowedHosts(c.AllowedHosts, addHosts, activePort, len(c.TrustedProxies) == 0)
+			}
+			return web.ValidateListenConfig(*c)
 		})
 		return err
 	})
 	if err != nil {
 		return err
 	}
+	listenChanged := visited["listen-mode"] || visited["local-port"] || visited["trusted-proxies"]
+	if !restartRequired && running && listenChanged {
+		restartRequired = true
+	}
 	fmt.Printf("配置已更新：%s\n", strings.Join(changed, ", "))
+	if restartRequired {
+		fmt.Println("注意：运行中的 MineDeck 服务尚未切换监听设置，请重启服务使其生效（restart）：")
+		fmt.Println("  sudo systemctl restart minedeck")
+	}
 	if runtime.GOOS != "windows" && ((visited["servers-dir"] && cleanedServersDir != "") || (visited["backups-dir"] && cleanedBackupsDir != "")) {
 		fmt.Println("提示：若服务运行在 systemd 沙箱中，请将新目录加入 ReadWritePaths drop-in 配置后重启服务。")
 	}

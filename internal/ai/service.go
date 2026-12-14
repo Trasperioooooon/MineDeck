@@ -971,6 +971,7 @@ type View struct {
 	LANAssistant bool               `json:"lanAssistant"` // 局域网登录的设备能不能用应用内助手
 	ReadFiles    ReadFilesMode      `json:"readFiles"`    // 本机 AI 助手读取本机其他文件的权限档位（ask / always / never）
 	Local        bool               `json:"local"`        // 请求来自本机（只有本机能改 AI 设置），由调用方填
+	CanManage    bool               `json:"canManage"`    // 当前会话能否修改 AI 设置（本机或 Linux 远程管理员）
 }
 
 // DomesticNote 国内四家的费用提示（§4.4）。

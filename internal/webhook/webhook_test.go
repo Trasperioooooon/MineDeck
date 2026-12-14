@@ -13,12 +13,11 @@ import (
 )
 
 func TestLinuxWebhookSSRFGuard(t *testing.T) {
-	oldForce := testForceLinuxSSRF
-	testForceLinuxSSRF = true
+	restoreLinux := app.SetLinuxHeadlessForTest(true)
 	app.SetAllowLocalAIURL(false)
 	app.SetAllowLocalWebhookURL(false)
 	t.Cleanup(func() {
-		testForceLinuxSSRF = oldForce
+		restoreLinux()
 		app.ResetAllowLocalAIURL()
 		app.ResetAllowLocalWebhookURL()
 	})

@@ -5,17 +5,17 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"math"
-	"net/http"
 	"net/netip"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	loginMaxConcurrent  = 8
 	loginPoolWaitMax    = 2 * time.Second
 	maxTrackedSources   = 10000
+	maxStrictBuckets    = 4096
 	failWindow          = 15 * time.Minute
 	banDuration15m      = 15 * time.Minute
 	banDuration2h       = 2 * time.Hour
@@ -45,7 +45,8 @@ type sourceLimitState struct {
 }
 
 type bucketRateState struct {
-	reqs []time.Time
+	reqs    []time.Time
+	lastReq time.Time
 }
 
 type loginPoolWaiter struct {
@@ -251,12 +252,32 @@ func (l *loginRateLimiter) CheckBeforeBcrypt(addr netip.Addr) (allowed bool, ret
 	}
 
 	if l.globalStrictTill.After(now) && !l.isKnownGoodLocked(bucket, now) {
+		cutoff := now.Add(-strictSubnetWindow)
 		bst := l.strictBuckets[bucket]
 		if bst == nil {
+			if len(l.strictBuckets) >= maxStrictBuckets {
+				for k, b := range l.strictBuckets {
+					if !b.lastReq.After(cutoff) {
+						delete(l.strictBuckets, k)
+					}
+				}
+				if len(l.strictBuckets) >= maxStrictBuckets {
+					var oldestKey string
+					var oldestTime time.Time
+					for k, b := range l.strictBuckets {
+						if oldestKey == "" || b.lastReq.Before(oldestTime) {
+							oldestKey = k
+							oldestTime = b.lastReq
+						}
+					}
+					if oldestKey != "" {
+						delete(l.strictBuckets, oldestKey)
+					}
+				}
+			}
 			bst = &bucketRateState{}
 			l.strictBuckets[bucket] = bst
 		}
-		cutoff := now.Add(-strictSubnetWindow)
 		kept := bst.reqs[:0]
 		for _, t := range bst.reqs {
 			if t.After(cutoff) {
@@ -264,6 +285,7 @@ func (l *loginRateLimiter) CheckBeforeBcrypt(addr netip.Addr) (allowed bool, ret
 			}
 		}
 		bst.reqs = kept
+		bst.lastReq = now
 		if len(bst.reqs) >= strictSubnetMaxReqs {
 			sec := int(math.Ceil(bst.reqs[0].Add(strictSubnetWindow).Sub(now).Seconds()))
 			if sec < 1 {
@@ -276,29 +298,8 @@ func (l *loginRateLimiter) CheckBeforeBcrypt(addr netip.Addr) (allowed bool, ret
 	return true, 0, ""
 }
 
-// acquireLogin 兼容旧测试与并发名额探测：同一来源不重复占用，总并发上限 loginMaxConcurrent。
-func acquireLogin(r *http.Request) (release func(), ok bool) {
-	addr, valid := parseRemoteIP(r.RemoteAddr)
-	src := NormalizeSourceKey(addr)
-	if !valid {
-		src = strings.TrimSpace(r.RemoteAddr)
-	}
-	loginLimiter.mu.Lock()
-	defer loginLimiter.mu.Unlock()
-	if loginLimiter.busySources[src] || loginLimiter.poolActive >= loginMaxConcurrent || len(loginLimiter.bucketOrder) > 0 {
-		return nil, false
-	}
-	loginLimiter.busySources[src] = true
-	loginLimiter.poolActive++
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			loginLimiter.mu.Lock()
-			delete(loginLimiter.busySources, src)
-			loginLimiter.releasePoolLocked()
-			loginLimiter.mu.Unlock()
-		})
-	}, true
+func loginMaxConcurrent() int {
+	return min(8, max(2, runtime.NumCPU()))
 }
 
 func (l *loginRateLimiter) enqueueWaiterLocked(w *loginPoolWaiter) {
@@ -407,7 +408,7 @@ func (l *loginRateLimiter) AcquireBcryptPool(ctx context.Context, addr netip.Add
 	bucket := NormalizeSubnetBucket(addr)
 
 	l.mu.Lock()
-	if l.poolActive < loginMaxConcurrent && len(l.bucketOrder) == 0 {
+	if l.poolActive < loginMaxConcurrent() && len(l.bucketOrder) == 0 {
 		l.poolActive++
 		l.mu.Unlock()
 		var once sync.Once

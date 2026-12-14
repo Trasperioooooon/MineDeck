@@ -443,13 +443,24 @@ func TestLoginLimiterProgressionStrictModeAndBuckets(t *testing.T) {
 		t.Fatal("known-good 30d subnet must remain prioritized under strict mode")
 	}
 
-	// 检查审计日志 500 行环形封顶与 0600 权限
+	// 检查三池隔离审计日志上限（每池 authAuditPoolMax 条，三池合计最多 3*authAuditPoolMax 条）与 0600 权限
 	for i := 0; i < 530; i++ {
 		appendAuthAudit(AuthAuditEvent{Event: "login_failed", IP: "203.0.113.1", Device: "test"})
 	}
 	evs := readAuthAuditEvents()
-	if len(evs) > authAuditMaxLines {
-		t.Fatalf("audit ring size = %d, exceeds max %d", len(evs), authAuditMaxLines)
+	if len(evs) > 3*authAuditPoolMax {
+		t.Fatalf("audit ring size = %d, exceeds max %d", len(evs), 3*authAuditPoolMax)
+	}
+	failPoolCount := 0
+	for _, ev := range evs {
+		if ev.Event != "login_success" && ev.Event != "logout" && ev.Event != "password_reset" &&
+			ev.Event != "session_kicked" && ev.Event != "session_revoked" &&
+			ev.Event != "ban_triggered" && ev.Event != "ban_suppressed_summary" {
+			failPoolCount++
+		}
+	}
+	if failPoolCount > authAuditPoolMax {
+		t.Fatalf("audit fail pool size = %d, exceeds max %d", failPoolCount, authAuditPoolMax)
 	}
 	if runtime.GOOS != "windows" {
 		st, err := os.Stat(auditLogPath())
@@ -589,8 +600,7 @@ func TestSessionHardeningSingleSourceCookieAndSSECancel(t *testing.T) {
 	}
 
 	// 验证踢除设备同样立即断开对应 SSE，并达到 20 设备上限淘汰最旧设备
-	oldForceRemote := testForceLinuxRemoteAdmin
-	testForceLinuxRemoteAdmin = true
+	restoreLinux := app.SetLinuxHeadlessForTest(true)
 	var hooked bool
 	populateRemoteCaller = func(c *ops.Caller, sid string, remoteAdmin bool, fn func(string) error) {
 		hooked = sid != "" && remoteAdmin && fn != nil
@@ -613,7 +623,7 @@ func TestSessionHardeningSingleSourceCookieAndSSECancel(t *testing.T) {
 	if probeRec.Code != http.StatusOK || !hooked {
 		t.Fatalf("session auth / populateRemoteCaller hook failed: code=%d hooked=%v", probeRec.Code, hooked)
 	}
-	testForceLinuxRemoteAdmin = oldForceRemote
+	restoreLinux()
 
 	// 创建 20 个后续会话触发淘汰最旧会话 rec1
 	for i := 0; i < sessionMaxActive; i++ {
@@ -877,17 +887,22 @@ func TestModpackJSONLocalOnlyAndTransferDownloadSecurity(t *testing.T) {
 		t.Fatalf("remote multipart with CSRF must not return 401/403, got %d body=%s", mpOKRec.Code, mpOKRec.Body.String())
 	}
 
-	// 2. GET /api/transfer/download/{taskId} 白名单与 24h 清理校验
+	// 2. GET /api/transfer/download/{taskId} 白名单、非 Linux 403 与 remote-downloads 24h 清理校验
 	transferDir := filepath.Join(app.CacheDir, "transfer")
-	if err := os.MkdirAll(transferDir, 0o755); err != nil {
+	remoteDownloadsDir := filepath.Join(transferDir, "remote-downloads")
+	if err := os.MkdirAll(remoteDownloadsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	staleFile := filepath.Join(transferDir, "stale.mdpack")
-	_ = os.WriteFile(staleFile, []byte("old"), 0o644)
 	staleTime := time.Now().Add(-25 * time.Hour)
-	_ = os.Chtimes(staleFile, staleTime, staleTime)
+	staleDefaultFile := filepath.Join(transferDir, "keep-default-stale.mdpack")
+	_ = os.WriteFile(staleDefaultFile, []byte("keep-old"), 0o644)
+	_ = os.Chtimes(staleDefaultFile, staleTime, staleTime)
 
-	okFile := filepath.Join(transferDir, "pack-ok.mdpack")
+	staleRemoteFile := filepath.Join(remoteDownloadsDir, "stale-remote.mdpack")
+	_ = os.WriteFile(staleRemoteFile, []byte("old-remote"), 0o644)
+	_ = os.Chtimes(staleRemoteFile, staleTime, staleTime)
+
+	okFile := filepath.Join(remoteDownloadsDir, "pack-ok.mdpack")
 	_ = os.WriteFile(okFile, []byte("MDPACK_STREAM_DATA"), 0o644)
 	tkOK, _ := env.mgr.Tasks.New("导出交接包", []string{"导出"})
 	tkOK.SetKind("transfer-out")
@@ -899,7 +914,22 @@ func TestModpackJSONLocalOnlyAndTransferDownloadSecurity(t *testing.T) {
 	tkOut.SetKind("transfer-out")
 	tkOut.Finish(outsideFile)
 
-	// 合法下载
+	// 非 Linux 局域网普通会话（Local=false, RemoteAdmin=false）下载必得 403
+	restoreNonLinux := app.SetLinuxHeadlessForTest(false)
+	winDLReq := httptest.NewRequest("GET", "http://192.168.1.10:27333/api/transfer/download/"+tkOK.ID(), nil)
+	winDLReq.RemoteAddr = "192.168.1.30:4444"
+	winDLReq.Host = "192.168.1.10:27333"
+	winDLReq.AddCookie(cookie)
+	winDLReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	winDLRec := httptest.NewRecorder()
+	env.h.ServeHTTP(winDLRec, winDLReq)
+	restoreNonLinux()
+	if winDLRec.Code != http.StatusForbidden {
+		t.Fatalf("non-Linux LAN transfer download expected 403, got %d body=%s", winDLRec.Code, winDLRec.Body.String())
+	}
+
+	// Linux 远程管理员（RemoteAdmin=true）合法下载：放行 200，仅清理 remote-downloads 中 >24h 旧包，绝不误删默认目录
+	t.Cleanup(app.SetLinuxHeadlessForTest(true))
 	dlReq := httptest.NewRequest("GET", "http://192.168.1.10:27333/api/transfer/download/"+tkOK.ID(), nil)
 	dlReq.RemoteAddr = "192.168.1.30:4444"
 	dlReq.Host = "192.168.1.10:27333"
@@ -910,8 +940,11 @@ func TestModpackJSONLocalOnlyAndTransferDownloadSecurity(t *testing.T) {
 	if dlRec.Code != http.StatusOK || dlRec.Body.String() != "MDPACK_STREAM_DATA" {
 		t.Fatalf("transfer download code=%d body=%q", dlRec.Code, dlRec.Body.String())
 	}
-	if _, err := os.Stat(staleFile); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("expected >24h stale transfer file cleaned up, err=%v", err)
+	if _, err := os.Stat(staleDefaultFile); err != nil {
+		t.Fatalf("default cache/transfer stale file must never be auto-deleted, err=%v", err)
+	}
+	if _, err := os.Stat(staleRemoteFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected >24h stale file in remote-downloads cleaned up, err=%v", err)
 	}
 
 	// 受控目录外文件拦截 403
@@ -1135,7 +1168,7 @@ func TestPublicModeDirectLocalExemptions(t *testing.T) {
 	}{
 		{"/_local/auth-unban", `{"target":"all"}`},
 		{"/_local/config", `{"allowLocalAiUrl":true}`},
-		{"/_local/tls-regen", `{"hosts":[],"lan":false,"port":27333}`},
+		{"/_local/tls-regen", `{"hosts":[],"lan":false,"port":27333,"force":true}`},
 	} {
 		sReq := httptest.NewRequest("POST", "http://localhost"+tc.path, strings.NewReader(tc.body))
 		sReq = sReq.WithContext(mcp.WithLocalSocket(sReq.Context()))
@@ -1155,6 +1188,7 @@ func TestPublicModeDirectLocalExemptions(t *testing.T) {
 }
 
 func TestLANModeAlwaysEnforcesPrivateGateEvenWithHTTPS(t *testing.T) {
+	t.Cleanup(app.SetLinuxHeadlessForTest(true))
 	env := newSecurityEnv(t)
 	hash, err := app.HashAccessPassword(testStrongPass)
 	if err != nil {
@@ -1401,7 +1435,7 @@ func TestShutdownBodyForwardingAndVerifyCurrentPasswordCodes(t *testing.T) {
 
 	// 5. bcrypt 池满超时调用 verifyCurrentPasswordWithPool 返回精确 429
 	var poolReleases []func()
-	for i := 0; i < loginMaxConcurrent; i++ {
+	for i := 0; i < loginMaxConcurrent(); i++ {
 		rel, ok := loginLimiter.AcquireBcryptPool(context.Background(), netip.MustParseAddr(fmt.Sprintf("198.51.100.%d", i+1)))
 		if !ok {
 			t.Fatalf("failed to pre-fill pool slot %d", i)
@@ -1429,7 +1463,7 @@ func TestAcquireBcryptPoolFairBucketsKnownGoodPriorityAndNoLostWakeup(t *testing
 		lim.RecordSuccess(knownIP)
 
 		var holds []func()
-		for i := 0; i < loginMaxConcurrent; i++ {
+		for i := 0; i < loginMaxConcurrent(); i++ {
 			rel, ok := lim.AcquireBcryptPool(context.Background(), netip.MustParseAddr(fmt.Sprintf("192.0.2.%d", i+1)))
 			if !ok {
 				t.Fatalf("prefill slot %d failed", i)
@@ -1488,7 +1522,7 @@ func TestAcquireBcryptPoolFairBucketsKnownGoodPriorityAndNoLostWakeup(t *testing
 		lim.poolWaitMax = 3 * time.Second
 
 		var holds []func()
-		for i := 0; i < loginMaxConcurrent; i++ {
+		for i := 0; i < loginMaxConcurrent(); i++ {
 			rel, ok := lim.AcquireBcryptPool(context.Background(), netip.MustParseAddr(fmt.Sprintf("192.0.2.%d", i+1)))
 			if !ok {
 				t.Fatalf("prefill slot %d failed", i)
@@ -1567,7 +1601,7 @@ func TestAcquireBcryptPoolFairBucketsKnownGoodPriorityAndNoLostWakeup(t *testing
 		var hitCancelAfterGrant int
 		for round := 0; round < 24; round++ {
 			var holds []func()
-			for i := 0; i < loginMaxConcurrent; i++ {
+			for i := 0; i < loginMaxConcurrent(); i++ {
 				rel, ok := lim.AcquireBcryptPool(context.Background(), netip.MustParseAddr(fmt.Sprintf("192.0.2.%d", i+1)))
 				if !ok {
 					t.Fatalf("round %d: prefill %d failed", round, i)
@@ -1685,8 +1719,21 @@ func TestCurrentLocalTokenTracksResetAndTLSRegenConsistency(t *testing.T) {
 		c.AllowedHosts = []string{"203.0.113.5", "203.0.113.5:27333"}
 		return nil
 	})
-	// 无参重签：不得抹除 203.0.113.5
-	req1 := httptest.NewRequest("POST", "http://localhost/_local/tls-regen", strings.NewReader(`{"hosts":[],"lan":false,"port":27333}`))
+	// 无内置 TLS 时不带 force 调 /_local/tls-regen 应回 400 拒绝
+	noForceReq := httptest.NewRequest("POST", "http://localhost/_local/tls-regen", strings.NewReader(`{"hosts":[],"lan":false,"port":27333}`))
+	noForceReq = noForceReq.WithContext(mcp.WithLocalSocket(noForceReq.Context()))
+	noForceReq.RemoteAddr = "@"
+	noForceReq.Host = "localhost"
+	noForceReq.Header.Set("Content-Type", "application/json")
+	noForceReq.Header.Set("X-Token", tok2)
+	noForceRec := httptest.NewRecorder()
+	env.h.ServeHTTP(noForceRec, noForceReq)
+	if noForceRec.Code != http.StatusBadRequest {
+		t.Fatalf("/_local/tls-regen without force on empty TLSCertFile expected 400, got %d body=%s", noForceRec.Code, noForceRec.Body.String())
+	}
+
+	// 首次启用自签证书须带 force=true：不抹除 203.0.113.5
+	req1 := httptest.NewRequest("POST", "http://localhost/_local/tls-regen", strings.NewReader(`{"hosts":[],"lan":false,"port":27333,"force":true}`))
 	req1 = req1.WithContext(mcp.WithLocalSocket(req1.Context()))
 	req1.RemoteAddr = "@"
 	req1.Host = "localhost"

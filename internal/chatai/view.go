@@ -20,7 +20,8 @@ type View struct {
 	Players     []PlayerView `json:"players"`     // 可以授权的玩家：在线的、白名单里的、管理员、最近出现过的、已经授权的
 	WhitelistOn bool         `json:"whitelistOn"` // server.properties 的 white-list 是 true
 	Running     bool         `json:"running"`
-	Local       bool         `json:"local"` // 请求来自本机（只有本机能改），由调用方填
+	Local       bool         `json:"local"`     // 请求来自本机（只有本机能改），由调用方填
+	CanManage   bool         `json:"canManage"` // 当前会话能否修改游戏内 AI 设置（本机或 Linux 远程管理员）
 }
 
 // Limits 限流和额度。

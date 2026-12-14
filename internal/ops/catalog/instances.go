@@ -235,7 +235,7 @@ func (c *cat) instanceOps() {
 			if !caller.Local || caller.Source.AI() {
 				req.Root = "" // 远程 / 局域网请求和 AI 都不得指定主机任意路径，强制落到默认根，防越界写入
 				if req.Tunnel != nil && (caller.Source.AI() || !caller.RemoteAdmin) {
-					return nil, ops.Errorf(403, "配置内网穿透隧道仅支持在本机或由远程管理员操作")
+					return nil, localOrRemoteAdminErr("配置内网穿透隧道", "操作")
 				}
 			}
 			if req.Tunnel != nil {
@@ -328,7 +328,7 @@ func (c *cat) instanceOps() {
 				// 同 instance.create：远程 / 局域网请求不得指定主机任意路径（存放根、本地来源目录），非远程管理员不得创建穿透隧道
 				req.Root, req.LocalSource = "", ""
 				if req.Tunnel != nil && !caller.RemoteAdmin {
-					return nil, ops.Errorf(403, "配置内网穿透隧道仅支持在本机或由远程管理员操作")
+					return nil, localOrRemoteAdminErr("配置内网穿透隧道", "操作")
 				}
 			}
 			if req.Tunnel != nil {
@@ -397,7 +397,7 @@ func (c *cat) instanceOps() {
 			if !caller.Local {
 				for _, it := range p.Items {
 					if strings.EqualFold(strings.TrimSpace(it.Act), "local") || strings.TrimSpace(it.Path) != "" {
-						return nil, ops.Errorf(403, "非本机或远程管理员禁止传入主机本地路径处理待决文件（仅允许信任站点下载或跳过）")
+						return nil, ops.Errorf(403, "非本机请求禁止传入主机本地路径处理待决文件（仅允许信任站点下载或跳过）")
 					}
 				}
 			}
@@ -461,7 +461,7 @@ func (c *cat) instanceOps() {
 			if !caller.Local {
 				for _, it := range p.Items {
 					if strings.EqualFold(strings.TrimSpace(it.Act), "local") || strings.TrimSpace(it.Path) != "" {
-						return nil, ops.Errorf(403, "非本机或远程管理员禁止传入主机本地路径处理待决文件（仅允许信任站点下载或跳过）")
+						return nil, ops.Errorf(403, "非本机请求禁止传入主机本地路径处理待决文件（仅允许信任站点下载或跳过）")
 					}
 				}
 			}
@@ -1027,7 +1027,10 @@ func (c *cat) adoptOps() {
 			dir, root := p.Dir, p.Root
 			if !caller.Local {
 				if strings.TrimSpace(root) != "" {
-					return nil, ops.Errorf(403, "远程管理员禁止指定目标存放根目录")
+					if isLinuxHeadless() {
+						return nil, ops.Errorf(403, "远程管理员禁止指定目标存放根文件夹")
+					}
+					return nil, ops.Errorf(403, "仅支持在本机指定目标存放根文件夹")
 				}
 				cleanDir, derr := validateRemoteAdoptDir(dir)
 				if derr != nil {
@@ -1080,10 +1083,16 @@ func (c *cat) adoptOps() {
 			}
 			if !caller.Local {
 				if strings.TrimSpace(req.Root) != "" {
-					return nil, ops.Errorf(403, "远程管理员禁止指定目标存放根目录")
+					if isLinuxHeadless() {
+						return nil, ops.Errorf(403, "远程管理员禁止指定目标存放根文件夹")
+					}
+					return nil, ops.Errorf(403, "仅支持在本机指定目标存放根文件夹")
 				}
 				if strings.EqualFold(strings.TrimSpace(req.Place), "inplace") {
-					return nil, ops.Errorf(403, "远程管理员接管只允许复制到默认服务器存放目录（copy）")
+					if isLinuxHeadless() {
+						return nil, ops.Errorf(403, "远程管理员接管只允许复制到默认服务器存放文件夹（copy）")
+					}
+					return nil, ops.Errorf(403, "非本机接管只允许复制到默认服务器存放文件夹（copy）")
 				}
 				cleanDir, derr := validateRemoteAdoptDir(req.Dir)
 				if derr != nil {

@@ -126,10 +126,10 @@ func (c *cat) tunnelOps() {
 						targetProvider = strings.ToLower(strings.TrimSpace(*t.Provider))
 					}
 					if t.ProxyID != nil && strings.TrimSpace(*t.ProxyID) != strings.TrimSpace(old.ProxyID) {
-						return nil, ops.Errorf(403, "非本机请求禁止直接修改平台隧道 proxyId，请改用账户导入或迁移接口以核验本地端口")
+						return nil, ops.Errorf(403, "非本机请求禁止直接修改平台隧道编号，请改用穿透账户导入或迁移功能以核验本地端口")
 					}
 					if (targetProvider == frpacct.OpenFrp || targetProvider == frpacct.NatFrp) && targetProvider != strings.ToLower(strings.TrimSpace(old.Provider)) {
-						return nil, ops.Errorf(403, "非本机请求禁止在此切换为平台隧道，请改用账户导入或迁移接口")
+						return nil, ops.Errorf(403, "非本机请求禁止在此切换为平台隧道，请改用穿透账户导入或迁移功能")
 					}
 					targetPurpose := old.Purpose
 					if t.Purpose != nil {
@@ -199,19 +199,8 @@ func (c *cat) tunnelOps() {
 				if err != nil {
 					return nil, err
 				}
-				if err := tunnel.CheckNonLocalIP(st.LocalIP); err != nil {
-					return nil, ops.Errorf(403, "%s", err.Error())
-				}
-				if isLinuxHeadless() {
-					if st.Provider == "custom" {
-						if err := checkNonLocalTunnelTarget(c, caller, st.Provider, "", st.LocalIP, st.LocalPort, st.Purpose, false); err != nil {
-							return nil, err
-						}
-					} else if st.LocalPort > 0 {
-						if err := c.checkNonLocalAllowedTunnelPort(st.LocalPort, st.Purpose); err != nil {
-							return nil, ops.Errorf(403, "%s", err.Error())
-						}
-					}
+				if err := c.checkNonLocalTunnelRunTarget(caller, st); err != nil {
+					return nil, err
 				}
 			}
 			if err := c.Tun.Start(p.ID); err != nil {
@@ -234,4 +223,24 @@ func (c *cat) tunnelOps() {
 			return "ok", nil
 		},
 	})
+}
+
+func (c *cat) checkNonLocalTunnelRunTarget(caller ops.Caller, st tunnel.Status) error {
+	if caller.Local {
+		return nil
+	}
+	if err := tunnel.CheckNonLocalIP(st.LocalIP); err != nil {
+		return ops.Errorf(403, "%s", err.Error())
+	}
+	if isLinuxHeadless() {
+		if st.Provider == "custom" {
+			return checkNonLocalTunnelTarget(c, caller, st.Provider, "", st.LocalIP, st.LocalPort, st.Purpose, false)
+		}
+		if st.LocalPort > 0 {
+			if err := c.checkNonLocalAllowedTunnelPort(st.LocalPort, st.Purpose); err != nil {
+				return ops.Errorf(403, "%s", err.Error())
+			}
+		}
+	}
+	return nil
 }

@@ -28,6 +28,7 @@ func (c *cat) aiOps() {
 	view := func(caller ops.Caller) ai.View {
 		v := c.AI.View()
 		v.Local = caller.Local
+		v.CanManage = caller.Local || caller.RemoteAdmin
 		return v
 	}
 	price := ops.Number("每百万 token 的单价").Range(0, 100000)
@@ -78,6 +79,7 @@ func (c *cat) aiOps() {
 			}
 			// 回的是这次存下的那份（rev 和设置在锁里一起取的），不存完再另读：见 ai.SaveProvider
 			v.Local = caller.Local
+			v.CanManage = caller.Local || caller.RemoteAdmin
 			return v, nil
 		},
 	})

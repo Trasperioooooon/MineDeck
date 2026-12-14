@@ -284,23 +284,23 @@ func (c *cat) startTunnelMoveWithCaller(caller ops.Caller, p tunnelMoveArgs, tun
 	go func() {
 		defer release()
 		runTunnelMoveTask(ctx, t, tun, acct, timing, moveJob{
-			old:              old,
-			purpose:          purpose,
-			provider:         provider,
-			mode:             mode,
-			node:             p.Node,
-			proxyID:          strings.TrimSpace(p.ProxyID),
-			localPort:        localPort,
-			nameHint:         nameHint,
-			publicGame:       p.PublicGame,
-			deleteOld:        deleteOld,
-			oldVoice:         oldVoice,
-			voicePort:        voicePort,
-			voiceNode:        p.VoiceNode,
-			voiceProxy:       strings.TrimSpace(p.VoiceProxyID),
-			nonLocal:         !caller.Local,
-			checkMainPort:    checkMainPort,
-			checkVoicePort:   checkVoicePort,
+			old:            old,
+			purpose:        purpose,
+			provider:       provider,
+			mode:           mode,
+			node:           p.Node,
+			proxyID:        strings.TrimSpace(p.ProxyID),
+			localPort:      localPort,
+			nameHint:       nameHint,
+			publicGame:     p.PublicGame,
+			deleteOld:      deleteOld,
+			oldVoice:       oldVoice,
+			voicePort:      voicePort,
+			voiceNode:      p.VoiceNode,
+			voiceProxy:     strings.TrimSpace(p.VoiceProxyID),
+			nonLocal:       !caller.Local,
+			checkMainPort:  checkMainPort,
+			checkVoicePort: checkVoicePort,
 		})
 	}()
 
@@ -352,13 +352,13 @@ func (c *cat) resolveMovePort(local bool, old tunnel.Status, purpose string, ove
 }
 
 type moveJob struct {
-	old        tunnel.Status
-	purpose    string
-	provider   string
-	mode       string
-	node       int
-	proxyID    string
-	localPort  int
+	old            tunnel.Status
+	purpose        string
+	provider       string
+	mode           string
+	node           int
+	proxyID        string
+	localPort      int
 	nameHint       string
 	publicGame     bool
 	deleteOld      bool
@@ -693,7 +693,7 @@ func (c *cat) registerStage4TunnelAutoStartOp() {
 				Summary: fmt.Sprintf("%s隧道「%s」的跟随服务器启动", act, st.Name),
 			}, nil
 		},
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				ID        string `json:"id"`
 				AutoStart bool   `json:"autoStart"`
@@ -710,6 +710,11 @@ func (c *cat) registerStage4TunnelAutoStartOp() {
 			st, ok := findTunnelStatus(c.Tun.List(), p.ID)
 			if !ok {
 				return nil, ops.Errorf(404, "隧道不存在：%s", p.ID)
+			}
+			if p.AutoStart {
+				if err := c.checkNonLocalTunnelRunTarget(caller, st); err != nil {
+					return nil, err
+				}
 			}
 			auto := p.AutoStart
 			if err := c.Tun.BindActive(p.ID, st.Bound, &auto); err != nil {

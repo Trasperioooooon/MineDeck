@@ -21,13 +21,12 @@ func init() {
 
 func TestLinuxOutboundSSRFBlocksPrivateAndMetadataAddresses(t *testing.T) {
 	oldBypass := testBypassSSRFForLocalTests
-	oldForce := testForceLinuxSSRF
 	testBypassSSRFForLocalTests = false
-	testForceLinuxSSRF = true
+	restoreLinux := app.SetLinuxHeadlessForTest(true)
 	app.SetAllowLocalAIURL(false)
 	t.Cleanup(func() {
 		testBypassSSRFForLocalTests = oldBypass
-		testForceLinuxSSRF = oldForce
+		restoreLinux()
 		app.ResetAllowLocalAIURL()
 	})
 
@@ -284,13 +283,12 @@ func TestLinuxOutboundSSRFBlocksPrivateAndMetadataAddresses(t *testing.T) {
 
 func TestLinuxOutboundSSRFDialControlPublicOrLoopbackStrict(t *testing.T) {
 	oldBypass := testBypassSSRFForLocalTests
-	oldForce := testForceLinuxSSRF
 	testBypassSSRFForLocalTests = false
-	testForceLinuxSSRF = true
+	restoreLinux := app.SetLinuxHeadlessForTest(true)
 	app.SetAllowLocalAIURL(true)
 	t.Cleanup(func() {
 		testBypassSSRFForLocalTests = oldBypass
-		testForceLinuxSSRF = oldForce
+		restoreLinux()
 		app.ResetAllowLocalAIURL()
 	})
 
@@ -387,16 +385,15 @@ func TestLinuxOutboundSSRFDialControlPublicOrLoopbackStrict(t *testing.T) {
 
 func TestConfigAllowLocalAIURLWiring(t *testing.T) {
 	oldBypass := testBypassSSRFForLocalTests
-	oldForce := testForceLinuxSSRF
 	oldBase := app.Base
 	oldReady := app.StorageReady()
 	oldCfg := app.GetConfig()
 	testBypassSSRFForLocalTests = false
-	testForceLinuxSSRF = true
+	restoreLinux := app.SetLinuxHeadlessForTest(true)
 	app.ResetAllowLocalAIURL()
 	t.Cleanup(func() {
 		testBypassSSRFForLocalTests = oldBypass
-		testForceLinuxSSRF = oldForce
+		restoreLinux()
 		app.ResetAllowLocalAIURL()
 		app.SetStorageReady(false)
 		_, _ = app.UpdateConfig(func(c *app.Config) error {

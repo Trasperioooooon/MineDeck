@@ -87,9 +87,7 @@ func TestCookieOnlyLoopbackIsNotLocalForWorldAndAI(t *testing.T) {
 				t.Errorf("%s %s：非 Linux 未授 RemoteAdmin 的会话应当 403，得到 %d：%s", c.method, c.path, got.Code, got.Body)
 			}
 		}
-		oldForce := testForceLinuxRemoteAdmin
-		testForceLinuxRemoteAdmin = true
-		t.Cleanup(func() { testForceLinuxRemoteAdmin = oldForce })
+		t.Cleanup(app.SetLinuxHeadlessForTest(true))
 	}
 	for _, c := range []struct{ method, path, body string }{
 		{"POST", "/api/ai/models", `{}`},

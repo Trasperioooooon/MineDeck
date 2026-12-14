@@ -119,7 +119,11 @@ func allowBGManage(w http.ResponseWriter, r *http.Request, action string) bool {
 		writeErr(w, http.StatusUnauthorized, fmt.Errorf("需要登录"))
 		return false
 	}
-	writeErr(w, http.StatusForbidden, fmt.Errorf("%s仅支持在本机或远程管理员会话下操作", action))
+	if isRemoteAdminPlatformAllowed() {
+		writeErr(w, http.StatusForbidden, fmt.Errorf("%s仅支持在本机或远程管理员会话下操作", action))
+	} else {
+		writeErr(w, http.StatusForbidden, fmt.Errorf("%s仅支持在本机操作", action))
+	}
 	return false
 }
 
@@ -186,7 +190,7 @@ func (s *Server) handleBGUpload(w http.ResponseWriter, r *http.Request) {
 
 	dir := bgDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		writeErr(w, http.StatusInternalServerError, fmt.Errorf("创建壁纸目录失败：%v", err))
+		writeErr(w, http.StatusInternalServerError, fmt.Errorf("创建壁纸文件夹失败：%v", err))
 		return
 	}
 	stem := sanitizeBGBaseName(origName)

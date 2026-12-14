@@ -594,25 +594,43 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var body struct {
-		ListenMode     *string   `json:"listenMode"`
-		LocalPort      *int      `json:"localPort"`
-		TLSCertFile    *string   `json:"tlsCertFile"`
-		TLSKeyFile     *string   `json:"tlsKeyFile"`
-		TrustedProxies *[]string `json:"trustedProxies"`
-		AllowedHosts   *[]string `json:"allowedHosts"`
-		PasswordHash   *string   `json:"passwordHash"`
+		ListenMode           *string   `json:"listenMode"`
+		LocalPort            *int      `json:"localPort"`
+		TLSCertFile          *string   `json:"tlsCertFile"`
+		TLSKeyFile           *string   `json:"tlsKeyFile"`
+		TrustedProxies       *[]string `json:"trustedProxies"`
+		AllowedHosts         *[]string `json:"allowedHosts"`
+		AddAllowedHosts      *[]string `json:"addAllowedHosts"`
+		Port                 int       `json:"port"`
+		PasswordHash         *string   `json:"passwordHash"`
 		ServersDir           *string   `json:"serversDir"`
 		BackupsDir           *string   `json:"backupsDir"`
 		UpdateRepo           *string   `json:"updateRepo"`
 		AllowLocalAIURL      *bool     `json:"allowLocalAiUrl"`
 		AllowLocalWebhookURL *bool     `json:"allowLocalWebhookUrl"`
 		AcceptTos            *bool     `json:"tosAccepted"`
-		TosVersion      *int      `json:"tosVersion"`
-		Onboarded       *bool     `json:"onboarded"`
+		TosVersion           *int      `json:"tosVersion"`
+		Onboarded            *bool     `json:"onboarded"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	if body.AllowedHosts != nil && len(*body.AllowedHosts) > 0 {
+		if err := ValidateAllowedHostEntries(*body.AllowedHosts); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if body.AddAllowedHosts != nil {
+		if len(*body.AddAllowedHosts) == 0 {
+			writeErr(w, http.StatusBadRequest, errors.New("addAllowedHosts 不能为空"))
+			return
+		}
+		if err := ValidateAllowedHostEntries(*body.AddAllowedHosts); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
 	}
 	pwChanged := false
 	updated, err := app.UpdateConfig(func(c *app.Config) error {
@@ -638,6 +656,13 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		}
 		if body.AllowedHosts != nil {
 			c.AllowedHosts = append([]string(nil), (*body.AllowedHosts)...)
+		}
+		if body.AddAllowedHosts != nil {
+			port := body.Port
+			if port <= 0 {
+				port = app.DefaultWebPort
+			}
+			c.AllowedHosts = MergeAllowedHosts(c.AllowedHosts, *body.AddAllowedHosts, port, len(c.TrustedProxies) == 0)
 		}
 		if body.PasswordHash != nil {
 			if !strings.HasPrefix(*body.PasswordHash, "$2") {
@@ -670,7 +695,7 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		if body.Onboarded != nil {
 			c.Onboarded = *body.Onboarded
 		}
-		return nil
+		return ValidateListenConfig(*c)
 	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -683,7 +708,8 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 			loginLimiter.Unban("all")
 		}
 	}
-	writeJSON(w, map[string]any{"ok": true, "restartRequired": true})
+	restartRequired := body.ListenMode != nil || body.LocalPort != nil || body.TLSCertFile != nil || body.TLSKeyFile != nil || body.TrustedProxies != nil
+	writeJSON(w, map[string]any{"ok": true, "restartRequired": restartRequired})
 }
 
 func (s *Server) handleLocalTLSRegen(w http.ResponseWriter, r *http.Request) {
@@ -694,14 +720,19 @@ func (s *Server) handleLocalTLSRegen(w http.ResponseWriter, r *http.Request) {
 		Hosts []string `json:"hosts"`
 		LAN   bool     `json:"lan"`
 		Port  int      `json:"port"`
+		Force bool     `json:"force"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	res, err := RegenerateSelfSignedTLS(app.Base, body.Hosts, body.LAN, body.Port)
+	res, err := RegenerateSelfSignedTLS(app.Base, body.Hosts, body.LAN, body.Port, body.Force)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		code := http.StatusInternalServerError
+		if errors.Is(err, ErrTLSRegenRequiresForce) {
+			code = http.StatusBadRequest
+		}
+		writeErr(w, code, err)
 		return
 	}
 	writeJSON(w, res)

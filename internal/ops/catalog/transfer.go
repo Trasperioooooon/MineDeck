@@ -87,11 +87,15 @@ func (c *cat) transferOps() {
 			}
 			dest := p.Dest
 			retryArgs := json.RawMessage(a)
+			remoteDownload := false
 			if !caller.Local || caller.Source.AI() {
 				dest = "" // 远程 / 局域网请求和 AI 不能决定写主机哪个目录，落缓存目录
 				retryArgs = stripJSONFields(retryArgs, "dest")
+				if !caller.Local && caller.RemoteAdmin && !caller.Source.AI() {
+					remoteDownload = true
+				}
 			}
-			id, err := transfer.ExportAsync(c.Mgr, transfer.ExportReq{Inst: p.Inst, Full: p.Full, Mode: p.Mode, Dest: dest})
+			id, err := transfer.ExportAsync(c.Mgr, transfer.ExportReq{Inst: p.Inst, Full: p.Full, Mode: p.Mode, Dest: dest, RemoteDownload: remoteDownload})
 			if err != nil {
 				return nil, err
 			}

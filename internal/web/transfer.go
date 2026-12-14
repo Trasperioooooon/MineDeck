@@ -44,13 +44,20 @@ func (s *Server) handleTransferDownload(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, ops.CodeOf(err), err)
 		return
 	}
+	if !c.Local && !c.RemoteAdmin {
+		writeErr(w, http.StatusForbidden, errors.New("当前登录身份无权下载交接包"))
+		return
+	}
 	taskID := strings.TrimSpace(r.PathValue("taskId"))
 	if taskID == "" {
 		writeErr(w, http.StatusBadRequest, errors.New("缺少任务编号"))
 		return
 	}
 	transferDir := filepath.Join(app.CacheDir, "transfer")
-	sweepUploads(transferDir)
+	remoteDownloadsDir := transfer.RemoteDownloadsDir()
+	if st, err := os.Stat(remoteDownloadsDir); err == nil && st.IsDir() {
+		sweepUploads(remoteDownloadsDir)
+	}
 
 	tk := s.mgr.Tasks.Get(taskID)
 	if tk == nil {
@@ -129,7 +136,6 @@ func (s *Server) handleTransferExport(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(limitedBody(r, maxJSONBody), &m); err != nil {
 			return nil, bodyErr(err)
 		}
-		sweepUploads(filepath.Join(app.CacheDir, "transfer"))
 		if m == nil {
 			m = map[string]any{}
 		}
@@ -507,17 +513,5 @@ func copyUpload(r *http.Request, out *os.File, src io.Reader, size int64, tooLar
 
 // sweepUploads 清掉上传目录里 24 小时还没导入的包（导入任务自己会删用完的；这是给传完没用的兜底）。
 func sweepUploads(dir string) {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	cutoff := time.Now().Add(-24 * time.Hour)
-	for _, e := range ents {
-		if e.IsDir() {
-			continue
-		}
-		if st, err := e.Info(); err == nil && st.ModTime().Before(cutoff) {
-			_ = os.Remove(filepath.Join(dir, e.Name()))
-		}
-	}
+	transfer.SweepExpiredFiles(dir, 24*time.Hour)
 }

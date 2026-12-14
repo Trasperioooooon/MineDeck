@@ -8,24 +8,114 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
 )
 
 const (
-	SelfSignedCertFilename = "tls-selfsigned.crt"
-	SelfSignedKeyFilename  = "tls-selfsigned.key"
+	SelfSignedCertFilename = app.SelfSignedCertFilename
+	SelfSignedKeyFilename  = app.SelfSignedKeyFilename
 )
+
+// IsSelfSignedTLS 判断当前配置是否使用 MineDeck 内置生成的自签证书。
+func IsSelfSignedTLS(cfg app.Config) bool {
+	return app.IsSelfSignedTLS(cfg)
+}
+
+// ErrTLSRegenRequiresForce 表示未传入 --force 时拒绝覆盖自定义证书或擅自开启内置 HTTPS。
+var ErrTLSRegenRequiresForce = errors.New("未传入 --force 拒绝更改当前 TLS 证书状态")
+
+// ValidateAllowedHostEntries 校验 allowedHosts 条目格式，拒绝协议头、路径、查询串、锚点、空白与非法 host:port。
+func ValidateAllowedHostEntries(hosts []string) error {
+	for _, raw := range hosts {
+		h := strings.TrimSpace(raw)
+		if h == "" {
+			return errors.New("allowedHosts 不能包含空项，请只填域名、IP 或「域名:端口」")
+		}
+		for _, r := range h {
+			if unicode.IsSpace(r) {
+				return fmt.Errorf("allowedHosts 条目 %q 不能包含空白字符，请只填域名、IP 或「域名:端口」", raw)
+			}
+		}
+		if strings.Contains(h, "://") || strings.ContainsAny(h, "/?#\\@") {
+			return fmt.Errorf("allowedHosts 条目 %q 格式无效：请只填域名、IP 或「域名:端口」（不要包含 http://、路径、查询参数或 #）", raw)
+		}
+		if err := validateSingleAllowedHost(h); err != nil {
+			return fmt.Errorf("allowedHosts 条目 %q 格式无效（%v）：请只填域名、IP 或「域名:端口」", raw, err)
+		}
+	}
+	return nil
+}
+
+func validateSingleAllowedHost(h string) error {
+	bare := strings.TrimPrefix(strings.TrimSuffix(h, "]"), "[")
+	if (strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]")) || (!strings.ContainsAny(h, "[]") && strings.Count(h, ":") != 1) {
+		if a, err := netip.ParseAddr(bare); err == nil && !a.IsUnspecified() && a.Zone() == "" {
+			return nil
+		}
+	}
+	host := h
+	if strings.Contains(h, ":") {
+		hPart, portStr, err := net.SplitHostPort(h)
+		if err != nil || hPart == "" || portStr == "" {
+			return errors.New("无效的主机或端口格式")
+		}
+		p, err := strconv.Atoi(portStr)
+		if err != nil || p < 1 || p > 65535 {
+			return fmt.Errorf("端口号无效：%q", portStr)
+		}
+		host = hPart
+	}
+	if strings.ContainsAny(host, "[]") {
+		return errors.New("无效的主机名或 IPv6 格式")
+	}
+	if a, err := netip.ParseAddr(host); err == nil {
+		if a.IsUnspecified() || a.Zone() != "" {
+			return errors.New("不能使用未指定地址或带网卡区号的 IP")
+		}
+		return nil
+	}
+	low := strings.ToLower(strings.TrimSuffix(host, "."))
+	if low == "" || len(low) > 253 {
+		return errors.New("域名长度无效")
+	}
+	for _, lbl := range strings.Split(low, ".") {
+		if !isValidHostLabel(lbl) {
+			return fmt.Errorf("主机名标签 %q 不合法", lbl)
+		}
+	}
+	return nil
+}
+
+// ValidateListenConfig 校验监听配置组合是否满足安全前提（例如 public 模式下必须具备内置 TLS 或受信任反代+allowedHosts）。
+func ValidateListenConfig(cfg app.Config) error {
+	if cfg.EffectiveListenMode() == app.ListenModePublic {
+		hasAllowed := false
+		for _, h := range cfg.AllowedHosts {
+			if strings.TrimSpace(h) != "" {
+				hasAllowed = true
+				break
+			}
+		}
+		if !cfg.HasTLS() && !(len(cfg.TrustedProxies) > 0 && hasAllowed) {
+			return errors.New("public 模式必须具备已配置的 TLS 证书，或同时配置 --trusted-proxies 与非空 --allowed-hosts（可运行 minedeck setup --mode public 一键配置）")
+		}
+	}
+	return nil
+}
 
 var selfSignedMu sync.Mutex
 
@@ -250,7 +340,8 @@ type RegenerateSelfSignedResult struct {
 
 // RegenerateSelfSignedTLS 统一实现离线与运行期（/_local/tls-regen）的单写者自签名证书重签逻辑：
 // 合并既有 AllowedHosts 与新增 hosts（去重），lan 模式下自动附带私网/Tailscale 网卡 SAN，并原子更新配置与热加载证书。
-func RegenerateSelfSignedTLS(dataDir string, extraHosts []string, forceLAN bool, port int) (RegenerateSelfSignedResult, error) {
+// 未传入 force=true 时，拒绝覆盖自定义证书或为未开启内置 TLS 的配置擅自启用内置 HTTPS。
+func RegenerateSelfSignedTLS(dataDir string, extraHosts []string, forceLAN bool, port int, force bool) (RegenerateSelfSignedResult, error) {
 	selfSignedMu.Lock()
 	defer selfSignedMu.Unlock()
 
@@ -258,6 +349,15 @@ func RegenerateSelfSignedTLS(dataDir string, extraHosts []string, forceLAN bool,
 		port = app.DefaultWebPort
 	}
 	cfg := app.GetConfig()
+	if !force {
+		certTrim := strings.TrimSpace(cfg.TLSCertFile)
+		if certTrim != "" && !IsSelfSignedTLS(cfg) {
+			return RegenerateSelfSignedResult{}, fmt.Errorf("%w：当前使用的是自定义证书（%s），请确认后传入 --force 覆盖为自签证书", ErrTLSRegenRequiresForce, certTrim)
+		}
+		if certTrim == "" {
+			return RegenerateSelfSignedResult{}, fmt.Errorf("%w：当前未启用内置 TLS 证书（例如明文局域网或反向代理终止 TLS），请使用 minedeck setup 或传入 --force 开启内置 HTTPS", ErrTLSRegenRequiresForce)
+		}
+	}
 	merged := MergeAllowedHosts(cfg.AllowedHosts, extraHosts, port, true)
 	includeLAN := forceLAN || cfg.EffectiveListenMode() == app.ListenModeLAN
 

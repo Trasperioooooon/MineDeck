@@ -19,8 +19,9 @@ import (
 	"mime"
 	"net"
 	"net/http"
-	"runtime"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"minedeck/internal/app"
 	"minedeck/internal/assistant"
@@ -173,7 +174,45 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	s.stage5Routes(mux)
 	s.stage6Routes(mux)
 
-	return guardUploads(secure(s, mux))
+	return guardUploads(guardRequestBody(secure(s, mux)))
+}
+
+var nonUploadBodyReadTimeout = 30 * time.Second
+
+type bodyEOFTracker struct {
+	io.ReadCloser
+	eof atomic.Bool
+}
+
+func (b *bodyEOFTracker) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		b.eof.Store(true)
+	}
+	return n, err
+}
+
+// guardRequestBody 为非上传的带请求体请求（JSON/表单 POST 等）设置读取超时，并在未读到 EOF 就提前拒绝时立刻终止读流；
+// 无请求体的 GET 与 SSE 长连接完全不设置任何读期限。
+func guardRequestBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if uploadOf(r) != nil || (r.ContentLength == 0 && len(r.TransferEncoding) == 0) || r.Body == nil || r.Body == http.NoBody {
+			next.ServeHTTP(w, r)
+			return
+		}
+		ctrl := http.NewResponseController(w)
+		_ = ctrl.SetReadDeadline(time.Now().Add(nonUploadBodyReadTimeout))
+		tr := &bodyEOFTracker{ReadCloser: r.Body}
+		r.Body = tr
+		defer func() {
+			if tr.eof.Load() {
+				_ = ctrl.SetReadDeadline(time.Time{})
+			} else {
+				_ = ctrl.SetReadDeadline(time.Now())
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
 }
 
 func effectiveSecureMode(cfg app.Config, r *http.Request) string {
@@ -204,37 +243,46 @@ func isNonIdempotentMethod(m string) bool {
 	return m != http.MethodGet && m != http.MethodHead && m != http.MethodOptions
 }
 
-var testForceLinuxRemoteAdmin bool
-
 func isRemoteAdminPlatformAllowed() bool {
-	return runtime.GOOS == "linux" || testForceLinuxRemoteAdmin
+	return app.IsLinuxHeadless()
 }
 
-func setSecurityResponseHeaders(w http.ResponseWriter, isHTTPS bool) {
+func setSecurityResponseHeaders(w http.ResponseWriter) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	if isHTTPS {
-		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
-	}
 }
 
 func writeForbiddenHost(w http.ResponseWriter, r *http.Request, host string) {
-	if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/") {
-		writeErr(w, http.StatusForbidden, fmt.Errorf("当前访问的主机名 %q 未在允许列表中，可直接改用局域网 IP 打开，或在服务器上执行 minedeck config --allowed-hosts 登记该名称", host))
+	trimmedHost := strings.TrimSpace(host)
+	isStructured := strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/")
+	if app.IsLinuxHeadless() {
+		if isStructured {
+			writeErr(w, http.StatusForbidden, fmt.Errorf("当前访问的主机名 %q 未在允许列表中，可直接改用局域网 IP 打开，或在服务器上执行 minedeck config --add-allowed-host %s 登记该名称", host, trimmedHost))
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		escHost := html.EscapeString(host)
+		escArg := html.EscapeString(trimmedHost)
+		_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>无法访问 - 主机名未登记</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:64px auto;padding:0 20px;line-height:1.7;color:#1f2937}code{background:#f3f4f6;padding:2px 6px;border-radius:4px}</style></head><body><h2>当前访问的主机名未在允许列表中</h2><p>你正在通过主机名 <code>%s</code> 访问 MineDeck，该名称当前未被允许。</p><p>可以直接改用服务器的局域网 IP 打开，或在服务器上通过以下命令将该名称追加到允许列表后重试：</p><p><code>minedeck config --add-allowed-host %s</code></p></body></html>`, escHost, escArg)
+		return
+	}
+	if isStructured {
+		writeErr(w, http.StatusForbidden, fmt.Errorf("当前访问的主机名 %q 不在允许列表中，请直接改用这台电脑的 IP 地址打开", host))
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
 	escHost := html.EscapeString(host)
-	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>无法访问 - 主机名未登记</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:64px auto;padding:0 20px;line-height:1.7;color:#1f2937}code{background:#f3f4f6;padding:2px 6px;border-radius:4px}</style></head><body><h2>当前访问的主机名未在允许列表中</h2><p>你正在通过主机名 <code>%s</code> 访问 MineDeck，该名称当前未被允许。</p><p>可以直接改用服务器的局域网 IP 打开，或在服务器上通过以下命令将该名称加入允许列表后重试：</p><p><code>minedeck config --allowed-hosts %s</code></p></body></html>`, escHost, escHost)
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>无法访问 - 主机名未登记</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:64px auto;padding:0 20px;line-height:1.7;color:#1f2937}code{background:#f3f4f6;padding:2px 6px;border-radius:4px}</style></head><body><h2>当前访问的主机名未在允许列表中</h2><p>你正在通过主机名 <code>%s</code> 访问 MineDeck，当前未将该名称列入允许访问范围。</p><p>请改用这台电脑的 IP 地址重新打开 MineDeck。</p></body></html>`, escHost)
 }
 
 // secure 统一入口安全网关：代理头/真实 IP 解析、三档监听范围与私网门禁、Host/allowedHosts、
 // /mcp 防反代穿透、严格单源 Cookie 与 amh_local_media、Origin/Sec-Fetch-Site/X-CSRF-Token 防跨站。
 func secure(s *Server, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		setSecurityResponseHeaders(w, r.TLS != nil)
+		setSecurityResponseHeaders(w)
 		cfg := app.GetConfig()
 		sessions.SyncConfig(cfg)
 
@@ -243,9 +291,6 @@ func secure(s *Server, next http.Handler) http.Handler {
 		onLocalPort := IsLocalPort(r)
 
 		info, status, err := ResolveClientIP(r, cfg, mode, onLocalPort, onLocalSock)
-		if info.IsHTTPS {
-			setSecurityResponseHeaders(w, true)
-		}
 
 		// /mcp 在任何代理/非直连回环下直接回 403，禁止经由反代穿透
 		if r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/") {
@@ -274,7 +319,7 @@ func secure(s *Server, next http.Handler) http.Handler {
 			switch mode {
 			case app.ListenModeLocal:
 				if !info.DirectLocal {
-					if !info.Proxied || len(cfg.TrustedProxies) == 0 {
+					if !info.FromTrustedProxy || len(cfg.TrustedProxies) == 0 {
 						writeErr(w, http.StatusForbidden, fmt.Errorf("当前仅允许本机访问"))
 						return
 					}
@@ -284,7 +329,7 @@ func secure(s *Server, next http.Handler) http.Handler {
 					}
 				}
 			case app.ListenModeLAN:
-				if !info.DirectLocal && !IsAllowedLANClient(info.ClientIP) {
+				if app.IsLinuxHeadless() && !info.DirectLocal && !IsAllowedLANClient(info.ClientIP) {
 					writeErr(w, http.StatusForbidden, fmt.Errorf("局域网模式仅允许局域网与私有网络设备访问"))
 					return
 				}

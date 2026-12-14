@@ -16,15 +16,25 @@ var OnShutdown func()
 
 func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 	info, _ := authInfoOf(r)
+	c := callerOf(r)
 	cfg := app.GetConfig()
 	s.do(w, r, "app.info", nil, func(body map[string]any) {
+		canManage := c.Local || c.RemoteAdmin
+		remoteSwitchLocked := app.IsRemoteSwitchLocked(cfg)
+		tlsSelfSigned := IsSelfSignedTLS(cfg)
+
 		body["platform"] = runtime.GOOS
-		body["headless"] = runtime.GOOS == "linux"
+		body["headless"] = app.IsLinuxHeadless()
 		body["https"] = info.IsHTTPS
 		body["tlsActive"] = app.RuntimeTLS || info.IsHTTPS
+		body["tlsSelfSigned"] = tlsSelfSigned
 		body["listenMode"] = app.RuntimeListenMode
 		body["effectiveListenMode"] = cfg.EffectiveListenMode()
 		body["localPort"] = app.RuntimeLocalPort
+		body["local"] = c.Local
+		body["remoteAdmin"] = c.RemoteAdmin
+		body["canManage"] = canManage
+		body["remoteSwitchLocked"] = remoteSwitchLocked
 		if info.Session != nil {
 			body["authMode"] = "session"
 			body["csrfToken"] = info.Session.CSRFToken
@@ -36,15 +46,22 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 		if n := getUnseenAlertCount(); n > 0 {
 			body["unseenAuthAlerts"] = n
 		}
-		if data, ok := body["data"].(map[string]any); ok {
+		data, ok := body["data"].(map[string]any)
+		if ok {
 			if problem := secret.KeyFileProblem(); problem != "" {
 				data["keyFileError"] = problem
 			}
+			data["headless"] = body["headless"]
 			data["https"] = body["https"]
 			data["tlsActive"] = body["tlsActive"]
+			data["tlsSelfSigned"] = tlsSelfSigned
 			data["listenMode"] = body["listenMode"]
 			data["effectiveListenMode"] = body["effectiveListenMode"]
 			data["localPort"] = body["localPort"]
+			data["local"] = c.Local
+			data["remoteAdmin"] = c.RemoteAdmin
+			data["canManage"] = canManage
+			data["remoteSwitchLocked"] = remoteSwitchLocked
 			data["authMode"] = body["authMode"]
 			if info.Session != nil {
 				data["csrfToken"] = info.Session.CSRFToken
@@ -65,9 +82,8 @@ func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSetConfig(w http.ResponseWriter, r *http.Request) {
 	info, _ := authInfoOf(r)
 	beforeCfg := app.GetConfig()
-	var rotatedToken string
-	var rotatedCSRF string
-	var rotated bool
+	finishPwChange := sessions.BeginWebPasswordChange()
+	defer finishPwChange()
 
 	s.do(w, r, "app.config.set", bodyArgs(r), func(body map[string]any) {
 		afterCfg := app.GetConfig()
@@ -75,11 +91,8 @@ func (s *Server) handleSetConfig(w http.ResponseWriter, r *http.Request) {
 			if info.Session != nil {
 				ipStr := info.ClientIP.Unmap().String()
 				if rec, rawTok, ok := sessions.RotateAfterPasswordChange(info.Session.ID, ipStr, r.UserAgent()); ok {
-					rotatedToken = rawTok
-					rotatedCSRF = rec.CSRFToken
-					rotated = true
-					writeSessionCookie(w, r, info, rotatedToken, rec.ExpiresAt)
-					body["csrfToken"] = rotatedCSRF
+					writeSessionCookie(w, r, info, rawTok, rec.ExpiresAt)
+					body["csrfToken"] = rec.CSRFToken
 					body["weakPassword"] = false
 				}
 			} else {
@@ -91,7 +104,7 @@ func (s *Server) handleSetConfig(w http.ResponseWriter, r *http.Request) {
 			sessions.ClearAll(info.ClientIP.Unmap().String(), r.UserAgent(), "关闭远程访问，所有会话已下线")
 			sessions.NoteHashChangedLocally(afterCfg.AccessPasswordHash, false)
 		}
-		_ = rotated
+		finishPwChange()
 	})
 }
 

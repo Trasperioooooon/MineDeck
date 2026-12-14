@@ -66,27 +66,27 @@ func (s Source) AI() bool {
 
 // Caller 谁在调用。
 type Caller struct {
-	Source                Source            `json:"src"`
-	Actor                 string            `json:"actor,omitempty"`   // "本机"、局域网设备的地址、玩家名、"定时任务"、MCP 客户端报的名字
-	Session               string            `json:"session,omitempty"` // 助手会话编号等
-	SessionID             string            `json:"-"`                 // 网页登录会话编号（不写进操作记录，仅用于绑定同会话待确认计划）
-	Local                 bool              `json:"-"`                 // 发起的人就在这台电脑上：「仅本机」的操作只认这个
-	RemoteAdmin           bool              `json:"-"`                 // 远程管理员：通过网页密码登录会话确认身份（不能替代 Local）
-	VerifyCurrentPassword func(string) error `json:"-"`                // 可选密码复核回调：供高危操作校验 currentPassword 并触发会话层防爆破
+	Source                Source             `json:"src"`
+	Actor                 string             `json:"actor,omitempty"`   // "本机"、局域网设备的地址、玩家名、"定时任务"、MCP 客户端报的名字
+	Session               string             `json:"session,omitempty"` // 助手会话编号等
+	SessionID             string             `json:"-"`                 // 网页登录会话编号（不写进操作记录，仅用于绑定同会话待确认计划）
+	Local                 bool               `json:"-"`                 // 发起的人就在这台电脑上：「仅本机」的操作只认这个
+	RemoteAdmin           bool               `json:"-"`                 // 远程管理员：通过网页密码登录会话确认身份（不能替代 Local）
+	VerifyCurrentPassword func(string) error `json:"-"`                 // 可选密码复核回调：供高危操作校验 currentPassword 并触发会话层防爆破
 }
 
 // Op 一个操作。
 type Op struct {
-	Name      string  // "instance.props.set"
-	Title     string  // "修改 server.properties"
-	Desc      string  // 给 AI 看的说明
-	Params    *Schema // 参数说明；nil 表示没有参数
+	Name             string  // "instance.props.set"
+	Title            string  // "修改 server.properties"
+	Desc             string  // 给 AI 看的说明
+	Params           *Schema // 参数说明；nil 表示没有参数
 	Level            Level
 	LocalOnly        bool   // 仅本机：只认 Caller.Local（网页接口要连接来自本机、并且带着这次启动的令牌，见 web.callerOf）
 	AllowRemoteAdmin bool   // 白名单：LocalOnly 操作额外允许已认证远程管理员（Caller.RemoteAdmin）调用/确认
 	LocalMsg         string // 从别的设备调用「仅本机」操作时的提示；空则用通用说法
-	InGame    bool   // 游戏内 AI、AI 伙伴也能调用（只对读操作有效）；默认不开放
-	NoLog     bool   // 不写操作记录：不改任何状态的仅人工操作（打开目录、选择文件夹）
+	InGame           bool   // 游戏内 AI、AI 伙伴也能调用（只对读操作有效）；默认不开放
+	NoLog            bool   // 不写操作记录：不改任何状态的仅人工操作（打开目录、选择文件夹）
 	// HumanParams 只能由人决定的参数：AI 发起时一律去掉（给 AI 的工具说明里也没有），比如新建实例的 eula、root。
 	HumanParams []string
 	// Consent 确认提案时要由确认的人勾选的同意（如 Minecraft EULA），勾了才把这个参数设成 true 再执行。

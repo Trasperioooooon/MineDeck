@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"minedeck/internal/ai"
+	"minedeck/internal/app"
 	"minedeck/internal/ops"
 )
 
@@ -155,12 +156,10 @@ func checkLinuxFileReadDisabled(t *testing.T, v *View, want int) {
 }
 
 func TestLinuxFileReadDisabled(t *testing.T) {
-	if runtime.GOOS == "linux" && !testForceLinuxDisableFileRead && fileReadPlatformAllowed() {
+	if runtime.GOOS == "linux" && fileReadPlatformAllowed() {
 		t.Fatal("Linux 下未开启测试开关时 fileReadPlatformAllowed() 必须为 false")
 	}
-	old := testForceLinuxDisableFileRead
-	testForceLinuxDisableFileRead = true
-	t.Cleanup(func() { testForceLinuxDisableFileRead = old })
+	t.Cleanup(app.SetLinuxHeadlessForTest(true))
 
 	f, baseDir, _, _ := newFileReadFixture(t)
 	tl, names := tools(f.reg, ops.Caller{Source: ops.SrcAssistant, Local: true})
