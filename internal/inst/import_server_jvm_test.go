@@ -332,6 +332,31 @@ func TestFilterScriptJVMOwnRunBat(t *testing.T) {
 	}
 }
 
+// 包里是 MineDeck 自己生成的 run.sh：自己的编码参数和默认完整堆栈参数不带成自定义参数，自己的 -Xms、-Xmx 不列成没带。
+func TestFilterScriptJVMOwnRunSh(t *testing.T) {
+	dir := t.TempDir()
+	i := &Instance{Settings: Settings{Name: "原来那台", JavaPath: "/usr/lib/jvm/java-17/bin/java", XmxMB: 4096, XmsMB: 1024,
+		LaunchTarget: "jar:paper-1.20.1-100.jar", ExtraJVM: []string{"-XX:+UseG1GC", "-javaagent:authlib.jar=x", "-Dlog4j2.formatMsgNoLookups=true"}}, Dir: dir}
+	if err := writeRunSh(i); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "run.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err := scriptJavaOptions(b, false, "jar:paper-1.20.1-100.jar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sj := filterScriptJVM(opts)
+	if !slices.Equal(sj.carried, []string{"-XX:+UseG1GC"}) {
+		t.Fatalf("只该带过来原来手写的那个：%q", sj.carried)
+	}
+	if !slices.Equal(sj.memory, []string{"-Xms1024M", "-Xmx4096M"}) {
+		t.Fatalf("内存参数应单独记：%q", sj.memory)
+	}
+}
+
 // 导入现成服务端：启动脚本里能带的 JVM 参数进了这台服务器的自定义 JVM 参数，@user_jvm_args.txt 里的也算；
 // 带了哪些、没带哪些写进任务日志和结果，内存只在日志里说（A43）。log4shell 防护照旧由 MineDeck 按版本套。
 func TestImportServerArchiveCarriesScriptJVM(t *testing.T) {
@@ -363,8 +388,8 @@ func TestImportServerArchiveCarriesScriptJVM(t *testing.T) {
 			t.Errorf("不该带过来 %s（.bat 说了算，.sh 不看）：%q", bad, got)
 		}
 	}
-	if i.XmxMB != 4096 || !strings.Contains(mustRead(t, filepath.Join(dir, "run.bat")), "-XX:+UseG1GC") {
-		t.Errorf("内存按导入页上填的，run.bat 里要有带过来的参数：%d", i.XmxMB)
+	if i.XmxMB != 4096 || !strings.Contains(mustRead(t, filepath.Join(dir, runScriptName())), "-XX:+UseG1GC") {
+		t.Errorf("内存按导入页上填的，%s 里要有带过来的参数：%d", runScriptName(), i.XmxMB)
 	}
 	sn := tk.Snapshot()
 	w := warningOf(tk, "script-jvm")

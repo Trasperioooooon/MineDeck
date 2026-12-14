@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -516,7 +517,7 @@ func (m *Manager) completeCreate(ctx context.Context, t *tasks.Task, i *Instance
 		return context.Canceled
 	}
 	// 覆盖目录可能使用文件别名：最终控制文件必须来自这份初始化好的内存设置。
-	if err := writeRunBat(i); err != nil {
+	if err := writeRunScript(i); err != nil {
 		return err
 	}
 	if err := m.saveInstance(i); err != nil {
@@ -862,22 +863,36 @@ func (w *installerNet) line(s string) string {
 	return "连不上"
 }
 
+func preferredArgsFiles(goos string) (primary, fallback string) {
+	if goos == "windows" {
+		return "win_args.txt", "unix_args.txt"
+	}
+	return "unix_args.txt", "win_args.txt"
+}
+
 // locateLaunchTarget 在安装完成的目录中定位启动方式。
 func locateLaunchTarget(dir string, core mcsrc.Core, ctx context.Context, mc string) (string, error) {
+	return locateLaunchTargetForOS(dir, core, ctx, mc, runtime.GOOS)
+}
+
+func locateLaunchTargetForOS(dir string, core mcsrc.Core, ctx context.Context, mc, goos string) (string, error) {
 	// 模式只用在 dir 里面那一段（fs.Glob 返回斜杠分隔的相对路径）：整条路径进了模式，存放位置或服务器文件夹名里的方括号
 	// （「[1.20.1]机械动力」）会被当成通配符，装好了也一个都找不到。读不了的文件夹当作没有，照旧落到下面「未生成可识别的启动文件」
 	root := os.DirFS(dir)
-	// 现代 Forge / NeoForge：@参数文件
-	for _, pattern := range []string{
-		"libraries/net/minecraftforge/forge/*/win_args.txt",
-		"libraries/net/neoforged/neoforge/*/win_args.txt",
+	primary, fallback := preferredArgsFiles(goos)
+	// 现代 Forge / NeoForge：@参数文件（当前系统原生优先，仅当首选不存在时才回退备选）
+	for _, baseDir := range []string{
+		"libraries/net/minecraftforge/forge/*",
+		"libraries/net/neoforged/neoforge/*",
 	} {
-		ms, err := fs.Glob(root, pattern)
-		if err != nil {
-			return "", err
-		}
-		if len(ms) > 0 {
-			return "args:" + ms[0], nil
+		for _, argsName := range []string{primary, fallback} {
+			ms, err := fs.Glob(root, baseDir+"/"+argsName)
+			if err != nil {
+				return "", err
+			}
+			if len(ms) > 0 {
+				return "args:" + ms[0], nil
+			}
 		}
 	}
 	// 传统 Forge（<=1.16.5）：直接生成的 forge-*.jar
@@ -1173,7 +1188,85 @@ func hasFastThrowArg(extra []string) bool {
 	return false
 }
 
-// launchArgs 构造 JVM 启动参数（进程托管与 run.bat 共用同一套逻辑）。
+// resolveArgsRel 根据当前系统将 args: 相对路径在 win_args.txt 与 unix_args.txt 之间自适应切换：
+// 非 Windows 上同目录存在 unix_args.txt 时改用之，Windows 上同目录存在 win_args.txt 时改用之；仅单文件存在时原样保留。
+func resolveArgsRel(dir, rel string) string {
+	return resolveArgsRelForOS(dir, rel, runtime.GOOS)
+}
+
+func resolveArgsRelForOS(dir, rel, goos string) string {
+	if dir == "" || rel == "" {
+		return rel
+	}
+	slash := strings.ReplaceAll(rel, `\`, "/")
+	idx := strings.LastIndexByte(slash, '/')
+	if idx < 0 {
+		return rel
+	}
+	dirPart, filePart := slash[:idx+1], slash[idx+1:]
+	var targetFile string
+	if goos == "windows" {
+		if strings.EqualFold(filePart, "unix_args.txt") {
+			targetFile = "win_args.txt"
+		}
+	} else {
+		if strings.EqualFold(filePart, "win_args.txt") {
+			targetFile = "unix_args.txt"
+		}
+	}
+	if targetFile == "" {
+		return rel
+	}
+	sibling := dirPart + targetFile
+	local := filepath.FromSlash(sibling)
+	if !filepath.IsLocal(local) {
+		return rel
+	}
+	if regularFile(filepath.Join(dir, local)) {
+		return sibling
+	}
+	return rel
+}
+
+func resolveLaunchTarget(dir, target string) string {
+	if rest, ok := strings.CutPrefix(target, "args:"); ok {
+		return "args:" + resolveArgsRel(dir, rest)
+	}
+	return target
+}
+
+func argsTargetDir(target string) (string, bool) {
+	rest, ok := strings.CutPrefix(target, "args:")
+	if !ok {
+		return "", false
+	}
+	norm := strings.ReplaceAll(strings.TrimSpace(rest), `\`, "/")
+	idx := strings.LastIndexByte(norm, '/')
+	if idx <= 0 {
+		return "", false
+	}
+	base := norm[idx+1:]
+	if !strings.EqualFold(base, "win_args.txt") && !strings.EqualFold(base, "unix_args.txt") {
+		return "", false
+	}
+	return strings.ToLower(norm[:idx]), true
+}
+
+// sameLaunchTarget 判断两个 LaunchTarget 是否指向同一启动目标；
+// 同一版本目录下的 win_args.txt 与 unix_args.txt 视为等价的跨系统姊妹目标。
+func sameLaunchTarget(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	da, okA := argsTargetDir(a)
+	db, okB := argsTargetDir(b)
+	return okA && okB && da == db
+}
+
+// launchArgs 构造 JVM 启动参数（进程托管与启动脚本共用同一套逻辑）。
 func launchArgs(i *Instance) []string {
 	args := []string{
 		fmt.Sprintf("-Xms%dM", i.XmsMB),
@@ -1188,6 +1281,7 @@ func launchArgs(i *Instance) []string {
 	}
 	args = append(args, i.ExtraJVM...)
 	if rest, ok := strings.CutPrefix(i.LaunchTarget, "args:"); ok {
+		rest = resolveArgsRel(i.Dir, rest)
 		args = append(args, "@"+filepath.FromSlash(rest), "nogui")
 	} else if rest, ok := strings.CutPrefix(i.LaunchTarget, "jar:"); ok {
 		args = append(args, "-jar", rest, "nogui")
@@ -1276,4 +1370,61 @@ func writeRunBat(i *Instance) error {
 	// 写到一半断电不会留下半截脚本；run.bat 若是同别台服共用的符号链接或硬链接，
 	// 替换的是这台服务器自己的目录项，不会把链接指向的那份共用文件一起改掉。
 	return atomicfile.WriteProtected(filepath.Join(i.Dir, "run.bat"), []byte(sb.String()), 0o644)
+}
+
+func runScriptName() string {
+	return runScriptNameForOS(runtime.GOOS)
+}
+
+func runScriptNameForOS(goos string) string {
+	if goos == "linux" {
+		return "run.sh"
+	}
+	return "run.bat"
+}
+
+func runScriptBackup() string {
+	return runScriptBackupForOS(runtime.GOOS)
+}
+
+func runScriptBackupForOS(goos string) string {
+	if goos == "linux" {
+		return runShBackup
+	}
+	return runBatBackup
+}
+
+// shQuoteArg 把一个参数写成 POSIX sh 单引号字符串，屏蔽全部 shell 元字符（$()、反引号、$VAR、通配符、引号、空格等），
+// 并去除 \x00 及替换控制字符，确保 exec 收到一字不差的单个参数。
+func shQuoteArg(s string) string {
+	clean := batNoControl(strings.ReplaceAll(s, "\x00", ""))
+	return "'" + strings.ReplaceAll(clean, "'", `'\''`) + "'"
+}
+
+// writeRunSh 生成可在 Linux 上直接执行的启动脚本（纯 LF、0o755 权限，与 GUI 内启动等效）。
+func writeRunSh(i *Instance) error {
+	var sb strings.Builder
+	sb.WriteString("#!/usr/bin/env sh\n")
+	sb.WriteString(fmt.Sprintf("# MineDeck 生成 — %s\n", batNoControl(i.Name)))
+	sb.WriteString("cd \"$(dirname \"$0\")\" || exit 1\n")
+	sb.WriteString("exec ")
+	sb.WriteString(shQuoteArg(i.JavaPath))
+	for _, a := range launchArgs(i) {
+		sb.WriteByte(' ')
+		sb.WriteString(shQuoteArg(a))
+	}
+	sb.WriteByte('\n')
+	if strings.HasPrefix(i.LaunchTarget, "args:") {
+		content := fmt.Sprintf("# MineDeck 生成\n-Xms%dM\n-Xmx%dM\n", i.XmsMB, i.XmxMB)
+		_ = atomicfile.WriteProtected(filepath.Join(i.Dir, "user_jvm_args.txt"), []byte(content), 0o644)
+	}
+	return atomicfile.WriteProtected(filepath.Join(i.Dir, "run.sh"), []byte(sb.String()), 0o755)
+}
+
+// writeRunScript 按当前操作系统生成启动脚本：Linux 写 run.sh，Windows 与 macOS 写 run.bat。
+func writeRunScript(i *Instance) error {
+	if runtime.GOOS == "linux" {
+		return writeRunSh(i)
+	}
+	return writeRunBat(i)
 }

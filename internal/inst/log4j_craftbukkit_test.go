@@ -163,15 +163,20 @@ func TestAdoptRollsBackCraftBukkitLog4j(t *testing.T) {
 			dir := filepath.Join(user, "spigot")
 			writeJar(t, filepath.Join(dir, "spigot-1.12.2.jar"), map[string]string{"META-INF/MANIFEST.MF": craftMain, "org/apache/logging/log4j/core/LoggerContext.class": "x",
 				log4jCorePom: log4jPom("2.8.1")})
-			files := map[string]string{"eula.txt": "eula=true\n", "server.properties": "server-port=25590\n", "run.bat": "@echo off\r\njava -jar spigot-1.12.2.jar\r\n"}
+			scriptName := runScriptName()
+			scriptBody := "@echo off\r\njava -jar spigot-1.12.2.jar\r\n"
+			if scriptName == "run.sh" {
+				scriptBody = "#!/usr/bin/env sh\njava -jar spigot-1.12.2.jar\n"
+			}
+			files := map[string]string{"eula.txt": "eula=true\n", "server.properties": "server-port=25590\n", scriptName: scriptBody}
 			if pre != "" {
 				files[log4jXMLCB] = pre
 			}
 			writeTree(t, dir, files)
-			makeUnreplaceable(t, filepath.Join(dir, "run.bat"))
+			makeUnreplaceable(t, filepath.Join(dir, scriptName))
 			log, err := adopt(t, m, AdoptReq{Dir: dir, Name: "Spigot", Core: mcsrc.CorePaper, MC: "1.12.2", LaunchTarget: "jar:spigot-1.12.2.jar", JavaMajor: 8, JavaPath: fakeJava(t)})
 			if err == nil {
-				t.Fatalf("run.bat 换不掉时应失败\n%s", log)
+				t.Fatalf("%s 换不掉时应失败\n%s", scriptName, log)
 			}
 			if !strings.Contains(log, log4jXMLCB) || len(*fetched) != 0 {
 				t.Fatalf("应在写过自带的那份之后才失败、不下载：%v\n%s", err, log)

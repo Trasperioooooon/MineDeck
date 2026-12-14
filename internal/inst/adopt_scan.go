@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -181,7 +182,7 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 		if hints.targets[strings.ToLower(c.Target)] {
 			c.rank += rankScript
 		}
-		if sc.prev != nil && strings.EqualFold(c.Target, sc.prev.LaunchTarget) {
+		if sc.prev != nil && sameLaunchTarget(c.Target, sc.prev.LaunchTarget) {
 			c.rank += rankPrev
 		}
 		// 有 velocity.toml 时，代理端比未点名的其他服务端优先（30+25=55 > rankArgs=50）；启动脚本点名的加了 rankScript（100），仍更高。
@@ -246,7 +247,7 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 	top := cands[0]
 	// MineDeck 管过的目录、启动文件也还是原来那个：核心和版本信 instance.json 里记的
 	trustPrev := false
-	if p := sc.prev; p != nil && strings.EqualFold(top.Target, p.LaunchTarget) && mcsrc.ValidCore(p.Core) && p.MC != "" {
+	if p := sc.prev; p != nil && sameLaunchTarget(top.Target, p.LaunchTarget) && mcsrc.ValidCore(p.Core) && p.MC != "" {
 		trustPrev = true
 		cands[0].Core, cands[0].MC, cands[0].Build = string(p.Core), p.MC, p.Build
 		top = cands[0]
@@ -335,26 +336,45 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 	return sc, nil
 }
 
-// scanArgsTargets Forge / NeoForge（1.17 起）装好后留下的参数文件。装过多个版本时都列出来，新的在前。
+// scanArgsTargets Forge / NeoForge（1.17 起）装好后留下的参数文件。同一版本目录下同时存在 win_args.txt 与 unix_args.txt 时去重只留当前系统首选的一条。
 func scanArgsTargets(dir string) []adoptCand {
+	return scanArgsTargetsForOS(dir, runtime.GOOS)
+}
+
+func scanArgsTargetsForOS(dir, goos string) []adoptCand {
 	var out []adoptCand
+	primary, fallback := preferredArgsFiles(goos)
+	root := os.DirFS(dir)
 	for _, g := range []struct {
-		pattern string
-		core    mcsrc.Core
+		base string
+		core mcsrc.Core
 	}{
-		{"libraries/net/neoforged/neoforge/*/win_args.txt", mcsrc.CoreNeoForge},
-		{"libraries/net/minecraftforge/forge/*/win_args.txt", mcsrc.CoreForge},
+		{"libraries/net/neoforged/neoforge/*", mcsrc.CoreNeoForge},
+		{"libraries/net/minecraftforge/forge/*", mcsrc.CoreForge},
 	} {
 		// 模式只用在服务器文件夹里面那一段：整条路径进了模式，文件夹名里的方括号（「[1.20.1]机械动力」）会被当成通配符，一个也找不到。
 		// 读不了的文件夹当作没有（照旧落到「找不到能启动的文件」）；报错只会是模式写坏了，这里的是写死的
-		ms, err := fs.Glob(os.DirFS(dir), g.pattern)
-		if err != nil {
-			continue
+		byDir := map[string]string{}
+		var dirs []string
+		for _, argsName := range []string{primary, fallback} {
+			ms, err := fs.Glob(root, g.base+"/"+argsName)
+			if err != nil {
+				continue
+			}
+			for _, rel := range ms {
+				parent := path.Dir(rel)
+				if _, ok := byDir[parent]; !ok {
+					byDir[parent] = rel
+					dirs = append(dirs, parent)
+				}
+			}
 		}
+		sort.Strings(dirs)
 		var group []adoptCand
-		for _, rel := range ms {
+		for _, parent := range dirs {
+			rel := byDir[parent]
 			m := filepath.Join(dir, filepath.FromSlash(rel))
-			ver := path.Base(path.Dir(rel))
+			ver := path.Base(parent)
 			var c adoptCand
 			c.Target = "args:" + rel
 			c.Core = string(g.core)
@@ -618,12 +638,15 @@ func (h scriptHints) xmxFor(target string) int {
 }
 
 // scanScripts 看根目录里的启动脚本：用的是哪个 jar 或参数文件、分了多少内存。
-// 一行一行看，注释掉的行（rem、::、#）不算。只按 ASCII 找，脚本是 GBK 还是 UTF-8 都一样。MineDeck 自己生成的 run.bat 不算。
-// Windows 的脚本（.bat / .cmd / .ps1）说了算；一个都没有时才看 .sh——Forge 安装器会同时留下 run.bat 和 run.sh，
-// 用户后来只改了 run.bat 的话，run.sh 里写的还是老的。
+// 一行一行看，注释掉的行（rem、::、#）不算。只按 ASCII 找，脚本是 GBK 还是 UTF-8 都一样。MineDeck 自己生成的 run.bat / run.sh 不算。
+// Windows 上 .bat / .cmd / .ps1 优先，一个都没有时才看 .sh；非 Windows 上有非自产 .sh 时 .sh 优先，没有 .sh 时回退看 .bat / .cmd / .ps1。
 func scanScripts(dir string) scriptHints {
+	return scanScriptsForOS(dir, runtime.GOOS)
+}
+
+func scanScriptsForOS(dir, goos string) scriptHints {
 	win, sh := newScriptHints(), newScriptHints()
-	winSeen, seen := false, 0
+	winSeen, shSeen, seen := false, false, 0
 	for _, e := range listDir(dir, dirLimit) {
 		var h *scriptHints
 		switch strings.ToLower(filepath.Ext(e.Name())) {
@@ -639,11 +662,13 @@ func scanScripts(dir string) scriptHints {
 		}
 		seen++
 		b, err := readCapped(filepath.Join(dir, e.Name()), 256<<10)
-		if err != nil || isOurRunBat(b) {
+		if err != nil || isOurRunBat(b) || isOurRunSh(b) {
 			continue
 		}
 		if h == &win {
 			winSeen = true
+		} else {
+			shSeen = true
 		}
 		for _, line := range bytes.Split(b, []byte("\n")) {
 			line = bytes.TrimSpace(line)
@@ -659,7 +684,8 @@ func scanScripts(dir string) scriptHints {
 				hit = append(hit, "jar:"+strings.ToLower(string(name)))
 			}
 			for _, m := range reScriptArgs.FindAllSubmatch(line, -1) {
-				hit = append(hit, "args:"+strings.ToLower(strings.ReplaceAll(string(m[1]), "\\", "/"))+"/win_args.txt")
+				base := "args:" + strings.ToLower(strings.ReplaceAll(string(m[1]), "\\", "/"))
+				hit = append(hit, base+"/win_args.txt", base+"/unix_args.txt")
 			}
 			x := xmxOf(line)
 			for _, t := range hit {
@@ -676,10 +702,16 @@ func scanScripts(dir string) scriptHints {
 			}
 		}
 	}
-	if winSeen {
-		return win
+	if goos == "windows" {
+		if winSeen {
+			return win
+		}
+		return sh
 	}
-	return sh
+	if shSeen {
+		return sh
+	}
+	return win
 }
 
 // isScriptComment 这一行（已去掉首尾空白）是不是脚本里的注释：bat 的 rem 和 ::，sh / ps1 的 #。
@@ -783,6 +815,11 @@ func argfileTokens(line string) []string {
 // isOurRunBat 这个 run.bat 是不是 MineDeck（或改名前的 AutoMCHUB）生成的：接管时不用备份，也不拿它当「用户原来的脚本」看。
 func isOurRunBat(b []byte) bool {
 	return bytes.Contains(b, []byte(" - MineDeck\r\ncd /d \"%~dp0\"")) || bytes.Contains(b, []byte(" - AutoMCHUB\r\ncd /d \"%~dp0\""))
+}
+
+// isOurRunSh 这个 run.sh 是不是 MineDeck 生成的：接管时不用备份，也不拿它当「用户原来的脚本」看。
+func isOurRunSh(b []byte) bool {
+	return bytes.Contains(b, []byte("# MineDeck 生成"))
 }
 
 // mcFromLogs 从最近一次的日志里找 Minecraft 版本。

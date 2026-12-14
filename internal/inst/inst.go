@@ -825,7 +825,7 @@ func (m *Manager) UpdateSettingsWithResult(name string, xmxMB, xmsMB int, consol
 		i.Settings = old
 		return SettingsSaveResult{}, err
 	}
-	if err := writeRunBat(i); err != nil {
+	if err := writeRunScript(i); err != nil {
 		return SettingsSaveResult{}, err
 	}
 	return res, nil

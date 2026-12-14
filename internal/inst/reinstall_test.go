@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -636,7 +637,7 @@ func forgeServer(t *testing.T) (*Manager, *Instance, map[string]string) {
 	files := map[string]string{
 		"world/level.dat": "world", "server.properties": "motd=keep\n", "mods/create.jar": "mod", "config/x.toml": "cfg", "eula.txt": "eula=true\n",
 		rcForgeArgs: "-p libraries/a/a.jar;libraries/b/b.jar\n", "libraries/a/a.jar": "OLD-A（坏的）", "libraries/keep/extra.jar": "EXTRA",
-		"run.bat": "old", "user_jvm_args.txt": "# old\n",
+		runScriptName(): "old", "user_jvm_args.txt": "# old\n",
 	}
 	m, i := reinstallManager(t, Settings{Name: "机械动力", Core: mcsrc.CoreForge, MC: "1.20.1", Build: "47.3.0", XmxMB: 4096, XmsMB: 1024,
 		JavaPath: `C:\Java\bin\java.exe`, LaunchTarget: "args:" + rcForgeArgs, ExtraJVM: []string{"-XX:+UseG1GC"}, Adopted: true}, files)
@@ -683,11 +684,19 @@ func TestReinstallForge(t *testing.T) {
 	if got["libraries/a/a.jar"] != "NEW-A" || got["libraries/b/b.jar"] != "NEW-B" {
 		t.Errorf("依赖库应换成新装的：%v", got)
 	}
-	if _, ok := got["run.sh"]; ok {
-		t.Error("安装器自带的 run.sh 不该换进来")
+	otherScript := "run.sh"
+	if runtime.GOOS == "linux" {
+		otherScript = "run.bat"
 	}
-	if !strings.Contains(got["run.bat"], "win_args.txt") || !strings.Contains(got["run.bat"], "-Xmx4096M") || !strings.Contains(got["run.bat"], "UseG1GC") {
-		t.Errorf("run.bat 应按这台服务器的设置重新生成：%q", got["run.bat"])
+	if _, ok := got[otherScript]; ok {
+		t.Errorf("安装器自带的 %s 不该换进来", otherScript)
+	}
+	scriptName := runScriptName()
+	if !strings.Contains(got[scriptName], "win_args.txt") || !strings.Contains(got[scriptName], "-Xmx4096M") || !strings.Contains(got[scriptName], "UseG1GC") {
+		t.Errorf("%s 应按这台服务器的设置重新生成：%q", scriptName, got[scriptName])
+	}
+	if runtime.GOOS == "linux" && !isOurRunSh([]byte(got[scriptName])) {
+		t.Errorf("Linux 上生成的 run.sh 应带有 MineDeck 标记：%q", got[scriptName])
 	}
 	if !strings.Contains(got["user_jvm_args.txt"], "-Xmx4096M") {
 		t.Errorf("user_jvm_args.txt 应按设置重新生成：%q", got["user_jvm_args.txt"])
@@ -707,7 +716,7 @@ func TestReinstallForge(t *testing.T) {
 	// 任务日志的说法同草图（task.js 的 coreOps）
 	logText := strings.Join(snap.Log, "\n")
 	for _, want := range []string{"先在临时文件夹中安装，装好之前不改动服务器文件夹", "已核对启动要用的 3 个文件，都在", "已替换核心文件 3 个",
-		"已按这台服务器的设置重新生成 run.bat、user_jvm_args.txt", "核心已重新安装 ✔ 存档、模组与配置均未改动，下次启动生效"} {
+		"已按这台服务器的设置重新生成 " + runScriptName() + "、user_jvm_args.txt", "核心已重新安装 ✔ 存档、模组与配置均未改动，下次启动生效"} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("任务日志应有「%s」：%q", want, snap.Log)
 		}

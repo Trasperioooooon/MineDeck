@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -257,6 +258,9 @@ func runBatNote(err error) string {
 	if err == nil {
 		return ""
 	}
+	if runtime.GOOS == "linux" {
+		return fmt.Sprintf("。run.sh 没能重写（%v），手动运行它启动时还是旧的，到「设置 → 启动与内存」里保存一次就会重写", err)
+	}
 	return fmt.Sprintf("。run.bat 没能重写（%v），手动双击它启动时还是旧的，到「设置 → 启动与内存」里保存一次就会重写", err)
 }
 
@@ -429,7 +433,7 @@ func (m *Manager) applyLog4jFixLocked(i *Instance, fix log4jFix, xml string, jar
 		i.ExtraJVM = old
 		return false, err
 	}
-	return true, writeRunBat(i)
+	return true, writeRunScript(i)
 }
 
 // fetchAndPublishLog4jXML 确保实例目录里有官方日志配置；需要下载时先下到临时目录，落进实例目录前拿着路径锁再看一次目标文件

@@ -376,6 +376,11 @@ func TestAdoptNeoForge(t *testing.T) {
 	m, user := adoptEnv(t)
 	dir := filepath.Join(user, "create-pack")
 	const userBat = "@echo off\r\njava @user_jvm_args.txt @libraries/net/neoforged/neoforge/21.1.265/win_args.txt %*\r\npause\r\n"
+	const userSh = "#!/usr/bin/env sh\njava @user_jvm_args.txt @libraries/net/neoforged/neoforge/21.1.265/win_args.txt \"$@\"\n"
+	userScript := userBat
+	if runtime.GOOS == "linux" {
+		userScript = userSh
+	}
 	const userArgs = "-Xmx6G\r\n-XX:+UseG1GC\r\n-Dfoo=bar\r\n"
 	untouched := map[string]string{
 		"libraries/net/neoforged/neoforge/21.1.265/win_args.txt": neoArgs,
@@ -387,7 +392,7 @@ func TestAdoptNeoForge(t *testing.T) {
 		"ops.json":                  "[]",
 	}
 	writeTree(t, dir, untouched)
-	writeTree(t, dir, map[string]string{"run.bat": userBat, "user_jvm_args.txt": userArgs})
+	writeTree(t, dir, map[string]string{runScriptName(): userScript, "user_jvm_args.txt": userArgs})
 	// 同一层还有一台 MineDeck 管过的服务器（带 instance.json），这次没有接管它
 	writeTree(t, filepath.Join(user, "neighbor"), map[string]string{
 		"instance.json": `{"name":"邻居","core":"vanilla","mc":"1.21.1","launchTarget":"jar:server.jar"}`,
@@ -418,18 +423,28 @@ func TestAdoptNeoForge(t *testing.T) {
 			t.Errorf("%s 被改了：%q", name, got)
 		}
 	}
-	if got := mustRead(t, filepath.Join(dir, runBatBackup)); got != userBat {
-		t.Errorf("原来的 run.bat 没原样另存：%q", got)
+	if got := mustRead(t, filepath.Join(dir, runScriptBackup())); got != userScript {
+		t.Errorf("原来的 %s 没原样另存：%q", runScriptName(), got)
 	}
 	if got := mustRead(t, filepath.Join(dir, jvmArgsBackup)); got != userArgs {
 		t.Errorf("原来的 user_jvm_args.txt 没原样另存：%q", got)
 	}
-	// 参数文件按本机的分隔符写（launchArgs 用 filepath.FromSlash）：Windows 上是反斜杠；Mac 上生成的也是 run.bat，里面是正斜杠
-	argsFile := `"@` + filepath.FromSlash("libraries/net/neoforged/neoforge/21.1.265/win_args.txt") + `"`
-	bat := mustRead(t, filepath.Join(dir, "run.bat"))
-	if !isOurRunBat([]byte(bat)) || !strings.Contains(bat, java) || !strings.Contains(bat, `"-Xmx6144M"`) || !strings.Contains(bat, `"-Dfoo=bar"`) ||
-		!strings.Contains(bat, argsFile) {
-		t.Errorf("生成的 run.bat：%s", bat)
+	// 参数文件按本机的分隔符写（launchArgs 用 filepath.FromSlash）：Windows 上是反斜杠；Mac 上生成的也是 run.bat，里面是正斜杠；Linux 生成 run.sh
+	argsArg := "@" + filepath.FromSlash("libraries/net/neoforged/neoforge/21.1.265/win_args.txt")
+	script := mustRead(t, filepath.Join(dir, runScriptName()))
+	if runtime.GOOS == "linux" {
+		if !isOurRunSh([]byte(script)) || !strings.Contains(script, shQuoteArg(java)) || !strings.Contains(script, shQuoteArg("-Xmx6144M")) ||
+			!strings.Contains(script, shQuoteArg("-Dfoo=bar")) || !strings.Contains(script, shQuoteArg(argsArg)) {
+			t.Errorf("生成的 run.sh：%s", script)
+		}
+		if st, err := os.Stat(filepath.Join(dir, "run.sh")); err != nil || st.Mode().Perm() != 0o755 {
+			t.Errorf("生成的 run.sh 应为 0o755 可执行权限：err=%v perm=%v", err, st)
+		}
+	} else {
+		if !isOurRunBat([]byte(script)) || !strings.Contains(script, java) || !strings.Contains(script, `"-Xmx6144M"`) || !strings.Contains(script, `"-Dfoo=bar"`) ||
+			!strings.Contains(script, `"`+argsArg+`"`) {
+			t.Errorf("生成的 run.bat：%s", script)
+		}
 	}
 	if s, err := readSettings(dir); err != nil || s.Name != "create-pack" || !s.Adopted {
 		t.Errorf("instance.json：%+v %v", s, err)
@@ -455,10 +470,10 @@ func TestAdoptNeoForge(t *testing.T) {
 	}
 
 	// 再接管一次别的名字也不行；备份只留最早那份（用户的原件），不会被 MineDeck 生成的覆盖
-	if _, err := backupOnce(dir, "run.bat", runBatBackup); err != nil {
+	if _, err := backupOnce(dir, runScriptName(), runScriptBackup()); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustRead(t, filepath.Join(dir, runBatBackup)); got != userBat {
+	if got := mustRead(t, filepath.Join(dir, runScriptBackup())); got != userScript {
 		t.Errorf("备份被覆盖了：%q", got)
 	}
 }
@@ -489,8 +504,8 @@ func TestAdoptPicksJava(t *testing.T) {
 	if got := mustRead(t, filepath.Join(dir, "eula.txt")); !strings.Contains(got, "eula=true") {
 		t.Errorf("eula.txt：%q", got)
 	}
-	if _, err := os.Stat(filepath.Join(dir, runBatBackup)); err == nil {
-		t.Error("原来没有 run.bat，不该有备份")
+	if _, err := os.Stat(filepath.Join(dir, runScriptBackup())); err == nil {
+		t.Errorf("原来没有 %s，不该有备份", runScriptName())
 	}
 
 	// 版本清单里没有、jar 里也没写：说明要手动选 Java，什么都不写
@@ -621,8 +636,8 @@ func TestReleaseThenAdoptBack(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, settingsBackup)); err == nil {
 		t.Error("接管回来后留底的 .bak 应该清掉")
 	}
-	if _, err := os.Stat(filepath.Join(dir, runBatBackup)); err == nil {
-		t.Error("MineDeck 自己生成的 run.bat 不用备份")
+	if _, err := os.Stat(filepath.Join(dir, runScriptBackup())); err == nil {
+		t.Errorf("MineDeck 自己生成的 %s 不用备份", runScriptName())
 	}
 	if got := app.InstanceDirs(); !slices.Equal(got, []string{dir}) {
 		t.Errorf("接管回来后应重新登记这个文件夹：%v", got)

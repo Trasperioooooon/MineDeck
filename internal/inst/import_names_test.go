@@ -227,8 +227,8 @@ func TestModpackImportFailureDropsResultWarnings(t *testing.T) {
 	old := atomicfile.Hook
 	t.Cleanup(func() { atomicfile.Hook = old })
 	atomicfile.Hook = func(p string) {
-		if filepath.Base(p) == PendingReportFile { // 写没装上的文件的清单的时候：让收尾写 run.bat 失败
-			_ = os.Mkdir(filepath.Join(filepath.Dir(p), "run.bat"), 0o755)
+		if filepath.Base(p) == PendingReportFile { // 写没装上的文件的清单的时候：让收尾写启动脚本失败
+			_ = os.Mkdir(filepath.Join(filepath.Dir(p), runScriptName()), 0o755)
 		}
 	}
 	id, err := m.ImportModpackAsync(pack, CreateReq{Name: "整合包收尾失败"}, "")

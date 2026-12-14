@@ -115,6 +115,8 @@ func TestExtractSkipsControlFiles(t *testing.T) {
 		{"instance/instance.json", `{"name":"幽灵服","core":"paper","mc":"1.20.1","javaPath":"C:\\Windows\\System32\\cmd.exe","extraJvm":["/c","calc"]}`},
 		{"instance/Instance.JSON.tmp", "x"},
 		{"instance/RUN.BAT", "calc"},
+		{"instance/RUN.SH", "evil"},
+		{"instance/run.before-minedeck.sh", "old"},
 		{"instance/user_jvm_args.txt", "-javaagent:evil.jar"},
 		// 老版本的日志配置：MineDeck 看到它在就给启动参数加引用，而老版本 log4j 的配置文件能跑脚本
 		{"instance/log4j2_112-116.xml", `<Configuration><Scripts><Script name="x" language="javascript">evil()</Script></Scripts></Configuration>`},
@@ -140,8 +142,8 @@ func TestExtractSkipsControlFiles(t *testing.T) {
 	if got := strings.Join(treeOf(t, dest), " "); got != "config/instance.json config/voicechat/voicechat-server.properties world/level.dat" {
 		t.Errorf("解出来的文件不对：%s", got)
 	}
-	if len(res.control) != 11 {
-		t.Errorf("没采用的控制文件应有 11 个：%v", res.control)
+	if len(res.control) != 13 {
+		t.Errorf("没采用的控制文件应有 13 个：%v", res.control)
 	}
 	// 半成品目录里没有 instance.json：扫描根不会把它登记成服务器
 	newEnv(t)
@@ -509,9 +511,10 @@ func TestImportDropsRuntimeSettings(t *testing.T) {
 	if i.JavaPath != testJava17 {
 		t.Errorf("Java 应按本机解析，不用包里写的：%s", i.JavaPath)
 	}
-	bat, _ := os.ReadFile(filepath.Join(i.Dir, "run.bat"))
-	if strings.Contains(string(bat), "calc") || strings.Contains(string(bat), "javaagent") {
-		t.Errorf("run.bat 里不该有包带来的参数：\n%s", bat)
+	scriptName := transferRunScriptName()
+	script, _ := os.ReadFile(filepath.Join(i.Dir, scriptName))
+	if strings.Contains(string(script), "calc") || strings.Contains(string(script), "javaagent") {
+		t.Errorf("%s 里不该有包带来的参数：\n%s", scriptName, script)
 	}
 	log := strings.Join(snap.Log, "\n")
 	if !strings.Contains(log, "JVM 参数没有带过来") || !strings.Contains(log, "定时任务") {

@@ -51,7 +51,7 @@ func (m *Manager) BeginPackingInstance(i *Instance) (release func(), ok bool) {
 // s 里的 Name 必须已经过校验（和 dir 对应），JavaPath 应已在本机确认存在。
 func (m *Manager) FinalizeCreate(s Settings, dir string) (*Instance, error) {
 	i := &Instance{Settings: s, Dir: dir, Console: newConsole()}
-	if err := writeRunBat(i); err != nil {
+	if err := writeRunScript(i); err != nil {
 		return nil, err
 	}
 	if err := m.saveInstance(i); err != nil {
