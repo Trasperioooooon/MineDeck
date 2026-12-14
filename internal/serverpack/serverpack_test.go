@@ -165,6 +165,29 @@ func TestJudgeCancelledKeepsReason(t *testing.T) {
 	}
 }
 
+// 开服验证的临时服务器没有设置页：加载器、Java 版本不对时，修复建议不能叫人到「设置 → 启动与内存」里换
+// （界面把 Fixes 原样放进验证结果的悬停提示）。两种场合的全文对照在 diag 的 TestTempServerAdvice。
+func TestJudgeAdviceHasNoSettingsPage(t *testing.T) {
+	for _, c := range []struct {
+		core, mc string
+		lines    []string
+		want     string
+	}{
+		{"neoforge", "1.21.1", []string{"\t- Mod farmersdelight requires neoforge 21.1.90 or above", "\t\tCurrently, neoforge is 21.1.77"}, "更新整合包的加载器"},
+		{"fabric", "1.21.1", []string{"\t - 模组 'Example Core' (example_core) 1.0 需要 模组 'Fabric Loader' (fabricloader) 的 0.19.3 及以上版本，但已经安装了的版本 0.16.5 不对！"}, "更新整合包的加载器"},
+		{"fabric", "1.21.1", []string{"\t - 模组 'A' (a) 1.0 需要 'OpenJDK 64-Bit Server VM' (java) 的 25 及以上版本，但已经安装了的版本 21 不对！"}, "正式开服时请使用 Java 25 或更高版本"},
+	} {
+		v := Judge(JudgeInput{Result: BootResult{Lines: c.lines, ExitErr: "exit status 1"}, Core: c.core, MC: c.mc})
+		if v.Passed || len(v.Findings) != 1 {
+			t.Errorf("%q：%+v", c.lines[0], v)
+			continue
+		}
+		if fixes := strings.Join(v.Findings[0].Fixes, "\n"); !strings.Contains(fixes, c.want) || strings.Contains(fixes, "设置 → 启动与内存") || strings.Contains(fixes, "「构建」") {
+			t.Errorf("%q 的修复建议：%q", c.lines[0], v.Findings[0].Fixes)
+		}
+	}
+}
+
 // CheckDeclarable：写进 variables.txt 以后 MineDeck 导入认不了、装不了的，分析时就拒绝。
 func TestCheckDeclarable(t *testing.T) {
 	for _, c := range []struct {

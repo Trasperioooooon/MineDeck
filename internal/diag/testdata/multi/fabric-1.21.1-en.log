@@ -1,0 +1,67 @@
+[MineDeck] 启动: java -Xms1024M -Xmx4096M -Dfile.encoding=UTF-8 -jar fabric-server-mc.1.21.1-loader.0.20.1-launcher.1.1.2.jar nogui
+Starting net.fabricmc.loader.impl.game.minecraft.BundlerClassPathCapture
+[12:36:51] [main/INFO]: Loading Minecraft 1.21.1 with Fabric Loader 0.20.1
+[12:36:51] [ForkJoinPool-1-worker-16/WARN]: The mod "betterstats" contains invalid entries in its mod json:
+- Unsupported root entry "" at line 26 column 4
+- Unsupported root entry "" at line 26 column 124
+- Unsupported root entry "" at line 28 column 4
+- Unsupported root entry "" at line 28 column 24
+[12:36:51] [ForkJoinPool-1-worker-7/WARN]: Mod getittogetherdrops uses the version fabric-1.21-1.3.1 which isn't compatible with Loader's extended semantic version format (Could not parse version number component 'fabric'!), SemVer is recommended for reliably evaluating dependencies and prioritizing newer version
+[12:36:51] [ForkJoinPool-1-worker-9/WARN]: The mod "tcdcommons" contains invalid entries in its mod json:
+- Unsupported root entry "" at line 27 column 4
+- Unsupported root entry "" at line 27 column 198
+- Unsupported root entry "" at line 29 column 4
+- Unsupported root entry "" at line 29 column 24
+[12:36:51] [ForkJoinPool-1-worker-7/WARN]: Mod dev_isxander_libsdl4j uses the version 3.2.18.release-3.2.18-79 which isn't compatible with Loader's extended semantic version format (Could not parse version number component 'release'!), SemVer is recommended for reliably evaluating dependencies and prioritizing newer version
+[12:36:52] [main/WARN]: Mod resolution failed
+[12:36:52] [main/INFO]: Immediate reason: [HARD_DEP_INCOMPATIBLE_PRESELECTED c2me-opts-accel-opencl 0.4.0-alpha.0.30+1.21.1 {depends java @ [>=25]}, ROOT_FORCELOAD_SINGLE c2me-opts-accel-opencl 0.4.0-alpha.0.30+1.21.1]
+[12:36:52] [main/INFO]: Reason: [NEG_HARD_DEP async 0.2.0+alpha-1.21.1 {breaks moonrise @ [*]}, NEG_HARD_DEP async 0.2.0+alpha-1.21.1 {breaks openpartiesandclaims @ [*]}, NEG_HARD_DEP moonrise 0.1.0-beta.15+2eae1b1 {breaks notenoughcrashes @ [*]}, NEG_HARD_DEP moonrise 0.1.0-beta.15+2eae1b1 {breaks starlight @ [*]}, NEG_HARD_DEP moonrise 0.1.0-beta.15+2eae1b1 {breaks c2me @ [*]}, HARD_DEP c2me-opts-accel-opencl 0.4.0-alpha.0.30+1.21.1 {depends java @ [>=25]}, HARD_DEP dbtools 2.4.6+MC1.21.1-AX6.2.0 {depends axiom @ [=6.2.0]}, HARD_DEP ftbqopt 3.2.0-1.21.1 {depends ftbquests @ [*]}, NEG_HARD_DEP harimt 2.1.0+1.21.1 {breaks moonrise @ [*]}, NEG_HARD_DEP harimt 2.1.0+1.21.1 {breaks openpartiesandclaims @ [*]}, HARD_DEP fabric-permissions-api-v0 0.4.0 {depends minecraft @ [>=1.21.6]}, NEG_HARD_DEP zfastnoise 1.0.14+1.21 {breaks moonrise @ [*]}, NEG_HARD_DEP zfastnoise 1.0.14+1.21 {breaks noisium @ [*]}, NEG_HARD_DEP zfastnoise 1.0.14+1.21 {breaks noisiumed @ [*]}, HARD_DEP c2me-opts-natives-math 0.4.0-alpha.0.30+1.21.1 {depends java @ [>=25]}, HARD_DEP grimac-mc1215 2.3.72-326e200 {depends minecraft @ [>=1.21.2]}, HARD_DEP packetevents-fabric-official 2.15.0 {depends minecraft @ [>1.21.11]}, HARD_DEP packetevents-fabric-official 2.15.0 {depends java @ [>=25]}]
+[12:36:52] [main/INFO]: SERVER environment disabled: [fabric-model-loading-api-v1, fabric-renderer-api-v1, c2me-client-uncapvd, fabric-keybindings-v0, enchdesc, modmenu, fabric-client-tags-api-v1, fabric-screen-api-v1, fabric-renderer-indigo, fabric-blockrenderlayer-v1, fabric-renderer-registries-v1, ecs, fabric-rendering-v0, fabric-sound-api-v1, fabric-rendering-v1, fabric-key-binding-api-v1]
+[12:36:52] [main/INFO]: Fix: add [add:ftbquests 1 ([(-∞,∞)])], remove [], replace [[async 0.2.0+alpha-1.21.1] -> add:async 1 ([(-∞,∞)]), [harimt 2.1.0+1.21.1] -> add:harimt 1 ([(-∞,∞)]), [moonrise 0.1.0-beta.15+2eae1b1] -> add:moonrise 1 ([(-∞,∞)]), [zfastnoise 1.0.14+1.21] -> add:zfastnoise 1 ([(-∞,∞)]), [c2me-opts-accel-opencl 0.4.0-alpha.0.30+1.21.1] -> add:c2me-opts-accel-opencl 1 ([(-∞,∞)]), [axiom 6.2.1] -> add:axiom 6.2.0 ([[6.2.0,6.2.0]])]
+[12:36:52] [main/ERROR]: Incompatible mods found!
+net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!
+A potential solution has been determined, this may resolve your problem:
+	 - Install ftbquests, any version.
+	 - Replace mod 'Async' (async) 0.2.0+alpha-1.21.1 with any version that is compatible with:
+		 - moonrise, any version
+		 - openpartiesandclaims 0.34.1
+	 - Replace mod 'HariEntity' (harimt) 2.1.0+1.21.1 with any version that is compatible with:
+		 - moonrise, any version
+		 - openpartiesandclaims 0.34.1
+	 - Replace mod 'Moonrise' (moonrise) 0.1.0-beta.15+2eae1b1 with any version that is compatible with:
+		 - notenoughcrashes 4.4.9+1.21.1
+		 - c2me 0.4.0-alpha.0.30+1.21.1
+	 - Replace mod 'Fast Noise' (zfastnoise) 1.0.14+1.21 with any version that is compatible with:
+		 - moonrise, any version
+		 - noisium 2.7.0+mc1.21-1.21.1
+		 - noisiumed 3.0.6-fabric-1.21.1
+	 - Replace mod 'Concurrent Chunk Management Engine (Optimizations/Acceleration/OpenCL)' (c2me-opts-accel-opencl) 0.4.0-alpha.0.30+1.21.1 with any version that is compatible with:
+		 - java 21
+	 - Replace mod 'Axiom' (axiom) 6.2.1 with version 6.2.0.
+More details:
+	 - Mod 'Async' (async) 0.2.0+alpha-1.21.1 is incompatible with any version of mod 'Moonrise' (moonrise), yet a conflicting version is present: 0.1.0-beta.15+2eae1b1!
+	 - Mod 'Async' (async) 0.2.0+alpha-1.21.1 is incompatible with any version of mod 'Open Parties and Claims' (openpartiesandclaims), yet a conflicting version is present: 0.34.1!
+	 - Mod 'Moonrise' (moonrise) 0.1.0-beta.15+2eae1b1 is incompatible with any version of mod 'Not Enough Crashes' (notenoughcrashes), yet a conflicting version is present: 4.4.9+1.21.1!
+	 - Mod 'Moonrise' (moonrise) 0.1.0-beta.15+2eae1b1 is incompatible with any version of mod 'ScalableLux' (scalablelux), yet a conflicting version is present: 0.1.0.1+fabric.d0d58ab!
+	 - Mod 'Moonrise' (moonrise) 0.1.0-beta.15+2eae1b1 is incompatible with any version of mod 'Concurrent Chunk Management Engine' (c2me), yet a conflicting version is present: 0.4.0-alpha.0.30+1.21.1!
+	 - Mod 'Concurrent Chunk Management Engine (Optimizations/Acceleration/OpenCL)' (c2me-opts-accel-opencl) 0.4.0-alpha.0.30+1.21.1 requires version 25 or later of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 21!
+	 - Mod 'dbtools' (dbtools) 2.4.6+MC1.21.1-AX6.2.0 requires version 6.2.0 of mod 'Axiom' (axiom), but only the wrong version is present: 6.2.1!
+	 - Mod 'FTBQuestsOptimizer' (ftbqopt) 3.2.0-1.21.1 requires any version of ftbquests, which is missing!
+	 - Mod 'HariEntity' (harimt) 2.1.0+1.21.1 is incompatible with any version of mod 'Moonrise' (moonrise), yet a conflicting version is present: 0.1.0-beta.15+2eae1b1!
+	 - Mod 'HariEntity' (harimt) 2.1.0+1.21.1 is incompatible with any version of mod 'Open Parties and Claims' (openpartiesandclaims), yet a conflicting version is present: 0.34.1!
+	 - Mod 'fabric-permissions-api' (fabric-permissions-api-v0) 0.4.0 requires version 1.21.6 or later of 'Minecraft' (minecraft), but only the wrong version is present: 1.21.1!
+	 - Mod 'Fast Noise' (zfastnoise) 1.0.14+1.21 is incompatible with any version of mod 'Moonrise' (moonrise), yet a conflicting version is present: 0.1.0-beta.15+2eae1b1!
+	 - Mod 'Fast Noise' (zfastnoise) 1.0.14+1.21 is incompatible with any version of mod 'Noisium' (noisium), yet a conflicting version is present: 2.7.0+mc1.21-1.21.1!
+	 - Mod 'Fast Noise' (zfastnoise) 1.0.14+1.21 is incompatible with any version of mod 'Noisiumed' (noisiumed), yet a conflicting version is present: 3.0.6-fabric-1.21.1!
+	 - Mod 'Concurrent Chunk Management Engine (Optimizations/Natives Math)' (c2me-opts-natives-math) 0.4.0-alpha.0.30+1.21.1 requires version 25 or later of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 21!
+	 - Mod 'GrimAC for 1.21.2+ built against 1.21.5' (grimac-mc1215) 2.3.72-326e200 requires version 1.21.2 or later of 'Minecraft' (minecraft), but only the wrong version is present: 1.21.1!
+	 - Mod 'PacketEvents Fabric (Official Mappings)' (packetevents-fabric-official) 2.15.0 requires any version after 1.21.11 of 'Minecraft' (minecraft), but only the wrong version is present: 1.21.1!
+	 - Mod 'PacketEvents Fabric (Official Mappings)' (packetevents-fabric-official) 2.15.0 requires version 25 or later of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 21!
+	at net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.FabricLoaderImpl.load(FabricLoaderImpl.java:207) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.Knot.init(Knot.java:142) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:66) [fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.KnotServer.main(KnotServer.java:23) [fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.server.FabricServerLauncher.main(FabricServerLauncher.java:69) [fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.installer.ServerLauncher.main(ServerLauncher.java:69) [fabric-server-mc.1.21.1-loader.0.20.1-launcher.1.1.2.jar:1.1.2]
+[MineDeck] 服务器进程已退出（exit status 1）
