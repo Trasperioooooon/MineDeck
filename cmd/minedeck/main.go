@@ -51,6 +51,9 @@ func main() {
 	if msg := rootWarning(runtime.GOOS, os.Geteuid()); msg != "" {
 		log.Println(msg)
 	}
+	if warn := update.SystemdEnvWarning(); warn != "" {
+		log.Println("【服务单元提醒】" + warn)
+	}
 	setDPIAware() // 高 DPI 屏清晰渲染：必须在任何窗口创建前声明 DPI 感知（解析命令行参数不建窗口，放在后面也一样）
 
 	// 同一个文件夹里只许同时开一份 MineDeck，避免两份进程互相覆盖配置和数据。
