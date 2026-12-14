@@ -2,13 +2,25 @@
 // 覆盖：会话登录与 X-CSRF-Token、退出当前登录、拒绝 ?token=、远程访问设置（横幅/弱密码/在线设备踢下线/登录记录与已读/12字符72字节/currentPassword）、
 // Linux headless 模式（命令行接入卡/回环分口/首页安全提醒胶囊/关于页隐藏托盘+退出二次验证/交接包下载）。
 "use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+
+async function saveShot(page, name) {
+  const dir = process.env.MD_SHOT_DIR || "";
+  if (!dir) return;
+  fs.mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: path.join(dir, name), fullPage: false });
+}
 
 module.exports = {
   "会话登录、X-CSRF-Token 写请求、退出当前登录与拒绝 ?token= 查询参数": async t => {
     t.allowErrors = true;
     await t.state({
+      platform: "linux",
+      headless: true,
       requireLogin: true,
       local: false,
+      listenMode: "lan",
       listenLan: true,
       lanActive: true,
       lanSet: true,
@@ -74,6 +86,8 @@ module.exports = {
     const now = Date.now();
     const isoAgo = sec => new Date(now - sec * 1000).toISOString();
     await t.state({
+      platform: "linux",
+      headless: true,
       requireLogin: true,
       local: false,
       listenLan: true,
@@ -165,15 +179,26 @@ module.exports = {
     await page.click('[data-sr-act="save"]');
     await t.until(async () => !(await t.state()).weakPassword && (await page.evaluate(() => document.querySelector(".sr-in input")?.value === "")), "验证 currentPassword 通过后应保存新密码并清除弱密码状态");
 
-    // 6. 切换公网 HTTPS 态 & 拨关开关校验 currentPassword
-    await t.state({ https: true, listenMode: "public" });
+    // 6. 切换局域网 HTTPS 态 & 拨关/拨开开关均校验 currentPassword；public 模式锁定只读行
+    await t.state({ https: true, listenMode: "lan" });
     await page.reload();
     await page.waitForSelector(".sr-banners");
-    await t.until(() => page.evaluate(() => (document.querySelector(".sr-banners")?.textContent || "").includes("已启用公网 HTTPS 加密访问")), "公网 HTTPS 下应显示绿色加密提示");
+    await t.until(() => page.evaluate(() => (document.querySelector(".sr-banners")?.textContent || "").includes("已启用 HTTPS 加密访问")), "HTTPS 下应显示绿色加密提示");
 
     await page.fill(".sr-cur-in input", "brand-new-strong-pw1");
     await page.click('.sr-tg-row [role="switch"]', { force: true });
     await t.until(() => page.evaluate(() => document.querySelector('.sr-tg-row [role="switch"]')?.getAttribute("aria-checked") === "false"), "携带正确 currentPassword 应成功关闭远程管理");
+
+    await page.click('.sr-tg-row [role="switch"]', { force: true });
+    await t.until(() => page.evaluate(() => document.querySelector(".sr-cur-in")?.classList.contains("is-bad")), "Linux 非本机重新开启远程开关未填 currentPassword 应拦截报错");
+    await page.fill(".sr-cur-in input", "brand-new-strong-pw1");
+    await page.click('.sr-tg-row [role="switch"]', { force: true });
+    await t.until(() => page.evaluate(() => document.querySelector('.sr-tg-row [role="switch"]')?.getAttribute("aria-checked") === "true"), "携带正确 currentPassword 应成功重新开启远程管理");
+
+    await t.state({ listenMode: "public", trustedProxies: ["127.0.0.1"] });
+    await page.reload();
+    await page.waitForSelector(".sr-ro-row");
+    t.ok((await page.textContent(".sr-banners")).includes("已启用公网 HTTPS 加密访问"), "公网 HTTPS 下应显示公网加密提示");
 
     const unexpected = t.errors.filter(e => !e.includes("401") && !e.includes("403") && !e.includes("400"));
     t.eq(unexpected, [], "除预期的鉴权/校验响应外不应有其他控制台报错");
@@ -311,4 +336,440 @@ module.exports = {
     const unexpected = t.errors.filter(e => !e.includes("401") && !e.includes("403"));
     t.eq(unexpected, [], "除预期的 401/403 测试响应外不应有其他控制台报错");
   },
+
+  "Linux headless 远程开关锁定、secret.key 与证书区分、401 不清壁纸及全管理页与旧界面能力核对": async t => {
+    t.allowErrors = true;
+    await t.state({
+      platform: "linux",
+      headless: true,
+      requireLogin: true,
+      local: false,
+      listenMode: "lan",
+      listenLan: true,
+      lanActive: true,
+      lanSet: true,
+      https: true,
+      tlsActive: true,
+      tlsSelfSigned: true,
+      trustedProxies: ["127.0.0.1/32"],
+      keyFileError: "secret.key 权限需为 0600",
+      portableJavas: [
+        { major: 16, path: "/opt/minedeck/runtimes/java-16/bin/java" },
+        { major: 17, path: "/opt/minedeck/runtimes/java-17/bin/java" },
+        { major: 21, path: "/opt/minedeck/runtimes/java-21/bin/java" },
+      ],
+      lanPassword: "linux-strong-pass1",
+      weakPassword: true,
+      stage5: {
+        bgImages: ["wall.png"],
+        trustedHosts: [{ host: "cdn.example.org", at: "2026-12-14", scope: "modpack" }],
+      },
+      ai: { preset: "deepseek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", key: "sk-test" },
+      taskList: [
+        {
+          id: "t-exp-linux",
+          title: "导出交接包 生存服 · 朋友",
+          kind: "transfer-out",
+          inst: "生存服 · 朋友",
+          steps: [{ name: "打包交接包", status: "done" }],
+          label: "",
+          done: 0,
+          total: 0,
+          ended: true,
+          error: "",
+          warnings: [],
+          log: ["交接包已暂存至远程下载缓存（24 小时内有效）"],
+          result: "remote-downloads/survival.mdpack",
+          canCancel: false,
+          canRetry: false,
+        },
+        {
+          id: "t-pend-linux",
+          title: "导入整合包",
+          kind: "modpack",
+          inst: "机械动力整合包",
+          steps: [{ name: "下载模组", status: "done" }],
+          label: "",
+          done: 1,
+          total: 1,
+          ended: true,
+          error: "",
+          warnings: [{ kind: "import-pending", title: "1 个文件待处理", note: "" }],
+          log: ["完成，存在未自动下载的文件"],
+          result: "机械动力整合包",
+          pending: [{
+            id: "mod-1",
+            path: "mods/example.jar",
+            reason: "host",
+            host: "dl.example.org",
+            urls: ["https://dl.example.org/example.jar"],
+            sha1: "0123456789abcdef0123456789abcdef01234567",
+            options: ["skip", "local", "trust"],
+          }],
+          canCancel: false,
+          canRetry: false,
+        },
+      ],
+    });
+
+    const page = await t.open("#/settings/remote", {
+      token: null,
+      theme: "dark",
+      setup: async ctx => {
+        await ctx.addInitScript(() => {
+          localStorage.setItem("amh_bg", "wall.png");
+          localStorage.setItem("amh_bg_uploaded", "1");
+        });
+      },
+    });
+
+    // 1. 未登录态 401 返回时不得清除浏览器保存的壁纸配置
+    await page.waitForSelector('.k-dlg input[type="password"]');
+    await page.waitForTimeout(150);
+    t.eq(await page.evaluate(() => localStorage.getItem("amh_bg")), "wall.png", "未登录 /bg/wall.png 返回 401 时不得清除 amh_bg");
+
+    // 登录后应自动恢复壁纸挂载
+    await page.fill('.k-dlg input[type="password"]', "linux-strong-pass1");
+    await page.click('.k-dlg [data-key="ok"]');
+    await page.waitForSelector(".sr-ro-row");
+    t.eq(await page.evaluate(() => ({
+      bg: localStorage.getItem("amh_bg"),
+      hasBg: document.body.classList.contains("has-bg"),
+      wp: document.body.style.getPropertyValue("--wp-url"),
+      headlessCached: localStorage.getItem("amh_headless"),
+    })), {
+      bg: "wall.png",
+      hasBg: true,
+      wp: 'url("/bg/wall.png")',
+      headlessCached: "1",
+    }, "登录后壁纸应正常挂载且保留 amh_headless 标记");
+
+    // 2. remoteSwitchLocked 只读开关行 + keyFileError 独立横幅 + 自签证书区分
+    const remoteState = await page.evaluate(() => ({
+      tgHidden: !!document.querySelector(".sr-tg-row")?.hidden,
+      roText: document.querySelector(".sr-ro-txt")?.textContent || "",
+      roTag: document.querySelector(".sr-ro-tag")?.textContent || "",
+      banners: [...document.querySelectorAll(".sr-banners .sr-sec-note:not([hidden])")].map(e => e.textContent.trim()),
+      cliText: document.querySelector("[data-sr-cli]")?.textContent || "",
+    }));
+    t.ok(remoteState.tgHidden && remoteState.roTag === "由命令行管理" && remoteState.roText.includes("反代局域网模式"), "配置 trustedProxies 时应替换为只读开关行：" + JSON.stringify(remoteState));
+    t.ok(remoteState.banners.some(x => x.includes("secret.key")), "keyFileError 应单独渲染 secret.key 警告横幅：" + remoteState.banners.join(" | "));
+    t.ok(remoteState.cliText.includes("已启用自签证书") && remoteState.cliText.includes("主密钥文件") && remoteState.cliText.includes("读取异常") && !remoteState.cliText.includes("证书异常"), "CLI 卡片应区分自签证书并单独显示主密钥异常：" + remoteState.cliText);
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(120);
+    await saveShot(page, "headless-remote-locked-keyerr.png");
+
+    // 网页 PUT /api/config 修改 allowRemoteJavaAgent 必须被拒绝
+    const agentPutStatus = await page.evaluate(async () => {
+      const r = await fetch("/api/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": "csrf-mock-cur" },
+        body: JSON.stringify({ allowRemoteJavaAgent: true }),
+      });
+      return r.status;
+    });
+    t.ok(agentPutStatus === 403, "网页 PUT /api/config 改 allowRemoteJavaAgent 应返回 403，实际：" + agentPutStatus);
+
+    // 退出后重刷登录框应提示 minedeck passwd，且 401 依然不擦除壁纸
+    await page.click(".sr-out");
+    await page.waitForSelector('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
+    await page.click('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
+    await page.waitForSelector('.k-dlg input[autocomplete="current-password"]');
+    await page.reload();
+    await page.waitForSelector(".k-dlg .k-field-note");
+    const relogNote = await page.textContent(".k-dlg .k-field-note");
+    t.ok(relogNote.includes("minedeck passwd"), "headless 退出后登录框应提示 minedeck passwd：" + relogNote);
+    t.eq(await page.evaluate(() => localStorage.getItem("amh_bg")), "wall.png", "退出后刷新 401 也不得丢弃 amh_bg");
+
+    await page.fill('.k-dlg input[type="password"]', "linux-strong-pass1");
+    await page.click('.k-dlg [data-key="ok"]');
+    await page.waitForSelector(".sr");
+
+    // 切为自定义证书并解除反代锁定后验证自定义证书文本
+    await t.state({ tlsSelfSigned: false, trustedProxies: [], listenMode: "lan", keyFileError: "" });
+    await page.reload();
+    await page.waitForSelector(".sr-tg-row:not([hidden])");
+    t.ok((await page.textContent("[data-sr-cli]")).includes("已配置自定义证书"), "非自签 HTTPS 证书应显示「已配置自定义证书」");
+
+    // 3. /next/ 全部管理页按 canManage 放开、纯本机路径保持 local 限制
+    await page.goto(t.url("/next/#/settings/ai"));
+    await page.waitForSelector(".sai");
+    const aiCheck = await page.evaluate(() => {
+      const readFilesRow = document.querySelector('[data-read-files]');
+      const modelIn = document.querySelector('input[aria-label="模型"]');
+      const mcpSw = [...document.querySelectorAll('.sai-sec')].find(s => s.textContent.includes("MCP 接口"))?.querySelector('[role="switch"]');
+      const asstSw = [...document.querySelectorAll('.sai-sec')].find(s => s.textContent.includes("AI 助手"))?.querySelector('[role="switch"]');
+      return {
+        readFilesHidden: !!readFilesRow?.hidden,
+        modelDisabled: !!modelIn?.disabled,
+        asstDisabled: asstSw?.getAttribute("aria-disabled") === "true",
+        mcpDisabled: mcpSw?.getAttribute("aria-disabled") === "true",
+      };
+    });
+    t.eq(aiCheck, { readFilesHidden: true, modelDisabled: false, asstDisabled: false, mcpDisabled: true }, "Linux headless 会话 AI 页应可编辑、隐藏读本机文件并保持 MCP 只读");
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(120);
+    await saveShot(page, "headless-ai-canmanage.png");
+
+    await page.goto(t.url("/next/#/settings/tunnels"));
+    await page.waitForSelector(".stn");
+    const tunState = await page.evaluate(() => ({
+      authHeld: document.querySelector('[data-acc="openfrp"] [data-a="auth"]')?.getAttribute("aria-disabled") === "true",
+      frpsReadOnly: !!document.querySelector('[data-acc="frps"] input')?.readOnly,
+    }));
+    t.eq(tunState, { authHeld: false, frpsReadOnly: false }, "内网穿透账户与自建 frps 应对 Linux RemoteAdmin 放开");
+
+    await page.goto(t.url("/next/#/settings/java"));
+    await page.waitForSelector('.sj-row[data-sj-k="p16"]');
+    const javaState = await page.evaluate(() => ({
+      dlHeld: document.querySelector('[data-sj-act="dl"]')?.getAttribute("aria-disabled") === "true",
+      rmHeld: document.querySelector('.sj-row[data-sj-k="p16"] [data-sj-act="rm"]')?.getAttribute("aria-disabled") === "true",
+      redlHeld: document.querySelector('.sj-row[data-sj-k="p17"] [data-sj-act="redl"]')?.getAttribute("aria-disabled") === "true",
+      addDisabled: !!document.querySelector('.sj-add input')?.disabled,
+    }));
+    t.eq(javaState, { dlHeld: false, rmHeld: false, redlHeld: false, addDisabled: true }, "便携 Java 下载/重下/卸载应放开，手动添加本机路径应保持禁用");
+
+    await page.goto(t.url("/next/#/settings/download"));
+    await page.waitForSelector(".sd");
+    const dlPage = await page.evaluate(() => ({
+      untrustHeld: document.querySelector('[data-sd="untrust"]')?.getAttribute("aria-disabled") === "true",
+      cleanHeld: [...document.querySelectorAll(".sd button")].find(b => b.textContent.includes("清理"))?.getAttribute("aria-disabled") === "true",
+    }));
+    t.eq(dlPage, { untrustHeld: false, cleanHeld: false }, "下载设置信任站点删除与清缓存应放开");
+
+    await page.goto(t.url("/next/#/settings/appearance"));
+    await page.waitForSelector(".sa-bg");
+    t.eq(await page.evaluate(() => document.querySelector(".sa-bg")?.tabIndex), 0, "外观页背景图上传应放开");
+
+    await page.goto(t.url("/next/#/import/modpack"));
+    await page.waitForSelector(".imp-dz");
+    t.ok(await page.evaluate(() => document.querySelector(".imp-dz")?.getAttribute("aria-disabled") !== "true"), "导入整合包拖放区应放开");
+    await page.setInputFiles('.imp-srcp input[type="file"]', { name: "pack.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await page.waitForSelector(".imp-cov");
+    await page.click('button:has-text("下一步")');
+    await page.waitForSelector(".s3-pathf");
+    t.ok(await page.evaluate(() => !!document.querySelector(".s3-pathf")?.classList.contains("is-ro")), "两步导入扫描后目标存储路径选择应保持本机只读");
+
+    await page.goto(t.url("/next/#/import/adopt"));
+    await page.waitForSelector("#imp-adopt-path");
+    const adoptUi = await page.evaluate(() => ({
+      zoneHidden: !!document.querySelector(".imp-zone")?.hidden,
+      pathDisabled: !!document.querySelector("#imp-adopt-path")?.disabled,
+      ph: document.querySelector("#imp-adopt-path")?.getAttribute("placeholder") || "",
+    }));
+    t.ok(adoptUi.zoneHidden && !adoptUi.pathDisabled && adoptUi.ph.includes("imports/"), "接管页在 Linux 远程会话应隐藏挑文件夹区、提示 imports/ 并放开路径输入：" + JSON.stringify(adoptUi));
+    await page.fill("#imp-adopt-path", "imports/ext-srv");
+    await page.click("#imp-adopt-scan-btn");
+    await page.waitForSelector("#imp-adopt-place");
+    t.ok(await page.evaluate(() => {
+      const inplaceBtn = [...document.querySelectorAll('#imp-adopt-place [role="radio"]')].find(b => b.textContent.includes("原位置"));
+      return inplaceBtn?.getAttribute("aria-disabled") === "true";
+    }), "远程接管在识别后应禁用「在原位置接管」并强制复制接管");
+
+    await page.goto(t.url("/next/#/toolbox/serverpack"));
+    await page.waitForSelector(".tb-sp1");
+    await page.setInputFiles('.tb-sp1 input[type="file"]', { name: "sp.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await page.waitForSelector(".tb-sp2");
+    t.ok(await page.evaluate(() => !document.querySelector("#sp-trust") || document.querySelector("#sp-trust")?.getAttribute("aria-disabled") !== "true"), "服务端包转换第 2 步「信任并重新下载」应放开");
+    await page.click(".tb-nav .wbtn-next");
+    await page.waitForSelector(".tb-sp3");
+    await page.click('button:has-text("跳过验证")');
+    await page.waitForSelector(".tb-sp4");
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.evaluate(() => !!document.querySelector('.tb-sp4 .tb-res-fn')), "生成服务端包应完成");
+    const spBtns = await page.evaluate(() => {
+      const btns = [...document.querySelectorAll(".tb-sp4 .tb-drop")];
+      const saveB = btns.find(b => b.textContent.includes("存入本机文件夹"));
+      const impB = btns.find(b => b.textContent.includes("直接导入为服务器"));
+      return { saveOff: !!saveB?.classList.contains("is-off"), impOff: !!impB?.classList.contains("is-off") };
+    });
+    t.eq(spBtns, { saveOff: true, impOff: false }, "服务端包「存入本机文件夹」应保持禁用、「直接导入为服务器」应放开");
+
+    const instEnc = encodeURIComponent("生存服 · 朋友");
+    await page.goto(t.url(`/next/#/inst/${instEnc}/ext/gameai`));
+    await page.waitForSelector(".ex-top");
+    t.ok(await page.evaluate(() => document.querySelector('.ex-top [role="switch"]')?.getAttribute("aria-disabled") !== "true"), "实例游戏内 AI 应可编辑");
+
+    await t.state({ accounts: { openfrp: { state: "connected" } } });
+    await page.goto(t.url(`/next/#/inst/${instEnc}/net`));
+    await t.until(() => page.evaluate(() => {
+      const btn = [...document.querySelectorAll(".nt-page button")].find(b => b.textContent.includes("更换节点"));
+      return !!btn && btn.getAttribute("aria-disabled") !== "true" && !document.querySelector(".np-nph");
+    }), "实例联机页应向 RemoteAdmin 放开更换节点与平台通道");
+
+    await page.goto(t.url("/next/#/task/t-pend-linux"));
+    await page.waitForSelector(".tk-pnd-seg");
+    const pendOpts = await page.$$eval('.tk-pnd-seg [role="radio"]', els => els.map(e => e.textContent.trim()));
+    t.ok(pendOpts.includes("信任站点并下载") && pendOpts.includes("跳过") && !pendOpts.includes("用本地文件代替"), "远程待处理文件应允许信任/跳过并隐藏本地替代：" + pendOpts.join(","));
+
+    await page.goto(t.url("/next/#/task/t-exp-linux"));
+    await page.waitForSelector("#t-dl-transfer");
+    t.ok((await page.textContent(".tk-qs")).includes("24 小时"), "导出任务页应展示 24 小时远程缓存提示");
+
+    // 4. 旧界面 / 核对（AI 可编辑、便携 Java 卸载可用、导出交接包、远程锁定行）
+    await t.state({ trustedProxies: ["127.0.0.1/32"], keyFileError: "secret.key err", listenMode: "lan" });
+    await page.goto(t.url("/#/settings/ai"));
+    await page.waitForSelector("#ai-preset");
+    t.eq(await page.evaluate(() => !!document.querySelector("#ai-preset")?.disabled), false, "旧界面 AI 设置应对 RemoteAdmin 放开编辑");
+
+    await page.goto(t.url("/#/settings/java"));
+    await page.waitForSelector('[data-rm-java]');
+    t.eq(await page.evaluate(() => ({
+      rmDisabled: !!document.querySelector('[data-rm-java]')?.disabled,
+      addDisabled: !!document.querySelector("#java-add")?.disabled,
+    })), { rmDisabled: false, addDisabled: true }, "旧界面便携 Java 卸载应放开、手动添加本机 Java 保持禁用");
+
+    await page.goto(t.url("/#/task/t-exp-linux"));
+    await page.waitForSelector("#t-dl-transfer");
+    t.ok((await page.textContent("#t-foot")).includes("24 小时"), "旧界面导出任务页应显示下载按钮与 24 小时提示");
+
+    await page.goto(t.url("/#/settings/remote"));
+    await page.waitForSelector("#lan-key-err");
+    t.ok((await page.textContent("main")).includes("由命令行管理") && !(await page.textContent("main")).includes("证书异常"), "旧界面远程页应显示命令行管理锁定与 secret.key 提示");
+
+    const unexpected = t.errors.filter(e => !e.includes("401") && !e.includes("403") && !e.includes("400"));
+    t.eq(unexpected, [], "除预期的鉴权校验外不应有其他控制台报错");
+  },
+
+  "Windows 桌面本机与手机局域网会话回归核对（!headless）": async t => {
+    t.allowErrors = true;
+    const winExportTask = {
+      id: "t-exp-win",
+      title: "导出交接包 生存服 · 朋友",
+      kind: "transfer-out",
+      inst: "生存服 · 朋友",
+      steps: [{ name: "打包交接包", status: "done" }],
+      label: "",
+      done: 0,
+      total: 0,
+      ended: true,
+      error: "",
+      warnings: [],
+      log: ["交接包已生成"],
+      result: "survival.mdpack",
+      canCancel: false,
+      canRetry: false,
+    };
+
+    // A. Windows 桌面本机
+    await t.state({
+      platform: "windows",
+      headless: false,
+      local: true,
+      listenLan: true,
+      lanActive: true,
+      lanSet: true,
+      https: false,
+      listenMode: "lan",
+      weakPassword: true,
+      taskList: [winExportTask],
+    });
+    const page = await t.open("#/settings/remote", { host: true, theme: "dark" });
+    await page.waitForSelector(".sr");
+    const winLocalRemote = await page.evaluate(() => ({
+      curHidden: !!document.querySelector(".sr-cur")?.hidden,
+      text: document.querySelector(".sr")?.innerText || "",
+      banner: document.querySelector(".sr-sec-note")?.innerText || "",
+    }));
+    t.ok(winLocalRemote.curHidden && !winLocalRemote.text.includes("12 个字符") && !winLocalRemote.text.includes("12 位") && !winLocalRemote.banner.includes("仅限私网"), "Windows 本机不得出现 12 位密码提示、currentPassword 或私网 IP 字样：" + winLocalRemote.banner);
+    await page.fill(".sr-in input", "win123");
+    await page.click('[data-sr-act="save"]');
+    await t.until(() => page.evaluate(() => document.querySelector(".sr-in input")?.value === ""), "Windows 本机应允许保存短密码");
+
+    await page.goto(t.url("/next/#/settings/about"));
+    await page.waitForSelector(".sab-tag");
+    t.eq(await page.textContent(".sab-tag"), "Windows 本地 Minecraft 开服工具", "Windows 本机关于标语不应变化");
+
+    await page.goto(t.url("/next/#/task/t-exp-win"));
+    await page.waitForSelector('button[aria-label="打开所在文件夹"]');
+    t.eq(await page.$("#t-dl-transfer"), null, "Windows 本机导出完成页不显示「下载交接包」");
+
+    await page.goto(t.url("/#/settings/about"));
+    await page.waitForSelector("#up-silent");
+    t.ok((await page.textContent("main")).includes("（需已填写更新仓库）"), "Windows 旧界面关于页静默检查更新说明应保留（需已填写更新仓库）");
+
+    // B. Windows 手机局域网会话
+    await t.state({
+      platform: "windows",
+      headless: false,
+      local: false,
+      requireLogin: true,
+      listenLan: true,
+      lanActive: true,
+      lanSet: true,
+      lanPassword: "win-pass",
+      https: false,
+      listenMode: "lan",
+      taskList: [winExportTask],
+    });
+    const phonePage = await t.open("#/settings/remote", { token: null, theme: "dark" });
+    await phonePage.waitForSelector(".k-dlg .k-field-note");
+    t.ok((await phonePage.textContent(".k-dlg .k-field-note")).includes("在主机的「设置 → 手机远程管理」里设置"), "Windows 手机登录框文案应保持原样");
+
+    await phonePage.fill('.k-dlg input[type="password"]', "win-pass");
+    await phonePage.click('.k-dlg [data-key="ok"]');
+    await phonePage.waitForSelector(".sr");
+    const winPhoneRemote = await phonePage.evaluate(() => ({
+      curHidden: !!document.querySelector(".sr-cur")?.hidden,
+      text: document.querySelector(".sr")?.innerText || "",
+      banner: document.querySelector(".sr-sec-note")?.innerText || "",
+    }));
+    t.ok(winPhoneRemote.curHidden && !winPhoneRemote.text.includes("12 位") && !winPhoneRemote.banner.includes("仅限私网"), "Windows 手机会话也不得出现 12 位门槛、currentPassword 或私网 IP");
+
+    await phonePage.click('.sr-tg-row [role="switch"]', { force: true });
+    await t.until(() => phonePage.evaluate(() => document.querySelector('.sr-tg-row [role="switch"]')?.getAttribute("aria-checked") === "false"), "Windows 手机会话关闭远程管理不应要求 currentPassword");
+
+    await phonePage.goto(t.url("/next/#/settings/ai"));
+    await phonePage.waitForSelector('.sai input[aria-label="模型"]:disabled');
+
+    await phonePage.goto(t.url("/next/#/settings/java"));
+    await phonePage.waitForSelector('.sj [data-sj-act="dl"][aria-disabled="true"]');
+
+    await phonePage.goto(t.url("/next/#/import/adopt"));
+    await phonePage.waitForSelector("#imp-adopt-path:disabled");
+
+    await phonePage.goto(t.url("/next/#/task/t-exp-win"));
+    await phonePage.waitForSelector("#t-go");
+    t.eq(await phonePage.$("#t-dl-transfer"), null, "Windows 手机会话导出完成页也不得显示「下载交接包」");
+
+    await phonePage.goto(t.url("/next/#/settings/about"));
+    await phonePage.waitForSelector('[data-sab="quit"]');
+    await phonePage.click('[data-sab="quit"]');
+    await phonePage.waitForSelector(".k-dlg");
+    const quitDlg = await phonePage.evaluate(() => ({
+      body: document.querySelector(".k-dlg-body")?.textContent || "",
+      hasCurPw: !!document.querySelector('.k-dlg input[autocomplete="current-password"]'),
+    }));
+    t.ok(quitDlg.body.includes("回到运行 MineDeck 的电脑前重新打开程序") && !quitDlg.body.includes("服务器命令行") && !quitDlg.hasCurPw, "Windows 远程退出确认框应提示回到电脑前重新打开，不得出现服务器命令行与当前密码框：" + JSON.stringify(quitDlg));
+
+    const unexpected = t.errors.filter(e => !e.includes("401") && !e.includes("403"));
+    t.eq(unexpected, [], "Windows 回归场景不应产生未预期控制台报错");
+  },
 };
+
+if (require.main === module) {
+  (async () => {
+    const { launch } = require("../browser");
+    const { Case } = require("./helpers");
+    const browser = await launch();
+    let failed = 0;
+    try {
+      for (const [name, fn] of Object.entries(module.exports)) {
+        const t = new Case(browser);
+        try {
+          await fn(t);
+          t.noErrors();
+          console.log("PASS  remote-auth · " + name);
+        } catch (e) {
+          failed++;
+          console.error("FAIL  remote-auth · " + name + "\n      " + ((e && (e.stack || e.message)) || e));
+        } finally {
+          await t.close();
+        }
+      }
+    } finally {
+      await browser.close();
+    }
+    process.exit(failed ? 1 : 0);
+  })();
+}

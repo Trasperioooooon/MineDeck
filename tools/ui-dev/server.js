@@ -4370,6 +4370,7 @@ function handler(state, ui, portOf) {
         const touchTos = ("tosAccepted" in b) || ("tosVersion" in b) || ("onboarded" in b);
         if (touchTos && !callerCanManage) return err(res, 403, "协议与首次使用设置仅支持在本机或由远程管理员修改");
         if ("updateRepo" in b && !callerLocal && state.headless) return err(res, 403, "自定义更新仓库仅支持在本机修改");
+        if ("allowRemoteJavaAgent" in b) return err(res, 403, "远程加载 Java 代理开关不能通过网页修改");
         if ("listenLan" in b && isRemoteSwitchLocked(state)) {
           return err(res, 403, "当前已配置反向代理或公网访问模式，不能在网页中切换远程开关；请在服务器命令行执行 minedeck config --listen-mode 修改并重启服务");
         }
@@ -4451,6 +4452,9 @@ function handler(state, ui, portOf) {
         if (state.headless && b.listenLan === false) {
           state.listenMode = "local";
           state.lanActive = false;
+        } else if (state.headless && b.listenLan === true && (!state.listenMode || state.listenMode === "local")) {
+          state.listenMode = "lan";
+          state.lanActive = true;
         }
         delete b.lanPassword;
         // 同 web：Key 加密另存、不进 config，传空串清除；响应里永远没有 Key
@@ -4659,6 +4663,7 @@ function handler(state, ui, portOf) {
         const raw = await new Promise(r => { const cs = []; req.on("data", c => cs.push(c)); req.on("end", () => r(Buffer.concat(cs).toString("utf8"))); });
         const fields = {};
         for (const mm of raw.matchAll(/name="([^"]+)"\r\n\r\n([^\r]*)\r\n/g)) fields[mm[1]] = mm[2];
+        if (!callerLocal) { delete fields.root; delete fields.localSource; }
         const pb = checkMockFormPort(state, fields.port);
         if (pb) { res.writeHead(409, { "Content-Type": "application/json; charset=utf-8" }); return res.end(JSON.stringify({ ok: false, error: pb.error, portBusy: pb.portBusy })); }
         state.lastImport = fields;
@@ -4683,6 +4688,8 @@ function handler(state, ui, portOf) {
       }
       if (p === "/api/tasks/task-transfer-in" || p === "/api/tasks/task-transfer-out") {
         const isOut = p.endsWith("out");
+        const foundTask = isOut ? (state.taskList || []).find(t => t.id === "task-transfer-out") : null;
+        if (foundTask) return ok(res, foundTask);
         const names = isOut ? ["收集清单", "打包交接包", "收尾"] : ["校验交接包", "准备 Java 运行时", "下载服务端核心", "安装服务端", "解包服务器文件", "生成启动脚本"];
         const resultIn = ((state.lastTransferImport || {}).name || "接手服");
         const resultOut = "E:\\服务器备份\\" + ((state.lastTransferExport || {}).inst || "生存服 · 朋友") + "-交接包-20261109-201500.mdpack";
@@ -5028,16 +5035,36 @@ function handler(state, ui, portOf) {
         if (sub === "transfer" && seg[5] === "export" && m === "POST") {
           if (i.status !== "stopped") return err(res, 400, "交接前请先停止服务器（运行中打包会不完整）");
           const b = await readBody(req);
-          // 同 transfer/export.go：填的导出位置不在。仿真里 Z 盘开头的、以「\新文件夹」结尾又还没建过的都算不在
-          const dest = String(b.dest || "").trim();
-          const missing = /^Z:/i.test(dest) || (/\\新文件夹$/.test(dest) && !(state.madeDirs || []).includes(dest));
+          const remoteCache = !callerLocal && callerRemoteAdmin;
+          // 同 transfer/export.go：Linux 远程管理员清空 dest 并导出到 remote-downloads 缓存（保留 24h）；Windows 保持主线行为
+          const dest = remoteCache ? "" : String(b.dest || "").trim();
+          const missing = !remoteCache && (/^Z:/i.test(dest) || (/\\新文件夹$/.test(dest) && !(state.madeDirs || []).includes(dest)));
           // mkdir（「新建并导出」，同 web.handleTransferExport + transfer.MakeExportDir）：只许本机；只建最后一级，上一级要在（Z 盘不在）
           if (b.mkdir) {
             if (!callerLocal) return err(res, 403, "新建导出文件夹仅支持在本机操作（远程管理时请在主机上操作）");
             if (/^Z:/i.test(dest)) return err(res, 400, `上一级文件夹「${dest.slice(0, dest.lastIndexOf("\\")) || dest}」不在。MineDeck 只新建最后一级，请检查路径有没有打错，或者点「浏览…」选一个已有的文件夹`);
             if (missing) { (state.madeDirs || (state.madeDirs = [])).push(dest); state.lastTransferMkdir = dest; }
           } else if (missing) return err(res, 400, "导出文件夹不可用（找不到这个文件夹）: " + dest);
+          if (remoteCache) {
+            delete b.dest;
+            delete b.mkdir;
+          }
           state.lastTransferExport = { inst: name, ...b };
+          state.taskList = (state.taskList || []).filter(x => x.id !== "task-transfer-out");
+          if (remoteCache) {
+            const resultOut = "remote-downloads/" + name + "-交接包-20261109-201500.mdpack";
+            state.taskList.push({
+              id: "task-transfer-out",
+              kind: "transfer-out",
+              title: `导出 ${name} 交接包`,
+              steps: ["收集清单", "打包交接包", "收尾"].map(nm => ({ name: nm, status: "done" })),
+              label: "", done: 0, total: 0, warnings: [],
+              log: ["待打包 128 个文件、2.1 GB", "交接包已暂存至远程下载缓存（24 小时内有效）", "可通过网页按钮下载 .mdpack 交接包"],
+              ended: true,
+              canRetry: false,
+              result: resultOut,
+            });
+          }
           return ok(res, { taskId: "task-transfer-out" });
         }
         if (sub === "settings" && (m === "PUT" || (seg[5] === "preview" && m === "POST"))) {
