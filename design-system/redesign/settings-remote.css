@@ -34,6 +34,13 @@
 /* 总开关：一行 36 高、圆角 10，开关 36 × 20、滑块 16 在字的左边（同「外观」、向导） */
 .sr-tg { flex: none; display: flex; align-items: center; gap: 10px; height: 36px; margin: -4px -12px 0; padding: 0 12px; min-width: 0; border: 0; border-radius: 10px; background: none;
          font: inherit; font-size: 13px; color: var(--text); cursor: pointer; text-align: left; transition: background .15s; }
+/* 只读开关行（已配置可信反代或公网模式，由命令行管理） */
+.sr-ro-row { flex: none; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 8px 12px; box-sizing: border-box;
+             border-radius: 10px; background: var(--field); border: 1px solid var(--border); font-size: 13px; color: var(--text); cursor: default; }
+.sr-ro-row .ico { width: 15px; height: 15px; flex: none; color: var(--muted); }
+.sr-ro-row.on .ico { color: var(--success-text); }
+.sr-ro-txt { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sr-ro-tag { flex: none; font-size: 11.5px; color: var(--faint); white-space: nowrap; }
 .sr-sw { position: relative; width: 36px; height: 20px; border-radius: 10px; flex: none; background: color-mix(in srgb, var(--text) 18%, transparent); transition: background .2s; }
 .sr-sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 8px; background: var(--text); transition: transform .26s cubic-bezier(.3, .7, .2, 1); }
 .sr-tg.on .sr-sw { background: var(--accent-solid); }

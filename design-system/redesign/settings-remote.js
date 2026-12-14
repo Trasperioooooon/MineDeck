@@ -74,7 +74,7 @@
   }
   function seedAudit() {
     return [
-      { ev: "login_success", ts: "12-13 14:02", ip: "100.64.2.18", detail: "新网络正常登录（不计为异常警报）", warn: false, tip: "主人切换网络后的正常登录成功不会触发安全警报" },
+      { ev: "login_success", ts: "12-13 14:02", ip: "100.64.2.18", detail: "新网络正常登录（不计为异常警报）", warn: false, tip: "已登录设备切换网络后的正常登录不计入异常提醒" },
       { ev: "ban_triggered", ts: "12-13 13:49", ip: "203.0.113.45", detail: "连续多次密码错误，已临时封禁", warn: true },
       { ev: "login_failed", ts: "12-13 13:48", ip: "203.0.113.45", detail: "访问密码校验未通过", warn: true },
       { ev: "session_kicked", ts: "12-13 11:20", ip: "192.168.1.42", detail: "已下线旧手机会话", warn: false },
@@ -93,9 +93,14 @@
     if (host === "linux") {
       const mode = ctx.QS.get("mode") || (m === "live" ? "lan" : "public");
       const https = ctx.QS.get("https") === "1" || (mode === "public" && ctx.QS.get("https") !== "0");
+      const hasProxy = ctx.QS.get("proxy") === "1" || localPort > 0;
+      const tlsSelfSigned = ctx.QS.get("cert") === "self";
+      const keyFileError = ctx.QS.get("keyerr") === "1"
+        ? "open data/secret.key: permission denied (mode 0644, want 0600)"
+        : "";
       const active = mode !== "local";
       S = {
-        host, local, mode, https, weak, localPort,
+        host, local, mode, https, weak, localPort, hasProxy, tlsSelfSigned, keyFileError,
         on: active, live: active, set: true, want: false,
         ips: IPS.slice(), ip: 0, draft: "", curDraft: "",
         sessions: active ? seedSessions() : [],
@@ -117,12 +122,19 @@
   }
 
   const showPanels = () => S && (S.set || S.on || S.live || !S.local || S.host === "linux");
-  const curNeeded = () => S && !S.local && S.set;
+  const isLinux = () => S && S.host === "linux";
+  const isSwitchLocked = () => isLinux() && (S.mode === "public" || S.hasProxy);
+  const TIP_RO_LOCKED = "已配置可信反向代理或公网模式，不能在网页中开关；请在服务器命令行执行 minedeck config --listen-mode 修改并重启服务";
+  const curNeeded = () => isLinux() && !S.local && S.set;
   const scheme = () => (S.https ? "https" : "http");
   const url = () => (S.ips.length ? `${scheme()}://${S.ips[S.ip]}:${PORT}` : "");
   const state = () => !S.on ? "off" : !S.live ? "restart" : S.ips.length ? "live" : "noip";
-  const pwTip = () => S.set ? "已设置访问密码（至少 12 个字符，最长 72 字节）；如需修改，输入新密码并保存即可" : "开启手机远程管理前必须先设置访问密码（至少 12 个字符，最长 72 字节）";
-  const pwPh = () => S.set ? "已设置（至少 12 个字符，最长 72 字节）" : "至少 12 个字符，最长 72 字节（必填）";
+  const pwTip = () => isLinux()
+    ? (S.set ? "已设置访问密码（至少 12 个字符，最长 72 字节）；如需修改，输入新密码并保存即可" : "开启手机远程管理前必须先设置访问密码（至少 12 个字符，最长 72 字节）")
+    : (S.set ? "已设置访问密码（最长 72 字节）；如需修改，输入新密码并保存即可" : "开启手机远程管理前必须先设置访问密码（最长 72 字节）");
+  const pwPh = () => isLinux()
+    ? (S.set ? "已设置（至少 12 个字符，最长 72 字节）" : "至少 12 个字符，最长 72 字节（必填）")
+    : (S.set ? "已设置（最长 72 字节）" : "输入访问密码（最长 72 字节，必填）");
   const pwNeed = () => S.set ? "请输入新密码" : "请先输入访问密码";
   const tgOff = () => !S.on && !S.set && !S.draft;
   const utf8Len = v => new TextEncoder().encode(v).length;
@@ -136,12 +148,28 @@
     } else if (active && S.https) {
       items.push(`<div class="sr-sec-note ok"><i data-ic="shield"></i><span>${S.mode === "public" ? "已启用公网 HTTPS 加密访问" : "已启用 HTTPS 加密访问"}</span></div>`);
     } else if (active) {
-      items.push(`<div class="sr-sec-note warn"><i data-ic="info"></i><span>当前为局域网明文访问（仅限私网 IP），请在可信局域网内使用</span></div>`);
+      items.push(`<div class="sr-sec-note warn"><i data-ic="info"></i><span>${isLinux() ? "当前为局域网明文访问（仅限私网 IP），请在可信局域网内使用" : "当前为局域网明文访问，请在可信网络中使用"}</span></div>`);
     }
     if (S.weak && S.set) {
       items.push(`<div class="sr-sec-note warn"><i data-ic="warn"></i><span>当前访问密码较弱，建议修改为 12 位以上强密码</span></div>`);
     }
+    if (S.keyFileError) {
+      items.push(`<div class="sr-sec-note warn" title="${esc(S.keyFileError)}"><i data-ic="warn"></i><span>主密钥文件（data/secret.key）权限或读取异常，已保存的 API Key 与穿透令牌暂无法读写；请检查数据目录下 secret.key 的属主与 0600 权限</span></div>`);
+    }
     return items.length ? `<div class="sr-banners">${items.join("")}</div>` : "";
+  }
+
+  function roRowHTML() {
+    const on = S.mode === "public" || S.mode === "lan" || S.on;
+    const text = S.mode === "public"
+      ? "远程访问已开启（公网模式）"
+      : S.mode === "lan"
+        ? "远程访问已开启（反代局域网模式）"
+        : "远程访问由反向代理接管";
+    return `<div class="sr-ro-row${on ? " on" : ""}" title="${esc(TIP_RO_LOCKED)}">`
+      + `<i data-ic="lock"></i>`
+      + `<span class="sr-ro-txt">${esc(text)}</span>`
+      + `<span class="sr-ro-tag">由命令行管理</span></div>`;
   }
 
   function cliCardHTML() {
@@ -150,15 +178,21 @@
     const modeTip = S.mode === "public"
       ? "监听公网或反代入口，仅通过 HTTPS 或受信任反向代理提供访问"
       : S.mode === "lan" ? "仅允许私网网段与合法 Host 访问，不暴露公网" : "仅监听 127.0.0.1，需在本机或通过 SSH 端口转发访问";
-    const certText = S.https ? (S.localPort ? "由反向代理终止 TLS" : "已配置自定义证书") : "未启用（明文 HTTP）";
+    const certText = S.https
+      ? (S.localPort ? "由反向代理终止 TLS" : S.tlsSelfSigned ? "已启用自签证书" : "已配置自定义证书")
+      : "未启用（明文 HTTP）";
     const certCls = S.mode === "local" ? "" : S.https ? " ok" : S.mode === "lan" ? " warn" : "";
-    const proxyText = (S.mode === "public" || S.localPort) ? "127.0.0.1/32" : "未配置";
+    const proxyText = (S.hasProxy || S.localPort) ? "127.0.0.1/32" : "未配置";
+    const keyRow = S.keyFileError
+      ? `<div class="sr-cli-r" title="${esc(S.keyFileError)}"><span class="sr-cli-k">主密钥文件</span><span class="sr-cli-v warn">读取异常</span></div>`
+      : "";
     return `<div class="sr-fld">`
       + `<span class="sr-lb"><span title="${esc(TIP_CLI)}">服务端接入配置</span><span class="sr-lb-tag" title="${esc(TIP_CLI)}">由命令行管理</span></span>`
       + `<div class="sr-cli">`
       + `<div class="sr-cli-r" title="${esc(modeTip)}"><span class="sr-cli-k">监听模式</span><span class="sr-cli-v">${esc(modeLabel)}</span></div>`
-      + `<div class="sr-cli-r" title="通过 minedeck setup、minedeck tls-regen 或 tlsCertFile / tlsKeyFile 配置"><span class="sr-cli-k">HTTPS 证书</span><span class="sr-cli-v${certCls}">${esc(certText)}</span></div>`
+      + `<div class="sr-cli-r" title="通过 minedeck setup、minedeck tls-regen 或 minedeck config 配置"><span class="sr-cli-k">HTTPS 证书</span><span class="sr-cli-v${certCls}">${esc(certText)}</span></div>`
       + `<div class="sr-cli-r" title="拒绝 0.0.0.0/0 与 ::/0，仅填写可信反代地址或窄网段"><span class="sr-cli-k">可信反向代理</span><span class="sr-cli-v mono">${esc(proxyText)}</span></div>`
+      + keyRow
       + `<div class="sr-cli-cmd"><code>${CLI_CMD}</code><button type="button" class="sr-ib" data-sr-act="cli" title="复制命令行入口"><i data-ic="copy"></i></button></div>`
       + `</div></div>`;
   }
@@ -202,7 +236,7 @@
         + `<div class="sr-item-t"><span class="sr-aud-ev${ev.warn ? " warn" : ""}"${ev.tip ? ` title="${esc(ev.tip)}"` : ""}>${esc(AUDIT_LABELS[ev.ev] || ev.ev)}</span></div>`
         + `<div class="sr-item-s">${esc([ev.ts, ev.ip, ev.detail].filter(Boolean).join(" · "))}</div>`
         + `</div></div>`).join("");
-    return `<div class="sr-sec" data-sr-sec="audit"><div class="sr-sec-hd"><span class="sr-lb"><span title="按来源记录登录成功、密码错误与临时封禁；主人切换网络正常登录不计为异常警报">最近登录记录</span></span>`
+    return `<div class="sr-sec" data-sr-sec="audit"><div class="sr-sec-hd"><span class="sr-lb"><span title="按来源记录登录成功、密码错误与临时封禁；已登录设备切换网络后的正常登录不计入异常提醒">最近登录记录</span></span>`
       + (S.unseen > 0 ? `<button type="button" class="sr-sbtn" data-sr-act="seen">全部已读</button>` : "")
       + `<button type="button" class="sr-ib" data-sr-act="refresh" title="刷新"><i data-ic="refresh"></i></button></div><div class="sr-list">${rows}</div></div>`;
   }
@@ -222,10 +256,13 @@
     const logoutHtml = !S.local
       ? `<button type="button" class="sr-out" data-sr-act="logout" title="结束当前会话并清除登录状态"><i data-ic="kick"></i>退出当前登录</button>`
       : "";
+    const swRow = isSwitchLocked()
+      ? roRowHTML()
+      : `<button type="button" class="sr-tg${S.on ? " on" : ""}" role="switch" aria-checked="${S.on}" data-sr-act="toggle"${tgOff() ? ` aria-disabled="true" title="${esc(NEED_PW)}"` : ` title="${esc(TIP_ON)}"`}>`
+        + `<span class="sr-sw"></span><span class="sr-tl">开启手机远程管理</span></button>`;
     const left = `<section class="sr-col sr-set" aria-label="手机远程管理"><div class="sr-lw"><div class="list">`
       + `<div data-sr-slot="banners">${bannersHTML()}</div>`
-      + `<button type="button" class="sr-tg${S.on ? " on" : ""}" role="switch" aria-checked="${S.on}" data-sr-act="toggle"${tgOff() ? ` aria-disabled="true" title="${esc(NEED_PW)}"` : ` title="${esc(TIP_ON)}"`}>`
-      + `<span class="sr-sw"></span><span class="sr-tl">开启手机远程管理</span></button>`
+      + swRow
       + curHtml
       + `<div class="sr-fld"><span class="sr-lb"><span data-sr-k="pwtip" title="${esc(pwTip())}">访问密码</span></span>`
       + `<label class="sr-in${S.draft ? " dirty" : ""}"><input type="password" value="${esc(S.draft)}" placeholder="${esc(pwPh())}" autocomplete="new-password" spellcheck="false" aria-label="访问密码">`
@@ -310,7 +347,8 @@
   }
   function paintLeft() {
     const r = root(); if (!r) return;
-    const tg = $(".sr-tg", r); tg.classList.toggle("on", S.on); tg.setAttribute("aria-checked", String(S.on));
+    const tg = $(".sr-tg", r);
+    if (tg) { tg.classList.toggle("on", S.on); tg.setAttribute("aria-checked", String(S.on)); }
     const box = $(".sr-in", r), inp = $("input", box);
     if (inp.placeholder !== pwPh()) inp.placeholder = pwPh();
     setTip($('[data-sr-k="pwtip"]', r), pwTip());
@@ -323,7 +361,9 @@
   function paintHold(r) {
     const sv = $(".sr-save", r), tg = $(".sr-tg", r);
     if (S.draft) { sv.removeAttribute("aria-disabled"); setTip(sv, "保存"); } else { sv.setAttribute("aria-disabled", "true"); setTip(sv, pwNeed()); }
-    if (tgOff()) { tg.setAttribute("aria-disabled", "true"); setTip(tg, NEED_PW); } else { tg.removeAttribute("aria-disabled"); setTip(tg, TIP_ON); }
+    if (tg) {
+      if (tgOff()) { tg.setAttribute("aria-disabled", "true"); setTip(tg, NEED_PW); } else { tg.removeAttribute("aria-disabled"); setTip(tg, TIP_ON); }
+    }
   }
   function paintRight() {
     const r = root(); if (!r) return;
@@ -371,7 +411,7 @@
   }
   function validateNewPw(box, v) {
     const runes = [...v].length, bytes = utf8Len(v);
-    if (runes < 12) { bad(box, "至少 12 位", "密码长度至少为 12 个字符"); return false; }
+    if (isLinux() && runes < 12) { bad(box, "至少 12 位", "密码长度至少为 12 个字符"); return false; }
     if (bytes > 72) { bad(box, "最长 72 字节", "密码不可用（最长 72 字节）"); return false; }
     return true;
   }
@@ -386,7 +426,7 @@
     const r = root(), box = $(".sr-in", r), v = $("input", box).value, turnOn = !S.on;
     if (turnOn && !S.set && !v) { S.want = true; bad(box, "请先设置访问密码", NEED_PW); return; }
     if (v && !validateNewPw(box, v)) return;
-    if (!checkCur(!turnOn || !!v)) return;
+    if (!checkCur(true)) return;
     if (v) takePw(box); else if (!turnOn) clearCur();
     S.on = turnOn; S.want = false;
     if (!turnOn) {

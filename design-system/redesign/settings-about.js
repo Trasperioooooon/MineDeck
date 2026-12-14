@@ -300,7 +300,7 @@
       body: `更新前需先停止正在运行的 ${run.length} 台服务器：${run.map(s => `<b>${esc(s.name)}</b>`).join("、")}。将先保存存档，随后重启 MineDeck 并更新至 v${NEW}。` });
   }
   function quit() {
-    if (isRemote()) {
+    if (isHeadless() && isRemote()) {
       askQuitPassword({
         title: "退出 MineDeck？",
         ok: "退出",
@@ -315,7 +315,9 @@
       ok: "退出",
       body: isHeadless()
         ? "将先保存存档并停止正在运行的服务器，随后退出后台服务。停止后需通过服务器命令行或主机管理台重新启动。"
-        : "将先保存存档并停止正在运行的服务器，随后退出程序。",
+        : isRemote()
+          ? "将先保存存档并停止正在运行的服务器，随后退出程序。停止后需回到运行 MineDeck 的电脑前重新打开程序。"
+          : "将先保存存档并停止正在运行的服务器，随后退出程序。",
       onOk: () => cover("正在停止服务器并退出", "可以关闭此页面", false),
     });
   }
@@ -331,7 +333,7 @@
     C = ctx; seed(ctx);
     const hl = isHeadless();
     const tag = hl ? "无界面服务端 · Minecraft 开服工具" : "Windows 本地 Minecraft 开服工具";
-    const quitTip = (hl || isRemote()) ? "先保存存档并停止正在运行的服务器，随后退出后台服务" : "先保存存档并停止正在运行的服务器，随后退出程序";
+    const quitTip = hl ? "先保存存档并停止正在运行的服务器，随后退出后台服务" : "先保存存档并停止正在运行的服务器，随后退出程序";
     return `<div class="sab">`
       + `<section class="sab-col sab-main" aria-label="更新与其他">`
       + `<div class="sab-brand"><img src="../../internal/web/ui/img/logo-48.png" alt=""><div><div class="sab-name">MineDeck</div><div class="sab-tag">${tag}</div></div></div>`
