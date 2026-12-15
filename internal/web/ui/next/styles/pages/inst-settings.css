@@ -1324,6 +1324,15 @@
 .px-ed[readonly] {
   opacity: var(--op-dim);
 }
+/* 远程换转发密钥：提示和输入框占满上面，「恢复上一份」留在框底（同草图） */
+.px-remote {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-10);
+  padding: var(--sp-8) var(--sp-12);
+}
 .px-new {
   flex: none;
   width: 100%;

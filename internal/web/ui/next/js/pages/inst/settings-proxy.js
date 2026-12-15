@@ -401,10 +401,10 @@ export function mount(ctx, shell) {
         if (savebar) savebar.update();
         paintSaveNote();
       });
-      bodyNodes.push(
+      bodyNodes.push(h("div", { class: "px-remote" },
         h("p", { class: "px-note" }, "看不到现在的密钥，只能整份换成新的。"),
         inp,
-      );
+      ));
     } else {
       const ta = h("textarea", {
         class: "px-ed",
