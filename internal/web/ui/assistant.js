@@ -7,7 +7,7 @@
 "use strict";
 window.MDAssist = (() => {
   const A = {
-    st: null,     // GET /api/assistant：enabled / allowed / local / lan / missing / preset / model / quota
+    st: null,     // GET /api/assistant：enabled / allowed / local / canManage / lan / missing / preset / model / quota
     panel: null,  // 打开时的面板元素
     view: "chat", // chat / list
     sid: "",      // 当前会话
@@ -263,13 +263,18 @@ window.MDAssist = (() => {
     q("#ap-new").hidden = true;
     q("#ap-back").hidden = true;
     let title, text, action = "";
+    const canManage = Boolean(st && (st.canManage ?? st.local));
     if (!st) { title = "连不上 MineDeck"; text = "刷新页面再试一次。"; }
-    else if (!st.enabled && (st.canManage ?? st.local)) {
+    else if (!st.enabled && canManage) {
       title = "AI 还没配置";
       text = "AI 是可选的。在「设置 → AI」里选好服务商、填好 Key 和模型之后就能用。不配置 AI，其他功能照常用。控制台里的报错提示仍会显示本地规则的分析。";
       action = `<button class="btn primary" data-x="setup">${icon("gear")} 去设置</button>`;
     } else if (!st.enabled) { title = "主机还没配置 AI"; text = "要在运行 MineDeck 的那台电脑上，到「设置 → AI」里配置好才能用。"; }
-    else { title = "主机关闭了「局域网可用 AI 助手」"; text = "局域网登录的设备现在不能用助手，可以在主机的「设置 → AI」里打开。"; }
+    else if (canManage) {
+      title = "已关闭远程浏览器使用 AI 助手";
+      text = "已在「设置 → AI」中关闭远程浏览器使用 AI 助手，开启后即可使用。";
+      action = `<button class="btn primary" data-x="setup">${icon("gear")} 去设置</button>`;
+    } else { title = "主机关闭了「局域网可用 AI 助手」"; text = "局域网登录的设备现在不能用助手，可以在主机的「设置 → AI」里打开。"; }
     q("#ap-body").innerHTML = `<div class="ap-empty ap-gate"><span class="ae-ico">${icon(st && st.enabled ? "lock" : "sparkle")}</span><h4>${esc(title)}</h4><p>${esc(text)}</p>${action}</div>`;
     const go = q('[data-x="setup"]');
     if (go) go.onclick = () => { close(); location.hash = "#/settings/ai"; };

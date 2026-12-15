@@ -5804,14 +5804,14 @@ function setRemote(body, info) {
     ? `<div class="set-note">${icon("shield")}<span>当前仅监听本机回环地址，外部设备无法直连。</span></div>`
     : info.https
       ? `<div class="set-note">${icon("shield")}<span>已启用 HTTPS 加密传输${listenMode === "public" ? "（公网访问模式）" : ""}。</span></div>`
-      : (on || live || listenMode === "lan"
-        ? `<div class="set-note">${icon("info")}<span>${isHeadless ? "当前为局域网明文 HTTP（仅限私网 IP），请在可信局域网内使用。" : "当前为局域网明文 HTTP，请在可信局域网内使用。"}</span></div>`
+      : (isHeadless && (on || live || listenMode === "lan")
+        ? `<div class="set-note">${icon("info")}<span>当前为局域网明文 HTTP（仅限私网 IP），请在可信局域网内使用。</span></div>`
         : "");
   const weakNotice = (isHeadless && info.weakPassword)
     ? `<div class="set-note">${icon("warn")}<span>当前访问密码较弱，建议尽快修改为 12 位以上强密码。</span></div>`
     : "";
   const keyNotice = keyFileError
-    ? `<div class="set-note" id="lan-key-err" title="${esc(keyFileError)}">${icon("warn")}<span>主密钥文件（data/secret.key）权限或读取异常，已保存的 API Key 与穿透令牌暂无法读写；请检查数据文件夹下 secret.key 的属主与 0600 权限。</span></div>`
+    ? `<div class="set-note" id="lan-key-err" title="${esc(keyFileError)}">${icon("warn")}<span>主密钥文件（secret.key）权限或读取异常，已保存的 API Key 与穿透令牌暂无法读写；请检查数据文件夹下 secret.key 的属主与 0600 权限。</span></div>`
     : "";
   const switchRow = isSwitchLocked
     ? riRow({

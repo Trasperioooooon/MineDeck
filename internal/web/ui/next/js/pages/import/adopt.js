@@ -213,8 +213,10 @@ export function mountAdopt(ctx) {
           if (st.submitting || st.scanning) return;
           if (st.step === 0) {
             if (!st.scan) {
-              const dz = stageEl.querySelector(".imp-dz");
-              if (dz) shake(dz);
+              const target = (!isLocal && canManage)
+                ? stageEl.querySelector(".imp-prow")
+                : stageEl.querySelector(".imp-dz");
+              if (target) shake(target);
               return;
             }
             if (coreEditor) {
@@ -528,16 +530,28 @@ export function mountAdopt(ctx) {
       scanBtn,
     );
 
+    const remoteErr = (!isLocal && canManage && st.scanErr)
+      ? h("div", {
+          class: "s3-fld-note is-bad",
+          id: "imp-adopt-err",
+          role: "alert",
+          text: st.scanErr,
+        })
+      : null;
+
     const remoteHint = (!isLocal && canManage)
       ? h("div", {
           class: "s3-fld-note",
+          id: "imp-adopt-remote-hint",
           text: "远程管理时，请先将服务器文件夹放到数据目录的 imports 文件夹下，再填写 imports/<子文件夹> 识别并复制到服务器文件夹接管。",
         })
       : null;
 
     stageEl.replaceChildren(h("div", { class: "imp-srcp is-adopt" },
       h("div", { class: "imp-zone", hidden: !isLocal && canManage }, dz),
-      h("div", { class: "imp-srow" }, prow, remoteHint),
+      h("div", { class: "imp-srow" }, prow),
+      remoteErr,
+      remoteHint,
     ));
   }
 

@@ -169,7 +169,7 @@ export function mount(ctx) {
   );
   const keyBanner = h("div", { class: "sr-sec-note is-warn", hidden: true },
     makeIcon("warn"),
-    h("span", { text: "主密钥文件（data/secret.key）权限或读取异常，已保存的 API Key 与穿透令牌暂无法读写；请检查数据文件夹下 secret.key 的属主与 0600 权限" }),
+    h("span", { text: "主密钥文件（secret.key）权限或读取异常，已保存的 API Key 与穿透令牌暂无法读写；请检查数据文件夹下 secret.key 的属主与 0600 权限" }),
   );
   const bannersWrap = h("div", { class: "sr-banners", hidden: true }, secBanner, weakBanner, keyBanner);
 
@@ -426,11 +426,11 @@ export function mount(ctx) {
       secBanner.hidden = false;
       secBanner.className = "sr-sec-note is-ok";
       secBanner.replaceChildren(makeIcon("shield"), h("span", { text: st.listenMode === "public" ? "已启用公网 HTTPS 加密访问" : "已启用 HTTPS 加密访问" }));
-    } else if (active) {
+    } else if (st.headless && active) {
       secBanner.hidden = false;
       secBanner.className = "sr-sec-note is-warn";
       secBanner.replaceChildren(makeIcon("info"), h("span", {
-        text: st.headless ? "当前为局域网明文访问（仅限私网 IP），请在可信局域网内使用" : "当前为局域网明文访问，请在可信网络中使用",
+        text: "当前为局域网明文访问（仅限私网 IP），请在可信局域网内使用",
       }));
     } else {
       secBanner.hidden = true;

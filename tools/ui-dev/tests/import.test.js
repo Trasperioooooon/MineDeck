@@ -809,4 +809,82 @@ module.exports = {
     t.eq("tunnel" in lanMapReq, false, "#2 局域网地图建服请求不应携带 tunnel");
     t.eq("root" in lanMapReq, false, "#2 局域网地图建服请求不应携带 root");
   },
+
+  "PR #43 M4：Linux 远程管理员接管仅放行 imports/<一级子文件夹>，越界路径回 403 且页面输入框下方可见报错": async t => {
+    t.allowErrors = true;
+    await t.state({
+      platform: "linux",
+      headless: true,
+      local: false,
+      base: "/var/lib/minedeck",
+      listenLan: true,
+      lanActive: true,
+      lanSet: true,
+    });
+
+    const scanStatuses = [];
+    const page = await t.open("#/import/adopt", {
+      setup: async ctx => {
+        ctx.on("response", res => {
+          const u = new URL(res.url());
+          if (u.pathname === "/api/adopt/scan") scanStatuses.push(res.status());
+        });
+      },
+    });
+    await page.waitForSelector("#imp-adopt-path");
+    t.eq(await page.$eval(".imp-zone", el => el.hidden), true, "Linux 远程管理员应隐藏选文件夹区");
+
+    // 1. 带任意前缀的越界路径 /tmp/imports/foo -> 403 且输入框下方可见报错文案
+    await page.fill("#imp-adopt-path", "/tmp/imports/foo");
+    await page.click("#imp-adopt-scan-btn");
+    await t.until(() => scanStatuses.length >= 1, "扫描越界路径应发出 /api/adopt/scan 请求");
+    t.eq(scanStatuses[0], 403, "越界前缀路径 /tmp/imports/foo 应返回 403");
+    await t.until(() => page.evaluate(() => {
+      const errEl = document.querySelector("#imp-adopt-err");
+      const prow = document.querySelector(".imp-prow");
+      if (!errEl || !prow) return false;
+      const rErr = errEl.getBoundingClientRect();
+      const rRow = prow.getBoundingClientRect();
+      return rErr.width > 0 && rErr.height > 0 && rErr.top >= rRow.bottom - 1 && errEl.textContent.includes("imports");
+    }), "远程模式下隐藏选文件夹区时，失败原因应清晰显示在路径输入框下方");
+
+    // 2. 其他越界写法（相对前缀、多级子目录、..、.）均回 403，精确 <baseDir>/imports/<子文件夹> 放行
+    const apiCheck = await page.evaluate(async () => {
+      const hdrs = { "Content-Type": "application/json", "X-Token": "mock" };
+      const post = async (url, body) => (await fetch(url, { method: "POST", headers: hdrs, body: JSON.stringify(body) })).status;
+      return {
+        relPrefix: await post("/api/adopt/scan", { dir: "a/b/imports/foo" }),
+        nested: await post("/api/adopt/scan", { dir: "imports/foo/bar" }),
+        dotdot: await post("/api/adopt/scan", { dir: "imports/.." }),
+        dot: await post("/api/adopt/scan", { dir: "imports/." }),
+        adoptBad: await post("/api/adopt", { dir: "/tmp/imports/foo", name: "BadAdopt", place: "copy", core: "paper", mc: "1.21.4", port: 25565, xmxMb: 2048 }),
+        absValid: await post("/api/adopt/scan", { dir: "/var/lib/minedeck/imports/realsrv" }),
+      };
+    });
+    t.eq(apiCheck, {
+      relPrefix: 403,
+      nested: 403,
+      dotdot: 403,
+      dot: 403,
+      adoptBad: 403,
+      absValid: 200,
+    }, "仿真后端应严格按 imports/<一级子文件夹> 或 <baseDir>/imports/<一级子文件夹> 校验");
+
+    // 3. 合法相对路径 imports/ext-srv：扫描成功、错误消失并可走通复制接管
+    await page.fill("#imp-adopt-path", "imports/ext-srv");
+    await page.click("#imp-adopt-scan-btn");
+    await page.waitForSelector("#imp-adopt-place");
+    t.eq(await page.$("#imp-adopt-err"), null, "重新识别成功后不应残留旧报错");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector("#imp-port");
+    if (await page.$("#imp-eula .k-sw")) await page.click("#imp-eula .k-sw");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForFunction(() => location.hash.startsWith("#/task/task-adopt-copy-"));
+    const after = await t.state();
+    t.eq(after.lastAdopt.dir, "imports/ext-srv", "应按 imports/ext-srv 提交接管");
+    t.eq(after.lastAdopt.place, "copy", "远程接管应使用复制模式");
+
+    const unexpected = t.errors.filter(e => !e.includes("403"));
+    t.eq(unexpected, [], "除预期的 403 越界路径测试外不应有其他控制台报错");
+  },
 };

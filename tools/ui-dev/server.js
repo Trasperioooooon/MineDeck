@@ -62,11 +62,31 @@ function validateDesktopPasswordMock(pw) {
   if (Buffer.byteLength(pw, "utf8") > 72) return "访问密码不能超过 72 字节（避免 bcrypt 静默截断）";
   return "";
 }
-function isValidRemoteAdoptDirMock(dir) {
-  const clean = String(dir || "").trim().replace(/[\\/]+$/, "");
-  if (!clean) return false;
-  if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(clean)) return false;
-  return /(?:^|[\\/])imports[\\/][^\\/]+$/.test(clean);
+function isValidRemoteAdoptDirMock(dir, state) {
+  const raw = String(dir || "").trim();
+  if (!raw) return false;
+  if (state && (state.headless || state.platform === "linux") && raw.includes("\\")) return false;
+  const trimmed = raw.replace(/[\\/]+$/, "");
+  if (!trimmed) return false;
+  const normRaw = trimmed.replace(/\\/g, "/");
+  // 情况 1：精确相对路径 imports/<单级子文件夹>（不含任意前缀、..、. 或多级斜杠）
+  if (!normRaw.startsWith("/") && !/^[A-Za-z]:/.test(normRaw)) {
+    const parts = normRaw.split("/");
+    if (parts.length !== 2 || parts[0] !== "imports") return false;
+    const sub = parts[1];
+    return Boolean(sub && sub !== "." && sub !== "..");
+  }
+  // 情况 2：精确绝对路径 <baseDir>/imports/<单级子文件夹>
+  const baseDir = String((state && state.base) || "D:\\MineDeck").trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!baseDir) return false;
+  const prefix = baseDir + "/imports/";
+  const winBase = /^[A-Za-z]:/.test(baseDir);
+  const matched = winBase
+    ? normRaw.toLowerCase().startsWith(prefix.toLowerCase())
+    : normRaw.startsWith(prefix);
+  if (!matched) return false;
+  const sub = normRaw.slice(prefix.length);
+  return Boolean(sub && !sub.includes("/") && sub !== "." && sub !== "..");
 }
 // hint：同后端 writeErr，报错链上另给的一句人话（没有就不带）；extra 是错误自己另带的几项（同后端 ErrorFields），
 // 比如穿透平台账户的 { alreadyOnPlatform: {…} }、{ platformDeleted: true }、{ reason: "expired" }
@@ -1104,7 +1124,7 @@ function asstStatus(state, req) {
   const auth = req ? authOf(state, req) : { local: state.local !== false, remoteAdmin: false, canManage: state.local !== false };
   const effLocal = (a.local !== false) && auth.local;
   const canManage = Boolean((a.local !== false) && auth.canManage);
-  return { enabled, allowed: enabled && (canManage || state.asst.lan), local: effLocal, canManage, lan: state.asst.lan, missing: missing || undefined,
+  return { enabled, allowed: Boolean(enabled && (effLocal || state.asst.lan)), local: effLocal, canManage, lan: state.asst.lan, missing: missing || undefined,
     preset: enabled ? a.preset : undefined, model: enabled ? a.model : undefined, quota: asstQuota(state) };
 }
 // 发给界面的一条：去掉交还给 AI 的原文（同后端的 slim）
@@ -1281,7 +1301,7 @@ async function asstHandler(state, req, res, p, m, u) {
   if (dm && m === "GET") return ok(res, ASST_DIAG[decodeURIComponent(dm[1])] || { findings: [], crashed: false, lines: 15 }), true;
   if (p === "/api/assistant" && m === "GET") return ok(res, st), true;
   if (!p.startsWith("/api/assistant/") && !p.startsWith("/api/ops/proposals")) return false;
-  if (!st.canManage && !S.lan) return err(res, 403, "主机关闭了「局域网可用 AI 助手」，局域网登录的设备不能用助手"), true;
+  if (!st.local && !S.lan) return err(res, 403, "主机关闭了「局域网可用 AI 助手」，局域网登录的设备不能用助手"), true;
   const vis = S.sessions.filter(s => st.local || s.origin === "lan");
   const who = st.local ? "本机" : "192.168.1.50";
   // ---- 提案 ----
@@ -3997,6 +4017,7 @@ function handler(state, ui, portOf) {
       if ("requireLogin" in b) state.requireLogin = !!b.requireLogin;
       if ("lanPassword" in b) state.lanPassword = String(b.lanPassword ?? "");
       if ("platform" in b) state.platform = String(b.platform || "windows");
+      if ("base" in b) state.base = String(b.base || "");
       if ("headless" in b) state.headless = !!b.headless;
       if ("https" in b) state.https = !!b.https;
       if ("tlsActive" in b) state.tlsActive = !!b.tlsActive;
@@ -4190,7 +4211,7 @@ function handler(state, ui, portOf) {
         }
         state.authAudit = [{ id: ++state.auditSeq, event: "login_success", ts: nowIso, ip: cur.lastIp, device: cur.device, detail: "密码登录" }, ...(state.authAudit || [])];
         if (!res.headersSent) res.setHeader("Set-Cookie", `amh_session=${cur.token}; Path=/; HttpOnly; SameSite=Lax`);
-        return ok(res, { authMode: "session", csrfToken: cur.csrfToken, sessionId: cur.id });
+        return ok(res, { authMode: "session", csrfToken: cur.csrfToken, sessionId: cur.id, https: !!state.https, weakPassword: Boolean(state.headless && state.weakPassword) });
       }
       if (state.requireLogin) {
         if (!hasTokenAuth && !activeSess && !(isMediaOrDl && hasMediaCookie)) {
@@ -4220,6 +4241,7 @@ function handler(state, ui, portOf) {
           canManage: callerCanManage,
           authMode: isSess ? "session" : "token",
           sessionId: activeSess ? activeSess.id : "",
+          ...(isSess ? { weakPassword: Boolean(state.headless && state.weakPassword) } : {}),
         });
       }
       if (p === "/api/auth/sessions" && m === "GET") {
@@ -4280,7 +4302,7 @@ function handler(state, ui, portOf) {
         const remoteSwitchLocked = isRemoteSwitchLocked(state);
         const authMode = isSess ? "session" : "token";
         const unseenAlerts = Number(state.unseenAuthAlerts) || 0;
-        const sessExtra = isSess ? { csrfToken: activeSess.csrfToken, sessionId: activeSess.id, weakPassword: !!state.weakPassword } : {};
+        const sessExtra = isSess ? { csrfToken: activeSess.csrfToken, sessionId: activeSess.id, weakPassword: Boolean(state.headless && state.weakPassword) } : {};
         const keyErrExtra = state.keyFileError ? { keyFileError: state.keyFileError } : {};
         const topMeta = {
           platform: state.platform || "windows",
@@ -5802,7 +5824,7 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     const dir = String((b && b.dir) || "").trim();
     if (!auth.local) {
       if (String((b && b.root) || "").trim()) return err(res, 403, "远程管理员禁止指定目标存放根目录"), true;
-      if (!isValidRemoteAdoptDirMock(dir)) return err(res, 403, "远程管理员只允许扫描和接管 imports/ 目录下的一级子目录"), true;
+      if (!isValidRemoteAdoptDirMock(dir, state)) return err(res, 403, "只允许扫描和接管 imports 文件夹下的一级子文件夹"), true;
     }
     if (!dir) return err(res, 400, "请先选择服务器所在的文件夹"), true;
     if (/^[A-Za-z]:\\?$/.test(dir)) return err(res, 400, "不能选整个磁盘，请选服务器所在的那个文件夹"), true;
@@ -5834,7 +5856,7 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     if (!auth.local && b) {
       if (String(b.root || "").trim()) return err(res, 403, "远程管理员禁止指定目标存放根目录"), true;
       if (String(b.place || "").trim().toLowerCase() === "inplace") return err(res, 403, "远程管理员接管只允许复制到默认服务器存放目录（copy）"), true;
-      if (!isValidRemoteAdoptDirMock(b.dir)) return err(res, 403, "远程管理员只允许扫描和接管 imports/ 目录下的一级子目录"), true;
+      if (!isValidRemoteAdoptDirMock(b.dir, state)) return err(res, 403, "只允许扫描和接管 imports 文件夹下的一级子文件夹"), true;
       b.place = "copy";
       delete b.root;
     }
@@ -7426,7 +7448,7 @@ async function stage6Handler(state, req, res, p, m, seg, u) {
   const isSent = sub === "sent" && m === "GET";
   if (!isRename && !isView && !isEvents && !isMultiMsg && !isJsonMsg && !isFileRead && !isSent) return false;
 
-  if (!st.canManage && !S.lan) return err(res, 403, "主机关闭了「局域网可用 AI 助手」，局域网登录的设备不能用助手"), true;
+  if (!st.local && !S.lan) return err(res, 403, "主机关闭了「局域网可用 AI 助手」，局域网登录的设备不能用助手"), true;
   const vis = S.sessions.filter(s => st.local || s.origin === "lan");
   const s = vis.find(x => x.id === sm[1]);
   if (!s) return err(res, 404, ASST_GONE), true;

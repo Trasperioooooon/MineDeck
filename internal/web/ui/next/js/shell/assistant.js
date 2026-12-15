@@ -812,11 +812,24 @@ export function mountAssistant(shell) {
     } else if (!state.status.local && !state.status.lan) {
       ic = "lock";
       muted = true;
-      t1 = "局域网 AI 助手未开启";
-      t2 = "主机在「设置 → AI」里关闭了局域网设备使用 AI 助手";
+      const canManage = Boolean(state.status.canManage ?? state.status.local);
+      if (canManage) {
+        t1 = "已关闭远程浏览器使用 AI 助手";
+        t2 = "已在「设置 → AI」中关闭远程浏览器使用 AI 助手，开启后即可使用";
+        act = h("button", {
+          type: "button",
+          class: "k-btn k-btn-pri",
+          text: "前往设置 AI",
+          onclick: () => { closeAssistant(); router.go("/settings/ai"); },
+        });
+      } else {
+        t1 = "局域网 AI 助手未开启";
+        t2 = "主机在「设置 → AI」里关闭了局域网设备使用 AI 助手";
+      }
     } else if (!state.status.enabled) {
       muted = true;
-      if (state.status.local) {
+      const canManage = Boolean(state.status.canManage ?? state.status.local);
+      if (canManage) {
         t1 = "还没有配置 AI 服务商";
         t2 = state.status.missing ? `还差一步：${state.status.missing}` : "配置服务商和模型后即可用 AI 帮你排查报错和改配置";
         act = h("button", {

@@ -453,7 +453,7 @@ module.exports = {
       cliText: document.querySelector("[data-sr-cli]")?.textContent || "",
     }));
     t.ok(remoteState.tgHidden && remoteState.roTag === "由命令行管理" && remoteState.roText.includes("反代局域网模式"), "配置 trustedProxies 时应替换为只读开关行：" + JSON.stringify(remoteState));
-    t.ok(remoteState.banners.some(x => x.includes("secret.key")), "keyFileError 应单独渲染 secret.key 警告横幅：" + remoteState.banners.join(" | "));
+    t.ok(remoteState.banners.some(x => x.includes("主密钥文件（secret.key）") && !x.includes("data/secret.key")), "keyFileError 应提示数据文件夹根下的 secret.key，而非 data/secret.key：" + remoteState.banners.join(" | "));
     t.ok(remoteState.cliText.includes("已启用自签证书") && remoteState.cliText.includes("主密钥文件") && remoteState.cliText.includes("读取异常") && !remoteState.cliText.includes("证书异常"), "CLI 卡片应区分自签证书并单独显示主密钥异常：" + remoteState.cliText);
     await page.mouse.move(0, 0);
     await page.waitForTimeout(120);
@@ -625,6 +625,8 @@ module.exports = {
 
     await page.goto(t.url("/#/settings/remote"));
     await page.waitForSelector("#lan-key-err");
+    const oldKeyTxt = await page.textContent("#lan-key-err");
+    t.ok(oldKeyTxt.includes("主密钥文件（secret.key）") && !oldKeyTxt.includes("data/secret.key"), "旧界面主密钥错误横幅应写 secret.key 而非 data/secret.key：" + oldKeyTxt);
     t.ok((await page.textContent("main")).includes("由命令行管理") && !(await page.textContent("main")).includes("证书异常"), "旧界面远程页应显示命令行管理锁定与 secret.key 提示");
 
     const unexpected = t.errors.filter(e => !e.includes("401") && !e.includes("403") && !e.includes("400"));
@@ -744,6 +746,111 @@ module.exports = {
 
     const unexpected = t.errors.filter(e => !e.includes("401") && !e.includes("403"));
     t.eq(unexpected, [], "Windows 回归场景不应产生未预期控制台报错");
+  },
+
+  "PR #43 M3 & W3：Windows 手机短密码登录首页不出弱密码横幅且新旧远程页隐藏明文横幅（保留在线设备、登录记录与封禁提醒）": async t => {
+    t.allowErrors = true;
+    const now = Date.now();
+    const isoAgo = sec => new Date(now - sec * 1000).toISOString();
+
+    // 1. Windows（!headless）手机短密码会话登录：接口 weakPassword 恒为 false，首页仅留封禁安全提醒、不出 12 位弱密码提醒
+    await t.state({
+      platform: "windows",
+      headless: false,
+      local: false,
+      requireLogin: true,
+      listenLan: true,
+      lanActive: true,
+      lanSet: true,
+      https: false,
+      listenMode: "lan",
+      lanPassword: "win-short",
+      weakPassword: true,
+      unseenAuthAlerts: 1,
+      authAudit: [
+        { id: 1, event: "ban_triggered", ts: isoAgo(180), ip: "192.168.1.99", device: "phone", detail: "连续多次密码错误，已临时封禁" },
+      ],
+    });
+
+    let loginBody = null;
+    const page = await t.open("#/", {
+      token: null,
+      theme: "dark",
+      setup: async ctx => {
+        ctx.on("response", async res => {
+          const u = new URL(res.url());
+          if (u.pathname === "/api/login" && res.status() === 200) {
+            try { loginBody = await res.json(); } catch {}
+          }
+        });
+      },
+    });
+    await page.waitForSelector('.k-dlg input[type="password"]');
+    await page.fill('.k-dlg input[type="password"]', "win-short");
+    await page.click('.k-dlg [data-key="ok"]');
+    await page.waitForSelector(".hm-ntc");
+
+    t.eq(Boolean(loginBody && loginBody.data && loginBody.data.weakPassword), false, "Windows 下 /api/login 返回的 weakPassword 应为 false");
+    const apiWeak = await page.evaluate(async () => {
+      const [appR, meR] = await Promise.all([
+        fetch("/api/app").then(r => r.json()),
+        fetch("/api/auth/me").then(r => r.json()),
+      ]);
+      return {
+        appTop: appR.weakPassword,
+        appData: appR.data && appR.data.weakPassword,
+        me: meR.data && meR.data.weakPassword,
+      };
+    });
+    t.eq(apiWeak, { appTop: false, appData: false, me: false }, "Windows 下 /api/app 与 /api/auth/me 的 weakPassword 必须恒为 false");
+
+    await page.click(".hm-ntc");
+    await page.waitForSelector(".hm-ncol-auth");
+    t.eq(await page.locator('.hm-ncol-auth .hm-nrow[data-auth-kind="alert"]').count(), 1, "Windows 首页应保留封禁异常登录安全提醒");
+    t.eq(await page.locator('.hm-ncol-auth .hm-nrow[data-auth-kind="weak"]').count(), 0, "Windows 手机短密码登录首页不得出现 12 位弱密码提醒");
+
+    // 2. W3：Windows 新旧远程设置页均隐藏「当前为局域网明文访问」黄色横幅，但保留在线设备与最近登录记录
+    await page.goto(t.url("/next/#/settings/remote"));
+    await page.waitForSelector(".sr");
+    const winNextRemote = await page.evaluate(() => ({
+      visibleBanners: [...document.querySelectorAll(".sr-banners .sr-sec-note:not([hidden])")].map(e => e.textContent.trim()),
+      sessionsVisible: !document.querySelector('[data-sr-sec="sessions"]')?.hidden,
+      auditVisible: !document.querySelector('[data-sr-sec="audit"]')?.hidden,
+    }));
+    t.eq(winNextRemote.visibleBanners.some(x => x.includes("当前为局域网明文访问")), false, "Windows 新界面远程管理页应隐藏局域网明文黄色横幅：" + JSON.stringify(winNextRemote.visibleBanners));
+    t.eq({ sessionsVisible: winNextRemote.sessionsVisible, auditVisible: winNextRemote.auditVisible }, { sessionsVisible: true, auditVisible: true }, "Windows 远程管理页应保留在线设备与最近登录记录");
+
+    await page.goto(t.url("/#/settings/remote"));
+    await page.waitForSelector("#lan-not-game");
+    const winOldTxt = (await page.textContent("main")) || "";
+    t.eq(winOldTxt.includes("当前为局域网明文 HTTP"), false, "Windows 旧界面远程管理页也应隐藏局域网明文 HTTP 横幅");
+
+    // 3. 对比 Linux headless（headless: true）弱密码仍正常出首页横幅与明文横幅
+    await t.state({
+      platform: "linux",
+      headless: true,
+      local: false,
+      requireLogin: true,
+      listenLan: true,
+      lanActive: true,
+      lanSet: true,
+      https: false,
+      listenMode: "lan",
+      lanPassword: "short",
+      weakPassword: true,
+      unseenAuthAlerts: 0,
+    });
+    const linuxPage = await t.open("#/", { token: null, theme: "dark" });
+    await linuxPage.waitForSelector('.k-dlg input[type="password"]');
+    await linuxPage.fill('.k-dlg input[type="password"]', "short");
+    await linuxPage.click('.k-dlg [data-key="ok"]');
+    await linuxPage.waitForSelector(".hm-ntc");
+    await linuxPage.click(".hm-ntc");
+    await linuxPage.waitForSelector('.hm-ncol-auth .hm-nrow[data-auth-kind="weak"]');
+    t.ok((await linuxPage.textContent('.hm-ncol-auth .hm-nrow[data-auth-kind="weak"]')).includes("12 位以上强密码"), "Linux headless 弱密码仍应在首页显示 12 位强密码提醒");
+
+    const unexpected = t.errors.filter(e => !e.includes("401") && !e.includes("403"));
+    t.eq(unexpected, [], "除预期的 401/403 鉴权响应外不应有其他报错");
   },
 };
 

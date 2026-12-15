@@ -522,4 +522,29 @@ module.exports = {
     t.eq(uploads, [], "局域网上不应发出整合包上传请求");
     t.eq(t.errors, [], "不应有页面报错");
   },
+
+  "PR #43 M5a：Linux 远程管理员（canManage）新建页底部「导入整合包」不灰且可跳转，权限变化可解除灰态": async t => {
+    // 1. 先以 Windows 局域网非管理员打开，使 appInfo 缓存 canManage=false，验证初始灰态
+    await t.state({ platform: "windows", headless: false, local: false });
+    const page = await t.open("#/new");
+    await page.waitForSelector('.s3-alt-link[href="#/import/modpack"][aria-disabled="true"]');
+
+    // 2. 切为 Linux 远程管理员（local: false, headless: true -> canManage: true），就地刷新 appInfo 后应主动解除灰态
+    await t.state({ platform: "linux", headless: true, local: false });
+    await page.evaluate(async () => {
+      const { appInfo } = await import("/next/js/core/data.js");
+      await appInfo.refresh();
+    });
+    await t.until(() => page.evaluate(() => {
+      const a = document.querySelector('.s3-alt-link[href="#/import/modpack"]');
+      return !!a && a.getAttribute("aria-disabled") === null && !a.dataset.hold;
+    }), "Linux 远程管理员下「导入整合包」捷径应解除灰态");
+
+    // 3. 点击可正常跳转到 #/import/modpack 且上传区可用
+    await page.click('.s3-alt-link[href="#/import/modpack"]');
+    await t.until(() => page.evaluate(() => location.hash === "#/import/modpack"), "点击「导入整合包」应进入导入整合包页面");
+    await page.waitForSelector(".imp-dz");
+    t.eq(await page.$eval(".imp-dz", el => el.getAttribute("aria-disabled")), null, "Linux 远程管理员下整合包上传区不应灰掉");
+    t.eq(t.errors, [], "不应有页面报错");
+  },
 };

@@ -475,8 +475,7 @@ export function mount(ctx) {
   }
 
   function syncAltHold() {
-    if (isLocal) return;
-    for (const [link, why] of altLanLinks) setHold(link, why);
+    for (const [link, why] of altLanLinks) setHold(link, canManage ? "" : why);
   }
 
   function renderCartStep() {
