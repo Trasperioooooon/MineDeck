@@ -706,7 +706,7 @@
   const JAVA_BROKEN_WHY = "运行 java -version 失败：缺少 bin\\server\\jvm.dll（文件可能已被杀毒软件删除或磁盘异常）"; // 编的，同全局设置 Java 那页
   // 每台的启动设置：内存同控制台第一行的启动命令（Paper、原版 4096，Forge 6144）；构建号是编的（程序里没有换构建，见开头）。
   // need 是这个版本至少要的 Java（同程序：游戏版本照官方元数据，缺字段时 mcsrc.staticJavaFor 兜底——26.1 起 25、1.20.5 起 21、1.18 起 17；
-  // 代理端是 mcsrc 里写死的 FixedJava，Velocity 21）。比它低的在下拉里灰掉（作者 11-28 要的：程序现在换 Java 时不拦，选了起不来）
+  // 代理端见 mcsrc/proxyjava.go，Velocity 3.x 是 21、4.0 起 25）。比它低的在下拉里灰掉（作者 11-28 要的：程序现在换 Java 时不拦，选了起不来）
   const JV_SEED = {
     paper: { xmx: 4096, java: 21, need: 21, build: "232", builds: ["232", "231", "230", "229", "228", "227", "226", "224"], dir: "D:\\MineDeck\\servers\\server-20261101-203512" },
     forge: { xmx: 6144, java: 17, need: 17, build: "47.3.0", builds: ["47.4.0", "47.3.12", "47.3.10", "47.3.7", "47.3.0", "47.2.32", "47.2.20", "47.2.0"], dir: "D:\\MineDeck\\servers\\create-pack" },

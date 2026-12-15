@@ -539,6 +539,55 @@ module.exports = {
     t.allowErrors = true;
   },
 
+  "重新安装核心：代理端的 Java 不够时确认框写明从几换成几、重装完换上；够用的（含低于默认的）不提也不换": async t => {
+    const listed = page => page.evaluate(() => fetch("/api/instances").then(r => r.json()).then(j => j.data.find(x => x.name === "群组代理")));
+    const askReinstall = async patch => {
+      await t.state({ inst: { name: "群组代理", ...patch } });
+      const page = await t.open(instUrl("群组代理", "console"));
+      await page.waitForSelector(".in-head");
+      await rcOpenMore(page);
+      await page.click(RC_ITEM);
+      await page.waitForSelector("#dialogs .k-dlg");
+      return page;
+    };
+    const finish = async page => {
+      await page.click('#dialogs [data-key="ok"]');
+      await t.until(async () => (await page.textContent("#t-title").catch(() => "")) === "核心已重新安装", "任务跑完", 10000);
+      return t.mock.state.taskList.filter(x => x.kind === "core").pop().log.join("\n");
+    };
+
+    // 旧版给 Velocity 4 配了 21
+    let page = await askReinstall({ mc: "4.3.2-SNAPSHOT", build: "59", javaMajor: 21 });
+    const dlg = await rcDialog(page);
+    t.eq(dlg.ps, [
+      ["in-rc-p", "将重新下载 Velocity 4.3.2-SNAPSHOT（构建 59），替换核心文件。"],
+      ["in-rc-p", "当前的 Java 21 低于该版本的要求，将一并更换为 Java 25。"],
+      ["in-rc-p is-dim", "插件、配置和其他启动设置不变；安装失败时保留原有核心。"],
+    ], "会换 Java 时写明从几换成几，不再说启动设置全都不变");
+    let log = await finish(page);
+    t.ok(log.includes("这个版本需要 Java 25 或更高，已从 Java 21 换成 Java 25"), "任务日志说换了：" + log);
+    let i = await listed(page);
+    t.eq([i.javaMajor, i.javaPath, "reinstallJava" in i], [25, "D:\\MineDeck\\runtimes\\java-25\\bin\\java.exe", false], "重装完配的就是 Java 25，再重装不用换");
+
+    // 3.4.0 只要求 17：自己配的 17 低于默认的 21，但够用
+    page = await askReinstall({ mc: "3.4.0", build: "450", javaMajor: 17 });
+    t.eq((await rcDialog(page)).ps.slice(1), [["in-rc-p is-dim", "插件、配置和启动设置不变；安装失败时保留原有核心。"]], "够用的不提 Java");
+    log = await finish(page);
+    t.ok(log.includes("继续使用这台服务器现在的 Java 17") && !log.includes("换成"), "任务日志说接着用：" + log);
+    i = await listed(page);
+    t.eq(i.javaMajor, 17, "够用的 Java 原样留着");
+
+    // 仿真的新建同真后端：Velocity 4 配 25，3.x 照旧 21
+    const made = await page.evaluate(async () => {
+      for (const [name, mc] of [["新代理4", "4.3.2-SNAPSHOT"], ["新代理3", "3.4.0-SNAPSHOT"]]) {
+        await fetch("/api/instances", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, core: "velocity", mc, build: "59", xmxMb: 1024 }) });
+      }
+      const all = (await fetch("/api/instances").then(r => r.json())).data;
+      return ["新代理4", "新代理3"].map(n => all.find(x => x.name === n)).map(x => x && [x.javaMajor, x.javaPath.includes(`java-${x.javaMajor}\\`)]);
+    });
+    t.eq(made, [[25, true], [21, true]], "新建的代理端按版本配 Java");
+  },
+
   "重新安装核心：控制台横幅核心坏了给「重新安装核心」，开着时灰着点了弹原因，停着点了弹同一个确认框并去任务页": async t => {
     await t.state({
       stage4: {

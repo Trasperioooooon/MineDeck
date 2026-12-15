@@ -65,6 +65,9 @@ window.EXTRA_ICONS = {
 <script src="kit.js"></script>
 <script src="pixel16.js"></script>
 <link rel="stylesheet" href="kit.css">
+<!-- 12-09（#48）：点「启动」时问一次「开启远程语音」的对话框，和联机页语音卡里就地跑的那几步，共用这一份 -->
+<script src="voice-ask.js"></script>
+<link rel="stylesheet" href="voice-ask.css">
 <!-- 控制台写在这个文件里；别的标签各一份（11-27 起）：往 window.DETAIL_TABS 里登记 { html(ctx), mount(ctx) }，见下面 content() -->
 <script src="detail-players.js"></script>
 <link rel="stylesheet" href="detail-players.css">
@@ -458,9 +461,11 @@ const kind = KINDS[QS.get("kind")] ? QS.get("kind") : "paper", S = KINDS[kind];
 const nNotice = Math.max(0, Math.min(4, +QS.get("notice") || 0));
 // 两条常驻提示都只在停着时出现（程序里「上次没能启动」只在已停止时显示；找不到 Java 时也开不起来）
 const st = nNotice || ["err", "multi", "crash", "java", "core"].includes(QS.get("diag")) ? "stopped" : (["running", "starting", "stopped"].includes(QS.get("st")) ? QS.get("st") : "running");
-// 重新安装核心（12-05）：&rc=other 核心是「其他」、&rc=nobuild 没记下构建号（原版本来就没有构建号，不算）、&rc=adopt 核心不是 MineDeck 装的
-const RC = ["other", "nobuild", "adopt"].includes(QS.get("rc")) && !(QS.get("rc") === "nobuild" && kind === "vanilla") ? QS.get("rc") : "";
-const RC_BUILD = { paper: "232", forge: "47.3.0", vanilla: "", proxy: "498" }[kind]; // 同 detail-settings.js 那几台的构建
+// 重新安装核心（12-05）：&rc=other 核心是「其他」、&rc=nobuild 没记下构建号（原版本来就没有构建号，不算）、&rc=adopt 核心不是 MineDeck 装的；
+// &rc=java（只有代理端）这个版本要的 Java 比现在配的高，重装时一起换上（12-13，程序里是 reinstallJava）：版本换成 4.3.2 那台
+const RC = (["other", "nobuild", "adopt"].includes(QS.get("rc")) && !(QS.get("rc") === "nobuild" && kind === "vanilla")) || (QS.get("rc") === "java" && S.proxy) ? QS.get("rc") : "";
+if (RC === "java") S.mc = "4.3.2-SNAPSHOT";
+const RC_BUILD = { paper: "232", forge: "47.3.0", vanilla: "", proxy: RC === "java" ? "59" : "498" }[kind]; // 同 detail-settings.js 那几台的构建
 
 // 标签和子页：照程序 detailTabs（app.js），这台服务器用不上的不列；加了「联机」（net），放在玩家后面
 function tabsOf(s) {
@@ -501,7 +506,7 @@ function skBar() {
     + `<span title="控制台定了几处；别的标签 11-27 夜里都画了第一稿（各在 detail-<标签>.js / .css），要作者敲定的记在 docs/计划/2026-11-27-界面重构-待作者审.md">各标签第一稿</span><i></i>`
     // 重新安装核心（12-05）：「···」里那一项灰不灰、确认框说什么
     + `<b title="「···」里的「重新安装核心…」（12-05，等作者定）">重装核心</b>${rl("", "可以", "核心、版本、构建都知道：能重新安装（停着时）")}${rl("other", "其他", "核心是「其他（按原样启动）」：不知道去哪里下载，灰着")}`
-    + `${kind === "vanilla" ? "" : rl("nobuild", "没构建号", "没记下构建号：按原样装不回来，灰着")}${rl("adopt", "接管来的", "核心不是 MineDeck 装的（接管、导入现成服务端）：能装，确认框多一句黄字")}`;
+    + `${kind === "vanilla" ? "" : rl("nobuild", "没构建号", "没记下构建号：按原样装不回来，灰着")}${rl("adopt", "接管来的", "核心不是 MineDeck 装的（接管、导入现成服务端）：能装，确认框多一句黄字")}${S.proxy ? rl("java", "要换 Java", "现在的 Java 低于这个版本的要求：能装，确认框写明从几换成几") : ""}`;
   // 左下角：控制台报错横幅的几种（都切到 Forge；没开起来、崩了的几种是已停止）
   const dl = (v, label, title) => {
     const q = new URLSearchParams(location.search);
@@ -720,7 +725,7 @@ function consoleLog() {
 // 四条报错的字原是 internal/diag/rules.go 的原话，11-28 照 Gemini 清单的方向改成书面口吻（Gemini 只给了方向，句子主会话补的），程序跟着草图改
 const F_MISSING = { title: "缺少前置模组", summary: "缺少前置模组或版本不匹配：geckolib、create",
   details: ["mowziesmobs 需要 geckolib（版本 [4.2,)），但未安装", "createaddition 需要 create（版本 [0.5.1.f,0.5.2)），当前为 0.5.0.i，版本不匹配"],
-  fixes: ["按模组 ID 在 Modrinth 搜索该前置（选择与服务器相同的加载器和 Minecraft 版本），放入 mods 文件夹", "若版本不匹配，请更换为符合版本范围的版本", "玩家的客户端也需安装相同的前置"],
+  fixes: ["在这台服务器的「模组」标签切到「添加」，按模组 ID 搜索该前置，加入待装清单后安装；搜不到时那里会说明原因", "若版本不匹配，请更换为符合版本范围的版本", "玩家的客户端也需安装相同的前置"],
   evidence: [FORGE_MISSING[5].trim(), FORGE_MISSING[6].trim()] };
 const F_MISMATCH = { title: "玩家无法加入（模组不一致）", warn: true, summary: "TesterA 连接时因客户端与服务端的模组不一致被断开", details: ["客户端与服务端安装的模组不一致"],
   fixes: ["请玩家将整合包（或模组）更新至与服务端一致，加载器也需相同（NeoForge / Forge）", "若服务端近期新增了模组，请将新模组一并发送给玩家安装"], evidence: [MISMATCH] };
@@ -989,6 +994,7 @@ async function goTab(id) {
   swapContent();
 }
 document.addEventListener("click", e => {
+  if (e.target.closest("#dh .btn.go")) { startClick(); return; }
   const t = e.target.closest("[data-t]"), s = e.target.closest("[data-s]"), g = e.target.closest("[data-go]");
   if (t || g) { goTab((t || g).dataset.t || g.dataset.go); return; }
   if (s) {
@@ -1017,6 +1023,18 @@ document.addEventListener("click", e => {
   if (rc) { if (rc.getAttribute("aria-disabled") === "true") return; closeMenu(); askReinstall(); return; }
   if (!e.target.closest(".dm")) closeMenu();
 });
+// 点「启动」（12-09，#48）：这台绑了游戏隧道、装得了 Simple Voice Chat、还没有语音隧道、没回答过时，先问一次「开启远程语音」（voice-ask.js，条件见那里）。
+// 草图四台里只有 Paper 那台绑了游戏隧道（OpenFrp #2 香港-2，同 detail-net.js），默认装了 Simple Voice Chat；地址参数同联机页：&svc=0 没装，&vsk=fail 新建隧道失败；
+// &voiceask=no 是回答过「不需要」（不再问，直接开服）。开服在草图里是换成「启动中」那一帧（地址带上 st=starting）；不问的几台点了照旧没反应（草图原来就不模拟开服）
+async function startClick() {
+  const ask = kind === "paper" && QS.get("voiceask") !== "no" && QS.get("from") !== "lan";
+  if (!ask) return;
+  const svc = QS.get("svc") !== "0", k = await VOICE_ASK.open({ name: S.name, loader: `${S.label} ${S.mc}`, plugin: true, svcVer: svc ? "2.6.25" : "",
+    plat: "openfrp", where: "OpenFrp · #2 香港-2", music: false, fail: QS.get("vsk") === "fail" ? "tunnel" : "" });
+  if (k === "cancel") return;
+  const q = new URLSearchParams(location.search); q.set("st", "starting"); if (k === "no") q.set("voiceask", "no");
+  GUARD.go("?" + q);
+}
 // 重新安装核心（12-05，B5-34）：灰着的原因，没有就是能装。开着的先说停服（同导出、删除）；核心是「其他」、没记下构建号的按原样装不回来
 function reinstallWhy() {
   if (st !== "stopped") return "需先停止服务器";
@@ -1024,12 +1042,13 @@ function reinstallWhy() {
   if (RC === "nobuild") return "未记录该服务器的构建号，无法按原样重新安装";
   return "";
 }
-// 确认框（共用的 KIT.confirm）：要装的是哪个写全（核心、版本、构建），一句什么不变；核心不是 MineDeck 装的多一句黄字。确认以后去任务页（同导出交接包）
+// 确认框（共用的 KIT.confirm）：要装的是哪个写全（核心、版本、构建），一句什么不变；会连 Java 一起换的中间多一句从几换成几；核心不是 MineDeck 装的多一句黄字。确认以后去任务页（同导出交接包）
 async function askReinstall() {
   const what = kind === "forge" ? `Forge ${S.mc}-${RC_BUILD}` : kind === "vanilla" ? `原版 ${S.mc}` : `${S.label} ${S.mc}（构建 ${RC_BUILD}）`;
   const act = kind === "forge" ? `将重新下载 <span class="mono">${what}</span>，重新运行官方安装器，替换核心文件与依赖库。` : `将重新下载 <span class="mono">${what}</span>，替换核心文件。`;
   const keep = S.proxy ? "插件、配置" : kind === "forge" ? "存档、模组、配置" : kind === "vanilla" ? "存档、配置" : "存档、插件、配置";
-  const body = `<p class="rc-p">${act}</p><p class="rc-p rc-dim">${keep}和启动设置不变；安装失败时保留原有核心。</p>`
+  const java = RC === "java" ? `<p class="rc-p">当前的 Java 21 低于该版本的要求，将一并更换为 Java 25。</p>` : "";
+  const body = `<p class="rc-p">${act}</p>${java}<p class="rc-p rc-dim">${keep}和${java ? "其他" : ""}启动设置不变；安装失败时保留原有核心。</p>`
     + (RC === "adopt" ? `<p class="rc-p rc-warn">该服务器的核心并非由 MineDeck 安装，重新安装后将改用官方发布的版本，对核心文件所做的改动不会保留。</p>` : "");
   const k = await KIT.confirm({ ic: "refresh", title: `重新安装<span class="nw">「${esc(S.name)}」的核心？</span>`, body, w: 440,
     btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: "重新安装", tone: "acc" }] });

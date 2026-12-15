@@ -112,6 +112,28 @@ func portableMajorOf(p string) int {
 	return n
 }
 
+// PortableAt 若 path 就是 MineDeck 某套便携 Java 的可执行文件（不管文件现在在不在），返回它的大版本；别的返回 0。
+func PortableAt(path string) int {
+	if n := portableMajorOf(path); n > 0 && strings.EqualFold(filepath.Clean(Exe(n)), filepath.Clean(path)) {
+		return n
+	}
+	return 0
+}
+
+// MajorAt 这个路径上现在是哪个大版本的 Java：便携的看文件夹名，本机的看最近一次扫描的结果；不认识的返回 0。
+// 只查现成的记录，不运行 java，也不管文件还在不在。用户可能在同一个路径上升级过 Java，服务器里记的大版本不一定还对。
+func MajorAt(path string) int {
+	if n := PortableAt(path); n > 0 {
+		return n
+	}
+	for _, j := range Cached() {
+		if strings.EqualFold(filepath.Clean(j.Path), filepath.Clean(path)) {
+			return j.Major
+		}
+	}
+	return 0
+}
+
 // CheckKnown 检查列表中已知的一套 Java（便携或本机扫描/添加的），把结果写进内存缓存。
 func CheckKnown(ctx context.Context, rawPath string) (CheckResponse, error) {
 	p := strings.TrimSpace(rawPath)
