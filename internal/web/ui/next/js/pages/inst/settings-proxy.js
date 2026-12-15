@@ -20,16 +20,16 @@ const PLUGIN_FILE = /^plugins\/[^/]+\/[^/]+\.(toml|json|json5|jsonc|yml|yaml|cfg
 
 const MAIN = {
   velocity: [
-    { path: "velocity.toml", note: "监听地址、后端服务器列表、转发方式。改完要重启代理端才生效。" },
-    { path: "forwarding.secret", note: "转发密钥，要和每台子服对上。整份都是密钥，操作记录里不会留下原文。" },
+    { path: "velocity.toml", note: "监听地址、后端列表、转发方式。多数项保存后要重启才读。" },
+    { path: "forwarding.secret", note: "整份都是转发密钥，要和每台子服对上。" },
   ],
   waterfall: [
-    { path: "config.yml", note: "监听地址、后端服务器、是否转发。改完要重启代理端才生效。" },
+    { path: "config.yml", note: "监听地址、后端列表、是否转发。多数项保存后要重启才读。" },
   ],
 };
 
 const enc = name => encodeURIComponent(name);
-const SCOPE_TIP = "只改列出的这些文本配置：代理端自己的主配置，以及插件文件夹里直接放着的配置。不能上传、删除，也不能浏览整个服务器文件夹。保存前会自动留一份备份。";
+const SCOPE_TIP = "只列主配置，和插件文件夹里直接放着的文本。不能上传、删除，也不能浏览整个文件夹。";
 const UNDO_TIP = "会用上次保存前的备份盖掉现在的内容。现在这份会另存，但不会变成下一次恢复的目标。";
 
 export function mount(ctx, shell) {
@@ -156,7 +156,7 @@ export function mount(ctx, shell) {
     files = mains.concat(plugins.slice(0, MAX_PLUGIN).map(path => ({
       path,
       kind: "plugin",
-      note: "插件自己文件夹里的文本配置。再往里一层的文件这里不列。改完通常要重启才生效。",
+      note: "插件文件夹里直接放着的文本配置。再深一层这里不列。",
       extra,
     })));
     if (!files.some(f => f.path === current)) current = files[0] ? files[0].path : "";
@@ -228,7 +228,7 @@ export function mount(ctx, shell) {
     const secret = isSecret;
     if (secret) {
       const ch = await ctx.wait(confirm({
-        icon: "warn",
+        icon: "key",
         danger: true,
         title: "保存转发密钥？",
         body: "这份文件是转发密钥，要和每台子服对上。保存会盖掉现在的内容，旧的一份会先备份。",
@@ -306,12 +306,12 @@ export function mount(ctx, shell) {
     if (!current || missing || !!fileErr || !hasBackup) return;
     const path = current;
     const secret = isSecret;
-    const body = "会用上次保存前留下的备份盖掉现在磁盘上的内容。现在这份会另存一份，但不会成为下一次「恢复上一份」的目标。"
+    const body = "现在磁盘上的内容会被上次保存前的备份盖掉。当前这份会另存一份，但不能靠再点一次找回来。"
       + (dirty() ? "页面上未保存的修改也会一并丢掉。" : "");
     const ch = await ctx.wait(confirm({
-      icon: "warn",
+      icon: "restore",
       danger: true,
-      title: secret ? "恢复上一份转发密钥？" : "恢复上一份？",
+      title: secret ? "恢复上一份转发密钥？" : `恢复上一份 ${path}？`,
       body,
       okText: "确认恢复",
       cancelText: "取消",
@@ -382,9 +382,9 @@ export function mount(ctx, shell) {
       }));
     } else if (missing) {
       bodyNodes.push(emptyState({
-        icon: "info",
+        icon: "doc",
         title: `还没有 ${current}`,
-        subtitle: "代理端第一次启动时会自己生成。生成以后就可以在这里改，不必打开服务器文件夹。",
+        subtitle: "第一次启动以后才会生成。",
       }));
     } else if (secretOnly) {
       const inp = h("input", {

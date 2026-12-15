@@ -10,7 +10,7 @@ module.exports = {
     const chips = await page.evaluate(() => [...document.querySelectorAll(".px-files .st-chip")].map(b => b.dataset.px));
     t.eq(chips, ["velocity.toml", "forwarding.secret", "plugins/ViaVersion/config.yml"], "主配置加上一层插件配置，更深的不列");
     t.ok((await page.getAttribute(".px-files", "title")).includes("不能上传、删除"), "写明不是文件管理器在 files 的 title 里");
-    t.ok((await page.getAttribute('.px-files .st-chip[data-px="velocity.toml"]', "title")).includes("重启代理端才生效"), "各个文件在 chip 上带具体 title");
+    t.ok((await page.getAttribute('.px-files .st-chip[data-px="velocity.toml"]', "title")).includes("保存后要重启才读"), "各个文件在 chip 上带具体 title（照草图的字）");
     t.ok((await page.inputValue(".px-ed")).includes('bind = "0.0.0.0:25577"'), "打开 velocity.toml");
 
     const ed = page.locator(".px-ed");
@@ -249,7 +249,9 @@ module.exports = {
     await page.fill(".px-ed", saved.replace("25582", "25583"));
     await page.click('.px-undo');
     await page.waitForSelector("#dialogs .k-dlg");
-    t.ok((await page.textContent("#dialogs .k-dlg")).includes("未保存的修改"), "有未保存修改时恢复确认框应提醒会一并丢掉");
+    const undoDlg = await page.textContent("#dialogs .k-dlg");
+    t.ok(undoDlg.includes("未保存的修改"), "有未保存修改时恢复确认框应提醒会一并丢掉");
+    t.ok(undoDlg.includes("恢复上一份 velocity.toml？"), "确认框标题带上文件名（照草图）");
     await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("确认恢复")');
     await t.until(async () => (await page.inputValue(".px-ed")) === orig, "恢复后应回到上一份内容");
     await t.until(async () => {
