@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"minedeck/internal/app"
 	"minedeck/internal/modpack"
@@ -149,6 +150,9 @@ func TestImportServerArchiveBlocksMCDRRoot(t *testing.T) {
 	if ents, err := os.ReadDir(app.ServersDir); err == nil && len(ents) != 0 {
 		t.Fatalf("被拦截后半成品目录应已清理: %v", ents)
 	}
+	// 任务先报失败，导入的 goroutine 随后才在 defer 里放开「创建中」占位。下面那个名字去掉汉字后和上面一样是 MCDR，
+	// 落在同一个文件夹上；不等占位放开就发第二个导入，偶尔会报「另一个服务器正在创建同名文件夹」（CI 上碰到过）。
+	waitCreatingReleased(t, m)
 
 	// working_directory: . 的压缩包（游戏目录就在最外层）不受拦阻，照常导入。
 	selfZip := zipOf(t, map[string]string{
@@ -172,5 +176,23 @@ func TestImportServerArchiveBlocksMCDRRoot(t *testing.T) {
 	}
 	if _, err := m.Get("单目录MCDR服"); err != nil {
 		t.Fatalf("working_directory: . 应正常登记: %v", err)
+	}
+}
+
+// waitCreatingReleased 等前一个创建或导入任务的 goroutine 放开全部「创建中」占位（任务结束以后才在 defer 里放）。
+func waitCreatingReleased(t *testing.T, m *Manager) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		m.mu.Lock()
+		n := len(m.creating)
+		m.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("前一个任务结束 10 秒了，创建中的占位还没放开：%d 项", n)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
