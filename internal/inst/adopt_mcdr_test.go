@@ -56,7 +56,7 @@ func TestScanAdoptMCDR(t *testing.T) {
 	// 多行块标量 start_command: |- 下选中 MCDR 根同样必须拦下接管。
 	blockRoot := filepath.Join(home, "mcdr-block")
 	writeTree(t, blockRoot, map[string]string{
-		"config.yml":         "working_directory: server\nstart_command: |-\n  \"C:\\Program Files\\Java\\bin\\java.exe\"\n  -jar paper.jar nogui\nhandler: bukkit_handler\nplugin_directories:\n- plugins\n",
+		"config.yml":         "working_directory: server\nstart_command: |-\n  \"..\\Java Runtime\\bin\\java.exe\"\n  -jar paper.jar nogui\nhandler: bukkit_handler\nplugin_directories:\n- plugins\n",
 		"paper-leftover.jar": paper,
 		"server/paper.jar":   paper,
 	})

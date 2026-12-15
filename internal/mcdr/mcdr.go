@@ -43,6 +43,9 @@ func (e *blockError) Unwrap() error { return ErrAdoptBlock }
 
 var errNotRegular = errors.New("not a regular file")
 
+// errReplaced Lstat 与 Open 之间文件被替换（如编辑器原子重命名保存）。
+var errReplaced = errors.New("file replaced between Lstat and Open")
+
 // pluginCap 每个插件目录最多看这么多项，总数也到此为止。超出时 PluginsAtLeast 为 true。
 var pluginCap = 400
 
@@ -297,7 +300,17 @@ func checkSubdir(root, rel string, w *watchSet) (os.FileInfo, subdirKind) {
 	if last == nil {
 		return nil, subdirMissing
 	}
+	pinFileID(last)
 	return last, subdirOK
+}
+
+// pinFileID 立即取下 os.Lstat 结果对应的文件标识。Windows 上 os.SameFile 对 Lstat 得到的 FileInfo
+// 是按路径延迟打开去取卷号与文件号的；若等到 Open 之后再比，路径已指向替换后的新文件，会误判为同一个。
+// 其他系统上标识随 Lstat 一起取到，这里只是一次廉价比较。
+func pinFileID(st os.FileInfo) {
+	if st != nil {
+		_ = os.SameFile(st, st)
+	}
 }
 
 func countPlugins(root string, rels []string, w *watchSet) (int, bool) {
@@ -417,7 +430,12 @@ func listCap(dir string, lstatInfo os.FileInfo, max int) ([]os.DirEntry, error) 
 	if !fst.IsDir() || (lstatInfo != nil && !os.SameFile(lstatInfo, fst)) {
 		return nil, errNotRegular
 	}
-	return f.ReadDir(max)
+	ents, err := f.ReadDir(max)
+	if errors.Is(err, io.EOF) {
+		// ReadDir(n>0) 对空目录返回 io.EOF：空插件目录是正常结果，不应让本次识别变成不可缓存。
+		err = nil
+	}
+	return ents, err
 }
 
 func readLimited(p string, max int64) ([]byte, error) {
@@ -435,6 +453,7 @@ func readLimitedStat(p string, max int64) ([]byte, os.FileInfo, error) {
 	if !st.Mode().IsRegular() {
 		return nil, st, errNotRegular
 	}
+	pinFileID(st)
 	if readHook != nil {
 		readHook()
 	}
@@ -447,8 +466,12 @@ func readLimitedStat(p string, max int64) ([]byte, os.FileInfo, error) {
 	if err != nil {
 		return nil, st, err
 	}
-	if !fst.Mode().IsRegular() || !os.SameFile(st, fst) {
+	if !fst.Mode().IsRegular() {
 		return nil, fst, errNotRegular
+	}
+	if !os.SameFile(st, fst) {
+		// 打开瞬间被替换：不返回新文件的快照，watchSet.record 因此不缓存本次结果，下次重新检查。
+		return nil, nil, errReplaced
 	}
 	b, err := io.ReadAll(io.LimitReader(f, max))
 	return b, fst, err

@@ -6,9 +6,9 @@
 
 **不嵌入 MCDR 运行时，MineDeck 不再依赖一套 Python。**（作者 2026-12-09 定）所以形态 1「一键创建 MCDR 包装」和形态 3「插件安装与更新」都不做。
 
-**能做的最多到「认出已有的 MCDR 目录」为止。**PR #51 写了一版只读识别：接管已有服务器、以及已经在列表里的服务器，看得出目录是不是 MCDReforged 的布局；认出来以后 MineDeck 仍然直接启动游戏核心，不执行 `config.yml` 里的 `start_command`，不改 `permission.yml`。这版代码**已合进主线**。
+**能做的最多到「认出已有的 MCDR 目录」为止。**PR #51 写了一版只读识别：接管已有服务器、以及已经在列表里的服务器，看得出目录是不是 MCDReforged 的布局；认出来以后 MineDeck 仍然直接启动游戏核心，不执行 `config.yml` 里的 `start_command`，不改 `permission.yml`。这版结论**已在主线定稿**，而识别代码目前在 PR #51 分支中按第二轮复审意见整改。
 
-主线已认识 MCDR：选中 MCDR 根目录接管时，会拦截并提示改选游戏目录（如默认的 `server`）。
+主线尚未认识 MCDR，待 PR #51 合入后：选中 MCDR 根目录接管时，会拦截并提示改选游戏目录（如默认的 `server`）。
 
 不嵌运行时的理由：
 
@@ -30,7 +30,7 @@
 | 形态 | 结论 | 理由 |
 | --- | --- | --- |
 | 1. 一键创建 MCDR 包装 | 不做 | 要准备 Python 和 MCDR，并改启停。作者定了不依赖 Python。 |
-| 2. 接管已有 MCDR 目录 | 最多做到只读识别，不改启动；代码已在 PR #51 合进主线 | 选中 MCDR 根、而 `working_directory` 指向下一级时，要求改选那个游戏文件夹，避免把根上碰巧留下的 jar 当成要启动的核心。游戏文件夹本身能接管，并标上 MCDR。 |
+| 2. 接管已有 MCDR 目录 | 最多做到只读识别，不改启动；代码正在 PR #51 整改 | 选中 MCDR 根、而 `working_directory` 指向下一级时，要求改选那个游戏文件夹，避免把根上碰巧留下的 jar 当成要启动的核心。游戏文件夹本身能接管，并标上 MCDR。 |
 | 3. 插件安装与更新 | 不做 | 作者定了不依赖 Python；插件源还会联网拉插件和 pip 包。 |
 | 4. 权限与 `!!MCDR` 面板 | 不做 | `permission.yml` 的 owner / admin / helper / user / guest 是游戏里 `!!` 指令的档，和操作层的 R/W/D/H 不是一套。不提供改档或重载的按钮。 |
 | 5. 只借鉴体验、不嵌运行时 | 维持现状 | 备份、崩溃重启、操作确认已经覆盖了一部分 MCDR 插件在做的事。不把某个 MCDR 插件重写成 Go。 |
@@ -39,18 +39,18 @@
 
 只看 MCDR 根上的 `config.yml`（不认 `config.yaml`）。三样都要有，才算认出来：
 
-- `start_command`：非空字符串，或非空列表（MCDR 的 shell / exec 两种写法）
+- `start_command`：非空字符串，或非空列表（MCDR 的 shell / exec 两种写法，支持 `|` / `>` 多行块标量）
 - `plugin_directories`：列表，或一个目录字符串
-- `handler`：形如 `vanilla_handler`、`bukkit14_handler` 的名字
+- `handler`：形如 `vanilla_handler`、`bukkit14_handler` 的名字，或自定义 handler（`custom_handlers` 登记，名字不一定以 `_handler` 结尾）。键带引号、行内列表跨行等可能认不出，漏判比误判安全。
 
 `working_directory` 有的话再用来判断布局：
 
 - `.`：这个文件夹自己就是工作目录（`where: self`）
 - 仍在这个文件夹里面的相对路径：这是 MCDR 根，游戏在下一级（接管时拦截，让用户改选；已经在列表里的记为 `where: root`）
 - 绝对路径、盘符、`~`、带 `..` 的路径：不跟随，也不把这条路径写进结果
-- 键本身没有写：只标记（`where: unset`），不拦接管
+- 键本身没有写：按默认值 `server` 处理。若选中 MCDR 根目录接管会拦截并提示改选 `server` 子目录。
 
-上一级目录的 `config.yml` 若把 `working_directory` 指到当前服务器文件夹，记为 `where: parent`。只看上一级，不再往上爬。
+上一级目录的 `config.yml` 若把 `working_directory` 指到当前服务器文件夹（或未写时默认指向当前 `server` 子目录），记为 `where: parent`。只看上一级，不再往上爬。
 
 插件只数 MCDR 根上 `plugin_directories` 里认得出的文件：`.py`、`.mcdr`、`.pyz`，以及带 `mcdreforged.plugin.json` 的子目录。不数 `.jar`（那是 Bukkit / Paper 的插件），不打开符号链接，不走出 MCDR 根。数到上限就停，结果里 `pluginsAtLeast` 为 true。
 
@@ -80,7 +80,7 @@ PR #51 复审时提的，已全部修好：
 
 ## 要作者定的问题
 
-作者 2026-12-09 定了两件：不依赖 Python（下面第 2 题），并且代码已在 PR #51 中修复后合入主线。其余几题，作者 2026-12-12 说凡是复审给了建议的都照建议办，所以下面的「建议」就是定下来的做法。
+作者 2026-12-09 定了两件：不依赖 Python（下面第 2 题），并且把这份结论文档放进主线、识别的代码留在 PR #51 的分支上。其余几题，作者 2026-12-12 说凡是复审给了建议的都照建议办，PR #51 现已照此决定和第二轮复审意见整改完，所以下面的「建议」就是定下来的做法。
 
 1. 第一批用户是已经在用 MCDR 的服主，还是从没听过、只想要某几个插件功能的人？
    定了（照建议）：已经在用 MCDR 的服主，只做识别。只想要某几个功能的人，继续用 MineDeck 自己的备份和权限。
@@ -95,7 +95,7 @@ PR #51 复审时提的，已全部修好：
 
 ## 怎么验证
 
-主线上已有这部分代码，可以用下面的命令跑单测（测试名已规范化）：
+PR #51 分支已有这部分代码，可以用下面的命令跑单测（测试名已规范化）：
 
 ```powershell
 go test ./internal/mcdr/ ./internal/inst/ -count=1 -run "MCDR|ScanServerDir"

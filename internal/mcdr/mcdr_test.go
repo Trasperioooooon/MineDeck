@@ -79,7 +79,7 @@ func TestMCDRParseStartCommandBlockScalar(t *testing.T) {
 	}{
 		{
 			name: "literal strip windows java path",
-			cfg:  "working_directory: server\nstart_command: |-\n  \"C:\\Program Files\\Java\\jdk-21\\bin\\java.exe\" -Xms1G -Xmx2G\n  -jar minecraft_server.jar nogui\nhandler: vanilla_handler\nplugin_directories:\n- plugins\n",
+			cfg:  "working_directory: server\nstart_command: |-\n  \"..\\Java Runtime\\jdk-21\\bin\\java.exe\" -Xms1G -Xmx2G\n  -jar minecraft_server.jar nogui\nhandler: vanilla_handler\nplugin_directories:\n- plugins\n",
 		},
 		{
 			name: "folded block scalar",
@@ -607,5 +607,57 @@ func TestMCDRCacheHitAndInvalidate(t *testing.T) {
 	}
 	if info := cache.Inspect(server); info != nil {
 		t.Fatalf("删除 config.yml 后应失效并返回 nil: %+v", info)
+	}
+}
+
+func TestMCDRTOCTOUCachePollution(t *testing.T) {
+	var opens atomic.Int32
+	oldHook := readHook
+	t.Cleanup(func() { readHook = oldHook })
+
+	cache := NewCache()
+	root := t.TempDir()
+	server := filepath.Join(root, "server")
+	if err := os.MkdirAll(server, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "plugins"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(root, "config.yml")
+	writeFile(t, cfgPath, "working_directory: server\nstart_command: a\nplugin_directories: plugins\nhandler: old_handler\n")
+
+	// 在 os.Lstat 与 os.Open 之间把 config.yml 原子替换（旧文件改名移走、同名写入新文件）。
+	replaced := false
+	readHook = func() {
+		opens.Add(1)
+		if !replaced {
+			replaced = true
+			if err := os.Rename(cfgPath, cfgPath+".old"); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, cfgPath, "working_directory: server\nstart_command: b\nplugin_directories: plugins\nhandler: new_handler\n")
+		}
+	}
+
+	// 当次：SameFile 不符，不读、不进缓存。
+	if info := cache.Inspect(server); info != nil {
+		t.Fatalf("打开瞬间被替换时当次应返回 nil，实际 %+v", info)
+	}
+
+	// 紧接着下一次：新文件未再改动，也必须重新读盘并认出替换后的内容（不能命中上一次的失败结果）。
+	opens.Store(0)
+	info := cache.Inspect(server)
+	if info == nil || info.Where != WhereParent || info.Handler != "new_handler" {
+		t.Fatalf("替换后下一次应读出新文件，实际 %+v", info)
+	}
+	if opens.Load() == 0 {
+		t.Fatal("替换后下一次应重新打开文件，而不是命中缓存")
+	}
+
+	// 再下一次：这回的正常结果已进缓存。
+	opens.Store(0)
+	if info := cache.Inspect(server); info == nil || info.Handler != "new_handler" || opens.Load() != 0 {
+		t.Fatalf("新文件未变时应命中缓存: %+v opens=%d", info, opens.Load())
 	}
 }
