@@ -13,6 +13,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/inst"
+	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/ops"
@@ -81,13 +82,17 @@ type instSummary struct {
 	CoreForeign bool `json:"coreForeign,omitempty"`
 	// AutoStart 随 MineDeck 启动（#47，策略里的 autoStart）：界面拿它判断「另一台也开着、端口相同」、在全局设置的悬停里列出这几台
 	AutoStart bool `json:"autoStart,omitempty"`
+	// MCDR 目录对得上 MCDReforged 时才有。只读，不表示 MineDeck 会启动 MCDR。
+	MCDR *mcdr.Info `json:"mcdr,omitempty"`
+	// MCDRNoticeDismissed 用户已关闭详情页头的 MCDR 提示（记在 instance.json 里，该服务器不再显示页头提示）。
+	MCDRNoticeDismissed bool `json:"mcdrNoticeDismissed,omitempty"`
 }
 
 func summarize(i *inst.Instance) instSummary {
-	return summarizeWith(nil, i)
+	return summarizeWith(nil, nil, i)
 }
 
-func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
+func summarizeWith(mgr *inst.Manager, mcdrCache *mcdr.Cache, i *inst.Instance) instSummary {
 	motd := ""
 	maxP := 20
 	if p, err := inst.LoadProps(i.PropsPath()); err == nil {
@@ -136,7 +141,9 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 		LanBroadcast:  i.LanBroadcastSnapshot() && lanHold == "", LanBroadcastHold: lanHold,
 		IconURL:      iconURL,
 		ReinstallWhy: inst.ReinstallBlock(snap), ReinstallJava: reJavaTo, ReinstallJavaFrom: reJavaFrom, CoreForeign: inst.CoreForeignOf(snap),
-		AutoStart: snap.Policies.AutoStart,
+		AutoStart:           snap.Policies.AutoStart,
+		MCDR:                mcdrCache.Inspect(i.Dir),
+		MCDRNoticeDismissed: snap.MCDRNoticeDismissed,
 	}
 }
 
@@ -182,11 +189,13 @@ func (c *cat) instanceOps() {
 			"importPending 是导入整合包时没装上的文件个数（还没处理的加上跳过了的，没有时省略）；" +
 			"uptimeSec 是这次启动以来过了多少秒（启动中、运行中、停止中都算，停着为 0）；startStep 为 world 表示启动中已经开始加载存档；" +
 			"lastStartedAt 是上次启动的时间（从没启动过时省略），totalUptimeSec 是历史累计运行秒数（没停着时含这一次已经过的，为 0 时省略）；" +
-			"autoStart 为 true 表示开了「随 MineDeck 启动」（MineDeck 每次启动时自动启动它，见 instance.policies.set）。",
+			"autoStart 为 true 表示开了「随 MineDeck 启动」（MineDeck 每次启动时自动启动它，见 instance.policies.set）。" +
+			"mcdr 仅在目录对得上 MCDReforged 时出现（where 为 self / parent / root）：只读识别，MineDeck 不会启动 MCDR，只看 permission.yml 的默认权限档，不读名单、不修改；" +
+			"!! 插件不会加载。不要据此执行 !! 指令、安装 Python 或下载 MCDR 插件。",
 		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
 			out := []instSummary{}
 			for _, i := range c.Mgr.List() {
-				out = append(out, summarizeWith(c.Mgr, i))
+				out = append(out, summarizeWith(c.Mgr, c.mcdrCache, i))
 			}
 			return out, nil
 		},
@@ -649,6 +658,27 @@ func (c *cat) instanceOps() {
 				return nil, err
 			}
 			if err := c.Mgr.OpenDir(p.Inst, p.Sub); err != nil {
+				return nil, err
+			}
+			return "ok", nil
+		},
+	})
+
+	// 关掉详情页头的 MCDR 提示（作者 12-12 定、12-16 定为单独一步）。只改 instance.json 里的一项，不重写 run.bat；
+	// 不占世界，还原备份、换地图时也能关。只给界面用，AI 和 MCP 看不到；要进操作记录，所以不是 NoLog。
+	c.reg.Register(&ops.Op{
+		Name: "instance.mcdrnotice.dismiss", Title: "关掉 MCDR 提示", Level: ops.HumanOnly,
+		Desc:   "用户在界面上关掉详情页头「有 MCDR 配置」的提示，记进这台服务器的 instance.json（mcdrNoticeDismissed），以后不再显示。",
+		Params: withInst(nil),
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[instArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := c.get(p.Inst); err != nil {
+				return nil, err
+			}
+			if err := c.Mgr.DismissMCDRNotice(p.Inst); err != nil {
 				return nil, err
 			}
 			return "ok", nil

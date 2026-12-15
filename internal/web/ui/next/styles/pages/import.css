@@ -759,7 +759,8 @@
   font-size: var(--fs-title);
   font-weight: var(--fw-bold);
 }
-.imp-mcsm-tag {
+.imp-mcsm-tag,
+.imp-mcdr-tag {
   flex: none;
   font-size: var(--fs-mini);
   padding: var(--sp-2) var(--sp-6);

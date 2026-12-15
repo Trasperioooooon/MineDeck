@@ -19,6 +19,7 @@ import (
 	"minedeck/internal/dl"
 	"minedeck/internal/frpacct"
 	"minedeck/internal/inst"
+	"minedeck/internal/mcdr"
 	"minedeck/internal/modcart"
 	"minedeck/internal/musicshare"
 	"minedeck/internal/ops"
@@ -67,7 +68,8 @@ func NewAI() *ai.Service {
 
 type cat struct {
 	Env
-	reg *ops.Registry
+	reg       *ops.Registry
+	mcdrCache *mcdr.Cache
 }
 
 // New 建好注册表并登记全部操作；操作记录写在 <程序目录>/logs/ops/。
@@ -130,7 +132,7 @@ func New(env Env) *ops.Registry {
 	if env.Accounts == nil {
 		env.Accounts = NewAccounts(env.Tun, env.Port)
 	}
-	c := &cat{Env: env, reg: reg}
+	c := &cat{Env: env, reg: reg, mcdrCache: mcdr.NewCache()}
 	c.appOps()
 	c.instanceOps()
 	c.transferOps() // 实例交接包（.mdpack）

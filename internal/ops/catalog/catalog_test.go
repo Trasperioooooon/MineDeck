@@ -90,7 +90,9 @@ func TestLevelsFollowDesign(t *testing.T) {
 			// beta.3 R08：新建、导入、接管的表单拿默认端口（MineDeck 里别的服务器都没用的最小端口）。只读，但只给界面用，不进 AI 的工具清单
 			"port.suggest",
 			// A28：界面「启动与内存」页实时试算保存参数结果。只读且不记操作记录，不进 AI 工具清单
-			"instance.settings.preview"},
+			"instance.settings.preview",
+			// 关掉详情页头的 MCDR 提示：只给界面用，进操作记录
+			"instance.mcdrnotice.dismiss"},
 	}
 	// 穿透平台账户：一律只许人操作；除了看连接状态，都只许在本机（要用到或改动平台凭据）
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "account.status", "account.overview", "account.nodes", "account.tunnels",
