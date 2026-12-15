@@ -558,16 +558,21 @@ func TestRemoteHashKeyedAndSecretMetadata(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(paperAlias), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Link(filepath.Join(paperDir, "velocity.toml"), paperAlias); err == nil {
-		if _, err := reg.Do(ctx, bot, "instance.config.read", ops.Args(`{"inst":"生存服","path":"plugins/Demo/alias.toml"}`)); err == nil || !strings.Contains(err.Error(), "界面") {
-			t.Fatalf("游戏服里指回根目录 velocity.toml 的硬链接，AI 应照旧拦下：%v", err)
-		}
-		var paperRead struct{ Content string }
-		if err := do(t, reg, lan, "instance.config.read", `{"inst":"生存服","path":"plugins/Demo/alias.toml"}`, &paperRead); err != nil || strings.Contains(paperRead.Content, "paper-alias-secret") {
-			t.Fatalf("游戏服里指回根目录 velocity.toml 的硬链接，远程读不该看到密钥原文：%v %q", err, paperRead.Content)
-		}
-	} else {
-		t.Logf("建不了硬链接，第 4 步跳过：%v", err)
+	// 建不了硬链接时直接判失败（同 TestProxyHardlinkAliasIsTheRealFile），免得这一步没跑也显示通过
+	if err := os.Link(filepath.Join(paperDir, "velocity.toml"), paperAlias); err != nil {
+		t.Fatalf("建硬链接失败（请在允许建硬链接的环境运行），第 4 步没法跑：%v", err)
+	}
+	if _, err := reg.Do(ctx, bot, "instance.config.read", ops.Args(`{"inst":"生存服","path":"plugins/Demo/alias.toml"}`)); err == nil || !strings.Contains(err.Error(), "界面") {
+		t.Fatalf("游戏服里指回根目录 velocity.toml 的硬链接，AI 应照旧拦下：%v", err)
+	}
+	var paperRead struct{ Content string }
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"生存服","path":"plugins/Demo/alias.toml"}`, &paperRead); err != nil {
+		t.Fatal(err)
+	}
+	// 不只看密钥原文不在：普通的那一行还在，密钥那一行换成了 ***（不是读成空、也不是整份当密钥藏起来）
+	if strings.Contains(paperRead.Content, "paper-alias-secret") || !strings.Contains(paperRead.Content, `bind = "should-not-open"`) ||
+		!strings.Contains(paperRead.Content, `forwarding-secret = "***"`) {
+		t.Fatalf("游戏服里指回根目录 velocity.toml 的硬链接，远程应读到普通配置、密钥那一行遮成 ***：%q", paperRead.Content)
 	}
 }
 

@@ -43,36 +43,32 @@ func TestFailedWriteToSecretNamedPathKeepsNoContentInLog(t *testing.T) {
 		"config/proxy.secret",
 	}
 	for _, path := range secretPaths {
-		if _, err := reg.Do(ctx, human, "instance.config.write", ops.ArgsOf(map[string]any{
+		_, err := reg.Do(ctx, human, "instance.config.write", ops.ArgsOf(map[string]any{
 			"inst": "大厅", "path": path, "mode": "replace", "content": "typed-secret-value",
-		})); err == nil {
-			t.Fatalf("%s 不在能写的范围里，应该被拒", path)
+		}))
+		// 要确认是被扩展名白名单拒的，不是别的原因提前失败
+		if err == nil || ops.CodeOf(err) != 400 || !strings.Contains(err.Error(), "不是配置文件") {
+			t.Fatalf("%s 应被扩展名白名单拒绝：%v", path, err)
 		}
 	}
-	if _, err := reg.Do(ctx, human, "instance.config.write", ops.ArgsOf(map[string]any{
+	_, err := reg.Do(ctx, human, "instance.config.write", ops.ArgsOf(map[string]any{
 		"inst": "大厅", "path": "plugins/Skins/config.yml", "mode": "edit",
 		"edits": []any{map[string]any{"find": "not-in-file", "replace": "ordinary-replacement"}},
-	})); err == nil {
-		t.Fatal("find 对不上应该失败")
+	}))
+	if err == nil || !strings.Contains(err.Error(), "找不到要替换的原文") {
+		t.Fatalf("普通配置应因 find 对不上而失败：%v", err)
 	}
 
-	recs, err := reg.Log.Query(ops.Query{Op: "instance.config.write"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	recs := logRecordsOf(t, reg, "instance.config.write")
 	if len(recs) != len(secretPaths)+1 {
 		t.Fatalf("应记 %d 条，记了 %d 条", len(secretPaths)+1, len(recs))
 	}
 	ordinaryKept := false
 	for _, r := range recs {
-		args := string(r.Args)
-		if r.OK {
-			t.Fatalf("这几次都该失败：%s", args)
+		if strings.Contains(r, "typed-secret-value") {
+			t.Fatalf("名字像密钥文件的路径写失败时，正文不该出现在操作记录的任何地方（参数、报错）：%s", r)
 		}
-		if strings.Contains(args, "typed-secret-value") {
-			t.Fatalf("名字像密钥文件的路径写失败时，正文不该进操作记录：%s", args)
-		}
-		if strings.Contains(args, "ordinary-replacement") {
+		if strings.Contains(r, "ordinary-replacement") {
 			ordinaryKept = true
 		}
 	}
