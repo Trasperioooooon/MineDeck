@@ -138,13 +138,19 @@
 - **修前失败 / 修后通过反向验证**（`node tools/ui-dev/tests/run.js "PR #43|secret\\.key"`）：
   - 修前（先收紧 M4/M5c mock，未改前端与 M3 mock）：`0 / 6 通过`，M5b、M4、M5c、M5a、M3、N1 全部在预期断言失败；单独复验 W3 修前：`0 / 1 通过`，失败于 Windows 远程管理页仍显示明文黄色横幅。
   - 修后：`6 / 6 通过`（13s）。
-- 新界面全套 `tools/ui-dev/tests/run.js`：**`275 / 275 通过`**（239s）。
-- 原型自检 `tools/ui-dev/proto-check.js`：**`162 / 162 场景通过`**（3m56s）。
 - 字体子集检查 `python tools/fonts/build_fonts.py --check`：**`产物与源文件、界面用字一致。`**（零新增 GB2312 外字符）。
+- 合流前前端侧实测：新界面全套 `tools/ui-dev/tests/run.js` `275 / 275 通过`（239s）、原型自检 `tools/ui-dev/proto-check.js` `162 / 162 场景通过`（3m56s）。
+- **合流后 `verifier` 独立全量复核（`e80ed877`）**：
+  - `gofmt -l` 零输出，`go vet ./...` 退出码 `0`。
+  - 6 个改动 Go 包整包回归 `go test -count=1` 全部通过（`internal/app` 3.293s、`internal/assistant` 4.002s、`internal/tunnel` 26.773s、`internal/ops/catalog` 15.159s、`internal/web` 93.078s、`cmd/minedeck` 14.604s）。
+  - 全套界面回归 `node tools/ui-dev/suites.js --base=0ba3fec5` 三套全过：
+    - 旧界面 `tools/ui-dev/tests.js`：**`295 / 295 passed`**（1146s，退出码 0）。
+    - 原型自检 `tools/ui-dev/proto-check.js`：**`162 / 162 个场景走通`**（278s，退出码 0）。
+    - 新界面 `tools/ui-dev/tests/run.js`：首轮 4 路并发下 274/275（仅未修改的 `home.test.js:816` 3 秒轮询贴边超时，全部 10 条 `remote-auth` 与 `PR #43` 用例一次全过）；随后以 `node tools/ui-dev/tests/run.js --jobs=2` 整套独立重跑，**`275 / 275 通过`**（410s，退出码 0）。
 
-### 6. Linux 测试机真程序实测（`/tmp/pr43-verify`，测完已清理）
+### 6. Linux 测试机真程序实测（临时验证目录，测完已清理）
 
-使用在 Linux 测试机拉取 `f377ced5` 现编的 `minedeck` 二进制独立起服（无 systemd 侵入，不干扰其他任务）：
+使用在 Linux 测试机拉取 `f377ced5` 现编的 `minedeck` 二进制独立起服（用户态临时目录，无 systemd 侵入，不干扰其他任务）：
 - **S6**：`public` + 内置自签 TLS 下执行 `config --allowed-hosts=` 退出码 `1`，明确拒绝并提示必须配置 `--allowed-hosts`。
 - **S3**：HTTPS 登录回 `HTTP 200`，下发 `__Host-minedeck_session`，`Max-Age=2592000`（30 天）、`HttpOnly; Secure; SameSite=Lax`，`data/sessions.json` 权限 `0600`。
 - **M5c**：`GET /api/assistant` 回 `HTTP 200` 且含 `"canManage":true`。
@@ -156,9 +162,8 @@
 
 ## 没做完或没验证的
 
-1. **三套全量界面套件 `node suites.js --base=0ba3fec5`（含旧界面全套 `tools/ui-dev/tests.js`）**：按调度安排留给合流后的独立复核阶段由 `verifier` 独占机器一次性跑完（其中新界面全套 275/275、`proto-check.js` 162/162 及旧界面受影响的 AI/远程管理/主密钥用例已在本轮验证通过）。
-2. **Codex 增量复核**：复审意见要求「动到登录、会话、改密码的那几处，改完请 Codex 再看一遍增量」，文末已整理精确增量清单供直接投喂。
-3. **本机临时前端工作树清理**：合流后执行 `git worktree remove` 清理临时前端工作树时触发 60 秒人工审批超时，按安全规矩未换写法绕过重试，待后续人工清理（不影响远端分支与主仓）。
+1. **Codex 增量复核**：复审意见要求「动到登录、会话、改密码的那几处，改完请 Codex 再看一遍增量」，文末已整理精确增量清单供直接投喂。
+2. **Linux 测试机 systemd 服务态装包联调**：本轮 Linux 测试机全仓 `go test -count=1 ./...` 与用户态真程序关键实测均已走通；未做基于 `install.sh` 的 systemd 服务态装包联调。
 
 ## 留给下一位的
 
