@@ -674,7 +674,7 @@ module.exports = {
     // 存好以后顺手刷新页头、紧接着离开这一页：刷新离开就算了，不冒没人接的 PageLeft（跑完统一查页面报错）
   },
 
-  "页头 MCDR 提示显示、点关闭持久化到实例设置，刷新或重进不再出现": async t => {
+  "页头 MCDR 提示显示、点关闭走单独的接口记下，刷新或重进不再出现": async t => {
     const mcdrInfo = {
       where: "parent",
       workingDirectory: "server",
@@ -694,10 +694,12 @@ module.exports = {
     const full = await page.textContent(".in-ntp");
     t.ok(full.includes("只看 permission.yml 的默认权限档") && full.includes("认得出 2 个 MCDR 插件文件"), "展开浮层应展示完整 MCDR 说明与插件数：" + full);
 
-    // 点关闭按钮：发 PUT /api/instances/{name}/settings { mcdrNoticeDismissed: true }，提示消失
+    // 点关闭按钮：发 DELETE /api/instances/{name}/mcdr-notice（instance.mcdrnotice.dismiss），提示消失；不再借保存运行参数的接口
+    const xmxBefore = t.mock.state.instances.find(x => x.name === "机械动力整合包").xmxMb;
     await page.click('.in-ntp button[aria-label="关闭 MCDR 提示"]');
     await t.until(async () => (await page.locator(".in-ntc").count()) === 0, "点关闭后页头 MCDR 提示应消失");
-    t.eq(t.mock.state.lastSettingsPut, { inst: "机械动力整合包", mcdrNoticeDismissed: true }, "关闭应走实例设置接口持久化 mcdrNoticeDismissed");
+    t.eq(t.mock.state.mcdrDismissed, ["机械动力整合包"], "关闭应调一次 DELETE .../mcdr-notice");
+    t.eq(t.mock.state.instances.find(x => x.name === "机械动力整合包").xmxMb, xmxBefore, "关闭提示不该动运行参数");
 
     // 验证列表接口仍保留 mcdr 且持久化了 mcdrNoticeDismissed: true
     const listed = await page.evaluate(() => fetch("/api/instances", { headers: { "X-Token": "mock" } })
@@ -717,6 +719,16 @@ module.exports = {
     await page.waitForSelector(".in-head");
     await page.waitForTimeout(200);
     t.eq(await page.locator(".in-ntc").count(), 0, "离开再重进详情页后 MCDR 提示不应再出现");
+  },
+
+  "页头 MCDR 提示：直接点胶囊上的 × 也走单独的接口": async t => {
+    await t.state({ inst: { name: "机械动力整合包", mcdr: { where: "self", workingDirectory: ".", handler: "forge_handler", note: "这是 MCDReforged（MCDR）工作目录。" } } });
+    const page = await t.open(instUrl("机械动力整合包", "console"));
+    await page.waitForSelector(".in-ntc .in-rb");
+    t.eq(await page.getAttribute(".in-ntc .in-rb", "aria-label"), "关闭 MCDR 提示", "胶囊上 × 的读屏名");
+    await page.click(".in-ntc .in-rb");
+    await t.until(async () => (t.mock.state.mcdrDismissed || []).length === 1, "点 × 应调一次 DELETE .../mcdr-notice");
+    await t.until(async () => !((await page.textContent(".in-head")) || "").includes("有 MCDR 配置"), "点 × 以后页头不再有 MCDR 提示");
   },
 };
 

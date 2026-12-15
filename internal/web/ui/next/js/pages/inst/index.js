@@ -324,7 +324,7 @@ export function mount(ctx) {
   async function dismissMcdrNotice() {
     if (!inst) return;
     try {
-      await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/settings`, { mcdrNoticeDismissed: true });
+      await ctx.api.del(`/api/instances/${encodeURIComponent(inst.name)}/mcdr-notice`);
       closeNtp({ instant: true });
       await fetchAll();
     } catch (e) {

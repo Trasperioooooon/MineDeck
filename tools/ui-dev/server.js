@@ -4724,11 +4724,6 @@ function handler(state, ui, portOf) {
             if (Array.isArray(b.extraJvm)) i.extraJvm = nextJvm;
             if (b.xmxMb > 0) { i.xmxMb = nextXmx; i.xmsMb = nextXms; }
             if (b.consoleEncoding) i.consoleEncoding = nextEnc;
-            if (typeof b.mcdrNoticeDismissed === "boolean") {
-              if (b.mcdrNoticeDismissed) i.mcdrNoticeDismissed = true;
-              else delete i.mcdrNoticeDismissed;
-            }
-            state.lastSettingsPut = { inst: i.name, ...b };
           }
           return ok(res, { xmxMb: nextXmx, xmsMb: nextXms, extraJvm: nextJvm, launchArgs, ...(note ? { note } : {}) });
         }
@@ -4740,6 +4735,13 @@ function handler(state, ui, portOf) {
         if (sub === "start-error" && m === "DELETE") {
           delete i.lastStartError;
           delete i.startPortBusy;
+          return ok(res, "ok");
+        }
+        // 关掉详情页头的 MCDR 提示（同 instance.mcdrnotice.dismiss）：只记下 mcdrNoticeDismissed，不碰运行参数；
+        // 调过哪几台按顺序记在 state.mcdrDismissed，给用例核对
+        if (sub === "mcdr-notice" && m === "DELETE") {
+          i.mcdrNoticeDismissed = true;
+          (state.mcdrDismissed || (state.mcdrDismissed = [])).push(name);
           return ok(res, "ok");
         }
         if (sub === "start" && m === "POST") {
@@ -6429,11 +6431,6 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       if (Array.isArray(b.extraJvm)) i.extraJvm = b.extraJvm.slice();
       if (b.xmxMb > 0) { i.xmxMb = nextXmx; i.xmsMb = nextXms; }
       if (b.consoleEncoding) i.consoleEncoding = nextEnc;
-      if (typeof b.mcdrNoticeDismissed === "boolean") {
-        if (b.mcdrNoticeDismissed) i.mcdrNoticeDismissed = true;
-        else delete i.mcdrNoticeDismissed;
-      }
-      state.lastSettingsPut = { inst: i.name, ...b };
     }
     const nextJvm = Array.isArray(b.extraJvm) ? b.extraJvm : (i.extraJvm || []);
     ok(res, {
