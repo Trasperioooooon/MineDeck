@@ -6,6 +6,7 @@
 //   missing 还没有这份文件
 //   error   这一份读不出来，文件列表还在
 // 说明性的话放在悬停里，不铺在页上。保存条复用 detail-settings.css 的 .st-bar，保存按钮的字是「保存」。
+// 编辑框不出系统滚动条：同程序（internal/web/ui/next 里用 kit/scroll.js），外面套一层 .px-edw，右边是自己画的细条（ctx.thinBar）。
 // 恢复上一份与远程保存密钥都走共用的 KIT.confirm（危险样式，默认聚焦「取消」）；缺失/读取失败时「恢复上一份」按 kit.js 第 9 条置灰并悬停/点击说明原因。
 (() => {
   window.DETAIL_TABS = window.DETAIL_TABS || {};
@@ -57,6 +58,8 @@
   }
 
   const root = () => document.querySelector(".cp > .px:not(.fade-out)");
+  // 编辑框的细滚动条：第一次挂上，之后再调就是重画一次（内容变了、换了值以后）
+  const paintThin = () => { const w = root()?.querySelector(".px-edw"); if (w && C) C.thinBar(w); };
   const editable = D => D && (D.mode === "edit" || D.mode === "remote");
   const isDirty = D => editable(D) && D.cur !== D.base;
   const running = () => C && C.st !== "stopped";
@@ -155,7 +158,7 @@
       body = `<div class="px-remote"><p class="px-hint">看不到现在的密钥，只能整份换成新的。</p>`
         + `<input type="text" class="px-new" value="${esc(D.cur)}" placeholder="输入新的转发密钥" aria-label="新的转发密钥" spellcheck="false" autocomplete="off"></div>`;
     } else {
-      body = `<textarea class="px-ed" spellcheck="false" wrap="off" aria-label="velocity.toml">${esc(D.cur)}</textarea>`;
+      body = `<div class="px-edw"><textarea class="px-ed list" spellcheck="false" wrap="off" aria-label="velocity.toml">${esc(D.cur)}</textarea><span class="thumb"></span></div>`;
     }
 
     const hold = undoHoldReason(mode);
@@ -224,7 +227,7 @@
     const r = root();
     if (r) {
       const ed = r.querySelector(".px-ed");
-      if (ed && ed.value !== D.base) ed.value = D.base;
+      if (ed && ed.value !== D.base) { ed.value = D.base; paintThin(); }
       const inp = r.querySelector(".px-new");
       if (inp && inp.value !== D.base) inp.value = D.base;
     }
@@ -250,7 +253,7 @@
     const r = root();
     if (r) {
       const ed = r.querySelector(".px-ed");
-      if (ed) ed.value = restored;
+      if (ed) { ed.value = restored; paintThin(); }
       const inp = r.querySelector(".px-new");
       if (inp) inp.value = restored;
     }
@@ -278,10 +281,12 @@
     if (!r) return;
     const D = data(ctx);
     paintNote(D, true);
+    paintThin();
 
     r.addEventListener("input", e => {
       if (e.target.classList.contains("px-ed") || e.target.classList.contains("px-new")) {
         D.cur = e.target.value;
+        if (e.target.classList.contains("px-ed")) paintThin();
         D.notice = "";
         paintBar(D);
       }

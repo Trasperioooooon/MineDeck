@@ -17,18 +17,32 @@
   padding: 8px; border-radius: 18px; box-sizing: border-box;
   background: color-mix(in srgb, var(--surface-2) 70%, var(--surface));
 }
-.px-ed {
-  flex: 1; min-height: 160px; width: 100%; resize: none; outline: none;
-  border: 1px solid var(--border); border-radius: 10px;
-  background: var(--term-bg); color: var(--term-fg); caret-color: var(--term-cmd, var(--term-fg));
-  font-family: var(--mono); font-size: 13px; line-height: 22px; padding: 10px 12px;
-  scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--term-fg) 34%, transparent) transparent;
+/* 编辑框外面套一层 .px-edw（同程序）：终端底色、描边、圆角和聚焦光晕放在外层，里面的 textarea 透明。
+   不出系统滚动条（MASTER 第 6 节）：系统的藏掉，右边自己画的细条（ctx.thinBar，同控制台），颜色用终端字色；上下还有没露出来的，那一头淡出 */
+.px-edw {
+  flex: 1; min-height: 160px; position: relative; display: flex; flex-direction: column;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--term-bg);
   transition: border-color .2s, box-shadow .2s;
 }
-.px-ed:focus {
+.px-edw:focus-within {
   border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
 }
+.px-ed {
+  flex: 1; min-height: 0; width: 100%; resize: none; outline: none; border: 0; background: transparent; box-sizing: border-box;
+  color: var(--term-fg); caret-color: var(--term-cmd, var(--term-fg));
+  font-family: var(--mono); font-size: 13px; line-height: 22px; padding: 10px 12px;
+  scrollbar-width: none; --ft: 0px; --fb: 0px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%);
+}
+.px-ed::-webkit-scrollbar { display: none; }
+.px-edw.can-up .px-ed { --ft: 28px; } .px-edw.can-down .px-ed { --fb: 28px; }
+.px-edw .thumb { position: absolute; right: 4px; width: 4px; border-radius: 2px; background: color-mix(in srgb, var(--term-fg) 34%, transparent);
+                 opacity: 0; transition: opacity .2s, width .15s, right .15s; cursor: pointer; }
+.px-edw:hover .thumb, .px-edw.scrolling .thumb, .px-edw .thumb.drag { opacity: 1; }
+.px-edw .thumb:hover, .px-edw .thumb.drag { width: 6px; right: 3px; background: color-mix(in srgb, var(--term-fg) 55%, transparent); }
+.px-edw.fits .thumb { display: none; }
 .px-remote { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 8px 12px; }
 .px-hint { color: var(--muted); font-size: 13px; line-height: 20px; margin: 0; }
 .px-new {
