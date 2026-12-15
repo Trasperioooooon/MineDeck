@@ -101,7 +101,8 @@ module.exports = {
   },
 
   "配置长了在编辑框里自己滚，细滚动条跟着走": async t => {
-    const long = Array.from({ length: 160 }, (_, n) => `# 第 ${n + 1} 行说明`).join("\n") + '\nbind = "0.0.0.0:25577"\n';
+    const wide = "# " + "很长的一行说明，".repeat(40);
+    const long = wide + "\n" + Array.from({ length: 160 }, (_, n) => `# 第 ${n + 1} 行说明`).join("\n") + '\nbind = "0.0.0.0:25577"\n';
     await t.state({ proxyCfg: { "群组代理": { "velocity.toml": long, "forwarding.secret": "secret-from-velocity\n" } } });
     const page = await t.open(instUrl("群组代理", "settings/proxy"));
     await page.waitForSelector(".px-edw > .k-thumb");
@@ -110,6 +111,12 @@ module.exports = {
     await page.evaluate(() => { const ta = document.querySelector(".px-ed"); ta.scrollTop = ta.scrollHeight; });
     await t.until(async () => (await page.evaluate(() => parseFloat(document.querySelector(".px-edw > .k-thumb").style.top) || 0)) > top0, "滚到底细条跟着往下走");
     t.ok(await page.evaluate(() => document.querySelector(".px-edw").classList.contains("can-up")), "滚下去以后上面那头淡出");
+    // 配置不折行：长行要能横着滚（scroll.js 默认关了横向滚动，这里单独放开；横向不出可见的条）
+    await page.evaluate(() => { const ta = document.querySelector(".px-ed"); ta.scrollTop = 0; ta.scrollLeft = 0; });
+    const box = await page.locator(".px-ed").boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(400, 0);
+    await t.until(async () => (await page.evaluate(() => document.querySelector(".px-ed").scrollLeft)) > 0, "长行能用滚轮横着滚");
   },
 
   "游戏服的设置里没有代理配置": async t => {
