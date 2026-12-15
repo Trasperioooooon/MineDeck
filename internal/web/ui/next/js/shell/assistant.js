@@ -809,24 +809,8 @@ export function mountAssistant(shell) {
       });
     } else if (!state.status) {
       t1 = "正在加载…";
-    } else if (!state.status.local && !state.status.lan) {
-      ic = "lock";
-      muted = true;
-      const canManage = Boolean(state.status.canManage ?? state.status.local);
-      if (canManage) {
-        t1 = "已关闭远程浏览器使用 AI 助手";
-        t2 = "已在「设置 → AI」中关闭远程浏览器使用 AI 助手，开启后即可使用";
-        act = h("button", {
-          type: "button",
-          class: "k-btn k-btn-pri",
-          text: "前往设置 AI",
-          onclick: () => { closeAssistant(); router.go("/settings/ai"); },
-        });
-      } else {
-        t1 = "局域网 AI 助手未开启";
-        t2 = "主机在「设置 → AI」里关闭了局域网设备使用 AI 助手";
-      }
     } else if (!state.status.enabled) {
+      // AI 没配时先说没配（同旧界面），配好以后才轮到「局域网可用 AI 助手」开关关着那一支
       muted = true;
       const canManage = Boolean(state.status.canManage ?? state.status.local);
       if (canManage) {
@@ -849,6 +833,24 @@ export function mountAssistant(shell) {
           text: `查看或清空历史对话（${state.sessions.length}）`,
           onclick: () => { state.view = "list"; renderDrawerBody(); },
         });
+      }
+    } else if (!state.status.local && !state.status.lan) {
+      ic = "lock";
+      muted = true;
+      const canManage = Boolean(state.status.canManage ?? state.status.local);
+      if (canManage) {
+        // 直接写设置页上那个开关的名字，照着能找到
+        t1 = "已关闭「局域网可用 AI 助手」";
+        t2 = "已在「设置 → AI」里关闭了「局域网可用 AI 助手」，打开后即可使用";
+        act = h("button", {
+          type: "button",
+          class: "k-btn k-btn-pri",
+          text: "前往设置 AI",
+          onclick: () => { closeAssistant(); router.go("/settings/ai"); },
+        });
+      } else {
+        t1 = "局域网 AI 助手未开启";
+        t2 = "主机在「设置 → AI」里关闭了局域网设备使用 AI 助手";
       }
     }
 

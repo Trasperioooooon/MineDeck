@@ -271,8 +271,8 @@ window.MDAssist = (() => {
       action = `<button class="btn primary" data-x="setup">${icon("gear")} 去设置</button>`;
     } else if (!st.enabled) { title = "主机还没配置 AI"; text = "要在运行 MineDeck 的那台电脑上，到「设置 → AI」里配置好才能用。"; }
     else if (canManage) {
-      title = "已关闭远程浏览器使用 AI 助手";
-      text = "已在「设置 → AI」中关闭远程浏览器使用 AI 助手，开启后即可使用。";
+      title = "已关闭「局域网可用 AI 助手」";
+      text = "已在「设置 → AI」里关闭了「局域网可用 AI 助手」，打开后即可使用。";
       action = `<button class="btn primary" data-x="setup">${icon("gear")} 去设置</button>`;
     } else { title = "主机关闭了「局域网可用 AI 助手」"; text = "局域网登录的设备现在不能用助手，可以在主机的「设置 → AI」里打开。"; }
     q("#ap-body").innerHTML = `<div class="ap-empty ap-gate"><span class="ae-ico">${icon(st && st.enabled ? "lock" : "sparkle")}</span><h4>${esc(title)}</h4><p>${esc(text)}</p>${action}</div>`;
