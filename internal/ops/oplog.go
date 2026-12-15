@@ -464,8 +464,9 @@ func redactArgs(obj map[string]any) map[string]any {
 	// 操作记录去正文的两处分工：
 	//   - catalog.prepareProxyConfigLog（Op.PrepareLog）：处理实际执行的写操作，结合实例按路径与文件身份（inode）识别链接别名，并保留行数变化 lines；
 	//   - 此处 redactArgs：面向不经过 PrepareLog 的记录路径（如提案 propose / 拒绝 reject / 作废 void，以及直接调用 Record），按规范路径兜底去掉 content / edits。
-	rawPath, _ := obj["path"].(string)
-	if cleanPath, pathOK := CleanConfigRel(rawPath); pathOK && ProxyMainLogPath(cleanPath) {
+	// 路径清不干净的（跳出上级、绝对路径、盘符）认不出是哪份文件，改配置的写入也一定会被拒：正文一律不留。
+	rawPath, hasPath := obj["path"].(string)
+	if cleanPath, pathOK := CleanConfigRel(rawPath); (hasPath && !pathOK) || (pathOK && ProxyMainLogPath(cleanPath)) {
 		delete(out, "content")
 		delete(out, "edits")
 	}

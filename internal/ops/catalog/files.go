@@ -1009,10 +1009,8 @@ func (c *cat) prepareProxyConfigLog(args ops.Args, res any, _ error) ops.Args {
 	}
 	raw, _ := obj["path"].(string)
 	clean, ok := ops.CleanConfigRel(raw)
-	if !ok {
-		return args
-	}
-	strip := ops.ProxyMainLogPath(clean)
+	// 路径清不干净的（跳出上级、绝对路径、盘符）认不出是哪份文件，写入也一定会被拒：正文一律不留
+	strip := !ok || ops.ProxyMainLogPath(clean)
 	if !strip {
 		if name, _ := obj["inst"].(string); name != "" {
 			if i, err := c.get(name); err == nil && inodeKind(i, filepath.Join(i.Dir, filepath.FromSlash(clean))) != ops.ProxyConfigOther {

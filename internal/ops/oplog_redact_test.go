@@ -79,6 +79,27 @@ func TestRedactProxyForwardingSecret(t *testing.T) {
 	}
 }
 
+// 路径清不干净的（跳出上级、绝对路径、盘符），认不出是哪份文件，content、edits 一律不留。
+// 走到 redactArgs 的不只有执行（PrepareLog 之后），还有提案、拒绝、作废和直接 Record，这里要自己兜住。
+func TestRedactArgsUncleanPathDropsContent(t *testing.T) {
+	for _, path := range []string{"../forwarding.secret", `C:\servers\forwarding.secret`, "/plugins/Demo/forwarding-secret", `..\config\proxy.secret`} {
+		got := redactArgs(map[string]any{
+			"path": path, "mode": "replace",
+			"content": "unclean-path-secret",
+			"edits":   []any{map[string]any{"find": "unclean-path-find", "replace": "unclean-path-replace"}},
+		})
+		raw, _ := json.Marshal(got)
+		for _, s := range []string{"unclean-path-secret", "unclean-path-find", "unclean-path-replace"} {
+			if strings.Contains(string(raw), s) {
+				t.Errorf("%s 的记录不该留下 %s：%s", path, s, raw)
+			}
+		}
+		if !strings.Contains(string(raw), `"mode":"replace"`) {
+			t.Errorf("%s 的路径和模式应留着：%s", path, raw)
+		}
+	}
+}
+
 // 转义引号不能把密钥后半段留在遮罩外面。没改过的 "***" 行要换回磁盘上的原文，改过的值照提交的留。
 func TestForwardingSecretEscapesAndRestore(t *testing.T) {
 	cases := []struct{ in, want string }{
