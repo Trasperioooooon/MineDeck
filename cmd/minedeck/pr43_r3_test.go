@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -128,7 +129,8 @@ func TestPR43R3_S7_OfflinePasswdAndConfigReportWriteError(t *testing.T) {
 }
 
 // TestPR43R3_N4_SetupFailurePreservesExistingCert 验证 N4：
-// setup 在锁获取失败、/_local/config 失败或离线配置落盘失败时，均不得提前覆盖既有自签名证书与私钥。
+// setup 在锁获取失败、/_local/config 失败或离线配置落盘失败时，均不得提前覆盖正在用的自签名证书与私钥
+// （配置指着它们；不在用时先写证书、后提交配置，见 TestPR43R3Fix_OnlineSetupCertNotInUse 等）。
 func TestPR43R3_N4_SetupFailurePreservesExistingCert(t *testing.T) {
 	saveCLIEnv(t)
 	t.Cleanup(app.SetLinuxHeadlessForTest(true))
@@ -147,6 +149,11 @@ func TestPR43R3_N4_SetupFailurePreservesExistingCert(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(keyPath, keySentinel, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// 配置指着这一对：正在用
+		cfg, _ := json.Marshal(map[string]any{"source": "auto", "tlsCertFile": certPath, "tlsKeyFile": keyPath})
+		if err := os.WriteFile(filepath.Join(dir, "config.json"), cfg, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return certPath, keyPath, certSentinel, keySentinel
@@ -199,10 +206,8 @@ func TestPR43R3_N4_SetupFailurePreservesExistingCert(t *testing.T) {
 	t.Run("OfflineConfigWriteFailurePreservesCert", func(t *testing.T) {
 		dir := t.TempDir()
 		certPath, keyPath, wantCert, wantKey := seedExistingCert(t, dir)
-		// 占住 config.json 模拟离线写配置失败
-		if err := os.Mkdir(filepath.Join(dir, "config.json"), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		// 写 config.json 时换成同名文件夹，模拟离线写配置失败（读配置时它还在，能认出证书正在用）
+		failConfigWriteOnce(t, dir)
 		handled, code, _, _ := runSubcmdWithAllIO(t, "Str0ng!N4Disk#2026\n", "setup", "--datadir", dir,
 			"--accept-tos", "--password-stdin", "--mode", "public", "--host", "panel.example.test")
 		if !handled || code == 0 {

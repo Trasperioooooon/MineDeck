@@ -767,7 +767,8 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 }
 
 // configWrittenError /_local/config 已经把配置写进 config.json、只是后面的步骤失败了。报错里多带 configWritten: true，
-// 命令行凭它分清「配置已生效」和别的失败（setup 据此照样写证书，见 cmd/minedeck 的 runSetupCmd），不靠比对报错文字。
+// 命令行凭它分清「配置已生效」和别的失败（setup 重新生成正在用的那一对自签证书时据此照样写证书，见 cmd/minedeck 的 runSetupCmd），
+// 不靠比对报错文字。
 type configWrittenError struct{ error }
 
 func (e configWrittenError) Unwrap() error { return e.error }

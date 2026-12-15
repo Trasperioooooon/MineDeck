@@ -1,16 +1,19 @@
 package main
 
 import (
-	"errors"
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"minedeck/internal/app"
+	"minedeck/internal/atomicfile"
 )
 
-// PR #43 第三轮整改复核以后合并前的几处小改（setup 写证书的先后、离线命令的会话文件）。
+// PR #43 第三轮整改复核以后合并前的几处小改（setup 自签证书和配置谁先落地、离线命令的会话文件）。
 
 type localCall struct {
 	path    string
@@ -60,112 +63,266 @@ func runPublicSetup(t *testing.T, dir, pw string) (code int, stderr string) {
 	return code, stderr
 }
 
-// TestPR43R3Fix_OnlineSetupWritesCertAfterConfigWritten 服务开着时 setup 开自签 HTTPS：
-// /_local/config 回「配置已写入但清空会话文件失败」（带 configWritten）时配置已经生效，证书照样要写上，命令照样报错；
-// 回的是别的错误时配置没生效，不写证书。
-func TestPR43R3Fix_OnlineSetupWritesCertAfterConfigWritten(t *testing.T) {
+// selfSignedPaths 内置自签证书和私钥在数据目录里的位置。
+func selfSignedPaths(dir string) (string, string) {
+	return filepath.Join(dir, "data", app.SelfSignedCertFilename), filepath.Join(dir, "data", app.SelfSignedKeyFilename)
+}
+
+func isPEMFile(p string) bool {
+	b, err := os.ReadFile(p)
+	return err == nil && strings.Contains(string(b), "-----BEGIN ")
+}
+
+// seedInUseSelfSigned 放一对占位的内置自签证书，并让 config.json 指着它们：这对证书正在用。
+func seedInUseSelfSigned(t *testing.T, dir string) (certPath, keyPath string, certBody, keyBody []byte) {
+	t.Helper()
+	certPath, keyPath = selfSignedPaths(dir)
+	if err := os.MkdirAll(filepath.Dir(certPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	certBody, keyBody = []byte("IN-USE-CERT-SENTINEL"), []byte("IN-USE-KEY-SENTINEL")
+	if err := os.WriteFile(certPath, certBody, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, keyBody, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := json.Marshal(map[string]any{
+		"source": "auto", "listenMode": "lan", "listenLan": true, "tosAccepted": true, "onboarded": true,
+		"tlsCertFile": certPath, "tlsKeyFile": keyPath,
+	})
+	seedConfigJSON(t, dir, string(cfg))
+	return certPath, keyPath, certBody, keyBody
+}
+
+func fileEquals(p string, want []byte) bool {
+	b, err := os.ReadFile(p)
+	return err == nil && bytes.Equal(b, want)
+}
+
+// failConfigWriteOnce 下一次写 config.json 时，在换上新文件之前把它换成同名文件夹，让这次写盘失败。
+func failConfigWriteOnce(t *testing.T, dir string) {
+	t.Helper()
+	target := filepath.Clean(filepath.Join(dir, "config.json"))
+	old := atomicfile.Hook
+	t.Cleanup(func() { atomicfile.Hook = old })
+	var once sync.Once
+	atomicfile.Hook = func(p string) {
+		if !strings.EqualFold(filepath.Clean(p), target) {
+			return
+		}
+		once.Do(func() {
+			_ = os.Remove(target)
+			_ = os.Mkdir(target, 0o700)
+		})
+	}
+}
+
+// TestPR43R3Fix_OnlineSetupCertNotInUse 服务开着时第一次开自签（配置没指着内置证书）：先写证书再提交配置；
+// 写证书失败时根本不调 /_local/config，配置一点不动；配置被拒时刚写的证书留着没人用。
+func TestPR43R3Fix_OnlineSetupCertNotInUse(t *testing.T) {
 	saveCLIEnv(t)
 	t.Cleanup(app.SetLinuxHeadlessForTest(true))
 
-	t.Run("ConfigWrittenStillWritesCert", func(t *testing.T) {
+	t.Run("CertWrittenBeforeConfig", func(t *testing.T) {
 		dir := t.TempDir()
+		certPath, keyPath := selfSignedPaths(dir)
+		var certReadyAtSubmit bool
 		calls := stubRunningService(t, func(n int, _ string) error {
 			if n == 1 {
-				return &localSocketError{Status: 500, Msg: "配置已写入但清空会话文件失败：模拟写盘失败", ConfigWritten: true}
+				certReadyAtSubmit = isPEMFile(certPath) && isPEMFile(keyPath)
 			}
 			return nil
 		})
-		code, stderr := runPublicSetup(t, dir, "Str0ng!R3FixA#2026")
-		if code == 0 || !strings.Contains(stderr, "配置已写入") {
-			t.Fatalf("want nonzero exit reporting the config-written error, got code=%d stderr=%s", code, stderr)
+		if code, stderr := runPublicSetup(t, dir, "Str0ng!R3FixA#2026"); code != 0 {
+			t.Fatalf("setup failed: code=%d stderr=%s", code, stderr)
 		}
-		for _, name := range []string{app.SelfSignedCertFilename, app.SelfSignedKeyFilename} {
-			b, err := os.ReadFile(filepath.Join(dir, "data", name))
-			if err != nil || !strings.Contains(string(b), "-----BEGIN ") {
-				t.Fatalf("config already points at %s, it must be written: err=%v", name, err)
-			}
-		}
-		if len(*calls) != 1 {
-			t.Fatalf("cert write succeeded, no rollback call expected, got %d calls", len(*calls))
+		if len(*calls) != 1 || !certReadyAtSubmit {
+			t.Fatalf("cert not in use: it must be written before /_local/config (calls=%d, certReadyAtSubmit=%v)", len(*calls), certReadyAtSubmit)
 		}
 	})
 
-	t.Run("OtherErrorDoesNotWriteCert", func(t *testing.T) {
+	t.Run("CertWriteFailsSubmitsNothing", func(t *testing.T) {
 		dir := t.TempDir()
-		stubRunningService(t, func(int, string) error {
+		blockSelfSignedCert(t, dir)
+		calls := stubRunningService(t, func(int, string) error { return nil })
+		code, stderr := runPublicSetup(t, dir, "Str0ng!R3FixB#2026")
+		if code == 0 || !strings.Contains(stderr, "写入自签名 HTTPS 证书失败") {
+			t.Fatalf("want cert write failure, got code=%d stderr=%s", code, stderr)
+		}
+		if len(*calls) != 0 {
+			t.Fatalf("cert write failed: no config may be submitted, got %+v", *calls)
+		}
+	})
+
+	t.Run("ConfigRejectedLeavesUnusedCert", func(t *testing.T) {
+		dir := t.TempDir()
+		certPath, _ := selfSignedPaths(dir)
+		calls := stubRunningService(t, func(int, string) error {
 			return &localSocketError{Status: 400, Msg: "无效监听模式"}
 		})
-		if code, _ := runPublicSetup(t, dir, "Str0ng!R3FixB#2026"); code == 0 {
+		if code, _ := runPublicSetup(t, dir, "Str0ng!R3FixC#2026"); code == 0 {
 			t.Fatalf("want nonzero exit")
 		}
-		if _, err := os.Stat(filepath.Join(dir, "data", app.SelfSignedCertFilename)); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("config was not written, cert must not be written either: %v", err)
+		if len(*calls) != 1 || !isPEMFile(certPath) {
+			t.Fatalf("config rejected: one submit, and the already written cert just stays unused (calls=%d)", len(*calls))
 		}
 	})
 }
 
-// TestPR43R3Fix_OnlineSetupCertWriteFailureRevertsCertPaths 服务开着时 setup 已经提交了配置、写证书却失败：
-// 再调一次 /_local/config 把证书路径改回提交之前的值；改回也失败时两个错误一起报。
-func TestPR43R3Fix_OnlineSetupCertWriteFailureRevertsCertPaths(t *testing.T) {
+// TestPR43R3Fix_OnlineSetupCertInUse 服务开着时重跑 setup、重新生成正在用的那一对内置证书：先提交配置、后写证书；
+// /_local/config 回 configWritten 的 500 时照样写；配置被拒时正在用的那一对不动；写证书失败时如实报错，不再调接口改回什么。
+func TestPR43R3Fix_OnlineSetupCertInUse(t *testing.T) {
 	saveCLIEnv(t)
 	t.Cleanup(app.SetLinuxHeadlessForTest(true))
-	const prevCfg = `{"source":"auto","listenMode":"lan","listenLan":true,"tlsCertFile":"/srv/old/cert.pem","tlsKeyFile":"/srv/old/key.pem"}`
 
-	assertRevertCall := func(t *testing.T, calls []localCall) {
-		t.Helper()
-		if len(calls) != 2 || calls[1].path != "/_local/config" {
-			t.Fatalf("want a second /_local/config call to revert cert paths, got %+v", calls)
-		}
-		p := calls[1].payload
-		if len(p) != 2 || p["tlsCertFile"] != "/srv/old/cert.pem" || p["tlsKeyFile"] != "/srv/old/key.pem" {
-			t.Fatalf("revert call must only restore the previous cert paths, got %v", p)
-		}
-	}
-
-	t.Run("RevertSucceeds", func(t *testing.T) {
+	t.Run("ConfigBeforeCert", func(t *testing.T) {
 		dir := t.TempDir()
-		seedConfigJSON(t, dir, prevCfg)
-		blockSelfSignedCert(t, dir)
-		calls := stubRunningService(t, func(int, string) error { return nil })
-		code, stderr := runPublicSetup(t, dir, "Str0ng!R3FixC#2026")
-		if code == 0 || !strings.Contains(stderr, "写入自签名 HTTPS 证书失败") || !strings.Contains(stderr, "已改回原值") {
-			t.Fatalf("want cert write failure reported with paths reverted, got code=%d stderr=%s", code, stderr)
-		}
-		assertRevertCall(t, *calls)
-	})
-
-	t.Run("RevertFailsReportsBoth", func(t *testing.T) {
-		dir := t.TempDir()
-		seedConfigJSON(t, dir, prevCfg)
-		blockSelfSignedCert(t, dir)
-		calls := stubRunningService(t, func(n int, _ string) error {
-			if n == 2 {
-				return &localSocketError{Status: 400, Msg: "模拟改回被拒"}
+		certPath, keyPath, certBody, keyBody := seedInUseSelfSigned(t, dir)
+		var untouchedAtSubmit bool
+		stubRunningService(t, func(n int, _ string) error {
+			if n == 1 {
+				untouchedAtSubmit = fileEquals(certPath, certBody) && fileEquals(keyPath, keyBody)
 			}
 			return nil
 		})
-		code, stderr := runPublicSetup(t, dir, "Str0ng!R3FixD#2026")
-		if code == 0 || !strings.Contains(stderr, "写入自签名 HTTPS 证书失败") || !strings.Contains(stderr, "模拟改回被拒") {
-			t.Fatalf("want both the cert write error and the revert error, got code=%d stderr=%s", code, stderr)
+		if code, stderr := runPublicSetup(t, dir, "Str0ng!R3FixD#2026"); code != 0 {
+			t.Fatalf("setup failed: code=%d stderr=%s", code, stderr)
 		}
-		assertRevertCall(t, *calls)
+		if !untouchedAtSubmit {
+			t.Fatalf("cert in use: it must not be replaced before the config is submitted")
+		}
+		if !isPEMFile(certPath) || !isPEMFile(keyPath) {
+			t.Fatalf("new cert must be written after the config is submitted")
+		}
 	})
 
-	t.Run("ConfigWrittenAndCertFailsReportsAll", func(t *testing.T) {
+	t.Run("ConfigWrittenStillWritesCert", func(t *testing.T) {
 		dir := t.TempDir()
-		seedConfigJSON(t, dir, prevCfg)
-		blockSelfSignedCert(t, dir)
-		calls := stubRunningService(t, func(n int, _ string) error {
-			if n == 1 {
-				return &localSocketError{Status: 500, Msg: "配置已写入但清空会话文件失败：模拟写盘失败", ConfigWritten: true}
-			}
-			return nil
+		certPath, _, _, _ := seedInUseSelfSigned(t, dir)
+		calls := stubRunningService(t, func(int, string) error {
+			return &localSocketError{Status: 500, Msg: "配置已写入但清空会话文件失败：模拟写盘失败", ConfigWritten: true}
 		})
 		code, stderr := runPublicSetup(t, dir, "Str0ng!R3FixE#2026")
+		if code == 0 || !strings.Contains(stderr, "配置已写入") {
+			t.Fatalf("want nonzero exit reporting the config-written error, got code=%d stderr=%s", code, stderr)
+		}
+		if len(*calls) != 1 || !isPEMFile(certPath) {
+			t.Fatalf("config already written: the new cert must still be written (calls=%d)", len(*calls))
+		}
+	})
+
+	t.Run("ConfigRejectedKeepsInUseCert", func(t *testing.T) {
+		dir := t.TempDir()
+		certPath, keyPath, certBody, keyBody := seedInUseSelfSigned(t, dir)
+		stubRunningService(t, func(int, string) error { return &localSocketError{Status: 400, Msg: "无效监听模式"} })
+		if code, _ := runPublicSetup(t, dir, "Str0ng!R3FixF#2026"); code == 0 {
+			t.Fatalf("want nonzero exit")
+		}
+		if !fileEquals(certPath, certBody) || !fileEquals(keyPath, keyBody) {
+			t.Fatalf("config rejected: the cert pair in use must stay as it was")
+		}
+	})
+
+	t.Run("CertWriteFailsReportsBothNoRevert", func(t *testing.T) {
+		dir := t.TempDir()
+		certPath, _, _, _ := seedInUseSelfSigned(t, dir)
+		if err := os.Remove(certPath); err != nil {
+			t.Fatal(err)
+		}
+		blockSelfSignedCert(t, dir)
+		calls := stubRunningService(t, func(int, string) error {
+			return &localSocketError{Status: 500, Msg: "配置已写入但清空会话文件失败：模拟写盘失败", ConfigWritten: true}
+		})
+		code, stderr := runPublicSetup(t, dir, "Str0ng!R3FixG#2026")
 		if code == 0 || !strings.Contains(stderr, "配置已写入") || !strings.Contains(stderr, "写入自签名 HTTPS 证书失败") {
 			t.Fatalf("want both the config-written error and the cert error, got code=%d stderr=%s", code, stderr)
 		}
-		assertRevertCall(t, *calls)
+		if len(*calls) != 1 {
+			t.Fatalf("no revert call expected any more, got %+v", *calls)
+		}
+	})
+}
+
+// TestPR43R3Fix_OfflineSetupCertNotInUse 服务停着时第一次开自签：先写证书再写配置。
+// 写证书失败时 config.json 一字不变；写配置失败时刚写的证书已经在那里（没人用）。
+func TestPR43R3Fix_OfflineSetupCertNotInUse(t *testing.T) {
+	saveCLIEnv(t)
+	t.Cleanup(app.SetLinuxHeadlessForTest(true))
+
+	t.Run("CertWriteFailsConfigUnchanged", func(t *testing.T) {
+		dir := t.TempDir()
+		if handled, code, out := runSubcmdWithIO(t, "Str0ng!R3FixH#2026\n", "setup", "--datadir", dir, "--accept-tos", "--password-stdin", "--mode", "lan"); !handled || code != 0 {
+			t.Fatalf("initial lan setup failed: code=%d out=%s", code, out)
+		}
+		before, err := os.ReadFile(filepath.Join(dir, "config.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		blockSelfSignedCert(t, dir)
+		code, stderr := runPublicSetup(t, dir, "An0ther!R3FixH#2026")
+		if code == 0 || !strings.Contains(stderr, "写入自签名 HTTPS 证书失败") {
+			t.Fatalf("want cert write failure, got code=%d stderr=%s", code, stderr)
+		}
+		after, err := os.ReadFile(filepath.Join(dir, "config.json"))
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("cert write failed before anything was committed: config.json must be unchanged (err=%v)", err)
+		}
+	})
+
+	t.Run("CertWrittenBeforeConfig", func(t *testing.T) {
+		dir := t.TempDir()
+		certPath, keyPath := selfSignedPaths(dir)
+		failConfigWriteOnce(t, dir)
+		if code, _ := runPublicSetup(t, dir, "Str0ng!R3FixI#2026"); code == 0 {
+			t.Fatalf("want nonzero exit when config.json cannot be written")
+		}
+		if !isPEMFile(certPath) || !isPEMFile(keyPath) {
+			t.Fatalf("cert not in use: it must already be written before config.json is written")
+		}
+	})
+}
+
+// TestPR43R3Fix_OfflineSetupCertInUse 服务停着时重跑 setup、重新生成正在用的那一对：先写配置、后写证书。
+// 写配置失败时正在用的那一对不动；写证书失败时如实报错，配置保持提交后的样子（不回滚），会话文件照样清。
+func TestPR43R3Fix_OfflineSetupCertInUse(t *testing.T) {
+	saveCLIEnv(t)
+	t.Cleanup(app.SetLinuxHeadlessForTest(true))
+
+	t.Run("ConfigWriteFailsKeepsInUseCert", func(t *testing.T) {
+		dir := t.TempDir()
+		certPath, keyPath, certBody, keyBody := seedInUseSelfSigned(t, dir)
+		failConfigWriteOnce(t, dir)
+		if code, _ := runPublicSetup(t, dir, "Str0ng!R3FixJ#2026"); code == 0 {
+			t.Fatalf("want nonzero exit when config.json cannot be written")
+		}
+		if !fileEquals(certPath, certBody) || !fileEquals(keyPath, keyBody) {
+			t.Fatalf("cert in use: it must not be replaced before the config is written")
+		}
+	})
+
+	t.Run("CertWriteFailsKeepsCommittedConfig", func(t *testing.T) {
+		dir := t.TempDir()
+		certPath, _, _, _ := seedInUseSelfSigned(t, dir)
+		if err := os.Remove(certPath); err != nil {
+			t.Fatal(err)
+		}
+		blockSelfSignedCert(t, dir)
+		sessFile := filepath.Join(dir, "data", "sessions.json")
+		if err := os.WriteFile(sessFile, []byte(`{"version":1,"sessions":[{"id":"old-sess-r3fix"}]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, stderr := runPublicSetup(t, dir, "Str0ng!R3FixK#2026")
+		if code == 0 || !strings.Contains(stderr, "写入自签名 HTTPS 证书失败") {
+			t.Fatalf("want cert write failure reported, got code=%d stderr=%s", code, stderr)
+		}
+		cfg, ok := readConfigReadOnly(dir)
+		if !ok || cfg.ListenMode != app.ListenModePublic || !strings.HasPrefix(cfg.AccessPasswordHash, "$2") || cfg.TLSCertFile != certPath {
+			t.Fatalf("config must stay as committed (no rollback), got ok=%v mode=%q cert=%q", ok, cfg.ListenMode, cfg.TLSCertFile)
+		}
+		if b, _ := os.ReadFile(sessFile); strings.Contains(string(b), "old-sess-r3fix") {
+			t.Fatalf("config with the new password was committed: sessions.json must still be cleared, got %s", b)
+		}
 	})
 }
 
@@ -183,20 +340,6 @@ func TestPR43R3Fix_LocalSocketHTTPErrorKeepsTextAndConfigWritten(t *testing.T) {
 	err = localSocketHTTPError(502, []byte("bad gateway"))
 	if err.Error() != "HTTP 502: bad gateway" || isConfigWrittenErr(err) {
 		t.Fatalf("non-JSON body: got %q", err.Error())
-	}
-}
-
-// TestPR43R3Fix_OfflineSetupReportsRollbackFailure 服务停着时 setup 写证书失败、把配置改回原样也失败（比如旧配置里
-// 留着现在不再接受的受信反代写法）：两个错误一起报，不丢掉改回的错误。
-func TestPR43R3Fix_OfflineSetupReportsRollbackFailure(t *testing.T) {
-	saveCLIEnv(t)
-	t.Cleanup(app.SetLinuxHeadlessForTest(true))
-	dir := t.TempDir()
-	seedConfigJSON(t, dir, `{"source":"auto","listenMode":"local","trustedProxies":["nginx-host"]}`)
-	blockSelfSignedCert(t, dir)
-	code, stderr := runPublicSetup(t, dir, "Str0ng!R3FixF#2026")
-	if code == 0 || !strings.Contains(stderr, "写入自签名 HTTPS 证书失败") || !strings.Contains(stderr, "改回 setup 之前的样子也失败了") {
-		t.Fatalf("want both the cert write error and the rollback error, got code=%d stderr=%s", code, stderr)
 	}
 }
 

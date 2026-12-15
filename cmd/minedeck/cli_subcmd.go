@@ -203,24 +203,17 @@ func isConfigWrittenErr(err error) bool {
 	return errors.As(err, &le) && le.ConfigWritten
 }
 
-// revertOnlineCertPaths 在线 setup 提交配置以后写自签证书失败：再调一次 /_local/config，把证书路径改回提交之前的值，
-// 免得配置指向写不出来的证书、下次重启服务起不来。返回写证书的错误，改回失败时连同改回的错误一起返回。
-// 证书路径本来就是这两个（重新生成内置自签证书）时没有可改回的，只报写证书的错误。
-func revertOnlineCertPaths(dataDir string, prev app.Config, certPath, keyPath string, writeErr error) error {
-	if prev.TLSCertFile == certPath && prev.TLSKeyFile == keyPath {
-		return fmt.Errorf("写入自签名 HTTPS 证书失败：%w", writeErr)
+// selfSignedCertInUse 这次要写的内置自签证书是不是正在用的那一对：setup 之前的配置已经指着这两个路径
+// （重跑 setup、重新生成同一对内置证书）。
+func selfSignedCertInUse(prev app.Config, certPath, keyPath string) bool {
+	return prev.TLSCertFile == certPath && prev.TLSKeyFile == keyPath
+}
+
+func writeSetupSelfSignedCert(dataDir string, certPEM, keyPEM []byte) error {
+	if _, _, err := web.WriteSelfSignedCertPEM(dataDir, certPEM, keyPEM); err != nil {
+		return fmt.Errorf("写入自签名 HTTPS 证书失败：%w", err)
 	}
-	rbErr := callLocalSocketFn(dataDir, "/_local/config", map[string]any{
-		"tlsCertFile": prev.TLSCertFile,
-		"tlsKeyFile":  prev.TLSKeyFile,
-	}, nil)
-	if rbErr != nil {
-		return errors.Join(
-			fmt.Errorf("写入自签名 HTTPS 证书失败：%w", writeErr),
-			fmt.Errorf("把配置里的证书路径改回原值也失败了，请处理好以后重新运行 setup：%w", rbErr),
-		)
-	}
-	return fmt.Errorf("写入自签名 HTTPS 证书失败（配置里的证书路径已改回原值）：%w", writeErr)
+	return nil
 }
 
 // runSingleWriter 执行跨进程「单写者」路由：
@@ -482,9 +475,20 @@ func runSetupCmd(globalDir string, args []string) error {
 	accept := true
 	onboarded := true
 	var restartRequired bool
+	// 自签证书和配置谁先落地，看这对证书这次在不在用（在线、离线一样）：
+	//   - 不在用（第一次开自签，或者原来是别的证书、没有证书）：先写证书，写不成就报错退出、什么配置都不提交；
+	//     写成了再提交配置。配置提交失败时刚写的证书留在那里没人用，不用删、也不用改回什么。
+	//   - 在用（重跑 setup、重新生成同一对）：先提交配置、后写证书，免得配置被拒时已经把正在用的那一对换掉。
+	//     写证书失败时原来那一对还在原处、配置本来就指着它们，如实报错就行。
+	// 这样无论哪一步失败，配置都不会指向不存在的证书。
 	err = runSingleWriter(dataDir, func() error {
-		// 写证书失败时要把配置里的证书路径改回去，先记下现在的（运行中的服务存盘的那份）
-		prevCfg, _ := readConfigReadOnly(dataDir)
+		prevCfg, _ := readConfigReadOnly(dataDir) // 运行中的服务存盘的那份
+		certFirst := len(selfCertPEM) > 0 && !selfSignedCertInUse(prevCfg, certPath, keyPath)
+		if certFirst {
+			if err := writeSetupSelfSignedCert(dataDir, selfCertPEM, selfKeyPEM); err != nil {
+				return err
+			}
+		}
 		payload := map[string]any{
 			"listenMode":     mode,
 			"localPort":      *localPortFlag,
@@ -506,10 +510,10 @@ func runSetupCmd(globalDir string, args []string) error {
 		if cfgErr != nil && !isConfigWrittenErr(cfgErr) {
 			return cfgErr
 		}
-		// 到这里配置已经生效（包括「配置已写入但清空会话文件失败」）：证书照样写上，免得配置指向不存在的证书、下次重启服务起不来
-		if len(selfCertPEM) > 0 {
-			if _, _, werr := web.WriteSelfSignedCertPEM(dataDir, selfCertPEM, selfKeyPEM); werr != nil {
-				return errors.Join(cfgErr, revertOnlineCertPaths(dataDir, prevCfg, certPath, keyPath, werr))
+		// 在用的那一对：配置已经生效（包括「配置已写入但清空会话文件失败」）以后再换上新的
+		if len(selfCertPEM) > 0 && !certFirst {
+			if err := writeSetupSelfSignedCert(dataDir, selfCertPEM, selfKeyPEM); err != nil {
+				return errors.Join(cfgErr, err)
 			}
 		}
 		if cfgErr != nil {
@@ -521,7 +525,12 @@ func runSetupCmd(globalDir string, args []string) error {
 		if _, err := web.LoadOrCreateLocalToken(); err != nil {
 			return err
 		}
-		prevCfg := app.GetConfig()
+		certFirst := len(selfCertPEM) > 0 && !selfSignedCertInUse(app.GetConfig(), certPath, keyPath)
+		if certFirst {
+			if err := writeSetupSelfSignedCert(dataDir, selfCertPEM, selfKeyPEM); err != nil {
+				return err
+			}
+		}
 		if _, err := app.UpdateConfigStrict(func(c *app.Config) error {
 			c.ListenMode = mode
 			c.ListenLAN = mode != app.ListenModeLocal
@@ -538,16 +547,10 @@ func runSetupCmd(globalDir string, args []string) error {
 		}); err != nil {
 			return err
 		}
-		if len(selfCertPEM) > 0 {
-			if _, _, werr := web.WriteSelfSignedCertPEM(dataDir, selfCertPEM, selfKeyPEM); werr != nil {
-				certErr := fmt.Errorf("写入自签名 HTTPS 证书失败：%w", werr)
-				if _, rbErr := app.UpdateConfigStrict(func(c *app.Config) error {
-					*c = prevCfg
-					return nil
-				}); rbErr != nil {
-					return errors.Join(certErr, fmt.Errorf("把配置改回 setup 之前的样子也失败了：%w", rbErr))
-				}
-				return certErr
+		if len(selfCertPEM) > 0 && !certFirst {
+			if err := writeSetupSelfSignedCert(dataDir, selfCertPEM, selfKeyPEM); err != nil {
+				// 配置（连同新密码）已经提交：会话文件照样清，两个错误一起报
+				return errors.Join(err, clearOfflineSessionsFile())
 			}
 		}
 		return clearOfflineSessionsFile()
