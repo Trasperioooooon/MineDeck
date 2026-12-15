@@ -548,17 +548,26 @@ func TestRemoteHashKeyedAndSecretMetadata(t *testing.T) {
 		t.Fatalf("远程提案 Pre 应为远程带密钥指纹：%v %+v", err, rp)
 	}
 
-	// 4. 游戏服根目录同名文件不算代理主配置（即使 plugins 下硬链接到游戏服根的 velocity.toml，AI 仍可读）。
+	// 4. 游戏服根目录里碰巧有 velocity.toml、又被硬链接到插件目录时：按文件身份认，不看核心（和这个 PR 之前一样），
+	//    AI 照旧拦下，远程读到的密钥照旧遮住。按请求路径认主配置才只认代理端自己的核心（见上面白名单以外那几条）。
 	paperDir := dirs["生存服"]
+	if err := os.WriteFile(filepath.Join(paperDir, "velocity.toml"), []byte("bind = \"should-not-open\"\nforwarding-secret = \"paper-alias-secret\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	paperAlias := filepath.Join(paperDir, "plugins", "Demo", "alias.toml")
 	if err := os.MkdirAll(filepath.Dir(paperAlias), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Link(filepath.Join(paperDir, "velocity.toml"), paperAlias); err == nil {
-		var paperRead map[string]any
-		if err := do(t, reg, bot, "instance.config.read", `{"inst":"生存服","path":"plugins/Demo/alias.toml"}`, &paperRead); err != nil {
-			t.Fatalf("游戏服根目录同名文件不算代理主配置，不应误拦插件目录文件：%v", err)
+		if _, err := reg.Do(ctx, bot, "instance.config.read", ops.Args(`{"inst":"生存服","path":"plugins/Demo/alias.toml"}`)); err == nil || !strings.Contains(err.Error(), "界面") {
+			t.Fatalf("游戏服里指回根目录 velocity.toml 的硬链接，AI 应照旧拦下：%v", err)
 		}
+		var paperRead struct{ Content string }
+		if err := do(t, reg, lan, "instance.config.read", `{"inst":"生存服","path":"plugins/Demo/alias.toml"}`, &paperRead); err != nil || strings.Contains(paperRead.Content, "paper-alias-secret") {
+			t.Fatalf("游戏服里指回根目录 velocity.toml 的硬链接，远程读不该看到密钥原文：%v %q", err, paperRead.Content)
+		}
+	} else {
+		t.Logf("建不了硬链接，第 4 步跳过：%v", err)
 	}
 }
 

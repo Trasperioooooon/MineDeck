@@ -669,16 +669,14 @@ func proxyFileKind(i *inst.Instance, abs, rel string) ops.ProxyConfigKind {
 	return ops.ProxyConfigOther
 }
 
-// inodeSpec abs 和这台代理端根目录里归属本核心的主配置文件是不是同一个文件（按 os.SameFile）。
-// 游戏服一律不算；对不上或文件还不存在时返回 false。
+// inodeSpec abs 和这台服务器根目录里三份主配置之一是不是同一个文件（按 os.SameFile）。对不上或文件还不存在时返回 false。
+// 这里不看核心、也不分代理端和游戏服（和这个 PR 之前一样）：根目录里有这几个名字的文件、又被链接到别处时，
+// 宁可照旧拦住 AI、对远程遮住密钥。按请求路径认主配置（proxyMainSpec）才只认这台代理端自己的核心。
 func inodeSpec(i *inst.Instance, abs string) (ops.ProxyMainFileSpec, bool) {
-	if i == nil || mcsrc.KindOf(i.Core) != mcsrc.KindProxy {
+	if i == nil {
 		return ops.ProxyMainFileSpec{}, false
 	}
 	for _, spec := range ops.ProxyMainFiles {
-		if mcsrc.Core(spec.Core) != i.Core {
-			continue
-		}
 		if sameFileAs(abs, filepath.Join(i.Dir, spec.Name)) {
 			return spec, true
 		}
