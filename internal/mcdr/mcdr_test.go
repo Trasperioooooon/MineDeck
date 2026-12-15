@@ -93,6 +93,11 @@ func TestMCDRParseStartCommandBlockScalar(t *testing.T) {
 			name: "chomp before indent indicator",
 			cfg:  "working_directory: server\nstart_command: >+2 # folded\n\n  java -jar fabric.jar\nhandler: vanilla_handler\nplugin_directories:\n- plugins\n",
 		},
+		{
+			// Windows 上用记事本存的 config.yml：开头带 BOM，换行是 CRLF。
+			name: "crlf and bom",
+			cfg:  "\uFEFFworking_directory: server\r\nstart_command: |-\r\n  java -Xmx2G\r\n  -jar server.jar nogui\r\nhandler: vanilla_handler\r\nplugin_directories:\r\n- plugins\r\n",
+		},
 	}
 	for _, tc := range validCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -156,6 +161,10 @@ func TestMCDRParseStartCommandBlockScalar(t *testing.T) {
 		{
 			name: "invalid block header comment without space",
 			cfg:  "working_directory: server\nstart_command: |-#nospace\n  java -jar server.jar\nhandler: vanilla_handler\nplugin_directories: [plugins]\n",
+		},
+		{
+			name: "crlf blank lines then key",
+			cfg:  "working_directory: server\r\nstart_command: |-\r\n\r\n   \r\nhandler: vanilla_handler\r\nplugin_directories: [plugins]\r\n",
 		},
 	}
 	for _, tc := range emptyCases {

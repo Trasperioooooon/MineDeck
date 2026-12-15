@@ -93,11 +93,18 @@ func TestInstanceListMCDR(t *testing.T) {
 	}
 	// AI 调用 instance.settings.set 时 mcdrNoticeDismissed 会被 HumanParams 剥离，不能替用户关闭提示。
 	aiCaller := ops.Caller{Source: ops.SrcAssistant, Actor: "AI"}
-	if _, err := reg.Do(t.Context(), aiCaller, "instance.settings.set", ops.ArgsOf(map[string]any{
+	aiRes, err := reg.Do(t.Context(), aiCaller, "instance.settings.set", ops.ArgsOf(map[string]any{
 		"inst":                "生存服",
 		"mcdrNoticeDismissed": true,
-	})); err == nil {
-		// Write 操作 AI 直接 Do 应被拦（需走提案），若被拦或剥离都不应把字段置 true
+	}))
+	if err != nil {
+		t.Fatalf("AI 发起写操作应生成提案而不是报错：%v", err)
+	}
+	// 写操作由 AI 发起时只生成提案，不直接执行；提案里要执行的参数也不能带上只能由人决定的这一项。
+	if prop, ok := aiRes.(*ops.Proposal); !ok {
+		t.Fatalf("AI 发起写操作应只生成提案：%T", aiRes)
+	} else if strings.Contains(string(prop.Args), "mcdrNoticeDismissed") {
+		t.Fatalf("提案参数不应带 mcdrNoticeDismissed：%s", prop.Args)
 	}
 	if op := reg.Op("instance.settings.set"); op == nil {
 		t.Fatal("缺少 instance.settings.set")
