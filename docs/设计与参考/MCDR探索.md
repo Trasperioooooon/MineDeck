@@ -70,11 +70,11 @@ PR #51 复审时提的，合进来之前都改了：
 
 复审还提了几条：自定义 handler、键带引号、行内列表跨行认不出，写进了上面「识别怎么认」，不改（漏判比误判安全）；`working_directory` 没写时按 MCDR 的默认值 `server` 处理，不再当成当前文件夹；原位置接管的备注里说明会改写游戏文件夹里的 `run.bat`（原有的另存）和 Forge / NeoForge 的 `user_jvm_args.txt`，再用 MCDR 启动时，端口已被占用会拦下；导入现成服务端压缩包时，包里是 MCDR 根目录的同样拦下，导入失败，照原来的做法删掉解压到一半的文件夹。
 
-界面上（作者 2026-12-12 定，照复审的建议）：详情页头那条提示能关掉，关掉后记在这台服务器的 `instance.json` 里（`mcdrNoticeDismissed`），以后不再出现；那句长说明只留在接管第一步的识别结果里，封面上「已识别 MCDR」的标签不再带悬停说明，第二步的提示框换成按「复制到 MineDeck / 在原位置接管」区分的一句短话。
+界面上（作者 2026-12-12 定，照复审的建议）：详情页头那条提示能关掉，关掉后记在这台服务器的 `instance.json` 里（`mcdrNoticeDismissed`，走单独的「关掉 MCDR 提示」，见下一节），以后不再出现；那句长说明只留在接管第一步的识别结果里，封面上「已识别 MCDR」的标签不再带悬停说明，第二步的提示框换成按「复制到 MineDeck / 在原位置接管」区分的一句短话。
 
 ## 和 AI、操作层怎么错开
 
-- 没有新的操作。关掉详情页头的提示走的是已有的 `instance.settings.set`，`mcdrNoticeDismissed` 只能由人在界面上传，AI 发起时会被去掉。不把 `!!MCDR reload` 之类接进 `instance.command`。
+- 只多了一个操作 `instance.mcdrnotice.dismiss`（「关掉 MCDR 提示」，作者 2026-12-16 定为单独一步）：仅人工，AI 和 MCP 看不到；只改这台服务器 `instance.json` 里的 `mcdrNoticeDismissed`，不重写 `run.bat`，不占世界，还原备份、换地图时也能关；进操作记录。不把 `!!MCDR reload` 之类接进 `instance.command`。
 - 游戏内 AI 的命令白名单仍然只认游戏和 Bukkit 系命令。MCDR 的 `!!` 不在里面，也不加。
 - AI 伙伴是服务端模组，和 MCDR 的 Python 插件各走各的。MineDeck 直接启动时伙伴模组仍按原来的方式加载，MCDR 插件不会。
 - 操作层的确认卡片继续管 MineDeck 自己的写操作。不展示、不修改 MCDR 的权限档，避免两套「谁能做什么」出现在同一个面板里。
