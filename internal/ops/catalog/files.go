@@ -253,6 +253,7 @@ func (c *cat) fileOps() {
 			"代理端根目录的主配置也能读：Velocity 的 velocity.toml、forwarding.secret，Waterfall 的 config.yml。" +
 			"这个操作不给 AI 调这些主配置（读文件之前就拒绝，报错不随文件内容变化）。" +
 			"已登录的远程管理读不到 forwarding.secret 这类整份密钥的原文，只能看到它在不在和指纹；velocity.toml / config.yml 里的 forwarding-secret 那一行换成 ***。" +
+			"符号链接、目录联接、硬链接如果实际就是这些文件，远程和 AI 都按那份文件认，不能只看路径上的名字。" +
 			"不是文件管理器，服务器文件夹里别的路径一律不读。",
 		Params: withInst(map[string]*ops.Schema{
 			"path":  ops.String("相对实例目录的路径，如 config/create-common.toml、world/serverconfig；空串列出可读的目录").Len(0, 300),
@@ -285,6 +286,7 @@ func (c *cat) fileOps() {
 			if err != nil {
 				return nil, err
 			}
+			kind := proxyFileKind(i, abs, rel)
 			if err := refuseProxyMainToAI(caller, i, rel, abs); err != nil {
 				return nil, err
 			}
@@ -304,7 +306,8 @@ func (c *cat) fileOps() {
 			}
 			full := strings.ReplaceAll(decodeText(b), "\r\n", "\n")
 			// 远程管理看不到整份密钥。指纹仍给，好在整份替换时对上「是不是还是打开时那一版」，看不出原文。
-			if !caller.Local && ops.SecretConfigFile(rel) {
+			// 按实际文件认：plugins 下指回 forwarding.secret 的链接，名字不是密钥也一样不给原文。
+			if !caller.Local && kind == proxySecret {
 				return map[string]any{"path": rel, "size": st.Size(), "secret": true, "exists": true, "hash": textHash(full, true)}, nil
 			}
 			lines := strings.Split(full, "\n")
@@ -317,17 +320,13 @@ func (c *cat) fileOps() {
 			if start-1 < len(lines) {
 				content = strings.Join(lines[start-1:end], "\n")
 			}
-			if !caller.Local && (rel == "velocity.toml" || rel == "config.yml") {
+			if !caller.Local && kind.inlineSecret() {
 				content = ops.RedactForwardingSecretText(content)
 			}
 			return map[string]any{"path": rel, "size": st.Size(), "totalLines": len(lines), "start": start, "content": content, "more": end < len(lines), "hash": textHash(full, true)}, nil
 		},
 	})
 
-	type cfgEdit struct {
-		Find    string `json:"find"`
-		Replace string `json:"replace"`
-	}
 	type cfgWriteArgs struct {
 		Inst    string    `json:"inst"`
 		Path    string    `json:"path"`
@@ -346,6 +345,7 @@ func (c *cat) fileOps() {
 		exists    bool
 		raw, undo []byte // 原文件、要恢复成的那份备份（mode=undo）
 		format    textFormat
+		kind      proxyKind
 	}
 	// plan 算出写完之后的内容。AI 在读文件之前就拒绝，报错不随 find 变化，避免拿报错逐字试出密钥。
 	plan := func(p cfgWriteArgs, caller ops.Caller) (pl cfgPlan, err error) {
@@ -356,7 +356,20 @@ func (c *cat) fileOps() {
 		if pl.rel, pl.abs, err = configPath(i, p.Path, true); err != nil {
 			return
 		}
+		pl.kind = proxyFileKind(i, pl.abs, pl.rel)
 		if err = refuseProxyMainToAI(caller, i, pl.rel, pl.abs); err != nil {
+			return
+		}
+		// 硬链接、文件符号链接：替换只会换掉这个名字，原来的那份还在，而且新文件不再被认成主配置，正文就会漏出去。
+		// 目录联接解开以后还是原来的那一个目录项，照常写。
+		if writeWouldDetach(i, pl.abs) {
+			err = ops.Errorf(400, "这个路径是代理端主配置的另一个链接，请改原来的那份文件")
+			return
+		}
+		// 整份密钥对远程只能整份替换。edit 的报错以前会随 find 变成「找不到 / 出现几次 / 恰好一次」，
+		// 恰好一次还会把文件改掉，可以逐字试出原文。这里在读内容、对照 find 之前就拒绝，哪种 find 都是同一句。
+		if !caller.Local && pl.kind == proxySecret && (p.Mode == "" || p.Mode == "edit") {
+			err = ops.Errorf(400, "远程管理不能逐处修改整份转发密钥，只能整份替换")
 			return
 		}
 		// 改之前的备份、撤销用的备份都在 .minedeck/config-backups 里：它被换成指到外面的目录联接的话，
@@ -383,22 +396,16 @@ func (c *cat) fileOps() {
 				err = ops.Errorf(400, "edits 不能为空")
 				return
 			}
-			pl.next = old
-			for k, e := range p.Edits {
-				switch n := strings.Count(pl.next, e.Find); {
-				case e.Find == "":
-					err = ops.Errorf(400, "第 %d 处修改的 find 是空的", k+1)
-				case n == 0 && placeholders("", e.Find) != "":
-					err = ops.Errorf(400, "第 %d 处修改：原文里有 MineDeck 隐藏掉的内容（***、<用户名> 这类），换一段不含它们的原文", k+1)
-				case n == 0:
-					err = ops.Errorf(400, "第 %d 处修改：文件里找不到要替换的原文（要和文件里一字不差，包括空格和引号）", k+1)
-				case n > 1:
-					err = ops.Errorf(400, "第 %d 处修改：要替换的原文出现了 %d 次，多带几个字，让它只出现一次", k+1, n)
-				}
-				if err != nil {
-					return
-				}
-				pl.next = strings.Replace(pl.next, e.Find, e.Replace, 1)
+			corpus := old
+			// 远程改主配置时，对照的是遮过密钥的文本。find 落在密钥原文里时，和文件里根本没有这段一样，报错不泄漏、也不会改到那一行。
+			if !caller.Local && pl.kind.inlineSecret() {
+				corpus = ops.RedactForwardingSecretText(old)
+			}
+			if pl.next, err = applyCfgEdits(corpus, p.Edits); err != nil {
+				return
+			}
+			if !caller.Local && pl.kind.inlineSecret() {
+				pl.next = ops.RestoreUnchangedForwardingSecrets(old, pl.next)
 			}
 		case "replace":
 			if p.Content == nil {
@@ -406,8 +413,12 @@ func (c *cat) fileOps() {
 				return
 			}
 			pl.next = *p.Content
+			// 界面把编辑框全文写回。远程编辑框里的密钥行是 ***，没改过的要留磁盘上的原文，不能把 *** 写进文件。
+			if !caller.Local && pl.kind.inlineSecret() {
+				pl.next = ops.RestoreUnchangedForwardingSecrets(old, pl.next)
+			}
 		case "reset":
-			if proxyMainFile(i, rel) {
+			if proxyMainFile(i, rel) || inodeKind(i, pl.abs) != proxyOther {
 				err = ops.Errorf(400, "代理端主配置不能在这里删除")
 				return
 			}
@@ -448,7 +459,8 @@ func (c *cat) fileOps() {
 			"reset（备份后删掉，让模组下次启动时重新生成默认配置）、undo（恢复到上一次修改之前）。" +
 			"代理端根目录的主配置（Velocity 的 velocity.toml、forwarding.secret，Waterfall 的 config.yml）同样能改，规则一样：先备份，可以撤销，但不能 reset 删掉。" +
 			"这个操作不给 AI 改这些主配置（读文件之前就拒绝）。不是文件管理器，白名单以外的路径一律不写。" +
-			"forwarding.secret 这类整份都是密钥的文件，远程管理要带 ack=true，表示界面上问过；ack 本身不是防线，远程本来就读不到原文、只能整份换。" +
+			"forwarding.secret 这类整份都是密钥的文件，远程管理要带 ack=true，表示界面上问过；ack 本身不是防线，远程本来就读不到原文、只能整份换，不能用 edit 逐处改。" +
+			"保存 velocity.toml / config.yml 时，没改过的 forwarding-secret 行留着磁盘上的原文，不会把 *** 写进去。远程的提案对比也不带密钥原文。" +
 			"给了 base（打开时的内容指纹）且和现在的文件对不上就拒绝。",
 		Params: withInst(map[string]*ops.Schema{
 			"path": ops.String("相对实例目录的路径，如 config/create-common.toml").Len(1, 300),
@@ -461,7 +473,9 @@ func (c *cat) fileOps() {
 			"ack":     ops.Boolean("确认要修改转发密钥。远程管理改 forwarding.secret 这类文件时必须为 true；它只表示界面问过，不是另一道防线"),
 			"base":    ops.String("打开时读到的内容指纹。和磁盘上现在的对不上就拒绝，免得后保存的盖掉先保存的").Len(0, 80),
 		}, "path"),
-		PrepareLog: prepareProxyConfigLog,
+		PrepareLog: func(args ops.Args, res any, err error) ops.Args {
+			return c.prepareProxyConfigLog(args, res, err)
+		},
 		Preview: func(_ context.Context, caller ops.Caller, a ops.Args) (*ops.Plan, error) {
 			p, err := bind[cfgWriteArgs](a)
 			if err != nil {
@@ -471,24 +485,29 @@ func (c *cat) fileOps() {
 			if err != nil {
 				return nil, err
 			}
-			if err := refuseSecretWithoutAck(caller, cp.rel, p.Ack); err != nil {
+			if err := refuseSecretWithoutAck(caller, cp.kind, p.Ack); err != nil {
 				return nil, err
 			}
 			i, rel, old, next, exists := cp.i, cp.rel, cp.old, cp.next, cp.exists
 			pl := &ops.Plan{Pre: map[string]string{rel: textHash(old, exists)}}
+			diff, showDiff := remotePlanDiff(caller.Local, cp.kind, old, next)
 			switch p.Mode {
 			case "reset":
 				pl.Summary = fmt.Sprintf("恢复「%s」的 %s 为默认：先备份，再删掉它，模组下次启动时重新生成", i.Name, rel)
 			case "undo":
 				pl.Summary = fmt.Sprintf("撤销「%s」的 %s 上一次的修改（恢复到 MineDeck 留下的备份）", i.Name, rel)
-				pl.Diff = ops.LineDiff(old, next, 3, 300)
+				if showDiff && diff != "" {
+					pl.Diff = diff
+				}
 			default:
 				pl.Summary = fmt.Sprintf("修改「%s」的 %s（先备份原文件，可以撤销）", i.Name, rel)
 				if !exists {
 					pl.Summary = fmt.Sprintf("新建「%s」的 %s", i.Name, rel)
 				}
-				pl.Diff = ops.LineDiff(old, next, 3, 300)
-				if pl.Diff == "" {
+				if showDiff && diff != "" {
+					pl.Diff = diff
+				}
+				if old == next {
 					pl.Summary += "：内容没有变化"
 				}
 			}
@@ -526,7 +545,7 @@ func (c *cat) fileOps() {
 			if err != nil {
 				return nil, err
 			}
-			if err := refuseSecretWithoutAck(caller, cp.rel, p.Ack); err != nil {
+			if err := refuseSecretWithoutAck(caller, cp.kind, p.Ack); err != nil {
 				return nil, err
 			}
 			if p.Base != "" && p.Mode != "undo" && p.Base != textHash(cp.old, cp.exists) {
@@ -537,6 +556,10 @@ func (c *cat) fileOps() {
 			}
 			i, rel, abs := cp.i, cp.rel, cp.abs
 			res := map[string]any{"path": rel, "mode": map[bool]string{true: p.Mode, false: "edit"}[p.Mode != ""]}
+			// 写完以后硬链接会断开，操作记录那时再 stat 就认不出这曾是主配置。先记下，记录写完再拿掉，不返回给调用方。
+			if cp.kind != proxyOther {
+				res[stripLogKey] = true
+			}
 			if cp.exists && p.Mode != "undo" {
 				bk, err := backupConfig(i, rel, cp.raw)
 				if err != nil {
@@ -623,34 +646,158 @@ func refuseProxyMainToAI(c ops.Caller, i *inst.Instance, rel, abs string) error 
 	return nil
 }
 
-// pointsAtProxyMain 这个路径解开以后是不是这台服务器的主配置或转发密钥，而写出来的名字又不是那份文件。
+// pointsAtProxyMain 这个路径是不是这台服务器的主配置或转发密钥本身，而写出来的名字又不是那份文件。
+// 硬链接是另一个路径、同一个文件，比解开后的路径字符串对不上。按文件身份（os.SameFile）认，符号链接和目录联接也跟着解开。
 func pointsAtProxyMain(i *inst.Instance, abs, rel string) bool {
-	real, err := inst.RealPathStrict(abs)
-	if err != nil {
+	switch rel {
+	case "velocity.toml", "forwarding.secret", "config.yml":
 		return false
 	}
-	for _, name := range []string{"velocity.toml", "forwarding.secret", "config.yml"} {
-		if rel == name {
-			continue
-		}
-		target, err := inst.RealPathStrict(filepath.Join(i.Dir, name))
-		if err != nil {
-			continue
-		}
-		if inst.SameReal(real, target) {
-			return true
-		}
+	return inodeKind(i, abs) != proxyOther
+}
+
+// proxyKind 这份路径实际对应的代理端文件。先认文件身份，再看请求路径的名字。
+type proxyKind int
+
+const (
+	proxyOther proxyKind = iota
+	proxyVelocity
+	proxyConfig
+	proxySecret
+)
+
+func (k proxyKind) inlineSecret() bool { return k == proxyVelocity || k == proxyConfig }
+
+// proxyFileKind 远程读写按这个结果决定遮不遮、能不能逐处改。
+// 实际文件是 forwarding.secret / velocity.toml / config.yml 时，就算请求写的是 plugins 下的别名也按那份文件认。
+// 路径名字本身是整份密钥（.secret）但并不是上面那三个文件时，仍按整份密钥处理。
+func proxyFileKind(i *inst.Instance, abs, rel string) proxyKind {
+	if k := inodeKind(i, abs); k != proxyOther {
+		return k
 	}
-	return false
+	if ops.SecretConfigFile(rel) {
+		return proxySecret
+	}
+	if !proxyMainFile(i, rel) {
+		return proxyOther
+	}
+	switch rel {
+	case "velocity.toml":
+		return proxyVelocity
+	case "config.yml":
+		return proxyConfig
+	default:
+		return proxySecret
+	}
+}
+
+// inodeKind abs 和这台服务器根目录里那三份文件是不是同一个文件。对不上或还没有这个文件就是 proxyOther。
+func inodeKind(i *inst.Instance, abs string) proxyKind {
+	if i == nil {
+		return proxyOther
+	}
+	switch {
+	case sameFileAs(abs, filepath.Join(i.Dir, "forwarding.secret")):
+		return proxySecret
+	case sameFileAs(abs, filepath.Join(i.Dir, "velocity.toml")):
+		return proxyVelocity
+	case sameFileAs(abs, filepath.Join(i.Dir, "config.yml")):
+		return proxyConfig
+	default:
+		return proxyOther
+	}
+}
+
+// writeWouldDetach 往这个路径写会不会换成另一个文件，从而不再和主配置或密钥是同一个文件。
+// 末级是符号链接、或者硬链接（解开后的路径和根目录里那份不一样）就是。查不清也当成会，宁可不写。
+func writeWouldDetach(i *inst.Instance, abs string) bool {
+	k := inodeKind(i, abs)
+	if i == nil || k == proxyOther {
+		return false
+	}
+	st, err := os.Lstat(abs)
+	if err != nil || st.Mode()&os.ModeSymlink != 0 {
+		return true
+	}
+	real, err := inst.RealPathStrict(abs)
+	if err != nil {
+		return true
+	}
+	var name string
+	switch k {
+	case proxySecret:
+		name = "forwarding.secret"
+	case proxyVelocity:
+		name = "velocity.toml"
+	case proxyConfig:
+		name = "config.yml"
+	default:
+		return false
+	}
+	target, err := inst.RealPathStrict(filepath.Join(i.Dir, name))
+	if err != nil {
+		return true
+	}
+	return !inst.SameReal(real, target)
+}
+
+func sameFileAs(path, canonical string) bool {
+	a, err := os.Stat(path)
+	if err != nil || !a.Mode().IsRegular() {
+		return false
+	}
+	b, err := os.Stat(canonical)
+	if err != nil || !b.Mode().IsRegular() {
+		return false
+	}
+	return os.SameFile(a, b)
 }
 
 // refuseSecretWithoutAck 已登录的远程管理改整份密钥文件时要带 ack。ack 只表示界面问过，不是另一道防线：
-// 远程本来就读不到原文。本机不强制这个参数。普通 toml/yml 不用。
-func refuseSecretWithoutAck(c ops.Caller, rel string, ack bool) error {
-	if c.Local || ack || !ops.SecretConfigFile(rel) {
+// 远程本来就读不到原文。本机不强制这个参数。普通 toml/yml 不用。别名路径指到密钥文件时同样要确认。
+func refuseSecretWithoutAck(c ops.Caller, kind proxyKind, ack bool) error {
+	if c.Local || ack || kind != proxySecret {
 		return nil
 	}
 	return ops.Errorf(400, "修改转发密钥需要确认")
+}
+
+type cfgEdit struct {
+	Find    string `json:"find"`
+	Replace string `json:"replace"`
+}
+
+// applyCfgEdits 按 edits 逐处替换。find 要和 text 里一字不差且只出现一次。text 是什么由调用方决定：
+// 本机用原文，远程改带行内密钥的主配置时用遮过的文本，避免拿「找不到 / 出现几次」试出密钥。
+func applyCfgEdits(text string, edits []cfgEdit) (string, error) {
+	next := text
+	for k, e := range edits {
+		switch n := strings.Count(next, e.Find); {
+		case e.Find == "":
+			return "", ops.Errorf(400, "第 %d 处修改的 find 是空的", k+1)
+		case n == 0 && placeholders("", e.Find) != "":
+			return "", ops.Errorf(400, "第 %d 处修改：原文里有 MineDeck 隐藏掉的内容（***、<用户名> 这类），换一段不含它们的原文", k+1)
+		case n == 0:
+			return "", ops.Errorf(400, "第 %d 处修改：文件里找不到要替换的原文（要和文件里一字不差，包括空格和引号）", k+1)
+		case n > 1:
+			return "", ops.Errorf(400, "第 %d 处修改：要替换的原文出现了 %d 次，多带几个字，让它只出现一次", k+1, n)
+		}
+		next = strings.Replace(next, e.Find, e.Replace, 1)
+	}
+	return next, nil
+}
+
+// remotePlanDiff 远程提案里的对比。整份密钥不放正文；主配置先把转发密钥遮成 ***，前后文里也不会露出原文。
+// 本机照旧看得到原文。show 为 false 时不要把 diff 放进提案。
+func remotePlanDiff(local bool, kind proxyKind, old, next string) (diff string, show bool) {
+	if !local && kind == proxySecret {
+		return "", false
+	}
+	if !local && kind.inlineSecret() {
+		old = ops.RedactForwardingSecretText(old)
+		next = ops.RedactForwardingSecretText(next)
+	}
+	return ops.LineDiff(old, next, 3, 300), true
 }
 
 // refuseProxyMainAI 这个操作不给 AI 读写代理端主配置。读本机文件的另一个工具不走这里；配置备份目录在那边单独拦住。
@@ -821,28 +968,51 @@ func lineChange(old, next string) string {
 	return fmt.Sprintf("+%d −%d 行", plus, minus)
 }
 
+// stripLogKey 写成功时带着：这条记录不能留正文。硬链接替换后文件身份会变，不能等写完再 stat。
+// 放进结果里只为了交给操作记录，返回给调用方之前会删掉。
+const stripLogKey = "stripLog"
+
 // prepareProxyConfigLog 代理端主配置和密钥文件的操作记录只留路径、模式和行数变化。
-func prepareProxyConfigLog(args ops.Args, res any, _ error) ops.Args {
+// 别名路径（链接、硬链接）按写之前认下的文件身份同样去掉正文。失败时文件还在，再按文件身份认一次。
+func (c *cat) prepareProxyConfigLog(args ops.Args, res any, _ error) ops.Args {
+	flagged := false
+	var lines string
+	if m, ok := res.(map[string]any); ok {
+		if _, ok := m[stripLogKey]; ok {
+			delete(m, stripLogKey)
+			flagged = true
+		}
+		lines, _ = m["lines"].(string)
+	}
 	var obj map[string]any
 	if json.Unmarshal(args, &obj) != nil || obj == nil {
 		return args
 	}
 	raw, _ := obj["path"].(string)
 	clean, ok := ops.CleanConfigRel(raw)
-	if !ok || !ops.ProxyMainLogPath(clean) {
+	if !ok {
+		return args
+	}
+	strip := flagged || ops.ProxyMainLogPath(clean)
+	if !strip {
+		if name, _ := obj["inst"].(string); name != "" {
+			if i, err := c.get(name); err == nil && inodeKind(i, filepath.Join(i.Dir, filepath.FromSlash(clean))) != proxyOther {
+				strip = true
+			}
+		}
+	}
+	if !strip {
 		return args
 	}
 	out := map[string]any{"path": raw}
-	if inst, _ := obj["inst"].(string); inst != "" {
-		out["inst"] = inst
+	if instName, _ := obj["inst"].(string); instName != "" {
+		out["inst"] = instName
 	}
 	if mode, _ := obj["mode"].(string); mode != "" {
 		out["mode"] = mode
 	}
-	if m, ok := res.(map[string]any); ok {
-		if lines, _ := m["lines"].(string); lines != "" {
-			out["lines"] = lines
-		}
+	if lines != "" {
+		out["lines"] = lines
 	}
 	return ops.ArgsOf(out)
 }

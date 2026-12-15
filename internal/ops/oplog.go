@@ -14,8 +14,8 @@ import (
 	"time"
 )
 
-// forwardingSecretLine 代理端主配置里的转发密钥。整行的值记进操作记录时换成 ***，其余配置原样留着。
-var forwardingSecretLine = regexp.MustCompile(`(?i)(forwarding[-_]secret\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)`)
+// forwardingSecretKey 行内转发密钥的键和分隔符。值另外量，双引号里的 \" 不能当成结束。
+var forwardingSecretKey = regexp.MustCompile(`(?i)forwarding[-_]secret\s*[:=]\s*`)
 
 // Record 操作记录的一行（设计文档 §3.4）。
 type Record struct {
@@ -220,8 +220,142 @@ func SecretConfigFile(clean string) bool {
 }
 
 // RedactForwardingSecretText 把文本里 forwarding-secret / forwarding_secret 的值换成 "***"。其余行不动。
+// 双引号里的反斜杠转义照字面认：\" 不是结束引号，"a\"b" 不能遮完还留下后半段原文。
 func RedactForwardingSecretText(s string) string {
-	return forwardingSecretLine.ReplaceAllString(s, `${1}"***"`)
+	var b strings.Builder
+	b.Grow(len(s))
+	i := 0
+	for i < len(s) {
+		loc := forwardingSecretKey.FindStringIndex(s[i:])
+		if loc == nil {
+			b.WriteString(s[i:])
+			break
+		}
+		keyEnd := i + loc[1]
+		b.WriteString(s[i:keyEnd])
+		valEnd := forwardingSecretValueEnd(s, keyEnd)
+		b.WriteString(`"***"`)
+		if valEnd <= keyEnd {
+			break
+		}
+		i = valEnd
+	}
+	return b.String()
+}
+
+// RestoreUnchangedForwardingSecrets 远程把主配置存回去时用。
+// 远程读到的 forwarding-secret 已是 "***"；这一行要是没改过，就换回 old 里对应的那一行，磁盘上的原文留着，"***" 本身不写进文件。
+// 值已经改成别的内容的，按 next 保留。old 里没有的多余 "***" 行留在结果里，交给原来的占位符检查拒绝。
+func RestoreUnchangedForwardingSecrets(old, next string) string {
+	originals := forwardingSecretLines(old)
+	if len(originals) == 0 || next == "" {
+		return next
+	}
+	lines := strings.Split(next, "\n")
+	n := 0
+	for i, line := range lines {
+		if !forwardingSecretKey.MatchString(line) {
+			continue
+		}
+		if n >= len(originals) {
+			break
+		}
+		if forwardingSecretPlaceholder(line) {
+			lines[i] = originals[n]
+		}
+		n++
+	}
+	return strings.Join(lines, "\n")
+}
+
+func forwardingSecretLines(s string) []string {
+	var out []string
+	for _, line := range strings.Split(s, "\n") {
+		if forwardingSecretKey.MatchString(line) {
+			out = append(out, strings.TrimRight(line, "\r"))
+		}
+	}
+	return out
+}
+
+func forwardingSecretPlaceholder(line string) bool {
+	loc := forwardingSecretKey.FindStringIndex(line)
+	if loc == nil {
+		return false
+	}
+	switch line[loc[1]:forwardingSecretValueEnd(line, loc[1])] {
+	case "***", `"***"`, `'***'`:
+		return true
+	default:
+		return false
+	}
+}
+
+// forwardingSecretValueEnd 从值的第一个字节量到值的结尾（不含）。双引号认 \" 和 \\；三引号直到结束的 """。
+// 单引号仍在下一个 ' 处结束，和原来的正则一样。
+func forwardingSecretValueEnd(s string, i int) int {
+	if i >= len(s) {
+		return i
+	}
+	switch s[i] {
+	case '"':
+		return endDoubleQuoted(s, i)
+	case '\'':
+		return endSingleQuoted(s, i)
+	default:
+		j := i
+		for j < len(s) && !asciiSpace(s[j]) {
+			j++
+		}
+		return j
+	}
+}
+
+func asciiSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\f' || b == '\r'
+}
+
+func endDoubleQuoted(s string, i int) int {
+	if strings.HasPrefix(s[i:], `"""`) {
+		j := i + 3
+		for j < len(s) {
+			if s[j] == '\\' && j+1 < len(s) {
+				j += 2
+				continue
+			}
+			if strings.HasPrefix(s[j:], `"""`) {
+				return j + 3
+			}
+			j++
+		}
+		return len(s)
+	}
+	j := i + 1
+	for j < len(s) {
+		if s[j] == '\\' && j+1 < len(s) {
+			j += 2
+			continue
+		}
+		if s[j] == '"' {
+			return j + 1
+		}
+		if s[j] == '\n' || s[j] == '\r' {
+			return j
+		}
+		j++
+	}
+	return j
+}
+
+func endSingleQuoted(s string, i int) int {
+	j := i + 1
+	for j < len(s) && s[j] != '\'' {
+		j++
+	}
+	if j < len(s) {
+		j++
+	}
+	return j
 }
 
 // ProxyMainLogPath 规范路径是不是写操作记录时不能留正文的代理端主配置或密钥文件。

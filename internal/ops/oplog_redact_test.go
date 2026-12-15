@@ -75,6 +75,55 @@ func TestRedactProxyForwardingSecret(t *testing.T) {
 	}
 }
 
+// 转义引号不能把密钥后半段留在遮罩外面。没改过的 "***" 行要换回磁盘上的原文，改过的值照提交的留。
+func TestForwardingSecretEscapesAndRestore(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{`forwarding-secret = "a\"b"`, `forwarding-secret = "***"`},
+		{`forwarding-secret = "a\"b\"c"`, `forwarding-secret = "***"`},
+		{`forwarding-secret = "a\"b" # 注释` + "\n" + `bind = "1"`, `forwarding-secret = "***" # 注释` + "\n" + `bind = "1"`},
+		{`forwarding-secret = "simple"`, `forwarding-secret = "***"`},
+		{`forwarding_secret: 'simple'`, `forwarding_secret: "***"`},
+		{`forwarding-secret=bare-token`, `forwarding-secret="***"`},
+		{`forwarding-secret = """a\"b"""`, `forwarding-secret = "***"`},
+		{"motd = \"say \\\"hi\\\"\"\n", "motd = \"say \\\"hi\\\"\"\n"},
+	}
+	for _, c := range cases {
+		got := RedactForwardingSecretText(c.in)
+		if got != c.want {
+			t.Errorf("遮罩\n入：%q\n得：%q\n要：%q", c.in, got, c.want)
+		}
+		if strings.Contains(c.in, `a\"b`) && (strings.Contains(got, `a\"`) || strings.Contains(got, `b"`)) {
+			t.Errorf("转义引号后面的原文还在：%q", got)
+		}
+	}
+
+	old := "bind = \"0.0.0.0:25577\"\nforwarding-secret = \"a\\\"b\"\nmotd = \"大厅\"\n"
+	masked := RedactForwardingSecretText(old)
+	if strings.Contains(masked, "a\\\"") || strings.Contains(masked, "b\"") {
+		t.Fatalf("整份遮完还看得见密钥：%q", masked)
+	}
+	next := strings.Replace(masked, "25577", "25580", 1)
+	got := RestoreUnchangedForwardingSecrets(old, next)
+	want := "bind = \"0.0.0.0:25580\"\nforwarding-secret = \"a\\\"b\"\nmotd = \"大厅\"\n"
+	if got != want {
+		t.Fatalf("没改过的密钥行应留原文：\n%s", got)
+	}
+	changed := strings.Replace(masked, "\"***\"", "\"new-secret\"", 1)
+	got = RestoreUnchangedForwardingSecrets(old, changed)
+	if !strings.Contains(got, "new-secret") || strings.Contains(got, "a\\\"") {
+		t.Fatalf("改过的密钥应按提交的值留：%q", got)
+	}
+	two := "forwarding-secret = \"one\"\nforwarding-secret = \"two\"\n"
+	got = RestoreUnchangedForwardingSecrets(two, "forwarding-secret = \"NEW\"\nforwarding-secret = \"***\"\n")
+	if got != "forwarding-secret = \"NEW\"\nforwarding-secret = \"two\"\n" {
+		t.Fatalf("多行应按顺序对上：%q", got)
+	}
+	got = RestoreUnchangedForwardingSecrets("forwarding-secret = \"one\"\n", "forwarding-secret = \"***\"\nforwarding-secret = \"***\"\n")
+	if got != "forwarding-secret = \"one\"\nforwarding-secret = \"***\"\n" {
+		t.Fatalf("多出来的 *** 不应写成一份新密钥：%q", got)
+	}
+}
+
 // 操作参数最外层的 key 是 AI 设置的 API Key 这类真密钥：多传一个 value，也不能被当成键值对的键名原样记下
 // （Codex 复审 8de04b2 时指出，main 原有）。清除用的空串照旧留着；pairs 里的键名照旧留着。
 func TestOpLogTopLevelKeyAlwaysMasked(t *testing.T) {
