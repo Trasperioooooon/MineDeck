@@ -403,6 +403,20 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			if uerr == nil && upgraded {
 				expectedHash = newHash
 				sessions.NoteHashChangedLocally(newHash, remoteAccessEnabled(updatedCfg))
+			} else if cur := updatedCfg.AccessPasswordHash; cur != "" && cur != hash {
+				// 没抢到升级：多半是另一台设备用同一个密码同时登录、先把旧哈希升级了。拿现在的哈希再核一次
+				// （照样进 bcrypt 池），核得上就按现在的哈希建会话；核不上说明密码真被改了，照旧拒
+				release2, ok := loginLimiter.AcquireBcryptPool(r.Context(), clientIP)
+				if !ok {
+					w.Header().Set("Retry-After", "2")
+					writeErr(w, http.StatusTooManyRequests, fmt.Errorf("请求太频繁，稍等几秒再试"))
+					return
+				}
+				same := verifyAccessPasswordHash(cur, body.Password)
+				release2()
+				if same {
+					expectedHash = cur
+				}
 			}
 		}
 	}
@@ -744,13 +758,21 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 			loginLimiter.Unban("all")
 		}
 		if persistErr != nil {
-			writeErr(w, http.StatusInternalServerError, fmt.Errorf("配置已写入但清空会话文件失败：%w", persistErr))
+			writeErr(w, http.StatusInternalServerError, configWrittenError{fmt.Errorf("配置已写入但清空会话文件失败：%w", persistErr)})
 			return
 		}
 	}
 	restartRequired := body.ListenMode != nil || body.LocalPort != nil || body.TLSCertFile != nil || body.TLSKeyFile != nil || body.TrustedProxies != nil
 	writeJSON(w, map[string]any{"ok": true, "restartRequired": restartRequired})
 }
+
+// configWrittenError /_local/config 已经把配置写进 config.json、只是后面的步骤失败了。报错里多带 configWritten: true，
+// 命令行凭它分清「配置已生效」和别的失败（setup 据此照样写证书，见 cmd/minedeck 的 runSetupCmd），不靠比对报错文字。
+type configWrittenError struct{ error }
+
+func (e configWrittenError) Unwrap() error { return e.error }
+
+func (configWrittenError) ErrorFields() map[string]any { return map[string]any{"configWritten": true} }
 
 func (s *Server) handleLocalTLSRegen(w http.ResponseWriter, r *http.Request) {
 	if !requireLocalSocketAdmin(w, r) {

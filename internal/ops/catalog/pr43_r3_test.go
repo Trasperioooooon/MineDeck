@@ -260,7 +260,8 @@ func TestPR43R3_W2_AIJVMProposalDesktopVsLinux(t *testing.T) {
 }
 
 // TestPR43R3_S5_And_N5_TunnelUpdateAutoStartAndConcurrentBind 验证 S5 与 N5：
-// 1. S5：tunnel.update 带 autoStart=true（或保持 autoStart=true）时同样对平台隧道实时核验目标端口与账户连接；
+// 1. S5：tunnel.update 把 autoStart 从关改成开时同样对平台隧道实时核验目标端口与账户连接
+// （autoStart 已经开着、只改名字等不核验，见 TestPR43R3Fix_TunnelUpdateVerifiesOnlyOnTargetChange）；
 // 2. N5：tunnel.autostart.set 在联网核验期间若另一窗口并发修改了隧道绑定实例，保存 autoStart 不得覆盖新绑定。
 func TestPR43R3_S5_And_N5_TunnelUpdateAutoStartAndConcurrentBind(t *testing.T) {
 	forceLinuxPlatform(t)
@@ -403,5 +404,139 @@ func TestPR43R3_S5_And_N5_TunnelUpdateAutoStartAndConcurrentBind(t *testing.T) {
 	}
 	if got, _ := findTunnelStatus(tun.List(), imported.ID); got.AutoStart {
 		t.Fatalf("S5: disconnected account must not persist autoStart=true")
+	}
+}
+
+// TestPR43R3Fix_TunnelUpdateVerifiesOnlyOnTargetChange 远程管理员修改一条已经跟随启动的平台隧道：
+// 只改名字、或者 autoStart 本来就开着又传一次 true，不去平台核验（平台后台这时指向不合规端口也改得了名字）；
+// 改了用途这类目标项时照旧核验，平台核不过回 403、不保存。
+func TestPR43R3Fix_TunnelUpdateVerifiesOnlyOnTargetChange(t *testing.T) {
+	forceLinuxPlatform(t)
+	newCatalog(t)
+	mgr := newTestMgrOnly(t)
+	tun := tunnel.NewManager()
+	if _, serr := secret.Seal("probe"); serr != nil {
+		tun.SetSealer(func(s string) (string, error) {
+			if s == "" {
+				return "", nil
+			}
+			return "test-sealed:" + s, nil
+		})
+	}
+
+	var mu sync.Mutex
+	curPort := 25565
+	tunnelFetches := 0
+	httpCli := &http.Client{
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			var payload string
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/user/info"):
+				payload = `{"id":1,"name":"tester","group":{"id":1,"name":"普通","tunnels":5},"tunnels":1}`
+			case strings.HasSuffix(r.URL.Path, "/nodes"):
+				payload = `{"1":{"id":1,"name":"测试节点","host":"node1.example.test","flag":0,"vip":0}}`
+			case strings.HasSuffix(r.URL.Path, "/tunnels"):
+				mu.Lock()
+				tunnelFetches++
+				port := curPort
+				mu.Unlock()
+				payload = fmt.Sprintf(`[{"id":9003,"name":"mc-r3fix","type":"tcp","node":1,"local_ip":"127.0.0.1","local_port":%d,"remote":"30003"}]`, port)
+			default:
+				return &http.Response{
+					StatusCode: 404,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"code":404,"msg":"not found"}`)),
+					Request:    r,
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: 200,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(payload)),
+				Request:    r,
+			}, nil
+		}),
+	}
+	fetches := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return tunnelFetches
+	}
+	acct := frpacct.New(frpacct.Options{
+		Keys:    &acctKeys{m: map[string]string{}},
+		Tun:     tun,
+		HTTP:    httpCli,
+		WebPort: 27333,
+	})
+	t.Cleanup(acct.Close)
+
+	reg := New(Env{Mgr: mgr, Tun: tun, Accounts: acct, Port: 27333})
+	ctx := context.Background()
+	remoteAdmin := ops.Caller{Source: ops.SrcLAN, Actor: "198.51.100.79", SessionID: "s-r3fix", RemoteAdmin: true}
+
+	if _, err := acct.ConnectNatFrp(ctx, "test-natfrp-key-r3fix", false); err != nil {
+		t.Fatalf("ConnectNatFrp: %v", err)
+	}
+	imported, err := acct.ImportTunnel(ctx, frpacct.ImportRequest{
+		Provider: frpacct.NatFrp,
+		ProxyID:  "9003",
+		Purpose:  tunnel.PurposeGame,
+		Bound:    "生存服",
+		NonLocal: true,
+	})
+	if err != nil {
+		t.Fatalf("ImportTunnel: %v", err)
+	}
+	// 合规端口时打开跟随启动（从关改成开，要核验）
+	before := fetches()
+	if _, err := reg.Do(ctx, remoteAdmin, "tunnel.update", ops.ArgsOf(map[string]any{
+		"id": imported.ID, "autoStart": true,
+	})); err != nil {
+		t.Fatalf("turning autoStart on failed: %v", err)
+	}
+	if fetches() == before {
+		t.Fatalf("turning autoStart on must verify the tunnel on the platform")
+	}
+
+	// 平台后台这时改指向了未登记的端口
+	mu.Lock()
+	curPort = 3306
+	mu.Unlock()
+
+	// 只改名字：不核验，照常保存
+	before = fetches()
+	if _, err := reg.Do(ctx, remoteAdmin, "tunnel.update", ops.ArgsOf(map[string]any{
+		"id": imported.ID, "name": "改过名字的隧道",
+	})); err != nil {
+		t.Fatalf("renaming an autoStart tunnel must not need platform verification, got %v", err)
+	}
+	if fetches() != before {
+		t.Fatalf("renaming an autoStart tunnel must not contact the platform")
+	}
+	if st, _ := findTunnelStatus(tun.List(), imported.ID); st.Name != "改过名字的隧道" || !st.AutoStart {
+		t.Fatalf("rename not saved: name=%q autoStart=%v", st.Name, st.AutoStart)
+	}
+
+	// autoStart 本来就开着，再传一次 true（界面编辑时会带上）：不核验
+	if _, err := reg.Do(ctx, remoteAdmin, "tunnel.update", ops.ArgsOf(map[string]any{
+		"id": imported.ID, "name": "再改一次", "autoStart": true,
+	})); err != nil {
+		t.Fatalf("autoStart already on, resending true must not need platform verification, got %v", err)
+	}
+	if fetches() != before {
+		t.Fatalf("resending autoStart=true on an autoStart tunnel must not contact the platform")
+	}
+
+	// autoStart 开着、改了用途：照旧核验，核不过回 403、不保存
+	if _, err := reg.Do(ctx, remoteAdmin, "tunnel.update", ops.ArgsOf(map[string]any{
+		"id": imported.ID, "purpose": tunnel.PurposeVoice,
+	})); ops.CodeOf(err) != 403 {
+		t.Fatalf("changing purpose of an autoStart tunnel must verify and reject a bad platform port with 403, got %v", err)
+	}
+	if fetches() == before {
+		t.Fatalf("changing purpose of an autoStart tunnel must contact the platform")
+	}
+	if st, _ := findTunnelStatus(tun.List(), imported.ID); st.Purpose == tunnel.PurposeVoice {
+		t.Fatalf("rejected purpose change must not be saved")
 	}
 }

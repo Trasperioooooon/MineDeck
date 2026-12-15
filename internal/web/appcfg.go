@@ -108,7 +108,9 @@ func (s *Server) handleSetConfig(w http.ResponseWriter, r *http.Request) {
 
 	s.do(w, r, "app.config.set", parse, func(body map[string]any) {
 		afterCfg := app.GetConfig()
-		if afterCfg.AccessPasswordHash != beforeCfg.AccessPasswordHash {
+		// 只有这次请求自己带了新密码（finishPwChange 非空）才走轮换或全清：别的设备同时改了密码、这里只存无关设置时，
+		// 前后哈希也对不上，这时当成本次改了密码会把刚改完密码那位的新会话一起清掉
+		if finishPwChange != nil && afterCfg.AccessPasswordHash != beforeCfg.AccessPasswordHash {
 			if info.Session != nil {
 				ipStr := info.ClientIP.Unmap().String()
 				if rec, rawTok, ok := sessions.RotateAfterPasswordChange(info.Session.ID, ipStr, r.UserAgent()); ok {

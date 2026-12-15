@@ -101,13 +101,7 @@ func callLocalSocket(dataRoot, apiPath string, payload any, out any) error {
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 400 {
-		var errBody struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(raw, &errBody) == nil && errBody.Error != "" {
-			return fmt.Errorf("%s (HTTP %d)", errBody.Error, resp.StatusCode)
-		}
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(raw))
+		return localSocketHTTPError(resp.StatusCode, raw)
 	}
 	if out != nil {
 		return json.Unmarshal(raw, out)

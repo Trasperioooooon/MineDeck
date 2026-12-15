@@ -453,6 +453,10 @@ func UpdateConfig(mutate func(*Config) error) (Config, error) {
 	if err != nil {
 		return cfg, err
 	}
+	// 建目录失败原样返回（和拆出 applyConfigMutationLocked 之前一样，窗口版走的是这里）
+	if err := enableStorageIfAcceptedLocked(c); err != nil {
+		return cfg, err
+	}
 	cfg = c
 	saveLocked()
 	return c, nil
@@ -467,6 +471,9 @@ func UpdateConfigStrict(mutate func(*Config) error) (Config, error) {
 	c, err := applyConfigMutationLocked(mutate)
 	if err != nil {
 		return prev, err
+	}
+	if err := enableStorageIfAcceptedLocked(c); err != nil {
+		return prev, fmt.Errorf("%w：%w", ErrConfigWrite, err)
 	}
 	if err := saveConfigLocked(c); err != nil {
 		return prev, err
@@ -514,14 +521,19 @@ func applyConfigMutationLocked(mutate func(*Config) error) (Config, error) {
 	if _, err := ParseAndValidateTrustedProxies(c.TrustedProxies); err != nil {
 		return cfg, err
 	}
-	// 首次运行同意协议后才放开落盘并创建四个标准目录（B5-18）
+	return c, nil
+}
+
+// enableStorageIfAcceptedLocked 首次运行同意协议后才放开落盘并创建四个标准目录（B5-18）。
+// 建目录的错误原样返回：UpdateConfig 直接交给调用方，UpdateConfigStrict 再包上 ErrConfigWrite。调用方须已持有 cfgMu。
+func enableStorageIfAcceptedLocked(c Config) error {
 	if !storageReady.Load() && (c.TosAccepted || c.Onboarded) {
 		if err := EnsureDirs(); err != nil {
-			return cfg, fmt.Errorf("%w：%v", ErrConfigWrite, err)
+			return err
 		}
 		storageReady.Store(true)
 	}
-	return c, nil
+	return nil
 }
 
 // TrayHintOnce 第一次把窗口缩到托盘时提醒一次「MineDeck 还在运行」（可用性走查 R17：以前点了 × 窗口就没了，

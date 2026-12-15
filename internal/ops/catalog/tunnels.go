@@ -153,7 +153,12 @@ func (c *cat) tunnelOps() {
 						}
 					}
 				}
-				if merged.AutoStart {
+				// 跟随启动的隧道只在两种情况下去平台核验：这次把 autoStart 从关改成开；或者 autoStart 开着、这次改了
+				// 提供方、隧道编号、本地地址、本地端口、用途之一。只改名字、绑定这些不核验，平台连不上时也改得了
+				targetChanged := !strings.EqualFold(strings.TrimSpace(merged.Provider), strings.TrimSpace(old.Provider)) ||
+					strings.TrimSpace(merged.ProxyID) != strings.TrimSpace(old.ProxyID) ||
+					merged.LocalIP != old.LocalIP || merged.LocalPort != old.LocalPort || merged.Purpose != old.Purpose
+				if merged.AutoStart && (!old.AutoStart || targetChanged) {
 					if err := c.checkNonLocalTunnelRunTarget(ctx, caller, merged); err != nil {
 						return nil, err
 					}

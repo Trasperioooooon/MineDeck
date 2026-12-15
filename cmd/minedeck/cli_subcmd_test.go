@@ -266,7 +266,9 @@ func TestSubcommandsSetupPasswdURLTokenResetTLSRegen(t *testing.T) {
 		t.Fatalf("tls-regen failed: handled=%v code=%d out=%s", handled, code, regenOut)
 	}
 
-	// 6. passwd 更新密码并清空 sessions.json
+	// 6. passwd 更新密码并清空 sessions.json（只有 Linux 无界面版读写这个文件，别的平台离线命令不碰它，
+	// 见 TestPR43R3Fix_NonLinuxOfflineLeavesSessionsFileAlone；这里按 Linux 无界面版跑）
+	t.Cleanup(app.SetLinuxHeadlessForTest(true))
 	sessFile := filepath.Join(dir, "data", "sessions.json")
 	_ = os.WriteFile(sessFile, []byte(`{"version":1,"sessions":[{"id":"abc"}]}`), 0o600)
 	nextPw := "An0ther!Str0ngPass"

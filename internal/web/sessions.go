@@ -174,8 +174,9 @@ func (m *sessionManager) ensureLoadedLocked() {
 		return
 	}
 	wantDigest := digestPasswordHash(curCfg.AccessPasswordHash)
-	if curCfg.AccessPasswordHash == "" || disk.PasswordHashDigest == "" || disk.PasswordHashDigest != wantDigest {
-		// 离线修改或清除了密码，或旧版/不匹配的摘要文件：作废全部旧会话并重写空表
+	if !remoteAccessEnabled(curCfg) || curCfg.AccessPasswordHash == "" || disk.PasswordHashDigest == "" || disk.PasswordHashDigest != wantDigest {
+		// 离线修改或清除了密码，或旧版/不匹配的摘要文件：作废全部旧会话并重写空表。
+		// 远程访问关着时同样不载入：关远程访问那次就算没清掉会话文件，以后重新打开也不会让旧会话复活
 		m.persistLocked()
 		return
 	}

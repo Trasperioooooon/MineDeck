@@ -175,6 +175,54 @@ var (
 	probeSingleWriterFn = probeSingleWriter
 )
 
+// localSocketError 是 local.sock 接口回的 4xx / 5xx。ConfigWritten 对应报错里的 configWritten：
+// /_local/config 已经把配置写进 config.json，只是后面的步骤（清空会话文件）失败了。
+type localSocketError struct {
+	Status        int
+	Msg           string
+	ConfigWritten bool
+}
+
+func (e *localSocketError) Error() string { return fmt.Sprintf("%s (HTTP %d)", e.Msg, e.Status) }
+
+// localSocketHTTPError 把 local.sock 接口的报错响应换成错误；响应体不是带 error 的 JSON 时照原文报。
+func localSocketHTTPError(status int, raw []byte) error {
+	var body struct {
+		Error         string `json:"error"`
+		ConfigWritten bool   `json:"configWritten"`
+	}
+	if json.Unmarshal(raw, &body) == nil && body.Error != "" {
+		return &localSocketError{Status: status, Msg: body.Error, ConfigWritten: body.ConfigWritten}
+	}
+	return fmt.Errorf("HTTP %d: %s", status, string(raw))
+}
+
+// isConfigWrittenErr 报错是不是「配置已经写进去了、后面的步骤失败」那种。
+func isConfigWrittenErr(err error) bool {
+	var le *localSocketError
+	return errors.As(err, &le) && le.ConfigWritten
+}
+
+// revertOnlineCertPaths 在线 setup 提交配置以后写自签证书失败：再调一次 /_local/config，把证书路径改回提交之前的值，
+// 免得配置指向写不出来的证书、下次重启服务起不来。返回写证书的错误，改回失败时连同改回的错误一起返回。
+// 证书路径本来就是这两个（重新生成内置自签证书）时没有可改回的，只报写证书的错误。
+func revertOnlineCertPaths(dataDir string, prev app.Config, certPath, keyPath string, writeErr error) error {
+	if prev.TLSCertFile == certPath && prev.TLSKeyFile == keyPath {
+		return fmt.Errorf("写入自签名 HTTPS 证书失败：%w", writeErr)
+	}
+	rbErr := callLocalSocketFn(dataDir, "/_local/config", map[string]any{
+		"tlsCertFile": prev.TLSCertFile,
+		"tlsKeyFile":  prev.TLSKeyFile,
+	}, nil)
+	if rbErr != nil {
+		return errors.Join(
+			fmt.Errorf("写入自签名 HTTPS 证书失败：%w", writeErr),
+			fmt.Errorf("把配置里的证书路径改回原值也失败了，请处理好以后重新运行 setup：%w", rbErr),
+		)
+	}
+	return fmt.Errorf("写入自签名 HTTPS 证书失败（配置里的证书路径已改回原值）：%w", writeErr)
+}
+
 // runSingleWriter 执行跨进程「单写者」路由：
 // 持有 .minedeck.lock 说明后台主服务未在跑，直接在锁内以 0600 原子写盘；
 // 锁被占用则通过 0600 local.sock 调主服务内存锁原子更新。
@@ -435,6 +483,8 @@ func runSetupCmd(globalDir string, args []string) error {
 	onboarded := true
 	var restartRequired bool
 	err = runSingleWriter(dataDir, func() error {
+		// 写证书失败时要把配置里的证书路径改回去，先记下现在的（运行中的服务存盘的那份）
+		prevCfg, _ := readConfigReadOnly(dataDir)
 		payload := map[string]any{
 			"listenMode":     mode,
 			"localPort":      *localPortFlag,
@@ -452,13 +502,18 @@ func runSetupCmd(globalDir string, args []string) error {
 				RestartRequired bool `json:"restartRequired"`
 			} `json:"data"`
 		}
-		if err := callLocalSocketFn(dataDir, "/_local/config", payload, &res); err != nil {
-			return err
+		cfgErr := callLocalSocketFn(dataDir, "/_local/config", payload, &res)
+		if cfgErr != nil && !isConfigWrittenErr(cfgErr) {
+			return cfgErr
 		}
+		// 到这里配置已经生效（包括「配置已写入但清空会话文件失败」）：证书照样写上，免得配置指向不存在的证书、下次重启服务起不来
 		if len(selfCertPEM) > 0 {
-			if _, _, err := web.WriteSelfSignedCertPEM(dataDir, selfCertPEM, selfKeyPEM); err != nil {
-				return fmt.Errorf("写入自签名 HTTPS 证书失败：%w", err)
+			if _, _, werr := web.WriteSelfSignedCertPEM(dataDir, selfCertPEM, selfKeyPEM); werr != nil {
+				return errors.Join(cfgErr, revertOnlineCertPaths(dataDir, prevCfg, certPath, keyPath, werr))
 			}
+		}
+		if cfgErr != nil {
+			return cfgErr
 		}
 		restartRequired = res.Data.RestartRequired
 		return nil
@@ -484,12 +539,15 @@ func runSetupCmd(globalDir string, args []string) error {
 			return err
 		}
 		if len(selfCertPEM) > 0 {
-			if _, _, err := web.WriteSelfSignedCertPEM(dataDir, selfCertPEM, selfKeyPEM); err != nil {
-				_, _ = app.UpdateConfigStrict(func(c *app.Config) error {
+			if _, _, werr := web.WriteSelfSignedCertPEM(dataDir, selfCertPEM, selfKeyPEM); werr != nil {
+				certErr := fmt.Errorf("写入自签名 HTTPS 证书失败：%w", werr)
+				if _, rbErr := app.UpdateConfigStrict(func(c *app.Config) error {
 					*c = prevCfg
 					return nil
-				})
-				return fmt.Errorf("写入自签名 HTTPS 证书失败：%w", err)
+				}); rbErr != nil {
+					return errors.Join(certErr, fmt.Errorf("把配置改回 setup 之前的样子也失败了：%w", rbErr))
+				}
+				return certErr
 			}
 		}
 		return clearOfflineSessionsFile()
@@ -539,14 +597,12 @@ func hasExplicitPort(h string) bool {
 
 // clearOfflineSessionsFile 离线 CLI 清空持久化会话文件：
 // Linux 无界面版始终原子覆写空会话表并上抛写盘错误；
-// Windows（非 Linux 无界面版）不凭空新建 sessions.json，仅在已有残留文件时覆盖清空。
+// 别的平台（Windows、macOS）不读也不写 sessions.json（会话只在内存里），直接返回，不探测、不覆写残留文件。
 func clearOfflineSessionsFile() error {
-	p := filepath.Join(app.DataDir(), "sessions.json")
 	if !app.IsLinuxHeadless() {
-		if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
+		return nil
 	}
+	p := filepath.Join(app.DataDir(), "sessions.json")
 	return atomicfile.Write(p, []byte("{\"version\":1,\"sessions\":[]}\n"), 0o600)
 }
 

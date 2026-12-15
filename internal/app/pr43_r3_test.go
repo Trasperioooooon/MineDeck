@@ -2,9 +2,59 @@ package app
 
 import (
 	"errors"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
+
+// TestPR43R3Fix_EnsureDirsErrorMatchesMain 首次同意协议时建标准目录失败：
+// UpdateConfig（窗口版走它）和 main 上一样原样返回建目录的错误，不包「写入 config.json 失败」；
+// UpdateConfigStrict 包上 ErrConfigWrite，同时用 %w 留住原错误。两者都不改内存配置、不放开落盘。
+func TestPR43R3Fix_EnsureDirsErrorMatchesMain(t *testing.T) {
+	tempBase(t)
+	oldRt, oldCache, oldBak := RuntimesDir, CacheDir, BackupsDir
+	oldReady := StorageReady()
+	t.Cleanup(func() {
+		RuntimesDir, CacheDir, BackupsDir = oldRt, oldCache, oldBak
+		SetStorageReady(oldReady)
+	})
+	// servers 的上一层是个普通文件：MkdirAll 在各平台都会失败
+	blocker := filepath.Join(Base, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	RuntimesDir, CacheDir, BackupsDir = "", "", ""
+	ServersDir = filepath.Join(blocker, "servers")
+	SetStorageReady(false)
+
+	_, err := UpdateConfig(func(c *Config) error {
+		c.TosAccepted = true
+		return nil
+	})
+	var pe *fs.PathError
+	if err == nil || !errors.As(err, &pe) {
+		t.Fatalf("UpdateConfig: want raw *fs.PathError from EnsureDirs, got %v", err)
+	}
+	if errors.Is(err, ErrConfigWrite) || strings.Contains(err.Error(), ErrConfigWrite.Error()) {
+		t.Fatalf("UpdateConfig must return the EnsureDirs error unchanged (as on main), got %v", err)
+	}
+	if GetConfig().TosAccepted || StorageReady() {
+		t.Fatalf("UpdateConfig failure must not change config or enable storage")
+	}
+
+	_, err = UpdateConfigStrict(func(c *Config) error {
+		c.TosAccepted = true
+		return nil
+	})
+	if err == nil || !errors.Is(err, ErrConfigWrite) || !errors.As(err, &pe) {
+		t.Fatalf("UpdateConfigStrict: want ErrConfigWrite wrapping *fs.PathError, got %v", err)
+	}
+	if GetConfig().TosAccepted || StorageReady() {
+		t.Fatalf("UpdateConfigStrict failure must not change config or enable storage")
+	}
+}
 
 // TestPR43R3_S7_UpdateConfigStrictReturnsWriteError 验证 S7：
 // 当 config.json 无法落盘（例如路径被目录占位模拟只读/盘满写失败）时，
