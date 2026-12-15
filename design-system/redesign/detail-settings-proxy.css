@@ -1,36 +1,70 @@
-/* 「设置 → 代理配置」草图。字色用终端前景，深浅主题都压在深色底上。 */
+/* 「设置 → 代理配置」草图。编辑区字色用终端前景，深浅主题都压在深色底上；保存条复用 detail-settings.css 的 .st-bar。 */
 .px { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
-.px-files { display: flex; flex-wrap: wrap; gap: 4px; }
+.px-files { flex: none; min-height: 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-left: 10px; }
 .px-chip {
-  height: 28px; padding: 0 10px; border: 0; border-radius: 999px; background: transparent;
-  color: var(--muted, #8a918c); cursor: pointer;
+  height: 28px; padding: 0 11px; border: 0; border-radius: 14px; background: none;
+  font-family: var(--mono); font-size: 12.5px; font-weight: 500; color: var(--muted);
+  white-space: nowrap; cursor: pointer; box-shadow: inset 0 0 0 1px var(--border);
+  transition: color .2s, background .15s, box-shadow .2s;
 }
-.px-chip.on { color: var(--accent-text, #d7ff6a); background: var(--accent-subtle, rgba(184, 242, 70, .16)); }
+.px-chip:hover { color: var(--text); background: var(--hover); }
+.px-chip.on {
+  color: var(--accent-text); background: var(--accent-subtle);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
 .px-box {
   flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px;
-  padding: 8px; border-radius: 18px; background: var(--col, rgba(255,255,255,.04));
+  padding: 8px; border-radius: 18px; box-sizing: border-box;
+  background: color-mix(in srgb, var(--surface-2) 70%, var(--surface));
 }
 .px-ed {
-  flex: 1; min-height: 160px; width: 100%; resize: none; border: 1px solid var(--border, transparent);
-  border-radius: 10px; background: var(--term-bg, #0c100e); color: var(--term-fg, #c5d3c8);
-  caret-color: var(--term-fg, #c5d3c8); font-family: var(--mono, ui-monospace, monospace); font-size: 13px; line-height: 22px; padding: 10px;
+  flex: 1; min-height: 160px; width: 100%; resize: none; outline: none;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--term-bg); color: var(--term-fg); caret-color: var(--term-cmd, var(--term-fg));
+  font-family: var(--mono); font-size: 13px; line-height: 22px; padding: 10px 12px;
+  scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--term-fg) 34%, transparent) transparent;
+  transition: border-color .2s, box-shadow .2s;
 }
+.px-ed:focus {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.px-remote { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 8px 12px; }
+.px-hint { color: var(--muted); font-size: 13px; line-height: 20px; margin: 0; }
 .px-new {
-  height: 40px; border-radius: 10px; border: 1px solid var(--border, transparent);
-  background: var(--field, rgba(0,0,0,.2)); color: var(--text, #e8eee9);
-  font-family: var(--mono, ui-monospace, monospace); font-size: 13px; padding: 0 12px;
+  height: 40px; width: 100%; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--field); color: var(--text); outline: none;
+  font-family: var(--mono); font-size: 13px; padding: 0 12px;
+  transition: border-color .2s, box-shadow .2s;
 }
-.px-hint, .px-empty span { color: var(--muted, #8a918c); font-size: 12px; margin: 0; }
-.px-empty { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 12px; }
-.px-empty b { font-weight: 600; }
-.px-acts { display: flex; justify-content: flex-end; }
-.px-undo, .px-save {
-  height: 32px; padding: 0 12px; border-radius: 10px; border: 0; cursor: pointer;
+.px-new::placeholder { color: var(--faint); font-family: var(--font); font-size: 13px; }
+.px-new:focus {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
 }
-.px-bar {
-  height: 52px; display: flex; align-items: center; gap: 8px; padding: 0 12px;
-  border-radius: 18px; background: var(--col, rgba(255,255,255,.04));
+.px-empty {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 8px; padding: 16px; text-align: center;
 }
-.px-sp { flex: 1; }
-.px-save { background: var(--accent, #b8f246); color: #1a1c16; }
-.px-save:disabled { opacity: .45; cursor: default; }
+.px-ei {
+  width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center;
+  background: var(--surface); color: var(--muted); box-shadow: var(--elev-1); margin-bottom: 4px;
+}
+.px-ei .ico { width: 20px; height: 20px; }
+.px-ei.bad { background: var(--danger-subtle); color: var(--danger-text); box-shadow: none; }
+.px-empty b { font-size: 14px; font-weight: 600; line-height: 21px; color: var(--text); }
+.px-empty span { color: var(--muted); font-size: 12.5px; line-height: 19px; }
+.px-acts { flex: none; display: flex; justify-content: flex-end; }
+/* 恢复上一份：复用 detail.html 的标准次级按钮 .btn，并用 token 显式兜底，确保深浅主题底色/边框/文字对比度清晰 */
+.px-undo {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 36px; padding: 0 16px; border-radius: 18px; box-sizing: border-box;
+  background: var(--control); color: var(--text); border: 1px solid var(--border);
+  font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background .15s, border-color .15s, opacity .15s;
+}
+.px-undo:hover:not([aria-disabled="true"]) { background: var(--control-hov); }
+.px-undo[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.px-undo[aria-disabled="true"]:hover { background: var(--control); }
+.px .st-note[data-mode="restored"],
+.px .st-note[data-mode="saved"] { color: var(--success-text); }
