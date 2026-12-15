@@ -1,5 +1,40 @@
 [
  {
+  "tag_name": "v3.3.2-beta.2",
+  "name": "v3.3.2-beta.2",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-15T05:15:41Z",
+  "html_url": "https://github.com/Trasperioooooon/MineDeck/releases/tag/v3.3.2-beta.2",
+  "body": "> **这是测试版。** 正式版 v3.3.2 将在测试后发布。\n> - 使用正式版的用户默认不会收到测试版更新。如需试用，可在「设置 → 关于与其他」中将更新渠道改为「最新版（包括测试版）」后检查更新，或下载附件中的 `MineDeck.exe` 替换原文件。\n> - 试用前请备份整个 MineDeck 文件夹。\n> - 已安装 v3.3.2-beta.1 的用户可在程序内直接更新到本版。\n\n这是 MineDeck v3.3.2 的第二个测试版。与第一个测试版相比，本版修复了 AI 助手面板的一处显示问题，其余内容相同。本版新增了「随 MineDeck 启动」、开启远程语音及语音隧道跟随游戏隧道的功能。同时将待装清单上限提高至 200 项，改进了模组与插件搜索、按 ID 查找前置、Fabric 启动失败排错和重装 Velocity 核心时的 Java 处理，并修复了 Forge 与 NeoForge 更换构建、Velocity 4.0 起 Java 版本分配、Paper 系服务器语音地址写入以及自建 frps 端口修改与切换平台等问题。\n\n## 与 v3.3.2-beta.1 相比\n\n- **AI 助手面板标题栏显示「null」**：修复了 AI 助手面板在没有配置 AI、也没有历史对话时，标题栏右侧显示「null」字样的问题；停用 AI 以后打开历史对话列表时也是如此。v3.3.0、v3.3.1 中也有此问题。\n\n## 升级方法\n\n使用 v3.3.0、v3.3.1 及 v3.3.2-beta.1 的用户可在程序内更新，更新前请先停止正在运行的服务器。服务器、Java、设置和隧道均保存在程序所在文件夹中，更换程序不会影响原有数据。\n\n## 升级前须知\n\n- **核对曾更换过构建的 Forge、NeoForge 服务器**：此前使用 v3.3.0 或 v3.3.1 在「设置 → 启动与内存」中更换过构建的 Forge、NeoForge 服务器，升级后首次打开 MineDeck 时，若程序记录的构建与实际使用的构建不一致，会将记录更正为实际使用的构建，不改变启动方式，并在该服务器的控制台中说明。请到「设置 → 启动与内存」中核对构建；需要使用新构建的，重新选择一次并保存。\n- **Velocity 4.0 及以上版本升级 Java**：此前使用旧版本 MineDeck 新建、因分配的 Java 21 低于要求而无法启动的 Velocity（4.0 及以上版本）服务器，升级后可在详情页页头「···」菜单中选择「重新安装核心…」，程序会一并更换为 Java 25；也可以在「设置 → 启动与内存」中直接更换 Java。\n\n## 主要变化\n\n### 新增\n\n- **随 MineDeck 启动**：服务器详情页「定时任务」页底部新增开关「随 MineDeck 启动」，默认关闭，保存后生效；另一台使用相同端口的服务器也开启了此项时不能开启，并说明是哪一台。MineDeck 每次启动后（包括开机自动启动、手动打开和更新后重新打开），会依次启动已开启此项且处于停止状态的服务器：游戏服务器在前，代理端在后，前一台启动完成（最多等待 90 秒）后再启动下一台；尚未同意用户协议时不会启动服务器。每台仅尝试一次，未能启动的会在服务器卡片和详情页显示「上次启动失败」及原因，窗口版同时弹出托盘通知。\n- **开启远程语音**：已绑定游戏隧道的服务器可一次完成安装 Simple Voice Chat、新建语音隧道和写入语音地址，并可选择同时安装音乐共享组件；首次开服即可使用，通常不需要再重启一次。首次在首页或详情页点击「启动」时会询问一次（「开启并启动」或「不需要」），也可以在详情页「联机」的语音卡片中开启；中途失败时可以点击「重试」，从未完成的一步继续。支持 Forge、NeoForge、Mohist、Fabric、Paper、Purpur、Leaves 和 Folia 服务器，隧道可用 OpenFrp、樱花穿透或在设置中填写的自建 frps；仅能在运行 MineDeck 的电脑上操作。\n- **语音隧道跟随游戏隧道**：关闭或重新打开自建 frps 时，语音隧道会随游戏隧道一起停止或连接；修改公网端口时一起修改。在自建 frps 与平台隧道之间切换时，原来的语音隧道会停止并解除绑定，需要在新的隧道上重新开启。\n\n### 改进\n\n- **待装清单上限提高至 200 项**：待装清单上限由 50 项提高至 200 项（从 Modrinth 选择的与从电脑添加的合计），清单已满时会提示先安装这一批。Modrinth 查询结果缓存 5 分钟，查询过多时自动排队等待，不再直接报错，因此清单很满时首次检查前置或安装可能多等一两分钟。\n- **模组与插件搜索及前置查找**：搜索模组与插件时可输入模组 ID（例如 `fabric_api`）或 jar 文件名，名称对应的项目排在第一位；若该项目不适用于当前服务器（仅客户端使用、没有对应的加载器或 Minecraft 版本）或 Modrinth 上没有，会说明原因和下一步做法。点击已安装列表中的「缺前置」标记可直接搜索该前置。\n- **客户端 Fabric 模组的前置不再计为服务器缺前置**：只在客户端加载的 Fabric 模组所需的前置，不再计为服务器缺少的前置。\n- **本地排错识别更多 Fabric 报错**：Fabric 服务器启动失败时，本地排错现可识别缺少前置模组、前置版本不符、模组互不兼容和模组要求其他 Java 版本四类原因，英文、简体中文和繁体中文的报错均可识别，并按实际情况给出修复建议。此前仅能识别英文报错中的缺少前置，中文系统上只显示未能识别具体原因。\n- **重新安装 Velocity 核心时按需更换 Java**：重新安装 Velocity 的核心时，若当前 Java 低于该版本的要求，会一并更换，并在确认框中写明从哪个版本换成哪个版本；够用的 Java 保持不变，MineDeck 自带的 Java 文件缺失时会补回。\n- **「开机自动启动 MineDeck」改名并限制本机修改**：「开机自动启动」改名为「开机自动启动 MineDeck」，并说明其仅启动 MineDeck、不启动服务器。该项现仅能在运行 MineDeck 的电脑上修改，局域网中登录的设备不能修改。\n- **区分从电脑添加模组或插件失败的原因**：从电脑添加模组或插件失败时，会分别说明原因（同名但内容不同、不是完整的 jar 文件）。\n\n### 修复\n\n- **Forge、NeoForge 更换构建后仍启动原构建**：修复了 v3.3.0、v3.3.1 中 Forge、NeoForge 服务器在「设置 → 启动与内存」中更换构建后，实际启动的仍可能是原构建的问题。现在更换后按所选构建启动；找不到所选构建的启动文件时更换失败，并保留原有设置。此前更换过构建的服务器请参见「升级前须知」。\n- **Velocity 4.0 及以上版本分配 Java 过低**：修复了新建、接管或导入 Velocity 4.0 及以上版本时，分配的 Java 21 低于要求导致服务器无法启动的问题。现已按 PaperMC 公布的要求分配 Java（4.0 起为 Java 25）。旧版本已新建服务器的处理方法参见「升级前须知」。\n- **Paper 系服务器语音地址未自动写入**：修复了 Paper、Purpur、Leaves、Folia 服务器上语音地址未自动写入 Simple Voice Chat 配置、导致远程好友连不上语音的问题。\n- **修改自建 frps 端口或更换平台后未重连**：修复了修改自建 frps 的公网端口或更换隧道平台时，偶尔提示「请先停止隧道再修改」且隧道停止后未重新连接的问题。\n- **安全：禁止 AI 助手读取 Velocity 转发密钥**：AI 助手的读文件工具不再能读取 Velocity 的转发密钥文件（`forwarding.secret`）及其备份。\n- **AI 助手面板标题栏显示「null」**：修复了 AI 助手面板在没有配置 AI 且无历史对话时，以及停用 AI 后打开历史对话列表时，标题栏右侧显示「null」字样的问题。\n\n## 尚未实测的部分\n\n- **随 MineDeck 启动**：已在真机上验证手动打开 MineDeck 后依次启动服务器；重启电脑、登录 Windows 后由「开机自动启动 MineDeck」带起的完整过程尚未实测。\n- **开启远程语音**：已在真机上用 Fabric、Paper、Forge 服务器走通开启流程，并用自建 frps 验证语音端口可以连通；OpenFrp、樱花穿透的语音隧道，以及好友实际进入语音通话尚未实测。\n- **更换构建**：已在真机上用 Forge 1.20.1 验证；NeoForge 和 1.16.5 及以前的 Forge 目前只有自动测试。\n\n\n**Full Changelog**: https://github.com/Trasperioooooon/MineDeck/compare/v3.3.2-beta.1...v3.3.2-beta.2",
+  "assets": [
+   {
+    "name": "minedeck-companion-forge-1.20.1-0.2.1.jar",
+    "size": 121733,
+    "digest": "sha256:06449d8836017a8c2d4ee22a2bcb19b034c08db9877d029bf4f48c0d25014474",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.2-beta.2/minedeck-companion-forge-1.20.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-companion-neoforge-1.21.1-0.2.1.jar",
+    "size": 122991,
+    "digest": "sha256:6ea730abf3616d0853ca07eedd6d3681c741e06f185d4bc5c9595cd5fe8c690e",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.2-beta.2/minedeck-companion-neoforge-1.21.1-0.2.1.jar"
+   },
+   {
+    "name": "MineDeck.exe",
+    "size": 24787456,
+    "digest": "sha256:19cb13ebb12ba509e7b48436ea8ea81c5d9cd8337dab721c80ae8efa0cac3a16",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.2-beta.2/MineDeck.exe"
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 301,
+    "digest": "sha256:2cbc21e35a61243bec64da9611420f05b0208b262c0bd4bc52fcc8d4cf33eac9",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.2-beta.2/SHA256SUMS"
+   }
+  ]
+ },
+ {
   "tag_name": "v3.3.2-beta.1",
   "name": "v3.3.2-beta.1",
   "draft": false,
