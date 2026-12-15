@@ -56,6 +56,7 @@ export function mount(ctx, shell) {
   let actsEl = null;
   let undoBtn = null;
   let edScroll = null; // 编辑框的细滚动条（scroll.js），换掉编辑框前要收掉
+  let loadSeq = 0; // 读当前这份的序号：连着换文件时只认最后一次读
 
   const running = () => !!inst && inst.status !== "stopped";
   const live = () => !!inst && inst.status === "running";
@@ -161,10 +162,25 @@ export function mount(ctx, shell) {
     if (!files.some(f => f.path === current)) current = files[0] ? files[0].path : "";
   }
 
+  // 读 current 那一份，结果放进页面状态。连着点两个文件时先发的可能后回来：
+  // 回来时已经不是最后一次读的，就不动页面状态，返回 false（由最后那次读来画）。
   async function loadCurrent() {
-    fileErr = null;
-    if (!current) {
-      missing = true;
+    const seq = ++loadSeq;
+    const path = current;
+    let got = null;
+    let err = null;
+    if (path) {
+      try {
+        got = await readConfig(path);
+      } catch (e) {
+        if (isLeft(e)) throw e;
+        err = e;
+      }
+      if (seq !== loadSeq) return false;
+    }
+    fileErr = err;
+    if (!path || err) {
+      missing = !path;
       truncated = false;
       isSecret = false;
       secretOnly = false;
@@ -172,30 +188,17 @@ export function mount(ctx, shell) {
       hasBackup = false;
       base = "";
       cur = "";
-      return;
+      return true;
     }
-    try {
-      const got = await readConfig(current);
-      missing = got.missing;
-      truncated = got.truncated;
-      isSecret = !!got.secret;
-      secretOnly = !!got.secret && !got.hasContent;
-      fileHash = got.hash || "";
-      hasBackup = !!got.hasBackup;
-      base = got.content;
-      cur = got.content;
-    } catch (e) {
-      if (isLeft(e)) throw e;
-      fileErr = e;
-      missing = false;
-      truncated = false;
-      isSecret = false;
-      secretOnly = false;
-      fileHash = "";
-      hasBackup = false;
-      base = "";
-      cur = "";
-    }
+    missing = got.missing;
+    truncated = got.truncated;
+    isSecret = !!got.secret;
+    secretOnly = !!got.secret && !got.hasContent;
+    fileHash = got.hash || "";
+    hasBackup = !!got.hasBackup;
+    base = got.content;
+    cur = got.content;
+    return true;
   }
 
   async function pick(path) {
@@ -213,12 +216,8 @@ export function mount(ctx, shell) {
     }
     current = path;
     pendingRestart = false;
-    try {
-      await loadCurrent();
-      loaded = true;
-    } catch (e) {
-      if (isLeft(e)) throw e;
-    }
+    if (!(await loadCurrent())) return; // 又换了一份：等最后那次读回来再画
+    loaded = true;
     renderBox();
   }
 
@@ -253,8 +252,8 @@ export function mount(ctx, shell) {
           const inp = root && root.querySelector(".px-new");
           if (inp && inp.value !== "") inp.value = "";
         } else {
+          // 只挪 base：存的这一会儿又打了字的话，cur 比存进去的新，照旧算没保存
           base = next;
-          cur = next;
         }
         paintUndo();
       }

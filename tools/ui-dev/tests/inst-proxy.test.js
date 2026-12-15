@@ -262,6 +262,49 @@ module.exports = {
     await t.until(async () => (await page.locator('.px-undo[aria-disabled="true"]').count()) === 1, "恢复消费唯一备份后按钮再次置灰");
   },
 
+  "连着点两个文件、先点的那份后读回来，页面停在后点的那份": async t => {
+    const page = await t.open(instUrl("群组代理", "settings/proxy"));
+    await page.waitForSelector(".px-ed");
+    let released = null;
+    const gate = new Promise(r => { released = r; });
+    // 让 forwarding.secret 那一次读慢下来：等后点的那份已经画好以后才放行
+    await page.route(/\/config\?path=forwarding\.secret/, async route => { await gate; await route.continue(); });
+    await page.click('.px-files .st-chip[data-px="forwarding.secret"]');
+    await page.click('.px-files .st-chip[data-px="plugins/ViaVersion/config.yml"]');
+    await t.until(async () => await page.locator('.px-files .st-chip[data-px="plugins/ViaVersion/config.yml"]').getAttribute("aria-selected") === "true", "后点的那份选中");
+    const via = await page.inputValue(".px-ed");
+    released();
+    await page.waitForTimeout(400);
+    t.eq(await page.locator('.px-files .st-chip[aria-selected="true"]').getAttribute("data-px"), "plugins/ViaVersion/config.yml", "选中的还是后点的那份");
+    t.eq(await page.inputValue(".px-ed"), via, "先点的那份晚回来，不能把编辑框换成它的内容");
+    t.ok(!(await page.inputValue(".px-ed")).includes("secret-from-velocity"), "编辑框里不该出现转发密钥");
+  },
+
+  "保存的这一会儿又打了字，存完照旧算没保存": async t => {
+    const page = await t.open(instUrl("群组代理", "settings/proxy"));
+    await page.waitForSelector(".px-ed");
+    const orig = await page.inputValue(".px-ed");
+    const first = orig.replace("25577", "25578");
+    const later = orig.replace("25577", "25579");
+    let released = null;
+    const gate = new Promise(r => { released = r; });
+    await page.route(/\/config$/, async route => {
+      if (route.request().method() === "PUT") await gate;
+      await route.continue();
+    });
+    await page.fill(".px-ed", first);
+    await page.click(".k-sbar-save");
+    await page.fill(".px-ed", later); // 保存还没回来，又改了一处
+    released();
+    await t.until(() => t.mock.state.proxyCfg["群组代理"]["velocity.toml"] === first, "先存进去的是点保存那一刻的内容");
+    await page.waitForTimeout(300);
+    t.eq(await page.inputValue(".px-ed"), later, "编辑框里还是后来打的字");
+    t.eq(await page.locator(".k-sbar.is-dirty").count(), 1, "后来打的字没存，保存条应还在");
+    await page.click(".k-sbar-save");
+    await t.until(() => t.mock.state.proxyCfg["群组代理"]["velocity.toml"] === later, "再存一次把后来打的字存进去（不该 409）");
+    t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "不该弹冲突框");
+  },
+
   "单份配置读不出时保留上面文件栏，可切到另一份": async t => {
     t.allowErrors = true; // 超大文件接口返回 400
     const page = await t.open(instUrl("群组代理", "settings/proxy"));
