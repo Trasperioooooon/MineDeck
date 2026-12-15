@@ -5,11 +5,14 @@ set -euo pipefail
 
 REPO="Trasperioooooon/MineDeck"
 SERVICE_NAME="minedeck.service"
-UNIT_PATH="/etc/systemd/system/${SERVICE_NAME}"
-DATA_DIR="/var/lib/minedeck"
+UNIT_DIR="${MINEDECK_TEST_SYSTEMD_DIR:-/etc/systemd/system}"
+UNIT_PATH="${UNIT_DIR%/}/${SERVICE_NAME}"
+DROPIN_DIR="${UNIT_PATH}.d"
+DNS_DROPIN_PATH="${DROPIN_DIR}/10-dns-allow.conf"
+DATA_DIR="${MINEDECK_TEST_DATA_DIR:-/var/lib/minedeck}"
 BIN_DIR="${DATA_DIR}/bin"
 WRITABLE_BIN="${BIN_DIR}/minedeck"
-PUBLIC_BIN="/usr/local/bin/minedeck"
+PUBLIC_BIN="${MINEDECK_TEST_PUBLIC_BIN:-/usr/local/bin/minedeck}"
 SERVICE_USER="minedeck"
 SERVICE_GROUP="minedeck"
 
@@ -18,6 +21,7 @@ GITHUB_API_BASE="${MINEDECK_GITHUB_API:-https://api.github.com}"
 SITE_BASE="${MINEDECK_SITE_BASE:-https://minedeck.cn}"
 DL_BASE="${MINEDECK_DL_BASE:-https://dl.minedeck.cn}"
 OS_RELEASE_FILE="${MINEDECK_TEST_OS_RELEASE:-/etc/os-release}"
+RESOLV_CONF_FILE="${MINEDECK_TEST_RESOLV_CONF:-/etc/resolv.conf}"
 
 MODE="install"
 READONLY_BIN=0
@@ -26,6 +30,9 @@ LOCAL_ARCHIVE=""
 EXPECTED_SHA256=""
 SERVICE_WAS_ACTIVE=0
 INSTALL_COMPLETED=0
+DNS_ALLOW_ENTRIES=""
+DNS_DROPIN_WRITTEN=0
+DNS_DROPIN_REMOVED=0
 
 usage() {
   cat <<'EOF'
@@ -347,6 +354,162 @@ WRAP_EOF
   BIN_TMP=""
 }
 
+# 检测 /etc/resolv.conf 中是否直接配置了落在 minedeck.service IPAddressDeny 网段内的 DNS 服务器
+# （169.254.0.0/16、100.100.100.200/32、fd00:ec2::254/128）。
+# 仅输出严格校验后的单主机 CIDR（IPv4 /32 或 IPv6 /128），按出现顺序去重，每行一条。
+detect_blocked_dns_allow_entries() {
+  if [ ! -r "$RESOLV_CONF_FILE" ]; then
+    return 0
+  fi
+  tr -d '\r' < "$RESOLV_CONF_FILE" | LC_ALL=C awk '
+    function is_ipv4_octet(v) {
+      return (length(v) <= 3 && v ~ /^(0|[1-9][0-9]*)$/ && (v + 0) <= 255)
+    }
+    function is_ipv6_hextet(v) {
+      return (length(v) >= 1 && length(v) <= 4 && v ~ /^[0-9a-f]+$/)
+    }
+    function pad4(v,    s) {
+      s = sprintf("%4s", v)
+      gsub(/ /, "0", s)
+      return s
+    }
+    function normalize_ipv6(addr,    parts, n_parts, left_n, right_n, left, right, i, miss, full, idx) {
+      if (addr == "" || index(addr, ":::") > 0) return ""
+      n_parts = split(addr, parts, "::")
+      if (n_parts > 2) return ""
+      if (n_parts == 1) {
+        left_n = split(parts[1], left, ":")
+        if (left_n != 8) return ""
+        for (i = 1; i <= 8; i++) {
+          if (!is_ipv6_hextet(left[i])) return ""
+          full[i] = pad4(left[i])
+        }
+      } else {
+        left_n = (parts[1] == "") ? 0 : split(parts[1], left, ":")
+        right_n = (parts[2] == "") ? 0 : split(parts[2], right, ":")
+        if (left_n + right_n >= 8) return ""
+        idx = 0
+        for (i = 1; i <= left_n; i++) {
+          if (!is_ipv6_hextet(left[i])) return ""
+          idx++
+          full[idx] = pad4(left[i])
+        }
+        miss = 8 - left_n - right_n
+        for (i = 1; i <= miss; i++) {
+          idx++
+          full[idx] = "0000"
+        }
+        for (i = 1; i <= right_n; i++) {
+          if (!is_ipv6_hextet(right[i])) return ""
+          idx++
+          full[idx] = pad4(right[i])
+        }
+      }
+      return full[1] ":" full[2] ":" full[3] ":" full[4] ":" full[5] ":" full[6] ":" full[7] ":" full[8]
+    }
+    {
+      line = $0
+      sub(/[#;].*$/, "", line)
+      sub(/^[ \t]+/, "", line)
+      sub(/[ \t]+$/, "", line)
+      if (line == "") next
+      n = split(line, f, /[ \t]+/)
+      if (n < 2 || f[1] != "nameserver") next
+      raw = tolower(f[2])
+      if (raw == "") next
+
+      if (split(raw, o, ".") == 4 && is_ipv4_octet(o[1]) && is_ipv4_octet(o[2]) && is_ipv4_octet(o[3]) && is_ipv4_octet(o[4])) {
+        if ((o[1] == "169" && o[2] == "254") || (o[1] == "100" && o[2] == "100" && o[3] == "100" && o[4] == "200")) {
+          cidr = o[1] "." o[2] "." o[3] "." o[4] "/32"
+          if (!seen[cidr]++) print cidr
+        }
+        next
+      }
+
+      if (index(raw, ":") > 0) {
+        sub(/%.*$/, "", raw)
+        norm6 = normalize_ipv6(raw)
+        if (norm6 == "fd00:0ec2:0000:0000:0000:0000:0000:0254") {
+          cidr = "fd00:ec2::254/128"
+          if (!seen[cidr]++) print cidr
+        }
+      }
+    }
+  '
+}
+
+remove_dns_allow_dropin() {
+  [ ! -L "$DROPIN_DIR" ] || die "安全检查失败: ${DROPIN_DIR} 不能是符号链接"
+  if [ ! -e "$DROPIN_DIR" ]; then
+    return 0
+  fi
+  [ -d "$DROPIN_DIR" ] || die "安全检查失败: ${DROPIN_DIR} 已存在但不是目录"
+  [ ! -L "$DNS_DROPIN_PATH" ] || die "安全检查失败: ${DNS_DROPIN_PATH} 不能是符号链接"
+  if [ -e "$DNS_DROPIN_PATH" ]; then
+    [ -f "$DNS_DROPIN_PATH" ] || die "安全检查失败: ${DNS_DROPIN_PATH} 已存在但不是普通文件"
+    rm -f -- "$DNS_DROPIN_PATH"
+    DNS_DROPIN_REMOVED=1
+  fi
+  # 仅在目录为空时移除，保留用户通过 systemctl edit 创建的其他 drop-in（如 override.conf）。
+  rmdir -- "$DROPIN_DIR" 2>/dev/null || true
+}
+
+sync_dns_allow_dropin() {
+  local entries="$1"
+  local cidr
+  if [ -z "$entries" ]; then
+    remove_dns_allow_dropin
+    return 0
+  fi
+
+  [ ! -L "$DROPIN_DIR" ] || die "安全检查失败: ${DROPIN_DIR} 不能是符号链接"
+  if [ -e "$DROPIN_DIR" ]; then
+    [ -d "$DROPIN_DIR" ] || die "安全检查失败: ${DROPIN_DIR} 已存在但不是目录"
+  else
+    mkdir -m 0755 "$DROPIN_DIR"
+    chmod 0755 "$DROPIN_DIR"
+    chown root:root "$DROPIN_DIR"
+  fi
+  [ ! -L "$DROPIN_DIR" ] && [ -d "$DROPIN_DIR" ] || die "安全检查失败: ${DROPIN_DIR} 状态异常"
+
+  [ ! -L "$DNS_DROPIN_PATH" ] || die "安全检查失败: ${DNS_DROPIN_PATH} 不能是符号链接"
+  if [ -e "$DNS_DROPIN_PATH" ] && [ ! -f "$DNS_DROPIN_PATH" ]; then
+    die "安全检查失败: ${DNS_DROPIN_PATH} 已存在但不是普通文件"
+  fi
+
+  DROPIN_TMP="$(mktemp "${DNS_DROPIN_PATH}.tmp.XXXXXX")"
+  {
+    echo "# 由 MineDeck install.sh 根据主机 /etc/resolv.conf 自动生成，重装或卸载时会自动更新/清理。"
+    echo "# 因主机 DNS 落在 minedeck.service 的 IPAddressDeny 封禁网段内，仅放行对应单个地址以保证域名解析正常。"
+    echo "# 注意：若该地址同时承担云主机实例元数据服务（如 169.254.169.254），该机器上对应元数据接口也会一并放开。"
+    echo "[Service]"
+    while IFS= read -r cidr; do
+      [ -n "$cidr" ] || continue
+      printf 'IPAddressAllow=%s\n' "$cidr"
+    done <<< "$entries"
+  } > "$DROPIN_TMP"
+  chmod 0644 "$DROPIN_TMP"
+  chown root:root "$DROPIN_TMP"
+  [ ! -L "$DNS_DROPIN_PATH" ] || die "安全检查失败: ${DNS_DROPIN_PATH} 不能是符号链接"
+  mv -f -- "$DROPIN_TMP" "$DNS_DROPIN_PATH"
+  DROPIN_TMP=""
+  DNS_DROPIN_WRITTEN=1
+}
+
+format_dns_allow_list() {
+  local entries="$1"
+  local entry out=""
+  while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    if [ -n "$out" ]; then
+      out="${out}, ${entry}"
+    else
+      out="$entry"
+    fi
+  done <<< "$entries"
+  printf '%s' "$out"
+}
+
 if [ "$MODE" = "uninstall" ]; then
   echo "正在停止并校验 MineDeck 系统服务与程序路径..."
   stop_service_if_running
@@ -357,6 +520,7 @@ if [ "$MODE" = "uninstall" ]; then
     systemctl disable --now "$SERVICE_NAME" >/dev/null 2>&1 || true
   fi
   rm -f "$UNIT_PATH"
+  remove_dns_allow_dropin
   systemctl daemon-reload || true
   systemctl reset-failed "$SERVICE_NAME" >/dev/null 2>&1 || true
 
@@ -776,11 +940,15 @@ verify_extracted_dir() {
 
 STAGING_DIR=""
 UNIT_TMP=""
+DROPIN_TMP=""
 BIN_TMP=""
 cleanup() {
   local rc=$?
   if [ -n "${UNIT_TMP:-}" ]; then
     rm -f -- "$UNIT_TMP"
+  fi
+  if [ -n "${DROPIN_TMP:-}" ]; then
+    rm -f -- "$DROPIN_TMP"
   fi
   if [ -n "${BIN_TMP:-}" ]; then
     rm -f -- "$BIN_TMP"
@@ -915,6 +1083,9 @@ check_data_paths_not_symlinks
 ensure_service_user
 ensure_data_dir_safe
 
+DNS_ALLOW_ENTRIES="$(detect_blocked_dns_allow_entries)"
+
+mkdir -p "$UNIT_DIR"
 UNIT_TMP="$(mktemp "${UNIT_PATH}.tmp.XXXXXX")"
 tr -d '\r' < "${SRC_DIR}/${SERVICE_NAME}" > "$UNIT_TMP"
 
@@ -943,6 +1114,8 @@ chown root:root "$UNIT_TMP"
 mv -f "$UNIT_TMP" "$UNIT_PATH"
 UNIT_TMP=""
 
+sync_dns_allow_dropin "$DNS_ALLOW_ENTRIES"
+
 echo "正在启用并启动 ${SERVICE_NAME}..."
 systemctl daemon-reload
 systemctl enable "$SERVICE_NAME"
@@ -955,8 +1128,14 @@ MineDeck 已安装并启动。
 - 数据目录: ${DATA_DIR}（权限 0750，属主 ${SERVICE_USER}:${SERVICE_GROUP}）
 - 服务状态: sudo systemctl status minedeck
 - 实时日志: sudo journalctl -u minedeck -f
-
 EOF
+if [ "$DNS_DROPIN_WRITTEN" -eq 1 ]; then
+  DNS_ALLOW_LIST="$(format_dns_allow_list "$DNS_ALLOW_ENTRIES")"
+  echo "- DNS 放行: 检测到 ${RESOLV_CONF_FILE} 使用了封禁网段内的 DNS（${DNS_ALLOW_LIST}），已写入 ${DNS_DROPIN_PATH} 放行该地址（注意：同地址的云主机实例元数据接口也会一并放开）"
+elif [ "$DNS_DROPIN_REMOVED" -eq 1 ]; then
+  echo "- DNS 放行: 当前 ${RESOLV_CONF_FILE} 未使用封禁网段内的 DNS，已自动清理旧放行配置 ${DNS_DROPIN_PATH}"
+fi
+echo ""
 
 if [ "$READONLY_BIN" -eq 1 ]; then
   cat <<EOF

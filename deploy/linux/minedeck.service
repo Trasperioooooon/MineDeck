@@ -33,7 +33,10 @@ CapabilityBoundingSet=
 SystemCallArchitectures=native
 RestrictRealtime=yes
 RemoveIPC=yes
-# 封禁云厂商链路本地与实例元数据地址，防止恶意模组或插件窃取云主机凭据
+# 封禁云厂商链路本地与实例元数据地址，防止恶意模组或插件窃取云主机凭据。
+# 注意：若主机 /etc/resolv.conf 中的 nameserver 落在以下封禁网段内（例如部分云主机直接用 169.254.169.254 做 DNS），
+# install.sh 会在 /etc/systemd/system/minedeck.service.d/ 下生成 drop-in 仅放行对应单个地址，避免服务内域名解析断网；
+# 代价是在这类机器上该地址对应的云厂商实例元数据接口也会一并放开（如需恢复封禁，可改为本地 systemd-resolved 或其他 DNS 后重跑 install.sh）。
 IPAddressDeny=169.254.0.0/16 100.100.100.200/32 fd00:ec2::254/128
 
 # 停止与更新重启衔接（42 为应用内自更新后的约定重启退出码）
