@@ -85,6 +85,21 @@ module.exports = {
     }
   },
 
+  "选中的那份有滑动选中框，换文件时跟过去": async t => {
+    const page = await t.open(instUrl("群组代理", "settings/proxy"));
+    await page.waitForSelector(".px-ed");
+    const hlOn = sel => page.evaluate(s => {
+      const hl = document.querySelector(".px-files > .k-slide-hl");
+      const on = document.querySelector(s);
+      if (!hl || !on || getComputedStyle(hl).opacity === "0") return false;
+      const a = hl.getBoundingClientRect(), b = on.getBoundingClientRect();
+      return Math.abs(a.left - b.left) < 1.5 && Math.abs(a.top - b.top) < 1.5 && Math.abs(a.width - b.width) < 1.5;
+    }, sel);
+    await t.until(() => hlOn('.px-files .st-chip[data-px="velocity.toml"]'), "选中框落在 velocity.toml 上");
+    await page.click('.px-files .st-chip[data-px="plugins/ViaVersion/config.yml"]');
+    await t.until(() => hlOn('.px-files .st-chip[data-px="plugins/ViaVersion/config.yml"]'), "换文件后选中框跟过去");
+  },
+
   "配置长了在编辑框里自己滚，细滚动条跟着走": async t => {
     const long = Array.from({ length: 160 }, (_, n) => `# 第 ${n + 1} 行说明`).join("\n") + '\nbind = "0.0.0.0:25577"\n';
     await t.state({ proxyCfg: { "群组代理": { "velocity.toml": long, "forwarding.secret": "secret-from-velocity\n" } } });

@@ -1261,10 +1261,15 @@
   line-height: var(--lh-body);
 }
 .px-files {
+  position: relative;
   flex: none;
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-4);
+}
+/* 选中的那份用滑动选中框标出来（同设置页 .st-chips 的分组标签）；文件多了会折行，所以横竖都跟 */
+.px-files > .k-slide-hl {
+  border-radius: var(--r-pill);
 }
 .px-box {
   flex: 1;

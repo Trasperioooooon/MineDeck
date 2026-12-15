@@ -8,6 +8,7 @@ import { confirm } from "../../kit/confirm.js";
 import { setHold } from "../../kit/hold.js";
 import { createSavebar } from "../../kit/savebar.js";
 import { attachVScroll } from "../../kit/scroll.js";
+import { createSlider } from "../../kit/slide.js";
 import { emptyState, errorState, skeletonRows } from "../../kit/states.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
@@ -56,6 +57,7 @@ export function mount(ctx, shell) {
   let actsEl = null;
   let undoBtn = null;
   let edScroll = null; // 编辑框的细滚动条（scroll.js），换掉编辑框前要收掉
+  let chipSlider = null; // 文件那一排的滑动选中框（slide.js，同设置页的分组标签）
   let loadSeq = 0; // 读当前这份的序号：连着换文件时只认最后一次读
 
   const running = () => !!inst && inst.status !== "stopped";
@@ -369,6 +371,7 @@ export function mount(ctx, shell) {
         btn.classList.toggle("is-on", on);
         btn.setAttribute("aria-selected", on ? "true" : "false");
       }
+      if (chipSlider) chipSlider.place();
     }
     const bodyNodes = [];
     let edWrap = null;
@@ -436,8 +439,16 @@ export function mount(ctx, shell) {
     if (savebar) savebar.update();
   }
 
+  function dropChipSlider() {
+    if (chipSlider) {
+      chipSlider.destroy();
+      chipSlider = null;
+    }
+  }
+
   function render() {
     dropEdScroll();
+    dropChipSlider();
     if (savebar) {
       savebar.destroy();
       savebar = null;
@@ -488,6 +499,10 @@ export function mount(ctx, shell) {
     const parts = [files.length ? chipsEl : null, boxEl, savebar.el];
     root = h("div", { class: "px" }, ...parts.filter(Boolean));
     ctx.el.replaceChildren(root);
+    if (files.length) {
+      chipSlider = createSlider(chipsEl, { itemSelector: ".st-chip.is-on", axis: "both" });
+      requestAnimationFrame(() => { if (chipSlider && root && root.isConnected) chipSlider.place(false); });
+    }
     renderBox();
   }
 
@@ -520,6 +535,7 @@ export function mount(ctx, shell) {
     },
     destroy() {
       dropEdScroll();
+      dropChipSlider();
       if (savebar) {
         savebar.destroy();
         savebar = null;
