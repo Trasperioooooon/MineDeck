@@ -41,6 +41,13 @@
 .sc-nm > span:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sc-dot { width: 7px; height: 7px; border-radius: 2px; flex: none; background: var(--success); }
 .sc-ad { font-family: var(--mono); font-size: 12px; line-height: 18px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 在线与否：小方点加字（在线、已连接用成功色的小方点，规范第六节；检测中警告色两帧闪；无法访问最淡） */
+.sc-st { flex: none; width: 84px; display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); white-space: nowrap; cursor: default; }
+.sc-st > i { width: 7px; height: 7px; border-radius: 2px; flex: none; background: var(--faint); }
+.sc-st.ok { color: var(--success-text); } .sc-st.ok > i { background: var(--success); }
+.sc-st.warm > i { background: var(--warning); animation: sc-blink 1s steps(2, jump-none) infinite; }
+.sc-st.off { color: var(--faint); }
+@keyframes sc-blink { 50% { opacity: .35; } }
 .sc-via { flex: none; width: 112px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 .sc-b { flex: none; height: 36px; min-width: 72px; padding: 0 16px; border-radius: 18px; border: 1px solid var(--border); background: var(--control); color: var(--text);
         font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color .2s; }
@@ -66,6 +73,10 @@
 .sc-it:hover { background: var(--hover); }
 .sc-it .ico { width: 15px; height: 15px; color: var(--muted); }
 .sc-it.dgr, .sc-it.dgr .ico { color: var(--danger-text); }
+
+/* 共用确认框的主键灰着时（条件没满足）：中性灰（MASTER 第 6 节），还能点，点了拦一下（kit.js 第 9 条）。表单和 cloud.html 的连接状态卡共用这一条 */
+.kit-b.acc[aria-disabled="true"] { background: var(--control); color: var(--muted); font-weight: 500; border-color: var(--border); cursor: default; }
+.kit-b.acc[aria-disabled="true"]:hover { background: var(--control); }
 
 /* ================= 表单（共用确认框的样子，600 宽） ================= */
 .sc-form .kit-mc { gap: 14px; }

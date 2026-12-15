@@ -25,6 +25,8 @@
 .ss-pb { height: 40px; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 5px 0 12px; border-radius: 10px; box-sizing: border-box;
          background: var(--field); border: 1px solid var(--border); outline: none; transition: border-color .2s, box-shadow .2s; }
 .ss-pb.pick { cursor: pointer; }
+/* 12-15「云服务器」草图（&host=vps，远程管理员）：暂时不能用的整块 0.45（MASTER 第 2.3 节），悬停说在服务器上怎么改 */
+.ss-pb.vps-off { opacity: .45; cursor: not-allowed; }
 .ss-pb.pick:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
 .ss-pb.pick:focus-visible { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
 .ss-pb > .ico { width: 15px; height: 15px; flex: none; color: var(--muted); }

@@ -147,9 +147,7 @@ body { background: var(--bg); overflow: hidden; }
 .cl-link { display: inline-flex; align-items: center; gap: 5px; width: max-content; font-size: 12.5px; color: var(--accent-text); text-decoration: none; cursor: pointer; }
 .cl-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cl-link .ico { width: 13px; height: 13px; }
-/* 卡里的按钮（共用确认框的 .kit-b）：灰着的主键是中性灰（MASTER 第 6 节），还能点，点了拦一下（kit.js 第 9 条） */
-.kit-b.acc[aria-disabled="true"] { background: var(--control); color: var(--muted); font-weight: 500; border-color: var(--border); cursor: default; }
-.kit-b.acc[aria-disabled="true"]:hover { background: var(--control); }
+/* 卡里灰着的主键（中性灰）的样子写在 settings-cloud.css，表单和这里共用 */
 
 /* ---- 断线：远端那一页还在，从标题栏下面盖一层暗色（同弹窗遮罩，点不到底下），顶上一条提示 ---- */
 .cl-lost { position: absolute; left: 0; right: 0; top: 40px; bottom: 0; z-index: 2; background: rgb(var(--shadow-rgb) / .32); backdrop-filter: blur(2px) grayscale(.4);

@@ -132,12 +132,20 @@
   const sameDir = (a, b) => !!a && !!b && norm(a) === norm(b);
   // 记着的那一组和现在要加的是不是同一组（不管先后，大小写、末尾反斜杠不算；同宿主的 samePath 逐条比）
   const samePaths = (a, b) => a.every(p => b.some(x => sameDir(p, x))) && b.every(p => a.some(x => sameDir(p, x)));
-  const join = (base, sub) => (base.endsWith("\\") ? base : base + "\\") + sub;
+  // 12-15「云服务器」草图：&host=vps 是从 cloud.html 用访问密码连到云服务器（Linux 无界面版）时看到的这一页，身份是「远程管理员」。
+  // Linux 线设计稿定了：远程管理员不能在网页上改存放文件夹（要在服务器上用命令行），无界面版上「打开文件夹」「选择文件夹」「Windows 安全中心排除项」都没有。
+  // 这里照 MASTER「暂时不能用的：灰掉、悬停说原因，不藏」：两个存放文件夹的框灰着（0.45）、不能点，悬停给出服务器上要运行的命令；没有「打开」「恢复默认」两颗键；
+  // 排除项那一格整格不画（Linux 上根本没有这回事）。设计稿原文是「直接隐藏」，和 MASTER 的「不藏」冲突，要作者定（说明文档第六节）。保留份数照常能改。
+  // 路径是 Linux 版的默认位置（数据文件夹 /var/lib/minedeck，下面 servers、backups，照分支上 internal/app 的默认值）。用 SSH 通道连进去的是「本机」，能改，但没有选文件夹的窗口，
+  // 框要换成能打字的路径框——这一种没画，写在说明文档里。
+  const VPS = () => C?.QS.get("host") === "vps";
+  const VPS_CMD = { servers: "sudo -u minedeck minedeck config --servers-dir <文件夹>", backups: "sudo -u minedeck minedeck config --backups-dir <文件夹>" };
+  const join = (base, sub) => base.startsWith("/") ? base.replace(/\/$/, "") + "/" + sub : (base.endsWith("\\") ? base : base + "\\") + sub;
   // 草图参数 &def= 演示的没做成的几种（见开头）
   const DEF_RES = { denied: "cancelled", policy: "blocked", off: "unavailable", fail: "unapplied", err: "failed", unsaved: "unsaved" };
   function data() {
     if (S) return S;
-    const q = C.QS, def = q.get("def") || "", base = "D:\\MineDeck";
+    const q = C.QS, def = q.get("def") || "", base = VPS() ? "/var/lib/minedeck" : "D:\\MineDeck";
     const qn = k => { const n = parseInt(q.get(k), 10); return n >= 1 && n <= 1000 ? n : 0; };
     const keep = qn("keep") || 10, skeep = qn("skeep") || Math.max(24, keep); // 定时备份没设过时按 24 和手动份数里大的算（同程序）
     const res = DEF_RES[def];
@@ -155,13 +163,18 @@
 
   // ---- 路径框 ----
   function pathParts(p) { // 放不下时先省上级目录：前面是上级（淡），后面是文件夹名
-    const i = p.replace(/\\$/, "").lastIndexOf("\\");
+    const i = Math.max(p.replace(/[\\/]$/, "").lastIndexOf("\\"), p.replace(/[\\/]$/, "").lastIndexOf("/"));
     return i <= 0 ? ["", p] : [p.slice(0, i), p.slice(i)];
   }
   const pathInner = p => { const [hd, tl] = pathParts(p); return `<span class="hd">${esc(hd)}</span><span class="tl">${esc(tl)}</span>`; };
   const pathTip = (s, w) => w === "base" ? s.base : `${rootOf(s, w)}\n点击更改文件夹（${REMOTE}）`;
   const resetTip = (s, w) => (s[w] ? `恢复默认文件夹（${join(s.base, SUB[w])}）` : "当前已是默认文件夹");
   function pathBox(s, w) {
+    if (VPS()) { // 云服务器、远程管理员：灰着、不能点，悬停说在服务器上怎么改（见 VPS 那段）
+      const p = w === "base" ? s.base : rootOf(s, w);
+      const tip = w === "base" ? p : `${p}\n通过访问密码登录时无法修改；需在服务器上运行：\n${VPS_CMD[w]}`;
+      return `<div class="ss-pb${w === "base" ? "" : " vps-off"}" data-w="${w}" title="${esc(tip)}"><i data-ic="folder"></i><b class="ss-pt">${pathInner(p)}</b></div>`;
+    }
     const pick = w !== "base", p = w === "base" ? s.base : rootOf(s, w);
     return `<div class="ss-pb${pick ? " pick" : ""}" data-w="${w}"${pick ? ` role="button" tabindex="0" data-ss="pick" aria-label="更改${NAME[w]}…"` : ""} title="${esc(pathTip(s, w))}">`
       + `<i data-ic="folder"></i><b class="ss-pt">${pathInner(p)}</b>`
@@ -235,7 +248,7 @@
       + `<div class="ss-f"><div class="ss-lb"><span title="${esc(DESC.backups)}">备份存放文件夹</span><span class="ss-sp"></span>`
       + `<span class="ss-same"${same ? "" : " hidden"} title="${esc(SAME_TIP)}"><i data-ic="warn"></i>服务器与备份共用同一文件夹</span></div>${pathBox(s, "backups")}</div>`
       + `<div class="ss-f"><div class="ss-lb"><span title="${esc(DESC.base)}">程序数据文件夹</span></div>${pathBox(s, "base")}</div>`
-      + `<div class="ss-f ss-def"><div class="ss-lb"><span title="${esc(DEF_TIP(s.base))}">Windows 安全中心排除项</span></div>${defBox(s)}</div>`
+      + (VPS() ? `<div class="ss-f"></div>` : `<div class="ss-f ss-def"><div class="ss-lb"><span title="${esc(DEF_TIP(s.base))}">Windows 安全中心排除项</span></div>${defBox(s)}</div>`)
       + `<i class="ss-hr"></i>${KIDS.map(id => keepHTML(s, id)).join("")}</div></section></div>`;
   }
 

@@ -20,7 +20,7 @@
 //   st=…                   那台的连接状态（不带 = 连上了）：connecting 连接中、unreachable 连不上、badpw 密码错、banned 被临时限制登录、
 //                          cert-new 第一次核对证书指纹、cert-changed 证书指纹变了、hostkey-new 第一次核对 SSH 主机密钥、hostkey-changed 主机密钥变了、
 //                          ssh-auth SSH 认证失败、ssh-token 读不到本机令牌、old 服务器上的 MineDeck 太老、lost 连上以后断了
-//   rv=home|full|net       远端那一页放什么：空的首页（默认）、有服务器的首页、联机页（云服务器上的样子）
+//   rv=home|full|net|storage  远端那一页放什么：空的首页（默认）、有服务器的首页、联机页（云服务器上的样子）、设置 → 存储位置（远程管理员改不了的样子）
 //   lv=settings            本机这边打开「设置 → 云服务器」（不带 = 首页）
 //   none=1                 一台云服务器都没加过（标题栏那颗不出现）
 //   open=tokyo,hz          对照版里开着哪几张标签（不带时只开 srv 那一张）
@@ -40,9 +40,9 @@
   const themeQ = (extra = {}) => { const q = new URLSearchParams(); THEME.forEach(k => QS.get(k) && q.set(k, QS.get(k))); Object.entries(extra).forEach(([k, v]) => v != null && q.set(k, v)); return q.toString(); };
 
   // ---- 框里放哪张草图 ----
-  let RV = ["home", "full", "net"].includes(QS.get("rv")) ? QS.get("rv") : "home";
+  let RV = ["home", "full", "net", "storage"].includes(QS.get("rv")) ? QS.get("rv") : "home";
   let LV = QS.get("lv") === "settings" ? "settings" : "home";
-  const remoteSrc = () => RV === "net" ? `detail.html?${themeQ({ kind: "forge", tab: "net", host: "vps" })}` : RV === "full" ? `home.html?${themeQ()}` : `home.html?${themeQ({ empty: "1" })}`;
+  const remoteSrc = () => RV === "storage" ? `settings.html?${themeQ({ sec: "storage", host: "vps" })}` : RV === "net" ? `detail.html?${themeQ({ kind: "forge", tab: "net", host: "vps" })}` : RV === "full" ? `home.html?${themeQ()}` : `home.html?${themeQ({ empty: "1" })}`;
   const localSrc = () => LV === "settings" ? `settings.html?${themeQ({ sec: "cloud", cloud: "1" })}` : `home.html?${themeQ()}`;
 
   // ---- 每台的连接状态：id → { st, view, at（连接中走到第几步）, timer } ----
@@ -171,7 +171,7 @@
   const keyName = s => (s.key || "").split(/[\\/]/).pop() || "密钥";
   const hostOf = s => { try { return new URL(s.url).host; } catch { return s.url; } };
   const fpLines = fp => { const p = fp.split(":"); return p.slice(0, 16).join(":") + ":\n" + p.slice(16).join(":"); };
-  const CERT_CMD = "openssl x509 -in /var/lib/minedeck/data/tls-selfsigned.crt -noout -fingerprint -sha256";
+  const CERT_CMD = "sudo openssl x509 -in /var/lib/minedeck/data/tls-selfsigned.crt -noout -fingerprint -sha256";
   const HOSTKEY_CMD = "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub";
   const UNBAN_CMD = "sudo -u minedeck minedeck auth-unban";
   const URL_CMD = "sudo -u minedeck minedeck url";
@@ -452,7 +452,7 @@
     if (NONE) { el.innerHTML = `<b>本机这边</b><a data-lv="home" class="${LV === "home" ? "on" : ""}">首页</a><a data-lv="settings" class="${LV === "settings" ? "on" : ""}">设置 → 云服务器</a>`; return; }
     const st = cur === "local" ? null : (T.get(cur)?.st === "ok" ? "" : T.get(cur)?.st);
     el.innerHTML = `<b>连接状态</b>` + Object.entries(STN).map(([k, v]) => `<a data-st="${k}" class="${st === k ? "on" : ""}">${v}</a>`).join("")
-      + `<i></i><b>远程页</b>${[["home", "空的首页"], ["full", "首页"], ["net", "联机页"]].map(([k, v]) => `<a data-rv="${k}" class="${RV === k ? "on" : ""}">${v}</a>`).join("")}`
+      + `<i></i><b>远程页</b>${[["home", "空的首页"], ["full", "首页"], ["net", "联机页"], ["storage", "存储位置"]].map(([k, v]) => `<a data-rv="${k}" class="${RV === k ? "on" : ""}">${v}</a>`).join("")}`
       + `<i></i><b>本机页</b>${[["home", "首页"], ["settings", "设置 → 云服务器"]].map(([k, v]) => `<a data-lv="${k}" class="${LV === k && cur === "local" ? "on" : ""}">${v}</a>`).join("")}`;
   }
   document.addEventListener("click", e => {

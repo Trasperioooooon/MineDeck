@@ -35,11 +35,24 @@
   const DOC = `<a class="sc-doc" href="#" data-sc-act="doc" title="${DOC_TIP}"><i data-ic="link"></i>还没装？看安装说明</a>`;
 
   // ================= 设置 → 云服务器 =================
+  // 在线与否：打开这一页时在后台探一次（同一页里不反复探）。网址连法调免登录的探针 /api/auth/probe（不算登录尝试，不会触发限制登录）；
+  // SSH 连法只试 SSH 端口能不能连上、不登录（登录失败多了会被服务器的防护封掉），所以 SSH 的「在线」只说明机器和端口在，MineDeck 在不在要连上才知道。
+  // 草图里先「检测中」0.8 秒，再出示例结果（东京、杭州在线，家里那台不在家、无法访问）；在外壳里已经连着的直接是「已连接」
+  const PROBED = new Set();
+  const probeOf = s => !PROBED.has(s.id) ? "wait" : (s.probe || (s.id === "home" ? "down" : "up"));
+  function stHTML(s) {
+    const live = SHELL()?.state(s.id) === "ok", p = probeOf(s);
+    const [cls, txt, tip] = live ? ["ok", "已连接", "已在 MineDeck 中连接"]
+      : p === "wait" ? ["warm", "检测中", ""]
+      : p === "up" ? ["ok", "在线", s.via === "ssh" ? "SSH 端口可访问；服务器上的 MineDeck 是否在运行，连接后才能确认" : "服务器上的 MineDeck 可访问（未登录）"]
+      : ["off", "无法访问", `打开此页时检测，无法访问${s.via === "ssh" ? " SSH 端口" : "服务器上的 MineDeck"}`];
+    return `<span class="sc-st ${cls}"${tip ? ` title="${esc(tip)}"` : ""}><i></i>${txt}</span>`;
+  }
   function rowHTML(s) {
     const st = SHELL()?.state(s.id) || "", on = st === "ok";
     return `<div class="sc-row" data-id="${esc(s.id)}"><span class="sc-ic"><i data-ic="cloud"></i></span>`
-      + `<div class="sc-tx"><div class="sc-nm"><span>${esc(s.name)}</span>${on ? `<span class="sc-dot" title="已连接"></span>` : ""}</div><div class="sc-ad">${esc(D().addr(s))}</div></div>`
-      + `<span class="sc-via">${VIA[s.via]}</span>`
+      + `<div class="sc-tx"><div class="sc-nm"><span>${esc(s.name)}</span></div><div class="sc-ad">${esc(D().addr(s))}</div></div>`
+      + `<span class="sc-via">${VIA[s.via]}</span>${stHTML(s)}`
       + `<button type="button" class="sc-b" data-sc-act="open"${on ? ` title="切换到这台云服务器"` : ""}>${on ? "切换" : "连接"}</button>`
       + `<button type="button" class="sc-ib" data-sc-act="more" title="更多" aria-label="更多" aria-haspopup="menu"><i data-ic="more"></i></button></div>`;
   }
@@ -57,6 +70,21 @@
     C = ctx; const r = root(); if (!r) return;
     r.addEventListener("click", onClick);
     const w = $(".sc-lw", r); if (w) ctx.thinBar(w);
+    probeAll();
+  }
+  // 探完换那一格：旧字淡出、新字淡进（逐项换）
+  function probeAll() {
+    const todo = D().list.filter(s => !PROBED.has(s.id)); if (!todo.length) return;
+    setTimeout(() => {
+      todo.forEach(s => {
+        PROBED.add(s.id);
+        const old = document.querySelector(`.sc-row[data-id="${CSS.escape(s.id)}"] .sc-st`); if (!old) return;
+        const box = document.createElement("div"); box.innerHTML = stHTML(s); const el = box.firstElementChild;
+        old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90, easing: E_IN, fill: "forwards" }).onfinish = () => {
+          old.replaceWith(el); el.animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: E_OUT });
+        };
+      });
+    }, 800);
   }
   // 整栏重画（加了第一台、删光了）：旧的淡掉、新的淡进来；只是多一行时新的那一行从下面淡进来
   function repaint(added) {
@@ -66,11 +94,12 @@
       const row = document.createElement("div"); row.innerHTML = rowHTML(D().find(added)); const el = row.firstElementChild;
       window.KIT.hydrate(el); $(".sc-list", col).appendChild(el); $(".sc-n", col).textContent = D().list.length;
       el.animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: E_OUT });
-      $(".sc-lw", col)._paint?.(); return;
+      $(".sc-lw", col)._paint?.(); probeAll(); return;
     }
     col.innerHTML = listHTML(); window.KIT.hydrate(col);
     col.firstElementChild?.animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: E_OUT });
     const w = $(".sc-lw", col); if (w) C?.thinBar(w);
+    probeAll();
   }
   function repaintRow(id) {
     const old = document.querySelector(`.sc-row[data-id="${CSS.escape(id)}"]`), s = D().find(id); if (!old || !s) return;
