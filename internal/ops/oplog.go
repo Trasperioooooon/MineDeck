@@ -429,10 +429,28 @@ func endSingleQuoted(s string, i int) int {
 	return j
 }
 
-// ProxyMainLogPath 规范路径是不是写操作记录时不能留正文的代理端主配置或密钥文件（统一查 ProxyMainFiles）。
+// ProxyMainLogPath 规范路径是不是写操作记录时不能留正文的代理端主配置或密钥文件：
+// 根目录的三份主配置（查 ProxyMainFiles），以及不论在哪一层、名字像整份密钥的文件（secretFileName）。
+// 后一种 instance.config.write 写不进去（扩展名不在白名单里），但写失败的调用也会记一条，调用方给的正文不能留在记录里。
 func ProxyMainLogPath(clean string) bool {
-	_, ok := LookupProxyMainFile(strings.ToLower(clean))
-	return ok
+	if _, ok := LookupProxyMainFile(strings.ToLower(clean)); ok {
+		return true
+	}
+	return secretFileName(clean)
+}
+
+// secretFileName 文件名是不是整份都是转发密钥或令牌：forwarding.secret、forwarding-secret、forwarding_secret，或以 .secret 结尾。
+// 只给操作记录去正文用，不决定能不能读写。
+func secretFileName(clean string) bool {
+	if clean == "" {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(clean))
+	switch base {
+	case "forwarding.secret", "forwarding-secret", "forwarding_secret":
+		return true
+	}
+	return strings.HasSuffix(base, ".secret")
 }
 
 // redactArgs 操作参数的最外层：和 redact 一样，只是最外层的 key 一律遮住，不当键值对的键名留着。

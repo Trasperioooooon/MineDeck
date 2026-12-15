@@ -52,6 +52,8 @@ func TestRedactProxyForwardingSecret(t *testing.T) {
 	for _, path := range []string{
 		"velocity.toml", "./velocity.toml", "forwarding.secret", "./forwarding.secret", "FORWARDING.SECRET",
 		`plugins\..\forwarding.secret`, "forwarding.secret/", "plugins/../forwarding.secret", "config.yml",
+		// 名字像整份密钥、不在根目录的：写不进去，但提案、写失败也会记一条，正文同样不留
+		"plugins/Skins/forwarding.secret", "plugins/Skins/forwarding-secret", "config/FORWARDING_SECRET", "config/proxy.secret",
 	} {
 		got := redactArgs(map[string]any{
 			"path": path, "mode": "replace", "lines": "+1 −1 行",
