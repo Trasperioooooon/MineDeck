@@ -312,7 +312,7 @@ func (c *cat) fileOps() {
 			// 好在整份替换时对上「是不是还是打开时那一版」，又不能拿指纹离线穷举原文。
 			// 按实际文件认：plugins 下指回 forwarding.secret 的链接，名字不是密钥也一样不给原文。
 			if !caller.Local && kind == ops.ProxyConfigSecret {
-				return map[string]any{"path": rel, "secret": true, "exists": true, "hash": hash}, nil
+				return map[string]any{"path": rel, "secret": true, "exists": true, "hash": hash, "hasBackup": latestBackup(i, rel) != ""}, nil
 			}
 			view := full
 			// 远程读带行内密钥的主配置时，先对全文遮蔽再按行分页：跨多行的 """...""" 密钥从中间某行起读也不会漏出后半段。
@@ -329,7 +329,7 @@ func (c *cat) fileOps() {
 			if start-1 < len(lines) {
 				content = strings.Join(lines[start-1:end], "\n")
 			}
-			out := map[string]any{"path": rel, "size": st.Size(), "totalLines": len(lines), "start": start, "content": content, "more": end < len(lines), "hash": hash}
+			out := map[string]any{"path": rel, "size": st.Size(), "totalLines": len(lines), "start": start, "content": content, "more": end < len(lines), "hash": hash, "hasBackup": latestBackup(i, rel) != ""}
 			if kind == ops.ProxyConfigSecret {
 				out["secret"] = true
 			}
@@ -603,6 +603,7 @@ func (c *cat) fileOps() {
 				if p.Mode == "undo" {
 					_ = os.Remove(latestBackup(i, rel)) // 用掉的备份删掉：再撤销一次就回到更早的那份
 				}
+				res["hasBackup"] = latestBackup(i, rel) != ""
 				// 按真正写进磁盘的字节解码并统一换行后再算新指纹，确保含 CRLF / BOM / GBK 时与下一次读接口分毫不差。
 				writtenFull := strings.ReplaceAll(decodeText(data), "\r\n", "\n")
 				res["hash"] = configHash(writtenFull, true, caller.Local)
@@ -917,8 +918,51 @@ func configHash(s string, exists, local bool) string {
 // backupDir 实例的配置备份目录。
 func backupDir(i *inst.Instance) string { return filepath.Join(i.Dir, ".minedeck", "config-backups") }
 
+// maxKeptBackups 恢复前另存的 .kept~ 副本每份配置最多保留份数（与 backupConfig 一致）。
+const maxKeptBackups = 20
+
+var keptTimeRe = regexp.MustCompile(`^\d{8}-\d{6}\.\d{3}$`)
+
+// cleanKeptBackups 清理同一份配置多余的旧 .kept~ 副本，保留最近 maxKeptBackups 份。
+// 仅在 backupDir 真实落点仍在实例目录内时操作，严格匹配 "<key>.kept~YYYYMMDD-HHMMSS.mmm" 且删除前用 os.Lstat 确认为普通文件；
+// 单条清理失败只忽略，不影响已完成的主恢复流程。
+func cleanKeptBackups(i *inst.Instance, rel string) {
+	dir := backupDir(i)
+	if realInside(i.Dir, dir) != nil {
+		return
+	}
+	key := unsafeName.ReplaceAllString(strings.ReplaceAll(rel, "/", "__"), "_")
+	prefix := key + ".kept~"
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	var all []string
+	for _, e := range ents {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		name := e.Name()
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		if keptTimeRe.MatchString(strings.TrimPrefix(name, prefix)) {
+			all = append(all, filepath.Join(dir, name))
+		}
+	}
+	if len(all) <= maxKeptBackups {
+		return
+	}
+	sort.Strings(all)
+	for _, target := range all[:len(all)-maxKeptBackups] {
+		if st, err := os.Lstat(target); err == nil && st.Mode().IsRegular() {
+			_ = os.Remove(target)
+		}
+	}
+}
+
 // keepBeforeUndo 恢复之前把现在的内容另存一份。名字不用「路径~时间」，撤销队列认不出它，再撤销一次不会把它当成上一份。
-// 返回正斜杠相对实例目录的路径（.minedeck/config-backups/...），不返回宿主机绝对路径。
+// 写完后顺手清理同一配置超出最近 20 份的旧 .kept~ 副本；返回正斜杠相对实例目录的路径（.minedeck/config-backups/...），不返回宿主机绝对路径。
 func keepBeforeUndo(i *inst.Instance, rel string, content []byte) (string, error) {
 	dir := backupDir(i)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -929,6 +973,7 @@ func keepBeforeUndo(i *inst.Instance, rel string, content []byte) (string, error
 	if err := atomicfile.WriteProtected(filepath.Join(dir, name), content, 0o644); err != nil {
 		return "", err
 	}
+	cleanKeptBackups(i, rel)
 	return ".minedeck/config-backups/" + name, nil
 }
 

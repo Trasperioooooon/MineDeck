@@ -6520,11 +6520,15 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       if (!path || !proxyCfgAllowed(i, path)) { err(res, 400, "只能读写 config、defaultconfigs、world/serverconfig、plugins 下的配置文件"); return true; }
       if (!(path in store)) { err(res, 404, "没有 " + path); return true; }
       const rawContent = String(store[path] ?? "");
+      const sizeBytes = Buffer.byteLength(rawContent, "utf8");
+      if (sizeBytes > (1 << 20)) { err(res, 400, `${path} 太大（超过 1 MB），只读 1 MB 以内的配置文件`); return true; }
       const full = normCfgText(rawContent);
       const hash = proxyCfgHash(full, true, state.local);
       const isSecret = secretCfgFile(path);
+      const bakHist = state.proxyCfgBak && state.proxyCfgBak[i.name] && state.proxyCfgBak[i.name][path];
+      const hasBackup = Array.isArray(bakHist) ? bakHist.length > 0 : bakHist !== undefined;
       if (!state.local && isSecret) {
-        ok(res, { path, secret: true, exists: true, hash });
+        ok(res, { path, secret: true, exists: true, hash, hasBackup });
         return true;
       }
       let shownFull = full;
@@ -6538,12 +6542,13 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       const content = start - 1 < allLines.length ? allLines.slice(start - 1, end).join("\n") : "";
       ok(res, {
         path,
-        size: Buffer.byteLength(rawContent, "utf8"),
+        size: sizeBytes,
         totalLines: allLines.length,
         start,
         content,
         more: end < allLines.length,
         hash,
+        hasBackup,
         ...(isSecret ? { secret: true } : {}),
       });
       return true;
@@ -6565,11 +6570,19 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
         err(res, 409, "这份配置在别处改过了，请重新打开后再改");
         return true;
       }
-      if (mode === "reset") {
-        if (!exists) { err(res, 404, `没有 ${path}，不用恢复默认`); return true; }
+      const pushBackup = rawVal => {
         state.proxyCfgBak = state.proxyCfgBak || {};
         state.proxyCfgBak[i.name] = state.proxyCfgBak[i.name] || {};
-        state.proxyCfgBak[i.name][path] = oldRaw;
+        const prev = state.proxyCfgBak[i.name][path];
+        const hist = Array.isArray(prev) ? prev : (prev !== undefined ? [prev] : []);
+        hist.push(rawVal);
+        if (hist.length > 20) hist.splice(0, hist.length - 20);
+        state.proxyCfgBak[i.name][path] = hist;
+        return hist;
+      };
+      if (mode === "reset") {
+        if (!exists) { err(res, 404, `没有 ${path}，不用恢复默认`); return true; }
+        pushBackup(oldRaw);
         delete store[path];
         state.lastProxyCfg = { inst: i.name, path, mode: "reset", ack: b.ack === true };
         ok(res, { path, mode: "reset", backup: ".minedeck/config-backups/" + path });
@@ -6577,20 +6590,29 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       }
       if (mode === "undo") {
         const bakMap = state.proxyCfgBak && state.proxyCfgBak[i.name];
-        if (!bakMap || !(path in bakMap)) { err(res, 404, path + " 没有 MineDeck 留下的备份，撤销不了"); return true; }
+        const rawHist = bakMap && bakMap[path];
+        const hist = Array.isArray(rawHist) ? rawHist : (rawHist !== undefined ? [rawHist] : []);
+        if (!hist.length) { err(res, 404, path + " 没有 MineDeck 留下的备份，撤销不了"); return true; }
         let kept;
         if (exists) {
           kept = proxyCfgKeptPath(path);
           state.proxyCfgKept = state.proxyCfgKept || {};
           state.proxyCfgKept[i.name] = state.proxyCfgKept[i.name] || {};
           state.proxyCfgKept[i.name][kept] = oldRaw;
+          const keptPrefix = `.minedeck/config-backups/${path.replace(/\//g, "__").replace(/[^a-zA-Z0-9._-]/g, "_")}.kept~`;
+          const sameFileKept = Object.keys(state.proxyCfgKept[i.name]).filter(k => k.startsWith(keptPrefix)).sort();
+          if (sameFileKept.length > 20) {
+            for (const k of sameFileKept.slice(0, sameFileKept.length - 20)) delete state.proxyCfgKept[i.name][k];
+          }
         }
-        const bak = bakMap[path];
+        const bak = hist.pop();
+        if (!hist.length) delete bakMap[path];
+        else bakMap[path] = hist;
         store[path] = bak;
-        delete bakMap[path];
         const hash = proxyCfgHash(bak, true, state.local);
+        const hasBackup = hist.length > 0;
         state.lastProxyCfg = { inst: i.name, path, mode: "undo", ack: b.ack === true, ...(kept ? { kept } : {}) };
-        ok(res, { path, mode: "undo", hash, ...(kept ? { kept } : {}) });
+        ok(res, { path, mode: "undo", hash, hasBackup, ...(kept ? { kept } : {}) });
         return true;
       }
       let next;
@@ -6608,13 +6630,13 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
         next = b.content;
         if (!state.local && isProxyInlineSecret(i, path) && exists) next = restoreUnchangedForwardingSecrets(oldNorm, next);
       }
-      state.proxyCfgBak = state.proxyCfgBak || {};
-      state.proxyCfgBak[i.name] = state.proxyCfgBak[i.name] || {};
-      if (exists) state.proxyCfgBak[i.name][path] = oldRaw;
+      if (exists) pushBackup(oldRaw);
       store[path] = next;
       const hash = proxyCfgHash(next, true, state.local);
+      const curHist = state.proxyCfgBak && state.proxyCfgBak[i.name] && state.proxyCfgBak[i.name][path];
+      const hasBackup = Array.isArray(curHist) ? curHist.length > 0 : curHist !== undefined;
       state.lastProxyCfg = { inst: i.name, path, mode, content: store[path], ack: b.ack === true };
-      ok(res, { path, mode, hash, ...(exists ? { backup: ".minedeck/config-backups/" + path } : {}) });
+      ok(res, { path, mode, hash, hasBackup, ...(exists ? { backup: ".minedeck/config-backups/" + path } : {}) });
       return true;
     }
   }

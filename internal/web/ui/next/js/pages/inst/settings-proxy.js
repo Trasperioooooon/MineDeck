@@ -5,6 +5,7 @@
 import { isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
 import { confirm } from "../../kit/confirm.js";
+import { setHold } from "../../kit/hold.js";
 import { createSavebar } from "../../kit/savebar.js";
 import { emptyState, errorState, skeletonRows } from "../../kit/states.js";
 import { toast, toastErr } from "../../kit/toast.js";
@@ -27,6 +28,8 @@ const MAIN = {
 };
 
 const enc = name => encodeURIComponent(name);
+const SCOPE_TIP = "只改列出的这些文本配置：代理端自己的主配置，以及插件文件夹里直接放着的配置。不能上传、删除，也不能浏览整个服务器文件夹。保存前会自动留一份备份。";
+const UNDO_TIP = "会用上次保存前的备份盖掉现在的内容。现在这份会另存，但不会变成下一次恢复的目标。";
 
 export function mount(ctx, shell) {
   let inst = shell.getInst();
@@ -39,16 +42,22 @@ export function mount(ctx, shell) {
   let isSecret = false;
   let secretOnly = false;
   let fileHash = "";
+  let fileErr = null;
+  let hasBackup = false;
   let loaded = false;
   let loadErr = null;
   let pendingRestart = false;
   let restarting = false;
   let savebar = null;
   let root = null;
+  let chipsEl = null;
+  let boxEl = null;
+  let actsEl = null;
+  let undoBtn = null;
 
   const running = () => !!inst && inst.status !== "stopped";
   const live = () => !!inst && inst.status === "running";
-  const dirty = () => loaded && !missing && !truncated && cur !== base;
+  const dirty = () => loaded && !missing && !truncated && !fileErr && cur !== base;
   const metaOf = path => files.find(f => f.path === path) || null;
 
   function paintSaveNote() {
@@ -118,10 +127,11 @@ export function mount(ctx, shell) {
         hasContent,
         hash: String(data.hash || ""),
         secret: !!data.secret,
+        hasBackup: !!data.hasBackup,
       };
     } catch (e) {
       if (isLeft(e)) throw e;
-      if (e && e.status === 404) return { missing: true, truncated: false, content: "", hasContent: false, hash: "", secret: false };
+      if (e && e.status === 404) return { missing: true, truncated: false, content: "", hasContent: false, hash: "", secret: false, hasBackup: false };
       throw e;
     }
   }
@@ -150,24 +160,40 @@ export function mount(ctx, shell) {
   }
 
   async function loadCurrent() {
+    fileErr = null;
     if (!current) {
       missing = true;
       truncated = false;
       isSecret = false;
       secretOnly = false;
       fileHash = "";
+      hasBackup = false;
       base = "";
       cur = "";
       return;
     }
-    const got = await readConfig(current);
-    missing = got.missing;
-    truncated = got.truncated;
-    isSecret = !!got.secret;
-    secretOnly = !!got.secret && !got.hasContent;
-    fileHash = got.hash || "";
-    base = got.content;
-    cur = got.content;
+    try {
+      const got = await readConfig(current);
+      missing = got.missing;
+      truncated = got.truncated;
+      isSecret = !!got.secret;
+      secretOnly = !!got.secret && !got.hasContent;
+      fileHash = got.hash || "";
+      hasBackup = !!got.hasBackup;
+      base = got.content;
+      cur = got.content;
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      fileErr = e;
+      missing = false;
+      truncated = false;
+      isSecret = false;
+      secretOnly = false;
+      fileHash = "";
+      hasBackup = false;
+      base = "";
+      cur = "";
+    }
   }
 
   async function pick(path) {
@@ -188,12 +214,10 @@ export function mount(ctx, shell) {
     try {
       await loadCurrent();
       loaded = true;
-      loadErr = null;
     } catch (e) {
       if (isLeft(e)) throw e;
-      loadErr = e;
     }
-    render();
+    renderBox();
   }
 
   async function save() {
@@ -220,6 +244,7 @@ export function mount(ctx, shell) {
       });
       if (path === current) {
         if (res && res.hash) fileHash = String(res.hash);
+        if (res && typeof res.hasBackup === "boolean") hasBackup = res.hasBackup;
         if (secretOnly) {
           base = "";
           cur = "";
@@ -229,6 +254,7 @@ export function mount(ctx, shell) {
           base = next;
           cur = next;
         }
+        paintUndo();
       }
       if (live()) pendingRestart = true;
       paintSaveNote();
@@ -250,13 +276,11 @@ export function mount(ctx, shell) {
         if (ch === "ok" && path === current) {
           try {
             await loadCurrent();
-            loadErr = null;
             pendingRestart = false;
-            render();
+            renderBox();
           } catch (err) {
             if (isLeft(err)) throw err;
-            loadErr = err;
-            render();
+            renderBox();
           }
         }
         return false;
@@ -277,7 +301,7 @@ export function mount(ctx, shell) {
   }
 
   async function undo() {
-    if (!current || missing) return;
+    if (!current || missing || !!fileErr || !hasBackup) return;
     const path = current;
     const secret = isSecret;
     const body = "会用上次保存前留下的备份盖掉现在磁盘上的内容。现在这份会另存一份，但不会成为下一次「恢复上一份」的目标。"
@@ -298,7 +322,7 @@ export function mount(ctx, shell) {
       toast(res && res.kept ? `已恢复上一份 ${path}，原内容已另存至 ${res.kept}` : `已恢复上一份 ${path}`);
       await loadCurrent();
       pendingRestart = live();
-      render();
+      renderBox();
       shell.refreshNoWait();
     } catch (e) {
       if (isLeft(e)) throw e;
@@ -310,47 +334,43 @@ export function mount(ctx, shell) {
     return f.kind === "plugin" ? f.path.slice("plugins/".length) : f.path;
   }
 
-  function render() {
-    if (savebar) {
-      savebar.destroy();
-      savebar = null;
-    }
-    const local = shell.isLocal();
-    const note = h("p", { class: "px-note" },
-      "只改列出的这些文本配置：代理端自己的主配置，以及插件文件夹里直接放着的配置。不能上传、删除，也不能浏览整个服务器文件夹。保存前会自动留一份备份。",
-    );
-    const remote = local ? null : h("p", { class: "px-note" },
-      "正在远程管理：这些配置可以改；打开服务器文件夹只能在运行 MineDeck 的电脑上。",
-    );
-    if (loadErr) {
-      root = h("div", { class: "px" }, note, remote, errorState("无法读取代理配置", loadErr, { onRetry: () => ctx.run(reload) }));
-      ctx.el.replaceChildren(root);
+  function undoHoldReason() {
+    if (!current) return "没有可恢复的配置文件";
+    if (missing) return "配置文件尚未生成，没有可恢复的备份";
+    if (fileErr) return "这份配置当前无法读取，不能恢复上一份";
+    if (!hasBackup) return "还没有可恢复的备份";
+    return "";
+  }
+
+  function paintUndo() {
+    if (!undoBtn) return;
+    const hold = undoHoldReason();
+    setHold(undoBtn, hold);
+    undoBtn.title = hold || UNDO_TIP;
+  }
+
+  function renderBox() {
+    if (!root || !boxEl) {
+      render();
       return;
     }
-    const chips = h("div", { class: "px-files", role: "tablist", "aria-label": "可改的配置" });
-    for (const f of files) {
-      const on = f.path === current;
-      const btn = h("button", {
-        type: "button",
-        class: "st-chip" + (on ? " is-on" : ""),
-        role: "tab",
-        "aria-selected": on ? "true" : "false",
-        "data-px": f.path,
-        title: f.path,
-        text: chipLabel(f),
-        onclick: () => ctx.run(() => pick(f.path)),
-      });
-      chips.append(btn);
+    if (chipsEl) {
+      for (const btn of chipsEl.querySelectorAll(".st-chip")) {
+        const on = btn.dataset.px === current;
+        btn.classList.toggle("is-on", on);
+        btn.setAttribute("aria-selected", on ? "true" : "false");
+      }
     }
-    const meta = metaOf(current);
-    const fileNote = meta
-      ? h("p", { class: "px-note" }, meta.note + (meta.extra ? " 插件配置较多，这里只列出前 40 个。" : ""))
-      : null;
-    const box = h("div", { class: "px-box" });
+    const bodyNodes = [];
     if (!current) {
-      box.append(emptyState({ icon: "info", title: "没有可改的配置", subtitle: "这台代理端还没有主配置，插件文件夹里也没有直接放着的文本配置。" }));
+      bodyNodes.push(emptyState({ icon: "info", title: "没有可改的配置", subtitle: "这台代理端还没有主配置，插件文件夹里也没有直接放着的文本配置。" }));
+    } else if (fileErr) {
+      bodyNodes.push(errorState("这份配置读不出来", fileErr, {
+        hint: "可以换上面另一份。",
+        onRetry: () => ctx.run(async () => { await loadCurrent(); renderBox(); }),
+      }));
     } else if (missing) {
-      box.append(emptyState({
+      bodyNodes.push(emptyState({
         icon: "info",
         title: `还没有 ${current}`,
         subtitle: "代理端第一次启动时会自己生成。生成以后就可以在这里改，不必打开服务器文件夹。",
@@ -370,11 +390,9 @@ export function mount(ctx, shell) {
         if (savebar) savebar.update();
         paintSaveNote();
       });
-      const undoBtn = h("button", { type: "button", class: "k-btn", text: "恢复上一份", onclick: () => ctx.run(undo) });
-      box.append(
-        h("p", { class: "px-note" }, "远程管理看不到现在的密钥，只能整份换成新的。保存前仍会先确认。"),
+      bodyNodes.push(
+        h("p", { class: "px-note" }, "看不到现在的密钥，只能整份换成新的。"),
         inp,
-        h("div", { class: "px-acts" }, undoBtn),
       );
     } else {
       const ta = h("textarea", {
@@ -392,33 +410,69 @@ export function mount(ctx, shell) {
           paintSaveNote();
         });
       }
-      box.append(ta);
+      bodyNodes.push(ta);
       if (truncated) {
-        box.append(h("p", { class: "px-note" }, "这份配置超过 2000 行，这一页改不了。请在运行 MineDeck 的电脑上用外部编辑器打开。"));
+        bodyNodes.push(h("p", { class: "px-note" }, "这份配置超过 2000 行，这一页改不了。请在运行 MineDeck 的电脑上用外部编辑器打开。"));
       }
-      const undoBtn = h("button", {
-        type: "button",
-        class: "k-btn",
-        text: "恢复上一份",
-        onclick: () => ctx.run(undo),
-      });
-      box.append(h("div", { class: "px-acts" }, undoBtn));
     }
-    const parts = [note, remote, files.length ? chips : null, fileNote, box];
-    if (current && !missing && !truncated) {
-      savebar = createSavebar({
-        ctx,
-        dirty: () => (dirty() ? 1 : 0),
-        save,
-        discard,
-        saveText: "保存配置",
-      });
-      parts.push(savebar.el);
-    }
-    root = h("div", { class: "px" }, ...parts.filter(Boolean));
-    ctx.el.replaceChildren(root);
+    boxEl.replaceChildren(...bodyNodes, actsEl);
+    paintUndo();
     paintSaveNote();
     if (savebar) savebar.update();
+  }
+
+  function render() {
+    if (savebar) {
+      savebar.destroy();
+      savebar = null;
+    }
+    chipsEl = null;
+    boxEl = null;
+    actsEl = null;
+    undoBtn = null;
+    if (loadErr) {
+      root = h("div", { class: "px" }, errorState("无法读取代理配置", loadErr, { onRetry: () => ctx.run(reload) }));
+      ctx.el.replaceChildren(root);
+      return;
+    }
+    const local = shell.isLocal();
+    const filesTip = local
+      ? SCOPE_TIP
+      : `${SCOPE_TIP} 正在远程管理：这些配置可以改；打开服务器文件夹只能在运行 MineDeck 的电脑上。`;
+    chipsEl = h("div", { class: "px-files", role: "tablist", "aria-label": "可改的配置", title: filesTip });
+    for (const f of files) {
+      const on = f.path === current;
+      const tip = f.note + (f.extra ? " 插件配置较多，这里只列出前 40 个。" : "");
+      const btn = h("button", {
+        type: "button",
+        class: "st-chip" + (on ? " is-on" : ""),
+        role: "tab",
+        "aria-selected": on ? "true" : "false",
+        "data-px": f.path,
+        title: tip,
+        text: chipLabel(f),
+        onclick: () => ctx.run(() => pick(f.path)),
+      });
+      chipsEl.append(btn);
+    }
+    undoBtn = h("button", {
+      type: "button",
+      class: "k-btn px-undo",
+      onclick: () => ctx.run(undo),
+    }, h("span", { class: "k-btn-lbl", html: icon("restore") }, "恢复上一份"));
+    actsEl = h("div", { class: "px-acts" }, undoBtn);
+    boxEl = h("div", { class: "px-box" });
+    savebar = createSavebar({
+      ctx,
+      dirty: () => (dirty() ? 1 : 0),
+      save,
+      discard,
+      saveText: "保存",
+    });
+    const parts = [files.length ? chipsEl : null, boxEl, savebar.el];
+    root = h("div", { class: "px" }, ...parts.filter(Boolean));
+    ctx.el.replaceChildren(root);
+    renderBox();
   }
 
   async function reload() {

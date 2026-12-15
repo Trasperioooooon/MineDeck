@@ -7,13 +7,15 @@ module.exports = {
   "Velocity 能打开并保存主配置，只列出一层插件配置": async t => {
     const page = await t.open(instUrl("群组代理", "settings/proxy"));
     await page.waitForSelector(".px-ed");
-    t.ok((await page.textContent(".px-note")).includes("不能上传、删除"), "写明不是文件管理器");
     const chips = await page.evaluate(() => [...document.querySelectorAll(".px-files .st-chip")].map(b => b.dataset.px));
     t.eq(chips, ["velocity.toml", "forwarding.secret", "plugins/ViaVersion/config.yml"], "主配置加上一层插件配置，更深的不列");
+    t.ok((await page.getAttribute(".px-files", "title")).includes("不能上传、删除"), "写明不是文件管理器在 files 的 title 里");
+    t.ok((await page.getAttribute('.px-files .st-chip[data-px="velocity.toml"]', "title")).includes("重启代理端才生效"), "各个文件在 chip 上带具体 title");
     t.ok((await page.inputValue(".px-ed")).includes('bind = "0.0.0.0:25577"'), "打开 velocity.toml");
 
     const ed = page.locator(".px-ed");
     await ed.fill('bind = "0.0.0.0:25580"\nmotd = "大厅"\n');
+    await t.until(async () => await page.locator(".k-sbar-save .k-btn-lbl").textContent() === "保存", "保存键变成草图要求的“保存”");
     await page.click(".k-sbar-save");
     await t.until(() => t.mock.state.lastProxyCfg && t.mock.state.lastProxyCfg.path === "velocity.toml", "应提交这份配置");
     t.eq(t.mock.state.lastProxyCfg.mode, "replace", "整份替换");
@@ -50,8 +52,10 @@ module.exports = {
     const page = await t.open(instUrl("群组代理", "settings/proxy"));
     await page.waitForSelector(".px");
     t.ok((await page.textContent(".px")).includes("还没有 velocity.toml"), "缺文件时说明第一次启动后生成");
-    t.ok((await page.textContent(".px")).includes("正在远程管理"), "远程管理说明可以改配置、不能打开文件夹");
+    t.ok((await page.getAttribute(".px-files", "title")).includes("正在远程管理"), "远程管理说明收进文件栏悬停 title");
     t.eq(await page.locator(".px-ed").count(), 0, "还没有的文件不给一个空编辑器");
+    t.eq(await page.locator('.px-undo[aria-disabled="true"]').count(), 1, "缺文件时恢复上一份按钮应置灰");
+    t.ok((await page.getAttribute(".px-undo", "title")).includes("尚未生成"), "缺文件时悬停说明原因");
     const other = t.errors.filter(e => !String(e).includes("404"));
     t.eq(other, [], "除了还没有的配置文件，不该有别的报错");
   },
@@ -165,6 +169,18 @@ module.exports = {
     const page = await t.open(instUrl("群组代理", "settings/proxy"));
     await page.waitForSelector(".px-ed");
 
+    // 先验证切换文件不整页重画（.px 与 .px-files DOM 引用 === 保持同一节点）
+    const rootHandle = await page.evaluateHandle(() => document.querySelector(".px"));
+    const filesHandle = await page.evaluateHandle(() => document.querySelector(".px-files"));
+    await page.click('.px-files .st-chip[data-px="forwarding.secret"]');
+    await t.until(async () => await page.locator('.px-files .st-chip[data-px="forwarding.secret"]').getAttribute("aria-selected") === "true", "切换文件成功");
+    t.eq(await page.evaluate(r => document.querySelector(".px") === r, rootHandle), true, "切换文件时不应销毁重建外壳 .px");
+    t.eq(await page.evaluate(f => document.querySelector(".px-files") === f, filesHandle), true, "切换文件时不应销毁重建文件栏 .px-files");
+    await page.click('.px-files .st-chip[data-px="velocity.toml"]');
+    await t.until(async () => await page.locator('.px-files .st-chip[data-px="velocity.toml"]').getAttribute("aria-selected") === "true", "切回 velocity.toml");
+    await t.until(async () => (await page.inputValue(".px-ed")).includes("25577"), "切回后已载入 velocity.toml");
+
+    // 模拟后台文件在打开后被外部修改
     const external = 'bind = "0.0.0.0:25590"\nmotd = "外部已修改"\nplayer-info-forwarding-mode = "modern"\n';
     const mine = 'bind = "0.0.0.0:25581"\nmotd = "我的未保存草稿"\nplayer-info-forwarding-mode = "modern"\n';
     t.mock.state.proxyCfg["群组代理"]["velocity.toml"] = external;
@@ -192,17 +208,26 @@ module.exports = {
     t.eq(other, [], "除了模拟的 409，不该有别的报错");
   },
 
-  "恢复上一份在有未保存修改时提醒，恢复后提示另存路径": async t => {
+  "恢复上一份在有未保存修改时提醒，且无备份时置灰，恢复后提示另存路径": async t => {
     const page = await t.open(instUrl("群组代理", "settings/proxy"));
     await page.waitForSelector(".px-ed");
+    
+    // 初始没有备份，恢复上一份按钮应置灰并有悬停提示，强制点击也不应发请求（只弹出原因提示）
+    t.eq(await page.locator('.px-undo[aria-disabled="true"]').count(), 1, "初始无备份，恢复上一份按钮应置灰");
+    t.ok((await page.getAttribute(".px-undo", "title")).includes("还没有可恢复的备份"), "悬停原因");
+    await page.click(".px-undo", { force: true });
+    t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "无备份置灰时点击不应弹恢复确认框");
+    t.eq(t.mock.state.lastProxyCfg, null, "无备份置灰时点击不应发 undo 请求");
+
     const orig = await page.inputValue(".px-ed");
     const saved = orig.replace("25577", "25582");
     await page.fill(".px-ed", saved);
     await page.click(".k-sbar-save");
     await t.until(() => t.mock.state.proxyCfg["群组代理"]["velocity.toml"] === saved, "先存一版留出备份");
+    await t.until(async () => (await page.locator('.px-undo[aria-disabled="true"]').count()) === 0, "保存后立即点亮恢复上一份按钮");
 
     await page.fill(".px-ed", saved.replace("25582", "25583"));
-    await page.click('.px-acts button:has-text("恢复上一份")');
+    await page.click('.px-undo');
     await page.waitForSelector("#dialogs .k-dlg");
     t.ok((await page.textContent("#dialogs .k-dlg")).includes("未保存的修改"), "有未保存修改时恢复确认框应提醒会一并丢掉");
     await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("确认恢复")');
@@ -213,5 +238,31 @@ module.exports = {
     }, "恢复成功提示应写出原内容另存路径");
     t.eq(t.mock.state.lastProxyCfg.mode, "undo", "应发送 undo 请求");
     t.ok(String(t.mock.state.lastProxyCfg.kept || "").startsWith(".minedeck/config-backups/"), "后端应返回 kept 相对路径");
+    
+    await t.until(async () => (await page.locator('.px-undo[aria-disabled="true"]').count()) === 1, "恢复消费唯一备份后按钮再次置灰");
+  },
+
+  "单份配置读不出时保留上面文件栏，可切到另一份": async t => {
+    t.allowErrors = true; // 超大文件接口返回 400
+    const page = await t.open(instUrl("群组代理", "settings/proxy"));
+    await page.waitForSelector(".px-ed");
+
+    // 让 plugins/ViaVersion/config.yml 超过 1 MB，真走后端 400 读取失败路径
+    t.mock.state.proxyCfg["群组代理"]["plugins/ViaVersion/config.yml"] = "x".repeat(1024 * 1024 + 16);
+    await page.click('.px-files .st-chip[data-px="plugins/ViaVersion/config.yml"]');
+
+    await t.until(async () => {
+      const el = page.locator(".px-box .k-state-t1");
+      return (await el.count()) > 0 && (await el.textContent()).includes("这份配置读不出来");
+    }, "局部内容区应显示这份配置读不出来");
+    t.ok((await page.locator(".px-box .k-state-t2").textContent()).includes("可以换上面另一份"), "提示可换上面另一份");
+    t.eq(await page.locator(".px-files .st-chip").count(), 3, "上方文件栏应仍在且可切换");
+    t.eq(await page.locator('.px-undo[aria-disabled="true"]').count(), 1, "单份读取失败时恢复上一份按钮应置灰");
+
+    // 切回 velocity.toml 正常编辑
+    await page.click('.px-files .st-chip[data-px="velocity.toml"]');
+    await t.until(async () => (await page.locator(".px-ed").count()) === 1, "切回正常文件应重新显示编辑器");
+    const other = t.errors.filter(e => !String(e).includes("400"));
+    t.eq(other, [], "除了模拟的超大文件 400，不该有别的报错");
   },
 };

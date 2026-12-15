@@ -3,11 +3,13 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
 
@@ -494,7 +496,194 @@ func TestConfigWriteReturnsHashAndSupportsConsecutiveSaves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := resetRes.(map[string]any); m["hash"] != nil {
-		t.Fatalf("mode=reset 不应返回 hash：%v", m)
+	if m, _ := resetRes.(map[string]any); m["hash"] != nil || m["hasBackup"] != nil {
+		t.Fatalf("mode=reset 不应返回 hash 或 hasBackup：%v", m)
+	}
+}
+
+// 恢复前另存的 .kept~ 副本每份配置最多保留最近 20 份，且只删当前配置的合法时间戳普通文件，
+// 绝不误删同配置普通 ~ 备份、其他配置的 .kept~、非时间戳后缀文件或伪造目录。
+func TestKeepBeforeUndoPrunesOldKeptBackupsSafely(t *testing.T) {
+	_, dirs := newProxyCatalog(t)
+	velInst := &inst.Instance{Settings: inst.Settings{Name: "大厅", Core: mcsrc.CoreVelocity}, Dir: dirs["大厅"]}
+	bkDir := backupDir(velInst)
+	if err := os.MkdirAll(bkDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 同目录里放上绝不能被误删的各类文件与伪造目录
+	protectedFiles := []string{
+		"velocity.toml~20261201-000000.000",          // 同配置普通撤销备份
+		"forwarding.secret.kept~20261201-000000.000", // 其他配置的 .kept~
+		"velocity.toml.kept~manual",                  // 前缀相同但非时间戳后缀
+		"velocity.toml.kept~20261201-000000.00",      // 少一位
+		"velocity.toml.kept~20261201-000000.0001",    // 多一位
+		"velocity.toml.kept~20261201-000000.abc",     // 非数字毫秒
+	}
+	for _, name := range protectedFiles {
+		if err := os.WriteFile(filepath.Join(bkDir, name), []byte("keep-"+name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fakeDir := filepath.Join(bkDir, "velocity.toml.kept~20261201-000000.000")
+	if err := os.Mkdir(fakeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 固定时钟递增，连续写入 25 份 velocity.toml 的 .kept~ 副本
+	oldNow := configBackupNow
+	t.Cleanup(func() { configBackupNow = oldNow })
+	baseTime := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	for n := 1; n <= 25; n++ {
+		ts := baseTime.Add(time.Duration(n) * time.Millisecond)
+		configBackupNow = func() time.Time { return ts }
+		keptRel, err := keepBeforeUndo(velInst, "velocity.toml", []byte(fmt.Sprintf("v%02d\n", n)))
+		if err != nil {
+			t.Fatalf("第 %d 次 keepBeforeUndo 失败：%v", n, err)
+		}
+		wantRel := fmt.Sprintf(".minedeck/config-backups/velocity.toml.kept~20261215-100000.%03d", n)
+		if keptRel != wantRel {
+			t.Fatalf("第 %d 次返回值不对：got=%q want=%q", n, keptRel, wantRel)
+		}
+	}
+
+	// 校验只保留最近 20 份（.006–.025），最旧的 5 份（.001–.005）已删
+	for n := 1; n <= 5; n++ {
+		p := filepath.Join(bkDir, fmt.Sprintf("velocity.toml.kept~20261215-100000.%03d", n))
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("超出 20 份上限的最旧 .kept~ 应已删除：%s (err=%v)", p, err)
+		}
+	}
+	for n := 6; n <= 25; n++ {
+		p := filepath.Join(bkDir, fmt.Sprintf("velocity.toml.kept~20261215-100000.%03d", n))
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("最近 20 份 .kept~ 不应被删：%s (%v)", p, err)
+		}
+	}
+
+	// 校验受保护文件与伪造目录均完好无损
+	for _, name := range protectedFiles {
+		if b, err := os.ReadFile(filepath.Join(bkDir, name)); err != nil || string(b) != "keep-"+name {
+			t.Fatalf("受保护文件 %s 不应被清理：err=%v body=%q", name, err, b)
+		}
+	}
+	if st, err := os.Lstat(fakeDir); err != nil || !st.IsDir() {
+		t.Fatalf("匹配时间戳命名格式的目录不应被删除：err=%v st=%v", err, st)
+	}
+}
+
+// 读写接口返回的 hasBackup 准确反映是否存在可撤销的上一份备份：
+// 初始无备份 (false) → 首次保存后 (true) → undo 消费唯一备份后 (false)；远程整份密钥读同样带 hasBackup 且仍无 size。
+func TestConfigHasBackupLifecycle(t *testing.T) {
+	reg, _ := newProxyCatalog(t)
+	lan := ops.Caller{Source: ops.SrcLAN, Actor: "192.168.1.20", Local: false}
+
+	// 1. 初始读 velocity.toml（本机与远程）：hasBackup 为 false。
+	var localRead, lanRead map[string]any
+	if err := do(t, reg, human, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &localRead); err != nil {
+		t.Fatal(err)
+	}
+	if localRead["hasBackup"] != false {
+		t.Fatalf("初始本机读 velocity.toml 的 hasBackup 应为 false：%v", localRead)
+	}
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &lanRead); err != nil {
+		t.Fatal(err)
+	}
+	if lanRead["hasBackup"] != false {
+		t.Fatalf("初始远程读 velocity.toml 的 hasBackup 应为 false：%v", lanRead)
+	}
+
+	// 2. 首次保存 velocity.toml → 写接口与读接口均返回 hasBackup: true。
+	var w1 map[string]any
+	if err := do(t, reg, human, "instance.config.write", string(ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "edit",
+		"edits": []any{map[string]any{"find": "25577", "replace": "25580"}},
+	})), &w1); err != nil {
+		t.Fatal(err)
+	}
+	if w1["hasBackup"] != true {
+		t.Fatalf("首次保存后写接口 hasBackup 应为 true：%v", w1)
+	}
+	if err := do(t, reg, human, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &localRead); err != nil {
+		t.Fatal(err)
+	}
+	if localRead["hasBackup"] != true {
+		t.Fatalf("首次保存后读接口 hasBackup 应为 true：%v", localRead)
+	}
+
+	// 3. undo 消费唯一备份后 → 写接口与读接口均返回 hasBackup: false。
+	var u1 map[string]any
+	if err := do(t, reg, human, "instance.config.write", `{"inst":"大厅","path":"velocity.toml","mode":"undo"}`, &u1); err != nil {
+		t.Fatal(err)
+	}
+	if u1["hasBackup"] != false {
+		t.Fatalf("undo 消费唯一备份后写接口 hasBackup 应为 false：%v", u1)
+	}
+	if err := do(t, reg, human, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &localRead); err != nil {
+		t.Fatal(err)
+	}
+	if localRead["hasBackup"] != false {
+		t.Fatalf("undo 消费唯一备份后读接口 hasBackup 应为 false：%v", localRead)
+	}
+
+	// 4. 远程整份密钥 forwarding.secret：无备份 false（仍无 size）→ 连续保存两次后 true → 第 1 次 undo 仍 true → 第 2 次 undo 变 false。
+	oldNow := configBackupNow
+	t.Cleanup(func() { configBackupNow = oldNow })
+	t0 := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC)
+
+	var secRead map[string]any
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"forwarding.secret"}`, &secRead); err != nil {
+		t.Fatal(err)
+	}
+	if secRead["hasBackup"] != false {
+		t.Fatalf("初始远程读 forwarding.secret 的 hasBackup 应为 false：%v", secRead)
+	}
+	if _, hasSize := secRead["size"]; hasSize {
+		t.Fatalf("远程读 forwarding.secret 不应返回 size：%v", secRead)
+	}
+
+	configBackupNow = func() time.Time { return t0.Add(time.Second) }
+	var secW1, secW2 map[string]any
+	if err := do(t, reg, lan, "instance.config.write", `{"inst":"大厅","path":"forwarding.secret","mode":"replace","ack":true,"content":"s1\n"}`, &secW1); err != nil {
+		t.Fatal(err)
+	}
+	if secW1["hasBackup"] != true {
+		t.Fatalf("远程首次保存密钥后 hasBackup 应为 true：%v", secW1)
+	}
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"forwarding.secret"}`, &secRead); err != nil {
+		t.Fatal(err)
+	}
+	if secRead["hasBackup"] != true {
+		t.Fatalf("保存后远程读 forwarding.secret 的 hasBackup 应为 true：%v", secRead)
+	}
+
+	configBackupNow = func() time.Time { return t0.Add(2 * time.Second) }
+	if err := do(t, reg, lan, "instance.config.write", `{"inst":"大厅","path":"forwarding.secret","mode":"replace","ack":true,"content":"s2\n"}`, &secW2); err != nil {
+		t.Fatal(err)
+	}
+	if secW2["hasBackup"] != true {
+		t.Fatalf("远程第二次保存密钥后 hasBackup 应为 true：%v", secW2)
+	}
+
+	configBackupNow = func() time.Time { return t0.Add(3 * time.Second) }
+	var secU1, secU2 map[string]any
+	if err := do(t, reg, lan, "instance.config.write", `{"inst":"大厅","path":"forwarding.secret","mode":"undo","ack":true}`, &secU1); err != nil {
+		t.Fatal(err)
+	}
+	if secU1["hasBackup"] != true {
+		t.Fatalf("还有更早备份时第 1 次 undo 的 hasBackup 应为 true：%v", secU1)
+	}
+	configBackupNow = func() time.Time { return t0.Add(4 * time.Second) }
+	if err := do(t, reg, lan, "instance.config.write", `{"inst":"大厅","path":"forwarding.secret","mode":"undo","ack":true}`, &secU2); err != nil {
+		t.Fatal(err)
+	}
+	if secU2["hasBackup"] != false {
+		t.Fatalf("消费完最后一份备份后第 2 次 undo 的 hasBackup 应为 false：%v", secU2)
+	}
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"forwarding.secret"}`, &secRead); err != nil {
+		t.Fatal(err)
+	}
+	if secRead["hasBackup"] != false {
+		t.Fatalf("无剩余备份后远程读 forwarding.secret 的 hasBackup 应为 false：%v", secRead)
 	}
 }

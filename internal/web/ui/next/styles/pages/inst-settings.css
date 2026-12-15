@@ -1276,6 +1276,10 @@
   border-radius: var(--r-col);
   background: var(--col);
 }
+.px-box > .k-state {
+  flex: 1;
+  min-height: 0;
+}
 .px-ed {
   flex: 1;
   min-height: 0;
@@ -1290,6 +1294,24 @@
   font-size: var(--fs-text);
   line-height: var(--lh-body);
   padding: var(--sp-10);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--term-fg) 34%, transparent) transparent;
+}
+.px-ed::-webkit-scrollbar {
+  display: block;
+  width: 8px;
+  height: 8px;
+}
+.px-ed::-webkit-scrollbar-track,
+.px-ed::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.px-ed::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--term-fg) 34%, transparent);
+  border-radius: var(--r-pill);
+}
+.px-ed::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--term-fg) 52%, transparent);
 }
 .px-ed:focus {
   outline: none;
