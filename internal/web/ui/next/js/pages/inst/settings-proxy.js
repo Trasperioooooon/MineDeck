@@ -28,12 +28,6 @@ const MAIN = {
 
 const enc = name => encodeURIComponent(name);
 
-// 整份都是转发密钥或令牌的文件。普通 velocity.toml / config.yml 不算。和后端 SecretConfigFile 同一套文件名。
-function isSecretCfg(path) {
-  const base = String(path || "").split("/").pop().toLowerCase();
-  return base === "forwarding.secret" || base === "forwarding-secret" || base === "forwarding_secret" || base.endsWith(".secret");
-}
-
 export function mount(ctx, shell) {
   let inst = shell.getInst();
   let files = [];
@@ -42,6 +36,7 @@ export function mount(ctx, shell) {
   let cur = "";
   let missing = false;
   let truncated = false;
+  let isSecret = false;
   let secretOnly = false;
   let fileHash = "";
   let loaded = false;
@@ -115,16 +110,18 @@ export function mount(ctx, shell) {
   async function readConfig(path) {
     try {
       const data = await ctx.api.get(`/api/instances/${enc(inst.name)}/config?path=${enc(path)}&lines=${READ_LINES}`);
+      const hasContent = typeof data.content === "string";
       return {
         missing: false,
         truncated: !!data.more,
-        content: String(data.content ?? ""),
+        content: hasContent ? data.content : "",
+        hasContent,
         hash: String(data.hash || ""),
         secret: !!data.secret,
       };
     } catch (e) {
       if (isLeft(e)) throw e;
-      if (e && e.status === 404) return { missing: true, truncated: false, content: "" };
+      if (e && e.status === 404) return { missing: true, truncated: false, content: "", hasContent: false, hash: "", secret: false };
       throw e;
     }
   }
@@ -156,6 +153,7 @@ export function mount(ctx, shell) {
     if (!current) {
       missing = true;
       truncated = false;
+      isSecret = false;
       secretOnly = false;
       fileHash = "";
       base = "";
@@ -165,7 +163,8 @@ export function mount(ctx, shell) {
     const got = await readConfig(current);
     missing = got.missing;
     truncated = got.truncated;
-    secretOnly = !!got.secret;
+    isSecret = !!got.secret;
+    secretOnly = !!got.secret && !got.hasContent;
     fileHash = got.hash || "";
     base = got.content;
     cur = got.content;
@@ -201,7 +200,7 @@ export function mount(ctx, shell) {
     if (!dirty()) return true;
     const path = current;
     const next = cur;
-    const secret = isSecretCfg(path);
+    const secret = isSecret;
     if (secret) {
       const ch = await ctx.wait(confirm({
         icon: "warn",
@@ -214,14 +213,22 @@ export function mount(ctx, shell) {
       if (ch !== "ok") return false;
     }
     try {
-      await ctx.api.put(`/api/instances/${enc(inst.name)}/config`, {
+      const res = await ctx.api.put(`/api/instances/${enc(inst.name)}/config`, {
         path, mode: "replace", content: next,
         ...(secret ? { ack: true } : {}),
         ...(fileHash ? { base: fileHash } : {}),
       });
       if (path === current) {
-        base = next;
-        cur = next;
+        if (res && res.hash) fileHash = String(res.hash);
+        if (secretOnly) {
+          base = "";
+          cur = "";
+          const inp = root && root.querySelector(".px-new");
+          if (inp && inp.value !== "") inp.value = "";
+        } else {
+          base = next;
+          cur = next;
+        }
       }
       if (live()) pendingRestart = true;
       paintSaveNote();
@@ -232,8 +239,26 @@ export function mount(ctx, shell) {
     } catch (e) {
       if (isLeft(e)) throw e;
       if (e && e.status === 409) {
-        toastErr("这份配置在别处改过了", e);
-        try { await loadCurrent(); render(); } catch (err) { if (!isLeft(err)) loadErr = err; }
+        const ch = await ctx.wait(confirm({
+          icon: "warn",
+          danger: true,
+          title: "这份配置在别处改过了",
+          body: "磁盘上的内容已经变化，本次未覆盖保存。要丢弃当前修改并重新读取最新内容，还是先保留当前修改以便复制出来？",
+          okText: "重新读取",
+          cancelText: "保留当前修改",
+        }));
+        if (ch === "ok" && path === current) {
+          try {
+            await loadCurrent();
+            loadErr = null;
+            pendingRestart = false;
+            render();
+          } catch (err) {
+            if (isLeft(err)) throw err;
+            loadErr = err;
+            render();
+          }
+        }
         return false;
       }
       toastErr("保存配置失败", e);
@@ -245,27 +270,32 @@ export function mount(ctx, shell) {
     cur = base;
     const ta = root && root.querySelector(".px-ed");
     if (ta && ta.value !== base) ta.value = base;
+    const inp = root && root.querySelector(".px-new");
+    if (inp && inp.value !== base) inp.value = base;
     if (savebar) savebar.update();
     paintSaveNote();
   }
 
   async function undo() {
     if (!current || missing) return;
-    const secret = isSecretCfg(current);
+    const path = current;
+    const secret = isSecret;
+    const body = "会用上次保存前留下的备份盖掉现在磁盘上的内容。现在这份会另存一份，但不会成为下一次「恢复上一份」的目标。"
+      + (dirty() ? "页面上未保存的修改也会一并丢掉。" : "");
     const ch = await ctx.wait(confirm({
       icon: "warn",
       danger: true,
       title: secret ? "恢复上一份转发密钥？" : "恢复上一份？",
-      body: "会用上次保存前留下的备份盖掉现在磁盘上的内容。现在这份会另存一份，但不会成为下一次「恢复上一份」的目标。",
+      body,
       okText: "确认恢复",
       cancelText: "取消",
     }));
     if (ch !== "ok") return;
     try {
-      await ctx.api.put(`/api/instances/${enc(inst.name)}/config`, {
-        path: current, mode: "undo", ...(secret ? { ack: true } : {}),
+      const res = await ctx.api.put(`/api/instances/${enc(inst.name)}/config`, {
+        path, mode: "undo", ...(secret ? { ack: true } : {}),
       });
-      toast(`已恢复上一份 ${current}`);
+      toast(res && res.kept ? `已恢复上一份 ${path}，原内容已另存至 ${res.kept}` : `已恢复上一份 ${path}`);
       await loadCurrent();
       pendingRestart = live();
       render();
@@ -334,6 +364,7 @@ export function mount(ctx, shell) {
         placeholder: "输入新的转发密钥",
         "aria-label": "新的转发密钥，整份替换",
       });
+      inp.value = cur;
       inp.addEventListener("input", () => {
         cur = inp.value;
         if (savebar) savebar.update();

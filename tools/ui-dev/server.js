@@ -4,6 +4,7 @@
 // 数据全是假的：只用来看界面、跑交互回归，不代表后端的真实行为。
 "use strict";
 const http = require("http");
+const crypto = require("node:crypto");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -3825,7 +3826,7 @@ function handler(state, ui, portOf) {
         state.duplicateDirs = []; state.brokenInstances = []; state.adoptTask = null;
         state.creating = false; state.javaBusy = false; state.reservedPorts = [];
         state.lastAdopt = state.lastJava = state.lastDelete = state.lastOpenDir = null;
-        state.proxyCfg = null; state.proxyCfgBak = null; state.lastProxyCfg = null;
+        state.proxyCfg = null; state.proxyCfgBak = null; state.proxyCfgKept = null; state.lastProxyCfg = null;
         state.lifecycle = []; state.modOps = []; state.lastRestore = state.lastBackup = null; state.modsProjects = 0; } // beta.3 详情页记下的请求一起清掉
       if ("reservedPorts" in b) state.reservedPorts = b.reservedPorts || []; // [[起, 止]] 系统保留的端口范围（Hyper-V / WSL 等），放在 instReset 之后以免同次调用被冲掉
       if (Array.isArray(b.duplicateDirs)) state.duplicateDirs = b.duplicateDirs;
@@ -5031,9 +5032,32 @@ function proxyCfgStore(state, i) {
   if (!state.proxyCfg[i.name]) state.proxyCfg[i.name] = defaultProxyCfg(i);
   return state.proxyCfg[i.name];
 }
+const PROXY_CFG_HMAC_KEY = crypto.randomBytes(32); // 进程级随机键：远程配置指纹用 HMAC-SHA256，防止离线穷举密钥
+const FORWARDING_SECRET_KEY = /forwarding[-_]secret\s*[:=]\s*/i;
+
+function normCfgText(s) {
+  return String(s ?? "").replace(/\r\n/g, "\n");
+}
+// 同后端 configHash：不存在回 "无"，本机回 SHA-256，远程回进程随机键 HMAC-SHA256。
+function proxyCfgHash(text, exists, local) {
+  if (!exists) return "无";
+  const norm = normCfgText(text);
+  return local
+    ? crypto.createHash("sha256").update(norm, "utf8").digest("hex")
+    : crypto.createHmac("sha256", PROXY_CFG_HMAC_KEY).update(norm, "utf8").digest("hex");
+}
+function proxyMainFile(i, clean) {
+  if (!i || i.kind !== "proxy") return false;
+  if (i.core === "velocity") return clean === "velocity.toml" || clean === "forwarding.secret";
+  if (i.core === "waterfall") return clean === "config.yml";
+  return false;
+}
+function isProxyInlineSecret(i, clean) {
+  if (!i || i.kind !== "proxy") return false;
+  return (i.core === "velocity" && clean === "velocity.toml") || (i.core === "waterfall" && clean === "config.yml");
+}
 function proxyCfgAllowed(i, path) {
-  if (i.core === "velocity" && (path === "velocity.toml" || path === "forwarding.secret")) return true;
-  if (i.core === "waterfall" && path === "config.yml") return true;
+  if (proxyMainFile(i, path)) return true;
   if (/^plugins\/[^/]+\/.+\.(toml|json|json5|jsonc|yml|yaml|cfg|conf|properties|txt|ini|snbt)$/i.test(path)) return true;
   if (/^(config|defaultconfigs)\/.+\.(toml|json|json5|jsonc|yml|yaml|cfg|conf|properties|txt|ini|snbt)$/i.test(path)) return true;
   return false;
@@ -5057,6 +5081,114 @@ function cleanCfgPath(p) {
 function secretCfgFile(path) {
   const base = cleanCfgPath(path).split("/").pop().toLowerCase();
   return base === "forwarding.secret" || base === "forwarding-secret" || base === "forwarding_secret" || base.endsWith(".secret");
+}
+function cfgAsciiSpace(ch) {
+  return ch === " " || ch === "\t" || ch === "\n" || ch === "\f" || ch === "\r";
+}
+function cfgEndDoubleQuoted(s, i) {
+  if (s.startsWith('"""', i)) {
+    let j = i + 3;
+    while (j < s.length) {
+      if (s[j] === "\\" && j + 1 < s.length) { j += 2; continue; }
+      if (s.startsWith('"""', j)) return j + 3;
+      j++;
+    }
+    return s.length;
+  }
+  let j = i + 1;
+  while (j < s.length) {
+    if (s[j] === "\\" && j + 1 < s.length) { j += 2; continue; }
+    if (s[j] === '"') return j + 1;
+    if (s[j] === "\n" || s[j] === "\r") return j;
+    j++;
+  }
+  return j;
+}
+function cfgEndSingleQuoted(s, i) {
+  let j = i + 1;
+  while (j < s.length && s[j] !== "'") j++;
+  if (j < s.length) j++;
+  return j;
+}
+function cfgSecretValueEnd(s, i) {
+  if (i >= s.length) return i;
+  if (s[i] === '"') return cfgEndDoubleQuoted(s, i);
+  if (s[i] === "'") return cfgEndSingleQuoted(s, i);
+  let j = i;
+  while (j < s.length && !cfgAsciiSpace(s[j])) j++;
+  return j;
+}
+// 同 ops.RedactForwardingSecretText：遮蔽 forwarding-secret / forwarding_secret（支持双引号转义与三引号跨行）。
+function redactForwardingSecretText(s) {
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const m = FORWARDING_SECRET_KEY.exec(s.slice(i));
+    if (!m) { out += s.slice(i); break; }
+    const keyEnd = i + m.index + m[0].length;
+    out += s.slice(i, keyEnd) + '"***"';
+    const valEnd = cfgSecretValueEnd(s, keyEnd);
+    if (valEnd <= keyEnd) break;
+    i = valEnd;
+  }
+  return out;
+}
+function isForwardingSecretPlaceholder(line) {
+  const m = FORWARDING_SECRET_KEY.exec(line);
+  if (!m) return false;
+  const valStart = m.index + m[0].length;
+  const val = line.slice(valStart, cfgSecretValueEnd(line, valStart));
+  return val === "***" || val === '"***"' || val === "'***'";
+}
+// 同 ops.RestoreUnchangedForwardingSecrets：远程写回主配置时，仍为 "***" 的行换回磁盘原文。
+function restoreUnchangedForwardingSecrets(oldText, nextText) {
+  const normOld = normCfgText(oldText);
+  const originals = [];
+  let i = 0;
+  while (i < normOld.length) {
+    const m = FORWARDING_SECRET_KEY.exec(normOld.slice(i));
+    if (!m) break;
+    const keyStart = i + m.index;
+    const keyEnd = keyStart + m[0].length;
+    const lineStart = normOld.lastIndexOf("\n", keyStart) + 1;
+    const valEnd = cfgSecretValueEnd(normOld, keyEnd);
+    let lineEnd = normOld.indexOf("\n", valEnd);
+    if (lineEnd < 0) lineEnd = normOld.length;
+    originals.push(normOld.slice(lineStart, lineEnd));
+    i = Math.max(lineEnd, keyEnd);
+  }
+  if (!originals.length || !nextText) return nextText;
+  const lines = normCfgText(nextText).split("\n");
+  let n = 0;
+  for (let idx = 0; idx < lines.length; idx++) {
+    if (!FORWARDING_SECRET_KEY.test(lines[idx])) continue;
+    if (n >= originals.length) break;
+    if (isForwardingSecretPlaceholder(lines[idx])) lines[idx] = originals[n];
+    n++;
+  }
+  return lines.join("\n");
+}
+function applyProxyCfgEdits(text, edits) {
+  let next = text;
+  for (let k = 0; k < edits.length; k++) {
+    const e = edits[k] || {};
+    const find = String(e.find ?? "");
+    const replace = String(e.replace ?? "");
+    if (!find) return { error: `第 ${k + 1} 处修改的 find 是空的` };
+    let count = 0, pos = 0;
+    while ((pos = next.indexOf(find, pos)) !== -1) { count++; pos += find.length; }
+    if (count === 0) return { error: `第 ${k + 1} 处修改：文件里找不到要替换的原文（要和文件里一字不差，包括空格和引号）` };
+    if (count > 1) return { error: `第 ${k + 1} 处修改：要替换的原文出现了 ${count} 次，多带几个字，让它只出现一次` };
+    next = next.replace(find, () => replace);
+  }
+  return { next };
+}
+function proxyCfgKeptPath(rel) {
+  const key = rel.replace(/\//g, "__").replace(/[^a-zA-Z0-9._-]/g, "_");
+  const now = new Date();
+  const pad = (n, w = 2) => String(n).padStart(w, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.${pad(now.getMilliseconds(), 3)}`;
+  return `.minedeck/config-backups/${key}.kept~${stamp}`;
 }
 
 function stage3InitState(state, ui) {
@@ -6380,51 +6512,109 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     if (m === "GET") {
       const raw = String(u.searchParams.get("path") || "");
       if (raw === "plugins") {
-        const files = Object.keys(store).filter(p => p.startsWith("plugins/")).sort().map(p => ({ path: p, size: String(store[p] || "").length }));
+        const files = Object.keys(store).filter(p => p.startsWith("plugins/")).sort().map(p => ({ path: p, size: Buffer.byteLength(String(store[p] || ""), "utf8") }));
         ok(res, { path: "plugins", files });
         return true;
       }
       const path = cleanCfgPath(raw);
       if (!path || !proxyCfgAllowed(i, path)) { err(res, 400, "只能读写 config、defaultconfigs、world/serverconfig、plugins 下的配置文件"); return true; }
       if (!(path in store)) { err(res, 404, "没有 " + path); return true; }
-      const content = String(store[path] ?? "");
-      const hash = "h" + content.length;
-      if (!state.local && secretCfgFile(path)) {
-        ok(res, { path, size: content.length, secret: true, exists: true, hash });
+      const rawContent = String(store[path] ?? "");
+      const full = normCfgText(rawContent);
+      const hash = proxyCfgHash(full, true, state.local);
+      const isSecret = secretCfgFile(path);
+      if (!state.local && isSecret) {
+        ok(res, { path, secret: true, exists: true, hash });
         return true;
       }
-      let shown = content;
-      if (!state.local && (path === "velocity.toml" || path === "config.yml")) {
-        shown = shown.replace(/(forwarding[-_]secret\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)/gi, '$1"***"');
+      let shownFull = full;
+      if (!state.local && isProxyInlineSecret(i, path)) {
+        shownFull = redactForwardingSecretText(shownFull);
       }
-      const lines = shown.split("\n");
-      ok(res, { path, size: content.length, totalLines: lines.length, start: 1, content: shown, more: false, hash });
+      const allLines = shownFull.split("\n");
+      const start = Math.max(1, parseInt(u.searchParams.get("start") || "1", 10) || 1);
+      const maxLines = Math.min(2000, Math.max(1, parseInt(u.searchParams.get("lines") || "400", 10) || 400));
+      const end = Math.min(allLines.length, start - 1 + maxLines);
+      const content = start - 1 < allLines.length ? allLines.slice(start - 1, end).join("\n") : "";
+      ok(res, {
+        path,
+        size: Buffer.byteLength(rawContent, "utf8"),
+        totalLines: allLines.length,
+        start,
+        content,
+        more: end < allLines.length,
+        hash,
+        ...(isSecret ? { secret: true } : {}),
+      });
       return true;
     }
     if (m === "PUT") {
       const b = await readBody(req);
       const path = cleanCfgPath(b.path);
       if (!path || !proxyCfgAllowed(i, path)) { err(res, 400, "只能读写 config、defaultconfigs、world/serverconfig、plugins 下的配置文件"); return true; }
-      if (!state.local && secretCfgFile(path) && b.ack !== true) { err(res, 400, "修改转发密钥需要确认"); return true; }
-      if (b.base && b.base !== "h" + String(store[path] ?? "").length) { err(res, 409, "这份配置在别处改过了，请重新打开后再改"); return true; }
-      const mode = b.mode || "replace";
-      if (mode === "reset") { err(res, 400, "代理端主配置不能在这里删除"); return true; }
-      if (mode === "undo") {
-        const bak = state.proxyCfgBak && state.proxyCfgBak[i.name] && state.proxyCfgBak[i.name][path];
-        if (!bak) { err(res, 404, path + " 没有 MineDeck 留下的备份，撤销不了"); return true; }
-        store[path] = bak;
-        delete state.proxyCfgBak[i.name][path];
-        state.lastProxyCfg = { inst: i.name, path, mode: "undo" };
-        ok(res, { path, mode: "undo" });
+      const mode = b.mode || "edit";
+      if (!["edit", "replace", "reset", "undo"].includes(mode)) { err(res, 400, "mode 只能是 edit、replace、reset、undo"); return true; }
+      const isSecret = secretCfgFile(path);
+      if (!state.local && isSecret && mode === "edit") { err(res, 400, "远程管理不能逐处修改整份转发密钥，只能整份替换"); return true; }
+      if (mode === "reset" && proxyMainFile(i, path)) { err(res, 400, "代理端主配置不能在这里删除"); return true; }
+      if (!state.local && isSecret && b.ack !== true) { err(res, 400, "修改转发密钥需要确认"); return true; }
+      const exists = path in store;
+      const oldRaw = exists ? String(store[path] ?? "") : "";
+      const oldNorm = normCfgText(oldRaw);
+      if (b.base && mode !== "undo" && b.base !== proxyCfgHash(oldNorm, exists, state.local)) {
+        err(res, 409, "这份配置在别处改过了，请重新打开后再改");
         return true;
       }
-      if (!(path in store) && mode !== "replace") { err(res, 404, "没有 " + path); return true; }
+      if (mode === "reset") {
+        if (!exists) { err(res, 404, `没有 ${path}，不用恢复默认`); return true; }
+        state.proxyCfgBak = state.proxyCfgBak || {};
+        state.proxyCfgBak[i.name] = state.proxyCfgBak[i.name] || {};
+        state.proxyCfgBak[i.name][path] = oldRaw;
+        delete store[path];
+        state.lastProxyCfg = { inst: i.name, path, mode: "reset", ack: b.ack === true };
+        ok(res, { path, mode: "reset", backup: ".minedeck/config-backups/" + path });
+        return true;
+      }
+      if (mode === "undo") {
+        const bakMap = state.proxyCfgBak && state.proxyCfgBak[i.name];
+        if (!bakMap || !(path in bakMap)) { err(res, 404, path + " 没有 MineDeck 留下的备份，撤销不了"); return true; }
+        let kept;
+        if (exists) {
+          kept = proxyCfgKeptPath(path);
+          state.proxyCfgKept = state.proxyCfgKept || {};
+          state.proxyCfgKept[i.name] = state.proxyCfgKept[i.name] || {};
+          state.proxyCfgKept[i.name][kept] = oldRaw;
+        }
+        const bak = bakMap[path];
+        store[path] = bak;
+        delete bakMap[path];
+        const hash = proxyCfgHash(bak, true, state.local);
+        state.lastProxyCfg = { inst: i.name, path, mode: "undo", ack: b.ack === true, ...(kept ? { kept } : {}) };
+        ok(res, { path, mode: "undo", hash, ...(kept ? { kept } : {}) });
+        return true;
+      }
+      let next;
+      if (mode === "edit") {
+        if (!exists) { err(res, 404, `没有 ${path}；新建文件请用 mode=replace`); return true; }
+        if (!Array.isArray(b.edits) || !b.edits.length) { err(res, 400, "edits 不能为空"); return true; }
+        let corpus = oldNorm;
+        if (!state.local && isProxyInlineSecret(i, path)) corpus = redactForwardingSecretText(corpus);
+        const applied = applyProxyCfgEdits(corpus, b.edits);
+        if (applied.error) { err(res, 400, applied.error); return true; }
+        next = applied.next;
+        if (!state.local && isProxyInlineSecret(i, path)) next = restoreUnchangedForwardingSecrets(oldNorm, next);
+      } else {
+        if (typeof b.content !== "string") { err(res, 400, "mode=replace 时要给 content"); return true; }
+        next = b.content;
+        if (!state.local && isProxyInlineSecret(i, path) && exists) next = restoreUnchangedForwardingSecrets(oldNorm, next);
+      }
       state.proxyCfgBak = state.proxyCfgBak || {};
       state.proxyCfgBak[i.name] = state.proxyCfgBak[i.name] || {};
-      if (path in store) state.proxyCfgBak[i.name][path] = store[path];
-      store[path] = String(b.content ?? "");
+      if (exists) state.proxyCfgBak[i.name][path] = oldRaw;
+      store[path] = next;
+      const hash = proxyCfgHash(next, true, state.local);
       state.lastProxyCfg = { inst: i.name, path, mode, content: store[path], ack: b.ack === true };
-      ok(res, { path, mode, backup: path in (state.proxyCfgBak[i.name] || {}) ? ".minedeck/config-backups/" + path : undefined });
+      ok(res, { path, mode, hash, ...(exists ? { backup: ".minedeck/config-backups/" + path } : {}) });
       return true;
     }
   }

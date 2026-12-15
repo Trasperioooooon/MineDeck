@@ -56,19 +56,21 @@ module.exports = {
     t.eq(other, [], "除了还没有的配置文件，不该有别的报错");
   },
 
-  "浅色主题下编辑框的字和底色分得开": async t => {
-    const page = await t.open(instUrl("群组代理", "settings/proxy"), { theme: "light" });
-    await page.waitForSelector(".px-ed");
-    const ratio = await page.evaluate(() => {
-      const cs = getComputedStyle(document.querySelector(".px-ed"));
-      const nums = c => (String(c).match(/\d+/g) || []).slice(0, 3).map(Number);
-      const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
-      const L = c => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
-      const a = L(nums(cs.color));
-      const b = L(nums(cs.backgroundColor));
-      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-    });
-    t.ok(ratio >= 4.5, "对比度应至少 4.5，实际 " + ratio);
+  "深浅主题下编辑框的字和底色分得开": async t => {
+    for (const theme of ["light", "dark"]) {
+      const page = await t.open(instUrl("群组代理", "settings/proxy"), { theme });
+      await page.waitForSelector(".px-ed");
+      const ratio = await page.evaluate(() => {
+        const cs = getComputedStyle(document.querySelector(".px-ed"));
+        const nums = c => (String(c).match(/\d+/g) || []).slice(0, 3).map(Number);
+        const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+        const L = c => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+        const a = L(nums(cs.color));
+        const b = L(nums(cs.backgroundColor));
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      });
+      t.ok(ratio >= 4.5, `${theme} 主题对比度应至少 4.5，实际 ${ratio}`);
+    }
   },
 
   "游戏服的设置里没有代理配置": async t => {
@@ -76,5 +78,140 @@ module.exports = {
     await page.waitForSelector(".st-cm, .rw, .st-jv");
     t.eq(await page.locator('.in-sub[data-sub="proxy"]').count(), 0, "游戏服不出现代理配置");
     t.ok(!decodeURIComponent(await page.evaluate(() => location.hash)).endsWith("/settings/proxy"), "用不了的地址会离开代理配置");
+  },
+
+  "同一次打开连着保存两次（含等长修改）不触发 409，第二次成功写入": async t => {
+    const page = await t.open(instUrl("群组代理", "settings/proxy"));
+    await page.waitForSelector(".px-ed");
+    const orig = await page.inputValue(".px-ed");
+    // 两次都是等长替换（25577 -> 25588 -> 25599），证明指纹按内容算且保存后会刷新 fileHash
+    const first = orig.replace("25577", "25588");
+    const second = orig.replace("25577", "25599");
+    t.eq(first.length, orig.length, "第一次修改应与原内容等长");
+    t.eq(second.length, first.length, "第二次修改应与第一次等长");
+
+    await page.fill(".px-ed", first);
+    await page.click(".k-sbar-save");
+    await t.until(() => t.mock.state.proxyCfg["群组代理"]["velocity.toml"] === first, "第一次保存应写入后端");
+    await t.until(async () => (await page.locator(".k-sbar.is-dirty").count()) === 0, "第一次保存后保存条应收起");
+    t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "第一次保存不应弹出冲突框");
+
+    await page.fill(".px-ed", second);
+    await page.click(".k-sbar-save");
+    await t.until(() => t.mock.state.proxyCfg["群组代理"]["velocity.toml"] === second, "第二次保存应写入后端");
+    await t.until(async () => (await page.locator(".k-sbar.is-dirty").count()) === 0, "第二次保存后保存条应收起");
+    t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "第二次保存不应触发 409 冲突框");
+    t.eq(t.mock.state.lastProxyCfg.content, second, "后端最终内容应为第二次保存的值");
+  },
+
+  "远程换转发密钥看不到原值，放弃可清空，不离开页面可连续更换两次": async t => {
+    const crypto = require("node:crypto");
+    await t.state({ local: false });
+    const page = await t.open(instUrl("群组代理", "settings/proxy"));
+    await page.waitForSelector('.px-files .st-chip[data-px="forwarding.secret"]');
+
+    // 校验仿真后端远程读 forwarding.secret 不回 content 和 size，且指纹不是明文 SHA-256
+    const remoteMeta = await page.evaluate(async () => {
+      const r = await fetch(`/api/instances/${encodeURIComponent("群组代理")}/config?path=forwarding.secret`, {
+        headers: { "X-Token": "mock" },
+      });
+      return r.json();
+    });
+    t.eq(remoteMeta.ok, true, "远程读转发密钥元信息成功");
+    t.eq(remoteMeta.data.secret, true, "应标明 secret: true");
+    t.eq("content" in remoteMeta.data, false, "远程读整份密钥不应返回 content");
+    t.eq("size" in remoteMeta.data, false, "远程读整份密钥不应返回 size");
+    const plainSha = crypto.createHash("sha256").update("secret-from-velocity\n", "utf8").digest("hex");
+    t.ok(remoteMeta.data.hash && remoteMeta.data.hash !== plainSha, "远程指纹应使用带密钥哈希而非明文 SHA-256");
+
+    await page.click('.px-files .st-chip[data-px="forwarding.secret"]');
+    await page.waitForSelector(".px-new");
+    t.eq(await page.locator(".px-ed").count(), 0, "远程转发密钥不显示整份编辑框");
+    t.ok(!(await page.textContent(".px")).includes("secret-from-velocity"), "页面上看不到原密钥");
+    t.eq(await page.inputValue(".px-new"), "", "输入框初始为空");
+
+    // 输入后点「放弃修改」能清空 .px-new
+    await page.fill(".px-new", "draft-secret-temp");
+    await t.until(async () => (await page.locator(".k-sbar.is-dirty").count()) === 1, "输入新密钥后应出现未保存态");
+    await page.click(".k-sbar-discard");
+    await t.until(async () => (await page.locator(".k-sbar.is-dirty").count()) === 0, "放弃后不再算未保存");
+    t.eq(await page.inputValue(".px-new"), "", "放弃后应清空 .px-new 输入框");
+
+    // 第一次远程换密钥：确认框 + ack: true + 写入后清空输入框
+    await page.fill(".px-new", "remote-secret-one");
+    await page.click(".k-sbar-save");
+    await page.waitForSelector("#dialogs .k-dlg");
+    t.ok((await page.textContent("#dialogs .k-dlg")).includes("保存转发密钥"), "第一次换密钥应先弹出确认框");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("确认保存")');
+    await t.until(() => t.mock.state.proxyCfg["群组代理"]["forwarding.secret"] === "remote-secret-one", "第一次新密钥应写入后端");
+    t.eq(t.mock.state.lastProxyCfg.ack, true, "第一次远程保存应带 ack: true");
+    await t.until(async () => (await page.locator(".k-sbar.is-dirty").count()) === 0, "第一次保存后保存条应收起");
+    t.eq(await page.inputValue(".px-new"), "", "第一次保存后应清空 .px-new 输入框");
+
+    // 不离开页面接着换第二次转发密钥（等长替换）也成功
+    await page.fill(".px-new", "remote-secret-two");
+    await t.until(async () => (await page.locator(".k-sbar.is-dirty").count()) === 1, "再次输入新密钥应触发未保存态");
+    await page.click(".k-sbar-save");
+    await page.waitForSelector("#dialogs .k-dlg");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("确认保存")');
+    await t.until(() => t.mock.state.proxyCfg["群组代理"]["forwarding.secret"] === "remote-secret-two", "第二次新密钥应写入后端");
+    t.eq(t.mock.state.lastProxyCfg.ack, true, "第二次远程保存应带 ack: true");
+    await t.until(async () => (await page.locator(".k-sbar.is-dirty").count()) === 0, "第二次保存后保存条应收起");
+    t.eq(await page.inputValue(".px-new"), "", "第二次保存后应再次清空 .px-new");
+  },
+
+  "收到 409 冲突时保留未保存修改，确认重新读取才加载最新内容": async t => {
+    t.allowErrors = true; // 模拟的 409 响应会在浏览器控制台记一条 HTTP 409
+    const page = await t.open(instUrl("群组代理", "settings/proxy"));
+    await page.waitForSelector(".px-ed");
+
+    const external = 'bind = "0.0.0.0:25590"\nmotd = "外部已修改"\nplayer-info-forwarding-mode = "modern"\n';
+    const mine = 'bind = "0.0.0.0:25581"\nmotd = "我的未保存草稿"\nplayer-info-forwarding-mode = "modern"\n';
+    t.mock.state.proxyCfg["群组代理"]["velocity.toml"] = external;
+
+    await page.fill(".px-ed", mine);
+    await page.click(".k-sbar-save");
+    await page.waitForSelector("#dialogs .k-dlg");
+    t.ok((await page.textContent("#dialogs .k-dlg")).includes("这份配置在别处改过了"), "409 应弹出冲突确认框");
+
+    // 点取消（保留当前修改）：编辑框里未保存的新内容完好保留，后端未被覆盖
+    await page.click('#dialogs .k-dlg button:has-text("保留当前修改")');
+    await t.until(async () => (await page.locator("#dialogs .k-dlg").count()) === 0, "点击保留当前修改应关闭弹窗");
+    t.eq(await page.inputValue(".px-ed"), mine, "取消后应完整保留编辑框里未保存的内容");
+    t.eq(await page.locator(".k-sbar.is-dirty").count(), 1, "取消后仍保持未保存状态");
+    t.eq(t.mock.state.proxyCfg["群组代理"]["velocity.toml"], external, "后台文件不应被覆盖");
+
+    // 再点保存触发 409 后点确认（重新读取）：加载出后台最新内容
+    await page.click(".k-sbar-save");
+    await page.waitForSelector("#dialogs .k-dlg");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("重新读取")');
+    await t.until(async () => (await page.locator("#dialogs .k-dlg").count()) === 0, "点击重新读取应关闭弹窗");
+    await t.until(async () => (await page.inputValue(".px-ed")) === external, "确认重新读取后应加载后台最新内容");
+    await t.until(async () => (await page.locator(".k-sbar.is-dirty").count()) === 0, "重新读取后保存条应收起");
+    const other = t.errors.filter(e => !String(e).includes("409"));
+    t.eq(other, [], "除了模拟的 409，不该有别的报错");
+  },
+
+  "恢复上一份在有未保存修改时提醒，恢复后提示另存路径": async t => {
+    const page = await t.open(instUrl("群组代理", "settings/proxy"));
+    await page.waitForSelector(".px-ed");
+    const orig = await page.inputValue(".px-ed");
+    const saved = orig.replace("25577", "25582");
+    await page.fill(".px-ed", saved);
+    await page.click(".k-sbar-save");
+    await t.until(() => t.mock.state.proxyCfg["群组代理"]["velocity.toml"] === saved, "先存一版留出备份");
+
+    await page.fill(".px-ed", saved.replace("25582", "25583"));
+    await page.click('.px-acts button:has-text("恢复上一份")');
+    await page.waitForSelector("#dialogs .k-dlg");
+    t.ok((await page.textContent("#dialogs .k-dlg")).includes("未保存的修改"), "有未保存修改时恢复确认框应提醒会一并丢掉");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("确认恢复")');
+    await t.until(async () => (await page.inputValue(".px-ed")) === orig, "恢复后应回到上一份内容");
+    await t.until(async () => {
+      const txt = await page.textContent("#toasts");
+      return txt.includes(".minedeck/config-backups/") && txt.includes(".kept~");
+    }, "恢复成功提示应写出原内容另存路径");
+    t.eq(t.mock.state.lastProxyCfg.mode, "undo", "应发送 undo 请求");
+    t.ok(String(t.mock.state.lastProxyCfg.kept || "").startsWith(".minedeck/config-backups/"), "后端应返回 kept 相对路径");
   },
 };
