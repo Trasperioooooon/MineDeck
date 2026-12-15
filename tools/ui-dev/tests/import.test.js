@@ -866,7 +866,7 @@ module.exports = {
     await page.click("#wnav .wbtn-next");
     await page.waitForSelector("#imp-adopt-mcdr-step");
     const inplaceStep = (await page.textContent("#imp-adopt-mcdr-step")).trim();
-    t.ok(inplaceStep.includes("原位置接管") && inplaceStep.includes("run.bat") && inplaceStep.includes("端口占用"), "原位置模式第二步应提示脚本改写与端口占用：" + inplaceStep);
+    t.ok(inplaceStep.includes("原位置接管") && inplaceStep.includes("run.bat") && inplaceStep.includes("再用 MCDR 启动时，端口已被占用会拦下"), "原位置模式第二步应提示脚本改写与端口占用：" + inplaceStep);
     t.ok(!inplaceStep.includes("!! 插件不会加载") && !inplaceStep.includes("permission.yml"), "原位置第二步不应重复长说明：" + inplaceStep);
 
     t.eq(t.errors.filter(e => !/400 \(Bad Request\)/.test(e)), [], "除预期的 MCDR 根目录 400 拦截外不应有页面报错");
