@@ -272,6 +272,35 @@ func TestMCDRInspectParentAndSelf(t *testing.T) {
 	}
 }
 
+func TestMCDRBuiltinHandlerNames(t *testing.T) {
+	// MCDR 官方文档「handler」一项列出的全部内置 handler。cat_server_handler 名字中间带下划线，以前的写法认不出。
+	for _, name := range []string{
+		"vanilla_handler", "beta18_handler", "bukkit_handler", "bukkit14_handler", "forge_handler",
+		"cat_server_handler", "arclight_handler", "bungeecord_handler", "waterfall_handler",
+		"velocity_handler", "basic_handler",
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, "server"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(root, "config.yml"), "working_directory: server\nstart_command: java -jar server.jar nogui\nhandler: "+name+"\nplugin_directories:\n- plugins\n")
+			if info := Inspect(root); info == nil || info.Handler != name {
+				t.Fatalf("内置 handler %s 应认出: %+v", name, info)
+			}
+			if err := AdoptBlock(root); !errors.Is(err, ErrAdoptBlock) {
+				t.Fatalf("内置 handler %s 的 MCDR 根应拦下接管: %v", name, err)
+			}
+		})
+	}
+	// 只放宽名字中间的下划线：不以 _handler 结尾、以下划线开头的照旧不认。
+	for _, bad := range []string{"my_custom", "_handler", "__handler", "1_handler", "bukkit"} {
+		if handlerRe.MatchString(bad) {
+			t.Fatalf("%q 不该被当成 handler 名", bad)
+		}
+	}
+}
+
 func TestMCDRRejectLookalikes(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "config.yml"), "listeners:\n- host: 0.0.0.0:25577\nservers:\n  lobby:\n    address: localhost:25566\n")

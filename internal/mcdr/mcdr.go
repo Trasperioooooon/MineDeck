@@ -52,9 +52,10 @@ var pluginCap = 400
 // readHook 测试用：每次实际打开磁盘文件或列目录时调一次，用来核对缓存命中时不重复读盘。
 var readHook func()
 
-// handlerRe MCDR 自带的 handler 都以 _handler 结尾（vanilla_handler、bukkit14_handler 等）。
-// custom_handlers 里登记的自定义 handler 名字由 get_name() 决定，不一定以 _handler 结尾；这里有意不放宽，漏判比误判安全。
-var handlerRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,62}_handler$`)
+// handlerRe MCDR 自带的 handler 都以 _handler 结尾（vanilla_handler、bukkit14_handler、cat_server_handler 等，
+// 名字中间可以有下划线）。custom_handlers 里登记的自定义 handler 名字由 get_name() 决定，不一定以 _handler 结尾；
+// 这里有意不放宽，漏判比误判安全。
+var handlerRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,62}_handler$`)
 
 // Info 只读识别结果。调用方只在认出来时挂上；零值不要写进 JSON。
 type Info struct {
