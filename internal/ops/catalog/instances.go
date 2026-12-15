@@ -664,25 +664,43 @@ func (c *cat) instanceOps() {
 		},
 	})
 
+	// 关掉详情页头的 MCDR 提示（作者 12-12 定、12-16 定为单独一步）。只改 instance.json 里的一项，不重写 run.bat；
+	// 不占世界，还原备份、换地图时也能关。只给界面用，AI 和 MCP 看不到；要进操作记录，所以不是 NoLog。
+	c.reg.Register(&ops.Op{
+		Name: "instance.mcdrnotice.dismiss", Title: "关掉 MCDR 提示", Level: ops.HumanOnly,
+		Desc:   "用户在界面上关掉详情页头「有 MCDR 配置」的提示，记进这台服务器的 instance.json（mcdrNoticeDismissed），以后不再显示。",
+		Params: withInst(nil),
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[instArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := c.get(p.Inst); err != nil {
+				return nil, err
+			}
+			if err := c.Mgr.DismissMCDRNotice(p.Inst); err != nil {
+				return nil, err
+			}
+			return "ok", nil
+		},
+	})
+
 	type settingsArgs struct {
-		Inst                string    `json:"inst"`
-		XmxMB               int       `json:"xmxMb"`
-		XmsMB               int       `json:"xmsMb"`
-		ConsoleEncoding     string    `json:"consoleEncoding"`
-		ExtraJVM            *[]string `json:"extraJvm"`
-		MCDRNoticeDismissed *bool     `json:"mcdrNoticeDismissed"`
+		Inst            string    `json:"inst"`
+		XmxMB           int       `json:"xmxMb"`
+		XmsMB           int       `json:"xmsMb"`
+		ConsoleEncoding string    `json:"consoleEncoding"`
+		ExtraJVM        *[]string `json:"extraJvm"`
 	}
 	c.reg.Register(&ops.Op{
 		Name: "instance.settings.set", Title: "修改启动与内存", Level: ops.Write,
 		Desc: "改最大 / 最小内存、控制台编码、自定义 JVM 参数，并重新生成启动脚本；下次启动生效。",
 		Params: withInst(map[string]*ops.Schema{
-			"xmxMb":               ops.Integer("最大内存（MB），不低于 512；0 表示不改"),
-			"xmsMb":               ops.Integer("最小内存（MB）；不合理时按 min(1024, 最大内存) 算"),
-			"consoleEncoding":     ops.String("控制台编码：auto、utf-8、gbk；空表示不改"),
-			"extraJvm":            ops.Array("自定义 JVM 参数，一行一个，传了就整体替换（老版本的 log4shell 缓解参数始终保留）", ops.String("一个参数")),
-			"mcdrNoticeDismissed": ops.Boolean("是否关闭详情页头的 MCDR 提示（仅人工界面使用）"),
+			"xmxMb":           ops.Integer("最大内存（MB），不低于 512；0 表示不改"),
+			"xmsMb":           ops.Integer("最小内存（MB）；不合理时按 min(1024, 最大内存) 算"),
+			"consoleEncoding": ops.String("控制台编码：auto、utf-8、gbk；空表示不改"),
+			"extraJvm":        ops.Array("自定义 JVM 参数，一行一个，传了就整体替换（老版本的 log4shell 缓解参数始终保留）", ops.String("一个参数")),
 		}),
-		HumanParams: []string{"mcdrNoticeDismissed"},
 		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
 			p, err := bind[settingsArgs](a)
 			if err != nil {
@@ -734,7 +752,7 @@ func (c *cat) instanceOps() {
 					return nil, err
 				}
 			}
-			res, err := c.Mgr.UpdateSettingsFull(p.Inst, p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM, p.MCDRNoticeDismissed)
+			res, err := c.Mgr.UpdateSettingsWithResult(p.Inst, p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM)
 			if err != nil {
 				return nil, err
 			}

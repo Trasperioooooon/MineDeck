@@ -55,7 +55,7 @@ type Settings struct {
 	// 原服这一项，老版本导出的包没记的记成是）；
 	// 重新安装核心以后记成 false。nil 是没记过：原地接管来的按是算（见 CoreForeignOf）。重新安装核心的确认框据此多一句提醒（B5-34）
 	CoreForeign *bool `json:"coreForeign,omitempty"`
-	// MCDRNoticeDismissed 用户已关闭详情页头的 MCDR 提示；记在 instance.json 里，这台服务器以后不再出现。
+	// MCDRNoticeDismissed 用户已关闭详情页头的 MCDR 提示；记在 instance.json 里，这台服务器以后不再出现。只由 DismissMCDRNotice 设上。
 	MCDRNoticeDismissed bool `json:"mcdrNoticeDismissed,omitempty"`
 }
 
@@ -123,7 +123,7 @@ func (m *Manager) setWorldFromLocked(i *Instance, wf *WorldFrom) {
 // keepWorldFrom 这几种占位做完以后，现在的世界仍是原来那个（或者服务器已经没了），不用清掉 WorldFrom：
 // 还原备份自己会记新的那一份；删除服务器、删除恢复点、删除插件或模组、重新安装核心都不动世界。其余的占位（换回旧地图、恢复地图、导入地图）
 // 都可能换掉世界，做完就清掉：宁可少一句说明，也不能把换过的地图说成是从备份来的。
-var keepWorldFrom = map[string]bool{"还原备份": true, "删除": true, "删除恢复点": true, modTrashWhy: true, reinstallHold: true}
+var keepWorldFrom = map[string]bool{"还原备份": true, deleteHold: true, "删除恢复点": true, modTrashWhy: true, reinstallHold: true}
 
 type Instance struct {
 	Settings
@@ -541,7 +541,7 @@ func (m *Manager) Delete(name string, files bool) error {
 	// 上面三样是为了把原因说清楚，看完到真的动手之间还有空档。这里占上位再删：占位和启动、换地图、备份、打包、
 	// 保存设置用的是同一套登记，删的过程中它们都进不来（2026-11-14 Codex 合并复审第 2 条）。
 	// 占上以后不能再调 WorldBusy：会看到自己占的位
-	release, err := m.BeginWorldChangeInstance(i, "删除")
+	release, err := m.BeginWorldChangeInstance(i, deleteHold)
 	if err != nil {
 		return err
 	}
@@ -580,6 +580,9 @@ func (m *Manager) Delete(name string, files bool) error {
 
 // deleteHook 测试用：取得删除占位以后、动文件以前。
 var deleteHook func()
+
+// deleteHold 删除、移出列表占位时用的原因。DismissMCDRNotice 据此认出「正在删除」，这时不再写 instance.json。
+const deleteHold = "删除"
 
 // settingsBackup 移出列表时 instance.json 改成的名字。
 const settingsBackup = "instance.json.bak"
@@ -806,12 +809,6 @@ func (m *Manager) PreviewSettings(name string, xmxMB, xmsMB int, consoleEnc stri
 // UpdateSettingsWithResult 调整实例运行参数（内存、控制台编码、自定义 JVM 参数）、重新生成启动脚本，并返回补齐后的实际参数与说明（A28，A25 保存参数校验）。
 // xmxMB<=0 表示不修改内存；consoleEnc 为空表示不修改编码；extraJVM 为 nil 表示不修改 JVM 参数。
 func (m *Manager) UpdateSettingsWithResult(name string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string) (SettingsSaveResult, error) {
-	return m.UpdateSettingsFull(name, xmxMB, xmsMB, consoleEnc, extraJVM, nil)
-}
-
-// UpdateSettingsFull 同 UpdateSettingsWithResult，另支持保存详情页头 MCDR 提示关闭状态（mcdrNoticeDismissed 为 nil 表示不修改）。
-// 只更新 mcdrNoticeDismissed 时仅写回 instance.json，不重写启动脚本。
-func (m *Manager) UpdateSettingsFull(name string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, mcdrNoticeDismissed *bool) (SettingsSaveResult, error) {
 	i, err := m.Get(name)
 	if err != nil {
 		return SettingsSaveResult{}, err
@@ -830,19 +827,14 @@ func (m *Manager) UpdateSettingsFull(name string, xmxMB, xmsMB int, consoleEnc s
 	if err != nil {
 		return SettingsSaveResult{}, err
 	}
-	if mcdrNoticeDismissed != nil {
-		next.MCDRNoticeDismissed = *mcdrNoticeDismissed
-	}
 	old := i.Settings
 	i.Settings = next
 	if err := m.saveInstance(i); err != nil {
 		i.Settings = old
 		return SettingsSaveResult{}, err
 	}
-	if xmxMB > 0 || consoleEnc != "" || extraJVM != nil || mcdrNoticeDismissed == nil {
-		if err := writeRunBat(i); err != nil {
-			return SettingsSaveResult{}, err
-		}
+	if err := writeRunBat(i); err != nil {
+		return SettingsSaveResult{}, err
 	}
 	return res, nil
 }

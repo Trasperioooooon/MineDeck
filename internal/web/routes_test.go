@@ -280,6 +280,9 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"PUT", ip + "/properties", `{"pairs":[{"key":"max-players","value":"10"}]}`, 200, "", nil},
 		{"PUT", ip + "/settings", `{"xmxMb":3072,"xmsMb":1024,"consoleEncoding":"utf-8"}`, 200, "", nil},
 		{"PUT", ip + "/settings", `{"consoleEncoding":"big5"}`, 400, "不支持的控制台编码", nil},
+		// 关掉详情页头的 MCDR 提示（instance.mcdrnotice.dismiss）：单独一步，服务器不存在照常 404
+		{"DELETE", ip + "/mcdr-notice", "", 200, "", nil},
+		{"DELETE", "/api/instances/nope/mcdr-notice", "", 404, "服务器「nope」不存在", nil},
 		{"DELETE", "/api/instances/%E5%88%A0%E9%99%A4%E6%B5%8B%E8%AF%95", "", 200, "", nil}, // 删除测试
 		{"GET", "/api/ops/log", "", 200, "", nil},
 		// AI 设置（第二阶段新增）：修改类的仅本机；没配置时测试连接、刷新价格报「未启用」
@@ -327,8 +330,8 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		t.Errorf("GET /bg/x.png：HTTP %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 	seen["GET "+pattern("/bg/x.png")] = true
-	if n := len(seen); n != 47+1+7+2+1+3+1 { // 47 个旧接口 + /api/ops/log + 7 个 /api/ai/* + 接管已有服务器的 2 个 /api/adopt* + 导入待决处置 + 卸载便携 Java 和没建完文件夹的查看、删除 + 后台任务列表
-		t.Errorf("覆盖了 %d 个接口，应为 62", n)
+	if n := len(seen); n != 47+1+7+2+1+3+1+1 { // 47 个旧接口 + /api/ops/log + 7 个 /api/ai/* + 接管已有服务器的 2 个 /api/adopt* + 导入待决处置 + 卸载便携 Java 和没建完文件夹的查看、删除 + 后台任务列表 + 关掉 MCDR 提示
+		t.Errorf("覆盖了 %d 个接口，应为 63", n)
 	}
 	if d := e.dials.list(); len(d) != 0 {
 		t.Errorf("只配了 Ollama，不该有任何对外连接：%v", d)
