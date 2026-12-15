@@ -11,7 +11,7 @@ aliases: []
 draft: false
 ---
 
-打开服务器详情页的 **「设置」** 标签（注：**Velocity** 与 **Waterfall** 代理端只有「启动与内存」子页，没有 `server.properties`），可以在两个子页分别调整常见项与全量底层配置。
+打开服务器详情页的 **「设置」** 标签（注：**Velocity** 与 **Waterfall** 代理端没有 `server.properties`，子页是「启动与内存」和「代理配置」），可以在两个子页分别调整常见项与全量底层配置。代理端要改 `velocity.toml`、`forwarding.secret` 或 `config.yml`，用 **「设置 → 代理配置」**。
 
 ## 「设置 → 常用」：7 大中文分组 {#common}
 

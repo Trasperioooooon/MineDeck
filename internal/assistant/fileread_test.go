@@ -196,6 +196,8 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 		filepath.Join(homeDir, "AppData", "Roaming", "FileZilla", "sitemanager.xml"),
 		filepath.Join(homeDir, "AppData", "Roaming", "FileZilla", "recentservers.xml"),
 		filepath.Join(homeDir, "Tools", "WinSCP", "WinSCP.ini"),
+		filepath.Join(baseDir, "servers", "vel", ".minedeck", "config-backups", "forwarding.secret~20260101"),
+		filepath.Join(baseDir, "servers", "vel", ".minedeck", "config-backups", "velocity.toml~20260101"),
 		// Velocity 的转发密钥（服务器默认在程序目录里，不在名单上就会不问直接读），大小写、末尾的点、副本和改配置时留的备份
 		filepath.Join(baseDir, "servers", "vel", "forwarding.secret"),
 		filepath.Join(baseDir, "servers", "vel", "FORWARDING.SECRET"),

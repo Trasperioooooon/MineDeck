@@ -44,7 +44,7 @@ Tabs dynamically match the server core:
 3. **「世界与备份」** (World & Backups): **「备份」** (manual backups & restores) and **「换地图」** (safe map replacement with multi-step restore points; omitted on proxies).
 4. **「插件」 / 「模组」 / 「插件和模组」** (Addons): Top list toggles/deletes installed jars; bottom half browses Modrinth, uploads local `.jar` files, and resolves dependencies in **待装清单** (Install list; omitted on Vanilla).
 5. **「定时任务」** (Schedules): Daily `HH:MM` restarts/commands/backups plus crash auto-restart toggles.
-6. **「设置」** (Instance Settings): **「常用」** (78 common `server.properties` fields across 7 groups), **「启动与内存」** (RAM & Java), and **「全部配置」** (proxies only show Launch & Memory).
+6. **「设置」** (Instance Settings): **「常用」** (78 common `server.properties` fields across 7 groups), **「启动与内存」** (RAM & Java), and **「全部配置」**. Proxies have no `server.properties`; they show **「启动与内存」** and **「代理配置」** (main proxy files and one level of plugin text, backed up before save).
 7. **「扩展」** (Extensions): Appears when supported by core/version, housing **「游戏内 AI」**, **「AI 伙伴」**, and **「音乐共享」**.
 
 ## Titlebar AI assistant & custom styling {#appearance}

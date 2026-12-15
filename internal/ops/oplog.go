@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// forwardingSecretKey 行内转发密钥的键和分隔符。值另外量，双引号里的 \" 不能当成结束。
+var forwardingSecretKey = regexp.MustCompile(`(?i)forwarding[-_]secret\s*[:=]\s*`)
+
 // Record 操作记录的一行（设计文档 §3.4）。
 type Record struct {
 	T          string          `json:"t"` // RFC 3339，本地时区
@@ -187,6 +190,269 @@ func splitArgs(a Args) (inst string, rest json.RawMessage) {
 	return inst, json.RawMessage(encode(redactArgs(obj)))
 }
 
+// CleanConfigRel 配置路径的规范形，和 instance.config.write 认路径用的是同一套：
+// 反斜杠换成斜杠，去掉 . 和 ..，去掉末尾斜杠。空、绝对路径、盘符、跳出上级的返回空串和 false。
+// ./forwarding.secret、plugins/../forwarding.secret、forwarding.secret/ 都收成 forwarding.secret。
+func CleanConfigRel(p string) (string, bool) {
+	p = strings.TrimSpace(strings.ReplaceAll(p, `\`, "/"))
+	if p == "" || strings.Contains(p, ":") || strings.HasPrefix(p, "/") || filepath.IsAbs(filepath.FromSlash(p)) {
+		return "", false
+	}
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(p)))
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", false
+	}
+	return clean, true
+}
+
+// ProxyConfigKind 代理端根目录主配置的种类。
+type ProxyConfigKind int
+
+const (
+	ProxyConfigOther  ProxyConfigKind = iota
+	ProxyConfigInline                 // 带行内转发密钥字段的主配置（velocity.toml、config.yml）
+	ProxyConfigSecret                 // 整份都是转发密钥的文件（forwarding.secret）
+)
+
+// InlineSecret 这类配置是否包含行内转发密钥（如 velocity.toml / config.yml 中的 forwarding-secret）。
+func (k ProxyConfigKind) InlineSecret() bool { return k == ProxyConfigInline }
+
+// ProxyMainFileSpec 代理端根目录允许读写的主配置表项（文件名 → 种类 → 归属核心）。
+// catalog/files.go 与 ops/oplog.go 各处统一查这张表，避免三个文件名散落多处。
+type ProxyMainFileSpec struct {
+	Name string
+	Kind ProxyConfigKind
+	Core string // 对应 mcsrc.Core（"velocity"、"waterfall"）
+}
+
+// ProxyMainFiles 代理端根目录主配置总表。整份密钥排在最前，按文件身份识别时优先命中更严格的类别。
+var ProxyMainFiles = []ProxyMainFileSpec{
+	{Name: "forwarding.secret", Kind: ProxyConfigSecret, Core: "velocity"},
+	{Name: "velocity.toml", Kind: ProxyConfigInline, Core: "velocity"},
+	{Name: "config.yml", Kind: ProxyConfigInline, Core: "waterfall"},
+}
+
+// LookupProxyMainFile 按相对路径查找代理端主配置表项（仅认根目录下的精确文件名）。
+func LookupProxyMainFile(clean string) (ProxyMainFileSpec, bool) {
+	for _, spec := range ProxyMainFiles {
+		if spec.Name == clean {
+			return spec, true
+		}
+	}
+	return ProxyMainFileSpec{}, false
+}
+
+// RedactForwardingSecretText 把文本里 forwarding-secret / forwarding_secret 的值换成 "***"。其余行不动。
+// 双引号里的反斜杠转义照字面认：\" 不是结束引号，"a\"b" 不能遮完还留下后半段原文。
+func RedactForwardingSecretText(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	i := 0
+	for i < len(s) {
+		loc := forwardingSecretKey.FindStringIndex(s[i:])
+		if loc == nil {
+			b.WriteString(s[i:])
+			break
+		}
+		keyEnd := i + loc[1]
+		b.WriteString(s[i:keyEnd])
+		valEnd := forwardingSecretValueEnd(s, keyEnd)
+		b.WriteString(`"***"`)
+		if valEnd <= keyEnd {
+			break
+		}
+		i = valEnd
+	}
+	return b.String()
+}
+
+// RestoreUnchangedForwardingSecrets 远程把主配置存回去时用。
+// 远程读到的 forwarding-secret 已是 "***"；这一项要是没改过，就换回 old 里对应的原始片段（含跨行三引号值），磁盘上的原文留着，"***" 本身不写进文件。
+// 值已经改成别的内容的，按 next 保留。old 里没有的多余 "***" 行留在结果里，交给原来的占位符检查拒绝。
+func RestoreUnchangedForwardingSecrets(old, next string) string {
+	originals := forwardingSecretLines(old)
+	if len(originals) == 0 || next == "" {
+		return next
+	}
+	var b strings.Builder
+	b.Grow(len(next))
+	i, n := 0, 0
+	for i < len(next) && n < len(originals) {
+		sp, ok := nextForwardingSecretSpan(next, i)
+		if !ok {
+			break
+		}
+		if isForwardingSecretPlaceholderValue(next[sp.keyEnd:sp.valEnd]) {
+			b.WriteString(next[i:sp.lineStart])
+			b.WriteString(originals[n])
+		} else {
+			b.WriteString(next[i:sp.lineEnd])
+		}
+		n++
+		if sp.lineEnd < len(next) {
+			b.WriteByte('\n')
+			i = sp.lineEnd + 1
+		} else {
+			i = len(next)
+		}
+	}
+	b.WriteString(next[i:])
+	return b.String()
+}
+
+type forwardingSecretSpan struct {
+	lineStart int
+	keyEnd    int
+	valEnd    int
+	lineEnd   int
+}
+
+// nextForwardingSecretSpan 从 s[from:] 起找下一个 forwarding-secret 条目所在的行范围：
+// lineStart 为该键所在行的行首，valEnd 为值结尾（跨行三引号会跨到闭合 """ 之后），
+// lineEnd 为 valEnd 所在行的行尾（不含 '\n'；若到文件尾则为 len(s)）。
+// 调用方保证 from 位于行首（0 或某个 '\n' 之后）。
+func nextForwardingSecretSpan(s string, from int) (forwardingSecretSpan, bool) {
+	loc := forwardingSecretKey.FindStringIndex(s[from:])
+	if loc == nil {
+		return forwardingSecretSpan{}, false
+	}
+	keyStart := from + loc[0]
+	keyEnd := from + loc[1]
+	lineStart := from
+	if nl := strings.LastIndexByte(s[from:keyStart], '\n'); nl >= 0 {
+		lineStart = from + nl + 1
+	}
+	valEnd := forwardingSecretValueEnd(s, keyEnd)
+	lineEnd := len(s)
+	if nl := strings.IndexByte(s[valEnd:], '\n'); nl >= 0 {
+		lineEnd = valEnd + nl
+	}
+	return forwardingSecretSpan{
+		lineStart: lineStart,
+		keyEnd:    keyEnd,
+		valEnd:    valEnd,
+		lineEnd:   lineEnd,
+	}, true
+}
+
+func forwardingSecretLines(s string) []string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	var out []string
+	for i := 0; i < len(s); {
+		sp, ok := nextForwardingSecretSpan(s, i)
+		if !ok {
+			break
+		}
+		out = append(out, strings.TrimRight(s[sp.lineStart:sp.lineEnd], "\r"))
+		if sp.lineEnd < len(s) {
+			i = sp.lineEnd + 1
+		} else {
+			break
+		}
+	}
+	return out
+}
+
+func isForwardingSecretPlaceholderValue(val string) bool {
+	switch val {
+	case "***", `"***"`, `'***'`:
+		return true
+	default:
+		return false
+	}
+}
+
+// forwardingSecretValueEnd 从值的第一个字节量到值的结尾（不含）。双引号认 \" 和 \\；三引号直到结束的 """。
+// 单引号仍在下一个 ' 处结束，和原来的正则一样。
+func forwardingSecretValueEnd(s string, i int) int {
+	if i >= len(s) {
+		return i
+	}
+	switch s[i] {
+	case '"':
+		return endDoubleQuoted(s, i)
+	case '\'':
+		return endSingleQuoted(s, i)
+	default:
+		j := i
+		for j < len(s) && !asciiSpace(s[j]) {
+			j++
+		}
+		return j
+	}
+}
+
+func asciiSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\f' || b == '\r'
+}
+
+func endDoubleQuoted(s string, i int) int {
+	if strings.HasPrefix(s[i:], `"""`) {
+		j := i + 3
+		for j < len(s) {
+			if s[j] == '\\' && j+1 < len(s) {
+				j += 2
+				continue
+			}
+			if strings.HasPrefix(s[j:], `"""`) {
+				return j + 3
+			}
+			j++
+		}
+		return len(s)
+	}
+	j := i + 1
+	for j < len(s) {
+		if s[j] == '\\' && j+1 < len(s) {
+			j += 2
+			continue
+		}
+		if s[j] == '"' {
+			return j + 1
+		}
+		if s[j] == '\n' || s[j] == '\r' {
+			return j
+		}
+		j++
+	}
+	return j
+}
+
+func endSingleQuoted(s string, i int) int {
+	j := i + 1
+	for j < len(s) && s[j] != '\'' {
+		j++
+	}
+	if j < len(s) {
+		j++
+	}
+	return j
+}
+
+// ProxyMainLogPath 规范路径是不是写操作记录时不能留正文的代理端主配置或密钥文件：
+// 根目录的三份主配置（查 ProxyMainFiles），以及不论在哪一层、名字像整份密钥的文件（secretFileName）。
+// 后一种 instance.config.write 写不进去（扩展名不在白名单里），但写失败的调用也会记一条，调用方给的正文不能留在记录里。
+func ProxyMainLogPath(clean string) bool {
+	if _, ok := LookupProxyMainFile(strings.ToLower(clean)); ok {
+		return true
+	}
+	return secretFileName(clean)
+}
+
+// secretFileName 文件名是不是整份都是转发密钥或令牌：forwarding.secret、forwarding-secret、forwarding_secret，或以 .secret 结尾。
+// 只给操作记录去正文用，不决定能不能读写。
+func secretFileName(clean string) bool {
+	if clean == "" {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(clean))
+	switch base {
+	case "forwarding.secret", "forwarding-secret", "forwarding_secret":
+		return true
+	}
+	return strings.HasSuffix(base, ".secret")
+}
+
 // redactArgs 操作参数的最外层：和 redact 一样，只是最外层的 key 一律遮住，不当键值对的键名留着。
 // 没有哪个操作的参数本身就是一组 {"key","value"}（server.properties 的键值对都放在 pairs 数组里），最外层的 key
 // 是 AI 设置的 API Key 这类真密钥；以前多传一个 value，它就被当成键名原样记下了（2026-11-14 Codex 复审时指出，main 原有）。
@@ -194,6 +460,15 @@ func redactArgs(obj map[string]any) map[string]any {
 	out := redact(obj).(map[string]any)
 	if v, ok := obj["key"]; ok {
 		out["key"] = mask(v)
+	}
+	// 操作记录去正文的两处分工：
+	//   - catalog.prepareProxyConfigLog（Op.PrepareLog）：处理实际执行的写操作，结合实例按路径与文件身份（inode）识别链接别名，并保留行数变化 lines；
+	//   - 此处 redactArgs：面向不经过 PrepareLog 的记录路径（如提案 propose / 拒绝 reject / 作废 void，以及直接调用 Record），按规范路径兜底去掉 content / edits。
+	// 路径清不干净的（跳出上级、绝对路径、盘符）认不出是哪份文件，改配置的写入也一定会被拒：正文一律不留。
+	rawPath, hasPath := obj["path"].(string)
+	if cleanPath, pathOK := CleanConfigRel(rawPath); (hasPath && !pathOK) || (pathOK && ProxyMainLogPath(cleanPath)) {
+		delete(out, "content")
+		delete(out, "edits")
 	}
 	return out
 }

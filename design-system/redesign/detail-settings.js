@@ -1,5 +1,5 @@
 // 服务器详情页 →「设置 → 常用」「设置 → 启动与内存」（11-27 夜里第一稿，子代理照临时规范画的；计划书把这两页归在「作者要一页一页看」）。样式在 detail-settings.css。
-// 「全部配置」是另一份（detail-settings-raw.js）。代理端的设置只有「启动与内存」，外壳不列子页，键还是 settings/jvm。
+// 「全部配置」是另一份（detail-settings-raw.js）。代理端另有「代理配置」（detail-settings-proxy.js），等作者看过再改程序。
 //
 // ======== 常用（程序 app.js view === "common"，约 4430 行） ========
 // 程序：一个搜索框（中文名 / 键名）、一排分组片（点了滚到那一组）、7 组表单（props-catalog.js 按版本挑出来的 server.properties 项，
@@ -805,7 +805,7 @@
       + `<div class="st-path" title="${esc(D.dir + "\n手动启动可双击该文件夹中的 run.bat，其参数与本页配置同步")}"><i data-ic="folder"></i><b><span class="hd">${esc(D.dir.slice(0, D.dir.lastIndexOf("\\")))}</span><span class="tl">${esc(D.dir.slice(D.dir.lastIndexOf("\\")))}</span></b>`
       + `<button type="button" class="st-ib" data-st="copy" title="复制路径"><i data-ic="copy"></i></button></div></div>`
       + `<div class="st-fld"><span class="st-lb2"><span>端口</span></span>` + (C.S.proxy
-        ? `<div class="st-port off" title="请在代理端配置文件中修改（Velocity 为 velocity.toml，Waterfall 为 config.yml）"><b>${esc(port)}</b></div>`
+        ? `<button type="button" class="st-port" data-st="pxgo" title="到「代理配置」里改（Velocity 为 velocity.toml，Waterfall 为 config.yml）"><b>${esc(port)}</b><i data-ic="arrowRight"></i></button>`
         : `<button type="button" class="st-port" data-st="port" title="在「常用」中修改端口"><b>${esc(port)}</b><i data-ic="arrowRight"></i></button>`) + `</div></div></section>`;
     const right = `<section class="st-jcol" aria-label="自定义 JVM 参数"><div class="st-jh"><span class="st-lb2"><span title="每行一项；-Xmx、-Xms 由左侧内存分配自动生成，无需在此填写">JVM 参数</span><i class="st-dot"></i></span><span class="st-sp"></span>`
       + `<button type="button" class="st-chip st-aik" data-st="aikar"><i data-ic="plus"></i>Aikar's Flags</button>`
@@ -1093,6 +1093,12 @@
         navigator.clipboard?.writeText(D.dir).catch(() => {});
         b.classList.add("done"); b.innerHTML = C.KIT.icon("check");
         clearTimeout(b._t); b._t = setTimeout(() => { b.classList.remove("done"); b.innerHTML = C.KIT.icon("copy"); }, 1200); break;
+      }
+      case "pxgo": {
+        const q = new URLSearchParams(location.search);
+        q.set("tab", "settings"); q.set("sub", "proxy"); q.set("kind", "proxy");
+        location.search = "?" + q;
+        break;
       }
       case "port": { // 去「设置 → 常用」，光标落在端口上（同程序）：点左边标签栏里的子页，外壳照常换内容。
         // 这页有没保存的改动时外壳会先问、可能被取消，取消了外壳不会告诉这里；所以自己先问这一句（同一个 KIT.leave），

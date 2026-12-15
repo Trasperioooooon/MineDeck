@@ -38,7 +38,7 @@ In **「新建服务器 → 从零创建」** (Create Server → From Scratch), 
 ## Key Constraints Before Selecting a Core {#constraints}
 
 1. **ASCII-only paths for Mohist & Taiyitist (formerly Banner)**: During Create, Modpack Import, and Adopt Server, MineDeck enforces **no Chinese or non-ASCII characters** anywhere in the absolute path for these hybrid cores (avoid e.g. `D:\我的世界\MineDeck`), blocking creation immediately with a clear reason instead of failing cryptically at boot.
-2. **Proxy feature differences**: **Velocity** and **Waterfall** have no Minecraft EULA or `server.properties`, so their details view shows only Console, Plugins, Schedules, and Startup & Memory (no Players, World & Backups, or Extensions).
+2. **Proxy feature differences**: **Velocity** and **Waterfall** have no Minecraft EULA or `server.properties`, so their details view shows Console, Plugins, Schedules, Startup & Memory, and Proxy config (no Players, World & Backups, or Extensions). Proxy config edits only the main file (`velocity.toml` / `forwarding.secret` or `config.yml`) and text files sitting directly inside a plugin folder, with a backup before each save. It is not a full file manager.
 3. **Official vs. China Mirror routes**: If fetching version manifests or cores times out, switch Download Source (**下载源**: **「自动（推荐）」**, **「仅国内镜像」**, or **「仅官方源」**) under **「设置 → 下载与网络」**—see [Startup Failures & Java Mismatches](../troubleshooting/startup-and-java.md).
 
 Ready to deploy your first server? Continue to [Create Server: From Scratch](./create-server.md).

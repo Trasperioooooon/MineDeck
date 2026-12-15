@@ -11,7 +11,7 @@ aliases: []
 draft: false
 ---
 
-Open a server's **「设置」** (Settings) tab (**Velocity** and **Waterfall** proxies only show **Startup & Memory**, having no `server.properties`) to adjust curated common options or search every raw key.
+Open a server's **「设置」** (Settings) tab (**Velocity** and **Waterfall** proxies have no `server.properties`; their sub-pages are **Startup & Memory** and **Proxy config**) to adjust curated common options or search every raw key. Edit `velocity.toml`, `forwarding.secret`, or `config.yml` under **「设置 → 代理配置」**.
 
 ## 「设置 → 常用」 (Settings → Common): 7 Categories {#common}
 

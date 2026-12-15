@@ -1,0 +1,84 @@
+/* 「设置 → 代理配置」草图。编辑区字色用终端前景，深浅主题都压在深色底上；保存条复用 detail-settings.css 的 .st-bar。 */
+.px { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.px-files { flex: none; min-height: 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-left: 10px; }
+.px-chip {
+  height: 28px; padding: 0 11px; border: 0; border-radius: 14px; background: none;
+  font-family: var(--mono); font-size: 12.5px; font-weight: 500; color: var(--muted);
+  white-space: nowrap; cursor: pointer; box-shadow: inset 0 0 0 1px var(--border);
+  transition: color .2s, background .15s, box-shadow .2s;
+}
+.px-chip:hover { color: var(--text); background: var(--hover); }
+.px-chip.on {
+  color: var(--accent-text); background: var(--accent-subtle);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.px-box {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px;
+  padding: 8px; border-radius: 18px; box-sizing: border-box;
+  background: color-mix(in srgb, var(--surface-2) 70%, var(--surface));
+}
+/* 编辑框外面套一层 .px-edw（同程序）：终端底色、描边、圆角和聚焦光晕放在外层，里面的 textarea 透明。
+   不出系统滚动条（MASTER 第 6 节）：系统的藏掉，右边自己画的细条（ctx.thinBar，同控制台），颜色用终端字色；上下还有没露出来的，那一头淡出 */
+.px-edw {
+  flex: 1; min-height: 160px; position: relative; display: flex; flex-direction: column;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--term-bg);
+  transition: border-color .2s, box-shadow .2s;
+}
+.px-edw:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.px-ed {
+  flex: 1; min-height: 0; width: 100%; resize: none; outline: none; border: 0; background: transparent; box-sizing: border-box;
+  color: var(--term-fg); caret-color: var(--term-cmd, var(--term-fg));
+  font-family: var(--mono); font-size: 13px; line-height: 22px; padding: 10px 12px;
+  scrollbar-width: none; --ft: 0px; --fb: 0px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%);
+}
+.px-ed::-webkit-scrollbar { display: none; }
+.px-edw.can-up .px-ed { --ft: 28px; } .px-edw.can-down .px-ed { --fb: 28px; }
+.px-edw .thumb { position: absolute; right: 4px; width: 4px; border-radius: 2px; background: color-mix(in srgb, var(--term-fg) 34%, transparent);
+                 opacity: 0; transition: opacity .2s, width .15s, right .15s; cursor: pointer; }
+.px-edw:hover .thumb, .px-edw.scrolling .thumb, .px-edw .thumb.drag { opacity: 1; }
+.px-edw .thumb:hover, .px-edw .thumb.drag { width: 6px; right: 3px; background: color-mix(in srgb, var(--term-fg) 55%, transparent); }
+.px-edw.fits .thumb { display: none; }
+.px-remote { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 8px 12px; }
+.px-hint { color: var(--muted); font-size: 13px; line-height: 20px; margin: 0; }
+.px-new {
+  height: 40px; width: 100%; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--field); color: var(--text); outline: none;
+  font-family: var(--mono); font-size: 13px; padding: 0 12px;
+  transition: border-color .2s, box-shadow .2s;
+}
+.px-new::placeholder { color: var(--faint); font-family: var(--font); font-size: 13px; }
+.px-new:focus {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.px-empty {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 8px; padding: 16px; text-align: center;
+}
+.px-ei {
+  width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center;
+  background: var(--surface); color: var(--muted); box-shadow: var(--elev-1); margin-bottom: 4px;
+}
+.px-ei .ico { width: 20px; height: 20px; }
+.px-ei.bad { background: var(--danger-subtle); color: var(--danger-text); box-shadow: none; }
+.px-empty b { font-size: 14px; font-weight: 600; line-height: 21px; color: var(--text); }
+.px-empty span { color: var(--muted); font-size: 12.5px; line-height: 19px; }
+.px-acts { flex: none; display: flex; justify-content: flex-end; }
+/* 恢复上一份：复用 detail.html 的标准次级按钮 .btn，并用 token 显式兜底，确保深浅主题底色/边框/文字对比度清晰 */
+.px-undo {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 36px; padding: 0 16px; border-radius: 18px; box-sizing: border-box;
+  background: var(--control); color: var(--text); border: 1px solid var(--border);
+  font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background .15s, border-color .15s, opacity .15s;
+}
+.px-undo:hover:not([aria-disabled="true"]) { background: var(--control-hov); }
+.px-undo[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.px-undo[aria-disabled="true"]:hover { background: var(--control); }
+.px .st-note[data-mode="restored"],
+.px .st-note[data-mode="saved"] { color: var(--success-text); }

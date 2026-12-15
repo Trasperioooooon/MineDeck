@@ -121,8 +121,11 @@ module.exports = {
     t.eq(await p2.locator(".st-build").count(), 0, "vanilla 核心隐藏构建下拉");
 
     const p3 = await t.open(jvmUrl("群组代理"));
-    await p3.waitForSelector(".st-jv .st-port.is-off");
+    await p3.waitForSelector(".st-jv .st-port");
     t.eq(await p3.locator(".st-build").count(), 0, "代理端隐藏构建下拉（A6）");
+    await p3.click(".st-port");
+    await p3.waitForSelector(".px");
+    t.ok(decodeURIComponent(await p3.evaluate(() => location.hash)).endsWith("/settings/proxy"), "代理端端口跳到代理配置");
 
     await t.state({
       instances: [

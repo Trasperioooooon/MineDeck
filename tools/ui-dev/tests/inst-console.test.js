@@ -54,12 +54,13 @@ module.exports = {
     const extSubs = await page.evaluate(() => [...document.querySelectorAll(".in-snav .in-sub")].map(b => b.dataset.sub));
     t.eq(extSubs, ["gameai", "companion", "music"], "Forge 扩展展开三子页");
 
-    // Velocity 代理端：隐藏 players / world / ext；设置仅启动与内存（单子页不展开）
+    // Velocity 代理端：隐藏 players / world / ext；设置展开启动与内存和代理配置
     await page.evaluate(h => { location.hash = h; }, instUrl("群组代理", "settings/jvm"));
     await t.until(async () => (await page.textContent(".in-nm")) === "群组代理", "切到代理端");
     const proxyTabs = await tabsOfPage();
     t.eq(proxyTabs.map(([id]) => id), ["console", "net", "addons", "tasks", "settings"], "代理端仅保留 5 个标签");
-    t.eq(await page.locator(".in-snav .in-sub").count(), 0, "代理端设置单子页不展开");
+    const proxySubs = await page.evaluate(() => [...document.querySelectorAll(".in-snav .in-sub")].map(b => b.dataset.sub));
+    t.eq(proxySubs, ["jvm", "proxy"], "代理端设置展开启动与内存和代理配置");
   },
 
   "页头启停、停服重启拦住与冲突端口一键改端口启动": async t => {
