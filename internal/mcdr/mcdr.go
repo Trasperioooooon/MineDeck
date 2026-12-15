@@ -73,8 +73,6 @@ type parsed struct {
 	workingSet bool
 	handler    string
 	pluginRels []string
-	hasPlugins bool
-	hasStart   bool
 }
 
 // effectiveWorking MCDR 没写 working_directory 时默认指向 server，而不是当前文件夹。
@@ -192,6 +190,7 @@ func baseInfo(root string, p parsed, w *watchSet) *Info {
 	}
 }
 
+// loadWithWatch 读 dir 下的 config.yml：handler、start_command、plugin_directories 三样都要有才算 MCDR，缺一样就返回 false。
 func loadWithWatch(dir string, w *watchSet) (parsed, bool) {
 	cfgPath := filepath.Join(dir, configName)
 	b, st, err := readLimitedStat(cfgPath, maxFileRead)
@@ -210,20 +209,17 @@ func loadWithWatch(dir string, w *watchSet) (parsed, bool) {
 	if !ok || !commandPresent(stCmd) {
 		return parsed{}, false
 	}
-	p.hasStart = true
 	pl, ok := top["plugin_directories"]
 	if !ok {
 		return parsed{}, false
 	}
 	switch pl.kind {
 	case ykList:
-		p.hasPlugins = true
 		p.pluginRels = pl.list
 	case ykScalar:
 		if strings.TrimSpace(pl.scalar) == "" {
 			return parsed{}, false
 		}
-		p.hasPlugins = true
 		p.pluginRels = []string{pl.scalar}
 	default:
 		return parsed{}, false
@@ -232,7 +228,7 @@ func loadWithWatch(dir string, w *watchSet) (parsed, bool) {
 		p.workingSet = true
 		p.working = wd.scalar
 	}
-	return p, p.hasStart && p.hasPlugins
+	return p, true
 }
 
 func commandPresent(v yval) bool {
@@ -437,11 +433,6 @@ func listCap(dir string, lstatInfo os.FileInfo, max int) ([]os.DirEntry, error) 
 		err = nil
 	}
 	return ents, err
-}
-
-func readLimited(p string, max int64) ([]byte, error) {
-	b, _, err := readLimitedStat(p, max)
-	return b, err
 }
 
 // readLimitedStat 读普通文件前的安全校验：先 os.Lstat 拒绝命名管道（FIFO）、符号链接、目录、设备文件等非常规文件，
