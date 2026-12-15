@@ -611,7 +611,7 @@ function head() {
   const tools = `<div class="cb tools"><button class="rb pin${S.pin ? " on" : ""}" title="${S.pin ? "取消收藏" : "收藏"}"><i data-ic="${S.pin ? "starOn" : "star"}"></i></button><button class="rb more" title="更多"><i data-ic="more"></i></button></div>`;
   const stb = st === "running" ? `<span class="stbr ok"><i></i>运行中</span>` : st === "starting" ? `<span class="stbr warm"><i></i>启动中</span>` : `<span class="stbr off"><i></i>已停止</span>`;
   // 地址：同首页大卡，绑了隧道用隧道的，没绑用局域网的；只放一个，全部的列在「联机」里，点地址就去那里（11-27 作者同意）
-  const a = S.tunnel || `192.168.1.5:${S.port}`, live = st === "running";
+  const a = S.tunnel || `${QS.get("host") === "vps" ? "203.0.113.10" : "192.168.1.5"}:${S.port}`, live = st === "running"; // host=vps：12-15「云服务器」草图，见 detail-net.js
   const addr = `<span class="addr${live ? "" : " off"}"><span class="go" data-go="net" title="${live ? "前往「联机」查看全部地址" : "启动后可用此地址连接，前往「联机」查看全部地址"}"><i data-ic="${S.tunnel ? "globe" : "link"}"></i><span class="v">${a}</span></span>`
     + `<button class="rb" title="复制"><i data-ic="copy"></i></button></span>`;
   // 11-29 作者定：条件没满足的键灰着也能点，点了拦一下（规范第九节）：没开着时「重启」灰着，点了在键上弹出原因（kit.js 第 9 条，没有能当场改的）

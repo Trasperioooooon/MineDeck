@@ -102,6 +102,9 @@
 .netv .vnone { position: absolute; left: 20px; right: 20px; bottom: 20px; display: flex; align-items: flex-start; gap: 6px; font-size: 12px; line-height: 18px; color: var(--faint); transition: opacity .2s; }
 .netv .vnone .ico { width: 14px; height: 14px; flex: none; margin-top: 2px; }
 .netv .vnone.gone { opacity: 0; pointer-events: none; }
+/* 12-15「云服务器」草图（&host=vps）：放行安全组那一句是会改变结果的提醒，用警告色（规范第六节） */
+.netv .vnone.vps { color: var(--warning-text); }
+.netv .vnone.vps > span { cursor: default; }
 /* 自建 frps（11-29 作者定：地址、端口、令牌只在「设置 → 内网穿透」里填）：线下面只剩一个公网端口框（宽同原来右边那一列），填错时右边一句红字；
    框下面一行淡字写用的是哪个服务端（后面一颗齿轮去设置），没配置时是「尚未配置自建 frps」加「前往设置」；右下角「保存并连接」/「保存」，没配置时没有 */
 .netv .frps { display: flex; align-items: center; gap: 10px; }

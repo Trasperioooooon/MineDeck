@@ -47,6 +47,11 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const LAN_IP = "192.168.1.5";
 const LAN_NETS = [["Radmin VPN", "26.18.4.77"], ["ZeroTier", "10.147.20.3"], ["Tailscale", "100.88.12.5"], ["Hamachi", "25.61.140.9"], ["蒲公英", "172.16.3.21"]];
+// 12-15「云服务器」草图：&host=vps 是这台服务器装在云服务器（Linux 版）上时的样子（从 cloud.html 连过去看到的那一页）。
+// 云服务器有公网地址，一般不用内网穿透，但要去云厂商控制台的安全组放行游戏端口：第一张卡叫「直连 / 自建 frps」，下面那块写公网联机地址，
+// 底下一行警告色的字说放行哪个端口（只这一句；会改变结果——不放行朋友就进不来）。没有虚拟局域网、没有「在局域网列表中显示」（广播传不出机房）。
+// 公网地址从哪来要作者定（说明文档）：草图里用连上去时的那个地址（203.0.113.10，文档专用的保留段）。别的几块照旧。
+const VPS = () => C.QS.get("host") === "vps", VPS_IP = "203.0.113.10";
 const VIAS = [["lan", "局域网 / 自建 frps"], ["openfrp", "OpenFrp"], ["sakura", "樱花穿透"]];
 const PLAT = { openfrp: "OpenFrp", sakura: "樱花穿透" };
 const platIn = (k, l = " ", r = " ") => /^[A-Za-z]/.test(PLAT[k]) ? l + PLAT[k] + r : PLAT[k]; // 平台名夹在中文句子里：英文开头的（OpenFrp）和旁边的汉字之间带空格，中文的不带；挨着标点或句末的那一边传 ""（同 settings-tunnels.js）
@@ -121,7 +126,7 @@ const AV_TIP = "前往「设置 → 存储位置」，将 frpc 与 MineDeck 加�
 function tunState(t) { return t.wait ? ["warm", "连接中"] : t.on ? ["ok", "运行中"] : t.err ? ["bad", "连接失败"] : ["off", "已停止"]; }
 function viaMeta(k) {
   const N = net();
-  if (k === "lan") return "同一 Wi-Fi / 连接自有服务端"; // 向导里作者定过的字
+  if (k === "lan") return VPS() ? "公网直连 / 连接自有服务端" : "同一 Wi-Fi / 连接自有服务端"; // 向导里作者定过的字（云服务器上的那一半是 12-15 草图里新写的，要作者看）
   if (N.game && N.game.plat === k) { const [c, t] = tunState(N.game); return `<i class="dot ${c}"></i>游戏隧道${t}`; }
   if (k === "openfrp") return `<i class="dot ok"></i>${OF_USER.name} · ${TIER_NAME[OF_USER.tier] || "普通用户"}`;
   return N.sakura ? `<i class="dot ok"></i>${SK_USER.name}` : `<i class="dot"></i>未连接`;
@@ -134,7 +139,7 @@ const VIA_TIP = {
 function cards() {
   const v = net().via;
   return `<div class="vias">${VIAS.map((_, i) => `<i class="vslot" style="grid-column:${i + 1}"></i>`).join("")}<i class="vhl"></i>`
-    + VIAS.map(([k, n], i) => `<div class="vcard${v === k ? " on" : ""}" data-via="${k}" style="grid-column:${i + 1}" title="${esc(VIA_TIP[k])}"><div class="n">${n}</div><div class="m">${viaMeta(k)}</div></div>`).join("")
+    + VIAS.map(([k, n], i) => `<div class="vcard${v === k ? " on" : ""}" data-via="${k}" style="grid-column:${i + 1}" title="${esc(k === "lan" && VPS() ? VPS_TIP : VIA_TIP[k])}"><div class="n">${k === "lan" && VPS() ? "直连 / 自建 frps" : n}</div><div class="m">${viaMeta(k)}</div></div>`).join("")
     + `</div>`;
 }
 function paintMeta() { $$(".netv .vcard").forEach(c => { const m = $(".m", c); m.innerHTML = viaMeta(c.dataset.via); }); }
@@ -181,9 +186,14 @@ function frpsSrv() {
 // 最后半句：普通服务器能不能进由白名单、正版验证管；代理端（Velocity、Waterfall）这两样在它自己的配置里，所以换成「由代理端自身的配置决定」（11-29 晚作者定）
 const LAN_LIST_TIP = "服务器运行时，在局域网内广播本服务器（同单人游戏「对局域网开放」）。同一局域网及 Radmin、ZeroTier 等虚拟局域网中的玩家，可在「多人游戏」的「局域网世界」中直接看到本服务器，无需输入地址。广播不会传出局域网，";
 const lanListTip = () => LAN_LIST_TIP + (C.S.proxy ? "能否加入由代理端自身的配置决定" : "能否加入仍由白名单与正版验证决定");
+const VPS_TIP = "云服务器有公网地址，玩家可直接连接，通常无须内网穿透；需在云厂商控制台的安全组中放行游戏端口";
 function lanPage() {
   const N = net(), cfg = FRPS(), on = N.frpsOn && !!cfg, fd = on ? "" : ` tabindex="-1"`;
-  const lan = `<div class="lanp"><div class="lh"><i data-ic="wifi"></i><span class="t">局域网</span>${ntg("lanList", "在局域网列表中显示", N.lanList, lanListTip(), "lanl")}</div>`
+  const lan = VPS() ? `<div class="lanp"><div class="lh"><i data-ic="globe"></i><span class="t">直连</span></div>`
+    + `<div class="lbody"><span class="lb" title="玩家在多人游戏中添加服务器时使用此地址">公网联机地址</span>`
+    + `<div class="bigaddr"><span class="mono">${VPS_IP}:${PORT()}</span>${ib("copy", "copy", "复制", ` data-copy="${VPS_IP}:${PORT()}"`)}</div>`
+    + `<div class="vnone vps"><i data-ic="warn"></i><span title="在云厂商控制台的「安全组」或「防火墙」中添加入方向规则，放行 TCP ${PORT()}；开启远程语音时另需放行语音的 UDP 端口">需在云厂商控制台的安全组中放行 TCP ${PORT()}</span></div></div></div>`
+    : `<div class="lanp"><div class="lh"><i data-ic="wifi"></i><span class="t">局域网</span>${ntg("lanList", "在局域网列表中显示", N.lanList, lanListTip(), "lanl")}</div>`
     + `<div class="lbody"><span class="lb" title="同一局域网内的玩家在多人游戏中添加服务器时使用此地址">局域网联机地址</span>`
     + `<div class="bigaddr"><span class="mono">${LAN_IP}:${PORT()}</span>${ib("copy", "copy", "复制", ` data-copy="${LAN_IP}:${PORT()}"`)}</div>`
     + `<div class="vlan"><div class="vlh"><span class="lb" title="已启动并加入同一虚拟局域网（如 Radmin VPN、ZeroTier）时，使用对应地址联机；MineDeck 仅自动列出本机网卡地址">虚拟局域网</span>`

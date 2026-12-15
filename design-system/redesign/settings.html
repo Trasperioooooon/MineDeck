@@ -40,6 +40,9 @@ window.EXTRA_ICONS = {
 <script src="settings-remote.js"></script><link rel="stylesheet" href="settings-remote.css">
 <script src="settings-ai.js"></script><link rel="stylesheet" href="settings-ai.css">
 <script src="settings-about.js"></script><link rel="stylesheet" href="settings-about.css">
+<!-- 12-15「云服务器」草图：地址带 cloud=1 才多出这一类（见 settings-cloud.js 开头）；不带时这一页和原来一样 -->
+<script src="cloud-data.js"></script>
+<script src="settings-cloud.js"></script><link rel="stylesheet" href="settings-cloud.css">
 <style>
   body { background: var(--bg); overflow: hidden; }
   /* 标题栏：同首页、详情页 */
@@ -128,6 +131,8 @@ const SECS = [ // 按重要程度排（11-28 作者定），见文件开头
   { id: "appearance", label: "外观", ic: "palette" },
   { id: "about", label: "关于与其他", ic: "info" },
 ];
+// 12-15「云服务器」草图：带 cloud=1 时排在「手机远程管理」后面（放不放、放哪要作者定，见 docs/计划/2026-12-15-云服务器连接-草图说明.md）
+if (QS.get("cloud") === "1") SECS.splice(SECS.findIndex(s => s.id === "remote") + 1, 0, { id: "cloud", label: "云服务器", ic: "cloud" });
 const SEC_ALIAS = { startup: "about", notify: "about" }; // 合并以前的两个分类：老地址落到「关于与其他」
 const secOf = id => (Object.hasOwn(SEC_ALIAS, id) ? SEC_ALIAS[id] : id);
 let sec = SECS.some(s => s.id === secOf(QS.get("sec"))) ? secOf(QS.get("sec")) : SECS[0].id;

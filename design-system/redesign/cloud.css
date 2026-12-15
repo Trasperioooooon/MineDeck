@@ -1,0 +1,182 @@
+/* 「云服务器」外壳草图（12-15 第一稿）：cloud.html 的样式。说明写在 cloud.js 开头和 docs/计划/2026-12-15-云服务器连接-草图说明.md。
+   选择器带 cl 前缀，挂在 body 上的菜单也是（.cl-dm）。连接状态那一屏借共用确认框的样子（kit.css 的 .kit-md 一套），不另起一套。 */
+
+body { background: var(--bg); overflow: hidden; }
+
+/* ================= 标题栏：本机这一份，永远在最上面 =================
+   40 高、和页面同一张底（不透明：下面的框里那一页自己也有一条标题栏，被这一条盖住）；左边小图标，右边窗口三键，同首页、设置页。
+   主方案在小图标右边多一颗「现在管的是哪台」（.cl-chip）；对照版换成一排标签（.cl-tabs）。 */
+.tb { position: fixed; left: 0; right: 0; top: 0; height: 40px; z-index: 30; display: flex; align-items: center; gap: 10px; padding: 0 0 0 16px; background: var(--bg); }
+.tb .brand img { width: 16px; height: 16px; image-rendering: pixelated; display: block; }
+.tb .sp { flex: 1; }
+.tb .win { display: flex; height: 40px; }
+.tb .win span { width: 46px; display: grid; place-items: center; color: var(--muted); }
+/* 草图专用的切换条（同设置页、详情页；定了就删）：标题栏里一条，左下角第二条 */
+.sk { display: flex; align-items: center; gap: 4px; height: 26px; padding: 0 6px; border-radius: 13px; background: color-mix(in srgb, var(--surface) 70%, transparent);
+      border: 1px solid var(--border); font-size: 11.5px; color: var(--faint); white-space: nowrap; }
+.sk b { font-weight: 500; color: var(--muted); margin: 0 2px 0 6px; }
+.sk b:first-child { margin-left: 2px; }
+.sk a { color: var(--muted); text-decoration: none; padding: 2px 6px; border-radius: 8px; cursor: pointer; }
+.sk a:hover { color: var(--text); background: var(--hover); }
+.sk a.on { color: var(--accent-text); background: var(--accent-subtle); }
+.sk i { width: 1px; height: 12px; background: var(--border); margin: 0 4px; }
+.sk2 { position: fixed; left: 16px; bottom: 30px; z-index: 31; flex-wrap: wrap; height: auto; min-height: 26px; max-width: 300px; row-gap: 2px; padding: 3px 6px; }
+.sk2:empty { display: none; }
+.cl-embed .sk { display: none; } /* 放在对比页的框里（?embed=1） */
+
+/* ---- 主方案：现在管的是哪台（28 高胶囊，规范第四节「胶囊圆角是高度的一半」） ----
+   本机：图标加「本机」，淡字、透明底，悬停出底色（同标题栏别的小东西）；
+   云服务器：强调色浅底加强调色字（「选中、当前」的样子，MASTER 第 2.3 节），名字后面一个状态小方点——一眼看得出现在不在本机上。 */
+.cl-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; max-width: 300px; padding: 0 8px 0 10px; border: 0; border-radius: 14px; background: none;
+           font-size: 12.5px; font-weight: 500; color: var(--muted); cursor: pointer; transition: background-color .15s, color .15s; }
+.cl-chip:hover, .cl-chip.open { background: var(--hover); color: var(--text); }
+.cl-chip .ico { width: 14px; height: 14px; flex: none; }
+.cl-chip .nm { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cl-chip .chev { width: 12px; height: 12px; opacity: .8; transition: transform .32s cubic-bezier(.3, .7, .2, 1); }
+.cl-chip.open .chev { transform: rotate(180deg); }
+.cl-chip.remote { background: var(--accent-subtle); color: var(--accent-text); font-weight: 600; }
+.cl-chip.remote:hover, .cl-chip.remote.open { background: color-mix(in srgb, var(--accent-subtle) 80%, var(--accent) 20%); }
+.cl-chip[hidden] { display: none; }
+
+/* 状态小方点：在线、已连接用成功色的小方点（规范第六节）；连接中警告色、两帧闪（同状态胶囊）；连不上危险色 */
+.cl-dot { width: 7px; height: 7px; border-radius: 2px; flex: none; background: var(--faint); }
+.cl-dot.ok { background: var(--success); }
+.cl-dot.warm { background: var(--warning); animation: cl-blink 1s steps(2, jump-none) infinite; }
+.cl-dot.bad { background: var(--danger); }
+@keyframes cl-blink { 50% { opacity: .35; } }
+
+/* ---- 对照版：标签页（同一条标题栏里一排；28 高胶囊，选中的那个是面板底加细边，同浏览器标签的「这一张在前面」） ---- */
+.cl-tabs { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.cl-tab { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 28px; max-width: 200px; padding: 0 10px; border: 1px solid transparent; border-radius: 14px;
+          background: none; font-size: 12.5px; font-weight: 500; color: var(--muted); cursor: pointer; transition: background-color .15s, color .15s; }
+.cl-tab:hover { background: var(--hover); color: var(--text); }
+.cl-tab.on { background: var(--surface); border-color: var(--border); color: var(--text); box-shadow: var(--elev-1); }
+.cl-tab .ico { width: 14px; height: 14px; flex: none; }
+.cl-tab .nm { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 关掉这一张（只有云服务器的标签有）：平时藏着，悬停或选中时出来，20 见方的小圆 */
+.cl-tab .x { width: 20px; height: 20px; margin-right: -6px; border-radius: 10px; display: grid; place-items: center; color: var(--faint); opacity: 0; transition: opacity .15s, background-color .15s; }
+.cl-tab:hover .x, .cl-tab.on .x { opacity: 1; }
+.cl-tab .x:hover { background: var(--hover); color: var(--text); }
+.cl-tab .x .ico { width: 12px; height: 12px; }
+.cl-plus { width: 28px; height: 28px; border-radius: 14px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; flex: none; }
+.cl-plus:hover, .cl-plus.open { background: var(--hover); color: var(--text); }
+.cl-plus .ico { width: 14px; height: 14px; }
+@keyframes cl-tab-in { from { opacity: 0; transform: translateY(5px); } }
+.cl-tab.enter { animation: cl-tab-in .22s cubic-bezier(.2, .7, .2, 1) both; }
+
+/* ================= 内容：整块交给「现在管的那台」 =================
+   框（iframe）铺满整个窗口、从最顶上起，被上面那条本机的标题栏盖住它自己的那条：草图里框里放的是别的草图页，原样排，不用改它们。
+   程序里不这样做：远端界面只给标题栏下面那一块（1280 × 760），见说明文档「技术上怎么做」。 */
+.cl-stage { position: fixed; inset: 0; z-index: 1; }
+.cl-view { position: absolute; inset: 0; }
+.cl-view[hidden] { display: none; }
+.cl-view > iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
+/* 换「现在管的那台」：只淡出淡进、不挪方向（MASTER 第 5 节：换页的进出先这样做） */
+@keyframes cl-out { to { opacity: 0; } }
+@keyframes cl-in { from { opacity: 0; } }
+.cl-view.fade-out { animation: cl-out .09s cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }
+.cl-view.fade-in { animation: cl-in .22s cubic-bezier(.2, .7, .2, 1) both; }
+
+/* ---- 连接状态那一屏：标题栏下面整块，正中一张卡（样子同共用确认框：外 26 / 内边 8，里面一块 18；按钮 36 高胶囊、平分一排） ---- */
+.cl-state { position: absolute; left: 0; right: 0; top: 40px; bottom: 0; display: grid; place-items: center; padding-bottom: 40px; background: var(--bg); }
+.cl-card { --w: 520px; box-shadow: var(--elev-2); }
+.cl-card .kit-mc { gap: 14px; }
+.cl-card .kit-mh { margin: -10px 0 0 -12px; }
+.cl-card .kit-mh .cl-ttl { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.cl-card .kit-mh h3 { flex: none; }
+.cl-card .kit-mh .cl-sub { font-family: var(--mono); font-size: 12px; line-height: 18px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kit-mi.warn { background: var(--warning-subtle); color: var(--warning-text); }
+.cl-p { margin: 0; font-size: 13px; line-height: 21px; color: var(--muted); }
+.cl-p b { color: var(--text); font-weight: 500; }
+.cl-faint { margin: 0; font-size: 12px; line-height: 18px; color: var(--faint); }
+/* 一格：小标题 18 + 6 + 内容（同表单一行，规范第五节） */
+.cl-f { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.cl-lb { height: 18px; display: flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 18px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.cl-lb > span { cursor: default; }
+/* 指纹、命令：一块等宽字（圆角 10、输入框的底和细边，同手机远程管理的防火墙命令），右上角复制（28 见方、离外沿 6、圆角 4） */
+.cl-code { position: relative; min-width: 0; padding: 9px 40px 9px 12px; border-radius: 10px; background: var(--field); border: 1px solid var(--border);
+           font-family: var(--mono); font-size: 12px; line-height: 19px; color: var(--text); overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
+.cl-code .nw { white-space: nowrap; }
+.cl-code.fp { white-space: pre-line; font-size: 12.5px; line-height: 20px; letter-spacing: .01em; }
+.cl-code.old { color: var(--faint); }
+.cl-code .cl-ib { position: absolute; top: 5px; right: 5px; -webkit-user-select: none; user-select: none; }
+.cl-ib { width: 28px; height: 28px; border-radius: 4px; border: 0; padding: 0; flex: none; display: grid; place-items: center; background: none; color: var(--muted); cursor: pointer;
+         transition: background-color .15s, color .15s; }
+.cl-ib:hover { background: var(--hover); color: var(--text); }
+.cl-ib .ico { width: 15px; height: 15px; }
+.cl-ib.done, .cl-ib.done:hover { color: var(--success-text); }
+/* 报错一行：等宽、危险色字，后面复制原文（MASTER 第 11 节第 8 条：原始报错不铺在页面上，收进复制） */
+.cl-err { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 5px 0 12px; height: 40px; border-radius: 10px; background: var(--danger-subtle); color: var(--danger-text);
+          font-size: 12.5px; }
+.cl-err > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cl-err .cl-ib { color: var(--danger-text); }
+/* 两个指纹上下对照（变了那一屏）：小标题写「上次记录」「本次」 */
+.cl-pair { display: flex; flex-direction: column; gap: 8px; }
+/* 正在连接的几步：一行 30 高，图标（勾 / 转圈 / 小圆点）加字 */
+.cl-steps { display: flex; flex-direction: column; gap: 2px; margin: 2px 0; }
+.cl-step { display: flex; align-items: center; gap: 10px; height: 30px; font-size: 13px; color: var(--faint); transition: color .2s; }
+.cl-step .si { width: 16px; height: 16px; display: grid; place-items: center; flex: none; }
+.cl-step .si .ico { width: 15px; height: 15px; }
+.cl-step .si i.pd { width: 6px; height: 6px; border-radius: 3px; background: currentColor; opacity: .6; }
+.cl-step.done { color: var(--muted); }
+.cl-step.done .si { color: var(--success-text); }
+.cl-step.now { color: var(--text); }
+.cl-step.now .si { color: var(--accent-text); }
+.cl-step.now .si .ico { animation: cl-spin .8s linear infinite; }
+@keyframes cl-spin { to { transform: rotate(360deg); } }
+/* 倒计时（被临时限制登录）：24 号等宽 600（同「要人照着看的数」） */
+.cl-count { display: flex; align-items: baseline; gap: 8px; }
+.cl-count .mono { font-size: 24px; font-weight: 600; line-height: 32px; letter-spacing: -.01em; color: var(--text); }
+.cl-count span:last-child { font-size: 13px; color: var(--muted); }
+/* 卡里的输入框（访问密码、粘贴本机令牌）：40 高、圆角 10，同手机远程管理的密码框；填错描危险色，下面一行红字 */
+.cl-in { height: 40px; min-width: 0; padding: 0 12px; border-radius: 10px; background: var(--field); border: 1px solid var(--border); color: var(--text); font: inherit; font-size: 13.5px; outline: none;
+         transition: border-color .2s, box-shadow .2s; }
+.cl-in.mono { font-family: var(--mono); font-size: 12.5px; }
+.cl-in::placeholder { color: var(--faint); font-family: var(--font); font-size: 13px; }
+.cl-in:focus { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+.cl-in.bad { border-color: color-mix(in srgb, var(--danger-text) 70%, var(--border)); }
+.cl-msg { font-size: 12px; line-height: 18px; color: var(--danger-text); min-height: 18px; margin-top: -2px; }
+.cl-msg:empty { display: none; }
+/* 开关一行（开关在字的左边，36 × 20，规范第九节；只认开关本身，kit.js 第 8 条） */
+.cl-tg { display: flex; align-items: center; gap: 10px; height: 28px; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--text); text-align: left; width: max-content; }
+.cl-sw { position: relative; width: 36px; height: 20px; border-radius: 10px; flex: none; background: color-mix(in srgb, var(--text) 18%, transparent); transition: background .2s; }
+.cl-sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 8px; background: var(--text); transition: transform .26s cubic-bezier(.3, .7, .2, 1); }
+.cl-tg.on .cl-sw { background: var(--accent-solid); }
+.cl-tg.on .cl-sw::after { transform: translateX(16px); background: var(--on-accent); }
+/* 安静的文字链接（「查看安装与更新说明」） */
+.cl-link { display: inline-flex; align-items: center; gap: 5px; width: max-content; font-size: 12.5px; color: var(--accent-text); text-decoration: none; cursor: pointer; }
+.cl-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.cl-link .ico { width: 13px; height: 13px; }
+/* 卡里的按钮（共用确认框的 .kit-b）：灰着的主键是中性灰（MASTER 第 6 节），还能点，点了拦一下（kit.js 第 9 条） */
+.kit-b.acc[aria-disabled="true"] { background: var(--control); color: var(--muted); font-weight: 500; border-color: var(--border); cursor: default; }
+.kit-b.acc[aria-disabled="true"]:hover { background: var(--control); }
+
+/* ---- 断线：远端那一页还在，从标题栏下面盖一层暗色（同弹窗遮罩，点不到底下），顶上一条提示 ---- */
+.cl-lost { position: absolute; left: 0; right: 0; top: 40px; bottom: 0; z-index: 2; background: rgb(var(--shadow-rgb) / .32); backdrop-filter: blur(2px) grayscale(.4);
+           display: flex; justify-content: center; align-items: flex-start; padding-top: 14px; }
+[data-theme="dark"] .cl-lost { background: rgb(0 0 0 / .5); }
+.cl-lost.leave { animation: cl-out .22s cubic-bezier(.4, 0, 1, 1) both; }
+.cl-bar { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 8px 0 16px; border-radius: 26px; background: var(--surface); box-shadow: var(--elev-2); font-size: 13px; }
+.cl-bar > .ico { width: 16px; height: 16px; color: var(--warning-text); }
+.cl-bar .kit-b { flex: none; }
+.cl-bar .tx { white-space: nowrap; }
+
+/* ================= 菜单：换「现在管的那台」、标签页的「＋」（同共用件页的下拉菜单：外圆角 16、细边 1 加内边距 5，项 36 高、圆角 10） ================= */
+.cl-dm { position: fixed; z-index: 60; width: 340px; padding: 5px; display: flex; flex-direction: column; gap: 1px;
+         border-radius: 16px; border: 1px solid var(--border); background: var(--overlay); box-shadow: var(--elev-3); }
+.cl-dm.enter { animation: cl-dm-in .22s cubic-bezier(.2, .7, .2, 1) both; }
+.cl-dm.leave { animation: cl-dm-out .09s cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }
+@keyframes cl-dm-in { from { opacity: 0; transform: translateY(-5px); } }
+@keyframes cl-dm-out { to { opacity: 0; transform: translateY(-5px); } }
+.cl-it { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: 10px; font-size: 13px; color: var(--text); cursor: pointer; white-space: nowrap; transition: background-color .15s; }
+.cl-it:hover { background: var(--hover); }
+.cl-it > .ico { width: 15px; height: 15px; flex: none; color: var(--muted); }
+.cl-it .n { flex: none; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.cl-it .a { flex: 1; min-width: 0; text-align: right; font-family: var(--mono); font-size: 11.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
+.cl-it .ck { width: 15px; height: 15px; flex: none; color: var(--accent-text); }
+.cl-it .ck.no { visibility: hidden; }
+.cl-it.here { cursor: default; }
+.cl-it.here:hover { background: none; }
+.cl-it.here .n { font-weight: 600; }
+.cl-sep { height: 1px; margin: 4px 6px; background: var(--border); }
+.cl-dm .cl-cap { padding: 6px 10px 2px; font-size: 11.5px; font-weight: 500; color: var(--faint); }
