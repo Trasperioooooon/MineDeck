@@ -294,6 +294,20 @@ const KIND_SPECS = {
     go: "完成，返回联机",
     dest: inst => (inst ? `/inst/${encodeURIComponent(inst)}/net` : "/settings/tunnels"),
   },
+  // 开启远程语音（#48，草图 task.js 的 voice）：首页、详情页点「启动」时问的对话框、联机页语音卡自己画进度；人走开了（换页、刷新）
+  // 从任务列表点进来看到的是这一页。三步（勾了「同时安装音乐共享组件」时四步），再做一遍时做完的那几步跳过；不能取消
+  voice: {
+    from: "inst",
+    title: "正在开启远程语音",
+    sub: "正在安装 Simple Voice Chat、新建语音隧道并写入语音地址，不改动其他配置。",
+    done: "远程语音已开启",
+    doneSub: "好友安装同版本的 Simple Voice Chat 后，即可在游戏内语音",
+    showDoneSub: true,
+    fail: "远程语音未能开启",
+    failHint: "已完成的步骤会保留，下次开启时从未完成的那一步继续。",
+    go: "完成，返回服务器",
+    dest: inst => (inst ? `/inst/${encodeURIComponent(inst)}/net` : "/"),
+  },
 };
 
 function fmtBytes(n) {
@@ -1855,7 +1869,8 @@ export function mount(ctx) {
           onClick: doBackEdit,
         };
       }
-      if (t.kind === "world" && inst) {
+      // 换地图、开启远程语音失败：没有「重试」（后端不留重提的请求），回服务器那边再开（语音从未完成的那一步接着做）
+      if ((t.kind === "world" || t.kind === "voice") && inst) {
         rightSpec = { id: "t-go", label: "返回服务器", pri: true, tip: sp.failHint, onClick: () => go(sp.dest(inst)) };
       } else if (t.canRetry) {
         rightSpec = {

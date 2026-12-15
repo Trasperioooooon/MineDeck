@@ -39,13 +39,18 @@ func TestLocateLaunchTargetBracketDir(t *testing.T) {
 	for _, name := range bracketDirs {
 		modern := filepath.Join(t.TempDir(), name)
 		writeTree(t, modern, map[string]string{"libraries/net/neoforged/neoforge/21.1.77/win_args.txt": "-p x.jar\n"})
-		if got, err := locateLaunchTarget(modern, mcsrc.CoreNeoForge, context.Background(), "1.21.1"); err != nil || got != "args:libraries/net/neoforged/neoforge/21.1.77/win_args.txt" {
+		if got, err := locateLaunchTarget(modern, mcsrc.CoreNeoForge, context.Background(), "1.21.1", "21.1.77"); err != nil || got != "args:libraries/net/neoforged/neoforge/21.1.77/win_args.txt" {
 			t.Errorf("%s：NeoForge 应认出参数文件：%q %v", name, got, err)
 		}
 		legacy := filepath.Join(t.TempDir(), name)
 		writeTree(t, legacy, map[string]string{"forge-1.12.2-14.23.5.2860-installer.jar": "installer", "forge-1.12.2-14.23.5.2860.jar": "forge"})
-		if got, err := locateLaunchTarget(legacy, mcsrc.CoreForge, context.Background(), "1.12.2"); err != nil || got != "jar:forge-1.12.2-14.23.5.2860.jar" {
+		if got, err := locateLaunchTarget(legacy, mcsrc.CoreForge, context.Background(), "1.12.2", "14.23.5.2860"); err != nil || got != "jar:forge-1.12.2-14.23.5.2860.jar" {
 			t.Errorf("%s：老 Forge 应认出根目录的启动 jar：%q %v", name, got, err)
+		}
+		// 两个版本并排时按构建号挑，也不受文件夹名里方括号的影响（构建号不进通配模式）
+		writeTree(t, modern, map[string]string{"libraries/net/neoforged/neoforge/21.1.90/win_args.txt": "-p y.jar\n"})
+		if got, err := locateLaunchTarget(modern, mcsrc.CoreNeoForge, context.Background(), "1.21.1", "21.1.90"); err != nil || got != "args:libraries/net/neoforged/neoforge/21.1.90/win_args.txt" {
+			t.Errorf("%s：两个版本并排时应按构建号认出新装的那个：%q %v", name, got, err)
 		}
 	}
 }

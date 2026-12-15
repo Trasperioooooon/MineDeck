@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"minedeck/internal/dl"
+	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
 )
@@ -717,6 +718,36 @@ func TestReinstallForge(t *testing.T) {
 	}
 }
 
+// 中了「换构建以后启动的还是旧版本」的服务器（v3.3.0、v3.3.1 换过构建的 Forge / NeoForge）：记下的构建是 47.4.29，
+// 启动方式还指着 47.4.20，两个版本的文件夹都在。重新安装核心是按记下的构建在空的临时文件夹里装，装出来只有 47.4.29 这一个，
+// 换进去以后启动方式、run.bat 跟着改过来；旧版本的文件夹照旧留着。
+func TestReinstallRepointsStaleLaunchTarget(t *testing.T) {
+	const oldArgs = "libraries/net/minecraftforge/forge/1.20.1-47.4.20/win_args.txt"
+	const newArgs = "libraries/net/minecraftforge/forge/1.20.1-47.4.29/win_args.txt"
+	m, i := reinstallManager(t, Settings{Name: "换过构建", Core: mcsrc.CoreForge, MC: "1.20.1", Build: "47.4.29", XmxMB: 4096, XmsMB: 1024,
+		JavaPath: `C:\Java\bin\java.exe`, LaunchTarget: "args:" + oldArgs}, map[string]string{
+		oldArgs: "-p libraries/a/a.jar\n", newArgs: "-p libraries/a/a.jar\n", "libraries/a/a.jar": "OLD-A", "world/level.dat": "world", "run.bat": "old",
+	})
+	defer stubReinstallInstall(fakeInstall(map[string]string{newArgs: "-p libraries/a/a.jar\n", "libraries/a/a.jar": "NEW-A"}, "args:"+newArgs, nil, nil))()
+	id, err := m.ReinstallCoreAsync(i.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap := waitReinstall(t, m, id); snap.Err != "" {
+		t.Fatalf("任务应成功：%+v", snap)
+	}
+	if s := i.SettingsSnapshot(); s.Build != "47.4.29" || s.LaunchTarget != "args:"+newArgs {
+		t.Errorf("启动方式应跟上记下的构建：%s、%s", s.Build, s.LaunchTarget)
+	}
+	got := treeOf(t, i.Dir)
+	if bat := got["run.bat"]; !strings.Contains(bat, filepath.FromSlash(newArgs)) || strings.Contains(bat, filepath.FromSlash(oldArgs)) {
+		t.Errorf("run.bat 应启动 47.4.29：%q", bat)
+	}
+	if _, ok := got[oldArgs]; !ok {
+		t.Error("旧版本的文件夹不该动")
+	}
+}
+
 // 重新安装 NeoForge（复核 R1-2）：先下好、放进临时文件夹的安装器，installCoreSteps 第 2 步直接用（startCoreDownload）：
 // 不再解析下载信息、不再下（那句「NeoForge 安装器按……校验」只出一次），也不再标这一步（刚才下安装器时换线路的提示还在）。
 // 先下安装器换成替身，装核心的其余部分照 fakeInstall 的样子；第 2 步开头的 startCoreDownload 是真的，它要是联网就记下来。
@@ -810,6 +841,71 @@ func TestReinstallAdoptedPaper(t *testing.T) {
 	}
 	if s := i.SettingsSnapshot(); s.LaunchTarget != "jar:paper-1.20.1-196.jar" {
 		t.Errorf("启动方式不该变：%q", s.LaunchTarget)
+	}
+}
+
+// 代理端重装：流水线另外准备了 Java 就一起换上（以前给 Velocity 4 配了 21）；
+// 这里的流水线是假的，只看换上这一步；该不该准备、该不该换（比如用户自己选了更高的）见 TestReinstallProxyKeepsUsableJava。
+// 便携的那套装不完整时不换、重装照样算成。别的核心重装不改 Java。
+func TestReinstallRaisesProxyJava(t *testing.T) {
+	adoptEnv(t) // 便携 Java 放在临时的 runtimes 里
+	portable := java.Exe(25)
+	for _, c := range []struct {
+		name      string
+		core      mcsrc.Core
+		have      int
+		installed bool
+		want      int
+		log       string
+	}{
+		{"配低了", mcsrc.CoreVelocity, 21, true, 25, "已从 Java 21 换成 Java 25"},
+		{"便携的已经卸了", mcsrc.CoreVelocity, 21, false, 21, "没能把 Java 21 换成 Java 25"},
+		{"不是代理端", mcsrc.CorePaper, 21, true, 21, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_ = os.RemoveAll(java.Dir(25))
+			if c.installed {
+				writeTree(t, filepath.Dir(portable), map[string]string{filepath.Base(portable): "java"})
+			}
+			oldJava := filepath.Join(t.TempDir(), "old", fakeJavaBin())
+			m, i := reinstallManager(t, Settings{Name: "代理", Core: c.core, MC: "4.3.2-SNAPSHOT", Build: "59", XmxMB: 1024, XmsMB: 512,
+				JavaMajor: c.have, JavaPath: oldJava, LaunchTarget: "jar:server.jar"}, map[string]string{"server.jar": "OLD"})
+			install := fakeInstall(map[string]string{"server.jar": "zip:META-INF/MANIFEST.MF=Main-Class: x.Main\r\n"}, "jar:server.jar", nil, nil)
+			defer stubReinstallInstall(func(ctx context.Context, tk *tasks.Task, req CreateReq, dir string, prepare func() error) (*Instance, error) {
+				staged, err := install(ctx, tk, req, dir, prepare)
+				if err == nil {
+					staged.JavaMajor, staged.JavaPath = 25, portable
+				}
+				return staged, err
+			})()
+			id, err := m.ReinstallCoreAsync(i.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap := waitReinstall(t, m, id)
+			if snap.Err != "" {
+				t.Fatalf("应成功：%s", snap.Err)
+			}
+			wantPath := oldJava
+			if c.want == 25 {
+				wantPath = portable
+			}
+			if major, p := i.JavaSnapshot(); major != c.want || p != wantPath {
+				t.Errorf("Java %d %s，应为 %d %s", major, p, c.want, wantPath)
+			}
+			log := strings.Join(snap.Log, "\n")
+			if (c.log == "") == strings.Contains(log, "这个版本需要 Java") || !strings.Contains(log, c.log) {
+				t.Errorf("日志应含 %q：%s", c.log, log)
+			}
+			if c.want == 25 {
+				if got := mustRead(t, filepath.Join(i.Dir, "run.bat")); !strings.Contains(got, "java-25") {
+					t.Errorf("run.bat 应跟着换：%s", got)
+				}
+				if got := mustRead(t, filepath.Join(i.Dir, "instance.json")); !strings.Contains(got, `"javaMajor": 25`) {
+					t.Errorf("应存进 instance.json：%s", got)
+				}
+			}
+		})
 	}
 }
 

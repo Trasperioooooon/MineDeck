@@ -342,8 +342,10 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 	case major != 0:
 		t.Logf("按你选的用 Java %d", major)
 	case kind == mcsrc.KindProxy:
-		major = mcsrc.FixedJavaOf(req.Core)
-		t.Logf("代理端 %s 使用 Java %d", req.Core, major)
+		var err error
+		if major, err = mcsrc.ProxyJava(ctx, req.Core, req.MC, t.Logf); err != nil {
+			return err
+		}
 	default:
 		if known {
 			if meta, merr := mcsrc.GetVersionMeta(ctx, req.MC); merr == nil {
@@ -402,6 +404,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 	if p := sc.prev; p != nil {
 		inst.ExtraJVM = append([]string{}, p.ExtraJVM...)
 		inst.Policies, inst.ConsoleEncoding = p.Policies, p.ConsoleEncoding
+		inst.Policies.AutoStart = false // 复制出来的是另一台：原来那台要是也在列表里，两台一起随 MineDeck 启动会抢端口（#47）
 		if !p.CreatedAt.IsZero() {
 			inst.CreatedAt = p.CreatedAt
 		}

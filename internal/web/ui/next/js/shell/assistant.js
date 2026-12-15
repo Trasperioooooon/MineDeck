@@ -691,7 +691,8 @@ export function mountAssistant(shell) {
             onclick: e => openNewSessionMenu(e.currentTarget),
           }, h("span", { class: "k-btn-lbl", html: icon("plus") }, "新对话"))
         : null;
-      headEl.append(backBtn, titleBox, newBtn, closeBtn);
+      // 用不了助手时没有「新对话」键（newBtn 为 null）：append 会把 null 当成文字写出来，先去掉空位
+      headEl.append(...[backBtn, titleBox, newBtn, closeBtn].filter(Boolean));
       return;
     }
 
@@ -709,7 +710,7 @@ export function mountAssistant(shell) {
             onclick: () => { state.view = "list"; renderDrawerBody(); },
           })
         : null;
-      headEl.append(titleBox, listBtn, closeBtn);
+      headEl.append(...[titleBox, listBtn, closeBtn].filter(Boolean)); // 没有历史会话时 listBtn 为 null，同上
       return;
     }
 
