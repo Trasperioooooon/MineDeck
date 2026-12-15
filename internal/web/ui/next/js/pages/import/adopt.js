@@ -277,12 +277,7 @@ export function mountAdopt(ctx) {
           h("div", { class: "imp-cs imp-mono", text: s.dir }),
         ),
         s.mcsmNickname ? h("span", { class: "imp-mcsm-tag", id: "imp-adopt-mcsm", text: "已识别 MCSManager 名称" }) : null,
-        s.mcdr ? h("span", {
-          class: "imp-mcdr-tag",
-          id: "imp-adopt-mcdr",
-          text: "已识别 MCDR",
-          "data-tip": s.mcdr.note || "MineDeck 仍直接启动游戏核心，不会启动 MCDR",
-        }) : null,
+        s.mcdr ? h("span", { class: "imp-mcdr-tag", id: "imp-adopt-mcdr", text: "已识别 MCDR" }) : null,
         h("button", {
           type: "button",
           class: "k-btn-ico",
@@ -643,10 +638,17 @@ export function mountAdopt(ctx) {
       paintPortStatus();
     }
 
-    const mcdrNote = s?.mcdr?.note
+    const mcdrStepText = s?.mcdr
+      ? (st.place === "copy"
+          ? (s.mcdr.where === "parent"
+              ? "已识别 MCDR：只复制游戏文件夹，原目录的 MCDR 配置与插件留在原处。"
+              : "已识别 MCDR：复制到新目录后将由 MineDeck 直接管理，原目录保持不变。")
+          : "已识别 MCDR：原位置接管会改写 run.bat（原有的另存），再用 MCDR 启动时端口占用会拦下。")
+      : "";
+    const mcdrNote = mcdrStepText
       ? h("div", { class: "imp-nt is-warn", id: "imp-adopt-mcdr-step" },
           h("span", { html: icon("warn") }),
-          h("span", { text: s.mcdr.note }),
+          h("span", { text: mcdrStepText }),
         )
       : null;
     const leftCol = h("div", { class: "s3-col" },

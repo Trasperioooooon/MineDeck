@@ -2,6 +2,7 @@ package inst
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"minedeck/internal/diskguard"
 	"minedeck/internal/java"
+	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/tasks"
@@ -389,9 +391,14 @@ type importedServer struct {
 }
 
 // detectImportedServer 先用接管已有服务器的识别（看 jar、参数文件；日志不解压，那套看不到）。
-// 那套没认出来时，再用解析压缩包时看到的结果兜底。
+// 压缩包本身是 MCDR 根目录且游戏目录在子文件夹时直接拦下，不落回根上碰巧留下的 jar。
+// 其余未认出情况再用解析压缩包时看到的结果兜底。
 func detectImportedServer(dir string, pack *modpack.Pack) (importedServer, error) {
-	if sc, scanErr := scanServerDir(dir); scanErr == nil {
+	sc, scanErr := scanServerDir(dir)
+	if errors.Is(scanErr, mcdr.ErrAdoptBlock) {
+		return importedServer{}, scanErr
+	}
+	if scanErr == nil {
 		if s, ok := importedFromScan(sc, pack); ok {
 			return s, nil
 		}

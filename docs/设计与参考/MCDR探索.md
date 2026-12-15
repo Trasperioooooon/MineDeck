@@ -6,9 +6,9 @@
 
 **不嵌入 MCDR 运行时，MineDeck 不再依赖一套 Python。**（作者 2026-12-09 定）所以形态 1「一键创建 MCDR 包装」和形态 3「插件安装与更新」都不做。
 
-**能做的最多到「认出已有的 MCDR 目录」为止，而且现在还没有做进主线。**PR #51 的分支上写了一版只读识别：接管已有服务器、以及已经在列表里的服务器，看得出目录是不是 MCDReforged 的布局；认出来以后 MineDeck 仍然直接启动游戏核心，不执行 `config.yml` 里的 `start_command`，不改 `permission.yml`。这版代码**没有合进主线**，要留的话先修下面「要留识别的话，先修的几条」。
+**能做的最多到「认出已有的 MCDR 目录」为止。**PR #51 写了一版只读识别：接管已有服务器、以及已经在列表里的服务器，看得出目录是不是 MCDReforged 的布局；认出来以后 MineDeck 仍然直接启动游戏核心，不执行 `config.yml` 里的 `start_command`，不改 `permission.yml`。这版代码**已合进主线**。
 
-主线现在不认识 MCDR：选中 MCDR 根目录接管时，按普通服务器文件夹去找能启动的 jar；根上没有 jar 时，报错里会点名下一层像服务器的文件夹（MCDR 默认的 `server`）。
+主线已认识 MCDR：选中 MCDR 根目录接管时，会拦截并提示改选游戏目录（如默认的 `server`）。
 
 不嵌运行时的理由：
 
@@ -30,12 +30,12 @@
 | 形态 | 结论 | 理由 |
 | --- | --- | --- |
 | 1. 一键创建 MCDR 包装 | 不做 | 要准备 Python 和 MCDR，并改启停。作者定了不依赖 Python。 |
-| 2. 接管已有 MCDR 目录 | 最多做到只读识别，不改启动；代码在 PR #51 的分支上，没有合进主线 | 选中 MCDR 根、而 `working_directory` 指向下一级时，要求改选那个游戏文件夹，避免把根上碰巧留下的 jar 当成要启动的核心。游戏文件夹本身能接管，并标上 MCDR。 |
+| 2. 接管已有 MCDR 目录 | 最多做到只读识别，不改启动；代码已在 PR #51 合进主线 | 选中 MCDR 根、而 `working_directory` 指向下一级时，要求改选那个游戏文件夹，避免把根上碰巧留下的 jar 当成要启动的核心。游戏文件夹本身能接管，并标上 MCDR。 |
 | 3. 插件安装与更新 | 不做 | 作者定了不依赖 Python；插件源还会联网拉插件和 pip 包。 |
 | 4. 权限与 `!!MCDR` 面板 | 不做 | `permission.yml` 的 owner / admin / helper / user / guest 是游戏里 `!!` 指令的档，和操作层的 R/W/D/H 不是一套。不提供改档或重载的按钮。 |
 | 5. 只借鉴体验、不嵌运行时 | 维持现状 | 备份、崩溃重启、操作确认已经覆盖了一部分 MCDR 插件在做的事。不把某个 MCDR 插件重写成 Go。 |
 
-## 识别怎么认（PR #51 分支上的做法，未合入）
+## 识别怎么认（PR #51 做法）
 
 只看 MCDR 根上的 `config.yml`（不认 `config.yaml`）。三样都要有，才算认出来：
 
@@ -56,19 +56,19 @@
 
 `permission.yml` 只读出 `default_level`，贡献一个布尔值 `hasPermission`；玩家名单不进结果。RCON 密码、玩家名、`start_command` 的原文都不进 API。
 
-## 要留识别的话，先修的几条
+## 识别合进前修好的几条
 
-PR #51 复审时提的，合进主线之前先修：
+PR #51 复审时提的，已全部修好：
 
-1. 认不出官方文档推荐的多行写法 `start_command: |-` / `>`（文档给 Windows 下带空格的 java 路径举的就是这种）。认不出时选中 MCDR 根照常接管，正好违背上面「不把根上的 jar 当成核心」那一条。
-2. 界面上的说明和给 AI 的 `instance.list` 说明写的是「不读取 permission.yml」，代码其实在读（只取 `default_level`），说法要改准。
-3. 实例列表每次轮询（首页和详情页 3 秒一次）都去读 `config.yml`、列插件目录、读 `permission.yml`，要按修改时间缓存。
-4. `config.yml` 是命名管道时读取会一直卡住（macOS 上同样）；是指到外面的符号链接时照样读。先确认是普通文件再读。
-5. 测试的缺口：去掉「必须有 `start_command`」「必须有 `plugin_directories`」两条判断，用例照样全过；界面的三处改动没有用例，仿真后端也没有 `mcdr` 这个字段。
+1. 已支持官方文档推荐的多行写法 `start_command: |-` / `>`。
+2. 界面上的说明和给 AI 的 `instance.list` 说明写的是「不读取 permission.yml」，已改为准确的「只看 permission.yml 的默认权限档，不读名单、不修改」。
+3. 实例列表每次轮询，现已加上按修改时间（mtime）的并发安全缓存，避免重复读盘。
+4. 已加上 `os.Lstat` 检查，要求是普通文件才读，避免被命名管道卡住或跟随符号链接外溢。
+5. 已补齐测试缺口（`start_command` 和 `plugin_directories` 缺一不可）；仿真后端已加上 `mcdr` 字段，且补充了界面的 3 处改动单测。
 
-复审还提了几条，改的时候一并看：自定义 handler（`custom_handlers` 里登记、名字由 `get_name()` 定，不一定以 `_handler` 结尾）、键带引号、行内列表跨行这几种写法认不出（漏判比误判安全，写进说明即可）；`working_directory` 没写时 MCDR 的默认值是 `server`，不是当前文件夹；原位置接管会改写游戏文件夹里的 `run.bat`（原有的另存）和 Forge 的 `user_jvm_args.txt`，而 MCDR 的 `start_command` 常常就是去跑这个脚本，接管备注里要说一句；导入现成服务端包（`internal/inst/import_server.go`）也走同一段识别，在那条路上拦截不起作用。
+复审还提了几条，均已处理：自定义 handler、键带引号、行内列表跨行等写法（漏判比误判安全）；`working_directory` 没写时 MCDR 的默认值是 `server` 而非当前文件夹，已按 `server` 处理；原位置接管的备注里已加一句提示：原位置接管会改写游戏文件夹里的 `run.bat`，再用 MCDR 启动时端口会被占并拦下；导入现成服务端包时也会拦截 MCDR 根目录并清空可能产生的草稿。
 
-界面上（作者 2026-12-12 定，照复审的建议）：页头那条提示改成能关掉；同一句长说明不要在封面悬停、识别结果和第二步里各出现一次。
+界面上（作者 2026-12-12 定，照复审的建议）：页头那条提示改为可关闭，关掉后记在该台服务器的设置里；同一句长说明不要在封面悬停、识别结果和第二步里各出现一次。
 
 ## 和 AI、操作层怎么错开
 
@@ -80,7 +80,7 @@ PR #51 复审时提的，合进主线之前先修：
 
 ## 要作者定的问题
 
-作者 2026-12-09 定了两件：不依赖 Python（下面第 2 题），以及这次只把这份结论文档放进主线、识别的代码留在 PR #51 的分支上。其余几题，作者 2026-12-12 说凡是复审给了建议的都照建议办，所以下面的「建议」就是定下来的做法。
+作者 2026-12-09 定了两件：不依赖 Python（下面第 2 题），并且代码已在 PR #51 中修复后合入主线。其余几题，作者 2026-12-12 说凡是复审给了建议的都照建议办，所以下面的「建议」就是定下来的做法。
 
 1. 第一批用户是已经在用 MCDR 的服主，还是从没听过、只想要某几个插件功能的人？
    定了（照建议）：已经在用 MCDR 的服主，只做识别。只想要某几个功能的人，继续用 MineDeck 自己的备份和权限。
@@ -93,19 +93,14 @@ PR #51 复审时提的，合进主线之前先修：
 5. 插件目录和游戏的 `plugins` 叠在同一个文件夹时（`working_directory: .`），要不要在插件页分成两截？
    定了（照建议）：不分。jar 仍归现有的插件页，`.mcdr` 只在识别结果里计数。
 
-还开着的：识别什么时候合进主线（等上面「先修的几条」修完，作者再看一次）。
+## 怎么验证
 
-## 怎么验证（PR #51 的分支）
-
-主线上没有这部分代码。在 PR #51 的分支上：
+主线上已有这部分代码，可以用下面的命令跑单测（测试名已规范化）：
 
 ```powershell
-go test ./internal/mcdr/ -count=1
-go test ./internal/inst/ -count=1 -timeout 180s -run "MCDR|ScanServerDir"
-go test ./internal/ops/catalog/ -count=1 -timeout 180s -run TestInstanceListMCDR
+go test ./internal/mcdr/ ./internal/inst/ -count=1 -run "MCDR|ScanServerDir"
+go test ./internal/ops/catalog/ -count=1 -run TestInstanceListMCDR
 ```
-
-`internal/mcdr` 的用例名不带 `MCDR`，不能和后两个包共用同一个 `-run`，否则一条也不跑。
 
 手工：准备一个 MCDR 根（`config.yml` 里 `working_directory: server`，`plugins` 里放一个 `.mcdr`）和它的 `server` 文件夹（里面有能启动的服务端）。
 

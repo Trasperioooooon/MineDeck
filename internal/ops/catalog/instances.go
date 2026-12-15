@@ -84,13 +84,15 @@ type instSummary struct {
 	AutoStart bool `json:"autoStart,omitempty"`
 	// MCDR 目录对得上 MCDReforged 时才有。只读，不表示 MineDeck 会启动 MCDR。
 	MCDR *mcdr.Info `json:"mcdr,omitempty"`
+	// MCDRNoticeDismissed 用户已关闭详情页头的 MCDR 提示（记在 instance.json 里，该服务器不再显示页头提示）。
+	MCDRNoticeDismissed bool `json:"mcdrNoticeDismissed,omitempty"`
 }
 
 func summarize(i *inst.Instance) instSummary {
-	return summarizeWith(nil, i)
+	return summarizeWith(nil, nil, i)
 }
 
-func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
+func summarizeWith(mgr *inst.Manager, mcdrCache *mcdr.Cache, i *inst.Instance) instSummary {
 	motd := ""
 	maxP := 20
 	if p, err := inst.LoadProps(i.PropsPath()); err == nil {
@@ -139,8 +141,9 @@ func summarizeWith(mgr *inst.Manager, i *inst.Instance) instSummary {
 		LanBroadcast:  i.LanBroadcastSnapshot() && lanHold == "", LanBroadcastHold: lanHold,
 		IconURL:      iconURL,
 		ReinstallWhy: inst.ReinstallBlock(snap), ReinstallJava: reJavaTo, ReinstallJavaFrom: reJavaFrom, CoreForeign: inst.CoreForeignOf(snap),
-		AutoStart: snap.Policies.AutoStart,
-		MCDR:      mcdr.Inspect(i.Dir),
+		AutoStart:           snap.Policies.AutoStart,
+		MCDR:                mcdrCache.Inspect(i.Dir),
+		MCDRNoticeDismissed: snap.MCDRNoticeDismissed,
 	}
 }
 
@@ -187,12 +190,12 @@ func (c *cat) instanceOps() {
 			"uptimeSec 是这次启动以来过了多少秒（启动中、运行中、停止中都算，停着为 0）；startStep 为 world 表示启动中已经开始加载存档；" +
 			"lastStartedAt 是上次启动的时间（从没启动过时省略），totalUptimeSec 是历史累计运行秒数（没停着时含这一次已经过的，为 0 时省略）；" +
 			"autoStart 为 true 表示开了「随 MineDeck 启动」（MineDeck 每次启动时自动启动它，见 instance.policies.set）。" +
-			"mcdr 仅在目录对得上 MCDReforged 时出现（where 为 self / parent / root / unset）：只读识别，MineDeck 不会启动 MCDR，也不会读改 permission.yml；" +
-			"!! 插件在 MineDeck 直接启动时不加载。不要据此去执行 !! 指令、安装 Python 或下载 MCDR 插件。",
+			"mcdr 仅在目录对得上 MCDReforged 时出现（where 为 self / parent / root）：只读识别，MineDeck 不会启动 MCDR，只看 permission.yml 的默认权限档，不读名单、不修改；" +
+			"!! 插件不会加载。不要据此执行 !! 指令、安装 Python 或下载 MCDR 插件。",
 		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
 			out := []instSummary{}
 			for _, i := range c.Mgr.List() {
-				out = append(out, summarizeWith(c.Mgr, i))
+				out = append(out, summarizeWith(c.Mgr, c.mcdrCache, i))
 			}
 			return out, nil
 		},
@@ -662,21 +665,24 @@ func (c *cat) instanceOps() {
 	})
 
 	type settingsArgs struct {
-		Inst            string    `json:"inst"`
-		XmxMB           int       `json:"xmxMb"`
-		XmsMB           int       `json:"xmsMb"`
-		ConsoleEncoding string    `json:"consoleEncoding"`
-		ExtraJVM        *[]string `json:"extraJvm"`
+		Inst                string    `json:"inst"`
+		XmxMB               int       `json:"xmxMb"`
+		XmsMB               int       `json:"xmsMb"`
+		ConsoleEncoding     string    `json:"consoleEncoding"`
+		ExtraJVM            *[]string `json:"extraJvm"`
+		MCDRNoticeDismissed *bool     `json:"mcdrNoticeDismissed"`
 	}
 	c.reg.Register(&ops.Op{
 		Name: "instance.settings.set", Title: "修改启动与内存", Level: ops.Write,
 		Desc: "改最大 / 最小内存、控制台编码、自定义 JVM 参数，并重新生成启动脚本；下次启动生效。",
 		Params: withInst(map[string]*ops.Schema{
-			"xmxMb":           ops.Integer("最大内存（MB），不低于 512；0 表示不改"),
-			"xmsMb":           ops.Integer("最小内存（MB）；不合理时按 min(1024, 最大内存) 算"),
-			"consoleEncoding": ops.String("控制台编码：auto、utf-8、gbk；空表示不改"),
-			"extraJvm":        ops.Array("自定义 JVM 参数，一行一个，传了就整体替换（老版本的 log4shell 缓解参数始终保留）", ops.String("一个参数")),
+			"xmxMb":               ops.Integer("最大内存（MB），不低于 512；0 表示不改"),
+			"xmsMb":               ops.Integer("最小内存（MB）；不合理时按 min(1024, 最大内存) 算"),
+			"consoleEncoding":     ops.String("控制台编码：auto、utf-8、gbk；空表示不改"),
+			"extraJvm":            ops.Array("自定义 JVM 参数，一行一个，传了就整体替换（老版本的 log4shell 缓解参数始终保留）", ops.String("一个参数")),
+			"mcdrNoticeDismissed": ops.Boolean("是否关闭详情页头的 MCDR 提示（仅人工界面使用）"),
 		}),
+		HumanParams: []string{"mcdrNoticeDismissed"},
 		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
 			p, err := bind[settingsArgs](a)
 			if err != nil {
@@ -728,7 +734,7 @@ func (c *cat) instanceOps() {
 					return nil, err
 				}
 			}
-			res, err := c.Mgr.UpdateSettingsWithResult(p.Inst, p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM)
+			res, err := c.Mgr.UpdateSettingsFull(p.Inst, p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM, p.MCDRNoticeDismissed)
 			if err != nil {
 				return nil, err
 			}

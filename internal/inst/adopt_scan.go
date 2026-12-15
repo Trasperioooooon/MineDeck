@@ -346,6 +346,9 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 		if info.Where == mcdr.WhereParent {
 			sc.Notes = append(sc.Notes, "选择「复制到 MineDeck」时只复制这个游戏文件夹，MCDR 的 config.yml、permission.yml 和插件留在原处，不会被复制，也不会被改写。")
 		}
+		if info.Where == mcdr.WhereParent || info.Where == mcdr.WhereSelf {
+			sc.Notes = append(sc.Notes, "选择「在原位置接管」时会改写游戏文件夹里的 run.bat（原有的另存）和 Forge / NeoForge 的 user_jvm_args.txt，若 MCDR 的 start_command 直接运行该脚本会受影响；再用 MCDR 启动时，端口已被占用会拦下。")
+		}
 	}
 	return sc, nil
 }

@@ -809,4 +809,67 @@ module.exports = {
     t.eq("tunnel" in lanMapReq, false, "#2 局域网地图建服请求不应携带 tunnel");
     t.eq("root" in lanMapReq, false, "#2 局域网地图建服请求不应携带 root");
   },
+
+  "接管本地服：MCDR 根目录拦截、封面强调色标签无重复悬停，第二步无长句重复且区分复制与原位置": async t => {
+    const page = await t.open("#/import/adopt");
+    await page.waitForSelector("#imp-adopt-path");
+
+    // 1. 选中 MCDR 根目录：拦截并提示改选 server 子文件夹
+    await page.fill("#imp-adopt-path", "D:\\MCServers\\mcdr-root");
+    await page.click("#imp-adopt-scan-btn");
+    await page.waitForSelector(".imp-dz.is-bad");
+    const errText = await page.textContent(".imp-dzs.is-bad");
+    t.ok(errText.includes("MCDReforged") && errText.includes("「server」"), "选中 MCDR 根目录应拦下并提示改选 server：" + errText);
+
+    // 2. 改选 MCDR 下属游戏文件夹（同时带 MCSM 路径段，便于同屏对比两枚强调色标签样式）
+    await page.fill("#imp-adopt-path", "D:\\MCSM\\mcdr\\InstanceData\\abc123");
+    await page.click("#imp-adopt-scan-btn");
+    await page.waitForSelector("#imp-adopt-mcdr");
+    await page.waitForSelector("#imp-adopt-mcsm");
+
+    const tagCheck = await page.evaluate(() => {
+      const mcdr = document.getElementById("imp-adopt-mcdr");
+      const mcsm = document.getElementById("imp-adopt-mcsm");
+      const ms = getComputedStyle(mcdr);
+      const cs = getComputedStyle(mcsm);
+      return {
+        text: mcdr.textContent.trim(),
+        tip: mcdr.getAttribute("data-tip"),
+        title: mcdr.getAttribute("title"),
+        sameBg: ms.backgroundColor === cs.backgroundColor,
+        sameColor: ms.color === cs.color,
+        mcdrColors: [ms.backgroundColor, ms.color],
+        mcsmColors: [cs.backgroundColor, cs.color],
+      };
+    });
+    t.eq(tagCheck.text, "已识别 MCDR", "封面应显示「已识别 MCDR」标签");
+    t.eq(tagCheck.tip, null, "封面 MCDR 标签不应带重复长悬停 data-tip");
+    t.eq(tagCheck.title, null, "封面 MCDR 标签不应带重复长悬停 title");
+    t.ok(tagCheck.sameBg && tagCheck.sameColor, `「已识别 MCDR」应使用与「已识别 MCSManager 名称」一致的强调色：${JSON.stringify(tagCheck)}`);
+
+    // 识别结果备注里保留完整说明，并包含复制与原位置接管说明（含端口占用）
+    const notesText = await page.textContent(".imp-notes");
+    t.ok(notesText.includes("!! 插件不会加载") && notesText.includes("只看 permission.yml 的默认权限档"), "识别结果备注应保留完整 MCDR 说明：" + notesText);
+    t.ok(notesText.includes("只复制这个游戏文件夹") && notesText.includes("再用 MCDR 启动时，端口已被占用会拦下"), "识别结果备注应区分复制与原位置说明：" + notesText);
+
+    // 3. 第二步（默认复制模式）：无重复长说明，提示复制只复制游戏文件夹
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector("#imp-adopt-mcdr-step");
+    const copyStep = (await page.textContent("#imp-adopt-mcdr-step")).trim();
+    t.ok(copyStep.includes("只复制游戏文件夹") && copyStep.includes("留在原处"), "复制模式第二步应说明只复制游戏文件夹：" + copyStep);
+    t.ok(!copyStep.includes("!! 插件不会加载") && !copyStep.includes("permission.yml"), "第二步不应重复识别结果里的长说明：" + copyStep);
+
+    // 4. 返回第一步改为「在原位置接管」，再进第二步：提示改为原位置说明（run.bat + 端口占用），仍不重复长句
+    await page.click("#wnav .wbtn-back");
+    await page.waitForSelector("#imp-adopt-place");
+    await page.click('#imp-adopt-place .k-seg-opt[data-value="inplace"]');
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector("#imp-adopt-mcdr-step");
+    const inplaceStep = (await page.textContent("#imp-adopt-mcdr-step")).trim();
+    t.ok(inplaceStep.includes("原位置接管") && inplaceStep.includes("run.bat") && inplaceStep.includes("端口占用"), "原位置模式第二步应提示脚本改写与端口占用：" + inplaceStep);
+    t.ok(!inplaceStep.includes("!! 插件不会加载") && !inplaceStep.includes("permission.yml"), "原位置第二步不应重复长说明：" + inplaceStep);
+
+    t.eq(t.errors.filter(e => !/400 \(Bad Request\)/.test(e)), [], "除预期的 MCDR 根目录 400 拦截外不应有页面报错");
+    t.allowErrors = true;
+  },
 };

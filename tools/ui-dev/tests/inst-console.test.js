@@ -673,6 +673,51 @@ module.exports = {
     }
     // 存好以后顺手刷新页头、紧接着离开这一页：刷新离开就算了，不冒没人接的 PageLeft（跑完统一查页面报错）
   },
+
+  "页头 MCDR 提示显示、点关闭持久化到实例设置，刷新或重进不再出现": async t => {
+    const mcdrInfo = {
+      where: "parent",
+      workingDirectory: "server",
+      handler: "bukkit_handler",
+      plugins: 2,
+      hasPermission: true,
+      note: "上一级文件夹是 MCDReforged（MCDR）根目录，working_directory 指向这里。MineDeck 直接启动游戏核心，不会启动 MCDR，!! 插件不会加载；只看 permission.yml 的默认权限档，不读名单、不修改，也不接入 !! 指令。",
+    };
+    await t.state({ inst: { name: "机械动力整合包", mcdr: mcdrInfo } });
+    const page = await t.open(instUrl("机械动力整合包", "console"));
+    await page.waitForSelector(".in-ntc");
+    t.ok((await page.textContent(".in-ntc")).includes("有 MCDR 配置，直接启动不会加载 !! 插件"), "页头应显示 MCDR 提示胶囊");
+
+    // 展开提示浮层核对完整说明与插件计数
+    await page.click(".in-ntc .in-ntc-t");
+    await page.waitForSelector(".in-ntp");
+    const full = await page.textContent(".in-ntp");
+    t.ok(full.includes("只看 permission.yml 的默认权限档") && full.includes("认得出 2 个 MCDR 插件文件"), "展开浮层应展示完整 MCDR 说明与插件数：" + full);
+
+    // 点关闭按钮：发 PUT /api/instances/{name}/settings { mcdrNoticeDismissed: true }，提示消失
+    await page.click('.in-ntp button[aria-label="关闭 MCDR 提示"]');
+    await t.until(async () => (await page.locator(".in-ntc").count()) === 0, "点关闭后页头 MCDR 提示应消失");
+    t.eq(t.mock.state.lastSettingsPut, { inst: "机械动力整合包", mcdrNoticeDismissed: true }, "关闭应走实例设置接口持久化 mcdrNoticeDismissed");
+
+    // 验证列表接口仍保留 mcdr 且持久化了 mcdrNoticeDismissed: true
+    const listed = await page.evaluate(() => fetch("/api/instances", { headers: { "X-Token": "mock" } })
+      .then(r => r.json()).then(j => j.data.find(x => x.name === "机械动力整合包")));
+    t.ok(listed && listed.mcdr && listed.mcdrNoticeDismissed === true, "列表应保留 mcdr 并持久化 mcdrNoticeDismissed: true");
+
+    // 刷新页面不再出现
+    await page.reload();
+    await page.waitForSelector(".in-head");
+    await page.waitForTimeout(200);
+    t.eq(await page.locator(".in-ntc").count(), 0, "刷新后已关闭的 MCDR 提示不应再出现");
+
+    // 切走再重进详情页不再出现
+    await page.evaluate(() => { location.hash = "#/"; });
+    await page.waitForSelector(".hm-grid, .hm-empty, .hm-page");
+    await page.evaluate(h => { location.hash = h; }, instUrl("机械动力整合包", "console"));
+    await page.waitForSelector(".in-head");
+    await page.waitForTimeout(200);
+    t.eq(await page.locator(".in-ntc").count(), 0, "离开再重进详情页后 MCDR 提示不应再出现");
+  },
 };
 
 // ---- 重新安装核心（B5-34）用例共用 ----

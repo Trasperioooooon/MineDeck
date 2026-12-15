@@ -55,6 +55,8 @@ type Settings struct {
 	// 原服这一项，老版本导出的包没记的记成是）；
 	// 重新安装核心以后记成 false。nil 是没记过：原地接管来的按是算（见 CoreForeignOf）。重新安装核心的确认框据此多一句提醒（B5-34）
 	CoreForeign *bool `json:"coreForeign,omitempty"`
+	// MCDRNoticeDismissed 用户已关闭详情页头的 MCDR 提示；记在 instance.json 里，这台服务器以后不再出现。
+	MCDRNoticeDismissed bool `json:"mcdrNoticeDismissed,omitempty"`
 }
 
 // WorldFrom 现在的世界是从哪份备份还原来的（可用性走查 R11）：详情页「世界与备份」页顶据此写「当前世界：从 某某时间 的备份还原」。
@@ -804,6 +806,12 @@ func (m *Manager) PreviewSettings(name string, xmxMB, xmsMB int, consoleEnc stri
 // UpdateSettingsWithResult 调整实例运行参数（内存、控制台编码、自定义 JVM 参数）、重新生成启动脚本，并返回补齐后的实际参数与说明（A28，A25 保存参数校验）。
 // xmxMB<=0 表示不修改内存；consoleEnc 为空表示不修改编码；extraJVM 为 nil 表示不修改 JVM 参数。
 func (m *Manager) UpdateSettingsWithResult(name string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string) (SettingsSaveResult, error) {
+	return m.UpdateSettingsFull(name, xmxMB, xmsMB, consoleEnc, extraJVM, nil)
+}
+
+// UpdateSettingsFull 同 UpdateSettingsWithResult，另支持保存详情页头 MCDR 提示关闭状态（mcdrNoticeDismissed 为 nil 表示不修改）。
+// 只更新 mcdrNoticeDismissed 时仅写回 instance.json，不重写启动脚本。
+func (m *Manager) UpdateSettingsFull(name string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, mcdrNoticeDismissed *bool) (SettingsSaveResult, error) {
 	i, err := m.Get(name)
 	if err != nil {
 		return SettingsSaveResult{}, err
@@ -822,14 +830,19 @@ func (m *Manager) UpdateSettingsWithResult(name string, xmxMB, xmsMB int, consol
 	if err != nil {
 		return SettingsSaveResult{}, err
 	}
+	if mcdrNoticeDismissed != nil {
+		next.MCDRNoticeDismissed = *mcdrNoticeDismissed
+	}
 	old := i.Settings
 	i.Settings = next
 	if err := m.saveInstance(i); err != nil {
 		i.Settings = old
 		return SettingsSaveResult{}, err
 	}
-	if err := writeRunBat(i); err != nil {
-		return SettingsSaveResult{}, err
+	if xmxMB > 0 || consoleEnc != "" || extraJVM != nil || mcdrNoticeDismissed == nil {
+		if err := writeRunBat(i); err != nil {
+			return SettingsSaveResult{}, err
+		}
 	}
 	return res, nil
 }

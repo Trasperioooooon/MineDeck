@@ -266,6 +266,25 @@ const TRANSFER_SUMMARY = {
   modList: ["fabric-api-0.110.0.jar", "lithium-0.14.2.jar", "sodium-0.6.0.jar"], pluginList: [],
   exportedAt: "2026-11-09 20:15", minedeckVersion: "3.0.0", fileBytes: 1073741824,
 };
+const MCDR_PARENT_INFO = {
+  where: "parent",
+  workingDirectory: "server",
+  handler: "bukkit_handler",
+  plugins: 2,
+  hasPermission: true,
+  note: "上一级文件夹是 MCDReforged（MCDR）根目录，working_directory 指向这里。MineDeck 直接启动游戏核心，不会启动 MCDR，!! 插件不会加载；只看 permission.yml 的默认权限档，不读名单、不修改，也不接入 !! 指令。",
+};
+const MCDR_COPY_NOTE = "选择「复制到 MineDeck」时只复制这个游戏文件夹，MCDR 的 config.yml、permission.yml 和插件留在原处，不会被复制，也不会被改写。";
+const MCDR_INPLACE_NOTE = "选择「在原位置接管」时会改写游戏文件夹里的 run.bat（原有的另存）和 Forge / NeoForge 的 user_jvm_args.txt，若 MCDR 的 start_command 直接运行该脚本会受影响；再用 MCDR 启动时，端口已被占用会拦下。";
+
+function applyMockMcdrScan(base, dir) {
+  if (/mcdr[\\/]/i.test(dir) || /(?:^|[\\/])mcdr$/i.test(dir)) {
+    base.mcdr = { ...MCDR_PARENT_INFO };
+    base.notes = [...(base.notes || []), MCDR_PARENT_INFO.note, MCDR_COPY_NOTE, MCDR_INPLACE_NOTE];
+  }
+  return base;
+}
+
 const ADOPT_SCAN = {
   dir: "E:\\MCServers\\create-pack", name: "create-pack", core: "neoforge", mc: "1.21.1", build: "21.1.265",
   launchTarget: "args:libraries/net/neoforged/neoforge/21.1.265/win_args.txt",
@@ -3792,13 +3811,15 @@ function handler(state, ui, portOf) {
         const i = state.instances.find(x => x.name === b.inst.name);
         if (i) {
           Object.assign(i, b.inst);
+          if ("mcdr" in b.inst && !b.inst.mcdr) delete i.mcdr;
+          if ("mcdrNoticeDismissed" in b.inst && !b.inst.mcdrNoticeDismissed) delete i.mcdrNoticeDismissed;
           if ("importPending" in b.inst) {
             delete state.instPending[b.inst.name];
             const n = Math.floor(Number(b.inst.importPending) || 0);
             if (n > 0) i.importPending = n; else delete i.importPending;
           }
         }
-      } // 改某台服务器的字段（adopted、javaMajor、importPending…）
+      } // 改某台服务器的字段（adopted、javaMajor、importPending、mcdr、mcdrNoticeDismissed…）
       if (b.importPending && typeof b.importPending === "object") {
         for (const [name, val] of Object.entries(b.importPending)) {
           const i = state.instances.find(x => x.name === name);
@@ -4206,7 +4227,9 @@ function handler(state, ui, portOf) {
         if (!dir) return err(res, 400, "请先选择服务器所在的文件夹");
         if (/^[A-Za-z]:\\?$/.test(dir)) return err(res, 400, "不能选整个磁盘，请选服务器所在的那个文件夹");
         if (/empty|空/.test(dir)) return err(res, 400, "这个文件夹里没找到服务端。它下面的「生存服」「模组服」像是服务器，请选到具体那一个文件夹");
-        return ok(res, { ...(state.adoptScan || ADOPT_SCAN), dir: dir.replace(/\\+$/, "") });
+        if (/mcdr-root/i.test(dir)) return err(res, 400, "这个文件夹是 MCDReforged（MCDR）的根目录，不是游戏服务端本身。游戏文件在「server」。请改选那个文件夹再接管。MineDeck 目前不会安装或启动 MCDR，接管后仍直接启动游戏核心");
+        const base = { ...(state.adoptScan || ADOPT_SCAN), notes: [...((state.adoptScan || ADOPT_SCAN).notes || [])], dir: dir.replace(/\\+$/, "") };
+        return ok(res, applyMockMcdrScan(base, dir));
       }
       if (p === "/api/adopt" && m === "POST") {
         const b = await readBody(req);
@@ -4375,11 +4398,17 @@ function handler(state, ui, portOf) {
       if (p === "/api/instances" && m === "GET") {
         // coreForeign 不原样带出去：仿真里重装完记成 false，真后端是 omitempty、为 true 时才有，由 coreReinstallFields 按原来那份算
         const data = insts().map(x => {
-          const { mods, backups, importPending, hasIcon, coreForeign, ...i } = x;
+          const { mods, backups, importPending, hasIcon, coreForeign, mcdrNoticeDismissed, ...i } = x;
           const lp = state.instPending[i.name];
           const pend = lp ? (lp.pending || []).length + (lp.skipped || []).length : Math.floor(Number(importPending) || 0);
           const iconExtra = hasIcon && !i.iconUrl ? { iconUrl: `/api/instances/${encodeURIComponent(i.name)}/icon?v=1730000000` } : {};
-          return { ...i, ...stage3InstExtra(state, i), ...coreReinstallFields(x), ...iconExtra, connectPort: i.connectPort ?? i.port, backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name, ...(pend > 0 ? { importPending: pend } : {}) };
+          return {
+            ...i, ...stage3InstExtra(state, i), ...coreReinstallFields(x), ...iconExtra,
+            connectPort: i.connectPort ?? i.port,
+            backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name,
+            ...(pend > 0 ? { importPending: pend } : {}),
+            ...(mcdrNoticeDismissed ? { mcdrNoticeDismissed: true } : {}),
+          };
         });
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         return res.end(JSON.stringify({ ok: true, data, duplicates: state.empty ? [] : (state.duplicateDirs || []), broken: state.empty ? [] : (state.brokenInstances || []), local: state.local !== false }));
@@ -4695,6 +4724,11 @@ function handler(state, ui, portOf) {
             if (Array.isArray(b.extraJvm)) i.extraJvm = nextJvm;
             if (b.xmxMb > 0) { i.xmxMb = nextXmx; i.xmsMb = nextXms; }
             if (b.consoleEncoding) i.consoleEncoding = nextEnc;
+            if (typeof b.mcdrNoticeDismissed === "boolean") {
+              if (b.mcdrNoticeDismissed) i.mcdrNoticeDismissed = true;
+              else delete i.mcdrNoticeDismissed;
+            }
+            state.lastSettingsPut = { inst: i.name, ...b };
           }
           return ok(res, { xmxMb: nextXmx, xmsMb: nextXms, extraJvm: nextJvm, launchArgs, ...(note ? { note } : {}) });
         }
@@ -5376,7 +5410,10 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     if (!dir) return err(res, 400, "请先选择服务器所在的文件夹"), true;
     if (/^[A-Za-z]:\\?$/.test(dir)) return err(res, 400, "不能选整个磁盘，请选服务器所在的那个文件夹"), true;
     if (/empty|空/.test(dir)) return err(res, 400, "这个文件夹里没找到服务端。它下面的「生存服」「模组服」像是服务器，请选到具体那一个文件夹"), true;
-    const base = { ...(state.adoptScan || ADOPT_SCAN), dir: dir.replace(/\\+$/, "") };
+    if (/mcdr-root/i.test(dir)) return err(res, 400, "这个文件夹是 MCDReforged（MCDR）的根目录，不是游戏服务端本身。游戏文件在「server」。请改选那个文件夹再接管。MineDeck 目前不会安装或启动 MCDR，接管后仍直接启动游戏核心"), true;
+    const srcScan = state.adoptScan || ADOPT_SCAN;
+    const base = { ...srcScan, notes: [...(srcScan.notes || [])], dir: dir.replace(/\\+$/, "") };
+    applyMockMcdrScan(base, dir);
     if (/InstanceData[\\/]([^\\/]+)$/i.test(dir)) {
       base.name = "社团二周目";
       base.mcsmNickname = "社团二周目";
@@ -6392,6 +6429,11 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       if (Array.isArray(b.extraJvm)) i.extraJvm = b.extraJvm.slice();
       if (b.xmxMb > 0) { i.xmxMb = nextXmx; i.xmsMb = nextXms; }
       if (b.consoleEncoding) i.consoleEncoding = nextEnc;
+      if (typeof b.mcdrNoticeDismissed === "boolean") {
+        if (b.mcdrNoticeDismissed) i.mcdrNoticeDismissed = true;
+        else delete i.mcdrNoticeDismissed;
+      }
+      state.lastSettingsPut = { inst: i.name, ...b };
     }
     const nextJvm = Array.isArray(b.extraJvm) ? b.extraJvm : (i.extraJvm || []);
     ok(res, {

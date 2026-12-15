@@ -2,8 +2,9 @@ package mcdr
 
 import "strings"
 
-// 只认 MCDR 配置里要用的那一小段 YAML：顶层标量、顶层列表（块式或一行方括号）。
-// 不展开锚点、不读多行字符串（|、>）。认不全就当没认出，避免把别的 config.yml 说成 MCDR。
+// 只认 MCDR 配置里要用的那一小段 YAML：顶层标量（含块标量 | / >）、顶层列表（块式或单行方括号）。
+// 有意不支持锚点、带引号的键名（如 "start_command":）和跨行行内列表（[\n...\n]）：
+// 漏判比误判安全，认不全就当没认出，避免把别的 config.yml 说成 MCDR。
 
 const (
 	ykMissing byte = iota
@@ -38,6 +39,27 @@ func parseTop(src string) map[string]yval {
 			continue
 		}
 		i++
+		if style, isBlock := parseBlockHeader(rest); isBlock {
+			var blockLines []string
+			for i < len(lines) {
+				kin, kc := splitIndent(lines[i])
+				if kc == "" {
+					i++
+					continue
+				}
+				if kin <= indent {
+					break
+				}
+				blockLines = append(blockLines, kc)
+				i++
+			}
+			sep := "\n"
+			if style == '>' {
+				sep = " "
+			}
+			out[key] = yval{kind: ykScalar, scalar: strings.Join(blockLines, sep)}
+			continue
+		}
 		var kids []string
 		for i < len(lines) {
 			kin, kc := splitIndent(lines[i])
@@ -91,6 +113,28 @@ func splitKey(content string) (key, rest string, ok bool) {
 		}
 	}
 	return "", "", false
+}
+
+// parseBlockHeader 识别合法的 YAML 块标量头：| 或 >，可带可选的裁剪符（- / +）
+// 与 1–9 缩进指示（两者顺序不限），行尾可有空白分隔的 # 注释。
+func parseBlockHeader(rest string) (byte, bool) {
+	hdr := stripComment(rest)
+	if len(hdr) == 0 || (hdr[0] != '|' && hdr[0] != '>') {
+		return 0, false
+	}
+	seenChomp, seenIndent := false, false
+	for i := 1; i < len(hdr); i++ {
+		c := hdr[i]
+		switch {
+		case (c == '-' || c == '+') && !seenChomp:
+			seenChomp = true
+		case c >= '1' && c <= '9' && !seenIndent:
+			seenIndent = true
+		default:
+			return 0, false
+		}
+	}
+	return hdr[0], true
 }
 
 func classify(rest string, kids []string) yval {
