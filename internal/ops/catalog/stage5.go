@@ -289,9 +289,7 @@ func (c *cat) aiStage5Ops() {
 			if err := c.AI.SetReadFiles(ai.ReadFilesMode(p.Mode)); err != nil {
 				return nil, ops.Errorf(400, "%s", err.Error())
 			}
-			v := c.AI.View()
-			v.Local = caller.Local
-			return v, nil
+			return c.aiView(caller), nil
 		},
 	})
 }

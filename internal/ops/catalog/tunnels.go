@@ -97,7 +97,7 @@ func (c *cat) tunnelOps() {
 		Name: "tunnel.update", Title: "修改隧道", Level: ops.HumanOnly,
 		Desc:   "只改传了的项（运行中不能改）；凭据不传或留空表示不改，要删掉存着的凭据传 clearCredential；公网地址是运行中记下的，这里不改。",
 		Params: ops.Object(updateFields, "id"),
-		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			// 只取传了的项（两个窗口同时开着时，没刷新的那一边只发自己改的，不把另一边刚存的改回去，2026-11-17）。
 			// clearCredential 不是隧道配置，单独取出来；请求里带了 publicAddr 也不收（Patch 里没有这一项）
 			t, err := bind[struct {
@@ -113,40 +113,49 @@ func (c *cat) tunnelOps() {
 				if err != nil {
 					return nil, err
 				}
-				targetIP := old.LocalIP
+				merged := old
 				if t.LocalIP != nil {
-					targetIP = *t.LocalIP
+					merged.LocalIP = *t.LocalIP
 				}
-				if err := tunnel.CheckNonLocalIP(targetIP); err != nil {
+				if t.Provider != nil {
+					merged.Provider = *t.Provider
+				}
+				if t.ProxyID != nil {
+					merged.ProxyID = *t.ProxyID
+				}
+				if t.LocalPort != nil {
+					merged.LocalPort = *t.LocalPort
+				}
+				if t.Purpose != nil {
+					merged.Purpose = *t.Purpose
+				}
+				if t.AutoStart != nil {
+					merged.AutoStart = *t.AutoStart
+				}
+				if err := tunnel.CheckNonLocalIP(merged.LocalIP); err != nil {
 					return nil, ops.Errorf(403, "%s", err.Error())
 				}
 				if isLinuxHeadless() {
-					targetProvider := strings.ToLower(strings.TrimSpace(old.Provider))
-					if t.Provider != nil {
-						targetProvider = strings.ToLower(strings.TrimSpace(*t.Provider))
-					}
+					targetProvider := strings.ToLower(strings.TrimSpace(merged.Provider))
 					if t.ProxyID != nil && strings.TrimSpace(*t.ProxyID) != strings.TrimSpace(old.ProxyID) {
 						return nil, ops.Errorf(403, "非本机请求禁止直接修改平台隧道编号，请改用穿透账户导入或迁移功能以核验本地端口")
 					}
 					if (targetProvider == frpacct.OpenFrp || targetProvider == frpacct.NatFrp) && targetProvider != strings.ToLower(strings.TrimSpace(old.Provider)) {
 						return nil, ops.Errorf(403, "非本机请求禁止在此切换为平台隧道，请改用穿透账户导入或迁移功能")
 					}
-					targetPurpose := old.Purpose
-					if t.Purpose != nil {
-						targetPurpose = *t.Purpose
-					}
 					if targetProvider == "custom" {
-						targetPort := old.LocalPort
-						if t.LocalPort != nil {
-							targetPort = *t.LocalPort
-						}
-						if err := checkNonLocalTunnelTarget(c, caller, targetProvider, "", targetIP, targetPort, targetPurpose, false); err != nil {
+						if err := checkNonLocalTunnelTarget(c, caller, targetProvider, "", merged.LocalIP, merged.LocalPort, merged.Purpose, false); err != nil {
 							return nil, err
 						}
 					} else if t.LocalPort != nil && *t.LocalPort != 0 {
-						if err := c.checkNonLocalAllowedTunnelPort(*t.LocalPort, targetPurpose); err != nil {
+						if err := c.checkNonLocalAllowedTunnelPort(*t.LocalPort, merged.Purpose); err != nil {
 							return nil, ops.Errorf(403, "%s", err.Error())
 						}
+					}
+				}
+				if merged.AutoStart {
+					if err := c.checkNonLocalTunnelRunTarget(ctx, caller, merged); err != nil {
+						return nil, err
 					}
 				}
 			}

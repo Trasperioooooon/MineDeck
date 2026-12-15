@@ -474,6 +474,7 @@ func TestLoginLimiterProgressionStrictModeAndBuckets(t *testing.T) {
 }
 
 func TestSessionHardeningSingleSourceCookieAndSSECancel(t *testing.T) {
+	t.Cleanup(app.SetLinuxHeadlessForTest(true))
 	env := newSecurityEnv(t)
 	hash, err := app.HashAccessPassword(testStrongPass)
 	if err != nil {

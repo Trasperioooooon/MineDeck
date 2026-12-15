@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -97,7 +98,7 @@ func (m *sessionManager) now() time.Time {
 }
 
 func sessionsFilePath() string {
-	if app.Base == "" {
+	if app.Base == "" || !app.IsLinuxHeadless() {
 		return ""
 	}
 	return filepath.Join(app.DataDir(), sessionsFilename)
@@ -216,13 +217,13 @@ func (m *sessionManager) pruneExpiredLocked(now time.Time) (changed bool, expire
 	return changed, expiredIDs
 }
 
-func (m *sessionManager) persistLocked() {
+func (m *sessionManager) persistLocked() error {
 	p := sessionsFilePath()
 	if p == "" || !app.StorageReady() {
-		return
+		return nil
 	}
 	if _, err := app.EnsureDataDir(); err != nil {
-		return
+		return err
 	}
 	list := make([]*SessionRecord, 0, len(m.byID))
 	for _, rec := range m.byID {
@@ -232,27 +233,60 @@ func (m *sessionManager) persistLocked() {
 	sort.Slice(list, func(i, j int) bool {
 		return list[i].LastActiveAt.After(list[j].LastActiveAt)
 	})
-	b, _ := json.MarshalIndent(sessionsDisk{
+	b, err := json.MarshalIndent(sessionsDisk{
 		Version:            1,
 		PasswordHashDigest: digestPasswordHash(app.GetConfig().AccessPasswordHash),
 		Sessions:           list,
 	}, "", "  ")
-	_ = atomicfile.Write(p, b, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := atomicfile.Write(p, b, 0o600); err != nil {
+		return err
+	}
 	m.lastSave = m.now()
+	return nil
 }
 
 // Create 生成新设备会话，返回完整会话记录及仅此次下发给 Cookie 的 32 字节原始令牌明文。
 func (m *sessionManager) Create(ip, ua string, weakPw bool) (rec SessionRecord, rawToken string) {
+	m.mu.Lock()
+	m.ensureLoadedLocked()
+	cp, raw, kicked := m.createLocked(ip, ua, weakPw)
+	m.mu.Unlock()
+
+	for _, sid := range kicked {
+		m.closeSSEForSession(sid)
+	}
+	return cp, raw
+}
+
+// CreateIfPasswordHashMatches 在持有会话锁期间复核当前配置仍启用远程访问且密码哈希未变，
+// 一致才建会话并落盘；若并发期间已被改密或关闭远程访问则拒绝建会话返回 ok=false。
+func (m *sessionManager) CreateIfPasswordHashMatches(expectedHash, ip, ua string, weakPw bool) (rec SessionRecord, rawToken string, ok bool) {
+	m.mu.Lock()
+	m.ensureLoadedLocked()
+	curCfg := app.GetConfig()
+	if !remoteAccessEnabled(curCfg) || expectedHash == "" || curCfg.AccessPasswordHash != expectedHash {
+		m.mu.Unlock()
+		return SessionRecord{}, "", false
+	}
+	cp, raw, kicked := m.createLocked(ip, ua, weakPw)
+	m.mu.Unlock()
+
+	for _, sid := range kicked {
+		m.closeSSEForSession(sid)
+	}
+	return cp, raw, true
+}
+
+func (m *sessionManager) createLocked(ip, ua string, weakPw bool) (rec SessionRecord, rawToken string, kicked []string) {
 	rawToken = newRandomHex(32)
 	id := newRandomHex(6) // 12 hex chars
 	csrf := newRandomHex(32)
 	now := m.now().UTC()
 
-	m.mu.Lock()
-	m.ensureLoadedLocked()
 	_, expiredIDs := m.pruneExpiredLocked(now)
-
-	var kicked []string
 	kicked = append(kicked, expiredIDs...)
 	for len(m.byID) >= sessionMaxActive {
 		var oldest *SessionRecord
@@ -283,14 +317,8 @@ func (m *sessionManager) Create(ip, ua string, weakPw bool) (rec SessionRecord, 
 	}
 	m.byID[r.ID] = r
 	m.byHash[r.TokenHash] = r
-	m.persistLocked()
-	cp := *r
-	m.mu.Unlock()
-
-	for _, sid := range kicked {
-		m.closeSSEForSession(sid)
-	}
-	return cp, rawToken
+	_ = m.persistLocked()
+	return *r, rawToken, kicked
 }
 
 // Authenticate 验证原始会话令牌（仅由服务端比较 SHA-256 摘要），有效则返回副本并节流刷新活跃时间。
@@ -362,12 +390,18 @@ func (m *sessionManager) Revoke(sessionID, actorIP, ua, eventName, detail string
 
 // ClearAll 清空所有设备会话并立即断开全部非本机 SSE 长连接。
 func (m *sessionManager) ClearAll(actorIP, ua, detail string) int {
+	n, _ := m.ClearAllStrict(actorIP, ua, detail)
+	return n
+}
+
+// ClearAllStrict 清空所有设备会话、断开全部非本机 SSE 长连接，并返回会话表写盘错误（供 CLI / _local 路由准确报错）。
+func (m *sessionManager) ClearAllStrict(actorIP, ua, detail string) (int, error) {
 	m.mu.Lock()
 	m.ensureLoadedLocked()
 	n := len(m.byID)
 	m.byID = make(map[string]*SessionRecord)
 	m.byHash = make(map[string]*SessionRecord)
-	m.persistLocked()
+	persistErr := m.persistLocked()
 	m.mu.Unlock()
 
 	m.closeAllNonLocalSSE()
@@ -379,7 +413,7 @@ func (m *sessionManager) ClearAll(actorIP, ua, detail string) int {
 			Detail: detail,
 		})
 	}
-	return n
+	return n, persistErr
 }
 
 // RotateAfterPasswordChange 网页已登录会话修改密码后：踢掉其他所有设备并断开其 SSE，同时为当前会话换发新令牌与新 CSRF 令牌（防会话固定）。
@@ -691,6 +725,11 @@ func (m *sessionManager) closeAllLocalSSE() {
 	}
 }
 
+// RemoteAccessEnabled 返回当前配置是否启用了远程访问密码登录。
+func RemoteAccessEnabled(cfg app.Config) bool {
+	return remoteAccessEnabled(cfg)
+}
+
 func remoteAccessEnabled(cfg app.Config) bool {
 	if cfg.AccessPasswordHash == "" {
 		return false
@@ -700,13 +739,13 @@ func remoteAccessEnabled(cfg app.Config) bool {
 }
 
 // useHostCookieOnly 返回是否必须严格仅使用 __Host-minedeck_session 并忽略 amh_session。
-// 注：public 模式下仅直连回环明文 HTTP 允许使用写下的 amh_session（也可兼容带入 __Host-minedeck_session）；
-// 经 HTTPS 或非直连回环请求仍严格仅认 __Host-minedeck_session。
-func useHostCookieOnly(info reqAuthInfo, cfg app.Config) bool {
+// 注：仅看本次请求实际生效的运行模式 info.Mode，避免 public 降级为 lan 明文 HTTP 后登录死循环；
+// 经 HTTPS 或实际生效为 public 且非直连回环的请求仍严格仅认 __Host-minedeck_session。
+func useHostCookieOnly(info reqAuthInfo, _ app.Config) bool {
 	if info.IsHTTPS {
 		return true
 	}
-	return (info.Mode == app.ListenModePublic || cfg.EffectiveListenMode() == app.ListenModePublic) && !info.DirectLocal
+	return info.Mode == app.ListenModePublic && !info.DirectLocal
 }
 
 func readSessionCookie(r *http.Request, info reqAuthInfo, cfg app.Config) string {
@@ -731,17 +770,17 @@ func readSessionCookie(r *http.Request, info reqAuthInfo, cfg app.Config) string
 }
 
 func writeSessionCookie(w http.ResponseWriter, r *http.Request, info reqAuthInfo, rawToken string, expiresAt time.Time) {
-	maxAge := int(sessionIdleExpiry.Seconds())
-	if rem := int(time.Until(expiresAt).Seconds()); rem > 0 && rem < maxAge {
-		maxAge = rem
-	}
 	c := &http.Cookie{
 		Name:     sessionCookieHTTP,
 		Value:    rawToken,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   maxAge,
+	}
+	if app.IsLinuxHeadless() {
+		if rem := expiresAt.Sub(sessions.now()); rem > 0 {
+			c.MaxAge = int(math.Ceil(rem.Seconds()))
+		}
 	}
 	if info.IsHTTPS {
 		c.Name = sessionCookieHTTPS

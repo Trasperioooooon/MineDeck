@@ -38,10 +38,11 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 		body["canManage"] = canManage
 		body["remoteSwitchLocked"] = remoteSwitchLocked
 		if info.Session != nil {
+			weakPw := app.IsLinuxHeadless() && info.Session.WeakPassword
 			body["authMode"] = "session"
 			body["csrfToken"] = info.Session.CSRFToken
 			body["sessionId"] = info.Session.ID
-			body["weakPassword"] = info.Session.WeakPassword
+			body["weakPassword"] = weakPw
 		} else {
 			body["authMode"] = "token"
 		}
@@ -68,7 +69,7 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 			if info.Session != nil {
 				data["csrfToken"] = info.Session.CSRFToken
 				data["sessionId"] = info.Session.ID
-				data["weakPassword"] = info.Session.WeakPassword
+				data["weakPassword"] = app.IsLinuxHeadless() && info.Session.WeakPassword
 			}
 			if n, has := body["unseenAuthAlerts"]; has {
 				data["unseenAuthAlerts"] = n
@@ -114,6 +115,9 @@ func (s *Server) handleSetConfig(w http.ResponseWriter, r *http.Request) {
 					writeSessionCookie(w, r, info, rawTok, rec.ExpiresAt)
 					body["csrfToken"] = rec.CSRFToken
 					body["weakPassword"] = false
+				} else {
+					sessions.ClearAll(ipStr, r.UserAgent(), "修改访问密码时当前会话已失效，现有会话全部下线")
+					clearSessionCookies(w)
 				}
 			} else {
 				sessions.ClearAll(info.ClientIP.Unmap().String(), r.UserAgent(), "修改访问密码，现有会话全部下线")

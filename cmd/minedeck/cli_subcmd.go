@@ -411,12 +411,16 @@ func runSetupCmd(globalDir string, args []string) error {
 			return err
 		}
 	}
+	var selfCertPEM, selfKeyPEM []byte
 	if wantSelfSigned && certPath == "" {
-		c, k, fp, _, err := generateSelfSignedCert(dataDir, hosts, mode == app.ListenModeLAN)
+		cPEM, kPEM, fp, _, err := web.BuildSelfSignedCert(hosts, mode == app.ListenModeLAN)
 		if err != nil {
 			return fmt.Errorf("生成自签名 HTTPS 证书失败：%w", err)
 		}
-		certPath, keyPath, fingerprint = c, k, fp
+		selfCertPEM, selfKeyPEM = cPEM, kPEM
+		certPath = filepath.Join(dataDir, "data", app.SelfSignedCertFilename)
+		keyPath = filepath.Join(dataDir, "data", app.SelfSignedKeyFilename)
+		fingerprint = fp
 	}
 
 	// 若用户填的地址未带端口且非反代直连非常规端口，为 allowedHosts 自动补齐当前端口（去重）
@@ -451,13 +455,19 @@ func runSetupCmd(globalDir string, args []string) error {
 		if err := callLocalSocketFn(dataDir, "/_local/config", payload, &res); err != nil {
 			return err
 		}
+		if len(selfCertPEM) > 0 {
+			if _, _, err := web.WriteSelfSignedCertPEM(dataDir, selfCertPEM, selfKeyPEM); err != nil {
+				return fmt.Errorf("写入自签名 HTTPS 证书失败：%w", err)
+			}
+		}
 		restartRequired = res.Data.RestartRequired
 		return nil
 	}, func() error {
 		if _, err := web.LoadOrCreateLocalToken(); err != nil {
 			return err
 		}
-		if _, err := app.UpdateConfig(func(c *app.Config) error {
+		prevCfg := app.GetConfig()
+		if _, err := app.UpdateConfigStrict(func(c *app.Config) error {
 			c.ListenMode = mode
 			c.ListenLAN = mode != app.ListenModeLocal
 			c.LocalPort = *localPortFlag
@@ -473,7 +483,16 @@ func runSetupCmd(globalDir string, args []string) error {
 		}); err != nil {
 			return err
 		}
-		return atomicfile.Write(filepath.Join(app.DataDir(), "sessions.json"), []byte("{\"version\":1,\"sessions\":[]}\n"), 0o600)
+		if len(selfCertPEM) > 0 {
+			if _, _, err := web.WriteSelfSignedCertPEM(dataDir, selfCertPEM, selfKeyPEM); err != nil {
+				_, _ = app.UpdateConfigStrict(func(c *app.Config) error {
+					*c = prevCfg
+					return nil
+				})
+				return fmt.Errorf("写入自签名 HTTPS 证书失败：%w", err)
+			}
+		}
+		return clearOfflineSessionsFile()
 	})
 	if err != nil {
 		return err
@@ -518,6 +537,19 @@ func hasExplicitPort(h string) bool {
 	return web.HasExplicitPort(h)
 }
 
+// clearOfflineSessionsFile 离线 CLI 清空持久化会话文件：
+// Linux 无界面版始终原子覆写空会话表并上抛写盘错误；
+// Windows（非 Linux 无界面版）不凭空新建 sessions.json，仅在已有残留文件时覆盖清空。
+func clearOfflineSessionsFile() error {
+	p := filepath.Join(app.DataDir(), "sessions.json")
+	if !app.IsLinuxHeadless() {
+		if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+	}
+	return atomicfile.Write(p, []byte("{\"version\":1,\"sessions\":[]}\n"), 0o600)
+}
+
 func runPasswdCmd(globalDir string, args []string) error {
 	if err := rejectPlainPasswordFlag(args); err != nil {
 		return err
@@ -551,13 +583,13 @@ func runPasswdCmd(globalDir string, args []string) error {
 	err = runSingleWriter(dataDir, func() error {
 		return callLocalSocket(dataDir, "/_local/passwd", map[string]string{"passwordHash": hash}, nil)
 	}, func() error {
-		if _, err := app.UpdateConfig(func(c *app.Config) error {
+		if _, err := app.UpdateConfigStrict(func(c *app.Config) error {
 			c.AccessPasswordHash = hash
 			return nil
 		}); err != nil {
 			return err
 		}
-		return atomicfile.Write(filepath.Join(app.DataDir(), "sessions.json"), []byte("{\"version\":1,\"sessions\":[]}\n"), 0o600)
+		return clearOfflineSessionsFile()
 	})
 	if err != nil {
 		return err
@@ -937,7 +969,7 @@ func runConfigCmd(globalDir string, args []string) error {
 		restartRequired = res.Data.RestartRequired
 		return nil
 	}, func() error {
-		_, err := app.UpdateConfig(func(c *app.Config) error {
+		updated, err := app.UpdateConfigStrict(func(c *app.Config) error {
 			if visited["allow-local-ai-url"] {
 				c.AllowLocalAIURL = *allowLocalAI
 			}
@@ -974,7 +1006,13 @@ func runConfigCmd(globalDir string, args []string) error {
 			}
 			return web.ValidateListenConfig(*c)
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		if (visited["listen-mode"] || visited["trusted-proxies"]) && !web.RemoteAccessEnabled(updated) {
+			return clearOfflineSessionsFile()
+		}
+		return nil
 	})
 	if err != nil {
 		return err

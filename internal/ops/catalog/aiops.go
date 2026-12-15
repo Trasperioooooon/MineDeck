@@ -25,12 +25,6 @@ func (c *cat) aiOps() {
 			presetIDs = append(presetIDs, p.ID)
 		}
 	}
-	view := func(caller ops.Caller) ai.View {
-		v := c.AI.View()
-		v.Local = caller.Local
-		v.CanManage = caller.Local || caller.RemoteAdmin
-		return v
-	}
 	price := ops.Number("每百万 token 的单价").Range(0, 100000)
 	priceItem := func() *ops.Schema {
 		return ops.Object(map[string]*ops.Schema{
@@ -46,7 +40,7 @@ func (c *cat) aiOps() {
 	c.reg.Register(&ops.Op{
 		Name: "ai.settings.get", Title: "查看 AI 设置", Level: ops.HumanOnly, NoLog: true,
 		Desc: "服务商预设、当前的服务商设置（不含 Key，只说是否已设置）、是否已启用、每日额度、今天和本月的用量、价格数据的状态和自填单价。不联网。",
-		Run:  func(_ context.Context, caller ops.Caller, _ ops.Args) (any, error) { return view(caller), nil },
+		Run:  func(_ context.Context, caller ops.Caller, _ ops.Args) (any, error) { return c.aiView(caller), nil },
 	})
 
 	c.reg.Register(&ops.Op{
@@ -78,9 +72,7 @@ func (c *cat) aiOps() {
 				return nil, err
 			}
 			// 回的是这次存下的那份（rev 和设置在锁里一起取的），不存完再另读：见 ai.SaveProvider
-			v.Local = caller.Local
-			v.CanManage = caller.Local || caller.RemoteAdmin
-			return v, nil
+			return c.decorateAIView(v, caller), nil
 		},
 	})
 
@@ -135,7 +127,7 @@ func (c *cat) aiOps() {
 			if err := c.AI.SetQuota(q); err != nil {
 				return nil, err
 			}
-			return view(caller), nil
+			return c.aiView(caller), nil
 		},
 	})
 
@@ -153,7 +145,7 @@ func (c *cat) aiOps() {
 			if err := c.AI.SetLANAssistant(body.LAN); err != nil {
 				return nil, ops.Wrap(500, err)
 			}
-			return view(caller), nil
+			return c.aiView(caller), nil
 		},
 	})
 
@@ -175,7 +167,7 @@ func (c *cat) aiOps() {
 			if err := c.AI.PatchPrices(p); err != nil {
 				return nil, err
 			}
-			return view(caller), nil
+			return c.aiView(caller), nil
 		},
 	})
 
@@ -189,9 +181,19 @@ func (c *cat) aiOps() {
 				}
 				return nil, ops.Wrap(502, err)
 			}
-			return view(caller), nil
+			return c.aiView(caller), nil
 		},
 	})
+}
+
+func (c *cat) aiView(caller ops.Caller) ai.View {
+	return c.decorateAIView(c.AI.View(), caller)
+}
+
+func (c *cat) decorateAIView(v ai.View, caller ops.Caller) ai.View {
+	v.Local = caller.Local
+	v.CanManage = caller.Local || caller.RemoteAdmin
+	return v
 }
 
 // upstream 服务商那边的错误按 502 报，自己这边的参数问题按 400。

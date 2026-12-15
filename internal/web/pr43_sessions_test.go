@@ -19,6 +19,7 @@ import (
 )
 
 func TestPR43Audit_Verified_SessionDigestReload(t *testing.T) {
+	t.Cleanup(app.SetLinuxHeadlessForTest(true))
 	pr43Web(t)
 	const ip = "192.168.1.21"
 	rec, token := sessions.Create(ip, "test-sentinel", false)

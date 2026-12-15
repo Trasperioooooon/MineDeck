@@ -103,7 +103,7 @@ func validateSingleAllowedHost(h string) error {
 	return nil
 }
 
-// ValidateListenConfig 校验监听配置组合是否满足安全前提（例如 public 模式下必须具备内置 TLS 或受信任反代+allowedHosts）。
+// ValidateListenConfig 校验监听配置组合是否满足安全前提（例如 public 模式下必须具备非空 allowedHosts 以及内置 TLS 或受信任反代）。
 func ValidateListenConfig(cfg app.Config) error {
 	if cfg.EffectiveListenMode() == app.ListenModePublic {
 		hasAllowed := false
@@ -113,8 +113,11 @@ func ValidateListenConfig(cfg app.Config) error {
 				break
 			}
 		}
-		if !cfg.HasTLS() && !(len(cfg.TrustedProxies) > 0 && hasAllowed) {
-			return errors.New("public 模式必须具备已配置的 TLS 证书，或同时配置 --trusted-proxies 与非空 --allowed-hosts（可运行 minedeck setup --mode public 一键配置）")
+		if !hasAllowed {
+			return errors.New("public 模式必须通过 --allowed-hosts 配置至少一个允许访问的域名或 IP（可运行 minedeck setup --mode public 一键配置）")
+		}
+		if !cfg.HasTLS() && len(cfg.TrustedProxies) == 0 {
+			return errors.New("public 模式必须具备已配置的 TLS 证书，或配置 --trusted-proxies（可运行 minedeck setup --mode public 一键配置）")
 		}
 	}
 	return nil
@@ -213,21 +216,17 @@ func ActiveNonLoopbackLANIPs() []netip.Addr {
 	return out
 }
 
-// GenerateSelfSignedCert 在 <dataDir>/data/ 下原子生成 ECDSA P-256 自签名证书与 0600 私钥。
+// BuildSelfSignedCert 在内存中生成 ECDSA P-256 自签名证书与私钥 PEM（不写盘）。
 // 当 includeLocalLANIPs 为 true（lan 模式）时，自动附加经 IsAllowedLANClient 过滤后的本机私网/Tailscale 网卡 IP 至 SAN。
-func GenerateSelfSignedCert(dataDir string, hosts []string, includeLocalLANIPs bool) (certPath, keyPath, fingerprint string, addedSANs []string, err error) {
-	dataSub := filepath.Join(dataDir, "data")
-	if err := os.MkdirAll(dataSub, 0o750); err != nil {
-		return "", "", "", nil, err
-	}
+func BuildSelfSignedCert(hosts []string, includeLocalLANIPs bool) (certPEM, keyPEM []byte, fingerprint string, addedSANs []string, err error) {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return "", "", "", nil, err
+		return nil, nil, "", nil, err
 	}
 	serialMax := new(big.Int).Lsh(big.NewInt(1), 128)
 	serial, err := rand.Int(rand.Reader, serialMax)
 	if err != nil {
-		return "", "", "", nil, err
+		return nil, nil, "", nil, err
 	}
 
 	var ips []net.IP
@@ -302,24 +301,15 @@ func GenerateSelfSignedCert(dataDir string, hosts []string, includeLocalLANIPs b
 
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
 	if err != nil {
-		return "", "", "", nil, err
+		return nil, nil, "", nil, err
 	}
 	keyDER, err := x509.MarshalECPrivateKey(priv)
 	if err != nil {
-		return "", "", "", nil, err
+		return nil, nil, "", nil, err
 	}
 
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-
-	certPath = filepath.Join(dataSub, SelfSignedCertFilename)
-	keyPath = filepath.Join(dataSub, SelfSignedKeyFilename)
-	if err := atomicfile.Write(certPath, certPEM, 0o644); err != nil {
-		return "", "", "", nil, err
-	}
-	if err := atomicfile.Write(keyPath, keyPEM, 0o600); err != nil {
-		return "", "", "", nil, err
-	}
+	certPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyPEM = pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 
 	sum := sha256.Sum256(der)
 	parts := make([]string, len(sum))
@@ -327,7 +317,38 @@ func GenerateSelfSignedCert(dataDir string, hosts []string, includeLocalLANIPs b
 		parts[i] = fmt.Sprintf("%02X", b)
 	}
 	fingerprint = strings.Join(parts, ":")
-	return certPath, keyPath, fingerprint, addedSANs, nil
+	return certPEM, keyPEM, fingerprint, addedSANs, nil
+}
+
+// WriteSelfSignedCertPEM 将已生成的自签名证书与私钥以原子方式写入 <dataDir>/data/。
+func WriteSelfSignedCertPEM(dataDir string, certPEM, keyPEM []byte) (certPath, keyPath string, err error) {
+	dataSub := filepath.Join(dataDir, "data")
+	if err := os.MkdirAll(dataSub, 0o750); err != nil {
+		return "", "", err
+	}
+	certPath = filepath.Join(dataSub, SelfSignedCertFilename)
+	keyPath = filepath.Join(dataSub, SelfSignedKeyFilename)
+	if err := atomicfile.Write(certPath, certPEM, 0o644); err != nil {
+		return "", "", err
+	}
+	if err := atomicfile.Write(keyPath, keyPEM, 0o600); err != nil {
+		return "", "", err
+	}
+	return certPath, keyPath, nil
+}
+
+// GenerateSelfSignedCert 在 <dataDir>/data/ 下原子生成 ECDSA P-256 自签名证书与 0600 私钥。
+// 当 includeLocalLANIPs 为 true（lan 模式）时，自动附加经 IsAllowedLANClient 过滤后的本机私网/Tailscale 网卡 IP 至 SAN。
+func GenerateSelfSignedCert(dataDir string, hosts []string, includeLocalLANIPs bool) (certPath, keyPath, fingerprint string, addedSANs []string, err error) {
+	certPEM, keyPEM, fp, sans, err := BuildSelfSignedCert(hosts, includeLocalLANIPs)
+	if err != nil {
+		return "", "", "", nil, err
+	}
+	certPath, keyPath, err = WriteSelfSignedCertPEM(dataDir, certPEM, keyPEM)
+	if err != nil {
+		return "", "", "", nil, err
+	}
+	return certPath, keyPath, fp, sans, nil
 }
 
 // RegenerateSelfSignedResult 描述单写者重新签发自签名证书后的结果。
@@ -376,7 +397,7 @@ func RegenerateSelfSignedTLS(dataDir string, extraHosts []string, forceLAN bool,
 	if err != nil {
 		return RegenerateSelfSignedResult{}, err
 	}
-	if _, err := app.UpdateConfig(func(c *app.Config) error {
+	if _, err := app.UpdateConfigStrict(func(c *app.Config) error {
 		c.TLSCertFile = certPath
 		c.TLSKeyFile = keyPath
 		c.AllowedHosts = append([]string(nil), merged...)

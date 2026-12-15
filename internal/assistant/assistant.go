@@ -239,15 +239,16 @@ func errNotFound() error { return ops.Errorf(404, "会话不存在，可能已�
 
 // Status 界面决定显不显示助手入口用：配置好了、本机或者局域网开关开着才显示（§4.5、§10.3）。
 type Status struct {
-	Enabled bool   `json:"enabled"`           // AI 配置好了
-	Allowed bool   `json:"allowed"`           // 这个请求能用助手
-	Local   bool   `json:"local"`             // 请求来自本机
-	LAN     bool   `json:"lan"`               // 「局域网可用 AI 助手」开关
-	Missing string `json:"missing,omitempty"` // 还差什么
-	Preset  string `json:"preset,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Vision  bool   `json:"vision"` // 当前模型是否支持图片输入
-	Quota   Quota  `json:"quota"`
+	Enabled   bool   `json:"enabled"`           // AI 配置好了
+	Allowed   bool   `json:"allowed"`           // 这个请求能用助手
+	Local     bool   `json:"local"`             // 请求来自本机
+	CanManage bool   `json:"canManage"`         // 请求可管理 AI 设置（本机或 Linux 远程管理员）
+	LAN       bool   `json:"lan"`               // 「局域网可用 AI 助手」开关
+	Missing   string `json:"missing,omitempty"` // 还差什么
+	Preset    string `json:"preset,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Vision    bool   `json:"vision"` // 当前模型是否支持图片输入
+	Quota     Quota  `json:"quota"`
 }
 
 // Quota 助手今天的用量和每日额度（token，0 表示不限）。
@@ -264,7 +265,15 @@ func (s *Service) quota() Quota {
 // Status 见 Status 类型。
 func (s *Service) Status(who ops.Caller) Status {
 	v := s.ai.View()
-	st := Status{Enabled: v.Enabled, Local: who.Local, LAN: v.LANAssistant, Missing: v.Missing, Vision: s.ai.SupportsVision(), Quota: s.quota()}
+	st := Status{
+		Enabled:   v.Enabled,
+		Local:     who.Local,
+		CanManage: who.Local || who.RemoteAdmin,
+		LAN:       v.LANAssistant,
+		Missing:   v.Missing,
+		Vision:    s.ai.SupportsVision(),
+		Quota:     s.quota(),
+	}
 	st.Allowed = st.Enabled && (who.Local || st.LAN)
 	if st.Enabled {
 		st.Preset, st.Model = v.Provider.Preset, v.Provider.Model

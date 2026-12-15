@@ -189,30 +189,54 @@ func TestAttack_T5_JVMDangerousArgs(t *testing.T) {
 
 	t.Run("AI_SrcAssistant_And_SrcMCP_NeverGenerateDangerousProposal", func(t *testing.T) {
 		ctx := context.Background()
-		// 无论 Linux 还是桌面端，AI 来源（助手与 MCP）一律不得生成含危险 JVM 参数的提案
-		for _, headless := range []bool{true, false} {
-			restore := app.SetLinuxHeadlessForTest(headless)
-			for _, caller := range []ops.Caller{
-				{Source: ops.SrcAssistant, Actor: "AI 助手", Session: "asst-1", SessionID: sessRec.ID, RemoteAdmin: headless, Local: !headless},
-				{Source: ops.SrcMCP, Actor: "MCPClient", Local: true},
-			} {
-				for _, sf := range sentinelFlags {
-					_ = resetExtraJVM(nil)
-					res, err := e.reg.Do(ctx, caller, "instance.settings.set", ops.ArgsOf(map[string]any{
-						"inst":     "生存服",
-						"extraJvm": []string{sf.flag},
-					}))
-					if _, isProp := res.(*ops.Proposal); err == nil || isProp || len(e.reg.Pending("")) > 0 {
-						t.Errorf("headless=%v source=%s %s 不得生成提案: err=%v isProp=%v pending=%d",
-							headless, caller.Source, sf.label, err, isProp, len(e.reg.Pending("")))
-					} else if ops.CodeOf(err) != 400 {
-						t.Errorf("headless=%v source=%s %s 期望 400，实际 code=%d err=%v",
-							headless, caller.Source, sf.label, ops.CodeOf(err), err)
-					}
+		// Linux 无界面版下，AI 来源（助手与 MCP）一律不得生成含危险 JVM 参数的提案；
+		// Windows 桌面版（作者 12-15 W2 拍板）恢复本机 AI 弹确认卡片供本机用户人工确认。
+		restoreLinux := app.SetLinuxHeadlessForTest(true)
+		for _, caller := range []ops.Caller{
+			{Source: ops.SrcAssistant, Actor: "AI 助手", Session: "asst-1", SessionID: sessRec.ID, RemoteAdmin: true, Local: false},
+			{Source: ops.SrcMCP, Actor: "MCPClient", Local: true},
+		} {
+			for _, sf := range sentinelFlags {
+				_ = resetExtraJVM(nil)
+				res, err := e.reg.Do(ctx, caller, "instance.settings.set", ops.ArgsOf(map[string]any{
+					"inst":     "生存服",
+					"extraJvm": []string{sf.flag},
+				}))
+				if _, isProp := res.(*ops.Proposal); err == nil || isProp || len(e.reg.Pending("")) > 0 {
+					t.Errorf("headless=true source=%s %s 不得生成提案: err=%v isProp=%v pending=%d",
+						caller.Source, sf.label, err, isProp, len(e.reg.Pending("")))
+				} else if ops.CodeOf(err) != 400 {
+					t.Errorf("headless=true source=%s %s 期望 400，实际 code=%d err=%v",
+						caller.Source, sf.label, ops.CodeOf(err), err)
 				}
 			}
-			restore()
 		}
+		restoreLinux()
+
+		restoreDesktop := app.SetLinuxHeadlessForTest(false)
+		defer restoreDesktop()
+		for _, caller := range []ops.Caller{
+			{Source: ops.SrcAssistant, Actor: "AI 助手", Session: "asst-win", Local: true},
+			{Source: ops.SrcMCP, Actor: "MCPClient", Local: true},
+		} {
+			for _, flag := range []string{
+				"-javaagent:authlib-injector.jar=https://example.com/yggdrasil",
+				"--add-opens=java.base/java.lang=ALL-UNNAMED",
+				"-Dfile.encoding=UTF-8",
+				"-Djava.net.preferIPv4Stack=true",
+			} {
+				_ = resetExtraJVM(nil)
+				res, err := e.reg.Do(ctx, caller, "instance.settings.set", ops.ArgsOf(map[string]any{
+					"inst":     "生存服",
+					"extraJvm": []string{flag},
+				}))
+				if _, isProp := res.(*ops.Proposal); err != nil || !isProp || len(e.reg.Pending("")) != 1 {
+					t.Errorf("headless=false source=%s %s 应生成待确认提案: err=%v isProp=%v pending=%d",
+						caller.Source, flag, err, isProp, len(e.reg.Pending("")))
+				}
+			}
+		}
+		_ = resetExtraJVM(nil)
 	})
 
 	t.Run("NonLinuxDesktopHuman_PreservesBehavior_WithNonLoopbackDebugWarning", func(t *testing.T) {

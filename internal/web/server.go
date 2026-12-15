@@ -253,10 +253,22 @@ func setSecurityResponseHeaders(w http.ResponseWriter) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 }
 
-func writeForbiddenHost(w http.ResponseWriter, r *http.Request, host string) {
+func writeForbiddenHost(w http.ResponseWriter, r *http.Request, host, mode string) {
 	trimmedHost := strings.TrimSpace(host)
 	isStructured := strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/")
 	if app.IsLinuxHeadless() {
+		if mode == app.ListenModePublic {
+			if isStructured {
+				writeErr(w, http.StatusForbidden, fmt.Errorf("当前访问的主机名 %q 未在允许列表中，请在服务器上执行 minedeck config --add-allowed-host %s 登记该名称后重试", host, trimmedHost))
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			escHost := html.EscapeString(host)
+			escArg := html.EscapeString(trimmedHost)
+			_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>无法访问 - 主机名未登记</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:64px auto;padding:0 20px;line-height:1.7;color:#1f2937}code{background:#f3f4f6;padding:2px 6px;border-radius:4px}</style></head><body><h2>当前访问的主机名未在允许列表中</h2><p>你正在通过主机名 <code>%s</code> 访问 MineDeck，该名称当前未被允许。</p><p>请在服务器上通过以下命令将该名称追加到允许列表后重试：</p><p><code>minedeck config --add-allowed-host %s</code></p></body></html>`, escHost, escArg)
+			return
+		}
 		if isStructured {
 			writeErr(w, http.StatusForbidden, fmt.Errorf("当前访问的主机名 %q 未在允许列表中，可直接改用局域网 IP 打开，或在服务器上执行 minedeck config --add-allowed-host %s 登记该名称", host, trimmedHost))
 			return
@@ -343,12 +355,12 @@ func secure(s *Server, next http.Handler) http.Handler {
 
 		// Host / X-Forwarded-Host 校验
 		if !isAllowedHostValue(r.Host, cfg, mode, info.DirectLocal, info.IsHTTPS) {
-			writeForbiddenHost(w, r, r.Host)
+			writeForbiddenHost(w, r, r.Host, mode)
 			return
 		}
 		if info.Proxied && info.ForwardedHost != "" {
 			if !isAllowedHostValue(info.ForwardedHost, cfg, mode, false, info.IsHTTPS) {
-				writeForbiddenHost(w, r, info.ForwardedHost)
+				writeForbiddenHost(w, r, info.ForwardedHost, mode)
 				return
 			}
 		}

@@ -440,11 +440,42 @@ func GetConfig() Config {
 	return cfg
 }
 
+// ErrConfigWrite 标识 config.json 落盘失败（例如磁盘空间不足或目录只读），
+// 供 UpdateConfigStrict 调用方区分参数校验失败（400）与写盘错误（500）。
+var ErrConfigWrite = errors.New("写入 config.json 失败")
+
 // UpdateConfig 在同一把锁内完成配置的读-改-写并持久化，避免并发处理器各自
 // GetConfig→改→整体覆盖时互相丢更新。mutate 返回错误则放弃本次修改（配置不变、不落盘）。
 func UpdateConfig(mutate func(*Config) error) (Config, error) {
 	cfgMu.Lock()
 	defer cfgMu.Unlock()
+	c, err := applyConfigMutationLocked(mutate)
+	if err != nil {
+		return cfg, err
+	}
+	cfg = c
+	saveLocked()
+	return c, nil
+}
+
+// UpdateConfigStrict 与 UpdateConfig 逻辑一致，但在落盘失败时保持原内存配置不变并返回错误，
+// 供 CLI 子命令（setup / passwd / config）与本机管理套接字接口准确报告磁盘满或权限故障。
+func UpdateConfigStrict(mutate func(*Config) error) (Config, error) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	prev := cfg
+	c, err := applyConfigMutationLocked(mutate)
+	if err != nil {
+		return prev, err
+	}
+	if err := saveConfigLocked(c); err != nil {
+		return prev, err
+	}
+	cfg = c
+	return c, nil
+}
+
+func applyConfigMutationLocked(mutate func(*Config) error) (Config, error) {
 	c := cfg
 	if err := mutate(&c); err != nil {
 		return cfg, err
@@ -486,12 +517,10 @@ func UpdateConfig(mutate func(*Config) error) (Config, error) {
 	// 首次运行同意协议后才放开落盘并创建四个标准目录（B5-18）
 	if !storageReady.Load() && (c.TosAccepted || c.Onboarded) {
 		if err := EnsureDirs(); err != nil {
-			return cfg, err
+			return cfg, fmt.Errorf("%w：%v", ErrConfigWrite, err)
 		}
 		storageReady.Store(true)
 	}
-	cfg = c
-	saveLocked()
 	return c, nil
 }
 
@@ -509,18 +538,28 @@ func TrayHintOnce(show func() bool) bool {
 
 // saveLocked 持久化当前配置，调用方须已持有 cfgMu。
 func saveLocked() {
-	if !storageReady.Load() {
-		return
+	if err := saveConfigLocked(cfg); err != nil {
+		log.Printf("%v", err)
 	}
-	out := cfg
+}
+
+func saveConfigLocked(c Config) error {
+	if !storageReady.Load() {
+		return nil
+	}
+	out := c
 	out.FrpsTokenSet = nil
 	out.FrpsTokenBroken = false
 	out.AIDisabled = nil
-	b, _ := json.MarshalIndent(out, "", "  ")
+	b, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return fmt.Errorf("%w：%v", ErrConfigWrite, err)
+	}
 	perm := fs.FileMode(0o600)
 	if err := atomicfile.Write(ConfigFile(), b, perm); err != nil {
-		log.Printf("写入 config.json 失败：%v", err)
+		return fmt.Errorf("%w：%v", ErrConfigWrite, err)
 	}
+	return nil
 }
 
 // TrustedHostFunc 返回「某个主机是否在作用域 scope 里被用户确认过」的查询函数。

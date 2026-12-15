@@ -604,11 +604,23 @@ func validateRemoteAdoptDir(rawDir string) (string, error) {
 	if trimmed == "" {
 		return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
 	}
-	cleanDir := filepath.Clean(trimmed)
-	if !filepath.IsAbs(cleanDir) {
-		return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
-	}
 	importsRoot := filepath.Clean(filepath.Join(app.Base, "imports"))
+	var cleanDir string
+	if filepath.IsAbs(trimmed) {
+		cleanDir = filepath.Clean(trimmed)
+	} else {
+		// 非绝对路径仅接受精确写法 imports/<一级子文件夹>（禁前导斜杠、盘符相对路径、./、..、. 与多级子目录）
+		norm := strings.ReplaceAll(trimmed, "\\", "/")
+		if strings.HasPrefix(norm, "/") || filepath.VolumeName(trimmed) != "" {
+			return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
+		}
+		norm = strings.TrimSuffix(norm, "/")
+		parts := strings.Split(norm, "/")
+		if len(parts) != 2 || parts[0] != "imports" || parts[1] == "" || parts[1] == "." || parts[1] == ".." {
+			return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
+		}
+		cleanDir = filepath.Clean(filepath.Join(importsRoot, parts[1]))
+	}
 	rel, err := filepath.Rel(importsRoot, cleanDir)
 	if err != nil || rel == "" || rel == "." || rel == ".." || strings.HasPrefix(rel, "..") || strings.ContainsAny(rel, `/\`) {
 		return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")

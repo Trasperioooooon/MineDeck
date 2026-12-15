@@ -662,7 +662,7 @@ func stopAndWaitTunnel(tun moveTunnelStore, id string, timing tunnelMoveTiming) 
 	}
 }
 
-// registerStage4TunnelAutoStartOp 登记运行中可即时生效的「跟随服务器启动」开关操作（基于 tunnel.Manager.BindActive）。
+// registerStage4TunnelAutoStartOp 登记运行中可即时生效的「跟随服务器启动」开关操作（基于 tunnel.Manager.SetAutoStart）。
 func (c *cat) registerStage4TunnelAutoStartOp() {
 	c.reg.Register(&ops.Op{
 		Name:  "tunnel.autostart.set",
@@ -722,7 +722,7 @@ func (c *cat) registerStage4TunnelAutoStartOp() {
 				}
 			}
 			auto := p.AutoStart
-			if err := c.Tun.BindActive(p.ID, st.Bound, &auto); err != nil {
+			if err := c.Tun.SetAutoStart(p.ID, auto); err != nil {
 				return nil, ops.Wrap(500, err)
 			}
 			return map[string]any{"id": p.ID, "autoStart": auto}, nil

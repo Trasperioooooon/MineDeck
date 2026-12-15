@@ -179,7 +179,7 @@ func issueLocalMediaCookieIfNeeded(w http.ResponseWriter, r *http.Request, isHTT
 }
 
 func splitRouteSegments(path string) ([]string, bool) {
-	if strings.Contains(path, "..") || strings.ContainsRune(path, '\\') {
+	if strings.ContainsRune(path, '\\') {
 		return nil, false
 	}
 	trimmed := strings.TrimPrefix(path, "/")
@@ -267,6 +267,9 @@ func verifyCurrentPasswordWithPool(ctx context.Context, sessionID, pw string, ad
 
 const loginMaxBody = 4 << 10
 
+// loginAfterVerifyHook 仅单测注入：在 handleLogin 完成密码校验且释放 bcrypt 池后、建会话前触发，用于确定性复现并发改密竞态。
+var loginAfterVerifyHook func()
+
 func (s *Server) handleAuthProbe(w http.ResponseWriter, r *http.Request) {
 	info, _ := authInfoOf(r)
 	needLogin := !info.TokenAuth && !info.LocalMedia && info.Session == nil
@@ -295,7 +298,7 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 			"csrfToken":    info.Session.CSRFToken,
 			"device":       info.Session.Device,
 			"ip":           info.Session.LastIP,
-			"weakPassword": info.Session.WeakPassword,
+			"weakPassword": app.IsLinuxHeadless() && info.Session.WeakPassword,
 			"https":        info.IsHTTPS,
 		})
 		return
@@ -380,24 +383,37 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	loginLimiter.RecordSuccess(clientIP)
+	if loginAfterVerifyHook != nil {
+		loginAfterVerifyHook()
+	}
 
 	// 旧版无盐 SHA-256 哈希登录成功后就地升级为 bcrypt (cost 12)
+	expectedHash := hash
 	if !strings.HasPrefix(hash, "$2") {
 		if h, err := bcrypt.GenerateFromPassword([]byte(body.Password), app.AccessPasswordBcryptCost); err == nil {
 			newHash := string(h)
-			_, _ = app.UpdateConfig(func(c *app.Config) error {
+			upgraded := false
+			updatedCfg, uerr := app.UpdateConfig(func(c *app.Config) error {
 				if c.AccessPasswordHash == hash {
 					c.AccessPasswordHash = newHash
+					upgraded = true
 				}
 				return nil
 			})
-			sessions.NoteHashChangedLocally(app.GetConfig().AccessPasswordHash, true)
+			if uerr == nil && upgraded {
+				expectedHash = newHash
+				sessions.NoteHashChangedLocally(newHash, remoteAccessEnabled(updatedCfg))
+			}
 		}
 	}
 
-	weakPw := app.ValidateAccessPassword(body.Password) != nil
-	rec, rawTok := sessions.Create(rawIP, ua, weakPw)
+	weakPw := app.IsLinuxHeadless() && app.ValidateAccessPassword(body.Password) != nil
+	rec, rawTok, created := sessions.CreateIfPasswordHashMatches(expectedHash, rawIP, ua, weakPw)
+	if !created {
+		writeErr(w, http.StatusUnauthorized, fmt.Errorf("密码已更改，请重新登录"))
+		return
+	}
+	loginLimiter.RecordSuccess(clientIP)
 	isNewIP := recordKnownIP(rawIP)
 	detail := ""
 	if isNewIP {
@@ -550,16 +566,20 @@ func (s *Server) handleLocalPasswd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("无效的密码哈希格式"))
 		return
 	}
-	if _, err := app.UpdateConfig(func(c *app.Config) error {
+	if _, err := app.UpdateConfigStrict(func(c *app.Config) error {
 		c.AccessPasswordHash = body.PasswordHash
 		return nil
 	}); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	sessions.ClearAll("127.0.0.1", "MineDeck CLI", "命令行重置访问密码，全员下线")
+	_, persistErr := sessions.ClearAllStrict("127.0.0.1", "MineDeck CLI", "命令行重置访问密码，全员下线")
 	sessions.NoteHashChangedLocally(app.GetConfig().AccessPasswordHash, remoteAccessEnabled(app.GetConfig()))
 	clearedBans := loginLimiter.Unban("all")
+	if persistErr != nil {
+		writeErr(w, http.StatusInternalServerError, fmt.Errorf("密码已写入但清空会话文件失败：%w", persistErr))
+		return
+	}
 	writeJSON(w, map[string]any{"ok": true, "clearedBans": clearedBans})
 }
 
@@ -642,7 +662,7 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	pwChanged := false
-	updated, err := app.UpdateConfig(func(c *app.Config) error {
+	updated, err := app.UpdateConfigStrict(func(c *app.Config) error {
 		if body.ListenMode != nil {
 			m := app.NormalizeListenMode(*body.ListenMode)
 			if m == "" {
@@ -710,14 +730,22 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		return ValidateListenConfig(*c)
 	})
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		code := http.StatusBadRequest
+		if errors.Is(err, app.ErrConfigWrite) {
+			code = http.StatusInternalServerError
+		}
+		writeErr(w, code, err)
 		return
 	}
 	if pwChanged || !remoteAccessEnabled(updated) {
-		sessions.ClearAll("127.0.0.1", "MineDeck CLI", "命令行更新安全配置，现有会话已下线")
+		_, persistErr := sessions.ClearAllStrict("127.0.0.1", "MineDeck CLI", "命令行更新安全配置，现有会话已下线")
 		sessions.NoteHashChangedLocally(updated.AccessPasswordHash, remoteAccessEnabled(updated))
 		if pwChanged {
 			loginLimiter.Unban("all")
+		}
+		if persistErr != nil {
+			writeErr(w, http.StatusInternalServerError, fmt.Errorf("配置已写入但清空会话文件失败：%w", persistErr))
+			return
 		}
 	}
 	restartRequired := body.ListenMode != nil || body.LocalPort != nil || body.TLSCertFile != nil || body.TLSKeyFile != nil || body.TrustedProxies != nil

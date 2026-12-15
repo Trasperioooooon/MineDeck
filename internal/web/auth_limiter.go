@@ -599,26 +599,57 @@ func (l *loginRateLimiter) Unban(target string) int {
 		return n
 	}
 
-	var keys []string
 	if a, err := netip.ParseAddr(strings.Trim(t, "[]")); err == nil {
-		keys = append(keys, NormalizeSourceKey(a))
+		k := NormalizeSourceKey(a)
 		delete(l.strictBuckets, NormalizeSubnetBucket(a))
-	} else if p, err := netip.ParsePrefix(t); err == nil {
-		keys = append(keys, p.Masked().String())
-		delete(l.strictBuckets, p.Masked().String())
-	} else {
-		keys = append(keys, t)
-	}
-
-	removed := 0
-	for _, k := range keys {
 		if st := l.sources[k]; st != nil {
 			l.flushSuppressedLocked(st, now, true)
 			delete(l.sources, k)
-			removed++
+			return 1
 		}
+		return 0
 	}
-	return removed
+	if p, err := netip.ParsePrefix(t); err == nil {
+		if p.Addr().Is4In6() && p.Bits() >= 96 {
+			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+		}
+		p = p.Masked()
+		removed := 0
+		for k, st := range l.sources {
+			if sourceKeyMatchesPrefix(k, p) {
+				l.flushSuppressedLocked(st, now, true)
+				delete(l.sources, k)
+				removed++
+			}
+		}
+		for bk := range l.strictBuckets {
+			if bk == p.String() {
+				delete(l.strictBuckets, bk)
+				continue
+			}
+			if bp, perr := netip.ParsePrefix(bk); perr == nil && p.Overlaps(bp) {
+				delete(l.strictBuckets, bk)
+			}
+		}
+		return removed
+	}
+
+	if st := l.sources[t]; st != nil {
+		l.flushSuppressedLocked(st, now, true)
+		delete(l.sources, t)
+		return 1
+	}
+	return 0
+}
+
+func sourceKeyMatchesPrefix(k string, p netip.Prefix) bool {
+	if a, err := netip.ParseAddr(k); err == nil {
+		return p.Contains(a.Unmap())
+	}
+	if kp, err := netip.ParsePrefix(k); err == nil {
+		return p.Overlaps(kp)
+	}
+	return k == p.String()
 }
 
 func randomJitter(minDur, maxDur time.Duration) time.Duration {

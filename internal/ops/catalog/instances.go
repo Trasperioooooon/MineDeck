@@ -726,7 +726,7 @@ func (c *cat) instanceOps() {
 				}
 			}
 			jvm := i.ExtraJVMSnapshot()
-			restrictJVM := (isLinuxHeadless() && !caller.Local) || caller.Source.AI()
+			restrictJVM := isLinuxHeadless() && (!caller.Local || caller.Source.AI())
 			allowJavaAgent := restrictedJavaAgentAllowed(caller)
 			prev, err := i.PreviewSettingsRestrictedWithJavaAgent(p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM, restrictJVM, allowJavaAgent)
 			if err != nil {
@@ -772,7 +772,7 @@ func (c *cat) instanceOps() {
 					return nil, err
 				}
 			}
-			restrictJVM := (isLinuxHeadless() && !caller.Local) || caller.Source.AI()
+			restrictJVM := isLinuxHeadless() && (!caller.Local || caller.Source.AI())
 			allowJavaAgent := restrictedJavaAgentAllowed(caller)
 			if restrictJVM && p.ExtraJVM != nil {
 				allowDir := ""
@@ -819,7 +819,7 @@ func (c *cat) instanceOps() {
 					return nil, err
 				}
 			}
-			restrictJVM := (isLinuxHeadless() && !caller.Local) || caller.Source.AI()
+			restrictJVM := isLinuxHeadless() && (!caller.Local || caller.Source.AI())
 			allowJavaAgent := restrictedJavaAgentAllowed(caller)
 			res, err := i.PreviewSettingsRestrictedWithJavaAgent(p.XmxMB, p.XmsMB, p.ConsoleEncoding, p.ExtraJVM, restrictJVM, allowJavaAgent)
 			if err != nil {
