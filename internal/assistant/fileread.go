@@ -365,7 +365,6 @@ func isSecretName(p string) bool {
 			return true
 		}
 		// 改配置时留的备份里有旧的转发密钥和主配置全文。整个文件夹不给读文件工具读。
-		// forwarding.secret 这个文件名本身进密钥名单由主线另做，这里不重复加。
 		if seg == ".minedeck" && i+1 < len(segs)-1 && segs[i+1] == "config-backups" {
 			return true
 		}

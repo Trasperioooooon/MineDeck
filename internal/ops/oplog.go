@@ -205,18 +205,41 @@ func CleanConfigRel(p string) (string, bool) {
 	return clean, true
 }
 
-// SecretConfigFile 规范路径是不是整份都是转发密钥或令牌的文件（不是 velocity.toml / config.yml 这种普通配置）。
-// 文件名是 forwarding.secret、forwarding-secret、forwarding_secret，或以 .secret 结尾。
-func SecretConfigFile(clean string) bool {
-	if clean == "" {
-		return false
+// ProxyConfigKind 代理端根目录主配置的种类。
+type ProxyConfigKind int
+
+const (
+	ProxyConfigOther  ProxyConfigKind = iota
+	ProxyConfigInline                 // 带行内转发密钥字段的主配置（velocity.toml、config.yml）
+	ProxyConfigSecret                 // 整份都是转发密钥的文件（forwarding.secret）
+)
+
+// InlineSecret 这类配置是否包含行内转发密钥（如 velocity.toml / config.yml 中的 forwarding-secret）。
+func (k ProxyConfigKind) InlineSecret() bool { return k == ProxyConfigInline }
+
+// ProxyMainFileSpec 代理端根目录允许读写的主配置表项（文件名 → 种类 → 归属核心）。
+// catalog/files.go 与 ops/oplog.go 各处统一查这张表，避免三个文件名散落多处。
+type ProxyMainFileSpec struct {
+	Name string
+	Kind ProxyConfigKind
+	Core string // 对应 mcsrc.Core（"velocity"、"waterfall"）
+}
+
+// ProxyMainFiles 代理端根目录主配置总表。整份密钥排在最前，按文件身份识别时优先命中更严格的类别。
+var ProxyMainFiles = []ProxyMainFileSpec{
+	{Name: "forwarding.secret", Kind: ProxyConfigSecret, Core: "velocity"},
+	{Name: "velocity.toml", Kind: ProxyConfigInline, Core: "velocity"},
+	{Name: "config.yml", Kind: ProxyConfigInline, Core: "waterfall"},
+}
+
+// LookupProxyMainFile 按相对路径查找代理端主配置表项（仅认根目录下的精确文件名）。
+func LookupProxyMainFile(clean string) (ProxyMainFileSpec, bool) {
+	for _, spec := range ProxyMainFiles {
+		if spec.Name == clean {
+			return spec, true
+		}
 	}
-	base := strings.ToLower(filepath.Base(clean))
-	switch base {
-	case "forwarding.secret", "forwarding-secret", "forwarding_secret":
-		return true
-	}
-	return strings.HasSuffix(base, ".secret")
+	return ProxyMainFileSpec{}, false
 }
 
 // RedactForwardingSecretText 把文本里 forwarding-secret / forwarding_secret 的值换成 "***"。其余行不动。
@@ -244,46 +267,94 @@ func RedactForwardingSecretText(s string) string {
 }
 
 // RestoreUnchangedForwardingSecrets 远程把主配置存回去时用。
-// 远程读到的 forwarding-secret 已是 "***"；这一行要是没改过，就换回 old 里对应的那一行，磁盘上的原文留着，"***" 本身不写进文件。
+// 远程读到的 forwarding-secret 已是 "***"；这一项要是没改过，就换回 old 里对应的原始片段（含跨行三引号值），磁盘上的原文留着，"***" 本身不写进文件。
 // 值已经改成别的内容的，按 next 保留。old 里没有的多余 "***" 行留在结果里，交给原来的占位符检查拒绝。
 func RestoreUnchangedForwardingSecrets(old, next string) string {
 	originals := forwardingSecretLines(old)
 	if len(originals) == 0 || next == "" {
 		return next
 	}
-	lines := strings.Split(next, "\n")
-	n := 0
-	for i, line := range lines {
-		if !forwardingSecretKey.MatchString(line) {
-			continue
-		}
-		if n >= len(originals) {
+	var b strings.Builder
+	b.Grow(len(next))
+	i, n := 0, 0
+	for i < len(next) && n < len(originals) {
+		sp, ok := nextForwardingSecretSpan(next, i)
+		if !ok {
 			break
 		}
-		if forwardingSecretPlaceholder(line) {
-			lines[i] = originals[n]
+		if isForwardingSecretPlaceholderValue(next[sp.keyEnd:sp.valEnd]) {
+			b.WriteString(next[i:sp.lineStart])
+			b.WriteString(originals[n])
+		} else {
+			b.WriteString(next[i:sp.lineEnd])
 		}
 		n++
+		if sp.lineEnd < len(next) {
+			b.WriteByte('\n')
+			i = sp.lineEnd + 1
+		} else {
+			i = len(next)
+		}
 	}
-	return strings.Join(lines, "\n")
+	b.WriteString(next[i:])
+	return b.String()
+}
+
+type forwardingSecretSpan struct {
+	lineStart int
+	keyEnd    int
+	valEnd    int
+	lineEnd   int
+}
+
+// nextForwardingSecretSpan 从 s[from:] 起找下一个 forwarding-secret 条目所在的行范围：
+// lineStart 为该键所在行的行首，valEnd 为值结尾（跨行三引号会跨到闭合 """ 之后），
+// lineEnd 为 valEnd 所在行的行尾（不含 '\n'；若到文件尾则为 len(s)）。
+// 调用方保证 from 位于行首（0 或某个 '\n' 之后）。
+func nextForwardingSecretSpan(s string, from int) (forwardingSecretSpan, bool) {
+	loc := forwardingSecretKey.FindStringIndex(s[from:])
+	if loc == nil {
+		return forwardingSecretSpan{}, false
+	}
+	keyStart := from + loc[0]
+	keyEnd := from + loc[1]
+	lineStart := from
+	if nl := strings.LastIndexByte(s[from:keyStart], '\n'); nl >= 0 {
+		lineStart = from + nl + 1
+	}
+	valEnd := forwardingSecretValueEnd(s, keyEnd)
+	lineEnd := len(s)
+	if nl := strings.IndexByte(s[valEnd:], '\n'); nl >= 0 {
+		lineEnd = valEnd + nl
+	}
+	return forwardingSecretSpan{
+		lineStart: lineStart,
+		keyEnd:    keyEnd,
+		valEnd:    valEnd,
+		lineEnd:   lineEnd,
+	}, true
 }
 
 func forwardingSecretLines(s string) []string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
 	var out []string
-	for _, line := range strings.Split(s, "\n") {
-		if forwardingSecretKey.MatchString(line) {
-			out = append(out, strings.TrimRight(line, "\r"))
+	for i := 0; i < len(s); {
+		sp, ok := nextForwardingSecretSpan(s, i)
+		if !ok {
+			break
+		}
+		out = append(out, strings.TrimRight(s[sp.lineStart:sp.lineEnd], "\r"))
+		if sp.lineEnd < len(s) {
+			i = sp.lineEnd + 1
+		} else {
+			break
 		}
 	}
 	return out
 }
 
-func forwardingSecretPlaceholder(line string) bool {
-	loc := forwardingSecretKey.FindStringIndex(line)
-	if loc == nil {
-		return false
-	}
-	switch line[loc[1]:forwardingSecretValueEnd(line, loc[1])] {
+func isForwardingSecretPlaceholderValue(val string) bool {
+	switch val {
 	case "***", `"***"`, `'***'`:
 		return true
 	default:
@@ -358,9 +429,10 @@ func endSingleQuoted(s string, i int) int {
 	return j
 }
 
-// ProxyMainLogPath 规范路径是不是写操作记录时不能留正文的代理端主配置或密钥文件。
+// ProxyMainLogPath 规范路径是不是写操作记录时不能留正文的代理端主配置或密钥文件（统一查 ProxyMainFiles）。
 func ProxyMainLogPath(clean string) bool {
-	return clean == "velocity.toml" || clean == "config.yml" || SecretConfigFile(clean)
+	_, ok := LookupProxyMainFile(strings.ToLower(clean))
+	return ok
 }
 
 // redactArgs 操作参数的最外层：和 redact 一样，只是最外层的 key 一律遮住，不当键值对的键名留着。
@@ -371,8 +443,9 @@ func redactArgs(obj map[string]any) map[string]any {
 	if v, ok := obj["key"]; ok {
 		out["key"] = mask(v)
 	}
-	// 代理端主配置和整份密钥文件：先收成和写入同一套的规范形。正文、逐处替换的原文和替换文都不进记录。
-	// 行数变化由写入那边算好放在 lines 里（PrepareLog），这里只负责拿掉正文。
+	// 操作记录去正文的两处分工：
+	//   - catalog.prepareProxyConfigLog（Op.PrepareLog）：处理实际执行的写操作，结合实例按路径与文件身份（inode）识别链接别名，并保留行数变化 lines；
+	//   - 此处 redactArgs：面向不经过 PrepareLog 的记录路径（如提案 propose / 拒绝 reject / 作废 void，以及直接调用 Record），按规范路径兜底去掉 content / edits。
 	rawPath, _ := obj["path"].(string)
 	if cleanPath, pathOK := CleanConfigRel(rawPath); pathOK && ProxyMainLogPath(cleanPath) {
 		delete(out, "content")

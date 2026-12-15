@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/text/encoding/simplifiedchinese"
+
 	"minedeck/internal/app"
 	"minedeck/internal/inst"
 	"minedeck/internal/mcsrc"
@@ -283,5 +285,216 @@ func TestProxyMainConfigWhitelist(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(kept[len(kept)-1]); !strings.Contains(string(b), "local-secret-no-ack") {
 		t.Fatalf("另留的应是恢复前的内容：%q", b)
+	}
+}
+
+// 写接口（edit / replace / undo）返回按实际落盘字节解码并统一换行算出的新 hash，
+// 本机与远程拿这个 hash 当下一次保存的 base 都能连续保存成功（含 CRLF、LF 传入 CRLF、GBK 及 undo 返回 kept）。
+func TestConfigWriteReturnsHashAndSupportsConsecutiveSaves(t *testing.T) {
+	reg, dirs := newProxyCatalog(t)
+	ctx := context.Background()
+	lan := ops.Caller{Source: ops.SrcLAN, Actor: "192.168.1.20", Local: false}
+
+	type readResp struct {
+		Content string `json:"content"`
+		Hash    string `json:"hash"`
+		Secret  bool   `json:"secret"`
+	}
+	type writeResp struct {
+		Hash string `json:"hash"`
+		Kept string `json:"kept"`
+	}
+
+	// 1. 本机对 CRLF 文件（velocity.toml）连续保存两次，且传入 \r\n；第二次用第一次返回的 hash 做 base。
+	var r0 readResp
+	if err := do(t, reg, human, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &r0); err != nil {
+		t.Fatal(err)
+	}
+	var w1 writeResp
+	if err := do(t, reg, human, "instance.config.write", string(ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "replace", "base": r0.Hash,
+		"content": "bind = \"0.0.0.0:25580\"\r\nforwarding-secret = \"old-inline-secret\"\r\nmotd = \"大厅\"\r\n",
+	})), &w1); err != nil {
+		t.Fatal(err)
+	}
+	if w1.Hash == "" || w1.Hash == r0.Hash {
+		t.Fatalf("第一次保存应返回新的 hash：old=%q new=%q", r0.Hash, w1.Hash)
+	}
+	var r1 readResp
+	if err := do(t, reg, human, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &r1); err != nil {
+		t.Fatal(err)
+	}
+	if w1.Hash != r1.Hash {
+		t.Fatalf("写接口返回的 hash 必须与下次读接口一致：write=%q read=%q", w1.Hash, r1.Hash)
+	}
+	// 旧指纹应回 409
+	if _, err := reg.Do(ctx, human, "instance.config.write", ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "edit", "base": r0.Hash,
+		"edits": []any{map[string]any{"find": "25580", "replace": "25581"}},
+	})); err == nil || ops.CodeOf(err) != 409 {
+		t.Fatalf("带旧 base 应返回 409：%v", err)
+	}
+	// 带第一次写回的新 hash 连续保存第二次（等长改动）
+	var w2 writeResp
+	if err := do(t, reg, human, "instance.config.write", string(ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "edit", "base": w1.Hash,
+		"edits": []any{map[string]any{"find": "25580", "replace": "25581"}},
+	})), &w2); err != nil {
+		t.Fatalf("拿写接口返回的新 hash 连续保存第二次失败：%v", err)
+	}
+	var r2 readResp
+	if err := do(t, reg, human, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &r2); err != nil {
+		t.Fatal(err)
+	}
+	if w2.Hash == "" || w2.Hash == w1.Hash || w2.Hash != r2.Hash {
+		t.Fatalf("第二次保存返回 hash 异常：w1=%q w2=%q r2=%q", w1.Hash, w2.Hash, r2.Hash)
+	}
+
+	// 2. LF 文件收到带 \r\n 的 replace content：必须按落盘字节解码并统一 \r\n->\n 后算 hash，不能直接拿 cp.next 算。
+	var lfRead readResp
+	if err := do(t, reg, human, "instance.config.read", `{"inst":"大厅","path":"plugins/Skins/config.yml"}`, &lfRead); err != nil {
+		t.Fatal(err)
+	}
+	var lfW1 writeResp
+	if err := do(t, reg, human, "instance.config.write", string(ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "plugins/Skins/config.yml", "mode": "replace", "base": lfRead.Hash,
+		"content": "key: first\r\n",
+	})), &lfW1); err != nil {
+		t.Fatal(err)
+	}
+	var lfReadAfter readResp
+	if err := do(t, reg, human, "instance.config.read", `{"inst":"大厅","path":"plugins/Skins/config.yml"}`, &lfReadAfter); err != nil {
+		t.Fatal(err)
+	}
+	if lfW1.Hash != lfReadAfter.Hash {
+		t.Fatalf("LF 文件写入含 \\r\\n 的内容后，返回 hash 与读接口不一致：write=%q read=%q", lfW1.Hash, lfReadAfter.Hash)
+	}
+	if err := do(t, reg, human, "instance.config.write", string(ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "plugins/Skins/config.yml", "mode": "replace", "base": lfW1.Hash,
+		"content": "key: second\n",
+	})), &w2); err != nil {
+		t.Fatalf("LF 文件含 \\r\\n 保存后拿返回 hash 续存失败：%v", err)
+	}
+
+	// 3. GBK 编码文件连续保存 + undo 返回新 hash 与相对路径 kept。
+	gbkBytes, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte("名称: 第一版\r\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gbkPath := filepath.Join(dirs["大厅"], "plugins", "Skins", "gbk.yml")
+	if err := os.WriteFile(gbkPath, gbkBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var gbkR0 readResp
+	if err := do(t, reg, human, "instance.config.read", `{"inst":"大厅","path":"plugins/Skins/gbk.yml"}`, &gbkR0); err != nil {
+		t.Fatal(err)
+	}
+	var gbkW1 writeResp
+	if err := do(t, reg, human, "instance.config.write", string(ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "plugins/Skins/gbk.yml", "mode": "replace", "base": gbkR0.Hash,
+		"content": "名称: 第二版\r\n",
+	})), &gbkW1); err != nil {
+		t.Fatal(err)
+	}
+	var gbkR1 readResp
+	if err := do(t, reg, human, "instance.config.read", `{"inst":"大厅","path":"plugins/Skins/gbk.yml"}`, &gbkR1); err != nil {
+		t.Fatal(err)
+	}
+	if gbkW1.Hash != gbkR1.Hash {
+		t.Fatalf("GBK 文件第一次保存 hash 与读接口不一致：write=%q read=%q", gbkW1.Hash, gbkR1.Hash)
+	}
+	var gbkW2 writeResp
+	if err := do(t, reg, human, "instance.config.write", string(ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "plugins/Skins/gbk.yml", "mode": "replace", "base": gbkW1.Hash,
+		"content": "名称: 第三版\n",
+	})), &gbkW2); err != nil {
+		t.Fatalf("GBK 文件连续保存第二次失败：%v", err)
+	}
+	var gbkUndo writeResp
+	if err := do(t, reg, human, "instance.config.write", `{"inst":"大厅","path":"plugins/Skins/gbk.yml","mode":"undo"}`, &gbkUndo); err != nil {
+		t.Fatal(err)
+	}
+	if gbkUndo.Hash != gbkW1.Hash {
+		t.Fatalf("GBK 文件 undo 返回的 hash 应与上一版一致：undo=%q want=%q", gbkUndo.Hash, gbkW1.Hash)
+	}
+	if !strings.HasPrefix(gbkUndo.Kept, ".minedeck/config-backups/") || strings.Contains(gbkUndo.Kept, `\`) || filepath.IsAbs(gbkUndo.Kept) {
+		t.Fatalf("undo 返回的 kept 必须是正斜杠相对实例目录路径：%q", gbkUndo.Kept)
+	}
+	keptRaw, err := os.ReadFile(filepath.Join(dirs["大厅"], filepath.FromSlash(gbkUndo.Kept)))
+	if err != nil {
+		t.Fatalf("读取 kept 文件失败：%v", err)
+	}
+	if gotKept := decodeText(keptRaw); !strings.Contains(gotKept, "第三版") {
+		t.Fatalf("kept 文件内容应为撤销前的第三版：%q", gotKept)
+	}
+	// 用 undo 返回的 hash 接着保存也能过
+	if err := do(t, reg, human, "instance.config.write", string(ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "plugins/Skins/gbk.yml", "mode": "replace", "base": gbkUndo.Hash,
+		"content": "名称: 第四版\n",
+	})), &w2); err != nil {
+		t.Fatalf("用 undo 返回的 hash 继续保存失败：%v", err)
+	}
+
+	// 4. 远程对 velocity.toml（带行内密钥）连续保存两次，以及远程对 forwarding.secret 连续保存两次再 undo。
+	var lanTomlR0 readResp
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &lanTomlR0); err != nil {
+		t.Fatal(err)
+	}
+	var lanTomlW1, lanTomlW2 writeResp
+	next1 := strings.Replace(lanTomlR0.Content, "25581", "25590", 1)
+	if err := do(t, reg, lan, "instance.config.write", string(ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "replace", "base": lanTomlR0.Hash, "content": next1,
+	})), &lanTomlW1); err != nil {
+		t.Fatalf("远程第一次保存 velocity.toml 失败：%v", err)
+	}
+	next2 := strings.Replace(next1, "25590", "25591", 1)
+	if err := do(t, reg, lan, "instance.config.write", string(ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "replace", "base": lanTomlW1.Hash, "content": next2,
+	})), &lanTomlW2); err != nil {
+		t.Fatalf("远程拿写接口返回的 hash 连续保存第二次 velocity.toml 失败：%v", err)
+	}
+	var lanTomlR2 readResp
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &lanTomlR2); err != nil {
+		t.Fatal(err)
+	}
+	if lanTomlW2.Hash != lanTomlR2.Hash {
+		t.Fatalf("远程保存 velocity.toml 返回的 hash 应与远程读一致：write=%q read=%q", lanTomlW2.Hash, lanTomlR2.Hash)
+	}
+	if disk, _ := os.ReadFile(filepath.Join(dirs["大厅"], "velocity.toml")); !strings.Contains(string(disk), "old-inline-secret") || !strings.Contains(string(disk), "25591") {
+		t.Fatalf("远程连续保存后磁盘应保留行内密钥原文且端口为 25591：%q", disk)
+	}
+
+	var lanSecR0 readResp
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"forwarding.secret"}`, &lanSecR0); err != nil {
+		t.Fatal(err)
+	}
+	var lanSecW1, lanSecW2, lanSecUndo writeResp
+	if err := do(t, reg, lan, "instance.config.write", string(ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "forwarding.secret", "mode": "replace", "ack": true, "base": lanSecR0.Hash, "content": "remote-sec-1\n",
+	})), &lanSecW1); err != nil {
+		t.Fatalf("远程第一次替换 forwarding.secret 失败：%v", err)
+	}
+	if err := do(t, reg, lan, "instance.config.write", string(ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "forwarding.secret", "mode": "replace", "ack": true, "base": lanSecW1.Hash, "content": "remote-sec-2\n",
+	})), &lanSecW2); err != nil {
+		t.Fatalf("远程拿写接口返回的 hash 连续第二次替换 forwarding.secret 失败：%v", err)
+	}
+	if err := do(t, reg, lan, "instance.config.write", `{"inst":"大厅","path":"forwarding.secret","mode":"undo","ack":true}`, &lanSecUndo); err != nil {
+		t.Fatalf("远程 undo forwarding.secret 失败：%v", err)
+	}
+	if lanSecUndo.Hash != lanSecW1.Hash {
+		t.Fatalf("远程 undo 返回的 hash 应与恢复后的第一版一致：undo=%q want=%q", lanSecUndo.Hash, lanSecW1.Hash)
+	}
+	if !strings.HasPrefix(lanSecUndo.Kept, ".minedeck/config-backups/forwarding.secret.kept~") || filepath.IsAbs(lanSecUndo.Kept) {
+		t.Fatalf("远程 undo 返回的 kept 应为相对实例目录路径：%q", lanSecUndo.Kept)
+	}
+
+	// 5. reset 普通插件配置不应返回 hash。
+	resetRes, err := reg.Do(ctx, human, "instance.config.write", ops.Args(`{"inst":"大厅","path":"plugins/Skins/config.yml","mode":"reset"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := resetRes.(map[string]any); m["hash"] != nil {
+		t.Fatalf("mode=reset 不应返回 hash：%v", m)
 	}
 }

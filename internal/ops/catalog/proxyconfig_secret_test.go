@@ -2,6 +2,8 @@ package catalog
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -137,8 +139,8 @@ func TestRemoteCannotProbeOrClobberProxySecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := res.(map[string]any); m["stripLog"] != nil {
-		t.Fatalf("结果里不该带内部标记：%v", m)
+	if m, _ := res.(map[string]any); m["hash"] == nil || m["hash"] == "" || m["stripLog"] != nil {
+		t.Fatalf("写结果应带新 hash 且无内部标记：%v", m)
 	}
 	got, err := os.ReadFile(tomlPath)
 	if err != nil {
@@ -318,12 +320,9 @@ func TestProxyHardlinkAliasIsTheRealFile(t *testing.T) {
 		t.Fatalf("建硬链接失败：%v", err)
 	}
 
-	var sec struct {
-		Content string `json:"content"`
-		Secret  bool   `json:"secret"`
-	}
-	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"plugins/Skins/notes.txt"}`, &sec); err != nil || sec.Content != "" || !sec.Secret {
-		t.Fatalf("远程不该从硬链接读到密钥：%v %+v", err, sec)
+	var sec map[string]any
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"plugins/Skins/notes.txt"}`, &sec); err != nil || sec["content"] != nil || sec["size"] != nil || sec["secret"] != true {
+		t.Fatalf("远程不该从硬链接读到密钥或大小：%v %+v", err, sec)
 	}
 	if _, err := reg.Do(ctx, bot, "instance.config.read", ops.Args(`{"inst":"大厅","path":"plugins/Skins/notes.txt"}`)); err == nil || !strings.Contains(err.Error(), "界面") || strings.Contains(err.Error(), "old-forwarding") {
 		t.Fatalf("AI 不该读到硬链接上的密钥：%v", err)
@@ -433,5 +432,356 @@ func TestProxyJunctionAliasIsTheRealFile(t *testing.T) {
 	}
 	if _, err := reg.Do(ctx, bot, "instance.config.read", ops.Args(`{"inst":"大厅","path":"plugins/Junc/velocity.toml"}`)); err == nil || !strings.Contains(err.Error(), "界面") {
 		t.Fatalf("AI 不该顺着目录联接读主配置：%v", err)
+	}
+	// 经目录联接保存主配置能落到原文件，操作记录同样不留正文和行内密钥（去掉 stripLogKey 后仍按文件身份识别）。
+	next := strings.Replace(toml.Content, "25577", "25583", 1)
+	if _, err := reg.Do(ctx, lan, "instance.config.write", ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "plugins/Junc/velocity.toml", "mode": "replace", "content": next,
+	})); err != nil {
+		t.Fatal(err)
+	}
+	var log []map[string]any
+	if err := do(t, reg, human, "ops.log", `{"inst":"大厅","op":"instance.config.write","limit":10}`, &log); err != nil {
+		t.Fatal(err)
+	}
+	blob, _ := json.Marshal(log)
+	for _, s := range []string{"old-inline-secret", "25583", "content"} {
+		if strings.Contains(string(blob), s) {
+			t.Errorf("经目录联接写主配置的操作记录不该有 %s：%s", s, blob)
+		}
+	}
+}
+
+// 远程配置指纹采用启动随机键 HMAC-SHA256（与明文 SHA-256、本机指纹不同），整份密钥远程读不回 size，本机读带 secret: true。
+func TestRemoteHashKeyedAndSecretMetadata(t *testing.T) {
+	reg, dirs := newProxyCatalog(t)
+	ctx := context.Background()
+	lan := ops.Caller{Source: ops.SrcLAN, Actor: "192.168.1.20", Local: false}
+
+	shaHex := func(s string) string {
+		sum := sha256.Sum256([]byte(s))
+		return hex.EncodeToString(sum[:])
+	}
+	plainSecretHash := shaHex("old-forwarding-secret\n")
+	plainTomlHash := shaHex("bind = \"0.0.0.0:25577\"\nforwarding-secret = \"old-inline-secret\"\nmotd = \"大厅\"\n")
+
+	// 1. 本机读 forwarding.secret：带原文、带 secret: true、hash 为明文 SHA-256。
+	var localSec map[string]any
+	if err := do(t, reg, human, "instance.config.read", `{"inst":"大厅","path":"forwarding.secret"}`, &localSec); err != nil {
+		t.Fatal(err)
+	}
+	if localSec["secret"] != true {
+		t.Fatalf("本机读 forwarding.secret 也应带 secret: true：%v", localSec)
+	}
+	if c, _ := localSec["content"].(string); !strings.Contains(c, "old-forwarding-secret") {
+		t.Fatalf("本机应读到密钥原文：%v", localSec)
+	}
+	if localSec["hash"] != plainSecretHash {
+		t.Fatalf("本机 hash 应为明文 SHA-256：got=%v want=%s", localSec["hash"], plainSecretHash)
+	}
+
+	// 2. 远程读 forwarding.secret：不回 content、不回 size、带 secret: true 与 exists: true，hash 不同于明文 SHA-256。
+	var lanSec map[string]any
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"forwarding.secret"}`, &lanSec); err != nil {
+		t.Fatal(err)
+	}
+	if lanSec["secret"] != true || lanSec["exists"] != true || lanSec["path"] != "forwarding.secret" {
+		t.Fatalf("远程读 forwarding.secret 元数据不对：%v", lanSec)
+	}
+	if _, hasSize := lanSec["size"]; hasSize {
+		t.Fatalf("远程读整份密钥不应返回 size：%v", lanSec)
+	}
+	if _, hasContent := lanSec["content"]; hasContent {
+		t.Fatalf("远程读整份密钥不应返回 content：%v", lanSec)
+	}
+	lanSecHash, _ := lanSec["hash"].(string)
+	if len(lanSecHash) != 64 || lanSecHash == plainSecretHash || lanSecHash == localSec["hash"] {
+		t.Fatalf("远程密钥 hash 应为不同于明文 SHA-256 的 64 位带密钥哈希：remote=%q plain=%q", lanSecHash, plainSecretHash)
+	}
+	// 同一次进程内再次读保持一致；拿明文 SHA-256 当 base 保存应回 409，拿远程 hash 当 base 应成功。
+	var lanSecAgain map[string]any
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"forwarding.secret"}`, &lanSecAgain); err != nil {
+		t.Fatal(err)
+	}
+	if lanSecAgain["hash"] != lanSecHash {
+		t.Fatalf("同一次运行内远程 hash 应稳定：%v vs %q", lanSecAgain["hash"], lanSecHash)
+	}
+	if _, err := reg.Do(ctx, lan, "instance.config.write", ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "forwarding.secret", "mode": "replace", "ack": true,
+		"base": plainSecretHash, "content": "should-fail\n",
+	})); err == nil || ops.CodeOf(err) != 409 {
+		t.Fatalf("远程拿明文 SHA-256 当 base 应回 409：%v", err)
+	}
+
+	// 3. 远程读 velocity.toml（带行内密钥）：hash 也必须走带密钥哈希，不同于明文 SHA-256 和本机 hash；不标 secret。
+	var localToml, lanToml map[string]any
+	if err := do(t, reg, human, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &localToml); err != nil {
+		t.Fatal(err)
+	}
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &lanToml); err != nil {
+		t.Fatal(err)
+	}
+	if localToml["hash"] != plainTomlHash {
+		t.Fatalf("本机 velocity.toml hash 应为明文 SHA-256：%v vs %s", localToml["hash"], plainTomlHash)
+	}
+	lanTomlHash, _ := lanToml["hash"].(string)
+	if len(lanTomlHash) != 64 || lanTomlHash == plainTomlHash || lanTomlHash == localToml["hash"] {
+		t.Fatalf("远程 velocity.toml hash 应不同于明文 SHA-256：remote=%q plain=%q", lanTomlHash, plainTomlHash)
+	}
+	if _, hasSecret := lanToml["secret"]; hasSecret {
+		t.Fatalf("velocity.toml 不是整份密钥，不应带 secret 标记：%v", lanToml)
+	}
+	// 提案 Pre 同样按 caller.Local 区分本机/远程指纹。
+	op := reg.Op("instance.config.write")
+	lp, err := op.Preview(ctx, human, ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "edit",
+		"edits": []any{map[string]any{"find": "25577", "replace": "25580"}},
+	}))
+	if err != nil || lp.Pre["velocity.toml"] != plainTomlHash {
+		t.Fatalf("本机提案 Pre 应为本机指纹：%v %+v", err, lp)
+	}
+	rp, err := op.Preview(ctx, lan, ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "edit",
+		"edits": []any{map[string]any{"find": "25577", "replace": "25580"}},
+	}))
+	if err != nil || rp.Pre["velocity.toml"] != lanTomlHash {
+		t.Fatalf("远程提案 Pre 应为远程带密钥指纹：%v %+v", err, rp)
+	}
+
+	// 4. 游戏服根目录同名文件不算代理主配置（即使 plugins 下硬链接到游戏服根的 velocity.toml，AI 仍可读）。
+	paperDir := dirs["生存服"]
+	paperAlias := filepath.Join(paperDir, "plugins", "Demo", "alias.toml")
+	if err := os.MkdirAll(filepath.Dir(paperAlias), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(paperDir, "velocity.toml"), paperAlias); err == nil {
+		var paperRead map[string]any
+		if err := do(t, reg, bot, "instance.config.read", `{"inst":"生存服","path":"plugins/Demo/alias.toml"}`, &paperRead); err != nil {
+			t.Fatalf("游戏服根目录同名文件不算代理主配置，不应误拦插件目录文件：%v", err)
+		}
+	}
+}
+
+// 远程分页读带跨多行三引号 forwarding-secret 的主配置时，先对全文遮蔽再按行切片，
+// 从密钥中间行开始分页读也不能漏出任何原文；且远程经 replace / edit 保存其他配置项后，
+// 磁盘上必须完整保留跨行三引号密钥与闭合 """，改密钥行与未闭合三引号边界异常也安全可控。
+func TestRemotePaginatedReadRedactsMultilineTripleQuotedSecret(t *testing.T) {
+	reg, dirs := newProxyCatalog(t)
+	ctx := context.Background()
+	lan := ops.Caller{Source: ops.SrcLAN, Actor: "192.168.1.20", Local: false}
+
+	tomlPath := filepath.Join(dirs["大厅"], "velocity.toml")
+	body := "bind = \"0.0.0.0:25577\"\n" +
+		"forwarding-secret = \"\"\"\n" +
+		"multiline-secret-alpha\n" +
+		"multiline-secret-beta\n" +
+		"\"\"\"\n" +
+		"motd = \"大厅\"\n"
+	if err := os.WriteFile(tomlPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 逐页从第 1 行到第 6 行检查，每一页都不得出现跨行密钥的任何片段。
+	for start := 1; start <= 6; start++ {
+		var page struct {
+			Content string `json:"content"`
+			Hash    string `json:"hash"`
+		}
+		args := string(ops.ArgsOf(map[string]any{
+			"inst": "大厅", "path": "velocity.toml", "start": start, "lines": 2,
+		}))
+		if err := do(t, reg, lan, "instance.config.read", args, &page); err != nil {
+			t.Fatalf("start=%d 分页读失败：%v", start, err)
+		}
+		for _, leak := range []string{"multiline-secret-alpha", "multiline-secret-beta"} {
+			if strings.Contains(page.Content, leak) {
+				t.Fatalf("start=%d 远程分页读漏出了跨行三引号密钥 %s：%q", start, leak, page.Content)
+			}
+		}
+		if start == 1 && !strings.Contains(page.Content, `forwarding-secret = "***"`) {
+			t.Fatalf("第 1 页应把三引号密钥遮成 ***：%q", page.Content)
+		}
+		if page.Hash != configHash(body, true, false) {
+			t.Fatalf("start=%d 的 hash 应按未遮蔽全文计算：got=%q want=%q", start, page.Hash, configHash(body, true, false))
+		}
+	}
+
+	// 1. 远程 replace：读出遮蔽后的全文，仅改端口后整份写回，磁盘必须完整保留跨行三引号密钥与闭合 """。
+	var fullRead struct {
+		Content string `json:"content"`
+		Hash    string `json:"hash"`
+	}
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &fullRead); err != nil {
+		t.Fatal(err)
+	}
+	replacedContent := strings.Replace(fullRead.Content, "25577", "25580", 1)
+	replaceArgs := ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "replace",
+		"content": replacedContent, "base": fullRead.Hash,
+	})
+	op := reg.Op("instance.config.write")
+	if plan, err := op.Preview(ctx, lan, replaceArgs); err != nil {
+		t.Fatalf("远程 replace 预览失败：%v", err)
+	} else if strings.Contains(plan.Diff, "multiline-secret-alpha") || strings.Contains(plan.Diff, "multiline-secret-beta") {
+		t.Fatalf("远程 replace 预览 diff 漏出了跨行密钥：%q", plan.Diff)
+	}
+	res, err := reg.Do(ctx, lan, "instance.config.write", replaceArgs)
+	if err != nil {
+		t.Fatalf("远程 replace 保存失败：%v", err)
+	}
+	afterReplaceWant := strings.Replace(body, "25577", "25580", 1)
+	got, err := os.ReadFile(tomlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != afterReplaceWant {
+		t.Fatalf("远程 replace 保存后跨行三引号密钥被截断或破坏：\n得：%q\n要：%q", string(got), afterReplaceWant)
+	}
+	m, _ := res.(map[string]any)
+	hashAfterReplace, _ := m["hash"].(string)
+	if hashAfterReplace != configHash(afterReplaceWant, true, false) {
+		t.Fatalf("远程 replace 返回的 hash 应与落盘完整跨行内容一致：got=%q want=%q", hashAfterReplace, configHash(afterReplaceWant, true, false))
+	}
+
+	// 2. 远程 edit：改其他配置项（motd），预览不漏原文，落盘完整保留跨行三引号密钥与闭合 """；
+	// 且拿跨行密钥原文做 find 试探报错与不存在的串一致。
+	editArgs := ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "edit", "base": hashAfterReplace,
+		"edits": []any{map[string]any{"find": `motd = "大厅"`, "replace": `motd = "新大厅"`}},
+	})
+	if plan, err := op.Preview(ctx, lan, editArgs); err != nil {
+		t.Fatalf("远程 edit 预览失败：%v", err)
+	} else if !strings.Contains(plan.Diff, "新大厅") || strings.Contains(plan.Diff, "multiline-secret-alpha") || strings.Contains(plan.Diff, "multiline-secret-beta") {
+		t.Fatalf("远程 edit 预览不应带出跨行密钥：%q", plan.Diff)
+	}
+	res, err = reg.Do(ctx, lan, "instance.config.write", editArgs)
+	if err != nil {
+		t.Fatalf("远程 edit 保存失败：%v", err)
+	}
+	afterEditWant := strings.Replace(afterReplaceWant, `motd = "大厅"`, `motd = "新大厅"`, 1)
+	if got, _ = os.ReadFile(tomlPath); string(got) != afterEditWant {
+		t.Fatalf("远程 edit 保存后跨行三引号密钥被截断或破坏：\n得：%q\n要：%q", string(got), afterEditWant)
+	}
+	var probeErr string
+	for _, find := range []string{"zzz", "multiline-secret-alpha", "multiline-secret-beta"} {
+		_, err := reg.Do(ctx, lan, "instance.config.write", ops.ArgsOf(map[string]any{
+			"inst": "大厅", "path": "velocity.toml", "mode": "edit",
+			"edits": []any{map[string]any{"find": find, "replace": "x"}},
+		}))
+		if err == nil || strings.Contains(err.Error(), "multiline-secret") {
+			t.Fatalf("远程 edit 试探跨行密钥 find=%q 不应成功或泄漏：%v", find, err)
+		}
+		if probeErr == "" {
+			probeErr = err.Error()
+		} else if err.Error() != probeErr {
+			t.Fatalf("跨行密钥试探报错应一致：%q vs %q", probeErr, err.Error())
+		}
+	}
+
+	// 3. 远程 replace 多附带一条 *** 仍拒绝，文件不被改坏。
+	if _, err := reg.Do(ctx, lan, "instance.config.write", ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "replace",
+		"content": replacedContent + "forwarding-secret = \"***\"\n",
+	})); err == nil || !strings.Contains(err.Error(), "不能原样写回") {
+		t.Fatalf("跨行密钥外多写一条 *** 应拒绝：%v", err)
+	}
+	if got, _ = os.ReadFile(tomlPath); string(got) != afterEditWant {
+		t.Fatalf("拒绝多余 *** 后文件不应变动：%q", string(got))
+	}
+
+	// 4. 远程用户真的修改该行（把 *** 换成新密钥）：通过 edit 替换后，旧跨行密钥与闭合 """ 不再残留在磁盘上。
+	if _, err := reg.Do(ctx, lan, "instance.config.write", ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "edit",
+		"edits": []any{map[string]any{
+			"find":    `forwarding-secret = "***"`,
+			"replace": `forwarding-secret = "rotated-secret"`,
+		}},
+	})); err != nil {
+		t.Fatalf("远程 edit 显式更换跨行密钥失败：%v", err)
+	}
+	wantRotated := "bind = \"0.0.0.0:25580\"\nforwarding-secret = \"rotated-secret\"\nmotd = \"新大厅\"\n"
+	if got, _ = os.ReadFile(tomlPath); string(got) != wantRotated {
+		t.Fatalf("显式更换跨行密钥后内容不对：\n得：%q\n要：%q", string(got), wantRotated)
+	}
+
+	// 5. CRLF 文件含跨行三引号密钥：远程 replace 改端口后仍保持 \r\n 与完整跨行密钥。
+	bodyCRLF := strings.ReplaceAll(body, "\n", "\r\n")
+	if err := os.WriteFile(tomlPath, []byte(bodyCRLF), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &fullRead); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Do(ctx, lan, "instance.config.write", ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "replace",
+		"content": strings.Replace(fullRead.Content, "25577", "25584", 1), "base": fullRead.Hash,
+	})); err != nil {
+		t.Fatalf("CRLF 跨行三引号密钥远程 replace 失败：%v", err)
+	}
+	wantCRLF := strings.Replace(bodyCRLF, "25577", "25584", 1)
+	if got, _ = os.ReadFile(tomlPath); string(got) != wantCRLF {
+		t.Fatalf("CRLF 跨行三引号密钥写回后应保持 \\r\\n 且不截断：\n得：%q\n要：%q", string(got), wantCRLF)
+	}
+
+	// 6. 跨行边界异常：磁盘上存在未闭合 """，远程读不漏原文；
+	// 远程 edit / replace 改端口时保住未闭合段不写坏成 ***；用户显式改掉密钥行则可安全恢复为合法值。
+	unclosed := "bind = \"0.0.0.0:25577\"\nforwarding-secret = \"\"\"\nunclosed-secret-line\nmotd = \"大厅\"\n"
+	if err := os.WriteFile(tomlPath, []byte(unclosed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &fullRead); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(fullRead.Content, "unclosed-secret-line") || strings.Contains(fullRead.Content, "大厅") {
+		t.Fatalf("未闭合三引号远程读不应漏出后续原文：%q", fullRead.Content)
+	}
+	if _, err := reg.Do(ctx, lan, "instance.config.write", ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "edit", "base": fullRead.Hash,
+		"edits": []any{map[string]any{"find": "25577", "replace": "25585"}},
+	})); err != nil {
+		t.Fatalf("未闭合三引号远程 edit 改其他行失败：%v", err)
+	}
+	wantUnclosedEdit := strings.Replace(unclosed, "25577", "25585", 1)
+	if got, _ = os.ReadFile(tomlPath); string(got) != wantUnclosedEdit {
+		t.Fatalf("未闭合三引号远程 edit 后应保住原尾部：\n得：%q\n要：%q", string(got), wantUnclosedEdit)
+	}
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &fullRead); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Do(ctx, lan, "instance.config.write", ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "replace", "base": fullRead.Hash,
+		"content": strings.Replace(fullRead.Content, "25585", "25586", 1),
+	})); err != nil {
+		t.Fatalf("未闭合三引号远程 replace 改其他行失败：%v", err)
+	}
+	wantUnclosedReplace := strings.Replace(unclosed, "25577", "25586", 1)
+	if got, _ = os.ReadFile(tomlPath); string(got) != wantUnclosedReplace {
+		t.Fatalf("未闭合三引号远程 replace 后应保住原尾部：\n得：%q\n要：%q", string(got), wantUnclosedReplace)
+	}
+	if err := do(t, reg, lan, "instance.config.read", `{"inst":"大厅","path":"velocity.toml"}`, &fullRead); err != nil {
+		t.Fatal(err)
+	}
+	recovered := strings.Replace(fullRead.Content, `"***"`, `"recovered-secret"`, 1) + "\nmotd = \"恢复大厅\"\n"
+	if _, err := reg.Do(ctx, lan, "instance.config.write", ops.ArgsOf(map[string]any{
+		"inst": "大厅", "path": "velocity.toml", "mode": "replace", "base": fullRead.Hash,
+		"content": recovered,
+	})); err != nil {
+		t.Fatalf("未闭合三引号远程 replace 显式改密钥失败：%v", err)
+	}
+	wantRecovered := "bind = \"0.0.0.0:25586\"\nforwarding-secret = \"recovered-secret\"\nmotd = \"恢复大厅\"\n"
+	if got, _ = os.ReadFile(tomlPath); string(got) != wantRecovered {
+		t.Fatalf("未闭合三引号显式修复后内容不对：\n得：%q\n要：%q", string(got), wantRecovered)
+	}
+
+	// 操作记录不得残留任何跨行密钥或替换后的新密钥原文。
+	var log []map[string]any
+	if err := do(t, reg, human, "ops.log", `{"inst":"大厅","op":"instance.config.write","limit":20}`, &log); err != nil {
+		t.Fatal(err)
+	}
+	blob, _ := json.Marshal(log)
+	for _, secret := range []string{"multiline-secret-alpha", "multiline-secret-beta", "rotated-secret", "unclosed-secret-line", "recovered-secret"} {
+		if strings.Contains(string(blob), secret) {
+			t.Errorf("操作记录不该残留密钥 %s：%s", secret, blob)
+		}
 	}
 }

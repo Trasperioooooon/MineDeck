@@ -92,7 +92,8 @@ type Op struct {
 	// 没有 Preview 的写操作，提案只带标题，没有前置条件可查。
 	Preview func(ctx context.Context, c Caller, a Args) (*Plan, error)
 	Run     func(ctx context.Context, c Caller, a Args) (any, error)
-	// PrepareLog 写操作记录前改参数。nil 表示用调用时的参数（仍会走脱敏）。
+	// PrepareLog 写操作记录前改参数（仅执行阶段 exec 调用；提案 propose / reject / void 等不经过此处，
+	// 仍会经 splitArgs 走 redactArgs 脱敏）。nil 表示用调用时的参数（仍会走脱敏）。
 	PrepareLog func(args Args, res any, err error) Args
 }
 
