@@ -1,5 +1,40 @@
 [
  {
+  "tag_name": "v3.3.3-beta.1",
+  "name": "v3.3.3-beta.1",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-15T16:14:11Z",
+  "html_url": "https://github.com/Trasperioooooon/MineDeck/releases/tag/v3.3.3-beta.1",
+  "body": "> **这是测试版。** 正式版 v3.3.3 将在测试后发布。\n> - 使用正式版的用户默认不会收到测试版更新。如需试用，可在「设置 → 关于与其他」中将更新渠道改为「最新版（包括测试版）」后检查更新，或下载附件中的 `MineDeck.exe` 替换原文件。\n> - 试用前请备份整个 MineDeck 文件夹。\n\n这是 MineDeck v3.3.3 的测试版，新增两项功能：一是在 MineDeck 中直接修改代理端的主配置；二是接管已有服务器时识别 MCDReforged（MCDR）目录。\n\n## 升级方法\n\n使用 v3.3.2 或 v3.3.2 测试版的用户，将更新渠道改为「最新版（包括测试版）」后，可在程序内更新。更新前请先停止正在运行的服务器。服务器、Java、设置和隧道均保存在程序所在文件夹中，更换程序不会影响原有数据。\n\n## 主要变化\n\n### 新增\n\n- **在 MineDeck 中修改代理端配置**：Velocity、Waterfall 代理端的详情页新增「设置 → 代理配置」。\n  - **能改哪些文件**：可直接查看和修改主配置（Velocity 的 `velocity.toml` 和 `forwarding.secret`，Waterfall 的 `config.yml`），以及插件文件夹里直接放着的文本配置。\n  - **保存与生效**：保存前会自动备份；多数设置在重启代理端后生效，保存后可直接点击「立即重启」。保存转发密钥前会先确认。\n  - **恢复上一份**：可用上次保存前的备份覆盖当前内容。被覆盖的当前内容会另存到服务器文件夹的 `.minedeck/config-backups/` 中，每份配置保留最近 20 份。\n  - **别处改过时不覆盖**：同一份配置已在别处被修改时，本次保存不会覆盖，页面上未保存的修改会保留，可选择重新读取或先复制出来。\n  - **局域网设备与 AI 助手的限制**：局域网中登录的设备看不到转发密钥的原文，只能整份更换为新的密钥；AI 助手不能读取或修改这几份主配置。\n  - 该页面仅在新界面中提供。\n- **接管已有服务器时识别 MCDR**：接管已有服务器、以及服务器列表中已有的服务器，都能识别 MCDReforged 的目录布局。MineDeck 不会安装或启动 MCDR，仍直接启动游戏服务端。\n  - **选中 MCDR 根目录时**：接管会被拦下，并提示改选游戏服务端所在的文件夹（MCDR 默认为 `server`）。导入的现成服务端压缩包中包含 MCDR 根目录时同样会被拦下。\n  - **选中游戏文件夹时**：可以正常接管，并标注「已识别 MCDR」。\n  - **详情页页头的提示**：页头会提示直接启动时 `!!` 开头的 MCDR 插件命令不会生效。该提示可以关闭，关闭后这台服务器不再显示。\n  - **原位置接管**：会改写 `run.bat`，原有文件会另存。之后如果再用 MCDR 启动，端口已被占用时会被拦下。\n\n## 尚未实测的部分\n\n- **修改代理端配置**：已在真机的 Velocity 代理端上走通「修改、连续保存两次、恢复上一份、恢复到没有可恢复的备份」，读写结果与磁盘内容一致；修改后的配置尚未实际重启 Velocity 读取验证，局域网设备上的修改目前只有自动测试。\n- **识别 MCDR**：目前只有自动测试，尚未用真实安装的 MCDR 目录验证。\n\n\n## What's Changed\n* 认出已有 MCDR 目录，先不嵌入运行时（#50） by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/51\n* 代理端可以在 MineDeck 里改主配置 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/52\n\n\n**Full Changelog**: https://github.com/Trasperioooooon/MineDeck/compare/v3.3.2...v3.3.3-beta.1",
+  "assets": [
+   {
+    "name": "minedeck-companion-forge-1.20.1-0.2.1.jar",
+    "size": 121733,
+    "digest": "sha256:06449d8836017a8c2d4ee22a2bcb19b034c08db9877d029bf4f48c0d25014474",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.3-beta.1/minedeck-companion-forge-1.20.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-companion-neoforge-1.21.1-0.2.1.jar",
+    "size": 122991,
+    "digest": "sha256:6ea730abf3616d0853ca07eedd6d3681c741e06f185d4bc5c9595cd5fe8c690e",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.3-beta.1/minedeck-companion-neoforge-1.21.1-0.2.1.jar"
+   },
+   {
+    "name": "MineDeck.exe",
+    "size": 24901632,
+    "digest": "sha256:4e6eac63207b88ef575aff2a8fa57ac56b07067c6615cce8336171b220da55bb",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.3-beta.1/MineDeck.exe"
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 301,
+    "digest": "sha256:dc909bf281b01a2fb98c8eaa547785e2eae1d4a34e3c7856986a82c6215787ad",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.3-beta.1/SHA256SUMS"
+   }
+  ]
+ },
+ {
   "tag_name": "v3.3.2",
   "name": "v3.3.2",
   "draft": false,
