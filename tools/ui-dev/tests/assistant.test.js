@@ -90,6 +90,33 @@ module.exports = {
     t.eq(await page.locator(".as-ta").count(), 0, "门页不应渲染对话输入框");
   },
 
+  "顶栏没有可用的键时不露出「null」：未配置 AI 的门页、有历史但用不了时的历史列表": async t => {
+    const headText = page => page.locator(".as-hd").textContent().then(s => s || "");
+
+    // 1. 未配置 AI、也没有历史会话：门页顶栏只有标题和关闭键
+    await t.state({ ai: { reset: true }, asst: { reset: true } });
+    let page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(async () => (await page.locator(".as-g1").textContent() || "").includes("还没有配置 AI"), "应显示未配置门页");
+    t.ok(!(await headText(page)).includes("null"), "门页顶栏不应出现「null」字样：" + await headText(page));
+
+    // 2. 先配好 AI 开一个会话，再停用 AI：门页有历史键，进历史列表时没有「新对话」键
+    await t.state({ ai: AI_ON, asst: { reset: true } });
+    const r = await fetch(t.url("/api/assistant/sessions"), {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Token": "mock" }, body: "{}",
+    });
+    t.eq(r.status, 200, "仿真后端应能新建会话");
+    await t.state({ ai: { reset: true } });
+    page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator('.as-hd [aria-label="历史对话"]').isVisible(), "停用 AI 以后门页顶栏仍应有历史对话键");
+    t.ok(!(await headText(page)).includes("null"), "门页顶栏不应出现「null」字样：" + await headText(page));
+    await page.click('.as-hd [aria-label="历史对话"]');
+    await t.until(async () => (await headText(page)).includes("历史对话"), "应进入历史列表");
+    t.eq(await page.locator('.as-hd button:has-text("新对话")').count(), 0, "用不了助手时历史列表不应有「新对话」键");
+    t.ok(!(await headText(page)).includes("null"), "历史列表顶栏不应出现「null」字样：" + await headText(page));
+  },
+
   "会话新建、切换、就地改名（顶栏与列表菜单）、删除与清空全部": async t => {
     await t.state({ ai: AI_ON });
     const page = await t.open("#/");
