@@ -52,10 +52,15 @@ var pluginCap = 400
 // readHook 测试用：每次实际打开磁盘文件或列目录时调一次，用来核对缓存命中时不重复读盘。
 var readHook func()
 
-// handlerRe MCDR 自带的 handler 都以 _handler 结尾（vanilla_handler、bukkit14_handler、cat_server_handler 等，
-// 名字中间可以有下划线）。custom_handlers 里登记的自定义 handler 名字由 get_name() 决定，不一定以 _handler 结尾；
-// 这里有意不放宽，漏判比误判安全。
-var handlerRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,62}_handler$`)
+// handlerRe MCDR 自带的 handler 都以 _handler 结尾（vanilla_handler、bukkit14_handler 等）。
+// custom_handlers 里登记的自定义 handler 名字由 get_name() 决定，不一定以 _handler 结尾；这里有意不放宽，漏判比误判安全。
+var handlerRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,62}_handler$`)
+
+// underscoreHandlers 名字中间带下划线的内置 handler（MCDR 官方文档列出的）。只单独认这几个名字，
+// 不把 handlerRe 放宽成允许任意下划线，免得把别的程序碰巧写了 xx_yy_handler 的 config.yml 认成 MCDR。
+var underscoreHandlers = map[string]bool{"cat_server_handler": true}
+
+func isHandlerName(s string) bool { return handlerRe.MatchString(s) || underscoreHandlers[s] }
 
 // Info 只读识别结果。调用方只在认出来时挂上；零值不要写进 JSON。
 type Info struct {
@@ -201,7 +206,7 @@ func loadWithWatch(dir string, w *watchSet) (parsed, bool) {
 	top := parseTop(string(b))
 	var p parsed
 	h, ok := top["handler"]
-	if !ok || h.kind != ykScalar || !handlerRe.MatchString(h.scalar) {
+	if !ok || h.kind != ykScalar || !isHandlerName(h.scalar) {
 		return parsed{}, false
 	}
 	p.handler = h.scalar

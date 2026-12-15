@@ -111,7 +111,7 @@ func TestMCDRParseStartCommandBlockScalar(t *testing.T) {
 				t.Fatalf("块标量配置应认出 MCDR 根: %+v", info)
 			}
 			raw, _ := json.Marshal(info)
-			if strings.Contains(string(raw), "secret-start-cmd-token") || strings.Contains(string(raw), "Program Files") {
+			if strings.Contains(string(raw), "secret-start-cmd-token") || strings.Contains(string(raw), "Java Runtime") {
 				t.Fatalf("start_command 原文绝不能进入结果: %s", raw)
 			}
 			err := AdoptBlock(root)
@@ -302,9 +302,9 @@ func TestMCDRBuiltinHandlerNames(t *testing.T) {
 			}
 		})
 	}
-	// 只放宽名字中间的下划线：不以 _handler 结尾、以下划线开头的照旧不认。
-	for _, bad := range []string{"my_custom", "_handler", "__handler", "1_handler", "bukkit"} {
-		if handlerRe.MatchString(bad) {
+	// 只单独认 cat_server_handler：别的名字中间带下划线的、不以 _handler 结尾的、以下划线或数字开头的照旧不认。
+	for _, bad := range []string{"my_custom", "_handler", "__handler", "1_handler", "bukkit", "my_server_handler", "a__handler", "cat_server_handler2"} {
+		if isHandlerName(bad) {
 			t.Fatalf("%q 不该被当成 handler 名", bad)
 		}
 	}
