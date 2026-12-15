@@ -329,6 +329,83 @@ module.exports = {
     t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "不该弹冲突框");
   },
 
+  "换文件时新的那份还没读回来，旧编辑框不能再打字、不能保存": async t => {
+    const page = await t.open(instUrl("群组代理", "settings/proxy"));
+    await page.waitForSelector(".px-ed");
+    const puts = [];
+    page.on("request", r => { if (r.method() === "PUT") puts.push(r.postDataJSON()); });
+    let released = null;
+    const gate = new Promise(r => { released = r; });
+    await page.route(/\/config\?path=plugins%2FViaVersion/, async route => { await gate; await route.continue(); });
+    const edBox = await page.locator(".px-ed").boundingBox();
+    await page.click('.px-files .st-chip[data-px="plugins/ViaVersion/config.yml"]');
+    await page.waitForTimeout(200);
+    // 新的那份还在读：在原来编辑框的位置点一下、打字、点保存
+    await page.mouse.click(edBox.x + 40, edBox.y + 40);
+    await page.keyboard.type("TYPED-WHILE-LOADING");
+    await page.click(".k-sbar-save", { force: true });
+    await page.waitForTimeout(400);
+    t.eq(puts.filter(p => p && p.path === "plugins/ViaVersion/config.yml"), [], "新的那份读回来之前，不能把旧编辑框里的正文写到它的路径上");
+    released();
+    await t.until(async () => (await page.locator(".px-ed").count()) === 1 && (await page.inputValue(".px-ed")).includes("check-for-updates"), "读回来以后显示新的那份");
+    t.ok(!(await page.inputValue(".px-ed")).includes("TYPED-WHILE-LOADING"), "读回来之前打的字不该出现在新的那份里");
+    t.eq(t.mock.state.lastProxyCfg, null, "整个过程不该写过任何配置");
+  },
+
+  "恢复 A 还没回来就换到 B 打了字，A 恢复完不能冲掉 B 的修改": async t => {
+    const page = await t.open(instUrl("群组代理", "settings/proxy"));
+    await page.waitForSelector(".px-ed");
+    // 先存一版，velocity.toml 才有备份可恢复
+    const orig = await page.inputValue(".px-ed");
+    await page.fill(".px-ed", orig.replace("25577", "25578"));
+    await page.click(".k-sbar-save");
+    await t.until(async () => (await page.locator('.px-undo[aria-disabled="true"]').count()) === 0, "保存后有备份可恢复");
+    let released = null;
+    const gate = new Promise(r => { released = r; });
+    await page.route(/\/config$/, async route => {
+      const req = route.request();
+      if (req.method() === "PUT" && (req.postDataJSON() || {}).mode === "undo") await gate;
+      await route.continue();
+    });
+    await page.click(".px-undo");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("确认恢复")');
+    await t.until(async () => (await page.locator("#dialogs .k-dlg").count()) === 0, "确认框关掉");
+    await page.click('.px-files .st-chip[data-px="plugins/ViaVersion/config.yml"]');
+    await t.until(async () => (await page.locator(".px-ed").count()) === 1 && (await page.inputValue(".px-ed")).includes("check-for-updates"), "换到 ViaVersion 的配置");
+    const mine = "check-for-updates: false\n# 这里没存的修改\n";
+    await page.fill(".px-ed", mine);
+    released();
+    await t.until(() => t.mock.state.lastProxyCfg && t.mock.state.lastProxyCfg.mode === "undo", "velocity.toml 的恢复做完了");
+    await page.waitForTimeout(500);
+    t.eq(await page.locator('.px-files .st-chip[aria-selected="true"]').getAttribute("data-px"), "plugins/ViaVersion/config.yml", "页面停在后换的那份");
+    t.eq(await page.inputValue(".px-ed"), mine, "后换的那份上没存的修改还在");
+    t.eq(await page.locator(".k-sbar.is-dirty").count(), 1, "后换的那份照旧算没保存");
+  },
+
+  "远程换密钥保存还没回来又改了输入框，存完不能清掉新输入": async t => {
+    await t.state({ local: false });
+    const page = await t.open(instUrl("群组代理", "settings/proxy"));
+    await page.waitForSelector('.px-files .st-chip[data-px="forwarding.secret"]');
+    await page.click('.px-files .st-chip[data-px="forwarding.secret"]');
+    await page.waitForSelector(".px-new");
+    let released = null;
+    const gate = new Promise(r => { released = r; });
+    await page.route(/\/config$/, async route => {
+      if (route.request().method() === "PUT") await gate;
+      await route.continue();
+    });
+    await page.fill(".px-new", "remote-secret-A");
+    await page.click(".k-sbar-save");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("确认保存")');
+    await t.until(async () => (await page.locator("#dialogs .k-dlg").count()) === 0, "确认框关掉");
+    await page.fill(".px-new", "remote-secret-B"); // 保存还没回来，又改成了 B
+    released();
+    await t.until(() => t.mock.state.proxyCfg["群组代理"]["forwarding.secret"] === "remote-secret-A", "先存进去的是点保存那一刻的 A");
+    await page.waitForTimeout(400);
+    t.eq(await page.inputValue(".px-new"), "remote-secret-B", "后来输入的 B 还在");
+    t.eq(await page.locator(".k-sbar.is-dirty").count(), 1, "B 还没存，保存条应还在");
+  },
+
   "单份配置读不出时保留上面文件栏，可切到另一份": async t => {
     t.allowErrors = true; // 超大文件接口返回 400
     const page = await t.open(instUrl("群组代理", "settings/proxy"));

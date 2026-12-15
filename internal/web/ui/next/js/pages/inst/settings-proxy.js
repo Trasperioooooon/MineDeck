@@ -59,10 +59,11 @@ export function mount(ctx, shell) {
   let edScroll = null; // 编辑框的细滚动条（scroll.js），换掉编辑框前要收掉
   let chipSlider = null; // 文件那一排的滑动选中框（slide.js，同设置页的分组标签）
   let loadSeq = 0; // 读当前这份的序号：连着换文件时只认最后一次读
+  let loading = false; // 换了文件、新的那份还没读回来：编辑区显示加载中，不能打字、保存、恢复
 
   const running = () => !!inst && inst.status !== "stopped";
   const live = () => !!inst && inst.status === "running";
-  const dirty = () => loaded && !missing && !truncated && !fileErr && cur !== base;
+  const dirty = () => loaded && !loading && !missing && !truncated && !fileErr && cur !== base;
   const metaOf = path => files.find(f => f.path === path) || null;
 
   function paintSaveNote() {
@@ -180,6 +181,7 @@ export function mount(ctx, shell) {
       }
       if (seq !== loadSeq) return false;
     }
+    loading = false;
     fileErr = err;
     if (!path || err) {
       missing = !path;
@@ -218,6 +220,9 @@ export function mount(ctx, shell) {
     }
     current = path;
     pendingRestart = false;
+    // 新的那份读回来之前，编辑区换成加载中：旧的编辑框不留着，免得把上一份的正文和指纹存到这一份的路径上
+    loading = true;
+    renderBox();
     if (!(await loadCurrent())) return; // 又换了一份：等最后那次读回来再画
     loaded = true;
     renderBox();
@@ -249,10 +254,13 @@ export function mount(ctx, shell) {
         if (res && res.hash) fileHash = String(res.hash);
         if (res && typeof res.hasBackup === "boolean") hasBackup = res.hasBackup;
         if (secretOnly) {
+          // 整份密钥存完不回显，输入框清空；存的这一会儿又改了的，留着新输入、照旧算没保存
           base = "";
-          cur = "";
-          const inp = root && root.querySelector(".px-new");
-          if (inp && inp.value !== "") inp.value = "";
+          if (cur === next) {
+            cur = "";
+            const inp = root && root.querySelector(".px-new");
+            if (inp && inp.value !== "") inp.value = "";
+          }
         } else {
           // 只挪 base：存的这一会儿又打了字的话，cur 比存进去的新，照旧算没保存
           base = next;
@@ -305,7 +313,7 @@ export function mount(ctx, shell) {
   }
 
   async function undo() {
-    if (!current || missing || !!fileErr || !hasBackup) return;
+    if (!current || loading || missing || !!fileErr || !hasBackup) return;
     const path = current;
     const secret = isSecret;
     const body = "现在磁盘上的内容会被上次保存前的备份盖掉。当前这份会另存一份，但不能靠再点一次找回来。"
@@ -324,9 +332,12 @@ export function mount(ctx, shell) {
         path, mode: "undo", ...(secret ? { ack: true } : {}),
       });
       toast(res && res.kept ? `已恢复上一份 ${path}，原内容已另存至 ${res.kept}` : `已恢复上一份 ${path}`);
-      await loadCurrent();
-      pendingRestart = live();
-      renderBox();
+      // 恢复的这一会儿已经换到别的文件：那一份的内容和没存的修改不动，只在还停在这份时重读
+      if (path === current) {
+        await loadCurrent();
+        pendingRestart = live();
+        renderBox();
+      }
       shell.refreshNoWait();
     } catch (e) {
       if (isLeft(e)) throw e;
@@ -340,6 +351,7 @@ export function mount(ctx, shell) {
 
   function undoHoldReason() {
     if (!current) return "没有可恢复的配置文件";
+    if (loading) return "正在读取这份配置";
     if (missing) return "配置文件尚未生成，没有可恢复的备份";
     if (fileErr) return "这份配置当前无法读取，不能恢复上一份";
     if (!hasBackup) return "还没有可恢复的备份";
@@ -376,7 +388,9 @@ export function mount(ctx, shell) {
     const bodyNodes = [];
     let edWrap = null;
     let ed = null;
-    if (!current) {
+    if (loading) {
+      bodyNodes.push(skeletonRows({ count: 4, widths: [72, 48, 66, 40] }));
+    } else if (!current) {
       bodyNodes.push(emptyState({ icon: "info", title: "没有可改的配置", subtitle: "这台代理端还没有主配置，插件文件夹里也没有直接放着的文本配置。" }));
     } else if (fileErr) {
       bodyNodes.push(errorState("这份配置读不出来", fileErr, {
