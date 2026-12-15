@@ -12,11 +12,18 @@ import (
 )
 
 // mkJunction 建目录联接（mklink /J）。它不要特权，没有符号链接权限的电脑上也能验证「不跟随」。
+// 同 internal/inst 的 skipOrFailJunction：只在明确缺权限或文件系统不支持时跳过，其余失败直接判错。
 func mkJunction(t *testing.T, link, target string) {
 	t.Helper()
-	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+	out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput()
+	if err == nil {
+		return
+	}
+	low := strings.ToLower(string(out))
+	if strings.Contains(low, "privilege") || strings.Contains(low, "not support") || strings.Contains(low, "权限") || strings.Contains(low, "不支持") {
 		t.Skipf("建不了目录联接：%v %s", err, out)
 	}
+	t.Fatalf("建不了目录联接：%v %s", err, out)
 }
 
 // TestMCDRJunctionNotFollowed 符号链接那几条用例在没有特权的 Windows 上会跳过，这里用目录联接补上：
