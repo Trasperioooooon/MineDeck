@@ -1280,42 +1280,46 @@
   flex: 1;
   min-height: 0;
 }
+/* 编辑框外面套一层 .px-edw：终端底色、描边、圆角和聚焦光晕放在外层，里面的 textarea 挂 scroll.js 的细滚动条
+   （MASTER 第 6 节：哪里都不出系统滚动条），细条用终端色，同控制台。 */
+.px-edw {
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-block);
+  background: var(--term-bg);
+}
+.px-edw:focus-within {
+  box-shadow: var(--ring-focus);
+}
+.px-edw > .k-thumb {
+  right: var(--sp-4);
+  background: var(--term-thumb);
+}
+.px-edw > .k-thumb:hover,
+.px-edw > .k-thumb.is-drag {
+  background: var(--term-thumb-hov);
+}
 .px-ed {
   flex: 1;
   min-height: 0;
   width: 100%;
   resize: none;
-  border: 1px solid var(--border);
-  border-radius: var(--r-block);
-  background: var(--term-bg);
+  border: 0;
+  background: transparent;
   color: var(--term-fg);
   caret-color: var(--term-fg);
   font-family: var(--mono);
   font-size: var(--fs-text);
   line-height: var(--lh-body);
   padding: var(--sp-10);
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--term-fg) 34%, transparent) transparent;
 }
-.px-ed::-webkit-scrollbar {
-  display: block;
-  width: 8px;
-  height: 8px;
-}
-.px-ed::-webkit-scrollbar-track,
-.px-ed::-webkit-scrollbar-corner {
-  background: transparent;
-}
-.px-ed::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--term-fg) 34%, transparent);
-  border-radius: var(--r-pill);
-}
-.px-ed::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--term-fg) 52%, transparent);
+/* scroll.js 的 .k-scroll-body 关了横向滚动；配置不折行，长行还要能横着滚（横向不出可见的条） */
+.px-edw > .px-ed {
+  overflow-x: auto;
 }
 .px-ed:focus {
   outline: none;
-  box-shadow: var(--ring-focus);
 }
 .px-ed[readonly] {
   opacity: var(--op-dim);

@@ -7,6 +7,7 @@ import { h } from "../../core/dom.js";
 import { confirm } from "../../kit/confirm.js";
 import { setHold } from "../../kit/hold.js";
 import { createSavebar } from "../../kit/savebar.js";
+import { attachVScroll } from "../../kit/scroll.js";
 import { emptyState, errorState, skeletonRows } from "../../kit/states.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
@@ -54,6 +55,7 @@ export function mount(ctx, shell) {
   let boxEl = null;
   let actsEl = null;
   let undoBtn = null;
+  let edScroll = null; // 编辑框的细滚动条（scroll.js），换掉编辑框前要收掉
 
   const running = () => !!inst && inst.status !== "stopped";
   const live = () => !!inst && inst.status === "running";
@@ -294,6 +296,7 @@ export function mount(ctx, shell) {
     cur = base;
     const ta = root && root.querySelector(".px-ed");
     if (ta && ta.value !== base) ta.value = base;
+    if (edScroll) edScroll.paint();
     const inp = root && root.querySelector(".px-new");
     if (inp && inp.value !== base) inp.value = base;
     if (savebar) savebar.update();
@@ -349,6 +352,13 @@ export function mount(ctx, shell) {
     undoBtn.title = hold || UNDO_TIP;
   }
 
+  function dropEdScroll() {
+    if (edScroll) {
+      edScroll.destroy();
+      edScroll = null;
+    }
+  }
+
   function renderBox() {
     if (!root || !boxEl) {
       render();
@@ -362,6 +372,8 @@ export function mount(ctx, shell) {
       }
     }
     const bodyNodes = [];
+    let edWrap = null;
+    let ed = null;
     if (!current) {
       bodyNodes.push(emptyState({ icon: "info", title: "没有可改的配置", subtitle: "这台代理端还没有主配置，插件文件夹里也没有直接放着的文本配置。" }));
     } else if (fileErr) {
@@ -410,18 +422,23 @@ export function mount(ctx, shell) {
           paintSaveNote();
         });
       }
-      bodyNodes.push(ta);
+      ed = ta;
+      edWrap = h("div", { class: "px-edw" }, ta);
+      bodyNodes.push(edWrap);
       if (truncated) {
         bodyNodes.push(h("p", { class: "px-note" }, "这份配置超过 2000 行，这一页改不了。请在运行 MineDeck 的电脑上用外部编辑器打开。"));
       }
     }
+    dropEdScroll();
     boxEl.replaceChildren(...bodyNodes, actsEl);
+    if (ed) edScroll = attachVScroll({ wrap: edWrap, list: ed });
     paintUndo();
     paintSaveNote();
     if (savebar) savebar.update();
   }
 
   function render() {
+    dropEdScroll();
     if (savebar) {
       savebar.destroy();
       savebar = null;
@@ -503,6 +520,7 @@ export function mount(ctx, shell) {
       }
     },
     destroy() {
+      dropEdScroll();
       if (savebar) {
         savebar.destroy();
         savebar = null;

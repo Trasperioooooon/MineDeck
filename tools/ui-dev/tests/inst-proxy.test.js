@@ -64,17 +64,37 @@ module.exports = {
     for (const theme of ["light", "dark"]) {
       const page = await t.open(instUrl("群组代理", "settings/proxy"), { theme });
       await page.waitForSelector(".px-ed");
+      // 底色在外面那层 .px-edw 上（里面的 textarea 是透明的，挂 scroll.js 的细滚动条）
       const ratio = await page.evaluate(() => {
-        const cs = getComputedStyle(document.querySelector(".px-ed"));
+        const fg = getComputedStyle(document.querySelector(".px-ed")).color;
+        const bg = getComputedStyle(document.querySelector(".px-edw")).backgroundColor;
         const nums = c => (String(c).match(/\d+/g) || []).slice(0, 3).map(Number);
         const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
         const L = c => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
-        const a = L(nums(cs.color));
-        const b = L(nums(cs.backgroundColor));
+        const a = L(nums(fg));
+        const b = L(nums(bg));
         return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
       });
       t.ok(ratio >= 4.5, `${theme} 主题对比度应至少 4.5，实际 ${ratio}`);
+      // 不出系统滚动条（MASTER 第 6 节）：编辑框挂的是 scroll.js 的细条
+      const sb = await page.evaluate(() => ({
+        width: getComputedStyle(document.querySelector(".px-ed")).scrollbarWidth,
+        thumb: !!document.querySelector(".px-edw > .k-thumb"),
+      }));
+      t.eq(sb, { width: "none", thumb: true }, `${theme} 主题下编辑框不出系统滚动条，用自己画的细条`);
     }
+  },
+
+  "配置长了在编辑框里自己滚，细滚动条跟着走": async t => {
+    const long = Array.from({ length: 160 }, (_, n) => `# 第 ${n + 1} 行说明`).join("\n") + '\nbind = "0.0.0.0:25577"\n';
+    await t.state({ proxyCfg: { "群组代理": { "velocity.toml": long, "forwarding.secret": "secret-from-velocity\n" } } });
+    const page = await t.open(instUrl("群组代理", "settings/proxy"));
+    await page.waitForSelector(".px-edw > .k-thumb");
+    await t.until(async () => !(await page.evaluate(() => document.querySelector(".px-edw").classList.contains("is-fits"))), "内容超过编辑框高度时细条要出来");
+    const top0 = await page.evaluate(() => parseFloat(document.querySelector(".px-edw > .k-thumb").style.top) || 0);
+    await page.evaluate(() => { const ta = document.querySelector(".px-ed"); ta.scrollTop = ta.scrollHeight; });
+    await t.until(async () => (await page.evaluate(() => parseFloat(document.querySelector(".px-edw > .k-thumb").style.top) || 0)) > top0, "滚到底细条跟着往下走");
+    t.ok(await page.evaluate(() => document.querySelector(".px-edw").classList.contains("can-up")), "滚下去以后上面那头淡出");
   },
 
   "游戏服的设置里没有代理配置": async t => {
