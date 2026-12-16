@@ -13,7 +13,7 @@
 // 列表的数据是真的：照仓库外测试文件夹里三台测试服务器（Paper 1.21.1、Velocity、Forge 1.20.1）的文件夹，名字、大小、修改时间都是那里取的
 // （logs 里少列了几份旧日志）。不是真的、标明了的：Paper 那台的 `.minedeck`（那台还没改过配置，没有这个文件夹，照 Velocity 那台补的）；
 // 原版没有测试服务器，照 Paper 那份去掉 Paper 自己的文件；「最近删除」里的几次、上传单子里的预设文件（点按钮、拖文件进来时是真的）；
-// 编辑区只带了 bukkit.yml、commands.yml、eula.txt、两份插件配置和 velocity.toml 前 45 行的真内容，别的文件打开是一行说明。
+// 编辑区只带了 bukkit.yml、commands.yml、eula.txt、两份插件配置和 velocity.toml 前 45 行的真内容（bStats 的 serverUuid 换成了全 0），别的文件打开是一行说明。
 //
 // 左下角第三条切换条看各种样子：&fm= 列表 / sel 已选 / edit 编辑 / menu 右键菜单 / new 新建 / up 上传前 / prog 上传中 / drop 拖进来 /
 // move 移动到 / trash 最近删除 / empty 空文件夹 / busy 任务占着；&who= 本机 / lan 局域网·可改 / lanro 局域网·只读 / lanoff 局域网·未开。
@@ -128,7 +128,7 @@
     "eula.txt": "# 用户已在 MineDeck 中确认同意 Minecraft EULA (https://aka.ms/MinecraftEULA)\neula=true\n",
     "plugins/spark/config.json": '{\n  "_header": "spark configuration file - https://spark.lucko.me/docs/Configuration",\n  "backgroundProfiler": true\n}\n',
     "plugins/bStats/config.yml": "# bStats collects some data for plugin authors like how many servers are using their plugins.\n# To honor their work, you should not disable it.\n"
-      + "# This has nearly no effect on the server performance!\n# Check out https://bStats.org/ to learn more :)\n\nenabled: true\nserverUuid: 2c470155-7aef-4474-ad23-e2f5783f90ce\nlogFailedRequests: false\n",
+      + "# This has nearly no effect on the server performance!\n# Check out https://bStats.org/ to learn more :)\n\nenabled: true\nserverUuid: 00000000-0000-0000-0000-000000000000\nlogFailedRequests: false\n",
     "velocity.toml": VELO,
   };
   const NO_CONTENT = "（草图里没带这份文件的内容）";
@@ -141,12 +141,12 @@
   const iconOf = x => x.d ? "folder" : isZip(x.n) ? "archive" : isJar(x.n) ? "package" : x.n === "forwarding.secret" ? "key" : "doc";
   // MineDeck 自己的文件（只读）：根上的这几份，以及整个 .minedeck、config/minedeck
   const OWN_ROOT = {
-    "instance.json": "这台服务器在 MineDeck 里的设置，只能查看和下载",
-    "run.bat": "启动脚本，由 MineDeck 按「设置 → 启动与内存」生成，只能查看和下载",
-    "user_jvm_args.txt": "启动参数，请在「设置 → 启动与内存」中修改，这里只能查看和下载",
-    "gameai.json": "游戏内 AI 的设置，只能查看和下载", "gameai-state.json": "游戏内 AI 的用量记录，只能查看和下载",
+    "instance.json": "该服务器在 MineDeck 中的设置，仅可查看和下载",
+    "run.bat": "启动脚本，由 MineDeck 根据「设置 → 启动与内存」生成，仅可查看和下载",
+    "user_jvm_args.txt": "启动参数，请在「设置 → 启动与内存」中修改，此处仅可查看和下载",
+    "gameai.json": "游戏内 AI 的设置，仅可查看和下载", "gameai-state.json": "游戏内 AI 的用量记录，仅可查看和下载",
   };
-  const OWN_DIR = { ".minedeck": "MineDeck 的配置备份、换地图恢复点和已删除的文件，只能查看和下载；已删除的文件在「最近删除」中处理", "config/minedeck": "MineDeck 和自家模组之间的端口、令牌，只能查看和下载" };
+  const OWN_DIR = { ".minedeck": "MineDeck 的配置备份、换地图恢复点与已删除的文件，仅可查看和下载；已删除的文件请在「最近删除」中处理", "config/minedeck": "MineDeck 与模组通信所用的端口和令牌，仅可查看和下载" };
   const WORLDS = new Set(["world", "world_nether", "world_the_end"]);
 
   let C = null, S = null;
@@ -159,7 +159,7 @@
   // 整页的写有没有被拦（任务占着、局域网只读或没开）
   function writeHold() {
     if (who() === "lanoff") return "开服电脑未允许局域网设备浏览文件";
-    if (S.busy) return `正在${S.busy}，完成后才能修改文件`;
+    if (S.busy) return `正在${S.busy}，完成后方可修改文件`;
     if (who() === "lanro") return "开服电脑未允许局域网设备修改文件";
     return "";
   }
@@ -167,7 +167,8 @@
   function readLock(path, x) {
     if (!lan()) return "";
     const rel = relOf(path, x.n);
-    if (rel === ".minedeck/config-backups" || rel.startsWith(".minedeck/config-backups/")) return "局域网设备不能查看配置备份（其中可能有转发密钥的旧备份）";
+    // .minedeck 整个不给局域网读：配置备份、删掉或被覆盖的文件（进了「最近删除」）里都可能有转发密钥的旧内容，按文件身份也认不出来了
+    if (rel.startsWith(".minedeck/")) return "局域网设备不能查看 MineDeck 的内部文件（其中可能含有转发密钥的旧备份）";
     if (rel === "config/minedeck" || rel.startsWith("config/minedeck/")) return "局域网设备不能查看 MineDeck 与模组之间的令牌";
     return "";
   }
@@ -176,24 +177,24 @@
     const rel = relOf(path, x.n), t = top(rel);
     if (!path.length && OWN_ROOT[x.n]) return OWN_ROOT[x.n];
     for (const [d, why] of Object.entries(OWN_DIR)) if (rel === d || rel.startsWith(d + "/")) return why;
-    if (x.d && !path.length && x.n === "config" && (x.c || []).some(y => y.n === "minedeck")) return "里面有 MineDeck 自己的文件（config/minedeck），不能整个改名、移动或删除";
-    if (running() && WORLDS.has(t) && C.S.core !== "velocity") return "服务器运行中，存档只能查看和下载";
-    if (running() && !path.length && !x.d && isJar(x.n)) return "服务器运行中，核心文件被占用，停止后才能修改";
-    if (running() && (t === "plugins" || t === "mods") && ((!x.d && isJar(x.n)) || containsJar(x))) { const what = t === "mods" ? "模组" : "插件"; return x.d ? `服务器运行中，里面的${what}文件被占用，停止后才能改名、移动或删除` : `服务器运行中，${what}文件被占用，停止后才能修改`; }
-    if (lan() && !path.length && x.n === "forwarding.secret") return "转发密钥：局域网设备只能整份替换，不能查看、下载、复制或移走";
+    if (x.d && !path.length && x.n === "config" && (x.c || []).some(y => y.n === "minedeck")) return "其中含有 MineDeck 的内部文件（config/minedeck），不能整体重命名、移动或删除";
+    if (running() && WORLDS.has(t) && C.S.core !== "velocity") return "服务器运行中，存档仅可查看和下载";
+    if (running() && !path.length && !x.d && isJar(x.n)) return "服务器运行中，核心文件被占用，停止后方可修改";
+    if (running() && (t === "plugins" || t === "mods") && ((!x.d && isJar(x.n)) || containsJar(x))) { const what = t === "mods" ? "模组" : "插件"; return x.d ? `服务器运行中，其中的${what}文件被占用，停止后方可重命名、移动或删除` : `服务器运行中，${what}文件被占用，停止后方可修改`; }
+    if (lan() && !path.length && x.n === "forwarding.secret") return "转发密钥：局域网设备只能整份替换，不能查看、下载、复制或移动";
     return "";
   }
   // 往这一层里放东西（上传、新建、粘过来）行不行
   function intoHold(path) {
     const rel = path.join("/"), t = path[0];
-    if (rel === ".minedeck" || rel.startsWith(".minedeck/") || rel === "config/minedeck" || rel.startsWith("config/minedeck/")) return "这里是 MineDeck 自己的文件夹，不能往里放东西";
-    if (running() && WORLDS.has(t) && C.S.core !== "velocity") return "服务器运行中，存档只能查看和下载";
+    if (rel === ".minedeck" || rel.startsWith(".minedeck/") || rel === "config/minedeck" || rel.startsWith("config/minedeck/")) return "此处为 MineDeck 的内部文件夹，不能放入文件";
+    if (running() && WORLDS.has(t) && C.S.core !== "velocity") return "服务器运行中，存档仅可查看和下载";
     return "";
   }
   const ERR_TIP = {
     "不能以点或空格结尾": "Windows 会自动去掉名称结尾的点和空格，保存下来就不是这个名称了",
-    "不能用 Windows 的设备名": "Windows 不允许 CON、PRN、AUX、NUL、COM1～COM9、LPT1～LPT9 这些名称，带扩展名的（如 CON.txt）也不行",
-    "已有只差大小写的同名项": "Windows 不区分大小写，只差大小写的两个名称是同一个文件",
+    "不能使用 Windows 设备名": "Windows 不允许 CON、PRN、AUX、NUL、COM1～COM9、LPT1～LPT9 这些名称，带扩展名的（如 CON.txt）也不行",
+    "已存在仅大小写不同的同名项": "Windows 不区分大小写，只差大小写的两个名称是同一个文件",
   };
   const errTip = e => ERR_TIP[e] || e;
   // 名字能不能用（同 internal/winname，外加同一层只差大小写算重名）
@@ -203,9 +204,9 @@
     if (!v) return "请输入名称";
     if (v !== v.replace(/[. ]+$/, "")) return "不能以点或空格结尾";
     if (/[<>:"/\\|?*\x00-\x1f]/.test(v)) return '不能含 < > : " / \\ | ? *';
-    if (RESERVED.test(v)) return "不能用 Windows 的设备名";
+    if (RESERVED.test(v)) return "不能使用 Windows 设备名";
     const hit = sibs.find(y => y !== self && y.n.toLowerCase() === v.toLowerCase());
-    if (hit) return hit.n === v ? "已有同名的项" : "已有只差大小写的同名项";
+    if (hit) return hit.n === v ? "已存在同名项" : "已存在仅大小写不同的同名项";
     return "";
   }
 
@@ -222,7 +223,7 @@
       { id: 3, t: "12-14 10:17", items: ["world_old"], s: 186_400_000 },
     ];
     const proxy = ctx.kind === "proxy";
-    if (fm === "sel") S.sel = new Set(proxy ? ["lang", "logs"] : ["bukkit.yml", "commands.yml", "spigot.yml"].filter(n => tree.some(x => x.n === n)));
+    if (fm === "sel") S.sel = new Set(proxy ? ["lang", "logs"] : ctx.kind === "paper" ? ["bukkit.yml", "commands.yml", "spigot.yml"] : ["banned-ips.json", "banned-players.json", "ops.json"]);
     if (fm === "edit") { const f = proxy ? "velocity.toml" : ctx.kind === "paper" ? "bukkit.yml" : "eula.txt"; openFileState([], f); S.cur = proxy ? S.base.replace("show-max-players = 500", "show-max-players = 200") : ctx.kind === "paper" ? S.base.replace("monsters: 70", "monsters: 50") : S.base; }
     if (fm === "menu" || fm === "up" || fm === "prog") S.path = ctx.kind === "paper" ? ["plugins"] : ctx.kind === "forge" ? ["mods"] : proxy ? ["plugins"] : [];
     if (fm === "drop") { S.path = ctx.kind === "paper" ? ["plugins", "voicechat"] : []; S.drag = true; }
@@ -232,7 +233,7 @@
     if (fm === "empty") S.path = proxy ? ["plugins", "bStats"] : ["world", "datapacks"];
     if (fm === "busy") S.busy = "还原备份";
     if (fm === "prog") S.prog = { what: "上传", i: 2, n: 3, name: ctx.kind === "forge" ? "voicechat-forge-1.20.1-2.6.22.jar" : "voicechat-bukkit-2.6.25.jar", done: 2.4 * 1048576, total: 6.1 * 1048576 };
-    if (fm === "new") S.edit = { kind: "mkdir", v: "CON", err: "不能用 Windows 的设备名" };
+    if (fm === "new") S.edit = { kind: "mkdir", v: "CON", err: "不能使用 Windows 设备名" };
     if (proxy && fm === "empty") S.path = ["plugins", "bStats"]; // 代理端没有空文件夹：照样进 bStats 看（不是空的）
   }
   const nodeAt = path => { let c = S.tree; for (const n of path) { const x = (c || []).find(y => y.n === n && y.d); if (!x) return null; c = x.c; } return c; };
@@ -284,7 +285,7 @@
     const ih = wh || (here() ? intoHold(S.path) : "") ;
     return `<label class="fm-q"${off ? ` aria-disabled="true"` : ""}><i data-ic="search"></i><input type="text" placeholder="筛选" aria-label="筛选本文件夹" spellcheck="false" value="${esc(S.q)}"${off ? " disabled" : ""}></label>`
       + ib("folderPlus", "新建文件夹", "mkdir", ih) + ib("filePlus", "新建文件", "mkfile", ih) + ib("upload", "上传…", "upload", ih) + ib("refresh", "刷新", "refresh", off ? wh : "")
-      + `<span class="fm-vr"></span>` + ib("trashBack", "最近删除", "trash", off ? wh : "") + ib("folder", "打开服务器文件夹", "opendir", lan() ? "只能在开服的电脑上打开文件夹" : "");
+      + `<span class="fm-vr"></span>` + ib("trashBack", "最近删除", "trash", off ? wh : "") + ib("folder", "打开服务器文件夹", "opendir", lan() ? "仅可在开服电脑上打开文件夹" : "");
   }
   function rowHTML(x) {
     const rk = readLock(S.path, x), lk = rk || lockOf(S.path, x), on = S.sel.has(x.n);
@@ -312,12 +313,12 @@
     const all = list.length && list.every(x => S.sel.has(x.n)), part = !all && list.some(x => S.sel.has(x.n));
     const head = `<div class="fm-hd"><span class="fm-cbw"><button type="button" class="fm-cb${all ? " on" : part ? " part" : ""}" data-fm="all" aria-label="全选"><i data-ic="${part ? "minus" : "check"}"></i></button></span><span></span>`
       + sortBtn("n", "名称") + sortBtn("s", "大小", "r") + sortBtn("t", "修改时间", "tm") + `<span></span></div>`;
-    const inner = !list.length && !S.q && !S.edit ? emptyHTML("folder", "这个文件夹是空的", intoHold(S.path) ? "" : "可以把文件拖到这里上传。") : `<div class="fm-lw lwrap"><div class="list" role="rowgroup">${bodyHTML(list)}</div><span class="thumb"></span></div>`;
+    const inner = !list.length && !S.q && !S.edit ? emptyHTML("folder", "文件夹为空", "") : `<div class="fm-lw lwrap"><div class="list" role="rowgroup">${bodyHTML(list)}</div><span class="thumb"></span></div>`;
     return head + inner;
   }
   function bodyHTML(list) {
     const body = (S.edit && S.edit.kind !== "rename" ? editRowHTML() : "") + list.map(x => S.edit?.kind === "rename" && S.edit.n === x.n ? editRowHTML() : rowHTML(x)).join("");
-    return body + (!list.length && !S.edit && S.q ? `<div class="fm-tail">没有名称含「${esc(S.q)}」的项</div>` : "");
+    return body + (!list.length && !S.edit && S.q ? `<div class="fm-tail">未找到名称包含「${esc(S.q)}」的项</div>` : "");
   }
   // 列表里加了、少了几项：别的行不动（不整块重画），只有新来的从下面淡进来（规范第七节「清单加减」）
   function refreshList(added = []) {
@@ -334,13 +335,13 @@
   }
   const emptyHTML = (ic, b, s, bad) => `<div class="fm-empty"><span class="fm-ei${bad ? " bad" : ""}"><i data-ic="${ic}"></i></span><b>${b}</b>${s ? `<span>${s}</span>` : ""}</div>`;
   function trashHTML() {
-    const head = `<div class="fm-thd"><span>保留最近 10 次，更早的会被清除</span></div>`; // 「最近删除」路径上已经写了，这里不再写一遍
-    if (!S.trash.length) return head + emptyHTML("trash", "没有删除过的文件", "");
+    const head = `<div class="fm-thd"><span>保留最近 10 次删除，更早的将被清除</span></div>`; // 「最近删除」路径上已经写了，这里不再写一遍
+    if (!S.trash.length) return head + emptyHTML("trash", "暂无已删除的文件", "");
     const wh = writeHold();
     const row = b => {
       const shown = b.items.slice(0, 2).map(p => `<span class="mono">${esc(p)}</span>`).join("、");
       return `<div class="fm-tr" data-id="${b.id}"><span class="tt">${b.t}</span><span class="tw" title="${esc(b.items.join("\n"))}">${shown}${b.items.length > 2 ? `<small>等 ${b.items.length} 项</small>` : ""}</span>`
-        + `<span class="ts">${fmtSize(b.s)}</span><span class="ta"><button type="button" class="fm-btn" data-fm="restore"${wh ? ` aria-disabled="true" data-hold="${esc(wh)}" title="${esc(wh)}"` : ` title="恢复到原来的位置；原位置已有同名的，加编号放回"`}><i data-ic="restore"></i>恢复</button>`
+        + `<span class="ts">${fmtSize(b.s)}</span><span class="ta"><button type="button" class="fm-btn" data-fm="restore"${wh ? ` aria-disabled="true" data-hold="${esc(wh)}" title="${esc(wh)}"` : ` title="恢复至原位置；原位置已有同名项时，加编号放回"`}><i data-ic="restore"></i>恢复</button>`
         + ib("trash", "彻底删除", "purge", wh, "dgr") + `</span></div>`;
     };
     return head + `<div class="fm-lw lwrap"><div class="list">${S.trash.map(row).join("")}</div><span class="thumb"></span></div>`;
@@ -380,7 +381,7 @@
         + ib("x", `取消${p.what}`, "cancelprog") + `</div>`;
     }
     if (who() === "lanoff") return "";
-    if (S.busy) return `<span class="fm-fl warn"><i data-ic="warn"></i>正在${S.busy}，完成后才能修改文件</span>`;
+    if (S.busy) return `<span class="fm-fl warn"><i data-ic="warn"></i>正在${S.busy}，完成后方可修改文件</span>`;
     if (S.done) return `<span class="fm-fl ok"><i data-ic="check"></i>${S.done}</span>`;
     if (S.view === "trash") return `<span class="fm-fl">${S.trash.length} 次 · 共 ${fmtSize(S.trash.reduce((a, b) => a + b.s, 0))}</span>`;
     const c = here(); if (!c) return "";
@@ -529,7 +530,7 @@
     if (e.kind === "rename") { if (self && v !== e.n) { self.n = v; self.t = "12-16 15:30"; if (S.sel.delete(e.n)) S.sel.add(v); } }
     else sibs.push(e.kind === "mkdir" ? D(v, "12-16 15:30", []) : F(v, 0, "12-16 15:30"));
     S.edit = null; refreshList(e.kind === "rename" && v === e.n ? [] : [v]);
-    flash(e.kind === "rename" ? (v === e.n ? "名称没有变化" : `已改名为 ${v}`) : e.kind === "mkdir" ? `已新建文件夹 ${v}` : `已新建 ${v}`);
+    flash(e.kind === "rename" ? (v === e.n ? "名称未更改" : `已重命名为 ${v}`) : e.kind === "mkdir" ? `已新建文件夹 ${v}` : `已新建 ${v}`);
   }
   function cancelEdit() { if (!S.edit) return; S.edit = null; refreshList(); }
   function selToggle(n) { if (S.sel.has(n)) S.sel.delete(n); else S.sel.add(n); paintSel(); }
@@ -537,7 +538,7 @@
     const picked = (here() || []).filter(x => names.includes(x.n)); if (!picked.length) return;
     const one = picked.length === 1;
     const k = await C.KIT.confirm({ ic: "trash", tone: "dgr", title: one ? `删除<span class="nw">「${esc(picked[0].n)}」？</span>` : `删除 ${picked.length} 项？`,
-      body: "将移入「最近删除」，可在那里恢复。", btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: "删除", tone: "dgr" }] });
+      body: "将移入「最近删除」，可在其中恢复。", btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: "删除", tone: "dgr" }] });
     if (k !== "ok") return;
     dropRows(picked.map(x => x.n), () => {
       const c = here(); picked.forEach(x => c.splice(c.indexOf(x), 1));
@@ -551,9 +552,9 @@
     let target = S.path.join("/"), open = new Set(S.path.map((_, i) => S.path.slice(0, i + 1).join("/")));
     const bad = path => {
       const rel = path.join("/");
-      if (move && rel === S.path.join("/")) return "已经在这个文件夹里";
-      if (names.some(n => rel === relOf(S.path, n) || rel.startsWith(relOf(S.path, n) + "/"))) return "不能放进自己里面";
-      if (lan() && (rel === ".minedeck/config-backups" || rel.startsWith(".minedeck/config-backups/"))) return "局域网设备不能查看配置备份";
+      if (move && rel === S.path.join("/")) return "已在此文件夹中";
+      if (names.some(n => rel === relOf(S.path, n) || rel.startsWith(relOf(S.path, n) + "/"))) return "不能移入自身";
+      if (lan() && rel.startsWith(".minedeck/")) return "局域网设备不能查看 MineDeck 的内部文件";
       return intoHold(path);
     };
     const nodeHTML = (x, path, lvl) => {
@@ -618,7 +619,7 @@
     files.forEach(f => {
       const segs = f.n.split("/"), head = segs[0];
       const busyJar = jarDir && segs.length === 1 && isJar(head) && c.some(y => y.n.toLowerCase() === head.toLowerCase()) ? `服务器运行中，同名的${S.path[0] === "mods" ? "模组" : "插件"}文件被占用` : "";
-      const why = hold || (!S.path.length && (OWN_ROOT[head] || head.toLowerCase() === ".minedeck") ? "MineDeck 自己的文件" : "") || segs.map(s => nameBad(s, [], null)).find(Boolean) || busyJar;
+      const why = hold || (!S.path.length && (OWN_ROOT[head] || head.toLowerCase() === ".minedeck") ? "MineDeck 的内部文件" : "") || segs.map(s => nameBad(s, [], null)).find(Boolean) || busyJar;
       if (why) refused.push({ ...f, why }); else { ok.push(f); if (c.some(y => y.n.toLowerCase() === head.toLowerCase())) same.push(f); }
     });
     const total = ok.reduce((a, f) => a + f.s, 0), over = total > LIMIT;
@@ -628,7 +629,7 @@
       + (same.length ? `<div class="grp"><span class="gh">${same.length} 个同名文件</span><ul>${same.map(f => li(f)).join("")}</ul>`
         + `<div class="fm-seg" role="radiogroup" aria-label="同名文件"><span class="hl"></span>${MODES.map((m, i) => `<button type="button" role="radio" aria-checked="${i === mode}" class="${i === mode ? "on" : ""}" data-i="${i}"${i === 0 ? ` title="旧的一份移入「最近删除」"` : i === 2 ? ` title="新传的一份名称后面加「 (2)」"` : ""}>${m}</button>`).join("")}</div></div>` : "")
       + (refused.length ? `<div class="grp"><span class="gh bad"><i data-ic="warn"></i>${refused.length} 项不能上传</span><ul>${refused.map(f => li(f, f.why)).join("")}</ul></div>` : "")
-      + `<span class="lim${over ? " bad" : ""}">${over ? `合计 ${fmtSize(total)}，超过单次 4 GB 的上限` : "单次最多 4 GB"}${jarDir && ok.some(f => isJar(f.n)) ? "；新传的插件在服务器重启后加载" : ""}</span></div>`;
+      + `<span class="lim${over ? " bad" : ""}">${over ? `合计 ${fmtSize(total)}，超过单次 4 GB 的上限` : "单次最多 4 GB"}${jarDir && ok.some(f => isJar(f.n)) ? "；新上传的插件将在服务器重启后加载" : ""}</span></div>`;
     const p = C.KIT.confirm({ ic: "upload", title: "上传文件", body, w: 460, btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: "上传", tone: "acc" }] });
     const md = $$(".kit-md").pop(); hy(md);
     const okB = $('[data-k="ok"]', md); if (over || !ok.length) { okB.disabled = true; okB.style.opacity = ".45"; okB.title = over ? "超过单次 4 GB 的上限" : "没有可以上传的文件"; }
@@ -676,7 +677,7 @@
     const k = await C.KIT.confirm({ ic: "unzip", title: `解压「${esc(n)}」`, w: 460,
       body: `<div class="fm-sh"><p>解压到 <span class="mono t">${esc(S.path.join("/") || "服务器文件夹")}${S.path.length ? "/" : ""}</span>：${items.length} 项，解压后共 <span class="t">${fmtSize(items.reduce((a, f) => a + f.s, 0))}</span>。</p>`
         + (same.length ? `<div class="grp"><span class="gh">${same.length} 个同名</span><ul>${same.map(f => `<li><span class="mono">${esc(f.n)}</span><span class="why">将保留两份</span></li>`).join("")}</ul></div>` : "")
-        + `<span class="lim">解压后最多 8 GB、10 万个文件；压缩包里的链接和 MineDeck 自己的文件不解出</span></div>`,
+        + `<span class="lim">解压后合计不超过 8 GB、10 万个文件；压缩包中的链接与 MineDeck 内部文件不会解出</span></div>`,
       btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: "解压", tone: "acc" }] });
     if (k !== "ok") return;
     runProg("解压", items, () => { const added = []; items.forEach(f => { let m = f.n; for (let j = 2; c.some(y => y.n.toLowerCase() === m.toLowerCase()); j++) m = f.n.replace(/(\.[^.]*)?$/, s => ` (${j})${s}`); c.push(F(m, f.s, "12-16 15:30")); added.push(m); }); refreshList(added); flash(`已解压 ${items.length} 项`); });
@@ -792,14 +793,14 @@
         case "move": pickDir(picked, true); break;
         case "zip": zip(picked); break;
         case "del": del(picked); break;
-        case "cancelprog": S.prog = null; paintFoot(); flash("已取消，已传完的文件保留"); break;
+        case "cancelprog": S.prog = null; paintFoot(); flash("已取消上传，已完成的文件已保留"); break;
         case "save": doSave(); break;
         case "discard": doDiscard(); break;
         case "undo": doUndo(); break;
-        case "restore": { const id = b.closest(".fm-tr").dataset.id; dropRows([id], () => { S.trash = S.trash.filter(t => String(t.id) !== id); refreshTrash(); flash("已恢复到原来的位置"); }); break; }
+        case "restore": { const id = b.closest(".fm-tr").dataset.id; dropRows([id], () => { S.trash = S.trash.filter(t => String(t.id) !== id); refreshTrash(); flash("已恢复至原位置"); }); break; }
         case "purge": {
           const id = b.closest(".fm-tr").dataset.id, t = S.trash.find(x => String(x.id) === id);
-          const k = await C.KIT.confirm({ ic: "trash", tone: "dgr", title: `彻底删除这一次删掉的 ${t.items.length} 项？`, body: `共 ${fmtSize(t.s)}，删除后无法找回。`, btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: "彻底删除", tone: "dgr" }] });
+          const k = await C.KIT.confirm({ ic: "trash", tone: "dgr", title: `彻底删除此次删除的 ${t.items.length} 项？`, body: `共 ${fmtSize(t.s)}，删除后无法找回。`, btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: "彻底删除", tone: "dgr" }] });
           if (k === "ok") dropRows([id], () => { S.trash = S.trash.filter(x => String(x.id) !== id); refreshTrash(); });
           break;
         }
