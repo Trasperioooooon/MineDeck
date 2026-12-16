@@ -56,6 +56,9 @@ func TestAppKeyFileError(t *testing.T) {
 		if ok != want || want && (got != secret.KeyFileProblem() || !strings.Contains(got, "0644")) {
 			t.Fatal("keyFileError 应仅在主密钥文件不可用时给出当前原因")
 		}
+		if _, hasWarn := resp.Data["serviceUnitWarning"]; hasWarn {
+			t.Fatalf("非 systemd 或正常环境下不应下发 serviceUnitWarning: %v", resp.Data["serviceUnitWarning"])
+		}
 	}
 	check(false)
 	if err := os.WriteFile(app.SecretKeyFile(), []byte(fake), 0o600); err != nil {

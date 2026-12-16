@@ -210,8 +210,18 @@ func (m *Manager) checkAdoptDir(dir string) (string, error) {
 	if dir == filepath.Dir(dir) || real == filepath.Dir(real) {
 		return "", fmt.Errorf("不能选整个磁盘，请选服务器所在的那个文件夹")
 	}
+	if isMountPoint(real) {
+		return "", fmt.Errorf("不能选择整个磁盘或挂载点，请在里面新建一个子文件夹")
+	}
+	if hasNestedMountPoint(real) {
+		return "", fmt.Errorf("这个文件夹内部包含系统挂载点，不能作为服务器文件夹接管")
+	}
+	progName := "MineDeck.exe"
+	if runtime.GOOS != "windows" {
+		progName = "MineDeck 主程序"
+	}
 	if within(realPath(app.Base), real) {
-		return "", fmt.Errorf("不能选 MineDeck 自己的程序文件夹（或它的上层）。服务器和 MineDeck.exe 放在同一个文件夹里的话，请先把 MineDeck.exe 挪到一个单独的文件夹")
+		return "", fmt.Errorf("不能选 MineDeck 自己的程序文件夹（或它的上层）。服务器和 %s 放在同一个文件夹里的话，请先把 %s 挪到一个单独的文件夹", progName, progName)
 	}
 	for _, r := range []string{app.RuntimesDir, app.CacheDir} {
 		if r != "" && within(real, realPath(r)) {
@@ -589,20 +599,20 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 	if marked {
 		if err := ClearCreatingMarker(dir); err != nil {
 			restore()
-			return fmt.Errorf("没能去掉文件夹里「没建完」的记号（%w），没有接管", err)
+			return withReadOnlyFSSandboxDetail(fmt.Errorf("没能去掉文件夹里「没建完」的记号（%w），没有接管", err))
 		}
 	}
 	if newPort > 0 {
 		old := propsPort(dir)
 		if err := ForceProp(filepath.Join(dir, "server.properties"), "server-port", strconv.Itoa(newPort)); err != nil {
 			restore()
-			return fmt.Errorf("没能改 server.properties 里的端口：%w", err)
+			return withReadOnlyFSSandboxDetail(fmt.Errorf("没能改 server.properties 里的端口：%w", err))
 		}
 		t.Logf("server.properties 里的端口从 %d 改成了 %d（和 MineDeck 里别的服务器错开），朋友连的地址跟着变", old, newPort)
 	}
 	if err := m.writeAdoptFiles(ctx, t, inst, req, kind, known); err != nil {
 		restore()
-		return err
+		return withReadOnlyFSSandboxDetail(err)
 	}
 	if strings.TrimSpace(req.Icon) != "" {
 		if pngBytes, err := DecodeServerIcon(req.Icon); err == nil && len(pngBytes) > 0 {
@@ -720,7 +730,7 @@ func backupAdoptedScripts(t *tasks.Task, inst *Instance) error {
 	if runtime.GOOS == "linux" {
 		if b, err := os.ReadFile(filepath.Join(inst.Dir, "run.sh")); err == nil && !isOurRunSh(b) {
 			if saved, err := backupOnce(inst.Dir, "run.sh", runShBackup); err != nil {
-				return fmt.Errorf("备份原来的 run.sh 失败: %w", err)
+				return withReadOnlyFSSandboxDetail(fmt.Errorf("备份原来的 run.sh 失败: %w", err))
 			} else if saved {
 				t.Logf("原来的 run.sh 另存为 %s", runShBackup)
 			}
@@ -728,7 +738,7 @@ func backupAdoptedScripts(t *tasks.Task, inst *Instance) error {
 	} else {
 		if b, err := os.ReadFile(filepath.Join(inst.Dir, "run.bat")); err == nil && !isOurRunBat(b) {
 			if saved, err := backupOnce(inst.Dir, "run.bat", runBatBackup); err != nil {
-				return fmt.Errorf("备份原来的 run.bat 失败: %w", err)
+				return withReadOnlyFSSandboxDetail(fmt.Errorf("备份原来的 run.bat 失败: %w", err))
 			} else if saved {
 				t.Logf("原来的 run.bat 另存为 %s", runBatBackup)
 			}
@@ -737,7 +747,7 @@ func backupAdoptedScripts(t *tasks.Task, inst *Instance) error {
 	if strings.HasPrefix(inst.LaunchTarget, "args:") {
 		if b, err := os.ReadFile(filepath.Join(inst.Dir, "user_jvm_args.txt")); err == nil && !isOurJVMArgs(b) {
 			if saved, err := backupOnce(inst.Dir, "user_jvm_args.txt", jvmArgsBackup); err != nil {
-				return fmt.Errorf("备份原来的 user_jvm_args.txt 失败: %w", err)
+				return withReadOnlyFSSandboxDetail(fmt.Errorf("备份原来的 user_jvm_args.txt 失败: %w", err))
 			} else if saved {
 				t.Logf("原来的 user_jvm_args.txt 另存为 %s（里面的内存设置改由 MineDeck 管）", jvmArgsBackup)
 			}

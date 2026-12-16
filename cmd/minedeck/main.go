@@ -63,12 +63,17 @@ func main() {
 	if msg := rootWarning(runtime.GOOS, os.Geteuid()); msg != "" {
 		log.Println(msg)
 	}
+	if warn := update.SystemdEnvWarning(); warn != "" {
+		log.Println("【服务单元提醒】" + warn)
+	}
 	setDPIAware() // 高 DPI 屏清晰渲染：必须在任何窗口创建前声明 DPI 感知（解析命令行参数不建窗口，放在后面也一样）
 
 	// 同一个文件夹里只许同时开一份 MineDeck，避免两份进程互相覆盖配置和数据。
 	// 放在 -mcp 之后（stdio 桥本来就要和运行中的主程序并存）、app.Init 之前（被拦下的第二份不碰任何数据文件）。
+	var releaseInstance func()
 	if baseDir, err := app.ResolveDataDir(); err == nil {
-		releaseInstance, ok := ensureSingleInstance(baseDir, *nogui || *minimized)
+		var ok bool
+		releaseInstance, ok = ensureSingleInstance(baseDir, *nogui || *minimized)
 		if !ok {
 			os.Exit(1)
 		}
@@ -329,6 +334,12 @@ func main() {
 	companion.ShutdownAll("MineDeck 已退出")  // AI 伙伴（第七阶段）：给伙伴模组发 END 断开（伙伴和任务留在游戏里）
 	tun.StopAll()
 	mgr.ShutdownAll(30 * time.Second)
+	if code := update.ExitCode(); code != 0 {
+		if releaseInstance != nil {
+			releaseInstance()
+		}
+		os.Exit(code)
+	}
 }
 
 // staleTempAge 临时文件多久没动过才清：正在写的一直在变，写完等着改名的那一下只有几毫秒，一小时绰绰有余。

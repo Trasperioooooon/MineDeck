@@ -125,7 +125,7 @@ func (m *Manager) reserveInstanceDir(req *CreateReq) (string, error) {
 	}
 	root = filepath.Clean(root)
 	if err := os.MkdirAll(root, 0o755); err != nil {
-		return "", fmt.Errorf("存放文件夹不可用: %w", err)
+		return "", withReadOnlyFSSandboxDetail(fmt.Errorf("存放文件夹不可用: %w", err))
 	}
 	// 目录名用 slug（与中文显示名解耦）；同名自动追加序号
 	slug := slugify(req.Name)

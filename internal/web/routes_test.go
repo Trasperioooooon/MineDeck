@@ -223,8 +223,12 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 	tunnelStartErr := "没能向樱花穿透查到 frpc 的版本和下载地址"
 	if runtime.GOOS != "windows" {
 		rootDir = "/"
-		// Linux 自动更新（阶段五）尚未放开时兼容阶段门禁提示；frpc 下载闸门已在阶段三对 Linux 放开。
-		updateApplyErr = "未配置更新仓库|不能在程序里自动更新"
+		if runtime.GOOS != "linux" {
+			// Mac 版暂不支持程序内自动更新，保留平台门禁提示
+			updateApplyErr = "未配置更新仓库|不能在程序里自动更新"
+		} else if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
+			updateApplyErr = "未配置更新仓库|暂不支持程序内自动更新"
+		}
 		if runtime.GOOS != "linux" {
 			tunnelStartErr = "没能向樱花穿透查到 frpc 的版本和下载地址|内网穿透目前只支持 Windows"
 		}

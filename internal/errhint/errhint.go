@@ -37,6 +37,21 @@ func Wrap(err error, hint string) error {
 	return &hintedError{err: err, hint: hint}
 }
 
+const readOnlyFSSandboxNote = "（若 MineDeck 以 systemd 服务运行，默认沙箱仅允许写入数据目录；请执行 sudo systemctl edit minedeck 添加 [Service] 与 ReadWritePaths=/你的目录 后重启服务）"
+
+// IsReadOnlyFS 报告错误是否为 Linux 只读文件系统（EROFS）。
+func IsReadOnlyFS(err error) bool {
+	return isReadOnlyFS(err)
+}
+
+// ReadOnlyFSSandboxNote 当 err 为 Linux 只读文件系统（EROFS）时返回可附在 Error() 原文后的可复制命令说明，其余情况返回空串。
+func ReadOnlyFSSandboxNote(err error) string {
+	if !isReadOnlyFS(err) {
+		return ""
+	}
+	return readOnlyFSSandboxNote
+}
+
 // FromError 在错误链没有显式 Hint() 时，依据底层标准错误补充简短中文修复提示；认不出或用户取消返回空串。
 func FromError(err error) string {
 	if err == nil {
@@ -56,6 +71,9 @@ func FromError(err error) string {
 	}
 	if isFileBusy(err) {
 		return "文件正被其他程序占用，请先停止服务器或关闭相关程序再试"
+	}
+	if isReadOnlyFS(err) {
+		return "目录为只读文件系统，若由服务沙箱限制请按报错详情配置 ReadWritePaths"
 	}
 	if errors.Is(err, fs.ErrPermission) {
 		return "没有读写权限，请检查文件夹权限或关闭占用它的程序"

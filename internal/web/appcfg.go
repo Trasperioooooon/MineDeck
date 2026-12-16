@@ -11,6 +11,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/ops"
 	"minedeck/internal/secret"
+	"minedeck/internal/update"
 )
 
 // OnShutdown 由 main 注入：前端「退出程序」按钮触发（浏览器回退模式下唯一的退出途径）。
@@ -73,6 +74,11 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 			}
 			if n, has := body["unseenAuthAlerts"]; has {
 				data["unseenAuthAlerts"] = n
+			}
+		}
+		if data, ok := body["data"].(map[string]any); ok {
+			if warn := update.SystemdEnvWarning(); warn != "" {
+				data["serviceUnitWarning"] = warn
 			}
 		}
 	})

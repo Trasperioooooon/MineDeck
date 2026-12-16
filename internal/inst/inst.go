@@ -22,6 +22,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/errhint"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
 	"minedeck/internal/winname"
@@ -552,6 +553,16 @@ func readSettingsFile(path string) (Settings, error) {
 	return s, nil
 }
 
+func withReadOnlyFSSandboxDetail(err error) error {
+	if err == nil {
+		return nil
+	}
+	if note := errhint.ReadOnlyFSSandboxNote(err); note != "" && !strings.Contains(err.Error(), note) {
+		return fmt.Errorf("%w%s", err, note)
+	}
+	return err
+}
+
 func (m *Manager) saveInstance(i *Instance) error {
 	b, err := json.MarshalIndent(i.Settings, "", "  ")
 	if err != nil {
@@ -561,9 +572,9 @@ func (m *Manager) saveInstance(i *Instance) error {
 	// instance.json 自身的硬链接，writeFileNoHardlink 则防止预先存在的 .tmp 硬链接写穿到外面（A11）。
 	path := filepath.Join(i.Dir, "instance.json")
 	if err := writeFileNoHardlink(path+".tmp", b, 0o644); err != nil {
-		return err
+		return withReadOnlyFSSandboxDetail(err)
 	}
-	return os.Rename(path+".tmp", path)
+	return withReadOnlyFSSandboxDetail(os.Rename(path+".tmp", path))
 }
 
 func (m *Manager) List() []*Instance {
@@ -662,7 +673,7 @@ func releaseInstanceDir(i *Instance) error {
 		return nil
 	}
 	if err := os.Rename(src, filepath.Join(i.Dir, settingsBackup)); err != nil {
-		return fmt.Errorf("没能把这台服务器移出列表（%w）。可以关掉占用这个文件夹的程序再试。", err)
+		return withReadOnlyFSSandboxDetail(fmt.Errorf("没能把这台服务器移出列表（%w）。可以关掉占用这个文件夹的程序再试。", err))
 	}
 	return nil
 }
@@ -675,6 +686,17 @@ func safeRemoveInstanceDir(i *Instance) error {
 	if dir == "" || dir == filepath.Dir(dir) || dir == filepath.Clean(app.Base) {
 		return fmt.Errorf("服务器文件夹异常，已拒绝删除：%s", dir)
 	}
+	st, lerr := os.Lstat(dir)
+	if lerr != nil && !errors.Is(lerr, fs.ErrNotExist) {
+		return fmt.Errorf("无法读取服务器文件夹状态，已拒绝删除：%w", lerr)
+	}
+	// 仅在 dir 非符号链接时检查挂载点（符号链接仅删链接本身，不会递归进入目标目录）。
+	if lerr == nil && walkInstanceDir(st.Mode()) {
+		real := realPath(dir)
+		if isMountPoint(real) || hasNestedMountPoint(real) {
+			return fmt.Errorf("服务器文件夹是系统挂载点或内部包含挂载点，已拒绝连同文件删除：%s", dir)
+		}
+	}
 	s, err := readSettings(dir)
 	if os.IsNotExist(err) {
 		return fmt.Errorf("找不到 instance.json，已拒绝删除: %s", dir)
@@ -684,7 +706,7 @@ func safeRemoveInstanceDir(i *Instance) error {
 	}
 	emptyDirErr, err := removeInstanceDirMarkerLast(dir)
 	if err != nil {
-		return fmt.Errorf("删除文件失败: %w", err)
+		return withReadOnlyFSSandboxDetail(fmt.Errorf("删除文件失败: %w", err))
 	}
 	if emptyDirErr != nil {
 		logLeftInstanceDir(i.Name, dir, emptyDirErr)
@@ -933,7 +955,7 @@ func (m *Manager) UpdateSettingsWithResultRestrictedWithJavaAgent(name string, x
 		return SettingsSaveResult{}, err
 	}
 	if err := writeRunScript(i); err != nil {
-		return SettingsSaveResult{}, err
+		return SettingsSaveResult{}, withReadOnlyFSSandboxDetail(err)
 	}
 	return res, nil
 }

@@ -19,6 +19,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/autostart"
+	"minedeck/internal/errhint"
 	"minedeck/internal/hostdlg"
 	"minedeck/internal/ops"
 	"minedeck/internal/procutil"
@@ -133,6 +134,9 @@ var pickFolder = hostdlg.PickFolder
 
 // setAutoStart 写或删开机自启的注册表项；测试里换成不碰注册表的。
 var setAutoStart = autostart.Set
+
+// mkdirConfigDir 修改 ServersDir / BackupsDir 时建目录；测试里可替换以模拟只读文件系统等场景。
+var mkdirConfigDir = os.MkdirAll
 
 // pickDirTitle 选择文件夹对话框的标题：界面传来的（去掉首尾空白和控制字符，最多 maxPickDirTitle 个字），没传或是空的用「选择文件夹」。
 func pickDirTitle(s string) string {
@@ -327,15 +331,15 @@ func (c *cat) appOps() {
 			}
 			if body.ServersDir != nil {
 				if d := strings.TrimSpace(*body.ServersDir); d != "" {
-					if err := os.MkdirAll(d, 0o755); err != nil {
-						return nil, fmt.Errorf("存放文件夹不可用: %w", err)
+					if err := mkdirConfigDir(d, 0o755); err != nil {
+						return nil, fmt.Errorf("存放文件夹不可用: %w%s", err, errhint.ReadOnlyFSSandboxNote(err))
 					}
 				}
 			}
 			if body.BackupsDir != nil {
 				if d := strings.TrimSpace(*body.BackupsDir); d != "" {
-					if err := os.MkdirAll(d, 0o755); err != nil {
-						return nil, fmt.Errorf("备份文件夹不可用: %w", err)
+					if err := mkdirConfigDir(d, 0o755); err != nil {
+						return nil, fmt.Errorf("备份文件夹不可用: %w%s", err, errhint.ReadOnlyFSSandboxNote(err))
 					}
 				}
 			}
