@@ -27,6 +27,8 @@ func sessionPrompt(inst string, local bool) string {
 	b.WriteString(systemPrompt)
 	if !local {
 		b.WriteString("\n\n这个会话来自局域网设备：不能直接读取主机上的其它本机文件（没有 file_read 工具），如需查看主机上的其它日志或配置，请让用户作为附件发给你。")
+	} else if !fileReadPlatformAllowed() {
+		b.WriteString("\n\n当前运行于 Linux 服务端模式：已关闭直接读取主机其它文件的 file_read 工具，如需查看主机上的其它日志或配置，请让用户作为附件发给你。")
 	}
 	if inst != "" {
 		fmt.Fprintf(&b, "\n\n这个会话关联的实例是「%s」：用户说「服务器」时，默认指它。", inst)
@@ -60,7 +62,7 @@ func tools(reg *ops.Registry, c ops.Caller) ([]ai.Tool, map[string]string) {
 		out = append(out, ai.Tool{Name: name, Description: ToolDesc(op, assistantNotes), Schema: op.AISchema()})
 		names[name] = op.Name
 	}
-	if c.Source == ops.SrcAssistant && c.Local {
+	if c.Source == ops.SrcAssistant && c.Local && fileReadPlatformAllowed() {
 		out = append(out, fileReadTool())
 		names[fileReadToolName] = fileReadOp
 	}

@@ -284,6 +284,10 @@ func Init() error {
 		return serr
 	}
 	Base = base
+	secret.SetKeyDir(base)
+	if problem := secret.KeyFileProblem(); problem != "" {
+		log.Printf("%s。修复前，已保存的密钥无法读取。请检查数据目录下的 secret.key，将权限改回 0600，属主改回运行 MineDeck 的用户，然后重启 MineDeck。", problem)
+	}
 	RuntimesDir = filepath.Join(base, "runtimes")
 	CacheDir = filepath.Join(base, "cache")
 	ServersDir = filepath.Join(base, "servers")
@@ -450,23 +454,31 @@ func TrustHost(host, scope string) {
 	})
 }
 
-// ---------- 密钥（secrets.json，DPAPI 加密） ----------
+// ---------- 密钥（secrets.json，Windows 用 DPAPI、Linux 用 secret.key AES-256-GCM 加密） ----------
 
 const (
 	cfKeyName     = "cf.key"     // secrets.json 里 CurseForge API Key 的键名（AI 的 Key 叫 ai.key，见 internal/ai）
 	frpsTokenName = "frps.token" // secrets.json 里全局自建 frps 认证令牌的键名
 )
 
-// Secrets 程序目录下的 secrets.json（DPAPI 加密的密钥都放这里）。
+// Secrets 程序目录下的 secrets.json（加密后的密钥都放这里）。
 func Secrets() *secret.Store { return secret.NewStore(SecretsFile()) }
 
 // SecretsFile secrets.json 的完整路径（见 Secrets）。
 func SecretsFile() string { return filepath.Join(Base, "secrets.json") }
 
+// SecretKeyFile 数据目录下的 secret.key（Linux 上存放主密钥的文件）。
+func SecretKeyFile() string { return filepath.Join(Base, secret.KeyFileName) }
+
 // FrpsToken 返回全局自建 frps 的认证令牌明文；没设置或解不开时返回空串。
 func FrpsToken() string {
-	k, _ := Secrets().Get(frpsTokenName)
+	k, _ := ReadFrpsToken()
 	return k
+}
+
+// ReadFrpsToken 启动隧道时现读全局令牌，区分没有设置、主密钥文件不可用和令牌解不开。
+func ReadFrpsToken() (string, error) {
+	return Secrets().Get(frpsTokenName)
 }
 
 // FrpsTokenState 返回全局自建 frps 的认证令牌是否已设置，以及是否解不开（换了电脑或 Windows 用户）。

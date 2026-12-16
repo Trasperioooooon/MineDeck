@@ -16,6 +16,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/inst"
 	"minedeck/internal/ops"
+	"minedeck/internal/secret"
 	"minedeck/internal/tunnel"
 )
 
@@ -84,11 +85,14 @@ func makeStage3JarBytes(t *testing.T, entries map[string][]byte) []byte {
 
 func TestStage3ModpackScanAndDiscard(t *testing.T) {
 	oldBase, oldCache := app.Base, app.CacheDir
+	oldKeyDir := secret.KeyDir()
 	tmp := t.TempDir()
 	app.Base = tmp
 	app.CacheDir = filepath.Join(tmp, "cache")
+	secret.SetKeyDir(tmp)
 	t.Cleanup(func() {
 		app.Base, app.CacheDir = oldBase, oldCache
+		secret.SetKeyDir(oldKeyDir)
 	})
 
 	mgr, err := inst.NewManager()
@@ -160,17 +164,20 @@ func TestStage3ModpackScanAndDiscard(t *testing.T) {
 }
 
 func TestStage3GlobalCustomTunnelCreator(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("DPAPI 隧道存储测试仅在 Windows 上运行")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("钥匙串还没做（D01）")
 	}
 	oldBase := app.Base
+	oldKeyDir := secret.KeyDir()
 	oldCfg := app.GetConfig()
 	tmp := t.TempDir()
 	app.Base = tmp
+	secret.SetKeyDir(tmp)
 	// 先在临时目录里把配置还原，再把程序目录还回去；顺序反过来会把 config.json 存进包目录。
 	t.Cleanup(func() {
 		_, _ = app.UpdateConfig(func(c *app.Config) error { *c = oldCfg; return nil })
 		app.Base = oldBase
+		secret.SetKeyDir(oldKeyDir)
 	})
 	_, _ = app.UpdateConfig(func(c *app.Config) error {
 		*c = app.Config{Source: "auto", FrpsAddr: "frp.example.com", FrpsPort: 7000}

@@ -41,6 +41,7 @@ func mcpBridgeOptions(in io.Reader, out, errOut io.Writer) (mcp.BridgeOptions, e
 	if err != nil {
 		return mcp.BridgeOptions{}, fmt.Errorf("找不到数据目录：%w", err)
 	}
+	secret.SetKeyDir(dataDir)
 	keys := secret.NewStore(filepath.Join(dataDir, "secrets.json"))
 	return mcp.BridgeOptions{
 		Dir:     mcp.DataDir(dataDir),

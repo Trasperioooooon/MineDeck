@@ -15,6 +15,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/ops/catalog"
+	"minedeck/internal/secret"
 )
 
 // bareServer 不带实例和隧道的路由（和 main 一样：注册表和助手共用一个 AI 接入层），程序目录取当时的 app.Base。
@@ -24,10 +25,62 @@ func bareServer() http.Handler {
 	return New(nil, nil, reg, catalog.NewAssistant(reg, aiSvc, Token))
 }
 
+func TestAppKeyFileError(t *testing.T) {
+	oldBase, oldKeyDir := app.Base, secret.KeyDir()
+	t.Cleanup(func() {
+		app.Base = oldBase
+		secret.SetKeyDir(oldKeyDir)
+	})
+	app.Base = t.TempDir()
+	secret.SetKeyDir(app.Base)
+	h := bareServer()
+	const fake = "0123456789abcdef0123456789abcdef"
+	check := func(want bool) {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/api/app", nil)
+		req.Host, req.RemoteAddr = "127.0.0.1", "127.0.0.1:52000"
+		req.Header.Set("X-Token", Token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		var resp struct {
+			Data map[string]any `json:"data"`
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &resp) != nil || resp.Data == nil {
+			t.Fatalf("应用信息响应异常，HTTP %d", rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), fake) {
+			t.Fatal("应用信息不应包含主密钥")
+		}
+		value, ok := resp.Data["keyFileError"]
+		got, _ := value.(string)
+		if ok != want || want && (got != secret.KeyFileProblem() || !strings.Contains(got, "0644")) {
+			t.Fatal("keyFileError 应仅在主密钥文件不可用时给出当前原因")
+		}
+	}
+	check(false)
+	if err := os.WriteFile(app.SecretKeyFile(), []byte(fake), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(app.SecretKeyFile(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check(runtime.GOOS == "linux")
+	if err := os.Chmod(app.SecretKeyFile(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}
+
 // 下发配置的响应一律不得含访问密码哈希（回归：PUT /api/config 曾原样回传整个 app.Config，
 // 每次保存设置都把 accessPasswordHash 发给前端，局域网登录的手机也不例外）。
 func TestConfigResponsesHidePasswordHash(t *testing.T) {
+	oldBase, oldKeyDir := app.Base, secret.KeyDir()
+	t.Cleanup(func() {
+		app.Base = oldBase
+		secret.SetKeyDir(oldKeyDir)
+	})
 	app.Base = t.TempDir() // config.json 落到临时目录，不污染工作区
+	secret.SetKeyDir(app.Base)
 	h := bareServer()
 	call := func(method, path, body string) string {
 		t.Helper()
@@ -76,7 +129,13 @@ func TestConfigResponsesHidePasswordHash(t *testing.T) {
 // 内嵌字体：按 font/woff2 下发，带 ETag 且允许缓存（每次先问一下）；同一 ETag 再请求回 304，不重下 1.9 MB。
 // 页面与脚本仍然 no-store，改了前端立即生效。
 func TestFontsServedWithETag(t *testing.T) {
+	oldBase, oldKeyDir := app.Base, secret.KeyDir()
+	t.Cleanup(func() {
+		app.Base = oldBase
+		secret.SetKeyDir(oldKeyDir)
+	})
 	app.Base = t.TempDir()
+	secret.SetKeyDir(app.Base)
 	h := bareServer()
 	get := func(path, inm string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -120,7 +179,13 @@ func TestFontsServedWithETag(t *testing.T) {
 // 内嵌的网页文件按登记的类型下发（staticTypes）：脚本必须是 JavaScript 的类型，不然按模块加载时浏览器拒绝执行；
 // 样式表必须是 text/css。ui 文件夹里每一种登记过的扩展名都抽一个文件请求一遍，没登记的扩展名也要报出来，免得以后加了新类型的文件忘了登记。
 func TestStaticFilesServedWithRegisteredTypes(t *testing.T) {
+	oldBase, oldKeyDir := app.Base, secret.KeyDir()
+	t.Cleanup(func() {
+		app.Base = oldBase
+		secret.SetKeyDir(oldKeyDir)
+	})
 	app.Base = t.TempDir()
+	secret.SetKeyDir(app.Base)
 	h := bareServer()
 	seen := map[string]string{} // 扩展名 → 抽到的那个文件
 	if err := fs.WalkDir(uiFS, "ui", func(p string, d fs.DirEntry, err error) error {
@@ -175,7 +240,13 @@ func TestStaticFilesServedWithRegisteredTypes(t *testing.T) {
 
 // chromeColor 只收 #rrggbb（存为小写），格式不对整次拒绝、原值不变；空串清除。
 func TestConfigChromeColor(t *testing.T) {
+	oldBase, oldKeyDir := app.Base, secret.KeyDir()
+	t.Cleanup(func() {
+		app.Base = oldBase
+		secret.SetKeyDir(oldKeyDir)
+	})
 	app.Base = t.TempDir()
+	secret.SetKeyDir(app.Base)
 	h := bareServer()
 	put := func(body string) int {
 		t.Helper()
@@ -206,10 +277,16 @@ func TestConfigChromeColor(t *testing.T) {
 // CurseForge API Key 只能写、不能读：保存后任何响应都不含 Key，改由 cfKeySet 告知是否已设置；
 // config.json 里也没有明文（加密存在 secrets.json）。传空串仍是清除。
 func TestConfigResponsesHideCFKey(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
+	oldBase, oldKeyDir := app.Base, secret.KeyDir()
+	t.Cleanup(func() {
+		app.Base = oldBase
+		secret.SetKeyDir(oldKeyDir)
+	})
 	app.Base = t.TempDir()
+	secret.SetKeyDir(app.Base)
 	h := bareServer()
 	call := func(method, path, body string) string {
 		t.Helper()

@@ -7,13 +7,19 @@ import (
 	"strings"
 
 	"minedeck/internal/app"
+	"minedeck/internal/secret"
 )
 
 // OnShutdown 由 main 注入：前端「退出程序」按钮触发（浏览器回退模式下唯一的退出途径）。
 var OnShutdown func()
 
 func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
-	s.do(w, r, "app.info", nil)
+	s.do(w, r, "app.info", nil, func(body map[string]any) {
+		data, ok := body["data"].(map[string]any)
+		if problem := secret.KeyFileProblem(); ok && problem != "" {
+			data["keyFileError"] = problem
+		}
+	})
 }
 
 func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {

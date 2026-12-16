@@ -517,10 +517,15 @@ func (c *fakeClock) Add(d time.Duration) {
 func tempBase(t *testing.T) {
 	t.Helper()
 	old := []string{app.Base, app.RuntimesDir, app.CacheDir}
-	t.Cleanup(func() { app.Base, app.RuntimesDir, app.CacheDir = old[0], old[1], old[2] })
+	oldKeyDir := secret.KeyDir()
+	t.Cleanup(func() {
+		app.Base, app.RuntimesDir, app.CacheDir = old[0], old[1], old[2]
+		secret.SetKeyDir(oldKeyDir)
+	})
 	app.Base = t.TempDir()
 	app.RuntimesDir = filepath.Join(app.Base, "runtimes")
 	app.CacheDir = filepath.Join(app.Base, "cache")
+	secret.SetKeyDir(app.Base)
 }
 
 func newEnv(t *testing.T) *env {
@@ -542,9 +547,9 @@ func (e *env) connected() *env {
 	return e
 }
 
-// needDPAPI 隧道列表存凭据要用 DPAPI，只有 Windows 上有。
+// needDPAPI 隧道列表存凭据需要平台密钥存储，目前仅 Windows 与 Linux 支持。
 func needDPAPI(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 }

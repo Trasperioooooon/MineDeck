@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -14,9 +15,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"minedeck/internal/diskguard"
+	"minedeck/internal/ops"
 	"minedeck/internal/worldimport"
 )
 
@@ -24,6 +27,83 @@ import (
 type countReader struct {
 	r io.Reader
 	n int64
+}
+
+// 模拟 net/http 在把连接读错交给处理器之前先取消请求。
+type failedUploadReader struct {
+	cancel context.CancelFunc
+	reader io.Reader
+}
+
+func (r failedUploadReader) Read(p []byte) (int, error) {
+	r.cancel()
+	return r.reader.Read(p)
+}
+
+func TestUploadBodyReadBeforeIdleTimer(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"连接先超时", &net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}, 408},
+		{"客户端断开", io.ErrUnexpectedEOF, 500},
+		{"用户取消", context.Canceled, 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			r := httptest.NewRequestWithContext(ctx, "POST", "/api/world/upload", failedUploadReader{cancel, iotest.ErrReader(tc.err)})
+			w := httptest.NewRecorder()
+			r, cleanup := beginUpload(w, r)
+			defer cleanup()
+			if _, err := r.Body.Read(make([]byte, 1)); err != tc.err || r.Context().Err() != context.Canceled {
+				t.Fatalf("底层读取错误或请求状态不符：%v，%v", err, r.Context().Err())
+			}
+			// SaveUploadCtx 此时只返回 context.Canceled，仍要记得是连接先超时。
+			err := uploadError(r, ops.Wrap(500, r.Context().Err()), worldTooLarge)
+			if got := ops.CodeOf(err); got != tc.want || w.Header().Get("Connection") != "close" {
+				t.Fatalf("应当返回 %d 并关闭连接，实际为 %d，Connection=%q", tc.want, got, w.Header().Get("Connection"))
+			}
+		})
+	}
+}
+
+type uploadDeadlineWriter struct {
+	*httptest.ResponseRecorder
+	conn net.Conn
+}
+
+func (w uploadDeadlineWriter) SetReadDeadline(at time.Time) error { return w.conn.SetReadDeadline(at) }
+
+func TestUploadBodyCancelInterruptsRead(t *testing.T) {
+	// 读到一半主动取消，打断读取用的临时期限也会让底层返回超时。
+	reader, writer := net.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := httptest.NewRequestWithContext(ctx, "POST", "/api/world/upload", failedUploadReader{cancel, reader})
+	r, cleanup := beginUpload(uploadDeadlineWriter{httptest.NewRecorder(), reader}, r)
+	defer cleanup()
+	if _, err := r.Body.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("主动取消应打断底层读取：%v", err)
+	}
+	if uploadOf(r).timedOut() {
+		t.Fatal("主动取消打断的读取不应记成停传超时")
+	}
+}
+
+func TestUploadBodyWriteError(t *testing.T) {
+	r, cleanup := beginUpload(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/world/upload", strings.NewReader("data")))
+	defer cleanup()
+	if _, err := io.Copy(io.Discard, r.Body); err != nil {
+		t.Fatal(err)
+	}
+	writeErr := ops.Wrap(500, &os.PathError{Op: "write", Err: os.ErrPermission})
+	if err := uploadError(r, writeErr, worldTooLarge); err != writeErr {
+		t.Fatalf("磁盘写入失败不应改写：%v", err)
+	}
 }
 
 // 请求体在这一小段之后永久停住：不补足 net/http 默认要排空的 256 KiB。
