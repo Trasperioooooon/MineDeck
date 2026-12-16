@@ -4,6 +4,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	"minedeck/internal/ai"
 	"minedeck/internal/app"
@@ -43,7 +45,8 @@ func protectedFiles() []string {
 // MCP 令牌、访问密码的哈希原样出现就换成 ***。
 func NewRedactor(token string) *assistant.Redactor {
 	home, _ := os.UserHomeDir()
-	return &assistant.Redactor{Base: app.Base, Home: home, User: os.Getenv("USERNAME"), Computer: os.Getenv("COMPUTERNAME"), IPs: allIPs(),
+	user, computer := redactIdentity(runtime.GOOS, os.Getenv, os.Hostname)
+	return &assistant.Redactor{Base: app.Base, Home: home, User: user, Computer: computer, IPs: allIPs(),
 		Secrets: func() []string {
 			out := []string{token, app.CFKey(), app.GetConfig().AccessPasswordHash}
 			if live := app.CurrentLocalTokenFromProvider(); live != "" && live != token {
@@ -56,6 +59,34 @@ func NewRedactor(token string) *assistant.Redactor {
 			}
 			return out
 		}}
+}
+
+// redactIdentity 脱敏要认的用户名和计算机名。Windows 上照旧取 USERNAME、COMPUTERNAME。
+// 别的系统上用户名取 USER（没有再看 LOGNAME），计算机名取主机名。主机名常是 ubuntu、minecraft、server 这类普通词，
+// 脱敏时不分大小写按子串换会把正文换坏（net.minecraft.server、Ubuntu 22.04），所以只收带数字或连字符的
+// （vps-123、VM-0-5-ubuntu、ip-172-31-1-2 这类，才认得出是哪台机器），localhost 不收。
+// 路径里的用户名不靠 User：/home/<用户>/ 由脱敏的正则统一换（User 只在读文件时把占位符换回去）。
+func redactIdentity(goos string, getenv func(string) string, hostname func() (string, error)) (user, computer string) {
+	if goos == "windows" {
+		return getenv("USERNAME"), getenv("COMPUTERNAME")
+	}
+	user = getenv("USER")
+	if user == "" {
+		user = getenv("LOGNAME")
+	}
+	if h, err := hostname(); err == nil && distinctHostname(h) {
+		computer = h
+	}
+	return user, computer
+}
+
+// distinctHostname 主机名够不够特别、能拿来按子串替换：带数字或连字符，至少 4 个字符，不是 localhost。
+func distinctHostname(h string) bool {
+	h = strings.TrimSpace(h)
+	if len(h) < 4 || strings.HasPrefix(strings.ToLower(h), "localhost") {
+		return false
+	}
+	return strings.ContainsAny(h, "0123456789-")
 }
 
 // allIPs 本机各网卡的地址（IPv4 和 IPv6，回环除外）。

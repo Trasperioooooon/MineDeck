@@ -263,6 +263,14 @@ func checkExe(ctx context.Context, exePath string, expectedMajor int, strictMajo
 	return CheckResponse{OK: true, Major: gotMajor}
 }
 
+// javaFilesLostWhy Java 的文件缺了时猜的原因：Windows 上常是杀毒软件删的；Linux 上没有这回事，只说误删或磁盘异常。
+func javaFilesLostWhy(goos string) string {
+	if goos == "linux" {
+		return "文件可能被误删或磁盘异常"
+	}
+	return "文件可能已被杀毒软件删除或磁盘异常"
+}
+
 func formatJavaCheckErr(out []byte, err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "运行 java -version 超时（超过 5 秒未响应）"
@@ -270,10 +278,10 @@ func formatJavaCheckErr(out []byte, err error) string {
 	text := strings.TrimSpace(string(out))
 	if m := missingJVMRe.FindStringSubmatch(text); m != nil {
 		part := extractMissingRel(m[1])
-		return fmt.Sprintf("运行 java -version 失败：缺少 %s（文件可能已被杀毒软件删除或磁盘异常）", part)
+		return fmt.Sprintf("运行 java -version 失败：缺少 %s（%s）", part, javaFilesLostWhy(javaPlat.OS))
 	}
 	if m := missingFileRe.FindStringSubmatch(text); m != nil {
-		return fmt.Sprintf("运行 java -version 失败：缺少 %s（文件可能已被杀毒软件删除或磁盘异常）", m[1])
+		return fmt.Sprintf("运行 java -version 失败：缺少 %s（%s）", m[1], javaFilesLostWhy(javaPlat.OS))
 	}
 	if text != "" {
 		first := strings.TrimSpace(strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")[0])

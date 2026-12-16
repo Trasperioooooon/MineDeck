@@ -901,3 +901,67 @@ func TestCoreBroken(t *testing.T) {
 		}
 	}
 }
+
+// Linux 上 Java 的库缺了：启动器报「Error: failed …/libjvm.so, because …」（前面一行 dl failure）、动态链接器报
+// 「error while loading shared libraries: libjvm.so」，同 Windows 的 jvm.dll、java.dll 一样认成 Java 无法启动。
+func TestJavaBrokenLinuxLibs(t *testing.T) {
+	for _, c := range []struct{ line, part string }{
+		{"Error: failed /opt/jdk-21/lib/server/libjvm.so, because /opt/jdk-21/lib/server/libjvm.so: cannot open shared object file: No such file or directory", "libjvm.so"},
+		{"Error: dl failure on line 542: /opt/jdk-21/lib/server/libjvm.so: cannot open shared object file", "libjvm.so"},
+		{"java: error while loading shared libraries: libjvm.so: cannot open shared object file: No such file or directory", "libjvm.so"},
+		{"Error: could not find libjava.so", "libjava.so"},
+		{"Error: failed to load /opt/jdk-21/lib/libjava.so", "libjava.so"},
+	} {
+		rep := Analyze(Input{Lines: []string{c.line}, Core: "paper", JavaMajor: 21, JavaPath: "/usr/lib/jvm/java-21-openjdk-amd64/bin/java"})
+		f := find(rep, "java-broken")
+		if f == nil || f.JavaBroken != nil || !strings.Contains(f.Summary, "缺少 "+c.part) {
+			t.Errorf("%q：%+v", c.line, f)
+		}
+	}
+	// 便携 Java（MineDeck 下载的）给 javaBroken，带路去重新下载
+	f := find(Analyze(input(t, "testdata/positive/java-broken@paper-1.21.1-linux.log")), "java-broken")
+	if f == nil || f.JavaBroken == nil || f.JavaBroken.Major != 21 || !strings.Contains(f.Summary, "libjvm.so") || !strings.Contains(f.Fixes[0], "重新下载 Java 21") {
+		t.Errorf("Linux 上便携 Java 缺 libjvm.so：%+v", f)
+	}
+	// 不是 Java 自己的库：不认
+	if f := find(Analyze(Input{Lines: []string{"error while loading shared libraries: libfoo.so: cannot open shared object file"}, Core: "paper"}), "java-broken"); f != nil {
+		t.Errorf("别的库不该认成 Java 坏了：%+v", f)
+	}
+}
+
+// 结论里只在 Windows 成立的说法，Linux 上换掉：Java 的文件缺了不说杀毒软件、核心缺文件不提排除项、内存不够不说关浏览器和游戏客户端。
+// Windows 上一个字不变。
+func TestLinuxWordingInFindings(t *testing.T) {
+	old := hostOS
+	t.Cleanup(func() { hostOS = old })
+	for _, goos := range []string{"windows", "linux"} {
+		hostOS = goos
+		linux := goos == "linux"
+
+		f := find(Analyze(input(t, "testdata/positive/java-broken@forge-1.20.1.log")), "java-broken")
+		wantJava := map[bool]string{false: "文件可能已被杀毒软件删除或磁盘异常", true: "文件可能被误删或磁盘异常"}[linux]
+		if f == nil || !strings.HasSuffix(f.Summary, "，"+wantJava) {
+			t.Errorf("%s 便携 Java：%+v", goos, f)
+		}
+		sys := find(Analyze(Input{Lines: []string{"Error: could not find java.dll"}, Core: "paper", JavaMajor: 21, JavaPath: `C:\Program Files\Java\jdk-21\bin\java.exe`}), "java-broken")
+		wantSys := map[bool]string{false: "这台服务器配置的本机 Java 缺少 java.dll，文件可能已被杀毒软件删除或损坏", true: "这台服务器配置的本机 Java 缺少 java.dll，文件可能被误删或已损坏"}[linux]
+		if sys == nil || sys.Summary != wantSys {
+			t.Errorf("%s 本机 Java：%+v", goos, sys)
+		}
+
+		cb := find(Analyze(input(t, "testdata/positive/core-broken@paper-1.21.4.log")), "core-broken")
+		if cb == nil {
+			t.Fatalf("%s：核心缺文件没认出来", goos)
+		}
+		hasAV := slices.Contains(cb.Fixes, "若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装")
+		if hasAV == linux || cb.Fixes[0] != "重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变" {
+			t.Errorf("%s 核心缺文件的办法：%q", goos, cb.Fixes)
+		}
+
+		mem := find(Analyze(input(t, "testdata/positive/out-of-memory@vanilla-startup.log")), "out-of-memory")
+		wantMem := map[bool]string{false: "关闭占用内存较多的程序（如浏览器、游戏客户端）后再启动", true: "关闭这台服务器上占用内存较多的程序后再启动"}[linux]
+		if mem == nil || mem.Fixes[len(mem.Fixes)-1] != wantMem {
+			t.Errorf("%s 内存不够的办法：%+v", goos, mem)
+		}
+	}
+}
