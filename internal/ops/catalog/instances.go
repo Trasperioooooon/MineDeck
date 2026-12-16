@@ -185,7 +185,7 @@ func (c *cat) instanceOps() {
 		Name: "instance.list", Title: "查看服务器列表", Level: ops.Read,
 		Desc: "所有实例：核心、版本、Java、内存、端口、状态、在线人数、运行时长、MOTD；connectPort 是玩家连进来用的端口（代理端以它为准），" +
 			"lastStartError 是上一次没启动起来的原因（端口被占、找不到 Java 等，下次启动成功后清空），端口被占时 startPortBusy 写着端口、" +
-			"占着它的是哪台服务器（owner，空是别的程序）、可以改成的端口（suggest）；javaMissing 为 true 表示配的 java.exe 现在找不到了；" +
+			"占着它的是哪台服务器（owner，空是别的程序）、可以改成的端口（suggest）；javaMissing 为 true 表示配的 java 程序现在找不到了；" +
 			"worldFrom 是现在的世界从哪份备份还原来的（没有就是没还原过，或者还原以后换过地图）；" +
 			"其中 carried 为 true 的是随交接包带来的：还原是在交出服务器的那台电脑上做的，那份备份不在这台电脑的备份列表里；" +
 			"importPending 是导入整合包时没装上的文件个数（还没处理的加上跳过了的，没有时省略）；" +
@@ -1017,7 +1017,7 @@ func (c *cat) instanceOps() {
 			"挪文件夹就是删掉原来那条、加一条换了 group 的）。先整张替换，再删，再加。" +
 			"每条任务填 at（每天几点）或 every（每隔多少分钟）其中一个；每隔多久的备份在服务器停着时不做。" +
 			"例：每小时备份 {type:backup, every:60, group:存档}；每小时清掉落物 {type:command, every:60, args:kill @e[type=item], group:扫地}。" +
-			"autoStart 是「随 MineDeck 启动」：MineDeck 每次启动（包括开机自动启动 MineDeck）时依次启动开了这一项的服务器，失败不重试；" +
+			"autoStart 是「随 MineDeck 启动」：MineDeck 每次启动（包括开机时自动启动）时依次启动开了这一项的服务器，失败不重试；" +
 			"另一台也开着这一项、联机端口又相同时打不开。",
 		Params: withInst(map[string]*ops.Schema{
 			"crashRestart":    ops.Boolean("崩溃后自动重启（10 / 30 / 60 秒退避，连续 3 次放弃）"),

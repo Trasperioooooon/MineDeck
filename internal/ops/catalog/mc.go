@@ -295,7 +295,7 @@ func (c *cat) javaSetOp() {
 			"不给 path 不受影响，本机另有这个版本就用，没有就重新下载。",
 		Params: withInst(map[string]*ops.Schema{
 			"major": ops.Integer("Java 大版本，如 8、17、21").Range(8, 30),
-			"path":  ops.String("用 java.list 里的哪一个 java.exe；空串自动选").Len(0, 500),
+			"path":  ops.String("用 java.list 里的哪一个 java 程序；空串自动选").Len(0, 500),
 		}, "major"),
 		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
 			p, err := bind[javaArgs](a)
