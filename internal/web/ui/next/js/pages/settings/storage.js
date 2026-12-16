@@ -7,6 +7,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { localOnly } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import { setHold, setIdle } from "../../kit/hold.js";
 import { createStepper } from "../../kit/stepper.js";
@@ -27,7 +28,7 @@ const DESC = {
 };
 // Linux 无界面版：程序可能装在 /usr/local/bin（--readonly-bin），搬到别的服务器也要重新装服务，不说「程序本体」「直接复制迁移」
 const DESC_BASE_LINUX = "存放配置、已下载的 Java 与缓存文件。";
-const REMOTE = "仅限本机操作；通过手机远程管理时需在主机上更改";
+const REMOTE = () => localOnly("仅限本机操作；通过手机远程管理时需在主机上更改");
 const SAME_TIP = "可以设为同一位置，但备份会与服务器文件混在一起不易区分；磁盘损坏时两者会同时丢失。建议为备份另选独立文件夹，最好位于其他磁盘。";
 
 const LAD = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 24, 30, 48, 72, 100, 168, 200, 300, 500, 1000];
@@ -267,15 +268,15 @@ export function mount(ctx) {
       tlSpan.textContent = tl;
       if (pickable) {
         if (!st.local) {
-          setHold(box, REMOTE);
+          setHold(box, REMOTE());
         } else {
           setHold(box, "");
-          setTip(box, `${p}\n点击更改文件夹（${REMOTE}）`);
+          setTip(box, `${p}\n点击更改文件夹（${REMOTE()}）`);
         }
         const hasCustom = !!rawValue();
         if (!st.local) {
           setIdle(resetBtn, false);
-          setHold(resetBtn, REMOTE);
+          setHold(resetBtn, REMOTE());
         } else if (!hasCustom) {
           setHold(resetBtn, "");
           setIdle(resetBtn, true, "当前已是默认文件夹");
@@ -290,7 +291,7 @@ export function mount(ctx) {
       openBtn.hidden = st.headless;
       if (which === "base") setTip(lbSpan, st.headless ? DESC_BASE_LINUX : DESC.base);
       if (!st.local) {
-        setHold(openBtn, REMOTE);
+        setHold(openBtn, REMOTE());
       } else {
         setHold(openBtn, "");
         setTip(openBtn, "打开文件夹");

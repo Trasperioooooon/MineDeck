@@ -8,6 +8,7 @@
 import { isLeft, streamURL } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { localOnly } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import * as router from "../../core/router.js";
 import { createCopyButton } from "../../kit/copy.js";
@@ -30,7 +31,7 @@ const GROUPS = [
   { id: "unsure", title: "拿不准的", tip: "证据不足以下结论：默认按分类处置，可逐个调整；不确定时可先开服验证" },
 ];
 const CORE_NAME = { forge: "Forge", neoforge: "NeoForge", fabric: "Fabric" };
-const LAN_TIP = "仅支持在运行 MineDeck 的电脑上操作";
+const LAN_TIP = () => localOnly("仅支持在运行 MineDeck 的电脑上操作");
 const EULA_URL = "https://aka.ms/MinecraftEULA";
 const POLL_MS = 800;
 const LOG_SHOW = 300;
@@ -422,10 +423,10 @@ export function mountServerPack(ctx) {
       type: "button",
       class: "tb-drop tb-spdrop" + (st.local && !off ? "" : " is-off"),
       disabled: off,
-      "data-tip": st.local ? "选择客户端的游戏文件夹（.minecraft 或启动器的版本文件夹），只读取、不改动" : LAN_TIP,
+      "data-tip": st.local ? "选择客户端的游戏文件夹（.minecraft 或启动器的版本文件夹），只读取、不改动" : LAN_TIP(),
       onclick: () => pickFolder(),
     }, ico("folder"), h("span", { text: "选择客户端游戏文件夹" }));
-    if (!st.local) setHold(folderBtn, LAN_TIP);
+    if (!st.local) setHold(folderBtn, LAN_TIP());
 
     const left = h("div", { class: "tb-col" },
       h("h3", { class: "tb-col-hd", text: "来源" }),
@@ -544,7 +545,7 @@ export function mountServerPack(ctx) {
         "data-tip": `${n} 个文件的下载地址不在内置的下载来源中：${hosts.join("、")}。信任后重新下载并分析，下载的文件仍会校验 SHA-1。下载成功的站点会记入「设置 → 下载 → 信任的下载站点」，与导入整合包共用`,
         onclick: () => trustHosts(hosts),
       }, ico("shield"), "信任并重新下载");
-      if (!st.canManage) setHold(trustBtn, LAN_TIP);
+      if (!st.canManage) setHold(trustBtn, LAN_TIP());
     }
     const strip = h("div", { class: "tb-strip tb-spopts" },
       optSw("stripResourcePacks", "去除纯资源包", `纯资源包 ${rpOff} 个将被去除；带服务端数据（data/）的资源包保留`),
@@ -806,12 +807,12 @@ export function mountServerPack(ctx) {
       const impBtn = h("button", {
         type: "button",
         class: "tb-drop tb-spdrop" + (st.canManage && b ? "" : " is-off"),
-        "data-tip": st.canManage ? "复制一份服务端包到导入页，按包中写明的加载器安装后创建服务器" : LAN_TIP,
+        "data-tip": st.canManage ? "复制一份服务端包到导入页，按包中写明的加载器安装后创建服务器" : LAN_TIP(),
         onclick: () => importNow(),
       }, ico("server"), h("span", { text: "直接导入为服务器" }));
-      if (!st.local) setHold(saveBtn, LAN_TIP);
+      if (!st.local) setHold(saveBtn, LAN_TIP());
       else if (!b) setHold(saveBtn, "请先生成服务端包");
-      if (!st.canManage) setHold(impBtn, LAN_TIP);
+      if (!st.canManage) setHold(impBtn, LAN_TIP());
       else if (!b) setHold(impBtn, "请先生成服务端包");
       right.append(h("div", { class: "tb-fld" }, h("span", { class: "tb-lb", text: "保存形式" }), formSeg.el), saveBtn, impBtn);
       // 存下的是生成的那份：产物对不上现在的选择（回第 2 步改过）时不说「已保存」

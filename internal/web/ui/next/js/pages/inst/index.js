@@ -5,6 +5,7 @@
 import { isLeft, streamURL } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { esc, h, viewW, zoomK } from "../../core/dom.js";
+import { env } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
 import { confirm } from "../../kit/confirm.js";
@@ -73,7 +74,7 @@ export function tabsOf(inst) {
   const ext = [];
   if (!proxy) ext.push(["gameai", "游戏内 AI"]);
   if (COMPANION_CORES.has(core)) ext.push(["companion", "AI 伙伴"]);
-  if (MUSIC_CORES.has(core)) ext.push(["music", "音乐共享"]);
+  if (MUSIC_CORES.has(core) && !env.isLinux) ext.push(["music", "音乐共享"]); // Linux 无界面版不开放音乐共享（作者 12-16 定）
   if (ext.length) list.push({ id: "ext", label: "扩展", ic: "sparkle", subs: ext });
   return list;
 }

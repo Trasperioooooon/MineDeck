@@ -5,6 +5,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { localOnly } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
@@ -465,7 +466,7 @@ export function mount(ctx) {
           class: "s3-alt-link",
           href: item.href,
         }, h("span", { html: icon(item.ic) }), h("span", { text: item.label }));
-        if (item.lanTip) altLanLinks.push([link, item.lanTip]);
+        if (item.lanTip) altLanLinks.push([link, localOnly(item.lanTip)]);
         return link;
       }),
     );
@@ -555,10 +556,10 @@ export function mount(ctx) {
     pathBtnEl = h("button", {
       type: "button",
       class: "s3-pathf" + (!isLocal ? " is-ro" : ""),
-      "data-tip": isLocal ? "点击更改存放文件夹" : "更改存放路径仅支持在本机操作",
+      "data-tip": isLocal ? "点击更改存放文件夹" : localOnly("更改存放路径仅支持在本机操作"),
       onclick: async () => {
         if (!isLocal) {
-          showTip(pathBtnEl, "更改存放路径仅支持在本机操作");
+          showTip(pathBtnEl, localOnly("更改存放路径仅支持在本机操作"));
           return;
         }
         try {

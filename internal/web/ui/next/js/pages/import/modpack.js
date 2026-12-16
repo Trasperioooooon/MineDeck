@@ -5,6 +5,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { localOnly } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
@@ -36,7 +37,7 @@ import {
 } from "./index.js";
 
 const EULA_URL = "https://aka.ms/MinecraftEULA";
-const LAN_TIP = "导入整合包仅支持在本机操作";
+const LAN_TIP = () => localOnly("导入整合包仅支持在本机操作");
 const KNOWN_PIXEL = new Set(PIXEL_CORES);
 const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 
@@ -122,7 +123,7 @@ export function mountModpack(ctx) {
   });
 
   function syncDzHold() {
-    if (dzEl && dzEl.isConnected) setHold(dzEl, canManage ? "" : LAN_TIP);
+    if (dzEl && dzEl.isConnected) setHold(dzEl, canManage ? "" : LAN_TIP());
   }
 
   appInfo.load().catch(() => {});
@@ -267,7 +268,7 @@ export function mountModpack(ctx) {
   async function uploadFile(file) {
     if (!file || st.uploading) return;
     if (!canManage) {
-      if (dzEl) showTip(dzEl, LAN_TIP);
+      if (dzEl) showTip(dzEl, LAN_TIP());
       return;
     }
     if (st.scan?.uploadId) {
@@ -474,7 +475,7 @@ export function mountModpack(ctx) {
         if ((e.key === "Enter" || e.key === " ") && !st.uploading) {
           e.preventDefault();
           if (canManage) fileInp.click();
-          else showTip(dz, LAN_TIP);
+          else showTip(dz, LAN_TIP());
         }
       },
     },
@@ -594,7 +595,7 @@ export function mountModpack(ctx) {
       type: "button",
       class: "s3-pathf" + (!isLocal ? " is-ro" : ""),
       onclick: async () => {
-        if (!isLocal) { showTip(pathBtnEl, "更改存放路径仅支持在本机操作"); return; }
+        if (!isLocal) { showTip(pathBtnEl, localOnly("更改存放路径仅支持在本机操作")); return; }
         try {
           const res = await stepCtx.api.post("/api/pickdir", { title: "选择服务器存放文件夹" });
           if (res && res.path) { st.root = res.path; paintPathDisplay(); }

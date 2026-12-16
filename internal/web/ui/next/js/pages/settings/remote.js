@@ -5,7 +5,7 @@
 import { hasAuthMeta, isLeft } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
-import { env } from "../../core/env.js";
+import { env, linuxFirewall } from "../../core/env.js";
 import { curve, ms, reduced } from "../../core/motion.js";
 import { confirm } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
@@ -131,8 +131,8 @@ export function mount(ctx) {
   const fwCmd = () => {
     if (st.headless) {
       return st.listenMode === "public"
-        ? `公网 HTTPS 模式请放行端口 ${st.port}/tcp，并确认反向代理或 TLS 证书路径有效。`
-        : `Linux 可执行 sudo ufw allow ${st.port}/tcp（或通过 firewalld 放行该端口）。`;
+        ? `公网 HTTPS 模式请放行端口 ${st.port}/tcp：${linuxFirewall(st.port, "tcp")}；并确认反向代理或 TLS 证书路径有效。`
+        : `${linuxFirewall(st.port, "tcp")}。`;
     }
     return `netsh advfirewall firewall add rule name="MineDeck" dir=in action=allow protocol=TCP localport=${st.port}`;
   };

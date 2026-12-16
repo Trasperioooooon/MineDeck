@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -61,6 +62,10 @@ func (s *Service) Voice(name string) (*VoiceInfo, error) {
 		}
 	}
 	v.Music, _ = supportOf(info.Core, info.MC)
+	// Linux 无界面版不开放音乐共享（作者 12-16 定：那里采集不了房主电脑上的声音，界面上整页藏掉）：对话框里不给装组件的开关
+	if runtime.GOOS == "linux" {
+		v.Music = false
+	}
 	if v.Music {
 		if st, err := bridge.InspectJar(modsDir(info.Dir)); err == nil {
 			v.Bridge = st.Installed

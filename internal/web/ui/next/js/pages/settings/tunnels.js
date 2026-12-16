@@ -5,6 +5,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { env, localOnly } from "../../core/env.js";
 import * as host from "../../core/host.js";
 import { reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
@@ -143,7 +144,7 @@ function displayAddrOf(t) {
 }
 
 function tunState(t) {
-  if (t.credBroken) return ["is-warn", "凭据无法解密", TIP.broken];
+  if (t.credBroken) return ["is-warn", "凭据无法解密", env.isLinux ? "凭据无法解密，请删除此隧道后在服务器「联机」页中重新配置。\n凭据加密保存，换机器或 secret.key 丢失后无法解密。" : TIP.broken];
   if (t.running && t.online) return ["is-ok", "运行中", ""];
   if (t.running) return ["is-warm", "连接中", ""];
   if (t.lastError) return ["is-bad", "连接失败", t.lastError];
@@ -369,7 +370,7 @@ export function mount(ctx) {
     frpsTkIn.placeholder = f.tokenSet ? "已设置（留空不修改）" : "认证令牌（选填）";
     frpsClearBtn.hidden = !f.tokenSet && !f.tokenBroken;
     if (ro) {
-      setHold(frpsClearBtn, TIP.ro);
+      setHold(frpsClearBtn, localOnly(TIP.ro));
     } else {
       setHold(frpsClearBtn, "");
       setTip(frpsClearBtn, "清除已保存的认证令牌");
@@ -379,7 +380,7 @@ export function mount(ctx) {
     const why = dirty ? frpsValidation(f.h, f.p) : null;
     frpsSaveBtn.classList.toggle("k-btn-pri", dirty && !why && !f.saving);
     if (ro) {
-      setHold(frpsSaveBtn, TIP.ro);
+      setHold(frpsSaveBtn, localOnly(TIP.ro));
     } else if (f.saving) {
       setIdle(frpsSaveBtn, true, "正在保存…");
     } else if (!dirty) {
@@ -561,9 +562,9 @@ export function mount(ctx) {
     }, "断开");
 
     if (ro) {
-      setHold(signBtn, TIP.ro);
-      setHold(buyBtn, TIP.ro);
-      setHold(discBtn, TIP.ro);
+      setHold(signBtn, localOnly(TIP.ro));
+      setHold(buyBtn, localOnly(TIP.ro));
+      setHold(discBtn, localOnly(TIP.ro));
     }
 
     return h("div", { class: "stn-acts" }, signBtn, buyBtn, h("span", { class: "stn-sp" }), discBtn);
@@ -602,7 +603,7 @@ export function mount(ctx) {
     const a = st.accounts[prov] || { state: "none" };
     if (a.state === "connected") return ["is-ok", "已连接", ""];
     if (a.state === "pending") return ["is-warm", "授权中", ""];
-    if (a.state === "unreadable") return ["is-warn", "凭据无法解密", TIP.lost];
+    if (a.state === "unreadable") return ["is-warn", "凭据无法解密", env.isLinux ? "已保存的凭据无法解密（可能已换机器或 secret.key 丢失），请重新连接账户。" : TIP.lost];
     return ["is-off", "未连接", a.lastError || ""];
   }
 
@@ -730,7 +731,7 @@ export function mount(ctx) {
         text: "取消等待",
         onclick: () => cancelOpenFrpAuth(),
       });
-      if (!st.canManage) setHold(cancelBtn, TIP.ro);
+      if (!st.canManage) setHold(cancelBtn, localOnly(TIP.ro));
       body.append(
         h("div", { class: "stn-ph" },
           h("span", { class: "stn-phs" }, makeIcon("spinner", "k-spin"), "等待在浏览器中完成授权…"),
@@ -745,7 +746,7 @@ export function mount(ctx) {
         "data-tip": st.canManage ? (st.authStarting ? "正在发起授权…" : TIP.auth) : TIP.ro,
         onclick: () => { if (st.canManage) startOpenFrpAuth(); },
       }, makeIcon(st.authStarting ? "spinner" : "link", st.authStarting ? "k-spin" : ""), "浏览器授权");
-      if (!st.canManage) setHold(authBtn, TIP.ro);
+      if (!st.canManage) setHold(authBtn, localOnly(TIP.ro));
       else if (st.authStarting) setIdle(authBtn, true, "正在发起授权…");
       const ph = h("div", { class: "stn-ph" }, authBtn);
       if (st.canManage && a.lastError) {
@@ -893,7 +894,7 @@ export function mount(ctx) {
 
     const syncConnBtn = () => {
       if (ro) {
-        setHold(connBtn, TIP.ro);
+        setHold(connBtn, localOnly(TIP.ro));
       } else if (s.busy) {
         setIdle(connBtn, true, "正在连接…");
       } else if (!s.key.trim()) {

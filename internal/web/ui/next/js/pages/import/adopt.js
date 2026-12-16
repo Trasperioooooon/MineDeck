@@ -6,7 +6,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
-import { env } from "../../core/env.js";
+import { env, localOnly } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
@@ -454,7 +454,7 @@ export function mountAdopt(ctx) {
 
     // 未扫描态：A4 无拖放，只提供挑文件夹按钮 + 路径输入框
     const pickBtn = async () => {
-      if (!isLocal) { toast("接管本机服务器仅支持在本机操作"); return; }
+      if (!isLocal) { toast(localOnly("接管本机服务器仅支持在本机操作")); return; }
       try {
         const res = await ctx.api.post("/api/pickdir", { title: "选择已有 Minecraft 服务器文件夹" });
         if (res && res.path) scanDir(res.path);
@@ -497,7 +497,7 @@ export function mountAdopt(ctx) {
         ? "输入服务器文件夹完整路径，按回车识别"
         : canManage
           ? "输入 imports/<子文件夹> 路径，按回车识别"
-          : "接管本机服务器仅支持在本机操作",
+          : localOnly("接管本机服务器仅支持在本机操作"),
       disabled: !canManage || st.scanning,
       "aria-label": "服务器文件夹路径",
       oninput: () => { st.dirInput = dirInp.value; },
@@ -524,7 +524,7 @@ export function mountAdopt(ctx) {
         class: "k-btn-ico",
         hidden: !isLocal,
         "aria-label": "浏览文件夹",
-        "data-tip": isLocal ? "浏览文件夹" : "仅支持在本机操作",
+        "data-tip": isLocal ? "浏览文件夹" : localOnly("仅支持在本机操作"),
         disabled: !isLocal || st.scanning,
         html: icon("folder"),
         onclick: pickBtn,
@@ -633,10 +633,10 @@ export function mountAdopt(ctx) {
       type: "button",
       id: "imp-adopt-root",
       class: "s3-pathf" + (!canPickRoot ? " is-ro" : ""),
-      "data-tip": st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : (isLocal ? "点击更改复制目标文件夹" : "仅支持在本机操作"),
+      "data-tip": st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : (isLocal ? "点击更改复制目标文件夹" : localOnly("仅支持在本机操作")),
       onclick: async () => {
         if (!(isLocal && st.place === "copy")) {
-          showTip(pathBtnEl, st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : "更改存放路径仅支持在本机操作");
+          showTip(pathBtnEl, st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : localOnly("更改存放路径仅支持在本机操作"));
           return;
         }
         try {

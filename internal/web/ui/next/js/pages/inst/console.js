@@ -7,6 +7,7 @@
 
 import { isLeft, streamURL } from "../../core/api.js";
 import { h, viewW, zoomK } from "../../core/dom.js";
+import { localOnly } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
 import { copyText } from "../../kit/copy.js";
@@ -405,7 +406,7 @@ export function mountConsole(ctx, shell) {
   let rcBtn = null; // 核心文件缺失或已损坏（core-broken）时横幅上的「重新安装核心」，同「···」里那一项（B5-34）
 
   function syncJbBtn() {
-    if (jbBtn) setHold(jbBtn, canManage ? "" : "重新下载 Java 仅支持在运行 MineDeck 的电脑上操作");
+    if (jbBtn) setHold(jbBtn, canManage ? "" : localOnly("重新下载 Java 仅支持在运行 MineDeck 的电脑上操作"));
   }
 
   function syncRcBtn() {

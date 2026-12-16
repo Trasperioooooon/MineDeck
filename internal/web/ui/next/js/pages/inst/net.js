@@ -5,6 +5,7 @@
 
 import { isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
+import { localOnly } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import * as router from "../../core/router.js";
 import { confirm } from "../../kit/confirm.js";
@@ -25,7 +26,7 @@ export const styles = [...netPanelStyles, ...voiceStyles, "pages/inst-net.css"];
 // 语音那一块（草图 detail-net.js 的 VADD_TIP、voiceWhy、FV_TIP）
 const VADD_TIP_SVC = "Simple Voice Chat 语音使用 UDP 协议，需单独创建隧道。MineDeck 将在游戏隧道所在节点创建，并自动写入 voice_host，玩家无需手动填写";
 const VADD_TIP = "从 Modrinth 安装 Simple Voice Chat，在游戏隧道所在节点新建 UDP 隧道，并自动写入 voice_host，玩家无需手动填写";
-const VOICE_LOCAL = "仅支持在运行 MineDeck 的电脑上操作";
+const VOICE_LOCAL = () => localOnly("仅支持在运行 MineDeck 的电脑上操作");
 const VOICE_NO_UDP = "当前节点不支持 UDP，请先为游戏隧道更换支持 UDP 的节点";
 const RETRY_TIP = "从未完成的那一步继续";
 const FV_TIP = "Simple Voice Chat 的 UDP 隧道，与公网联机地址使用同一端口，开启后自动写入 voice_host；跟随服务器启动";
@@ -290,7 +291,7 @@ export async function mount(ctx, shell) {
       disabled: !acctOk,
       tip: `关闭时仅移除 MineDeck 中的记录，保留${platIn(prov)}上的隧道，后续可在「已有隧道」中重新绑定`,
       reason: !canManage
-        ? "仅支持在运行 MineDeck 的电脑上删除平台隧道，此处仅移除本机记录"
+        ? localOnly("仅支持在运行 MineDeck 的电脑上删除平台隧道，此处仅移除本机记录")
         : !acctOk
           ? `${pName} 账户未连接，仅移除 MineDeck 本机记录`
           : "",
@@ -694,7 +695,7 @@ export async function mount(ctx, shell) {
 
   // 开启远程语音的键拦下的原因（空串是能点）：局域网、节点不支持 UDP，其余照后端给的 block
   function voiceWhy(noUdp) {
-    if (!(voiceView?.canManage ?? canManage)) return VOICE_LOCAL;
+    if (!(voiceView?.canManage ?? canManage)) return VOICE_LOCAL();
     if (noUdp) return VOICE_NO_UDP;
     return (voiceView && voiceView.block) || "";
   }
@@ -988,7 +989,7 @@ export async function mount(ctx, shell) {
       "data-tip": "更换到其他节点：将在新节点创建隧道并连接，完成后删除平台上的原隧道",
       onclick: () => panel.setSwapMode(true, Number(gRef.curTun.nodeId) || 0),
     });
-    if (!canManage) setHold(swapBtn, "更换节点仅支持在运行 MineDeck 的电脑上操作");
+    if (!canManage) setHold(swapBtn, localOnly("更换节点仅支持在运行 MineDeck 的电脑上操作"));
     else if (pState?.accounts?.[prov]?.state !== "connected") setHold(swapBtn, `请先在「设置 → 内网穿透」连接${platIn(prov, " ", "")}账户`);
 
     const moreBtn = h("button", {
@@ -1221,7 +1222,7 @@ export async function mount(ctx, shell) {
   }
   function buildFvoiceRow(custom) {
     const { customVoice: cv } = boundTunnelsOf(tunnels, inst.name);
-    const why = !(voiceView?.canManage ?? canManage) ? VOICE_LOCAL : ((voiceView && voiceView.block) || "");
+    const why = !(voiceView?.canManage ?? canManage) ? VOICE_LOCAL() : ((voiceView && voiceView.block) || "");
     const smBtn = (label, tip) => {
       const b = h("button", { type: "button", class: "k-btn k-btn-sm", "data-tip": tip, text: label, onclick: () => ctx.run(startFvRun) });
       if (why) setHold(b, why);
@@ -1248,7 +1249,7 @@ export async function mount(ctx, shell) {
         html: icon("trash"),
         onclick: () => ctx.run(() => deleteCustomVoice(cv)),
       });
-      if (!canManage) setHold(del, VOICE_LOCAL);
+      if (!canManage) setHold(del, VOICE_LOCAL());
       right = [h("span", { class: "nt-fv-st" }, h("i", { class: `nt-dot ${st.cls}` }), h("span", { text: st.text })), del];
     } else {
       right = [smBtn("开启", hasSVC ? "新建 UDP 隧道，并自动写入 voice_host" : "从 Modrinth 安装 Simple Voice Chat，新建 UDP 隧道，并自动写入 voice_host")];

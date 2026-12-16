@@ -3,6 +3,7 @@
 
 import { api as rawApi, isLeft } from "../core/api.js";
 import { h } from "../core/dom.js";
+import { env, linuxFirewall, localOnly } from "../core/env.js";
 import { openURL } from "../core/host.js";
 import { icon } from "../lib/icons.js";
 import { createCopyButton } from "../kit/copy.js";
@@ -411,7 +412,9 @@ export function createNetPanel(opts = {}) {
     );
 
     const lanAddrLabel = h("span", { class: "np-lb", text: "局域网联机地址" });
-    setTip(lanAddrLabel, "同一局域网内的玩家在多人游戏中添加服务器时使用此地址");
+    // Linux 服务器上要自己放行游戏端口（作者 12-16 定：同远程访问页的说法）
+    setTip(lanAddrLabel, "同一局域网内的玩家在多人游戏中添加服务器时使用此地址"
+      + (env.isLinux && st.port && !portUnknown ? `\n玩家连不上时：${linuxFirewall(st.port, "tcp")}。` : ""));
 
     const lanBigAddr = lanIp
       ? h("div", { class: "np-bigaddr" },
@@ -806,7 +809,8 @@ export function createNetPanel(opts = {}) {
     const saveSw = createSwitch({
       label: "记住密钥",
       checked: st.rememberKey,
-      tip: "使用 Windows 加密保存在本机，后续配置其他服务器时无需重复粘贴；可在「设置 → 内网穿透」中更换或删除。\n若关闭此项，当前隧道仍可正常使用（凭据随隧道单独保存），下次新建时需重新输入。",
+      // 密钥保存的说法（作者 12-16 定）：Linux 上用数据目录里的 secret.key 加密，不说 Windows
+      tip: (env.isLinux ? "加密保存，换机器或 secret.key 丢失后需要重填；" : "使用 Windows 加密保存在本机，") + "后续配置其他服务器时无需重复粘贴；可在「设置 → 内网穿透」中更换或删除。\n若关闭此项，当前隧道仍可正常使用（凭据随隧道单独保存），下次新建时需重新输入。",
       onChange: on => { st.rememberKey = on; },
     });
 
@@ -1502,7 +1506,7 @@ export function createNetPanel(opts = {}) {
       }
       return "";
     }
-    if (!st.local) return "仅支持在本机选择穿透节点";
+    if (!st.local) return localOnly("仅支持在本机选择穿透节点");
     if (st.accounts[v]?.state !== "connected") {
       return v === "openfrp" ? "请先完成 OpenFrp 授权连接" : "请先连接账号，以加载并选择可用节点";
     }
@@ -1528,7 +1532,7 @@ export function createNetPanel(opts = {}) {
       return { ok: true, why: "" };
     }
     if (!st.local) {
-      return { ok: false, why: "仅支持在本机选择穿透节点" };
+      return { ok: false, why: localOnly("仅支持在本机选择穿透节点") };
     }
     if (st.accounts[v]?.state !== "connected") {
       const why = v === "openfrp" ? "请先完成 OpenFrp 授权连接" : "请先连接樱花穿透账号";

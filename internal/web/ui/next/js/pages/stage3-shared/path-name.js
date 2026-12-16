@@ -2,7 +2,7 @@
 // 对齐 Go 端 internal/inst/install.go（slugify 与 Mohist / Banner 非 ASCII 路径拒绝）与 inst.go（validateName）。
 
 import { h } from "../../core/dom.js";
-import { env } from "../../core/env.js";
+import { env, localOnly } from "../../core/env.js";
 import { setTip } from "../../kit/tip.js";
 
 const NON_ASCII_RE = /[^\x00-\x7f]/;
@@ -110,7 +110,7 @@ export function renderPathDisplay(pathTxtEl, pathBtnEl, pathNoteEl, opts = {}) {
     `存储路径：${rawBase}${sep}${slug || "按创建时间起名"}${slug ? "" : "（名称不含英文字母或数字，将按创建时间命名文件夹）"}`,
   ];
   if (isAdoptCopy) tipLines.push("原文件夹将复制至此，原文件夹保持不变");
-  tipLines.push(isLocal ? "点击更改存储路径" : "更改存放路径仅支持在本机操作");
+  tipLines.push(isLocal ? "点击更改存储路径" : localOnly("更改存放路径仅支持在本机操作"));
   if (pathBtnEl) {
     pathBtnEl.classList.toggle("is-ro", !isLocal);
     setTip(pathBtnEl, tipLines.join("\n"));
