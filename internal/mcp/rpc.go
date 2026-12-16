@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strings"
 
 	"minedeck/internal/secret"
@@ -285,7 +286,7 @@ func (s *Service) modern(req *request, in inbound) (*reply, int, string) {
 		s.seen(id, in.transport(), Modern, false)
 		return okReply(req.id, s.withMeta(map[string]any{
 			"resultType": "complete", "supportedVersions": Versions, "capabilities": capabilities(),
-			"instructions": instructions, "ttlMs": cacheTTL, "cacheScope": "private",
+			"instructions": instructionsFor(runtime.GOOS), "ttlMs": cacheTTL, "cacheScope": "private",
 		})), http.StatusOK, ""
 	case "tools/list":
 		s.seen(id, in.transport(), Modern, false)
@@ -393,7 +394,7 @@ func (s *Service) initialize(req *request, in inbound) (*reply, int, string) {
 	s.seen(id, in.transport(), ver, false)
 	sid := s.newSession(id, ver, in.transport())
 	return okReply(req.id, map[string]any{
-		"protocolVersion": ver, "capabilities": capabilities(), "serverInfo": s.serverInfo(ver), "instructions": instructions,
+		"protocolVersion": ver, "capabilities": capabilities(), "serverInfo": s.serverInfo(ver), "instructions": instructionsFor(runtime.GOOS),
 	}), http.StatusOK, sid
 }
 
@@ -455,6 +456,15 @@ func (s *Service) serverInfo(ver string) map[string]any {
 		info["title"] = "MineDeck"
 	}
 	return info
+}
+
+// instructionsFor 按系统给使用说明：只换开头说 MineDeck 是什么的那一句（同 assistant 的系统提示），别的一字不动。
+func instructionsFor(goos string) string {
+	if goos == "linux" {
+		return strings.Replace(instructions, "MineDeck 是 Windows 上的 Minecraft 开服工具，",
+			"MineDeck 是运行在 Linux 服务器上的 Minecraft 开服管理工具（后台服务），用户在别的电脑上用浏览器管理；没有窗口和托盘，不能打开文件夹或弹对话框。", 1)
+	}
+	return instructions
 }
 
 // instructions 给外部 AI 的使用说明（initialize、server/discover 的 instructions）。不放时间戳。

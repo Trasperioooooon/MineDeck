@@ -92,3 +92,15 @@ func TestContentTruncation(t *testing.T) {
 		t.Errorf("其余的截断并注明：%d 字节", len(got))
 	}
 }
+
+// 系统提示开头按系统：Windows 上一字不变；Linux 上说是后台服务、没有窗口和托盘，别的一字不动。
+func TestSystemPromptIntroByOS(t *testing.T) {
+	if systemPromptFor("windows") != systemPrompt || !strings.Contains(systemPrompt, introWindows) {
+		t.Error("Windows 的系统提示变了")
+	}
+	lx := systemPromptFor("linux")
+	if !strings.Contains(lx, introLinux) || strings.Contains(lx, "Windows") ||
+		strings.Replace(lx, introLinux, introWindows, 1) != systemPrompt {
+		t.Errorf("Linux 的系统提示只该换开头那一句：%.120s", lx)
+	}
+}

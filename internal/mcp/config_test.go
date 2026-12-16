@@ -135,3 +135,14 @@ func TestBridgeMessagesByOS(t *testing.T) {
 		}
 	}
 }
+
+// 给外部 AI 的使用说明开头按系统：Windows 上一字不变；Linux 上不说 Windows。
+func TestInstructionsIntroByOS(t *testing.T) {
+	if instructionsFor("windows") != instructions {
+		t.Error("Windows 的使用说明变了")
+	}
+	lx := instructionsFor("linux")
+	if strings.Contains(lx, "Windows") || !strings.HasPrefix(lx, "MineDeck 是运行在 Linux 服务器上的 Minecraft 开服管理工具（后台服务）") || !strings.Contains(lx, "proposal_status") {
+		t.Errorf("Linux 的使用说明：%.120s", lx)
+	}
+}
