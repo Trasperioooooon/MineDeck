@@ -463,12 +463,19 @@ func (c *cat) filesMgrOps() {
 			"base":    ops.String("打开或上次保存拿到的内容指纹").Len(1, 80),
 			"ack":     ops.Boolean("局域网整份换转发密钥时界面问过"),
 		}, "path", "content", "base"),
-		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[writeArgs](a)
 			if err != nil {
 				return nil, err
 			}
 			return c.filesDo(caller, p.Inst, textPlan(p.Path), func(i *inst.Instance, s *instfiles.Space) (any, error) {
+				// 同一台服务器的保存、恢复排队做（和 instance.config.write 同一把）：两个窗口同时存同一个文件时，
+				// 不能都拿着改之前读到的指纹通过检查、后写的把先写的盖掉
+				unlock, err := inst.LockKeyContext(ctx, "config|"+i.Name)
+				if err != nil {
+					return nil, err
+				}
+				defer unlock()
 				t, err := filesTextTarget(s, p.Path)
 				if err != nil {
 					return nil, err
@@ -520,12 +527,17 @@ func (c *cat) filesMgrOps() {
 		Name: "instance.files.undo", Title: "恢复服务器文件的上一份", Level: ops.HumanOnly, PrepareLog: logPrep,
 		Desc:   "详情页「文件」的编辑区：先把现在的内容另存一份，再换成最近的备份。",
 		Params: withInst(map[string]*ops.Schema{"path": pathS("文件的路径")}, "path"),
-		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[pathArgs](a)
 			if err != nil {
 				return nil, err
 			}
 			return c.filesDo(caller, p.Inst, textPlan(p.Path), func(i *inst.Instance, s *instfiles.Space) (any, error) {
+				unlock, err := inst.LockKeyContext(ctx, "config|"+i.Name)
+				if err != nil {
+					return nil, err
+				}
+				defer unlock()
 				t, err := filesTextTarget(s, p.Path)
 				if err != nil {
 					return nil, err

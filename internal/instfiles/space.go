@@ -20,6 +20,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 
@@ -27,6 +28,7 @@ import (
 	"minedeck/internal/linkmode"
 	"minedeck/internal/ops"
 	"minedeck/internal/tmpsweep"
+	"minedeck/internal/winname"
 )
 
 // 上限（方案第八节第 7 条）。做成变量是为了测试能调小。
@@ -172,7 +174,8 @@ func segOK(seg string) bool {
 			return false
 		}
 	}
-	return true
+	// Windows 的设备名（CON、NUL、COM1……）：在 Windows 上当路径打开时指的可能是设备，不是文件
+	return runtime.GOOS != "windows" || !winname.Reserved(seg)
 }
 
 // Resolve 解析一个路径：洗干净，真实落点和上一级都必须在服务器文件夹里（不存在的按还在的那一级上层算，新建也管得住）。
@@ -392,13 +395,19 @@ func (h Hold) merge(o Hold) Hold {
 }
 
 // ItemWrite 能不能改、删、改名、移走 t 这一项本身。能的话返回要占的维护位（可能是空）；不能返回原因。
-func (s *Space) ItemWrite(t *Target) (why string, hold Hold) { return s.itemWrite(t, false) }
+func (s *Space) ItemWrite(t *Target) (why string, hold Hold) { return s.itemWrite(t, false, true) }
 
 // ContentWrite 能不能在编辑区改 t 的内容（整份换掉）。和 ItemWrite 只差一处：局域网设备改代理端主配置的内容可以
 // （转发密钥只能整份换、带行内密钥的配置没改过的那一行照原文写回，由 catalog 管），改名、移动、删除仍然不行。
-func (s *Space) ContentWrite(t *Target) (why string, hold Hold) { return s.itemWrite(t, true) }
+func (s *Space) ContentWrite(t *Target) (why string, hold Hold) { return s.itemWrite(t, true, true) }
 
-func (s *Space) itemWrite(t *Target, content bool) (why string, hold Hold) {
+// itemWhy 同 ItemWrite，只要原因、不算要占的位（列表用）：停着服时不用为了算位去翻 mods、plugins 里的每个文件夹。
+func (s *Space) itemWhy(t *Target) string {
+	why, _ := s.itemWrite(t, false, false)
+	return why
+}
+
+func (s *Space) itemWrite(t *Target, content, needHold bool) (why string, hold Hold) {
 	if t.Rel == "" || t.RealRel == "" {
 		return whyRoot, ""
 	}
@@ -431,7 +440,7 @@ func (s *Space) itemWrite(t *Target, content bool) (why string, hold Hold) {
 		}
 		hold = inst.FilesWorldHold
 	}
-	if (!dir && liveJar(t.RealRel)) || (dir && jarZone(t.RealRel) && dirHasJar(t.Abs)) {
+	if (!dir && liveJar(t.RealRel)) || (dir && (s.Running || needHold) && jarZone(t.RealRel) && dirHasJar(t.Abs)) {
 		if s.Running {
 			return jarLiveWhy(t.RealRel, dir), ""
 		}

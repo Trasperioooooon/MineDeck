@@ -98,7 +98,7 @@ func (s *Space) List(d *Target) (*Listing, error) {
 		if e.Dir {
 			e.Size = 0
 		}
-		e.Lock, _ = s.ItemWrite(t)
+		e.Lock = s.itemWhy(t)
 		e.Read = s.ReadWhy(t)
 		kind := s.lanMain(t)
 		e.Secret = kind == ops.ProxyConfigSecret
