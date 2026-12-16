@@ -62,6 +62,7 @@ export function tabsOf(inst) {
     });
   }
   list.push({ id: "tasks", label: "定时任务", ic: "clock" });
+  list.push({ id: "files", label: "文件", ic: "folder" });
   list.push({
     id: "settings",
     label: "设置",
@@ -111,6 +112,7 @@ const TAB_LOADERS = {
   "world/map": () => import("./world-map.js"),
   addons: () => import("./addons.js"),
   tasks: () => import("./tasks.js"),
+  files: () => import("./files.js"),
   "settings/common": () => import("./settings-common.js"),
   "settings/jvm": () => import("./settings-jvm.js"),
   "settings/proxy": () => import("./settings-proxy.js"),

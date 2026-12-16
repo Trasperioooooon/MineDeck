@@ -58,7 +58,7 @@ module.exports = {
     await page.evaluate(h => { location.hash = h; }, instUrl("群组代理", "settings/jvm"));
     await t.until(async () => (await page.textContent(".in-nm")) === "群组代理", "切到代理端");
     const proxyTabs = await tabsOfPage();
-    t.eq(proxyTabs.map(([id]) => id), ["console", "net", "addons", "tasks", "settings"], "代理端仅保留 5 个标签");
+    t.eq(proxyTabs.map(([id]) => id), ["console", "net", "addons", "tasks", "files", "settings"], "代理端仅保留 6 个标签（12-16 加了「文件」）");
     const proxySubs = await page.evaluate(() => [...document.querySelectorAll(".in-snav .in-sub")].map(b => b.dataset.sub));
     t.eq(proxySubs, ["jvm", "proxy"], "代理端设置展开启动与内存和代理配置");
   },
