@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -44,22 +45,33 @@ func isVirusErr(err error) bool {
 	return errors.Is(err, errVirusInfected) || errors.Is(err, errVirusDeleted)
 }
 
-// frpc 被拦下时卡片上那句话的开头：frpcBlockedHint 拼说明、isFrpcBlockedMsg 认说明都用这两句，改字只改这里
+// frpc 被拦下时卡片上那句话的开头：frpcBlockedHint 拼说明、isFrpcBlockedMsg 认说明都用这几句，改字只改这里
 // （字照草图 design-system/redesign/detail-net.js 开头，仿真后端 tools/ui-dev/server.js 的 FRPC_BLOCKED_HEADS 跟着改）。
 const (
 	blockedHeadVirus = "frpc 被杀毒软件拦截"
 	blockedHeadGone  = "frpc 文件已消失，可能已被杀毒软件删除"
+	// blockedHeadGoneLinux Linux 上的开头：那里没有杀毒软件隔离文件这回事（225、226 也只有 Windows 有），frpc 不见了多半是被别的程序删了
+	blockedHeadGoneLinux = "frpc 文件已消失（可能被其他程序删除）"
 )
 
 // frpcBlockedHint 认出 frpc 被杀毒软件拦下或删掉时，返回给人看的说明；认不出时 ok 为 false。dir 是 frpc 所在的文件夹，
 // 说明里再带上下载缓存的文件夹（压缩包、樱花的 exe 先下到这里，用别的杀毒软件时只信任前一处，下载时一样会被拦）。
 // 下载 frpc 的多个源里，有一个写盘时被拦下、最后一个只是 404 的，也要认出来（dl.AnyFailure 逐个看每个源）。
 func frpcBlockedHint(err error, dir string) (hint string, ok bool) {
+	return frpcBlockedHintFor(runtime.GOOS, err, dir)
+}
+
+// frpcBlockedHintFor 同 frpcBlockedHint，按 goos 给说明。Linux 上不提 Windows 安全中心和杀毒软件：再启动隧道时
+// MineDeck 会重新下载 frpc（同下面的排除项那句），说一句就够了。
+func frpcBlockedHintFor(goos string, err error, dir string) (hint string, ok bool) {
 	var head string
 	switch {
 	case dl.AnyFailure(err, isVirusErr):
 		head = blockedHeadVirus
 	case errors.Is(err, errFrpcGone):
+		if goos == "linux" {
+			return blockedHeadGoneLinux + "，重新启动隧道会重新下载；frpc 位于：" + dir, true
+		}
 		head = blockedHeadGone
 	default:
 		return "", false
@@ -73,7 +85,7 @@ func frpcBlockedHint(err error, dir string) (hint string, ok bool) {
 // 隧道列表据此给 frpcBlocked，窗口版的联机页在报错旁边给「加入排除项」的入口。
 // 看「含不含」不看开头：启动时失败的记成「启动失败：」加说明（Start 的 why），跑着退出的直接是说明。
 func isFrpcBlockedMsg(msg string) bool {
-	return strings.Contains(msg, blockedHeadVirus) || strings.Contains(msg, blockedHeadGone)
+	return strings.Contains(msg, blockedHeadVirus) || strings.Contains(msg, blockedHeadGone) || strings.Contains(msg, blockedHeadGoneLinux)
 }
 
 // frpcGoneHint frpc 意外退出以后 exe 也不在了（跑着被杀毒软件掐掉、隔离），返回说明；exe 还在时返回空串。

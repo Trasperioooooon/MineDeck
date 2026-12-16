@@ -40,7 +40,7 @@ func TestScanAdoptMCDR(t *testing.T) {
 		"不会启动 MCDR",
 		"只看 permission.yml 的默认权限档",
 		"只复制这个游戏文件夹",
-		"run.bat",
+		runScriptName(), // Windows 上是 run.bat，Linux 上是 run.sh
 		"user_jvm_args.txt",
 		"再用 MCDR 启动时，端口已被占用会拦下",
 	} {
@@ -100,7 +100,7 @@ func TestScanAdoptMCDR(t *testing.T) {
 	if strings.Contains(selfNotes, "只复制这个游戏文件夹") {
 		t.Fatal("工作目录就在当前文件夹时，不该提示复制会漏掉上一级")
 	}
-	if !strings.Contains(selfNotes, "再用 MCDR 启动时，端口已被占用会拦下") || !strings.Contains(selfNotes, "run.bat") {
+	if !strings.Contains(selfNotes, "再用 MCDR 启动时，端口已被占用会拦下") || !strings.Contains(selfNotes, runScriptName()) {
 		t.Fatalf("自身工作目录原位置接管备注应说明脚本改写与端口占用: %s", selfNotes)
 	}
 

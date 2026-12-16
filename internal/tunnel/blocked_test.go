@@ -33,8 +33,9 @@ func TestFrpcBlockedHint(t *testing.T) {
 		{"单纯的文件不存在不算", &os.PathError{Op: "open", Path: exe, Err: fs.ErrNotExist}, ""},
 		{"别的错误不算", errors.New("dial tcp: i/o timeout"), ""},
 	}
+	// Windows 的说法（哪个系统上跑都按 windows 查一遍）
 	for _, c := range cases {
-		hint, ok := frpcBlockedHint(c.err, dir)
+		hint, ok := frpcBlockedHintFor("windows", c.err, dir)
 		if c.head == "" {
 			if ok {
 				t.Fatalf("%s：不该认出来，得到 %q", c.name, hint)
@@ -44,6 +45,21 @@ func TestFrpcBlockedHint(t *testing.T) {
 		if !ok || !strings.HasPrefix(hint, c.head) || !strings.Contains(hint, "加入 Windows 安全中心排除项后重新启动隧道") ||
 			!strings.HasSuffix(hint, "frpc 位于："+dir+"，下载缓存位于："+frpcCacheDir()) {
 			t.Fatalf("%s：%q", c.name, hint)
+		}
+	}
+	// Linux：不见了的那种不提杀毒软件和 Windows 安全中心，说重新启动会重新下载；列表照旧认得出（frpcBlocked）。认不出的照旧认不出
+	for _, c := range cases {
+		hint, ok := frpcBlockedHintFor("linux", c.err, dir)
+		switch {
+		case c.head == "":
+			if ok {
+				t.Fatalf("Linux %s：不该认出来，得到 %q", c.name, hint)
+			}
+		case errors.Is(c.err, errFrpcGone):
+			want := "frpc 文件已消失（可能被其他程序删除），重新启动隧道会重新下载；frpc 位于：" + dir
+			if !ok || hint != want || !isFrpcBlockedMsg("启动失败："+hint) {
+				t.Fatalf("Linux %s：%q（列表认得出：%v）", c.name, hint, isFrpcBlockedMsg(hint))
+			}
 		}
 	}
 }
@@ -99,6 +115,11 @@ func TestStartShowsAntivirusHint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 不见了的那种：Linux 上不提杀毒软件，说明里也不带下载缓存（见 frpcBlockedHintFor）
+	goneHead, goneCache := "启动失败：frpc 文件已消失，可能已被", true
+	if runtime.GOOS == "linux" {
+		goneHead, goneCache = "启动失败："+blockedHeadGoneLinux+"，重新启动隧道会重新下载", false
+	}
 	cases := []struct {
 		name  string
 		start func(cmd *exec.Cmd) error
@@ -111,7 +132,7 @@ func TestStartShowsAntivirusHint(t *testing.T) {
 			return cmd.Start()
 		}, "启动失败：frpc 被杀毒软件拦截", true},
 		// 真删掉再启动，拿系统真实的「找不到文件」：EnsureFrpc 刚找到它，算被删了
-		{"转眼被删", func(cmd *exec.Cmd) error { _ = os.Remove(cmd.Path); return cmd.Start() }, "启动失败：frpc 文件已消失，可能已被", true},
+		{"转眼被删", func(cmd *exec.Cmd) error { _ = os.Remove(cmd.Path); return cmd.Start() }, goneHead, true},
 		{"别的错误照旧", func(cmd *exec.Cmd) error { cmd.Err = errors.New("boom"); return cmd.Start() }, "启动失败：frpc 启动失败: boom", false},
 	}
 	for _, c := range cases {
@@ -128,14 +149,15 @@ func TestStartShowsAntivirusHint(t *testing.T) {
 		if st.FrpcBlocked != c.raw { // 认出是被拦下的，列表里带上 frpcBlocked（联机页据此给「加入排除项」的入口）
 			t.Fatalf("%s：frpcBlocked 是 %v，应为 %v", c.name, st.FrpcBlocked, c.raw)
 		}
-		if c.raw && !strings.Contains(le, "frpc 位于："+dir+"，") {
+		linuxGone := !goneCache && c.name == "转眼被删" // Linux 上不见了的那种：frpc 的文件夹在说明末尾，后面没有下载缓存
+		if c.raw && !strings.Contains(le, "frpc 位于："+dir+"，") && !(linuxGone && strings.HasSuffix(le, "frpc 位于："+dir)) {
 			t.Fatalf("%s：说明里没有 frpc 的文件夹：%q", c.name, le)
 		}
 		lines := strings.Join(m.Console(tt.ID).Lines()[before:], "\n")
 		if got := strings.Contains(lines, "[MineDeck] 系统报错原文：frpc 启动失败: "); got != c.raw {
 			t.Fatalf("%s：日志里的原文（应有：%v）：\n%s", c.name, c.raw, lines)
 		}
-		if c.raw && !strings.Contains(lines, "下载缓存位于："+frpcCacheDir()+"\n") {
+		if c.raw && !linuxGone && !strings.Contains(lines, "下载缓存位于："+frpcCacheDir()+"\n") {
 			t.Fatalf("%s：日志里应是说明全文（带下载缓存的文件夹）：\n%s", c.name, lines)
 		}
 		t.Logf("%s：%s", c.name, lines)

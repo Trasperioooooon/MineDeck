@@ -19,6 +19,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -1186,7 +1187,7 @@ func (s *Service) SaveServerPack(ctx context.Context, req SPSaveReq) (string, er
 	}
 	dest := strings.TrimSpace(req.DestDir)
 	if !filepath.IsAbs(dest) {
-		return "", ErrBadRequest("保存文件夹要写完整路径，或者点「浏览…」选")
+		return "", ErrBadRequest(saveDirNotAbs(runtime.GOOS, false))
 	}
 	if st, err := os.Stat(dest); err != nil || !st.IsDir() {
 		return "", ErrBadRequest("指定的保存文件夹不存在")

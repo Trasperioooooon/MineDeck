@@ -809,3 +809,15 @@ func TestCaseSensitiveInstanceDirsDistinctOnLinux(t *testing.T) {
 		t.Fatalf("删除大写服后小写服的单独登记必须保留：%v", got)
 	}
 }
+
+// 路径举的例子按系统：Windows 上照旧；Linux 上放在数据目录下（MineDeck 服务只能写数据目录）。
+func TestPathExamplesByOS(t *testing.T) {
+	if adoptDirExample("windows") != `D:\MyServer` || localSourceExample("windows") != `D:\old\mods\xxx.jar` {
+		t.Errorf("Windows 的例子变了：%q %q", adoptDirExample("windows"), localSourceExample("windows"))
+	}
+	for _, ex := range []string{adoptDirExample("linux"), localSourceExample("linux")} {
+		if !strings.HasPrefix(ex, "/var/lib/minedeck/imports/") {
+			t.Errorf("Linux 的例子应在数据目录的 imports 下：%q", ex)
+		}
+	}
+}

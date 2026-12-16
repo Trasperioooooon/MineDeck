@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"minedeck/internal/ops"
+	"minedeck/internal/secret"
 )
 
 // Snippet 一种客户端的配置：粘贴到哪儿、粘贴什么。
@@ -40,7 +41,7 @@ func (s *Service) config(goos string) (*Config, error) {
 	tok, err := s.Token()
 	switch {
 	case err != nil:
-		return nil, ops.Errorf(400, "MCP 令牌解不开（可能换了电脑或 Windows 用户），请先重置令牌")
+		return nil, ops.Errorf(400, "MCP 令牌解不开（%s），请先重置令牌", secret.UnreadableReason())
 	case tok == "":
 		return nil, ops.Errorf(400, "还没有 MCP 令牌：关掉 MCP 接口再打开一次，或者重置令牌")
 	}
@@ -59,6 +60,9 @@ func (s *Service) config(goos string) (*Config, error) {
 	wrap := func(key string, v any) string { return pretty(map[string]any{key: map[string]any{"minedeck": v}}) }
 	args := []string{"-mcp"}
 	argText, exeName := "-mcp", "MineDeck.exe"
+	if s.exe != "" && goos != "windows" { // Windows 以外程序名照实写（Linux 上是 minedeck），Windows 上照旧
+		exeName = filepath.Base(s.exe)
+	}
 	if s.exe != "" {
 		// 从 <数据目录>/data/mcp 还原数据目录。客户端启动桥时未必继承 MineDeck 的环境变量。
 		// Windows 入口不接受 -datadir，即便 go run 时数据和程序不在同一目录也不能传。
@@ -66,7 +70,6 @@ func (s *Service) config(goos string) (*Config, error) {
 		if goos != "windows" && s.dir == DataDir(base) && base != filepath.Dir(s.exe) {
 			args = append(args, "-datadir", base)
 			argText = fmt.Sprintf("-mcp -datadir %q", base)
-			exeName = filepath.Base(s.exe)
 		}
 		c.Snippets = append(c.Snippets, Snippet{ID: "claude", Name: "Claude Desktop", Transport: "stdio",
 			Where: "Claude Desktop：「设置 → 开发者 → 编辑配置」打开 claude_desktop_config.json，把 minedeck 这一项合并进 mcpServers，保存后完全退出 Claude Desktop 再打开。stdio 方式不用填令牌，MineDeck 换了端口也不受影响。",

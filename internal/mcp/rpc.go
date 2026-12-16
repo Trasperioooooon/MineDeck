@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"minedeck/internal/secret"
 )
 
 // JSON-RPC 和 MCP 的错误码。
@@ -31,8 +33,10 @@ const (
 const (
 	msgDisabled = "MineDeck 的 MCP 接口没有打开：在 MineDeck 的「设置 → AI（可选）→ MCP 接口」里打开后再试。"
 	msgNoToken  = "MCP 令牌不对：在 MineDeck 的「设置 → AI（可选）→ MCP 接口」里复制最新的配置，换上新令牌。"
-	msgBroken   = "MineDeck 的 MCP 令牌解不开（可能换了电脑或 Windows 用户）：在「设置 → AI（可选）→ MCP 接口」里重置令牌，再复制新的配置。"
 )
+
+// msgBroken 令牌解不开时的提示，原因按平台（Windows 上是换了电脑或 Windows 用户，Linux 上是数据目录下的 secret.key）。
+var msgBroken = "MineDeck 的 MCP 令牌解不开（" + secret.UnreadableReason() + "）：在「设置 → AI（可选）→ MCP 接口」里重置令牌，再复制新的配置。"
 
 // message 收到的一条 JSON-RPC 消息。id 原样留着（数字或字符串），回复时照抄。
 type message struct {

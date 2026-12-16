@@ -84,3 +84,13 @@ func TestExportSaysWhenDirMissing(t *testing.T) {
 		t.Errorf("是文件不是文件夹：%v", err)
 	}
 }
+
+// 填的不是完整路径时举的例子按系统：Windows 上照旧，Linux 上放在数据目录下（服务只能写数据目录）。
+func TestExportDirExampleByOS(t *testing.T) {
+	if got := exportDirExample("windows"); got != `D:\交接包` {
+		t.Errorf("Windows 的例子变了：%q", got)
+	}
+	if got := exportDirExample("linux"); got != "/var/lib/minedeck/exports" {
+		t.Errorf("Linux 的例子：%q", got)
+	}
+}

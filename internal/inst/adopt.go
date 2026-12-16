@@ -190,6 +190,15 @@ func applyAdoptedPrevAndArgs(t *tasks.Task, inst *Instance, sc *AdoptScan, req A
 	}
 }
 
+// adoptDirExample 「请填完整的路径」后面举的例子。Linux 上 MineDeck 服务只能写数据目录（服务单元的 ReadWritePaths），
+// 原位置接管要往文件夹里写启动脚本，所以例子放在数据目录的 imports 下面。
+func adoptDirExample(goos string) string {
+	if goos == "linux" {
+		return "/var/lib/minedeck/imports/MyServer"
+	}
+	return `D:\MyServer`
+}
+
 // checkAdoptDir 这个文件夹能不能接管，返回清理后的绝对路径。
 func (m *Manager) checkAdoptDir(dir string) (string, error) {
 	dir = strings.TrimSpace(dir)
@@ -197,7 +206,7 @@ func (m *Manager) checkAdoptDir(dir string) (string, error) {
 		return "", fmt.Errorf("请先选择服务器所在的文件夹")
 	}
 	if !filepath.IsAbs(dir) {
-		return "", fmt.Errorf("请填完整的路径（如 D:\\MyServer）")
+		return "", fmt.Errorf("请填完整的路径（如 %s）", adoptDirExample(runtime.GOOS))
 	}
 	dir = filepath.Clean(dir)
 	st, err := os.Stat(dir)

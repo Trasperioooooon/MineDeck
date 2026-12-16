@@ -5,11 +5,20 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"runtime"
 
 	"minedeck/internal/inst"
 	"minedeck/internal/ops"
 	"minedeck/internal/portprobe"
 )
+
+// portOwnerUnknownNote 端口绑不上、又查不到是哪个程序占着时的说明：查别的用户的进程要提权，Windows 上是管理员，Linux 上是 root。
+func portOwnerUnknownNote(goos string) string {
+	if goos == "linux" {
+		return "端口被占用了，但没查到是哪个程序（可能需要 root 权限）"
+	}
+	return "端口被占用了，但没查到是哪个程序（可能需要管理员权限）"
+}
 
 // portOwner 占着端口的一个进程。
 type portOwner struct {
@@ -78,7 +87,7 @@ func (c *cat) portOps() {
 					}
 				}
 				if !st.Free {
-					st.Note = "端口被占用了，但没查到是哪个程序（可能需要管理员权限）"
+					st.Note = portOwnerUnknownNote(runtime.GOOS)
 				}
 				return st
 			}
