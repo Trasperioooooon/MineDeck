@@ -48,7 +48,11 @@ type Config struct {
 	UpdateChannel      string `json:"updateChannel,omitempty"`
 	ListenLAN          bool   `json:"listenLan,omitempty"`          // 允许局域网访问（需设置密码，重启生效）
 	AccessPasswordHash string `json:"accessPasswordHash,omitempty"` // 远程访问密码哈希（bcrypt；兼容旧版 SHA-256 hex，登录成功自动升级）
-	MinimizeToTray     bool   `json:"minimizeToTray,omitempty"`     // 关闭窗口时最小化到托盘（服务器不停），默认关
+	// LANFilesRead / LANFilesWrite 局域网登录的设备能不能在详情页「文件」里浏览和下载 / 上传、修改和删除（2026-12-16，默认都关）。
+	// 只由 SetLANFiles 写（操作 files.lan.set，仅本机），PUT /api/config 不收这两个键。能写一定能读（见 LANFiles）
+	LANFilesRead   bool `json:"lanFilesRead,omitempty"`
+	LANFilesWrite  bool `json:"lanFilesWrite,omitempty"`
+	MinimizeToTray bool `json:"minimizeToTray,omitempty"` // 关闭窗口时最小化到托盘（服务器不停），默认关
 	// TrayHinted 第一次点关闭按钮把窗口缩到托盘时，已经用系统通知提醒过一次（可用性走查 R17）。只由 TrayHintOnce 写，
 	// PUT /api/config 不收这个键
 	TrayHinted bool `json:"trayHinted,omitempty"`

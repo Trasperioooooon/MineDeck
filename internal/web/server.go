@@ -156,6 +156,7 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	s.stage4Routes(mux)
 	s.stage5Routes(mux)
 	s.stage6Routes(mux)
+	s.filesRoutes(mux) // 详情页「文件」（文件管理，2026-12-16）
 
 	return guardUploads(secure(mux))
 }

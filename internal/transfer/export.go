@@ -85,7 +85,7 @@ func ExportAsync(m *inst.Manager, req ExportReq) (string, error) {
 	// 打包期间这台服务器不能启动、不能删除：打的是停机时的一份，世界边写边压出来的包是坏的
 	release, ok := m.BeginPackingInstance(i)
 	if !ok {
-		return "", fmt.Errorf("这台服务器正在打包中，请稍候")
+		return "", fmt.Errorf("这台服务器正在打包、换地图或修改文件，请稍候再试")
 	}
 	t, ctx := m.Tasks.New(fmt.Sprintf("导出交接包 %s（%s %s）", i.Name, i.Core, i.MC), exportSteps)
 	t.SetKind("transfer-out")

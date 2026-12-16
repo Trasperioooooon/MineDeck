@@ -716,7 +716,8 @@ func (m *Manager) tryMarkPackingInstance(i *Instance) bool {
 	name := i.Name
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.insts[name] != i || m.worldIntent[name] != nil || m.packing[name] || m.worldHold[name] != "" || m.worldBlock[name] != "" {
+	// 文件管理正在改服务器文件夹里的东西（登记着「修改文件」）时也不打包：写到一半的文件会被打进包里（2026-12-16）
+	if m.insts[name] != i || m.worldIntent[name] != nil || m.packing[name] || m.worldHold[name] != "" || m.worldBlock[name] != "" || m.filesInUseLocked(name) {
 		return false
 	}
 	if m.packing == nil {

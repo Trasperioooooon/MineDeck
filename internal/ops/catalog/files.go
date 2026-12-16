@@ -929,7 +929,7 @@ func cleanKeptBackups(i *inst.Instance, rel string) {
 	if realInside(i.Dir, dir) != nil {
 		return
 	}
-	key := unsafeName.ReplaceAllString(strings.ReplaceAll(rel, "/", "__"), "_")
+	key := backupKey(rel)
 	prefix := key + ".kept~"
 	ents, err := os.ReadDir(dir)
 	if err != nil {
@@ -966,7 +966,7 @@ func keepBeforeUndo(i *inst.Instance, rel string, content []byte) (string, error
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	key := unsafeName.ReplaceAllString(strings.ReplaceAll(rel, "/", "__"), "_")
+	key := backupKey(rel)
 	name := key + ".kept~" + configBackupNow().Format("20060102-150405.000")
 	if err := atomicfile.WriteProtected(filepath.Join(dir, name), content, 0o644); err != nil {
 		return "", err
@@ -1036,6 +1036,20 @@ func (c *cat) prepareProxyConfigLog(args ops.Args, res any, _ error) ops.Args {
 
 var unsafeName = regexp.MustCompile(`[^\w.\-]+`)
 
+// backupKey 一个配置文件的备份名用的前缀。路径只由字母、数字、下划线、点、横线组成（再加斜杠）时照旧是「斜杠换成 __」，
+// 和以前留下的备份同名，撤销照常找得到。别的路径（中文、空格、本身带 __ 的）以前把这些字整段换成 _，两份不同的配置会撞成同一个名字，
+// 恢复上一份可能拿另一个文件的内容盖上来（PR #52 复审记下的主线问题，文件管理能编辑任意路径以后更容易碰上）：
+// 这种在后面加上「#」和路径的短哈希，「#」本身不会出现在照旧的名字里，两种名字也不会互相撞（2026-12-16）。
+func backupKey(rel string) string {
+	flat := strings.ReplaceAll(rel, "/", "__")
+	key := unsafeName.ReplaceAllString(flat, "_")
+	if key == flat && !strings.Contains(rel, "__") {
+		return key
+	}
+	sum := sha256.Sum256([]byte(rel))
+	return key + "#" + hex.EncodeToString(sum[:4])
+}
+
 // configBackupNow 备份名里的时间，测试里换成固定的，好预先在那个名字上放东西。
 var configBackupNow = time.Now
 
@@ -1045,7 +1059,7 @@ func backupConfig(i *inst.Instance, rel string, content []byte) (string, error) 
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	key := unsafeName.ReplaceAllString(strings.ReplaceAll(rel, "/", "__"), "_")
+	key := backupKey(rel)
 	name := key + "~" + configBackupNow().Format("20060102-150405.000")
 	// 名字带到毫秒，但不保证是新文件：已有同名的（比如外面某个文件的硬链接）时，原地写会改到外面那份，
 	// 所以用替换写（A11）。Windows 上只读的照旧报错不覆盖，和以前的 os.WriteFile 一样（别的平台的替换就是改名，只读的也会被换掉）。
@@ -1063,7 +1077,7 @@ func backupConfig(i *inst.Instance, rel string, content []byte) (string, error) 
 
 // backupsOf 一个配置文件的全部备份，从旧到新。
 func backupsOf(i *inst.Instance, rel string) []string {
-	key := unsafeName.ReplaceAllString(strings.ReplaceAll(rel, "/", "__"), "_") + "~"
+	key := backupKey(rel) + "~"
 	ents, _ := os.ReadDir(backupDir(i))
 	var out []string
 	for _, e := range ents {

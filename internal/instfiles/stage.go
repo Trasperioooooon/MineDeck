@@ -1,0 +1,361 @@
+package instfiles
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"minedeck/internal/inst"
+	"minedeck/internal/linkmode"
+	"minedeck/internal/ops"
+)
+
+// 上传、解压、复制、压缩先把数据写进 StageDir 下这一次自己的文件夹，写完一个放一个（整个改名过去），
+// 中途断了不会在服务器文件夹里留下半截文件。临时文件夹做完（成功、失败、取消）当场删掉；异常退出留下的由 SweepStaging 清。
+
+var stageSeq atomic.Uint64
+
+type stage struct {
+	s   *Space
+	dir string
+}
+
+// stageRoot 临时文件夹的根，确认它实际在服务器文件夹里（.minedeck 被换成指到外面的联接时，临时文件会写到外面去）。
+func (s *Space) stageRoot() (string, error) {
+	root := filepath.Join(s.Dir, filepath.FromSlash(StageDir))
+	if !s.inside(root) {
+		return "", ops.Errorf(400, "放临时文件的文件夹指到了服务器文件夹外面，或者查不清在哪里")
+	}
+	return root, nil
+}
+
+func (s *Space) newStage() (*stage, error) {
+	root, err := s.stageRoot()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return nil, fsErr("建临时文件夹失败", err)
+	}
+	dir := filepath.Join(root, fmt.Sprintf("%d-%d", time.Now().UnixNano(), stageSeq.Add(1)))
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		return nil, fsErr("建临时文件夹失败", err)
+	}
+	if !s.inside(dir) {
+		_ = os.Remove(dir)
+		return nil, ops.Errorf(400, "放临时文件的文件夹指到了服务器文件夹外面")
+	}
+	return &stage{s: s, dir: dir}, nil
+}
+
+func (st *stage) tempFile() (*os.File, error) { return os.CreateTemp(st.dir, "f-*.part") }
+
+func (st *stage) close() { _ = removeTree(st.s, st.dir) }
+
+// SweepStaging 清掉服务器文件夹里文件管理的临时文件夹中 minAge 以上没动过的东西（上次传到一半程序没了留下的）。
+// 先确认临时文件夹实际在服务器文件夹里、是个真文件夹，不顺着链接、目录联接往里删。启动时对每台服务器调一次。
+// 返回清掉了几项。
+func SweepStaging(dir string, minAge time.Duration) int {
+	s, err := Open(dir, false, false)
+	if err != nil {
+		return 0
+	}
+	root, err := s.stageRoot()
+	if err != nil {
+		return 0
+	}
+	st, err := os.Lstat(root)
+	if err != nil || !linkmode.IsPlainDirInfo(st) {
+		return 0
+	}
+	ents, err := os.ReadDir(root)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, e := range ents {
+		info, err := e.Info()
+		if err != nil || time.Since(info.ModTime()) < minAge {
+			continue
+		}
+		p := filepath.Join(root, e.Name())
+		if linkmode.IsLink(info.Mode()) || !info.IsDir() {
+			if os.Remove(p) == nil { // 链接只删链接本身
+				n++
+			}
+			continue
+		}
+		if removeTree(s, p) == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// ---- 进来的东西（上传、解压）：先核对，再一个一个放 ----
+
+// Incoming 一个要放进来的文件：Name 是相对目标文件夹的路径（上传文件夹、压缩包里带子路径）。
+type Incoming struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}
+
+// Refused 一个放不进来的文件和原因。
+type Refused struct {
+	Name string `json:"name"`
+	Why  string `json:"why"`
+}
+
+// Check 上传、解压之前核对的结果。
+type Check struct {
+	To        string    `json:"to"`
+	Count     int       `json:"count"`
+	Total     int64     `json:"total"`
+	Limit     int64     `json:"limit"`
+	Conflicts []string  `json:"conflicts"`
+	Refused   []Refused `json:"refused"`
+}
+
+// 放进来的东西同名的怎么办。
+const (
+	ModeOverwrite = "overwrite" // 覆盖：旧的那份移进「最近删除」；文件夹合并
+	ModeSkip      = "skip"      // 跳过：最上面一层同名的整项不放
+	ModeRename    = "rename"    // 保留两份：最上面一层改名加编号
+)
+
+func validMode(m string) bool { return m == ModeOverwrite || m == ModeSkip || m == ModeRename }
+
+// incomingWhy 一个进来的文件能不能放到 dest 下的 name：路径每一段能用、落点不是 MineDeck 自己的东西、开着服时不进存档；
+// 同一位置已有的东西不能被覆盖（开着服的插件 jar、MineDeck 自己的文件）也算放不进来。
+func (s *Space) incomingWhy(dest *Target, name string) (why string, hold Hold) {
+	clean, err := CleanRel(name)
+	if err != nil || clean == "" {
+		return "路径不对", ""
+	}
+	for _, seg := range strings.Split(clean, "/") {
+		if w := NameWhy(seg); w != "" {
+			return w, ""
+		}
+	}
+	real := joinRel(dest.RealRel, clean)
+	low := lower(real)
+	if s.hidden(real) || lower(filepath.Base(clean)) == lower(".minedeck-creating") {
+		return whyReserved, ""
+	}
+	if ownWhy(real) != "" {
+		return "MineDeck 的内部文件，不能覆盖或放入", ""
+	}
+	if s.levelBad || s.worldSelf(real) {
+		if s.Running {
+			if s.levelBad {
+				return whyLevelLive, ""
+			}
+			return whyWorldLive, ""
+		}
+		hold = hold.merge(inst.FilesWorldHold)
+	}
+	// 已有的那一项（同一个位置）能不能被覆盖
+	if t, err := s.Resolve(joinRel(dest.Rel, clean)); err == nil && t.Exists() && !t.IsDir() {
+		if w, h := s.ItemWrite(t); w != "" {
+			return w, ""
+		} else {
+			hold = hold.merge(h)
+		}
+	} else if err != nil {
+		return "路径不对", ""
+	}
+	if liveJar(low) && !s.Running {
+		hold = hold.merge(inst.FilesJarHold)
+	}
+	return "", hold
+}
+
+// check 核对一批进来的文件：限额、名字、同名（按最上面一层算，不分大小写）、放不进来的。
+func (s *Space) check(dest *Target, files []Incoming, limit int64) (*Check, Hold, error) {
+	if !dest.Exists() {
+		return nil, "", ops.Errorf(404, "没有 %s", dest.Rel)
+	}
+	if why := s.ReadWhy(dest); why != "" {
+		return nil, "", ops.Errorf(403, "%s", why)
+	}
+	why, hold := s.IntoWrite(dest)
+	if why != "" {
+		return nil, "", ops.Errorf(400, "%s", why)
+	}
+	c := &Check{To: dest.Rel, Limit: limit, Conflicts: []string{}, Refused: []Refused{}}
+	seen := map[string]string{}
+	tops := map[string]bool{}
+	for _, f := range files {
+		key := lower(f.Name)
+		if prev, dup := seen[key]; dup {
+			c.Refused = append(c.Refused, Refused{f.Name, "和「" + prev + "」只差大小写"})
+			continue
+		}
+		seen[key] = f.Name
+		w, h := s.incomingWhy(dest, f.Name)
+		if w != "" {
+			c.Refused = append(c.Refused, Refused{f.Name, w})
+			continue
+		}
+		hold = hold.merge(h)
+		c.Count++
+		c.Total += f.Size
+		top := strings.SplitN(f.Name, "/", 2)[0]
+		if _, hit := Sibling(dest.Abs, top); hit && !tops[lower(top)] {
+			tops[lower(top)] = true
+			c.Conflicts = append(c.Conflicts, top)
+		}
+	}
+	return c, hold, nil
+}
+
+// placer 把临时文件放进目标文件夹，同名的按 mode 处理。
+type placer struct {
+	s     *Space
+	dest  *Target
+	mode  string
+	tops  map[string]string // 最上面一层的名字（小写） → 实际放成的名字；"" 表示这一整项跳过
+	taken map[string]bool
+	over  *batch // 覆盖掉的旧东西放进这一批（第一次覆盖时才开）
+
+	Saved   []string `json:"saved"`
+	Skipped []string `json:"skipped"`
+	Renamed []Moved  `json:"renamed"`
+	Size    int64    `json:"size"`
+}
+
+func (s *Space) newPlacer(dest *Target, mode string) *placer {
+	return &placer{s: s, dest: dest, mode: mode, tops: map[string]string{}, taken: map[string]bool{},
+		Saved: []string{}, Skipped: []string{}, Renamed: []Moved{}}
+}
+
+// top 最上面一层放成什么名字（第一次碰到时按 mode 定下来）。
+func (p *placer) top(top string, isDir bool) (string, bool) {
+	if name, ok := p.tops[lower(top)]; ok {
+		return name, name != ""
+	}
+	name := top
+	if hit, ok := Sibling(p.dest.Abs, top); ok {
+		switch p.mode {
+		case ModeSkip:
+			name = ""
+		case ModeRename:
+			name = Numbered(p.dest.Abs, top, isDir, p.taken)
+			p.Renamed = append(p.Renamed, Moved{From: joinRel(p.dest.Rel, top), To: joinRel(p.dest.Rel, name)})
+		default:
+			name = hit // 覆盖、合并：用磁盘上那个名字，不另起一个只差大小写的
+		}
+	}
+	p.tops[lower(top)] = name
+	return name, name != ""
+}
+
+// place 把临时文件 tmp 放到目标文件夹下的 rel（已经核对过的路径）。
+func (p *placer) place(tmp, rel string, size int64) error {
+	segs := strings.Split(rel, "/")
+	top, ok := p.top(segs[0], len(segs) > 1)
+	if !ok {
+		p.Skipped = append(p.Skipped, joinRel(p.dest.Rel, rel))
+		return nil
+	}
+	segs[0] = top
+	final := strings.Join(segs, "/")
+	// 每一次放之前都重新走一遍路径关：中间那几层可能是刚被换成指到外面的联接
+	if why, _ := p.s.incomingWhy(p.dest, final); why != "" {
+		return ops.Errorf(400, "%s：%s", final, why)
+	}
+	t, err := p.s.Resolve(joinRel(p.dest.Rel, final))
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(t.Abs), 0o755); err != nil {
+		return fsErr("建文件夹失败（"+final+"）", err)
+	}
+	if !p.s.inside(filepath.Dir(t.Abs)) {
+		return ops.Errorf(400, "%s 指到了服务器文件夹外面", final)
+	}
+	if t.Exists() {
+		if p.mode != ModeOverwrite && len(segs) == 1 {
+			// 跳过、保留两份在 top 里已经处理过了；走到这里说明核对以后又冒出来一个同名的：不覆盖
+			return ops.Errorf(409, "%s：已存在同名项", final)
+		}
+		if why, _ := p.s.ItemWrite(t); why != "" {
+			return ops.Errorf(400, "%s：%s", final, why)
+		}
+		if p.over == nil {
+			if p.over, err = p.s.newBatch("覆盖"); err != nil {
+				return err
+			}
+		}
+		if err := p.over.add(t); err != nil {
+			return err
+		}
+	}
+	if err := renameNoReplace(tmp, t.Abs); err != nil {
+		return fsErr("放入失败（"+final+"）", err)
+	}
+	p.Saved = append(p.Saved, t.Rel)
+	p.Size += size
+	return nil
+}
+
+// mkdir 进来的一个空文件夹（压缩包里的目录项）。
+func (p *placer) mkdir(rel string) error {
+	segs := strings.Split(rel, "/")
+	top, ok := p.top(segs[0], true)
+	if !ok {
+		return nil
+	}
+	segs[0] = top
+	final := strings.Join(segs, "/")
+	if why, _ := p.s.incomingWhy(p.dest, final); why != "" {
+		return ops.Errorf(400, "%s：%s", final, why)
+	}
+	t, err := p.s.Resolve(joinRel(p.dest.Rel, final))
+	if err != nil {
+		return err
+	}
+	if t.Exists() {
+		return nil
+	}
+	if err := os.MkdirAll(t.Abs, 0o755); err != nil {
+		return fsErr("建文件夹失败（"+final+"）", err)
+	}
+	return nil
+}
+
+func (p *placer) close() error {
+	if p.over != nil {
+		return p.over.close()
+	}
+	return nil
+}
+
+// walkFiles 遍历一项（文件或文件夹）里的普通文件和文件夹，不顺着链接、目录联接走，跳过隐藏的（临时文件）。
+// fn 的 rel 是相对这一项所在那一层的路径（斜杠），isDir 为 true 时是文件夹；links 数跳过了几个链接。
+func (s *Space) walkFiles(t *Target, fn func(abs, rel string, d fs.DirEntry) error) (links int, err error) {
+	base := filepath.Dir(t.Abs)
+	err = filepath.WalkDir(t.Abs, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(base, p)
+		rel = filepath.ToSlash(rel)
+		if linkmode.IsLink(d.Type()) || d.Type()&fs.ModeSymlink != 0 {
+			links++
+			return nil
+		}
+		if s.hidden(joinRel(parentOf(t.RealRel), rel)) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		return fn(p, rel, d)
+	})
+	return links, err
+}
