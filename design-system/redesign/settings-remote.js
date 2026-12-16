@@ -27,6 +27,9 @@
 // 草图专用（草图里没法重启 MineDeck）：&lan=restart 开着、还没重启；&lan=live 开着、生效（二维码）；&lan=noip 生效但没有局域网 IP；&lan=off 设过密码、关着。
 // 不带参数是第一次来的样子：没设密码、关着（任务单要看「没设密码就拨开关会怎样」）。
 // 程序里有、这里没画的：手机那一头打开的管理页（不在这一轮）；读取失败。
+// 12-16 加（等作者定，方案 docs/计划/2026-12-16-文件管理.md 第三节、第八节第 2、3 条）：左栏访问密码下面「局域网设备的文件权限」两个开关，
+//   「浏览和下载文件」「上传、修改和删除文件」，默认都关，管所有服务器（同「局域网可用 AI 助手」），点了即时生效、不用重启。
+//   开第二个时第一个一起开，关第一个时第二个一起关。只在本机能拨（这一页本来就只在本机打开）。草图参数 &lf=read 只开了第一个，&lf=all 两个都开。
 (() => {
   window.SETTINGS_SECS = window.SETTINGS_SECS || {};
   const E_IN = "cubic-bezier(.4, 0, 1, 1)", E_OUT = "cubic-bezier(.2, .7, .2, 1)", SLIDE = "cubic-bezier(.3, .7, .2, 1)";
@@ -71,12 +74,15 @@
   const TIP_IPS = "切换局域网地址：若当前二维码无法访问，可切换其他网卡地址（家用路由器常见为 192.168.x.x）";
   const TIP_RESTART = "手机远程管理已开启，重启 MineDeck 后生效；重启后此处将显示扫码地址与二维码。";
   const TIP_FW = "若局域网设备仍无法访问，请以管理员身份在 CMD 中运行此命令，放行防火墙端口。";
+  const TIP_FREAD = "允许局域网登录的设备在服务器详情的「文件」里浏览、查看和下载服务器文件夹里的文件。转发密钥和配置备份仍然看不到。";
+  const TIP_FWRITE = "允许局域网登录的设备上传、修改、改名、移动和删除服务器文件夹里的文件。上传插件或模组等于允许它在开服时运行，请只在信任的网络里开启。MineDeck 自己的文件、开着的服务器的存档仍然改不了。";
   const NEED_PW = "请先设置访问密码；输入并点击保存后，将同时开启手机远程管理";
   let S = null;
   function seed(ctx) {
     if (S) return;
     // on：设置里开着（config.listenLan）；live：这次启动已经监听在局域网上（lanActive，只有重启才变）；set：设过访问密码；want：没设密码时拨了开关，存密码时一起开
     S = { on: false, live: false, set: false, want: false, ips: IPS.slice(), ip: 0, draft: "" };
+    const lf = ctx.QS.get("lf"); S.fread = lf === "read" || lf === "all"; S.fwrite = lf === "all"; // 局域网设备的文件权限（12-16）
     const m = ctx.QS.get("lan");
     if (m === "off") Object.assign(S, { set: true });
     if (m === "restart") Object.assign(S, { on: true, set: true });
@@ -113,6 +119,9 @@
       + `<div class="sr-fld"><span class="sr-lb"><span data-sr-k="pwtip" title="${esc(pwTip())}">访问密码</span></span>`
       + `<label class="sr-in${S.draft ? " dirty" : ""}"><input type="password" value="${esc(S.draft)}" placeholder="${esc(pwPh())}" autocomplete="new-password" spellcheck="false" aria-label="访问密码">`
       + `<span class="sr-msg"></span><button type="button" class="sr-ib sr-save" data-sr-act="save"${S.draft ? ` title="保存"` : ` aria-disabled="true" title="${esc(pwNeed())}"`}><i data-ic="save"></i></button></label></div>`
+      + `<div class="sr-fld sr-files"><span class="sr-lb"><span>局域网设备的文件权限</span></span>`
+      + `<button type="button" class="sr-tg${S.fread ? " on" : ""}" role="switch" aria-checked="${S.fread}" data-sr-act="fread" title="${esc(TIP_FREAD)}"><span class="sr-sw"></span><span class="sr-tl">浏览和下载文件</span></button>`
+      + `<button type="button" class="sr-tg${S.fwrite ? " on" : ""}" role="switch" aria-checked="${S.fwrite}" data-sr-act="fwrite" title="${esc(TIP_FWRITE)}"><span class="sr-sw"></span><span class="sr-tl">上传、修改和删除文件</span></button></div>`
       + `<div class="sr-fld sr-fw"><span class="sr-lb"><span title="${esc(TIP_FW)}">放行防火墙</span></span>`
       + `<div class="sr-cmd">${esc(FW)}<button type="button" class="sr-ib" data-sr-act="fw" title="复制"><i data-ic="copy"></i></button></div></div></section>`;
     const right = `<section class="sr-col sr-scan" aria-label="手机扫码访问"><span class="sr-lb"><span title="${esc(TIP_QR)}">手机扫码访问</span></span>`
@@ -175,6 +184,11 @@
     const sv = $(".sr-save", r), tg = $(".sr-tg", r);
     if (S.draft) { sv.removeAttribute("aria-disabled"); setTip(sv, "保存"); } else { sv.setAttribute("aria-disabled", "true"); setTip(sv, pwNeed()); }
     if (tgOff()) { tg.setAttribute("aria-disabled", "true"); setTip(tg, NEED_PW); } else { tg.removeAttribute("aria-disabled"); setTip(tg, TIP_ON); }
+  }
+  // 局域网设备的文件权限：两个开关跟着拨（点了即时生效，草图里只换样子）
+  function paintFiles() {
+    const r = root(); if (!r) return;
+    [["fread", S.fread], ["fwrite", S.fwrite]].forEach(([k, on]) => { const b = $(`[data-sr-act="${k}"]`, r); b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); });
   }
   function paintRight() {
     const r = root(); if (!r) return;
@@ -279,6 +293,8 @@
     const b = e.target.closest("[data-sr-act]"); if (!b) return;
     switch (b.dataset.srAct) {
       case "toggle": toggle(); break;
+      case "fread": S.fread = !S.fread; if (!S.fread) S.fwrite = false; paintFiles(); break;
+      case "fwrite": S.fwrite = !S.fwrite; if (S.fwrite) S.fread = true; paintFiles(); break;
       case "save": e.preventDefault(); savePw(); break;
       case "copy": copy(b, url()); break;
       case "fw": copy(b, FW); break;
