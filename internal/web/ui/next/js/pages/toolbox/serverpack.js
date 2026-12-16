@@ -63,6 +63,7 @@ export function mountServerPack(ctx) {
   const st = {
     step: 0,
     local: appInfo.value?.local !== false,
+    canManage: appInfo.value ? (appInfo.value.canManage ?? appInfo.value.local) !== false : true,
     sid: "",
     view: null, // GET /api/toolbox/serverpack/{sid}
     taskId: "",
@@ -543,7 +544,7 @@ export function mountServerPack(ctx) {
         "data-tip": `${n} 个文件的下载地址不在内置的下载来源中：${hosts.join("、")}。信任后重新下载并分析，下载的文件仍会校验 SHA-1。下载成功的站点会记入「设置 → 下载 → 信任的下载站点」，与导入整合包共用`,
         onclick: () => trustHosts(hosts),
       }, ico("shield"), "信任并重新下载");
-      if (!st.local) setHold(trustBtn, LAN_TIP);
+      if (!st.canManage) setHold(trustBtn, LAN_TIP);
     }
     const strip = h("div", { class: "tb-strip tb-spopts" },
       optSw("stripResourcePacks", "去除纯资源包", `纯资源包 ${rpOff} 个将被去除；带服务端数据（data/）的资源包保留`),
@@ -566,7 +567,7 @@ export function mountServerPack(ctx) {
   }
 
   async function trustHosts(hosts) {
-    if (!st.local || busy()) return;
+    if (!st.canManage || busy()) return;
     try {
       const r = await ctx.api.post(`/api/toolbox/serverpack/${encodeURIComponent(st.sid)}/trust`, { hosts });
       if (destroyed) return;
@@ -743,7 +744,7 @@ export function mountServerPack(ctx) {
   }
 
   async function importNow() {
-    if (!st.local || busy()) return;
+    if (!st.canManage || busy()) return;
     try {
       const scan = await ctx.api.post(`/api/toolbox/serverpack/${encodeURIComponent(st.sid)}/import`, {});
       if (destroyed) return;
@@ -804,12 +805,14 @@ export function mountServerPack(ctx) {
         ico("folder"), h("span", { text: "存入本机文件夹" }));
       const impBtn = h("button", {
         type: "button",
-        class: "tb-drop tb-spdrop" + (st.local && b ? "" : " is-off"),
-        "data-tip": st.local ? "复制一份服务端包到导入页，按包中写明的加载器安装后创建服务器" : LAN_TIP,
+        class: "tb-drop tb-spdrop" + (st.canManage && b ? "" : " is-off"),
+        "data-tip": st.canManage ? "复制一份服务端包到导入页，按包中写明的加载器安装后创建服务器" : LAN_TIP,
         onclick: () => importNow(),
       }, ico("server"), h("span", { text: "直接导入为服务器" }));
-      if (!st.local) { setHold(saveBtn, LAN_TIP); setHold(impBtn, LAN_TIP); }
-      else if (!b) { setHold(saveBtn, "请先生成服务端包"); setHold(impBtn, "请先生成服务端包"); }
+      if (!st.local) setHold(saveBtn, LAN_TIP);
+      else if (!b) setHold(saveBtn, "请先生成服务端包");
+      if (!st.canManage) setHold(impBtn, LAN_TIP);
+      else if (!b) setHold(impBtn, "请先生成服务端包");
       right.append(h("div", { class: "tb-fld" }, h("span", { class: "tb-lb", text: "保存形式" }), formSeg.el), saveBtn, impBtn);
       // 存下的是生成的那份：产物对不上现在的选择（回第 2 步改过）时不说「已保存」
       if (st.savedPath && b) right.append(h("div", { class: "tb-env", text: "已保存", "data-tip": st.savedPath }));
@@ -921,8 +924,12 @@ export function mountServerPack(ctx) {
   // ---------- 进页 ----------
 
   ctx.sub(appInfo, info => {
-    if (info && typeof info.local === "boolean" && info.local !== st.local) {
-      st.local = info.local;
+    if (!info) return;
+    const nextLocal = typeof info.local === "boolean" ? info.local : st.local;
+    const nextManage = Boolean(info.canManage ?? nextLocal);
+    if (nextLocal !== st.local || nextManage !== st.canManage) {
+      st.local = nextLocal;
+      st.canManage = nextManage;
       renderStep();
     }
   });

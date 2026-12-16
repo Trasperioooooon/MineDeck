@@ -918,7 +918,11 @@ func (s *Service) resume(sess *Session) {
 	sess.busy, sess.cancel = true, cancel
 	sess.mu.Unlock()
 	s.publishState(sess)
-	go s.turn(ctx, ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}, sess, nil)
+	src := ops.SrcUI
+	if !sess.Origin.Local {
+		src = ops.SrcLAN
+	}
+	go s.turn(ctx, ops.Caller{Source: src, Actor: sess.Origin.Actor, Local: sess.Origin.Local, RemoteAdmin: !sess.Origin.Local && sess.Origin.RemoteAdmin}, sess, nil)
 }
 
 // setOutcome 在界面的那一条上记下提案的结果（调用方持有 sess.mu），返回改了的那一条。

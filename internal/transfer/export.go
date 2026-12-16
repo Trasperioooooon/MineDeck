@@ -28,10 +28,36 @@ var exportSteps = []string{"收集清单", "打包交接包", "收尾"}
 
 // ExportReq 一次导出。
 type ExportReq struct {
-	Inst string // 实例名
-	Full bool   // 完整模式：包含核心启动文件
-	Mode string // handover（交接，默认）| distributable（发给朋友）
-	Dest string // 导出目录（用户选的）；空 = MineDeck 的缓存目录。非本机请求的这字段被操作层清空
+	Inst           string // 实例名
+	Full           bool   // 完整模式：包含核心启动文件
+	Mode           string // handover（交接，默认）| distributable（发给朋友）
+	Dest           string // 导出目录（用户选的）；空 = MineDeck 的缓存目录。非本机请求的这字段被操作层清空
+	RemoteDownload bool   // Linux 远程管理员导出：落 cache/transfer/remote-downloads 并保留 24h 清理策略
+}
+
+// RemoteDownloadsDir 返回 Linux 远程管理员导出交接包的专属缓存下载子文件夹。
+func RemoteDownloadsDir() string {
+	return filepath.Join(app.CacheDir, "transfer", "remote-downloads")
+}
+
+// SweepExpiredFiles 清掉指定文件夹内超过 maxAge 的普通文件（不递归清理子文件夹）。
+func SweepExpiredFiles(dir string, maxAge time.Duration) {
+	if maxAge <= 0 {
+		return
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-maxAge)
+	for _, e := range ents {
+		if e.IsDir() {
+			continue
+		}
+		if st, err := e.Info(); err == nil && st.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // ExportName 生成交接包的文件名。
@@ -56,7 +82,13 @@ func ExportAsync(m *inst.Manager, req ExportReq) (string, error) {
 		return "", fmt.Errorf("核心为「其他（按原样启动）」的服务器不支持瘦身模式，请勾选完整模式连服务端文件一起打包")
 	}
 	dest := strings.TrimSpace(req.Dest)
-	if dest != "" {
+	if req.RemoteDownload {
+		dest = RemoteDownloadsDir()
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			return "", fmt.Errorf("导出文件夹不可用: %w", err)
+		}
+		SweepExpiredFiles(dest, 24*time.Hour)
+	} else if dest != "" {
 		dest = filepath.Clean(dest)
 		if st, err := os.Stat(dest); err != nil || !st.IsDir() {
 			// 不在的单独说：界面据此给「新建并导出」（MakeExportDir，只建最后一级）。前半句不变，认它的地方照旧认得
@@ -98,6 +130,9 @@ func ExportAsync(m *inst.Manager, req ExportReq) (string, error) {
 			return
 		}
 		t.Logf("交接包已生成: %s", path)
+		if req.RemoteDownload {
+			t.Logf("远程管理导出的交接包将在服务器下载缓存中保留 24 小时，请及时下载")
+		}
 		t.Finish(path)
 	}()
 	return t.ID(), nil

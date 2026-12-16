@@ -129,6 +129,11 @@ func (p *Props) Save(path string) error {
 	return writeFileAtomic(path, p.bytes())
 }
 
+// Bytes 返回序列化后的 server.properties 字节流（用于内存态安全预检，不落盘）。
+func (p *Props) Bytes() []byte {
+	return p.bytes()
+}
+
 // bytes 写回文件的内容。
 func (p *Props) bytes() []byte {
 	var sb strings.Builder

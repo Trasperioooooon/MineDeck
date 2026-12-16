@@ -118,7 +118,7 @@ func (s *Server) handleServerPackUpload(w http.ResponseWriter, r *http.Request) 
 		if err := parseUpload(w, r, modpackUploadLimit, modpackTooLarge); err != nil {
 			return nil, err
 		}
-		file, hdr, err := r.FormFile("file")
+		file, hdr, err := uploadFormFile(r, "file")
 		if err != nil {
 			return nil, ops.Errorf(400, "缺少整合包文件")
 		}
@@ -148,7 +148,7 @@ func (s *Server) handleServerPackUpload(w http.ResponseWriter, r *http.Request) 
 
 // handleServerPackDownload 边读边发生成好的服务端包（常有 1 GB 以上，不读进内存）。
 func (s *Server) handleServerPackDownload(w http.ResponseWriter, r *http.Request) {
-	c := callerOf(r)
+	c := callerOfStream(r)
 	if err := s.ops.Check(c, "toolbox.serverpack.download"); err != nil {
 		writeErr(w, ops.CodeOf(err), err)
 		return
@@ -204,7 +204,8 @@ func (s *Server) handleSkinPackBuild(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal([]byte(metaRaw), &argsMap); err != nil || argsMap == nil {
 			return nil, ops.Errorf(400, "皮肤包配置格式不对")
 		}
-		if r.MultipartForm == nil {
+		files := uploadFormFiles(r)
+		if files == nil {
 			return nil, ops.Errorf(400, "没有收到上传文件")
 		}
 		dir := catalog.SkinUploadDir()
@@ -214,7 +215,7 @@ func (s *Server) handleSkinPackBuild(w http.ResponseWriter, r *http.Request) {
 		sweepUploads(dir)
 
 		filesMap := map[string]string{}
-		for fieldName, headers := range r.MultipartForm.File {
+		for fieldName, headers := range files {
 			if len(headers) == 0 {
 				continue
 			}
@@ -257,7 +258,7 @@ func (s *Server) handleSkinPackBuild(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleToolboxDownload(w http.ResponseWriter, r *http.Request) {
-	c := callerOf(r)
+	c := callerOfStream(r)
 	if err := s.ops.Check(c, "toolbox.download"); err != nil {
 		writeErr(w, ops.CodeOf(err), err)
 		return

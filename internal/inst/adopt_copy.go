@@ -401,28 +401,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 		},
 		Dir: destDir, Console: newConsole(),
 	}
-	if p := sc.prev; p != nil {
-		inst.ExtraJVM = append([]string{}, p.ExtraJVM...)
-		inst.Policies, inst.ConsoleEncoding = p.Policies, p.ConsoleEncoding
-		inst.Policies.AutoStart = false // 复制出来的是另一台：原来那台要是也在列表里，两台一起随 MineDeck 启动会抢端口（#47）
-		if !p.CreatedAt.IsZero() {
-			inst.CreatedAt = p.CreatedAt
-		}
-		if inst.LanBroadcast == nil && p.LanBroadcast != nil {
-			inst.LanBroadcast = cloneBoolPtr(p.LanBroadcast)
-		}
-		if v := prevCoreForeign(p, req.Core, req.LaunchTarget); v != nil { // 以前管过、核心没换：照原来算
-			inst.CoreForeign = v
-		}
-	}
-	if isArgs {
-		_, extra, _ := readUserJVMArgs(filepath.Join(destDir, "user_jvm_args.txt"))
-		had := len(inst.ExtraJVM)
-		inst.ExtraJVM = mergeArgs(inst.ExtraJVM, extra)
-		if added := len(inst.ExtraJVM) - had; added > 0 {
-			t.Logf("user_jvm_args.txt 里的 %d 个 JVM 参数已带到「自定义 JVM 参数」", added)
-		}
-	}
+	applyAdoptedPrevAndArgs(t, inst, sc, req, destDir, isArgs, true)
 	if req.Port > 0 && req.Port != propsPort(destDir) && kind != mcsrc.KindProxy {
 		old := propsPort(destDir)
 		if err := ForceProp(filepath.Join(destDir, "server.properties"), "server-port", strconv.Itoa(req.Port)); err != nil {

@@ -7,38 +7,24 @@ import (
 	"log"
 	"os"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 )
 
-func TestLinuxHeadlessHost(t *testing.T) {
-	setDPIAware()
-	bridgeIdle()
-
-	oldOut := log.Writer()
+func TestOpenWebViewLinuxDoesNotLogToken(t *testing.T) {
 	var buf bytes.Buffer
+	oldOut := log.Writer()
 	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(oldOut) })
+	defer log.SetOutput(oldOut)
 
-	for _, minimized := range []bool{false, true} {
-		sig := make(chan os.Signal, 1)
-		done := make(chan bool, 1)
-		go func() {
-			done <- openWebView("http://127.0.0.1:27333/next/?token=abc", sig, minimized)
-		}()
-		time.Sleep(20 * time.Millisecond)
-		sig <- syscall.SIGTERM
-		select {
-		case ok := <-done:
-			if !ok {
-				t.Fatalf("minimized=%v: openWebView 应返回 true", minimized)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatalf("minimized=%v: openWebView 未在收到信号后返回", minimized)
-		}
+	secretTok := "supersecretlocaltoken0123456789"
+	sig := make(chan os.Signal, 1)
+	sig <- os.Interrupt
+
+	ok := openWebView("http://127.0.0.1:27333/next/#token="+secretTok, sig, false)
+	if !ok {
+		t.Fatal("openWebView returned false")
 	}
-	if !strings.Contains(buf.String(), "Linux 无界面服务已就绪") {
-		t.Fatalf("日志未说明无界面服务就绪：%q", buf.String())
+	if strings.Contains(buf.String(), secretTok) {
+		t.Fatalf("startup log leaked token plaintext: %s", buf.String())
 	}
 }

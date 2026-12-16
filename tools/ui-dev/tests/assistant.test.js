@@ -88,6 +88,13 @@ module.exports = {
     await openDrawer(t);
     await t.until(async () => (await page.locator(".as-g1").textContent() || "").includes("局域网 AI 助手未开启"), "局域网禁用时应显示锁定门页");
     t.eq(await page.locator(".as-ta").count(), 0, "门页不应渲染对话输入框");
+
+    // 3. 局域网访问、AI 没配且局域网助手也关着：先说主机没配（同旧界面），不说开关关着
+    await t.state({ local: false, ai: { reset: true, local: false }, asst: { lan: false } });
+    page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(async () => (await page.locator(".as-g1").textContent() || "").includes("主机尚未配置 AI 服务商"), "AI 没配且局域网助手关着时应先说主机没配");
+    t.ok(!((await page.locator(".as-gt").textContent()) || "").includes("局域网 AI 助手未开启"), "AI 没配时不应先说局域网助手没开");
   },
 
   "顶栏没有可用的键时不露出「null」：未配置 AI 的门页、有历史但用不了时的历史列表": async t => {
@@ -498,5 +505,111 @@ module.exports = {
     t.eq(rows.blocked, ["as-tr blocked"], "被拦下以后只应剩被拦下的那一行");
     t.eq(rows.pending.length, 1, "转成待确认卡片以后只应剩卡片一项：" + JSON.stringify(rows.pending));
     t.ok(!rows.pending.some(c => c.includes("running")), "不应留下「执行中」的旧行");
+  },
+
+  "PR #43 M5c：Linux 远程管理员在未配置 AI 与关闭远程使用开关时的抽屉门页、跳转按钮与接口边界（含旧界面）": async t => {
+    t.allowErrors = true;
+
+    // 1. Linux 远程管理员 + 未配置 AI + lan=true：应显示「前往设置 AI」而非提示去运行 MineDeck 的电脑上配置
+    await t.state({
+      platform: "linux",
+      headless: true,
+      local: false,
+      ai: { reset: true },
+      asst: { reset: true, lan: true },
+    });
+    const stUnconf = await fetch(t.url("/api/assistant"), { headers: { "X-Token": "mock" } }).then(r => r.json());
+    t.eq({
+      enabled: stUnconf.data.enabled,
+      allowed: stUnconf.data.allowed,
+      local: stUnconf.data.local,
+      canManage: stUnconf.data.canManage,
+      lan: stUnconf.data.lan,
+    }, { enabled: false, allowed: false, local: false, canManage: true, lan: true }, "未配置 AI 时 /api/assistant 应返回 canManage=true 且 allowed=false");
+
+    let page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(async () => (await page.locator(".as-g1").textContent() || "").includes("还没有配置 AI 服务商"), "Linux 远程管理员未配置 AI 时应提示可直接配置");
+    const unconfSub = (await page.locator(".as-g2").textContent()) || "";
+    t.ok(!unconfSub.includes("运行 MineDeck 的电脑上"), "不应提示远程管理员去运行 MineDeck 的电脑上配置：" + unconfSub);
+    const goBtn1 = page.locator('.as-gt button:has-text("前往设置 AI")');
+    t.ok(await goBtn1.isVisible(), "应显示「前往设置 AI」按钮");
+    await goBtn1.click();
+    await t.until(() => page.evaluate(() => location.hash === "#/settings/ai"), "点击「前往设置 AI」应跳转到 AI 设置页");
+
+    // 2. Linux 远程管理员 + 已配置 AI + lan=false：allowed 必须为 false、会话接口回 403，抽屉冷静说明已关闭并提供跳转按钮
+    await t.state({
+      platform: "linux",
+      headless: true,
+      local: false,
+      ai: { ...AI_ON },
+      asst: { reset: true, lan: false },
+    });
+    const stClosed = await fetch(t.url("/api/assistant"), { headers: { "X-Token": "mock" } }).then(r => r.json());
+    t.eq({
+      enabled: stClosed.data.enabled,
+      allowed: stClosed.data.allowed,
+      local: stClosed.data.local,
+      canManage: stClosed.data.canManage,
+      lan: stClosed.data.lan,
+    }, { enabled: true, allowed: false, local: false, canManage: true, lan: false }, "关闭局域网开关时即使 canManage=true，allowed 也必须为 false");
+    const sessRes = await fetch(t.url("/api/assistant/sessions"), { headers: { "X-Token": "mock" } });
+    t.eq(sessRes.status, 403, "关闭局域网开关时远程管理员访问会话列表应返回 403");
+
+    page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator(".as-gt").isVisible(), "关闭远程使用开关后抽屉应显示门页");
+    t.eq(await page.locator(".as-ta").count(), 0, "开关关闭时不得渲染对话输入框");
+    const closedTxt = ((await page.locator(".as-gt").textContent()) || "").trim();
+    t.ok(closedTxt.includes("设置 → AI") && !closedTxt.includes("主机在"), "应冷静说明已在「设置 → AI」中关闭，而不把责任归给主机：" + closedTxt);
+    t.ok(closedTxt.includes("「局域网可用 AI 助手」") && !closedTxt.includes("远程浏览器"), "应直接点出设置页上那个开关的名字「局域网可用 AI 助手」：" + closedTxt);
+    const goBtn2 = page.locator('.as-gt button:has-text("前往设置 AI")');
+    t.ok(await goBtn2.isVisible(), "远程管理员看到关闭门页时应有「前往设置 AI」入口按钮");
+    await goBtn2.click();
+    await t.until(() => page.evaluate(() => location.hash === "#/settings/ai"), "点击入口按钮应跳转到 #/settings/ai");
+
+    // 3. 旧界面同步对齐：Linux 远程管理员在 lan=false 时打开抽屉也显示跳转设置按钮
+    await page.goto(t.url("/#/instances"));
+    await page.waitForSelector("#ai-btn:not([hidden])");
+    await page.click("#ai-btn");
+    await page.waitForSelector("#ap-body .ap-gate");
+    const oldGateTxt = (await page.textContent("#ap-body .ap-gate")) || "";
+    t.ok(oldGateTxt.includes("设置 → AI") && !oldGateTxt.includes("可以在主机的"), "旧界面关闭门页应与远程管理员口径一致：" + oldGateTxt);
+    t.ok(oldGateTxt.includes("「局域网可用 AI 助手」") && !oldGateTxt.includes("远程浏览器"), "旧界面关闭门页也应直接点出开关的名字：" + oldGateTxt);
+    t.ok(await page.locator('#ap-body .ap-gate [data-x="setup"]').isVisible(), "旧界面关闭门页应对远程管理员提供「去设置」按钮");
+    await page.click('#ap-body .ap-gate [data-x="setup"]');
+    await t.until(() => page.evaluate(() => location.hash === "#/settings/ai"), "旧界面点击「去设置」应跳到 #/settings/ai");
+
+    // 4. Linux 远程管理员 + 未配置 AI + lan=false：新旧界面都先说 AI 没配，不先说开关关着
+    await t.state({
+      platform: "linux",
+      headless: true,
+      local: false,
+      ai: { reset: true },
+      asst: { reset: true, lan: false },
+    });
+    const stBoth = await fetch(t.url("/api/assistant"), { headers: { "X-Token": "mock" } }).then(r => r.json());
+    t.eq({
+      enabled: stBoth.data.enabled,
+      allowed: stBoth.data.allowed,
+      canManage: stBoth.data.canManage,
+      lan: stBoth.data.lan,
+    }, { enabled: false, allowed: false, canManage: true, lan: false }, "AI 没配且开关关着时 /api/assistant 应如实返回");
+    page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(async () => (await page.locator(".as-g1").textContent() || "").includes("还没有配置 AI 服务商"), "AI 没配且开关关着时新界面应先说没配");
+    const bothTxt = ((await page.locator(".as-gt").textContent()) || "").trim();
+    t.ok(!bothTxt.includes("局域网可用 AI 助手"), "AI 没配时新界面不应先说开关关着：" + bothTxt);
+    t.ok(await page.locator('.as-gt button:has-text("前往设置 AI")').isVisible(), "AI 没配时新界面应提供「前往设置 AI」按钮");
+
+    await page.goto(t.url("/#/instances"));
+    await page.waitForSelector("#ai-btn:not([hidden])");
+    await page.click("#ai-btn");
+    await page.waitForSelector("#ap-body .ap-gate");
+    const oldBothTxt = (await page.textContent("#ap-body .ap-gate")) || "";
+    t.ok(oldBothTxt.includes("AI 还没配置") && !oldBothTxt.includes("局域网可用 AI 助手"), "旧界面 AI 没配且开关关着时也应先说没配：" + oldBothTxt);
+
+    const unexpected = t.errors.filter(e => !e.includes("403"));
+    t.eq(unexpected, [], "除预期的 403 接口边界检查外不应有其他页面报错");
   },
 };

@@ -502,9 +502,30 @@ const M_backup = () => md({ id: "backup", icon: "trash", title: "删除备份「
 const M_leftover = () => md({ id: "leftover", icon: "trash", title: `删除没建完的文件夹<span class="nw">「survival-2」？</span>`,
   body: `位于 <span class="mono">MineDeck\\servers</span>。里面的世界文件会一起删掉，<b class="dg">无法恢复</b>${tipi("已建好的服务器和其他文件夹不会受影响。")}`,
   acts: btn("取消", "fk", 'data-x="close"') + btn("删除文件夹", "dgr", 'data-x="close"') });
-// 退出 MineDeck（程序 quitApp 约 667 行）：按钮「退出」写成「退出 MineDeck」
-const M_quit = () => md({ id: "quit", icon: "power", title: "退出 MineDeck？", body: "会先保存世界，停掉正在运行的服务器，然后退出程序。",
-  acts: btn("取消", "fk", 'data-x="close"') + btn("退出 MineDeck", "dgr", 'data-x="close"') });
+// 退出 MineDeck（程序 quitApp）：桌面本机直接确认退出；Linux 无界面版远程管理员需在确认框内输入当前访问密码
+function M_quit(id, st = {}) {
+  const remote = !!st.remote;
+  return md({ id, w: remote ? 420 : 344, icon: "power", title: "退出 MineDeck？",
+    body: remote
+      ? "将先保存存档并停止正在运行的服务器，随后退出后台服务。停止后需通过服务器命令行或主机管理台重新启动，请输入当前访问密码以确认。"
+      : "会先保存世界，停掉正在运行的服务器，然后退出程序。",
+    extra: remote
+      ? `<div class="fld"><span class="lb">当前访问密码<span class="msg" data-k="qmsg">请输入当前访问密码</span></span>`
+        + `<input class="inp" type="password" data-k="qpw" autocomplete="current-password" placeholder="输入当前访问密码以确认" aria-label="当前访问密码" value="${esc(st.pw || "")}"></div>`
+      : "",
+    acts: btn("取消", "fk", 'data-x="close"') + btn("退出 MineDeck", "dgr", remote ? `data-x="ok" aria-disabled="${!st.pw}" title="${st.pw ? "" : "请输入当前访问密码"}"` : 'data-x="close"') });
+}
+function quitCheck(m) {
+  const inp = $('[data-k="qpw"]', m), ok = $('[data-x="ok"]', m); if (!inp || !ok) return;
+  m._st.pw = inp.value;
+  const bad = !inp.value;
+  ok.setAttribute("aria-disabled", bad); ok.title = bad ? "请输入当前访问密码" : "";
+}
+function quitOk(m) {
+  const inp = $('[data-k="qpw"]', m); if (!inp) return true;
+  if (!inp.value) { inp.classList.add("bad"); $('[data-k="qmsg"]', m)?.classList.add("show"); inp.focus({ preventScroll: true }); shakeEl(inp); return false; }
+  return true;
+}
 
 // ---- 删除服务器（程序 deleteInstance 约 1424 行）----
 // 11-30 作者定方案 1（A69）：菜单项叫「删除服务器…」，弹窗去掉「同时删除服务器文件夹」开关和「只移出列表」，点进来一律连文件夹一起删
@@ -726,6 +747,7 @@ function mount(box, kind, st) {
   $$(".seg", m).forEach(s => placeSeg(s, false));
   $$(".lwrap", m).forEach(scrollbar);
   if (kind.startsWith("delete")) delCheck(m);
+  if (kind === "quit") quitCheck(m);
   if (kind === "pending") pndPaint(m);
   return m;
 }
@@ -783,15 +805,17 @@ document.addEventListener("click", e => {
   if (act === "copy") { const b = e.target.closest("[data-act]"); b.classList.add("done"); b.innerHTML = KIT.icon("check"); clearTimeout(b._t); b._t = setTimeout(() => { b.classList.remove("done"); b.innerHTML = KIT.icon("copy"); }, 1200); return; }
   if (act === "ext") return;
   if (x === "ok" && kind.startsWith("delete")) { if (delOk(m)) closeIt(); return; }
+  if (x === "ok" && kind === "quit") { if (quitOk(m)) closeIt(); return; }
   if (x === "close" || x === "ok") closeIt();
 });
 document.addEventListener("input", e => {
   const m = e.target.closest(".md"); if (!m) return;
   if (e.target.dataset.k === "name") { e.target.classList.remove("bad"); $('[data-k="nmsg"]', m).classList.remove("show"); delCheck(m); }
+  if (e.target.dataset.k === "qpw") { e.target.classList.remove("bad"); $('[data-k="qmsg"]', m)?.classList.remove("show"); quitCheck(m); }
   if (e.target.dataset.k === "lpath" || e.target.dataset.k === "dest") e.target.classList.remove("bad");
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Enter" && e.target.dataset?.k === "name") { const m = e.target.closest(".md"); $('[data-x="ok"]', m)?.click(); }
+  if (e.key === "Enter" && (e.target.dataset?.k === "name" || e.target.dataset?.k === "qpw")) { const m = e.target.closest(".md"); $('[data-x="ok"]', m)?.click(); }
 });
 // 11-29：「没装上的文件」里点了、填了以后（上面处理完），重算「应用所选的处理」灰不灰（见 pndWhy）
 ["click", "input"].forEach(t => document.addEventListener(t, e => { const m = e.target.closest?.('.md[data-md="pending"]'); if (m) pndPaint(m); }));
@@ -980,7 +1004,7 @@ const PARTS = [
       + `<div class="rowx">${cellM("delete", "删除服务器 · 自己建的（开关默认关）")}${cellM("delete-adopted", "删除服务器 · 接管来的（开关打开、名字没输完）")}</div>` },
   { id: "form", t: "表单弹窗", dim: true, html: () => `<div class="rowx">${cellM("export", "导出交接包", segHTML("exp", [["", "正常"], ["dir", "找不到文件夹"], ["other", "别的报错"]], "", "xs"))}${cellM("pending", "整合包里没装上的文件")}</div>` },
   { id: "ask", t: "报错与询问", dim: true, html: () => `<div class="rowx">${cellM("errd", "报错信息（右上角报错提示的「详情」）", segHTML("raw", [["short", "短"], ["long", "长"]], "short", "xs"))}`
-      + `<div class="colx">${cellM("closeask", "关窗时有服务器在运行", segHTML("tray", [["1", "有托盘"], ["0", "没有托盘"]], "1", "xs"))}${cellM("quit", "退出 MineDeck（侧栏底部、关于页）")}</div></div>` },
+      + `<div class="colx">${cellM("closeask", "关窗时有服务器在运行", segHTML("tray", [["1", "有托盘"], ["0", "没有托盘"]], "1", "xs"))}${cellM("quit", "退出 MineDeck（侧栏底部、关于页）", segHTML("qmode", [["local", "本机"], ["remote", "远程（无界面）"]], "local", "xs"))}</div></div>` },
   { id: "toast", t: "提示", html: () => `<div class="rowx" style="width:1080px;justify-content:flex-start;margin-top:10px"><div class="pnl demo"><div class="col">`
       + `<h3>点一下出一条真的提示（草图专用）</h3><div class="btns">${btn("普通提示", "auto", 'data-toast="ok"')}${btn("报错提示", "auto", 'data-toast="err"')}${btn("带「撤销」", "auto", 'data-toast="undo"')}${btn("带「打开文件夹」", "auto", 'data-toast="open"')}${btn("连着来三条", "auto", 'data-toast="three"')}</div>`
       + `<div class="tg on" data-act="pin" style="margin-top:4px"><span class="sw"></span><div class="m"><div class="t">右上角那四条钉住不走（草图专用）</div></div></div>`
@@ -1068,7 +1092,7 @@ $("#stage").addEventListener("click", e => {
   if (sg && !sg.classList.contains("on")) {
     const box = sg.parentElement; $$("span", box).forEach(x => x.classList.toggle("on", x === sg)); placeSeg(box, true);
     const cell = box.closest(".cell"), kind = cell.dataset.cell, slot = $(".slot", cell), m = $(".md", slot);
-    const st = { ...m._st }; if (box.dataset.seg === "exp") st.err = sg.dataset.v; if (box.dataset.seg === "raw") { st.long = sg.dataset.v === "long"; delete st.raw; delete st.fix; } if (box.dataset.seg === "tray") st.tray = sg.dataset.v === "1";
+    const st = { ...m._st }; if (box.dataset.seg === "exp") st.err = sg.dataset.v; if (box.dataset.seg === "raw") { st.long = sg.dataset.v === "long"; delete st.raw; delete st.fix; } if (box.dataset.seg === "tray") st.tray = sg.dataset.v === "1"; if (box.dataset.seg === "qmode") { st.remote = sg.dataset.v === "remote"; delete st.pw; }
     m.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90, easing: IN, fill: "forwards" }).onfinish = () => {
       const n = mount(slot, kind, st); n.animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: OUT });
     };

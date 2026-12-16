@@ -132,6 +132,7 @@ export function mount(ctx) {
   let tunnels = [];
   let pendingData = { pending: [], skipped: [] };
   let local = true;
+  let canManage = true;
   let lanIP = pickLanIP(appInfo.value && appInfo.value.ips);
   let pins = getPins();
   let firstLoaded = false;
@@ -408,6 +409,7 @@ export function mount(ctx) {
           closeNtp({ instant: true });
           ctx.run(() => openPendingDialog(ctx, inst.name, {
             local,
+            canManage,
             onChanged: next => {
               pendingData = next;
               paintHeader();
@@ -797,7 +799,7 @@ export function mount(ctx) {
     const tabKey = sub ? `${tab}/${sub}` : tab;
     if (tabKey === activeTabKey) {
       if (activeTabHandle && typeof activeTabHandle.onInstUpdate === "function") {
-        activeTabHandle.onInstUpdate(inst, local);
+        activeTabHandle.onInstUpdate(inst, local, canManage);
       }
       return;
     }
@@ -811,6 +813,7 @@ export function mount(ctx) {
       name: inst.name,
       getInst: () => inst,
       isLocal: () => local,
+      canManage: () => canManage,
       getTunnels: () => tunnels,
       getTunnelsError: () => tunnelsLoadErr,
       getLanIP: () => lanIP,
@@ -836,6 +839,7 @@ export function mount(ctx) {
       },
       openPending: () => openPendingDialog(ctx, inst.name, {
         local,
+        canManage,
         onChanged: next => { pendingData = next; paintHeader(); },
       }),
     };
@@ -917,6 +921,7 @@ export function mount(ctx) {
 
     const list = Array.isArray(instRes && instRes.data) ? instRes.data : [];
     local = instRes.local !== false;
+    canManage = Boolean(appInfo.value?.canManage ?? instRes.canManage ?? local);
     servers.set(list);
     const found = list.find(x => x && x.name === instName) || null;
     firstLoaded = true;

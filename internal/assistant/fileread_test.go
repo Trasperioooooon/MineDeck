@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"minedeck/internal/ai"
+	"minedeck/internal/app"
 	"minedeck/internal/ops"
 )
 
@@ -154,9 +156,10 @@ func checkLinuxFileReadDisabled(t *testing.T, v *View, want int) {
 }
 
 func TestLinuxFileReadDisabled(t *testing.T) {
-	old := testForceLinuxDisableFileRead
-	testForceLinuxDisableFileRead = true
-	t.Cleanup(func() { testForceLinuxDisableFileRead = old })
+	if runtime.GOOS == "linux" && fileReadPlatformAllowed() {
+		t.Fatal("Linux 下未开启测试开关时 fileReadPlatformAllowed() 必须为 false")
+	}
+	t.Cleanup(app.SetLinuxHeadlessForTest(true))
 
 	f, baseDir, _, _ := newFileReadFixture(t)
 	tl, names := tools(f.reg, ops.Caller{Source: ops.SrcAssistant, Local: true})
@@ -877,5 +880,32 @@ func TestFileReadSymlinkEscapeBlocked(t *testing.T) {
 	}
 	if tSec == nil || tSec.Status != "secret" {
 		t.Fatalf("指向 .ssh/config 的符号链接必须拦为 secret，实际：%+v", tSec)
+	}
+}
+
+func TestSecretFileNamesBlocksMineDeckAuthFiles(t *testing.T) {
+	f, baseDir, _, _ := newFileReadFixture(t)
+	names := []string{"local.token", "sessions.json", "auth-audit.jsonl", "local.sock", "secret.key"}
+	for _, name := range names {
+		for _, p := range []string{
+			filepath.Join(baseDir, "data", name),
+			filepath.Join(baseDir, name),
+		} {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("sensitive\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if !isSecretName(p) {
+				t.Errorf("isSecretName(%q) = false, want true", p)
+			}
+			if hf, err := f.as.openHostFile(p); !errors.Is(err, errSecretFile) {
+				if hf != nil {
+					hf.Close()
+				}
+				t.Errorf("openHostFile(%q) = %v, want errSecretFile", p, err)
+			}
+		}
 	}
 }

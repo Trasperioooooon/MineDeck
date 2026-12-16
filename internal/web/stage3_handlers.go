@@ -37,10 +37,6 @@ func (s *Server) handleImportModpackUpload(w http.ResponseWriter, r *http.Reques
 		writeErr(w, ops.CodeOf(err), err)
 		return
 	}
-	if !c.Local {
-		writeErr(w, 403, fmt.Errorf("扫描整合包仅支持在本机操作"))
-		return
-	}
 	dir := filepath.Join(app.CacheDir, "import")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		writeErr(w, 500, ops.Wrap(500, err))
@@ -51,6 +47,10 @@ func (s *Server) handleImportModpackUpload(w http.ResponseWriter, r *http.Reques
 	var dest, fileName string
 
 	if strings.HasPrefix(ct, "application/json") {
+		if !c.Local {
+			writeErr(w, 403, fmt.Errorf("指定主机路径扫描整合包仅支持在本机操作"))
+			return
+		}
 		defer r.Body.Close()
 		var body struct {
 			Path string `json:"path"`
@@ -103,7 +103,7 @@ func (s *Server) handleImportModpackUpload(w http.ResponseWriter, r *http.Reques
 			writeErr(w, ops.CodeOf(err), err)
 			return
 		}
-		file, hdr, err := r.FormFile("file")
+		file, hdr, err := uploadFormFile(r, "file")
 		if err != nil {
 			writeErr(w, 400, fmt.Errorf("缺少整合包文件"))
 			return
@@ -150,6 +150,10 @@ func (s *Server) handleImportModpackCreate(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	defer r.Body.Close()
+	if err := checkJSONContentType(r, false); err != nil {
+		writeErr(w, ops.CodeOf(err), err)
+		return
+	}
 	var m map[string]any
 	if err := decodeJSON(limitedBody(r, maxJSONBody), &m); err != nil {
 		err = bodyErr(err)

@@ -53,6 +53,11 @@ type AdoptReq struct {
 	Place        string `json:"place,omitempty"` // "" | "inplace"（原地接管，兼容旧界面）| "copy"（复制到 MineDeck 目录接管，B3-15）
 	Root         string `json:"root,omitempty"`  // place == "copy" 时的目标存放根目录（空=全局默认）
 	Icon         string `json:"icon,omitempty"`  // 可选 64×64 PNG 图标（覆盖 server-icon.png，B3-02）
+	Trusted      *bool  `json:"-"`               // nil 或 *Trusted==true 表示本机受信调用；false 表示非本机（如远程管理）不可信目录接管
+}
+
+func (r AdoptReq) isTrusted() bool {
+	return r.Trusted == nil || *r.Trusted
 }
 
 var adoptSteps = []string{"检查服务器文件夹", "准备 Java 运行时", "登记到 MineDeck"}
@@ -69,6 +74,12 @@ func (m *Manager) ScanAdopt(dir string) (*AdoptScan, error) {
 
 // ScanAdoptWithRoot 识别已有的服务器文件夹并核对目标存放根所在盘的剩余空间（B3-14）。
 func (m *Manager) ScanAdoptWithRoot(dir, destRoot string) (*AdoptScan, error) {
+	return m.ScanAdoptWithRootTrusted(dir, destRoot, true)
+}
+
+// ScanAdoptWithRootTrusted 同 ScanAdoptWithRoot；当 trusted 为假（非本机远程接管）时，
+// 对预填的自定义 JVM 参数执行安全白名单过滤，并在 Notes 中列出未带入的危险参数与旧定时任务策略。
+func (m *Manager) ScanAdoptWithRootTrusted(dir, destRoot string, trusted bool) (*AdoptScan, error) {
 	dir, err := m.checkAdoptDir(dir)
 	if err != nil {
 		return nil, err
@@ -77,9 +88,104 @@ func (m *Manager) ScanAdoptWithRoot(dir, destRoot string) (*AdoptScan, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !trusted {
+		sanitizeUntrustedAdoptScan(sc)
+	}
 	sc.Name = m.freeName(sc.Name)
 	fillAdoptDiskInfo(sc, destRoot)
 	return sc, nil
+}
+
+func sanitizeUntrustedAdoptScan(sc *AdoptScan) {
+	if sc == nil {
+		return
+	}
+	if len(sc.ExtraJVM) > 0 {
+		var nonLog4j []string
+		for _, a := range sc.ExtraJVM {
+			if !IsLog4jFlag(a) {
+				nonLog4j = append(nonLog4j, a)
+			}
+		}
+		sj := filterScriptJVM(nonLog4j)
+		sc.ExtraJVM = sj.carried
+		if len(sj.dropped) > 0 {
+			names := make([]string, 0, len(sj.dropped))
+			for _, d := range sj.dropped {
+				names = append(names, fmt.Sprintf("%s（%s）", clipArg(d.arg), d.why))
+			}
+			sc.Notes = append(sc.Notes, fmt.Sprintf("出于远程接管安全限制，目录中 %d 个高危或不受支持的 JVM 参数不会自动带入：%s",
+				len(names), shortNames(names, 12)))
+		}
+	}
+	if sc.prev != nil && (len(sc.prev.Policies.Schedules) > 0 || sc.prev.Policies.CrashRestart) {
+		sc.Notes = append(sc.Notes, fmt.Sprintf("目录中原有的定时任务（%d 条）和崩溃自动重启设置不会在远程接管时自动带入，接管后可按需在设置中重新添加",
+			len(sc.prev.Policies.Schedules)))
+	}
+}
+
+func applyAdoptedPrevAndArgs(t *tasks.Task, inst *Instance, sc *AdoptScan, req AdoptReq, dir string, isArgs, isCopy bool) {
+	trusted := req.isTrusted()
+	if p := sc.prev; p != nil {
+		inst.ConsoleEncoding = p.ConsoleEncoding
+		if !p.CreatedAt.IsZero() {
+			inst.CreatedAt = p.CreatedAt
+		}
+		if inst.LanBroadcast == nil && p.LanBroadcast != nil {
+			inst.LanBroadcast = cloneBoolPtr(p.LanBroadcast)
+		}
+		if v := prevCoreForeign(p, req.Core, req.LaunchTarget); !isCopy || v != nil {
+			inst.CoreForeign = v
+		}
+		if !isCopy { // 原位置接管还是同一台：关过的 MCDR 提示照旧不出（复制出来的是另一台，不带）
+			inst.MCDRNoticeDismissed = p.MCDRNoticeDismissed
+		}
+		if trusted {
+			inst.ExtraJVM = append([]string{}, p.ExtraJVM...)
+			inst.Policies = p.Policies
+			if isCopy {
+				inst.Policies.AutoStart = false
+			}
+		} else {
+			var nonLog4j []string
+			for _, a := range p.ExtraJVM {
+				if !IsLog4jFlag(a) {
+					nonLog4j = append(nonLog4j, a)
+				}
+			}
+			sj := filterScriptJVM(nonLog4j)
+			inst.ExtraJVM = append([]string{}, sj.carried...)
+			if len(sj.dropped) > 0 {
+				names := make([]string, 0, len(sj.dropped))
+				for _, d := range sj.dropped {
+					names = append(names, fmt.Sprintf("%s（%s）", clipArg(d.arg), d.why))
+				}
+				t.Logf("远程接管已过滤旧 instance.json 中的 %d 个高危或不受支持 JVM 参数：%s", len(names), shortNames(names, 12))
+			}
+			if n := len(p.Policies.Schedules); n > 0 || p.Policies.CrashRestart {
+				t.Logf("远程接管未带入原有的定时任务（%d 条）与崩溃自动重启设置，需要时请在设置中重新添加", n)
+			}
+		}
+	}
+	if isArgs {
+		_, extra, _ := readUserJVMArgs(filepath.Join(dir, "user_jvm_args.txt"))
+		if !trusted && len(extra) > 0 {
+			sj := filterScriptJVM(extra)
+			if len(sj.dropped) > 0 {
+				names := make([]string, 0, len(sj.dropped))
+				for _, d := range sj.dropped {
+					names = append(names, fmt.Sprintf("%s（%s）", clipArg(d.arg), d.why))
+				}
+				t.Logf("远程接管已过滤 user_jvm_args.txt 中的 %d 个高危或不受支持 JVM 参数：%s", len(names), shortNames(names, 12))
+			}
+			extra = sj.carried
+		}
+		had := len(inst.ExtraJVM)
+		inst.ExtraJVM = mergeArgs(inst.ExtraJVM, extra)
+		if added := len(inst.ExtraJVM) - had; added > 0 {
+			t.Logf("user_jvm_args.txt 里的 %d 个 JVM 参数已带到「自定义 JVM 参数」", added)
+		}
+	}
 }
 
 // checkAdoptDir 这个文件夹能不能接管，返回清理后的绝对路径。
@@ -451,27 +557,7 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 		},
 		Dir: dir, Console: newConsole(),
 	}
-	if p := sc.prev; p != nil { // MineDeck 管过的目录：JVM 参数、定时任务、崩溃重启、控制台编码照旧
-		inst.ExtraJVM = append([]string{}, p.ExtraJVM...)
-		inst.Policies, inst.ConsoleEncoding = p.Policies, p.ConsoleEncoding
-		if !p.CreatedAt.IsZero() {
-			inst.CreatedAt = p.CreatedAt
-		}
-		if inst.LanBroadcast == nil && p.LanBroadcast != nil {
-			inst.LanBroadcast = cloneBoolPtr(p.LanBroadcast)
-		}
-		// 核心是不是 MineDeck 装的照原来算（核心换了的不照抄：没记就按接管算，见 CoreForeignOf）
-		inst.CoreForeign = prevCoreForeign(p, req.Core, req.LaunchTarget)
-		inst.MCDRNoticeDismissed = p.MCDRNoticeDismissed
-	}
-	if isArgs { // 按用户最后选的启动方式来：user_jvm_args.txt 只有 Forge / NeoForge 的启动脚本会读。它马上要被改写，里面的参数先带过来
-		_, extra, _ := readUserJVMArgs(filepath.Join(dir, "user_jvm_args.txt"))
-		had := len(inst.ExtraJVM)
-		inst.ExtraJVM = mergeArgs(inst.ExtraJVM, extra)
-		if added := len(inst.ExtraJVM) - had; added > 0 {
-			t.Logf("user_jvm_args.txt 里的 %d 个 JVM 参数已带到「自定义 JVM 参数」", added)
-		}
-	}
+	applyAdoptedPrevAndArgs(t, inst, sc, req, dir, isArgs, false)
 
 	// 下面开始动文件夹里的文件。会改到的几个先记下原样：中途哪一步失败，就全部恢复，文件夹和接管之前一模一样。
 	touched := []string{"run.bat", runBatBackup, "instance.json", "instance.json.tmp"}

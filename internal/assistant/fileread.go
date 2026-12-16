@@ -9,12 +9,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"minedeck/internal/ai"
+	"minedeck/internal/app"
 	"minedeck/internal/inst"
 	"minedeck/internal/ops"
 )
@@ -29,10 +29,8 @@ const (
 	fileReadCanceledText = "用户没有处理这张读取文件确认卡片，直接发了新消息，本次读取已取消。"
 )
 
-var testForceLinuxDisableFileRead bool
-
 func fileReadPlatformAllowed() bool {
-	return runtime.GOOS != "linux" && !testForceLinuxDisableFileRead
+	return !app.IsLinuxHeadless()
 }
 
 var fileReadSchema = json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"要读取的本机文本文件完整路径（可使用 <程序目录>、<用户目录>、<用户名> 或 %USERPROFILE% / %APPDATA% / %LOCALAPPDATA% 开头）"},"reason":{"type":"string","description":"说明为什么要读取这个文件（一句话，面向用户，显示在确认卡片上）"}},"required":["path","reason"],"additionalProperties":false}`)
@@ -151,6 +149,11 @@ var secretFileNames = map[string]bool{
 	"wand.dat":                               true,
 	"ntds.dit":                               true,
 	"shadow":                                 true,
+	// MineDeck 远程认证与加密密钥敏感文件
+	"local.token":      true,
+	"sessions.json":    true,
+	"auth-audit.jsonl": true,
+	"local.sock":       true,
 	// FTP / SFTP 客户端：FileZilla 的站点管理器和最近连接（密码是 base64，脱敏的规则认不出这种 XML 写法），
 	// WinSCP 存在程序旁边的设置（密码只做了简单混淆）
 	"sitemanager.xml":   true,

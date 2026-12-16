@@ -44,7 +44,11 @@ func TestAISettingsAPI(t *testing.T) {
 	}
 	// 没配置：只能看、能存额度和自填单价，测试连接和刷新价格报「未启用」，全程不联网
 	e.call(t, "GET", "/api/app", "", 200)
-	if v := get(); v.Data.Enabled || !v.Data.Local || v.Data.Missing != "选择服务商" || len(v.Data.Presets) != 9 || v.Data.Provider.Preset != "" {
+	wantPresets := 9
+	if runtime.GOOS == "linux" {
+		wantPresets = 8
+	}
+	if v := get(); v.Data.Enabled || !v.Data.Local || v.Data.Missing != "选择服务商" || len(v.Data.Presets) != wantPresets || v.Data.Provider.Preset != "" {
 		t.Fatalf("没配置时：%+v", v.Data)
 	}
 	e.call(t, "PUT", "/api/ai/quota", `{"assistant":500000,"gamechat":20000}`, 200)
@@ -56,18 +60,32 @@ func TestAISettingsAPI(t *testing.T) {
 	if d := e.dials.list(); len(d) != 0 {
 		t.Fatalf("没配置 AI 却发出了连接：%v", d)
 	}
-	// 局域网：能看（local 为 false），不能改，也不能测试连接、取模型列表
+	// 远程管理员：local 仍为 false；未登录回 401；Linux 下远程管理员放开 6 组 AI 设置，Windows/macOS 局域网仍保持 403。
+	// 严格 LocalOnly 的 PUT /api/ai/read-files 一律对非本机回 403。
 	if v := get(fromLAN); v.Data.Local || v.Data.Quota["assistant"] != 500000 {
 		t.Errorf("局域网看到的：%+v", v.Data)
 	}
-	for _, c := range []struct{ method, path, body string }{
-		{"PUT", "/api/ai/provider", `{"preset":"deepseek","key":"x"}`}, {"POST", "/api/ai/test", ""},
-		{"POST", "/api/ai/models", `{"preset":"deepseek"}`}, {"PUT", "/api/ai/quota", `{"assistant":1}`},
-		{"PUT", "/api/ai/prices", `{"prices":[]}`}, {"POST", "/api/ai/prices/refresh", ""},
+	e.call(t, "PUT", "/api/ai/read-files", `{"mode":"always"}`, 401, fromLAN, noToken)
+	e.call(t, "PUT", "/api/ai/read-files", `{"mode":"always"}`, 403, fromLAN)
+	remoteAllowed := isRemoteAdminPlatformAllowed()
+	for _, c := range []struct {
+		method, path, body string
+		remoteCode         int
+	}{
+		{"PUT", "/api/ai/provider", `{"preset":"deepseek"}`, 200},
+		{"PUT", "/api/ai/provider", `{"preset":""}`, 200},
+		{"POST", "/api/ai/test", "", 400},
+		{"POST", "/api/ai/models", `{}`, 400},
+		{"PUT", "/api/ai/quota", `{"assistant":500000,"gamechat":20000}`, 200},
+		{"PUT", "/api/ai/prices", `{"prices":[{"model":"m","currency":"USD","input":1,"output":2,"cacheRead":0.1}]}`, 200},
+		{"POST", "/api/ai/prices/refresh", "", 400},
 	} {
-		if !strings.Contains(e.call(t, c.method, c.path, c.body, 403, fromLAN).Body.String(), "仅支持在本机修改") {
-			t.Errorf("%s %s 应仅本机", c.method, c.path)
+		e.call(t, c.method, c.path, c.body, 401, fromLAN, noToken)
+		wantCode := 403
+		if remoteAllowed {
+			wantCode = c.remoteCode
 		}
+		e.call(t, c.method, c.path, c.body, wantCode, fromLAN)
 	}
 	// 本机存 Key：加密进 secrets.json，响应里只有 keySet
 	resp := e.call(t, "PUT", "/api/ai/provider", `{"preset":"deepseek","key":"  `+aiKey+`  "}`, 200, fromUI).Body.String()

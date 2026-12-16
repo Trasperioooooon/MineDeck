@@ -84,10 +84,15 @@ export function mountAdopt(ctx) {
   let memInfo = memInfoFromApp(appInfo.value);
   let serversDir = resolveServersRoot(appInfo.value);
   let isLocal = appInfo.value?.local !== false;
+  let canManage = Boolean(appInfo.value?.canManage ?? isLocal);
 
   ctx.sub(appInfo, info => {
     if (!info) return;
+    const prevLocal = isLocal;
+    const prevManage = canManage;
     if (typeof info.local === "boolean") isLocal = info.local;
+    canManage = Boolean(info.canManage ?? isLocal);
+    if (!isLocal && canManage && st.place === "inplace") st.place = "copy";
     serversDir = resolveServersRoot(info, serversDir);
     if (!(memInfo.ramMb > 0)) {
       const fromApp = memInfoFromApp(info);
@@ -97,6 +102,9 @@ export function mountAdopt(ctx) {
       }
     }
     if (pathTxtEl) paintPathDisplay();
+    if ((prevLocal !== isLocal || prevManage !== canManage) && st.step === 0 && !st.scan && !st.scanning) {
+      renderStep0();
+    }
   });
   ctx.sub(servers, () => {
     if (st.step === 1) syncNav();
@@ -205,8 +213,10 @@ export function mountAdopt(ctx) {
           if (st.submitting || st.scanning) return;
           if (st.step === 0) {
             if (!st.scan) {
-              const dz = stageEl.querySelector(".imp-dz");
-              if (dz) shake(dz);
+              const target = (!isLocal && canManage)
+                ? stageEl.querySelector(".imp-prow")
+                : stageEl.querySelector(".imp-dz");
+              if (target) shake(target);
               return;
             }
             if (coreEditor) {
@@ -388,16 +398,23 @@ export function mountAdopt(ctx) {
 
       // 底部「放在」放置方式条（B3-14 / B3-15）
       const canCopy = s.canCopy !== false;
-      if (!canCopy && st.place === "copy") st.place = "inplace";
+      const forceCopy = !isLocal && canManage;
+      if (forceCopy) st.place = "copy";
+      else if (!canCopy && st.place === "copy") st.place = "inplace";
       placeSeg = createSeg({
         options: [
           {
             value: "copy",
             label: "复制到 MineDeck 的服务器文件夹（原文件夹保持不变）",
-            disabled: !canCopy,
+            disabled: !forceCopy && !canCopy,
             reason: "目标盘空间不足，无法复制整个服务器文件夹",
           },
-          { value: "inplace", label: "在原位置接管" },
+          {
+            value: "inplace",
+            label: "在原位置接管",
+            disabled: !isLocal,
+            reason: "远程接管仅支持复制到 MineDeck 的服务器文件夹",
+          },
         ],
         value: st.place,
         label: "服务器放置方式",
@@ -475,8 +492,12 @@ export function mountAdopt(ctx) {
       type: "text",
       id: "imp-adopt-path",
       value: st.dirInput,
-      placeholder: isLocal ? "输入服务器文件夹完整路径，按回车识别" : "接管本机服务器仅支持在本机操作",
-      disabled: !isLocal || st.scanning,
+      placeholder: isLocal
+        ? "输入服务器文件夹完整路径，按回车识别"
+        : canManage
+          ? "输入 imports/<子文件夹> 路径，按回车识别"
+          : "接管本机服务器仅支持在本机操作",
+      disabled: !canManage || st.scanning,
       "aria-label": "服务器文件夹路径",
       oninput: () => { st.dirInput = dirInp.value; },
       onkeydown: e => { if (e.key === "Enter" && st.dirInput.trim()) scanDir(st.dirInput); },
@@ -487,7 +508,7 @@ export function mountAdopt(ctx) {
       class: "k-btn k-btn-sm",
       id: "imp-adopt-scan-btn",
       text: "识别",
-      disabled: !isLocal || st.scanning,
+      disabled: !canManage || st.scanning,
       onclick: () => {
         if (!st.dirInput.trim()) { shake(prow); dirInp.focus(); return; }
         scanDir(st.dirInput);
@@ -500,6 +521,7 @@ export function mountAdopt(ctx) {
       h("button", {
         type: "button",
         class: "k-btn-ico",
+        hidden: !isLocal,
         "aria-label": "浏览文件夹",
         "data-tip": isLocal ? "浏览文件夹" : "仅支持在本机操作",
         disabled: !isLocal || st.scanning,
@@ -509,9 +531,28 @@ export function mountAdopt(ctx) {
       scanBtn,
     );
 
+    const remoteErr = (!isLocal && canManage && st.scanErr)
+      ? h("div", {
+          class: "s3-fld-note is-bad",
+          id: "imp-adopt-err",
+          role: "alert",
+          text: st.scanErr,
+        })
+      : null;
+
+    const remoteHint = (!isLocal && canManage)
+      ? h("div", {
+          class: "s3-fld-note",
+          id: "imp-adopt-remote-hint",
+          text: "远程管理时，请先将服务器文件夹放到数据目录的 imports 文件夹下，再填写 imports/<子文件夹> 识别并复制到服务器文件夹接管。",
+        })
+      : null;
+
     stageEl.replaceChildren(h("div", { class: "imp-srcp is-adopt" },
-      h("div", { class: "imp-zone" }, dz),
+      h("div", { class: "imp-zone", hidden: !isLocal && canManage }, dz),
       h("div", { class: "imp-srow" }, prow),
+      remoteErr,
+      remoteHint,
     ));
   }
 

@@ -24,7 +24,7 @@ func (c *cat) worldOps() {
 		return
 	}
 	w := c.World
-	owner := func(cl ops.Caller) string { return string(cl.Source) + "|" + cl.Actor }
+	owner := worldOwner
 
 	c.reg.Register(&ops.Op{
 		Name: "world.import.scanpath", Title: "检测本机的地图", Level: ops.HumanOnly, LocalOnly: true, NoLog: true,
@@ -271,5 +271,5 @@ func (c *cat) worldCreateCheck(cl ops.Caller, plan string, core mcsrc.Core, mc s
 	if cl.Source.AI() {
 		return ops.Errorf(403, "用已有地图开服只能由人操作")
 	}
-	return c.World.CheckCreatePlan(string(cl.Source)+"|"+cl.Actor, plan, core, mc, ack)
+	return c.World.CheckCreatePlan(worldOwner(cl), plan, core, mc, ack)
 }

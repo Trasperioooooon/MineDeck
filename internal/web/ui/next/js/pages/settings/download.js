@@ -90,6 +90,7 @@ function fmtTrustDate(raw) {
 export function mount(ctx) {
   const st = {
     local: true,
+    canManage: true,
     cfSet: false,
     cfBroken: false,
     cfDraft: "",
@@ -305,7 +306,7 @@ export function mount(ctx) {
         class: "k-btn-ico",
         "data-sd": "untrust",
         "aria-label": `移除 ${hostName}`,
-        "data-tip": st.local ? "移除，下次遇到时重新询问" : RO_TRUST,
+        "data-tip": st.canManage ? "移除，下次遇到时重新询问" : RO_TRUST,
         html: icon("x"),
       });
       const row = h("div", { class: "sd-tr", role: "listitem", "data-host": hostName },
@@ -313,7 +314,7 @@ export function mount(ctx) {
         h("span", { class: "sd-td", text: fmtTrustDate(item.at) }),
         rmBtn,
       );
-      if (!st.local) {
+      if (!st.canManage) {
         setHold(rmBtn, RO_TRUST);
       } else {
         rmBtn.addEventListener("click", () => {
@@ -368,7 +369,7 @@ export function mount(ctx) {
       ...(st.cleaning ? [makeIcon("spinner", "k-spin")] : []),
       st.cleaning ? "清理中…" : "清理",
     );
-    if (!st.local) {
+    if (!st.canManage) {
       setIdle(cacheCleanBtn, false);
       setHold(cacheCleanBtn, RO_CACHE);
     } else if (st.cleaning) {
@@ -388,7 +389,7 @@ export function mount(ctx) {
 
   cacheCleanBtn.addEventListener("click", () => {
     const total = Number(st.cache.total) || 0;
-    if (!st.local || st.cleaning || st.cacheError || total <= 0) return;
+    if (!st.canManage || st.cleaning || st.cacheError || total <= 0) return;
     ctx.run(async () => {
       const choice = await ctx.wait(confirm({
         title: "清理下载缓存？",
@@ -434,6 +435,7 @@ export function mount(ctx) {
   const syncInfo = info => {
     if (!info || typeof info !== "object") return;
     st.local = info.local !== false;
+    st.canManage = Boolean(info.canManage ?? st.local);
     const cfg = info.config || {};
     segs.get("source").setValue(cfg.source || "auto", { animate: false, silent: true });
     segs.get("modSource").setValue(cfg.modSource || "auto", { animate: false, silent: true });

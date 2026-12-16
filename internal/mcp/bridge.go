@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,7 @@ import (
 type BridgeOptions struct {
 	Dir     string                 // MCP 的数据目录（DataDir(程序目录)）：在这里找 runtime.json
 	Base    string                 // 程序目录：runtime.json 里的进程必须是这个目录下的程序
+	Sock    string                 // Linux 下优先连接的 0600 local.sock（空时自动按 runtime/Base 探测）
 	In      io.Reader              // MCP 客户端写来的消息（标准输入），一行一条
 	Out     io.Writer              // 回给客户端的消息（标准输出），一行一条，只写合法的 MCP 消息
 	Err     io.Writer              // 日志（标准错误）
@@ -39,8 +41,11 @@ const (
 // bridge 一次运行的桥：stdio 一行一条 ↔ 本机 HTTP 一个请求一条。请求可以同时在路上（各开一个协程），回复谁先到先写。
 // 旧版握手时记下 Mcp-Session-Id 和谈好的版本，之后的请求都带上；2026-07-28 的请求按请求体补上要求的镜像头。
 type bridge struct {
-	o    BridgeOptions
-	http *http.Client
+	o      BridgeOptions
+	http   *http.Client
+	sockMu sync.Mutex
+	sockCl *http.Client
+	sockAt string
 
 	outMu sync.Mutex // 一次写一整行
 
@@ -209,7 +214,14 @@ func (b *bridge) forward(ctx context.Context, line, id json.RawMessage, method s
 		b.fail(ctx, id, CodeAuth, msgNoSecret, detail)
 		return
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/mcp", rt.Port), bytes.NewReader(line))
+	var req *http.Request
+	doClient := b.http
+	if sock := b.resolveSockPath(rt); sock != "" {
+		doClient = b.unixClient(sock)
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost/mcp", bytes.NewReader(line))
+	} else {
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/mcp", rt.Port), bytes.NewReader(line))
+	}
 	if err != nil {
 		b.fail(ctx, id, codeInternal, "转发失败："+err.Error(), "")
 		return
@@ -256,7 +268,7 @@ func (b *bridge) forward(ctx context.Context, line, id json.RawMessage, method s
 	if session != "" && modern == "" && method != "initialize" {
 		h.Set("Mcp-Session-Id", session)
 	}
-	resp, err := b.http.Do(req)
+	resp, err := doClient.Do(req)
 	if err != nil {
 		b.fail(ctx, id, CodeNotRunning, msgNotRunning, err.Error())
 		return
@@ -361,6 +373,47 @@ func (b *bridge) relaySSE(ctx context.Context, body io.Reader, id json.RawMessag
 
 // runtime 读运行时文件，确认里面的进程还在、是这个目录下的程序（文件可能是上次崩溃留下的，端口可能已经被别的程序用了：
 // 不能把令牌发给它）。
+func (b *bridge) resolveSockPath(rt *Runtime) string {
+	// 测试注入自定义 o.HTTP 时直接走它
+	if b.o.HTTP != nil || runtime.GOOS == "windows" {
+		return ""
+	}
+	cand := b.o.Sock
+	if cand == "" && rt != nil && rt.Sock != "" {
+		cand = rt.Sock
+	}
+	if cand == "" && b.o.Base != "" {
+		cand = filepath.Join(b.o.Base, "data", "local.sock")
+	}
+	if cand == "" {
+		return ""
+	}
+	st, err := os.Stat(cand)
+	if err != nil || st.Mode()&os.ModeSocket == 0 {
+		return ""
+	}
+	return cand
+}
+
+func (b *bridge) unixClient(sockPath string) *http.Client {
+	b.sockMu.Lock()
+	defer b.sockMu.Unlock()
+	if b.sockCl != nil && b.sockAt == sockPath {
+		return b.sockCl
+	}
+	d := &net.Dialer{Timeout: 3 * time.Second}
+	b.sockAt = sockPath
+	b.sockCl = &http.Client{Transport: &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return d.DialContext(ctx, "unix", sockPath)
+		},
+		ResponseHeaderTimeout: 5 * time.Minute,
+		MaxIdleConnsPerHost:   4,
+	}}
+	return b.sockCl
+}
+
 func (b *bridge) runtime() (*Runtime, error) {
 	raw, err := os.ReadFile(filepath.Join(b.o.Dir, RuntimeFile))
 	if err != nil {

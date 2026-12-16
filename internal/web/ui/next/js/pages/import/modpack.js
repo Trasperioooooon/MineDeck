@@ -94,11 +94,13 @@ export function mountModpack(ctx) {
   let memInfo = memInfoFromApp(appInfo.value);
   let serversDir = resolveServersRoot(appInfo.value);
   let isLocal = appInfo.value?.local !== false;
+  let canManage = Boolean(appInfo.value?.canManage ?? isLocal);
   let globalFrps = readFrpsFromInfo(appInfo.value);
 
   ctx.sub(appInfo, info => {
     if (!info) return;
     if (typeof info.local === "boolean") isLocal = info.local;
+    canManage = Boolean(info.canManage ?? isLocal);
     serversDir = resolveServersRoot(info, serversDir);
     if (!(memInfo.ramMb > 0)) {
       const fromApp = memInfoFromApp(info);
@@ -112,7 +114,7 @@ export function mountModpack(ctx) {
     syncDzHold();
     if (netPanel) {
       netPanel.setFrps(globalFrps);
-      netPanel.setLocal(isLocal);
+      netPanel.setLocal(canManage);
     }
   });
   ctx.sub(servers, () => {
@@ -120,7 +122,7 @@ export function mountModpack(ctx) {
   });
 
   function syncDzHold() {
-    if (dzEl && dzEl.isConnected && !isLocal) setHold(dzEl, LAN_TIP);
+    if (dzEl && dzEl.isConnected) setHold(dzEl, canManage ? "" : LAN_TIP);
   }
 
   appInfo.load().catch(() => {});
@@ -264,7 +266,7 @@ export function mountModpack(ctx) {
 
   async function uploadFile(file) {
     if (!file || st.uploading) return;
-    if (!isLocal) {
+    if (!canManage) {
       if (dzEl) showTip(dzEl, LAN_TIP);
       return;
     }
@@ -471,7 +473,7 @@ export function mountModpack(ctx) {
       onkeydown: e => {
         if ((e.key === "Enter" || e.key === " ") && !st.uploading) {
           e.preventDefault();
-          if (isLocal) fileInp.click();
+          if (canManage) fileInp.click();
           else showTip(dz, LAN_TIP);
         }
       },
@@ -717,7 +719,7 @@ export function mountModpack(ctx) {
       frps: globalFrps,
       frpsOn: st.frpsOn,
       remotePort: st.remotePort,
-      local: isLocal,
+      local: canManage,
       ctx: stepCtx,
       onChange: v => {
         st.via = v.via;

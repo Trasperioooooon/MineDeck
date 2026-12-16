@@ -66,7 +66,7 @@ window.MDGameChat = (() => {
     let v;
     try { v = await api(base); } catch (e) { if (!stale(gen)) body.innerHTML = errBox("无法读取游戏内 AI 的设置", e); return; }
     if (stale(gen)) return;
-    const ro = !v.local, dis = ro ? " disabled" : "";
+    const ro = !(v.canManage ?? v.local), dis = ro ? " disabled" : "";
     const st = { authName: "", advOpen: false };
     body.innerHTML = `<div class="gc" id="gc">
       <div id="gc-gate"></div>

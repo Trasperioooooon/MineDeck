@@ -126,81 +126,105 @@ func (c *cat) wireStage3TunnelCreator() {
 	if c.Mgr == nil {
 		return
 	}
-	c.Mgr.SetTunnelCreator(func(ctx context.Context, i *inst.Instance, req inst.CreateTunnelReq) error {
-		localPort := i.ConnectPort()
-		if localPort <= 0 {
+	c.Mgr.SetTunnelCreator(c.createInstanceTunnel)
+}
+
+func (c *cat) createInstanceTunnel(ctx context.Context, i *inst.Instance, req inst.CreateTunnelReq) error {
+	localPort := i.ConnectPort()
+	if localPort <= 0 {
+		if mcsrc.KindOf(i.Core) == mcsrc.KindProxy {
+			localPort = 25565
+		} else {
 			localPort = i.Port()
 		}
-		if localPort <= 0 {
-			localPort = 25565
-		}
-		switch req.Provider {
-		case "custom":
-			if c.Tun == nil {
-				return fmt.Errorf("隧道管理尚未准备好")
-			}
-			cfg := app.GetConfig()
-			if strings.TrimSpace(cfg.FrpsAddr) == "" || cfg.FrpsPort <= 0 {
-				return fmt.Errorf("尚未配置全局自建 frps 服务端地址与端口，请先在「设置 → 内网穿透」填写")
-			}
-			_, err := c.Tun.Add(tunnel.Tunnel{
-				Provider:   "custom",
-				Name:       i.Name,
-				RemotePort: req.RemotePort,
-				LocalPort:  localPort,
-				Bound:      i.Name,
-				Purpose:    tunnel.PurposeGame,
-				AutoStart:  false,
-			})
-			return err
-		case frpacct.OpenFrp, frpacct.NatFrp:
-			if c.Accounts == nil {
-				return fmt.Errorf("穿透平台账户服务尚未准备好")
-			}
-			if proxyID := req.ProxyIDString(); proxyID != "" {
-				_, err := c.Accounts.ImportTunnel(ctx, frpacct.ImportRequest{
-					Provider:  req.Provider,
-					ProxyID:   proxyID,
-					Purpose:   tunnel.PurposeGame,
-					Bound:     i.Name,
-					LocalPort: localPort,
-				})
+	}
+	if localPort <= 0 {
+		localPort = 25565
+	}
+	if (c.Port > 0 && localPort == c.Port) || (func() bool { lp := app.LocalAdminPort(); return lp > 0 && localPort == lp }()) {
+		return ops.Errorf(403, "本地端口 %d 是 MineDeck 自身监听端口，不能配置穿透隧道", localPort)
+	}
+	var checkPort func(int) error
+	if req.NonLocal {
+		checkPort = c.nonLocalPortChecker(tunnel.PurposeGame)
+	}
+	switch req.Provider {
+	case "custom":
+		if req.NonLocal {
+			if err := checkNonLocalTunnelTarget(c, ops.Caller{Local: false}, "custom", "", "127.0.0.1", localPort, tunnel.PurposeGame, true); err != nil {
 				return err
 			}
-			pub := false
-			if req.PublicGame != nil {
-				pub = *req.PublicGame
+		}
+		if c.Tun == nil {
+			return fmt.Errorf("隧道管理尚未准备好")
+		}
+		cfg := app.GetConfig()
+		if strings.TrimSpace(cfg.FrpsAddr) == "" || cfg.FrpsPort <= 0 {
+			return fmt.Errorf("尚未配置全局自建 frps 服务端地址与端口，请先在「设置 → 内网穿透」填写")
+		}
+		_, err := c.Tun.Add(tunnel.Tunnel{
+			Provider:   "custom",
+			Name:       i.Name,
+			RemotePort: req.RemotePort,
+			LocalPort:  localPort,
+			Bound:      i.Name,
+			Purpose:    tunnel.PurposeGame,
+			AutoStart:  false,
+		})
+		return err
+	case frpacct.OpenFrp, frpacct.NatFrp:
+		if req.NonLocal {
+			if err := checkNonLocalTunnelTarget(c, ops.Caller{Local: false}, req.Provider, "", "127.0.0.1", localPort, tunnel.PurposeGame, false); err != nil {
+				return err
 			}
-			_, err := c.Accounts.CreateTunnel(ctx, frpacct.CreateRequest{
-				Provider:   req.Provider,
-				Node:       req.NodeID(),
-				LocalPort:  localPort,
-				Purpose:    tunnel.PurposeGame,
-				Bound:      i.Name,
-				NameHint:   i.Name,
-				PublicGame: pub,
+		}
+		if c.Accounts == nil {
+			return fmt.Errorf("穿透平台账户服务尚未准备好")
+		}
+		if proxyID := req.ProxyIDString(); proxyID != "" {
+			_, err := c.Accounts.ImportTunnel(ctx, frpacct.ImportRequest{
+				Provider:         req.Provider,
+				ProxyID:          proxyID,
+				Purpose:          tunnel.PurposeGame,
+				Bound:            i.Name,
+				LocalPort:        localPort,
+				NonLocal:         req.NonLocal,
+				CheckAllowedPort: checkPort,
 			})
 			return err
-		default:
-			return fmt.Errorf("不支持的内网穿透服务商：%s", req.Provider)
 		}
-	})
+		pub := false
+		if req.PublicGame != nil {
+			pub = *req.PublicGame
+		}
+		_, err := c.Accounts.CreateTunnel(ctx, frpacct.CreateRequest{
+			Provider:         req.Provider,
+			Node:             req.NodeID(),
+			LocalPort:        localPort,
+			Purpose:          tunnel.PurposeGame,
+			Bound:            i.Name,
+			NameHint:         i.Name,
+			PublicGame:       pub,
+			NonLocal:         req.NonLocal,
+			CheckAllowedPort: checkPort,
+		})
+		return err
+	default:
+		return fmt.Errorf("不支持的内网穿透服务商：%s", req.Provider)
+	}
 }
 
 func (c *cat) stage3ModpackOps() {
 	store := newModpackStageStore()
 
 	c.reg.Register(&ops.Op{
-		Name: "instance.import.scan", Title: "扫描整合包压缩包", Level: ops.HumanOnly, NoLog: true,
-		Desc: "两步导入整合包第一步（B3-09）：解析上传到缓存目录的整合包或现成服务端压缩包，暂存 uploadId 并返回核心、版本、文件数、图标预览与现成服务端 server.properties 摘要（仅本机）。",
+		Name: "instance.import.scan", Title: "扫描整合包压缩包", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, NoLog: true,
+		Desc: "两步导入整合包第一步（B3-09）：解析上传到缓存目录的整合包或现成服务端压缩包，暂存 uploadId 并返回核心、版本、文件数、图标预览与现成服务端 server.properties 摘要。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"file":     ops.String("已上传到缓存目录的整合包文件"),
 			"fileName": ops.String("上传时的原文件名（只用来显示，不参与任何路径）"),
 		}, "file"),
-		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
-			if !caller.Local {
-				return nil, ops.Errorf(403, "扫描整合包仅支持在本机操作")
-			}
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				File     string `json:"file"`
 				FileName string `json:"fileName"`
@@ -283,13 +307,10 @@ func (c *cat) stage3ModpackOps() {
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "instance.import.discard", Title: "放弃暂存的整合包", Level: ops.HumanOnly, NoLog: true,
-		Desc:   "清理两步导入整合包暂存的上传压缩包，释放缓存空间（仅本机）。",
+		Name: "instance.import.discard", Title: "放弃暂存的整合包", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, NoLog: true,
+		Desc:   "清理两步导入整合包暂存的上传压缩包，释放缓存空间。",
 		Params: ops.Object(map[string]*ops.Schema{"uploadId": ops.String("扫描返回的暂存编号")}, "uploadId"),
-		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
-			if !caller.Local {
-				return nil, ops.Errorf(403, "清理暂存整合包仅支持在本机操作")
-			}
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				UploadID string `json:"uploadId"`
 			}](a)
@@ -314,13 +335,10 @@ func (c *cat) stage3ModpackOps() {
 	createTwoStepParams["localSource"] = ops.String("本地来源目录（可选）：老服务器目录，待决文件凡在这里有的按原样保留（仅本机生效）")
 
 	c.reg.Register(&ops.Op{
-		Name: "instance.import.create", Title: "从已扫描的整合包创建服务器", Level: ops.HumanOnly,
-		Desc:   "两步导入整合包第二步（B3-09）：按 uploadId 与确认后的参数启动导入任务，返回 taskId（仅本机）。",
+		Name: "instance.import.create", Title: "从已扫描的整合包创建服务器", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
+		Desc:   "两步导入整合包第二步（B3-09）：按 uploadId 与确认后的参数启动导入任务，返回 taskId。",
 		Params: ops.Object(createTwoStepParams, "uploadId"),
 		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
-			if !caller.Local {
-				return nil, ops.Errorf(403, "导入整合包仅支持在本机操作")
-			}
 			p, err := bind[struct {
 				UploadID string `json:"uploadId"`
 				inst.CreateReq
@@ -328,15 +346,27 @@ func (c *cat) stage3ModpackOps() {
 			if err != nil {
 				return nil, err
 			}
+			req := p.CreateReq
+			if !caller.Local {
+				if strings.TrimSpace(req.Root) != "" || strings.TrimSpace(req.LocalSource) != "" {
+					return nil, ops.Errorf(403, "非本机请求禁止指定主机存放目录或本地来源目录")
+				}
+				if err := checkInstancePortNonLocal(c, caller, req.Port); err != nil {
+					return nil, err
+				}
+				req.Root, req.LocalSource = "", ""
+			}
+			if req.Tunnel != nil {
+				req.Tunnel.NonLocal = !caller.Local
+			}
 			staged, ok := store.get(strings.TrimSpace(p.UploadID))
 			if !ok {
 				return nil, ops.Errorf(404, "整合包暂存已过期或不存在，请重新选择文件")
 			}
-			xmx, err := c.defaultOrCheckMem(p.CreateReq.XmxMB)
+			xmx, err := c.defaultOrCheckMem(req.XmxMB)
 			if err != nil {
 				return nil, err
 			}
-			req := p.CreateReq
 			req.XmxMB = xmx
 
 			// 重新 Parse 一份干净的 Pack（避免前一次校验失败后复用修改过的结构，也保持 Retry 与一次上传一致）
@@ -349,6 +379,9 @@ func (c *cat) stage3ModpackOps() {
 				if name := modpack.DisplayNameFromUpload(staged.fileName); name != "" {
 					pack.Name = name
 				}
+			}
+			if err := checkModpackPortsNonLocal(c, caller, pack, req.Port); err != nil {
+				return nil, err
 			}
 
 			stash, _ := c.Mgr.Tasks.StashUpload(staged.zipPath)
@@ -364,6 +397,10 @@ func (c *cat) stage3ModpackOps() {
 			retryMap := map[string]any{}
 			_ = json.Unmarshal(a, &retryMap)
 			delete(retryMap, "uploadId")
+			if !caller.Local {
+				delete(retryMap, "root")
+				delete(retryMap, "localSource")
+			}
 			retryMap["file"] = staged.zipPath
 			retryMap["fileName"] = staged.fileName
 			if rb, merr := json.Marshal(retryMap); merr == nil {

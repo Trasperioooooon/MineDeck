@@ -2,12 +2,14 @@
 // 左栏三组：版本与更新（两步官网更新、无更新仓库框）、启动与托盘（含开机自启失败回弹）、通知与集成（Webhook 校验与离开前拦）+ 退出 MineDeck。
 // 右栏：关于（OpenFrp OPENAPI、字体许可、GNU AGPL-3.0、Mojang 免责声明）。
 
-import { isLeft } from "../../core/api.js";
+import { hasAuthMeta, isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { SHARED } from "../../core/env.js";
 import * as host from "../../core/host.js";
 import { confirm } from "../../kit/confirm.js";
+import { createField } from "../../kit/field.js";
+import { formDialog } from "../../kit/form-dialog.js";
 import { setIdle } from "../../kit/hold.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
@@ -86,6 +88,7 @@ export function mount(ctx) {
   let alive = true;
   const st = {
     local: true,
+    headless: false,
     version: "",
     chRaw: "",         // config.updateChannel: "" | "stable" | "latest"
     chEff: "stable",   // effective updateChannel
@@ -125,11 +128,12 @@ export function mount(ctx) {
   // =========================================================================
   // 左栏：品牌 + 三组设置 + 退出 MineDeck
   // =========================================================================
+  const brandTag = h("div", { class: "sab-tag", text: "Windows 本地 Minecraft 开服工具" });
   const brand = h("div", { class: "sab-brand" },
     h("img", { src: `${SHARED}img/logo-48.png`, alt: "", width: 48, height: 48, draggable: "false" }),
     h("div", null,
       h("div", { class: "sab-name", text: "MineDeck" }),
-      h("div", { class: "sab-tag", text: "Windows 本地 Minecraft 开服工具" }),
+      brandTag,
     ),
   );
 
@@ -222,10 +226,11 @@ export function mount(ctx) {
     "data-tip": "先保存存档并停止正在运行的服务器，随后退出程序",
   }, makeIcon("power"), "退出 MineDeck");
 
+  const grpStartupHr = h("i", { class: "sab-hr" });
   const leftCol = h("section", { class: "sab-col sab-main", "aria-label": "更新与其他" },
     brand,
     grpUpdate,
-    h("i", { class: "sab-hr" }),
+    grpStartupHr,
     grpStartup,
     h("i", { class: "sab-hr" }),
     grpNotify,
@@ -735,11 +740,54 @@ export function mount(ctx) {
   // ---- 退出 MineDeck ----
   quitBtn.addEventListener("click", () => {
     ctx.run(async () => {
+      const isRemote = hasAuthMeta() && !st.local;
+      if (isRemote && st.headless) {
+        const pwField = createField({
+          label: "当前访问密码",
+          type: "password",
+          autocomplete: "current-password",
+          placeholder: "输入当前访问密码以确认",
+          validate: v => (v ? "" : "请输入当前访问密码"),
+        });
+        try {
+          const ok = await formDialog({
+            icon: "power",
+            danger: true,
+            title: "退出 MineDeck？",
+            body: "将先保存存档并停止正在运行的服务器，随后退出后台服务。停止后需通过服务器命令行或主机管理台重新启动，请输入当前访问密码以确认。",
+            content: pwField.el,
+            fields: [pwField],
+            focusEl: pwField.input,
+            okText: "退出",
+            onSubmit: async dlg => {
+              try {
+                await ctx.api.post("/api/shutdown", { currentPassword: pwField.value });
+                return true;
+              } catch (e) {
+                if (e && e.needLogin) {
+                  dlg.close(null);
+                  return false;
+                }
+                throw e;
+              }
+            },
+          });
+          if (ok && alive) showPageState("quitting");
+        } finally {
+          pwField.destroy();
+        }
+        return;
+      }
+
       const ans = await confirm({
         icon: "power",
         danger: true,
         title: "退出 MineDeck？",
-        body: "将先保存存档并停止正在运行的服务器，随后退出程序。",
+        body: st.headless
+          ? "将先保存存档并停止正在运行的服务器，随后退出后台服务。停止后需通过服务器命令行或主机管理台重新启动。"
+          : isRemote
+            ? "将先保存存档并停止正在运行的服务器，随后退出程序。退出后需回到运行 MineDeck 的电脑前重新打开程序，确定停止正在运行的服务器并退出吗？"
+            : "将先保存存档并停止正在运行的服务器，随后退出程序。",
         okText: "退出",
       });
       if (ans !== "ok" || !alive) return;
@@ -757,8 +805,18 @@ export function mount(ctx) {
   const syncInfo = info => {
     if (!info || typeof info !== "object") return;
     const cfg = info.config || {};
+    const headless = !!info.headless;
     st.local = info.local !== false;
+    st.headless = headless;
     st.version = info.version || "";
+    brandTag.textContent = headless
+      ? "无界面服务端 · Minecraft 开服工具"
+      : "Windows 本地 Minecraft 开服工具";
+    quitBtn.dataset.tip = headless
+      ? "先保存存档并停止正在运行的服务器，随后退出后台服务"
+      : "先保存存档并停止正在运行的服务器，随后退出程序";
+    grpStartupHr.hidden = headless;
+    grpStartup.hidden = headless;
     st.chRaw = cfg.updateChannel || "";
     st.chEff = info.updateChannel || (/-/.test(st.version) ? "latest" : "stable");
     st.silent = !!cfg.checkUpdateOnStart;

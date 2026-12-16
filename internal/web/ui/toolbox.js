@@ -33,7 +33,7 @@ window.MDToolbox = (() => {
   ];
 
   const dlUrlWithToken = (basePath, id) =>
-    `${basePath}/${encodeURIComponent(id)}${TOKEN() ? "?token=" + encodeURIComponent(TOKEN()) : ""}`;
+    `${basePath}/${encodeURIComponent(id)}`;
 
   function render(toolId) {
     const gen = ++viewGen;
@@ -660,7 +660,7 @@ window.MDToolbox = (() => {
         }));
         const res = await fetch("/api/toolbox/skin-pack/build", {
           method: "POST",
-          headers: { "X-Token": TOKEN() },
+          headers: typeof apiHeaders === "function" ? apiHeaders("POST", false) : { "X-Token": TOKEN() },
           body: fd,
         });
         const j = await res.json().catch(() => null);

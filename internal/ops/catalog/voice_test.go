@@ -326,6 +326,7 @@ func TestVoiceOpsPermissions(t *testing.T) {
 	ctx := context.Background()
 	ui := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
 	lan := ops.Caller{Source: ops.SrcLAN, Actor: "192.168.1.9"}
+	remoteAdmin := ops.Caller{Source: ops.SrcLAN, Actor: "远程管理员", SessionID: "s-voice", RemoteAdmin: true}
 	asst := ops.Caller{Source: ops.SrcAssistant, Actor: "本机", Session: "s1", Local: true}
 	mcp := ops.Caller{Source: ops.SrcMCP, Actor: "某个客户端", Local: true}
 	get := func(c ops.Caller) *voiceView {
@@ -348,16 +349,23 @@ func TestVoiceOpsPermissions(t *testing.T) {
 		t.Fatalf("本机、有游戏隧道、没问过：%+v %+v", v, v.Game)
 	}
 	if v := get(lan); v.AskNow || v.Block != voiceLocalMsg || v.Local {
-		t.Fatalf("局域网：%+v", v)
+		t.Fatalf("普通局域网：%+v", v)
+	}
+	if v := get(remoteAdmin); !v.AskNow || v.Block != "" || v.Local {
+		t.Fatalf("远程管理员应解除 voiceBlock（保持 Local=false）：%+v", v)
 	}
 	if v := get(asst); v.Game == nil {
 		t.Fatal("AI 能看")
 	}
-	// 开启：局域网 403（仅本机）、AI 403（仅人工），都不起任务
+	// 开启：非 RemoteAdmin 局域网 403（仅本机）、AI 403（仅人工），都不起任务
 	for _, c := range []ops.Caller{lan, asst, mcp} {
 		if _, err := reg.Do(ctx, c, "instance.voice.setup", ops.Args(`{"inst":"生存服"}`)); ops.CodeOf(err) != 403 {
 			t.Fatalf("%s 开启远程语音应 403：%v", c.Source, err)
 		}
+	}
+	// 远程管理员调 instance.voice.setup 允许通过权限校验进入同步检查（无 SVC 时同步报错，不再 403）
+	if _, err := reg.Do(ctx, remoteAdmin, "instance.voice.setup", ops.Args(`{"inst":"生存服"}`)); ops.CodeOf(err) == 403 {
+		t.Fatalf("RemoteAdmin 开启远程语音不应回 403：%v", err)
 	}
 	// 记「不需要」：AI 不行，局域网可以；记了不再问；清掉又问
 	if _, err := reg.Do(ctx, asst, "instance.voice.ask.set", ops.Args(`{"inst":"生存服","ask":"no"}`)); ops.CodeOf(err) != 403 {

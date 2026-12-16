@@ -22,7 +22,7 @@ import { openLogin } from "./shell/login.js";
 import { mountScale } from "./shell/scale.js";
 import { mountSplash } from "./shell/splash.js";
 import { mountTitlebar } from "./shell/titlebar.js";
-import { mountWallpaper } from "./shell/wallpaper.js";
+import { mountWallpaper, reloadWallpaper } from "./shell/wallpaper.js";
 
 const CURRENT_TOS_VERSION = 2;
 
@@ -42,6 +42,7 @@ configure({
   // （router.reload：不问离开前拦；这一页有没存的修改时不重装，修改留着，再点保存就能存上）
   login: () => openLogin({
     onSuccess: () => {
+      reloadWallpaper();
       appInfo.refresh().then(info => {
         if (!needsWelcome(info)) host.reportBg();
       }, e => { if (!e.needLogin) reportError(e); });
@@ -194,7 +195,7 @@ appInfo.refresh().then(info => {
     showWelcome(info);
     return;
   }
-  if (needsDefenderAsk(info)) {
+  if (info && !info.headless && needsDefenderAsk(info)) {
     showWelcome(info, { df: true });
     return;
   }

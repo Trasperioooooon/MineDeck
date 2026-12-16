@@ -258,6 +258,7 @@ export async function mount(ctx, shell) {
   const encName = encodeURIComponent(shell.name);
   let inst = shell.getInst();
   let local = shell.isLocal();
+  let canManage = typeof shell.canManage === "function" ? shell.canManage() : local;
 
   let memCap = { ramMb: 16384, availMb: 8192, capMb: 8192, availUnknown: false };
   let javasResp = { portable: [], scanned: [], incomplete: [] };
@@ -423,13 +424,13 @@ export async function mount(ctx, shell) {
   function javaTip(o) {
     if (!o) return "";
     if (o.missing) return `${o.path ? o.path + "\n" : ""}未找到该 Java 路径（可能已被卸载或移动），当前无法启动服务器`;
-    if (o.broken) return `Java ${o.major} 检查未通过：${o.why || "无法启动"}${o.portable && local ? "\n可在下拉菜单中重新下载，或更换其他 Java" : ""}`;
+    if (o.broken) return `Java ${o.major} 检查未通过：${o.why || "无法启动"}${o.portable && canManage ? "\n可在下拉菜单中重新下载，或更换其他 Java" : ""}`;
     if (isJavaLow(o)) return `${needWhoOf()} 需要 Java ${minJavaOf()} 及以上`;
     return o.path || "";
   }
 
   async function maybeCheckJava(o) {
-    if (!local || !o || !o.path || o.missing || o.download || o.incomplete || o.check) return;
+    if (!canManage || !o || !o.path || o.missing || o.download || o.incomplete || o.check) return;
     const key = o.path.toLowerCase();
     if (checkedPaths.has(key)) return;
     checkedPaths.add(key);
@@ -447,7 +448,7 @@ export async function mount(ctx, shell) {
   }
 
   async function runRedownloadJava(o) {
-    if (!o || !o.portable || !local || javaBusyPhase) return;
+    if (!o || !o.portable || !canManage || javaBusyPhase) return;
     closePop({ instant: true });
     javaBusyPhase = "redl";
     javaBusyMajor = o.major;
@@ -522,7 +523,7 @@ export async function mount(ctx, shell) {
           h("span", { html: icon("warn") }).firstElementChild,
           h("span", { class: "st-jv-htxt", text: o.why || `Java ${o.major} 检查未通过` }),
         );
-        if (o.portable && local) {
+        if (o.portable && canManage) {
           javaHintEl.appendChild(h("button", {
             type: "button",
             class: "k-btn k-btn-sm st-jv-redl-inline",
@@ -611,7 +612,7 @@ export async function mount(ctx, shell) {
       );
       if (tip) setTip(row, tip);
 
-      if (o.broken && o.portable && local) {
+      if (o.broken && o.portable && canManage) {
         const redlBtn = h("button", {
           type: "button",
           class: "st-redl",
@@ -1523,10 +1524,13 @@ export async function mount(ctx, shell) {
   await load();
 
   return {
-    onInstUpdate(nextInst, nextLocal) {
+    onInstUpdate(nextInst, nextLocal, nextManage) {
       const prevStatus = inst ? inst.status : "";
       inst = nextInst;
       local = nextLocal;
+      canManage = typeof nextManage === "boolean"
+        ? nextManage
+        : (typeof shell.canManage === "function" ? shell.canManage() : nextLocal);
       if (!rootEl) return;
       if ((inst && inst.status) !== prevStatus) {
         if (!isLive()) pendingRestart = false;

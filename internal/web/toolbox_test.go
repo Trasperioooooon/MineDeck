@@ -78,12 +78,22 @@ func TestToolboxWebSkinPackAndSecurity(t *testing.T) {
 	if cookie == nil {
 		t.Fatal("未拿到会话 Cookie")
 	}
+	var lr struct {
+		Data struct {
+			CSRFToken string `json:"csrfToken"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(loginRec.Body.Bytes(), &lr)
 
 	hostDir := t.TempDir()
 	lanBody, lanCT := buildMultipart(hostDir)
 	req := httptest.NewRequest(http.MethodPost, "/api/toolbox/skin-pack/build", lanBody)
+	req.Host = "192.168.1.5:27333"
 	req.RemoteAddr = "192.168.1.55:12345"
 	req.Header.Set("Content-Type", lanCT)
+	if lr.Data.CSRFToken != "" {
+		req.Header.Set("X-CSRF-Token", lr.Data.CSRFToken)
+	}
 	req.AddCookie(cookie)
 	wrec := httptest.NewRecorder()
 	e.h.ServeHTTP(wrec, req)
@@ -94,6 +104,7 @@ func TestToolboxWebSkinPackAndSecurity(t *testing.T) {
 	// 3. 本机带 token 请求带上 destDir 正常生成并写盘，且不采用上传名，返回可用 downloadId
 	localBody, localCT := buildMultipart(hostDir)
 	req = httptest.NewRequest(http.MethodPost, "/api/toolbox/skin-pack/build", localBody)
+	req.Host = "127.0.0.1:27333"
 	req.RemoteAddr = "127.0.0.1:12345"
 	req.Header.Set("Content-Type", localCT)
 	req.Header.Set("X-Token", Token)

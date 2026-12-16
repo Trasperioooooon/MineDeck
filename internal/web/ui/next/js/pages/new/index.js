@@ -128,6 +128,7 @@ export function mount(ctx) {
   let memInfo = memInfoFromApp(appInfo.value);
   let serversDir = resolveServersRoot(appInfo.value);
   let isLocal = appInfo.value?.local !== false;
+  let canManage = Boolean(appInfo.value?.canManage ?? isLocal);
   let globalFrps = null;
   let altLanLinks = [];
 
@@ -143,6 +144,7 @@ export function mount(ctx) {
   ctx.sub(appInfo, info => {
     if (!info) return;
     if (typeof info.local === "boolean") isLocal = info.local;
+    canManage = Boolean(info.canManage ?? isLocal);
     serversDir = resolveServersRoot(info, serversDir);
     if (!(memInfo.ramMb > 0)) {
       const fromApp = memInfoFromApp(info);
@@ -156,7 +158,7 @@ export function mount(ctx) {
     syncAltHold();
     if (netPanel) {
       netPanel.setFrps(globalFrps);
-      netPanel.setLocal(isLocal);
+      netPanel.setLocal(canManage);
     }
   });
   ctx.sub(servers, () => {
@@ -473,8 +475,7 @@ export function mount(ctx) {
   }
 
   function syncAltHold() {
-    if (isLocal) return;
-    for (const [link, why] of altLanLinks) setHold(link, why);
+    for (const [link, why] of altLanLinks) setHold(link, canManage ? "" : why);
   }
 
   function renderCartStep() {
@@ -713,7 +714,7 @@ export function mount(ctx) {
       frps: globalFrps,
       frpsOn: st.frpsOn,
       remotePort: st.remotePort,
-      local: isLocal,
+      local: canManage,
       ctx: stepCtx,
       onChange: val => {
         st.via = val.via;

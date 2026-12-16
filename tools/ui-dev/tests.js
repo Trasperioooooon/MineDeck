@@ -2831,12 +2831,12 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       assert((await page.textContent("#lan-pw-err")).includes("先设置访问密码"), "没有就地提示：" + await page.textContent("#lan-pw-err"));
       assert((await page.evaluate(() => document.activeElement.id)) === "lan-pw", "焦点应到密码框");
       // 填好密码点「保存」：和刚才想开的开关一起保存
-      await page.fill("#lan-pw", "pw-123456");
+      await page.fill("#lan-pw", "pw-x9k2m7q4p8");
       assert((await page.textContent("#lan-pw-err")) === "", "输入后提示应消失");
       t0 = reqs.length;
       await page.click("#lan-save"); await settle(400);
       let ps = lanPuts(t0);
-      assert(ps.length === 1 && ps[0].listenLan === true && ps[0].lanPassword === "pw-123456", "密码和开关应一起保存：" + JSON.stringify(ps));
+      assert(ps.length === 1 && ps[0].listenLan === true && ps[0].lanPassword === "pw-x9k2m7q4p8", "密码和开关应一起保存：" + JSON.stringify(ps));
       assert(await sw(), "保存后开关应为开");
       assert((await page.textContent("#lan-restart")).includes("重启 MineDeck 后生效") && (await page.$("#qr-box")) === null, "还没重启：应常驻提示、不显示二维码");
       assert((await lastToast()).includes("重启 MineDeck 后生效"), "提示没写重启后生效：" + await lastToast());
@@ -2854,11 +2854,11 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       assert(ps.length === 1 && ps[0].listenLan === true && !("lanPassword" in ps[0]) && (await sw()), "有密码时应直接保存：" + JSON.stringify(ps));
       assert((await page.$("#lan-restart")) !== null, "开启后应提示重启");
       // 只改密码：只发密码，不带页面上的开关（另一个窗口刚关掉的话，带上就又打开了，Codex 复审 v3.2.0 第二轮）
-      await page.fill("#lan-pw", "pw-654321");
+      await page.fill("#lan-pw", "pw-z7n4v8c2m5");
       t0 = reqs.length;
       await page.press("#lan-pw", "Enter"); await settle(400);
       ps = lanPuts(t0);
-      assert(ps.length === 1 && !("listenLan" in ps[0]) && ps[0].lanPassword === "pw-654321" && (await lastToast()) === "访问密码已保存" && (await sw()), "回车保存密码：" + JSON.stringify(ps) + " " + await lastToast());
+      assert(ps.length === 1 && !("listenLan" in ps[0]) && ps[0].lanPassword === "pw-z7n4v8c2m5" && (await lastToast()) === "访问密码已保存" && (await sw()), "回车保存密码：" + JSON.stringify(ps) + " " + await lastToast());
       // 密码框为空时点保存：就地提示，不发请求
       t0 = reqs.length;
       await page.click("#lan-save"); await settle(200);
@@ -2867,11 +2867,11 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       // 先填密码再拨开关：一起保存
       await mockState({ listenLan: false, lanSet: false });
       await page.goto(url("#/settings/remote")); await settle();
-      await page.fill("#lan-pw", "pw-abcdef");
+      await page.fill("#lan-pw", "pw-h3r9t5w2k7");
       t0 = reqs.length;
       await flip();
       ps = lanPuts(t0);
-      assert(ps.length === 1 && ps[0].listenLan === true && ps[0].lanPassword === "pw-abcdef" && (await sw()), "先填密码再拨开关：" + JSON.stringify(ps));
+      assert(ps.length === 1 && ps[0].listenLan === true && ps[0].lanPassword === "pw-h3r9t5w2k7" && (await sw()), "先填密码再拨开关：" + JSON.stringify(ps));
 
       // 后端拒绝（页面以为有密码，其实没有）：开关拨回并报错
       await mockState({ listenLan: false, lanSet: true });
@@ -2896,11 +2896,11 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     await mockState({ listenLan: false, lanSet: true });
     try {
       await page.goto(url("#/settings/remote")); await settle();
-      await page.fill("#lan-pw", "pw-new-777");
+      await page.fill("#lan-pw", "pw-new-777888x");
       const t0 = reqs.length;
       await page.click("#lan-on"); await settle(400);
       const ps = lanPuts(t0);
-      assert(ps.length === 1 && ps[0].listenLan === true && ps[0].lanPassword === "pw-new-777", "开关和新密码应一起保存：" + JSON.stringify(ps));
+      assert(ps.length === 1 && ps[0].listenLan === true && ps[0].lanPassword === "pw-new-777888x", "开关和新密码应一起保存：" + JSON.stringify(ps));
       assert(await toastHas("新的访问密码已保存"), "提示里应写明新密码也保存了");
     } finally { await mockState({ listenLan: false, lanSet: false }); }
   });
@@ -7680,9 +7680,9 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
         await pa.click("#lan-on"); await pa.waitForTimeout(400);
         assert(jstr(last("a", "/api/config")) === jstr({ listenLan: false }), "A 关掉远程管理：" + jstr(last("a", "/api/config")));
         assert(await pb.$eval("#lan-on", e => e.checked), "B 还没刷新，开关还显示开着");
-        await pb.fill("#lan-pw", "pw-two-win"); await pb.click("#lan-save");
+        await pb.fill("#lan-pw", "pw-two-win-9x"); await pb.click("#lan-save");
         assert(await toastIn(pb, "访问密码已保存"), "B 存密码要有提示");
-        assert(jstr(last("b", "/api/config")) === jstr({ lanPassword: "pw-two-win" }), "B 只发密码，不带页面上的开关：" + jstr(last("b", "/api/config")));
+        assert(jstr(last("b", "/api/config")) === jstr({ lanPassword: "pw-two-win-9x" }), "B 只发密码，不带页面上的开关：" + jstr(last("b", "/api/config")));
         assert((await mockSet({})).config.listenLan === false, "远程管理还是关着的");
       });
     } finally { await mockSet({ listenLan: false, lanSet: false }); }
@@ -8215,7 +8215,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     await mockSet({ listenLan: true, lanSet: true, holdReq: null });
     try {
       await twoWin("#/settings/remote", "#lan-pw", async (pa) => {
-        await pa.fill("#lan-pw", "first-pw-1");
+        await pa.fill("#lan-pw", "first-pw-12345");
         await mockSet({ holdReq: "PUT /api/config" });
         await pa.click("#lan-save");
         await waitHeld(1);
@@ -8224,7 +8224,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
         await pa.type("#lan-pw", "-more");
         await mockSet({ releaseHold: true });
         assert(await toastIn(pa, "还有未保存的新改动"), "保存途中改过应提示还有新改动");
-        assert((await pa.inputValue("#lan-pw")) === "first-pw-1-more", "接着打的字不能被清掉：" + await pa.inputValue("#lan-pw"));
+        assert((await pa.inputValue("#lan-pw")) === "first-pw-12345-more", "接着打的字不能被清掉：" + await pa.inputValue("#lan-pw"));
         assert(!(await pa.$eval("#lan-save", e => e.disabled)), "保存按钮应恢复可用");
         await pa.click("#lan-save");
         assert(await toastIn(pa, "访问密码已保存"), "再点保存应成功");

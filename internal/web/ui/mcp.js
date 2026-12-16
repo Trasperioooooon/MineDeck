@@ -31,7 +31,7 @@ window.MDMcp = (() => {
       return;
     }
     if (M.es) return;
-    const es = new EventSource("/api/mcp/events?token=" + encodeURIComponent(TOKEN()));
+    const es = new EventSource("/api/mcp/events");
     M.es = es;
     es.onmessage = e => {
       if (M.es !== es) return;

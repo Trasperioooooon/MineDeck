@@ -102,7 +102,9 @@ window.MDWorldImport = (() => {
     const xhr = new XMLHttpRequest();
     const done = new Promise((resolve, reject) => {
       xhr.open("POST", "/api/world/upload");
-      xhr.setRequestHeader("X-Token", TOKEN());
+      const t = TOKEN();
+      if (t) xhr.setRequestHeader("X-Token", t);
+      if (typeof CSRF_TOKEN !== "undefined" && CSRF_TOKEN) xhr.setRequestHeader("X-CSRF-Token", CSRF_TOKEN);
       xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded, e.total); };
       xhr.onload = () => {
         let j = null;

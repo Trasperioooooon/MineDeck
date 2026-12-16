@@ -453,3 +453,111 @@ func TestImportServerScriptJVMLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateRestrictedExtraJVMWithDir(t *testing.T) {
+	instDir := t.TempDir()
+	outsideDir := t.TempDir()
+	mustWrite := func(p string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("jar-bytes"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite(filepath.Join(instDir, "authlib-injector.jar"))
+	mustWrite(filepath.Join(instDir, "agents", "custom.JAR"))
+	mustWrite(filepath.Join(instDir, "agents", "readme.txt"))
+	mustWrite(filepath.Join(instDir, "agents", "agent.jar.bak"))
+	mustWrite(filepath.Join(outsideDir, "outside.jar"))
+	if err := os.MkdirAll(filepath.Join(instDir, "dir.jar"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 默认不允许（allowJavaAgentInstDir == ""）：拦截新增 -javaagent，但保留 keep 中已存在的项
+	if err := ValidateRestrictedExtraJVMWithDir([]string{"-javaagent:authlib-injector.jar"}, nil, ""); !errors.Is(err, ErrRestrictedJavaAgentDisabled) {
+		t.Fatalf("empty dir must fail with ErrRestrictedJavaAgentDisabled, got %v", err)
+	}
+	if err := ValidateRestrictedExtraJVM([]string{"-javaagent:authlib-injector.jar", "-XX:+UseG1GC"}, []string{"-javaagent:authlib-injector.jar"}); err != nil {
+		t.Fatalf("existing javaagent in keep should be preserved: %v", err)
+	}
+
+	// 2. 开启实例目录允许：实例内普通 .jar 与 =options、大小写 .JAR 均放行
+	okCases := []string{
+		"-javaagent:authlib-injector.jar",
+		"-javaagent:authlib-injector.jar=https://example.com/api/yggdrasil",
+		"-javaagent:agents/custom.JAR=opt1=val1",
+		"-javaagent:./authlib-injector.jar",
+	}
+	for _, arg := range okCases {
+		if err := ValidateRestrictedExtraJVMWithDir([]string{arg, "-XX:+UseG1GC"}, nil, instDir); err != nil {
+			t.Fatalf("expected valid javaagent %q to pass, got %v", arg, err)
+		}
+	}
+
+	// 3. 各种越界/非法格式/不存在/非普通文件/其他危险参数均须拦截
+	badCases := []string{
+		"-javaagent",
+		"-javaagent:",
+		"-javaagent:=https://example.com",
+		"-javaagent:authlib\x00.jar",
+		`-javaagent:agents\custom.JAR`,
+		"-javaagent:/tmp/outside.jar",
+		"-javaagent:~/outside.jar",
+		"-javaagent:Z:outside.jar",
+		"-javaagent:Z:/outside.jar",
+		"-javaagent:../outside.jar",
+		"-javaagent:agents/../authlib-injector.jar",
+		"-javaagent:.",
+		"-javaagent:agents/",
+		"-javaagent:agents/readme.txt",
+		"-javaagent:agents/agent.jar.bak",
+		"-javaagent:missing.jar",
+		"-javaagent:dir.jar",
+		"-XX:OnError=echo pwn",
+		"-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005",
+		"@/etc/passwd",
+		"-Xlog:all:file=evil.log",
+	}
+	for _, arg := range badCases {
+		if err := ValidateRestrictedExtraJVMWithDir([]string{arg}, nil, instDir); err == nil {
+			t.Errorf("expected restricted arg %q to be rejected", arg)
+		}
+	}
+
+	// 4. 符号链接检查（文件本身、中间子目录、实例根目录本身为符号链接均须拒绝）
+	symProbe := filepath.Join(instDir, "probe-link")
+	if err := os.Symlink(filepath.Join(outsideDir, "outside.jar"), symProbe); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Logf("skip symlink checks without Windows symlink privilege: %v", err)
+			return
+		}
+		t.Fatal(err)
+	}
+	_ = os.Remove(symProbe)
+
+	symJar := filepath.Join(instDir, "sym-agent.jar")
+	if err := os.Symlink(filepath.Join(instDir, "authlib-injector.jar"), symJar); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateRestrictedExtraJVMWithDir([]string{"-javaagent:sym-agent.jar"}, nil, instDir); err == nil {
+		t.Errorf("symlink .jar target inside instDir must be rejected")
+	}
+
+	symDir := filepath.Join(instDir, "symdir")
+	if err := os.Symlink(filepath.Join(instDir, "agents"), symDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateRestrictedExtraJVMWithDir([]string{"-javaagent:symdir/custom.JAR"}, nil, instDir); err == nil {
+		t.Errorf("javaagent under symlink subdir must be rejected")
+	}
+
+	symRoot := filepath.Join(outsideDir, "inst-link")
+	if err := os.Symlink(instDir, symRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateRestrictedExtraJVMWithDir([]string{"-javaagent:authlib-injector.jar"}, nil, symRoot); err == nil {
+		t.Errorf("javaagent under symlinked instDir root must be rejected")
+	}
+}

@@ -287,6 +287,34 @@ func TestCustomFrpcConfigHasNoToken(t *testing.T) {
 	}
 }
 
+func TestCustomFrpcConfigLocalIP(t *testing.T) {
+	tempBase(t)
+	tun := &Tunnel{ID: "tun8", Provider: "custom", ServerAddr: "frp.example.com", ServerPort: 7000, RemotePort: 25566, LocalPort: 25565}
+	args, _, err := customProvider{}.Launch(tun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg := readFile(t, args[1]); !strings.Contains(cfg, "localIP = \"127.0.0.1\"") {
+		t.Fatalf("LocalIP 为空时应默认写入 127.0.0.1，实际：\n%s", cfg)
+	}
+	tun.LocalIP = "  "
+	args, _, err = customProvider{}.Launch(tun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg := readFile(t, args[1]); !strings.Contains(cfg, "localIP = \"127.0.0.1\"") {
+		t.Fatalf("LocalIP 为空白时应回落到 127.0.0.1，实际：\n%s", cfg)
+	}
+	tun.LocalIP = " 10.0.0.5 "
+	args, _, err = customProvider{}.Launch(tun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg := readFile(t, args[1]); !strings.Contains(cfg, "localIP = \"10.0.0.5\"") {
+		t.Fatalf("指定 LocalIP 时应透传写入配置，实际：\n%s", cfg)
+	}
+}
+
 // tunnels.json 的整体结构不变（老版本读得懂、字段没少）。
 func TestTunnelsJSONShape(t *testing.T) {
 	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {

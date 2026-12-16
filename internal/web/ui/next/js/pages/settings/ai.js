@@ -148,7 +148,9 @@ function snipLabel(s) {
 export function mount(ctx) {
   let alive = true;
   const st = {
-    local: true,
+    local: appInfo.value ? appInfo.value.local !== false : true,
+    canManage: appInfo.value ? (appInfo.value.canManage ?? appInfo.value.local) !== false : true,
+    headless: Boolean(appInfo.value?.headless || appInfo.value?.platform === "linux"),
     presets: [],
     rev: "",
     saved: { preset: "", protocol: "openai", baseUrl: "", model: "", auth: "", echo: "auto", effort: "" },
@@ -421,7 +423,7 @@ export function mount(ctx) {
     ctx: null,
     dirty: () => dirtyProviderCount(),
     why: () => {
-      if (!st.local) return LOCAL_ONLY;
+      if (!st.canManage) return LOCAL_ONLY;
       if (!st.cur.preset) return "请先选择服务商";
       const bad = badBaseUrl(st.cur.baseUrl);
       if (bad) return bad;
@@ -527,7 +529,7 @@ export function mount(ctx) {
 
     const val = st.quotaDraft[id] !== undefined ? st.quotaDraft[id] : st.quota[id];
     if (ref.inp.value !== val) ref.inp.value = val;
-    ref.inp.disabled = !st.local;
+    ref.inp.disabled = !st.canManage;
 
     const dirty = st.quotaDraft[id] !== undefined && st.quotaDraft[id] !== st.quota[id];
     const err = quotaErr(val);
@@ -536,7 +538,7 @@ export function mount(ctx) {
     ref.msgSpan.textContent = err ? err[0] : "";
     setTip(ref.msgSpan, err ? err[1] : "");
 
-    if (!st.local) {
+    if (!st.canManage) {
       setIdle(ref.saveBtn, false);
       setHold(ref.saveBtn, LOCAL_ONLY);
     } else if (err) {
@@ -556,7 +558,7 @@ export function mount(ctx) {
   }
 
   async function saveQuota(id) {
-    if (!st.local) return false;
+    if (!st.canManage) return false;
     const ref = quotaRefs.get(id);
     if (!ref) return true;
     const dirty = st.quotaDraft[id] !== undefined && st.quotaDraft[id] !== st.quota[id];
@@ -639,13 +641,14 @@ export function mount(ctx) {
     "data-sai": "sess",
     text: "清空",
   });
+  const readFilesField = h("div", { class: "sai-f sai-rd", "data-read-files": "1", hidden: st.headless },
+    h("div", { class: "sai-lb" }, h("span", { class: "sai-lt", "data-tip": READ_TIP, text: "读取本机其他文件" })),
+    readSeg.el,
+  );
   const asstSec = h("div", { class: "sai-sec" },
     h("div", { class: "sai-sh" }, h("span", { "data-tip": ASST_HEAD_TIP, text: "AI 助手" })),
     h("div", { class: "sai-sw-wrap" }, lanAsstSw.el),
-    h("div", { class: "sai-f sai-rd", "data-read-files": "1" },
-      h("div", { class: "sai-lb" }, h("span", { class: "sai-lt", "data-tip": READ_TIP, text: "读取本机其他文件" })),
-      readSeg.el,
-    ),
+    readFilesField,
     h("div", { class: "sai-kv" },
       h("span", { "data-tip": "本机保留最近 20 个会话记录；清空后无法恢复。", text: "会话记录" }),
       h("span", { class: "sai-sp" }),
@@ -727,7 +730,7 @@ export function mount(ctx) {
       : h("span", { class: "sai-pill-st is-warn" }, h("i"), st.missing ? `未启用 · 缺少：${st.missing}` : "未启用");
     statSlot.replaceChildren(pill);
 
-    if (!st.local) {
+    if (!st.canManage) {
       setIdle(offBtn, false);
       setHold(offBtn, LOCAL_ONLY);
     } else if (!st.saved.preset) {
@@ -748,28 +751,28 @@ export function mount(ctx) {
 
     presetSel.setOptions(st.presets.map(x => ({ value: x.id, label: x.name })));
     presetSel.setValue(st.cur.preset, { silent: true });
-    presetSel.setDisabled(!st.local, st.local ? "" : LOCAL_ONLY);
+    presetSel.setDisabled(!st.canManage, st.canManage ? "" : LOCAL_ONLY);
     setTip(fPreset.lblSpan, p ? (p.note || "预设仅为配置模板，不代表推荐") : "请选择 AI 服务商；预设仅为配置模板，不代表推荐");
 
     if (modelIn.value !== st.cur.model) modelIn.value = st.cur.model;
-    modelIn.disabled = !st.local;
-    if (!st.local) setHold(modelsBtn, LOCAL_ONLY);
+    modelIn.disabled = !st.canManage;
+    if (!st.canManage) setHold(modelsBtn, LOCAL_ONLY);
     else { setHold(modelsBtn, ""); setTip(modelsBtn, "模型列表"); }
 
     if (urlIn.value !== st.cur.baseUrl) urlIn.value = st.cur.baseUrl;
-    urlIn.disabled = !st.local;
+    urlIn.disabled = !st.canManage;
     altsBtn.hidden = !(p && Array.isArray(p.altUrls) && p.altUrls.length > 0);
     setTip(fUrl.lblSpan, p && p.id !== "custom" ? `预设地址：${p.baseUrl}` : "填写任意 OpenAI 兼容接口地址，或 Claude 协议中转地址");
 
     const noKey = !!(p && p.noKey);
-    keyIn.disabled = !st.local || noKey;
+    keyIn.disabled = !st.canManage || noKey;
     if (noKey && st.cur.key) {
       st.cur.key = "";
       keyIn.value = "";
     }
     keyIn.placeholder = noKey ? "无需 API Key" : st.keyBroken && !keyGone() ? "旧 Key 无法解密，请重新填写" : keepKey ? "已设置（留空不修改）" : "粘贴 API Key";
     clearKeyBtn.hidden = !keepKey && !(st.keyBroken && !keyGone());
-    if (!st.local) setHold(clearKeyBtn, LOCAL_ONLY);
+    if (!st.canManage) setHold(clearKeyBtn, LOCAL_ONLY);
     else { setHold(clearKeyBtn, ""); setTip(clearKeyBtn, "清除 API Key"); }
 
     const kw = keyWarnText();
@@ -779,14 +782,14 @@ export function mount(ctx) {
 
     // 协议 / 鉴权 / 思考回传 / 思考深度
     protoSeg.setValue(effProto, { silent: true, animate: false });
-    protoSeg.setDisabled(!st.local || !custom);
+    protoSeg.setDisabled(!st.canManage || !custom);
     const protoOff = !custom ? (p ? "仅「自定义」服务商可修改，预设已自动匹配协议" : "请先选择服务商") : "";
     fProto.el.classList.toggle("is-off", !!protoOff);
     setTip(fProto.el, protoOff);
     setTip(fProto.lblSpan, protoOff ? "" : "自定义接口使用的协议类型");
 
     authSel.setValue(authOf(st.cur), { silent: true });
-    authSel.setDisabled(!st.local || !custom, !st.local ? LOCAL_ONLY : "");
+    authSel.setDisabled(!st.canManage || !custom, !st.canManage ? LOCAL_ONLY : "");
     const authOff = !custom ? (p ? "仅「自定义」服务商可修改" : "请先选择服务商") : "";
     const authTip = effProto === "anthropic"
       ? "指定 API Key 所在的请求头。默认发送 x-api-key，中转地址会额外附加 Authorization: Bearer。"
@@ -796,7 +799,7 @@ export function mount(ctx) {
     setTip(fAuth.lblSpan, authOff ? "" : authTip);
 
     echoSeg.setValue(echoOf(st.cur), { silent: true, animate: false });
-    echoSeg.setDisabled(!st.local || !custom);
+    echoSeg.setDisabled(!st.canManage || !custom);
     const echoOff = !custom ? (p ? "仅「自定义」服务商可修改" : "请先选择服务商") : "";
     fEcho.el.classList.toggle("is-off", !!echoOff);
     setTip(fEcho.el, echoOff);
@@ -804,7 +807,7 @@ export function mount(ctx) {
 
     effortSel.setValue(st.cur.effort || "", { silent: true });
     const effortOn = effProto === "anthropic";
-    effortSel.setDisabled(!st.local || !effortOn, !st.local ? LOCAL_ONLY : "");
+    effortSel.setDisabled(!st.canManage || !effortOn, !st.canManage ? LOCAL_ONLY : "");
     const effortTip = "仅对 Claude 协议生效；深度越高响应越慢、消耗越高（claude-opus-5-5 默认为「中」）";
     const effortOff = !effortOn ? effortTip : "";
     fEffort.el.classList.toggle("is-off", !!effortOff);
@@ -836,7 +839,7 @@ export function mount(ctx) {
       return;
     }
     testBtn.replaceChildren(makeIcon("bolt"), "测试连接");
-    if (!st.local) {
+    if (!st.canManage) {
       setIdle(testBtn, false);
       setHold(testBtn, LOCAL_ONLY);
     } else if (!st.enabled) {
@@ -907,7 +910,7 @@ export function mount(ctx) {
 
     const ico = priceRefreshBtn.querySelector(".ico");
     if (ico) ico.classList.toggle("k-spin", st.priceBusy);
-    if (!st.local) {
+    if (!st.canManage) {
       setIdle(priceRefreshBtn, false);
       setHold(priceRefreshBtn, LOCAL_ONLY);
     } else if (!need || st.priceBusy) {
@@ -941,7 +944,7 @@ export function mount(ctx) {
         html: icon("x"),
         onclick: () => ctx.run(() => deleteCustomPrice(c.model, row)),
       });
-      if (!st.local) setHold(delBtn, LOCAL_ONLY);
+      if (!st.canManage) setHold(delBtn, LOCAL_ONLY);
       const row = h("div", {
         class: "sai-pr" + (c.model === curModel ? " is-cur" : ""),
         "data-m": c.model,
@@ -955,19 +958,20 @@ export function mount(ctx) {
       return row;
     }));
 
-    if (!st.local) setHold(addPriceBtn, LOCAL_ONLY);
+    if (!st.canManage) setHold(addPriceBtn, LOCAL_ONLY);
     else { setHold(addPriceBtn, ""); setTip(addPriceBtn, "为指定模型设置每百万 token 单价（人民币或美元），优先级高于公开价格，也可用于补充未收录模型"); }
     rightScroll.paint();
   }
 
   function paintAssistant() {
     lanAsstSw.setChecked(st.lanAssistant, { silent: true });
-    lanAsstSw.setDisabled(!st.local, st.local ? "" : LOCAL_ONLY);
+    lanAsstSw.setDisabled(!st.canManage, st.canManage ? "" : LOCAL_ONLY);
 
+    readFilesField.hidden = st.headless;
     readSeg.setValue(st.readFiles, { silent: true, animate: false });
     readSeg.setDisabled(!st.local);
 
-    if (!st.local) {
+    if (!st.canManage) {
       setIdle(clearSessBtn, false);
       setHold(clearSessBtn, LOCAL_ONLY);
     } else if (st.sessionCount <= 0) {
@@ -1049,6 +1053,8 @@ export function mount(ctx) {
     if (!v || typeof v !== "object") return;
     if (Array.isArray(v.presets) && v.presets.length) st.presets = v.presets;
     st.local = v.local !== false && (appInfo.value ? appInfo.value.local !== false : true);
+    st.canManage = Boolean((v.canManage ?? appInfo.value?.canManage) ?? st.local);
+    st.headless = Boolean(appInfo.value?.headless || appInfo.value?.platform === "linux");
     const pv = v.provider || {};
     st.rev = pv.rev || "";
     const wasClean = dirtyProviderCount() === 0;
@@ -1122,7 +1128,7 @@ export function mount(ctx) {
   }
 
   async function saveProvider() {
-    if (!st.local) return false;
+    if (!st.canManage) return false;
     if (!dirtyProviderCount()) return true;
     if (!validateProviderForm()) return false;
 
@@ -1234,7 +1240,7 @@ export function mount(ctx) {
   }
 
   function openModelsPop() {
-    if (!st.local) return;
+    if (!st.canManage) return;
     if (modelPop) { closeModelsPop(); return; }
     closeMenu({ instant: true });
     if (!st.cur.preset) {
@@ -1345,7 +1351,7 @@ export function mount(ctx) {
 
   // ---- 其他动作 ----
   offBtn.addEventListener("click", () => {
-    if (!st.local || !st.saved.preset) return;
+    if (!st.canManage || !st.saved.preset) return;
     ctx.run(async () => {
       const ans = await confirm({
         icon: "power",
@@ -1376,7 +1382,7 @@ export function mount(ctx) {
 
   clearKeyBtn.addEventListener("click", e => {
     e.preventDefault();
-    if (!st.local) return;
+    if (!st.canManage) return;
     ctx.run(async () => {
       const ans = await confirm({
         icon: "trash",
@@ -1404,7 +1410,7 @@ export function mount(ctx) {
   });
 
   testBtn.addEventListener("click", () => {
-    if (!st.local || st.testing || !st.enabled || dirtyProviderCount() > 0) return;
+    if (!st.canManage || st.testing || !st.enabled || dirtyProviderCount() > 0) return;
     st.testing = true;
     st.testResult = null;
     paintTest();
@@ -1469,7 +1475,7 @@ export function mount(ctx) {
 
   // 刷新价格
   priceRefreshBtn.addEventListener("click", () => {
-    if (!st.local || st.priceBusy) return;
+    if (!st.canManage || st.priceBusy) return;
     st.priceBusy = true;
     paintPrices();
     ctx.run(async () => {
@@ -1487,7 +1493,7 @@ export function mount(ctx) {
   });
 
   async function deleteCustomPrice(model, rowEl) {
-    if (!st.local) return;
+    if (!st.canManage) return;
     try {
       const data = await ctx.api.put("/api/ai/prices", { removePrices: [model] });
       if (!alive) return;
@@ -1501,7 +1507,7 @@ export function mount(ctx) {
 
   // 自填单价弹窗（formDialog）
   addPriceBtn.addEventListener("click", () => {
-    if (!st.local) return;
+    if (!st.canManage) return;
     const mIn = h("input", { type: "text", value: st.saved.model || "", placeholder: "模型名", autocomplete: "off", spellcheck: "false", "aria-label": "模型名" });
     const mMsg = h("span", { class: "sai-msg" });
     const mBox = h("label", { class: "sai-in is-mono", "data-pf": "model" }, mIn, mMsg);
@@ -1600,7 +1606,7 @@ export function mount(ctx) {
 
   // AI 助手操作
   async function saveLanAssistant(next) {
-    if (!st.local) return;
+    if (!st.canManage) return;
     try {
       const data = await ctx.api.put("/api/ai/assistant", { lan: next });
       if (!alive) return;
@@ -1637,7 +1643,7 @@ export function mount(ctx) {
   }
 
   clearSessBtn.addEventListener("click", () => {
-    if (!st.local || st.sessionCount <= 0) return;
+    if (!st.canManage || st.sessionCount <= 0) return;
     ctx.run(async () => {
       const ans = await confirm({
         icon: "trash",
@@ -1738,6 +1744,9 @@ export function mount(ctx) {
   paintAll();
   ctx.run(async () => {
     await appInfo.load().catch(() => {});
+    st.local = appInfo.value ? appInfo.value.local !== false : st.local;
+    st.canManage = Boolean(appInfo.value?.canManage ?? st.local);
+    st.headless = Boolean(appInfo.value?.headless || appInfo.value?.platform === "linux");
     const [aiData, mcpData, sessData] = await Promise.all([
       ctx.api.get("/api/ai/settings").catch(e => { if (!isLeft(e)) toastErr("读取 AI 设置失败", e); return null; }),
       ctx.api.get("/api/mcp").catch(() => null),

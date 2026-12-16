@@ -137,13 +137,15 @@ type Instance struct {
 	userStop  bool   // 本次退出是否用户主动触发（区分崩溃）
 	startedAt time.Time
 	// worldLoading 这次启动已经开始加载存档（控制台出现了 Preparing level 那一行），见 StartStep；每次 Start 清掉
-	worldLoading bool
-	crashCount   int
-	runGen       int64     // 每次 Start 自增，用于让崩溃重启只作用于其对应的那次运行
-	killing      bool      // 这次运行是被强制结束的（Kill、停止超时）
-	lastExit     string    // 上一次进程怎么结束的，见 LastExit
-	startErr     string    // 上一次启动没起来的原因，见 LastStartError；下一次进程起来了就清掉
-	startBusy    *PortBusy // 上一次没起来是因为端口被占着：哪个端口、谁占着、能改成哪个（见 LastStartPortBusy），跟着 startErr 一起清
+	worldLoading    bool
+	crashCount      int
+	runGen          int64        // 每次 Start 自增，用于让崩溃重启只作用于其对应的那次运行
+	killing         bool         // 这次运行是被强制结束的（Kill、停止超时）
+	lastExit        string       // 上一次进程怎么结束的，见 LastExit
+	startErr        string       // 上一次启动没起来的原因，见 LastStartError；下一次进程起来了就清掉
+	startBusy       *PortBusy    // 上一次没起来是因为端口被占着：哪个端口、谁占着、能改成哪个（见 LastStartPortBusy），跟着 startErr 一起清
+	runningPortsSet bool         // 本次启动时是否已记录进程实际占用的端口快照（防止运行期篡改磁盘配置伪造归属）
+	runningPorts    map[int]bool // 本次启动实际监听的游戏/查询/RCON 端口快照，停服时清空
 
 	onlineMu sync.Mutex
 	online   map[string]bool
@@ -162,6 +164,70 @@ func (i *Instance) Status() string {
 		return "stopped"
 	}
 	return i.state
+}
+
+// RunningOwnsPort 判断该实例本次运行启动时记录的端口快照是否包含 port。
+// 若实例已停服返回 (true, false)；若运行中且持有启动快照则返回 (true, owned)；
+// 若仅测试手工置位 state 而未经过启动快照则返回 (false, false)。
+func (i *Instance) RunningOwnsPort(port int) (known, owned bool) {
+	i.procMu.Lock()
+	defer i.procMu.Unlock()
+	if i.state == "" || i.state == "stopped" {
+		return true, false
+	}
+	if !i.runningPortsSet {
+		return false, false
+	}
+	return true, i.runningPorts[port]
+}
+
+// SetRunningPortsForTest 仅用于单元测试模拟已启动进程的运行态与启动端口快照，返回恢复函数。
+func (i *Instance) SetRunningPortsForTest(state string, ports ...int) func() {
+	i.procMu.Lock()
+	oldState := i.state
+	oldSet := i.runningPortsSet
+	oldPorts := i.runningPorts
+	i.state = state
+	i.runningPortsSet = true
+	i.runningPorts = make(map[int]bool, len(ports))
+	for _, p := range ports {
+		if p >= 1 && p <= 65535 {
+			i.runningPorts[p] = true
+		}
+	}
+	i.procMu.Unlock()
+	return func() {
+		i.procMu.Lock()
+		i.state = oldState
+		i.runningPortsSet = oldSet
+		i.runningPorts = oldPorts
+		i.procMu.Unlock()
+	}
+}
+
+func (i *Instance) captureRunningPortsLocked() {
+	ports := map[int]bool{}
+	if cp := i.ConnectPort(); cp >= 1024 && cp <= 65535 {
+		ports[cp] = true
+	}
+	if gp := i.Port(); gp >= 1024 && gp <= 65535 {
+		ports[gp] = true
+	}
+	jp := javaPropsOf(i.PropsPath())
+	if strings.EqualFold(strings.TrimSpace(jp["enable-query"]), "true") {
+		var qp int
+		if _, err := fmt.Sscanf(strings.TrimSpace(jp["query.port"]), "%d", &qp); err == nil && qp >= 1024 && qp <= 65535 {
+			ports[qp] = true
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(jp["enable-rcon"]), "true") {
+		var rp int
+		if _, err := fmt.Sscanf(strings.TrimSpace(jp["rcon.port"]), "%d", &rp); err == nil && rp >= 1024 && rp <= 65535 {
+			ports[rp] = true
+		}
+	}
+	i.runningPorts = ports
+	i.runningPortsSet = true
 }
 
 func (i *Instance) PropsPath() string { return filepath.Join(i.Dir, "server.properties") }
@@ -744,6 +810,10 @@ type SettingsSaveResult struct {
 // computeSettingsUpdate 按同一套规则校验并算出更新后的运行参数（PreviewSettings 与 UpdateSettingsWithResult 共用，A28）。
 // 只读 cur 值副本与磁盘上的服务端 jar / 日志配置文件，不碰 Instance 锁。
 func computeSettingsUpdate(cur Settings, dir string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string) (Settings, SettingsSaveResult, error) {
+	return computeSettingsUpdateRestricted(cur, dir, xmxMB, xmsMB, consoleEnc, extraJVM, false, false)
+}
+
+func computeSettingsUpdateRestricted(cur Settings, dir string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM, allowJavaAgent bool) (Settings, SettingsSaveResult, error) {
 	switch consoleEnc {
 	case "auto", "utf-8", "gbk", "":
 	default:
@@ -752,6 +822,15 @@ func computeSettingsUpdate(cur Settings, dir string, xmxMB, xmsMB int, consoleEn
 	if extraJVM != nil {
 		if err := validateJVMArgs(*extraJVM, cur.ExtraJVM); err != nil {
 			return Settings{}, SettingsSaveResult{}, err
+		}
+		if restrictJVM {
+			allowDir := ""
+			if allowJavaAgent {
+				allowDir = dir
+			}
+			if err := ValidateRestrictedExtraJVMWithDir(*extraJVM, cur.ExtraJVM, allowDir); err != nil {
+				return Settings{}, SettingsSaveResult{}, err
+			}
 		}
 	}
 	next := cur
@@ -792,8 +871,18 @@ func computeSettingsUpdate(cur Settings, dir string, xmxMB, xmsMB int, consoleEn
 // PreviewSettings 不落盘地算出修改运行参数后实际会存、会用的参数（AI 确认卡片和界面「启动与内存」预览共用，A28）。
 // 只在取当前设置快照时短暂持 procMu，开包检查服务端 jar 与读日志配置文件都在锁外完成，不阻塞 Status 等状态查询。
 func (i *Instance) PreviewSettings(xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string) (SettingsSaveResult, error) {
+	return i.PreviewSettingsRestricted(xmxMB, xmsMB, consoleEnc, extraJVM, false)
+}
+
+// PreviewSettingsRestricted 同 PreviewSettings，当 restrictJVM 为真时额外对新增/修改的 JVM 参数执行安全白名单校验。
+func (i *Instance) PreviewSettingsRestricted(xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM bool) (SettingsSaveResult, error) {
+	return i.PreviewSettingsRestrictedWithJavaAgent(xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM, false)
+}
+
+// PreviewSettingsRestrictedWithJavaAgent 同 PreviewSettingsRestricted，allowJavaAgent 为真时允许实例文件夹内的 -javaagent 代理包。
+func (i *Instance) PreviewSettingsRestrictedWithJavaAgent(xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM, allowJavaAgent bool) (SettingsSaveResult, error) {
 	cur := i.SettingsSnapshot()
-	_, res, err := computeSettingsUpdate(cur, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM)
+	_, res, err := computeSettingsUpdateRestricted(cur, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM, allowJavaAgent)
 	return res, err
 }
 
@@ -809,6 +898,16 @@ func (m *Manager) PreviewSettings(name string, xmxMB, xmsMB int, consoleEnc stri
 // UpdateSettingsWithResult 调整实例运行参数（内存、控制台编码、自定义 JVM 参数）、重新生成启动脚本，并返回补齐后的实际参数与说明（A28，A25 保存参数校验）。
 // xmxMB<=0 表示不修改内存；consoleEnc 为空表示不修改编码；extraJVM 为 nil 表示不修改 JVM 参数。
 func (m *Manager) UpdateSettingsWithResult(name string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string) (SettingsSaveResult, error) {
+	return m.UpdateSettingsWithResultRestricted(name, xmxMB, xmsMB, consoleEnc, extraJVM, false)
+}
+
+// UpdateSettingsWithResultRestricted 同 UpdateSettingsWithResult，当 restrictJVM 为真时在实例锁内对新增/修改的 JVM 参数执行安全白名单校验。
+func (m *Manager) UpdateSettingsWithResultRestricted(name string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM bool) (SettingsSaveResult, error) {
+	return m.UpdateSettingsWithResultRestrictedWithJavaAgent(name, xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM, false)
+}
+
+// UpdateSettingsWithResultRestrictedWithJavaAgent 同 UpdateSettingsWithResultRestricted，allowJavaAgent 为真时允许实例文件夹内的 -javaagent 代理包。
+func (m *Manager) UpdateSettingsWithResultRestrictedWithJavaAgent(name string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM, allowJavaAgent bool) (SettingsSaveResult, error) {
 	i, err := m.Get(name)
 	if err != nil {
 		return SettingsSaveResult{}, err
@@ -823,7 +922,7 @@ func (m *Manager) UpdateSettingsWithResult(name string, xmxMB, xmsMB int, consol
 	// 避免与并发的 UpdateSettingsWithResult 竞争地读写 i.Settings
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
-	next, res, err := computeSettingsUpdate(i.Settings, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM)
+	next, res, err := computeSettingsUpdateRestricted(i.Settings, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM, allowJavaAgent)
 	if err != nil {
 		return SettingsSaveResult{}, err
 	}

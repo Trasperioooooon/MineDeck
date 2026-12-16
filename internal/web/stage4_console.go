@@ -13,7 +13,7 @@ import (
 // handleConsoleText 返回实例当前控制台缓冲的完整纯文本（展开 Java「... N more」省略堆栈，B4-04）。
 // 带 ?download=1 时附加下载头，供控制台页「下载完整日志」使用。
 func (s *Server) handleConsoleText(w http.ResponseWriter, r *http.Request) {
-	if err := s.ops.Check(callerOf(r), "instance.console.tail"); err != nil {
+	if err := s.ops.Check(callerOfStream(r), "instance.console.tail"); err != nil {
 		writeErr(w, ops.CodeOf(err), err)
 		return
 	}

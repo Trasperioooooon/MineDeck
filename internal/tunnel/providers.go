@@ -799,14 +799,18 @@ loginFailExit = false
 	if t.Proto == "udp" { // 语音隧道：Simple Voice Chat 走 UDP
 		proto = "udp"
 	}
+	localIP := strings.TrimSpace(t.LocalIP)
+	if localIP == "" {
+		localIP = "127.0.0.1"
+	}
 	cfg += fmt.Sprintf(`
 [[proxies]]
 name = "minedeck-%s"
 type = %q
-localIP = "127.0.0.1"
+localIP = %q
 localPort = %d
 remotePort = %d
-`, t.ID, proto, t.LocalPort, t.RemotePort)
+`, t.ID, proto, localIP, t.LocalPort, t.RemotePort)
 	dir := frpcDir("custom")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, nil, err

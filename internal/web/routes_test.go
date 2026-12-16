@@ -31,13 +31,15 @@ import (
 // 设好了 CurseForge Key、访问密码（开着局域网访问）和 Webhook。AI 接入层用一拨号就报错的 HTTP 客户端，
 // 记下它想连的地址；Key 用真的 DPAPI 存进 secrets.json。
 type fullEnv struct {
-	h       http.Handler
-	mgr     *inst.Manager
-	secrets []string // 任何响应里都不能出现的东西
-	tunID   string
-	dials   *noDial
-	asst    *assistant.Service
-	mcp     *mcp.Service // MCP 接口（默认关着）
+	h         http.Handler
+	mgr       *inst.Manager
+	secrets   []string // 任何响应里都不能出现的东西
+	tunID     string
+	dials     *noDial
+	asst      *assistant.Service
+	mcp       *mcp.Service // MCP 接口（默认关着）
+	lanCookie *http.Cookie
+	lanCSRF   string
 }
 
 // noDial 一拨号就报错，记下想连的地址：用来证明没配置 AI 时没有任何对外连接。
@@ -81,8 +83,10 @@ func newFullEnv(t *testing.T) *fullEnv {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	old := []string{app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir}
+	resetLoginLimiterForTest()
 	oldKeyDir := secret.KeyDir()
 	t.Cleanup(func() {
+		resetLoginLimiterForTest()
 		app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir = old[0], old[1], old[2], old[3], old[4]
 		secret.SetKeyDir(oldKeyDir)
 	})
@@ -134,6 +138,19 @@ func newFullEnv(t *testing.T) *fullEnv {
 	e := &fullEnv{h: New(mgr, tun, reg, asst, WithMCP(mcpSvc)), mgr: mgr, tunID: tt.ID, dials: nd, asst: asst, mcp: mcpSvc}
 	e.call(t, "PUT", "/api/config", `{"lanPassword":"`+lanPass+`","listenLan":true,"webhookUrl":"https://hook.example/x?access_token=`+hookToken+`"}`, 200)
 	e.secrets = []string{cfKey, lanPass, sakuraKey, frpsToken, app.GetConfig().AccessPasswordHash}
+	loginRec := e.call(t, "POST", "/api/login", `{"password":"`+lanPass+`"}`, 200, fromLAN, noToken)
+	for _, c := range loginRec.Result().Cookies() {
+		if c.Name == sessionCookieHTTP || c.Name == sessionCookieHTTPS {
+			e.lanCookie = c
+		}
+	}
+	var lr struct {
+		Data struct {
+			CSRFToken string `json:"csrfToken"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(loginRec.Body.Bytes(), &lr)
+	e.lanCSRF = lr.Data.CSRFToken
 	return e
 }
 
@@ -152,8 +169,19 @@ func (e *fullEnv) call(t *testing.T, method, path, body string, want int, opts .
 	req.Host = "127.0.0.1"
 	req.RemoteAddr = "127.0.0.1:52000"
 	req.Header.Set("X-Token", Token)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	for _, o := range opts {
 		o(req)
+	}
+	// 如果调用方仅切到了局域网地址、未主动删掉令牌也没另带 Cookie，自动代发已登录的局域网会话 Cookie + CSRF，以符合新安全模型下非本机仅凭会话鉴权的约定。
+	if req.RemoteAddr != "127.0.0.1:52000" && req.Header.Get("X-Token") == Token && len(req.Cookies()) == 0 && e.lanCookie != nil {
+		req.Header.Del("X-Token")
+		req.AddCookie(e.lanCookie)
+		if e.lanCSRF != "" {
+			req.Header.Set("X-CSRF-Token", e.lanCSRF)
+		}
 	}
 	if strings.HasSuffix(path, "/console") { // SSE 一直开着：请求的上下文先取消，回放完就返回
 		ctx, cancel := context.WithCancel(req.Context())
@@ -199,6 +227,27 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		updateApplyErr = "未配置更新仓库|不能在程序里自动更新"
 		tunnelStartErr = "没能向樱花穿透查到 frpc 的版本和下载地址|内网穿透目前只支持 Windows"
 	}
+	openPathLocalErr := "文件夹不存在"
+	ollamaCode := 200
+	if runtime.GOOS == "linux" {
+		openPathLocalErr = "Linux 无界面服务端模式不支持「打开文件夹」"
+		ollamaCode = 400
+	}
+	remoteAdminAllowed := isRemoteAdminPlatformAllowed()
+	javasRemoveRemoteCode, javasRemoveRemoteErr := 403, "仅支持在本机操作"
+	leftoversRemoteCode := 403
+	leftoversDiscardRemoteCode, leftoversDiscardRemoteErr := 403, "仅支持在本机操作"
+	pendingRemoteCode, pendingRemoteErr := 403, "仅支持在本机操作"
+	adoptRemoteErr := "接管已有服务器仅支持在本机操作"
+	aiProviderRemoteCode := 403
+	if remoteAdminAllowed {
+		javasRemoveRemoteCode, javasRemoveRemoteErr = 400, "没有安装 Java 21 的便携运行时"
+		leftoversRemoteCode = 200
+		leftoversDiscardRemoteCode, leftoversDiscardRemoteErr = 400, "没有这一项"
+		pendingRemoteCode, pendingRemoteErr = 404, "任务不存在"
+		adoptRemoteErr = "只允许扫描和接管 imports 文件夹下的一级子文件夹"
+		aiProviderRemoteCode = 200
+	}
 	cases := []struct {
 		method, path, body string
 		code               int
@@ -209,7 +258,7 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"GET", "/api/bg", "", 200, "", nil},
 		{"POST", "/api/pickdir", "", 403, "文件夹选择仅支持在本机操作（远程管理时请手动填写路径）", []reqOpt{fromLAN}},
 		{"POST", "/api/openpath", `{"path":"C:\\"}`, 403, "打开文件夹仅支持在本机操作", []reqOpt{fromLAN}},
-		{"POST", "/api/openpath", `{"path":"` + strings.ReplaceAll(filepath.Join(app.Base, "nope"), `\`, `\\`) + `"}`, 400, "文件夹不存在", nil},
+		{"POST", "/api/openpath", `{"path":"` + strings.ReplaceAll(filepath.Join(app.Base, "nope"), `\`, `\\`) + `"}`, 400, openPathLocalErr, nil},
 		{"POST", "/api/login", `{"password":"wrong"}`, 401, "密码错误", []reqOpt{fromLAN, noToken}},
 		{"POST", "/api/shutdown", "", 200, "", nil},
 		{"PUT", "/api/config", `{"backupKeep":5000}`, 200, "", nil},
@@ -232,20 +281,24 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"GET", "/api/javas", "", 200, "", nil},
 		{"POST", "/api/javas/scan", "", 200, "", nil},
 		{"POST", "/api/javas/add", `{"path":"C:\\java.exe"}`, 403, "添加本机 Java 仅支持在本机操作", []reqOpt{fromLAN}},
-		{"POST", "/api/javas/remove", `{"major":21,"confirm":true}`, 403, "卸载便携 Java 仅支持在本机操作", []reqOpt{fromLAN}},
-		{"GET", "/api/creating-leftovers", "", 403, "查看没建完的文件夹仅支持在本机操作", []reqOpt{fromLAN}},
-		{"POST", "/api/creating-leftovers/discard", `{"id":"0/x","confirm":true}`, 403, "删除没建完的文件夹仅支持在本机操作", []reqOpt{fromLAN}},
+		{"POST", "/api/javas/remove", `{"major":21,"confirm":true}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
+		{"POST", "/api/javas/remove", `{"major":21,"confirm":true}`, javasRemoveRemoteCode, javasRemoveRemoteErr, []reqOpt{fromLAN}},
+		{"GET", "/api/creating-leftovers", "", 401, "需要登录", []reqOpt{fromLAN, noToken}},
+		{"GET", "/api/creating-leftovers", "", leftoversRemoteCode, "", []reqOpt{fromLAN}},
+		{"POST", "/api/creating-leftovers/discard", `{"id":"0/x","confirm":true}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
+		{"POST", "/api/creating-leftovers/discard", `{"id":"0/x","confirm":true}`, leftoversDiscardRemoteCode, leftoversDiscardRemoteErr, []reqOpt{fromLAN}},
 		{"GET", "/api/instances", "", 200, "", nil},
 		{"POST", "/api/instances", `{"name":"","core":"paper","mc":"1.21.4","eula":true}`, 400, "服务器名称需为 1~40 个字符", nil},
 		{"POST", "/api/import/modpack", "", 400, "上传解析失败", nil},
-		// 处置导入的待决文件：别的设备不行；空动作清单 400；任务不在 404
-		{"POST", "/api/import/pending/t999", `{"items":[{"id":"p1","act":"skip"}]}`, 403, "处理没装上的文件仅支持在本机操作", []reqOpt{fromLAN}},
+		// 处置导入的待决文件：未登录 401；远程管理员放行至任务不在 404（非 Linux 普通 LAN 403）；空动作清单 400
+		{"POST", "/api/import/pending/t999", `{"items":[{"id":"p1","act":"skip"}]}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
+		{"POST", "/api/import/pending/t999", `{"items":[{"id":"p1","act":"skip"}]}`, pendingRemoteCode, pendingRemoteErr, []reqOpt{fromLAN}},
 		{"POST", "/api/import/pending/t999", `{"items":[]}`, 400, "没有要处理的项", nil},
 		{"POST", "/api/import/pending/t999", `{"items":[{"id":"p1","act":"skip"}]}`, 404, "任务不存在", nil},
 		{"POST", "/api/import/pending/t999", `{"items":[{"id":"p1","act":"毁掉"}]}`, 400, "", nil},
-		// 接管已有服务器：要读主机上的文件夹，别的设备一律不行；本机上文件夹不对时就地说明
-		{"POST", "/api/adopt/scan", `{"dir":"C:\\"}`, 403, "接管已有服务器仅支持在本机操作", []reqOpt{fromLAN}},
-		{"POST", "/api/adopt", `{"dir":"C:\\srv","name":"x","core":"paper","mc":"1.21.4","launchTarget":"jar:server.jar"}`, 403, "接管已有服务器仅支持在本机操作", []reqOpt{fromLAN}},
+		// 接管已有服务器：Linux 远程管理员传非 imports/ 路径回 403（非 Linux 回仅本机 403）；本机上文件夹不对时就地说明
+		{"POST", "/api/adopt/scan", `{"dir":"C:\\"}`, 403, adoptRemoteErr, []reqOpt{fromLAN}},
+		{"POST", "/api/adopt", `{"dir":"C:\\srv","name":"x","core":"paper","mc":"1.21.4","launchTarget":"jar:server.jar"}`, 403, adoptRemoteErr, []reqOpt{fromLAN}},
 		{"POST", "/api/adopt/scan", `{"dir":"` + rootDir + `"}`, 400, "不能选整个磁盘", nil},
 		{"POST", "/api/adopt/scan", `{}`, 400, "", nil},
 		{"POST", "/api/adopt", `{"dir":"relative","name":"x","core":"paper","mc":"1.21.4","launchTarget":"jar:server.jar"}`, 400, "请填完整的路径", nil},
@@ -305,8 +358,9 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"POST", "/api/ai/models", `{}`, 400, "先选择服务商", nil},
 		{"PUT", "/api/ai/quota", `{"assistant":200000}`, 200, "", nil},
 		{"PUT", "/api/ai/prices", `{"prices":[{"model":"deepseek-v4-flash","currency":"CNY","input":2,"output":8}]}`, 200, "", nil},
-		{"PUT", "/api/ai/provider", `{"preset":"deepseek"}`, 403, "AI 设置仅支持在本机修改", []reqOpt{fromLAN}},
-		{"PUT", "/api/ai/provider", `{"preset":"ollama","model":"qwen3:8b"}`, 200, "", nil},
+		{"PUT", "/api/ai/provider", `{"preset":"deepseek"}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
+		{"PUT", "/api/ai/provider", `{"preset":"deepseek"}`, aiProviderRemoteCode, "", []reqOpt{fromLAN}},
+		{"PUT", "/api/ai/provider", `{"preset":"ollama","model":"qwen3:8b"}`, ollamaCode, "", nil},
 	}
 	seen := map[string]bool{}
 	for _, c := range cases {
@@ -343,9 +397,20 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 			}
 		}
 	}
-	// 壁纸图片（免令牌）
+	// 壁纸图片（本机直连凭 X-Token 握手后的 amh_local_media，非本机未登录禁止读取）
+	reqUnauthBG := httptest.NewRequest("GET", "/bg/x.png", nil)
+	reqUnauthBG.Host = "192.168.1.10:27333"
+	reqUnauthBG.RemoteAddr = "192.168.1.23:52000"
+	recUnauthBG := httptest.NewRecorder()
+	e.h.ServeHTTP(recUnauthBG, reqUnauthBG)
+	if recUnauthBG.Code != http.StatusUnauthorized {
+		t.Errorf("非本机未登录访问 GET /bg/x.png 应返回 401，实际 %d", recUnauthBG.Code)
+	}
+
 	req := httptest.NewRequest("GET", "/bg/x.png", nil)
 	req.Host = "127.0.0.1"
+	req.RemoteAddr = "127.0.0.1:52000"
+	req.Header.Set("X-Token", Token)
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/png" {

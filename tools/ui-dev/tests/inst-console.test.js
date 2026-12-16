@@ -258,7 +258,7 @@ module.exports = {
       return !!(img && img.complete && img.naturalWidth === 64 && img.naturalHeight === 64);
     }), "详情页头应成功加载 64×64 自定义图标");
     const src = await page.getAttribute(".in-head .px-avatar.is-icon img", "src");
-    t.ok(src && src.includes("/icon?v=") && src.includes("token="), "详情页头图标地址应携带版本参数与本机鉴权 token：" + src);
+    t.ok(src && src.includes("/icon?v=") && !src.includes("token="), "详情页头图标地址应携带版本参数且不泄漏 token：" + src);
   },
 
   "控制台 5 万行回放 30 秒内完成，且过滤与贴底均正常（二.1 / 三.11）": async t => {
@@ -730,6 +730,57 @@ module.exports = {
     await page.click(".in-ntc .in-rb");
     await t.until(async () => (t.mock.state.mcdrDismissed || []).length === 1, "点 × 应调一次 DELETE .../mcdr-notice");
     await t.until(async () => !((await page.textContent(".in-head")) || "").includes("有 MCDR 配置"), "点 × 以后页头不再有 MCDR 提示");
+  },
+
+  "PR #43 M5b：Linux 远程管理员控制台排错横幅「重新下载 Java」不灰且可点击修复，Windows 局域网仍置灰": async t => {
+    const diagPayload = {
+      "机械动力整合包": {
+        findings: [
+          {
+            rule: "java-broken",
+            severity: "error",
+            title: "便携 Java 17 无法启动",
+            summary: "缺少 bin/server/jvm.dll",
+            fixes: ["点击右侧「重新下载 Java 17」自动修复便携运行时"],
+            javaBroken: { major: 17 },
+          },
+        ],
+        crashed: true,
+        lines: 4,
+      },
+    };
+
+    // 1. Linux 远程管理员（local: false, headless: true -> canManage: true）：按钮不灰且点击可修复
+    await t.state({
+      platform: "linux",
+      headless: true,
+      local: false,
+      inst: { name: "机械动力整合包", lastStartError: "Java 17 无法启动" },
+      stage4: { diag: diagPayload },
+    });
+    const page = await t.open(instUrl("机械动力整合包", "console"));
+    await page.waitForSelector(".in-dg .in-dgj");
+    const btn = page.locator(".in-dg .in-dgj");
+    t.eq(await btn.getAttribute("aria-disabled"), null, "Linux 远程管理员下「重新下载 Java 17」不应置灰");
+    t.eq(await page.getAttribute('.in-ctb button[aria-label="打开日志文件夹"]', "aria-disabled"), "true", "打开本机日志文件夹按钮仍应保持仅本机置灰");
+    await btn.click();
+    await t.until(async () => (await page.locator(".in-dg").count()) === 0, "点击重新下载 Java 17 后横幅应完成关闭");
+    await t.until(
+      async () => (await page.textContent(".in-out")).includes("[MineDeck] Java 17 已重新下载并通过检查，现可启动服务器"),
+      "终端应追加 Java 17 重下完成提示行",
+    );
+
+    // 2. Windows 局域网非管理员（local: false, headless: false -> canManage: false）：按钮保持置灰
+    await t.state({
+      platform: "windows",
+      headless: false,
+      local: false,
+      inst: { name: "机械动力整合包", lastStartError: "Java 17 无法启动" },
+      stage4: { diag: diagPayload },
+    });
+    const lanPage = await t.open(instUrl("机械动力整合包", "console"));
+    await lanPage.waitForSelector(".in-dg .in-dgj");
+    t.eq(await lanPage.locator(".in-dg .in-dgj").getAttribute("aria-disabled"), "true", "Windows 局域网非管理员下「重新下载 Java 17」应保持置灰");
   },
 };
 

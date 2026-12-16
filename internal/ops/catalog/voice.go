@@ -66,8 +66,9 @@ type voiceView struct {
 	// Block 现在开不了的原因（界面据此灰掉按钮，悬停说明）；能开时为空
 	Block string `json:"block,omitempty"`
 	// AskNow 点「启动」时该不该问：本机打开、装得了 SVC、有游戏隧道、还没有语音隧道、开得了、没回答过
-	AskNow bool `json:"askNow"`
-	Local  bool `json:"local"`
+	AskNow    bool `json:"askNow"`
+	Local     bool `json:"local"`
+	CanManage bool `json:"canManage"`
 }
 
 // voiceTunnelsOf 绑定到 inst 的游戏隧道（运行中的优先，其次第一条）、跟着它的语音隧道 voice、别家的语音隧道 others。
@@ -119,11 +120,11 @@ func voiceProvTitle(p string) string {
 // voiceBlock 现在开不了远程语音的原因和对应的状态码；能开时为空。已经有语音隧道时只差装 SVC、写地址，不再看游戏隧道和账户。
 // 一键装不了 SVC 的核心（Banner、「其他」）上，自己装好了 SVC 的照样能开：只是不用装那一步，建语音隧道、写地址照做
 // （v3.3.x 的联机页对它们就给「新建语音隧道」，不能因为加了一键安装反而没了入口）。
-func voiceBlock(v *musicshare.VoiceInfo, local bool, game, voice *tunnel.Status, acct voiceAcct) (string, int) {
+func voiceBlock(v *musicshare.VoiceInfo, canOperate bool, game, voice *tunnel.Status, acct voiceAcct) (string, int) {
 	switch {
 	case !v.Capable && !v.SVC.Installed:
 		return v.Why, 400
-	case !local:
+	case !canOperate:
 		return voiceLocalMsg, 403
 	case v.Remote.State == "unknown":
 		if v.Remote.LoadHint != "" {
@@ -186,7 +187,7 @@ func (c *cat) voiceOps() {
 			if err != nil {
 				return nil, musicErr(err)
 			}
-			out := &voiceView{VoiceInfo: v, Local: caller.Local}
+			out := &voiceView{VoiceInfo: v, Local: caller.Local, CanManage: caller.Local || caller.RemoteAdmin}
 			var game, voice *tunnel.Status
 			var others []*tunnel.Status
 			if c.Tun != nil && v.Remote.State != "unknown" {
@@ -203,7 +204,7 @@ func (c *cat) voiceOps() {
 			if c.Accounts != nil {
 				acct = c.Accounts
 			}
-			out.Block, _ = voiceBlock(v, caller.Local, game, voice, acct)
+			out.Block, _ = voiceBlock(v, caller.Local || caller.RemoteAdmin, game, voice, acct)
 			// 点「启动」时只对一键装得了 SVC 的核心问；自己装好 SVC 的别种核心不问，要开去联机页。
 			// 已经绑着语音隧道的不问，哪怕它走的是另一家（游戏走平台、语音另走自建 frps 是有人特意这样配的）
 			out.AskNow = v.Capable && out.Block == "" && game != nil && voice == nil && len(others) == 0 && v.Ask == ""
@@ -212,7 +213,7 @@ func (c *cat) voiceOps() {
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "instance.voice.setup", Title: "开启远程语音", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: voiceLocalMsg,
+		Name: "instance.voice.setup", Title: "开启远程语音", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, LocalMsg: voiceLocalMsg,
 		Desc: "给服务器开启远程语音，返回后台任务编号 taskId（kind voice）：装好 Simple Voice Chat（从 Modrinth，已经装着的跳过）；" +
 			"在游戏隧道旁边建一条语音隧道（平台隧道建在游戏隧道的节点上，自建 frps 用 UDP、公网端口号和游戏的一样；跟随服务器启动同游戏隧道，" +
 			"不跟随或服务器开着时马上启动；已经有了的不再建——只认和游戏隧道同一家的，游戏隧道换过一家以后还绑着的旧语音隧道会先停掉、解除绑定）；" +
@@ -221,7 +222,7 @@ func (c *cat) voiceOps() {
 		Params: withInst(map[string]*ops.Schema{
 			"bridge": ops.Boolean("同时安装音乐共享组件（MineDeck 桥接模组，只有能用音乐共享的服务器能装）"),
 		}),
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[voiceSetupArgs](a)
 			if err != nil {
 				return nil, err
@@ -234,7 +235,7 @@ func (c *cat) voiceOps() {
 			if c.Accounts != nil {
 				acct = c.Accounts
 			}
-			return c.startVoiceSetup(p, tun, acct)
+			return c.startVoiceSetupWithCaller(caller, p, tun, acct)
 		},
 	})
 
@@ -260,6 +261,10 @@ func (c *cat) voiceOps() {
 
 // startVoiceSetup 同步查一遍能不能开（装不装得了 SVC、有没有游戏隧道、账户连没连），能开就起后台任务。
 func (c *cat) startVoiceSetup(p voiceSetupArgs, tun voiceTunnelStore, acct voiceAcct) (map[string]any, error) {
+	return c.startVoiceSetupWithCaller(ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}, p, tun, acct)
+}
+
+func (c *cat) startVoiceSetupWithCaller(caller ops.Caller, p voiceSetupArgs, tun voiceTunnelStore, acct voiceAcct) (map[string]any, error) {
 	if c.Music == nil || tun == nil || c.Mgr == nil {
 		return nil, ops.Errorf(500, "隧道或实例服务尚未就绪")
 	}
@@ -290,12 +295,12 @@ func (c *cat) startVoiceSetup(p voiceSetupArgs, tun voiceTunnelStore, acct voice
 	t.SetInst(p.Inst)
 	go func() {
 		defer release()
-		c.runVoiceSetup(ctx, t, tun, acct, p)
+		c.runVoiceSetup(ctx, caller, t, tun, acct, p)
 	}()
 	return map[string]any{"taskId": t.ID()}, nil
 }
 
-func (c *cat) runVoiceSetup(ctx context.Context, t *tasks.Task, tun voiceTunnelStore, acct voiceAcct, p voiceSetupArgs) {
+func (c *cat) runVoiceSetup(ctx context.Context, caller ops.Caller, t *tasks.Task, tun voiceTunnelStore, acct voiceAcct, p voiceSetupArgs) {
 	restart := false
 	fail := func(err error) {
 		var me *musicshare.Error
@@ -319,7 +324,7 @@ func (c *cat) runVoiceSetup(ctx context.Context, t *tasks.Task, tun voiceTunnelS
 	}
 
 	t.StartStep(1)
-	st, err := c.ensureVoiceTunnel(ctx, t, tun, acct, p.Inst)
+	st, err := c.ensureVoiceTunnel(ctx, caller, t, tun, acct, p.Inst)
 	if err != nil {
 		fail(err)
 		return
@@ -374,7 +379,7 @@ func (c *cat) runVoiceSetup(ctx context.Context, t *tasks.Task, tun voiceTunnelS
 
 // ensureVoiceTunnel 已经有语音隧道就用它；没有就定好语音端口（必要时预写 SVC 的配置），在游戏隧道旁边建一条。
 // 返回建好（或原有）的那条的最新状态。
-func (c *cat) ensureVoiceTunnel(ctx context.Context, t *tasks.Task, tun voiceTunnelStore, acct voiceAcct, inst string) (tunnel.Status, error) {
+func (c *cat) ensureVoiceTunnel(ctx context.Context, caller ops.Caller, t *tasks.Task, tun voiceTunnelStore, acct voiceAcct, inst string) (tunnel.Status, error) {
 	if err := tun.LoadErr(); err != nil {
 		return tunnel.Status{}, err
 	}
@@ -407,7 +412,13 @@ func (c *cat) ensureVoiceTunnel(ctx context.Context, t *tasks.Task, tun voiceTun
 	if game == nil {
 		return tunnel.Status{}, errors.New("这台服务器的游戏隧道不见了：先为它开启游戏隧道，再开启远程语音")
 	}
-	port, pre, err := c.Music.VoicePort(inst, func(p int) bool { return c.Port > 0 && p == c.Port })
+	port, pre, err := c.Music.VoicePort(inst, func(p int) bool {
+		if c.Port > 0 && p == c.Port {
+			return true
+		}
+		lp := app.LocalAdminPort()
+		return lp > 0 && p == lp
+	})
 	if err != nil {
 		return tunnel.Status{}, err
 	}
@@ -415,6 +426,10 @@ func (c *cat) ensureVoiceTunnel(ctx context.Context, t *tasks.Task, tun voiceTun
 		t.Logf("语音端口选了 %d（UDP），已预先写进 Simple Voice Chat 的配置", port)
 	} else {
 		t.Logf("语音端口 %d（UDP）", port)
+	}
+	var checkPort func(int) error
+	if !caller.Local && isLinuxHeadless() {
+		checkPort = c.nonLocalPortChecker(tunnel.PurposeVoice)
 	}
 	var id string
 	switch game.Provider {
@@ -427,7 +442,7 @@ func (c *cat) ensureVoiceTunnel(ctx context.Context, t *tasks.Task, tun voiceTun
 			hint = game.Name
 		}
 		st, err := acct.CreateTunnel(ctx, frpacct.CreateRequest{Provider: game.Provider, Node: game.NodeID, LocalPort: port,
-			Purpose: tunnel.PurposeVoice, Bound: inst, NameHint: hint})
+			Purpose: tunnel.PurposeVoice, Bound: inst, NameHint: hint, NonLocal: !caller.Local && isLinuxHeadless(), CheckAllowedPort: checkPort})
 		if err != nil {
 			return tunnel.Status{}, err
 		}

@@ -88,6 +88,9 @@ func TestConfigResponsesHidePasswordHash(t *testing.T) {
 		req.Host = "127.0.0.1"
 		req.RemoteAddr = "127.0.0.1:52000" // 关着局域网访问时还要连接来自本机
 		req.Header.Set("X-Token", Token)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -254,6 +257,9 @@ func TestConfigChromeColor(t *testing.T) {
 		req.Host = "127.0.0.1"
 		req.RemoteAddr = "127.0.0.1:52000" // 关着局域网访问时还要连接来自本机
 		req.Header.Set("X-Token", Token)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec.Code
@@ -294,6 +300,9 @@ func TestConfigResponsesHideCFKey(t *testing.T) {
 		req.Host = "127.0.0.1"
 		req.RemoteAddr = "127.0.0.1:52000" // 关着局域网访问时还要连接来自本机
 		req.Header.Set("X-Token", Token)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
