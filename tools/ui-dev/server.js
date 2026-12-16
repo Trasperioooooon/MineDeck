@@ -7873,7 +7873,7 @@ async function startflowHandler(state, req, res, p, m, seg) {
 // 任务占着（files.busy）时写接口回 400；新起的名字过 Windows 的规矩、同一层只差大小写算重名；落点同名的加「 (2)」；最近删除留 10 次。
 // 复制、压缩、解压是后台任务（task-files-N，kind "files"）：每查一次往前走一步，第二次查完成；files.hold 为 true 时停在半路。
 // /__mock/state 的 files：{ reset: true 回到初始, lanRead, lanWrite, busy: { 服务器名: "还原备份" }（空串清掉）, hold, failNext: "copy" | "zip" | "unzip",
-//   listMax: 一层最多列几项（默认 10000，测「仅列出前 N 项」用）, saveAs: "fallback" | "cancel" | 路径（本机另存为的结果，默认存进下载文件夹）,
+//   listMax: 一层最多列几项（默认 10000，测「仅列出前 N 项」用）, uploadLimit: 单次上传上限（字节，默认 4 GB，测超限用）, saveAs: "fallback" | "cancel" | 路径（本机另存为的结果，默认存进下载文件夹）,
 //   tree: { 服务器名: [节点…] } 整棵换掉（节点 { n, d?, s?, t?, c?, text?, link?, zipOf? }，t 是毫秒）, text: { 服务器名: { 相对路径: 内容 } } 改文本 }；
 // 响应里的 files.last 是最近一次写请求 { op, inst, body }，files.downloads 是下载记录 { inst, paths, lan }，files.uploads 是收到的上传 { inst, path, mode, names }
 const FM_LIST_MAX = 10000;
@@ -7982,7 +7982,7 @@ function fmDefaultTree(i) {
 }
 
 function newFilesState() {
-  return { trees: {}, trash: {}, bak: {}, busy: {}, hold: false, failNext: "", listMax: FM_LIST_MAX, saveAs: "", seq: 0, trashSeq: 0,
+  return { trees: {}, trash: {}, bak: {}, busy: {}, hold: false, failNext: "", listMax: FM_LIST_MAX, uploadLimit: FM_UPLOAD_LIMIT, saveAs: "", seq: 0, trashSeq: 0,
     last: null, downloads: [], uploads: [] };
 }
 function filesMockState(state, b) {
@@ -7995,6 +7995,7 @@ function filesMockState(state, b) {
   if ("failNext" in b) f.failNext = String(b.failNext || "");
   if ("listMax" in b) f.listMax = Math.max(1, +b.listMax || FM_LIST_MAX);
   if ("saveAs" in b) f.saveAs = String(b.saveAs || "");
+  if ("uploadLimit" in b) f.uploadLimit = Math.max(1, +b.uploadLimit || FM_UPLOAD_LIMIT);
   if (b.tree) for (const [n, nodes] of Object.entries(b.tree)) f.trees[n] = JSON.parse(JSON.stringify(nodes));
   if (b.text) for (const [n, map] of Object.entries(b.text)) {
     const i = state.instances.find(x => x.name === n); if (!i) continue;
@@ -8417,11 +8418,11 @@ async function filesHandler(state, req, res, p, m, seg, u) {
       total += Math.max(0, +x.size || 0);
       if (at && at.node && !at.node.d) conflicts.push(nm);
     }
-    return ok(res, { to: dest.parts.join("/"), total, limit: FM_UPLOAD_LIMIT, conflicts, refused }), true;
+    return ok(res, { to: dest.parts.join("/"), total, limit: f.uploadLimit || FM_UPLOAD_LIMIT, conflicts, refused }), true;
   }
   // 上传：multipart，每个文件一段，段名是 encodeURIComponent(相对路径)
   if (sub === "upload" && m === "POST") {
-    if ((+req.headers["content-length"] || 0) > FM_UPLOAD_LIMIT) return err(res, 413, "单次上传不能超过 4 GB"), true;
+    if ((+req.headers["content-length"] || 0) > (f.uploadLimit || FM_UPLOAD_LIMIT) + 65536) return err(res, 413, "单次上传不能超过 4 GB"), true;
     const dest = look(u.searchParams.get("path") || "", { dir: true, readable: true }); if (!dest) return true;
     if (!intoOrErr(dest.parts)) return true;
     const mode = ["overwrite", "skip", "rename"].includes(u.searchParams.get("mode")) ? u.searchParams.get("mode") : "rename";

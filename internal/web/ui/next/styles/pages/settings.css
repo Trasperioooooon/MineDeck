@@ -2220,6 +2220,31 @@ html.sj-dragging * {
   min-width: 0;
   flex: none;
 }
+/* 局域网设备的文件权限（12-16）：字下面两个开关一行一个（同总开关那一行，悬停的底往两边各伸 12） */
+.sr-files {
+  gap: var(--sp-4);
+}
+.sr-files .sr-lb {
+  margin-bottom: var(--sp-2);
+}
+.sr-ftg {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: var(--h-btn);
+  margin: 0 calc(0px - var(--sp-12));
+  padding: 0 var(--sp-12);
+  border-radius: var(--r-block);
+  transition: background-color var(--dur-hover) var(--ease-std);
+}
+.sr-ftg:hover {
+  background: var(--hover);
+}
+.sr-ftg .k-sw-lbl {
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  font-weight: var(--fw-medium);
+}
 .sr-fw {
   margin-top: auto;
 }

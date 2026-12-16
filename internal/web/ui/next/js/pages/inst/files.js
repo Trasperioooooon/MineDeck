@@ -72,7 +72,8 @@ function nameBad(v, sibs, self) {
   return "";
 }
 const iconOf = x => (x.dir ? "folder" : x.zip ? "archive" : /\.jar$/i.test(x.name) ? "package" : x.secret ? "key" : "doc");
-const canOpen = x => (x.dir ? !x.read && x.link !== "outside" : !!x.text && !x.read && x.link !== "outside");
+// 局域网的转发密钥 read 里写着不能查看，但能打开「整份换」那一态
+const canOpen = x => (x.dir ? !x.read && x.link !== "outside" : (!!x.text || !!x.secret) && (!x.read || !!x.secret) && x.link !== "outside");
 function noOpenWhy(x) {
   if (x.read) return x.read;
   if (x.link === "outside") return "链接指向服务器文件夹以外，不能打开";
@@ -1050,7 +1051,7 @@ export function mount(ctx, shell) {
         paintTree();
         return;
       }
-      if (row.getAttribute("aria-disabled") === "true" && n.why) { shake(row); showTip(row, n.why); return; }
+      if (row.getAttribute("aria-disabled") === "true") { shake(row); showTip(row, badOf(rel)); return; } // 放不进去的不能选，晃一下说原因
       target = rel;
       if (rel && !n.why) { n.open = true; await loadNode(n); }
       paintTree();
@@ -1110,7 +1111,7 @@ export function mount(ctx, shell) {
   async function copyOrMove(names, move) {
     if (!names.length) return;
     const to = await pickDir({
-      title: `${move ? "移动" : "复制"} ${names.length === 1 ? `「${names[0]}」` : `${names.length} 项`}到…`,
+      title: `${move ? "移动" : "复制"}${names.length === 1 ? `「${names[0]}」` : ` ${names.length} 项`}到…`,
       ic: move ? "moveTo" : "copy",
       okText: move ? "移动到这里" : "复制到这里",
       names,
