@@ -24,12 +24,16 @@ const DUMMY_QR = "MineDeck";
 const CHECK_MS = 1200;
 const CLI_CMD = "minedeck setup / minedeck config";
 
-const TIP_ON = "通过局域网内手机、平板或其他电脑的浏览器打开 MineDeck 管理页，需设置访问密码；开启后重启程序生效。\n"
+// 开关拨过以后要重启才生效：Linux 无界面版是 systemd 服务，写明重启命令
+const tipOn = headless => "通过局域网内手机、平板或其他电脑的浏览器打开 MineDeck 管理页，需设置访问密码；"
+  + (headless ? "开启后执行 sudo systemctl restart minedeck 生效。\n" : "开启后重启程序生效。\n")
   + "设备需与本机处于同一局域网（同一 Wi-Fi 或路由器）。\n"
   + "供玩家加入游戏的联机地址在各服务器的页头和卡片上，不在此处。";
 const TIP_QR = "使用手机相机或浏览器扫码，输入访问密码即可管理；手机需与本机处于同一局域网（同一 Wi-Fi 或路由器）。";
 const TIP_IPS = "切换局域网地址：若当前二维码无法访问，可切换其他网卡地址（家用路由器常见为 192.168.x.x）";
-const TIP_RESTART = "手机远程管理已开启，重启 MineDeck 后生效；重启后此处将显示扫码地址与二维码。";
+const tipRestart = headless => (headless
+  ? "手机远程管理已开启，执行 sudo systemctl restart minedeck 后生效；重启后此处将显示扫码地址与二维码。"
+  : "手机远程管理已开启，重启 MineDeck 后生效；重启后此处将显示扫码地址与二维码。");
 const TIP_FW = "若局域网设备仍无法访问，请以管理员身份在 CMD 中运行此命令，放行防火墙端口。";
 const TIP_FW_LINUX = "Linux 环境可通过防火墙命令或路由器端口转发说明检查连通性。";
 const TIP_CLI = "Linux 无界面版中，监听模式、TLS 证书与可信反向代理通过服务器命令行（minedeck setup / minedeck config）管理；修改后重启服务生效。";
@@ -157,7 +161,7 @@ export function mount(ctx) {
   const sw = createSwitch({
     label: "开启手机远程管理",
     checked: false,
-    tip: TIP_ON,
+    tip: tipOn(st.headless),
     onChange: next => {
       ctx.run(() => handleToggle(next));
     },
@@ -608,7 +612,7 @@ export function mount(ctx) {
       setTip(sw.btn, NEED_PW);
     } else {
       sw.btn.removeAttribute("aria-disabled");
-      setTip(sw.btn, TIP_ON);
+      setTip(sw.btn, tipOn(st.headless));
     }
   }
 
@@ -711,7 +715,8 @@ export function mount(ctx) {
     if (s === "restart") {
       return h("div", { class: "sr-note" },
         makeIcon("info"),
-        h("span", { "data-tip": TIP_RESTART, text: "重启 MineDeck 后生效" }),
+        // Linux 上这一行不换行，放不下整条命令：写「重启服务后生效」，命令在悬停里
+        h("span", { "data-tip": tipRestart(st.headless), text: st.headless ? "重启服务后生效" : "重启 MineDeck 后生效" }),
       );
     }
     if (s === "noip") {

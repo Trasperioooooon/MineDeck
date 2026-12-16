@@ -6,6 +6,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { env } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
@@ -684,7 +685,7 @@ export function mountAdopt(ctx) {
           ? (s.mcdr.where === "parent"
               ? "已识别 MCDR：只复制游戏文件夹，原目录的 MCDR 配置与插件留在原处。"
               : "已识别 MCDR：复制到新目录后将由 MineDeck 直接管理，原目录保持不变。")
-          : "已识别 MCDR：原位置接管会改写 run.bat（原有的另存）；再用 MCDR 启动时，端口已被占用会拦下。")
+          : `已识别 MCDR：原位置接管会改写 ${env.isLinux ? "run.sh" : "run.bat"}（原有的另存）；再用 MCDR 启动时，端口已被占用会拦下。`)
       : "";
     const mcdrNote = mcdrStepText
       ? h("div", { class: "imp-nt is-warn", id: "imp-adopt-mcdr-step" },

@@ -3,6 +3,7 @@
 
 import { isLeft } from "../core/api.js";
 import { h } from "../core/dom.js";
+import { env } from "../core/env.js";
 import * as router from "../core/router.js";
 import { confirm } from "../kit/confirm.js";
 import { createField } from "../kit/field.js";
@@ -69,7 +70,7 @@ export async function openExportDialog(ctx, inst, { local = true } = {}) {
     });
     destField = createField({
       label: "导出位置（留空则存到 MineDeck 缓存目录）",
-      placeholder: "例如 D:\\Exports",
+      placeholder: env.isLinux ? "例如 /var/lib/minedeck/exports" : "例如 D:\\Exports", // Linux 上服务只能写数据目录
       mono: true,
       suffix: pickBtn,
     });

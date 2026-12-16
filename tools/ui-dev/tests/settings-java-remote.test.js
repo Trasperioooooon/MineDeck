@@ -2,6 +2,21 @@
 "use strict";
 
 module.exports = {
+  "Linux：Java 手动添加按 java 程序名提示（例子是 Linux 路径），没选到 java 程序时短报错写「未找到 java」": async t => {
+    await t.state({ platform: "linux" });
+    const page = await t.open("#/settings/java", { host: true });
+    await page.waitForSelector(".sj-add input");
+    await t.until(async () => (await page.getAttribute(".sj-add input", "placeholder")) === "粘贴 java 或 JDK 文件夹的路径",
+      async () => "输入框提示：" + await page.getAttribute(".sj-add input", "placeholder"));
+    const tip = await page.getAttribute(".sj-add", "data-tip");
+    t.ok(tip.includes("/usr/lib/jvm/java-21-openjdk-amd64/bin/java") && !tip.includes("java.exe"), "悬停里的例子：" + tip);
+    t.allowErrors = true;
+    await page.fill(".sj-add input", "/opt/notfound");
+    await page.press(".sj-add input", "Enter");
+    await t.until(() => page.evaluate(() => document.querySelector(".sj-add .sj-msg")?.textContent.trim() === "未找到 java"),
+      async () => "短报错：" + await page.evaluate(() => document.querySelector(".sj-add .sj-msg")?.textContent));
+  },
+
   "Java 运行时：自动检查与坏运行时重下、使用中服务器胶囊与卸载保护、下载卸载、手动添加与分栏宽持久化": async t => {
     await t.state({
       incompleteJavas: [11],

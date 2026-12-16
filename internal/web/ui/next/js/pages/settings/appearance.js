@@ -42,7 +42,7 @@ const ACCENTS = [
 ];
 
 const MODES = [
-  { v: "auto", t: "跟随系统", ic: "monitor", tip: "随 Windows 的浅色 / 深色设置自动切换" },
+  { v: "auto", t: "跟随系统", ic: "monitor", tip: "随系统的浅色 / 深色设置自动切换" },
   { v: "light", t: "浅色", ic: "sun" },
   { v: "dark", t: "深色", ic: "moon" },
 ];
