@@ -120,7 +120,7 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 - **局域网设备要开关**：读的接口（列目录、读文本、下载、最近删除的列表）要全局设置 `lanFilesRead`，写的接口要 `lanFilesWrite`，没开回 403。本机不看开关。开关用 `PUT /api/files/lan` 改（仅本机），现在的值在 `GET /api/info` 的 `config.lanFilesRead`、`config.lanFilesWrite`。
 - **局域网看不到转发密钥**：代理端根目录的 `forwarding.secret`（按文件身份认，换个名字、做了链接也一样）对局域网只能整份替换，不能读、下载、复制、移动、改名、压缩、删除；`velocity.toml`、`config.yml` 里转发密钥那一行对局域网遮成 `***`（读、下载、打包下载里都是遮过的；保存时没改的那行照原文写回）；整个 `.minedeck/` 和 `config/minedeck/` 局域网读不到。局域网打包下载、压缩文件夹时跳过 `forwarding.secret`。
 - **MineDeck 自己的文件只读**：`instance.json`（连同 `.tmp`、`.bak`）、`run.bat`、`run.before-minedeck.bat`、`user_jvm_args.txt`、四份老版本日志配置、`gameai.json`、`gameai-state.json`、`导入待决清单.txt`、整个 `.minedeck/` 和 `config/minedeck/`。不能改、删、改名、移走，也不能往里放东西；动的东西「是它、在它里面、里面有它」都算（比如删 `config` 时里面有 `config/minedeck`）。`.minedeck-creating` 和 MineDeck 的临时文件不出现在列表里。
-- **服务器开着时**（启动中、运行中、停止中都算）：存档文件夹（`level-name` 和它的 `_nether`、`_the_end`）和里面的东西、`mods`、`plugins` 下面的 `.jar`、服务器文件夹根上的 `.jar` 只读；改它们的写操作要求服务器已停止，做的过程中服务器不能启动。往 `mods`、`plugins` 里新放 jar 可以。
+- **服务器开着时**（启动中、运行中、停止中都算）：存档文件夹（`level-name` 和它的 `_nether`、`_the_end`）和里面的东西、`mods`、`plugins` 下面的 `.jar`、服务器文件夹根上的 `.jar` 只读；改它们的写操作要求服务器已停止，做的过程中（往存档里上传、解压、复制时是整个过程）服务器不能启动。往 `mods`、`plugins` 里新放 jar 可以。`server.properties` 读不出来、不知道存档在哪时，开着服一律不能写，停着时所有写都按碰存档算。
 - **和占着这台服务器的任务互斥**：换地图、还原备份、更换构建、重装核心、删除或移出列表、删除或更新插件模组、删除恢复点、打包交接包进行中时，写接口回 400，说正在做什么；写的过程中这些任务开始不了。
 - **名字**：新起的名字（新建、改名、上传、解压、复制和移动的落点）要能在 Windows 上原样用（设备名、结尾的点和空格、`<>:"/\|?*` 都不收），同一层里和已有的只差大小写算重名。
 - **写法**：所有写都是先写新文件再换上去，不在原文件上覆盖写。覆盖已有文件（上传、解压时选了覆盖）前，旧的那份移进「最近删除」。
@@ -135,18 +135,18 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 | POST | `/api/instances/{name}/files/mkdir` | 新建文件夹（`instance.files.mkdir`）：`{path, name}`，`path` 是放在哪一层。返回 `{path}`（新的那一项） |
 | POST | `/api/instances/{name}/files/create` | 新建空文件（`instance.files.create`）：`{path, name}`。返回 `{path}` |
 | POST | `/api/instances/{name}/files/rename` | 改名（`instance.files.rename`）：`{path, name}`，只差大小写的改名可以。返回 `{path}` |
-| POST | `/api/instances/{name}/files/move` | 移动（`instance.files.move`）：`{paths, to}`，最多 1000 项。落点有同名的加「 (2)」这样的编号。返回 `{moved: [{from, to}]}` |
+| POST | `/api/instances/{name}/files/move` | 移动（`instance.files.move`）：`{paths, to}`，最多 1000 项。落点有同名的加「 (2)」这样的编号。返回 `{moved: [{from, to}], count}` |
 | POST | `/api/instances/{name}/files/copy` | 复制（`instance.files.copy`）：`{paths, to}`，后台任务（`kind` 为 `files`），返回 `{taskId}`；同名的加编号；链接跳过，结果里说跳过了几个 |
 | POST | `/api/instances/{name}/files/delete` | 删除（`instance.files.delete`）：`{paths}`，移进 `.minedeck/已删除/文件/<批次>/`，返回 `{id, count, size}` |
 | POST | `/api/instances/{name}/files/zip` | 压缩（`instance.files.zip`）：`{paths}`，在它们所在的那一层生成 zip（一项时叫「名字.zip」，几项时叫「那一层的名字.zip」，重名加编号）。后台任务，返回 `{taskId, path}` |
 | POST | `/api/instances/{name}/files/unzip/check` | 解压前核对（`instance.files.unzip.check`，读）：`{path, to}`，返回 `{to, count, size, conflicts: [路径], refused: [{path, why}]}` |
 | POST | `/api/instances/{name}/files/unzip` | 解压（`instance.files.unzip`）：`{path, to, mode}`，`mode` 是 `overwrite`、`skip`、`rename`（同名的怎么办）。压缩包当不可信输入：用 `internal/zipguard` 打开，条目要过上面的路径规矩，包里的链接、MineDeck 自己的文件、名字不能用的不解；解出来合计不超过 8 GB、10 万个文件。后台任务，返回 `{taskId}` |
 | POST | `/api/instances/{name}/files/upload/check` | 上传前核对（`instance.files.upload.check`，读）：`{path, files: [{name, size}]}`，`name` 可以带子路径（上传文件夹时）。返回 `{to, total, limit, conflicts: [name], refused: [{name, why}]}`，`limit` 是单次上限（4 GB） |
-| POST | `/api/instances/{name}/files/upload?path=&mode=` | 上传（`instance.files.upload`）：multipart，每个文件一段，段名是 `encodeURIComponent(相对路径)`，`mode` 同解压。请求超过 4 GB 回 413。先传进临时文件夹，传完一个放一个；中途断了，传完的留着，没传完的不留半截。返回 `{saved: [路径], skipped: [路径], renamed: [{from, to}], size}` |
+| POST | `/api/instances/{name}/files/upload?path=&mode=` | 上传（`instance.files.upload`）：multipart，每个文件一段，段名是 `encodeURIComponent(相对路径)`，`mode` 同解压。请求超过 4 GB 回 413。先传进临时文件夹，传完一个放一个；中途断了，传完的留着，没传完的不留半截。返回 `{saved: [路径], skipped: [路径], renamed: [{from, to}], size, count}`；放不进来的那几段读完丢掉、记在 `skipped` |
 | GET | `/api/instances/{name}/files/download?path=&path=` | 下载（`instance.files.download`）：一个文件原样下；文件夹或几项一起打成 zip，边打边发（链接跳过）。下载名带服务器名前缀 |
 | POST | `/api/instances/{name}/files/save-as` | 窗口版另存为（`instance.files.saveas`，**仅本机**）：`{paths}`，弹系统「另存为」，返回 `{saved, path?}` / `{saved: false, cancelled: true}`；不是窗口版时 `{saved: false, fallback: true}`，界面改走浏览器下载。同备份的另存为 |
 | GET | `/api/instances/{name}/files/trash` | 最近删除（`instance.files.trash.list`）：`{keep, batches: [{id, at, items, count, size}]}`，新的在前，`items` 是原来的路径（最多列 50 个），保留最近 `keep`（10）次 |
-| POST | `/api/instances/{name}/files/trash/restore` | 恢复一次删除（`instance.files.trash.restore`）：`{id}`，放回原来的位置，原位置已有同名的加编号。返回 `{restored: [{from, to}]}` |
+| POST | `/api/instances/{name}/files/trash/restore` | 恢复一次删除（`instance.files.trash.restore`）：`{id}`，放回原来的位置，原位置已有同名的加编号。返回 `{restored: [{from, to}], count}` |
 | POST | `/api/instances/{name}/files/trash/purge` | 彻底删除一次（`instance.files.trash.purge`）：`{id}`，不顺着链接、目录联接往里删。返回 `{count}` |
 | PUT | `/api/files/lan` | 局域网设备的文件权限（`files.lan.set`，**仅本机**、仅人工）：`{read?, write?}`，打开 `write` 时 `read` 一起打开，关掉 `read` 时 `write` 一起关掉。改了马上生效。返回 `{read, write}` |
 
