@@ -19,6 +19,7 @@ import (
 	"minedeck/internal/frpacct"
 	"minedeck/internal/inst"
 	"minedeck/internal/linkmode"
+	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/ops"
@@ -599,6 +600,19 @@ func checkModpackPortsNonLocal(c *cat, caller ops.Caller, pack *modpack.Pack, re
 	return nil
 }
 
+// mcdrGameDirUnderImports imports/<root>/<sub> 只在 <root> 是 MCDR 根目录、working_directory 正好指向它下面这一层的 <sub> 时才收。
+// 接管时选中 MCDR 根目录会被拦下（mcdr.AdoptBlock），叫人改选里面的游戏文件夹（默认 server）；Linux 远程只能填 imports 下的路径，
+// 没有这一条就走不通。<root> 本身是链接的不收；<sub> 和它里面的链接照下面的全套真实路径检查拦。
+func mcdrGameDirUnderImports(importsRoot, root, sub string) bool {
+	rootDir := filepath.Join(importsRoot, root)
+	st, err := os.Lstat(rootDir)
+	if err != nil || linkmode.IsLink(st.Mode()) || !st.IsDir() {
+		return false
+	}
+	wd, ok := mcdr.RootWorkingSubdir(rootDir)
+	return ok && wd == sub
+}
+
 func validateRemoteAdoptDir(rawDir string) (string, error) {
 	trimmed := strings.TrimSpace(rawDir)
 	if trimmed == "" {
@@ -609,20 +623,35 @@ func validateRemoteAdoptDir(rawDir string) (string, error) {
 	if filepath.IsAbs(trimmed) {
 		cleanDir = filepath.Clean(trimmed)
 	} else {
-		// 非绝对路径仅接受精确写法 imports/<一级子文件夹>（禁前导斜杠、盘符相对路径、./、..、. 与多级子目录）
+		// 非绝对路径仅接受精确写法 imports/<一级子文件夹>（禁前导斜杠、盘符相对路径、./、..、. 与多级子目录），
+		// 外加 imports/<MCDR 根目录>/<它的游戏文件夹> 这一种两层写法，见 mcdrGameDirUnderImports
 		norm := strings.ReplaceAll(trimmed, "\\", "/")
 		if strings.HasPrefix(norm, "/") || filepath.VolumeName(trimmed) != "" {
 			return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
 		}
 		norm = strings.TrimSuffix(norm, "/")
 		parts := strings.Split(norm, "/")
-		if len(parts) != 2 || parts[0] != "imports" || parts[1] == "" || parts[1] == "." || parts[1] == ".." {
+		if (len(parts) != 2 && len(parts) != 3) || parts[0] != "imports" {
 			return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
 		}
-		cleanDir = filepath.Clean(filepath.Join(importsRoot, parts[1]))
+		for _, seg := range parts[1:] {
+			if seg == "" || seg == "." || seg == ".." {
+				return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
+			}
+		}
+		cleanDir = filepath.Clean(filepath.Join(append([]string{importsRoot}, parts[1:]...)...))
 	}
 	rel, err := filepath.Rel(importsRoot, cleanDir)
-	if err != nil || rel == "" || rel == "." || rel == ".." || strings.HasPrefix(rel, "..") || strings.ContainsAny(rel, `/\`) {
+	if err != nil || rel == "" || rel == "." || rel == ".." || strings.HasPrefix(rel, "..") {
+		return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
+	}
+	segs := strings.Split(rel, string(filepath.Separator))
+	for _, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." || strings.ContainsAny(seg, `/\`) {
+			return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
+		}
+	}
+	if len(segs) > 2 || (len(segs) == 2 && !mcdrGameDirUnderImports(importsRoot, segs[0], segs[1])) {
 		return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
 	}
 	if lst, lerr := os.Lstat(cleanDir); lerr != nil {
