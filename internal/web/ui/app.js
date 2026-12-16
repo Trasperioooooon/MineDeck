@@ -1469,6 +1469,7 @@ async function deleteInstance(info) {
   const left = info.adopted ? [...(info.mdFiles || [])] : [];
   const leftNote = info.adopted ? `<div class="del-left">移出后，原文件夹里会留下 MineDeck 写的这些文件：<code>instance.json.bak</code>（MineDeck 的设置，以后接管时会读回来）${left.map(f => `、<code>${esc(f)}</code>`).join("")}。${
     left.includes("run.before-minedeck.bat") ? "原来的启动脚本在 <code>run.before-minedeck.bat</code> 里，想换回去就删掉 <code>run.bat</code>、把它改回这个名字。" : ""}${
+    left.includes("run.before-minedeck.sh") ? "原来的启动脚本在 <code>run.before-minedeck.sh</code> 里，想换回去就删掉 <code>run.sh</code>、把它改回这个名字。" : ""}${
     left.includes("user_jvm_args.before-minedeck.txt") ? "原来的 <code>user_jvm_args.txt</code> 在 <code>user_jvm_args.before-minedeck.txt</code> 里。" : ""}不想要的可以自己删掉。</div>` : "";
   const p = confirmModal({
     title: titleOf(false), danger: true, okText: okText(false), cancelText: "取消", icon: "trash",
@@ -2002,12 +2003,15 @@ async function drawAdopt() {
   let fill = takeFill("adopt"); // 「返回修改」：填回文件夹、重新识别一遍（文件夹里的东西可能变了），识别完再把改过的几项盖上去
   const isLocal = app.local !== false;
   const canManage = Boolean(app.canManage ?? isLocal);
+  // Linux 上启动脚本是 run.sh（同后端 inst.runScriptName），路径例子放在数据目录下（服务只能写数据目录）
+  const isLinux = app.platform === "linux";
+  const [runSh, runBak] = isLinux ? ["run.sh", "run.before-minedeck.sh"] : ["run.bat", "run.before-minedeck.bat"];
   Main().innerHTML = pageHead("接管已有服务器", "接管本机外部服务器：选择服务器所在文件夹即可直接关联。文件留在原地，世界、模组、插件与配置均不改动（端口和别的服务器撞了时，只改 server.properties 里的端口）。", "",
     `<a href="#/create">新建服务器</a>${icon("chevronRight")}<span>接管已有服务器</span>`) + `
     <div class="form-grid">
       <label class="field full"><span>服务器所在的文件夹</span>
         <div class="row" style="gap:8px">
-          <input type="text" id="ad-dir" spellcheck="false" autocomplete="off" style="flex:1" aria-label="服务器所在的文件夹" placeholder="${isLocal ? "如 D:\\MyServer（包含服务端核心或启动文件的文件夹）" : canManage ? "输入 imports/<子文件夹> 路径" : "接管本机服务器仅支持在本机操作"}"${canManage ? "" : " disabled"}>
+          <input type="text" id="ad-dir" spellcheck="false" autocomplete="off" style="flex:1" aria-label="服务器所在的文件夹" placeholder="${isLocal ? (isLinux ? "如 /var/lib/minedeck/imports/MyServer（包含服务端核心或启动文件的文件夹）" : "如 D:\\MyServer（包含服务端核心或启动文件的文件夹）") : canManage ? "输入 imports/<子文件夹> 路径" : "接管本机服务器仅支持在本机操作"}"${canManage ? "" : " disabled"}>
           ${isLocal ? `<button type="button" class="btn" id="ad-browse">${icon("folder")} 浏览…</button>` : ""}
           <button type="button" class="btn primary" id="ad-scan"${canManage ? "" : " disabled"}>${icon("search")} 识别</button>
         </div>
@@ -2064,7 +2068,7 @@ async function drawAdopt() {
       })()}</div></div>
       <div class="hint w-read" id="ad-what" style="margin-bottom:16px;line-height:1.8">
         ${s.managed ? "该文件夹曾由 MineDeck 管理，原有的名称、内存和定时任务配置会自动恢复。<br>" : ""}
-        接管时 MineDeck 只在这个文件夹里写自己的 <code>instance.json</code> 和启动脚本 <code>run.bat</code>。原来就有 <code>run.bat</code> 的，先另存为 <code>run.before-minedeck.bat</code>。别的文件都不动；只有端口和原来的不一样时，才改 <code>server.properties</code> 里端口这一项。<br>
+        接管时 MineDeck 只在这个文件夹里写自己的 <code>instance.json</code> 和启动脚本 <code>${runSh}</code>。原来就有 <code>${runSh}</code> 的，先另存为 <code>${runBak}</code>。别的文件都不动；只有端口和原来的不一样时，才改 <code>server.properties</code> 里端口这一项。<br>
         接管前需先停止原来的服务器，否则启动时端口会冲突。
         <span id="ad-noworld" hidden><br>${icon("info")} 这个文件夹里没看到世界（world），启动后会生成一个新世界。世界放在别处的话，先确认选对了文件夹。</span>
       </div>`;
@@ -4622,7 +4626,7 @@ async function renderDetail(name, path = "console") {
           <select id="jm-java" aria-label="这台服务器用的 Java" aria-describedby="jm-java-hint"><option value="">加载中…</option></select>
           <div class="hint" id="jm-java-hint">新建时已按 Minecraft 版本选好（1.20.1 用 Java 17，1.21 用 21，26.1 起用 25）。整合包要求其他版本时在这里换，和上面的设置一起保存，下次启动生效。本机没有的版本，保存时会先下载一份。</div>
         </label>
-        <div class="hint" style="margin-bottom:14px">自己启动时双击服务器文件夹里的 run.bat（与这里的设置是同一份）。</div>
+        <div class="hint" style="margin-bottom:14px">${appInfo.platform === "linux" ? "自己启动时在服务器文件夹里运行 ./run.sh（与这里的设置是同一份）。" : "自己启动时双击服务器文件夹里的 run.bat（与这里的设置是同一份）。"}</div>
         ${saveBar("保存", liveBarNote())}
       </div>`;
     $("#jm-dir-copy").onclick = e => copyFlash(e.currentTarget, info.dir, "已复制服务器文件夹的路径");
@@ -5006,16 +5010,21 @@ async function renderPolicyTab(body, name, gen, appInfo) {
 }
 
 /* ---------- 视图：联机穿透 ---------- */
-/* 第一次跑樱花隧道前要自己放 frpc（樱花没有稳定的下载直链，见 tunnel/providers.go 的 natfrpProvider.EnsureFrpc）：
-   写成能照着做的几步（可用性走查 R18）。base 是程序数据文件夹（/api/app 的 base），拿不到时写成相对的说法 */
-function natfrpFrpcSteps(base) {
-  const dir = base ? `${base}\\runtimes\\frpc\\natfrp` : "程序数据文件夹里的 runtimes\\frpc\\natfrp";
-  return `<details class="tun-frpc" data-frpc-steps><summary>第一次用樱花：先把 frpc 放好（只要一次）</summary><ol>
-    <li>登录 <a href="https://www.natfrp.com" target="_blank" rel="noopener">樱花（SakuraFrp）</a>的管理面板，打开「软件下载」。</li>
-    <li>下载 frpc 的 Windows amd64 版，得到一个 .exe 文件（下到的是压缩包就先解压）。</li>
-    <li>把这个 exe 放进 <code>${esc(dir)}</code>，文件名用 frpc.exe 或 frpc_windows_amd64.exe 都行。</li>
-    <li>回到这里点「启动」。放过以后又不见了的，多半是被杀毒软件删了，到 Windows 安全中心的「保护历史记录」里恢复。</li>
-  </ol><div class="hint">OpenFrp 和自己的 frps 用的 frpc，MineDeck 会自己下载，不用管。</div></details>`;
+/* 樱花的 frpc（PR #37 起由 MineDeck 按这台电脑的系统从樱花官方自动下载，见 tunnel/providers.go）：说法同新界面
+   「设置 → 内网穿透」的 frpcStepsTip。info 是 /api/app 的结果：base 是程序数据文件夹，拿不到时写成相对的说法；
+   Linux 上没有安全软件隔离文件这回事，「无故消失」那句换成重新启动会重新下载 */
+function natfrpFrpcSteps(info) {
+  const linux = !!info && info.platform === "linux";
+  const base = (info && info.base) || "";
+  const sep = linux || (base.includes("/") && !base.includes("\\")) ? "/" : "\\";
+  const sub = ["runtimes", "frpc", "natfrp"].join(sep);
+  const dir = base ? base.replace(/[\\/]+$/, "") + sep + sub : `程序数据文件夹里的 ${sub}`;
+  return `<details class="tun-frpc" data-frpc-steps><summary>frpc 由 MineDeck 自动下载</summary><ul>
+    <li>启动樱花穿透的隧道时，MineDeck 会按这台电脑的系统从樱花官方下载 frpc，并核对官方给出的校验值，无需自己下载。</li>
+    <li>樱花发布新版本后，下次启动隧道时自动更换；未能更换时继续使用原来的，原因写在隧道日志中。</li>
+    <li>自动下载一直不成功时，可按隧道日志中写明的文件名，从樱花管理面板的「软件下载」下载后放入 <code>${esc(dir)}</code>。</li>
+    <li>${linux ? "若文件无故消失，重新启动隧道时会重新下载。" : "若文件无故消失，多为安全软件误拦截，可在保护历史记录中恢复。"}</li>
+  </ul><div class="hint">OpenFrp 与自建 frps 所需的 frpc 同样由 MineDeck 自动下载。</div></details>`;
 }
 
 async function renderTunnels() {
@@ -5024,7 +5033,6 @@ async function renderTunnels() {
   [insts, appInfo] = await Promise.all([api("/api/instances").catch(() => []), api("/api/app").catch(() => null)]);
   if (stale(gen)) return;
   if (!Array.isArray(insts)) insts = [];
-  const base = (appInfo && appInfo.base) || "";
   Main().innerHTML = pageHead("内网穿透",
     "把这台电脑上的服务器映射到公网，不在同一网络的朋友也能连。服务商可选 OpenFrp、樱花穿透（SakuraFrp），或自己的 frps。",
     `<button class="btn primary" id="tn-toggle" aria-expanded="false" aria-controls="tn-form">${icon("plus")} 添加隧道</button>`, "", "", "tun-summary") + `
@@ -5067,7 +5075,7 @@ async function renderTunnels() {
     $("#tn-cred-label").textContent = { openfrp: "用户密钥（个人中心复制）", natfrp: "访问密钥", custom: "auth token（frps 未设可留空）" }[p];
     $("#tn-help").innerHTML = {
       openfrp: `先到 <a href="https://console.openfrp.net" target="_blank">OpenFrp 控制台</a> 新建一条 TCP 隧道，本地端口填这台服务器的端口。然后把隧道 ID 填到下面，用户密钥在控制台的「个人中心」里复制。`,
-      natfrp: `先到 <a href="https://www.natfrp.com" target="_blank">SakuraFrp</a> 新建一条隧道，把访问密钥和隧道 ID 复制到下面。${natfrpFrpcSteps(base)}`,
+      natfrp: `先到 <a href="https://www.natfrp.com" target="_blank">SakuraFrp</a> 新建一条隧道，把访问密钥和隧道 ID 复制到下面。${natfrpFrpcSteps(appInfo)}`,
       custom: `填你自己的 frps 的地址、端口和 token。公网远程端口是朋友连进来用的端口，本地端口是这台服务器的端口。`,
     }[p];
   };
@@ -5499,7 +5507,7 @@ function setAppearance(body) {
   const draw = () => {
     const a = Appearance.get();
     const theme = document.documentElement.dataset.theme;
-    body.innerHTML = settingsHead("主题模式", "「跟随系统」会随 Windows 的浅色 / 深色设置自动切换。") +
+    body.innerHTML = settingsHead("主题模式", "「跟随系统」会随系统的浅色 / 深色设置自动切换。") +
       `<div class="seg" role="radiogroup" aria-label="主题模式">${["auto", "light", "dark"].map(m =>
         `<button type="button" role="radio" aria-checked="${a.mode === m}" class="${a.mode === m ? "on" : ""}" data-mode="${m}">${icon(MODE_ICON[m])}${MODE_LABEL[m]}</button>`).join("")}</div>` +
       settingsHead("配色方案", "点一下，整个界面都会换。") +
@@ -5730,6 +5738,11 @@ async function setJava(body, info) {
   if (gen !== viewGen) return;
   const isLocal = !info || info.local !== false;
   const canManage = !info || (info.canManage ?? info.local) !== false;
+  // Java 程序的名字同后端 java.exeName：只有 Windows 上是 java.exe（平台不明时照 Windows）
+  const unixJava = !!info && !!info.platform && info.platform !== "windows";
+  const javaAddSub = unixJava ? "粘贴 java 或 JDK 文件夹的路径" : "粘贴 java.exe 或 JDK 文件夹的路径";
+  const javaAddPh = !unixJava ? "如 C:\\Program Files\\Java\\jdk-21\\bin\\java.exe"
+    : info.platform === "linux" ? "如 /usr/lib/jvm/java-21-openjdk-amd64/bin/java" : "如 /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin/java";
   const portList = javas.portable || [];
   const incList = (javas.incomplete || []).filter(m => !portList.some(j => j.major === m));
   const portRows = [
@@ -5747,8 +5760,8 @@ async function setJava(body, info) {
       ((javas.scanned || []).length ? javas.scanned.map(j => riRow({ ico: "coffee", titleHTML: `Java ${j.major} <span class="badge">${esc(j.version)}</span>`, key: j.path })).join("")
         : riRow({ ico: "coffee", title: "本机已安装的 Java", sub: "尚未发现，点下方「重新扫描」或手动添加" })),
       { ico: true }) +
-    group(riRow({ ico: "plus", title: "手动添加", sub: "粘贴 java.exe 或 JDK 文件夹的路径",
-      field: `<input type="text" id="java-path" placeholder="如 C:\\Program Files\\Java\\jdk-21\\bin\\java.exe" aria-label="Java 路径"${isLocal ? "" : " disabled"}><button class="btn" id="java-add"${isLocal ? "" : " disabled"}>添加</button>` }), { ico: true }) +
+    group(riRow({ ico: "plus", title: "手动添加", sub: javaAddSub,
+      field: `<input type="text" id="java-path" placeholder="${esc(javaAddPh)}" aria-label="Java 路径"${isLocal ? "" : " disabled"}><button class="btn" id="java-add"${isLocal ? "" : " disabled"}>添加</button>` }), { ico: true }) +
     `<div class="row" style="margin-top:12px"><button class="btn" id="java-scan">${icon("refresh")} 重新扫描本机 Java</button></div>`;
   body.querySelectorAll("[data-rm-java]").forEach(b => b.onclick = async () => {
     const major = Number(b.dataset.rmJava), isInc = b.dataset.inc === "1";

@@ -4451,13 +4451,13 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
         await page.click('[data-tlog="t2"]'); await settle(400);
         const log2 = await page.textContent("#tlog-t2");
         assert(log2.includes("start proxy success") && !log2.includes("还没有日志"), "有日志时：" + log2);
-        // R18：页顶说清两种加隧道的办法；樱花的 frpc 写成照着做的几步（路径是这台电脑上的）
+        // R18：页顶说清两种加隧道的办法；樱花的 frpc 由 MineDeck 自动下载（同新界面的说法），自己放时的路径是这台电脑上的
         const how = await page.textContent("#tn-how");
         assert(how.includes("添加隧道") && how.includes("隧道 ID 和密钥"), "页顶说明：" + how);
         await page.click("#tn-toggle");
         await page.selectOption("#tn-provider", "natfrp"); await settle(150);
         const steps = await page.textContent("#tn-help [data-frpc-steps]");
-        assert(steps.includes("软件下载") && steps.includes("D:\\MineDeck\\runtimes\\frpc\\natfrp") && steps.includes("点「启动」") && !(await page.textContent("#tn-help")).includes("按提示把 frpc 放好"), "樱花 frpc 的步骤：" + steps);
+        assert(steps.includes("frpc 由 MineDeck 自动下载") && steps.includes("软件下载") && steps.includes("D:\\MineDeck\\runtimes\\frpc\\natfrp") && steps.includes("保护历史记录") && !(await page.textContent("#tn-help")).includes("按提示把 frpc 放好"), "樱花 frpc 的说明：" + steps);
       } finally { await L2({ tunnelsReset: true }); }
     });
 
