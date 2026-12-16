@@ -146,7 +146,7 @@ func TestPermissionMatrix(t *testing.T) {
 			}
 		}
 	}
-	if _, err := f.reg.Do(context.Background(), lan, "t.local", nil); err == nil || err.Error() != "打开目录仅支持在本机操作" {
+	if _, err := f.reg.Do(context.Background(), lan, "t.local", nil); err == nil || err.Error() != LocalOnlyMsg("打开目录仅支持在本机操作") {
 		t.Errorf("仅本机的提示应用操作自己的说法：%v", err)
 	}
 	if _, err := f.reg.Do(context.Background(), ui, "t.none", nil); CodeOf(err) != 404 {
@@ -807,5 +807,20 @@ func TestRemoteAdminAllowlistAndProposalGuard(t *testing.T) {
 	gotExec := execCallers[len(execCallers)-1]
 	if gotExec.Local || !gotExec.RemoteAdmin {
 		t.Fatalf("远程确认后执行上下文应为 Local=false, RemoteAdmin=true，实际 %+v", gotExec)
+	}
+}
+
+// 「仅本机」的提示按平台说去哪儿做：Windows 上原样；Linux 上说经 SSH 转发打开的管理页，别的字不动。
+func TestLocalOnlyMsgByOS(t *testing.T) {
+	for _, msg := range []string{"打开文件夹仅支持在本机操作", "AI 设置仅支持在本机修改（含 Key 和接口地址）"} {
+		if got := localOnlyMsgFor("windows", msg); got != msg {
+			t.Errorf("Windows 上应原样：%q", got)
+		}
+	}
+	if got := localOnlyMsgFor("linux", "打开文件夹仅支持在本机操作"); got != "打开文件夹仅支持在经 SSH 转发打开的管理页里操作" {
+		t.Errorf("Linux：%q", got)
+	}
+	if got := localOnlyMsgFor("linux", "MineDeck 正在退出"); got != "MineDeck 正在退出" {
+		t.Errorf("不是仅本机的话不动：%q", got)
 	}
 }

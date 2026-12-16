@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -120,9 +121,9 @@ func allowBGManage(w http.ResponseWriter, r *http.Request, action string) bool {
 		return false
 	}
 	if isRemoteAdminPlatformAllowed() {
-		writeErr(w, http.StatusForbidden, fmt.Errorf("%s仅支持在本机或远程管理员会话下操作", action))
+		writeErr(w, http.StatusForbidden, errors.New(ops.LocalOnlyMsg(action+"仅支持在本机或远程管理员会话下操作")))
 	} else {
-		writeErr(w, http.StatusForbidden, fmt.Errorf("%s仅支持在本机操作", action))
+		writeErr(w, http.StatusForbidden, errors.New(ops.LocalOnlyMsg(action+"仅支持在本机操作")))
 	}
 	return false
 }

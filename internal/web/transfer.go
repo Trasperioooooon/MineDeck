@@ -143,7 +143,7 @@ func (s *Server) handleTransferExport(w http.ResponseWriter, r *http.Request) {
 		delete(m, "mkdir")
 		if mk {
 			if !callerOf(r).Local {
-				return nil, ops.Errorf(http.StatusForbidden, "新建导出文件夹仅支持在本机操作（远程管理时请在主机上操作）")
+				return nil, &ops.Error{Code: http.StatusForbidden, Err: errors.New(ops.LocalOnlyMsg("新建导出文件夹仅支持在本机操作（远程管理时请在主机上操作）"))}
 			}
 			dest, _ := m["dest"].(string)
 			dir, made, err := transfer.MakeExportDir(s.mgr, name, dest)

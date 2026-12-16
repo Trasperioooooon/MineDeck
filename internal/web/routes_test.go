@@ -240,11 +240,11 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		ollamaCode = 400
 	}
 	remoteAdminAllowed := isRemoteAdminPlatformAllowed()
-	javasRemoveRemoteCode, javasRemoveRemoteErr := 403, "仅支持在本机操作"
+	javasRemoveRemoteCode, javasRemoveRemoteErr := 403, ops.LocalOnlyMsg("仅支持在本机操作")
 	leftoversRemoteCode := 403
-	leftoversDiscardRemoteCode, leftoversDiscardRemoteErr := 403, "仅支持在本机操作"
-	pendingRemoteCode, pendingRemoteErr := 403, "仅支持在本机操作"
-	adoptRemoteErr := "接管已有服务器仅支持在本机操作"
+	leftoversDiscardRemoteCode, leftoversDiscardRemoteErr := 403, ops.LocalOnlyMsg("仅支持在本机操作")
+	pendingRemoteCode, pendingRemoteErr := 403, ops.LocalOnlyMsg("仅支持在本机操作")
+	adoptRemoteErr := ops.LocalOnlyMsg("接管已有服务器仅支持在本机操作")
 	aiProviderRemoteCode := 403
 	if remoteAdminAllowed {
 		javasRemoveRemoteCode, javasRemoveRemoteErr = 400, "没有安装 Java 21 的便携运行时"
@@ -262,8 +262,8 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 	}{
 		{"GET", "/api/app", "", 200, "", nil},
 		{"GET", "/api/bg", "", 200, "", nil},
-		{"POST", "/api/pickdir", "", 403, "文件夹选择仅支持在本机操作（远程管理时请手动填写路径）", []reqOpt{fromLAN}},
-		{"POST", "/api/openpath", `{"path":"C:\\"}`, 403, "打开文件夹仅支持在本机操作", []reqOpt{fromLAN}},
+		{"POST", "/api/pickdir", "", 403, ops.LocalOnlyMsg("文件夹选择仅支持在本机操作（远程管理时请手动填写路径）"), []reqOpt{fromLAN}},
+		{"POST", "/api/openpath", `{"path":"C:\\"}`, 403, ops.LocalOnlyMsg("打开文件夹仅支持在本机操作"), []reqOpt{fromLAN}},
 		{"POST", "/api/openpath", `{"path":"` + strings.ReplaceAll(filepath.Join(app.Base, "nope"), `\`, `\\`) + `"}`, 400, openPathLocalErr, nil},
 		{"POST", "/api/login", `{"password":"wrong"}`, 401, "密码错误", []reqOpt{fromLAN, noToken}},
 		{"POST", "/api/shutdown", "", 200, "", nil},
@@ -286,7 +286,7 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"GET", "/api/builds?core=paper", "", 400, "参数缺失", nil},
 		{"GET", "/api/javas", "", 200, "", nil},
 		{"POST", "/api/javas/scan", "", 200, "", nil},
-		{"POST", "/api/javas/add", `{"path":"C:\\java.exe"}`, 403, "添加本机 Java 仅支持在本机操作", []reqOpt{fromLAN}},
+		{"POST", "/api/javas/add", `{"path":"C:\\java.exe"}`, 403, ops.LocalOnlyMsg("添加本机 Java 仅支持在本机操作"), []reqOpt{fromLAN}},
 		{"POST", "/api/javas/remove", `{"major":21,"confirm":true}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
 		{"POST", "/api/javas/remove", `{"major":21,"confirm":true}`, javasRemoveRemoteCode, javasRemoveRemoteErr, []reqOpt{fromLAN}},
 		{"GET", "/api/creating-leftovers", "", 401, "需要登录", []reqOpt{fromLAN, noToken}},
@@ -344,7 +344,7 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"POST", ip + "/start", "", 400, "找不到这台服务器用的 Java", nil},
 		{"POST", ip + "/stop", "", 400, "服务器未在运行", nil},
 		{"POST", ip + "/kill", "", 400, "服务器未在运行", nil},
-		{"POST", ip + "/opendir?sub=mods", "", 403, "打开文件夹仅支持在本机操作（远程管理时请在主机上操作）", []reqOpt{fromLAN}},
+		{"POST", ip + "/opendir?sub=mods", "", 403, ops.LocalOnlyMsg("打开文件夹仅支持在本机操作（远程管理时请在主机上操作）"), []reqOpt{fromLAN}},
 		{"POST", ip + "/command", `{"cmd":"say hi"}`, 400, "服务器未在运行", nil},
 		{"GET", ip + "/console", "", 200, "", nil},
 		{"GET", ip + "/properties", "", 200, "", nil},
