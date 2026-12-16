@@ -51,7 +51,16 @@ type unreadableError string
 
 func (e unreadableError) Error() string { return string(e) }
 func (e unreadableError) Hint() string {
-	return "保存的密钥无法解开，可能换了电脑或系统账户，请重新填写"
+	return "保存的密钥无法解开，" + UnreadableHintReason() + "，请重新填写"
+}
+
+// UnreadableHintReason 给界面提示（errhint，60 字以内、不带文件名）用的原因：Windows 上照旧；
+// 别的系统上密钥用数据目录里的主密钥文件加密，不绑系统账户，说换了机器或主密钥文件丢了。
+func UnreadableHintReason() string {
+	if prefix == dpapiPrefix {
+		return "可能换了电脑或系统账户"
+	}
+	return "可能换了机器或主密钥文件已丢失"
 }
 
 // UnreadableReason 密文解不开时，按当前平台提示可能的原因。
