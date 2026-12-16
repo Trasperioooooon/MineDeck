@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"os"
@@ -230,10 +231,36 @@ func IsDevBinary(exe, base string) bool {
 	return strings.Contains(base, "go-build") || strings.HasSuffix(low, ".test.exe") || strings.HasSuffix(low, ".test")
 }
 
-func Init() error {
+// EnvDataDir 指定数据目录的环境变量名；命令行参数 -datadir 优先于它，均未设置时使用程序所在目录。
+const EnvDataDir = "MINEDECK_DATA_DIR"
+
+var (
+	dataDirMu     sync.RWMutex
+	customDataDir string
+)
+
+// SetDataDir 设置通过命令行参数 -datadir 指定的数据目录（传空串清除）。
+func SetDataDir(dir string) {
+	dataDirMu.Lock()
+	customDataDir = strings.TrimSpace(dir)
+	dataDirMu.Unlock()
+}
+
+// ResolveDataDir 统一解析本次运行的数据目录：
+// 优先取 -datadir（SetDataDir），其次环境变量 MINEDECK_DATA_DIR，均未设置时退回程序所在目录（开发/测试二进制退回工作目录）。
+func ResolveDataDir() (string, error) {
+	dataDirMu.RLock()
+	flagDir := customDataDir
+	dataDirMu.RUnlock()
+	if flagDir != "" {
+		return filepath.Abs(flagDir)
+	}
+	if envDir := strings.TrimSpace(os.Getenv(EnvDataDir)); envDir != "" {
+		return filepath.Abs(envDir)
+	}
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return "", err
 	}
 	base := filepath.Dir(exe)
 	if IsDevBinary(exe, base) {
@@ -241,11 +268,30 @@ func Init() error {
 			base = wd
 		}
 	}
+	return filepath.Clean(base), nil
+}
+
+func Init() error {
+	base, err := ResolveDataDir()
+	if err != nil {
+		return err
+	}
+	if st, serr := os.Stat(base); serr == nil {
+		if !st.IsDir() {
+			return fmt.Errorf("数据目录位置不是文件夹: %s", base)
+		}
+	} else if !errors.Is(serr, fs.ErrNotExist) {
+		return serr
+	}
 	Base = base
 	RuntimesDir = filepath.Join(base, "runtimes")
 	CacheDir = filepath.Join(base, "cache")
 	ServersDir = filepath.Join(base, "servers")
 	BackupsDir = filepath.Join(base, "backups")
+
+	cfgMu.Lock()
+	cfg = Config{Source: "auto", UpdateRepo: DefaultUpdateRepo}
+	cfgMu.Unlock()
 
 	_, statErr := os.Stat(ConfigFile())
 	had := statErr == nil

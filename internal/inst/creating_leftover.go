@@ -412,7 +412,7 @@ func hasNestedCreatingLink(root string) bool {
 
 func (m *Manager) creatingOrRegistered(dir string) bool {
 	real := realPath(dir)
-	key := dirKeyPrefix + strings.ToLower(real)
+	key := dirKeyPrefix + foldPathKey(real)
 	m.mu.Lock()
 	if m.creating[key] {
 		m.mu.Unlock()
@@ -437,7 +437,7 @@ func (m *Manager) creatingOrRegistered(dir string) bool {
 
 func (m *Manager) acquireLeftoverDelete(dir string) (func(), error) {
 	real := realPath(dir)
-	key := dirKeyPrefix + strings.ToLower(real)
+	key := dirKeyPrefix + foldPathKey(real)
 	m.mu.Lock()
 	if m.creating[key] {
 		m.mu.Unlock()

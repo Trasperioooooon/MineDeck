@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/diskguard"
 	"minedeck/internal/dl"
+	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modinfo"
 	"minedeck/internal/modpack"
@@ -500,6 +502,7 @@ type overrideSink struct {
 	ctx            context.Context
 	dir            string
 	seen           map[string]string // 已经写进来的：不分大小写的路径 → 包里的写法
+	target         map[string]string // Linux 上实际落盘的相对路径（沿用先写或先下载的大小写），保持与 Windows/Mac 一致的单文件覆盖语义
 	notTaken, dups []string
 }
 
@@ -508,7 +511,7 @@ func newOverrideSink(dir string) *overrideSink {
 }
 
 func newOverrideSinkContext(ctx context.Context, dir string) *overrideSink {
-	return &overrideSink{ctx: ctx, dir: dir, seen: map[string]string{}}
+	return &overrideSink{ctx: ctx, dir: dir, seen: map[string]string{}, target: map[string]string{}}
 }
 
 func (s *overrideSink) write(rel string, r io.Reader) error {
@@ -520,15 +523,26 @@ func (s *overrideSink) write(rel string, r io.Reader) error {
 		s.notTaken = append(s.notTaken, rel)
 		return nil
 	}
-	// 只差大小写的两个名字在 Windows 上是同一个文件，后写的会把先写的盖掉。照旧以后一个为准：覆盖目录是一层层写的，
+	// 只差大小写的两个名字在 Windows/Mac 上是同一个文件，后写的会把先写的盖掉。照旧以后一个为准：覆盖目录是一层层写的，
 	// 后一层（server-overrides）本来就是要盖掉前一层（overrides）的，跨层只差大小写时也该它说了算；同一层里的
-	// 只差大小写，包本身就说不清要哪个。不一样的是记下来写进日志，不再悄悄盖掉（v3.1.0 正式版前检查 C-2e）
+	// 只差大小写，包本身就说不清要哪个。不一样的是记下来写进日志，不再悄悄盖掉（v3.1.0 正式版前检查 C-2e）。
+	// Linux 区分大小写，但仍沿用同一套合并语义（写向最先落盘的大小写）：既与 modpackCaseConflicts 告警、dedupeDownloads、
+	// 跨平台交接导出保持一致，又保证 server-overrides/config/A.TOML 能真正覆盖 overrides/config/A.toml 而不留下两份配置。
 	k := winname.Fold(rel)
 	if first, ok := s.seen[k]; ok && first != rel {
 		s.dups = append(s.dups, rel)
 	}
 	s.seen[k] = rel
-	dest := filepath.Join(s.dir, filepath.FromSlash(rel))
+	targetRel := rel
+	if runtime.GOOS == "linux" {
+		if existing, ok := s.target[k]; ok {
+			targetRel = existing
+		} else {
+			targetRel = resolveCaseTarget(s.dir, rel)
+			s.target[k] = targetRel
+		}
+	}
+	dest := filepath.Join(s.dir, filepath.FromSlash(targetRel))
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
@@ -546,6 +560,79 @@ func (s *overrideSink) write(rel string, r io.Reader) error {
 		cerr = werr
 	}
 	return cerr
+}
+
+// resolveCaseTarget 在 Linux 下沿 root 内已有真实目录查找只差大小写的同路径条目：
+// 找到则沿用磁盘上已有的大小写（例如先下载了 config/X.toml、覆盖目录写了 CONFIG/x.toml），
+// 绝不跟随根目录、中间目录或末段文件的符号链接/目录联接。
+func resolveCaseTarget(root, rel string) string {
+	cleanRel := path.Clean(filepath.ToSlash(rel))
+	if cleanRel == "" || cleanRel == "." || strings.HasPrefix(cleanRel, "/") || cleanRel == ".." || strings.HasPrefix(cleanRel, "../") {
+		return cleanRel
+	}
+	rootClean := filepath.Clean(root)
+	if st, err := os.Lstat(rootClean); err != nil || !linkmode.IsPlainDirInfo(st) {
+		return cleanRel
+	}
+	segs := strings.Split(cleanRel, "/")
+	cur := rootClean
+	out := make([]string, 0, len(segs))
+	followDisk := true
+	for i, seg := range segs {
+		if !followDisk {
+			out = append(out, seg)
+			continue
+		}
+		last := i == len(segs)-1
+		cand := filepath.Join(cur, seg)
+		if st, err := os.Lstat(cand); err == nil {
+			out = append(out, seg)
+			if !last && !linkmode.IsPlainDirInfo(st) {
+				followDisk = false
+			}
+			cur = cand
+			continue
+		}
+		ents, err := os.ReadDir(cur)
+		if err != nil {
+			followDisk = false
+			out = append(out, seg)
+			continue
+		}
+		matched := ""
+		for _, e := range ents {
+			if !strings.EqualFold(e.Name(), seg) {
+				continue
+			}
+			next := filepath.Join(cur, e.Name())
+			if !last {
+				if !linkmode.IsPlainDirEntry(e) {
+					continue
+				}
+				if st, err := os.Lstat(next); err != nil || !linkmode.IsPlainDirInfo(st) {
+					continue
+				}
+				matched = e.Name()
+				break
+			}
+			if linkmode.IsLink(e.Type()) {
+				continue
+			}
+			if st, err := os.Lstat(next); err != nil || linkmode.IsLink(st.Mode()) {
+				continue
+			}
+			matched = e.Name()
+			break
+		}
+		if matched == "" {
+			followDisk = false
+			out = append(out, seg)
+			continue
+		}
+		out = append(out, matched)
+		cur = filepath.Join(cur, matched)
+	}
+	return path.Join(out...)
 }
 
 // shortNames 写进任务日志的文件清单：最多列 max 个，多的说一共几个。

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -169,6 +170,176 @@ func TestScrubControl(t *testing.T) {
 	if got := strings.Join(treeOf(t, dir), " "); got != "config/other/x.toml server.properties world/level.dat" {
 		t.Errorf("清完以后剩下的文件不对：%s", got)
 	}
+}
+
+// TestScrubControlSymlinkSafetyAndMarkerKept ScrubControlFiles 绝不跟随符号链接/目录联接往目录外删
+// （覆盖小写 config、大写 Config、末段控制目录链接及 dir 本身为链接），且保留 .minedeck-creating 创建记号。
+func TestScrubControlSymlinkSafetyAndMarkerKept(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		mkJunction := func(link, target string) {
+			t.Helper()
+			if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+				low := strings.ToLower(string(out))
+				if strings.Contains(low, "privilege") || strings.Contains(low, "not support") || strings.Contains(low, "权限") || strings.Contains(low, "不支持") {
+					t.Skipf("建不了目录联接：%v %s", err, out)
+				}
+				t.Fatalf("建不了目录联接：%v %s", err, out)
+			}
+			t.Cleanup(func() { _ = os.Remove(link) })
+		}
+		for _, cfgName := range []string{"config", "Config"} {
+			t.Run("junction_"+cfgName, func(t *testing.T) {
+				outside := t.TempDir()
+				keep := filepath.Join(outside, "minedeck", "secret.txt")
+				writeFile(t, keep, "do-not-delete")
+				logsOut := t.TempDir()
+				keepLog := filepath.Join(logsOut, "stay.txt")
+				writeFile(t, keepLog, "stay")
+
+				dir := t.TempDir()
+				writeFile(t, filepath.Join(dir, inst.CreatingMarker), "half\n")
+				mkJunction(filepath.Join(dir, cfgName), outside)
+				mkJunction(filepath.Join(dir, "logs"), logsOut)
+				inst.ScrubControlFiles(dir)
+
+				if _, err := os.Lstat(filepath.Join(dir, inst.CreatingMarker)); err != nil {
+					t.Errorf("ScrubControlFiles 不该删掉 %s：%v", inst.CreatingMarker, err)
+				}
+				if b, err := os.ReadFile(keep); err != nil || string(b) != "do-not-delete" {
+					t.Errorf("绝不能顺着 %s 目录联接删掉外部 minedeck 目录：%v %q", cfgName, err, b)
+				}
+				if _, err := os.Lstat(filepath.Join(dir, "logs")); !os.IsNotExist(err) {
+					t.Errorf("控制目录位置的目录联接本身应被移除：%v", err)
+				}
+				if b, err := os.ReadFile(keepLog); err != nil || string(b) != "stay" {
+					t.Errorf("移除控制目录联接绝不能影响外部目标目录：%v %q", err, b)
+				}
+			})
+		}
+		t.Run("junction_root_dir", func(t *testing.T) {
+			outside := t.TempDir()
+			keepFiles := []string{
+				filepath.Join(outside, "instance.json"),
+				filepath.Join(outside, "logs", "latest.log"),
+				filepath.Join(outside, "config", "minedeck", "secret.txt"),
+			}
+			for _, f := range keepFiles {
+				writeFile(t, f, "keep-root")
+			}
+			linkDir := filepath.Join(t.TempDir(), "root-link")
+			mkJunction(linkDir, outside)
+
+			inst.ScrubControlFiles(linkDir)
+			inst.ScrubControlFiles(linkDir + string(os.PathSeparator))
+
+			for _, f := range keepFiles {
+				if b, err := os.ReadFile(f); err != nil || string(b) != "keep-root" {
+					t.Errorf("dir 本身为目录联接时绝不能删外部文件 %s：%v %q", f, err, b)
+				}
+			}
+		})
+		return
+	}
+
+	for _, tc := range []struct {
+		name     string
+		cfgName  string
+		rootLink string
+		logsName string
+	}{
+		{"lowercase_config", "config", "instance.json", "logs"},
+		{"uppercase_Config", "Config", "Instance.JSON", "Logs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outside := t.TempDir()
+			keep := filepath.Join(outside, "minedeck", "secret.txt")
+			writeFile(t, keep, "do-not-delete")
+			keepFile := filepath.Join(outside, "keep.txt")
+			writeFile(t, keepFile, "stay")
+			logsOut := t.TempDir()
+			keepLog := filepath.Join(logsOut, "stay.txt")
+			writeFile(t, keepLog, "stay-log")
+
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, inst.CreatingMarker), "half\n")
+			if err := os.Symlink(outside, filepath.Join(dir, tc.cfgName)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(keepFile, filepath.Join(dir, tc.rootLink)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(logsOut, filepath.Join(dir, tc.logsName)); err != nil {
+				t.Fatal(err)
+			}
+			inst.ScrubControlFiles(dir)
+
+			if _, err := os.Lstat(filepath.Join(dir, inst.CreatingMarker)); err != nil {
+				t.Errorf("ScrubControlFiles 不该删掉 %s：%v", inst.CreatingMarker, err)
+			}
+			if _, err := os.Lstat(filepath.Join(dir, tc.rootLink)); !os.IsNotExist(err) {
+				t.Errorf("顶层控制文件名符号链接 %s 本身应被移除：%v", tc.rootLink, err)
+			}
+			if _, err := os.Lstat(filepath.Join(dir, tc.logsName)); !os.IsNotExist(err) {
+				t.Errorf("顶层控制目录名符号链接 %s 本身应被移除：%v", tc.logsName, err)
+			}
+			if b, err := os.ReadFile(keepFile); err != nil || string(b) != "stay" {
+				t.Errorf("符号链接指向的外部文件绝不能受影响：%v %q", err, b)
+			}
+			if b, err := os.ReadFile(keepLog); err != nil || string(b) != "stay-log" {
+				t.Errorf("控制目录符号链接指向的外部目录绝不能受影响：%v %q", err, b)
+			}
+			if b, err := os.ReadFile(keep); err != nil || string(b) != "do-not-delete" {
+				t.Errorf("绝不能顺着 %s 符号链接删掉外部 minedeck 目录：%v %q", tc.cfgName, err, b)
+			}
+		})
+	}
+
+	t.Run("nested_minedeck_symlink", func(t *testing.T) {
+		outside := t.TempDir()
+		keep := filepath.Join(outside, "secret.txt")
+		writeFile(t, keep, "keep-nested")
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(dir, "config", "MineDeck")); err != nil {
+			t.Fatal(err)
+		}
+		inst.ScrubControlFiles(dir)
+
+		if _, err := os.Lstat(filepath.Join(dir, "config", "MineDeck")); !os.IsNotExist(err) {
+			t.Errorf("config/MineDeck 符号链接本身应被移除：%v", err)
+		}
+		if b, err := os.ReadFile(keep); err != nil || string(b) != "keep-nested" {
+			t.Errorf("绝不能顺着 config/MineDeck 符号链接删掉外部目录：%v %q", err, b)
+		}
+	})
+
+	t.Run("dir_itself_is_symlink", func(t *testing.T) {
+		outside := t.TempDir()
+		keepFiles := []string{
+			filepath.Join(outside, "instance.json"),
+			filepath.Join(outside, "RUN.bat"),
+			filepath.Join(outside, "logs", "latest.log"),
+			filepath.Join(outside, "config", "minedeck", "secret.txt"),
+		}
+		for _, f := range keepFiles {
+			writeFile(t, f, "keep-root")
+		}
+		linkDir := filepath.Join(t.TempDir(), "dir-link")
+		if err := os.Symlink(outside, linkDir); err != nil {
+			t.Fatal(err)
+		}
+
+		inst.ScrubControlFiles(linkDir)
+		inst.ScrubControlFiles(linkDir + "/")
+
+		for _, f := range keepFiles {
+			if b, err := os.ReadFile(f); err != nil || string(b) != "keep-root" {
+				t.Errorf("dir 本身为符号链接时绝不能删外部文件 %s：%v %q", f, err, b)
+			}
+		}
+	})
 }
 
 // TestExtractSlimKeepsCore 瘦身模式：服务端核心是导入时刚下载、校验过的，包里的东西顶不掉它，也不能预先埋在它的地盘上。

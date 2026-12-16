@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -126,9 +127,14 @@ func TestModpackImportListsCaseConflictsAndSkipped(t *testing.T) {
 			t.Errorf("第 %d 组：%q，应为 %q", k+1, w.Items[k].Name, want)
 		}
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
 		if b := mustRead(t, filepath.Join(dir, "config", "X.toml")); b != "覆盖的" {
 			t.Errorf("留下的内容应和结果里说的一样，是覆盖文件夹里那份：%q", b)
+		}
+		if runtime.GOOS == "linux" {
+			if _, err := os.Stat(filepath.Join(dir, "CONFIG")); !os.IsNotExist(err) {
+				t.Errorf("Linux 上覆盖目录应沿用已下载文件的目录大小写，不另留 CONFIG 目录：%v", err)
+			}
 		}
 	}
 
@@ -237,5 +243,224 @@ func TestModpackImportFailureDropsResultWarnings(t *testing.T) {
 		if w.Kind == "import-case" || w.Kind == "import-skipped" {
 			t.Fatalf("失败以后不该留着这条结果：%+v", w)
 		}
+	}
+}
+
+// 覆盖目录里有跨目录大小写不同的写入（先 config/sub1/a.txt 再 CONFIG/sub2/b.txt）：
+// Linux 上同样沿用先落盘的目录大小写写进同一套目录树，并保持与 Windows/Mac 一致的合并结果。
+func TestOverrideSinkMergesParentDirCaseAcrossWrites(t *testing.T) {
+	z := zipOrdered(t, [][2]string{
+		{"overrides/config/sub1/a.txt", "a1"},
+		{"server-overrides/CONFIG/sub2/b.txt", "b1"},
+		{"server-overrides/CONFIG/sub1/A.TXT", "a2"},
+	})
+	dir := t.TempDir()
+	sink := newOverrideSink(dir)
+	if err := modpack.ExtractOverrides(&modpack.Pack{ZipPath: z, OverrideDirs: []string{"overrides", "server-overrides"}}, dir, sink.write); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRead(t, filepath.Join(dir, "config", "sub1", "a.txt")); got != "a2" {
+		t.Errorf("跨层只差大小写应以后写的为准：%q", got)
+	}
+	if got := mustRead(t, filepath.Join(dir, "config", "sub2", "b.txt")); got != "b1" {
+		t.Errorf("跨层同目录大小写不同的另一个文件应落入 config/sub2：%q", got)
+	}
+	if runtime.GOOS == "linux" {
+		if ents := dirNames(t, dir); !slices.Equal(ents, []string{"config"}) {
+			t.Errorf("Linux 上不应额外生成 CONFIG 目录：%q", ents)
+		}
+		if ents := dirNames(t, filepath.Join(dir, "config", "sub1")); !slices.Equal(ents, []string{"a.txt"}) {
+			t.Errorf("Linux 上 sub1 里只应留下一份 a.txt：%q", ents)
+		}
+	}
+}
+
+// resolveCaseTarget 与 overrideSink 在大小写模糊匹配时绝不能拐进符号链接或目录联接导致越界覆写外部文件
+// （覆盖中间目录段、嵌套子目录段、末段文件、悬空末段链接以及根目录本身为链接）。
+func TestOverrideSinkAndResolveCaseTargetSymlinkSafety(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		outside := t.TempDir()
+		writeTree(t, outside, map[string]string{"Config/X.toml": "outside"})
+		linkRoot := filepath.Join(t.TempDir(), "root-link")
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", linkRoot, outside).CombinedOutput(); err != nil {
+			skipOrFailJunction(t, err, out)
+		}
+		t.Cleanup(func() { _ = os.Remove(linkRoot) })
+		if got := resolveCaseTarget(linkRoot, "config/x.toml"); got != "config/x.toml" {
+			t.Errorf("根目录为目录联接时不应沿外部目录折算大小写：got %q", got)
+		}
+		if got := resolveCaseTarget(linkRoot+string(os.PathSeparator), "config/x.toml"); got != "config/x.toml" {
+			t.Errorf("根目录带尾斜杠为目录联接时不应沿外部目录折算大小写：got %q", got)
+		}
+
+		dir := t.TempDir()
+		cfgLink := filepath.Join(dir, "Config")
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", cfgLink, outside).CombinedOutput(); err != nil {
+			skipOrFailJunction(t, err, out)
+		}
+		t.Cleanup(func() { _ = os.Remove(cfgLink) })
+		if got := resolveCaseTarget(dir, "config/escaped.toml"); got != "config/escaped.toml" {
+			t.Errorf("中间目录为目录联接时不应折算到联接名：got %q", got)
+		}
+		return
+	}
+
+	t.Run("intermediate_dir_case_symlink", func(t *testing.T) {
+		outside := t.TempDir()
+		dir := t.TempDir()
+		if err := os.Symlink(outside, filepath.Join(dir, "Config")); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolveCaseTarget(dir, "config/escaped.toml"); got != "config/escaped.toml" {
+			t.Fatalf("中间目录为异大小写符号链接时不应折算到 Config：got %q", got)
+		}
+		if runtime.GOOS == "linux" {
+			if err := newOverrideSink(dir).write("config/escaped.toml", strings.NewReader("payload")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(filepath.Join(outside, "escaped.toml")); !os.IsNotExist(err) {
+				t.Fatalf("绝不能顺着异大小写符号链接 Config 写进外部目录：%v", err)
+			}
+			if got := mustRead(t, filepath.Join(dir, "config", "escaped.toml")); got != "payload" {
+				t.Fatalf("应写入实例内真实目录 config/escaped.toml：%q", got)
+			}
+		}
+	})
+
+	t.Run("nested_intermediate_case_symlink", func(t *testing.T) {
+		outside := t.TempDir()
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "Config"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(dir, "Config", "Sub")); err != nil {
+			t.Fatal(err)
+		}
+		got := resolveCaseTarget(dir, "config/sub/escaped.toml")
+		if strings.Contains(got, "/Sub/") {
+			t.Fatalf("嵌套中间目录为异大小写符号链接时不应折算到 Sub：got %q", got)
+		}
+		if runtime.GOOS == "linux" {
+			if got != "Config/sub/escaped.toml" {
+				t.Fatalf("外层真实目录应折算为 Config、内层符号链接应保持原段 sub：got %q", got)
+			}
+			if err := newOverrideSink(dir).write("config/sub/escaped.toml", strings.NewReader("nested")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(filepath.Join(outside, "escaped.toml")); !os.IsNotExist(err) {
+				t.Fatalf("绝不能顺着嵌套符号链接 Config/Sub 写进外部目录：%v", err)
+			}
+			if b := mustRead(t, filepath.Join(dir, "Config", "sub", "escaped.toml")); b != "nested" {
+				t.Fatalf("应写入真实子目录 Config/sub/escaped.toml：%q", b)
+			}
+		}
+	})
+
+	t.Run("leaf_file_case_symlink", func(t *testing.T) {
+		outside := t.TempDir()
+		secret := filepath.Join(outside, "secret.toml")
+		if err := os.WriteFile(secret, []byte("keep-outside"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(secret, filepath.Join(dir, "config", "X.toml")); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolveCaseTarget(dir, "config/x.toml"); got != "config/x.toml" {
+			t.Fatalf("末段为异大小写符号链接时不应折算到 X.toml：got %q", got)
+		}
+		if runtime.GOOS == "linux" {
+			if err := newOverrideSink(dir).write("config/x.toml", strings.NewReader("override")); err != nil {
+				t.Fatal(err)
+			}
+			if got := mustRead(t, secret); got != "keep-outside" {
+				t.Fatalf("绝不能顺着末段异大小写符号链接覆写外部文件：%q", got)
+			}
+			if got := mustRead(t, filepath.Join(dir, "config", "x.toml")); got != "override" {
+				t.Fatalf("应写入实例内独立文件 config/x.toml：%q", got)
+			}
+		}
+	})
+
+	t.Run("leaf_dangling_case_symlink", func(t *testing.T) {
+		outside := t.TempDir()
+		missing := filepath.Join(outside, "should-not-create.toml")
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(missing, filepath.Join(dir, "config", "Dangling.toml")); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolveCaseTarget(dir, "config/dangling.toml"); got != "config/dangling.toml" {
+			t.Fatalf("末段为悬空异大小写符号链接时不应折算到 Dangling.toml：got %q", got)
+		}
+		if runtime.GOOS == "linux" {
+			if err := newOverrideSink(dir).write("config/dangling.toml", strings.NewReader("local")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(missing); !os.IsNotExist(err) {
+				t.Fatalf("绝不能顺着悬空符号链接在外部目录建文件：%v", err)
+			}
+			if got := mustRead(t, filepath.Join(dir, "config", "dangling.toml")); got != "local" {
+				t.Fatalf("应写入实例内文件 config/dangling.toml：%q", got)
+			}
+		}
+	})
+
+	t.Run("root_itself_is_symlink", func(t *testing.T) {
+		outside := t.TempDir()
+		writeTree(t, outside, map[string]string{"Config/X.toml": "outside"})
+		linkRoot := filepath.Join(t.TempDir(), "root-link")
+		if err := os.Symlink(outside, linkRoot); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolveCaseTarget(linkRoot, "config/x.toml"); got != "config/x.toml" {
+			t.Fatalf("根目录为符号链接时不应沿外部目录折算大小写：got %q", got)
+		}
+		if got := resolveCaseTarget(linkRoot+"/", "config/x.toml"); got != "config/x.toml" {
+			t.Fatalf("根目录带尾斜杠为符号链接时不应沿外部目录折算大小写：got %q", got)
+		}
+	})
+
+	if runtime.GOOS == "linux" {
+		t.Run("skips_symlink_and_matches_real_sibling", func(t *testing.T) {
+			outside := t.TempDir()
+			secret := filepath.Join(outside, "secret.toml")
+			if err := os.WriteFile(secret, []byte("keep-outside"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			if err := os.Symlink(outside, filepath.Join(dir, "Config")); err != nil {
+				t.Fatal(err)
+			}
+			writeTree(t, dir, map[string]string{"cOnfig/x.TOML": "old"})
+			if err := os.Symlink(secret, filepath.Join(dir, "cOnfig", "X.toml")); err != nil {
+				t.Fatal(err)
+			}
+
+			sink := newOverrideSink(dir)
+			if err := sink.write("config/a.toml", strings.NewReader("new-a")); err != nil {
+				t.Fatal(err)
+			}
+			if err := sink.write("config/x.toml", strings.NewReader("new-x")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(filepath.Join(outside, "a.toml")); !os.IsNotExist(err) {
+				t.Fatalf("存在同名真实目录时绝不能拐进符号链接 Config：%v", err)
+			}
+			if got := mustRead(t, filepath.Join(dir, "cOnfig", "a.toml")); got != "new-a" {
+				t.Fatalf("应跳过符号链接 Config 落进真实目录 cOnfig：%q", got)
+			}
+			if got := mustRead(t, secret); got != "keep-outside" {
+				t.Fatalf("存在同名真实文件时绝不能拐进符号链接 X.toml：%q", got)
+			}
+			if got := mustRead(t, filepath.Join(dir, "cOnfig", "x.TOML")); got != "new-x" {
+				t.Fatalf("应跳过符号链接 X.toml 覆写真实文件 cOnfig/x.TOML：%q", got)
+			}
+		})
 	}
 }

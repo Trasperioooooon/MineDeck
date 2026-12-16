@@ -60,6 +60,22 @@ jobs:
       - name: go test
         run: go test ./... -count=1
 
+  # Linux 无界面版：守着 Linux 上 vet 干净、编得过、Go 测试都过。
+  go-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27"
+          check-latest: true
+      - name: go vet
+        run: go vet ./...
+      - name: go build
+        run: go build ./...
+      - name: go test
+        run: go test ./... -count=1
+
   # 检查内置伙伴与音乐语音桥接模组 jar 与源码是否一致（需在 Linux 上跑 gradle / javac，不改动上面 windows / macos 两个任务）。
   embedded-jars:
     runs-on: ubuntu-latest
