@@ -344,7 +344,7 @@ export function mount(ctx, shell) {
     if (x.link) { ln = h("span", { class: "fm-lnk", html: icon("link") }); setTip(ln, x.link === "inside" ? "链接，指向服务器文件夹里面" : "链接指向服务器文件夹以外，不能打开"); }
     const more = h("button", { type: "button", class: "fm-more", "data-fm": "more", "aria-label": "更多操作", "aria-haspopup": "menu", html: icon("more") });
     setTip(more, "更多操作");
-    const row = h("div", { class: "fm-row" + (on ? " is-on" : "") + (x.lock ? " is-locked" : ""), role: "row", "aria-selected": String(on), "data-n": x.name, "data-k": x.dir ? "dir" : "file" },
+    const row = h("div", { class: "fm-row" + (on ? " is-on" : "") + (x.lock ? " is-locked" : ""), role: "row", "aria-selected": String(on), "data-n": x.name, "data-k": x.dir ? "dir" : "file", draggable: "true" },
       h("span", { class: "fm-cbw" }, cb),
       h("span", { class: "fm-ic", html: icon(iconOf(x)) }),
       h("span", { class: "fm-nmw" }, nm, lk, ln),
@@ -1021,7 +1021,7 @@ export function mount(ctx, shell) {
       const row = h("div", { class: "fm-nd" + (target === rel ? " is-on" : "") + (n.open && has ? " is-open" : ""), role: "treeitem", "data-p": rel,
         "aria-selected": String(target === rel), "aria-disabled": why ? "true" : undefined });
       row.style.paddingLeft = `${4 + lvl * 18}px`;
-      const tw = h("span", { class: "fm-twist" }, has && rel && !n.why ? ico("chevronRight") : null);
+      const tw = h("span", { class: "fm-twist" }, has && !n.why ? ico("chevronRight") : null);
       row.append(tw, ico("folder"), h("span", { class: rel ? "fm-mono" : "", text: rel ? n.parts[n.parts.length - 1] : "服务器文件夹" }));
       if (why) setTip(row, why);
       return row;
@@ -1073,9 +1073,9 @@ export function mount(ctx, shell) {
   }
 
   // ---- 后台任务（复制、压缩、解压）：栏底下一条进度，做完只把新的那几行加进列表 ----
-  async function runTask(taskId, what) {
+  async function runTask(taskId, what, name = "") {
     let snap = null;
-    prog = { what, i: 0, n: 0, name: "", done: 0, total: 0, canCancel: false,
+    prog = { what, i: 0, n: 0, name, done: 0, total: 0, canCancel: false,
       cancel: async () => {
         try { await ctx.api.post(`/api/tasks/${enc(taskId)}/cancel`); } catch (e) { if (isLeft(e)) throw e; toastErr(`无法取消${what}`, e); }
       } };
@@ -1087,7 +1087,7 @@ export function mount(ctx, shell) {
         if (!prog) break;
         prog.done = Number(snap.done) || 0;
         prog.total = Number(snap.total) || 0;
-        prog.name = snap.label && snap.label !== snap.title ? snap.label : "";
+        if (snap.label && snap.label !== snap.title) prog.name = snap.label;
         const can = !!snap.canCancel && !snap.ended && !snap.cancelling;
         if (can !== prog.canCancel) { prog.canCancel = can; footKey = ""; }
         paintFoot();
@@ -1108,6 +1108,24 @@ export function mount(ctx, shell) {
   // 做完以后重取这一层：比做之前多出来的就是新的，只把它们淡进来（接口不回新名字，同名加了编号的也认得出）
   const reloadAdding = before => refreshList({ before: new Set(before) });
 
+  // 移过去：移走的行往右划掉（菜单、批量的「移动到…」和把行拖到文件夹上都走这里）
+  async function moveTo(names, to) {
+    let res;
+    try {
+      res = await ctx.api.post(`${API}/move`, { paths: names.map(relOf), to });
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      toastErr("无法移动", e);
+      return;
+    }
+    const gone = new Set(names);
+    if (listing && to !== path.join("/")) listing.entries = entries().filter(x => !gone.has(x.name));
+    for (const n of gone) sel.delete(n);
+    paintRows();
+    paintActs();
+    flash(`已移动 ${(res && res.moved || names).length} 项到 ${to || "服务器文件夹"}`);
+    ctx.run(() => refreshList());
+  }
   async function copyOrMove(names, move) {
     if (!names.length) return;
     const to = await pickDir({
@@ -1119,26 +1137,9 @@ export function mount(ctx, shell) {
       sayTo: move ? "移动到" : "复制到",
     });
     if (to === null) return;
+    if (move) { await moveTo(names, to); return; }
     const paths = names.map(relOf);
     const where = to || "服务器文件夹";
-    if (move) {
-      let res;
-      try {
-        res = await ctx.api.post(`${API}/move`, { paths, to });
-      } catch (e) {
-        if (isLeft(e)) throw e;
-        toastErr("无法移动", e);
-        return;
-      }
-      const gone = new Set(names);
-      if (listing && to !== path.join("/")) listing.entries = entries().filter(x => !gone.has(x.name));
-      for (const n of gone) sel.delete(n);
-      paintRows();
-      paintActs();
-      flash(`已移动 ${(res && res.moved || names).length} 项到 ${where}`);
-      ctx.run(() => refreshList());
-      return;
-    }
     let res;
     try {
       res = await ctx.api.post(`${API}/copy`, { paths, to });
@@ -1150,7 +1151,7 @@ export function mount(ctx, shell) {
     sel.clear();
     paintSel();
     const before = entries().map(x => x.name);
-    const r = await runTask(res.taskId, "复制");
+    const r = await runTask(res.taskId, "复制", names.length === 1 ? names[0] : `${names.length} 项`);
     if (!r) { ctx.run(() => refreshList()); return; }
     if (to === path.join("/")) await reloadAdding(before);
     const skipped = Number(r.skipped) || 0;
@@ -1171,7 +1172,7 @@ export function mount(ctx, shell) {
     paintSel();
     const before = entries().map(x => x.name);
     const here = path.join("/");
-    const r = await runTask(res.taskId, "压缩");
+    const r = await runTask(res.taskId, "压缩", String(res.path || "").split("/").pop());
     if (!r) { ctx.run(() => refreshList()); return; }
     if (path.join("/") === here) await reloadAdding(before);
     const made = String(r.path || res.path || "").split("/").pop();
@@ -1250,7 +1251,7 @@ export function mount(ctx, shell) {
     }
     const before = entries().map(x => x.name);
     const here = path.join("/");
-    const r = await runTask(res.taskId, "解压");
+    const r = await runTask(res.taskId, "解压", name);
     if (!r) { ctx.run(() => refreshList()); return; }
     if (path.join("/") === here && (r.to ?? to) === here) await reloadAdding(before);
     else ctx.run(() => refreshList());
@@ -1512,6 +1513,58 @@ export function mount(ctx, shell) {
     document.body.append(ptAnchor);
     rowMenu(row.dataset.n, ptAnchor);
   });
+  // 把行拖到列表里的某个文件夹上：移过去（选着的几行一起；拖的是没选的那一行就只移它）。
+  // 和从资源管理器拖文件进来分得开：这里的 dataTransfer 里没有 Files
+  const MOVE_TYPE = "application/x-minedeck-move";
+  let dragMove = null;
+  let dropRow = null;
+  const setDropRow = el => {
+    if (dropRow === el) return;
+    if (dropRow) dropRow.classList.remove("is-drop");
+    dropRow = el;
+    if (el) el.classList.add("is-drop");
+  };
+  const dirTarget = e => {
+    const t = e.target instanceof Element ? e.target : null;
+    const r = t && t.closest('.fm-row[data-k="dir"][data-n]');
+    if (!r || !dragMove || dragMove.includes(r.dataset.n)) return null;
+    const x = entryOf(r.dataset.n);
+    return x && !x.read && x.link !== "outside" ? r : null;
+  };
+  colEl.addEventListener("dragstart", e => {
+    const t = e.target instanceof Element ? e.target : null;
+    const r = t && t.closest(".fm-row[data-n]");
+    if (!r || view !== "list" || edit || r.classList.contains("is-edit")) { if (r) e.preventDefault(); return; }
+    const moving = sel.has(r.dataset.n) ? [...sel] : [r.dataset.n];
+    const items = moving.map(entryOf).filter(Boolean);
+    const why = writeHold() || firstOf(items, "lock") || (items.some(x => x.link) ? "链接请在资源管理器里处理" : "");
+    if (why) { e.preventDefault(); showTip(r.querySelector(".fm-nm") || r, why); return; }
+    dragMove = moving;
+    if (e.dataTransfer) {
+      e.dataTransfer.setData(MOVE_TYPE, moving.join("\n"));
+      e.dataTransfer.effectAllowed = "move";
+    }
+  });
+  colEl.addEventListener("dragover", e => {
+    if (!dragMove) return;
+    const r = dirTarget(e);
+    setDropRow(r);
+    if (!r) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+  });
+  colEl.addEventListener("drop", e => {
+    if (!dragMove) return;
+    const r = dirTarget(e);
+    const moving = dragMove;
+    dragMove = null;
+    setDropRow(null);
+    if (!r) return;
+    e.preventDefault();
+    ctx.run(() => moveTo(moving, relOf(r.dataset.n)));
+  });
+  colEl.addEventListener("dragend", () => { dragMove = null; setDropRow(null); });
+
   colEl.addEventListener("keydown", e => {
     const t = e.target instanceof Element ? e.target : null;
     if (!t || view !== "list") return;

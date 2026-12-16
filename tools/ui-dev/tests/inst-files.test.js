@@ -549,4 +549,56 @@ module.exports = {
     await t.until(async () => (await tipShown(p2)) === "仅可在开服电脑上修改", "点了弹原因");
     t.eq(await p2.getAttribute('[data-sr-act="fread"] [role="switch"]', "aria-checked"), "false", "没拨动");
   },
+  "把行拖到列表里的文件夹上就移过去；锁着的拖不动、说原因": async t => {
+    const page = await openFiles(t, FORGE);
+    const drag = (from, to) => page.evaluate(([a, b]) => {
+      const dt = new DataTransfer();
+      const src = document.querySelector(`.fm-row[data-n="${a}"]`), dst = document.querySelector(`.fm-row[data-n="${b}"]`);
+      const start = new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt });
+      src.dispatchEvent(start);
+      if (start.defaultPrevented) return "refused";
+      const over = new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt });
+      dst.dispatchEvent(over);
+      const marked = dst.classList.contains("is-drop");
+      dst.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+      src.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: dt }));
+      return over.defaultPrevented && marked ? "moved" : "not-target";
+    }, [from, to]);
+    t.eq(await drag("run.sh", "defaultconfigs"), "moved", "拖到文件夹上接得住");
+    await t.until(async () => !(await names(page)).includes("run.sh"), "那一行划掉");
+    t.ok(node(t.mock.state, FORGE, "defaultconfigs/run.sh"), "后端移过去了");
+    t.eq(await page.locator(".fm-row.is-drop").count(), 0, "放下以后不留标记");
+    t.eq(await drag("eula.txt", "banned-ips.json"), "not-target", "拖到文件上不算");
+    t.eq(await drag("instance.json", "defaultconfigs"), "refused", "MineDeck 自己的文件拖不动");
+    await t.until(async () => (await tipShown(page)).includes("仅可查看和下载"), "说原因");
+  },
+
+  "打开服务器文件夹（只有本机能用）；链接标出来，指到外面的点不进去；读不出来的文件夹写原因、能重试": async t => {
+    t.allowErrors = true; // 文件夹被别处删掉以后列目录回 404，控制台会记一条
+    const now = Date.parse("2026-12-15T10:00:00+08:00");
+    await t.state({ files: { tree: { [FORGE]: [
+      { n: "inner", d: true, t: now, c: [{ n: "a.txt", s: 3, t: now, text: "a\n" }] },
+      { n: "shared", d: true, t: now, link: "inside", c: [] },
+      { n: "elsewhere", d: true, t: now, link: "outside", c: [] },
+      { n: "eula.txt", s: 10, t: now, text: "eula=true\n" },
+    ] } } });
+    const page = await openFiles(t, FORGE);
+    await page.click('.fm-acts [aria-label="打开服务器文件夹"]');
+    await t.until(() => t.mock.state.lastOpenDir && t.mock.state.lastOpenDir.inst === FORGE, "本机打开文件夹");
+    t.eq(await page.locator(`${row("shared")} .fm-lnk`).count(), 1, "链接标一个记号");
+    t.eq(await tipOf(page, `${row("elsewhere")} .fm-nm`), "链接指向服务器文件夹以外，不能打开", "指到外面的点不进去");
+    t.eq(await page.locator(`${row("shared")} .fm-nm.is-go`).count(), 1, "指到里面的能点进去");
+    await menuOf(page, "shared");
+    t.eq(await menuItem(page, "删除").getAttribute("data-tip"), "链接请在资源管理器里处理", "链接本身不能在这里删");
+    await page.keyboard.press("Escape");
+    await page.click(`${row("inner")} .fm-nm`);
+    await page.waitForSelector(row("a.txt"));
+    t.mock.state.files.trees[FORGE] = t.mock.state.files.trees[FORGE].filter(x => x.n !== "inner"); // 别处把这个文件夹删了
+    await page.click('.fm-acts [aria-label="刷新"]');
+    await page.waitForSelector('.fm-list .k-state-t1:has-text("无法读取这个文件夹")');
+    t.mock.state.files.trees[FORGE].push({ n: "inner", d: true, t: now, c: [{ n: "b.txt", s: 3, t: now, text: "b\n" }] });
+    await page.click('.fm-list .k-state button:has-text("重试")');
+    await t.until(async () => (await names(page)).includes("b.txt"), "重试以后读出来");
+    t.eq(t.errors.filter(e => !String(e).includes("404")), [], "除了 404 没有别的报错");
+  },
 };

@@ -314,6 +314,11 @@ button.fm-cs.is-cur:hover {
 .fm-row.is-gone {
   pointer-events: none;
 }
+/* 把行拖到这个文件夹上（移过去） */
+.fm-row.is-drop {
+  background: var(--accent-subtle);
+  box-shadow: var(--ring-acc);
+}
 .fm-ic {
   display: grid;
   place-items: center;
