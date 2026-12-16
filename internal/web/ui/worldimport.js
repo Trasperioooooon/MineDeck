@@ -151,7 +151,7 @@ window.MDWorldImport = (() => {
           ${o.local ? `
           <div class="field"><span>这台电脑上的地图</span>
             <div class="row wi-row">
-              <button type="button" class="btn${o.quiet ? "" : " primary"}" id="wi-browse">${icon("folder")} 选择地图文件夹</button>
+              ${o.linux ? "" : `<button type="button" class="btn${o.quiet ? "" : " primary"}" id="wi-browse">${icon("folder")} 选择地图文件夹</button>`}
               <span class="hint">选世界文件夹（里面有 level.dat），或者它的上一层。</span>
             </div>
             <div class="row wi-row">
@@ -160,19 +160,19 @@ window.MDWorldImport = (() => {
             </div>
             <div class="field-err" id="wi-path-err"></div>
           </div>` : `
-          <div class="hint wi-remote">${icon("info")} 选文件夹只能在运行 MineDeck 的那台电脑上操作。在这台设备上，请把地图压成 ZIP 再上传。</div>`}
+          <div class="hint wi-remote">${icon("info")} ${localOnly("选文件夹只能在运行 MineDeck 的那台电脑上操作。")}在这台设备上，请把地图压成 ZIP 再上传。</div>`}
           <div class="field"><span>${o.local ? "或者上传 ZIP 压缩包" : "上传地图的 ZIP 压缩包"}</span>
             <div class="row wi-row">
               <button type="button" class="btn${o.local || o.quiet ? "" : " primary"}" id="wi-upload">${icon("arrowUp")} 上传 ZIP</button>
               <input type="file" id="wi-file" hidden>
-              <span class="hint">最大 8 GB。更大的地图，请在运行 MineDeck 的那台电脑上直接选文件夹。</span>
+              <span class="hint">${localOnly("最大 8 GB。更大的地图，请在运行 MineDeck 的那台电脑上直接选文件夹。")}</span>
             </div>
             <div id="wi-up" aria-live="polite"></div>
           </div>
           <div id="wi-src-state" aria-live="polite"></div>
         </div>`;
       if (o.local) {
-        q("#wi-browse").onclick = async () => {
+        if (q("#wi-browse")) q("#wi-browse").onclick = async () => { // Linux 上没有这颗（打不开选择框）
           if (busy) return;
           try {
             const r = await api("/api/pickdir", { method: "POST" });

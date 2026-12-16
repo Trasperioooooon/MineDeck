@@ -25,7 +25,7 @@
 })();
 const TOKEN = () => localStorage.getItem("amh_token") || "";
 let CSRF_TOKEN = "";
-const AUTH_META = { supported: false, authMode: "", https: false, listenMode: "", headless: false, local: true, remoteAdmin: false, canManage: false, weakPassword: false, localPort: 0 };
+const AUTH_META = { supported: false, authMode: "", https: false, listenMode: "", headless: false, platform: "", local: true, remoteAdmin: false, canManage: false, weakPassword: false, localPort: 0 };
 function syncLegacyAuth(obj) {
   if (!obj || typeof obj !== "object") return;
   if ("authMode" in obj) {
@@ -37,6 +37,7 @@ function syncLegacyAuth(obj) {
   if ("https" in obj) AUTH_META.https = !!obj.https;
   if ("listenMode" in obj) AUTH_META.listenMode = String(obj.listenMode || "");
   if ("local" in obj) AUTH_META.local = obj.local !== false;
+  if ("platform" in obj) AUTH_META.platform = String(obj.platform || "");
   if ("remoteAdmin" in obj) AUTH_META.remoteAdmin = !!obj.remoteAdmin;
   if ("canManage" in obj) AUTH_META.canManage = !!obj.canManage;
   if ("headless" in obj) {
@@ -49,6 +50,20 @@ function syncLegacyAuth(obj) {
   if ("weakPassword" in obj) AUTH_META.weakPassword = !!obj.weakPassword;
   if ("localPort" in obj) AUTH_META.localPort = Number(obj.localPort) || 0;
 }
+/* MineDeck 跑在 Linux 上（/api/app 的 platform，启动时就取）：说法按平台换的地方看它，还没取到时照 Windows */
+const isLinuxHost = () => AUTH_META.platform === "linux";
+/* 「仅本机」去哪儿做（作者 12-16 定，同新界面 core/env.js 的 localOnly、后端 ops.LocalOnlyMsg）：Windows 上原样；
+   Linux 上「本机」「运行 MineDeck 的那台电脑」指在服务器上经 SSH 转发打开的管理页 */
+function localOnly(s) {
+  s = String(s || "");
+  if (!isLinuxHost()) return s;
+  return s.replace(/仅支持在本机/g, "仅支持在经 SSH 转发打开的管理页里")
+    .replace(/运行 MineDeck 的(?:那台)?电脑上/g, "经 SSH 转发打开的管理页里");
+}
+/* Linux 上放行端口的两条命令（同新界面 core/env.js 的 linuxFirewall） */
+const linuxFirewallCmds = (port, proto = "tcp") => [`sudo ufw allow ${port}/${proto}`, `sudo firewall-cmd --permanent --add-port=${port}/${proto} && sudo firewall-cmd --reload`];
+/* Linux 上密钥用数据目录里的 secret.key 加密（作者 12-16 定的说法） */
+const KEY_LINUX = "加密保存，换机器或 secret.key 丢失后需要重填";
 function apiHeaders(method, withJsonCT, extra) {
   const m = String(method || "GET").toUpperCase();
   const h = {};
@@ -2012,7 +2027,7 @@ async function drawAdopt() {
       <label class="field full"><span>服务器所在的文件夹</span>
         <div class="row" style="gap:8px">
           <input type="text" id="ad-dir" spellcheck="false" autocomplete="off" style="flex:1" aria-label="服务器所在的文件夹" placeholder="${isLocal ? (isLinux ? "如 /var/lib/minedeck/imports/MyServer（包含服务端核心或启动文件的文件夹）" : "如 D:\\MyServer（包含服务端核心或启动文件的文件夹）") : canManage ? "输入 imports/<子文件夹> 路径" : "接管本机服务器仅支持在本机操作"}"${canManage ? "" : " disabled"}>
-          ${isLocal ? `<button type="button" class="btn" id="ad-browse">${icon("folder")} 浏览…</button>` : ""}
+          ${isLocal && !isLinux ? `<button type="button" class="btn" id="ad-browse">${icon("folder")} 浏览…</button>` : ""}
           <button type="button" class="btn primary" id="ad-scan"${canManage ? "" : " disabled"}>${icon("search")} 识别</button>
         </div>
         ${!isLocal && canManage ? `<div class="hint" style="margin-top:6px">远程管理时请将服务器文件夹放到数据目录的 imports 文件夹下，再填写 imports/&lt;子文件夹&gt; 识别。</div>` : ""}
@@ -3610,7 +3625,7 @@ function detailTabs(info) {
   const ext = [];
   if (window.MDGameChat && MDGameChat.applies(info)) ext.push(["gameai", "游戏内 AI"]);    // 第四阶段，见 gamechat.js
   if (window.MDCompanion && MDCompanion.applies(info)) ext.push(["companion", "AI 伙伴"]);  // 第七阶段，见 companion.js
-  if (window.MDMusic && MDMusic.applies(info.core)) ext.push(["music", "音乐共享"]);        // 第五阶段，见 music.js
+  if (window.MDMusic && MDMusic.applies(info.core) && !isLinuxHost()) ext.push(["music", "音乐共享"]); // Linux 上不开放（作者 12-16 定）        // 第五阶段，见 music.js
   if (ext.length) tabs.push({ id: "ext", label: "扩展", subs: ext });
   return tabs;
 }
@@ -3728,7 +3743,7 @@ async function renderDetail(name, path = "console") {
       <button class="btn${info.status === "stopped" ? " primary" : ""}" id="d-start" aria-label="启动 ${esc(name)}" ${info.status !== "stopped" ? "disabled" : ""}>${icon("play")} 启动</button>
       <button class="btn${info.status === "running" || info.status === "starting" ? " primary" : ""}" id="d-stop" aria-label="停止 ${esc(name)}" ${info.status === "stopped" || info.status === "stopping" ? "disabled" : ""}>${icon("stop")} 停止</button>
       <button class="btn" id="d-restart" aria-label="重启 ${esc(name)}" ${info.status !== "running" ? "disabled" : ""}>${icon("refresh")} 重启</button>
-      <button class="btn" id="d-dir" aria-haspopup="menu">${icon("folder")} 打开文件夹 ${icon("chevronDown")}</button>
+      ${isLinuxHost() ? "" : `<button class="btn" id="d-dir" aria-haspopup="menu">${icon("folder")} 打开文件夹 ${icon("chevronDown")}</button>`}
       <button class="btn ghost icon-only" id="d-more" title="更多操作" aria-label="更多操作 ${esc(name)}" aria-haspopup="menu">${icon("more")}</button>
       </div>
     </div>
@@ -3754,7 +3769,7 @@ async function renderDetail(name, path = "console") {
     el.innerHTML = k + `<span class="mono dh-addr-v" id="d-addr-v">${esc(addr)}</span>
       <button type="button" class="btn sm" id="d-addr-copy" aria-label="复制连接地址">${icon("copy")} 复制</button>
       ${ips.length > 1 ? `<button type="button" class="btn sm ghost" id="d-addr-ip" aria-haspopup="menu" aria-label="换一个 IP（本机有 ${ips.length} 个局域网 IP）">换一个 IP</button>` : ""}
-      <span class="dh-addr-note">${live ? "同一局域网的朋友在游戏里添加服务器时填这个" : "开服后朋友连这个地址"}</span>`;
+      <span class="dh-addr-note">${live ? "同一局域网的朋友在游戏里添加服务器时填这个" : "开服后朋友连这个地址"}${isLinuxHost() ? `；连不上时在服务器上放行 TCP ${port}（${esc(linuxFirewallCmds(port)[0])}，或用 firewall-cmd），云服务器还要在安全组里放行` : ""}</span>`;
     $("#d-addr-copy").onclick = e => copyFlash(e.currentTarget, addr, "已复制连接地址：" + addr);
     const sw = $("#d-addr-ip");
     if (sw) sw.onclick = () => dropMenu(sw, [{ header: "本机的局域网 IP（家用路由器下通常是 192.168 开头的）" },
@@ -3835,7 +3850,7 @@ async function renderDetail(name, path = "console") {
   placeToasts();
   // 各页跟着实时状态变的东西（保存条上「运行中要重启」的说明、「立即重启」、插件 / 模组页的停用删除能不能点……）登记在这里，轮询到状态就调
   const onStatus = [];
-  $("#d-dir").onclick = () => dropMenu($("#d-dir"), folderItems(lastCur));
+  if ($("#d-dir")) $("#d-dir").onclick = () => dropMenu($("#d-dir"), folderItems(lastCur)); // Linux 上没有这颗（打不开服务器上的文件夹）
   $("#d-more").onclick = () => dropMenu($("#d-more"), instMoreItems(lastCur, () => { location.hash = "#/instances"; }));
   $("#d-start").onclick = async () => {
     try { $("#d-start").disabled = true; await api(`/api/instances/${enc}/start`, { method: "POST" }); toast("正在启动，首次生成世界可能需要一两分钟"); refreshHead(); }
@@ -4606,7 +4621,7 @@ async function renderDetail(name, path = "console") {
           <div class="jm-fact"><span class="jm-k">Java</span><span class="jm-v" id="jm-java-now">Java ${info.javaMajor}${info.javaMissing ? ` <span class="tag warn">找不到</span>` : ""}</span></div>
           <div class="jm-fact jm-dir"><span class="jm-k">服务器文件夹</span><span class="jm-v"><span class="mono" id="jm-dir">${esc(info.dir)}</span>
             <button type="button" class="btn sm ghost" id="jm-dir-copy" aria-label="复制服务器文件夹的路径">${icon("copy")} 复制</button>
-            ${local ? `<button type="button" class="btn sm ghost" id="jm-dir-open" aria-label="打开服务器文件夹">${icon("folder")} 打开</button>` : ""}</span></div>
+            ${local && appInfo.platform !== "linux" ? `<button type="button" class="btn sm ghost" id="jm-dir-open" aria-label="打开服务器文件夹">${icon("folder")} 打开</button>` : ""}</span></div>
         </div>
         <div class="field" id="jm-mem-mount"></div>
         <label class="field"><span>自定义 JVM 参数</span><div class="hint">每行一个，或用空格分隔；-Xmx、-Xms 由上面的内存自动生成，不在这里填。</div>
@@ -5159,7 +5174,7 @@ async function renderTunnels() {
     // 跑起来拿到地址后不再显示（后端在 frpc 起来时也会清掉）。「这次连上了没有」看 online（Codex 复审发现）
     const err = !t.credBroken && t.lastError && !(t.running && t.online) ? t.lastError : "";
     const a = tunAddr(t);
-    const state = t.credBroken ? warnSpan("凭据无法解开，请删除后重新添加", "凭据加密绑定当前电脑和 Windows 用户，换了就解不开")
+    const state = t.credBroken ? warnSpan("凭据无法解开，请删除后重新添加", isLinuxHost() ? "凭据" + KEY_LINUX : "凭据加密绑定当前电脑和 Windows 用户，换了就解不开")
       : err ? warnSpan(t.running ? "连接出错" : "上次出错")
       : t.running && !t.online ? `<span class="jp">连接中…</span>` : "";
     // 第二行：公网地址（带复制）和跟随状态，停着、没连上过也写清楚
@@ -5560,8 +5575,8 @@ function setStartup(body, info) {
 
 /* CurseForge API Key 只写不读（后端只告诉 cfKeySet）：已设置时输入框留空、占位写「已设置」，旁边给「清除」；
    存着的 Key 解不开（换了电脑或 Windows 用户）时提示重填，也可以直接清除 */
-const cfKeySub = k => k.broken ? `<span class="warn-text">${icon("warn")} 密钥无法解开，可能换了电脑或 Windows 用户，请重新填写</span>`
-  : "加密保存在这台电脑上。换电脑或换 Windows 用户后需要重填";
+const cfKeySub = k => k.broken ? `<span class="warn-text">${icon("warn")} 密钥无法解开，${isLinuxHost() ? "可能换了机器或 secret.key 丢失" : "可能换了电脑或 Windows 用户"}，请重新填写</span>`
+  : isLinuxHost() ? KEY_LINUX : "加密保存在这台电脑上。换电脑或换 Windows 用户后需要重填";
 const cfKeyHolder = k => k.set ? "已设置（留空不修改）" : "粘贴 API Key";
 
 /* — 下载与网络 — 下载源是一组单选行（选中行右侧打勾，点选即时生效）；API Key 是单字段保存 */
@@ -5800,7 +5815,7 @@ function setRemote(body, info) {
   const lanPort = info.port || location.port || "27333"; // 实际监听端口（被占用时会随机化）
   const isHeadless = !!info.headless;
   const fwCmd = isHeadless
-    ? `sudo ufw allow ${lanPort}/tcp`
+    ? linuxFirewallCmds(lanPort).join("\n")
     : `netsh advfirewall firewall add rule name="MineDeck" dir=in action=allow protocol=TCP localport=${lanPort}`;
   const ips = rankIPs(info.ips);
   // 开关点了即时保存（开启前必须先有访问密码，后端也会拒绝）。监听地址只在程序启动时绑定：
@@ -5871,7 +5886,7 @@ function setRemote(body, info) {
         <div class="hint">本机有多个网络地址：扫码打不开就换一个（家用路由器下通常是 192.168.x.x）。</div>` : ""}
       </div>
     </div>` : `<div class="hint">未检测到本机局域网 IP，请确认已连接网络。</div>`) +
-    `<div class="copy-block" id="lan-fw"><div class="copy-block-h"><span>${isHeadless ? "Linux 若启用防火墙，请放行对应端口。" : "还是打不开的话，用管理员身份在 CMD 里运行这条命令，放行防火墙。"}</span><button type="button" class="btn sm" id="lan-fw-copy" data-copy-exact="${errRawAttr(fwCmd)}" data-copy-msg="已复制防火墙命令" aria-label="复制防火墙命令">${icon("copy")} 复制命令</button></div><pre class="copy-block-pre" tabindex="0">${esc(fwCmd)}</pre></div>`;
+    `<div class="copy-block" id="lan-fw"><div class="copy-block-h"><span>${isHeadless ? "Linux 若启用了防火墙，用下面任一条命令放行端口；云服务器还要在安全组里放行。" : "还是打不开的话，用管理员身份在 CMD 里运行这条命令，放行防火墙。"}</span><button type="button" class="btn sm" id="lan-fw-copy" data-copy-exact="${errRawAttr(fwCmd)}" data-copy-msg="已复制防火墙命令" aria-label="复制防火墙命令">${icon("copy")} 复制命令</button></div><pre class="copy-block-pre" tabindex="0">${esc(fwCmd)}</pre></div>`;
   const lanOn = $("#lan-on"), lanPw = $("#lan-pw"), lanCurPw = $("#lan-cur-pw");
   const pwErr = msg => { lanPw.classList.toggle("invalid", !!msg); $("#lan-pw-err").innerHTML = msg ? icon("warn") + " " + esc(msg) : ""; };
   const effect = turnOn => turnOn ? (live ? "" : "，重启 MineDeck 后生效") : (live ? "，手机和别的设备现在起打不开管理页" : "");
@@ -6043,7 +6058,7 @@ function drawAI(body, v, gen) {
   const opt = (val, label, cur) => `<option value="${esc(val)}"${val === cur ? " selected" : ""}>${esc(label)}</option>`;
   body.innerHTML = aiOverview() +
     settingsHead("AI 服务商（可选）", "填好服务商、Key 和模型后才启用。未配置时 MineDeck 不连接任何 AI 服务，也不下载价格数据。") +
-    (ro ? `<div class="warn-card"><div class="wc-title">${icon("lock")} AI 设置仅支持在本机修改</div><div class="wc-note">这里只能查看。Key 和接口地址只能在运行 MineDeck 的那台电脑上改。</div></div>` : "") +
+    (ro ? `<div class="warn-card"><div class="wc-title">${icon("lock")} ${localOnly("AI 设置仅支持在本机修改")}</div><div class="wc-note">这里只能查看。Key 和接口地址只能在运行 MineDeck 的那台电脑上改。</div></div>` : "") +
     `<div class="ai-status" id="ai-status"></div>` +
     group(
       riRow({ ico: "sparkle", title: "服务商", sub: `<span id="ai-note"></span>`,
@@ -6129,9 +6144,9 @@ function drawAI(body, v, gen) {
     $("#ai-key-clear").hidden = ro || !(v.keySet || v.keyBroken) || keyGone();
     let ks;
     if (noKey) ks = "本机模型不用 Key";
-    else if (v.keyBroken && !keyGone()) ks = `<span class="warn-text">${icon("warn")} 密钥无法解开，可能换了电脑或 Windows 用户，请重新填写</span>`;
+    else if (v.keyBroken && !keyGone()) ks = `<span class="warn-text">${icon("warn")} 密钥无法解开，${isLinuxHost() ? "可能换了机器或 secret.key 丢失" : "可能换了电脑或 Windows 用户"}，请重新填写</span>`;
     else if (v.keySet && keyGone()) ks = `<span class="warn-text">${icon("warn")} 换了服务商或接口地址的网站：保存后原来的 Key 会清掉（不会发给新地址），要重新填写</span>`;
-    else ks = "加密保存在这台电脑上。换电脑或换 Windows 用户后要重填";
+    else ks = isLinuxHost() ? KEY_LINUX : "加密保存在这台电脑上。换电脑或换 Windows 用户后要重填";
     if (custom && !noKey) ks += "。注意：中转方能看到全部对话和 Key";
     const kw = keyWarn(p, f.url.value.trim(), f.key.value.trim());
     if (kw) ks += `<br><span class="warn-text">${icon("warn")} ${esc(kw)}</span>`;

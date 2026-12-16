@@ -24,6 +24,13 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
   const mock = await start();
   ({ url: ORIGIN, port: PORT } = mock);
   const browser = await launch();
+  // 根地址宽屏会去新界面（index.html 开头）：这套测的是旧界面，每个上下文都记下 ?classic=1 的标记，留在旧界面
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (...a) => {
+    const c = await newContext(...a);
+    await c.addInitScript(() => { try { sessionStorage.setItem("amh_classic", "1"); } catch {} });
+    return c;
+  };
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 850 }, locale: "zh-CN" });
   await ctx.addInitScript(() => {
     localStorage.setItem("amh_token", "mock");

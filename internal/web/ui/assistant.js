@@ -269,7 +269,7 @@ window.MDAssist = (() => {
       title = "AI 还没配置";
       text = "AI 是可选的。在「设置 → AI」里选好服务商、填好 Key 和模型之后就能用。不配置 AI，其他功能照常用。控制台里的报错提示仍会显示本地规则的分析。";
       action = `<button class="btn primary" data-x="setup">${icon("gear")} 去设置</button>`;
-    } else if (!st.enabled) { title = "主机还没配置 AI"; text = "要在运行 MineDeck 的那台电脑上，到「设置 → AI」里配置好才能用。"; }
+    } else if (!st.enabled) { title = "主机还没配置 AI"; text = localOnly("要在运行 MineDeck 的那台电脑上，到「设置 → AI」里配置好才能用。"); }
     else if (canManage) {
       title = "已关闭「局域网可用 AI 助手」";
       text = "已在「设置 → AI」里关闭了「局域网可用 AI 助手」，打开后即可使用。";
