@@ -73,13 +73,19 @@ func loadManager(t *testing.T) *Manager {
 func TestRecordedBuildFixedOnLoad(t *testing.T) {
 	_, user := adoptEnv(t)
 	fa := func(ver string) string { return forgeLibDir + ver + "/win_args.txt" }
+	fua := func(ver string) string { return forgeLibDir + ver + "/unix_args.txt" }
 	na := func(ver string) string { return neoLibDir + ver + "/win_args.txt" }
+	nua := func(ver string) string { return neoLibDir + ver + "/unix_args.txt" }
 	cases := []recCase{
 		// ---- 该改的 ----
 		{name: "新式 Forge", core: mcsrc.CoreForge, mc: "1.20.1", build: "47.4.29", target: "args:" + fa("1.20.1-47.4.20"), want: "47.4.20",
 			files: map[string]string{fa("1.20.1-47.4.20"): forgeArgsBody("1.20.1", "47.4.20"), fa("1.20.1-47.4.29"): forgeArgsBody("1.20.1", "47.4.29")}},
+		{name: "新式 Forge（unix_args.txt）", core: mcsrc.CoreForge, mc: "1.20.1", build: "47.4.29", target: "args:" + fua("1.20.1-47.4.20"), want: "47.4.20",
+			files: map[string]string{fua("1.20.1-47.4.20"): forgeArgsBody("1.20.1", "47.4.20"), fua("1.20.1-47.4.29"): forgeArgsBody("1.20.1", "47.4.29")}},
 		{name: "NeoForge", core: mcsrc.CoreNeoForge, mc: "1.21.1", build: "21.1.90", target: "args:" + na("21.1.77"), want: "21.1.77",
 			files: map[string]string{na("21.1.77"): neoArgsBody("1.21.1", "21.1.77"), na("21.1.90"): neoArgsBody("1.21.1", "21.1.90")}},
+		{name: "NeoForge（unix_args.txt）", core: mcsrc.CoreNeoForge, mc: "1.21.1", build: "21.1.90", target: "args:" + nua("21.1.77"), want: "21.1.77",
+			files: map[string]string{nua("21.1.77"): neoArgsBody("1.21.1", "21.1.77"), nua("21.1.90"): neoArgsBody("1.21.1", "21.1.90")}},
 		{name: "NeoForge 测试版的构建号", core: mcsrc.CoreNeoForge, mc: "1.21.4", build: "21.4.10-beta", target: "args:" + na("21.4.0-beta"), want: "21.4.0-beta",
 			files: map[string]string{na("21.4.0-beta"): neoArgsBody("1.21.4", "21.4.0-beta")}},
 		{name: "老 Forge 根目录的 jar", core: mcsrc.CoreForge, mc: "1.16.5", build: "36.2.39", target: "jar:forge-1.16.5-36.2.34.jar", want: "36.2.34",
@@ -98,6 +104,8 @@ func TestRecordedBuildFixedOnLoad(t *testing.T) {
 		// ---- 不该动的 ----
 		{name: "对得上的 Forge（旁边还留着旧构建的文件夹）", core: mcsrc.CoreForge, mc: "1.20.1", build: "47.4.29", target: "args:" + fa("1.20.1-47.4.29"), want: "47.4.29",
 			files: map[string]string{fa("1.20.1-47.4.20"): forgeArgsBody("1.20.1", "47.4.20"), fa("1.20.1-47.4.29"): forgeArgsBody("1.20.1", "47.4.29")}},
+		{name: "对得上的 Forge（unix_args.txt）", core: mcsrc.CoreForge, mc: "1.20.1", build: "47.4.29", target: "args:" + fua("1.20.1-47.4.29"), want: "47.4.29",
+			files: map[string]string{fua("1.20.1-47.4.20"): forgeArgsBody("1.20.1", "47.4.20"), fua("1.20.1-47.4.29"): forgeArgsBody("1.20.1", "47.4.29")}},
 		{name: "对得上的老 Forge，jar 名后面带分支", core: mcsrc.CoreForge, mc: "1.7.10", build: "10.13.4.1614", target: "jar:forge-1.7.10-10.13.4.1614-1.7.10-universal.jar", want: "10.13.4.1614",
 			files: map[string]string{"forge-1.7.10-10.13.4.1614-1.7.10-universal.jar": "x"}},
 		{name: "构建号记成了带 Minecraft 版本的整段", core: mcsrc.CoreForge, mc: "1.20.1", build: "1.20.1-47.4.20", target: "args:" + fa("1.20.1-47.4.20"), want: "1.20.1-47.4.20",
@@ -114,8 +122,8 @@ func TestRecordedBuildFixedOnLoad(t *testing.T) {
 			files: map[string]string{"server-forge.jar": "x", "forge-1.16.5-36.2.34.jar": "y"}},
 		{name: "参数文件不在安装器放的位置", core: mcsrc.CoreForge, mc: "1.20.1", build: "47.4.29", target: "args:libraries/net/x/1.20.1-47.4.20/win_args.txt", want: "47.4.29",
 			files: map[string]string{"libraries/net/x/1.20.1-47.4.20/win_args.txt": forgeArgsBody("1.20.1", "47.4.20")}},
-		{name: "参数文件叫别的名字", core: mcsrc.CoreForge, mc: "1.20.1", build: "47.4.29", target: "args:" + forgeLibDir + "1.20.1-47.4.20/unix_args.txt", want: "47.4.29",
-			files: map[string]string{forgeLibDir + "1.20.1-47.4.20/unix_args.txt": forgeArgsBody("1.20.1", "47.4.20")}},
+		{name: "参数文件叫别的名字", core: mcsrc.CoreForge, mc: "1.20.1", build: "47.4.29", target: "args:" + forgeLibDir + "1.20.1-47.4.20/other_args.txt", want: "47.4.29",
+			files: map[string]string{forgeLibDir + "1.20.1-47.4.20/other_args.txt": forgeArgsBody("1.20.1", "47.4.20")}},
 		{name: "新版 Forge 根目录的 -shim.jar", core: mcsrc.CoreForge, mc: "1.20.6", build: "50.0.9", target: "jar:forge-1.20.6-50.1.0-shim.jar", want: "50.0.9",
 			files: map[string]string{"forge-1.20.6-50.1.0-shim.jar": "shim"}},
 		{name: "老 Forge 的 jar 名后面带分支、又对不上：分不清构建号到哪里", core: mcsrc.CoreForge, mc: "1.7.10", build: "10.13.4.1558", target: "jar:forge-1.7.10-10.13.4.1614-1.7.10-universal.jar", want: "10.13.4.1558",
@@ -336,18 +344,24 @@ func TestLaunchTargetBuild(t *testing.T) {
 		want   string // 空串是不认
 	}{
 		{mcsrc.CoreForge, "1.20.1", "args:" + forgeLibDir + "1.20.1-47.4.29/win_args.txt", "47.4.29"},
+		{mcsrc.CoreForge, "1.20.1", "args:" + forgeLibDir + "1.20.1-47.4.29/unix_args.txt", "47.4.29"},
 		{mcsrc.CoreForge, "1.17.1", "args:" + forgeLibDir + "1.17.1-37.1.1/win_args.txt", "37.1.1"},
 		{mcsrc.CoreNeoForge, "1.21.1", "args:" + neoLibDir + "21.1.77/win_args.txt", "21.1.77"},
+		{mcsrc.CoreNeoForge, "1.21.1", "args:" + neoLibDir + "21.1.77/unix_args.txt", "21.1.77"},
 		{mcsrc.CoreNeoForge, "1.21.4", "args:" + neoLibDir + "21.4.0-beta/win_args.txt", "21.4.0-beta"},
 		{mcsrc.CoreForge, "1.16.5", "jar:forge-1.16.5-36.2.34.jar", "36.2.34"},
 		{mcsrc.CoreForge, "1.12.2", "jar:forge-1.12.2-14.23.5.2859.jar", "14.23.5.2859"},
 		{mcsrc.CoreForge, "1.12.2", "jar:forge-1.12.2-14.23.5.2847-universal.jar", "14.23.5.2847"},
 		// 不认的
 		{mcsrc.CoreForge, "1.20.1", "args:" + forgeLibDir + "1.20.1-/win_args.txt", ""},
+		{mcsrc.CoreForge, "1.20.1", "args:" + forgeLibDir + "1.20.1-/unix_args.txt", ""},
 		{mcsrc.CoreForge, "1.20.1", "args:" + forgeLibDir + "47.4.29/win_args.txt", ""},
 		{mcsrc.CoreForge, "1.20.1", "args:" + forgeLibDir + "1.20.1-47.4.29/sub/win_args.txt", ""},
+		{mcsrc.CoreForge, "1.20.1", "args:" + forgeLibDir + "1.20.1-47.4.29/sub/unix_args.txt", ""},
+		{mcsrc.CoreForge, "1.20.1", "args:" + forgeLibDir + "1.20.1-47.4.29/other_args.txt", ""},
 		{mcsrc.CoreForge, "1.20.1", "args:" + neoLibDir + "1.20.1-47.4.29/win_args.txt", ""},
 		{mcsrc.CoreNeoForge, "1.21.1", "args:" + neoLibDir + "/win_args.txt", ""},
+		{mcsrc.CoreNeoForge, "1.21.1", "args:" + neoLibDir + "/unix_args.txt", ""},
 		{mcsrc.CoreNeoForge, "1.21.1", "args:" + neoLibDir + "win_args.txt", ""},
 		{mcsrc.CoreNeoForge, "1.21.1", "jar:forge-1.21.1-21.1.77.jar", ""},
 		{mcsrc.CoreForge, "1.16.5", "jar:forge-1.16.5-36.2.34-installer.jar", ""},

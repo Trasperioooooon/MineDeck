@@ -44,13 +44,28 @@ func TestScanPicksTheRightTarget(t *testing.T) {
 				"start.bat": "@echo off\r\nREM java -Xmx16G -jar old_paper.jar nogui\r\n:: java -Xmx32G -jar old_paper.jar\r\njava -Xmx4G -jar paper-1.20.4.jar nogui\r\n",
 			},
 			target: "jar:paper-1.20.4.jar", core: "paper", mc: "1.20.4", xmx: 4096},
-		{name: "从 Forge 换成了 Paper，Forge 安装器留下的 run.sh 没人管：以改过的 run.bat 为准",
-			files: map[string]string{
-				"libraries/net/minecraftforge/forge/1.20.1-47.2.0/win_args.txt": forge("47.2.0"),
-				"run.sh":           "#!/usr/bin/env sh\njava @user_jvm_args.txt @libraries/net/minecraftforge/forge/1.20.1-47.2.0/unix_args.txt \"$@\"\n",
-				"run.bat":          "java -Xmx3G -jar paper-1.20.1.jar nogui\r\npause\r\n",
-				"paper-1.20.1.jar": paperJar("1.20.1"),
-			},
+		{name: func() string {
+			if runtime.GOOS == "windows" {
+				return "从 Forge 换成了 Paper，Forge 安装器留下的 run.sh 没人管：以改过的 run.bat 为准"
+			}
+			return "从 Forge 换成了 Paper，Forge 安装器留下的 run.bat 没人管：以改过的 run.sh 为准"
+		}(),
+			files: func() map[string]string {
+				if runtime.GOOS == "windows" {
+					return map[string]string{
+						"libraries/net/minecraftforge/forge/1.20.1-47.2.0/win_args.txt": forge("47.2.0"),
+						"run.sh":           "#!/usr/bin/env sh\njava @user_jvm_args.txt @libraries/net/minecraftforge/forge/1.20.1-47.2.0/unix_args.txt \"$@\"\n",
+						"run.bat":          "java -Xmx3G -jar paper-1.20.1.jar nogui\r\npause\r\n",
+						"paper-1.20.1.jar": paperJar("1.20.1"),
+					}
+				}
+				return map[string]string{
+					"libraries/net/minecraftforge/forge/1.20.1-47.2.0/unix_args.txt": forge("47.2.0"),
+					"run.bat":          "@echo off\r\njava @user_jvm_args.txt @libraries/net/minecraftforge/forge/1.20.1-47.2.0/win_args.txt %*\r\n",
+					"run.sh":           "#!/usr/bin/env sh\njava -Xmx3G -jar paper-1.20.1.jar nogui\n",
+					"paper-1.20.1.jar": paperJar("1.20.1"),
+				}
+			}(),
 			target: "jar:paper-1.20.1.jar", core: "paper", mc: "1.20.1", xmx: 3072},
 		{name: "只有 .sh 时才看 .sh",
 			files: map[string]string{
@@ -223,32 +238,37 @@ func TestScanTrustsPreviousSettings(t *testing.T) {
 func TestAdoptRollsBackOnFailure(t *testing.T) {
 	m, user := adoptEnv(t)
 	dir := filepath.Join(user, "pack")
+	scriptName := runScriptName()
+	scriptBody := "@echo off\r\njava @user_jvm_args.txt @libraries/net/neoforged/neoforge/21.1.265/win_args.txt %*\r\n"
+	if runtime.GOOS == "linux" {
+		scriptBody = "#!/usr/bin/env sh\njava @user_jvm_args.txt @libraries/net/neoforged/neoforge/21.1.265/win_args.txt \"$@\"\n"
+	}
 	before := map[string]string{
 		"libraries/net/neoforged/neoforge/21.1.265/win_args.txt": neoArgs,
-		"run.bat":           "@echo off\r\njava @user_jvm_args.txt @libraries/net/neoforged/neoforge/21.1.265/win_args.txt %*\r\n",
+		scriptName:          scriptBody,
 		"user_jvm_args.txt": "-Xmx6G\r\n-Dfoo=bar\r\n",
 		"eula.txt":          "#By changing the setting below to TRUE you are indicating your agreement to our EULA.\neula=false\n",
 		"world/level.dat":   "存档",
 	}
 	writeTree(t, dir, before)
-	// run.bat 设成换不掉（Windows 上只读，Mac 上「已锁定」）：备份、改写 user_jvm_args.txt、写 eula.txt 都成功之后，写 run.bat 这一步失败
-	makeUnreplaceable(t, filepath.Join(dir, "run.bat"))
+	// 启动脚本设成换不掉（Windows 上只读，Mac 上「已锁定」）：备份、改写 user_jvm_args.txt、写 eula.txt 都成功之后，写启动脚本这一步失败
+	makeUnreplaceable(t, filepath.Join(dir, scriptName))
 
 	log, err := adopt(t, m, AdoptReq{Dir: dir, Name: "整合包", Core: mcsrc.CoreNeoForge, MC: "1.21.1", Build: "21.1.265",
 		LaunchTarget: "args:libraries/net/neoforged/neoforge/21.1.265/win_args.txt", XmxMB: 4096, JavaMajor: 21, JavaPath: fakeJava(t), EULA: true})
 	if err == nil {
-		t.Fatalf("run.bat 换不掉时应失败\n%s", log)
+		t.Fatalf("%s 换不掉时应失败\n%s", scriptName, log)
 	}
-	// 要在写 run.bat 这一步才失败，前面几步动过文件，恢复才有东西可测；更早就失败的话，下面的检查不测什么也会过
-	if !strings.Contains(log, "原来的 run.bat 另存为") {
-		t.Fatalf("应在备份过原来的 run.bat 之后才失败：%v\n%s", err, log)
+	// 要在写启动脚本这一步才失败，前面几步动过文件，恢复才有东西可测；更早就失败的话，下面的检查不测什么也会过
+	if !strings.Contains(log, "原来的 "+scriptName+" 另存为") {
+		t.Fatalf("应在备份过原来的 %s 之后才失败：%v\n%s", scriptName, err, log)
 	}
 	for name, body := range before {
 		if got := mustRead(t, filepath.Join(dir, filepath.FromSlash(name))); got != body {
 			t.Errorf("%s 没恢复原样：%q", name, got)
 		}
 	}
-	for _, name := range []string{"instance.json", "instance.json.tmp", runBatBackup, jvmArgsBackup, log4jXML} {
+	for _, name := range []string{"instance.json", "instance.json.tmp", runScriptBackup(), jvmArgsBackup, log4jXML} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 			t.Errorf("失败后留下了 %s", name)
 		}

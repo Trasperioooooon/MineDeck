@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,7 +44,11 @@ var (
 )
 
 func checkKey(path string) string {
-	return strings.ToLower(filepath.Clean(path))
+	clean := filepath.Clean(path)
+	if runtime.GOOS == "linux" {
+		return clean
+	}
+	return strings.ToLower(clean)
 }
 
 func cachedCheck(path string) *CheckResult {
@@ -86,7 +92,7 @@ func defaultRunJavaVersion(ctx context.Context, exePath string) ([]byte, error) 
 
 var (
 	missingJVMRe  = regexp.MustCompile("(?i)missing\\s+`[^']+'\\s+JVM\\s+at\\s+`([^']+)'")
-	missingFileRe = regexp.MustCompile(`(?i)(bin[\\/]server[\\/]jvm\.dll|bin[\\/]java\.dll|lib[\\/]jvm\.cfg|lib[\\/]modules|jvm\.dll|java\.dll)`)
+	missingFileRe = regexp.MustCompile(`(?i)(bin[\\/]server[\\/]jvm\.dll|bin[\\/]java\.dll|lib[\\/](?:server[\\/])?libjvm\.so|lib[\\/]libjava\.so|lib[\\/]jspawnhelper|lib[\\/]jvm\.cfg|lib[\\/]modules|jvm\.dll|java\.dll|libjvm\.so|libjava\.so)`)
 )
 
 // portableMajorOf 若 p 是 runtimes/java-N 下的可执行文件或目录，返回 N。
@@ -280,12 +286,18 @@ func formatJavaCheckErr(out []byte, err error) string {
 }
 
 func extractMissingRel(full string) string {
-	norm := strings.ReplaceAll(full, "/", `\`)
-	low := strings.ToLower(norm)
-	for _, anchor := range []string{`\bin\`, `\lib\`} {
-		if idx := strings.LastIndex(low, anchor); idx >= 0 {
-			return norm[idx+1:]
+	norm := strings.ReplaceAll(full, `\`, "/")
+	lowBytes := []byte(norm)
+	for i, b := range lowBytes {
+		if b >= 'A' && b <= 'Z' {
+			lowBytes[i] = b + ('a' - 'A')
 		}
 	}
-	return filepath.Base(norm)
+	low := string(lowBytes)
+	for _, anchor := range []string{"/bin/", "/lib/"} {
+		if idx := strings.LastIndex(low, anchor); idx >= 0 {
+			return full[idx+1:]
+		}
+	}
+	return path.Base(norm)
 }

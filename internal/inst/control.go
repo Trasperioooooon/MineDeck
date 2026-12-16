@@ -17,11 +17,11 @@ import (
 // 以后 MineDeck 再往实例目录里放自己读的文件，记得加进 controlRoot / controlDirs。
 
 // controlRoot 实例根目录下由 MineDeck 自己写、自己读的文件（小写）：别人给的包里带了也不采用。
-//   - instance.json、run.bat、user_jvm_args.txt 决定这台电脑上执行什么。交接包不拦的话，导入在解包之后、收尾之前被打断
+//   - instance.json、run.bat、run.sh、user_jvm_args.txt 决定这台电脑上执行什么。交接包不拦的话，导入在解包之后、收尾之前被打断
 //     （关程序、断电），目录里留下的就是包里那份 instance.json——下次启动扫描会把它登记成一台服务器，
 //     用哪个程序当 Java、带什么参数全由包说了算。整合包的覆盖目录是在登记之前写的（登记按内存里的设置重写 instance.json
-//     和 run.bat），带一份 instance.json 进来，导入中途程序没了的话，下次启动会把它当成登记写到一半、照包里写的登记
-//     （见 promoteCreatedRoots）。
+//     和启动脚本），带一份 instance.json 进来，导入中途程序没了的话，下次启动会把它当成登记写到一半、照包里写的登记
+//     （见 promoteCreatedRoots）。run.before-minedeck.bat / run.before-minedeck.sh 同样由 MineDeck 自己维护。
 //   - log4j2_112-116.xml、log4j2_17-111.xml 是老版本的日志配置：MineDeck 看到这个文件在，就给启动参数加上对它的引用；
 //     老版本 log4j 的配置文件能跑脚本、能发 JNDI 请求，和 JVM 参数是同一类东西。只用官方下载的那份。
 //     两份 *_craftbukkit.xml 是 MineDeck 自带的（见 log4j_craftbukkit.go），同理只用 MineDeck 自己写的那份。
@@ -30,7 +30,9 @@ import (
 //     别人给的包带一份进来，就能冒充「这台服务器还缺哪些文件、去哪下」。
 var controlRoot = map[string]bool{
 	"instance.json": true, "instance.json.tmp": true, "instance.json.bak": true,
-	"run.bat": true, "run.before-minedeck.bat": true, "user_jvm_args.txt": true,
+	"run.bat": true, "run.before-minedeck.bat": true,
+	"run.sh": true, "run.before-minedeck.sh": true,
+	"user_jvm_args.txt":  true,
 	"log4j2_112-116.xml": true,
 	"log4j2_17-111.xml":  true,
 	log4jXMLCB:           true,

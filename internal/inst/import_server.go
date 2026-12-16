@@ -404,8 +404,9 @@ func detectImportedServer(dir string, pack *modpack.Pack) (importedServer, error
 		}
 	}
 	if mcsrc.ValidCore(pack.Core) && pack.MC != "" && pack.Launch != "" {
-		if _, statErr := os.Stat(filepath.Join(dir, launchFile(pack.Launch))); statErr == nil {
-			return importedServer{core: pack.Core, mc: pack.MC, build: pack.Loader, launch: pack.Launch, mcFromLog: pack.MCFromLog}, nil
+		resolved := resolveLaunchTarget(dir, pack.Launch)
+		if _, statErr := os.Stat(filepath.Join(dir, launchFile(resolved))); statErr == nil {
+			return importedServer{core: pack.Core, mc: pack.MC, build: pack.Loader, launch: resolved, mcFromLog: pack.MCFromLog}, nil
 		}
 	}
 	return importedServer{}, modpack.ServerUnknownError()
@@ -418,7 +419,7 @@ func importedFromScan(sc *AdoptScan, pack *modpack.Pack) (importedServer, bool) 
 	if mcsrc.ValidCore(mcsrc.Core(sc.Core)) && sc.MC != "" && sc.LaunchTarget != "" {
 		return importedServer{core: mcsrc.Core(sc.Core), mc: sc.MC, build: sc.Build, launch: sc.LaunchTarget, javaMajor: sc.JavaMajor}, true
 	}
-	if sc.LaunchTarget == "" || sc.LaunchTarget != pack.Launch || !mcsrc.ValidCore(pack.Core) || pack.MC == "" {
+	if sc.LaunchTarget == "" || !sameLaunchTarget(sc.LaunchTarget, pack.Launch) || !mcsrc.ValidCore(pack.Core) || pack.MC == "" {
 		return importedServer{}, false
 	}
 	s := importedServer{core: pack.Core, mc: pack.MC, build: pack.Loader, launch: sc.LaunchTarget, javaMajor: sc.JavaMajor, mcFromLog: pack.MCFromLog}

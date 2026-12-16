@@ -332,16 +332,49 @@ func TestFilterScriptJVMOwnRunBat(t *testing.T) {
 	}
 }
 
+// 包里是 MineDeck 自己生成的 run.sh：自己的编码参数和默认完整堆栈参数不带成自定义参数，自己的 -Xms、-Xmx 不列成没带。
+func TestFilterScriptJVMOwnRunSh(t *testing.T) {
+	dir := t.TempDir()
+	i := &Instance{Settings: Settings{Name: "原来那台", JavaPath: "/usr/lib/jvm/java-17/bin/java", XmxMB: 4096, XmsMB: 1024,
+		LaunchTarget: "jar:paper-1.20.1-100.jar", ExtraJVM: []string{"-XX:+UseG1GC", "-javaagent:authlib.jar=x", "-Dlog4j2.formatMsgNoLookups=true"}}, Dir: dir}
+	if err := writeRunSh(i); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "run.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err := scriptJavaOptions(b, false, "jar:paper-1.20.1-100.jar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sj := filterScriptJVM(opts)
+	if !slices.Equal(sj.carried, []string{"-XX:+UseG1GC"}) {
+		t.Fatalf("只该带过来原来手写的那个：%q", sj.carried)
+	}
+	if !slices.Equal(sj.memory, []string{"-Xms1024M", "-Xmx4096M"}) {
+		t.Fatalf("内存参数应单独记：%q", sj.memory)
+	}
+}
+
 // 导入现成服务端：启动脚本里能带的 JVM 参数进了这台服务器的自定义 JVM 参数，@user_jvm_args.txt 里的也算；
 // 带了哪些、没带哪些写进任务日志和结果，内存只在日志里说（A43）。log4shell 防护照旧由 MineDeck 按版本套。
 func TestImportServerArchiveCarriesScriptJVM(t *testing.T) {
 	m, _ := importEnv(t)
+	startBat := "@echo off\r\njava -Xmx8G -XX:+UseG1GC -javaagent:authlib-injector.jar=example.com -Dlog4j2.formatMsgNoLookups=true ^\r\n -Dfile.encoding=UTF-8 -Dpaper.playerconnection.keepalive=60 -jar paper-1.20.1-100.jar nogui\r\n"
+	runSh := "#!/bin/sh\njava -XX:+UseZGC -jar paper-1.20.1-100.jar\n"
+	wantScript := "start.bat"
+	if runtime.GOOS != "windows" {
+		startBat = "@echo off\r\njava -XX:+UseZGC -jar paper-1.20.1-100.jar\r\n"
+		runSh = "#!/bin/sh\njava -Xmx8G -XX:+UseG1GC -javaagent:authlib-injector.jar=example.com -Dlog4j2.formatMsgNoLookups=true \\\n -Dfile.encoding=UTF-8 -Dpaper.playerconnection.keepalive=60 -jar paper-1.20.1-100.jar nogui\n"
+		wantScript = "run.sh"
+	}
 	pack, err := modpack.Parse(zipOf(t, map[string]string{
 		"Srv/paper-1.20.1-100.jar": paperJarBytes(t),
 		"Srv/eula.txt":             "eula=true\n",
 		"Srv/server.properties":    "server-port=25565\n",
-		"Srv/start.bat":            "@echo off\r\njava -Xmx8G -XX:+UseG1GC -javaagent:authlib-injector.jar=example.com -Dlog4j2.formatMsgNoLookups=true ^\r\n -Dfile.encoding=UTF-8 -Dpaper.playerconnection.keepalive=60 -jar paper-1.20.1-100.jar nogui\r\n",
-		"Srv/run.sh":               "#!/bin/sh\njava -XX:+UseZGC -jar paper-1.20.1-100.jar\n",
+		"Srv/start.bat":            startBat,
+		"Srv/run.sh":               runSh,
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -360,11 +393,11 @@ func TestImportServerArchiveCarriesScriptJVM(t *testing.T) {
 	}
 	for _, bad := range []string{"-Xmx8G", "-javaagent:authlib-injector.jar=example.com", "-XX:+UseZGC", "-Dfile.encoding=UTF-8"} {
 		if slices.Contains(got, bad) {
-			t.Errorf("不该带过来 %s（.bat 说了算，.sh 不看）：%q", bad, got)
+			t.Errorf("不该带过来 %s（当前平台应优先 %s）：%q", bad, wantScript, got)
 		}
 	}
-	if i.XmxMB != 4096 || !strings.Contains(mustRead(t, filepath.Join(dir, "run.bat")), "-XX:+UseG1GC") {
-		t.Errorf("内存按导入页上填的，run.bat 里要有带过来的参数：%d", i.XmxMB)
+	if i.XmxMB != 4096 || !strings.Contains(mustRead(t, filepath.Join(dir, runScriptName())), "-XX:+UseG1GC") {
+		t.Errorf("内存按导入页上填的，%s 里要有带过来的参数：%d", runScriptName(), i.XmxMB)
 	}
 	sn := tk.Snapshot()
 	w := warningOf(tk, "script-jvm")
@@ -372,7 +405,7 @@ func TestImportServerArchiveCarriesScriptJVM(t *testing.T) {
 		t.Fatalf("结果里要写明带了哪些、没带哪些（内存不算没带）：%+v", w)
 	}
 	log := strings.Join(sn.Log, "\n")
-	if !strings.Contains(log, "-javaagent:authlib-injector.jar=example.com（会让 Java 另外加载程序") || !strings.Contains(log, "start.bat 里的这些 JVM 参数带到了") ||
+	if !strings.Contains(log, "-javaagent:authlib-injector.jar=example.com（会让 Java 另外加载程序") || !strings.Contains(log, wantScript+" 里的这些 JVM 参数带到了") ||
 		!strings.Contains(log, "内存设置（-Xmx8G）没有用") {
 		t.Fatalf("任务日志里要写明：%s", log)
 	}
@@ -400,6 +433,77 @@ func TestImportServerArchiveCarriesScriptJVM(t *testing.T) {
 	}
 	if sj, found, err := packScriptJVM(plain, plain.Launch); found || err != nil {
 		t.Fatalf("没有启动脚本时不该认出东西：%+v %v %v", sj, found, err)
+	}
+}
+
+// packScriptJVMForOS：Windows 优先 .bat、Linux/macOS 优先 .sh；首选缺失或不含可识别 Java 行时自动回退对侧脚本。
+func TestPackScriptJVMForOSPriorityAndFallback(t *testing.T) {
+	// 1. 同时存在 run.bat（Forge 默认）与 run.sh（Linux 服主手改了 -XX:+UseZGC）
+	forgeBoth, err := modpack.Parse(zipOf(t, map[string]string{
+		"libraries/net/minecraftforge/forge/1.20.1-47.3.0/win_args.txt":  "--launchTarget forgeserver --fml.forgeVersion 47.3.0 --fml.mcVersion 1.20.1\n",
+		"libraries/net/minecraftforge/forge/1.20.1-47.3.0/unix_args.txt": "--launchTarget forgeserver --fml.forgeVersion 47.3.0 --fml.mcVersion 1.20.1\n",
+		"run.bat":           "@echo off\r\njava -XX:+UseG1GC @user_jvm_args.txt @libraries/net/minecraftforge/forge/1.20.1-47.3.0/win_args.txt %*\r\n",
+		"run.sh":            "#!/bin/sh\njava -XX:+UseZGC @user_jvm_args.txt @libraries/net/minecraftforge/forge/1.20.1-47.3.0/unix_args.txt \"$@\"\n",
+		"user_jvm_args.txt": "-Daikars.new.flags=true\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sj, found, err := packScriptJVMForOS(forgeBoth, forgeBoth.Launch, "windows"); !found || err != nil || sj.script != "run.bat" || !slices.Equal(sj.carried, []string{"-XX:+UseG1GC", "-Daikars.new.flags=true"}) {
+		t.Fatalf("Windows 应优先 run.bat：%+v %v %v", sj, found, err)
+	}
+	for _, goos := range []string{"linux", "darwin"} {
+		if sj, found, err := packScriptJVMForOS(forgeBoth, forgeBoth.Launch, goos); !found || err != nil || sj.script != "run.sh" || !slices.Equal(sj.carried, []string{"-XX:+UseZGC", "-Daikars.new.flags=true"}) {
+			t.Fatalf("%s 应优先 run.sh：%+v %v %v", goos, sj, found, err)
+		}
+	}
+
+	// 2. Linux 下无 .sh 时自动回退 run.bat；Windows 下无 .bat 时自动回退 start.sh
+	onlyBat, err := modpack.Parse(zipOf(t, map[string]string{
+		"paper-1.20.1-100.jar": paperJarBytes(t),
+		"run.bat":              "@echo off\r\njava -XX:+UseG1GC -jar paper-1.20.1-100.jar nogui\r\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sj, found, err := packScriptJVMForOS(onlyBat, onlyBat.Launch, "linux"); !found || err != nil || sj.script != "run.bat" || !slices.Equal(sj.carried, []string{"-XX:+UseG1GC"}) {
+		t.Fatalf("Linux 无 .sh 时应回退 run.bat：%+v %v %v", sj, found, err)
+	}
+
+	onlySh, err := modpack.Parse(zipOf(t, map[string]string{
+		"paper-1.20.1-100.jar": paperJarBytes(t),
+		"start.sh":             "#!/bin/sh\njava -XX:+UseShenandoahGC -jar paper-1.20.1-100.jar nogui\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sj, found, err := packScriptJVMForOS(onlySh, onlySh.Launch, "windows"); !found || err != nil || sj.script != "start.sh" || !slices.Equal(sj.carried, []string{"-XX:+UseShenandoahGC"}) {
+		t.Fatalf("Windows 无 .bat 时应回退 start.sh：%+v %v %v", sj, found, err)
+	}
+
+	// 3. 首选脚本存在但无有效 Java 启动行时，自动回退对侧脚本
+	shUnrecognized, err := modpack.Parse(zipOf(t, map[string]string{
+		"paper-1.20.1-100.jar": paperJarBytes(t),
+		"run.sh":               "#!/bin/sh\necho please run manually\n",
+		"start.bat":            "@echo off\r\njava -XX:+UseG1GC -jar paper-1.20.1-100.jar nogui\r\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sj, found, err := packScriptJVMForOS(shUnrecognized, shUnrecognized.Launch, "linux"); !found || err != nil || sj.script != "start.bat" || !slices.Equal(sj.carried, []string{"-XX:+UseG1GC"}) {
+		t.Fatalf("Linux 在 run.sh 无 Java 行时应回退 start.bat：%+v %v %v", sj, found, err)
+	}
+
+	batUnrecognized, err := modpack.Parse(zipOf(t, map[string]string{
+		"paper-1.20.1-100.jar": paperJarBytes(t),
+		"run.bat":              "@echo off\r\necho please run manually\r\n",
+		"start.sh":             "#!/bin/sh\njava -XX:+UseZGC -jar paper-1.20.1-100.jar nogui\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sj, found, err := packScriptJVMForOS(batUnrecognized, batUnrecognized.Launch, "windows"); !found || err != nil || sj.script != "start.sh" || !slices.Equal(sj.carried, []string{"-XX:+UseZGC"}) {
+		t.Fatalf("Windows 在 run.bat 无 Java 行时应回退 start.sh：%+v %v %v", sj, found, err)
 	}
 }
 

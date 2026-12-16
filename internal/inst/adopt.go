@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -64,6 +65,7 @@ var adoptSteps = []string{"检查服务器文件夹", "准备 Java 运行时", "
 
 const (
 	runBatBackup  = "run.before-minedeck.bat"
+	runShBackup   = "run.before-minedeck.sh"
 	jvmArgsBackup = "user_jvm_args.before-minedeck.txt"
 )
 
@@ -512,7 +514,7 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 		}
 		if major == 0 {
 			for _, c := range sc.Targets {
-				if c.Target == req.LaunchTarget && c.MC == req.MC && c.JavaMajor > 0 {
+				if sameLaunchTarget(c.Target, req.LaunchTarget) && c.MC == req.MC && c.JavaMajor > 0 {
 					major = c.JavaMajor
 					t.Logf("服务端自己写明需要 Java %d", major)
 				}
@@ -541,8 +543,9 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 	// ---- 步骤 2：写入 MineDeck 的文件并登记 ----
 	t.StartStep(2)
 	// 文件夹在准备 Java 的这段时间里可能变了（被别的程序挪走、启动文件被删）：再确认一次
-	if _, err := os.Stat(filepath.Join(dir, launchFile(req.LaunchTarget))); err != nil {
-		return fmt.Errorf("启动文件不见了：%s", launchFile(req.LaunchTarget))
+	lf := launchFileInDir(dir, req.LaunchTarget)
+	if _, err := os.Stat(filepath.Join(dir, lf)); err != nil {
+		return fmt.Errorf("启动文件不见了：%s", lf)
 	}
 	isArgs := strings.HasPrefix(req.LaunchTarget, "args:")
 	inst := &Instance{
@@ -560,7 +563,7 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 	applyAdoptedPrevAndArgs(t, inst, sc, req, dir, isArgs, false)
 
 	// 下面开始动文件夹里的文件。会改到的几个先记下原样：中途哪一步失败，就全部恢复，文件夹和接管之前一模一样。
-	touched := []string{"run.bat", runBatBackup, "instance.json", "instance.json.tmp"}
+	touched := []string{runScriptName(), runScriptBackup(), "instance.json", "instance.json.tmp"}
 	if isArgs {
 		touched = append(touched, "user_jvm_args.txt", jvmArgsBackup)
 	}
@@ -691,7 +694,7 @@ func (m *Manager) writeAdoptFiles(ctx context.Context, t *tasks.Task, inst *Inst
 	if err := backupAdoptedScripts(t, inst); err != nil {
 		return err
 	}
-	if err := writeRunBat(inst); err != nil {
+	if err := writeRunScript(inst); err != nil {
 		return err
 	}
 	return m.saveInstance(inst)
@@ -714,11 +717,21 @@ func ensureAdoptedEULA(t *tasks.Task, dir string, agreed bool) error {
 }
 
 func backupAdoptedScripts(t *tasks.Task, inst *Instance) error {
-	if b, err := os.ReadFile(filepath.Join(inst.Dir, "run.bat")); err == nil && !isOurRunBat(b) {
-		if saved, err := backupOnce(inst.Dir, "run.bat", runBatBackup); err != nil {
-			return fmt.Errorf("备份原来的 run.bat 失败: %w", err)
-		} else if saved {
-			t.Logf("原来的 run.bat 另存为 %s", runBatBackup)
+	if runtime.GOOS == "linux" {
+		if b, err := os.ReadFile(filepath.Join(inst.Dir, "run.sh")); err == nil && !isOurRunSh(b) {
+			if saved, err := backupOnce(inst.Dir, "run.sh", runShBackup); err != nil {
+				return fmt.Errorf("备份原来的 run.sh 失败: %w", err)
+			} else if saved {
+				t.Logf("原来的 run.sh 另存为 %s", runShBackup)
+			}
+		}
+	} else {
+		if b, err := os.ReadFile(filepath.Join(inst.Dir, "run.bat")); err == nil && !isOurRunBat(b) {
+			if saved, err := backupOnce(inst.Dir, "run.bat", runBatBackup); err != nil {
+				return fmt.Errorf("备份原来的 run.bat 失败: %w", err)
+			} else if saved {
+				t.Logf("原来的 run.bat 另存为 %s", runBatBackup)
+			}
 		}
 	}
 	if strings.HasPrefix(inst.LaunchTarget, "args:") {
@@ -739,6 +752,7 @@ func snapshotFiles(dir string, names []string) (restore func(), err error) {
 	type snap struct {
 		path    string
 		data    []byte
+		perm    fs.FileMode
 		existed bool
 	}
 	var snaps []snap
@@ -756,12 +770,17 @@ func snapshotFiles(dir string, names []string) (restore func(), err error) {
 		if err != nil {
 			return nil, fmt.Errorf("读不了 %s：%w", n, err)
 		}
-		snaps = append(snaps, snap{path: p, data: b, existed: true})
+		perm := st.Mode().Perm()
+		if perm == 0 {
+			perm = 0o644
+		}
+		snaps = append(snaps, snap{path: p, data: b, perm: perm, existed: true})
 	}
 	return func() {
 		for _, s := range snaps {
 			if s.existed {
-				_ = writeFileNoHardlink(s.path, s.data, 0o644)
+				_ = writeFileNoHardlink(s.path, s.data, s.perm)
+				_ = os.Chmod(s.path, s.perm)
 			} else {
 				_ = os.Remove(s.path)
 			}
@@ -792,6 +811,10 @@ func launchFile(target string) string {
 		return filepath.FromSlash(rest)
 	}
 	return strings.TrimPrefix(target, "jar:")
+}
+
+func launchFileInDir(dir, target string) string {
+	return launchFile(resolveLaunchTarget(dir, target))
 }
 
 // isOurJVMArgs 这个 user_jvm_args.txt 是不是 MineDeck（或改名前的 AutoMCHUB）生成的。

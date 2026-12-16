@@ -62,6 +62,7 @@ func TestApplyServerPack(t *testing.T) {
 		spcCoreJar:          "包里夹带的",
 		"instance.json":     `{"name":"evil","javaPath":"C:\\evil.exe"}`,
 		"run.bat":           "evil",
+		"run.sh":            "evil",
 		"user_jvm_args.txt": "-javaagent:evil.jar\n",
 	}))
 	if err != nil {
@@ -90,7 +91,7 @@ func TestApplyServerPack(t *testing.T) {
 			t.Errorf("%s 应是 %q，实际 %q", rel, want, got)
 		}
 	}
-	for _, rel := range []string{"instance.json", "run.bat"} {
+	for _, rel := range []string{"instance.json", "run.bat", "run.sh"} {
 		if _, err := os.Stat(filepath.Join(dir, rel)); !os.IsNotExist(err) {
 			t.Errorf("包里的 %s 不该落下来（登记时由 MineDeck 自己写）：%v", rel, err)
 		}

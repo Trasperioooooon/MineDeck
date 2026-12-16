@@ -932,7 +932,7 @@ func (m *Manager) UpdateSettingsWithResultRestrictedWithJavaAgent(name string, x
 		i.Settings = old
 		return SettingsSaveResult{}, err
 	}
-	if err := writeRunBat(i); err != nil {
+	if err := writeRunScript(i); err != nil {
 		return SettingsSaveResult{}, err
 	}
 	return res, nil

@@ -165,7 +165,7 @@ var regenerable = map[string]bool{
 	"usercache.json": true, "version_history.json": true, "session.lock": true,
 	"未解析模组清单.txt": true, "导入待决清单.txt": true,
 	// MineDeck 自己的文件：接手的人那边按他的电脑重新生成（见 inst/control.go）
-	"instance.json.bak": true, "instance.json.tmp": true, "run.before-minedeck.bat": true,
+	"instance.json.bak": true, "instance.json.tmp": true, "run.before-minedeck.bat": true, "run.before-minedeck.sh": true,
 	"log4j2_112-116.xml": true, "log4j2_17-111.xml": true, "gameai.json": true, "gameai-state.json": true, ".minedeck": true,
 	"log4j2_112-116_craftbukkit.xml": true, "log4j2_17-111_craftbukkit.xml": true,
 	inst.CreatingMarker: true,

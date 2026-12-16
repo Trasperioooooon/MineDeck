@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode"
@@ -21,8 +22,14 @@ import (
 // 导入时从压缩包里读出启动 Java 的那一行，安全的那几类带进这台服务器的自定义 JVM 参数，别的不带、说清楚。
 // 认不出启动 Java 的那一行就什么都不带。
 
-// importScripts 看哪几个脚本、按什么先后：Windows 的说了算（同接管时的 scanScripts），它们里面没有启动 Java 的那一行才看 .sh。
-var importScripts = []string{"run.bat", "start.bat", "run.sh", "start.sh"}
+// importScriptsForOS 看哪几个脚本、按什么先后（同接管时的 scanScriptsForOS）：
+// Windows 优先 .bat（它们里面没有启动 Java 的那一行才看 .sh）；非 Windows 优先 .sh（没有 .sh 或里面没有启动 Java 的那一行才回退 .bat）。
+func importScriptsForOS(goos string) []string {
+	if goos == "windows" {
+		return []string{"run.bat", "start.bat", "run.sh", "start.sh"}
+	}
+	return []string{"run.sh", "start.sh", "run.bat", "start.bat"}
+}
 
 // userJVMArgsFile Forge / NeoForge 的启动脚本用 @user_jvm_args.txt 读的参数文件，里面的也算脚本里的 JVM 参数。
 const userJVMArgsFile = "user_jvm_args.txt"
@@ -56,8 +63,13 @@ type scriptJVM struct {
 // found 为 false 是压缩包里没有这几个脚本。err 是有脚本却认不出（errNoJavaLine）、或者变量、@user_jvm_args.txt 展开以后太长
 // （errScriptTooLong，这时 sj.script 是那个脚本）：都什么都不带。
 func packScriptJVM(pack *modpack.Pack, launch string) (sj scriptJVM, found bool, err error) {
-	files := modpack.ServerRootFiles(pack, append(slices.Clone(importScripts), userJVMArgsFile), 256<<10)
-	for _, name := range importScripts {
+	return packScriptJVMForOS(pack, launch, runtime.GOOS)
+}
+
+func packScriptJVMForOS(pack *modpack.Pack, launch, goos string) (sj scriptJVM, found bool, err error) {
+	scripts := importScriptsForOS(goos)
+	files := modpack.ServerRootFiles(pack, append(slices.Clone(scripts), userJVMArgsFile), 256<<10)
+	for _, name := range scripts {
 		b, ok := files[name]
 		if !ok {
 			continue

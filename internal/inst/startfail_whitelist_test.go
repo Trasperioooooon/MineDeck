@@ -232,10 +232,11 @@ func TestConnectPort(t *testing.T) {
 // U30：接管来的服务器，列出文件夹里 MineDeck 写的、移出列表后会留下的文件（存在的才列）；自己建的服务器不列。
 func TestMineDeckFilesOnlyForAdopted(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, map[string]string{"run.bat": "x", runBatBackup: "old", "user_jvm_args.txt": "# MineDeck 生成\n", jvmArgsBackup: "old",
+	scriptName, scriptBak := runScriptName(), runScriptBackup()
+	writeTree(t, dir, map[string]string{scriptName: "x", scriptBak: "old", "user_jvm_args.txt": "# MineDeck 生成\n", jvmArgsBackup: "old",
 		".minedeck/config-backups/a~1": "x", "server.properties": "", "world/level.dat": "x"})
 	i := &Instance{Settings: Settings{Adopted: true, LaunchTarget: "args:libraries/net/neoforged/neoforge/21.1.1/win_args.txt"}, Dir: dir}
-	want := []string{"run.bat", runBatBackup, "user_jvm_args.txt", jvmArgsBackup, ".minedeck"}
+	want := []string{scriptName, scriptBak, "user_jvm_args.txt", jvmArgsBackup, ".minedeck"}
 	if got := i.MineDeckFiles(); !slices.Equal(got, want) {
 		t.Fatalf("接管来的：%q，应为 %q", got, want)
 	}

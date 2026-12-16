@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -134,8 +135,9 @@ func fakeInstallerFiles(core mcsrc.Core, mc, build string) map[string]string {
 	case core == mcsrc.CoreNeoForge:
 		return map[string]string{
 			neoLibDir + build + "/win_args.txt":               "--fml.neoForgeVersion " + build + "\n",
+			neoLibDir + build + "/unix_args.txt":              "--fml.neoForgeVersion " + build + "\n",
 			neoLibDir + build + "/neoforge-" + build + ".jar": "neoforge " + build,
-			"run.bat": "neoforge 自带",
+			runScriptName(): "neoforge 自带",
 		}
 	case mc == "1.16.5":
 		return map[string]string{"forge-" + mc + "-" + build + ".jar": "forge " + build}
@@ -145,19 +147,20 @@ func fakeInstallerFiles(core mcsrc.Core, mc, build string) map[string]string {
 		forgeLibDir + ver + "/win_args.txt":                                        "--fml.forgeVersion " + build + " --fml.mcVersion " + mc + "\n",
 		forgeLibDir + ver + "/unix_args.txt":                                       "--fml.forgeVersion " + build + " --fml.mcVersion " + mc + "\n",
 		"libraries/net/minecraftforge/fmlcore/" + ver + "/fmlcore-" + ver + ".jar": "fmlcore " + build,
-		"run.bat": "forge 自带",
+		runScriptName(): "forge 自带",
 	}
 }
 
 // fakeLaunchTarget fakeInstallerFiles 装出来的那个构建该怎么启动。
 func fakeLaunchTarget(core mcsrc.Core, mc, build string) string {
+	argsName, _ := preferredArgsFiles(runtime.GOOS)
 	switch {
 	case core == mcsrc.CoreNeoForge:
-		return "args:" + neoLibDir + build + "/win_args.txt"
+		return "args:" + neoLibDir + build + "/" + argsName
 	case mc == "1.16.5":
 		return "jar:forge-" + mc + "-" + build + ".jar"
 	}
-	return "args:" + forgeLibDir + mc + "-" + build + "/win_args.txt"
+	return "args:" + forgeLibDir + mc + "-" + build + "/" + argsName
 }
 
 // switchServer 一台装着构建 build 的 Forge / NeoForge 服务器（文件同 fakeInstallerFiles），换构建里联网和跑安装器的部分换成假的：
@@ -166,7 +169,7 @@ func switchServer(t *testing.T, core mcsrc.Core, mc, build string, produce func(
 	t.Helper()
 	files := fakeInstallerFiles(core, mc, build)
 	files["world/level.dat"] = "world"
-	files["run.bat"] = "old"
+	files[runScriptName()] = "old"
 	m, i := reinstallManager(t, Settings{Name: "换构建", Core: core, MC: mc, Build: build, XmxMB: 4096, XmsMB: 1024,
 		JavaPath: `C:\Java\bin\java.exe`, LaunchTarget: fakeLaunchTarget(core, mc, build)}, files)
 	if produce == nil {
@@ -245,9 +248,9 @@ func TestSwitchBuildLaunchesChosenBuild(t *testing.T) {
 			if saved.Build != build || saved.LaunchTarget != want {
 				t.Errorf("%s 换到 %s：instance.json 里应是构建 %s、启动方式 %s，实际 %s、%s", c.name, build, build, want, saved.Build, saved.LaunchTarget)
 			}
-			bat := mustRead(t, filepath.Join(i.Dir, "run.bat"))
+			bat := mustRead(t, filepath.Join(i.Dir, runScriptName()))
 			if !strings.Contains(bat, launchFileInBat(want)) || !strings.Contains(bat, "-Xmx4096M") {
-				t.Errorf("%s 换到 %s：run.bat 应按设置重写、启动 %s：%q", c.name, build, launchFileInBat(want), bat)
+				t.Errorf("%s 换到 %s：%s 应按设置重写、启动 %s：%q", c.name, build, runScriptName(), launchFileInBat(want), bat)
 			}
 			if !slices.Contains(seen, build) {
 				seen = append(seen, build)
@@ -289,8 +292,8 @@ func TestSwitchBuildRepairsStaleLaunchTarget(t *testing.T) {
 	if s := i.SettingsSnapshot(); s.Build != "47.4.29" || s.LaunchTarget != want {
 		t.Errorf("再换一次以后启动方式应跟上记下的构建：%s、%s", s.Build, s.LaunchTarget)
 	}
-	if bat := mustRead(t, filepath.Join(i.Dir, "run.bat")); !strings.Contains(bat, launchFileInBat(want)) {
-		t.Errorf("run.bat 应启动 47.4.29：%q", bat)
+	if bat := mustRead(t, filepath.Join(i.Dir, runScriptName())); !strings.Contains(bat, launchFileInBat(want)) {
+		t.Errorf("%s 应启动 47.4.29：%q", runScriptName(), bat)
 	}
 }
 
@@ -309,7 +312,7 @@ func TestSwitchBuildFailsWithoutNewLaunchFile(t *testing.T) {
 		m, i := switchServer(t, mcsrc.CoreForge, "1.20.1", "47.4.20", nothing)
 		if c.extra != "" {
 			writeTree(t, i.Dir, fakeInstallerFiles(mcsrc.CoreForge, "1.20.1", c.extra))
-			writeTree(t, i.Dir, map[string]string{"run.bat": "old"})
+			writeTree(t, i.Dir, map[string]string{runScriptName(): "old"})
 		}
 		before := treeOf(t, i.Dir)
 		id, err := m.SwitchBuildAsync(i.Name, "47.4.29")

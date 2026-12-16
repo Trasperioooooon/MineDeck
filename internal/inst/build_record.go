@@ -31,16 +31,17 @@ import (
 const (
 	forgeArgsRoot = "libraries/net/minecraftforge/forge/"
 	neoArgsRoot   = "libraries/net/neoforged/neoforge/"
-	argsFileName  = "/win_args.txt"
 )
+
+var argsFileNames = [...]string{"/win_args.txt", "/unix_args.txt"}
 
 // reLegacyForgeBuild 老 Forge 的构建号：只由数字和点组成（14.23.5.2860、36.2.34）。
 var reLegacyForgeBuild = regexp.MustCompile(`^\d+(?:\.\d+)+$`)
 
 // launchTargetBuild 从启动方式里按官方安装器起名的规矩认出它是哪个构建的，同时给出启动文件在服务器文件夹里的相对路径。
 // 只认下面三种写法，别的都不认（用户自己起名的 jar、放在别处的参数文件、新版 Forge 根目录的 -shim.jar……）：
-//   - Forge 1.17 起：args:libraries/net/minecraftforge/forge/<mc>-<构建>/win_args.txt，<mc> 必须是记下的 Minecraft 版本；
-//   - NeoForge：args:libraries/net/neoforged/neoforge/<构建>/win_args.txt；
+//   - Forge 1.17 起：args:libraries/net/minecraftforge/forge/<mc>-<构建>/win_args.txt（或 unix_args.txt），<mc> 必须是记下的 Minecraft 版本；
+//   - NeoForge：args:libraries/net/neoforged/neoforge/<构建>/win_args.txt（或 unix_args.txt）；
 //   - 老 Forge（1.16.5 及以前）：jar:forge-<mc>-<构建>.jar 或 jar:forge-<mc>-<构建>-universal.jar，<构建> 只由数字和点组成。
 //     更老的版本构建号后面还带一段分支名（forge-1.7.10-10.13.4.1614-1.7.10-universal.jar），分不清构建号到哪里为止，不认。
 //
@@ -63,9 +64,17 @@ func launchTargetBuild(core mcsrc.Core, mc, target string) (build, rel string, o
 		if !found {
 			return "", "", false
 		}
-		if ver, found = strings.CutSuffix(ver, argsFileName); !found || ver == "" || strings.ContainsAny(ver, `/\`) {
+		trimmed := ""
+		for _, suffix := range argsFileNames {
+			if v, ok := strings.CutSuffix(ver, suffix); ok {
+				trimmed = v
+				break
+			}
+		}
+		if trimmed == "" || strings.ContainsAny(trimmed, `/\`) {
 			return "", "", false
 		}
+		ver = trimmed
 		if core == mcsrc.CoreForge { // 文件夹名是「<mc>-<构建>」
 			if ver, found = strings.CutPrefix(ver, mc+"-"); !found || ver == "" {
 				return "", "", false

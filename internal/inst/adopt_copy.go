@@ -355,7 +355,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 		}
 		if major == 0 {
 			for _, c := range sc.Targets {
-				if c.Target == req.LaunchTarget && c.MC == req.MC && c.JavaMajor > 0 {
+				if sameLaunchTarget(c.Target, req.LaunchTarget) && c.MC == req.MC && c.JavaMajor > 0 {
 					major = c.JavaMajor
 					t.Logf("服务端自己写明需要 Java %d", major)
 				}
@@ -383,8 +383,9 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 
 	// ---- 步骤 3：登记到 MineDeck ----
 	t.StartStep(3)
-	if _, err := os.Stat(filepath.Join(destDir, launchFile(req.LaunchTarget))); err != nil {
-		return fmt.Errorf("复制后的启动文件不见了：%s", launchFile(req.LaunchTarget))
+	lf := launchFileInDir(destDir, req.LaunchTarget)
+	if _, err := os.Stat(filepath.Join(destDir, lf)); err != nil {
+		return fmt.Errorf("复制后的启动文件不见了：%s", lf)
 	}
 	isArgs := strings.HasPrefix(req.LaunchTarget, "args:")
 	foreign := true // 核心是从原来的文件夹复制来的，不是 MineDeck 装的（重新安装核心时多一句提醒，见 CoreForeignOf）
