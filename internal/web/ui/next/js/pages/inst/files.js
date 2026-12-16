@@ -1281,7 +1281,7 @@ export function mount(ctx, shell) {
   }
   async function upload(files) {
     const hold = writeHold() || intoHold() || progHold();
-    if (hold) { showTip(A.upload, hold); return; }
+    if (hold) { showTip(A.upload.isConnected ? A.upload : colEl, hold); return; }
     const here = path.join("/");
     let chk;
     try {
@@ -1387,7 +1387,7 @@ export function mount(ctx, shell) {
     showDrop(false);
     if (view !== "list" || lanOff()) return;
     const hold = dropHold();
-    if (hold) { showTip(A.upload, hold); return; }
+    if (hold) { showTip(A.upload.isConnected ? A.upload : colEl, hold); return; }
     const dt = e.dataTransfer;
     const items = [...(dt.items || [])].filter(it => it.kind === "file");
     const entriesIn = items.map(it => (typeof it.webkitGetAsEntry === "function" ? it.webkitGetAsEntry() : null));
