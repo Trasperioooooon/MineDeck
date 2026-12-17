@@ -612,9 +612,10 @@ module.exports = {
       const btns = [...document.querySelectorAll(".tb-sp4 .tb-drop")];
       const saveB = btns.find(b => b.textContent.includes("存入本机文件夹"));
       const impB = btns.find(b => b.textContent.includes("直接导入为服务器"));
-      return { saveGone: !saveB, impOff: !!impB?.classList.contains("is-off") };
+      return { saveGone: !saveB, impFound: !!impB, impOff: !!impB?.classList.contains("is-off") };
     });
-    t.eq(spBtns, { saveGone: true, impOff: false }, "Linux 上服务端包不出「存入本机文件夹」（作者 12-16 定），「直接导入为服务器」应放开");
+    // 先确认「直接导入为服务器」这一颗在（不在时 impOff 也是 false，断言会白过）
+    t.eq(spBtns, { saveGone: true, impFound: true, impOff: false }, "Linux 上服务端包不出「存入本机文件夹」（作者 12-16 定），「直接导入为服务器」应在且放开");
 
     const instEnc = encodeURIComponent("生存服 · 朋友");
     await page.goto(t.url(`/next/#/inst/${instEnc}/ext/gameai`));
