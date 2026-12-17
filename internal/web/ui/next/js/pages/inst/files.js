@@ -1171,7 +1171,7 @@ export function mount(ctx, shell) {
     if (!r) { ctx.run(() => refreshList()); return; }
     if (to === path.join("/")) await reloadAdding(before);
     const skipped = Number(r.skipped) || 0;
-    flash(`已复制 ${names.length - skipped} 项到 ${where}${skipped ? `，跳过 ${skipped} 个链接` : ""}`);
+    flash(`已复制 ${(r.items || []).length || names.length} 项到 ${where}${skipped ? `，跳过 ${skipped} 个链接` : ""}`);
   }
 
   async function zipItems(names) {

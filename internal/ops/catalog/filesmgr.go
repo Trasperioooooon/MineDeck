@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -140,7 +139,7 @@ func (c *cat) filesDo(caller ops.Caller, name string, plan func(*instfiles.Space
 
 // filesTask 长的写（复制、压缩、解压）当后台任务做：占好位以后起任务，任务做完再放。返回 {taskId}。
 func (c *cat) filesTask(caller ops.Caller, name, title, label string, plan func(*instfiles.Space) (instfiles.Hold, error),
-	run func(ctx context.Context, s *instfiles.Space, progress instfiles.Progress) (string, error), extra map[string]any) (any, error) {
+	run func(ctx context.Context, s *instfiles.Space, progress instfiles.Progress) (map[string]any, error), extra map[string]any) (any, error) {
 	i, s, release, err := c.filesLocked(caller, name, plan)
 	if err != nil {
 		return nil, err
@@ -152,10 +151,12 @@ func (c *cat) filesTask(caller ops.Caller, name, title, label string, plan func(
 	t.StartStep(0)
 	go func() {
 		defer release()
-		msg, err := run(ctx, s, t.ProgressFn(label))
+		res, err := run(ctx, s, t.ProgressFn(label))
 		switch {
 		case err == nil:
-			t.Finish(msg)
+			// 结果是一段 JSON（界面据此说复制、压缩、解压了什么，同待装清单更新的任务）：任务页看到带斜杠的结果不当一句话显示
+			b, _ := json.Marshal(res)
+			t.Finish(string(b))
 		case t.Cancelled():
 			t.EndCancelled(errors.New("已取消，已完成的部分保留"))
 		default:
@@ -666,19 +667,16 @@ func (c *cat) filesMgrOps() {
 				return nil, err
 			}
 			return c.filesTask(caller, p.Inst, "复制文件（"+p.Inst+"）", "复制", func(s *instfiles.Space) (instfiles.Hold, error) { return s.PlanCopy(p.Paths, p.To) },
-				func(ctx context.Context, s *instfiles.Space, pr instfiles.Progress) (string, error) {
+				func(ctx context.Context, s *instfiles.Space, pr instfiles.Progress) (map[string]any, error) {
 					res, err := s.Copy(ctx, p.Paths, p.To, pr)
 					if err != nil {
-						return "", err
+						return nil, err
 					}
-					msg := "已复制 " + strconv.Itoa(len(res.Copied)) + " 项"
-					if res.Links > 0 {
-						msg += "，跳过 " + strconv.Itoa(res.Links) + " 个链接"
+					items := make([]string, 0, len(res.Copied))
+					for _, m := range res.Copied {
+						items = append(items, m.To)
 					}
-					if res.Secret > 0 {
-						msg += "，跳过 " + strconv.Itoa(res.Secret) + " 份含有转发密钥的配置"
-					}
-					return msg, nil
+					return map[string]any{"to": p.To, "items": items, "skipped": res.Links, "secret": res.Secret}, nil
 				}, nil)
 		},
 	})
@@ -723,19 +721,12 @@ func (c *cat) filesMgrOps() {
 			return c.filesTask(caller, p.Inst, "压缩文件（"+p.Inst+"）", "压缩", func(s *instfiles.Space) (instfiles.Hold, error) {
 				_, h, err := s.PlanCompress(p.Paths)
 				return h, err
-			}, func(ctx context.Context, s *instfiles.Space, pr instfiles.Progress) (string, error) {
+			}, func(ctx context.Context, s *instfiles.Space, pr instfiles.Progress) (map[string]any, error) {
 				rel, st, err := s.Compress(ctx, p.Paths, pr)
 				if err != nil {
-					return "", err
+					return nil, err
 				}
-				msg := "已压缩为 " + path.Base(rel)
-				if st.Links > 0 {
-					msg += "，跳过 " + strconv.Itoa(st.Links) + " 个链接"
-				}
-				if st.Secret > 0 {
-					msg += "，未包含转发密钥"
-				}
-				return msg, nil
+				return map[string]any{"path": rel, "skipped": st.Links, "secret": st.Secret}, nil
 			}, map[string]any{"path": will})
 		},
 	})
@@ -775,16 +766,12 @@ func (c *cat) filesMgrOps() {
 			return c.filesTask(caller, p.Inst, "解压文件（"+p.Inst+"）", "解压", func(s *instfiles.Space) (instfiles.Hold, error) {
 				_, h, err := s.UnzipCheck(p.Path, p.To)
 				return h, err
-			}, func(ctx context.Context, s *instfiles.Space, pr instfiles.Progress) (string, error) {
+			}, func(ctx context.Context, s *instfiles.Space, pr instfiles.Progress) (map[string]any, error) {
 				res, err := s.Unzip(ctx, p.Path, p.To, p.Mode, pr)
 				if err != nil {
-					return "", err
+					return nil, err
 				}
-				msg := "已解压 " + strconv.Itoa(len(res.Saved)) + " 个文件"
-				if len(res.Skipped) > 0 {
-					msg += "，跳过 " + strconv.Itoa(len(res.Skipped)) + " 个"
-				}
-				return msg, nil
+				return map[string]any{"to": p.To, "items": res.Saved, "skipped": len(res.Skipped)}, nil
 			}, nil)
 		},
 	})
