@@ -8182,7 +8182,7 @@ function sfVoiceView(state, i, req) {
     config: { found, port, voiceHost: mi.voiceHost || "", path },
     port: found ? (port === -1 ? sfPort(i) : port) : 24454, portFrom: found ? "config" : "default",
     ask: sfState(state).ask[i.name] || "",
-    music: MUSIC_CORES.includes(i.core), bridge: !!mi.bridge,
+    music: MUSIC_CORES.includes(i.core) && state.platform !== "linux", bridge: !!mi.bridge, // 同后端 musicshare.Voice：Linux 上不开放音乐共享
     remote: ms.remote, local, canManage,
   };
   if (game) {
