@@ -194,6 +194,33 @@ module.exports = {
     await page.waitForSelector('.fm-col .k-state-t1:has-text("暂无已删除的文件")');
     t.eq((t.mock.state.files.trash[FORGE] || []).length, 0, "后端那一次也没了");
   },
+  "代理端：转发密钥删掉、原处又有了一份时，恢复回 409、不加编号，这一批留着、列表重取": async t => {
+    t.allowErrors = true; // 恢复回 409，控制台记一条
+    const page = await openFiles(t, PROXY);
+    await page.click(`${row("forwarding.secret")} .fm-sz`);
+    await page.click('.fm-acts [aria-label="删除"]');
+    await waitDlg(page, "删除「forwarding.secret」？");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("删除")');
+    await t.until(async () => !(await names(page)).includes("forwarding.secret"), "删掉了");
+    await settle(page);
+    await page.click('.fm-acts [aria-label="新建文件"]');
+    await page.waitForSelector(".fm-row.is-edit .fm-in");
+    await page.fill(".fm-in", "forwarding.secret");
+    await page.press(".fm-in", "Enter");
+    await t.until(async () => !!node(t.mock.state, PROXY, "forwarding.secret"), "原处新建了一份");
+    await settle(page);
+    await page.click('.fm-acts [aria-label="最近删除"]');
+    await page.waitForSelector(".fm-tr");
+    t.ok(((await tipOf(page, ".fm-tr .fm-rst")) || "").includes("转发密钥与主配置除外"), "恢复键的提示说了例外");
+    await page.click(".fm-tr .fm-rst");
+    await t.until(async () => (await page.evaluate(() => document.body.innerText)).includes("原位置已有 forwarding.secret"), "报原位置已有");
+    await t.until(async () => (await page.locator(".fm-tr").count()) === 1, "这一批还在列表里");
+    t.eq((t.mock.state.files.trash[PROXY] || []).length, 1, "后端这一批没动");
+    const top = (t.mock.state.files.trees[PROXY] || []).map(x => x.n);
+    t.ok(!top.some(n => /^forwarding \(\d+\)\.secret$/.test(n)), "没放出加编号的转发密钥");
+    const errs = t.errors.filter(e => !e.includes("409"));
+    t.eq(errs.length, 0, "除了那一条 409 没有别的报错：" + errs.join(" | "));
+  },
   "复制到：选文件夹的框，后台复制完新的一行淡进来；同一层同名的加编号": async t => {
     const page = await openFiles(t, FORGE);
     await page.click(`${row("ops.json")} .fm-sz`);

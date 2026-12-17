@@ -8558,6 +8558,12 @@ async function filesHandler(state, req, res, p, m, seg, u) {
     const list = f.trash[i.name] || [], k = list.findIndex(x => x.id === b.id);
     if (k < 0) return err(res, 404, "这一次删除已经不在了"), true;
     const batch = list[k];
+    // 同后端 planRestore：根上的代理端主配置原位置已有一份时不加编号放回，回 409，这一批原样留着
+    if (sub === "trash/restore") {
+      const main = batch.nodes.find(x => !x.rel.includes("/") && /^(forwarding\.secret|velocity\.toml|config\.yml)$/i.test(x.rel) &&
+        tree.some(y => y.n.toLowerCase() === x.rel.toLowerCase()));
+      if (main) return err(res, 409, `原位置已有 ${main.rel}，请先处理现在的这一份再恢复`), true;
+    }
     list.splice(k, 1);
     record(sub === "trash/restore" ? "restore" : "purge", b);
     if (sub === "trash/purge") return ok(res, { count: batch.count }), true;

@@ -42,7 +42,7 @@ const ERR_TIP = {
 };
 // 同名的怎么办：按最上面一层算（同后端）。覆盖时同名的文件夹合并、里面同名的文件旧的那份移入「最近删除」；跳过是整项不放；保留两份是最上面一层加编号
 const MODES = [["overwrite", "覆盖", "旧的一份移入「最近删除」；同名的文件夹合并"], ["skip", "跳过", "同名的整项不放"], ["rename", "保留两份", "新的一份名称后面加「 (2)」"]];
-const RESTORE_TIP = "恢复至原位置；原位置已有同名项时，加编号放回";
+const RESTORE_TIP = "恢复至原位置；原位置已有同名项时，加编号放回（代理端的转发密钥与主配置除外，需先处理原位置的那一份）";
 const LAN_OFF = "开服电脑未允许局域网设备浏览文件";
 const LAN_RO = "开服电脑未允许局域网设备修改文件";
 
@@ -808,6 +808,8 @@ export function mount(ctx, shell) {
     } catch (e) {
       if (isLeft(e)) throw e;
       toastErr("无法恢复", e);
+      // 409：原位置已有代理端的主配置（这一批没动），或者放回了一部分、还剩几项（这一批的内容变了）：重取最近删除
+      if (e && e.status === 409 && view === "trash") await openTrash();
       return;
     }
     await dropTrashRow(b.id);
