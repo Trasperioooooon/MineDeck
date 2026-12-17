@@ -2,6 +2,26 @@
 "use strict";
 
 module.exports = {
+  "Linux：存储位置的两个存放文件夹只显示路径、点了不弹选择框，底下说放在数据目录里，也没有打开文件夹的键": async t => {
+    let picks = 0;
+    await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
+    const page = await t.open("#/settings/storage", {
+      setup: async ctx => { ctx.on("request", r => { if (new URL(r.url()).pathname === "/api/pickdir") picks++; }); },
+    });
+    await page.waitForSelector(".ss");
+    for (const [w, note] of [["servers", "Linux 版的服务器放在数据目录里"], ["backups", "Linux 版的备份放在数据目录里"]]) {
+      const box = `.ss-pb[data-w="${w}"]`;
+      await t.until(() => page.evaluate(b => !document.querySelector(b)?.classList.contains("is-pick"), box), `${w}：框不当按钮`);
+      const attrs = await page.$eval(box, el => [el.getAttribute("role"), el.getAttribute("tabindex")]);
+      t.eq(attrs, [null, null], `${w}：框不当按钮、Tab 不到`);
+      t.eq(await page.$eval(box, el => el.parentElement.querySelector(".k-field-note")?.textContent), note, `${w}：框底下说为什么点不了`);
+      t.eq(await page.locator(`${box} [data-ss="open"]:visible`).count(), 0, `${w}：没有打开文件夹的键`);
+      await page.click(box);
+    }
+    await page.waitForTimeout(200);
+    t.eq(picks, 0, "Linux 上点了也不调 /api/pickdir");
+  },
+
   "下载与网络：三项线路即时切换、CurseForge Key 存/清/损坏提示、移除信任站点与清理下载缓存": async t => {
     await t.state({
       cfKey: "",

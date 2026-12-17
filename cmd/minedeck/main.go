@@ -32,12 +32,20 @@ import (
 	"minedeck/internal/webhook"
 )
 
+// minimizedUsage -minimized 的帮助文字。Linux 无界面版没有窗口和托盘，这一项只换掉启动日志里的一句提示（见 host_linux.go）。
+func minimizedUsage(goos string) string {
+	if goos == "linux" {
+		return "静默启动：Linux 无界面版没有窗口和托盘，此项只简化启动日志里的提示"
+	}
+	return "启动后隐藏窗口到托盘（配合开机自启）"
+}
+
 func main() {
 	if handled, code := maybeRunSubcommand(os.Args[1:]); handled {
 		os.Exit(code)
 	}
 	nogui := flag.Bool("nogui", false, "仅启动本地服务，不打开窗口")
-	minimized := flag.Bool("minimized", false, "启动后隐藏窗口到托盘（配合开机自启）")
+	minimized := flag.Bool("minimized", false, minimizedUsage(runtime.GOOS))
 	port := flag.Int("port", app.DefaultWebPort, "本地 Web 端口（Windows/macOS 未显式指定且被占用时自动改用随机端口）")
 	dataDir := flag.String("datadir", "", "数据目录（仅 Linux、macOS，默认使用程序所在目录；也可用环境变量 MINEDECK_DATA_DIR 指定）")
 	mcpBridge := flag.Bool("mcp", false, "MCP 的 stdio 桥：由 AI 工具当子进程启动，把消息转给同一目录下运行着的 MineDeck（不打开窗口）")

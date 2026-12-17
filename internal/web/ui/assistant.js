@@ -269,7 +269,7 @@ window.MDAssist = (() => {
       title = "AI 还没配置";
       text = "AI 是可选的。在「设置 → AI」里选好服务商、填好 Key 和模型之后就能用。不配置 AI，其他功能照常用。控制台里的报错提示仍会显示本地规则的分析。";
       action = `<button class="btn primary" data-x="setup">${icon("gear")} 去设置</button>`;
-    } else if (!st.enabled) { title = "主机还没配置 AI"; text = "要在运行 MineDeck 的那台电脑上，到「设置 → AI」里配置好才能用。"; }
+    } else if (!st.enabled) { title = "主机还没配置 AI"; text = localOnly("要在运行 MineDeck 的那台电脑上，到「设置 → AI」里配置好才能用。"); }
     else if (canManage) {
       title = "已关闭「局域网可用 AI 助手」";
       text = "已在「设置 → AI」里关闭了「局域网可用 AI 助手」，打开后即可使用。";
@@ -851,7 +851,7 @@ window.MDAssist = (() => {
     let r;
     try { r = await api(`${sp(A.sid)}/sent?item=${enc(item)}${tool ? "&tool=" + enc(tool) : ""}`); } catch (e) { toastErr(tool ? "无法查看交还给 AI 的内容" : "无法查看发给 AI 的内容", e); return; }
     const res = await sheet({ title: tool ? "交还给 AI 的内容" : "实际发给 AI 的内容", cls: "ap-pv",
-      body: `<div class="m-body">${tool ? "工具结果里，路径中的 Windows 用户名、局域网 IP、Key 和令牌已经替换掉，太长的也截掉了，再交还给 AI。外面标了「以下是数据」。玩家名保留。" : "发送前，路径里的 Windows 用户名、局域网 IP、Key 和令牌已经替换掉。玩家名保留。"}</div><pre class="ap-pre ap-sent">${esc(r.text)}</pre>`,
+      body: `<div class="m-body">${tool ? "工具结果里，路径中的" + (isLinuxHost() ? "" : " Windows ") + "用户名、局域网 IP、Key 和令牌已经替换掉，太长的也截掉了，再交还给 AI。外面标了「以下是数据」。玩家名保留。" : "发送前，路径里的 Windows 用户名、局域网 IP、Key 和令牌已经替换掉。玩家名保留。"}</div><pre class="ap-pre ap-sent">${esc(r.text)}</pre>`,
       buttons: [{ x: "copy", html: `${icon("copy")} 复制` }, { x: "close", text: "关闭", cls: "primary" }] });
     if (res && res.x === "copy") copy(r.text);
   }
@@ -982,7 +982,7 @@ window.MDAssist = (() => {
     const who = [st.preset, st.model].filter(Boolean).join(" · ");
     const r = await sheet({ title: "发给 AI 之前，先看一眼", cls: "ap-pv",
       body: `<div class="m-body">将发送约 <b>${pv.chars.toLocaleString("en-US")}</b> 字（约 ${fmtTokens(pv.tokens)} token）给 ${esc(who || "AI 服务商")}，算在今天的额度里。
-          路径里的 Windows 用户名、局域网 IP、Key 和令牌已经替换掉。玩家名保留，排错时常常用得到。</div>
+          路径里的${isLinuxHost() ? "" : " Windows "}用户名、局域网 IP、Key 和令牌已经替换掉。玩家名保留，排错时常常用得到。</div>
         <label class="ap-pv-q"><span>想问 AI 的话</span><textarea rows="2" maxlength="20000">${esc(pv.lead)}</textarea></label>
         <details class="ap-pv-more"><summary>展开查看要发送的排错资料</summary><pre class="ap-pre">${esc(data)}</pre></details>`,
       buttons: [{ x: "cancel", text: "取消" }, { x: "ok", html: `${icon("sparkle")} 发送`, cls: "primary" }] });

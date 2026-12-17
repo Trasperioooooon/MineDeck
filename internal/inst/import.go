@@ -1077,6 +1077,14 @@ func pendingDestination(i *Instance, rel string) (string, error) {
 	return dest, nil
 }
 
+// localSourceExample 「给完整路径」后面举的例子：Linux 上放在数据目录下（MineDeck 服务读写都在那里）。
+func localSourceExample(goos string) string {
+	if goos == "linux" {
+		return "/var/lib/minedeck/imports/mods/xxx.jar"
+	}
+	return `D:\old\mods\xxx.jar`
+}
+
 // resolveLocalSource 解析 act=local 的源：直接给文件就用；给目录就在里面按待决路径找；都不行说明原因。
 func resolveLocalSource(value, relPath string) (src, why string) {
 	value = strings.TrimSpace(value)
@@ -1085,7 +1093,7 @@ func resolveLocalSource(value, relPath string) (src, why string) {
 	}
 	st, err := os.Stat(value)
 	if err != nil {
-		return "", "文件或文件夹不存在（给完整路径，如 D:\\old\\mods\\xxx.jar）"
+		return "", "文件或文件夹不存在（给完整路径，如 " + localSourceExample(runtime.GOOS) + "）"
 	}
 	if st.IsDir() {
 		if found := findLocalFile(value, relPath); found != "" {

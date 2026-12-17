@@ -569,7 +569,7 @@ module.exports = {
     await t.until(() => page.evaluate(() => location.hash === "#/settings/ai"), "点击入口按钮应跳转到 #/settings/ai");
 
     // 3. 旧界面同步对齐：Linux 远程管理员在 lan=false 时打开抽屉也显示跳转设置按钮
-    await page.goto(t.url("/#/instances"));
+    await page.goto(t.url("/?classic=1#/instances"));
     await page.waitForSelector("#ai-btn:not([hidden])");
     await page.click("#ai-btn");
     await page.waitForSelector("#ap-body .ap-gate");
@@ -602,7 +602,7 @@ module.exports = {
     t.ok(!bothTxt.includes("局域网可用 AI 助手"), "AI 没配时新界面不应先说开关关着：" + bothTxt);
     t.ok(await page.locator('.as-gt button:has-text("前往设置 AI")').isVisible(), "AI 没配时新界面应提供「前往设置 AI」按钮");
 
-    await page.goto(t.url("/#/instances"));
+    await page.goto(t.url("/?classic=1#/instances"));
     await page.waitForSelector("#ai-btn:not([hidden])");
     await page.click("#ai-btn");
     await page.waitForSelector("#ap-body .ap-gate");

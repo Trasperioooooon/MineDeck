@@ -5,7 +5,7 @@
 import { api, streamURL } from "../core/api.js";
 import { appInfo, servers } from "../core/data.js";
 import { h, zoomK } from "../core/dom.js";
-import { env } from "../core/env.js";
+import { env, localOnly } from "../core/env.js";
 import { ms, reduced } from "../core/motion.js";
 import * as router from "../core/router.js";
 import { confirm } from "../kit/confirm.js";
@@ -825,7 +825,7 @@ export function mountAssistant(shell) {
         });
       } else {
         t1 = "主机尚未配置 AI 服务商";
-        t2 = "请在运行 MineDeck 的电脑上前往「设置 → AI」完成配置";
+        t2 = localOnly("请在运行 MineDeck 的电脑上前往「设置 → AI」完成配置");
       }
       if (state.sessions.length) {
         sec = h("button", {

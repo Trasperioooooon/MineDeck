@@ -152,3 +152,19 @@ func TestExtractMissingRel(t *testing.T) {
 		})
 	}
 }
+
+// 缺文件时的原因按系统：Windows 上照旧说杀毒软件；Linux 上没有这回事，只说误删或磁盘异常。
+func TestFormatJavaCheckErrLostWhyByOS(t *testing.T) {
+	old := javaPlat
+	t.Cleanup(func() { javaPlat = old })
+	out := []byte("Error: missing `server' JVM at `/opt/runtimes/java-21/lib/server/libjvm.so'.")
+	for _, c := range []struct{ goos, want string }{
+		{"windows", "运行 java -version 失败：缺少 lib/server/libjvm.so（文件可能已被杀毒软件删除或磁盘异常）"},
+		{"linux", "运行 java -version 失败：缺少 lib/server/libjvm.so（文件可能被误删或磁盘异常）"},
+	} {
+		javaPlat = javaPlatform{c.goos, "amd64"}
+		if got := formatJavaCheckErr(out, errors.New("exit status 1")); got != c.want {
+			t.Errorf("%s：%q，应为 %q", c.goos, got, c.want)
+		}
+	}
+}

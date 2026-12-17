@@ -441,3 +441,19 @@ func TestCompactReason(t *testing.T) {
 		t.Fatalf("换行和连续空白应压成一个空格：%q", got)
 	}
 }
+
+// User-Agent 格式照旧，只按系统换最后的系统名：Windows 上一个字不变（OpenFrp 的条款要求带应用的 User-Agent）。
+func TestUserAgentByOS(t *testing.T) {
+	for goos, want := range map[string]string{
+		"windows": "MineDeck/1.0 (Minecraft server setup tool; Windows)",
+		"linux":   "MineDeck/1.0 (Minecraft server setup tool; Linux)",
+		"darwin":  "MineDeck/1.0 (Minecraft server setup tool; macOS)",
+	} {
+		if got := userAgentFor(goos); got != want {
+			t.Errorf("%s：%q，应为 %q", goos, got, want)
+		}
+	}
+	if !strings.HasPrefix(UA, "MineDeck/1.0 (Minecraft server setup tool; ") {
+		t.Errorf("UA：%q", UA)
+	}
+}

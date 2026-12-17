@@ -5,6 +5,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h, viewH, viewW, zoomK } from "../../core/dom.js";
+import { env, localOnly } from "../../core/env.js";
 import { confirm, openModal } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
 import { formDialog } from "../../kit/form-dialog.js";
@@ -20,8 +21,8 @@ import { setTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 
-const LOCAL_ONLY = "AI 设置仅支持在本机修改（含 Key 和接口地址）";
-const MCP_LOCAL_ONLY = "MCP 接口设置仅支持在本机修改";
+const LOCAL_ONLY = () => localOnly("AI 设置仅支持在本机修改（含 Key 和接口地址）");
+const MCP_LOCAL_ONLY = () => localOnly("MCP 接口设置仅支持在本机修改");
 const CHECK_MS = 1200;
 
 const PROTOS = [["openai", "OpenAI 兼容"], ["anthropic", "Claude"]];
@@ -53,8 +54,12 @@ const PV_TITLE_TIP = "配置服务商、API Key（本机 Ollama 除外）与模�
 const QUOTA_HEAD_TIP = "三项功能共用左侧配置的服务商与 API Key，每日额度分别计算。按功能设置每日 token 上限（仅计入输入与输出，缓存不计入），超额后该功能暂停至次日 0 点。留空或填 0 表示不限。";
 const PRICE_HEAD_TIP = "仅供参考：按公开价格或自填单价估算，不做汇率换算（人民币与美元分别合计）；未匹配到价格时仅显示 token 用量。";
 const ASST_HEAD_TIP = "AI 助手会先查询日志与配置再作答；涉及修改操作时会先弹出确认卡片，经确认后执行。";
-const MCP_HEAD_TIP = "允许本机其他 AI 工具（Claude Desktop、Cherry Studio、Cursor、VS Code）通过 MCP 接入 MineDeck：可直接查询服务器、日志与配置；涉及修改操作时将在 MineDeck 中弹出确认卡片，确认后执行。默认关闭，仅接受本机连接。\n"
-  + "发送至外部 AI 的内容会先脱敏：路径中的 Windows 用户名与程序文件夹、局域网 IP、计算机名及 API Key 均会被替换，玩家名保留。删除服务器与修改设置不会开放给外部 AI。访问令牌仅供本机程序使用，请勿泄露。";
+// Linux 无界面版（作者 12-16 定）：接入的是同一台服务器上的 AI 工具；脱敏换的是用户名和主机名（不是 Windows 用户名、计算机名）
+const MCP_HEAD_TIP = () => (env.isLinux
+  ? "允许同一台服务器上的 AI 工具通过 MCP 接入 MineDeck：可直接查询服务器、日志与配置；涉及修改操作时将在 MineDeck 中弹出确认卡片，确认后执行。默认关闭，仅接受这台服务器上的连接。\n"
+    + "发送至外部 AI 的内容会先脱敏：路径中的用户名与程序文件夹、局域网 IP、主机名及 API Key 均会被替换，玩家名保留。删除服务器与修改设置不会开放给外部 AI。访问令牌仅供这台服务器上的程序使用，请勿泄露。"
+  : "允许本机其他 AI 工具（Claude Desktop、Cherry Studio、Cursor、VS Code）通过 MCP 接入 MineDeck：可直接查询服务器、日志与配置；涉及修改操作时将在 MineDeck 中弹出确认卡片，确认后执行。默认关闭，仅接受本机连接。\n"
+    + "发送至外部 AI 的内容会先脱敏：路径中的 Windows 用户名与程序文件夹、局域网 IP、计算机名及 API Key 均会被替换，玩家名保留。删除服务器与修改设置不会开放给外部 AI。访问令牌仅供本机程序使用，请勿泄露。");
 
 // B6-05：读取本机其他文件（后端值为 ask / always / never）
 const READ_OPTS = [
@@ -423,7 +428,7 @@ export function mount(ctx) {
     ctx: null,
     dirty: () => dirtyProviderCount(),
     why: () => {
-      if (!st.canManage) return LOCAL_ONLY;
+      if (!st.canManage) return LOCAL_ONLY();
       if (!st.cur.preset) return "请先选择服务商";
       const bad = badBaseUrl(st.cur.baseUrl);
       if (bad) return bad;
@@ -540,7 +545,7 @@ export function mount(ctx) {
 
     if (!st.canManage) {
       setIdle(ref.saveBtn, false);
-      setHold(ref.saveBtn, LOCAL_ONLY);
+      setHold(ref.saveBtn, LOCAL_ONLY());
     } else if (err) {
       setHold(ref.saveBtn, "");
       setIdle(ref.saveBtn, false);
@@ -689,7 +694,7 @@ export function mount(ctx) {
   const mcpClientsBox = h("div");
   const mcpDetails = h("div", { class: "sai-mcp", hidden: true },
     h("div", { class: "sai-kv" },
-      h("span", { "data-tip": "HTTP 方式连接此地址；stdio 方式（MineDeck.exe -mcp）不受端口变化影响。", text: "接口地址" }),
+      h("span", { "data-tip": `HTTP 方式连接此地址；stdio 方式（${env.isLinux ? "minedeck -mcp" : "MineDeck.exe -mcp"}）不受端口变化影响。`, text: "接口地址" }),
       h("span", { class: "sai-sp" }),
       mcpUrlText,
       mcpCopyUrlBtn,
@@ -708,7 +713,7 @@ export function mount(ctx) {
     mcpClientsBox,
   );
   const mcpSec = h("div", { class: "sai-sec" },
-    h("div", { class: "sai-sh" }, h("span", { "data-tip": MCP_HEAD_TIP, text: "MCP 接口" })),
+    h("div", { class: "sai-sh" }, h("span", { "data-tip": MCP_HEAD_TIP(), text: "MCP 接口" })),
     h("div", { class: "sai-sw-wrap" }, mcpSw.el),
     mcpDetails,
   );
@@ -732,7 +737,7 @@ export function mount(ctx) {
 
     if (!st.canManage) {
       setIdle(offBtn, false);
-      setHold(offBtn, LOCAL_ONLY);
+      setHold(offBtn, LOCAL_ONLY());
     } else if (!st.saved.preset) {
       setHold(offBtn, "");
       setIdle(offBtn, true, "尚未配置 AI");
@@ -751,12 +756,12 @@ export function mount(ctx) {
 
     presetSel.setOptions(st.presets.map(x => ({ value: x.id, label: x.name })));
     presetSel.setValue(st.cur.preset, { silent: true });
-    presetSel.setDisabled(!st.canManage, st.canManage ? "" : LOCAL_ONLY);
+    presetSel.setDisabled(!st.canManage, st.canManage ? "" : LOCAL_ONLY());
     setTip(fPreset.lblSpan, p ? (p.note || "预设仅为配置模板，不代表推荐") : "请选择 AI 服务商；预设仅为配置模板，不代表推荐");
 
     if (modelIn.value !== st.cur.model) modelIn.value = st.cur.model;
     modelIn.disabled = !st.canManage;
-    if (!st.canManage) setHold(modelsBtn, LOCAL_ONLY);
+    if (!st.canManage) setHold(modelsBtn, LOCAL_ONLY());
     else { setHold(modelsBtn, ""); setTip(modelsBtn, "模型列表"); }
 
     if (urlIn.value !== st.cur.baseUrl) urlIn.value = st.cur.baseUrl;
@@ -772,13 +777,13 @@ export function mount(ctx) {
     }
     keyIn.placeholder = noKey ? "无需 API Key" : st.keyBroken && !keyGone() ? "旧 Key 无法解密，请重新填写" : keepKey ? "已设置（留空不修改）" : "粘贴 API Key";
     clearKeyBtn.hidden = !keepKey && !(st.keyBroken && !keyGone());
-    if (!st.canManage) setHold(clearKeyBtn, LOCAL_ONLY);
+    if (!st.canManage) setHold(clearKeyBtn, LOCAL_ONLY());
     else { setHold(clearKeyBtn, ""); setTip(clearKeyBtn, "清除 API Key"); }
 
     const kw = keyWarnText();
     keyWarnEl.hidden = !kw;
     setTip(keyWarnEl, kw);
-    setTip(fKey.lblSpan, noKey ? "本机模型无需 API Key" : "加密存储于本机，更换电脑或 Windows 用户后需重新填写" + (custom ? "。注意：中转服务商可查看全部对话内容与 API Key" : ""));
+    setTip(fKey.lblSpan, noKey ? "本机模型无需 API Key" : (env.isLinux ? "加密保存，换机器或 secret.key 丢失后需要重填" : "加密存储于本机，更换电脑或 Windows 用户后需重新填写") + (custom ? "。注意：中转服务商可查看全部对话内容与 API Key" : ""));
 
     // 协议 / 鉴权 / 思考回传 / 思考深度
     protoSeg.setValue(effProto, { silent: true, animate: false });
@@ -789,7 +794,7 @@ export function mount(ctx) {
     setTip(fProto.lblSpan, protoOff ? "" : "自定义接口使用的协议类型");
 
     authSel.setValue(authOf(st.cur), { silent: true });
-    authSel.setDisabled(!st.canManage || !custom, !st.canManage ? LOCAL_ONLY : "");
+    authSel.setDisabled(!st.canManage || !custom, !st.canManage ? LOCAL_ONLY() : "");
     const authOff = !custom ? (p ? "仅「自定义」服务商可修改" : "请先选择服务商") : "";
     const authTip = effProto === "anthropic"
       ? "指定 API Key 所在的请求头。默认发送 x-api-key，中转地址会额外附加 Authorization: Bearer。"
@@ -807,7 +812,7 @@ export function mount(ctx) {
 
     effortSel.setValue(st.cur.effort || "", { silent: true });
     const effortOn = effProto === "anthropic";
-    effortSel.setDisabled(!st.canManage || !effortOn, !st.canManage ? LOCAL_ONLY : "");
+    effortSel.setDisabled(!st.canManage || !effortOn, !st.canManage ? LOCAL_ONLY() : "");
     const effortTip = "仅对 Claude 协议生效；深度越高响应越慢、消耗越高（claude-opus-5-5 默认为「中」）";
     const effortOff = !effortOn ? effortTip : "";
     fEffort.el.classList.toggle("is-off", !!effortOff);
@@ -841,7 +846,7 @@ export function mount(ctx) {
     testBtn.replaceChildren(makeIcon("bolt"), "测试连接");
     if (!st.canManage) {
       setIdle(testBtn, false);
-      setHold(testBtn, LOCAL_ONLY);
+      setHold(testBtn, LOCAL_ONLY());
     } else if (!st.enabled) {
       setIdle(testBtn, false);
       setHold(testBtn, "请先填写并保存服务商、API Key 与模型");
@@ -912,7 +917,7 @@ export function mount(ctx) {
     if (ico) ico.classList.toggle("k-spin", st.priceBusy);
     if (!st.canManage) {
       setIdle(priceRefreshBtn, false);
-      setHold(priceRefreshBtn, LOCAL_ONLY);
+      setHold(priceRefreshBtn, LOCAL_ONLY());
     } else if (!need || st.priceBusy) {
       setHold(priceRefreshBtn, "");
       setIdle(priceRefreshBtn, true, st.priceBusy ? "正在刷新…" : "当前无需下载公开价格");
@@ -944,7 +949,7 @@ export function mount(ctx) {
         html: icon("x"),
         onclick: () => ctx.run(() => deleteCustomPrice(c.model, row)),
       });
-      if (!st.canManage) setHold(delBtn, LOCAL_ONLY);
+      if (!st.canManage) setHold(delBtn, LOCAL_ONLY());
       const row = h("div", {
         class: "sai-pr" + (c.model === curModel ? " is-cur" : ""),
         "data-m": c.model,
@@ -958,14 +963,14 @@ export function mount(ctx) {
       return row;
     }));
 
-    if (!st.canManage) setHold(addPriceBtn, LOCAL_ONLY);
+    if (!st.canManage) setHold(addPriceBtn, LOCAL_ONLY());
     else { setHold(addPriceBtn, ""); setTip(addPriceBtn, "为指定模型设置每百万 token 单价（人民币或美元），优先级高于公开价格，也可用于补充未收录模型"); }
     rightScroll.paint();
   }
 
   function paintAssistant() {
     lanAsstSw.setChecked(st.lanAssistant, { silent: true });
-    lanAsstSw.setDisabled(!st.canManage, st.canManage ? "" : LOCAL_ONLY);
+    lanAsstSw.setDisabled(!st.canManage, st.canManage ? "" : LOCAL_ONLY());
 
     readFilesField.hidden = st.headless;
     readSeg.setValue(st.readFiles, { silent: true, animate: false });
@@ -973,7 +978,7 @@ export function mount(ctx) {
 
     if (!st.canManage) {
       setIdle(clearSessBtn, false);
-      setHold(clearSessBtn, LOCAL_ONLY);
+      setHold(clearSessBtn, LOCAL_ONLY());
     } else if (st.sessionCount <= 0) {
       setHold(clearSessBtn, "");
       setIdle(clearSessBtn, true, "暂无会话记录");
@@ -1000,14 +1005,14 @@ export function mount(ctx) {
     const m = st.mcp;
     const canEdit = st.local && m.local !== false;
     mcpSw.setChecked(!!m.enabled, { silent: true });
-    mcpSw.setDisabled(!canEdit, canEdit ? "" : MCP_LOCAL_ONLY);
+    mcpSw.setDisabled(!canEdit, canEdit ? "" : MCP_LOCAL_ONLY());
     mcpSw.setTip(m.enabled ? "已开启。写操作与危险操作需在 MineDeck 中确认后执行。" : "关闭时外部 AI 无法连接 MineDeck；开启时将自动生成访问令牌。");
 
     mcpDetails.hidden = !m.enabled;
     mcpUrlText.textContent = m.url || "http://127.0.0.1:27333/mcp";
     if (!canEdit) {
-      setHold(mcpResetTokenBtn, MCP_LOCAL_ONLY);
-      setHold(mcpSnipsBtn, MCP_LOCAL_ONLY);
+      setHold(mcpResetTokenBtn, MCP_LOCAL_ONLY());
+      setHold(mcpSnipsBtn, MCP_LOCAL_ONLY());
     } else {
       setHold(mcpResetTokenBtn, "");
       setHold(mcpSnipsBtn, "");

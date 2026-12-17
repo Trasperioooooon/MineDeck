@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -279,6 +280,20 @@ func (r *Registry) Available(c Caller) []*Op {
 	return out
 }
 
+// 「仅本机」的操作在 Linux 无界面版上去哪儿做（作者 12-16 定）：那里没有桌面窗口，「本机」指在服务器上经 SSH 转发
+// 打开的管理页（地址用 minedeck url 看）。界面上同一个说法在 next/js/core/env.js 的 localOnlyWhere。
+const localOnlyWhereLinux = "仅支持在经 SSH 转发打开的管理页里"
+
+// LocalOnlyMsg 「仅本机」提示按平台说去哪儿做：Windows 上原样返回；Linux 上把「仅支持在本机」换成经 SSH 转发打开的管理页。
+func LocalOnlyMsg(msg string) string { return localOnlyMsgFor(runtime.GOOS, msg) }
+
+func localOnlyMsgFor(goos, msg string) string {
+	if goos != "linux" {
+		return msg
+	}
+	return strings.Replace(msg, "仅支持在本机", localOnlyWhereLinux, 1)
+}
+
 // allowLocalOnly 判断调用方是否满足 LocalOnly 操作（或确认）的身份门槛。
 // 绝不将 RemoteAdmin 当成 Local；只有白名单标了 AllowRemoteAdmin 且来自人工网页会话或应用内助手的远程管理员才放行。
 func (c Caller) allowLocalOnly(op *Op) bool {
@@ -292,9 +307,9 @@ func (c Caller) allowLocalOnly(op *Op) bool {
 func allow(c Caller, op *Op) (propose bool, err error) {
 	if op.LocalOnly && !c.allowLocalOnly(op) {
 		if op.LocalMsg != "" {
-			return false, &Error{Code: 403, Err: errors.New(op.LocalMsg)}
+			return false, &Error{Code: 403, Err: errors.New(LocalOnlyMsg(op.LocalMsg))}
 		}
-		return false, Errorf(403, "「%s」仅支持在本机操作", op.Title)
+		return false, &Error{Code: 403, Err: errors.New(LocalOnlyMsg(fmt.Sprintf("「%s」仅支持在本机操作", op.Title)))}
 	}
 	switch {
 	case c.Source.Human():

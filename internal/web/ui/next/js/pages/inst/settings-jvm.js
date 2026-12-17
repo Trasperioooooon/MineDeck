@@ -6,6 +6,7 @@
 
 import { isLeft } from "../../core/api.js";
 import { h, viewH, viewW, zoomK } from "../../core/dom.js";
+import { env } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import { confirm } from "../../kit/confirm.js";
 import { createCopyButton } from "../../kit/copy.js";
@@ -1305,7 +1306,8 @@ export async function mount(ctx, shell) {
       ),
       copyPathBtn,
     );
-    if (dir) setTip(pathBox, `${dir}\n手动启动可双击该文件夹中的 run.bat，其参数与本页配置同步`);
+    // Linux 上的启动脚本是 run.sh（写出来就带执行权限，同后端 inst.runScriptName）
+    if (dir) setTip(pathBox, `${dir}\n${env.isLinux ? "手动启动可在该文件夹中运行 ./run.sh，参数与本页配置同步" : "手动启动可双击该文件夹中的 run.bat，其参数与本页配置同步"}`);
 
     const isProxy = inst.kind === "proxy";
     const portText = String(isProxy ? (inst.connectPort || inst.port || "未生成") : (inst.port || 25565));

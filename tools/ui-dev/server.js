@@ -441,12 +441,13 @@ const MCDR_PARENT_INFO = {
   note: "上一级文件夹是 MCDReforged（MCDR）根目录，working_directory 指向这里。MineDeck 直接启动游戏核心，不会启动 MCDR，!! 插件不会加载；只看 permission.yml 的默认权限档，不读名单、不修改，也不接入 !! 指令。",
 };
 const MCDR_COPY_NOTE = "选择「复制到 MineDeck」时只复制这个游戏文件夹，MCDR 的 config.yml、permission.yml 和插件留在原处，不会被复制，也不会被改写。";
-const MCDR_INPLACE_NOTE = "选择「在原位置接管」时会改写游戏文件夹里的 run.bat（原有的另存）和 Forge / NeoForge 的 user_jvm_args.txt，若 MCDR 的 start_command 直接运行该脚本会受影响；再用 MCDR 启动时，端口已被占用会拦下。";
+// 启动脚本同后端 inst.runScriptName：Linux 上是 run.sh
+const mcdrInplaceNote = st => `选择「在原位置接管」时会改写游戏文件夹里的 ${st && st.platform === "linux" ? "run.sh" : "run.bat"}（原有的另存）和 Forge / NeoForge 的 user_jvm_args.txt，若 MCDR 的 start_command 直接运行该脚本会受影响；再用 MCDR 启动时，端口已被占用会拦下。`;
 
-function applyMockMcdrScan(base, dir) {
+function applyMockMcdrScan(base, dir, st) {
   if (/mcdr[\\/]/i.test(dir) || /(?:^|[\\/])mcdr$/i.test(dir)) {
     base.mcdr = { ...MCDR_PARENT_INFO };
-    base.notes = [...(base.notes || []), MCDR_PARENT_INFO.note, MCDR_COPY_NOTE, MCDR_INPLACE_NOTE];
+    base.notes = [...(base.notes || []), MCDR_PARENT_INFO.note, MCDR_COPY_NOTE, mcdrInplaceNote(st)];
   }
   return base;
 }
@@ -3781,7 +3782,7 @@ const TUNNEL_KEYS = ["id", "provider", "name", "credential", "proxyId", "serverA
 const TUNNEL_OMITEMPTY = ["proxyId", "serverAddr", "serverPort", "remotePort", "localPort", "boundInstance", "publicAddr", "purpose", "proto",
   "platformName", "nodeId", "nodeName", "lastError", "credBroken", "online", "hasCredential"];
 // frpcBlocked 同 tunnel.isFrpcBlockedMsg：失败原因里有 frpcBlockedHint 那两句开头之一（frpc 被杀毒软件拦下、或者不见了），omitempty
-const FRPC_BLOCKED_HEADS = ["frpc 被杀毒软件拦截", "frpc 文件已消失，可能已被杀毒软件删除"];
+const FRPC_BLOCKED_HEADS = ["frpc 被杀毒软件拦截", "frpc 文件已消失，可能已被杀毒软件删除", "frpc 文件已消失（可能被其他程序删除）"];
 function tunnelView(t) {
   const o = {};
   for (const k of TUNNEL_KEYS) if (k in t) o[k] = t[k];
@@ -4319,7 +4320,7 @@ function handler(state, ui, portOf) {
       if (await stage6Handler(state, req, res, p, m, seg, u)) return;
       if (p === "/api/app") {
         const baseDir = state.base || "D:\\MineDeck";
-        const baseSep = /[\\/]$/.test(baseDir) ? baseDir : baseDir + "\\";
+        const baseSep = /[\\/]$/.test(baseDir) ? baseDir : baseDir + (baseDir.startsWith("/") ? "/" : "\\"); // Linux 的数据目录（/var/lib/minedeck）用 /，同后端 filepath.Join
         const listenMode = runtimeListenModeOf(state);
         const effListen = configuredListenModeOf(state);
         const httpsOn = !!state.https;
@@ -4653,7 +4654,7 @@ function handler(state, ui, portOf) {
         if (/empty|空/.test(dir)) return err(res, 400, "这个文件夹里没找到服务端。它下面的「生存服」「模组服」像是服务器，请选到具体那一个文件夹");
         if (/mcdr-root/i.test(dir)) return err(res, 400, "这个文件夹是 MCDReforged（MCDR）的根目录，不是游戏服务端本身。游戏文件在「server」。请改选那个文件夹再接管。MineDeck 目前不会安装或启动 MCDR，接管后仍直接启动游戏核心");
         const base = { ...(state.adoptScan || ADOPT_SCAN), notes: [...((state.adoptScan || ADOPT_SCAN).notes || [])], dir: dir.replace(/\\+$/, "") };
-        return ok(res, applyMockMcdrScan(base, dir));
+        return ok(res, applyMockMcdrScan(base, dir, state));
       }
       if (p === "/api/adopt" && m === "POST") {
         const b = await readBody(req);
@@ -6052,7 +6053,7 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     if (/mcdr-root/i.test(dir)) return err(res, 400, "这个文件夹是 MCDReforged（MCDR）的根目录，不是游戏服务端本身。游戏文件在「server」。请改选那个文件夹再接管。MineDeck 目前不会安装或启动 MCDR，接管后仍直接启动游戏核心"), true;
     const srcScan = state.adoptScan || ADOPT_SCAN;
     const base = { ...srcScan, notes: [...(srcScan.notes || [])], dir: dir.replace(/\\+$/, "") };
-    applyMockMcdrScan(base, dir);
+    applyMockMcdrScan(base, dir, state);
     if (/InstanceData[\\/]([^\\/]+)$/i.test(dir)) {
       base.name = "社团二周目";
       base.mcsmNickname = "社团二周目";
@@ -7643,7 +7644,8 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
     const b = await readBody(req);
     const raw = String((b && b.path) || "").trim().replace(/^"+|"+$/g, "");
     if (!raw) return err(res, 400, "请填写 java.exe 或 JDK 文件夹路径"), true;
-    if (/bad|missing|invalid|notfound/i.test(raw)) return err(res, 400, "该路径未找到可用的 java.exe，请检查路径是否正确"), true;
+    // Linux 上同 java.AddManual：没指到 java 程序本身时是这句
+    if (/bad|missing|invalid|notfound/i.test(raw)) return err(res, 400, state.platform === "linux" ? "请选择 java（或 Java 的安装文件夹）" : "该路径未找到可用的 java.exe，请检查路径是否正确"), true;
     const exePath = /\.exe$/i.test(raw) ? raw : raw.replace(/[\\/]+$/, "") + "\\bin\\java.exe";
     const m1 = exePath.match(/(?:jdk|jre|java)[-_ ]?(?:1\.)?(\d+)/i);
     const major = m1 ? Math.max(8, Math.min(64, Number(m1[1]) || 21)) : 21;
@@ -8180,7 +8182,7 @@ function sfVoiceView(state, i, req) {
     config: { found, port, voiceHost: mi.voiceHost || "", path },
     port: found ? (port === -1 ? sfPort(i) : port) : 24454, portFrom: found ? "config" : "default",
     ask: sfState(state).ask[i.name] || "",
-    music: MUSIC_CORES.includes(i.core), bridge: !!mi.bridge,
+    music: MUSIC_CORES.includes(i.core) && state.platform !== "linux", bridge: !!mi.bridge, // 同后端 musicshare.Voice：Linux 上不开放音乐共享
     remote: ms.remote, local, canManage,
   };
   if (game) {

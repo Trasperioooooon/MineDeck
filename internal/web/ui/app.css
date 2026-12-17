@@ -700,7 +700,7 @@ a.inst-name:hover { text-decoration: underline; text-decoration-color: color-mix
 .task-log .tlog-empty { color: var(--muted); font-family: var(--font); }
 .tun-frpc { margin-top: 8px; font-size: var(--fs-xs); line-height: 1.7; }
 .tun-frpc summary { cursor: pointer; color: var(--accent-text); width: fit-content; }
-.tun-frpc ol { margin: 6px 0 4px; padding-left: 20px; }
+.tun-frpc ol, .tun-frpc ul { margin: 6px 0 4px; padding-left: 20px; }
 .tun-frpc code { font-family: var(--mono); overflow-wrap: anywhere; }
 .eula-box { padding: 14px 16px; margin: 4px 0 16px; max-width: var(--w-read); transition: border-color var(--dur-2), box-shadow var(--dur-2); }
 .eula-box.invalid { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }

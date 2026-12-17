@@ -348,7 +348,7 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 			sc.Notes = append(sc.Notes, "选择「复制到 MineDeck」时只复制这个游戏文件夹，MCDR 的 config.yml、permission.yml 和插件留在原处，不会被复制，也不会被改写。")
 		}
 		if info.Where == mcdr.WhereParent || info.Where == mcdr.WhereSelf {
-			sc.Notes = append(sc.Notes, "选择「在原位置接管」时会改写游戏文件夹里的 run.bat（原有的另存）和 Forge / NeoForge 的 user_jvm_args.txt，若 MCDR 的 start_command 直接运行该脚本会受影响；再用 MCDR 启动时，端口已被占用会拦下。")
+			sc.Notes = append(sc.Notes, "选择「在原位置接管」时会改写游戏文件夹里的 "+runScriptName()+"（原有的另存）和 Forge / NeoForge 的 user_jvm_args.txt，若 MCDR 的 start_command 直接运行该脚本会受影响；再用 MCDR 启动时，端口已被占用会拦下。")
 		}
 	}
 	return sc, nil
@@ -1066,7 +1066,15 @@ func uninstalledPackErr(dir string) error {
 	}
 	return fmt.Errorf("这个文件夹是只带启动脚本的服务端包，%s 还没有装进来，所以没有能启动的文件。接管不会替你安装加载器："+
 		"请到「新建服务器 → 导入整合包」选这个包原来的压缩包，%s；"+
-		"压缩包不在了的话，先运行文件夹里的启动脚本（start.bat）把加载器装好，再来接管", what, how)
+		"压缩包不在了的话，先运行文件夹里的启动脚本（%s）把加载器装好，再来接管", what, how, packStartScriptForOS(runtime.GOOS))
+}
+
+// packStartScriptForOS 服务端包自带的启动脚本在报错里举的例子：Linux 上运行的是 start.sh，别的系统照旧写 start.bat。
+func packStartScriptForOS(goos string) string {
+	if goos == "linux" {
+		return "start.sh"
+	}
+	return "start.bat"
 }
 
 // noServerErr 文件夹里没找到服务端时的报错：下一层有像服务器的文件夹就点出来（常见的是选到了上一层）。

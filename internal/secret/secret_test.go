@@ -87,7 +87,7 @@ func TestStoreCorruptJSONAndUnreadableHints(t *testing.T) {
 		t.Fatal("解不开的密文应报错")
 	}
 	hint = errhint.FromError(err)
-	if !strings.Contains(hint, "可能换了电脑或系统账户") {
+	if !strings.Contains(hint, UnreadableHintReason()) || (runtime.GOOS == "windows" && !strings.Contains(hint, "可能换了电脑或系统账户")) {
 		t.Fatalf("解不开的提示不符：%q", hint)
 	}
 	if herr := hintcheck.CheckUIHint(hint); herr != nil {

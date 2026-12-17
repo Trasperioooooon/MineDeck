@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -265,10 +266,14 @@ func TestAdoptScanUninstalledServerPack(t *testing.T) {
 	if err == nil {
 		t.Fatal("没装加载器的包不该认成服务端")
 	}
-	for _, want := range []string{"只带启动脚本的服务端包", "Forge 1.20.1-47.4.29", "导入整合包"} {
+	for _, want := range []string{"只带启动脚本的服务端包", "Forge 1.20.1-47.4.29", "导入整合包", "（" + packStartScriptForOS(runtime.GOOS) + "）"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("报错里应有「%s」：%v", want, err)
 		}
+	}
+	// 举例的启动脚本按系统：Linux 上是 start.sh，Windows 上照旧 start.bat
+	if packStartScriptForOS("linux") != "start.sh" || packStartScriptForOS("windows") != "start.bat" {
+		t.Errorf("启动脚本举例：linux %q，windows %q", packStartScriptForOS("linux"), packStartScriptForOS("windows"))
 	}
 	if strings.Contains(err.Error(), "「mods」") {
 		t.Errorf("不该把 mods 文件夹当成一台服务器：%v", err)

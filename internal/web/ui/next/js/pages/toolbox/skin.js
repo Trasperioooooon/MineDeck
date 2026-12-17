@@ -750,7 +750,11 @@ export function mountSkin(ctx) {
       return;
     }
 
-    // 未生成态：本机文件夹选择框
+    // 未生成态：本机文件夹选择框。只能靠选文件夹的框，Linux 上弹不出，整个框不出，只用浏览器下载（作者 12-16 定）
+    if (env.isLinux) {
+      stripEl.append(h("span", { class: "tb-sp" }), h("span", { class: "tb-msg", text: st.msg }));
+      return;
+    }
     let pathBox;
     if (!st.local) {
       pathBox = h("div", {

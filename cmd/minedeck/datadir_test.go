@@ -152,3 +152,13 @@ func TestMCPBridgeOptionsAndBridgeUseUnifiedDataDir(t *testing.T) {
 		t.Fatalf("未收到本地 MCP 服务回包：%q (stderr=%s)", outBuf.String(), errBuf.String())
 	}
 }
+
+// -minimized 的帮助文字按系统：Windows 上照旧；Linux 上没有窗口和托盘，不提它们能做什么。
+func TestMinimizedUsageByOS(t *testing.T) {
+	if got := minimizedUsage("windows"); got != "启动后隐藏窗口到托盘（配合开机自启）" {
+		t.Errorf("Windows 的帮助变了：%q", got)
+	}
+	if got := minimizedUsage("linux"); strings.Contains(got, "隐藏窗口到托盘") {
+		t.Errorf("Linux：%q", got)
+	}
+}

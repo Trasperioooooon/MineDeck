@@ -7,6 +7,7 @@
 import { isLeft, streamURL } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { env } from "../../core/env.js";
 import { confirm } from "../../kit/confirm.js";
 import { createField } from "../../kit/field.js";
 import { setHold } from "../../kit/hold.js";
@@ -284,12 +285,13 @@ export function mount(ctx, shell) {
       }));
     }
     if (b.elsewhere) {
-      tags.appendChild(h("button", {
-        type: "button",
+      // 点了打开原来的备份文件夹：Linux 上打不开，只留标签和悬停（路径在悬停里）
+      tags.appendChild(h(env.isLinux ? "span" : "button", {
+        type: env.isLinux ? undefined : "button",
         class: "wd-tag",
         "data-tip": `更改备份位置前创建，位于原文件夹，可正常还原或删除${b.dir ? `\n${b.dir}` : ""}`,
         text: "位于原文件夹",
-        onclick: () => {
+        onclick: env.isLinux ? undefined : () => {
           if (!local || !b.dir) return;
           ctx.run(async () => {
             try { await ctx.api.post("/api/openpath", { path: b.dir }); }
@@ -381,7 +383,7 @@ export function mount(ctx, shell) {
         )
       : null;
 
-    const openDirBtn = h("button", {
+    const openDirBtn = env.isLinux ? null : h("button", { // Linux 上打不开服务器上的文件夹：不出这一颗（作者 12-16 定）
       type: "button",
       class: "k-btn-ico",
       "aria-label": "打开备份文件夹",
@@ -402,9 +404,9 @@ export function mount(ctx, shell) {
         }
       }),
     });
-    if (!local) setHold(openDirBtn, "仅支持在运行 MineDeck 的电脑上打开文件夹");
+    if (openDirBtn && !local) setHold(openDirBtn, "仅支持在运行 MineDeck 的电脑上打开文件夹");
 
-    const head = h("div", { class: "wd-hd has-fd" },
+    const head = h("div", { class: "wd-hd" + (openDirBtn ? " has-fd" : "") }, // has-fd 给右上角那颗让位
       h("span", { class: "wd-t", text: "备份" }),
       h("span", { class: "wd-n", "data-tip": keepTipText(), text: `手动 ${manualCount} / ${keepN()}` }),
       h("span", { class: "wd-auto" }, autoSw.el, schedChip),
@@ -437,7 +439,7 @@ export function mount(ctx, shell) {
     if (starting && !making) setHold(makeBtn, "服务器正在启动或停止，请稍后再备份");
 
     const col = h("section", { class: "wd-col" },
-      h("div", { class: "wd-fd" }, openDirBtn),
+      openDirBtn ? h("div", { class: "wd-fd" }, openDirBtn) : null,
       head,
       lw,
       h("div", { class: "wd-mk" }, labelField.el, makeBtn),

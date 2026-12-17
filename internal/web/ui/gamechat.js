@@ -102,7 +102,7 @@ window.MDGameChat = (() => {
       if (!v.ai.enabled) html += `<div class="warn-card"><div class="wc-title">${icon("warn")} AI 还没配置</div>
         <div class="wc-note">先去「设置 → AI」选服务商、填 Key 和模型。没配置时，玩家 @AI 只会收到一句「主机还没配置 AI」。</div>
         ${ro ? "" : `<a class="btn sm" href="#/settings/ai">${icon("gear")} 去设置</a>`}</div>`;
-      if (ro) html += `<div class="gc-note">${icon("lock")} 局域网打开时，只能看设置和最近的问答，也可以做识别测试。改设置要在运行 MineDeck 的那台电脑上。</div>`;
+      if (ro) html += `<div class="gc-note">${icon("lock")} 局域网打开时，只能看设置和最近的问答，也可以做识别测试。${localOnly("改设置要在运行 MineDeck 的那台电脑上。")}</div>`;
       box.innerHTML = html;
     };
 

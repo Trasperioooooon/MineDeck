@@ -80,7 +80,7 @@ func TestLocalNeedsTokenNotJustLoopback(t *testing.T) {
 		if got := local(c.opts...); got != c.local {
 			t.Errorf("%s：/api/app 的 local 是 %v，应为 %v", c.name, got, c.local)
 		}
-		want, msg := 403, "仅支持在本机操作"
+		want, msg := 403, unsupportedOnLinux("仅支持在本机操作", "打开文件夹")
 		if c.local {
 			want = 400
 			if runtime.GOOS == "linux" {
@@ -108,7 +108,7 @@ func TestLocalNeedsTokenNotJustLoopback(t *testing.T) {
 
 	// 全面废除 ?token=：?token= 不再被认证、也不再赋予 Local
 	e.call(t, "POST", "/api/openpath?token="+Token, nope, 401, noToken)
-	if body := e.call(t, "POST", "/api/openpath?token="+Token, nope, 403, noToken, withCookieCSRF).Body.String(); !strings.Contains(body, "仅支持在本机操作") {
+	if body := e.call(t, "POST", "/api/openpath?token="+Token, nope, 403, noToken, withCookieCSRF).Body.String(); !strings.Contains(body, unsupportedOnLinux("仅支持在本机操作", "打开文件夹")) {
 		t.Errorf("?token= 加 Cookie 也不算本机：%s", body)
 	}
 

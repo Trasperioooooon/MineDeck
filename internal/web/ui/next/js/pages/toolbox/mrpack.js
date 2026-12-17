@@ -7,6 +7,7 @@
 import { api as rawApi, isLeft, streamURL } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { env } from "../../core/env.js";
 import * as router from "../../core/router.js";
 import { createCopyButton } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
@@ -739,6 +740,11 @@ export function mountMrpack(ctx) {
         return;
       }
 
+      // 同时存一份到文件夹：只能靠选文件夹的框，Linux 上弹不出，整个框不出，只用浏览器下载（作者 12-16 定）
+      if (env.isLinux) {
+        strip.append(h("span", { class: "tb-sp" }), msgEl);
+        return;
+      }
       const pathBtn = h("button", {
         type: "button",
         class: "tb-pathf" + (st.local ? "" : " is-off"),

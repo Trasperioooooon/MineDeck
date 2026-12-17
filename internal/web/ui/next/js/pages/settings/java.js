@@ -5,6 +5,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h, zoomK } from "../../core/dom.js";
+import { env, localOnly } from "../../core/env.js";
 import { reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
 import { confirm } from "../../kit/confirm.js";
@@ -25,13 +26,21 @@ const STEP = 16;
 const CAP_MIN = 76;
 const DL_MAJORS = [25, 21, 17, 16, 11, 8];
 
-const REMOTE_MSG = "仅限本机操作；通过手机远程管理时需在主机上操作";
+const REMOTE_MSG = () => localOnly("仅限本机操作；通过手机远程管理时需在主机上操作");
 const TIP_P = "由 MineDeck 独立下载的 Java 运行时。新建服务器缺少合适版本时会自动下载，不影响系统已安装的 Java。\n"
   + "打开此页时会自动检查各项运行时能否正常启动；无法启动时可重新下载，检查通过后再替换原文件，服务器设置无需修改。\n"
   + "卸载仅删除对应运行时；若有服务器正在运行或配置使用该版本，则无法卸载。";
 const TIP_S = "新建服务器时优先使用本机已安装的 Java；若无合适版本，则使用 MineDeck 已下载的运行时或自动下载。";
 const TIP_INC = "上次下载或卸载未完成而残留的文件夹，无法用于开服，可点击右侧按钮清理。";
-const TIP_ADD = "粘贴 java.exe 或 JDK 文件夹的路径，如 C:\\Program Files\\Java\\jdk-21\\bin\\java.exe";
+// Java 程序的名字同后端 java.exeName：只有 Windows 上是 java.exe，别的系统是 java（appInfo 还没取到时照 Windows）。
+// 用到的提示都在渲染时现取：页面建起来时 appInfo 可能还没到。
+const javaExe = () => (appInfo.value && appInfo.value.platform && appInfo.value.platform !== "windows" ? "java" : "java.exe");
+const tipAdd = () => {
+  if (javaExe() === "java.exe") return "粘贴 java.exe 或 JDK 文件夹的路径，如 C:\\Program Files\\Java\\jdk-21\\bin\\java.exe";
+  const eg = env.isLinux ? "/usr/lib/jvm/java-21-openjdk-amd64/bin/java" : "/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin/java";
+  return `粘贴 java 或 JDK 文件夹的路径，如 ${eg}`;
+};
+const addPh = () => `粘贴 ${javaExe()} 或 JDK 文件夹的路径`;
 
 const BORING = /^(program files( \(x86\))?|programs|runtimes?|java|users|appdata|local|roaming)$/i;
 const candCache = new Map();
@@ -130,7 +139,9 @@ function pathCands(p) {
 
 function shortAddErr(err) {
   const msg = String((err && err.message) || err || "");
-  if (/java\.exe/i.test(msg)) return "未找到 java.exe";
+  // 没选到 Java 程序本身：Windows 上后端的话里带 java.exe；别的系统上是「请选择 java（或 Java 的安装文件夹）」（java.AddManual）。
+  // 不能放宽成认「java」：每句报错里都有 Java
+  if (javaExe() === "java.exe" ? /java\.exe/i.test(msg) : /请选择 java（/.test(msg)) return `未找到 ${javaExe()}`;
   if (/运行|启动|损坏|无效/.test(msg)) return "无法运行此 Java";
   if (/空|填写/.test(msg)) return "请先输入路径";
   return msg.length <= 16 ? msg : "无法添加此路径";
@@ -223,7 +234,7 @@ export function mount(ctx) {
   const rightLw = h("div", { class: "sj-lw", "data-sj-lw": "s" }, rightList, rightNone);
   const addInput = h("input", {
     type: "text",
-    placeholder: "粘贴 java.exe 或 JDK 文件夹的路径",
+    placeholder: addPh(),
     spellcheck: "false",
     autocomplete: "off",
     "aria-label": "手动添加 Java 路径",
@@ -237,7 +248,7 @@ export function mount(ctx) {
     "data-tip": "添加",
     html: icon("plus"),
   });
-  const addBox = h("label", { class: "sj-add", "data-tip": TIP_ADD }, addInput, addMsg, addBtn);
+  const addBox = h("label", { class: "sj-add", "data-tip": tipAdd() }, addInput, addMsg, addBtn);
   const rightCol = h("section", { class: "sj-col", "aria-label": "本机装的 Java" },
     h("div", { class: "sj-hd" }, h("span", { class: "sj-t", "data-tip": TIP_S, text: "本机装的" })),
     scanBtn,
@@ -497,7 +508,7 @@ export function mount(ctx) {
       html: icon(job && job.stage === "dl" ? "spinner" : "download", job && job.stage === "dl" ? "k-spin" : ""),
     });
     if (!st.canManage) {
-      setHold(rdBtn, REMOTE_MSG);
+      setHold(rdBtn, REMOTE_MSG());
     } else if (job) {
       setIdle(rdBtn, true, job.stage === "wait" ? "正在等待下载…" : job.stage === "check" ? "正在检查…" : "正在下载…");
     } else {
@@ -516,7 +527,7 @@ export function mount(ctx) {
       html: icon("trash"),
     });
     if (!st.canManage) {
-      setHold(rmBtn, REMOTE_MSG);
+      setHold(rmBtn, REMOTE_MSG());
     } else if (job) {
       setIdle(rmBtn, true, job.stage === "wait" ? "正在等待下载，完成后才能卸载" : "正在下载，完成后才能卸载");
     } else {
@@ -547,7 +558,7 @@ export function mount(ctx) {
       "aria-label": `清理 MineDeck 下载的 Java ${m} 的残留文件夹`,
       html: icon("trash"),
     });
-    if (!st.canManage) setHold(cleanBtn, REMOTE_MSG);
+    if (!st.canManage) setHold(cleanBtn, REMOTE_MSG());
     else setTip(cleanBtn, "清理");
     cleanBtn.addEventListener("click", () => askRemove(m, true));
 
@@ -595,7 +606,7 @@ export function mount(ctx) {
     for (const m of st.jobs.keys()) {
       if (!map.has(m) || map.get(m).type === "i") {
         const sep = st.base.includes("/") && !st.base.includes("\\") ? "/" : "\\";
-        const path = `${joinRuntimesDir(st.base)}${sep}java-${m}${sep}bin${sep}java.exe`;
+        const path = `${joinRuntimesDir(st.base)}${sep}java-${m}${sep}bin${sep}${javaExe()}`;
         map.set(m, { type: "p", item: { major: m, path, usedBy: [] } });
       }
     }
@@ -626,7 +637,7 @@ export function mount(ctx) {
     checkBtn.classList.toggle("is-busy", st.checkingAll);
     if (!st.canManage) {
       setIdle(checkBtn, false);
-      setHold(checkBtn, REMOTE_MSG);
+      setHold(checkBtn, REMOTE_MSG());
     } else if (st.checkingAll) {
       setHold(checkBtn, "");
       setIdle(checkBtn, true, "检查中…");
@@ -645,21 +656,22 @@ export function mount(ctx) {
     }
 
     if (!st.canManage) {
-      setHold(dlBtn, REMOTE_MSG);
+      setHold(dlBtn, REMOTE_MSG());
     } else {
       setHold(dlBtn, "");
     }
 
     if (!st.local) {
-      setHold(addBtn, REMOTE_MSG);
+      setHold(addBtn, REMOTE_MSG());
       addInput.disabled = true;
-      setTip(addBox, REMOTE_MSG);
+      setTip(addBox, REMOTE_MSG());
     } else {
       setHold(addBtn, "");
       setTip(addBtn, "添加");
       addInput.disabled = false;
-      setTip(addBox, TIP_ADD);
+      setTip(addBox, tipAdd());
     }
+    if (addInput.placeholder !== addPh()) addInput.placeholder = addPh();
   }
 
   function flashRow(key) {

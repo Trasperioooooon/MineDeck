@@ -33,10 +33,26 @@ type BridgeOptions struct {
 	Version string // MineDeck 的版本号（X-MineDeck-Bridge 请求头）
 }
 
-const (
-	msgNotRunning = "没有找到运行着的 MineDeck：先打开 MineDeck（就是这个 MineDeck.exe），在「设置 → AI（可选）→ MCP 接口」里打开 MCP 接口，再让 AI 重试。"
-	msgNoSecret   = "读不出 MineDeck 的 MCP 令牌：MineDeck 和这个 AI 工具要是同一个 Windows 用户在用；也可以在 MineDeck 的「设置 → AI（可选）→ MCP 接口」里重置令牌。"
+// 桥回给客户端的两句提示，按平台：Windows 上 MineDeck 是双击打开的 MineDeck.exe，令牌用 DPAPI 绑在 Windows 用户上；
+// Linux 上 MineDeck 是 systemd 服务，令牌用数据目录下的 secret.key 加密，桥要以运行服务的用户启动才读得到。
+var (
+	msgNotRunning = bridgeNotRunningMsg(runtime.GOOS)
+	msgNoSecret   = bridgeNoSecretMsg(runtime.GOOS)
 )
+
+func bridgeNotRunningMsg(goos string) string {
+	if goos == "linux" {
+		return "没有找到运行着的 MineDeck：先启动 MineDeck 服务（sudo systemctl start minedeck），在「设置 → AI（可选）→ MCP 接口」里打开 MCP 接口，再让 AI 重试。"
+	}
+	return "没有找到运行着的 MineDeck：先打开 MineDeck（就是这个 MineDeck.exe），在「设置 → AI（可选）→ MCP 接口」里打开 MCP 接口，再让 AI 重试。"
+}
+
+func bridgeNoSecretMsg(goos string) string {
+	if goos == "linux" {
+		return "读不出 MineDeck 的 MCP 令牌：这个 AI 工具要以运行 MineDeck 服务的用户启动，才能读到数据目录下的 secret.key；也可以在 MineDeck 的「设置 → AI（可选）→ MCP 接口」里重置令牌。"
+	}
+	return "读不出 MineDeck 的 MCP 令牌：MineDeck 和这个 AI 工具要是同一个 Windows 用户在用；也可以在 MineDeck 的「设置 → AI（可选）→ MCP 接口」里重置令牌。"
+}
 
 // bridge 一次运行的桥：stdio 一行一条 ↔ 本机 HTTP 一个请求一条。请求可以同时在路上（各开一个协程），回复谁先到先写。
 // 旧版握手时记下 Mcp-Session-Id 和谈好的版本，之后的请求都带上；2026-07-28 的请求按请求体补上要求的镜像头。

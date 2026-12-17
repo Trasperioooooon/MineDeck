@@ -195,3 +195,32 @@ func TestReservedPortSkippedAndStartError(t *testing.T) {
 		t.Errorf("双栈通配遇 WSAEACCES 应命中 IPv6 保留段：%v", err6)
 	}
 }
+
+// 「不许访问」的报错按系统说：Windows 上照旧点出系统保留端口；Linux 上是没有权限，1024 以下点明要特权（服务不带任何特权）。
+// 都要能在界面上直接显示（60 字以内、没有半角冒号）。
+func TestPortReservedErrorByOS(t *testing.T) {
+	cases := []struct {
+		goos string
+		port int
+		want string
+	}{
+		{"windows", 25565, "端口 25565 无法绑定：可能已被其他程序独占，或位于 Windows 系统保留端口范围内，请更换端口"},
+		{"windows", 80, "端口 80 无法绑定：可能已被其他程序独占，或位于 Windows 系统保留端口范围内，请更换端口"},
+		{"linux", 80, "端口 80 无法绑定：1024 以下的端口需要特权，请改用 1024 以上的端口"},
+		{"linux", 25565, "端口 25565 无法绑定：没有权限使用该端口，请更换端口"},
+	}
+	for _, c := range cases {
+		got := (&portBusyError{port: c.port, reserved: true}).errorForOS(c.goos)
+		if got != c.want {
+			t.Errorf("%s 端口 %d：%q，应为 %q", c.goos, c.port, got, c.want)
+		}
+		if n := []rune(got); len(n) > 60 || strings.Contains(got, ": ") {
+			t.Errorf("报错要能在界面上直接显示（60 字以内、没有半角冒号）：%s", got)
+		}
+	}
+	// 被别的服务器占着、落在 netsh 查出的保留段里的，两边一样
+	if a, b := (&portBusyError{port: 25565, owner: "生存服", reserved: true}).errorForOS("linux"),
+		(&portBusyError{port: 25565, owner: "生存服", reserved: true}).errorForOS("windows"); a != b {
+		t.Errorf("被别的服务器占着：linux %q，windows %q", a, b)
+	}
+}

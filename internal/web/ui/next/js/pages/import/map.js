@@ -8,6 +8,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { env, localOnly } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
@@ -39,6 +40,7 @@ import {
 import {
   renderPathDisplay,
   resolveServersRoot,
+  rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
 import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
@@ -631,12 +633,13 @@ export function mountMap(ctx) {
       const rest = saves.filter(sv => !matched.has(sv));
       if (rest.length) renderGroup("其他存档", "", false, rest);
       if (!roots.length && !rest.length) {
-        bodyList.appendChild(h("div", { class: "imp-svr-empty", text: "未检测到常见启动器目录，可点下方手动添加" }));
+        // Linux 上没有「添加启动器文件夹…」（弹不出选文件夹的框），不说「点下方」
+        bodyList.appendChild(h("div", { class: "imp-svr-empty", text: env.isLinux ? "未检测到常见启动器目录" : "未检测到常见启动器目录，可点下方手动添加" }));
       }
     }
 
     const wrap = h("div", { class: "s3-lwrap" }, bodyList);
-    const addBtn = h("button", {
+    const addBtn = env.isLinux ? null : h("button", { // Linux 上弹不出选文件夹的框：不出这一颗（作者 12-16 定）
       type: "button",
       class: "imp-sv-add",
       id: "imp-launcher-add",
@@ -686,7 +689,7 @@ export function mountMap(ctx) {
             onclick: () => { discardScan(s); st.scan = null; go("/import/modpack"); },
           })
         : null;
-      if (altBtn && !canManage) setHold(altBtn, "导入整合包仅支持在本机操作");
+      if (altBtn && !canManage) setHold(altBtn, localOnly("导入整合包仅支持在本机操作"));
       stageEl.replaceChildren(h("div", { class: "imp-srcp is-tall" },
         h("div", { class: "imp-zone" },
           h("div", { class: "imp-dz is-bad is-busy" },
@@ -878,18 +881,20 @@ export function mountMap(ctx) {
       type: "text",
       id: "imp-map-path",
       value: st.pathInput,
-      placeholder: isLocal ? "输入本机地图文件夹路径，或点右侧选择文件夹" : "选择本机文件夹仅支持在本机操作，请上方上传 .zip",
+      placeholder: !isLocal ? localOnly("选择本机文件夹仅支持在本机操作，请上方上传 .zip")
+        : env.isLinux ? "输入服务器上地图文件夹的完整路径" // Linux 上右侧没有选文件夹的键
+        : "输入本机地图文件夹路径，或点右侧选择文件夹",
       disabled: !isLocal || st.scanning,
       "aria-label": "本机地图文件夹路径",
       oninput: () => { st.pathInput = pathInp.value; },
       onkeydown: e => { if (e.key === "Enter" && st.pathInput.trim()) scanLocalPath(st.pathInput); },
     });
 
-    const pickDirBtn = h("button", {
+    const pickDirBtn = env.isLinux ? null : h("button", { // Linux 上弹不出选文件夹的框：不出这一颗，路径照样能手填
       type: "button",
       class: "k-btn-ico",
       "aria-label": "选择地图文件夹",
-      "data-tip": isLocal ? "选择本机地图文件夹" : "仅支持在本机操作",
+      "data-tip": isLocal ? "选择本机地图文件夹" : localOnly("仅支持在本机操作"),
       disabled: !isLocal || st.scanning,
       html: icon("folder"),
       onclick: async () => {
@@ -927,9 +932,9 @@ export function mountMap(ctx) {
       class: "imp-lfind",
       id: "imp-map-launchers",
       "aria-disabled": !isLocal ? "true" : undefined,
-      "data-tip": !isLocal ? "扫描本机启动器存档仅支持在本机操作" : "自动扫描官方启动器、HMCL、PCL 等单人游戏存档",
+      "data-tip": !isLocal ? localOnly("扫描本机启动器存档仅支持在本机操作") : "自动扫描官方启动器、HMCL、PCL 等单人游戏存档",
       onclick: () => {
-        if (!isLocal) { showTip(launchBtn, "扫描本机启动器存档仅支持在本机操作"); return; }
+        if (!isLocal) { showTip(launchBtn, localOnly("扫描本机启动器存档仅支持在本机操作")); return; }
         loadLaunchers();
       },
     }, h("span", { html: icon("launcher") }), h("span", { text: "从启动器中查找" }));
@@ -1199,9 +1204,10 @@ export function mountMap(ctx) {
     pathNoteEl = h("div", { class: "s3-fld-note" });
     pathBtnEl = h("button", {
       type: "button",
-      class: "s3-pathf" + (!isLocal ? " is-ro" : ""),
+      class: "s3-pathf" + (rootPickWhy(isLocal) ? " is-ro" : ""),
       onclick: async () => {
-        if (!isLocal) { showTip(pathBtnEl, "更改存放路径仅支持在本机操作"); return; }
+        const why = rootPickWhy(isLocal); // Linux 上点不了（放在数据目录里），别的设备打开时仅本机
+        if (why) { showTip(pathBtnEl, why); return; }
         try {
           const res = await stepCtx.api.post("/api/pickdir", { title: "选择服务器存放文件夹" });
           if (res && res.path) { st.root = res.path; paintPathDisplay(); }

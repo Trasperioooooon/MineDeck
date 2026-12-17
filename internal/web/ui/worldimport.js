@@ -124,7 +124,8 @@ window.MDWorldImport = (() => {
   }
 
   /* ---------- 选来源、检测、挑地图 ----------
-     o.local：是不是坐在运行 MineDeck 的那台电脑前（/api/app 的 local）；o.gone()：这块界面还在不在；
+     o.local：是不是坐在运行 MineDeck 的那台电脑前（/api/app 的 local）；o.linux：MineDeck 跑在 Linux 上（路径例子放在数据目录下）；
+     o.gone()：这块界面还在不在；
      o.hold(scan)：拿到检测结果了，登记「人走了就清掉」；o.onPicked(scan, cand)：选定了一张地图；
      o.quiet：同屏已经有主按钮（向导的「下一步」），这里的按钮都用普通样子。
      返回 { source(), cands() }：回到选来源、回到候选列表。 */
@@ -150,28 +151,28 @@ window.MDWorldImport = (() => {
           ${o.local ? `
           <div class="field"><span>这台电脑上的地图</span>
             <div class="row wi-row">
-              <button type="button" class="btn${o.quiet ? "" : " primary"}" id="wi-browse">${icon("folder")} 选择地图文件夹</button>
+              ${o.linux ? "" : `<button type="button" class="btn${o.quiet ? "" : " primary"}" id="wi-browse">${icon("folder")} 选择地图文件夹</button>`}
               <span class="hint">选世界文件夹（里面有 level.dat），或者它的上一层。</span>
             </div>
             <div class="row wi-row">
-              <input type="text" id="wi-path" spellcheck="false" autocomplete="off" value="${esc(prevPath)}" aria-label="地图文件夹或 ZIP 文件的路径" placeholder="也可以填完整路径：文件夹，或者没解压的 ZIP，如 D:\\Maps\\SkyCity">
+              <input type="text" id="wi-path" spellcheck="false" autocomplete="off" value="${esc(prevPath)}" aria-label="地图文件夹或 ZIP 文件的路径" placeholder="也可以填完整路径：文件夹，或者没解压的 ZIP，如 ${o.linux ? "/var/lib/minedeck/imports/SkyCity" : "D:\\Maps\\SkyCity"}">
               <button type="button" class="btn" id="wi-scan">${icon("search")} 检测</button>
             </div>
             <div class="field-err" id="wi-path-err"></div>
           </div>` : `
-          <div class="hint wi-remote">${icon("info")} 选文件夹只能在运行 MineDeck 的那台电脑上操作。在这台设备上，请把地图压成 ZIP 再上传。</div>`}
+          <div class="hint wi-remote">${icon("info")} ${localOnly("选文件夹只能在运行 MineDeck 的那台电脑上操作。")}在这台设备上，请把地图压成 ZIP 再上传。</div>`}
           <div class="field"><span>${o.local ? "或者上传 ZIP 压缩包" : "上传地图的 ZIP 压缩包"}</span>
             <div class="row wi-row">
               <button type="button" class="btn${o.local || o.quiet ? "" : " primary"}" id="wi-upload">${icon("arrowUp")} 上传 ZIP</button>
               <input type="file" id="wi-file" hidden>
-              <span class="hint">最大 8 GB。更大的地图，请在运行 MineDeck 的那台电脑上直接选文件夹。</span>
+              <span class="hint">${localOnly("最大 8 GB。更大的地图，请在运行 MineDeck 的那台电脑上直接选文件夹。")}</span>
             </div>
             <div id="wi-up" aria-live="polite"></div>
           </div>
           <div id="wi-src-state" aria-live="polite"></div>
         </div>`;
       if (o.local) {
-        q("#wi-browse").onclick = async () => {
+        if (q("#wi-browse")) q("#wi-browse").onclick = async () => { // Linux 上没有这颗（打不开选择框）
           if (busy) return;
           try {
             const r = await api("/api/pickdir", { method: "POST" });
@@ -486,6 +487,7 @@ window.MDWorldImport = (() => {
     try { app = await api("/api/app"); } catch { app = {}; }
     if (gone()) return;
     const local = app.local === true; // 查不到就按别的设备算：本机路径的入口后端也只给本机用
+    const linux = app.platform === "linux";
     let st = null, sig = "", tick = null;
 
     /* ---- 首页：当前世界、恢复点 ---- */
@@ -620,7 +622,7 @@ window.MDWorldImport = (() => {
       const stage = $("#wi-stage", body);
       $("#wi-quit", body).onclick = () => { drop(); if (activeUpload) activeUpload.abort(); loadHome(true); };
       const src = sourceUI(stage, {
-        local, gone,
+        local, linux, gone,
         hold: s => hold(s.id, () => !gone()),
         onPicked: (scan, cand) => showPlan(stage, src, scan, cand),
       });
@@ -918,7 +920,7 @@ window.MDWorldImport = (() => {
     api("/api/app").catch(() => ({})).then(app => {
       if (gone() || !el.isConnected || wz) return;
       sourceUI($("#wi-wiz-stage", el), {
-        local: app.local === true, quiet: true, gone: () => gone() || !el.isConnected,
+        local: app.local === true, linux: app.platform === "linux", quiet: true, gone: () => gone() || !el.isConnected,
         hold: s => hold(s.id, inWizard),
         onPicked: (scan, cand) => chooseMap(scan, cand, wiz, redraw),
       });

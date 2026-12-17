@@ -147,11 +147,24 @@ module.exports = {
       ["only1", "", false, "/next/#/", true], "只有一个参数时不留孤零零的 ? 且不新增历史");
   },
 
-  "根地址 / 还是旧界面": async t => {
-    const page = await t.open("", { path: "/" });
-    await page.waitForSelector("#sidebar");
-    t.ok(await page.$('script[src="app.js"]'), "/ 应该是旧界面（加载 app.js）");
-    t.ok(!(await page.$('script[src="js/main.js"]')), "/ 不该是新界面");
+  "根地址 / 按屏幕宽度分流（作者 12-16 定）：宽屏去新界面 /next/、只带 # 后面的地址；窄屏和 ?classic=1 留在旧界面": async t => {
+    const page = await t.open("#/settings/about", { path: "/", query: "?theme=light" });
+    await page.waitForURL(u => new URL(u).pathname === "/next/");
+    await page.waitForSelector('script[src="js/main.js"]', { state: "attached" });
+    t.eq(new URL(page.url()).search, "", "去新界面时不带查询参数");
+    t.ok(new URL(page.url()).hash.startsWith("#/settings"), "带上 # 后面的地址：" + page.url());
+
+    const classic = await t.open("", { path: "/", query: "?classic=1" });
+    await classic.waitForSelector("#sidebar");
+    t.ok(await classic.$('script[src="app.js"]'), "?classic=1 留在旧界面（加载 app.js）");
+    await classic.goto(t.url("/#/instances")); // 这个标签页里一直有效
+    await classic.waitForSelector("#sidebar");
+    t.eq(new URL(classic.url()).pathname, "/", "同一标签页再打开 / 仍是旧界面");
+
+    const phone = await t.open("", { path: "/", viewport: { width: 390, height: 844 } });
+    await phone.waitForSelector('script[src="app.js"]', { state: "attached" });
+    await phone.waitForTimeout(300); // 要跳的话这时已经跳了
+    t.ok(await phone.$('script[src="app.js"]') && !(await phone.$('script[src="js/main.js"]')), "窄屏留在旧界面");
   },
 
   "仿真后端：文件夹回 index.html，重定向和 Go 的 http.FileServer 一样，类型同 staticTypes": async t => {

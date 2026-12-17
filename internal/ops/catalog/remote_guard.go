@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -67,7 +68,20 @@ func verifyRemoteAdminCurrentPassword(caller ops.Caller, curPw *string, missingM
 }
 
 func headlessUnsupportedErr(feature string) error {
-	return ops.Errorf(400, "Linux 无界面服务端模式不支持「%s」", feature)
+	return ops.Errorf(400, "%s", unsupportedOnLinuxMsgFor("linux", "", feature))
+}
+
+// unsupportedOnLinuxMsg 给 LocalMsg 用：在 Linux 无界面版上压根做不了的「仅本机」操作（选文件夹、打开文件夹这类，本机调时回
+// headlessUnsupportedErr），从别的设备调时也这么说，不再指去经 SSH 转发打开的管理页（那里一样做不了）。别的系统照旧用 winMsg。
+func unsupportedOnLinuxMsg(winMsg, feature string) string {
+	return unsupportedOnLinuxMsgFor(runtime.GOOS, winMsg, feature)
+}
+
+func unsupportedOnLinuxMsgFor(goos, winMsg, feature string) string {
+	if goos == "linux" {
+		return "Linux 无界面服务端模式不支持「" + feature + "」"
+	}
+	return winMsg
 }
 
 func worldOwner(cl ops.Caller) string {

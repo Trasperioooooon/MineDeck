@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -278,7 +279,7 @@ func TestVoiceAsk(t *testing.T) {
 	if got := e.newService().VoiceAskOf(instName); got != VoiceAskNo {
 		t.Fatalf("重开以后：%q", got)
 	}
-	if v, err := e.s.Voice(instName); err != nil || v.Ask != VoiceAskNo || !v.Capable || v.Loader != "neoforge" || !v.Music || v.Port != 24454 || v.PortFrom != "default" {
+	if v, err := e.s.Voice(instName); err != nil || v.Ask != VoiceAskNo || !v.Capable || v.Loader != "neoforge" || v.Music != (runtime.GOOS != "linux") || v.Port != 24454 || v.PortFrom != "default" {
 		t.Fatalf("状态：%+v %v", v, err)
 	}
 	if err := e.s.SetVoiceAsk(instName, ""); err != nil || e.s.VoiceAskOf(instName) != "" {

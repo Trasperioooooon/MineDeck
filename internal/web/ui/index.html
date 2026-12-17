@@ -7,6 +7,23 @@
 <meta name="color-scheme" content="light dark">
 <title>MineDeck · MC 一键开服</title>
 <script>
+/* 根地址分流（作者 12-16 定）：宽屏的浏览器去新界面 /next/，窄屏（手机）留在这里的旧界面；Windows 窗口本身直接开 /next/。
+   阈值 1024：新界面按 1280×800 画、放不下就整页等比缩小（next/js/shell/scale.js），1024 宽时缩到 80%，再窄字就太小了。
+   只带 # 后面的地址过去；?token= 照旧界面的做法先存进两套界面共用的 amh_token，别的查询参数不带。
+   想看旧界面：地址加 ?classic=1（这个标签页里一直有效，?classic=0 取消）。 */
+(function () {
+  try {
+    var q = new URLSearchParams(location.search);
+    if (q.get("classic") === "1") sessionStorage.setItem("amh_classic", "1");
+    else if (q.get("classic") === "0") sessionStorage.removeItem("amh_classic");
+    if (sessionStorage.getItem("amh_classic") === "1" || window.innerWidth < 1024) return;
+    var t = q.get("token");
+    if (t && !localStorage.getItem("amh_token")) localStorage.setItem("amh_token", t);
+  } catch (e) { return; }
+  location.replace("/next/" + location.hash);
+})();
+</script>
+<script>
 /* 外观需在样式表生效前落到 <html>，避免首帧闪烁。三项偏好均存 localStorage（每台设备各自记忆）：
    amh_theme = auto | light | dark（auto 解析为系统色）；amh_scheme = 配色方案；amh_accent = 强调色（auto=跟随方案）。
    优先级：URL 参数 > 记忆 > 默认。 */

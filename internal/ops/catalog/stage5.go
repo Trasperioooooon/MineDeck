@@ -369,7 +369,7 @@ func (c *cat) relocateStage5Ops() {
 
 	c.reg.Register(&ops.Op{
 		Name: "app.relocate.execute", Title: "移动 MineDeck 至专门文件夹", Level: ops.HumanOnly, LocalOnly: true,
-		LocalMsg: "移动程序文件夹仅支持在本机操作",
+		LocalMsg: unsupportedOnLinuxMsg("移动程序文件夹仅支持在本机操作", "移动程序文件夹"),
 		Desc:     "复制程序至目标文件夹、写入初始配置、创建桌面快捷方式并从新位置重新打开，随后退出当前进程（仅本机）。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"destDir":      ops.String("目标文件夹的完整路径").Len(0, 500),

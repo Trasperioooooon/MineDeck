@@ -3,6 +3,7 @@
 
 import { appInfo } from "../../core/data.js";
 import { esc, h, zoomK } from "../../core/dom.js";
+import { localOnly } from "../../core/env.js";
 import * as host from "../../core/host.js";
 import { instant, ms, play, reduced } from "../../core/motion.js";
 import { setHold } from "../../kit/hold.js";
@@ -42,7 +43,7 @@ const ACCENTS = [
 ];
 
 const MODES = [
-  { v: "auto", t: "跟随系统", ic: "monitor", tip: "随 Windows 的浅色 / 深色设置自动切换" },
+  { v: "auto", t: "跟随系统", ic: "monitor", tip: "随系统的浅色 / 深色设置自动切换" },
   { v: "light", t: "浅色", ic: "sun" },
   { v: "dark", t: "深色", ic: "moon" },
 ];
@@ -254,7 +255,7 @@ export function mount(ctx) {
   let canManage = !appInfo.value || (appInfo.value.canManage ?? appInfo.value.local) !== false;
   function syncLocalBg() {
     if (!canManage) {
-      setHold(bgBox, "仅支持在本机修改背景图");
+      setHold(bgBox, localOnly("仅支持在本机修改背景图"));
       bgBox.tabIndex = -1;
     } else {
       setHold(bgBox, "");

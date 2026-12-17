@@ -7,6 +7,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { localOnly } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import { setHold, setIdle } from "../../kit/hold.js";
 import { createStepper } from "../../kit/stepper.js";
@@ -25,7 +26,11 @@ const DESC = {
   backups: "全部备份（含运行中、已停止及手动、定时备份）均保存在此文件夹中，每台服务器对应一个子文件夹。\n更改后立即生效，仅影响之后创建的备份，已有备份不会移动且可正常使用。",
   base: "存放程序本体、已下载的 Java 及缓存文件，可整个文件夹直接复制迁移。",
 };
-const REMOTE = "仅限本机操作；通过手机远程管理时需在主机上更改";
+// Linux 无界面版：程序可能装在 /usr/local/bin（--readonly-bin），搬到别的服务器也要重新装服务，不说「程序本体」「直接复制迁移」
+const DESC_BASE_LINUX = "存放配置、已下载的 Java 与缓存文件。";
+const REMOTE = () => localOnly("仅限本机操作；通过手机远程管理时需在主机上更改");
+// Linux 无界面版弹不出选文件夹的框，服务单元也只许写数据目录：两个存放文件夹只显示路径、点不了，框底下写这一句（作者 12-16 定）
+const FIXED_LINUX = { servers: "Linux 版的服务器放在数据目录里", backups: "Linux 版的备份放在数据目录里" };
 const SAME_TIP = "可以设为同一位置，但备份会与服务器文件混在一起不易区分；磁盘损坏时两者会同时丢失。建议为备份另选独立文件夹，最好位于其他磁盘。";
 
 const LAD = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 24, 30, 48, 72, 100, 168, 200, 300, 500, 1000];
@@ -165,13 +170,16 @@ export function mount(ctx) {
       resetBtn,
     );
 
+    const lbSpan = h("span", { "data-tip": DESC[which], text: NAME[which] });
+    const noteEl = pickable ? h("div", { class: "k-field-note" }) : null; // Linux 上说为什么点不了；空着时不占地方
     const field = h("div", { class: "ss-f" + (fullSpan ? " is-full" : "") },
       h("div", { class: "ss-lb" },
-        h("span", { "data-tip": DESC[which], text: NAME[which] }),
+        lbSpan,
         which === "backups" ? h("span", { class: "ss-sp" }) : null,
         which === "backups" ? sameWarnEl : null,
       ),
       box,
+      noteEl,
     );
 
     const currentPath = () => (which === "base" ? st.base : which === "servers" ? st.serversRoot : st.backupsRoot);
@@ -212,7 +220,7 @@ export function mount(ctx) {
 
     if (pickable) {
       const doPick = () => {
-        if (!st.local) return;
+        if (!st.local || st.headless) return;
         ctx.run(async () => {
           try {
             const res = await ctx.api.post("/api/pickdir", { title: `选择${NAME[which]}` });
@@ -263,16 +271,31 @@ export function mount(ctx) {
       hdSpan.textContent = hd;
       tlSpan.textContent = tl;
       if (pickable) {
-        if (!st.local) {
-          setHold(box, REMOTE);
+        // Linux（无界面版）上框只显示路径：不当按钮、Tab 不到，底下写一句为什么
+        box.classList.toggle("is-pick", !st.headless);
+        if (st.headless) {
+          box.removeAttribute("role");
+          box.removeAttribute("tabindex");
+          box.removeAttribute("aria-label");
+        } else {
+          box.setAttribute("role", "button");
+          box.setAttribute("tabindex", "0");
+          box.setAttribute("aria-label", `更改${NAME[which]}…`);
+        }
+        noteEl.textContent = st.headless ? FIXED_LINUX[which] : "";
+        if (st.headless) {
+          setHold(box, "");
+          setTip(box, `${p}\n${FIXED_LINUX[which]}`);
+        } else if (!st.local) {
+          setHold(box, REMOTE());
         } else {
           setHold(box, "");
-          setTip(box, `${p}\n点击更改文件夹（${REMOTE}）`);
+          setTip(box, `${p}\n点击更改文件夹（${REMOTE()}）`);
         }
         const hasCustom = !!rawValue();
         if (!st.local) {
           setIdle(resetBtn, false);
-          setHold(resetBtn, REMOTE);
+          setHold(resetBtn, REMOTE());
         } else if (!hasCustom) {
           setHold(resetBtn, "");
           setIdle(resetBtn, true, "当前已是默认文件夹");
@@ -285,8 +308,9 @@ export function mount(ctx) {
         setTip(box, p);
       }
       openBtn.hidden = st.headless;
+      if (which === "base") setTip(lbSpan, st.headless ? DESC_BASE_LINUX : DESC.base);
       if (!st.local) {
-        setHold(openBtn, REMOTE);
+        setHold(openBtn, REMOTE());
       } else {
         setHold(openBtn, "");
         setTip(openBtn, "打开文件夹");
