@@ -28,6 +28,7 @@ import { consumePendingDraft, saveFormDraft, saveTaskMeta } from "../stage3-shar
 import {
   renderPathDisplay,
   resolveServersRoot,
+  rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
 import {
@@ -214,7 +215,7 @@ export function mountAdopt(ctx) {
           if (st.submitting || st.scanning) return;
           if (st.step === 0) {
             if (!st.scan) {
-              const target = (!isLocal && canManage)
+              const target = ((!isLocal && canManage) || env.isLinux) // Linux 上没有大块的选择区，抖路径框
                 ? stageEl.querySelector(".imp-prow")
                 : stageEl.querySelector(".imp-dz");
               if (target) shake(target);
@@ -519,7 +520,7 @@ export function mountAdopt(ctx) {
     const prow = h("div", { class: "imp-prow" + (st.scanErr ? " is-bad" : "") },
       h("span", { html: icon("folder") }),
       dirInp,
-      h("button", {
+      env.isLinux ? null : h("button", { // Linux 上弹不出选文件夹的框：不出这一颗，路径照样能手填
         type: "button",
         class: "k-btn-ico",
         hidden: !isLocal,
@@ -532,7 +533,7 @@ export function mountAdopt(ctx) {
       scanBtn,
     );
 
-    const remoteErr = (!isLocal && canManage && st.scanErr)
+    const remoteErr = ((!isLocal || env.isLinux) && canManage && st.scanErr) // Linux 上没有大块的选择区，识别不了的原因写在路径框下面
       ? h("div", {
           class: "s3-fld-note is-bad",
           id: "imp-adopt-err",
@@ -550,7 +551,8 @@ export function mountAdopt(ctx) {
       : null;
 
     stageEl.replaceChildren(h("div", { class: "imp-srcp is-adopt" },
-      h("div", { class: "imp-zone", hidden: !isLocal && canManage }, dz),
+      // 点这一块只会弹选文件夹的框：Linux 上弹不出，整块不出，只留路径框（作者 12-16 定）
+      env.isLinux ? null : h("div", { class: "imp-zone", hidden: !isLocal && canManage }, dz),
       h("div", { class: "imp-srow" }, prow),
       remoteErr,
       remoteHint,
@@ -569,7 +571,7 @@ export function mountAdopt(ctx) {
       isAdoptCopy: st.place === "copy",
     });
     if (pathBtnEl) {
-      pathBtnEl.classList.toggle("is-ro", !(isLocal && st.place === "copy"));
+      pathBtnEl.classList.toggle("is-ro", !(st.place === "copy" && !rootPickWhy(isLocal)));
     }
   }
 
@@ -628,15 +630,16 @@ export function mountAdopt(ctx) {
 
     pathTxtEl = h("span", { class: "s3-path-txt" });
     pathNoteEl = h("div", { class: "s3-fld-note" });
-    const canPickRoot = isLocal && st.place === "copy";
+    const canPickRoot = st.place === "copy" && !rootPickWhy(isLocal); // Linux 上复制接管也点不了（放在数据目录里）
     pathBtnEl = h("button", {
       type: "button",
       id: "imp-adopt-root",
       class: "s3-pathf" + (!canPickRoot ? " is-ro" : ""),
-      "data-tip": st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : (isLocal ? "点击更改复制目标文件夹" : localOnly("仅支持在本机操作")),
+      "data-tip": st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : (env.isLinux ? rootPickWhy(isLocal) : isLocal ? "点击更改复制目标文件夹" : localOnly("仅支持在本机操作")),
       onclick: async () => {
-        if (!(isLocal && st.place === "copy")) {
-          showTip(pathBtnEl, st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : localOnly("更改存放路径仅支持在本机操作"));
+        const why = st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : rootPickWhy(isLocal);
+        if (why) {
+          showTip(pathBtnEl, why);
           return;
         }
         try {

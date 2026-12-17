@@ -171,8 +171,8 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
 
   function openMore(anchor, inst, local) {
     const items = [
-      ...(env.isLinux ? [] : buildFolderItems(inst, local, ctx)), // Linux 上打不开服务器上的文件夹：整组不出（作者 12-16 定）
-      { sep: true },
+      // Linux 上打不开服务器上的文件夹：整组连同下面的分隔线都不出（作者 12-16 定）
+      ...(env.isLinux ? [] : [...buildFolderItems(inst, local, ctx), { sep: true }]),
       {
         label: "删除服务器…",
         icon: "trash",
@@ -513,7 +513,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
 
   function renderBrokenTile(broken, { local }) {
     const tip = `无法读取该服务器的设置文件：${broken.reason || "未知错误"}\n修复或删除后重启 MineDeck，服务器将重新显示在列表中`;
-    const openBtn = h("button", {
+    const openBtn = env.isLinux ? null : h("button", { // Linux 上打不开服务器上的文件夹：不出这一颗（作者 12-16 定）
       type: "button",
       class: "hm-rc-act is-open",
       "aria-label": local ? `打开 ${broken.folder} 文件夹` : "请在主机上打开文件夹",
@@ -524,7 +524,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
         if (local) ctx.run(() => openBrokenDir(broken));
       },
     });
-    if (!local) setIdle(openBtn, true, "请到运行 MineDeck 的电脑上打开这个文件夹");
+    if (openBtn && !local) setIdle(openBtn, true, "请到运行 MineDeck 的电脑上打开这个文件夹");
 
     const tile = h("div", {
       class: "hm-rc is-broken",

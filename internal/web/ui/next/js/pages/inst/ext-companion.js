@@ -4,6 +4,7 @@
 
 import { isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
+import { env } from "../../core/env.js";
 import * as router from "../../core/router.js";
 import { openModal } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
@@ -858,7 +859,7 @@ export function mount(ctx, shell) {
 
     const localHost = isLocalHost();
     const clientRows = (view.client || []).map(m => {
-      const openDirBtn = m.required
+      const openDirBtn = m.required && !env.isLinux // Linux 上打不开服务器上的文件夹：不出这一颗（作者 12-16 定）
         ? (() => {
           const b = h("button", { type: "button", class: "k-btn-ico", "data-act": "cp-opendir", "aria-label": "打开 mods 文件夹", html: icon("folder") });
           if (!localHost) {

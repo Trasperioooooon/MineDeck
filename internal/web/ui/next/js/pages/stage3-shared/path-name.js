@@ -110,9 +110,9 @@ export function renderPathDisplay(pathTxtEl, pathBtnEl, pathNoteEl, opts = {}) {
     `存储路径：${rawBase}${sep}${slug || "按创建时间起名"}${slug ? "" : "（名称不含英文字母或数字，将按创建时间命名文件夹）"}`,
   ];
   if (isAdoptCopy) tipLines.push("原文件夹将复制至此，原文件夹保持不变");
-  tipLines.push(isLocal ? "点击更改存储路径" : localOnly("更改存放路径仅支持在本机操作"));
+  tipLines.push(rootPickWhy(isLocal) || "点击更改存储路径");
   if (pathBtnEl) {
-    pathBtnEl.classList.toggle("is-ro", !isLocal);
+    pathBtnEl.classList.toggle("is-ro", !!rootPickWhy(isLocal));
     setTip(pathBtnEl, tipLines.join("\n"));
   }
 
@@ -122,8 +122,23 @@ export function renderPathDisplay(pathTxtEl, pathBtnEl, pathNoteEl, opts = {}) {
       pathNoteEl.textContent = "Mohist / Taiyitist 不支持非英文路径，创建将被拒绝，请将存放文件夹改为纯英文路径";
       pathNoteEl.className = "s3-fld-note is-bad";
     } else {
-      pathNoteEl.textContent = "";
+      pathNoteEl.textContent = env.isLinux ? LINUX_ROOT_NOTE : ""; // Linux 上路径框点不了，底下说一句为什么
       pathNoteEl.className = "s3-fld-note";
     }
   }
+}
+
+/**
+ * Linux 无界面版：服务器只能放在数据目录里（服务单元只许写数据目录），也弹不出选文件夹的框，所以新建、导入这几页的
+ * 存放路径只显示、点不了，路径框底下写这一句（作者 12-16 定；有 Mohist 非英文路径的报错时让给报错）。
+ */
+export const LINUX_ROOT_NOTE = "Linux 版的服务器放在数据目录里";
+
+/**
+ * 存放路径框为什么点不了：Linux 上（本机、别的设备打开都一样）说放在数据目录里；Windows 上别的设备打开时说仅本机；能点时是空串。
+ * 各页的点击先看它，不为空就只弹这句、不调 /api/pickdir。
+ */
+export function rootPickWhy(isLocal) {
+  if (env.isLinux) return LINUX_ROOT_NOTE;
+  return isLocal ? "" : localOnly("更改存放路径仅支持在本机操作");
 }

@@ -35,6 +35,7 @@ import {
 import {
   renderPathDisplay,
   resolveServersRoot,
+  rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
 import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
@@ -555,11 +556,12 @@ export function mount(ctx) {
     pathNoteEl = h("div", { class: "s3-fld-note" });
     pathBtnEl = h("button", {
       type: "button",
-      class: "s3-pathf" + (!isLocal ? " is-ro" : ""),
-      "data-tip": isLocal ? "点击更改存放文件夹" : localOnly("更改存放路径仅支持在本机操作"),
+      class: "s3-pathf" + (rootPickWhy(isLocal) ? " is-ro" : ""),
+      "data-tip": rootPickWhy(isLocal) || "点击更改存放文件夹",
       onclick: async () => {
-        if (!isLocal) {
-          showTip(pathBtnEl, localOnly("更改存放路径仅支持在本机操作"));
+        const why = rootPickWhy(isLocal); // Linux 上点不了（放在数据目录里），别的设备打开时仅本机
+        if (why) {
+          showTip(pathBtnEl, why);
           return;
         }
         try {

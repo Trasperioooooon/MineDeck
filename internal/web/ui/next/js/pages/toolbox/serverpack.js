@@ -8,7 +8,7 @@
 import { isLeft, streamURL } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
-import { localOnly } from "../../core/env.js";
+import { env, localOnly } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import * as router from "../../core/router.js";
 import { createCopyButton } from "../../kit/copy.js";
@@ -419,14 +419,15 @@ export function mountServerPack(ctx) {
         if (f) startUpload(f);
       },
     }, ico("upload"), h("span", { text: "选择或拖入整合包文件" }));
-    const folderBtn = h("button", {
+    // 读客户端的游戏文件夹只能靠选文件夹的框：Linux 上弹不出，这一颗不出，只能上传整合包文件（作者 12-16 定）
+    const folderBtn = env.isLinux ? null : h("button", {
       type: "button",
       class: "tb-drop tb-spdrop" + (st.local && !off ? "" : " is-off"),
       disabled: off,
       "data-tip": st.local ? "选择客户端的游戏文件夹（.minecraft 或启动器的版本文件夹），只读取、不改动" : LAN_TIP(),
       onclick: () => pickFolder(),
     }, ico("folder"), h("span", { text: "选择客户端游戏文件夹" }));
-    if (!st.local) setHold(folderBtn, LAN_TIP());
+    if (folderBtn && !st.local) setHold(folderBtn, LAN_TIP());
 
     const left = h("div", { class: "tb-col" },
       h("h3", { class: "tb-col-hd", text: "来源" }),
@@ -790,33 +791,38 @@ export function mountServerPack(ctx) {
     const left = h("div", { class: "tb-col" }, h("h3", { class: "tb-col-hd", text: "服务端包内容" }),
       ...facts.map(([k, val]) => h("div", { class: "tb-spfact" }, h("span", { class: "tb-spfact-k", text: k }), h("span", { class: "tb-spfact-v", text: val }))));
 
-    const right = h("div", { class: "tb-col" }, h("h3", { class: "tb-col-hd", text: running ? "生成中" : "保存与导入" }));
+    // 存入文件夹只能靠选文件夹的框：Linux 上弹不出，「保存形式」和「存入本机文件夹」都不出，栏头只说导入（作者 12-16 定）
+    const right = h("div", { class: "tb-col" }, h("h3", { class: "tb-col-hd", text: running ? "生成中" : env.isLinux ? "导入" : "保存与导入" }));
     if (running) {
       right.append(progBlock());
     } else {
-      const formSeg = createSeg({
-        label: "保存形式",
-        value: st.saveForm,
-        options: [{ value: "zip", label: "压缩包" }, { value: "folder", label: "文件夹" }],
-        disabled: !st.local || !b,
-        onChange: x => { st.saveForm = x; },
-      });
-      stepCleanup.push(() => formSeg.destroy());
-      const saveBtn = h("button", { type: "button", class: "tb-drop tb-spdrop" + (st.local && b ? "" : " is-off"), onclick: () => saveToFolder() },
-        ico("folder"), h("span", { text: "存入本机文件夹" }));
       const impBtn = h("button", {
         type: "button",
         class: "tb-drop tb-spdrop" + (st.canManage && b ? "" : " is-off"),
         "data-tip": st.canManage ? "复制一份服务端包到导入页，按包中写明的加载器安装后创建服务器" : LAN_TIP(),
         onclick: () => importNow(),
       }, ico("server"), h("span", { text: "直接导入为服务器" }));
-      if (!st.local) setHold(saveBtn, LAN_TIP());
-      else if (!b) setHold(saveBtn, "请先生成服务端包");
       if (!st.canManage) setHold(impBtn, LAN_TIP());
       else if (!b) setHold(impBtn, "请先生成服务端包");
-      right.append(h("div", { class: "tb-fld" }, h("span", { class: "tb-lb", text: "保存形式" }), formSeg.el), saveBtn, impBtn);
-      // 存下的是生成的那份：产物对不上现在的选择（回第 2 步改过）时不说「已保存」
-      if (st.savedPath && b) right.append(h("div", { class: "tb-env", text: "已保存", "data-tip": st.savedPath }));
+      if (env.isLinux) {
+        right.append(impBtn);
+      } else {
+        const formSeg = createSeg({
+          label: "保存形式",
+          value: st.saveForm,
+          options: [{ value: "zip", label: "压缩包" }, { value: "folder", label: "文件夹" }],
+          disabled: !st.local || !b,
+          onChange: x => { st.saveForm = x; },
+        });
+        stepCleanup.push(() => formSeg.destroy());
+        const saveBtn = h("button", { type: "button", class: "tb-drop tb-spdrop" + (st.local && b ? "" : " is-off"), onclick: () => saveToFolder() },
+          ico("folder"), h("span", { text: "存入本机文件夹" }));
+        if (!st.local) setHold(saveBtn, LAN_TIP());
+        else if (!b) setHold(saveBtn, "请先生成服务端包");
+        right.append(h("div", { class: "tb-fld" }, h("span", { class: "tb-lb", text: "保存形式" }), formSeg.el), saveBtn, impBtn);
+        // 存下的是生成的那份：产物对不上现在的选择（回第 2 步改过）时不说「已保存」
+        if (st.savedPath && b) right.append(h("div", { class: "tb-env", text: "已保存", "data-tip": st.savedPath }));
+      }
     }
     msgEl = h("span", { class: "tb-msg" });
     const strip = h("div", { class: "tb-strip" });

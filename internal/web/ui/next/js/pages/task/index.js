@@ -6,6 +6,7 @@
 import { isLeft, streamURL } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { env } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
@@ -815,7 +816,7 @@ export function mount(ctx) {
       const sig = `export|${resStr}|${isLocal ? 1 : 0}|${showCacheNote ? 1 : 0}`;
       if (renderedQsSig === sig) return;
       renderedQsSig = sig;
-      const openBtn = isLocal
+      const openBtn = isLocal && !env.isLinux // Linux 上打不开服务器上的文件夹：不出这一颗（作者 12-16 定）
         ? h("button", {
             type: "button",
             class: "k-btn-ico",
@@ -1368,7 +1369,7 @@ export function mount(ctx) {
               })
             : null,
           h("span", { class: "k-sp" }),
-          inst && isLocal
+          inst && isLocal && !env.isLinux // Linux 上打不开服务器上的文件夹：不出这一颗
             ? h("button", {
                 type: "button",
                 class: "k-btn-ico",

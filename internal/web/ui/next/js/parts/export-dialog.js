@@ -48,7 +48,8 @@ export async function openExportDialog(ctx, inst, { local = true } = {}) {
 
   let destBlock = null;
   if (local) {
-    const pickBtn = h("button", {
+    // Linux 上弹不出选文件夹的框：不出「浏览…」，导出位置照样能手填（作者 12-16 定）
+    const pickBtn = env.isLinux ? null : h("button", {
       type: "button",
       class: "k-btn k-btn-sm",
       text: "浏览…",

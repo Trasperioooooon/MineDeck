@@ -7,7 +7,7 @@
 
 import { isLeft, streamURL } from "../../core/api.js";
 import { h, viewW, zoomK } from "../../core/dom.js";
-import { localOnly } from "../../core/env.js";
+import { env, localOnly } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
 import { copyText } from "../../kit/copy.js";
@@ -163,7 +163,8 @@ export function mountConsole(ctx, shell) {
     });
   }
 
-  const crashDirBtn = inst && inst.kind === "proxy"
+  // 打开崩溃报告、日志文件夹：Linux 上打不开服务器上的文件夹，两颗都不出（作者 12-16 定）
+  const crashDirBtn = (inst && inst.kind === "proxy") || env.isLinux
     ? null
     : h("button", {
         type: "button",
@@ -173,7 +174,7 @@ export function mountConsole(ctx, shell) {
         html: icon("warn"),
         onclick: () => openSubDir("crash-reports"),
       });
-  const logsDirBtn = h("button", {
+  const logsDirBtn = env.isLinux ? null : h("button", {
     type: "button",
     class: "k-btn-ico",
     "aria-label": "打开日志文件夹",
@@ -185,7 +186,7 @@ export function mountConsole(ctx, shell) {
   function syncLocalButtons() {
     const why = local ? "" : "仅支持在运行 MineDeck 的电脑上打开文件夹";
     if (crashDirBtn) setHold(crashDirBtn, why);
-    setHold(logsDirBtn, why);
+    if (logsDirBtn) setHold(logsDirBtn, why);
   }
   syncLocalButtons();
 

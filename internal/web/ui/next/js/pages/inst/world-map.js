@@ -513,7 +513,7 @@ export function mount(ctx, shell) {
       oninput: e => { pathInputVal = e.target.value; },
       onkeydown: e => { if (e.key === "Enter" && !pathWhy) { e.preventDefault(); ctx.run(() => scanLocalPath(pathInp.value)); } },
     });
-    const pickBtn = h("button", {
+    const pickBtn = env.isLinux ? null : h("button", { // Linux 上弹不出选文件夹的框：不出这一颗，路径照样能手填（作者 12-16 定）
       type: "button",
       class: "k-btn-ico",
       "aria-label": "选择本机地图文件夹",
@@ -538,7 +538,7 @@ export function mount(ctx, shell) {
       onclick: () => ctx.run(() => scanLocalPath(pathInp.value)),
     });
     if (pathWhy) {
-      setHold(pickBtn, pathWhy);
+      if (pickBtn) setHold(pickBtn, pathWhy);
       setHold(scanBtn, pathWhy);
     }
 
@@ -556,7 +556,7 @@ export function mount(ctx, shell) {
       h("label", { class: "wd-prow" + (pathWhy ? " is-off" : ""), "data-tip": pathWhy || undefined }, pathInp, pickBtn, scanBtn),
     );
 
-    const openWorldBtn = h("button", {
+    const openWorldBtn = env.isLinux ? null : h("button", { // Linux 上打不开服务器上的文件夹：不出这一颗（作者 12-16 定）
       type: "button",
       class: "k-btn-ico",
       "aria-label": "打开存档文件夹",
@@ -567,7 +567,7 @@ export function mount(ctx, shell) {
         catch (e) { if (isLeft(e)) throw e; toastErr("无法打开存档文件夹", e); }
       }),
     });
-    if (!local) setHold(openWorldBtn, "仅支持在运行 MineDeck 的电脑上打开文件夹");
+    if (openWorldBtn && !local) setHold(openWorldBtn, "仅支持在运行 MineDeck 的电脑上打开文件夹");
 
     const ptsList = h("div", { class: "wd-list" }, ...status.points.map(pt => {
       const [tagCls, tagText, tagTip] = pointStateMeta(pt);
@@ -617,8 +617,8 @@ export function mount(ctx, shell) {
     scrolls.push(attachVScroll({ wrap: ptsLw, list: ptsList }));
 
     const rightCol = h("section", { class: "wd-col wd-pts" },
-      h("div", { class: "wd-fd" }, openWorldBtn),
-      h("div", { class: "wd-hd has-fd" },
+      openWorldBtn ? h("div", { class: "wd-fd" }, openWorldBtn) : null,
+      h("div", { class: "wd-hd" + (openWorldBtn ? " has-fd" : "") }, // has-fd 给右上角那颗让位
         h("span", { class: "wd-t", text: "恢复点" }),
         h("span", { class: "wd-n", text: status.points.length ? String(status.points.length) : "" }),
       ),

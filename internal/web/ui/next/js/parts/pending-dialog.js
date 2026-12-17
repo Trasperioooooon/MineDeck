@@ -3,7 +3,7 @@
 
 import { isLeft } from "../core/api.js";
 import { h } from "../core/dom.js";
-import { localOnly } from "../core/env.js";
+import { env, localOnly } from "../core/env.js";
 import { openURL } from "../core/host.js";
 import { confirm, openModal } from "../kit/confirm.js";
 import { attachVScroll } from "../kit/scroll.js";
@@ -169,7 +169,7 @@ export async function openPendingDialog(ctx, instName, { local = true, canManage
               placeholder: "填写本地文件或文件夹路径",
               "aria-label": `${it.path} 本地路径`,
             });
-            const pickBtn = h("button", {
+            const pickBtn = env.isLinux ? null : h("button", { // Linux 上弹不出选文件夹的框：不出这一颗，路径照样能手填（作者 12-16 定）
               type: "button",
               class: "k-btn k-btn-sm",
               text: "选文件夹",
@@ -193,7 +193,7 @@ export async function openPendingDialog(ctx, instName, { local = true, canManage
                 await applyActions([{ id: it.id, act: "local", path: p }], `已使用本地文件替换 ${it.path}`);
               }),
             });
-            inlineArea.replaceChildren(inp, pickBtn, applyBtn);
+            inlineArea.replaceChildren(...[inp, pickBtn, applyBtn].filter(Boolean));
             inp.focus();
             if (vscroll) vscroll.paint();
           },
@@ -261,7 +261,7 @@ export async function openPendingDialog(ctx, instName, { local = true, canManage
       toolbar.append(
         h("span", { class: "in-pend-cnt", text: `待处理 ${pending.length} 项` }),
         h("span", { class: "k-sp" }),
-        ...(local
+        ...(local && !env.isLinux // 只能靠选文件夹的框：Linux 上弹不出，不出这一颗（作者 12-16 定）
           ? [h("button", {
               type: "button",
               class: "k-btn k-btn-sm",
