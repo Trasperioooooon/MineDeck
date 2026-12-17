@@ -311,6 +311,15 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 	}
 
 	// ---- 步骤 2：下载核心（Forge / NeoForge 先放好安装器） ----
+	if (req.Core == mcsrc.CoreForge || req.Core == mcsrc.CoreNeoForge) && (req.Build == "" || req.Build == "latest") {
+		// 没指定构建（AI 助手、MCP、直接调接口时常见）：照界面的选法取推荐的，没有推荐就取最新的；不然安装器的文件名拼不出来
+		b, err := mcsrc.DefaultLoaderBuild(ctx, req.Core, req.MC)
+		if err != nil {
+			return nil, err
+		}
+		t.Logf("没有指定构建，用推荐的 %s", b)
+		req.Build = b
+	}
 	installer, err := startCoreDownload(ctx, t, req, dir)
 	if err != nil {
 		return nil, err

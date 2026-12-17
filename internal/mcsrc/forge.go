@@ -95,6 +95,34 @@ func ForgeBuilds(ctx context.Context, mc string) ([]BuildInfo, error) {
 	return out, nil
 }
 
+// DefaultLoaderBuild Forge / NeoForge 没指定构建时用哪一个：有推荐的取推荐的，没有就取列表第一个（新的在前，也就是最新的）。
+// 和界面建服时先查好带上的那一个同一个选法（core-picker.js 的 fetchLatestBuild）。建服接口的说明写的是「空则取推荐的」，
+// AI 助手、MCP、直接调接口的不一定带构建号；别的核心原样返回空。
+func DefaultLoaderBuild(ctx context.Context, core Core, mc string) (string, error) {
+	var builds []BuildInfo
+	var err error
+	switch core {
+	case CoreForge:
+		builds, err = ForgeBuilds(ctx, mc)
+	case CoreNeoForge:
+		builds, _, err = NeoBuilds(ctx, mc)
+	default:
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if len(builds) == 0 {
+		return "", fmt.Errorf("没有查到 Minecraft %s 可用的 %s 构建", mc, core)
+	}
+	for _, b := range builds {
+		if b.Recommended {
+			return b.ID, nil
+		}
+	}
+	return builds[0].ID, nil
+}
+
 // forgeBuildNewer Forge 构建号 a 是不是比 b 新：按里面的数字一段一段比（36.2.34 比 36.2.4 新；14.23.5.2860 这样四段的；
 // 老版本带「-1.7.10」后缀的和不带的混在一起，后缀前面那几段就分出了先后）。数字都一样时按原文比，排出来的先后是确定的。
 func forgeBuildNewer(a, b string) bool {
