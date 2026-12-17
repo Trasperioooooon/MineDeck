@@ -27,7 +27,10 @@ func TestRedactIdentityByOS(t *testing.T) {
 		{map[string]string{"USER": "minedeck"}, "ubuntu", "minedeck", ""},    // 同上（Ubuntu 22.04）
 		{map[string]string{"USER": "minedeck"}, "localhost", "minedeck", ""}, // localhost 不收
 		{map[string]string{"USER": "minedeck"}, "localhost.localdomain", "minedeck", ""},
-		{map[string]string{"USER": "minedeck"}, "mc1", "minedeck", ""}, // 太短
+		{map[string]string{"USER": "minedeck"}, "mc1", "minedeck", ""},      // 太短
+		{map[string]string{"USER": "minedeck"}, "2026", "minedeck", ""},     // 纯数字：会把日志里的年份换掉，不收
+		{map[string]string{"USER": "minedeck"}, "10-0-0-5", "minedeck", ""}, // 只有数字和连字符，同上
+		{map[string]string{"USER": "minedeck"}, "node7", "minedeck", "node7"},
 	}
 	for _, c := range cases {
 		u, comp := redactIdentity("linux", env(c.env), host(c.host))
@@ -39,11 +42,13 @@ func TestRedactIdentityByOS(t *testing.T) {
 		t.Errorf("取不到主机名时应为空：%q", comp)
 	}
 
-	// 收下的主机名进脱敏以后真的被换掉；没收的普通词不动正文
-	u, comp := redactIdentity("linux", env(map[string]string{"USER": "minedeck"}), host("vps-tokyo-01"))
+	// 收下的主机名进脱敏以后真的被换掉；没收的普通词不动正文。
+	// 路径里的用户名靠主目录整段换（/home/alice）和 /home/<用户>/ 的正则换（/home/bob），不靠取到的 USER：
+	// User 不参与正文替换，主目录以外的路径里出现的用户名（/srv/alice）照现在的做法不换（按路径分段换还没做，记在待办）
+	u, comp := redactIdentity("linux", env(map[string]string{"USER": "alice"}), host("vps-tokyo-01"))
 	r := &assistant.Redactor{Base: "/var/lib/minedeck", Home: "/home/alice", User: u, Computer: comp}
-	in := "/home/alice/mods /home/bob/x 在 vps-tokyo-01 上 HOSTNAME=vps-tokyo-01 /var/lib/minedeck/servers/s1 net.minecraft.server.Main"
-	want := "<用户目录>/mods /home/<用户名>/x 在 <计算机名> 上 HOSTNAME=<计算机名> <程序目录>/servers/s1 net.minecraft.server.Main"
+	in := "/home/alice/mods /home/bob/x 在 vps-tokyo-01 上 HOSTNAME=vps-tokyo-01 /var/lib/minedeck/servers/s1 net.minecraft.server.Main /srv/alice/server"
+	want := "<用户目录>/mods /home/<用户名>/x 在 <计算机名> 上 HOSTNAME=<计算机名> <程序目录>/servers/s1 net.minecraft.server.Main /srv/alice/server"
 	if got := r.Text(in); got != want {
 		t.Errorf("Linux 的脱敏：\n得到 %q\n应为 %q", got, want)
 	}
