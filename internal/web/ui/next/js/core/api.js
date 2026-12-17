@@ -22,7 +22,9 @@ const token = () => {
 
 // 本机窗口打开时地址里带着这次启动的令牌（?token=）：记下来，再从地址里拿掉，免得被人看见、被书签带走。
 // 模块一加载就做，在第一个请求之前；用 replaceState，不多一条历史；路径和 # 后面的地址不动，别的查询参数（?theme= 这类）留着，
-// 只剩它一个时不留孤零零的 ?。
+// 只剩它一个时不留孤零零的 ?。?token= 只收长得像本机令牌的（32 或 64 位十六进制，同后端 isValidLocalTokenHex；
+// 同根地址 index.html 和旧界面 app.js）：别的站点引过来的乱值不存，照样从地址里拿掉；已经有令牌时不覆盖。
+const LOCAL_TOKEN_RE = /^[0-9a-f]{32}(?:[0-9a-f]{32})?$/i;
 (function takeToken() {
   let changed = false;
   let nextHash = location.hash || "";
@@ -36,7 +38,7 @@ const token = () => {
   const q = new URLSearchParams(location.search);
   const qt = q.get("token");
   if (qt) {
-    if (!token()) setToken(qt);
+    if (LOCAL_TOKEN_RE.test(qt) && !token()) setToken(qt);
     q.delete("token");
     changed = true;
   }

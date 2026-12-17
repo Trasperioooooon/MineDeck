@@ -2,20 +2,38 @@
 "use strict";
 
 /* ---------- Token、CSRF 与 API ---------- */
+/* 令牌（和新界面共用 amh_token）：浏览器不让用 localStorage（存不下、读不出）时用 memToken 这一份（只有这一页能用），
+   同新界面 core/api.js 的做法。令牌只经 setToken 写 */
+let memToken = "";
+function setToken(t) {
+  memToken = String(t || "");
+  try {
+    if (memToken) localStorage.setItem("amh_token", memToken);
+    else localStorage.removeItem("amh_token");
+  } catch { /* 存不下：memToken 那一份照样能用 */ }
+}
+const TOKEN = () => {
+  let t = "";
+  try { t = localStorage.getItem("amh_token") || ""; } catch { /* 读不出：用 memToken */ }
+  return t || memToken;
+};
+/* 地址里 ?token= 的值只收长得像本机令牌的（32 或 64 位十六进制，同后端 isValidLocalTokenHex；同 index.html、新界面 core/api.js）：
+   别的站点引过来的乱值不存，照样从地址里拿掉 */
+const LOCAL_TOKEN_RE = /^[0-9a-f]{32}(?:[0-9a-f]{32})?$/i;
 (function initToken() {
   let changed = false;
   let nextHash = location.hash || "";
   if (nextHash.startsWith("#token=")) {
     const hp = new URLSearchParams(nextHash.slice(1));
     const ht = hp.get("token");
-    if (ht) localStorage.setItem("amh_token", ht);
+    if (ht) setToken(ht);
     nextHash = "#/instances";
     changed = true;
   }
   const p = new URLSearchParams(location.search);
   const qt = p.get("token");
   if (qt) {
-    if (!localStorage.getItem("amh_token")) localStorage.setItem("amh_token", qt);
+    if (LOCAL_TOKEN_RE.test(qt) && !TOKEN()) setToken(qt);
     p.delete("token");
     changed = true;
   }
@@ -23,7 +41,6 @@
   const rest = String(p);
   history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + (nextHash || "#/instances"));
 })();
-const TOKEN = () => localStorage.getItem("amh_token") || "";
 let CSRF_TOKEN = "";
 const AUTH_META = { supported: false, authMode: "", https: false, listenMode: "", headless: false, platform: "", local: true, remoteAdmin: false, canManage: false, weakPassword: false, localPort: 0 };
 function syncLegacyAuth(obj) {
@@ -31,7 +48,7 @@ function syncLegacyAuth(obj) {
   if ("authMode" in obj) {
     AUTH_META.supported = true;
     AUTH_META.authMode = String(obj.authMode || "");
-    if (AUTH_META.authMode === "session") localStorage.removeItem("amh_token");
+    if (AUTH_META.authMode === "session") setToken("");
   }
   if ("csrfToken" in obj && typeof obj.csrfToken === "string") CSRF_TOKEN = obj.csrfToken.trim();
   if ("https" in obj) AUTH_META.https = !!obj.https;
@@ -128,7 +145,7 @@ function showLogin() {
       const data = j.data && typeof j.data === "object" ? j.data : null;
       if (data) syncLegacyAuth(data);
       const tok = j.token || (data && data.token) || "";
-      if (tok && AUTH_META.authMode !== "session") localStorage.setItem("amh_token", tok);
+      if (tok && AUTH_META.authMode !== "session") setToken(tok);
       d.remove();
       location.reload();
     } catch (e) { toastErr("登录失败", e); }
