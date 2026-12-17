@@ -11,6 +11,40 @@
 const PNG_2X1_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEklEQVR4nGP4z8DwHwyYGBgAAAcBAQFXb5nAAAAAAElFTkSuQmCC";
 
 module.exports = {
+  "Linux：接管页不出选文件夹的大块和「浏览文件夹」，路径框照样能填；存放路径只显示、点了不弹选择框，底下说放在数据目录里（Windows 照旧）": async t => {
+    let picks = 0;
+    const countPicks = async ctx => {
+      ctx.on("request", r => { if (new URL(r.url()).pathname === "/api/pickdir") picks++; });
+    };
+    const browse = '.imp-prow button[aria-label="浏览文件夹"]';
+
+    let page = await t.open("#/import/adopt");
+    await page.waitForSelector("#imp-adopt-path");
+    t.eq(await page.locator("#imp-adopt-pick").count(), 1, "Windows 上有选文件夹的大块");
+    t.eq(await page.locator(browse).count(), 1, "Windows 上路径框右边有「浏览文件夹」");
+
+    await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
+    page = await t.open("#/import/adopt", { setup: countPicks });
+    await page.waitForSelector("#imp-adopt-path");
+    t.eq(await page.locator(".imp-zone").count(), 0, "Linux 上不出选文件夹的大块");
+    t.eq(await page.locator(browse).count(), 0, "Linux 上不出「浏览文件夹」");
+    t.eq(await page.$eval("#imp-adopt-path", el => el.disabled), false, "路径框照样能填");
+
+    await page.fill("#imp-adopt-path", "/var/lib/minedeck/imports/realsrv");
+    await page.click("#imp-adopt-scan-btn");
+    await page.waitForSelector("#imp-adopt-place");
+    t.eq(await page.$eval("#imp-adopt-place .k-seg-opt.is-on", el => el.dataset.value), "copy", "默认复制接管");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector("#imp-adopt-root");
+    t.ok(await page.$eval("#imp-adopt-root", el => el.classList.contains("is-ro")), "Linux 上存放路径只显示");
+    t.eq(await page.textContent(".s3-g-path .s3-fld-note"), "Linux 版的服务器放在数据目录里", "存放路径底下说为什么点不了");
+    t.ok((await page.getAttribute("#imp-adopt-root", "data-tip")).includes("Linux 版的服务器放在数据目录里"), "悬停里也说");
+    await page.click("#imp-adopt-root");
+    await t.until(() => page.evaluate(() => document.querySelector(".k-tip.is-on")?.textContent === "Linux 版的服务器放在数据目录里"),
+      "点了在旁边弹出原因");
+    t.eq(picks, 0, "Linux 上一次也不调 /api/pickdir");
+  },
+
   "旧地址别名跳转与 1280×800 无竖向滚动条": async t => {
     const page = await t.open("#/import", { theme: "light" });
     await page.waitForFunction(() => location.hash === "#/import/modpack");
@@ -895,7 +929,7 @@ module.exports = {
       },
     });
     await page.waitForSelector("#imp-adopt-path");
-    t.eq(await page.$eval(".imp-zone", el => el.hidden), true, "Linux 远程管理员应隐藏选文件夹区");
+    t.eq(await page.locator(".imp-zone").count(), 0, "Linux 上不出选文件夹区（作者 12-16 定）");
 
     // 1. 带任意前缀的越界路径 /tmp/imports/foo -> 403 且输入框下方可见报错文案
     await page.fill("#imp-adopt-path", "/tmp/imports/foo");

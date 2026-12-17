@@ -553,11 +553,11 @@ module.exports = {
     await page.goto(t.url("/next/#/import/adopt"));
     await page.waitForSelector("#imp-adopt-path");
     const adoptUi = await page.evaluate(() => ({
-      zoneHidden: !!document.querySelector(".imp-zone")?.hidden,
+      zoneGone: !document.querySelector(".imp-zone"), // Linux 上挑文件夹区整块不出（作者 12-16 定，不只是藏起来）
       pathDisabled: !!document.querySelector("#imp-adopt-path")?.disabled,
       ph: document.querySelector("#imp-adopt-path")?.getAttribute("placeholder") || "",
     }));
-    t.ok(adoptUi.zoneHidden && !adoptUi.pathDisabled && adoptUi.ph.includes("imports/"), "接管页在 Linux 远程会话应隐藏挑文件夹区、提示 imports/ 并放开路径输入：" + JSON.stringify(adoptUi));
+    t.ok(adoptUi.zoneGone && !adoptUi.pathDisabled && adoptUi.ph.includes("imports/"), "接管页在 Linux 远程会话应不出挑文件夹区、提示 imports/ 并放开路径输入：" + JSON.stringify(adoptUi));
     await page.fill("#imp-adopt-path", "imports/ext-srv");
     await page.click("#imp-adopt-scan-btn");
     await page.waitForSelector("#imp-adopt-place");
@@ -581,9 +581,9 @@ module.exports = {
       const btns = [...document.querySelectorAll(".tb-sp4 .tb-drop")];
       const saveB = btns.find(b => b.textContent.includes("存入本机文件夹"));
       const impB = btns.find(b => b.textContent.includes("直接导入为服务器"));
-      return { saveOff: !!saveB?.classList.contains("is-off"), impOff: !!impB?.classList.contains("is-off") };
+      return { saveGone: !saveB, impOff: !!impB?.classList.contains("is-off") };
     });
-    t.eq(spBtns, { saveOff: true, impOff: false }, "服务端包「存入本机文件夹」应保持禁用、「直接导入为服务器」应放开");
+    t.eq(spBtns, { saveGone: true, impOff: false }, "Linux 上服务端包不出「存入本机文件夹」（作者 12-16 定），「直接导入为服务器」应放开");
 
     const instEnc = encodeURIComponent("生存服 · 朋友");
     await page.goto(t.url(`/next/#/inst/${instEnc}/ext/gameai`));

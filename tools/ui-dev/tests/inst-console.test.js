@@ -26,6 +26,48 @@ module.exports = {
     await t.until(() => page.evaluate(() => location.hash.endsWith("/console")), "原版服访问 addons 回退 console");
   },
 
+  "Linux：看不到「打开文件夹」——页头「···」里没有「打开服务器文件夹」，控制台没有打开日志、崩溃报告文件夹的键（本机和别的设备都一样；Windows 照旧有）": async t => {
+    const NAME = "生存服 · 朋友";
+    const dirBtns = p => p.$$eval('.in-ctb button[aria-label^="打开"]', els => els.map(e => e.getAttribute("aria-label")));
+    const menuLabels = async p => {
+      await rcOpenMore(p);
+      const labels = await p.$$eval("#menus .k-menu-it .k-menu-lbl", els => els.map(e => e.textContent));
+      await p.keyboard.press("Escape");
+      return labels;
+    };
+
+    let page = await t.open(instUrl(NAME, "console"));
+    await page.waitForSelector(".in-ctb");
+    t.eq(await dirBtns(page), ["打开崩溃报告文件夹", "打开日志文件夹"], "Windows 上控制台有两颗打开文件夹的键");
+    t.eq((await menuLabels(page))[0], "打开服务器文件夹", "Windows 上「···」第一项是「打开服务器文件夹」");
+
+    for (const local of [true, false]) {
+      await t.state({ platform: "linux", headless: true, local });
+      page = await t.open(instUrl(NAME, "console"));
+      await page.waitForSelector(".in-ctb");
+      const where = local ? "经 SSH 转发打开（本机）" : "别的设备打开";
+      t.eq(await dirBtns(page), [], `Linux ${where}：控制台不出打开文件夹的键`);
+      t.eq(await menuLabels(page), ["导出交接包…", "重新安装核心…", "删除服务器…"], `Linux ${where}：「···」里不出「打开服务器文件夹」`);
+    }
+  },
+
+  "Linux：详情页「扩展」里没有音乐共享，直接打开音乐共享的地址也回到别的子页（Windows 上 Forge 服有）": async t => {
+    const NAME = "机械动力整合包"; // Forge 1.20.1：Windows 上扩展有游戏内 AI、AI 伙伴、音乐共享三个子页
+    const extSubs = p => p.evaluate(() => [...document.querySelectorAll(".in-snav .in-sub")].map(b => b.dataset.sub));
+
+    let page = await t.open(instUrl(NAME, "ext/gameai"));
+    await page.waitForSelector(".in-snav .in-sub");
+    t.eq(await extSubs(page), ["gameai", "companion", "music"], "Windows 上有音乐共享");
+
+    await t.state({ platform: "linux", headless: true });
+    page = await t.open(instUrl(NAME, "ext/gameai"));
+    await page.waitForSelector(".in-snav .in-sub");
+    t.eq(await extSubs(page), ["gameai", "companion"], "Linux 上扩展里没有音乐共享");
+    await page.evaluate(h => { location.hash = h; }, instUrl(NAME, "ext/music"));
+    await t.until(() => page.evaluate(() => !location.hash.endsWith("/ext/music") && !document.querySelector(".ex-mus")),
+      async () => "Linux 上直接打开音乐共享的地址应回到别的子页：" + await page.evaluate(() => location.hash));
+  },
+
   "核心导航矩阵：Paper / 原版 / 代理端 / Forge": async t => {
     const page = await t.open(instUrl("生存服 · 朋友", "console"));
     await page.waitForSelector(".in-snav");
@@ -762,7 +804,7 @@ module.exports = {
     await page.waitForSelector(".in-dg .in-dgj");
     const btn = page.locator(".in-dg .in-dgj");
     t.eq(await btn.getAttribute("aria-disabled"), null, "Linux 远程管理员下「重新下载 Java 17」不应置灰");
-    t.eq(await page.getAttribute('.in-ctb button[aria-label="打开日志文件夹"]', "aria-disabled"), "true", "打开本机日志文件夹按钮仍应保持仅本机置灰");
+    t.eq(await page.locator('.in-ctb button[aria-label="打开日志文件夹"]').count(), 0, "Linux 上不出打开日志文件夹的键（作者 12-16 定）");
     await btn.click();
     await t.until(async () => (await page.locator(".in-dg").count()) === 0, "点击重新下载 Java 17 后横幅应完成关闭");
     await t.until(

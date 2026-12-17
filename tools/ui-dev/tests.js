@@ -9830,6 +9830,50 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     }
   });
 
+  // Linux 无界面版（作者 12-16 定）：弹不出选文件夹的框、打不开服务器上的文件夹，这些键在 Linux 上不出。
+  // 按钮没了以后各页别处的接线（.onclick =）照常，不报错；指着这些键的说法也跟着改
+  await run("Linux：新建、导入整合包、工具箱、存储位置、服务器卡片、导出交接包和备份页都没有「浏览…」「打开」文件夹的键，也不报错", async () => {
+    const mState = b => page.evaluate(x => fetch("/__mock/state", { method: "POST", body: JSON.stringify(x) }), b);
+    const errs0 = errors.length;
+    try {
+      await mState({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
+      // 新建（原版：选核心、选版本以后就到填信息那一步）
+      await page.goto(url("#/create/new")); await page.waitForSelector('.core-card[data-id="vanilla"]');
+      await page.click('.core-card[data-id="vanilla"]'); await page.click("#wnext"); await page.waitForSelector(".ver-item.sel");
+      await page.click("#wnext"); await page.waitForSelector("#f-name");
+      await page.fill("#f-name", "LinuxSrv");
+      const fp = await page.textContent("#f-path");
+      assert(!(await page.$("#f-browse")) && fp.includes("/LinuxSrv") && fp.includes("Linux 版的服务器放在数据目录里") && !fp.includes("浏览"), "新建的存放位置：" + fp);
+      // 导入整合包：存放位置和本地来源文件夹都没有「浏览…」，本地来源照样能填
+      await page.goto(url("#/create/import")); await page.waitForSelector("#im-root");
+      assert(!(await page.$("#im-browse")) && !(await page.$("#im-src-browse")) && await page.isEditable("#im-src"), "导入整合包不该有「浏览…」");
+      assert((await page.textContent("main")).includes("Linux 版的服务器放在数据目录里"), "导入整合包的存放位置下面说放在数据目录里");
+      // 工具箱：同步保存的文件夹照样能填，没有「浏览…」
+      for (const [h, inp] of [["#/toolbox/skin-pack", "#sp-destdir"], ["#/toolbox/mrpack-export", "#mp-destdir"]]) {
+        await page.goto(url(h)); await page.waitForSelector(inp, { state: "attached" }); await settle(300);
+        assert(!(await page.$("#sp-pickdir, #mp-pickdir")), h + "：不该有「浏览…」");
+      }
+      // 存储位置：没有「打开」「更改…」，说放在数据目录里
+      await page.goto(url("#/settings/storage")); await page.waitForSelector("[data-reset]");
+      assert(!(await page.$("[data-open], [data-pick]")), "存储位置不该有「打开」「更改…」");
+      assert((await page.textContent("main")).includes("Linux 版的服务器和备份放在数据目录里"), "存储位置说放在数据目录里");
+      // 服务器卡片「···」：没有打开文件夹那一组；导出交接包没有「浏览…」，默认位置的写法是 /
+      await page.goto(url("#/instances")); await settle();
+      await page.click('.card[data-name="机械动力整合包"] [data-act="more"]'); await settle(150);
+      const menu = await page.$$eval(".dropmenu .dm-label, .dropmenu .dm-sep, .dropmenu button", els => els.map(e => e.textContent.trim() || "—"));
+      assert(menu[0].includes("导出交接包") && !menu.some(s => s.includes("打开文件夹") || s.includes("服务器文件夹")), "卡片菜单：" + JSON.stringify(menu));
+      await page.click('.dropmenu button:has-text("导出交接包")'); await page.waitForSelector("#tr-mask");
+      assert(!(await page.$("#tr-browse")) && (await page.getAttribute("#tr-dest", "placeholder")).includes("/ cache / transfer"), "导出交接包不该有「浏览…」");
+      await page.click("#tr-cancel"); await settle(300);
+      // 备份页：没有「打开」
+      await page.goto(url(`#/inst/${inst}/backups`)); await page.waitForSelector("#bk-where");
+      assert(!(await page.$("#bk-open, [data-bk-open-old]")), "备份页不该有「打开」");
+      assert(errors.length === errs0, "Linux 上各页不该报错：" + errors.slice(errs0).join(" | "));
+    } finally {
+      await mState({ platform: "windows", headless: false, base: "" });
+    }
+  });
+
   await run("全程无页面报错", async () => { assert(errors.length === 0, errors.slice(0, 3).join(" | ")); });
 
   await browser.close();

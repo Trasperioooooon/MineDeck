@@ -4320,7 +4320,7 @@ function handler(state, ui, portOf) {
       if (await stage6Handler(state, req, res, p, m, seg, u)) return;
       if (p === "/api/app") {
         const baseDir = state.base || "D:\\MineDeck";
-        const baseSep = /[\\/]$/.test(baseDir) ? baseDir : baseDir + "\\";
+        const baseSep = /[\\/]$/.test(baseDir) ? baseDir : baseDir + (baseDir.startsWith("/") ? "/" : "\\"); // Linux 的数据目录（/var/lib/minedeck）用 /，同后端 filepath.Join
         const listenMode = runtimeListenModeOf(state);
         const effListen = configuredListenModeOf(state);
         const httpsOn = !!state.https;
