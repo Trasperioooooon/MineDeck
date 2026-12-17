@@ -1,6 +1,8 @@
 // 全局设置 -> 手机远程管理（MASTER 第 4.2、6、12 节；B5-14）。
 // 左栏：总开关（未设密码时点击即就地拦下并记住想开）、访问密码（离开前未保存拦）、放行防火墙命令。
 // 右栏：手机扫码访问二维码（离线 ES 模块 qrSvg 生成，四态切换 + 局域网 IP 排序与切换持久化）。
+// 12-16 加：左栏访问密码下面「局域网设备的文件权限」两个开关（PUT /api/files/lan，点了即时生效）。打开「上传、修改和删除文件」时「浏览和下载文件」一起开，
+// 关掉「浏览和下载文件」时另一个一起关，以返回值为准。只能在开服的电脑上拨：在局域网打开时两个开关灰着。
 
 import { isLeft } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
@@ -28,6 +30,9 @@ const TIP_IPS = "切换局域网地址：若当前二维码无法访问，可切
 const TIP_RESTART = "手机远程管理已开启，重启 MineDeck 后生效；重启后此处将显示扫码地址与二维码。";
 const TIP_FW = "若局域网设备仍无法访问，请以管理员身份在 CMD 中运行此命令，放行防火墙端口。";
 const NEED_PW = "请先设置访问密码；输入并点击保存后，将同时开启手机远程管理";
+const TIP_FREAD = "允许局域网登录的设备在服务器详情的「文件」中浏览、查看和下载服务器文件夹内的文件。转发密钥与 MineDeck 的内部文件仍不可查看。";
+const TIP_FWRITE = "允许局域网登录的设备上传、修改、重命名、移动和删除服务器文件夹内的文件。上传插件或模组即允许其在开服时运行，请仅在可信的网络中开启。MineDeck 的内部文件、运行中服务器的存档仍不可修改。";
+const FILES_LOCAL_ONLY = "仅可在开服电脑上修改";
 
 function makeIcon(name, cls = "") {
   const wrap = h("span", { html: icon(name, cls) });
@@ -143,7 +148,19 @@ export function mount(ctx) {
     fwBox,
   );
 
-  const leftCol = h("section", { class: "sr-col", "aria-label": "手机远程管理" }, swWrap, pwField, fwField);
+  // 局域网设备的文件权限：两个开关一行一个（12-16）
+  const files = { read: false, write: false, local: true, saving: false };
+  const swFRead = createSwitch({ label: "浏览和下载文件", tip: TIP_FREAD, onChange: v => ctx.run(() => setFiles({ read: v })) });
+  const swFWrite = createSwitch({ label: "上传、修改和删除文件", tip: TIP_FWRITE, onChange: v => ctx.run(() => setFiles({ write: v })) });
+  swFRead.el.dataset.srAct = "fread";
+  swFWrite.el.dataset.srAct = "fwrite";
+  const filesField = h("div", { class: "sr-fld sr-files" },
+    h("span", { class: "sr-lb" }, h("span", { text: "局域网设备的文件权限" })),
+    h("div", { class: "sr-ftg" }, swFRead.el),
+    h("div", { class: "sr-ftg" }, swFWrite.el),
+  );
+
+  const leftCol = h("section", { class: "sr-col", "aria-label": "手机远程管理" }, swWrap, pwField, filesField, fwField);
 
   // ---- 右栏：扫码区 ----
   const qrBox = h("div", {
@@ -344,6 +361,39 @@ export function mount(ctx) {
     }
   }
 
+  // ---- 局域网设备的文件权限 ----
+  function paintFiles() {
+    swFRead.setChecked(files.read, { silent: true });
+    swFWrite.setChecked(files.write, { silent: true });
+    const why = files.local ? "" : FILES_LOCAL_ONLY;
+    swFRead.setDisabled(!!why, why);
+    swFWrite.setDisabled(!!why, why);
+    if (!why) { swFRead.setTip(TIP_FREAD); swFWrite.setTip(TIP_FWRITE); }
+  }
+  // 拨一个：先照联动的规矩把两个开关拨好（看着即时），再存；存完以返回值为准，没存成拨回去
+  async function setFiles(patch) {
+    if (files.saving || !files.local) { paintFiles(); return; }
+    const prev = { read: files.read, write: files.write };
+    if ("read" in patch) { files.read = !!patch.read; if (!files.read) files.write = false; }
+    if ("write" in patch) { files.write = !!patch.write; if (files.write) files.read = true; }
+    paintFiles();
+    files.saving = true;
+    try {
+      const r = await ctx.api.put("/api/files/lan", patch);
+      if (!alive) return;
+      if (r && typeof r === "object") { files.read = !!r.read; files.write = !!r.write; }
+      paintFiles();
+      await appInfo.refresh().catch(() => {});
+    } catch (e) {
+      if (!alive) return;
+      Object.assign(files, prev);
+      paintFiles();
+      if (!isLeft(e)) toastErr("保存局域网设备的文件权限失败", e);
+    } finally {
+      files.saving = false;
+    }
+  }
+
   // ---- 交互：开关 / 保存密码 / 放弃 ----
   async function handleToggle(turnOn) {
     if (st.saving) {
@@ -471,6 +521,12 @@ export function mount(ctx) {
     st.live = info.lanActive !== undefined ? !!info.lanActive : st.on;
     st.set = !!info.lanSet;
     st.port = Number(info.port) || 27333;
+    if (!files.saving) {
+      files.read = !!cfg.lanFilesRead;
+      files.write = !!cfg.lanFilesWrite;
+    }
+    files.local = info.local !== false;
+    paintFiles();
 
     const prevIP = st.ips[st.ipIdx] || readSavedIP();
     st.ips = rankIPs(info.ips);
@@ -482,6 +538,7 @@ export function mount(ctx) {
   };
 
   ctx.sub(appInfo, syncInfo);
+  paintFiles();
   paintLeft();
   paintRight(false);
   ctx.run(() => appInfo.load().then(syncInfo));

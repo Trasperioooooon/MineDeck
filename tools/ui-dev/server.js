@@ -234,6 +234,7 @@ function newState(ui) {
     world: newWorldState(), // 地图导入：检测结果、导入计划、任务、各服务器的恢复点
     toolbox: newToolboxState(), // 工具箱：皮肤包生成 + Modrinth 整合包导出
     accounts: newAccountsState(), // 穿透平台账户（OpenFrp、樱花穿透）：两家的连接状态、平台上的假数据和仿真开关
+    files: newFilesState(), // 文件管理（详情页「文件」）：各台服务器的文件树、最近删除、局域网开关以外的仿真开关，见文件末尾那一段
   };
   state.props = catalog(ui).map(p => ({ key: p.key, value: p.key === "motd" ? "§a生存服 §7· §e一起来玩！" : String(p.def ?? "") }));
   // 同 instance.list 的 javaSource / javaPath / adopted：都用 MineDeck 下载的便携版 Java，都不是接管进来的
@@ -3791,6 +3792,7 @@ function handler(state, ui, portOf) {
     //     （新建、导入、连平台一起删回 503，概览的 tunnelsLocal 和「已有隧道」的 imported 为 null）；local: false 时只能看连接状态（不带 lastError）。
     //     响应里的 accounts.lastCreate / lastImport / lastDelete 是上一次新建、导入、连平台一起删的请求体（不含凭据：访问密钥不进 state），
     //     accounts.lastRefresh.openfrp / natfrp 里的 overview、nodes、tunnels：这三样读各自最近一次带没带 refresh（true / false；没读过就没有这一项）
+    //   files（文件管理，详情页「文件」）: 见文件末尾「文件管理」那一段开头的说明（局域网两个开关、任务占着、任务停在半路、整棵换文件树…）
     if (p === "/__mock/state" && m === "POST") {
       const b = await readBody(req);
       if ("empty" in b) state.empty = !!b.empty;
@@ -3848,6 +3850,7 @@ function handler(state, ui, portOf) {
         state.creating = false; state.javaBusy = false; state.reservedPorts = [];
         state.lastAdopt = state.lastJava = state.lastDelete = state.lastOpenDir = null;
         state.proxyCfg = null; state.proxyCfgBak = null; state.proxyCfgKept = null; state.lastProxyCfg = null;
+        state.files = newFilesState();
         state.lifecycle = []; state.modOps = []; state.lastRestore = state.lastBackup = null; state.modsProjects = 0; } // beta.3 详情页记下的请求一起清掉
       if ("reservedPorts" in b) state.reservedPorts = b.reservedPorts || []; // [[起, 止]] 系统保留的端口范围（Hyper-V / WSL 等），放在 instReset 之后以免同次调用被冲掉
       if (Array.isArray(b.duplicateDirs)) state.duplicateDirs = b.duplicateDirs;
@@ -3907,6 +3910,7 @@ function handler(state, ui, portOf) {
       if (b.world) worldMockState(state, b.world); // 地图导入
       if (b.toolbox) toolboxMockState(state, b.toolbox); // 工具箱
       if (b.accounts) accountsMockState(state, b.accounts); // 穿透平台账户
+      if (b.files) filesMockState(state, b.files); // 文件管理（文件末尾那一段的说明）
       // v3.3.0 阶段 3 到 6 各自的测试开关：{ stage3: {...} } 这样传（文件末尾各阶段的分区）
       if (b.stage3) stage3MockState(state, b.stage3);
       if (b.stage4) stage4MockState(state, b.stage4);
@@ -3995,6 +3999,7 @@ function handler(state, ui, portOf) {
       // 只认自己新加的路径；要改已有接口的行为（比如 /api/app 加全局 frps、隧道认「用设置里的」），去改下面那个处理，
       // 改动集中、尽量小；已有接口先查的那几道（tunnels.json 读不出来之类）新接口要的话自己调（并行约定第四节）
       if (await startflowHandler(state, req, res, p, m, seg)) return; // #47 随 MineDeck 启动、#48 开启远程语音（文件末尾那一段）
+      if (await filesHandler(state, req, res, p, m, seg, u)) return; // 文件管理：/api/instances/{name}/files…、/api/files/lan、task-files-N（文件末尾那一段）
       if (await stage3Handler(state, req, res, p, m, seg, u)) return;
       if (await stage4Handler(state, req, res, p, m, seg, u)) return;
       if (await stage5Handler(state, req, res, p, m, seg, u)) return;
@@ -7859,6 +7864,718 @@ async function startflowHandler(state, req, res, p, m, seg) {
   return false;
 }
 // ==================== #47、#48 结束 ====================
+
+// ==================== 文件管理（服务器详情页「文件」，2026-12-16）====================
+// 同 docs/设计与参考/API.md「服务器文件」一节。每台服务器一棵内存里的树（state.files.trees[服务器名]），第一次用到时按核心给一份：
+// Paper、Forge、Velocity 照草图 detail-files.js 里三台测试服务器的真文件夹，原版照 Paper 那份去掉 Paper 自己的文件。
+// 规矩照约定：只在服务器文件夹里；MineDeck 自己的文件只读；服务器开着时存档和插件、模组、核心 jar 只读；局域网要两个开关
+// （config.lanFilesRead / lanFilesWrite，PUT /api/files/lan 改，仅本机）；局域网看不到 .minedeck、config/minedeck，转发密钥只能整份换；
+// 任务占着（files.busy）时写接口回 400；新起的名字过 Windows 的规矩、同一层只差大小写算重名；落点同名的加「 (2)」；最近删除留 10 次。
+// 复制、压缩、解压是后台任务（task-files-N，kind "files"）：每查一次往前走一步，第二次查完成；files.hold 为 true 时停在半路。
+// /__mock/state 的 files：{ reset: true 回到初始, lanRead, lanWrite, busy: { 服务器名: "还原备份" }（空串清掉）, hold, failNext: "copy" | "zip" | "unzip",
+//   listMax: 一层最多列几项（默认 10000，测「仅列出前 N 项」用）, uploadLimit: 单次上传上限（字节，默认 4 GB，测超限用）, saveAs: "fallback" | "cancel" | 路径（本机另存为的结果，默认存进下载文件夹）,
+//   tree: { 服务器名: [节点…] } 整棵换掉（节点 { n, d?, s?, t?, c?, text?, link?, zipOf? }，t 是毫秒）, text: { 服务器名: { 相对路径: 内容 } } 改文本 }；
+// 响应里的 files.last 是最近一次写请求 { op, inst, body }，files.downloads 是下载记录 { inst, paths, lan }，files.uploads 是收到的上传 { inst, path, mode, names }
+const FM_LIST_MAX = 10000;
+const FM_EDIT_MAX = 2 * 1048576;
+const FM_UPLOAD_LIMIT = 4 * 1073741824;
+const FM_TEXT_RE = /\.(ya?ml|toml|json5?|jsonc|properties|txt|cfg|conf|ini|snbt|log|md|sh|bat|mcmeta|xml)$/i;
+const fmIsTextName = n => FM_TEXT_RE.test(n.replace(/\.(bak|old)$/i, "")) || n === "forwarding.secret";
+const FM_WORLDS = new Set(["world", "world_nether", "world_the_end"]);
+const FM_OWN_ROOT = {
+  "instance.json": "该服务器在 MineDeck 中的设置，仅可查看和下载",
+  "instance.json.tmp": "该服务器在 MineDeck 中的设置，仅可查看和下载",
+  "instance.json.bak": "该服务器在 MineDeck 中的设置，仅可查看和下载",
+  "run.bat": "启动脚本，由 MineDeck 根据「设置 → 启动与内存」生成，仅可查看和下载",
+  "run.before-minedeck.bat": "接管前原有的启动脚本，由 MineDeck 保留，仅可查看和下载",
+  "user_jvm_args.txt": "启动参数，请在「设置 → 启动与内存」中修改，此处仅可查看和下载",
+  "gameai.json": "游戏内 AI 的设置，仅可查看和下载",
+  "gameai-state.json": "游戏内 AI 的用量记录，仅可查看和下载",
+  "导入待决清单.txt": "导入整合包时没装上的文件清单，由 MineDeck 维护，仅可查看和下载",
+};
+const FM_OWN_LOG4J = "旧版本的日志防护配置，由 MineDeck 生成，仅可查看和下载";
+const FM_OWN_DIR = {
+  ".minedeck": "MineDeck 的配置备份、换地图恢复点与已删除的文件，仅可查看和下载；已删除的文件请在「最近删除」中处理",
+  "config/minedeck": "MineDeck 与模组通信所用的端口和令牌，仅可查看和下载",
+};
+const FM_RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])( *\..*)?$/i;
+
+const fmT = s => { const [md, hm] = s.split(" "); const [mo, d] = md.split("-"); return Date.parse(`2026-${mo}-${d}T${hm}:00+08:00`); };
+const fmF = (n, s, t, text) => ({ n, s, t: fmT(t), ...(text !== undefined ? { text } : {}) });
+const fmD = (n, t, c) => ({ n, d: true, t: fmT(t), c: c || [] });
+const fmGz = (pairs, t0) => pairs.map(([n, s, t]) => fmF(n + ".log.gz", s, t || t0));
+
+// 编辑区里的真内容（同草图：照测试服务器上的文件；velocity.toml 只带前面一段）
+const FM_BUKKIT = "settings:\n  allow-end: true\n  warn-on-overload: true\n  permissions-file: permissions.yml\n  update-folder: update\n  plugin-profiling: false\n  connection-throttle: 4000\n"
+  + "  query-plugins: true\n  deprecated-verbose: default\n  shutdown-message: Server closed\n  minimum-api: none\n  use-map-color-cache: true\nspawn-limits:\n  monsters: 70\n  animals: 10\n"
+  + "  water-animals: 5\n  water-ambient: 20\n  water-underground-creature: 5\n  axolotls: 5\n  ambient: 15\nchunk-gc:\n  period-in-ticks: 600\nticks-per:\n  animal-spawns: 400\n"
+  + "  monster-spawns: 1\n  water-spawns: 1\n  water-ambient-spawns: 1\n  water-underground-creature-spawns: 1\n  axolotl-spawns: 1\n  ambient-spawns: 1\n  autosave: 6000\naliases: now-in-commands.yml\n";
+const FM_VELO = "# Config version. Do not change this\nconfig-version = \"2.9\"\n\n# What port should the proxy be bound to? By default, we'll bind to all addresses on port 25565.\nbind = \"0.0.0.0:25565\"\n\n"
+  + "# What should be the MOTD? This gets displayed when the player adds your server to\n# their server list. Only MiniMessage format is accepted.\nmotd = \"<#09add3>A Velocity Server\"\n\n"
+  + "# What should we display for the maximum number of players? (Velocity does not support a cap\n# on the number of players online.)\nshow-max-players = 500\n\n"
+  + "# Should we authenticate players with Mojang? By default, this is on.\nonline-mode = true\n\n"
+  + "# If you are using modern or BungeeGuard IP forwarding, configure a file that contains a unique secret here.\n# The file is expected to be UTF-8 encoded and not empty.\nforwarding-secret-file = \"forwarding.secret\"\n";
+const FM_EULA = "# 用户已在 MineDeck 中确认同意 Minecraft EULA (https://aka.ms/MinecraftEULA)\neula=true\n";
+const FM_PROPS = "server-port=25565\nmotd=A Minecraft Server\nlevel-name=world\nmax-players=20\nonline-mode=true\nwhite-list=false\n";
+
+function fmPaperTree() {
+  return [
+    fmD(".minedeck", "12-13 18:41", [fmD("config-backups", "12-13 18:41", [fmF("bukkit.yml~20261213-184102.311", 697, "12-13 18:41")]), fmD("已删除", "12-13 18:41", [])]),
+    fmF("banned-ips.json", 2, "12-13 18:41", "[]"), fmF("banned-players.json", 2, "12-13 18:41", "[]"), fmF("bukkit.yml", FM_BUKKIT.length, "12-13 18:41", FM_BUKKIT),
+    fmD("cache", "12-12 21:02", [fmF("mojang_1.21.1.jar", 51627615, "12-12 21:02")]),
+    fmF("commands.yml", 104, "12-13 18:41", "command-block-overrides: []\nignore-vanilla-permissions: false\naliases:\n  icanhasbukkit:\n  - version $1-\n"),
+    fmD("config", "12-13 18:41", [fmF("paper-global.yml", 4087, "12-13 18:41"), fmF("paper-world-defaults.yml", 8507, "12-13 18:41")]),
+    fmF("eula.txt", FM_EULA.length, "12-12 20:52", FM_EULA), fmF("help.yml", 0, "12-12 21:03", ""), fmF("instance.json", 477, "12-13 18:43", "{\n  \"name\": \"生存服 · 朋友\",\n  \"core\": \"paper\"\n}\n"),
+    fmD("libraries", "12-12 21:02", ["com", "commons-codec", "commons-io", "io", "net", "org"].map(n => fmD(n, "12-12 21:02"))),
+    fmD("logs", "12-13 18:43", [...fmGz([["2026-12-12-1", 1765, "12-13 01:07"], ["2026-12-13-1", 1539, "12-13 01:21"], ["2026-12-13-2", 1839, "12-13 02:08"], ["2026-12-13-3", 1763, "12-13 02:19"]]),
+      fmF("latest.log", 6745, "12-13 18:43")]),
+    fmF("ops.json", 2, "12-13 18:41", "[]"), fmF("permissions.yml", 0, "12-12 21:03", ""),
+    fmD("plugins", "12-13 01:21", [
+      fmD("bStats", "12-12 21:03", [fmF("config.yml", 337, "12-12 21:03", "enabled: true\nserverUuid: 00000000-0000-0000-0000-000000000000\nlogFailedRequests: false\n")]),
+      fmD("spark", "12-12 21:03", [fmF("config.json", 117, "12-12 21:03", '{\n  "backgroundProfiler": true\n}\n'), fmD("tmp-client", "12-12 21:03", [])]),
+      fmD("voicechat", "12-13 11:13", [fmF("translations.properties", 1624, "12-13 18:41"), fmF("voicechat-server.properties", 2904, "12-13 18:41"), fmF("voicechat-server.properties.bak", 2919, "12-13 11:13")]),
+      fmF("voicechat-bukkit-2.6.25.jar", 939410, "12-13 01:21")]),
+    fmF("run.bat", 331, "12-12 20:52", "@echo off\r\njava -Xmx4096M -jar server.jar nogui\r\n"), fmF("server.jar", 49394394, "12-12 20:52"),
+    fmF("server.properties", FM_PROPS.length, "12-13 18:41", FM_PROPS), fmF("spigot.yml", 4920, "12-13 18:41"),
+    fmF("usercache.json", 2, "12-13 18:41", "[]"), fmF("version_history.json", 52, "12-12 21:03"),
+    fmD("versions", "12-12 21:02", [fmD("1.21.1", "12-12 21:02")]), fmF("whitelist.json", 2, "12-12 21:03", "[]"),
+    fmD("world", "12-13 18:43", [fmD("data", "12-12 21:08"), fmD("datapacks", "12-12 21:03", []), fmD("entities", "12-12 21:08"), fmF("level.dat", 1506, "12-13 18:43"),
+      fmF("level.dat_old", 1510, "12-13 18:40"), fmF("paper-world.yml", 223, "12-13 18:41"), fmD("playerdata", "12-12 21:03"), fmD("region", "12-12 21:08"),
+      fmF("session.lock", 3, "12-13 18:41"), fmF("uid.dat", 16, "12-12 21:03")]),
+    fmD("world_nether", "12-13 18:43", [fmD("DIM-1", "12-12 21:08"), fmF("level.dat", 1502, "12-13 18:43"), fmF("session.lock", 3, "12-13 18:41")]),
+    fmD("world_the_end", "12-13 18:43", [fmD("DIM1", "12-12 21:08"), fmF("level.dat", 1559, "12-13 18:43"), fmF("session.lock", 3, "12-13 18:41")]),
+  ];
+}
+function fmVelocityTree() {
+  return [
+    fmD(".minedeck", "12-15 22:51", [fmD("config-backups", "12-16 00:20", [fmF("velocity.toml.kept~20261216-002045.914", 8639, "12-16 00:20")])]),
+    fmF("forwarding.secret", 12, "12-13 12:22", "secret-from-velocity\n"), fmF("instance.json", 464, "12-13 18:41", "{\n  \"name\": \"群组代理\",\n  \"core\": \"velocity\"\n}\n"),
+    fmD("lang", "12-13 12:22", [["", 5350], ["_de_DE", 5535], ["_fr_FR", 5480]].map(([s, b]) => fmF(`messages${s}.properties`, b, "12-13 12:22"))),
+    fmD("logs", "12-14 15:53", [...fmGz([["2026-12-13-1", 708, "12-13 13:33"], ["2026-12-13-2", 483, "12-13 13:33"]]), fmF("latest.log", 1290, "12-14 15:53")]),
+    fmD("plugins", "12-13 12:22", [fmD("bStats", "12-13 12:22", [fmF("config.txt", 585, "12-13 12:22")])]),
+    fmF("run.bat", 334, "12-12 20:53", "@echo off\r\njava -Xmx1024M -jar server.jar\r\n"), fmF("server.jar", 42533469, "12-13 13:33"), fmF("velocity.toml", FM_VELO.length, "12-16 00:20", FM_VELO),
+  ];
+}
+function fmForgeTree() {
+  return [
+    fmF("banned-ips.json", 2, "12-14 14:06", "[]"), fmF("banned-players.json", 2, "12-14 14:06", "[]"),
+    fmD("config", "12-13 01:31", [fmF("fml.toml", 1146, "12-14 14:06"), fmD("minedeck", "12-13 01:31", [fmF("companion.json", 96, "12-13 01:31")]),
+      fmD("voicechat", "12-13 16:58", [fmF("translations.properties", 1182, "12-14 14:06"), fmF("voicechat-server.properties", 3072, "12-14 14:06")])]),
+    fmD("defaultconfigs", "12-13 01:29", []), fmF("eula.txt", FM_EULA.length, "12-13 01:28", FM_EULA),
+    fmF("forge-1.20.1-47.4.20-installer.jar.log", 680160, "12-14 14:08"),
+    fmF("instance.json", 481, "12-13 17:08", "{\n  \"name\": \"机械动力整合包\",\n  \"core\": \"forge\"\n}\n"), fmD("libraries", "12-13 01:27"),
+    fmD("logs", "12-14 14:06", fmGz([["2026-12-13-2", 2314, "12-14 13:24"], ["2026-12-13-3", 2396, "12-13 18:43"], ["2026-12-14-1", 2402, "12-14 14:06"]])),
+    fmD("mods", "12-13 01:31", [fmF("voicechat-forge-1.20.1-2.6.22.jar", 4923439, "12-13 01:31")]),
+    fmF("ops.json", 2, "12-14 14:06", "[]"), fmF("run.bat", 352, "12-13 01:28", "@echo off\r\njava @user_jvm_args.txt @libraries/net/minecraftforge/forge/1.20.1-47.4.20/win_args.txt nogui\r\n"),
+    fmF("run.sh", 366, "12-14 14:08"), fmF("server.properties", FM_PROPS.length, "12-14 14:06", FM_PROPS),
+    fmF("user_jvm_args.txt", 38, "12-13 18:42", "-Xmx8192M\n"), fmF("usercache.json", 2, "12-14 14:06", "[]"), fmF("whitelist.json", 2, "12-13 01:30", "[]"),
+    fmD("world", "12-14 14:07", [fmD("DIM-1", "12-13 01:30"), fmD("DIM1", "12-13 01:30"), fmD("datapacks", "12-13 01:29", []), fmF("level.dat", 36903, "12-14 14:07"),
+      fmD("region", "12-13 01:30"), fmD("serverconfig", "12-13 01:32"), fmF("session.lock", 3, "12-14 14:06")]),
+  ];
+}
+const FM_PAPER_ONLY = new Set(["bukkit.yml", "cache", "commands.yml", "config", "help.yml", "permissions.yml", "plugins", "spigot.yml", "version_history.json", "world_nether", "world_the_end"]);
+function fmDefaultTree(i) {
+  if (i.kind === "proxy") return fmVelocityTree();
+  if (i.core === "forge" || i.core === "neoforge") return fmForgeTree();
+  if (i.core === "vanilla") return fmPaperTree().filter(x => !FM_PAPER_ONLY.has(x.n));
+  return fmPaperTree();
+}
+
+function newFilesState() {
+  return { trees: {}, trash: {}, bak: {}, busy: {}, hold: false, failNext: "", listMax: FM_LIST_MAX, uploadLimit: FM_UPLOAD_LIMIT, saveAs: "", seq: 0, trashSeq: 0,
+    last: null, downloads: [], uploads: [] };
+}
+function filesMockState(state, b) {
+  if (b.reset) state.files = newFilesState();
+  const f = state.files;
+  if ("lanRead" in b) fmSetLan(state, { read: !!b.lanRead });
+  if ("lanWrite" in b) fmSetLan(state, { write: !!b.lanWrite });
+  if (b.busy) for (const [n, why] of Object.entries(b.busy)) { if (why) f.busy[n] = String(why); else delete f.busy[n]; }
+  if ("hold" in b) f.hold = !!b.hold;
+  if ("failNext" in b) f.failNext = String(b.failNext || "");
+  if ("listMax" in b) f.listMax = Math.max(1, +b.listMax || FM_LIST_MAX);
+  if ("saveAs" in b) f.saveAs = String(b.saveAs || "");
+  if ("uploadLimit" in b) f.uploadLimit = Math.max(1, +b.uploadLimit || FM_UPLOAD_LIMIT);
+  if (b.tree) for (const [n, nodes] of Object.entries(b.tree)) f.trees[n] = JSON.parse(JSON.stringify(nodes));
+  if (b.text) for (const [n, map] of Object.entries(b.text)) {
+    const i = state.instances.find(x => x.name === n); if (!i) continue;
+    for (const [rel, text] of Object.entries(map)) { const at = fmFind(fmTree(state, i), rel.split("/")); if (at && at.node && !at.node.d) Object.assign(at.node, { text, s: Buffer.byteLength(text), t: Date.now() }); }
+  }
+}
+// 局域网两个开关：打开「修改」时「浏览」一起开，关掉「浏览」时「修改」一起关；记在 config 里，false 时不带（同 Go 的 omitempty）
+function fmSetLan(state, { read, write }) {
+  let r = !!state.config.lanFilesRead, w = !!state.config.lanFilesWrite;
+  if (read !== undefined) { r = !!read; if (!r) w = false; }
+  if (write !== undefined) { w = !!write; if (w) r = true; }
+  if (r) state.config.lanFilesRead = true; else delete state.config.lanFilesRead;
+  if (w) state.config.lanFilesWrite = true; else delete state.config.lanFilesWrite;
+  return { read: r, write: w };
+}
+
+const fmTree = (state, i) => state.files.trees[i.name] || (state.files.trees[i.name] = fmDefaultTree(i));
+// 请求里的路径：斜杠分隔的相对路径，空串是服务器文件夹本身。不合规的回 null
+function fmParse(raw) {
+  const s = String(raw ?? "");
+  if (s === "") return [];
+  if (s.startsWith("/") || /^[a-zA-Z]:/.test(s)) return null;
+  const parts = s.split("/");
+  for (const p of parts) {
+    if (!p || p === "." || p === ".." || /[\\:\x00-\x1f]/.test(p) || /[. ]$/.test(p)) return null;
+  }
+  return parts;
+}
+// 找一项：{ node, parent（所在那一层的数组）}；路径上经过指到外面的链接时 { outside: true }
+function fmFind(tree, parts) {
+  let list = tree, node = { n: "", d: true, c: tree };
+  for (let k = 0; k < parts.length; k++) {
+    if (!node.d) return null;
+    if (node.link === "outside") return { outside: true };
+    list = node.c || (node.c = []);
+    node = list.find(x => x.n === parts[k]);
+    if (!node) return null;
+  }
+  if (node.link === "outside" && parts.length) return { node, parent: list, outside: true };
+  return { node, parent: list };
+}
+const fmHidden = n => n === ".minedeck-creating" || n.startsWith(".minedeck-write-") || n.startsWith(".minedeck-upload-");
+const fmIsJar = n => /\.jar$/i.test(n);
+const fmHasJar = x => x.d && (x.c || []).some(y => (!y.d && fmIsJar(y.n)) || fmHasJar(y));
+const fmSize = x => x.d ? (x.c || []).reduce((a, y) => a + fmSize(y), 0) : (x.s || 0);
+const fmRunning = i => i.status !== "stopped";
+const fmLan = state => !state.local;
+// 这一项能不能改、删、改名、移走（不看整页的拦）
+function fmLock(state, i, parts, node) {
+  const rel = parts.join("/"), name = parts[parts.length - 1], top = parts[0], root = parts.length === 1;
+  if (root && FM_OWN_ROOT[name]) return FM_OWN_ROOT[name];
+  if (root && /^log4j2_.*\.xml$/i.test(name)) return FM_OWN_LOG4J;
+  for (const [d, why] of Object.entries(FM_OWN_DIR)) if (rel === d || rel.startsWith(d + "/")) return why;
+  if (node.d && rel === "config" && (node.c || []).some(y => y.n === "minedeck")) return "其中含有 MineDeck 的内部文件（config/minedeck），不能整体重命名、移动或删除";
+  if (fmRunning(i) && i.kind !== "proxy" && FM_WORLDS.has(top)) return "服务器运行中，存档仅可查看和下载";
+  if (fmRunning(i) && root && !node.d && fmIsJar(name)) return "服务器运行中，核心文件被占用，停止后方可修改";
+  if (fmRunning(i) && (top === "plugins" || top === "mods") && ((!node.d && fmIsJar(name)) || fmHasJar(node))) {
+    const what = top === "mods" ? "模组" : "插件";
+    return node.d ? `服务器运行中，其中的${what}文件被占用，停止后方可重命名、移动或删除` : `服务器运行中，${what}文件被占用，停止后方可修改`;
+  }
+  if (fmLan(state) && fmIsSecret(i, parts)) return "转发密钥：局域网设备只能整份替换，不能查看、下载、复制或移动";
+  return "";
+}
+const fmIsSecret = (i, parts) => i.core === "velocity" && parts.length === 1 && parts[0] === "forwarding.secret";
+// 局域网读不到的
+function fmReadLock(state, i, parts) {
+  if (!fmLan(state)) return "";
+  const rel = parts.join("/");
+  if (rel === ".minedeck" || rel.startsWith(".minedeck/")) return "局域网设备不能查看 MineDeck 的内部文件（其中可能含有转发密钥的旧备份）";
+  if (rel === "config/minedeck" || rel.startsWith("config/minedeck/")) return "局域网设备不能查看 MineDeck 与模组之间的令牌";
+  if (fmIsSecret(i, parts)) return "转发密钥：局域网设备只能整份替换，不能查看、下载、复制或移动";
+  return "";
+}
+// 能不能往这一层放东西
+function fmInto(state, i, parts) {
+  const rel = parts.join("/");
+  if (rel === ".minedeck" || rel.startsWith(".minedeck/") || rel === "config/minedeck" || rel.startsWith("config/minedeck/")) return "此处为 MineDeck 的内部文件夹，不能放入文件";
+  if (fmRunning(i) && i.kind !== "proxy" && FM_WORLDS.has(parts[0])) return "服务器运行中，存档仅可查看和下载";
+  return "";
+}
+// 整页的写被拦的原因（局域网没开修改、任务占着）
+function fmWriteHold(state, i) {
+  if (fmLan(state) && !state.config.lanFilesWrite) return "开服电脑未允许局域网设备修改文件";
+  const busy = state.files.busy[i.name];
+  if (busy) return `正在${busy}，完成后方可修改文件`;
+  return "";
+}
+function fmNameBad(v, sibs, self) {
+  if (!v) return "请输入名称";
+  if (/[. ]$/.test(v)) return "不能以点或空格结尾";
+  if (/[<>:"/\\|?*\x00-\x1f]/.test(v)) return '不能含 < > : " / \\ | ? *';
+  if (FM_RESERVED.test(v)) return "不能使用 Windows 设备名";
+  const hit = sibs.find(y => y !== self && y.n.toLowerCase() === v.toLowerCase());
+  if (hit) return hit.n === v ? "已存在同名项" : "已存在仅大小写不同的同名项";
+  return "";
+}
+// 落点同名时加「 (2)」这样的编号（文件加在扩展名前面）
+function fmFree(sibs, n, dir) {
+  const taken = x => sibs.some(y => y.n.toLowerCase() === x.toLowerCase());
+  if (!taken(n)) return n;
+  const dot = dir ? -1 : n.lastIndexOf(".");
+  const stem = dot > 0 ? n.slice(0, dot) : n, ext = dot > 0 ? n.slice(dot) : "";
+  for (let k = 2; ; k++) { const c = `${stem} (${k})${ext}`; if (!taken(c)) return c; }
+}
+const fmClone = x => JSON.parse(JSON.stringify(x));
+const fmText = node => node.text !== undefined ? node.text : `# ${node.n}\n`;
+function fmEntry(state, i, parts, x) {
+  const p = [...parts, x.n], lock = fmLock(state, i, p, x), read = fmReadLock(state, i, p);
+  return { name: x.n, dir: !!x.d, size: x.d ? 0 : (x.s || 0), mtime: new Date(x.t || Date.now()).toISOString(), link: x.link || "",
+    text: !x.d && fmIsTextName(x.n) && (x.s || 0) <= FM_EDIT_MAX, zip: !x.d && /\.zip$/i.test(x.n), ...(fmIsSecret(i, p) ? { secret: true } : {}), lock, read };
+}
+// 最近删除：一次删除一批，新的在前，留最近 10 次
+function fmTrashPush(state, i, picked) {
+  const list = state.files.trash[i.name] || (state.files.trash[i.name] = []);
+  const b = { id: `del-${++state.files.trashSeq}`, at: new Date().toISOString(), items: picked.map(x => x.rel), count: picked.length,
+    size: picked.reduce((a, x) => a + fmSize(x.node), 0), nodes: picked.map(x => ({ rel: x.rel, node: x.node })) };
+  list.unshift(b);
+  list.splice(10);
+  return b;
+}
+// 后台任务（复制、压缩、解压）：每查一次往前走一步，第二次查做完；hold 时停在半路
+function fmTaskStart(state, i, title, total, apply) {
+  const id = `task-files-${++state.files.seq}`;
+  const fail = state.files.failNext && title.startsWith({ copy: "复制", zip: "压缩", unzip: "解压" }[state.files.failNext] || "\0") ? state.files.failNext : "";
+  if (fail) state.files.failNext = "";
+  state.taskList.push({ id, title, kind: "files", inst: i.name, steps: [{ name: title, status: "running" }], label: "", done: 0, total: Math.max(1, total),
+    ended: false, error: "", canCancel: true, cancelled: false, result: "", warnings: [], log: [], _fm: { stage: 0, apply, fail } });
+  return id;
+}
+function fmTaskPoll(state, t) {
+  const f = t._fm;
+  if (t.ended) return;
+  if (t.cancelling) {
+    Object.assign(t, { cancelling: false, cancelled: true, ended: true, canCancel: false, error: "已取消，没有改动任何文件", label: "",
+      steps: t.steps.map(s => ({ ...s, status: "cancelled" })) });
+    return;
+  }
+  if (state.files.hold) { Object.assign(t, { label: t.title, done: Math.round(t.total / 2) }); return; }
+  f.stage++;
+  if (f.stage === 1) { Object.assign(t, { label: t.title, done: Math.round(t.total / 2) }); return; }
+  if (f.fail) {
+    Object.assign(t, { ended: true, canCancel: false, error: "磁盘空间不足，已停止；临时文件已清理", label: "", steps: t.steps.map(s => ({ ...s, status: "error" })) });
+    return;
+  }
+  const result = f.apply();
+  Object.assign(t, { ended: true, canCancel: false, done: t.total, label: "", result: JSON.stringify(result || {}), steps: t.steps.map(s => ({ ...s, status: "done" })) });
+}
+const fmView = t => { const { _fm, ...v } = t; return v; };
+// MineDeck 自己的文件（按落点认：是它，或者在 .minedeck、config/minedeck 里面）
+function fmOwnPath(parts) {
+  const rel = parts.join("/").toLowerCase(), name = parts[0];
+  if (parts.length === 1 && (FM_OWN_ROOT[name] || /^log4j2_.*\.xml$/i.test(name))) return true;
+  return [".minedeck", "config/minedeck"].some(d => rel === d || rel.startsWith(d + "/"));
+}
+// 要放进 list 的一项（相对路径 segs）：中间某一段已经是个文件，或者文件的落点已经是个文件夹，就放不进去（不拿文件盖文件夹）
+function fmPathClash(list, segs, isDir) {
+  for (let k = 0; k < segs.length; k++) {
+    const hit = (list || []).find(y => y.n.toLowerCase() === segs[k].toLowerCase());
+    if (!hit) return "";
+    const last = k === segs.length - 1;
+    if (last && !isDir) return hit.d ? "已有同名的文件夹，不能用文件覆盖" : "";
+    if (!hit.d) return `已有同名的文件「${hit.n}」，不能当文件夹用`;
+    list = hit.c;
+  }
+  return "";
+}
+// 落点已有同名文件（只有文件算同名，文件夹并进去）
+const fmFileAt = (list, segs) => { const at = fmFind(list || [], segs); return !!(at && at.node && !at.node.d); };
+// 一棵树摊成一项一项：[{ segs, node, dir }]，空文件夹也算一项
+function fmFlat(items, prefix = []) {
+  const out = [];
+  for (const x of items) {
+    const segs = [...prefix, x.n];
+    if (x.d && !x.link) { const kids = fmFlat(x.c || [], segs); if (kids.length) out.push(...kids); else out.push({ segs, node: x, dir: true }); }
+    else out.push({ segs, node: x, dir: !!x.d });
+  }
+  return out;
+}
+// 放一项：中间的文件夹没有就建；同名文件按 mode 处理（覆盖的旧文件进 old）。返回放下的相对路径（跳过的是 null）
+function fmPlace(list, segs, node, mode, old, prefixParts) {
+  for (const sg of segs.slice(0, -1)) {
+    let d = list.find(y => y.n.toLowerCase() === sg.toLowerCase() && y.d);
+    if (!d) { d = { n: sg, d: true, t: Date.now(), c: [] }; list.push(d); }
+    list = d.c || (d.c = []);
+  }
+  const leaf = segs[segs.length - 1], hit = list.find(y => y.n.toLowerCase() === leaf.toLowerCase());
+  const dirParts = [...prefixParts, ...segs.slice(0, -1)];
+  if (node.d) { if (!hit) list.push({ ...fmClone(node), n: leaf, t: Date.now() }); return [...dirParts, hit ? hit.n : leaf].join("/"); }
+  if (hit && mode === "skip") return null;
+  if (hit && mode === "overwrite") { list.splice(list.indexOf(hit), 1); old.push({ rel: [...dirParts, hit.n].join("/"), node: hit }); }
+  const nm = hit && mode === "rename" ? fmFree(list, leaf, false) : leaf;
+  list.push({ ...fmClone(node), n: nm, t: Date.now() });
+  return [...dirParts, nm].join("/");
+}
+// 压缩包里的东西：压出来的那个记着 zipOf；别的 .zip 当里面有一份说明
+const fmZipItems = node => node.zipOf || [{ n: "readme.txt", s: 120, t: node.t || Date.now(), text: "说明\n" }];
+
+async function filesHandler(state, req, res, p, m, seg, u) {
+  const f = state.files || (state.files = newFilesState());
+  if (p === "/api/files/lan" && m === "PUT") {
+    if (!state.local) return err(res, 403, "仅可在开服电脑上修改"), true;
+    const b = await readBody(req);
+    const r = fmSetLan(state, { ...("read" in b ? { read: !!b.read } : {}), ...("write" in b ? { write: !!b.write } : {}) });
+    f.last = { op: "lan", inst: "", body: b };
+    return ok(res, r), true;
+  }
+  if (seg[2] === "tasks" && /^task-files-\d+$/.test(seg[3] || "")) {
+    const t = state.taskList.find(x => x.id === seg[3]);
+    if (!t) return err(res, 404, "任务不存在"), true;
+    if (!seg[4] && m === "GET") { fmTaskPoll(state, t); return ok(res, fmView(t)), true; }
+    if (seg[4] === "cancel" && m === "POST") {
+      if (t.ended || !t.canCancel) return err(res, 409, "这个任务已经不能取消了"), true;
+      Object.assign(t, { cancelling: true, canCancel: false });
+      return ok(res, "正在取消"), true;
+    }
+    return false;
+  }
+  if (seg[2] !== "instances" || seg[4] !== "files") return false;
+  const name = seg[3], i = state.instances.find(x => x.name === name);
+  if (!i) return err(res, 404, "服务器不存在：" + name), true;
+  const sub = seg.slice(5).join("/"), tree = fmTree(state, i), lan = fmLan(state);
+  const READS = ["GET ", "GET text", "GET download", "GET trash", "POST unzip/check", "POST upload/check"];
+  const isRead = READS.includes(`${m} ${sub}`);
+  if (sub === "save-as" && !state.local) return err(res, 403, "另存为对话框仅支持在本机桌面窗口使用，请改用浏览器下载"), true;
+  if (lan && !state.config.lanFilesRead) return err(res, 403, "开服电脑未允许局域网设备浏览文件"), true;
+  if (!isRead && sub !== "save-as") {
+    if (lan && !state.config.lanFilesWrite) return err(res, 403, "开服电脑未允许局域网设备修改文件"), true;
+    const wh = fmWriteHold(state, i);
+    if (wh) return err(res, 400, wh), true;
+  }
+  const bad = msg => (err(res, 400, msg), true);
+  const parse = raw => { const parts = fmParse(raw); return parts; };
+  // 找一项并核对能不能读：返回 { parts, node, parent } 或者已经回了错（null）
+  const look = (raw, { dir = null, readable = false } = {}) => {
+    const parts = parse(raw);
+    if (!parts) { err(res, 400, "路径不合法：" + String(raw ?? "")); return null; }
+    if (parts.some(fmHidden)) { err(res, 404, "找不到 " + parts.join("/")); return null; }
+    const at = fmFind(tree, parts);
+    if (!at) { err(res, 404, "找不到 " + (parts.join("/") || "服务器文件夹")); return null; }
+    if (at.outside) { err(res, 400, "链接指向服务器文件夹以外，不能打开"); return null; }
+    if (dir === true && !at.node.d) { err(res, 400, "不是文件夹：" + parts.join("/")); return null; }
+    if (dir === false && at.node.d) { err(res, 400, "是文件夹：" + parts.join("/")); return null; }
+    if (readable && parts.length) { const r = fmReadLock(state, i, parts); if (r) { err(res, 403, r); return null; } }
+    return { parts, node: at.node, parent: at.parent };
+  };
+  const intoOrErr = parts => { const why = fmInto(state, i, parts); if (why) { err(res, 400, why); return false; } return true; };
+  const record = (op, body) => { f.last = { op, inst: i.name, body }; };
+
+  // 列一层
+  if (sub === "" && m === "GET") {
+    const at = look(u.searchParams.get("path") || "", { dir: true, readable: true }); if (!at) return true;
+    const all = (at.node.c || []).filter(x => !fmHidden(x.n))
+      .sort((a, b) => (b.d ? 1 : 0) - (a.d ? 1 : 0) || a.n.localeCompare(b.n, "en", { sensitivity: "base" }) || a.n.localeCompare(b.n));
+    const max = f.listMax || FM_LIST_MAX;
+    return ok(res, { path: at.parts.join("/"), entries: all.slice(0, max).map(x => fmEntry(state, i, at.parts, x)), total: all.length, more: all.length > max,
+      into: fmInto(state, i, at.parts), write: fmWriteHold(state, i), running: fmRunning(i) }), true;
+  }
+  // 读文本
+  if (sub === "text" && m === "GET") {
+    const raw = u.searchParams.get("path") || "";
+    const parts = parse(raw);
+    if (parts && lan && fmIsSecret(i, parts)) {
+      const at = fmFind(tree, parts); if (!at || !at.node) return err(res, 404, "找不到 forwarding.secret"), true;
+      const bak = ((f.bak[i.name] || {})[parts.join("/")] || []);
+      return ok(res, { path: "forwarding.secret", secret: true, exists: true, hash: proxyCfgHash(fmText(at.node), true, false), hasBackup: bak.length > 0 }), true;
+    }
+    const at = look(raw, { dir: false, readable: true }); if (!at) return true;
+    if (!fmIsTextName(at.node.n)) return bad("这个文件不是文本，无法在此查看，可下载");
+    if ((at.node.s || 0) > FM_EDIT_MAX) return err(res, 413, "文件超过 2 MB，无法在此编辑，可下载"), true;
+    const rel = at.parts.join("/"), text = fmText(at.node), bak = ((f.bak[i.name] || {})[rel] || []);
+    return ok(res, { path: rel, content: text, hash: proxyCfgHash(text, true, state.local), hasBackup: bak.length > 0, encoding: "utf-8", size: Buffer.byteLength(text),
+      lock: fmLock(state, i, at.parts, at.node) }), true;
+  }
+  // 保存文本
+  if (sub === "text" && m === "PUT") {
+    const b = await readBody(req);
+    const at = look(b.path, { dir: false }); if (!at) return true;
+    const secret = fmIsSecret(i, at.parts), rel = at.parts.join("/");
+    const lock = fmLock(state, i, at.parts, at.node);
+    if (lock && !(lan && secret)) return bad(lock);
+    if (lan && secret && !b.ack) return bad("修改转发密钥需要确认");
+    if (!lan || !secret) { if (fmReadLock(state, i, at.parts)) return err(res, 403, fmReadLock(state, i, at.parts)), true; }
+    const old = fmText(at.node);
+    if (b.base && b.base !== proxyCfgHash(old, true, state.local)) return err(res, 409, "这份文件在别处改过了，本次没有保存"), true;
+    const content = String(b.content ?? "");
+    const bakMap = f.bak[i.name] || (f.bak[i.name] = {});
+    (bakMap[rel] || (bakMap[rel] = [])).push(old);
+    bakMap[rel].splice(0, Math.max(0, bakMap[rel].length - 20));
+    Object.assign(at.node, { text: content, s: Buffer.byteLength(content), t: Date.now() });
+    record("write", { path: rel, content, base: b.base || "", ack: !!b.ack });
+    const lines = content.split("\n").length - (content.endsWith("\n") ? 1 : 0);
+    return ok(res, { path: rel, hash: proxyCfgHash(content, true, state.local), hasBackup: true, backup: `.minedeck/config-backups/${rel.replace(/\//g, "__")}~mock`, lines }), true;
+  }
+  // 恢复上一份
+  if (sub === "undo" && m === "POST") {
+    const b = await readBody(req);
+    const at = look(b.path, { dir: false }); if (!at) return true;
+    const rel = at.parts.join("/"), secret = fmIsSecret(i, at.parts);
+    const lock = fmLock(state, i, at.parts, at.node);
+    if (lock && !(lan && secret)) return bad(lock);
+    if (lan && secret && !b.ack) return bad("修改转发密钥需要确认");
+    const hist = (f.bak[i.name] || {})[rel] || [];
+    if (!hist.length) return bad("还没有可恢复的备份");
+    const prev = hist.pop(), kept = `.minedeck/config-backups/${rel.replace(/\//g, "__")}.kept~mock`;
+    Object.assign(at.node, { text: prev, s: Buffer.byteLength(prev), t: Date.now() });
+    record("undo", { path: rel, ack: !!b.ack });
+    return ok(res, { path: rel, hash: proxyCfgHash(prev, true, state.local), hasBackup: hist.length > 0, kept }), true;
+  }
+  // 新建文件夹、新建空文件
+  if ((sub === "mkdir" || sub === "create") && m === "POST") {
+    const b = await readBody(req);
+    const at = look(b.path || "", { dir: true, readable: true }); if (!at) return true;
+    if (!intoOrErr(at.parts)) return true;
+    const nm = String(b.name ?? ""), why = fmNameBad(nm, at.node.c || []);
+    if (why) return bad(why);
+    (at.node.c || (at.node.c = [])).push(sub === "mkdir" ? { n: nm, d: true, t: Date.now(), c: [] } : { n: nm, s: 0, t: Date.now(), text: "" });
+    record(sub, { path: at.parts.join("/"), name: nm });
+    return ok(res, { path: [...at.parts, nm].join("/") }), true;
+  }
+  // 改名
+  if (sub === "rename" && m === "POST") {
+    const b = await readBody(req);
+    const at = look(b.path, {}); if (!at) return true;
+    if (!at.parts.length) return bad("不能重命名服务器文件夹");
+    if (at.node.link) return bad("链接请在资源管理器里处理");
+    const lock = fmLock(state, i, at.parts, at.node); if (lock) return bad(lock);
+    const nm = String(b.name ?? ""), why = nm === at.node.n ? "" : fmNameBad(nm, at.parent, at.node);
+    if (why) return bad(why);
+    at.node.n = nm; at.node.t = Date.now();
+    record("rename", { path: at.parts.join("/"), name: nm });
+    return ok(res, { path: [...at.parts.slice(0, -1), nm].join("/") }), true;
+  }
+  // 移动、复制、删除、压缩：几项，都在同一层
+  const many = async (op) => {
+    const b = await readBody(req);
+    const paths = Array.isArray(b.paths) ? b.paths : [];
+    if (!paths.length) { bad("没有选择要处理的项"); return null; }
+    if (paths.length > 1000) { bad("一次最多处理 1000 项"); return null; }
+    const items = [];
+    for (const raw of paths) {
+      const at = look(raw, {}); if (!at) return null;
+      if (!at.parts.length) { bad("不能处理服务器文件夹本身"); return null; }
+      items.push({ ...at, rel: at.parts.join("/") });
+    }
+    record(op, b);
+    return { b, items };
+  };
+  if (sub === "move" && m === "POST") {
+    const got = await many("move"); if (!got) return true;
+    const dest = look(got.b.to || "", { dir: true, readable: true }); if (!dest) return true;
+    if (!intoOrErr(dest.parts)) return true;
+    for (const x of got.items) {
+      if (x.node.link) return bad("链接请在资源管理器里处理");
+      const lock = fmLock(state, i, x.parts, x.node); if (lock) return bad(lock);
+      const to = dest.parts.join("/");
+      if (to === x.rel || to.startsWith(x.rel + "/")) return bad("不能移入自身");
+      if (x.parts.slice(0, -1).join("/") === to) return bad("已在此文件夹中");
+    }
+    const moved = [];
+    for (const x of got.items) {
+      x.parent.splice(x.parent.indexOf(x.node), 1);
+      const nm = fmFree(dest.node.c || (dest.node.c = []), x.node.n, x.node.d);
+      x.node.n = nm; dest.node.c.push(x.node);
+      moved.push({ from: x.rel, to: [...dest.parts, nm].join("/") });
+    }
+    return ok(res, { moved }), true;
+  }
+  if (sub === "delete" && m === "POST") {
+    const got = await many("delete"); if (!got) return true;
+    for (const x of got.items) {
+      if (x.node.link) return bad("链接请在资源管理器里处理");
+      const lock = fmLock(state, i, x.parts, x.node); if (lock) return bad(lock);
+    }
+    for (const x of got.items) x.parent.splice(x.parent.indexOf(x.node), 1);
+    const batch = fmTrashPush(state, i, got.items);
+    return ok(res, { id: batch.id, count: batch.count, size: batch.size }), true;
+  }
+  if (sub === "copy" && m === "POST") {
+    const got = await many("copy"); if (!got) return true;
+    const dest = look(got.b.to || "", { dir: true, readable: true }); if (!dest) return true;
+    if (!intoOrErr(dest.parts)) return true;
+    for (const x of got.items) {
+      const r = fmReadLock(state, i, x.parts); if (r) return bad(r);
+      const to = dest.parts.join("/");
+      if (x.node.d && (to === x.rel || to.startsWith(x.rel + "/"))) return bad("不能复制到自身里面");
+    }
+    const total = got.items.reduce((a, x) => a + fmSize(x.node), 0);
+    const id = fmTaskStart(state, i, `复制 ${got.items.length} 项`, total, () => {
+      const out = [], skipped = got.items.filter(x => x.node.link).length;
+      for (const x of got.items.filter(y => !y.node.link)) {
+        const nm = fmFree(dest.node.c || (dest.node.c = []), x.node.n, x.node.d);
+        dest.node.c.push({ ...fmClone(x.node), n: nm, t: Date.now() });
+        out.push([...dest.parts, nm].join("/"));
+      }
+      return { to: dest.parts.join("/"), items: out, skipped };
+    });
+    return ok(res, { taskId: id }), true;
+  }
+  if (sub === "zip" && m === "POST") {
+    const got = await many("zip"); if (!got) return true;
+    const parentParts = got.items[0].parts.slice(0, -1);
+    if (got.items.some(x => x.parts.slice(0, -1).join("/") !== parentParts.join("/"))) return bad("只能压缩同一个文件夹里的项");
+    for (const x of got.items) { const r = fmReadLock(state, i, x.parts); if (r) return bad(r); }
+    if (!intoOrErr(parentParts)) return true;
+    const parent = got.items[0].parent;
+    const base = got.items.length === 1 ? (got.items[0].node.d ? got.items[0].node.n : got.items[0].node.n.replace(/\.[^.]*$/, "") || got.items[0].node.n)
+      : (parentParts[parentParts.length - 1] || String(i.dir || i.name).split(/[\\/]/).pop());
+    const zipName = fmFree(parent, base + ".zip", false);
+    const total = got.items.reduce((a, x) => a + fmSize(x.node), 0);
+    const id = fmTaskStart(state, i, `压缩为 ${zipName}`, total, () => {
+      const nm = fmFree(parent, zipName, false); // 压的这一会儿别处又放了同名的
+      const src = got.items.filter(x => !x.node.link).map(x => fmClone(x.node));
+      parent.push({ n: nm, s: Math.max(22, Math.round(total * 0.42)), t: Date.now(), zipOf: src });
+      return { path: [...parentParts, nm].join("/"), skipped: got.items.length - src.length };
+    });
+    return ok(res, { taskId: id, path: [...parentParts, zipName].join("/") }), true;
+  }
+  // 解压：先核对、再解
+  if ((sub === "unzip/check" || sub === "unzip") && m === "POST") {
+    const b = await readBody(req);
+    const z = look(b.path, { dir: false, readable: true }); if (!z) return true;
+    if (!/\.zip$/i.test(z.node.n)) return bad("只能解压 .zip 文件");
+    const dest = look(b.to ?? z.parts.slice(0, -1).join("/"), { dir: true, readable: true }); if (!dest) return true;
+    if (!intoOrErr(dest.parts)) return true;
+    const sibs = dest.node.c || (dest.node.c = []);
+    const refused = [], okItems = [];
+    for (const e of fmFlat(fmZipItems(z.node))) {
+      const rel = e.segs.join("/");
+      const why = e.node.link ? "压缩包中的链接不会解出" : e.segs.map(sg => fmNameBad(sg, [])).find(Boolean)
+        || (fmOwnPath([...dest.parts, ...e.segs]) ? "MineDeck 的内部文件" : "") || fmPathClash(sibs, e.segs, e.dir);
+      if (why) refused.push({ path: rel, why }); else okItems.push(e);
+    }
+    const conflicts = okItems.filter(e => !e.dir && fmFileAt(sibs, e.segs)).map(e => e.segs.join("/"));
+    const size = okItems.reduce((a, e) => a + (e.dir ? 0 : e.node.s || 0), 0);
+    if (sub === "unzip/check") return ok(res, { to: dest.parts.join("/"), count: okItems.length, size, conflicts, refused }), true;
+    const mode = ["overwrite", "skip", "rename"].includes(b.mode) ? b.mode : "rename";
+    record("unzip", b);
+    const id = fmTaskStart(state, i, `解压 ${z.node.n}`, size, () => {
+      const out = [], old = [];
+      for (const e of okItems) {
+        if (fmPathClash(sibs, e.segs, e.dir)) continue; // 解的这一会儿别处放了东西
+        const to = fmPlace(sibs, e.segs, e.node, mode, old, dest.parts);
+        if (to) out.push(to);
+      }
+      if (old.length) fmTrashPush(state, i, old);
+      return { to: dest.parts.join("/"), items: out, skipped: refused.length };
+    });
+    return ok(res, { taskId: id }), true;
+  }
+  // 上传前核对
+  if (sub === "upload/check" && m === "POST") {
+    const b = await readBody(req);
+    const dest = look(b.path || "", { dir: true, readable: true }); if (!dest) return true;
+    const into = fmInto(state, i, dest.parts);
+    const files = Array.isArray(b.files) ? b.files : [];
+    const conflicts = [], refused = [];
+    const jarDir = ["plugins", "mods"].includes(dest.parts[0]) && fmRunning(i);
+    const sibs = dest.node.c || [];
+    let total = 0;
+    for (const x of files) {
+      const nm = String(x.name || ""), segs = nm.split("/");
+      const exists = fmFileAt(sibs, segs);
+      const sameJar = jarDir && segs.length === 1 && fmIsJar(nm) && exists;
+      const why = into || (fmOwnPath([...dest.parts, ...segs]) ? "MineDeck 的内部文件" : "")
+        || segs.map(sg => fmNameBad(sg, [])).find(Boolean) || fmPathClash(sibs, segs, false)
+        || (sameJar ? `服务器运行中，同名的${dest.parts[0] === "mods" ? "模组" : "插件"}文件被占用` : "");
+      if (why) { refused.push({ name: nm, why }); continue; }
+      total += Math.max(0, +x.size || 0);
+      if (exists) conflicts.push(nm);
+    }
+    return ok(res, { to: dest.parts.join("/"), total, limit: f.uploadLimit || FM_UPLOAD_LIMIT, conflicts, refused }), true;
+  }
+  // 上传：multipart，每个文件一段，段名是 encodeURIComponent(相对路径)
+  if (sub === "upload" && m === "POST") {
+    if ((+req.headers["content-length"] || 0) > (f.uploadLimit || FM_UPLOAD_LIMIT) + 65536) return err(res, 413, "单次上传不能超过 4 GB"), true;
+    const dest = look(u.searchParams.get("path") || "", { dir: true, readable: true }); if (!dest) return true;
+    if (!intoOrErr(dest.parts)) return true;
+    const mode = ["overwrite", "skip", "rename"].includes(u.searchParams.get("mode")) ? u.searchParams.get("mode") : "rename";
+    const raw = await new Promise(r => { const cs = []; req.on("data", c => cs.push(c)); req.on("end", () => r(Buffer.concat(cs))); });
+    const parts = fmMultipart(raw, req.headers["content-type"]);
+    const saved = [], skipped = [], renamed = [], old = [];
+    const sibs = dest.node.c || (dest.node.c = []);
+    let size = 0;
+    for (const part of parts) {
+      let rel;
+      try { rel = decodeURIComponent(part.name); } catch { rel = ""; }
+      const segs = rel.split("/");
+      if (!rel || segs.some(sg => fmNameBad(sg, [])) || fmOwnPath([...dest.parts, ...segs]) || fmPathClash(sibs, segs, false)) { skipped.push(rel); continue; }
+      const leaf = segs[segs.length - 1];
+      const text = fmIsTextName(leaf) && part.data.length < 65536 ? part.data.toString("utf8") : undefined;
+      const to = fmPlace(sibs, segs, { n: leaf, s: part.data.length, ...(text !== undefined ? { text } : {}) }, mode, old, dest.parts);
+      if (!to) { skipped.push(rel); continue; }
+      saved.push(to);
+      if (to.split("/").pop() !== leaf) renamed.push({ from: [...dest.parts, ...segs].join("/"), to });
+      size += part.data.length;
+    }
+    if (old.length) fmTrashPush(state, i, old);
+    f.uploads.push({ inst: i.name, path: dest.parts.join("/"), mode, names: parts.map(x => { try { return decodeURIComponent(x.name); } catch { return x.name; } }) });
+    record("upload", { path: dest.parts.join("/"), mode });
+    return ok(res, { saved, skipped, renamed, size }), true;
+  }
+  // 下载：一个文件原样下；文件夹或几项打成 zip
+  if (sub === "download" && m === "GET") {
+    const raws = u.searchParams.getAll("path");
+    if (!raws.length) return bad("没有选择要下载的项"), true;
+    const items = [];
+    for (const raw of raws) {
+      const at = look(raw, { readable: true }); if (!at) return true;
+      if (!at.parts.length && raws.length > 1) return bad("路径不合法");
+      items.push(at);
+    }
+    f.downloads.push({ inst: i.name, paths: items.map(x => x.parts.join("/")), lan });
+    const one = items.length === 1 && !items[0].node.d;
+    const base = items.length === 1 ? (items[0].parts.length ? items[0].node.n : String(i.dir || i.name).split(/[\\/]/).pop()) : (items[0].parts.slice(0, -1).pop() || i.name);
+    const dlName = `${i.name}-${base}${one ? "" : ".zip"}`;
+    const body = one ? Buffer.from(fmText(items[0].node), "utf8") : Buffer.from("PK\x05\x06" + "\0".repeat(18), "latin1");
+    res.writeHead(200, { "Content-Type": one ? "application/octet-stream" : "application/zip", "Content-Disposition": `attachment; filename="download"; filename*=UTF-8''${encodeURIComponent(dlName)}`,
+      "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" });
+    res.end(body);
+    return true;
+  }
+  // 窗口版另存为（仅本机）
+  if (sub === "save-as" && m === "POST") {
+    const b = await readBody(req);
+    const paths = Array.isArray(b.paths) ? b.paths : [];
+    for (const raw of paths) { const at = look(raw, {}); if (!at) return true; }
+    f.last = { op: "saveas", inst: i.name, body: b };
+    if (f.saveAs === "fallback") return ok(res, { saved: false, fallback: true }), true;
+    if (f.saveAs === "cancel") return ok(res, { saved: false, cancelled: true }), true;
+    return ok(res, { saved: true, path: f.saveAs || `D:\\Downloads\\${i.name}-${String(paths[0] || "").split("/").pop()}` }), true;
+  }
+  // 最近删除
+  if (sub === "trash" && m === "GET") {
+    const list = f.trash[i.name] || [];
+    return ok(res, { keep: 10, batches: list.map(b => ({ id: b.id, at: b.at, items: b.items.slice(0, 50), count: b.count, size: b.size })) }), true;
+  }
+  if ((sub === "trash/restore" || sub === "trash/purge") && m === "POST") {
+    const b = await readBody(req);
+    const list = f.trash[i.name] || [], k = list.findIndex(x => x.id === b.id);
+    if (k < 0) return err(res, 404, "这一次删除已经不在了"), true;
+    const batch = list[k];
+    list.splice(k, 1);
+    record(sub === "trash/restore" ? "restore" : "purge", b);
+    if (sub === "trash/purge") return ok(res, { count: batch.count }), true;
+    const restored = [];
+    for (const x of batch.nodes) {
+      const parts = x.rel.split("/"), dirParts = parts.slice(0, -1);
+      let list2 = tree;
+      for (const s of dirParts) {
+        let d = list2.find(y => y.n === s && y.d);
+        if (!d) { d = { n: s, d: true, t: Date.now(), c: [] }; list2.push(d); }
+        list2 = d.c || (d.c = []);
+      }
+      const nm = fmFree(list2, x.node.n, x.node.d);
+      x.node.n = nm; list2.push(x.node);
+      restored.push({ from: x.rel, to: [...dirParts, nm].join("/") });
+    }
+    return ok(res, { restored }), true;
+  }
+  return false;
+}
+// multipart：每一段 { name, filename, data }
+function fmMultipart(buf, contentType) {
+  const mm = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType || ""), out = [];
+  if (!mm) return out;
+  const boundary = Buffer.from("--" + (mm[1] || mm[2]).trim());
+  for (let pos = buf.indexOf(boundary); pos >= 0;) {
+    const next = buf.indexOf(boundary, pos + boundary.length);
+    if (next < 0) break;
+    const part = buf.subarray(pos + boundary.length + 2, next - 2), sep = part.indexOf("\r\n\r\n");
+    if (sep >= 0) {
+      const head = part.subarray(0, sep).toString("utf8"), body = part.subarray(sep + 4);
+      const name = (/[; ]name="([^"]*)"/.exec(head) || [])[1], fn = /filename="([^"]*)"/.exec(head);
+      if (fn && name !== undefined) out.push({ name, filename: fn[1], data: body });
+    }
+    pos = next;
+  }
+  return out;
+}
+// ==================== 文件管理结束 ====================
 
 module.exports = { start, newState, UI_DEFAULT, MOD_CATALOG, PLUGIN_CATALOG };
 
