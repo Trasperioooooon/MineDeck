@@ -240,11 +240,12 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		ollamaCode = 400
 	}
 	remoteAdminAllowed := isRemoteAdminPlatformAllowed()
-	javasRemoveRemoteCode, javasRemoveRemoteErr := 403, ops.LocalOnlyMsg("仅支持在本机操作")
+	// 下面三条在 Linux 上走 remoteAdminAllowed 那一支（远程管理员放行），「仅本机」的说法只在别的系统上查
+	javasRemoveRemoteCode, javasRemoveRemoteErr := 403, "仅支持在本机操作"
 	leftoversRemoteCode := 403
-	leftoversDiscardRemoteCode, leftoversDiscardRemoteErr := 403, ops.LocalOnlyMsg("仅支持在本机操作")
-	pendingRemoteCode, pendingRemoteErr := 403, ops.LocalOnlyMsg("仅支持在本机操作")
-	adoptRemoteErr := ops.LocalOnlyMsg("接管已有服务器仅支持在本机操作")
+	leftoversDiscardRemoteCode, leftoversDiscardRemoteErr := 403, "仅支持在本机操作"
+	pendingRemoteCode, pendingRemoteErr := 403, "仅支持在本机操作"
+	adoptRemoteErr := "接管已有服务器仅支持在本机操作"
 	aiProviderRemoteCode := 403
 	if remoteAdminAllowed {
 		javasRemoveRemoteCode, javasRemoveRemoteErr = 400, "没有安装 Java 21 的便携运行时"
@@ -269,7 +270,7 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"POST", "/api/shutdown", "", 200, "", nil},
 		{"PUT", "/api/config", `{"backupKeep":5000}`, 200, "", nil},
 		{"PUT", "/api/config", `{"scheduledBackupKeep":5000}`, 200, "", nil},
-		{"PUT", "/api/config", `{"serversDir":""}`, 403, "存放文件夹仅支持在本机修改", []reqOpt{fromLAN}},
+		{"PUT", "/api/config", `{"serversDir":""}`, 403, localOnlyWant("存放文件夹仅支持在本机修改", "存放文件夹仅支持在经 SSH 转发打开的管理页里修改"), []reqOpt{fromLAN}},
 		{"PUT", "/api/config", `{"webhookUrl":"ftp://x"}`, 400, "Webhook 地址需以 http(s):// 开头", nil},
 		{"PUT", "/api/config", `{"webhookUrl":"https://"}`, 400, "Webhook 地址的格式不对", nil},
 		{"PUT", "/api/config", `{"webhookUrl":"https:///robot/send?token=x"}`, 400, "Webhook 地址的格式不对", nil},
@@ -286,7 +287,7 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"GET", "/api/builds?core=paper", "", 400, "参数缺失", nil},
 		{"GET", "/api/javas", "", 200, "", nil},
 		{"POST", "/api/javas/scan", "", 200, "", nil},
-		{"POST", "/api/javas/add", `{"path":"C:\\java.exe"}`, 403, ops.LocalOnlyMsg("添加本机 Java 仅支持在本机操作"), []reqOpt{fromLAN}},
+		{"POST", "/api/javas/add", `{"path":"C:\\java.exe"}`, 403, localOnlyWant("添加本机 Java 仅支持在本机操作", "添加本机 Java 仅支持在经 SSH 转发打开的管理页里操作"), []reqOpt{fromLAN}},
 		{"POST", "/api/javas/remove", `{"major":21,"confirm":true}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
 		{"POST", "/api/javas/remove", `{"major":21,"confirm":true}`, javasRemoveRemoteCode, javasRemoveRemoteErr, []reqOpt{fromLAN}},
 		{"GET", "/api/creating-leftovers", "", 401, "需要登录", []reqOpt{fromLAN, noToken}},
@@ -647,10 +648,18 @@ func TestLANSessionRotates(t *testing.T) {
 }
 
 // unsupportedOnLinux Linux 上压根做不了的「仅本机」操作（选文件夹、打开文件夹），从别的设备调时的说法同本机调时
-// （catalog 的 unsupportedOnLinuxMsg）；别的系统照 ops.LocalOnlyMsg。
+// （catalog 的 unsupportedOnLinuxMsg）；别的系统原样。
 func unsupportedOnLinux(win, feature string) string {
 	if runtime.GOOS == "linux" {
 		return "Linux 无界面服务端模式不支持「" + feature + "」"
 	}
-	return ops.LocalOnlyMsg(win)
+	return win
+}
+
+// localOnlyWant 「仅本机」的提示，两个平台的完整文字都写死在调用处（不调 ops.LocalOnlyMsg 算期望：平台分派写反了也查得出来）。
+func localOnlyWant(windows, linux string) string {
+	if runtime.GOOS == "linux" {
+		return linux
+	}
+	return windows
 }

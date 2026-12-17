@@ -272,8 +272,9 @@ func (c *cat) appOps() {
 			}
 			// 存放 / 备份目录决定之后实例与备份写到主机何处（下方还会 MkdirAll）：与创建实例的 root 同理仅限本机，
 			// 远程 / 局域网请求带这两个键（含置空恢复默认）即整次拒绝，其余键不受影响
+			// 这里自己回的「仅本机」也按平台说去哪儿做（同 ops.allow 里的 LocalMsg）：Windows 上原样
 			if (body.ServersDir != nil || body.BackupsDir != nil) && !caller.Local {
-				return nil, ops.Errorf(403, "存放文件夹仅支持在本机修改")
+				return nil, ops.Errorf(403, "%s", ops.LocalOnlyMsg("存放文件夹仅支持在本机修改"))
 			}
 			touchFrps := body.FrpsAddr != nil || body.FrpsPort != nil || body.FrpsToken != nil || body.FrpsTokenClear != nil
 			if touchFrps && !caller.Local && !caller.RemoteAdmin {
@@ -286,7 +287,7 @@ func (c *cat) appOps() {
 				return nil, localOrRemoteAdminModifyErr("协议与首次使用设置")
 			}
 			if body.UpdateRepo != nil && !caller.Local && isLinuxHeadless() {
-				return nil, ops.Errorf(403, "自定义更新仓库仅支持在本机修改")
+				return nil, ops.Errorf(403, "%s", ops.LocalOnlyMsg("自定义更新仓库仅支持在本机修改"))
 			}
 			if (body.LanPassword != nil || body.ListenLAN != nil) && !caller.Local && isLinuxHeadless() {
 				if err := verifyRemoteAdminCurrentPassword(caller, body.CurrentPassword, "非本机修改访问密码或局域网访问开关时，请输入当前访问密码", "修改远程访问设置需要管理员登录"); err != nil {

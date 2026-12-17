@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -146,7 +147,12 @@ func TestPermissionMatrix(t *testing.T) {
 			}
 		}
 	}
-	if _, err := f.reg.Do(context.Background(), lan, "t.local", nil); err == nil || err.Error() != LocalOnlyMsg("打开目录仅支持在本机操作") {
+	// 期望的两份完整文字写死（不调 LocalOnlyMsg 算：平台分派写反了也查得出来）
+	wantLocal := "打开目录仅支持在本机操作"
+	if runtime.GOOS == "linux" {
+		wantLocal = "打开目录仅支持在经 SSH 转发打开的管理页里操作"
+	}
+	if _, err := f.reg.Do(context.Background(), lan, "t.local", nil); err == nil || err.Error() != wantLocal {
 		t.Errorf("仅本机的提示应用操作自己的说法：%v", err)
 	}
 	if _, err := f.reg.Do(context.Background(), ui, "t.none", nil); CodeOf(err) != 404 {

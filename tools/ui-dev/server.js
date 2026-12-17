@@ -63,6 +63,10 @@ function validateDesktopPasswordMock(pw) {
   if (Buffer.byteLength(pw, "utf8") > 72) return "访问密码不能超过 72 字节（避免 bcrypt 静默截断）";
   return "";
 }
+// 「仅本机」的说法按平台换（同后端 ops.LocalOnlyMsg）：Windows 上原样，Linux 上说经 SSH 转发打开的管理页
+function localOnlyMsgMock(state, msg) {
+  return state && (state.headless || state.platform === "linux") ? msg.replace("仅支持在本机", "仅支持在经 SSH 转发打开的管理页里") : msg;
+}
 function isValidRemoteAdoptDirMock(dir, state) {
   const raw = String(dir || "").trim();
   if (!raw) return false;
@@ -2327,7 +2331,10 @@ let worldSeq = 0; // 检测、计划、任务、恢复点的编号：整个进�
 const worldId = prefix => prefix + (0x5a31c0 + (++worldSeq) * 0x1f3d).toString(16);
 const WORLD_IMPORT_STEPS = ["核对地图和服务器", "复制地图到暂存区", "停服并占用这台服务器", "换上新地图", "完成"];
 const WORLD_RESTORE_STEPS = ["占用这台服务器", "换回旧地图", "核对"];
-const WORLD_LOCAL_MSG = "选本机的地图文件夹只能在这台电脑上操作；在别的设备上请上传地图的 ZIP 压缩包";
+// 同后端 catalog 的 worldScanLocalMsgFor：这句的措辞和「仅支持在本机」不同，按平台另写
+const worldLocalMsg = state => state && (state.headless || state.platform === "linux")
+  ? "填服务器上的地图路径仅支持在经 SSH 转发打开的管理页里操作；在别的设备上请上传地图的 ZIP 压缩包"
+  : "选本机的地图文件夹只能在这台电脑上操作；在别的设备上请上传地图的 ZIP 压缩包";
 const WORLD_BUKKIT = new Set(["paper", "purpur", "leaves", "folia", "mohist", "banner"]); // 旧版本里世界分三个文件夹的核心
 const WORLD_XSS = `<img src=x onerror="window.__wixss=1">`;
 // 初始数据里只有「机械动力整合包」导入过地图（新的在前）：最近一次，能换回；更早的一次，要先换回最近那次才轮得到它；
@@ -2562,7 +2569,7 @@ async function worldHandler(state, req, res, p, m) {
   }
   const b = await readBody(req);
   if (p === "/api/world/scan") {
-    if (!authOf(state, req).local) return err(res, 403, WORLD_LOCAL_MSG), true;
+    if (!authOf(state, req).local) return err(res, 403, worldLocalMsg(state)), true;
     const pth = String(b.path || "").trim();
     if (!/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(pth)) return err(res, 400, "请选一个完整的路径"), true;
     if (w.scanFail) return err(res, 500, w.scanFail), true;
@@ -3237,7 +3244,7 @@ async function toolboxHandler(state, req, res, p, m) {
     const { fields, files } = toolboxMultipart(raw, req.headers["content-type"]);
     let meta = {};
     try { meta = JSON.parse(fields.meta || "{}"); } catch { return err(res, 400, "皮肤包配置格式不对"); }
-    if (String(meta.destDir || "").trim() && !authOf(state, req).local) return err(res, 403, "保存到本机指定文件夹仅支持在本机操作（远程管理时请直接点击下载）");
+    if (String(meta.destDir || "").trim() && !authOf(state, req).local) return err(res, 403, localOnlyMsgMock(state, "保存到本机指定文件夹仅支持在本机操作（远程管理时请直接点击下载）"));
     const prev = tbPreviewSkins(meta);
     if (prev.error) return err(res, 400, prev.error);
     if (prev.conflicts.length) return err(res, 400, `默认皮肤槽位 ${prev.conflicts[0].slotId} 存在冲突，请先决定保留哪一位`);
@@ -3309,7 +3316,7 @@ async function toolboxHandler(state, req, res, p, m) {
   }
   if (p === "/api/toolbox/mrpack/build" && m === "POST") {
     const b = await readBody(req);
-    if (String(b.destDir || "").trim() && !authOf(state, req).local) return err(res, 403, "保存到本机指定文件夹仅支持在本机操作（远程管理时请直接点击下载）");
+    if (String(b.destDir || "").trim() && !authOf(state, req).local) return err(res, 403, localOnlyMsgMock(state, "保存到本机指定文件夹仅支持在本机操作（远程管理时请直接点击下载）"));
     const r = tbPreviewMrpack(state, b);
     if (r.error) return err(res, 400, r.error);
     if (!r.downloadCount && !r.overrideCount) return err(res, 400, "清单里还没有任何模组，请先加入几个模组再生成");
@@ -4412,13 +4419,13 @@ function handler(state, ui, portOf) {
       if (p === "/api/cores") return ok(res, CORES);
       if (p === "/api/config" && m === "PUT") {
         const b = await readBody(req);
-        if (("serversDir" in b || "backupsDir" in b) && !callerLocal) return err(res, 403, "存放文件夹仅支持在本机修改");
+        if (("serversDir" in b || "backupsDir" in b) && !callerLocal) return err(res, 403, localOnlyMsgMock(state, "存放文件夹仅支持在本机修改"));
         const touchFrps = ("frpsAddr" in b) || ("frpsPort" in b) || ("frpsToken" in b) || ("frpsTokenClear" in b);
         if (touchFrps && !callerCanManage) return err(res, 403, "自建 frps 设置仅支持在本机或由远程管理员修改");
         if ("defenderAsk" in b && !callerLocal) return err(res, 403, "安全中心排除项设置仅支持在本机修改");
         const touchTos = ("tosAccepted" in b) || ("tosVersion" in b) || ("onboarded" in b);
         if (touchTos && !callerCanManage) return err(res, 403, "协议与首次使用设置仅支持在本机或由远程管理员修改");
-        if ("updateRepo" in b && !callerLocal && state.headless) return err(res, 403, "自定义更新仓库仅支持在本机修改");
+        if ("updateRepo" in b && !callerLocal && state.headless) return err(res, 403, localOnlyMsgMock(state, "自定义更新仓库仅支持在本机修改"));
         if ("allowRemoteJavaAgent" in b) return err(res, 403, "远程加载 Java 代理开关不能通过网页修改");
         if ("listenLan" in b && isRemoteSwitchLocked(state)) {
           return err(res, 403, "当前已配置反向代理或公网访问模式，不能在网页中切换远程开关；请在服务器命令行执行 minedeck config --listen-mode 修改并重启服务");
