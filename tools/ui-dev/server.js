@@ -8190,7 +8190,8 @@ function sfVoiceView(state, i, req) {
     config: { found, port, voiceHost: mi.voiceHost || "", path },
     port: found ? (port === -1 ? sfPort(i) : port) : 24454, portFrom: found ? "config" : "default",
     ask: sfState(state).ask[i.name] || "",
-    music: MUSIC_CORES.includes(i.core) && state.platform !== "linux", bridge: !!mi.bridge, // 同后端 musicshare.Voice：Linux 上不开放音乐共享
+    // 同后端 musicshare.Voice：Linux 上不开放音乐共享；装没装桥接模组另算，核心支持就照实报（Linux 上也报）
+    music: MUSIC_CORES.includes(i.core) && state.platform !== "linux", bridge: MUSIC_CORES.includes(i.core) && !!mi.bridge,
     remote: ms.remote, local, canManage,
   };
   if (game) {

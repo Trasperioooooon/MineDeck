@@ -291,6 +291,40 @@ func TestVoiceAsk(t *testing.T) {
 	}
 }
 
+// 能不能用音乐共享和装没装桥接模组分开报：Linux 上不开放音乐共享（Music 为 false），但已经装着的（比如从 Windows 搬过来的）
+// 照实报已装；Windows 上两样都和原来一样。
+func TestVoiceMusicAndBridgeSeparate(t *testing.T) {
+	for _, c := range []struct {
+		goos      string
+		supported bool
+		want      bool
+	}{
+		{"windows", true, true}, {"windows", false, false},
+		{"darwin", true, true},
+		{"linux", true, false}, {"linux", false, false},
+	} {
+		if got := musicShareOn(c.goos, c.supported); got != c.want {
+			t.Errorf("%s 支持=%v：能不能用音乐共享应为 %v，实际 %v", c.goos, c.supported, c.want, got)
+		}
+	}
+
+	e := newEnv(t)
+	if v, err := e.s.Voice(instName); err != nil || v.Bridge {
+		t.Fatalf("还没装桥接模组：%+v %v", v, err)
+	}
+	e.addSVC()
+	if _, err := e.s.InstallBridge(instName, bridge.VariantMain); err != nil {
+		t.Fatal(err)
+	}
+	wantMusic := true
+	if runtime.GOOS == "linux" {
+		wantMusic = false
+	}
+	if v, err := e.s.Voice(instName); err != nil || !v.Bridge || v.Music != wantMusic {
+		t.Fatalf("装好以后：应报已装、音乐共享 %v，实际 %+v %v", wantMusic, v, err)
+	}
+}
+
 func (f *fakeInst) setPort(name string, port int) {
 	f.mu.Lock()
 	f.infos[name].Port = port
