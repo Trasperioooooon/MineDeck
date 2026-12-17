@@ -116,7 +116,7 @@ function splitPathParts(p) {
 export function mount(ctx) {
   const st = {
     local: true,
-    headless: false,
+    headless: !!appInfo.value?.headless, // 已经知道是 Linux 的：打开文件夹的键一开始就不建
     base: "D:\\MineDeck",
     serversRoot: "D:\\MineDeck\\servers",
     backupsRoot: "D:\\MineDeck\\backups",
@@ -137,15 +137,31 @@ export function mount(ctx) {
     const pickable = which !== "base";
     const hdSpan = h("span", { class: "hd" });
     const tlSpan = h("span", { class: "tl" });
-    const openBtn = h("button", {
-      type: "button",
-      class: "k-btn-ico",
-      "data-ss": "open",
-      "data-w": which,
-      "aria-label": `打开${NAME[which]}`,
-      "data-tip": "打开文件夹",
-      html: icon("share"),
-    });
+    // 打开文件夹：Linux（无界面版）上整颗不进页面（作者 12-16 定），平台晚到时 paint 里拿掉
+    const makeOpenBtn = () => {
+      const b = h("button", {
+        type: "button",
+        class: "k-btn-ico",
+        "data-ss": "open",
+        "data-w": which,
+        "aria-label": `打开${NAME[which]}`,
+        "data-tip": "打开文件夹",
+        html: icon("share"),
+      });
+      b.addEventListener("click", e => {
+        e.stopPropagation();
+        if (!st.local || st.headless) return;
+        ctx.run(async () => {
+          try {
+            await ctx.api.post("/api/openpath", { path: currentPath() });
+          } catch (err) {
+            toastErr("打开文件夹失败", err);
+          }
+        });
+      });
+      return b;
+    };
+    let openBtn = st.headless ? null : makeOpenBtn();
     const resetBtn = pickable
       ? h("button", {
           type: "button",
@@ -253,18 +269,6 @@ export function mount(ctx) {
       });
     }
 
-    openBtn.addEventListener("click", e => {
-      e.stopPropagation();
-      if (!st.local) return;
-      ctx.run(async () => {
-        try {
-          await ctx.api.post("/api/openpath", { path: currentPath() });
-        } catch (err) {
-          toastErr("打开文件夹失败", err);
-        }
-      });
-    });
-
     function paint() {
       const p = currentPath();
       const [hd, tl] = splitPathParts(p);
@@ -307,11 +311,17 @@ export function mount(ctx) {
       } else {
         setTip(box, p);
       }
-      openBtn.hidden = st.headless;
+      if (st.headless && openBtn) { // 平台晚到：建过的拿掉
+        openBtn.remove();
+        openBtn = null;
+      } else if (!st.headless && !openBtn) {
+        openBtn = makeOpenBtn();
+        box.insertBefore(openBtn, resetBtn); // 位置同原来：在「恢复默认」前面（没有它时放最后）
+      }
       if (which === "base") setTip(lbSpan, st.headless ? DESC_BASE_LINUX : DESC.base);
-      if (!st.local) {
+      if (openBtn && !st.local) {
         setHold(openBtn, REMOTE());
-      } else {
+      } else if (openBtn) {
         setHold(openBtn, "");
         setTip(openBtn, "打开文件夹");
       }
