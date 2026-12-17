@@ -29,6 +29,8 @@ module.exports = {
     t.eq(await page.locator(".imp-zone").count(), 0, "Linux 上不出选文件夹的大块");
     t.eq(await page.locator(browse).count(), 0, "Linux 上不出「浏览文件夹」");
     t.eq(await page.$eval("#imp-adopt-path", el => el.disabled), false, "路径框照样能填");
+    t.ok((await page.textContent("#imp-adopt-linux-hint")).includes("/var/lib/minedeck/imports/MyServer"), "路径框底下说填什么（不留一大块空白）");
+    t.eq(await page.locator("#imp-adopt-linux-hint").count(), 1, "Linux 本机打开时有这句");
 
     await page.fill("#imp-adopt-path", "/var/lib/minedeck/imports/realsrv");
     await page.click("#imp-adopt-scan-btn");
