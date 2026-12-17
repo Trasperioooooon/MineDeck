@@ -59,14 +59,21 @@ func find(r Report, rule string) *Finding {
 }
 
 // 13 类样本全部认出来，而且只认出这一类（不串到别的规则）；设计文档 §5.3 的 13 类都有样本。
+// 文件名带 -linux 的是 Linux 上的日志，按 Linux 来认（有的写法只在 Linux 上认，见 javaMissingLibRes）。
 func TestPositiveSamples(t *testing.T) {
 	files, _ := filepath.Glob("testdata/positive/*.log")
 	if len(files) < 13 {
 		t.Fatalf("样本太少：%d", len(files))
 	}
+	old := hostOS
+	t.Cleanup(func() { hostOS = old })
 	covered := map[string]bool{}
 	for _, f := range files {
 		want, _, _ := strings.Cut(filepath.Base(f), "@")
+		hostOS = old
+		if strings.Contains(filepath.Base(f), "-linux.") {
+			hostOS = "linux"
+		}
 		rep := Analyze(input(t, f))
 		got := rulesOf(rep)
 		if !slices.Equal(got, []string{want}) {
@@ -905,6 +912,9 @@ func TestCoreBroken(t *testing.T) {
 // Linux 上 Java 的库缺了：启动器报「Error: failed …/libjvm.so, because …」（前面一行 dl failure）、动态链接器报
 // 「error while loading shared libraries: libjvm.so」，同 Windows 的 jvm.dll、java.dll 一样认成 Java 无法启动。
 func TestJavaBrokenLinuxLibs(t *testing.T) {
+	old := hostOS
+	t.Cleanup(func() { hostOS = old })
+	hostOS = "linux"
 	for _, c := range []struct{ line, part string }{
 		{"Error: failed /opt/jdk-21/lib/server/libjvm.so, because /opt/jdk-21/lib/server/libjvm.so: cannot open shared object file: No such file or directory", "libjvm.so"},
 		{"Error: dl failure on line 542: /opt/jdk-21/lib/server/libjvm.so: cannot open shared object file", "libjvm.so"},
@@ -926,6 +936,42 @@ func TestJavaBrokenLinuxLibs(t *testing.T) {
 	// 不是 Java 自己的库：不认
 	if f := find(Analyze(Input{Lines: []string{"error while loading shared libraries: libfoo.so: cannot open shared object file"}, Core: "paper"}), "java-broken"); f != nil {
 		t.Errorf("别的库不该认成 Java 坏了：%+v", f)
+	}
+}
+
+// 「缺 Java 自己的库」认哪几种写法，按系统分：Windows 上只认原来那几种开头（could not find、Failed to load、loading:）
+// 和 Windows 的文件名，Linux 的「failed」「dl failure」、动态链接器那句、.so 的库名一概不认；Linux 上两边的都认，
+// 但「failed」开头配 Windows 的文件名也不认。同一条日志在两个系统下各查一遍。
+func TestJavaMissingLibByOS(t *testing.T) {
+	old := hostOS
+	t.Cleanup(func() { hostOS = old })
+	cases := []struct {
+		line         string
+		windows, lin bool
+	}{
+		{"Error: could not find java.dll", true, true},
+		{`Error: Failed to load C:\Program Files\Java\jdk-21\bin\server\jvm.dll`, true, true},
+		{"Error: loading: jvm.cfg", true, true},
+		{"Error: failed to copy jvm.dll", false, false},
+		{"Error: dl failure on line 542: jvm.dll", false, false},
+		{"Error: failed /opt/jdk-21/lib/server/libjvm.so, because /opt/jdk-21/lib/server/libjvm.so: cannot open shared object file", false, true},
+		{"Error: dl failure on line 542: /opt/jdk-21/lib/server/libjvm.so: cannot open shared object file", false, true},
+		{"java: error while loading shared libraries: libjvm.so: cannot open shared object file: No such file or directory", false, true},
+		{"Error: could not find libjava.so", false, true},
+		{"error while loading shared libraries: libfoo.so: cannot open shared object file", false, false},
+	}
+	for _, goos := range []string{"windows", "linux"} {
+		hostOS = goos
+		for _, c := range cases {
+			want := c.windows
+			if goos == "linux" {
+				want = c.lin
+			}
+			f := find(Analyze(Input{Lines: []string{c.line}, Core: "paper", JavaMajor: 21, JavaPath: "/usr/lib/jvm/java-21-openjdk-amd64/bin/java"}), "java-broken")
+			if (f != nil) != want {
+				t.Errorf("%s 上 %q：应%s认成 Java 无法启动，结果 %+v", goos, c.line, map[bool]string{true: "", false: "不"}[want], f)
+			}
+		}
 	}
 }
 

@@ -688,15 +688,26 @@ var hostOS = runtime.GOOS
 
 var (
 	javaMissingJVMRe = regexp.MustCompile("(?i)Error:\\s*missing\\s+`[^']+'\\s+JVM\\s+at\\s+`([^']+)'")
-	// 缺的是 Java 自己的库：Windows 上报「could not find java.dll」这类；Linux 的启动器报「Error: failed …/libjvm.so, because …」
-	// （前面常有一行「Error: dl failure on line N」），动态链接器报「error while loading shared libraries: libjvm.so: …」
-	// （同 java/check.go 的 missingFileRe 认的那几种）。只取文件名。
-	javaMissingDLLRe   = regexp.MustCompile(`(?i)(?:Error:\s*(?:could not find|Failed to load|loading:|failed\s|dl failure).*?|error while loading shared libraries:\s*)(jvm\.dll|java\.dll|jvm\.cfg|libjvm\.so|libjava\.so)`)
+	// 缺的是 Java 自己的库：Windows 上报「could not find java.dll」这类（所有系统都认这一条，Windows 上只认它，一个字不改）。只取文件名。
+	javaMissingDLLRe = regexp.MustCompile(`(?i)Error:\s*(?:could not find|Failed to load|loading:).*?(jvm\.dll|java\.dll|jvm\.cfg)`)
+	// Linux 另外认：启动器报「Error: failed …/libjvm.so, because …」（前面常有一行「Error: dl failure on line N」），
+	// 动态链接器报「error while loading shared libraries: libjvm.so: …」（同 java/check.go 的 missingFileRe 认的那几种）。
+	// 只认 Linux 上的库名：「failed」「dl failure」这两种开头很宽，不能拿去认别的文件。见 javaMissingLibRes。
+	javaMissingSoRe    = regexp.MustCompile(`(?i)(?:Error:\s*(?:could not find|Failed to load|loading:|failed\s|dl failure).*?|error while loading shared libraries:\s*)(libjvm\.so|libjava\.so)`)
 	javaMissingCfgRe   = regexp.MustCompile("(?i)Error:\\s*could not open\\s+`([^']*jvm\\.cfg)'")
 	javaVMInitRe       = regexp.MustCompile(`Error occurred during initialization of VM`)
 	javaVMCorruptRe    = regexp.MustCompile(`(?i)Unable to load native library|Failed setting boot class path|java/lang/NoClassDefFoundError:\s*java/lang/Object|jimage|lib[\\/]modules`)
 	javaPortablePathRe = regexp.MustCompile(`(?i)runtimes[\\/]java-(\d+)`)
 )
+
+// javaMissingLibRes 「缺 Java 自己的库」按系统认哪几种写法：Windows（和别的系统）只认原来那一条；Linux 先认它，再认 Linux 的库名。
+// 调用时按 hostOS 取（测试里改 hostOS，同一条日志在两边各查一遍）。
+func javaMissingLibRes(goos string) []*regexp.Regexp {
+	if goos == "linux" {
+		return []*regexp.Regexp{javaMissingDLLRe, javaMissingSoRe}
+	}
+	return []*regexp.Regexp{javaMissingDLLRe}
+}
 
 func ruleJavaBroken(c *ruleCtx) *Finding {
 	var hit []int
@@ -717,10 +728,13 @@ func ruleJavaBroken(c *ruleCtx) *Finding {
 		}
 	}
 	if len(hit) == 0 {
-		if idx := c.find(javaMissingDLLRe); len(idx) > 0 {
-			hit = append(hit, idx...)
-			if m := javaMissingDLLRe.FindStringSubmatch(c.ls[idx[0]].text); m != nil {
-				missingPart = m[1]
+		for _, re := range javaMissingLibRes(hostOS) {
+			if idx := c.find(re); len(idx) > 0 {
+				hit = append(hit, idx...)
+				if m := re.FindStringSubmatch(c.ls[idx[0]].text); m != nil {
+					missingPart = m[1]
+				}
+				break
 			}
 		}
 	}
