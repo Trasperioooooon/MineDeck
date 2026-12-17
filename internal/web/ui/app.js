@@ -65,6 +65,10 @@ function localOnly(s) {
 const linuxFirewallCmds = (port, proto = "tcp") => [`sudo ufw allow ${port}/${proto}`, `sudo firewall-cmd --permanent --add-port=${port}/${proto} && sudo firewall-cmd --reload`];
 /* Linux 上密钥用数据目录里的 secret.key 加密（作者 12-16 定的说法） */
 const KEY_LINUX = "加密保存，换机器或 secret.key 丢失后需要重填";
+/* Linux 上弹不出选文件夹的框、服务也只许写数据目录：存放位置只显示，不给「浏览…」，底下写这一句（作者 12-16 定，同新界面 path-name.js 的 LINUX_ROOT_NOTE） */
+const ROOT_LINUX = "Linux 版的服务器放在数据目录里";
+/* Linux 上的「浏览…」：不出（选文件夹的框弹不出来），别的系统照旧（作者 12-16 定） */
+const browseBtn = html => isLinuxHost() ? "" : html;
 function apiHeaders(method, withJsonCT, extra) {
   const m = String(method || "GET").toUpperCase();
   const h = {};
@@ -1523,7 +1527,7 @@ async function deleteInstance(info) {
       const dir = info.dir || "";
       const local = await api("/api/app").then(a => a.local !== false).catch(() => true); // 从局域网打开时打不开主机上的文件夹
       toast(`已把「${name}」移出列表。文件夹还在：${dir}`, false, undefined, {
-        actions: dir && local ? [{ label: "打开文件夹", aria: `打开「${name}」的文件夹`,
+        actions: dir && local && !isLinuxHost() ? [{ label: "打开文件夹", aria: `打开「${name}」的文件夹`, // Linux 上打不开服务器上的文件夹
           onClick: () => api("/api/openpath", { method: "POST", body: { path: dir } }).catch(e => toastErr("无法打开文件夹", e)) }] : [],
       });
     }
@@ -1606,8 +1610,8 @@ function instanceBrokenCardHTML(b, n, enter, curLocal) {
       <div class="inst-head"><span style="color:var(--warning-text);flex:none;display:inline-flex;align-items:center">${icon("warn")}</span><div class="inst-title"><div class="inst-name">${esc(b.folder)}</div><div class="inst-sub">设置文件无法读取</div></div><span class="badge warn">无法读取</span></div>
       <div class="inst-fail" style="margin-top:4px" title="${esc(b.reason)}">${icon("warn")}<span style="-webkit-line-clamp:unset">${esc(`这台服务器的设置文件读不出来：${b.reason}`)}</span></div>
       <div class="inst-actions">
-        ${curLocal ? `<button type="button" class="btn sm" data-open-broken="${esc(b.id)}" aria-label="打开文件夹 ${esc(b.folder)}">${icon("folder")} 打开文件夹</button>`
-          : `<span class="hint">请到主机上打开这个文件夹，检查或修复 instance.json</span>`}
+        ${curLocal && !isLinuxHost() ? `<button type="button" class="btn sm" data-open-broken="${esc(b.id)}" aria-label="打开文件夹 ${esc(b.folder)}">${icon("folder")} 打开文件夹</button>`
+          : `<span class="hint">${isLinuxHost() ? "在服务器上检查或修复这个文件夹里的 instance.json" : "请到主机上打开这个文件夹，检查或修复 instance.json"}</span>`}
       </div>
     </div>`;
 }
@@ -1751,7 +1755,8 @@ async function renderInstances() {
       if (act === "copy") { copyFlash(b, b.dataset.addr, "已复制连接地址：" + b.dataset.addr); return; }
       if (act === "more") {
         dropMenu(b, [
-          { header: "打开文件夹" }, ...folderItems(info), { sep: true },
+          // Linux 上打不开服务器上的文件夹：打开文件夹那一组连同分隔线都不出（作者 12-16 定）
+          ...(isLinuxHost() ? [] : [{ header: "打开文件夹" }, ...folderItems(info), { sep: true }]),
           ...instMoreItems(info, () => { lastSig = ""; draw(); }), // 详情页头的「···」也是这两项（R06）
         ]);
         return;
@@ -2214,12 +2219,12 @@ async function drawImport() {
       <label class="field full"><span>存放位置</span>
         <div class="row" style="gap:8px">
           <input type="text" id="im-root" readonly style="flex:1;cursor:default;background:var(--surface-2)" aria-label="存放位置">
-          <button type="button" class="btn" id="im-browse">${icon("folder")} 浏览…</button>
-        </div></label>
+          ${browseBtn(`<button type="button" class="btn" id="im-browse">${icon("folder")} 浏览…</button>`)}
+        </div>${isLinuxHost() ? `<div class="hint" style="margin-top:6px">${ROOT_LINUX}。</div>` : ""}</label>
       <label class="field full"><span>本地来源文件夹（可选）</span>
         <div class="row" style="gap:8px">
           <input type="text" id="im-src" style="flex:1" placeholder="整合包配套的服务器文件夹（可选）" aria-label="本地来源文件夹" value="${esc(fill ? fill.src : "")}">
-          <button type="button" class="btn" id="im-src-browse" aria-label="浏览本地来源文件夹">${icon("folder")} 浏览…</button>
+          ${browseBtn(`<button type="button" class="btn" id="im-src-browse" aria-label="浏览本地来源文件夹">${icon("folder")} 浏览…</button>`)}
         </div>
         <div class="hint" style="margin-top:6px">优先使用此文件夹里的同名文件补全缺失项（跳过线上校验）；还是没装上的文件，导入完成后在任务页、或者这台服务器的详情页里逐个处理。</div></label>
       <div class="field"><label class="switch"><input type="checkbox" id="im-online"${on("online", false)}><span class="sw"></span>
@@ -2246,11 +2251,11 @@ async function drawImport() {
   renderMemoryControl($("#im-mem-mount"), { sliderId: "im-mem", min: 2048, max: maxMem, value: fill ? fill.mem : defMem, totalMb: app.ramMb, availMb: app.availRamMb, hint: "推荐分配 6 GB 以上" });
   const imUpdateRoot = () => { $("#im-root").value = imRoot || app.serversRoot || "程序文件夹\\servers"; };
   imUpdateRoot();
-  $("#im-browse").onclick = async () => {
+  if ($("#im-browse")) $("#im-browse").onclick = async () => { // Linux 上没有这颗（打不开选择框），下同
     try { const r = await api("/api/pickdir", { method: "POST" }); if (gen === viewGen && r.path) { imRoot = r.path; imUpdateRoot(); toast("已选择：" + r.path); } }
     catch (e) { toastErr("无法选择存放位置", e); }
   };
-  $("#im-src-browse").onclick = async () => {
+  if ($("#im-src-browse")) $("#im-src-browse").onclick = async () => {
     try { const r = await api("/api/pickdir", { method: "POST" }); if (!stale(gen) && r.path) { $("#im-src").value = r.path; toast("已选择：" + r.path); } }
     catch (e) { toastErr("无法选择本地来源文件夹", e); }
   };
@@ -2331,8 +2336,8 @@ function transferExportModal(info) {
         <span><span class="sw-label">完整模式</span><div class="sw-desc">把服务端核心也一起打包；不勾则对方导入时自动重新下载（包更小）</div></span></label>
       <label class="field" style="margin-top:12px"><span>导出到哪个文件夹</span>
         <div class="row" style="gap:8px">
-          <input type="text" id="tr-dest" spellcheck="false" autocomplete="off" style="flex:1" aria-label="导出文件夹" placeholder="默认：程序数据文件夹 \\ cache \\ transfer">
-          <button type="button" class="btn" id="tr-browse">${icon("folder")} 浏览…</button>
+          <input type="text" id="tr-dest" spellcheck="false" autocomplete="off" style="flex:1" aria-label="导出文件夹" placeholder="${isLinuxHost() ? "默认：程序数据文件夹 / cache / transfer" : "默认：程序数据文件夹 \\ cache \\ transfer"}">
+          ${browseBtn(`<button type="button" class="btn" id="tr-browse">${icon("folder")} 浏览…</button>`)}
         </div>
         <div class="field-err" id="tr-dest-err"></div>
       </label>
@@ -2364,7 +2369,7 @@ function transferExportModal(info) {
     $("#tr-err-more").onclick = () => showErrDetail(raw);
   };
   $("#tr-cancel").onclick = close;
-  $("#tr-browse").onclick = async () => {
+  if ($("#tr-browse")) $("#tr-browse").onclick = async () => {
     try { const r = await api("/api/pickdir", { method: "POST" }); if (r.path) { $("#tr-dest").value = r.path; destErr(""); formErr(null); } }
     catch (e) { toastErr("无法选择导出文件夹", e); }
   };
@@ -2399,12 +2404,13 @@ function transferExportModal(info) {
       // 找不到这个文件夹时给「新建并导出」；是个文件、打不开时让人另选；没填（用默认位置）时是默认位置建不起来
       if (mkdir) destErr(esc(e.message));
       else if (dest && e.message.includes("找不到这个文件夹")) {
-        destErr(`导出文件夹不可用：找不到这个文件夹。点「新建并导出」由 MineDeck 建好它再导出（只建最后一级，上一级文件夹要已经在），或者点「浏览…」选一个已有的文件夹。
+        destErr(`导出文件夹不可用：找不到这个文件夹。点「新建并导出」由 MineDeck 建好它再导出（只建最后一级，上一级文件夹要已经在），${isLinuxHost() ? "或者换一个已有的文件夹" : "或者点「浏览…」选一个已有的文件夹"}。
           <div class="tr-mkdir-row"><button type="button" class="btn sm" id="tr-mkdir">${icon("folder")} 新建并导出</button></div>`);
         $("#tr-mkdir").onclick = () => go(true);
       } else if (/导出(?:目录|文件夹)不可用/.test(e.message)) {
-        destErr(dest ? "导出文件夹不可用：这个位置不是一个文件夹，或者打不开。点「浏览…」另选一个文件夹，原因看「详情」。"
-          : "导出文件夹不可用：默认位置（程序数据文件夹里的 cache\\transfer）建不起来。点「浏览…」另选一个文件夹，原因看「详情」。");
+        const another = isLinuxHost() ? "请另填一个文件夹" : "点「浏览…」另选一个文件夹"; // Linux 上没有「浏览…」
+        destErr(dest ? `导出文件夹不可用：这个位置不是一个文件夹，或者打不开。${another}，原因看「详情」。`
+          : `导出文件夹不可用：默认位置（程序数据文件夹里的 ${isLinuxHost() ? "cache/transfer" : "cache\\transfer"}）建不起来。${another}，原因看「详情」。`);
         formErr(e);
       } else if (/导出(?:目录|文件夹)不能放在/.test(e.message)) destErr(esc(e.message));
       else formErr(e);
@@ -2507,9 +2513,9 @@ async function drawTransfer() {
         <label class="field full"><span>存放位置</span>
           <div class="row" style="gap:8px">
             <input type="text" id="tp-root" readonly style="flex:1;cursor:default;background:var(--surface-2)" aria-label="存放位置">
-            <button type="button" class="btn" id="tp-browse">${icon("folder")} 浏览…</button>
+            ${browseBtn(`<button type="button" class="btn" id="tp-browse">${icon("folder")} 浏览…</button>`)}
           </div>
-          <div class="hint">${s.full ? "完整模式：包里有核心，导入时不再下载。" : "瘦身包：导入时下载核心。"}</div></label>
+          <div class="hint">${isLinuxHost() ? ROOT_LINUX + "。" : ""}${s.full ? "完整模式：包里有核心，导入时不再下载。" : "瘦身包：导入时下载核心。"}</div></label>
       </div>
       <div class="eula-box">
         <label class="switch"><input type="checkbox" id="tp-eula"><span class="sw"></span>
@@ -2527,7 +2533,7 @@ async function drawTransfer() {
     }
     const trUpdateRoot = () => { $("#tp-root").value = trapRoot || app.serversRoot || "程序文件夹\\servers"; };
     trUpdateRoot();
-    $("#tp-browse").onclick = async () => {
+    if ($("#tp-browse")) $("#tp-browse").onclick = async () => { // Linux 上没有这颗（打不开选择框）
       try { const r = await api("/api/pickdir", { method: "POST" }); if (!stale(gen) && r.path) { trapRoot = r.path; trUpdateRoot(); } }
       catch (e) { toastErr("无法选择存放位置", e); }
     };
@@ -2850,7 +2856,7 @@ async function drawWizard() {
         <label class="field full"><span>存放位置</span>
           <div class="row" style="gap:8px">
             <input type="text" id="f-root" readonly style="flex:1;cursor:default;background:var(--surface-2)" aria-label="存放位置">
-            <button type="button" class="btn" id="f-browse">${icon("folder")} 浏览…</button>
+            ${browseBtn(`<button type="button" class="btn" id="f-browse">${icon("folder")} 浏览…</button>`)}
           </div>
           <div class="hint" id="f-path"></div>
         </label>
@@ -2915,12 +2921,14 @@ async function drawWizard() {
     const updateRoot = () => {
       $("#f-root").value = curRoot();
       const slug = clientSlug($("#f-name").value.trim());
+      // 路径分隔符跟着存放位置走（Linux 上是 /）；Linux 上没有「浏览」，说放在数据目录里
+      const sep = curRoot().includes("/") && !curRoot().includes("\\") ? "/" : "\\";
       $("#f-path").innerHTML = slug
-        ? `将创建于：<b>${esc(curRoot())}\\${esc(slug)}</b>${wiz.root ? "" : "（可点「浏览」改到其他盘）"}`
-        : `将创建于：<b>${esc(curRoot())}\\server-创建时的日期和时间</b>（比如 server-${stamp()}）。名称里没有英文字母或数字，文件夹就按创建时间起名；服务器在 MineDeck 里照样叫你起的名字。`;
+        ? `将创建于：<b>${esc(curRoot())}${sep}${esc(slug)}</b>${wiz.root ? "" : isLinuxHost() ? `（${ROOT_LINUX}）` : "（可点「浏览」改到其他盘）"}`
+        : `将创建于：<b>${esc(curRoot())}${sep}server-创建时的日期和时间</b>（比如 server-${stamp()}）。名称里没有英文字母或数字，文件夹就按创建时间起名；服务器在 MineDeck 里照样叫你起的名字。`;
     };
     $("#f-name").oninput = updateRoot;
-    $("#f-browse").onclick = async () => {
+    if ($("#f-browse")) $("#f-browse").onclick = async () => { // Linux 上没有这颗（打不开选择框）
       try { const r = await api("/api/pickdir", { method: "POST" }); if (gen === viewGen && r.path) { wiz.root = r.path; updateRoot(); toast("已选择：" + r.path); } }
       catch (e) { toastErr("无法选择存放位置", e); }
     };
@@ -3403,12 +3411,12 @@ async function renderTaskPage(taskId) {
   const paintFoot = t => {
     const K = kindOf(t), success = t.ended && !t.error, cancelled = t.ended && !!t.cancelled;
     const canEdit = t.ended && !success && formDrafts.has(taskId);
-    const openDir = success && K.openDir && t.result && isLocal;
+    const openDir = success && K.openDir && t.result && isLocal && !isLinuxHost(); // Linux 上打不开服务器上的文件夹
     const dlTransfer = success && t.kind === "transfer-out" && t.result && !isLocal && isRemoteAdmin;
     // 导入整合包留下了没装上的文件的清单：服务器文件夹里的「导入待决清单.txt」，在处理面板上点了「跳过」的也还记在里面
     // （导入时就没装进来的那些列在上面的「没有装进来」告警里，不在这份清单里）。原版服没有插件 / 模组页，点了跳过以后
     // 详情页也不再提，给个打开服务器文件夹的按钮，导入完了也找得回来（A46）。只在本机（后端也只认本机）
-    const openList = success && panel && t.result && isLocal;
+    const openList = success && panel && t.result && isLocal && !isLinuxHost();
     $("#t-foot").innerHTML = `
       ${success ? `<a class="btn primary" href="${K.href(t.result, t)}">${icon("check")} ${esc(typeof K.go === "function" ? K.go(t) : K.go)}</a>` : ""}
       ${dlTransfer ? `<a class="btn" id="t-dl-transfer" href="/api/transfer/download/${encodeURIComponent(taskId)}" download>${icon("download")} 下载交接包</a><span class="hint">远程下载缓存保留 24 小时</span>` : ""}
@@ -4197,7 +4205,7 @@ async function renderDetail(name, path = "console") {
       // 不说一声的话，人会以为列出来的就在那里，点「打开」看到空文件夹还以为备份丢了（回访走查 11-16）
       const olds = [...new Set((list || []).filter(b => b.elsewhere && b.dir).map(b => b.dir))];
       const oldNote = olds.map(d => `<div class="bk-old">${icon("folder")}<span>另有 <b>${(list || []).filter(b => b.elsewhere && b.dir === d).length}</b> 份是改存放位置以前做的，还在原来的文件夹 <span class="mono">${esc(d)}</span>，照常能还原、删除</span>` +
-        (local ? `<button type="button" class="btn sm ghost" data-bk-open-old="${esc(d)}" aria-label="打开原来的备份文件夹 ${esc(d)}">${icon("folder")} 打开</button>` : "") + `</div>`).join("");
+        (local && !isLinuxHost() ? `<button type="button" class="btn sm ghost" data-bk-open-old="${esc(d)}" aria-label="打开原来的备份文件夹 ${esc(d)}">${icon("folder")} 打开</button>` : "") + `</div>`).join(""); // Linux 上打不开服务器上的文件夹
       body.innerHTML = `
         <div class="bk-now" id="bk-now">${icon("globe")}<span>${nowText}</span>${mapLink}</div>
         <div class="row" style="margin-bottom:10px;flex-wrap:wrap">
@@ -4206,7 +4214,7 @@ async function renderDetail(name, path = "console") {
         </div>
         <div class="bk-where" id="bk-where">
           <span>${olds.length ? "新的备份放在" : "备份放在"} <span class="mono" id="bk-dir">${esc(info.backupDir || "")}</span></span>
-          ${local && info.backupDir ? `<button type="button" class="btn sm ghost" id="bk-open">${icon("folder")} 打开</button>` : ""}
+          ${local && info.backupDir && !isLinuxHost() ? `<button type="button" class="btn sm ghost" id="bk-open">${icon("folder")} 打开</button>` : ""}
           <span class="sep">·</span><span id="bk-keep" title="手动备份包括「立即备份世界」和还原前自动留的那份；定时备份是定时任务做的备份（标签「定时」）。两类分开计数，互不挤占。">手动备份保留最近 <b>${keep}</b> 份，定时备份保留最近 <b>${skeep}</b> 份（所有服务器共用）</span>
           <a class="quiet-link" href="#/settings/storage" id="bk-keep-link">到左下角软件「设置 → 存储位置」里改</a>
         </div>
@@ -4316,7 +4324,7 @@ async function renderDetail(name, path = "console") {
       $("#ad-h").textContent = `已安装的${what}`;
       $("#ad-count").textContent = mods.length ? `${dir} 文件夹里共 ${mods.length} 个${off ? `，${off} 个已停用` : ""}` : "";
       $("#ad-note").textContent = (mods.length ? `停用是把文件改名成 .jar.disabled，服务器不再加载它，随时能启用；删除是把文件移进服务器文件夹里的 .minedeck\\已删除\\${dir}，想要回来就从那里挪回 ${dir} 文件夹。改动在下次启动时生效。` : "") +
-        (label === "插件和模组" ? `${mods.length ? " " : ""}plugins 文件夹里的插件没有列在这里，可以用页头的「打开文件夹 → 插件」查看。` : "");
+        (label === "插件和模组" ? `${mods.length ? " " : ""}plugins 文件夹里的插件没有列在这里${isLinuxHost() ? "。" : "，可以用页头的「打开文件夹 → 插件」查看。"}` : ""); // Linux 上页头没有「打开文件夹」
       $("#ad-list").innerHTML = mods.length ? `<div class="group has-ico">${mods.map(m => {
         const t = titleOf(m);
         return `<div class="row-item ad-item${m.disabled ? " off" : ""}" data-file="${esc(m.file)}"><div class="ri-head"><span class="ri-ico">${icon(info.kind === "proxy" || MDModCart.nounOf(info.core) === "插件" ? "plug" : "package")}</span>
@@ -4367,7 +4375,7 @@ async function renderDetail(name, path = "console") {
         const r = await api(`${modsApi}/delete`, { method: "POST", body: { file } });
         const local = await api("/api/app").then(a => a.local !== false).catch(() => true); // 从局域网打开时打不开主机上的文件夹
         toast(`已删除 ${file}：移进了服务器文件夹里的 ${r.movedTo}`, false, undefined, {
-          actions: local && r.dir ? [{ label: "打开文件夹", aria: `打开放删除文件的文件夹 ${name}`,
+          actions: local && r.dir && !isLinuxHost() ? [{ label: "打开文件夹", aria: `打开放删除文件的文件夹 ${name}`, // Linux 上打不开服务器上的文件夹
             onClick: () => api(`/api/instances/${enc}/opendir?sub=${encodeURIComponent(r.dir)}`, { method: "POST" }).catch(e => toastErr("无法打开文件夹", e)) }] : [],
         });
       } catch (e) { toastErr(`无法删除 ${file}`, e); }
@@ -4382,7 +4390,7 @@ async function renderDetail(name, path = "console") {
 
   } else if (view === "common") {
     if (info.kind === "proxy") {
-      body.innerHTML = `<div class="sub">代理端的监听端口和后端服务器列表在配置文件里：Velocity 是 velocity.toml，Waterfall 是 config.yml，第一次启动后生成。用「打开文件夹」修改。</div>`;
+      body.innerHTML = `<div class="sub">代理端的监听端口和后端服务器列表在配置文件里：Velocity 是 velocity.toml，Waterfall 是 config.yml，第一次启动后生成。${isLinuxHost() ? "在服务器上直接编辑。" : "用「打开文件夹」修改。"}</div>`; // Linux 上页头没有「打开文件夹」
       return;
     }
     let data;
@@ -5641,10 +5649,12 @@ function setDownload(body, info) {
 }
 
 /* — 存储位置 — */
-function storageRow(ico, title, path, desc, pick) { // 三行都有「打开」「更改…」：名字带上是哪个目录
+function storageRow(ico, title, path, desc, pick) { // 三行都有「打开」「更改…」：名字带上是哪个目录；Linux 上这两颗都不出（作者 12-16 定）
+  const linux = isLinuxHost();
   return riRow({ ico, title, sub: esc(desc), key: path || "", right: `
-      <button class="btn sm" data-open="${esc(path || "")}" aria-label="打开${esc(title)}">${icon("folder")} 打开</button>
-      ${pick ? `<button class="btn sm" data-pick="${pick}" aria-label="更改${esc(title)}…">更改…</button>
+      ${linux ? "" : `<button class="btn sm" data-open="${esc(path || "")}" aria-label="打开${esc(title)}">${icon("folder")} 打开</button>`}
+      ${pick && !linux ? `<button class="btn sm" data-pick="${pick}" aria-label="更改${esc(title)}…">更改…</button>` : ""}
+      ${pick ? `
       <button class="btn sm ghost icon-only" data-reset="${pick}" title="恢复默认文件夹" aria-label="恢复默认的${esc(title)}">${icon("refresh")}</button>` : ""}` });
 }
 /* 存储位置（R15、R16、R20、U29）：
@@ -5702,7 +5712,7 @@ function setStorage(body, info) {
         { ico: true }) +
       (same ? `<div class="warn-card" id="st-same" role="status"><div class="wc-title">${icon("warn")} 服务器和备份放在了同一个文件夹</div>
         <div class="wc-note">这样也能用，但备份会和服务器文件夹混在一起，不好找；硬盘坏了，服务器和备份会一起没了。建议给备份另选一个文件夹，最好在另一块硬盘上。</div></div>` : "") +
-      `<div class="hint">更改存放文件夹只能在这台电脑上操作；用手机远程管理时，需要到主机上更改。</div>` +
+      `<div class="hint">${isLinuxHost() ? "Linux 版的服务器和备份放在数据目录里。" : "更改存放文件夹只能在这台电脑上操作；用手机远程管理时，需要到主机上更改。"}</div>` +
       settingsHead("备份保留份数", "手动备份和定时备份分开计数，各留各的份数，互不挤占。") +
       group(riRow({ ico: "camera", title: "每台服务器保留几份手动备份",
         attrs: `id="set-backup-keep" title="管手动备份：「立即备份世界」和 AI 助手做的备份，以及还原前自动留的那份。定时任务做的备份按下一项计数。"`,

@@ -237,7 +237,7 @@ window.MDCompanion = (() => {
         sub: c.page ? `${esc(c.license || "")}${c.license ? " · " : ""}从 Modrinth 下载这个版本` : "MineDeck 内置，不在 Modrinth 上：从服务器的 mods 文件夹里把这个文件发给好友",
         key: c.file || "",
         right: c.page ? `<a class="btn sm" href="${esc(c.page)}" target="_blank" rel="noopener" aria-label="${esc(c.name)} 的下载页">${icon("link")} 下载页</a>`
-          : v.local ? `<button class="btn sm" id="cp-mods-dir">${icon("folder")} 打开 mods 文件夹</button>` : "" }));
+          : v.local && !isLinuxHost() ? `<button class="btn sm" id="cp-mods-dir">${icon("folder")} 打开 mods 文件夹</button>` : "" })); // Linux 上打不开服务器上的文件夹（作者 12-16 定）
       rows.push(riRow({ ico: "users", title: "复制给好友的说明", sub: "要装哪几个、去哪里下载；复制后直接发出去即可。",
         right: `<button class="btn sm" id="cp-copy-guide">${icon("copy")} 复制</button>` }));
       box.innerHTML = group(rows.join(""), { ico: true });

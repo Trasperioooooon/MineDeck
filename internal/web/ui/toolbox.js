@@ -218,7 +218,7 @@ window.MDToolbox = (() => {
               <span>同步保存到本机文件夹（可选）</span>
               <div class="row">
                 <input type="text" id="sp-destdir" value="" placeholder="留空只提供浏览器下载；选填本机目录可一步存盘" aria-label="同步保存皮肤包的本机文件夹路径" maxlength="400">
-                <button type="button" class="btn sm" id="sp-pickdir" aria-label="浏览皮肤包保存文件夹">${icon("folder")} 浏览…</button>
+                ${browseBtn(`<button type="button" class="btn sm" id="sp-pickdir" aria-label="浏览皮肤包保存文件夹">${icon("folder")} 浏览…</button>`)}
               </div>
             </label>
           </div>
@@ -577,7 +577,7 @@ window.MDToolbox = (() => {
       schedulePreview(0);
     };
 
-    pickDirBtn.onclick = async () => {
+    if (pickDirBtn) pickDirBtn.onclick = async () => { // Linux 上没有这颗（打不开选择框），路径照样能手填
       try {
         const r = await api("/api/pickdir", { method: "POST" });
         if (!stale(gen) && r && r.path) {
@@ -847,7 +847,7 @@ window.MDToolbox = (() => {
               <span>同步保存到本机文件夹（可选）</span>
               <div class="row">
                 <input type="text" id="mp-destdir" value="" placeholder="留空只提供浏览器下载；选填本机目录可一步存盘" aria-label="同步保存整合包的本机文件夹路径" maxlength="400">
-                <button type="button" class="btn sm" id="mp-pickdir" aria-label="浏览整合包保存文件夹">${icon("folder")} 浏览…</button>
+                ${browseBtn(`<button type="button" class="btn sm" id="mp-pickdir" aria-label="浏览整合包保存文件夹">${icon("folder")} 浏览…</button>`)}
               </div>
             </label>
           </div>
@@ -1198,7 +1198,7 @@ window.MDToolbox = (() => {
     mcIn.onchange = () => { touched.add(mcIn); st.mc = mcIn.value; scheduleSaveDraft(); mountDraftCart(); };
     incCfgEl.onchange = () => scheduleSaveDraft();
     destIn.oninput = () => { st.destDir = destIn.value; };
-    pickDirBtn.onclick = async () => {
+    if (pickDirBtn) pickDirBtn.onclick = async () => { // Linux 上没有这颗（打不开选择框），路径照样能手填
       try {
         const r = await api("/api/pickdir", { method: "POST" });
         if (!stale(gen) && r && r.path) { destIn.value = r.path; st.destDir = r.path; }
