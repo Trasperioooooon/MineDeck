@@ -9966,6 +9966,32 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       "Windows 的防火墙命令：" + JSON.stringify(win));
   });
 
+  // Codex r2 第 10 条：启动时已经知道是 Linux，进到页面里再取一次 /api/app 失败了，也不退回 Windows 的说法和键；
+  // Windows 本机窗口同样失败时，「打开」照旧在（本机与否照启动时取到的）
+  await run("页面里再取 /api/app 失败：Linux 上启动与内存页仍说 run.sh、没有「打开」；Windows 本机「打开」照旧在", async () => {
+    const mState = b => page.evaluate(x => fetch("/__mock/state", { method: "POST", body: JSON.stringify(x) }).then(r => r.json()).then(j => j.data), b);
+    const abort = r => r.abort();
+    const jvmOf = async () => {
+      await page.route("**/api/app", abort); // 启动已经取过了：这以后页面里再取都失败
+      try {
+        await page.evaluate(h => { location.hash = h; }, `#/inst/${encodeURIComponent("生存服 · 朋友")}/settings/jvm`);
+        await page.waitForSelector("#jm-dir");
+        return await page.evaluate(() => ({ open: !!$("#jm-dir-open"), hint: [...document.querySelectorAll("#tab-body .hint")].map(e => e.textContent).find(s => s.includes("自己启动时")) || "" }));
+      } finally { await page.unroute("**/api/app", abort); }
+    };
+    try {
+      await mState({ instReset: true, platform: "linux", headless: true, base: "/var/lib/minedeck", local: true });
+      await page.goto(url("#/instances")); await settle();
+      const lin = await jvmOf();
+      assert(!lin.open && lin.hint.includes("./run.sh") && !lin.hint.includes("run.bat"), "Linux：" + JSON.stringify(lin));
+    } finally {
+      await mState({ instReset: true, platform: "windows", headless: false, base: "", local: true });
+    }
+    await page.goto(url("#/instances")); await settle();
+    const win = await jvmOf();
+    assert(win.open && win.hint.includes("run.bat"), "Windows 本机：" + JSON.stringify(win));
+  });
+
   await run("全程无页面报错", async () => { assert(errors.length === 0, errors.slice(0, 3).join(" | ")); });
 
   await browser.close();

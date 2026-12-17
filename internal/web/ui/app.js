@@ -5076,7 +5076,7 @@ async function renderPolicyTab(body, name, gen, appInfo) {
    「设置 → 内网穿透」的 frpcStepsTip。info 是 /api/app 的结果：base 是程序数据文件夹，拿不到时写成相对的说法；
    Linux 上没有安全软件隔离文件这回事，「无故消失」那句换成重新启动会重新下载 */
 function natfrpFrpcSteps(info) {
-  const linux = !!info && info.platform === "linux";
+  const linux = isLinuxHost(); // 平台用启动时取到的：这一页的 /api/app 没取到（info 为 null）时也不退回 Windows 的说法
   const base = (info && info.base) || "";
   const sep = linux || (base.includes("/") && !base.includes("\\")) ? "/" : "\\";
   const sub = ["runtimes", "frpc", "natfrp"].join(sep);
