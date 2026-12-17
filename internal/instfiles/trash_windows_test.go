@@ -1,6 +1,7 @@
 package instfiles
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -50,4 +51,29 @@ func TestFileMgrPurgeDoesNotFollowJunction(t *testing.T) {
 		t.Fatal("带联接的那一批应当被挤掉")
 	}
 	checkOutside("清理旧批次")
+}
+
+// 恢复时来源要实际在这一批里面：这一批里的文件夹被换成了指到服务器文件夹外面的目录联接，恢复拒绝，外面的东西不被挪进来。
+func TestFileMgrRestoreRefusesJunctionInBatch(t *testing.T) {
+	dir := newServerDir(t, map[string]string{"d/x.txt": "x"})
+	outside := t.TempDir()
+	put(t, outside, map[string]string{"x.txt": "外面的文件"})
+	s := openSpace(t, dir, false, false)
+	b, err := s.Delete([]string{"d"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inBatch := filepath.Join(dir, ".minedeck", "已删除", "文件", b.ID, batchFiles, "d")
+	if err := os.Rename(inBatch, inBatch+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	junction(t, inBatch, outside)
+	_, err = openSpace(t, dir, false, false).Restore(b.ID)
+	wantErr(t, "这一批里的文件夹换成了指到外面的联接", err, 400, "指到了别处")
+	if exists(filepath.Join(dir, "d")) {
+		t.Error("不该放回任何东西")
+	}
+	if readText(t, filepath.Join(outside, "x.txt")) != "外面的文件" {
+		t.Error("外面的文件不该被动")
+	}
 }

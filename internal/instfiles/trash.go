@@ -41,6 +41,11 @@ var batchIDRe = regexp.MustCompile(`^\d{8}-\d{6}\.\d{3}-\d+(\.part)?$`)
 // stalePart 没做完的一批多久没动过才当成上次做到一半程序没了留下的、照常列出来（能恢复、能彻底删除）。
 const stalePart = time.Hour
 
+// partBusy 这一批是不是还在做（「编号.part」，一小时内动过）。列清单、按编号恢复和彻底删除都把它当成不存在。
+func partBusy(name string, mod time.Time) bool {
+	return strings.HasSuffix(name, partSuffix) && time.Since(mod) < stalePart
+}
+
 var batchSeq atomic.Uint64
 
 // trashNow 取当前时间，测试里换成递增的时钟。
@@ -109,6 +114,9 @@ func (b *batch) add(t *Target) error {
 	b.meta.Items = append(b.meta.Items, t.RealRel)
 	b.meta.Count++
 	b.meta.Size += size
+	// 挪进 files 下面更深的地方不会更新这一批文件夹自己的修改时间：手动碰一下，做得久的一批不会做到一半就被当成上次留下的
+	now := time.Now()
+	_ = os.Chtimes(b.dir, now, now)
 	return nil
 }
 
@@ -224,7 +232,7 @@ func (s *Space) batches() []Batch {
 			continue
 		}
 		if strings.HasSuffix(e.Name(), partSuffix) { // 还在做的一批不列；一小时以上没动的是上次做到一半留下的，照常列出来
-			if info, err := e.Info(); err != nil || time.Since(info.ModTime()) < stalePart {
+			if info, err := e.Info(); err != nil || partBusy(e.Name(), info.ModTime()) {
 				continue
 			}
 		}
@@ -335,6 +343,9 @@ func (s *Space) batchDir(id string) (string, error) {
 	}
 	if !linkmode.IsPlainDirInfo(st) {
 		return "", ops.Errorf(400, "最近删除里的这一批不对，没有动")
+	}
+	if partBusy(id, st.ModTime()) {
+		return "", ops.Errorf(404, "最近删除里没有这一批（可能还在删除中）")
 	}
 	return dir, nil
 }
