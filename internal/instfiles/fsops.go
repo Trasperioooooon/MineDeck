@@ -120,6 +120,13 @@ func (s *Space) planRename(rel, name string) (t *Target, to string, hold Hold, e
 	if why != "" {
 		return nil, "", "", ops.Errorf(400, "%s", why)
 	}
+	if t.IsDir() {
+		why, h3 := s.treeWhy(t.Abs, joinRel(d.RealRel, name))
+		if why != "" {
+			return nil, "", "", ops.Errorf(400, "%s", why)
+		}
+		h2 = h2.merge(h3)
+	}
 	base := filepath.Base(t.Abs)
 	if !strings.EqualFold(base, name) { // 只改大小写的不算重名
 		if hit, ok := Sibling(d.Abs, name); ok {
@@ -222,6 +229,13 @@ func (s *Space) planMove(paths []string, toRel string) (items []*Target, dest *T
 			return nil, nil, "", ops.Errorf(400, "%s：%s", t.Rel, why)
 		}
 		hold = hold.merge(h)
+		if t.IsDir() {
+			why, h = s.treeWhy(t.Abs, joinRel(dest.RealRel, filepath.Base(t.Abs)))
+			if why != "" {
+				return nil, nil, "", ops.Errorf(400, "%s：%s", t.Rel, why)
+			}
+			hold = hold.merge(h)
+		}
 	}
 	return items, dest, hold, nil
 }

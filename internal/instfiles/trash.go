@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/inst"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/ops"
 )
@@ -31,10 +32,14 @@ var TrashKeep = 10
 const (
 	batchMeta    = "batch.json"
 	batchFiles   = "files"
-	batchMetaMax = 1 << 20
+	batchMetaMax = 8 << 20 // 一批最多 MaxBatch 项、每项最长 4096 字
+	partSuffix   = ".part" // 还没做完的一批：做完改成正式的编号，「最近删除」里不列、不清理（见 batches）
 )
 
-var batchIDRe = regexp.MustCompile(`^\d{8}-\d{6}\.\d{3}-\d+$`)
+var batchIDRe = regexp.MustCompile(`^\d{8}-\d{6}\.\d{3}-\d+(\.part)?$`)
+
+// stalePart 没做完的一批多久没动过才当成上次做到一半程序没了留下的、照常列出来（能恢复、能彻底删除）。
+const stalePart = time.Hour
 
 var batchSeq atomic.Uint64
 
@@ -53,7 +58,8 @@ type Batch struct {
 
 type batch struct {
 	s    *Space
-	dir  string // 这一批的文件夹
+	dir  string // 这一批的文件夹（做的过程中是「编号.part」，close 时改成正式的编号）
+	root string
 	meta Batch
 }
 
@@ -81,11 +87,13 @@ func (s *Space) newBatch(why string) (*batch, error) {
 	}
 	now := trashNow()
 	id := fmt.Sprintf("%s-%06d", now.Format("20060102-150405.000"), batchSeq.Add(1)%1000000) // 序号补零：同一毫秒里的几批按字符串排也是先后对的
-	dir := filepath.Join(root, id)
+	// 先建「编号.part」：做到一半的一批不出现在「最近删除」里，不会被别的窗口恢复、彻底删除，也不会被清理旧批次带走
+	// （2026-12-17 Codex 复审：上传覆盖第一份旧文件就建了批次，后面的还在传时那一批就能被动）
+	dir := filepath.Join(root, id+partSuffix)
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		return nil, fsErr("建放已删除文件的文件夹失败", err)
 	}
-	return &batch{s: s, dir: dir, meta: Batch{ID: id, At: now.Format(time.RFC3339), Why: why, Items: []string{}}}, nil
+	return &batch{s: s, dir: dir, root: root, meta: Batch{ID: id, At: now.Format(time.RFC3339), Why: why, Items: []string{}}}, nil
 }
 
 // add 把 t 整项挪进这一批（按真实路径放，恢复时放回真实的位置）。
@@ -114,6 +122,10 @@ func (b *batch) close() error {
 	if err := atomicfile.Write(filepath.Join(b.dir, batchMeta), data, 0o644); err != nil {
 		return fsErr("记下删除记录失败", err)
 	}
+	if err := renameNoReplace(b.dir, filepath.Join(b.root, b.meta.ID)); err != nil {
+		return fsErr("记下删除记录失败", err) // 东西都在「编号.part」里，过一小时照样列出来能恢复
+	}
+	b.dir = filepath.Join(b.root, b.meta.ID)
 	b.s.pruneTrash()
 	return nil
 }
@@ -211,6 +223,11 @@ func (s *Space) batches() []Batch {
 		if !e.IsDir() || linkmode.IsLink(e.Type()) || !batchIDRe.MatchString(e.Name()) {
 			continue
 		}
+		if strings.HasSuffix(e.Name(), partSuffix) { // 还在做的一批不列；一小时以上没动的是上次做到一半留下的，照常列出来
+			if info, err := e.Info(); err != nil || time.Since(info.ModTime()) < stalePart {
+				continue
+			}
+		}
 		out = append(out, s.readBatch(filepath.Join(root, e.Name()), e.Name()))
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].ID > out[b].ID })
@@ -220,10 +237,15 @@ func (s *Space) batches() []Batch {
 // readBatch 读一批的记录；读不出来时按 files 下面的第一层（及根上的那几项）凑一份。
 func (s *Space) readBatch(dir, id string) Batch {
 	b := Batch{ID: id, Items: []string{}}
-	if f, err := os.Open(filepath.Join(dir, batchMeta)); err == nil {
+	meta := filepath.Join(dir, batchMeta)
+	if st, err := os.Lstat(meta); err != nil || !st.Mode().IsRegular() {
+		meta = "" // 不是普通文件（被换成了链接）：不读，按文件夹里实际有的凑
+	}
+	if f, err := os.Open(meta); meta != "" && err == nil {
 		data, _ := io.ReadAll(io.LimitReader(f, batchMetaMax))
 		f.Close()
-		if json.Unmarshal(data, &b) == nil && b.ID == id {
+		if json.Unmarshal(data, &b) == nil && (b.ID == id || b.ID+partSuffix == id) {
+			b.ID = id
 			if b.Items == nil {
 				b.Items = []string{}
 			}
@@ -329,18 +351,31 @@ func (s *Space) planRestore(id string) (string, *Batch, []restoreItem, Hold, err
 	if err != nil {
 		return "", nil, nil, "", err
 	}
+	realDir, err := inst.RealPathStrict(dir)
+	if err != nil {
+		return "", nil, nil, "", ops.Errorf(400, "查不清最近删除里这一批实际在哪里，没有恢复")
+	}
 	b := s.readBatch(dir, id)
 	var items []restoreItem
 	var hold Hold
 	for _, rel := range b.Items {
 		clean, err := CleanRel(rel)
 		if err != nil || clean == "" {
-			continue
+			return "", nil, nil, "", ops.Errorf(400, "这一批的记录不对（%s），没有恢复", rel)
 		}
 		src := filepath.Join(dir, batchFiles, filepath.FromSlash(clean))
 		st, err := os.Lstat(src)
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			continue // 这一项已经不在了（手动挪走过）
+		}
+		if err != nil { // 在、却读不了（被占用、没权限）：不当它不在，不然恢复完会连它一起把这一批删掉
+			return "", nil, nil, "", ops.Errorf(400, "读不了最近删除里的 %s：%v", clean, err)
+		}
+		// 来源实际要在这一批里面：中间哪一级被换成了指到别处的联接，就不经它挪东西（2026-12-17 Codex 复审）
+		for _, p := range []string{src, filepath.Dir(src)} {
+			if real, err := inst.RealPathStrict(p); err != nil || !inst.InsideReal(realDir, real) {
+				return "", nil, nil, "", ops.Errorf(400, "最近删除里的 %s 指到了别处，没有恢复", clean)
+			}
 		}
 		parent, err := s.Resolve(parentOf(clean))
 		if err != nil {
@@ -355,13 +390,30 @@ func (s *Space) planRestore(id string) (string, *Batch, []restoreItem, Hold, err
 		}
 		name := path.Base(clean)
 		why, h := s.NewName(parent, name)
-		if why != "" && why != "请输入名称" {
+		if why != "" {
 			return "", nil, nil, "", ops.Errorf(400, "%s：%s", clean, why)
 		}
 		hold = hold.merge(h)
+		// 代理端主配置（根上的 forwarding.secret、velocity.toml、config.yml）原位置已经有一份：不加编号放回去。
+		// 加了编号的副本按文件身份认不出是主配置，局域网就能读到旧的密钥（2026-12-17 Codex 复审）
+		if parent.RealRel == "" && proxyMainName(name) {
+			if hit, ok := Sibling(parent.Abs, name); ok {
+				return "", nil, nil, "", ops.Errorf(409, "原位置已有 %s，请先处理现在的这一份再恢复", hit)
+			}
+		}
 		items = append(items, restoreItem{src: src, parent: parent, name: name, dir: st.IsDir()})
 	}
 	return dir, &b, items, hold, nil
+}
+
+// proxyMainName 是不是代理端根目录主配置的名字（不分大小写）。
+func proxyMainName(name string) bool {
+	for _, spec := range ops.ProxyMainFiles {
+		if strings.EqualFold(spec.Name, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // PlanRestore 恢复一批之前查规矩。
@@ -370,7 +422,8 @@ func (s *Space) PlanRestore(id string) (Hold, error) {
 	return h, err
 }
 
-// Restore 把一批放回原来的位置；原位置已有同名的加编号。都放回去以后删掉这一批的文件夹。
+// Restore 把一批放回原来的位置；原位置已有同名的加编号（代理端主配置除外，见 planRestore）。
+// 只有这一批里的东西都放回去了才删掉这一批的文件夹；还有没放回去的（中途出错、读不了），这一批留着，报错说还剩几项。
 func (s *Space) Restore(id string) ([]Moved, error) {
 	dir, _, items, _, err := s.planRestore(id)
 	if err != nil {
@@ -392,10 +445,29 @@ func (s *Space) Restore(id string) ([]Moved, error) {
 		}
 		out = append(out, Moved{From: joinRel(it.parent.Rel, it.name), To: joinRel(it.parent.Rel, name)})
 	}
-	if err := removeTree(s, dir); err != nil {
-		return out, nil // 都放回去了，只剩空文件夹和记录没删掉：下次列出来是空的一批，可以彻底删除
+	if left := leftovers(filepath.Join(dir, batchFiles)); left > 0 {
+		return out, ops.Errorf(409, "已恢复 %d 项；还有 %d 项没能恢复，留在最近删除里", len(out), left)
 	}
+	_ = removeTree(s, dir) // 都放回去了：只剩空文件夹和记录，删不掉下次列出来是空的一批，可以彻底删除
 	return out, nil
+}
+
+// leftovers 一批的 files 文件夹里还剩几样东西（文件、链接；空文件夹不算）。
+func leftovers(files string) int {
+	n := 0
+	_ = filepath.WalkDir(files, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if p != files {
+				n++ // 读不了的也算还在
+			}
+			return nil
+		}
+		if p != files && (!d.IsDir() || linkmode.IsLink(d.Type())) {
+			n++
+		}
+		return nil
+	})
+	return n
 }
 
 // Purge 彻底删除一批。返回这一批有几项。

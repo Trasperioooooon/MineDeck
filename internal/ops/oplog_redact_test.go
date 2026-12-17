@@ -291,3 +291,19 @@ func TestOpLogTopLevelKeyAlwaysMasked(t *testing.T) {
 		t.Errorf("脱敏结果：\n%s\n应为：\n%s", all, strings.Join(want, "\n"))
 	}
 }
+
+// 键名带引号的写法（TOML 的 "forwarding-secret" = …、YAML 的 'forwarding-secret': …）也遮，没改的那一行保存时照原文写回。
+func TestRedactQuotedForwardingSecretKey(t *testing.T) {
+	for _, in := range []string{
+		"\"forwarding-secret\" = \"abc123\"\nbind = \"0.0.0.0:25577\"\n",
+		"'forwarding-secret': abc123\nbind: x\n",
+	} {
+		out := RedactForwardingSecretText(in)
+		if strings.Contains(out, "abc123") {
+			t.Errorf("带引号的键没有遮：%q", out)
+		}
+		if back := RestoreUnchangedForwardingSecrets(in, out); back != in {
+			t.Errorf("没改的那一行应照原文写回：%q", back)
+		}
+	}
+}

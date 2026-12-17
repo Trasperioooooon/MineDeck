@@ -159,7 +159,7 @@ func (s *Space) incomingWhy(dest *Target, name string) (why string, hold Hold) {
 	if ownWhy(real) != "" {
 		return "MineDeck 的内部文件，不能覆盖或放入", ""
 	}
-	if s.levelBad || s.worldSelf(real) {
+	if s.levelBad || s.isWorld(real) {
 		if s.Running {
 			if s.levelBad {
 				return whyLevelLive, ""
@@ -252,6 +252,9 @@ type placer struct {
 	taken map[string]bool
 	over  *batch // 覆盖掉的旧东西放进这一批（第一次覆盖时才开）
 
+	// WorldTouched 真的往存档里放了东西（上传按目标往大里占了存档的位，没放进存档的话做完不清 WorldFrom）
+	WorldTouched bool `json:"-"`
+
 	Saved   []string `json:"saved"`
 	Skipped []string `json:"skipped"`
 	Renamed []Moved  `json:"renamed"`
@@ -301,6 +304,9 @@ func (p *placer) place(tmp, rel string, size int64) error {
 	}
 	if !heldEnough(p.held, need) {
 		return ops.Errorf(409, "%s：服务器的状态变了，没有放入，请刷新后重试", final)
+	}
+	if need == inst.FilesWorldHold {
+		p.WorldTouched = true
 	}
 	t, err := p.s.Resolve(joinRel(p.dest.Rel, final))
 	if err != nil {
@@ -352,6 +358,9 @@ func (p *placer) mkdir(rel string) error {
 	}
 	if !heldEnough(p.held, need) {
 		return ops.Errorf(409, "%s：服务器的状态变了，没有建这个文件夹，请刷新后重试", final)
+	}
+	if need == inst.FilesWorldHold {
+		p.WorldTouched = true
 	}
 	t, err := p.s.Resolve(joinRel(p.dest.Rel, final))
 	if err != nil {

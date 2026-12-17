@@ -316,10 +316,19 @@ func TestFileMgrNestedLevelName(t *testing.T) {
 			t.Errorf("开着时 %s 应当只读：%q", rel, why)
 		}
 	}
+	// 2026-12-17 起开着服时带 level.dat 的文件夹一律算存档（开着服改了 level-name，进程用的还是启动时那一个，见 Space.isWorld），
+	// 所以 worlds/other、world 开着服时也只读；没有 level.dat 的照常能改
 	for _, rel := range []string{"worlds/other", "world"} {
-		if why, _ := run.ItemWrite(resolve(t, run, rel)); why != "" {
-			t.Errorf("开着时 %s 不是在用的存档，照常能改：%q", rel, why)
+		if why, _ := run.ItemWrite(resolve(t, run, rel)); why != whyWorldLive {
+			t.Errorf("开着时带 level.dat 的 %s 也只读：%q", rel, why)
 		}
+	}
+	if why, _ := run.ItemWrite(resolve(t, run, "worlds/main_nether/DIM-1")); why != whyWorldLive {
+		t.Errorf("worlds/main_nether 里面的照样只读：%q", why)
+	}
+	stopOther := openSpace(t, dir, false, false)
+	if why, hold := stopOther.ItemWrite(resolve(t, stopOther, "worlds/other")); why != "" || hold != "" {
+		t.Errorf("停着时 worlds/other 不是配置里的存档，照常能改、不用占位：%q %q", why, hold)
 	}
 	_, err := run.Delete([]string{"worlds"})
 	wantErr(t, "开着时删含有存档的 worlds", err, 400, whyWorldLive)

@@ -15,7 +15,8 @@ import (
 )
 
 // forwardingSecretKey 行内转发密钥的键和分隔符。值另外量，双引号里的 \" 不能当成结束。
-var forwardingSecretKey = regexp.MustCompile(`(?i)forwarding[-_]secret\s*[:=]\s*`)
+// 键名可以带引号（TOML 的 "forwarding-secret" = …、YAML 的 'forwarding-secret': …），引号也要认（2026-12-17 Codex 复审）。
+var forwardingSecretKey = regexp.MustCompile(`(?i)forwarding[-_]secret["']?\s*[:=]\s*`)
 
 // Record 操作记录的一行（设计文档 §3.4）。
 type Record struct {

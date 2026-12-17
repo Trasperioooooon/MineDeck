@@ -172,6 +172,9 @@ func (c *cat) filesTask(caller ops.Caller, name, title, label string, plan func(
 
 // ---- 编辑区 ----
 
+// undoReadMax 恢复上一份时另存现在这一份最多读多大。
+const undoReadMax = 64 << 20
+
 // textEncoding 给界面看的编码名。
 func textEncoding(f textFormat) string {
 	switch {
@@ -509,6 +512,9 @@ func (c *cat) filesMgrOps() {
 				if err != nil {
 					return nil, err
 				}
+				if int64(len(data)) > instfiles.EditMax { // 存进去以后自己就打不开了（2026-12-17 Codex 复审）
+					return nil, ops.Errorf(413, "保存后超过 %d MB，无法在此编辑，没有保存", instfiles.EditMax>>20)
+				}
 				if realInside(i.Dir, backupDir(i)) != nil {
 					return nil, ops.Errorf(400, "放配置备份的文件夹指到了服务器文件夹外面，或者查不清在哪里，没有修改")
 				}
@@ -566,7 +572,7 @@ func (c *cat) filesMgrOps() {
 				if err != nil {
 					return nil, ops.Wrap(500, err)
 				}
-				raw, err := s.ReadAll(t, instfiles.EditMax)
+				raw, err := s.ReadAll(t, undoReadMax) // 现在这一份比编辑区的上限大（别处改大了）也照样能恢复成上一份
 				if err != nil {
 					return nil, err
 				}
@@ -751,7 +757,15 @@ func (c *cat) filesMgrOps() {
 				return nil, err
 			}
 			ch, _, err := s.UnzipCheck(p.Path, p.To)
-			return ch, err
+			if err != nil {
+				return nil, err
+			}
+			// 解压前核对的样子照 API.md：大小叫 size，放不进来的那几条用 path（上传前核对是 total、name）
+			refused := make([]map[string]string, 0, len(ch.Refused))
+			for _, r := range ch.Refused {
+				refused = append(refused, map[string]string{"path": r.Name, "why": r.Why})
+			}
+			return map[string]any{"to": ch.To, "count": ch.Count, "size": ch.Total, "conflicts": ch.Conflicts, "refused": refused}, nil
 		},
 	})
 	c.reg.Register(&ops.Op{
@@ -824,8 +838,12 @@ func (c *cat) filesMgrOps() {
 				return nil, ops.Errorf(400, "只能经上传接口调用")
 			}
 			return c.filesDo(caller, p.Inst, func(s *instfiles.Space) (instfiles.Hold, error) { return s.PlanUpload(p.Path) },
-				func(_ *inst.Instance, s *instfiles.Space) (any, error) {
+				func(i *inst.Instance, s *instfiles.Space) (any, error) {
 					res, err := s.Upload(ctx, p.Path, p.Mode, next)
+					// 上传开始时不知道要传什么，按目标往大里占了存档的位；一个文件都没放进存档，放位时不清「当前世界从哪份备份还原」
+					if s.Held == inst.FilesWorldHold && (res == nil || !res.WorldTouched) {
+						c.Mgr.WorldUnchanged(i)
+					}
 					if res == nil {
 						return nil, err
 					}

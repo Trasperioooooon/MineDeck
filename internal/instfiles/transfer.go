@@ -98,8 +98,31 @@ func (s *Space) planCopy(paths []string, toRel string) ([]*Target, *Target, Hold
 			return nil, nil, "", ops.Errorf(400, "%s：%s", t.Rel, why)
 		}
 		hold = hold.merge(h)
+		if t.IsDir() {
+			why, h = s.treeWhy(t.Abs, joinRel(dest.RealRel, filepath.Base(t.Abs)))
+			if why != "" {
+				return nil, nil, "", ops.Errorf(400, "%s：%s", t.Rel, why)
+			}
+			hold = hold.merge(h)
+		}
 	}
 	return items, dest, hold, nil
+}
+
+// recheckDest 长的复制、压缩写完要放到目标文件夹之前，再走一遍路径关：拷的这段时间里目标文件夹可能被换成了指到别处的联接、
+// 被挪走，或者变成了放不进东西的地方（2026-12-17 Codex 复审）。
+func (s *Space) recheckDest(dest *Target) error {
+	d, err := s.Resolve(dest.Rel)
+	if err != nil {
+		return err
+	}
+	if !d.IsDir() || lower(d.RealRel) != lower(dest.RealRel) {
+		return ops.Errorf(409, "目标文件夹 %s 变了，没有放入", dest.Rel)
+	}
+	if why, _ := s.IntoWrite(d); why != "" {
+		return ops.Errorf(400, "%s", why)
+	}
+	return nil
 }
 
 // PlanCopy 复制之前查规矩。
@@ -174,6 +197,9 @@ func (s *Space) Copy(ctx context.Context, paths []string, toRel string, progress
 		src := filepath.Join(tmpRoot, base)
 		if _, err := os.Lstat(src); err != nil {
 			continue // 整项都跳过了（比如只有一份转发密钥）
+		}
+		if err := s.recheckDest(dest); err != nil {
+			return res, err
 		}
 		name := Numbered(dest.Abs, base, t.IsDir(), taken)
 		if err := renameNoReplace(src, filepath.Join(dest.Abs, name)); err != nil {
@@ -400,6 +426,9 @@ func (s *Space) Compress(ctx context.Context, paths []string, progress Progress)
 		}
 		return "", stats, fsErr("压缩失败", err)
 	}
+	if err := s.recheckDest(dest); err != nil {
+		return "", stats, err
+	}
 	final := Numbered(dest.Abs, name, false, nil)
 	if err := renameNoReplace(f.Name(), filepath.Join(dest.Abs, final)); err != nil {
 		return "", stats, fsErr("压缩失败", err)
@@ -475,7 +504,7 @@ func (s *Space) UnzipCheck(zipRel, toRel string) (*Check, Hold, error) {
 
 // Unzip 解压到文件夹 toRel，同名的按 mode 处理。压缩包当不可信的东西：每一项都重新过路径关，放不进来的跳过（记在 Skipped），
 // 解出来的合计超过 UnzipMaxBytes、文件超过 UnzipMaxFiles 时停下（已经放好的留着，正在解的那个不留半截）。
-func (s *Space) Unzip(ctx context.Context, zipRel, toRel, mode string, progress Progress) (*placer, error) {
+func (s *Space) Unzip(ctx context.Context, zipRel, toRel, mode string, progress Progress) (res *placer, err error) {
 	if !validMode(mode) {
 		return nil, ops.Errorf(400, "mode 只能是 overwrite、skip、rename")
 	}
@@ -517,7 +546,11 @@ func (s *Space) Unzip(ctx context.Context, zipRel, toRel, mode string, progress 
 	}
 	defer lease.Close()
 	p := s.newPlacer(dest, mode)
-	defer p.close()
+	defer func() { // 覆盖掉的旧东西那一批要记下来、发布出去；没记成要说，不能当成功
+		if cerr := p.close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
 	var done int64
 	files := 0
 	for _, f := range zr.File {
@@ -595,7 +628,7 @@ type Part struct {
 
 // Upload 一段一段收上传的文件（next 返回 io.EOF 表示没有了），先写进临时文件，收完一个放一个。
 // 放不进来的那一段读完丢掉、记进 Skipped。合计超过 UploadLimit 时停下（已经放好的留着，正在收的那个不留半截）。
-func (s *Space) Upload(ctx context.Context, toRel, mode string, next func() (*Part, error)) (*placer, error) {
+func (s *Space) Upload(ctx context.Context, toRel, mode string, next func() (*Part, error)) (res *placer, err error) {
 	if !validMode(mode) {
 		return nil, ops.Errorf(400, "mode 只能是 overwrite、skip、rename")
 	}
@@ -618,8 +651,13 @@ func (s *Space) Upload(ctx context.Context, toRel, mode string, next func() (*Pa
 	}
 	defer lease.Close()
 	p := s.newPlacer(dest, mode)
-	defer p.close()
+	defer func() { // 覆盖掉的旧东西那一批要记下来、发布出去；没记成要说，不能当成功
+		if cerr := p.close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
 	var done int64
+	parts := 0
 	seen := map[string]bool{}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -630,11 +668,25 @@ func (s *Space) Upload(ctx context.Context, toRel, mode string, next func() (*Pa
 			break
 		}
 		if err != nil {
+			var oe *ops.Error
+			if errors.As(err, &oe) {
+				return p, err // 网页层已经给了状态码（比如超过上限的 413）
+			}
 			return p, ops.Errorf(400, "上传中断：%v", err)
+		}
+		if parts++; parts > UnzipMaxFiles {
+			return p, ops.Errorf(400, "一次最多上传 %d 个文件，后面的没有保存", UnzipMaxFiles)
 		}
 		key := lower(part.Name)
 		if w, _ := s.incomingWhy(dest, part.Name); w != "" || seen[key] {
-			_, _ = io.Copy(io.Discard, io.LimitReader(part.Body, UploadLimit-done+1))
+			// 放不进来的那一段也读完、也算进合计：上限管的是这一次一共收了多少
+			n, err := io.Copy(io.Discard, io.LimitReader(part.Body, UploadLimit-done+1))
+			if done += n; done > UploadLimit {
+				return p, ops.Errorf(413, "上传的内容超过单次 %d 字节的上限，后面的没有保存", UploadLimit)
+			}
+			if err != nil {
+				return p, ops.Errorf(400, "上传中断（%s）：%v", part.Name, err)
+			}
 			p.Skipped = append(p.Skipped, joinRel(dest.Rel, part.Name))
 			continue
 		}

@@ -301,6 +301,50 @@ func (s *Space) worldSelf(realRel string) bool {
 	return false
 }
 
+// isWorld realRel 是不是存档（或在存档里面）：level-name 那几个文件夹；服务器开着时，带 level.dat 的文件夹（和它里面的）也算。
+// 开着服时在编辑区改了 server.properties 的 level-name，进程用的还是启动时那一个存档，光按配置认就保护错了；
+// 存档入口是指到服务器文件夹里别处的目录联接时，真实路径和配置里写的对不上，也靠这一条认（2026-12-17 Codex 复审）。
+func (s *Space) isWorld(realRel string) bool {
+	if s.worldSelf(realRel) {
+		return true
+	}
+	if !s.Running || realRel == "" {
+		return false
+	}
+	for p := realRel; p != ""; p = parentOf(p) {
+		if st, err := os.Stat(filepath.Join(s.Dir, filepath.FromSlash(p), "level.dat")); err == nil && st.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
+}
+
+// treeWhy 把文件夹 srcAbs 整个放到 destRel（真实路径）上：里面的东西会不会落进 MineDeck 自己的文件夹、存档。
+// 只看最外层的名字不够：根上没有 config 时，把一个里面有 minedeck 的文件夹改名成 config，就等于往 config/minedeck 里放了东西；
+// level-name 是 worlds/main 时，开着服往根上放一个里面有 main 的 worlds 也一样（2026-12-17 Codex 复审）。
+func (s *Space) treeWhy(srcAbs, destRel string) (string, Hold) {
+	low := lower(destRel)
+	has := func(target string) bool {
+		_, err := os.Lstat(filepath.Join(srcAbs, filepath.FromSlash(target[len(low)+1:])))
+		return err == nil
+	}
+	for _, d := range ownDirs {
+		if strings.HasPrefix(d.rel, low+"/") && has(d.rel) {
+			return "其中的内容会落进 MineDeck 的内部文件夹（" + d.rel + "）", ""
+		}
+	}
+	var hold Hold
+	for _, lv := range s.levels {
+		if strings.HasPrefix(lv, low+"/") && has(lv) {
+			if s.Running {
+				return whyWorldLive, ""
+			}
+			hold = hold.merge(inst.FilesWorldHold)
+		}
+	}
+	return "", hold
+}
+
 func (s *Space) worldContains(realRel string) bool {
 	low := lower(realRel)
 	for _, lv := range s.levels {
@@ -434,7 +478,7 @@ func (s *Space) itemWrite(t *Target, content, needHold bool) (why string, hold H
 			return WhyLANInline, ""
 		}
 	}
-	if s.levelBad || s.worldSelf(t.RealRel) || (dir && s.worldContains(t.RealRel)) {
+	if s.levelBad || s.isWorld(t.RealRel) || (dir && s.worldContains(t.RealRel)) {
 		if s.Running {
 			if s.levelBad {
 				return whyLevelLive, ""
@@ -474,7 +518,7 @@ func (s *Space) IntoWrite(d *Target) (why string, hold Hold) {
 	if ownWhy(d.RealRel) != "" {
 		return whyIntoOwn, ""
 	}
-	if s.levelBad || s.worldSelf(d.RealRel) {
+	if s.levelBad || s.isWorld(d.RealRel) {
 		if s.Running {
 			if s.levelBad {
 				return whyLevelLive, ""
@@ -499,7 +543,7 @@ func (s *Space) NewName(d *Target, name string) (why string, hold Hold) {
 	if ownWhy(rel) != "" {
 		return whyReserved, ""
 	}
-	if s.levelBad || s.worldSelf(rel) {
+	if s.levelBad || s.isWorld(rel) {
 		if s.Running {
 			if s.levelBad {
 				return whyLevelLive, ""
