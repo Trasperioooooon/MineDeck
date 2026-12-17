@@ -244,22 +244,35 @@ module.exports = {
 
   "压缩、解压是后台任务：进度在栏底下，解压先核对再弹单子，同名的选保留两份": async t => {
     const page = await openFiles(t, FORGE);
-    await menuOf(page, "config");
+    await menuOf(page, "eula.txt");
     await menuItem(page, "压缩为 zip").click();
-    await t.until(async () => (await names(page)).includes("config.zip"), "压出来 config.zip", 5000);
-    await t.until(async () => (await foot(page)).includes("已压缩为 config.zip"), "底下说一句");
+    await t.until(async () => (await names(page)).includes("eula.zip"), "压出来 eula.zip", 5000);
+    await t.until(async () => (await foot(page)).includes("已压缩为 eula.zip"), "底下说一句");
     t.ok(t.mock.state.taskList.some(x => x.kind === "files" && x.inst === FORGE && x.ended), "是一个后台任务");
     await settle(page);
-    await menuOf(page, "config.zip");
+    await menuOf(page, "eula.zip");
     t.ok(await menuItem(page, "解压到此处").count() === 1 && await menuItem(page, "解压到…").count() === 1, "zip 上才有解压");
     await menuItem(page, "解压到此处").click();
-    await waitDlg(page, "解压「config.zip」");
+    await waitDlg(page, "解压「eula.zip」");
     const txt = await page.textContent("#dialogs .k-dlg");
     t.ok(txt.includes("解压到 服务器文件夹：1 项") && txt.includes("1 个同名文件") && txt.includes("10 万个文件"), `单子上写清楚：${txt}`);
     await page.click('#dialogs .k-seg-opt[data-value="rename"]');
     await page.click('#dialogs [data-key="ok"]');
-    await t.until(async () => (await names(page)).includes("config (2)"), "保留两份：解出来的加编号", 5000);
+    await t.until(async () => (await names(page)).includes("eula (2).txt"), "保留两份：解出来的加编号", 5000);
     t.eq(t.mock.state.files.last.body.mode, "rename", "按选的同名处理");
+    // 压缩包里的文件和已有的文件夹同名、MineDeck 自己的文件：列在不能解的里面，不拿文件盖文件夹
+    await settle(page);
+    await menuOf(page, "config");
+    await menuItem(page, "压缩为 zip").click();
+    await t.until(async () => (await names(page)).includes("config.zip"), "压出来 config.zip", 5000);
+    t.mock.state.files.trees[FORGE].find(x => x.n === "config.zip").zipOf.push({ n: "mods", s: 4, text: "x" });
+    await settle(page);
+    await menuOf(page, "config.zip");
+    await menuItem(page, "解压到此处").click();
+    await waitDlg(page, "解压「config.zip」");
+    const txt2 = await page.textContent("#dialogs .k-dlg");
+    t.ok(txt2.includes("已有同名的文件夹，不能用文件覆盖") && txt2.includes("MineDeck 的内部文件") && txt2.includes("2 项不能解出"), `不能解的列出来：${txt2}`);
+    await page.click('#dialogs [data-key="cancel"]');
   },
 
   "任务半路可以取消；任务占着这台服务器时改动的按钮灰着、底下说正在做什么": async t => {
@@ -298,11 +311,17 @@ module.exports = {
       { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello\n") },
       { name: "instance.json", mimeType: "application/json", buffer: Buffer.from("{}") },
       { name: "CON.yml", mimeType: "text/plain", buffer: Buffer.from("x: 1\n") },
+      { name: "mods", mimeType: "text/plain", buffer: Buffer.from("x") },
     ]);
     await waitDlg(page, "上传文件");
     const txt = await page.textContent("#dialogs .k-dlg");
     t.ok(txt.includes("上传到 服务器文件夹：2 个文件"), `传到哪、几个：${txt}`);
-    t.ok(txt.includes("1 个同名文件") && txt.includes("2 项不能上传") && txt.includes("MineDeck 的内部文件") && txt.includes("不能使用 Windows 设备名"), "同名的、不能传的都列出来");
+    t.ok(txt.includes("1 个同名文件") && txt.includes("3 项不能上传") && txt.includes("MineDeck 的内部文件") && txt.includes("不能使用 Windows 设备名")
+      && txt.includes("已有同名的文件夹，不能用文件覆盖"), `同名的、不能传的都列出来：${txt}`);
+    // 上传文件夹时路径中间那一段已经是个文件：也不能传（接口直接问）
+    const chk = await page.evaluate(async n => (await (await fetch(`/api/instances/${encodeURIComponent(n)}/files/upload/check`, { method: "POST", headers: { "X-Token": "mock" },
+      body: JSON.stringify({ path: "", files: [{ name: "eula.txt/a.yml", size: 1 }] }) })).json()).data, FORGE);
+    t.eq(chk.refused, [{ name: "eula.txt/a.yml", why: "已有同名的文件「eula.txt」，不能当文件夹用" }], "中间那一段是文件");
     t.ok(txt.includes("单次最多 4 GB"), "上限这一句看得见");
     await page.click('#dialogs .k-seg-opt[data-value="skip"]');
     await page.click('#dialogs [data-key="ok"]');
@@ -490,6 +509,14 @@ module.exports = {
     t.eq(t.mock.state.files.last.body.ack, true, "带上 ack");
     t.eq(node(t.mock.state, PROXY, "forwarding.secret").text, "new-secret-123", "整份换了");
     await t.until(async () => (await page.inputValue(".px-new")) === "", "存完输入框清空");
+    // 恢复上一份：同样先问，确认以后带上 ack
+    await t.until(async () => (await page.getAttribute(".px-undo", "aria-disabled")) === null, "存过以后有备份");
+    await page.click(".px-undo");
+    await waitDlg(page, "恢复上一份转发密钥？");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("确认恢复")');
+    await t.until(() => t.mock.state.files.last && t.mock.state.files.last.op === "undo", "恢复了");
+    t.eq(t.mock.state.files.last.body.ack, true, "恢复也带上 ack");
+    t.eq(node(t.mock.state, PROXY, "forwarding.secret").text, "secret-from-velocity\n", "换回上一份");
   },
 
   "往 MineDeck 的内部文件夹里放不进东西；一层太多只列前面的、末尾说一句": async t => {

@@ -660,7 +660,8 @@ export function mount(ctx, shell) {
           secret: !!d.secret || !!(file && file.secret), hasBackup: !!d.hasBackup };
       },
       write: (rel, { content, base, ack }) => myCtx.api.put(`${API}/text`, { path: rel, content, base, ...(ack ? { ack: true } : {}) }),
-      undo: rel => myCtx.api.post(`${API}/undo`, { path: rel }),
+      // 转发密钥（局域网只能整份换的那一项）恢复上一份也要带 ack，同整份替换：编辑区里确认框确认过才走到这里
+      undo: (rel, { ack }) => myCtx.api.post(`${API}/undo`, { path: rel, ...(ack ? { ack: true } : {}) }),
       restart: () => myCtx.api.post(`/api/instances/${encName}/restart`),
       onChanged: () => { shell.refreshNoWait(); ctx.run(() => refreshList()); },
       readonly: () => fileHold(),

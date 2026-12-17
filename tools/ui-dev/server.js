@@ -8144,6 +8144,52 @@ function fmTaskPoll(state, t) {
   Object.assign(t, { ended: true, canCancel: false, done: t.total, label: "", result: JSON.stringify(result || {}), steps: t.steps.map(s => ({ ...s, status: "done" })) });
 }
 const fmView = t => { const { _fm, ...v } = t; return v; };
+// MineDeck 自己的文件（按落点认：是它，或者在 .minedeck、config/minedeck 里面）
+function fmOwnPath(parts) {
+  const rel = parts.join("/").toLowerCase(), name = parts[0];
+  if (parts.length === 1 && (FM_OWN_ROOT[name] || /^log4j2_.*\.xml$/i.test(name))) return true;
+  return [".minedeck", "config/minedeck"].some(d => rel === d || rel.startsWith(d + "/"));
+}
+// 要放进 list 的一项（相对路径 segs）：中间某一段已经是个文件，或者文件的落点已经是个文件夹，就放不进去（不拿文件盖文件夹）
+function fmPathClash(list, segs, isDir) {
+  for (let k = 0; k < segs.length; k++) {
+    const hit = (list || []).find(y => y.n.toLowerCase() === segs[k].toLowerCase());
+    if (!hit) return "";
+    const last = k === segs.length - 1;
+    if (last && !isDir) return hit.d ? "已有同名的文件夹，不能用文件覆盖" : "";
+    if (!hit.d) return `已有同名的文件「${hit.n}」，不能当文件夹用`;
+    list = hit.c;
+  }
+  return "";
+}
+// 落点已有同名文件（只有文件算同名，文件夹并进去）
+const fmFileAt = (list, segs) => { const at = fmFind(list || [], segs); return !!(at && at.node && !at.node.d); };
+// 一棵树摊成一项一项：[{ segs, node, dir }]，空文件夹也算一项
+function fmFlat(items, prefix = []) {
+  const out = [];
+  for (const x of items) {
+    const segs = [...prefix, x.n];
+    if (x.d && !x.link) { const kids = fmFlat(x.c || [], segs); if (kids.length) out.push(...kids); else out.push({ segs, node: x, dir: true }); }
+    else out.push({ segs, node: x, dir: !!x.d });
+  }
+  return out;
+}
+// 放一项：中间的文件夹没有就建；同名文件按 mode 处理（覆盖的旧文件进 old）。返回放下的相对路径（跳过的是 null）
+function fmPlace(list, segs, node, mode, old, prefixParts) {
+  for (const sg of segs.slice(0, -1)) {
+    let d = list.find(y => y.n.toLowerCase() === sg.toLowerCase() && y.d);
+    if (!d) { d = { n: sg, d: true, t: Date.now(), c: [] }; list.push(d); }
+    list = d.c || (d.c = []);
+  }
+  const leaf = segs[segs.length - 1], hit = list.find(y => y.n.toLowerCase() === leaf.toLowerCase());
+  const dirParts = [...prefixParts, ...segs.slice(0, -1)];
+  if (node.d) { if (!hit) list.push({ ...fmClone(node), n: leaf, t: Date.now() }); return [...dirParts, hit ? hit.n : leaf].join("/"); }
+  if (hit && mode === "skip") return null;
+  if (hit && mode === "overwrite") { list.splice(list.indexOf(hit), 1); old.push({ rel: [...dirParts, hit.n].join("/"), node: hit }); }
+  const nm = hit && mode === "rename" ? fmFree(list, leaf, false) : leaf;
+  list.push({ ...fmClone(node), n: nm, t: Date.now() });
+  return [...dirParts, nm].join("/");
+}
 // 压缩包里的东西：压出来的那个记着 zipOf；别的 .zip 当里面有一份说明
 const fmZipItems = node => node.zipOf || [{ n: "readme.txt", s: 120, t: node.t || Date.now(), text: "说明\n" }];
 
@@ -8230,7 +8276,7 @@ async function filesHandler(state, req, res, p, m, seg, u) {
     const secret = fmIsSecret(i, at.parts), rel = at.parts.join("/");
     const lock = fmLock(state, i, at.parts, at.node);
     if (lock && !(lan && secret)) return bad(lock);
-    if (lan && secret && !b.ack) return bad("整份替换转发密钥需要先确认");
+    if (lan && secret && !b.ack) return bad("修改转发密钥需要确认");
     if (!lan || !secret) { if (fmReadLock(state, i, at.parts)) return err(res, 403, fmReadLock(state, i, at.parts)), true; }
     const old = fmText(at.node);
     if (b.base && b.base !== proxyCfgHash(old, true, state.local)) return err(res, 409, "这份文件在别处改过了，本次没有保存"), true;
@@ -8250,11 +8296,12 @@ async function filesHandler(state, req, res, p, m, seg, u) {
     const rel = at.parts.join("/"), secret = fmIsSecret(i, at.parts);
     const lock = fmLock(state, i, at.parts, at.node);
     if (lock && !(lan && secret)) return bad(lock);
+    if (lan && secret && !b.ack) return bad("修改转发密钥需要确认");
     const hist = (f.bak[i.name] || {})[rel] || [];
     if (!hist.length) return bad("还没有可恢复的备份");
     const prev = hist.pop(), kept = `.minedeck/config-backups/${rel.replace(/\//g, "__")}.kept~mock`;
     Object.assign(at.node, { text: prev, s: Buffer.byteLength(prev), t: Date.now() });
-    record("undo", { path: rel });
+    record("undo", { path: rel, ack: !!b.ack });
     return ok(res, { path: rel, hash: proxyCfgHash(prev, true, state.local), hasBackup: hist.length > 0, kept }), true;
   }
   // 新建文件夹、新建空文件
@@ -8373,26 +8420,25 @@ async function filesHandler(state, req, res, p, m, seg, u) {
     if (!/\.zip$/i.test(z.node.n)) return bad("只能解压 .zip 文件");
     const dest = look(b.to ?? z.parts.slice(0, -1).join("/"), { dir: true, readable: true }); if (!dest) return true;
     if (!intoOrErr(dest.parts)) return true;
-    const items = fmZipItems(z.node), sibs = dest.node.c || (dest.node.c = []);
+    const sibs = dest.node.c || (dest.node.c = []);
     const refused = [], okItems = [];
-    for (const x of items) {
-      const why = x.link ? "压缩包中的链接不会解出" : !dest.parts.length && (FM_OWN_ROOT[x.n] || x.n.toLowerCase() === ".minedeck") ? "MineDeck 的内部文件" : fmNameBad(x.n, []);
-      if (why) refused.push({ path: x.n, why }); else okItems.push(x);
+    for (const e of fmFlat(fmZipItems(z.node))) {
+      const rel = e.segs.join("/");
+      const why = e.node.link ? "压缩包中的链接不会解出" : e.segs.map(sg => fmNameBad(sg, [])).find(Boolean)
+        || (fmOwnPath([...dest.parts, ...e.segs]) ? "MineDeck 的内部文件" : "") || fmPathClash(sibs, e.segs, e.dir);
+      if (why) refused.push({ path: rel, why }); else okItems.push(e);
     }
-    const conflicts = okItems.filter(x => sibs.some(y => y.n.toLowerCase() === x.n.toLowerCase())).map(x => x.n);
-    const size = okItems.reduce((a, x) => a + fmSize(x), 0);
+    const conflicts = okItems.filter(e => !e.dir && fmFileAt(sibs, e.segs)).map(e => e.segs.join("/"));
+    const size = okItems.reduce((a, e) => a + (e.dir ? 0 : e.node.s || 0), 0);
     if (sub === "unzip/check") return ok(res, { to: dest.parts.join("/"), count: okItems.length, size, conflicts, refused }), true;
     const mode = ["overwrite", "skip", "rename"].includes(b.mode) ? b.mode : "rename";
     record("unzip", b);
     const id = fmTaskStart(state, i, `解压 ${z.node.n}`, size, () => {
       const out = [], old = [];
-      for (const x of okItems) {
-        const hit = sibs.find(y => y.n.toLowerCase() === x.n.toLowerCase());
-        if (hit && mode === "skip") continue;
-        if (hit && mode === "overwrite") { sibs.splice(sibs.indexOf(hit), 1); old.push({ rel: [...dest.parts, hit.n].join("/"), node: hit }); }
-        const nm = hit && mode === "rename" ? fmFree(sibs, x.n, x.d) : x.n;
-        sibs.push({ ...fmClone(x), n: nm, t: Date.now() });
-        out.push([...dest.parts, nm].join("/"));
+      for (const e of okItems) {
+        if (fmPathClash(sibs, e.segs, e.dir)) continue; // 解的这一会儿别处放了东西
+        const to = fmPlace(sibs, e.segs, e.node, mode, old, dest.parts);
+        if (to) out.push(to);
       }
       if (old.length) fmTrashPush(state, i, old);
       return { to: dest.parts.join("/"), items: out, skipped: refused.length };
@@ -8407,16 +8453,18 @@ async function filesHandler(state, req, res, p, m, seg, u) {
     const files = Array.isArray(b.files) ? b.files : [];
     const conflicts = [], refused = [];
     const jarDir = ["plugins", "mods"].includes(dest.parts[0]) && fmRunning(i);
+    const sibs = dest.node.c || [];
     let total = 0;
     for (const x of files) {
       const nm = String(x.name || ""), segs = nm.split("/");
-      const at = fmFind(dest.node.c || [], segs.map(String));
-      const sameJar = jarDir && segs.length === 1 && fmIsJar(nm) && at && at.node;
-      const why = into || (!dest.parts.length && (FM_OWN_ROOT[segs[0]] || segs[0].toLowerCase() === ".minedeck") ? "MineDeck 的内部文件" : "")
-        || segs.map(s => fmNameBad(s, [])).find(Boolean) || (sameJar ? `服务器运行中，同名的${dest.parts[0] === "mods" ? "模组" : "插件"}文件被占用` : "");
+      const exists = fmFileAt(sibs, segs);
+      const sameJar = jarDir && segs.length === 1 && fmIsJar(nm) && exists;
+      const why = into || (fmOwnPath([...dest.parts, ...segs]) ? "MineDeck 的内部文件" : "")
+        || segs.map(sg => fmNameBad(sg, [])).find(Boolean) || fmPathClash(sibs, segs, false)
+        || (sameJar ? `服务器运行中，同名的${dest.parts[0] === "mods" ? "模组" : "插件"}文件被占用` : "");
       if (why) { refused.push({ name: nm, why }); continue; }
       total += Math.max(0, +x.size || 0);
-      if (at && at.node && !at.node.d) conflicts.push(nm);
+      if (exists) conflicts.push(nm);
     }
     return ok(res, { to: dest.parts.join("/"), total, limit: f.uploadLimit || FM_UPLOAD_LIMIT, conflicts, refused }), true;
   }
@@ -8429,27 +8477,19 @@ async function filesHandler(state, req, res, p, m, seg, u) {
     const raw = await new Promise(r => { const cs = []; req.on("data", c => cs.push(c)); req.on("end", () => r(Buffer.concat(cs))); });
     const parts = fmMultipart(raw, req.headers["content-type"]);
     const saved = [], skipped = [], renamed = [], old = [];
+    const sibs = dest.node.c || (dest.node.c = []);
     let size = 0;
     for (const part of parts) {
       let rel;
       try { rel = decodeURIComponent(part.name); } catch { rel = ""; }
       const segs = rel.split("/");
-      if (!rel || segs.some(s => fmNameBad(s, [])) || (!dest.parts.length && (FM_OWN_ROOT[segs[0]] || segs[0].toLowerCase() === ".minedeck"))) { skipped.push(rel); continue; }
-      let list = dest.node.c || (dest.node.c = []);
-      for (const s of segs.slice(0, -1)) {
-        let d = list.find(y => y.n.toLowerCase() === s.toLowerCase() && y.d);
-        if (!d) { d = { n: s, d: true, t: Date.now(), c: [] }; list.push(d); }
-        list = d.c || (d.c = []);
-      }
-      const leaf = segs[segs.length - 1], hit = list.find(y => y.n.toLowerCase() === leaf.toLowerCase());
-      if (hit && mode === "skip") { skipped.push(rel); continue; }
-      if (hit && mode === "overwrite") { list.splice(list.indexOf(hit), 1); old.push({ rel: [...dest.parts, ...segs.slice(0, -1), hit.n].join("/"), node: hit }); }
-      const nm = hit && mode === "rename" ? fmFree(list, leaf, false) : leaf;
-      const text = fmIsTextName(nm) && part.data.length < 65536 ? part.data.toString("utf8") : undefined;
-      list.push({ n: nm, s: part.data.length, t: Date.now(), ...(text !== undefined ? { text } : {}) });
-      const to = [...dest.parts, ...segs.slice(0, -1), nm].join("/");
+      if (!rel || segs.some(sg => fmNameBad(sg, [])) || fmOwnPath([...dest.parts, ...segs]) || fmPathClash(sibs, segs, false)) { skipped.push(rel); continue; }
+      const leaf = segs[segs.length - 1];
+      const text = fmIsTextName(leaf) && part.data.length < 65536 ? part.data.toString("utf8") : undefined;
+      const to = fmPlace(sibs, segs, { n: leaf, s: part.data.length, ...(text !== undefined ? { text } : {}) }, mode, old, dest.parts);
+      if (!to) { skipped.push(rel); continue; }
       saved.push(to);
-      if (nm !== leaf) renamed.push({ from: [...dest.parts, ...segs].join("/"), to });
+      if (to.split("/").pop() !== leaf) renamed.push({ from: [...dest.parts, ...segs].join("/"), to });
       size += part.data.length;
     }
     if (old.length) fmTrashPush(state, i, old);
