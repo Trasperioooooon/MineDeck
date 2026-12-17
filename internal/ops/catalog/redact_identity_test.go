@@ -48,3 +48,17 @@ func TestRedactIdentityByOS(t *testing.T) {
 		t.Errorf("Linux 的脱敏：\n得到 %q\n应为 %q", got, want)
 	}
 }
+
+// Linux 上压根做不了的「仅本机」操作（选文件夹、打开文件夹这类）：从别的设备调时也说不支持，同本机调时；别的系统照旧。
+func TestUnsupportedOnLinuxMsg(t *testing.T) {
+	if got := unsupportedOnLinuxMsgFor("windows", "打开文件夹仅支持在本机操作", "打开文件夹"); got != "打开文件夹仅支持在本机操作" {
+		t.Errorf("Windows 上应原样：%q", got)
+	}
+	want := "Linux 无界面服务端模式不支持「打开文件夹」"
+	if got := unsupportedOnLinuxMsgFor("linux", "打开文件夹仅支持在本机操作", "打开文件夹"); got != want {
+		t.Errorf("Linux：%q", got)
+	}
+	if err := headlessUnsupportedErr("打开文件夹"); err == nil || err.Error() != want {
+		t.Errorf("本机调时的说法应一致：%v", err)
+	}
+}

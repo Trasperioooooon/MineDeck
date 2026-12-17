@@ -682,7 +682,7 @@ func (c *cat) instanceOps() {
 	// 与 host.pickdir / host.openpath 同理：资源管理器窗口开在主机桌面上，对远程用户无意义，故仅限本机
 	c.reg.Register(&ops.Op{
 		Name: "instance.opendir", Title: "打开服务器文件夹", Level: ops.HumanOnly, LocalOnly: true, NoLog: true,
-		LocalMsg: "打开文件夹仅支持在本机操作（远程管理时请在主机上操作）",
+		LocalMsg: unsupportedOnLinuxMsg("打开文件夹仅支持在本机操作（远程管理时请在主机上操作）", "打开服务器文件夹"),
 		Desc:     "在主机的资源管理器里打开实例目录，或它下面的 mods、plugins、world、logs、crash-reports。",
 		Params:   withInst(map[string]*ops.Schema{"sub": ops.String("子目录；空则打开实例目录本身")}),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {

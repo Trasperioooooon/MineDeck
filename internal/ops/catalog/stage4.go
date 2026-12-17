@@ -43,7 +43,7 @@ func (c *cat) stage4Ops() {
 		Title:     "备份另存为",
 		Level:     ops.HumanOnly,
 		LocalOnly: true,
-		LocalMsg:  "另存为对话框仅支持在本机桌面窗口使用，请改用浏览器下载",
+		LocalMsg:  unsupportedOnLinuxMsg("另存为对话框仅支持在本机桌面窗口使用，请改用浏览器下载", "备份另存为"),
 		Desc:      "弹出本机「另存为」系统对话框，将指定备份复制保存到用户选择的位置；非原生桌面窗口返回 fallback: true，由前端改走浏览器下载。",
 		Params: withInst(map[string]*ops.Schema{
 			"file": ops.String("备份文件名（.zip）").Len(1, 255),

@@ -605,7 +605,7 @@ func (c *cat) appOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "host.pickdir", Title: "选择文件夹", Level: ops.HumanOnly, LocalOnly: true, NoLog: true,
-		LocalMsg: "文件夹选择仅支持在本机操作（远程管理时请手动填写路径）",
+		LocalMsg: unsupportedOnLinuxMsg("文件夹选择仅支持在本机操作（远程管理时请手动填写路径）", "选择文件夹"),
 		Desc:     "在主机桌面上弹出系统的文件夹选择框，返回所选目录（取消为空）。",
 		Params:   ops.Object(map[string]*ops.Schema{"title": ops.String("对话框标题，不传或为空时用「选择文件夹」")}),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
@@ -632,7 +632,7 @@ func (c *cat) appOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "host.openpath", Title: "在资源管理器中打开文件夹", Level: ops.HumanOnly, LocalOnly: true, NoLog: true,
-		LocalMsg: "打开文件夹仅支持在本机操作",
+		LocalMsg: unsupportedOnLinuxMsg("打开文件夹仅支持在本机操作", "打开文件夹"),
 		Params:   ops.Object(map[string]*ops.Schema{"path": ops.String("要打开的目录")}),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			if isLinuxHeadless() {
