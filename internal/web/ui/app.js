@@ -37,7 +37,8 @@ function syncLegacyAuth(obj) {
   if ("https" in obj) AUTH_META.https = !!obj.https;
   if ("listenMode" in obj) AUTH_META.listenMode = String(obj.listenMode || "");
   if ("local" in obj) AUTH_META.local = obj.local !== false;
-  if ("platform" in obj) AUTH_META.platform = String(obj.platform || "");
+  // platform 只认 /api/app 的（它同时带 headless）：别的回包里也有叫 platform 的键（比如连平台一起删隧道回的 {platform:"deleted"}）
+  if ("platform" in obj && "headless" in obj) AUTH_META.platform = String(obj.platform || "");
   if ("remoteAdmin" in obj) AUTH_META.remoteAdmin = !!obj.remoteAdmin;
   if ("canManage" in obj) AUTH_META.canManage = !!obj.canManage;
   if ("headless" in obj) {

@@ -608,22 +608,22 @@ module.exports = {
 
     // 4. 旧界面 / 核对（AI 可编辑、便携 Java 卸载可用、导出交接包、远程锁定行）
     await t.state({ trustedProxies: ["127.0.0.1/32"], keyFileError: "secret.key err", listenMode: "lan" });
-    await page.goto(t.url("/#/settings/ai"));
+    await page.goto(t.url("/?classic=1#/settings/ai"));
     await page.waitForSelector("#ai-preset");
     t.eq(await page.evaluate(() => !!document.querySelector("#ai-preset")?.disabled), false, "旧界面 AI 设置应对 RemoteAdmin 放开编辑");
 
-    await page.goto(t.url("/#/settings/java"));
+    await page.goto(t.url("/?classic=1#/settings/java"));
     await page.waitForSelector('[data-rm-java]');
     t.eq(await page.evaluate(() => ({
       rmDisabled: !!document.querySelector('[data-rm-java]')?.disabled,
       addDisabled: !!document.querySelector("#java-add")?.disabled,
     })), { rmDisabled: false, addDisabled: true }, "旧界面便携 Java 卸载应放开、手动添加本机 Java 保持禁用");
 
-    await page.goto(t.url("/#/task/t-exp-linux"));
+    await page.goto(t.url("/?classic=1#/task/t-exp-linux"));
     await page.waitForSelector("#t-dl-transfer");
     t.ok((await page.textContent("#t-foot")).includes("24 小时"), "旧界面导出任务页应显示下载按钮与 24 小时提示");
 
-    await page.goto(t.url("/#/settings/remote"));
+    await page.goto(t.url("/?classic=1#/settings/remote"));
     await page.waitForSelector("#lan-key-err");
     const oldKeyTxt = await page.textContent("#lan-key-err");
     t.ok(oldKeyTxt.includes("主密钥文件（secret.key）") && !oldKeyTxt.includes("data/secret.key"), "旧界面主密钥错误横幅应写 secret.key 而非 data/secret.key：" + oldKeyTxt);
@@ -686,7 +686,7 @@ module.exports = {
     await page.waitForSelector('button[aria-label="打开所在文件夹"]');
     t.eq(await page.$("#t-dl-transfer"), null, "Windows 本机导出完成页不显示「下载交接包」");
 
-    await page.goto(t.url("/#/settings/about"));
+    await page.goto(t.url("/?classic=1#/settings/about"));
     await page.waitForSelector("#up-silent");
     t.ok((await page.textContent("main")).includes("（需已填写更新仓库）"), "Windows 旧界面关于页静默检查更新说明应保留（需已填写更新仓库）");
 
@@ -820,7 +820,7 @@ module.exports = {
     t.eq(winNextRemote.visibleBanners.some(x => x.includes("当前为局域网明文访问")), false, "Windows 新界面远程管理页应隐藏局域网明文黄色横幅：" + JSON.stringify(winNextRemote.visibleBanners));
     t.eq({ sessionsVisible: winNextRemote.sessionsVisible, auditVisible: winNextRemote.auditVisible }, { sessionsVisible: true, auditVisible: true }, "Windows 远程管理页应保留在线设备与最近登录记录");
 
-    await page.goto(t.url("/#/settings/remote"));
+    await page.goto(t.url("/?classic=1#/settings/remote"));
     await page.waitForSelector("#lan-not-game");
     const winOldTxt = (await page.textContent("main")) || "";
     t.eq(winOldTxt.includes("当前为局域网明文 HTTP"), false, "Windows 旧界面远程管理页也应隐藏局域网明文 HTTP 横幅");

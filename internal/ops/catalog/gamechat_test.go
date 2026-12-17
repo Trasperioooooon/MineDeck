@@ -372,7 +372,7 @@ func TestGameAIOps(t *testing.T) {
 	if gv := v.(*chatai.View); gv.Local || gv.Settings.Enabled || gv.Settings.Prefix != "@AI" || gv.WhitelistOn || !gv.Supported {
 		t.Errorf("默认的设置：%+v", gv)
 	}
-	if _, err := e.do(t, lan, "gameai.set", map[string]any{"inst": "生存服", "enabled": true}); ops.CodeOf(err) != 403 || !strings.Contains(err.Error(), "仅支持在本机修改") {
+	if _, err := e.do(t, lan, "gameai.set", map[string]any{"inst": "生存服", "enabled": true}); ops.CodeOf(err) != 403 || !strings.Contains(err.Error(), ops.LocalOnlyMsg("仅支持在本机修改")) {
 		t.Errorf("局域网改设置应 403：%v", err)
 	}
 	if _, err := e.do(t, lan, "gameai.whitelist", map[string]any{"inst": "生存服", "players": []string{"Steve"}}); ops.CodeOf(err) != 403 {
