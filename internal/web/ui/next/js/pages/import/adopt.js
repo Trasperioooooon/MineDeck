@@ -548,7 +548,13 @@ export function mountAdopt(ctx) {
           id: "imp-adopt-remote-hint",
           text: "远程管理时，请先将服务器文件夹放到数据目录的 imports 文件夹下，再填写 imports/<子文件夹> 识别并复制到服务器文件夹接管。",
         })
-      : null;
+      : env.isLinux && isLocal // Linux 上没有大块的选择区：路径框底下说填什么（例子同后端 inst.adoptDirExample）
+        ? h("div", {
+            class: "s3-fld-note",
+            id: "imp-adopt-linux-hint",
+            text: "填写服务器上包含服务端核心或启动文件的文件夹的完整路径，如 /var/lib/minedeck/imports/MyServer。",
+          })
+        : null;
 
     stageEl.replaceChildren(h("div", { class: "imp-srcp is-adopt" },
       // 点这一块只会弹选文件夹的框：Linux 上弹不出，整块不出，只留路径框（作者 12-16 定）

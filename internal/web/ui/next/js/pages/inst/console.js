@@ -184,6 +184,12 @@ export function mountConsole(ctx, shell) {
   });
 
   function syncLocalButtons() {
+    // 回 401 再登录时，这一页可能先于程序信息装上、照 Windows 画了这两颗：知道是 Linux 以后（轮询到状态时）在这里拿掉
+    if (env.isLinux) {
+      if (crashDirBtn) crashDirBtn.remove();
+      if (logsDirBtn) logsDirBtn.remove();
+      return;
+    }
     const why = local ? "" : "仅支持在运行 MineDeck 的电脑上打开文件夹";
     if (crashDirBtn) setHold(crashDirBtn, why);
     if (logsDirBtn) setHold(logsDirBtn, why);
