@@ -33,7 +33,7 @@ export const styles = ["pages/inst-settings.css", "pages/inst-files.css"];
 const EDIT_MAX = 2 * 1048576; // 编辑区里的文字上限（方案第八节第 7 条）
 const PAGE = 200; // 一次画多少行：一层很多时往下滚自动接着画
 const TEXT_RE = /\.(ya?ml|toml|json5?|jsonc|properties|txt|cfg|conf|ini|snbt|log|md|sh|bat|mcmeta|xml)$/i; // 只用来分「超过 2 MB」和「不是文本」两句悬停
-const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])( *\..*)?$/i;
+const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])( *\..*)?$/i;
 // 名字不能用的原因：行里那一格放短的，悬停看全（同草图）
 const ERR_TIP = {
   "不能以点或空格结尾": "Windows 会自动去掉名称结尾的点和空格，保存下来就不是这个名称了",
@@ -570,13 +570,11 @@ export function mount(ctx, shell) {
       err = e;
     }
     if (seq !== listSeq || want !== path.join("/")) return "stale";
-    if (err && err.status === 403 && lan() && /浏览/.test(String(err.raw || ""))) {
-      // 局域网开关刚被关掉：和没开一样
-      lanRead = false;
-      lanWrite = false;
-      listing = null;
-      listErr = null;
-      return "off";
+    if (err && err.status === 403 && lan()) {
+      // 局域网回了 403：可能是开服电脑上刚把开关关了（和没开一样），也可能只是这一层读不到（.minedeck 这类），重问一次开关再分
+      try { syncInfo(await appInfo.refresh()); } catch (e) { if (isLeft(e)) throw e; }
+      if (seq !== listSeq || want !== path.join("/")) return "stale";
+      if (lanOff()) { listing = null; listErr = null; return "off"; }
     }
     listErr = err;
     if (got) {

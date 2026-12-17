@@ -480,6 +480,7 @@ module.exports = {
   },
 
   "局域网只读：改动的按钮灰着，MineDeck 的内部文件看不到，转发密钥上的是钥匙": async t => {
+    t.allowErrors = true; // 最后把开关关掉以后列目录回 403，控制台记一条
     await t.state({ local: false, files: { lanRead: true } });
     const page = await openFiles(t, PROXY);
     t.eq(await page.getAttribute('.fm-acts [aria-label="新建文件夹"]', "data-hold"), "开服电脑未允许局域网设备修改文件", "新建灰着");
@@ -491,6 +492,13 @@ module.exports = {
     await page.waitForSelector(".fm-ed .px-ed");
     t.eq(await page.getAttribute(".px-ed", "readonly"), "", "只开了浏览：编辑区只读");
     t.eq(await page.getAttribute(".px-ro", "data-tip"), "开服电脑未允许局域网设备修改文件", "左下说为什么");
+    // 开服电脑上把「浏览」也关了：再取的时候 403，重问开关以后换成没开的空状态
+    await page.click('.fm-acts [aria-label="关闭文件"]');
+    await page.waitForSelector(row("velocity.toml"));
+    await t.state({ files: { lanRead: false } });
+    await page.click('.fm-acts [aria-label="刷新"]');
+    await page.waitForSelector('.fm-col .k-state-t1:has-text("开服电脑未允许局域网设备浏览文件")');
+    t.eq(t.errors.filter(e => !String(e).includes("403")), [], "除了 403 没有别的报错");
   },
 
   "局域网打开转发密钥：只能整份换，保存先问、带上确认": async t => {
@@ -629,5 +637,37 @@ module.exports = {
     await page.click('.fm-list .k-state button:has-text("重试")');
     await t.until(async () => (await names(page)).includes("b.txt"), "重试以后读出来");
     t.eq(t.errors.filter(e => !String(e).includes("404")), [], "除了 404 没有别的报错");
+  },
+  "右键出同一张菜单、落在指针处；点表头换排序；空文件夹是空状态": async t => {
+    const page = await openFiles(t, PAPER);
+    await page.locator(row("bukkit.yml")).scrollIntoViewIfNeeded();
+    await page.waitForTimeout(150);
+    const box = await page.locator(`${row("bukkit.yml")} .fm-tm`).boundingBox();
+    const x = Math.round(box.x + 10), y = Math.round(box.y + box.height / 2);
+    await page.mouse.click(x, y, { button: "right" });
+    await page.waitForSelector(".k-menu");
+    await page.waitForTimeout(200);
+    const mb = await page.locator(".k-menu").boundingBox();
+    t.ok(Math.abs(mb.x - x) <= 2 && mb.y >= y && mb.y - y <= 8, `菜单落在指针处：菜单 ${mb.x},${mb.y}，指针 ${x},${y}`);
+    t.ok(await menuItem(page, "打开").count() === 1 && await menuItem(page, "重命名").count() === 1, "和「···」同一张");
+    await page.keyboard.press("Escape");
+    await t.until(async () => (await page.locator(".k-menu:not(.is-leave)").count()) === 0, "Esc 收起");
+    t.eq(await page.locator(".fm-ptr").count(), 0, "落点那个小东西收掉");
+    // 点表头「大小」：文件夹照旧在前，文件从小到大；再点一次从大到小
+    const fileOrder = async () => page.evaluate(() => [...document.querySelectorAll('.fm-list .fm-row[data-k="file"]')].map(r => r.dataset.n));
+    await page.click('.fm-hd .fm-hb[data-k="s"]');
+    await t.until(async () => (await fileOrder())[0] !== "banned-ips.json" || (await fileOrder()).slice(-1)[0] === "server.jar", "按大小排");
+    await settle(page);
+    t.eq((await fileOrder()).slice(-1)[0], "server.jar", "最大的在最后");
+    t.eq((await names(page))[0], ".minedeck", "文件夹照旧排在前面");
+    await page.click('.fm-hd .fm-hb[data-k="s"]');
+    await t.until(async () => (await fileOrder())[0] === "server.jar", "再点一次倒过来");
+    t.eq(await page.locator('.fm-hd .fm-hb[data-k="s"].is-on').count(), 1, "表头标着按哪一列排");
+    // 空文件夹
+    await page.click(`${row("world")} .fm-nm`);
+    await page.waitForSelector(row("datapacks"));
+    await page.click(`${row("datapacks")} .fm-nm`);
+    await page.waitForSelector('.fm-col .k-state-t1:has-text("文件夹为空")');
+    t.eq(await names(page), [], "一行都没有");
   },
 };
