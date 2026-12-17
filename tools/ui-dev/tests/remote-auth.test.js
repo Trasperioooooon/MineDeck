@@ -13,6 +13,37 @@ async function saveShot(page, name) {
 }
 
 module.exports = {
+  "登录后程序信息晚回：新页等 /api/app 回来再装，Linux 上导入地图页一装上就没有选文件夹的键（Codex r2 第 4 条）": async t => {
+    t.allowErrors = true;
+    await t.state({
+      platform: "linux", headless: true, requireLogin: true, local: false,
+      listenMode: "lan", listenLan: true, lanActive: true, lanSet: true, lanPassword: "remote-pass-123",
+    });
+    let hold = null, release = () => {};
+    const page = await t.open("#/import/map", {
+      token: null,
+      setup: async ctx => {
+        await ctx.route("**/api/app", async route => { if (hold) await hold; await route.continue(); });
+      },
+    });
+    const pickBtn = '.pg:not([inert]) [aria-label="选择地图文件夹"]';
+    await page.waitForSelector('.k-dlg input[type="password"]');
+    await page.fill('.k-dlg input[type="password"]', "remote-pass-123");
+    hold = new Promise(r => { release = r; }); // 登录以后的 /api/app 先压住
+    await page.click('.k-dlg [data-key="ok"]');
+    await page.waitForSelector('.k-dlg input[type="password"]', { state: "detached" });
+    await page.waitForTimeout(800); // 旧页淡出、要是不等程序信息就重装的话新页这时已经装上了
+    t.eq(await page.locator(pickBtn).count(), 0, "/api/app 还没回来时不该先照 Windows 装出带选文件夹键的页面");
+    release();
+    hold = null;
+    await page.waitForSelector(".pg:not([inert]) .imp-prow input");
+    t.eq(await page.locator(pickBtn).count(), 0, "Linux 上没有选文件夹的键");
+    const ph = await page.getAttribute(".pg:not([inert]) .imp-prow input", "placeholder");
+    t.ok(ph.includes("经 SSH 转发打开的管理页"), "路径框按 Linux 说去哪儿做：" + ph);
+    const unexpected = t.errors.filter(e => !e.includes("401"));
+    t.eq(unexpected, [], "除登录前的 401 外不应有别的报错");
+  },
+
   "会话登录、X-CSRF-Token 写请求、退出当前登录与拒绝 ?token= 查询参数": async t => {
     t.allowErrors = true;
     await t.state({

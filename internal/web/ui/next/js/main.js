@@ -43,10 +43,13 @@ configure({
   login: () => openLogin({
     onSuccess: () => {
       reloadWallpaper();
-      appInfo.refresh().then(info => {
-        if (!needsWelcome(info)) host.reportBg();
+      const info = appInfo.refresh();
+      info.then(i => {
+        if (!needsWelcome(i)) host.reportBg();
       }, e => { if (!e.needLogin) reportError(e); });
-      router.reload(); // 第一页还没装上时什么都不做：它正在装，装的时候带着刚拿到的登录
+      // 旧页马上拆，新页等程序信息刷新完再装：平台（Linux 上藏掉选文件夹的键这类）、是不是本机都在里面，不能先照 Windows 画。
+      // 第一页还没装上时什么都不做：它正在装，装的时候带着刚拿到的登录（平台晚到的，各页订阅 appInfo 自己补上）
+      router.reload(info);
     },
   }),
   // 页面已经离开、保存这类写请求才回来说失败：经右上角报错提示报出来（收到 PageLeft 一律不出声）

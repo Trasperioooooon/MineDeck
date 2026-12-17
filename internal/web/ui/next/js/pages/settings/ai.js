@@ -692,9 +692,13 @@ export function mount(ctx) {
     "aria-expanded": "false",
   }, makeIcon("copy"), "复制配置…");
   const mcpClientsBox = h("div");
+  // 这两句按平台说：平台晚到（登录前就装上了这一页）时 paintMcp 再按平台写一遍
+  const mcpUrlTip = () => `HTTP 方式连接此地址；stdio 方式（${env.isLinux ? "minedeck -mcp" : "MineDeck.exe -mcp"}）不受端口变化影响。`;
+  const mcpUrlLb = h("span", { "data-tip": mcpUrlTip(), text: "接口地址" });
+  const mcpHeadLb = h("span", { "data-tip": MCP_HEAD_TIP(), text: "MCP 接口" });
   const mcpDetails = h("div", { class: "sai-mcp", hidden: true },
     h("div", { class: "sai-kv" },
-      h("span", { "data-tip": `HTTP 方式连接此地址；stdio 方式（${env.isLinux ? "minedeck -mcp" : "MineDeck.exe -mcp"}）不受端口变化影响。`, text: "接口地址" }),
+      mcpUrlLb,
       h("span", { class: "sai-sp" }),
       mcpUrlText,
       mcpCopyUrlBtn,
@@ -713,7 +717,7 @@ export function mount(ctx) {
     mcpClientsBox,
   );
   const mcpSec = h("div", { class: "sai-sec" },
-    h("div", { class: "sai-sh" }, h("span", { "data-tip": MCP_HEAD_TIP(), text: "MCP 接口" })),
+    h("div", { class: "sai-sh" }, mcpHeadLb),
     h("div", { class: "sai-sw-wrap" }, mcpSw.el),
     mcpDetails,
   );
@@ -1004,6 +1008,8 @@ export function mount(ctx) {
   function paintMcp() {
     const m = st.mcp;
     const canEdit = st.local && m.local !== false;
+    setTip(mcpUrlLb, mcpUrlTip());
+    setTip(mcpHeadLb, MCP_HEAD_TIP());
     mcpSw.setChecked(!!m.enabled, { silent: true });
     mcpSw.setDisabled(!canEdit, canEdit ? "" : MCP_LOCAL_ONLY());
     mcpSw.setTip(m.enabled ? "已开启。写操作与危险操作需在 MineDeck 中确认后执行。" : "关闭时外部 AI 无法连接 MineDeck；开启时将自动生成访问令牌。");

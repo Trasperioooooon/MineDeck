@@ -164,9 +164,10 @@ export function mount(ctx) {
     html: icon("trash"),
   });
   const cfWrap = h("label", { class: "sd-iw" }, cfIn, cfSaveBtn, cfClearBtn);
+  const cfLb = h("span", { "data-tip": CF_TIP(), text: "CurseForge API Key（选填）" }); // 按平台说：平台晚到时 paintCfKey 再写一遍
   const cfField = h("div", { class: "sd-f", "data-cf": "1" },
     h("div", { class: "sd-lb" },
-      h("span", { "data-tip": CF_TIP(), text: "CurseForge API Key（选填）" }),
+      cfLb,
       h("button", {
         type: "button",
         class: "sd-lk",
@@ -183,6 +184,8 @@ export function mount(ctx) {
   );
 
   function paintCfKey() {
+    setTip(cfLb, CF_TIP());
+    setTip(cfWarnEl, BROKEN_TIP());
     cfIn.placeholder = st.cfSet ? "已设置（留空不修改）" : "粘贴 API Key";
     if (cfIn.value !== st.cfDraft) cfIn.value = st.cfDraft;
     cfWarnEl.hidden = !st.cfBroken;

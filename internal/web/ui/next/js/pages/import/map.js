@@ -169,6 +169,7 @@ export function mountMap(ctx) {
   let isLocal = appInfo.value?.local !== false;
   let canManage = Boolean(appInfo.value?.canManage ?? isLocal);
   let globalFrps = readFrpsFromInfo(appInfo.value);
+  let srcLinux = null; // 选地图那一步上次照哪个平台画的（还没画过是 null）：平台晚到时（登录前就装上了这一页）重画那一步
 
   ctx.sub(appInfo, info => {
     if (!info) return;
@@ -188,6 +189,7 @@ export function mountMap(ctx) {
       netPanel.setFrps(globalFrps);
       netPanel.setLocal(canManage);
     }
+    if (srcLinux !== null && env.isLinux !== srcLinux && st.stepId === "source" && !st.uploading && !st.scanning) renderStep0();
   });
   ctx.sub(servers, () => {
     if (st.stepId === "config") syncNav();
@@ -823,6 +825,7 @@ export function mountMap(ctx) {
   }
 
   function renderStep0() {
+    srcLinux = env.isLinux;
     qEl.textContent = "选择地图以进行下一步";
     if (st.restoredDraft && !st.scan && !st.showLaunchers) {
       qEl.classList.add("has-sub");
@@ -898,6 +901,7 @@ export function mountMap(ctx) {
       disabled: !isLocal || st.scanning,
       html: icon("folder"),
       onclick: async () => {
+        if (env.isLinux) return; // 平台晚到、这一颗还没来得及拿掉
         try {
           const res = await ctx.api.post("/api/pickdir", { title: "选择地图存档文件夹" });
           if (res && res.path) {
