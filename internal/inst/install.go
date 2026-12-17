@@ -311,14 +311,24 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 	}
 
 	// ---- 步骤 2：下载核心（Forge / NeoForge 先放好安装器） ----
-	if (req.Core == mcsrc.CoreForge || req.Core == mcsrc.CoreNeoForge) && (req.Build == "" || req.Build == "latest") {
-		// 没指定构建（AI 助手、MCP、直接调接口时常见）：照界面的选法取推荐的，没有推荐就取最新的；不然安装器的文件名拼不出来
-		b, err := mcsrc.DefaultLoaderBuild(ctx, req.Core, req.MC)
-		if err != nil {
-			return nil, err
+	if req.Core == mcsrc.CoreForge || req.Core == mcsrc.CoreNeoForge {
+		// 前后的空白去掉，记进 instance.json、找启动方式、下载安装器用的是同一个值
+		req.Build = strings.TrimSpace(req.Build)
+		if req.Build == "" || strings.EqualFold(req.Build, "latest") {
+			// 没指定构建（AI 助手、MCP、直接调接口时常见）：照界面的选法取推荐的，没有推荐就取最新的；不然安装器的文件名拼不出来。
+			// 查构建列表算「下载核心」这一步：查不到时报在这一步上，不把已经做完的「准备 Java」标成失败。
+			t.StartStep(2)
+			b, rec, err := mcsrc.DefaultLoaderBuild(ctx, req.Core, req.MC)
+			if err != nil {
+				return nil, err
+			}
+			if rec {
+				t.Logf("没有指定构建，用推荐的 %s", b)
+			} else {
+				t.Logf("没有指定构建，这个版本也没有推荐的，用最新的 %s", b)
+			}
+			req.Build = b
 		}
-		t.Logf("没有指定构建，用推荐的 %s", b)
-		req.Build = b
 	}
 	installer, err := startCoreDownload(ctx, t, req, dir)
 	if err != nil {
