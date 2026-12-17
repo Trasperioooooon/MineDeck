@@ -9874,6 +9874,98 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     }
   });
 
+  // Codex r2 第 3 条：Linux 本机导出交接包，填 / 开头的完整路径照样能提交（原来只认盘符）；格式不对的照旧就地拦下。
+  // Linux 远程管理员：后端不认导出位置，不给输入框，说导出到缓存、在任务页下载，提交时不带 dest
+  await run("Linux：导出交接包本机填 / 开头的路径能提交、远程管理员说导出到缓存不给输入框", async () => {
+    const mState = b => page.evaluate(x => fetch("/__mock/state", { method: "POST", body: JSON.stringify(x) }).then(r => r.json()).then(j => j.data), b);
+    const openExport = async () => {
+      await page.goto(url("#/instances")); await settle();
+      await page.click('.card[data-name="机械动力整合包"] [data-act="more"]'); await settle(150);
+      await page.click('.dropmenu button:has-text("导出交接包")'); await page.waitForSelector("#tr-mask");
+    };
+    try {
+      await mState({ instReset: true, platform: "linux", headless: true, base: "/var/lib/minedeck" });
+      await openExport();
+      await page.fill("#tr-dest", "exports");
+      await page.click("#tr-go"); await settle(300);
+      assert((await page.textContent("#tr-dest-err")).includes("请填完整的文件夹路径") && await page.isVisible("#tr-mask"), "相对路径应就地拦下");
+      await page.fill("#tr-dest", "/var/lib/minedeck/exports");
+      await page.click("#tr-go"); await settle(700);
+      let st = await mState({});
+      assert(st.lastTransferExport && st.lastTransferExport.dest === "/var/lib/minedeck/exports", "Linux 本机的导出请求：" + JSON.stringify(st.lastTransferExport));
+      assert(page.url().endsWith("#/task/task-transfer-out"), "没去任务页：" + page.url());
+
+      await mState({ instReset: true, local: false });
+      await openExport();
+      assert(!(await page.$("#tr-dest")) && !(await page.$("#tr-browse")), "远程管理员不该有导出位置的输入框");
+      assert((await page.textContent("#tr-remote-note")).includes("导出到服务器上的缓存文件夹") && (await page.textContent("#tr-remote-note")).includes("下载交接包"), "远程管理员的说法");
+      await page.click("#tr-go"); await settle(700);
+      st = await mState({});
+      assert(st.lastTransferExport && !("dest" in st.lastTransferExport) && page.url().endsWith("#/task/task-transfer-out"), "远程管理员的导出请求：" + JSON.stringify(st.lastTransferExport));
+    } finally {
+      await mState({ instReset: true, platform: "windows", headless: false, base: "", local: true });
+    }
+  });
+
+  // 小毛病（Codex r2）：Linux 上换地图的来源说法——没有选文件夹的框，大地图说先放到服务器上、再填完整路径（别的设备上说去
+  // 经 SSH 转发打开的管理页里填）；删模组的去处用 / 分隔。Windows 的说法见上面「地图导入」那几条，一个字没动
+  await run("Linux：换地图选来源时大地图怎么办、别的设备上去哪儿填路径，删模组的去处用 / 分隔", async () => {
+    try {
+      await wState({ instReset: true, local: true, world: { reset: true }, platform: "linux", headless: true, base: "/var/lib/minedeck" });
+      await wOpenFlow(PACK);
+      const loc = await page.evaluate(() => ({ browse: !!document.querySelector("#wi-browse"), hint: document.querySelector("#wi-upload").parentElement.querySelector(".hint").textContent }));
+      assert(!loc.browse && loc.hint === "最大 8 GB。更大的地图，请先放到服务器上，再在上面填它在服务器上的完整路径。", "Linux 本机：" + JSON.stringify(loc));
+      await wState({ local: false });
+      await wOpenFlow(PACK);
+      const lan = await page.evaluate(() => ({ note: document.querySelector(".wi-remote").textContent.trim(), hint: document.querySelector("#wi-upload").parentElement.querySelector(".hint").textContent }));
+      assert(lan.note === "填服务器上的地图路径只能在经 SSH 转发打开的管理页里操作。在这台设备上，请把地图压成 ZIP 再上传。"
+        && lan.hint === "最大 8 GB。更大的地图，请先放到服务器上，再在经 SSH 转发打开的管理页里填它在服务器上的完整路径。", "Linux 别的设备：" + JSON.stringify(lan));
+      // 删插件：说明里的去处（生存服装着 3 个插件）
+      await wState({ local: true });
+      await page.goto(url(`#/inst/${encodeURIComponent("生存服 · 朋友")}/addons`));
+      await page.waitForFunction(() => ((document.querySelector("#ad-note") || {}).textContent || "").includes("已删除"));
+      const note = await page.textContent("#ad-note");
+      assert(note.includes("服务器文件夹里的 .minedeck/已删除/plugins，") && !note.includes("\\"), "删插件的去处：" + note);
+    } finally {
+      await wState({ instReset: true, local: true, world: { reset: true }, platform: "windows", headless: false, base: "" });
+    }
+  });
+
+  // Codex r2 第 13、14 条：Linux 远程管理员接管是复制接管，说明照实写（Windows、Linux 本机照旧说留在原地）；
+  // Linux 放行防火墙的 ufw、firewalld 两条命令各自一个复制键（Windows 照旧一条 netsh、一个键）
+  await run("Linux：远程管理员接管说明写复制接管；放行防火墙的两条命令分开复制", async () => {
+    const mState = b => page.evaluate(x => fetch("/__mock/state", { method: "POST", body: JSON.stringify(x) }).then(r => r.json()).then(j => j.data), b);
+    try {
+      await mState({ instReset: true, platform: "linux", headless: true, base: "/var/lib/minedeck", local: false });
+      await page.goto(url("#/create/adopt")); await page.waitForSelector("#ad-dir");
+      const head = await page.textContent(".page-head");
+      assert(head.includes("先复制一份到服务器存放文件夹") && head.includes("原来的文件夹保持不变") && !head.includes("文件留在原地"), "远程管理员的页头：" + head);
+      await page.fill("#ad-dir", "imports/ext-srv"); await page.click("#ad-scan");
+      await page.waitForSelector("#ad-what");
+      const what = await page.textContent("#ad-what");
+      assert(what.includes("会先把这个文件夹复制到服务器存放文件夹") && what.includes("run.sh") && what.includes("原来的文件夹一个文件都不动") && !what.includes("只在这个文件夹里写"), "远程管理员的接管说明：" + what);
+
+      // 本机（经 SSH 转发）：照旧说留在原地
+      await mState({ local: true });
+      await page.goto(url("#/create/adopt")); await page.waitForSelector("#ad-dir");
+      assert((await page.textContent(".page-head")).includes("文件留在原地"), "Linux 本机照旧说留在原地");
+
+      // 防火墙：两条命令各一个复制键，原文各是一条
+      await page.goto(url("#/settings/remote")); await page.waitForSelector("#lan-fw-ufw-copy");
+      const fw = await page.evaluate(() => ({ ufw: $("#lan-fw-ufw-copy").getAttribute("data-copy-exact"), fwd: $("#lan-fw-firewalld-copy").getAttribute("data-copy-exact"),
+        single: !!$("#lan-fw-copy"), pres: [...document.querySelectorAll("#lan-fw .copy-block-pre")].map(p => p.textContent) }));
+      assert(/^sudo ufw allow \d+\/tcp$/.test(fw.ufw) && /^sudo firewall-cmd --permanent --add-port=\d+\/tcp && sudo firewall-cmd --reload$/.test(fw.fwd) && !fw.single
+        && JSON.stringify(fw.pres) === JSON.stringify([fw.ufw, fw.fwd]), "Linux 的防火墙命令：" + JSON.stringify(fw));
+    } finally {
+      await mState({ instReset: true, platform: "windows", headless: false, base: "", local: true });
+    }
+    // Windows：一条 netsh、一个复制键，和原来一样
+    await page.goto(url("#/settings/remote")); await page.waitForSelector("#lan-fw-copy");
+    const win = await page.evaluate(() => ({ cmd: $("#lan-fw-copy").getAttribute("data-copy-exact"), head: $("#lan-fw .copy-block-h span").textContent, n: document.querySelectorAll("#lan-fw .copy-block-pre").length }));
+    assert(/^netsh advfirewall firewall add rule name="MineDeck" dir=in action=allow protocol=TCP localport=\d+$/.test(win.cmd) && win.head === "还是打不开的话，用管理员身份在 CMD 里运行这条命令，放行防火墙。" && win.n === 1,
+      "Windows 的防火墙命令：" + JSON.stringify(win));
+  });
+
   await run("全程无页面报错", async () => { assert(errors.length === 0, errors.slice(0, 3).join(" | ")); });
 
   await browser.close();

@@ -143,6 +143,9 @@ window.MDWorldImport = (() => {
       if (inp) inp.classList.toggle("invalid", !!msg);
       if (err) err.innerHTML = msg ? icon("warn") + " " + esc(msg) : "";
     };
+    // Linux 上超过上传上限的地图怎么办：没有选文件夹的框，先放到服务器上，再填它在服务器上的完整路径（经 SSH 转发打开的管理页里才能填）
+    const linuxBigMap = () => o.local ? "请先放到服务器上，再在上面填它在服务器上的完整路径"
+      : "请先放到服务器上，再在经 SSH 转发打开的管理页里填它在服务器上的完整路径";
 
     function drawSource(prevPath = "") {
       scan = null; busy = false;
@@ -160,12 +163,12 @@ window.MDWorldImport = (() => {
             </div>
             <div class="field-err" id="wi-path-err"></div>
           </div>` : `
-          <div class="hint wi-remote">${icon("info")} ${localOnly("选文件夹只能在运行 MineDeck 的那台电脑上操作。")}在这台设备上，请把地图压成 ZIP 再上传。</div>`}
+          <div class="hint wi-remote">${icon("info")} ${o.linux ? "填服务器上的地图路径只能在经 SSH 转发打开的管理页里操作。" : localOnly("选文件夹只能在运行 MineDeck 的那台电脑上操作。")}在这台设备上，请把地图压成 ZIP 再上传。</div>`}
           <div class="field"><span>${o.local ? "或者上传 ZIP 压缩包" : "上传地图的 ZIP 压缩包"}</span>
             <div class="row wi-row">
               <button type="button" class="btn${o.local || o.quiet ? "" : " primary"}" id="wi-upload">${icon("arrowUp")} 上传 ZIP</button>
               <input type="file" id="wi-file" hidden>
-              <span class="hint">${localOnly("最大 8 GB。更大的地图，请在运行 MineDeck 的那台电脑上直接选文件夹。")}</span>
+              <span class="hint">${o.linux ? `最大 8 GB。更大的地图，${linuxBigMap()}。` : localOnly("最大 8 GB。更大的地图，请在运行 MineDeck 的那台电脑上直接选文件夹。")}</span>
             </div>
             <div id="wi-up" aria-live="polite"></div>
           </div>
@@ -213,7 +216,7 @@ window.MDWorldImport = (() => {
       const ext = ((file.name || "").match(/\.([a-z0-9]+)$/i) || ["", ""])[1].toLowerCase();
       q("#wi-src-state").innerHTML = "";
       if (file.size > UPLOAD_MAX) {
-        up.innerHTML = `<div class="err-box">这个压缩包有 ${esc((file.size / 1024 ** 3).toFixed(1))} GB，超过了 8 GB 的上限。这么大的地图，请在运行 MineDeck 的那台电脑上直接选择地图文件夹导入。</div>`;
+        up.innerHTML = `<div class="err-box">这个压缩包有 ${esc((file.size / 1024 ** 3).toFixed(1))} GB，超过了 8 GB 的上限。这么大的地图，${o.linux ? linuxBigMap() + "导入" : "请在运行 MineDeck 的那台电脑上直接选择地图文件夹导入"}。</div>`;
         return;
       }
       if (["rar", "7z", "tar", "gz", "xz", "bz2"].includes(ext)) { // 传完才被告知读不了太浪费：这几种在上传前就说
@@ -487,7 +490,7 @@ window.MDWorldImport = (() => {
     try { app = await api("/api/app"); } catch { app = {}; }
     if (gone()) return;
     const local = app.local === true; // 查不到就按别的设备算：本机路径的入口后端也只给本机用
-    const linux = app.platform === "linux";
+    const linux = isLinuxHost(); // 平台用启动时取到的（app.js），这次查不到也不退回 Windows 的说法
     let st = null, sig = "", tick = null;
 
     /* ---- 首页：当前世界、恢复点 ---- */
@@ -920,7 +923,7 @@ window.MDWorldImport = (() => {
     api("/api/app").catch(() => ({})).then(app => {
       if (gone() || !el.isConnected || wz) return;
       sourceUI($("#wi-wiz-stage", el), {
-        local: app.local === true, linux: app.platform === "linux", quiet: true, gone: () => gone() || !el.isConnected,
+        local: app.local === true, linux: isLinuxHost(), quiet: true, gone: () => gone() || !el.isConnected,
         hold: s => hold(s.id, inWizard),
         onPicked: (scan, cand) => chooseMap(scan, cand, wiz, redraw),
       });

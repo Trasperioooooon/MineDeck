@@ -717,7 +717,7 @@ window.MDToolbox = (() => {
     runPreview();
 
     // 并行读本机状态和服务器列表（不影响首屏输入）
-    api("/api/app").catch(() => ({})).then(a => {
+    api("/api/app").catch(() => appFallback()).then(a => { // 这次没取到：本机与否照启动时的（app.js 的 appFallback）
       if (stale(gen)) return;
       st.local = !a || a.local !== false;
       hostRow.hidden = !st.local;
@@ -1266,7 +1266,7 @@ window.MDToolbox = (() => {
     Promise.all([
       api("/api/toolbox/mrpack/draft").catch(e => { draftErr = e || new Error("读不出来"); return null; }),
       api("/api/instances").catch(() => []),
-      api("/api/app").catch(() => ({})),
+      api("/api/app").catch(() => appFallback()), // 这次没取到：本机与否照启动时的
     ]).then(([draft, insts, appInfo]) => {
       if (stale(gen)) return;
       st.loading = false;
