@@ -5708,7 +5708,7 @@ function setStorage(body, info) {
       group(
         storageRow("server", "服务器存放文件夹", info.serversRoot, "新的服务器会建在这个文件夹里，一台一个子文件夹。中文名字不会直接用作文件夹名。", "servers") +
         storageRow("package", "备份存放文件夹", info.backupsRoot, "所有备份都放在这里，每台服务器一个子文件夹：开着、停着时做的，手动的、定时的都是。", "backups") +
-        storageRow("folder", "程序数据文件夹", info.base, "程序、下载的 Java 和缓存都在这里。整个文件夹可以一起复制走。", ""),
+        storageRow("folder", "程序数据文件夹", info.base, isLinuxHost() ? "配置、下载的 Java 和缓存都在这里。" : "程序、下载的 Java 和缓存都在这里。整个文件夹可以一起复制走。", ""), // Linux 上程序可能装在别处、搬家要重装服务（同新界面 DESC_BASE_LINUX）
         { ico: true }) +
       (same ? `<div class="warn-card" id="st-same" role="status"><div class="wc-title">${icon("warn")} 服务器和备份放在了同一个文件夹</div>
         <div class="wc-note">这样也能用，但备份会和服务器文件夹混在一起，不好找；硬盘坏了，服务器和备份会一起没了。建议给备份另选一个文件夹，最好在另一块硬盘上。</div></div>` : "") +
