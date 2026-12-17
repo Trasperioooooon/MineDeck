@@ -40,7 +40,8 @@ const ERR_TIP = {
   "不能使用 Windows 设备名": "Windows 不允许 CON、PRN、AUX、NUL、COM1～COM9、LPT1～LPT9 这些名称，带扩展名的（如 CON.txt）也不行",
   "已存在仅大小写不同的同名项": "Windows 不区分大小写，只差大小写的两个名称是同一个文件",
 };
-const MODES = [["overwrite", "覆盖", "旧的一份移入「最近删除」"], ["skip", "跳过", ""], ["rename", "保留两份", "新的一份名称后面加「 (2)」"]];
+// 同名的怎么办：按最上面一层算（同后端）。覆盖时同名的文件夹合并、里面同名的文件旧的那份移入「最近删除」；跳过是整项不放；保留两份是最上面一层加编号
+const MODES = [["overwrite", "覆盖", "旧的一份移入「最近删除」；同名的文件夹合并"], ["skip", "跳过", "同名的整项不放"], ["rename", "保留两份", "新的一份名称后面加「 (2)」"]];
 const RESTORE_TIP = "恢复至原位置；原位置已有同名项时，加编号放回";
 const LAN_OFF = "开服电脑未允许局域网设备浏览文件";
 const LAN_RO = "开服电脑未允许局域网设备修改文件";
@@ -595,7 +596,7 @@ export function mount(ctx, shell) {
   async function refreshList({ added = [], before = null, scrollTo = "" } = {}) {
     const r = await fetchList();
     if (r === "stale") return;
-    if (view !== "list") { paintActs(); paintFoot(); return; }
+    if (view !== "list") { paintActs(); paintFoot(); paintTrashHolds(); return; }
     if (r === "off") { await showOff(); return; }
     if (!colEl.contains(lwEl)) { await showList(1); return; }
     if (r === "err") await swapList(0);
@@ -640,8 +641,12 @@ export function mount(ctx, shell) {
     if (x.dir) { await cd([...path, name], 1); return; }
     await openFile(x);
   }
-  // 这份文件现在不能改的原因：整页的写被拦，或者这一项锁着（局域网的转发密钥除外：它只能整份换，照样能存）
-  const fileHold = () => writeHold() || (file && file.lock && !(ed && ed.secretOnly) ? file.lock : "");
+  // 这份文件现在不能改的原因：整页的写被拦，或者内容不能写。内容能不能写以读文本接口回的 lock 为准（textLock）：
+  // 列表上的 lock 管的是改名、移动、删除（局域网的代理端主配置列表上锁着，编辑区里照样能改）；局域网的转发密钥只能整份换，照样能存
+  const fileHold = () => {
+    const lk = file ? (file.textLock !== undefined ? file.textLock : file.lock) : "";
+    return writeHold() || (lk && !(ed && ed.secretOnly) ? lk : "");
+  };
   async function openFile(x) {
     cancelEdit();
     sel.clear();
@@ -653,6 +658,7 @@ export function mount(ctx, shell) {
       getInst: () => inst,
       read: async rel => {
         const d = await myCtx.api.get(`${API}/text?path=${enc(rel)}`);
+        if (file && file.rel === rel) file.textLock = typeof d.lock === "string" ? d.lock : undefined;
         const hasContent = typeof d.content === "string";
         return { missing: false, truncated: false, content: hasContent ? d.content : "", hasContent, hash: String(d.hash || ""),
           secret: !!d.secret || !!(file && file.secret), hasBackup: !!d.hasBackup };
@@ -772,9 +778,22 @@ export function mount(ctx, shell) {
     if (wh) setHold(restore, wh); else setTip(restore, RESTORE_TIP);
     const purge = ib("trash", "彻底删除", () => ctx.run(() => purgeBatch(b)), "is-dgr");
     holdBtn(purge, wh);
-    return h("div", { class: "fm-tr", "data-id": b.id },
+    const tr = h("div", { class: "fm-tr", "data-id": b.id },
       h("span", { class: "fm-tt", text: fmtTime(b.at) }), who, h("span", { class: "fm-ts", text: fmtSize(b.size) }),
       h("span", { class: "fm-ta" }, restore, purge));
+    tr._restore = restore;
+    tr._purge = purge;
+    return tr;
+  }
+  // 最近删除里两颗键灰不灰（整页的写被拦时）：只换这两样
+  function paintTrashHolds() {
+    if (view !== "trash" || !trashList) return;
+    const wh = writeHold();
+    for (const tr of trashList.children) {
+      if (!tr._restore) continue;
+      if (wh) setHold(tr._restore, wh); else { setHold(tr._restore, ""); setTip(tr._restore, RESTORE_TIP); }
+      holdBtn(tr._purge, wh);
+    }
   }
   async function dropTrashRow(id) {
     trash.batches = trash.batches.filter(x => x.id !== id);
@@ -1170,8 +1189,9 @@ export function mount(ctx, shell) {
     const r = await runTask(res.taskId, "复制", names.length === 1 ? names[0] : `${names.length} 项`);
     if (!r) { ctx.run(() => refreshList()); return; }
     if (to === path.join("/")) await reloadAdding(before);
-    const skipped = Number(r.skipped) || 0;
-    flash(`已复制 ${(r.items || []).length || names.length} 项到 ${where}${skipped ? `，跳过 ${skipped} 个链接` : ""}`);
+    const skipped = Number(r.skipped) || 0, secret = Number(r.secret) || 0;
+    const copied = Array.isArray(r.items) ? r.items.length : Math.max(0, names.length - skipped - secret);
+    flash(`已复制 ${copied} 项到 ${where}${skipped ? `，跳过 ${skipped} 个链接` : ""}${secret ? `，跳过 ${secret} 份含有转发密钥的配置` : ""}`);
   }
 
   async function zipItems(names) {
@@ -1192,12 +1212,12 @@ export function mount(ctx, shell) {
     if (!r) { ctx.run(() => refreshList()); return; }
     if (path.join("/") === here) await reloadAdding(before);
     const made = String(r.path || res.path || "").split("/").pop();
-    const skipped = Number(r.skipped) || 0;
-    flash(`已压缩为 ${made}${skipped ? `，跳过 ${skipped} 个链接` : ""}`);
+    const skipped = Number(r.skipped) || 0, secret = Number(r.secret) || 0;
+    flash(`已压缩为 ${made}${skipped ? `，跳过 ${skipped} 个链接` : ""}${secret ? "，未包含转发密钥" : ""}`);
   }
 
   // 上传前、解压前的那张单子：传到哪、几个、多大；同名的怎么办；哪些不能放；上限
-  function sheetBody({ lead, conflicts, refused, limitLine, limitBad }) {
+  function sheetBody({ lead, conflicts, conflictHead, refused, limitLine, limitBad }) {
     let mode = "overwrite";
     const parts = [h("p", { class: "fm-sh-p" }, ...lead)];
     const ul = (items, side) => {
@@ -1210,7 +1230,7 @@ export function mount(ctx, shell) {
     if (conflicts.length) {
       seg = createSeg({ options: MODES.map(([v, l, tip]) => ({ value: v, label: l, tip })), value: mode, label: "同名文件", onChange: v => { mode = v; } });
       parts.push(h("div", { class: "fm-grp" },
-        h("span", { class: "fm-gh", text: `${conflicts.length} 个同名文件` }),
+        h("span", { class: "fm-gh", text: conflictHead || `${conflicts.length} 个同名` }),
         ul(conflicts, it => it.side || ""),
         seg.el));
     }
@@ -1245,6 +1265,7 @@ export function mount(ctx, shell) {
     const sheet = sheetBody({
       lead: ["解压到 ", h("span", { class: "fm-mono fm-t", text: where ? where + "/" : "服务器文件夹" }), `：${count} 项，解压后共 `, h("span", { class: "fm-t", text: fmtSize(chk.size) }), "。"],
       conflicts: (chk.conflicts || []).map(n => ({ name: n })),
+      conflictHead: `${(chk.conflicts || []).length} 个同名`,
       refused: (chk.refused || []).map(x => ({ name: x.path, why: x.why })),
       limitLine: { verb: "解出", text: "解压后合计不超过 8 GB、10 万个文件；压缩包中的链接与 MineDeck 内部文件不会解出" },
       limitBad: false,
@@ -1271,7 +1292,8 @@ export function mount(ctx, shell) {
     if (!r) { ctx.run(() => refreshList()); return; }
     if (path.join("/") === here && (r.to ?? to) === here) await reloadAdding(before);
     else ctx.run(() => refreshList());
-    flash(`已解压 ${(r.items || []).length || count} 项`);
+    const got = Array.isArray(r.items) ? r.items.length : count;
+    flash(got ? `已解压 ${got} 项` : "没有解出文件");
   }
 
   // ---- 上传 ----
@@ -1312,11 +1334,21 @@ export function mount(ctx, shell) {
     const total = okFiles.reduce((a, f) => a + f.file.size, 0);
     const limit = Number(chk.limit) || 4 * 1073741824;
     const over = total > limit;
-    const conflictSet = new Set(chk.conflicts || []);
+    // 后端的 conflicts 是最上面一层的名字（上传 config 文件夹时是 ["config"]）：一个文件的第一段在里面就算同名
+    const conflictTops = new Map((chk.conflicts || []).map(n => [String(n).toLowerCase(), String(n)]));
+    const topOf = f => f.rel.split("/")[0];
+    const sameTops = [...new Set(okFiles.map(topOf).filter(t => conflictTops.has(t.toLowerCase())))];
+    const sameRows = sameTops.map(t => {
+      const under = okFiles.filter(f => topOf(f) === t);
+      const isDir = under.some(f => f.rel.includes("/"));
+      return { name: isDir ? t + "/" : t, isDir, side: isDir ? `文件夹 · ${under.length} 个文件` : fmtSize(under[0].file.size) };
+    });
+    const dirN = sameRows.filter(x => x.isDir).length;
     const jarDir = listing && listing.running && ["plugins", "mods"].includes(path[0]) && okFiles.some(f => /\.jar$/i.test(f.rel));
     const sheet = sheetBody({
       lead: ["上传到 ", h("span", { class: "fm-mono fm-t", text: here ? here + "/" : "服务器文件夹" }), `：${okFiles.length} 个文件，共 `, h("span", { class: "fm-t", text: fmtSize(total) }), "。"],
-      conflicts: okFiles.filter(f => conflictSet.has(f.rel)).map(f => ({ name: f.rel, side: fmtSize(f.file.size) })),
+      conflicts: sameRows,
+      conflictHead: `${sameRows.length} 个同名${!dirN ? "文件" : dirN === sameRows.length ? "文件夹" : "项"}`,
       refused: (chk.refused || []).map(x => ({ name: x.name, why: x.why })),
       limitLine: {
         verb: "上传",
@@ -1620,6 +1652,31 @@ export function mount(ctx, shell) {
     });
   });
 
+  // ---- 回到眼前时重取一次 ----
+  // 别的窗口开始还原备份、打包交接包这类占着这台服务器的任务时，这一页并不知道：窗口重新拿到焦点、页面重新看得见时重取这一层，
+  // 只动整页的 write、into 和各行的锁（按名字对账，不整块重画），「最近删除」的两颗键和编辑区的只读跟着换
+  let backTimer = 0;
+  const onBack = () => {
+    if (document.visibilityState === "hidden" || !started) return;
+    clearTimeout(backTimer);
+    backTimer = setTimeout(() => { if (alive) ctx.run(refreshBack); }, 150);
+  };
+  ctx.on(window, "focus", onBack);
+  ctx.on(document, "visibilitychange", onBack);
+  async function refreshBack() {
+    if (lan()) { try { await appInfo.refresh(); } catch (e) { if (isLeft(e)) throw e; } } // 局域网：开关可能在开服电脑上拨过
+    await refreshList();
+    await refreshTextLock();
+  }
+  // 编辑区里这一份的内容现在能不能写：重问读文本接口，只拿它回的 lock（不动编辑框里的字）
+  async function refreshTextLock() {
+    if (view !== "edit" || !file || !ed || !edCtx || ed.secretOnly || ed.loading) return;
+    const rel = file.rel, c = edCtx;
+    let d = null;
+    try { d = await c.api.get(`${API}/text?path=${enc(rel)}`); } catch (e) { if (isLeft(e)) throw e; return; }
+    if (file && file.rel === rel && d && typeof d.lock === "string") { file.textLock = d.lock; if (ed) ed.paintHold(); }
+  }
+
   // ---- 进来 ----
   colEl.replaceChildren(h("div", { class: "fm-empty" }, skeletonRows({ count: 6, widths: [72, 54, 66, 48, 60, 42] })));
   paintCrumb();
@@ -1644,14 +1701,15 @@ export function mount(ctx, shell) {
       local = nextLocal !== undefined ? !!nextLocal : shell.isLocal();
       if (ed) ed.onInstUpdate(prev);
       if (prev !== (inst && inst.status) || prevLocal !== local) {
-        // 开关服、本机和局域网换了：锁和能不能写跟着变，只对账变了的行
-        ctx.run(() => refreshList());
+        // 开关服、本机和局域网换了：锁和能不能写跟着变，只对账变了的行；编辑区重问这一份能不能写
+        ctx.run(async () => { await refreshList(); await refreshTextLock(); });
       }
     },
     destroy() {
       alive = false;
       clearTimeout(qTimer);
       clearTimeout(doneTimer);
+      clearTimeout(backTimer);
       closeMenu({ instant: true });
       dropPt();
       if (listScroll) listScroll.destroy();
