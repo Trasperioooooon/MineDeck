@@ -4223,7 +4223,9 @@ function handler(state, ui, portOf) {
       if (p === "/api/auth/probe" && m === "GET") {
         const needLogin = Boolean(state.requireLogin && !hasTokenAuth && !activeSess && !(isMediaOrDl && hasMediaCookie));
         const https = Boolean(state.https);
-        return okTop(res, { needLogin, https }, { needLogin, https });
+        // 同真后端：Linux 无界面版带 headless: true，Windows 不带
+        const hl = state.headless ? { headless: true } : {};
+        return okTop(res, { needLogin, https, ...hl }, { needLogin, https, ...hl });
       }
       if (p === "/api/login" && m === "POST") {
         const b = await readBody(req);
@@ -4249,7 +4251,8 @@ function handler(state, ui, portOf) {
       }
       if (state.requireLogin) {
         if (!hasTokenAuth && !activeSess && !(isMediaOrDl && hasMediaCookie)) {
-          return err(res, 401, "需要登录");
+          // 同真后端 writeErr：Linux 无界面版的 401 带 headless: true，Windows 不带
+          return err(res, 401, "需要登录", undefined, state.headless ? { headless: true } : undefined);
         }
       }
       // 会话认证下的非幂等写请求强制校验 X-CSRF-Token（持有 X-Token 的本机宿主除外）

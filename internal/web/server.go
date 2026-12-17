@@ -546,6 +546,11 @@ func writeErr(w http.ResponseWriter, code int, err error) {
 	if hint := errhint.FromError(err); hint != "" {
 		body["hint"] = hint
 	}
+	if code == http.StatusUnauthorized && app.IsLinuxHeadless() {
+		// 还没登录时界面拿不到 /api/app，不知道对面是不是 Linux 无界面版：401 带上这一项，登录框才能说「在服务器终端执行
+		// minedeck passwd」，而不是「去主机的设置页」（作者 12-18 定）。只在 Linux 上带，Windows 的回包一个字不变。
+		body["headless"] = true
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(body)

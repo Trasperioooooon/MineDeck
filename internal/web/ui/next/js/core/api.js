@@ -203,6 +203,9 @@ async function readBody(status, json, full) {
     bad = e;
   }
   if (status === 401) {
+    // Linux 无界面版的 401 带 headless: true（还没登录拿不到 /api/app），先记下，登录框才说「在服务器终端执行 minedeck passwd」；
+    // Windows 的 401 不带这一项，什么都不改
+    if (j && typeof j === "object" && j.headless === true) syncAuthMeta({ headless: true });
     hooks.login();
     const { ok, error, hint, ...fields } = j && typeof j === "object" ? j : {};
     throw new ApiError({ raw: error || "需要登录", hint: typeof hint === "string" ? hint : "", status, fields, needLogin: true });

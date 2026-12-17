@@ -44,6 +44,36 @@ module.exports = {
     t.eq(unexpected, [], "除登录前的 401 外不应有别的报错");
   },
 
+  "第一次打开就要登录（什么都没缓存）：Linux 的 401 带 headless，登录框说 minedeck passwd；Windows 照旧说去主机的设置页（作者 12-18 定）": async t => {
+    for (const linux of [true, false]) {
+      await t.state({
+        platform: linux ? "linux" : "windows", headless: linux, requireLogin: true, local: false,
+        listenMode: "lan", listenLan: true, lanActive: true, lanSet: true, lanPassword: "remote-pass-123",
+      });
+      const page = await t.open("#/", { token: null }); // 新的浏览器上下文：没有 amh_headless 缓存，也还没拿到过 /api/app
+      await page.waitForSelector(".k-dlg .k-field-note");
+      // 上下文是新的，标记只可能是这次 401 带来的：Linux 记下了，Windows 什么都没记
+      t.eq(await page.evaluate(() => localStorage.getItem("amh_headless")), linux ? "1" : null, "401 以后的 amh_headless");
+      const note = await page.textContent(".k-dlg .k-field-note");
+      if (linux) t.ok(note.includes("minedeck passwd"), "Linux 第一次打开登录框应说 minedeck passwd：" + note);
+      else t.eq(note.trim(), "在主机的「设置 → 手机远程管理」里设置", "Windows 第一次打开登录框的字不变");
+      const probe = await page.evaluate(() => fetch("/api/auth/probe").then(r => r.json()));
+      t.eq("headless" in probe, linux, `登录探测${linux ? "带" : "不带"} headless：${JSON.stringify(probe)}`);
+      await page.close();
+
+      // 旧界面（手机上看到的那套）同样：新的上下文里第一次打开
+      const old = await t.open("#/", { token: null });
+      await old.evaluate(() => localStorage.removeItem("amh_headless")); // 新界面这一下可能已经记过，清掉，只看旧界面自己认 401
+      await old.goto(t.url("/?classic=1#/instances"));
+      await old.waitForSelector("#login-mask .m-body");
+      const oldNote = await old.textContent("#login-mask .m-body");
+      if (linux) t.ok(oldNote.includes("minedeck passwd"), "旧界面 Linux 第一次打开登录遮罩应说 minedeck passwd：" + oldNote);
+      else t.eq(oldNote.trim(), "请输入访问密码（在主机的「设置 → 手机远程管理」里设置）", "旧界面 Windows 第一次打开登录遮罩的字不变");
+      await old.close();
+    }
+    t.allowErrors = true; // 401 是预期的
+  },
+
   "会话登录、X-CSRF-Token 写请求、退出当前登录与拒绝 ?token= 查询参数": async t => {
     t.allowErrors = true;
     await t.state({

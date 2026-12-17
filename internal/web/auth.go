@@ -273,10 +273,14 @@ var loginAfterVerifyHook func()
 func (s *Server) handleAuthProbe(w http.ResponseWriter, r *http.Request) {
 	info, _ := authInfoOf(r)
 	needLogin := !info.TokenAuth && !info.LocalMedia && info.Session == nil
-	writeJSON(w, map[string]any{
+	body := map[string]any{
 		"needLogin": needLogin,
 		"https":     info.IsHTTPS,
-	})
+	}
+	if app.IsLinuxHeadless() {
+		body["headless"] = true // 同 writeErr 里 401 带的那一项：没登录也知道是 Linux 无界面版；Windows 不带
+	}
+	writeJSON(w, body)
 }
 
 func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {

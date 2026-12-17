@@ -112,7 +112,8 @@ async function api(path, opts = {}) {
   let j;
   try { j = await res.json(); } catch { throw new Error(`服务异常 (HTTP ${res.status})`); }
   // needLogin 标记：让 boot() 区分「需要登录」与真正的后端故障
-  if (res.status === 401) { showLogin(); throw Object.assign(new Error(j.error || "需要登录"), { needLogin: true }); }
+  // Linux 无界面版的 401 带 headless: true（还没登录拿不到 /api/app）：先记下，登录遮罩才说「在服务器终端执行 minedeck passwd」
+  if (res.status === 401) { if (j && j.headless === true) syncLegacyAuth({ headless: true }); showLogin(); throw Object.assign(new Error(j.error || "需要登录"), { needLogin: true }); }
   if (j && typeof j === "object") {
     syncLegacyAuth(j);
     if (j.data && typeof j.data === "object") syncLegacyAuth(j.data);
