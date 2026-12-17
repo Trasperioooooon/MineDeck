@@ -1018,7 +1018,7 @@ export function mount(ctx, shell) {
       const rel = n.parts.join("/");
       const why = badOf(rel);
       const has = n.kids === null || n.kids.length > 0;
-      const row = h("div", { class: "fm-nd" + (target === rel ? " is-on" : "") + (n.open && has ? " is-open" : ""), role: "treeitem", "data-p": rel,
+      const row = h("div", { class: "fm-nd" + (target === rel ? " is-on" : "") + (n.open && has ? " is-open" : ""), role: "treeitem", tabindex: "0", "data-p": rel,
         "aria-selected": String(target === rel), "aria-disabled": why ? "true" : undefined });
       row.style.paddingLeft = `${4 + lvl * 18}px`;
       const tw = h("span", { class: "fm-twist" }, has && !n.why ? ico("chevronRight") : null);
@@ -1040,22 +1040,39 @@ export function mount(ctx, shell) {
       if (treeScroll) treeScroll.paint();
       if (api) api.setButton("ok", { hold: badOf(target) });
     }
-    tree.addEventListener("click", e => ctx.run(async () => {
-      const row = e.target instanceof Element ? e.target.closest(".fm-nd") : null;
-      if (!row) return;
+    // 点（或键盘回车、空格）一行是选它；点前面的小箭头（或左右方向键）是展开、收起
+    async function act(row, twist) {
+      const kb = tree.contains(document.activeElement); // 键盘在树里：重画以后焦点落回这一行
       const rel = row.dataset.p;
       const n = nodes.get(rel);
-      if (e.target.closest(".fm-twist") && rel && !n.why) {
+      if (twist && twist !== "toggle" && (!rel || n.why)) return; // 方向键在根上、在点不进去的上面不动
+      if (twist && rel && !n.why) {
+        if (twist !== "toggle" && (twist === "open") === n.open) return;
         n.open = !n.open;
         if (n.open) await loadNode(n);
         paintTree();
+        if (kb) focusNode(rel);
         return;
       }
       if (row.getAttribute("aria-disabled") === "true") { shake(row); showTip(row, badOf(rel)); return; } // 放不进去的不能选，晃一下说原因
       target = rel;
       if (rel && !n.why) { n.open = true; await loadNode(n); }
       paintTree();
-    }));
+      if (kb) focusNode(rel);
+    }
+    const focusNode = rel => { const el = [...tree.children].find(x => x.dataset.p === rel); if (el) el.focus({ preventScroll: true }); };
+    tree.addEventListener("click", e => {
+      const row = e.target instanceof Element ? e.target.closest(".fm-nd") : null;
+      if (row) ctx.run(() => act(row, e.target.closest(".fm-twist") ? "toggle" : null));
+    });
+    tree.addEventListener("keydown", e => {
+      const row = e.target instanceof Element ? e.target.closest(".fm-nd") : null;
+      if (!row) return;
+      const twist = e.key === "ArrowRight" ? "open" : e.key === "ArrowLeft" ? "close" : e.key === "Enter" || e.key === " " ? null : undefined;
+      if (twist === undefined) return;
+      e.preventDefault();
+      ctx.run(() => act(row, twist));
+    });
     const p = openModal({
       title,
       icon: ic,

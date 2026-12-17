@@ -232,8 +232,10 @@ module.exports = {
     await page.click('#dialogs .fm-nd[data-p="logs"]', { force: true });
     await t.until(async () => (await tipShown(page)) === "不能移入自身", "点了说原因");
     t.eq(await page.getAttribute('#dialogs [data-key="ok"]', "data-hold"), "已在此文件夹中", "没选上");
-    await page.click('#dialogs .fm-nd[data-p="defaultconfigs"]');
+    await page.focus('#dialogs .fm-nd[data-p="defaultconfigs"]'); // 键盘也能选：回车
+    await page.keyboard.press("Enter");
     await t.until(async () => !(await page.getAttribute('#dialogs [data-key="ok"]', "aria-disabled")), "别的文件夹可以");
+    t.eq(await page.evaluate(() => document.activeElement && document.activeElement.dataset.p), "defaultconfigs", "重画以后焦点还在这一行");
     await page.click('#dialogs [data-key="ok"]');
     await t.until(async () => !(await names(page)).includes("run.sh") && !(await names(page)).includes("logs"), "移走的两行划掉");
     t.ok(node(t.mock.state, FORGE, "defaultconfigs/run.sh") && node(t.mock.state, FORGE, "defaultconfigs/logs"), "后端移过去了");
