@@ -6911,13 +6911,14 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
 
   // 3. 备份原生另存为（POST /api/instances/{name}/backups/save-as）
   if (sub === "backups" && seg[5] === "save-as" && m === "POST") {
-    if (!authOf(state, req).local) { err(res, 403, "另存为对话框仅支持在本机桌面窗口使用，请改用浏览器下载"); return true; }
+    const linuxHost = !!state.headless || state.platform === "linux"; // 同后端：Linux 无界面版没有另存为对话框
+    if (!authOf(state, req).local) { err(res, 403, linuxHost ? "Linux 无界面服务端模式不支持「备份另存为」" : "另存为对话框仅支持在本机桌面窗口使用，请改用浏览器下载"); return true; }
     const b = await readBody(req);
     const file = String(b.file || "");
     if (!file || file.includes("/") || file.includes("\\") || !file.endsWith(".zip")) { err(res, 400, "非法备份文件名"); return true; }
     if (!backupsOf(i).some(x => x.file === file)) { err(res, 404, "备份文件不存在: " + file); return true; }
     s4.lastSaveAs = { inst: name, file };
-    if (s4.hasWindow === false) { ok(res, { saved: false, fallback: true }); return true; }
+    if (linuxHost || s4.hasWindow === false) { ok(res, { saved: false, fallback: true }); return true; } // Linux 本机（经 SSH 转发）也改走浏览器下载
     if (s4.saveAsPath === "") { ok(res, { saved: false, cancelled: true }); return true; }
     ok(res, { saved: true, path: s4.saveAsPath || `D:\\Downloads\\${name}-${file}` });
     return true;

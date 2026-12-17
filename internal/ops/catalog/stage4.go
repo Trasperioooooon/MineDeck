@@ -49,9 +49,6 @@ func (c *cat) stage4Ops() {
 			"file": ops.String("备份文件名（.zip）").Len(1, 255),
 		}, "file"),
 		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
-			if isLinuxHeadless() {
-				return nil, headlessUnsupportedErr("备份另存为")
-			}
 			p, err := bind[struct {
 				Inst string `json:"inst"`
 				File string `json:"file"`
@@ -73,7 +70,9 @@ func (c *cat) stage4Ops() {
 					return nil, ops.Wrap(500, err)
 				}
 			}
-			if !stage4HasWindow() {
+			// 没有原生窗口（-nogui）时前端改走浏览器下载。Linux 无界面版同样：经 SSH 转发打开的管理页（本机）点「下载」
+			// 也走这里，回 fallback 让它改走浏览器下载，不报错（备份名照样先查，坏名字照旧 400 / 404）
+			if isLinuxHeadless() || !stage4HasWindow() {
 				return map[string]any{"saved": false, "fallback": true}, nil
 			}
 			defName := sanitizeDownloadPrefix(p.Inst) + "-" + filepath.Base(src)

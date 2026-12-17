@@ -4,8 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"testing"
 
 	"minedeck/internal/app"
@@ -67,16 +65,36 @@ func TestStage4BackupSaveAsOp(t *testing.T) {
 
 	local := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
 
-	if runtime.GOOS == "linux" {
-		if _, err := reg.Do(context.Background(), local, "instance.backup.saveas", ops.ArgsOf(map[string]any{"inst": "测试服", "file": file})); ops.CodeOf(err) != 400 || !strings.Contains(err.Error(), "Linux 无界面") {
-			t.Fatalf("Linux 无界面下 instance.backup.saveas 应报 400 不支持：%v", err)
-		}
-		return
+	// 0. Linux 无界面版（经 SSH 转发打开的管理页是本机）：不弹另存为，回 fallback 让前端改走浏览器下载，
+	// 就算 stage4HasWindow 说有窗口也一样；备份名照样先查，坏名字 400、不存在 404
+	restoreLinux := SetForceLinuxPlatformForTest(true)
+	stage4HasWindow = func() bool { return true }
+	stage4SaveFile = func(string, string, func(string, ...any)) (string, error) {
+		t.Fatal("Linux 上不该弹另存为对话框")
+		return "", nil
 	}
+	res, err := reg.Do(context.Background(), local, "instance.backup.saveas", ops.ArgsOf(map[string]any{"inst": "测试服", "file": file}))
+	if err != nil {
+		t.Fatalf("Linux 上应回 fallback，不该报错：%v", err)
+	}
+	if m := res.(map[string]any); m["fallback"] != true || m["saved"] != false {
+		t.Fatalf("Linux 上应返回 fallback:true，实际 %#v", m)
+	}
+	if _, err := reg.Do(context.Background(), local, "instance.backup.saveas", ops.ArgsOf(map[string]any{"inst": "测试服", "file": "../x.zip"})); ops.CodeOf(err) != 400 {
+		t.Fatalf("Linux 上坏的备份名应 400：%v", err)
+	}
+	if _, err := reg.Do(context.Background(), local, "instance.backup.saveas", ops.ArgsOf(map[string]any{"inst": "测试服", "file": "nope.zip"})); ops.CodeOf(err) != 404 {
+		t.Fatalf("Linux 上不存在的备份应 404：%v", err)
+	}
+	restoreLinux()
+
+	// 以下是有桌面窗口的系统（Windows、Mac）；在 Linux 上跑时也按非无界面版来
+	t.Cleanup(SetForceLinuxPlatformForTest(false))
 
 	// 1. 非桌面窗口返回 fallback: true
 	stage4HasWindow = func() bool { return false }
-	res, err := reg.Do(context.Background(), local, "instance.backup.saveas", ops.ArgsOf(map[string]any{"inst": "测试服", "file": file}))
+	stage4SaveFile = origSave
+	res, err = reg.Do(context.Background(), local, "instance.backup.saveas", ops.ArgsOf(map[string]any{"inst": "测试服", "file": file}))
 	if err != nil {
 		t.Fatalf("fallback 调用出错: %v", err)
 	}

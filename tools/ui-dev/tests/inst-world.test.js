@@ -64,6 +64,23 @@ module.exports = {
     await t.until(async () => (await page.locator(".wd-row").count()) === beforeCount - 1, "删除后列表减少一行");
   },
 
+  "备份子页：Linux 本机（经 SSH 转发打开的管理页）点下载，后端回 fallback，改走浏览器下载，不报错；悬停不说另存为": async t => {
+    await t.state({ platform: "linux", headless: true, stage4: { active: true, hasWindow: true, saveAsPath: "/tmp/should-not-be-used.zip" } });
+    const page = await t.open(instUrl("生存服 · 朋友", "world/backups"));
+    await page.waitForSelector(".wd-bk .wd-row");
+    const firstRow = page.locator(".wd-row").first();
+    const dl = firstRow.locator('[data-act="dl"]');
+    await t.until(async () => (await dl.getAttribute("data-tip")) === "下载此备份（.zip）", async () => "悬停说明：" + await dl.getAttribute("data-tip"));
+    await firstRow.hover();
+    const download = page.waitForEvent("download");
+    await dl.click();
+    await t.until(() => !!t.mock.state.stage4.lastSaveAs, "本机照样先问 save-as 接口");
+    const d = await download;
+    t.ok(new URL(d.url()).pathname.endsWith("/backups/download"), "收到 fallback 后改走浏览器下载：" + d.url());
+    await t.until(async () => await firstRow.evaluate(el => el.classList.contains("is-done")), "下载后行显示完成勾态");
+    t.eq(await page.locator("#toasts .k-toast").count(), 0, "不报「无法另存为备份」");
+  },
+
   "备份子页：还原进行中状态变化不冲掉转圈和禁用（二.4）": async t => {
     await t.state({
       stage4: { active: true },

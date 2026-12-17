@@ -143,7 +143,7 @@ func TestLinuxHeadlessDisabledOpsAndAppInfo(t *testing.T) {
 		{"host.pickdir", `{}`},
 		{"host.openpath", `{"path":"."}`},
 		{"instance.opendir", `{"inst":"生存服"}`},
-		{"instance.backup.saveas", `{"inst":"生存服","file":"a.zip"}`},
+		// instance.backup.saveas 不在这里：Linux 本机调时回 fallback，前端改走浏览器下载（见 TestStage4BackupSaveAsOp）
 		{"music.sources", `{}`},
 		{"music.start", `{"inst":"生存服","mode":"system"}`},
 		{"music.system.confirm", `{}`},

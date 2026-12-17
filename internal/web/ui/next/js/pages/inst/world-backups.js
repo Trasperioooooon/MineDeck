@@ -319,7 +319,8 @@ export function mount(ctx, shell) {
       onclick: () => ctx.run(() => doRestore(b)),
     }, h("span", { class: "k-btn-lbl", html: icon(isRestoring ? "spinner" : "restore", isRestoring ? "k-spin" : "") }, isRestoring ? "正在还原" : "还原"));
 
-    const dlTip = local ? "下载此备份：另存为，选择位置后保存一份 .zip 副本" : "下载此备份（.zip）";
+    // Linux 上没有另存为对话框：本机（经 SSH 转发打开的管理页）也是浏览器下载（后端回 fallback）
+    const dlTip = local && !env.isLinux ? "下载此备份：另存为，选择位置后保存一份 .zip 副本" : "下载此备份（.zip）";
     const dlBtn = h("button", {
       type: "button",
       class: "k-btn-ico wd-act",
