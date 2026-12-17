@@ -250,7 +250,8 @@ func TestIsFrpcBlockedMsg(t *testing.T) {
 func TestFrpcGoneHint(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "frpc.exe")
-	if h := frpcGoneHint(exe); !strings.HasPrefix(h, "frpc 文件已消失") || !strings.Contains(h, "frpc 位于："+dir+"，") {
+	// Windows 上路径后面还跟着下载缓存那一句，Linux 上那句话到路径就结束了（frpcBlockedHintFor），只核对路径在
+	if h := frpcGoneHint(exe); !strings.HasPrefix(h, "frpc 文件已消失") || !strings.Contains(h, "frpc 位于："+dir) {
 		t.Fatalf("exe 没了：%q", h)
 	}
 	if err := os.WriteFile(exe, []byte("x"), 0o755); err != nil {
