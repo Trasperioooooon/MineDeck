@@ -15,6 +15,8 @@ module.exports = {
       ["raw", "/settings/raw"],
       ["backups", "/world/backups"],
       ["mods", "/addons"],
+      ["res", "/addons"], // 旧界面 beta.3 以前的标签编号（旧界面 app.js 的 DETAIL_OLD_TABS 同样认）
+      ["cart", "/addons"],
       ["gameai", "/ext/gameai"],
     ]) {
       await page.evaluate(h => { location.hash = h; }, instUrl("生存服 · 朋友", from));
@@ -24,6 +26,14 @@ module.exports = {
     // 原版服没有 addons，访问 /addons 应静默回退到 console
     await page.evaluate(h => { location.hash = h; }, instUrl("原版快照测试", "addons"));
     await t.until(() => page.evaluate(() => location.hash.endsWith("/console")), "原版服访问 addons 回退 console");
+
+    // 老书签从根地址打开（宽屏分流到 /next/ 只带 # 后面的地址）：落到 addons，不是退回控制台
+    for (const from of ["res", "cart"]) {
+      const p2 = await t.open(instUrl("生存服 · 朋友", from), { path: "/" });
+      await p2.waitForURL(u => new URL(u).pathname === "/next/");
+      await p2.waitForSelector(".in-head");
+      await t.until(() => p2.evaluate(() => location.hash.endsWith("/addons")), async () => `根地址打开 ${from} 应落到 addons：` + await p2.evaluate(() => location.hash));
+    }
   },
 
   "Linux：看不到「打开文件夹」——页头「···」里没有「打开服务器文件夹」，控制台没有打开日志、崩溃报告文件夹的键（本机和别的设备都一样；Windows 照旧有）": async t => {
