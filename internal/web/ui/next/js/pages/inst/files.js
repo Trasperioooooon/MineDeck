@@ -795,11 +795,14 @@ export function mount(ctx, shell) {
       holdBtn(tr._purge, wh);
     }
   }
+  // 恢复、彻底删除做完划掉那一行。请求和划掉的动画期间可能已经关了最近删除（trash 清空、回到列表），那就什么都不用做
   async function dropTrashRow(id) {
+    if (view !== "trash" || !trash) return;
     trash.batches = trash.batches.filter(x => x.id !== id);
     const row = trashList && [...trashList.children].find(el => el.dataset.id === id);
     if (row) await removeRow(row);
-    if (!trash.batches.length && view === "trash") await paintTrash(null);
+    if (view !== "trash" || !trash) return;
+    if (!trash.batches.length) await paintTrash(null);
     paintFoot();
   }
   async function restoreBatch(b) {
@@ -813,6 +816,7 @@ export function mount(ctx, shell) {
       return;
     }
     await dropTrashRow(b.id);
+    if (view === "list") ctx.run(() => refreshList()); // 恢复还没回来就关了最近删除：列表可能是恢复之前取的
     flash("已恢复至原位置");
   }
   async function purgeBatch(b) {

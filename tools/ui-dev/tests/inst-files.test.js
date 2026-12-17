@@ -194,6 +194,33 @@ module.exports = {
     await page.waitForSelector('.fm-col .k-state-t1:has-text("暂无已删除的文件")');
     t.eq((t.mock.state.files.trash[FORGE] || []).length, 0, "后端那一次也没了");
   },
+  "最近删除里点了恢复、彻底删除马上关掉：不报错，回到列表": async t => {
+    const page = await openFiles(t, FORGE);
+    for (const n of ["ops.json", "run.sh"]) {
+      await menuOf(page, n);
+      await menuItem(page, "删除").click();
+      await waitDlg(page, `删除「${n}」？`);
+      await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("删除")');
+      await t.until(async () => !(await names(page)).includes(n), `删掉 ${n}`);
+      await settle(page);
+    }
+    await page.click('.fm-acts [aria-label="最近删除"]');
+    await page.waitForSelector(".fm-tr");
+    // 恢复的请求、划掉那一行的动画都还没完就关掉
+    await page.click(".fm-tr .fm-rst");
+    await page.click('.fm-acts [aria-label="关闭最近删除"]');
+    await t.until(async () => (await names(page)).includes("run.sh"), "回到列表，恢复的那一项在");
+    await settle(page);
+    await page.click('.fm-acts [aria-label="最近删除"]');
+    await page.waitForSelector(".fm-tr");
+    await page.click('.fm-tr [aria-label="彻底删除"]');
+    await waitDlg(page, "彻底删除此次删除的 1 项？");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("彻底删除")');
+    await page.click('.fm-acts [aria-label="关闭最近删除"]');
+    await t.until(async () => (t.mock.state.files.trash[FORGE] || []).length === 0, "后端那一批删了");
+    await settle(page);
+    await page.waitForTimeout(600);
+  },
   "代理端：转发密钥删掉、原处又有了一份时，恢复回 409、不加编号，这一批留着、列表重取": async t => {
     t.allowErrors = true; // 恢复回 409，控制台记一条
     const page = await openFiles(t, PROXY);
