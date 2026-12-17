@@ -726,7 +726,6 @@ func fmKeys(m map[string]string) []string {
 // 打进包里也不行。实际：选 config 下载时 config/minedeck 的令牌在包里（filesmgr.go filesDownload → instfiles WriteZip
 // 只查选中的那一项）。同一条路在 instfiles 的 TestFileMgrLANZipAndCopySkipOwnFolders 里另有用例。
 func TestFileMgrLANDownloadSkipsOwnFolders(t *testing.T) {
-	fmKnownBug(t, "局域网打包下载、压缩文件夹时没有跳过里面的 config/minedeck、.minedeck（instfiles WriteZip 只查选中的那一项）")
 	reg, _, _ := newFilesCatalog(t)
 	if _, _, err := app.SetLANFiles(ptrBool(true), nil); err != nil {
 		t.Fatal(err)
@@ -761,7 +760,6 @@ func TestFileMgrUploadIntoWorldTakesHold(t *testing.T) {
 		t.Fatal("对照：直接传到存档里，做完应当清掉 WorldFrom")
 	}
 
-	fmKnownBug(t, "上传文件夹时落进存档、覆盖 jar 的文件没有占维护位（只按目标文件夹算，filesmgr.go upload / instfiles.PlanUpload）")
 	reg2, mgr2, _ := newFilesCatalog(t)
 	i2, _ := mgr2.Get("生存服")
 	if i2.WorldFromSnapshot() == nil {
@@ -855,7 +853,6 @@ func TestFileMgrBackgroundTasks(t *testing.T) {
 // 实际：instance.files.undo 没有 ack 参数、也没调 refuseSecretWithoutAck（filesmgr.go undo），局域网不带 ack 就把转发密钥换回了旧的。
 // 低优先级：能调这个的局域网设备本来就开着「上传、修改和删除」，带 ack 也能换。
 func TestFileMgrLANUndoSecretNeedsAck(t *testing.T) {
-	fmKnownBug(t, "（低）局域网「恢复上一份」转发密钥不要 ack，保存却要（filesmgr.go instance.files.undo 没调 refuseSecretWithoutAck）")
 	reg, _, dirs := newFilesCatalog(t)
 	s := fmRead(t, reg, human, "大厅", "forwarding.secret")
 	if _, err := fmDo(t, reg, human, "instance.files.write", map[string]any{"inst": "大厅", "path": "forwarding.secret", "content": "local-new\n", "base": s["hash"]}); err != nil {

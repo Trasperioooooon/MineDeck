@@ -157,10 +157,13 @@ func TestFileMgrLANZipMasksSecrets(t *testing.T) {
 // 选服务器文件夹本身（空串）就把 .minedeck 里的配置备份（含转发密钥的旧内容）、最近删除里的旧密钥一起打了进去——
 // 这一半操作层够不着（paths 每一项要 1 到 4096 个字），只是 instfiles 这一层的缺口（transfer.go WriteZip、Copy；stage.go walkFiles）。
 func TestFileMgrLANZipAndCopySkipOwnFolders(t *testing.T) {
-	knownBug(t, "局域网打包下载、压缩、复制文件夹时没有跳过里面的 .minedeck、config/minedeck（transfer.go WriteZip / Copy 只查选中的那一项）")
 	dir := proxyTree(t)
 	lan := openSpace(t, dir, false, true)
-	for _, sel := range []string{"config", ""} {
+	// 选服务器文件夹本身（空串）：2026-12-17 起批量操作一律不收，读不到里面的任何东西
+	if _, err := lan.PlanRead([]string{""}); err == nil {
+		t.Error("局域网下载整个服务器文件夹应当被拒")
+	}
+	for _, sel := range []string{"config"} {
 		items, err := lan.PlanRead([]string{sel})
 		if err != nil {
 			t.Fatalf("局域网下载 %q：%v", sel, err)

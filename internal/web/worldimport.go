@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -106,9 +107,12 @@ func beginUpload(w http.ResponseWriter, r *http.Request) (*http.Request, func())
 func guardUploads(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			switch r.URL.Path {
-			case "/api/world/upload", "/api/transfer/upload", "/api/import/modpack", "/api/modcart/local", "/api/toolbox/skin-pack/build",
-				"/api/toolbox/serverpack/upload":
+			switch {
+			case r.URL.Path == "/api/world/upload", r.URL.Path == "/api/transfer/upload", r.URL.Path == "/api/import/modpack",
+				r.URL.Path == "/api/modcart/local", r.URL.Path == "/api/toolbox/skin-pack/build", r.URL.Path == "/api/toolbox/serverpack/upload",
+				// 详情页「文件」的上传（/api/instances/{name}/files/upload）：卡住不发的上传会一直登记着「修改文件」，
+				// 换地图、还原、打包都开始不了，同样要空闲超时（2026-12-17 写用例时看到的）
+				strings.HasPrefix(r.URL.Path, "/api/instances/") && strings.HasSuffix(r.URL.Path, "/files/upload"):
 				var cleanup func()
 				r, cleanup = beginUpload(w, r)
 				defer cleanup()

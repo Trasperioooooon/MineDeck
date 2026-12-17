@@ -80,7 +80,7 @@ func (s *Space) newBatch(why string) (*batch, error) {
 		return nil, ops.Errorf(400, "放已删除文件的文件夹指到了服务器文件夹外面，没有删除")
 	}
 	now := trashNow()
-	id := fmt.Sprintf("%s-%d", now.Format("20060102-150405.000"), batchSeq.Add(1))
+	id := fmt.Sprintf("%s-%06d", now.Format("20060102-150405.000"), batchSeq.Add(1)%1000000) // 序号补零：同一毫秒里的几批按字符串排也是先后对的
 	dir := filepath.Join(root, id)
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		return nil, fsErr("建放已删除文件的文件夹失败", err)

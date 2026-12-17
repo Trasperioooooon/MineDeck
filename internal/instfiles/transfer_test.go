@@ -3,6 +3,7 @@ package instfiles
 import (
 	"archive/zip"
 	"context"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -309,5 +310,44 @@ func TestFileMgrSweepStaging(t *testing.T) {
 	}
 	if exists(oldDir) || !exists(filepath.Join(dir, filepath.FromSlash(StageDir), "new-1")) || !exists(filepath.Join(dir, "config", "a.toml")) {
 		t.Fatalf("只清旧的：%v", tree(t, dir))
+	}
+}
+
+// 上传、解压时进来的文件和已有的文件夹同名，或者路径中间那一段已经是个文件：放不进来，进 refused。
+// 覆盖模式下也不替人把整个文件夹挪进「最近删除」、原位换成一个文件（2026-12-17 写用例时提出、主会话定的做法）。
+func TestFileMgrIncomingFileVsFolder(t *testing.T) {
+	dir := newServerDir(t, map[string]string{"plugins/a/config.yml": "x", "notes.txt": "n"})
+	s := openSpace(t, dir, false, false)
+	c, _, err := s.UploadCheck("", []Incoming{{Name: "plugins", Size: 3}, {Name: "notes.txt/inner.txt", Size: 1}, {Name: "ok.txt", Size: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	why := map[string]string{}
+	for _, r := range c.Refused {
+		why[r.Name] = r.Why
+	}
+	if !strings.Contains(why["plugins"], "文件夹") || !strings.Contains(why["notes.txt/inner.txt"], "notes.txt") || why["ok.txt"] != "" {
+		t.Fatalf("refused 不对：%+v", c.Refused)
+	}
+	if c.Count != 1 {
+		t.Fatalf("能放进来的应当只有 ok.txt：%+v", c)
+	}
+	parts := []*Part{{Name: "plugins", Body: strings.NewReader("abc")}, {Name: "ok.txt", Body: strings.NewReader("k")}}
+	k := 0
+	res, err := s.Upload(context.Background(), "", ModeOverwrite, func() (*Part, error) {
+		if k >= len(parts) {
+			return nil, io.EOF
+		}
+		k++
+		return parts[k-1], nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(filepath.Join(dir, "plugins")); err != nil || !st.IsDir() {
+		t.Fatalf("plugins 文件夹应当原样还在：%v", err)
+	}
+	if len(res.Skipped) != 1 || len(res.Saved) != 1 {
+		t.Fatalf("应当跳过 plugins、保存 ok.txt：%+v", res)
 	}
 }

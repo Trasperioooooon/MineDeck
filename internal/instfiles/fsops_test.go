@@ -127,11 +127,11 @@ func TestFileMgrCopy(t *testing.T) {
 // 操作层够不着：instance.files.copy 的 paths 每一项要 1 到 4096 个字，空串在参数校验时就 400 了；这里只是 instfiles 这一层的缺口，
 // 以后有别的入口直接调 Space.Copy 时才会碰上。按低优先级报。
 func TestFileMgrCopyRootIntoSubfolder(t *testing.T) {
-	knownBug(t, "（低，操作层够不着）复制的源是服务器文件夹本身（空串）时，「不能复制进自己里面」没拦住（transfer.go planCopy 的 under 对空串不成立）")
 	dir := newServerDir(t, map[string]string{"dest/": "", "notes.txt": "n", ".minedeck/config-backups/velocity.toml~1": "forwarding-secret = \"old\"\n"})
 	s := openSpace(t, dir, false, false)
 	_, err := s.PlanCopy([]string{""}, "dest")
-	wantErr(t, "把服务器文件夹复制进 dest", err, 400, "自己里面")
+	// 2026-12-17 起批量操作的源一律不收服务器文件夹本身（planItems），报的是这一句，不再走到「自己里面」那一查
+	wantErr(t, "把服务器文件夹复制进 dest", err, 400, "服务器文件夹本身")
 }
 
 // 复制、压缩到一半取消：目标处不留半截的副本或压缩包，临时文件夹清空（方案第二节「上传」「压缩、解压」，第四节「上传和解压的上限」）。

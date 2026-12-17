@@ -174,6 +174,9 @@ func (s *Space) planItems(paths []string) ([]*Target, error) {
 		if !t.Exists() {
 			return nil, ops.Errorf(404, "没有 %s（可能已经删掉或改了名，刷新看看）", p)
 		}
+		if t.RealRel == "" {
+			return nil, ops.Errorf(400, "%s", whyRoot)
+		}
 		key := lower(t.RealRel)
 		if seen[key] {
 			continue

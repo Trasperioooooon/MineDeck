@@ -87,9 +87,12 @@ var ownDirs = []struct{ rel, why string }{
 
 // Space 一台服务器的文件夹，带上判断规矩要用的几样。每个请求现开一个（服务器开没开、存档叫什么都可能变）。
 type Space struct {
-	Dir      string
-	Running  bool       // 不是「已停止」（启动中、运行中、停止中都算开着）
-	LAN      bool       // 调用者是局域网设备：套用局域网的读限制（方案第八节第 4 条甲）
+	Dir     string
+	Running bool // 不是「已停止」（启动中、运行中、停止中都算开着）
+	LAN     bool // 调用者是局域网设备：套用局域网的读限制（方案第八节第 4 条甲）
+	// Held 这一次操作已经占着的位（catalog 占好以后填上）。上传、解压一个一个放文件时，要碰存档、jar 的文件
+	// 只有占着对应的维护位才放（见 heldEnough），开始时没算到的不在没占位的情况下动
+	Held     Hold
 	real     string     // 服务器文件夹的真实落点（inst.RealPathStrict 的写法）
 	mains    []mainFile // 根上那几份代理端主配置（在的），按文件身份认别名用
 	levels   []string   // 存档文件夹（小写、斜杠、相对服务器文件夹）
@@ -527,6 +530,12 @@ func (s *Space) ReadWhy(t *Target) string {
 		return WhyLANSecret
 	}
 	return ""
+}
+
+// lanNoRead 局域网设备读不到的位置（真实路径）：.minedeck 和 config/minedeck 里面的一切。
+func lanNoRead(realRel string) bool {
+	low := lower(realRel)
+	return under(low, ".minedeck") || under(low, "config/minedeck")
 }
 
 // CopyWhy 能不能复制 t（局域网设备不能复制带转发密钥的配置：副本按文件身份认不出来，原文就漏出去了）。

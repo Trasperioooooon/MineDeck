@@ -136,14 +136,24 @@ func (s *Space) incomingWhy(dest *Target, name string) (why string, hold Hold) {
 	if err != nil || clean == "" {
 		return "路径不对", ""
 	}
-	for _, seg := range strings.Split(clean, "/") {
+	segs := strings.Split(clean, "/")
+	for _, seg := range segs {
 		if w := NameWhy(seg); w != "" {
 			return w, ""
 		}
 	}
-	real := joinRel(dest.RealRel, clean)
+	// 按真实落点判，不按请求里写的路径：中间那一段写成 Windows 短文件名（MINEDE~1 就是 .minedeck）、
+	// 大小写不同、经过指到里面的目录联接，都要还原成磁盘上实际的位置再查（2026-12-17 用例查出来的）
+	t, err := s.Resolve(joinRel(dest.Rel, clean))
+	if err != nil {
+		if ops.CodeOf(err) == 404 { // 隐藏的（MineDeck 的临时文件、新建记号）
+			return whyReserved, ""
+		}
+		return "路径不对", ""
+	}
+	real := t.RealRel
 	low := lower(real)
-	if s.hidden(real) || lower(filepath.Base(clean)) == lower(".minedeck-creating") {
+	if s.hidden(real) || lower(filepath.Base(clean)) == lower(inst.CreatingMarker) {
 		return whyReserved, ""
 	}
 	if ownWhy(real) != "" {
@@ -158,20 +168,39 @@ func (s *Space) incomingWhy(dest *Target, name string) (why string, hold Hold) {
 		}
 		hold = hold.merge(inst.FilesWorldHold)
 	}
-	// 已有的那一项（同一个位置）能不能被覆盖
-	if t, err := s.Resolve(joinRel(dest.Rel, clean)); err == nil && t.Exists() && !t.IsDir() {
-		if w, h := s.ItemWrite(t); w != "" {
-			return w, ""
-		} else {
-			hold = hold.merge(h)
+	// 路径中间那几层已经有同名的文件（不是文件夹）：放不进去，也不替人把那个文件挪走
+	for k := 1; k < len(segs); k++ {
+		if st, err := os.Lstat(filepath.Join(dest.Abs, filepath.FromSlash(strings.Join(segs[:k], "/")))); err == nil && !st.IsDir() {
+			return "已有同名的文件「" + strings.Join(segs[:k], "/") + "」，不能当文件夹用", ""
 		}
-	} else if err != nil {
-		return "路径不对", ""
+	}
+	// 已有的那一项（同一个位置）：是文件夹的不能被一个文件顶掉；是文件的看能不能被覆盖
+	if t.Exists() {
+		if t.IsDir() {
+			return "已有同名的文件夹，不能用文件覆盖", ""
+		}
+		w, h := s.ItemWrite(t)
+		if w != "" {
+			return w, ""
+		}
+		hold = hold.merge(h)
 	}
 	if liveJar(low) && !s.Running {
 		hold = hold.merge(inst.FilesJarHold)
 	}
 	return "", hold
+}
+
+// heldEnough 这一次操作占着的位（held）够不够放一个要求 need 的文件：要碰存档的必须占着存档那一种，
+// 要碰 jar 的至少占着一种维护位。不够说明开始以后服务器的状态变了（比如 level-name 改了），这个文件不放。
+func heldEnough(held, need Hold) bool {
+	switch need {
+	case "":
+		return true
+	case inst.FilesWorldHold:
+		return held == inst.FilesWorldHold
+	}
+	return held != ""
 }
 
 // check 核对一批进来的文件：限额、名字、同名（按最上面一层算，不分大小写）、放不进来的。
@@ -218,6 +247,7 @@ type placer struct {
 	s     *Space
 	dest  *Target
 	mode  string
+	held  Hold              // 这一次操作占着的位（见 heldEnough）
 	tops  map[string]string // 最上面一层的名字（小写） → 实际放成的名字；"" 表示这一整项跳过
 	taken map[string]bool
 	over  *batch // 覆盖掉的旧东西放进这一批（第一次覆盖时才开）
@@ -229,7 +259,7 @@ type placer struct {
 }
 
 func (s *Space) newPlacer(dest *Target, mode string) *placer {
-	return &placer{s: s, dest: dest, mode: mode, tops: map[string]string{}, taken: map[string]bool{},
+	return &placer{s: s, dest: dest, mode: mode, held: s.Held, tops: map[string]string{}, taken: map[string]bool{},
 		Saved: []string{}, Skipped: []string{}, Renamed: []Moved{}}
 }
 
@@ -264,9 +294,13 @@ func (p *placer) place(tmp, rel string, size int64) error {
 	}
 	segs[0] = top
 	final := strings.Join(segs, "/")
-	// 每一次放之前都重新走一遍路径关：中间那几层可能是刚被换成指到外面的联接
-	if why, _ := p.s.incomingWhy(p.dest, final); why != "" {
+	// 每一次放之前都重新走一遍路径关：中间那几层可能是刚被换成指到外面的联接；要碰存档、jar 的，这一次得占着维护位
+	why, need := p.s.incomingWhy(p.dest, final)
+	if why != "" {
 		return ops.Errorf(400, "%s：%s", final, why)
+	}
+	if !heldEnough(p.held, need) {
+		return ops.Errorf(409, "%s：服务器的状态变了，没有放入，请刷新后重试", final)
 	}
 	t, err := p.s.Resolve(joinRel(p.dest.Rel, final))
 	if err != nil {
@@ -312,8 +346,12 @@ func (p *placer) mkdir(rel string) error {
 	}
 	segs[0] = top
 	final := strings.Join(segs, "/")
-	if why, _ := p.s.incomingWhy(p.dest, final); why != "" {
+	why, need := p.s.incomingWhy(p.dest, final)
+	if why != "" {
 		return ops.Errorf(400, "%s：%s", final, why)
+	}
+	if !heldEnough(p.held, need) {
+		return ops.Errorf(409, "%s：服务器的状态变了，没有建这个文件夹，请刷新后重试", final)
 	}
 	t, err := p.s.Resolve(joinRel(p.dest.Rel, final))
 	if err != nil {
@@ -349,7 +387,9 @@ func (s *Space) walkFiles(t *Target, fn func(abs, rel string, d fs.DirEntry) err
 			links++
 			return nil
 		}
-		if s.hidden(joinRel(parentOf(t.RealRel), rel)) {
+		real := joinRel(parentOf(t.RealRel), rel)
+		// 隐藏的不带；局域网设备读不到的（.minedeck、config/minedeck）打包、复制文件夹时也不带（2026-12-17 用例查出来的）
+		if s.hidden(real) || (s.LAN && lanNoRead(real)) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}

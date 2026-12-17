@@ -157,7 +157,6 @@ func TestFileMgrTrashKeepsLatestTen(t *testing.T) {
 // 实际：batches() 按 ID 字符串倒序（trash.go:216），批次 -9 比后来的 -10…-19 排得更靠前，清理时留下了最早的 -9、清掉了 -10。
 // 平常用很难碰上（两次删除落在同一毫秒），按低优先级报。
 func TestFileMgrTrashOrderWithinSameMillisecond(t *testing.T) {
-	knownBug(t, "（低）同一毫秒内的批次按编号字符串排序，序号位数不同时新旧颠倒，只留 10 批时清错（trash.go batches 的排序）")
 	old := trashNow
 	fixed := trashNow()
 	trashNow = func() time.Time { return fixed }

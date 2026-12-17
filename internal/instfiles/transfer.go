@@ -662,14 +662,28 @@ func (s *Space) Upload(ctx context.Context, toRel, mode string, next func() (*Pa
 	return p, nil
 }
 
-// PlanUpload 上传之前查规矩（不看具体文件），返回要占的位。
+// PlanUpload 上传之前查规矩，返回要占的位。开始的时候还不知道要传哪些文件（流式的，一段一段来），往大里算：
+// 停着服时，目标文件夹里面有存档（或者就是存档、或者 server.properties 读不出来）就按碰存档占位，
+// 目标是服务器文件夹本身、或在 mods、plugins 里面，就按碰 jar 占位。开着服时只登记，落进存档的、覆盖开着服占着的 jar 的文件
+// 本来就一个个拒掉（见 incomingWhy）。
 func (s *Space) PlanUpload(toRel string) (Hold, error) {
 	dest, err := s.Resolve(toRel)
 	if err != nil {
 		return "", err
 	}
 	_, h, err := s.check(dest, nil, UploadLimit)
-	return h, err
+	if err != nil {
+		return "", err
+	}
+	if !s.Running {
+		if s.levelBad || s.worldSelf(dest.RealRel) || s.worldContains(dest.RealRel) {
+			h = h.merge(inst.FilesWorldHold)
+		}
+		if dest.RealRel == "" || jarZone(dest.RealRel) {
+			h = h.merge(inst.FilesJarHold)
+		}
+	}
+	return h, nil
 }
 
 // OpenInside 打开 t 来读（按句柄核对它实际在服务器文件夹里、是普通文件）。

@@ -125,6 +125,7 @@ func (c *cat) filesLocked(caller ops.Caller, name string, plan func(*instfiles.S
 	if h2 != "" && hold == "" { // 占之前不用停服、现在要了（有人刚改了 level-name 之类）：不在没占位的情况下动存档
 		return fail(ops.Errorf(409, "服务器的状态变了，请刷新后重试"))
 	}
+	s.Held = hold // 上传、解压一个个放文件时据此核对（instfiles.heldEnough）
 	return i, s, release, nil
 }
 
@@ -523,12 +524,17 @@ func (c *cat) filesMgrOps() {
 		},
 	})
 
+	type undoArgs struct {
+		Inst string `json:"inst"`
+		Path string `json:"path"`
+		Ack  bool   `json:"ack"`
+	}
 	c.reg.Register(&ops.Op{
 		Name: "instance.files.undo", Title: "恢复服务器文件的上一份", Level: ops.HumanOnly, PrepareLog: logPrep,
-		Desc:   "详情页「文件」的编辑区：先把现在的内容另存一份，再换成最近的备份。",
-		Params: withInst(map[string]*ops.Schema{"path": pathS("文件的路径")}, "path"),
+		Desc:   "详情页「文件」的编辑区：先把现在的内容另存一份，再换成最近的备份。局域网恢复转发密钥要带 ack（和整份替换一样）。",
+		Params: withInst(map[string]*ops.Schema{"path": pathS("文件的路径"), "ack": ops.Boolean("局域网恢复转发密钥时界面问过")}, "path"),
 		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
-			p, err := bind[pathArgs](a)
+			p, err := bind[undoArgs](a)
 			if err != nil {
 				return nil, err
 			}
@@ -544,6 +550,9 @@ func (c *cat) filesMgrOps() {
 				}
 				if writeWouldDetach(i, t.Abs) {
 					return nil, ops.Errorf(400, "这个路径是代理端主配置的另一个链接，请改原来的那份文件")
+				}
+				if err := refuseSecretWithoutAck(caller, s.KindOf(t), p.Ack); err != nil {
+					return nil, err // 恢复上一份等于整份换掉转发密钥：和保存一样要界面问过（2026-12-17 用例查出来的）
 				}
 				if realInside(i.Dir, backupDir(i)) != nil {
 					return nil, ops.Errorf(400, "放配置备份的文件夹指到了服务器文件夹外面，或者查不清在哪里，没有恢复")

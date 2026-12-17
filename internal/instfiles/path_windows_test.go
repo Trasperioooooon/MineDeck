@@ -212,7 +212,6 @@ func TestFileMgrCaseAndShortNamesCannotBypass(t *testing.T) {
 // 实际：incomingWhy 判 MineDeck 自己的文件、存档时用的是请求里的原样路径（joinRel(dest.RealRel, clean)），
 // 只有落点上已经有文件时才按 Resolve 出来的真实路径再看一遍；新文件按原样路径判，于是放进去了（stage.go:144-160）。
 func TestFileMgrIncomingShortNameBypass(t *testing.T) {
-	knownBug(t, "上传、解压的路径中间段写成短文件名能把新文件放进 .minedeck、放进开着的服务器的存档（stage.go incomingWhy 按原样路径判规矩）")
 	dir := newServerDir(t, map[string]string{
 		".minedeck/config-backups/x~1": "x",
 		"server.properties":            "level-name=world\n",
