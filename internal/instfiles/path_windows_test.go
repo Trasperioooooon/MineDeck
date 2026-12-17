@@ -55,7 +55,16 @@ func TestFileMgrJunctionOutsideIsRefused(t *testing.T) {
 		_, err := s.Resolve(rel)
 		wantErr(t, "解析 "+rel, err, 400, "")
 	}
-	_, err := s.Mkdir("data/out", "x")
+	// 外面那个文件夹里又有一个指回服务器文件夹的联接：data/out/back 的真实落点在里面，但上一级 data/out 在外面，照样拒
+	// （Resolve 查上一级那一步）。再往下一层 data/out/back/a.toml，落点和上一级都在里面，按规矩照常解析到 config/a.toml。
+	put(t, dir, map[string]string{"config/a.toml": "a"})
+	junction(t, filepath.Join(outside, "back"), filepath.Join(dir, "config"))
+	_, err := s.Resolve("data/out/back")
+	wantErr(t, "上一级在外面的 data/out/back", err, 400, "外面")
+	if tg := resolve(t, s, "data/out/back/a.toml"); tg.RealRel != "config/a.toml" {
+		t.Fatalf("落点和上一级都在里面时按真实落点解析：%q", tg.RealRel)
+	}
+	_, err = s.Mkdir("data/out", "x")
 	wantErr(t, "在指到外面的联接里新建文件夹", err, 400, "")
 	_, err = s.Create("data/out", "y.txt")
 	wantErr(t, "在指到外面的联接里新建文件", err, 400, "")
@@ -79,7 +88,7 @@ func TestFileMgrJunctionOutsideIsRefused(t *testing.T) {
 	if out == nil || out.Link != "outside" || out.Read != whyOutside || out.Lock != whyLink {
 		t.Fatalf("指到外面的联接应当标成 outside、不能读不能改：%+v", out)
 	}
-	if got := tree(t, outside); len(got) != 1 || got[0] != "victim.txt" || readText(t, filepath.Join(outside, "victim.txt")) != "别人的文件" {
+	if got := tree(t, outside); len(got) != 2 || got[1] != "victim.txt" || readText(t, filepath.Join(outside, "victim.txt")) != "别人的文件" {
 		t.Fatalf("外面的文件夹被动了：%v", got)
 	}
 }
@@ -273,5 +282,39 @@ func TestFileMgrMinedeckJunctionOutsideRefusesTrashAndStage(t *testing.T) {
 	}
 	if got := s.TrashList(); len(got) != 0 {
 		t.Fatalf(".minedeck 指到外面时最近删除应当是空的：%v", got)
+	}
+}
+
+// 复制、压缩、打包下载时跳过链接（方案第四节「链接本身」），跳过了几个写进结果；副本和包里没有链接指着的外面的内容，外面不动。
+func TestFileMgrCopyAndZipSkipLinks(t *testing.T) {
+	dir := newServerDir(t, map[string]string{"pack/own.txt": "own", "dest/": ""})
+	outside := t.TempDir()
+	put(t, outside, map[string]string{"secret.txt": "外面的内容"})
+	junction(t, filepath.Join(dir, "pack", "out"), outside)
+	s := openSpace(t, dir, false, false)
+
+	res, err := s.Copy(context.Background(), []string{"pack"}, "dest", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Links != 1 || readText(t, filepath.Join(dir, "dest", "pack", "own.txt")) != "own" || exists(filepath.Join(dir, "dest", "pack", "out")) {
+		t.Fatalf("复制跳过链接、记一个：%+v %v", res, tree(t, filepath.Join(dir, "dest")))
+	}
+
+	rel, st, err := s.Compress(context.Background(), []string{"pack"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := zipEntriesOf(t, []byte(readText(t, filepath.Join(dir, filepath.FromSlash(rel)))))
+	if st.Links != 1 || got["pack/own.txt"] != "own" {
+		t.Fatalf("压缩跳过链接、记一个：%+v %v", st, keysOf(got))
+	}
+	for name, body := range got {
+		if strings.Contains(name, "out") || strings.Contains(body, "外面的内容") {
+			t.Fatalf("包里不该有链接指着的外面的内容：%v", keysOf(got))
+		}
+	}
+	if got := tree(t, outside); len(got) != 1 || readText(t, filepath.Join(outside, "secret.txt")) != "外面的内容" {
+		t.Fatalf("外面的文件夹被动了：%v", got)
 	}
 }

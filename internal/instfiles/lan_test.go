@@ -153,8 +153,9 @@ func TestFileMgrLANZipMasksSecrets(t *testing.T) {
 // 第五条：整个 .minedeck/ 和 config/minedeck/ 局域网读不到），打进包里、复制出来都不行。
 //
 // 实际：ReadWhy 只查选中的那一项本身；WriteZip、Copy 往里走的时候（walkFiles）只跳链接和临时文件，lanTransform 只认代理端主配置，
-// 于是选 config 就把 config/minedeck 的令牌打了进去，选服务器文件夹本身（空串）就把 .minedeck 里的配置备份
-// （含转发密钥的旧内容）、最近删除里的旧密钥一起打了进去（transfer.go WriteZip、Copy；stage.go walkFiles）。
+// 于是选 config 就把 config/minedeck 的令牌打了进去（操作层够得着，见 catalog 的 TestFileMgrLANDownloadSkipsOwnFolders）；
+// 选服务器文件夹本身（空串）就把 .minedeck 里的配置备份（含转发密钥的旧内容）、最近删除里的旧密钥一起打了进去——
+// 这一半操作层够不着（paths 每一项要 1 到 4096 个字），只是 instfiles 这一层的缺口（transfer.go WriteZip、Copy；stage.go walkFiles）。
 func TestFileMgrLANZipAndCopySkipOwnFolders(t *testing.T) {
 	knownBug(t, "局域网打包下载、压缩、复制文件夹时没有跳过里面的 .minedeck、config/minedeck（transfer.go WriteZip / Copy 只查选中的那一项）")
 	dir := proxyTree(t)

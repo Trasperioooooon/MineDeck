@@ -339,6 +339,9 @@ func TestFileMgrLANSwitchCombos(t *testing.T) {
 			}
 		}
 		cleanup()
+		if !combo.writeOK {
+			fmLANWritesRefused(t, reg, combo.name, combo.writeWhy, dirs["生存服"])
+		}
 		if combo.readOK {
 			l, err := fmDo(t, reg, fmLAN, "instance.files.list", map[string]any{"inst": "生存服", "path": ""})
 			if err != nil || l["write"] != combo.listWriteW {
@@ -358,6 +361,57 @@ func TestFileMgrLANSwitchCombos(t *testing.T) {
 		}
 		cleanup()
 	}
+}
+
+// fmLANWritesRefused 开关不让写时，局域网调其余每个写操作（参数都过得了校验）都回 403、说清原因，盘上什么都不动；上传经上传接口的数据源调。
+func fmLANWritesRefused(t *testing.T, reg *ops.Registry, combo, why, dir string) {
+	t.Helper()
+	before := fmTree(t, dir)
+	id := "20261216-090000.000-1"
+	for _, c := range []struct {
+		op   string
+		args map[string]any
+	}{
+		{"instance.files.write", map[string]any{"path": "config/a.toml", "content": "x", "base": "x"}},
+		{"instance.files.undo", map[string]any{"path": "config/a.toml"}},
+		{"instance.files.rename", map[string]any{"path": "notes.txt", "name": "n2.txt"}},
+		{"instance.files.move", map[string]any{"paths": []string{"notes.txt"}, "to": "config"}},
+		{"instance.files.copy", map[string]any{"paths": []string{"notes.txt"}, "to": "config"}},
+		{"instance.files.delete", map[string]any{"paths": []string{"notes.txt"}}},
+		{"instance.files.zip", map[string]any{"paths": []string{"notes.txt"}}},
+		{"instance.files.unzip.check", map[string]any{"path": "x.zip", "to": ""}},
+		{"instance.files.unzip", map[string]any{"path": "x.zip", "to": "", "mode": "skip"}},
+		{"instance.files.trash.restore", map[string]any{"id": id}},
+		{"instance.files.trash.purge", map[string]any{"id": id}},
+	} {
+		c.args["inst"] = "生存服"
+		_, err := fmDo(t, reg, fmLAN, c.op, c.args)
+		if err == nil || ops.CodeOf(err) != 403 || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s：局域网 %s 应当 403「%s」：%v", combo, c.op, why, err)
+		}
+	}
+	_, err := fmUpload(t, reg, fmLAN, "生存服", "config", instfiles.ModeOverwrite, fmParts("u.txt", "u"))
+	if err == nil || ops.CodeOf(err) != 403 || !strings.Contains(err.Error(), why) {
+		t.Errorf("%s：局域网上传应当 403「%s」：%v", combo, why, err)
+	}
+	if after := fmTree(t, dir); strings.Join(after, "|") != strings.Join(before, "|") {
+		t.Errorf("%s：被拒的写不该动盘上的东西：%v → %v", combo, before, after)
+	}
+}
+
+// fmTree dir 里全部条目的相对路径（斜杠、排好序）。
+func fmTree(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	_ = filepath.WalkDir(dir, func(p string, _ os.DirEntry, err error) error {
+		if err == nil && p != dir {
+			rel, _ := filepath.Rel(dir, p)
+			out = append(out, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	sort.Strings(out)
+	return out
 }
 
 // files.lan.set：仅本机、仅人工；本机改了马上生效，打开写带上读、关掉读带走写。局域网经全局设置（app.config.set）带这两个键也改不了。
@@ -793,4 +847,26 @@ func TestFileMgrBackgroundTasks(t *testing.T) {
 		t.Fatal("任务做完以后「修改文件」应当放掉，能打包")
 	}
 	pack()
+}
+
+// 局域网「恢复上一份」转发密钥：效果和整份替换一样（换成备份里的旧密钥），应当和保存一样要 ack（界面问过）；
+// 代理配置页的撤销（instance.config.write mode=undo）就要过这一道（files.go:558 的 refuseSecretWithoutAck）。
+//
+// 实际：instance.files.undo 没有 ack 参数、也没调 refuseSecretWithoutAck（filesmgr.go undo），局域网不带 ack 就把转发密钥换回了旧的。
+// 低优先级：能调这个的局域网设备本来就开着「上传、修改和删除」，带 ack 也能换。
+func TestFileMgrLANUndoSecretNeedsAck(t *testing.T) {
+	fmKnownBug(t, "（低）局域网「恢复上一份」转发密钥不要 ack，保存却要（filesmgr.go instance.files.undo 没调 refuseSecretWithoutAck）")
+	reg, _, dirs := newFilesCatalog(t)
+	s := fmRead(t, reg, human, "大厅", "forwarding.secret")
+	if _, err := fmDo(t, reg, human, "instance.files.write", map[string]any{"inst": "大厅", "path": "forwarding.secret", "content": "local-new\n", "base": s["hash"]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := app.SetLANFiles(nil, ptrBool(true)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := fmDo(t, reg, fmLAN, "instance.files.undo", map[string]any{"inst": "大厅", "path": "forwarding.secret"})
+	fmWant(t, "局域网不带 ack 恢复转发密钥", err, 400, "确认")
+	if raw, _ := os.ReadFile(filepath.Join(dirs["大厅"], "forwarding.secret")); string(raw) != "local-new\n" {
+		t.Fatalf("被拒时转发密钥不该换：%q", raw)
+	}
 }

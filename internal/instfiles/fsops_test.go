@@ -123,10 +123,11 @@ func TestFileMgrCopy(t *testing.T) {
 // 把服务器文件夹本身（路径空串）复制进它自己的一个子文件夹：同「不能复制进自己里面」，应当拒绝。
 //
 // 实际：planCopy 用 under(dest, 源) 判「进自己里面」，源是根时 RealRel 是空串，under("dest", "") 为假（transfer.go:93），
-// 于是整台服务器连同 .minedeck、config/minedeck 被复制进了 dest/<服务器文件夹名>。界面选不到根，但接口收；
-// 局域网设备这样做还能把 .minedeck 里的配置备份（含转发密钥的旧内容）复制到读得到的地方。
+// 于是整台服务器连同 .minedeck、config/minedeck 会被复制进 dest/<服务器文件夹名>。
+// 操作层够不着：instance.files.copy 的 paths 每一项要 1 到 4096 个字，空串在参数校验时就 400 了；这里只是 instfiles 这一层的缺口，
+// 以后有别的入口直接调 Space.Copy 时才会碰上。按低优先级报。
 func TestFileMgrCopyRootIntoSubfolder(t *testing.T) {
-	knownBug(t, "复制的源是服务器文件夹本身（空串）时，「不能复制进自己里面」没拦住（transfer.go planCopy 的 under 对空串不成立）")
+	knownBug(t, "（低，操作层够不着）复制的源是服务器文件夹本身（空串）时，「不能复制进自己里面」没拦住（transfer.go planCopy 的 under 对空串不成立）")
 	dir := newServerDir(t, map[string]string{"dest/": "", "notes.txt": "n", ".minedeck/config-backups/velocity.toml~1": "forwarding-secret = \"old\"\n"})
 	s := openSpace(t, dir, false, false)
 	_, err := s.PlanCopy([]string{""}, "dest")
