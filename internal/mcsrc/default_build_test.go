@@ -11,7 +11,8 @@ import (
 	"minedeck/internal/dl"
 )
 
-// 建服接口说明写的是「构建号空则取推荐的」：Forge 有推荐的取推荐的，没有推荐取最新的；NeoForge 取最新的正式版；
+// 建服接口说明写的是「构建号空则取推荐的」：有推荐的取推荐的，没有推荐取最新的（NeoForge 的列表把最新那个标成推荐，
+// 测试版也一样，和界面的选法一致，不另挑正式版）；
 // 别的核心不查，原样返回空。下载源设成「仅官方源」走官方的两份清单（不碰 BMCLAPI），由假的传输层给，不联网。
 func TestDefaultLoaderBuild(t *testing.T) {
 	const forgeMeta = `<?xml version="1.0" encoding="UTF-8"?>
@@ -58,25 +59,45 @@ func TestDefaultLoaderBuild(t *testing.T) {
 		core Core
 		mc   string
 		want string
+		rec  bool
 	}{
-		{CoreForge, "1.16.5", "36.2.34"},             // 有推荐的取推荐的，不是最新的 36.2.39
-		{CoreForge, "1.7.10", "10.13.4.1614-1.7.10"}, // 没有推荐的取最新的
-		{CoreNeoForge, "1.21.1", "21.1.268"},         // NeoForge 取 21.1. 开头里最新的
+		{CoreForge, "1.16.5", "36.2.34", true},              // 有推荐的取推荐的，不是最新的 36.2.39
+		{CoreForge, "1.7.10", "10.13.4.1614-1.7.10", false}, // 没有推荐的取最新的
+		{CoreNeoForge, "1.21.1", "21.1.268", true},          // NeoForge 取 21.1. 开头里最新的
 	} {
-		got, err := DefaultLoaderBuild(ctx, c.core, c.mc)
+		got, rec, err := DefaultLoaderBuild(ctx, c.core, c.mc)
 		if err != nil {
 			t.Fatalf("%s %s：%v", c.core, c.mc, err)
 		}
-		if got != c.want {
-			t.Errorf("%s %s 默认构建应是 %q，实际 %q", c.core, c.mc, c.want, got)
+		if got != c.want || rec != c.rec {
+			t.Errorf("%s %s 默认构建应是 %q（推荐的：%v），实际 %q（%v）", c.core, c.mc, c.want, c.rec, got, rec)
 		}
 	}
 
 	asked = nil
-	if got, err := DefaultLoaderBuild(ctx, CoreFabric, "1.21.1"); err != nil || got != "" || len(asked) != 0 {
+	if got, _, err := DefaultLoaderBuild(ctx, CoreFabric, "1.21.1"); err != nil || got != "" || len(asked) != 0 {
 		t.Errorf("别的核心不该去查、应返回空：%q %v，问过 %q", got, err, asked)
 	}
-	if _, err := DefaultLoaderBuild(ctx, CoreForge, "1.99.9"); err == nil {
+	if _, _, err := DefaultLoaderBuild(ctx, CoreForge, "1.99.9"); err == nil {
 		t.Error("查不到任何构建时应报错，不该返回空构建号")
+	}
+}
+
+// 镜像偶尔回缺字段的记录：构建号是空的那几条不算，推荐标记落在空记录上也不算；一条能用的都没有时不给空构建号。
+func TestPickDefaultBuildSkipsEmptyIDs(t *testing.T) {
+	for _, c := range []struct {
+		in      []BuildInfo
+		want    string
+		rec, ok bool
+	}{
+		{[]BuildInfo{{ID: "", Recommended: true}, {ID: " 47.4.29 "}, {ID: "47.4.28"}}, "47.4.29", false, true},
+		{[]BuildInfo{{ID: "  "}, {ID: "47.4.29"}, {ID: "47.4.28", Recommended: true}}, "47.4.28", true, true},
+		{[]BuildInfo{{ID: ""}, {ID: " ", Recommended: true}}, "", false, false},
+		{nil, "", false, false},
+	} {
+		id, rec, ok := pickDefaultBuild(c.in)
+		if id != c.want || rec != c.rec || ok != c.ok {
+			t.Errorf("%+v：得到 %q %v %v，应为 %q %v %v", c.in, id, rec, ok, c.want, c.rec, c.ok)
+		}
 	}
 }
