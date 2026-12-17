@@ -109,11 +109,32 @@ func TestRemoteAdoptMCDRGameDirUnderImports(t *testing.T) {
 		if err := os.Symlink(filepath.Join(outside, "server"), filepath.Join(importsDir, "mcdr5", "server")); err != nil {
 			t.Fatal(err)
 		}
-		for _, bad := range []string{"imports/mcdrlink/server", "imports/mcdr5/server"} {
+		// 链接指向 imports 里面另一个合法的地方，也照样不收：单独核对「两层都不能是链接」这一条，不靠后面的「落点在 imports 内」
+		if err := os.Symlink(filepath.Join(importsDir, "mcdr1"), filepath.Join(importsDir, "mcdrinner")); err != nil {
+			t.Fatal(err)
+		}
+		mcdrRoot(filepath.Join(importsDir, "mcdr6"), "server")
+		if err := os.Symlink(filepath.Join(importsDir, "mcdr1", "server"), filepath.Join(importsDir, "mcdr6", "server")); err != nil {
+			t.Fatal(err)
+		}
+		// 名字末尾带空格的第一层：读配置时会被去掉空白、读成旁边那个 MCDR 根目录的配置，不能因此放行
+		gameDir(filepath.Join(importsDir, "mcdr1 ", "server"))
+		for _, bad := range []string{"imports/mcdrlink/server", "imports/mcdr5/server", "imports/mcdrinner/server", "imports/mcdr6/server", "imports/mcdr1 /server"} {
 			if _, err := validateRemoteAdoptDir(bad); ops.CodeOf(err) != 403 {
-				t.Errorf("validateRemoteAdoptDir(%q) 经链接应 403：%v", bad, err)
+				t.Errorf("validateRemoteAdoptDir(%q) 经链接或带空白的名字应 403：%v", bad, err)
 			}
 		}
+	}
+
+	// working_directory 写的是别的名字：放行那一层，同级的 server 不放行
+	mcdrRoot(filepath.Join(importsDir, "mcdr7"), "game")
+	gameDir(filepath.Join(importsDir, "mcdr7", "game"))
+	gameDir(filepath.Join(importsDir, "mcdr7", "server"))
+	if _, err := validateRemoteAdoptDir("imports/mcdr7/game"); err != nil {
+		t.Errorf("working_directory 是 game 时 imports/mcdr7/game 应放行：%v", err)
+	}
+	if _, err := validateRemoteAdoptDir("imports/mcdr7/server"); ops.CodeOf(err) != 403 || !strings.Contains(err.Error(), "working_directory") {
+		t.Errorf("working_directory 是 game 时 imports/mcdr7/server 应 403，并说明第二层只收哪一个：%v", err)
 	}
 
 	// 真走一遍：先选 MCDR 根目录被拦下、提示改选 server；改选 imports/mcdr1/server 能扫描、能接管

@@ -604,6 +604,10 @@ func checkModpackPortsNonLocal(c *cat, caller ops.Caller, pack *modpack.Pack, re
 // 接管时选中 MCDR 根目录会被拦下（mcdr.AdoptBlock），叫人改选里面的游戏文件夹（默认 server）；Linux 远程只能填 imports 下的路径，
 // 没有这一条就走不通。<root> 本身是链接的不收；<sub> 和它里面的链接照下面的全套真实路径检查拦。
 func mcdrGameDirUnderImports(importsRoot, root, sub string) bool {
+	// 前后带空白的名字不收：读 MCDR 配置的那一步（mcdr 包的 cleanAbs）会去掉空白，读到的就可能是另一个文件夹的配置
+	if root != strings.TrimSpace(root) || sub != strings.TrimSpace(sub) {
+		return false
+	}
 	rootDir := filepath.Join(importsRoot, root)
 	st, err := os.Lstat(rootDir)
 	if err != nil || linkmode.IsLink(st.Mode()) || !st.IsDir() {
@@ -651,8 +655,11 @@ func validateRemoteAdoptDir(rawDir string) (string, error) {
 			return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
 		}
 	}
-	if len(segs) > 2 || (len(segs) == 2 && !mcdrGameDirUnderImports(importsRoot, segs[0], segs[1])) {
+	if len(segs) > 2 {
 		return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹")
+	}
+	if len(segs) == 2 && !mcdrGameDirUnderImports(importsRoot, segs[0], segs[1]) {
+		return "", ops.Errorf(403, "只允许扫描和接管 imports 文件夹下的一级子文件夹；第二层只收 MCDR 根目录里 working_directory 指的那个游戏文件夹（没写时是 server）")
 	}
 	if lst, lerr := os.Lstat(cleanDir); lerr != nil {
 		if errors.Is(lerr, fs.ErrPermission) {
