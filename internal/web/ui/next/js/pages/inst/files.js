@@ -113,6 +113,8 @@ export function mount(ctx, shell) {
   let doneText = ""; // 栏底下一闪的「已…」
   let doneTimer = 0;
   let trash = null; // { keep, batches }
+  let trashSeq = 0; // 最近删除的清单请求：只认最后发出的那一次（见 openTrash）
+  let textLockSeq = 0; // 编辑区重问能不能写：只认最后发出的那一次（见 refreshTextLock）
   let file = null; // 正在编辑的那一项（列表里的一项，加上 rel）
   let ed = null;
   let edCtx = null;
@@ -658,7 +660,7 @@ export function mount(ctx, shell) {
       getInst: () => inst,
       read: async rel => {
         const d = await myCtx.api.get(`${API}/text?path=${enc(rel)}`);
-        if (file && file.rel === rel) file.textLock = typeof d.lock === "string" ? d.lock : undefined;
+        if (file && file.rel === rel) { textLockSeq++; file.textLock = typeof d.lock === "string" ? d.lock : undefined; }
         const hasContent = typeof d.content === "string";
         return { missing: false, truncated: false, content: hasContent ? d.content : "", hasContent, hash: String(d.hash || ""),
           secret: !!d.secret || !!(file && file.secret), hasBackup: !!d.hasBackup };
@@ -722,14 +724,17 @@ export function mount(ctx, shell) {
     paintCrumb();
     paintActs();
     paintFoot();
-    let err = null;
+    let err = null, got = null;
+    const seq = ++trashSeq;
     try {
-      trash = await ctx.api.get(`${API}/trash`);
+      got = await ctx.api.get(`${API}/trash`);
     } catch (e) {
       if (isLeft(e)) throw e;
       err = e;
     }
-    if (view !== "trash") return;
+    // 取的时候又恢复、彻底删除了一批（或者又重取了一次）：这份清单已经旧了，交给后发的那一次（2026-12-17 Codex 第二轮复审）
+    if (seq !== trashSeq || view !== "trash") return;
+    trash = got;
     await paintTrash(err);
   }
   let trashWrap = null;
@@ -797,7 +802,9 @@ export function mount(ctx, shell) {
   }
   // 恢复、彻底删除做完划掉那一行。请求和划掉的动画期间可能已经关了最近删除（trash 清空、回到列表），那就什么都不用做
   async function dropTrashRow(id) {
-    if (view !== "trash" || !trash) return;
+    if (view !== "trash") return;
+    if (!trash) { await openTrash(); return; } // 清单正在重取（比如另一批刚回了 409）：那一份是这次操作之前的，重新取
+    trashSeq++; // 已经发出、还没回来的清单请求作废
     trash.batches = trash.batches.filter(x => x.id !== id);
     const row = trashList && [...trashList.children].find(el => el.dataset.id === id);
     if (row) await removeRow(row);
@@ -1224,7 +1231,8 @@ export function mount(ctx, shell) {
 
   // 上传前、解压前的那张单子：传到哪、几个、多大；同名的怎么办；哪些不能放；上限
   function sheetBody({ lead, conflicts, conflictHead, refused, limitLine, limitBad }) {
-    let mode = "overwrite";
+    // 没列出同名的就按「保留两份」提交：核对以后才冒出来的同名项（另一个窗口刚放进去的）不会被不声不响地覆盖（2026-12-17 Codex 第二轮复审）
+    let mode = conflicts.length ? "overwrite" : "rename";
     const parts = [h("p", { class: "fm-sh-p" }, ...lead)];
     const ul = (items, side) => {
       const list = h("div", { class: "fm-ul" }, ...items.map(it => h("div", { class: "fm-li" }, h("span", { class: "fm-mono", text: it.name }), h("span", { class: "fm-why", text: side(it) }))));
@@ -1675,11 +1683,13 @@ export function mount(ctx, shell) {
     await refreshTextLock();
   }
   // 编辑区里这一份的内容现在能不能写：重问读文本接口，只拿它回的 lock（不动编辑框里的字）
+  // 几次重问同时在路上（回到眼前、开关服各问一次）时只认最后发出的那一次，先发的晚回来不能把新的锁盖回去（2026-12-17 Codex 第二轮复审）
   async function refreshTextLock() {
     if (view !== "edit" || !file || !ed || !edCtx || ed.secretOnly || ed.loading) return;
-    const rel = file.rel, c = edCtx;
+    const rel = file.rel, c = edCtx, seq = ++textLockSeq;
     let d = null;
     try { d = await c.api.get(`${API}/text?path=${enc(rel)}`); } catch (e) { if (isLeft(e)) throw e; return; }
+    if (seq !== textLockSeq) return;
     if (file && file.rel === rel && d && typeof d.lock === "string") { file.textLock = d.lock; if (ed) ed.paintHold(); }
   }
 

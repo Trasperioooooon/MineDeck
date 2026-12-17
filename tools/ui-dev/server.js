@@ -8450,7 +8450,8 @@ async function filesHandler(state, req, res, p, m, seg, u) {
     const total = got.items.reduce((a, x) => a + fmSize(x.node), 0);
     const id = fmTaskStart(state, i, `压缩为 ${zipName}`, total, () => {
       const nm = fmFree(parent, zipName, false); // 压的这一会儿别处又放了同名的
-      const hidden = x => lan && (fmIsSecret(i, x.parts) || fmIsInline(i, x.parts));
+      // 同真后端（instfiles.lanTransform）：局域网压缩只整份跳过转发密钥文件，带行内密钥的主配置照样打进去（那一行遮成 ***）
+      const hidden = x => lan && fmIsSecret(i, x.parts);
       const secret = got.items.filter(hidden).length;
       const src = got.items.filter(x => !x.node.link && !hidden(x)).map(x => fmClone(x.node));
       parent.push({ n: nm, s: Math.max(22, Math.round(total * 0.42)), t: Date.now(), zipOf: src });

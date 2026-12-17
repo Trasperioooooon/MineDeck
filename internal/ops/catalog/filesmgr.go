@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -174,6 +175,15 @@ func (c *cat) filesTask(caller ops.Caller, name, title, label string, plan func(
 
 // undoReadMax 恢复上一份时另存现在这一份最多读多大。
 const undoReadMax = 64 << 20
+
+// undoLineChange 操作记录里恢复前后差了多少行。现在这一份超过编辑区上限（别处改大了）时不逐行比，
+// 只记两边的大小：几十 MB 的文件逐行比要占很多内存，记录里也只是一个数（2026-12-17 Codex 第二轮复审）。
+func undoLineChange(raw []byte, full string) string {
+	if int64(len(raw)) > instfiles.EditMax || int64(len(full)) > instfiles.EditMax {
+		return strconv.Itoa(len(raw)) + " → " + strconv.Itoa(len(full)) + " 字节"
+	}
+	return lineChange(sniffText(raw).decode(raw), full)
+}
 
 // textEncoding 给界面看的编码名。
 func textEncoding(f textFormat) string {
@@ -586,7 +596,7 @@ func (c *cat) filesMgrOps() {
 				_ = os.Remove(bk)
 				full := sniffText(b).decode(b)
 				return map[string]any{"path": t.Rel, "hash": configHash(full, true, caller.Local), "hasBackup": latestBackup(i, t.RealRel) != "",
-					"kept": kept, "lines": lineChange(sniffText(raw).decode(raw), full)}, nil
+					"kept": kept, "lines": undoLineChange(raw, full)}, nil
 			})
 		},
 	})

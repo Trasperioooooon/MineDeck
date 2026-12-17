@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -32,18 +33,27 @@ var TrashKeep = 10
 const (
 	batchMeta    = "batch.json"
 	batchFiles   = "files"
-	batchMetaMax = 8 << 20 // 一批最多 MaxBatch 项、每项最长 4096 字
-	partSuffix   = ".part" // 还没做完的一批：做完改成正式的编号，「最近删除」里不列、不清理（见 batches）
+	batchMetaMax = 32 << 20 // 覆盖批次最多 UnzipMaxFiles 项，路径平均三百字以内都放得下；超了按文件夹里实际有的凑（见 readBatch）
+	partSuffix   = ".part"  // 还没做完的一批：做完改成正式的编号，「最近删除」里不列、不清理（见 batches）
 )
 
 var batchIDRe = regexp.MustCompile(`^\d{8}-\d{6}\.\d{3}-\d+(\.part)?$`)
 
-// stalePart 没做完的一批多久没动过才当成上次做到一半程序没了留下的、照常列出来（能恢复、能彻底删除）。
-const stalePart = time.Hour
+// activeBatches 这个进程里正在做的批次（「编号.part」文件夹的完整路径，小写）。只有这里登记着的才算还在做；
+// 没登记的「编号.part」是上次做到一半程序没了（或者做完那一下改名失败）留下的，照常列出来、能恢复、能彻底删除。
+// 以前按文件夹一小时内动没动过来分，上传一个大文件超过一小时、两次覆盖之间没碰文件夹时，还在用的一批会被当成留下的
+// （2026-12-17 Codex 第二轮复审）。
+var activeBatches sync.Map
 
-// partBusy 这一批是不是还在做（「编号.part」，一小时内动过）。列清单、按编号恢复和彻底删除都把它当成不存在。
-func partBusy(name string, mod time.Time) bool {
-	return strings.HasSuffix(name, partSuffix) && time.Since(mod) < stalePart
+func batchKey(dir string) string { return strings.ToLower(filepath.Clean(dir)) }
+
+// partBusy dir 这一批是不是还在做。列清单、按编号恢复和彻底删除都把它当成不存在。
+func partBusy(dir string) bool {
+	if !strings.HasSuffix(dir, partSuffix) {
+		return false
+	}
+	_, ok := activeBatches.Load(batchKey(dir))
+	return ok
 }
 
 var batchSeq atomic.Uint64
@@ -95,7 +105,9 @@ func (s *Space) newBatch(why string) (*batch, error) {
 	// 先建「编号.part」：做到一半的一批不出现在「最近删除」里，不会被别的窗口恢复、彻底删除，也不会被清理旧批次带走
 	// （2026-12-17 Codex 复审：上传覆盖第一份旧文件就建了批次，后面的还在传时那一批就能被动）
 	dir := filepath.Join(root, id+partSuffix)
+	activeBatches.Store(batchKey(dir), struct{}{}) // 先登记再建：建好的那一刻别的请求就看得到它在做
 	if err := os.Mkdir(dir, 0o755); err != nil {
+		activeBatches.Delete(batchKey(dir))
 		return nil, fsErr("建放已删除文件的文件夹失败", err)
 	}
 	return &batch{s: s, dir: dir, root: root, meta: Batch{ID: id, At: now.Format(time.RFC3339), Why: why, Items: []string{}}}, nil
@@ -114,14 +126,12 @@ func (b *batch) add(t *Target) error {
 	b.meta.Items = append(b.meta.Items, t.RealRel)
 	b.meta.Count++
 	b.meta.Size += size
-	// 挪进 files 下面更深的地方不会更新这一批文件夹自己的修改时间：手动碰一下，做得久的一批不会做到一半就被当成上次留下的
-	now := time.Now()
-	_ = os.Chtimes(b.dir, now, now)
 	return nil
 }
 
 // close 写下这一批的记录（一项都没挪进去就把空文件夹删掉），再把超出保留批数的旧批清掉。
 func (b *batch) close() error {
+	defer activeBatches.Delete(batchKey(filepath.Join(b.root, b.meta.ID+partSuffix))) // 不管成没成，这一批都不再「在做」
 	if b.meta.Count == 0 {
 		_ = os.RemoveAll(b.dir)
 		return nil
@@ -131,7 +141,7 @@ func (b *batch) close() error {
 		return fsErr("记下删除记录失败", err)
 	}
 	if err := renameNoReplace(b.dir, filepath.Join(b.root, b.meta.ID)); err != nil {
-		return fsErr("记下删除记录失败", err) // 东西都在「编号.part」里，过一小时照样列出来能恢复
+		return fsErr("记下删除记录失败", err) // 东西都在「编号.part」里，不再登记为在做，照样列出来、能恢复
 	}
 	b.dir = filepath.Join(b.root, b.meta.ID)
 	b.s.pruneTrash()
@@ -231,10 +241,8 @@ func (s *Space) batches() []Batch {
 		if !e.IsDir() || linkmode.IsLink(e.Type()) || !batchIDRe.MatchString(e.Name()) {
 			continue
 		}
-		if strings.HasSuffix(e.Name(), partSuffix) { // 还在做的一批不列；一小时以上没动的是上次做到一半留下的，照常列出来
-			if info, err := e.Info(); err != nil || partBusy(e.Name(), info.ModTime()) {
-				continue
-			}
+		if partBusy(filepath.Join(root, e.Name())) { // 还在做的一批不列；没登记的「编号.part」是上次留下的，照常列出来
+			continue
 		}
 		out = append(out, s.readBatch(filepath.Join(root, e.Name()), e.Name()))
 	}
@@ -260,14 +268,29 @@ func (s *Space) readBatch(dir, id string) Batch {
 			return b
 		}
 	}
-	b = Batch{ID: id, Items: []string{}}
+	b = scanBatch(dir, id)
+	if st, err := os.Stat(dir); err == nil {
+		b.At = st.ModTime().Format(time.RFC3339)
+	}
+	return b
+}
+
+// scanBatch 按一批的 files 文件夹里实际有的凑一份记录：只认叶子——文件、链接和空文件夹（删的是整个文件夹时，
+// 列出它里面的东西也一样能恢复；空文件夹不列就会在恢复时丢掉，2026-12-17 Codex 第二轮复审）。
+func scanBatch(dir, id string) Batch {
+	b := Batch{ID: id, Items: []string{}}
 	files := filepath.Join(dir, batchFiles)
 	_ = filepath.WalkDir(files, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == files {
 			return nil
 		}
-		// 只认叶子：文件，或空文件夹（删的是整个文件夹时，恢复按文件夹整个放回去，这里列出它里面的文件也一样能恢复）
-		if !d.IsDir() || linkmode.IsLink(d.Type()) {
+		leaf := !d.IsDir() || linkmode.IsLink(d.Type())
+		if !leaf {
+			if ents, err := os.ReadDir(p); err == nil && len(ents) == 0 {
+				leaf = true
+			}
+		}
+		if leaf {
 			rel, _ := filepath.Rel(files, p)
 			b.Items = append(b.Items, filepath.ToSlash(rel))
 			b.Count++
@@ -275,9 +298,6 @@ func (s *Space) readBatch(dir, id string) Batch {
 		return nil
 	})
 	b.Size = treeSize(files)
-	if st, err := os.Stat(dir); err == nil {
-		b.At = st.ModTime().Format(time.RFC3339)
-	}
 	return b
 }
 
@@ -344,17 +364,18 @@ func (s *Space) batchDir(id string) (string, error) {
 	if !linkmode.IsPlainDirInfo(st) {
 		return "", ops.Errorf(400, "最近删除里的这一批不对，没有动")
 	}
-	if partBusy(id, st.ModTime()) {
+	if partBusy(dir) {
 		return "", ops.Errorf(404, "最近删除里没有这一批（可能还在删除中）")
 	}
 	return dir, nil
 }
 
 type restoreItem struct {
-	src    string  // 最近删除里的位置
-	parent *Target // 放回去的那一层
-	name   string
-	dir    bool
+	src      string  // 最近删除里的位置
+	parent   *Target // 放回去的那一层
+	name     string
+	dir      bool
+	keepName bool // 代理端主配置：只按原名放回，原位置有了就不放（见 planRestore）
 }
 
 func (s *Space) planRestore(id string) (string, *Batch, []restoreItem, Hold, error) {
@@ -405,14 +426,22 @@ func (s *Space) planRestore(id string) (string, *Batch, []restoreItem, Hold, err
 			return "", nil, nil, "", ops.Errorf(400, "%s：%s", clean, why)
 		}
 		hold = hold.merge(h)
+		if st.IsDir() { // 整个文件夹放回去：里面的东西最后落到哪里也要查（会不会落进 config/minedeck、存档）
+			why, h = s.treeWhy(src, joinRel(parent.RealRel, name))
+			if why != "" {
+				return "", nil, nil, "", ops.Errorf(400, "%s：%s", clean, why)
+			}
+			hold = hold.merge(h)
+		}
 		// 代理端主配置（根上的 forwarding.secret、velocity.toml、config.yml）原位置已经有一份：不加编号放回去。
 		// 加了编号的副本按文件身份认不出是主配置，局域网就能读到旧的密钥（2026-12-17 Codex 复审）
-		if parent.RealRel == "" && proxyMainName(name) {
+		keep := parent.RealRel == "" && proxyMainName(name)
+		if keep {
 			if hit, ok := Sibling(parent.Abs, name); ok {
 				return "", nil, nil, "", ops.Errorf(409, "原位置已有 %s，请先处理现在的这一份再恢复", hit)
 			}
 		}
-		items = append(items, restoreItem{src: src, parent: parent, name: name, dir: st.IsDir()})
+		items = append(items, restoreItem{src: src, parent: parent, name: name, dir: st.IsDir(), keepName: keep})
 	}
 	return dir, &b, items, hold, nil
 }
@@ -434,42 +463,73 @@ func (s *Space) PlanRestore(id string) (Hold, error) {
 }
 
 // Restore 把一批放回原来的位置；原位置已有同名的加编号（代理端主配置除外，见 planRestore）。
-// 只有这一批里的东西都放回去了才删掉这一批的文件夹；还有没放回去的（中途出错、读不了），这一批留着，报错说还剩几项。
+// 只有这一批里的东西都放回去了才删掉这一批的文件夹；还有没放回去的（中途出错、读不了），这一批留着，报错说已经恢复了几项、还剩几项。
 func (s *Space) Restore(id string) ([]Moved, error) {
-	dir, _, items, _, err := s.planRestore(id)
+	dir, b, items, _, err := s.planRestore(id)
 	if err != nil {
 		return nil, err
 	}
+	return s.applyRestore(dir, b, items)
+}
+
+// applyRestore 照 planRestore 排好的一项一项放回去。和 planRestore 分开写，是为了用例能让两次恢复交错着做。
+func (s *Space) applyRestore(dir string, b *Batch, items []restoreItem) ([]Moved, error) {
 	var out []Moved
+	fail := func(err error) ([]Moved, error) {
+		s.rewriteBatch(dir, b)
+		if len(out) > 0 {
+			return out, ops.Errorf(ops.CodeOf(err), "已恢复 %d 项，其余留在最近删除里；%v", len(out), err)
+		}
+		return out, err
+	}
 	for _, it := range items {
 		if !it.parent.Exists() {
 			if err := os.MkdirAll(it.parent.Abs, 0o755); err != nil {
-				return out, fsErr("恢复失败", err)
+				return fail(fsErr("恢复失败", err))
 			}
 			if !s.inside(it.parent.Abs) {
-				return out, ops.Errorf(400, "恢复失败：%s 指到了服务器文件夹外面", it.parent.Rel)
+				return fail(ops.Errorf(400, "恢复失败：%s 指到了服务器文件夹外面", it.parent.Rel))
 			}
 		}
-		name := Numbered(it.parent.Abs, it.name, it.dir, map[string]bool{})
+		name := it.name
+		if !it.keepName {
+			name = Numbered(it.parent.Abs, it.name, it.dir, map[string]bool{})
+		}
 		if err := renameNoReplace(it.src, filepath.Join(it.parent.Abs, name)); err != nil {
-			return out, fsErr("恢复失败", err)
+			if it.keepName && errors.Is(err, fs.ErrExist) { // 计划以后原位置又有了一份（另一个窗口刚恢复了另一批）：不加编号
+				return fail(ops.Errorf(409, "原位置已有 %s，请先处理现在的这一份再恢复", it.name))
+			}
+			return fail(fsErr("恢复失败", err))
 		}
 		out = append(out, Moved{From: joinRel(it.parent.Rel, it.name), To: joinRel(it.parent.Rel, name)})
 	}
 	if left := leftovers(filepath.Join(dir, batchFiles)); left > 0 {
+		s.rewriteBatch(dir, b)
 		return out, ops.Errorf(409, "已恢复 %d 项；还有 %d 项没能恢复，留在最近删除里", len(out), left)
 	}
 	_ = removeTree(s, dir) // 都放回去了：只剩空文件夹和记录，删不掉下次列出来是空的一批，可以彻底删除
 	return out, nil
 }
 
-// leftovers 一批的 files 文件夹里还剩几样东西（文件、链接；空文件夹不算）。
+// rewriteBatch 恢复了一部分以后，按这一批里实际还剩的重写记录（时间、原因照旧）：清单上不再列已经放回去的，
+// 记录里漏了的也列出来、下次能恢复（2026-12-17 Codex 第二轮复审）。写不成就算了，下次照旧按记录走。
+func (s *Space) rewriteBatch(dir string, b *Batch) {
+	rest := scanBatch(dir, b.ID)
+	rest.At, rest.Why = b.At, b.Why
+	if strings.HasSuffix(rest.ID, partSuffix) {
+		rest.ID = strings.TrimSuffix(rest.ID, partSuffix)
+	}
+	data, _ := json.MarshalIndent(rest, "", "  ")
+	_ = atomicfile.Write(filepath.Join(dir, batchMeta), data, 0o644)
+}
+
+// leftovers 一批的 files 文件夹里还剩几样东西（文件、链接；空文件夹不算）。读不了的（包括 files 本身）算还在。
 func leftovers(files string) int {
 	n := 0
 	_ = filepath.WalkDir(files, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			if p != files {
-				n++ // 读不了的也算还在
+			if p != files || !errors.Is(err, fs.ErrNotExist) {
+				n++
 			}
 			return nil
 		}

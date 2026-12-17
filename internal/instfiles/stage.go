@@ -305,9 +305,7 @@ func (p *placer) place(tmp, rel string, size int64) error {
 	if !heldEnough(p.held, need) {
 		return ops.Errorf(409, "%s：服务器的状态变了，没有放入，请刷新后重试", final)
 	}
-	if need == inst.FilesWorldHold {
-		p.WorldTouched = true
-	}
+	world := need == inst.FilesWorldHold // 真的改了存档里的东西才记 WorldTouched（挪走旧文件、放进新文件以后）
 	t, err := p.s.Resolve(joinRel(p.dest.Rel, final))
 	if err != nil {
 		return err
@@ -319,8 +317,9 @@ func (p *placer) place(tmp, rel string, size int64) error {
 		return ops.Errorf(400, "%s 指到了服务器文件夹外面", final)
 	}
 	if t.Exists() {
-		if p.mode != ModeOverwrite && len(segs) == 1 {
-			// 跳过、保留两份在 top 里已经处理过了；走到这里说明核对以后又冒出来一个同名的：不覆盖
+		if p.mode != ModeOverwrite {
+			// 跳过、保留两份时，最上面一层同名的在 top 里已经处理过了（跳过，或者换了个新名字），里面的东西不会撞名；
+			// 走到这里说明核对以后又冒出来一个同名的（另一个窗口刚放进去的）：不覆盖（2026-12-17 Codex 第二轮复审）
 			return ops.Errorf(409, "%s：已存在同名项", final)
 		}
 		if why, _ := p.s.ItemWrite(t); why != "" {
@@ -334,10 +333,12 @@ func (p *placer) place(tmp, rel string, size int64) error {
 		if err := p.over.add(t); err != nil {
 			return err
 		}
+		p.WorldTouched = p.WorldTouched || world
 	}
 	if err := renameNoReplace(tmp, t.Abs); err != nil {
 		return fsErr("放入失败（"+final+"）", err)
 	}
+	p.WorldTouched = p.WorldTouched || world
 	p.Saved = append(p.Saved, t.Rel)
 	p.Size += size
 	return nil
@@ -359,9 +360,6 @@ func (p *placer) mkdir(rel string) error {
 	if !heldEnough(p.held, need) {
 		return ops.Errorf(409, "%s：服务器的状态变了，没有建这个文件夹，请刷新后重试", final)
 	}
-	if need == inst.FilesWorldHold {
-		p.WorldTouched = true
-	}
 	t, err := p.s.Resolve(joinRel(p.dest.Rel, final))
 	if err != nil {
 		return err
@@ -372,6 +370,7 @@ func (p *placer) mkdir(rel string) error {
 	if err := os.MkdirAll(t.Abs, 0o755); err != nil {
 		return fsErr("建文件夹失败（"+final+"）", err)
 	}
+	p.WorldTouched = p.WorldTouched || need == inst.FilesWorldHold
 	return nil
 }
 

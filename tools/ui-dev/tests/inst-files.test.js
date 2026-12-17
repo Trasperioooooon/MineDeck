@@ -248,6 +248,88 @@ module.exports = {
     const errs = t.errors.filter(e => !e.includes("409"));
     t.eq(errs.length, 0, "除了那一条 409 没有别的报错：" + errs.join(" | "));
   },
+  "上传时没列出同名的：按保留两份提交，核对以后才冒出来的同名项不会被不声不响地覆盖": async t => {
+    const page = await openFiles(t, FORGE);
+    const modes = [];
+    page.on("request", r => { const u = r.url(); if (/\/files\/upload\?/.test(u)) modes.push(new URL(u).searchParams.get("mode")); });
+    await page.setInputFiles(".fm > input[type=file]:not([webkitdirectory])", [{ name: "fresh.txt", mimeType: "text/plain", buffer: Buffer.from("new\n") }]);
+    await waitDlg(page, "上传文件");
+    t.ok(!(await page.textContent("#dialogs .k-dlg")).includes("同名"), "单子上没有同名的");
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(async () => (await names(page)).includes("fresh.txt"), "传上去了");
+    t.eq(modes, ["rename"], "没列出同名的时按保留两份提交");
+  },
+  "编辑区重问能不能写：先发的晚回来不能把后发的盖回去": async t => {
+    const page = await openFiles(t, FORGE);
+    let n = -1; // 打开以后才开始数
+    await page.route("**/files/text?*", async route => {
+      if (n < 0) { await route.continue(); return; }
+      n++;
+      if (n === 1) { // 第一次重问：晚一秒回来，说能写
+        const resp = await route.fetch();
+        await new Promise(r => setTimeout(r, 1200));
+        await route.fulfill({ response: resp });
+      } else if (n === 2) { // 第二次重问：马上回来，说只读
+        const resp = await route.fetch();
+        const body = await resp.json();
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ...body, data: { ...body.data, lock: "服务器运行中，仅可查看和下载" } }) });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.click(`${row("ops.json")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-ed");
+    await settle(page);
+    await page.waitForTimeout(300);
+    n = 0;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.waitForTimeout(400);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await t.until(async () => n >= 2, "重问了两次");
+    await page.waitForTimeout(1600);
+    t.eq(await page.getAttribute(".px-ed", "readonly"), "", "照后发的那一次只读");
+  },
+  "最近删除重取的时候又彻底删除了一批：晚回来的旧清单不再把那一批列回来": async t => {
+    t.allowErrors = true; // 恢复回 409，控制台记一条
+    const page = await openFiles(t, PROXY);
+    for (const n of ["forwarding.secret", "lang"]) {
+      await page.click(`${row(n)} .fm-tm`);
+      await page.click('.fm-acts [aria-label="删除"]');
+      await page.waitForSelector("#dialogs .k-dlg");
+      await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("删除")');
+      await t.until(async () => !(await names(page)).includes(n), `删掉 ${n}`);
+      await settle(page);
+    }
+    await page.click('.fm-acts [aria-label="新建文件"]');
+    await page.waitForSelector(".fm-row.is-edit .fm-in");
+    await page.fill(".fm-in", "forwarding.secret");
+    await page.press(".fm-in", "Enter");
+    await t.until(async () => !!node(t.mock.state, PROXY, "forwarding.secret"), "原处新建了一份");
+    await settle(page);
+    let n = 0;
+    await page.route("**/files/trash", async route => {
+      n++;
+      if (n === 2) { // 恢复回 409 以后的那次重取：拿的是彻底删除之前的清单，晚回来
+        const resp = await route.fetch();
+        await new Promise(r => setTimeout(r, 1500));
+        await route.fulfill({ response: resp });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.click('.fm-acts [aria-label="最近删除"]');
+    await page.waitForSelector(".fm-tr");
+    const [secretBatch, langBatch] = (t.mock.state.files.trash[PROXY] || []).slice().sort((a, b) => (a.items[0] === "forwarding.secret" ? -1 : 1));
+    await page.click(`.fm-tr[data-id="${secretBatch.id}"] .fm-rst`);
+    await t.until(async () => n >= 2, "回 409 以后重取清单");
+    await page.click(`.fm-tr[data-id="${langBatch.id}"] [aria-label="彻底删除"]`);
+    await page.waitForSelector("#dialogs .k-dlg");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("彻底删除")');
+    await t.until(async () => !(t.mock.state.files.trash[PROXY] || []).some(b => b.id === langBatch.id), "后端那一批删了");
+    await page.waitForTimeout(2000);
+    t.eq(await page.locator(`.fm-tr[data-id="${langBatch.id}"]`).count(), 0, "旧清单晚回来也不再列出彻底删除的那一批");
+    t.eq(await page.locator(`.fm-tr[data-id="${secretBatch.id}"]`).count(), 1, "恢复不了的那一批还在");
+  },
   "复制到：选文件夹的框，后台复制完新的一行淡进来；同一层同名的加编号": async t => {
     const page = await openFiles(t, FORGE);
     await page.click(`${row("ops.json")} .fm-sz`);
@@ -784,14 +866,17 @@ module.exports = {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await page.waitForTimeout(500);
     t.eq(await page.getAttribute(".px-ed", "readonly"), null, "回到眼前重取以后照旧能改");
-    // 局域网压缩：跳过转发密钥那几份，那一句说一声
+    // 局域网压缩：带行内密钥的主配置照样打进去（真后端把那一行遮成 ***），没有整份跳过的就不说「未包含转发密钥」
     await page.click('.fm-acts [aria-label="关闭文件"]');
     await page.waitForSelector(row("lang"));
     await settle(page);
     await page.click(`${row("velocity.toml")} .fm-sz`);
     await page.click(`${row("run.bat")} .fm-sz`);
     await page.click('.fm-acts [aria-label="压缩为 zip"]');
-    await t.until(async () => (await foot(page)).includes("未包含转发密钥"), "压缩完说没带转发密钥", 5000);
+    await t.until(async () => /已压缩为/.test(await foot(page)), "压缩完了", 5000);
+    t.ok(!(await foot(page)).includes("未包含转发密钥"), "没有整份跳过的，不说没带转发密钥");
+    const made = (t.mock.state.files.trees[PROXY] || []).find(x => /\.zip$/.test(x.n) && x.zipOf);
+    t.ok(made && made.zipOf.some(x => x.n === "velocity.toml"), "velocity.toml 在压缩包里");
   },
 
   "别的窗口开始了占着服务器的任务：回到眼前时重取，按钮、最近删除和编辑区跟着灰": async t => {

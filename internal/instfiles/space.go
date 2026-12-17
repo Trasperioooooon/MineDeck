@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"minedeck/internal/inst"
@@ -97,6 +98,7 @@ type Space struct {
 	mains    []mainFile // 根上那几份代理端主配置（在的），按文件身份认别名用
 	levels   []string   // 存档文件夹（小写、斜杠、相对服务器文件夹）
 	levelBad bool       // server.properties 读不出来：不知道存档在哪，所有写都按碰存档算
+	levelDat sync.Map   // 开着服时哪些文件夹里有 level.dat（相对路径 → bool）：列一层时每一项都往上找，同一个上一级只查一次
 }
 
 type mainFile struct {
@@ -312,11 +314,22 @@ func (s *Space) isWorld(realRel string) bool {
 		return false
 	}
 	for p := realRel; p != ""; p = parentOf(p) {
-		if st, err := os.Stat(filepath.Join(s.Dir, filepath.FromSlash(p), "level.dat")); err == nil && st.Mode().IsRegular() {
+		if s.hasLevelDat(p) {
 			return true
 		}
 	}
 	return false
+}
+
+// hasLevelDat 文件夹 rel 里有没有 level.dat。一个 Space 只管一次请求，查过的记下来。
+func (s *Space) hasLevelDat(rel string) bool {
+	if v, ok := s.levelDat.Load(rel); ok {
+		return v.(bool)
+	}
+	st, err := os.Stat(filepath.Join(s.Dir, filepath.FromSlash(rel), "level.dat"))
+	has := err == nil && st.Mode().IsRegular()
+	s.levelDat.Store(rel, has)
+	return has
 }
 
 // treeWhy 把文件夹 srcAbs 整个放到 destRel（真实路径）上：里面的东西会不会落进 MineDeck 自己的文件夹、存档。

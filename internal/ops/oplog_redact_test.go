@@ -307,3 +307,27 @@ func TestRedactQuotedForwardingSecretKey(t *testing.T) {
 		}
 	}
 }
+
+// 单引号的几种写法：TOML 的 '''…'''、YAML 里两个单引号转义、空串。正文都要遮住，没改那一行保存时照原文写回。
+func TestRedactSingleQuotedForwardingSecretForms(t *testing.T) {
+	for _, in := range []string{
+		"forwarding-secret = '''abc123'''\nbind = \"0.0.0.0:25577\"\n",
+		"forwarding-secret = '''abc\n123'''\nbind = 1\n",
+		"forwarding-secret: 'abc''123'\nbind: x\n",
+		"'forwarding-secret': 'abc123'\nbind: x\n",
+	} {
+		out := RedactForwardingSecretText(in)
+		if strings.Contains(out, "abc") || strings.Contains(out, "123") {
+			t.Errorf("没遮完：%q → %q", in, out)
+		}
+		if !strings.Contains(out, "bind") {
+			t.Errorf("后面的行不该被吃掉：%q", out)
+		}
+		if back := RestoreUnchangedForwardingSecrets(in, out); back != in {
+			t.Errorf("没改的那一行应照原文写回：%q → %q", in, back)
+		}
+	}
+	if out := RedactForwardingSecretText("forwarding-secret = ''\nbind = 1\n"); !strings.Contains(out, "bind = 1") {
+		t.Errorf("空串不该吃掉后面的行：%q", out)
+	}
+}

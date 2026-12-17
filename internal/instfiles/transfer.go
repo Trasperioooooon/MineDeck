@@ -116,11 +116,16 @@ func (s *Space) recheckDest(dest *Target) error {
 	if err != nil {
 		return err
 	}
-	if !d.IsDir() || lower(d.RealRel) != lower(dest.RealRel) {
+	// 真实路径逐字比：只差大小写的另一个文件夹也算变了（RealRel 取自盘上的真实名字，没变时两次一样）
+	if !d.IsDir() || d.RealRel != dest.RealRel {
 		return ops.Errorf(409, "目标文件夹 %s 变了，没有放入", dest.Rel)
 	}
-	if why, _ := s.IntoWrite(d); why != "" {
+	why, h := s.IntoWrite(d)
+	if why != "" {
 		return ops.Errorf(400, "%s", why)
+	}
+	if !heldEnough(s.Held, h) { // 现在放进去要占的位比开始时占的大（比如目标变成了存档）
+		return ops.Errorf(409, "目标文件夹 %s 的情况变了，没有放入，请刷新后重试", dest.Rel)
 	}
 	return nil
 }
