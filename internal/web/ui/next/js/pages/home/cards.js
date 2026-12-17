@@ -3,6 +3,7 @@
 
 import { isLeft, streamURL } from "../../core/api.js";
 import { esc, h } from "../../core/dom.js";
+import { env } from "../../core/env.js";
 import * as router from "../../core/router.js";
 import { confirm } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
@@ -170,7 +171,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
 
   function openMore(anchor, inst, local) {
     const items = [
-      ...buildFolderItems(inst, local, ctx),
+      ...(env.isLinux ? [] : buildFolderItems(inst, local, ctx)), // Linux 上打不开服务器上的文件夹：整组不出（作者 12-16 定）
       { sep: true },
       {
         label: "删除服务器…",

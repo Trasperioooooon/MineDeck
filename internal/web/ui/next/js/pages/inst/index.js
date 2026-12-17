@@ -635,7 +635,7 @@ export function mount(ctx) {
         const stopped = inst.status === "stopped";
         const rcWhy = reinstallWhyOf(inst);
         openMenu(moreBtn, [
-          {
+          ...(env.isLinux ? [] : [{ // Linux 上打不开服务器上的文件夹：不出这一项（作者 12-16 定）
             label: "打开服务器文件夹",
             icon: "folder",
             disabled: !local,
@@ -648,7 +648,7 @@ export function mount(ctx) {
                 toastErr("无法打开文件夹", err);
               }
             }),
-          },
+          }]),
           {
             label: "导出交接包…",
             icon: "share",
