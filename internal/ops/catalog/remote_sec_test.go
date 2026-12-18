@@ -55,13 +55,14 @@ func TestRemoteAdminAllowlistMatrix(t *testing.T) {
 		"app.cache.clean", "instance.creating.list", "instance.creating.discard",
 		"instance.adopt.scan", "instance.adopt",
 		"instance.voice.setup",
+		"files.lan.set",
 	}
 	wantStrictLocal := []string{
 		"mcp.set", "mcp.token.reset", "mcp.config",
 		"world.import.scanpath", "world.launchers.list", "world.launchers.add", "world.launchers.remove",
 		"java.add", "ai.readfiles.set", "toolbox.serverpack.save",
 		"app.relocate.execute", "host.pickdir", "host.openpath",
-		"instance.opendir", "instance.backup.saveas",
+		"instance.opendir", "instance.backup.saveas", "instance.files.saveas",
 		"music.sources", "music.start", "music.system.confirm",
 	}
 	slices.Sort(wantAllowed)

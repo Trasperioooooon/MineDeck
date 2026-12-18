@@ -135,6 +135,45 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 
 还可能有 `netSwitch: {host, from?, ago}`：当前这一步里刚换过线路（下载中原线路连续 15 秒低于 100 KB/秒或没有新数据，别的候选地址测出来快一倍以上），`host` 是换到的下载站、`from` 是原来的（都只到主机名），`ago` 是几秒前换的。换过以后留 10 秒，下载又有了进度也不清掉（和 `net` 不一样）；换了步骤或任务结束就不再有。任务页照「慢」那一行写「已切换至 host（原线路速度过慢）」；同时有 `net` 时看 `ago` 哪个更近。任务日志里另有一行「从 A 下载 X 速度过慢（约 N KB/秒），已切换至 B」。Forge / NeoForge 安装那一步，MineDeck 先按安装器清单预下依赖库，进度标签是「下载依赖库（n/N）」，字节按清单里写的大小算。
 
+### 服务器文件（文件管理，2026-12-16 起）
+
+详情页「文件」标签用的一组接口。方案和来由见 `docs/计划/2026-12-16-文件管理.md`。规矩先说在前面：
+
+- **只在服务器文件夹以内**：`path`、`paths`、`to` 都是相对服务器文件夹、用 `/` 分隔的路径，空串是服务器文件夹本身。每一段不能是空的、`.`、`..`，不带 `\`、`:`、控制字符，结尾不能是点或空格；盘符、绝对路径都不认（400）。解开符号链接、目录联接以后真实落点和它的上一级必须还在服务器文件夹里，查不清的不读不写（400）。
+- **全部仅人工**：AI 助手、MCP、游戏内 AI、定时任务都调不了（403），也不在 AI 的工具清单里。给 AI 用的 `GET/PUT /api/instances/{name}/config` 不变。
+- **局域网设备要开关**：读的接口（列目录、读文本、下载、最近删除的列表）要全局设置 `lanFilesRead`，写的接口要 `lanFilesWrite`（上传前、解压前的两个核对接口不改东西，但只在要写之前用，也要 `lanFilesWrite`），没开回 403。本机不看开关。开关用 `PUT /api/files/lan` 改（仅本机），现在的值在 `GET /api/app` 的 `config.lanFilesRead`、`config.lanFilesWrite`（关着时不出现）。
+- **局域网看不到转发密钥**：代理端根目录的 `forwarding.secret`（按文件身份认，换个名字、做了链接也一样）对局域网只能整份替换，不能读、下载、复制、移动、改名、压缩、删除；`velocity.toml`、`config.yml` 里转发密钥那一行对局域网遮成 `***`（读、下载、打包下载里都是遮过的；保存时没改的那行照原文写回）；整个 `.minedeck/` 和 `config/minedeck/` 局域网读不到。局域网打包下载、压缩、复制文件夹时跳过 `forwarding.secret`，也跳过里面的 `.minedeck`、`config/minedeck`。
+- **MineDeck 自己的文件只读**：`instance.json`（连同 `.tmp`、`.bak`）、`run.bat`、`run.before-minedeck.bat`、`user_jvm_args.txt`、四份老版本日志配置、`gameai.json`、`gameai-state.json`、`导入待决清单.txt`、整个 `.minedeck/` 和 `config/minedeck/`。不能改、删、改名、移走，也不能往里放东西；动的东西「是它、在它里面、里面有它」都算（比如删 `config` 时里面有 `config/minedeck`）。`.minedeck-creating` 和 MineDeck 的临时文件不出现在列表里。
+- **服务器开着时**（启动中、运行中、停止中都算）：存档文件夹（`level-name` 和它的 `_nether`、`_the_end`，以及带 `level.dat` 的文件夹——开着服改了 `level-name`，进程用的还是启动时那一个）和里面的东西、`mods`、`plugins` 下面的 `.jar`、服务器文件夹根上的 `.jar` 只读；改它们的写操作要求服务器已停止，做的过程中（往存档里上传、解压、复制时是整个过程）服务器不能启动。往 `mods`、`plugins` 里新放 jar 可以。`server.properties` 读不出来、不知道存档在哪时，开着服一律不能写，停着时所有写都按碰存档算。整个文件夹改名、移动、复制时按里面的东西最终落在哪里判（里面的东西会落进 `config/minedeck`、存档的照样拦）。停着服时往服务器文件夹本身、`mods`、`plugins` 里上传，开始时还不知道传什么，按碰存档和 jar 占位（上传期间不能开服）；没有文件真的落进存档的，不清「当前世界从哪份备份还原」。
+- **和占着这台服务器的任务互斥**：换地图、还原备份、更换构建、重装核心、删除或移出列表、删除或更新插件模组、删除恢复点、打包交接包进行中时，写接口回 400，说正在做什么；写的过程中这些任务开始不了。
+- **名字**：新起的名字（新建、改名、上传、解压、复制和移动的落点）要能在 Windows 上原样用（设备名、结尾的点和空格、`<>:"/\|?*` 都不收），同一层里和已有的只差大小写算重名。批量的操作（移动、复制、删除、压缩、下载）不收服务器文件夹本身。
+- **写法**：所有写都是先写新文件再换上去，不在原文件上覆盖写。覆盖已有文件（上传、解压时选了覆盖）前，旧的那份移进「最近删除」；进来的文件和已有的文件夹同名、或者路径中间那一段已经是文件的，放不进来（记在 `refused` / `skipped`），不替人把文件夹挪走。上传、解压判落点一律按真实路径，路径中间写成 Windows 短文件名也绕不过去。
+- **操作记录**：每次写记一条，只记路径、个数、大小、行数变化，不记正文；局域网设备的下载也记一条。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/instances/{name}/files?path=` | 列一层（操作 `instance.files.list`）。`{path, entries: [{name, dir, size, mtime, link, text, zip, secret?, lock, read}], total, more, into, write, running}`。`mtime` 是 RFC 3339；`link` 是 `""`（不是链接）、`inside`（指到服务器文件夹里面）、`outside`（指到外面或查不清，不能点进去、不能读）；`text` 能在编辑区打开（按扩展名认，且不超过 2 MB）；`zip` 是不是 `.zip`；`secret` 为 true 表示是转发密钥（局域网只能整份换）；`lock` 是这一项不能改、删、改名、移走的原因，`read` 是不能打开、下载、复制、压缩的原因，空串表示可以。`into` 是不能往这一层放东西（新建、上传、复制或移动进来、解压到这里）的原因，`write` 是整页写操作被拦的原因（局域网没开修改、任务占着），空串表示可以。一层超过 10000 项只回前 10000 项，`more` 为 true。按名字排、文件夹在前 |
+| GET | `/api/instances/{name}/files/text?path=` | 读文本（`instance.files.read`）：`{path, content, hash, hasBackup, encoding, size, lock}`，`content` 统一成 UTF-8、`\n` 换行，`encoding` 是 `utf-8`、`utf-8-bom` 或 `gbk`（保存时照原样写回），`hash` 是内容指纹（本机 SHA-256、局域网带本次启动随机键的 HMAC，同代理配置）。不是文本回 400，超过 2 MB 回 413。局域网读转发密钥只回 `{path, secret: true, exists: true, hash, hasBackup}` |
+| PUT | `/api/instances/{name}/files/text` | 保存文本（`instance.files.write`）：`{path, content, base, ack?}`。`base` 是打开或上次保存拿到的 `hash`，和现在的文件对不上回 409（别处改过了）。先备份到 `.minedeck/config-backups/`（同一个文件留 20 份），再写。返回 `{path, hash, hasBackup, backup, lines}`。局域网整份换转发密钥要带 `ack: true`（界面问过） |
+| POST | `/api/instances/{name}/files/undo` | 恢复上一份（`instance.files.undo`）：`{path, ack?}`，先把现在的内容另存一份（`.kept~`），再换成最近的备份。局域网恢复转发密钥要带 `ack: true`（同整份替换）。返回 `{path, hash, hasBackup, kept, lines}` |
+| POST | `/api/instances/{name}/files/mkdir` | 新建文件夹（`instance.files.mkdir`）：`{path, name}`，`path` 是放在哪一层。返回 `{path}`（新的那一项） |
+| POST | `/api/instances/{name}/files/create` | 新建空文件（`instance.files.create`）：`{path, name}`。返回 `{path}` |
+| POST | `/api/instances/{name}/files/rename` | 改名（`instance.files.rename`）：`{path, name}`，只差大小写的改名可以。返回 `{path}` |
+| POST | `/api/instances/{name}/files/move` | 移动（`instance.files.move`）：`{paths, to}`，最多 1000 项。落点有同名的加「 (2)」这样的编号。返回 `{moved: [{from, to}], count}` |
+| POST | `/api/instances/{name}/files/copy` | 复制（`instance.files.copy`）：`{paths, to}`，后台任务（`kind` 为 `files`），返回 `{taskId}`；同名的加编号；链接跳过。任务做完时快照的 `result` 是一段 JSON：`{to, items: [复制成的路径], skipped: 跳过的链接数, secret: 局域网跳过的含转发密钥的配置数}` |
+| POST | `/api/instances/{name}/files/delete` | 删除（`instance.files.delete`）：`{paths}`，移进 `.minedeck/已删除/文件/<批次>/`，返回 `{id, count, size}` |
+| POST | `/api/instances/{name}/files/zip` | 压缩（`instance.files.zip`）：`{paths}`，在它们所在的那一层生成 zip（一项时叫「名字.zip」，几项时叫「那一层的名字.zip」，重名加编号）。后台任务，返回 `{taskId, path}`（`path` 是开始时算出的名字，落盘时重名再加编号）；做完时 `result` 是 `{path: 实际的路径, skipped: 跳过的链接数, secret}` |
+| POST | `/api/instances/{name}/files/unzip/check` | 解压前核对（`instance.files.unzip.check`，不改东西）：`{path, to}`，返回 `{to, count, size, conflicts: [路径], refused: [{path, why}]}` |
+| POST | `/api/instances/{name}/files/unzip` | 解压（`instance.files.unzip`）：`{path, to, mode}`，`mode` 是 `overwrite`、`skip`、`rename`（同名的怎么办，按最上面一层算：覆盖时文件夹合并、旧文件进最近删除；跳过是整项不放；保留两份是最上面一层加编号）。跳过、保留两份时，核对以后才冒出来的同名项（另一个窗口刚放进去的）不覆盖，回 409。界面在单子上没列出同名的时候按 `rename` 提交。压缩包当不可信输入：用 `internal/zipguard` 打开，条目要过上面的路径规矩，包里的链接、MineDeck 自己的文件、名字不能用的不解；解出来合计不超过 8 GB、10 万个文件。后台任务，返回 `{taskId}`；做完时 `result` 是 `{to, items: [解出来的文件], skipped: 跳过的个数}` |
+| POST | `/api/instances/{name}/files/upload/check` | 上传前核对（`instance.files.upload.check`，不改东西）：`{path, files: [{name, size}]}`，`name` 可以带子路径（上传文件夹时）。返回 `{to, total, limit, conflicts: [name], refused: [{name, why}]}`，`limit` 是单次上限（4 GB） |
+| POST | `/api/instances/{name}/files/upload?path=&mode=` | 上传（`instance.files.upload`）：multipart，每个文件一段，段名是 `encodeURIComponent(相对路径)`，`mode` 同解压。请求超过 4 GB 回 413。先传进临时文件夹，传完一个放一个；中途断了，传完的留着，没传完的不留半截。返回 `{saved: [路径], skipped: [路径], renamed: [{from, to}], size, count}`；放不进来的那几段读完丢掉、记在 `skipped` |
+| GET | `/api/instances/{name}/files/download?path=&path=` | 下载（`instance.files.download`）：一个文件原样下；文件夹或几项一起打成 zip，边打边发（链接跳过）。下载名带服务器名前缀 |
+| POST | `/api/instances/{name}/files/save-as` | 窗口版另存为（`instance.files.saveas`，**仅本机**）：`{paths}`，弹系统「另存为」，返回 `{saved, path?}` / `{saved: false, cancelled: true}`；不是窗口版时 `{saved: false, fallback: true}`，界面改走浏览器下载。同备份的另存为 |
+| GET | `/api/instances/{name}/files/trash` | 最近删除（`instance.files.trash.list`）：`{keep, batches: [{id, at, items, count, size}]}`，新的在前，`items` 是原来的路径（最多列 50 个），保留最近 `keep`（10）次 |
+| POST | `/api/instances/{name}/files/trash/restore` | 恢复一次删除（`instance.files.trash.restore`）：`{id}`，放回原来的位置，原位置已有同名的加编号；代理端根上的 `forwarding.secret`、`velocity.toml`、`config.yml` 原位置已有一份时不加编号，回 409（加了编号的副本认不出是主配置，局域网就读得到旧密钥）。有没能放回去的，这一批留着、记录按实际还剩的重写，回 409 说已经恢复了几项、还剩几项；中途出错也说已经恢复了几项。还在做的删除（这个程序里正在写的一批，比如上传还在覆盖旧文件）不出现在列表里，也不能按编号恢复、彻底删除；上次做到一半程序没了留下的照常列出来。返回 `{restored: [{from, to}], count}` |
+| POST | `/api/instances/{name}/files/trash/purge` | 彻底删除一次（`instance.files.trash.purge`）：`{id}`，不顺着链接、目录联接往里删。返回 `{count}` |
+| PUT | `/api/files/lan` | 局域网设备的文件权限（`files.lan.set`，**仅本机**、仅人工）：`{read?, write?}`，打开 `write` 时 `read` 一起打开，关掉 `read` 时 `write` 一起关掉。改了马上生效。返回 `{read, write}` |
+
 ### 随 MineDeck 启动（#47，2026-12-09）
 
 - 服务器策略多一项 `autoStart`（布尔，默认 false）：`GET/PUT /api/instances/{name}/policies` 读写它，同 `crashRestart` 一样给了才改、不给不动（操作 `instance.policies.set`，权限也同它：局域网会话能改，AI 助手、MCP 提出、人确认，预览里一行「随 MineDeck 启动：关 → 开」）。`GET /api/instances` 每项开着时带 `autoStart: true`（没开时没有这一项）。

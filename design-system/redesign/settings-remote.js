@@ -2,6 +2,9 @@
 // 样式在 settings-remote.css。预览地址参数（配合顶栏切换条使用）：
 //   桌面版：?sec=remote（未设密码）/ &lan=off / &lan=restart / &lan=live / &lan=noip / &lan=live&weak=1 / &local=0（远程登录态）
 //   Linux 无界面版：?sec=remote&host=linux&mode=local / &mode=lan&https=0 / &mode=public&https=1 / &weak=1 / &localport=1 / &local=0
+// 12-16 加（等作者定，方案 docs/计划/2026-12-16-文件管理.md 第三节、第八节第 2、3 条）：左栏访问密码下面「局域网设备的文件权限」两个开关，
+//   「浏览和下载文件」「上传、修改和删除文件」，默认都关，管所有服务器（同「局域网可用 AI 助手」），点了即时生效、不用重启。
+//   开第二个时第一个一起开，关第一个时第二个一起关。只在本机能拨（这一页本来就只在本机打开）。草图参数 &lf=read 只开了第一个，&lf=all 两个都开。
 (() => {
   window.SETTINGS_SECS = window.SETTINGS_SECS || {};
   const E_IN = "cubic-bezier(.4, 0, 1, 1)", E_OUT = "cubic-bezier(.2, .7, .2, 1)", SLIDE = "cubic-bezier(.3, .7, .2, 1)";
@@ -52,6 +55,8 @@
   const TIP_FW = "若局域网设备仍无法访问，请以管理员身份在 CMD 中运行此命令，放行防火墙端口。";
   const TIP_FW_LINUX = "Linux 环境可通过防火墙命令或路由器端口转发说明检查连通性。";
   const TIP_CLI = "Linux 无界面版中，监听模式、TLS 证书与可信反向代理通过服务器命令行（minedeck setup / minedeck config）管理；修改后重启服务生效。";
+  const TIP_FREAD = "允许局域网登录的设备在服务器详情的「文件」中浏览、查看和下载服务器文件夹内的文件。转发密钥与 MineDeck 的内部文件仍不可查看。";
+  const TIP_FWRITE = "允许局域网登录的设备上传、修改、重命名、移动和删除服务器文件夹内的文件。上传插件或模组即允许其在开服时运行，请仅在可信的网络中开启。MineDeck 的内部文件、运行中服务器的存档仍不可修改。";
   const NEED_PW = "请先设置访问密码；输入并点击保存后，将同时开启手机远程管理";
 
   const AUDIT_LABELS = {
@@ -89,6 +94,7 @@
     const local = ctx.QS.get("local") !== "0";
     const weak = ctx.QS.get("weak") === "1";
     const localPort = ctx.QS.get("localport") === "1" ? LOCAL_PORT : 0;
+    const lf = ctx.QS.get("lf"); // 局域网设备的文件权限（12-16）：&lf=read 只开第一个，&lf=all 两个都开
     const m = ctx.QS.get("lan");
     if (host === "linux") {
       const mode = ctx.QS.get("mode") || (m === "live" ? "lan" : "public");
@@ -106,6 +112,7 @@
         sessions: active ? seedSessions() : [],
         audit: seedAudit(),
         unseen: active ? 2 : 0,
+        fread: lf === "read" || lf === "all", fwrite: lf === "all",
       };
       return;
     }
@@ -114,6 +121,7 @@
       on: false, live: false, set: false, want: false,
       ips: IPS.slice(), ip: 0, draft: "", curDraft: "",
       sessions: [], audit: [], unseen: 0,
+      fread: lf === "read" || lf === "all", fwrite: lf === "all",
     };
     if (m === "off") Object.assign(S, { set: true, audit: seedAudit().slice(0, 3) });
     if (m === "restart") Object.assign(S, { on: true, set: true, sessions: seedSessions().slice(0, 1), audit: seedAudit() });
@@ -269,6 +277,9 @@
       + `<span class="sr-msg"></span><button type="button" class="sr-ib sr-save" data-sr-act="save"${S.draft ? ` title="保存"` : ` aria-disabled="true" title="${esc(pwNeed())}"`}><i data-ic="save"></i></button></label></div>`
       + `<div data-sr-slot="cli">${cliCardHTML()}</div>`
       + localPortHtml
+      + `<div class="sr-fld sr-files"><span class="sr-lb"><span>局域网设备的文件权限</span></span>`
+      + `<button type="button" class="sr-tg${S.fread ? " on" : ""}" role="switch" aria-checked="${S.fread}" data-sr-act="fread" title="${esc(TIP_FREAD)}"><span class="sr-sw"></span><span class="sr-tl">浏览和下载文件</span></button>`
+      + `<button type="button" class="sr-tg${S.fwrite ? " on" : ""}" role="switch" aria-checked="${S.fwrite}" data-sr-act="fwrite" title="${esc(TIP_FWRITE)}"><span class="sr-sw"></span><span class="sr-tl">上传、修改和删除文件</span></button></div>`
       + `<div class="sr-fld sr-fw" data-sr-slot="fw">${fwBlockInnerHTML()}</div>`
       + logoutHtml
       + `</div><span class="thumb"></span></div></section>`;
@@ -364,6 +375,11 @@
     if (tg) {
       if (tgOff()) { tg.setAttribute("aria-disabled", "true"); setTip(tg, NEED_PW); } else { tg.removeAttribute("aria-disabled"); setTip(tg, TIP_ON); }
     }
+  }
+  // 局域网设备的文件权限：两个开关跟着拨（点了即时生效，草图里只换样子）
+  function paintFiles() {
+    const r = root(); if (!r) return;
+    [["fread", S.fread], ["fwrite", S.fwrite]].forEach(([k, on]) => { const b = $(`[data-sr-act="${k}"]`, r); b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); });
   }
   function paintRight() {
     const r = root(); if (!r) return;
@@ -524,6 +540,8 @@
     const b = e.target.closest("[data-sr-act]"); if (!b) return;
     switch (b.dataset.srAct) {
       case "toggle": toggle(); break;
+      case "fread": S.fread = !S.fread; if (!S.fread) S.fwrite = false; paintFiles(); break;
+      case "fwrite": S.fwrite = !S.fwrite; if (S.fwrite) S.fread = true; paintFiles(); break;
       case "save": e.preventDefault(); savePw(); break;
       case "copy": copy(b, url()); break;
       case "fw": copy(b, FW_WIN); break;

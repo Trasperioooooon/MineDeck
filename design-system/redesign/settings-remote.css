@@ -51,6 +51,10 @@
 .sr-fld { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: none; }
 .sr-set .sr-fw { margin-top: auto; }
 .sr-lb { height: 18px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; line-height: 18px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+/* 局域网设备的文件权限（12-16）：字下面两个开关一行一个（同总开关那一行，悬停的底往两边各伸 12） */
+.sr-files { gap: 4px; }
+.sr-files .sr-lb { margin-bottom: 2px; }
+.sr-files .sr-tg { margin: 0 -12px; }
 .sr-lb > span { cursor: default; }
 .sr-lb-tag { margin-left: auto; font-size: 11.5px; font-weight: 400; color: var(--faint); cursor: default; }
 

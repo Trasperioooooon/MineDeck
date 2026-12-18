@@ -21,6 +21,7 @@ import (
 	"minedeck/internal/autostart"
 	"minedeck/internal/companion"
 	"minedeck/internal/inst"
+	"minedeck/internal/instfiles"
 	"minedeck/internal/java"
 	"minedeck/internal/musicshare"
 	"minedeck/internal/ops/catalog"
@@ -362,6 +363,14 @@ func sweepStaleTemps(mgr *inst.Manager) {
 	}
 	if r := tmpsweep.Startup(app.Base, app.CacheDir, app.RuntimesDir, app.AllBackupRoots(), insts, staleTempAge); r.Files > 0 {
 		log.Printf("清掉了 %d 个以前没写完留下的临时文件，共 %.1f MB", r.Files, float64(r.Bytes)/(1<<20))
+	}
+	// 详情页「文件」上传、解压、复制、压缩用的临时文件夹（.minedeck/文件管理临时）：tmpsweep 只认固定名字的单个文件，这一处另清
+	n := 0
+	for _, i := range list {
+		n += instfiles.SweepStaging(i.Dir, staleTempAge)
+	}
+	if n > 0 {
+		log.Printf("清掉了 %d 项文件管理以前没传完、没解压完留下的临时文件", n)
 	}
 }
 

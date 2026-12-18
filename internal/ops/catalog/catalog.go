@@ -147,6 +147,7 @@ func New(env Env) *ops.Registry {
 	c.aiOps()
 	c.troubleshootOps()
 	c.fileOps()
+	c.filesMgrOps() // 详情页「文件」（文件管理，2026-12-16）
 	c.portOps()
 	c.portSuggestOps()
 	c.musicOps()
