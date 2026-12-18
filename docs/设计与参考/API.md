@@ -55,7 +55,7 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 ### 认证、会话与安全审计
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/auth/probe` | 免登录极简探针，仅返回 `{needLogin, https}`，不暴露版本号、路径、实例或内网 IP。Linux 无界面版另带 `headless: true`，所有 401 回包也带这一项，登录框据此在还没登录时就知道该说「在服务器终端执行 minedeck passwd」；Windows 两处都不带（2026-12-18 作者定） |
+| GET | `/api/auth/probe` | 免登录极简探针，仅返回 `{needLogin, https}`，不暴露版本号、路径、实例或内网 IP。Linux 无界面版另带 `headless: true`，网页管理接口（`/api/…`、`/bg/…`）的 401 回包也带这一项（MCP 接口 `/mcp` 照 JSON-RPC 的格式回，不带），登录框据此在还没登录时就知道该说「在服务器终端执行 minedeck passwd」；Windows 两处都不带（2026-12-18 作者定） |
 | POST | `/api/login` | 访问密码登录：`{"password": "..."}`（体上限 `4 KB`，强校验 `Origin`/`Sec-Fetch-Site` 与 `Content-Type: application/json`）。受源 IP 限流退避与 bcrypt 并发池保护；成功写会话 Cookie（明文 HTTP 为 `amh_session`，HTTPS 为 `__Host-minedeck_session`），并返回 `{authMode: "session", sessionId, csrfToken, https, weakPassword}`。若原存储哈希为旧版无盐 SHA-256，验证通过后就地升级为 bcrypt（cost 12），几台设备用同一个密码同时首次登录时只升级一次，没抢到升级的一方拿升级后的哈希再核一次（同样进 bcrypt 并发池），核得上照常登录；`weakPassword` 仅在 Linux 无界面模式下且密码不满足 12 位强密码规则时为 `true`（桌面端恒为 `false`） |
 | POST | `/api/logout` | 退出当前登录会话：销毁当前 `sessionId` 对应的服务端会话记录、立即切断名下 SSE 连接、清除浏览器会话 Cookie 并写安全审计日志（凭 Cookie 会话调用须带 `X-CSRF-Token`） |
 | GET | `/api/auth/me` | 获取当前认证上下文（未登录返回 `401`）。本机返回 `{authMode: "token", local: true, https}`；密码会话返回 `{authMode: "session", local: false, remoteAdmin, sessionId, csrfToken, device, ip, weakPassword, https}`（`remoteAdmin` 仅 Linux 无界面版为 `true`，`weakPassword` 仅 Linux 无界面版可能为 `true`） |

@@ -12,8 +12,9 @@
    只带 # 后面的地址过去；?token= 照旧界面的做法先存进两套界面共用的 amh_token（只收长得像本机令牌的：32 或 64 位十六进制，
    同后端 isValidLocalTokenHex；已经有的不覆盖），别的查询参数不带。
    想看旧界面：地址加 ?classic=1（这个标签页里一直有效，?classic=0 取消）。
-   读偏好、存令牌、跳转分开做：浏览器不让用 sessionStorage / localStorage 时照样按这一次的地址分流；令牌存不下就带去 /next/，
-   新界面记在这一页里、再从地址里拿掉（core/api.js 的 takeToken）。 */
+   读偏好、存令牌、跳转分开做：浏览器不让用 sessionStorage / localStorage 时照样按这一次的地址分流；令牌存不下就放在 # 后面
+   带去 /next/（# 后面的不发给服务器，不会再进一次请求和访问日志），原来 # 后面的地址放进 to，新界面记在这一页里、再从地址里
+   拿掉（core/api.js 的 takeToken）。 */
 (function () {
   var q = new URLSearchParams(location.search);
   var classic;
@@ -26,9 +27,9 @@
   var t = q.get("token"), carry = "";
   if (t && /^[0-9a-f]{32}(?:[0-9a-f]{32})?$/i.test(t)) {
     try { if (!localStorage.getItem("amh_token")) localStorage.setItem("amh_token", t); }
-    catch (e) { carry = "?token=" + encodeURIComponent(t); }
+    catch (e) { carry = "#token=" + encodeURIComponent(t) + (location.hash.length > 1 ? "&to=" + encodeURIComponent(location.hash.slice(1)) : ""); }
   }
-  location.replace("/next/" + carry + location.hash);
+  location.replace("/next/" + (carry || location.hash));
 })();
 </script>
 <script>

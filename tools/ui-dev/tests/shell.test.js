@@ -202,9 +202,9 @@ module.exports = {
     t.eq(await page.evaluate(() => sessionStorage.getItem("amh_classic")), null, "?classic=0 清掉偏好");
   },
 
-  "浏览器不让用 localStorage / sessionStorage：根地址照样按宽度分流，令牌带去新界面、记在这一页里，地址里拿掉": async t => {
-    const xTokens = [];
-    const page = await t.open("#/", {
+  "浏览器不让用 localStorage / sessionStorage：根地址照样按宽度分流，令牌放在 # 后面带去新界面（去 /next/ 的请求里没有）、记在这一页里，地址里拿掉": async t => {
+    const xTokens = [], navs = [];
+    const page = await t.open("#/settings/about", {
       path: "/", query: `?token=${TOK64}`, token: null, theme: null,
       setup: async ctx => {
         await ctx.addInitScript(() => {
@@ -212,13 +212,19 @@ module.exports = {
           Object.defineProperty(window, "localStorage", { configurable: true, get: deny });
           Object.defineProperty(window, "sessionStorage", { configurable: true, get: deny });
         });
-        ctx.on("request", r => { if (new URL(r.url()).pathname.startsWith("/api/")) xTokens.push(r.headers()["x-token"] || ""); });
+        ctx.on("request", r => {
+          if (r.isNavigationRequest()) navs.push(r.url());
+          if (new URL(r.url()).pathname.startsWith("/api/")) xTokens.push(r.headers()["x-token"] || "");
+        });
       },
     });
-    await page.waitForURL(u => new URL(u).pathname === "/next/" && !new URL(u).search.includes("token"));
+    await page.waitForURL(u => new URL(u).pathname === "/next/" && !new URL(u).hash.includes("token"));
     await t.until(() => xTokens.length > 0, "新界面发出了请求");
     t.eq(xTokens[0], TOK64, "令牌记在这一页里，请求照样带上");
+    const toNextNavs = navs.filter(u => new URL(u).pathname === "/next/");
+    t.ok(toNextNavs.length > 0 && toNextNavs.every(u => !u.includes(TOK64)), "去 /next/ 的请求不带令牌（Codex r3 第 3 条）：" + navs.join(" | "));
     t.eq(new URL(page.url()).search, "", "地址里不留令牌");
+    t.eq(new URL(page.url()).hash, "#/settings/about", "原来要去的页面照样去");
 
     // 窄屏留在旧界面：旧界面收令牌时存不下也不中断，照样从地址里拿掉，请求带上
     const oldTokens = [];

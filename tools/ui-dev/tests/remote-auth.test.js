@@ -57,8 +57,10 @@ module.exports = {
       const note = await page.textContent(".k-dlg .k-field-note");
       if (linux) t.ok(note.includes("minedeck passwd"), "Linux 第一次打开登录框应说 minedeck passwd：" + note);
       else t.eq(note.trim(), "在主机的「设置 → 手机远程管理」里设置", "Windows 第一次打开登录框的字不变");
+      // 同真后端 writeJSON：几项都在 data 里，顶层没有；Linux 的是 headless: true，Windows 没有这个键，needLogin、https 照旧
       const probe = await page.evaluate(() => fetch("/api/auth/probe").then(r => r.json()));
-      t.eq("headless" in probe, linux, `登录探测${linux ? "带" : "不带"} headless：${JSON.stringify(probe)}`);
+      t.eq({ ...probe.data }, linux ? { needLogin: true, https: false, headless: true } : { needLogin: true, https: false }, "登录探测的 data");
+      t.ok(!("headless" in probe), "登录探测的顶层不带 headless：" + JSON.stringify(probe));
       await page.close();
 
       // 旧界面（手机上看到的那套）同样：新的上下文里第一次打开
@@ -72,6 +74,71 @@ module.exports = {
       await old.close();
     }
     t.allowErrors = true; // 401 是预期的
+  },
+
+  "同一个浏览器、同一个地址先连 Linux、换成 Windows 主机、再换回来：登录框照这一次的 401 说，换成 Windows 以后 Linux 记下的标记清掉（Codex r3 第 4 条）": async t => {
+    t.allowErrors = true;
+    const host = linux => t.state({
+      platform: linux ? "linux" : "windows", headless: linux, requireLogin: true, local: false,
+      listenMode: "lan", listenLan: true, lanActive: true, lanSet: true, lanPassword: "remote-pass-123",
+    });
+    await host(true);
+    const page = await t.open("#/", { token: null });
+    let n = 0; // 每次地址都不一样（?step=），goto 才是整页重开、不是只换 # 后面
+    for (const linux of [true, false, true]) {
+      await host(linux);
+      await page.goto(t.url(`/next/?step=${++n}#/`));
+      await page.waitForSelector(".k-dlg .k-field-note");
+      const note = (await page.textContent(".k-dlg .k-field-note")).trim();
+      if (linux) t.ok(note.includes("minedeck passwd"), "新界面连 Linux：" + note);
+      else t.eq(note, "在主机的「设置 → 手机远程管理」里设置", "新界面换成 Windows 主机以后照旧说去主机的设置页");
+      t.eq(await page.evaluate(() => localStorage.getItem("amh_headless")), linux ? "1" : null, `新界面连 ${linux ? "Linux" : "Windows"} 以后的 amh_headless`);
+    }
+    // 旧界面同样（上面最后连的是 Linux，amh_headless 记着 1）
+    for (const linux of [true, false, true]) {
+      await host(linux);
+      await page.goto(t.url(`/?classic=1&step=${++n}#/instances`));
+      await page.waitForSelector("#login-mask .m-body");
+      const note = (await page.textContent("#login-mask .m-body")).trim();
+      if (linux) t.ok(note.includes("minedeck passwd"), "旧界面连 Linux：" + note);
+      else t.eq(note, "请输入访问密码（在主机的「设置 → 手机远程管理」里设置）", "旧界面换成 Windows 主机以后照旧说去主机的设置页");
+      t.eq(await page.evaluate(() => localStorage.getItem("amh_headless")), linux ? "1" : null, `旧界面连 ${linux ? "Linux" : "Windows"} 以后的 amh_headless`);
+    }
+    const unexpected = t.errors.filter(e => !e.includes("401"));
+    t.eq(unexpected, [], "除 401 外不应有别的报错");
+  },
+
+  "登录后程序信息一直不回：最多等 5 秒照常装页（不一直空着、不一直拦刷新键），回来以后 Linux 上补画掉选文件夹的键（Codex r3 第 1 条）": async t => {
+    t.allowErrors = true;
+    await t.state({
+      platform: "linux", headless: true, requireLogin: true, local: false,
+      listenMode: "lan", listenLan: true, lanActive: true, lanSet: true, lanPassword: "remote-pass-123",
+    });
+    let hold = null, release = () => {};
+    const page = await t.open("#/import/map", {
+      token: null,
+      setup: async ctx => {
+        await ctx.route("**/api/app", async route => { if (hold) await hold; await route.continue(); });
+      },
+    });
+    await page.waitForSelector('.k-dlg input[type="password"]');
+    await page.fill('.k-dlg input[type="password"]', "remote-pass-123");
+    hold = new Promise(r => { release = r; }); // 登录以后的 /api/app 一直压着，直到下面放开
+    try {
+      await page.click('.k-dlg [data-key="ok"]');
+      const t0 = Date.now();
+      await page.waitForSelector('.k-dlg input[type="password"]', { state: "detached" });
+      await page.waitForSelector(".pg:not([inert]) .imp-prow input", { timeout: 12000 });
+      const waited = Date.now() - t0;
+      t.ok(waited >= 4000 && waited < 9000, `程序信息不回时到点照常装页：等了 ${waited} 毫秒，应在 5 秒上下`);
+    } finally {
+      release();
+      hold = null;
+    }
+    await t.until(async () => (await page.locator('.pg:not([inert]) [aria-label="选择地图文件夹"]').count()) === 0,
+      "程序信息回来以后，Linux 上补画掉选文件夹的键", 5000);
+    const unexpected = t.errors.filter(e => !e.includes("401"));
+    t.eq(unexpected, [], "除登录前的 401 外不应有别的报错");
   },
 
   "会话登录、X-CSRF-Token 写请求、退出当前登录与拒绝 ?token= 查询参数": async t => {

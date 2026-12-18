@@ -4159,7 +4159,7 @@ function handler(state, ui, portOf) {
     try {
       // PR #43 鉴权边界：/api/* 和 /bg/* 一律拒绝 URL ?token= 查询参数（早于 holdRules，避免被挂起或刷出 200 头）
       if ((p.startsWith("/api/") || p.startsWith("/bg/")) && u.searchParams.has("token")) {
-        return err(res, 401, "?token= 查询参数认证已废除，请改用 X-Token 请求头或登录会话");
+        return err(res, 401, "?token= 查询参数认证已废除，请改用 X-Token 请求头或登录会话", undefined, state.headless ? { headless: true } : undefined);
       }
       const cookies = {};
       for (const part of String(req.headers.cookie || "").split(";")) {
@@ -4223,16 +4223,16 @@ function handler(state, ui, portOf) {
       if (p === "/api/auth/probe" && m === "GET") {
         const needLogin = Boolean(state.requireLogin && !hasTokenAuth && !activeSess && !(isMediaOrDl && hasMediaCookie));
         const https = Boolean(state.https);
-        // 同真后端：Linux 无界面版带 headless: true，Windows 不带
+        // 同真后端：Linux 无界面版在 data 里带 headless: true（顶层没有），Windows 不带
         const hl = state.headless ? { headless: true } : {};
-        return okTop(res, { needLogin, https, ...hl }, { needLogin, https, ...hl });
+        return okTop(res, { needLogin, https }, { needLogin, https, ...hl });
       }
       if (p === "/api/login" && m === "POST") {
         const b = await readBody(req);
         const nowIso = new Date().toISOString();
         if (b.password !== state.lanPassword) {
           state.authAudit = [{ id: ++state.auditSeq, event: "login_failed", ts: nowIso, ip: "192.168.1.42", device: "浏览器设备", detail: "访问密码校验未通过" }, ...(state.authAudit || [])];
-          return err(res, 401, "密码错误");
+          return err(res, 401, "密码错误", undefined, state.headless ? { headless: true } : undefined);
         }
         for (const s of (state.authSessions || [])) s.current = false;
         let cur = (state.authSessions || []).find(s => s.id === "sess-cur");
@@ -4251,7 +4251,7 @@ function handler(state, ui, portOf) {
       }
       if (state.requireLogin) {
         if (!hasTokenAuth && !activeSess && !(isMediaOrDl && hasMediaCookie)) {
-          // 同真后端 writeErr：Linux 无界面版的 401 带 headless: true，Windows 不带
+          // 同真后端 writeErr：Linux 无界面版的 401 都带 headless: true（上面的 ?token=、密码错误也是），Windows 不带
           return err(res, 401, "需要登录", undefined, state.headless ? { headless: true } : undefined);
         }
       }

@@ -32,7 +32,8 @@ const LOCAL_TOKEN_RE = /^[0-9a-f]{32}(?:[0-9a-f]{32})?$/i;
     const hp = new URLSearchParams(nextHash.slice(1));
     const ht = hp.get("token");
     if (ht) setToken(ht);
-    nextHash = "#/";
+    const to = hp.get("to") || ""; // 根地址 index.html 存不下令牌时放在 # 后面带过来，原来要去的地址在 to 里
+    nextHash = to.startsWith("/") ? "#" + to : "#/";
     changed = true;
   }
   const q = new URLSearchParams(location.search);
@@ -203,9 +204,10 @@ async function readBody(status, json, full) {
     bad = e;
   }
   if (status === 401) {
-    // Linux 无界面版的 401 带 headless: true（还没登录拿不到 /api/app），先记下，登录框才说「在服务器终端执行 minedeck passwd」；
-    // Windows 的 401 不带这一项，什么都不改
-    if (j && typeof j === "object" && j.headless === true) syncAuthMeta({ headless: true });
+    // Linux 无界面版的 401 带 headless: true（还没登录拿不到 /api/app），先记下，登录框才说「在服务器终端执行 minedeck passwd」。
+    // 认得出是 MineDeck 自己回的 401（ok: false、error 是原文）就照这一次的记，Windows 的不带、记成 false：同一个地址先连过 Linux、
+    // 后来换成 Windows 主机时，Linux 那次记下的要清掉。认不出的（前面的反代自己回的）不动
+    if (j && typeof j === "object" && j.ok === false && typeof j.error === "string") syncAuthMeta({ headless: j.headless === true });
     hooks.login();
     const { ok, error, hint, ...fields } = j && typeof j === "object" ? j : {};
     throw new ApiError({ raw: error || "需要登录", hint: typeof hint === "string" ? hint : "", status, fields, needLogin: true });

@@ -9902,6 +9902,9 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       await page.click("#tr-go"); await settle(700);
       st = await mState({});
       assert(st.lastTransferExport && !("dest" in st.lastTransferExport) && page.url().endsWith("#/task/task-transfer-out"), "远程管理员的导出请求：" + JSON.stringify(st.lastTransferExport));
+      // Codex r3 第 2 条：待装清单回包里的 local 是本地文件列表（空的也是 []），读过以后不能把远程认成本机
+      const loc = await page.evaluate(async () => { await api("/api/app"); const before = AUTH_META.local; await api("/api/modcart"); return [before, AUTH_META.local]; });
+      assert(loc[0] === false && loc[1] === false, "读过待装清单以后还应是远程（读之前、读之后）：" + JSON.stringify(loc));
     } finally {
       await mState({ instReset: true, platform: "windows", headless: false, base: "", local: true });
     }

@@ -53,7 +53,8 @@ function syncLegacyAuth(obj) {
   if ("csrfToken" in obj && typeof obj.csrfToken === "string") CSRF_TOKEN = obj.csrfToken.trim();
   if ("https" in obj) AUTH_META.https = !!obj.https;
   if ("listenMode" in obj) AUTH_META.listenMode = String(obj.listenMode || "");
-  if ("local" in obj) AUTH_META.local = obj.local !== false;
+  // 只认布尔值：别的回包里也有叫 local 的键（待装清单的 local 是本地文件列表，空的也是 []，当成真就把远程认成了本机）
+  if (typeof obj.local === "boolean") AUTH_META.local = obj.local;
   // platform 只认 /api/app 的（它同时带 headless）：别的回包里也有叫 platform 的键（比如连平台一起删隧道回的 {platform:"deleted"}）
   if ("platform" in obj && "headless" in obj) AUTH_META.platform = String(obj.platform || "");
   if ("remoteAdmin" in obj) AUTH_META.remoteAdmin = !!obj.remoteAdmin;
@@ -112,8 +113,10 @@ async function api(path, opts = {}) {
   let j;
   try { j = await res.json(); } catch { throw new Error(`服务异常 (HTTP ${res.status})`); }
   // needLogin 标记：让 boot() 区分「需要登录」与真正的后端故障
-  // Linux 无界面版的 401 带 headless: true（还没登录拿不到 /api/app）：先记下，登录遮罩才说「在服务器终端执行 minedeck passwd」
-  if (res.status === 401) { if (j && j.headless === true) syncLegacyAuth({ headless: true }); showLogin(); throw Object.assign(new Error(j.error || "需要登录"), { needLogin: true }); }
+  // Linux 无界面版的 401 带 headless: true（还没登录拿不到 /api/app）：先记下，登录遮罩才说「在服务器终端执行 minedeck passwd」。
+  // 认得出是 MineDeck 自己回的 401（ok: false、error 是原文）就照这一次的记，Windows 的不带、记成 false：同一个地址先连过 Linux、
+  // 后来换成 Windows 主机时，Linux 那次记下的要清掉。认不出的（前面的反代自己回的）不动
+  if (res.status === 401) { if (j && j.ok === false && typeof j.error === "string") syncLegacyAuth({ headless: j.headless === true }); showLogin(); throw Object.assign(new Error(j.error || "需要登录"), { needLogin: true }); }
   if (j && typeof j === "object") {
     syncLegacyAuth(j);
     if (j.data && typeof j.data === "object") syncLegacyAuth(j.data);
