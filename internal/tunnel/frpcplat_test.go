@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"debug/elf"
 	"encoding/binary"
 	"errors"
 	"os"
@@ -20,6 +21,9 @@ import (
 	"minedeck/internal/dl/dltest"
 	"minedeck/internal/procutil"
 )
+
+// defaultFrpcDownloadable 在所有 init() 运行前捕获 frpcDownloadable 的生产默认值（用于验证各平台闸门初始状态）。
+var defaultFrpcDownloadable = frpcDownloadable
 
 // 这一组测「按设备选 frpc」：平台怎么定、各家的文件名、Linux 和 Mac 的程序怎么认、tar.gz 怎么解，以及按别的平台走一遍下载。
 
@@ -96,14 +100,18 @@ func TestIsFrpcExeNamePerPlatform(t *testing.T) {
 	}
 }
 
-// fakeELF 一个结构完整的假 Linux 程序（64 位小端 ELF，一个装载段盖住整个文件）。不能真的运行，只为过结构检查。
+// fakeELF 一个结构完整的假 Linux 程序（64 位小端 ELF，默认 x86-64，一个装载段盖住整个文件）。不能真的运行，只为过结构检查。
 func fakeELF(size int) []byte {
+	return fakeELFArch(size, uint16(elf.EM_X86_64))
+}
+
+func fakeELFArch(size int, machine uint16) []byte {
 	b := make([]byte, size)
 	copy(b, "\x7fELF")
 	b[4], b[5], b[6] = 2, 1, 1 // 64 位、小端、版本 1
 	le := binary.LittleEndian
-	le.PutUint16(b[16:], 2)  // 可执行文件
-	le.PutUint16(b[18:], 62) // x86-64
+	le.PutUint16(b[16:], 2)       // 可执行文件
+	le.PutUint16(b[18:], machine) // e_machine（62=x86-64, 183=aarch64）
 	le.PutUint32(b[20:], 1)
 	le.PutUint64(b[24:], 0x400000) // 入口
 	le.PutUint64(b[32:], 64)       // 程序头表在哪
@@ -167,35 +175,38 @@ func fakeFatMachO(thin int) []byte {
 // Linux、Mac 上认程序：完整的不误伤，半截的算半截，别的系统的程序、网页算「不是这个系统的程序」。
 func TestInspectELFAndMachO(t *testing.T) {
 	elfGood, machoGood, fatGood := fakeELF(512), fakeMachO(512), fakeFatMachO(512)
+	elfArm := fakeELFArch(512, uint16(elf.EM_AARCH64))
 	for _, c := range []struct {
-		os, name string
-		body     []byte
-		want     exeState
+		os, arch, name string
+		body           []byte
+		want           exeState
 	}{
-		{"linux", "完整的 ELF", elfGood, exeOK},
-		{"linux", "ELF 后面还跟着别的", append(slices.Clone(elfGood), make([]byte, 100)...), exeOK},
-		{"linux", "ELF 的段缺了一半", elfGood[:300], exeTruncated},
-		{"linux", "ELF 头都不全", elfGood[:40], exeTruncated},
-		{"linux", "只有两个字节的 ELF 开头", elfGood[:2], exeTruncated},
-		{"linux", "空文件", nil, exeTruncated},
-		{"linux", "Windows 的程序", fakeFrpcExe(), exeNotProgram},
-		{"linux", "Mac 的程序", machoGood, exeNotProgram},
-		{"linux", "网页", []byte("<html>404</html>"), exeNotProgram},
-		{"darwin", "完整的 Mach-O", machoGood, exeOK},
-		{"darwin", "通用程序", fatGood, exeOK},
-		{"darwin", "Mach-O 的段缺了一半", machoGood[:300], exeTruncated},
-		{"darwin", "通用程序缺了后半", fatGood[:4096+300], exeTruncated},
-		{"darwin", "Mach-O 加载命令不全", machoGood[:60], exeTruncated},
-		{"darwin", "Linux 的程序", elfGood, exeNotProgram},
-		{"darwin", "Windows 的程序", fakeFrpcExe(), exeNotProgram},
-		{"darwin", "空文件", nil, exeTruncated},
-		{"windows", "Linux 的程序", elfGood, exeNotProgram},
+		{"linux", "amd64", "完整的 ELF", elfGood, exeOK},
+		{"linux", "arm64", "完整的 ARM64 ELF", elfArm, exeOK},
+		{"linux", "arm64", "ARM64 ELF 缺一段", elfArm[:300], exeTruncated},
+		{"linux", "amd64", "ELF 后面还跟着别的", append(slices.Clone(elfGood), make([]byte, 100)...), exeOK},
+		{"linux", "amd64", "ELF 的段缺了一半", elfGood[:300], exeTruncated},
+		{"linux", "amd64", "ELF 头都不全", elfGood[:40], exeTruncated},
+		{"linux", "amd64", "只有两个字节的 ELF 开头", elfGood[:2], exeTruncated},
+		{"linux", "amd64", "空文件", nil, exeTruncated},
+		{"linux", "amd64", "Windows 的程序", fakeFrpcExe(), exeNotProgram},
+		{"linux", "amd64", "Mac 的程序", machoGood, exeNotProgram},
+		{"linux", "amd64", "网页", []byte("<html>404</html>"), exeNotProgram},
+		{"darwin", "amd64", "完整的 Mach-O", machoGood, exeOK},
+		{"darwin", "amd64", "通用程序", fatGood, exeOK},
+		{"darwin", "amd64", "Mach-O 的段缺了一半", machoGood[:300], exeTruncated},
+		{"darwin", "amd64", "通用程序缺了后半", fatGood[:4096+300], exeTruncated},
+		{"darwin", "amd64", "Mach-O 加载命令不全", machoGood[:60], exeTruncated},
+		{"darwin", "amd64", "Linux 的程序", elfGood, exeNotProgram},
+		{"darwin", "amd64", "Windows 的程序", fakeFrpcExe(), exeNotProgram},
+		{"darwin", "amd64", "空文件", nil, exeTruncated},
+		{"windows", "amd64", "Linux 的程序", elfGood, exeNotProgram},
 	} {
-		useFrpcPlatform(t, c.os, "amd64")
+		useFrpcPlatform(t, c.os, c.arch)
 		p := filepath.Join(t.TempDir(), "frpc")
 		writeFile(t, p, c.body)
 		if got, why, _ := inspectExe(p); got != c.want || (got == exeOK) != (why == "") {
-			t.Errorf("%s 上%s：%d %q，应为 %d", c.os, c.name, got, why, c.want)
+			t.Errorf("%s_%s 上%s：%d %q，应为 %d", c.os, c.arch, c.name, got, why, c.want)
 		}
 	}
 }
@@ -402,20 +413,20 @@ func incompressible(n int) string {
 	return b.String()[:n]
 }
 
-// 按 Linux amd64 走一遍 OpenFrp：下的是 frpc_linux_amd64.tar.gz，解出来的 frpc 可执行、记下版本；
-// 包里的可执行文件不是标准名（OpenFrp 的 Linux 包里叫什么没核对过）也找得到。下载失败时手动放的那一句写的是这台设备的包名。
+// 按 Linux amd64 / arm64 走一遍 OpenFrp：下的是 frpc_linux_<arch>.tar.gz，解出来的 frpc_linux_<arch> 可执行、记下版本；
+// 包里的可执行文件换了名字也找得到。下载失败时手动放的那一句写的是这台设备的包名与包内可执行文件名。
 func TestOpenfrpLinuxDownload(t *testing.T) {
 	useFrpcPlatform(t, "linux", "amd64")
 	f := newFrpcFake(t)
-	elf := string(fakeELF(4096))
+	elfAmd := string(fakeELFArch(4096, uint16(elf.EM_X86_64)))
 	f.set(func(f *frpcFake) {
 		f.files["/client/OF_t1/frpc_linux_amd64.tar.gz"] = tarGz(t,
-			tarEntry{name: "frpc_linux_amd64", body: elf}, tarEntry{name: "README", body: incompressible(1 << 20)})
+			tarEntry{name: "frpc_linux_amd64", body: elfAmd}, tarEntry{name: "README", body: incompressible(1 << 20)})
 	})
 	dir := frpcDir("openfrp")
 	got, err := (openfrpProvider{}).EnsureFrpc(procutil.NewConsole())
-	if err != nil || got != filepath.Join(dir, "frpc_linux_amd64") || readFile(t, got) != elf || !isExecutable(t, got) {
-		t.Fatalf("应下 Linux 的包、解出可执行的 frpc：%s %v", got, err)
+	if err != nil || got != filepath.Join(dir, "frpc_linux_amd64") || readFile(t, got) != elfAmd || !isExecutable(t, got) {
+		t.Fatalf("应下 Linux amd64 的包、解出可执行的 frpc：%s %v", got, err)
 	}
 	if ver, ok := readFrpcStamp(got, openfrpVersionName); !ok || ver != "OF_t1" {
 		t.Fatalf("版本记录：%q %v", ver, ok)
@@ -424,12 +435,26 @@ func TestOpenfrpLinuxDownload(t *testing.T) {
 		t.Fatalf("不该去下 Windows 的包：%d 次", n)
 	}
 
-	// 包里的可执行文件换个名字：照样找得到
+	// Linux arm64 真实包名 frpc_linux_arm64
 	useFrpcPlatform(t, "linux", "arm64")
+	elfArm := string(fakeELFArch(4096, uint16(elf.EM_AARCH64)))
+	f.set(func(f *frpcFake) {
+		f.full = "OF_t1_arm"
+		f.files["/client/OF_t1_arm/frpc_linux_arm64.tar.gz"] = tarGz(t,
+			tarEntry{name: "frpc_linux_arm64", body: elfArm}, tarEntry{name: "README", body: incompressible(1 << 20)})
+	})
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := (openfrpProvider{}).EnsureFrpc(procutil.NewConsole()); err != nil || got != filepath.Join(dir, "frpc_linux_arm64") || readFile(t, got) != elfArm || !isExecutable(t, got) {
+		t.Fatalf("应下 Linux arm64 的包、解出可执行的 frpc_linux_arm64：%s %v", got, err)
+	}
+
+	// 包里的可执行文件换个名字：照样找得到
 	f.set(func(f *frpcFake) {
 		f.full = "OF_t2"
 		f.files["/client/OF_t2/frpc_linux_arm64.tar.gz"] = tarGz(t,
-			tarEntry{name: "OF_t2/frpc_other_name", body: elf}, tarEntry{name: "OF_t2/frpc.ini", body: "配置"}, tarEntry{name: "README", body: incompressible(1 << 20)})
+			tarEntry{name: "OF_t2/frpc_other_name", body: elfArm}, tarEntry{name: "OF_t2/frpc.ini", body: "配置"}, tarEntry{name: "README", body: incompressible(1 << 20)})
 	})
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
@@ -438,7 +463,7 @@ func TestOpenfrpLinuxDownload(t *testing.T) {
 		t.Fatalf("不是标准名的 frpc 也应找到：%s %v", got, err)
 	}
 
-	// 下载失败：说下次会再试，手动放的那一句是这台设备的包名
+	// 下载失败：说下次会再试，手动放的那一句是这台设备的包名与包内可执行文件名
 	f.set(func(f *frpcFake) { f.full = "OF_t3" })
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
@@ -446,8 +471,88 @@ func TestOpenfrpLinuxDownload(t *testing.T) {
 	dltest.FastRetry(t) // 下不成的三轮照走，轮与轮之间不等
 	_, err = (openfrpProvider{}).EnsureFrpc(procutil.NewConsole())
 	if err == nil || !strings.Contains(err.Error(), "下载 OpenFrp 的 frpc 没成（下次启动隧道会自动再试") ||
-		!strings.Contains(err.Error(), "下载 frpc_linux_arm64.tar.gz，把里面的 frpc 放入 "+dir+" 文件夹") {
+		!strings.Contains(err.Error(), "下载 frpc_linux_arm64.tar.gz，把里面的 frpc_linux_arm64 放入 "+dir+" 文件夹") {
 		t.Fatalf("下载失败的说法：%v", err)
+	}
+}
+
+func TestFrpcDownloadableDefaultAndOpenfrpManual(t *testing.T) {
+	want := runtime.GOOS == "windows" || runtime.GOOS == "linux"
+	if defaultFrpcDownloadable != want {
+		t.Fatalf("frpcDownloadable 默认值 = %v, want %v (GOOS=%s)", defaultFrpcDownloadable, want, runtime.GOOS)
+	}
+	if !strings.Contains(errFrpcNotWindows.Error(), "内网穿透目前只支持 Windows") ||
+		!strings.Contains(errFrpcNotWindows.Error(), "Windows 和 Linux") {
+		t.Fatalf("errFrpcNotWindows 文案不符合预期：%q", errFrpcNotWindows.Error())
+	}
+
+	dir := filepath.Join(t.TempDir(), "openfrp")
+	for _, tc := range []struct {
+		os, arch, archive, inside string
+	}{
+		{"windows", "amd64", "frpc_windows_amd64.zip", "frpc_windows_amd64.exe"},
+		{"linux", "amd64", "frpc_linux_amd64.tar.gz", "frpc_linux_amd64"},
+		{"linux", "arm64", "frpc_linux_arm64.tar.gz", "frpc_linux_arm64"},
+		{"darwin", "arm64", "frpc_darwin_arm64.tar.gz", "frpc"},
+		{"windows", "arm64", "frpc_windows_arm64.zip", "frpc"},
+	} {
+		useFrpcPlatform(t, tc.os, tc.arch)
+		got := openfrpManual(dir)
+		wantSub := "下载 " + tc.archive + "，把里面的 " + tc.inside + " 放入 " + dir
+		if !strings.Contains(got, wantSub) {
+			t.Errorf("%s/%s openfrpManual = %q, want substring %q", tc.os, tc.arch, got, wantSub)
+		}
+	}
+}
+
+func TestCustomLinuxDownload(t *testing.T) {
+	for _, tc := range []struct {
+		arch    string
+		machine uint16
+	}{
+		{"amd64", uint16(elf.EM_X86_64)},
+		{"arm64", uint16(elf.EM_AARCH64)},
+	} {
+		t.Run("linux_"+tc.arch, func(t *testing.T) {
+			useFrpcPlatform(t, "linux", tc.arch)
+			f := newFrpcFake(t)
+			elfBin := string(fakeELFArch(4096, tc.machine))
+			prefix := "frp_" + frpVersion + "_linux_" + tc.arch
+			pkg := tarGz(t,
+				tarEntry{name: prefix + "/frpc", body: elfBin},
+				tarEntry{name: prefix + "/frps", body: incompressible(1 << 20)},
+				tarEntry{name: prefix + "/frpc.toml", body: "配置"},
+			)
+			file := "/fatedier/frp/releases/download/v" + frpVersion + "/" + prefix + ".tar.gz"
+			evil := tarGz(t, tarEntry{name: "frpc", body: elfBin + "tampered"}, tarEntry{name: "pad", body: incompressible(1 << 20)})
+			f.set(func(f *frpcFake) {
+				f.files[file] = evil
+				f.files["/https://github.com"+file] = evil
+			})
+			useFrpSHA256(t, sha256Hex(pkg))
+			dltest.FastRetry(t)
+			dir := frpcDir("custom")
+			_, err := (customProvider{}).EnsureFrpc(procutil.NewConsole())
+			if err == nil || !dl.AnyFailure(err, func(e error) bool { return errors.Is(e, dl.ErrVerify) }) ||
+				!strings.Contains(err.Error(), prefix+".tar.gz，把里面的 frpc 放入 "+dir) {
+				t.Fatalf("哈希对不上应拒收并给出 Linux 包名提示：%v", err)
+			}
+			if exe := findExe(dir); exe != "" {
+				t.Fatalf("拒收的包不该解出 frpc：%s", exe)
+			}
+
+			f.set(func(f *frpcFake) {
+				f.files[file] = pkg
+				f.files["/https://github.com"+file] = pkg
+			})
+			got, err := (customProvider{}).EnsureFrpc(procutil.NewConsole())
+			if err != nil || got != filepath.Join(dir, "frpc") || readFile(t, got) != elfBin || !isExecutable(t, got) {
+				t.Fatalf("应解出 Linux %s 的 frpc：%s %v", tc.arch, got, err)
+			}
+			if n := f.hitCount("windows"); n != 0 {
+				t.Fatalf("不该去下 Windows 的包：%d 次", n)
+			}
+		})
 	}
 }
 

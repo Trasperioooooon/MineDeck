@@ -35,7 +35,7 @@ func TestAdoptOps(t *testing.T) {
 	}
 
 	// 别的设备、AI（应用内助手、MCP、游戏里）都不行
-	if _, err := reg.Do(ctx, ops.Caller{Source: ops.SrcLAN, Actor: "192.168.1.5"}, "instance.adopt.scan", scanArgs); ops.CodeOf(err) != 403 || !strings.Contains(err.Error(), "仅支持在本机操作") {
+	if _, err := reg.Do(ctx, ops.Caller{Source: ops.SrcLAN, Actor: "192.168.1.5"}, "instance.adopt.scan", scanArgs); ops.CodeOf(err) != 403 || !strings.Contains(err.Error(), ops.LocalOnlyMsg("仅支持在本机操作")) {
 		t.Errorf("局域网应拒绝：%v", err)
 	}
 	for _, src := range []ops.Source{ops.SrcAssistant, ops.SrcMCP, ops.SrcGameChat} {

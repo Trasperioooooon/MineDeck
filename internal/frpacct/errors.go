@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"minedeck/internal/errhint"
+	"minedeck/internal/secret"
 )
 
 // Error 这个包报的错：Code 沿用 HTTP 状态码的含义（操作层原样用作响应码，见 ops.Error）。
@@ -82,12 +83,14 @@ func StatusCode(err error) int {
 // 给界面的提示（errhint 的规矩：60 字以内，不带路径、网址和英文句子）。
 const (
 	hintReconnect       = "请在「设置 → 内网穿透」里重新连接账户"
-	hintUnreadable      = "保存的凭据解不开，可能换了电脑或系统账户，请重新连接"
 	hintPlatformBad     = "平台暂时没有正常响应，请稍后再试"
 	hintOnPlatform      = "平台上已经建好，可在「已有隧道」里选用，不要再新建一条"
 	hintMaybeOnPlatform = "平台上可能已经建好，请稍后到「已有隧道」里查看，没有再重建"
 	hintMaybeDeleted    = "平台上那条可能已经删了；再点一次删除，平台上没有时只删本机记录"
 )
+
+// hintUnreadable 保存的凭据解不开时的提示，原因按平台（同 secret.UnreadableHintReason；Windows 上照旧）。
+var hintUnreadable = "保存的凭据解不开，" + secret.UnreadableHintReason() + "，请重新连接"
 
 var errClosed = newErr(503, "MineDeck 正在退出", nil)
 

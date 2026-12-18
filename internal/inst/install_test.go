@@ -37,7 +37,28 @@ func fakeJavaBin() string {
 var testJava17 string // 假的本机 Java 17 的路径，TestMain 里准备
 var testJava26 string // 扫描结果里是 Java 26 的本机路径，文件也在（空的，跑不起来）：看「路径上实际是哪个版本」用，TestMain 里准备
 
+func quoteRunScriptArg(s string) string {
+	if runtime.GOOS == "linux" {
+		return shQuoteArg(s)
+	}
+	return batQuoteArg(s)
+}
+
 func TestMain(m *testing.M) {
+	if outPath := os.Getenv("MINEDECK_RUNSH_PROBE_OUT"); outPath != "" {
+		cwd, _ := os.Getwd()
+		payload, err := json.Marshal(struct {
+			Cwd  string   `json:"cwd"`
+			Args []string `json:"args"`
+		}{Cwd: cwd, Args: os.Args[1:]})
+		if err != nil {
+			os.Exit(2)
+		}
+		if err := os.WriteFile(outPath, payload, 0o644); err != nil {
+			os.Exit(3)
+		}
+		os.Exit(0)
+	}
 	if os.Getenv(fakeServerEnv) == "1" { // proc_test.go：测试程序自己扮演服务器进程
 		os.Exit(fakeserver.Run())
 	}
@@ -197,8 +218,9 @@ func TestUpdateSettingsKeepsLog4jFix(t *testing.T) {
 				t.Fatalf("instance.json extraJvm = %q, want %q", saved.ExtraJVM, c.want)
 			}
 
-			// run.bat 与托管启动同源（launchArgs）：缓解参数要么都在、要么都不在
-			bat, err := os.ReadFile(filepath.Join(dir, "run.bat"))
+			// 启动脚本与托管启动同源（launchArgs）：缓解参数要么都在、要么都不在
+			scriptName := runScriptName()
+			script, err := os.ReadFile(filepath.Join(dir, scriptName))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -208,8 +230,8 @@ func TestUpdateSettingsKeepsLog4jFix(t *testing.T) {
 				if got := slices.Contains(args, f); got != want {
 					t.Errorf("launchArgs 含 %s = %v, want %v（%q）", f, got, want, args)
 				}
-				if got := strings.Contains(string(bat), batQuoteArg(f)); got != want {
-					t.Errorf("run.bat 含 %s = %v, want %v\n%s", f, got, want, bat)
+				if got := strings.Contains(string(script), quoteRunScriptArg(f)); got != want {
+					t.Errorf("%s 含 %s = %v, want %v\n%s", scriptName, f, got, want, script)
 				}
 			}
 		})

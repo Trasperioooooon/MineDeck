@@ -29,6 +29,20 @@ func testJavaBin() string {
 	return "java"
 }
 
+func testRunScript() string {
+	if runtime.GOOS == "linux" {
+		return "run.sh"
+	}
+	return "run.bat"
+}
+
+func testRunScriptBackup() string {
+	if runtime.GOOS == "linux" {
+		return "run.before-minedeck.sh"
+	}
+	return "run.before-minedeck.bat"
+}
+
 // newModCatalog 临时程序目录里放一个停止的 NeoForge 实例「整合包」：mods 里两个模组、几份配置、日志和崩溃报告。
 func newModCatalog(t *testing.T) (*ops.Registry, *inst.Manager, string) {
 	t.Helper()
@@ -466,7 +480,7 @@ func TestWriteOps(t *testing.T) {
 	if i, _ := mgr.Get("整合包"); func() bool { m, jp := i.JavaSnapshot(); return m != 21 || !strings.Contains(jp, "java-21") }() {
 		t.Error("没换成 Java 21")
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "run.bat")); !strings.Contains(string(b), "java-21") {
+	if b, _ := os.ReadFile(filepath.Join(dir, testRunScript())); !strings.Contains(string(b), "java-21") {
 		t.Error("启动脚本没重新生成")
 	}
 	if _, err := reg.Do(ctx, bot, "instance.java.set", ops.Args(`{"inst":"整合包","major":21,"path":"C:\\evil\\java.exe"}`)); ops.CodeOf(err) != 400 {

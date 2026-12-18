@@ -87,13 +87,13 @@ var errCreateDirTaken = errors.New("这个位置已经有一个同名文件夹�
 func MkdirCreating(dir, name string) error {
 	beforeCreateDir(dir)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
-		return err
+		return withReadOnlyFSSandboxDetail(err)
 	}
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return fmt.Errorf("%w：%s", errCreateDirTaken, dir)
 		}
-		return err
+		return withReadOnlyFSSandboxDetail(err)
 	}
 	return WriteCreatingMarker(dir, name)
 }
@@ -412,7 +412,7 @@ func hasNestedCreatingLink(root string) bool {
 
 func (m *Manager) creatingOrRegistered(dir string) bool {
 	real := realPath(dir)
-	key := dirKeyPrefix + strings.ToLower(real)
+	key := dirKeyPrefix + foldPathKey(real)
 	m.mu.Lock()
 	if m.creating[key] {
 		m.mu.Unlock()
@@ -437,7 +437,7 @@ func (m *Manager) creatingOrRegistered(dir string) bool {
 
 func (m *Manager) acquireLeftoverDelete(dir string) (func(), error) {
 	real := realPath(dir)
-	key := dirKeyPrefix + strings.ToLower(real)
+	key := dirKeyPrefix + foldPathKey(real)
 	m.mu.Lock()
 	if m.creating[key] {
 		m.mu.Unlock()

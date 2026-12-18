@@ -3,43 +3,64 @@
 package procutil
 
 import (
+	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 )
 
-// ---------- 子进程托管（Mac / 其他类 Unix） ----------
+// ---------- 子进程托管（Linux / macOS） ----------
 //
 // Windows 上 InitJob 把 Java、frpc 放进一个 Job Object，MineDeck 被强行结束时系统连带结束它们。
-// macOS 没有对应的机制（没有 Linux 的 PR_SET_PDEATHSIG）：MineDeck 正常退出时照常先停服务器和隧道
-// （main 里的 ShutdownAll），被强退、崩溃时子进程会留下来。要补的话得另起一个看门进程或用 kqueue 盯父进程，
-// 是 Mac 版后面阶段的事。这里两个函数什么都不做。
+// Linux 下靠 HideWindow 设置 Pdeathsig: syscall.SIGTERM（见 procutil_linux.go），MineDeck 被 kill -9 或崩溃时
+// 内核会向直接子进程发送停止信号；macOS 没有对应的内核机制。这里两个全局 Job 函数在类 Unix 上为空实现。
 
 func InitJob() {}
 
 func AssignToJob(*os.Process) {}
 
 // HideWindow 类 Unix 上没有控制台窗口要藏。子进程放进自己的进程组：在终端里按 Ctrl-C 结束 MineDeck 时，
-// 终端发的 SIGINT 不会同时打到 Java 上，关服仍由 MineDeck 按顺序发 stop（和 Windows 上的行为一致）。
+// 终端发的 SIGINT 不会同时打到 Java 上，关服仍由 MineDeck 按顺序发 stop（和 Windows 上的行为一致）；
+// Linux 下同时设置 Pdeathsig（见 setChildAttrs）。
 func HideWindow(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.Setpgid = true
+	setChildAttrs(cmd.SysProcAttr)
 }
 
-// OpenFolder 在访达（Finder）里打开一个文件夹。open 把请求交给系统就退出，这里另起一个 goroutine 等它退出：
-// 不等的话每点一次就留下一个僵尸进程，一直到 MineDeck 退出（Gemini 4 Argon 复审 PR #32）。
-func OpenFolder(dir string) error {
-	cmd := exec.Command("open", filepath.Clean(dir))
-	if err := cmd.Start(); err != nil {
+// KillProcess 强杀子进程及其整个进程组。
+// HideWindow 为子进程设置了 Setpgid: true（pgid == pid），先向 -p.Pid 发 SIGKILL 连同子孙进程一并结束；
+// 若目标未单独成组或进程组已不存在（返回 ESRCH），再退回 p.Kill()。
+func KillProcess(p *os.Process) error {
+	if p == nil {
+		return os.ErrInvalid
+	}
+	if p.Pid <= 0 {
+		return p.Kill()
+	}
+	// 先确认该 Process 句柄尚未被 Wait/Release（避免回收后 PID 复用时误杀同名进程组；
+	// 尚未 Wait 的僵尸进程此处仍返回 nil，可继续清理同组子孙进程）。
+	if err := p.Signal(syscall.Signal(0)); err != nil {
 		return err
 	}
-	go func() { _ = cmd.Wait() }()
-	return nil
+	err := killProcessGroup(p.Pid)
+	if errors.Is(err, syscall.ESRCH) {
+		return p.Kill()
+	}
+	return err
+}
+
+func killProcessGroup(pid int) error {
+	for {
+		err := syscall.Kill(-pid, syscall.SIGKILL)
+		if err != syscall.EINTR {
+			return err
+		}
+	}
 }
 
 // ProcessRAMMB 返回指定进程的物理常驻内存大小（MB）；进程不存在或查询失败时返回 0。

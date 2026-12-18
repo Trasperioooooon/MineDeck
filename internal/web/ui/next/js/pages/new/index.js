@@ -5,6 +5,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { localOnly } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
@@ -34,6 +35,7 @@ import {
 import {
   renderPathDisplay,
   resolveServersRoot,
+  rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
 import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
@@ -128,6 +130,7 @@ export function mount(ctx) {
   let memInfo = memInfoFromApp(appInfo.value);
   let serversDir = resolveServersRoot(appInfo.value);
   let isLocal = appInfo.value?.local !== false;
+  let canManage = Boolean(appInfo.value?.canManage ?? isLocal);
   let globalFrps = null;
   let altLanLinks = [];
 
@@ -143,6 +146,7 @@ export function mount(ctx) {
   ctx.sub(appInfo, info => {
     if (!info) return;
     if (typeof info.local === "boolean") isLocal = info.local;
+    canManage = Boolean(info.canManage ?? isLocal);
     serversDir = resolveServersRoot(info, serversDir);
     if (!(memInfo.ramMb > 0)) {
       const fromApp = memInfoFromApp(info);
@@ -156,7 +160,7 @@ export function mount(ctx) {
     syncAltHold();
     if (netPanel) {
       netPanel.setFrps(globalFrps);
-      netPanel.setLocal(isLocal);
+      netPanel.setLocal(canManage);
     }
   });
   ctx.sub(servers, () => {
@@ -463,7 +467,7 @@ export function mount(ctx) {
           class: "s3-alt-link",
           href: item.href,
         }, h("span", { html: icon(item.ic) }), h("span", { text: item.label }));
-        if (item.lanTip) altLanLinks.push([link, item.lanTip]);
+        if (item.lanTip) altLanLinks.push([link, localOnly(item.lanTip)]);
         return link;
       }),
     );
@@ -473,8 +477,7 @@ export function mount(ctx) {
   }
 
   function syncAltHold() {
-    if (isLocal) return;
-    for (const [link, why] of altLanLinks) setHold(link, why);
+    for (const [link, why] of altLanLinks) setHold(link, canManage ? "" : why);
   }
 
   function renderCartStep() {
@@ -553,11 +556,12 @@ export function mount(ctx) {
     pathNoteEl = h("div", { class: "s3-fld-note" });
     pathBtnEl = h("button", {
       type: "button",
-      class: "s3-pathf" + (!isLocal ? " is-ro" : ""),
-      "data-tip": isLocal ? "点击更改存放文件夹" : "更改存放路径仅支持在本机操作",
+      class: "s3-pathf" + (rootPickWhy(isLocal) ? " is-ro" : ""),
+      "data-tip": rootPickWhy(isLocal) || "点击更改存放文件夹",
       onclick: async () => {
-        if (!isLocal) {
-          showTip(pathBtnEl, "更改存放路径仅支持在本机操作");
+        const why = rootPickWhy(isLocal); // Linux 上点不了（放在数据目录里），别的设备打开时仅本机
+        if (why) {
+          showTip(pathBtnEl, why);
           return;
         }
         try {
@@ -713,7 +717,7 @@ export function mount(ctx) {
       frps: globalFrps,
       frpsOn: st.frpsOn,
       remotePort: st.remotePort,
-      local: isLocal,
+      local: canManage,
       ctx: stepCtx,
       onChange: val => {
         st.via = val.via;

@@ -5,11 +5,21 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/ops"
 	"minedeck/internal/worldimport"
 )
+
+// worldScanLocalMsgFor 从别的设备调「检测本机的地图」时的说法。这句的措辞和「仅支持在本机」不同，ops.LocalOnlyMsg 换不到，
+// 这里按平台另写：Windows 上原样；Linux 无界面版没有选文件夹的框，路径要在经 SSH 转发打开的管理页里填（同 ops.LocalOnlyMsg 的说法）。
+func worldScanLocalMsgFor(goos string) string {
+	if goos == "linux" {
+		return "填服务器上的地图路径仅支持在经 SSH 转发打开的管理页里操作；在别的设备上请上传地图的 ZIP 压缩包"
+	}
+	return "选本机的地图文件夹只能在这台电脑上操作；在别的设备上请上传地图的 ZIP 压缩包"
+}
 
 // worldOps 地图导入（internal/worldimport）：把已有的 Java 版世界用于新建服务器，或者替换一台服务器正在用的默认世界。
 //
@@ -24,11 +34,11 @@ func (c *cat) worldOps() {
 		return
 	}
 	w := c.World
-	owner := func(cl ops.Caller) string { return string(cl.Source) + "|" + cl.Actor }
+	owner := worldOwner
 
 	c.reg.Register(&ops.Op{
 		Name: "world.import.scanpath", Title: "检测本机的地图", Level: ops.HumanOnly, LocalOnly: true, NoLog: true,
-		LocalMsg: "选本机的地图文件夹只能在这台电脑上操作；在别的设备上请上传地图的 ZIP 压缩包",
+		LocalMsg: worldScanLocalMsgFor(runtime.GOOS),
 		Desc:     "读本机的一个世界文件夹（或 ZIP 文件），认出里面的地图，返回候选和检查结果。",
 		Params:   ops.Object(map[string]*ops.Schema{"path": ops.String("本机的文件夹或 ZIP 文件路径")}, "path"),
 		Run: func(ctx context.Context, cl ops.Caller, a ops.Args) (any, error) {
@@ -271,5 +281,5 @@ func (c *cat) worldCreateCheck(cl ops.Caller, plan string, core mcsrc.Core, mc s
 	if cl.Source.AI() {
 		return ops.Errorf(403, "用已有地图开服只能由人操作")
 	}
-	return c.World.CheckCreatePlan(string(cl.Source)+"|"+cl.Actor, plan, core, mc, ack)
+	return c.World.CheckCreatePlan(worldOwner(cl), plan, core, mc, ack)
 }

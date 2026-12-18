@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -91,6 +92,7 @@ func TestImportServerArchive(t *testing.T) {
 		// 别人给的启动脚本和登记文件不能采用，否则下次启动就按包里写的去跑。
 		"作者服/instance.json": `{"name":"evil","javaPath":"C:\\evil.exe"}`,
 		"作者服/run.bat":       "evil",
+		"作者服/run.sh":        "evil",
 	})
 	pack, err := modpack.Parse(z)
 	if err != nil {
@@ -136,9 +138,17 @@ func TestImportServerArchive(t *testing.T) {
 	if err != nil || !strings.Contains(string(eula), "eula=true") {
 		t.Fatalf("应写上同意的 eula: %v %s", err, eula)
 	}
-	bat, err := os.ReadFile(filepath.Join(dir, "run.bat"))
-	if err != nil || !strings.Contains(string(bat), "paper-1.20.1-100.jar") || strings.TrimSpace(string(bat)) == "evil" {
-		t.Fatalf("run.bat 应是 MineDeck 按这个 jar 生成的，不是包里那份: %v %s", err, bat)
+	scriptName := runScriptName()
+	script, err := os.ReadFile(filepath.Join(dir, scriptName))
+	if err != nil || !strings.Contains(string(script), "paper-1.20.1-100.jar") || strings.TrimSpace(string(script)) == "evil" {
+		t.Fatalf("%s 应是 MineDeck 按这个 jar 生成的，不是包里那份: %v %s", scriptName, err, script)
+	}
+	otherScript := "run.sh"
+	if runtime.GOOS == "linux" {
+		otherScript = "run.bat"
+	}
+	if _, err := os.Stat(filepath.Join(dir, otherScript)); !os.IsNotExist(err) {
+		t.Fatalf("非当前平台的脚本 %s 不该从包里落下来: %v", otherScript, err)
 	}
 	saved, err := os.ReadFile(filepath.Join(dir, "instance.json"))
 	if err != nil || strings.Contains(string(saved), "evil.exe") || !strings.Contains(string(saved), `"name": "纸服"`) {
@@ -338,8 +348,8 @@ func TestImportServerArchiveLog4j(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(dir, log4jXML)); err != nil || string(b) != "<Configuration/>" {
 		t.Fatalf("日志配置应是下载的那份：%v %q", err, b)
 	}
-	if bat, err := os.ReadFile(filepath.Join(dir, "run.bat")); err != nil || !strings.Contains(string(bat), log4jConfig) {
-		t.Fatalf("run.bat 里应带上日志配置：%v %s", err, bat)
+	if script, err := os.ReadFile(filepath.Join(dir, runScriptName())); err != nil || !strings.Contains(string(script), log4jConfig) {
+		t.Fatalf("%s 里应带上日志配置：%v %s", runScriptName(), err, script)
 	}
 	if log := strings.Join(tk.Snapshot().Log, "\n"); strings.Contains(log, "保存一次设置") {
 		t.Fatalf("不该再有那句不成立的补救办法：%s", log)
@@ -588,8 +598,8 @@ func TestServerImportFailureDropsResultWarnings(t *testing.T) {
 	old := atomicfile.Hook
 	t.Cleanup(func() { atomicfile.Hook = old })
 	atomicfile.Hook = func(p string) {
-		if filepath.Base(p) == "server.properties" { // 改端口的时候：让收尾写 run.bat 失败
-			_ = os.Mkdir(filepath.Join(filepath.Dir(p), "run.bat"), 0o755)
+		if filepath.Base(p) == "server.properties" { // 改端口的时候：让收尾写启动脚本失败
+			_ = os.Mkdir(filepath.Join(filepath.Dir(p), runScriptName()), 0o755)
 		}
 	}
 	id, err := m.importServerAsync(pack, CreateReq{Name: "收尾失败", XmxMB: 2048, Port: 25580, EULA: true})

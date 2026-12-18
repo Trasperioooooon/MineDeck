@@ -103,6 +103,14 @@ const PATHS = {
   lock: '<rect x="3.2" y="7.2" width="9.6" height="6.3" rx="1.5"/><path d="M5.4 7.2V5.3a2.6 2.6 0 015.2 0v1.9"/>',
   list: '<path d="M5.5 4.5h8M5.5 8h8M5.5 11.5h8"/><circle cx="3" cy="4.5" r=".8" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r=".8" fill="currentColor" stroke="none"/><circle cx="3" cy="11.5" r=".8" fill="currentColor" stroke="none"/>',
   // ---- 阶段 6 结束 ----
+  // ---- 文件管理（详情页「文件」，2026-12-16，同草图 detail-files.js 的 EXTRA_ICONS）----
+  folderPlus: '<path d="M2 4.2c0-.7.5-1.2 1.2-1.2h2.9l1.5 1.6h5.2c.7 0 1.2.5 1.2 1.2v6c0 .7-.5 1.2-1.2 1.2H3.2C2.5 13 2 12.5 2 11.8z"/><path d="M8 7.1v3.8M6.1 9h3.8"/>',
+  filePlus: '<path d="M9.2 2H4.4c-.7 0-1.2.5-1.2 1.2v9.6c0 .7.5 1.2 1.2 1.2h7.2c.7 0 1.2-.5 1.2-1.2V5.6z"/><path d="M9.2 2v3.6h3.6M8 7.9v3.8M6.1 9.8h3.8"/>',
+  archive: '<rect x="2" y="2.6" width="12" height="3" rx=".8"/><path d="M3 5.6v6.8c0 .6.4 1 1 1h8c.6 0 1-.4 1-1V5.6M6.6 8.2h2.8"/>',
+  moveTo: '<path d="M2 4.2c0-.7.5-1.2 1.2-1.2h2.9l1.5 1.6h5.2c.7 0 1.2.5 1.2 1.2v6c0 .7-.5 1.2-1.2 1.2H3.2C2.5 13 2 12.5 2 11.8z"/><path d="M5.8 9h4.4M8.6 7.4L10.2 9l-1.6 1.6"/>',
+  trashBack: '<path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4.1 4.4l.6 8.4c0 .4.4.7.8.7h5c.4 0 .8-.3.8-.7l.6-8.4"/><path d="M6.3 10.3a1.9 1.9 0 103.5-1.1M10 7.4v1.8H8.2"/>',
+  unzip: '<rect x="2" y="2.6" width="12" height="3" rx=".8"/><path d="M3 5.6v6.8c0 .6.4 1 1 1h8c.6 0 1-.4 1-1V5.6"/><path d="M8 7.4v4M6.4 9.8L8 11.4l1.6-1.6"/>',
+  // ---- 文件管理结束 ----
 };
 
 /** 图标的 SVG 片段（字符串）。cls 是另加的类名；读屏名称写在按钮上，图标本身 aria-hidden。 */

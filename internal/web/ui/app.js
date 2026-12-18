@@ -1,28 +1,126 @@
 /* MineDeck 前端（无框架 SPA） */
 "use strict";
 
-/* ---------- Token 与 API ---------- */
+/* ---------- Token、CSRF 与 API ---------- */
+/* 令牌（和新界面共用 amh_token）：浏览器不让用 localStorage（存不下、读不出）时用 memToken 这一份（只有这一页能用），
+   同新界面 core/api.js 的做法。令牌只经 setToken 写 */
+let memToken = "";
+function setToken(t) {
+  memToken = String(t || "");
+  try {
+    if (memToken) localStorage.setItem("amh_token", memToken);
+    else localStorage.removeItem("amh_token");
+  } catch { /* 存不下：memToken 那一份照样能用 */ }
+}
+const TOKEN = () => {
+  let t = "";
+  try { t = localStorage.getItem("amh_token") || ""; } catch { /* 读不出：用 memToken */ }
+  return t || memToken;
+};
+/* 地址里 ?token= 的值只收长得像本机令牌的（32 或 64 位十六进制，同后端 isValidLocalTokenHex；同 index.html、新界面 core/api.js）：
+   别的站点引过来的乱值不存，照样从地址里拿掉 */
+const LOCAL_TOKEN_RE = /^[0-9a-f]{32}(?:[0-9a-f]{32})?$/i;
 (function initToken() {
-  const p = new URLSearchParams(location.search);
-  const t = p.get("token");
-  if (t) {
-    localStorage.setItem("amh_token", t);
-    history.replaceState(null, "", location.pathname + (location.hash || "#/instances"));
+  let changed = false;
+  let nextHash = location.hash || "";
+  if (nextHash.startsWith("#token=")) {
+    const hp = new URLSearchParams(nextHash.slice(1));
+    const ht = hp.get("token");
+    if (ht) setToken(ht);
+    nextHash = "#/instances";
+    changed = true;
   }
+  const p = new URLSearchParams(location.search);
+  const qt = p.get("token");
+  if (qt) {
+    if (LOCAL_TOKEN_RE.test(qt) && !TOKEN()) setToken(qt);
+    p.delete("token");
+    changed = true;
+  }
+  if (!changed) return;
+  const rest = String(p);
+  history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + (nextHash || "#/instances"));
 })();
-const TOKEN = () => localStorage.getItem("amh_token") || "";
+let CSRF_TOKEN = "";
+const AUTH_META = { supported: false, authMode: "", https: false, listenMode: "", headless: false, platform: "", local: true, remoteAdmin: false, canManage: false, weakPassword: false, localPort: 0 };
+function syncLegacyAuth(obj) {
+  if (!obj || typeof obj !== "object") return;
+  if ("authMode" in obj) {
+    AUTH_META.supported = true;
+    AUTH_META.authMode = String(obj.authMode || "");
+    if (AUTH_META.authMode === "session") setToken("");
+  }
+  if ("csrfToken" in obj && typeof obj.csrfToken === "string") CSRF_TOKEN = obj.csrfToken.trim();
+  if ("https" in obj) AUTH_META.https = !!obj.https;
+  if ("listenMode" in obj) AUTH_META.listenMode = String(obj.listenMode || "");
+  // 只认布尔值：别的回包里也有叫 local 的键（待装清单的 local 是本地文件列表，空的也是 []，当成真就把远程认成了本机）
+  if (typeof obj.local === "boolean") AUTH_META.local = obj.local;
+  // platform 只认 /api/app 的（它同时带 headless）：别的回包里也有叫 platform 的键（比如连平台一起删隧道回的 {platform:"deleted"}）
+  if ("platform" in obj && "headless" in obj) AUTH_META.platform = String(obj.platform || "");
+  if ("remoteAdmin" in obj) AUTH_META.remoteAdmin = !!obj.remoteAdmin;
+  if ("canManage" in obj) AUTH_META.canManage = !!obj.canManage;
+  if ("headless" in obj) {
+    AUTH_META.headless = !!obj.headless;
+    try {
+      if (AUTH_META.headless) localStorage.setItem("amh_headless", "1");
+      else localStorage.removeItem("amh_headless");
+    } catch {}
+  }
+  if ("weakPassword" in obj) AUTH_META.weakPassword = !!obj.weakPassword;
+  if ("localPort" in obj) AUTH_META.localPort = Number(obj.localPort) || 0;
+}
+/* MineDeck 跑在 Linux 上（/api/app 的 platform，启动时就取）：说法按平台换的地方看它，还没取到时照 Windows */
+const isLinuxHost = () => AUTH_META.platform === "linux";
+/* 页面里再取一次 /api/app 失败时的退路：本机与否、能不能管照启动时取到的（AUTH_META），还没取到过时不当成本机、不当成能管
+   （不出要本机才能用的键）；平台另用 isLinuxHost()。extra 是各页自己要的默认值（内存、config 这类） */
+const appFallback = (extra = {}) => Object.assign({ local: AUTH_META.supported && AUTH_META.local, canManage: AUTH_META.supported && AUTH_META.canManage }, extra);
+/* 「仅本机」去哪儿做（作者 12-16 定，同新界面 core/env.js 的 localOnly、后端 ops.LocalOnlyMsg）：Windows 上原样；
+   Linux 上「本机」「运行 MineDeck 的那台电脑」指在服务器上经 SSH 转发打开的管理页 */
+function localOnly(s) {
+  s = String(s || "");
+  if (!isLinuxHost()) return s;
+  return s.replace(/仅支持在本机/g, "仅支持在经 SSH 转发打开的管理页里")
+    .replace(/运行 MineDeck 的(?:那台)?电脑上/g, "经 SSH 转发打开的管理页里");
+}
+/* Linux 上放行端口的两条命令（同新界面 core/env.js 的 linuxFirewall） */
+const linuxFirewallCmds = (port, proto = "tcp") => [`sudo ufw allow ${port}/${proto}`, `sudo firewall-cmd --permanent --add-port=${port}/${proto} && sudo firewall-cmd --reload`];
+/* Linux 上密钥用数据目录里的 secret.key 加密（作者 12-16 定的说法） */
+const KEY_LINUX = "加密保存，换机器或 secret.key 丢失后需要重填";
+/* Linux 上弹不出选文件夹的框、服务也只许写数据目录：存放位置只显示，不给「浏览…」，底下写这一句（作者 12-16 定，同新界面 path-name.js 的 LINUX_ROOT_NOTE） */
+const ROOT_LINUX = "Linux 版的服务器放在数据目录里";
+/* Linux 上的「浏览…」：不出（选文件夹的框弹不出来），别的系统照旧（作者 12-16 定） */
+const browseBtn = html => isLinuxHost() ? "" : html;
+/* 删掉的插件或模组放在服务器文件夹里的哪儿（同后端 inst.ModTrashDir），路径分隔符按平台写 */
+const modTrashPath = dir => isLinuxHost() ? `.minedeck/已删除/${dir}` : `.minedeck\\已删除\\${dir}`;
+function apiHeaders(method, withJsonCT, extra) {
+  const m = String(method || "GET").toUpperCase();
+  const h = {};
+  const t = TOKEN();
+  if (t) h["X-Token"] = t;
+  if (m !== "GET" && m !== "HEAD" && CSRF_TOKEN) h["X-CSRF-Token"] = CSRF_TOKEN;
+  if (withJsonCT) h["Content-Type"] = "application/json";
+  return Object.assign(h, extra || {});
+}
 
 async function api(path, opts = {}) {
+  const m = (opts.method || "GET").toUpperCase();
   const res = await fetch(path, {
-    method: opts.method || "GET",
-    headers: { "X-Token": TOKEN(), ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(opts.headers || {}) },
+    method: m,
+    headers: apiHeaders(m, !!opts.body, opts.headers),
     body: opts.body ? JSON.stringify(opts.body) : undefined,
     ...(opts.keepalive ? { keepalive: true } : {}), // 页面刷新或关掉时发的：页面没了也送得到（见工具箱草稿的 pagehide）
   });
   let j;
   try { j = await res.json(); } catch { throw new Error(`服务异常 (HTTP ${res.status})`); }
   // needLogin 标记：让 boot() 区分「需要登录」与真正的后端故障
-  if (res.status === 401) { showLogin(); throw Object.assign(new Error(j.error || "需要登录"), { needLogin: true }); }
+  // Linux 无界面版的 401 带 headless: true（还没登录拿不到 /api/app）：先记下，登录遮罩才说「在服务器终端执行 minedeck passwd」。
+  // 认得出是 MineDeck 自己回的 401（ok: false、error 是原文）就照这一次的记，Windows 的不带、记成 false：同一个地址先连过 Linux、
+  // 后来换成 Windows 主机时，Linux 那次记下的要清掉。认不出的（前面的反代自己回的）不动
+  if (res.status === 401) { if (j && j.ok === false && typeof j.error === "string") syncLegacyAuth({ headless: j.headless === true }); showLogin(); throw Object.assign(new Error(j.error || "需要登录"), { needLogin: true }); }
+  if (j && typeof j === "object") {
+    syncLegacyAuth(j);
+    if (j.data && typeof j.data === "object") syncLegacyAuth(j.data);
+  }
   if (!j.ok) throw Object.assign(new Error(j.error || "未知错误"), { status: res.status, hint: j.hint, portBusy: j.portBusy }); // hint：后端另给的一句人话，见 errSummary
   return opts.full ? j : j.data;
 }
@@ -30,11 +128,15 @@ async function api(path, opts = {}) {
 /* 局域网访问的密码登录遮罩 */
 function showLogin() {
   if ($("#login-mask")) return;
+  let isHeadless = AUTH_META.headless;
+  if (!isHeadless) {
+    try { isHeadless = localStorage.getItem("amh_headless") === "1"; } catch {}
+  }
   const d = document.createElement("div");
   d.className = "modal-mask enter";
   d.id = "login-mask";
   d.innerHTML = `<div class="modal"><div class="brand-head">${logoImg()}<h3>MineDeck 手机远程管理</h3></div>
-    <div class="m-body">请输入访问密码（在主机的「设置 → 手机远程管理」里设置）</div>
+    <div class="m-body">${isHeadless ? "请输入访问密码（可在服务器终端执行 minedeck passwd 设置或重置密码）" : "请输入访问密码（在主机的「设置 → 手机远程管理」里设置）"}</div>
     <input type="password" id="login-pw" style="width:100%;margin-bottom:16px" aria-label="访问密码" autofocus>
     <div class="m-actions"><button class="btn primary" id="login-go">登录</button></div></div>`;
   document.body.appendChild(d);
@@ -44,8 +146,15 @@ function showLogin() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password: d.querySelector("#login-pw").value }),
       });
-      const j = await res.json();
-      if (!j.ok) throw new Error(j.error || "登录失败");
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j || !j.ok) {
+        const ra = res.headers ? res.headers.get("Retry-After") : "";
+        throw new Error((j && (j.hint || j.error)) || (res.status === 429 && ra ? `尝试次数过多，请 ${ra} 秒后再试` : "登录失败"));
+      }
+      const data = j.data && typeof j.data === "object" ? j.data : null;
+      if (data) syncLegacyAuth(data);
+      const tok = j.token || (data && data.token) || "";
+      if (tok && AUTH_META.authMode !== "session") setToken(tok);
       d.remove();
       location.reload();
     } catch (e) { toastErr("登录失败", e); }
@@ -493,6 +602,7 @@ function confirmModal({ title, body, okText = "确定", cancelText = "取消", d
       // 表单的值在关弹窗之前读出来交回去：开了「减少动态」时弹窗是立刻移除的，关掉以后再查 DOM 就什么也拿不到
       const checks = {};
       mask.querySelectorAll("input[type=checkbox][data-k]").forEach(c => checks[c.dataset.k] = c.checked);
+      mask.querySelectorAll("input[type=password][data-k]").forEach(c => checks[c.dataset.k] = c.value);
       mask.querySelectorAll("select[data-k]").forEach(c => checks[c.dataset.k] = c.value);
       close(checks);
     };
@@ -665,10 +775,45 @@ function paintThemeBtn() {
 /* 退出 MineDeck：先确认，再请后端保存世界、停掉服务器、退出。侧栏底部和「设置 → 更新与关于」两处共用（可用性走查 R17：
    开了「点关闭按钮时缩到托盘」以后点 × 不退出，以前窗口里唯一的退出藏在「更新与关于」最底下） */
 async function quitApp() {
-  const r = await confirmModal({ title: "退出 MineDeck？", body: "会先保存世界，停掉正在运行的服务器，然后退出程序。", okText: "退出", danger: true, icon: "power" });
+  const isHeadless = !!AUTH_META.headless;
+  const isRemote = (AUTH_META.local === false) || (AUTH_META.supported && AUTH_META.authMode === "session" && AUTH_META.local !== true);
+  const needCurPw = isHeadless && isRemote;
+  const body = isHeadless
+    ? "会先保存世界，停掉正在运行的服务器，然后退出后台服务。停止后需通过服务器命令行或主机管理台重新启动。"
+    : isRemote
+      ? "会先保存世界，停掉正在运行的服务器，然后退出程序。退出后需回到运行 MineDeck 的电脑前重新打开程序。"
+      : "会先保存世界，停掉正在运行的服务器，然后退出程序。";
+  const p = confirmModal({
+    title: "退出 MineDeck？",
+    body,
+    okText: "退出",
+    danger: true,
+    icon: "power",
+    extra: needCurPw
+      ? `<label class="field" style="margin:0 0 16px"><span>当前访问密码</span>
+          <input type="password" data-k="currentPassword" autocomplete="current-password" placeholder="输入当前访问密码以确认" aria-label="当前访问密码"></label>`
+      : "",
+  });
+  let pwInput = null;
+  if (needCurPw && p.el) {
+    pwInput = p.el.querySelector('input[data-k="currentPassword"]');
+    const ok = p.el.querySelector('[data-x="ok"]');
+    const syncBtn = () => { if (ok) ok.disabled = !pwInput.value; };
+    pwInput.addEventListener("input", syncBtn);
+    pwInput.addEventListener("keydown", e => { if (e.key === "Enter" && !ok.disabled) ok.click(); });
+    syncBtn();
+    pwInput.focus();
+  }
+  const r = await p;
   if (!r) return;
-  try { await api("/api/shutdown", { method: "POST" }); document.body.innerHTML = `<div style="padding:80px;text-align:center;color:var(--muted)">MineDeck 正在停止服务器并退出，可以关闭此页面了。</div>`; }
-  catch (e) { toastErr("无法退出 MineDeck", e); }
+  const curPw = needCurPw ? String(r.currentPassword || (pwInput ? pwInput.value : "")) : "";
+  if (needCurPw && !curPw) return;
+  try {
+    await api("/api/shutdown", needCurPw ? { method: "POST", body: { currentPassword: curPw } } : { method: "POST" });
+    document.body.innerHTML = `<div style="padding:80px;text-align:center;color:var(--muted)">MineDeck 正在停止服务器并退出，可以关闭此页面了。</div>`;
+  } catch (e) {
+    if (!e || !e.needLogin) toastErr("无法退出 MineDeck", e);
+  }
 }
 (function initQuit() {
   const b = $("#sb-quit");
@@ -1370,6 +1515,7 @@ async function deleteInstance(info) {
   const left = info.adopted ? [...(info.mdFiles || [])] : [];
   const leftNote = info.adopted ? `<div class="del-left">移出后，原文件夹里会留下 MineDeck 写的这些文件：<code>instance.json.bak</code>（MineDeck 的设置，以后接管时会读回来）${left.map(f => `、<code>${esc(f)}</code>`).join("")}。${
     left.includes("run.before-minedeck.bat") ? "原来的启动脚本在 <code>run.before-minedeck.bat</code> 里，想换回去就删掉 <code>run.bat</code>、把它改回这个名字。" : ""}${
+    left.includes("run.before-minedeck.sh") ? "原来的启动脚本在 <code>run.before-minedeck.sh</code> 里，想换回去就删掉 <code>run.sh</code>、把它改回这个名字。" : ""}${
     left.includes("user_jvm_args.before-minedeck.txt") ? "原来的 <code>user_jvm_args.txt</code> 在 <code>user_jvm_args.before-minedeck.txt</code> 里。" : ""}不想要的可以自己删掉。</div>` : "";
   const p = confirmModal({
     title: titleOf(false), danger: true, okText: okText(false), cancelText: "取消", icon: "trash",
@@ -1405,9 +1551,9 @@ async function deleteInstance(info) {
     if (files) toast(`已删除「${name}」和它的文件夹`);
     else {
       const dir = info.dir || "";
-      const local = await api("/api/app").then(a => a.local !== false).catch(() => true); // 从局域网打开时打不开主机上的文件夹
+      const local = await api("/api/app").then(a => a.local !== false).catch(() => appFallback().local); // 从局域网打开时打不开主机上的文件夹（这次没取到时照启动时的）
       toast(`已把「${name}」移出列表。文件夹还在：${dir}`, false, undefined, {
-        actions: dir && local ? [{ label: "打开文件夹", aria: `打开「${name}」的文件夹`,
+        actions: dir && local && !isLinuxHost() ? [{ label: "打开文件夹", aria: `打开「${name}」的文件夹`, // Linux 上打不开服务器上的文件夹
           onClick: () => api("/api/openpath", { method: "POST", body: { path: dir } }).catch(e => toastErr("无法打开文件夹", e)) }] : [],
       });
     }
@@ -1490,8 +1636,8 @@ function instanceBrokenCardHTML(b, n, enter, curLocal) {
       <div class="inst-head"><span style="color:var(--warning-text);flex:none;display:inline-flex;align-items:center">${icon("warn")}</span><div class="inst-title"><div class="inst-name">${esc(b.folder)}</div><div class="inst-sub">设置文件无法读取</div></div><span class="badge warn">无法读取</span></div>
       <div class="inst-fail" style="margin-top:4px" title="${esc(b.reason)}">${icon("warn")}<span style="-webkit-line-clamp:unset">${esc(`这台服务器的设置文件读不出来：${b.reason}`)}</span></div>
       <div class="inst-actions">
-        ${curLocal ? `<button type="button" class="btn sm" data-open-broken="${esc(b.id)}" aria-label="打开文件夹 ${esc(b.folder)}">${icon("folder")} 打开文件夹</button>`
-          : `<span class="hint">请到主机上打开这个文件夹，检查或修复 instance.json</span>`}
+        ${curLocal && !isLinuxHost() ? `<button type="button" class="btn sm" data-open-broken="${esc(b.id)}" aria-label="打开文件夹 ${esc(b.folder)}">${icon("folder")} 打开文件夹</button>`
+          : `<span class="hint">${isLinuxHost() ? "在服务器上检查或修复这个文件夹里的 instance.json" : "请到主机上打开这个文件夹，检查或修复 instance.json"}</span>`}
       </div>
     </div>`;
 }
@@ -1635,7 +1781,8 @@ async function renderInstances() {
       if (act === "copy") { copyFlash(b, b.dataset.addr, "已复制连接地址：" + b.dataset.addr); return; }
       if (act === "more") {
         dropMenu(b, [
-          { header: "打开文件夹" }, ...folderItems(info), { sep: true },
+          // Linux 上打不开服务器上的文件夹：打开文件夹那一组连同分隔线都不出（作者 12-16 定）
+          ...(isLinuxHost() ? [] : [{ header: "打开文件夹" }, ...folderItems(info), { sep: true }]),
           ...instMoreItems(info, () => { lastSig = ""; draw(); }), // 详情页头的「···」也是这两项（R06）
         ]);
         return;
@@ -1891,7 +2038,7 @@ const JAVA_DOWNLOADABLE = [8, 11, 16, 17, 21, 25];
 async function drawAdopt() {
   const gen = ++viewGen; // 向导换步、换导入方式都不换地址：自己把视图代号加一，之前没回来的请求作废
   const [app, cores, javas, sug] = await Promise.all([
-    api("/api/app").catch(() => ({ ramMb: 8192, availRamMb: 4096, config: {} })),
+    api("/api/app").catch(() => appFallback({ ramMb: 8192, availRamMb: 4096, config: {} })),
     api("/api/cores").catch(() => []),
     api("/api/javas").catch(() => ({ portable: [], scanned: [] })),
     suggestPort(), // 端口：识别出来的和别的服务器撞了时换一个（R08）
@@ -1901,15 +2048,26 @@ async function drawAdopt() {
   const maxMem = Math.max(2048, app.ramMb - 2048);
   let scan = null; // 最近一次识别的结果；改了文件夹没重新识别就不能接管
   let fill = takeFill("adopt"); // 「返回修改」：填回文件夹、重新识别一遍（文件夹里的东西可能变了），识别完再把改过的几项盖上去
-  Main().innerHTML = pageHead("接管已有服务器", "接管本机外部服务器：选择服务器所在文件夹即可直接关联。文件留在原地，世界、模组、插件与配置均不改动（端口和别的服务器撞了时，只改 server.properties 里的端口）。", "",
+  const isLocal = app.local !== false;
+  const canManage = Boolean(app.canManage ?? isLocal);
+  // Linux 上启动脚本是 run.sh（同后端 inst.runScriptName），路径例子放在数据目录下（服务只能写数据目录）。
+  // 平台用启动时取到的（这次 /api/app 失败时不退回 Windows 的说法）
+  const isLinux = isLinuxHost();
+  const [runSh, runBak] = isLinux ? ["run.sh", "run.before-minedeck.sh"] : ["run.bat", "run.before-minedeck.bat"];
+  // Linux 远程管理员：后端把接管强制成复制（instances.go 里非本机的 place 一律是 copy），接的是复制出来的那一份，原文件夹不动
+  const remoteCopy = isLinux && !isLocal && canManage;
+  Main().innerHTML = pageHead("接管已有服务器", remoteCopy
+    ? "接管数据目录 imports 下的服务器：识别后先复制一份到服务器存放文件夹，再接管复制出来的那一份。原来的文件夹保持不变，世界、模组、插件与配置原样复制过去（端口和别的服务器撞了时，只改复制出来那份 server.properties 里的端口）。"
+    : "接管本机外部服务器：选择服务器所在文件夹即可直接关联。文件留在原地，世界、模组、插件与配置均不改动（端口和别的服务器撞了时，只改 server.properties 里的端口）。", "",
     `<a href="#/create">新建服务器</a>${icon("chevronRight")}<span>接管已有服务器</span>`) + `
     <div class="form-grid">
       <label class="field full"><span>服务器所在的文件夹</span>
         <div class="row" style="gap:8px">
-          <input type="text" id="ad-dir" spellcheck="false" autocomplete="off" style="flex:1" aria-label="服务器所在的文件夹" placeholder="如 D:\\MyServer（包含服务端核心或启动文件的文件夹）">
-          <button type="button" class="btn" id="ad-browse">${icon("folder")} 浏览…</button>
-          <button type="button" class="btn primary" id="ad-scan">${icon("search")} 识别</button>
+          <input type="text" id="ad-dir" spellcheck="false" autocomplete="off" style="flex:1" aria-label="服务器所在的文件夹" placeholder="${isLocal ? (isLinux ? "如 /var/lib/minedeck/imports/MyServer（包含服务端核心或启动文件的文件夹）" : "如 D:\\MyServer（包含服务端核心或启动文件的文件夹）") : canManage ? "输入 imports/<子文件夹> 路径" : "接管本机服务器仅支持在本机操作"}"${canManage ? "" : " disabled"}>
+          ${isLocal && !isLinux ? `<button type="button" class="btn" id="ad-browse">${icon("folder")} 浏览…</button>` : ""}
+          <button type="button" class="btn primary" id="ad-scan"${canManage ? "" : " disabled"}>${icon("search")} 识别</button>
         </div>
+        ${!isLocal && canManage ? `<div class="hint" style="margin-top:6px">远程管理时请将服务器文件夹放到数据目录的 imports 文件夹下，再填写 imports/&lt;子文件夹&gt; 识别。</div>` : ""}
         <div class="field-err" id="ad-dir-err"></div></label>
     </div>
     <div id="ad-form"></div>
@@ -1919,7 +2077,7 @@ async function drawAdopt() {
   const reset = () => { scan = null; $("#ad-form").innerHTML = ""; $("#ad-go").disabled = true; };
   $("#ad-dir").addEventListener("input", () => { dirErr(""); reset(); });
   $("#ad-dir").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("#ad-scan").click(); } });
-  $("#ad-browse").onclick = async () => {
+  if ($("#ad-browse")) $("#ad-browse").onclick = async () => {
     try { const r = await api("/api/pickdir", { method: "POST" }); if (!stale(gen) && r.path) { $("#ad-dir").value = r.path; dirErr(""); reset(); $("#ad-scan").click(); } }
     catch (e) { toastErr("无法选择服务器所在的文件夹", e); }
   };
@@ -1962,7 +2120,9 @@ async function drawAdopt() {
       })()}</div></div>
       <div class="hint w-read" id="ad-what" style="margin-bottom:16px;line-height:1.8">
         ${s.managed ? "该文件夹曾由 MineDeck 管理，原有的名称、内存和定时任务配置会自动恢复。<br>" : ""}
-        接管时 MineDeck 只在这个文件夹里写自己的 <code>instance.json</code> 和启动脚本 <code>run.bat</code>。原来就有 <code>run.bat</code> 的，先另存为 <code>run.before-minedeck.bat</code>。别的文件都不动；只有端口和原来的不一样时，才改 <code>server.properties</code> 里端口这一项。<br>
+        ${remoteCopy
+          ? `远程管理时会先把这个文件夹复制到服务器存放文件夹，之后管理的是复制出来的那一份：MineDeck 在那一份里写自己的 <code>instance.json</code> 和启动脚本 <code>${runSh}</code>（原来就有 <code>${runSh}</code> 的，先另存为 <code>${runBak}</code>）。原来的文件夹一个文件都不动，之后要改配置请改复制出来的那一份；只有端口和原来的不一样时，才改那一份 <code>server.properties</code> 里端口这一项。<br>`
+          : `接管时 MineDeck 只在这个文件夹里写自己的 <code>instance.json</code> 和启动脚本 <code>${runSh}</code>。原来就有 <code>${runSh}</code> 的，先另存为 <code>${runBak}</code>。别的文件都不动；只有端口和原来的不一样时，才改 <code>server.properties</code> 里端口这一项。<br>`}
         接管前需先停止原来的服务器，否则启动时端口会冲突。
         <span id="ad-noworld" hidden><br>${icon("info")} 这个文件夹里没看到世界（world），启动后会生成一个新世界。世界放在别处的话，先确认选对了文件夹。</span>
       </div>`;
@@ -2092,12 +2252,12 @@ async function drawImport() {
       <label class="field full"><span>存放位置</span>
         <div class="row" style="gap:8px">
           <input type="text" id="im-root" readonly style="flex:1;cursor:default;background:var(--surface-2)" aria-label="存放位置">
-          <button type="button" class="btn" id="im-browse">${icon("folder")} 浏览…</button>
-        </div></label>
+          ${browseBtn(`<button type="button" class="btn" id="im-browse">${icon("folder")} 浏览…</button>`)}
+        </div>${isLinuxHost() ? `<div class="hint" style="margin-top:6px">${ROOT_LINUX}。</div>` : ""}</label>
       <label class="field full"><span>本地来源文件夹（可选）</span>
         <div class="row" style="gap:8px">
           <input type="text" id="im-src" style="flex:1" placeholder="整合包配套的服务器文件夹（可选）" aria-label="本地来源文件夹" value="${esc(fill ? fill.src : "")}">
-          <button type="button" class="btn" id="im-src-browse" aria-label="浏览本地来源文件夹">${icon("folder")} 浏览…</button>
+          ${browseBtn(`<button type="button" class="btn" id="im-src-browse" aria-label="浏览本地来源文件夹">${icon("folder")} 浏览…</button>`)}
         </div>
         <div class="hint" style="margin-top:6px">优先使用此文件夹里的同名文件补全缺失项（跳过线上校验）；还是没装上的文件，导入完成后在任务页、或者这台服务器的详情页里逐个处理。</div></label>
       <div class="field"><label class="switch"><input type="checkbox" id="im-online"${on("online", false)}><span class="sw"></span>
@@ -2124,11 +2284,11 @@ async function drawImport() {
   renderMemoryControl($("#im-mem-mount"), { sliderId: "im-mem", min: 2048, max: maxMem, value: fill ? fill.mem : defMem, totalMb: app.ramMb, availMb: app.availRamMb, hint: "推荐分配 6 GB 以上" });
   const imUpdateRoot = () => { $("#im-root").value = imRoot || app.serversRoot || "程序文件夹\\servers"; };
   imUpdateRoot();
-  $("#im-browse").onclick = async () => {
+  if ($("#im-browse")) $("#im-browse").onclick = async () => { // Linux 上没有这颗（打不开选择框），下同
     try { const r = await api("/api/pickdir", { method: "POST" }); if (gen === viewGen && r.path) { imRoot = r.path; imUpdateRoot(); toast("已选择：" + r.path); } }
     catch (e) { toastErr("无法选择存放位置", e); }
   };
-  $("#im-src-browse").onclick = async () => {
+  if ($("#im-src-browse")) $("#im-src-browse").onclick = async () => {
     try { const r = await api("/api/pickdir", { method: "POST" }); if (!stale(gen) && r.path) { $("#im-src").value = r.path; toast("已选择：" + r.path); } }
     catch (e) { toastErr("无法选择本地来源文件夹", e); }
   };
@@ -2161,7 +2321,7 @@ async function drawImport() {
     fd.append("root", imRoot);
     fd.append("localSource", draft.src.trim());
     try {
-      const res = await fetch("/api/import/modpack", { method: "POST", headers: { "X-Token": TOKEN() }, body: fd });
+      const res = await fetch("/api/import/modpack", { method: "POST", headers: apiHeaders("POST", false), body: fd });
       const j = await res.json();
       if (!j.ok) throw Object.assign(new Error(j.error || "导入失败"), { hint: j.hint, portBusy: j.portBusy }); // hint：解析报错另给的一句人话，见 errSummary
       formDrafts.set(j.data.taskId, { mode: "import", data: draft }); // 先按任务号记下，再看页面还在不在
@@ -2190,6 +2350,9 @@ async function drawImport() {
 /* 导出交接包：确认弹窗（隐私提醒 + 完整模式 + 导出位置）→ 后台打包（任务页看进度） */
 function transferExportModal(info) {
   if ($("#tr-mask")) return; // 上一个还开着
+  // Linux 远程管理员：后端不认导出位置（transfer.go 里非本机的 dest 一律丢掉），落缓存、做完在任务页下载。
+  // 不给输入框，照实说（同新界面导出弹窗的远程说法）；Windows 上照旧
+  const linuxRemote = isLinuxHost() && !AUTH_META.local;
   const d = modalLayer(`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="tr-title">
     <h3 id="tr-title">导出交接包「${esc(info.name)}」</h3>
     <div class="m-body">
@@ -2207,13 +2370,14 @@ function transferExportModal(info) {
       </div>
       <label class="switch" style="margin-top:12px"><input type="checkbox" id="tr-full"><span class="sw"></span>
         <span><span class="sw-label">完整模式</span><div class="sw-desc">把服务端核心也一起打包；不勾则对方导入时自动重新下载（包更小）</div></span></label>
+      ${linuxRemote ? `<div class="hint" id="tr-remote-note" style="margin-top:12px">远程管理时交接包导出到服务器上的缓存文件夹，打包完成后在任务页点「下载交接包」取回（保留 24 小时）。</div>` : `
       <label class="field" style="margin-top:12px"><span>导出到哪个文件夹</span>
         <div class="row" style="gap:8px">
-          <input type="text" id="tr-dest" spellcheck="false" autocomplete="off" style="flex:1" aria-label="导出文件夹" placeholder="默认：程序数据文件夹 \\ cache \\ transfer">
-          <button type="button" class="btn" id="tr-browse">${icon("folder")} 浏览…</button>
+          <input type="text" id="tr-dest" spellcheck="false" autocomplete="off" style="flex:1" aria-label="导出文件夹" placeholder="${isLinuxHost() ? "默认：程序数据文件夹 / cache / transfer" : "默认：程序数据文件夹 \\ cache \\ transfer"}">
+          ${browseBtn(`<button type="button" class="btn" id="tr-browse">${icon("folder")} 浏览…</button>`)}
         </div>
         <div class="field-err" id="tr-dest-err"></div>
-      </label>
+      </label>`}
       <div class="hint" style="margin-top:6px">世界较大时交接包可能达数 GB；可在任务页查看打包进度，中断后可重新导出。</div>
     </div>
     <div class="m-err" id="tr-err" role="alert" hidden></div>
@@ -2232,7 +2396,10 @@ function transferExportModal(info) {
   };
   const onKey = e => { if (e.key === "Escape" && topLayer(d)) close(); };
   document.addEventListener("keydown", onKey);
-  const destErr = html => { $("#tr-dest").classList.toggle("invalid", !!html); $("#tr-dest-err").innerHTML = html ? icon("warn") + " " + html : ""; };
+  const destErr = html => {
+    if (!$("#tr-dest")) return; // Linux 远程管理员没有这一栏
+    $("#tr-dest").classList.toggle("invalid", !!html); $("#tr-dest-err").innerHTML = html ? icon("warn") + " " + html : "";
+  };
   const formErr = e => { // 别的原因：写在按钮上面，不只靠右上角那条会消失的提示；原文点「详情」看（叠在这个弹窗上面）
     const box = $("#tr-err");
     if (!e) { box.hidden = true; box.innerHTML = ""; return; }
@@ -2242,19 +2409,20 @@ function transferExportModal(info) {
     $("#tr-err-more").onclick = () => showErrDetail(raw);
   };
   $("#tr-cancel").onclick = close;
-  $("#tr-browse").onclick = async () => {
+  if ($("#tr-browse")) $("#tr-browse").onclick = async () => {
     try { const r = await api("/api/pickdir", { method: "POST" }); if (r.path) { $("#tr-dest").value = r.path; destErr(""); formErr(null); } }
     catch (e) { toastErr("无法选择导出文件夹", e); }
   };
-  $("#tr-dest").addEventListener("input", () => { if ($("#tr-dest").classList.contains("invalid")) destErr(""); });
+  if ($("#tr-dest")) $("#tr-dest").addEventListener("input", () => { if ($("#tr-dest").classList.contains("invalid")) destErr(""); });
   /* mkdir：「新建并导出」（可用性走查 R20）。导出文件夹不在时，后端先把它建出来再导出：只建最后一级、上一级要已经在，
      只许本机（transfer.MakeExportDir、web 的 handleTransferExport）。建不了的原因（上一级不在、是个文件、名字不能用、
      从局域网打开）是给人看的整句，写在那一栏下面 */
   let errToast = null; // 上一次的「无法导出交接包」：再点一次（比如「新建并导出」）就收掉，不和成功的提示叠在一起（回访走查 11-16）
   const go = async mkdir => {
     if (errToast) { errToast.dismiss(); errToast = null; }
-    const dest = $("#tr-dest").value.trim();
-    if (dest && !/^[a-zA-Z]:[\\/]/.test(dest)) {
+    const dest = $("#tr-dest") ? $("#tr-dest").value.trim() : "";
+    // 完整路径：Windows 上是盘符开头（原来的判断，一个字没改）；Linux 上是 / 开头的绝对路径
+    if (dest && !(isLinuxHost() ? /^\//.test(dest) : /^[a-zA-Z]:[\\/]/.test(dest))) {
       destErr("请填完整的文件夹路径，或清空用默认位置");
       return;
     }
@@ -2277,12 +2445,13 @@ function transferExportModal(info) {
       // 找不到这个文件夹时给「新建并导出」；是个文件、打不开时让人另选；没填（用默认位置）时是默认位置建不起来
       if (mkdir) destErr(esc(e.message));
       else if (dest && e.message.includes("找不到这个文件夹")) {
-        destErr(`导出文件夹不可用：找不到这个文件夹。点「新建并导出」由 MineDeck 建好它再导出（只建最后一级，上一级文件夹要已经在），或者点「浏览…」选一个已有的文件夹。
+        destErr(`导出文件夹不可用：找不到这个文件夹。点「新建并导出」由 MineDeck 建好它再导出（只建最后一级，上一级文件夹要已经在），${isLinuxHost() ? "或者换一个已有的文件夹" : "或者点「浏览…」选一个已有的文件夹"}。
           <div class="tr-mkdir-row"><button type="button" class="btn sm" id="tr-mkdir">${icon("folder")} 新建并导出</button></div>`);
         $("#tr-mkdir").onclick = () => go(true);
       } else if (/导出(?:目录|文件夹)不可用/.test(e.message)) {
-        destErr(dest ? "导出文件夹不可用：这个位置不是一个文件夹，或者打不开。点「浏览…」另选一个文件夹，原因看「详情」。"
-          : "导出文件夹不可用：默认位置（程序数据文件夹里的 cache\\transfer）建不起来。点「浏览…」另选一个文件夹，原因看「详情」。");
+        const another = isLinuxHost() ? "请另填一个文件夹" : "点「浏览…」另选一个文件夹"; // Linux 上没有「浏览…」
+        destErr(dest ? `导出文件夹不可用：这个位置不是一个文件夹，或者打不开。${another}，原因看「详情」。`
+          : `导出文件夹不可用：默认位置（程序数据文件夹里的 ${isLinuxHost() ? "cache/transfer" : "cache\\transfer"}）建不起来。${another}，原因看「详情」。`);
         formErr(e);
       } else if (/导出(?:目录|文件夹)不能放在/.test(e.message)) destErr(esc(e.message));
       else formErr(e);
@@ -2332,7 +2501,7 @@ async function drawTransfer() {
     const fd = new FormData();
     fd.append("file", f);
     try {
-      const res = await fetch("/api/transfer/upload", { method: "POST", headers: { "X-Token": TOKEN() }, body: fd });
+      const res = await fetch("/api/transfer/upload", { method: "POST", headers: apiHeaders("POST", false), body: fd });
       const j = await res.json();
       if (!j.ok) throw new Error(j.error || "上传失败");
       if (stale(gen) || seq !== upSeq) return;
@@ -2385,9 +2554,9 @@ async function drawTransfer() {
         <label class="field full"><span>存放位置</span>
           <div class="row" style="gap:8px">
             <input type="text" id="tp-root" readonly style="flex:1;cursor:default;background:var(--surface-2)" aria-label="存放位置">
-            <button type="button" class="btn" id="tp-browse">${icon("folder")} 浏览…</button>
+            ${browseBtn(`<button type="button" class="btn" id="tp-browse">${icon("folder")} 浏览…</button>`)}
           </div>
-          <div class="hint">${s.full ? "完整模式：包里有核心，导入时不再下载。" : "瘦身包：导入时下载核心。"}</div></label>
+          <div class="hint">${isLinuxHost() ? ROOT_LINUX + "。" : ""}${s.full ? "完整模式：包里有核心，导入时不再下载。" : "瘦身包：导入时下载核心。"}</div></label>
       </div>
       <div class="eula-box">
         <label class="switch"><input type="checkbox" id="tp-eula"><span class="sw"></span>
@@ -2405,7 +2574,7 @@ async function drawTransfer() {
     }
     const trUpdateRoot = () => { $("#tp-root").value = trapRoot || app.serversRoot || "程序文件夹\\servers"; };
     trUpdateRoot();
-    $("#tp-browse").onclick = async () => {
+    if ($("#tp-browse")) $("#tp-browse").onclick = async () => { // Linux 上没有这颗（打不开选择框）
       try { const r = await api("/api/pickdir", { method: "POST" }); if (!stale(gen) && r.path) { trapRoot = r.path; trUpdateRoot(); } }
       catch (e) { toastErr("无法选择存放位置", e); }
     };
@@ -2728,7 +2897,7 @@ async function drawWizard() {
         <label class="field full"><span>存放位置</span>
           <div class="row" style="gap:8px">
             <input type="text" id="f-root" readonly style="flex:1;cursor:default;background:var(--surface-2)" aria-label="存放位置">
-            <button type="button" class="btn" id="f-browse">${icon("folder")} 浏览…</button>
+            ${browseBtn(`<button type="button" class="btn" id="f-browse">${icon("folder")} 浏览…</button>`)}
           </div>
           <div class="hint" id="f-path"></div>
         </label>
@@ -2793,12 +2962,14 @@ async function drawWizard() {
     const updateRoot = () => {
       $("#f-root").value = curRoot();
       const slug = clientSlug($("#f-name").value.trim());
+      // 路径分隔符跟着存放位置走（Linux 上是 /）；Linux 上没有「浏览」，说放在数据目录里
+      const sep = curRoot().includes("/") && !curRoot().includes("\\") ? "/" : "\\";
       $("#f-path").innerHTML = slug
-        ? `将创建于：<b>${esc(curRoot())}\\${esc(slug)}</b>${wiz.root ? "" : "（可点「浏览」改到其他盘）"}`
-        : `将创建于：<b>${esc(curRoot())}\\server-创建时的日期和时间</b>（比如 server-${stamp()}）。名称里没有英文字母或数字，文件夹就按创建时间起名；服务器在 MineDeck 里照样叫你起的名字。`;
+        ? `将创建于：<b>${esc(curRoot())}${sep}${esc(slug)}</b>${wiz.root ? "" : isLinuxHost() ? `（${ROOT_LINUX}）` : "（可点「浏览」改到其他盘）"}`
+        : `将创建于：<b>${esc(curRoot())}${sep}server-创建时的日期和时间</b>（比如 server-${stamp()}）。名称里没有英文字母或数字，文件夹就按创建时间起名；服务器在 MineDeck 里照样叫你起的名字。`;
     };
     $("#f-name").oninput = updateRoot;
-    $("#f-browse").onclick = async () => {
+    if ($("#f-browse")) $("#f-browse").onclick = async () => { // Linux 上没有这颗（打不开选择框）
       try { const r = await api("/api/pickdir", { method: "POST" }); if (gen === viewGen && r.path) { wiz.root = r.path; updateRoot(); toast("已选择：" + r.path); } }
       catch (e) { toastErr("无法选择存放位置", e); }
     };
@@ -3044,7 +3215,7 @@ function pendingPanel(box, out, inst, gen, { onChange, applyId = "t-pending-appl
       <div class="wc-note">${esc(it.note || "")}${it.size ? `（整合包标 ${fmtBytes(it.size)}）` : ""}
         ${(it.urls || []).filter(httpsOnly).map(u => ` <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">下载地址</a>`).join("")}</div>
       <div class="row pnd-acts" role="radiogroup" aria-label="没装上的文件 ${esc(it.path)} 的处理方式">
-        ${(it.options || ["skip", "local"]).filter(o => PND_ACT[o]).map(o =>
+        ${(it.options || ["skip", "local"]).filter(o => PND_ACT[o] && (o !== "local" || AUTH_META.local !== false)).map(o =>
           `<label class="pnd-opt"><input type="radio" name="pnd-${esc(it.id)}" value="${o}"><span>${PND_ACT[o]}</span></label>`).join("")}
       </div>
       <input type="text" class="pnd-local" placeholder="本地文件或文件夹的完整路径；填文件夹时按文件名匹配" aria-label="没装上的文件 ${esc(it.path)} 的本地文件或文件夹路径" hidden>
@@ -3247,8 +3418,12 @@ async function renderTaskPage(taskId) {
   let ended = false; // 已结束就不再轮询 / 重复提示（首轮即结束时旧逻辑仍会挂上轮询，成功提示弹两次）
   let built = false, label = null, lit = 0, stepState = [], lastSig = "", lastChange = Date.now();
   let panel = null; // 没装上的文件的处理面板（整合包导入完成后才有）
-  let lastT = null, isLocal = false; // 「打开所在文件夹」只在本机给（后端也只认本机）：/api/app 回来以后按最后一次的任务重画底栏
-  api("/api/app").then(a => { isLocal = a.local === true; if (isLocal && lastT && !stale(gen) && $("#t-foot")) paintFoot(lastT); }).catch(() => {});
+  let lastT = null, isLocal = false, isRemoteAdmin = false; // 「打开所在文件夹」只在本机给（后端也只认本机）；「下载交接包」仅给具备 remoteAdmin 权限的非本机会话
+  api("/api/app").then(a => {
+    isLocal = a.local === true;
+    isRemoteAdmin = a.remoteAdmin === true;
+    if ((isLocal || isRemoteAdmin) && lastT && !stale(gen) && $("#t-foot")) paintFoot(lastT);
+  }).catch(() => {});
   const stopPoll = () => { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } };
   const kindOf = t => Object.prototype.hasOwnProperty.call(TASK_KINDS, t.kind || "") ? TASK_KINDS[t.kind || ""] : TASK_KINDS[""]; // 不认识的 kind 按创建任务显示
   // 上面那一排：失败框、取消的说明、告警（「N 个文件待处理」处理完以后要跟着变，所以单独画，处置以后重新取一次任务再画）
@@ -3277,13 +3452,15 @@ async function renderTaskPage(taskId) {
   const paintFoot = t => {
     const K = kindOf(t), success = t.ended && !t.error, cancelled = t.ended && !!t.cancelled;
     const canEdit = t.ended && !success && formDrafts.has(taskId);
-    const openDir = success && K.openDir && t.result && isLocal;
+    const openDir = success && K.openDir && t.result && isLocal && !isLinuxHost(); // Linux 上打不开服务器上的文件夹
+    const dlTransfer = success && t.kind === "transfer-out" && t.result && !isLocal && isRemoteAdmin;
     // 导入整合包留下了没装上的文件的清单：服务器文件夹里的「导入待决清单.txt」，在处理面板上点了「跳过」的也还记在里面
     // （导入时就没装进来的那些列在上面的「没有装进来」告警里，不在这份清单里）。原版服没有插件 / 模组页，点了跳过以后
     // 详情页也不再提，给个打开服务器文件夹的按钮，导入完了也找得回来（A46）。只在本机（后端也只认本机）
-    const openList = success && panel && t.result && isLocal;
+    const openList = success && panel && t.result && isLocal && !isLinuxHost();
     $("#t-foot").innerHTML = `
       ${success ? `<a class="btn primary" href="${K.href(t.result, t)}">${icon("check")} ${esc(typeof K.go === "function" ? K.go(t) : K.go)}</a>` : ""}
+      ${dlTransfer ? `<a class="btn" id="t-dl-transfer" href="/api/transfer/download/${encodeURIComponent(taskId)}" download>${icon("download")} 下载交接包</a><span class="hint">远程下载缓存保留 24 小时</span>` : ""}
       ${openDir ? `<button type="button" class="btn" id="t-open-dir">${icon("folder")} 打开所在文件夹</button>` : ""}
       ${openList ? `<button type="button" class="btn" id="t-open-inst-dir" title="里面的「导入待决清单.txt」列着没装上的文件，处理时点了「跳过」的也在">${icon("folder")} 打开服务器文件夹</button>` : ""}
       ${canEdit ? `<button type="button" class="btn${cancelled ? " primary" : ""}" id="t-back-edit">${icon("arrowLeft")} 返回修改</button>` : ""}
@@ -3498,7 +3675,7 @@ function detailTabs(info) {
   const ext = [];
   if (window.MDGameChat && MDGameChat.applies(info)) ext.push(["gameai", "游戏内 AI"]);    // 第四阶段，见 gamechat.js
   if (window.MDCompanion && MDCompanion.applies(info)) ext.push(["companion", "AI 伙伴"]);  // 第七阶段，见 companion.js
-  if (window.MDMusic && MDMusic.applies(info.core)) ext.push(["music", "音乐共享"]);        // 第五阶段，见 music.js
+  if (window.MDMusic && MDMusic.applies(info.core) && !isLinuxHost()) ext.push(["music", "音乐共享"]); // Linux 上不开放（作者 12-16 定）        // 第五阶段，见 music.js
   if (ext.length) tabs.push({ id: "ext", label: "扩展", subs: ext });
   return tabs;
 }
@@ -3616,7 +3793,7 @@ async function renderDetail(name, path = "console") {
       <button class="btn${info.status === "stopped" ? " primary" : ""}" id="d-start" aria-label="启动 ${esc(name)}" ${info.status !== "stopped" ? "disabled" : ""}>${icon("play")} 启动</button>
       <button class="btn${info.status === "running" || info.status === "starting" ? " primary" : ""}" id="d-stop" aria-label="停止 ${esc(name)}" ${info.status === "stopped" || info.status === "stopping" ? "disabled" : ""}>${icon("stop")} 停止</button>
       <button class="btn" id="d-restart" aria-label="重启 ${esc(name)}" ${info.status !== "running" ? "disabled" : ""}>${icon("refresh")} 重启</button>
-      <button class="btn" id="d-dir" aria-haspopup="menu">${icon("folder")} 打开文件夹 ${icon("chevronDown")}</button>
+      ${isLinuxHost() ? "" : `<button class="btn" id="d-dir" aria-haspopup="menu">${icon("folder")} 打开文件夹 ${icon("chevronDown")}</button>`}
       <button class="btn ghost icon-only" id="d-more" title="更多操作" aria-label="更多操作 ${esc(name)}" aria-haspopup="menu">${icon("more")}</button>
       </div>
     </div>
@@ -3642,7 +3819,7 @@ async function renderDetail(name, path = "console") {
     el.innerHTML = k + `<span class="mono dh-addr-v" id="d-addr-v">${esc(addr)}</span>
       <button type="button" class="btn sm" id="d-addr-copy" aria-label="复制连接地址">${icon("copy")} 复制</button>
       ${ips.length > 1 ? `<button type="button" class="btn sm ghost" id="d-addr-ip" aria-haspopup="menu" aria-label="换一个 IP（本机有 ${ips.length} 个局域网 IP）">换一个 IP</button>` : ""}
-      <span class="dh-addr-note">${live ? "同一局域网的朋友在游戏里添加服务器时填这个" : "开服后朋友连这个地址"}</span>`;
+      <span class="dh-addr-note">${live ? "同一局域网的朋友在游戏里添加服务器时填这个" : "开服后朋友连这个地址"}${isLinuxHost() ? `；连不上时在服务器上放行 TCP ${port}（${esc(linuxFirewallCmds(port)[0])}，或用 firewall-cmd），云服务器还要在安全组里放行` : ""}</span>`;
     $("#d-addr-copy").onclick = e => copyFlash(e.currentTarget, addr, "已复制连接地址：" + addr);
     const sw = $("#d-addr-ip");
     if (sw) sw.onclick = () => dropMenu(sw, [{ header: "本机的局域网 IP（家用路由器下通常是 192.168 开头的）" },
@@ -3723,7 +3900,7 @@ async function renderDetail(name, path = "console") {
   placeToasts();
   // 各页跟着实时状态变的东西（保存条上「运行中要重启」的说明、「立即重启」、插件 / 模组页的停用删除能不能点……）登记在这里，轮询到状态就调
   const onStatus = [];
-  $("#d-dir").onclick = () => dropMenu($("#d-dir"), folderItems(lastCur));
+  if ($("#d-dir")) $("#d-dir").onclick = () => dropMenu($("#d-dir"), folderItems(lastCur)); // Linux 上没有这颗（打不开服务器上的文件夹）
   $("#d-more").onclick = () => dropMenu($("#d-more"), instMoreItems(lastCur, () => { location.hash = "#/instances"; }));
   $("#d-start").onclick = async () => {
     try { $("#d-start").disabled = true; await api(`/api/instances/${enc}/start`, { method: "POST" }); toast("正在启动，首次生成世界可能需要一两分钟"); refreshHead(); }
@@ -3877,7 +4054,7 @@ async function renderDetail(name, path = "console") {
         toast("编码已切换，对之后的新输出生效");
       } catch (e) { toastErr("无法切换控制台编码", e); }
     };
-    consoleES = new EventSource(`/api/instances/${encodeURIComponent(name)}/console?token=${TOKEN()}`);
+    consoleES = new EventSource(`/api/instances/${encodeURIComponent(name)}/console`);
     consoleES.onmessage = e => push(JSON.parse(e.data));
     consoleES.onerror = () => push("[MineDeck] 控制台连接中断，切换页面可重连");
     window.MDAssist?.banner($("#diag-slot"), name, gen);
@@ -4030,7 +4207,7 @@ async function renderDetail(name, path = "console") {
   } else if (view === "backups") {
     // 世界与备份 → 备份（可用性走查 R11、R15）：页顶写当前世界从哪来；备份放在哪、留几份写在这里（份数是全局设置，到「设置 → 存储位置」改）；
     // 运行中的「还原」旁边写明会先停服（以前写「要先停服」，回访走查 11-16 读成要自己先停），确认框里直接给「停止并还原」，一次确认做完
-    const appInfo = await api("/api/app").catch(() => ({ config: {} }));
+    const appInfo = await api("/api/app").catch(() => appFallback({ config: {} }));
     if (gen !== viewGen) return;
     const keep = (appInfo.config && appInfo.config.backupKeep) || 10, local = appInfo.local !== false;
     // 定时备份单独计数（后端 pruneBackups）：份数取 /api/app 顶层生效的值，没设过时 config 里没有这一项
@@ -4069,7 +4246,7 @@ async function renderDetail(name, path = "console") {
       // 不说一声的话，人会以为列出来的就在那里，点「打开」看到空文件夹还以为备份丢了（回访走查 11-16）
       const olds = [...new Set((list || []).filter(b => b.elsewhere && b.dir).map(b => b.dir))];
       const oldNote = olds.map(d => `<div class="bk-old">${icon("folder")}<span>另有 <b>${(list || []).filter(b => b.elsewhere && b.dir === d).length}</b> 份是改存放位置以前做的，还在原来的文件夹 <span class="mono">${esc(d)}</span>，照常能还原、删除</span>` +
-        (local ? `<button type="button" class="btn sm ghost" data-bk-open-old="${esc(d)}" aria-label="打开原来的备份文件夹 ${esc(d)}">${icon("folder")} 打开</button>` : "") + `</div>`).join("");
+        (local && !isLinuxHost() ? `<button type="button" class="btn sm ghost" data-bk-open-old="${esc(d)}" aria-label="打开原来的备份文件夹 ${esc(d)}">${icon("folder")} 打开</button>` : "") + `</div>`).join(""); // Linux 上打不开服务器上的文件夹
       body.innerHTML = `
         <div class="bk-now" id="bk-now">${icon("globe")}<span>${nowText}</span>${mapLink}</div>
         <div class="row" style="margin-bottom:10px;flex-wrap:wrap">
@@ -4078,7 +4255,7 @@ async function renderDetail(name, path = "console") {
         </div>
         <div class="bk-where" id="bk-where">
           <span>${olds.length ? "新的备份放在" : "备份放在"} <span class="mono" id="bk-dir">${esc(info.backupDir || "")}</span></span>
-          ${local && info.backupDir ? `<button type="button" class="btn sm ghost" id="bk-open">${icon("folder")} 打开</button>` : ""}
+          ${local && info.backupDir && !isLinuxHost() ? `<button type="button" class="btn sm ghost" id="bk-open">${icon("folder")} 打开</button>` : ""}
           <span class="sep">·</span><span id="bk-keep" title="手动备份包括「立即备份世界」和还原前自动留的那份；定时备份是定时任务做的备份（标签「定时」）。两类分开计数，互不挤占。">手动备份保留最近 <b>${keep}</b> 份，定时备份保留最近 <b>${skeep}</b> 份（所有服务器共用）</span>
           <a class="quiet-link" href="#/settings/storage" id="bk-keep-link">到左下角软件「设置 → 存储位置」里改</a>
         </div>
@@ -4187,8 +4364,8 @@ async function renderDetail(name, path = "console") {
       const what = dir === "plugins" ? "插件" : dir === "mods" ? "模组" : label;
       $("#ad-h").textContent = `已安装的${what}`;
       $("#ad-count").textContent = mods.length ? `${dir} 文件夹里共 ${mods.length} 个${off ? `，${off} 个已停用` : ""}` : "";
-      $("#ad-note").textContent = (mods.length ? `停用是把文件改名成 .jar.disabled，服务器不再加载它，随时能启用；删除是把文件移进服务器文件夹里的 .minedeck\\已删除\\${dir}，想要回来就从那里挪回 ${dir} 文件夹。改动在下次启动时生效。` : "") +
-        (label === "插件和模组" ? `${mods.length ? " " : ""}plugins 文件夹里的插件没有列在这里，可以用页头的「打开文件夹 → 插件」查看。` : "");
+      $("#ad-note").textContent = (mods.length ? `停用是把文件改名成 .jar.disabled，服务器不再加载它，随时能启用；删除是把文件移进服务器文件夹里的 ${modTrashPath(dir)}，想要回来就从那里挪回 ${dir} 文件夹。改动在下次启动时生效。` : "") +
+        (label === "插件和模组" ? `${mods.length ? " " : ""}plugins 文件夹里的插件没有列在这里${isLinuxHost() ? "。" : "，可以用页头的「打开文件夹 → 插件」查看。"}` : ""); // Linux 上页头没有「打开文件夹」
       $("#ad-list").innerHTML = mods.length ? `<div class="group has-ico">${mods.map(m => {
         const t = titleOf(m);
         return `<div class="row-item ad-item${m.disabled ? " off" : ""}" data-file="${esc(m.file)}"><div class="ri-head"><span class="ri-ico">${icon(info.kind === "proxy" || MDModCart.nounOf(info.core) === "插件" ? "plug" : "package")}</span>
@@ -4232,14 +4409,14 @@ async function renderDetail(name, path = "console") {
     const deleteOne = async b => {
       const file = b.dataset.adDel, m = mods.find(x => x.file === file);
       const ok = await confirmModal({ title: `删除「${m ? titleOf(m) : file}」？`, danger: true, icon: "trash", okText: "删除",
-        body: `会把 <span class="mono">${esc(file)}</span> 从 ${esc(dir)} 文件夹移进服务器文件夹里的 <span class="mono">.minedeck\\已删除\\${esc(dir)}</span>，不会直接删掉。想要回来，从那里挪回 ${esc(dir)} 文件夹就行。` });
+        body: `会把 <span class="mono">${esc(file)}</span> 从 ${esc(dir)} 文件夹移进服务器文件夹里的 <span class="mono">${esc(modTrashPath(dir))}</span>，不会直接删掉。想要回来，从那里挪回 ${esc(dir)} 文件夹就行。` });
       if (!ok || stale(gen)) return;
       b.disabled = true; b.dataset.busy = "1";
       try {
         const r = await api(`${modsApi}/delete`, { method: "POST", body: { file } });
-        const local = await api("/api/app").then(a => a.local !== false).catch(() => true); // 从局域网打开时打不开主机上的文件夹
+        const local = await api("/api/app").then(a => a.local !== false).catch(() => appFallback().local); // 从局域网打开时打不开主机上的文件夹（这次没取到时照启动时的）
         toast(`已删除 ${file}：移进了服务器文件夹里的 ${r.movedTo}`, false, undefined, {
-          actions: local && r.dir ? [{ label: "打开文件夹", aria: `打开放删除文件的文件夹 ${name}`,
+          actions: local && r.dir && !isLinuxHost() ? [{ label: "打开文件夹", aria: `打开放删除文件的文件夹 ${name}`, // Linux 上打不开服务器上的文件夹
             onClick: () => api(`/api/instances/${enc}/opendir?sub=${encodeURIComponent(r.dir)}`, { method: "POST" }).catch(e => toastErr("无法打开文件夹", e)) }] : [],
         });
       } catch (e) { toastErr(`无法删除 ${file}`, e); }
@@ -4254,7 +4431,7 @@ async function renderDetail(name, path = "console") {
 
   } else if (view === "common") {
     if (info.kind === "proxy") {
-      body.innerHTML = `<div class="sub">代理端的监听端口和后端服务器列表在配置文件里：Velocity 是 velocity.toml，Waterfall 是 config.yml，第一次启动后生成。用「打开文件夹」修改。</div>`;
+      body.innerHTML = `<div class="sub">代理端的监听端口和后端服务器列表在配置文件里：Velocity 是 velocity.toml，Waterfall 是 config.yml，第一次启动后生成。${isLinuxHost() ? "在服务器上直接编辑。" : "用「打开文件夹」修改。"}</div>`; // Linux 上页头没有「打开文件夹」
       return;
     }
     let data;
@@ -4464,9 +4641,10 @@ async function renderDetail(name, path = "console") {
     await MDCompanion.render(body, info, gen);
 
   } else if (view === "jvm") {
-    const appInfo = await api("/api/app").catch(() => ({ ramMb: 8192, availRamMb: 4096 }));
+    const appInfo = await api("/api/app").catch(() => appFallback({ ramMb: 8192, availRamMb: 4096 }));
     if (gen !== viewGen) return;
     const maxMem = Math.max(2048, appInfo.ramMb - 2048), local = appInfo.local !== false;
+    const linux = isLinuxHost(); // 平台用启动时取到的（这次 /api/app 失败时不退回 Windows 的说法）
     const aikarsFlags = xmxMb => {
       const big = xmxMb >= 12288;
       return ["-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled", "-XX:MaxGCPauseMillis=200",
@@ -4494,7 +4672,7 @@ async function renderDetail(name, path = "console") {
           <div class="jm-fact"><span class="jm-k">Java</span><span class="jm-v" id="jm-java-now">Java ${info.javaMajor}${info.javaMissing ? ` <span class="tag warn">找不到</span>` : ""}</span></div>
           <div class="jm-fact jm-dir"><span class="jm-k">服务器文件夹</span><span class="jm-v"><span class="mono" id="jm-dir">${esc(info.dir)}</span>
             <button type="button" class="btn sm ghost" id="jm-dir-copy" aria-label="复制服务器文件夹的路径">${icon("copy")} 复制</button>
-            ${local ? `<button type="button" class="btn sm ghost" id="jm-dir-open" aria-label="打开服务器文件夹">${icon("folder")} 打开</button>` : ""}</span></div>
+            ${local && !linux ? `<button type="button" class="btn sm ghost" id="jm-dir-open" aria-label="打开服务器文件夹">${icon("folder")} 打开</button>` : ""}</span></div>
         </div>
         <div class="field" id="jm-mem-mount"></div>
         <label class="field"><span>自定义 JVM 参数</span><div class="hint">每行一个，或用空格分隔；-Xmx、-Xms 由上面的内存自动生成，不在这里填。</div>
@@ -4514,7 +4692,7 @@ async function renderDetail(name, path = "console") {
           <select id="jm-java" aria-label="这台服务器用的 Java" aria-describedby="jm-java-hint"><option value="">加载中…</option></select>
           <div class="hint" id="jm-java-hint">新建时已按 Minecraft 版本选好（1.20.1 用 Java 17，1.21 用 21，26.1 起用 25）。整合包要求其他版本时在这里换，和上面的设置一起保存，下次启动生效。本机没有的版本，保存时会先下载一份。</div>
         </label>
-        <div class="hint" style="margin-bottom:14px">自己启动时双击服务器文件夹里的 run.bat（与这里的设置是同一份）。</div>
+        <div class="hint" style="margin-bottom:14px">${linux ? "自己启动时在服务器文件夹里运行 ./run.sh（与这里的设置是同一份）。" : "自己启动时双击服务器文件夹里的 run.bat（与这里的设置是同一份）。"}</div>
         ${saveBar("保存", liveBarNote())}
       </div>`;
     $("#jm-dir-copy").onclick = e => copyFlash(e.currentTarget, info.dir, "已复制服务器文件夹的路径");
@@ -4898,16 +5076,21 @@ async function renderPolicyTab(body, name, gen, appInfo) {
 }
 
 /* ---------- 视图：联机穿透 ---------- */
-/* 第一次跑樱花隧道前要自己放 frpc（樱花没有稳定的下载直链，见 tunnel/providers.go 的 natfrpProvider.EnsureFrpc）：
-   写成能照着做的几步（可用性走查 R18）。base 是程序数据文件夹（/api/app 的 base），拿不到时写成相对的说法 */
-function natfrpFrpcSteps(base) {
-  const dir = base ? `${base}\\runtimes\\frpc\\natfrp` : "程序数据文件夹里的 runtimes\\frpc\\natfrp";
-  return `<details class="tun-frpc" data-frpc-steps><summary>第一次用樱花：先把 frpc 放好（只要一次）</summary><ol>
-    <li>登录 <a href="https://www.natfrp.com" target="_blank" rel="noopener">樱花（SakuraFrp）</a>的管理面板，打开「软件下载」。</li>
-    <li>下载 frpc 的 Windows amd64 版，得到一个 .exe 文件（下到的是压缩包就先解压）。</li>
-    <li>把这个 exe 放进 <code>${esc(dir)}</code>，文件名用 frpc.exe 或 frpc_windows_amd64.exe 都行。</li>
-    <li>回到这里点「启动」。放过以后又不见了的，多半是被杀毒软件删了，到 Windows 安全中心的「保护历史记录」里恢复。</li>
-  </ol><div class="hint">OpenFrp 和自己的 frps 用的 frpc，MineDeck 会自己下载，不用管。</div></details>`;
+/* 樱花的 frpc（PR #37 起由 MineDeck 按这台电脑的系统从樱花官方自动下载，见 tunnel/providers.go）：说法同新界面
+   「设置 → 内网穿透」的 frpcStepsTip。info 是 /api/app 的结果：base 是程序数据文件夹，拿不到时写成相对的说法；
+   Linux 上没有安全软件隔离文件这回事，「无故消失」那句换成重新启动会重新下载 */
+function natfrpFrpcSteps(info) {
+  const linux = isLinuxHost(); // 平台用启动时取到的：这一页的 /api/app 没取到（info 为 null）时也不退回 Windows 的说法
+  const base = (info && info.base) || "";
+  const sep = linux || (base.includes("/") && !base.includes("\\")) ? "/" : "\\";
+  const sub = ["runtimes", "frpc", "natfrp"].join(sep);
+  const dir = base ? base.replace(/[\\/]+$/, "") + sep + sub : `程序数据文件夹里的 ${sub}`;
+  return `<details class="tun-frpc" data-frpc-steps><summary>frpc 由 MineDeck 自动下载</summary><ul>
+    <li>启动樱花穿透的隧道时，MineDeck 会按这台电脑的系统从樱花官方下载 frpc，并核对官方给出的校验值，无需自己下载。</li>
+    <li>樱花发布新版本后，下次启动隧道时自动更换；未能更换时继续使用原来的，原因写在隧道日志中。</li>
+    <li>自动下载一直不成功时，可按隧道日志中写明的文件名，从樱花管理面板的「软件下载」下载后放入 <code>${esc(dir)}</code>。</li>
+    <li>${linux ? "若文件无故消失，重新启动隧道时会重新下载。" : "若文件无故消失，多为安全软件误拦截，可在保护历史记录中恢复。"}</li>
+  </ul><div class="hint">OpenFrp 与自建 frps 所需的 frpc 同样由 MineDeck 自动下载。</div></details>`;
 }
 
 async function renderTunnels() {
@@ -4916,7 +5099,6 @@ async function renderTunnels() {
   [insts, appInfo] = await Promise.all([api("/api/instances").catch(() => []), api("/api/app").catch(() => null)]);
   if (stale(gen)) return;
   if (!Array.isArray(insts)) insts = [];
-  const base = (appInfo && appInfo.base) || "";
   Main().innerHTML = pageHead("内网穿透",
     "把这台电脑上的服务器映射到公网，不在同一网络的朋友也能连。服务商可选 OpenFrp、樱花穿透（SakuraFrp），或自己的 frps。",
     `<button class="btn primary" id="tn-toggle" aria-expanded="false" aria-controls="tn-form">${icon("plus")} 添加隧道</button>`, "", "", "tun-summary") + `
@@ -4959,7 +5141,7 @@ async function renderTunnels() {
     $("#tn-cred-label").textContent = { openfrp: "用户密钥（个人中心复制）", natfrp: "访问密钥", custom: "auth token（frps 未设可留空）" }[p];
     $("#tn-help").innerHTML = {
       openfrp: `先到 <a href="https://console.openfrp.net" target="_blank">OpenFrp 控制台</a> 新建一条 TCP 隧道，本地端口填这台服务器的端口。然后把隧道 ID 填到下面，用户密钥在控制台的「个人中心」里复制。`,
-      natfrp: `先到 <a href="https://www.natfrp.com" target="_blank">SakuraFrp</a> 新建一条隧道，把访问密钥和隧道 ID 复制到下面。${natfrpFrpcSteps(base)}`,
+      natfrp: `先到 <a href="https://www.natfrp.com" target="_blank">SakuraFrp</a> 新建一条隧道，把访问密钥和隧道 ID 复制到下面。${natfrpFrpcSteps(appInfo)}`,
       custom: `填你自己的 frps 的地址、端口和 token。公网远程端口是朋友连进来用的端口，本地端口是这台服务器的端口。`,
     }[p];
   };
@@ -5043,7 +5225,7 @@ async function renderTunnels() {
     // 跑起来拿到地址后不再显示（后端在 frpc 起来时也会清掉）。「这次连上了没有」看 online（Codex 复审发现）
     const err = !t.credBroken && t.lastError && !(t.running && t.online) ? t.lastError : "";
     const a = tunAddr(t);
-    const state = t.credBroken ? warnSpan("凭据无法解开，请删除后重新添加", "凭据加密绑定当前电脑和 Windows 用户，换了就解不开")
+    const state = t.credBroken ? warnSpan("凭据无法解开，请删除后重新添加", isLinuxHost() ? "凭据" + KEY_LINUX : "凭据加密绑定当前电脑和 Windows 用户，换了就解不开")
       : err ? warnSpan(t.running ? "连接出错" : "上次出错")
       : t.running && !t.online ? `<span class="jp">连接中…</span>` : "";
     // 第二行：公网地址（带复制）和跟随状态，停着、没连上过也写清楚
@@ -5172,7 +5354,7 @@ async function renderTunnels() {
       box.style.display = "";
       box.innerHTML = `<div class="tlog-empty">还没有日志。启动这条隧道以后，frpc 的输出会显示在这里。</div>`;
       let first = true;
-      consoleES = new EventSource(`/api/tunnels/${id}/console?token=${TOKEN()}`);
+      consoleES = new EventSource(`/api/tunnels/${id}/console`);
       consoleES.onmessage = e => {
         if (first) { first = false; box.textContent = ""; }
         box.textContent += JSON.parse(e.data) + "\n";
@@ -5335,19 +5517,20 @@ const SETTINGS_SECTIONS = [
 
 async function renderSettings(section) {
   const gen = viewGen;
-  if (!SETTINGS_SECTIONS.some(s => s.id === section)) section = "appearance";
+  let sections = AUTH_META.headless ? SETTINGS_SECTIONS.filter(s => s.id !== "startup") : SETTINGS_SECTIONS;
+  if (!sections.some(s => s.id === section)) section = "appearance";
   // 壳（标题 + 左导航）常驻：切分区只换右侧 body 并播局部入场动效，不整页重建、导航不闪不跳。
   // #set-body 仅存在于设置视图内，可据此判断壳是否已挂载。
   // 不套独立居中容器（旧 .settings-page 令标题与其他页错位、导航随内容横跳），直接落在全站内容列上
   if (!$("#set-body")) {
     Main().innerHTML = pageHead("设置", "", "", "", "", "set-eyebrow") + `
       <div class="settings-layout">
-        <nav class="settings-nav" aria-label="设置分区">${SETTINGS_SECTIONS.map(s => `
+        <nav class="settings-nav" aria-label="设置分区">${sections.map(s => `
           <a class="set-nav" data-sec="${s.id}" href="#/settings/${s.id}"><span class="sn-ico">${icon(s.icon)}</span>${s.label}${s.id === "about" ? `<i class="nav-dot" id="set-about-dot" hidden aria-hidden="true"></i>` : ""}</a>`).join("")}</nav>
         <div class="settings-body" id="set-body"><div class="sub">加载中…</div></div>
       </div>`;
   }
-  $("#set-eyebrow").innerHTML = `设置<span class="sep">/</span>${esc(SETTINGS_SECTIONS.find(s => s.id === section).label)}`;
+  $("#set-eyebrow").innerHTML = `设置<span class="sep">/</span>${esc(sections.find(s => s.id === section).label)}`;
   document.querySelectorAll(".set-nav").forEach(a => {
     const on = a.dataset.sec === section;
     a.classList.toggle("cur", on);
@@ -5358,6 +5541,9 @@ async function renderSettings(section) {
   let info;
   try { info = await api("/api/app"); } catch (e) { if (!stale(gen)) body.innerHTML = errBox("无法读取设置", e); return; }
   if (stale(gen)) return; // 快速连点分区时，先发后至的旧响应不得覆盖当前分区
+  const startupNav = document.querySelector('.set-nav[data-sec="startup"]');
+  if (startupNav) startupNav.hidden = !!info.headless;
+  if (info.headless && section === "startup") section = "about";
   syncUpdateDot(info);
   ({ appearance: setAppearance, download: setDownload, storage: setStorage, java: setJava, remote: setRemote, notify: setNotify, ai: setAI, startup: setStartup, about: setAbout }[section])(body, info);
   playClass(body, "sec-enter"); // 只动被替换的分区内容（上移 4px 淡入）
@@ -5387,7 +5573,7 @@ function setAppearance(body) {
   const draw = () => {
     const a = Appearance.get();
     const theme = document.documentElement.dataset.theme;
-    body.innerHTML = settingsHead("主题模式", "「跟随系统」会随 Windows 的浅色 / 深色设置自动切换。") +
+    body.innerHTML = settingsHead("主题模式", "「跟随系统」会随系统的浅色 / 深色设置自动切换。") +
       `<div class="seg" role="radiogroup" aria-label="主题模式">${["auto", "light", "dark"].map(m =>
         `<button type="button" role="radio" aria-checked="${a.mode === m}" class="${a.mode === m ? "on" : ""}" data-mode="${m}">${icon(MODE_ICON[m])}${MODE_LABEL[m]}</button>`).join("")}</div>` +
       settingsHead("配色方案", "点一下，整个界面都会换。") +
@@ -5440,8 +5626,8 @@ function setStartup(body, info) {
 
 /* CurseForge API Key 只写不读（后端只告诉 cfKeySet）：已设置时输入框留空、占位写「已设置」，旁边给「清除」；
    存着的 Key 解不开（换了电脑或 Windows 用户）时提示重填，也可以直接清除 */
-const cfKeySub = k => k.broken ? `<span class="warn-text">${icon("warn")} 密钥无法解开，可能换了电脑或 Windows 用户，请重新填写</span>`
-  : "加密保存在这台电脑上。换电脑或换 Windows 用户后需要重填";
+const cfKeySub = k => k.broken ? `<span class="warn-text">${icon("warn")} 密钥无法解开，${isLinuxHost() ? "可能换了机器或 secret.key 丢失" : "可能换了电脑或 Windows 用户"}，请重新填写</span>`
+  : isLinuxHost() ? KEY_LINUX : "加密保存在这台电脑上。换电脑或换 Windows 用户后需要重填";
 const cfKeyHolder = k => k.set ? "已设置（留空不修改）" : "粘贴 API Key";
 
 /* — 下载与网络 — 下载源是一组单选行（选中行右侧打勾，点选即时生效）；API Key 是单字段保存 */
@@ -5505,10 +5691,12 @@ function setDownload(body, info) {
 }
 
 /* — 存储位置 — */
-function storageRow(ico, title, path, desc, pick) { // 三行都有「打开」「更改…」：名字带上是哪个目录
+function storageRow(ico, title, path, desc, pick) { // 三行都有「打开」「更改…」：名字带上是哪个目录；Linux 上这两颗都不出（作者 12-16 定）
+  const linux = isLinuxHost();
   return riRow({ ico, title, sub: esc(desc), key: path || "", right: `
-      <button class="btn sm" data-open="${esc(path || "")}" aria-label="打开${esc(title)}">${icon("folder")} 打开</button>
-      ${pick ? `<button class="btn sm" data-pick="${pick}" aria-label="更改${esc(title)}…">更改…</button>
+      ${linux ? "" : `<button class="btn sm" data-open="${esc(path || "")}" aria-label="打开${esc(title)}">${icon("folder")} 打开</button>`}
+      ${pick && !linux ? `<button class="btn sm" data-pick="${pick}" aria-label="更改${esc(title)}…">更改…</button>` : ""}
+      ${pick ? `
       <button class="btn sm ghost icon-only" data-reset="${pick}" title="恢复默认文件夹" aria-label="恢复默认的${esc(title)}">${icon("refresh")}</button>` : ""}` });
 }
 /* 存储位置（R15、R16、R20、U29）：
@@ -5562,11 +5750,11 @@ function setStorage(body, info) {
       group(
         storageRow("server", "服务器存放文件夹", info.serversRoot, "新的服务器会建在这个文件夹里，一台一个子文件夹。中文名字不会直接用作文件夹名。", "servers") +
         storageRow("package", "备份存放文件夹", info.backupsRoot, "所有备份都放在这里，每台服务器一个子文件夹：开着、停着时做的，手动的、定时的都是。", "backups") +
-        storageRow("folder", "程序数据文件夹", info.base, "程序、下载的 Java 和缓存都在这里。整个文件夹可以一起复制走。", ""),
+        storageRow("folder", "程序数据文件夹", info.base, isLinuxHost() ? "配置、下载的 Java 和缓存都在这里。" : "程序、下载的 Java 和缓存都在这里。整个文件夹可以一起复制走。", ""), // Linux 上程序可能装在别处、搬家要重装服务（同新界面 DESC_BASE_LINUX）
         { ico: true }) +
       (same ? `<div class="warn-card" id="st-same" role="status"><div class="wc-title">${icon("warn")} 服务器和备份放在了同一个文件夹</div>
         <div class="wc-note">这样也能用，但备份会和服务器文件夹混在一起，不好找；硬盘坏了，服务器和备份会一起没了。建议给备份另选一个文件夹，最好在另一块硬盘上。</div></div>` : "") +
-      `<div class="hint">更改存放文件夹只能在这台电脑上操作；用手机远程管理时，需要到主机上更改。</div>` +
+      `<div class="hint">${isLinuxHost() ? "Linux 版的服务器和备份放在数据目录里。" : "更改存放文件夹只能在这台电脑上操作；用手机远程管理时，需要到主机上更改。"}</div>` +
       settingsHead("备份保留份数", "手动备份和定时备份分开计数，各留各的份数，互不挤占。") +
       group(riRow({ ico: "camera", title: "每台服务器保留几份手动备份",
         attrs: `id="set-backup-keep" title="管手动备份：「立即备份世界」和 AI 助手做的备份，以及还原前自动留的那份。定时任务做的备份按下一项计数。"`,
@@ -5617,15 +5805,21 @@ async function setJava(body, info) {
   try { javas = await api("/api/javas"); } catch {}
   if (gen !== viewGen) return;
   const isLocal = !info || info.local !== false;
+  const canManage = !info || (info.canManage ?? info.local) !== false;
+  // Java 程序的名字同后端 java.exeName：只有 Windows 上是 java.exe（平台不明时照 Windows）
+  const unixJava = !!info && !!info.platform && info.platform !== "windows";
+  const javaAddSub = unixJava ? "粘贴 java 或 JDK 文件夹的路径" : "粘贴 java.exe 或 JDK 文件夹的路径";
+  const javaAddPh = !unixJava ? "如 C:\\Program Files\\Java\\jdk-21\\bin\\java.exe"
+    : info.platform === "linux" ? "如 /usr/lib/jvm/java-21-openjdk-amd64/bin/java" : "如 /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin/java";
   const portList = javas.portable || [];
   const incList = (javas.incomplete || []).filter(m => !portList.some(j => j.major === m));
   const portRows = [
     ...portList.map(j => riRow({ ico: "package", title: `便携 Java ${j.major}`,
       sub: "MineDeck 单独下载的运行时。卸载只删这一套，不动系统里的 Java；有服务器正在用或还配着它时会拦下。",
-      right: isLocal ? `<button type="button" class="btn sm ghost" data-rm-java="${j.major}" aria-label="卸载便携 Java ${j.major}">卸载</button>` : "" })),
+      right: canManage ? `<button type="button" class="btn sm ghost" data-rm-java="${j.major}" aria-label="卸载便携 Java ${j.major}">卸载</button>` : "" })),
     ...incList.map(m => riRow({ ico: "package", title: `便携 Java ${m}（残留）`,
       sub: "上次下载或卸载没走完留下的文件夹，不能直接用于开服，可点右侧清理。",
-      right: isLocal ? `<button type="button" class="btn sm ghost" data-rm-java="${m}" data-inc="1" aria-label="清理残留的便携 Java ${m}">清理</button>` : "" })),
+      right: canManage ? `<button type="button" class="btn sm ghost" data-rm-java="${m}" data-inc="1" aria-label="清理残留的便携 Java ${m}">清理</button>` : "" })),
   ];
   body.innerHTML = head +
     group(
@@ -5634,8 +5828,8 @@ async function setJava(body, info) {
       ((javas.scanned || []).length ? javas.scanned.map(j => riRow({ ico: "coffee", titleHTML: `Java ${j.major} <span class="badge">${esc(j.version)}</span>`, key: j.path })).join("")
         : riRow({ ico: "coffee", title: "本机已安装的 Java", sub: "尚未发现，点下方「重新扫描」或手动添加" })),
       { ico: true }) +
-    group(riRow({ ico: "plus", title: "手动添加", sub: "粘贴 java.exe 或 JDK 文件夹的路径",
-      field: `<input type="text" id="java-path" placeholder="如 C:\\Program Files\\Java\\jdk-21\\bin\\java.exe" aria-label="Java 路径"><button class="btn" id="java-add">添加</button>` }), { ico: true }) +
+    group(riRow({ ico: "plus", title: "手动添加", sub: javaAddSub,
+      field: `<input type="text" id="java-path" placeholder="${esc(javaAddPh)}" aria-label="Java 路径"${isLocal ? "" : " disabled"}><button class="btn" id="java-add"${isLocal ? "" : " disabled"}>添加</button>` }), { ico: true }) +
     `<div class="row" style="margin-top:12px"><button class="btn" id="java-scan">${icon("refresh")} 重新扫描本机 Java</button></div>`;
   body.querySelectorAll("[data-rm-java]").forEach(b => b.onclick = async () => {
     const major = Number(b.dataset.rmJava), isInc = b.dataset.inc === "1";
@@ -5672,22 +5866,74 @@ async function setJava(body, info) {
 const lanIPRank = ip => /^192\.168\./.test(ip) ? 0 : /^10\./.test(ip) ? 1 : /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ? 2 : /^169\.254\./.test(ip) ? 4 : 3;
 function setRemote(body, info) {
   const lanPort = info.port || location.port || "27333"; // 实际监听端口（被占用时会随机化）
-  const fwCmd = `netsh advfirewall firewall add rule name="MineDeck" dir=in action=allow protocol=TCP localport=${lanPort}`;
+  const isHeadless = !!info.headless;
+  // 放行防火墙的命令，一条一个复制键。Linux 上 ufw 和 firewalld 两条是二选一：分成两块、各自复制，免得一起粘进终端两套都改
+  const fwBlock = (id, label, cmd, aria) => `<div class="copy-block" id="${id}"><div class="copy-block-h"><span>${label}</span><button type="button" class="btn sm" id="${id}-copy" data-copy-exact="${errRawAttr(cmd)}" data-copy-msg="已复制防火墙命令" aria-label="${aria}">${icon("copy")} 复制命令</button></div><pre class="copy-block-pre" tabindex="0">${esc(cmd)}</pre></div>`;
+  const [ufwCmd, firewalldCmd] = linuxFirewallCmds(lanPort);
+  const fwHtml = isHeadless
+    ? `<div id="lan-fw"><div class="hint">Linux 若启用了防火墙，用下面任一条命令放行端口（按用的防火墙选一条，不用两条都运行）；云服务器还要在安全组里放行。</div>`
+      + fwBlock("lan-fw-ufw", "用 ufw 的（Ubuntu、Debian 常见）", ufwCmd, "复制 ufw 的放行命令")
+      + fwBlock("lan-fw-firewalld", "用 firewalld 的（CentOS、Rocky、Fedora 常见）", firewalldCmd, "复制 firewalld 的放行命令") + `</div>`
+    : fwBlock("lan-fw", "还是打不开的话，用管理员身份在 CMD 里运行这条命令，放行防火墙。",
+      `netsh advfirewall firewall add rule name="MineDeck" dir=in action=allow protocol=TCP localport=${lanPort}`, "复制防火墙命令");
   const ips = rankIPs(info.ips);
   // 开关点了即时保存（开启前必须先有访问密码，后端也会拒绝）。监听地址只在程序启动时绑定：
   // 开启要重启程序才生效，和这次启动不一致时常驻提示；关闭即时生效（后端不再放行局域网的请求）
   const on = !!info.config.listenLan;
   const live = info.lanActive ?? on; // 这次启动是否已监听在局域网上
+  const listenMode = String(info.effectiveListenMode || info.listenMode || "");
+  const localPort = Number(info.localPort) || 0;
+  const trustedProxies = Array.isArray(info.config && info.config.trustedProxies) ? info.config.trustedProxies : [];
+  const keyFileError = String(info.keyFileError || "");
+  const isSwitchLocked = isHeadless && (!!info.remoteSwitchLocked || listenMode === "public" || trustedProxies.length > 0 || localPort > 0);
+  const needCurPw = isHeadless && info.local === false && !!info.lanSet;
+  const secNotice = (isHeadless && (!on && !live || listenMode === "local"))
+    ? `<div class="set-note">${icon("shield")}<span>当前仅监听本机回环地址，外部设备无法直连。</span></div>`
+    : info.https
+      ? `<div class="set-note">${icon("shield")}<span>已启用 HTTPS 加密传输${listenMode === "public" ? "（公网访问模式）" : ""}。</span></div>`
+      : (isHeadless && (on || live || listenMode === "lan")
+        ? `<div class="set-note">${icon("info")}<span>当前为局域网明文 HTTP（仅限私网 IP），请在可信局域网内使用。</span></div>`
+        : "");
+  const weakNotice = (isHeadless && info.weakPassword)
+    ? `<div class="set-note">${icon("warn")}<span>当前访问密码较弱，建议尽快修改为 12 位以上强密码。</span></div>`
+    : "";
+  const keyNotice = keyFileError
+    ? `<div class="set-note" id="lan-key-err" title="${esc(keyFileError)}">${icon("warn")}<span>主密钥文件（secret.key）权限或读取异常，已保存的 API Key 与穿透令牌暂无法读写；请检查数据文件夹下 secret.key 的属主与 0600 权限。</span></div>`
+    : "";
+  const switchRow = isSwitchLocked
+    ? riRow({
+        ico: "lock",
+        title: listenMode === "public" ? "远程访问已开启（公网模式）" : listenMode === "lan" ? "远程访问已开启（反代局域网模式）" : "远程访问由反向代理接管",
+        sub: "已配置可信反向代理或公网模式，不能在网页中开关；请在服务器命令行执行 minedeck config 修改并执行 sudo systemctl restart minedeck 重启服务生效。",
+        right: `<span class="badge">由命令行管理</span>`,
+      })
+    : riRow({ ico: "phone", title: "开启手机远程管理", sub: "手机和这台电脑连在同一个 Wi-Fi 或路由器下，就能打开管理页",
+        right: `<label class="switch"><input type="checkbox" id="lan-on" ${on ? "checked" : ""} aria-label="开启手机远程管理"><span class="sw"></span></label>` });
+  const pwSub = isHeadless
+    ? (info.lanSet ? "已设置；要修改就输入新密码后保存（至少 12 个字符，最长 72 字节）" : "开启手机远程管理前必须先设置（至少 12 个字符，最长 72 字节）")
+    : (info.lanSet ? "已设置；要修改就输入新密码后保存（最长 72 字节）" : "开启手机远程管理前必须先设置（最长 72 字节）");
+  const certState = info.https
+    ? (localPort > 0 ? "由反向代理终止 TLS" : info.tlsSelfSigned ? "已启用自签证书" : "已配置自定义证书")
+    : "未启用（明文 HTTP）";
+  const cliGroup = isHeadless ? group(
+    riRow({ ico: "globe", title: "监听模式", sub: listenMode === "public" ? "公网 HTTPS" : listenMode === "lan" ? "局域网（仅私网 IP）" : "仅本机（127.0.0.1）" }) +
+    riRow({ ico: "shield", title: "HTTPS 证书", sub: certState }) +
+    riRow({ ico: "link", title: "可信反向代理", sub: trustedProxies.length ? trustedProxies.join(", ") : (localPort > 0 || listenMode === "public" ? "已配置" : "未配置") }) +
+    (keyFileError ? riRow({ ico: "key", title: "主密钥文件", sub: "读取异常", attrs: `title="${esc(keyFileError)}"` }) : ""),
+    { ico: true }) : "";
   // 页顶先指路：这里是用手机管 MineDeck 的，不是让朋友进游戏的（以前的名字「允许局域网访问」像是后者，可用性走查 U01、U20）
   body.innerHTML = settingsHead("手机远程管理", "用手机、平板或别的电脑的浏览器打开 MineDeck 的管理页，需要访问密码；开启后重启程序生效。") +
     `<div class="set-note" id="lan-not-game">${icon("info")}<span>让朋友进游戏的地址在服务器页上（每台服务器的页头和卡片上的「连接地址」），不在这里。<a href="#/instances">去服务器页</a></span></div>` +
+    secNotice + weakNotice + keyNotice +
     group(
-      riRow({ ico: "phone", title: "开启手机远程管理", sub: "手机和这台电脑连在同一个 Wi-Fi 或路由器下，就能打开管理页",
-        right: `<label class="switch"><input type="checkbox" id="lan-on" ${on ? "checked" : ""} aria-label="开启手机远程管理"><span class="sw"></span></label>` }) +
-      riRow({ ico: "lock", title: "访问密码", sub: info.lanSet ? "已设置；要修改就输入新密码后保存" : "开启手机远程管理前必须先设置",
+      switchRow +
+      (needCurPw ? riRow({ ico: "lock", title: "当前访问密码", sub: "远程修改密码或开关远程管理时需先验证当前密码",
+        field: `<input type="password" id="lan-cur-pw" autocomplete="current-password" placeholder="输入当前访问密码" aria-label="当前访问密码">` }) : "") +
+      riRow({ ico: "lock", title: "访问密码", sub: pwSub,
         field: `<input type="password" id="lan-pw" placeholder="${info.lanSet ? "已设置（输入新密码可修改）" : "设置访问密码（必填）"}" aria-label="访问密码"><button class="btn" id="lan-save">保存</button>`,
         after: `<div class="field-err ri-err" id="lan-pw-err"></div>` }),
       { ico: true }) +
+    cliGroup +
     (on && !live ? `<div class="hint" id="lan-restart">${icon("info")} 手机远程管理已开启。重启 MineDeck 后生效。重启之后，这里会显示手机扫码用的地址。</div>` : "") +
     (!(on && live) ? "" : ips.length ? `<div class="qr-card">
       <div class="qr-box" id="qr-box" role="img"></div>
@@ -5699,16 +5945,16 @@ function setRemote(body, info) {
         <div class="hint">本机有多个网络地址：扫码打不开就换一个（家用路由器下通常是 192.168.x.x）。</div>` : ""}
       </div>
     </div>` : `<div class="hint">未检测到本机局域网 IP，请确认已连接网络。</div>`) +
-    `<div class="copy-block" id="lan-fw"><div class="copy-block-h"><span>还是打不开的话，用管理员身份在 CMD 里运行这条命令，放行防火墙。</span><button type="button" class="btn sm" id="lan-fw-copy" data-copy-exact="${errRawAttr(fwCmd)}" data-copy-msg="已复制防火墙命令" aria-label="复制防火墙命令">${icon("copy")} 复制命令</button></div><pre class="copy-block-pre" tabindex="0">${esc(fwCmd)}</pre></div>`;
-  const lanOn = $("#lan-on"), lanPw = $("#lan-pw");
+    fwHtml;
+  const lanOn = $("#lan-on"), lanPw = $("#lan-pw"), lanCurPw = $("#lan-cur-pw");
   const pwErr = msg => { lanPw.classList.toggle("invalid", !!msg); $("#lan-pw-err").innerHTML = msg ? icon("warn") + " " + esc(msg) : ""; };
   const effect = turnOn => turnOn ? (live ? "" : "，重启 MineDeck 后生效") : (live ? "，手机和别的设备现在起打不开管理页" : "");
   // 保存要等一个来回：这期间切去了别的分区或页面，就不再把远程访问画回 body（它可能已经不是当前视图的了）；提示照常弹
   const gen = viewGen;
   // 只记这次真发出去的：单独存密码时没带开关，页面上的开关状态照旧（不拿 undefined 当成关了）
-  const saved = b => { if ("listenLan" in b) info.config.listenLan = b.listenLan; if (b.lanPassword) info.lanSet = true; if (!stale(gen)) setRemote(body, info); };
+  const saved = b => { if ("listenLan" in b) info.config.listenLan = b.listenLan; if (b.lanPassword) { info.lanSet = true; info.weakPassword = false; } if (!stale(gen)) setRemote(body, info); };
   let wantOn = false; // 没设密码时拨了开关：记下想开，填好密码点「保存」时一起开
-  lanOn.onchange = async () => {
+  if (lanOn) lanOn.onchange = async () => {
     const turnOn = lanOn.checked;
     const b = { listenLan: turnOn };
     if (turnOn && !info.lanSet) {
@@ -5720,6 +5966,10 @@ function setRemote(body, info) {
       }
       b.lanPassword = lanPw.value; // 密码框里已经填了：和开关一起保存
     } else if (lanPw.value) b.lanPassword = lanPw.value; // 已有密码时框里填了新的：也一起保存，不然重画清空了框，用户以为新密码生效了（独立评审发现）
+    if (needCurPw) {
+      if (!lanCurPw || !lanCurPw.value) { lanOn.checked = !turnOn; pwErr("请先输入当前访问密码"); if (lanCurPw) lanCurPw.focus(); return; }
+      b.currentPassword = lanCurPw.value;
+    }
     const kt = b.lanPassword ? keepTyped(["#lan-pw"], body) : null;
     lanOn.disabled = true;
     try {
@@ -5739,6 +5989,10 @@ function setRemote(body, info) {
     if (!lanPw.value) { pwErr(info.lanSet ? "输入新密码再保存" : "请先输入访问密码"); lanPw.focus(); return; }
     const b = { lanPassword: lanPw.value };
     if (wantOn) b.listenLan = true;
+    if (needCurPw) {
+      if (!lanCurPw || !lanCurPw.value) { pwErr("请先输入当前访问密码"); if (lanCurPw) lanCurPw.focus(); return; }
+      b.currentPassword = lanCurPw.value;
+    }
     const opening = wantOn && !on;
     const kt = keepTyped(["#lan-pw"], body);
     saveBtn.disabled = true;
@@ -5759,7 +6013,7 @@ function setRemote(body, info) {
   if (!(on && live) || !ips.length) return;
   // 二维码纯前端生成（qrcode.js），多地址时点选切换
   const show = i => {
-    const url = `http://${ips[i]}:${lanPort}`;
+    const url = `${info.https ? "https" : "http"}://${ips[i]}:${lanPort}`;
     $("#qr-box").innerHTML = QR.svg(url);
     $("#qr-box").setAttribute("aria-label", "访问地址二维码：" + url);
     $("#qr-url").textContent = url;
@@ -5858,12 +6112,12 @@ async function setAI(body) {
 function drawAI(body, v, gen) {
   const P = Object.fromEntries(v.presets.map(p => [p.id, p]));
   const saved = v.provider;
-  const ro = !v.local; // 局域网打开：只能看
+  const ro = !(v.canManage ?? v.local); // 局域网未授权时只能看
   const dis = ro ? " disabled" : "";
   const opt = (val, label, cur) => `<option value="${esc(val)}"${val === cur ? " selected" : ""}>${esc(label)}</option>`;
   body.innerHTML = aiOverview() +
     settingsHead("AI 服务商（可选）", "填好服务商、Key 和模型后才启用。未配置时 MineDeck 不连接任何 AI 服务，也不下载价格数据。") +
-    (ro ? `<div class="warn-card"><div class="wc-title">${icon("lock")} AI 设置仅支持在本机修改</div><div class="wc-note">这里只能查看。Key 和接口地址只能在运行 MineDeck 的那台电脑上改。</div></div>` : "") +
+    (ro ? `<div class="warn-card"><div class="wc-title">${icon("lock")} ${localOnly("AI 设置仅支持在本机修改")}</div><div class="wc-note">这里只能查看。Key 和接口地址只能在运行 MineDeck 的那台电脑上改。</div></div>` : "") +
     `<div class="ai-status" id="ai-status"></div>` +
     group(
       riRow({ ico: "sparkle", title: "服务商", sub: `<span id="ai-note"></span>`,
@@ -5949,9 +6203,9 @@ function drawAI(body, v, gen) {
     $("#ai-key-clear").hidden = ro || !(v.keySet || v.keyBroken) || keyGone();
     let ks;
     if (noKey) ks = "本机模型不用 Key";
-    else if (v.keyBroken && !keyGone()) ks = `<span class="warn-text">${icon("warn")} 密钥无法解开，可能换了电脑或 Windows 用户，请重新填写</span>`;
+    else if (v.keyBroken && !keyGone()) ks = `<span class="warn-text">${icon("warn")} 密钥无法解开，${isLinuxHost() ? "可能换了机器或 secret.key 丢失" : "可能换了电脑或 Windows 用户"}，请重新填写</span>`;
     else if (v.keySet && keyGone()) ks = `<span class="warn-text">${icon("warn")} 换了服务商或接口地址的网站：保存后原来的 Key 会清掉（不会发给新地址），要重新填写</span>`;
-    else ks = "加密保存在这台电脑上。换电脑或换 Windows 用户后要重填";
+    else ks = isLinuxHost() ? KEY_LINUX : "加密保存在这台电脑上。换电脑或换 Windows 用户后要重填";
     if (custom && !noKey) ks += "。注意：中转方能看到全部对话和 Key";
     const kw = keyWarn(p, f.url.value.trim(), f.key.value.trim());
     if (kw) ks += `<br><span class="warn-text">${icon("warn")} ${esc(kw)}</span>`;
@@ -6367,14 +6621,20 @@ function setAbout(body, info) {
   const selCh = () => rawCh || "auto";
   const chCheck = on => `<span class="ri-check${on ? " on" : ""}" aria-hidden="true">${icon("check")}</span>`;
   const su = info.startupUpdate && info.startupUpdate.tag && info.startupUpdate.tag !== seenStartupTag ? info.startupUpdate : null;
-  body.innerHTML = `<div class="brand-head about-head">${logoImg()}<div><h2>MineDeck</h2><div class="sub">Windows 本地 Minecraft 开服工具 · v${esc(info.version)}</div></div></div>` +
+  const isHeadless = !!info.headless;
+  const platTag = isHeadless
+    ? "无界面服务端 · Minecraft 开服工具"
+    : "Windows 本地 Minecraft 开服工具";
+  body.innerHTML = `<div class="brand-head about-head">${logoImg()}<div><h2>MineDeck</h2><div class="sub">${esc(platTag)} · v${esc(info.version)}</div></div></div>` +
     settingsHead("版本与更新", "") +
     group(
-      riRow({ ico: "info", title: "当前版本", sub: "MineDeck · Windows 本地 Minecraft 开服工具", right: `<span class="badge core">v${esc(info.version)}</span>` }) +
-      riRow({ ico: "arrowUp", title: "更新仓库", sub: "从该 GitHub 仓库的 Releases 检查新版本（国内加速镜像兜底）",
+      riRow({ ico: "info", title: "当前版本", sub: esc(`MineDeck · ${platTag}`), right: `<span class="badge core">v${esc(info.version)}</span>` }) +
+      (isHeadless ? "" : riRow({ ico: "arrowUp", title: "更新仓库", sub: "从该 GitHub 仓库的 Releases 检查新版本（国内加速镜像兜底）",
         field: `<input type="text" id="up-repo" value="${esc(info.config.updateRepo || "")}" placeholder="GitHub 仓库，如 yourname/MineDeck" aria-label="更新仓库">
-          <button class="btn" id="up-save">保存</button><button class="btn" id="up-check">${icon("search")} 检查更新</button>` }) +
-      riRow({ ico: "refresh", title: "启动时静默检查更新", sub: "程序启动后在后台按下面选的更新渠道检查一次新版本（需已填写更新仓库）",
+          <button class="btn" id="up-save">保存</button><button class="btn" id="up-check">${icon("search")} 检查更新</button>` })) +
+      (isHeadless ? riRow({ ico: "refresh", title: "检查更新", sub: "从 GitHub Releases 检查新版本（国内加速镜像兜底）",
+        right: `<button class="btn" id="up-check">${icon("search")} 检查更新</button>` }) : "") +
+      riRow({ ico: "refresh", title: "启动时静默检查更新", sub: isHeadless ? "程序启动后在后台按下面选的更新渠道检查一次新版本" : "程序启动后在后台按下面选的更新渠道检查一次新版本（需已填写更新仓库）",
         right: `<label class="switch"><input type="checkbox" id="up-silent" ${info.config.checkUpdateOnStart ? "checked" : ""} aria-label="启动时静默检查更新"><span class="sw"></span></label>` }),
       { ico: true }) +
     (su ? `<div class="set-note up-startup" id="up-startup" role="status">${icon("info")}<span>启动时查到新版本 <b>${esc(su.tag)}</b></span><button type="button" class="btn sm" id="up-startup-view">查看</button></div>` : "") +
@@ -6393,10 +6653,12 @@ function setAbout(body, info) {
     </div>` +
     group(riRow({ ico: "power", title: "退出程序", sub: "先保存世界，停掉正在运行的服务器，然后退出",
       right: `<button class="btn danger" id="quit-app">${icon("power")} 停止服务器并退出</button>` }), { ico: true, cls: "danger-zone", attrs: `style="margin-top:28px"` });
-  bindSaveInput($("#up-repo"), $("#up-save"), async v => {
-    await api("/api/config", { method: "PUT", body: { updateRepo: v.trim() } });
-    toast("更新仓库已保存");
-  }, viewGen);
+  if ($("#up-repo")) {
+    bindSaveInput($("#up-repo"), $("#up-save"), async v => {
+      await api("/api/config", { method: "PUT", body: { updateRepo: v.trim() } });
+      toast("更新仓库已保存");
+    }, viewGen);
+  }
   $("#up-silent").onchange = async () => {
     try { await api("/api/config", { method: "PUT", body: { checkUpdateOnStart: $("#up-silent").checked } }); toast($("#up-silent").checked ? "已开启启动时检查更新" : "已关闭启动时检查更新"); }
     catch (e) { toastErr($("#up-silent").checked ? "无法开启启动时检查更新" : "无法关闭启动时检查更新", e); $("#up-silent").checked = !$("#up-silent").checked; }
@@ -6496,7 +6758,8 @@ function showOnboarding(info) {
       </div>
       <div class="ob-sec"><div class="ob-label">你的服务器将存放在</div>
         <div class="ob-path">${esc(info.serversRoot || "程序文件夹\\servers")}</div>
-        <div class="hint" style="margin-top:6px">每台服务器一个子文件夹。想放到 D 盘等大容量分区，可到左下角软件「设置 → 存储位置」更改。</div>
+        <div class="hint" style="margin-top:6px">${isLinuxHost() ? "每台服务器一个子文件夹。Linux 版的服务器放在数据目录里，存放位置不能在界面上更改。" // 存储位置页在 Linux 上不给选文件夹（作者 12-16 定）
+          : "每台服务器一个子文件夹。想放到 D 盘等大容量分区，可到左下角软件「设置 → 存储位置」更改。"}</div>
       </div>
     </div>
     <div class="m-actions"><button class="btn primary" id="ob-go" disabled>同意并开始使用</button></div>

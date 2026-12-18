@@ -158,8 +158,15 @@ func writeJar(t *testing.T, path, modID, name, version string) {
 	f.Close()
 }
 
+func transferRunScriptName() string {
+	if runtime.GOOS == "linux" {
+		return "run.sh"
+	}
+	return "run.bat"
+}
+
 // fakeInstance 造一台 A 的服务器目录并写好 instance.json（返回目录）。
-// 内容：世界、配置、两个模组（一个正常、一个魔改——不是 zip）、名单、eula、logs、run.bat。
+// 内容：世界、配置、两个模组（一个正常、一个魔改——不是 zip）、名单、eula、logs、run.bat / run.sh。
 func fakeInstance(t *testing.T, name string) string {
 	t.Helper()
 	dir := filepath.Join(app.ServersDir, "server-a")
@@ -176,6 +183,7 @@ func fakeInstance(t *testing.T, name string) string {
 	writeFile(t, filepath.Join(dir, "mods", "魔改-private.jar"), "不是 zip 的内容")      // 线上无对应的魔改 jar
 	writeFile(t, filepath.Join(dir, "logs", "latest.log"), "log")                 // 不进包
 	writeFile(t, filepath.Join(dir, "run.bat"), "@echo off\r\n")                  // 不进包（B 重新生成）
+	writeFile(t, filepath.Join(dir, "run.sh"), "#!/bin/sh\n")                     // 不进包（B 重新生成）
 	writeFile(t, filepath.Join(dir, "server.jar"), "fake paper server jar bytes") // 完整模式会带走
 	s := inst.Settings{
 		Name: name, Core: mcsrc.CorePaper, MC: "1.20.1", Build: "100",
@@ -409,7 +417,7 @@ func TestExportImportRoundtripFull(t *testing.T) {
 			t.Errorf("包里少了 %s；实际：%v", want, ents)
 		}
 	}
-	for _, banned := range []string{"instance/world/session.lock", "instance/logs/latest.log", "instance/run.bat", "instance/instance.json"} {
+	for _, banned := range []string{"instance/world/session.lock", "instance/logs/latest.log", "instance/run.bat", "instance/run.sh", "instance/instance.json"} {
 		if has(banned) {
 			t.Errorf("包里不该有 %s", banned)
 		}
@@ -457,14 +465,15 @@ func TestExportImportRoundtripFull(t *testing.T) {
 	if log := strings.Join(isnap.Log, "\n"); !strings.Contains(log, "-XX:+UseG1GC") {
 		t.Errorf("日志里该写明原来的 JVM 参数没带过来：\n%s", log)
 	}
-	// 到启动参数这一层：run.bat 与托管启动共用 launchArgs
-	got, err := os.ReadFile(filepath.Join(i.Dir, "run.bat"))
+	// 到启动参数这一层：启动脚本与托管启动共用 launchArgs
+	scriptName := transferRunScriptName()
+	got, err := os.ReadFile(filepath.Join(i.Dir, scriptName))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"-Xmx2048M", "server.jar", "nogui"} {
 		if !strings.Contains(string(got), want) {
-			t.Errorf("run.bat 里没有 %s：\n%s", want, got)
+			t.Errorf("%s 里没有 %s：\n%s", scriptName, want, got)
 		}
 	}
 	args := inst.LaunchArgsOf(i)
@@ -581,7 +590,7 @@ func TestExportCarriesCoreConfigs(t *testing.T) {
 				t.Errorf("full=%v：%s 应该进包", full, want)
 			}
 		}
-		for _, not := range []string{"instance/dynmap/", "instance/我的笔记.txt", "instance/cache/", "instance/usercache.json", "instance/logs/", "instance/run.bat", "instance/instance.json",
+		for _, not := range []string{"instance/dynmap/", "instance/我的笔记.txt", "instance/cache/", "instance/usercache.json", "instance/logs/", "instance/run.bat", "instance/run.sh", "instance/instance.json",
 			"instance/config/minedeck/", "instance/gameai.json", "instance/log4j2_112-116.xml", "instance/log4j2_112-116_craftbukkit.xml", "instance/.minedeck/"} {
 			if strings.Contains(ents, not) {
 				t.Errorf("full=%v：%s 不该进包", full, not)
@@ -604,7 +613,7 @@ func TestExportCarriesCoreConfigs(t *testing.T) {
 				t.Errorf("full=%v：没进包的 %s 要写进剔除清单和任务日志\n剔除清单：%s\n日志：%s", full, want, excluded, log)
 			}
 		}
-		for _, not := range []string{"cache", "usercache.json", "run.bat", "instance.json", "server.jar", "gameai.json", "log4j2", ".minedeck"} {
+		for _, not := range []string{"cache", "usercache.json", "run.bat", "run.sh", "instance.json", "server.jar", "gameai.json", "log4j2", ".minedeck"} {
 			if strings.Contains(excluded, not) {
 				t.Errorf("full=%v：%s 会重新生成或重新下载，不用列进「没进包」：%s", full, not, excluded)
 			}
@@ -868,10 +877,10 @@ func TestImportCleanupFailureKeepsMarker(t *testing.T) {
 		if filepath.Base(p) != "server.properties" || !strings.HasPrefix(p, root) || held != nil {
 			return
 		}
-		// 改端口的时候：别的程序占着世界里的一个文件，收尾写 run.bat 又会失败（那个位置上放一个文件夹）
+		// 改端口的时候：别的程序占着世界里的一个文件，收尾写启动脚本又会失败（那个位置上放一个文件夹）
 		dir = filepath.Dir(p)
 		held, _ = os.Open(filepath.Join(dir, "world", "level.dat"))
-		_ = os.Mkdir(filepath.Join(dir, "run.bat"), 0o755)
+		_ = os.Mkdir(filepath.Join(dir, transferRunScriptName()), 0o755)
 	}
 	iid, err := ImportAsync(m, snap.Result, ImportReq{Name: "B 的服", EULA: true, Root: root, Port: 25599})
 	if err != nil {

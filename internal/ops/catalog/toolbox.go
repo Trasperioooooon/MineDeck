@@ -20,6 +20,9 @@ import (
 // 操作层只允许读取落在这个目录里的普通文件。
 func SkinUploadDir() string { return filepath.Join(app.CacheDir, "toolbox", "skin-upload") }
 
+// destDirLocalOnlyMsg 工具箱「同时保存到本机指定文件夹」只给本机用；回出去前经 ops.LocalOnlyMsg 按平台换说法。
+const destDirLocalOnlyMsg = "保存到本机指定文件夹仅支持在本机操作（远程管理时请直接点击下载）"
+
 func toolboxErr(err error) error {
 	var e *toolbox.Error
 	if errors.As(err, &e) {
@@ -85,7 +88,7 @@ func (c *cat) toolboxOps() {
 				return nil, err
 			}
 			if strings.TrimSpace(p.DestDir) != "" && (!caller.Local || caller.Source.AI()) {
-				return nil, ops.Errorf(403, "保存到本机指定文件夹仅支持在本机操作（远程管理时请直接点击下载）")
+				return nil, ops.Errorf(403, "%s", ops.LocalOnlyMsg(destDirLocalOnlyMsg))
 			}
 			allowedDir := filepath.Clean(c.Toolbox.SkinUploadDir())
 			uploads := make(map[int]string, len(p.Files))
@@ -215,7 +218,7 @@ func (c *cat) toolboxOps() {
 				return nil, err
 			}
 			if strings.TrimSpace(req.DestDir) != "" && (!caller.Local || caller.Source.AI()) {
-				return nil, ops.Errorf(403, "保存到本机指定文件夹仅支持在本机操作（远程管理时请直接点击下载）")
+				return nil, ops.Errorf(403, "%s", ops.LocalOnlyMsg(destDirLocalOnlyMsg))
 			}
 			cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 			defer cancel()

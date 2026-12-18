@@ -1,7 +1,9 @@
 package web
 
 import (
+	"context"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,29 +37,63 @@ func TestLoginOneAtATimePerSource(t *testing.T) {
 	e.call(t, "POST", "/api/login", `{"password":"`+lanPass+`"}`, 200, fromLAN, noToken)
 }
 
-// 全部来源加起来同时最多校验 loginMaxConcurrent 个：换着地址来也占不满 CPU。
+// 全部来源加起来同时最多校验 loginMaxConcurrent() 个：测试真实入口 AcquireBcryptPool + AcquireSourceInflight 及 strictBuckets 容量上限。
 func TestLoginGlobalLimit(t *testing.T) {
+	lim := newLoginRateLimiter()
+	lim.poolWaitMax = 20 * time.Millisecond
+	capN := loginMaxConcurrent()
 	var releases []func()
-	for i := 0; i < loginMaxConcurrent; i++ {
-		r, _ := http.NewRequest("POST", "/api/login", nil)
-		r.RemoteAddr = "192.168.7." + strconv.Itoa(i+1) + ":1"
-		rel, ok := acquireLogin(r)
+	for i := 0; i < capN; i++ {
+		ip := netip.MustParseAddr("192.168.7." + strconv.Itoa(i+1))
+		rel, ok := lim.AcquireBcryptPool(context.Background(), ip)
 		if !ok {
 			t.Fatalf("第 %d 个来源应能占到名额", i+1)
 		}
 		releases = append(releases, rel)
 	}
-	r, _ := http.NewRequest("POST", "/api/login", nil)
-	r.RemoteAddr = "192.168.7.200:1"
-	if _, ok := acquireLogin(r); ok {
-		t.Fatal("名额满了还能占")
+	extraIP := netip.MustParseAddr("192.168.7.200")
+	if _, ok := lim.AcquireBcryptPool(context.Background(), extraIP); ok {
+		t.Fatal("名额满了还能立即占到")
 	}
 	for _, rel := range releases {
 		rel()
 	}
-	if rel, ok := acquireLogin(r); !ok {
+	if rel, ok := lim.AcquireBcryptPool(context.Background(), extraIP); !ok {
 		t.Fatal("放掉以后应能再占")
 	} else {
 		rel()
+	}
+
+	// 同源 inflight 单名额校验
+	sRel, ok := lim.AcquireSourceInflight(extraIP)
+	if !ok {
+		t.Fatal("AcquireSourceInflight first call should succeed")
+	}
+	if _, ok2 := lim.AcquireSourceInflight(extraIP); ok2 {
+		t.Fatal("AcquireSourceInflight must reject concurrent same-source call")
+	}
+	sRel()
+	if sRel2, ok3 := lim.AcquireSourceInflight(extraIP); !ok3 {
+		t.Fatal("AcquireSourceInflight after release should succeed")
+	} else {
+		sRel2()
+	}
+
+	// strictBuckets 容量上限验证
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	lim.nowFn = func() time.Time { return now }
+	lim.mu.Lock()
+	lim.globalStrictTill = now.Add(time.Hour)
+	lim.mu.Unlock()
+	for i := 0; i < maxStrictBuckets+128; i++ {
+		ip := netip.AddrFrom4([4]byte{10, byte(i >> 8), byte(i & 0xff), 1})
+		_, _, _ = lim.CheckBeforeBcrypt(ip)
+		now = now.Add(time.Millisecond)
+	}
+	lim.mu.Lock()
+	gotBuckets := len(lim.strictBuckets)
+	lim.mu.Unlock()
+	if gotBuckets > maxStrictBuckets {
+		t.Fatalf("strictBuckets len=%d exceeded cap %d", gotBuckets, maxStrictBuckets)
 	}
 }

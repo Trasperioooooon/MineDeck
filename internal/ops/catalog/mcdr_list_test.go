@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -128,7 +129,11 @@ func TestMCDRNoticeDismiss(t *testing.T) {
 	if _, err := reg.Do(ctx, localUI, "instance.settings.set", ops.ArgsOf(map[string]any{"inst": name, "xmxMb": 3072})); err != nil {
 		t.Fatal(err)
 	}
-	runBat := filepath.Join(dir, "run.bat")
+	script := "run.bat"
+	if runtime.GOOS == "linux" { // Linux 上生成的启动脚本是 run.sh（见 writeRunScript）
+		script = "run.sh"
+	}
+	runBat := filepath.Join(dir, script)
 	past := time.Now().Add(-time.Hour).Truncate(time.Second)
 	if err := os.Chtimes(runBat, past, past); err != nil {
 		t.Fatal(err)

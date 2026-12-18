@@ -31,7 +31,7 @@ window.MDMcp = (() => {
       return;
     }
     if (M.es) return;
-    const es = new EventSource("/api/mcp/events?token=" + encodeURIComponent(TOKEN()));
+    const es = new EventSource("/api/mcp/events");
     M.es = es;
     es.onmessage = e => {
       if (M.es !== es) return;
@@ -76,14 +76,15 @@ window.MDMcp = (() => {
 
   /* ---------- 设置 → AI 里的「MCP 接口」 ---------- */
 
-  const HEAD = "让这台电脑上的其他 AI 工具（Claude Desktop、Cherry Studio、Cursor、VS Code）通过 MCP 使用 MineDeck：查服务器、日志和配置可以直接查；要改动时，MineDeck 里会出现确认卡片，点了才执行。默认关闭，只接受本机连接。";
+  // 渲染时才取（isLinuxHost 在 app.js 里，这个文件先加载）
+  const HEAD = () => (isLinuxHost() ? "让同一台服务器上的 AI 工具" : "让这台电脑上的其他 AI 工具（Claude Desktop、Cherry Studio、Cursor、VS Code）") + "通过 MCP 使用 MineDeck：查服务器、日志和配置可以直接查；要改动时，MineDeck 里会出现确认卡片，点了才执行。默认关闭，只接受本机连接。";
 
   async function settings(slot, gen) {
     if (!slot) return;
-    slot.innerHTML = settingsHead("MCP 接口", esc(HEAD)) + `<div class="sub">加载中…</div>`;
+    slot.innerHTML = settingsHead("MCP 接口", esc(HEAD())) + `<div class="sub">加载中…</div>`;
     let v;
     try { v = await api("/api/mcp"); }
-    catch (e) { if (!stale(gen) && slot.isConnected) slot.innerHTML = settingsHead("MCP 接口", esc(HEAD)) + errBox("无法读取 MCP 接口的设置", e, { label: "MCP 设置" }); return; } // 和 AI 测试连接的报错同在一页
+    catch (e) { if (!stale(gen) && slot.isConnected) slot.innerHTML = settingsHead("MCP 接口", esc(HEAD())) + errBox("无法读取 MCP 接口的设置", e, { label: "MCP 设置" }); return; } // 和 AI 测试连接的报错同在一页
     if (stale(gen) || !slot.isConnected) return;
     M.st = v;
     connect();
@@ -144,9 +145,9 @@ window.MDMcp = (() => {
     const sw = `<label class="switch" title="开启 MCP 接口"><input type="checkbox" id="mcp-on"${v.enabled ? " checked" : ""}${ro ? " disabled" : ""} aria-label="开启 MCP 接口"><span class="sw"></span></label>`;
     const portSub = v.portChanged
       ? `<span class="warn-text">${icon("warn")} 想用的端口被占用，这次用的是 ${esc(String(v.port))}：HTTP 方式的配置要跟着改，或者改用 stdio 方式</span>`
-      : "HTTP 方式连这个地址。stdio 方式（MineDeck.exe -mcp）不受这个端口影响。";
+      : `HTTP 方式连这个地址。stdio 方式（${isLinuxHost() ? "minedeck -mcp" : "MineDeck.exe -mcp"}）不受这个端口影响。`;
     const tokenSub = v.tokenBroken
-      ? `<span class="warn-text">${icon("warn")} 令牌解不开，可能换了电脑或 Windows 用户：请重置</span>`
+      ? `<span class="warn-text">${icon("warn")} 令牌解不开，${isLinuxHost() ? "可能换了机器或 secret.key 丢失" : "可能换了电脑或 Windows 用户"}：请重置</span>`
       : "已经生成，加密保存在这台电脑上。复制配置的时候才带上。泄露了就重置。用 HTTP 方式的客户端要换新令牌。stdio 方式不用改。";
     let rows = riRow({ ico: "plug", title: "开启 MCP 接口",
       sub: esc(v.enabled ? `已开启。外部 AI 能用 ${v.tools} 个工具。写操作和危险操作要你在这里点了才执行。` : "关掉的时候，外部 AI 连不上 MineDeck。打开的时候，会生成一个访问令牌。"), right: sw });
@@ -157,11 +158,11 @@ window.MDMcp = (() => {
       if (!ro) rows += riRow({ ico: "doc", title: "复制配置", sub: "选你用的 AI 工具，复制后按说明粘贴进它的 MCP 配置",
         right: `<button class="btn" id="mcp-copy" aria-haspopup="menu">${icon("copy")} 复制配置…</button>` });
     }
-    slot.innerHTML = settingsHead("MCP 接口", esc(HEAD)) +
-      (ro ? `<div class="warn-card"><div class="wc-title">${icon("lock")} MCP 接口的设置仅支持在本机修改</div><div class="wc-note">这里只能查看。令牌和配置只给运行 MineDeck 的那台电脑。外部 AI 提出的操作，也只能在那台电脑上点确认。</div></div>` : "") +
+    slot.innerHTML = settingsHead("MCP 接口", esc(HEAD())) +
+      (ro ? `<div class="warn-card"><div class="wc-title">${icon("lock")} ${localOnly("MCP 接口的设置仅支持在本机修改")}</div><div class="wc-note">这里只能查看。令牌和配置只给运行 MineDeck 的那台电脑。外部 AI 提出的操作，也只能在那台电脑上点确认。</div></div>` : "") +
       group(rows, { ico: true, attrs: `id="mcp-group"` }) +
       (v.enabled ? `<div class="mcp-sub-head">连过的 AI 工具（本次启动以来）</div>` + clientsGroup(v) : "") +
-      `<div class="hint mcp-hint">发给外部 AI 的内容会先做替换：路径里的 Windows 用户名和程序所在的文件夹、局域网 IP、计算机名、Key 会换掉。玩家名保留。删除服务器、修改设置不会交给外部 AI。访问令牌只给这台电脑上的程序用，不要发给别人。</div>`;
+      `<div class="hint mcp-hint">发给外部 AI 的内容会先做替换：路径里的${isLinuxHost() ? "用户名" : " Windows 用户名"}和程序所在的文件夹、局域网 IP、${isLinuxHost() ? "主机名" : "计算机名"}、Key 会换掉。玩家名保留。删除服务器、修改设置不会交给外部 AI。访问令牌只给${isLinuxHost() ? "这台服务器" : "这台电脑"}上的程序用，不要发给别人。</div>`;
     watchClients(slot, gen, v);
     const on = slot.querySelector("#mcp-on");
     on.onchange = async () => {

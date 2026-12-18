@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -295,7 +296,7 @@ func TestCheckAdoptDir(t *testing.T) {
 
 	// 整个磁盘、结尾带分隔符按本机的写法：Windows 上是 C:\ 和 …\，Mac 上是 / 和 …/
 	sep := string(filepath.Separator)
-	for dir, want := range map[string]string{
+	cases := map[string]string{
 		"":                              "请先选择",
 		"relative\\dir":                 "完整的路径",
 		filepath.Join(user, "nope"):     "找不到这个文件夹",
@@ -305,11 +306,29 @@ func TestCheckAdoptDir(t *testing.T) {
 		app.ServersDir:                  "总文件夹",
 		filepath.Join(app.CacheDir, "vanilla", "1.21.1"): "MineDeck 自己用的",
 		mine:                         "已经在列表里了，就是「mine」",
-		strings.ToUpper(mine):        "已经在列表里了",
 		filepath.Join(mine, "world"): "在服务器「mine」的文件夹里面",
-	} {
+	}
+	// 不区分大小写的文件系统（Windows、默认 APFS 的 Mac）上全大写的路径仍指向 mine，应当拒绝；
+	// 区分大小写的系统（Linux）上它是另一个独立路径（不存在时按「找不到」拒绝，真存在时可单独接管）。
+	if _, err := os.Stat(strings.ToUpper(mine)); err == nil {
+		cases[strings.ToUpper(mine)] = "已经在列表里了"
+	} else {
+		cases[strings.ToUpper(mine)] = "找不到这个文件夹"
+	}
+	for dir, want := range cases {
 		if _, err := m.checkAdoptDir(dir); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q 应拒绝（%s）：%v", dir, want, err)
+		}
+	}
+	if _, err := m.checkAdoptDir(app.Base); err == nil {
+		t.Fatal("app.Base 应被拒绝")
+	} else if runtime.GOOS == "windows" {
+		if !strings.Contains(err.Error(), "MineDeck.exe") {
+			t.Errorf("Windows 上提示应保留 MineDeck.exe，实际：%v", err)
+		}
+	} else {
+		if !strings.Contains(err.Error(), "MineDeck 主程序") || strings.Contains(err.Error(), "MineDeck.exe") {
+			t.Errorf("非 Windows 上提示应使用 MineDeck 主程序，实际：%v", err)
 		}
 	}
 	for _, dir := range []string{user, orphan, user + sep} {
@@ -368,6 +387,11 @@ func TestAdoptNeoForge(t *testing.T) {
 	m, user := adoptEnv(t)
 	dir := filepath.Join(user, "create-pack")
 	const userBat = "@echo off\r\njava @user_jvm_args.txt @libraries/net/neoforged/neoforge/21.1.265/win_args.txt %*\r\npause\r\n"
+	const userSh = "#!/usr/bin/env sh\njava @user_jvm_args.txt @libraries/net/neoforged/neoforge/21.1.265/win_args.txt \"$@\"\n"
+	userScript := userBat
+	if runtime.GOOS == "linux" {
+		userScript = userSh
+	}
 	const userArgs = "-Xmx6G\r\n-XX:+UseG1GC\r\n-Dfoo=bar\r\n"
 	untouched := map[string]string{
 		"libraries/net/neoforged/neoforge/21.1.265/win_args.txt": neoArgs,
@@ -379,7 +403,7 @@ func TestAdoptNeoForge(t *testing.T) {
 		"ops.json":                  "[]",
 	}
 	writeTree(t, dir, untouched)
-	writeTree(t, dir, map[string]string{"run.bat": userBat, "user_jvm_args.txt": userArgs})
+	writeTree(t, dir, map[string]string{runScriptName(): userScript, "user_jvm_args.txt": userArgs})
 	// 同一层还有一台 MineDeck 管过的服务器（带 instance.json），这次没有接管它
 	writeTree(t, filepath.Join(user, "neighbor"), map[string]string{
 		"instance.json": `{"name":"邻居","core":"vanilla","mc":"1.21.1","launchTarget":"jar:server.jar"}`,
@@ -410,18 +434,28 @@ func TestAdoptNeoForge(t *testing.T) {
 			t.Errorf("%s 被改了：%q", name, got)
 		}
 	}
-	if got := mustRead(t, filepath.Join(dir, runBatBackup)); got != userBat {
-		t.Errorf("原来的 run.bat 没原样另存：%q", got)
+	if got := mustRead(t, filepath.Join(dir, runScriptBackup())); got != userScript {
+		t.Errorf("原来的 %s 没原样另存：%q", runScriptName(), got)
 	}
 	if got := mustRead(t, filepath.Join(dir, jvmArgsBackup)); got != userArgs {
 		t.Errorf("原来的 user_jvm_args.txt 没原样另存：%q", got)
 	}
-	// 参数文件按本机的分隔符写（launchArgs 用 filepath.FromSlash）：Windows 上是反斜杠；Mac 上生成的也是 run.bat，里面是正斜杠
-	argsFile := `"@` + filepath.FromSlash("libraries/net/neoforged/neoforge/21.1.265/win_args.txt") + `"`
-	bat := mustRead(t, filepath.Join(dir, "run.bat"))
-	if !isOurRunBat([]byte(bat)) || !strings.Contains(bat, java) || !strings.Contains(bat, `"-Xmx6144M"`) || !strings.Contains(bat, `"-Dfoo=bar"`) ||
-		!strings.Contains(bat, argsFile) {
-		t.Errorf("生成的 run.bat：%s", bat)
+	// 参数文件按本机的分隔符写（launchArgs 用 filepath.FromSlash）：Windows 上是反斜杠；Mac 上生成的也是 run.bat，里面是正斜杠；Linux 生成 run.sh
+	argsArg := "@" + filepath.FromSlash("libraries/net/neoforged/neoforge/21.1.265/win_args.txt")
+	script := mustRead(t, filepath.Join(dir, runScriptName()))
+	if runtime.GOOS == "linux" {
+		if !isOurRunSh([]byte(script)) || !strings.Contains(script, shQuoteArg(java)) || !strings.Contains(script, shQuoteArg("-Xmx6144M")) ||
+			!strings.Contains(script, shQuoteArg("-Dfoo=bar")) || !strings.Contains(script, shQuoteArg(argsArg)) {
+			t.Errorf("生成的 run.sh：%s", script)
+		}
+		if st, err := os.Stat(filepath.Join(dir, "run.sh")); err != nil || st.Mode().Perm() != 0o755 {
+			t.Errorf("生成的 run.sh 应为 0o755 可执行权限：err=%v perm=%v", err, st)
+		}
+	} else {
+		if !isOurRunBat([]byte(script)) || !strings.Contains(script, java) || !strings.Contains(script, `"-Xmx6144M"`) || !strings.Contains(script, `"-Dfoo=bar"`) ||
+			!strings.Contains(script, `"`+argsArg+`"`) {
+			t.Errorf("生成的 run.bat：%s", script)
+		}
 	}
 	if s, err := readSettings(dir); err != nil || s.Name != "create-pack" || !s.Adopted {
 		t.Errorf("instance.json：%+v %v", s, err)
@@ -447,10 +481,10 @@ func TestAdoptNeoForge(t *testing.T) {
 	}
 
 	// 再接管一次别的名字也不行；备份只留最早那份（用户的原件），不会被 MineDeck 生成的覆盖
-	if _, err := backupOnce(dir, "run.bat", runBatBackup); err != nil {
+	if _, err := backupOnce(dir, runScriptName(), runScriptBackup()); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustRead(t, filepath.Join(dir, runBatBackup)); got != userBat {
+	if got := mustRead(t, filepath.Join(dir, runScriptBackup())); got != userScript {
 		t.Errorf("备份被覆盖了：%q", got)
 	}
 }
@@ -481,8 +515,8 @@ func TestAdoptPicksJava(t *testing.T) {
 	if got := mustRead(t, filepath.Join(dir, "eula.txt")); !strings.Contains(got, "eula=true") {
 		t.Errorf("eula.txt：%q", got)
 	}
-	if _, err := os.Stat(filepath.Join(dir, runBatBackup)); err == nil {
-		t.Error("原来没有 run.bat，不该有备份")
+	if _, err := os.Stat(filepath.Join(dir, runScriptBackup())); err == nil {
+		t.Errorf("原来没有 %s，不该有备份", runScriptName())
 	}
 
 	// 版本清单里没有、jar 里也没写：说明要手动选 Java，什么都不写
@@ -613,8 +647,8 @@ func TestReleaseThenAdoptBack(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, settingsBackup)); err == nil {
 		t.Error("接管回来后留底的 .bak 应该清掉")
 	}
-	if _, err := os.Stat(filepath.Join(dir, runBatBackup)); err == nil {
-		t.Error("MineDeck 自己生成的 run.bat 不用备份")
+	if _, err := os.Stat(filepath.Join(dir, runScriptBackup())); err == nil {
+		t.Errorf("MineDeck 自己生成的 %s 不用备份", runScriptName())
 	}
 	if got := app.InstanceDirs(); !slices.Equal(got, []string{dir}) {
 		t.Errorf("接管回来后应重新登记这个文件夹：%v", got)
@@ -692,5 +726,98 @@ func TestAdoptRefusesHalfRemovedPortableJava(t *testing.T) {
 	}
 	if _, err := m.Get("接管的服"); err == nil {
 		t.Fatal("被拒的接管不该登记")
+	}
+}
+
+func TestSameFileNameByPlatform(t *testing.T) {
+	if got, want := sameFileName("Instance.json", "instance.json"), runtime.GOOS != "linux"; got != want {
+		t.Errorf("%s 上仅大小写不同的文件名比较结果为 %v，期望 %v", runtime.GOOS, got, want)
+	}
+	if !sameFileName("instance.json", "instance.json") || sameFileName("instance.json.bak", "instance.json") {
+		t.Error("同名文件应匹配，备份文件不应匹配")
+	}
+}
+
+// Linux 区分大小写的文件系统上 Foo 与 foo 是两台完全独立的服务器：接管判重、并发占位、启动加载与删服都不得互相误伤。
+func TestCaseSensitiveInstanceDirsDistinctOnLinux(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("仅 Linux 按区分大小写区分 Foo 与 foo")
+	}
+	m, user := adoptEnv(t)
+	upper := filepath.Join(user, "Foo")
+	lower := filepath.Join(user, "foo")
+	writeTree(t, upper, map[string]string{
+		"server.jar":    vanilla21,
+		"eula.txt":      "eula=true\n",
+		"instance.json": `{"name":"大写服","core":"vanilla","mc":"1.21.1","javaMajor":21,"launchTarget":"jar:server.jar","adopted":true}`,
+	})
+	if _, err := os.Lstat(lower); err == nil {
+		t.Skip("当前测试卷不区分大小写")
+	}
+	writeTree(t, lower, map[string]string{
+		"server.jar":    vanilla21,
+		"eula.txt":      "eula=true\n",
+		"instance.json": `{"name":"小写服","core":"vanilla","mc":"1.21.1","javaMajor":21,"launchTarget":"jar:server.jar","adopted":true}`,
+	})
+
+	// 1. validateAdopt 并发占位（dirKey）不碰撞
+	reqU := AdoptReq{Dir: upper, Name: "大写服", Core: mcsrc.CoreVanilla, MC: "1.21.1", LaunchTarget: "jar:server.jar"}
+	reqL := AdoptReq{Dir: lower, Name: "小写服", Core: mcsrc.CoreVanilla, MC: "1.21.1", LaunchTarget: "jar:server.jar"}
+	scU, err := m.validateAdopt(&reqU)
+	if err != nil {
+		t.Fatalf("validateAdopt(Foo) 失败：%v", err)
+	}
+	defer m.releaseCreating(reqU.Name)
+	defer m.releaseCreating(scU.key)
+	scL, err := m.validateAdopt(&reqL)
+	if err != nil {
+		t.Fatalf("validateAdopt(foo) 不该与 Foo 冲突：%v", err)
+	}
+	m.releaseCreating(reqL.Name)
+	m.releaseCreating(scL.key)
+	m.releaseCreating(reqU.Name)
+	m.releaseCreating(scU.key)
+
+	// 2. 启动加载两台同时存在，不互相顶掉或串目录；checkAdoptDir 对各自与已登记的判重互不误伤
+	app.RememberInstanceDir(upper)
+	app.RememberInstanceDir(lower)
+	m2, err := NewManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m2.ShutdownAll(0) })
+	gotU, err := m2.Get("大写服")
+	if err != nil || gotU.Dir != upper {
+		t.Fatalf("大写服加载失败或目录串了：err=%v inst=%+v", err, gotU)
+	}
+	gotL, err := m2.Get("小写服")
+	if err != nil || gotL.Dir != lower {
+		t.Fatalf("小写服加载失败或目录串了：err=%v inst=%+v", err, gotL)
+	}
+
+	// 3. 删掉 Foo（连文件一起删）绝不能误删 foo 或取消 foo 的登记
+	if err := m2.Delete("大写服", true); err != nil {
+		t.Fatalf("删除大写服失败：%v", err)
+	}
+	if _, err := os.Stat(upper); !os.IsNotExist(err) {
+		t.Fatalf("大写服目录应已删除：%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(lower, "instance.json")); err != nil {
+		t.Fatalf("小写服不应受删服影响：%v", err)
+	}
+	if got := app.InstanceDirs(); !slices.Equal(got, []string{lower}) {
+		t.Fatalf("删除大写服后小写服的单独登记必须保留：%v", got)
+	}
+}
+
+// 路径举的例子按系统：Windows 上照旧；Linux 上放在数据目录下（MineDeck 服务只能写数据目录）。
+func TestPathExamplesByOS(t *testing.T) {
+	if adoptDirExample("windows") != `D:\MyServer` || localSourceExample("windows") != `D:\old\mods\xxx.jar` {
+		t.Errorf("Windows 的例子变了：%q %q", adoptDirExample("windows"), localSourceExample("windows"))
+	}
+	for _, ex := range []string{adoptDirExample("linux"), localSourceExample("linux")} {
+		if !strings.HasPrefix(ex, "/var/lib/minedeck/imports/") {
+			t.Errorf("Linux 的例子应在数据目录的 imports 下：%q", ex)
+		}
 	}
 }

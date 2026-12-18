@@ -68,6 +68,7 @@ func TestDefenderExclusionReadOnlyOverAPI(t *testing.T) {
 		req.Host = "127.0.0.1"
 		req.RemoteAddr = "127.0.0.1:52000"
 		req.Header.Set("X-Token", Token)
+		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		e.h.ServeHTTP(rec, req)
 		t.Logf("PUT /api/config %s → HTTP %d", body, rec.Code)

@@ -1,5 +1,5 @@
 // Package java 负责便携式 Java 运行时的自动下载与部署。
-// 三级来源：清华 TUNA 镜像（zip 快）→ Adoptium 官方 API → Mojang 官方运行时（BMCLAPI 镜像，逐文件）。
+// 三级来源：清华 TUNA 镜像（压缩包快）→ Adoptium 官方 API → Mojang 官方运行时（BMCLAPI 镜像，逐文件）。
 // 运行时安装于程序目录 runtimes/java-{major}/，不修改系统环境变量。
 package java
 
@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,10 +25,55 @@ import (
 	"minedeck/internal/diskguard"
 	"minedeck/internal/dl"
 	"minedeck/internal/errhint"
+	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/winname"
 	"minedeck/internal/zipguard"
 )
+
+type javaPlatform struct{ OS, Arch string }
+
+var javaPlat = javaPlatform{runtime.GOOS, runtime.GOARCH}
+
+type javaTarget struct {
+	adoptiumOS   string
+	adoptiumArch string
+	archiveExt   string
+	label        string
+}
+
+func (p javaPlatform) exeName() string {
+	if p.OS == "windows" {
+		return "java.exe"
+	}
+	return "java"
+}
+
+func (p javaPlatform) target() (javaTarget, error) {
+	switch p {
+	case javaPlatform{"windows", "amd64"}:
+		return javaTarget{adoptiumOS: "windows", adoptiumArch: "x64", archiveExt: ".zip", label: "Windows 64 位"}, nil
+	case javaPlatform{"linux", "amd64"}:
+		return javaTarget{adoptiumOS: "linux", adoptiumArch: "x64", archiveExt: ".tar.gz", label: "Linux x86_64"}, nil
+	case javaPlatform{"linux", "arm64"}:
+		return javaTarget{adoptiumOS: "linux", adoptiumArch: "aarch64", archiveExt: ".tar.gz", label: "Linux ARM64"}, nil
+	default:
+		return javaTarget{}, fmt.Errorf("暂不支持在 %s/%s 平台自动下载便携 Java", p.OS, p.Arch)
+	}
+}
+
+func (p javaPlatform) mojangKey(major int) (string, error) {
+	switch p {
+	case javaPlatform{"windows", "amd64"}:
+		return "windows-x64", nil
+	case javaPlatform{"linux", "amd64"}:
+		return "linux", nil
+	case javaPlatform{"linux", "arm64"}:
+		return "", fmt.Errorf("Mojang 官方未提供 Linux ARM64 的 Java %d 运行时", major)
+	default:
+		return "", fmt.Errorf("Mojang 官方未提供 %s/%s 的 Java %d 运行时", p.OS, p.Arch, major)
+	}
+}
 
 // JavaUser 正在配置或运行着某套 Java 的服务器（v3.3.0 B5-10）。
 type JavaUser struct {
@@ -46,7 +92,12 @@ func Dir(major int) string {
 	return filepath.Join(app.RuntimesDir, fmt.Sprintf("java-%d", major))
 }
 
-func Exe(major int) string { return homeExe(Dir(major)) }
+func Exe(major int) string {
+	if javaPlat.OS == runtime.GOOS {
+		return homeExe(Dir(major))
+	}
+	return filepath.Join(Dir(major), "bin", javaPlat.exeName())
+}
 
 // incompleteMark 「这套运行时还没装完」的记号：和 java-N 文件夹并排的一个空文件（runtimes\java-N.incomplete）。
 // Ensure 动手装之前放上，整套装完才拿掉。放在文件夹外面，是因为解压前会把文件夹整个删掉重来。
@@ -150,6 +201,8 @@ func fromAdoptiumBuilds(ctx context.Context, major int, logf func(string, ...any
 }
 
 func fromAdoptiumBuildsTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) (errs []error, ok bool) {
+	_, mojangErr := javaPlat.mojangKey(major)
+	hasMojang := mojangErr == nil
 	if !app.OfficialOnly() {
 		err := fromTUNATo(ctx, major, dest, logf, prog)
 		if err == nil {
@@ -157,7 +210,11 @@ func fromAdoptiumBuildsTo(ctx context.Context, major int, dest string, logf func
 		}
 		errs = append(errs, fmt.Errorf("清华镜像: %w", err))
 		if errors.Is(err, errAdoptiumUnreachable) {
-			logf("Adoptium 的接口连不上，清华镜像和 Adoptium 官方源都用不了，直接改用 Mojang 官方运行时（BMCLAPI 镜像）")
+			if hasMojang {
+				logf("Adoptium 的接口连不上，清华镜像和 Adoptium 官方源都用不了，直接改用 Mojang 官方运行时（BMCLAPI 镜像）")
+			} else {
+				logf("Adoptium 的接口连不上，清华镜像和 Adoptium 官方源都用不了（当前平台无 Mojang 官方运行时可兜底）")
+			}
 			return errs, false
 		}
 		logf("清华镜像这条路没走通（%v），切换 Adoptium 官方源", err)
@@ -168,21 +225,30 @@ func fromAdoptiumBuildsTo(ctx context.Context, major int, dest string, logf func
 	}
 	errs = append(errs, fmt.Errorf("Adoptium: %w", err))
 	if errors.Is(err, errAdoptiumUnreachable) {
-		logf("Adoptium 的接口连不上，直接改用 Mojang 官方运行时（BMCLAPI 镜像）")
+		if hasMojang {
+			logf("Adoptium 的接口连不上，直接改用 Mojang 官方运行时（BMCLAPI 镜像）")
+		} else {
+			logf("Adoptium 的接口连不上（当前平台无 Mojang 官方运行时可兜底）")
+		}
 	} else {
-		logf("Adoptium 官方源失败（%v），切换 Mojang 官方运行时（BMCLAPI 镜像）", err)
+		if hasMojang {
+			logf("Adoptium 官方源失败（%v），切换 Mojang 官方运行时（BMCLAPI 镜像）", err)
+		} else {
+			logf("Adoptium 官方源失败（%v），当前平台无 Mojang 官方运行时可兜底", err)
+		}
 	}
 	return errs, false
 }
 
 func finalize(major int) (string, error) {
-	if st, err := os.Stat(Exe(major)); err != nil || st.IsDir() {
-		return "", fmt.Errorf("Java %d 装好后没找到 %s", major, filepath.Join("bin", exeName))
+	exe := Exe(major)
+	if st, err := os.Stat(exe); err != nil || st.IsDir() {
+		return "", fmt.Errorf("Java %d 装好后没找到 %s", major, filepath.Join("bin", javaPlat.exeName()))
 	}
 	if err := os.Remove(incompleteMark(major)); err != nil && !os.IsNotExist(err) {
 		return "", errhint.Wrap(fmt.Errorf("Java %d 装好了，但去不掉「还没装完」的记号：%w", major, err), javaMarkCleanHint)
 	}
-	return Exe(major), nil
+	return exe, nil
 }
 
 // ---------- 来源 1：清华 TUNA Adoptium 镜像 ----------
@@ -193,8 +259,16 @@ var (
 	javaMinZipSize   = int64(10 << 20)
 )
 
+func safeJavaArchiveName(name, ext string) bool {
+	if ext == "" || len(name) <= len(ext) {
+		return false
+	}
+	return strings.HasSuffix(strings.ToLower(name), strings.ToLower(ext)) &&
+		!strings.ContainsAny(name, `/\`) && winname.OK(name)
+}
+
 func safeJavaZipName(name string) bool {
-	return strings.HasSuffix(strings.ToLower(name), ".zip") && !strings.ContainsAny(name, `/\`) && winname.OK(name)
+	return safeJavaArchiveName(name, ".zip")
 }
 
 // javaZipLess 按文件名里的版本号比新旧（如 17.0.9 < 17.0.14、8u92 < 8u442），避免字母序把 .9 排在 .14 后面。
@@ -221,9 +295,15 @@ func javaZipLess(a, b string) bool {
 }
 
 // javaZipVersion 从 Adoptium 的文件名里拆出版本段和构建号：
-// …hotspot_17.0.21.1_2.zip → [17 0 21 1], 2；…hotspot_8u442b06.zip → [8 442], 6；…hotspot_21_35.zip → [21], 35。
+// …hotspot_17.0.21.1_2.zip → [17 0 21 1], 2；…hotspot_8u442b06.tar.gz → [8 442], 6；…hotspot_21_35.zip → [21], 35。
 func javaZipVersion(name string) ([]int, int) {
-	s := strings.TrimSuffix(strings.ToLower(name), ".zip")
+	s := strings.ToLower(name)
+	for _, ext := range []string{".tar.gz", ".tgz", ".zip"} {
+		if trimmed, ok := strings.CutSuffix(s, ext); ok {
+			s = trimmed
+			break
+		}
+	}
 	if i := strings.LastIndex(s, "hotspot_"); i >= 0 {
 		s = s[i+len("hotspot_"):]
 	}
@@ -265,18 +345,22 @@ func fromTUNA(ctx context.Context, major int, logf func(string, ...any), prog dl
 }
 
 func fromTUNATo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) error {
-	base := fmt.Sprintf("%s/%d/jre/x64/windows/", strings.TrimRight(tunaAdoptiumBase, "/"), major)
+	tgt, err := javaPlat.target()
+	if err != nil {
+		return err
+	}
+	base := fmt.Sprintf("%s/%d/jre/%s/%s/", strings.TrimRight(tunaAdoptiumBase, "/"), major, tgt.adoptiumArch, tgt.adoptiumOS)
 	b, err := dl.FetchBytes(ctx, []string{base})
 	if err != nil {
 		return err
 	}
-	re := regexp.MustCompile(`href="(OpenJDK[^"]*jre[^"]*\.zip)"`)
+	re := regexp.MustCompile(`href="(OpenJDK[^"]*jre[^"]*(?i:` + regexp.QuoteMeta(tgt.archiveExt) + `))"`)
 	ms := re.FindAllStringSubmatch(string(b), -1)
 	var names []string
 	seen := map[string]bool{}
 	for _, m := range ms {
 		cand := m[1]
-		if safeJavaZipName(cand) && !seen[cand] {
+		if safeJavaArchiveName(cand, tgt.archiveExt) && !seen[cand] {
 			seen[cand] = true
 			names = append(names, cand)
 		}
@@ -287,7 +371,7 @@ func fromTUNATo(ctx context.Context, major int, dest string, logf func(string, .
 	sort.Slice(names, func(i, j int) bool { return javaZipLess(names[i], names[j]) })
 	// 校验值只认 Adoptium 官方 API 对得上这一个文件名的 SHA-256，不采用镜像站自证的 .sha256.txt。
 	// 官方接口一共只问一次（两个地址、各有短时限），连不上就直接结束，不按文件名一个个重试。
-	sums, err := adoptiumChecksums(ctx, major)
+	sums, err := adoptiumChecksums(ctx, major, tgt)
 	if err != nil {
 		logf("取不到 Adoptium 公布的官方 SHA-256（%v），不用清华镜像上的压缩包", err)
 		return err
@@ -305,13 +389,13 @@ func fromTUNATo(ctx context.Context, major int, dest string, logf func(string, .
 		return fmt.Errorf("清华镜像的 %s 没有匹配的官方校验值", latest)
 	}
 	logf("按 Adoptium 公布的 SHA-256 从清华镜像下载 %s", name)
-	zipPath := filepath.Join(app.CacheDir, "java", name)
+	archivePath := filepath.Join(app.CacheDir, "java", name)
 	if err := dl.Fetch(ctx, dl.Request{
-		URLs: []string{base + name}, Dest: zipPath, SHA256: sha, MinSize: javaMinZipSize,
+		URLs: []string{base + name}, Dest: archivePath, SHA256: sha, MinSize: javaMinZipSize,
 	}, prog); err != nil {
 		return err
 	}
-	return extractZipCtx(ctx, zipPath, dest, logf)
+	return extractArchiveCtx(ctx, archivePath, tgt.archiveExt, dest, logf)
 }
 
 // ---------- 来源 2：Adoptium 官方 API ----------
@@ -321,12 +405,16 @@ func fromAdoptium(ctx context.Context, major int, logf func(string, ...any), pro
 }
 
 func fromAdoptiumTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) error {
+	tgt, err := javaPlat.target()
+	if err != nil {
+		return err
+	}
 	apiRoot := strings.TrimRight(adoptiumAPIBase, "/")
 	tunaRoot := strings.TrimRight(tunaAdoptiumBase, "/")
 	for _, imageType := range []string{"jre", "jdk"} {
 		api := fmt.Sprintf(
-			"%s/latest/%d/hotspot?os=windows&architecture=x64&image_type=%s&vendor=eclipse",
-			apiRoot, major, imageType)
+			"%s/latest/%d/hotspot?os=%s&architecture=%s&image_type=%s&vendor=eclipse",
+			apiRoot, major, tgt.adoptiumOS, tgt.adoptiumArch, imageType)
 		var assets []struct {
 			Binary struct {
 				Package struct {
@@ -344,7 +432,7 @@ func fromAdoptiumTo(ctx context.Context, major int, dest string, logf func(strin
 		}
 		for _, a := range assets {
 			p := a.Binary.Package
-			if p.Link == "" || !safeJavaZipName(p.Name) {
+			if p.Link == "" || !safeJavaArchiveName(p.Name, tgt.archiveExt) {
 				continue
 			}
 			if !looksLikeSHA256(p.Checksum) {
@@ -356,16 +444,16 @@ func fromAdoptiumTo(ctx context.Context, major int, dest string, logf func(strin
 				// 同一文件名先试清华。校验值仍是 Adoptium 公布的，对不上就换官方地址（多半在 GitHub）。
 				// 没有把华为云、阿里云写进来：2026-11-20 抽查时，缺文件的地址也返回 200 的网页，不能当镜像。
 				urls = []string{
-					fmt.Sprintf("%s/%d/%s/x64/windows/%s", tunaRoot, major, imageType, p.Name),
+					fmt.Sprintf("%s/%d/%s/%s/%s/%s", tunaRoot, major, imageType, tgt.adoptiumArch, tgt.adoptiumOS, p.Name),
 					p.Link,
 				}
 				logf("按 Adoptium 公布的 SHA-256 下载 %s（先试清华镜像上的同名文件）", p.Name)
 			} else {
 				logf("从 Adoptium 官方源下载 %s", p.Name)
 			}
-			zipPath := filepath.Join(app.CacheDir, "java", p.Name)
+			archivePath := filepath.Join(app.CacheDir, "java", p.Name)
 			if err := dl.Fetch(ctx, dl.Request{
-				URLs: urls, Dest: zipPath, SHA256: p.Checksum, MinSize: javaMinZipSize,
+				URLs: urls, Dest: archivePath, SHA256: p.Checksum, MinSize: javaMinZipSize,
 				// B5-40：清华和官方两个地址，慢了会换。说法同 inst.SwitchLogger（dl.SwitchLine）；这里用不了它（inst 依赖本包），
 				// 手里只有任务日志的 logf，所以只记这一行，任务快照里没有 netSwitch。
 				OnSwitch: func(from, to string, bps int64) {
@@ -374,10 +462,21 @@ func fromAdoptiumTo(ctx context.Context, major int, dest string, logf func(strin
 			}, prog); err != nil {
 				return err
 			}
-			return extractZipCtx(ctx, zipPath, dest, logf)
+			return extractArchiveCtx(ctx, archivePath, tgt.archiveExt, dest, logf)
 		}
 	}
-	return fmt.Errorf("Adoptium 没有 Java %d 的 Windows 64 位版本", major)
+	return fmt.Errorf("Adoptium 没有 Java %d 的 %s 版本", major, tgt.label)
+}
+
+func extractArchiveCtx(ctx context.Context, archivePath, ext, destDir string, logf func(string, ...any)) error {
+	switch strings.ToLower(ext) {
+	case ".zip":
+		return extractZipCtx(ctx, archivePath, destDir, logf)
+	case ".tar.gz":
+		return extractTarGzCtx(ctx, archivePath, destDir, logf)
+	default:
+		return fmt.Errorf("不支持的压缩包格式: %s", ext)
+	}
 }
 
 // looksLikeSHA256 是不是 64 位十六进制。镜像页面、HTML 404 不能拿来当校验值。
@@ -421,7 +520,7 @@ func adoptiumDown(err error) bool {
 // adoptiumChecksums 向 Adoptium API 要「文件名 → 官方 SHA-256」。
 // 先看当前发布，再看最近几份正式版：清华镜像经常比「最新」晚一个小版本，
 // 用的时候必须对上同一个文件名，不能拿另一份的校验值去套。
-func adoptiumChecksums(ctx context.Context, major int) (map[string]string, error) {
+func adoptiumChecksums(ctx context.Context, major int, tgt javaTarget) (map[string]string, error) {
 	apiRoot := strings.TrimRight(adoptiumAPIBase, "/")
 	sums := map[string]string{}
 	add := func(name, sum string) {
@@ -431,8 +530,8 @@ func adoptiumChecksums(ctx context.Context, major int) (map[string]string, error
 	}
 
 	latest := fmt.Sprintf(
-		"%s/latest/%d/hotspot?os=windows&architecture=x64&image_type=jre&vendor=eclipse",
-		apiRoot, major)
+		"%s/latest/%d/hotspot?os=%s&architecture=%s&image_type=jre&vendor=eclipse",
+		apiRoot, major, tgt.adoptiumOS, tgt.adoptiumArch)
 	var current []struct {
 		Binary struct {
 			Package struct {
@@ -455,8 +554,8 @@ func adoptiumChecksums(ctx context.Context, major int) (map[string]string, error
 	}
 
 	page := fmt.Sprintf(
-		"%s/feature_releases/%d/ga?os=windows&architecture=x64&image_type=jre&vendor=eclipse&page=0&page_size=20",
-		apiRoot, major)
+		"%s/feature_releases/%d/ga?os=%s&architecture=%s&image_type=jre&vendor=eclipse&page=0&page_size=20",
+		apiRoot, major, tgt.adoptiumOS, tgt.adoptiumArch)
 	var releases []struct {
 		Binaries []struct {
 			Package struct {
@@ -488,13 +587,49 @@ func adoptiumChecksums(ctx context.Context, major int) (map[string]string, error
 
 // ---------- 来源 3：Mojang 官方 Java 运行时（BMCLAPI 可镜像，逐文件下载） ----------
 
-const mojangRuntimeAll = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json"
+var mojangRuntimeAll = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json"
 
 func fromMojang(ctx context.Context, major int, logf func(string, ...any), prog dl.Progress) error {
 	return fromMojangTo(ctx, major, Dir(major), logf, prog)
 }
 
+func safeMojangRel(cleanDest, raw string) (string, string, error) {
+	if raw == "" || strings.HasPrefix(raw, "/") || hasDrivePrefix(raw) {
+		return "", "", fmt.Errorf("Mojang 运行时清单含非法路径: %q", raw)
+	}
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f || r == '\\' {
+			return "", "", fmt.Errorf("Mojang 运行时清单含非法路径: %q", raw)
+		}
+	}
+	trimmed := strings.TrimSuffix(raw, "/")
+	if trimmed == "" {
+		return "", "", fmt.Errorf("Mojang 运行时清单含非法路径: %q", raw)
+	}
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", "", fmt.Errorf("Mojang 运行时清单含非法路径: %q", raw)
+		}
+	}
+	target := filepath.Join(cleanDest, filepath.FromSlash(trimmed))
+	if !isStrictlyUnder(cleanDest, target) {
+		return "", "", fmt.Errorf("Mojang 运行时清单路径越界: %q", raw)
+	}
+	return trimmed, target, nil
+}
+
+func sanitizeMojangLinkTarget(rel, linkTarget string) error {
+	if err := sanitizeSymlinkTarget("Mojang 运行时链接", linkTarget); err != nil {
+		return fmt.Errorf("%w (%s)", err, rel)
+	}
+	return validateSymlinkGraph("Mojang 运行时链接", map[string]string{rel: linkTarget})
+}
+
 func fromMojangTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) error {
+	mojangKey, err := javaPlat.mojangKey(major)
+	if err != nil {
+		return err
+	}
 	var all map[string]map[string][]struct {
 		Manifest struct {
 			URL string `json:"url"`
@@ -506,9 +641,9 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 	if err := dl.FetchJSON(ctx, mcsrc.URLPair(mojangRuntimeAll), &all); err != nil {
 		return err
 	}
-	comps, ok := all["windows-x64"]
+	comps, ok := all[mojangKey]
 	if !ok {
-		return fmt.Errorf("Mojang 的 Java 下载列表里没有 Windows 64 位（windows-x64）")
+		return fmt.Errorf("Mojang 的 Java 下载列表里没有 %s（%s）", javaPlat.OS+"/"+javaPlat.Arch, mojangKey)
 	}
 	manifestURL, best := "", ""
 	for _, entries := range comps {
@@ -525,8 +660,10 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 
 	var mf struct {
 		Files map[string]struct {
-			Type      string `json:"type"`
-			Downloads struct {
+			Type       string `json:"type"`
+			Executable bool   `json:"executable"`
+			Target     string `json:"target"`
+			Downloads  struct {
 				Raw struct {
 					URL  string `json:"url"`
 					SHA1 string `json:"sha1"`
@@ -538,26 +675,131 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 	if err := dl.FetchJSON(ctx, mcsrc.URLPair(manifestURL), &mf); err != nil {
 		return err
 	}
+	cleanDest := filepath.Clean(dest)
 	type job struct {
-		rel, url, sha1 string
-		size           int64
+		rel, target, url, sha1 string
+		size                   int64
+		executable             bool
 	}
+	type linkJob struct {
+		rel, destPath, linkTarget string
+	}
+	var dirs []string
 	var jobs []job
+	var links []linkJob
 	var total int64
-	for rel, f := range mf.Files {
+	seen := make(map[string]string, len(mf.Files))
+	var seenLower map[string]string
+	if runtime.GOOS != "linux" {
+		seenLower = make(map[string]string, len(mf.Files))
+	}
+	symlinkMap := map[string]string{}
+
+	rawKeys := make([]string, 0, len(mf.Files))
+	for rel := range mf.Files {
+		rawKeys = append(rawKeys, rel)
+	}
+	sort.Strings(rawKeys)
+
+	for _, rel := range rawKeys {
+		f := mf.Files[rel]
+		normRel, destPath, err := safeMojangRel(cleanDest, rel)
+		if err != nil {
+			return err
+		}
+		if _, dup := seen[normRel]; dup {
+			return fmt.Errorf("Mojang 运行时清单含重复路径: %s", normRel)
+		}
+		if seenLower != nil {
+			lk := strings.ToLower(normRel)
+			if _, dup := seenLower[lk]; dup {
+				return fmt.Errorf("Mojang 运行时清单含大小写冲突路径: %s", normRel)
+			}
+			seenLower[lk] = f.Type
+		}
+		seen[normRel] = f.Type
 		switch f.Type {
 		case "directory":
-			if err := os.MkdirAll(filepath.Join(dest, filepath.FromSlash(rel)), 0o755); err != nil {
-				return err
-			}
+			dirs = append(dirs, normRel)
 		case "file":
 			if f.Downloads.Raw.URL == "" {
 				continue
 			}
-			jobs = append(jobs, job{rel, f.Downloads.Raw.URL, f.Downloads.Raw.SHA1, f.Downloads.Raw.Size})
+			jobs = append(jobs, job{
+				rel:        normRel,
+				target:     destPath,
+				url:        f.Downloads.Raw.URL,
+				sha1:       f.Downloads.Raw.SHA1,
+				size:       f.Downloads.Raw.Size,
+				executable: f.Executable,
+			})
 			total += f.Downloads.Raw.Size
+		case "link":
+			if err := sanitizeMojangLinkTarget(normRel, f.Target); err != nil {
+				return err
+			}
+			symlinkMap[normRel] = f.Target
+			links = append(links, linkJob{rel: normRel, destPath: destPath, linkTarget: f.Target})
 		}
 	}
+	seenKeys := make([]string, 0, len(seen))
+	for k := range seen {
+		seenKeys = append(seenKeys, k)
+	}
+	sort.Strings(seenKeys)
+	for _, rel := range seenKeys {
+		for parent := pathDirSlash(rel); parent != ""; parent = pathDirSlash(parent) {
+			pt, ok := seen[parent]
+			if !ok && seenLower != nil {
+				pt, ok = seenLower[strings.ToLower(parent)]
+			}
+			if !ok || pt == "directory" {
+				continue
+			}
+			if pt == "link" {
+				return fmt.Errorf("Mojang 运行时清单路径经过符号链接父目录: %s（父路径 %s）", rel, parent)
+			}
+			return fmt.Errorf("Mojang 运行时清单路径父目录与非目录条目冲突: %s（父路径 %s）", rel, parent)
+		}
+	}
+	if err := validateSymlinkGraph("Mojang 运行时链接", symlinkMap); err != nil {
+		return err
+	}
+
+	fileRels := make([]string, 0, len(jobs))
+	for _, j := range jobs {
+		fileRels = append(fileRels, j.rel)
+	}
+	linkRels := make([]string, 0, len(links))
+	for _, l := range links {
+		linkRels = append(linkRels, l.rel)
+	}
+	if err := pruneMojangDest(cleanDest, dirs, fileRels, linkRels); err != nil {
+		return err
+	}
+	if err := ensurePlainDirPath(cleanDest, ""); err != nil {
+		return err
+	}
+	sort.Strings(dirs)
+	for _, d := range dirs {
+		if err := ensurePlainDirPath(cleanDest, d); err != nil {
+			return err
+		}
+	}
+	sort.Slice(jobs, func(i, j int) bool { return jobs[i].rel < jobs[j].rel })
+	for _, j := range jobs {
+		if err := ensurePlainDirPath(cleanDest, pathDirSlash(j.rel)); err != nil {
+			return err
+		}
+		if st, lerr := os.Lstat(j.target); lerr == nil {
+			if linkmode.IsLink(st.Mode()) || !st.Mode().IsRegular() {
+				return fmt.Errorf("Mojang 运行时文件路径冲突: %s", j.rel)
+			}
+		} else if !os.IsNotExist(lerr) {
+			return lerr
+		}
+	}
+
 	var doneBytes atomic.Int64
 	sem := make(chan struct{}, 6)
 	var wg sync.WaitGroup
@@ -582,8 +824,7 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 		go func(j job) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			p := filepath.Join(dest, filepath.FromSlash(j.rel))
-			err := dl.Fetch(ctx, dl.Request{URLs: mcsrc.URLPair(j.url), Dest: p, SHA1: j.sha1}, nil)
+			err := dl.Fetch(ctx, dl.Request{URLs: mcsrc.URLPair(j.url), Dest: j.target, SHA1: j.sha1}, nil)
 			if err != nil {
 				setErr(err)
 				return
@@ -597,7 +838,133 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 	if e := getErr(); e != nil {
 		return e
 	}
+	for _, j := range jobs {
+		if j.executable || (javaPlat.OS != "windows" && (strings.HasPrefix(j.rel, "bin/") || strings.HasSuffix(j.rel, "/jspawnhelper") || j.rel == "jspawnhelper")) {
+			if err := os.Chmod(j.target, 0o755); err != nil {
+				return err
+			}
+		}
+	}
+	sort.Slice(links, func(i, j int) bool { return links[i].rel < links[j].rel })
+	for _, l := range links {
+		if err := ensurePlainDirPath(cleanDest, pathDirSlash(l.rel)); err != nil {
+			return err
+		}
+		if _, lerr := os.Lstat(l.destPath); lerr == nil {
+			return fmt.Errorf("Mojang 运行时链接与已有条目同名冲突: %s", l.rel)
+		}
+		if err := os.Symlink(filepath.FromSlash(l.linkTarget), l.destPath); err != nil {
+			return err
+		}
+	}
+	if err := verifyExtractedSymlinksOnDisk("Mojang 运行时链接", cleanDest); err != nil {
+		return err
+	}
 	return nil
+}
+
+// pruneMojangDest 在不跟随任何符号链接或重解析点的前提下清理 cleanDest：
+// 保留属于本次清单且校验复用候选的普通文件（及其 .part 续传临时文件）与所需真实目录，
+// 清除旧软链、特殊条目、清单外多余条目及与目录/文件/链接冲突的同名条目。
+func pruneMojangDest(cleanDest string, dirs, fileRels, linkRels []string) error {
+	st, err := os.Lstat(cleanDest)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !linkmode.IsPlainDirInfo(st) {
+		return os.Remove(cleanDest)
+	}
+
+	foldCase := runtime.GOOS != "linux"
+	keyFn := func(rel string) string {
+		if foldCase {
+			return strings.ToLower(rel)
+		}
+		return rel
+	}
+
+	wantFiles := make(map[string]bool, len(fileRels))
+	wantDirs := make(map[string]bool, len(dirs)+len(fileRels)+len(linkRels))
+	addParents := func(rel string) {
+		for parent := pathDirSlash(rel); parent != ""; parent = pathDirSlash(parent) {
+			wantDirs[keyFn(parent)] = true
+		}
+	}
+	for _, d := range dirs {
+		wantDirs[keyFn(d)] = true
+		addParents(d)
+	}
+	for _, rel := range fileRels {
+		wantFiles[keyFn(rel)] = true
+		addParents(rel)
+	}
+	for _, rel := range linkRels {
+		addParents(rel)
+	}
+
+	var pruneDir func(absDir, relDir string) error
+	pruneDir = func(absDir, relDir string) error {
+		ents, err := os.ReadDir(absDir)
+		if err != nil {
+			return err
+		}
+		for _, e := range ents {
+			name := e.Name()
+			full := filepath.Join(absDir, name)
+			rel := name
+			if relDir != "" {
+				rel = relDir + "/" + name
+			}
+			est, err := os.Lstat(full)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if linkmode.IsLink(est.Mode()) {
+				if err := os.Remove(full); err != nil {
+					return err
+				}
+				continue
+			}
+			if linkmode.IsPlainDirInfo(est) {
+				if err := pruneDir(full, rel); err != nil {
+					return err
+				}
+				if !wantDirs[keyFn(rel)] {
+					if err := os.Remove(full); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if !est.Mode().IsRegular() || !shouldKeepMojangFile(rel, wantFiles, keyFn, foldCase) {
+				if err := os.Remove(full); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return pruneDir(cleanDest, "")
+}
+
+func shouldKeepMojangFile(rel string, wantFiles map[string]bool, keyFn func(string) string, foldCase bool) bool {
+	if wantFiles[keyFn(rel)] {
+		return true
+	}
+	if len(rel) > len(".part") {
+		suffix := rel[len(rel)-len(".part"):]
+		if suffix == ".part" || (foldCase && strings.EqualFold(suffix, ".part")) {
+			base := rel[:len(rel)-len(".part")]
+			return wantFiles[keyFn(base)]
+		}
+	}
+	return false
 }
 
 // runtimeMajor 解析 "1.8.0_51" / "16.0.1.9.1" / "21.0.3" 形式的主版本号。

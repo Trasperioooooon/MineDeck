@@ -2,6 +2,22 @@
 "use strict";
 
 module.exports = {
+  "Linux：AI Key 的说法写数据目录里的 secret.key，不出现 Windows（Windows 照旧说换 Windows 用户）": async t => {
+    const keyTip = p => p.getAttribute('.sai-f[data-k="key"] .sai-lt', "data-tip");
+    await t.state({ ai: { preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-test" } });
+    let page = await t.open("#/settings/ai");
+    await page.waitForSelector(".sai");
+    await t.until(async () => (await keyTip(page)) === "加密存储于本机，更换电脑或 Windows 用户后需重新填写",
+      async () => "Windows 的说法：" + await keyTip(page));
+
+    await t.state({ platform: "linux", headless: true });
+    page = await t.open("#/settings/ai");
+    await page.waitForSelector(".sai");
+    await t.until(async () => (await keyTip(page)) === "加密保存，换机器或 secret.key 丢失后需要重填",
+      async () => "Linux 的说法：" + await keyTip(page));
+    t.ok(!(await keyTip(page)).includes("Windows"), "Linux 上不出现 Windows");
+  },
+
   "AI（可选）：服务商配置/保存/测试/停用联动底部导航、每日额度校验、自填单价弹窗、读取本机文件三档与 MCP 配置预览": async t => {
     await t.state({
       ai: { reset: true },

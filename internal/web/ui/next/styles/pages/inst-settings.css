@@ -1357,5 +1357,24 @@
 .px-acts {
   flex: none;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+}
+/* 不能改的文件（文件页里 MineDeck 自己的、任务占着、局域网只读）：编辑框只读，左下一个锁加「只读」，原因进悬停 */
+.px-ro {
+  margin-right: auto;
+  padding-left: var(--sp-6);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-label);
+  color: var(--muted);
+  cursor: default;
+}
+.px-ro[hidden] {
+  display: none;
+}
+.px-ro > .ico {
+  width: 14px;
+  height: 14px;
 }

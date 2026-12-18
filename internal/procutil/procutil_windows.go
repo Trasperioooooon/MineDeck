@@ -53,6 +53,14 @@ func HideWindow(cmd *exec.Cmd) {
 	}
 }
 
+// KillProcess 强杀子进程；Windows 上子进程已加入 Job Object，直接结束进程即可。
+func KillProcess(p *os.Process) error {
+	if p == nil {
+		return os.ErrInvalid
+	}
+	return p.Kill()
+}
+
 // OpenFolder 在资源管理器里打开一个文件夹。
 func OpenFolder(dir string) error { return exec.Command("explorer.exe", filepath.Clean(dir)).Start() }
 

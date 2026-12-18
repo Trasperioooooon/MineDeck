@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"minedeck/internal/inst"
@@ -15,6 +16,15 @@ import (
 // ErrExportDirMissing 导出交接包时填的文件夹不在。报错的前半句仍是「导出文件夹不可用」：以前认这句的地方（界面、测试）照旧认得，
 // 界面再按括号里这几个字给「新建并导出」（可用性走查 R20）。
 const ErrExportDirMissing = "导出文件夹不可用（找不到这个文件夹）"
+
+// exportDirExample 「请填完整的文件夹路径」后面举的例子。Linux 上 MineDeck 服务只能写数据目录（服务单元的 ReadWritePaths），
+// 例子放在数据目录下面。
+func exportDirExample(goos string) string {
+	if goos == "linux" {
+		return "/var/lib/minedeck/exports"
+	}
+	return `D:\交接包`
+}
 
 // MakeExportDir 「新建并导出」：替用户把导出文件夹建出来，只建最后一级，上一级必须已经在。
 //
@@ -27,7 +37,7 @@ const ErrExportDirMissing = "导出文件夹不可用（找不到这个文件夹
 func MakeExportDir(m *inst.Manager, instName, dest string) (dir string, created bool, err error) {
 	dest = strings.TrimSpace(dest)
 	if dest == "" || !filepath.IsAbs(dest) {
-		return "", false, errors.New("请填完整的文件夹路径，比如 D:\\交接包，或者清空用默认位置")
+		return "", false, errors.New("请填完整的文件夹路径，比如 " + exportDirExample(runtime.GOOS) + "，或者清空用默认位置")
 	}
 	dest = filepath.Clean(dest)
 	i, err := m.Get(instName)

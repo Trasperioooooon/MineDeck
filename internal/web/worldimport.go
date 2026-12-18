@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -71,8 +72,42 @@ type uploadBody struct {
 	cancel           context.CancelFunc
 	mu               sync.Mutex
 	timer            *time.Timer
+	deadline         time.Time
 	stopCancel       func() bool
 	expired, stopped bool
+	spoolMu          sync.Mutex
+	spoolPaths       []string
+	parsedFiles      map[string][]*uploadedFile
+}
+
+func (b *uploadBody) addSpoolPath(p string) {
+	b.spoolMu.Lock()
+	b.spoolPaths = append(b.spoolPaths, p)
+	b.spoolMu.Unlock()
+}
+
+func (b *uploadBody) setParsedFiles(m map[string][]*uploadedFile) {
+	b.spoolMu.Lock()
+	b.parsedFiles = m
+	b.spoolMu.Unlock()
+}
+
+func (b *uploadBody) getParsedFiles() map[string][]*uploadedFile {
+	b.spoolMu.Lock()
+	m := b.parsedFiles
+	b.spoolMu.Unlock()
+	return m
+}
+
+func (b *uploadBody) removeSpoolFiles() {
+	b.spoolMu.Lock()
+	paths := append([]string(nil), b.spoolPaths...)
+	b.spoolPaths = nil
+	b.parsedFiles = nil
+	b.spoolMu.Unlock()
+	for _, p := range paths {
+		_ = os.Remove(p)
+	}
 }
 
 type uploadBodyKey struct{}
@@ -98,6 +133,7 @@ func beginUpload(w http.ResponseWriter, r *http.Request) (*http.Request, func())
 		if r.MultipartForm != nil {
 			_ = r.MultipartForm.RemoveAll()
 		}
+		body.removeSpoolFiles()
 	}
 }
 
@@ -106,12 +142,22 @@ func beginUpload(w http.ResponseWriter, r *http.Request) (*http.Request, func())
 func guardUploads(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			switch r.URL.Path {
-			case "/api/world/upload", "/api/transfer/upload", "/api/import/modpack", "/api/modcart/local", "/api/toolbox/skin-pack/build",
-				"/api/toolbox/serverpack/upload":
+			switch {
+			case r.URL.Path == "/api/world/upload", r.URL.Path == "/api/transfer/upload", r.URL.Path == "/api/import/modpack",
+				r.URL.Path == "/api/modcart/local", r.URL.Path == "/api/toolbox/skin-pack/build", r.URL.Path == "/api/toolbox/serverpack/upload",
+				// 详情页「文件」的上传（/api/instances/{name}/files/upload）：卡住不发的上传会一直登记着「修改文件」，
+				// 换地图、还原、打包都开始不了，同样要空闲超时（2026-12-17 写用例时看到的）
+				strings.HasPrefix(r.URL.Path, "/api/instances/") && strings.HasSuffix(r.URL.Path, "/files/upload"):
 				var cleanup func()
 				r, cleanup = beginUpload(w, r)
 				defer cleanup()
+			case r.URL.Path == "/api/import/modpack/upload":
+				ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+				if !strings.HasPrefix(ct, "application/json") {
+					var cleanup func()
+					r, cleanup = beginUpload(w, r)
+					defer cleanup()
+				}
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -126,7 +172,7 @@ func uploadOf(r *http.Request) *uploadBody {
 func newUploadBody(parent context.Context, body io.ReadCloser, control *http.ResponseController) *uploadBody {
 	ctx, cancel := context.WithCancel(parent)
 	b := &uploadBody{ReadCloser: body, control: control, idle: worldUploadIdle, ctx: ctx, cancel: cancel}
-	_ = control.SetReadDeadline(time.Now().Add(b.idle))
+	b.renewReadDeadline()
 	b.timer = time.AfterFunc(b.idle, func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -140,10 +186,21 @@ func newUploadBody(parent context.Context, body io.ReadCloser, control *http.Res
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		if !b.stopped {
-			_ = b.control.SetReadDeadline(time.Now())
+			// 主动取消时提前打断读取，产生的超时不算停传。连接先超时时，
+			// net/http 也会取消请求，但原来的读期限已经到了。
+			now := time.Now()
+			if b.control.SetReadDeadline(now) == nil && now.Before(b.deadline) {
+				b.stopped = true
+				b.timer.Stop()
+			}
 		}
 	})
 	return b
+}
+
+func (b *uploadBody) renewReadDeadline() {
+	b.deadline = time.Now().Add(b.idle)
+	_ = b.control.SetReadDeadline(b.deadline)
 }
 
 func (b *uploadBody) Read(p []byte) (int, error) {
@@ -151,11 +208,19 @@ func (b *uploadBody) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	n, err := b.ReadCloser.Read(p)
-	if n > 0 {
+	// 连接读超时可能先于空闲计时器到达。net/http 已经取消请求，
+	// 保存上传文件时可能只剩 context.Canceled，要在这里记下超时。
+	if err != nil && isUploadTimeout(err) {
+		b.mu.Lock()
+		if !b.stopped {
+			b.expired = true
+		}
+		b.mu.Unlock()
+	} else if n > 0 {
 		b.mu.Lock()
 		if !b.stopped && !b.expired {
 			b.timer.Reset(b.idle)
-			_ = b.control.SetReadDeadline(time.Now().Add(b.idle))
+			b.renewReadDeadline()
 		}
 		b.mu.Unlock()
 	}
@@ -176,6 +241,11 @@ func (b *uploadBody) timedOut() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.expired
+}
+
+func isUploadTimeout(err error) bool {
+	var timeout net.Error
+	return errors.As(err, &timeout) && timeout.Timeout()
 }
 
 func uploadReadError(err error) error {
@@ -202,8 +272,7 @@ func uploadError(r *http.Request, err error, tooLarge string) error {
 	if errors.Is(err, diskguard.ErrUnknown) {
 		return ops.Errorf(http.StatusServiceUnavailable, "暂时查不到接收上传文件所在磁盘的剩余空间，没有接收文件。请稍后重试")
 	}
-	var timeout net.Error
-	if errors.As(err, &timeout) && timeout.Timeout() {
+	if isUploadTimeout(err) {
 		return ops.Errorf(http.StatusRequestTimeout, "上传长时间没有新数据，已停止接收，请重新上传")
 	}
 	return err

@@ -236,7 +236,7 @@ function normalize(path) {
   return "/" + segs.map(encodeSeg).join("/");
 }
 
-const hashPath = () => normalize(location.hash);
+const hashPath = () => normalize(String(location.hash || "").startsWith("#token=") ? "" : location.hash);
 
 // "/inst/:name/:tab"、"/toolbox/:tool?" 这样的写法 → 匹配函数（参数解码以后给）
 function compile(pattern) {
@@ -318,12 +318,12 @@ function restore() {
 // 换页的请求排着一个一个办，最后一个说了算：问「有未保存的修改」的时候、新页的脚本或样式表还在加载时、旧页还在淡出时
 // 又来了新的，这一次就不落地了（地址也不写），原页留着交给下一轮，直接去最后要去的那一页。
 
-let want = null; // 最近一次要去的 { path, how: "push" | "replace" | "url" | "reload" }
+let want = null; // 最近一次要去的 { path, how: "push" | "replace" | "url" | "reload", after }（after 只有 reload 带，见 reload）
 let busy = false;
 let wake = null; // 等加载、等淡出时，来了新的就叫醒
 
-function request(path, how) {
-  want = { path, how };
+function request(path, how, after) {
+  want = { path, how, after };
   if (wake) { const w = wake; wake = null; w(); }
   if (!busy) pump();
 }
@@ -386,7 +386,9 @@ async function visit(w) {
     const fade = play(old.el, [{ opacity: 1 }, { opacity: 0 }], { dur: "--dur-page-out", ease: "--ease-in", fill: "forwards" }).then(() => old.el.remove());
     carry.fade = Promise.all([carry.fade, fade]);
   }
-  const mod = await upTo(load(target.route));
+  // 重装时带着 after 的：页面脚本和它都落定了再装（after 失败不算失败，照样装）
+  const after = reloading && w.after ? Promise.resolve(w.after).catch(() => {}) : null;
+  const mod = await upTo(after ? Promise.all([load(target.route), after]).then(([m]) => m) : load(target.route));
   if (want) return; // 又要去别处了：这一页不装，样式表也不插
   if (!mod.ok) reportError(mod.e);
   else {
@@ -500,10 +502,12 @@ export function confirmLeave() {
 /**
  * 把现在这一页整页重装一遍、数据重取（局域网里重新登录以后用）：不问离开前拦、不走页面的 update()。
  * 这一页有没存的修改时什么都不做——修改留着，数据本来就是登录前取到的，用户再点一次保存就能存上。
+ * after：可选的 Promise。旧页照样马上拆掉，新页等它落定（成功、失败都算）再装——登录以后等程序信息刷新完，
+ * 新页一装上就照着对的平台、对的本机与否画。
  */
-export function reload() {
+export function reload(after) {
   if (!cur || dirtyOf(cur.life).length) return;
-  request(cur.path, "reload");
+  request(cur.path, "reload", after);
 }
 
 /** 现在这一页的地址和参数（还没装上时是 null）。 */

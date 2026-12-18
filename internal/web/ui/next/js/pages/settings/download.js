@@ -4,6 +4,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { env, localOnly } from "../../core/env.js";
 import * as host from "../../core/host.js";
 import { confirm } from "../../kit/confirm.js";
 import { setHold, setIdle } from "../../kit/hold.js";
@@ -50,13 +51,15 @@ const LINES = [
   },
 ];
 
-const CF_TIP = "导入 CurseForge 格式整合包并下载其中的模组时使用，Modrinth 格式无需填写。\n密钥加密保存在本机，更换电脑或系统用户后需重新填写。";
-const BROKEN_TIP = "密钥无法解密，可能已更换电脑或系统用户，请重新填写";
+// 密钥保存的说法（作者 12-16 定）：Linux 上用数据目录里的 secret.key 加密，不绑系统用户
+const CF_TIP = () => "导入 CurseForge 格式整合包并下载其中的模组时使用，Modrinth 格式无需填写。\n"
+  + (env.isLinux ? "密钥加密保存，换机器或 secret.key 丢失后需要重填。" : "密钥加密保存在本机，更换电脑或系统用户后需重新填写。");
+const BROKEN_TIP = () => (env.isLinux ? "密钥无法解密，可能已换机器或 secret.key 丢失，请重新填写" : "密钥无法解密，可能已更换电脑或系统用户，请重新填写");
 const TRUST_TIP = "导入整合包或在工具箱里转换服务端包时，来自 Modrinth、GitHub、GitLab 以外站点的文件需逐个确认；确认过的站点记录在此，之后不再询问。\n移除后，下次遇到该站点时将重新询问。";
 const CACHE_TIP = "已下载的服务端核心、Java 与模组安装包按校验值保存在此，新建服务器时直接复用。\n清理不影响已建好的服务器，之后用到时重新下载。";
 const KEY_NEED = "请先粘贴 API Key";
-const RO_TRUST = "信任站点仅支持在本机修改";
-const RO_CACHE = "清理下载缓存仅支持在本机操作";
+const RO_TRUST = () => localOnly("信任站点仅支持在本机修改");
+const RO_CACHE = () => localOnly("清理下载缓存仅支持在本机操作");
 
 const PARTS = [
   { key: "core", label: "核心" },
@@ -90,6 +93,7 @@ function fmtTrustDate(raw) {
 export function mount(ctx) {
   const st = {
     local: true,
+    canManage: true,
     cfSet: false,
     cfBroken: false,
     cfDraft: "",
@@ -132,7 +136,7 @@ export function mount(ctx) {
   });
 
   // ---- CurseForge API Key ----
-  const cfWarnEl = h("span", { class: "sd-warn", hidden: true, "data-tip": BROKEN_TIP },
+  const cfWarnEl = h("span", { class: "sd-warn", hidden: true, "data-tip": BROKEN_TIP() },
     makeIcon("warn"), "密钥无法解密",
   );
   const cfIn = h("input", {
@@ -160,9 +164,10 @@ export function mount(ctx) {
     html: icon("trash"),
   });
   const cfWrap = h("label", { class: "sd-iw" }, cfIn, cfSaveBtn, cfClearBtn);
+  const cfLb = h("span", { "data-tip": CF_TIP(), text: "CurseForge API Key（选填）" }); // 按平台说：平台晚到时 paintCfKey 再写一遍
   const cfField = h("div", { class: "sd-f", "data-cf": "1" },
     h("div", { class: "sd-lb" },
-      h("span", { "data-tip": CF_TIP, text: "CurseForge API Key（选填）" }),
+      cfLb,
       h("button", {
         type: "button",
         class: "sd-lk",
@@ -179,6 +184,8 @@ export function mount(ctx) {
   );
 
   function paintCfKey() {
+    setTip(cfLb, CF_TIP());
+    setTip(cfWarnEl, BROKEN_TIP());
     cfIn.placeholder = st.cfSet ? "已设置（留空不修改）" : "粘贴 API Key";
     if (cfIn.value !== st.cfDraft) cfIn.value = st.cfDraft;
     cfWarnEl.hidden = !st.cfBroken;
@@ -305,7 +312,7 @@ export function mount(ctx) {
         class: "k-btn-ico",
         "data-sd": "untrust",
         "aria-label": `移除 ${hostName}`,
-        "data-tip": st.local ? "移除，下次遇到时重新询问" : RO_TRUST,
+        "data-tip": st.canManage ? "移除，下次遇到时重新询问" : RO_TRUST(),
         html: icon("x"),
       });
       const row = h("div", { class: "sd-tr", role: "listitem", "data-host": hostName },
@@ -313,8 +320,8 @@ export function mount(ctx) {
         h("span", { class: "sd-td", text: fmtTrustDate(item.at) }),
         rmBtn,
       );
-      if (!st.local) {
-        setHold(rmBtn, RO_TRUST);
+      if (!st.canManage) {
+        setHold(rmBtn, RO_TRUST());
       } else {
         rmBtn.addEventListener("click", () => {
           ctx.run(async () => {
@@ -368,9 +375,9 @@ export function mount(ctx) {
       ...(st.cleaning ? [makeIcon("spinner", "k-spin")] : []),
       st.cleaning ? "清理中…" : "清理",
     );
-    if (!st.local) {
+    if (!st.canManage) {
       setIdle(cacheCleanBtn, false);
-      setHold(cacheCleanBtn, RO_CACHE);
+      setHold(cacheCleanBtn, RO_CACHE());
     } else if (st.cleaning) {
       setHold(cacheCleanBtn, "");
       setIdle(cacheCleanBtn, true, "正在清理…");
@@ -388,7 +395,7 @@ export function mount(ctx) {
 
   cacheCleanBtn.addEventListener("click", () => {
     const total = Number(st.cache.total) || 0;
-    if (!st.local || st.cleaning || st.cacheError || total <= 0) return;
+    if (!st.canManage || st.cleaning || st.cacheError || total <= 0) return;
     ctx.run(async () => {
       const choice = await ctx.wait(confirm({
         title: "清理下载缓存？",
@@ -434,6 +441,7 @@ export function mount(ctx) {
   const syncInfo = info => {
     if (!info || typeof info !== "object") return;
     st.local = info.local !== false;
+    st.canManage = Boolean(info.canManage ?? st.local);
     const cfg = info.config || {};
     segs.get("source").setValue(cfg.source || "auto", { animate: false, silent: true });
     segs.get("modSource").setValue(cfg.modSource || "auto", { animate: false, silent: true });

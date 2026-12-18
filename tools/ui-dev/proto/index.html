@@ -147,7 +147,7 @@ function paintList() {
 // ---- 嵌着的界面 ----
 const appURL = sc => {
   const host = viewNow === "phone" ? "" : "&host=1"; // 手机上是浏览器里打开的，没有窗口三键
-  return `/?proto=1${host}&theme=${pref.theme}&scheme=${pref.scheme}&_=${Date.now()}${sc.hash}`;
+  return `/?proto=1&classic=1${host}&theme=${pref.theme}&scheme=${pref.scheme}&_=${Date.now()}${sc.hash}`;
 };
 function layout() {
   const wrap = $("#wrap"), st = $("#stage"), v = VIEWS[viewNow];

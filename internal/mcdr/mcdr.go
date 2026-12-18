@@ -156,6 +156,28 @@ func AdoptBlock(dir string) error {
 	}
 }
 
+// RootWorkingSubdir root 是 MCDR 根目录、working_directory（没写时默认 server）正好是它下面一层的一个子文件夹，
+// 而且那个子文件夹在、不是符号链接时，返回子文件夹的名字；别的情况一律返回 false。只读 config.yml，不跟随链接。
+// 给远程接管的路径检查用：Linux 远程只收 imports 下一级的文件夹，AdoptBlock 拦下 MCDR 根目录以后叫人改选的游戏文件夹在第二层。
+func RootWorkingSubdir(root string) (string, bool) {
+	root = cleanAbs(root)
+	if root == "" {
+		return "", false
+	}
+	p, ok := loadWithWatch(root, nil)
+	if !ok {
+		return "", false
+	}
+	rel, safe := safeRel(p.effectiveWorking())
+	if !safe || rel == "." || strings.Contains(rel, "/") {
+		return "", false
+	}
+	if _, kind := checkSubdir(root, rel, nil); kind != subdirOK {
+		return "", false
+	}
+	return rel, true
+}
+
 const (
 	selfNote   = "这是 MCDReforged（MCDR）工作目录。MineDeck 直接启动游戏核心，不会启动 MCDR，!! 插件不会加载；只看 permission.yml 的默认权限档，不读名单、不修改，也不接入 !! 指令。"
 	parentNote = "上一级文件夹是 MCDReforged（MCDR）根目录，working_directory 指向这里。MineDeck 直接启动游戏核心，不会启动 MCDR，!! 插件不会加载；只看 permission.yml 的默认权限档，不读名单、不修改，也不接入 !! 指令。"

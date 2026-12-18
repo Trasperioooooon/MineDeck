@@ -61,13 +61,13 @@ func (p frpcPlatform) stdNames() []string {
 // installName MineDeck 自己下载、装进 OpenFrp 和樱花文件夹的那个名字（stdNames 的第二个）。
 func (p frpcPlatform) installName() string { return p.exe("frpc_" + p.key()) }
 
-// errFrpcNotWindows 别的系统上还不能用内网穿透：隧道凭据只能用 Windows 的 DPAPI 加密保存（internal/secret），
-// Mac 版、Linux 版还没接上，隧道走不到起 frpc 那一步。下载这一步其实已经按平台选好了（frpcPlatform），
+// errFrpcNotWindows 其他系统上还不能用内网穿透：当前仅 Windows（DPAPI）与 Linux（主密钥文件）已接入凭据加密并放开下载，
+// Mac 版等暂未接入，隧道走不到起 frpc 那一步。下载这一步其实已经按平台选好了（frpcPlatform），
 // 这里先拦下，不白下一个用不上的 frpc。
-var errFrpcNotWindows = errors.New("这个系统上还不能下载 frpc：内网穿透目前只支持 Windows")
+var errFrpcNotWindows = errors.New("这个系统上还不能下载 frpc：内网穿透目前只支持 Windows 和 Linux")
 
 // frpcDownloadable 这个系统上下不下载 frpc（见 errFrpcNotWindows）。是变量只为测试：下载、解压、校验那几步和平台无关，Mac 上跑测试时打开。
-var frpcDownloadable = runtime.GOOS == "windows"
+var frpcDownloadable = runtime.GOOS == "windows" || runtime.GOOS == "linux"
 
 // errNoFrpcBuild 这台设备的平台三家都没有现成的 frpc（比如 32 位的系统）。
 func errNoFrpcBuild(p frpcPlatform) error {

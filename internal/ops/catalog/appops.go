@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -17,6 +19,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/autostart"
+	"minedeck/internal/errhint"
 	"minedeck/internal/hostdlg"
 	"minedeck/internal/ops"
 	"minedeck/internal/procutil"
@@ -112,8 +115,9 @@ type configPatch struct {
 	MinimizeToTray     *bool   `json:"minimizeToTray"`
 	AutoStart          *bool   `json:"autoStart"`
 	ListenLAN          *bool   `json:"listenLan"`
-	LanPassword        *string `json:"lanPassword"` // 明文仅在本次请求中出现，存储为 bcrypt 哈希
-	ChromeColor        *string `json:"chromeColor"` // 界面标题栏底色 #rrggbb（下次启动时 WebView2 的默认底色）；空串清除
+	LanPassword        *string `json:"lanPassword"`     // 明文仅在本次请求中出现，存储为 bcrypt 哈希
+	CurrentPassword    *string `json:"currentPassword"` // 非本机改访问密码、listenLan 或停服务时校验
+	ChromeColor        *string `json:"chromeColor"`     // 界面标题栏底色 #rrggbb（下次启动时 WebView2 的默认底色）；空串清除
 
 	// ScheduledBackupKeep 定时备份的保留份数（定时任务做的备份单独计数，不占 backupKeep）
 	ScheduledBackupKeep *int `json:"scheduledBackupKeep"`
@@ -130,6 +134,9 @@ var pickFolder = hostdlg.PickFolder
 
 // setAutoStart 写或删开机自启的注册表项；测试里换成不碰注册表的。
 var setAutoStart = autostart.Set
+
+// mkdirConfigDir 修改 ServersDir / BackupsDir 时建目录；测试里可替换以模拟只读文件系统等场景。
+var mkdirConfigDir = os.MkdirAll
 
 // pickDirTitle 选择文件夹对话框的标题：界面传来的（去掉首尾空白和控制字符，最多 maxPickDirTitle 个字），没传或是空的用「选择文件夹」。
 func pickDirTitle(s string) string {
@@ -172,23 +179,30 @@ func (c *cat) appOps() {
 		Run: func(_ context.Context, caller ops.Caller, _ ops.Args) (any, error) {
 			cfSet, cfBroken := app.CFKeyState()
 			frpsSet, frpsBroken := app.FrpsTokenState()
+			cfg := app.GetConfig()
 			out := map[string]any{
-				"version":          app.Version,
-				"os":               app.OSVersion(),
-				"base":             app.Base,
-				"ramMb":            app.TotalRAMMB(),
-				"availRamMb":       app.AvailRAMMB(),
-				"port":             c.Port,
-				"serversRoot":      app.ServersRoot(),
-				"backupsRoot":      app.BackupsRoot(),
-				"config":           c.publicConfig(caller),
-				"local":            caller.Local, // 请求来自本机；不是本机时 config 里的 Webhook 地址是遮掉的
-				"hadConfigOnStart": app.HadConfigOnStart(),
-				"tosVersion":       app.GetConfig().TosVersion,
-				"lanSet":           app.GetConfig().AccessPasswordHash != "",
-				"lanActive":        app.LANListening, // 局域网访问这次启动是否已生效（listenLan 改了要重启才变）
-				"cfKeySet":         cfSet,            // CurseForge API Key 是否已设置（Key 本身从不下发）
-				"cfKeyBroken":      cfBroken,         // 已存的 Key 解不开（换了电脑或 Windows 用户），要重填
+				"version":            app.Version,
+				"os":                 app.OSVersion(),
+				"platform":           runtime.GOOS,
+				"headless":           isLinuxHeadless(),
+				"base":               app.Base,
+				"ramMb":              app.TotalRAMMB(),
+				"availRamMb":         app.AvailRAMMB(),
+				"port":               c.Port,
+				"serversRoot":        app.ServersRoot(),
+				"backupsRoot":        app.BackupsRoot(),
+				"config":             c.publicConfig(caller),
+				"local":              caller.Local, // 请求来自本机；不是本机时 config 里的 Webhook 地址是遮掉的
+				"remoteAdmin":        caller.RemoteAdmin,
+				"canManage":          caller.Local || caller.RemoteAdmin,
+				"remoteSwitchLocked": app.IsRemoteSwitchLocked(cfg),
+				"tlsSelfSigned":      app.IsSelfSignedTLS(cfg),
+				"hadConfigOnStart":   app.HadConfigOnStart(),
+				"tosVersion":         cfg.TosVersion,
+				"lanSet":             cfg.AccessPasswordHash != "",
+				"lanActive":          app.LANListening, // 局域网访问这次启动是否已生效（listenLan 改了要重启才变）
+				"cfKeySet":           cfSet,            // CurseForge API Key 是否已设置（Key 本身从不下发）
+				"cfKeyBroken":        cfBroken,         // 已存的 Key 解不开（换了电脑或 Windows 用户），要重填
 				// 全局自建 frps 认证令牌状态（令牌本身从不下发）
 				"frpsTokenSet":    frpsSet && !frpsBroken,
 				"frpsTokenBroken": frpsBroken,
@@ -236,6 +250,7 @@ func (c *cat) appOps() {
 			"autoStart":          ops.Boolean("开机自动启动 MineDeck（只启动 MineDeck 本身，不启动服务器；仅本机）"),
 			"listenLan":          ops.Boolean("允许局域网访问（要先设访问密码，重启生效）"),
 			"lanPassword":        ops.String("局域网访问密码（只写不读）"),
+			"currentPassword":    ops.String("非本机修改访问密码或 listenLan 时须传入当前访问密码"),
 			"chromeColor":        ops.String("界面标题栏底色 #rrggbb；空串清除"),
 
 			"scheduledBackupKeep": ops.Integer("每个实例保留的定时备份份数（只算定时任务做的备份），1–1000（超出按边界算）；没设过时取 24 和 backupKeep 里大的"),
@@ -245,21 +260,42 @@ func (c *cat) appOps() {
 			"frpsTokenClear":      ops.Boolean("为 true 时清除已保存的全局自建 frps 认证令牌（仅本机）"),
 		}),
 		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			var rawKeys map[string]json.RawMessage
+			if json.Unmarshal(a, &rawKeys) == nil {
+				if _, has := rawKeys["allowRemoteJavaAgent"]; has {
+					return nil, ops.Errorf(403, "远程挂载 Java 代理开关仅支持在服务器终端执行 minedeck config --allow-remote-javaagent 修改，禁止通过网页修改")
+				}
+			}
 			body, err := bind[configPatch](a)
 			if err != nil {
 				return nil, err
 			}
 			// 存放 / 备份目录决定之后实例与备份写到主机何处（下方还会 MkdirAll）：与创建实例的 root 同理仅限本机，
 			// 远程 / 局域网请求带这两个键（含置空恢复默认）即整次拒绝，其余键不受影响
+			// 这里自己回的「仅本机」也按平台说去哪儿做（同 ops.allow 里的 LocalMsg）：Windows 上原样
 			if (body.ServersDir != nil || body.BackupsDir != nil) && !caller.Local {
-				return nil, ops.Errorf(403, "存放文件夹仅支持在本机修改")
+				return nil, ops.Errorf(403, "%s", ops.LocalOnlyMsg("存放文件夹仅支持在本机修改"))
 			}
 			touchFrps := body.FrpsAddr != nil || body.FrpsPort != nil || body.FrpsToken != nil || body.FrpsTokenClear != nil
-			if touchFrps && !caller.Local {
-				return nil, ops.Errorf(403, "自建 frps 设置仅支持在本机修改")
+			if touchFrps && !caller.Local && !caller.RemoteAdmin {
+				return nil, localOrRemoteAdminModifyErr("自建 frps 设置")
 			}
-			if (body.TosAccepted != nil || body.TosVersion != nil || body.Onboarded != nil || body.DefenderAsk != nil) && !caller.Local {
-				return nil, ops.Errorf(403, "协议与首次使用设置仅支持在本机修改")
+			if body.DefenderAsk != nil && !caller.Local {
+				return nil, ops.Errorf(403, "安全中心排除项设置仅支持在本机修改")
+			}
+			if (body.TosAccepted != nil || body.TosVersion != nil || body.Onboarded != nil) && !caller.Local && !caller.RemoteAdmin {
+				return nil, localOrRemoteAdminModifyErr("协议与首次使用设置")
+			}
+			if body.UpdateRepo != nil && !caller.Local && isLinuxHeadless() {
+				return nil, ops.Errorf(403, "%s", ops.LocalOnlyMsg("自定义更新仓库仅支持在本机修改"))
+			}
+			if (body.LanPassword != nil || body.ListenLAN != nil) && !caller.Local && isLinuxHeadless() {
+				if err := verifyRemoteAdminCurrentPassword(caller, body.CurrentPassword, "非本机修改访问密码或局域网访问开关时，请输入当前访问密码", "修改远程访问设置需要管理员登录"); err != nil {
+					return nil, err
+				}
+			}
+			if body.ListenLAN != nil && app.IsRemoteSwitchLocked(app.GetConfig()) {
+				return nil, ops.Errorf(403, "当前已配置反向代理或公网访问模式，不能在网页中切换远程开关；请在服务器命令行执行 minedeck config --listen-mode 修改并重启服务")
 			}
 			// 开机自动启动写的是这台电脑当前用户的启动项（注册表）：同存放目录，局域网带着这个键整次拒绝（作者 2026-12-09 定，#47）。
 			// 新界面在局域网里本来就灰着这个开关；手机用的旧界面拨了会收到这句报错、开关拨回去
@@ -296,21 +332,26 @@ func (c *cat) appOps() {
 			}
 			if body.ServersDir != nil {
 				if d := strings.TrimSpace(*body.ServersDir); d != "" {
-					if err := os.MkdirAll(d, 0o755); err != nil {
-						return nil, fmt.Errorf("存放文件夹不可用: %w", err)
+					if err := mkdirConfigDir(d, 0o755); err != nil {
+						return nil, fmt.Errorf("存放文件夹不可用: %w%s", err, errhint.ReadOnlyFSSandboxNote(err))
 					}
 				}
 			}
 			if body.BackupsDir != nil {
 				if d := strings.TrimSpace(*body.BackupsDir); d != "" {
-					if err := os.MkdirAll(d, 0o755); err != nil {
-						return nil, fmt.Errorf("备份文件夹不可用: %w", err)
+					if err := mkdirConfigDir(d, 0o755); err != nil {
+						return nil, fmt.Errorf("备份文件夹不可用: %w%s", err, errhint.ReadOnlyFSSandboxNote(err))
 					}
 				}
 			}
 			var newPassHash string
 			if body.LanPassword != nil && *body.LanPassword != "" {
-				h, err := bcrypt.GenerateFromPassword([]byte(*body.LanPassword), bcrypt.DefaultCost)
+				if isLinuxHeadless() {
+					if err := app.ValidateAccessPassword(*body.LanPassword); err != nil {
+						return nil, ops.Errorf(400, "%s", err.Error())
+					}
+				}
+				h, err := bcrypt.GenerateFromPassword([]byte(*body.LanPassword), accessPasswordBcryptCost)
 				if err != nil { // 超出 bcrypt 72 字节上限等
 					return nil, fmt.Errorf("密码不可用（最长 72 字节）: %w", err)
 				}
@@ -394,6 +435,9 @@ func (c *cat) appOps() {
 					c.ChromeColor = chromeColor
 				}
 				if body.ListenLAN != nil {
+					if app.IsRemoteSwitchLocked(*c) {
+						return ops.Errorf(403, "当前已配置反向代理或公网访问模式，不能在网页中切换远程开关；请在服务器命令行执行 minedeck config --listen-mode 修改并重启服务")
+					}
 					if *body.ListenLAN && c.AccessPasswordHash == "" {
 						return fmt.Errorf("请先设置访问密码") // 界面上接在「无法开启局域网访问：」后面
 					}
@@ -456,8 +500,26 @@ func (c *cat) appOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "app.shutdown", Title: "退出 MineDeck", Level: ops.HumanOnly,
-		Desc: "优雅停止所有运行中的服务器（保存世界）后退出程序。",
-		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
+		Desc:   "优雅停止所有运行中的服务器（保存世界）后退出程序。",
+		Params: ops.Object(map[string]*ops.Schema{"currentPassword": ops.String("非本机关闭服务时须传入当前访问密码")}),
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			if !caller.Local && isLinuxHeadless() {
+				var p struct {
+					CurrentPassword *string `json:"currentPassword"`
+				}
+				if len(a) > 0 {
+					var err error
+					p, err = bind[struct {
+						CurrentPassword *string `json:"currentPassword"`
+					}](a)
+					if err != nil {
+						return nil, err
+					}
+				}
+				if err := verifyRemoteAdminCurrentPassword(caller, p.CurrentPassword, "非本机退出服务时，请输入当前访问密码", "退出 MineDeck 需要管理员登录"); err != nil {
+					return nil, err
+				}
+			}
 			if c.Shutdown != nil {
 				go func() {
 					time.Sleep(300 * time.Millisecond) // 先把响应发出去
@@ -544,10 +606,13 @@ func (c *cat) appOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "host.pickdir", Title: "选择文件夹", Level: ops.HumanOnly, LocalOnly: true, NoLog: true,
-		LocalMsg: "文件夹选择仅支持在本机操作（远程管理时请手动填写路径）",
+		LocalMsg: unsupportedOnLinuxMsg("文件夹选择仅支持在本机操作（远程管理时请手动填写路径）", "选择文件夹"),
 		Desc:     "在主机桌面上弹出系统的文件夹选择框，返回所选目录（取消为空）。",
 		Params:   ops.Object(map[string]*ops.Schema{"title": ops.String("对话框标题，不传或为空时用「选择文件夹」")}),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			if isLinuxHeadless() {
+				return nil, headlessUnsupportedErr("选择文件夹")
+			}
 			p, err := bind[struct {
 				Title string `json:"title"`
 			}](a)
@@ -568,9 +633,12 @@ func (c *cat) appOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "host.openpath", Title: "在资源管理器中打开文件夹", Level: ops.HumanOnly, LocalOnly: true, NoLog: true,
-		LocalMsg: "打开文件夹仅支持在本机操作",
+		LocalMsg: unsupportedOnLinuxMsg("打开文件夹仅支持在本机操作", "打开文件夹"),
 		Params:   ops.Object(map[string]*ops.Schema{"path": ops.String("要打开的目录")}),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			if isLinuxHeadless() {
+				return nil, headlessUnsupportedErr("打开文件夹")
+			}
 			body, err := bind[struct {
 				Path string `json:"path"`
 			}](a)

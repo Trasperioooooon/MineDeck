@@ -59,14 +59,21 @@ func find(r Report, rule string) *Finding {
 }
 
 // 13 类样本全部认出来，而且只认出这一类（不串到别的规则）；设计文档 §5.3 的 13 类都有样本。
+// 文件名带 -linux 的是 Linux 上的日志，按 Linux 来认（有的写法只在 Linux 上认，见 javaMissingLibRes）。
 func TestPositiveSamples(t *testing.T) {
 	files, _ := filepath.Glob("testdata/positive/*.log")
 	if len(files) < 13 {
 		t.Fatalf("样本太少：%d", len(files))
 	}
+	old := hostOS
+	t.Cleanup(func() { hostOS = old })
 	covered := map[string]bool{}
 	for _, f := range files {
 		want, _, _ := strings.Cut(filepath.Base(f), "@")
+		hostOS = old
+		if strings.Contains(filepath.Base(f), "-linux.") {
+			hostOS = "linux"
+		}
 		rep := Analyze(input(t, f))
 		got := rulesOf(rep)
 		if !slices.Equal(got, []string{want}) {
@@ -898,6 +905,109 @@ func TestCoreBroken(t *testing.T) {
 		}
 		if f.Summary != c.summary || !f.CoreBroken || f.Severity != "error" || len(f.Evidence) != 1 || len(f.Fixes) == 0 {
 			t.Errorf("%s：结论不对：%+v", c.name, f)
+		}
+	}
+}
+
+// Linux 上 Java 的库缺了：启动器报「Error: failed …/libjvm.so, because …」（前面一行 dl failure）、动态链接器报
+// 「error while loading shared libraries: libjvm.so」，同 Windows 的 jvm.dll、java.dll 一样认成 Java 无法启动。
+func TestJavaBrokenLinuxLibs(t *testing.T) {
+	old := hostOS
+	t.Cleanup(func() { hostOS = old })
+	hostOS = "linux"
+	for _, c := range []struct{ line, part string }{
+		{"Error: failed /opt/jdk-21/lib/server/libjvm.so, because /opt/jdk-21/lib/server/libjvm.so: cannot open shared object file: No such file or directory", "libjvm.so"},
+		{"Error: dl failure on line 542: /opt/jdk-21/lib/server/libjvm.so: cannot open shared object file", "libjvm.so"},
+		{"java: error while loading shared libraries: libjvm.so: cannot open shared object file: No such file or directory", "libjvm.so"},
+		{"Error: could not find libjava.so", "libjava.so"},
+		{"Error: failed to load /opt/jdk-21/lib/libjava.so", "libjava.so"},
+	} {
+		rep := Analyze(Input{Lines: []string{c.line}, Core: "paper", JavaMajor: 21, JavaPath: "/usr/lib/jvm/java-21-openjdk-amd64/bin/java"})
+		f := find(rep, "java-broken")
+		if f == nil || f.JavaBroken != nil || !strings.Contains(f.Summary, "缺少 "+c.part) {
+			t.Errorf("%q：%+v", c.line, f)
+		}
+	}
+	// 便携 Java（MineDeck 下载的）给 javaBroken，带路去重新下载
+	f := find(Analyze(input(t, "testdata/positive/java-broken@paper-1.21.1-linux.log")), "java-broken")
+	if f == nil || f.JavaBroken == nil || f.JavaBroken.Major != 21 || !strings.Contains(f.Summary, "libjvm.so") || !strings.Contains(f.Fixes[0], "重新下载 Java 21") {
+		t.Errorf("Linux 上便携 Java 缺 libjvm.so：%+v", f)
+	}
+	// 不是 Java 自己的库：不认
+	if f := find(Analyze(Input{Lines: []string{"error while loading shared libraries: libfoo.so: cannot open shared object file"}, Core: "paper"}), "java-broken"); f != nil {
+		t.Errorf("别的库不该认成 Java 坏了：%+v", f)
+	}
+}
+
+// 「缺 Java 自己的库」认哪几种写法，按系统分：Windows 上只认原来那几种开头（could not find、Failed to load、loading:）
+// 和 Windows 的文件名，Linux 的「failed」「dl failure」、动态链接器那句、.so 的库名一概不认；Linux 上两边的都认，
+// 但「failed」开头配 Windows 的文件名也不认。同一条日志在两个系统下各查一遍。
+func TestJavaMissingLibByOS(t *testing.T) {
+	old := hostOS
+	t.Cleanup(func() { hostOS = old })
+	cases := []struct {
+		line         string
+		windows, lin bool
+	}{
+		{"Error: could not find java.dll", true, true},
+		{`Error: Failed to load C:\Program Files\Java\jdk-21\bin\server\jvm.dll`, true, true},
+		{"Error: loading: jvm.cfg", true, true},
+		{"Error: failed to copy jvm.dll", false, false},
+		{"Error: dl failure on line 542: jvm.dll", false, false},
+		{"Error: failed /opt/jdk-21/lib/server/libjvm.so, because /opt/jdk-21/lib/server/libjvm.so: cannot open shared object file", false, true},
+		{"Error: dl failure on line 542: /opt/jdk-21/lib/server/libjvm.so: cannot open shared object file", false, true},
+		{"java: error while loading shared libraries: libjvm.so: cannot open shared object file: No such file or directory", false, true},
+		{"Error: could not find libjava.so", false, true},
+		{"error while loading shared libraries: libfoo.so: cannot open shared object file", false, false},
+	}
+	for _, goos := range []string{"windows", "linux"} {
+		hostOS = goos
+		for _, c := range cases {
+			want := c.windows
+			if goos == "linux" {
+				want = c.lin
+			}
+			f := find(Analyze(Input{Lines: []string{c.line}, Core: "paper", JavaMajor: 21, JavaPath: "/usr/lib/jvm/java-21-openjdk-amd64/bin/java"}), "java-broken")
+			if (f != nil) != want {
+				t.Errorf("%s 上 %q：应%s认成 Java 无法启动，结果 %+v", goos, c.line, map[bool]string{true: "", false: "不"}[want], f)
+			}
+		}
+	}
+}
+
+// 结论里只在 Windows 成立的说法，Linux 上换掉：Java 的文件缺了不说杀毒软件、核心缺文件不提排除项、内存不够不说关浏览器和游戏客户端。
+// Windows 上一个字不变。
+func TestLinuxWordingInFindings(t *testing.T) {
+	old := hostOS
+	t.Cleanup(func() { hostOS = old })
+	for _, goos := range []string{"windows", "linux"} {
+		hostOS = goos
+		linux := goos == "linux"
+
+		f := find(Analyze(input(t, "testdata/positive/java-broken@forge-1.20.1.log")), "java-broken")
+		wantJava := map[bool]string{false: "文件可能已被杀毒软件删除或磁盘异常", true: "文件可能被误删或磁盘异常"}[linux]
+		if f == nil || !strings.HasSuffix(f.Summary, "，"+wantJava) {
+			t.Errorf("%s 便携 Java：%+v", goos, f)
+		}
+		sys := find(Analyze(Input{Lines: []string{"Error: could not find java.dll"}, Core: "paper", JavaMajor: 21, JavaPath: `C:\Program Files\Java\jdk-21\bin\java.exe`}), "java-broken")
+		wantSys := map[bool]string{false: "这台服务器配置的本机 Java 缺少 java.dll，文件可能已被杀毒软件删除或损坏", true: "这台服务器配置的本机 Java 缺少 java.dll，文件可能被误删或已损坏"}[linux]
+		if sys == nil || sys.Summary != wantSys {
+			t.Errorf("%s 本机 Java：%+v", goos, sys)
+		}
+
+		cb := find(Analyze(input(t, "testdata/positive/core-broken@paper-1.21.4.log")), "core-broken")
+		if cb == nil {
+			t.Fatalf("%s：核心缺文件没认出来", goos)
+		}
+		hasAV := slices.Contains(cb.Fixes, "若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装")
+		if hasAV == linux || cb.Fixes[0] != "重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变" {
+			t.Errorf("%s 核心缺文件的办法：%q", goos, cb.Fixes)
+		}
+
+		mem := find(Analyze(input(t, "testdata/positive/out-of-memory@vanilla-startup.log")), "out-of-memory")
+		wantMem := map[bool]string{false: "关闭占用内存较多的程序（如浏览器、游戏客户端）后再启动", true: "关闭这台服务器上占用内存较多的程序后再启动"}[linux]
+		if mem == nil || mem.Fixes[len(mem.Fixes)-1] != wantMem {
+			t.Errorf("%s 内存不够的办法：%+v", goos, mem)
 		}
 	}
 }

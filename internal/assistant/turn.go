@@ -712,6 +712,8 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 			status, msg = "skipped", "回复到了输出上限被截断，这次调用的参数可能不完整，没有执行。"
 		case tc.Bad != "":
 			status, msg = "error", "参数格式不对（"+tc.Bad+"），没有执行。请重新调用。"
+		case (isFileRead || tc.Name == fileReadToolName) && !fileReadPlatformAllowed():
+			status, msg = "error", "Linux 服务端模式已禁用读取主机其它文件的 file_read 工具。"
 		case !isFileRead && op == nil:
 			status, msg = "error", "没有这个工具："+tc.Name
 		case isFileRead && (!caller.Local || caller.Source != ops.SrcAssistant):
@@ -916,7 +918,11 @@ func (s *Service) resume(sess *Session) {
 	sess.busy, sess.cancel = true, cancel
 	sess.mu.Unlock()
 	s.publishState(sess)
-	go s.turn(ctx, ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}, sess, nil)
+	src := ops.SrcUI
+	if !sess.Origin.Local {
+		src = ops.SrcLAN
+	}
+	go s.turn(ctx, ops.Caller{Source: src, Actor: sess.Origin.Actor, Local: sess.Origin.Local, RemoteAdmin: !sess.Origin.Local && sess.Origin.RemoteAdmin}, sess, nil)
 }
 
 // setOutcome 在界面的那一条上记下提案的结果（调用方持有 sess.mu），返回改了的那一条。

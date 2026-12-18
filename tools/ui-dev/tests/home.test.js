@@ -105,6 +105,24 @@ function makeServer(idx, overrides = {}) {
 }
 
 module.exports = {
+  "Linux：大卡「···」不出打开文件夹那一组（开头也不留分隔线），读不出配置的小块没有打开文件夹的键": async t => {
+    await t.state({
+      platform: "linux",
+      headless: true,
+      brokenInstances: [{ id: "__broken__:bad", folder: "bad", reason: "缺少 name" }],
+    });
+    const page = await t.open("#/", { theme: "dark" });
+    await waitReady(page);
+    await page.waitForSelector(".hm-rc.is-broken");
+    t.eq(await page.locator(".hm-rc.is-broken .hm-rc-act").count(), 0, "读不出配置的小块没有打开文件夹的键");
+
+    await page.click('.hm-lc[data-inst="机械动力整合包"] .hm-more');
+    await page.waitForSelector("#menus .k-menu");
+    const items = await page.$$eval("#menus .k-menu-hd, #menus .k-menu-sep, #menus .k-menu-it",
+      els => els.map(e => (e.classList.contains("k-menu-sep") ? "—" : e.textContent.trim())));
+    t.eq(items, ["删除服务器…"], "Linux 上「···」里只剩删除服务器（没有打开文件夹那一组，开头也没有分隔线）");
+  },
+
   "三态（加载骨架 / 空首页含顶部提示胶囊 / 出错重试）与 1280×800 不出竖向滚动条": async t => {
     // 1) 加载骨架态：扣住 /api/instances，确认骨架出现且 1280×800 不出滚动条
     await t.state({ holdReq: [{ method: "GET", path: "/api/instances", once: true }] });
@@ -900,7 +918,7 @@ module.exports = {
       return !!(img && img.complete && img.naturalWidth === 64 && img.naturalHeight === 64);
     }), "首页卡片应成功加载 64×64 自定义图标");
     const src = await page.getAttribute('.hm-lc[data-inst="生存服 · 朋友"] .px-avatar.is-icon img', "src");
-    t.ok(src && src.includes("/icon?v=") && src.includes("token="), "首页图标地址应携带版本参数与本机鉴权 token：" + src);
+    t.ok(src && src.includes("/icon?v=") && !src.includes("token="), "首页图标地址应携带版本参数且不泄漏 token：" + src);
     t.eq(await page.locator('.hm-lc[data-inst="机械动力整合包"] .px-avatar.is-icon img').count(), 0, "无图标的服务器仍用默认像素头像");
   },
 

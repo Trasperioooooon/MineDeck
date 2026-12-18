@@ -5,17 +5,28 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"minedeck/internal/atomicfile"
 	"minedeck/internal/secret"
+)
+
+const (
+	ListenModeLocal  = "local"
+	ListenModeLAN    = "lan"
+	ListenModePublic = "public"
+	DefaultWebPort   = 27333
+	DefaultLocalPort = 27334
 )
 
 const Version = "3.3.3"
@@ -33,7 +44,13 @@ var (
 
 // LANListening 这次启动时网页服务是否监听在所有网卡上（局域网能访问）。main 绑定端口后、开始服务前设好；
 // 监听地址只在启动时绑定，「允许局域网访问」改了要重启才生效，界面拿它和配置比，提示「重启后生效」。
-var LANListening bool
+var (
+	LANListening             bool
+	RuntimeListenMode        = ListenModeLocal
+	RuntimeLocalPort         int
+	RuntimeTLS               bool
+	RuntimeTrustLoopbackProx bool
+)
 
 type Config struct {
 	Source             string `json:"source"`                       // auto | mirror | official
@@ -45,10 +62,23 @@ type Config struct {
 	CheckUpdateOnStart bool   `json:"checkUpdateOnStart,omitempty"` // 启动时后台静默检查更新
 	// UpdateChannel 用户选的更新渠道：stable（只收正式版）或 latest（正式版和测试版都收）。空 = 没选过，
 	// 生效的渠道每次读的时候按正在用的版本算（见 UpdateChannelFor），不回填进配置：测试版用户以后装回正式版，默认跟着变
-	UpdateChannel      string `json:"updateChannel,omitempty"`
-	ListenLAN          bool   `json:"listenLan,omitempty"`          // 允许局域网访问（需设置密码，重启生效）
-	AccessPasswordHash string `json:"accessPasswordHash,omitempty"` // 远程访问密码哈希（bcrypt；兼容旧版 SHA-256 hex，登录成功自动升级）
-	MinimizeToTray     bool   `json:"minimizeToTray,omitempty"`     // 关闭窗口时最小化到托盘（服务器不停），默认关
+	UpdateChannel        string   `json:"updateChannel,omitempty"`
+	ListenLAN            bool     `json:"listenLan,omitempty"`            // 允许局域网访问（需设置密码，重启生效；兼容旧配置）
+	ListenMode           string   `json:"listenMode,omitempty"`           // local | lan | public（空时按 listenLan 推导）
+	LocalPort            int      `json:"localPort,omitempty"`            // trustedProxies 含回环时另绑定的仅本机端口（0=默认 27334）
+	TLSCertFile          string   `json:"tlsCertFile,omitempty"`          // 自有 HTTPS 证书路径（PEM）
+	TLSKeyFile           string   `json:"tlsKeyFile,omitempty"`           // 自有 HTTPS 私钥路径（PEM）
+	TrustedProxies       []string `json:"trustedProxies,omitempty"`       // 受信任反向代理 IP / CIDR（默认空）
+	AllowedHosts         []string `json:"allowedHosts,omitempty"`         // 允许的 Host / X-Forwarded-Host 列表
+	AccessPasswordHash   string   `json:"accessPasswordHash,omitempty"`   // 远程访问密码哈希（bcrypt；兼容旧版 SHA-256 hex，登录成功自动升级）
+	AllowLocalAIURL      bool     `json:"allowLocalAiUrl,omitempty"`      // Linux 服务模式下是否允许 AI 接口访问本机回环与 ollama 预设（仅命令行可改）
+	AllowLocalWebhookURL bool     `json:"allowLocalWebhookUrl,omitempty"` // Linux 服务模式下是否允许事件推送访问本机回环与内网私网地址（仅命令行可改）
+	AllowRemoteJavaAgent bool     `json:"allowRemoteJavaAgent,omitempty"` // Linux 服务模式下是否允许远程管理员设置服务器文件夹内的 -javaagent 代理（仅命令行可改）
+	// LANFilesRead / LANFilesWrite 局域网登录的设备能不能在详情页「文件」里浏览和下载 / 上传、修改和删除（2026-12-16，默认都关）。
+	// 只由 SetLANFiles 写（操作 files.lan.set，仅本机），PUT /api/config 不收这两个键。能写一定能读（见 LANFiles）
+	LANFilesRead   bool `json:"lanFilesRead,omitempty"`
+	LANFilesWrite  bool `json:"lanFilesWrite,omitempty"`
+	MinimizeToTray bool `json:"minimizeToTray,omitempty"` // 关闭窗口时最小化到托盘（服务器不停），默认关
 	// TrayHinted 第一次点关闭按钮把窗口缩到托盘时，已经用系统通知提醒过一次（可用性走查 R17）。只由 TrayHintOnce 写，
 	// PUT /api/config 不收这个键
 	TrayHinted bool `json:"trayHinted,omitempty"`
@@ -230,10 +260,36 @@ func IsDevBinary(exe, base string) bool {
 	return strings.Contains(base, "go-build") || strings.HasSuffix(low, ".test.exe") || strings.HasSuffix(low, ".test")
 }
 
-func Init() error {
+// EnvDataDir 指定数据目录的环境变量名；命令行参数 -datadir 优先于它，均未设置时使用程序所在目录。
+const EnvDataDir = "MINEDECK_DATA_DIR"
+
+var (
+	dataDirMu     sync.RWMutex
+	customDataDir string
+)
+
+// SetDataDir 设置通过命令行参数 -datadir 指定的数据目录（传空串清除）。
+func SetDataDir(dir string) {
+	dataDirMu.Lock()
+	customDataDir = strings.TrimSpace(dir)
+	dataDirMu.Unlock()
+}
+
+// ResolveDataDir 统一解析本次运行的数据目录：
+// 优先取 -datadir（SetDataDir），其次环境变量 MINEDECK_DATA_DIR，均未设置时退回程序所在目录（开发/测试二进制退回工作目录）。
+func ResolveDataDir() (string, error) {
+	dataDirMu.RLock()
+	flagDir := customDataDir
+	dataDirMu.RUnlock()
+	if flagDir != "" {
+		return filepath.Abs(flagDir)
+	}
+	if envDir := strings.TrimSpace(os.Getenv(EnvDataDir)); envDir != "" {
+		return filepath.Abs(envDir)
+	}
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return "", err
 	}
 	base := filepath.Dir(exe)
 	if IsDevBinary(exe, base) {
@@ -241,11 +297,34 @@ func Init() error {
 			base = wd
 		}
 	}
+	return filepath.Clean(base), nil
+}
+
+func Init() error {
+	base, err := ResolveDataDir()
+	if err != nil {
+		return err
+	}
+	if st, serr := os.Stat(base); serr == nil {
+		if !st.IsDir() {
+			return fmt.Errorf("数据目录位置不是文件夹: %s", base)
+		}
+	} else if !errors.Is(serr, fs.ErrNotExist) {
+		return serr
+	}
 	Base = base
+	secret.SetKeyDir(base)
+	if problem := secret.KeyFileProblem(); problem != "" {
+		log.Printf("%s。修复前，已保存的密钥无法读取。请检查数据目录下的 secret.key，将权限改回 0600，属主改回运行 MineDeck 的用户，然后重启 MineDeck。", problem)
+	}
 	RuntimesDir = filepath.Join(base, "runtimes")
 	CacheDir = filepath.Join(base, "cache")
 	ServersDir = filepath.Join(base, "servers")
 	BackupsDir = filepath.Join(base, "backups")
+
+	cfgMu.Lock()
+	cfg = Config{Source: "auto", UpdateRepo: DefaultUpdateRepo}
+	cfgMu.Unlock()
 
 	_, statErr := os.Stat(ConfigFile())
 	had := statErr == nil
@@ -262,6 +341,62 @@ func Init() error {
 		migrateCFKey()
 	}
 	return nil
+}
+
+// NormalizeListenMode 规范化监听模式（local | lan | public）；无法识别返回空串。
+func NormalizeListenMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case ListenModeLocal:
+		return ListenModeLocal
+	case ListenModeLAN:
+		return ListenModeLAN
+	case ListenModePublic:
+		return ListenModePublic
+	default:
+		return ""
+	}
+}
+
+// EffectiveListenMode 返回实际生效的监听模式，兼容旧版仅存 ListenLAN 的配置。
+func (c Config) EffectiveListenMode() string {
+	if m := NormalizeListenMode(c.ListenMode); m != "" {
+		return m
+	}
+	if c.ListenLAN {
+		return ListenModeLAN
+	}
+	return ListenModeLocal
+}
+
+// EffectiveLocalPort 返回回环反代分流时专供本机访问的端口（未设置或越界时回退 27334）。
+func (c Config) EffectiveLocalPort() int {
+	if c.LocalPort >= 1 && c.LocalPort <= 65535 {
+		return c.LocalPort
+	}
+	return DefaultLocalPort
+}
+
+// HasTLS 判断是否同时配置了证书与私钥路径。
+func (c Config) HasTLS() bool {
+	return strings.TrimSpace(c.TLSCertFile) != "" && strings.TrimSpace(c.TLSKeyFile) != ""
+}
+
+// DataDir 返回运行敏感数据目录（<Base>/data）。
+func DataDir() string { return filepath.Join(Base, "data") }
+
+// EnsureDataDir 确保敏感数据目录存在，并在 Unix 下收紧为 0750。
+func EnsureDataDir() (string, error) {
+	d := DataDir()
+	if d == "" || d == "data" {
+		return "", errors.New("数据目录尚未初始化")
+	}
+	if err := os.MkdirAll(d, 0o750); err != nil {
+		return "", err
+	}
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(d, 0o750)
+	}
+	return d, nil
 }
 
 // ConfigFile 程序目录下的 config.json（全局设置，里面有访问密码的哈希、事件推送地址）。
@@ -309,11 +444,49 @@ func GetConfig() Config {
 	return cfg
 }
 
+// ErrConfigWrite 标识 config.json 落盘失败（例如磁盘空间不足或目录只读），
+// 供 UpdateConfigStrict 调用方区分参数校验失败（400）与写盘错误（500）。
+var ErrConfigWrite = errors.New("写入 config.json 失败")
+
 // UpdateConfig 在同一把锁内完成配置的读-改-写并持久化，避免并发处理器各自
 // GetConfig→改→整体覆盖时互相丢更新。mutate 返回错误则放弃本次修改（配置不变、不落盘）。
 func UpdateConfig(mutate func(*Config) error) (Config, error) {
 	cfgMu.Lock()
 	defer cfgMu.Unlock()
+	c, err := applyConfigMutationLocked(mutate)
+	if err != nil {
+		return cfg, err
+	}
+	// 建目录失败原样返回（和拆出 applyConfigMutationLocked 之前一样，窗口版走的是这里）
+	if err := enableStorageIfAcceptedLocked(c); err != nil {
+		return cfg, err
+	}
+	cfg = c
+	saveLocked()
+	return c, nil
+}
+
+// UpdateConfigStrict 与 UpdateConfig 逻辑一致，但在落盘失败时保持原内存配置不变并返回错误，
+// 供 CLI 子命令（setup / passwd / config）与本机管理套接字接口准确报告磁盘满或权限故障。
+func UpdateConfigStrict(mutate func(*Config) error) (Config, error) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	prev := cfg
+	c, err := applyConfigMutationLocked(mutate)
+	if err != nil {
+		return prev, err
+	}
+	if err := enableStorageIfAcceptedLocked(c); err != nil {
+		return prev, fmt.Errorf("%w：%w", ErrConfigWrite, err)
+	}
+	if err := saveConfigLocked(c); err != nil {
+		return prev, err
+	}
+	cfg = c
+	return c, nil
+}
+
+func applyConfigMutationLocked(mutate func(*Config) error) (Config, error) {
 	c := cfg
 	if err := mutate(&c); err != nil {
 		return cfg, err
@@ -327,6 +500,20 @@ func UpdateConfig(mutate func(*Config) error) (Config, error) {
 	if c.UpdateSource != "" && c.UpdateSource != "auto" && c.UpdateSource != "site" && c.UpdateSource != "github" {
 		c.UpdateSource = "auto"
 	}
+	if c.ListenMode != cfg.ListenMode {
+		c.ListenMode = NormalizeListenMode(c.ListenMode)
+		if c.ListenMode != "" {
+			c.ListenLAN = c.ListenMode != ListenModeLocal
+		}
+	} else if c.ListenLAN != cfg.ListenLAN {
+		if c.ListenLAN {
+			if NormalizeListenMode(c.ListenMode) != ListenModePublic {
+				c.ListenMode = ListenModeLAN
+			}
+		} else {
+			c.ListenMode = ListenModeLocal
+		}
+	}
 	// 默认存放根被改掉（含恢复默认）时旧根并入 Roots：其中的实例重启后仍被扫描，原地可用
 	if c.ServersDir != cfg.ServersDir {
 		addRoot(&c, cfg.ServersDir)
@@ -335,16 +522,22 @@ func UpdateConfig(mutate func(*Config) error) (Config, error) {
 	if c.BackupsDir != cfg.BackupsDir {
 		addBackupRoot(&c, cfg.BackupsDir)
 	}
-	// 首次运行同意协议后才放开落盘并创建四个标准目录（B5-18）
+	if _, err := ParseAndValidateTrustedProxies(c.TrustedProxies); err != nil {
+		return cfg, err
+	}
+	return c, nil
+}
+
+// enableStorageIfAcceptedLocked 首次运行同意协议后才放开落盘并创建四个标准目录（B5-18）。
+// 建目录的错误原样返回：UpdateConfig 直接交给调用方，UpdateConfigStrict 再包上 ErrConfigWrite。调用方须已持有 cfgMu。
+func enableStorageIfAcceptedLocked(c Config) error {
 	if !storageReady.Load() && (c.TosAccepted || c.Onboarded) {
 		if err := EnsureDirs(); err != nil {
-			return cfg, err
+			return err
 		}
 		storageReady.Store(true)
 	}
-	cfg = c
-	saveLocked()
-	return c, nil
+	return nil
 }
 
 // TrayHintOnce 第一次把窗口缩到托盘时提醒一次「MineDeck 还在运行」（可用性走查 R17：以前点了 × 窗口就没了，
@@ -361,15 +554,28 @@ func TrayHintOnce(show func() bool) bool {
 
 // saveLocked 持久化当前配置，调用方须已持有 cfgMu。
 func saveLocked() {
-	if !storageReady.Load() {
-		return
+	if err := saveConfigLocked(cfg); err != nil {
+		log.Printf("%v", err)
 	}
-	out := cfg
+}
+
+func saveConfigLocked(c Config) error {
+	if !storageReady.Load() {
+		return nil
+	}
+	out := c
 	out.FrpsTokenSet = nil
 	out.FrpsTokenBroken = false
 	out.AIDisabled = nil
-	b, _ := json.MarshalIndent(out, "", "  ")
-	_ = os.WriteFile(ConfigFile(), b, 0o644)
+	b, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return fmt.Errorf("%w：%v", ErrConfigWrite, err)
+	}
+	perm := fs.FileMode(0o600)
+	if err := atomicfile.Write(ConfigFile(), b, perm); err != nil {
+		return fmt.Errorf("%w：%v", ErrConfigWrite, err)
+	}
+	return nil
 }
 
 // TrustedHostFunc 返回「某个主机是否在作用域 scope 里被用户确认过」的查询函数。
@@ -404,23 +610,31 @@ func TrustHost(host, scope string) {
 	})
 }
 
-// ---------- 密钥（secrets.json，DPAPI 加密） ----------
+// ---------- 密钥（secrets.json，Windows 用 DPAPI、Linux 用 secret.key AES-256-GCM 加密） ----------
 
 const (
 	cfKeyName     = "cf.key"     // secrets.json 里 CurseForge API Key 的键名（AI 的 Key 叫 ai.key，见 internal/ai）
 	frpsTokenName = "frps.token" // secrets.json 里全局自建 frps 认证令牌的键名
 )
 
-// Secrets 程序目录下的 secrets.json（DPAPI 加密的密钥都放这里）。
+// Secrets 程序目录下的 secrets.json（加密后的密钥都放这里）。
 func Secrets() *secret.Store { return secret.NewStore(SecretsFile()) }
 
 // SecretsFile secrets.json 的完整路径（见 Secrets）。
 func SecretsFile() string { return filepath.Join(Base, "secrets.json") }
 
+// SecretKeyFile 数据目录下的 secret.key（Linux 上存放主密钥的文件）。
+func SecretKeyFile() string { return filepath.Join(Base, secret.KeyFileName) }
+
 // FrpsToken 返回全局自建 frps 的认证令牌明文；没设置或解不开时返回空串。
 func FrpsToken() string {
-	k, _ := Secrets().Get(frpsTokenName)
+	k, _ := ReadFrpsToken()
 	return k
+}
+
+// ReadFrpsToken 启动隧道时现读全局令牌，区分没有设置、主密钥文件不可用和令牌解不开。
+func ReadFrpsToken() (string, error) {
+	return Secrets().Get(frpsTokenName)
 }
 
 // FrpsTokenState 返回全局自建 frps 的认证令牌是否已设置，以及是否解不开（换了电脑或 Windows 用户）。

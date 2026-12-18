@@ -24,3 +24,5 @@ func isDiskFull(err error) bool {
 	var errno syscall.Errno
 	return errors.As(err, &errno) && (errno == errDiskFull || errno == errHandleDiskFull)
 }
+
+func isReadOnlyFS(error) bool { return false }

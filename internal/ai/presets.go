@@ -154,10 +154,16 @@ var presets = []Preset{
 	},
 }
 
-// Presets 全部预设（副本）。
+// Presets 全部预设（副本）。Linux 默认严格公网出站模式下隐藏本机预设（如 ollama）。
 func Presets() []Preset {
-	out := make([]Preset, len(presets))
-	copy(out, presets)
+	strict := strictPublicOnlyActive()
+	out := make([]Preset, 0, len(presets))
+	for _, p := range presets {
+		if strict && p.Local {
+			continue
+		}
+		out = append(out, p)
+	}
 	return out
 }
 

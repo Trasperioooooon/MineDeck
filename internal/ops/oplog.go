@@ -15,7 +15,8 @@ import (
 )
 
 // forwardingSecretKey 行内转发密钥的键和分隔符。值另外量，双引号里的 \" 不能当成结束。
-var forwardingSecretKey = regexp.MustCompile(`(?i)forwarding[-_]secret\s*[:=]\s*`)
+// 键名可以带引号（TOML 的 "forwarding-secret" = …、YAML 的 'forwarding-secret': …），引号也要认（2026-12-17 Codex 复审）。
+var forwardingSecretKey = regexp.MustCompile(`(?i)forwarding[-_]secret["']?\s*[:=]\s*`)
 
 // Record 操作记录的一行（设计文档 §3.4）。
 type Record struct {
@@ -418,12 +419,33 @@ func endDoubleQuoted(s string, i int) int {
 	return j
 }
 
+// endSingleQuoted 单引号的值：TOML 的 '''…''' 一直到结束的三个单引号（结尾多出的一两个单引号也算内容）；
+// 空串 ''；YAML 单引号里两个单引号是一个字面的单引号，不是结束。以前遇到第二个单引号就算结束，
+// '''abc''' 只遮掉开头两个引号、正文留在外面（2026-12-17 Codex 第二轮复审）。单引号的值照旧可以跨行。
 func endSingleQuoted(s string, i int) int {
-	j := i + 1
-	for j < len(s) && s[j] != '\'' {
-		j++
+	if strings.HasPrefix(s[i:], "'''") {
+		k := strings.Index(s[i+3:], "'''")
+		if k < 0 {
+			return len(s)
+		}
+		j := i + 3 + k + 3
+		for n := 0; n < 2 && j < len(s) && s[j] == '\''; n++ {
+			j++
+		}
+		return j
 	}
-	if j < len(s) {
+	if i+1 < len(s) && s[i+1] == '\'' {
+		return i + 2 // 空串
+	}
+	j := i + 1
+	for j < len(s) {
+		if s[j] == '\'' {
+			if j+1 < len(s) && s[j+1] == '\'' {
+				j += 2
+				continue
+			}
+			return j + 1
+		}
 		j++
 	}
 	return j

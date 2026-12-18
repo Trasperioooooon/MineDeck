@@ -3,9 +3,10 @@
 // 含 30 格像素经验条、B3-19 括号归一化步骤名、B3-18 慢提示黄条、A1 日志折行、完成后才展开的待决/提示/日志分段、
 // C2 原请求重试、返回修改草稿恢复、B3-20 建服后自动衔接待装清单安装，以及按任务来源联动底部胶囊高亮。
 
-import { isLeft } from "../../core/api.js";
+import { isLeft, streamURL } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { env } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
@@ -415,6 +416,8 @@ export function mount(ctx) {
   let pollLost = false;
   let pollLostErr = "";
   let isLocal = appInfo.value?.local !== false;
+  let canManage = Boolean(appInfo.value?.canManage ?? isLocal);
+  let isRemoteAdmin = Boolean(appInfo.value?.remoteAdmin);
   let stopPoll = null;
   let cancelSlowTimer = null;
   let lastActivityAt = Date.now();
@@ -478,10 +481,17 @@ export function mount(ctx) {
   let seenPendTab = false;
 
   ctx.sub(appInfo, info => {
-    if (info && typeof info.local === "boolean" && info.local !== isLocal) {
-      isLocal = info.local;
+    if (!info) return;
+    const nextLocal = typeof info.local === "boolean" ? info.local : isLocal;
+    const nextManage = Boolean(info.canManage ?? nextLocal);
+    const nextRemoteAdmin = Boolean(info.remoteAdmin);
+    if (nextLocal !== isLocal || nextManage !== canManage || nextRemoteAdmin !== isRemoteAdmin) {
+      isLocal = nextLocal;
+      canManage = nextManage;
+      isRemoteAdmin = nextRemoteAdmin;
       if (task && builtForId === taskId) {
         paintHead(task);
+        paintPills(task);
         if (activeView === "pend") renderPendingView();
       }
     }
@@ -802,10 +812,11 @@ export function mount(ctx) {
     }
     if (t.kind === "transfer-out" && t.result) {
       const resStr = String(t.result);
-      const sig = `export|${resStr}|${isLocal ? 1 : 0}`;
+      const showCacheNote = !isLocal && isRemoteAdmin;
+      const sig = `export|${resStr}|${isLocal ? 1 : 0}|${showCacheNote ? 1 : 0}`;
       if (renderedQsSig === sig) return;
       renderedQsSig = sig;
-      const openBtn = isLocal
+      const openBtn = isLocal && !env.isLinux // Linux 上打不开服务器上的文件夹：不出这一颗（作者 12-16 定）
         ? h("button", {
             type: "button",
             class: "k-btn-ico",
@@ -825,6 +836,7 @@ export function mount(ctx) {
         h("span", { class: "tk-mono", text: resStr, "data-tip": resStr }),
         createCopyButton({ text: resStr, label: "复制路径", tip: "复制路径" }),
         ...(openBtn ? [openBtn] : []),
+        ...(showCacheNote ? [h("span", { text: " · 远程下载缓存保留 24 小时" })] : []),
       );
       return;
     }
@@ -1314,7 +1326,7 @@ export function mount(ctx) {
       pmsgEl.classList.toggle("is-soft", soft);
     }
 
-    const pbar = isLocal
+    const pbar = canManage
       ? h("div", { class: "tk-pbar" },
           anyTrust
             ? h("button", {
@@ -1357,7 +1369,7 @@ export function mount(ctx) {
               })
             : null,
           h("span", { class: "k-sp" }),
-          inst
+          inst && isLocal && !env.isLinux // Linux 上打不开服务器上的文件夹：不出这一颗
             ? h("button", {
                 type: "button",
                 class: "k-btn-ico",
@@ -1416,7 +1428,7 @@ export function mount(ctx) {
         item.host ? h("span", { class: "tk-host", text: ` · ${item.host}` }) : null,
       );
 
-      if (!isLocal) {
+      if (!canManage) {
         return h("div", { class: "tk-pnd" + (skipped ? " is-skipped" : ""), "data-pid": item.id },
           headRow,
           whyRow,
@@ -1467,9 +1479,10 @@ export function mount(ctx) {
         }
       }
 
+      const rowOpts = item.options.filter(o => o !== "local" || isLocal);
       const seg = createSeg({
-        options: item.options.map(o => ({ value: o, label: ACT_LABELS[o] || o })),
-        value: st.act,
+        options: rowOpts.map(o => ({ value: o, label: ACT_LABELS[o] || o })),
+        value: rowOpts.includes(st.act) ? st.act : "",
         size: "field",
         label: `${item.path} 处理方式`,
         onChange: v => {
@@ -1545,7 +1558,7 @@ export function mount(ctx) {
     }
     syncApplyBtn();
 
-    const foot = h("div", { class: "tk-pfoot", hidden: !isLocal || (!pendingData.pending.length && !skippedOpen) },
+    const foot = h("div", { class: "tk-pfoot", hidden: !canManage || (!pendingData.pending.length && !skippedOpen) },
       pmsgEl,
       h("span", { class: "k-sp" }),
       applyBtn,
@@ -1581,7 +1594,7 @@ export function mount(ctx) {
   }
 
   async function applyPendingActions(view, showPMsg) {
-    if (applyingPending || !isLocal) return;
+    if (applyingPending || !canManage) return;
     const inst = resolveInstName(task);
     if (!inst) return;
     const pool = skippedOpen ? [...pendingData.pending, ...pendingData.skipped] : pendingData.pending;
@@ -1903,6 +1916,24 @@ export function mount(ctx) {
         onClick: () => runModCartHandoff(t),
       };
     } else {
+      if (t.kind === "transfer-out" && t.ended && !t.error && !t.cancelled && t.result && !isLocal && isRemoteAdmin) {
+        leftSpec = {
+          id: "t-dl-transfer",
+          label: "下载交接包",
+          ic: "download",
+          tip: "将已导出的 .mdpack 交接包下载到当前设备",
+          onClick: () => {
+            const url = streamURL(`/api/transfer/download/${encodeURIComponent(taskId)}`);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "";
+            a.hidden = true;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          },
+        };
+      }
       const goLabel = (t.kind === "java" || t.kind === "tunnel-move") && !inst ? "完成" : sp.go;
       rightSpec = {
         id: "t-go",

@@ -7,21 +7,26 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"minedeck/internal/secret"
 )
 
 // tempBase 把程序目录与内存配置换成临时的一份，测试结束后还原。
 func tempBase(t *testing.T) {
 	t.Helper()
 	oldBase, oldServers := Base, ServersDir
+	oldKeyDir := secret.KeyDir()
 	cfgMu.Lock()
 	oldCfg := cfg
 	cfgMu.Unlock()
 	oldBroken := configBroken.Load()
 	Base = t.TempDir()
+	secret.SetKeyDir(Base)
 	ServersDir = filepath.Join(Base, "servers")
 	restart()
 	t.Cleanup(func() {
 		Base, ServersDir = oldBase, oldServers
+		secret.SetKeyDir(oldKeyDir)
 		cfgMu.Lock()
 		cfg = oldCfg
 		cfgMu.Unlock()

@@ -33,7 +33,7 @@ func statusOf(t *testing.T, m *Manager, id string) Status {
 }
 
 func TestEditKeepsStoredCredential(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	for _, prov := range []string{"openfrp", "natfrp"} {
@@ -67,7 +67,7 @@ func TestEditKeepsStoredCredential(t *testing.T) {
 }
 
 func TestEditKeepRules(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	tempBase(t)
@@ -119,7 +119,7 @@ func TestEditKeepRules(t *testing.T) {
 
 // 以前存下的、指向网页端口的自定义 frps 隧道：只改名称也不放行（编辑守住 PR #20 那道检查）
 func TestEditKeepsGuardPort(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	tempBase(t)

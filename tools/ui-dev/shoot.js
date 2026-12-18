@@ -24,10 +24,12 @@ if (!["pages", "schemes", "all"].includes(GROUP)) {
   process.exit(1);
 }
 
-// 模拟 WebView2 无边框宿主注入的窗口桥接函数（有它们，标题栏才显示窗口三键）
+// 模拟 WebView2 无边框宿主注入的窗口桥接函数（有它们，标题栏才显示窗口三键）。
+// 这里拍的是旧界面：根地址宽屏会去新界面 /next/（index.html 开头），同 tests.js 记下 ?classic=1 的标记，留在旧界面
 function hostStubs() {
   window.hostWinClose = () => {}; window.hostWinMin = () => {}; window.hostWinMaxToggle = () => {};
   window.hostWinDrag = () => {}; window.hostWinIsMax = async () => false;
+  try { sessionStorage.setItem("amh_classic", "1"); } catch {}
 }
 
 async function shootPages(browser, mock) {

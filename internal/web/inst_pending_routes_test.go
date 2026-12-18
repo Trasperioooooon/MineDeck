@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"minedeck/internal/app"
+	"minedeck/internal/ops"
 )
 
 // GET /api/instances/{name}/import-pending：别的设备也能看；没有清单是两个空列表；服务器不在 404。
@@ -42,8 +43,18 @@ func TestInstPendingRoutes(t *testing.T) {
 	}
 	e.call(t, "GET", "/api/instances/nope/import-pending", "", 404)
 	e.call(t, "POST", ip+"/import-pending", `{"items":[]}`, 400)
-	if rec := e.call(t, "POST", ip+"/import-pending", `{"items":[{"id":"p1","act":"skip"}]}`, 403, fromLAN); !strings.Contains(rec.Body.String(), "仅支持在本机操作") {
-		t.Fatalf("别的设备不能处置：%s", rec.Body)
+	e.call(t, "POST", ip+"/import-pending", `{"items":[{"id":"p1","act":"skip"}]}`, 401, fromLAN, noToken)
+	if isRemoteAdminPlatformAllowed() {
+		if rec := e.call(t, "POST", ip+"/import-pending", `{"items":[{"id":"p1","act":"local","path":"C:\\a.jar"}]}`, 403, fromLAN); !strings.Contains(rec.Body.String(), "禁止传入主机本地路径") {
+			t.Fatalf("远程管理员传主机本地路径应 403：%s", rec.Body)
+		}
+		if rec := e.call(t, "POST", ip+"/import-pending", `{"items":[{"id":"p1","act":"skip"}]}`, 400, fromLAN); !strings.Contains(rec.Body.String(), "没有整合包里没装上的文件") {
+			t.Fatalf("远程管理员非本地路径分支应放行至业务校验：%s", rec.Body)
+		}
+	} else {
+		if rec := e.call(t, "POST", ip+"/import-pending", `{"items":[{"id":"p1","act":"skip"}]}`, 403, fromLAN); !strings.Contains(rec.Body.String(), ops.LocalOnlyMsg("仅支持在本机操作")) {
+			t.Fatalf("非 Linux 下别的设备不能处置 pending：%s", rec.Body)
+		}
 	}
 	e.call(t, "POST", ip+"/import-pending", `{"items":[{"id":"p1","act":"毁掉"}]}`, 400)
 

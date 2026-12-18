@@ -99,7 +99,12 @@ func (c *cat) musicOps() {
 	c.reg.Register(&ops.Op{
 		Name: "music.sources", Title: "列出音源", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localStart, NoLog: true,
 		Desc: "这台电脑上正在用声音的程序（带当时的电平）和播放设备，开始广播前选音源用。",
-		Run:  func(context.Context, ops.Caller, ops.Args) (any, error) { return c.Music.Sources(), nil },
+		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
+			if isLinuxHeadless() {
+				return nil, headlessUnsupportedErr("音乐广播音源选择")
+			}
+			return c.Music.Sources(), nil
+		},
 	})
 
 	c.reg.Register(&ops.Op{
@@ -113,6 +118,9 @@ func (c *cat) musicOps() {
 			"device": ops.String("整机录音时：播放设备的 ID（见 music.sources）；不填用上次选的，没选过用系统默认").Len(0, 512),
 		}, "mode"),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			if isLinuxHeadless() {
+				return nil, headlessUnsupportedErr("开始音乐广播")
+			}
 			p, err := bind[musicStartArgs](a)
 			if err != nil {
 				return nil, err
@@ -166,6 +174,9 @@ func (c *cat) musicOps() {
 		LocalMsg: "整机录音的提醒要在这台电脑上确认",
 		Desc:     "确认过「这台电脑只能录整机的声音：游戏声音、语音聊天也会一起播出去」，每台电脑一次。",
 		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
+			if isLinuxHeadless() {
+				return nil, headlessUnsupportedErr("确认整机录音")
+			}
 			if err := c.Music.ConfirmSystem(); err != nil {
 				return nil, musicErr(err)
 			}

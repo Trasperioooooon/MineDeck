@@ -168,7 +168,7 @@ func (c *cat) mcOps() {
 
 	// 只删 MineDeck 装在 runtimes/java-N 的便携运行时。系统里扫描到的 Java 不在这里，也没有路径参数可传。
 	c.reg.Register(&ops.Op{
-		Name: "java.remove", Title: "卸载便携 Java", Level: ops.HumanOnly, LocalOnly: true,
+		Name: "java.remove", Title: "卸载便携 Java", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
 		LocalMsg: "卸载便携 Java 仅支持在本机操作",
 		Desc: "删除 MineDeck 自己下载的某一版便携 Java（runtimes/java-N）。不删除系统里安装的 Java。" +
 			"有服务器还配着它、正在用它启动、或者正在换成它时拒绝。confirm 必须为 true。删到一半会留下「没装完」记号，不会把半截当成已装好。",
@@ -295,7 +295,7 @@ func (c *cat) javaSetOp() {
 			"不给 path 不受影响，本机另有这个版本就用，没有就重新下载。",
 		Params: withInst(map[string]*ops.Schema{
 			"major": ops.Integer("Java 大版本，如 8、17、21").Range(8, 30),
-			"path":  ops.String("用 java.list 里的哪一个 java.exe；空串自动选").Len(0, 500),
+			"path":  ops.String("用 java.list 里的哪一个 java 程序；空串自动选").Len(0, 500),
 		}, "major"),
 		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
 			p, err := bind[javaArgs](a)

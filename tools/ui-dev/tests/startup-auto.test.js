@@ -7,6 +7,18 @@ const tasksUrl = name => `#/inst/${encodeURIComponent(name)}/tasks`;
 const CLASH = "「机械动力整合包」也随 MineDeck 启动，且端口同为 25565，两台无法同时运行";
 
 module.exports = {
+  "Linux：「随 MineDeck 启动」的悬停说开机时由 systemd 拉起服务；启动与内存页的路径悬停说运行 ./run.sh": async t => {
+    await t.state({ platform: "linux" });
+    const page = await t.open(tasksUrl("生存服 · 朋友"));
+    await page.waitForSelector(".tk .k-sbar");
+    const tip = await page.getByRole("switch", { name: "随 MineDeck 启动" }).getAttribute("data-tip");
+    t.ok(tip.includes("MineDeck 服务启动后自动启动这台服务器（包括开机时由 systemd 拉起服务）"), "Linux 的悬停：" + tip);
+    const jvm = await t.open(`#/inst/${encodeURIComponent("生存服 · 朋友")}/settings/jvm`);
+    await jvm.waitForSelector(".st-path");
+    const pathTip = await jvm.getAttribute(".st-path", "data-tip");
+    t.ok(pathTip.includes("手动启动可在该文件夹中运行 ./run.sh") && !pathTip.includes("run.bat"), "路径框的悬停：" + pathTip);
+  },
+
   "定时任务：「随 MineDeck 启动」进草稿、只发改过的那一项，保存后服务器列表带上；另一台也开着、端口相同时拦下并弹原因（深色）": async t => {
     // 另一台（机械动力整合包）也随 MineDeck 启动，联机端口改成和生存服一样的 25565
     await t.state({ inst: { name: "机械动力整合包", port: 25565, autoStart: true } });

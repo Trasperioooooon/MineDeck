@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -265,6 +266,21 @@ func (s *Service) GetDownload(id string) (DownloadEntry, error) {
 	return entry, nil
 }
 
+// saveDirNotAbs 保存文件夹没写完整路径时的报错，withExample 为 true 时带一个例子。
+// Linux 上「浏览…」打不开选择框，那半句不说；例子放在数据目录下（MineDeck 服务只能写数据目录）。
+func saveDirNotAbs(goos string, withExample bool) string {
+	if goos == "linux" {
+		if withExample {
+			return "保存文件夹要写完整路径（比如 /var/lib/minedeck/modpacks）"
+		}
+		return "保存文件夹要写完整路径"
+	}
+	if withExample {
+		return "保存文件夹要写完整路径（比如 D:\\整合包），或者点「浏览…」选"
+	}
+	return "保存文件夹要写完整路径，或者点「浏览…」选"
+}
+
 // copyToHostDir 当本机用户指定了保存目录时，把压缩包写到目标目录（由调用方保证已校验 caller.Local）。
 func copyToHostDir(destDir, fileName string, data []byte) (string, error) {
 	destDir = strings.TrimSpace(destDir)
@@ -272,7 +288,7 @@ func copyToHostDir(destDir, fileName string, data []byte) (string, error) {
 		return "", nil
 	}
 	if !filepath.IsAbs(destDir) {
-		return "", ErrBadRequest("保存文件夹要写完整路径（比如 D:\\整合包），或者点「浏览…」选")
+		return "", ErrBadRequest(saveDirNotAbs(runtime.GOOS, true))
 	}
 	clean := filepath.Clean(destDir)
 	st, err := os.Stat(clean)

@@ -225,6 +225,8 @@ type ofProxy struct {
 	ProxyType      string          `json:"proxyType"`
 	Nid            flexInt         `json:"nid"`
 	FriendlyNode   string          `json:"friendlyNode"`
+	LocalIP        string          `json:"localIp"`
+	LocalIPSnake   string          `json:"local_ip"`
 	LocalPort      flexInt         `json:"localPort"`
 	ConnectAddress string          `json:"connectAddress"`
 	ExtAddress     json.RawMessage `json:"extAddress"` // api.markdown：字符串数组
@@ -261,9 +263,13 @@ func (s *Service) ofProxies(ctx context.Context, c cred) ([]PlatformTunnel, erro
 		if p.ID <= 0 {
 			continue
 		}
+		localIP := strings.TrimSpace(p.LocalIP)
+		if localIP == "" {
+			localIP = strings.TrimSpace(p.LocalIPSnake)
+		}
 		out = append(out, PlatformTunnel{
 			ProxyID: strconv.FormatInt(int64(p.ID), 10), Name: clipText(p.ProxyName, 64), Type: strings.ToLower(p.ProxyType),
-			NodeID: int(p.Nid), NodeName: clipText(p.FriendlyNode, 64), LocalPort: int(p.LocalPort), Address: clipText(p.ConnectAddress, 255),
+			NodeID: int(p.Nid), NodeName: clipText(p.FriendlyNode, 64), LocalIP: clipText(localIP, 64), LocalPort: int(p.LocalPort), Address: clipText(p.ConnectAddress, 255),
 			ExtAddresses: extAddresses(p.ExtAddress),
 		})
 	}

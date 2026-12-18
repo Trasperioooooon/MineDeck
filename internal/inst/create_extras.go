@@ -26,6 +26,7 @@ type CreateTunnelReq struct {
 	Node       any    `json:"node,omitempty"`       // openfrp/natfrp：新建隧道的节点 ID（数字或数字串）
 	PublicGame *bool  `json:"publicGame,omitempty"` // natfrp：是否公开招人（nil 按 true）
 	ProxyID    any    `json:"proxyId,omitempty"`    // openfrp/natfrp：导入已有隧道的平台编号（字符串或正整数）
+	NonLocal   bool   `json:"-"`                    // 由操作层按调用者身份注入，禁止客户端 JSON 伪造
 }
 
 // NodeID 解析节点 ID（大于 0 有效）。

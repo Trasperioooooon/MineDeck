@@ -41,6 +41,8 @@ const OPTS = [
 ];
 const SRC_TIP = "下载服务端核心、Java、模组与插件以及 MineDeck 更新时使用的线路，此处的选择同时应用于全部下载。\n之后可在「设置 → 下载与网络」中分别调整。";
 const PATH_TIP = "每台服务器独立占用一个子文件夹。如需存放至 D 盘等大容量分区，可在底部导航「设置 → 存储位置」中更改。";
+// Linux 无界面版：服务单元只许写数据目录（ReadWritePaths），存储位置页也不给选文件夹（作者 12-16 定），不说能去那里改
+const PATH_TIP_LINUX = "每台服务器独立占用一个子文件夹。Linux 版的服务器放在数据目录里（MineDeck 服务只能写入数据目录），存放位置不能在界面上更改。";
 
 const LOC_TIP = "MineDeck 会在程序所在的文件夹中建立 servers、backups、runtimes、cache 等文件夹，服务器存档、备份与 Java 都保存在其中，体积较大且需要长期保留。";
 const LOC_TEXT = {
@@ -328,7 +330,7 @@ export function mountWelcome({ el, info, onDone, df = false }) {
           h("div", { class: "wl-lb" }, h("span", { "data-tip": SRC_TIP, text: "下载源" })),
           segCtl.el,
         ),
-        h("div", { class: "wl-f", "data-tip": PATH_TIP },
+        h("div", { class: "wl-f", "data-tip": info && info.platform === "linux" ? PATH_TIP_LINUX : PATH_TIP },
           h("div", { class: "wl-lb" }, h("span", { text: "服务器存放文件夹" })),
           h("div", { class: "wl-pb" },
             h("span", { html: icon("folder") }).firstElementChild,

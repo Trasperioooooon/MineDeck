@@ -400,17 +400,22 @@ func TestAdoptLeftoverClearsMarkerAndRestoresOnFailure(t *testing.T) {
 	}
 
 	bad := newCreatingLeftover(t, root, "half-bad")
-	writeTree(t, bad, map[string]string{"server.jar": vanilla21, "eula.txt": "eula=true\n", "run.bat": "@echo off\r\njava -jar server.jar\r\n"})
+	scriptName := runScriptName()
+	scriptBody := "@echo off\r\njava -jar server.jar\r\n"
+	if runtime.GOOS == "linux" {
+		scriptBody = "#!/usr/bin/env sh\njava -jar server.jar\n"
+	}
+	writeTree(t, bad, map[string]string{"server.jar": vanilla21, "eula.txt": "eula=true\n", scriptName: scriptBody})
 	before := mustRead(t, filepath.Join(bad, CreatingMarker))
-	// run.bat 设成换不掉（Windows 上只读，Mac 上「已锁定」）：去掉记号以后、写 run.bat 这一步失败
-	makeUnreplaceable(t, filepath.Join(bad, "run.bat"))
+	// 启动脚本设成换不掉（Windows 上只读，Mac 上「已锁定」）：去掉记号以后、写启动脚本这一步失败
+	makeUnreplaceable(t, filepath.Join(bad, scriptName))
 	log, err := adopt(t, m, req(bad, "接管不成的"))
 	if err == nil {
-		t.Fatalf("run.bat 换不掉时应失败\n%s", log)
+		t.Fatalf("%s 换不掉时应失败\n%s", scriptName, log)
 	}
-	// 要在去掉记号、备份过 run.bat 之后才失败，记号放回去才算测到了
-	if !strings.Contains(log, "原来的 run.bat 另存为") {
-		t.Fatalf("应在备份过原来的 run.bat 之后才失败：%v\n%s", err, log)
+	// 要在去掉记号、备份过启动脚本之后才失败，记号放回去才算测到了
+	if !strings.Contains(log, "原来的 "+scriptName+" 另存为") {
+		t.Fatalf("应在备份过原来的 %s 之后才失败：%v\n%s", scriptName, err, log)
 	}
 	if got := mustRead(t, filepath.Join(bad, CreatingMarker)); got != before {
 		t.Fatalf("接管失败以后创建记号应原样放回去：%q", got)
@@ -617,7 +622,7 @@ func TestModpackImportCleanupFailureKeepsMarker(t *testing.T) {
 		}
 		dir = filepath.Dir(p)
 		held, _ = os.Open(filepath.Join(dir, "config", "a.txt")) // 别的程序占着这个文件
-		_ = os.Mkdir(filepath.Join(dir, "run.bat"), 0o755)       // 收尾写 run.bat 失败
+		_ = os.Mkdir(filepath.Join(dir, runScriptName()), 0o755) // 收尾写启动脚本失败
 	}
 	id, err := m.ImportModpackAsync(testPendingPack(t), CreateReq{Name: "删不干净"}, "")
 	if err != nil {
@@ -1127,7 +1132,7 @@ func heldCleanupFailure(t *testing.T, base string) func() string {
 		if jars, _ := filepath.Glob(filepath.Join(dir, "*.jar")); len(jars) > 0 {
 			held, _ = os.Open(jars[0])
 		}
-		_ = os.Mkdir(filepath.Join(dir, "run.bat"), 0o755)
+		_ = os.Mkdir(filepath.Join(dir, runScriptName()), 0o755)
 	}
 	return func() string { mu.Lock(); defer mu.Unlock(); return dir }
 }
@@ -1173,7 +1178,7 @@ func TestServerImportAndCreateCleanupFailureKeepMarker(t *testing.T) {
 	t.Run("普通新建", func(t *testing.T) {
 		stubWaterfallDownloads(t)
 		m, _ := importEnv(t)
-		dirOf := heldCleanupFailure(t, "run.bat")
+		dirOf := heldCleanupFailure(t, runScriptName())
 		id, err := m.CreateAsync(CreateReq{Name: "create-half", Core: mcsrc.CoreWaterfall, MC: "1.20"})
 		if err != nil {
 			t.Fatal(err)
@@ -1280,7 +1285,7 @@ func TestAdoptClearsMarkerBeforeWritingSettings(t *testing.T) {
 	old := atomicfile.Hook
 	t.Cleanup(func() { atomicfile.Hook = old })
 	atomicfile.Hook = func(p string) {
-		if filepath.Base(p) == "run.bat" {
+		if filepath.Base(p) == runScriptName() {
 			mu.Lock()
 			markerAtWrite[filepath.Dir(p)] = pathExists(filepath.Join(filepath.Dir(p), CreatingMarker))
 			mu.Unlock()

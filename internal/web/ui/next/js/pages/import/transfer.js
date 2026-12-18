@@ -21,6 +21,7 @@ import { consumePendingDraft, saveFormDraft, saveTaskMeta } from "../stage3-shar
 import {
   renderPathDisplay,
   resolveServersRoot,
+  rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
 import {
@@ -440,9 +441,10 @@ export function mountTransfer(ctx) {
     pathNoteEl = h("div", { class: "s3-fld-note" });
     pathBtnEl = h("button", {
       type: "button",
-      class: "s3-pathf" + (!isLocal ? " is-ro" : ""),
+      class: "s3-pathf" + (rootPickWhy(isLocal) ? " is-ro" : ""),
       onclick: async () => {
-        if (!isLocal) { showTip(pathBtnEl, "更改存放路径仅支持在本机操作"); return; }
+        const why = rootPickWhy(isLocal); // Linux 上点不了（放在数据目录里），别的设备打开时仅本机
+        if (why) { showTip(pathBtnEl, why); return; }
         try {
           const res = await stepCtx.api.post("/api/pickdir", { title: "选择服务器存放文件夹" });
           if (res && res.path) { st.root = res.path; paintPathDisplay(); }
