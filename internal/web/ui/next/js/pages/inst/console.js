@@ -7,6 +7,7 @@
 
 import { isLeft, streamURL } from "../../core/api.js";
 import { h, viewW, zoomK } from "../../core/dom.js";
+import { env, localOnly } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
 import { copyText } from "../../kit/copy.js";
@@ -86,6 +87,7 @@ export function mountConsole(ctx, shell) {
   const encName = encodeURIComponent(instName);
   let inst = shell.getInst();
   let local = shell.isLocal();
+  let canManage = typeof shell.canManage === "function" ? shell.canManage() : local;
   let aiConfigured = false;
   let onlinePlayers = [];
 
@@ -161,7 +163,8 @@ export function mountConsole(ctx, shell) {
     });
   }
 
-  const crashDirBtn = inst && inst.kind === "proxy"
+  // 打开崩溃报告、日志文件夹：Linux 上打不开服务器上的文件夹，两颗都不出（作者 12-16 定）
+  const crashDirBtn = (inst && inst.kind === "proxy") || env.isLinux
     ? null
     : h("button", {
         type: "button",
@@ -171,7 +174,7 @@ export function mountConsole(ctx, shell) {
         html: icon("warn"),
         onclick: () => openSubDir("crash-reports"),
       });
-  const logsDirBtn = h("button", {
+  const logsDirBtn = env.isLinux ? null : h("button", {
     type: "button",
     class: "k-btn-ico",
     "aria-label": "打开日志文件夹",
@@ -181,9 +184,15 @@ export function mountConsole(ctx, shell) {
   });
 
   function syncLocalButtons() {
+    // 回 401 再登录时，这一页可能先于程序信息装上、照 Windows 画了这两颗：知道是 Linux 以后（轮询到状态时）在这里拿掉
+    if (env.isLinux) {
+      if (crashDirBtn) crashDirBtn.remove();
+      if (logsDirBtn) logsDirBtn.remove();
+      return;
+    }
     const why = local ? "" : "仅支持在运行 MineDeck 的电脑上打开文件夹";
     if (crashDirBtn) setHold(crashDirBtn, why);
-    setHold(logsDirBtn, why);
+    if (logsDirBtn) setHold(logsDirBtn, why);
   }
   syncLocalButtons();
 
@@ -400,7 +409,12 @@ export function mountConsole(ctx, shell) {
 
   // ---- 诊断横幅 ----
   let javaRedlBusy = false;
+  let jbBtn = null;
   let rcBtn = null; // 核心文件缺失或已损坏（core-broken）时横幅上的「重新安装核心」，同「···」里那一项（B5-34）
+
+  function syncJbBtn() {
+    if (jbBtn) setHold(jbBtn, canManage ? "" : localOnly("重新下载 Java 仅支持在运行 MineDeck 的电脑上操作"));
+  }
 
   function syncRcBtn() {
     if (rcBtn) setHold(rcBtn, reinstallWhyOf(inst));
@@ -450,6 +464,7 @@ export function mountConsole(ctx, shell) {
   function renderDiag() {
     if (diagVScroll) { diagVScroll.destroy(); diagVScroll = null; }
     diagSlot.replaceChildren();
+    jbBtn = null;
     rcBtn = null;
     if (diagClosed || !diagData || !Array.isArray(diagData.findings)) return;
     const hideStartFailed = inst && inst.status === "stopped" && !!inst.lastStartError;
@@ -483,14 +498,14 @@ export function mountConsole(ctx, shell) {
       onclick: toggleExpand,
     }, document.createTextNode("修复建议"), h("span", { html: icon("chevronDown") }).firstElementChild);
 
-    let jbBtn = null;
+    jbBtn = null;
     if (jbMajor > 0) {
       jbBtn = h("button", {
         type: "button",
         class: "in-dga in-dgj",
         onclick: () => ctx.run(() => redownloadBrokenJava(jbMajor, jbBtn)),
       }, h("span", { html: icon("download") }).firstElementChild, document.createTextNode(`重新下载 Java ${jbMajor}`));
-      if (!local) setHold(jbBtn, "重新下载 Java 仅支持在运行 MineDeck 的电脑上操作");
+      syncJbBtn();
     }
 
     // 核心文件缺失或已损坏：直接给「重新安装核心」，点了同「···」里那一项（先弹确认框；没停时照灰着的规矩弹原因）
@@ -854,14 +869,18 @@ export function mountConsole(ctx, shell) {
   ctx.run(loadExtras);
 
   return {
-    onInstUpdate(nextInst, nextLocal) {
+    onInstUpdate(nextInst, nextLocal, nextCanManage) {
       const prevStatus = inst ? inst.status : "";
       const prevErr = inst ? inst.lastStartError : "";
       inst = nextInst;
       local = nextLocal;
+      canManage = typeof nextCanManage === "boolean"
+        ? nextCanManage
+        : (typeof shell.canManage === "function" ? shell.canManage() : nextLocal);
       if (inst && inst.consoleEncoding && !cpop) encoding = inst.consoleEncoding;
       syncLocalButtons();
       syncStoppedState();
+      syncJbBtn();
       syncRcBtn();
       if ((inst && inst.status) !== prevStatus || (inst && inst.lastStartError) !== prevErr) {
         diagClosed = false;

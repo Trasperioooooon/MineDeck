@@ -189,8 +189,8 @@ func TestReinstallProxyKeepsUsableJava(t *testing.T) {
 			if got := mustRead(t, filepath.Join(i.Dir, "instance.json")); !strings.Contains(got, fmt.Sprintf(`"javaMajor": %d`, c.want)) {
 				t.Errorf("instance.json 应是 Java %d：%s", c.want, got)
 			}
-			if got := mustRead(t, filepath.Join(i.Dir, "run.bat")); !strings.Contains(got, wantPath) {
-				t.Errorf("run.bat 应用 %s：%s", wantPath, got)
+			if got := mustRead(t, filepath.Join(i.Dir, runScriptName())); !strings.Contains(got, wantPath) {
+				t.Errorf("%s 应用 %s：%s", runScriptName(), wantPath, got)
 			}
 			swapped := fmt.Sprintf("已从 Java %d 换成 Java %d", actual, c.want)
 			if c.log == "" && strings.Contains(log, "换成") || c.log != "" && !(strings.Contains(log, c.log) && strings.Contains(log, swapped)) {
@@ -283,7 +283,7 @@ func TestRaiseProxyJavaWriteFails(t *testing.T) {
 		log         string
 	}{
 		{"instance.json 没存上", "instance.json", 21, "没能把 Java 21 换成 Java 25"},
-		{"run.bat 没写上", "run.bat", 25, "已从 Java 21 换成 Java 25，在 MineDeck 中启动时生效；但没能更新 run.bat"},
+		{"启动脚本没写上", runScriptName(), 25, "已从 Java 21 换成 Java 25，在 MineDeck 中启动时生效；但没能更新 " + runScriptName()},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			adoptEnv(t)

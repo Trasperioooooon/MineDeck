@@ -3,6 +3,7 @@ package inst
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,25 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/modpack"
 )
+
+// wantRunScript 启动脚本的名字，期望独立写死（不调 runScriptName 算：它的平台判断写反了也查得出来）：
+// Linux 上是 run.sh，别的系统是 run.bat。
+func wantRunScript() string {
+	if runtime.GOOS == "linux" {
+		return "run.sh"
+	}
+	return "run.bat"
+}
+
+// 启动脚本和接管时另存的旧脚本按系统取名，两个系统的名字写死。
+func TestRunScriptNameByOS(t *testing.T) {
+	if runScriptNameForOS("windows") != "run.bat" || runScriptNameForOS("linux") != "run.sh" {
+		t.Errorf("启动脚本：windows=%q linux=%q", runScriptNameForOS("windows"), runScriptNameForOS("linux"))
+	}
+	if runScriptBackupForOS("windows") != "run.before-minedeck.bat" || runScriptBackupForOS("linux") != "run.before-minedeck.sh" {
+		t.Errorf("另存的旧脚本：windows=%q linux=%q", runScriptBackupForOS("windows"), runScriptBackupForOS("linux"))
+	}
+}
 
 func TestScanAdoptMCDR(t *testing.T) {
 	m, home := adoptEnv(t)
@@ -40,7 +60,7 @@ func TestScanAdoptMCDR(t *testing.T) {
 		"不会启动 MCDR",
 		"只看 permission.yml 的默认权限档",
 		"只复制这个游戏文件夹",
-		"run.bat",
+		"会改写游戏文件夹里的 " + wantRunScript() + "（原有的另存）",
 		"user_jvm_args.txt",
 		"再用 MCDR 启动时，端口已被占用会拦下",
 	} {
@@ -100,7 +120,7 @@ func TestScanAdoptMCDR(t *testing.T) {
 	if strings.Contains(selfNotes, "只复制这个游戏文件夹") {
 		t.Fatal("工作目录就在当前文件夹时，不该提示复制会漏掉上一级")
 	}
-	if !strings.Contains(selfNotes, "再用 MCDR 启动时，端口已被占用会拦下") || !strings.Contains(selfNotes, "run.bat") {
+	if !strings.Contains(selfNotes, "再用 MCDR 启动时，端口已被占用会拦下") || !strings.Contains(selfNotes, "会改写游戏文件夹里的 "+wantRunScript()+"（原有的另存）") {
 		t.Fatalf("自身工作目录原位置接管备注应说明脚本改写与端口占用: %s", selfNotes)
 	}
 

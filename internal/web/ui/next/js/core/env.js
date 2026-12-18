@@ -5,14 +5,42 @@ import { appInfo } from "./data.js";
 import { isWindow } from "./host.js";
 
 /**
- * 两样都是值（读属性，不带括号），免得一个是值、一个是函数，写成 if (env.isLocal) 恒为真：
+ * 都是值（读属性，不带括号），免得一个是值、一个是函数，写成 if (env.isLocal) 恒为真：
  *   env.isWindow  窗口版（宿主注入了 hostWin… 那几个函数）；局域网的浏览器里是 false
  *   env.isLocal   是不是本机：以 GET /api/app 的 local 为准；还没取到时，窗口版算本机，浏览器里先不算
+ *   env.isLinux   MineDeck 跑在 Linux 上（GET /api/app 的 platform，同后端 runtime.GOOS）：启动脚本是 run.sh、路径举例放在数据目录下这类说法看它；
+ *                 还没取到时算 false（照 Windows 的说法）
  */
 export const env = {
   get isWindow() { return isWindow; },
   get isLocal() { return appInfo.value ? !!appInfo.value.local : isWindow; },
+  get isLinux() { return !!appInfo.value && appInfo.value.platform === "linux"; },
 };
+
+const LOCAL_LINUX = "仅支持在经 SSH 转发打开的管理页里";
+
+/**
+ * 「仅本机」的操作去哪儿做（作者 12-16 定，同后端 ops.LocalOnlyMsg）：Windows 上原样返回。Linux 无界面版没有桌面窗口，
+ * 「本机」指在服务器上经 SSH 转发打开的管理页（地址用 minedeck url 看）：「仅支持在本机」「仅支持在运行 MineDeck 的电脑上」
+ * 换成那个说法，「仅限本机操作；通过手机远程管理时需在主机上…」「请在运行 MineDeck 的电脑上」整句换掉。渲染时调用（平台要等 appInfo）。
+ */
+export function localOnly(text) {
+  const s = String(text || "");
+  if (!env.isLinux) return s;
+  return s
+    .replace(/仅限本机操作；通过手机远程管理时需在主机上(?:操作|更改)/, `${LOCAL_LINUX}操作（在服务器上运行 minedeck url 查看地址）`)
+    .replace(/仅支持在(?:本机|运行 MineDeck 的电脑上)/, LOCAL_LINUX)
+    .replace(/请在运行 MineDeck 的电脑上/, "请在经 SSH 转发打开的管理页里");
+}
+
+/**
+ * Linux 上放行端口的说法（作者 12-16 定，旧界面 app.js 的 linuxFirewall 同一句）：ufw 和 firewall-cmd 两条命令都给，
+ * 再提醒云服务器的安全组。proto 是 tcp 或 udp；不带句号，调用处自己接。
+ */
+export function linuxFirewall(port, proto = "tcp") {
+  const p = `${port}/${proto}`;
+  return `执行 sudo ufw allow ${p}，或 sudo firewall-cmd --permanent --add-port=${p} && sudo firewall-cmd --reload；云服务器还要在安全组里放行该端口`;
+}
 
 /** ui 根下两套界面共用的东西（img/、fonts/、themes.css）的地址，末尾带斜杠。切换那天新界面挪到 ui 根下，这里跟着改成 "../../"。 */
 export const SHARED = new URL("../../../", import.meta.url).href;

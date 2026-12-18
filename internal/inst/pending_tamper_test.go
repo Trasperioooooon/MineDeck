@@ -235,6 +235,7 @@ func TestPendingTamperedListIsRejected(t *testing.T) {
 		"mods/../instance.json",      // 带 ..，落到控制文件
 		"instance.json",              // 控制文件
 		"run.bat",                    // 控制文件
+		"run.sh",                     // 控制文件
 		PendingReportFile,            // 控制文件（给人看的清单自己）
 		".minedeck/import-pending.json",
 		"server.properties",   // 九个目录以外

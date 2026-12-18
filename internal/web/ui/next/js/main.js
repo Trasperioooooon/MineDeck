@@ -22,7 +22,7 @@ import { openLogin } from "./shell/login.js";
 import { mountScale } from "./shell/scale.js";
 import { mountSplash } from "./shell/splash.js";
 import { mountTitlebar } from "./shell/titlebar.js";
-import { mountWallpaper } from "./shell/wallpaper.js";
+import { mountWallpaper, reloadWallpaper } from "./shell/wallpaper.js";
 
 const CURRENT_TOS_VERSION = 2;
 
@@ -36,16 +36,22 @@ function needsWelcome(info) {
 
 let appStarted = false;
 let welcomeActive = false;
+const APP_INFO_WAIT = 5000; // 登录以后重装页面最多等程序信息多久（毫秒），见下面 login 的 onSuccess
 
 configure({
   // 回了 401（局域网里没登录或会话过期）：弹局域网登录框，成功后刷新程序信息并重装当前页
   // （router.reload：不问离开前拦；这一页有没存的修改时不重装，修改留着，再点保存就能存上）
   login: () => openLogin({
     onSuccess: () => {
-      appInfo.refresh().then(info => {
-        if (!needsWelcome(info)) host.reportBg();
+      reloadWallpaper();
+      const info = appInfo.refresh(true); // 另发一个：登录前发出去还没回来的那个会回 401
+      info.then(i => {
+        if (!needsWelcome(i)) host.reportBg();
       }, e => { if (!e.needLogin) reportError(e); });
-      router.reload(); // 第一页还没装上时什么都不做：它正在装，装的时候带着刚拿到的登录
+      // 旧页马上拆，新页等程序信息刷新完再装：平台（Linux 上藏掉选文件夹的键这类）、是不是本机都在里面，不能先照 Windows 画。
+      // 第一页还没装上时什么都不做：它正在装，装的时候带着刚拿到的登录（平台晚到的，各页订阅 appInfo 自己补上）。
+      // 最多等 APP_INFO_WAIT：等着的时候内容区是空的、刷新键也被路由拦着，程序信息迟迟不回（连接挂住）时到点照常装，晚到的同样由各页补上
+      router.reload(Promise.race([info.catch(() => {}), new Promise(r => setTimeout(r, APP_INFO_WAIT))]));
     },
   }),
   // 页面已经离开、保存这类写请求才回来说失败：经右上角报错提示报出来（收到 PageLeft 一律不出声）
@@ -129,6 +135,9 @@ function startApp() {
       { from: "/inst/:name/music", to: p => `/inst/${encodeURIComponent(p.name)}/ext/music` },
       { from: "/inst/:name/mods", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
       { from: "/inst/:name/plugins", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
+      // 旧界面 beta.3 以前的标签编号（旧界面 app.js 的 DETAIL_OLD_TABS 也认）：根地址宽屏分流过来的老书签落到 addons
+      { from: "/inst/:name/res", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
+      { from: "/inst/:name/cart", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
       // ---- 阶段 4 结束 ----
       // ---- 阶段 5 ----
       { from: "/tunnels", to: "/settings/tunnels" },
@@ -194,7 +203,7 @@ appInfo.refresh().then(info => {
     showWelcome(info);
     return;
   }
-  if (needsDefenderAsk(info)) {
+  if (info && !info.headless && needsDefenderAsk(info)) {
     showWelcome(info, { df: true });
     return;
   }

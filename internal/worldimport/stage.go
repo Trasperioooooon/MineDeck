@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -244,10 +245,10 @@ func stagedDirs(stageRoot, level string, files []stagedFile) ([]string, error) {
 	names := worldDirNames(level)
 	want := map[string]bool{}
 	for _, f := range files {
-		to := strings.ToLower(filepath.ToSlash(f.to))
+		to := foldWorldRel(filepath.ToSlash(f.to))
 		hit := false
 		for _, n := range names {
-			if ln := strings.ToLower(n); to == ln || strings.HasPrefix(to, ln+"/") {
+			if ln := foldWorldRel(n); to == ln || strings.HasPrefix(to, ln+"/") {
 				want[n], hit = true, true
 				break
 			}
@@ -271,6 +272,15 @@ func stagedDirs(stageRoot, level string, files []stagedFile) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// foldWorldRel 比较世界相对路径时按平台处理大小写：Windows 与 Mac（默认 APFS 不分大小写）折成小写，
+// Linux 区分大小写保留原样，避免把 worlds/Main 误当成 worlds/main。
+func foldWorldRel(rel string) string {
+	if runtime.GOOS == "linux" {
+		return rel
+	}
+	return strings.ToLower(rel)
 }
 
 type ctxReader struct {

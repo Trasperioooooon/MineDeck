@@ -5,6 +5,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { env, localOnly } from "../../core/env.js";
 import * as host from "../../core/host.js";
 import { reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
@@ -79,7 +80,9 @@ function frpcStepsTip(info) {
   return "启动樱花穿透的隧道时，MineDeck 会按这台电脑的系统从樱花官方下载 frpc，并核对官方给出的校验值，无需自己下载。\n"
     + "樱花发布新版本后，下次启动隧道时自动更换；未能更换时继续使用原来的，原因写在隧道日志中。\n"
     + `自动下载一直不成功时，可按隧道日志中写明的文件名，从樱花管理面板的「软件下载」下载后放入 ${dir}。\n`
-    + "若文件无故消失，多为安全软件误拦截，可在保护历史记录中恢复。\n"
+    + (info && info.platform === "linux" // Linux 上没有安全软件隔离文件这回事（同后端 tunnel.frpcBlockedHintFor）
+      ? "若文件无故消失，重新启动隧道时会重新下载。\n"
+      : "若文件无故消失，多为安全软件误拦截，可在保护历史记录中恢复。\n")
     + "OpenFrp 与自建 frps 所需的 frpc 同样由 MineDeck 自动下载。";
 }
 
@@ -141,7 +144,7 @@ function displayAddrOf(t) {
 }
 
 function tunState(t) {
-  if (t.credBroken) return ["is-warn", "凭据无法解密", TIP.broken];
+  if (t.credBroken) return ["is-warn", "凭据无法解密", env.isLinux ? "凭据无法解密，请删除此隧道后在服务器「联机」页中重新配置。\n凭据加密保存，换机器或 secret.key 丢失后无法解密。" : TIP.broken];
   if (t.running && t.online) return ["is-ok", "运行中", ""];
   if (t.running) return ["is-warm", "连接中", ""];
   if (t.lastError) return ["is-bad", "连接失败", t.lastError];
@@ -171,7 +174,8 @@ function frpsValidation(hostVal, portVal) {
 
 export function mount(ctx) {
   const st = {
-    local: true,
+    local: appInfo.value ? appInfo.value.local !== false : true,
+    canManage: appInfo.value ? (appInfo.value.canManage ?? appInfo.value.local) !== false : true,
     info: appInfo.value || null,
     serversList: Array.isArray(servers.value) ? servers.value : [],
     accounts: {
@@ -343,12 +347,12 @@ export function mount(ctx) {
 
   const frpsGateBad = () => {
     const f = st.frps;
-    return st.local && !f.saving && isDirtyFrps() > 0 && !!frpsValidation(f.h, f.p);
+    return st.canManage && !f.saving && isDirtyFrps() > 0 && !!frpsValidation(f.h, f.p);
   };
 
   function paintFrps() {
     const f = st.frps;
-    const ro = !st.local;
+    const ro = !st.canManage;
     frpsHostIn.readOnly = ro;
     frpsPortIn.readOnly = ro;
     frpsTkIn.readOnly = ro;
@@ -366,7 +370,7 @@ export function mount(ctx) {
     frpsTkIn.placeholder = f.tokenSet ? "已设置（留空不修改）" : "认证令牌（选填）";
     frpsClearBtn.hidden = !f.tokenSet && !f.tokenBroken;
     if (ro) {
-      setHold(frpsClearBtn, TIP.ro);
+      setHold(frpsClearBtn, localOnly(TIP.ro));
     } else {
       setHold(frpsClearBtn, "");
       setTip(frpsClearBtn, "清除已保存的认证令牌");
@@ -376,7 +380,7 @@ export function mount(ctx) {
     const why = dirty ? frpsValidation(f.h, f.p) : null;
     frpsSaveBtn.classList.toggle("k-btn-pri", dirty && !why && !f.saving);
     if (ro) {
-      setHold(frpsSaveBtn, TIP.ro);
+      setHold(frpsSaveBtn, localOnly(TIP.ro));
     } else if (f.saving) {
       setIdle(frpsSaveBtn, true, "正在保存…");
     } else if (!dirty) {
@@ -414,16 +418,16 @@ export function mount(ctx) {
     inp.addEventListener("keydown", e => {
       if (e.key !== "Enter" || e.isComposing) return;
       e.preventDefault();
-      if (st.local && !st.frps.saving && isDirtyFrps() > 0) saveFrps();
+      if (st.canManage && !st.frps.saving && isDirtyFrps() > 0) saveFrps();
     });
   }
   frpsSaveBtn.addEventListener("click", () => {
-    if (!st.local || st.frps.saving) return;
+    if (!st.canManage || st.frps.saving) return;
     if (isDirtyFrps() === 0) return;
     saveFrps();
   });
   frpsClearBtn.addEventListener("click", () => {
-    if (!st.local || st.frps.saving) return;
+    if (!st.canManage || st.frps.saving) return;
     ctx.run(async () => {
       const choice = await ctx.wait(confirm({
         title: "清除已保存的认证令牌？",
@@ -507,14 +511,14 @@ export function mount(ctx) {
   }
 
   ctx.guard({
-    dirty: () => (!st.local || st.frps.saving ? 0 : isDirtyFrps()),
+    dirty: () => (!st.canManage || st.frps.saving ? 0 : isDirtyFrps()),
     save: saveFrps,
     discard: discardFrps,
   });
 
   // ---- 平台账户操作按钮行 ----
   function makeAccountActs(prov) {
-    const ro = !st.local;
+    const ro = !st.canManage;
     const links = linksOf(prov);
     const signBtn = h("button", {
       type: "button",
@@ -558,9 +562,9 @@ export function mount(ctx) {
     }, "断开");
 
     if (ro) {
-      setHold(signBtn, TIP.ro);
-      setHold(buyBtn, TIP.ro);
-      setHold(discBtn, TIP.ro);
+      setHold(signBtn, localOnly(TIP.ro));
+      setHold(buyBtn, localOnly(TIP.ro));
+      setHold(discBtn, localOnly(TIP.ro));
     }
 
     return h("div", { class: "stn-acts" }, signBtn, buyBtn, h("span", { class: "stn-sp" }), discBtn);
@@ -599,12 +603,12 @@ export function mount(ctx) {
     const a = st.accounts[prov] || { state: "none" };
     if (a.state === "connected") return ["is-ok", "已连接", ""];
     if (a.state === "pending") return ["is-warm", "授权中", ""];
-    if (a.state === "unreadable") return ["is-warn", "凭据无法解密", TIP.lost];
+    if (a.state === "unreadable") return ["is-warn", "凭据无法解密", env.isLinux ? "已保存的凭据无法解密（可能已换机器或 secret.key 丢失），请重新连接账户。" : TIP.lost];
     return ["is-off", "未连接", a.lastError || ""];
   }
 
   function renderConnectedBody(prov) {
-    const ro = !st.local;
+    const ro = !st.canManage;
     if (ro) {
       return [
         h("div", { class: "stn-ph" },
@@ -727,7 +731,7 @@ export function mount(ctx) {
         text: "取消等待",
         onclick: () => cancelOpenFrpAuth(),
       });
-      if (!st.local) setHold(cancelBtn, TIP.ro);
+      if (!st.canManage) setHold(cancelBtn, localOnly(TIP.ro));
       body.append(
         h("div", { class: "stn-ph" },
           h("span", { class: "stn-phs" }, makeIcon("spinner", "k-spin"), "等待在浏览器中完成授权…"),
@@ -739,13 +743,13 @@ export function mount(ctx) {
         type: "button",
         class: "k-btn k-btn-pri",
         "data-a": "auth",
-        "data-tip": st.local ? (st.authStarting ? "正在发起授权…" : TIP.auth) : TIP.ro,
-        onclick: () => { if (st.local) startOpenFrpAuth(); },
+        "data-tip": st.canManage ? (st.authStarting ? "正在发起授权…" : TIP.auth) : TIP.ro,
+        onclick: () => { if (st.canManage) startOpenFrpAuth(); },
       }, makeIcon(st.authStarting ? "spinner" : "link", st.authStarting ? "k-spin" : ""), "浏览器授权");
-      if (!st.local) setHold(authBtn, TIP.ro);
+      if (!st.canManage) setHold(authBtn, localOnly(TIP.ro));
       else if (st.authStarting) setIdle(authBtn, true, "正在发起授权…");
       const ph = h("div", { class: "stn-ph" }, authBtn);
-      if (st.local && a.lastError) {
+      if (st.canManage && a.lastError) {
         ph.append(h("span", { class: "stn-phs is-bad", "data-tip": a.lastError, text: a.lastError }));
       }
       body.append(ph);
@@ -804,7 +808,7 @@ export function mount(ctx) {
         };
         paintOpenFrpCard();
         if (st.accounts.openfrp.state === "connected") {
-          if (st.local) loadOverview("openfrp", true);
+          if (st.canManage) loadOverview("openfrp", true);
         } else if (st.accounts.openfrp.state === "pending") {
           scheduleAuthPoll();
         }
@@ -831,7 +835,7 @@ export function mount(ctx) {
     }
 
     const s = st.natfrpForm;
-    const ro = !st.local;
+    const ro = !st.canManage;
     const rep = s.replacing;
     const links = linksOf("natfrp");
 
@@ -890,7 +894,7 @@ export function mount(ctx) {
 
     const syncConnBtn = () => {
       if (ro) {
-        setHold(connBtn, TIP.ro);
+        setHold(connBtn, localOnly(TIP.ro));
       } else if (s.busy) {
         setIdle(connBtn, true, "正在连接…");
       } else if (!s.key.trim()) {
@@ -975,7 +979,7 @@ export function mount(ctx) {
 
   // ---- 平台账户与概览拉取 ----
   async function loadOverview(prov, refresh = false) {
-    if (!st.local) return;
+    if (!st.canManage) return;
     if ((st.accounts[prov]?.state || "") !== "connected") return;
     st.ov[prov].loading = true;
     st.ov[prov].err = "";
@@ -1012,7 +1016,7 @@ export function mount(ctx) {
       paintOpenFrpCard();
       paintNatFrpCard();
       if (st.accounts.openfrp.state === "pending") scheduleAuthPoll();
-      if (st.local) {
+      if (st.canManage) {
         if (st.accounts.openfrp.state === "connected" && !st.ov.openfrp.data && !st.ov.openfrp.loading) {
           loadOverview("openfrp");
         }
@@ -1556,7 +1560,7 @@ export function mount(ctx) {
     t = cur;
     const onPlat = t.provider === "openfrp" || t.provider === "natfrp";
     const provConnected = onPlat && (st.accounts[t.provider]?.state === "connected");
-    const canDelPlatform = provConnected && st.local;
+    const canDelPlatform = provConnected && st.canManage;
     const kindLbl = t.purpose === "voice" ? "语音" : "游戏";
 
     let sw = null;
@@ -1569,7 +1573,7 @@ export function mount(ctx) {
       });
     } else if (onPlat && !provConnected) {
       body = `${platIn(t.provider, "", " ")}账户未连接，此次删除仅移除本地的隧道记录；平台上的这条隧道需登录官网自行删除。`;
-    } else if (onPlat && !st.local) {
+    } else if (onPlat && !st.canManage) {
       body = `局域网访问时仅移除本地的隧道记录；${platIn(t.provider, "", " ")}上的这条隧道需在本机或登录官网自行删除。`;
     }
 
@@ -1592,7 +1596,7 @@ export function mount(ctx) {
         await ctx.api.del(url);
         if (rowEl && rowEl.isConnected) await removeRow(rowEl);
         await loadTunnels();
-        if (withPlatform && st.local) loadOverview(t.provider, true);
+        if (withPlatform && st.canManage) loadOverview(t.provider, true);
       } catch (e) {
         toastErr("删除隧道失败", e);
       }
@@ -1769,9 +1773,11 @@ export function mount(ctx) {
   const syncAppInfo = info => {
     if (!info || typeof info !== "object") return;
     const prevLocal = st.local;
+    const prevManage = st.canManage;
     const prevBase = st.info && st.info.base;
     st.info = info;
     st.local = info.local !== false;
+    st.canManage = Boolean(info.canManage ?? st.local);
     const cfg = info.config || {};
     const f = st.frps;
     const nextHost = cfg.frpsAddr || "";
@@ -1791,7 +1797,7 @@ export function mount(ctx) {
     f.tokenSet = nextTokenSet;
     f.tokenBroken = nextTokenBroken;
     paintFrps();
-    if (prevLocal !== st.local) {
+    if (prevLocal !== st.local || prevManage !== st.canManage) {
       paintOpenFrpCard();
       paintNatFrpCard();
     } else if (prevBase !== info.base) {

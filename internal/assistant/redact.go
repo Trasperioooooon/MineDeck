@@ -17,8 +17,8 @@ import (
 // 工具结果、用户的话、打包的排错资料都经它处理；发送预览里看到的就是处理后的样子。
 type Redactor struct {
 	Base     string          // 程序目录
-	Home     string          // 当前 Windows 用户的主目录
-	User     string          // Windows 用户名
+	Home     string          // 当前用户的主目录
+	User     string          // 当前用户名：只在读文件时把占位符换回去，不参与正文替换（正文里路径中的用户名靠 Home 和 userPathRe、homePathRe）
 	Computer string          // 计算机名
 	IPs      []string        // 本机各网卡的地址
 	Secrets  func() []string // 已知的密钥（MineDeck 令牌、AI 和 CurseForge 的 Key 等），原样出现就换成 ***

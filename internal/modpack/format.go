@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -43,7 +44,7 @@ const indexSniffMin = 64 << 10
 
 var (
 	reLegacyForge = regexp.MustCompile(`(?i)^forge-(\d+(?:\.\d+)+)-(\d+(?:\.\d+)+)(?:-shim)?\.jar$`)
-	reArgsFile    = regexp.MustCompile(`(?i)^libraries/net/(neoforged/neoforge|minecraftforge/forge)/([^/]+)/win_args\.txt$`)
+	reArgsFile    = regexp.MustCompile(`(?i)^libraries/net/(neoforged/neoforge|minecraftforge/forge)/([^/]+)/(?:win|unix)_args\.txt$`)
 	reMCInName    = regexp.MustCompile(`(\d+\.\d+(?:\.\d+)?)`)
 )
 
@@ -724,6 +725,16 @@ const (
 // serverCands 从参数文件和最外层的 jar 里认核心。规则和 internal/inst 接管已有服务器时看 jar 的办法对齐，
 // 导入落到磁盘之后还会用那套再认一遍，以那边为准（这边认错了、或者 jar 太大没打开，都还能补上）。
 func serverCands(files []*zip.File, root string) (out []srvCand, unread bool) {
+	return serverCandsForOS(files, root, runtime.GOOS)
+}
+
+func serverCandsForOS(files []*zip.File, root, goos string) (out []srvCand, unread bool) {
+	prefer := "unix_args.txt"
+	if goos == "windows" {
+		prefer = "win_args.txt"
+	}
+	argsIdx := map[string]int{}
+	argsPref := map[string]bool{}
 	jars := 0
 	for _, f := range files {
 		name := zipNameOf(f)
@@ -733,6 +744,10 @@ func serverCands(files []*zip.File, root string) (out []srvCand, unread bool) {
 		}
 		low := strings.ToLower(rel)
 		if m := reArgsFile.FindStringSubmatch(low); m != nil {
+			isPref := path.Base(low) == prefer
+			if goos == "windows" && !isPref {
+				continue
+			}
 			c := srvCand{rank: rankArgs, launch: "args:" + rel}
 			if m[1] == "neoforged/neoforge" {
 				c.core = mcsrc.CoreNeoForge
@@ -744,7 +759,15 @@ func serverCands(files []*zip.File, root string) (out []srvCand, unread bool) {
 				}
 			}
 			fillFromArgs(f, &c)
-			out = append(out, c)
+			dirKey := "libraries/net/" + m[1] + "/" + m[2]
+			if idx, seen := argsIdx[dirKey]; !seen {
+				argsIdx[dirKey] = len(out)
+				argsPref[dirKey] = isPref
+				out = append(out, c)
+			} else if !argsPref[dirKey] && isPref {
+				out[idx] = c
+				argsPref[dirKey] = true
+			}
 			continue
 		}
 		if !isRootJar(rel) {

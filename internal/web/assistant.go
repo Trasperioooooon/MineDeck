@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,10 +55,13 @@ func reply(w http.ResponseWriter, v any, err error) {
 // body 解析请求体；空的请求体按 {} 算。
 func body(r *http.Request, v any) error {
 	defer r.Body.Close()
-	if err := decodeJSON(limitedBody(r, maxSmallBody), v); err != nil && !errors.Is(err, io.EOF) {
+	if err := decodeOptionalJSON(r, maxSmallBody, v); err != nil && !errors.Is(err, io.EOF) {
 		var big *http.MaxBytesError
 		if errors.As(err, &big) {
 			return bodyErr(err)
+		}
+		if ops.CodeOf(err) == http.StatusUnsupportedMediaType {
+			return err
 		}
 		return ops.Errorf(400, "请求体不是合法的 JSON：%v", err)
 	}
@@ -141,12 +145,23 @@ func (s *Server) handleAssistantEvents(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, fmt.Errorf("streaming unsupported"))
 		return
 	}
-	v, ch, cancel, err := s.asst.Subscribe(callerOf(r), r.PathValue("id"))
+	c := callerOfStream(r)
+	v, ch, cancel, err := s.asst.Subscribe(c, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, ops.CodeOf(err), err)
 		return
 	}
 	defer cancel()
+
+	sseCtx, sseCancel := context.WithCancel(r.Context())
+	defer sseCancel()
+	info, _ := authInfoOf(r)
+	sessID := ""
+	if info.Session != nil {
+		sessID = info.Session.ID
+	}
+	unregSSE := sessions.RegisterSSE(sessID, c.Local, sseCancel)
+	defer unregSSE()
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -155,11 +170,11 @@ func (s *Server) handleAssistantEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fl.Flush()
-	heartbeat := time.NewTicker(15 * time.Second)
+	heartbeat := time.NewTicker(20 * time.Second)
 	defer heartbeat.Stop()
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-sseCtx.Done():
 			return
 		case b, ok := <-ch:
 			if !ok {

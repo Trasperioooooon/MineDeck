@@ -458,9 +458,9 @@ func TestSaveAndPreviewSettingsOnlyReferenceOfficialLog4jXML(t *testing.T) {
 			!strings.Contains(savedRes.Note, log4jConfigKey+log4jXML) {
 			t.Fatalf("结果里应说明等于没防及两种处理办法：preview=%q saved=%q", prev.Note, savedRes.Note)
 		}
-		bat := mustRead(t, filepath.Join(dir, "run.bat"))
-		if strings.Contains(bat, log4jConfigKey) {
-			t.Fatalf("run.bat 里不应出现官方日志配置引用：\n%s", bat)
+		script := mustRead(t, filepath.Join(dir, runScriptName()))
+		if strings.Contains(script, log4jConfigKey) {
+			t.Fatalf("%s 里不应出现官方日志配置引用：\n%s", runScriptName(), script)
 		}
 	})
 
@@ -541,9 +541,9 @@ func TestAdoptPreservesCustomLog4jXMLWithoutReference(t *testing.T) {
 		if !slices.Equal(i.ExtraJVM, wantJVM) {
 			t.Fatalf("ExtraJVM 不应新加 -Dlog4j.configurationFile 引用：%q（期望 %q）", i.ExtraJVM, wantJVM)
 		}
-		bat := mustRead(t, filepath.Join(dir, "run.bat"))
-		if strings.Contains(bat, log4jConfigKey) {
-			t.Fatalf("run.bat 不应新加 -Dlog4j.configurationFile 引用：\n%s", bat)
+		script := mustRead(t, filepath.Join(dir, runScriptName()))
+		if strings.Contains(script, log4jConfigKey) {
+			t.Fatalf("%s 不应新加 -Dlog4j.configurationFile 引用：\n%s", runScriptName(), script)
 		}
 
 		logJoined := strings.Join(snap.Log, "\n")
@@ -609,9 +609,9 @@ func TestAdoptPreservesCustomLog4jXMLWithoutReference(t *testing.T) {
 		if !slices.Equal(i.ExtraJVM, wantJVM) {
 			t.Fatalf("旧 .bak 里带过的引用应原样保留：%q（期望 %q）", i.ExtraJVM, wantJVM)
 		}
-		bat := mustRead(t, filepath.Join(dir, "run.bat"))
-		if !strings.Contains(bat, log4jConfig) {
-			t.Fatalf("run.bat 应保留旧 .bak 里的引用：\n%s", bat)
+		script := mustRead(t, filepath.Join(dir, runScriptName()))
+		if !strings.Contains(script, log4jConfig) {
+			t.Fatalf("%s 应保留旧 .bak 里的引用：\n%s", runScriptName(), script)
 		}
 		for _, w := range snap.Warnings {
 			if w.Kind == "custom-log4j" {

@@ -180,7 +180,7 @@ func allocateAdoptCopyDir(name, root, srcDir string) (string, error) {
 	}
 	baseRoot = filepath.Clean(baseRoot)
 	if err := os.MkdirAll(baseRoot, 0o755); err != nil {
-		return "", fmt.Errorf("存放文件夹不可用：%w", err)
+		return "", withReadOnlyFSSandboxDetail(fmt.Errorf("存放文件夹不可用：%w", err))
 	}
 	slug := slugify(name)
 	dest := filepath.Join(baseRoot, slug)
@@ -306,7 +306,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 	t.Logf("原文件夹：%s", req.Dir)
 	t.Logf("复制目标：%s", destDir)
 	if err := MkdirCreating(destDir, req.Name); err != nil {
-		return err
+		return withReadOnlyFSSandboxDetail(err)
 	}
 	totalBytes := sc.DirBytes
 	if totalBytes <= 0 {
@@ -323,7 +323,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 	copyErr := copyDirForAdopt(ctx, req.Dir, destDir, totalBytes, lease, t.ProgressFn("复制服务器文件"))
 	lease.Close()
 	if copyErr != nil {
-		return copyErr
+		return withReadOnlyFSSandboxDetail(copyErr)
 	}
 	t.Logf("服务器文件复制完成（原文件夹未作任何修改）")
 
@@ -355,7 +355,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 		}
 		if major == 0 {
 			for _, c := range sc.Targets {
-				if c.Target == req.LaunchTarget && c.MC == req.MC && c.JavaMajor > 0 {
+				if sameLaunchTarget(c.Target, req.LaunchTarget) && c.MC == req.MC && c.JavaMajor > 0 {
 					major = c.JavaMajor
 					t.Logf("服务端自己写明需要 Java %d", major)
 				}
@@ -383,8 +383,9 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 
 	// ---- 步骤 3：登记到 MineDeck ----
 	t.StartStep(3)
-	if _, err := os.Stat(filepath.Join(destDir, launchFile(req.LaunchTarget))); err != nil {
-		return fmt.Errorf("复制后的启动文件不见了：%s", launchFile(req.LaunchTarget))
+	lf := launchFileInDir(destDir, req.LaunchTarget)
+	if _, err := os.Stat(filepath.Join(destDir, lf)); err != nil {
+		return fmt.Errorf("复制后的启动文件不见了：%s", lf)
 	}
 	isArgs := strings.HasPrefix(req.LaunchTarget, "args:")
 	foreign := true // 核心是从原来的文件夹复制来的，不是 MineDeck 装的（重新安装核心时多一句提醒，见 CoreForeignOf）
@@ -401,28 +402,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 		},
 		Dir: destDir, Console: newConsole(),
 	}
-	if p := sc.prev; p != nil {
-		inst.ExtraJVM = append([]string{}, p.ExtraJVM...)
-		inst.Policies, inst.ConsoleEncoding = p.Policies, p.ConsoleEncoding
-		inst.Policies.AutoStart = false // 复制出来的是另一台：原来那台要是也在列表里，两台一起随 MineDeck 启动会抢端口（#47）
-		if !p.CreatedAt.IsZero() {
-			inst.CreatedAt = p.CreatedAt
-		}
-		if inst.LanBroadcast == nil && p.LanBroadcast != nil {
-			inst.LanBroadcast = cloneBoolPtr(p.LanBroadcast)
-		}
-		if v := prevCoreForeign(p, req.Core, req.LaunchTarget); v != nil { // 以前管过、核心没换：照原来算
-			inst.CoreForeign = v
-		}
-	}
-	if isArgs {
-		_, extra, _ := readUserJVMArgs(filepath.Join(destDir, "user_jvm_args.txt"))
-		had := len(inst.ExtraJVM)
-		inst.ExtraJVM = mergeArgs(inst.ExtraJVM, extra)
-		if added := len(inst.ExtraJVM) - had; added > 0 {
-			t.Logf("user_jvm_args.txt 里的 %d 个 JVM 参数已带到「自定义 JVM 参数」", added)
-		}
-	}
+	applyAdoptedPrevAndArgs(t, inst, sc, req, destDir, isArgs, true)
 	if req.Port > 0 && req.Port != propsPort(destDir) && kind != mcsrc.KindProxy {
 		old := propsPort(destDir)
 		if err := ForceProp(filepath.Join(destDir, "server.properties"), "server-port", strconv.Itoa(req.Port)); err != nil {

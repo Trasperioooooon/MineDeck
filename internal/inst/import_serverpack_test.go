@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -62,6 +63,7 @@ func TestApplyServerPack(t *testing.T) {
 		spcCoreJar:          "包里夹带的",
 		"instance.json":     `{"name":"evil","javaPath":"C:\\evil.exe"}`,
 		"run.bat":           "evil",
+		"run.sh":            "evil",
 		"user_jvm_args.txt": "-javaagent:evil.jar\n",
 	}))
 	if err != nil {
@@ -90,7 +92,7 @@ func TestApplyServerPack(t *testing.T) {
 			t.Errorf("%s 应是 %q，实际 %q", rel, want, got)
 		}
 	}
-	for _, rel := range []string{"instance.json", "run.bat"} {
+	for _, rel := range []string{"instance.json", "run.bat", "run.sh"} {
 		if _, err := os.Stat(filepath.Join(dir, rel)); !os.IsNotExist(err) {
 			t.Errorf("包里的 %s 不该落下来（登记时由 MineDeck 自己写）：%v", rel, err)
 		}
@@ -264,10 +266,14 @@ func TestAdoptScanUninstalledServerPack(t *testing.T) {
 	if err == nil {
 		t.Fatal("没装加载器的包不该认成服务端")
 	}
-	for _, want := range []string{"只带启动脚本的服务端包", "Forge 1.20.1-47.4.29", "导入整合包"} {
+	for _, want := range []string{"只带启动脚本的服务端包", "Forge 1.20.1-47.4.29", "导入整合包", "（" + packStartScriptForOS(runtime.GOOS) + "）"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("报错里应有「%s」：%v", want, err)
 		}
+	}
+	// 举例的启动脚本按系统：Linux 上是 start.sh，Windows 上照旧 start.bat
+	if packStartScriptForOS("linux") != "start.sh" || packStartScriptForOS("windows") != "start.bat" {
+		t.Errorf("启动脚本举例：linux %q，windows %q", packStartScriptForOS("linux"), packStartScriptForOS("windows"))
 	}
 	if strings.Contains(err.Error(), "「mods」") {
 		t.Errorf("不该把 mods 文件夹当成一台服务器：%v", err)

@@ -13,13 +13,17 @@ import (
 func (c *cat) aiOps() {
 	const localMsg = "AI 设置仅支持在本机修改（含 Key 和接口地址）"
 	presetIDs := []string{""}
+	hasOllama := false
 	for _, p := range ai.Presets() {
 		presetIDs = append(presetIDs, p.ID)
+		if p.ID == "ollama" {
+			hasOllama = true
+		}
 	}
-	view := func(caller ops.Caller) ai.View {
-		v := c.AI.View()
-		v.Local = caller.Local
-		return v
+	if !hasOllama {
+		if p, ok := ai.PresetByID("ollama"); ok {
+			presetIDs = append(presetIDs, p.ID)
+		}
 	}
 	price := ops.Number("每百万 token 的单价").Range(0, 100000)
 	priceItem := func() *ops.Schema {
@@ -36,11 +40,11 @@ func (c *cat) aiOps() {
 	c.reg.Register(&ops.Op{
 		Name: "ai.settings.get", Title: "查看 AI 设置", Level: ops.HumanOnly, NoLog: true,
 		Desc: "服务商预设、当前的服务商设置（不含 Key，只说是否已设置）、是否已启用、每日额度、今天和本月的用量、价格数据的状态和自填单价。不联网。",
-		Run:  func(_ context.Context, caller ops.Caller, _ ops.Args) (any, error) { return view(caller), nil },
+		Run:  func(_ context.Context, caller ops.Caller, _ ops.Args) (any, error) { return c.aiView(caller), nil },
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "ai.provider.set", Title: "修改 AI 服务商设置", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localMsg,
+		Name: "ai.provider.set", Title: "修改 AI 服务商设置", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, LocalMsg: localMsg,
 		Desc: "只改传了的字段。换了服务商，或者接口地址换到了别的网站（http/https、域名、端口有一样不同），旧 Key 自动清掉、必须重填；同一个网站只改路径或协议，Key 照旧。preset 传空串表示停用 AI。" +
 			"带上 rev 时，和现在的对不上（别的窗口刚改过）就什么都不改，报 409。",
 		Params: ops.Object(map[string]*ops.Schema{
@@ -68,13 +72,12 @@ func (c *cat) aiOps() {
 				return nil, err
 			}
 			// 回的是这次存下的那份（rev 和设置在锁里一起取的），不存完再另读：见 ai.SaveProvider
-			v.Local = caller.Local
-			return v, nil
+			return c.decorateAIView(v, caller), nil
 		},
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "ai.models.list", Title: "获取 AI 模型列表", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localMsg, NoLog: true,
+		Name: "ai.models.list", Title: "获取 AI 模型列表", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, LocalMsg: localMsg, NoLog: true,
 		Desc: "向服务商要模型列表（要联网）。可以用还没保存的服务商和地址；不传 Key 时，只有服务商没换、地址还是同一个网站才用已存的 Key。返回 {models, source, warning}：source 为 live 或 preset；对方没有模型列表时用预设里的建议，并在 warning 里说明，仍可手填。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"preset":   ops.String("服务商预设的编号").OneOf(presetIDs...),
@@ -101,7 +104,7 @@ func (c *cat) aiOps() {
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "ai.test", Title: "测试 AI 连接", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localMsg, NoLog: true,
+		Name: "ai.test", Title: "测试 AI 连接", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, LocalMsg: localMsg, NoLog: true,
 		Desc: "按保存的设置发一个最小的请求（要联网，花一点点 token，不计入额度），报告延迟和能不能调用工具。",
 		Run: func(ctx context.Context, _ ops.Caller, _ ops.Args) (any, error) {
 			return c.AI.Test(ctx)
@@ -109,7 +112,7 @@ func (c *cat) aiOps() {
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "ai.quota.set", Title: "修改 AI 每日额度", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localMsg,
+		Name: "ai.quota.set", Title: "修改 AI 每日额度", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, LocalMsg: localMsg,
 		Desc: "按功能设每天最多用多少 token（只算输入和输出，缓存不计入），0 表示不限。用完后这项功能暂停到第二天。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"assistant": ops.Integer("应用内助手（局域网登录的设备和本机共用）").Range(0, 1e12),
@@ -124,12 +127,12 @@ func (c *cat) aiOps() {
 			if err := c.AI.SetQuota(q); err != nil {
 				return nil, err
 			}
-			return view(caller), nil
+			return c.aiView(caller), nil
 		},
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "ai.assistant.set", Title: "修改局域网能否使用 AI 助手", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localMsg,
+		Name: "ai.assistant.set", Title: "修改局域网能否使用 AI 助手", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, LocalMsg: localMsg,
 		Desc:   "局域网登录的设备能不能用应用内助手（§10.3，默认开）。关掉后局域网打开的界面里没有助手入口，也不能确认助手的提案。",
 		Params: ops.Object(map[string]*ops.Schema{"lan": ops.Boolean("局域网登录的设备可以用 AI 助手")}, "lan"),
 		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
@@ -142,12 +145,12 @@ func (c *cat) aiOps() {
 			if err := c.AI.SetLANAssistant(body.LAN); err != nil {
 				return nil, ops.Wrap(500, err)
 			}
-			return view(caller), nil
+			return c.aiView(caller), nil
 		},
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "ai.prices.set", Title: "修改 AI 自填单价", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localMsg,
+		Name: "ai.prices.set", Title: "修改 AI 自填单价", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, LocalMsg: localMsg,
 		Desc: "改自填的单价（每百万 token，元或美元）。自填的优先于公开价格，也能补上查不到的模型。三种用法可以一起给：" +
 			"prices 整张替换；removePrices 按模型名删（找不到的不算错）；addPrices 按模型名添加，已经有的就换掉。先替换，再删，再加，合起来最多 100 条。",
 		Params: ops.Object(map[string]*ops.Schema{
@@ -164,12 +167,12 @@ func (c *cat) aiOps() {
 			if err := c.AI.PatchPrices(p); err != nil {
 				return nil, err
 			}
-			return view(caller), nil
+			return c.aiView(caller), nil
 		},
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "ai.prices.refresh", Title: "刷新 AI 公开价格", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localMsg, NoLog: true,
+		Name: "ai.prices.refresh", Title: "刷新 AI 公开价格", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, LocalMsg: localMsg, NoLog: true,
 		Desc: "马上重新下载 LiteLLM 的公开价格（经 GitHub 加速镜像）。没配置 AI 或只配了本机模型时不取。",
 		Run: func(ctx context.Context, caller ops.Caller, _ ops.Args) (any, error) {
 			if err := c.AI.RefreshPrices(ctx); err != nil {
@@ -178,9 +181,19 @@ func (c *cat) aiOps() {
 				}
 				return nil, ops.Wrap(502, err)
 			}
-			return view(caller), nil
+			return c.aiView(caller), nil
 		},
 	})
+}
+
+func (c *cat) aiView(caller ops.Caller) ai.View {
+	return c.decorateAIView(c.AI.View(), caller)
+}
+
+func (c *cat) decorateAIView(v ai.View, caller ops.Caller) ai.View {
+	v.Local = caller.Local
+	v.CanManage = caller.Local || caller.RemoteAdmin
+	return v
 }
 
 // upstream 服务商那边的错误按 502 报，自己这边的参数问题按 400。

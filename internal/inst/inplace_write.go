@@ -41,11 +41,11 @@ func openInPlaceNoHardlink(path string, perm fs.FileMode) (*os.File, error) {
 func writeFileNoHardlink(path string, data []byte, perm fs.FileMode) error {
 	f, err := openInPlaceNoHardlink(path, perm)
 	if err != nil {
-		return err
+		return withReadOnlyFSSandboxDetail(err)
 	}
 	_, werr := f.Write(data)
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
 	}
-	return werr
+	return withReadOnlyFSSandboxDetail(werr)
 }

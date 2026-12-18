@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"crypto/sha256"
+	"debug/elf"
 	"encoding/hex"
 	"errors"
 	"os"
@@ -209,19 +210,37 @@ func TestNatfrpFreshRetriesFailedQuery(t *testing.T) {
 	}
 }
 
-// 按 Linux arm64 走一遍：下的是 frpc_linux_arm64（程序本身），放进去可执行；接口给的是 SHA-256 也认。
+// 按 Linux amd64 / arm64 走一遍：下的是 frpc_linux_<arch>（单文件 ELF），放进去可执行；MD5 与 SHA-256 均认。
 func TestNatfrpLinuxDownload(t *testing.T) {
-	useFrpcPlatform(t, "linux", "arm64")
-	f := newFrpcFake(t)
-	body := fakeELF(4096)
-	path := f.sakura(sakuraV1, body)
-	sum := sha256.Sum256(body)
-	f.set(func(f *frpcFake) { f.sakuraArchs["linux_arm64"]["hash"] = hex.EncodeToString(sum[:]) })
-	got, err := (natfrpProvider{}).EnsureFrpc(procutil.NewConsole())
-	if err != nil || got != filepath.Join(frpcDir("natfrp"), "frpc_linux_arm64") || readFile(t, got) != string(body) || !isExecutable(t, got) {
-		t.Fatalf("应下 Linux arm64 的 frpc、可执行：%s %v", got, err)
-	}
-	if !strings.HasSuffix(path, "/frpc_linux_arm64") {
-		t.Fatalf("下载地址：%s", path)
+	for _, tc := range []struct {
+		arch    string
+		machine uint16
+		sha256  bool
+	}{
+		{"amd64", uint16(elf.EM_X86_64), false},
+		{"arm64", uint16(elf.EM_AARCH64), true},
+	} {
+		t.Run("linux_"+tc.arch, func(t *testing.T) {
+			useFrpcPlatform(t, "linux", tc.arch)
+			f := newFrpcFake(t)
+			body := fakeELFArch(4096, tc.machine)
+			path := f.sakura(sakuraV1, body)
+			key := "linux_" + tc.arch
+			wantName := "frpc_" + key
+			if tc.sha256 {
+				sum := sha256.Sum256(body)
+				f.set(func(f *frpcFake) { f.sakuraArchs[key]["hash"] = hex.EncodeToString(sum[:]) })
+			}
+			got, err := (natfrpProvider{}).EnsureFrpc(procutil.NewConsole())
+			if err != nil || got != filepath.Join(frpcDir("natfrp"), wantName) || readFile(t, got) != string(body) || !isExecutable(t, got) {
+				t.Fatalf("应下 Linux %s 的 frpc、可执行：%s %v", tc.arch, got, err)
+			}
+			if !strings.HasSuffix(path, "/"+wantName) {
+				t.Fatalf("下载地址：%s", path)
+			}
+			if gotManual := natfrpManual(frpcDir("natfrp")); !strings.Contains(gotManual, wantName) {
+				t.Fatalf("natfrpManual 应包含 %s：%s", wantName, gotManual)
+			}
+		})
 	}
 }

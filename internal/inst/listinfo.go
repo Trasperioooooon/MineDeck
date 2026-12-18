@@ -89,7 +89,7 @@ func (i *Instance) MineDeckFiles() []string {
 		return nil
 	}
 	s := i.SettingsSnapshot()
-	names := []string{"run.bat", runBatBackup}
+	names := []string{runScriptName(), runScriptBackup()}
 	if strings.HasPrefix(s.LaunchTarget, "args:") { // 只有 Forge / NeoForge 的 user_jvm_args.txt 是 MineDeck 改写过的
 		names = append(names, "user_jvm_args.txt", jvmArgsBackup)
 	}

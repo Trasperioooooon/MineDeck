@@ -22,16 +22,83 @@ const token = () => {
 
 // 本机窗口打开时地址里带着这次启动的令牌（?token=）：记下来，再从地址里拿掉，免得被人看见、被书签带走。
 // 模块一加载就做，在第一个请求之前；用 replaceState，不多一条历史；路径和 # 后面的地址不动，别的查询参数（?theme= 这类）留着，
-// 只剩它一个时不留孤零零的 ?。
+// 只剩它一个时不留孤零零的 ?。?token= 只收长得像本机令牌的（32 或 64 位十六进制，同后端 isValidLocalTokenHex；
+// 同根地址 index.html 和旧界面 app.js）：别的站点引过来的乱值不存，照样从地址里拿掉；已经有令牌时不覆盖。
+const LOCAL_TOKEN_RE = /^[0-9a-f]{32}(?:[0-9a-f]{32})?$/i;
 (function takeToken() {
+  let changed = false;
+  let nextHash = location.hash || "";
+  if (nextHash.startsWith("#token=")) {
+    const hp = new URLSearchParams(nextHash.slice(1));
+    const ht = hp.get("token");
+    if (ht) setToken(ht);
+    const to = hp.get("to") || ""; // 根地址 index.html 存不下令牌时放在 # 后面带过来，原来要去的地址在 to 里
+    nextHash = to.startsWith("/") ? "#" + to : "#/";
+    changed = true;
+  }
   const q = new URLSearchParams(location.search);
-  const t = q.get("token");
-  if (!t) return;
-  setToken(t);
-  q.delete("token");
+  const qt = q.get("token");
+  if (qt) {
+    if (LOCAL_TOKEN_RE.test(qt) && !token()) setToken(qt);
+    q.delete("token");
+    changed = true;
+  }
+  if (!changed) return;
   const rest = String(q);
-  history.replaceState(history.state, "", location.pathname + (rest ? "?" + rest : "") + (location.hash || "#/"));
+  history.replaceState(history.state, "", location.pathname + (rest ? "?" + rest : "") + (nextHash || "#/"));
 })();
+
+let csrfToken = "";
+const authMeta = {
+  supported: false,
+  authMode: "",
+  https: false,
+  listenMode: "",
+  headless: false,
+  remoteAdmin: false,
+  canManage: false,
+  weakPassword: false,
+  unseenAuthAlerts: 0,
+  localPort: 0,
+};
+
+export function setCSRFToken(t) {
+  csrfToken = String(t || "").trim();
+}
+export function getCSRFToken() {
+  return csrfToken;
+}
+export function hasAuthMeta() {
+  return authMeta.supported;
+}
+export function getAuthMeta() {
+  return { ...authMeta };
+}
+export function syncAuthMeta(obj) {
+  if (!obj || typeof obj !== "object") return;
+  if ("authMode" in obj) {
+    authMeta.supported = true;
+    authMeta.authMode = String(obj.authMode || "");
+    if (authMeta.authMode === "session") setToken("");
+  }
+  if ("csrfToken" in obj && typeof obj.csrfToken === "string") {
+    setCSRFToken(obj.csrfToken);
+  }
+  if ("https" in obj) authMeta.https = !!obj.https;
+  if ("listenMode" in obj) authMeta.listenMode = String(obj.listenMode || "");
+  if ("headless" in obj) {
+    authMeta.headless = !!obj.headless;
+    try {
+      if (authMeta.headless) localStorage.setItem("amh_headless", "1");
+      else localStorage.removeItem("amh_headless");
+    } catch { /* 忽略隐私模式限制 */ }
+  }
+  if ("remoteAdmin" in obj) authMeta.remoteAdmin = !!obj.remoteAdmin;
+  if ("canManage" in obj) authMeta.canManage = !!obj.canManage;
+  if ("weakPassword" in obj) authMeta.weakPassword = !!obj.weakPassword;
+  if ("unseenAuthAlerts" in obj) authMeta.unseenAuthAlerts = Number(obj.unseenAuthAlerts) || 0;
+  if ("localPort" in obj) authMeta.localPort = Number(obj.localPort) || 0;
+}
 
 const hooks = { login: () => {}, failedAfterLeave: () => {} };
 
@@ -106,11 +173,18 @@ function joinSignals(a, b) {
 
 async function request(method, path, { body, headers, signal, keepalive, full } = {}) {
   const form = typeof FormData !== "undefined" && body instanceof FormData;
+  const m = String(method || "GET").toUpperCase();
+  const hdr = {};
+  const t = token();
+  if (t) hdr["X-Token"] = t;
+  if (m !== "GET" && m !== "HEAD" && csrfToken) hdr["X-CSRF-Token"] = csrfToken;
+  if (body !== undefined && !form) hdr["Content-Type"] = "application/json";
+  Object.assign(hdr, headers);
   let res;
   try {
     res = await fetch(path, {
-      method,
-      headers: { "X-Token": token(), ...(body !== undefined && !form ? { "Content-Type": "application/json" } : {}), ...headers },
+      method: m,
+      headers: hdr,
       body: body === undefined ? undefined : form ? body : JSON.stringify(body),
       signal,
       keepalive: !!keepalive, // 页面关掉时还要送到的（同旧界面工具箱草稿的 pagehide）
@@ -130,11 +204,19 @@ async function readBody(status, json, full) {
     bad = e;
   }
   if (status === 401) {
+    // Linux 无界面版的 401 带 headless: true（还没登录拿不到 /api/app），先记下，登录框才说「在服务器终端执行 minedeck passwd」。
+    // 认得出是 MineDeck 自己回的 401（ok: false、error 是原文）就照这一次的记，Windows 的不带、记成 false：同一个地址先连过 Linux、
+    // 后来换成 Windows 主机时，Linux 那次记下的要清掉。认不出的（前面的反代自己回的）不动
+    if (j && typeof j === "object" && j.ok === false && typeof j.error === "string") syncAuthMeta({ headless: j.headless === true });
     hooks.login();
     const { ok, error, hint, ...fields } = j && typeof j === "object" ? j : {};
     throw new ApiError({ raw: error || "需要登录", hint: typeof hint === "string" ? hint : "", status, fields, needLogin: true });
   }
   if (bad) throw new ApiError({ raw: `服务异常 (HTTP ${status})`, status });
+  if (j && typeof j === "object") {
+    syncAuthMeta(j);
+    if (j.data && typeof j.data === "object") syncAuthMeta(j.data);
+  }
   if (!j || !j.ok) {
     const { ok, error, hint, ...fields } = j && typeof j === "object" ? j : {};
     throw new ApiError({ raw: error || "未知错误", hint: typeof hint === "string" ? hint : "", status, fields });
@@ -149,8 +231,11 @@ function upload(path, form, o = {}) {
     const xhr = new XMLHttpRequest();
     const onAbort = () => xhr.abort();
     const done = () => { if (o.signal) o.signal.removeEventListener("abort", onAbort); };
-    xhr.open(o.method || "POST", path);
-    xhr.setRequestHeader("X-Token", token());
+    const m = String(o.method || "POST").toUpperCase();
+    xhr.open(m, path);
+    const t = token();
+    if (t) xhr.setRequestHeader("X-Token", t);
+    if (m !== "GET" && m !== "HEAD" && csrfToken) xhr.setRequestHeader("X-CSRF-Token", csrfToken);
     for (const [k, v] of Object.entries(o.headers || {})) xhr.setRequestHeader(k, v);
     if (o.onProgress) xhr.upload.onprogress = e => { if (e.lengthComputable) o.onProgress(e.loaded, e.total); };
     xhr.onload = () => { done(); readBody(xhr.status, () => JSON.parse(xhr.responseText), o.full).then(resolve, reject); };
@@ -209,8 +294,7 @@ export function bindApi(signal) {
   };
 }
 
-/** 日志流（SSE）的地址：EventSource 带不了请求头，令牌放在 ?token= 里（API.md「认证」）。 */
+/** 流式通道与下载路由的地址：凭 HttpOnly Cookie（或本机按端口隔离的媒体 Cookie）鉴权，不再把令牌拼进 URL 查询串。 */
 export function streamURL(path) {
-  const t = token();
-  return t ? path + (path.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(t) : path;
+  return String(path || "");
 }

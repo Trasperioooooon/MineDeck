@@ -7,7 +7,7 @@
 "use strict";
 window.MDAssist = (() => {
   const A = {
-    st: null,     // GET /api/assistant：enabled / allowed / local / lan / missing / preset / model / quota
+    st: null,     // GET /api/assistant：enabled / allowed / local / canManage / lan / missing / preset / model / quota
     panel: null,  // 打开时的面板元素
     view: "chat", // chat / list
     sid: "",      // 当前会话
@@ -70,7 +70,7 @@ window.MDAssist = (() => {
     const b = document.getElementById("ai-btn");
     if (!b) return;
     // 局域网打开时：主机关了「局域网可用 AI 助手」或者还没配置 AI，就没有入口
-    b.hidden = !A.st || (!A.st.local && !A.st.allowed);
+    b.hidden = !A.st || (!A.st.local && !A.st.canManage && !A.st.allowed);
     b.classList.toggle("on", !!A.panel);
     b.setAttribute("aria-expanded", A.panel ? "true" : "false");
     const n = extList().length; // 外部 AI 等你确认的操作
@@ -263,13 +263,18 @@ window.MDAssist = (() => {
     q("#ap-new").hidden = true;
     q("#ap-back").hidden = true;
     let title, text, action = "";
+    const canManage = Boolean(st && (st.canManage ?? st.local));
     if (!st) { title = "连不上 MineDeck"; text = "刷新页面再试一次。"; }
-    else if (!st.enabled && st.local) {
+    else if (!st.enabled && canManage) {
       title = "AI 还没配置";
       text = "AI 是可选的。在「设置 → AI」里选好服务商、填好 Key 和模型之后就能用。不配置 AI，其他功能照常用。控制台里的报错提示仍会显示本地规则的分析。";
       action = `<button class="btn primary" data-x="setup">${icon("gear")} 去设置</button>`;
-    } else if (!st.enabled) { title = "主机还没配置 AI"; text = "要在运行 MineDeck 的那台电脑上，到「设置 → AI」里配置好才能用。"; }
-    else { title = "主机关闭了「局域网可用 AI 助手」"; text = "局域网登录的设备现在不能用助手，可以在主机的「设置 → AI」里打开。"; }
+    } else if (!st.enabled) { title = "主机还没配置 AI"; text = localOnly("要在运行 MineDeck 的那台电脑上，到「设置 → AI」里配置好才能用。"); }
+    else if (canManage) {
+      title = "已关闭「局域网可用 AI 助手」";
+      text = "已在「设置 → AI」里关闭了「局域网可用 AI 助手」，打开后即可使用。";
+      action = `<button class="btn primary" data-x="setup">${icon("gear")} 去设置</button>`;
+    } else { title = "主机关闭了「局域网可用 AI 助手」"; text = "局域网登录的设备现在不能用助手，可以在主机的「设置 → AI」里打开。"; }
     q("#ap-body").innerHTML = `<div class="ap-empty ap-gate"><span class="ae-ico">${icon(st && st.enabled ? "lock" : "sparkle")}</span><h4>${esc(title)}</h4><p>${esc(text)}</p>${action}</div>`;
     const go = q('[data-x="setup"]');
     if (go) go.onclick = () => { close(); location.hash = "#/settings/ai"; };
@@ -315,9 +320,9 @@ window.MDAssist = (() => {
   }
 
   async function clearAll() {
-    const local = A.st && A.st.local;
+    const canManage = !!(A.st && (A.st.canManage ?? A.st.local));
     const ok = await confirmModal({ title: "清空全部会话？", danger: true, icon: "trash", okText: "清空",
-      body: local ? "会删掉这台电脑上保存的全部助手会话（包括局域网设备开的），删掉之后找不回来。" : "会删掉局域网设备开的全部会话，删掉之后找不回来。" });
+      body: canManage ? "会删掉这台电脑上保存的全部助手会话（包括局域网设备开的），删掉之后找不回来。" : "会删掉局域网设备开的全部会话，删掉之后找不回来。" });
     if (!ok) return false;
     try {
       const r = await api("/api/assistant/sessions", { method: "DELETE" });
@@ -378,7 +383,7 @@ window.MDAssist = (() => {
 
   /* 订阅会话的事件：先来一份完整的会话，再来增量。断线时浏览器自己重连，重连后再给一份完整的 */
   function connect(id) {
-    const es = new EventSource(sp(id) + "/events?token=" + enc(TOKEN()));
+    const es = new EventSource(sp(id) + "/events");
     A.es = es;
     es.onmessage = e => {
       if (A.es !== es) return;
@@ -846,7 +851,7 @@ window.MDAssist = (() => {
     let r;
     try { r = await api(`${sp(A.sid)}/sent?item=${enc(item)}${tool ? "&tool=" + enc(tool) : ""}`); } catch (e) { toastErr(tool ? "无法查看交还给 AI 的内容" : "无法查看发给 AI 的内容", e); return; }
     const res = await sheet({ title: tool ? "交还给 AI 的内容" : "实际发给 AI 的内容", cls: "ap-pv",
-      body: `<div class="m-body">${tool ? "工具结果里，路径中的 Windows 用户名、局域网 IP、Key 和令牌已经替换掉，太长的也截掉了，再交还给 AI。外面标了「以下是数据」。玩家名保留。" : "发送前，路径里的 Windows 用户名、局域网 IP、Key 和令牌已经替换掉。玩家名保留。"}</div><pre class="ap-pre ap-sent">${esc(r.text)}</pre>`,
+      body: `<div class="m-body">${tool ? "工具结果里，路径中的" + (isLinuxHost() ? "" : " Windows ") + "用户名、局域网 IP、Key 和令牌已经替换掉，太长的也截掉了，再交还给 AI。外面标了「以下是数据」。玩家名保留。" : "发送前，路径里的" + (isLinuxHost() ? "" : " Windows ") + "用户名、局域网 IP、Key 和令牌已经替换掉。玩家名保留。"}</div><pre class="ap-pre ap-sent">${esc(r.text)}</pre>`,
       buttons: [{ x: "copy", html: `${icon("copy")} 复制` }, { x: "close", text: "关闭", cls: "primary" }] });
     if (res && res.x === "copy") copy(r.text);
   }
@@ -977,7 +982,7 @@ window.MDAssist = (() => {
     const who = [st.preset, st.model].filter(Boolean).join(" · ");
     const r = await sheet({ title: "发给 AI 之前，先看一眼", cls: "ap-pv",
       body: `<div class="m-body">将发送约 <b>${pv.chars.toLocaleString("en-US")}</b> 字（约 ${fmtTokens(pv.tokens)} token）给 ${esc(who || "AI 服务商")}，算在今天的额度里。
-          路径里的 Windows 用户名、局域网 IP、Key 和令牌已经替换掉。玩家名保留，排错时常常用得到。</div>
+          路径里的${isLinuxHost() ? "" : " Windows "}用户名、局域网 IP、Key 和令牌已经替换掉。玩家名保留，排错时常常用得到。</div>
         <label class="ap-pv-q"><span>想问 AI 的话</span><textarea rows="2" maxlength="20000">${esc(pv.lead)}</textarea></label>
         <details class="ap-pv-more"><summary>展开查看要发送的排错资料</summary><pre class="ap-pre">${esc(data)}</pre></details>`,
       buttons: [{ x: "cancel", text: "取消" }, { x: "ok", html: `${icon("sparkle")} 发送`, cls: "primary" }] });
@@ -1049,7 +1054,7 @@ window.MDAssist = (() => {
 
   function settings(slot, v, gen) {
     if (!slot) return;
-    const ro = !v.local;
+    const ro = !(v.canManage ?? v.local);
     slot.innerHTML = settingsHead("AI 助手", "在标题栏右上角打开。AI 会先查日志和配置再回答。要改东西时，先给你一张确认卡片，你点了才执行。") +
       group(
         riRow({ ico: "phone", title: "局域网可用 AI 助手",

@@ -5,6 +5,7 @@
 
 import { isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
+import { env } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import { confirm } from "../../kit/confirm.js";
 import { createField } from "../../kit/field.js";
@@ -812,6 +813,7 @@ export async function mount(ctx, shell) {
   }
 
   function buildOpenDirBtn() {
+    if (env.isLinux) return null; // Linux 上打不开服务器上的文件夹：不出这一颗（作者 12-16 定）
     const sub = (addonsData && addonsData.dir) || (noun() === "插件" ? "plugins" : "mods");
     const btn = h("button", {
       type: "button",

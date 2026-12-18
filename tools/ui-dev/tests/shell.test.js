@@ -3,6 +3,9 @@
 const http = require("http");
 
 const ready = page => page.waitForSelector("#pages > .pg", { state: "attached" });
+// 长得像本机令牌的值（后端 newRandomHex：64 位十六进制；isValidLocalTokenHex 也认 32 位）
+const TOK64 = "0123456789abcdef".repeat(4);
+const TOK32 = "fedcba9876543210".repeat(2);
 const hexToRgb = h => {
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(h.trim());
   return m ? `rgb(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)})` : "";
@@ -135,23 +138,131 @@ module.exports = {
   },
 
   "地址里的 ?token= 记下来以后从地址里拿掉，不留历史、别的参数留着、只有一个参数时不留孤零零的 ?": async t => {
+    // 令牌的值用本机令牌的样子（64、32 位十六进制）：格式不对的不存，见下一条
     const recHist = async ctx => { await ctx.addInitScript(() => { window.__hist0 = history.length; }); };
-    const page = await t.open("#/", { query: "?token=abc&theme=light", theme: null, token: null, setup: recHist });
+    const page = await t.open("#/", { query: `?token=${TOK64}&theme=light`, theme: null, token: null, setup: recHist });
     await ready(page);
     t.eq(await page.evaluate(() => [localStorage.getItem("amh_token"), location.pathname + location.search + location.hash, document.documentElement.dataset.theme, history.length === window.__hist0]),
-      ["abc", "/next/?theme=light#/", "light", true], "带别的参数时：令牌、地址、外观、不新增历史");
+      [TOK64, "/next/?theme=light#/", "light", true], "带别的参数时：令牌、地址、外观、不新增历史");
 
-    const page2 = await t.open("#/", { query: "?token=only1", token: null, setup: recHist });
+    const page2 = await t.open("#/", { query: `?token=${TOK32}`, token: null, setup: recHist });
     await ready(page2);
     t.eq(await page2.evaluate(() => [localStorage.getItem("amh_token"), location.search, location.href.includes("?"), location.pathname + location.hash, history.length === window.__hist0]),
-      ["only1", "", false, "/next/#/", true], "只有一个参数时不留孤零零的 ? 且不新增历史");
+      [TOK32, "", false, "/next/#/", true], "只有一个参数时不留孤零零的 ? 且不新增历史");
   },
 
-  "根地址 / 还是旧界面": async t => {
-    const page = await t.open("", { path: "/" });
-    await page.waitForSelector("#sidebar");
-    t.ok(await page.$('script[src="app.js"]'), "/ 应该是旧界面（加载 app.js）");
-    t.ok(!(await page.$('script[src="js/main.js"]')), "/ 不该是新界面");
+  "地址里 ?token= 的值不像本机令牌（不是 32 或 64 位十六进制）：不存，照样从地址里拿掉；已有令牌时不覆盖": async t => {
+    for (const bad of ["abc", "only1", TOK64 + "0", "g".repeat(64)]) {
+      const page = await t.open("#/", { query: `?token=${encodeURIComponent(bad)}&theme=light`, theme: null, token: null });
+      await ready(page);
+      t.eq(await page.evaluate(() => [localStorage.getItem("amh_token"), location.pathname + location.search + location.hash]),
+        [null, "/next/?theme=light#/"], `${bad}：不存、地址里拿掉`);
+    }
+    const page = await t.open("#/", { query: `?token=${TOK64}` });
+    await ready(page);
+    t.eq(await page.evaluate(() => [localStorage.getItem("amh_token"), location.search]), ["mock", ""], "已有令牌：不覆盖，地址里照样拿掉");
+  },
+
+  "根地址收 ?token=：第一次收下、已有的不覆盖、格式不对的不存；1023 宽留在旧界面（旧界面也照这个规矩收、拿掉），1024 宽去新界面；?classic=0 取消": async t => {
+    const toNext = page => page.waitForURL(u => new URL(u).pathname === "/next/");
+    const stored = page => page.evaluate(() => localStorage.getItem("amh_token"));
+
+    let page = await t.open("#/settings/about", { path: "/", query: `?token=${TOK64}`, token: null });
+    await toNext(page);
+    t.eq([await stored(page), new URL(page.url()).search], [TOK64, ""], "第一次收下，地址里不带令牌");
+
+    page = await t.open("#/", { path: "/", query: `?token=${TOK32}` });
+    await toNext(page);
+    t.eq(await stored(page), "mock", "已有令牌：不覆盖");
+
+    page = await t.open("#/", { path: "/", query: "?token=abc", token: null });
+    await toNext(page);
+    t.eq([await stored(page), new URL(page.url()).search], [null, ""], "格式不对：不存、也不带过去");
+
+    // 1023 宽：留在旧界面，令牌由旧界面收下、从地址里拿掉
+    page = await t.open("#/instances", { path: "/", query: `?token=${TOK64}&x=1`, token: null, viewport: { width: 1023, height: 800 } });
+    await page.waitForSelector('script[src="app.js"]', { state: "attached" });
+    await t.until(() => page.evaluate(() => !location.search.includes("token")), "旧界面把令牌从地址里拿掉");
+    t.eq([await stored(page), new URL(page.url()).pathname, new URL(page.url()).search], [TOK64, "/", "?x=1"], "1023 宽：旧界面收下令牌，别的参数留着");
+    t.ok(!(await page.$('script[src="js/main.js"]')), "1023 宽不去新界面");
+
+    page = await t.open("#/instances", { path: "/", query: "?token=abc", token: null, viewport: { width: 1023, height: 800 } });
+    await page.waitForSelector('script[src="app.js"]', { state: "attached" });
+    await t.until(() => page.evaluate(() => location.search === ""), "旧界面把格式不对的令牌也从地址里拿掉");
+    t.eq(await stored(page), null, "旧界面也不存格式不对的令牌");
+
+    page = await t.open("#/", { path: "/", viewport: { width: 1024, height: 800 } });
+    await toNext(page);
+
+    // ?classic=1 记在这个标签页里，?classic=0 取消
+    page = await t.open("", { path: "/", query: "?classic=1" });
+    await page.waitForSelector('script[src="app.js"]', { state: "attached" });
+    await page.goto(t.url("/?classic=0#/"));
+    await toNext(page);
+    t.eq(await page.evaluate(() => sessionStorage.getItem("amh_classic")), null, "?classic=0 清掉偏好");
+  },
+
+  "浏览器不让用 localStorage / sessionStorage：根地址照样按宽度分流，令牌放在 # 后面带去新界面（去 /next/ 的请求里没有）、记在这一页里，地址里拿掉": async t => {
+    const xTokens = [], navs = [];
+    const page = await t.open("#/settings/about", {
+      path: "/", query: `?token=${TOK64}`, token: null, theme: null,
+      setup: async ctx => {
+        await ctx.addInitScript(() => {
+          const deny = () => { throw new DOMException("denied", "SecurityError"); };
+          Object.defineProperty(window, "localStorage", { configurable: true, get: deny });
+          Object.defineProperty(window, "sessionStorage", { configurable: true, get: deny });
+        });
+        ctx.on("request", r => {
+          if (r.isNavigationRequest()) navs.push(r.url());
+          if (new URL(r.url()).pathname.startsWith("/api/")) xTokens.push(r.headers()["x-token"] || "");
+        });
+      },
+    });
+    await page.waitForURL(u => new URL(u).pathname === "/next/" && !new URL(u).hash.includes("token"));
+    await t.until(() => xTokens.length > 0, "新界面发出了请求");
+    t.eq(xTokens[0], TOK64, "令牌记在这一页里，请求照样带上");
+    const toNextNavs = navs.filter(u => new URL(u).pathname === "/next/");
+    t.ok(toNextNavs.length > 0 && toNextNavs.every(u => !u.includes(TOK64)), "去 /next/ 的请求不带令牌（Codex r3 第 3 条）：" + navs.join(" | "));
+    t.eq(new URL(page.url()).search, "", "地址里不留令牌");
+    t.eq(new URL(page.url()).hash, "#/settings/about", "原来要去的页面照样去");
+
+    // 窄屏留在旧界面：旧界面收令牌时存不下也不中断，照样从地址里拿掉，请求带上
+    const oldTokens = [];
+    const phone = await t.open("#/instances", {
+      path: "/", query: `?token=${TOK64}`, token: null, theme: null, viewport: { width: 390, height: 844 },
+      setup: async ctx => {
+        await ctx.addInitScript(() => {
+          const deny = () => { throw new DOMException("denied", "SecurityError"); };
+          Object.defineProperty(window, "localStorage", { configurable: true, get: deny });
+          Object.defineProperty(window, "sessionStorage", { configurable: true, get: deny });
+        });
+        ctx.on("request", r => { if (new URL(r.url()).pathname.startsWith("/api/")) oldTokens.push(r.headers()["x-token"] || ""); });
+      },
+    });
+    await phone.waitForSelector('script[src="app.js"]', { state: "attached" });
+    await t.until(() => phone.evaluate(() => location.search === ""), "旧界面把令牌从地址里拿掉");
+    await t.until(() => oldTokens.length > 0, "旧界面发出了请求");
+    t.eq(oldTokens[0], TOK64, "旧界面：令牌记在这一页里，请求照样带上");
+  },
+
+  "根地址 / 按屏幕宽度分流（作者 12-16 定）：宽屏去新界面 /next/、只带 # 后面的地址；窄屏和 ?classic=1 留在旧界面": async t => {
+    const page = await t.open("#/settings/about", { path: "/", query: "?theme=light" });
+    await page.waitForURL(u => new URL(u).pathname === "/next/");
+    await page.waitForSelector('script[src="js/main.js"]', { state: "attached" });
+    t.eq(new URL(page.url()).search, "", "去新界面时不带查询参数");
+    t.ok(new URL(page.url()).hash.startsWith("#/settings"), "带上 # 后面的地址：" + page.url());
+
+    const classic = await t.open("", { path: "/", query: "?classic=1" });
+    await classic.waitForSelector("#sidebar");
+    t.ok(await classic.$('script[src="app.js"]'), "?classic=1 留在旧界面（加载 app.js）");
+    await classic.goto(t.url("/#/instances")); // 这个标签页里一直有效
+    await classic.waitForSelector("#sidebar");
+    t.eq(new URL(classic.url()).pathname, "/", "同一标签页再打开 / 仍是旧界面");
+
+    const phone = await t.open("", { path: "/", viewport: { width: 390, height: 844 } });
+    await phone.waitForSelector('script[src="app.js"]', { state: "attached" });
+    await phone.waitForTimeout(300); // 要跳的话这时已经跳了
+    t.ok(await phone.$('script[src="app.js"]') && !(await phone.$('script[src="js/main.js"]')), "窄屏留在旧界面");
   },
 
   "仿真后端：文件夹回 index.html，重定向和 Go 的 http.FileServer 一样，类型同 staticTypes": async t => {

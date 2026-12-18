@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"minedeck/internal/app"
@@ -223,6 +225,14 @@ func TestStage5RelocateExecuteDestExistsReturns409(t *testing.T) {
 		return relocate.ExecuteResult{}, relocate.ErrDestHasCopy
 	}
 	t.Cleanup(func() { executeRelocate = oldExec })
+
+	if runtime.GOOS == "linux" {
+		_, err := reg.Do(ctx, local, "app.relocate.execute", ops.ArgsOf(map[string]any{"destDir": t.TempDir()}))
+		if ops.CodeOf(err) != 400 || !strings.Contains(err.Error(), "Linux 无界面") {
+			t.Fatalf("Linux 无界面下 app.relocate.execute 应返回 400 不支持，实际 code=%d err=%v", ops.CodeOf(err), err)
+		}
+		return
+	}
 
 	_, err := reg.Do(ctx, local, "app.relocate.execute", ops.ArgsOf(map[string]any{"destDir": `D:\MineDeck`}))
 	if ops.CodeOf(err) != 409 {

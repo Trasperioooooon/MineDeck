@@ -6,7 +6,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+
+	"minedeck/internal/linkmode"
 )
 
 // 别人给的文件（交接包、整合包的覆盖目录）落进实例目录之前要过的两道关：
@@ -14,11 +17,11 @@ import (
 // 以后 MineDeck 再往实例目录里放自己读的文件，记得加进 controlRoot / controlDirs。
 
 // controlRoot 实例根目录下由 MineDeck 自己写、自己读的文件（小写）：别人给的包里带了也不采用。
-//   - instance.json、run.bat、user_jvm_args.txt 决定这台电脑上执行什么。交接包不拦的话，导入在解包之后、收尾之前被打断
+//   - instance.json、run.bat、run.sh、user_jvm_args.txt 决定这台电脑上执行什么。交接包不拦的话，导入在解包之后、收尾之前被打断
 //     （关程序、断电），目录里留下的就是包里那份 instance.json——下次启动扫描会把它登记成一台服务器，
 //     用哪个程序当 Java、带什么参数全由包说了算。整合包的覆盖目录是在登记之前写的（登记按内存里的设置重写 instance.json
-//     和 run.bat），带一份 instance.json 进来，导入中途程序没了的话，下次启动会把它当成登记写到一半、照包里写的登记
-//     （见 promoteCreatedRoots）。
+//     和启动脚本），带一份 instance.json 进来，导入中途程序没了的话，下次启动会把它当成登记写到一半、照包里写的登记
+//     （见 promoteCreatedRoots）。run.before-minedeck.bat / run.before-minedeck.sh 同样由 MineDeck 自己维护。
 //   - log4j2_112-116.xml、log4j2_17-111.xml 是老版本的日志配置：MineDeck 看到这个文件在，就给启动参数加上对它的引用；
 //     老版本 log4j 的配置文件能跑脚本、能发 JNDI 请求，和 JVM 参数是同一类东西。只用官方下载的那份。
 //     两份 *_craftbukkit.xml 是 MineDeck 自带的（见 log4j_craftbukkit.go），同理只用 MineDeck 自己写的那份。
@@ -27,7 +30,9 @@ import (
 //     别人给的包带一份进来，就能冒充「这台服务器还缺哪些文件、去哪下」。
 var controlRoot = map[string]bool{
 	"instance.json": true, "instance.json.tmp": true, "instance.json.bak": true,
-	"run.bat": true, "run.before-minedeck.bat": true, "user_jvm_args.txt": true,
+	"run.bat": true, "run.before-minedeck.bat": true,
+	"run.sh": true, "run.before-minedeck.sh": true,
+	"user_jvm_args.txt":  true,
 	"log4j2_112-116.xml": true,
 	"log4j2_17-111.xml":  true,
 	log4jXMLCB:           true,
@@ -61,14 +66,111 @@ func IsControlFile(rel string) bool {
 }
 
 // ScrubControlFiles 把 dir 里的控制文件和控制目录删掉（不存在就算了）。交接包解包之后、收尾之前调：
-// 解包时已经按名字跳过了一遍，这里按磁盘上的实际情况再清一遍——名字怎么比由 Windows 自己定，
-// 包里不管用大小写还是别的别名写法，都落不下这几样。只能对刚建出来、还没登记的目录用。
+// 入口先确认 dir 本身是真实目录（绝不跟随链接目录往外删）；Windows 上按控制名单直接删（保留系统对大小写与
+// 8.3 短名别名的处理，同时对多段控制目录逐级校验中间父目录非符号链接/目录联接）；非 Windows（含 Linux 与
+// macOS）一律走目录项大小写无关清理，全程校验非符号链接/目录联接，绝不跟随链接删到目录外。只能对刚建出来、
+// 还没登记的目录用。
 func ScrubControlFiles(dir string) {
+	if dir == "" {
+		return
+	}
+	dir = filepath.Clean(dir)
+	st, err := os.Lstat(dir)
+	if err != nil || !linkmode.IsPlainDirInfo(st) {
+		return
+	}
+	if runtime.GOOS == "windows" {
+		scrubControlWindows(dir)
+		return
+	}
+	scrubControlCaseInsensitive(dir)
+}
+
+func scrubControlWindows(dir string) {
 	for name := range controlRoot {
 		_ = os.Remove(filepath.Join(dir, name))
 	}
 	for _, d := range controlDirs {
-		_ = os.RemoveAll(filepath.Join(dir, filepath.FromSlash(d)))
+		segs := strings.Split(strings.TrimSuffix(d, "/"), "/")
+		if len(segs) == 0 {
+			continue
+		}
+		cur := dir
+		plain := true
+		for _, seg := range segs[:len(segs)-1] {
+			cur = filepath.Join(cur, seg)
+			if !linkmode.IsPlainDir(cur) {
+				plain = false
+				break
+			}
+		}
+		if !plain {
+			continue
+		}
+		target := filepath.Join(cur, segs[len(segs)-1])
+		st, err := os.Lstat(target)
+		if err != nil {
+			continue
+		}
+		if linkmode.IsPlainDirInfo(st) {
+			_ = os.RemoveAll(target)
+		} else {
+			_ = os.Remove(target)
+		}
+	}
+}
+
+func scrubControlCaseInsensitive(dir string) {
+	st, err := os.Lstat(dir)
+	if err != nil || !linkmode.IsPlainDirInfo(st) {
+		return
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		name := e.Name()
+		if controlRoot[strings.ToLower(name)] {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
+	for _, d := range controlDirs {
+		segs := strings.Split(strings.TrimSuffix(d, "/"), "/")
+		scrubControlPath(dir, segs)
+	}
+}
+
+func scrubControlPath(dir string, segs []string) {
+	if len(segs) == 0 {
+		return
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	target := segs[0]
+	for _, e := range ents {
+		if !strings.EqualFold(e.Name(), target) {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		if len(segs) == 1 {
+			if linkmode.IsPlainDirEntry(e) {
+				if info, err := os.Lstat(p); err == nil && linkmode.IsPlainDirInfo(info) {
+					_ = os.RemoveAll(p)
+					continue
+				}
+			}
+			_ = os.Remove(p)
+			continue
+		}
+		// 中间目录只跟随真实文件夹，绝不穿过符号链接/目录联接往外删
+		if linkmode.IsPlainDirEntry(e) {
+			if info, err := os.Lstat(p); err == nil && linkmode.IsPlainDirInfo(info) {
+				scrubControlPath(p, segs[1:])
+			}
+		}
 	}
 }
 

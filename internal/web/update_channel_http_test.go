@@ -20,6 +20,9 @@ func TestConfigUpdateChannelResetHTTP(t *testing.T) {
 		req.Host = "127.0.0.1"
 		req.RemoteAddr = "127.0.0.1:52000"
 		req.Header.Set("X-Token", Token)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != want {

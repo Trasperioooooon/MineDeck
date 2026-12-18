@@ -15,6 +15,8 @@ module.exports = {
       ["raw", "/settings/raw"],
       ["backups", "/world/backups"],
       ["mods", "/addons"],
+      ["res", "/addons"], // 旧界面 beta.3 以前的标签编号（旧界面 app.js 的 DETAIL_OLD_TABS 同样认）
+      ["cart", "/addons"],
       ["gameai", "/ext/gameai"],
     ]) {
       await page.evaluate(h => { location.hash = h; }, instUrl("生存服 · 朋友", from));
@@ -24,6 +26,56 @@ module.exports = {
     // 原版服没有 addons，访问 /addons 应静默回退到 console
     await page.evaluate(h => { location.hash = h; }, instUrl("原版快照测试", "addons"));
     await t.until(() => page.evaluate(() => location.hash.endsWith("/console")), "原版服访问 addons 回退 console");
+
+    // 老书签从根地址打开（宽屏分流到 /next/ 只带 # 后面的地址）：落到 addons，不是退回控制台
+    for (const from of ["res", "cart"]) {
+      const p2 = await t.open(instUrl("生存服 · 朋友", from), { path: "/" });
+      await p2.waitForURL(u => new URL(u).pathname === "/next/");
+      await p2.waitForSelector(".in-head");
+      await t.until(() => p2.evaluate(() => location.hash.endsWith("/addons")), async () => `根地址打开 ${from} 应落到 addons：` + await p2.evaluate(() => location.hash));
+    }
+  },
+
+  "Linux：看不到「打开文件夹」——页头「···」里没有「打开服务器文件夹」，控制台没有打开日志、崩溃报告文件夹的键（本机和别的设备都一样；Windows 照旧有）": async t => {
+    const NAME = "生存服 · 朋友";
+    const dirBtns = p => p.$$eval('.in-ctb button[aria-label^="打开"]', els => els.map(e => e.getAttribute("aria-label")));
+    const menuLabels = async p => {
+      await rcOpenMore(p);
+      const labels = await p.$$eval("#menus .k-menu-it .k-menu-lbl", els => els.map(e => e.textContent));
+      await p.keyboard.press("Escape");
+      return labels;
+    };
+
+    let page = await t.open(instUrl(NAME, "console"));
+    await page.waitForSelector(".in-ctb");
+    t.eq(await dirBtns(page), ["打开崩溃报告文件夹", "打开日志文件夹"], "Windows 上控制台有两颗打开文件夹的键");
+    t.eq((await menuLabels(page))[0], "打开服务器文件夹", "Windows 上「···」第一项是「打开服务器文件夹」");
+
+    for (const local of [true, false]) {
+      await t.state({ platform: "linux", headless: true, local });
+      page = await t.open(instUrl(NAME, "console"));
+      await page.waitForSelector(".in-ctb");
+      const where = local ? "经 SSH 转发打开（本机）" : "别的设备打开";
+      t.eq(await dirBtns(page), [], `Linux ${where}：控制台不出打开文件夹的键`);
+      t.eq(await menuLabels(page), ["导出交接包…", "重新安装核心…", "删除服务器…"], `Linux ${where}：「···」里不出「打开服务器文件夹」`);
+    }
+  },
+
+  "Linux：详情页「扩展」里没有音乐共享，直接打开音乐共享的地址也回到别的子页（Windows 上 Forge 服有）": async t => {
+    const NAME = "机械动力整合包"; // Forge 1.20.1：Windows 上扩展有游戏内 AI、AI 伙伴、音乐共享三个子页
+    const extSubs = p => p.evaluate(() => [...document.querySelectorAll(".in-snav .in-sub")].map(b => b.dataset.sub));
+
+    let page = await t.open(instUrl(NAME, "ext/gameai"));
+    await page.waitForSelector(".in-snav .in-sub");
+    t.eq(await extSubs(page), ["gameai", "companion", "music"], "Windows 上有音乐共享");
+
+    await t.state({ platform: "linux", headless: true });
+    page = await t.open(instUrl(NAME, "ext/gameai"));
+    await page.waitForSelector(".in-snav .in-sub");
+    t.eq(await extSubs(page), ["gameai", "companion"], "Linux 上扩展里没有音乐共享");
+    await page.evaluate(h => { location.hash = h; }, instUrl(NAME, "ext/music"));
+    await t.until(() => page.evaluate(() => !location.hash.endsWith("/ext/music") && !document.querySelector(".ex-mus")),
+      async () => "Linux 上直接打开音乐共享的地址应回到别的子页：" + await page.evaluate(() => location.hash));
   },
 
   "核心导航矩阵：Paper / 原版 / 代理端 / Forge": async t => {
@@ -258,7 +310,7 @@ module.exports = {
       return !!(img && img.complete && img.naturalWidth === 64 && img.naturalHeight === 64);
     }), "详情页头应成功加载 64×64 自定义图标");
     const src = await page.getAttribute(".in-head .px-avatar.is-icon img", "src");
-    t.ok(src && src.includes("/icon?v=") && src.includes("token="), "详情页头图标地址应携带版本参数与本机鉴权 token：" + src);
+    t.ok(src && src.includes("/icon?v=") && !src.includes("token="), "详情页头图标地址应携带版本参数且不泄漏 token：" + src);
   },
 
   "控制台 5 万行回放 30 秒内完成，且过滤与贴底均正常（二.1 / 三.11）": async t => {
@@ -730,6 +782,57 @@ module.exports = {
     await page.click(".in-ntc .in-rb");
     await t.until(async () => (t.mock.state.mcdrDismissed || []).length === 1, "点 × 应调一次 DELETE .../mcdr-notice");
     await t.until(async () => !((await page.textContent(".in-head")) || "").includes("有 MCDR 配置"), "点 × 以后页头不再有 MCDR 提示");
+  },
+
+  "PR #43 M5b：Linux 远程管理员控制台排错横幅「重新下载 Java」不灰且可点击修复，Windows 局域网仍置灰": async t => {
+    const diagPayload = {
+      "机械动力整合包": {
+        findings: [
+          {
+            rule: "java-broken",
+            severity: "error",
+            title: "便携 Java 17 无法启动",
+            summary: "缺少 bin/server/jvm.dll",
+            fixes: ["点击右侧「重新下载 Java 17」自动修复便携运行时"],
+            javaBroken: { major: 17 },
+          },
+        ],
+        crashed: true,
+        lines: 4,
+      },
+    };
+
+    // 1. Linux 远程管理员（local: false, headless: true -> canManage: true）：按钮不灰且点击可修复
+    await t.state({
+      platform: "linux",
+      headless: true,
+      local: false,
+      inst: { name: "机械动力整合包", lastStartError: "Java 17 无法启动" },
+      stage4: { diag: diagPayload },
+    });
+    const page = await t.open(instUrl("机械动力整合包", "console"));
+    await page.waitForSelector(".in-dg .in-dgj");
+    const btn = page.locator(".in-dg .in-dgj");
+    t.eq(await btn.getAttribute("aria-disabled"), null, "Linux 远程管理员下「重新下载 Java 17」不应置灰");
+    t.eq(await page.locator('.in-ctb button[aria-label="打开日志文件夹"]').count(), 0, "Linux 上不出打开日志文件夹的键（作者 12-16 定）");
+    await btn.click();
+    await t.until(async () => (await page.locator(".in-dg").count()) === 0, "点击重新下载 Java 17 后横幅应完成关闭");
+    await t.until(
+      async () => (await page.textContent(".in-out")).includes("[MineDeck] Java 17 已重新下载并通过检查，现可启动服务器"),
+      "终端应追加 Java 17 重下完成提示行",
+    );
+
+    // 2. Windows 局域网非管理员（local: false, headless: false -> canManage: false）：按钮保持置灰
+    await t.state({
+      platform: "windows",
+      headless: false,
+      local: false,
+      inst: { name: "机械动力整合包", lastStartError: "Java 17 无法启动" },
+      stage4: { diag: diagPayload },
+    });
+    const lanPage = await t.open(instUrl("机械动力整合包", "console"));
+    await lanPage.waitForSelector(".in-dg .in-dgj");
+    t.eq(await lanPage.locator(".in-dg .in-dgj").getAttribute("aria-disabled"), "true", "Windows 局域网非管理员下「重新下载 Java 17」应保持置灰");
   },
 };
 

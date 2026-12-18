@@ -104,7 +104,8 @@ func TestIsControlFile(t *testing.T) {
 	}
 	for _, c := range []string{
 		"instance.json", "Instance.JSON", "instance.json.bak", "instance.json.tmp", "run.bat", "RUN.BAT",
-		"run.before-minedeck.bat", "user_jvm_args.txt", "log4j2_112-116.xml", "gameai.json", "gameai-state.json",
+		"run.before-minedeck.bat", "run.sh", "RUN.SH", "run.before-minedeck.sh",
+		"user_jvm_args.txt", "log4j2_112-116.xml", "gameai.json", "gameai-state.json",
 		"config/minedeck/companion.properties", ".minedeck/config-backups/x",
 		"logs/latest.log", "crash-reports/crash.txt",
 	} {
@@ -114,7 +115,7 @@ func TestIsControlFile(t *testing.T) {
 	}
 	for _, ok := range []string{
 		"server.properties", "eula.txt", "world/level.dat", "mods/a.jar", "config/instance.json", "config/minedeck.toml",
-		"config/voicechat/voicechat-server.properties", "plugins/logs/x.txt", "kubejs/server_scripts/run.bat",
+		"config/voicechat/voicechat-server.properties", "plugins/logs/x.txt", "kubejs/server_scripts/run.bat", "kubejs/server_scripts/run.sh",
 	} {
 		if IsControlFile(ok) {
 			t.Errorf("%q 是普通的服务器文件，不该算控制文件", ok)
@@ -126,7 +127,7 @@ func TestIsControlFile(t *testing.T) {
 // 重启 MineDeck 以后用哪个 Java、带什么参数、有哪些定时任务就都由整合包说了算。
 func TestOverrideAllowed(t *testing.T) {
 	for _, bad := range []string{
-		"instance.json", "INSTANCE.JSON", "instance.json.", "instance.json ", "run.bat", "run.bat.",
+		"instance.json", "INSTANCE.JSON", "instance.json.", "instance.json ", "run.bat", "run.bat.", "run.sh", "run.sh.", "run.sh ",
 		"user_jvm_args.txt", "log4j2_112-116.xml", "gameai.json", "config/minedeck/companion.properties",
 		"config ./minedeck/x", ".minedeck/config-backups/a", "logs/latest.log",
 		"NUL", "world/COM1", "a:b", // 写不成普通文件的名字

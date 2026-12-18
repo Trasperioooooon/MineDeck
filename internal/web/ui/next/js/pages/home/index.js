@@ -51,6 +51,8 @@ export function mount(ctx) {
   let tunnels = [];
   let local = true;
   let configBroken = (appInfo.value && appInfo.value.configBroken) || null; // 这次启动时 config.json 读不出来（提示胶囊里一条）
+  let unseenAuthAlerts = Number(appInfo.value && appInfo.value.unseenAuthAlerts) || 0;
+  let weakPassword = !!(appInfo.value && appInfo.value.weakPassword);
   let lanIP = pickLanIP(appInfo.value && appInfo.value.ips);
   let mode = getMode();
   let pins = getPins();
@@ -451,10 +453,10 @@ export function mount(ctx) {
 
   function paint() {
     // 1) 提示胶囊与浮层签名（空首页与正常首页均生效）
-    const noticesSig = JSON.stringify({ tasks, leftovers, duplicates, local, configBroken });
+    const noticesSig = JSON.stringify({ tasks, leftovers, duplicates, local, configBroken, unseenAuthAlerts, weakPassword });
     if (noticesSig !== lastNoticesSig) {
       lastNoticesSig = noticesSig;
-      notices.update({ tasks, leftovers, duplicates, local, configBroken });
+      notices.update({ tasks, leftovers, duplicates, local, configBroken, unseenAuthAlerts, weakPassword });
     }
 
     if (viewKind === "loading" || viewKind === "error") return;
@@ -584,9 +586,14 @@ export function mount(ctx) {
   ctx.sub(appInfo, info => {
     const nextIP = pickLanIP(info && info.ips);
     const nextCfg = (info && info.configBroken) || null;
+    const nextAuthAlerts = Number(info && info.unseenAuthAlerts) || 0;
+    const nextWeak = !!(info && info.weakPassword);
     const cfgChanged = JSON.stringify(nextCfg) !== JSON.stringify(configBroken);
+    const authChanged = nextAuthAlerts !== unseenAuthAlerts || nextWeak !== weakPassword;
     configBroken = nextCfg;
-    if (nextIP !== lanIP || cfgChanged) {
+    unseenAuthAlerts = nextAuthAlerts;
+    weakPassword = nextWeak;
+    if (nextIP !== lanIP || cfgChanged || authChanged) {
       lanIP = nextIP;
       if (firstLoaded) paint();
     }

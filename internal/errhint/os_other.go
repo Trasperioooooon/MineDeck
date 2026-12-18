@@ -4,6 +4,7 @@ package errhint
 
 import (
 	"errors"
+	"runtime"
 	"syscall"
 )
 
@@ -15,4 +16,12 @@ func isFileBusy(err error) bool {
 func isDiskFull(err error) bool {
 	var errno syscall.Errno
 	return errors.As(err, &errno) && (errno == syscall.ENOSPC || errno == syscall.EDQUOT)
+}
+
+func isReadOnlyFS(err error) bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	var errno syscall.Errno
+	return errors.Is(err, syscall.EROFS) || (errors.As(err, &errno) && errno == syscall.EROFS)
 }

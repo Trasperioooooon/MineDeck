@@ -89,7 +89,7 @@ func CoreForeignOf(s Settings) bool {
 // prevCoreForeign 以前管过的目录再接管（文件夹里还有 instance.json，见 AdoptScan.prev）：核心和启动方式都还是原来记的那个时，
 // 核心是不是 MineDeck 装的照原来算（CoreForeignOf）；换了的不照抄，返回 nil，由调用方按自己的默认记。
 func prevCoreForeign(prev *Settings, core mcsrc.Core, launchTarget string) *bool {
-	if prev == nil || prev.Core != core || !strings.EqualFold(prev.LaunchTarget, launchTarget) {
+	if prev == nil || prev.Core != core || !sameLaunchTarget(prev.LaunchTarget, launchTarget) {
 		return nil
 	}
 	v := CoreForeignOf(*prev)
@@ -222,7 +222,7 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 	i.CoreForeign = &mine // 现在的核心是 MineDeck 装的了
 	saveErr := m.saveInstance(i)
 	if saveErr == nil {
-		saveErr = writeRunBat(i)
+		saveErr = writeRunScript(i)
 	}
 	i.procMu.Unlock()
 	discard()
@@ -231,7 +231,7 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 	}
 	m.raiseProxyJava(t, i, staged)
 	if strings.HasPrefix(i.LaunchTarget, "args:") { // Forge / NeoForge 1.17 起：user_jvm_args.txt 也跟着重新生成（同草图，别的核心不说这一句）
-		t.Logf("已按这台服务器的设置重新生成 run.bat、user_jvm_args.txt")
+		t.Logf("已按这台服务器的设置重新生成 %s、user_jvm_args.txt", runScriptName())
 	}
 	t.Logf("核心已重新安装 ✔ %s均未改动，下次启动生效", keptLabel(s.Core))
 	if i.Console != nil {
@@ -328,7 +328,7 @@ func (m *Manager) raiseProxyJava(t *tasks.Task, i *Instance, staged *Instance) {
 			return err
 		}
 		saved = true
-		return writeRunBat(i)
+		return writeRunScript(i)
 	}
 	var err error
 	if JavaPathInside(staged.JavaPath, java.Dir(staged.JavaMajor)) { // 便携 Java 和卸载互斥，同设置里换 Java
@@ -340,8 +340,8 @@ func (m *Manager) raiseProxyJava(t *tasks.Task, i *Instance, staged *Instance) {
 	case err == nil:
 		t.Logf("这个版本需要 Java %d 或更高，已从 Java %d 换成 Java %d", need, have, staged.JavaMajor)
 	case saved:
-		t.Logf("这个版本需要 Java %d 或更高，已从 Java %d 换成 Java %d，在 MineDeck 中启动时生效；但没能更新 run.bat（%v），里面仍是原来的 Java。请在「设置 → 启动与内存」里点一次保存",
-			need, have, staged.JavaMajor, err)
+		t.Logf("这个版本需要 Java %d 或更高，已从 Java %d 换成 Java %d，在 MineDeck 中启动时生效；但没能更新 %s（%v），里面仍是原来的 Java。请在「设置 → 启动与内存」里点一次保存",
+			need, have, staged.JavaMajor, runScriptName(), err)
 	default:
 		t.Logf("核心已经换好，但没能把 Java %d 换成 Java %d（%v），设置里仍是原来的。这个版本需要 Java %d 或更高，请在「设置 → 启动与内存」中更换以后再启动",
 			have, staged.JavaMajor, err, need)
@@ -524,8 +524,8 @@ func cleanRelFile(p string) string {
 	return c
 }
 
-// argsLibRe @ 参数文件里写到的 libraries 下的 jar（模块路径 -p、-DlegacyClassPath 里用分号隔开的那些）。
-var argsLibRe = regexp.MustCompile(`libraries[\\/][^\s;"'=]+?\.jar`)
+// argsLibRe @ 参数文件里写到的 libraries 下的 jar（模块路径 -p、-DlegacyClassPath 里用分号或冒号隔开的那些）。
+var argsLibRe = regexp.MustCompile(`libraries[\\/][^\s;"'=:]+?\.jar`)
 
 // verifyStagedLaunch 换进去以前核对临时文件夹里装出来的启动文件都在：@ 参数文件和它写到的每个 jar；
 // 直接启动的 jar 要打得开，安装器装的（老 Forge，1.16.5 以前）还要看它清单里 Class-Path 列的文件都在。

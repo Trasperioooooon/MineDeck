@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,7 +44,11 @@ var (
 )
 
 func checkKey(path string) string {
-	return strings.ToLower(filepath.Clean(path))
+	clean := filepath.Clean(path)
+	if runtime.GOOS == "linux" {
+		return clean
+	}
+	return strings.ToLower(clean)
 }
 
 func cachedCheck(path string) *CheckResult {
@@ -86,7 +92,7 @@ func defaultRunJavaVersion(ctx context.Context, exePath string) ([]byte, error) 
 
 var (
 	missingJVMRe  = regexp.MustCompile("(?i)missing\\s+`[^']+'\\s+JVM\\s+at\\s+`([^']+)'")
-	missingFileRe = regexp.MustCompile(`(?i)(bin[\\/]server[\\/]jvm\.dll|bin[\\/]java\.dll|lib[\\/]jvm\.cfg|lib[\\/]modules|jvm\.dll|java\.dll)`)
+	missingFileRe = regexp.MustCompile(`(?i)(bin[\\/]server[\\/]jvm\.dll|bin[\\/]java\.dll|lib[\\/](?:server[\\/])?libjvm\.so|lib[\\/]libjava\.so|lib[\\/]jspawnhelper|lib[\\/]jvm\.cfg|lib[\\/]modules|jvm\.dll|java\.dll|libjvm\.so|libjava\.so)`)
 )
 
 // portableMajorOf 若 p 是 runtimes/java-N 下的可执行文件或目录，返回 N。
@@ -257,6 +263,14 @@ func checkExe(ctx context.Context, exePath string, expectedMajor int, strictMajo
 	return CheckResponse{OK: true, Major: gotMajor}
 }
 
+// javaFilesLostWhy Java 的文件缺了时猜的原因：Windows 上常是杀毒软件删的；Linux 上没有这回事，只说误删或磁盘异常。
+func javaFilesLostWhy(goos string) string {
+	if goos == "linux" {
+		return "文件可能被误删或磁盘异常"
+	}
+	return "文件可能已被杀毒软件删除或磁盘异常"
+}
+
 func formatJavaCheckErr(out []byte, err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "运行 java -version 超时（超过 5 秒未响应）"
@@ -264,10 +278,10 @@ func formatJavaCheckErr(out []byte, err error) string {
 	text := strings.TrimSpace(string(out))
 	if m := missingJVMRe.FindStringSubmatch(text); m != nil {
 		part := extractMissingRel(m[1])
-		return fmt.Sprintf("运行 java -version 失败：缺少 %s（文件可能已被杀毒软件删除或磁盘异常）", part)
+		return fmt.Sprintf("运行 java -version 失败：缺少 %s（%s）", part, javaFilesLostWhy(javaPlat.OS))
 	}
 	if m := missingFileRe.FindStringSubmatch(text); m != nil {
-		return fmt.Sprintf("运行 java -version 失败：缺少 %s（文件可能已被杀毒软件删除或磁盘异常）", m[1])
+		return fmt.Sprintf("运行 java -version 失败：缺少 %s（%s）", m[1], javaFilesLostWhy(javaPlat.OS))
 	}
 	if text != "" {
 		first := strings.TrimSpace(strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")[0])
@@ -280,12 +294,18 @@ func formatJavaCheckErr(out []byte, err error) string {
 }
 
 func extractMissingRel(full string) string {
-	norm := strings.ReplaceAll(full, "/", `\`)
-	low := strings.ToLower(norm)
-	for _, anchor := range []string{`\bin\`, `\lib\`} {
-		if idx := strings.LastIndex(low, anchor); idx >= 0 {
-			return norm[idx+1:]
+	norm := strings.ReplaceAll(full, `\`, "/")
+	lowBytes := []byte(norm)
+	for i, b := range lowBytes {
+		if b >= 'A' && b <= 'Z' {
+			lowBytes[i] = b + ('a' - 'A')
 		}
 	}
-	return filepath.Base(norm)
+	low := string(lowBytes)
+	for _, anchor := range []string{"/bin/", "/lib/"} {
+		if idx := strings.LastIndex(low, anchor); idx >= 0 {
+			return full[idx+1:]
+		}
+	}
+	return path.Base(norm)
 }

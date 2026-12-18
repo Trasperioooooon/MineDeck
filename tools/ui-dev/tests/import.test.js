@@ -11,6 +11,42 @@
 const PNG_2X1_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEklEQVR4nGP4z8DwHwyYGBgAAAcBAQFXb5nAAAAAAElFTkSuQmCC";
 
 module.exports = {
+  "Linux：接管页不出选文件夹的大块和「浏览文件夹」，路径框照样能填；存放路径只显示、点了不弹选择框，底下说放在数据目录里（Windows 照旧）": async t => {
+    let picks = 0;
+    const countPicks = async ctx => {
+      ctx.on("request", r => { if (new URL(r.url()).pathname === "/api/pickdir") picks++; });
+    };
+    const browse = '.imp-prow button[aria-label="浏览文件夹"]';
+
+    let page = await t.open("#/import/adopt");
+    await page.waitForSelector("#imp-adopt-path");
+    t.eq(await page.locator("#imp-adopt-pick").count(), 1, "Windows 上有选文件夹的大块");
+    t.eq(await page.locator(browse).count(), 1, "Windows 上路径框右边有「浏览文件夹」");
+
+    await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
+    page = await t.open("#/import/adopt", { setup: countPicks });
+    await page.waitForSelector("#imp-adopt-path");
+    t.eq(await page.locator(".imp-zone").count(), 0, "Linux 上不出选文件夹的大块");
+    t.eq(await page.locator(browse).count(), 0, "Linux 上不出「浏览文件夹」");
+    t.eq(await page.$eval("#imp-adopt-path", el => el.disabled), false, "路径框照样能填");
+    t.ok((await page.textContent("#imp-adopt-linux-hint")).includes("/var/lib/minedeck/imports/MyServer"), "路径框底下说填什么（不留一大块空白）");
+    t.eq(await page.locator("#imp-adopt-linux-hint").count(), 1, "Linux 本机打开时有这句");
+
+    await page.fill("#imp-adopt-path", "/var/lib/minedeck/imports/realsrv");
+    await page.click("#imp-adopt-scan-btn");
+    await page.waitForSelector("#imp-adopt-place");
+    t.eq(await page.$eval("#imp-adopt-place .k-seg-opt.is-on", el => el.dataset.value), "copy", "默认复制接管");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector("#imp-adopt-root");
+    t.ok(await page.$eval("#imp-adopt-root", el => el.classList.contains("is-ro")), "Linux 上存放路径只显示");
+    t.eq(await page.textContent(".s3-g-path .s3-fld-note"), "Linux 版的服务器放在数据目录里", "存放路径底下说为什么点不了");
+    t.ok((await page.getAttribute("#imp-adopt-root", "data-tip")).includes("Linux 版的服务器放在数据目录里"), "悬停里也说");
+    await page.click("#imp-adopt-root");
+    await t.until(() => page.evaluate(() => document.querySelector(".k-tip.is-on")?.textContent === "Linux 版的服务器放在数据目录里"),
+      "点了在旁边弹出原因");
+    t.eq(picks, 0, "Linux 上一次也不调 /api/pickdir");
+  },
+
   "旧地址别名跳转与 1280×800 无竖向滚动条": async t => {
     const page = await t.open("#/import", { theme: "light" });
     await page.waitForFunction(() => location.hash === "#/import/modpack");
@@ -871,5 +907,83 @@ module.exports = {
 
     t.eq(t.errors.filter(e => !/400 \(Bad Request\)/.test(e)), [], "除预期的 MCDR 根目录 400 拦截外不应有页面报错");
     t.allowErrors = true;
+  },
+
+  "PR #43 M4：Linux 远程管理员接管仅放行 imports/<一级子文件夹>，越界路径回 403 且页面输入框下方可见报错": async t => {
+    t.allowErrors = true;
+    await t.state({
+      platform: "linux",
+      headless: true,
+      local: false,
+      base: "/var/lib/minedeck",
+      listenLan: true,
+      lanActive: true,
+      lanSet: true,
+    });
+
+    const scanStatuses = [];
+    const page = await t.open("#/import/adopt", {
+      setup: async ctx => {
+        ctx.on("response", res => {
+          const u = new URL(res.url());
+          if (u.pathname === "/api/adopt/scan") scanStatuses.push(res.status());
+        });
+      },
+    });
+    await page.waitForSelector("#imp-adopt-path");
+    t.eq(await page.locator(".imp-zone").count(), 0, "Linux 上不出选文件夹区（作者 12-16 定）");
+
+    // 1. 带任意前缀的越界路径 /tmp/imports/foo -> 403 且输入框下方可见报错文案
+    await page.fill("#imp-adopt-path", "/tmp/imports/foo");
+    await page.click("#imp-adopt-scan-btn");
+    await t.until(() => scanStatuses.length >= 1, "扫描越界路径应发出 /api/adopt/scan 请求");
+    t.eq(scanStatuses[0], 403, "越界前缀路径 /tmp/imports/foo 应返回 403");
+    await t.until(() => page.evaluate(() => {
+      const errEl = document.querySelector("#imp-adopt-err");
+      const prow = document.querySelector(".imp-prow");
+      if (!errEl || !prow) return false;
+      const rErr = errEl.getBoundingClientRect();
+      const rRow = prow.getBoundingClientRect();
+      return rErr.width > 0 && rErr.height > 0 && rErr.top >= rRow.bottom - 1 && errEl.textContent.includes("imports");
+    }), "远程模式下隐藏选文件夹区时，失败原因应清晰显示在路径输入框下方");
+
+    // 2. 其他越界写法（相对前缀、多级子目录、..、.）均回 403，精确 <baseDir>/imports/<子文件夹> 放行
+    const apiCheck = await page.evaluate(async () => {
+      const hdrs = { "Content-Type": "application/json", "X-Token": "mock" };
+      const post = async (url, body) => (await fetch(url, { method: "POST", headers: hdrs, body: JSON.stringify(body) })).status;
+      return {
+        relPrefix: await post("/api/adopt/scan", { dir: "a/b/imports/foo" }),
+        nested: await post("/api/adopt/scan", { dir: "imports/foo/bar" }),
+        dotdot: await post("/api/adopt/scan", { dir: "imports/.." }),
+        dot: await post("/api/adopt/scan", { dir: "imports/." }),
+        adoptBad: await post("/api/adopt", { dir: "/tmp/imports/foo", name: "BadAdopt", place: "copy", core: "paper", mc: "1.21.4", port: 25565, xmxMb: 2048 }),
+        absValid: await post("/api/adopt/scan", { dir: "/var/lib/minedeck/imports/realsrv" }),
+      };
+    });
+    t.eq(apiCheck, {
+      relPrefix: 403,
+      nested: 403,
+      dotdot: 403,
+      dot: 403,
+      adoptBad: 403,
+      absValid: 200,
+    }, "仿真后端应严格按 imports/<一级子文件夹> 或 <baseDir>/imports/<一级子文件夹> 校验");
+
+    // 3. 合法相对路径 imports/ext-srv：扫描成功、错误消失并可走通复制接管
+    await page.fill("#imp-adopt-path", "imports/ext-srv");
+    await page.click("#imp-adopt-scan-btn");
+    await page.waitForSelector("#imp-adopt-place");
+    t.eq(await page.$("#imp-adopt-err"), null, "重新识别成功后不应残留旧报错");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector("#imp-port");
+    if (await page.$("#imp-eula .k-sw")) await page.click("#imp-eula .k-sw");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForFunction(() => location.hash.startsWith("#/task/task-adopt-copy-"));
+    const after = await t.state();
+    t.eq(after.lastAdopt.dir, "imports/ext-srv", "应按 imports/ext-srv 提交接管");
+    t.eq(after.lastAdopt.place, "copy", "远程接管应使用复制模式");
+
+    const unexpected = t.errors.filter(e => !e.includes("403"));
+    t.eq(unexpected, [], "除预期的 403 越界路径测试外不应有其他控制台报错");
   },
 };

@@ -3,6 +3,7 @@ package diag
 import (
 	"fmt"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -680,16 +681,33 @@ func ruleMixin(c *ruleCtx) *Finding {
 	return f
 }
 
-// ---------- 7a Java 无法启动（缺 jvm.dll / java.dll / 运行时损坏） ----------
+// ---------- 7a Java 无法启动（缺 jvm.dll / java.dll / 运行时损坏；Linux 上是 libjvm.so / libjava.so） ----------
+
+// hostOS 结论里按系统换说法的地方看它（Linux 上没有杀毒软件删文件这回事）；测试里改它，在 Windows 上也能查 Linux 的说法。
+var hostOS = runtime.GOOS
 
 var (
-	javaMissingJVMRe   = regexp.MustCompile("(?i)Error:\\s*missing\\s+`[^']+'\\s+JVM\\s+at\\s+`([^']+)'")
-	javaMissingDLLRe   = regexp.MustCompile(`(?i)Error:\s*(?:could not find|Failed to load|loading:).*?(jvm\.dll|java\.dll|jvm\.cfg)`)
+	javaMissingJVMRe = regexp.MustCompile("(?i)Error:\\s*missing\\s+`[^']+'\\s+JVM\\s+at\\s+`([^']+)'")
+	// 缺的是 Java 自己的库：Windows 上报「could not find java.dll」这类（所有系统都认这一条，Windows 上只认它，一个字不改）。只取文件名。
+	javaMissingDLLRe = regexp.MustCompile(`(?i)Error:\s*(?:could not find|Failed to load|loading:).*?(jvm\.dll|java\.dll|jvm\.cfg)`)
+	// Linux 另外认：启动器报「Error: failed …/libjvm.so, because …」（前面常有一行「Error: dl failure on line N」），
+	// 动态链接器报「error while loading shared libraries: libjvm.so: …」（同 java/check.go 的 missingFileRe 认的那几种）。
+	// 只认 Linux 上的库名：「failed」「dl failure」这两种开头很宽，不能拿去认别的文件。见 javaMissingLibRes。
+	javaMissingSoRe    = regexp.MustCompile(`(?i)(?:Error:\s*(?:could not find|Failed to load|loading:|failed\s|dl failure).*?|error while loading shared libraries:\s*)(libjvm\.so|libjava\.so)`)
 	javaMissingCfgRe   = regexp.MustCompile("(?i)Error:\\s*could not open\\s+`([^']*jvm\\.cfg)'")
 	javaVMInitRe       = regexp.MustCompile(`Error occurred during initialization of VM`)
 	javaVMCorruptRe    = regexp.MustCompile(`(?i)Unable to load native library|Failed setting boot class path|java/lang/NoClassDefFoundError:\s*java/lang/Object|jimage|lib[\\/]modules`)
 	javaPortablePathRe = regexp.MustCompile(`(?i)runtimes[\\/]java-(\d+)`)
 )
+
+// javaMissingLibRes 「缺 Java 自己的库」按系统认哪几种写法：Windows（和别的系统）只认原来那一条；Linux 先认它，再认 Linux 的库名。
+// 调用时按 hostOS 取（测试里改 hostOS，同一条日志在两边各查一遍）。
+func javaMissingLibRes(goos string) []*regexp.Regexp {
+	if goos == "linux" {
+		return []*regexp.Regexp{javaMissingDLLRe, javaMissingSoRe}
+	}
+	return []*regexp.Regexp{javaMissingDLLRe}
+}
 
 func ruleJavaBroken(c *ruleCtx) *Finding {
 	var hit []int
@@ -710,10 +728,13 @@ func ruleJavaBroken(c *ruleCtx) *Finding {
 		}
 	}
 	if len(hit) == 0 {
-		if idx := c.find(javaMissingDLLRe); len(idx) > 0 {
-			hit = append(hit, idx...)
-			if m := javaMissingDLLRe.FindStringSubmatch(c.ls[idx[0]].text); m != nil {
-				missingPart = m[1]
+		for _, re := range javaMissingLibRes(hostOS) {
+			if idx := c.find(re); len(idx) > 0 {
+				hit = append(hit, idx...)
+				if m := re.FindStringSubmatch(c.ls[idx[0]].text); m != nil {
+					missingPart = m[1]
+				}
+				break
 			}
 		}
 	}
@@ -778,17 +799,23 @@ func ruleJavaBroken(c *ruleCtx) *Finding {
 	}
 	if portable && major > 0 {
 		f.JavaBroken = &JavaBroken{Major: major}
+		why := "文件可能已被杀毒软件删除或磁盘异常"
+		if hostOS == "linux" {
+			why = "文件可能被误删或磁盘异常"
+		}
 		if missingPart != "" {
-			f.Summary = fmt.Sprintf("MineDeck 下载的 Java %d 缺少 %s，文件可能已被杀毒软件删除或磁盘异常", major, missingPart)
+			f.Summary = fmt.Sprintf("MineDeck 下载的 Java %d 缺少 %s，%s", major, missingPart, why)
 		} else {
-			f.Summary = fmt.Sprintf("MineDeck 下载的 Java %d 无法启动，文件可能已被杀毒软件删除或磁盘异常", major)
+			f.Summary = fmt.Sprintf("MineDeck 下载的 Java %d 无法启动，%s", major, why)
 		}
 		f.Fixes = []string{
 			fmt.Sprintf("重新下载 Java %d：先下载至临时位置，检查通过后再替换，服务器设置无需修改", major),
 			"或在「设置 → 启动与内存」中更换其他 Java",
 		}
 	} else {
-		if missingPart != "" {
+		if missingPart != "" && hostOS == "linux" {
+			f.Summary = fmt.Sprintf("这台服务器配置的本机 Java 缺少 %s，文件可能被误删或已损坏", missingPart)
+		} else if missingPart != "" {
 			f.Summary = fmt.Sprintf("这台服务器配置的本机 Java 缺少 %s，文件可能已被杀毒软件删除或损坏", missingPart)
 		} else {
 			f.Summary = "这台服务器配置的本机 Java 无法启动，运行时文件可能已损坏或被删除"
@@ -860,16 +887,17 @@ func ruleCoreBroken(c *ruleCtx) *Finding {
 	if at < 0 {
 		return nil
 	}
+	fixes := []string{"重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变"}
+	if hostOS != "linux" { // Linux 上没有杀毒软件删文件这回事，不提排除项
+		fixes = append(fixes, "若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装")
+	}
 	return &Finding{
 		Rule:       "core-broken",
 		Title:      "核心文件缺失或已损坏",
 		Summary:    summary,
 		Evidence:   c.evidence([]int{at}),
 		CoreBroken: true,
-		Fixes: []string{
-			"重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变",
-			"若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装",
-		},
+		Fixes:      fixes,
 	}
 }
 
@@ -1145,7 +1173,11 @@ func ruleMemory(c *ruleCtx) *Finding {
 		} else {
 			f.Fixes = []string{"在「设置 → 启动与内存」中调小最大内存，低于本机可用内存 1–2 GB"}
 		}
-		f.Fixes = append(f.Fixes, "关闭占用内存较多的程序（如浏览器、游戏客户端）后再启动")
+		if hostOS == "linux" { // 服务器上一般没有浏览器、游戏客户端
+			f.Fixes = append(f.Fixes, "关闭这台服务器上占用内存较多的程序后再启动")
+		} else {
+			f.Fixes = append(f.Fixes, "关闭占用内存较多的程序（如浏览器、游戏客户端）后再启动")
+		}
 		return f
 	}
 	idx := c.find(oomRe)

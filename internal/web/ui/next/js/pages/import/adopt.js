@@ -6,6 +6,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { env, localOnly } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
@@ -27,6 +28,7 @@ import { consumePendingDraft, saveFormDraft, saveTaskMeta } from "../stage3-shar
 import {
   renderPathDisplay,
   resolveServersRoot,
+  rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
 import {
@@ -84,10 +86,15 @@ export function mountAdopt(ctx) {
   let memInfo = memInfoFromApp(appInfo.value);
   let serversDir = resolveServersRoot(appInfo.value);
   let isLocal = appInfo.value?.local !== false;
+  let canManage = Boolean(appInfo.value?.canManage ?? isLocal);
 
   ctx.sub(appInfo, info => {
     if (!info) return;
+    const prevLocal = isLocal;
+    const prevManage = canManage;
     if (typeof info.local === "boolean") isLocal = info.local;
+    canManage = Boolean(info.canManage ?? isLocal);
+    if (!isLocal && canManage && st.place === "inplace") st.place = "copy";
     serversDir = resolveServersRoot(info, serversDir);
     if (!(memInfo.ramMb > 0)) {
       const fromApp = memInfoFromApp(info);
@@ -97,6 +104,9 @@ export function mountAdopt(ctx) {
       }
     }
     if (pathTxtEl) paintPathDisplay();
+    if ((prevLocal !== isLocal || prevManage !== canManage) && st.step === 0 && !st.scan && !st.scanning) {
+      renderStep0();
+    }
   });
   ctx.sub(servers, () => {
     if (st.step === 1) syncNav();
@@ -205,8 +215,10 @@ export function mountAdopt(ctx) {
           if (st.submitting || st.scanning) return;
           if (st.step === 0) {
             if (!st.scan) {
-              const dz = stageEl.querySelector(".imp-dz");
-              if (dz) shake(dz);
+              const target = ((!isLocal && canManage) || env.isLinux) // Linux 上没有大块的选择区，抖路径框
+                ? stageEl.querySelector(".imp-prow")
+                : stageEl.querySelector(".imp-dz");
+              if (target) shake(target);
               return;
             }
             if (coreEditor) {
@@ -388,16 +400,23 @@ export function mountAdopt(ctx) {
 
       // 底部「放在」放置方式条（B3-14 / B3-15）
       const canCopy = s.canCopy !== false;
-      if (!canCopy && st.place === "copy") st.place = "inplace";
+      const forceCopy = !isLocal && canManage;
+      if (forceCopy) st.place = "copy";
+      else if (!canCopy && st.place === "copy") st.place = "inplace";
       placeSeg = createSeg({
         options: [
           {
             value: "copy",
             label: "复制到 MineDeck 的服务器文件夹（原文件夹保持不变）",
-            disabled: !canCopy,
+            disabled: !forceCopy && !canCopy,
             reason: "目标盘空间不足，无法复制整个服务器文件夹",
           },
-          { value: "inplace", label: "在原位置接管" },
+          {
+            value: "inplace",
+            label: "在原位置接管",
+            disabled: !isLocal,
+            reason: "远程接管仅支持复制到 MineDeck 的服务器文件夹",
+          },
         ],
         value: st.place,
         label: "服务器放置方式",
@@ -436,7 +455,7 @@ export function mountAdopt(ctx) {
 
     // 未扫描态：A4 无拖放，只提供挑文件夹按钮 + 路径输入框
     const pickBtn = async () => {
-      if (!isLocal) { toast("接管本机服务器仅支持在本机操作"); return; }
+      if (!isLocal) { toast(localOnly("接管本机服务器仅支持在本机操作")); return; }
       try {
         const res = await ctx.api.post("/api/pickdir", { title: "选择已有 Minecraft 服务器文件夹" });
         if (res && res.path) scanDir(res.path);
@@ -475,8 +494,12 @@ export function mountAdopt(ctx) {
       type: "text",
       id: "imp-adopt-path",
       value: st.dirInput,
-      placeholder: isLocal ? "输入服务器文件夹完整路径，按回车识别" : "接管本机服务器仅支持在本机操作",
-      disabled: !isLocal || st.scanning,
+      placeholder: isLocal
+        ? "输入服务器文件夹完整路径，按回车识别"
+        : canManage
+          ? "输入 imports/<子文件夹> 路径，按回车识别"
+          : localOnly("接管本机服务器仅支持在本机操作"),
+      disabled: !canManage || st.scanning,
       "aria-label": "服务器文件夹路径",
       oninput: () => { st.dirInput = dirInp.value; },
       onkeydown: e => { if (e.key === "Enter" && st.dirInput.trim()) scanDir(st.dirInput); },
@@ -487,7 +510,7 @@ export function mountAdopt(ctx) {
       class: "k-btn k-btn-sm",
       id: "imp-adopt-scan-btn",
       text: "识别",
-      disabled: !isLocal || st.scanning,
+      disabled: !canManage || st.scanning,
       onclick: () => {
         if (!st.dirInput.trim()) { shake(prow); dirInp.focus(); return; }
         scanDir(st.dirInput);
@@ -497,11 +520,12 @@ export function mountAdopt(ctx) {
     const prow = h("div", { class: "imp-prow" + (st.scanErr ? " is-bad" : "") },
       h("span", { html: icon("folder") }),
       dirInp,
-      h("button", {
+      env.isLinux ? null : h("button", { // Linux 上弹不出选文件夹的框：不出这一颗，路径照样能手填
         type: "button",
         class: "k-btn-ico",
+        hidden: !isLocal,
         "aria-label": "浏览文件夹",
-        "data-tip": isLocal ? "浏览文件夹" : "仅支持在本机操作",
+        "data-tip": isLocal ? "浏览文件夹" : localOnly("仅支持在本机操作"),
         disabled: !isLocal || st.scanning,
         html: icon("folder"),
         onclick: pickBtn,
@@ -509,9 +533,35 @@ export function mountAdopt(ctx) {
       scanBtn,
     );
 
+    const remoteErr = ((!isLocal || env.isLinux) && canManage && st.scanErr) // Linux 上没有大块的选择区，识别不了的原因写在路径框下面
+      ? h("div", {
+          class: "s3-fld-note is-bad",
+          id: "imp-adopt-err",
+          role: "alert",
+          text: st.scanErr,
+        })
+      : null;
+
+    const remoteHint = (!isLocal && canManage)
+      ? h("div", {
+          class: "s3-fld-note",
+          id: "imp-adopt-remote-hint",
+          text: "远程管理时，请先将服务器文件夹放到数据目录的 imports 文件夹下，再填写 imports/<子文件夹> 识别并复制到服务器文件夹接管。",
+        })
+      : env.isLinux && isLocal // Linux 上没有大块的选择区：路径框底下说填什么（例子同后端 inst.adoptDirExample）
+        ? h("div", {
+            class: "s3-fld-note",
+            id: "imp-adopt-linux-hint",
+            text: "填写服务器上包含服务端核心或启动文件的文件夹的完整路径，如 /var/lib/minedeck/imports/MyServer。",
+          })
+        : null;
+
     stageEl.replaceChildren(h("div", { class: "imp-srcp is-adopt" },
-      h("div", { class: "imp-zone" }, dz),
+      // 点这一块只会弹选文件夹的框：Linux 上弹不出，整块不出，只留路径框（作者 12-16 定）
+      env.isLinux ? null : h("div", { class: "imp-zone", hidden: !isLocal && canManage }, dz),
       h("div", { class: "imp-srow" }, prow),
+      remoteErr,
+      remoteHint,
     ));
   }
 
@@ -527,7 +577,7 @@ export function mountAdopt(ctx) {
       isAdoptCopy: st.place === "copy",
     });
     if (pathBtnEl) {
-      pathBtnEl.classList.toggle("is-ro", !(isLocal && st.place === "copy"));
+      pathBtnEl.classList.toggle("is-ro", !(st.place === "copy" && !rootPickWhy(isLocal)));
     }
   }
 
@@ -586,15 +636,16 @@ export function mountAdopt(ctx) {
 
     pathTxtEl = h("span", { class: "s3-path-txt" });
     pathNoteEl = h("div", { class: "s3-fld-note" });
-    const canPickRoot = isLocal && st.place === "copy";
+    const canPickRoot = st.place === "copy" && !rootPickWhy(isLocal); // Linux 上复制接管也点不了（放在数据目录里）
     pathBtnEl = h("button", {
       type: "button",
       id: "imp-adopt-root",
       class: "s3-pathf" + (!canPickRoot ? " is-ro" : ""),
-      "data-tip": st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : (isLocal ? "点击更改复制目标文件夹" : "仅支持在本机操作"),
+      "data-tip": st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : (env.isLinux ? rootPickWhy(isLocal) : isLocal ? "点击更改复制目标文件夹" : localOnly("仅支持在本机操作")),
       onclick: async () => {
-        if (!(isLocal && st.place === "copy")) {
-          showTip(pathBtnEl, st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : "更改存放路径仅支持在本机操作");
+        const why = st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : rootPickWhy(isLocal);
+        if (why) {
+          showTip(pathBtnEl, why);
           return;
         }
         try {
@@ -643,7 +694,7 @@ export function mountAdopt(ctx) {
           ? (s.mcdr.where === "parent"
               ? "已识别 MCDR：只复制游戏文件夹，原目录的 MCDR 配置与插件留在原处。"
               : "已识别 MCDR：复制到新目录后将由 MineDeck 直接管理，原目录保持不变。")
-          : "已识别 MCDR：原位置接管会改写 run.bat（原有的另存）；再用 MCDR 启动时，端口已被占用会拦下。")
+          : `已识别 MCDR：原位置接管会改写 ${env.isLinux ? "run.sh" : "run.bat"}（原有的另存）；再用 MCDR 启动时，端口已被占用会拦下。`)
       : "";
     const mcdrNote = mcdrStepText
       ? h("div", { class: "imp-nt is-warn", id: "imp-adopt-mcdr-step" },

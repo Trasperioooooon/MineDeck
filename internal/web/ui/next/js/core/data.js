@@ -7,7 +7,8 @@ const tell = (fn, v) => { try { fn(v); } catch (e) { reportError(e); } };
 
 /**
  * 一份共用数据。load 是取数据的函数。
- * value：现在的值（还没取过是 undefined）；refresh()：重新取一次（同时只发一个请求），返回新值；
+ * value：现在的值（还没取过是 undefined）；refresh(fresh)：重新取一次（同时只发一个请求；fresh 为 true 时不搭正在路上的那一个，
+ * 另发新的，旧的回来也不写——登录以后用，登录前发出去的会回 401），返回新值；
  * load()：有值就用现成的，没有才取；set(v)：直接放进一份（比如改完以后后端回了新的）；
  * subscribe(fn)：值变了调 fn(新值)，已经有值时马上先调一次；返回退订的函数。fn 抛的错报出来，不影响别的订阅。
  * set 以后，之前发出去、还没回来的请求作废（回来也不写，免得旧数据盖掉新的）；set 以后的 refresh() 一定发新请求。
@@ -24,8 +25,8 @@ function store(load) {
   };
   const s = {
     get value() { return value; },
-    refresh() {
-      if (!pending) {
+    refresh(fresh = false) {
+      if (!pending || fresh) {
         const mine = ++ver;
         const p = load().then(v => {
           if (pending === p) pending = null;

@@ -103,6 +103,7 @@ type PlatformTunnel struct {
 	Type      string `json:"type"` // tcp、udp……
 	NodeID    int    `json:"nodeId"`
 	NodeName  string `json:"nodeName,omitempty"`
+	LocalIP   string `json:"localIp,omitempty"`
 	LocalPort int    `json:"localPort"`
 	Address   string `json:"address,omitempty"` // 连接地址（OpenFrp 的 connectAddress；樱花是节点地址加远程端口）
 	// ExtAddresses OpenFrp 的扩展地址（api.markdown 的 extAddress）。文档没说游戏、语音隧道各该用哪个，MineDeck 一律用 Address，

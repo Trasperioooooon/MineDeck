@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,7 +27,16 @@ import (
 	"minedeck/internal/diskguard"
 )
 
-const UA = "MineDeck/1.0 (Minecraft server setup tool; Windows)"
+// UA 下载和访问各家接口时带的 User-Agent（OpenFrp 的使用条款要求带上应用程序的 User-Agent）。格式照旧，只按系统换最后的系统名。
+var UA = userAgentFor(runtime.GOOS)
+
+func userAgentFor(goos string) string {
+	name := map[string]string{"windows": "Windows", "linux": "Linux", "darwin": "macOS"}[goos]
+	if name == "" {
+		name = goos
+	}
+	return "MineDeck/1.0 (Minecraft server setup tool; " + name + ")"
+}
 
 // ErrVerify 下载的内容没有通过哈希校验。和「下载不下来」不同：地址本身没坏，
 // 是拿回来的内容对不上给定的校验值（改动过的文件、坏 CDN 等）。

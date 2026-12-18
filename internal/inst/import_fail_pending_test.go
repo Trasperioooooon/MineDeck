@@ -84,8 +84,8 @@ func TestImportModpackPendingClearedOnFailOrCancel(t *testing.T) {
 		atomicfile.Hook = func(p string) {
 			if filepath.Base(p) == PendingReportFile {
 				instDir = filepath.Dir(p)
-				// 此时 finishImportPack 已设定 Pending 与告警，制造随后的 writeRunBat 失败
-				_ = os.Mkdir(filepath.Join(instDir, "run.bat"), 0o755)
+				// 此时 finishImportPack 已设定 Pending 与告警，制造随后的 writeRunScript 失败
+				_ = os.Mkdir(filepath.Join(instDir, runScriptName()), 0o755)
 			}
 		}
 

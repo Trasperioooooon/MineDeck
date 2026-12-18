@@ -33,7 +33,7 @@ window.MDToolbox = (() => {
   ];
 
   const dlUrlWithToken = (basePath, id) =>
-    `${basePath}/${encodeURIComponent(id)}${TOKEN() ? "?token=" + encodeURIComponent(TOKEN()) : ""}`;
+    `${basePath}/${encodeURIComponent(id)}`;
 
   function render(toolId) {
     const gen = ++viewGen;
@@ -218,7 +218,7 @@ window.MDToolbox = (() => {
               <span>同步保存到本机文件夹（可选）</span>
               <div class="row">
                 <input type="text" id="sp-destdir" value="" placeholder="留空只提供浏览器下载；选填本机目录可一步存盘" aria-label="同步保存皮肤包的本机文件夹路径" maxlength="400">
-                <button type="button" class="btn sm" id="sp-pickdir" aria-label="浏览皮肤包保存文件夹">${icon("folder")} 浏览…</button>
+                ${browseBtn(`<button type="button" class="btn sm" id="sp-pickdir" aria-label="浏览皮肤包保存文件夹">${icon("folder")} 浏览…</button>`)}
               </div>
             </label>
           </div>
@@ -577,7 +577,7 @@ window.MDToolbox = (() => {
       schedulePreview(0);
     };
 
-    pickDirBtn.onclick = async () => {
+    if (pickDirBtn) pickDirBtn.onclick = async () => { // Linux 上没有这颗（打不开选择框），路径照样能手填
       try {
         const r = await api("/api/pickdir", { method: "POST" });
         if (!stale(gen) && r && r.path) {
@@ -660,7 +660,7 @@ window.MDToolbox = (() => {
         }));
         const res = await fetch("/api/toolbox/skin-pack/build", {
           method: "POST",
-          headers: { "X-Token": TOKEN() },
+          headers: typeof apiHeaders === "function" ? apiHeaders("POST", false) : { "X-Token": TOKEN() },
           body: fd,
         });
         const j = await res.json().catch(() => null);
@@ -717,7 +717,7 @@ window.MDToolbox = (() => {
     runPreview();
 
     // 并行读本机状态和服务器列表（不影响首屏输入）
-    api("/api/app").catch(() => ({})).then(a => {
+    api("/api/app").catch(() => appFallback()).then(a => { // 这次没取到：本机与否照启动时的（app.js 的 appFallback）
       if (stale(gen)) return;
       st.local = !a || a.local !== false;
       hostRow.hidden = !st.local;
@@ -847,7 +847,7 @@ window.MDToolbox = (() => {
               <span>同步保存到本机文件夹（可选）</span>
               <div class="row">
                 <input type="text" id="mp-destdir" value="" placeholder="留空只提供浏览器下载；选填本机目录可一步存盘" aria-label="同步保存整合包的本机文件夹路径" maxlength="400">
-                <button type="button" class="btn sm" id="mp-pickdir" aria-label="浏览整合包保存文件夹">${icon("folder")} 浏览…</button>
+                ${browseBtn(`<button type="button" class="btn sm" id="mp-pickdir" aria-label="浏览整合包保存文件夹">${icon("folder")} 浏览…</button>`)}
               </div>
             </label>
           </div>
@@ -1198,7 +1198,7 @@ window.MDToolbox = (() => {
     mcIn.onchange = () => { touched.add(mcIn); st.mc = mcIn.value; scheduleSaveDraft(); mountDraftCart(); };
     incCfgEl.onchange = () => scheduleSaveDraft();
     destIn.oninput = () => { st.destDir = destIn.value; };
-    pickDirBtn.onclick = async () => {
+    if (pickDirBtn) pickDirBtn.onclick = async () => { // Linux 上没有这颗（打不开选择框），路径照样能手填
       try {
         const r = await api("/api/pickdir", { method: "POST" });
         if (!stale(gen) && r && r.path) { destIn.value = r.path; st.destDir = r.path; }
@@ -1266,7 +1266,7 @@ window.MDToolbox = (() => {
     Promise.all([
       api("/api/toolbox/mrpack/draft").catch(e => { draftErr = e || new Error("读不出来"); return null; }),
       api("/api/instances").catch(() => []),
-      api("/api/app").catch(() => ({})),
+      api("/api/app").catch(() => appFallback()), // 这次没取到：本机与否照启动时的
     ]).then(([draft, insts, appInfo]) => {
       if (stale(gen)) return;
       st.loading = false;

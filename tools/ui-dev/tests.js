@@ -24,6 +24,13 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
   const mock = await start();
   ({ url: ORIGIN, port: PORT } = mock);
   const browser = await launch();
+  // 根地址宽屏会去新界面（index.html 开头）：这套测的是旧界面，每个上下文都记下 ?classic=1 的标记，留在旧界面
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (...a) => {
+    const c = await newContext(...a);
+    await c.addInitScript(() => { try { sessionStorage.setItem("amh_classic", "1"); } catch {} });
+    return c;
+  };
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 850 }, locale: "zh-CN" });
   await ctx.addInitScript(() => {
     localStorage.setItem("amh_token", "mock");
@@ -2831,12 +2838,12 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       assert((await page.textContent("#lan-pw-err")).includes("先设置访问密码"), "没有就地提示：" + await page.textContent("#lan-pw-err"));
       assert((await page.evaluate(() => document.activeElement.id)) === "lan-pw", "焦点应到密码框");
       // 填好密码点「保存」：和刚才想开的开关一起保存
-      await page.fill("#lan-pw", "pw-123456");
+      await page.fill("#lan-pw", "pw-x9k2m7q4p8");
       assert((await page.textContent("#lan-pw-err")) === "", "输入后提示应消失");
       t0 = reqs.length;
       await page.click("#lan-save"); await settle(400);
       let ps = lanPuts(t0);
-      assert(ps.length === 1 && ps[0].listenLan === true && ps[0].lanPassword === "pw-123456", "密码和开关应一起保存：" + JSON.stringify(ps));
+      assert(ps.length === 1 && ps[0].listenLan === true && ps[0].lanPassword === "pw-x9k2m7q4p8", "密码和开关应一起保存：" + JSON.stringify(ps));
       assert(await sw(), "保存后开关应为开");
       assert((await page.textContent("#lan-restart")).includes("重启 MineDeck 后生效") && (await page.$("#qr-box")) === null, "还没重启：应常驻提示、不显示二维码");
       assert((await lastToast()).includes("重启 MineDeck 后生效"), "提示没写重启后生效：" + await lastToast());
@@ -2854,11 +2861,11 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       assert(ps.length === 1 && ps[0].listenLan === true && !("lanPassword" in ps[0]) && (await sw()), "有密码时应直接保存：" + JSON.stringify(ps));
       assert((await page.$("#lan-restart")) !== null, "开启后应提示重启");
       // 只改密码：只发密码，不带页面上的开关（另一个窗口刚关掉的话，带上就又打开了，Codex 复审 v3.2.0 第二轮）
-      await page.fill("#lan-pw", "pw-654321");
+      await page.fill("#lan-pw", "pw-z7n4v8c2m5");
       t0 = reqs.length;
       await page.press("#lan-pw", "Enter"); await settle(400);
       ps = lanPuts(t0);
-      assert(ps.length === 1 && !("listenLan" in ps[0]) && ps[0].lanPassword === "pw-654321" && (await lastToast()) === "访问密码已保存" && (await sw()), "回车保存密码：" + JSON.stringify(ps) + " " + await lastToast());
+      assert(ps.length === 1 && !("listenLan" in ps[0]) && ps[0].lanPassword === "pw-z7n4v8c2m5" && (await lastToast()) === "访问密码已保存" && (await sw()), "回车保存密码：" + JSON.stringify(ps) + " " + await lastToast());
       // 密码框为空时点保存：就地提示，不发请求
       t0 = reqs.length;
       await page.click("#lan-save"); await settle(200);
@@ -2867,11 +2874,11 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
       // 先填密码再拨开关：一起保存
       await mockState({ listenLan: false, lanSet: false });
       await page.goto(url("#/settings/remote")); await settle();
-      await page.fill("#lan-pw", "pw-abcdef");
+      await page.fill("#lan-pw", "pw-h3r9t5w2k7");
       t0 = reqs.length;
       await flip();
       ps = lanPuts(t0);
-      assert(ps.length === 1 && ps[0].listenLan === true && ps[0].lanPassword === "pw-abcdef" && (await sw()), "先填密码再拨开关：" + JSON.stringify(ps));
+      assert(ps.length === 1 && ps[0].listenLan === true && ps[0].lanPassword === "pw-h3r9t5w2k7" && (await sw()), "先填密码再拨开关：" + JSON.stringify(ps));
 
       // 后端拒绝（页面以为有密码，其实没有）：开关拨回并报错
       await mockState({ listenLan: false, lanSet: true });
@@ -2896,11 +2903,11 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     await mockState({ listenLan: false, lanSet: true });
     try {
       await page.goto(url("#/settings/remote")); await settle();
-      await page.fill("#lan-pw", "pw-new-777");
+      await page.fill("#lan-pw", "pw-new-777888x");
       const t0 = reqs.length;
       await page.click("#lan-on"); await settle(400);
       const ps = lanPuts(t0);
-      assert(ps.length === 1 && ps[0].listenLan === true && ps[0].lanPassword === "pw-new-777", "开关和新密码应一起保存：" + JSON.stringify(ps));
+      assert(ps.length === 1 && ps[0].listenLan === true && ps[0].lanPassword === "pw-new-777888x", "开关和新密码应一起保存：" + JSON.stringify(ps));
       assert(await toastHas("新的访问密码已保存"), "提示里应写明新密码也保存了");
     } finally { await mockState({ listenLan: false, lanSet: false }); }
   });
@@ -4451,13 +4458,13 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
         await page.click('[data-tlog="t2"]'); await settle(400);
         const log2 = await page.textContent("#tlog-t2");
         assert(log2.includes("start proxy success") && !log2.includes("还没有日志"), "有日志时：" + log2);
-        // R18：页顶说清两种加隧道的办法；樱花的 frpc 写成照着做的几步（路径是这台电脑上的）
+        // R18：页顶说清两种加隧道的办法；樱花的 frpc 由 MineDeck 自动下载（同新界面的说法），自己放时的路径是这台电脑上的
         const how = await page.textContent("#tn-how");
         assert(how.includes("添加隧道") && how.includes("隧道 ID 和密钥"), "页顶说明：" + how);
         await page.click("#tn-toggle");
         await page.selectOption("#tn-provider", "natfrp"); await settle(150);
         const steps = await page.textContent("#tn-help [data-frpc-steps]");
-        assert(steps.includes("软件下载") && steps.includes("D:\\MineDeck\\runtimes\\frpc\\natfrp") && steps.includes("点「启动」") && !(await page.textContent("#tn-help")).includes("按提示把 frpc 放好"), "樱花 frpc 的步骤：" + steps);
+        assert(steps.includes("frpc 由 MineDeck 自动下载") && steps.includes("软件下载") && steps.includes("D:\\MineDeck\\runtimes\\frpc\\natfrp") && steps.includes("保护历史记录") && !(await page.textContent("#tn-help")).includes("按提示把 frpc 放好"), "樱花 frpc 的说明：" + steps);
       } finally { await L2({ tunnelsReset: true }); }
     });
 
@@ -7680,9 +7687,9 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
         await pa.click("#lan-on"); await pa.waitForTimeout(400);
         assert(jstr(last("a", "/api/config")) === jstr({ listenLan: false }), "A 关掉远程管理：" + jstr(last("a", "/api/config")));
         assert(await pb.$eval("#lan-on", e => e.checked), "B 还没刷新，开关还显示开着");
-        await pb.fill("#lan-pw", "pw-two-win"); await pb.click("#lan-save");
+        await pb.fill("#lan-pw", "pw-two-win-9x"); await pb.click("#lan-save");
         assert(await toastIn(pb, "访问密码已保存"), "B 存密码要有提示");
-        assert(jstr(last("b", "/api/config")) === jstr({ lanPassword: "pw-two-win" }), "B 只发密码，不带页面上的开关：" + jstr(last("b", "/api/config")));
+        assert(jstr(last("b", "/api/config")) === jstr({ lanPassword: "pw-two-win-9x" }), "B 只发密码，不带页面上的开关：" + jstr(last("b", "/api/config")));
         assert((await mockSet({})).config.listenLan === false, "远程管理还是关着的");
       });
     } finally { await mockSet({ listenLan: false, lanSet: false }); }
@@ -8215,7 +8222,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     await mockSet({ listenLan: true, lanSet: true, holdReq: null });
     try {
       await twoWin("#/settings/remote", "#lan-pw", async (pa) => {
-        await pa.fill("#lan-pw", "first-pw-1");
+        await pa.fill("#lan-pw", "first-pw-12345");
         await mockSet({ holdReq: "PUT /api/config" });
         await pa.click("#lan-save");
         await waitHeld(1);
@@ -8224,7 +8231,7 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
         await pa.type("#lan-pw", "-more");
         await mockSet({ releaseHold: true });
         assert(await toastIn(pa, "还有未保存的新改动"), "保存途中改过应提示还有新改动");
-        assert((await pa.inputValue("#lan-pw")) === "first-pw-1-more", "接着打的字不能被清掉：" + await pa.inputValue("#lan-pw"));
+        assert((await pa.inputValue("#lan-pw")) === "first-pw-12345-more", "接着打的字不能被清掉：" + await pa.inputValue("#lan-pw"));
         assert(!(await pa.$eval("#lan-save", e => e.disabled)), "保存按钮应恢复可用");
         await pa.click("#lan-save");
         assert(await toastIn(pa, "访问密码已保存"), "再点保存应成功");
@@ -9821,6 +9828,171 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     } finally {
       await mState({ instReset: true, local: true });
     }
+  });
+
+  // Linux 无界面版（作者 12-16 定）：弹不出选文件夹的框、打不开服务器上的文件夹，这些键在 Linux 上不出。
+  // 按钮没了以后各页别处的接线（.onclick =）照常，不报错；指着这些键的说法也跟着改
+  await run("Linux：新建、导入整合包、工具箱、存储位置、服务器卡片、导出交接包和备份页都没有「浏览…」「打开」文件夹的键，也不报错", async () => {
+    const mState = b => page.evaluate(x => fetch("/__mock/state", { method: "POST", body: JSON.stringify(x) }), b);
+    const errs0 = errors.length;
+    try {
+      await mState({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
+      // 新建（原版：选核心、选版本以后就到填信息那一步）
+      await page.goto(url("#/create/new")); await page.waitForSelector('.core-card[data-id="vanilla"]');
+      await page.click('.core-card[data-id="vanilla"]'); await page.click("#wnext"); await page.waitForSelector(".ver-item.sel");
+      await page.click("#wnext"); await page.waitForSelector("#f-name");
+      await page.fill("#f-name", "LinuxSrv");
+      const fp = await page.textContent("#f-path");
+      assert(!(await page.$("#f-browse")) && fp.includes("/LinuxSrv") && fp.includes("Linux 版的服务器放在数据目录里") && !fp.includes("浏览"), "新建的存放位置：" + fp);
+      // 导入整合包：存放位置和本地来源文件夹都没有「浏览…」，本地来源照样能填
+      await page.goto(url("#/create/import")); await page.waitForSelector("#im-root");
+      assert(!(await page.$("#im-browse")) && !(await page.$("#im-src-browse")) && await page.isEditable("#im-src"), "导入整合包不该有「浏览…」");
+      assert((await page.textContent("main")).includes("Linux 版的服务器放在数据目录里"), "导入整合包的存放位置下面说放在数据目录里");
+      // 工具箱：同步保存的文件夹照样能填，没有「浏览…」
+      for (const [h, inp] of [["#/toolbox/skin-pack", "#sp-destdir"], ["#/toolbox/mrpack-export", "#mp-destdir"]]) {
+        await page.goto(url(h)); await page.waitForSelector(inp, { state: "attached" }); await settle(300);
+        assert(!(await page.$("#sp-pickdir, #mp-pickdir")), h + "：不该有「浏览…」");
+      }
+      // 存储位置：没有「打开」「更改…」，说放在数据目录里
+      await page.goto(url("#/settings/storage")); await page.waitForSelector("[data-reset]");
+      assert(!(await page.$("[data-open], [data-pick]")), "存储位置不该有「打开」「更改…」");
+      assert((await page.textContent("main")).includes("Linux 版的服务器和备份放在数据目录里"), "存储位置说放在数据目录里");
+      // 服务器卡片「···」：没有打开文件夹那一组；导出交接包没有「浏览…」，默认位置的写法是 /
+      await page.goto(url("#/instances")); await settle();
+      await page.click('.card[data-name="机械动力整合包"] [data-act="more"]'); await settle(150);
+      const menu = await page.$$eval(".dropmenu .dm-label, .dropmenu .dm-sep, .dropmenu button", els => els.map(e => e.textContent.trim() || "—"));
+      assert(menu[0].includes("导出交接包") && !menu.some(s => s.includes("打开文件夹") || s.includes("服务器文件夹")), "卡片菜单：" + JSON.stringify(menu));
+      await page.click('.dropmenu button:has-text("导出交接包")'); await page.waitForSelector("#tr-mask");
+      assert(!(await page.$("#tr-browse")) && (await page.getAttribute("#tr-dest", "placeholder")).includes("/ cache / transfer"), "导出交接包不该有「浏览…」");
+      await page.click("#tr-cancel"); await settle(300);
+      // 备份页：没有「打开」
+      await page.goto(url(`#/inst/${inst}/backups`)); await page.waitForSelector("#bk-where");
+      assert(!(await page.$("#bk-open, [data-bk-open-old]")), "备份页不该有「打开」");
+      assert(errors.length === errs0, "Linux 上各页不该报错：" + errors.slice(errs0).join(" | "));
+    } finally {
+      await mState({ platform: "windows", headless: false, base: "" });
+    }
+  });
+
+  // Codex r2 第 3 条：Linux 本机导出交接包，填 / 开头的完整路径照样能提交（原来只认盘符）；格式不对的照旧就地拦下。
+  // Linux 远程管理员：后端不认导出位置，不给输入框，说导出到缓存、在任务页下载，提交时不带 dest
+  await run("Linux：导出交接包本机填 / 开头的路径能提交、远程管理员说导出到缓存不给输入框", async () => {
+    const mState = b => page.evaluate(x => fetch("/__mock/state", { method: "POST", body: JSON.stringify(x) }).then(r => r.json()).then(j => j.data), b);
+    const openExport = async () => {
+      await page.goto(url("#/instances")); await settle();
+      await page.click('.card[data-name="机械动力整合包"] [data-act="more"]'); await settle(150);
+      await page.click('.dropmenu button:has-text("导出交接包")'); await page.waitForSelector("#tr-mask");
+    };
+    try {
+      await mState({ instReset: true, platform: "linux", headless: true, base: "/var/lib/minedeck" });
+      await openExport();
+      await page.fill("#tr-dest", "exports");
+      await page.click("#tr-go"); await settle(300);
+      assert((await page.textContent("#tr-dest-err")).includes("请填完整的文件夹路径") && await page.isVisible("#tr-mask"), "相对路径应就地拦下");
+      await page.fill("#tr-dest", "/var/lib/minedeck/exports");
+      await page.click("#tr-go"); await settle(700);
+      let st = await mState({});
+      assert(st.lastTransferExport && st.lastTransferExport.dest === "/var/lib/minedeck/exports", "Linux 本机的导出请求：" + JSON.stringify(st.lastTransferExport));
+      assert(page.url().endsWith("#/task/task-transfer-out"), "没去任务页：" + page.url());
+
+      await mState({ instReset: true, local: false });
+      await openExport();
+      assert(!(await page.$("#tr-dest")) && !(await page.$("#tr-browse")), "远程管理员不该有导出位置的输入框");
+      assert((await page.textContent("#tr-remote-note")).includes("导出到服务器上的缓存文件夹") && (await page.textContent("#tr-remote-note")).includes("下载交接包"), "远程管理员的说法");
+      await page.click("#tr-go"); await settle(700);
+      st = await mState({});
+      assert(st.lastTransferExport && !("dest" in st.lastTransferExport) && page.url().endsWith("#/task/task-transfer-out"), "远程管理员的导出请求：" + JSON.stringify(st.lastTransferExport));
+      // Codex r3 第 2 条：待装清单回包里的 local 是本地文件列表（空的也是 []），读过以后不能把远程认成本机
+      const loc = await page.evaluate(async () => { await api("/api/app"); const before = AUTH_META.local; await api("/api/modcart"); return [before, AUTH_META.local]; });
+      assert(loc[0] === false && loc[1] === false, "读过待装清单以后还应是远程（读之前、读之后）：" + JSON.stringify(loc));
+    } finally {
+      await mState({ instReset: true, platform: "windows", headless: false, base: "", local: true });
+    }
+  });
+
+  // 小毛病（Codex r2）：Linux 上换地图的来源说法——没有选文件夹的框，大地图说先放到服务器上、再填完整路径（别的设备上说去
+  // 经 SSH 转发打开的管理页里填）；删模组的去处用 / 分隔。Windows 的说法见上面「地图导入」那几条，一个字没动
+  await run("Linux：换地图选来源时大地图怎么办、别的设备上去哪儿填路径，删模组的去处用 / 分隔", async () => {
+    try {
+      await wState({ instReset: true, local: true, world: { reset: true }, platform: "linux", headless: true, base: "/var/lib/minedeck" });
+      await wOpenFlow(PACK);
+      const loc = await page.evaluate(() => ({ browse: !!document.querySelector("#wi-browse"), hint: document.querySelector("#wi-upload").parentElement.querySelector(".hint").textContent }));
+      assert(!loc.browse && loc.hint === "最大 8 GB。更大的地图，请先放到服务器上，再在上面填它在服务器上的完整路径。", "Linux 本机：" + JSON.stringify(loc));
+      await wState({ local: false });
+      await wOpenFlow(PACK);
+      const lan = await page.evaluate(() => ({ note: document.querySelector(".wi-remote").textContent.trim(), hint: document.querySelector("#wi-upload").parentElement.querySelector(".hint").textContent }));
+      assert(lan.note === "填服务器上的地图路径只能在经 SSH 转发打开的管理页里操作。在这台设备上，请把地图压成 ZIP 再上传。"
+        && lan.hint === "最大 8 GB。更大的地图，请先放到服务器上，再在经 SSH 转发打开的管理页里填它在服务器上的完整路径。", "Linux 别的设备：" + JSON.stringify(lan));
+      // 删插件：说明里的去处（生存服装着 3 个插件）
+      await wState({ local: true });
+      await page.goto(url(`#/inst/${encodeURIComponent("生存服 · 朋友")}/addons`));
+      await page.waitForFunction(() => ((document.querySelector("#ad-note") || {}).textContent || "").includes("已删除"));
+      const note = await page.textContent("#ad-note");
+      assert(note.includes("服务器文件夹里的 .minedeck/已删除/plugins，") && !note.includes("\\"), "删插件的去处：" + note);
+    } finally {
+      await wState({ instReset: true, local: true, world: { reset: true }, platform: "windows", headless: false, base: "" });
+    }
+  });
+
+  // Codex r2 第 13、14 条：Linux 远程管理员接管是复制接管，说明照实写（Windows、Linux 本机照旧说留在原地）；
+  // Linux 放行防火墙的 ufw、firewalld 两条命令各自一个复制键（Windows 照旧一条 netsh、一个键）
+  await run("Linux：远程管理员接管说明写复制接管；放行防火墙的两条命令分开复制", async () => {
+    const mState = b => page.evaluate(x => fetch("/__mock/state", { method: "POST", body: JSON.stringify(x) }).then(r => r.json()).then(j => j.data), b);
+    try {
+      await mState({ instReset: true, platform: "linux", headless: true, base: "/var/lib/minedeck", local: false });
+      await page.goto(url("#/create/adopt")); await page.waitForSelector("#ad-dir");
+      const head = await page.textContent(".page-head");
+      assert(head.includes("先复制一份到服务器存放文件夹") && head.includes("原来的文件夹保持不变") && !head.includes("文件留在原地"), "远程管理员的页头：" + head);
+      await page.fill("#ad-dir", "imports/ext-srv"); await page.click("#ad-scan");
+      await page.waitForSelector("#ad-what");
+      const what = await page.textContent("#ad-what");
+      assert(what.includes("会先把这个文件夹复制到服务器存放文件夹") && what.includes("run.sh") && what.includes("原来的文件夹一个文件都不动") && !what.includes("只在这个文件夹里写"), "远程管理员的接管说明：" + what);
+
+      // 本机（经 SSH 转发）：照旧说留在原地
+      await mState({ local: true });
+      await page.goto(url("#/create/adopt")); await page.waitForSelector("#ad-dir");
+      assert((await page.textContent(".page-head")).includes("文件留在原地"), "Linux 本机照旧说留在原地");
+
+      // 防火墙：两条命令各一个复制键，原文各是一条
+      await page.goto(url("#/settings/remote")); await page.waitForSelector("#lan-fw-ufw-copy");
+      const fw = await page.evaluate(() => ({ ufw: $("#lan-fw-ufw-copy").getAttribute("data-copy-exact"), fwd: $("#lan-fw-firewalld-copy").getAttribute("data-copy-exact"),
+        single: !!$("#lan-fw-copy"), pres: [...document.querySelectorAll("#lan-fw .copy-block-pre")].map(p => p.textContent) }));
+      assert(/^sudo ufw allow \d+\/tcp$/.test(fw.ufw) && /^sudo firewall-cmd --permanent --add-port=\d+\/tcp && sudo firewall-cmd --reload$/.test(fw.fwd) && !fw.single
+        && JSON.stringify(fw.pres) === JSON.stringify([fw.ufw, fw.fwd]), "Linux 的防火墙命令：" + JSON.stringify(fw));
+    } finally {
+      await mState({ instReset: true, platform: "windows", headless: false, base: "", local: true });
+    }
+    // Windows：一条 netsh、一个复制键，和原来一样
+    await page.goto(url("#/settings/remote")); await page.waitForSelector("#lan-fw-copy");
+    const win = await page.evaluate(() => ({ cmd: $("#lan-fw-copy").getAttribute("data-copy-exact"), head: $("#lan-fw .copy-block-h span").textContent, n: document.querySelectorAll("#lan-fw .copy-block-pre").length }));
+    assert(/^netsh advfirewall firewall add rule name="MineDeck" dir=in action=allow protocol=TCP localport=\d+$/.test(win.cmd) && win.head === "还是打不开的话，用管理员身份在 CMD 里运行这条命令，放行防火墙。" && win.n === 1,
+      "Windows 的防火墙命令：" + JSON.stringify(win));
+  });
+
+  // Codex r2 第 10 条：启动时已经知道是 Linux，进到页面里再取一次 /api/app 失败了，也不退回 Windows 的说法和键；
+  // Windows 本机窗口同样失败时，「打开」照旧在（本机与否照启动时取到的）
+  await run("页面里再取 /api/app 失败：Linux 上启动与内存页仍说 run.sh、没有「打开」；Windows 本机「打开」照旧在", async () => {
+    const mState = b => page.evaluate(x => fetch("/__mock/state", { method: "POST", body: JSON.stringify(x) }).then(r => r.json()).then(j => j.data), b);
+    const abort = r => r.abort();
+    const jvmOf = async () => {
+      await page.route("**/api/app", abort); // 启动已经取过了：这以后页面里再取都失败
+      try {
+        await page.evaluate(h => { location.hash = h; }, `#/inst/${encodeURIComponent("生存服 · 朋友")}/settings/jvm`);
+        await page.waitForSelector("#jm-dir");
+        return await page.evaluate(() => ({ open: !!$("#jm-dir-open"), hint: [...document.querySelectorAll("#tab-body .hint")].map(e => e.textContent).find(s => s.includes("自己启动时")) || "" }));
+      } finally { await page.unroute("**/api/app", abort); }
+    };
+    try {
+      await mState({ instReset: true, platform: "linux", headless: true, base: "/var/lib/minedeck", local: true });
+      await page.goto(url("#/instances")); await settle();
+      const lin = await jvmOf();
+      assert(!lin.open && lin.hint.includes("./run.sh") && !lin.hint.includes("run.bat"), "Linux：" + JSON.stringify(lin));
+    } finally {
+      await mState({ instReset: true, platform: "windows", headless: false, base: "", local: true });
+    }
+    await page.goto(url("#/instances")); await settle();
+    const win = await jvmOf();
+    assert(win.open && win.hint.includes("run.bat"), "Windows 本机：" + JSON.stringify(win));
   });
 
   await run("全程无页面报错", async () => { assert(errors.length === 0, errors.slice(0, 3).join(" | ")); });

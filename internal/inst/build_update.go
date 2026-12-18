@@ -225,7 +225,7 @@ func (m *Manager) runSwitchBuild(parent context.Context, t *tasks.Task, i *Insta
 	}
 	saveErr := m.saveInstance(i)
 	if saveErr == nil {
-		saveErr = writeRunBat(i)
+		saveErr = writeRunScript(i)
 	}
 	i.procMu.Unlock()
 	if saveErr != nil {

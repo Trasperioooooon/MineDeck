@@ -261,12 +261,14 @@ func openfrpLatest(ctx context.Context) (frpcRelease, error) {
 	}, nil
 }
 
-// openfrpManual 自动下载一直不成时手动放的办法（见 frpcChannel.manual）。包里的可执行文件叫什么只在 Windows amd64 上核对过
-// （frpc_windows_amd64.exe），别的平台说「里面的 frpc」。
+// openfrpManual 自动下载一直不成时手动放的办法（见 frpcChannel.manual）。包里的可执行文件叫什么在
+// windows/amd64、linux/amd64、linux/arm64 上已核对过（均与 frpcPlat.installName() 一致），
+// 其余未核对包内文件名的平台仍说「里面的 frpc」。
 func openfrpManual(dir string) string {
 	inside := "frpc"
-	if frpcPlat == (frpcPlatform{"windows", "amd64"}) {
-		inside = "frpc_windows_amd64.exe"
+	switch frpcPlat {
+	case frpcPlatform{"windows", "amd64"}, frpcPlatform{"linux", "amd64"}, frpcPlatform{"linux", "arm64"}:
+		inside = frpcPlat.installName()
 	}
 	return fmt.Sprintf("可以自己从 OpenFrp 官网下载 %s，把里面的 %s 放入 %s 文件夹", openfrpArchive(), inside, dir)
 }
@@ -799,14 +801,18 @@ loginFailExit = false
 	if t.Proto == "udp" { // 语音隧道：Simple Voice Chat 走 UDP
 		proto = "udp"
 	}
+	localIP := strings.TrimSpace(t.LocalIP)
+	if localIP == "" {
+		localIP = "127.0.0.1"
+	}
 	cfg += fmt.Sprintf(`
 [[proxies]]
 name = "minedeck-%s"
 type = %q
-localIP = "127.0.0.1"
+localIP = %q
 localPort = %d
 remotePort = %d
-`, t.ID, proto, t.LocalPort, t.RemotePort)
+`, t.ID, proto, localIP, t.LocalPort, t.RemotePort)
 	dir := frpcDir("custom")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, nil, err

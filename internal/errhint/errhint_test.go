@@ -179,6 +179,9 @@ func TestAllPackageStaticHintsValidForUI(t *testing.T) {
 		"请检查网络，或直接填写自填单价",
 		"密钥存储文件坏了，重新填写并保存即可自动重建",
 		"保存的密钥无法解开，可能换了电脑或系统账户，请重新填写",
+		"保存的密钥无法解开，可能换了机器或主密钥文件已丢失，请重新填写",
+		"保存的凭据解不开，可能换了机器或主密钥文件已丢失，请重新连接",
+		"目录为只读文件系统，若由服务沙箱限制请按报错详情配置 ReadWritePaths",
 	}
 	for _, h := range hints {
 		AssertValidUIHint(t, h)

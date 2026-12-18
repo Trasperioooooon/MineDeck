@@ -13,7 +13,7 @@ import (
 // 平台上的隧道名、节点编号和节点名（internal/frpacct 新建、导入时记下）：存得进 tunnels.json、列表里带出来；
 // 以前存下的没有这几项照常能读、能存；自定义 frps 的隧道不留这几项。
 func TestPlatformFieldsSavedAndOldFileStillWorks(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	tempBase(t)
