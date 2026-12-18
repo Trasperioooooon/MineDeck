@@ -149,6 +149,10 @@ func (s *Space) incomingWhy(dest *Target, name string) (why string, hold Hold) {
 		if ops.CodeOf(err) == 404 { // 隐藏的（MineDeck 的临时文件、新建记号）
 			return whyReserved, ""
 		}
+		// Linux、macOS 上经过一个文件往下找会直接报「不是目录」，解析就失败了，走不到下面同一查
+		if w := midFileWhy(dest.Abs, segs); w != "" {
+			return w, ""
+		}
 		return "路径不对", ""
 	}
 	real := t.RealRel
@@ -168,11 +172,8 @@ func (s *Space) incomingWhy(dest *Target, name string) (why string, hold Hold) {
 		}
 		hold = hold.merge(inst.FilesWorldHold)
 	}
-	// 路径中间那几层已经有同名的文件（不是文件夹）：放不进去，也不替人把那个文件挪走
-	for k := 1; k < len(segs); k++ {
-		if st, err := os.Lstat(filepath.Join(dest.Abs, filepath.FromSlash(strings.Join(segs[:k], "/")))); err == nil && !st.IsDir() {
-			return "已有同名的文件「" + strings.Join(segs[:k], "/") + "」，不能当文件夹用", ""
-		}
+	if w := midFileWhy(dest.Abs, segs); w != "" {
+		return w, ""
 	}
 	// 已有的那一项（同一个位置）：是文件夹的不能被一个文件顶掉；是文件的看能不能被覆盖
 	if t.Exists() {
@@ -189,6 +190,16 @@ func (s *Space) incomingWhy(dest *Target, name string) (why string, hold Hold) {
 		hold = hold.merge(inst.FilesJarHold)
 	}
 	return "", hold
+}
+
+// midFileWhy 路径中间那几层已经有同名的文件（不是文件夹）：放不进去，也不替人把那个文件挪走。
+func midFileWhy(destAbs string, segs []string) string {
+	for k := 1; k < len(segs); k++ {
+		if st, err := os.Lstat(filepath.Join(destAbs, filepath.FromSlash(strings.Join(segs[:k], "/")))); err == nil && !st.IsDir() {
+			return "已有同名的文件「" + strings.Join(segs[:k], "/") + "」，不能当文件夹用"
+		}
+	}
+	return ""
 }
 
 // heldEnough 这一次操作占着的位（held）够不够放一个要求 need 的文件：要碰存档的必须占着存档那一种，
