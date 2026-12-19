@@ -62,7 +62,7 @@ const (
 const MaxCloudServers = 32
 
 // ErrCloudServerNotFound 按 id 找不到那台云服务器（修改、删除时），操作层据此回 404。
-var ErrCloudServerNotFound = errors.New("没有这台云服务器")
+var ErrCloudServerNotFound = errors.New("未找到该云服务器")
 
 // ListCloudServers 返回云服务器列表的副本：调用方改返回值改不到内存里的配置。
 func ListCloudServers() []CloudServer {
@@ -177,11 +177,11 @@ func validCloudServer(c *Config, in CloudServerInput, selfID string) (CloudServe
 	var v CloudServer
 	name := strings.TrimSpace(in.Name)
 	if n := utf8.RuneCountInString(name); n < 1 || n > 40 {
-		return v, errors.New("名称去掉首尾空白后要是 1 到 40 个字符")
+		return v, errors.New("名称长度须为 1～40 个字符（不含首尾空白）")
 	}
 	for _, s := range c.CloudServers {
 		if s.ID != selfID && strings.EqualFold(s.Name, name) {
-			return v, fmt.Errorf("已经有叫「%s」的云服务器了，换个名称", s.Name)
+			return v, fmt.Errorf("已存在名为「%s」的云服务器，请更换名称", s.Name)
 		}
 	}
 	v.Name = name
@@ -202,7 +202,7 @@ func validCloudServer(c *Config, in CloudServerInput, selfID string) (CloudServe
 		v.SSHUser, v.SSHAuth, v.SSHKeyPath = user, auth, keyPath
 		// url、certFingerprint 清空存：v 里本来就是零值
 	default:
-		return v, errors.New("连接方式只支持 url（网址加访问密码）或 ssh（SSH 通道）")
+		return v, errors.New("连接方式仅支持 url（网址与访问密码）或 ssh（SSH 通道）")
 	}
 	if in.RememberPassword != nil {
 		v.RememberPassword = *in.RememberPassword
@@ -221,48 +221,48 @@ func validCloudServer(c *Config, in CloudServerInput, selfID string) (CloudServe
 func normCloudURL(raw string) (string, error) {
 	u := strings.TrimSpace(raw)
 	if u == "" {
-		return "", errors.New("网址连法要填地址（minedeck setup 结束时打出来的那个）")
+		return "", errors.New("使用网址连接时须填写地址（minedeck setup 完成后输出的访问地址）")
 	}
 	p, err := url.Parse(u)
 	if err != nil {
-		return "", fmt.Errorf("地址的写法不对：%v", err)
+		return "", fmt.Errorf("地址格式无效：%v", err)
 	}
 	scheme := strings.ToLower(p.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return "", errors.New("地址只支持 http:// 或 https:// 开头")
+		return "", errors.New("地址仅支持 http:// 或 https:// 协议")
 	}
 	if p.Opaque != "" || p.Hostname() == "" {
-		return "", errors.New("地址里要有主机名，写成 https://主机名:端口 这样")
+		return "", errors.New("地址须包含主机名，示例：https://主机名:端口")
 	}
 	if p.User != nil {
-		return "", errors.New("地址里不能带用户名和密码")
+		return "", errors.New("地址中不可包含用户名或密码")
 	}
 	if p.RawQuery != "" || p.ForceQuery || p.Fragment != "" || strings.Contains(u, "#") {
-		return "", errors.New("地址里不能带查询参数（? 后面的）或片段（# 后面的）")
+		return "", errors.New("地址中不可包含查询参数（?）或片段（#）")
 	}
 	if p.Path != "" && p.Path != "/" {
-		return "", errors.New("地址里不能带路径，只写到主机名（可带端口）")
+		return "", errors.New("地址中不可包含路径，仅填写协议、主机名及可选端口")
 	}
 	rawHost := strings.ToLower(p.Hostname())
 	var host string
 	if strings.HasPrefix(p.Host, "[") {
 		if ip := net.ParseIP(rawHost); ip == nil || !strings.Contains(rawHost, ":") {
-			return "", errors.New("地址里的主机名写法不对，写成 https://主机名:端口 这样")
+			return "", errors.New("地址中的主机名格式无效，示例：https://主机名:端口")
 		}
 		host = "[" + rawHost + "]"
 	} else {
 		if !isValidCloudHost(rawHost) || strings.Contains(rawHost, ":") {
-			return "", errors.New("地址里的主机名写法不对，写成 https://主机名:端口 这样")
+			return "", errors.New("地址中的主机名格式无效，示例：https://主机名:端口")
 		}
 		host = rawHost
 	}
 	if strings.HasSuffix(p.Host, ":") {
-		return "", errors.New("地址里的端口要是 1 到 65535")
+		return "", errors.New("地址中的端口须为 1～65535")
 	}
 	if port := p.Port(); port != "" {
 		n, ok := parseCloudPort(port)
 		if !ok {
-			return "", errors.New("地址里的端口要是 1 到 65535")
+			return "", errors.New("地址中的端口须为 1～65535")
 		}
 		if !((scheme == "http" && n == 80) || (scheme == "https" && n == 443)) { // 和 scheme 默认值一样的端口去掉
 			host += ":" + strconv.Itoa(n)
@@ -304,38 +304,38 @@ func cloudURLHostPort(normURL string) (host string, port int, ok bool) {
 func validCloudSSH(in CloudServerInput) (host string, port int, user, auth, keyPath string, err error) {
 	host = strings.TrimSpace(in.SSHHost)
 	if host == "" {
-		return "", 0, "", "", "", errors.New("SSH 连法要填主机")
+		return "", 0, "", "", "", errors.New("使用 SSH 连接时须填写主机")
 	}
 	if hasSpace(host) || strings.ContainsAny(host, "@/[]") {
-		return "", 0, "", "", "", errors.New("SSH 主机不能含空白、@、/ 和方括号（IPv6 地址直接写、不带方括号）")
+		return "", 0, "", "", "", errors.New("SSH 主机不可包含空白字符、@、/ 或方括号（IPv6 地址请直接填写，勿加方括号）")
 	}
 	if net.ParseIP(host) == nil && strings.Contains(host, ":") {
-		return "", 0, "", "", "", errors.New("SSH 主机不要带端口（端口单独填一格）")
+		return "", 0, "", "", "", errors.New("SSH 主机不可包含端口，请在端口栏单独填写")
 	}
 	port = in.SSHPort
 	if port == 0 {
 		port = 22
 	} else if port < 1 || port > 65535 {
-		return "", 0, "", "", "", errors.New("SSH 端口要是 1 到 65535")
+		return "", 0, "", "", "", errors.New("SSH 端口须为 1～65535")
 	}
 	user = strings.TrimSpace(in.SSHUser)
 	if user == "" {
-		return "", 0, "", "", "", errors.New("SSH 连法要填用户名")
+		return "", 0, "", "", "", errors.New("使用 SSH 连接时须填写用户名")
 	}
 	if hasSpace(user) || strings.ContainsAny(user, "@:") {
-		return "", 0, "", "", "", errors.New("SSH 用户名不能含空白、@ 和 :")
+		return "", 0, "", "", "", errors.New("SSH 用户名不可包含空白字符、@ 或 :")
 	}
 	auth = strings.TrimSpace(in.SSHAuth)
 	if auth != "key" && auth != "password" {
-		return "", 0, "", "", "", errors.New("SSH 认证方式只支持 key（密钥）或 password（密码）")
+		return "", 0, "", "", "", errors.New("SSH 认证方式仅支持 key（密钥）或 password（密码）")
 	}
 	keyPath = strings.TrimSpace(in.SSHKeyPath)
 	if auth == "key" {
 		if keyPath == "" {
-			return "", 0, "", "", "", errors.New("用密钥登录要填本机私钥文件的路径")
+			return "", 0, "", "", "", errors.New("使用密钥登录时须填写本机私钥文件路径")
 		}
 		if !filepath.IsAbs(keyPath) {
-			return "", 0, "", "", "", errors.New("私钥文件的路径要写成绝对路径")
+			return "", 0, "", "", "", errors.New("私钥文件路径须为绝对路径")
 		}
 	}
 	return host, port, user, auth, keyPath, nil
@@ -349,7 +349,7 @@ func normPublicAddr(raw string) (string, error) {
 		return "", nil
 	}
 	if hasSpace(s) || strings.ContainsAny(s, "/\\@") {
-		return "", errors.New("公网地址只写主机名或 IP（可带 :端口），不要带协议、路径和空白")
+		return "", errors.New("公网地址仅填写主机名或 IP（可带 :端口），不可包含协议、路径或空白字符")
 	}
 	if net.ParseIP(s) != nil {
 		return s, nil
@@ -357,22 +357,22 @@ func normPublicAddr(raw string) (string, error) {
 	if strings.Contains(s, ":") {
 		host, port, err := net.SplitHostPort(s)
 		if err != nil {
-			return "", errors.New("公网地址的写法不对，写成 主机名、IP、主机名:端口 或 [IPv6]:端口 这样")
+			return "", errors.New("公网地址格式无效，示例：主机名、IP、主机名:端口 或 [IPv6]:端口")
 		}
 		if strings.HasPrefix(s, "[") {
 			if ip := net.ParseIP(host); ip == nil || !strings.Contains(host, ":") {
-				return "", errors.New("公网地址的写法不对，方括号里只写 IPv6 地址")
+				return "", errors.New("公网地址格式无效，方括号内仅可填写 IPv6 地址")
 			}
 		} else if !isValidCloudHost(host) || strings.Contains(host, ":") {
-			return "", errors.New("公网地址的主机名或 IP 写法不对")
+			return "", errors.New("公网地址的主机名或 IP 格式无效")
 		}
 		if _, ok := parseCloudPort(port); !ok {
-			return "", errors.New("公网地址里的端口要是 1 到 65535")
+			return "", errors.New("公网地址中的端口须为 1～65535")
 		}
 		return s, nil
 	}
 	if !isValidCloudHost(s) {
-		return "", errors.New("公网地址只写主机名或 IP（可带 :端口），不要带协议、路径、查询和无效字符")
+		return "", errors.New("公网地址仅填写主机名或 IP（可带 :端口），不可包含协议、路径、查询参数或无效字符")
 	}
 	return s, nil
 }

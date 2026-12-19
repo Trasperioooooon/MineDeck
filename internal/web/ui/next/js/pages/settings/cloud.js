@@ -26,12 +26,12 @@ import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 
 const VIA = { url: "网址与访问密码", ssh: "SSH 通道" };
-const TIP_LIST = "在 MineDeck 窗口中直接管理装在云服务器（VPS）或其他电脑上的 MineDeck";
-const TIP_URL = "服务器上运行 minedeck setup 结束时打出来的访问地址；公网地址须为 https://";
-const TIP_VIA_URL = "与在浏览器中打开时相同：输入地址登录；公网地址须为 https://";
-const TIP_VIA_SSH = "经 SSH 加密通道连到服务器，管理端口无须对公网开放；需要 SSH 登录权限";
-const TIP_KEY = "本机私钥文件的路径，须是 OpenSSH 格式";
-const TIP_AUTH_KEY = "推荐：私钥只留在这台电脑上";
+const TIP_LIST = "在 MineDeck 窗口中直接管理部署在云服务器（VPS）或其他设备上的 MineDeck";
+const TIP_URL = "服务器上运行 minedeck setup 完成后输出的访问地址；公网地址须使用 https://";
+const TIP_VIA_URL = "与浏览器访问方式相同，通过访问地址与访问密码登录；公网地址须使用 https://";
+const TIP_VIA_SSH = "通过 SSH 加密通道连接服务器，管理端口无需对公网开放；需具备 SSH 登录权限";
+const TIP_KEY = "本机私钥文件的绝对路径，须为 OpenSSH 格式";
+const TIP_AUTH_KEY = "推荐：私钥仅保存在本机";
 const TIP_AUTH_PW = "SSH 登录密码";
 
 // 局域网或本机地址（这些可以用 http://）：127.*、10.*、172.16–31.*、192.168.*、localhost、[::1]、fe80:
@@ -57,29 +57,29 @@ const portOk = v => /^\d{1,5}$/.test(v) && +v >= 1 && +v <= 65535;
 function checkName(v) {
   const s = String(v || "").trim();
   if (!s) return ""; // 留空保存时用地址里的主机名（SSH 用主机）
-  return [...s].length > 40 ? "名称要是 1 到 40 个字符" : "";
+  return [...s].length > 40 ? "名称长度须为 1～40 个字符" : "";
 }
 
 function checkUrl(v) {
   const u = String(v || "").trim();
   if (!u) return "请填写地址";
   let m;
-  try { m = new URL(u); } catch { return "地址的写法不对，写成 https://主机名:端口 这样"; }
+  try { m = new URL(u); } catch { return "地址格式无效，示例：https://主机名:端口"; }
   const scheme = m.protocol.slice(0, -1).toLowerCase();
-  if (scheme !== "http" && scheme !== "https") return "地址只支持 http:// 或 https:// 开头";
-  if (!m.hostname) return "地址里要有主机名，写成 https://主机名:端口 这样";
-  if (m.username || m.password) return "地址里不能带用户名和密码";
-  if (m.search || m.hash) return "地址里不能带查询参数或片段";
-  if (m.pathname !== "" && m.pathname !== "/") return "地址里不能带路径，只写到主机名（可带端口）";
+  if (scheme !== "http" && scheme !== "https") return "地址仅支持 http:// 或 https:// 协议";
+  if (!m.hostname) return "地址须包含主机名，示例：https://主机名:端口";
+  if (m.username || m.password) return "地址中不可包含用户名或密码";
+  if (m.search || m.hash) return "地址中不可包含查询参数或片段";
+  if (m.pathname !== "" && m.pathname !== "/") return "地址中不可包含路径，仅填写协议、主机名及可选端口";
   if (m.port && !portOk(m.port)) return "端口应为 1～65535";
-  if (scheme === "http" && !isPrivateHost(m.hostname)) return "公网地址须使用 https://（Linux 版在公网上只收 https）";
+  if (scheme === "http" && !isPrivateHost(m.hostname)) return "公网地址须使用 https://（Linux 版在公网仅支持 HTTPS）";
   return "";
 }
 
 function checkHost(v) {
   const s = String(v || "").trim();
   if (!s) return "请填写主机";
-  if (/[\s/@\[\]]/.test(s)) return "只填主机名或 IP，不要带空白、@、/ 和方括号";
+  if (/[\s/@\[\]]/.test(s)) return "仅填写主机名或 IP，不可包含空白字符、@、/ 或方括号";
   return "";
 }
 
@@ -92,15 +92,15 @@ function checkPort(v) {
 function checkUser(v) {
   const s = String(v || "").trim();
   if (!s) return "请填写用户名";
-  if (/[\s@:]/.test(s)) return "用户名不能含空白、@ 和 :";
+  if (/[\s@:]/.test(s)) return "用户名不可包含空白字符、@ 或 :";
   return "";
 }
 
 function checkKey(v) {
   const s = String(v || "").trim();
-  if (!s) return "请填写私钥文件的路径";
+  if (!s) return "请填写私钥文件路径";
   if (/\.ppk$/i.test(s)) return "不支持 .ppk，请先转换为 OpenSSH 格式";
-  if (!/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(s)) return "私钥文件的路径要写成绝对路径";
+  if (!/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(s)) return "私钥文件路径须为绝对路径";
   return "";
 }
 
@@ -265,7 +265,7 @@ export function mount(ctx) {
       icon: "trash",
       danger: true,
       title: `删除云服务器「${s.name}」`,
-      body: "只删除本机记的连接信息，不动服务器上的 MineDeck。",
+      body: "仅删除本机保存的连接信息与凭据，不影响服务器上的 MineDeck。",
       okText: "删除",
     }));
     if (ans !== "ok" || !alive) return;
@@ -317,7 +317,7 @@ export function mount(ctx) {
     const nameF = createField({
       label: "名称",
       value: (server && server.name) || "",
-      placeholder: "选填，留空时用地址里的主机名",
+      placeholder: "选填，留空时默认使用主机名",
       maxlength: 40,
       validate: checkName,
       onInput: () => syncHold(),

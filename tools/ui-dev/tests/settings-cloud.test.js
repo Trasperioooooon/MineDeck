@@ -181,7 +181,7 @@ module.exports = {
     await page.click(OK);
     await t.until(() => page.evaluate(() => {
       const err = document.querySelector(".k-mask:not(.is-leave) .k-dlg-err");
-      return !!err && err.textContent.includes("已经有叫「东京 VPS」的云服务器了");
+      return !!err && err.textContent.includes("已存在名为「东京 VPS」的云服务器");
     }), "后端 400 的中文说明应显示在表单里");
     t.ok(await page.evaluate(() => !!document.querySelector(".k-mask:not(.is-leave) .k-dlg")), "400 时不关表单");
     t.eq(t.mock.state.cloudServers.length, 2, "没存成，列表不变");
@@ -227,7 +227,7 @@ module.exports = {
     await page.click('.k-menu .k-menu-it:has-text("删除…")');
     await page.waitForSelector(DLG);
     t.ok((await page.textContent(`${DLG} .k-dlg-title`)).includes("杭州 VPS"), "确认框标题应带名称");
-    t.ok((await page.textContent(`${DLG} .k-dlg-body`)).includes("不动服务器上的 MineDeck"), "说明里应写清只删本机记录、不动服务器上的 MineDeck");
+    t.ok((await page.textContent(`${DLG} .k-dlg-body`)).includes("不影响服务器上的 MineDeck"), "说明里应写清只删本机记录、不影响服务器上的 MineDeck");
     await page.click(CANCEL);
     await page.waitForSelector(".k-mask", { state: "detached" });
     t.eq(await page.$$eval(".sc-row", els => els.length), 2, "取消后列表不变");

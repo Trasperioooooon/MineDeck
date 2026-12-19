@@ -66,7 +66,7 @@ func (m *Manager) connectSSHLocked(ctx context.Context, c *connection, server ap
 var errHostKey = errors.New("主机密钥或连接目标与最近一次 SSH 握手不符，请重新连接并核对")
 
 // errDroppedAgain：上一次静默重来以后不到 silentRetryWindow 又断开（或又被拒），不再自动重来
-var errDroppedAgain = errors.New("SSH 连接一分钟内接连断开，已停止自动重连，请检查网络后重试")
+var errDroppedAgain = errors.New("SSH 连接在一分钟内接连断开，已停止自动重连，请检查网络后重试")
 
 // silentRetryWindow：断线和令牌失效共用「静默重来」的机会。上一次静默重来不到这么久又出状况，就停下，
 // 免得断了连、连了断地兜圈子；超过这么久，说明上一次重来以后连接好好用了一阵，再给一次（12-19 真机：
@@ -126,7 +126,7 @@ func (m *Manager) PasteToken(ctx context.Context, id, line string) (State, error
 		if _, err := findServer(id); err != nil {
 			return State{}, err
 		}
-		return State{}, errors.New("当前连接没有等待本机令牌")
+		return State{}, errors.New("当前连接未处于等待本机令牌状态")
 	}
 	if _, err := cloudssh.ParseLocalURL(line); err != nil {
 		return State{}, err
@@ -239,7 +239,7 @@ func (m *Manager) checkSSHLocked(ctx context.Context, c *connection, line string
 			if m.secrets.Set(tokenKey(c.id), "") != nil {
 				err = errCredentials
 			} else {
-				err = &cloudssh.NeedTokenError{Detail: "贴的地址用不了：" + unavailable.Detail}
+				err = &cloudssh.NeedTokenError{Detail: "粘贴的地址无法使用：" + unavailable.Detail}
 			}
 		}
 		return m.sshFailureLocked(c, err), nil

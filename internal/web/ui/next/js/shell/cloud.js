@@ -73,7 +73,7 @@ const copyRow = (cls, text, label) => h("div", { class: "cs-copy-row" },
   h("div", { class: cls, text }),
   createCopyButton({ text, label, tip: label }),
 );
-const detailRow = text => copyRow("cs-err", text, "复制报错");
+const detailRow = text => copyRow("cs-err", text, "复制错误信息");
 const codeRow = text => copyRow("cs-code", text, "复制命令");
 
 // 地址怎么显示：网址连法写网址本身；SSH 写「用户@主机」，端口不是 22 时带上（同设置页）
@@ -230,13 +230,13 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
     const st = s ? (stateOf(s.id) || {}).state || "" : "";
     const waiting = !!s && hasDeferred();
     pill.classList.toggle("cs-remote", !!s);
-    pill.title = waiting ? "本机有对话框等着处理，切回本机查看" : s ? addrOf(s) : "";
+    pill.title = waiting ? "本机有待处理的对话框，切回本机查看" : s ? addrOf(s) : "";
     // replaceChildren 会把 null 当成文字「null」插进去，先滤掉
     pill.replaceChildren(...[
       h("span", { class: "cs-pill-ic", html: icon(s ? "cloud" : "monitor") }),
       h("span", { class: "cs-pill-nm", text: s ? s.name : "本机" }),
       s ? h("span", { class: "cs-dot " + dotOf(st) }) : null,
-      waiting ? h("span", { class: "cs-pill-wait", "aria-label": "本机有对话框等着处理" }) : null,
+      waiting ? h("span", { class: "cs-pill-wait", "aria-label": "本机有待处理的对话框" }) : null,
       h("span", { class: "cs-pill-chev", html: icon("chevronDown") }),
     ].filter(Boolean));
   }
@@ -245,7 +245,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
   function toggleMenu() {
     if (menuEl) { closeMenu(); return; }
     if (!pill || pill.hidden) return;
-    const m = h("div", { class: "cs-menu", role: "menu", "aria-label": "现在管的是哪台" });
+    const m = h("div", { class: "cs-menu", role: "menu", "aria-label": "切换管理的服务器" });
     // 本机有对话框开着时不让切到云服务器：先把本机的事处理完（12-19 定）
     const blocked = cur === "local" && localDialogs().length > 0;
     const item = (id, s) => {
@@ -255,7 +255,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
       return h("button", {
         type: "button", class: "cs-mi" + (here ? " here" : ""), role: "menuitemradio", "aria-checked": String(here),
         "aria-disabled": off ? "true" : undefined,
-        title: off ? "请先处理完本机的对话框" : s ? addrOf(s) : "",
+        title: off ? "请先处理本机的对话框" : s ? addrOf(s) : "",
         onclick: () => {
           if (off) return;
           closeMenu();
@@ -388,7 +388,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
     if (!s || cur === id) return;
     // 本机有对话框开着时不切过去：点到的确认框会作用在本机上（12-19 定）
     if (cur === "local" && localDialogs().length > 0) {
-      toast("请先处理完本机的对话框，再切到云服务器");
+      toast("请先处理本机的对话框，再切换至云服务器");
       return;
     }
     const seq = ++flowSeq;
@@ -502,7 +502,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
         const s2 = stateOf(id);
         if (s2 && s2.state !== "connected") { lastShown.set(id, s2); showStateCard(id, s2); return; }
       } catch { /* 同步失败就按下面报 */ }
-      showStateCard(id, { id, state: "unreachable", message: (e && e.raw) || "无法打开这台云服务器的界面", changedAt: "" });
+      showStateCard(id, { id, state: "unreachable", message: (e && e.raw) || "无法打开该云服务器的管理页", changedAt: "" });
       return;
     }
     if (seq !== flowSeq || cur !== id) return;
@@ -680,12 +680,12 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
         card = cardShell({
           ic: "lock", title: `核对${name}的证书`, sub, wide: true, label: s.name,
           body: [
-            h("p", { class: "cs-p", text: "这台服务器用的是 MineDeck 生成的自签名证书。首次连接请确认下面的指纹与服务器上的一致，确认后本机会记住这张证书。" }),
+            h("p", { class: "cs-p", text: "该服务器使用 MineDeck 生成的自签名证书。首次连接请核对下方证书指纹是否与服务器一致，确认后本机将记住此证书。" }),
             h("div", { class: "cs-f" },
               h("span", { class: "cs-lb", text: "证书指纹（SHA-256）" }),
               h("div", { class: "cs-code", text: fmtFingerprint(st.seenFingerprint) }),
             ),
-            h("p", { class: "cs-faint", text: "在服务器上运行 sudo openssl x509 -in /var/lib/minedeck/data/tls-selfsigned.crt -noout -fingerprint -sha256 可查看指纹，输出应与上面一致。" }),
+            h("p", { class: "cs-faint", text: "在服务器上运行 sudo openssl x509 -in /var/lib/minedeck/data/tls-selfsigned.crt -noout -fingerprint -sha256 可查看证书指纹，输出应与上方一致。" }),
           ],
           acts: [
             cardBtn("取消", "", () => { if (live()) cancelConnect(); }),
@@ -699,7 +699,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
         card = cardShell({
           ic: "warn", tone: "danger", title: `${name}的证书已变更`, sub, wide: true, label: s.name,
           body: [
-            h("p", { class: "cs-p", text: "与上次记录的指纹不一致。若刚在服务器上重新生成过证书（minedeck tls-regen），核对无误后可信任；否则请勿继续，连接可能已被他人拦截。" }),
+            h("p", { class: "cs-p", text: "证书指纹与上次记录不一致。若刚在服务器上重新生成过证书（minedeck tls-regen），核对无误后可信任；否则请勿继续，连接可能已被他人拦截。" }),
             h("div", { class: "cs-pair" },
               h("div", { class: "cs-f" },
                 h("span", { class: "cs-lb", text: "上次记录" }),
@@ -720,7 +720,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
         card = cardShell({
           ic: "key", title: `核对${name}的主机密钥`, sub, wide: true, label: s.name,
           body: [
-            h("p", { class: "cs-p", text: "这台服务器的主机密钥本机还没有记录。首次连接请确认下面的指纹与服务器上的一致，确认后本机会记住这台服务器。" }),
+            h("p", { class: "cs-p", text: "本机尚未记录该服务器的主机密钥。首次连接请核对下方指纹是否与服务器一致，确认后本机将记住该主机密钥。" }),
             h("div", { class: "cs-f" },
               h("span", { class: "cs-lb", text: "主机密钥指纹" }),
               h("div", { class: "cs-code", text: st.seenHostKey || "" }),
@@ -729,7 +729,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
               h("span", { class: "cs-lb", text: "在服务器上查看" }),
               codeRow(cmd),
             ) : null,
-            cmd ? h("p", { class: "cs-faint", text: "命令的输出里应有上面同样的指纹。" }) : null,
+            cmd ? h("p", { class: "cs-faint", text: "命令输出中应包含与上方一致的指纹。" }) : null,
           ],
           acts: [
             cardBtn("取消", "", () => { if (live()) cancelConnect(); }),
@@ -744,7 +744,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
         card = cardShell({
           ic: "warn", tone: "danger", title: `${name}的主机密钥已变更`, sub, wide: true, label: s.name,
           body: [
-            h("p", { class: "cs-p", text: "与上次记录的主机密钥不一致。若服务器刚重装过系统，这是正常的；否则可能有人冒充这台服务器。" }),
+            h("p", { class: "cs-p", text: "主机密钥与上次记录不一致。若服务器刚重装过系统，属正常情况；否则可能有人冒充该服务器。" }),
             h("div", { class: "cs-pair" },
               h("div", { class: "cs-f" },
                 h("span", { class: "cs-lb", text: "上次记录" }),
@@ -771,7 +771,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
           class: "cs-in" + (bad ? " is-bad" : ""), type: "password", autocomplete: "off", spellcheck: "false",
           "aria-label": "访问密码", placeholder: "服务器上 MineDeck 的访问密码", "data-autofocus": true,
         });
-        const msg = h("div", { class: "cs-msg", text: bad ? (st.message || "访问密码不正确，请重新输入") : (st.message || "") });
+        const msg = h("div", { class: "cs-msg", text: bad ? (st.message || "访问密码错误，请重新输入") : (st.message || "") });
         // 密码错且后端带了 retryAfter 大于 0（契约 12-19 第 1 条）：「访问密码错误」下面写「请等 N 秒再试」并每秒倒数，
         // 到点前「连接」键不能点，输入框照常能输；倒计时照限流卡的写法（rateTick，窗口藏起来时暂停、回来接着走），不另起一套
         const waitSecs = bad ? Math.max(0, Number(st.retryAfter) || 0) : 0;
@@ -816,7 +816,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
           rateRetryAt = Date.now() + waitSecs * 1000;
           const tick = () => {
             const left = Math.max(0, Math.ceil((rateRetryAt - Date.now()) / 1000));
-            waitLine.textContent = left > 0 ? `请等 ${left} 秒再试` : "";
+            waitLine.textContent = left > 0 ? `请等待 ${left} 秒后重试` : "";
             login.disabled = left > 0;
             if (left <= 0) stopRateTick();
           };
@@ -834,7 +834,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
               waitLine,
             ),
             sw.el,
-            h("p", { class: "cs-faint", text: "连续输错 5 次将被限制登录 15 分钟" }),
+            h("p", { class: "cs-faint", text: "连续输入错误 5 次将被限制登录 15 分钟" }),
           ],
           acts: [back, login],
         });
@@ -842,9 +842,9 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
       }
       case "needSSHPassword": {
         const f = sshSecretField({
-          id, live, s, label: "SSH 密码", placeholder: "这台服务器的 SSH 密码", secretKey: "sshPassword",
+          id, live, s, label: "SSH 密码", placeholder: "该服务器的 SSH 密码", secretKey: "sshPassword",
           holdMsg: "请输入 SSH 密码", switchLabel: "记住 SSH 密码",
-          switchTip: "存 SSH 密码等于在这台电脑上存了这台服务器的钥匙",
+          switchTip: "保存 SSH 密码相当于在本机存储整台服务器的登录凭据",
         });
         card = cardShell({
           ic: "lock", title: `登录${name}`, sub, label: s.name,
@@ -858,10 +858,10 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
         const bad = S === "badKeyPassphrase";
         const keyFile = fileNameOf(s.sshKeyPath);
         const f = sshSecretField({
-          id, live, s, label: "私钥口令", placeholder: "这把私钥的口令", secretKey: "keyPassphrase",
-          holdMsg: "请输入私钥口令", switchLabel: "记住口令",
+          id, live, s, label: "私钥口令", placeholder: "该私钥的口令", secretKey: "keyPassphrase",
+          holdMsg: "请输入私钥口令", switchLabel: "记住私钥口令",
           switchTip: "使用 Windows 系统加密保存在本机，仅当前 Windows 用户可解密",
-          bad, badMsg: "口令不正确",
+          bad, badMsg: "私钥口令错误",
         });
         card = cardShell({
           ic: "key", tone: bad ? "danger" : "", title: "输入私钥口令", sub: keyFile || sub, label: s.name,
@@ -876,8 +876,8 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
         const keyFile = fileNameOf(s.sshKeyPath);
         const body = [
           h("p", { class: "cs-p", text: keyAuth
-            ? `服务器拒绝了用户 ${s.sshUser || ""} 的私钥 ${keyFile}。请确认对应的公钥已加入服务器上该用户的 ~/.ssh/authorized_keys。`
-            : "用户名或 SSH 密码不正确。" }),
+            ? `服务器拒绝了用户 ${s.sshUser || ""} 使用私钥 ${keyFile} 登录。请确认对应公钥已添加到服务器该用户的 ~/.ssh/authorized_keys 中。`
+            : "用户名或 SSH 密码错误。" }),
         ];
         if (st.detail) body.push(detailRow(st.detail));
         const acts = [
@@ -886,9 +886,9 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
         ];
         if (!keyAuth) {
           const f = sshSecretField({
-            id, live, s, label: "SSH 密码", placeholder: "这台服务器的 SSH 密码", secretKey: "sshPassword",
+            id, live, s, label: "SSH 密码", placeholder: "该服务器的 SSH 密码", secretKey: "sshPassword",
             holdMsg: "请输入 SSH 密码", switchLabel: "记住 SSH 密码",
-            switchTip: "存 SSH 密码等于在这台电脑上存了这台服务器的钥匙",
+            switchTip: "保存 SSH 密码相当于在本机存储整台服务器的登录凭据",
           });
           body.push(f.field, f.sw.el);
           acts.push(f.login);
@@ -897,14 +897,14 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
           ic: "warn", tone: "danger", title: `${name}的 SSH 认证失败`, sub, label: s.name,
           body, acts,
         });
-        card.querySelector(".cs-card-title").setAttribute("data-tip", "不会自动重试，以免触发服务器上 fail2ban 一类的封禁");
+        card.querySelector(".cs-card-title").setAttribute("data-tip", "不会自动重试，以避免触发服务器上的 fail2ban 等安全封禁机制");
         break;
       }
       case "keyError": {
-        const body = [h("p", { class: "cs-p", text: st.message || "这把私钥用不了。" })];
+        const body = [h("p", { class: "cs-p", text: st.message || "该私钥无法使用。" })];
         if (st.detail) body.push(detailRow(st.detail));
         card = cardShell({
-          ic: "key", tone: "danger", title: "无法使用这把私钥", sub, label: s.name,
+          ic: "key", tone: "danger", title: "无法使用该私钥", sub, label: s.name,
           body,
           acts: [back, cardBtn("编辑…", "", goEdit)],
         });
@@ -913,10 +913,10 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
       case "needToken": {
         const input = h("input", {
           class: "cs-in", type: "text", autocomplete: "off", spellcheck: "false",
-          "aria-label": "粘贴 minedeck url 输出的整行", placeholder: "http://127.0.0.1:27333/next/#token=…", "data-autofocus": true,
+          "aria-label": "粘贴 minedeck url 输出的整行地址", placeholder: "http://127.0.0.1:27333/next/#token=…", "data-autofocus": true,
         });
         const msg = h("div", { class: "cs-msg" });
-        const holdMsg = "请粘贴 minedeck url 输出的那一整行";
+        const holdMsg = "请粘贴 minedeck url 输出的整行地址";
         const login = cardBtn("连接", "pri", () => { submit(); });
         const submit = async () => {
           if (!live()) return;
@@ -936,7 +936,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
             setCardBusy(false);
             input.classList.add("is-bad");
             // 回 400 把错误写在输入框下面，不弹提示（后端的文案说清要贴的是哪一行）
-            msg.textContent = (e && e.raw) || "这一行不对，请检查格式";
+            msg.textContent = (e && e.raw) || "格式错误，请检查粘贴内容";
           }
         };
         input.addEventListener("input", () => {
@@ -947,7 +947,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
         input.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); login.click(); } });
         setHold(login, holdMsg, { target: input });
         const body = [
-          h("p", { class: "cs-p", text: "没能自动读到服务器上 MineDeck 的本机令牌（SSH 用户不是 root、又不能免密 sudo，或服务器上的 MineDeck 还没装好时会这样）。请在服务器上运行下面的命令，把输出的那一整行粘贴到这里。" }),
+          h("p", { class: "cs-p", text: "未能自动读取服务器上 MineDeck 的本机令牌（SSH 用户非 root 且无免密 sudo 权限，或服务器尚未安装 MineDeck 时可能出现此情况）。请在服务器上运行以下命令，并将输出的整行地址粘贴到下方。" }),
         ];
         if (st.detail) body.push(detailRow(st.detail));
         body.push(
@@ -955,11 +955,11 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
             h("span", { class: "cs-lb", text: "在服务器上运行" }),
             codeRow(st.command || "sudo -u minedeck minedeck url")),
           h("div", { class: "cs-f" },
-            h("span", { class: "cs-lb", text: "把输出的整行粘贴到这里" }),
+            h("span", { class: "cs-lb", text: "粘贴命令输出的整行地址" }),
             input, msg),
         );
         card = cardShell({
-          ic: "key", tone: "warn", title: "读不到 MineDeck 本机令牌", sub, label: s.name,
+          ic: "key", tone: "warn", title: "无法读取 MineDeck 本机令牌", sub, label: s.name,
           body,
           acts: [back, login],
         });
@@ -967,11 +967,11 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
       }
       case "forwardingDisabled": {
         const body = [
-          h("p", { class: "cs-p", text: "请在服务器的 /etc/ssh/sshd_config 中把 AllowTcpForwarding 设为 yes 或 local，然后重启 SSH 服务（sudo systemctl restart ssh 或 sshd）。如果这个用户的 ~/.ssh/authorized_keys 里，这把公钥前面写了 no-port-forwarding，把它去掉；写的是 restrict 就保留它，在后面加上 port-forwarding（还可以加 permitopen=\"127.0.0.1:<MineDeck 端口>\" 只放行 MineDeck）。" }),
+          h("p", { class: "cs-p", text: "请在服务器的 /etc/ssh/sshd_config 中将 AllowTcpForwarding 设为 yes 或 local，然后重启 SSH 服务（sudo systemctl restart ssh 或 sshd）。若该用户 ~/.ssh/authorized_keys 中对应公钥前含有 no-port-forwarding，请将其移除；若含有 restrict，请保留该限制并在其后追加 port-forwarding（也可追加 permitopen=\"127.0.0.1:<MineDeck 端口>\" 仅放行 MineDeck）。" }),
         ];
         if (st.detail) body.push(detailRow(st.detail));
         card = cardShell({
-          ic: "warn", tone: "danger", title: "服务器禁止了端口转发", sub, label: s.name,
+          ic: "warn", tone: "danger", title: "服务器禁止了 SSH 端口转发", sub, label: s.name,
           body,
           acts: [back, cardBtn("重试", "pri", () => { if (live()) retryConnect(id, live); })],
         });
@@ -984,7 +984,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
         card = cardShell({
           ic: "clock", tone: "warn", title: "登录尝试过多", sub, label: s.name,
           body: [
-            h("p", { class: "cs-p", text: st.message || `${name}已临时限制这台电脑所在地址的登录。` }),
+            h("p", { class: "cs-p", text: st.message || `${name}已临时限制本机所在地址的登录。` }),
             h("div", { class: "cs-count" }, num, h("span", { class: "cs-count-lb", text: "后可重试" })),
           ],
           acts: [back, retry],
@@ -1003,7 +1003,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
       }
       case "tooOld": {
         card = cardShell({
-          ic: "info", tone: "warn", title: `${name}上的 MineDeck 版本太老`, sub, label: s.name,
+          ic: "info", tone: "warn", title: `${name}上的 MineDeck 版本过旧`, sub, label: s.name,
           body: [h("p", { class: "cs-p", text: st.message || "服务器上的 MineDeck 版本过旧，不支持远程登录。请先在服务器上更新 MineDeck，再重新连接。" })],
           acts: [back, cardBtn("重试", "pri", () => { if (live()) retryConnect(id, live); })],
         });
@@ -1016,12 +1016,12 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
         if (ssh && st.detail) body.push(detailRow(st.detail));
         if (ssh && st.command) {
           // SSH 连上了、MineDeck 不通：问题在服务器上的 MineDeck，给查服务状态的命令，不提示放行 SSH 端口（12-19 真机）
-          body.push(h("p", { class: "cs-faint", text: "SSH 已经连上，问题出在服务器上的 MineDeck。请在服务器上运行下面的命令查看它是否在运行。" }));
+          body.push(h("p", { class: "cs-faint", text: "SSH 已连接，但服务器上的 MineDeck 无法访问。请在服务器上运行以下命令检查服务运行状态。" }));
           body.push(codeRow(st.command));
         } else {
           body.push(h("p", { class: "cs-faint", text: ssh
-            ? `请确认 SSH 地址和端口正确，并已在云厂商控制台的安全组中放行 TCP ${Number(s.sshPort) || 22}。`
-            : "请确认服务器上的 MineDeck 正在运行、网络通畅；云服务器还要在云厂商控制台的安全组中放行管理端口。" }));
+            ? `请确认 SSH 主机和端口无误，并已在云厂商控制台的安全组中放行 TCP ${Number(s.sshPort) || 22}。`
+            : "请确认服务器上的 MineDeck 正在运行且网络畅通；云服务器还需在云厂商控制台的安全组中放行管理端口。" }));
         }
         card = cardShell({
           ic: "warn", tone: "danger", title: `无法连接到${name}`, sub, label: s.name,
@@ -1037,7 +1037,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
       default: {
         card = cardShell({
           ic: "warn", tone: "warn", title: `与${name}的连接已断开`, sub, label: s.name,
-          body: [h("p", { class: "cs-p", text: (st && st.message) || "现在没有连接，可以重试。" })],
+          body: [h("p", { class: "cs-p", text: (st && st.message) || "当前未连接，请重试。" })],
           acts: [back, cardBtn("重试", "pri", () => { if (live()) retryConnect(id, live); })],
         });
       }

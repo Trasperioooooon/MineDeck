@@ -166,16 +166,16 @@ func TestCloudRoutesErrors(t *testing.T) {
 	}
 	msg = cloudErrMsg(t, cloudReq(t, h, "PUT", "/api/cloud/servers/00000000",
 		`{"name":"x","method":"url","url":"https://example.com"}`, false), 404)
-	if !strings.Contains(msg, "没有这台云服务器") {
+	if !strings.Contains(msg, "未找到该云服务器") {
 		t.Fatalf("改不存在的应当回 404 找不到，实际 %q", msg)
 	}
 	msg = cloudErrMsg(t, cloudReq(t, h, "DELETE", "/api/cloud/servers/00000000", "", false), 404)
-	if !strings.Contains(msg, "没有这台云服务器") {
+	if !strings.Contains(msg, "未找到该云服务器") {
 		t.Fatalf("删不存在的应当回 404 找不到，实际 %q", msg)
 	}
 }
 
-// 局域网登录进来的设备调列表和连接路由都 403：云服务器只能在开服电脑的 MineDeck 窗口里管理。
+// 局域网登录进来的设备调列表和连接路由都 403：云服务器仅支持在开服电脑的 MineDeck 窗口中管理。
 // 先设上访问密码并允许局域网访问、让局域网设备登录拿到会话，不然会在网关层就被挡住、测不到操作层的提示。
 func TestCloudRoutesRefuseLAN(t *testing.T) {
 	h := newCloudWebServer(t)
@@ -240,7 +240,7 @@ func TestCloudRoutesRefuseLAN(t *testing.T) {
 		{"POST", "/api/cloud/servers/00000000/disconnect", ""},
 	} {
 		msg := cloudErrMsg(t, do(c.method, c.path, c.body), 403)
-		if !strings.Contains(msg, "云服务器只能在开服电脑的 MineDeck 窗口里管理") {
+		if !strings.Contains(msg, "云服务器仅支持在开服电脑的 MineDeck 窗口中管理") {
 			t.Errorf("%s %s 局域网调用应当回仅本机的提示，实际 %q", c.method, c.path, msg)
 		}
 	}

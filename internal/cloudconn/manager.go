@@ -82,7 +82,7 @@ func findServer(id string) (app.CloudServer, error) {
 }
 
 var (
-	errCanceled    = errors.New("这次连接已取消")
+	errCanceled    = errors.New("连接已取消")
 	errCert        = errors.New("证书指纹或连接目标与最近一次探测不符，请重新连接并核对")
 	errCredentials = errors.New("无法读写本机保存的云服务器凭据")
 )
@@ -118,11 +118,11 @@ func (m *Manager) ConnectWith(ctx context.Context, id string, in ConnectInput) (
 	switch s.Method {
 	case app.CloudMethodURL:
 		if in.SSHPassword != nil || in.KeyPassphrase != nil {
-			return State{}, errors.New("网址连法不接受 SSH 密码或私钥口令")
+			return State{}, errors.New("网址连接不支持 SSH 密码或私钥口令")
 		}
 	case app.CloudMethodSSH:
 		if in.Password != nil {
-			return State{}, errors.New("SSH 连法不接受网址访问密码")
+			return State{}, errors.New("SSH 连接不支持访问密码")
 		}
 	default:
 		return State{}, errors.New("不支持的云服务器连接方式")
@@ -188,7 +188,7 @@ func (m *Manager) Entry(id string) (string, error) {
 	}
 	c := m.active
 	if c == nil || c.id != id || c.relay == nil {
-		return "", errors.New("还没有连上这台云服务器")
+		return "", errors.New("尚未连接该云服务器")
 	}
 	if m.frameOK == nil || !m.frameOK() {
 		return "", errors.New("当前窗口不支持安全打开云服务器，请使用已启用来源过滤的 MineDeck 窗口")

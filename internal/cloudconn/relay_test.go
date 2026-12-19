@@ -147,7 +147,7 @@ func TestLeaveEntryAndSwitch(t *testing.T) {
 		}
 		return time.NewTimer(time.Hour)
 	}
-	if _, err := m.Entry(a); err == nil || !strings.Contains(err.Error(), "连上") {
+	if _, err := m.Entry(a); err == nil || !strings.Contains(err.Error(), "连接") {
 		t.Fatal("未连接应拒绝入口")
 	}
 	connect(t, m, a, testPassword, nil, Connected)

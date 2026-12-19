@@ -257,14 +257,14 @@ func TestSSHStalePastedLine(t *testing.T) {
 	stale := strings.Replace(r.line, "http://", "https://", 1)
 	store.Set(tokenKey(id), stale)
 	s := sshConnect(t, m, id, sshPasswordInput(), NeedToken)
-	if !strings.HasPrefix(s.Detail, "贴的地址用不了") {
-		t.Fatal("detail 应说明贴的地址用不了")
+	if !strings.HasPrefix(s.Detail, "粘贴的地址无法使用") {
+		t.Fatal("detail 应说明粘贴的地址无法使用")
 	}
 	checkStored(t, store, id, "token", "")
 
 	// 刚贴的那一行用不了：同样回到读不到令牌、不存
 	s, err := m.PasteToken(t.Context(), id, stale)
-	if err != nil || s.State != NeedToken || !strings.HasPrefix(s.Detail, "贴的地址用不了") {
+	if err != nil || s.State != NeedToken || !strings.HasPrefix(s.Detail, "粘贴的地址无法使用") {
 		t.Fatalf("刚贴的一行用不了也应回到读不到令牌，得到 %s（%T）", s.State, err)
 	}
 	checkStored(t, store, id, "token", "")
@@ -279,7 +279,7 @@ func TestSSHPastedHTTPToHTTPS(t *testing.T) {
 	store.Set(tokenKey(id), line)
 	ch := cloudEvents(id)
 	s := sshConnect(t, m, id, sshPasswordInput(), NeedToken)
-	if s.Detail != "贴的地址用不了：HTTP 400" || peer.Execs.Load() != 0 || peer.Forwards.Load() != 1 {
+	if s.Detail != "粘贴的地址无法使用：HTTP 400" || peer.Execs.Load() != 0 || peer.Forwards.Load() != 1 {
 		t.Fatal("旧 HTTP 地址访问 HTTPS 端口应在 HTTP 400 后提示重贴")
 	}
 	checkStored(t, store, id, "token", "")
@@ -305,7 +305,7 @@ func TestSSHWrongResponseOnlyClearsPastedLine(t *testing.T) {
 	}
 	store.Set(tokenKey(id), line)
 	s = sshConnect(t, m, id, sshPasswordInput(), NeedToken)
-	if s.Detail != "贴的地址用不了：HTTP 503" || peer.Execs.Load() != 1 || peer.Forwards.Load() != 2 {
+	if s.Detail != "粘贴的地址无法使用：HTTP 503" || peer.Execs.Load() != 1 || peer.Forwards.Load() != 2 {
 		t.Fatal("手贴地址收到 503 时应按非 200、401 的规矩提示重贴")
 	}
 	checkStored(t, store, id, "token", "")
