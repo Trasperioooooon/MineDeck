@@ -42,7 +42,7 @@ func newSSHRemote(t *testing.T, tls bool) *sshRemote {
 			return
 		}
 		if req.URL.Path == "/api/auth/me" {
-			io.WriteString(w, `{"local":true}`)
+			io.WriteString(w, `{"ok":true,"data":{"local":true}}`)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

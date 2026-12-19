@@ -121,26 +121,43 @@ func newDetailFilter(sec Secret) *detailFilter {
 	return f
 }
 
+// detailScanLimit 是清洗时最多看的字节数。超出的部分直接丢掉，不会出现在 detail 里，
+// 所以不用比对；比对范围之内每个起点都要看。
+const detailScanLimit = 16 << 10
+
 func (f *detailFilter) clean(raw string) string {
 	line := singleLine(raw)
-	// 通道拒绝原因可能比命令输出长得多。先消掉会缩短文本的 URL 等，
-	// 只匹配可能出现在展示范围内的起点，跨过截断位置的凭据也要隐藏。
-	line = sensitiveText.ReplaceAllString(line, "[已隐藏]")
+	if len(line) > detailScanLimit {
+		n := detailScanLimit
+		for n > 0 && !utf8.RuneStart(line[n]) {
+			n--
+		}
+		line = line[:n]
+	}
+	// 先在原文上比对凭据回显，再做正则替换：先替换的话，凭据里恰好有网址、32 位十六进制、
+	// password= 这类片段时会被正则改掉一半，整段比对失配，剩下那一半就留在 detail 里（12-19 Carbon 复审）
+	if f.echoes(line) {
+		return "[已隐藏]"
+	}
+	return limitDetail(sensitiveText.ReplaceAllString(line, "[已隐藏]"))
+}
+
+func (f *detailFilter) echoes(line string) bool {
 	if len(f.tags) == 0 || line == "" {
-		return limitDetail(line)
+		return false
 	}
 	data := []byte(line)
 	mac := hmac.New(sha256.New, f.key[:])
 	var sum [sha256.Size]byte
 	for _, tag := range f.tags {
 		n := tag.size
-		for i := 0; i < detailLimit*utf8.UTFMax && i+n <= len(data); i++ {
+		for i := 0; i+n <= len(data); i++ {
 			mac.Reset()
 			mac.Write(data[i : i+n])
 			if hmac.Equal(mac.Sum(sum[:0]), tag.digest) {
-				return "[已隐藏]"
+				return true
 			}
 		}
 	}
-	return limitDetail(line)
+	return false
 }

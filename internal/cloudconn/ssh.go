@@ -100,6 +100,8 @@ func (m *Manager) AcceptHostKey(ctx context.Context, id, hostKey string) (State,
 	if err := c.saveHostKey(hostKey); err != nil {
 		return State{}, err
 	}
+	// 用户亲手确认过，接下来算一次新的人工连接：之前静默重来用掉的那一次机会还给它（12-19 Carbon 复审）
+	c.retried = false
 	return m.dialSSHLocked(ctx, c)
 }
 
@@ -120,6 +122,7 @@ func (m *Manager) PasteToken(ctx context.Context, id, line string) (State, error
 	if m.secrets.Set(tokenKey(id), strings.TrimSpace(line)) != nil {
 		return State{}, errCredentials
 	}
+	c.retried = false // 同 AcceptHostKey：用户亲手贴的，算一次新的人工连接
 	return m.dialSSHLocked(ctx, c)
 }
 

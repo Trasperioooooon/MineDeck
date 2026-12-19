@@ -53,7 +53,8 @@ func testMineDeck(t *testing.T, https bool, h http.HandlerFunc) (LocalURL, strin
 }
 
 func TestCheck(t *testing.T) {
-	const success = `{"local":true,"another":1}`
+	// 真服务器的回答外面有一层 {"ok":true,"data":{...}}（internal/web 的 writeJSON）
+	const success = `{"ok":true,"data":{"authMode":"token","local":true,"https":false}}`
 	for _, tc := range []struct {
 		name   string
 		https  bool
@@ -67,9 +68,12 @@ func TestCheck(t *testing.T) {
 		{"redirect", false, 302, success, false},
 		{"unavailable", false, 503, testToken, false},
 		{"no-content", false, 204, "", false},
-		{"not-local", false, 200, `{"local":false}`, false},
-		{"wrong-case", false, 200, `{"Local":true}`, false},
-		{"wrong-type", false, 200, `{"local":"true"}`, false},
+		{"not-local", false, 200, `{"ok":true,"data":{"local":false}}`, false},
+		{"wrong-case", false, 200, `{"ok":true,"data":{"Local":true}}`, false},
+		{"wrong-type", false, 200, `{"ok":true,"data":{"local":"true"}}`, false},
+		{"no-envelope", false, 200, `{"local":true}`, false},
+		{"not-ok", false, 200, `{"ok":false,"data":{"local":true}}`, false},
+		{"session-identity", false, 200, `{"ok":true,"data":{"authMode":"session","local":false}}`, false},
 		{"invalid-json", false, 200, "unexpected", false},
 		{"trailing", false, 200, success + success, false},
 		{"large", false, 200, success + strings.Repeat(" ", 65536), false},

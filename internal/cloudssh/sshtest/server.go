@@ -34,6 +34,7 @@ type ExecResult struct {
 	Stdout, Stderr string
 	Code           uint32
 	Hang           bool
+	Drop           bool // 接受 exec 后直接断开整条 SSH 连接（模拟读令牌时断网）
 }
 
 type Options struct {
@@ -47,6 +48,8 @@ type Options struct {
 	Questions       []string
 	Echo            []bool
 	SecondRound     bool
+	InfoBefore      int // 密码提问之前先发几次不带问题的信息请求（OpenSSH 配 PAM 时会有）
+	InfoAfter       int // 密码答对以后再发几次不带问题的信息请求
 	Commands        map[string]ExecResult
 	Target          string
 	Reject          ssh.RejectionReason
@@ -155,6 +158,18 @@ func New(t *testing.T, o Options) *Server {
 	if o.Keyboard != "" {
 		s.cfg.KeyboardInteractiveCallback = func(_ ssh.ConnMetadata, ask ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
 			s.Interactive.Add(1)
+			info := func(n int) error {
+				for range n {
+					answers, err := ask("", "信息", nil, nil)
+					if err != nil || len(answers) != 0 {
+						return denied
+					}
+				}
+				return nil
+			}
+			if info(o.InfoBefore) != nil {
+				return nil, denied
+			}
 			for round := 0; round == 0 || (round == 1 && o.SecondRound); round++ {
 				answers, err := ask("", "", o.Questions, o.Echo)
 				if err != nil {
@@ -164,6 +179,9 @@ func New(t *testing.T, o Options) *Server {
 				if len(answers) != 1 || answers[0] != o.Keyboard {
 					return nil, denied
 				}
+			}
+			if info(o.InfoAfter) != nil {
+				return nil, denied
 			}
 			return nil, nil
 		}
@@ -238,7 +256,7 @@ func (s *Server) serve(raw net.Conn) {
 		s.wg.Go(func() {
 			switch ch.ChannelType() {
 			case "session":
-				s.exec(ch, conn.User())
+				s.exec(ch, conn)
 			case "direct-tcpip":
 				s.forward(ch)
 			default:
@@ -249,7 +267,8 @@ func (s *Server) serve(raw net.Conn) {
 	}
 }
 
-func (s *Server) exec(in ssh.NewChannel, user string) {
+func (s *Server) exec(in ssh.NewChannel, conn *ssh.ServerConn) {
+	user := conn.User()
 	ch, requests, err := in.Accept()
 	if err != nil {
 		return
@@ -277,6 +296,10 @@ func (s *Server) exec(in ssh.NewChannel, user string) {
 		}
 		s.Execs.Add(1)
 		r.Reply(true, nil)
+		if out.Drop {
+			conn.Close()
+			return
+		}
 		io.WriteString(ch.Stderr(), out.Stderr)
 		io.WriteString(ch, out.Stdout)
 		if out.Hang {

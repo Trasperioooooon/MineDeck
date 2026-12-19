@@ -386,7 +386,7 @@ func TestCloudSSHRoutes(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		io.WriteString(w, `{"local":true}`)
+		io.WriteString(w, `{"ok":true,"data":{"local":true}}`)
 	}))
 	t.Cleanup(remote.Close)
 	line := remote.URL + "/next/#token=" + token
