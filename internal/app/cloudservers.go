@@ -125,9 +125,10 @@ func UpdateCloudServer(id string, in CloudServerInput) (CloudServer, error) {
 		// 指纹只在连法没变、而且连的还是同一台机器（主机名和端口都没变）时留着；换了连法两种都不留（v 里本来就是空）
 		if old.Method == v.Method {
 			if v.Method == CloudMethodURL {
-				v.CertFingerprint = old.CertFingerprint
-				if cloudHostPort(old.URL) != cloudHostPort(v.URL) {
-					v.CertFingerprint = ""
+				oldHost, oldPort, oldOK := cloudURLHostPort(old.URL)
+				newHost, newPort, newOK := cloudURLHostPort(v.URL)
+				if oldOK && newOK && oldHost == newHost && oldPort == newPort {
+					v.CertFingerprint = old.CertFingerprint
 				}
 			} else {
 				v.SSHHostKey = old.SSHHostKey
@@ -233,39 +234,66 @@ func normCloudURL(raw string) (string, error) {
 	if p.User != nil {
 		return "", errors.New("地址里不能带用户名和密码")
 	}
-	if p.RawQuery != "" || p.ForceQuery || p.Fragment != "" {
+	if p.RawQuery != "" || p.ForceQuery || p.Fragment != "" || strings.Contains(u, "#") {
 		return "", errors.New("地址里不能带查询参数（? 后面的）或片段（# 后面的）")
 	}
 	if p.Path != "" && p.Path != "/" {
 		return "", errors.New("地址里不能带路径，只写到主机名（可带端口）")
 	}
-	host := strings.ToLower(p.Hostname())
-	if strings.Contains(host, ":") { // IPv6 字面量，存的时候带方括号
-		host = "[" + host + "]"
+	rawHost := strings.ToLower(p.Hostname())
+	var host string
+	if strings.HasPrefix(p.Host, "[") {
+		if ip := net.ParseIP(rawHost); ip == nil || !strings.Contains(rawHost, ":") {
+			return "", errors.New("地址里的主机名写法不对，写成 https://主机名:端口 这样")
+		}
+		host = "[" + rawHost + "]"
+	} else {
+		if !isValidCloudHost(rawHost) || strings.Contains(rawHost, ":") {
+			return "", errors.New("地址里的主机名写法不对，写成 https://主机名:端口 这样")
+		}
+		host = rawHost
+	}
+	if strings.HasSuffix(p.Host, ":") {
+		return "", errors.New("地址里的端口要是 1 到 65535")
 	}
 	if port := p.Port(); port != "" {
-		n, aerr := strconv.Atoi(port)
-		if aerr != nil || n < 1 || n > 65535 {
+		n, ok := parseCloudPort(port)
+		if !ok {
 			return "", errors.New("地址里的端口要是 1 到 65535")
 		}
 		if !((scheme == "http" && n == 80) || (scheme == "https" && n == 443)) { // 和 scheme 默认值一样的端口去掉
-			host += ":" + port
+			host += ":" + strconv.Itoa(n)
 		}
 	}
 	return scheme + "://" + host, nil
 }
 
-// cloudHostPort 取存着的网址的「主机名:端口」（没有端口就不带冒号），修改时比它决定要不要清掉记下的证书指纹。
-func cloudHostPort(normURL string) string {
+// cloudURLHostPort 取存着的网址的规范化主机名和数值端口（缺省按协议补 80 / 443），
+// 修改时分别比较主机和端口，避免默认端口变化或 IPv6 与端口拼接冲突导致误留旧证书指纹。
+func cloudURLHostPort(normURL string) (host string, port int, ok bool) {
 	p, err := url.Parse(normURL)
 	if err != nil {
-		return normURL
+		return "", 0, false
 	}
-	h := strings.ToLower(p.Hostname())
-	if port := p.Port(); port != "" {
-		h += ":" + port
+	host = strings.ToLower(p.Hostname())
+	if host == "" {
+		return "", 0, false
 	}
-	return h
+	if rawPort := p.Port(); rawPort != "" {
+		n, valid := parseCloudPort(rawPort)
+		if !valid {
+			return "", 0, false
+		}
+		return host, n, true
+	}
+	switch strings.ToLower(p.Scheme) {
+	case "http":
+		return host, 80, true
+	case "https":
+		return host, 443, true
+	default:
+		return "", 0, false
+	}
 }
 
 // validCloudSSH 校验 SSH 连法的几个键，返回规范化后的值（端口没填（0）按 22 存）。
@@ -310,7 +338,7 @@ func validCloudSSH(in CloudServerInput) (host string, port int, user, auth, keyP
 	return host, port, user, auth, keyPath, nil
 }
 
-// normPublicAddr 校验联机页公网地址的手动覆盖：可空；不空时只收主机名或 IP（可带 :端口），
+// normPublicAddr 校验联机页公网地址的手动覆盖：可空；不空时只收主机名或 IP（可带 :端口，IPv6 带端口写成 [IPv6]:端口），
 // 不能带 scheme、路径和空白。存修剪首尾空白后的原样。
 func normPublicAddr(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
@@ -320,22 +348,88 @@ func normPublicAddr(raw string) (string, error) {
 	if hasSpace(s) || strings.ContainsAny(s, "/\\@") {
 		return "", errors.New("公网地址只写主机名或 IP（可带 :端口），不要带协议、路径和空白")
 	}
-	if net.ParseIP(s) == nil {
-		// 不是 IP 字面量：允许「主机名:端口"这一种写法，端口要是数字
-		if i := strings.LastIndex(s, ":"); i >= 0 {
-			host, port := s[:i], s[i+1:]
-			if host == "" || port == "" || strings.Contains(host, ":") {
-				return "", errors.New("公网地址的写法不对，写成 主机名 或 主机名:端口 这样")
+	if net.ParseIP(s) != nil {
+		return s, nil
+	}
+	if strings.Contains(s, ":") {
+		host, port, err := net.SplitHostPort(s)
+		if err != nil {
+			return "", errors.New("公网地址的写法不对，写成 主机名、IP、主机名:端口 或 [IPv6]:端口 这样")
+		}
+		if strings.HasPrefix(s, "[") {
+			if ip := net.ParseIP(host); ip == nil || !strings.Contains(host, ":") {
+				return "", errors.New("公网地址的写法不对，方括号里只写 IPv6 地址")
 			}
-			if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-				return "", errors.New("公网地址里的端口要是 1 到 65535")
+		} else if !isValidCloudHost(host) || strings.Contains(host, ":") {
+			return "", errors.New("公网地址的主机名或 IP 写法不对")
+		}
+		if _, ok := parseCloudPort(port); !ok {
+			return "", errors.New("公网地址里的端口要是 1 到 65535")
+		}
+		return s, nil
+	}
+	if !isValidCloudHost(s) {
+		return "", errors.New("公网地址只写主机名或 IP（可带 :端口），不要带协议、路径、查询和无效字符")
+	}
+	return s, nil
+}
+
+// isValidCloudHost 判断 s 是否为合法 IP 字面量或主机名（不含端口和方括号）。
+func isValidCloudHost(s string) bool {
+	if s == "" {
+		return false
+	}
+	if net.ParseIP(s) != nil {
+		return true
+	}
+	return isValidCloudHostname(s)
+}
+
+// isValidCloudHostname 校验非 IP 主机名：总长 1–253，每段 1–63 且只含 ASCII 字母、数字、连字符和下划线，
+// 不能以连字符开头或结尾，末段不能全为数字（拦住 999.999.999.999 这类无效 IPv4）。
+func isValidCloudHostname(s string) bool {
+	if s == "" || len(s) > 253 {
+		return false
+	}
+	labels := strings.Split(s, ".")
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 {
+			return false
+		}
+		if label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+				return false
 			}
 		}
 	}
-	if strings.ContainsAny(s, "[]") {
-		return "", errors.New("公网地址里的 IPv6 直接写、不带方括号")
+	last := labels[len(labels)-1]
+	for i := 0; i < len(last); i++ {
+		if last[i] < '0' || last[i] > '9' {
+			return true
+		}
 	}
-	return s, nil
+	return false
+}
+
+// parseCloudPort 校验纯数字端口号（1 到 65535），不收正负号等写法。
+func parseCloudPort(s string) (int, bool) {
+	if s == "" {
+		return 0, false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 || n > 65535 {
+		return 0, false
+	}
+	return n, true
 }
 
 // newCloudServerID 生成 8 位小写十六进制的 id（crypto/rand），不与已有的重。

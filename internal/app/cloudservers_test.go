@@ -46,6 +46,12 @@ func TestCloudServerAddValidate(t *testing.T) {
 		{"网址不能带查询", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com/?a=1"}, "查询", nil},
 		{"网址不能光带问号", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com?"}, "查询", nil},
 		{"网址不能带片段", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com/#f"}, "片段", nil},
+		{"网址不能光带井号", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com/#"}, "片段", nil},
+		{"网址不能带空标签主机名", CloudServerInput{Name: "x", Method: "url", URL: "https://mc..example.com"}, "主机名", nil},
+		{"网址不能带非法连字符主机名", CloudServerInput{Name: "x", Method: "url", URL: "https://-bad.example.com"}, "主机名", nil},
+		{"网址不能带无效 IPv4 主机名", CloudServerInput{Name: "x", Method: "url", URL: "https://999.999.999.999"}, "主机名", nil},
+		{"网址不能带空端口冒号", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com:/"}, "端口", nil},
+		{"网址不能带无效 IPv6 主机名", CloudServerInput{Name: "x", Method: "url", URL: "https://[not-ipv6]:27333"}, "地址", nil},
 		{"网址不能带路径", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com/path"}, "路径", nil},
 		{"网址路径只允许斜杠", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com//"}, "路径", nil},
 		{"网址端口要 1 到 65535", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com:0/"}, "端口", nil},
@@ -134,6 +140,19 @@ func TestCloudServerAddValidate(t *testing.T) {
 		}},
 		{"公网地址带端口可过", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com", PublicAddr: "203.0.113.10:27333"}, "", nil},
 		{"公网地址 IPv6 可过", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com", PublicAddr: "2001:db8::1"}, "", nil},
+		{"公网地址带端口的 IPv6 可过", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com", PublicAddr: "[2001:db8::1]:25565"}, "", func(t *testing.T, s CloudServer) {
+			if s.PublicAddr != "[2001:db8::1]:25565" {
+				t.Fatalf("带端口的 IPv6 公网地址应当原样存，实际 %q", s.PublicAddr)
+			}
+		}},
+		{"公网地址不能带查询参数", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com", PublicAddr: "mc.example.com?join=1"}, "公网地址", nil},
+		{"公网地址不能带片段", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com", PublicAddr: "mc.example.com#frag"}, "公网地址", nil},
+		{"公网地址不能带空标签主机名", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com", PublicAddr: "mc..example.com"}, "公网地址", nil},
+		{"公网地址不能带无效 IPv4", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com", PublicAddr: "999.999.999.999"}, "公网地址", nil},
+		{"公网地址端口不能带加号", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com", PublicAddr: "mc.example.com:+25565"}, "端口", nil},
+		{"公网地址方括号里只能写 IPv6", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com", PublicAddr: "[example.com]:25565"}, "公网地址", nil},
+		{"公网地址带方括号的 IPv6 不带端口不行", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com", PublicAddr: "[2001:db8::1]"}, "公网地址", nil},
+		{"公网地址带端口的 IPv6 端口越界不行", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com", PublicAddr: "[2001:db8::1]:99999"}, "端口", nil},
 		{"公网地址不能带 scheme", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com", PublicAddr: "https://mc.example.com"}, "公网地址", nil},
 		{"公网地址不能带路径", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com", PublicAddr: "mc.example.com/x"}, "公网地址", nil},
 		{"公网地址不能含空白", CloudServerInput{Name: "x", Method: "url", URL: "https://example.com", PublicAddr: "mc .example.com"}, "公网地址", nil},
@@ -296,6 +315,39 @@ func TestCloudServerUpdateClearsFingerprint(t *testing.T) {
 	}
 	if up.CertFingerprint != "AA:BB" {
 		t.Fatalf("规范化后主机端口没变不应当清指纹，实际 %q", up.CertFingerprint)
+	}
+	// 默认端口（https 省略 443）：显式写 443 不清，换协议（实际端口从 443 变 80）要清
+	defSrv, err := AddCloudServer(CloudServerInput{Name: "默认端口服", Method: "url", URL: "https://example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setFP(defSrv.ID, "CC:DD", "")
+	up, err = UpdateCloudServer(defSrv.ID, CloudServerInput{Name: "默认端口服", Method: "url", URL: "https://Example.COM:443/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up.CertFingerprint != "CC:DD" {
+		t.Fatalf("同主机同默认端口 443 不应当清证书指纹，实际 %q", up.CertFingerprint)
+	}
+	up, err = UpdateCloudServer(defSrv.ID, CloudServerInput{Name: "默认端口服", Method: "url", URL: "http://example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up.CertFingerprint != "" {
+		t.Fatalf("https://example.com 改成 http://example.com 端口从 443 变 80，应当清证书指纹，实际 %q", up.CertFingerprint)
+	}
+	// IPv6 主机和端口都变了但字符串拼出来一样（[2001:db8::1]:8443 → [2001:db8::1:8443]）：必须清指纹
+	v6Srv, err := AddCloudServer(CloudServerInput{Name: "IPv6服", Method: "url", URL: "https://[2001:db8::1]:8443"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setFP(v6Srv.ID, "EE:FF", "")
+	up, err = UpdateCloudServer(v6Srv.ID, CloudServerInput{Name: "IPv6服", Method: "url", URL: "https://[2001:db8::1:8443]"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up.CertFingerprint != "" {
+		t.Fatalf("IPv6 主机和端口都变了应当清证书指纹，实际 %q", up.CertFingerprint)
 	}
 
 	// SSH 连法：改用户名不清，改主机或端口清

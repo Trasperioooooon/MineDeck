@@ -19,6 +19,7 @@ import (
 // newCloudWebServer 临时程序目录，路由和 main 一样拼起来（不带实例和隧道，云服务器用不到它们）。
 func newCloudWebServer(t *testing.T) http.Handler {
 	t.Helper()
+	t.Cleanup(app.SetLinuxHeadlessForTest(false))
 	oldBase, oldKeyDir := app.Base, secret.KeyDir()
 	t.Cleanup(func() {
 		app.Base = oldBase
@@ -225,5 +226,26 @@ func TestCloudRoutesRefuseLAN(t *testing.T) {
 	}
 	if n := len(app.ListCloudServers()); n != 0 {
 		t.Fatalf("被拒的调用不应当改到列表，实际有 %d 台", n)
+	}
+
+	// 本机添一台网址服（带空 sshAuth，模拟直接序列化 CloudServerInput）并修改，已登录的局域网会话查 /api/ops/log 不能看到云服务器信息
+	addData := cloudData(t, cloudReq(t, h, "POST", "/api/cloud/servers",
+		`{"name":"东京","method":"url","url":"https://vps.example.com:27333","sshAuth":""}`, false))
+	addedID := addData["server"].(map[string]any)["id"].(string)
+	cloudData(t, cloudReq(t, h, "PUT", "/api/cloud/servers/"+addedID,
+		`{"name":"东京2","method":"url","url":"https://vps2.example.com:27333","sshAuth":""}`, false))
+	logRec := do("GET", "/api/ops/log?op=cloud.servers.", "")
+	if logRec.Code != 200 {
+		t.Fatalf("局域网查操作记录应当 200，实际 HTTP %d %s", logRec.Code, logRec.Body)
+	}
+	var logResp struct {
+		OK   bool             `json:"ok"`
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(logRec.Body.Bytes(), &logResp); err != nil || !logResp.OK {
+		t.Fatalf("操作记录响应格式不对：%s", logRec.Body)
+	}
+	if len(logResp.Data) != 0 {
+		t.Fatalf("局域网查操作记录不应当读到云服务器信息，实际 %d 条：%s", len(logResp.Data), logRec.Body)
 	}
 }

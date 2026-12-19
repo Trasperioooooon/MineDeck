@@ -1,6 +1,8 @@
 package catalog
 
 import (
+	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -68,6 +70,7 @@ func TestCloudOpsLinuxHeadless(t *testing.T) {
 // publicConfig 里不管调用方是谁都把 CloudServers 抹成 nil：app.info 下发的 config 里没有 cloudServers 这个键，
 // 界面读列表只走 cloud.servers.list。
 func TestCloudOpsPublicConfigHidesList(t *testing.T) {
+	t.Cleanup(app.SetLinuxHeadlessForTest(false))
 	reg, _ := newCatalog(t)
 	if _, err := fmDo(t, reg, cloudHuman, "cloud.servers.add", map[string]any{
 		"name": "VPS 东京", "method": "url", "url": "https://example.com",
@@ -98,6 +101,7 @@ func TestCloudOpsPublicConfigHidesList(t *testing.T) {
 // PUT /api/config（app.config.set）不收 cloudServers 这个键：照 lanFilesRead 被挡掉的办法做——
 // configPatch 里根本没有这个键，传了也被忽略，改不到列表。
 func TestCloudOpsConfigSetIgnoresCloudServers(t *testing.T) {
+	t.Cleanup(app.SetLinuxHeadlessForTest(false))
 	reg, _ := newCatalog(t)
 	if _, err := fmDo(t, reg, cloudHuman, "cloud.servers.add", map[string]any{
 		"name": "原名字", "method": "url", "url": "https://example.com",
@@ -120,6 +124,7 @@ func TestCloudOpsConfigSetIgnoresCloudServers(t *testing.T) {
 
 // 四个操作走通一遍：加、列、改、删，响应的形状和状态码；校验失败回 400，找不到回 404。
 func TestCloudOpsCRUD(t *testing.T) {
+	t.Cleanup(app.SetLinuxHeadlessForTest(false))
 	reg, _ := newCatalog(t)
 	// 一开始列表是空数组（不是 null）
 	res, err := fmDo(t, reg, cloudHuman, "cloud.servers.list", map[string]any{})
@@ -194,4 +199,74 @@ func TestCloudOpsCRUD(t *testing.T) {
 	if s := res["servers"].([]any); len(s) != 0 {
 		t.Fatalf("删完列表应当是空的，实际 %v", res)
 	}
+}
+
+// 增删改不写操作记录：局域网会话查 ops.log 看不到云服务器名称、管理地址或本机私钥路径（含失败调用）。
+func TestCloudOpsNoLogLeakToLAN(t *testing.T) {
+	t.Cleanup(app.SetLinuxHeadlessForTest(false))
+	reg, _ := newCatalog(t)
+	absKey, err := filepath.Abs(filepath.Join("somewhere", "id_ed25519"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := fmDo(t, reg, cloudHuman, "cloud.servers.add", map[string]any{
+		"name": "东京", "method": "url", "url": "https://vps.example.com:27333",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := res["server"].(map[string]any)["id"].(string)
+	if _, err := fmDo(t, reg, cloudHuman, "cloud.servers.add", map[string]any{
+		"name": "大阪SSH", "method": "ssh", "sshHost": "203.0.113.10", "sshUser": "ops", "sshAuth": "key", "sshKeyPath": absKey,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 校验失败的调用也不能把原始输入留进操作记录
+	_, _ = fmDo(t, reg, cloudHuman, "cloud.servers.add", map[string]any{
+		"name": "坏地址", "method": "url", "url": "https://user:secret@vps.example.com:27333",
+	})
+	if _, err := fmDo(t, reg, cloudHuman, "cloud.servers.update", map[string]any{
+		"id": id, "name": "东京新名", "method": "url", "url": "https://vps2.example.com:27333",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmDo(t, reg, cloudHuman, "cloud.servers.delete", map[string]any{"id": id}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := reg.Do(context.Background(), cloudLAN, "ops.log", ops.ArgsOf(map[string]any{"op": "cloud.servers."}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs, ok := raw.([]ops.Record)
+	if !ok {
+		t.Fatalf("ops.log 应当返回 []ops.Record，实际 %T", raw)
+	}
+	if len(recs) != 0 {
+		t.Fatalf("云服务器操作不应当写进操作记录，局域网读到了 %d 条：%+v", len(recs), recs)
+	}
+}
+
+// 网址连法传空的 SSH 认证字段（如直接序列化 CloudServerInput）：增和改都应当能保存，SSH 连法仍严格校验 sshAuth。
+func TestCloudOpsURLAcceptsEmptySSHAuth(t *testing.T) {
+	t.Cleanup(app.SetLinuxHeadlessForTest(false))
+	reg, _ := newCatalog(t)
+	res, err := fmDo(t, reg, cloudHuman, "cloud.servers.add", map[string]any{
+		"name": "甲", "method": "url", "url": "https://example.com",
+		"sshHost": "", "sshPort": 0, "sshUser": "", "sshAuth": "", "sshKeyPath": "",
+	})
+	if err != nil {
+		t.Fatalf("网址连法带空 sshAuth 应当能添加：%v", err)
+	}
+	id := res["server"].(map[string]any)["id"].(string)
+	if _, err := fmDo(t, reg, cloudHuman, "cloud.servers.update", map[string]any{
+		"id": id, "name": "甲", "method": "url", "url": "https://example.org",
+		"sshHost": "", "sshPort": 0, "sshUser": "", "sshAuth": "", "sshKeyPath": "",
+	}); err != nil {
+		t.Fatalf("网址连法带空 sshAuth 应当能修改：%v", err)
+	}
+	// SSH 连法下空 sshAuth 或非法值仍回 400
+	_, err = fmDo(t, reg, cloudHuman, "cloud.servers.add", map[string]any{
+		"name": "乙", "method": "ssh", "sshHost": "192.0.2.10", "sshUser": "root", "sshAuth": "",
+	})
+	fmWant(t, "SSH 连法空 sshAuth", err, 400, "认证方式")
 }
