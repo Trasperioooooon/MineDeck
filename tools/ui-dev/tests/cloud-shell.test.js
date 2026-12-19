@@ -1,7 +1,7 @@
 // 云服务器外壳（标题栏切换胶囊、标题栏下面的框与连接状态卡，js/shell/cloud.js；草图 design-system/redesign/cloud.js）：
 // 胶囊的出现条件、切台流程与各状态卡、连上以后的框与 sandbox、本机页面藏起来不销毁、框里 minedeck:open-url 消息、
-// 切回本机与 leave、状态轮询、设置里每行的「连接 / 切换」键。仿真接口见 server.js 的 cloudHandler 那一段。
-// 用例名都带「云服务器外壳」，跑法：node tests/run.js 云服务器外壳
+// 切回本机与 leave、状态轮询、设置里每行的「连接 / 切换」键、SSH 连法的九种状态卡（契约 docs/计划/2026-12-19-云服务器SSH连法-契约.md）。
+// 仿真接口见 server.js 的 cloudHandler 那一段。用例名都带「云服务器外壳」，跑法：node tests/run.js 云服务器外壳
 "use strict";
 
 const ready = page => page.waitForSelector("#pages > .pg", { state: "attached" });
@@ -12,6 +12,7 @@ const SERVERS = [
   { id: "e5f6a7b8", name: "杭州 VPS", method: "ssh", sshHost: "198.51.100.24", sshPort: 22, sshUser: "ubuntu", sshAuth: "key", sshKeyPath: "C:\\Users\\you\\.ssh\\id_ed25519", rememberPassword: true },
 ];
 const TOKYO = "a1b2c3d4";
+const HZ = "e5f6a7b8"; // 杭州 VPS（SSH 连法）
 
 // 指纹展示：大写、两位一组冒号分隔、分两行（同 cloud.js 的 fmtFingerprint）
 const fmtFP = fp => {
@@ -510,5 +511,327 @@ module.exports = {
     await page.click('.cs-card .k-btn:has-text("重试")');
     await page.waitForSelector(".cs-iframe");
     t.eq(t.mock.state.cloudOps.filter(o => o.op === "connect").length, before + 1, "重试又连了一次");
+  },
+
+  // ---- SSH 连法的状态卡（契约 docs/计划/2026-12-19-云服务器SSH连法-契约.md，仿真见 server.js 的 cloudSSHNext）----
+
+  "云服务器外壳：SSH 连接中卡文案换成建立 SSH 连接、读取本机令牌": async t => {
+    await t.state({ cloudConn: { [HZ]: { connect: "connecting" } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "杭州 VPS");
+    await t.until(async () => (await cardTitle(page)) === "正在连接「杭州 VPS」", "连接中卡出现");
+    t.ok((await page.textContent(".cs-card-body")).includes("正在建立 SSH 连接、读取本机令牌并打开管理页，请稍候。"), "SSH 连法的连接中文案");
+  },
+
+  "云服务器外壳：SSH 主机密钥核对卡（指纹原样显示、查看命令按类型带复制键、「指纹一致，继续」调 hostkey）": async t => {
+    const SEEN = "ssh-ed25519 SHA256:AbCdEf0123456789AbCdEf0123456789AbCdEf0123456789Ab";
+    await t.state({ cloudConn: { [HZ]: { hostKey: "new", seenHostKey: SEEN } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "杭州 VPS");
+    await t.until(async () => (await cardTitle(page)) === "核对「杭州 VPS」的主机密钥", "主机密钥核对卡出现");
+    // 等用户拿主意：胶囊的状态点是黄的
+    t.ok(await page.evaluate(() => document.querySelector(".cs-pill .cs-dot").classList.contains("warm")), "状态点是黄色");
+    // 指纹原样显示：不转大写、不加冒号；查看命令按 ssh-ed25519 给，带复制键
+    const codes = await page.$$eval(".cs-card .cs-code", els => els.map(e => e.textContent));
+    t.eq(codes[0], SEEN, "指纹原样显示（等宽、可换行，不转大写不加冒号）");
+    t.eq(codes[1], "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub", "查看命令按 ssh-ed25519 给");
+    t.eq(await page.$$eval(".cs-card .cs-copy-row .k-btn-ico", els => els.length), 1, "命令旁有复制键");
+    // 点「指纹一致，继续」→ 调 hostkey，传原样的 seenHostKey → 连上装框
+    await page.click('.cs-card-acts .k-btn:has-text("指纹一致，继续")');
+    await page.waitForSelector(".cs-iframe");
+    const op = t.mock.state.cloudOps.find(o => o.op === "hostkey");
+    t.eq(op && op.hostKey, SEEN, "hostkey 传原样的 seenHostKey");
+  },
+
+  "云服务器外壳：SSH 主机密钥变了卡（新旧对照、说明写重装系统、「仍然信任」危险键、默认焦点在「切回本机」)": async t => {
+    const OLD = "ssh-rsa SHA256:OldSavedHostKeyFingerprint1111111111111111111111111";
+    const NEW = "ecdsa-sha2-nistp256 SHA256:NewSeenHostKeyFingerprint2222222222222222222222222";
+    await t.state({ cloudConn: { [HZ]: { hostKey: "changed", seenHostKey: NEW, savedHostKey: OLD } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "杭州 VPS");
+    await t.until(async () => (await cardTitle(page)) === "「杭州 VPS」的主机密钥已变更", "主机密钥变了卡出现");
+    const codes = await page.$$eval(".cs-card .cs-code", els => els.map(e => e.textContent));
+    t.eq(codes, [OLD, NEW, "ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub"], "上次记录、本次原样对照，查看命令按 ecdsa 类型给");
+    t.ok((await page.textContent(".cs-card-body")).includes("若服务器刚重装过系统，这是正常的；否则可能有人冒充这台服务器"), "说明里写重装系统那句");
+    t.eq(await page.evaluate(() => document.activeElement && document.activeElement.textContent), "切回本机", "默认焦点落在「切回本机」");
+    const dgr = await page.evaluate(() => {
+      const b = [...document.querySelectorAll(".cs-card-acts .k-btn")].find(x => x.textContent === "仍然信任");
+      return b ? b.className : "";
+    });
+    t.ok(dgr.includes("k-btn-dgr"), "「仍然信任」是危险键");
+    await page.click('.cs-card-acts .k-btn:has-text("仍然信任")');
+    await page.waitForSelector(".cs-iframe");
+    t.eq(t.mock.state.cloudOps.filter(o => o.op === "hostkey").length, 1, "调了一次 hostkey");
+  },
+
+  "云服务器外壳：SSH 要密码卡（标签与记住开关、空输入拦下、输错进认证失败、输对连上且不带 password 键）": async t => {
+    await t.state({
+      cloudServers: [SERVERS[0], { ...SERVERS[1], sshAuth: "password" }],
+      cloudConn: { [HZ]: { sshPassword: "ssh-pw-123", detail: "Permission denied (publickey,password)." } },
+    });
+    const page = await openWithPill(t);
+    // 抓 connect 的请求体，断言带了哪个键、没带 password
+    const bodies = [];
+    await page.route("**/api/cloud/servers/*/connect", route => { bodies.push(route.request().postDataJSON()); return route.continue(); });
+    await pickFromMenu(page, "杭州 VPS");
+    await t.until(async () => (await cardTitle(page)) === "登录「杭州 VPS」", "要 SSH 密码的卡出现");
+    t.eq(await page.textContent(".cs-card .cs-lb"), "SSH 密码", "标签是「SSH 密码」");
+    t.eq(await page.textContent(".cs-card .k-sw-lbl"), "记住 SSH 密码", "开关是「记住 SSH 密码」");
+    t.eq(await page.getAttribute(".cs-card .k-sw", "data-tip"), "存 SSH 密码等于在这台电脑上存了这台服务器的钥匙", "开关旁悬停提醒");
+    // 空输入点「连接」被前端拦下，不发请求
+    const n0 = t.mock.state.cloudOps.filter(o => o.op === "connect").length;
+    await page.click('.cs-card-acts .k-btn:has-text("连接")', { force: true });
+    await page.waitForTimeout(250);
+    t.eq(t.mock.state.cloudOps.filter(o => o.op === "connect").length, n0, "密码为空时不发连接请求");
+    // 输错 → sshAuthFailed（密码法这张卡带密码框可以重输）
+    await page.fill(".cs-card .cs-in", "wrong-pw");
+    await page.click('.cs-card-acts .k-btn:has-text("连接")');
+    await t.until(async () => (await cardTitle(page)) === "「杭州 VPS」的 SSH 认证失败", "输错进认证失败卡");
+    t.ok((await page.textContent(".cs-card-body")).includes("用户名或 SSH 密码不正确。"), "密码法的说明");
+    t.ok(await page.evaluate(() => !!document.querySelector(".cs-card .cs-in")), "密码法带密码框重输");
+    // 输对 → 连上装框
+    await page.fill(".cs-card .cs-in", "ssh-pw-123");
+    await page.click('.cs-card-acts .k-btn:has-text("连接")');
+    await page.waitForSelector(".cs-iframe");
+    const last = bodies[bodies.length - 1];
+    t.eq(last.sshPassword, "ssh-pw-123", "提交带 sshPassword 键");
+    t.eq(last.remember, true, "提交带 remember");
+    // 每一次请求都查（空体建连、输错、重输），不只看最后一次
+    t.eq(bodies.length, 3, "建连、输错、输对一共三次 connect");
+    t.eq(bodies[1].sshPassword, "wrong-pw", "输错那次带的是输错的密码");
+    for (const [i, b] of bodies.entries()) t.ok(!("password" in (b || {})) && !("keyPassphrase" in (b || {})), `第 ${i + 1} 次 SSH 请求不带 password、keyPassphrase 键`);
+    const op = t.mock.state.cloudOps.filter(o => o.op === "connect").pop();
+    t.eq(op.hasSSHPassword, true, "操作记录记 hasSSHPassword 布尔值");
+    t.ok(!("hasPassword" in op), "SSH 的操作记录不记 hasPassword");
+  },
+
+  "云服务器外壳：SSH 私钥口令卡（副标题写文件名、输错标红写「口令不正确」、输对连上带 keyPassphrase）": async t => {
+    await t.state({ cloudConn: { [HZ]: { keyPassphrase: "key-pw-123" } } });
+    const page = await openWithPill(t);
+    const bodies = [];
+    await page.route("**/api/cloud/servers/*/connect", route => { bodies.push(route.request().postDataJSON()); return route.continue(); });
+    await pickFromMenu(page, "杭州 VPS");
+    await t.until(async () => (await cardTitle(page)) === "输入私钥口令", "要口令的卡出现");
+    t.eq(await page.textContent(".cs-card .cs-card-sub"), "id_ed25519", "副标题写私钥的文件名");
+    t.eq(await page.textContent(".cs-card .cs-lb"), "私钥口令", "标签是「私钥口令」");
+    t.eq(await page.textContent(".cs-card .k-sw-lbl"), "记住口令", "开关是「记住口令」");
+    // 输错口令 → badKeyPassphrase：输入框标红、下面写「口令不正确」
+    await page.fill(".cs-card .cs-in", "wrong");
+    await page.click('.cs-card-acts .k-btn:has-text("连接")');
+    await t.until(() => page.evaluate(() => document.querySelector(".cs-card .cs-in")?.classList.contains("is-bad")), "口令错的卡出现");
+    t.eq(await page.textContent(".cs-card .cs-msg"), "口令不正确", "写「口令不正确」");
+    // 输对 → 连上装框；带 keyPassphrase，不带 password / sshPassword
+    await page.fill(".cs-card .cs-in", "key-pw-123");
+    await page.click('.cs-card-acts .k-btn:has-text("连接")');
+    await page.waitForSelector(".cs-iframe");
+    const last = bodies[bodies.length - 1];
+    t.eq(last.keyPassphrase, "key-pw-123", "提交带 keyPassphrase 键");
+    for (const [i, b] of bodies.entries()) t.ok(!("password" in (b || {})) && !("sshPassword" in (b || {})), `第 ${i + 1} 次请求不带 password、sshPassword 键`);
+  },
+
+  "云服务器外壳：SSH 认证失败卡（密钥法说清用户与密钥文件名、detail 带复制键、悬停说明不自动重试、「编辑…」去设置）": async t => {
+    await t.state({ cloudConn: { [HZ]: { connect: "sshAuthFailed", detail: "Permission denied (publickey)." } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "杭州 VPS");
+    await t.until(async () => (await cardTitle(page)) === "「杭州 VPS」的 SSH 认证失败", "认证失败卡出现");
+    // 出错的状态点是红的
+    t.ok(await page.evaluate(() => document.querySelector(".cs-pill .cs-dot").classList.contains("bad")), "状态点是红色");
+    const body = await page.textContent(".cs-card-body");
+    t.ok(body.includes("服务器拒绝了用户 ubuntu 的私钥 id_ed25519。请确认对应的公钥已加入服务器上该用户的 ~/.ssh/authorized_keys。"), "密钥法说清用户与密钥文件名");
+    t.ok(body.includes("Permission denied (publickey)."), "下面一行 detail");
+    t.eq(await page.$$eval(".cs-card .cs-copy-row .k-btn-ico", els => els.length), 1, "detail 带复制键");
+    t.eq(await page.getAttribute(".cs-card .cs-card-title", "data-tip"), "不会自动重试，以免触发服务器上 fail2ban 一类的封禁", "标题旁悬停说明不自动重试");
+    t.eq(await page.$$eval(".cs-card .cs-in", els => els.length), 0, "密钥法不带密码框");
+    await page.click('.cs-card-acts .k-btn:has-text("编辑…")');
+    await t.until(() => page.evaluate(() => location.hash === "#/settings/cloud"), "「编辑…」去设置 → 云服务器");
+  },
+
+  "云服务器外壳：SSH 私钥用不了卡（标题、后端 message、detail 一行、「编辑…」）": async t => {
+    await t.state({ cloudConn: { [HZ]: { connect: "keyError", message: "私钥是 PuTTY 的 .ppk 格式，请先用 PuTTYgen 转换为 OpenSSH 格式", detail: "load key: invalid format" } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "杭州 VPS");
+    await t.until(async () => (await cardTitle(page)) === "无法使用这把私钥", "keyError 卡出现");
+    const body = await page.textContent(".cs-card-body");
+    t.ok(body.includes("PuTTYgen"), "正文显示后端给的 message");
+    t.ok(body.includes("invalid format"), "下面一行 detail");
+    await page.click('.cs-card-acts .k-btn:has-text("编辑…")');
+    await t.until(() => page.evaluate(() => location.hash === "#/settings/cloud"), "「编辑…」去设置 → 云服务器");
+  },
+
+  "云服务器外壳：SSH 读不到本机令牌卡（command 带复制键、格式错就地标红报错、贴对连上）": async t => {
+    await t.state({ cloudConn: { [HZ]: { token: "paste", command: "sudo -u minedeck minedeck url", detail: "sudo: a password is required" } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "杭州 VPS");
+    await t.until(async () => (await cardTitle(page)) === "读不到 MineDeck 本机令牌", "needToken 卡出现");
+    const body = await page.textContent(".cs-card-body");
+    t.ok(body.includes("没能自动读到服务器上 MineDeck 的本机令牌"), "说明文字（原因写成条件句，root 没装好时也不误导）");
+    const codes = await page.$$eval(".cs-card .cs-code", els => els.map(e => e.textContent));
+    t.ok(codes.includes("sudo -u minedeck minedeck url"), "command 原样显示");
+    // 命令那一行自己的复制键，复制的是命令原文（不是报错那一行的）
+    await page.evaluate(() => { window.__copied = []; navigator.clipboard.writeText = async v => { window.__copied.push(v); }; });
+    const rowsInfo = await page.$$eval(".cs-card .cs-copy-row", rows => rows.map(r => ({ code: !!r.querySelector(".cs-code"), err: !!r.querySelector(".cs-err"), btn: !!r.querySelector(".k-btn-ico") })));
+    t.ok(rowsInfo.some(r => r.code && r.btn), "command 那一行带复制键");
+    t.ok(rowsInfo.some(r => r.err && r.btn), "detail 那一行带复制键");
+    await page.click(".cs-card .cs-copy-row:has(.cs-code) .k-btn-ico");
+    await t.until(() => page.evaluate(() => window.__copied.length === 1), "点了命令那一行的复制键");
+    t.eq(await page.evaluate(() => window.__copied[0]), "sudo -u minedeck minedeck url", "复制的是命令原文");
+    const tokenRes = [];
+    page.on("response", r => { if (r.url().endsWith("/token")) tokenRes.push(r.status()); });
+    const tokenBodies = [];
+    await page.route("**/api/cloud/servers/*/token", route => { tokenBodies.push(route.request().postDataJSON()); return route.continue(); });
+    t.eq(await page.getAttribute(".cs-card .cs-in", "placeholder"), "http://127.0.0.1:27333/next/#token=…", "输入框占位写格式示例");
+    // 粘贴格式错的 → 回 400：错误写在输入框下面、输入框标红，卡还在（不弹提示）
+    await page.fill(".cs-card .cs-in", "http://example.com/not-a-token");
+    await page.click('.cs-card-acts .k-btn:has-text("连接")');
+    await t.until(() => page.evaluate(() => document.querySelector(".cs-card .cs-in")?.classList.contains("is-bad")), "格式错的输入框标红");
+    t.ok((await page.textContent(".cs-card .cs-msg")).includes("格式不对"), "错误写在输入框下面");
+    t.eq(await cardTitle(page), "读不到 MineDeck 本机令牌", "卡还在，就地报错不跳走");
+    t.eq(await page.$$eval("#toasts .k-toast", els => els.length), 0, "格式错不弹提示");
+    // 预期的那一条 400：浏览器会记成一条控制台报错，只放过这一条，其余页面报错照查
+    await t.until(() => t.errors.some(e => e.includes("status of 400")), "浏览器记下了那一条 400");
+    t.errors.splice(t.errors.findIndex(e => e.includes("status of 400")), 1);
+    // 贴对的整行 → 调 token 连上装框
+    const line = "http://127.0.0.1:27333/next/#token=" + "a".repeat(32);
+    await page.fill(".cs-card .cs-in", line);
+    await page.click('.cs-card-acts .k-btn:has-text("连接")');
+    await page.waitForSelector(".cs-iframe");
+    t.eq(tokenBodies.length, 2, "两次 token 请求");
+    t.eq(tokenBodies[0].line, "http://example.com/not-a-token", "第一次带的是格式错的那一行");
+    t.eq(tokenBodies[1].line, line, "第二次带的是贴对的那一行");
+    t.eq(JSON.stringify(tokenRes), JSON.stringify([400, 200]), "第一次 400、第二次 200");
+    const ops = t.mock.state.cloudOps.filter(o => o.op === "token");
+    t.eq(JSON.stringify(ops), JSON.stringify([{ op: "token", id: HZ, hasLine: true }, { op: "token", id: HZ, hasLine: true }]), "操作记录只记有没有传，不记原文");
+  },
+
+  "云服务器外壳：SSH 服务器禁止端口转发卡（说明写 sshd_config、detail 一行、「重试」重新 connect）": async t => {
+    await t.state({ cloudConn: { [HZ]: { connect: "forwardingDisabled", detail: "channel open failed: administratively prohibited" } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "杭州 VPS");
+    await t.until(async () => (await cardTitle(page)) === "服务器禁止了端口转发", "forwardingDisabled 卡出现");
+    const body = await page.textContent(".cs-card-body");
+    t.ok(body.includes("请在服务器的 /etc/ssh/sshd_config 中把 AllowTcpForwarding 设为 yes 或 local，然后重启 SSH 服务（sudo systemctl restart ssh 或 sshd）。"), "说明文字");
+    t.ok(body.includes("administratively prohibited"), "detail 一行");
+    const n0 = t.mock.state.cloudOps.filter(o => o.op === "connect").length;
+    await t.state({ cloudConn: { [HZ]: { connect: "connected" } } });
+    await page.click('.cs-card-acts .k-btn:has-text("重试")');
+    await page.waitForSelector(".cs-iframe");
+    t.eq(t.mock.state.cloudOps.filter(o => o.op === "connect").length, n0 + 1, "「重试」重新 connect");
+  },
+
+  "云服务器外壳：SSH 连不上卡（detail 危险色带复制键、说明写放行 SSH 端口）": async t => {
+    await t.state({
+      cloudServers: [SERVERS[0], { ...SERVERS[1], sshPort: 2222 }],
+      cloudConn: { [HZ]: { connect: "unreachable", message: "SSH 端口连不上", detail: "dial tcp 198.51.100.24:2222: connect: connection refused" } },
+    });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "杭州 VPS");
+    await t.until(async () => (await cardTitle(page)) === "无法连接到「杭州 VPS」", "连不上卡出现");
+    const body = await page.textContent(".cs-card-body");
+    t.ok(body.includes("dial tcp 198.51.100.24:2222: connect: connection refused"), "detail 危险色一行");
+    t.ok(body.includes("请确认 SSH 地址和端口正确，并已在云厂商控制台的安全组中放行 TCP 2222。"), "说明里写放行 SSH 端口");
+    t.eq(await page.$$eval(".cs-card .cs-copy-row .k-btn-ico", els => els.length), 1, "detail 带复制键");
+    t.ok(await page.evaluate(() => document.querySelector(".cs-pill .cs-dot").classList.contains("bad")), "状态点是红色");
+  },
+
+  "云服务器外壳：SSH 完整流程（主机密钥核对 → 输口令 → 贴令牌 → 装上框；确认过的主机密钥不再问）": async t => {
+    const SEEN = "ssh-rsa SHA256:FullFlowSeenHostKey3333333333333333333333333333333";
+    const line = "https://127.0.0.1:27333/next/#token=" + "b".repeat(64);
+    await t.state({ cloudConn: { [HZ]: { hostKey: "new", seenHostKey: SEEN, keyPassphrase: "key-pw-123", token: "paste" } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "杭州 VPS");
+    // 1. 先核对主机密钥（ssh-rsa 的查看命令）
+    await t.until(async () => (await cardTitle(page)) === "核对「杭州 VPS」的主机密钥", "先核对主机密钥");
+    const codes = await page.$$eval(".cs-card .cs-code", els => els.map(e => e.textContent));
+    t.eq(codes[1], "ssh-keygen -lf /etc/ssh/ssh_host_rsa_key.pub", "查看命令按 ssh-rsa 给");
+    await page.click('.cs-card-acts .k-btn:has-text("指纹一致，继续")');
+    // 2. 确认以后接着连：要私钥口令
+    await t.until(async () => (await cardTitle(page)) === "输入私钥口令", "确认主机密钥以后要口令");
+    const bodies = [];
+    await page.route("**/api/cloud/servers/*/connect", route => { bodies.push(route.request().postDataJSON()); return route.continue(); });
+    await page.click(".cs-card [role=switch]"); // 这一次不记住口令
+    await page.fill(".cs-card .cs-in", "key-pw-123");
+    await page.click('.cs-card-acts .k-btn:has-text("连接")');
+    await t.until(() => bodies.length === 1, "提交了口令");
+    t.eq(bodies[0].remember, false, "提交带 remember: false");
+    // 3. 口令对了以后自动读不到本机令牌，进 needToken
+    await t.until(async () => (await cardTitle(page)) === "读不到 MineDeck 本机令牌", "接着进 needToken");
+    await page.fill(".cs-card .cs-in", line);
+    await page.click('.cs-card-acts .k-btn:has-text("连接")');
+    // 4. 连上装框
+    await page.waitForSelector(".cs-iframe");
+    const ops = t.mock.state.cloudOps.map(o => o.op);
+    t.eq(ops.filter(o => o === "hostkey").length, 1, "调了一次 hostkey");
+    t.eq(ops.filter(o => o === "token").length, 1, "调了一次 token");
+    // 5. 确认过的主机密钥不再问：断开重连直接要口令
+    await pickFromMenu(page, "本机");
+    await t.until(() => overlayHidden(page), "回本机");
+    await t.state({ cloudConn: { [HZ]: { state: "idle" } } }); // 模拟连接已断开
+    await pickFromMenu(page, "杭州 VPS");
+    await t.until(async () => (await cardTitle(page)) === "输入私钥口令", "重连不再问主机密钥；口令没记住，所以要口令");
+    t.eq(t.mock.state.cloudServers.find(s => s.id === HZ).sshHostKey, SEEN, "确认过的主机密钥写进了列表的 sshHostKey");
+  },
+
+  "云服务器外壳：SSH 记住了口令时重连直接连上；主机密钥换了一把照样再问，改了主机以后旧的确认作废": async t => {
+    const A = "ssh-ed25519 SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const B = "ssh-ed25519 SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+    await t.state({ cloudConn: { [HZ]: { hostKey: "new", seenHostKey: A, keyPassphrase: "key-pw-123" } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "杭州 VPS");
+    await t.until(async () => (await cardTitle(page)) === "核对「杭州 VPS」的主机密钥", "先核对 A");
+    await page.click('.cs-card-acts .k-btn:has-text("指纹一致，继续")');
+    await t.until(async () => (await cardTitle(page)) === "输入私钥口令", "要口令");
+    await page.fill(".cs-card .cs-in", "key-pw-123"); // 开关默认记住
+    await page.click('.cs-card-acts .k-btn:has-text("连接")');
+    await page.waitForSelector(".cs-iframe");
+    // 记住了口令、A 也确认过：断开重连直接连上
+    await pickFromMenu(page, "本机");
+    await t.until(() => overlayHidden(page), "回本机");
+    await t.state({ cloudConn: { [HZ]: { state: "idle" } } });
+    await pickFromMenu(page, "杭州 VPS");
+    await page.waitForSelector(".cs-iframe");
+    t.ok(true, "记住了口令、确认过的主机密钥，重连直接装上框");
+    // 服务器换成 B：照样再问（不是「确认过一次就永远不问」）
+    await pickFromMenu(page, "本机");
+    await t.until(() => overlayHidden(page), "回本机");
+    await t.state({ cloudConn: { [HZ]: { state: "idle", hostKey: "changed", seenHostKey: B, savedHostKey: A } } });
+    await pickFromMenu(page, "杭州 VPS");
+    await t.until(async () => (await cardTitle(page)) === "「杭州 VPS」的主机密钥已变更", "换了一把照样再问");
+    // 拿着这张卡时设置里改了主机：旧的确认作废（400），列表里记下的主机密钥清掉
+    const r = await page.evaluate(async ([id, b]) => {
+      const tok = localStorage.getItem("amh_token");
+      const put = await fetch(`/api/cloud/servers/${id}`, { method: "PUT", headers: { "Content-Type": "application/json", "X-Token": tok }, body: JSON.stringify({ name: "杭州 VPS", method: "ssh", sshHost: "198.51.100.99", sshPort: 22, sshUser: "ubuntu", sshAuth: "key", sshKeyPath: "C:\\Users\\you\\.ssh\\id_ed25519" }) });
+      const hk = await fetch(`/api/cloud/servers/${id}/hostkey`, { method: "POST", headers: { "Content-Type": "application/json", "X-Token": tok }, body: JSON.stringify({ hostKey: b }) });
+      const bad = await fetch(`/api/cloud/servers/${id}/hostkey`, { method: "POST", headers: { "Content-Type": "application/json", "X-Token": tok }, body: JSON.stringify({ hostKey: [b] }) });
+      return { put: put.status, hk: hk.status, bad: bad.status };
+    }, [HZ, B]);
+    t.eq(r.put, 200, "改主机成功");
+    t.eq(r.hk, 400, "改了主机以后旧的主机密钥确认作废");
+    t.eq(r.bad, 400, "主机密钥不是字符串的不认");
+    t.ok(!t.mock.state.cloudServers.find(s => s.id === HZ).sshHostKey, "主机变了，列表里记下的主机密钥清掉");
+    const n = t.errors.filter(e => e.includes("status of 400")).length;
+    t.eq(n, 2, "浏览器记下了预期的两条 400");
+    t.errors = t.errors.filter(e => !e.includes("status of 400"));
+  },
+
+  "云服务器外壳：留住旧卡上的「切回本机」「编辑…」，换台以后再点不作用到新台": async t => {
+    await t.state({ cloudConn: { [HZ]: { connect: "sshAuthFailed", detail: "Permission denied (publickey)." }, [TOKYO]: { password: "pw-tokyo" } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "杭州 VPS");
+    await t.until(async () => (await cardTitle(page)) === "「杭州 VPS」的 SSH 认证失败", "杭州的认证失败卡");
+    await page.evaluate(() => {
+      const btns = [...document.querySelectorAll(".cs-card-acts .k-btn")];
+      window.__oldBack = btns.find(b => b.textContent === "切回本机");
+      window.__oldEdit = btns.find(b => b.textContent === "编辑…");
+    });
+    await pickFromMenu(page, "东京 VPS");
+    await t.until(async () => (await cardTitle(page)) === "登录「东京 VPS」", "换成东京的卡");
+    const hash0 = await page.evaluate(() => location.hash);
+    const leaves0 = t.mock.state.cloudOps.filter(o => o.op === "leave" || o.op === "disconnect").length;
+    await page.evaluate(() => { window.__oldBack.click(); window.__oldEdit.click(); });
+    await page.waitForTimeout(400);
+    t.eq(await pillName(page), "东京 VPS", "还在东京");
+    t.eq(await cardTitle(page), "登录「东京 VPS」", "东京的卡还在");
+    t.eq(t.mock.state.cloudOps.filter(o => o.op === "leave" || o.op === "disconnect").length, leaves0, "没有给东京发 leave 或 disconnect");
+    t.eq(await page.evaluate(() => location.hash), hash0, "路由没变");
   },
 };
