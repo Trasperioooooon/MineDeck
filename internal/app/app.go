@@ -131,6 +131,11 @@ type Config struct {
 	FrpsTokenBroken bool   `json:"frpsTokenBroken,omitempty"` // 仅在对外下发的配置副本里填充，不落 config.json
 	FrpsMigrated    bool   `json:"frpsMigrated,omitempty"`    // 老自建隧道的服务端迁移是否已执行
 
+	// PublicHost 玩家直连这台服务器时使用的公网地址（域名或 IP，不含端口；云服务器配合，见
+	// docs/计划/2026-12-19-云服务器-Linux配合-做法.md 第二节）。只用来在联机页等处显示，绝不参与鉴权、
+	// 允许的访问地址和证书 SAN。空 = 没填，界面按连接管理页时的地址取。
+	PublicHost string `json:"publicHost,omitempty"`
+
 	// AIDisabled 仅在对外下发的配置副本里填充（来自 ai.Service.Disabled），不落 config.json（供底栏胶囊显隐 AI 助手）。
 	AIDisabled *bool `json:"aiDisabled,omitempty"`
 

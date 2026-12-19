@@ -216,6 +216,17 @@ func ActiveNonLoopbackLANIPs() []netip.Addr {
 	return out
 }
 
+// CertFingerprint 计算证书 DER 字节的 SHA-256 指纹：大写十六进制、两位一组、冒号隔开。
+// BuildSelfSignedCert 生成证书时和 `minedeck tls-fingerprint` 读证书文件时都走它，两处写法必须一致。
+func CertFingerprint(der []byte) string {
+	sum := sha256.Sum256(der)
+	parts := make([]string, len(sum))
+	for i, b := range sum {
+		parts[i] = fmt.Sprintf("%02X", b)
+	}
+	return strings.Join(parts, ":")
+}
+
 // BuildSelfSignedCert 在内存中生成 ECDSA P-256 自签名证书与私钥 PEM（不写盘）。
 // 当 includeLocalLANIPs 为 true（lan 模式）时，自动附加经 IsAllowedLANClient 过滤后的本机私网/Tailscale 网卡 IP 至 SAN。
 func BuildSelfSignedCert(hosts []string, includeLocalLANIPs bool) (certPEM, keyPEM []byte, fingerprint string, addedSANs []string, err error) {
@@ -311,12 +322,7 @@ func BuildSelfSignedCert(hosts []string, includeLocalLANIPs bool) (certPEM, keyP
 	certPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	keyPEM = pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 
-	sum := sha256.Sum256(der)
-	parts := make([]string, len(sum))
-	for i, b := range sum {
-		parts[i] = fmt.Sprintf("%02X", b)
-	}
-	fingerprint = strings.Join(parts, ":")
+	fingerprint = CertFingerprint(der)
 	return certPEM, keyPEM, fingerprint, addedSANs, nil
 }
 
