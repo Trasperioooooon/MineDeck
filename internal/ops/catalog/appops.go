@@ -35,6 +35,8 @@ func publicConfig(caller ops.Caller) app.Config {
 	cfg.AccessPasswordHash = "" // 不下发哈希
 	cfg.CFApiKey = ""           // Key 只能写、不能读（迁移没成功时这里还留着明文）
 	cfg.FrpsMigrated = false    // 内部标记不下发
+	// 云服务器列表不管调用方是谁都不下发：界面读列表只走 cloud.servers.list（仅本机、仅人工）
+	cfg.CloudServers = nil
 	if !caller.Local {
 		cfg.WebhookURL = maskWebhook(cfg.WebhookURL)
 		cfg.LauncherDirs = nil

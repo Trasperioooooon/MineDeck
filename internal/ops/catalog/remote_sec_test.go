@@ -64,6 +64,8 @@ func TestRemoteAdminAllowlistMatrix(t *testing.T) {
 		"app.relocate.execute", "host.pickdir", "host.openpath",
 		"instance.opendir", "instance.backup.saveas", "instance.files.saveas",
 		"music.sources", "music.start", "music.system.confirm",
+		// 云服务器列表（2026-12-15 草图）：仅本机、不设 AllowRemoteAdmin
+		"cloud.servers.list", "cloud.servers.add", "cloud.servers.update", "cloud.servers.delete",
 	}
 	slices.Sort(wantAllowed)
 	slices.Sort(wantStrictLocal)

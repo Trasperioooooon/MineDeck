@@ -174,6 +174,24 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 | POST | `/api/instances/{name}/files/trash/purge` | 彻底删除一次（`instance.files.trash.purge`）：`{id}`，不顺着链接、目录联接往里删。返回 `{count}` |
 | PUT | `/api/files/lan` | 局域网设备的文件权限（`files.lan.set`，**仅本机**、仅人工）：`{read?, write?}`，打开 `write` 时 `read` 一起打开，关掉 `read` 时 `write` 一起关掉。改了马上生效。返回 `{read, write}` |
 
+### 云服务器（2026-12-15 草图，Windows 版窗口用）
+
+「设置 → 云服务器」里登记的、要直接管理的 VPS 列表（装了 Linux 无界面版 MineDeck 的机器）用的四个接口。方案见 `docs/计划/2026-12-15-云服务器连接-草图说明.md`。规矩先说在前面：
+
+- **全部仅本机、仅人工**：四个操作都是 `LocalOnly`、`HumanOnly` 且不设 `AllowRemoteAdmin`——AI 助手、MCP、游戏内 AI、定时任务调不了，局域网登录的设备（含 Linux 无界面版的远程管理员）也调不了，回 403「云服务器只能在开服电脑的 MineDeck 窗口里管理」。
+- **Linux 无界面版上不可用**：它是被管理的那一端，没有这个功能，四个接口在本机调也回 400「Linux 无界面版没有云服务器：它是 Windows 版窗口里用来管理 VPS 的」。
+- **列表存在 `config.json` 的 `cloudServers` 键下，但 `PUT /api/config` 不收这个键**（同 `lanFilesRead` 的办法：传了被忽略，改不到列表），任何响应下发的配置副本里也都没有 `cloudServers`（界面读列表只走下面的 `GET /api/cloud/servers`）。列表最多 32 台。
+- **凭据不在这里**：访问密码、SSH 密码这些以后按台加密进 `secrets.json`（键名用下面的 `id`），这一版只存列表本身；`certFingerprint`、`sshHostKey` 是以后连接流程记下的指纹，增改接口不收这两个键。删除只删列表里这一项，不碰服务器上的 MineDeck。
+- **校验**（不合格回 400，带中文说明）：`name` 去首尾空白后 1–40 个字符、不与已有的重名（不区分大小写，修改时不跟自己比）；`method` 只收 `url`、`ssh`。网址连法：`url` 必填，只收 `http`/`https`，要有主机名，不带用户名密码、查询、片段，路径只允许空或 `/`；存的时候规范化成小写 scheme 和主机名、去末尾 `/`、去掉与 scheme 默认值一样的端口（`https://Example.COM:443/` 存成 `https://example.com`），IPv6 要能用（`https://[::1]:27333`）。SSH 连法：`sshHost` 必填、不含空白/`@`/`/`、不带端口（IPv6 直接写、不带方括号）；`sshPort` 不传或 0 按 22 存，否则要 1–65535；`sshUser` 必填、不含空白/`@`/`:`；`sshAuth` 只收 `key`、`password`，`key` 时 `sshKeyPath` 必填且须是绝对路径（只校验写法，不读文件）。`publicAddr` 可空，不空时只收主机名或 IP（可带 `:端口`），不带 scheme、路径和空白。方法是 `url` 时 SSH 那几个键清空存，方法是 `ssh` 时 `url` 清空存。
+- **改的时候顺带清指纹**：URL 的主机名或端口变了清 `certFingerprint`，SSH 的主机或端口变了清 `sshHostKey`，换了 `method` 两种都清；别的键变了不清。`rememberPassword` 不传时新加的按 `true`、修改时保持原值。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/cloud/servers` | 列出云服务器（操作 `cloud.servers.list`，**仅本机**、仅人工，Linux 无界面版上不可用）：`{servers: [...]}`，一台都没有时是 `[]`。每项即 `config.json` 里存的那条：`{id, name, method, url?, certFingerprint?, sshHost?, sshPort?, sshUser?, sshAuth?, sshKeyPath?, sshHostKey?, rememberPassword, publicAddr?}`，`id` 是 8 位小写十六进制，加进来时生成、之后不变 |
+| POST | `/api/cloud/servers` | 添加一台（操作 `cloud.servers.add`，**仅本机**、仅人工，Linux 无界面版上不可用）：body 只收用户能填的键 `{name, method, url?, sshHost?, sshPort?, sshUser?, sshAuth?, sshKeyPath?, rememberPassword?, publicAddr?}`（校验见上）。返回 `{server: {...}}`（带新生成的 `id`）；第 33 台回 400 |
+| PUT | `/api/cloud/servers/{id}` | 按 id 修改一台（操作 `cloud.servers.update`，**仅本机**、仅人工，Linux 无界面版上不可用）：路径里的 `id` 并进参数，body 同添加。返回 `{server: {...}}`；找不到回 404；改动主机名/端口或换连法时按上面说的清指纹 |
+| DELETE | `/api/cloud/servers/{id}` | 按 id 删除列表里那一项（操作 `cloud.servers.delete`，**仅本机**、仅人工，Linux 无界面版上不可用）。返回 `{ok: true}`；找不到回 404。只删本机记的这一项，凭据的清理以后另做 |
+
 ### 随 MineDeck 启动（#47，2026-12-09）
 
 - 服务器策略多一项 `autoStart`（布尔，默认 false）：`GET/PUT /api/instances/{name}/policies` 读写它，同 `crashRestart` 一样给了才改、不给不动（操作 `instance.policies.set`，权限也同它：局域网会话能改，AI 助手、MCP 提出、人确认，预览里一行「随 MineDeck 启动：关 → 开」）。`GET /api/instances` 每项开着时带 `autoStart: true`（没开时没有这一项）。

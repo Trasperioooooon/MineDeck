@@ -1,0 +1,365 @@
+package app
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// CloudServer 一台「云服务器」：Windows 版窗口里要直接管理的、装了 Linux 无界面版 MineDeck 的机器。
+type CloudServer struct {
+	ID     string `json:"id"`     // 8 位小写十六进制，加进来时用 crypto/rand 生成，之后不变；以后 secrets.json 里这台的凭据用它做键名
+	Name   string `json:"name"`   // 显示名
+	Method string `json:"method"` // "url"（网址加访问密码）或 "ssh"（SSH 通道）
+
+	// 网址连法
+	URL             string `json:"url,omitempty"`             // 规范化后的 scheme://host[:port]
+	CertFingerprint string `json:"certFingerprint,omitempty"` // 记下的证书 SHA-256 指纹；由以后的连接流程写，增改接口不收这个键
+
+	// SSH 连法
+	SSHHost    string `json:"sshHost,omitempty"`
+	SSHPort    int    `json:"sshPort,omitempty"`
+	SSHUser    string `json:"sshUser,omitempty"`
+	SSHAuth    string `json:"sshAuth,omitempty"`    // "key" 或 "password"
+	SSHKeyPath string `json:"sshKeyPath,omitempty"` // 本机私钥文件的路径
+	SSHHostKey string `json:"sshHostKey,omitempty"` // 记下的主机密钥指纹；由以后的连接流程写，增改接口不收这个键
+
+	// 共用
+	RememberPassword bool   `json:"rememberPassword"`     // 记住访问密码（或 SSH 密码）
+	PublicAddr       string `json:"publicAddr,omitempty"` // 联机页给朋友看的公网地址的手动覆盖，空 = 用连接地址的主机名
+}
+
+// CloudServerInput 添加、修改云服务器共用的输入：只含用户能填的键（id 和记下的指纹都不在这儿）。
+// RememberPassword 是指针：不传时新加的按 true、修改时保持原值。
+type CloudServerInput struct {
+	Name             string `json:"name"`
+	Method           string `json:"method"`
+	URL              string `json:"url"`
+	SSHHost          string `json:"sshHost"`
+	SSHPort          int    `json:"sshPort"`
+	SSHUser          string `json:"sshUser"`
+	SSHAuth          string `json:"sshAuth"`
+	SSHKeyPath       string `json:"sshKeyPath"`
+	RememberPassword *bool  `json:"rememberPassword"`
+	PublicAddr       string `json:"publicAddr"`
+}
+
+// 云服务器的两种连法（CloudServer.Method）。
+const (
+	CloudMethodURL = "url"
+	CloudMethodSSH = "ssh"
+)
+
+// MaxCloudServers 最多登记的云服务器台数。
+const MaxCloudServers = 32
+
+// ErrCloudServerNotFound 按 id 找不到那台云服务器（修改、删除时），操作层据此回 404。
+var ErrCloudServerNotFound = errors.New("没有这台云服务器")
+
+// ListCloudServers 返回云服务器列表的副本：调用方改返回值改不到内存里的配置。
+func ListCloudServers() []CloudServer {
+	return append([]CloudServer{}, GetConfig().CloudServers...)
+}
+
+// AddCloudServer 校验并添加一台云服务器，返回存好的那一条（带新生成的 id）。
+// RememberPassword 没传时按 true 存。
+func AddCloudServer(in CloudServerInput) (CloudServer, error) {
+	var out CloudServer
+	_, err := UpdateConfig(func(c *Config) error {
+		v, err := validCloudServer(c, in, "")
+		if err != nil {
+			return err
+		}
+		if len(c.CloudServers) >= MaxCloudServers {
+			return fmt.Errorf("最多只能添加 %d 台云服务器", MaxCloudServers)
+		}
+		id, err := newCloudServerID(c.CloudServers)
+		if err != nil {
+			return err
+		}
+		v.ID = id
+		if in.RememberPassword == nil {
+			v.RememberPassword = true
+		}
+		// 另起一个切片再接：GetConfig 给出去的副本和 cfg 共用同一块底层数组，原地 append 会写到别人手里那块数组的空位上
+		c.CloudServers = append(append([]CloudServer{}, c.CloudServers...), v)
+		out = v
+		return nil
+	})
+	return out, err
+}
+
+// UpdateCloudServer 按 id 修改一台云服务器，返回改完的那一条。找不到回 ErrCloudServerNotFound。
+// RememberPassword 没传时保持原值。改了网址的主机名或端口清掉记下的证书指纹，改了 SSH 的主机或端口清掉记下的主机密钥，
+// 换了连法两种都清；别的键（名称、用户名、记住密码、公网地址这些）变了不清。
+func UpdateCloudServer(id string, in CloudServerInput) (CloudServer, error) {
+	var out CloudServer
+	_, err := UpdateConfig(func(c *Config) error {
+		idx := -1
+		for i, s := range c.CloudServers {
+			if s.ID == id {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return ErrCloudServerNotFound
+		}
+		old := c.CloudServers[idx]
+		v, err := validCloudServer(c, in, id)
+		if err != nil {
+			return err
+		}
+		v.ID = old.ID
+		if in.RememberPassword == nil {
+			v.RememberPassword = old.RememberPassword
+		}
+		// 指纹只在连法没变、而且连的还是同一台机器（主机名和端口都没变）时留着；换了连法两种都不留（v 里本来就是空）
+		if old.Method == v.Method {
+			if v.Method == CloudMethodURL {
+				v.CertFingerprint = old.CertFingerprint
+				if cloudHostPort(old.URL) != cloudHostPort(v.URL) {
+					v.CertFingerprint = ""
+				}
+			} else {
+				v.SSHHostKey = old.SSHHostKey
+				if old.SSHHost != v.SSHHost || old.SSHPort != v.SSHPort {
+					v.SSHHostKey = ""
+				}
+			}
+		}
+		next := append([]CloudServer{}, c.CloudServers...)
+		next[idx] = v
+		c.CloudServers = next
+		out = v
+		return nil
+	})
+	return out, err
+}
+
+// DeleteCloudServer 按 id 删除列表里的那一项，找不到回 ErrCloudServerNotFound。
+// 只删列表里这一项：这台的凭据（以后存在 secrets.json 里）的清理另做。
+func DeleteCloudServer(id string) error {
+	_, err := UpdateConfig(func(c *Config) error {
+		idx := -1
+		for i, s := range c.CloudServers {
+			if s.ID == id {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return ErrCloudServerNotFound
+		}
+		// 另起一个切片，不在原来的上面挪：理由同 AddCloudServer
+		next := append([]CloudServer{}, c.CloudServers[:idx]...)
+		c.CloudServers = append(next, c.CloudServers[idx+1:]...)
+		return nil
+	})
+	return err
+}
+
+// validCloudServer 校验输入、算出要存的那一条（不含 id 和记下的指纹，调用方补）。
+// selfID 是修改时自己的 id（重名不跟自己比），新加时传空串。错误都是带中文说明的，操作层照 400 回。
+func validCloudServer(c *Config, in CloudServerInput, selfID string) (CloudServer, error) {
+	var v CloudServer
+	name := strings.TrimSpace(in.Name)
+	if n := utf8.RuneCountInString(name); n < 1 || n > 40 {
+		return v, errors.New("名称去掉首尾空白后要是 1 到 40 个字符")
+	}
+	for _, s := range c.CloudServers {
+		if s.ID != selfID && strings.EqualFold(s.Name, name) {
+			return v, fmt.Errorf("已经有叫「%s」的云服务器了，换个名称", s.Name)
+		}
+	}
+	v.Name = name
+	switch in.Method {
+	case CloudMethodURL:
+		u, err := normCloudURL(in.URL)
+		if err != nil {
+			return v, err
+		}
+		v.Method, v.URL = CloudMethodURL, u
+		// SSH 那几个键一律清空存：v 里本来就是零值
+	case CloudMethodSSH:
+		host, port, user, auth, keyPath, err := validCloudSSH(in)
+		if err != nil {
+			return v, err
+		}
+		v.Method, v.SSHHost, v.SSHPort = CloudMethodSSH, host, port
+		v.SSHUser, v.SSHAuth, v.SSHKeyPath = user, auth, keyPath
+		// url、certFingerprint 清空存：v 里本来就是零值
+	default:
+		return v, errors.New("连接方式只支持 url（网址加访问密码）或 ssh（SSH 通道）")
+	}
+	if in.RememberPassword != nil {
+		v.RememberPassword = *in.RememberPassword
+	}
+	pa, err := normPublicAddr(in.PublicAddr)
+	if err != nil {
+		return v, err
+	}
+	v.PublicAddr = pa
+	return v, nil
+}
+
+// normCloudURL 校验并规范化网址连法的地址：只收 http、https；必须有主机名；不带用户名密码、查询、片段；
+// 路径只允许空或 /。存成小写的 scheme 和主机名、去掉末尾的 /、去掉和 scheme 默认值一样的端口，
+// 例如 https://Example.COM:443/ 存成 https://example.com，http://1.2.3.4:27333 原样。
+func normCloudURL(raw string) (string, error) {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return "", errors.New("网址连法要填地址（minedeck setup 结束时打出来的那个）")
+	}
+	p, err := url.Parse(u)
+	if err != nil {
+		return "", fmt.Errorf("地址的写法不对：%v", err)
+	}
+	scheme := strings.ToLower(p.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", errors.New("地址只支持 http:// 或 https:// 开头")
+	}
+	if p.Opaque != "" || p.Hostname() == "" {
+		return "", errors.New("地址里要有主机名，写成 https://主机名:端口 这样")
+	}
+	if p.User != nil {
+		return "", errors.New("地址里不能带用户名和密码")
+	}
+	if p.RawQuery != "" || p.ForceQuery || p.Fragment != "" {
+		return "", errors.New("地址里不能带查询参数（? 后面的）或片段（# 后面的）")
+	}
+	if p.Path != "" && p.Path != "/" {
+		return "", errors.New("地址里不能带路径，只写到主机名（可带端口）")
+	}
+	host := strings.ToLower(p.Hostname())
+	if strings.Contains(host, ":") { // IPv6 字面量，存的时候带方括号
+		host = "[" + host + "]"
+	}
+	if port := p.Port(); port != "" {
+		n, aerr := strconv.Atoi(port)
+		if aerr != nil || n < 1 || n > 65535 {
+			return "", errors.New("地址里的端口要是 1 到 65535")
+		}
+		if !((scheme == "http" && n == 80) || (scheme == "https" && n == 443)) { // 和 scheme 默认值一样的端口去掉
+			host += ":" + port
+		}
+	}
+	return scheme + "://" + host, nil
+}
+
+// cloudHostPort 取存着的网址的「主机名:端口」（没有端口就不带冒号），修改时比它决定要不要清掉记下的证书指纹。
+func cloudHostPort(normURL string) string {
+	p, err := url.Parse(normURL)
+	if err != nil {
+		return normURL
+	}
+	h := strings.ToLower(p.Hostname())
+	if port := p.Port(); port != "" {
+		h += ":" + port
+	}
+	return h
+}
+
+// validCloudSSH 校验 SSH 连法的几个键，返回规范化后的值（端口没填（0）按 22 存）。
+// 私钥路径只校验写法（必须是绝对路径），不读文件、不查存不存在。
+func validCloudSSH(in CloudServerInput) (host string, port int, user, auth, keyPath string, err error) {
+	host = strings.TrimSpace(in.SSHHost)
+	if host == "" {
+		return "", 0, "", "", "", errors.New("SSH 连法要填主机")
+	}
+	if hasSpace(host) || strings.ContainsAny(host, "@/[]") {
+		return "", 0, "", "", "", errors.New("SSH 主机不能含空白、@、/ 和方括号（IPv6 地址直接写、不带方括号）")
+	}
+	if net.ParseIP(host) == nil && strings.Contains(host, ":") {
+		return "", 0, "", "", "", errors.New("SSH 主机不要带端口（端口单独填一格）")
+	}
+	port = in.SSHPort
+	if port == 0 {
+		port = 22
+	} else if port < 1 || port > 65535 {
+		return "", 0, "", "", "", errors.New("SSH 端口要是 1 到 65535")
+	}
+	user = strings.TrimSpace(in.SSHUser)
+	if user == "" {
+		return "", 0, "", "", "", errors.New("SSH 连法要填用户名")
+	}
+	if hasSpace(user) || strings.ContainsAny(user, "@:") {
+		return "", 0, "", "", "", errors.New("SSH 用户名不能含空白、@ 和 :")
+	}
+	auth = strings.TrimSpace(in.SSHAuth)
+	if auth != "key" && auth != "password" {
+		return "", 0, "", "", "", errors.New("SSH 认证方式只支持 key（密钥）或 password（密码）")
+	}
+	keyPath = strings.TrimSpace(in.SSHKeyPath)
+	if auth == "key" {
+		if keyPath == "" {
+			return "", 0, "", "", "", errors.New("用密钥登录要填本机私钥文件的路径")
+		}
+		if !filepath.IsAbs(keyPath) {
+			return "", 0, "", "", "", errors.New("私钥文件的路径要写成绝对路径")
+		}
+	}
+	return host, port, user, auth, keyPath, nil
+}
+
+// normPublicAddr 校验联机页公网地址的手动覆盖：可空；不空时只收主机名或 IP（可带 :端口），
+// 不能带 scheme、路径和空白。存修剪首尾空白后的原样。
+func normPublicAddr(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	if hasSpace(s) || strings.ContainsAny(s, "/\\@") {
+		return "", errors.New("公网地址只写主机名或 IP（可带 :端口），不要带协议、路径和空白")
+	}
+	if net.ParseIP(s) == nil {
+		// 不是 IP 字面量：允许「主机名:端口"这一种写法，端口要是数字
+		if i := strings.LastIndex(s, ":"); i >= 0 {
+			host, port := s[:i], s[i+1:]
+			if host == "" || port == "" || strings.Contains(host, ":") {
+				return "", errors.New("公网地址的写法不对，写成 主机名 或 主机名:端口 这样")
+			}
+			if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+				return "", errors.New("公网地址里的端口要是 1 到 65535")
+			}
+		}
+	}
+	if strings.ContainsAny(s, "[]") {
+		return "", errors.New("公网地址里的 IPv6 直接写、不带方括号")
+	}
+	return s, nil
+}
+
+// newCloudServerID 生成 8 位小写十六进制的 id（crypto/rand），不与已有的重。
+func newCloudServerID(existing []CloudServer) (string, error) {
+	for {
+		var b [4]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return "", fmt.Errorf("生成云服务器编号失败：%v", err)
+		}
+		id := hex.EncodeToString(b[:])
+		dup := false
+		for _, s := range existing {
+			if s.ID == id {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			return id, nil
+		}
+	}
+}
+
+// hasSpace s 里有没有空白字符。
+func hasSpace(s string) bool {
+	return strings.IndexFunc(s, unicode.IsSpace) >= 0
+}
