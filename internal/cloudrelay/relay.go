@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,9 @@ import (
 type Options struct {
 	ParentOrigin   string // 本机界面的 scheme://host[:port]
 	OnUnauthorized func() // 每次登录的会话最多通知一次，在 HTTP 处理线程调用
+	// DisplayHost 本机保存的这台云服务器的主机名（网址连法取访问地址的主机名，SSH 连法取 SSH 主机）。
+	// 一次性入口跳进远端界面时带上（/?embed=cloud&addr=…），远端只拿它在联机页显示公网地址，不参与任何鉴权。
+	DisplayHost string
 }
 
 // Relay 只在 127.0.0.1 的随机端口监听，使用完毕要 Close。
@@ -195,7 +199,7 @@ func (r *Relay) serve(w http.ResponseWriter, req *http.Request) {
 		http.SetCookie(w, &r.cookie)
 		// 先让浏览器提交中转口自己的文档，避免 302 沿用父页的 same-site。
 		h.Set("Content-Type", "text/html; charset=utf-8")
-		io.WriteString(w, `<!doctype html><script>location.replace("/?embed=cloud")</script>`)
+		io.WriteString(w, entryPage(r.opts.DisplayHost))
 		return
 	}
 	if len(cookies) != 1 || subtle.ConstantTimeCompare([]byte(cookies[0].Value), []byte(r.cookie.Value)) != 1 {
@@ -203,4 +207,29 @@ func (r *Relay) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r.forward(w, req)
+}
+
+// entryPage 一次性入口回的那一页：跳到远端界面的嵌入模式，有主机名时带上 addr。
+// 主机名先过 displayHost 只留主机名字符，再 QueryEscape，最后按 JSON 字符串写进脚本（< > & 也会转义），拼不出别的脚本或标签。
+func entryPage(host string) string {
+	target := "/?embed=cloud"
+	if host = displayHost(host); host != "" {
+		target += "&addr=" + url.QueryEscape(host)
+	}
+	js, _ := json.Marshal(target)
+	return `<!doctype html><script>location.replace(` + string(js) + `)</script>`
+}
+
+// displayHost 只收域名、IPv4、IPv6 用得到的字符（IPv6 去掉方括号），最长 253；别的一律当没有。
+func displayHost(host string) string {
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	if host == "" || len(host) > 253 {
+		return ""
+	}
+	for _, ch := range host {
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '.' || ch == '-' || ch == ':') {
+			return ""
+		}
+	}
+	return host
 }

@@ -248,6 +248,7 @@ func (m *Manager) checkSSHLocked(ctx context.Context, c *connection, line string
 	var relay *cloudrelay.Relay
 	relay, err = cloudrelay.StartTunnel(u.Scheme, u.Port, u.Token, client.DialLocal, cloudrelay.Options{
 		ParentOrigin: m.parentOrigin,
+		DisplayHost:  c.ssh.cfg.Host,
 		OnUnauthorized: func() {
 			m.mu.Lock()
 			defer m.mu.Unlock()
