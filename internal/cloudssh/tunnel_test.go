@@ -103,7 +103,7 @@ func TestCheck(t *testing.T) {
 				wantError[*TokenRejectedError](t, err)
 			default:
 				e := wantError[*MineDeckUnavailableError](t, err)
-				if !strings.Contains(e.Detail, strconv.Itoa(tc.status)) || strings.Contains(e.Detail, testToken) {
+				if !e.WrongResponse || !strings.Contains(e.Detail, strconv.Itoa(tc.status)) || strings.Contains(e.Detail, testToken) {
 					t.Fatal("wrong status detail")
 				}
 			}
@@ -122,7 +122,11 @@ func TestForwardingErrors(t *testing.T) {
 			if reason == ssh.Prohibited {
 				detail = wantError[*ForwardingDisabledError](t, err).Detail
 			} else {
-				detail = wantError[*MineDeckUnavailableError](t, err).Detail
+				e := wantError[*MineDeckUnavailableError](t, err)
+				if e.WrongResponse {
+					t.Fatal("connection refusal is not a response")
+				}
+				detail = e.Detail
 			}
 			if !strings.Contains(detail, "denied") || strings.ContainsAny(detail, "\r\n") || strings.Contains(detail, testToken) {
 				t.Fatal("unsafe forwarding detail")
@@ -168,10 +172,37 @@ func TestCancelCheck(t *testing.T) {
 	cancel()
 	select {
 	case err := <-result:
-		if !errors.Is(err, context.Canceled) {
+		if !errors.Is(err, context.Canceled) || wantError[*MineDeckUnavailableError](t, err).WrongResponse {
 			t.Fatal("lost cancellation")
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("HTTP check did not stop")
+	}
+}
+
+func TestCheckInterruptedBody(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	u, target := testMineDeck(t, false, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"ok":`)
+		w.(http.Flusher).Flush()
+		close(started)
+		<-release
+	})
+	s := newServer(t, serverOptions{Password: testPassword, Target: target})
+	c := s.connect(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- c.Check(ctx, u) }()
+	await(t, started)
+	select {
+	case err := <-result:
+		e := wantError[*MineDeckUnavailableError](t, err)
+		if e.WrongResponse || !errors.Is(e, context.DeadlineExceeded) {
+			t.Fatal("读取 200 响应体超时不能当作身份不匹配")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("核对未按时结束")
 	}
 }

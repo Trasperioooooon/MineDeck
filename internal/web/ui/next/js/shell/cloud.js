@@ -1,6 +1,6 @@
 // 云服务器外壳（草图 design-system/redesign/cloud.js、cloud.css，说明 docs/计划/2026-12-15-云服务器连接-草图说明.md 第二、三节）：
 // 标题栏的「现在管的是哪台」切换胶囊、点开的菜单、标题栏下面装远端界面的框、各种连接状态卡、切回本机、
-// 看着云服务器时的状态轮询，以及框里发来的 minedeck:open-url 消息。
+// 看着云服务器时的状态轮询，以及框里发来的 minedeck:open-url、minedeck:leave 消息。
 // 只在本机的 Windows 窗口里出现（程序信息到了、env.isWindow && env.isLocal && !env.isLinux、不是无界面版、平台是 Windows，
 // 同设置页「云服务器」这一类的可见条件），并且至少登记了一台云服务器；否则标题栏和现在完全一样。
 //
@@ -86,7 +86,7 @@ const addrOf = s => {
   return s.url || "";
 };
 
-export function mountCloudShell({ pages } = {}) {
+export function mountCloudShell({ pages, needsWelcome } = {}) {
   let barEl = null;
   let pill = null;
   let servers = [];          // 登记的云服务器列表
@@ -154,6 +154,9 @@ export function mountCloudShell({ pages } = {}) {
   const eligible = () => !!appInfo.value && env.isWindow && env.isLocal && !env.isLinux &&
     !appInfo.value.headless && (!appInfo.value.platform || appInfo.value.platform === "windows");
 
+  // 本机还没走完首次引导时不出胶囊（契约 12-19 第 3 条）：走没走完由 main.js 交进来的函数判断（同它自己决定出不出引导页的 needsWelcome）
+  const welcomePending = () => (typeof needsWelcome === "function" ? !!needsWelcome() : false);
+
   const applyState = st => { if (st && typeof st === "object" && typeof st.id === "string") states.set(st.id, st); };
   const applyStates = list => { if (Array.isArray(list)) for (const st of list) applyState(st); };
 
@@ -219,7 +222,8 @@ export function mountCloudShell({ pages } = {}) {
 
   function paintPill() {
     if (!pill) return;
-    const show = eligible() && servers.length > 0;
+    // 正看着云服务器时胶囊始终在：引导保存失败等情况下从设置里连过去，也要有切回本机的入口（12-19 Codex 审查）
+    const show = eligible() && servers.length > 0 && (cur !== "local" || !welcomePending());
     pill.hidden = !show;
     if (!show) return;
     const s = cur === "local" ? null : serverOf(cur);
@@ -451,8 +455,8 @@ export function mountCloudShell({ pages } = {}) {
       await enterConnected(id, st, seq);
       return;
     }
-    // 还在限流：直接给倒计时卡，不在倒计时结束前再去连（切回本机再回来也一样）
-    if (st && st.state === "rateLimited" && Number(st.retryAfter) > 0) {
+    // 还在限流、或者密码错还在等：直接给对应的卡继续倒数，不在倒计时结束前再去连（切回本机再回来也一样；12-19 Codex 审查）
+    if (st && (st.state === "rateLimited" || st.state === "badPassword") && Number(st.retryAfter) > 0) {
       lastShown.set(id, st);
       showStateCard(id, st);
       return;
@@ -571,7 +575,10 @@ export function mountCloudShell({ pages } = {}) {
       return;
     }
     if (cur === "local") return;
-    if (rateTick && !rateTimer) { rateTick(); rateTimer = setInterval(rateTick, 1000); }
+    if (rateTick && !rateTimer) {
+      rateTick();
+      if (rateTick) rateTimer = setInterval(rateTick, 1000); // 已经到点时 rateTick 会把自己清掉，不再起空转的计时器
+    }
     const p = pendingEntry;
     if (p && p.id === cur && p.seq === flowSeq) {
       pendingEntry = null;
@@ -589,12 +596,18 @@ export function mountCloudShell({ pages } = {}) {
   });
 
   // ================= 框里发来的消息 =================
-  // 只接这个 iframe 的 contentWindow 发来的、type 是 minedeck:open-url 的消息；地址只认 http / https，
-  // 交给现有的打开外部链接的函数。别的来源、别的类型一律忽略。
+  // 只接这个 iframe 的 contentWindow 发来的消息：minedeck:open-url 交给现有的打开外部链接的函数（地址只认 http / https）；
+  // minedeck:leave（框里要求切回本机，契约 12-19 第 2 条）走同在胶囊菜单里选「本机」的流程（发 leave，连接留十分钟）。
+  // 别的来源、别的类型一律忽略。
   window.addEventListener("message", e => {
     if (!iframe || e.source !== iframe.contentWindow) return;
     const d = e.data;
-    if (!d || typeof d !== "object" || d.type !== "minedeck:open-url") return;
+    if (!d || typeof d !== "object") return;
+    if (d.type === "minedeck:leave") {
+      openLocal().catch(reportError);
+      return;
+    }
+    if (d.type !== "minedeck:open-url") return;
     let u = null;
     try { u = new URL(String(d.url || "")); } catch { return; }
     if (u.protocol !== "http:" && u.protocol !== "https:") return;
@@ -759,6 +772,10 @@ export function mountCloudShell({ pages } = {}) {
           "aria-label": "访问密码", placeholder: "服务器上 MineDeck 的访问密码", "data-autofocus": true,
         });
         const msg = h("div", { class: "cs-msg", text: bad ? (st.message || "访问密码不正确，请重新输入") : (st.message || "") });
+        // 密码错且后端带了 retryAfter 大于 0（契约 12-19 第 1 条）：「访问密码错误」下面写「请等 N 秒再试」并每秒倒数，
+        // 到点前「连接」键不能点，输入框照常能输；倒计时照限流卡的写法（rateTick，窗口藏起来时暂停、回来接着走），不另起一套
+        const waitSecs = bad ? Math.max(0, Number(st.retryAfter) || 0) : 0;
+        const waitLine = waitSecs > 0 ? h("div", { class: "cs-msg cs-wait" }) : null;
         // 第一次进密码卡取这台的设置；同一次流程里输错重来，保留用户最后一次拨的选择
         const sw = createSwitch({
           label: "记住访问密码",
@@ -767,6 +784,7 @@ export function mountCloudShell({ pages } = {}) {
           onChange: v => { if (live()) rememberPick = v; },
         });
         const login = cardBtn("连接", "pri", () => { submitPassword(); });
+        if (waitLine) login.disabled = true;
         const submitPassword = async () => {
           if (!live()) return;
           const pw = input.value;
@@ -794,6 +812,18 @@ export function mountCloudShell({ pages } = {}) {
         });
         input.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); login.click(); } });
         setHold(login, "请输入访问密码", { target: input });
+        if (waitLine) {
+          rateRetryAt = Date.now() + waitSecs * 1000;
+          const tick = () => {
+            const left = Math.max(0, Math.ceil((rateRetryAt - Date.now()) / 1000));
+            waitLine.textContent = left > 0 ? `请等 ${left} 秒再试` : "";
+            login.disabled = left > 0;
+            if (left <= 0) stopRateTick();
+          };
+          rateTick = tick;
+          tick();
+          if (rateTick && !document.hidden) rateTimer = setInterval(tick, 1000);
+        }
         card = cardShell({
           ic: "lock", tone: bad ? "danger" : "", title: `登录${name}`, sub, label: s.name,
           body: [
@@ -801,6 +831,7 @@ export function mountCloudShell({ pages } = {}) {
               h("span", { class: "cs-lb", text: "访问密码" }),
               input,
               msg,
+              waitLine,
             ),
             sw.el,
             h("p", { class: "cs-faint", text: "连续输错 5 次将被限制登录 15 分钟" }),
@@ -936,7 +967,7 @@ export function mountCloudShell({ pages } = {}) {
       }
       case "forwardingDisabled": {
         const body = [
-          h("p", { class: "cs-p", text: "请在服务器的 /etc/ssh/sshd_config 中把 AllowTcpForwarding 设为 yes 或 local，然后重启 SSH 服务（sudo systemctl restart ssh 或 sshd）。" }),
+          h("p", { class: "cs-p", text: "请在服务器的 /etc/ssh/sshd_config 中把 AllowTcpForwarding 设为 yes 或 local，然后重启 SSH 服务（sudo systemctl restart ssh 或 sshd）。如果这个用户的 ~/.ssh/authorized_keys 里，这把公钥前面写了 no-port-forwarding，把它去掉；写的是 restrict 就保留它，在后面加上 port-forwarding（还可以加 permitopen=\"127.0.0.1:<MineDeck 端口>\" 只放行 MineDeck）。" }),
         ];
         if (st.detail) body.push(detailRow(st.detail));
         card = cardShell({
@@ -983,9 +1014,15 @@ export function mountCloudShell({ pages } = {}) {
         const body = [h("div", { class: "cs-err", text: st.message || "连接失败" })];
         // SSH 连法有 detail（原始报错）时上面一行危险色显示、右边一颗复制键
         if (ssh && st.detail) body.push(detailRow(st.detail));
-        body.push(h("p", { class: "cs-faint", text: ssh
-          ? `请确认 SSH 地址和端口正确，并已在云厂商控制台的安全组中放行 TCP ${Number(s.sshPort) || 22}。`
-          : "请确认服务器上的 MineDeck 正在运行、网络通畅；云服务器还要在云厂商控制台的安全组中放行管理端口。" }));
+        if (ssh && st.command) {
+          // SSH 连上了、MineDeck 不通：问题在服务器上的 MineDeck，给查服务状态的命令，不提示放行 SSH 端口（12-19 真机）
+          body.push(h("p", { class: "cs-faint", text: "SSH 已经连上，问题出在服务器上的 MineDeck。请在服务器上运行下面的命令查看它是否在运行。" }));
+          body.push(codeRow(st.command));
+        } else {
+          body.push(h("p", { class: "cs-faint", text: ssh
+            ? `请确认 SSH 地址和端口正确，并已在云厂商控制台的安全组中放行 TCP ${Number(s.sshPort) || 22}。`
+            : "请确认服务器上的 MineDeck 正在运行、网络通畅；云服务器还要在云厂商控制台的安全组中放行管理端口。" }));
+        }
         card = cardShell({
           ic: "warn", tone: "danger", title: `无法连接到${name}`, sub, label: s.name,
           body,

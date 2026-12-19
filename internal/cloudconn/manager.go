@@ -51,6 +51,7 @@ type connection struct {
 	cancel          context.CancelFunc
 	relay           *cloudrelay.Relay
 	retried         bool
+	retriedAt       time.Time // SSH 连法上一次静默重来的时间，见 silentRetryWindow
 	timer           *time.Timer
 }
 

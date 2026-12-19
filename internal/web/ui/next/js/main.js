@@ -73,8 +73,10 @@ mountScale();
 // 云服务器外壳的样式（切换胶囊、框、状态卡）：只在窗口版里用得上，局域网的浏览器不加载
 if (env.isWindow) router.loadStyles(["parts/cloud-shell.css"]).catch(reportError);
 // 云服务器外壳（标题栏切换胶囊、标题栏下面的框与状态卡）：只在本机 Windows 窗口且登记了云服务器时才显示，
-// 否则标题栏和现在完全一样。页面经 ctx.shell.cloud 调它（设置里每行的「连接 / 切换」键）
-const cloud = mountCloudShell({ pages });
+// 否则标题栏和现在完全一样。页面经 ctx.shell.cloud 调它（设置里每行的「连接 / 切换」键）。
+// needsWelcome 交进去：本机还没走完首次引导时不出胶囊，走完引导后不用刷新页面就出现（契约 12-19 第 3 条）
+// 引导页（包括同意协议以后的排除项那一页）还开着时也算没走完：那时主路由还没起，胶囊里的「管理云服务器…」会落空（12-19 Codex 审查）
+const cloud = mountCloudShell({ pages, needsWelcome: () => welcomeActive || needsWelcome(appInfo.value) });
 mountTitlebar(document.getElementById("titlebar"), {
   beforeClose: () => (appInfo.value?.config?.minimizeToTray ? true : router.confirmLeave()),
   afterLogo: bar => cloud.mountPill(bar),
@@ -182,6 +184,7 @@ async function showWelcome(info, { df = false } = {}) {
         welcomeActive = false;
         hostEl.remove();
         await appInfo.refresh().catch(() => {});
+        cloud.refresh(); // 引导走完了：照新的程序信息刷新外壳，胶囊不用刷新页面就出现（契约 12-19 第 3 条）
         host.reportBg();
         if (!location.hash || location.hash === "#") {
           history.replaceState(history.state, "", location.pathname + location.search + "#/");
@@ -193,6 +196,7 @@ async function showWelcome(info, { df = false } = {}) {
     welcomeActive = false;
     reportError(e);
     startApp();
+    cloud.refresh();
   }
 }
 

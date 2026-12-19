@@ -139,7 +139,15 @@ func checkSSHPublic(t *testing.T, id, want string, v any, hidden ...string) {
 		}
 	case "unreachable":
 		if data["detail"] != "" {
-			extra = []string{"detail"}
+			extra = append(extra, "detail")
+		}
+		// SSH 连上了、MineDeck 不通时带一条查服务状态的命令（12-19 真机）
+		const serviceMessage = "SSH 已连接，但服务器上的 MineDeck 没有运行或端口不对"
+		if data["command"] != "" || data["message"] == serviceMessage {
+			if data["command"] != "sudo systemctl status minedeck" || data["message"] != serviceMessage {
+				t.Fatal("查服务状态的命令只能用于 SSH 已连上但 MineDeck 不通的提示")
+			}
+			extra = append(extra, "command")
 		}
 	default:
 		t.Fatal("未约定的 SSH 状态")
@@ -172,7 +180,7 @@ func sshConnect(t *testing.T, m *Manager, id string, in ConnectInput, want strin
 	return s
 }
 
-func sshEvents(id string) <-chan events.Event {
+func cloudEvents(id string) <-chan events.Event {
 	ch := make(chan events.Event, 32)
 	events.Subscribe(func(e events.Event) {
 		if e.Type == "cloud.state" && e.Data["id"] == id {
@@ -327,7 +335,7 @@ func TestSSHPasteTokenAndPrivacy(t *testing.T) {
 			in := sshSettings(peer)
 			in.SSHAuth, in.SSHKeyPath = auth, path
 			id := addSSH(t, in)
-			ch := sshEvents(id)
+			ch := cloudEvents(id)
 			need := sshConnect(t, m, id, input, NeedToken)
 			if currentSSH(m) != nil {
 				t.Fatal("等贴令牌时必须关闭 SSH 连接")
@@ -421,8 +429,8 @@ func TestSSHForwardingErrors(t *testing.T) {
 			if s.Detail == "" || peer.Forwards.Load() != 1 || r.checks.Load() != 0 || currentSSH(m) != nil {
 				t.Fatal("打不开通道时不应启动中转或保留 SSH")
 			}
-			if tc.want == Unreachable && !strings.Contains(s.Message, "MineDeck 没有运行") {
-				t.Fatal("远端端口无服务应与 SSH 连接失败区分")
+			if tc.want == Unreachable && (!strings.Contains(s.Message, "MineDeck 没有运行") || s.Command != "sudo systemctl status minedeck") {
+				t.Fatal("远端端口无服务应与 SSH 连接失败区分，并给出查服务状态的命令")
 			}
 		})
 	}

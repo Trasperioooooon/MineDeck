@@ -2,9 +2,6 @@ package cloudconn
 
 import (
 	"errors"
-	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"minedeck/internal/app"
@@ -103,6 +100,7 @@ func (m *Manager) setLocked(id, state string) State {
 }
 
 func (m *Manager) publishLocked(s State) State {
+	s.Detail = cloudssh.LimitDetail(s.Detail)
 	s.ChangedAt = m.now()
 	if c := m.active; c != nil && c.id == s.ID && c.ssh != nil {
 		if s.State == Connecting {
@@ -161,6 +159,12 @@ func (m *Manager) failureLocked(c *connection, err error, password string) State
 		s.State = TooOld
 	case errors.Is(err, cloudrelay.ErrBadPassword):
 		s.State = BadPassword
+		var bad *cloudrelay.BadPasswordError
+		if errors.As(err, &bad) {
+			if seconds, ok := cloudrelay.ParseRetryAfter(bad.RetryAfter, m.now()); ok {
+				s.RetryAfter = &seconds
+			}
+		}
 	case errors.As(err, &limit):
 		seconds := retrySeconds(limit.RetryAfter, m.now())
 		s.State, s.RetryAfter = RateLimited, &seconds
@@ -171,17 +175,14 @@ func (m *Manager) failureLocked(c *connection, err error, password string) State
 }
 
 func retrySeconds(raw string, now time.Time) int64 {
-	raw = strings.TrimSpace(raw)
-	if n, err := strconv.ParseUint(raw, 10, 31); err == nil {
-		return int64(n)
-	}
-	if until, err := http.ParseTime(raw); err == nil {
-		return max(0, until.Unix()-now.Unix())
-	}
-	return 0
+	seconds, _ := cloudrelay.ParseRetryAfter(raw, now)
+	return seconds
 }
 
 const pasteCommand = "sudo -u minedeck minedeck url"
+
+// statusCommand：SSH 连上了、MineDeck 却不通时，让用户在服务器上看服务状态的命令（12-19 真机：原来只提示放行 22 端口，SSH 明明是通的）
+const statusCommand = "sudo systemctl status minedeck"
 
 func (m *Manager) sshFailureLocked(c *connection, err error) State {
 	// 等待手贴时也关掉通道。只在等待用户确认或粘贴时保留这次认证输入。
@@ -209,14 +210,14 @@ func (m *Manager) sshFailureLocked(c *connection, err error) State {
 	case *cloudssh.ForwardingDisabledError:
 		s.State, s.Detail = ForwardingDisabled, e.Detail
 	case *cloudssh.MineDeckUnavailableError:
-		s.Message, s.Detail = "SSH 已连接，但服务器上的 MineDeck 没有运行或端口不对", e.Detail
+		s.Message, s.Detail, s.Command = "SSH 已连接，但服务器上的 MineDeck 没有运行或端口不对", e.Detail, statusCommand
 	case *cloudssh.SSHUnreachableError:
 		s.Message, s.Detail = "无法连接 SSH，请检查主机和端口", e.Detail
 		if c.retried {
 			s.Message = "SSH 连接已断开，自动重连失败"
 		}
 	default:
-		if err == errCredentials || err == errHostKey {
+		if err == errCredentials || err == errHostKey || err == errDroppedAgain {
 			s.Message = err.Error()
 		}
 	}

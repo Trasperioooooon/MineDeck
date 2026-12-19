@@ -31,8 +31,9 @@ type SSHUnreachableError struct {
 	cause  error
 }
 type MineDeckUnavailableError struct {
-	Detail string
-	cause  error
+	Detail        string
+	WrongResponse bool // 有明确的协议、HTTP 状态或本机身份不匹配，排除连接失败、超时和取消。
+	cause         error
 }
 type TokenRejectedError struct{}
 
@@ -70,7 +71,7 @@ func cleanDetail(raw string, secrets ...string) string {
 			return "[已隐藏]"
 		}
 	}
-	return limitDetail(sensitiveText.ReplaceAllString(line, "[已隐藏]"))
+	return LimitDetail(sensitiveText.ReplaceAllString(line, "[已隐藏]"))
 }
 
 func singleLine(raw string) string {
@@ -88,7 +89,8 @@ func singleLine(raw string) string {
 
 const detailLimit = 300
 
-func limitDetail(line string) string {
+// LimitDetail 对已脱敏的单行详情按字符截断，供调用方拼接本机提示后再次限长。
+func LimitDetail(line string) string {
 	if chars := []rune(line); len(chars) > detailLimit {
 		return string(chars[:detailLimit])
 	}
@@ -144,7 +146,7 @@ func (f *detailFilter) clean(raw string) string {
 	if f.echoes(line) {
 		return "[已隐藏]"
 	}
-	return limitDetail(sensitiveText.ReplaceAllString(line, "[已隐藏]"))
+	return LimitDetail(sensitiveText.ReplaceAllString(line, "[已隐藏]"))
 }
 
 func (f *detailFilter) echoes(line string) bool {

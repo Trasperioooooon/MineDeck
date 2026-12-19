@@ -118,6 +118,9 @@ func listen(u *url.URL, s *Session, token string, tr *http.Transport, opts Optio
 // Port 返回本机监听端口。
 func (r *Relay) Port() int { return r.port }
 
+// Done 在本机监听器退出时关闭，复用 SSH 连接时也能单独结束旧中转口的监听。
+func (r *Relay) Done() <-chan struct{} { return r.done }
+
 const entryPrefix = "/__entry/"
 
 // NewEntry 为每次打开框生成独立的一次性地址。地址本身是凭据，不要记日志。
