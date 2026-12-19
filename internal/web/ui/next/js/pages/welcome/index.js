@@ -8,7 +8,7 @@
 import { api } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { esc, h } from "../../core/dom.js";
-import { SHARED } from "../../core/env.js";
+import { SHARED, env } from "../../core/env.js";
 import { cancelTween, easeFn, ms, play, reduced, tweenPx } from "../../core/motion.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
@@ -188,12 +188,16 @@ export function mountWelcome({ el, info, onDone, df = false }) {
   el.classList.add("is-hide");
   const page = h("main", { class: "wl-page" });
 
+  // 嵌入模式（远端界面装在本机窗口的框里，契约 12-19 第 2 条）：「不同意并退出」改叫「不同意，切回本机」，
+  // 点了只向外壳发 minedeck:leave 切回本机，不调 /api/shutdown、不保存任何设置；非嵌入模式一字不改
   const quitBtn = h("button", {
     type: "button",
     class: "wl-b wl-b-quit",
     "data-wl": "quit",
-    "data-tip": "不同意本协议时直接退出 MineDeck，不保存任何设置；下次打开时将再次显示本协议",
-    text: "不同意并退出",
+    "data-tip": env.isEmbed
+      ? "不同意本协议时切回本机，不保存任何设置；下次切过来时将再次显示本协议"
+      : "不同意本协议时直接退出 MineDeck，不保存任何设置；下次打开时将再次显示本协议",
+    text: env.isEmbed ? "不同意，切回本机" : "不同意并退出",
   });
   const stayBtn = h("button", {
     type: "button",
@@ -753,6 +757,12 @@ export function mountWelcome({ el, info, onDone, df = false }) {
   quitBtn.addEventListener("click", async () => {
     if (state.saving || state.moving || state.leaving) return;
     state.leaving = true;
+    // 嵌入模式：不同意只是切回本机——向外壳发 minedeck:leave（外壳只认框的 contentWindow 发来的），
+    // 不调 /api/shutdown、不保存任何设置、不显示「MineDeck 已退出」那一页，下次切过来照样出协议
+    if (env.isEmbed) {
+      window.parent.postMessage({ type: "minedeck:leave" }, "*");
+      return;
+    }
     try {
       await api.post("/api/shutdown", {});
     } catch (e) {
