@@ -1,4 +1,4 @@
-// 全局设置外壳（八分类、别名、新版本小点）与「外观」页（主题/方案/强调色、壁纸上传与移除、卡片透明度、三个界面开关）。
+// 全局设置外壳（分类、别名、新版本小点）与「外观」页（主题/方案/强调色、壁纸上传与移除、卡片透明度、三个界面开关）。
 "use strict";
 
 // 合法的 1×1 PNG 像素字节（通过后端魔数校验）
@@ -8,7 +8,7 @@ const PNG_1X1 = Buffer.from(
 );
 
 module.exports = {
-  "设置外壳：八个分类、旧地址别名、新版本小点与外观页主题/方案/强调色即时切换": async t => {
+  "设置外壳：分类（本机窗口九类）、旧地址别名、新版本小点与外观页主题/方案/强调色即时切换": async t => {
     await t.state({ startupUpdate: { tag: "v3.4.0", notes: "修复与改进", channel: "stable" } });
     const page = await t.open("#/tunnels", { host: true, theme: "dark" });
     await page.waitForSelector(".st-nav");
@@ -19,8 +19,9 @@ module.exports = {
       labels: [...document.querySelectorAll(".st-nav-item")].map(b => b.textContent.trim()),
       dotVisible: !document.querySelector(".st-nav-dot")?.hidden,
     }));
-    t.eq(nav.ids, ["tunnels", "download", "java", "storage", "ai", "remote", "appearance", "about"], "八分类顺序");
-    t.eq(nav.labels, ["内网穿透", "下载与网络", "Java 运行时", "存储位置", "AI（可选）", "手机远程管理", "外观", "关于与其他"], "八分类名称");
+    // 本机 Windows 窗口里多一类「云服务器」，排在「手机远程管理」后面（12-19；Linux 和局域网设备上仍是八类，见 settings-cloud.test.js）
+    t.eq(nav.ids, ["tunnels", "download", "java", "storage", "ai", "remote", "cloud", "appearance", "about"], "分类顺序");
+    t.eq(nav.labels, ["内网穿透", "下载与网络", "Java 运行时", "存储位置", "AI（可选）", "手机远程管理", "云服务器", "外观", "关于与其他"], "分类名称");
     t.eq(nav.dotVisible, true, "有新版本提示时「关于与其他」应亮小点");
 
     // 老别名 startup / notify 落到 about
