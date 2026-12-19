@@ -128,6 +128,11 @@ const detailScanLimit = 16 << 10
 func (f *detailFilter) clean(raw string) string {
 	line := singleLine(raw)
 	if len(line) > detailScanLimit {
+		// 有凭据要比对时，超长的说明整条隐藏：回显若正好跨过截断处，比对不上完整凭据，
+		// 前半截又可能因为前面的网址被替换得很短而挪进显示范围（12-19 GPT 复审）
+		if len(f.tags) > 0 {
+			return "[已隐藏]"
+		}
 		n := detailScanLimit
 		for n > 0 && !utf8.RuneStart(line[n]) {
 			n--

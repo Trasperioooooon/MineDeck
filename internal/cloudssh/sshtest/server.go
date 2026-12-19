@@ -48,8 +48,9 @@ type Options struct {
 	Questions       []string
 	Echo            []bool
 	SecondRound     bool
-	InfoBefore      int // 密码提问之前先发几次不带问题的信息请求（OpenSSH 配 PAM 时会有）
-	InfoAfter       int // 密码答对以后再发几次不带问题的信息请求
+	InfoBefore      int  // 密码提问之前先发几次不带问题的信息请求（OpenSSH 配 PAM 时会有）
+	InfoAfter       int  // 密码答对以后再发几次不带问题的信息请求
+	RejectSession   bool // 拒绝开会话通道（连接还在，只是不让执行命令）
 	Commands        map[string]ExecResult
 	Target          string
 	Reject          ssh.RejectionReason
@@ -256,6 +257,10 @@ func (s *Server) serve(raw net.Conn) {
 		s.wg.Go(func() {
 			switch ch.ChannelType() {
 			case "session":
+				if s.RejectSession {
+					ch.Reject(ssh.Prohibited, "sessions disabled")
+					return
+				}
 				s.exec(ch, conn)
 			case "direct-tcpip":
 				s.forward(ch)

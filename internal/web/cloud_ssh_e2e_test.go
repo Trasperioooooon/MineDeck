@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -63,12 +64,20 @@ func TestCloudSSHAgainstRealServer(t *testing.T) {
 		t.Fatal("应在服务器上读一次令牌、经通道核对一次")
 	}
 
-	// 令牌不对时真服务器回 401：自动读的令牌被拒，重读一次还是被拒，进 needToken
+	// 令牌不对时真服务器回 401：自动读的令牌被拒，重读一次还是被拒，进 needToken。
+	// 读不到地址也会进 needToken，所以另外核对：服务器上跑了两次命令、经通道问了两次、原因是令牌被拒
 	m.Disconnect(id)
 	bad := fmt.Sprintf("http://127.0.0.1:%d/next/#token=%s", port, "0123456789abcdef0123456789abcdef")
 	line.Store(&bad)
+	execs, forwards := peer.Execs.Load(), peer.Forwards.Load()
 	s = post(base+"/connect", map[string]any{"sshPassword": sshtest.TestPassword, "remember": false})
 	if s["state"] != "needToken" {
 		t.Fatalf("真服务器拒绝令牌时应进 needToken，实际 %v", s["state"])
+	}
+	if peer.Execs.Load()-execs != 2 || peer.Forwards.Load()-forwards != 2 {
+		t.Fatalf("应读两次令牌、经通道问两次，实际 %d、%d", peer.Execs.Load()-execs, peer.Forwards.Load()-forwards)
+	}
+	if detail, _ := s["detail"].(string); !strings.Contains(detail, "拒绝了本机令牌") {
+		t.Fatalf("原因应是令牌被拒：%q", detail)
 	}
 }
