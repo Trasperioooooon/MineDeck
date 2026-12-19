@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>草图 · 资讯</title>
+<!--
+  「资讯」草图（12-19 第一稿，作者还没看过）。方案、取舍和要作者定的问题在 docs/计划/2026-12-19-资讯板块-方案.md。
+  程序一行没动。草图照 MASTER v6 和《界面重构临时规范》画：外壳（标题栏、底部胶囊）照 toolbox.html，切换条照 cloud.css。
+
+  打开：在仓库根目录运行 python design-system/redesign/serve.py，浏览器打开 http://127.0.0.1:27395/design-system/redesign/news.html。
+  地址参数（标题栏正中和左下角两条切换条上都能直接点）：
+    view=news|entry     资讯页（默认）/ 工具箱入口页（多出第四张卡「资讯」）
+    entry=toolbox|dock  入口放工具箱（默认，胶囊不变）/ 胶囊里多一颗「资讯」（工具箱入口照旧三张卡）
+    host=win|linux|embed  Windows 窗口版（默认）/ Linux 无界面版在浏览器里打开（标题栏没有三键）/ 本机窗口「云服务器」框里的远端界面
+                          （标题栏是本机那一条，带「东京 VPS」胶囊；下面整块是远端的页面，按 1280×760 排，和窗口版一样高）
+    st=loading|stale|never  第一次取、还没有缓存（骨架）/ 这次没取到、显示的是本机缓存 / 没取到又没有缓存
+    kind=all|mod|plugin|guide  列表筛哪一类；item=<id> 一打开选中哪一条；menu=1 一打开就展开「加入待装清单…」
+    默认深色，加 theme=light 看浅色。
+
+  资讯页：标题「资讯」（同工具箱各工具页的 30 号标题），下面一块大面板。
+    左栏：32 高的分段「全部 / 模组 / 插件 / 教程」、搜索框、列表（60 高的行：图标、名字、一句话、类别小签；没看过的名字前一个强调色小点），
+      底下一行「更新于 …」和刷新键。专题只在「全部」里，排最前。
+    右边上中下：封面条（图标 64、名字、类别和支持的加载器；Modrinth 上有的，右边两个数：累计下载、最近更新）、
+      正文（受限的 Markdown，用程序现成的 internal/web/ui/next/js/lib/md.js 渲染：先整段转义，链接只认 http(s)，不出图片）、
+      吸底的一条（左边外链，右边一颗主键）。
+    主键按类别：模组和插件「加入待装清单…」，弹出这台电脑上的服务器，逐台核对装不装得上（装不上的灰着、悬停说原因），
+      选一台就放进那台的待装清单，那一条自己变成「已加入「某某」的待装清单 · 前往安装」；专题「全部加入待装清单…」；
+      教程「打开教程」、只有外部下载页的（如 Vault）「打开项目页」，都交给系统默认浏览器。
+  工具箱入口：四张卡各 258 宽排一排（程序现在三张各 340），「资讯」有没看过的内容时名字后面一个小点。
+
+  草图里的数据：模组和插件的名字、图标、加载器、下载数、更新日期是 12-19 从 Modrinth 公开接口真取的；正文、一句话简介、专题都是示例，
+  正文顶上标了「示例」。教程链接 12-19 都打开核对过。服务器列表照 home.html。加入待装清单、刷新、重试在草图里只是换样子，不发请求。
+  左上、正中的切换条和正文顶上的「示例」小签是草图专用的，定了就删。
+-->
+<script>
+// 程序图标里没有、草图要用的：工具箱、列表、云（照 internal/web/ui/next/js/lib/icons.js），窗口三键（照 home.html），资讯（新画，同一画法：16 格、1.3 粗、圆头）
+window.EXTRA_ICONS = {
+  toolbox: '<path d="M5.5 4V2.8A.8.8 0 016.3 2h3.4a.8.8 0 01.8.8V4"/><rect x="2" y="4" width="12" height="9.5" rx="1.6"/><path d="M2 8h12M6.5 8v1.6h3V8"/>',
+  list: '<path d="M5.5 4.5h8M5.5 8h8M5.5 11.5h8"/><circle cx="3" cy="4.5" r=".8" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r=".8" fill="currentColor" stroke="none"/><circle cx="3" cy="11.5" r=".8" fill="currentColor" stroke="none"/>',
+  cloud: '<path d="M4.5 12.5h7.3a2.7 2.7 0 0 0 .3-5.38A4 4 0 0 0 4.4 6.3a3.1 3.1 0 0 0 .1 6.2z"/>',
+  winMin: '<path d="M4 8h8"/>', winMax: '<rect x="4" y="4" width="8" height="8" rx="1"/>', winClose: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
+  news: '<path d="M2.6 3.4h8.6v8.7a1.5 1.5 0 001.5 1.5H4.1a1.5 1.5 0 01-1.5-1.5z"/><path d="M11.2 6h2.2v6.1a1.5 1.5 0 01-1.5 1.5"/><path d="M4.9 6h4M4.9 8.4h4M4.9 10.8h2.6"/>',
+};
+</script>
+<script src="kit.js"></script>
+<script src="pixel16.js"></script>
+<link rel="stylesheet" href="kit.css">
+<link rel="stylesheet" href="news.css">
+</head>
+<body>
+<header class="tb" id="tb"><img src="../../internal/web/ui/img/logo-16.png" alt="">
+  <span class="cl-chip" data-tip="现在管的是云服务器「东京 VPS」，点开可切回本机"><i data-ic="cloud"></i><span>东京 VPS</span><span class="cl-dot"></span><i data-ic="chevronDown" class="chev"></i></span>
+  <div class="sp"></div>
+  <nav class="sk" id="sk" aria-label="草图切换"></nav>
+  <div class="win"><span><i data-ic="winMin"></i></span><span><i data-ic="winMax"></i></span><span><i data-ic="winClose"></i></span></div>
+</header>
+<main class="page" id="page"></main>
+<nav class="cap" id="cap" aria-label="导航"></nav>
+<nav class="sk sk2" id="sk2" aria-label="草图切换（状态）"></nav>
+<script type="module" src="news.js"></script>
+</body>
+</html>

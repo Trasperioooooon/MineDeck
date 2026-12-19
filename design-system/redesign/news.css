@@ -1,0 +1,269 @@
+/* 「资讯」草图（12-19 第一稿）：news.html 的样式。说明写在 news.html 开头和 docs/计划/2026-12-19-资讯板块-方案.md。
+   选择器带 nw 前缀；外壳（标题栏、底部胶囊、草图切换条）照 toolbox.html 和 cloud.css 抄。只引配色令牌，混色照别的草图现写，写程序时并进 tokens.css。 */
+
+body { background: var(--bg); overflow-x: hidden; }
+:root { --nw-col: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); --nw-sub: color-mix(in srgb, var(--surface) 70%, var(--nw-col)); }
+
+/* ================= 标题栏（照 toolbox.html、cloud.css）=================
+   Windows 窗口版：左边小图标、右边窗口三键。局域网和 Linux 的浏览器里不画三键（同程序 titlebar.js）。
+   嵌入模式：远端自己的标题栏不画（连高度一起让掉）；这里画的是本机窗口那一条，小图标右边是「现在管的是哪台」那颗胶囊（照 cloud.css 的 .cl-chip.remote）。 */
+.tb { height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 0 0 16px; position: relative; z-index: 30; background: var(--bg); }
+.tb > img { width: 16px; height: 16px; image-rendering: pixelated; }
+.tb .sp { flex: 1; }
+.tb .win { display: flex; height: 40px; }
+.tb .win span { width: 46px; display: grid; place-items: center; color: var(--muted); }
+body.h-linux .tb .win { display: none; }
+.cl-chip { display: none; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 10px; border-radius: 14px; font-size: 12.5px; font-weight: 600;
+           background: var(--accent-subtle); color: var(--accent-text); white-space: nowrap; }
+.cl-chip .ico { width: 14px; height: 14px; }
+.cl-chip .chev { width: 12px; height: 12px; opacity: .8; }
+.cl-dot { width: 7px; height: 7px; border-radius: 2px; flex: none; background: var(--success); }
+body.h-embed .cl-chip { display: inline-flex; }
+
+/* 草图专用的切换条（同 cloud.css 的 .sk / .sk2；定了就删）：标题栏正中一条，左下角第二条 */
+.sk { position: absolute; left: 50%; top: 7px; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; height: 26px; padding: 0 6px; border-radius: 13px;
+      background: color-mix(in srgb, var(--surface) 70%, transparent); border: 1px solid var(--border); font-size: 11.5px; color: var(--faint); white-space: nowrap; }
+.sk b { font-weight: 500; color: var(--muted); margin: 0 2px 0 6px; }
+.sk b:first-child { margin-left: 2px; }
+.sk a { color: var(--muted); text-decoration: none; padding: 2px 6px; border-radius: 8px; cursor: pointer; }
+.sk a:hover { color: var(--text); background: var(--hover); }
+.sk a.on { color: var(--accent-text); background: var(--accent-subtle); }
+.sk i { width: 1px; height: 12px; background: var(--border); margin: 0 4px; }
+.sk2 { position: fixed; left: 16px; top: auto; bottom: 30px; transform: none; z-index: 31; }
+.sk .note { color: var(--warning-text); margin-left: 4px; }
+
+/* ================= 页面骨架：版心 1080、底边留 86 给胶囊（同工具箱）=================
+   页面本身不滚：高度钉在窗口减标题栏，标题下面的大面板吃掉剩下的高度，只有面板里的列表和正文在滚。
+   嵌入模式下框里的页面没有自己的标题栏、按 1280×760 排，算出来和窗口版一样高。 */
+.page { max-width: 1160px; margin: 0 auto; padding: 0 40px 86px; box-sizing: border-box; height: calc(100vh - 40px); min-height: 560px;
+        display: flex; flex-direction: column; align-items: center; }
+/* 工具页的标题：同程序工具箱的 .tb-q（上 40、下 32，30 号 600） */
+.q { margin: 40px 0 32px; font-size: 30px; line-height: 38px; font-weight: 600; letter-spacing: -.01em; text-align: center; flex: none; }
+
+/* ================= 工具箱入口（?view=entry）=================
+   程序现在三张卡、每张 340（3 × 340 + 2 × 16 = 1052）。加第四张以后放不下一排，改成四张各 258（4 × 258 + 3 × 16 = 1080，正好版心）。
+   卡的做法不变：外圆角 26、内边距 8，封面 112 高、圆角 18 带棋盘格，封面色借核心头像的固定色。 */
+.page.v-entry { justify-content: center; padding-bottom: calc(86px + 56px); }
+.page.v-entry .q { margin: 0 0 40px; }
+.tools { display: grid; grid-template-columns: repeat(4, 258px); gap: 16px; }
+.tools.n3 { grid-template-columns: repeat(3, 340px); }
+.tool { border-radius: 26px; padding: 8px; background: var(--surface); box-shadow: var(--elev-1); cursor: pointer; color: inherit; text-decoration: none; display: block;
+        transition: transform .15s, box-shadow .15s; }
+.tool:hover { transform: translateY(-2px); box-shadow: var(--elev-2); }
+.cover { border-radius: 18px; position: relative; overflow: hidden; background: color-mix(in srgb, var(--c) 30%, var(--surface)); }
+.cover::after { content: ""; position: absolute; inset: 0; opacity: .16; pointer-events: none;
+  background-image: linear-gradient(45deg, rgb(0 0 0 / .5) 25%, transparent 25%, transparent 75%, rgb(0 0 0 / .5) 75%), linear-gradient(45deg, rgb(0 0 0 / .5) 25%, transparent 25%, transparent 75%, rgb(0 0 0 / .5) 75%);
+  background-size: 16px 16px; background-position: 0 0, 8px 8px; }
+.cover > * { position: relative; z-index: 1; }
+.tool .cover { height: 112px; display: grid; place-items: center; }
+.tool .cover .ico { width: 44px; height: 44px; color: color-mix(in srgb, var(--text) 88%, var(--c)); }
+.tool .t { margin: 12px 0 2px; font-size: 16px; font-weight: 600; text-align: center; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.tool .s { margin: 0 0 10px; font-size: 12.5px; color: var(--muted); text-align: center; white-space: nowrap; }
+/* 有没看过的内容：卡片名后面一个强调色小圆点，悬停说几条（只在这张卡上，不上胶囊；见方案说明的问题清单） */
+.dot-new { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; corner-shape: round; }
+
+/* ================= 资讯页的大面板 =================
+   外圆角 26、内边距 8；左边一栏列表（352 宽），右边上中下三块：封面条（80 高）、正文、吸底的一条（52 高）。栏和块圆角 18（26 − 8），间距 8。 */
+.nw-panel { width: 100%; flex: 1; min-height: 0; border-radius: 26px; padding: 8px; background: var(--surface); box-shadow: var(--elev-1); box-sizing: border-box;
+            display: grid; grid-template-columns: 352px minmax(0, 1fr); grid-template-rows: 80px minmax(0, 1fr) 52px; gap: 8px; }
+.nw-col { border-radius: 18px; background: var(--nw-col); min-width: 0; min-height: 0; position: relative; }
+
+/* ---- 左栏：分段（全部 / 模组 / 插件 / 教程）、搜索、列表、底下一行「更新于」 ---- */
+.nw-left { grid-row: 1 / -1; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+/* 32 高的分段：换着看什么的那种，胶囊；选中块离外框 4（边框 1 加内边距 3），也是胶囊（规范第九节、第十二节） */
+.pseg { position: relative; display: flex; height: 32px; padding: 3px; border-radius: 16px; background: var(--field); border: 1px solid var(--border); box-sizing: border-box; flex: none; }
+.pseg span { flex: 1; position: relative; z-index: 1; display: grid; place-items: center; font-size: 12.5px; color: var(--muted); border-radius: 12px; cursor: pointer; transition: color .2s; white-space: nowrap; }
+.pseg span:hover { color: var(--text); }
+.pseg span.on { color: var(--accent-text); font-weight: 500; }
+.pseg .sgl { position: absolute; left: 0; top: 3px; bottom: 3px; border-radius: 12px; background: var(--accent-subtle); z-index: 0; pointer-events: none;
+             box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); transition: transform .32s cubic-bezier(.3, .7, .2, 1), width .32s cubic-bezier(.3, .7, .2, 1); }
+/* 搜索框：32 高胶囊，边打边筛（停手 0.18 秒再换）；有字时右边一颗清空 */
+.srch { height: 32px; border-radius: 16px; background: var(--field); border: 1px solid var(--border); box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 11px; flex: none;
+        transition: border-color .2s, box-shadow .2s; }
+.srch:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+.srch > .ico { width: 14px; height: 14px; color: var(--faint); }
+.srch input { flex: 1; min-width: 0; height: 100%; border: 0; padding: 0; background: none; color: var(--text); font: inherit; font-size: 13px; outline: none; }
+.srch input::placeholder { color: var(--faint); }
+.srch .clr { width: 24px; height: 24px; border-radius: 12px; border: 0; background: none; color: var(--faint); display: none; place-items: center; cursor: pointer; padding: 0; corner-shape: round; }
+.srch .clr:hover { background: var(--hover); color: var(--text); }
+.srch .clr .ico { width: 12px; height: 12px; }
+.srch.has .clr { display: grid; }
+
+/* 细滚动条（照 toolbox.html 的 .lwrap / .list / .thumb）：系统滚动条藏掉，右边 4 像素的细条，悬停或在滚才出来，能拖；上下还有没露出来的那一头淡出 28 */
+.lwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.list { position: relative; overflow-y: auto; overflow-x: hidden; min-height: 0; flex: 1; scrollbar-width: none;
+        --ft: 0px; --fb: 0px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%);
+        mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%); }
+.list::-webkit-scrollbar { display: none; }
+.lwrap.can-up .list { --ft: 28px; } .lwrap.can-down .list { --fb: 28px; }
+.thumb { position: absolute; right: -6px; width: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text) 38%, transparent); opacity: 0; transition: opacity .2s, width .15s, right .15s; cursor: pointer; }
+.lwrap:hover .thumb, .lwrap.scrolling .thumb, .thumb.drag { opacity: 1; }
+.thumb:hover, .thumb.drag { width: 6px; right: -7px; background: color-mix(in srgb, var(--text) 55%, transparent); }
+.lwrap.fits .thumb { display: none; }
+
+/* 列表的行：60 高、圆角 10（栏边 8，18 − 8 同心）。选中框是单独的一块，在行的下面滑过去（规范第七节）；行本身透明 */
+.nw-rows { position: relative; display: flex; flex-direction: column; gap: 2px; }
+.nw-sel { position: absolute; left: 0; right: 0; top: 0; height: 60px; border-radius: 10px; background: var(--accent-subtle); pointer-events: none; z-index: 0;
+          box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); transition: transform .32s cubic-bezier(.3, .7, .2, 1), opacity .2s; }
+.nw-sel.gone { opacity: 0; }
+.nw-row { position: relative; z-index: 1; height: 60px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: 10px; cursor: pointer;
+          transition: background-color .15s; }
+.nw-row:hover:not(.on) { background: var(--hover); }
+.nw-row .tx { flex: 1; min-width: 0; }
+.nw-row .t { display: flex; align-items: center; gap: 6px; font-size: 13.5px; line-height: 18px; font-weight: 600; min-width: 0; }
+.nw-row .t .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.nw-row .s { margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nw-row.on .t { color: var(--accent-text); }
+/* 类别小标签（同模组卡片上的「前置」徽标：10.5 号、18 高、圆角 6、中性底） */
+.kd { flex: none; height: 18px; padding: 0 6px; border-radius: 6px; font-size: 10.5px; line-height: 18px; font-weight: 500; color: var(--muted);
+      background: color-mix(in srgb, var(--text) 7%, var(--nw-sub)); white-space: nowrap; }
+.nw-row.on .kd { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-text); }
+
+/* 图标瓦片：照程序 mod-cart 的 .mc-tile（38 见方、圆角 10；没有图时首字母加十种深色之一，白字）。教程、专题用程序图标代替首字母 */
+.tile { position: relative; flex: none; width: 38px; height: 38px; border-radius: 10px; overflow: hidden; display: grid; place-items: center; font-size: 14px; font-weight: 600;
+        color: #fff; background: var(--h, #804c3d); }
+.tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.tile.img { background: var(--surface); }
+.tile .ico { width: 18px; height: 18px; }
+.tile.big { width: 64px; height: 64px; font-size: 24px; }
+.tile.big .ico { width: 28px; height: 28px; }
+.tile.sm { width: 32px; height: 32px; font-size: 13px; }
+
+/* 骨架（第一次取、还没有缓存时）：同程序 --skeleton（正文色 9% 混进 --surface），明暗来回 1.1 秒 */
+.sk-bar { border-radius: 6px; background: color-mix(in srgb, var(--text) 9%, var(--surface)); animation: nw-pulse 1.1s ease-in-out infinite alternate; }
+@keyframes nw-pulse { to { opacity: .55; } }
+.nw-row.skel { cursor: default; }
+.nw-row.skel .tile { background: color-mix(in srgb, var(--text) 9%, var(--surface)); animation: nw-pulse 1.1s ease-in-out infinite alternate; }
+
+/* 搜不到：列表里一行淡字，后面一个「清除搜索」安静的文字链接（空态只给一个行动） */
+.nw-none { padding: 18px 10px; font-size: 12.5px; color: var(--faint); text-align: center; }
+.nw-none a { color: var(--accent-text); text-decoration: none; cursor: pointer; margin-left: 6px; }
+.nw-none a:hover { text-decoration: underline; }
+
+/* 左栏底下一行：「更新于」淡字加刷新键（28 见方、圆角 4）。上一次没取到、在用本机缓存时前面多一个警告色小方点，悬停说原因 */
+.nw-foot { flex: none; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 0 0 8px; font-size: 12px; line-height: 16px; color: var(--faint); }
+.nw-foot .upd { display: inline-flex; align-items: center; gap: 6px; cursor: default; }
+.nw-foot .wd { width: 7px; height: 7px; border-radius: 2px; background: var(--warning); display: none; }
+.nw-foot.stale .wd { display: block; }
+.nw-foot.stale .upd { color: var(--muted); }
+.nw-foot .sp { flex: 1; }
+.ib { width: 28px; height: 28px; border-radius: 4px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; padding: 0; flex: none; text-decoration: none;
+      transition: background .2s, color .2s; }
+.ib:hover { background: var(--hover); color: var(--text); }
+.ib .ico { width: 15px; height: 15px; }
+.ib.spin .ico { animation: nw-spin .6s linear; }
+@keyframes nw-spin { to { transform: rotate(360deg); } }
+
+/* ---- 右上：封面条（同首页大卡、向导第三步：类别色 30% 的底，16 像素淡棋盘格，圆角 18）。图标 64、离封面边 8、圆角 10 ----
+   换一条时封面的颜色跟着过渡（--c 登记成颜色才能过渡），里面的东西逐项换 */
+@property --c { syntax: "<color>"; inherits: true; initial-value: #7a8aa0; }
+.nw-cover { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 14px; padding: 8px 12px 8px 8px; box-sizing: border-box; transition: --c .32s cubic-bezier(.3, .7, .2, 1); }
+.nw-col.cover { background: color-mix(in srgb, var(--c) 30%, var(--surface)); } /* 压过 .nw-col 的栏底色 */
+.tile.skel-t { background: color-mix(in srgb, var(--text) 9%, var(--surface)); animation: nw-pulse 1.1s ease-in-out infinite alternate; }
+.nw-cover .ctx { flex: 1; min-width: 0; }
+.nw-cover .ct { font-size: 20px; line-height: 28px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nw-cover .cm { margin-top: 2px; font-size: 12.5px; line-height: 18px; color: color-mix(in srgb, var(--text) 85%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-theme="light"] .nw-cover .cm { color: color-mix(in srgb, var(--text) 96%, transparent); }
+/* 封面右边两个数（Modrinth 上取的，不写进资讯内容）：同首页封面条上可点的数字块，底是 --surface 55% */
+.kvs { display: flex; gap: 6px; flex: none; }
+.kv { height: 52px; min-width: 76px; padding: 0 12px; border-radius: 10px; background: color-mix(in srgb, var(--surface) 55%, transparent); box-sizing: border-box;
+      display: flex; flex-direction: column; justify-content: center; }
+.kv b { font-family: var(--mono); font-size: 15px; line-height: 20px; font-weight: 600; }
+.kv span { font-size: 11.5px; line-height: 16px; color: color-mix(in srgb, var(--text) 85%, transparent); }
+[data-theme="light"] .kv span { color: color-mix(in srgb, var(--text) 96%, transparent); }
+
+/* ---- 右中：正文（受限的 Markdown，由程序现成的 lib/md.js 渲染）。栏内边距 18 20，长了在栏里滚 ---- */
+.nw-body { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; }
+.nw-body .lwrap { margin: 8px 6px 8px 0; }
+.nw-body .list { padding: 10px 14px 10px 20px; }
+/* 草图专用：正文里的话是示例，顶上一枚虚线小签说明（定了就删，程序里没有它） */
+.demo { display: inline-block; height: 20px; padding: 0 7px; margin-bottom: 8px; border: 1px dashed color-mix(in srgb, var(--warning-text) 55%, transparent); border-radius: 6px;
+        font-size: 11px; line-height: 18px; color: var(--warning-text); }
+.md { font-size: 13px; line-height: 22px; color: var(--text); }
+.md p { margin: 0 0 10px; }
+.md .md-h { margin: 14px 0 4px; font-size: 13.5px; line-height: 20px; font-weight: 600; }
+.md h4.md-h { font-size: 12.5px; color: var(--muted); }
+.md ul, .md ol { margin: 0 0 10px; padding-left: 20px; }
+.md li { margin: 2px 0; }
+.md li::marker { color: var(--faint); }
+.md code { font-family: var(--mono); font-size: 12px; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--text) 8%, transparent); }
+.md a { color: var(--accent-text); text-decoration: none; }
+.md a:hover { text-decoration: underline; }
+.md b { font-weight: 600; }
+.md blockquote { margin: 0 0 10px; padding: 0 0 0 12px; border-left: 2px solid var(--border-strong); color: var(--muted); }
+.md > :last-child { margin-bottom: 0; }
+
+/* 专题里的成员：一行一个，48 高、圆角 10，次级卡片底（同模组卡片 --card-sub）；点一行跳到它自己的介绍 */
+.mems { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 12px; }
+.mem { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 10px 0 8px; border-radius: 10px; background: var(--nw-sub); cursor: pointer; transition: background-color .15s; }
+.mem:hover { background: color-mix(in srgb, var(--text) 5%, var(--nw-sub)); }
+.mem .tx { flex: 1; min-width: 0; }
+.mem .t { font-size: 13px; line-height: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mem .s { font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mem .go { width: 14px; height: 14px; color: var(--faint); flex: none; }
+
+/* ---- 右下：吸底的一条（52 高、圆角 18）：左边外链（28 见方的图标键，悬停说去哪个站），右边一颗主键 ---- */
+.nw-strip { grid-column: 2; grid-row: 3; display: flex; align-items: center; gap: 4px; padding: 0 8px; }
+.nw-strip .dom { margin-left: 6px; font-family: var(--mono); font-size: 12px; color: var(--faint); white-space: nowrap; }
+.nw-strip .sp { flex: 1; }
+.nw-strip .res { display: flex; align-items: center; gap: 6px; margin-right: 8px; font-size: 12.5px; color: var(--muted); white-space: nowrap; min-width: 0; }
+.nw-strip .res .ico { width: 14px; height: 14px; color: var(--success-text); flex: none; }
+.nw-strip .res .nmq { overflow: hidden; text-overflow: ellipsis; }
+.nw-strip .res a { color: var(--accent-text); text-decoration: none; cursor: pointer; font-weight: 500; flex: none; }
+.nw-strip .res a:hover { text-decoration: underline; }
+.pbtn { height: 36px; padding: 0 16px 0 13px; border-radius: 18px; border: 0; display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+        background: var(--accent-solid); color: var(--on-accent); white-space: nowrap; flex: none; transition: background-color .2s; }
+.pbtn:hover { background: var(--accent-solid-hov); }
+.pbtn .ico { width: 15px; height: 15px; }
+.pbtn.open { background: var(--accent-solid-hov); }
+.pbtn:disabled { background: var(--control); color: var(--muted); box-shadow: inset 0 0 0 1px var(--border); cursor: default; }
+
+/* ---- 「加入待装清单…」弹出的服务器菜单：同共用下拉（--overlay 底、细边、圆角 16、--elev-3），项 44 高、圆角 10（16 − 6 同心）。
+   装得上的排前面；装不上的灰着（0.45）、悬停说原因，不藏（MASTER 第 6 节）。打开时先逐台向 Modrinth 核对一遍，核对中右边一个小转圈 ---- */
+.nw-menu { position: fixed; z-index: 50; width: 320px; max-height: 372px; padding: 6px; box-sizing: border-box; border-radius: 16px; background: var(--overlay); border: 1px solid var(--border);
+           box-shadow: var(--elev-3); display: flex; flex-direction: column; opacity: 0; transform: translateY(4px); transition: opacity .12s, transform .12s; }
+.nw-menu.on { opacity: 1; transform: none; }
+.nw-menu .lwrap { flex: 1; }
+.nw-menu .list { display: flex; flex-direction: column; gap: 2px; }
+.mi { display: flex; align-items: center; gap: 10px; height: 44px; flex: none; padding: 0 10px 0 8px; border-radius: 10px; cursor: pointer; transition: background-color .15s; }
+.mi:hover:not(.off) { background: var(--hover); }
+.mi.off { opacity: .45; cursor: default; }
+.mi .av { width: 28px; height: 28px; border-radius: 8px; flex: none; display: grid; place-items: center; background: color-mix(in srgb, var(--c) 26%, var(--surface)); }
+.mi .av svg { display: block; }
+.mi .nm { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mi .rt { flex: none; font-family: var(--mono); font-size: 11.5px; color: var(--faint); white-space: nowrap; display: flex; align-items: center; gap: 6px; }
+.mi .rt .ico { width: 13px; height: 13px; }
+.mi .rt .ico.spin { animation: nw-spin .9s linear infinite; }
+.mi .rt .ok { color: var(--success-text); font-family: var(--font); }
+.mi .cnt { font-family: var(--font); color: var(--muted); }
+
+/* ---- 取不到又没有缓存：整块面板一个状态（图标、一句结论、一颗主键），同程序共用的错误态 ---- */
+.nw-panel.state { display: grid; grid-template-columns: 1fr; grid-template-rows: 1fr; place-items: center; }
+.nw-state { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: -24px; }
+.nw-state .ic { width: 56px; height: 56px; border-radius: 18px; display: grid; place-items: center; background: var(--nw-col); color: var(--muted); }
+.nw-state .ic .ico { width: 24px; height: 24px; }
+.nw-state h3 { margin: 6px 0 0; font-size: 16px; line-height: 22px; font-weight: 600; }
+.nw-state .btn2 { margin-top: 8px; }
+
+/* ================= 底部胶囊：照 toolbox.html（只放图标，40 的圆，悬停提示在上方）=================
+   ?entry=dock 时多一颗「资讯」（排在工具箱后面），看加在胶囊里是什么样。 */
+.cap { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 10; display: flex; align-items: center; gap: 4px; padding: 5px;
+       border-radius: 999px; background: color-mix(in srgb, var(--overlay) 86%, transparent); backdrop-filter: blur(16px) saturate(1.2);
+       border: 1px solid var(--border); box-shadow: var(--elev-3); }
+.cap a { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border-radius: 999px; color: var(--muted); text-decoration: none; position: relative; }
+.cap a .ico { width: 18px; height: 18px; }
+.cap a:hover { color: var(--text); background: var(--hover); }
+.cap a.on { color: var(--accent-text); background: var(--accent-subtle); }
+.cap a.home img { width: 20px; height: 20px; image-rendering: pixelated; }
+.cap a.ai { color: var(--text); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); }
+.cap a.ai .ico { color: var(--accent-text); }
+.cap a.ai:hover { background: var(--control-hov); }
+.cap a.new { background: var(--accent-solid); color: var(--on-accent); }
+.cap a.new:hover { background: var(--accent-solid-hov); }
+.cap a[data-cap]::after { content: attr(data-cap); position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%) translateY(4px);
+  padding: 5px 10px; border-radius: var(--r-sm); background: var(--overlay); border: 1px solid var(--border); box-shadow: var(--elev-2);
+  color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s, transform .12s; }
+.cap a[data-cap]:hover::after, .cap a[data-cap]:focus-visible::after { opacity: 1; transform: translateX(-50%) translateY(0); }
+.cap a .cdot { position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--overlay); corner-shape: round; }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
