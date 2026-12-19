@@ -1,5 +1,52 @@
 [
  {
+  "tag_name": "v3.5.0-beta.2",
+  "name": "v3.5.0-beta.2",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-19T12:41:10Z",
+  "html_url": "https://github.com/Trasperioooooon/MineDeck/releases/tag/v3.5.0-beta.2",
+  "body": "> **这是测试版。** 正式版 v3.5.0 将在测试后发布。\n> - 使用正式版的用户默认不会收到测试版更新。如需试用，可在「设置 → 关于与其他」中将更新渠道改为「最新版（包括测试版）」后检查更新，或下载附件中的 `MineDeck.exe` 替换原文件。\n> - 试用前请备份整个 MineDeck 文件夹。\n\n本版在 v3.5.0-beta.1 的基础上新增云服务器管理功能（仅 Windows 版窗口），并调整了窗口版下载文件的保存交互。升级前请先阅读「升级前须知」。\n\n## 升级前须知\n\n- **Linux 服务器配置**：Linux 版无新的设置要求。若在 Windows 版中使用「网址加访问密码」方式连接，需通过 `sudo minedeck setup` 将服务器上的 MineDeck 设为公网或局域网访问，并放行管理端口；若使用 SSH 通道，则保持仅本机访问即可。\n- **SSH 端口转发**：使用 SSH 通道连接时，服务器的 `sshd` 需要允许端口转发（`AllowTcpForwarding` 为 `yes` 或 `local`，Ubuntu 等系统的默认值均满足此要求）。\n\n## 主要变化\n\n### 新增\n\n- **云服务器（仅 Windows 版窗口）**：在 Windows 版 MineDeck 窗口中，可直接管理部署在 VPS（云服务器）上的 Linux 版 MineDeck，无需另开浏览器。原有通过浏览器打开网址进行管理的方式仍可正常使用。\n  - **入口与切换**：在「设置 → 云服务器」中可添加、编辑或删除云服务器配置（最多 32 台）。添加过至少一台后，标题栏左侧会出现切换按钮，显示当前管理的是「本机」还是某台云服务器，点击即可切换；未添加任何云服务器时，标题栏与此前一致。在本机完成首次使用的引导之前，不会出现该按钮。切换到云服务器后，标题栏下方会显示该服务器上的 MineDeck 界面；切回本机时，连接会保留 10 分钟，期间再次切回无需重新连接。同一时间只连接一台云服务器。\n  - **两种连接方式**：\n    - **网址加访问密码**：填写服务器上 MineDeck 的管理地址（如 `https://服务器地址:27333`）。需将服务器上的 MineDeck 设为公网或局域网访问，并在云厂商控制台的安全组中放行管理端口。使用自签证书首次连接时会显示证书指纹，请与服务器上 `minedeck setup` 输出的指纹核对后再信任；证书发生变化时会提示，不会自动接受。连接后以远程管理员身份登录。\n    - **SSH 通道**：填写 SSH 主机、端口、用户名及认证方式。管理端口无需对公网开放，服务器上的 MineDeck 设为仅本机即可。首次连接时会显示 SSH 主机密钥指纹，请与服务器上 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` 的输出核对；本机 `known_hosts` 中已有完全相同的记录时不再询问；主机密钥发生变化时会提示。认证支持 OpenSSH 格式和 PEM 格式的私钥（ED25519、ECDSA、RSA，可带口令）以及 SSH 密码（含键盘交互认证）；不支持 PuTTY 的 `.ppk` 私钥（会提示使用 PuTTYgen 转换）、SSH agent、跳板机和两步验证。连上后程序会在服务器上读取 MineDeck 的本机令牌，以「本机」身份管理：SSH 用户为 root 或具备免密 sudo 权限时自动读取；否则会提示在服务器上运行 `sudo -u minedeck minedeck url`，将输出的那一行粘贴进来。\n  - **连接状态与重连**：连接中、核对证书或主机密钥、输入访问密码或 SSH 密码、输入私钥口令、读不到本机令牌、服务器禁止端口转发、无法连接以及登录受限等情况，均提供对应的提示与操作。\n    - 访问密码或 SSH 认证失败时不会自动重试，避免触发服务器上的登录限制或 `fail2ban` 一类的封禁。服务器要求等待时，提示中会显示倒计时，到时间后才能再次提交。\n    - SSH 连接意外断开时会自动重新连接一次；一分钟内接连断开则停止自动重连。\n    - SSH 已连接但服务器上的 MineDeck 未运行时，会提示在服务器上运行 `sudo systemctl status minedeck` 查看状态。\n  - **记住的凭据**：访问密码、SSH 密码、私钥口令默认记住，并通过 Windows 数据保护加密保存在本机，也可在表单中关闭「记住」。修改地址、连接方式、SSH 主机、端口、用户名、认证方式或私钥路径时，已记住的凭据会一并清除。保存 SSH 密码相当于在这台电脑上保存了服务器的登录凭据，表单中有相应提示。\n  - **安全与本机交互**：标题栏下方显示的远端界面通过本机一个仅在本机回环地址上监听的中转口访问，远端的登录会话和本机令牌不交给页面；远端界面不能调用本机窗口的功能，只能请求使用默认浏览器打开 http/https 链接。在窗口内管理云服务器时，本机弹出的对话框会等待切回本机后再显示，标题栏按钮上会有提示；本机的通知会标明「本机」。在远端首次使用的协议页上点击「不同意」只会切回本机，不会关闭服务器上的 MineDeck。\n\n### 改进\n\n- **文件下载（Windows 版窗口）**：在窗口版中下载文件时，会先弹出「另存为」对话框选择保存位置（此前直接存进「下载」文件夹）；取消则不下载。\n\n## 尚未实测的部分\n\n- **云服务器连接与认证**：已在 Ubuntu 云服务器上实际走通网址和 SSH 两种连法，包括证书与主机密钥核对、私钥（含带口令和 PEM 格式）、SSH 密码和键盘交互认证、读不到令牌时手动粘贴、服务器开启 HTTPS、令牌重置与断线后的自动恢复以及登录限制。\n- **待完善项**：以远程管理员身份（网址连法）管理时，远端界面中部分仅能在服务器本机使用的功能目前会提示无权使用，尚未按身份隐藏或置灰；联机页显示的公网地址尚未自动取连接时使用的地址；核对证书指纹仍需使用 `openssl` 命令。上述几项计划在后续版本中完善。\n- **尚未覆盖的环境**：RHEL 系发行版与 arm64 服务器上的连接尚未实测。\n\n\n**Full Changelog**: https://github.com/Trasperioooooon/MineDeck/compare/v3.5.0-beta.1...v3.5.0-beta.2",
+  "assets": [
+   {
+    "name": "minedeck-companion-forge-1.20.1-0.2.1.jar",
+    "size": 121733,
+    "digest": "sha256:06449d8836017a8c2d4ee22a2bcb19b034c08db9877d029bf4f48c0d25014474",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.2/minedeck-companion-forge-1.20.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-companion-neoforge-1.21.1-0.2.1.jar",
+    "size": 122991,
+    "digest": "sha256:6ea730abf3616d0853ca07eedd6d3681c741e06f185d4bc5c9595cd5fe8c690e",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.2/minedeck-companion-neoforge-1.21.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-linux-amd64.tar.gz",
+    "size": 12147994,
+    "digest": "sha256:279dc4fec3a586f356491dea703bf0cbbbd8511d06c905fb34799bd6314ecaac",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.2/minedeck-linux-amd64.tar.gz"
+   },
+   {
+    "name": "minedeck-linux-arm64.tar.gz",
+    "size": 11421045,
+    "digest": "sha256:35f19157c51b1e0761adeb8967c53003621025802acdbe468c70aa00e97ff02f",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.2/minedeck-linux-arm64.tar.gz"
+   },
+   {
+    "name": "MineDeck.exe",
+    "size": 27675136,
+    "digest": "sha256:728ade6dbd8a6ad4942540249cf7e92fc2e54df850c604ae67f79d17cfd24564",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.2/MineDeck.exe"
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 491,
+    "digest": "sha256:b791948f3834361dc947d9479b4ba074fa210d2f4e0874c890dfb2c6797593a8",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.2/SHA256SUMS"
+   }
+  ]
+ },
+ {
   "tag_name": "v3.5.0-beta.1",
   "name": "v3.5.0-beta.1",
   "draft": false,
