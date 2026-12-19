@@ -2,9 +2,12 @@
 // 向导第四步、导入的联机一步（mode: "pick"）与详情页「联机」（mode: "manage"）共用。
 
 import { api as rawApi, isLeft } from "../core/api.js";
+import { appInfo } from "../core/data.js";
 import { h } from "../core/dom.js";
 import { env, linuxFirewall, localOnly } from "../core/env.js";
 import { openURL } from "../core/host.js";
+import { hostPort, isHeadless, publicHostInfo } from "../core/public-host.js";
+import * as router from "../core/router.js";
 import { icon } from "../lib/icons.js";
 import { createCopyButton } from "../kit/copy.js";
 import { setHold } from "../kit/hold.js";
@@ -33,6 +36,10 @@ const VIA_TIP = {
 
 const PROXY_VIA_TIP = "代理端端口需在首次启动生成配置文件后确定，启动后可在服务器的「联机」页开启内网穿透";
 const REMOTE_VIA_TIP = "仅可在运行 MineDeck 的本机配置内网穿透";
+// Linux 无界面版取到公网地址时，左边那张卡的名字、小字和悬停（草图 detail-net.js 的 VPS 版，做法说明 12-19 第二节）
+const DIRECT_VIA_NAME = "直连 / 自建 frps";
+const DIRECT_VIA_META = "公网直连 / 连接自有服务端";
+const DIRECT_VIA_TIP = "云服务器有公网地址，玩家可直接连接，通常无须内网穿透；需在云厂商控制台的安全组中放行游戏端口";
 const FRPS_OFF_TIP = "适用于自有 frps 服务端，点击开启";
 const FRPS_NONE_TIP = "需先在「设置 → 内网穿透」中填写自建 frps 的地址与端口";
 const FRPS_PROXY_TIP = "代理端端口需在首次启动生成配置文件后确定，启动后可在服务器的「联机」页开启自建 frps";
@@ -179,6 +186,11 @@ export function createNetPanel(opts = {}) {
   let detailKey = ""; // 右边已经换上的是哪一种视图（viewKey）
   let detailSwap = null; // 整块换正在淡出、新内容还没换上时是那一次的记号，换上了就清掉
 
+  // 公网地址有关的签名（做法说明 12-19 第二节）：appInfo 变了以后靠它认出左边那块要不要换（直连 ↔ 局域网）、卡片上的名字要不要换
+  const pubSigOf = pub => JSON.stringify([pub, isHeadless()]);
+  const pubSig = () => pubSigOf(publicHostInfo());
+  let lastPubSig = pubSig();
+
   function clearDetailHelpers() {
     for (const sc of activeScrolls) sc.destroy();
     activeScrolls = [];
@@ -247,6 +259,7 @@ export function createNetPanel(opts = {}) {
   // ---- 顶部三张联机方式卡 ----
   const viaBtns = {};
   const viaMetaEls = {};
+  const viaNameEls = {};
   const viasEl = h("div", { class: "np-vias", role: "tablist", "aria-label": "联机方式" });
   VIAS.forEach((_, idx) => {
     viasEl.appendChild(h("i", { class: `np-vslot np-vslot-${idx + 1}`, "aria-hidden": "true" }));
@@ -256,13 +269,14 @@ export function createNetPanel(opts = {}) {
 
   VIAS.forEach(([key, label], idx) => {
     const metaEl = h("div", { class: "np-vcard-meta" });
+    const nameEl = h("div", { class: "np-vcard-name", text: label });
     const btn = h("button", {
       type: "button",
       role: "tab",
       class: `np-vcard np-vcard-${idx + 1}`,
       "data-via": key,
     },
-      h("div", { class: "np-vcard-name", text: label }),
+      nameEl,
       metaEl,
     );
     btn.addEventListener("click", () => {
@@ -271,6 +285,7 @@ export function createNetPanel(opts = {}) {
     });
     viaBtns[key] = btn;
     viaMetaEls[key] = metaEl;
+    viaNameEls[key] = nameEl;
     viasEl.appendChild(btn);
   });
 
@@ -282,14 +297,17 @@ export function createNetPanel(opts = {}) {
     const cur = effectiveVia();
     const lockProxy = st.proxy && mode === "pick";
     const lockRemote = !st.local && mode === "pick";
+    const pub = publicHostInfo(); // Linux 无界面版取到公网地址时，左边那张卡换成「直连」的名字、小字和悬停
     for (const [key] of VIAS) {
       const btn = viaBtns[key];
       const meta = viaMetaEls[key];
       const off = (lockProxy || lockRemote) && key !== "lan";
+      const direct = key === "lan" && pub.direct;
       btn.classList.toggle("is-on", cur === key);
       btn.classList.toggle("is-off", off);
       btn.setAttribute("aria-selected", String(cur === key));
-      setTip(btn, off ? (lockProxy ? PROXY_VIA_TIP : REMOTE_VIA_TIP) : VIA_TIP[key]);
+      if (key === "lan") viaNameEls.lan.textContent = direct ? DIRECT_VIA_NAME : VIAS[0][1];
+      setTip(btn, off ? (lockProxy ? PROXY_VIA_TIP : REMOTE_VIA_TIP) : direct ? DIRECT_VIA_TIP : VIA_TIP[key]);
 
       const customMeta = typeof opts.viaMeta === "function"
         ? opts.viaMeta(key, { accounts: st.accounts, overviews: st.overviews })
@@ -298,7 +316,7 @@ export function createNetPanel(opts = {}) {
         if (Array.isArray(customMeta)) meta.replaceChildren(...customMeta.filter(Boolean));
         else meta.replaceChildren(customMeta);
       } else if (key === "lan") {
-        meta.textContent = "同一 Wi-Fi / 连接自有服务端";
+        meta.textContent = direct ? DIRECT_VIA_META : "同一 Wi-Fi / 连接自有服务端";
       } else if (off) {
         meta.textContent = lockProxy ? "首次启动后开启" : "仅限本机";
       } else {
@@ -377,8 +395,42 @@ export function createNetPanel(opts = {}) {
     ];
   }
 
+  // 「直连」那块（只有 Linux 无界面版取到公网地址时才画，草图 detail-net.js 里 VPS 那版，做法说明 12-19 第二、三节）：
+  // 头上地球图标加「直连」，没有「在局域网列表中显示」的开关、没有虚拟局域网；地址底下那行警告色的字说去安全组放行端口
+  function buildDirectPane(pub, portUnknown) {
+    const addrText = portUnknown ? `${hostPort(pub.host, "")}:` : hostPort(pub.host, st.port);
+    const addrLabel = h("span", { class: "np-lb", text: "公网联机地址" });
+    setTip(addrLabel, "玩家在多人游戏中添加服务器时使用此地址");
+    const bigAddr = h("div", { class: "np-bigaddr" },
+      h("span", { class: "np-bigaddr-mono", text: addrText }),
+      portUnknown
+        ? (() => {
+          const u = h("span", { class: "np-bigaddr-unk", text: "端口启动后才知道" });
+          setTip(u, "代理端监听端口写入自身配置文件，将于首次启动时生成");
+          return u;
+        })()
+        : createCopyButton({ text: addrText, label: "复制", tip: "复制" }),
+    );
+    // 端口未知时不编端口数字（同局域网那块「端口启动后才知道」的处理）
+    const sgText = portUnknown ? "需在云厂商控制台的安全组中放行游戏端口" : `需在云厂商控制台的安全组中放行 TCP ${st.port}`;
+    const sgSpan = h("span", { text: sgText });
+    setTip(sgSpan, portUnknown
+      ? "在云厂商控制台的「安全组」或「防火墙」中添加入方向规则，放行游戏端口；开启远程语音时另需放行语音的 UDP 端口"
+      : `在云厂商控制台的「安全组」或「防火墙」中添加入方向规则，放行 TCP ${st.port}；开启远程语音时另需放行语音的 UDP 端口`);
+    return h("div", { class: "np-lanp np-direct" },
+      h("div", { class: "np-lh" },
+        h("span", { html: icon("globe") }),
+        h("span", { class: "np-lh-title", text: "直连" }),
+      ),
+      h("div", { class: "np-lbody" }, addrLabel, bigAddr),
+      h("div", { class: "np-vnone np-vps" }, h("span", { html: icon("warn") }), sgSpan),
+    );
+  }
+
   function buildLanSplit() {
     const portUnknown = st.proxy && mode === "pick";
+    const pub = publicHostInfo();
+    lastPubSig = pubSigOf(pub);
     const lanIp = primaryLanIP();
     const lanAddrText = lanIp ? (portUnknown ? `${lanIp}:` : `${lanIp}:${st.port}`) : "";
 
@@ -466,7 +518,7 @@ export function createNetPanel(opts = {}) {
       }
     });
 
-    const lanPane = h("div", { class: "np-lanp" },
+    let lanPane = h("div", { class: "np-lanp" },
       lanHead,
       h("div", { class: "np-lbody" },
         lanAddrLabel,
@@ -478,6 +530,19 @@ export function createNetPanel(opts = {}) {
         vNoneEl,
       ),
     );
+    if (pub.direct) {
+      lanPane = buildDirectPane(pub, portUnknown);
+    } else if (isHeadless()) {
+      // Linux 无界面版但没取到公网地址：局域网那块照旧画，块底下加一行淡字，「设置 → 内网穿透」能点、跳到那一格（做法说明 12-19 第二节）
+      const link = h("button", { type: "button", class: "k-link", text: "「设置 → 内网穿透」" });
+      link.addEventListener("click", () => router.go("/settings/tunnels"));
+      lanPane.classList.add("has-pubhint");
+      lanPane.appendChild(h("div", { class: "np-pubhint" },
+        h("span", { text: "云服务器可在" }),
+        link,
+        h("span", { text: "中填写公网地址" }),
+      ));
+    }
 
     // 右侧：自建 frps
     const frpsDisabledWhy = (!st.local && mode === "pick")
@@ -1425,7 +1490,8 @@ export function createNetPanel(opts = {}) {
   }
 
   async function fetchInterfaces(animate = false) {
-    if (destroyed) return;
+    // 「直连」那块不显示局域网地址：不轮询网卡，也免得网卡变化触发重画、打断公网端口框的输入
+    if (destroyed || publicHostInfo().direct) return;
     try {
       const res = await api.get("/api/net/interfaces");
       if (destroyed || !res) return;
@@ -1567,13 +1633,26 @@ export function createNetPanel(opts = {}) {
     return { ok: true, why: "" };
   }
 
+  // appInfo 变了（比如在设置里改了公网地址）：卡片上的名字和左边那块跟着换；
+  // 签名没变（还都是局域网或还都是直连）就什么都不动，免得整块重建让输入框失焦
+  function syncPublicHost() {
+    if (destroyed) return;
+    const sig = pubSig();
+    if (sig === lastPubSig) return;
+    lastPubSig = sig;
+    paintViaMeta();
+    if (effectiveVia() === "lan") renderDetail(0, "y");
+  }
+
   let offCtx = null;
+  let offPubSub = null;
   function destroy() {
     if (destroyed) return;
     destroyed = true;
     const off = offCtx;
     offCtx = null;
     if (off) off();
+    if (offPubSub) { offPubSub(); offPubSub = null; }
     stopAuthPoll();
     clearInterval(netPollTimer);
     clearTimeout(searchTimer);
@@ -1593,6 +1672,10 @@ export function createNetPanel(opts = {}) {
       },
     }, () => {});
     if (!ctxAlive) destroy();
+  }
+  // appInfo 变了面板自己跟着换（做法说明 12-19 第二节）；没有 ctx 的宿主（夹具页）靠外面调 syncPublicHost()
+  if (!destroyed && opts.ctx && typeof opts.ctx.sub === "function") {
+    offPubSub = opts.ctx.sub(appInfo, () => syncPublicHost());
   }
 
   // 初始渲染 + 后台拉取账户与网卡
@@ -1681,6 +1764,7 @@ export function createNetPanel(opts = {}) {
     paintMeta() {
       if (!destroyed) paintViaMeta();
     },
+    syncPublicHost,
     rerender() {
       if (destroyed) return;
       paintViaMeta();

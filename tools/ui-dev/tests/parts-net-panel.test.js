@@ -256,4 +256,33 @@ module.exports = {
     await page.waitForTimeout(300);
     t.eq(ifaceReqs, afterEnd, "opts.ctx 结束后不应再响应 window focus 发起 /api/net/interfaces");
   },
+
+  "联机面板·公网地址判断（core/public-host.js）：公网域名、私网 IP、CGNAT、IPv6 ULA、单个名字各算各的": async t => {
+    const page = await openHarness(t);
+    const r = await page.evaluate(async () => {
+      const m = await import("./js/core/public-host.js");
+      const cases = [
+        ["mc.example.com", true], ["203.0.113.10", true], ["8.8.8.8", true],
+        ["192.168.1.5", false], ["10.0.0.5", false], ["172.16.3.21", false], ["172.31.255.255", false], ["172.15.0.1", true],
+        ["100.64.0.1", false], ["100.127.255.254", false], ["100.128.0.1", true],
+        ["127.0.0.1", false], ["169.254.1.1", false], ["0.0.0.0", false],
+        ["nas.local", false], ["printer.lan", false], ["host.home.arpa", false], ["svc.internal", false], ["localhost", false],
+        ["myhost", false], ["", false],
+        ["2001:db8::1", true], ["::1", false], ["0:0:0:0:0:0:0:1", false],
+        ["fc00::1", false], ["fdff::1", false], ["fe80::1", false], ["febf::1", false], ["fec0::1", true],
+        ["[2001:db8::1]", true], // 带方括号的 IPv6 也认
+      ];
+      return {
+        hosts: cases.map(([h, want]) => ({ h, got: m.isPublicHost(h), want })),
+        hp: [
+          [m.hostPort("mc.example.com", 25565), "mc.example.com:25565"],
+          [m.hostPort("2001:db8::1", 25565), "[2001:db8::1]:25565"],
+          [m.hostPort("[2001:db8::1]", 25565), "[2001:db8::1]:25565"],
+          [m.hostPort("mc.example.com", ""), "mc.example.com"],
+        ],
+      };
+    });
+    for (const { h, got, want } of r.hosts) t.eq(got, want, `isPublicHost(${JSON.stringify(h)})`);
+    for (const [got, want] of r.hp) t.eq(got, want, "hostPort 拼地址（IPv6 加方括号）");
+  },
 };

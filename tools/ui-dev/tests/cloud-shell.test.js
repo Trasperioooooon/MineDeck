@@ -1025,4 +1025,37 @@ module.exports = {
     t.eq(t.mock.state.cloudOps.filter(o => o.op === "leave" || o.op === "disconnect").length, leaves0, "没有给东京发 leave 或 disconnect");
     t.eq(await page.evaluate(() => location.hash), hash0, "路由没变");
   },
+
+  "云服务器外壳：证书核对卡换成 minedeck tls-fingerprint 命令（带复制键），旧办法留一行淡字": async t => {
+    const FP = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    await t.state({ cloudConn: { [TOKYO]: { connect: "certUnknown", seenFingerprint: FP } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "东京 VPS");
+    await t.until(async () => (await cardTitle(page)) === "核对「东京 VPS」的证书", "证书核对卡出现");
+
+    const card = await page.evaluate(() => {
+      const c = document.querySelector(".cs-card");
+      const row = [...c.querySelectorAll(".cs-copy-row")].find(r => r.textContent.includes("tls-fingerprint"));
+      const faint = c.querySelector(".cs-faint");
+      return {
+        text: c.textContent,
+        cmd: row ? row.querySelector(".cs-code").textContent : "",
+        hasCopy: row ? !!row.querySelector('button[aria-label="复制命令"]') : false,
+        faint: faint ? faint.textContent : "",
+      };
+    });
+    t.eq(card.cmd, "sudo -u minedeck minedeck tls-fingerprint", "新命令排成带复制键的命令行");
+    t.ok(card.hasCopy, "新命令右边有复制键");
+    t.ok(card.text.includes("可查看证书指纹，输出应与上方一致。"), "说明输出应与上方一致");
+    t.ok(card.faint.includes("较早的版本没有这条命令，可运行 sudo openssl x509 -in /var/lib/minedeck/data/tls-selfsigned.crt -noout -fingerprint -sha256"), "旧办法留一行淡字：" + card.faint);
+
+    // 复制键真的复制命令
+    await page.evaluate(() => {
+      window.__copied = [];
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async txt => { window.__copied.push(txt); } } });
+    });
+    await page.click('.cs-card .cs-copy-row:has-text("tls-fingerprint") button[aria-label="复制命令"]');
+    await t.until(() => page.evaluate(() => window.__copied.length === 1), "应复制命令");
+    t.eq(await page.evaluate(() => window.__copied[0]), "sudo -u minedeck minedeck tls-fingerprint", "复制的是新命令");
+  },
 };

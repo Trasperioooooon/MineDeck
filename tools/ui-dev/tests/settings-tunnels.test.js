@@ -315,4 +315,65 @@ module.exports = {
     const unexpected = t.errors.filter(e => !e.includes("503"));
     t.eq(unexpected, [], "除预期 503 外不应有其他页面报错");
   },
+
+  "内网穿透设置·Linux 无界面版最上面有「公网地址」一格：占位字、保存只带 publicHost、成功后程序信息跟着刷新": async t => {
+    await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
+    const page = await t.open("#/settings/tunnels");
+    await page.waitForSelector(".stn-pub");
+
+    // 占位字：页面开在 127.0.0.1（回环）上取不到地址，给示例
+    t.eq(await page.getAttribute('.stn-pub input[aria-label="公网地址"]', "placeholder"), "如 mc.example.com 或 203.0.113.10", "占位字给示例");
+    t.ok((await page.textContent(".stn-pub-note")).includes("玩家直连本服务器时使用的地址"), "说明文字在");
+    // 这一格在最上面（平台账户卡之前）
+    t.eq(await page.evaluate(() => {
+      const pub = document.querySelector(".stn-pub"), acc = document.querySelector(".stn-acc");
+      return !!(pub && acc && (pub.compareDocumentPosition(acc) & Node.DOCUMENT_POSITION_FOLLOWING));
+    }), true, "「公网地址」一格应在最上面");
+
+    // 保存：只带 publicHost 这一项
+    let putBody = null;
+    await page.route("**/api/config", r => {
+      if (r.request().method() === "PUT") putBody = JSON.parse(r.request().postData() || "{}");
+      return r.continue();
+    });
+    await page.fill('.stn-pub input[aria-label="公网地址"]', "mc.example.com");
+    await page.click('.stn-pub [data-a="pubsave"]');
+    await t.until(() => putBody !== null, "应发出 PUT /api/config");
+    t.eq(putBody, { publicHost: "mc.example.com" }, "只带 publicHost 这一项");
+    await t.until(() => t.mock.state.config.publicHost === "mc.example.com", "应存进配置");
+
+    // 成功后 appInfo 刷新了，输入框回到已保存状态
+    await t.until(() => page.evaluate(async () => {
+      const { appInfo } = await import("./js/core/data.js");
+      return !!(appInfo.value && appInfo.value.config && appInfo.value.config.publicHost === "mc.example.com");
+    }), "appInfo 应刷新成新的 publicHost");
+    t.eq(await page.inputValue('.stn-pub input[aria-label="公网地址"]'), "mc.example.com", "输入框显示存好的值");
+  },
+
+  "内网穿透设置·公网地址填带端口的被后端拒时就地报错，草稿留着": async t => {
+    t.allowErrors = true; // 400 会在控制台记一条
+    await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
+    const page = await t.open("#/settings/tunnels");
+    await page.waitForSelector(".stn-pub");
+    await page.fill('.stn-pub input[aria-label="公网地址"]', "mc.example.com:25565");
+    await page.click('.stn-pub [data-a="pubsave"]');
+    await t.until(() => page.evaluate(() => {
+      const msg = document.querySelector(".stn-pub [data-fmsg]");
+      return !!(msg && msg.textContent.includes("公网地址只能填域名或 IP"));
+    }), "后端 400 应就地报错");
+    t.ok(await page.evaluate(() => document.querySelector(".stn-pub .stn-iw").classList.contains("is-bad")), "输入框应标红");
+    t.eq(t.mock.state.config.publicHost, "", "没存进去");
+    t.eq(await page.inputValue('.stn-pub input[aria-label="公网地址"]'), "mc.example.com:25565", "草稿留着");
+  },
+
+  "内网穿透设置·Windows 版没有「公网地址」一格": async t => {
+    const page = await t.open("#/settings/tunnels");
+    await page.waitForSelector(".stn");
+    await t.until(() => page.evaluate(async () => {
+      const { appInfo } = await import("./js/core/data.js");
+      return !!appInfo.value;
+    }), "appInfo 应加载完成");
+    t.eq(await page.locator(".stn-pub").count(), 0, "Windows 不出这一格");
+    t.eq(await page.locator('input[aria-label="公网地址"]').count(), 0, "也没有这个输入框");
+  },
 };

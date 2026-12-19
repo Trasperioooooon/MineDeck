@@ -992,4 +992,27 @@ module.exports = {
     await t.until(async () => !(await page2.$("#menus .hm-npanel")), "只剩这一条时收起以后浮层关掉");
     t.ok(await page2.$eval(".hm-ntc", el => el.hidden), "只剩这一条时收起以后胶囊也收掉");
   },
+
+  "首页·Linux 无界面版设了公网地址：没绑隧道的卡片复制「公网联机地址」，绑了游戏隧道的照旧优先": async t => {
+    await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck", publicHost: "mc.example.com" });
+    const page = await t.open("#/", { theme: "dark" });
+    await waitReady(page);
+
+    // 绑了游戏隧道的（生存服 · 朋友）照旧优先用隧道的地址
+    t.eq(await page.$eval('.hm-lc[data-inst="生存服 · 朋友"] .hm-act-copy', el => el.dataset.tip),
+      "复制公网联机地址 cn-sz-bgp-1.openfrp.top:23456", "绑了隧道的照旧优先用隧道地址");
+
+    // 没绑隧道的（机械动力整合包）用公网地址
+    const copy = await page.$eval('.hm-lc[data-inst="机械动力整合包"] .hm-act-copy', el => ({ label: el.getAttribute("aria-label"), tip: el.dataset.tip }));
+    t.eq(copy.label, "复制公网联机地址", "键名是「复制公网联机地址」");
+    t.eq(copy.tip, "复制公网联机地址 mc.example.com:25566", "悬停带公网地址");
+
+    await page.evaluate(() => {
+      window.__copied = [];
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async txt => { window.__copied.push(txt); } } });
+    });
+    await page.click('.hm-lc[data-inst="机械动力整合包"] .hm-act-copy');
+    await t.until(() => page.evaluate(() => window.__copied.length === 1), "应复制公网地址");
+    t.eq(await page.evaluate(() => window.__copied[0]), "mc.example.com:25566", "复制的是公网地址");
+  },
 };

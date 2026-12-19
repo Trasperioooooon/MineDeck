@@ -8,6 +8,7 @@ import { h } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
 import * as host from "../../core/host.js";
 import { reduced } from "../../core/motion.js";
+import { connectHost, isHeadless } from "../../core/public-host.js";
 import * as router from "../../core/router.js";
 import { confirm } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
@@ -206,6 +207,8 @@ export function mount(ctx) {
       msg: "",
       inited: false,
     },
+    // 公网地址（只在 Linux 无界面版出这一格，做法说明 12-19 第二节）
+    pub: { host: "", h: "", saving: false, bad: false, msg: "", inited: false },
     tuns: [],
     tunsLoading: true,
     tunsErr: null,
@@ -232,6 +235,9 @@ export function mount(ctx) {
       + (f.p.trim() !== f.port ? 1 : 0)
       + (f.tk !== "" ? 1 : 0);
   };
+
+  // 公网地址一格：只提交改过的项（和存着的值比）
+  const pubDirty = () => (st.pub.h.trim() !== st.pub.host ? 1 : 0);
 
   const linksOf = prov => (st.accounts.links && st.accounts.links[prov]) || FALLBACK_LINKS[prov];
   const cntOf = prov => st.tuns.filter(t => t.provider === prov).length;
@@ -328,6 +334,42 @@ export function mount(ctx) {
     "data-a": "fsave",
     text: "保存",
   });
+
+  // ---- 公网地址一格（只在 Linux 无界面版出，做法说明 12-19 第二节）：这一页最上面，存走 PUT /api/config { publicHost } ----
+  // 占位字写「不看设置时取到的那个地址」（嵌入模式本机给的 addr、或地址栏的主机名）；没有就给示例
+  const pubMsgEl = h("span", { class: "stn-fmsg", "data-fmsg": "1" });
+  const pubHostIn = h("input", {
+    class: "stn-fin-mono",
+    placeholder: connectHost() || "如 mc.example.com 或 203.0.113.10",
+    autocomplete: "off",
+    spellcheck: false,
+    "aria-label": "公网地址",
+  });
+  const pubHostWrap = h("div", { class: "stn-iw" }, pubHostIn);
+  const pubSaveBtn = h("button", {
+    type: "button",
+    class: "k-btn stn-sv",
+    "data-a": "pubsave",
+    text: "保存",
+  });
+  const pubSec = h("section", { class: "stn-pub", "aria-label": "公网地址" },
+    h("div", { class: "stn-ah" },
+      h("span", { class: "stn-an", text: "公网地址" }),
+      h("span", { class: "stn-sp" }),
+      pubMsgEl,
+    ),
+    h("div", { class: "stn-pub-row" }, pubHostWrap, pubSaveBtn),
+    h("div", { class: "stn-pub-note", text: "玩家直连本服务器时使用的地址，显示在各服务器「联机」页；留空时使用连接管理页时的地址" }),
+  );
+  let pubCellOn = false;
+  // 只在 Linux 无界面版出这一格；appInfo 比页面晚到时在 syncAppInfo 里补插
+  const syncPubCell = () => {
+    const want = isHeadless();
+    if (want === pubCellOn) return;
+    pubCellOn = want;
+    if (want) root.insertBefore(pubSec, accSec);
+    else pubSec.remove();
+  };
 
   function buildFrpsCard() {
     cardFrps.replaceChildren(
@@ -514,6 +556,97 @@ export function mount(ctx) {
     dirty: () => (!st.canManage || st.frps.saving ? 0 : isDirtyFrps()),
     save: saveFrps,
     discard: discardFrps,
+  });
+
+  // ---- 公网地址一格的存取（规矩照这一页已有的输入框：只提交改过的项、失败就地报错）----
+  function paintPub() {
+    const p = st.pub;
+    const ro = !st.canManage;
+    pubHostIn.readOnly = ro;
+    pubHostIn.tabIndex = ro ? -1 : 0;
+    pubHostWrap.classList.toggle("is-ro", ro);
+    pubHostWrap.classList.toggle("is-bad", !!p.bad);
+    if (pubHostIn.value !== p.h) pubHostIn.value = p.h;
+    const dirty = !ro && pubDirty() > 0;
+    if (ro) {
+      setHold(pubSaveBtn, localOnly("公网地址仅支持在本机或由远程管理员修改"));
+    } else if (p.saving) {
+      setIdle(pubSaveBtn, true, "正在保存…");
+    } else if (!dirty) {
+      setIdle(pubSaveBtn, true, "暂无未保存的修改");
+    } else {
+      setHold(pubSaveBtn, "");
+      setIdle(pubSaveBtn, false);
+    }
+    pubSaveBtn.classList.toggle("k-btn-pri", dirty && !p.saving);
+    pubSaveBtn.replaceChildren(...(p.saving ? [makeIcon("spinner", "k-spin")] : []), "保存");
+    pubMsgEl.textContent = p.msg || "";
+  }
+
+  pubHostIn.addEventListener("input", () => {
+    st.pub.h = pubHostIn.value;
+    if (st.pub.bad) { st.pub.bad = false; st.pub.msg = ""; }
+    paintPub();
+  });
+  pubHostIn.addEventListener("keydown", e => {
+    if (e.key !== "Enter" || e.isComposing) return;
+    e.preventDefault();
+    if (st.canManage && !st.pub.saving && pubDirty() > 0) savePub();
+  });
+  pubSaveBtn.addEventListener("click", () => {
+    if (!st.canManage || st.pub.saving) return;
+    if (pubDirty() === 0) return;
+    savePub();
+  });
+
+  let savePubPromise = null;
+  async function savePub() {
+    const p = st.pub;
+    if (p.saving) return savePubPromise;
+    const val = p.h.trim();
+    if (val === p.host) return false;
+    p.bad = false;
+    p.msg = "";
+    p.saving = true;
+    paintPub();
+    const promise = (async () => {
+      try {
+        const nextCfg = await ctx.api.put("/api/config", { publicHost: val });
+        p.saving = false;
+        p.host = nextCfg && typeof nextCfg.publicHost === "string" ? nextCfg.publicHost : val;
+        p.h = p.host;
+        paintPub();
+        // 存完了刷新程序信息，联机页上的「直连」跟着换
+        await appInfo.refresh().catch(() => {});
+        return true;
+      } catch (e) {
+        p.saving = false;
+        if (isLeft(e)) { paintPub(); return false; }
+        // 后端拒了（带了协议/端口/路径、或身份不够）就地报错，不弹提示
+        p.bad = true;
+        p.msg = (e && (e.hint || e.raw)) || "保存失败";
+        paintPub();
+        shake(pubHostWrap);
+        pubHostIn.focus({ preventScroll: true });
+        return false;
+      }
+    })();
+    savePubPromise = promise;
+    return promise;
+  }
+
+  function discardPub() {
+    const p = st.pub;
+    p.h = p.host;
+    p.bad = false;
+    p.msg = "";
+    paintPub();
+  }
+
+  ctx.guard({
+    dirty: () => (!pubCellOn || !st.canManage || st.pub.saving ? 0 : pubDirty()),
+    save: savePub,
+    discard: discardPub,
   });
 
   // ---- 平台账户操作按钮行 ----
@@ -1797,6 +1930,18 @@ export function mount(ctx) {
     f.tokenSet = nextTokenSet;
     f.tokenBroken = nextTokenBroken;
     paintFrps();
+    // 公网地址一格：appInfo 里的 publicHost 同步进来（没在改的跟随，改着的草稿不打断）
+    const p = st.pub;
+    const nextPub = typeof cfg.publicHost === "string" ? cfg.publicHost : "";
+    if (!p.inited || pubDirty() === 0) {
+      p.host = nextPub;
+      p.h = nextPub;
+      p.inited = true;
+    } else {
+      p.host = nextPub;
+    }
+    syncPubCell();
+    paintPub();
     if (prevLocal !== st.local || prevManage !== st.canManage) {
       paintOpenFrpCard();
       paintNatFrpCard();
@@ -1815,6 +1960,8 @@ export function mount(ctx) {
   paintOpenFrpCard();
   paintNatFrpCard();
   paintFrps();
+  syncPubCell();
+  paintPub();
   paintTunnels(false);
 
   ctx.run(async () => {

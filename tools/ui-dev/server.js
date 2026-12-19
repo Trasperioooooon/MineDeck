@@ -119,6 +119,7 @@ const publicCfg = (state, callerLocal) => {
     frpsPort: base.frpsPort || 0,
     frpsTokenSet: !!s5.frpsToken && !s5.frpsTokenBroken,
     ...(s5.frpsTokenBroken ? { frpsTokenBroken: true } : {}),
+    publicHost: base.publicHost || "",
     aiDisabled: !!(state.ai && state.ai.disabled),
   };
   // 同 Go app.Config 的 omitempty：两项默认 false，false 时不下发
@@ -337,7 +338,7 @@ function newState(ui) {
   const now = Date.now();
   const isoAgo = sec => new Date(now - sec * 1000).toISOString();
   const state = {
-    config: { source: "auto", onboarded: true, tosAccepted: true, backupKeep: 10, listenLan: false, webhookUrl: "", updateRepo: "Trasperioooooon/MineDeck", chromeColor: "" },
+    config: { source: "auto", onboarded: true, tosAccepted: true, backupKeep: 10, listenLan: false, webhookUrl: "", updateRepo: "Trasperioooooon/MineDeck", chromeColor: "", publicHost: "" },
     autoStart: false,
     version: "2.9.0-beta.2", // 正在用的版本（/api/app 的 version、检查更新的 current）；/__mock/state 的 version 改
     // GitHub 上的发布（检查更新从这里挑，同 app.update.check）；/__mock/state 的 releases 整份换，updateFail 让检查更新报这句错
@@ -4251,6 +4252,7 @@ function handler(state, ui, portOf) {
     //   status: { 名称: running | starting | stopping | stopped } 直接改某台服务器的运行状态（看状态切换的动效用）
     //   cfKey: 已存的 CurseForge API Key（空串 = 未设置）；cfKeyBroken: true 模拟「Key 解不开」（换了电脑或 Windows 用户）
     //   local: false 模拟从局域网打开（/api/app 的 Webhook 地址只给开头，原样传回算没改）；webhookUrl: 直接改存着的 Webhook 地址
+    //   publicHost: 存着的公网地址（空串 = 没设；/api/app 的 config 里带出来，PUT /api/config 照后端约定校验，只有本机和远程管理员能改）
     //   更新渠道：version 正在用的版本；releases: [{tag, prerelease?, draft?}] GitHub 上的发布；updateChannel 存着的渠道（空串 = 没选过）；
     //     updateFail: 检查更新报这句错。检查更新照 app.update.check 按渠道挑、比版本（见 updateCheck）
     //   credBroken: 隧道编号（如 "t2"），模拟这条隧道的凭据解不开；空串还原
@@ -4406,6 +4408,7 @@ function handler(state, ui, portOf) {
       if ("local" in b) state.local = !!b.local; // false 模拟从局域网打开（Webhook 地址只给开头）
       if ("proxyCfg" in b) state.proxyCfg = b.proxyCfg || {}; // 整份换掉代理配置编辑器读到的文本；空对象表示一份都没有
       if ("webhookUrl" in b) state.config.webhookUrl = String(b.webhookUrl || ""); // 直接改存着的 Webhook 地址
+      if ("publicHost" in b) state.config.publicHost = String(b.publicHost || ""); // 存着的公网地址（空串 = 没设）
       if ("version" in b) state.version = String(b.version); // 正在用的版本（检查更新的 current，没选过渠道时据此定默认渠道）
       if (Array.isArray(b.releases)) state.releases = b.releases; // GitHub 上的发布 [{tag, prerelease?, draft?}]
       if ("updateChannel" in b) { if (b.updateChannel) state.config.updateChannel = b.updateChannel; else delete state.config.updateChannel; } // 空 = 没选过
@@ -4823,6 +4826,7 @@ function handler(state, ui, portOf) {
         if (("serversDir" in b || "backupsDir" in b) && !callerLocal) return err(res, 403, localOnlyMsgMock(state, "存放文件夹仅支持在本机修改"));
         const touchFrps = ("frpsAddr" in b) || ("frpsPort" in b) || ("frpsToken" in b) || ("frpsTokenClear" in b);
         if (touchFrps && !callerCanManage) return err(res, 403, "自建 frps 设置仅支持在本机或由远程管理员修改");
+        if ("publicHost" in b && !callerCanManage) return err(res, 403, "公网地址设置仅支持在本机或由远程管理员修改");
         if ("defenderAsk" in b && !callerLocal) return err(res, 403, "安全中心排除项设置仅支持在本机修改");
         const touchTos = ("tosAccepted" in b) || ("tosVersion" in b) || ("onboarded" in b);
         if (touchTos && !callerCanManage) return err(res, 403, "协议与首次使用设置仅支持在本机或由远程管理员修改");
@@ -4839,6 +4843,12 @@ function handler(state, ui, portOf) {
           const a = String(b.frpsAddr || "").trim().replace(/^[[\]]+|[[\]]+$/g, "");
           if (a && !isIP(a) && !([...a].length <= 253 && TUNNEL_HOSTNAME.test(a))) return err(res, 400, "frps 地址只能填域名或 IP，比如 frp.example.com，不要带 http:// 和端口");
           b.frpsAddr = a;
+        }
+        // 公网地址：校验同自建 frps 的服务器地址（去空白和方括号，再查域名或 IP），不许带协议、端口、路径；空串清除。只用来显示，不参与鉴权
+        if ("publicHost" in b) {
+          const a = String(b.publicHost || "").trim().replace(/^[[\]]+|[\]]+$/g, "");
+          if (a && !isIP(a) && !([...a].length <= 253 && TUNNEL_HOSTNAME.test(a))) return err(res, 400, "公网地址只能填域名或 IP，比如 mc.example.com，不要带协议、端口或路径");
+          b.publicHost = a;
         }
         if ("frpsPort" in b && b.frpsPort != null) {
           const fp = Number(b.frpsPort);

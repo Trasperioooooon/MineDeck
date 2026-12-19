@@ -685,7 +685,12 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
               h("span", { class: "cs-lb", text: "证书指纹（SHA-256）" }),
               h("div", { class: "cs-code", text: fmtFingerprint(st.seenFingerprint) }),
             ),
-            h("p", { class: "cs-faint", text: "在服务器上运行 sudo openssl x509 -in /var/lib/minedeck/data/tls-selfsigned.crt -noout -fingerprint -sha256 可查看证书指纹，输出应与上方一致。" }),
+            h("div", { class: "cs-f" },
+              h("span", { class: "cs-lb", text: "在服务器上运行" }),
+              codeRow("sudo -u minedeck minedeck tls-fingerprint"),
+            ),
+            h("p", { class: "cs-p", text: "可查看证书指纹，输出应与上方一致。" }),
+            h("p", { class: "cs-faint", text: "较早的版本没有这条命令，可运行 sudo openssl x509 -in /var/lib/minedeck/data/tls-selfsigned.crt -noout -fingerprint -sha256" }),
           ],
           acts: [
             cardBtn("取消", "", () => { if (live()) cancelConnect(); }),

@@ -19,6 +19,70 @@ export const isWindow = typeof window.hostWinClose === "function" && isTop();
  */
 export const isEmbed = !isTop() && new URLSearchParams(location.search).get("embed") === "cloud";
 
+// ---- 嵌入模式下本机给的连接地址（做法说明 2026-12-19 第五节）----
+// 中转口的一次性入口跳进远端界面时带 ?embed=cloud&addr=<主机>。只在嵌入模式下、页面加载时读一次：
+// 只收由字母、数字、点、横线组成的主机名（最长 253）或合法的 IPv4、IPv6（IPv6 去掉方括号再判），别的一律当没有；
+// 读到的存进 sessionStorage，整页刷新地址栏里没了也还在，地址栏里没有时从 sessionStorage 取。
+// 它和 isEmbed 一样只管显示（联机页「直连」的地址从哪来），绝不参与任何鉴权或权限判断。
+const EMBED_ADDR_KEY = "md_embed_addr";
+
+/** 是不是合法的 IPv4 地址：四段 0–255 的十进制，不带前导零。 */
+export function isIPv4(s) {
+  const parts = String(s ?? "").split(".");
+  if (parts.length !== 4) return false;
+  return parts.every(p => /^\d{1,3}$/.test(p) && (p.length === 1 || p[0] !== "0") && Number(p) <= 255);
+}
+
+/** 是不是合法的 IPv6 地址（不带方括号、不带区域标识；支持 :: 压缩和末尾内嵌 IPv4）。 */
+export function isIPv6(s) {
+  const v = String(s ?? "");
+  if (!v || !/^[0-9a-fA-F:.]+$/.test(v)) return false;
+  const halves = v.split("::");
+  if (halves.length > 2) return false;
+  const count = part => {
+    if (!part) return 0;
+    const groups = part.split(":");
+    let n = 0;
+    for (let i = 0; i < groups.length; i++) {
+      const g = groups[i];
+      if (g.includes(".")) {
+        if (i !== groups.length - 1 || !isIPv4(g)) return -1; // 内嵌 IPv4 只能在最后一组
+        n += 2;
+      } else {
+        if (!/^[0-9a-fA-F]{1,4}$/.test(g)) return -1;
+        n += 1;
+      }
+    }
+    return n;
+  };
+  const left = count(halves[0]);
+  const right = halves.length === 2 ? count(halves[1]) : 0;
+  if (left < 0 || right < 0) return false;
+  const total = left + right;
+  return halves.length === 2 ? total < 8 : total === 8; // :: 至少压缩一组
+}
+
+// 取地址栏里的 addr：合格的主机名原样收，IPv6 去掉方括号；没有或不合格就从 sessionStorage 取（也没有就空串）
+const readEmbedAddr = () => {
+  let raw = "";
+  try { raw = new URLSearchParams(location.search).get("addr") || ""; } catch { raw = ""; }
+  const s = String(raw).trim();
+  let v = "";
+  if (/^[A-Za-z0-9.-]{1,253}$/.test(s)) v = s; // 主机名（IPv4 也长这样）
+  else {
+    const unbracketed = s.startsWith("[") && s.endsWith("]") ? s.slice(1, -1) : s;
+    if (isIPv4(unbracketed) || isIPv6(unbracketed)) v = unbracketed;
+  }
+  if (v) {
+    try { sessionStorage.setItem(EMBED_ADDR_KEY, v); } catch { /* 存不下就只用这一次 */ }
+    return v;
+  }
+  try { return sessionStorage.getItem(EMBED_ADDR_KEY) || ""; } catch { return ""; }
+};
+
+/** 嵌入模式下本机给的连接地址（不带方括号；没有就空串）。只在 isEmbed 为真时读，别处恒为空串。 */
+export const embedAddr = isEmbed ? readEmbedAddr() : "";
+
 const call = (name, ...args) => {
   try { return typeof window[name] === "function" ? window[name](...args) : undefined; } catch { return undefined; }
 };

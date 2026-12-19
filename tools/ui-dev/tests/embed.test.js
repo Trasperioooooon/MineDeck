@@ -313,4 +313,56 @@ module.exports = {
     });
     t.eq([r.isWindow, r.isEmbed, r.keys], [true, false, 3], "顶层带 ?embed=cloud 仍是窗口版，三键照旧");
   },
+
+  "嵌入·带 addr 时联机页取本机给的地址：是「直连」且地址就是它；addr 不合格当没有；刷新后地址栏没了也还在": async t => {
+    await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
+    const inst = encodeURIComponent("机械动力整合包");
+    const { frame } = await openFramed(t, `/next/?embed=cloud&addr=mc.example.com#/inst/${inst}/net`);
+    await frame.waitForSelector(".nt-page .np-lan-split");
+    t.eq(await frame.locator(".np-direct").count(), 1, "带 addr 时联机页是「直连」");
+    t.eq(await frame.textContent(".np-direct .np-bigaddr-mono"), "mc.example.com:25566", "地址就是本机给的 addr");
+    t.eq(await frame.textContent('.np-vcard[data-via="lan"] .np-vcard-name'), "直连 / 自建 frps", "卡片名字跟着换");
+    t.eq(await frame.evaluate(() => sessionStorage.getItem("md_embed_addr")), "mc.example.com", "读到的存进了 sessionStorage");
+
+    // 整页刷新、地址栏里没有 addr 了：sessionStorage 里还在，仍然是「直连」
+    await frame.evaluate(() => {
+      window.__beforeReload = 1;
+      history.replaceState(null, "", "/next/?embed=cloud#/inst/" + encodeURIComponent("机械动力整合包") + "/net");
+      location.reload();
+    }).catch(() => {}); // 刷新会毁掉执行上下文，reject 是预期的
+    await t.until(() => frame.evaluate(() => !window.__beforeReload).catch(() => false), "框应整页刷新", 8000);
+    await frame.waitForSelector(".nt-page .np-lan-split");
+    t.eq(await frame.locator(".np-direct").count(), 1, "刷新后地址栏没了 addr 也还在（sessionStorage）");
+    t.eq(await frame.textContent(".np-direct .np-bigaddr-mono"), "mc.example.com:25566", "地址还在");
+
+    // addr 不合格（带端口、带空格和 <）：当没有（每次开页都是全新上下文，sessionStorage 是空的）
+    for (const bad of ["mc.example.com:25565", "a b<c"]) {
+      const w = await openFramed(t, `/next/?embed=cloud&addr=${encodeURIComponent(bad)}#/inst/${inst}/net`);
+      await w.frame.waitForSelector(".nt-page .np-lan-split");
+      t.eq(await w.frame.locator(".np-direct").count(), 0, `addr=${JSON.stringify(bad)} 不合格，当没有`);
+      t.eq(await w.frame.textContent('.np-vcard[data-via="lan"] .np-vcard-name'), "局域网 / 自建 frps", "卡片名字照旧");
+      t.eq(await w.frame.locator(".np-pubhint").count(), 1, "没取到地址时照旧局域网那块加淡字");
+    }
+  },
+
+  "嵌入·Linux 上「仅本机」的说法换成「用 SSH 方式连接这台云服务器」（localOnly 只改说法）": async t => {
+    await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
+    const { frame } = await openFramed(t, "/next/?embed=cloud#/");
+    await ready(frame);
+    const r = await frame.evaluate(async () => {
+      const { env, localOnly } = await import("./js/core/env.js");
+      return {
+        isEmbed: env.isEmbed, isLinux: env.isLinux,
+        a: localOnly("仅支持在本机"),
+        b: localOnly("仅支持在运行 MineDeck 的电脑上操作"),
+        c: localOnly("请在运行 MineDeck 的电脑上操作"),
+        d: localOnly("仅限本机操作；通过手机远程管理时需在主机上更改"),
+      };
+    });
+    t.eq([r.isEmbed, r.isLinux], [true, true], "框里是嵌入模式且是 Linux");
+    t.eq(r.a, "仅支持用 SSH 方式连接这台云服务器时", "「仅支持在本机」换说法");
+    t.eq(r.b, "仅支持用 SSH 方式连接这台云服务器时操作", "「仅支持在运行 MineDeck 的电脑上」换说法");
+    t.eq(r.c, "请用 SSH 方式连接这台云服务器后操作", "「请在运行 MineDeck 的电脑上」换说法");
+    t.eq(r.d, "仅支持用 SSH 方式连接这台云服务器时操作", "整句换掉");
+  },
 };
