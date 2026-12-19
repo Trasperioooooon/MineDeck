@@ -19,8 +19,6 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/autostart"
-	// Windows 的 WebViewMessageGuardEnabled 在 main 包，其他平台由 host 补齐同名检查。
-	. "minedeck/internal/cloudconn/host"
 	"minedeck/internal/companion"
 	"minedeck/internal/inst"
 	"minedeck/internal/instfiles"
@@ -232,9 +230,14 @@ func main() {
 		url = fmt.Sprintf("https://127.0.0.1:%d/next/#token=%s", effectiveLocalPort, tok)
 	}
 	accounts := catalog.NewAccounts(tun, addr.Port)
+	// 云服务器框只能开在装好了宿主来源过滤的窗口里；-nogui 不开窗口，也就不许开框
+	var cloudFrameOK func() bool
+	if !*nogui {
+		cloudFrameOK = WebViewMessageGuardEnabled
+	}
 	env := catalog.Env{
 		Mgr: mgr, Tun: tun, AI: aiSvc, Port: addr.Port, Token: tok, Accounts: accounts,
-		CloudFrameOK: CloudFrameGuard(*nogui, WebViewMessageGuardEnabled),
+		CloudFrameOK: cloudFrameOK,
 		Shutdown: func() {
 			if web.OnShutdown != nil {
 				web.OnShutdown()
