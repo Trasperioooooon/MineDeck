@@ -124,6 +124,9 @@ body.cs-on .pages { visibility: hidden; }
 .cs-pair { display: flex; flex-direction: column; gap: var(--sp-8); }
 /* 报错一行：危险色底 */
 .cs-err { padding: var(--sp-8) var(--sp-12); border-radius: var(--r-block); background: var(--danger-subtle); color: var(--danger-text); font-size: var(--fs-label); line-height: var(--lh-small); overflow-wrap: anywhere; }
+/* 一行原文（原始报错、要运行的命令）+ 右边一颗复制键 */
+.cs-copy-row { display: flex; align-items: center; gap: var(--sp-8); min-width: 0; }
+.cs-copy-row > :first-child { flex: 1; min-width: 0; }
 /* 卡里的输入框（访问密码）：同共用输入框高，填错描危险色 */
 .cs-in {
   width: 100%; height: var(--h-field); padding: 0 var(--sp-12);

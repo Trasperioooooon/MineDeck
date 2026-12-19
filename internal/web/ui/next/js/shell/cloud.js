@@ -4,13 +4,21 @@
 // 只在本机的 Windows 窗口里出现（程序信息到了、env.isWindow && env.isLocal && !env.isLinux、不是无界面版、平台是 Windows，
 // 同设置页「云服务器」这一类的可见条件），并且至少登记了一台云服务器；否则标题栏和现在完全一样。
 //
-// 接口见 docs/设计与参考/API.md 的 /api/cloud/… 与conn 报告「状态和界面接入」「操作与 HTTP」两节：
-//   GET  /api/cloud/conn                    → {states: [...]}，单台状态 {id, state, message, changedAt, seenFingerprint?, savedFingerprint?, retryAfter?}
-//   POST /api/cloud/servers/{id}/connect    → 单台状态（body 可空或 {password?, remember?}）
+// 接口见 docs/设计与参考/API.md 的 /api/cloud/… 与 conn 报告「状态和界面接入」「操作与 HTTP」两节，
+// SSH 连法的状态、字段、接口照 docs/计划/2026-12-19-云服务器SSH连法-契约.md：
+//   GET  /api/cloud/conn                    → {states: [...]}，单台状态 {id, state, message, changedAt,
+//                                             seenFingerprint?, savedFingerprint?, retryAfter?,
+//                                             seenHostKey?, savedHostKey?, detail?, command?}
+//   POST /api/cloud/servers/{id}/connect    → 单台状态（body 可空或 {password?, remember?}；
+//                                             SSH 连法另收 {sshPassword?, keyPassphrase?, remember?}，不认 password）
 //   POST /api/cloud/servers/{id}/cert       → 单台状态（{fingerprint}，传原样的 seenFingerprint）
+//   POST /api/cloud/servers/{id}/hostkey    → 单台状态（{hostKey}，传原样的 seenHostKey；SSH 连法核对主机密钥）
+//   POST /api/cloud/servers/{id}/token      → 单台状态（{line}，用户贴进来的 minedeck url 整行；SSH 连法读不到本机令牌时）
 //   POST /api/cloud/servers/{id}/entry      → {url}，一次性入口，直接给框的 src
 //   POST /api/cloud/servers/{id}/leave      → {ok: true}，切回本机；十分钟内再切回这台直接取新入口，不用重连
 //   POST /api/cloud/servers/{id}/disconnect → {ok: true}，取消连接或立即断开
+// SSH 连法独有的九种状态：hostKeyUnknown、hostKeyChanged、needSSHPassword、needKeyPassphrase、badKeyPassphrase、
+// sshAuthFailed、keyError、needToken、forwardingDisabled（另有 connecting、unreachable 两张卡按连法换文案）
 //
 // 入口地址只存在框的 src 上：不另存、不打日志、不进 localStorage 或任何地址栏。框带 sandbox，不给顶层跳转和弹窗。
 
@@ -21,6 +29,7 @@ import { env } from "../core/env.js";
 import * as host from "../core/host.js";
 import * as router from "../core/router.js";
 import { icon } from "../lib/icons.js";
+import { createCopyButton } from "../kit/copy.js";
 import { setHold } from "../kit/hold.js";
 import { createSwitch } from "../kit/switch.js";
 import { errSummary, toast } from "../kit/toast.js";
@@ -28,9 +37,12 @@ import { errSummary, toast } from "../kit/toast.js";
 const POLL_MS = 5000; // 看着云服务器时每 5 秒同步一次状态
 const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-downloads"; // 不给 allow-top-navigation 和 allow-popups
 
-// 状态小方点：连上了绿；连接中、等用户拿主意（核对证书、填密码）黄；出错红；还没连过淡
+// 状态小方点：连上了绿；连接中、等用户拿主意（核对证书/主机密钥、填密码/口令、贴令牌）黄；出错红；还没连过淡
+// （sshAuthFailed、keyError、forwardingDisabled 等出错的状态走下面的默认分支，是红的）
 const dotOf = st => (st === "connected" ? "ok"
-  : ["connecting", "certUnknown", "certChanged", "needPassword"].includes(st) ? "warm"
+  : ["connecting", "certUnknown", "certChanged", "needPassword",
+    "hostKeyUnknown", "hostKeyChanged", "needSSHPassword", "needKeyPassphrase", "badKeyPassphrase", "needToken",
+  ].includes(st) ? "warm"
   : st && st !== "idle" ? "bad" : "");
 
 // 指纹原值是小写十六进制 SHA-256：展示时转大写、两位一组冒号分隔、分两行（照 minedeck setup 打出来的样子）
@@ -42,6 +54,27 @@ const fmtFingerprint = fp => {
 };
 
 const fmtCount = n => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
+
+// 主机密钥指纹是 <类型> SHA256:<base64> 的写法：卡上原样显示（等宽、可换行），不转大写、不加冒号。
+// 查看命令按密钥类型给（契约的对应表）：ssh-ed25519 / ecdsa-sha2-* / ssh-rsa 分别对应三份 host key 公钥
+const hostKeyCmdOf = hk => {
+  const type = String(hk || "").split(" ")[0] || "";
+  const file = type === "ssh-ed25519" ? "/etc/ssh/ssh_host_ed25519_key.pub"
+    : type.startsWith("ecdsa-sha2-") ? "/etc/ssh/ssh_host_ecdsa_key.pub"
+    : type === "ssh-rsa" ? "/etc/ssh/ssh_host_rsa_key.pub" : "";
+  return file ? `ssh-keygen -lf ${file}` : "";
+};
+
+// 私钥路径的最后一段（文件名），口令卡的副标题、认证失败的说明里用
+const fileNameOf = p => String(p || "").replace(/\\/g, "/").split("/").pop() || "";
+
+// 一行原文 + 右边一颗复制键（detail 原样报错、让用户在服务器上运行的命令都这么显示）
+const copyRow = (cls, text, label) => h("div", { class: "cs-copy-row" },
+  h("div", { class: cls, text }),
+  createCopyButton({ text, label, tip: label }),
+);
+const detailRow = text => copyRow("cs-err", text, "复制报错");
+const codeRow = text => copyRow("cs-code", text, "复制命令");
 
 // 地址怎么显示：网址连法写网址本身；SSH 写「用户@主机」，端口不是 22 时带上（同设置页）
 const addrOf = s => {
@@ -617,7 +650,9 @@ export function mountCloudShell({ pages } = {}) {
       case "connecting": {
         card = cardShell({
           ic: "refresh", title: `正在连接${name}`, sub, label: s.name,
-          body: [h("p", { class: "cs-p", text: "正在探测服务器、核对证书并登录，请稍候。" })],
+          body: [h("p", { class: "cs-p", text: s.method === "ssh"
+            ? "正在建立 SSH 连接、读取本机令牌并打开管理页，请稍候。"
+            : "正在探测服务器、核对证书并登录，请稍候。" })],
           acts: [cardBtn("取消", "", () => { if (live()) cancelConnect(); })],
         });
         card.querySelector(".cs-card-ic").classList.add("cs-spin");
@@ -659,6 +694,55 @@ export function mountCloudShell({ pages } = {}) {
             ),
           ],
           acts: [backBtn, cardBtn("仍然信任", "dgr", () => { if (live()) trustCert(id, st, live); })],
+        });
+        break;
+      }
+      case "hostKeyUnknown": {
+        const cmd = hostKeyCmdOf(st.seenHostKey);
+        card = cardShell({
+          ic: "key", title: `核对${name}的主机密钥`, sub, wide: true, label: s.name,
+          body: [
+            h("p", { class: "cs-p", text: "这台服务器的主机密钥本机还没有记录。首次连接请确认下面的指纹与服务器上的一致，确认后本机会记住这台服务器。" }),
+            h("div", { class: "cs-f" },
+              h("span", { class: "cs-lb", text: "主机密钥指纹" }),
+              h("div", { class: "cs-code", text: st.seenHostKey || "" }),
+            ),
+            cmd ? h("div", { class: "cs-f" },
+              h("span", { class: "cs-lb", text: "在服务器上查看" }),
+              codeRow(cmd),
+            ) : null,
+            cmd ? h("p", { class: "cs-faint", text: "命令的输出里应有上面同样的指纹。" }) : null,
+          ],
+          acts: [
+            cardBtn("取消", "", () => { if (live()) cancelConnect(); }),
+            cardBtn("指纹一致，继续", "pri", () => { if (live()) confirmHostKey(id, st, live); }),
+          ],
+        });
+        break;
+      }
+      case "hostKeyChanged": {
+        const backBtn = cardBtn("切回本机", "", () => { openLocal().catch(reportError); }, { "data-autofocus": true });
+        const cmd = hostKeyCmdOf(st.seenHostKey);
+        card = cardShell({
+          ic: "warn", tone: "danger", title: `${name}的主机密钥已变更`, sub, wide: true, label: s.name,
+          body: [
+            h("p", { class: "cs-p", text: "与上次记录的主机密钥不一致。若服务器刚重装过系统，这是正常的；否则可能有人冒充这台服务器。" }),
+            h("div", { class: "cs-pair" },
+              h("div", { class: "cs-f" },
+                h("span", { class: "cs-lb", text: "上次记录" }),
+                h("div", { class: "cs-code is-old", text: st.savedHostKey || "" }),
+              ),
+              h("div", { class: "cs-f" },
+                h("span", { class: "cs-lb", text: "本次" }),
+                h("div", { class: "cs-code", text: st.seenHostKey || "" }),
+              ),
+            ),
+            cmd ? h("div", { class: "cs-f" },
+              h("span", { class: "cs-lb", text: "在服务器上查看" }),
+              codeRow(cmd),
+            ) : null,
+          ],
+          acts: [backBtn, cardBtn("仍然信任", "dgr", () => { if (live()) confirmHostKey(id, st, live); })],
         });
         break;
       }
@@ -720,6 +804,143 @@ export function mountCloudShell({ pages } = {}) {
         });
         break;
       }
+      case "needSSHPassword": {
+        const f = sshSecretField({
+          id, live, s, label: "SSH 密码", placeholder: "这台服务器的 SSH 密码", secretKey: "sshPassword",
+          holdMsg: "请输入 SSH 密码", switchLabel: "记住 SSH 密码",
+          switchTip: "存 SSH 密码等于在这台电脑上存了这台服务器的钥匙",
+        });
+        card = cardShell({
+          ic: "lock", title: `登录${name}`, sub, label: s.name,
+          body: [f.field, f.sw.el],
+          acts: [back, f.login],
+        });
+        break;
+      }
+      case "needKeyPassphrase":
+      case "badKeyPassphrase": {
+        const bad = S === "badKeyPassphrase";
+        const keyFile = fileNameOf(s.sshKeyPath);
+        const f = sshSecretField({
+          id, live, s, label: "私钥口令", placeholder: "这把私钥的口令", secretKey: "keyPassphrase",
+          holdMsg: "请输入私钥口令", switchLabel: "记住口令",
+          switchTip: "使用 Windows 系统加密保存在本机，仅当前 Windows 用户可解密",
+          bad, badMsg: "口令不正确",
+        });
+        card = cardShell({
+          ic: "key", tone: bad ? "danger" : "", title: "输入私钥口令", sub: keyFile || sub, label: s.name,
+          body: [f.field, f.sw.el],
+          acts: [back, f.login],
+        });
+        break;
+      }
+      case "sshAuthFailed": {
+        // 密钥法说清是哪个用户、哪把密钥被拒；密码法带密码框可以重输。都不自动重试（悬停说明原因）
+        const keyAuth = s.sshAuth !== "password";
+        const keyFile = fileNameOf(s.sshKeyPath);
+        const body = [
+          h("p", { class: "cs-p", text: keyAuth
+            ? `服务器拒绝了用户 ${s.sshUser || ""} 的私钥 ${keyFile}。请确认对应的公钥已加入服务器上该用户的 ~/.ssh/authorized_keys。`
+            : "用户名或 SSH 密码不正确。" }),
+        ];
+        if (st.detail) body.push(detailRow(st.detail));
+        const acts = [
+          back,
+          cardBtn("编辑…", "", () => { openLocal().catch(reportError); router.go("/settings/cloud"); }),
+        ];
+        if (!keyAuth) {
+          const f = sshSecretField({
+            id, live, s, label: "SSH 密码", placeholder: "这台服务器的 SSH 密码", secretKey: "sshPassword",
+            holdMsg: "请输入 SSH 密码", switchLabel: "记住 SSH 密码",
+            switchTip: "存 SSH 密码等于在这台电脑上存了这台服务器的钥匙",
+          });
+          body.push(f.field, f.sw.el);
+          acts.push(f.login);
+        }
+        card = cardShell({
+          ic: "warn", tone: "danger", title: `${name}的 SSH 认证失败`, sub, label: s.name,
+          body, acts,
+        });
+        card.querySelector(".cs-card-title").setAttribute("data-tip", "不会自动重试，以免触发服务器上 fail2ban 一类的封禁");
+        break;
+      }
+      case "keyError": {
+        const body = [h("p", { class: "cs-p", text: st.message || "这把私钥用不了。" })];
+        if (st.detail) body.push(detailRow(st.detail));
+        card = cardShell({
+          ic: "key", tone: "danger", title: "无法使用这把私钥", sub, label: s.name,
+          body,
+          acts: [back, cardBtn("编辑…", "", () => { openLocal().catch(reportError); router.go("/settings/cloud"); })],
+        });
+        break;
+      }
+      case "needToken": {
+        const input = h("input", {
+          class: "cs-in", type: "text", autocomplete: "off", spellcheck: "false",
+          "aria-label": "粘贴 minedeck url 输出的整行", placeholder: "http://127.0.0.1:27333/next/#token=…", "data-autofocus": true,
+        });
+        const msg = h("div", { class: "cs-msg" });
+        const holdMsg = "请粘贴 minedeck url 输出的那一整行";
+        const login = cardBtn("连接", "pri", () => { submit(); });
+        const submit = async () => {
+          if (!live()) return;
+          const line = input.value.trim();
+          if (!line) { setHold(login, holdMsg, { target: input }); return; }
+          const seq = flowSeq;
+          setCardBusy(true);
+          try {
+            const res = await api.post(`/api/cloud/servers/${encodeURIComponent(id)}/token`, { line });
+            if (seq !== flowSeq || cur !== id) return;
+            applyState(res);
+            lastShown.set(id, res);
+            paintPill();
+            await handleState(id, res, seq);
+          } catch (e) {
+            if (seq !== flowSeq || cur !== id) return;
+            setCardBusy(false);
+            input.classList.add("is-bad");
+            // 回 400 把错误写在输入框下面，不弹提示（后端的文案说清要贴的是哪一行）
+            msg.textContent = (e && e.raw) || "这一行不对，请检查格式";
+          }
+        };
+        input.addEventListener("input", () => {
+          input.classList.remove("is-bad");
+          msg.textContent = "";
+          setHold(login, input.value.trim() ? "" : holdMsg, { target: input });
+        });
+        input.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); login.click(); } });
+        setHold(login, holdMsg, { target: input });
+        const body = [
+          h("p", { class: "cs-p", text: "SSH 用户不是 root，也不能免密 sudo。请在服务器上运行下面的命令，把输出的那一整行粘贴到这里。" }),
+        ];
+        if (st.detail) body.push(detailRow(st.detail));
+        body.push(
+          h("div", { class: "cs-f" },
+            h("span", { class: "cs-lb", text: "在服务器上运行" }),
+            codeRow(st.command || "sudo -u minedeck minedeck url")),
+          h("div", { class: "cs-f" },
+            h("span", { class: "cs-lb", text: "把输出的整行粘贴到这里" }),
+            input, msg),
+        );
+        card = cardShell({
+          ic: "key", tone: "warn", title: "读不到 MineDeck 本机令牌", sub, label: s.name,
+          body,
+          acts: [back, login],
+        });
+        break;
+      }
+      case "forwardingDisabled": {
+        const body = [
+          h("p", { class: "cs-p", text: "请在服务器的 /etc/ssh/sshd_config 中把 AllowTcpForwarding 设为 yes 或 local，然后重启 SSH 服务（sudo systemctl restart ssh 或 sshd）。" }),
+        ];
+        if (st.detail) body.push(detailRow(st.detail));
+        card = cardShell({
+          ic: "warn", tone: "danger", title: "服务器禁止了端口转发", sub, label: s.name,
+          body,
+          acts: [back, cardBtn("重试", "pri", () => { if (live()) retryConnect(id, live); })],
+        });
+        break;
+      }
       case "rateLimited": {
         const num = h("span", { class: "cs-count-num" });
         const retry = cardBtn("重试", "pri", () => { if (live()) retryConnect(id, live); });
@@ -753,12 +974,16 @@ export function mountCloudShell({ pages } = {}) {
         break;
       }
       case "unreachable": {
+        const ssh = s.method === "ssh";
+        const body = [h("div", { class: "cs-err", text: st.message || "连接失败" })];
+        // SSH 连法有 detail（原始报错）时上面一行危险色显示、右边一颗复制键
+        if (ssh && st.detail) body.push(detailRow(st.detail));
+        body.push(h("p", { class: "cs-faint", text: ssh
+          ? `请确认 SSH 地址和端口正确，并已在云厂商控制台的安全组中放行 TCP ${Number(s.sshPort) || 22}。`
+          : "请确认服务器上的 MineDeck 正在运行、网络通畅；云服务器还要在云厂商控制台的安全组中放行管理端口。" }));
         card = cardShell({
           ic: "warn", tone: "danger", title: `无法连接到${name}`, sub, label: s.name,
-          body: [
-            h("div", { class: "cs-err", text: st.message || "连接失败" }),
-            h("p", { class: "cs-faint", text: "请确认服务器上的 MineDeck 正在运行、网络通畅；云服务器还要在云厂商控制台的安全组中放行管理端口。" }),
-          ],
+          body,
           acts: [
             back,
             cardBtn("编辑…", "", () => { openLocal().catch(reportError); router.go("/settings/cloud"); }),
@@ -795,6 +1020,52 @@ export function mountCloudShell({ pages } = {}) {
     line.textContent = errSummary(what, e).text;
   }
 
+  // SSH 连法要凭据的几张卡（needSSHPassword、needKeyPassphrase/badKeyPassphrase、sshAuthFailed 密码法重输）共用：
+  // 输入框 + 错误行 + 「记住」开关 + 「连接」键。提交调 connect，带 sshPassword 或 keyPassphrase 和 remember
+  // （SSH 连法不带 password 键）；空输入在前端拦下。记住开关同密码卡：第一次取这台的设置，输错重来保留最后一次拨的
+  function sshSecretField({ id, live, s, label, placeholder, secretKey, holdMsg, switchLabel, switchTip, bad = false, badMsg = "" }) {
+    const input = h("input", {
+      class: "cs-in" + (bad ? " is-bad" : ""), type: "password", autocomplete: "off", spellcheck: "false",
+      "aria-label": label, placeholder, "data-autofocus": true,
+    });
+    const msg = h("div", { class: "cs-msg", text: bad ? badMsg : "" });
+    const sw = createSwitch({
+      label: switchLabel,
+      checked: rememberPick ?? (s.rememberPassword !== false),
+      tip: switchTip,
+      onChange: v => { if (live()) rememberPick = v; },
+    });
+    const login = cardBtn("连接", "pri", () => { submit(); });
+    const submit = async () => {
+      if (!live()) return;
+      const value = input.value;
+      if (!value) { setHold(login, holdMsg, { target: input }); return; }
+      const seq = flowSeq;
+      rememberPick = sw.checked;
+      setCardBusy(true);
+      try {
+        const res = await api.post(`/api/cloud/servers/${encodeURIComponent(id)}/connect`, { [secretKey]: value, remember: sw.checked });
+        if (seq !== flowSeq || cur !== id) return;
+        applyState(res);
+        lastShown.set(id, res);
+        paintPill();
+        await handleState(id, res, seq);
+      } catch (e) {
+        if (seq !== flowSeq || cur !== id) return;
+        setCardBusy(false);
+        msg.textContent = errSummary("连接失败", e).text; // 错误写在卡上，不出提示
+      }
+    };
+    input.addEventListener("input", () => {
+      input.classList.remove("is-bad");
+      if (bad) msg.textContent = "";
+      setHold(login, input.value ? "" : holdMsg, { target: input });
+    });
+    input.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); login.click(); } });
+    setHold(login, holdMsg, { target: input });
+    return { input, msg, sw, login, field: h("div", { class: "cs-f" }, h("span", { class: "cs-lb", text: label }), input, msg) };
+  }
+
   async function trustCert(id, st, live) {
     if (!live()) return;
     const seq = flowSeq;
@@ -810,6 +1081,25 @@ export function mountCloudShell({ pages } = {}) {
       if (seq !== flowSeq || cur !== id) return;
       setCardBusy(false);
       cardError("确认证书失败", e);
+    }
+  }
+
+  // 核对主机密钥：传原样的 seenHostKey，确认以后后端接着连，返回新的状态（同 trustCert）
+  async function confirmHostKey(id, st, live) {
+    if (!live()) return;
+    const seq = flowSeq;
+    setCardBusy(true);
+    try {
+      const res = await api.post(`/api/cloud/servers/${encodeURIComponent(id)}/hostkey`, { hostKey: st.seenHostKey });
+      if (seq !== flowSeq || cur !== id) return;
+      applyState(res);
+      lastShown.set(id, res);
+      paintPill();
+      await handleState(id, res, seq);
+    } catch (e) {
+      if (seq !== flowSeq || cur !== id) return;
+      setCardBusy(false);
+      cardError("确认主机密钥失败", e);
     }
   }
 
