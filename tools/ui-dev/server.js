@@ -3568,24 +3568,26 @@ function cloudValid(state, b, selfID) {
   }
   const method = String(b.method || "");
   if (method !== "url" && method !== "ssh") return { err: "连接方式只支持 url（网址加访问密码）或 ssh（SSH 通道）" };
+  const publicAddr = String(b.publicAddr || "").trim();
+  const extra = publicAddr ? { publicAddr } : {};
   if (method === "url") {
     const url = String(b.url || "").trim();
     if (!url) return { err: "网址连法要填地址（minedeck setup 结束时打出来的那个）" };
-    return { v: { name, method, url: url.replace(/\/+$/, "") } };
+    return { v: { name, method, url: url.replace(/\/+$/, ""), ...extra } };
   }
   const sshHost = String(b.sshHost || "").trim();
   if (!sshHost) return { err: "SSH 连法要填主机" };
   const sshUser = String(b.sshUser || "").trim();
   if (!sshUser) return { err: "SSH 连法要填用户名" };
-  const v = { name, method, sshHost, sshPort: Number(b.sshPort) || 22, sshUser, sshAuth: String(b.sshAuth || "key") };
+  const v = { name, method, sshHost, sshPort: Number(b.sshPort) || 22, sshUser, sshAuth: String(b.sshAuth || "key"), ...extra };
   if (v.sshAuth === "key") v.sshKeyPath = String(b.sshKeyPath || "").trim();
   return { v };
 }
 
 async function cloudHandler(state, req, res, p, m, seg) {
   const auth = authOf(state, req);
-  if (state.headless || state.platform === "linux") return err(res, 400, CLOUD_LINUX_MSG);
   if (!auth.local) return err(res, 403, CLOUD_LOCAL_MSG);
+  if (state.headless || state.platform === "linux") return err(res, 400, CLOUD_LINUX_MSG);
   if (p === "/api/cloud/servers" && m === "GET") return ok(res, { servers: state.cloudServers });
   if (p === "/api/cloud/servers" && m === "POST") {
     const b = await readBody(req);

@@ -37,10 +37,18 @@ const TIP_AUTH_PW = "SSH 登录密码";
 // 局域网或本机地址（这些可以用 http://）：127.*、10.*、172.16–31.*、192.168.*、localhost、[::1]、fe80:
 function isPrivateHost(host) {
   let s = String(host || "").toLowerCase();
-  if (s.startsWith("[") && s.endsWith("]")) s = s.slice(1, -1);
-  if (s === "localhost" || s === "::1") return true;
-  if (s.startsWith("fe80:")) return true;
-  return /^127\./.test(s) || /^10\./.test(s) || /^192\.168\./.test(s) || /^172\.(1[6-9]|2\d|3[01])\./.test(s);
+  if (s === "localhost") return true;
+  if (s.startsWith("[") && s.endsWith("]")) {
+    s = s.slice(1, -1);
+    return s === "::1" || s.startsWith("fe80:");
+  }
+  if (s === "::1" || s.startsWith("fe80:")) return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+  if (!m) return false;
+  const parts = m.slice(1);
+  if (parts.some(p => (p.length > 1 && p.startsWith("0")) || Number(p) > 255)) return false;
+  const [a, b] = parts.map(Number);
+  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
 }
 
 const portOk = v => /^\d{1,5}$/.test(v) && +v >= 1 && +v <= 65535;
@@ -109,6 +117,15 @@ export function mount(ctx) {
   let alive = true;
   const st = { list: [] };
   const rowEls = new Map();
+  const openDlgs = new Set();
+  function trackDlg(p) {
+    const api = p && p.api;
+    if (api) {
+      openDlgs.add(api);
+      p.finally(() => openDlgs.delete(api));
+    }
+    return p;
+  }
 
   // ---- 列表 ----
   const countEl = h("span", { class: "sc-n" });
@@ -202,13 +219,13 @@ export function mount(ctx) {
   }
 
   async function delServer(s) {
-    const ans = await confirm({
+    const ans = await trackDlg(confirm({
       icon: "trash",
       danger: true,
       title: `删除云服务器「${s.name}」`,
       body: "只删除本机记的连接信息，不动服务器上的 MineDeck。",
       okText: "删除",
-    });
+    }));
     if (ans !== "ok" || !alive) return;
     try {
       await ctx.api.del(`/api/cloud/servers/${encodeURIComponent(s.id)}`);
@@ -397,22 +414,22 @@ export function mount(ctx) {
 
     function buildBody() {
       const name = nameF.value.trim() || defaultName();
-      if (via.value === "url") {
-        return { name, method: "url", url: urlF.value.trim().replace(/\/+$/, "") };
-      }
-      const body = {
-        name,
-        method: "ssh",
-        sshHost: hostF.value.trim(),
-        sshPort: Number(portF.value.trim()) || 22,
-        sshUser: userF.value.trim(),
-        sshAuth: auth.value,
-      };
-      if (auth.value === "key") body.sshKeyPath = keyF.value.trim();
+      const body = via.value === "url"
+        ? { name, method: "url", url: urlF.value.trim().replace(/\/+$/, "") }
+        : {
+            name,
+            method: "ssh",
+            sshHost: hostF.value.trim(),
+            sshPort: Number(portF.value.trim()) || 22,
+            sshUser: userF.value.trim(),
+            sshAuth: auth.value,
+            ...(auth.value === "key" ? { sshKeyPath: keyF.value.trim() } : {}),
+          };
+      if (edit && server.publicAddr) body.publicAddr = server.publicAddr;
       return body;
     }
 
-    const p = formDialog({
+    const p = trackDlg(formDialog({
       title: edit ? "编辑云服务器" : "添加云服务器",
       icon: "cloud",
       width: 600,
@@ -433,7 +450,7 @@ export function mount(ctx) {
         else await ctx.api.post("/api/cloud/servers", body);
         return true;
       },
-    });
+    }));
     // 关掉以后分段选和输入框的控制器一起收掉
     p.finally(() => {
       dlgApi = null;
@@ -454,6 +471,8 @@ export function mount(ctx) {
       alive = false;
       vscroll.destroy();
       closeMenu({ instant: true });
+      for (const d of [...openDlgs]) d.close();
+      openDlgs.clear();
     },
   };
 }

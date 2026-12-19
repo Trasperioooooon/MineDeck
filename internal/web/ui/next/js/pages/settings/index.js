@@ -18,9 +18,10 @@ const SECS = [
   { id: "storage", label: "存储位置", ic: "folder", load: () => import("./storage.js") },
   { id: "ai", label: "AI（可选）", ic: "sparkle", load: () => import("./ai.js") },
   { id: "remote", label: "手机远程管理", ic: "phone", load: () => import("./remote.js") },
-  // 云服务器只在本机的 Windows 窗口里出现：Linux 无界面版（env.isLinux）、局域网设备打开（env.isLocal 为假）都不出现，
-  // 直接输入 #/settings/cloud 也回到第一类（后端四个接口同样仅本机、Linux 无界面版上不可用）
-  { id: "cloud", label: "云服务器", ic: "cloud", load: () => import("./cloud.js"), vis: () => !env.isLinux && env.isLocal },
+  // 云服务器只在本机的 Windows 窗口里出现：非窗口版（含本机普通浏览器 / Mac 版）、非 Windows、Linux 无界面版、
+  // 局域网设备打开都不出现，直接输入 #/settings/cloud 也回到第一类（后端四个接口同样仅本机、Linux 无界面版上不可用）
+  { id: "cloud", label: "云服务器", ic: "cloud", load: () => import("./cloud.js"),
+    vis: () => env.isWindow && env.isLocal && !env.isLinux && !appInfo.value?.headless && (!appInfo.value?.platform || appInfo.value.platform === "windows") },
   { id: "appearance", label: "外观", ic: "palette", load: () => import("./appearance.js") },
   { id: "about", label: "关于与其他", ic: "info", load: () => import("./about.js") },
 ];
