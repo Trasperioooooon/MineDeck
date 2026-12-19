@@ -32,6 +32,18 @@ const dfUntil = (t, page, want, msg) => t.until(async () => {
   return Object.entries(want).every(([k, x]) => v[k] === x);
 }, async () => `${msg}：${JSON.stringify(await dfLook(page))}`);
 
+// 开一页「外层页面套 iframe」：外层是 /__test/frame，框里是 src 指定的地址（同 embed.test.js 的 openFramed）。
+// 返回 { page, frame }：page 是外层页面（收到的 postMessage 按顺序记在 window.__msgs 里），frame 是框里的页面
+async function openFramed(t, src, o = {}) {
+  const page = await t.open("", { path: "/__test/frame", query: "?src=" + encodeURIComponent(src), ...o });
+  let frame = null;
+  await t.until(() => {
+    frame = page.frames().find(f => f !== page.mainFrame() && f.url().includes("/next/"));
+    return !!frame;
+  }, "框里的 /next/ 页面出现");
+  return { page, frame };
+}
+
 module.exports = {
   "新用户首次打开：不挂胶囊、不上报窗口底色、未同意点主键拦停晃动、同意后同步写三条下载源进首页": async t => {
     await t.state({ onboarded: false, stage5: { tosVersion: 0 } });
@@ -532,5 +544,30 @@ module.exports = {
     await page.waitForSelector("#dock:not([hidden])");
     await t.until(() => page.evaluate(() => [...document.querySelectorAll("#toasts .k-toast-msg")].some(e => e.textContent.includes("无法保存首次使用的设置"))), "写配置失败照原来弹报错");
     t.eq(await page.locator(".wl-df").count(), 0, "写配置失败时不出排除项那一页");
+  },
+
+  "欢迎页（嵌入模式）：「不同意并退出」改叫「不同意，切回本机」，点了向外壳发 minedeck:leave、不调 shutdown、不存设置；非嵌入模式照旧（契约 12-19 第 2 条）": async t => {
+    // 远端那一头也是同一套新界面，以嵌入模式装在本机窗口的框里：外层 /__test/frame 套一个 iframe，框里是 /next/?embed=cloud
+    await t.state({ onboarded: false, stage5: { tosVersion: 0 } });
+    const { page, frame } = await openFramed(t, "/next/?embed=cloud#/");
+    await frame.waitForSelector(".wl-page");
+    // 嵌入模式：键叫「不同意，切回本机」
+    t.eq((await frame.textContent('[data-wl="quit"]')).trim(), "不同意，切回本机", "嵌入模式下键的名字");
+    await frame.click('[data-wl="quit"]');
+    // 点了向父页（外壳）发 minedeck:leave：外层页面把收到的消息记在 window.__msgs 里
+    await t.until(() => page.evaluate(() => window.__msgs.some(m => m && m.type === "minedeck:leave")), "向父页发了 minedeck:leave");
+    await frame.waitForTimeout(300);
+    t.eq(t.mock.state.stage5.shutdownCalled, false, "没有调 /api/shutdown");
+    t.eq(t.mock.state.config.onboarded, false, "没有保存任何设置");
+    t.eq(await frame.locator(".k-page-state").count(), 0, "不显示「MineDeck 已退出」那一页");
+
+    // 非嵌入模式一字不改：键仍是「不同意并退出」，点了照旧调 /api/shutdown、显示已退出那一页
+    const page2 = await t.open("#/");
+    await page2.waitForSelector(".wl-page");
+    t.eq((await page2.textContent('[data-wl="quit"]')).trim(), "不同意并退出", "非嵌入模式仍是「不同意并退出」");
+    await page2.click('[data-wl="quit"]');
+    await t.until(() => t.mock.state.stage5.shutdownCalled === true, "非嵌入模式照旧调 /api/shutdown");
+    await page2.waitForSelector(".k-page-state");
+    t.eq(await page2.textContent(".k-page-t1"), "MineDeck 已退出", "非嵌入模式照旧显示已退出那一页");
   },
 };

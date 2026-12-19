@@ -139,6 +139,8 @@ body.cs-on .pages { visibility: hidden; }
 .cs-in.is-bad { border-color: var(--line-danger); }
 .cs-msg { font-size: var(--fs-small); line-height: var(--lh-small); color: var(--danger-text); }
 .cs-msg:empty { display: none; }
+/* 密码错要等 N 秒再试那一行（契约 12-19 第 1 条）：不说成报错，用淡色；数到 0 时字清空、整行隐藏（cs-msg:empty） */
+.cs-wait { color: var(--muted); }
 /* 倒计时（登录尝试过多）：大号等宽数字 + 说明 */
 .cs-count { display: flex; align-items: baseline; gap: var(--sp-8); }
 .cs-count-num { font-family: var(--mono); font-size: var(--fs-addr); line-height: var(--lh-title); font-weight: var(--fw-bold); color: var(--text); }

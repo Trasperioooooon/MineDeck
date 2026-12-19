@@ -390,8 +390,8 @@ function newState(ui) {
       { id: "e5f6a7b8", name: "杭州 VPS", method: "ssh", sshHost: "198.51.100.24", sshPort: 22, sshUser: "ubuntu", sshAuth: "key", sshKeyPath: "C:\\Users\\you\\.ssh\\id_ed25519", rememberPassword: true },
     ],
     // 云服务器连接状态（/api/cloud/conn 及 connect/cert/hostkey/token/entry/leave/disconnect 八个接口，见 cloudHandler 那一段的说明）：
-    // 按台号存 { state, message, seenFingerprint, savedFingerprint, retryAfter, retryAt, password, connect, cert, changedAt,
-    //   hostKey, seenHostKey, savedHostKey, sshPassword, keyPassphrase, token, detail, command }（后几样是 SSH 连法的，见 /__mock/state 的说明）
+    // 按台号存 { state, message, seenFingerprint, savedFingerprint, retryAfter, retryAt, badRetryAfter, badRetryAt, password, connect, cert, changedAt,
+    //   hostKey, seenHostKey, savedHostKey, sshPassword, keyPassphrase, token, detail, command, statusCommand }（后几样是 SSH 连法的，见 /__mock/state 的说明）
     cloudConn: {},
     cloudOps: [], // connect/cert/hostkey/token/entry/leave/disconnect 的调用记录（不含密码、口令、令牌原文），界面测试断言用
     props: null,
@@ -3575,7 +3575,7 @@ const acctPurpose = v => {
 // 每台的走向由 /__mock/state 的 cloudConn 指定（见那里的说明）：record.connect 指定 connect 走到哪种状态
 // （缺省：网址连法——设了 password 时按密码校验，没传 needPassword、传错 badPassword、传对 connected；没设 password 直接 connected；
 // SSH 连法——照契约顺序走主机密钥/口令/密码/令牌，都过后走 connect 或 connected），
-// record.cert 指定 cert 确认后走到哪种状态（缺省 connected），retryAfter 是限流剩余秒数。
+// record.cert 指定 cert 确认后走到哪种状态（缺省 connected），retryAfter 是限流剩余秒数，badRetryAfter 是密码错后要等的秒数。
 const CLOUD_MAX = 32;
 const CLOUD_LINUX_MSG = "Linux 无界面版没有云服务器：它是 Windows 版窗口里用来管理 VPS 的";
 const CLOUD_LOCAL_MSG = "云服务器只能在开服电脑的 MineDeck 窗口里管理";
@@ -3596,27 +3596,33 @@ function cloudStateView(state, id) {
   if (hostKeyish && rec.seenHostKey) v.seenHostKey = rec.seenHostKey;
   if (st === "hostKeyChanged" && rec.savedHostKey) v.savedHostKey = rec.savedHostKey;
   if (detailish && rec.detail) v.detail = rec.detail;
-  if (st === "needToken" && rec.command) v.command = rec.command;
-  // 同后端（12-19 真机）：SSH 连上了、MineDeck 不通的 unreachable 也带一条查服务状态的命令
-  if (st === "unreachable" && rec.command) v.command = rec.command;
+  // needToken 的命令没配时对外给缺省的取令牌命令（只给出去、不写回记录）；unreachable 的查服务状态命令另用 statusCommand 配，
+  // 两张卡不再共用 rec.command，免得上一张卡的命令带到下一张卡（12-19 真机）
+  if (st === "needToken") v.command = rec.command || CLOUD_TOKEN_COMMAND_DEFAULT;
+  if (st === "unreachable" && rec.statusCommand) v.command = rec.statusCommand;
   if (st === "rateLimited") {
     v.retryAfter = rec.retryAt ? Math.max(0, Math.ceil((rec.retryAt - Date.now()) / 1000)) : Math.max(0, Number(rec.retryAfter) || 0);
+  }
+  // 密码错（badPassword）配了 badRetryAfter 时也带 retryAfter，照 rateLimited 那样按时间往下减；没有就不带（契约 12-19 第 1 条）
+  if (st === "badPassword") {
+    const left = rec.badRetryAt ? Math.max(0, Math.ceil((rec.badRetryAt - Date.now()) / 1000)) : Math.max(0, Number(rec.badRetryAfter) || 0);
+    if (left > 0) v.retryAfter = left;
   }
   return v;
 }
 
-// SSH 连法卡上要显示的几样的默认值（测试没配时卡上也有东西显示；格式照契约）
+// SSH 连法卡上要显示的几样的默认值（测试没配时卡上也有东西显示；格式照契约）。
+// 取令牌命令的缺省只在对外样子里给（cloudStateView），不写回记录
 const CLOUD_SEEN_HOST_KEY_DEFAULT = "ssh-ed25519 SHA256:mockSeenHostKeyFingerprintAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const CLOUD_SAVED_HOST_KEY_DEFAULT = "ssh-ed25519 SHA256:mockSavedHostKeyFingerprintBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 const CLOUD_TOKEN_COMMAND_DEFAULT = "sudo -u minedeck minedeck url";
 
-// 进主机密钥、needToken 这些状态时，卡上要显示的 seenHostKey / savedHostKey / command 没配就补默认值
+// 进主机密钥这些状态时，卡上要显示的 seenHostKey / savedHostKey 没配就补默认值
 function cloudFillCardDefaults(rec, next) {
   if (next === "hostKeyUnknown" || next === "hostKeyChanged") {
     if (!rec.seenHostKey) rec.seenHostKey = CLOUD_SEEN_HOST_KEY_DEFAULT;
     if (next === "hostKeyChanged" && !rec.savedHostKey) rec.savedHostKey = CLOUD_SAVED_HOST_KEY_DEFAULT;
   }
-  if (next === "needToken" && !rec.command) rec.command = CLOUD_TOKEN_COMMAND_DEFAULT;
 }
 
 // SSH 连法 connect 的走向（照契约连接流程的顺序：主机密钥核对 → 私钥口令 → SSH 密码 → 读本机令牌 → connect 指定的终态）。
@@ -3660,7 +3666,8 @@ function cloudTokenLineOk(line) {
   return port >= 1 && port <= 65535;
 }
 
-// 改一台的状态并返回对外样子；进 rateLimited 时按 record.retryAfter 起倒计时（retryAt），离开限流清掉
+// 改一台的状态并返回对外样子；进 rateLimited 时按 record.retryAfter 起倒计时（retryAt），离开限流清掉；
+// 进 badPassword 时按 record.badRetryAfter 起倒计时（badRetryAt），离开清掉
 function cloudSetState(state, id, st, extra) {
   const rec = state.cloudConn[id] || (state.cloudConn[id] = {});
   rec.state = st;
@@ -3668,6 +3675,8 @@ function cloudSetState(state, id, st, extra) {
   if (extra) Object.assign(rec, extra);
   if (st === "rateLimited" && typeof rec.retryAfter === "number") rec.retryAt = Date.now() + rec.retryAfter * 1000;
   if (st !== "rateLimited") delete rec.retryAt;
+  if (st === "badPassword" && typeof rec.badRetryAfter === "number") rec.badRetryAt = Date.now() + rec.badRetryAfter * 1000;
+  if (st !== "badPassword") delete rec.badRetryAt;
   return cloudStateView(state, id);
 };
 
@@ -4415,11 +4424,11 @@ function handler(state, ui, portOf) {
       if (Array.isArray(b.tunnels)) state.tunnels = b.tunnels; // 整份换掉（空数组 = 一条隧道都没有，看空状态用）
       if (Array.isArray(b.cloudServers)) state.cloudServers = b.cloudServers; // 云服务器列表整份换掉（空数组 = 一台都没有，看空状态用）
       // 云服务器连接状态（cloud.conn.* 接口的走向，见 cloudHandler 那一段的说明）：
-      //   cloudConn: { [台号]: { state, message, seenFingerprint, savedFingerprint, retryAfter, password, connect, cert,
-      //     hostKey, seenHostKey, savedHostKey, sshPassword, keyPassphrase, token, detail, command } }，
+      //   cloudConn: { [台号]: { state, message, seenFingerprint, savedFingerprint, retryAfter, badRetryAfter, password, connect, cert,
+      //     hostKey, seenHostKey, savedHostKey, sshPassword, keyPassphrase, token, detail, command, statusCommand } }，
       //   cloudConn: { reset: true } 清空。state 直接摆当前状态（轮询测试用）；connect 指定 POST connect 走到哪种状态；
       //   password 设了才校验密码（没传 needPassword、传错 badPassword、传对走 connect 或 connected）；
-      //   cert 指定确认证书后走到哪种状态（缺省 connected）；retryAfter 是限流倒计时秒数。
+      //   cert 指定确认证书后走到哪种状态（缺省 connected）；retryAfter 是限流倒计时秒数，badRetryAfter 是密码错后要等的秒数。
       //   SSH 连法（method 为 ssh 的台）另认这几样：
       //     hostKey 设 "new" / "changed"：第一次 connect 先进 hostKeyUnknown / hostKeyChanged 等核对，
       //       POST hostkey 传原样 seenHostKey 确认以后（记 acceptedHostKey，并写进列表的 sshHostKey）同一把不再问，换了 seenHostKey 照样再问；
@@ -4428,8 +4437,11 @@ function handler(state, ui, portOf) {
       //     password 时 sshPassword 设了就校验 SSH 密码（没传 needSSHPassword、传错 sshAuthFailed）；带对了而且要记住（remember，
       //     缺省取这台的 rememberPassword），以后不带也算过（remembered），带错了忘掉；remembered: true 可以直接摆「已经记住」；
       //     token: "paste" 表示认证过后自动读不到本机令牌、进 needToken，POST token 按契约严格格式校验贴进来的整行、对了才往下；
-      //     detail 是卡上原样显示的原始报错一行；command 是 needToken 卡上让用户在服务器上运行的命令（缺省 sudo -u minedeck minedeck url）；
-      //       unreachable 时配了 command（sudo systemctl status minedeck）表示 SSH 连上了、MineDeck 不通。
+      //     detail 是卡上原样显示的原始报错一行；
+      //     command 是 needToken 卡上让用户在服务器上运行的命令（没配时对外给缺省的 sudo -u minedeck minedeck url，但不写回记录）；
+      //     statusCommand 是 unreachable 时「SSH 连上了、MineDeck 不通」卡上查服务状态的命令（如 sudo systemctl status minedeck），
+      //       两张卡分开配，免得把上一张卡的命令带到下一张卡；
+      //     badRetryAfter 设了就在 badPassword 状态里带 retryAfter、照 rateLimited 那样按时间往下减（契约 12-19 第 1 条）。
       //   cloudOps: [] 清空 connect/cert/hostkey/token/entry/leave/disconnect 的调用记录
       if (b.cloudConn) {
         for (const [id, v] of Object.entries(b.cloudConn)) {
@@ -4441,6 +4453,8 @@ function handler(state, ui, portOf) {
           if (v.state && v.state !== prev) rec.changedAt = new Date().toISOString();
           if (typeof v.retryAfter === "number") rec.retryAt = Date.now() + v.retryAfter * 1000;
           if (v.state && v.state !== "rateLimited") delete rec.retryAt;
+          if (typeof v.badRetryAfter === "number") rec.badRetryAt = Date.now() + v.badRetryAfter * 1000;
+          if (v.state && v.state !== "badPassword") delete rec.badRetryAt;
         }
       }
       if (Array.isArray(b.cloudOps)) state.cloudOps = b.cloudOps;
