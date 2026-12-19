@@ -805,6 +805,10 @@ module.exports = {
     // 右边「自建 frps」那块不动；直连时不出现去设置的淡字
     t.eq(await page.locator(".np-frpp").count(), 1, "右边自建 frps 那块还在");
     t.eq(await page.locator(".np-pubhint").count(), 0, "直连时不出现去设置的淡字");
+
+    // 详情页页头的联机地址也是公网地址（页头和首页共用 parts/inst-util.js 的 getAddrInfo；12-19 主控在真页面里看到页头还是局域网 IP 补的）
+    await t.until(async () => (await page.textContent(".in-addr-v")) === "mc.example.com:25566", "页头的联机地址应换成公网地址");
+    t.eq(await page.getAttribute(".in-addr .k-btn-ico", "aria-label"), "复制公网联机地址", "页头复制键是「复制公网联机地址」");
   },
 
   "联机页·Linux 无界面版没设公网地址（页面开在回环地址上）：照旧局域网那块，底下有去「设置 → 内网穿透」的淡字链接": async t => {

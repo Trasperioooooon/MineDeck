@@ -5,6 +5,7 @@ import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { SHARED } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
+import { publicHostInfo } from "../../core/public-host.js";
 import * as router from "../../core/router.js";
 import { closeMenu } from "../../kit/menu.js";
 import { attachRail } from "../../kit/scroll.js";
@@ -54,6 +55,7 @@ export function mount(ctx) {
   let unseenAuthAlerts = Number(appInfo.value && appInfo.value.unseenAuthAlerts) || 0;
   let weakPassword = !!(appInfo.value && appInfo.value.weakPassword);
   let lanIP = pickLanIP(appInfo.value && appInfo.value.ips);
+  let lastPub = JSON.stringify(publicHostInfo());
   let mode = getMode();
   let pins = getPins();
   let query = "";
@@ -590,10 +592,14 @@ export function mount(ctx) {
     const nextWeak = !!(info && info.weakPassword);
     const cfgChanged = JSON.stringify(nextCfg) !== JSON.stringify(configBroken);
     const authChanged = nextAuthAlerts !== unseenAuthAlerts || nextWeak !== weakPassword;
+    // Linux 无界面版的公网地址（publicHost、headless）变了，卡片上的复制地址跟着换（core/public-host.js）
+    const nextPub = JSON.stringify(publicHostInfo());
+    const pubChanged = nextPub !== lastPub;
+    lastPub = nextPub;
     configBroken = nextCfg;
     unseenAuthAlerts = nextAuthAlerts;
     weakPassword = nextWeak;
-    if (nextIP !== lanIP || cfgChanged || authChanged) {
+    if (nextIP !== lanIP || cfgChanged || authChanged || pubChanged) {
       lanIP = nextIP;
       if (firstLoaded) paint();
     }

@@ -1,7 +1,5 @@
 // 首页工具函数：局域网 IP 排序、时间与游玩时长格式化、本地偏好读写与联机地址计算；整页缩放比转出 core/dom.js 的那一份。
 
-import { hostPort, publicHostInfo } from "../../core/public-host.js";
-
 const PINS_KEY = "amh_pins";
 const MODE_KEY = "amh_home_mode";
 const LAN_IP_KEY = "amh_lan_ip";
@@ -139,57 +137,5 @@ export function formatRelativeTime(iso) {
   return `${Math.floor(days / 365)} 年前`;
 }
 
-/** 计算单台服务器的复制联机地址方案：优先绑定游戏隧道公网地址；没有隧道时，Linux 无界面版取到公网地址就用公网地址（做法说明 12-19 第二节），否则局域网 IP + connectPort。 */
-export function getAddrInfo(inst, tunnels, lanIP) {
-  const gameTunnels = (Array.isArray(tunnels) ? tunnels : []).filter(
-    t => t && t.boundInstance === inst.name && (!t.purpose || t.purpose === "game") && t.publicAddr,
-  );
-  const hit = gameTunnels.find(t => t.online) || gameTunnels.find(t => t.running) || gameTunnels[0];
-  if (hit) {
-    return {
-      kind: "public",
-      addr: hit.publicAddr,
-      label: "复制公网联机地址",
-      tip: `复制公网联机地址 ${hit.publicAddr}`,
-      reason: "",
-    };
-  }
-  const port = Number(inst.connectPort ?? inst.port) || 0;
-  if (port <= 0) {
-    return {
-      kind: "none",
-      addr: "",
-      label: "暂无可用联机地址",
-      tip: "",
-      reason: inst.kind === "proxy" ? "代理端端口启动后才知道" : "暂无可用联机地址",
-    };
-  }
-  const pub = publicHostInfo();
-  if (pub.direct && pub.host) {
-    const addr = hostPort(pub.host, port);
-    return {
-      kind: "public",
-      addr,
-      label: "复制公网联机地址",
-      tip: `复制公网联机地址 ${addr}`,
-      reason: "",
-    };
-  }
-  if (!lanIP) {
-    return {
-      kind: "none",
-      addr: "",
-      label: "暂无可用联机地址",
-      tip: "",
-      reason: "未检测到局域网地址",
-    };
-  }
-  const addr = `${lanIP}:${port}`;
-  return {
-    kind: "lan",
-    addr,
-    label: "复制局域网联机地址",
-    tip: `复制局域网联机地址 ${addr}`,
-    reason: "",
-  };
-}
+/** 单台服务器的复制联机地址方案：和详情页共用 parts/inst-util.js 那一份（原来两边各有一份一样的，12-19 改公网地址时合成一份）。 */
+export { getAddrInfo } from "../../parts/inst-util.js";

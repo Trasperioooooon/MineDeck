@@ -1,5 +1,7 @@
 // 服务器共用纯工具（核心标签、本地偏好、收藏、局域网 IP、时长与联机地址计算；供 parts/ 与 pages/inst/ 共用，不跨页面引用 pages/home/）。
 
+import { hostPort, publicHostInfo } from "../core/public-host.js";
+
 const PINS_KEY = "amh_pins";
 const LAN_IP_KEY = "amh_lan_ip";
 
@@ -142,6 +144,18 @@ export function getAddrInfo(inst, tunnels, lanIP) {
       label: "暂无可用联机地址",
       tip: "",
       reason: inst.kind === "proxy" ? "代理端端口启动后才知道" : "暂无可用联机地址",
+    };
+  }
+  // Linux 无界面版取到公网地址（core/public-host.js）时用公网地址：云服务器网卡上的私网地址玩家连不上（做法说明 12-19 第二节）
+  const pub = publicHostInfo();
+  if (pub.direct && pub.host) {
+    const addr = hostPort(pub.host, port);
+    return {
+      kind: "public",
+      addr,
+      label: "复制公网联机地址",
+      tip: `复制公网联机地址 ${addr}`,
+      reason: "",
     };
   }
   if (!lanIP) {
