@@ -55,17 +55,22 @@ func (m *Manager) UpdateServer(id string, in app.CloudServerInput) (app.CloudSer
 		return app.CloudServer{}, err
 	}
 	var sessionErr, passwordErr error
+	// 网址或连法变了，会话和记住的密码一起作废（主控 12-19 改）：新地址可能是 http、也可能打错了主机，
+	// 记住的密码不能不经用户再输一次就发过去。只改名、改公网地址不影响连接和凭据。
 	if old.Method != s.Method || old.URL != s.URL {
 		if m.active != nil && m.active.id == id {
 			m.stopLocked()
 		}
 		sessionErr = m.secrets.Set(sessionKey(id), "")
+		passwordErr = m.secrets.Set(passwordKey(id), "")
 	}
 	if in.RememberPassword != nil && !s.RememberPassword {
 		if m.active != nil && m.active.id == id {
 			m.active.remember = false
 		}
-		passwordErr = m.secrets.Set(passwordKey(id), "")
+		if err := m.secrets.Set(passwordKey(id), ""); err != nil {
+			passwordErr = err
+		}
 	}
 	if sessionErr != nil || passwordErr != nil {
 		return s, errors.New("云服务器信息已更新，但未能清除本机保存的旧凭据")
