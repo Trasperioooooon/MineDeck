@@ -3619,20 +3619,29 @@ function cloudFillCardDefaults(rec, next) {
 
 // SSH 连法 connect 的走向（照契约连接流程的顺序：主机密钥核对 → 私钥口令 → SSH 密码 → 读本机令牌 → connect 指定的终态）。
 // 各步问不问、怎么问，由 /__mock/state 里这台的记录配（hostKey、keyPassphrase、sshPassword、token）
-function cloudSSHNext(rec, b) {
-  // 1. 主机密钥：配了 hostKey（「new」/「changed」）而且还没确认过（hostKeyOk），先进对应的状态等用户核对
-  if ((rec.hostKey === "new" || rec.hostKey === "changed") && !rec.hostKeyOk) {
-    return rec.hostKey === "changed" ? "hostKeyChanged" : "hostKeyUnknown";
+function cloudSSHNext(rec, b, srv) {
+  // 1. 主机密钥：配了 hostKey（「new」/「changed」），而这一次看到的指纹不是确认过的那一把（acceptedHostKey），先进对应的状态等用户核对。
+  //    按指纹比、不按「确认过一次」的布尔值：确认了 A 以后又把 seenHostKey 换成 B，照样要再核对（12-19 审查）
+  if (rec.hostKey === "new" || rec.hostKey === "changed") {
+    const seen = rec.seenHostKey || CLOUD_SEEN_HOST_KEY_DEFAULT;
+    if (rec.acceptedHostKey !== seen) return rec.hostKey === "changed" ? "hostKeyChanged" : "hostKeyUnknown";
   }
-  // 2. 私钥口令：配了才校验；口令错在本机就能发现（badKeyPassphrase），不会去试服务器
-  if (typeof rec.keyPassphrase === "string" && rec.keyPassphrase !== "") {
-    if (typeof b.keyPassphrase !== "string" || b.keyPassphrase === "") return "needKeyPassphrase";
-    if (b.keyPassphrase !== rec.keyPassphrase) return "badKeyPassphrase";
-  }
-  // 3. SSH 密码：配了才校验；没传要输入（needSSHPassword）、传错是服务器拒绝（sshAuthFailed）
-  if (typeof rec.sshPassword === "string" && rec.sshPassword !== "") {
-    if (typeof b.sshPassword !== "string" || b.sshPassword === "") return "needSSHPassword";
-    if (b.sshPassword !== rec.sshPassword) return "sshAuthFailed";
+  // 2. 认证：照这台的 sshAuth 只查一种（同后端，两种认证互斥）。key 查私钥口令（配了才校验；口令错在本机就能发现，
+  //    不会去试服务器）；password 查 SSH 密码（配了才校验；传错是服务器拒绝）。
+  //    「记住」用布尔标志 remembered 模拟：带对了凭据而且要记住，以后不带也算过；带错了就忘掉（同后端清掉被拒的记住的凭据）
+  const remember = "remember" in b ? !!b.remember : !(srv && srv.rememberPassword === false);
+  const isPassword = srv && srv.sshAuth === "password";
+  const want = isPassword ? rec.sshPassword : rec.keyPassphrase;
+  const got = isPassword ? b.sshPassword : b.keyPassphrase;
+  if (typeof want === "string" && want !== "") {
+    if (typeof got !== "string" || got === "") {
+      if (!rec.remembered) return isPassword ? "needSSHPassword" : "needKeyPassphrase";
+    } else if (got !== want) {
+      rec.remembered = false;
+      return isPassword ? "sshAuthFailed" : "badKeyPassphrase";
+    } else {
+      rec.remembered = remember;
+    }
   }
   // 4. 本机令牌：token 配「paste」表示自动读不到，进 needToken 让用户贴；贴对过一次（tokenOk）以后不再问
   if (rec.token === "paste" && !rec.tokenOk) return "needToken";
@@ -3642,7 +3651,8 @@ function cloudSSHNext(rec, b) {
 
 // 契约的严格格式：恰好一行 http(s)://127.0.0.1:<端口>/next/#token=<32 或 64 位十六进制>
 function cloudTokenLineOk(line) {
-  const m = /^https?:\/\/127\.0\.0\.1:(\d{1,5})\/next\/#token=([0-9a-fA-F]{32}|[0-9a-fA-F]{64})$/.exec(line);
+  // 同后端 cloudssh.ParseLocalURL：端口不带前导零、令牌只认小写十六进制
+  const m = /^https?:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/next\/#token=([0-9a-f]{32}|[0-9a-f]{64})$/.exec(line);
   if (!m) return false;
   const port = Number(m[1]);
   return port >= 1 && port <= 65535;
@@ -3731,7 +3741,7 @@ async function cloudHandler(state, req, res, p, m, seg) {
       let next, extra = null;
       if (ssh) {
         // SSH 连法照契约的顺序走（主机密钥 → 口令 → 密码 → 令牌 → connect 指定的终态）
-        next = cloudSSHNext(rec, b);
+        next = cloudSSHNext(rec, b, srv);
         cloudFillCardDefaults(rec, next);
       } else if (typeof rec.password === "string" && rec.password !== "") {
         // 设了访问密码才校验：没传密码要输入、传错提示、传对才往下走
@@ -3756,14 +3766,16 @@ async function cloudHandler(state, req, res, p, m, seg) {
     if (m === "POST" && action === "hostkey") {
       const b = await readBody(req);
       const rec = state.cloudConn[id] || (state.cloudConn[id] = {});
-      state.cloudOps.push({ op: "hostkey", id, hostKey: String(b.hostKey || "") }); // 主机密钥不是秘密，照 cert 记原文
-      // 同后端：只认当前正在连的这台、正在等核对、和 seenHostKey 完全相同的那一个
+      const hk = typeof b.hostKey === "string" ? b.hostKey : null;
+      state.cloudOps.push({ op: "hostkey", id, hostKey: hk }); // 主机密钥不是秘密，照 cert 记原文
+      // 同后端：只认当前正在连的这台、正在等核对、和 seenHostKey 完全相同的那一个（不是字符串的一律不认）
       const waiting = state.cloudActive === id && (rec.state === "hostKeyUnknown" || rec.state === "hostKeyChanged");
-      if (!waiting || !rec.seenHostKey || String(b.hostKey || "") !== rec.seenHostKey) return err(res, 400, "主机密钥不符或确认已过时，请重新连接");
-      // 确认：记下这台的主机密钥（hostKeyOk，以后 connect 不再问），从头接着连——缺什么凭据还会再问
-      rec.hostKeyOk = true;
+      if (!waiting || !rec.seenHostKey || hk === null || hk !== rec.seenHostKey) return err(res, 400, "主机密钥不符或确认已过时，请重新连接");
+      // 确认：记下这一把（acceptedHostKey，同一把以后不再问），同步到列表的 sshHostKey（同后端写配置），从头接着连——缺什么凭据还会再问
+      rec.acceptedHostKey = rec.seenHostKey;
       rec.savedHostKey = rec.seenHostKey;
-      const next = cloudSSHNext(rec, {});
+      state.cloudServers = state.cloudServers.map(s => (s.id === id ? { ...s, sshHostKey: rec.seenHostKey } : s));
+      const next = cloudSSHNext(rec, {}, state.cloudServers[idx]);
       cloudFillCardDefaults(rec, next);
       return ok(res, cloudSetState(state, id, next));
     }
@@ -3771,9 +3783,10 @@ async function cloudHandler(state, req, res, p, m, seg) {
       const b = await readBody(req);
       const rec = state.cloudConn[id] || (state.cloudConn[id] = {});
       state.cloudOps.push({ op: "token", id, hasLine: typeof b.line === "string" && b.line.trim() !== "" }); // 令牌是秘密：只记有没有传，不记原文
-      // 同后端：只在 needToken 时接受
-      if (rec.state !== "needToken") return err(res, 400, "这台现在不是在等粘贴本机令牌，请重新连接");
-      const line = String(b.line || "").trim();
+      // 同后端：只在当前正在连的这台等粘贴令牌时接受；不是字符串的一律不认
+      if (state.cloudActive !== id || rec.state !== "needToken") return err(res, 400, "这台现在不是在等粘贴本机令牌，请重新连接");
+      if (typeof b.line !== "string") return err(res, 400, "格式不对：要贴的是 minedeck url 输出的那一整行");
+      const line = b.line.trim();
       if (!cloudTokenLineOk(line)) {
         return err(res, 400, "格式不对：要贴的是 minedeck url 输出的那一整行，形如 http://127.0.0.1:27333/next/#token=…（token 是 32 或 64 位十六进制）");
       }
@@ -3808,7 +3821,24 @@ async function cloudHandler(state, req, res, p, m, seg) {
       const { v, err: e } = cloudValid(state, b, id);
       if (e) return err(res, 400, e);
       // rememberPassword 没传时保持原值（同后端）
-      const server = { id, ...v, rememberPassword: "rememberPassword" in b ? !!b.rememberPassword : state.cloudServers[idx].rememberPassword };
+      const old = state.cloudServers[idx];
+      const server = { id, ...v, rememberPassword: "rememberPassword" in b ? !!b.rememberPassword : old.rememberPassword };
+      // 同后端 UpdateServer：连法、网址、SSH 主机 / 端口 / 用户名 / 认证方式 / 密钥路径变了，断开这台、清掉记住的凭据、
+      // 贴过的令牌和这次确认过的主机密钥；主机或端口变了，列表里记下的 sshHostKey 也清掉。只改名、公网地址不算
+      const keys = ["method", "url", "sshHost", "sshPort", "sshUser", "sshAuth", "sshKeyPath"];
+      if (keys.some(k => (old[k] ?? "") !== (server[k] ?? ""))) {
+        const rec = state.cloudConn[id];
+        if (rec) {
+          delete rec.remembered; delete rec.tokenOk; delete rec.acceptedHostKey;
+          rec.state = "idle"; rec.changedAt = new Date().toISOString(); delete rec.retryAt;
+        }
+        if (state.cloudActive === id) state.cloudActive = "";
+      }
+      if (old.method === "ssh" && server.method === "ssh" && old.sshHost === server.sshHost && (old.sshPort || 22) === (server.sshPort || 22)) {
+        if (old.sshHostKey && !server.sshHostKey) server.sshHostKey = old.sshHostKey;
+      } else {
+        delete server.sshHostKey;
+      }
       const next = [...state.cloudServers];
       next[idx] = server;
       state.cloudServers = next;
@@ -4390,9 +4420,11 @@ function handler(state, ui, portOf) {
       //   cert 指定确认证书后走到哪种状态（缺省 connected）；retryAfter 是限流倒计时秒数。
       //   SSH 连法（method 为 ssh 的台）另认这几样：
       //     hostKey 设 "new" / "changed"：第一次 connect 先进 hostKeyUnknown / hostKeyChanged 等核对，
-      //       POST hostkey 传原样 seenHostKey 确认以后（记 hostKeyOk）不再问；seenHostKey、savedHostKey 是卡上显示的指纹；
-      //     keyPassphrase 设了就校验私钥口令（没传 needKeyPassphrase、传错 badKeyPassphrase）；
-      //     sshPassword 设了就校验 SSH 密码（没传 needSSHPassword、传错 sshAuthFailed）；
+      //       POST hostkey 传原样 seenHostKey 确认以后（记 acceptedHostKey，并写进列表的 sshHostKey）同一把不再问，换了 seenHostKey 照样再问；
+      //       seenHostKey、savedHostKey 是卡上显示的指纹；
+      //     按这台的 sshAuth 只查一种凭据：key 时 keyPassphrase 设了就校验私钥口令（没传 needKeyPassphrase、传错 badKeyPassphrase），
+      //     password 时 sshPassword 设了就校验 SSH 密码（没传 needSSHPassword、传错 sshAuthFailed）；带对了而且要记住（remember，
+      //     缺省取这台的 rememberPassword），以后不带也算过（remembered），带错了忘掉；remembered: true 可以直接摆「已经记住」；
       //     token: "paste" 表示认证过后自动读不到本机令牌、进 needToken，POST token 按契约严格格式校验贴进来的整行、对了才往下；
       //     detail 是卡上原样显示的原始报错一行；command 是 needToken 卡上让用户在服务器上运行的命令（缺省 sudo -u minedeck minedeck url）。
       //   cloudOps: [] 清空 connect/cert/hostkey/token/entry/leave/disconnect 的调用记录

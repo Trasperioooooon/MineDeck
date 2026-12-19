@@ -118,6 +118,8 @@ export function mountCloudShell({ pages } = {}) {
   // 胶囊上加一个小点；切回本机时再放出来（12-19 定，防止在云服务器界面上点到本机的确认框、操作错机器）
   function deferDialog(m) {
     if (m.classList.contains("is-window") || m.classList.contains("cs-deferred")) return;
+    // 状态卡上复制键写不进剪贴板时弹的「请手动复制」：是用户刚在卡上点出来的、只有原文和「关闭」，当场要看到，不推迟
+    if (m.querySelector(".k-copy-fb")) return;
     m.classList.add("cs-deferred");
     m.inert = true;
   }
@@ -642,7 +644,10 @@ export function mountCloudShell({ pages } = {}) {
     const live = () => cardSeq === flowSeq && cur === id;
     const name = `「${s.name}」`;
     const sub = addrOf(s);
-    const back = cardBtn("切回本机", "", () => { openLocal().catch(reportError); });
+    // 「切回本机」「编辑…」也只作用于这一次流程：留住旧卡的键、换台以后再点，不能把新台撤掉或给新台发 leave（12-19 审查）
+    const goBack = () => { if (live()) openLocal().catch(reportError); };
+    const goEdit = () => { if (!live()) return; openLocal().catch(reportError); router.go("/settings/cloud"); };
+    const back = cardBtn("切回本机", "", goBack);
     const S = (st && st.state) || "idle";
     let card = null;
 
@@ -677,7 +682,7 @@ export function mountCloudShell({ pages } = {}) {
         break;
       }
       case "certChanged": {
-        const backBtn = cardBtn("切回本机", "", () => { openLocal().catch(reportError); }, { "data-autofocus": true });
+        const backBtn = cardBtn("切回本机", "", goBack, { "data-autofocus": true });
         card = cardShell({
           ic: "warn", tone: "danger", title: `${name}的证书已变更`, sub, wide: true, label: s.name,
           body: [
@@ -721,7 +726,7 @@ export function mountCloudShell({ pages } = {}) {
         break;
       }
       case "hostKeyChanged": {
-        const backBtn = cardBtn("切回本机", "", () => { openLocal().catch(reportError); }, { "data-autofocus": true });
+        const backBtn = cardBtn("切回本机", "", goBack, { "data-autofocus": true });
         const cmd = hostKeyCmdOf(st.seenHostKey);
         card = cardShell({
           ic: "warn", tone: "danger", title: `${name}的主机密钥已变更`, sub, wide: true, label: s.name,
@@ -846,7 +851,7 @@ export function mountCloudShell({ pages } = {}) {
         if (st.detail) body.push(detailRow(st.detail));
         const acts = [
           back,
-          cardBtn("编辑…", "", () => { openLocal().catch(reportError); router.go("/settings/cloud"); }),
+          cardBtn("编辑…", "", goEdit),
         ];
         if (!keyAuth) {
           const f = sshSecretField({
@@ -870,7 +875,7 @@ export function mountCloudShell({ pages } = {}) {
         card = cardShell({
           ic: "key", tone: "danger", title: "无法使用这把私钥", sub, label: s.name,
           body,
-          acts: [back, cardBtn("编辑…", "", () => { openLocal().catch(reportError); router.go("/settings/cloud"); })],
+          acts: [back, cardBtn("编辑…", "", goEdit)],
         });
         break;
       }
@@ -911,7 +916,7 @@ export function mountCloudShell({ pages } = {}) {
         input.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); login.click(); } });
         setHold(login, holdMsg, { target: input });
         const body = [
-          h("p", { class: "cs-p", text: "SSH 用户不是 root，也不能免密 sudo。请在服务器上运行下面的命令，把输出的那一整行粘贴到这里。" }),
+          h("p", { class: "cs-p", text: "没能自动读到服务器上 MineDeck 的本机令牌（SSH 用户不是 root、又不能免密 sudo，或服务器上的 MineDeck 还没装好时会这样）。请在服务器上运行下面的命令，把输出的那一整行粘贴到这里。" }),
         ];
         if (st.detail) body.push(detailRow(st.detail));
         body.push(
@@ -986,7 +991,7 @@ export function mountCloudShell({ pages } = {}) {
           body,
           acts: [
             back,
-            cardBtn("编辑…", "", () => { openLocal().catch(reportError); router.go("/settings/cloud"); }),
+            cardBtn("编辑…", "", goEdit),
             cardBtn("重试", "pri", () => { if (live()) retryConnect(id, live); }),
           ],
         });
