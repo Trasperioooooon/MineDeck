@@ -342,21 +342,25 @@ func TestCloudConnectionRoutes(t *testing.T) {
 	if store[pw] == "" || store[sess] == "" || status()[0].(map[string]any)["state"] != "connected" {
 		t.Fatal("改名不应断开或丢失凭据")
 	}
+	// 网址或连法变了，会话和记住的密码一起作废：记住的密码不能不经再输一次就发到新地址（主控 12-19 改）
 	cloudData(t, cloudReq(t, h, "PUT", base, strings.Replace(create, remote.URL, other.URL, 1), false))
-	if store[pw] == "" || store[sess] != "" || status()[0].(map[string]any)["state"] != "idle" {
-		t.Fatal("改网址应断开并只清除会话")
+	if store[pw] != "" || store[sess] != "" || status()[0].(map[string]any)["state"] != "idle" {
+		t.Fatal("改网址应断开并清除会话和记住的密码")
 	}
-	if post("connect", "")["state"] != "connected" || store[sess] == "" {
-		t.Fatal("改网址后应可凭记住的密码登录")
+	if post("connect", "")["state"] != "needPassword" {
+		t.Fatal("改网址后不应拿旧密码去连新地址")
+	}
+	if post("connect", `{"password":"web-test-input"}`)["state"] != "connected" || store[pw] == "" || store[sess] == "" {
+		t.Fatal("改网址后重新输入密码应能连上并存好两项凭据")
 	}
 	ssh := `{"name":"甲","method":"ssh","sshHost":"127.0.0.1","sshUser":"root","sshAuth":"password"}`
 	cloudData(t, cloudReq(t, h, "PUT", base, ssh, false))
-	if store[pw] == "" || store[sess] != "" || status()[0].(map[string]any)["state"] != "idle" {
-		t.Fatal("换连法应断开并只清除会话")
+	if store[pw] != "" || store[sess] != "" || status()[0].(map[string]any)["state"] != "idle" {
+		t.Fatal("换连法应断开并清除会话和记住的密码")
 	}
 	cloudErrMsg(t, cloudReq(t, h, "POST", base+"/connect", "", false), 400)
 	cloudData(t, cloudReq(t, h, "PUT", base, strings.Replace(create, remote.URL, other.URL, 1), false))
-	if post("connect", "")["state"] != "connected" || len(store) != 2 {
+	if post("connect", `{"password":"web-test-input"}`)["state"] != "connected" || len(store) != 2 {
 		t.Fatal("未存好两项凭据")
 	}
 	cloudData(t, cloudReq(t, h, "DELETE", base, "", false))
