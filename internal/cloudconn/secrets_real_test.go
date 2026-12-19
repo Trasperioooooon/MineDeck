@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"minedeck/internal/app"
+	"minedeck/internal/secret"
 )
 
 // 不注入内存存储，走真的 app.Secrets()（Windows 上是 DPAPI，Linux 上是主密钥文件）：
@@ -14,6 +15,10 @@ import (
 func TestRealSecretsStore(t *testing.T) {
 	r := newRemote(t, false)
 	_, _ = setup(t) // 只借它准备临时的 app.Base、配置和主密钥目录
+	// macOS 等平台还没有本机加密存储（internal/secret/secret_other.go 一律报错）；云服务器只在 Windows 版用
+	if _, err := secret.Seal("probe"); err != nil {
+		t.Skipf("这个平台没有本机加密存储，跳过：%v", err)
+	}
 	m := New(Options{Port: 27333, FrameOK: func() bool { return true }})
 	defer m.Close()
 	id := add(t, "真存储", r.URL)
