@@ -32,6 +32,9 @@ var allowLocalWebhookClient = &http.Client{
 // Init 订阅事件总线（URL 实时读取配置，改配置即时生效）。
 func Init() {
 	events.Subscribe(func(e events.Event) {
+		if !forwarded(e.Type) {
+			return
+		}
 		rawURL := app.GetConfig().WebhookURL
 		if rawURL == "" {
 			return
@@ -50,6 +53,10 @@ func Init() {
 		}
 	})
 }
+
+// forwarded 哪些事件推给 Webhook。云服务器的连接状态（cloud.*）是本机窗口内部用的，
+// 带着台号和证书指纹，不往用户配置的地址推（2026-12-19）。
+func forwarded(typ string) bool { return !strings.HasPrefix(typ, "cloud.") }
 
 func post(rawURL string, body []byte) bool {
 	client := dl.Client

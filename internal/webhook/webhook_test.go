@@ -163,3 +163,19 @@ func TestLinuxWebhookSSRFGuard(t *testing.T) {
 		}
 	}
 }
+
+// 云服务器的连接状态事件不推给 Webhook，别的事件照推。
+func TestWebhookSkipsCloudEvents(t *testing.T) {
+	for typ, want := range map[string]bool{
+		"cloud.state":      false,
+		"cloud.anything":   false,
+		"player.join":      true,
+		"instance.start":   true,
+		"backup.done":      true,
+		"cloudy.lookalike": true,
+	} {
+		if got := forwarded(typ); got != want {
+			t.Errorf("forwarded(%q) = %v，应当是 %v", typ, got, want)
+		}
+	}
+}
