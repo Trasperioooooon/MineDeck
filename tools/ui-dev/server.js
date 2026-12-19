@@ -4451,9 +4451,10 @@ function handler(state, ui, portOf) {
           const prev = rec.state;
           Object.assign(rec, v);
           if (v.state && v.state !== prev) rec.changedAt = new Date().toISOString();
-          if (typeof v.retryAfter === "number") rec.retryAt = Date.now() + v.retryAfter * 1000;
+          // 摆进限流 / 密码错时，没给新秒数也照记录里已有的秒数起倒计时，免得分步摆状态以后剩余时间一直不减（12-19 Codex 审查）
+          if (typeof v.retryAfter === "number" || (v.state === "rateLimited" && v.state !== prev && typeof rec.retryAfter === "number")) rec.retryAt = Date.now() + rec.retryAfter * 1000;
           if (v.state && v.state !== "rateLimited") delete rec.retryAt;
-          if (typeof v.badRetryAfter === "number") rec.badRetryAt = Date.now() + v.badRetryAfter * 1000;
+          if (typeof v.badRetryAfter === "number" || (v.state === "badPassword" && v.state !== prev && typeof rec.badRetryAfter === "number")) rec.badRetryAt = Date.now() + rec.badRetryAfter * 1000;
           if (v.state && v.state !== "badPassword") delete rec.badRetryAt;
         }
       }

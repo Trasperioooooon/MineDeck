@@ -222,7 +222,8 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
 
   function paintPill() {
     if (!pill) return;
-    const show = eligible() && servers.length > 0 && !welcomePending();
+    // 正看着云服务器时胶囊始终在：引导保存失败等情况下从设置里连过去，也要有切回本机的入口（12-19 Codex 审查）
+    const show = eligible() && servers.length > 0 && (cur !== "local" || !welcomePending());
     pill.hidden = !show;
     if (!show) return;
     const s = cur === "local" ? null : serverOf(cur);
@@ -454,8 +455,8 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
       await enterConnected(id, st, seq);
       return;
     }
-    // 还在限流：直接给倒计时卡，不在倒计时结束前再去连（切回本机再回来也一样）
-    if (st && st.state === "rateLimited" && Number(st.retryAfter) > 0) {
+    // 还在限流、或者密码错还在等：直接给对应的卡继续倒数，不在倒计时结束前再去连（切回本机再回来也一样；12-19 Codex 审查）
+    if (st && (st.state === "rateLimited" || st.state === "badPassword") && Number(st.retryAfter) > 0) {
       lastShown.set(id, st);
       showStateCard(id, st);
       return;
@@ -574,7 +575,10 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
       return;
     }
     if (cur === "local") return;
-    if (rateTick && !rateTimer) { rateTick(); rateTimer = setInterval(rateTick, 1000); }
+    if (rateTick && !rateTimer) {
+      rateTick();
+      if (rateTick) rateTimer = setInterval(rateTick, 1000); // 已经到点时 rateTick 会把自己清掉，不再起空转的计时器
+    }
     const p = pendingEntry;
     if (p && p.id === cur && p.seq === flowSeq) {
       pendingEntry = null;

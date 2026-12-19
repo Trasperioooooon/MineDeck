@@ -551,6 +551,9 @@ module.exports = {
     await t.state({ onboarded: false, stage5: { tosVersion: 0 } });
     const { page, frame } = await openFramed(t, "/next/?embed=cloud#/");
     await frame.waitForSelector(".wl-page");
+    // 记下点键期间有没有写配置的请求（父页和框里的请求都经这个 page 走）
+    const writes = [];
+    page.on("request", r => { if (r.method() !== "GET" && /\/api\/(config|shutdown)/.test(r.url())) writes.push(r.method() + " " + new URL(r.url()).pathname); });
     // 嵌入模式：键叫「不同意，切回本机」
     t.eq((await frame.textContent('[data-wl="quit"]')).trim(), "不同意，切回本机", "嵌入模式下键的名字");
     await frame.click('[data-wl="quit"]');
@@ -559,6 +562,7 @@ module.exports = {
     await frame.waitForTimeout(300);
     t.eq(t.mock.state.stage5.shutdownCalled, false, "没有调 /api/shutdown");
     t.eq(t.mock.state.config.onboarded, false, "没有保存任何设置");
+    t.eq(JSON.stringify(writes), "[]", "点键期间没有任何写配置或退出的请求");
     t.eq(await frame.locator(".k-page-state").count(), 0, "不显示「MineDeck 已退出」那一页");
 
     // 非嵌入模式一字不改：键仍是「不同意并退出」，点了照旧调 /api/shutdown、显示已退出那一页

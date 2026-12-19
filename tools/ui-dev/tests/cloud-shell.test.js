@@ -93,6 +93,58 @@ module.exports = {
     t.eq(await pillName(page), "本机", "胶囊显示「本机」");
   },
 
+  "云服务器外壳：引导里排除项那一页还开着时也不出胶囊（同意协议后进那一页、启动直接进那一页两种），点「跳过」走完以后才出现（12-19 Codex 审查）": async t => {
+    const DF = ["D:\\MineDeck\\runtimes\\frpc", "D:\\MineDeck\\cache\\frpc", "D:\\MineDeck\\MineDeck.exe"];
+    const hidden = page => page.evaluate(() => { const p = document.querySelector(".cs-pill"); return !p || p.hidden; });
+    // 一：新用户同意协议以后进排除项那一页
+    await t.state({ onboarded: false, stage5: { tosVersion: 0 } });
+    let page = await t.open("#/", { host: true, defender: DF });
+    await page.waitForSelector(".wl-page");
+    await page.click(".wl-agree .k-sw");
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector('[data-wl="skip"]:not(.is-off)');
+    await page.waitForTimeout(400);
+    t.ok(await hidden(page), "同意协议以后、排除项那一页还开着时不出胶囊");
+    await page.click('[data-wl="skip"]');
+    await page.waitForSelector("#dock:not([hidden])");
+    await t.until(() => pillVisible(page), "点「跳过」走完引导以后胶囊出现", 5000);
+    // 二：同意过协议、启动时直接进排除项那一页
+    await t.state({ onboarded: true, defenderAsk: "pending", stage5: { tosVersion: 2 } });
+    page = await t.open("#/", { host: true, defender: DF });
+    await page.waitForSelector('[data-wl="skip"]:not(.is-off)');
+    await page.waitForTimeout(400);
+    t.ok(await hidden(page), "启动直接进排除项那一页时不出胶囊");
+    await page.click('[data-wl="skip"]');
+    await page.waitForSelector("#dock:not([hidden])");
+    await t.until(() => pillVisible(page), "点「跳过」以后胶囊出现", 5000);
+  },
+
+  "云服务器外壳：引导保存失败带着报错进了首页、再从设置里连到云服务器时，胶囊照样在，能切回本机（12-19 Codex 审查）": async t => {
+    await t.state({ onboarded: false, stage5: { tosVersion: 0 } });
+    const page = await t.open("#/", { host: true });
+    await page.waitForSelector(".wl-page");
+    // 第一次保存配置失败
+    let failed = false;
+    await page.route("**/api/config", route => {
+      if (route.request().method() === "PUT" && !failed) { failed = true; return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ ok: false, error: "磁盘写入失败" }) }); }
+      return route.continue();
+    });
+    await page.click(".wl-agree .k-sw");
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector("#dock:not([hidden])", { timeout: 8000 });
+    t.ok(failed, "引导的那次保存确实失败了");
+    t.errors = t.errors.filter(e => !e.includes("status of 500")); // 预期的那一条 500
+    t.ok(await page.evaluate(() => { const p = document.querySelector(".cs-pill"); return !p || p.hidden; }), "引导没走完时本机不出胶囊");
+    // 从设置里连到东京
+    await page.evaluate(() => { location.hash = "#/settings/cloud"; });
+    await page.waitForSelector(`.sc-row[data-id="${TOKYO}"] .sc-conn`);
+    await page.click(`.sc-row[data-id="${TOKYO}"] .sc-conn`);
+    await page.waitForSelector(".cs-iframe");
+    await t.until(() => pillVisible(page), "正看着云服务器时胶囊在", 5000);
+    await pickFromMenu(page, "本机");
+    await t.until(() => overlayHidden(page), "能切回本机");
+  },
+
   "云服务器外壳：胶囊与菜单（本机、各台带状态点、管理云服务器…）；证书核对卡指纹分组显示、信任后连上装框": async t => {
     const FP = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     await t.state({ cloudConn: { [TOKYO]: { connect: "certUnknown", seenFingerprint: FP } } });
@@ -263,6 +315,20 @@ module.exports = {
       const r = await look();
       return r.wait === "" && r.disabled === false;
     }, "数到 0 那行字消失、键恢复", 8000);
+
+    // 还在等的时候切回本机再回来：直接给密码卡继续倒数，不提前去连（12-19 Codex 审查）
+    await t.state({ cloudConn: { [TOKYO]: { badRetryAfter: 3 } } });
+    await page.fill(".cs-card .cs-in", "wrong-pw-2");
+    await page.click('.cs-card-acts .k-btn:has-text("连接")');
+    await t.until(() => page.evaluate(() => !!document.querySelector(".cs-card .cs-wait")), "又输错，又要等");
+    await pickFromMenu(page, "本机");
+    await t.until(() => overlayHidden(page), "切回本机");
+    const n1 = t.mock.state.cloudOps.filter(o => o.op === "connect").length;
+    await pickFromMenu(page, "东京 VPS");
+    await t.until(() => page.evaluate(() => !!document.querySelector(".cs-card .cs-wait")), "切回来直接是还在倒数的密码卡");
+    t.eq((await look()).disabled, true, "切回来键仍不能点");
+    t.eq(t.mock.state.cloudOps.filter(o => o.op === "connect").length, n1, "切回来没有提前去连");
+    await t.until(async () => { const r = await look(); return r.wait === "" && r.disabled === false; }, "到点以后键恢复", 8000);
 
     // 不带 retryAfter 时和现在一样：没有那行字、键能点
     await t.state({ cloudConn: { [TOKYO]: { badRetryAfter: 0 } } });
@@ -793,6 +859,8 @@ module.exports = {
     // 没配 command：卡上显示缺省的取令牌命令，但不写回记录
     t.ok((await page.textContent(".cs-card-body")).includes("sudo -u minedeck minedeck url"), "needToken 卡上显示缺省的取令牌命令");
     t.eq(t.mock.state.cloudConn[HZ].command, undefined, "缺省命令不写回记录");
+    const apiCmd = await page.evaluate(async id => (await (await fetch("/api/cloud/conn", { headers: { "X-Token": localStorage.getItem("amh_token") || "" } })).json()).data.states.find(s => s.id === id).command, HZ);
+    t.eq(apiCmd, "sudo -u minedeck minedeck url", "接口回的 needToken 状态里真的带取令牌命令（不是卡上自己补的）");
     // 贴对的整行 → 走 connect 指定的 unreachable
     const line = "http://127.0.0.1:27333/next/#token=" + "a".repeat(32);
     await page.fill(".cs-card .cs-in", line);
@@ -814,6 +882,7 @@ module.exports = {
     // 契约 12-19 第 6 条：不叫用户删 restrict——写 no-port-forwarding 就去掉；写 restrict 就保留它、在后面加上 port-forwarding
     t.ok(body.includes("在后面加上 port-forwarding") && body.includes("permitopen="), "提到 restrict 保留、后面加上 port-forwarding（还可加 permitopen 只放行 MineDeck）");
     t.ok(!body.includes("也要去掉"), "不再叫用户删 restrict");
+    t.ok(body.includes("restrict 就保留它"), "明确说 restrict 要保留");
     t.ok(body.includes("administratively prohibited"), "detail 一行");
     const n0 = t.mock.state.cloudOps.filter(o => o.op === "connect").length;
     await t.state({ cloudConn: { [HZ]: { connect: "connected" } } });
