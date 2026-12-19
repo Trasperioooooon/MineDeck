@@ -84,10 +84,10 @@ func TestCheck(t *testing.T) {
 				w.WriteHeader(tc.status)
 				io.WriteString(w, tc.body)
 			})
-			s := newServer(t, serverOptions{password: testPassword, target: target})
+			s := newServer(t, serverOptions{Password: testPassword, Target: target})
 			c := s.connect(t)
 			err := c.Check(t.Context(), u)
-			if hits.Load() != 1 || s.forwards.Load() != 1 {
+			if hits.Load() != 1 || s.Forwards.Load() != 1 {
 				t.Fatal("expected exactly one request over one channel")
 			}
 			switch {
@@ -110,7 +110,7 @@ func TestCheck(t *testing.T) {
 func TestForwardingErrors(t *testing.T) {
 	u := LocalURL{Scheme: "http", Port: 27333, Token: testToken}
 	for _, reason := range []ssh.RejectionReason{ssh.Prohibited, ssh.ConnectionFailed} {
-		s := newServer(t, serverOptions{password: testPassword, reject: reason, rejectText: "denied\n" + localLine()})
+		s := newServer(t, serverOptions{Password: testPassword, Reject: reason, RejectText: "denied\n" + localLine()})
 		c := s.connect(t)
 		_, dialErr := c.DialLocal(t.Context(), u.Port)
 		for _, err := range []error{dialErr, c.Check(t.Context(), u)} {
@@ -128,7 +128,7 @@ func TestForwardingErrors(t *testing.T) {
 }
 
 func TestRejectInvalidDestination(t *testing.T) {
-	s := newServer(t, serverOptions{password: testPassword})
+	s := newServer(t, serverOptions{Password: testPassword})
 	c := s.connect(t)
 	for _, port := range []int{0, -1, 65536} {
 		_, err := c.DialLocal(t.Context(), port)
@@ -141,7 +141,7 @@ func TestRejectInvalidDestination(t *testing.T) {
 	} {
 		wantError[*NeedTokenError](t, c.Check(t.Context(), u))
 	}
-	if s.forwards.Load() != 0 {
+	if s.Forwards.Load() != 0 {
 		t.Fatal("opened a tunnel to an invalid destination")
 	}
 }
@@ -154,7 +154,7 @@ func TestCancelCheck(t *testing.T) {
 		<-release
 	})
 	defer close(release)
-	s := newServer(t, serverOptions{password: testPassword, target: target})
+	s := newServer(t, serverOptions{Password: testPassword, Target: target})
 	c := s.connect(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

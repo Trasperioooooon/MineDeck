@@ -1,6 +1,11 @@
 package cloudssh
 
 import (
+	"crypto/ecdsa"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
 	"net"
 	"path/filepath"
 	"strconv"
@@ -12,7 +17,7 @@ import (
 )
 
 func TestHostKeyBeforeAuth(t *testing.T) {
-	s := newServer(t, serverOptions{password: testPassword})
+	s := newServer(t, serverOptions{Password: testPassword})
 	cfg := s.config()
 	sec := Secret{Password: testPassword}
 	expected := cfg.HostKey
@@ -23,16 +28,16 @@ func TestHostKeyBeforeAuth(t *testing.T) {
 	}
 	_, other := makeKey(t, ssh.KeyAlgoED25519)
 	cfg.HostKey = fingerprint(other)
-	cfg.KnownHosts = fixtureFile(t, []byte(knownhosts.Line([]string{s.listener.Addr().String()}, s.hosts[0].PublicKey())))
+	cfg.KnownHosts = fixtureFile(t, []byte(knownhosts.Line([]string{s.Listener.Addr().String()}, s.Hosts[0].PublicKey())))
 	changed := wantError[*HostKeyChangedError](t, rejectDial(t, cfg, sec))
 	if changed.SavedHostKey != cfg.HostKey || changed.SeenHostKey != expected {
 		t.Fatal("changed host fields")
 	}
-	if s.auths.Load() != 0 || s.passwords.Load() != 0 {
+	if s.Auths.Load() != 0 || s.Passwords.Load() != 0 {
 		t.Fatal("authentication before host key confirmation")
 	}
 	cfg.HostKey = unknown.SeenHostKey
-	if connect(t, cfg, sec).HostKey() != expected || s.passwords.Load() != 1 {
+	if connect(t, cfg, sec).HostKey() != expected || s.Passwords.Load() != 1 {
 		t.Fatal("pin was not used")
 	}
 }
@@ -41,14 +46,14 @@ func TestHostAlgorithms(t *testing.T) {
 	_, rsaKey := makeKey(t, ssh.KeyAlgoRSA)
 	_, ec := makeKey(t, ssh.KeyAlgoECDSA256)
 	_, ed := makeKey(t, ssh.KeyAlgoED25519)
-	s := newServer(t, serverOptions{password: testPassword, hosts: []ssh.Signer{rsaKey, ec, ed}})
+	s := newServer(t, serverOptions{Password: testPassword, Hosts: []ssh.Signer{rsaKey, ec, ed}})
 	cfg := s.config()
 	sec := Secret{Password: testPassword}
 	cfg.HostKey = ""
 	if wantError[*HostKeyUnknownError](t, rejectDial(t, cfg, sec)).SeenHostKey != fingerprint(ed) {
 		t.Fatal("ED25519 should be preferred")
 	}
-	for _, k := range s.hosts {
+	for _, k := range s.Hosts {
 		cfg.HostKey = fingerprint(k)
 		c := connect(t, cfg, sec)
 		if c.HostKey() != cfg.HostKey {
@@ -61,7 +66,7 @@ func TestHostAlgorithms(t *testing.T) {
 			}
 		}
 	}
-	s2 := newServer(t, serverOptions{password: testPassword, hosts: []ssh.Signer{rsaKey, ec}})
+	s2 := newServer(t, serverOptions{Password: testPassword, Hosts: []ssh.Signer{rsaKey, ec}})
 	cfg = s2.config()
 	cfg.HostKey = ""
 	if wantError[*HostKeyUnknownError](t, rejectDial(t, cfg, sec)).SeenHostKey != fingerprint(ec) {
@@ -72,12 +77,12 @@ func TestHostAlgorithms(t *testing.T) {
 		if err != nil {
 			t.Fatal("cannot configure RSA test host")
 		}
-		host := newServer(t, serverOptions{password: testPassword, hosts: []ssh.Signer{signer}})
+		host := newServer(t, serverOptions{Password: testPassword, Hosts: []ssh.Signer{signer}})
 		if algo == ssh.KeyAlgoRSASHA256 {
 			host.connect(t)
 		} else {
 			wantError[*SSHUnreachableError](t, rejectDial(t, host.config(), sec))
-			if host.auths.Load() != 0 {
+			if host.Auths.Load() != 0 {
 				t.Fatal("used legacy RSA signature")
 			}
 		}
@@ -85,10 +90,10 @@ func TestHostAlgorithms(t *testing.T) {
 }
 
 func TestKnownHosts(t *testing.T) {
-	s := newServer(t, serverOptions{password: testPassword})
+	s := newServer(t, serverOptions{Password: testPassword})
 	sec := Secret{Password: testPassword}
-	addr := s.listener.Addr().String()
-	actual := s.hosts[0].PublicKey()
+	addr := s.Listener.Addr().String()
+	actual := s.Hosts[0].PublicKey()
 	_, other := makeKey(t, ssh.KeyAlgoED25519)
 	line := knownhosts.Line([]string{addr}, actual)
 	hashed := knownhosts.HashHostname(knownhosts.Normalize(addr)) + " " + string(ssh.MarshalAuthorizedKey(actual))
@@ -122,21 +127,21 @@ func TestKnownHosts(t *testing.T) {
 			if tc.data == "" {
 				cfg.KnownHosts = filepath.Join(t.TempDir(), "missing")
 			}
-			before := s.auths.Load()
+			before := s.Auths.Load()
 			if tc.accept {
 				if connect(t, cfg, sec).HostKey() != saved {
 					t.Fatal("missing host key")
 				}
 			} else {
 				e := wantError[*HostKeyUnknownError](t, rejectDial(t, cfg, sec))
-				if e.SeenHostKey != saved || s.auths.Load() != before {
+				if e.SeenHostKey != saved || s.Auths.Load() != before {
 					t.Fatal("unexpected trust or authentication")
 				}
 			}
 		})
 	}
 	path := fixtureFile(t, []byte(knownhosts.Line([]string{"example.invalid:22"}, actual)))
-	if !knownKeys(path, "example.invalid:22")[fingerprint(s.hosts[0])] {
+	if !knownKeys(path, "example.invalid:22")[fingerprint(s.Hosts[0])] {
 		t.Fatal("default port not normalized")
 	}
 }
@@ -145,7 +150,7 @@ func TestKeyAuth(t *testing.T) {
 	for _, kind := range []string{ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoRSA} {
 		t.Run(kind, func(t *testing.T) {
 			raw, signer := makeKey(t, kind)
-			s := newServer(t, serverOptions{key: signer.PublicKey(), password: testPassword})
+			s := newServer(t, serverOptions{Key: signer.PublicKey(), Password: testPassword})
 			cfg := s.config()
 			cfg.Auth = "key"
 			cfg.KeyPath = keyFile(t, raw, "")
@@ -155,11 +160,11 @@ func TestKeyAuth(t *testing.T) {
 				cfg.KeyPath = keyFile(t, raw, sec.Passphrase)
 				connect(t, cfg, sec)
 			}
-			before := s.keys.Load()
+			before := s.Keys.Load()
 			wrong, _ := makeKey(t, kind)
 			cfg.KeyPath = keyFile(t, wrong, "")
 			e := wantError[*SSHAuthFailedError](t, rejectDial(t, cfg, Secret{Password: testPassword}))
-			if e.Detail == "" || s.keys.Load() != before+1 || s.passwords.Load() != 0 {
+			if e.Detail == "" || s.Keys.Load() != before+1 || s.Passwords.Load() != 0 {
 				t.Fatal("incorrect key retry or fallback")
 			}
 		})
@@ -167,7 +172,7 @@ func TestKeyAuth(t *testing.T) {
 }
 
 func TestLocalAuthErrorsDoNotDial(t *testing.T) {
-	s := newServer(t, serverOptions{password: testPassword})
+	s := newServer(t, serverOptions{Password: testPassword})
 	cfg := s.config()
 	wantError[*NeedSSHPasswordError](t, rejectDial(t, cfg, Secret{}))
 	raw, _ := makeKey(t, ssh.KeyAlgoED25519)
@@ -193,7 +198,7 @@ func TestLocalAuthErrorsDoNotDial(t *testing.T) {
 			}
 		})
 	}
-	if s.accepts.Load() != 0 || s.auths.Load() != 0 {
+	if s.Accepts.Load() != 0 || s.Auths.Load() != 0 {
 		t.Fatal("local error reached the network")
 	}
 }
@@ -214,12 +219,12 @@ func TestPasswordAuth(t *testing.T) {
 		{"second-round", false, true, false, true, []bool{false}, 0, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			o := serverOptions{questions: make([]string, len(tc.echo)), echo: tc.echo, secondRound: tc.second}
+			o := serverOptions{Questions: make([]string, len(tc.echo)), Echo: tc.echo, SecondRound: tc.second}
 			if tc.password {
-				o.password = testPassword
+				o.Password = testPassword
 			}
 			if tc.keyboard {
-				o.keyboard = testPassword
+				o.Keyboard = testPassword
 			}
 			s := newServer(t, o)
 			if tc.success {
@@ -234,9 +239,64 @@ func TestPasswordAuth(t *testing.T) {
 					t.Fatal("bad auth detail")
 				}
 			}
-			if s.passwords.Load() != tc.passAttempts || s.interactive.Load() != tc.interactiveAttempts || s.answers.Load() != tc.answers {
-				t.Fatalf("attempts password=%d interactive=%d answers=%d", s.passwords.Load(), s.interactive.Load(), s.answers.Load())
+			if s.Passwords.Load() != tc.passAttempts || s.Interactive.Load() != tc.interactiveAttempts || s.Answers.Load() != tc.answers {
+				t.Fatalf("attempts password=%d interactive=%d answers=%d", s.Passwords.Load(), s.Interactive.Load(), s.Answers.Load())
 			}
 		})
+	}
+}
+
+func TestPEMKeys(t *testing.T) {
+	rsaKey, rsaSigner := makeKey(t, ssh.KeyAlgoRSA)
+	ecKey, ecSigner := makeKey(t, ssh.KeyAlgoECDSA256)
+	der, err := x509.MarshalECPrivateKey(ecKey.(*ecdsa.PrivateKey))
+	if err != nil {
+		t.Fatal("EC encoding failed")
+	}
+	p8, err := x509.MarshalPKCS8PrivateKey(ecKey)
+	if err != nil {
+		t.Fatal("PKCS#8 encoding failed")
+	}
+	for _, tc := range []struct {
+		kind string
+		data []byte
+		want ssh.Signer
+	}{
+		{"RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(rsaKey.(*rsa.PrivateKey)), rsaSigner},
+		{"EC PRIVATE KEY", der, ecSigner},
+		{"PRIVATE KEY", p8, ecSigner},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			raw := pem.EncodeToMemory(&pem.Block{Type: tc.kind, Bytes: tc.data})
+			signer, err := loadSigner(fixtureFile(t, raw), "")
+			if err != nil || fingerprint(signer) != fingerprint(tc.want) {
+				t.Fatal("PEM signer mismatch")
+			}
+			_, err = loadSigner(fixtureFile(t, append(raw, raw...)), "")
+			wantError[*KeyError](t, err)
+			if tc.kind == "PRIVATE KEY" {
+				return
+			}
+			const pass = "test-legacy"
+			block, err := x509.EncryptPEMBlock(rand.Reader, tc.kind, tc.data, []byte(pass), x509.PEMCipherAES256)
+			if err != nil {
+				t.Fatal("PEM encryption failed")
+			}
+			path := fixtureFile(t, pem.EncodeToMemory(block))
+			_, err = loadSigner(path, "")
+			wantError[*NeedKeyPassphraseError](t, err)
+			_, err = loadSigner(path, "wrong")
+			wantError[*BadKeyPassphraseError](t, err)
+			signer, err = loadSigner(path, pass)
+			if err != nil || fingerprint(signer) != fingerprint(tc.want) {
+				t.Fatal("encrypted PEM signer mismatch")
+			}
+		})
+	}
+	// The unsupported PKCS#8 variant is identified by its PEM label before parsing DER.
+	raw := pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: p8})
+	_, err = loadSigner(fixtureFile(t, raw), "")
+	if !strings.Contains(wantError[*KeyError](t, err).Detail, "ssh-keygen -p -f <文件>") {
+		t.Fatal("missing conversion advice")
 	}
 }

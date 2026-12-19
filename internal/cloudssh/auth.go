@@ -87,10 +87,13 @@ func loadSigner(path, passphrase string) (ssh.Signer, error) {
 		return nil, &KeyError{PPK: true, Detail: "不支持 PuTTY .ppk 私钥，请用 PuTTYgen 转成 OpenSSH 格式"}
 	}
 	block, rest := pem.Decode(data)
-	if block == nil || block.Type != "OPENSSH PRIVATE KEY" || len(bytes.TrimSpace(rest)) != 0 {
-		return nil, &KeyError{Detail: "请选择 OpenSSH 格式的私钥文件"}
+	if block == nil || len(bytes.TrimSpace(rest)) != 0 || bytes.Count(data, []byte("-----BEGIN ")) != 1 {
+		return nil, &KeyError{Detail: "请选择只含一把私钥的 OpenSSH 或 PEM 文件"}
 	}
 	defer clear(block.Bytes)
+	if block.Type == "ENCRYPTED PRIVATE KEY" {
+		return nil, &KeyError{Detail: "不支持加密的 PKCS#8 私钥，请用 ssh-keygen -p -f <文件> 转成 OpenSSH 格式"}
+	}
 	signer, err := ssh.ParsePrivateKey(data)
 	var missing *ssh.PassphraseMissingError
 	if errors.As(err, &missing) {
@@ -104,7 +107,7 @@ func loadSigner(path, passphrase string) (ssh.Signer, error) {
 	}
 	if err != nil {
 		// 解析错误可能引用文件内容。
-		return nil, &KeyError{Detail: "无法解析 OpenSSH 私钥"}
+		return nil, &KeyError{Detail: "无法解析 OpenSSH 或 PEM 私钥"}
 	}
 	switch signer.PublicKey().Type() {
 	case ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521, ssh.KeyAlgoRSA:

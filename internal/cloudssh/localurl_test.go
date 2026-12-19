@@ -110,10 +110,10 @@ func TestCleanDetail(t *testing.T) {
 func TestCredentialEchoAfterAuth(t *testing.T) {
 	sec := Secret{Password: testPassword, Passphrase: "fixture-phrase"}
 	s := newServer(t, serverOptions{
-		password:   sec.Password,
-		commands:   map[string]execResult{rootCommand: {stderr: "echo " + sec.Password + "\r\n", code: 1}},
-		reject:     ssh.Prohibited,
-		rejectText: "echo " + sec.Passphrase,
+		Password:   sec.Password,
+		Commands:   map[string]execResult{rootCommand: {Stderr: "echo " + sec.Password + "\r\n", Code: 1}},
+		Reject:     ssh.Prohibited,
+		RejectText: "echo " + sec.Passphrase,
 	})
 	c := connect(t, s.config(), sec)
 	_, err := c.ReadLocalURL(t.Context())
@@ -128,8 +128,8 @@ func TestCredentialEchoAfterAuth(t *testing.T) {
 }
 
 func TestOutputBoundClosesSession(t *testing.T) {
-	s := newServer(t, serverOptions{password: testPassword, commands: map[string]execResult{
-		rootCommand: {stdout: localLine() + strings.Repeat(" ", 4096), stderr: strings.Repeat("x", 4097), hang: true},
+	s := newServer(t, serverOptions{Password: testPassword, Commands: map[string]execResult{
+		rootCommand: {Stdout: localLine() + strings.Repeat(" ", 4096), Stderr: strings.Repeat("x", 4097), Hang: true},
 	}})
 	c := s.connect(t)
 	finished := make(chan struct{})
@@ -140,7 +140,7 @@ func TestOutputBoundClosesSession(t *testing.T) {
 	}()
 	await(t, finished)
 	wantError[*NeedTokenError](t, err)
-	await(t, s.sessionClosed)
+	await(t, s.SessionClosed)
 }
 
 func TestReadLocalURL(t *testing.T) {
@@ -149,29 +149,29 @@ func TestReadLocalURL(t *testing.T) {
 		result     execResult
 		ok         bool
 	}{
-		{"root", "root", execResult{stdout: localLine() + "\r\n"}, true},
-		{"exact-limit", "root", execResult{stdout: localLine() + strings.Repeat(" ", 4096-len(localLine()))}, true},
-		{"sudo", "admin", execResult{stdout: localLine()}, true},
-		{"literal-user", "root; ignored", execResult{stdout: localLine()}, true},
-		{"sudo-denied", "admin", execResult{stdout: localLine(), stderr: "sudo:\n a password is required\x00\n", code: 1}, false},
-		{"extra-line", "root", execResult{stdout: localLine() + "\ntrailing"}, false},
-		{"wrong-host", "root", execResult{stdout: strings.Replace(localLine(), "127.0.0.1", "localhost", 1)}, false},
-		{"bad-length", "root", execResult{stdout: localLine() + "a"}, false},
-		{"stderr-redaction", "admin", execResult{stderr: localLine() + "\n" + testToken, code: 1}, false},
-		{"stdout-limit", "root", execResult{stdout: localLine() + strings.Repeat(" ", 4096)}, false},
-		{"stderr-limit", "admin", execResult{stdout: localLine(), stderr: strings.Repeat("x", 4097)}, false},
+		{"root", "root", execResult{Stdout: localLine() + "\r\n"}, true},
+		{"exact-limit", "root", execResult{Stdout: localLine() + strings.Repeat(" ", 4096-len(localLine()))}, true},
+		{"sudo", "admin", execResult{Stdout: localLine()}, true},
+		{"literal-user", "root; ignored", execResult{Stdout: localLine()}, true},
+		{"sudo-denied", "admin", execResult{Stdout: localLine(), Stderr: "sudo:\n a password is required\x00\n", Code: 1}, false},
+		{"extra-line", "root", execResult{Stdout: localLine() + "\ntrailing"}, false},
+		{"wrong-host", "root", execResult{Stdout: strings.Replace(localLine(), "127.0.0.1", "localhost", 1)}, false},
+		{"bad-length", "root", execResult{Stdout: localLine() + "a"}, false},
+		{"stderr-redaction", "admin", execResult{Stderr: localLine() + "\n" + testToken, Code: 1}, false},
+		{"stdout-limit", "root", execResult{Stdout: localLine() + strings.Repeat(" ", 4096)}, false},
+		{"stderr-limit", "admin", execResult{Stdout: localLine(), Stderr: strings.Repeat("x", 4097)}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := sudoCommand
 			if tc.user == "root" {
 				cmd = rootCommand
 			}
-			s := newServer(t, serverOptions{password: testPassword, commands: map[string]execResult{cmd: tc.result}})
+			s := newServer(t, serverOptions{Password: testPassword, Commands: map[string]execResult{cmd: tc.result}})
 			cfg := s.config()
 			cfg.User = tc.user
 			c := connect(t, cfg, Secret{Password: testPassword})
 			u, err := c.ReadLocalURL(t.Context())
-			if s.execs.Load() != 1 {
+			if s.Execs.Load() != 1 {
 				t.Fatal("wrong exec count")
 			}
 			if tc.ok {
@@ -192,20 +192,20 @@ func TestReadLocalURL(t *testing.T) {
 }
 
 func TestCancelSession(t *testing.T) {
-	s := newServer(t, serverOptions{password: testPassword, commands: map[string]execResult{rootCommand: {hang: true}}})
+	s := newServer(t, serverOptions{Password: testPassword, Commands: map[string]execResult{rootCommand: {Hang: true}}})
 	c := s.connect(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	result := make(chan error, 1)
 	go func() { _, err := c.ReadLocalURL(ctx); result <- err }()
-	await(t, s.started)
+	await(t, s.Started)
 	cancel()
 	err := <-result
 	wantError[*NeedTokenError](t, err)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal("lost cancellation")
 	}
-	await(t, s.sessionClosed)
+	await(t, s.SessionClosed)
 	select {
 	case <-c.Done():
 		t.Fatal("cancelled the shared connection")
@@ -214,7 +214,7 @@ func TestCancelSession(t *testing.T) {
 }
 
 func TestSessionDeadline(t *testing.T) {
-	s := newServer(t, serverOptions{password: testPassword, commands: map[string]execResult{rootCommand: {hang: true}}})
+	s := newServer(t, serverOptions{Password: testPassword, Commands: map[string]execResult{rootCommand: {Hang: true}}})
 	c := s.connect(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
@@ -223,5 +223,5 @@ func TestSessionDeadline(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("lost session deadline")
 	}
-	await(t, s.sessionClosed)
+	await(t, s.SessionClosed)
 }

@@ -174,14 +174,14 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 | POST | `/api/instances/{name}/files/trash/purge` | 彻底删除一次（`instance.files.trash.purge`）：`{id}`，不顺着链接、目录联接往里删。返回 `{count}` |
 | PUT | `/api/files/lan` | 局域网设备的文件权限（`files.lan.set`，**仅本机**、仅人工）：`{read?, write?}`，打开 `write` 时 `read` 一起打开，关掉 `read` 时 `write` 一起关掉。改了马上生效。返回 `{read, write}` |
 
-### 云服务器（2026-12-15 草图，Windows 版窗口用）
+### 云服务器（Windows 版窗口用）
 
-「设置 → 云服务器」管理 VPS 列表，主窗口按网址连接其中一台。SSH 目前只能登记。方案见 `docs/计划/2026-12-15-云服务器连接-草图说明.md`。
+「设置 → 云服务器」管理 VPS 列表，主窗口一次只连一台，可用网址加访问密码或 SSH 通道。见 `docs/计划/2026-12-15-云服务器连接-草图说明.md` 和 `docs/计划/2026-12-19-云服务器SSH连法-契约.md`。
 
 - **全部仅本机、仅人工**。列表和连接操作均设 `LocalOnly`、`HumanOnly`、`NoLog`，不设 `AllowRemoteAdmin`。AI 助手、MCP、游戏内 AI、定时任务调不了，局域网登录的设备（含远程管理员）调用时回 403「云服务器只能在开服电脑的 MineDeck 窗口里管理」。
 - **Linux 无界面版上不可用**。它是被管理的一端，本机调用也回 400「Linux 无界面版没有云服务器：它是 Windows 版窗口里用来管理 VPS 的」。
 - **列表存在 `config.json` 的 `cloudServers` 键下，但 `PUT /api/config` 不收这个键**（同 `lanFilesRead` 的办法：传了被忽略，改不到列表），任何响应下发的配置副本里也都没有 `cloudServers`（界面读列表只走下面的 `GET /api/cloud/servers`）。列表最多 32 台。
-- **凭据按台加密**。访问密码和会话在 `secrets.json` 里分别用 `cloud.<id>.password` 和 `cloud.<id>.session`。不记密码也保存会话。列表增改接口不收 `certFingerprint`、`sshHostKey`，HTTPS 指纹由确认接口单独写入。
+- **凭据按台加密**。`secrets.json` 中每台的键都以 `cloud.<id>.` 开头。网址连法用 `password`、`session`，不记密码也保存会话。SSH 连法仅在记住时保存 SSH 密码 `sshpw` 或私钥口令 `keypass`；手贴的整行本机地址存为 `token`，自动读到的不存。已保存的 SSH 密码或手贴令牌被拒后清掉对应项。列表增改接口不收 `certFingerprint`、`sshHostKey`。
 - **校验**（不合格回 400，带中文说明）：`name` 去首尾空白后 1–40 个字符、不与已有的重名（不区分大小写，修改时不跟自己比）；`method` 只收 `url`、`ssh`。网址连法：`url` 必填，只收 `http`/`https`，要有主机名，不带用户名密码、查询、片段，路径只允许空或 `/`；存的时候规范化成小写 scheme 和主机名、去末尾 `/`、去掉与 scheme 默认值一样的端口（`https://Example.COM:443/` 存成 `https://example.com`），IPv6 要能用（`https://[::1]:27333`）。SSH 连法：`sshHost` 必填、不含空白/`@`/`/`、不带端口（IPv6 直接写、不带方括号）；`sshPort` 不传或 0 按 22 存，否则要 1–65535；`sshUser` 必填、不含空白/`@`/`:`；`sshAuth` 只收 `key`、`password`，`key` 时 `sshKeyPath` 必填且须是绝对路径（只校验写法，不读文件）。`publicAddr` 可空，不空时只收主机名或 IP（可带 `:端口`），不带 scheme、路径和空白。方法是 `url` 时 SSH 那几个键清空存，方法是 `ssh` 时 `url` 清空存。
 - **改的时候顺带清指纹**：URL 的主机名或端口变了清 `certFingerprint`，SSH 的主机或端口变了清 `sshHostKey`，换了 `method` 两种都清；别的键变了不清。`rememberPassword` 不传时新加的按 `true`、修改时保持原值。
 
@@ -189,16 +189,22 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 |------|------|------|
 | GET | `/api/cloud/servers` | 列出云服务器（操作 `cloud.servers.list`，**仅本机**、仅人工，Linux 无界面版上不可用）：`{servers: [...]}`，一台都没有时是 `[]`。每项即 `config.json` 里存的那条：`{id, name, method, url?, certFingerprint?, sshHost?, sshPort?, sshUser?, sshAuth?, sshKeyPath?, sshHostKey?, rememberPassword, publicAddr?}`，`id` 是 8 位小写十六进制，加进来时生成、之后不变 |
 | POST | `/api/cloud/servers` | 添加一台（操作 `cloud.servers.add`，**仅本机**、仅人工，Linux 无界面版上不可用）：body 只收用户能填的键 `{name, method, url?, sshHost?, sshPort?, sshUser?, sshAuth?, sshKeyPath?, rememberPassword?, publicAddr?}`（校验见上）。返回 `{server: {...}}`（带新生成的 `id`）；第 33 台回 400 |
-| PUT | `/api/cloud/servers/{id}` | 修改（`cloud.servers.update`），body 同添加。返回 `{server: {...}}`，找不到回 404。规范化后的网址或连法改变时断开并清会话，保留密码。显式传 `rememberPassword: false` 会清除密码 |
-| DELETE | `/api/cloud/servers/{id}` | 删除（`cloud.servers.delete`），先断开、清除本机密码和会话，再删除列表项。返回 `{ok: true}`，找不到回 404。不改远端 MineDeck |
+| PUT | `/api/cloud/servers/{id}` | 修改（`cloud.servers.update`），body 同添加。返回 `{server: {...}}`，找不到回 404。规范化后的 `method`、`url`、`sshHost`、`sshPort`、`sshUser`、`sshAuth`、`sshKeyPath` 任一改变，断开并清除该台全部五项凭据。只改名或公网地址不影响连接和凭据。只关 `rememberPassword` 会清除密码和口令，保留会话和手贴令牌 |
+| DELETE | `/api/cloud/servers/{id}` | 删除（`cloud.servers.delete`），先断开、清除该台全部五项凭据，再删除列表项。返回 `{ok: true}`，找不到回 404。不改远端 MineDeck |
 | GET | `/api/cloud/conn` | 全部连接状态（`cloud.conn.status`），按列表顺序返回 `{states: [...]}`，无服务器时为 `[]`。只查本机状态，不联网 |
-| POST | `/api/cloud/servers/{id}/connect` | 连接（`cloud.conn.connect`），body 可空或传 `{password?, remember?}`。先断开原连接，再探测、恢复会话。没有可用会话才登录，优先用本次输入，空串时用记住的密码。`remember` 省略时用列表的 `rememberPassword`，传值只影响本次凭据处理。返回单台状态 |
+| POST | `/api/cloud/servers/{id}/connect` | 连接（`cloud.conn.connect`），body 可空。网址连法收 `{password?, remember?}`，SSH 连法收 `{sshPassword?, keyPassphrase?, remember?}`（SSH 密码、私钥口令按认证方式选用）。传另一种连法的凭据字段回 400，保留当前连接。`remember` 省略时沿用列表的 `rememberPassword`，传值只影响本次凭据处理。连接前先断开原连接，返回单台状态 |
 | POST | `/api/cloud/servers/{id}/cert` | 确认证书（`cloud.conn.cert`），传 `{fingerprint}`，必须与当前待确认的 `seenFingerprint` 完全相同。记下后重新探测并继续本次连接，返回单台状态。指纹不符或已过时回 400 |
+| POST | `/api/cloud/servers/{id}/hostkey` | 确认 SSH 主机密钥（`cloud.conn.hostkey`），传 `{hostKey}`，必须原样匹配本次 `hostKeyUnknown` 或 `hostKeyChanged` 的 `seenHostKey`。写入该台 `sshHostKey` 后重新握手并继续连接，返回单台状态。指纹不符或已过时回 400 |
+| POST | `/api/cloud/servers/{id}/token` | 提交本机地址（`cloud.conn.token`），传 `{line}`，只在 `needToken` 时接受 `minedeck url` 输出的整行。格式不对或当前未等待输入回 400，不回显输入。格式正确就加密保存，用本次暂存的认证信息重新连接、核对，返回单台状态 |
 | POST | `/api/cloud/servers/{id}/entry` | 打开框（`cloud.conn.entry`），空 body。已连接且当前窗口已装宿主来源过滤才返回 `{url}`，否则回 400。每次返回新的一次性入口，直接赋给框的 `src`，不要预取、记录、缓存或复用。成功时取消离开计时 |
 | POST | `/api/cloud/servers/{id}/leave` | 切回本机（`cloud.conn.leave`），空 body，返回 `{ok: true}`。10 分钟内未再次取入口就断开 |
 | POST | `/api/cloud/servers/{id}/disconnect` | 取消连接或立即断开（`cloud.conn.disconnect`），空 body，返回 `{ok: true}`。保留已保存的凭据 |
 
-连接接口按路径取 `id`，找不到回 404。登录、探测的结果通过成功响应的 `data.state` 区分。单台状态和进程内 `cloud.state` 事件的 `data` 同形，固定字段为 `{id, state, message, changedAt}`，后两项是中文说明和 RFC 3339 时间。状态里没有密码、会话、中转口端口或入口。可用 `GET /api/cloud/conn` 同步状态。
+连接接口按路径取 `id`，找不到回 404。连接结果通过成功响应的 `data.state` 区分。单台状态和进程内 `cloud.state` 事件的 `data` 同形，固定字段为 `{id, state, message, changedAt}`，后两项是本机中文说明和 RFC 3339 时间。可选字段只在下列相应状态出现。`detail` 为去除控制字符、脱敏后最多 300 字的一行详情。状态和事件不含密码、口令、会话、令牌、手贴内容、中转口端口或入口地址。可用 `GET /api/cloud/conn` 同步状态。
+
+- 网址连法先探测、恢复会话，没有可用会话才登录。`password` 优先用本次输入，空串时用记住的密码。
+- SSH 连法省略对应的密码或口令时才取已保存值。首次连接若 `known_hosts` 精确匹配，认证成功后自动写回 `sshHostKey`；未知或变更的主机密钥必须先确认，确认前不认证。没有手贴记录时自动运行 `minedeck url`。手贴和自动读取都只接受 `http(s)://127.0.0.1:<端口>/next/#token=<32 或 64 位小写十六进制>` 这一行。等待手贴时关闭 SSH 连接。
+- SSH 通道只连服务器的回环端口。先带 `X-Token` 请求 `/api/auth/me`，确认 `local: true` 后才开中转口。通道内 HTTPS 不另核验证书。中转口自己设置 `X-Token`，不转发浏览器的 Cookie、令牌或上游的 `Set-Cookie`。
 
 | state | 界面处理 |
 |------|------|
@@ -206,8 +212,19 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 | `certUnknown` / `certChanged` | 显示 `seenFingerprint`（SHA-256 小写十六进制），变更时并列显示原来的 `savedFingerprint`。由用户核对后再调 cert |
 | `needPassword` / `badPassword` | 请用户输入 / 更正访问密码，再调 connect。密码错不自动重试 |
 | `rateLimited` | 用 `retryAfter` 剩余秒数倒计时。已到期或远端没给有效时间时为 0 |
-| `tooOld` / `unreachable` | 提示更新远端 / 显示 `message` 并提供编辑、重试 |
-| `connected` | 正在查看这台时调 entry 装框。会话失效会关闭旧中转口并删除旧会话。有记住的密码时静默重登一次，成功会再次进入 connected，须取新入口重新装框。失败或没有密码时进入 needPassword |
+| `tooOld` / `unreachable` | 提示更新远端 / 显示 `message` 并提供编辑、重试。SSH 连不上、远端 MineDeck 端口无服务和断线重连失败用不同文案，可附 `detail` |
+| `hostKeyUnknown` / `hostKeyChanged` | SSH 首次核对显示 `seenHostKey`（`<密钥类型> SHA256:<无填充 base64>`），变更时另带 `savedHostKey`。用户核对后调 hostkey |
+| `needSSHPassword` | 请用户输入 SSH 密码，再调 connect 传 `sshPassword` |
+| `needKeyPassphrase` / `badKeyPassphrase` | 私钥需要口令 / 口令不正确。在本机解密，不试服务器。再调 connect 传 `keyPassphrase` |
+| `sshAuthFailed` | 服务器拒绝 SSH 认证，附 `detail`。不自动重试 |
+| `keyError` | 私钥无法读取或格式不支持，附 `detail`。请用户编辑密钥路径或转换格式 |
+| `needToken` | 读不到本机令牌或令牌被拒，附 `detail` 和 `command`（固定为 `sudo -u minedeck minedeck url`）。请用户在服务器上执行后将整行贴到 token 接口 |
+| `forwardingDisabled` | SSH 服务器禁止端口转发，附 `detail` |
+| `connected` | 正在查看这台时调 entry 装框。静默恢复成功会再次进入 `connected`，`changedAt` 改变时须取新入口换框 |
+
+网址连法会话失效时关闭旧中转口并删除旧会话。有记住的密码时静默重登一次，失败或没有密码时进入 `needPassword`。
+
+SSH 首次核对自动令牌遇到 401 时只重读一次。连上后，意外断线和中转口 401 共用一次静默恢复机会：关闭旧中转口，进入 `connecting`，断线时重新握手，自动令牌失效时在原 SSH 连接上后台重读并核对。手贴令牌被拒则直接清除并回 `needToken`。认证失败或主机密钥改变时停在对应状态，人工断开不重连。
 
 ### 随 MineDeck 启动（#47，2026-12-09）
 

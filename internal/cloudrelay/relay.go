@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -23,14 +24,16 @@ type Options struct {
 
 // Relay 只在 127.0.0.1 的随机端口监听，使用完毕要 Close。
 type Relay struct {
-	session   *Session
-	remote    *url.URL
-	opts      Options
-	transport *http.Transport
-	server    *http.Server
-	port      int
-	host      string
-	cookie    http.Cookie
+	session      *Session
+	token        string
+	unauthorized sync.Once
+	remote       *url.URL
+	opts         Options
+	transport    *http.Transport
+	server       *http.Server
+	port         int
+	host         string
+	cookie       http.Cookie
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -53,6 +56,32 @@ func Start(t Target, s *Session, opts Options) (*Relay, error) {
 	if !s.hasSession() {
 		return nil, ErrNoSession
 	}
+	return listen(u, s, "", t.transport(), opts)
+}
+
+// StartTunnel 只通过已核对主机密钥的 SSH 通道访问远端回环。调用者负责关闭 SSH 连接。
+func StartTunnel(scheme string, port int, token string, dialLocal func(context.Context, int) (net.Conn, error), opts Options) (*Relay, error) {
+	if (scheme != "http" && scheme != "https") || port < 1 || port > 65535 || token == "" || dialLocal == nil {
+		return nil, errors.New("无效的 SSH 通道参数")
+	}
+	u := &url.URL{Scheme: scheme, Host: fmt.Sprintf("127.0.0.1:%d", port)}
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			return dialLocal(ctx, port)
+		},
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+		IdleConnTimeout:       60 * time.Second,
+		DisableCompression:    true,
+		// 只信任已认证的 SSH 对端，不要求其回环端口有可信证书。
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true},
+	}
+	return listen(u, nil, token, tr, opts)
+}
+
+func listen(u *url.URL, s *Session, token string, tr *http.Transport, opts Options) (*Relay, error) {
 	if _, err := parseOrigin(opts.ParentOrigin); err != nil {
 		return nil, fmt.Errorf("本机界面来源无效：%w", err)
 	}
@@ -63,7 +92,7 @@ func Start(t Target, s *Session, opts Options) (*Relay, error) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Relay{
-		session: s, remote: u, opts: opts, transport: t.transport(),
+		session: s, token: token, remote: u, opts: opts, transport: tr,
 		port: port, host: ln.Addr().String(),
 		cookie: http.Cookie{
 			Name: fmt.Sprintf("md_relay_%d", port), Value: rand.Text(),

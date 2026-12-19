@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -20,18 +22,20 @@ type Store interface {
 }
 
 type Options struct {
-	Port    int
-	FrameOK func() bool
-	Secrets Store // nil 使用 app.Secrets()
+	Port       int
+	FrameOK    func() bool
+	Secrets    Store   // nil 使用 app.Secrets()
+	KnownHosts *string // nil 使用用户的 .ssh/known_hosts，指向空串禁读
 }
 
 type Manager struct {
-	// 只在探测和登录时释放锁。重新拿锁后必须核对 active，旧请求不能写回凭据或起中转口。
+	// 网络请求期间释放锁。重新拿锁后必须核对 active，旧请求不能写回凭据或起中转口。
 	mu           sync.Mutex
 	active       *connection
 	states       map[string]State
 	closed       bool
 	secrets      Store
+	knownHosts   string
 	parentOrigin string
 	frameOK      func() bool
 	now          func() time.Time
@@ -41,6 +45,7 @@ type Manager struct {
 type connection struct {
 	id              string
 	target          cloudrelay.Target
+	ssh             *sshConnection
 	remember        bool
 	pendingPassword string // 只在等用户核对证书时暂存本次输入
 	cancel          context.CancelFunc
@@ -53,7 +58,13 @@ func New(opts Options) *Manager {
 	if opts.Secrets == nil {
 		opts.Secrets = app.Secrets()
 	}
-	return &Manager{
+	var knownHosts string
+	if opts.KnownHosts != nil {
+		knownHosts = *opts.KnownHosts
+	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+		knownHosts = filepath.Join(home, ".ssh", "known_hosts")
+	}
+	return &Manager{knownHosts: knownHosts,
 		states: make(map[string]State), secrets: opts.Secrets,
 		parentOrigin: fmt.Sprintf("http://127.0.0.1:%d", opts.Port), frameOK: opts.FrameOK,
 		now: time.Now, afterFunc: time.AfterFunc,
@@ -75,8 +86,25 @@ var (
 	errCredentials = errors.New("无法读写本机保存的云服务器凭据")
 )
 
+// ConnectInput 用指针区分省略和显式传入的空字段，避免接受另一种连法的凭据。
+type ConnectInput struct {
+	Password      *string `json:"password"`
+	SSHPassword   *string `json:"sshPassword"`
+	KeyPassphrase *string `json:"keyPassphrase"`
+	Remember      *bool   `json:"remember"`
+}
+
 // Connect 等到连上或需要用户处理时返回。remember 未传时沿用这台服务器的设置。
 func (m *Manager) Connect(ctx context.Context, id, password string, remember *bool) (State, error) {
+	in := ConnectInput{Remember: remember}
+	if password != "" {
+		in.Password = &password
+	}
+	return m.ConnectWith(ctx, id, in)
+}
+
+// ConnectWith 支持两种连法，参数不匹配时保留当前连接。
+func (m *Manager) ConnectWith(ctx context.Context, id string, in ConnectInput) (State, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -86,15 +114,31 @@ func (m *Manager) Connect(ctx context.Context, id, password string, remember *bo
 	if err != nil {
 		return State{}, err
 	}
-	if s.Method != app.CloudMethodURL {
-		return State{}, errors.New("目前只支持用网址连接云服务器")
+	switch s.Method {
+	case app.CloudMethodURL:
+		if in.SSHPassword != nil || in.KeyPassphrase != nil {
+			return State{}, errors.New("网址连法不接受 SSH 密码或私钥口令")
+		}
+	case app.CloudMethodSSH:
+		if in.Password != nil {
+			return State{}, errors.New("SSH 连法不接受网址访问密码")
+		}
+	default:
+		return State{}, errors.New("不支持的云服务器连接方式")
 	}
-	if remember != nil {
-		s.RememberPassword = *remember
+	if in.Remember != nil {
+		s.RememberPassword = *in.Remember
 	}
 	m.stopLocked()
 	c := &connection{id: id, remember: s.RememberPassword, target: cloudrelay.Target{BaseURL: s.URL, Fingerprint: s.CertFingerprint}}
 	m.active = c
+	if s.Method == app.CloudMethodSSH {
+		return m.connectSSHLocked(ctx, c, s, in)
+	}
+	var password string
+	if in.Password != nil {
+		password = *in.Password
+	}
 	return m.probeLocked(ctx, c, password)
 }
 
@@ -200,6 +244,10 @@ func (m *Manager) stopLocked() {
 	}
 	if c.relay != nil {
 		c.relay.Close()
+	}
+	if c.ssh != nil {
+		c.ssh.close()
+		c.ssh.clearSecret()
 	}
 	m.setLocked(c.id, Idle)
 }

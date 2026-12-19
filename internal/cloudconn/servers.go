@@ -2,11 +2,12 @@ package cloudconn
 
 import (
 	"errors"
+	"slices"
 
 	"minedeck/internal/app"
 )
 
-// Forget 断开后清除两项凭据，正在登录的请求也不能把它们写回来。
+// Forget 断开后清除所有凭据，正在登录的请求也不能把它们写回来。
 func (m *Manager) Forget(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -20,12 +21,21 @@ func (m *Manager) forgetLocked(id string) error {
 	if m.active != nil && m.active.id == id {
 		m.stopLocked()
 	}
-	sessionErr := m.secrets.Set(sessionKey(id), "")
-	passwordErr := m.secrets.Set(passwordKey(id), "")
-	if sessionErr != nil || passwordErr != nil {
-		return errCredentials
+	return m.clearCredentialsLocked(id, true)
+}
+
+func (m *Manager) clearCredentialsLocked(id string, all bool) error {
+	keys := []string{passwordKey(id), sshPasswordKey(id), keyPassKey(id)}
+	if all {
+		keys = append(keys, sessionKey(id), tokenKey(id))
 	}
-	return nil
+	var result error
+	for _, k := range keys {
+		if m.secrets.Set(k, "") != nil {
+			result = errCredentials
+		}
+	}
+	return result
 }
 
 // DeleteServer 与连接共用同一把锁，清理完凭据到删除列表项之间不能再连。
@@ -54,25 +64,35 @@ func (m *Manager) UpdateServer(id string, in app.CloudServerInput) (app.CloudSer
 	if err != nil {
 		return app.CloudServer{}, err
 	}
-	var sessionErr, passwordErr error
-	// 网址或连法变了，会话和记住的密码一起作废（主控 12-19 改）：新地址可能是 http、也可能打错了主机，
-	// 记住的密码不能不经用户再输一次就发过去。只改名、改公网地址不影响连接和凭据。
-	if old.Method != s.Method || old.URL != s.URL {
-		if m.active != nil && m.active.id == id {
-			m.stopLocked()
-		}
-		sessionErr = m.secrets.Set(sessionKey(id), "")
-		passwordErr = m.secrets.Set(passwordKey(id), "")
+	changed := old.Method != s.Method || old.URL != s.URL || old.SSHHost != s.SSHHost ||
+		old.SSHPort != s.SSHPort || old.SSHUser != s.SSHUser || old.SSHAuth != s.SSHAuth || old.SSHKeyPath != s.SSHKeyPath
+	if !changed && (in.RememberPassword == nil || s.RememberPassword) {
+		return s, nil
 	}
-	if in.RememberPassword != nil && !s.RememberPassword {
-		if m.active != nil && m.active.id == id {
+	if m.active != nil && m.active.id == id {
+		if changed {
+			m.stopLocked()
+		} else {
 			m.active.remember = false
 		}
-		if err := m.secrets.Set(passwordKey(id), ""); err != nil {
-			passwordErr = err
-		}
 	}
-	if sessionErr != nil || passwordErr != nil {
+	if m.clearCredentialsLocked(id, changed) != nil {
+		if changed {
+			// 清理失败时不能让新目标继承旧凭据。只回退本次更新，保留其他列表项。
+			_, err := app.UpdateConfig(func(cfg *app.Config) error {
+				for i, cur := range cfg.CloudServers {
+					if cur == s {
+						cfg.CloudServers = slices.Clone(cfg.CloudServers)
+						cfg.CloudServers[i] = old
+						return nil
+					}
+				}
+				return app.ErrCloudServerNotFound
+			})
+			if err == nil {
+				return old, errCredentials
+			}
+		}
 		return s, errors.New("云服务器信息已更新，但未能清除本机保存的旧凭据")
 	}
 	return s, nil
