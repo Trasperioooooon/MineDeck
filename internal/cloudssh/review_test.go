@@ -3,6 +3,7 @@ package cloudssh
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // 以下几条来自 12-19 Gemini 4 Carbon 的复审。
@@ -55,6 +56,40 @@ func TestCredentialEchoInsideSensitiveText(t *testing.T) {
 		if e.Detail != "[已隐藏]" || strings.Contains(e.Detail, "q-secret-tail") {
 			t.Fatalf("凭据回显没有整段隐藏：%q", e.Detail)
 		}
+	}
+}
+
+// 以下两条来自 12-19 GPT 对整改的复审。
+
+// 超过比对范围的说明：有凭据要比对时整条隐藏（回显可能正好跨过截断处，前半截又可能被挪进显示范围）；
+// 没有凭据时照常截断显示。
+func TestOversizedDetail(t *testing.T) {
+	const password = "q-secret-tail"
+	// 前面堆满会被正则缩短的网址，凭据跨在 16 KB 截断处
+	prefix := strings.Repeat("https://a.example/x ", detailScanLimit/20)
+	raw := prefix[:detailScanLimit-5] + password + " rejected"
+	if got := newDetailFilter(Secret{Password: password}).clean(raw); got != "[已隐藏]" {
+		t.Fatalf("跨过截断处的凭据回显没有隐藏：%q", got)
+	}
+	if got := newDetailFilter(Secret{}).clean(raw); got == "[已隐藏]" || got == "" {
+		t.Fatalf("没有凭据时应照常截断显示：%q", got)
+	}
+}
+
+// 服务器明确拒绝开会话（连接还在）：直接报读不到令牌，不白等、不当成断线。
+func TestReadLocalURLSessionRefused(t *testing.T) {
+	s := newServer(t, serverOptions{Password: testPassword, RejectSession: true})
+	c := s.connect(t)
+	start := time.Now()
+	_, err := c.ReadLocalURL(t.Context())
+	wantError[*NeedTokenError](t, err)
+	if d := time.Since(start); d > 300*time.Millisecond {
+		t.Fatalf("明确拒绝时不该等，用了 %v", d)
+	}
+	select {
+	case <-c.Done():
+		t.Fatal("连接还在，不该关闭")
+	default:
 	}
 }
 

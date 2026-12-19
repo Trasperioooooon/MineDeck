@@ -80,14 +80,18 @@ func (o *commandOutput) text() string {
 // transportLost 区分「命令在服务器上跑完了、只是没给出地址」和「SSH 连接本身断了」：后者不能让用户去贴令牌。
 // 连接断开时库给的多是 io.EOF 或 ExitMissingError，而 Done 要等读循环退出才关，所以最多等一小会儿再判断
 // （12-19 Carbon 复审）。命令正常退出（退出码非 0）、输出超限都不算断开。
-func (c *Client) transportLost(err error) bool {
+func (c *Client) transportLost(ctx context.Context, err error) bool {
+	// 服务器明确拒绝开会话（OpenChannelError）说明连接还在，不用等（12-19 GPT 复审）
 	var exit *ssh.ExitError
-	if errors.As(err, &exit) || errors.Is(err, io.ErrShortWrite) {
+	var open *ssh.OpenChannelError
+	if errors.As(err, &exit) || errors.As(err, &open) || errors.Is(err, io.ErrShortWrite) {
 		return false
 	}
 	select {
 	case <-c.done:
 		return true
+	case <-ctx.Done():
+		return false
 	case <-time.After(500 * time.Millisecond):
 		return false
 	}
@@ -131,7 +135,7 @@ func (c *Client) ReadLocalURL(ctx context.Context) (LocalURL, error) {
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
-	if err != nil && ctx.Err() == nil && c.transportLost(err) {
+	if err != nil && ctx.Err() == nil && c.transportLost(ctx, err) {
 		return LocalURL{}, &SSHUnreachableError{Detail: "读取 MineDeck 本机令牌时 SSH 连接断开了"}
 	}
 	if err == nil {
