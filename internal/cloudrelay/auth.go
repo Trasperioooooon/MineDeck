@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -16,10 +18,27 @@ var (
 	ErrBadPassword      = errors.New("访问密码错误")
 )
 
-// RateLimitedError 保留 Retry-After 原值（秒数、HTTP 日期或空串）。
+// BadPasswordError 和 RateLimitedError 保留 Retry-After 原值，按调用方的时钟换算。
+type BadPasswordError struct{ RetryAfter string }
+
+func (*BadPasswordError) Error() string { return ErrBadPassword.Error() }
+func (*BadPasswordError) Unwrap() error { return ErrBadPassword }
+
 type RateLimitedError struct{ RetryAfter string }
 
 func (*RateLimitedError) Error() string { return "云服务器限制了登录频率" }
+
+// ParseRetryAfter 区分缺失或无效的值和有效但已经到期的等待时间。
+func ParseRetryAfter(raw string, now time.Time) (int64, bool) {
+	raw = strings.TrimSpace(raw)
+	if n, err := strconv.ParseUint(raw, 10, 31); err == nil {
+		return int64(n), true
+	}
+	if until, err := http.ParseTime(raw); err == nil {
+		return max(0, until.Unix()-now.Unix()), true
+	}
+	return 0, false
+}
 
 // ProbeResult 对应 /api/auth/probe 的 data。Windows 版不带 headless。
 type ProbeResult struct {
@@ -122,7 +141,7 @@ func Login(ctx context.Context, t Target, password string) (*Session, error) {
 	defer res.Body.Close()
 	switch res.StatusCode {
 	case http.StatusUnauthorized:
-		return nil, ErrBadPassword
+		return nil, &BadPasswordError{RetryAfter: res.Header.Get("Retry-After")}
 	case http.StatusTooManyRequests:
 		return nil, &RateLimitedError{RetryAfter: res.Header.Get("Retry-After")}
 	case http.StatusOK:

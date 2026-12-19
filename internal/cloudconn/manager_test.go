@@ -223,6 +223,86 @@ func TestRateLimitedAndProbeErrors(t *testing.T) {
 	}
 }
 
+func TestBadPasswordRetryAfter(t *testing.T) {
+	start := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, header string
+		want         int64 // -1 表示字段应省略
+	}{
+		{"seconds", "9", 9},
+		{"date", start.Add(12 * time.Second).Format(http.TimeFormat), 12},
+		{"expired", start.Add(-time.Second).Format(http.TimeFormat), 0},
+		{"zero", "0", 0},
+		{"missing", "", -1},
+		{"invalid", "later", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logins atomic.Int32
+			r := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				switch req.URL.Path {
+				case "/api/auth/probe":
+					io.WriteString(w, `{"ok":true,"data":{"needLogin":true}}`)
+				case "/api/login":
+					logins.Add(1)
+					if tc.header != "" {
+						w.Header().Set("Retry-After", tc.header)
+					}
+					w.WriteHeader(http.StatusUnauthorized)
+				default:
+					t.Error("不应发起其他请求")
+				}
+			}))
+			defer r.Close()
+			m, store := setup(t)
+			now := start
+			m.now = func() time.Time { return now }
+			id := add(t, "甲", r.URL)
+			ch := cloudEvents(id)
+			store.Set(passwordKey(id), testPassword)
+			s := connect(t, m, id, "", nil, BadPassword)
+			checkStored(t, store, id, "password", "")
+			check := func(v any, want int64) {
+				t.Helper()
+				raw, err := json.Marshal(v)
+				var data map[string]any
+				if err != nil || json.Unmarshal(raw, &data) != nil || data["state"] != BadPassword ||
+					data["changedAt"] != start.Format(time.RFC3339Nano) || data["message"] != "访问密码错误" {
+					t.Fatal("密码错误状态或起算时间不符")
+				}
+				if n, ok := data["retryAfter"]; ok != (want >= 0) || ok && n != float64(want) {
+					t.Fatal("密码错误的剩余秒数或字段有无不符")
+				}
+			}
+			check(s, tc.want)
+			for _, state := range []string{Connecting, BadPassword} {
+				select {
+				case e := <-ch:
+					if e.Data["state"] != state {
+						t.Fatal("登录状态事件顺序不符")
+					}
+					if state == BadPassword {
+						check(e.Data, tc.want)
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatal("缺少登录状态事件")
+				}
+			}
+			for _, elapsed := range []int64{3, 20} {
+				now = start.Add(time.Duration(elapsed) * time.Second)
+				want := tc.want
+				if want >= 0 {
+					want = max(0, want-elapsed)
+				}
+				check(m.Status()[0], want)
+			}
+			connect(t, m, id, "", nil, NeedPassword)
+			if logins.Load() != 1 {
+				t.Fatal("不能继续尝试被拒的密码")
+			}
+		})
+	}
+}
+
 func TestCertConfirmation(t *testing.T) {
 	for _, changed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("changed=%t", changed), func(t *testing.T) {

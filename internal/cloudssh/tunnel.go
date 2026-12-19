@@ -80,20 +80,7 @@ func (c *Client) Check(ctx context.Context, u LocalURL) error {
 	defer transport.CloseIdleConnections()
 	resp, err := transport.RoundTrip(req)
 	if err != nil {
-		var blocked *ForwardingDisabledError
-		var unavailable *MineDeckUnavailableError
-		var unreachable *SSHUnreachableError
-		switch {
-		case errors.As(err, &blocked):
-			return blocked
-		case errors.As(err, &unavailable):
-			return unavailable
-		case errors.As(err, &unreachable):
-			return unreachable
-		default:
-			// HTTP 解析错误可能包含对端回显的任意响应片段。
-			return &MineDeckUnavailableError{Detail: "无法通过 SSH 通道访问 MineDeck", cause: ctx.Err()}
-		}
+		return c.checkError(ctx, err)
 	}
 	defer resp.Body.Close()
 	status := "HTTP " + strconv.Itoa(resp.StatusCode)
@@ -102,17 +89,45 @@ func (c *Client) Check(ctx context.Context, u LocalURL) error {
 		return &TokenRejectedError{}
 	case http.StatusOK:
 		data, err := io.ReadAll(io.LimitReader(resp.Body, checkBodyLimit+1))
+		if err != nil {
+			return c.checkError(ctx, err)
+		}
 		// MineDeck 的接口统一回 {"ok":true,"data":{...}}（internal/web 的 writeJSON），本机身份在 data.local。
 		// data 按原始键名取，键名大小写不同、类型不是布尔都不算（12-19 Carbon 复审：原来查顶层 local，连真服务器必败）
 		var reply struct {
 			OK   bool                       `json:"ok"`
 			Data map[string]json.RawMessage `json:"data"`
 		}
-		if err == nil && len(data) <= checkBodyLimit && json.Unmarshal(data, &reply) == nil && reply.OK && string(reply.Data["local"]) == "true" {
+		if len(data) <= checkBodyLimit && json.Unmarshal(data, &reply) == nil && reply.OK && string(reply.Data["local"]) == "true" {
 			return nil
 		}
-		return &MineDeckUnavailableError{Detail: status + "，未确认 MineDeck 本机身份", cause: ctx.Err()}
+		return &MineDeckUnavailableError{Detail: status + "，未确认 MineDeck 本机身份", WrongResponse: true}
 	default:
-		return &MineDeckUnavailableError{Detail: status}
+		return &MineDeckUnavailableError{Detail: status, WrongResponse: true}
+	}
+}
+
+// 请求和读取响应体都可能被 SSH 断线打断。只公布本机文案，HTTP 解析错误可能含对端回显。
+func (c *Client) checkError(ctx context.Context, err error) error {
+	var blocked *ForwardingDisabledError
+	var unavailable *MineDeckUnavailableError
+	var unreachable *SSHUnreachableError
+	var record tls.RecordHeaderError
+	switch {
+	case ctx.Err() != nil:
+		return &MineDeckUnavailableError{Detail: ctx.Err().Error(), cause: ctx.Err()}
+	case errors.As(err, &blocked):
+		return blocked
+	case errors.As(err, &unavailable):
+		return unavailable
+	case errors.As(err, &unreachable):
+		return unreachable
+	case errors.As(err, &record):
+		// HTTPS 请求收到了明文 HTTP 等非 TLS 数据。握手超时或对端直接断开不算。
+		return &MineDeckUnavailableError{Detail: "服务器响应与 HTTPS 协议不符", WrongResponse: true}
+	case c.transportLost(ctx, err):
+		return &SSHUnreachableError{Detail: "核对 MineDeck 本机身份时 SSH 连接断开了"}
+	default:
+		return &MineDeckUnavailableError{Detail: "无法通过 SSH 通道访问 MineDeck", cause: ctx.Err()}
 	}
 }

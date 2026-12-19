@@ -2,9 +2,6 @@ package cloudconn
 
 import (
 	"errors"
-	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"minedeck/internal/app"
@@ -103,6 +100,7 @@ func (m *Manager) setLocked(id, state string) State {
 }
 
 func (m *Manager) publishLocked(s State) State {
+	s.Detail = cloudssh.LimitDetail(s.Detail)
 	s.ChangedAt = m.now()
 	if c := m.active; c != nil && c.id == s.ID && c.ssh != nil {
 		if s.State == Connecting {
@@ -161,6 +159,12 @@ func (m *Manager) failureLocked(c *connection, err error, password string) State
 		s.State = TooOld
 	case errors.Is(err, cloudrelay.ErrBadPassword):
 		s.State = BadPassword
+		var bad *cloudrelay.BadPasswordError
+		if errors.As(err, &bad) {
+			if seconds, ok := cloudrelay.ParseRetryAfter(bad.RetryAfter, m.now()); ok {
+				s.RetryAfter = &seconds
+			}
+		}
 	case errors.As(err, &limit):
 		seconds := retrySeconds(limit.RetryAfter, m.now())
 		s.State, s.RetryAfter = RateLimited, &seconds
@@ -171,14 +175,8 @@ func (m *Manager) failureLocked(c *connection, err error, password string) State
 }
 
 func retrySeconds(raw string, now time.Time) int64 {
-	raw = strings.TrimSpace(raw)
-	if n, err := strconv.ParseUint(raw, 10, 31); err == nil {
-		return int64(n)
-	}
-	if until, err := http.ParseTime(raw); err == nil {
-		return max(0, until.Unix()-now.Unix())
-	}
-	return 0
+	seconds, _ := cloudrelay.ParseRetryAfter(raw, now)
+	return seconds
 }
 
 const pasteCommand = "sudo -u minedeck minedeck url"

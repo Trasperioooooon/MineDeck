@@ -144,6 +144,10 @@ func TestLoginFailure(t *testing.T) {
 			if (tc.status == 401) != errors.Is(err, ErrBadPassword) {
 				t.Fatal(err)
 			}
+			var bad *BadPasswordError
+			if tc.status == 401 && (!errors.As(err, &bad) || bad.RetryAfter != "42") {
+				t.Fatal("lost Retry-After on bad password")
+			}
 			var rate *RateLimitedError
 			if tc.status == 429 && (!errors.As(err, &rate) || rate.RetryAfter != "42") {
 				t.Fatal("lost Retry-After")

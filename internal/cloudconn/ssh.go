@@ -234,9 +234,8 @@ func (m *Manager) checkSSHLocked(ctx context.Context, c *connection, line string
 			if m.secrets.Set(tokenKey(c.id), "") != nil {
 				err = errCredentials
 			}
-		case pasted && errors.As(err, &unavailable):
-			// 贴过、存下的那一行用不了了（服务器换了 HTTPS、换了端口……）：清掉它，回到读不到令牌、让用户重贴。
-			// 原来停在 unreachable，重试还用这行旧地址，界面上也没有地方重贴（12-19 真机）
+		case pasted && errors.As(err, &unavailable) && unavailable.WrongResponse:
+			// 协议或服务身份对不上才重贴。端口暂时不通时保留原地址供重试。
 			if m.secrets.Set(tokenKey(c.id), "") != nil {
 				err = errCredentials
 			} else {
@@ -262,7 +261,11 @@ func (m *Manager) checkSSHLocked(ctx context.Context, c *connection, line string
 	}
 	c.relay = relay
 	go func() {
-		<-client.Done()
+		select {
+		case <-relay.Done():
+			return // 401 恢复可复用 client，不能一直持有旧中转口和令牌。
+		case <-client.Done():
+		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if m.active == c && c.relay == relay {

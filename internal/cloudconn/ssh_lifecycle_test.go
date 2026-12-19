@@ -120,7 +120,7 @@ func TestSSHDisconnectAndRetry(t *testing.T) {
 			input.Remember = &remember
 			first := sshConnect(t, m, id, input, Connected)
 			old := currentSSH(m)
-			ch := sshEvents(id)
+			ch := cloudEvents(id)
 			switch want {
 			case SSHAuthFailed:
 				peer.DenyPassword.Store(true)
@@ -148,8 +148,8 @@ func TestSSHDisconnectAndRetry(t *testing.T) {
 				peer.Disconnect()
 				expectSSHEvent(t, ch, id, Unreachable)
 				// 时钟没动：上一次静默重来不到一分钟又断，停下，说明里讲清是接连断开
-				if !strings.Contains(m.Status()[0].Message, "接连断开") {
-					t.Fatal("一分钟内再次断线应停止自动重连并说明")
+				if s := m.Status()[0]; !strings.Contains(s.Message, "接连断开") || s.Command != "" {
+					t.Fatal("一分钟内再次断线应停止自动重连并说明，不带命令")
 				}
 			}
 			accepts, passwords := int32(2), int32(2)

@@ -210,21 +210,23 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 |------|------|
 | `idle` / `connecting` | 未连接 / 正在连接，可用 disconnect 取消 |
 | `certUnknown` / `certChanged` | 显示 `seenFingerprint`（SHA-256 小写十六进制），变更时并列显示原来的 `savedFingerprint`。由用户核对后再调 cert |
-| `needPassword` / `badPassword` | 请用户输入 / 更正访问密码，再调 connect。密码错不自动重试 |
+| `needPassword` / `badPassword` | 请用户输入 / 更正访问密码。密码错不自动重试。登录返回 401 且 `Retry-After` 为有效秒数或 HTTP 日期时，`badPassword` 带 `retryAfter`。事件给出 `changedAt` 时的剩余秒数，查询时按已过时间递减到 0。大于 0 时允许输入，倒计时结束后再调 connect。缺少或无法解析该响应头时省略此字段 |
 | `rateLimited` | 用 `retryAfter` 剩余秒数倒计时。已到期或远端没给有效时间时为 0 |
-| `tooOld` / `unreachable` | 提示更新远端 / 显示 `message` 并提供编辑、重试。SSH 连不上、远端 MineDeck 端口无服务和断线重连失败用不同文案，可附 `detail` |
+| `tooOld` / `unreachable` | 提示更新远端 / 显示 `message` 并提供编辑、重试，可附 `detail`。`unreachable` 仅在 SSH 已连上但 MineDeck 不通时带 `command`（固定为 `sudo systemctl status minedeck`）。SSH 连不上、断线或接连断开时均省略 |
 | `hostKeyUnknown` / `hostKeyChanged` | SSH 首次核对显示 `seenHostKey`（`<密钥类型> SHA256:<无填充 base64>`），变更时另带 `savedHostKey`。用户核对后调 hostkey |
 | `needSSHPassword` | 请用户输入 SSH 密码，再调 connect 传 `sshPassword` |
 | `needKeyPassphrase` / `badKeyPassphrase` | 私钥需要口令 / 口令不正确。在本机解密，不试服务器。再调 connect 传 `keyPassphrase` |
 | `sshAuthFailed` | 服务器拒绝 SSH 认证，附 `detail`。不自动重试 |
 | `keyError` | 私钥无法读取或格式不支持，附 `detail`。请用户编辑密钥路径或转换格式 |
-| `needToken` | 读不到本机令牌或令牌被拒，附 `detail` 和 `command`（固定为 `sudo -u minedeck minedeck url`）。请用户在服务器上执行后将整行贴到 token 接口 |
+| `needToken` | 读不到本机令牌、令牌被拒或手贴地址的协议或响应不符，附 `detail` 和 `command`（固定为 `sudo -u minedeck minedeck url`）。请用户在服务器上执行后将整行贴到 token 接口 |
 | `forwardingDisabled` | SSH 服务器禁止端口转发，附 `detail` |
 | `connected` | 正在查看这台时调 entry 装框。静默恢复成功会再次进入 `connected`，`changedAt` 改变时须取新入口换框 |
 
 网址连法会话失效时关闭旧中转口并删除旧会话。有记住的密码时静默重登一次，失败或没有密码时进入 `needPassword`。
 
-SSH 首次核对自动令牌遇到 401 时只重读一次。连上后，意外断线和中转口 401 共用一次静默恢复机会：关闭旧中转口，进入 `connecting`，断线时重新握手，自动令牌失效时在原 SSH 连接上后台重读并核对。手贴令牌被拒则直接清除并回 `needToken`。认证失败或主机密钥改变时停在对应状态，人工断开不重连。
+SSH 首次核对自动令牌遇到 401 时只重读一次。手贴令牌被拒、协议不符、核对返回其他非 200 状态或 200 响应未确认本机身份时，清除手贴记录并回 `needToken`。端口拒绝连接、核对超时或取消时保留记录。
+
+连上后，意外断线和中转口 401 共用一分钟的静默恢复窗口。恢复时关闭旧中转口，进入 `connecting`，断线时重新握手，自动令牌失效时在原 SSH 连接上后台重读并核对。距上次静默恢复不足一分钟又断线时停在 `unreachable`，又收到 401 时停在 `needToken`。人工连接、确认主机密钥或手贴令牌后重新计时。认证失败或主机密钥改变时停在对应状态，人工断开不重连。
 
 ### 随 MineDeck 启动（#47，2026-12-09）
 
