@@ -106,6 +106,11 @@ func newRemote(t *testing.T, tls bool) *remote {
 
 func setup(t *testing.T) (*Manager, *memoryStore) {
 	t.Helper()
+	return setupWithKnownHosts(t, "")
+}
+
+func setupWithKnownHosts(t *testing.T, knownHosts string) (*Manager, *memoryStore) {
+	t.Helper()
 	base, cfg, keyDir := app.Base, app.GetConfig(), secret.KeyDir()
 	app.Base = t.TempDir()
 	secret.SetKeyDir(app.Base)
@@ -121,7 +126,7 @@ func setup(t *testing.T) (*Manager, *memoryStore) {
 	})
 	setConfig(app.Config{Source: "auto"})
 	store := &memoryStore{data: map[string]string{}}
-	m := New(Options{Port: 27333, FrameOK: func() bool { return true }, Secrets: store})
+	m := New(Options{KnownHosts: &knownHosts, Port: 27333, FrameOK: func() bool { return true }, Secrets: store})
 	t.Cleanup(m.Close)
 	return m, store
 }
@@ -163,7 +168,7 @@ func TestLoginAndRestore(t *testing.T) {
 		t.Fatal("未按台号存储两项凭据")
 	}
 	m.Close()
-	m = New(Options{Port: 27333, Secrets: store})
+	m = New(Options{KnownHosts: new(string), Port: 27333, Secrets: store})
 	defer m.Close()
 	no := false
 	connect(t, m, id, "", &no, Connected)

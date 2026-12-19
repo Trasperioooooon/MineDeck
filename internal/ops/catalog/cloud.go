@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"minedeck/internal/app"
+	"minedeck/internal/cloudconn"
 	"minedeck/internal/ops"
 )
 
@@ -39,7 +40,7 @@ func (c *cat) cloudOps() {
 			"sshUser":          ops.String("SSH 用户名（method=ssh 时必填）"),
 			"sshAuth":          ops.String("SSH 认证方式：key（密钥）或 password（密码），method=ssh 时必填"),
 			"sshKeyPath":       ops.String("本机私钥文件的绝对路径（sshAuth=key 时必填；只校验写法，不读文件）"),
-			"rememberPassword": ops.Boolean("记住访问密码（或 SSH 密码）；不传时新加的按 true、修改时保持原值"),
+			"rememberPassword": ops.Boolean("记住访问密码、SSH 密码或私钥口令；不传时新加的按 true、修改时保持原值"),
 			"publicAddr":       ops.String("联机页给朋友看的公网地址的手动覆盖（可空；只写主机名或 IP，可带 :端口）"),
 		}
 	}
@@ -127,9 +128,10 @@ func (c *cat) cloudOps() {
 	})
 
 	type connArgs struct {
-		ID          string `json:"id"`
-		Password    string `json:"password"`
-		Remember    *bool  `json:"remember"`
+		ID string `json:"id"`
+		cloudconn.ConnectInput
+		HostKey     string `json:"hostKey"`
+		Line        string `json:"line"`
 		Fingerprint string `json:"fingerprint"`
 	}
 	register := func(action, title string, params *ops.Schema, run func(context.Context, connArgs) (any, error)) {
@@ -160,14 +162,26 @@ func (c *cat) cloudOps() {
 		return map[string]any{"states": c.Cloud.Status()}, nil
 	})
 	register("connect", "连接云服务器", ops.Object(map[string]*ops.Schema{
-		"id": id(), "password": ops.String("访问密码"), "remember": ops.Boolean("记住访问密码，省略时沿用该台设置"),
+		"id": id(), "password": ops.String("网址连法的访问密码"),
+		"sshPassword": ops.String("SSH 密码"), "keyPassphrase": ops.String("SSH 私钥口令"),
+		"remember": ops.Boolean("记住密码或口令，省略时沿用该台设置"),
 	}, "id"), func(ctx context.Context, p connArgs) (any, error) {
-		return c.Cloud.Connect(ctx, p.ID, p.Password, p.Remember)
+		return c.Cloud.ConnectWith(ctx, p.ID, p.ConnectInput)
 	})
 	register("cert", "确认云服务器证书", ops.Object(map[string]*ops.Schema{
 		"id": id(), "fingerprint": ops.String("刚核对过的证书 SHA-256 指纹"),
 	}, "id", "fingerprint"), func(ctx context.Context, p connArgs) (any, error) {
 		return c.Cloud.AcceptCert(ctx, p.ID, p.Fingerprint)
+	})
+	register("hostkey", "确认 SSH 主机密钥", ops.Object(map[string]*ops.Schema{
+		"id": id(), "hostKey": ops.String("刚核对过的 SSH 主机密钥指纹"),
+	}, "id", "hostKey"), func(ctx context.Context, p connArgs) (any, error) {
+		return c.Cloud.AcceptHostKey(ctx, p.ID, p.HostKey)
+	})
+	register("token", "提交云服务器本机地址", ops.Object(map[string]*ops.Schema{
+		"id": id(), "line": ops.String("minedeck url 输出的整行本机地址"),
+	}, "id", "line"), func(ctx context.Context, p connArgs) (any, error) {
+		return c.Cloud.PasteToken(ctx, p.ID, p.Line)
 	})
 	register("entry", "打开云服务器管理页", byID(), func(_ context.Context, p connArgs) (any, error) {
 		url, err := c.Cloud.Entry(p.ID)

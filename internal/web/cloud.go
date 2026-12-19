@@ -25,7 +25,7 @@ func (s *Server) cloudRoutes(mux *http.ServeMux) {
 		w.Header().Set("Cache-Control", "no-store")
 		s.do(w, r, "cloud.conn.status", nil)
 	})
-	for _, action := range []string{"connect", "cert", "entry", "leave", "disconnect"} {
+	for _, action := range []string{"connect", "cert", "hostkey", "token", "entry", "leave", "disconnect"} {
 		mux.HandleFunc("POST /api/cloud/servers/{id}/"+action, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			s.do(w, r, "cloud.conn."+action, optionalBodyArgs(r, "id", r.PathValue("id")))

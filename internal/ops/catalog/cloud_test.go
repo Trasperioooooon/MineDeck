@@ -23,7 +23,7 @@ func init() {
 }
 
 var cloudConnNames = []string{
-	"cloud.conn.status", "cloud.conn.connect", "cloud.conn.cert", "cloud.conn.entry", "cloud.conn.leave", "cloud.conn.disconnect",
+	"cloud.conn.status", "cloud.conn.connect", "cloud.conn.cert", "cloud.conn.hostkey", "cloud.conn.token", "cloud.conn.entry", "cloud.conn.leave", "cloud.conn.disconnect",
 }
 
 func TestCloudConnectionPermissions(t *testing.T) {
@@ -33,7 +33,7 @@ func TestCloudConnectionPermissions(t *testing.T) {
 		if !reg.Op(name).NoLog {
 			t.Errorf("%s 不应写操作记录", name)
 		}
-		args := map[string]any{"id": "00000000", "fingerprint": "x"}
+		args := map[string]any{"id": "00000000", "fingerprint": "x", "hostKey": "x", "line": "x", "sshPassword": "x", "keyPassphrase": "x"}
 		for _, caller := range []ops.Caller{cloudLAN, {Source: ops.SrcLAN, RemoteAdmin: true}} {
 			_, err := fmDo(t, reg, caller, name, args)
 			fmWant(t, name, err, 403, "云服务器只能在开服电脑的 MineDeck 窗口里管理")
@@ -298,4 +298,23 @@ func TestCloudOpsURLAcceptsEmptySSHAuth(t *testing.T) {
 		"name": "乙", "method": "ssh", "sshHost": "192.0.2.10", "sshUser": "root", "sshAuth": "",
 	})
 	fmWant(t, "SSH 连法空 sshAuth", err, 400, "认证方式")
+}
+
+func TestCloudSSHParameters(t *testing.T) {
+	reg, _ := newCatalog(t)
+	for name, params := range map[string][]string{
+		"connect": {"password", "sshPassword", "keyPassphrase"},
+		"hostkey": {"hostKey"},
+		"token":   {"line"},
+	} {
+		op := reg.Op("cloud.conn." + name)
+		if op.Level != ops.HumanOnly || !op.LocalOnly || op.AllowRemoteAdmin || !op.NoLog {
+			t.Fatal("云连接操作权限错误")
+		}
+		for _, key := range params {
+			if p := op.Params.Properties[key]; p == nil || p.Type != "string" {
+				t.Errorf("%s 缺少 %s", name, key)
+			}
+		}
+	}
 }

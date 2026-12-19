@@ -1,0 +1,146 @@
+package cloudssh
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Error 返回本机文案。Detail 单独供调用方按契约展示，不把原始错误挂进错误链。
+type HostKeyUnknownError struct{ SeenHostKey string }
+type HostKeyChangedError struct{ SavedHostKey, SeenHostKey string }
+type NeedSSHPasswordError struct{}
+type NeedKeyPassphraseError struct{}
+type BadKeyPassphraseError struct{}
+type SSHAuthFailedError struct{ Detail string }
+type KeyError struct {
+	Detail string
+	PPK    bool
+}
+type NeedTokenError struct {
+	Detail string
+	cause  error
+}
+type ForwardingDisabledError struct{ Detail string }
+type SSHUnreachableError struct {
+	Detail string
+	cause  error
+}
+type MineDeckUnavailableError struct {
+	Detail string
+	cause  error
+}
+type TokenRejectedError struct{}
+
+func (*HostKeyUnknownError) Error() string    { return "请核对 SSH 主机密钥" }
+func (*HostKeyChangedError) Error() string    { return "SSH 主机密钥已变更" }
+func (*NeedSSHPasswordError) Error() string   { return "请输入 SSH 密码" }
+func (*NeedKeyPassphraseError) Error() string { return "请输入私钥口令" }
+func (*BadKeyPassphraseError) Error() string  { return "私钥口令不正确" }
+func (*SSHAuthFailedError) Error() string     { return "服务器拒绝了 SSH 认证" }
+func (*KeyError) Error() string               { return "SSH 私钥用不了" }
+func (*NeedTokenError) Error() string {
+	return "请粘贴 minedeck url 输出的整行本机地址，格式为 http(s)://127.0.0.1:<端口>/next/#token=<32 或 64 位小写十六进制>"
+}
+func (*ForwardingDisabledError) Error() string  { return "服务器禁止了 SSH 端口转发" }
+func (*SSHUnreachableError) Error() string      { return "SSH 连接不可用" }
+func (*MineDeckUnavailableError) Error() string { return "服务器上的 MineDeck 不可用" }
+func (*TokenRejectedError) Error() string       { return "MineDeck 拒绝了本机令牌" }
+
+func (e *NeedTokenError) Unwrap() error           { return e.cause }
+func (e *SSHUnreachableError) Unwrap() error      { return e.cause }
+func (e *MineDeckUnavailableError) Unwrap() error { return e.cause }
+
+var sensitiveText = regexp.MustCompile(`(?i)https?://\S+|[0-9a-f]{32,}|(?:password|passphrase|token|口令|密码|令牌)\s*[:=]\s*.*`)
+
+// cleanDetail 先遮掉敏感内容再截断，避免留下令牌前缀。控制字符和双向排版符不进界面。
+func cleanDetail(raw string, secrets ...string) string {
+	for _, s := range secrets {
+		if s != "" && strings.Contains(raw, s) {
+			return "[已隐藏]"
+		}
+	}
+	line := singleLine(raw)
+	for _, s := range secrets {
+		if s = singleLine(s); s != "" && strings.Contains(line, s) {
+			return "[已隐藏]"
+		}
+	}
+	return limitDetail(sensitiveText.ReplaceAllString(line, "[已隐藏]"))
+}
+
+func singleLine(raw string) string {
+	line := strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return ' '
+		}
+		if !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, raw)
+	return strings.Join(strings.Fields(line), " ")
+}
+
+const detailLimit = 300
+
+func limitDetail(line string) string {
+	if chars := []rune(line); len(chars) > detailLimit {
+		return string(chars[:detailLimit])
+	}
+	return line
+}
+
+// 握手结束后仍可能在 stderr、通道拒绝原因中收到凭据回显。只保留本次连接
+// 随机加键的匹配标记，不保留原文，不落盘。每次检查独立创建 HMAC 实例。
+type detailFilter struct {
+	key  [32]byte
+	tags []detailTag
+}
+
+type detailTag struct {
+	size   int
+	digest []byte
+}
+
+func newDetailFilter(sec Secret) *detailFilter {
+	f := &detailFilter{}
+	rand.Read(f.key[:])
+	for _, s := range []string{sec.Password, sec.Passphrase} {
+		if s = singleLine(s); s == "" {
+			continue
+		}
+		mac := hmac.New(sha256.New, f.key[:])
+		mac.Write([]byte(s))
+		f.tags = append(f.tags, detailTag{size: len(s), digest: mac.Sum(nil)})
+	}
+	return f
+}
+
+func (f *detailFilter) clean(raw string) string {
+	line := singleLine(raw)
+	// 通道拒绝原因可能比命令输出长得多。先消掉会缩短文本的 URL 等，
+	// 只匹配可能出现在展示范围内的起点，跨过截断位置的凭据也要隐藏。
+	line = sensitiveText.ReplaceAllString(line, "[已隐藏]")
+	if len(f.tags) == 0 || line == "" {
+		return limitDetail(line)
+	}
+	data := []byte(line)
+	mac := hmac.New(sha256.New, f.key[:])
+	var sum [sha256.Size]byte
+	for _, tag := range f.tags {
+		n := tag.size
+		for i := 0; i < detailLimit*utf8.UTFMax && i+n <= len(data); i++ {
+			mac.Reset()
+			mac.Write(data[i : i+n])
+			if hmac.Equal(mac.Sum(sum[:0]), tag.digest) {
+				return "[已隐藏]"
+			}
+		}
+	}
+	return limitDetail(line)
+}

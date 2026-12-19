@@ -8,8 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/ssh"
+
 	"minedeck/internal/app"
 	"minedeck/internal/cloudconn"
+	"minedeck/internal/cloudssh/sshtest"
 	"minedeck/internal/ops/catalog"
 	"minedeck/internal/secret"
 )
@@ -230,6 +233,8 @@ func TestCloudRoutesRefuseLAN(t *testing.T) {
 		{"GET", "/api/cloud/conn", ""},
 		{"POST", "/api/cloud/servers/00000000/connect", ""},
 		{"POST", "/api/cloud/servers/00000000/cert", `{"fingerprint":"x"}`},
+		{"POST", "/api/cloud/servers/00000000/hostkey", `{"hostKey":"x"}`},
+		{"POST", "/api/cloud/servers/00000000/token", `{"line":"x"}`},
 		{"POST", "/api/cloud/servers/00000000/entry", ""},
 		{"POST", "/api/cloud/servers/00000000/leave", ""},
 		{"POST", "/api/cloud/servers/00000000/disconnect", ""},
@@ -280,7 +285,7 @@ func (s cloudTestStore) Set(k, v string) error {
 
 func TestCloudConnectionRoutes(t *testing.T) {
 	store := cloudTestStore{}
-	cloud := cloudconn.New(cloudconn.Options{Port: 27333, FrameOK: func() bool { return true }, Secrets: store})
+	cloud := cloudconn.New(cloudconn.Options{KnownHosts: new(string), Port: 27333, FrameOK: func() bool { return true }, Secrets: store})
 	h := cloudWebWithManager(t, cloud)
 	serve := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -358,7 +363,9 @@ func TestCloudConnectionRoutes(t *testing.T) {
 	if store[pw] != "" || store[sess] != "" || status()[0].(map[string]any)["state"] != "idle" {
 		t.Fatal("换连法应断开并清除会话和记住的密码")
 	}
-	cloudErrMsg(t, cloudReq(t, h, "POST", base+"/connect", "", false), 400)
+	if post("connect", "")["state"] != "needSSHPassword" {
+		t.Fatal("换成 SSH 后应要求输入 SSH 密码")
+	}
 	cloudData(t, cloudReq(t, h, "PUT", base, strings.Replace(create, remote.URL, other.URL, 1), false))
 	if post("connect", `{"password":"web-test-input"}`)["state"] != "connected" || len(store) != 2 {
 		t.Fatal("未存好两项凭据")
@@ -367,7 +374,91 @@ func TestCloudConnectionRoutes(t *testing.T) {
 	if len(store) != 0 || len(status()) != 0 {
 		t.Fatal("删除后残留凭据或状态")
 	}
-	for _, action := range []string{"connect", "cert", "entry", "leave", "disconnect"} {
-		cloudErrMsg(t, cloudReq(t, h, "POST", base+"/"+action, `{"fingerprint":"x"}`, false), 404)
+	for _, action := range []string{"connect", "cert", "hostkey", "token", "entry", "leave", "disconnect"} {
+		cloudErrMsg(t, cloudReq(t, h, "POST", base+"/"+action, `{"fingerprint":"x","hostKey":"x","line":"x"}`, false), 404)
+	}
+}
+
+func TestCloudSSHRoutes(t *testing.T) {
+	token := strings.Repeat("a7", 32)
+	remote := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/auth/me" || r.Header.Get("X-Token") != token {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		io.WriteString(w, `{"local":true}`)
+	}))
+	t.Cleanup(remote.Close)
+	line := remote.URL + "/next/#token=" + token
+	const phrase = "web-fixture-phrase"
+	key, signer := sshtest.MakeKey(t, ssh.KeyAlgoED25519)
+	peer := sshtest.New(t, sshtest.Options{
+		Password: sshtest.TestPassword, Key: signer.PublicKey(), Target: remote.Listener.Addr().String(),
+		Exec: func() sshtest.ExecResult { return sshtest.ExecResult{Code: 1, Stderr: "sudo unavailable"} },
+	})
+	store := cloudTestStore{}
+	m := cloudconn.New(cloudconn.Options{Port: 27333, KnownHosts: new(string), Secrets: store})
+	h := cloudWebWithManager(t, m)
+	const servers = "/api/cloud/servers"
+	in := map[string]any{
+		"name": "甲", "method": "ssh", "sshHost": "127.0.0.1", "sshPort": peer.Port(), "sshUser": "ops", "sshAuth": "password",
+	}
+	body, _ := json.Marshal(in)
+	id := cloudData(t, cloudReq(t, h, "POST", servers, string(body), false))["server"].(map[string]any)["id"].(string)
+	base := servers + "/" + id
+	post := func(path string, args map[string]any, code int) map[string]any {
+		t.Helper()
+		raw, _ := json.Marshal(args)
+		rec := cloudReq(t, h, "POST", path, string(raw), false)
+		if rec.Code != code || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s 的响应状态或缓存策略不符，HTTP %d", path, rec.Code)
+		}
+		for _, secret := range []string{sshtest.TestPassword, phrase, token, line, "/__entry/"} {
+			if strings.Contains(rec.Body.String(), secret) {
+				t.Fatal("连接响应或错误回显了凭据")
+			}
+		}
+		if code == http.StatusOK {
+			return cloudData(t, rec)
+		}
+		return nil
+	}
+	post(base+"/connect", map[string]any{"password": ""}, 400)
+	login := map[string]any{"id": "other", "sshPassword": sshtest.TestPassword, "remember": false}
+	s := post(base+"/connect", login, 200)
+	if s["id"] != id || s["state"] != "hostKeyUnknown" || s["seenHostKey"] != peer.HostKey() || peer.Auths.Load() != 0 {
+		t.Fatal("SSH 连接应按路径 id 等待核对主机密钥")
+	}
+	post(base+"/hostkey", map[string]any{"hostKey": "wrong"}, 400)
+	s = post(base+"/hostkey", map[string]any{"hostKey": s["seenHostKey"]}, 200)
+	if s["state"] != "needToken" || s["command"] != "sudo -u minedeck minedeck url" {
+		t.Fatal("确认后读不到令牌应提示贴本机地址")
+	}
+	post(base+"/token", map[string]any{"line": line + "-invalid"}, 400)
+	s = post(base+"/token", map[string]any{"line": line}, 200)
+	if s["state"] != "connected" || len(s) != 4 || store["cloud."+id+".token"] != line || store["cloud."+id+".sshpw"] != "" {
+		t.Fatal("应保存手贴的地址、遵守记住开关，并只返回状态")
+	}
+	post(base+"/token", map[string]any{"line": line}, 400)
+	if post(base+"/connect", login, 200)["state"] != "connected" || peer.Execs.Load() != 1 {
+		t.Fatal("再次连接应复用已保存的手贴令牌")
+	}
+
+	urlID := cloudData(t, cloudReq(t, h, "POST", servers, `{"name":"乙","method":"url","url":"`+remote.URL+`"}`, false))["server"].(map[string]any)["id"].(string)
+	for _, field := range []string{"sshPassword", "keyPassphrase"} {
+		post(servers+"/"+urlID+"/connect", map[string]any{field: ""}, 400)
+	}
+	if m.Status()[0].State != cloudconn.Connected {
+		t.Fatal("连法与参数不匹配不应断开当前连接")
+	}
+	in["sshAuth"], in["sshKeyPath"] = "key", sshtest.KeyFile(t, key, phrase)
+	body, _ = json.Marshal(in)
+	cloudData(t, cloudReq(t, h, "PUT", base, string(body), false))
+	if post(base+"/connect", map[string]any{}, 200)["state"] != "needKeyPassphrase" {
+		t.Fatal("加密私钥应要求口令")
+	}
+	s = post(base+"/connect", map[string]any{"keyPassphrase": phrase, "remember": true}, 200)
+	if s["state"] != "needToken" || store["cloud."+id+".keypass"] != phrase || store["cloud."+id+".token"] != "" {
+		t.Fatal("私钥口令应传到连接管理，变更认证方式须清除原令牌")
 	}
 }

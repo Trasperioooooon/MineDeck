@@ -77,7 +77,7 @@ jobs:
         run: go test ./... -count=1
       # 云服务器中转口手里有远端会话，并发出错不容易发现；作者的 Windows 机器上没有 C 编译器跑不了 -race，放在这里跑
       - name: go test -race（云服务器中转口）
-        run: go test -race ./internal/cloudrelay/... ./internal/cloudconn/... -count=1
+        run: go test -race ./internal/cloudrelay/... ./internal/cloudconn/... ./internal/cloudssh/... -count=1
 
   # 检查内置伙伴与音乐语音桥接模组 jar 与源码是否一致（需在 Linux 上跑 gradle / javac，不改动上面 windows / macos 两个任务）。
   embedded-jars:
