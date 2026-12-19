@@ -1,0 +1,195 @@
+// 设置 → 云服务器（2026-12，草图 design-system/redesign/settings-cloud.js）：分类可见性、列表、添加 / 编辑表单、删除。
+// 这一轮只测界面与仿真接口（凭据、连接、在线探测以后另测）。用例名都带「云服务器」，跑法：node tests/run.js 云服务器
+"use strict";
+
+// 表单里的格子（cloud.js 里打了 data-sc-f / data-sc-seg 标记）
+const fld = k => `[data-sc-f="${k}"]`;
+const fldIn = k => `${fld(k)} .k-field-in`;
+const segOpt = (seg, v) => `[data-sc-seg="${seg}"] .k-seg-opt[data-value="${v}"]`;
+const DLG = ".k-mask:not(.is-leave) .k-dlg";
+const OK = `${DLG} .k-dlg-acts [data-key="ok"]`;
+const CANCEL = `${DLG} .k-dlg-acts [data-key="cancel"]`;
+const cloudNavHidden = () => {
+  const b = document.querySelector('.st-nav-item[data-sec="cloud"]');
+  return !b || b.hidden;
+};
+
+module.exports = {
+  "云服务器：本机 Windows 窗口里这一类排在「手机远程管理」后面；Linux 和局域网设备看不到，直达地址回第一类": async t => {
+    // 本机 Windows 窗口：九类，cloud 紧跟 remote，直达地址留在本类
+    let page = await t.open("#/settings/cloud", { host: true });
+    await page.waitForSelector(".sc");
+    const nav = await page.evaluate(() => [...document.querySelectorAll(".st-nav-item")].filter(b => !b.hidden).map(b => b.dataset.sec));
+    t.eq(nav, ["tunnels", "download", "java", "storage", "ai", "remote", "cloud", "appearance", "about"], "本机窗口的分类顺序");
+    t.eq(await page.evaluate(() => location.hash), "#/settings/cloud", "直达地址应留在本类");
+
+    // Linux 无界面版：这一类不出现，直达 #/settings/cloud 回第一类
+    await t.state({ platform: "linux", headless: true });
+    page = await t.open("#/settings/cloud", { host: true });
+    await page.waitForSelector(".st-nav");
+    await t.until(() => page.evaluate(() => location.hash === "#/settings/tunnels"), "Linux 上直达地址应回第一类（内网穿透）");
+    t.ok(await page.evaluate(cloudNavHidden), "Linux 上不应出现云服务器这一类");
+
+    // 局域网设备打开：同样不出现、回第一类
+    await t.state({ platform: "windows", headless: false, local: false });
+    page = await t.open("#/settings/cloud");
+    await page.waitForSelector(".st-nav");
+    await t.until(() => page.evaluate(() => location.hash === "#/settings/tunnels"), "局域网设备上直达地址应回第一类（内网穿透）");
+    t.ok(await page.evaluate(cloudNavHidden), "局域网设备上不应出现云服务器这一类");
+  },
+
+  "云服务器：空态、添加一台网址的（公网 http:// 就地拦下、填错标红并聚焦、名称留空用主机名）": async t => {
+    await t.state({ cloudServers: [] });
+    const page = await t.open("#/settings/cloud", { host: true });
+    await page.waitForSelector(".sc-empty");
+    // 空态：栏正中一颗「添加云服务器」，不显示头部行
+    t.ok(await page.evaluate(() => document.querySelector(".sc-hd")?.hidden === true), "空态不应显示头部行");
+    t.ok((await page.textContent(".sc-empty")).includes("添加云服务器"), "空态应有一颗「添加云服务器」");
+
+    await page.click(".sc-empty .sc-add");
+    await page.waitForSelector(DLG);
+    t.eq(await page.textContent(`${DLG} .k-dlg-title`), "添加云服务器", "对话框标题");
+    // 地址还没填：保存键看着灰（aria-disabled），仍可点
+    t.eq(await page.getAttribute(OK, "aria-disabled"), "true", "地址没填时保存键应看着灰");
+
+    // 公网 http:// 就地拦下：标红、晃一下、光标落过去，对话框不关（保存键灰着仍可点，force 绕过 Playwright 对 aria-disabled 的拦）
+    await page.fill(fldIn("url"), "http://203.0.113.10:27333");
+    await page.click(OK, { force: true });
+    await t.until(() => page.evaluate(() => {
+      const f = document.querySelector('[data-sc-f="url"]');
+      return f?.classList.contains("is-bad") && f.querySelector(".k-field-lmsg")?.textContent.includes("https");
+    }), "公网 http:// 应就地拦下并说明须用 https");
+    t.ok(await page.evaluate(() => document.activeElement === document.querySelector('[data-sc-f="url"] .k-field-in')), "光标应落在第一处填错的格上");
+    t.ok(await page.evaluate(() => !!document.querySelector(".k-mask:not(.is-leave) .k-dlg")), "拦下时对话框不关");
+    t.eq(t.mock.state.cloudServers.length, 0, "拦下时不应存进后端");
+
+    // 局域网地址的 http:// 可以：红字跟着输入清掉
+    await page.fill(fldIn("url"), "http://192.168.1.20:27333");
+    await t.until(() => page.evaluate(() => !document.querySelector('[data-sc-f="url"]')?.classList.contains("is-bad")), "改成局域网地址后红字应清掉");
+
+    // 名称留空 -> 保存 -> 用地址里的主机名当名称
+    await page.click(OK);
+    await page.waitForSelector(".k-mask", { state: "detached" });
+    await page.waitForSelector(".sc-row");
+    t.eq(await page.textContent(".sc-row .sc-nm span"), "192.168.1.20", "名称留空应使用地址里的主机名");
+    t.eq(await page.textContent(".sc-row .sc-via"), "网址与访问密码", "连接方式显示");
+    t.eq(await page.textContent(".sc-row .sc-ad"), "http://192.168.1.20:27333", "地址显示");
+    t.eq(await page.textContent(".sc-n"), "1", "台数应为 1");
+    t.eq(t.mock.state.cloudServers.length, 1, "仿真后端应存上一台");
+    t.eq(t.mock.state.cloudServers[0].method, "url", "存的是网址连法");
+    t.eq(t.mock.state.cloudServers[0].name, "192.168.1.20", "后端存的名称是主机名");
+  },
+
+  "云服务器：添加一台 SSH 的（主机与用户必填标红聚焦、端口默认 22、.ppk 就地说明、名称留空用主机）": async t => {
+    await t.state({ cloudServers: [] });
+    const page = await t.open("#/settings/cloud", { host: true });
+    await page.waitForSelector(".sc-empty");
+    await page.click(".sc-empty .sc-add");
+    await page.waitForSelector(DLG);
+
+    // 切到「SSH 通道」：下面换成主机 / 端口 / 用户名 / 认证方式
+    await page.click(segOpt("via", "ssh"));
+    await page.waitForSelector(fldIn("host"));
+
+    // 主机、用户名都空着直接保存：第一处（主机）标红、光标落过去，对话框不关（灰键 force 点）
+    await page.click(OK, { force: true });
+    await t.until(() => page.evaluate(() => {
+      const f = document.querySelector('[data-sc-f="host"]');
+      return f?.classList.contains("is-bad") && f.querySelector(".k-field-lmsg")?.textContent.includes("请填写主机");
+    }), "主机必填应就地标红");
+    t.ok(await page.evaluate(() => document.activeElement === document.querySelector('[data-sc-f="host"] .k-field-in')), "光标应落在主机格上");
+    t.ok(await page.evaluate(() => !!document.querySelector(".k-mask:not(.is-leave) .k-dlg")), "填错时对话框不关");
+
+    // .ppk 结尾的密钥就地说明要先转换成 OpenSSH 格式
+    await page.fill(fldIn("host"), "198.51.100.24");
+    await page.fill(fldIn("user"), "ubuntu");
+    await page.fill(fldIn("key"), "C:\\Users\\you\\.ssh\\server.ppk");
+    await page.click(OK, { force: true });
+    await t.until(() => page.evaluate(() => {
+      const f = document.querySelector('[data-sc-f="key"]');
+      return f?.classList.contains("is-bad") && f.querySelector(".k-field-lmsg")?.textContent.includes("OpenSSH");
+    }), ".ppk 应就地说明要先转换成 OpenSSH 格式");
+
+    // 换成 OpenSSH 格式的密钥路径 -> 保存成功；端口没动，按默认 22 存
+    await page.fill(fldIn("key"), "C:\\Users\\you\\.ssh\\id_ed25519");
+    await page.click(OK);
+    await page.waitForSelector(".k-mask", { state: "detached" });
+    await page.waitForSelector(".sc-row");
+    t.eq(await page.textContent(".sc-row .sc-nm span"), "198.51.100.24", "名称留空应使用主机");
+    t.eq(await page.textContent(".sc-row .sc-via"), "SSH 通道", "连接方式显示");
+    t.eq(await page.textContent(".sc-row .sc-ad"), "ubuntu@198.51.100.24", "SSH 地址显示「用户@主机」，端口 22 不带");
+    const s = t.mock.state.cloudServers[0];
+    t.eq(s.method, "ssh", "存的是 SSH 连法");
+    t.eq(s.sshPort, 22, "SSH 端口默认 22");
+    t.eq(s.sshUser, "ubuntu", "用户名");
+    t.eq(s.sshAuth, "key", "认证方式默认密钥");
+    t.eq(s.sshKeyPath, "C:\\Users\\you\\.ssh\\id_ed25519", "私钥文件路径");
+  },
+
+  "云服务器：后端回 400 时中文说明显示在表单里、不关表单": async t => {
+    // 默认两台示例；添加一台与现有的重名
+    const page = await t.open("#/settings/cloud", { host: true });
+    await page.waitForSelector(".sc-row");
+    await page.click(".sc-hd .sc-add");
+    await page.waitForSelector(DLG);
+    await page.fill(fldIn("name"), "东京 VPS");
+    await page.fill(fldIn("url"), "https://198.51.100.99:27333");
+    t.allowErrors = true; // 这一下预期后端回 400（重名），浏览器会把 400 记成一条控制台报错
+    await page.click(OK);
+    await t.until(() => page.evaluate(() => {
+      const err = document.querySelector(".k-mask:not(.is-leave) .k-dlg-err");
+      return !!err && err.textContent.includes("已经有叫「东京 VPS」的云服务器了");
+    }), "后端 400 的中文说明应显示在表单里");
+    t.ok(await page.evaluate(() => !!document.querySelector(".k-mask:not(.is-leave) .k-dlg")), "400 时不关表单");
+    t.eq(t.mock.state.cloudServers.length, 2, "没存成，列表不变");
+
+    // 改名以后保存成功
+    await page.fill(fldIn("name"), "备用 VPS");
+    await page.click(OK);
+    await page.waitForSelector(".k-mask", { state: "detached" });
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".sc-row").length === 3), "改名后应保存成功、列表多一台");
+    t.eq(t.errors.filter(e => !e.includes("400")).length, 0, "除预期的 400 外不应有其他报错");
+  },
+
+  "云服务器：编辑与删除（确认框说清只删本机记录；取消不变，确认后列表少一台）": async t => {
+    // 默认两台示例：一台网址（a1b2c3d4）、一台 SSH（e5f6a7b8）
+    const page = await t.open("#/settings/cloud", { host: true });
+    await page.waitForSelector('.sc-row[data-id="a1b2c3d4"]');
+    t.eq(await page.$$eval(".sc-row", els => els.length), 2, "默认应有两台示例");
+
+    // 编辑第一台：表单带出原来的值，改名称后保存，行跟着更新
+    await page.click('.sc-row[data-id="a1b2c3d4"] .sc-more');
+    await page.waitForSelector(".k-menu .k-menu-it");
+    await page.click('.k-menu .k-menu-it:has-text("编辑…")');
+    await page.waitForSelector(DLG);
+    t.eq(await page.textContent(`${DLG} .k-dlg-title`), "编辑云服务器", "编辑对话框标题");
+    t.eq(await page.inputValue(fldIn("name")), "东京 VPS", "名称应带出原来的值");
+    t.eq(await page.inputValue(fldIn("url")), "https://203.0.113.10:27333", "地址应带出原来的值");
+    await page.fill(fldIn("name"), "东京 VPS（改）");
+    await page.click(OK);
+    await page.waitForSelector(".k-mask", { state: "detached" });
+    await t.until(() => page.evaluate(() => document.querySelector('.sc-row[data-id="a1b2c3d4"] .sc-nm span')?.textContent === "东京 VPS（改）"), "编辑后行应更新");
+    t.eq(t.mock.state.cloudServers[0].name, "东京 VPS（改）", "仿真后端应更新");
+
+    // 删除第二台：先点取消，列表不变
+    await page.click('.sc-row[data-id="e5f6a7b8"] .sc-more');
+    await page.waitForSelector(".k-menu .k-menu-it");
+    await page.click('.k-menu .k-menu-it:has-text("删除…")');
+    await page.waitForSelector(DLG);
+    t.ok((await page.textContent(`${DLG} .k-dlg-title`)).includes("杭州 VPS"), "确认框标题应带名称");
+    t.ok((await page.textContent(`${DLG} .k-dlg-body`)).includes("不动服务器上的 MineDeck"), "说明里应写清只删本机记录、不动服务器上的 MineDeck");
+    await page.click(CANCEL);
+    await page.waitForSelector(".k-mask", { state: "detached" });
+    t.eq(await page.$$eval(".sc-row", els => els.length), 2, "取消后列表不变");
+
+    // 再删一次，这次确认：列表少一台
+    await page.click('.sc-row[data-id="e5f6a7b8"] .sc-more');
+    await page.waitForSelector(".k-menu .k-menu-it");
+    await page.click('.k-menu .k-menu-it:has-text("删除…")');
+    await page.waitForSelector(DLG);
+    await page.click(OK);
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".sc-row").length === 1), "确认删除后列表应少一台");
+    t.eq(t.mock.state.cloudServers.length, 1, "仿真后端应少一台");
+    t.eq(await page.textContent(".sc-n"), "1", "台数应更新为 1");
+  },
+};
