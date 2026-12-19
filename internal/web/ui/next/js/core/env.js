@@ -1,18 +1,20 @@
-// 运行环境（前端结构第二节）：是不是窗口版、是不是本机、两套界面共用的东西在哪。
-// 窗口版的判断在 core/host.js 里（宿主的函数只在那里碰），这里转交。
+// 运行环境（前端结构第二节）：是不是窗口版、是不是嵌入模式、是不是本机、两套界面共用的东西在哪。
+// 窗口版和嵌入模式的判断都在 core/host.js 里（宿主的函数只在那里碰），这里转交。
 
 import { appInfo } from "./data.js";
-import { isWindow } from "./host.js";
+import { isEmbed, isWindow } from "./host.js";
 
 /**
  * 都是值（读属性，不带括号），免得一个是值、一个是函数，写成 if (env.isLocal) 恒为真：
- *   env.isWindow  窗口版（宿主注入了 hostWin… 那几个函数）；局域网的浏览器里是 false
+ *   env.isWindow  窗口版（宿主注入了 hostWin… 那几个函数，且是顶层页面）；局域网的浏览器里是 false
+ *   env.isEmbed   嵌入模式（地址带 embed=cloud 且不是顶层页面，装进本机窗口的框里）；只管版面，不参与鉴权
  *   env.isLocal   是不是本机：以 GET /api/app 的 local 为准；还没取到时，窗口版算本机，浏览器里先不算
  *   env.isLinux   MineDeck 跑在 Linux 上（GET /api/app 的 platform，同后端 runtime.GOOS）：启动脚本是 run.sh、路径举例放在数据目录下这类说法看它；
  *                 还没取到时算 false（照 Windows 的说法）
  */
 export const env = {
   get isWindow() { return isWindow; },
+  get isEmbed() { return isEmbed; },
   get isLocal() { return appInfo.value ? !!appInfo.value.local : isWindow; },
   get isLinux() { return !!appInfo.value && appInfo.value.platform === "linux"; },
 };

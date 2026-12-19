@@ -5,8 +5,19 @@
 import { api } from "./api.js";
 import { appInfo } from "./data.js";
 
-/** 窗口版：宿主注入了 hostWin… 那几个函数（同旧界面的判断）。别处经 core/env.js 的 env.isWindow 读，不直接碰 window.host…。 */
-export const isWindow = typeof window.hostWinClose === "function";
+/** 是不是顶层页面（没有装在别的页面的框里）。比较放在 try 里，出错按不是顶层算。 */
+const isTop = () => {
+  try { return window.self === window.top; } catch { return false; }
+};
+
+/** 窗口版：宿主注入了 hostWin… 那几个函数，并且是顶层页面（WebView2 会把宿主函数的包装注入进框里，框里不算窗口）。别处经 core/env.js 的 env.isWindow 读，不直接碰 window.host…。 */
+export const isWindow = typeof window.hostWinClose === "function" && isTop();
+
+/**
+ * 嵌入模式：地址查询串里 embed 等于 cloud，并且不是顶层页面（远端 MineDeck 装进本机窗口的框里，中转口的一次性入口最后 location.replace 到这儿）。
+ * 只管版面（藏掉自己的标题栏、按 1280×760 排、外链交给外层页面开），绝不参与任何鉴权或权限判断。页面加载时算一次。
+ */
+export const isEmbed = !isTop() && new URLSearchParams(location.search).get("embed") === "cloud";
 
 const call = (name, ...args) => {
   try { return typeof window[name] === "function" ? window[name](...args) : undefined; } catch { return undefined; }
@@ -73,6 +84,7 @@ export function guardDrops() {
 // ---- 外链交给系统默认浏览器（只在窗口版里）----
 // 不拦的话 WebView2 会用自带的小窗打开，用不了自己浏览器里的密码管理器、扩展和登录状态。主窗口也不许被带到别的网站去。
 // MineDeck 自己的地址（同源）和别的协议照旧。宿主那边再查一遍，只认 http / https。
+// 嵌入模式（框里）没有自己的窗口可开新窗口：外链发消息交给外层页面（本机窗口）打开，本机那边怎么接这条消息是另一份的事。
 
 let openFailed = () => {};
 /** 宿主在后台打开浏览器、打不开时（很少见）回头调的回调。main.js 交进来，弹提示是共用件那一批的事。 */
@@ -91,20 +103,28 @@ const hostOpen = url => {
   try { Promise.resolve(window.hostOpenURL(url)).catch(e => openFailed(e)); } catch (e) { openFailed(e); }
 };
 
-/** 用系统的浏览器打开一个外链：窗口版交给宿主，浏览器里开一个新标签页。 */
+/** 嵌入模式下把外链交给外层页面：postMessage 发给 parent。只发 http / https 的外站地址（照 externalURL 的检查）。 */
+const parentOpen = url => {
+  try { window.parent.postMessage({ type: "minedeck:open-url", url }, "*"); } catch { /* 外层页面没了就算了 */ }
+};
+
+/** 用系统的浏览器打开一个外链：窗口版交给宿主，嵌入模式交给外层页面，浏览器里开一个新标签页。 */
 export function openURL(url) {
   const ext = externalURL(url);
   if (!ext) return;
-  if (typeof window.hostOpenURL === "function") hostOpen(ext);
+  if (isEmbed) parentOpen(ext);
+  else if (typeof window.hostOpenURL === "function") hostOpen(ext);
   else window.open(ext, "_blank", "noopener,noreferrer");
 }
 
 /**
- * 窗口版里拦下界面上指向别的网站的链接（左键、带 Ctrl / Shift 的点、中键、键盘回车）和脚本里的 window.open，交给宿主打开。
- * main.js 启动时调一次。浏览器里（没有 hostOpenURL）什么都不做，链接照浏览器自己的规矩开。
+ * 窗口版里拦下界面上指向别的网站的链接（左键、带 Ctrl / Shift 的点、中键、键盘回车）和脚本里的 window.open，交给宿主打开；
+ * 嵌入模式里同样拦下，改成发消息交给外层页面打开。main.js 启动时调一次。
+ * 浏览器里（没有 hostOpenURL 且不在嵌入模式）什么都不做，链接照浏览器自己的规矩开。
  */
 export function handOffLinks() {
-  if (typeof window.hostOpenURL !== "function") return;
+  if (!isEmbed && typeof window.hostOpenURL !== "function") return;
+  const send = isEmbed ? parentOpen : hostOpen;
   const onLink = e => {
     // click 只接左键（在链接上按回车也算左键）；auxclick 只接中键
     if (e.defaultPrevented || e.button !== (e.type === "auxclick" ? 1 : 0)) return;
@@ -113,7 +133,7 @@ export function handOffLinks() {
     const url = href ? externalURL(href) : "";
     if (!url) return;
     e.preventDefault();
-    hostOpen(url);
+    send(url);
   };
   // 捕获阶段接：页面里别处 stopPropagation 也挡不住
   document.addEventListener("click", onLink, true);
@@ -122,7 +142,7 @@ export function handOffLinks() {
   window.open = function (url) {
     const ext = url == null ? "" : externalURL(String(url));
     if (!ext) return nativeOpen.apply(window, arguments);
-    hostOpen(ext);
+    send(ext);
     return null; // 没有窗口对象可给，同弹窗被浏览器拦下
   };
 }

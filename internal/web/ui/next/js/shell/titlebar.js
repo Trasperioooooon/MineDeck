@@ -1,6 +1,7 @@
 // 标题栏（MASTER 第 4.2 节，草图 home.html 的 .tb）：40 高、和页面同一张底，左边只有小图标，右边窗口三键。
 // 空白处按下拖动窗口、双击最大化，这两样和三键必须一直能用（MASTER 第 9 节第 3 条）。
 // 局域网的浏览器里没有宿主：同旧界面，只留左边的小图标，不画三键，也不拖。
+// 嵌入模式（装进本机窗口的框里）：远端自己的标题栏不画，连它占的高度一起让掉，页面其余部分照常。
 
 import { h } from "../core/dom.js";
 import { env, SHARED } from "../core/env.js";
@@ -8,6 +9,12 @@ import * as host from "../core/host.js";
 import { icon } from "../lib/icons.js";
 
 export function mountTitlebar(bar, { beforeClose } = {}) {
+  if (env.isEmbed) {
+    // 连高度一起让掉：--h-titlebar 归零，弹窗遮罩、提示这些「从标题栏下面盖起」的层就从框的顶边盖起
+    bar.remove();
+    document.documentElement.style.setProperty("--h-titlebar", "0px");
+    return;
+  }
   // 应用图标是逐尺寸画的像素画：按显示缩放取最接近的一张，最近邻放大（同旧界面）。不让拖（浏览器里按住会拖出图片的残影）
   const img = name => SHARED + "img/" + name;
   bar.append(h("img", {
