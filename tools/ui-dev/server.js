@@ -384,6 +384,11 @@ function newState(ui) {
       { id: "t2", name: "自建备用线", provider: "custom", running: false, autoStart: false, lastError: "login to the server failed: authorization failed. With auth = token, the token is incorrect",
         serverAddr: "frp.example.com", serverPort: 7000, remotePort: 25566, localPort: 25565, proto: "tcp", purpose: "game", hasCredential: true },
     ],
+    // 云服务器（设置 → 云服务器，Windows 版窗口用）：两台示例，一台网址、一台 SSH；地址用文档保留段，密钥路径的用户名是示例
+    cloudServers: [
+      { id: "a1b2c3d4", name: "东京 VPS", method: "url", url: "https://203.0.113.10:27333", rememberPassword: true },
+      { id: "e5f6a7b8", name: "杭州 VPS", method: "ssh", sshHost: "198.51.100.24", sshPort: 22, sshUser: "ubuntu", sshAuth: "key", sshKeyPath: "C:\\Users\\you\\.ssh\\id_ed25519", rememberPassword: true },
+    ],
     props: null,
     empty: false,
     taskStage: 2,
@@ -3546,6 +3551,78 @@ const acctPurpose = v => {
 };
 
 // 账户接口的入口：这次处理占住的平台（acctBegin 记进 held）在处理退出时放开，不管是怎么退出的
+// ---- 云服务器（设置 → 云服务器，Windows 版窗口用；同 internal/app/cloudservers.go 与 docs/设计与参考/API.md）----
+// 四个接口全部仅本机：局域网打开的设备回 403；Linux 无界面版上不可用回 400。数据全在内存里（state.cloudServers）。
+// 校验照后端最要紧的几条：名称去首尾空白后 1–40 个字符、不重名（不区分大小写，修改时不跟自己比）、method 只收 url / ssh、
+// 网址连法 url 必填、SSH 连法 sshHost 与 sshUser 必填、最多 32 台；找不到 id 回 404。
+const CLOUD_MAX = 32;
+const CLOUD_LINUX_MSG = "Linux 无界面版没有云服务器：它是 Windows 版窗口里用来管理 VPS 的";
+const CLOUD_LOCAL_MSG = "云服务器只能在开服电脑的 MineDeck 窗口里管理";
+
+// 校验输入、算出要存的那一条（不含 id）；返回 { v } 或 { err }（err 是回 400 的中文说明）
+function cloudValid(state, b, selfID) {
+  const name = String(b.name || "").trim();
+  if (!name || [...name].length > 40) return { err: "名称去掉首尾空白后要是 1 到 40 个字符" };
+  for (const s of state.cloudServers) {
+    if (s.id !== selfID && String(s.name).toLowerCase() === name.toLowerCase()) return { err: `已经有叫「${s.name}」的云服务器了，换个名称` };
+  }
+  const method = String(b.method || "");
+  if (method !== "url" && method !== "ssh") return { err: "连接方式只支持 url（网址加访问密码）或 ssh（SSH 通道）" };
+  const publicAddr = String(b.publicAddr || "").trim();
+  const extra = publicAddr ? { publicAddr } : {};
+  if (method === "url") {
+    const url = String(b.url || "").trim();
+    if (!url) return { err: "网址连法要填地址（minedeck setup 结束时打出来的那个）" };
+    return { v: { name, method, url: url.replace(/\/+$/, ""), ...extra } };
+  }
+  const sshHost = String(b.sshHost || "").trim();
+  if (!sshHost) return { err: "SSH 连法要填主机" };
+  const sshUser = String(b.sshUser || "").trim();
+  if (!sshUser) return { err: "SSH 连法要填用户名" };
+  const v = { name, method, sshHost, sshPort: Number(b.sshPort) || 22, sshUser, sshAuth: String(b.sshAuth || "key"), ...extra };
+  if (v.sshAuth === "key") v.sshKeyPath = String(b.sshKeyPath || "").trim();
+  return { v };
+}
+
+async function cloudHandler(state, req, res, p, m, seg) {
+  const auth = authOf(state, req);
+  if (!auth.local) return err(res, 403, CLOUD_LOCAL_MSG);
+  if (state.headless || state.platform === "linux") return err(res, 400, CLOUD_LINUX_MSG);
+  if (p === "/api/cloud/servers" && m === "GET") return ok(res, { servers: state.cloudServers });
+  if (p === "/api/cloud/servers" && m === "POST") {
+    const b = await readBody(req);
+    if (state.cloudServers.length >= CLOUD_MAX) return err(res, 400, `最多只能添加 ${CLOUD_MAX} 台云服务器`);
+    const { v, err: e } = cloudValid(state, b, "");
+    if (e) return err(res, 400, e);
+    let id;
+    do { id = crypto.randomBytes(4).toString("hex"); } while (state.cloudServers.some(s => s.id === id));
+    const server = { id, ...v, rememberPassword: b.rememberPassword !== false };
+    state.cloudServers = [...state.cloudServers, server];
+    return ok(res, { server });
+  }
+  if (p.startsWith("/api/cloud/servers/")) {
+    const id = seg[4] || "";
+    const idx = state.cloudServers.findIndex(s => s.id === id);
+    if (idx < 0) return err(res, 404, "没有这台云服务器");
+    if (m === "PUT") {
+      const b = await readBody(req);
+      const { v, err: e } = cloudValid(state, b, id);
+      if (e) return err(res, 400, e);
+      // rememberPassword 没传时保持原值（同后端）
+      const server = { id, ...v, rememberPassword: "rememberPassword" in b ? !!b.rememberPassword : state.cloudServers[idx].rememberPassword };
+      const next = [...state.cloudServers];
+      next[idx] = server;
+      state.cloudServers = next;
+      return ok(res, { server });
+    }
+    if (m === "DELETE") {
+      state.cloudServers = state.cloudServers.filter(s => s.id !== id);
+      return ok(res, { ok: true });
+    }
+  }
+  return err(res, 405, "Method Not Allowed");
+}
+
 async function accountsHandler(state, req, res, p, m, seg, portOf) {
   const held = [];
   try {
@@ -4103,6 +4180,7 @@ function handler(state, ui, portOf) {
       if ("tunnelsLoadFail" in b) state.tunnelsLoadFail = b.tunnelsLoadFail || ""; // "locked" | "corrupt" | ""（读出来了）
       if ("tunnelsSaveFail" in b) state.tunnelsSaveFail = !!b.tunnelsSaveFail; // true：tunnels.json 写不进去（新增、修改隧道、只删本机记录，以及穿透平台账户的新建、导入、连平台一起删）
       if (Array.isArray(b.tunnels)) state.tunnels = b.tunnels; // 整份换掉（空数组 = 一条隧道都没有，看空状态用）
+      if (Array.isArray(b.cloudServers)) state.cloudServers = b.cloudServers; // 云服务器列表整份换掉（空数组 = 一台都没有，看空状态用）
       if (b.tunnel) { const t = state.tunnels.find(x => x.id === b.tunnel.id); if (t) Object.assign(t, b.tunnel); }
       if (b.ai) { if (b.ai.reset) state.ai = newAIState(); const { reset, ...rest } = b.ai; Object.assign(state.ai, rest); }
       if (b.music) musicMockState(state, b.music); // 第五阶段
@@ -4424,6 +4502,7 @@ function handler(state, ui, portOf) {
       if (p.startsWith("/api/toolbox/")) return toolboxHandler(state, req, res, p, m); // 工具箱：皮肤包 + .mrpack 整合包导出
       // 穿透平台账户（连平台一起删的 DELETE /api/tunnels/{id}/with-platform 也在这里，先于下面 /api/tunnels 的几条）
       if (p === "/api/accounts" || p.startsWith("/api/accounts/") || (seg[2] === "tunnels" && seg[4] === "with-platform")) return accountsHandler(state, req, res, p, m, seg, portOf);
+      if (p === "/api/cloud/servers" || p.startsWith("/api/cloud/servers/")) return cloudHandler(state, req, res, p, m, seg); // 云服务器（设置 → 云服务器）
       if (p === "/api/cores") return ok(res, CORES);
       if (p === "/api/config" && m === "PUT") {
         const b = await readBody(req);

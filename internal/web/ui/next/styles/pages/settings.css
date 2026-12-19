@@ -2753,6 +2753,212 @@ html.sj-dragging * {
   color: var(--warning-text);
 }
 
+/* ================= 云服务器（.sc-*，草图 settings-cloud.css；只有列表与添加/编辑表单，凭据与连接以后另做） ================= */
+.sc {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.sc-col {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+  padding: var(--pad-col) var(--sp-20) var(--sp-20);
+  border-radius: var(--r-col);
+  background: var(--col);
+}
+.sc-hd {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  height: var(--h-btn);
+}
+.sc-lb {
+  height: 18px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sc-lb > span {
+  cursor: default;
+}
+.sc-n {
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  color: var(--faint);
+}
+.sc .sp {
+  flex: 1;
+}
+.sc-add {
+  flex: none;
+  gap: var(--sp-6);
+}
+.sc-add .ico {
+  width: 15px;
+  height: 15px;
+}
+/* 列表：细滚动条（attachVScroll 包一层 .k-scroll） */
+.sc-lw {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sc-lw > .k-scroll {
+  flex: 1;
+  min-height: 0;
+}
+.sc-list {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+}
+/* 一行一台：56 高、圆角 10；整行不点（免得点到行就连上一台），只在悬停时出底色 */
+.sc-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  height: var(--sp-56);
+  padding: 0 var(--sp-8) 0 var(--sp-10);
+  border-radius: var(--r-block);
+  overflow: hidden;
+  transition: background-color var(--dur-hover) var(--ease-std);
+}
+.sc-row:hover {
+  background: var(--hover);
+}
+.sc-ic {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-block);
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+}
+.sc-ic .ico {
+  width: 18px;
+  height: 18px;
+}
+.sc-tx {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.sc-nm {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+  font-size: var(--fs-title);
+  line-height: 20px;
+  font-weight: var(--fw-medium);
+}
+.sc-nm > span:first-child {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sc-ad {
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  line-height: 18px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sc-via {
+  flex: none;
+  width: 112px;
+  font-size: var(--fs-label);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sc-more {
+  flex: none;
+}
+/* 一台都没有：栏正中一颗主键 */
+.sc-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-14);
+  padding-bottom: var(--sp-40);
+}
+.sc-empty .sc-add {
+  height: var(--h-field);
+  padding: 0 var(--sp-20) 0 var(--sp-16);
+  border-radius: var(--r-bar);
+  font-size: var(--fs-title);
+}
+/* ---- 添加 / 编辑的表单（formDialog，600 宽） ---- */
+.sc-fml {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+}
+.sc-panes,
+.sc-pane,
+.sc-sub {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+}
+.sc-r2 {
+  display: flex;
+  gap: var(--sp-12);
+  align-items: flex-start;
+}
+.sc-r2 > * {
+  flex: 1;
+  min-width: 0;
+}
+.sc-r2 > .sc-narrow {
+  flex: none;
+  width: 120px;
+}
+.sc-fvia {
+  flex: none;
+  width: 268px;
+}
+/* 分段选那一格的小标题行（同 k-field-lb，红字写在右边不把下面的格往下推） */
+.sc-flb {
+  min-height: 18px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  margin-bottom: var(--gap-label);
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sc-flb > span:first-child {
+  cursor: default;
+}
 
 /* ================= AI（可选）（.sai-*） ================= */
 .sai {

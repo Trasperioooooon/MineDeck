@@ -3,6 +3,7 @@
 
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { env } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
 import { createSlider } from "../../kit/slide.js";
@@ -17,15 +18,22 @@ const SECS = [
   { id: "storage", label: "存储位置", ic: "folder", load: () => import("./storage.js") },
   { id: "ai", label: "AI（可选）", ic: "sparkle", load: () => import("./ai.js") },
   { id: "remote", label: "手机远程管理", ic: "phone", load: () => import("./remote.js") },
+  // 云服务器只在本机的 Windows 窗口里出现：非窗口版（含本机普通浏览器 / Mac 版）、非 Windows、Linux 无界面版、
+  // 局域网设备打开都不出现，直接输入 #/settings/cloud 也回到第一类（后端四个接口同样仅本机、Linux 无界面版上不可用）
+  { id: "cloud", label: "云服务器", ic: "cloud", load: () => import("./cloud.js"),
+    vis: () => env.isWindow && env.isLocal && !env.isLinux && !appInfo.value?.headless && (!appInfo.value?.platform || appInfo.value.platform === "windows") },
   { id: "appearance", label: "外观", ic: "palette", load: () => import("./appearance.js") },
   { id: "about", label: "关于与其他", ic: "info", load: () => import("./about.js") },
 ];
 
 const SEC_ALIAS = { startup: "about", notify: "about", downloads: "download" };
 
+const secVisible = s => typeof s.vis !== "function" || s.vis();
+
 function resolveSec(raw) {
   const id = Object.hasOwn(SEC_ALIAS, raw) ? SEC_ALIAS[raw] : raw;
-  return SECS.some(s => s.id === id) ? id : SECS[0].id;
+  const hit = SECS.find(s => s.id === id);
+  return hit && secVisible(hit) ? id : SECS[0].id;
 }
 
 function hasUpdateDot(info) {
@@ -57,6 +65,7 @@ export function mount(ctx) {
       type: "button",
       class: "st-nav-item" + (s.id === curSec ? " is-on" : ""),
       "data-sec": s.id,
+      hidden: !secVisible(s) || undefined,
       "aria-current": s.id === curSec ? "page" : undefined,
       onclick: () => {
         if (s.id === curSec) return;
@@ -79,6 +88,18 @@ export function mount(ctx) {
   };
   ctx.sub(appInfo, syncDot);
   if (appInfo.value) syncDot(appInfo.value);
+
+  // 分类的可见性跟着程序信息走（平台、是不是本机晚到时补上）：正在这么一类、它变得不可见了就回第一类
+  const syncVis = () => {
+    for (const s of SECS) {
+      const btn = navBtns.get(s.id);
+      if (btn) btn.hidden = !secVisible(s);
+    }
+    const cur = SECS.find(s => s.id === curSec);
+    if (cur && !secVisible(cur)) router.go("/settings/" + SECS[0].id, { replace: true });
+  };
+  ctx.sub(appInfo, syncVis);
+  syncVis();
 
   function setActiveNav(id, animate) {
     for (const [k, btn] of navBtns) {
