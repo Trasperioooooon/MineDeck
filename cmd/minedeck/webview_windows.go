@@ -47,6 +47,11 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 		return false
 	}
 	defer w.Destroy()
+	defer mainWebViewMessageGuard.Store(false)
+	// Bind 的脚本也会注入框内。首次导航前在宿主收消息的位置核对发送页的源。
+	if err := installWebViewMessageGuard(w, url); err != nil {
+		log.Println("WebView2 宿主消息来源过滤安装失败，保留库的默认行为，绑定调用没有来源检查：", err)
+	}
 	hwnd := uintptr(w.Window())
 	hostdlg.SetOwner(hwnd) // 「选择文件夹」挂在主窗口上：开着的时候主窗口点不动，也不会盖住它
 	defer hostdlg.SetOwner(0)
