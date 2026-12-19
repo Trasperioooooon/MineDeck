@@ -100,6 +100,13 @@ type Config struct {
 	// 上一层是用户自己的目录，里面别的文件夹没经用户点头不该出现在列表里。
 	InstanceDirs []string `json:"instanceDirs,omitempty"`
 
+	// CloudServers 「云服务器」列表：Windows 版窗口里登记的、要直接管理的装了 Linux 无界面版 MineDeck 的机器（VPS），
+	// 见 docs/计划/2026-12-15-云服务器连接-草图说明.md。只由 cloudservers.go 里的 AddCloudServer / UpdateCloudServer /
+	// DeleteCloudServer 写（读用 ListCloudServers），PUT /api/config（app.config.set）不收 cloudServers 这个键；
+	// 对外下发的配置副本里一律抹掉（publicConfig），界面读列表只走 cloud.servers.list。
+	// 访问密码、SSH 密码这些凭据不存在这里，以后按台加密进 secrets.json，键名用 CloudServer.ID。
+	CloudServers []CloudServer `json:"cloudServers,omitempty"`
+
 	// LauncherDirs 导入地图「从启动器中查找」额外添加的启动器根目录（如 HMCL / PCL 的 .minecraft 或 saves 目录，B3-11）。
 	// 仅本机生效，对外下发给非本机请求时抹去。
 	LauncherDirs []string `json:"launcherDirs,omitempty"`
