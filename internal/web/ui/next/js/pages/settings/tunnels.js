@@ -2,7 +2,7 @@
 // 上栏：OpenFrp、樱花穿透（natfrp）、自建 frps 三块平台账户卡 + OpenFrp OPENAPI 显眼注明条；
 // 下栏：全部隧道总览（平台筛选片、已绑定跳联机页、未绑定可启停 / 看日志 / 就地改名 / 绑定到服务器 / 删除）。
 
-import { isLeft } from "../../core/api.js";
+import { api as rawApi, isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
@@ -611,22 +611,22 @@ export function mount(ctx) {
     p.saving = true;
     paintPub();
     const promise = (async () => {
+      // 写请求不绑在这一页上：共用的程序信息要在写入真正成功以后再刷新（强制重取，不复用路上的旧请求），
+      // 和这一页还在不在无关。原来离开时 ctx.api 当场抛「已离开」，那时去刷可能早于写入、取回旧地址（Codex 12-19 复审两轮）。
+      const req = rawApi.put("/api/config", { publicHost: val });
+      req.then(() => appInfo.refresh(true)).catch(() => {});
       try {
-        const nextCfg = await ctx.api.put("/api/config", { publicHost: val });
+        const nextCfg = await ctx.wait(req);
         p.saving = false;
         p.host = nextCfg && typeof nextCfg.publicHost === "string" ? nextCfg.publicHost : val;
         p.h = p.host;
         paintPub();
-        // 存完了刷新程序信息，联机页上的「直连」跟着换
-        await appInfo.refresh().catch(() => {});
         return true;
       } catch (e) {
         p.saving = false;
         if (isLeft(e)) {
-          // 保存途中离开了这一页：请求可能已经存上，程序信息是各页共用的，照样取一次新的，
-          // 免得首页、联机页一直拿旧的公网地址（Codex 12-19 复审）
-          appInfo.refresh().catch(() => {});
-          paintPub();
+          // 保存途中离开了这一页：离开以后才失败的照全局的做法报出来（同 ctx.api 写请求的 failedAfterLeave）
+          req.catch(err => { if (!(err && err.needLogin)) toastErr("操作失败", err); });
           return false;
         }
         // 后端拒了（带了协议/端口/路径、或身份不够）就地报错，不弹提示

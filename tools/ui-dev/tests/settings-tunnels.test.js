@@ -366,6 +366,26 @@ module.exports = {
     t.eq(await page.inputValue('.stn-pub input[aria-label="公网地址"]'), "mc.example.com:25565", "草稿留着");
   },
 
+  "内网穿透设置·公网地址保存途中马上回首页：写入真正成功以后共用的程序信息才刷新，首页复制的是新地址": async t => {
+    // Codex 12-19 复审两轮：原来离开页面时当场就去刷程序信息，可能早于写入、取回旧地址，首页又不重取 /api/app
+    await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
+    const page = await t.open("#/settings/tunnels");
+    await page.waitForSelector(".stn-pub");
+    await page.route("**/api/config", async r => {
+      if (r.request().method() === "PUT") await new Promise(res => setTimeout(res, 1500)); // 慢网络：写请求晚 1.5 秒才到后端
+      return r.continue();
+    });
+    await page.fill('.stn-pub input[aria-label="公网地址"]', "mc.example.com");
+    await page.click('.stn-pub [data-a="pubsave"]');
+    await page.evaluate(() => { location.hash = "#/"; }); // 不等保存回来就走
+    await page.waitForSelector(".hm-hd");
+    await t.until(() => page.evaluate(() => {
+      const b = document.querySelector('.hm-lc[data-inst="机械动力整合包"] .hm-act-copy');
+      return !!(b && b.dataset.tip === "复制公网联机地址 mc.example.com:25566");
+    }), "写入成功后首页卡片应换成公网地址", 8000);
+    t.eq(t.mock.state.config.publicHost, "mc.example.com", "确实存进去了");
+  },
+
   "内网穿透设置·Windows 版没有「公网地址」一格": async t => {
     const page = await t.open("#/settings/tunnels");
     await page.waitForSelector(".stn");
