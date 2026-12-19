@@ -4205,6 +4205,20 @@ function handler(state, ui, portOf) {
     // 模拟窗口宿主做完一次 Windows 安全中心排除项的加入 / 撤销（宿主那边是 cmd/minedeck/defender_windows.go）：界面测试里注入的假
     // hostDefenderExclusion 记下动作和组，用例要它做完时调这里，拿回宿主交给 window.__mdDefenderDone 的结果对象。规矩见 defenderMockAction
     if (p === "/__mock/defender" && m === "POST") return ok(res, defenderMockAction(state, await readBody(req)));
+    // ---- 界面测试专用的外层页面（只在测试里用，正式后端没有）：GET /__test/frame?src=… 回一页 HTML，
+    // 里面套一个 1280×760 的 iframe 指向 src，外层页面把收到的 postMessage 按顺序记在 window.__msgs 里。
+    // 模拟「本机窗口把远端页面装进框里」用（见 tests/embed.test.js）；框的大小测试里再经外层页面改 style。
+    if (p === "/__test/frame" && m === "GET") {
+      const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+      const src = esc(u.searchParams.get("src") || "");
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      return res.end("<!doctype html>\n<meta charset=\"utf-8\">\n<title>__test 外层页面</title>\n" +
+        "<link rel=\"icon\" href=\"data:,\">\n" + // 空 favicon：免得浏览器去请求 /favicon.ico、404 进测试收集的控制台报错
+        "<body style=\"margin:0\">\n" +
+        `<iframe id="f" src="${src}" style="display:block;width:1280px;height:760px;border:0"></iframe>\n` +
+        "<script>window.__msgs=[];addEventListener(\"message\",function(e){window.__msgs.push(e.data);});</script>\n" +
+        "</body>\n");
+    }
     // ---- 静态 ----
     // 同 internal/web/server.go 挂 ui 的 http.FileServer（Go 的 net/http/fs.go serveFile）：
     //   文件夹回里面的 index.html；没有 index.html 的文件夹 Go 会列出里面的文件，这里也列（同 dirList 的样子）。
