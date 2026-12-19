@@ -317,7 +317,10 @@ module.exports = {
   "嵌入·带 addr 时联机页取本机给的地址：是「直连」且地址就是它；addr 不合格当没有；刷新后地址栏没了也还在": async t => {
     await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
     const inst = encodeURIComponent("机械动力整合包");
-    const { frame } = await openFramed(t, `/next/?embed=cloud&addr=mc.example.com#/inst/${inst}/net`);
+    // 从根地址进（中转口的一次性入口最后跳的就是「/?embed=cloud&addr=…」）：根页分流到新界面时要把 addr 一起带过去（12-19 Codex 复审补的）
+    const { frame } = await openFramed(t, `/?embed=cloud&addr=mc.example.com#/inst/${inst}/net`);
+    await t.until(() => frame.evaluate(() => location.pathname.startsWith("/next/")).catch(() => false), "根地址应分流到新界面", 8000);
+    t.eq(await frame.evaluate(() => location.search), "?embed=cloud&addr=mc.example.com", "分流时带上了 embed 和 addr，别的不带");
     await frame.waitForSelector(".nt-page .np-lan-split");
     t.eq(await frame.locator(".np-direct").count(), 1, "带 addr 时联机页是「直连」");
     t.eq(await frame.textContent(".np-direct .np-bigaddr-mono"), "mc.example.com:25566", "地址就是本机给的 addr");
@@ -335,8 +338,16 @@ module.exports = {
     t.eq(await frame.locator(".np-direct").count(), 1, "刷新后地址栏没了 addr 也还在（sessionStorage）");
     t.eq(await frame.textContent(".np-direct .np-bigaddr-mono"), "mc.example.com:25566", "地址还在");
 
-    // addr 不合格（带端口、带空格和 <）：当没有（每次开页都是全新上下文，sessionStorage 是空的）
-    for (const bad of ["mc.example.com:25565", "a b<c"]) {
+    // 判断函数的几处边界（Codex 12-19 复审）：末尾带根域点的本机名、IPv6 回环的别种写法不算公网；半截 IPv6 不算合法
+    const edge = await frame.evaluate(async () => {
+      const { isPublicHost } = await import("/next/js/core/public-host.js");
+      const { isIPv6 } = await import("/next/js/core/host.js");
+      return [isPublicHost("nas.local."), isPublicHost("localhost."), isPublicHost("::01"), isPublicHost("mc.example.com."), isIPv6("192.168.1.1::"), isIPv6("2001:db8::1")];
+    });
+    t.eq(edge, [false, false, false, true, false, true], "末尾带点、IPv6 回环别写法、半截 IPv6 的判断");
+
+    // addr 不合格（带端口、带空格和 <、前后带空白、半截 IPv6）：当没有（每次开页都是全新上下文，sessionStorage 是空的）
+    for (const bad of ["mc.example.com:25565", "a b<c", " mc.example.com", "192.168.1.1::"]) {
       const w = await openFramed(t, `/next/?embed=cloud&addr=${encodeURIComponent(bad)}#/inst/${inst}/net`);
       await w.frame.waitForSelector(".nt-page .np-lan-split");
       t.eq(await w.frame.locator(".np-direct").count(), 0, `addr=${JSON.stringify(bad)} 不合格，当没有`);

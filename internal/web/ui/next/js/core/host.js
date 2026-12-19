@@ -33,51 +33,35 @@ export function isIPv4(s) {
   return parts.every(p => /^\d{1,3}$/.test(p) && (p.length === 1 || p[0] !== "0") && Number(p) <= 255);
 }
 
-/** 是不是合法的 IPv6 地址（不带方括号、不带区域标识；支持 :: 压缩和末尾内嵌 IPv4）。 */
+/**
+ * 是不是合法的 IPv6 地址（不带方括号、不带区域标识）。交给浏览器的地址解析器判（它照标准严格解析，
+ * 「192.168.1.1::」这类半截写法会被拒），自己只先挡掉不该出现的字符。
+ */
 export function isIPv6(s) {
   const v = String(s ?? "");
-  if (!v || !/^[0-9a-fA-F:.]+$/.test(v)) return false;
-  const halves = v.split("::");
-  if (halves.length > 2) return false;
-  const count = part => {
-    if (!part) return 0;
-    const groups = part.split(":");
-    let n = 0;
-    for (let i = 0; i < groups.length; i++) {
-      const g = groups[i];
-      if (g.includes(".")) {
-        if (i !== groups.length - 1 || !isIPv4(g)) return -1; // 内嵌 IPv4 只能在最后一组
-        n += 2;
-      } else {
-        if (!/^[0-9a-fA-F]{1,4}$/.test(g)) return -1;
-        n += 1;
-      }
-    }
-    return n;
-  };
-  const left = count(halves[0]);
-  const right = halves.length === 2 ? count(halves[1]) : 0;
-  if (left < 0 || right < 0) return false;
-  const total = left + right;
-  return halves.length === 2 ? total < 8 : total === 8; // :: 至少压缩一组
+  if (!v.includes(":") || !/^[0-9a-fA-F:.]+$/.test(v)) return false;
+  try { new URL(`http://[${v}]/`); return true; } catch { return false; }
 }
 
-// 取地址栏里的 addr：合格的主机名原样收，IPv6 去掉方括号；没有或不合格就从 sessionStorage 取（也没有就空串）
+// addr 合不合格：由字母、数字、点、横线组成的主机名（最长 253，IPv4 也长这样），或者合法的 IPv6（方括号先去掉）。
+// 合格的给出不带方括号的值，不合格给空串。地址栏里的和 sessionStorage 里存的都过这一道。
+const cleanAddr = raw => {
+  const s = String(raw ?? "");
+  if (/^[A-Za-z0-9.-]{1,253}$/.test(s)) return s;
+  const v = s.startsWith("[") && s.endsWith("]") ? s.slice(1, -1) : s;
+  return isIPv6(v) ? v : "";
+};
+
+// 取地址栏里的 addr：合格的收下（不 trim，前后带空白的也当不合格）；没有或不合格就从 sessionStorage 取（同样再核一遍），也没有就空串
 const readEmbedAddr = () => {
   let raw = "";
   try { raw = new URLSearchParams(location.search).get("addr") || ""; } catch { raw = ""; }
-  const s = String(raw).trim();
-  let v = "";
-  if (/^[A-Za-z0-9.-]{1,253}$/.test(s)) v = s; // 主机名（IPv4 也长这样）
-  else {
-    const unbracketed = s.startsWith("[") && s.endsWith("]") ? s.slice(1, -1) : s;
-    if (isIPv4(unbracketed) || isIPv6(unbracketed)) v = unbracketed;
-  }
+  const v = cleanAddr(raw);
   if (v) {
     try { sessionStorage.setItem(EMBED_ADDR_KEY, v); } catch { /* 存不下就只用这一次 */ }
     return v;
   }
-  try { return sessionStorage.getItem(EMBED_ADDR_KEY) || ""; } catch { return ""; }
+  try { return cleanAddr(sessionStorage.getItem(EMBED_ADDR_KEY) || ""); } catch { return ""; }
 };
 
 /** 嵌入模式下本机给的连接地址（不带方括号；没有就空串）。只在 isEmbed 为真时读，别处恒为空串。 */

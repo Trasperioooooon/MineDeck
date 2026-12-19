@@ -811,6 +811,19 @@ module.exports = {
     t.eq(await page.getAttribute(".in-addr .k-btn-ico", "aria-label"), "复制公网联机地址", "页头复制键是「复制公网联机地址」");
   },
 
+  "联机页·Linux 无界面版设了公网地址、代理端还没启动过（端口不知道）：「直连」不写端口、不提示放行具体端口": async t => {
+    // Codex 12-19 复审：详情页给面板的端口在代理端第一次启动前是 25565 兜底，「直连」那块原来会写成 mc.example.com:25565、提示放行 TCP 25565
+    await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck", publicHost: "mc.example.com", inst: { name: "群组代理", connectPort: 0 } });
+    const page = await t.open(netUrl("群组代理"));
+    await page.waitForSelector(".nt-page .np-lan-split");
+    t.eq(await page.locator(".np-direct").count(), 1, "左边是「直连」");
+    t.eq(await page.textContent(".np-direct .np-bigaddr-mono"), "mc.example.com:", "端口不知道时地址不写端口");
+    t.ok((await page.textContent(".np-direct .np-bigaddr")).includes("端口启动后才知道"), "写明端口启动后才知道");
+    t.eq(await page.locator(".np-direct .np-bigaddr .k-btn-ico").count(), 0, "端口不知道时不给复制键");
+    const sg = await page.textContent(".np-direct .np-vps");
+    t.ok(sg.includes("放行游戏端口") && !/TCP \d/.test(sg), "安全组那句不写具体端口：" + sg);
+  },
+
   "联机页·Linux 无界面版没设公网地址（页面开在回环地址上）：照旧局域网那块，底下有去「设置 → 内网穿透」的淡字链接": async t => {
     await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
     const page = await t.open(netUrl("机械动力整合包"));

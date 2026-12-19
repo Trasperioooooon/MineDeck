@@ -124,6 +124,7 @@ function formatVlanTip(name) {
  *   lanIps?: string[], vlans?: Array<{name,ip}>, frps?: {addr,port,tokenSet}|null,
  *   lanBroadcast?: boolean, lanBroadcastHold?: string,
  *   via?: "lan"|"openfrp"|"natfrp", frpsOn?: boolean, remotePort?: string,
+ *   portKnown?: boolean,  // 端口是不是真知道（默认是）；只影响「直连」那块，见 st.portKnown
  *   currentNodeId?: number, swapMode?: boolean,
  *   renderBound?: (prov, state) => Node|null,
  *   hasBound?: (prov) => boolean,  // renderBound 会不会画出东西，不画；rerender() 靠它判断视图换没换，没给就照旧整块换
@@ -142,6 +143,9 @@ export function createNetPanel(opts = {}) {
     via: normVia(opts.via || "lan"),
     proxy: !!opts.proxy,
     port: Number(opts.port) || 25565,
+    // 端口是不是真知道（manage 模式下代理端第一次启动以前不知道，详情页传进来的 port 只是 25565 兜底）。
+    // 只给「直连」那块用：不知道时不写端口、不提示去安全组放行某个具体端口（Codex 12-19 复审）；局域网那块照旧
+    portKnown: opts.portKnown !== false,
     local: opts.local !== false,
     lanIps: Array.isArray(opts.lanIps) ? opts.lanIps.slice() : [],
     vlans: Array.isArray(opts.vlans) ? opts.vlans.slice() : [],
@@ -531,7 +535,7 @@ export function createNetPanel(opts = {}) {
       ),
     );
     if (pub.direct) {
-      lanPane = buildDirectPane(pub, portUnknown);
+      lanPane = buildDirectPane(pub, portUnknown || !st.portKnown);
     } else if (isHeadless()) {
       // Linux 无界面版但没取到公网地址：局域网那块照旧画，块底下加一行淡字，「设置 → 内网穿透」能点、跳到那一格（做法说明 12-19 第二节）
       const link = h("button", { type: "button", class: "k-link", text: "「设置 → 内网穿透」" });
@@ -1692,6 +1696,14 @@ export function createNetPanel(opts = {}) {
     getValue,
     getWhy,
     validate,
+    // 端口知不知道变了（代理端第一次启动后知道了）：只有「直连」那块看它，换一下左边
+    setPortKnown(known) {
+      if (destroyed) return;
+      const k = known !== false;
+      if (k === st.portKnown) return;
+      st.portKnown = k;
+      if (effectiveVia() === "lan" && publicHostInfo().direct) renderDetail(0, "y");
+    },
     setPort(port) {
       if (destroyed) return;
       const n = Number(port) || 25565;

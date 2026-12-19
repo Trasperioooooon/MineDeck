@@ -30,8 +30,14 @@
     catch (e) { carry = "#token=" + encodeURIComponent(t) + (location.hash.length > 1 ? "&to=" + encodeURIComponent(location.hash.slice(1)) : ""); }
   }
   // embed=cloud 要带着去：中转口把远端页面装进本机窗口的框里时入口最后跳「/?embed=cloud」，丢了这个参数新界面就进不了嵌入模式。
-  // 只认 embed=cloud 这一个值、只带这一个参数，别的查询参数仍然不带。
-  var embed = q.get("embed") === "cloud" ? "?embed=cloud" : "";
+  // 只认 embed=cloud 这一个值；嵌入时另带 addr（中转口给的这台云服务器的主机名，新界面联机页拿它显示公网地址，
+  // 只管显示，新界面 core/host.js 会再严格核一遍；12-19 Codex 复审查出这里原来把它丢了）。别的查询参数仍然不带。
+  var embed = "";
+  if (q.get("embed") === "cloud") {
+    embed = "?embed=cloud";
+    var addr = q.get("addr");
+    if (addr && /^[0-9A-Za-z.:\-\[\]]{1,255}$/.test(addr)) embed += "&addr=" + encodeURIComponent(addr);
+  }
   location.replace("/next/" + embed + (carry || location.hash));
 })();
 </script>

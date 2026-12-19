@@ -562,7 +562,8 @@ export function mount(ctx) {
   function paintPub() {
     const p = st.pub;
     const ro = !st.canManage;
-    pubHostIn.readOnly = ro;
+    // 保存途中锁住输入框：免得请求回来时把途中又打的字盖掉（Codex 12-19 复审）
+    pubHostIn.readOnly = ro || p.saving;
     pubHostIn.tabIndex = ro ? -1 : 0;
     pubHostWrap.classList.toggle("is-ro", ro);
     pubHostWrap.classList.toggle("is-bad", !!p.bad);
@@ -621,7 +622,13 @@ export function mount(ctx) {
         return true;
       } catch (e) {
         p.saving = false;
-        if (isLeft(e)) { paintPub(); return false; }
+        if (isLeft(e)) {
+          // 保存途中离开了这一页：请求可能已经存上，程序信息是各页共用的，照样取一次新的，
+          // 免得首页、联机页一直拿旧的公网地址（Codex 12-19 复审）
+          appInfo.refresh().catch(() => {});
+          paintPub();
+          return false;
+        }
         // 后端拒了（带了协议/端口/路径、或身份不够）就地报错，不弹提示
         p.bad = true;
         p.msg = (e && (e.hint || e.raw)) || "保存失败";

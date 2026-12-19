@@ -15,10 +15,17 @@ const unbracket = h => {
   return s.startsWith("[") && s.endsWith("]") ? s.slice(1, -1) : s;
 };
 
+// 判断用的写法：域名去掉末尾的根域点（「nas.local.」「localhost.」），IPv6 交给浏览器规范成最短写法（「::01」→「::1」）
+const canon = h => {
+  const s = unbracket(h).toLowerCase().replace(/\.$/, "");
+  if (!isIPv6(s)) return s;
+  try { return new URL(`http://[${s}]/`).hostname.slice(1, -1); } catch { return s; }
+};
+
 // 主机名是不是回环（localhost、127.x、::1）：地址栏是回环时不算「连接管理页时的地址」
 const isLoopbackName = h => {
-  const v = unbracket(h).toLowerCase();
-  return v === "localhost" || v === "::1" || v === "0:0:0:0:0:0:0:1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(v);
+  const v = canon(h);
+  return v === "localhost" || v === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(v);
 };
 
 /**
@@ -38,11 +45,11 @@ export function connectHost() {
  *   IPv6——不是 ::1、fc00::/7（唯一本地）、fe80::/10（链路本地），算公网。
  */
 export function isPublicHost(host) {
-  const s = unbracket(host);
+  const s = canon(host);
   if (!s) return false;
   if (isIPv6(s)) {
-    const low = s.toLowerCase();
-    if (low === "::1" || low === "0:0:0:0:0:0:0:1") return false;
+    const low = s;
+    if (low === "::1" || low === "::") return false;
     const first = low.startsWith("::") ? 0 : parseInt(low.split(":")[0], 16);
     if (first >= 0xfc00 && first <= 0xfdff) return false; // fc00::/7
     if (first >= 0xfe80 && first <= 0xfebf) return false; // fe80::/10

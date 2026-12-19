@@ -135,6 +135,7 @@ export async function mount(ctx, shell) {
   let frpsExtraEl = null;
   let frpsExtraSigNow = "";
   let lastPort = 0;
+  let lastPortKnown = true; // 代理端第一次启动以前不知道端口（gamePortOf 是 0），「直连」那块据此不写端口
   let lastLanB = true;
   let lastLanHold = "";
   let lastLocal = canManage;
@@ -1347,6 +1348,7 @@ export async function mount(ctx, shell) {
     const initBound = boundTunnelsOf(tunnels, inst.name);
     const initVia = initBound.game ? normProv(initBound.game.provider) : "lan";
     lastPort = gamePortOf() || 25565;
+    lastPortKnown = gamePortOf() > 0;
     lastLanB = inst.lanBroadcast !== false;
     lastLanHold = inst.lanBroadcastHold || "";
     lastLocal = canManage;
@@ -1355,6 +1357,7 @@ export async function mount(ctx, shell) {
       ctx,
       mode: "manage",
       port: lastPort,
+      portKnown: lastPortKnown,
       proxy: inst.kind === "proxy",
       local: canManage,
       lanIps,
@@ -1498,6 +1501,11 @@ export async function mount(ctx, shell) {
       if (nextPort !== lastPort) {
         lastPort = nextPort;
         panel.setPort(nextPort);
+      }
+      const nextPortKnown = gamePortOf() > 0;
+      if (nextPortKnown !== lastPortKnown) {
+        lastPortKnown = nextPortKnown;
+        panel.setPortKnown(nextPortKnown);
       }
       const nextLanB = inst.lanBroadcast !== false;
       const nextLanHold = inst.lanBroadcastHold || "";
