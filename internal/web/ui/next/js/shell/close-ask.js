@@ -64,6 +64,8 @@ export function openCloseAsk({ tray = true, running = 0 } = {}) {
     cancelKey: "cancel",
     backdropClose: true,
   });
+  // 关窗确认是窗口本身的事：正看着云服务器时也照常显示在最上面，不被推迟（见 shell/cloud.js）
+  if (dlg.api && dlg.api.mask) dlg.api.mask.classList.add("is-window");
 
   const focusSafe = () => {
     const btn = dlg.api.button(hasTray ? "tray" : "cancel") || dlg.api.button("cancel");
@@ -124,6 +126,7 @@ export function installCloseAsk({ confirmLeave } = {}) {
         const before = new Set(masks());
         const leave = confirmLeave();
         leaveMask = masks().find(m => !before.has(m)) || null;
+        if (leaveMask) leaveMask.classList.add("is-window"); // 关窗时的「有未保存的修改」同关窗确认，不被推迟
         if (leaveMask) host.closeAck();
         const ok = await leave;
         leaveMask = null;

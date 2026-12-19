@@ -8,6 +8,7 @@
 
 import { configure } from "./core/api.js";
 import { appInfo } from "./core/data.js";
+import { env } from "./core/env.js";
 import * as host from "./core/host.js";
 import { instant } from "./core/motion.js";
 import * as router from "./core/router.js";
@@ -15,6 +16,7 @@ import { installHold } from "./kit/hold.js";
 import { installTip } from "./kit/tip.js";
 import { toastErr } from "./kit/toast.js";
 import { needsAsk as needsDefenderAsk } from "./parts/defender.js";
+import { mountCloudShell } from "./shell/cloud.js";
 import { installCloseAsk } from "./shell/close-ask.js";
 import { mountDock } from "./shell/dock.js";
 import { askLeave } from "./shell/guard.js";
@@ -68,8 +70,14 @@ installHold();
 
 const pages = document.getElementById("pages");
 mountScale();
+// 云服务器外壳的样式（切换胶囊、框、状态卡）：只在窗口版里用得上，局域网的浏览器不加载
+if (env.isWindow) router.loadStyles(["parts/cloud-shell.css"]).catch(reportError);
+// 云服务器外壳（标题栏切换胶囊、标题栏下面的框与状态卡）：只在本机 Windows 窗口且登记了云服务器时才显示，
+// 否则标题栏和现在完全一样。页面经 ctx.shell.cloud 调它（设置里每行的「连接 / 切换」键）
+const cloud = mountCloudShell({ pages });
 mountTitlebar(document.getElementById("titlebar"), {
   beforeClose: () => (appInfo.value?.config?.minimizeToTray ? true : router.confirmLeave()),
+  afterLogo: bar => cloud.mountPill(bar),
 });
 // 启动画面（窗口版冷启动）：先挂上第一帧（--bg 底色和第一行方块）再调 host.ready()，避免窗口现身时先闪空页面
 mountSplash(document.getElementById("splash"), { pages });
@@ -84,6 +92,7 @@ function startApp() {
     wnav: document.getElementById("wnav"),
     pages,
   });
+  shell.cloud = cloud; // 页面经 ctx.shell.cloud 切云服务器（设置 → 云服务器每行的「连接 / 切换」键）
   // AI 助手抽屉（阶段 6）：浮在页面上、跨路由常驻，不是地址。跟胶囊一起装，所以引导页没走完（没同意协议）时不装；
   // 按需加载，模块到了才挂，不挡路由起步；加载失败和挂的时候抛的错都报出来
   import("./shell/assistant.js").then(m => m.mountAssistant(shell)).catch(reportError);

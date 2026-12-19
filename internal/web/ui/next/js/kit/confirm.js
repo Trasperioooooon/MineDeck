@@ -228,6 +228,7 @@ export function openModal(opts = {}) {
   // Esc 只关最上面这一层；Tab 焦点关在当前顶层弹窗里循环
   const onKeyDown = e => {
     if (closing || stack[stack.length - 1] !== entry) return;
+    if (mask.inert) return; // 被推迟的框（看着云服务器时本机弹的，见 shell/cloud.js）不接按键，免得 Tab、Esc 落到它身上
     if (e.isComposing || e.keyCode === 229) return; // 输入法正在组字：Esc 是取消候选字，不是关弹窗
     if (e.key === "Escape") {
       // 忙着或者这个框不让 Esc 关（登录框这类没有取消键的）：照样吞掉，不让它落到下面那一层
