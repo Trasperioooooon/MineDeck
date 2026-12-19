@@ -10,8 +10,8 @@
 // 保存走 POST /api/cloud/servers（编辑走 PUT /api/cloud/servers/{id}）。填错时保存键看着灰、仍可点，
 // 点了第一处填错的标红、晃一下、光标落过去；后端回 400 时把它的中文说明显示在表单里，不关表单。
 // 删除用共用确认框（危险键），说明只删本机记的连接信息、不动服务器上的 MineDeck；删后行淡出收起（遵守「减少动态」）。
-// 这一轮不含：访问密码、SSH 密码、密钥口令等凭据输入框和「记住密码」开关、「MineDeck 端口」、「保存并连接」、
-// 每行的「连接 / 切换」、在线探测——后端还没做，界面上也不留空壳。
+// 每行右边还有一颗「连接」键（后端报这台连着时叫「切换」）：点它走外壳（js/shell/cloud.js）的切台流程，
+// 标题栏下面整块换成那台云服务器的界面；连接状态经 GET /api/cloud/conn 取，进这页时同步一次。
 
 import { isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
@@ -115,7 +115,7 @@ function addrOf(s) {
 
 export function mount(ctx) {
   let alive = true;
-  const st = { list: [] };
+  const st = { list: [], conn: new Map() }; // conn：id → 最近一次 GET /api/cloud/conn 同步到的单台状态
   const rowEls = new Map();
   const openDlgs = new Set();
   function trackDlg(p) {
@@ -154,7 +154,16 @@ export function mount(ctx) {
   ctx.el.replaceChildren(root);
   const vscroll = attachVScroll(listEl, { fade: true });
 
+  // 「连接 / 切换」键的字：后端报这台连着（connected）时叫「切换」，否则「连接」
+  const connLabel = id => ((st.conn.get(id) || {}).state === "connected" ? "切换" : "连接");
+
   function rowEl(s) {
+    const connBtn = h("button", {
+      type: "button",
+      class: "k-btn k-btn-sm sc-conn",
+      text: connLabel(s.id),
+      onclick: () => ctx.run(() => connectServer(s)),
+    });
     const moreBtn = h("button", {
       type: "button",
       class: "k-btn-ico sc-more",
@@ -172,10 +181,27 @@ export function mount(ctx) {
         h("div", { class: "sc-ad", text: addrOf(s) }),
       ),
       h("span", { class: "sc-via", text: VIA[s.method] || s.method || "" }),
+      connBtn,
       moreBtn,
     );
     rowEls.set(s.id, el);
     return el;
+  }
+
+  // 点「连接 / 切换」：走外壳的切台流程，标题栏下面整块换成那台云服务器的界面（本机这页藏起来不销毁）
+  async function connectServer(s) {
+    const cloud = ctx.shell && ctx.shell.cloud;
+    if (!cloud || typeof cloud.open !== "function") return;
+    closeMenu({ instant: true });
+    cloud.open(s.id);
+  }
+
+  // 连接状态变了以后只换键上的字，不重画整行
+  function paintConnLabels() {
+    for (const [id, row] of rowEls) {
+      const b = row.querySelector(".sc-conn");
+      if (b) b.textContent = connLabel(id);
+    }
   }
 
   function paint() {
@@ -196,6 +222,22 @@ export function mount(ctx) {
     if (!alive) return;
     st.list = Array.isArray(r && r.servers) ? r.servers : [];
     paint();
+    refreshConn();
+    // 列表变了（添加、编辑、删除）也通知外壳，标题栏胶囊的菜单跟着更新
+    const cloud = ctx.shell && ctx.shell.cloud;
+    if (cloud && typeof cloud.refresh === "function") cloud.refresh();
+  }
+
+  // 连接状态单独取一次：失败不挡列表（外壳轮询会再同步）
+  async function refreshConn() {
+    try {
+      const c = await ctx.api.get("/api/cloud/conn");
+      if (!alive) return;
+      st.conn = new Map((Array.isArray(c && c.states) ? c.states : []).map(x => [x.id, x]));
+      paintConnLabels();
+    } catch (e) {
+      if (!isLeft(e)) { /*稍后再同步*/ }
+    }
   }
 
   // ---- 「···」菜单：编辑…、删除… ----

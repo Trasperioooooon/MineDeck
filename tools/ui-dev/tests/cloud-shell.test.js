@@ -1,0 +1,348 @@
+// 云服务器外壳（标题栏切换胶囊、标题栏下面的框与连接状态卡，js/shell/cloud.js；草图 design-system/redesign/cloud.js）：
+// 胶囊的出现条件、切台流程与各状态卡、连上以后的框与 sandbox、本机页面藏起来不销毁、框里 minedeck:open-url 消息、
+// 切回本机与 leave、状态轮询、设置里每行的「连接 / 切换」键。仿真接口见 server.js 的 cloudHandler 那一段。
+// 用例名都带「云服务器外壳」，跑法：node tests/run.js 云服务器外壳
+"use strict";
+
+const ready = page => page.waitForSelector("#pages > .pg", { state: "attached" });
+
+// 两台示例（同 server.js 的初始数据）
+const SERVERS = [
+  { id: "a1b2c3d4", name: "东京 VPS", method: "url", url: "https://203.0.113.10:27333", rememberPassword: true },
+  { id: "e5f6a7b8", name: "杭州 VPS", method: "ssh", sshHost: "198.51.100.24", sshPort: 22, sshUser: "ubuntu", sshAuth: "key", sshKeyPath: "C:\\Users\\you\\.ssh\\id_ed25519", rememberPassword: true },
+];
+const TOKYO = "a1b2c3d4";
+
+// 指纹展示：大写、两位一组冒号分隔、分两行（同 cloud.js 的 fmtFingerprint）
+const fmtFP = fp => {
+  const groups = fp.toUpperCase().match(/../g) || [];
+  const half = Math.ceil(groups.length / 2);
+  return groups.slice(0, half).join(":") + (groups.length > half ? "\n" + groups.slice(half).join(":") : "");
+};
+
+const pillVisible = page => page.evaluate(() => {
+  const p = document.querySelector(".cs-pill");
+  return !!p && !p.hidden;
+});
+const pillName = page => page.evaluate(() => document.querySelector(".cs-pill .cs-pill-nm")?.textContent || "");
+const overlayHidden = page => page.evaluate(() => {
+  const o = document.querySelector(".cs-overlay");
+  return !o || o.hidden;
+});
+const cardTitle = page => page.evaluate(() => document.querySelector(".cs-card-title")?.textContent || "");
+
+// 点胶囊、在菜单里挑一项（"本机" 或服务器名）
+async function pickFromMenu(page, name) {
+  await page.click(".cs-pill");
+  await page.waitForSelector(".cs-menu");
+  await page.click(`.cs-menu .cs-mi:has-text("${name}")`);
+}
+
+// 开窗口版页面、等胶囊出现
+async function openWithPill(t, hash = "#/", o = {}) {
+  const page = await t.open(hash, { host: true, ...o });
+  await ready(page);
+  await t.until(() => pillVisible(page), "胶囊出现", 5000);
+  return page;
+}
+
+module.exports = {
+  "云服务器外壳：没登记云服务器时没有胶囊；Linux、局域网设备和普通浏览器上也没有": async t => {
+    // 一台都没登记：标题栏和现在完全一样
+    await t.state({ cloudServers: [] });
+    let page = await t.open("#/", { host: true });
+    await ready(page);
+    await page.waitForTimeout(400); // 等程序信息与列表请求落定
+    t.ok(await page.evaluate(() => { const p = document.querySelector(".cs-pill"); return !p || p.hidden; }), "一台都没登记时不应出现胶囊");
+
+    // Linux 无界面版（即使模拟窗口宿主）：不出现，也不该去请求接口（400 会进控制台报错，最后统一检查）
+    await t.state({ cloudServers: SERVERS, platform: "linux", headless: true });
+    page = await t.open("#/", { host: true });
+    await ready(page);
+    await page.waitForTimeout(400);
+    t.ok(await page.evaluate(() => { const p = document.querySelector(".cs-pill"); return !p || p.hidden; }), "Linux 上不应出现胶囊");
+
+    // 局域网设备打开（local: false）：不出现
+    await t.state({ platform: "windows", headless: false, local: false });
+    page = await t.open("#/", { host: true });
+    await ready(page);
+    await page.waitForTimeout(400);
+    t.ok(await page.evaluate(() => { const p = document.querySelector(".cs-pill"); return !p || p.hidden; }), "局域网设备上不应出现胶囊");
+
+    // 本机普通浏览器（没有窗口宿主）：不出现
+    await t.state({ local: true });
+    page = await t.open("#/");
+    await ready(page);
+    await page.waitForTimeout(400);
+    t.ok(await page.evaluate(() => !document.querySelector(".cs-pill")), "普通浏览器里不应出现胶囊");
+  },
+
+  "云服务器外壳：胶囊与菜单（本机、各台带状态点、管理云服务器…）；证书核对卡指纹分组显示、信任后连上装框": async t => {
+    const FP = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    await t.state({ cloudConn: { [TOKYO]: { connect: "certUnknown", seenFingerprint: FP } } });
+    const page = await openWithPill(t);
+
+    // 本机时胶囊是淡字「本机」
+    t.eq(await pillName(page), "本机", "本机时胶囊显示「本机」");
+    t.ok(await page.evaluate(() => !document.querySelector(".cs-pill").classList.contains("cs-remote")), "本机时不是强调色浅底");
+
+    // 点开菜单：本机、每台云服务器、管理云服务器…
+    await page.click(".cs-pill");
+    await page.waitForSelector(".cs-menu");
+    const items = await page.$$eval(".cs-menu .cs-mi .cs-mi-n", els => els.map(e => e.textContent));
+    t.eq(items, ["本机", "东京 VPS", "杭州 VPS", "管理云服务器…"], "菜单项");
+    t.eq(await page.$$eval(".cs-menu .cs-dot", els => els.length), 2, "每台云服务器带状态小点");
+    await page.keyboard.press("Escape");
+    await t.until(() => page.evaluate(() => !document.querySelector(".cs-menu")), "Esc 收起菜单");
+
+    // 切到东京 VPS：证书核对卡
+    await pickFromMenu(page, "东京 VPS");
+    await t.until(async () => (await cardTitle(page)) === "核对「东京 VPS」的证书", "证书核对卡出现");
+    // 指纹：大写、两位一组冒号分隔、分两行
+    t.eq(await page.textContent(".cs-card .cs-code"), fmtFP(FP), "指纹按大写两位一组冒号分隔、分两行显示");
+    // 胶囊换成这台的样子
+    t.eq(await pillName(page), "东京 VPS", "胶囊显示现在管的是哪台");
+    t.ok(await page.evaluate(() => document.querySelector(".cs-pill").classList.contains("cs-remote")), "换到云服务器以后是强调色浅底");
+
+    // 信任并连接 → 连上 → 标题栏下面铺框
+    await page.click('.cs-card-acts .k-btn:has-text("信任并连接")');
+    await page.waitForSelector(".cs-iframe");
+    const f = await page.evaluate(() => {
+      const el = document.querySelector(".cs-iframe");
+      return { sandbox: el.getAttribute("sandbox"), src: el.getAttribute("src") };
+    });
+    t.eq(f.sandbox, "allow-scripts allow-same-origin allow-forms allow-downloads", "框带 sandbox，不给顶层跳转和弹窗");
+    t.ok(f.src.includes("/__test/cloud-entry"), "框的 src 是 entry 给的一次性地址");
+    t.ok(await page.evaluate(() => document.querySelector(".cs-card-layer").hidden), "连上以后状态卡收起");
+    // cert 传的是原样的 seenFingerprint（不传展示用的分组格式）
+    const certOp = t.mock.state.cloudOps.find(o => o.op === "cert");
+    t.eq(certOp && certOp.fingerprint, FP, "cert 传原样的 seenFingerprint");
+
+    // 本机页面还在，只是藏起来（不销毁）
+    const local = await page.evaluate(() => ({
+      on: document.body.classList.contains("cs-on"),
+      vis: getComputedStyle(document.getElementById("pages")).visibility,
+      pg: document.querySelectorAll("#pages > .pg").length,
+      inert: document.getElementById("pages").inert,
+    }));
+    t.eq([local.on, local.vis, local.pg > 0, local.inert], [true, "hidden", true, true], "本机页面藏起来但不销毁");
+  },
+
+  "云服务器外壳：证书变了卡并列显示新旧指纹、「仍然信任」是危险键、默认焦点在「切回本机」": async t => {
+    const OLD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const NEW = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    await t.state({ cloudConn: { [TOKYO]: { connect: "certChanged", savedFingerprint: OLD, seenFingerprint: NEW } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "东京 VPS");
+    await t.until(async () => (await cardTitle(page)) === "「东京 VPS」的证书已变更", "证书变了卡出现");
+
+    const codes = await page.$$eval(".cs-card .cs-code", els => els.map(e => e.textContent));
+    t.eq(codes, [fmtFP(OLD), fmtFP(NEW)], "并列显示上次记录和本次的指纹");
+    const labels = await page.$$eval(".cs-card .cs-lb", els => els.map(e => e.textContent));
+    t.ok(labels.includes("上次记录") && labels.includes("本次"), "两个指纹各有小标题");
+
+    // 「仍然信任」是危险键；默认不信任：焦点落在「切回本机」
+    const dgr = await page.evaluate(() => {
+      const b = [...document.querySelectorAll(".cs-card-acts .k-btn")].find(x => x.textContent === "仍然信任");
+      return b ? b.className : "";
+    });
+    t.ok(dgr.includes("k-btn-dgr"), "「仍然信任」是危险键");
+    t.eq(await page.evaluate(() => document.activeElement && document.activeElement.textContent), "切回本机", "默认焦点落在「切回本机」");
+
+    // 点「仍然信任」→ 连上装框
+    await page.click('.cs-card-acts .k-btn:has-text("仍然信任")');
+    await page.waitForSelector(".cs-iframe");
+    t.eq(t.mock.state.cloudOps.filter(o => o.op === "cert").length, 1, "调了一次 cert");
+  },
+
+  "云服务器外壳：密码卡（记住开关默认取 rememberPassword）、空密码拦下、密码错提示、输对连上": async t => {
+    await t.state({
+      cloudServers: [{ id: TOKYO, name: "东京 VPS", method: "url", url: "https://203.0.113.10:27333", rememberPassword: false }],
+      cloudConn: { [TOKYO]: { password: "pw-correct-123" } },
+    });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "东京 VPS");
+    await t.until(async () => (await cardTitle(page)) === "登录「东京 VPS」", "密码卡出现");
+
+    // 记住访问密码开关默认取这台的 rememberPassword（这里是 false → 关着）
+    t.eq(await page.getAttribute(".cs-card .k-sw", "aria-checked"), "false", "记住开关默认取这台的 rememberPassword");
+
+    // 切台流程自己已经发过一次 connect（正是它拿到 needPassword 的）；空密码点「连接」应被拦下，不再发请求
+    const connectsBefore = t.mock.state.cloudOps.filter(o => o.op === "connect").length;
+    t.eq(connectsBefore, 1, "切台流程发过一次 connect");
+    await page.click('.cs-card-acts .k-btn:has-text("连接")', { force: true });
+    await page.waitForTimeout(250);
+    t.eq(t.mock.state.cloudOps.filter(o => o.op === "connect").length, connectsBefore, "密码为空时不发连接请求");
+
+    // 输错密码 → badPassword：框下说清密码不对
+    await page.fill(".cs-card .cs-in", "wrong-pw");
+    await page.click('.cs-card-acts .k-btn:has-text("连接")');
+    await t.until(() => page.evaluate(() => (document.querySelector(".cs-msg") || {}).textContent.includes("不正确")), "密码错的提示出现");
+    const ops1 = t.mock.state.cloudOps.filter(o => o.op === "connect");
+    t.eq(ops1.length, connectsBefore + 1, "输错密码发了一次连接请求");
+    t.eq(ops1[ops1.length - 1].hasPassword, true, "请求带了密码");
+
+    // 输对密码、打开「记住访问密码」→ 连上装框，请求带上 remember
+    await page.fill(".cs-card .cs-in", "pw-correct-123");
+    await page.click(".cs-card .k-sw");
+    t.eq(await page.getAttribute(".cs-card .k-sw", "aria-checked"), "true", "开关打开");
+    await page.click('.cs-card-acts .k-btn:has-text("连接")');
+    await page.waitForSelector(".cs-iframe");
+    const ops2 = t.mock.state.cloudOps.filter(o => o.op === "connect");
+    t.eq(ops2.length, connectsBefore + 2, "输对密码又发了一次连接请求");
+    t.eq(ops2[ops2.length - 1].remember, true, "连接请求带上 remember 开关");
+  },
+
+  "云服务器外壳：限流倒计时期间连接键不可点，倒计时结束后可用": async t => {
+    await t.state({ cloudConn: { [TOKYO]: { connect: "rateLimited", retryAfter: 2 } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "东京 VPS");
+    await t.until(async () => (await cardTitle(page)) === "登录尝试过多", "限流卡出现");
+
+    const r1 = await page.evaluate(() => {
+      const b = [...document.querySelectorAll(".cs-card-acts .k-btn")].find(x => x.textContent === "重试");
+      return { disabled: b && b.disabled, count: (document.querySelector(".cs-count-num") || {}).textContent || "" };
+    });
+    t.eq(r1.disabled, true, "倒计时期间重试键不可点");
+    t.ok(/^\d+:\d{2}$/.test(r1.count), `倒计时显示 mm:ss（实际 ${r1.count}）`);
+
+    // 倒计时没走完时点也不行（disabled 的键点不出事件）
+    await page.click('.cs-card-acts .k-btn:has-text("重试")', { force: true }).catch(() => {});
+    await page.waitForTimeout(200);
+    t.eq(t.mock.state.cloudOps.filter(o => o.op === "connect").length, 1, "倒计时期间点重试不发请求（只有最初那次 connect）");
+
+    // 倒计时结束（2 秒）后键可用
+    await t.until(() => page.evaluate(() => {
+      const b = [...document.querySelectorAll(".cs-card-acts .k-btn")].find(x => x.textContent === "重试");
+      return !!b && !b.disabled;
+    }), "倒计时结束后重试键可用", 8000);
+  },
+
+  "云服务器外壳：版本太老卡；连不上卡显示 message、重试与「编辑…」（去设置）": async t => {
+    await t.state({ cloudConn: { [TOKYO]: { connect: "tooOld", message: "服务器上的 MineDeck 版本过旧，请先更新" } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "东京 VPS");
+    await t.until(async () => (await cardTitle(page)).includes("版本太老"), "版本太老卡出现");
+    t.ok((await page.textContent(".cs-card-body")).includes("服务器上的 MineDeck 版本过旧，请先更新"), "显示说明文字");
+
+    // 换成连不上：点「重试」走一次 connect
+    await t.state({ cloudConn: { [TOKYO]: { connect: "unreachable", message: "dial tcp 203.0.113.10:27333: i/o timeout" } } });
+    await page.click('.cs-card-acts .k-btn:has-text("重试")');
+    await t.until(async () => (await cardTitle(page)) === "无法连接到「东京 VPS」", "连不上的卡出现");
+    t.ok((await page.textContent(".cs-err")).includes("dial tcp 203.0.113.10:27333: i/o timeout"), "显示后端给的 message");
+    t.eq(t.mock.state.cloudOps.filter(o => o.op === "connect").length, 2, "重试又发了一次 connect");
+
+    // 「编辑…」：回本机并去设置里编辑这台
+    await page.click('.cs-card-acts .k-btn:has-text("编辑…")');
+    await t.until(() => page.evaluate(() => location.hash === "#/settings/cloud"), "「编辑…」去设置 → 云服务器");
+    await t.until(() => overlayHidden(page), "回到本机，整块收起");
+  },
+
+  "云服务器外壳：连接中卡带「取消」，取消调 disconnect 并回本机": async t => {
+    await t.state({ cloudConn: { [TOKYO]: { connect: "connecting" } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "东京 VPS");
+    await t.until(async () => (await cardTitle(page)) === "正在连接「东京 VPS」", "连接中卡出现");
+
+    await page.click('.cs-card-acts .k-btn:has-text("取消")');
+    await t.until(() => overlayHidden(page), "取消后回本机");
+    t.ok(t.mock.state.cloudOps.some(o => o.op === "disconnect" && o.id === TOKYO), "取消调了 disconnect");
+    t.eq(await pillName(page), "本机", "胶囊回到「本机」");
+  },
+
+  "云服务器外壳：框里发来的 minedeck:open-url 交给宿主打开；别的来源、别的类型、非 http/https 一律不交": async t => {
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "东京 VPS");
+    await page.waitForSelector(".cs-iframe");
+    // 等框里的测试页加载出来
+    let frame = null;
+    await t.until(() => {
+      frame = page.frames().find(f => f !== page.mainFrame() && f.url().includes("/__test/cloud-entry"));
+      return !!frame;
+    }, "框里的测试页出现");
+
+    // 框里点「打开外链」→ 交给宿主（测试里模拟的 hostOpenURL 记录在 window.__host）
+    await frame.click("#cs-open-url");
+    await t.until(() => page.evaluate(() => window.__host.includes("hostOpenURL https://example.com/from-cloud")), "外链交给宿主打开");
+
+    // 非 http/https 的地址、别的类型的消息都不交
+    await frame.click("#cs-open-bad");
+    await frame.click("#cs-open-other");
+    // 别的来源（顶层页面自己）发相同的消息也不交
+    await page.evaluate(() => window.postMessage({ type: "minedeck:open-url", url: "https://example.com/evil" }, "*"));
+    await page.waitForTimeout(400);
+    const opened = await page.evaluate(() => window.__host.filter(x => x.startsWith("hostOpenURL")));
+    t.eq(opened, ["hostOpenURL https://example.com/from-cloud"], "只有这个框发来的 http/https 外链交给宿主");
+  },
+
+  "云服务器外壳：切回本机调 leave、框收起、本机页面恢复；留着的连接再切回直接取新入口": async t => {
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "东京 VPS");
+    await page.waitForSelector(".cs-iframe");
+
+    // 切回本机
+    await pickFromMenu(page, "本机");
+    await t.until(() => overlayHidden(page), "切回本机，整块收起");
+    t.ok(t.mock.state.cloudOps.some(o => o.op === "leave" && o.id === TOKYO), "切回本机调了 leave");
+    t.eq(await page.evaluate(() => document.querySelectorAll(".cs-iframe").length), 0, "框移除了（免得后台还在跑）");
+    t.eq(await page.evaluate(() => getComputedStyle(document.getElementById("pages")).visibility), "visible", "本机页面恢复显示");
+    t.eq(await page.evaluate(() => document.getElementById("pages").inert), false, "本机页面重新可交互");
+    t.eq(await pillName(page), "本机", "胶囊回到「本机」");
+
+    // 十分钟内再切回这台：后端还留着连接，直接 entry 取新地址重新装框，不重新 connect
+    const connectsBefore = t.mock.state.cloudOps.filter(o => o.op === "connect").length;
+    await pickFromMenu(page, "东京 VPS");
+    await page.waitForSelector(".cs-iframe");
+    const ops = t.mock.state.cloudOps;
+    t.eq(ops.filter(o => o.op === "connect").length, connectsBefore, "留着的连接不重新 connect");
+    t.eq(ops.filter(o => o.op === "entry" && o.id === TOKYO).length, 2, "两次都取了新入口");
+  },
+
+  "云服务器外壳：轮询发现 needPassword 时在框上盖密码卡；切回本机后停止轮询": async t => {
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "东京 VPS");
+    await page.waitForSelector(".cs-iframe");
+
+    // 会话失效：后端状态变成 needPassword
+    await t.state({ cloudConn: { [TOKYO]: { state: "needPassword" } } });
+    // 等轮询（每 5 秒一次）发现，在框上面盖上密码卡
+    await t.until(() => page.evaluate(() => {
+      const layer = document.querySelector(".cs-card-layer");
+      return !!layer && !layer.hidden && !!document.querySelector(".cs-card .cs-in");
+    }), "轮询发现 needPassword 时盖上密码卡", 9000);
+    t.eq(await page.evaluate(() => document.querySelectorAll(".cs-iframe").length), 1, "框还留着，只是被状态卡盖住");
+    t.eq(await cardTitle(page), "登录「东京 VPS」", "盖的是密码卡");
+
+    // 切回本机后停止轮询：再改状态也不请求、不弹卡
+    await pickFromMenu(page, "本机");
+    await t.until(() => overlayHidden(page), "切回本机");
+    const getsBefore = t.mock.state.cloudConnGets || 0;
+    await t.state({ cloudConn: { [TOKYO]: { state: "connected" } } });
+    await page.waitForTimeout(5500); // 超过一个轮询周期
+    t.eq(t.mock.state.cloudConnGets || 0, getsBefore, "切回本机后不再请求 /api/cloud/conn");
+    t.ok(await overlayHidden(page), "切回本机后不弹卡");
+  },
+
+  "云服务器外壳：设置里每行的「连接 / 切换」键走同样的切台流程": async t => {
+    const page = await t.open("#/settings/cloud", { host: true });
+    await page.waitForSelector(".sc-row");
+    await t.until(() => pillVisible(page), "胶囊出现", 5000);
+    // 默认都没连着：每行是「连接」
+    await t.until(() => page.evaluate(() => [...document.querySelectorAll(".sc-conn")].length === 2 && [...document.querySelectorAll(".sc-conn")].every(b => b.textContent === "连接")), "默认每行是「连接」");
+
+    // 点第一行的「连接」：走切台流程，标题栏下面换成那台的界面
+    await page.click(`.sc-row[data-id="${TOKYO}"] .sc-conn`);
+    await page.waitForSelector(".cs-iframe");
+    t.ok(t.mock.state.cloudOps.some(o => o.op === "connect" && o.id === TOKYO), "点设置里的键走了连接流程");
+    t.eq(await pillName(page), "东京 VPS", "胶囊显示切过去的那台");
+
+    // 回本机，重新进设置页：连着的那台改叫「切换」
+    await pickFromMenu(page, "本机");
+    await t.until(() => overlayHidden(page), "回本机");
+    await page.evaluate(() => { location.hash = "#/settings/about"; });
+    await t.until(() => page.evaluate(() => location.hash === "#/settings/about"), "先去别的分类");
+    await page.evaluate(() => { location.hash = "#/settings/cloud"; });
+    await page.waitForSelector(`.sc-row[data-id="${TOKYO}"] .sc-conn`);
+    await t.until(() => page.evaluate(id => document.querySelector(`.sc-row[data-id="${id}"] .sc-conn`)?.textContent === "切换", TOKYO), "连着的那台叫「切换」");
+  },
+};

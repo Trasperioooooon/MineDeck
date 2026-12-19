@@ -8,7 +8,7 @@ import { env, SHARED } from "../core/env.js";
 import * as host from "../core/host.js";
 import { icon } from "../lib/icons.js";
 
-export function mountTitlebar(bar, { beforeClose } = {}) {
+export function mountTitlebar(bar, { beforeClose, afterLogo } = {}) {
   if (env.isEmbed) {
     // 连高度一起让掉：--h-titlebar 归零，弹窗遮罩、提示这些「从标题栏下面盖起」的层就从框的顶边盖起
     bar.remove();
@@ -21,6 +21,8 @@ export function mountTitlebar(bar, { beforeClose } = {}) {
     class: "tb-logo", alt: "", width: 16, height: 16, draggable: "false", src: img("logo-16.png"),
     srcset: `${img("logo-16.png")} 1x, ${img("logo-20.png")} 1.25x, ${img("logo-24.png")} 1.5x, ${img("logo-32.png")} 2x, ${img("logo-48.png")} 3x`,
   }));
+  // 小图标右边、占位符前面允许挂一颗东西（云服务器的「现在管的是哪台」切换胶囊）：画不画、什么时候画由挂载方决定
+  if (typeof afterLogo === "function") afterLogo(bar);
   if (!env.isWindow) return;
 
   // 三键不进 Tab 的顺序（同 Windows 程序的标题栏；键盘关窗有 Alt+F4），读屏名称照样有

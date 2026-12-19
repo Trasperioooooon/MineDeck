@@ -389,6 +389,10 @@ function newState(ui) {
       { id: "a1b2c3d4", name: "东京 VPS", method: "url", url: "https://203.0.113.10:27333", rememberPassword: true },
       { id: "e5f6a7b8", name: "杭州 VPS", method: "ssh", sshHost: "198.51.100.24", sshPort: 22, sshUser: "ubuntu", sshAuth: "key", sshKeyPath: "C:\\Users\\you\\.ssh\\id_ed25519", rememberPassword: true },
     ],
+    // 云服务器连接状态（/api/cloud/conn 及 connect/cert/entry/leave/disconnect 六个接口，见 cloudHandler 那一段的说明）：
+    // 按台号存 { state, message, seenFingerprint, savedFingerprint, retryAfter, retryAt, password, connect, cert, changedAt }
+    cloudConn: {},
+    cloudOps: [], // connect/cert/entry/leave/disconnect 的调用记录（不含密码原文），界面测试断言用
     props: null,
     empty: false,
     taskStage: 2,
@@ -3552,12 +3556,47 @@ const acctPurpose = v => {
 
 // 账户接口的入口：这次处理占住的平台（acctBegin 记进 held）在处理退出时放开，不管是怎么退出的
 // ---- 云服务器（设置 → 云服务器，Windows 版窗口用；同 internal/app/cloudservers.go 与 docs/设计与参考/API.md）----
-// 四个接口全部仅本机：局域网打开的设备回 403；Linux 无界面版上不可用回 400。数据全在内存里（state.cloudServers）。
+// 列表四个接口与连接六个接口全部仅本机：局域网打开的设备回 403；Linux 无界面版上不可用回 400。数据全在内存里（state.cloudServers / state.cloudConn）。
 // 校验照后端最要紧的几条：名称去首尾空白后 1–40 个字符、不重名（不区分大小写，修改时不跟自己比）、method 只收 url / ssh、
 // 网址连法 url 必填、SSH 连法 sshHost 与 sshUser 必填、最多 32 台；找不到 id 回 404。
+//
+// 连接六个接口（cloud.conn.*，同 internal/cloudconn 与 docs/设计与参考/API.md）：
+//   GET  /api/cloud/conn                    → {states: [...]}，按列表顺序，单台状态 {id, state, message, changedAt, seenFingerprint?, savedFingerprint?, retryAfter?}
+//   POST /api/cloud/servers/{id}/connect    → 单台状态；body 可空或 {password?, remember?}
+//   POST /api/cloud/servers/{id}/cert       → 单台状态；{fingerprint} 须与待确认的 seenFingerprint 完全相同，否则 400
+//   POST /api/cloud/servers/{id}/entry      → {url}，指向仿真后端里的测试页 /__test/cloud-entry；没连上回 400
+//   POST /api/cloud/servers/{id}/leave      → {ok: true}（状态留着，模拟十分钟保留）
+//   POST /api/cloud/servers/{id}/disconnect → {ok: true}，状态回到 idle
+// 每台的走向由 /__mock/state 的 cloudConn 指定（见那里的说明）：record.connect 指定 connect 走到哪种状态
+// （缺省：设了 password 时按密码校验——没传密码 needPassword、传错 badPassword、传对 connected；没设 password 直接 connected），
+// record.cert 指定 cert 确认后走到哪种状态（缺省 connected），retryAfter 是限流剩余秒数。
 const CLOUD_MAX = 32;
 const CLOUD_LINUX_MSG = "Linux 无界面版没有云服务器：它是 Windows 版窗口里用来管理 VPS 的";
 const CLOUD_LOCAL_MSG = "云服务器只能在开服电脑的 MineDeck 窗口里管理";
+
+// 单台连接状态的对外样子（同 internal/cloudconn 的 State：固定字段 id、state、message、changedAt，可选 seenFingerprint、savedFingerprint、retryAfter）
+function cloudStateView(state, id) {
+  const rec = state.cloudConn[id] || {};
+  const st = rec.state || "idle";
+  const v = { id, state: st, message: rec.message || "", changedAt: rec.changedAt || new Date(0).toISOString() };
+  if (rec.seenFingerprint) v.seenFingerprint = rec.seenFingerprint;
+  if (rec.savedFingerprint) v.savedFingerprint = rec.savedFingerprint;
+  if (st === "rateLimited") {
+    v.retryAfter = rec.retryAt ? Math.max(0, Math.ceil((rec.retryAt - Date.now()) / 1000)) : Math.max(0, Number(rec.retryAfter) || 0);
+  }
+  return v;
+}
+
+// 改一台的状态并返回对外样子；进 rateLimited 时按 record.retryAfter 起倒计时（retryAt），离开限流清掉
+function cloudSetState(state, id, st, extra) {
+  const rec = state.cloudConn[id] || (state.cloudConn[id] = {});
+  rec.state = st;
+  rec.changedAt = new Date().toISOString();
+  if (extra) Object.assign(rec, extra);
+  if (st === "rateLimited" && typeof rec.retryAfter === "number") rec.retryAt = Date.now() + rec.retryAfter * 1000;
+  if (st !== "rateLimited") delete rec.retryAt;
+  return cloudStateView(state, id);
+};
 
 // 校验输入、算出要存的那一条（不含 id）；返回 { v } 或 { err }（err 是回 400 的中文说明）
 function cloudValid(state, b, selfID) {
@@ -3588,6 +3627,11 @@ async function cloudHandler(state, req, res, p, m, seg) {
   const auth = authOf(state, req);
   if (!auth.local) return err(res, 403, CLOUD_LOCAL_MSG);
   if (state.headless || state.platform === "linux") return err(res, 400, CLOUD_LINUX_MSG);
+  // 连接状态总览（cloud.conn.status）：按列表顺序，只查本机状态，不联网
+  if (p === "/api/cloud/conn" && m === "GET") {
+    state.cloudConnGets = (state.cloudConnGets || 0) + 1; // 查了几次，界面测试断言「切回本机后停止轮询」用
+    return ok(res, { states: state.cloudServers.map(s => cloudStateView(state, s.id)) });
+  }
   if (p === "/api/cloud/servers" && m === "GET") return ok(res, { servers: state.cloudServers });
   if (p === "/api/cloud/servers" && m === "POST") {
     const b = await readBody(req);
@@ -3604,6 +3648,48 @@ async function cloudHandler(state, req, res, p, m, seg) {
     const id = seg[4] || "";
     const idx = state.cloudServers.findIndex(s => s.id === id);
     if (idx < 0) return err(res, 404, "没有这台云服务器");
+    const action = seg[5] || "";
+    // ---- 连接六个接口（cloud.conn.*）----
+    if (m === "POST" && action === "connect") {
+      const b = await readBody(req);
+      state.cloudOps.push({ op: "connect", id, remember: "remember" in b ? !!b.remember : undefined, hasPassword: typeof b.password === "string" && b.password !== "" });
+      const rec = state.cloudConn[id] || (state.cloudConn[id] = {});
+      let next;
+      if (typeof rec.password === "string" && rec.password !== "") {
+        // 设了访问密码才校验：没传密码要输入、传错提示、传对才往下走
+        if (typeof b.password !== "string" || b.password === "") next = "needPassword";
+        else if (b.password !== rec.password) next = "badPassword";
+        else next = rec.connect || "connected";
+      } else {
+        next = rec.connect || "connected";
+      }
+      const extra = next === "badPassword" ? { message: rec.badMessage || "访问密码不正确" } : null;
+      return ok(res, cloudSetState(state, id, next, extra));
+    }
+    if (m === "POST" && action === "cert") {
+      const b = await readBody(req);
+      const rec = state.cloudConn[id] || (state.cloudConn[id] = {});
+      state.cloudOps.push({ op: "cert", id, fingerprint: String(b.fingerprint || "") });
+      if (!rec.seenFingerprint || String(b.fingerprint || "") !== rec.seenFingerprint) return err(res, 400, "证书指纹不符或确认已过时，请重新连接");
+      return ok(res, cloudSetState(state, id, rec.cert || "connected"));
+    }
+    if (m === "POST" && action === "entry") {
+      state.cloudOps.push({ op: "entry", id });
+      const rec = state.cloudConn[id] || {};
+      if ((rec.state || "idle") !== "connected") return err(res, 400, "这台云服务器现在没有连接");
+      const n = (state.cloudEntrySeq = (state.cloudEntrySeq || 0) + 1);
+      const host = req.headers.host || "127.0.0.1";
+      return ok(res, { url: `http://${host}/__test/cloud-entry?id=${encodeURIComponent(id)}&n=${n}` });
+    }
+    if (m === "POST" && action === "leave") {
+      state.cloudOps.push({ op: "leave", id });
+      return ok(res, { ok: true }); // 状态留着：模拟十分钟内再切回不用重连
+    }
+    if (m === "POST" && action === "disconnect") {
+      state.cloudOps.push({ op: "disconnect", id });
+      cloudSetState(state, id, "idle");
+      return ok(res, { ok: true });
+    }
     if (m === "PUT") {
       const b = await readBody(req);
       const { v, err: e } = cloudValid(state, b, id);
@@ -3617,6 +3703,7 @@ async function cloudHandler(state, req, res, p, m, seg) {
     }
     if (m === "DELETE") {
       state.cloudServers = state.cloudServers.filter(s => s.id !== id);
+      delete state.cloudConn[id]; // 删台时连接状态一起清掉（同后端先断开、清凭据再删列表项）
       return ok(res, { ok: true });
     }
   }
@@ -4181,6 +4268,25 @@ function handler(state, ui, portOf) {
       if ("tunnelsSaveFail" in b) state.tunnelsSaveFail = !!b.tunnelsSaveFail; // true：tunnels.json 写不进去（新增、修改隧道、只删本机记录，以及穿透平台账户的新建、导入、连平台一起删）
       if (Array.isArray(b.tunnels)) state.tunnels = b.tunnels; // 整份换掉（空数组 = 一条隧道都没有，看空状态用）
       if (Array.isArray(b.cloudServers)) state.cloudServers = b.cloudServers; // 云服务器列表整份换掉（空数组 = 一台都没有，看空状态用）
+      // 云服务器连接状态（六个 cloud.conn.* 接口的走向，见 cloudHandler 那一段的说明）：
+      //   cloudConn: { [台号]: { state, message, seenFingerprint, savedFingerprint, retryAfter, password, connect, cert } }，
+      //   cloudConn: { reset: true } 清空。state 直接摆当前状态（轮询测试用）；connect 指定 POST connect 走到哪种状态；
+      //   password 设了才校验密码（没传 needPassword、传错 badPassword、传对走 connect 或 connected）；
+      //   cert 指定确认证书后走到哪种状态（缺省 connected）；retryAfter 是限流倒计时秒数。
+      //   cloudOps: [] 清空 connect/cert/entry/leave/disconnect 的调用记录
+      if (b.cloudConn) {
+        for (const [id, v] of Object.entries(b.cloudConn)) {
+          if (id === "reset") { state.cloudConn = {}; continue; }
+          if (!v || typeof v !== "object") continue;
+          const rec = state.cloudConn[id] || (state.cloudConn[id] = { state: "idle", changedAt: new Date().toISOString() });
+          const prev = rec.state;
+          Object.assign(rec, v);
+          if (v.state && v.state !== prev) rec.changedAt = new Date().toISOString();
+          if (typeof v.retryAfter === "number") rec.retryAt = Date.now() + v.retryAfter * 1000;
+          if (v.state && v.state !== "rateLimited") delete rec.retryAt;
+        }
+      }
+      if (Array.isArray(b.cloudOps)) state.cloudOps = b.cloudOps;
       if (b.tunnel) { const t = state.tunnels.find(x => x.id === b.tunnel.id); if (t) Object.assign(t, b.tunnel); }
       if (b.ai) { if (b.ai.reset) state.ai = newAIState(); const { reset, ...rest } = b.ai; Object.assign(state.ai, rest); }
       if (b.music) musicMockState(state, b.music); // 第五阶段
@@ -4218,6 +4324,28 @@ function handler(state, ui, portOf) {
         `<iframe id="f" src="${src}" style="display:block;width:1280px;height:760px;border:0"></iframe>\n` +
         "<script>window.__msgs=[];addEventListener(\"message\",function(e){window.__msgs.push(e.data);});</script>\n" +
         "</body>\n");
+    }
+    // ---- 云服务器连接外壳的 entry 测试页（只在测试里用，正式后端没有）：POST /api/cloud/servers/{id}/entry 回的地址指向这里。
+    // 一个简单的页，点键能向外层 postMessage 一条 minedeck:open-url（http 的、非 http 的、别的类型各一颗），
+    // 见 tests/cloud-shell.test.js。
+    if (p === "/__test/cloud-entry" && m === "GET") {
+      const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+      const id = esc(u.searchParams.get("id") || "");
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      return res.end("<!doctype html>\n<meta charset=\"utf-8\">\n<title>云服务器测试页</title>\n" +
+        "<link rel=\"icon\" href=\"data:,\">\n" +
+        "<body style=\"margin:0;padding:24px;font:14px sans-serif\">\n" +
+        `<p>仿真后端里的云服务器测试页（id=${id}）。</p>\n` +
+        "<p>" +
+        "<button id=\"cs-open-url\" type=\"button\">打开外链</button> " +
+        "<button id=\"cs-open-bad\" type=\"button\">打开非 http 地址</button> " +
+        "<button id=\"cs-open-other\" type=\"button\">发别的消息</button>" +
+        "</p>\n" +
+        "<script>" +
+        "document.getElementById('cs-open-url').onclick=function(){parent.postMessage({type:'minedeck:open-url',url:'https://example.com/from-cloud'},'*');};" +
+        "document.getElementById('cs-open-bad').onclick=function(){parent.postMessage({type:'minedeck:open-url',url:'ftp://example.com/x'},'*');};" +
+        "document.getElementById('cs-open-other').onclick=function(){parent.postMessage({type:'minedeck:other',url:'https://example.com/other'},'*');};" +
+        "<\/script>\n</body>\n");
     }
     // ---- 静态 ----
     // 同 internal/web/server.go 挂 ui 的 http.FileServer（Go 的 net/http/fs.go serveFile）：
@@ -4516,7 +4644,7 @@ function handler(state, ui, portOf) {
       if (p.startsWith("/api/toolbox/")) return toolboxHandler(state, req, res, p, m); // 工具箱：皮肤包 + .mrpack 整合包导出
       // 穿透平台账户（连平台一起删的 DELETE /api/tunnels/{id}/with-platform 也在这里，先于下面 /api/tunnels 的几条）
       if (p === "/api/accounts" || p.startsWith("/api/accounts/") || (seg[2] === "tunnels" && seg[4] === "with-platform")) return accountsHandler(state, req, res, p, m, seg, portOf);
-      if (p === "/api/cloud/servers" || p.startsWith("/api/cloud/servers/")) return cloudHandler(state, req, res, p, m, seg); // 云服务器（设置 → 云服务器）
+      if (p === "/api/cloud/conn" || p === "/api/cloud/servers" || p.startsWith("/api/cloud/servers/")) return cloudHandler(state, req, res, p, m, seg); // 云服务器（设置 → 云服务器与连接外壳）
       if (p === "/api/cores") return ok(res, CORES);
       if (p === "/api/config" && m === "PUT") {
         const b = await readBody(req);
