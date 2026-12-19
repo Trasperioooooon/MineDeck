@@ -51,21 +51,21 @@ var messages = map[string]string{
 	Idle:               "尚未连接",
 	Connecting:         "正在连接云服务器",
 	CertUnknown:        "首次连接，请核对服务器的证书指纹",
-	CertChanged:        "服务器的证书指纹变了，请核实后再连接",
+	CertChanged:        "服务器的证书指纹已变更，请核实后再连接",
 	NeedPassword:       "请输入访问密码",
 	BadPassword:        "访问密码错误",
 	RateLimited:        "登录过于频繁，请稍后再试",
-	TooOld:             "远端不支持登录探测，请更新服务器上的 MineDeck",
-	Unreachable:        "无法连接云服务器，请检查地址、网络和服务器运行状态",
+	TooOld:             "服务器上的 MineDeck 不支持登录探测，请先更新",
+	Unreachable:        "无法连接云服务器，请检查地址、网络及服务器运行状态",
 	Connected:          "已连接",
 	HostKeyUnknown:     "首次连接，请核对 SSH 主机密钥",
-	HostKeyChanged:     "SSH 主机密钥变了，请核实后再连接",
+	HostKeyChanged:     "SSH 主机密钥已变更，请核实后再连接",
 	NeedSSHPassword:    "请输入 SSH 密码",
 	NeedKeyPassphrase:  "请输入私钥口令",
-	BadKeyPassphrase:   "私钥口令不正确",
+	BadKeyPassphrase:   "私钥口令错误",
 	SSHAuthFailed:      "服务器拒绝了 SSH 认证",
-	KeyError:           "SSH 私钥用不了",
-	NeedToken:          "请粘贴服务器上的 MineDeck 本机地址",
+	KeyError:           "SSH 私钥无法使用",
+	NeedToken:          "无法读取本机令牌，请粘贴服务器上的 MineDeck 本机地址",
 	ForwardingDisabled: "服务器禁止了 SSH 端口转发",
 }
 
@@ -210,7 +210,7 @@ func (m *Manager) sshFailureLocked(c *connection, err error) State {
 	case *cloudssh.ForwardingDisabledError:
 		s.State, s.Detail = ForwardingDisabled, e.Detail
 	case *cloudssh.MineDeckUnavailableError:
-		s.Message, s.Detail, s.Command = "SSH 已连接，但服务器上的 MineDeck 没有运行或端口不对", e.Detail, statusCommand
+		s.Message, s.Detail, s.Command = "SSH 已连接，但服务器上的 MineDeck 未运行或端口有误", e.Detail, statusCommand
 	case *cloudssh.SSHUnreachableError:
 		s.Message, s.Detail = "无法连接 SSH，请检查主机和端口", e.Detail
 		if c.retried {

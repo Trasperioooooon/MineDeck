@@ -195,7 +195,7 @@ export function mountWelcome({ el, info, onDone, df = false }) {
     class: "wl-b wl-b-quit",
     "data-wl": "quit",
     "data-tip": env.isEmbed
-      ? "不同意本协议时切回本机，不保存任何设置；下次切过来时将再次显示本协议"
+      ? "不同意本协议时切回本机，不保存任何设置；下次切换至该服务器时将再次显示本协议"
       : "不同意本协议时直接退出 MineDeck，不保存任何设置；下次打开时将再次显示本协议",
     text: env.isEmbed ? "不同意，切回本机" : "不同意并退出",
   });

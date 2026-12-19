@@ -41,9 +41,9 @@ func (*HostKeyUnknownError) Error() string    { return "请核对 SSH 主机密�
 func (*HostKeyChangedError) Error() string    { return "SSH 主机密钥已变更" }
 func (*NeedSSHPasswordError) Error() string   { return "请输入 SSH 密码" }
 func (*NeedKeyPassphraseError) Error() string { return "请输入私钥口令" }
-func (*BadKeyPassphraseError) Error() string  { return "私钥口令不正确" }
+func (*BadKeyPassphraseError) Error() string  { return "私钥口令错误" }
 func (*SSHAuthFailedError) Error() string     { return "服务器拒绝了 SSH 认证" }
-func (*KeyError) Error() string               { return "SSH 私钥用不了" }
+func (*KeyError) Error() string               { return "SSH 私钥无法使用" }
 func (*NeedTokenError) Error() string {
 	return "请粘贴 minedeck url 输出的整行本机地址，格式为 http(s)://127.0.0.1:<端口>/next/#token=<32 或 64 位小写十六进制>"
 }

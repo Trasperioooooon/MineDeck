@@ -245,7 +245,7 @@ module.exports = {
     // 输错密码 → badPassword：框下说清密码不对
     await page.fill(".cs-card .cs-in", "wrong-pw");
     await page.click('.cs-card-acts .k-btn:has-text("连接")');
-    await t.until(() => page.evaluate(() => (document.querySelector(".cs-msg") || {}).textContent.includes("不正确")), "密码错的提示出现");
+    await t.until(() => page.evaluate(() => (document.querySelector(".cs-msg") || {}).textContent.includes("访问密码错误")), "密码错的提示出现");
     const ops1 = t.mock.state.cloudOps.filter(o => o.op === "connect");
     t.eq(ops1.length, connectsBefore + 1, "输错密码发了一次连接请求");
     t.eq(ops1[ops1.length - 1].hasPassword, true, "请求带了密码");
@@ -286,7 +286,7 @@ module.exports = {
     }), "倒计时结束后重试键可用", 8000);
   },
 
-  "云服务器外壳：密码错且带 retryAfter 时写「请等 N 秒再试」倒计时、连接键到点前不能点；不带时和现在一样（契约 12-19 第 1 条）": async t => {
+  "云服务器外壳：密码错且带 retryAfter 时写「请等待 N 秒后重试」倒计时、连接键到点前不能点；不带时和现在一样（契约 12-19 第 1 条）": async t => {
     await t.state({ cloudConn: { [TOKYO]: { password: "pw-correct-123", badRetryAfter: 2 } } });
     const page = await openWithPill(t);
     await pickFromMenu(page, "东京 VPS");
@@ -294,13 +294,13 @@ module.exports = {
     // 输错密码 → badPassword 带 retryAfter
     await page.fill(".cs-card .cs-in", "wrong-pw");
     await page.click('.cs-card-acts .k-btn:has-text("连接")');
-    await t.until(() => page.evaluate(() => !!document.querySelector(".cs-card .cs-wait")), "「请等 N 秒再试」出现");
+    await t.until(() => page.evaluate(() => !!document.querySelector(".cs-card .cs-wait")), "「请等待 N 秒后重试」出现");
     const look = () => page.evaluate(() => {
       const b = [...document.querySelectorAll(".cs-card-acts .k-btn")].find(x => x.textContent === "连接");
       return { wait: (document.querySelector(".cs-card .cs-wait") || {}).textContent || "", disabled: b ? b.disabled : null };
     });
     const r1 = await look();
-    t.ok(/^请等 [12] 秒再试$/.test(r1.wait), `「访问密码错误」下面写「请等 N 秒再试」并倒数（实际「${r1.wait}」）`);
+    t.ok(/^请等待 [12] 秒后重试$/.test(r1.wait), `「访问密码错误」下面写「请等待 N 秒后重试」并倒数（实际「${r1.wait}」）`);
     t.eq(r1.disabled, true, "倒计时期间「连接」键不能点");
     // 输入框照常能输
     await page.fill(".cs-card .cs-in", "still-typing");
@@ -334,17 +334,17 @@ module.exports = {
     await t.state({ cloudConn: { [TOKYO]: { badRetryAfter: 0 } } });
     await page.fill(".cs-card .cs-in", "wrong-again");
     await page.click('.cs-card-acts .k-btn:has-text("连接")');
-    await t.until(() => page.evaluate(() => (document.querySelector(".cs-card .cs-msg") || {}).textContent.includes("不正确")), "又输错一次");
+    await t.until(() => page.evaluate(() => (document.querySelector(".cs-card .cs-msg") || {}).textContent.includes("访问密码错误")), "又输错一次");
     const r2 = await look();
-    t.eq(r2.wait, "", "不带 retryAfter 时没有「请等 N 秒再试」那行字");
+    t.eq(r2.wait, "", "不带 retryAfter 时没有「请等待 N 秒后重试」那行字");
     t.eq(r2.disabled, false, "不带 retryAfter 时键能点");
   },
 
-  "云服务器外壳：版本太老卡；连不上卡显示 message、重试与「编辑…」（去设置）": async t => {
+  "云服务器外壳：版本过旧卡；连不上卡显示 message、重试与「编辑…」（去设置）": async t => {
     await t.state({ cloudConn: { [TOKYO]: { connect: "tooOld", message: "服务器上的 MineDeck 版本过旧，请先更新" } } });
     const page = await openWithPill(t);
     await pickFromMenu(page, "东京 VPS");
-    await t.until(async () => (await cardTitle(page)).includes("版本太老"), "版本太老卡出现");
+    await t.until(async () => (await cardTitle(page)).includes("版本过旧"), "版本过旧卡出现");
     t.ok((await page.textContent(".cs-card-body")).includes("服务器上的 MineDeck 版本过旧，请先更新"), "显示说明文字");
 
     // 换成连不上：点「重试」走一次 connect
@@ -700,7 +700,7 @@ module.exports = {
     await t.until(async () => (await cardTitle(page)) === "「杭州 VPS」的主机密钥已变更", "主机密钥变了卡出现");
     const codes = await page.$$eval(".cs-card .cs-code", els => els.map(e => e.textContent));
     t.eq(codes, [OLD, NEW, "ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub"], "上次记录、本次原样对照，查看命令按 ecdsa 类型给");
-    t.ok((await page.textContent(".cs-card-body")).includes("若服务器刚重装过系统，这是正常的；否则可能有人冒充这台服务器"), "说明里写重装系统那句");
+    t.ok((await page.textContent(".cs-card-body")).includes("若服务器刚重装过系统，属正常情况；否则可能有人冒充该服务器"), "说明里写重装系统那句");
     t.eq(await page.evaluate(() => document.activeElement && document.activeElement.textContent), "切回本机", "默认焦点落在「切回本机」");
     const dgr = await page.evaluate(() => {
       const b = [...document.querySelectorAll(".cs-card-acts .k-btn")].find(x => x.textContent === "仍然信任");
@@ -725,7 +725,7 @@ module.exports = {
     await t.until(async () => (await cardTitle(page)) === "登录「杭州 VPS」", "要 SSH 密码的卡出现");
     t.eq(await page.textContent(".cs-card .cs-lb"), "SSH 密码", "标签是「SSH 密码」");
     t.eq(await page.textContent(".cs-card .k-sw-lbl"), "记住 SSH 密码", "开关是「记住 SSH 密码」");
-    t.eq(await page.getAttribute(".cs-card .k-sw", "data-tip"), "存 SSH 密码等于在这台电脑上存了这台服务器的钥匙", "开关旁悬停提醒");
+    t.eq(await page.getAttribute(".cs-card .k-sw", "data-tip"), "保存 SSH 密码相当于在本机存储整台服务器的登录凭据", "开关旁悬停提醒");
     // 空输入点「连接」被前端拦下，不发请求
     const n0 = t.mock.state.cloudOps.filter(o => o.op === "connect").length;
     await page.click('.cs-card-acts .k-btn:has-text("连接")', { force: true });
@@ -735,7 +735,7 @@ module.exports = {
     await page.fill(".cs-card .cs-in", "wrong-pw");
     await page.click('.cs-card-acts .k-btn:has-text("连接")');
     await t.until(async () => (await cardTitle(page)) === "「杭州 VPS」的 SSH 认证失败", "输错进认证失败卡");
-    t.ok((await page.textContent(".cs-card-body")).includes("用户名或 SSH 密码不正确。"), "密码法的说明");
+    t.ok((await page.textContent(".cs-card-body")).includes("用户名或 SSH 密码错误。"), "密码法的说明");
     t.ok(await page.evaluate(() => !!document.querySelector(".cs-card .cs-in")), "密码法带密码框重输");
     // 输对 → 连上装框
     await page.fill(".cs-card .cs-in", "ssh-pw-123");
@@ -753,7 +753,7 @@ module.exports = {
     t.ok(!("hasPassword" in op), "SSH 的操作记录不记 hasPassword");
   },
 
-  "云服务器外壳：SSH 私钥口令卡（副标题写文件名、输错标红写「口令不正确」、输对连上带 keyPassphrase）": async t => {
+  "云服务器外壳：SSH 私钥口令卡（副标题写文件名、输错标红写「私钥口令错误」、输对连上带 keyPassphrase）": async t => {
     await t.state({ cloudConn: { [HZ]: { keyPassphrase: "key-pw-123" } } });
     const page = await openWithPill(t);
     const bodies = [];
@@ -762,12 +762,12 @@ module.exports = {
     await t.until(async () => (await cardTitle(page)) === "输入私钥口令", "要口令的卡出现");
     t.eq(await page.textContent(".cs-card .cs-card-sub"), "id_ed25519", "副标题写私钥的文件名");
     t.eq(await page.textContent(".cs-card .cs-lb"), "私钥口令", "标签是「私钥口令」");
-    t.eq(await page.textContent(".cs-card .k-sw-lbl"), "记住口令", "开关是「记住口令」");
-    // 输错口令 → badKeyPassphrase：输入框标红、下面写「口令不正确」
+    t.eq(await page.textContent(".cs-card .k-sw-lbl"), "记住私钥口令", "开关是「记住私钥口令」");
+    // 输错口令 → badKeyPassphrase：输入框标红、下面写「私钥口令错误」
     await page.fill(".cs-card .cs-in", "wrong");
     await page.click('.cs-card-acts .k-btn:has-text("连接")');
     await t.until(() => page.evaluate(() => document.querySelector(".cs-card .cs-in")?.classList.contains("is-bad")), "口令错的卡出现");
-    t.eq(await page.textContent(".cs-card .cs-msg"), "口令不正确", "写「口令不正确」");
+    t.eq(await page.textContent(".cs-card .cs-msg"), "私钥口令错误", "写「私钥口令错误」");
     // 输对 → 连上装框；带 keyPassphrase，不带 password / sshPassword
     await page.fill(".cs-card .cs-in", "key-pw-123");
     await page.click('.cs-card-acts .k-btn:has-text("连接")');
@@ -785,10 +785,10 @@ module.exports = {
     // 出错的状态点是红的
     t.ok(await page.evaluate(() => document.querySelector(".cs-pill .cs-dot").classList.contains("bad")), "状态点是红色");
     const body = await page.textContent(".cs-card-body");
-    t.ok(body.includes("服务器拒绝了用户 ubuntu 的私钥 id_ed25519。请确认对应的公钥已加入服务器上该用户的 ~/.ssh/authorized_keys。"), "密钥法说清用户与密钥文件名");
+    t.ok(body.includes("服务器拒绝了用户 ubuntu 使用私钥 id_ed25519 登录。请确认对应公钥已添加到服务器该用户的 ~/.ssh/authorized_keys 中。"), "密钥法说清用户与密钥文件名");
     t.ok(body.includes("Permission denied (publickey)."), "下面一行 detail");
     t.eq(await page.$$eval(".cs-card .cs-copy-row .k-btn-ico", els => els.length), 1, "detail 带复制键");
-    t.eq(await page.getAttribute(".cs-card .cs-card-title", "data-tip"), "不会自动重试，以免触发服务器上 fail2ban 一类的封禁", "标题旁悬停说明不自动重试");
+    t.eq(await page.getAttribute(".cs-card .cs-card-title", "data-tip"), "不会自动重试，以避免触发服务器上的 fail2ban 等安全封禁机制", "标题旁悬停说明不自动重试");
     t.eq(await page.$$eval(".cs-card .cs-in", els => els.length), 0, "密钥法不带密码框");
     await page.click('.cs-card-acts .k-btn:has-text("编辑…")');
     await t.until(() => page.evaluate(() => location.hash === "#/settings/cloud"), "「编辑…」去设置 → 云服务器");
@@ -798,7 +798,7 @@ module.exports = {
     await t.state({ cloudConn: { [HZ]: { connect: "keyError", message: "私钥是 PuTTY 的 .ppk 格式，请先用 PuTTYgen 转换为 OpenSSH 格式", detail: "load key: invalid format" } } });
     const page = await openWithPill(t);
     await pickFromMenu(page, "杭州 VPS");
-    await t.until(async () => (await cardTitle(page)) === "无法使用这把私钥", "keyError 卡出现");
+    await t.until(async () => (await cardTitle(page)) === "无法使用该私钥", "keyError 卡出现");
     const body = await page.textContent(".cs-card-body");
     t.ok(body.includes("PuTTYgen"), "正文显示后端给的 message");
     t.ok(body.includes("invalid format"), "下面一行 detail");
@@ -810,9 +810,9 @@ module.exports = {
     await t.state({ cloudConn: { [HZ]: { token: "paste", command: "sudo -u minedeck minedeck url", detail: "sudo: a password is required" } } });
     const page = await openWithPill(t);
     await pickFromMenu(page, "杭州 VPS");
-    await t.until(async () => (await cardTitle(page)) === "读不到 MineDeck 本机令牌", "needToken 卡出现");
+    await t.until(async () => (await cardTitle(page)) === "无法读取 MineDeck 本机令牌", "needToken 卡出现");
     const body = await page.textContent(".cs-card-body");
-    t.ok(body.includes("没能自动读到服务器上 MineDeck 的本机令牌"), "说明文字（原因写成条件句，root 没装好时也不误导）");
+    t.ok(body.includes("未能自动读取服务器上 MineDeck 的本机令牌"), "说明文字（原因写成条件句，root 没装好时也不误导）");
     const codes = await page.$$eval(".cs-card .cs-code", els => els.map(e => e.textContent));
     t.ok(codes.includes("sudo -u minedeck minedeck url"), "command 原样显示");
     // 命令那一行自己的复制键，复制的是命令原文（不是报错那一行的）
@@ -832,8 +832,8 @@ module.exports = {
     await page.fill(".cs-card .cs-in", "http://example.com/not-a-token");
     await page.click('.cs-card-acts .k-btn:has-text("连接")');
     await t.until(() => page.evaluate(() => document.querySelector(".cs-card .cs-in")?.classList.contains("is-bad")), "格式错的输入框标红");
-    t.ok((await page.textContent(".cs-card .cs-msg")).includes("格式不对"), "错误写在输入框下面");
-    t.eq(await cardTitle(page), "读不到 MineDeck 本机令牌", "卡还在，就地报错不跳走");
+    t.ok((await page.textContent(".cs-card .cs-msg")).includes("格式错误"), "错误写在输入框下面");
+    t.eq(await cardTitle(page), "无法读取 MineDeck 本机令牌", "卡还在，就地报错不跳走");
     t.eq(await page.$$eval("#toasts .k-toast", els => els.length), 0, "格式错不弹提示");
     // 预期的那一条 400：浏览器会记成一条控制台报错，只放过这一条，其余页面报错照查
     await t.until(() => t.errors.some(e => e.includes("status of 400")), "浏览器记下了那一条 400");
@@ -852,10 +852,10 @@ module.exports = {
   },
 
   "云服务器外壳：贴令牌以后进连不上卡时，卡上不出现取令牌的命令（command 只在 needToken 与查服务状态两处出现）": async t => {
-    await t.state({ cloudConn: { [HZ]: { token: "paste", connect: "unreachable", message: "SSH 已连接，但服务器上的 MineDeck 没有运行" } } });
+    await t.state({ cloudConn: { [HZ]: { token: "paste", connect: "unreachable", message: "SSH 已连接，但服务器上的 MineDeck 未运行" } } });
     const page = await openWithPill(t);
     await pickFromMenu(page, "杭州 VPS");
-    await t.until(async () => (await cardTitle(page)) === "读不到 MineDeck 本机令牌", "needToken 卡出现");
+    await t.until(async () => (await cardTitle(page)) === "无法读取 MineDeck 本机令牌", "needToken 卡出现");
     // 没配 command：卡上显示缺省的取令牌命令，但不写回记录
     t.ok((await page.textContent(".cs-card-body")).includes("sudo -u minedeck minedeck url"), "needToken 卡上显示缺省的取令牌命令");
     t.eq(t.mock.state.cloudConn[HZ].command, undefined, "缺省命令不写回记录");
@@ -875,14 +875,14 @@ module.exports = {
     await t.state({ cloudConn: { [HZ]: { connect: "forwardingDisabled", detail: "channel open failed: administratively prohibited" } } });
     const page = await openWithPill(t);
     await pickFromMenu(page, "杭州 VPS");
-    await t.until(async () => (await cardTitle(page)) === "服务器禁止了端口转发", "forwardingDisabled 卡出现");
+    await t.until(async () => (await cardTitle(page)) === "服务器禁止了 SSH 端口转发", "forwardingDisabled 卡出现");
     const body = await page.textContent(".cs-card-body");
-    t.ok(body.includes("请在服务器的 /etc/ssh/sshd_config 中把 AllowTcpForwarding 设为 yes 或 local，然后重启 SSH 服务（sudo systemctl restart ssh 或 sshd）。"), "说明文字");
+    t.ok(body.includes("请在服务器的 /etc/ssh/sshd_config 中将 AllowTcpForwarding 设为 yes 或 local，然后重启 SSH 服务（sudo systemctl restart ssh 或 sshd）。"), "说明文字");
     t.ok(body.includes("authorized_keys") && body.includes("no-port-forwarding"), "说明里也提到公钥前的 no-port-forwarding");
     // 契约 12-19 第 6 条：不叫用户删 restrict——写 no-port-forwarding 就去掉；写 restrict 就保留它、在后面加上 port-forwarding
-    t.ok(body.includes("在后面加上 port-forwarding") && body.includes("permitopen="), "提到 restrict 保留、后面加上 port-forwarding（还可加 permitopen 只放行 MineDeck）");
+    t.ok(body.includes("在其后追加 port-forwarding") && body.includes("permitopen="), "提到 restrict 保留、后面加上 port-forwarding（还可加 permitopen 只放行 MineDeck）");
     t.ok(!body.includes("也要去掉"), "不再叫用户删 restrict");
-    t.ok(body.includes("restrict 就保留它"), "明确说 restrict 要保留");
+    t.ok(body.includes("若含有 restrict，请保留该限制"), "明确说 restrict 要保留");
     t.ok(body.includes("administratively prohibited"), "detail 一行");
     const n0 = t.mock.state.cloudOps.filter(o => o.op === "connect").length;
     await t.state({ cloudConn: { [HZ]: { connect: "connected" } } });
@@ -901,18 +901,18 @@ module.exports = {
     await t.until(async () => (await cardTitle(page)) === "无法连接到「杭州 VPS」", "连不上卡出现");
     const body = await page.textContent(".cs-card-body");
     t.ok(body.includes("dial tcp 198.51.100.24:2222: connect: connection refused"), "detail 危险色一行");
-    t.ok(body.includes("请确认 SSH 地址和端口正确，并已在云厂商控制台的安全组中放行 TCP 2222。"), "说明里写放行 SSH 端口");
+    t.ok(body.includes("请确认 SSH 主机和端口无误，并已在云厂商控制台的安全组中放行 TCP 2222。"), "说明里写放行 SSH 端口");
     t.eq(await page.$$eval(".cs-card .cs-copy-row .k-btn-ico", els => els.length), 1, "detail 带复制键");
     t.ok(await page.evaluate(() => document.querySelector(".cs-pill .cs-dot").classList.contains("bad")), "状态点是红色");
   },
 
   "云服务器外壳：SSH 连上了、MineDeck 不通时给查服务状态的命令，不提示放行 SSH 端口（12-19 真机）": async t => {
-    await t.state({ cloudConn: { [HZ]: { connect: "unreachable", message: "SSH 已连接，但服务器上的 MineDeck 没有运行或端口不对", detail: "HTTP 400", statusCommand: "sudo systemctl status minedeck" } } });
+    await t.state({ cloudConn: { [HZ]: { connect: "unreachable", message: "SSH 已连接，但服务器上的 MineDeck 未运行或端口有误", detail: "HTTP 400", statusCommand: "sudo systemctl status minedeck" } } });
     const page = await openWithPill(t);
     await pickFromMenu(page, "杭州 VPS");
     await t.until(async () => (await cardTitle(page)) === "无法连接到「杭州 VPS」", "连不上卡出现");
     const body = await page.textContent(".cs-card-body");
-    t.ok(body.includes("SSH 已经连上，问题出在服务器上的 MineDeck"), "说明问题在 MineDeck");
+    t.ok(body.includes("SSH 已连接，但服务器上的 MineDeck 无法访问"), "说明问题在 MineDeck");
     t.ok(!body.includes("放行 TCP"), "不提示放行 SSH 端口");
     const codes = await page.$$eval(".cs-card .cs-code", els => els.map(e => e.textContent));
     t.ok(codes.includes("sudo systemctl status minedeck"), "给出查服务状态的命令");
@@ -945,7 +945,7 @@ module.exports = {
     await t.until(() => bodies.length === 1, "提交了口令");
     t.eq(bodies[0].remember, false, "提交带 remember: false");
     // 3. 口令对了以后自动读不到本机令牌，进 needToken
-    await t.until(async () => (await cardTitle(page)) === "读不到 MineDeck 本机令牌", "接着进 needToken");
+    await t.until(async () => (await cardTitle(page)) === "无法读取 MineDeck 本机令牌", "接着进 needToken");
     await page.fill(".cs-card .cs-in", line);
     await page.click('.cs-card-acts .k-btn:has-text("连接")');
     // 4. 连上装框

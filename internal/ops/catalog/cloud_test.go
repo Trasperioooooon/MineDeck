@@ -36,7 +36,7 @@ func TestCloudConnectionPermissions(t *testing.T) {
 		args := map[string]any{"id": "00000000", "fingerprint": "x", "hostKey": "x", "line": "x", "sshPassword": "x", "keyPassphrase": "x"}
 		for _, caller := range []ops.Caller{cloudLAN, {Source: ops.SrcLAN, RemoteAdmin: true}} {
 			_, err := fmDo(t, reg, caller, name, args)
-			fmWant(t, name, err, 403, "云服务器只能在开服电脑的 MineDeck 窗口里管理")
+			fmWant(t, name, err, 403, "云服务器仅支持在开服电脑的 MineDeck 窗口中管理")
 		}
 		for _, src := range []ops.Source{ops.SrcAssistant, ops.SrcMCP, ops.SrcSchedule, ops.SrcGameChat} {
 			_, err := fmDo(t, reg, ops.Caller{Source: src, Local: true}, name, args)
@@ -45,7 +45,7 @@ func TestCloudConnectionPermissions(t *testing.T) {
 			}
 		}
 		_, err := fmDo(t, reg, cloudHuman, name, args)
-		fmWant(t, name, err, 400, "Linux 无界面版没有云服务器")
+		fmWant(t, name, err, 400, "Linux 无界面版不支持云服务器管理")
 	}
 }
 
@@ -61,11 +61,11 @@ func TestCloudOpsRefuseNonLocalAndAI(t *testing.T) {
 	reg, _ := newCatalog(t)
 	for _, name := range cloudOpNames {
 		_, err := fmDo(t, reg, cloudLAN, name, map[string]any{"id": "x"})
-		fmWant(t, name+" 局域网调用", err, 403, "云服务器只能在开服电脑的 MineDeck 窗口里管理")
+		fmWant(t, name+" 局域网调用", err, 403, "云服务器仅支持在开服电脑的 MineDeck 窗口中管理")
 	}
 	// 不设 AllowRemoteAdmin：远程管理员也不行
 	_, err := fmDo(t, reg, ops.Caller{Source: ops.SrcLAN, Actor: "远程管理员", RemoteAdmin: true}, "cloud.servers.list", map[string]any{})
-	fmWant(t, "远程管理员调 list", err, 403, "云服务器只能在开服电脑的 MineDeck 窗口里管理")
+	fmWant(t, "远程管理员调 list", err, 403, "云服务器仅支持在开服电脑的 MineDeck 窗口中管理")
 	// 仅人工：AI 助手、MCP、定时任务、游戏内 AI 都 403（即使是本机发起也一样）
 	for _, c := range []ops.Caller{
 		{Source: ops.SrcAssistant, Actor: "本机", Local: true},
@@ -92,7 +92,7 @@ func TestCloudOpsLinuxHeadless(t *testing.T) {
 		_, err := fmDo(t, reg, cloudHuman, name, map[string]any{
 			"id": "x", "name": "x", "method": "url", "url": "https://example.com",
 		})
-		fmWant(t, name+" Linux 无界面版", err, 400, "Linux 无界面版没有云服务器：它是 Windows 版窗口里用来管理 VPS 的")
+		fmWant(t, name+" Linux 无界面版", err, 400, "Linux 无界面版不支持云服务器管理：该功能用于 Windows 桌面端管理远程 VPS")
 	}
 }
 
@@ -210,9 +210,9 @@ func TestCloudOpsCRUD(t *testing.T) {
 	_, err = fmDo(t, reg, cloudHuman, "cloud.servers.update", map[string]any{
 		"id": "00000000", "name": "x", "method": "url", "url": "https://example.com",
 	})
-	fmWant(t, "改不存在的", err, 404, "没有这台云服务器")
+	fmWant(t, "改不存在的", err, 404, "未找到该云服务器")
 	_, err = fmDo(t, reg, cloudHuman, "cloud.servers.delete", map[string]any{"id": "00000000"})
-	fmWant(t, "删不存在的", err, 404, "没有这台云服务器")
+	fmWant(t, "删不存在的", err, 404, "未找到该云服务器")
 	// 删掉：回 {ok: true}，列表又空了
 	res, err = fmDo(t, reg, cloudHuman, "cloud.servers.delete", map[string]any{"id": id})
 	if err != nil {

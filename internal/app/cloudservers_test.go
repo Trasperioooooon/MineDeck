@@ -211,7 +211,7 @@ func TestCloudServerDupName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := AddCloudServer(CloudServerInput{Name: "vps 东京", Method: "url", URL: "https://example.org"}); err == nil || !strings.Contains(err.Error(), "已经有") {
+	if _, err := AddCloudServer(CloudServerInput{Name: "vps 东京", Method: "url", URL: "https://example.org"}); err == nil || !strings.Contains(err.Error(), "已存在") {
 		t.Fatalf("只差大小写的重名应当拦下，实际 %v", err)
 	}
 	b, err := AddCloudServer(CloudServerInput{Name: "VPS 大阪", Method: "url", URL: "https://example.org"})
@@ -223,7 +223,7 @@ func TestCloudServerDupName(t *testing.T) {
 		t.Fatalf("修改时不应当和自己比重名：%v", err)
 	}
 	// 改成别人的名字不行
-	if _, err := UpdateCloudServer(b.ID, CloudServerInput{Name: "VPS 东京", Method: "url", URL: "https://example.org"}); err == nil || !strings.Contains(err.Error(), "已经有") {
+	if _, err := UpdateCloudServer(b.ID, CloudServerInput{Name: "VPS 东京", Method: "url", URL: "https://example.org"}); err == nil || !strings.Contains(err.Error(), "已存在") {
 		t.Fatalf("改成别人的名字应当拦下，实际 %v", err)
 	}
 	// 改完名字原来那台还在，id 不变

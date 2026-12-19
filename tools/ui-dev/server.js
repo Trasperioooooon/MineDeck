@@ -3577,8 +3577,8 @@ const acctPurpose = v => {
 // SSH 连法——照契约顺序走主机密钥/口令/密码/令牌，都过后走 connect 或 connected），
 // record.cert 指定 cert 确认后走到哪种状态（缺省 connected），retryAfter 是限流剩余秒数，badRetryAfter 是密码错后要等的秒数。
 const CLOUD_MAX = 32;
-const CLOUD_LINUX_MSG = "Linux 无界面版没有云服务器：它是 Windows 版窗口里用来管理 VPS 的";
-const CLOUD_LOCAL_MSG = "云服务器只能在开服电脑的 MineDeck 窗口里管理";
+const CLOUD_LINUX_MSG = "Linux 无界面版不支持云服务器管理：该功能用于 Windows 桌面端管理远程 VPS";
+const CLOUD_LOCAL_MSG = "云服务器仅支持在开服电脑的 MineDeck 窗口中管理";
 
 // 单台连接状态的对外样子（同 internal/cloudconn 的 State：固定字段 id、state、message、changedAt，
 // 可选 seenFingerprint、savedFingerprint、retryAfter；SSH 连法另按契约给 seenHostKey、savedHostKey、detail、command）
@@ -3683,23 +3683,23 @@ function cloudSetState(state, id, st, extra) {
 // 校验输入、算出要存的那一条（不含 id）；返回 { v } 或 { err }（err 是回 400 的中文说明）
 function cloudValid(state, b, selfID) {
   const name = String(b.name || "").trim();
-  if (!name || [...name].length > 40) return { err: "名称去掉首尾空白后要是 1 到 40 个字符" };
+  if (!name || [...name].length > 40) return { err: "名称长度须为 1～40 个字符（不含首尾空白）" };
   for (const s of state.cloudServers) {
-    if (s.id !== selfID && String(s.name).toLowerCase() === name.toLowerCase()) return { err: `已经有叫「${s.name}」的云服务器了，换个名称` };
+    if (s.id !== selfID && String(s.name).toLowerCase() === name.toLowerCase()) return { err: `已存在名为「${s.name}」的云服务器，请更换名称` };
   }
   const method = String(b.method || "");
-  if (method !== "url" && method !== "ssh") return { err: "连接方式只支持 url（网址加访问密码）或 ssh（SSH 通道）" };
+  if (method !== "url" && method !== "ssh") return { err: "连接方式仅支持 url（网址与访问密码）或 ssh（SSH 通道）" };
   const publicAddr = String(b.publicAddr || "").trim();
   const extra = publicAddr ? { publicAddr } : {};
   if (method === "url") {
     const url = String(b.url || "").trim();
-    if (!url) return { err: "网址连法要填地址（minedeck setup 结束时打出来的那个）" };
+    if (!url) return { err: "使用网址连接时须填写地址（minedeck setup 完成后输出的访问地址）" };
     return { v: { name, method, url: url.replace(/\/+$/, ""), ...extra } };
   }
   const sshHost = String(b.sshHost || "").trim();
-  if (!sshHost) return { err: "SSH 连法要填主机" };
+  if (!sshHost) return { err: "使用 SSH 连接时须填写主机" };
   const sshUser = String(b.sshUser || "").trim();
-  if (!sshUser) return { err: "SSH 连法要填用户名" };
+  if (!sshUser) return { err: "使用 SSH 连接时须填写用户名" };
   const v = { name, method, sshHost, sshPort: Number(b.sshPort) || 22, sshUser, sshAuth: String(b.sshAuth || "key"), ...extra };
   if (v.sshAuth === "key") v.sshKeyPath = String(b.sshKeyPath || "").trim();
   return { v };
@@ -3729,7 +3729,7 @@ async function cloudHandler(state, req, res, p, m, seg) {
   if (p.startsWith("/api/cloud/servers/")) {
     const id = seg[4] || "";
     const idx = state.cloudServers.findIndex(s => s.id === id);
-    if (idx < 0) return err(res, 404, "没有这台云服务器");
+    if (idx < 0) return err(res, 404, "未找到该云服务器");
     const action = seg[5] || "";
     // ---- 连接六个接口（cloud.conn.*）----
     if (m === "POST" && action === "connect") {
@@ -3759,7 +3759,7 @@ async function cloudHandler(state, req, res, p, m, seg) {
         if (typeof b.password !== "string" || b.password === "") next = "needPassword";
         else if (b.password !== rec.password) next = "badPassword";
         else next = rec.connect || "connected";
-        if (next === "badPassword") extra = { message: rec.badMessage || "访问密码不正确" };
+        if (next === "badPassword") extra = { message: rec.badMessage || "访问密码错误" };
       } else {
         next = rec.connect || "connected";
       }
@@ -3771,7 +3771,7 @@ async function cloudHandler(state, req, res, p, m, seg) {
       state.cloudOps.push({ op: "cert", id, fingerprint: String(b.fingerprint || "") });
       // 同后端：只认当前这台正在等核对的那一次
       const waiting = state.cloudActive === id && (rec.state === "certUnknown" || rec.state === "certChanged");
-      if (!waiting || !rec.seenFingerprint || String(b.fingerprint || "") !== rec.seenFingerprint) return err(res, 400, "证书指纹不符或确认已过时，请重新连接");
+      if (!waiting || !rec.seenFingerprint || String(b.fingerprint || "") !== rec.seenFingerprint) return err(res, 400, "证书指纹不符或确认已过期，请重新连接");
       return ok(res, cloudSetState(state, id, rec.cert || "connected"));
     }
     if (m === "POST" && action === "hostkey") {
@@ -3781,7 +3781,7 @@ async function cloudHandler(state, req, res, p, m, seg) {
       state.cloudOps.push({ op: "hostkey", id, hostKey: hk }); // 主机密钥不是秘密，照 cert 记原文
       // 同后端：只认当前正在连的这台、正在等核对、和 seenHostKey 完全相同的那一个（不是字符串的一律不认）
       const waiting = state.cloudActive === id && (rec.state === "hostKeyUnknown" || rec.state === "hostKeyChanged");
-      if (!waiting || !rec.seenHostKey || hk === null || hk !== rec.seenHostKey) return err(res, 400, "主机密钥不符或确认已过时，请重新连接");
+      if (!waiting || !rec.seenHostKey || hk === null || hk !== rec.seenHostKey) return err(res, 400, "主机密钥不符或确认已过期，请重新连接");
       // 确认：记下这一把（acceptedHostKey，同一把以后不再问），同步到列表的 sshHostKey（同后端写配置），从头接着连——缺什么凭据还会再问
       rec.acceptedHostKey = rec.seenHostKey;
       rec.savedHostKey = rec.seenHostKey;
@@ -3795,11 +3795,11 @@ async function cloudHandler(state, req, res, p, m, seg) {
       const rec = state.cloudConn[id] || (state.cloudConn[id] = {});
       state.cloudOps.push({ op: "token", id, hasLine: typeof b.line === "string" && b.line.trim() !== "" }); // 令牌是秘密：只记有没有传，不记原文
       // 同后端：只在当前正在连的这台等粘贴令牌时接受；不是字符串的一律不认
-      if (state.cloudActive !== id || rec.state !== "needToken") return err(res, 400, "这台现在不是在等粘贴本机令牌，请重新连接");
-      if (typeof b.line !== "string") return err(res, 400, "格式不对：要贴的是 minedeck url 输出的那一整行");
+      if (state.cloudActive !== id || rec.state !== "needToken") return err(res, 400, "当前连接未处于等待本机令牌状态，请重新连接");
+      if (typeof b.line !== "string") return err(res, 400, "格式错误：请粘贴 minedeck url 输出的整行地址");
       const line = b.line.trim();
       if (!cloudTokenLineOk(line)) {
-        return err(res, 400, "格式不对：要贴的是 minedeck url 输出的那一整行，形如 http://127.0.0.1:27333/next/#token=…（token 是 32 或 64 位十六进制）");
+        return err(res, 400, "格式错误：请粘贴 minedeck url 输出的整行地址，形如 http://127.0.0.1:27333/next/#token=…（token 为 32 或 64 位十六进制）");
       }
       // 格式对了：记下（同后端加密存下，tokenOk），接着连。
       // 能进 needToken 说明主机密钥、口令、密码都已经过了（cloudSSHNext 的顺序），令牌是最后一步，
@@ -3812,7 +3812,7 @@ async function cloudHandler(state, req, res, p, m, seg) {
     if (m === "POST" && action === "entry") {
       state.cloudOps.push({ op: "entry", id });
       const rec = state.cloudConn[id] || {};
-      if ((rec.state || "idle") !== "connected" || (state.cloudActive && state.cloudActive !== id)) return err(res, 400, "这台云服务器现在没有连接");
+      if ((rec.state || "idle") !== "connected" || (state.cloudActive && state.cloudActive !== id)) return err(res, 400, "尚未连接该云服务器");
       const n = (state.cloudEntrySeq = (state.cloudEntrySeq || 0) + 1);
       const host = req.headers.host || "127.0.0.1";
       return ok(res, { url: `http://${host}/__test/cloud-entry?id=${encodeURIComponent(id)}&n=${n}` });
