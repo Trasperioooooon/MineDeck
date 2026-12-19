@@ -3597,6 +3597,8 @@ function cloudStateView(state, id) {
   if (st === "hostKeyChanged" && rec.savedHostKey) v.savedHostKey = rec.savedHostKey;
   if (detailish && rec.detail) v.detail = rec.detail;
   if (st === "needToken" && rec.command) v.command = rec.command;
+  // 同后端（12-19 真机）：SSH 连上了、MineDeck 不通的 unreachable 也带一条查服务状态的命令
+  if (st === "unreachable" && rec.command) v.command = rec.command;
   if (st === "rateLimited") {
     v.retryAfter = rec.retryAt ? Math.max(0, Math.ceil((rec.retryAt - Date.now()) / 1000)) : Math.max(0, Number(rec.retryAfter) || 0);
   }
@@ -4426,7 +4428,8 @@ function handler(state, ui, portOf) {
       //     password 时 sshPassword 设了就校验 SSH 密码（没传 needSSHPassword、传错 sshAuthFailed）；带对了而且要记住（remember，
       //     缺省取这台的 rememberPassword），以后不带也算过（remembered），带错了忘掉；remembered: true 可以直接摆「已经记住」；
       //     token: "paste" 表示认证过后自动读不到本机令牌、进 needToken，POST token 按契约严格格式校验贴进来的整行、对了才往下；
-      //     detail 是卡上原样显示的原始报错一行；command 是 needToken 卡上让用户在服务器上运行的命令（缺省 sudo -u minedeck minedeck url）。
+      //     detail 是卡上原样显示的原始报错一行；command 是 needToken 卡上让用户在服务器上运行的命令（缺省 sudo -u minedeck minedeck url）；
+      //       unreachable 时配了 command（sudo systemctl status minedeck）表示 SSH 连上了、MineDeck 不通。
       //   cloudOps: [] 清空 connect/cert/hostkey/token/entry/leave/disconnect 的调用记录
       if (b.cloudConn) {
         for (const [id, v] of Object.entries(b.cloudConn)) {

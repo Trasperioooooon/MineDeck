@@ -139,7 +139,14 @@ func checkSSHPublic(t *testing.T, id, want string, v any, hidden ...string) {
 		}
 	case "unreachable":
 		if data["detail"] != "" {
-			extra = []string{"detail"}
+			extra = append(extra, "detail")
+		}
+		// SSH 连上了、MineDeck 不通时带一条查服务状态的命令（12-19 真机）
+		if data["command"] != "" {
+			if data["command"] != "sudo systemctl status minedeck" {
+				t.Fatal("查服务状态的命令不符")
+			}
+			extra = append(extra, "command")
 		}
 	default:
 		t.Fatal("未约定的 SSH 状态")
@@ -421,8 +428,8 @@ func TestSSHForwardingErrors(t *testing.T) {
 			if s.Detail == "" || peer.Forwards.Load() != 1 || r.checks.Load() != 0 || currentSSH(m) != nil {
 				t.Fatal("打不开通道时不应启动中转或保留 SSH")
 			}
-			if tc.want == Unreachable && !strings.Contains(s.Message, "MineDeck 没有运行") {
-				t.Fatal("远端端口无服务应与 SSH 连接失败区分")
+			if tc.want == Unreachable && (!strings.Contains(s.Message, "MineDeck 没有运行") || s.Command != "sudo systemctl status minedeck") {
+				t.Fatal("远端端口无服务应与 SSH 连接失败区分，并给出查服务状态的命令")
 			}
 		})
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"minedeck/internal/app"
 	"minedeck/internal/cloudrelay"
@@ -63,6 +64,18 @@ func (m *Manager) connectSSHLocked(ctx context.Context, c *connection, server ap
 }
 
 var errHostKey = errors.New("主机密钥或连接目标与最近一次 SSH 握手不符，请重新连接并核对")
+
+// errDroppedAgain：上一次静默重来以后不到 silentRetryWindow 又断开（或又被拒），不再自动重来
+var errDroppedAgain = errors.New("SSH 连接一分钟内接连断开，已停止自动重连，请检查网络后重试")
+
+// silentRetryWindow：断线和令牌失效共用「静默重来」的机会。上一次静默重来不到这么久又出状况，就停下，
+// 免得断了连、连了断地兜圈子；超过这么久，说明上一次重来以后连接好好用了一阵，再给一次（12-19 真机：
+// 原来每次人工连接只给一次，连几个小时网络抖一次就用掉了，再断只能手动重连）。
+const silentRetryWindow = time.Minute
+
+func (m *Manager) retryUsedLocked(c *connection) bool {
+	return c.retried && m.now().Sub(c.retriedAt) < silentRetryWindow
+}
 
 // 人工确认和 known_hosts 命中共用同一个条件更新。后者的旧 HostKey 必须为空。
 func (c *connection) saveHostKey(key string) error {
@@ -215,8 +228,20 @@ func (m *Manager) checkSSHLocked(ctx context.Context, c *connection, line string
 	pasted := line != ""
 	if err != nil {
 		var rejected *cloudssh.TokenRejectedError
-		if pasted && errors.As(err, &rejected) && m.secrets.Set(tokenKey(c.id), "") != nil {
-			err = errCredentials
+		var unavailable *cloudssh.MineDeckUnavailableError
+		switch {
+		case pasted && errors.As(err, &rejected):
+			if m.secrets.Set(tokenKey(c.id), "") != nil {
+				err = errCredentials
+			}
+		case pasted && errors.As(err, &unavailable):
+			// 贴过、存下的那一行用不了了（服务器换了 HTTPS、换了端口……）：清掉它，回到读不到令牌、让用户重贴。
+			// 原来停在 unreachable，重试还用这行旧地址，界面上也没有地方重贴（12-19 真机）
+			if m.secrets.Set(tokenKey(c.id), "") != nil {
+				err = errCredentials
+			} else {
+				err = &cloudssh.NeedTokenError{Detail: "贴的地址用不了：" + unavailable.Detail}
+			}
 		}
 		return m.sshFailureLocked(c, err), nil
 	}
@@ -247,11 +272,12 @@ func (m *Manager) checkSSHLocked(ctx context.Context, c *connection, line string
 	return m.setLocked(c.id, Connected), nil
 }
 
-// 断线和中转口 401 共用一次静默重试机会。先摘掉旧中转口，延迟到达的另一种通知便会失效。
+// 断线和中转口 401 共用静默重来的机会（见 silentRetryWindow）。先摘掉旧中转口，延迟到达的另一种通知便会失效。
 func (m *Manager) sshLostLocked(c *connection, unauthorized, pasted bool) {
 	c.relay.Close()
 	c.relay = nil
-	if unauthorized && (pasted || c.retried) {
+	used := m.retryUsedLocked(c)
+	if unauthorized && (pasted || used) {
 		if pasted && m.secrets.Set(tokenKey(c.id), "") != nil {
 			m.sshFailureLocked(c, errCredentials)
 			return
@@ -259,11 +285,11 @@ func (m *Manager) sshLostLocked(c *connection, unauthorized, pasted bool) {
 		m.sshFailureLocked(c, &cloudssh.TokenRejectedError{})
 		return
 	}
-	if c.retried {
-		m.sshFailureLocked(c, &cloudssh.SSHUnreachableError{})
+	if used {
+		m.sshFailureLocked(c, errDroppedAgain)
 		return
 	}
-	c.retried = true
+	c.retried, c.retriedAt = true, m.now()
 	if unauthorized {
 		m.setLocked(c.id, Connecting)
 		// 中转口在写回 401 前同步通知，不能让 HTTP 处理协程等待读取和核对令牌。

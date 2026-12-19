@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -76,10 +77,72 @@ func TestSSHPasteTokenRestoresSilentRetry(t *testing.T) {
 	expectSSHEvent(t, ch, id, Connecting)
 	expectSSHEvent(t, ch, id, Connected)
 
-	// 又断：机会已经用掉，停在连不上
+	// 又断（不到一分钟）：停在连不上
 	peer.Disconnect()
 	expectSSHEvent(t, ch, id, Unreachable)
-	if !strings.Contains(m.Status()[0].Message, "重连失败") {
-		t.Fatalf("第二次断线应报告重连失败：%s", m.Status()[0].Message)
+	if !strings.Contains(m.Status()[0].Message, "接连断开") {
+		t.Fatalf("一分钟内再次断线应停止自动重连：%s", m.Status()[0].Message)
 	}
+}
+
+// 12-19 真机：静默重来的机会按时间算。上一次静默重来超过一分钟以后再断，还能再静默重来；
+// 一分钟之内又断才停下（防止断了连、连了断地兜圈子）。
+func TestSSHSilentRetryWindow(t *testing.T) {
+	r := newSSHRemote(t, false)
+	peer := r.serveSSH(t, sshtest.Options{})
+	m, _ := trustedSSH(t, peer)
+	var now atomic.Int64
+	now.Store(time.Unix(1800000000, 0).UnixNano())
+	m.now = func() time.Time { return time.Unix(0, now.Load()) }
+	id := addSSH(t, sshSettings(peer))
+	sshConnect(t, m, id, sshPasswordInput(), Connected)
+	ch := sshEvents(id)
+
+	for i := range 3 {
+		if i > 0 {
+			now.Add(int64(silentRetryWindow + time.Second)) // 上一次静默重来过去一分钟多
+		}
+		peer.Disconnect()
+		expectSSHEvent(t, ch, id, Connecting)
+		expectSSHEvent(t, ch, id, Connected)
+	}
+	// 时钟不动再断：不到一分钟，停下
+	peer.Disconnect()
+	expectSSHEvent(t, ch, id, Unreachable)
+	if !strings.Contains(m.Status()[0].Message, "接连断开") || peer.Accepts.Load() != 4 {
+		t.Fatalf("一分钟内再断应停下、不再拨号：%s，拨号 %d 次", m.Status()[0].Message, peer.Accepts.Load())
+	}
+}
+
+// 12-19 真机：贴过、存下的那一行用不了了（服务器后来换成了 HTTPS），清掉它、回到读不到令牌让用户重贴；
+// 刚贴的那一行用不了也一样。原来停在 unreachable，重试还用旧地址，界面上没有地方重贴。
+func TestSSHStalePastedLine(t *testing.T) {
+	r := newSSHRemote(t, false)
+	peer := r.serveSSH(t, sshtest.Options{Exec: func() sshtest.ExecResult { return sshtest.ExecResult{Code: 1, Stderr: "sudo: a password is required"} }})
+	m, store := trustedSSH(t, peer)
+	id := addSSH(t, sshSettings(peer))
+	sshConnect(t, m, id, sshPasswordInput(), NeedToken)
+	if s, err := m.PasteToken(t.Context(), id, r.line); err != nil || s.State != Connected {
+		t.Fatalf("贴对的一行应连上，得到 %s（%T）", s.State, err)
+	}
+	checkStored(t, store, id, "token", r.line)
+	if err := m.Disconnect(id); err != nil {
+		t.Fatal(err)
+	}
+
+	// 服务器换成 HTTPS 以后，存下的 http 那一行对不上了：这里反过来，把存下的改成 https，对着 http 的假服务器
+	stale := strings.Replace(r.line, "http://", "https://", 1)
+	store.Set(tokenKey(id), stale)
+	s := sshConnect(t, m, id, sshPasswordInput(), NeedToken)
+	if !strings.HasPrefix(s.Detail, "贴的地址用不了") {
+		t.Fatalf("detail 应说明贴的地址用不了：%q", s.Detail)
+	}
+	checkStored(t, store, id, "token", "")
+
+	// 刚贴的那一行用不了：同样回到读不到令牌、不存
+	s, err := m.PasteToken(t.Context(), id, stale)
+	if err != nil || s.State != NeedToken || !strings.HasPrefix(s.Detail, "贴的地址用不了") {
+		t.Fatalf("刚贴的一行用不了也应回到读不到令牌，得到 %s（%T）%q", s.State, err, s.Detail)
+	}
+	checkStored(t, store, id, "token", "")
 }

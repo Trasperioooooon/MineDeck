@@ -183,6 +183,9 @@ func retrySeconds(raw string, now time.Time) int64 {
 
 const pasteCommand = "sudo -u minedeck minedeck url"
 
+// statusCommand：SSH 连上了、MineDeck 却不通时，让用户在服务器上看服务状态的命令（12-19 真机：原来只提示放行 22 端口，SSH 明明是通的）
+const statusCommand = "sudo systemctl status minedeck"
+
 func (m *Manager) sshFailureLocked(c *connection, err error) State {
 	// 等待手贴时也关掉通道。只在等待用户确认或粘贴时保留这次认证输入。
 	c.ssh.close()
@@ -209,14 +212,14 @@ func (m *Manager) sshFailureLocked(c *connection, err error) State {
 	case *cloudssh.ForwardingDisabledError:
 		s.State, s.Detail = ForwardingDisabled, e.Detail
 	case *cloudssh.MineDeckUnavailableError:
-		s.Message, s.Detail = "SSH 已连接，但服务器上的 MineDeck 没有运行或端口不对", e.Detail
+		s.Message, s.Detail, s.Command = "SSH 已连接，但服务器上的 MineDeck 没有运行或端口不对", e.Detail, statusCommand
 	case *cloudssh.SSHUnreachableError:
 		s.Message, s.Detail = "无法连接 SSH，请检查主机和端口", e.Detail
 		if c.retried {
 			s.Message = "SSH 连接已断开，自动重连失败"
 		}
 	default:
-		if err == errCredentials || err == errHostKey {
+		if err == errCredentials || err == errHostKey || err == errDroppedAgain {
 			s.Message = err.Error()
 		}
 	}

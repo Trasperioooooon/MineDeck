@@ -936,7 +936,7 @@ export function mountCloudShell({ pages } = {}) {
       }
       case "forwardingDisabled": {
         const body = [
-          h("p", { class: "cs-p", text: "请在服务器的 /etc/ssh/sshd_config 中把 AllowTcpForwarding 设为 yes 或 local，然后重启 SSH 服务（sudo systemctl restart ssh 或 sshd）。" }),
+          h("p", { class: "cs-p", text: "请在服务器的 /etc/ssh/sshd_config 中把 AllowTcpForwarding 设为 yes 或 local，然后重启 SSH 服务（sudo systemctl restart ssh 或 sshd）。如果这个用户的 ~/.ssh/authorized_keys 里，这把公钥前面写了 no-port-forwarding 或 restrict，也要去掉。" }),
         ];
         if (st.detail) body.push(detailRow(st.detail));
         card = cardShell({
@@ -983,9 +983,15 @@ export function mountCloudShell({ pages } = {}) {
         const body = [h("div", { class: "cs-err", text: st.message || "连接失败" })];
         // SSH 连法有 detail（原始报错）时上面一行危险色显示、右边一颗复制键
         if (ssh && st.detail) body.push(detailRow(st.detail));
-        body.push(h("p", { class: "cs-faint", text: ssh
-          ? `请确认 SSH 地址和端口正确，并已在云厂商控制台的安全组中放行 TCP ${Number(s.sshPort) || 22}。`
-          : "请确认服务器上的 MineDeck 正在运行、网络通畅；云服务器还要在云厂商控制台的安全组中放行管理端口。" }));
+        if (ssh && st.command) {
+          // SSH 连上了、MineDeck 不通：问题在服务器上的 MineDeck，给查服务状态的命令，不提示放行 SSH 端口（12-19 真机）
+          body.push(h("p", { class: "cs-faint", text: "SSH 已经连上，问题出在服务器上的 MineDeck。请在服务器上运行下面的命令查看它是否在运行。" }));
+          body.push(codeRow(st.command));
+        } else {
+          body.push(h("p", { class: "cs-faint", text: ssh
+            ? `请确认 SSH 地址和端口正确，并已在云厂商控制台的安全组中放行 TCP ${Number(s.sshPort) || 22}。`
+            : "请确认服务器上的 MineDeck 正在运行、网络通畅；云服务器还要在云厂商控制台的安全组中放行管理端口。" }));
+        }
         card = cardShell({
           ic: "warn", tone: "danger", title: `无法连接到${name}`, sub, label: s.name,
           body,

@@ -147,8 +147,9 @@ func TestSSHDisconnectAndRetry(t *testing.T) {
 				openFrame(t, entry(t, m, id))
 				peer.Disconnect()
 				expectSSHEvent(t, ch, id, Unreachable)
-				if !strings.Contains(m.Status()[0].Message, "重连失败") {
-					t.Fatal("再次断线应报告重连失败")
+				// 时钟没动：上一次静默重来不到一分钟又断，停下，说明里讲清是接连断开
+				if !strings.Contains(m.Status()[0].Message, "接连断开") {
+					t.Fatal("一分钟内再次断线应停止自动重连并说明")
 				}
 			}
 			accepts, passwords := int32(2), int32(2)

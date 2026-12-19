@@ -710,6 +710,7 @@ module.exports = {
     await t.until(async () => (await cardTitle(page)) === "服务器禁止了端口转发", "forwardingDisabled 卡出现");
     const body = await page.textContent(".cs-card-body");
     t.ok(body.includes("请在服务器的 /etc/ssh/sshd_config 中把 AllowTcpForwarding 设为 yes 或 local，然后重启 SSH 服务（sudo systemctl restart ssh 或 sshd）。"), "说明文字");
+    t.ok(body.includes("authorized_keys") && body.includes("no-port-forwarding"), "说明里也提到公钥前的 no-port-forwarding（12-19 真机）");
     t.ok(body.includes("administratively prohibited"), "detail 一行");
     const n0 = t.mock.state.cloudOps.filter(o => o.op === "connect").length;
     await t.state({ cloudConn: { [HZ]: { connect: "connected" } } });
@@ -731,6 +732,19 @@ module.exports = {
     t.ok(body.includes("请确认 SSH 地址和端口正确，并已在云厂商控制台的安全组中放行 TCP 2222。"), "说明里写放行 SSH 端口");
     t.eq(await page.$$eval(".cs-card .cs-copy-row .k-btn-ico", els => els.length), 1, "detail 带复制键");
     t.ok(await page.evaluate(() => document.querySelector(".cs-pill .cs-dot").classList.contains("bad")), "状态点是红色");
+  },
+
+  "云服务器外壳：SSH 连上了、MineDeck 不通时给查服务状态的命令，不提示放行 SSH 端口（12-19 真机）": async t => {
+    await t.state({ cloudConn: { [HZ]: { connect: "unreachable", message: "SSH 已连接，但服务器上的 MineDeck 没有运行或端口不对", detail: "HTTP 400", command: "sudo systemctl status minedeck" } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "杭州 VPS");
+    await t.until(async () => (await cardTitle(page)) === "无法连接到「杭州 VPS」", "连不上卡出现");
+    const body = await page.textContent(".cs-card-body");
+    t.ok(body.includes("SSH 已经连上，问题出在服务器上的 MineDeck"), "说明问题在 MineDeck");
+    t.ok(!body.includes("放行 TCP"), "不提示放行 SSH 端口");
+    const codes = await page.$$eval(".cs-card .cs-code", els => els.map(e => e.textContent));
+    t.ok(codes.includes("sudo systemctl status minedeck"), "给出查服务状态的命令");
+    t.eq(await page.$$eval(".cs-card .cs-copy-row .k-btn-ico", els => els.length), 2, "detail 和命令各带一颗复制键");
   },
 
   "云服务器外壳：SSH 完整流程（主机密钥核对 → 输口令 → 贴令牌 → 装上框；确认过的主机密钥不再问）": async t => {
