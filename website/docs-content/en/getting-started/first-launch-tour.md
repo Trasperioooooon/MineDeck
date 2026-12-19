@@ -17,7 +17,7 @@ Double-clicking `MineDeck.exe` opens a desktop WebView2 window (or your default 
 
 The first time MineDeck runs, an onboarding card asks you to accept the Terms & Disclaimer. Once accepted, future launches go straight into the workspace. If you have no servers yet, the home view offers a direct button to launch the **Create server** wizard.
 
-![MineDeck servers list overview (captured in v2.9.0-beta.1)](../../../../docs/images/01-servers.png)
+![MineDeck servers list overview](../../../../docs/images/01-servers.png)
 
 ## Sidebar navigation & keyboard shortcuts {#sidebar}
 

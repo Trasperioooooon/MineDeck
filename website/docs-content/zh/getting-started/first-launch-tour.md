@@ -21,7 +21,7 @@ draft: false
 - 如果想从头搭一台，点击主按钮直接进入 [从零创建](../server-setup/create-server.md) 向导；
 - 如果手里已有整合包、地图或交接包，切换到侧栏 **「新建服务器」** 选择对应入口。
 
-![服务器列表界面概览（截图于 v2.9.0-beta.1）](../../../../docs/images/01-servers.png)
+![服务器列表界面概览](../../../../docs/images/01-servers.png)
 
 ## 左侧主导航与快捷键 {#sidebar}
 

@@ -73,7 +73,7 @@ Done (2.418s)! For help, type "help"
 
 4. Share the header **Connect Address** (`LAN_IP:Port`) with friends on the same LAN, or configure [Tunnels and Platform Accounts](../networking/tunnels-and-accounts.md) for Internet play.
 
-![MineDeck Servers list overview (captured in v2.9.0-beta.1)](../../../../docs/images/01-servers.png)
+![MineDeck Servers list overview](../../../../docs/images/01-servers.png)
 
 > [!TIP]
 > If startup stops with a red or yellow alert banner, check the [Console Error Banner Index](../troubleshooting/error-banner-index.md) first before digging through full logs.

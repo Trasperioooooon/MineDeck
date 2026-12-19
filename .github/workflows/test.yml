@@ -14,16 +14,14 @@ on:
       - "website/**"
       - "site/**"
       - "design-system/**"
-      - "README.md"
-      - "README_EN.md"
+      - "README*.md"
   pull_request:
     paths-ignore:
       - "docs/**"
       - "website/**"
       - "site/**"
       - "design-system/**"
-      - "README.md"
-      - "README_EN.md"
+      - "README*.md"
   workflow_dispatch:
 
 jobs:

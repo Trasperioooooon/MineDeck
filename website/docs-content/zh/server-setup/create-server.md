@@ -73,7 +73,7 @@ Done (2.418s)! For help, type "help"
 
 4. 同一个局域网下的朋友，直接点击页头显示的 **连接地址**（`局域网IP:端口`）复制给对方即可进服；不在同一网络的朋友，请接着配置 [内网穿透与平台账户](../networking/tunnels-and-accounts.md)。
 
-![MineDeck 服务器列表界面参考（截图于 v2.9.0-beta.1）](../../../../docs/images/01-servers.png)
+![MineDeck 服务器列表界面参考](../../../../docs/images/01-servers.png)
 
 > [!TIP]
 > 如果启动失败并弹出红色或黄色横幅提示，可先对照 [控制台报错横幅索引](../troubleshooting/error-banner-index.md) 定位原因，通常不需要自己翻完整日志。

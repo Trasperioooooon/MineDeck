@@ -19,7 +19,8 @@
 
 ## Docs
 
-- [README](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/README.md): 功能一览、使用、常见问题、从源码构建、架构，末尾有英文简介
+- [README (English)](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/README.md): Features, quick start, system requirements, building from source, and license
+- [README (简体中文)](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/README_ZH.md): 核心功能、快速开始与安装、系统要求、从源码构建与许可证
 - [v3.3.3 发布说明](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/docs/releases/v3.3.3.md): 和 v3.3.2 相比的变化（Velocity、Waterfall 代理端可以在 MineDeck 里直接改主配置和插件配置；接管已有服务器时认得出 MCDReforged 的目录；修复经 AI 助手、MCP 或接口新建 Forge、NeoForge 且没写构建时下载失败）、怎么升级、还没实测的部分
 - [v3.3.2 发布说明](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/docs/releases/v3.3.2.md): 和 v3.3.1 相比的变化（服务器可以「随 MineDeck 启动」；一键开启远程语音，语音隧道跟随游戏隧道；待装清单上限提高到 200 项；搜索模组和插件可以输模组 ID 或 jar 文件名；Fabric 启动失败的本地排错更全；修复 Forge、NeoForge 换构建后仍启动原构建，Velocity 4.0 起分配的 Java 过低）
 - [v3.3.1 发布说明](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/docs/releases/v3.3.1.md): 和 v3.3.0 相比的变化（工具箱新增「整合包转服务端包」；服务器可以「重新安装核心」；Windows 安全中心排除项，首次引导里加了一页；「自动」下载线路先测速、下得慢会换线路；Forge、NeoForge 的依赖库先从镜像下好再运行安装器；修复 `server.properties` 借续行写法或键名两侧的特殊空白字符把指向服务器文件夹以外的世界路径藏过导入检查的问题，v3.3.0 也受影响；世界名称含 Emoji 时备份、还原找不到世界文件夹；部分 Spigot、旧版 Paper 控制台没有输出、运行中备份卡死），升级方法、升级前须知、尚未实测的部分

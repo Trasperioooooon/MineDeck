@@ -13,7 +13,7 @@ draft: false
 
 **AI 助手** 位于窗口标题栏右上角（配好 [AI 服务商](./ai-providers.md) 后即可使用，右侧抽屉边缘支持拖拽调宽到 `320px`～`720px`）。它不像泛聊天的通用机器人那样脱离实际状态瞎猜，而是直接挂在 MineDeck 本地控制台与配置层上，带着真实上下文帮你看服、找原因与出修改方案。
 
-![AI 助手读取清单并生成停用确认卡片（截图于 v2.9.0-beta.1）](../../../../docs/images/03-assistant.png)
+![AI 助手读取 server.properties 后给出修改确认卡片](../../../../docs/images/03-assistant.png)
 
 ## 常见使用场景 {#capabilities}
 

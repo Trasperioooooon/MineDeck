@@ -13,7 +13,7 @@ draft: false
 
 The **AI Assistant** sits at the top-right corner of the window title bar (once an [AI Provider](./ai-providers.md) is configured, you can drag the left edge of the right-hand drawer between `320px` and `720px` wide). Unlike a generic chatbot that guesses without context, it connects directly to MineDeck's local console and configuration layer to inspect running servers, diagnose crashes, and prepare concrete edits.
 
-![AI Assistant inspecting mods and generating a disable confirmation card (captured in v2.9.0-beta.1)](../../../../docs/images/03-assistant.png)
+![AI Assistant reading server.properties and proposing a change with a confirmation card](../../../../docs/images/03-assistant.png)
 
 ## Common Workflows {#capabilities}
 

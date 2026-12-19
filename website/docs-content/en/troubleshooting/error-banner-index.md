@@ -13,7 +13,7 @@ draft: false
 
 When a server fails to boot, crashes, or kicks a friend over mismatched mods, the Console tab displays a diagnostic banner automatically—no AI required. Under the hood there are 13 rule analyzers ("Wrong Java version" and "Unsupported JVM option" share one analyzer with two distinct outcomes, giving 14 rows below). Search this page using raw English keywords from your server log.
 
-![Console top error banner and recovery actions (captured in v2.9.0-beta.1)](../../../../docs/images/02-console-banner.png)
+![Console top error banner and recovery actions](../../../../docs/images/02-console-banner.png)
 
 > [!TIP]
 > With a global AI provider enabled, banners show **「让 AI 分析」** (Ask AI to Analyze). It collects a compact diagnostic bundle (~120 tail console lines trimmed by size, not the full file) and opens **「发给 AI 之前，先看一眼」** (Preview before sending to AI) where you can inspect **「展开查看要发送的排错资料」**; after sending, **「实际发给 AI 的内容」** stays visible in chat.
