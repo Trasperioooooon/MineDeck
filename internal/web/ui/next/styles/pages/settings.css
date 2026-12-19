@@ -2844,7 +2844,7 @@ html.sj-dragging * {
 }
 .sc-ic {
   width: 36px;
-  height: 36px;
+  height: var(--h-btn);
   border-radius: var(--r-block);
   flex: none;
   display: grid;
@@ -2869,7 +2869,7 @@ html.sj-dragging * {
   gap: var(--sp-6);
   min-width: 0;
   font-size: var(--fs-title);
-  line-height: 20px;
+  line-height: var(--lh-text);
   font-weight: var(--fw-medium);
 }
 .sc-nm > span:first-child {
@@ -2881,7 +2881,7 @@ html.sj-dragging * {
 .sc-ad {
   font-family: var(--mono);
   font-size: var(--fs-small);
-  line-height: 18px;
+  line-height: var(--lh-small);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
