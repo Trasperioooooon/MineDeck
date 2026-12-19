@@ -178,8 +178,14 @@ export async function mount(ctx, shell) {
       tunnelsErr = tunErr;
     }
     const cfg = appRes && appRes.config;
-    // 取到的程序信息同步进共用数据：联机面板的「直连」看 appInfo（publicHost 变了面板自己跟着换，见 net-panel.js 的 syncPublicHost）
-    if (appRes && typeof appRes === "object") appInfo.set(appRes);
+    // 取到的程序信息里「直连」要看的两样（headless、publicHost）和共用数据不一样时才写回去：联机面板、页头、首页都看 appInfo
+    // （publicHost 变了面板自己跟着换，见 net-panel.js 的 syncPublicHost）。没变就不写，免得每次同步隧道都惊动 appInfo 的全部订阅者，
+    // Windows 版上这两样永远一样、从来不写（Codex 复审后的顾问意见，12-19）。
+    const curInfo = appInfo.value;
+    if (appRes && typeof appRes === "object" && (!curInfo || !!curInfo.headless !== !!appRes.headless
+      || ((curInfo.config && curInfo.config.publicHost) || "") !== ((appRes.config && appRes.config.publicHost) || ""))) {
+      appInfo.set(appRes);
+    }
     frpsCfg = cfg && cfg.frpsAddr
       ? { addr: cfg.frpsAddr, port: Number(cfg.frpsPort) || 7000, tokenSet: !!cfg.frpsTokenSet }
       : null;
