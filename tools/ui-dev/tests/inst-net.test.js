@@ -757,4 +757,153 @@ module.exports = {
     t.eq(await page.evaluate(() => window.__vdet), [{ dir: "out", cls: "np-panel" }, { dir: "in", cls: "nt-bound-wrap" }],
       "从点「切换至 OpenFrp」到切好，右边整块只换一次：节点列表换成已绑隧道卡");
   },
+
+  "联机页·Linux 无界面版设了公网地址（公网域名）：左边换成「直连」，地址、安全组那句、选连法卡片都跟着换": async t => {
+    await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck", publicHost: "mc.example.com" });
+    const page = await t.open(netUrl("机械动力整合包"));
+    await page.waitForSelector(".nt-page .np-lan-split");
+
+    // 左边是「直连」那块：地球图标加「直连」，没有局域网列表开关、没有虚拟局域网
+    t.eq(await page.locator(".np-direct").count(), 1, "左边应换成「直连」那块");
+    t.eq(await page.textContent(".np-direct .np-lh-title"), "直连", "头上是「直连」");
+    t.eq(await page.locator(".np-direct .k-sw").count(), 0, "没有「在局域网列表中显示」的开关");
+    t.eq(await page.locator(".np-direct .np-vlan").count(), 0, "没有虚拟局域网那一块");
+    t.ok(!(await page.textContent(".np-direct")).includes("在局域网列表中显示"), "不出现局域网列表的字样");
+
+    // 地址：标签+悬停、大号地址
+    t.eq(await page.textContent(".np-direct .np-lb"), "公网联机地址", "标签是「公网联机地址」");
+    t.eq(await page.getAttribute(".np-direct .np-lb", "data-tip"), "玩家在多人游戏中添加服务器时使用此地址", "标签悬停");
+    t.eq(await page.textContent(".np-direct .np-bigaddr-mono"), "mc.example.com:25566", "大号地址是 <主机>:<端口>");
+
+    // 安全组那句：警告样式那行、悬停说得清楚
+    const sg = await page.evaluate(() => {
+      const el = document.querySelector(".np-direct .np-vnone.np-vps");
+      const span = el && el.querySelector("span:last-child");
+      return el ? { text: el.textContent, tip: (span && span.dataset.tip) || "" } : null;
+    });
+    t.ok(sg && sg.text.includes("需在云厂商控制台的安全组中放行 TCP 25566"), "安全组那句带端口号：" + (sg && sg.text));
+    t.ok(sg && sg.tip.includes("「安全组」或「防火墙」") && sg.tip.includes("放行 TCP 25566") && sg.tip.includes("语音的 UDP 端口"), "悬停说清安全组与语音 UDP 端口");
+
+    // 复制键复制公网地址
+    await page.evaluate(() => {
+      window.__copied = [];
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async txt => { window.__copied.push(txt); } } });
+    });
+    await page.click(".np-direct .np-bigaddr .k-btn-ico");
+    await t.until(() => page.evaluate(() => window.__copied.length === 1), "应复制公网地址");
+    t.eq(await page.evaluate(() => window.__copied[0]), "mc.example.com:25566", "复制的是公网地址");
+
+    // 选连法卡片：名字、小字、悬停
+    const card = await page.evaluate(() => {
+      const b = document.querySelector('.np-vcard[data-via="lan"]');
+      return { name: b.querySelector(".np-vcard-name").textContent, meta: b.querySelector(".np-vcard-meta").textContent, tip: b.dataset.tip };
+    });
+    t.eq(card.name, "直连 / 自建 frps", "左边那张卡改名");
+    t.eq(card.meta, "公网直连 / 连接自有服务端", "卡片小字");
+    t.eq(card.tip, "云服务器有公网地址，玩家可直接连接，通常无须内网穿透；需在云厂商控制台的安全组中放行游戏端口", "卡片悬停");
+
+    // 右边「自建 frps」那块不动；直连时不出现去设置的淡字
+    t.eq(await page.locator(".np-frpp").count(), 1, "右边自建 frps 那块还在");
+    t.eq(await page.locator(".np-pubhint").count(), 0, "直连时不出现去设置的淡字");
+  },
+
+  "联机页·Linux 无界面版没设公网地址（页面开在回环地址上）：照旧局域网那块，底下有去「设置 → 内网穿透」的淡字链接": async t => {
+    await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
+    const page = await t.open(netUrl("机械动力整合包"));
+    await page.waitForSelector(".nt-page .np-lan-split");
+
+    t.eq(await page.locator(".np-direct").count(), 0, "取不到公网地址时不换「直连」");
+    const left = page.locator(".np-lanp:not(.np-frpp)");
+    t.eq(await left.locator(".np-lh-title").textContent(), "局域网", "照旧是局域网那块");
+    t.eq(await left.locator(".k-sw").count(), 1, "「在局域网列表中显示」开关照旧在");
+    t.eq(await left.locator(".np-vlan").count(), 1, "虚拟局域网那块照旧在");
+
+    // 块底下那行淡字，「设置 → 内网穿透」能点、跳到那一格
+    const hint = await page.evaluate(() => {
+      const el = document.querySelector(".np-pubhint");
+      const link = el && el.querySelector(".k-link");
+      return el ? { text: el.textContent, link: link && link.textContent } : null;
+    });
+    t.ok(hint, "应有那行淡字");
+    t.ok(hint.text.includes("云服务器可在") && hint.text.includes("中填写公网地址"), "淡字内容：" + hint.text);
+    t.eq(hint.link, "「设置 → 内网穿透」", "链接文字");
+    await page.click(".np-pubhint .k-link");
+    await t.until(async () => (await page.evaluate(() => location.hash)) === "#/settings/tunnels", "点了链接去 #/settings/tunnels");
+  },
+
+  "联机页·Windows 版不变：即使设了 publicHost 也不换「直连」，没有那行淡字，卡片名字照旧": async t => {
+    await t.state({ publicHost: "mc.example.com" }); // Windows 版即使设了也不换
+    const page = await t.open(netUrl("机械动力整合包"));
+    await page.waitForSelector(".nt-page .np-lan-split");
+    t.eq(await page.locator(".np-direct").count(), 0, "Windows 不出「直连」");
+    t.eq(await page.locator(".np-pubhint").count(), 0, "Windows 不出那行淡字");
+    t.eq(await page.textContent(".np-lanp:not(.np-frpp) .np-lh-title"), "局域网", "左边照旧是局域网那块");
+    const card = await page.evaluate(() => {
+      const b = document.querySelector('.np-vcard[data-via="lan"]');
+      return { name: b.querySelector(".np-vcard-name").textContent, meta: b.querySelector(".np-vcard-meta").textContent };
+    });
+    t.eq(card.name, "局域网 / 自建 frps", "卡片名字照旧");
+    t.eq(card.meta, "同一 Wi-Fi / 连接自有服务端", "卡片小字照旧");
+  },
+
+  "联机页·appInfo 变了面板跟着换：公网地址无关的项变时不重建（输入框焦点与草稿都在），设了公网地址就换成「直连」": async t => {
+    await t.state({
+      platform: "linux", headless: true, base: "/var/lib/minedeck",
+      stage3: { frps: { addr: "frp.example.com", port: 7000, tokenSet: true } },
+    });
+    const page = await t.open(netUrl("机械动力整合包"));
+    await page.waitForSelector(".nt-page .np-lan-split");
+    t.eq(await page.locator(".np-direct").count(), 0, "一开始没设公网地址，是局域网那块");
+
+    // 自建 frps 开起来、公网端口框里打字并聚焦
+    await page.click(".np-frpp .k-sw");
+    await page.fill(".np-frps-sec .np-inp", "30000");
+    await page.focus(".np-frps-sec .np-inp");
+
+    // appInfo 变了但变的是公网地址无关的项（Webhook 地址）：面板不该整块重建
+    await t.state({ webhookUrl: "https://hooks.example.com/x" });
+    await page.evaluate(async () => {
+      const { appInfo } = await import("./js/core/data.js");
+      await appInfo.refresh();
+    });
+    await page.waitForTimeout(300); // 等可能的重画走完
+    t.eq(await page.evaluate(() => !!document.activeElement && document.activeElement.classList.contains("np-inp")), true, "公网端口框不应丢焦点");
+    t.eq(await page.inputValue(".np-frps-sec .np-inp"), "30000", "草稿不应丢");
+    t.eq(await page.locator(".np-direct").count(), 0, "公网地址没变不该换块");
+
+    // 设了公网地址：面板跟着换成「直连」
+    await t.state({ publicHost: "mc.example.com" });
+    await page.evaluate(async () => {
+      const { appInfo } = await import("./js/core/data.js");
+      await appInfo.refresh();
+    });
+    await t.until(async () => (await page.locator(".np-direct").count()) === 1, "设了公网地址后应换成「直连」");
+    t.eq(await page.textContent(".np-direct .np-bigaddr-mono"), "mc.example.com:25566", "地址跟着换");
+    t.eq(await page.textContent('.np-vcard[data-via="lan"] .np-vcard-name'), "直连 / 自建 frps", "卡片名字跟着换");
+  },
+
+  "联机页·公网地址从哪来（publicHostInfo）：设置里填的优先，Windows 一律不直连，没填时回环地址不算": async t => {
+    const page = await t.open(netUrl("机械动力整合包"));
+    await page.waitForSelector(".nt-page .np-lan-split");
+    const info = () => page.evaluate(async () => {
+      const { appInfo } = await import("./js/core/data.js");
+      await appInfo.refresh();
+      const m = await import("./js/core/public-host.js");
+      return m.publicHostInfo();
+    });
+
+    // Windows（默认）：即使设了 publicHost 也不直连
+    await t.state({ publicHost: "mc.example.com" });
+    t.eq(await info(), { host: "mc.example.com", source: "config", direct: false }, "Windows 版一律 direct: false");
+
+    // Linux 无界面版：设置里填的优先；填的是私网地址也以它为准（管理员自己定的）
+    await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
+    t.eq(await info(), { host: "mc.example.com", source: "config", direct: true }, "Linux 无界面版+设了公网地址：直连");
+    await t.state({ publicHost: "192.168.1.5" });
+    t.eq(await info(), { host: "192.168.1.5", source: "config", direct: true }, "设置里填的即使私网地址也以它为准");
+
+    // 没填时看地址栏：页面开在 127.0.0.1（回环）上，不算，取不到就空着
+    await t.state({ publicHost: "" });
+    t.eq(await info(), { host: "", source: "", direct: false }, "回环地址不算，取不到就空着");
+  },
 };

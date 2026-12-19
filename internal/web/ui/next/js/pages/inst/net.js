@@ -4,6 +4,7 @@
 // 点了在这块里一行一行走（parts/voice-setup.js，后端 instance.voice.setup），失败给「重试」；自建 frps 开着时那一块下面多一行「语音 UDP」。
 
 import { isLeft } from "../../core/api.js";
+import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { localOnly } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
@@ -176,6 +177,8 @@ export async function mount(ctx, shell) {
       tunnelsErr = tunErr;
     }
     const cfg = appRes && appRes.config;
+    // 取到的程序信息同步进共用数据：联机面板的「直连」看 appInfo（publicHost 变了面板自己跟着换，见 net-panel.js 的 syncPublicHost）
+    if (appRes && typeof appRes === "object") appInfo.set(appRes);
     frpsCfg = cfg && cfg.frpsAddr
       ? { addr: cfg.frpsAddr, port: Number(cfg.frpsPort) || 7000, tokenSet: !!cfg.frpsTokenSet }
       : null;
