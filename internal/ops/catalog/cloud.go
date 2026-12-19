@@ -10,13 +10,12 @@ import (
 
 // 「云服务器」列表的存取（docs/计划/2026-12-15-云服务器连接-草图说明.md 第二节「设置 → 云服务器」）：
 // Windows 版窗口里登记自己 VPS 上装的 Linux 无界面版 MineDeck，之后在窗口里直接管它。
-// 这一层只管列表本身（存在 config.json 的 cloudServers 下）；连接、登录、密码和会话都不在这里。
-// 四个操作都仅本机、仅人工：AI 助手、MCP、局域网登录的设备都调不到；Linux 无界面版上没有这个功能
-// （它是被管理的那一端），四个都回 400。
+// 列表存在 config.json 的 cloudServers 下，凭据与中转口交给连接管理器。
+// 列表和连接操作都仅本机、仅人工，不写操作记录；Linux 无界面版是被管理的一端，不提供这些操作。
 func (c *cat) cloudOps() {
 	const localMsg = "云服务器只能在开服电脑的 MineDeck 窗口里管理"
 
-	// Linux 无界面版上四个操作一律这么回
+	// Linux 无界面版上统一拒绝
 	headlessErr := func() (any, error) {
 		return nil, ops.Errorf(400, "Linux 无界面版没有云服务器：它是 Windows 版窗口里用来管理 VPS 的")
 	}
@@ -96,7 +95,7 @@ func (c *cat) cloudOps() {
 			if err := a.Bind(&p); err != nil {
 				return nil, ops.Wrap(400, err)
 			}
-			s, err := app.UpdateCloudServer(p.ID, p.CloudServerInput)
+			s, err := c.Cloud.UpdateServer(p.ID, p.CloudServerInput)
 			if err != nil {
 				return wrapErr(err)
 			}
@@ -120,10 +119,64 @@ func (c *cat) cloudOps() {
 			if err != nil {
 				return nil, err
 			}
-			if err := app.DeleteCloudServer(p.ID); err != nil {
+			if err := c.Cloud.DeleteServer(p.ID); err != nil {
 				return wrapErr(err)
 			}
 			return map[string]any{"ok": true}, nil
 		},
+	})
+
+	type connArgs struct {
+		ID          string `json:"id"`
+		Password    string `json:"password"`
+		Remember    *bool  `json:"remember"`
+		Fingerprint string `json:"fingerprint"`
+	}
+	register := func(action, title string, params *ops.Schema, run func(context.Context, connArgs) (any, error)) {
+		c.reg.Register(&ops.Op{
+			Name: "cloud.conn." + action, Title: title, Params: params,
+			Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localMsg, NoLog: true,
+			Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+				if isLinuxHeadless() {
+					return headlessErr()
+				}
+				p, err := bind[connArgs](a)
+				if err != nil {
+					return nil, err
+				}
+				result, err := run(ctx, p)
+				if err != nil {
+					return wrapErr(err)
+				}
+				return result, nil
+			},
+		})
+	}
+	id := func() *ops.Schema { return ops.String("云服务器列表里的 id") }
+	byID := func() *ops.Schema {
+		return ops.Object(map[string]*ops.Schema{"id": id()}, "id")
+	}
+	register("status", "查看云服务器连接状态", nil, func(_ context.Context, _ connArgs) (any, error) {
+		return map[string]any{"states": c.Cloud.Status()}, nil
+	})
+	register("connect", "连接云服务器", ops.Object(map[string]*ops.Schema{
+		"id": id(), "password": ops.String("访问密码"), "remember": ops.Boolean("记住访问密码，省略时沿用该台设置"),
+	}, "id"), func(ctx context.Context, p connArgs) (any, error) {
+		return c.Cloud.Connect(ctx, p.ID, p.Password, p.Remember)
+	})
+	register("cert", "确认云服务器证书", ops.Object(map[string]*ops.Schema{
+		"id": id(), "fingerprint": ops.String("刚核对过的证书 SHA-256 指纹"),
+	}, "id", "fingerprint"), func(ctx context.Context, p connArgs) (any, error) {
+		return c.Cloud.AcceptCert(ctx, p.ID, p.Fingerprint)
+	})
+	register("entry", "打开云服务器管理页", byID(), func(_ context.Context, p connArgs) (any, error) {
+		url, err := c.Cloud.Entry(p.ID)
+		return map[string]any{"url": url}, err
+	})
+	register("leave", "切回本机", byID(), func(_ context.Context, p connArgs) (any, error) {
+		return map[string]any{"ok": true}, c.Cloud.Leave(p.ID)
+	})
+	register("disconnect", "断开云服务器", byID(), func(_ context.Context, p connArgs) (any, error) {
+		return map[string]any{"ok": true}, c.Cloud.Disconnect(p.ID)
 	})
 }

@@ -10,14 +10,43 @@ import (
 	"minedeck/internal/ops"
 )
 
-// 云服务器四个操作的风险等级：全部仅人工（AI 助手、MCP、游戏内 AI、定时任务都调不了）、仅本机且不设 AllowRemoteAdmin
+// 云服务器操作的风险等级：全部仅人工（AI 助手、MCP、游戏内 AI、定时任务都调不了）、仅本机且不设 AllowRemoteAdmin
 // （见 cloud.go）。TestLevelsFollowDesign 会把这里的并进它的总表；TestRemoteAdminAllowlistMatrix 的
-// wantStrictLocal 清单在 remote_sec_test.go 里，也加上了这四个名字。
+// wantStrictLocal 清单在 remote_sec_test.go 里。
 func init() {
 	stageLevels = append(stageLevels, map[ops.Level][]string{
 		ops.HumanOnly: {"cloud.servers.list", "cloud.servers.add", "cloud.servers.update", "cloud.servers.delete"},
 	})
 	stageLocalOnly = append(stageLocalOnly, "cloud.servers.list", "cloud.servers.add", "cloud.servers.update", "cloud.servers.delete")
+	stageLevels = append(stageLevels, map[ops.Level][]string{ops.HumanOnly: cloudConnNames})
+	stageLocalOnly = append(stageLocalOnly, cloudConnNames...)
+}
+
+var cloudConnNames = []string{
+	"cloud.conn.status", "cloud.conn.connect", "cloud.conn.cert", "cloud.conn.entry", "cloud.conn.leave", "cloud.conn.disconnect",
+}
+
+func TestCloudConnectionPermissions(t *testing.T) {
+	reg, _ := newCatalog(t)
+	t.Cleanup(app.SetLinuxHeadlessForTest(true))
+	for _, name := range cloudConnNames {
+		if !reg.Op(name).NoLog {
+			t.Errorf("%s 不应写操作记录", name)
+		}
+		args := map[string]any{"id": "00000000", "fingerprint": "x"}
+		for _, caller := range []ops.Caller{cloudLAN, {Source: ops.SrcLAN, RemoteAdmin: true}} {
+			_, err := fmDo(t, reg, caller, name, args)
+			fmWant(t, name, err, 403, "云服务器只能在开服电脑的 MineDeck 窗口里管理")
+		}
+		for _, src := range []ops.Source{ops.SrcAssistant, ops.SrcMCP, ops.SrcSchedule, ops.SrcGameChat} {
+			_, err := fmDo(t, reg, ops.Caller{Source: src, Local: true}, name, args)
+			if ops.CodeOf(err) != 403 {
+				t.Errorf("%s 没有拒绝 %s", name, src)
+			}
+		}
+		_, err := fmDo(t, reg, cloudHuman, name, args)
+		fmWant(t, name, err, 400, "Linux 无界面版没有云服务器")
+	}
 }
 
 var (

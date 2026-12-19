@@ -15,6 +15,7 @@ import (
 	"minedeck/internal/ai"
 	"minedeck/internal/app"
 	"minedeck/internal/chatai"
+	"minedeck/internal/cloudconn"
 	"minedeck/internal/companion"
 	"minedeck/internal/dl"
 	"minedeck/internal/frpacct"
@@ -58,6 +59,17 @@ type Env struct {
 
 	// Accounts 穿透平台账户（OpenFrp、樱花穿透）；nil 时建一个（见 NewAccounts）。main 自己建好传进来，退出时调 Close。
 	Accounts *frpacct.Service
+
+	// CloudFrameOK 在每次打开云服务器框时检查宿主来源过滤。未提供时禁止打开。
+	CloudFrameOK func() bool
+	Cloud        *cloudconn.Manager
+}
+
+// InitCloud 由 main 在创建注册表前调用，以便退出时关闭同一个管理器。
+func (env *Env) InitCloud() {
+	if env.Cloud == nil {
+		env.Cloud = cloudconn.New(cloudconn.Options{Port: env.Port, FrameOK: env.CloudFrameOK})
+	}
 }
 
 // NewAI 按程序目录建 AI 接入层：设置、价格缓存和用量放在 <程序目录>/data/ai/，Key 用 DPAPI 加密存进
@@ -132,6 +144,7 @@ func New(env Env) *ops.Registry {
 	if env.Accounts == nil {
 		env.Accounts = NewAccounts(env.Tun, env.Port)
 	}
+	env.InitCloud()
 	c := &cat{Env: env, reg: reg, mcdrCache: mcdr.NewCache()}
 	c.appOps()
 	c.instanceOps()
@@ -148,7 +161,7 @@ func New(env Env) *ops.Registry {
 	c.troubleshootOps()
 	c.fileOps()
 	c.filesMgrOps() // 详情页「文件」（文件管理，2026-12-16）
-	c.cloudOps()    // 「云服务器」列表的存取（2026-12-15 草图，见 cloud.go）
+	c.cloudOps()    // 云服务器列表和网址连接
 	c.portOps()
 	c.portSuggestOps()
 	c.musicOps()

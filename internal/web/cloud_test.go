@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"minedeck/internal/app"
+	"minedeck/internal/cloudconn"
 	"minedeck/internal/ops/catalog"
 	"minedeck/internal/secret"
 )
@@ -18,6 +19,11 @@ import (
 
 // newCloudWebServer 临时程序目录，路由和 main 一样拼起来（不带实例和隧道，云服务器用不到它们）。
 func newCloudWebServer(t *testing.T) http.Handler {
+	t.Helper()
+	return cloudWebWithManager(t, nil)
+}
+
+func cloudWebWithManager(t *testing.T, cloud *cloudconn.Manager) http.Handler {
 	t.Helper()
 	t.Cleanup(app.SetLinuxHeadlessForTest(false))
 	oldBase, oldKeyDir := app.Base, secret.KeyDir()
@@ -31,7 +37,10 @@ func newCloudWebServer(t *testing.T) http.Handler {
 		t.Fatal(err)
 	}
 	aiSvc := catalog.NewAI()
-	reg := catalog.New(catalog.Env{AI: aiSvc, Port: 27333})
+	env := catalog.Env{AI: aiSvc, Port: 27333, Cloud: cloud}
+	env.InitCloud()
+	t.Cleanup(env.Cloud.Close)
+	reg := catalog.New(env)
 	return New(nil, nil, reg, catalog.NewAssistant(reg, aiSvc, Token))
 }
 
@@ -163,7 +172,7 @@ func TestCloudRoutesErrors(t *testing.T) {
 	}
 }
 
-// 局域网登录进来的设备调四个路由都 403：云服务器只能在开服电脑的 MineDeck 窗口里管理。
+// 局域网登录进来的设备调列表和连接路由都 403：云服务器只能在开服电脑的 MineDeck 窗口里管理。
 // 先设上访问密码并允许局域网访问、让局域网设备登录拿到会话，不然会在网关层就被挡住、测不到操作层的提示。
 func TestCloudRoutesRefuseLAN(t *testing.T) {
 	h := newCloudWebServer(t)
@@ -218,6 +227,12 @@ func TestCloudRoutesRefuseLAN(t *testing.T) {
 		{"POST", "/api/cloud/servers", `{"name":"x","method":"url","url":"https://example.com"}`},
 		{"PUT", "/api/cloud/servers/00000000", `{"name":"x","method":"url","url":"https://example.com"}`},
 		{"DELETE", "/api/cloud/servers/00000000", ""},
+		{"GET", "/api/cloud/conn", ""},
+		{"POST", "/api/cloud/servers/00000000/connect", ""},
+		{"POST", "/api/cloud/servers/00000000/cert", `{"fingerprint":"x"}`},
+		{"POST", "/api/cloud/servers/00000000/entry", ""},
+		{"POST", "/api/cloud/servers/00000000/leave", ""},
+		{"POST", "/api/cloud/servers/00000000/disconnect", ""},
 	} {
 		msg := cloudErrMsg(t, do(c.method, c.path, c.body), 403)
 		if !strings.Contains(msg, "云服务器只能在开服电脑的 MineDeck 窗口里管理") {
@@ -247,5 +262,108 @@ func TestCloudRoutesRefuseLAN(t *testing.T) {
 	}
 	if len(logResp.Data) != 0 {
 		t.Fatalf("局域网查操作记录不应当读到云服务器信息，实际 %d 条：%s", len(logResp.Data), logRec.Body)
+	}
+}
+
+type cloudTestStore map[string]string
+
+func (s cloudTestStore) Get(k string) (string, error) { return s[k], nil }
+
+func (s cloudTestStore) Set(k, v string) error {
+	if v == "" {
+		delete(s, k)
+	} else {
+		s[k] = v
+	}
+	return nil
+}
+
+func TestCloudConnectionRoutes(t *testing.T) {
+	store := cloudTestStore{}
+	cloud := cloudconn.New(cloudconn.Options{Port: 27333, FrameOK: func() bool { return true }, Secrets: store})
+	h := cloudWebWithManager(t, cloud)
+	serve := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/auth/probe":
+			io.WriteString(w, `{"ok":true,"data":{"needLogin":true}}`)
+		case "/api/login":
+			http.SetCookie(w, &http.Cookie{Name: "amh_session", Value: "web-test-cookie", Path: "/", HttpOnly: true})
+		default:
+			w.WriteHeader(404)
+		}
+	})
+	remote := httptest.NewTLSServer(serve)
+	defer remote.Close()
+	other := httptest.NewServer(serve)
+	defer other.Close()
+	const servers = "/api/cloud/servers"
+	status := func() []any {
+		return cloudData(t, cloudReq(t, h, "GET", "/api/cloud/conn", "", false))["states"].([]any)
+	}
+	if len(status()) != 0 {
+		t.Fatal("未添加时状态列表应为空")
+	}
+	create := `{"name":"甲","method":"url","url":"` + remote.URL + `"}`
+	id := cloudData(t, cloudReq(t, h, "POST", servers, create, false))["server"].(map[string]any)["id"].(string)
+	base := servers + "/" + id
+	post := func(action, body string) map[string]any {
+		return cloudData(t, cloudReq(t, h, "POST", base+"/"+action, body, false))
+	}
+	if status()[0].(map[string]any)["state"] != "idle" {
+		t.Fatal("新加的服务器应未连接")
+	}
+	s := post("connect", `{"id":"other","password":"web-test-input","remember":true}`)
+	if s["state"] != "certUnknown" || s["id"] != id {
+		t.Fatal("应按路径编号连接并等待确认指纹")
+	}
+	cloudErrMsg(t, cloudReq(t, h, "POST", base+"/cert", `{"fingerprint":"wrong"}`, false), 400)
+	s = post("cert", `{"fingerprint":"`+s["seenFingerprint"].(string)+`"}`)
+	if s["state"] != "connected" || len(s) != 4 {
+		t.Fatal("确认后应只返回连接状态")
+	}
+	resp := cloudReq(t, h, "POST", base+"/entry", "", false)
+	var result struct{ Data struct{ URL string } }
+	if resp.Code != 200 || resp.Header().Get("Cache-Control") != "no-store" ||
+		json.Unmarshal(resp.Body.Bytes(), &result) != nil || !strings.HasPrefix(result.Data.URL, "http://127.0.0.1:") {
+		t.Fatal("入口或缓存策略错误")
+	}
+	if post("leave", "")["ok"] != true || status()[0].(map[string]any)["state"] != "connected" {
+		t.Fatal("切回本机应保留连接")
+	}
+	if post("disconnect", "")["ok"] != true || status()[0].(map[string]any)["state"] != "idle" {
+		t.Fatal("应立即断开")
+	}
+	cloudErrMsg(t, cloudReq(t, h, "POST", base+"/entry", "", false), 400)
+	if post("connect", "")["state"] != "connected" {
+		t.Fatal("会话未恢复")
+	}
+	pw, sess := "cloud."+id+".password", "cloud."+id+".session"
+	cloudData(t, cloudReq(t, h, "PUT", base, strings.Replace(create, "甲", "乙", 1), false))
+	if store[pw] == "" || store[sess] == "" || status()[0].(map[string]any)["state"] != "connected" {
+		t.Fatal("改名不应断开或丢失凭据")
+	}
+	cloudData(t, cloudReq(t, h, "PUT", base, strings.Replace(create, remote.URL, other.URL, 1), false))
+	if store[pw] == "" || store[sess] != "" || status()[0].(map[string]any)["state"] != "idle" {
+		t.Fatal("改网址应断开并只清除会话")
+	}
+	if post("connect", "")["state"] != "connected" || store[sess] == "" {
+		t.Fatal("改网址后应可凭记住的密码登录")
+	}
+	ssh := `{"name":"甲","method":"ssh","sshHost":"127.0.0.1","sshUser":"root","sshAuth":"password"}`
+	cloudData(t, cloudReq(t, h, "PUT", base, ssh, false))
+	if store[pw] == "" || store[sess] != "" || status()[0].(map[string]any)["state"] != "idle" {
+		t.Fatal("换连法应断开并只清除会话")
+	}
+	cloudErrMsg(t, cloudReq(t, h, "POST", base+"/connect", "", false), 400)
+	cloudData(t, cloudReq(t, h, "PUT", base, strings.Replace(create, remote.URL, other.URL, 1), false))
+	if post("connect", "")["state"] != "connected" || len(store) != 2 {
+		t.Fatal("未存好两项凭据")
+	}
+	cloudData(t, cloudReq(t, h, "DELETE", base, "", false))
+	if len(store) != 0 || len(status()) != 0 {
+		t.Fatal("删除后残留凭据或状态")
+	}
+	for _, action := range []string{"connect", "cert", "entry", "leave", "disconnect"} {
+		cloudErrMsg(t, cloudReq(t, h, "POST", base+"/"+action, `{"fingerprint":"x"}`, false), 404)
 	}
 }

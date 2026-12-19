@@ -19,6 +19,8 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/autostart"
+	// Windows 的 WebViewMessageGuardEnabled 在 main 包，其他平台由 host 补齐同名检查。
+	. "minedeck/internal/cloudconn/host"
 	"minedeck/internal/companion"
 	"minedeck/internal/inst"
 	"minedeck/internal/instfiles"
@@ -230,11 +232,17 @@ func main() {
 		url = fmt.Sprintf("https://127.0.0.1:%d/next/#token=%s", effectiveLocalPort, tok)
 	}
 	accounts := catalog.NewAccounts(tun, addr.Port)
-	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: addr.Port, Token: tok, Accounts: accounts, Shutdown: func() {
-		if web.OnShutdown != nil {
-			web.OnShutdown()
-		}
-	}})
+	env := catalog.Env{
+		Mgr: mgr, Tun: tun, AI: aiSvc, Port: addr.Port, Token: tok, Accounts: accounts,
+		CloudFrameOK: CloudFrameGuard(*nogui, WebViewMessageGuardEnabled),
+		Shutdown: func() {
+			if web.OnShutdown != nil {
+				web.OnShutdown()
+			}
+		},
+	}
+	env.InitCloud()
+	reg := catalog.New(env)
 	asst := catalog.NewAssistant(reg, aiSvc, tok)
 	mcpSvc := catalog.NewMCP(reg, tok)
 	handler := web.New(mgr, tun, reg, asst, web.WithMCP(mcpSvc))
@@ -338,6 +346,7 @@ func main() {
 	log.Println("正在停止所有运行中的服务器与隧道...")
 	// 先删掉 MCP 的运行时文件：stdio 桥马上知道 MineDeck 关了
 	mcpSvc.Stop()
+	env.Cloud.Close()
 	accounts.Close()
 	musicshare.ShutdownAll("MineDeck 已退出") // 音乐共享（第五阶段）：先停广播（给桥接模组发 END、停采集），再关服
 	companion.ShutdownAll("MineDeck 已退出")  // AI 伙伴（第七阶段）：给伙伴模组发 END 断开（伙伴和任务留在游戏里）
