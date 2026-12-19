@@ -24,7 +24,12 @@ type authAttempt struct {
 	password string
 	tried    bool
 	answered bool
+	empty    int // 已回答的不带问题的信息请求次数
 }
+
+// OpenSSH 配 PAM 时，键盘交互里会夹着不带问题的信息请求（横幅、密码答对后的收尾），
+// 回空答案即可、不含任何秘密；限次数，防止服务器一直发下去。
+const maxEmptyChallenges = 5
 
 func prepareAuth(cfg Config, sec Secret) (*authAttempt, error) {
 	switch cfg.Auth {
@@ -68,6 +73,12 @@ func (a *authAttempt) next(info *ssh.ClientAuthContext) (ssh.AuthMethod, error) 
 }
 
 func (a *authAttempt) challenge(_, _ string, questions []string, echo []bool) ([]string, error) {
+	if len(questions) == 0 && len(echo) == 0 {
+		if a.empty++; a.empty > maxEmptyChallenges {
+			return nil, &SSHAuthFailedError{Detail: "服务器发来过多不带问题的认证请求"}
+		}
+		return []string{}, nil
+	}
 	if a.answered || len(questions) != 1 || len(echo) != 1 || echo[0] {
 		return nil, &SSHAuthFailedError{Detail: "只支持一次、单个不回显的密码提问"}
 	}

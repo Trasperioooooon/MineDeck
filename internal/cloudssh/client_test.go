@@ -130,7 +130,7 @@ func TestKeepalive(t *testing.T) {
 
 func TestConcurrentUseAndClose(t *testing.T) {
 	u, target := testMineDeck(t, false, func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"local":true}`)
+		io.WriteString(w, `{"ok":true,"data":{"local":true}}`)
 	})
 	s := newServer(t, serverOptions{Password: testPassword, Target: target, Commands: map[string]execResult{rootCommand: {Stdout: localLine()}}})
 	c := s.connect(t)

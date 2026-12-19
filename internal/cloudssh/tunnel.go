@@ -102,8 +102,13 @@ func (c *Client) Check(ctx context.Context, u LocalURL) error {
 		return &TokenRejectedError{}
 	case http.StatusOK:
 		data, err := io.ReadAll(io.LimitReader(resp.Body, checkBodyLimit+1))
-		var body map[string]json.RawMessage
-		if err == nil && len(data) <= checkBodyLimit && json.Unmarshal(data, &body) == nil && string(body["local"]) == "true" {
+		// MineDeck 的接口统一回 {"ok":true,"data":{...}}（internal/web 的 writeJSON），本机身份在 data.local。
+		// data 按原始键名取，键名大小写不同、类型不是布尔都不算（12-19 Carbon 复审：原来查顶层 local，连真服务器必败）
+		var reply struct {
+			OK   bool                       `json:"ok"`
+			Data map[string]json.RawMessage `json:"data"`
+		}
+		if err == nil && len(data) <= checkBodyLimit && json.Unmarshal(data, &reply) == nil && reply.OK && string(reply.Data["local"]) == "true" {
 			return nil
 		}
 		return &MineDeckUnavailableError{Detail: status + "，未确认 MineDeck 本机身份", cause: ctx.Err()}
