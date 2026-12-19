@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/url"
 	"reflect"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 
@@ -13,22 +14,32 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// 库在建窗时就登记了 WebMessageReceived，没留下注销用的 token。它的 Invoke
-// 通过 impl 调 MessageReceived，后者先读正文、调 MessageCallback，再无条件回显。
-// 在窗口线程上、第一次导航前，只替换这个窗口的 impl。保留原 COM 对象、虚表、
-// IUnknown 和 Bind 的分派函数，避免并存两条收消息的路径。
+var mainWebViewMessageGuard atomic.Bool
+
+// WebViewMessageGuardEnabled 报告当前主窗口是否已安装宿主消息来源过滤。
+// 只有返回 true 时，才允许在主窗口内打开云服务器框。
+func WebViewMessageGuardEnabled() bool {
+	return mainWebViewMessageGuard.Load()
+}
+
+// 在主窗口线程上、第一次导航前安装。窗口退出时由 openWebView 清除状态。
 func installWebViewMessageGuard(w webview2.WebView, appURL string) error {
+	mainWebViewMessageGuard.Store(false)
 	c, err := webviewChromium(w)
 	if err != nil {
 		return err
 	}
-	return guardChromiumMessages(c, appURL, (*edge.Chromium).MessageReceived)
+	if err := guardChromiumMessages(c, appURL, (*edge.Chromium).MessageReceived); err != nil {
+		return err
+	}
+	mainWebViewMessageGuard.Store(true)
+	return nil
 }
 
-// 借库的导出方法推导出未导出的事件参数类型 A，使替换对象能实现库的原接口。
 type webMessageGuard[A any] struct {
 	*edge.Chromium
-	origin *url.URL
+	origin   *url.URL
+	callback func(string)
 }
 
 const (
@@ -36,6 +47,13 @@ const (
 	messageStringSlot = 5 // TryGetWebMessageAsString
 )
 
+// go-webview2 的 CreateCoreWebView2ControllerCompleted 连续注册五个事件，复用局部
+// token，拿不到 RemoveWebMessageReceived 所需的原令牌。另挂处理器仍会让原处理器
+// 先读正文并无条件回显，所以只替换本窗口 Invoke 调用的 impl，保留原 COM 对象和虚表。
+// impl 接口和事件参数类型都未导出，但方法名均已导出。用最后一个参数从
+// (*edge.Chromium).MessageReceived 推导 A，再嵌入 *edge.Chromium 提供 IUnknown 方法。
+// 升级库时核对消息订阅（含子框）和 MessageCallback 的所有读写，复跑
+// go test ./cmd/minedeck -run TestWebViewMessageSource -count=1，覆盖来源、回显、安装及状态。
 func guardChromiumMessages[A any](c *edge.Chromium, appURL string, _ func(*edge.Chromium, *edge.ICoreWebView2, *A) uintptr) (err error) {
 	defer func() {
 		if recover() != nil {
@@ -61,13 +79,15 @@ func guardChromiumMessages[A any](c *edge.Chromium, appURL string, _ func(*edge.
 		return errors.New("找不到 WebMessageReceived 处理器")
 	}
 	impl := handler.Elem().FieldByName("impl")
-	guard := reflect.ValueOf(&webMessageGuard[A]{Chromium: c, origin: origin})
+	guard := reflect.ValueOf(&webMessageGuard[A]{Chromium: c, origin: origin, callback: c.MessageCallback})
 	if impl.Kind() != reflect.Interface || !impl.CanAddr() || !guard.Type().Implements(impl.Type()) ||
 		impl.IsNil() || impl.Elem().Type() != reflect.TypeFor[*edge.Chromium]() || impl.Elem().UnsafePointer() != unsafe.Pointer(c) {
 		return errors.New("WebMessageReceived 处理器的实现与预期不符")
 	}
 	// 所有检查完成后才写这一个未导出字段。用实际的接口类型赋值，由 Go 管理引用。
 	reflect.NewAt(impl.Type(), impl.Addr().UnsafePointer()).Elem().Set(guard)
+	// Bind 只从通过来源检查的路径分派，避免库将来新增子框处理器时直接调用原回调。
+	c.MessageCallback = nil
 	return nil
 }
 
@@ -86,7 +106,7 @@ func (g *webMessageGuard[A]) MessageReceived(_ *edge.ICoreWebView2, args *A) uin
 	}
 	if msg, ok := webMessageString(unsafe.Pointer(args), messageStringSlot); ok {
 		// 原回调自行用 Eval 完成 RPC，不需要 PostWebMessageAsString 回显。
-		g.MessageCallback(msg)
+		g.callback(msg)
 	}
 	return comSOK
 }

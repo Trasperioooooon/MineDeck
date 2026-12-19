@@ -186,7 +186,7 @@ func TestIndependentRelays(t *testing.T) {
 
 func TestRevokedSession(t *testing.T) {
 	srv := httptest.NewServer(upstream(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/logout" {
+		if r.URL.Path == "/api/logout" {
 			http.SetCookie(w, &http.Cookie{Name: "amh_session", MaxAge: -1, Path: "/"})
 			return
 		}
@@ -196,15 +196,24 @@ func TestRevokedSession(t *testing.T) {
 		w.WriteHeader(401)
 	}))
 	t.Cleanup(srv.Close)
-	s := startSession(t, login(t, Target{BaseURL: srv.URL}), func() { t.Error("no session was sent") })
+	var notices atomic.Int32
+	s := startSession(t, login(t, Target{BaseURL: srv.URL}), func() { notices.Add(1) })
 	c := enter(t, s)
 	self := "http://" + s.host
-	w := serve(s, request("POST", self+"/logout", "same-origin", self, c))
+	w := serve(s, request("POST", self+"/api/logout", "same-origin", self, c))
 	if w.Code != 200 || len(w.Result().Cookies()) != 0 {
 		t.Fatal("logout cookie leaked")
 	}
-	if serve(s, request("GET", self+"/", "same-origin", "", c)).Code != 401 {
-		t.Fatal("expected 401")
+	if notices.Load() != 1 {
+		t.Fatal("logout did not notify on the 200 response")
+	}
+	for range 2 {
+		if serve(s, request("GET", self+"/api/app", "same-origin", "", c)).Code != 401 {
+			t.Fatal("expected 401")
+		}
+	}
+	if notices.Load() != 1 {
+		t.Fatal("duplicate notice after logout")
 	}
 }
 

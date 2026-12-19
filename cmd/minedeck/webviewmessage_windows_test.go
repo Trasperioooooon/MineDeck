@@ -19,14 +19,18 @@ func TestWebViewMessageSource(t *testing.T) {
 	const body = "private-message"
 	c := edge.NewChromium()
 	var reads, calls, echoes int
-	c.MessageCallback = func(s string) {
+	callback := func(s string) {
 		calls++
 		if s != body {
 			t.Error("unexpected message")
 		}
 	}
+	c.MessageCallback = callback
 	if err := guardChromiumMessages(c, app, (*edge.Chromium).MessageReceived); err != nil {
 		t.Fatal(err)
+	}
+	if c.MessageCallback != nil {
+		t.Fatal("unguarded binding callback still reachable")
 	}
 	// 走库原来的 Invoke，验证实际替换成功，且没有走库里读正文、回显的那条路。
 	handler := reflect.ValueOf(c).Elem().FieldByName("webMessageReceived").UnsafePointer()
@@ -81,7 +85,7 @@ func TestWebViewMessageSource(t *testing.T) {
 	fire("http://127.0.0.1:027333/?q=%")
 	// 另一个窗口用默认 HTTPS 端口，两个实例不能共用来源。
 	other := edge.NewChromium()
-	other.MessageCallback = c.MessageCallback
+	other.MessageCallback = callback
 	if err := guardChromiumMessages(other, "https://127.0.0.1:443/", (*edge.Chromium).MessageReceived); err != nil {
 		t.Fatal(err)
 	}
@@ -112,5 +116,28 @@ func TestWebViewMessageSourceInstallation(t *testing.T) {
 	}
 	if err := guardChromiumMessages(c, "https://127.0.0.1:443/", (*edge.Chromium).MessageReceived); err == nil {
 		t.Fatal("replaced a non-default handler")
+	}
+}
+
+func TestWebViewMessageSourceStatus(t *testing.T) {
+	defer mainWebViewMessageGuard.Store(false)
+	if WebViewMessageGuardEnabled() {
+		t.Fatal("guard enabled before installation")
+	}
+	const app = "http://127.0.0.1:27333/"
+	c := edge.NewChromium()
+	c.MessageCallback = func(string) {}
+	w := &fakeWebViewOddBrowser{browser: c}
+	if err := installWebViewMessageGuard(w, "about:blank"); err == nil || WebViewMessageGuardEnabled() || c.MessageCallback == nil {
+		t.Fatal("failed installation must preserve bindings and forbid cloud frames")
+	}
+	if err := installWebViewMessageGuard(w, app); err != nil {
+		t.Fatal(err)
+	}
+	if !WebViewMessageGuardEnabled() || c.MessageCallback != nil {
+		t.Fatal("guard not enabled or original callback exposed")
+	}
+	if err := installWebViewMessageGuard(nil, app); err == nil || WebViewMessageGuardEnabled() {
+		t.Fatal("another window inherited guard status")
 	}
 }

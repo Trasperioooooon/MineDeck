@@ -32,7 +32,7 @@ func (r *Relay) forward(w http.ResponseWriter, in *http.Request) {
 		"Range", "If-Range", "If-Modified-Since", "If-Unmodified-Since", "If-None-Match", "If-Match",
 		"Last-Event-ID", "User-Agent", "Sec-Fetch-Site", "X-CSRF-Token", "X-Draft-Client", "X-Draft-Seq")
 	r.session.target.setOrigin(req)
-	authenticated := r.session.addCookies(req)
+	generation := r.session.addCookies(req, r.opts.OnUnauthorized)
 
 	// RoundTrip 只处理本次响应，绝不代浏览器跟随跳转。
 	res, err := r.transport.RoundTrip(req)
@@ -41,11 +41,8 @@ func (r *Relay) forward(w http.ResponseWriter, in *http.Request) {
 		return
 	}
 	defer res.Body.Close()
-	r.session.update(&u, res.Cookies())
-	if authenticated && res.StatusCode == http.StatusUnauthorized {
-		// 响应体可能很久才结束，读到状态码就通知。
-		r.session.unauthorized(r.opts.OnUnauthorized)
-	}
+	// 响应体可能很久才结束，收齐响应头就处理会话变化。
+	r.session.receive(generation, &u, res, r.opts.OnUnauthorized)
 
 	h := w.Header()
 	if locations := res.Header.Values("Location"); res.StatusCode >= 300 && res.StatusCode < 400 && len(locations) != 0 {

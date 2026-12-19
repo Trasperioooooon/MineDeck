@@ -66,6 +66,48 @@ func TestProbe(t *testing.T) {
 	}
 }
 
+func TestProbeUnauthorized(t *testing.T) {
+	const old = `{"ok":false,"error":"需要登录"}`
+	for _, tc := range []struct {
+		name, body  string
+		challenge   []string
+		unsupported bool
+	}{
+		{"legacy", old, nil, true},
+		{"legacy-extra", `{"ok":false,"error":"登录失效","headless":true}`, nil, true},
+		{"basic", old, []string{`Basic realm="proxy"`}, false},
+		{"empty-challenge", old, []string{""}, false},
+		{"html", "<html>Unauthorized</html>", nil, false},
+		{"missing-ok", `{"error":"需要登录"}`, nil, false},
+		{"null-ok", `{"ok":null,"error":"需要登录"}`, nil, false},
+		{"true-ok", `{"ok":true,"error":"需要登录"}`, nil, false},
+		{"missing-error", `{"ok":false}`, nil, false},
+		{"null-error", `{"ok":false,"error":null}`, nil, false},
+		{"number-error", `{"ok":false,"error":401}`, nil, false},
+		{"trailing-data", old + "{}", nil, false},
+		{"oversize", old + strings.Repeat(" ", 64<<10), nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				for _, challenge := range tc.challenge {
+					w.Header().Add("WWW-Authenticate", challenge)
+				}
+				w.WriteHeader(401)
+				io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			_, err := Probe(t.Context(), Target{BaseURL: srv.URL})
+			if tc.unsupported {
+				if !errors.Is(err, ErrUnsupportedProbe) {
+					t.Fatalf("expected unsupported probe, got %v", err)
+				}
+			} else if err == nil || err.Error() != "登录探测失败，HTTP 401" {
+				t.Fatalf("expected HTTP 401 failure, got %v", err)
+			}
+		})
+	}
+}
+
 func TestLoginFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

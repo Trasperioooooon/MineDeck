@@ -28,7 +28,24 @@ type ProbeResult struct {
 	Headless  bool `json:"headless"`
 }
 
-const authTimeout = 20 * time.Second
+const (
+	authTimeout    = 20 * time.Second
+	probeBodyLimit = 64 << 10
+)
+
+// 旧版网关会在路由匹配前拦下探针。带认证挑战的 401 可能来自前置代理。
+func legacyProbeError(res *http.Response) bool {
+	if len(res.Header.Values("WWW-Authenticate")) != 0 {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, probeBodyLimit+1))
+	var reply map[string]any
+	if err != nil || len(data) > probeBodyLimit || json.Unmarshal(data, &reply) != nil {
+		return false
+	}
+	_, hasError := reply["error"].(string)
+	return reply["ok"] == false && hasError
+}
 
 // Probe 检查免登录探针。首次 HTTPS 握手只取指纹，确认前连 HTTP 请求头也不发。
 func Probe(ctx context.Context, t Target) (ProbeResult, error) {
@@ -53,11 +70,15 @@ func Probe(ctx context.Context, t Target) (ProbeResult, error) {
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
 		return ProbeResult{}, ErrUnsupportedProbe
 	case http.StatusOK:
+	case http.StatusUnauthorized:
+		if legacyProbeError(res) {
+			return ProbeResult{}, ErrUnsupportedProbe
+		}
+		fallthrough
 	default:
 		return ProbeResult{}, fmt.Errorf("登录探测失败，HTTP %d", res.StatusCode)
 	}
-	const limit = 64 << 10
-	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	data, err := io.ReadAll(io.LimitReader(res.Body, probeBodyLimit+1))
 	if err != nil {
 		return ProbeResult{}, err
 	}
@@ -69,7 +90,7 @@ func Probe(ctx context.Context, t Target) (ProbeResult, error) {
 			Headless  bool  `json:"headless"`
 		} `json:"data"`
 	}
-	if len(data) > limit || json.Unmarshal(data, &reply) != nil || !reply.OK || reply.Data.NeedLogin == nil {
+	if len(data) > probeBodyLimit || json.Unmarshal(data, &reply) != nil || !reply.OK || reply.Data.NeedLogin == nil {
 		return ProbeResult{}, ErrUnsupportedProbe
 	}
 	return ProbeResult{NeedLogin: *reply.Data.NeedLogin, HTTPS: reply.Data.HTTPS, Headless: reply.Data.Headless}, nil
@@ -77,8 +98,7 @@ func Probe(ctx context.Context, t Target) (ProbeResult, error) {
 
 // Login 只发一次登录请求，调用者应先 Probe 并确认目标和指纹。
 func Login(ctx context.Context, t Target, password string) (*Session, error) {
-	u, err := t.validate(false)
-	if err != nil {
+	if _, err := t.validate(false); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, authTimeout)
@@ -110,8 +130,8 @@ func Login(ctx context.Context, t Target, password string) (*Session, error) {
 		return nil, fmt.Errorf("云服务器登录失败，HTTP %d", res.StatusCode)
 	}
 	s := &Session{target: t}
-	s.update(req.URL, res.Cookies())
-	if !s.hasSession(u) {
+	s.updateCookies(req.URL, res.Cookies(), time.Now())
+	if !s.hasSession() {
 		return nil, errors.New("云服务器没有发回有效的会话 Cookie")
 	}
 	return s, nil

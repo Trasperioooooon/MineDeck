@@ -17,9 +17,10 @@ import (
 type Session struct {
 	target Target
 
-	mu       sync.Mutex
-	cookies  []http.Cookie
-	notified bool
+	mu         sync.Mutex
+	cookies    []http.Cookie
+	generation uint64 // 只区分当前进程内在途的请求，快照只需保存 notified。
+	notified   bool
 }
 
 // ErrNoSession 表示没有可恢复的登录会话（例如已注销或 Cookie 过期）。
@@ -34,14 +35,13 @@ type snapshot struct {
 
 // Export 返回明文凭据，只能交给受保护的存储。Max-Age 在收到时即转为绝对过期时间。
 func (s *Session) Export() ([]byte, error) {
-	u, err := s.target.validate(false)
-	if err != nil {
+	if _, err := s.target.validate(false); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.removeExpired(time.Now())
-	if !s.apply(u, nil) {
+	if s.sessionToken() == "" {
 		return nil, ErrNoSession
 	}
 	return json.Marshal(snapshot{Version: 1, Target: s.target, Cookies: s.cookies, Notified: s.notified})
@@ -64,7 +64,7 @@ func ImportSession(t Target, data []byte) (*Session, error) {
 		}
 	}
 	s.cookies = saved.Cookies
-	if !s.hasSession(u) {
+	if !s.hasSession() {
 		return nil, ErrNoSession
 	}
 	return s, nil
@@ -87,14 +87,11 @@ func validCookie(u *url.URL, c *http.Cookie) bool {
 	return host == domain || net.ParseIP(host) == nil && strings.HasSuffix(host, "."+domain)
 }
 
-func (s *Session) update(u *url.URL, cookies []*http.Cookie) {
+// 在首次登录构造 Session 时或持锁时调用。
+func (s *Session) updateCookies(u *url.URL, cookies []*http.Cookie, now time.Time) {
 	if len(cookies) == 0 {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now()
-	s.removeExpired(now)
 	for _, incoming := range cookies {
 		c := *incoming
 		if !validCookie(u, &c) {
@@ -143,53 +140,84 @@ func (s *Session) removeExpired(now time.Time) {
 	s.cookies = slices.DeleteFunc(s.cookies, func(c http.Cookie) bool { return expired(c, now) })
 }
 
-func (s *Session) hasSession(u *url.URL) bool {
+func (s *Session) hasSession() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.removeExpired(time.Now())
-	return s.apply(u, nil)
+	return s.sessionToken() != ""
 }
 
-func (s *Session) addCookies(req *http.Request) bool {
+// 登录、恢复和启动都要求根路径可用。局部路径下的同名 Cookie 不能维持会话。
+func (s *Session) sessionToken() string {
+	for i := range s.cookies {
+		c := &s.cookies[i]
+		if c.Path == "/" && c.HttpOnly && c.Value != "" && (c.Name == "amh_session" || c.Name == "__Host-minedeck_session") {
+			return c.Value
+		}
+	}
+	return ""
+}
+
+func (s *Session) addCookies(req *http.Request, callback func()) uint64 {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.removeExpired(time.Now())
-	return s.apply(req.URL, req)
-}
-
-// 持锁调用。req 为空时只检查登录凭据。是否已登录按发出时的 Cookie 判断，
-// 因为 401 本身可能同时清除会话。
-func (s *Session) apply(u *url.URL, req *http.Request) bool {
-	path := u.Path
+	path := req.URL.Path
 	if path == "" {
 		path = "/"
 	}
-	loggedIn := false
 	for i := range s.cookies {
 		c := &s.cookies[i]
 		rest, match := strings.CutPrefix(path, c.Path)
 		if !match || rest != "" && !strings.HasSuffix(c.Path, "/") && !strings.HasPrefix(rest, "/") {
 			continue
 		}
-		if req != nil {
-			req.AddCookie(c)
-		}
-		if (c.Name == "amh_session" || c.Name == "__Host-minedeck_session") && c.HttpOnly && c.Value != "" {
-			loggedIn = true
-		}
+		req.AddCookie(c)
 	}
-	return loggedIn
-}
-
-func (s *Session) unauthorized(callback func()) {
-	if callback == nil {
-		return
-	}
-	s.mu.Lock()
-	notify := !s.notified
-	s.notified = true
+	// Start 已确认有会话。首次发现本机过期就通知，无需等上游响应。
+	generation := s.generation
+	notify := path != "/api/login" && s.sessionToken() == "" && s.markUnauthorized(callback)
 	s.mu.Unlock()
 	if notify {
 		callback()
 	}
+	return generation
+}
+
+// 忽略重新登录前发出的请求带回的旧 Cookie 和 401。一次响应的所有
+// Set-Cookie 一起生效，以免把先删再写的轮换误报成退出登录。
+func (s *Session) receive(generation uint64, u *url.URL, res *http.Response, callback func()) {
+	cookies := res.Cookies()
+	s.mu.Lock()
+	if generation != s.generation {
+		s.mu.Unlock()
+		return
+	}
+	now := time.Now()
+	s.removeExpired(now)
+	before := s.sessionToken()
+	s.updateCookies(u, cookies, now)
+	after := s.sessionToken()
+	if res.StatusCode == http.StatusOK && after != "" && after != before {
+		s.generation++
+		s.notified = false
+	}
+	// 登录接口的 401 只表示本次密码错误。退出登录或踢掉自己则可能用 200 清 Cookie。
+	lost := after == ""
+	if res.StatusCode == http.StatusUnauthorized {
+		lost = u.Path != "/api/login"
+	}
+	notify := lost && s.markUnauthorized(callback)
+	s.mu.Unlock()
+	if notify {
+		callback()
+	}
+}
+
+// 持锁登记，释放锁后再调用，允许回调重入 Export。
+func (s *Session) markUnauthorized(callback func()) bool {
+	if callback == nil || s.notified {
+		return false
+	}
+	s.notified = true
+	return true
 }

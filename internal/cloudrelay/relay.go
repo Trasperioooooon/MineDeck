@@ -18,7 +18,7 @@ import (
 // Options 指定嵌入中转口的父页面和会话失效通知。
 type Options struct {
 	ParentOrigin   string // 本机界面的 scheme://host[:port]
-	OnUnauthorized func() // 同一 Session 最多调用一次，在 HTTP 处理线程调用
+	OnUnauthorized func() // 每次登录的会话最多通知一次，在 HTTP 处理线程调用
 }
 
 // Relay 只在 127.0.0.1 的随机端口监听，使用完毕要 Close。
@@ -50,7 +50,7 @@ func Start(t Target, s *Session, opts Options) (*Relay, error) {
 	if s == nil || s.target != t {
 		return nil, errors.New("云服务器会话与目标不匹配")
 	}
-	if !s.hasSession(u) {
+	if !s.hasSession() {
 		return nil, ErrNoSession
 	}
 	if _, err := parseOrigin(opts.ParentOrigin); err != nil {
