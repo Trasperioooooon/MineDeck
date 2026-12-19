@@ -56,6 +56,12 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 	defer hostdlg.SetOwner(0)
 	clearPickerDispatch := hostdlg.SetDispatcher(currentUIThreadID(), w.Dispatch)
 	defer clearPickerDispatch()
+	// 首次导航前接管整个窗口的下载。消息循环退出时先在界面线程收尾，再撤掉对话框派发器。
+	if stopDownloads, err := installWebViewDownloads(w); err != nil {
+		log.Println("订阅 WebView2 下载事件失败，保留默认下载行为：", err)
+	} else {
+		defer stopDownloads()
+	}
 	applyDarkTitleBar(hwnd) // DWM 边框深色化，匹配深色主题
 	applyWindowIcon(hwnd)   // 任务栏 / Alt-Tab / 托盘图标
 	// 屏幕放不下 1280×800 时整页缩小（见 pagezoom_windows.go）：要在子类化之前取好控制器，下面摆窗口引起的 WM_SIZE 就会跟着算缩放
