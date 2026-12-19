@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,7 +10,7 @@ import (
 	"minedeck/internal/web"
 )
 
-// TestTLSFingerprintCmd 只读打印证书指纹：和 tls-regen 打出的一致、配置读得到但没开 HTTPS 时报没有启用、配置读不到时读默认位置的自签证书、
+// TestTLSFingerprintCmd 只读打印证书指纹：和 tls-regen 打出的一致、没开 HTTPS 或没有 config.json 时报没有启用（不读残留的自签证书）、配置损坏报错、相对路径按数据目录解析、
 // 两样都没有时报「当前没有启用内置 HTTPS」、全程零写盘、位置参数报错、文件里没有证书块也报错。
 func TestTLSFingerprintCmd(t *testing.T) {
 	saveCLIEnv(t)
@@ -108,16 +109,40 @@ func TestTLSFingerprintCmd(t *testing.T) {
 		t.Fatalf("TLS 没开时不该读旧的自签证书: handled=%v code=%d err=%s", handled, code, errOut)
 	}
 
-	// config.json 读不到时（真机上多半是没用 sudo）退到默认的自签证书位置（兜底分支）
+	// config.json 不在：也不退去读数据目录里的自签证书（可能是停用的旧证书），说没有启用
 	if err := os.Remove(filepath.Join(dir2, "config.json")); err != nil {
 		t.Fatal(err)
 	}
+	if handled, code, _, errOut := runSubcmdWithAllIO(t, "", "tls-fingerprint", "--datadir", dir2); !handled || code == 0 || !strings.Contains(errOut, "当前没有启用内置 HTTPS") {
+		t.Fatalf("没有 config.json 时不该读旧的自签证书: handled=%v code=%d err=%s", handled, code, errOut)
+	}
+
+	// config.json 读得到但解析不了：直接报错，不猜用哪张证书
+	if err := os.WriteFile(filepath.Join(dir2, "config.json"), []byte(`{"tlsCertFile":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if handled, code, _, errOut := runSubcmdWithAllIO(t, "", "tls-fingerprint", "--datadir", dir2); !handled || code == 0 || !strings.Contains(errOut, "读不出来") {
+		t.Fatalf("配置损坏时应报错: handled=%v code=%d err=%s", handled, code, errOut)
+	}
+
+	// 证书路径是相对路径：按数据目录解析（服务在数据目录里运行），不按命令所在的目录
+	writeCfg := func(dir string, cfg map[string]any) {
+		t.Helper()
+		b, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "config.json"), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeCfg(dir2, map[string]any{"tlsCertFile": filepath.Join("data", web.SelfSignedCertFilename), "tlsKeyFile": filepath.Join("data", "x.key")})
 	handled, code, out2 := runSubcmdWithIO(t, "", "tls-fingerprint", "--datadir", dir2)
 	if !handled || code != 0 {
-		t.Fatalf("tls-fingerprint fallback failed: handled=%v code=%d out=%s", handled, code, out2)
+		t.Fatalf("相对路径的证书没读到: handled=%v code=%d out=%s", handled, code, out2)
 	}
 	if !strings.Contains(out2, "证书 SHA-256 指纹：\n  "+fp+"\n") || !strings.Contains(out2, "证书文件："+fallbackCert+"\n") {
-		t.Fatalf("tls-fingerprint fallback output wrong:\n%s", out2)
+		t.Fatalf("相对路径的证书输出不对:\n%s", out2)
 	}
 
 	// 数据目录里没有证书：报「当前没有启用内置 HTTPS」，且不建任何文件
@@ -140,12 +165,11 @@ func TestTLSFingerprintCmd(t *testing.T) {
 
 	// 证书文件里没有 CERTIFICATE 块：报「证书文件里没有找到证书」
 	dir4 := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir4, "data"), 0o755); err != nil {
+	notPEM := filepath.Join(dir4, "server.crt")
+	if err := os.WriteFile(notPEM, []byte("not a pem\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir4, "data", web.SelfSignedCertFilename), []byte("not a pem\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeCfg(dir4, map[string]any{"tlsCertFile": notPEM, "tlsKeyFile": filepath.Join(dir4, "server.key")})
 	if handled, code, _, errOut := runSubcmdWithAllIO(t, "", "tls-fingerprint", "--datadir", dir4); !handled || code == 0 || !strings.Contains(errOut, "证书文件里没有找到证书") {
 		t.Fatalf("tls-fingerprint with non-cert file should fail: handled=%v code=%d err=%s", handled, code, errOut)
 	}

@@ -901,24 +901,34 @@ func runTLSFingerprintCmd(globalDir string, args []string) error {
 		return err
 	}
 
-	// 用哪张证书：服务用的就是配置里的 TLSCertFile（setup --tls-cert 的自有证书和内置自签证书都写在这里），读那一张。
-	// 配置读得到、却没开内置 HTTPS（反向代理、明文局域网、仅本机），数据目录里就算留着旧的自签证书也不是正在用的，
-	// 直接说没有启用。只有 config.json 读不到（多半是没用 sudo、进不去数据目录）时，才退到默认的自签证书位置去读，
-	// 读不了再提示用 sudo。
-	cfg, cfgOK := readConfigReadOnly(dataDir)
-	if cfgOK && !cfg.HasTLS() {
+	// 用哪张证书：只认服务正在用的那一张，也就是配置里的 TLSCertFile（setup --tls-cert 的自有证书和内置自签证书都写在这里）。
+	// 不退到数据目录里去找自签证书：换过证书、改成反向代理以后那里可能还留着旧的，打出来就是错的指纹（Codex 12-19 复审）。
+	// config.json 不存在或没开内置 HTTPS 时说没有启用；读不了（多半是没用 sudo，数据目录只有 minedeck 用户进得去）提示 sudo；
+	// 读得到但解析不了直接报错，不猜。
+	b, err := os.ReadFile(filepath.Join(dataDir, "config.json"))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return errors.New("当前没有启用内置 HTTPS，没有证书指纹可查")
+	case errors.Is(err, os.ErrPermission):
+		return fmt.Errorf("没有权限读取配置文件，请用 sudo -u minedeck minedeck tls-fingerprint 运行（%v）", err)
+	case err != nil:
+		return fmt.Errorf("读取配置文件失败：%v", err)
+	}
+	var cfg app.Config
+	if err := json.Unmarshal(bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF}), &cfg); err != nil {
+		return fmt.Errorf("配置文件 config.json 读不出来，没法确定正在用的证书：%v", err)
+	}
+	if !cfg.HasTLS() {
 		return errors.New("当前没有启用内置 HTTPS，没有证书指纹可查")
 	}
 	certPath := strings.TrimSpace(cfg.TLSCertFile)
-	configured := certPath != ""
-	if !configured {
-		certPath = filepath.Join(dataDir, "data", web.SelfSignedCertFilename)
+	if !filepath.IsAbs(certPath) {
+		// setup --tls-cert 收相对路径时原样存下；服务（minedeck.service 的 WorkingDirectory）在数据目录里运行，
+		// 按数据目录解析，和服务读到的是同一张，不按运行这条命令时所在的目录。
+		certPath = filepath.Join(dataDir, certPath)
 	}
 	raw, err := os.ReadFile(certPath)
 	if err != nil {
-		if !configured && errors.Is(err, os.ErrNotExist) {
-			return errors.New("当前没有启用内置 HTTPS，没有证书指纹可查")
-		}
 		if errors.Is(err, os.ErrPermission) {
 			return fmt.Errorf("没有权限读取证书文件 %s，请用 sudo -u minedeck minedeck tls-fingerprint 运行（%v）", certPath, err)
 		}
