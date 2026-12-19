@@ -275,6 +275,9 @@ export function mount(ctx) {
       if (!isLeft(e)) toastErr("删除云服务器失败", e);
       return;
     }
+    // 删掉了就通知外壳：标题栏胶囊和菜单马上更新，正看着这台的话切回本机（页面已经离开也要通知）
+    const cloud = ctx.shell && ctx.shell.cloud;
+    if (cloud && typeof cloud.refresh === "function") cloud.refresh();
     if (!alive) return;
     st.list = st.list.filter(x => x.id !== s.id);
     const row = rowEls.get(s.id);

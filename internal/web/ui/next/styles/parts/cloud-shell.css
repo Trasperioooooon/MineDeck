@@ -25,13 +25,24 @@
 .cs-dot.ok { background: var(--success); }
 .cs-dot.warm { background: var(--warning); }
 .cs-dot.bad { background: var(--danger); }
+/* 看着云服务器时本机有对话框推迟着：胶囊上一个提醒小点（12-19） */
+.cs-pill-wait { width: 7px; height: 7px; border-radius: var(--r-hair); flex: none; background: var(--warning); }
+
+/* 看着云服务器时：本机新弹的对话框推迟到切回本机再显示（脚本给它加 cs-deferred 和 inert）；
+   本机的提示不带可点的操作，文字前标「本机：」（外壳自己的错误写在状态卡上，不出提示） */
+#dialogs > .k-mask.cs-deferred { display: none; }
+body.cs-on #toasts .k-toast-acts { display: none; }
+body.cs-on #toasts .k-toast-msg::before { content: "本机："; }
 
 /* ---- 切换菜单（挂在 #menus 里，层叠次序同共用菜单） ---- */
 .cs-menu {
   position: fixed; z-index: var(--z-menu); width: 340px; max-width: calc(100vw - var(--sp-16));
   padding: var(--sp-5); display: flex; flex-direction: column; gap: 1px; pointer-events: auto;
   border-radius: var(--r-menu); border: 1px solid var(--border); background: var(--overlay); box-shadow: var(--elev-3);
+  overflow-y: auto; /* 台数多时按脚本给的 max-height 滚动 */
 }
+.cs-mi[aria-disabled="true"] { opacity: var(--op-disabled); cursor: not-allowed; }
+.cs-menu > * { flex: none; } /* 纵向 flex 里子项默认会被压扁去塞满 max-height；不压，超出的部分滚动 */
 .cs-mi {
   display: flex; align-items: center; gap: var(--sp-10);
   height: var(--h-btn); padding: 0 var(--sp-10); border: 0; border-radius: var(--r-block); background: none;

@@ -3578,9 +3578,12 @@ const CLOUD_LOCAL_MSG = "云服务器只能在开服电脑的 MineDeck 窗口里
 function cloudStateView(state, id) {
   const rec = state.cloudConn[id] || {};
   const st = rec.state || "idle";
-  const v = { id, state: st, message: rec.message || "", changedAt: rec.changedAt || new Date(0).toISOString() };
-  if (rec.seenFingerprint) v.seenFingerprint = rec.seenFingerprint;
-  if (rec.savedFingerprint) v.savedFingerprint = rec.savedFingerprint;
+  // 同后端：指纹只在等核对证书的两种状态里给，说明文字只在出错的几种状态里给（配置留在记录里，换状态不丢）
+  const certish = st === "certUnknown" || st === "certChanged";
+  const msgish = st === "badPassword" || st === "unreachable" || st === "tooOld" || st === "rateLimited";
+  const v = { id, state: st, message: msgish ? rec.message || "" : "", changedAt: rec.changedAt || new Date(0).toISOString() };
+  if (certish && rec.seenFingerprint) v.seenFingerprint = rec.seenFingerprint;
+  if (st === "certChanged" && rec.savedFingerprint) v.savedFingerprint = rec.savedFingerprint;
   if (st === "rateLimited") {
     v.retryAfter = rec.retryAt ? Math.max(0, Math.ceil((rec.retryAt - Date.now()) / 1000)) : Math.max(0, Number(rec.retryAfter) || 0);
   }
@@ -3653,6 +3656,12 @@ async function cloudHandler(state, req, res, p, m, seg) {
     if (m === "POST" && action === "connect") {
       const b = await readBody(req);
       state.cloudOps.push({ op: "connect", id, remember: "remember" in b ? !!b.remember : undefined, hasPassword: typeof b.password === "string" && b.password !== "" });
+      // 同后端：只支持网址连法；同时只连一台，连这台之前把别的台断开
+      if (state.cloudServers[idx].method !== "url") return err(res, 400, "目前只支持用网址连接云服务器");
+      for (const other of Object.keys(state.cloudConn)) {
+        if (other !== id && (state.cloudConn[other].state || "idle") !== "idle") cloudSetState(state, other, "idle");
+      }
+      state.cloudActive = id;
       const rec = state.cloudConn[id] || (state.cloudConn[id] = {});
       let next;
       if (typeof rec.password === "string" && rec.password !== "") {
@@ -3670,13 +3679,15 @@ async function cloudHandler(state, req, res, p, m, seg) {
       const b = await readBody(req);
       const rec = state.cloudConn[id] || (state.cloudConn[id] = {});
       state.cloudOps.push({ op: "cert", id, fingerprint: String(b.fingerprint || "") });
-      if (!rec.seenFingerprint || String(b.fingerprint || "") !== rec.seenFingerprint) return err(res, 400, "证书指纹不符或确认已过时，请重新连接");
+      // 同后端：只认当前这台正在等核对的那一次
+      const waiting = state.cloudActive === id && (rec.state === "certUnknown" || rec.state === "certChanged");
+      if (!waiting || !rec.seenFingerprint || String(b.fingerprint || "") !== rec.seenFingerprint) return err(res, 400, "证书指纹不符或确认已过时，请重新连接");
       return ok(res, cloudSetState(state, id, rec.cert || "connected"));
     }
     if (m === "POST" && action === "entry") {
       state.cloudOps.push({ op: "entry", id });
       const rec = state.cloudConn[id] || {};
-      if ((rec.state || "idle") !== "connected") return err(res, 400, "这台云服务器现在没有连接");
+      if ((rec.state || "idle") !== "connected" || (state.cloudActive && state.cloudActive !== id)) return err(res, 400, "这台云服务器现在没有连接");
       const n = (state.cloudEntrySeq = (state.cloudEntrySeq || 0) + 1);
       const host = req.headers.host || "127.0.0.1";
       return ok(res, { url: `http://${host}/__test/cloud-entry?id=${encodeURIComponent(id)}&n=${n}` });
@@ -3687,6 +3698,7 @@ async function cloudHandler(state, req, res, p, m, seg) {
     }
     if (m === "POST" && action === "disconnect") {
       state.cloudOps.push({ op: "disconnect", id });
+      if (state.cloudActive === id) state.cloudActive = "";
       cloudSetState(state, id, "idle");
       return ok(res, { ok: true });
     }
@@ -3704,6 +3716,7 @@ async function cloudHandler(state, req, res, p, m, seg) {
     if (m === "DELETE") {
       state.cloudServers = state.cloudServers.filter(s => s.id !== id);
       delete state.cloudConn[id]; // 删台时连接状态一起清掉（同后端先断开、清凭据再删列表项）
+      if (state.cloudActive === id) state.cloudActive = "";
       return ok(res, { ok: true });
     }
   }

@@ -345,4 +345,170 @@ module.exports = {
     await page.waitForSelector(`.sc-row[data-id="${TOKYO}"] .sc-conn`);
     await t.until(() => page.evaluate(id => document.querySelector(`.sc-row[data-id="${id}"] .sc-conn`)?.textContent === "切换", TOKYO), "连着的那台叫「切换」");
   },
+
+  // ---- 12-19 主会话照 Codex 审查改的几条（本机对话框推迟、换台清旧卡、窗口藏起不取入口、刷新发 leave、删除后胶囊更新等）----
+
+  "云服务器外壳：本机有对话框开着时不让切到云服务器；看着云服务器时本机新弹的框推迟、胶囊加点，关窗确认照常；本机提示只读并标「本机：」": async t => {
+    const page = await openWithPill(t);
+    // 本机弹一个确认框：菜单里云服务器项灰着，点了也不连
+    await page.evaluate(async () => { const { confirm } = await import(new URL("js/kit/confirm.js", document.baseURI).href); window.__d1 = confirm({ title: "本机测试框", body: "x" }); });
+    await page.waitForSelector("#dialogs > .k-mask");
+    await page.evaluate(() => document.querySelector(".cs-pill").click());
+    await page.waitForSelector(".cs-menu");
+    t.eq(await page.evaluate(() => document.querySelector(`.cs-menu .cs-mi:nth-of-type(2)`)?.getAttribute("aria-disabled")), "true", "本机有对话框时云服务器项灰着");
+    await page.evaluate(() => [...document.querySelectorAll(".cs-menu .cs-mi")].find(b => b.textContent.includes("东京 VPS")).click());
+    await page.waitForTimeout(300);
+    t.ok(!t.mock.state.cloudOps.some(o => o.op === "connect"), "灰着的项点了不连");
+    t.eq(await pillName(page), "本机", "还在本机");
+    await page.keyboard.press("Escape"); // 关菜单
+    await page.evaluate(() => { document.querySelector("#dialogs > .k-mask .k-dlg-acts .k-btn")?.click(); });
+    await t.until(() => page.evaluate(() => !document.querySelector("#dialogs > .k-mask:not(.is-leave)")), "本机的框关掉了");
+
+    // 切到云服务器；这时本机弹的框推迟：藏起来、inert，胶囊上加点
+    await pickFromMenu(page, "东京 VPS");
+    await page.waitForSelector(".cs-iframe");
+    await page.evaluate(async () => { const { confirm } = await import(new URL("js/kit/confirm.js", document.baseURI).href); window.__d2 = confirm({ title: "看云时本机弹的框", body: "x" }); });
+    await t.until(() => page.evaluate(() => { const m = document.querySelector("#dialogs > .k-mask"); return !!m && m.classList.contains("cs-deferred") && m.inert && getComputedStyle(m).display === "none"; }), "本机新弹的框推迟了");
+    await t.until(() => page.evaluate(() => !!document.querySelector(".cs-pill .cs-pill-wait")), "胶囊上加了提醒小点");
+
+    // 关窗确认（打了 is-window）照常显示
+    const winShown = await page.evaluate(async () => {
+      const { confirm } = await import(new URL("js/kit/confirm.js", document.baseURI).href);
+      const d = confirm({ title: "窗口级的框", body: "x" });
+      d.api.mask.classList.add("is-window");
+      await new Promise(r => setTimeout(r, 50));
+      const shown = getComputedStyle(d.api.mask).display !== "none" && !d.api.mask.inert;
+      d.api.mask.querySelector(".k-dlg-acts .k-btn")?.click();
+      return shown;
+    });
+    t.ok(winShown, "关窗确认这类窗口级的框不被推迟");
+
+    // 本机提示：看着云服务器时不带操作键、文字前标「本机：」
+    const toastLook = await page.evaluate(async () => {
+      const { toast } = await import(new URL("js/kit/toast.js", document.baseURI).href);
+      toast("配置已修改", { actions: [{ label: "撤销", onClick: () => {} }] });
+      await new Promise(r => setTimeout(r, 300));
+      const el = [...document.querySelectorAll("#toasts .k-toast")].pop();
+      const acts = el && el.querySelector(".k-toast-acts");
+      const msg = el && el.querySelector(".k-toast-msg");
+      return { acts: acts ? getComputedStyle(acts).display : "none", before: msg ? getComputedStyle(msg, "::before").content : "" };
+    });
+    t.eq(toastLook.acts, "none", "本机提示的操作键藏起来");
+    t.ok(toastLook.before.includes("本机："), "本机提示前标「本机：」：" + toastLook.before);
+
+    // 切回本机：推迟的框放出来、可操作，胶囊的点没了
+    await pickFromMenu(page, "本机");
+    await t.until(() => overlayHidden(page), "切回本机");
+    t.ok(await page.evaluate(() => { const m = document.querySelector("#dialogs > .k-mask:not(.is-leave)"); return !!m && !m.classList.contains("cs-deferred") && !m.inert && getComputedStyle(m).display !== "none"; }), "推迟的框放出来了");
+    await page.evaluate(() => { document.querySelector("#dialogs > .k-mask .k-dlg-acts .k-btn")?.click(); });
+  },
+
+  "云服务器外壳：换台时旧台的卡立刻换掉，旧卡上的键不再作用到旧台": async t => {
+    const OSAKA = "c9d0e1f2";
+    await t.state({
+      cloudServers: [...SERVERS, { id: OSAKA, name: "大阪 VPS", method: "url", url: "https://203.0.113.20:27333", rememberPassword: true }],
+      cloudConn: { [TOKYO]: { password: "pw-tokyo" }, [OSAKA]: { password: "pw-osaka" } },
+    });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "东京 VPS");
+    await page.waitForSelector(".cs-card .cs-in");
+    // 留住东京密码卡上的「连接」键
+    await page.evaluate(() => { window.__oldLogin = [...document.querySelectorAll(".cs-card .k-btn")].find(b => b.textContent === "连接"); document.querySelector(".cs-card .cs-in").value = "pw-tokyo"; });
+    await pickFromMenu(page, "大阪 VPS");
+    await t.until(async () => (await cardTitle(page)).includes("大阪"), "卡换成大阪的");
+    t.ok(await page.evaluate(() => !document.querySelector(".cs-card-title")?.textContent.includes("东京")), "东京的卡不在了");
+    const before = t.mock.state.cloudOps.filter(o => o.op === "connect" && o.id === TOKYO).length;
+    await page.evaluate(() => window.__oldLogin && window.__oldLogin.click());
+    await page.waitForTimeout(300);
+    t.eq(t.mock.state.cloudOps.filter(o => o.op === "connect" && o.id === TOKYO).length, before, "旧卡上的键点了不发请求");
+  },
+
+  "云服务器外壳：窗口藏着时连上了也不取入口，窗口回来再取；刷新或关掉窗口时发 leave": async t => {
+    const page = await openWithPill(t);
+    const setHidden = v => page.evaluate(h => { Object.defineProperty(document, "hidden", { configurable: true, get: () => h }); document.dispatchEvent(new Event("visibilitychange")); }, v);
+    await setHidden(true);
+    await page.evaluate(() => [...document.querySelectorAll(".cs-pill")][0].click());
+    await page.waitForSelector(".cs-menu");
+    await page.evaluate(() => [...document.querySelectorAll(".cs-menu .cs-mi")].find(b => b.textContent.includes("东京 VPS")).click());
+    await t.until(() => t.mock.state.cloudOps.some(o => o.op === "connect" && o.id === TOKYO), "连了");
+    await page.waitForTimeout(400);
+    t.ok(!t.mock.state.cloudOps.some(o => o.op === "entry"), "窗口藏着时不取入口");
+    await setHidden(false);
+    await page.waitForSelector(".cs-iframe");
+    t.ok(t.mock.state.cloudOps.some(o => o.op === "entry" && o.id === TOKYO), "窗口回来以后取了入口");
+
+    // 刷新或关掉窗口（pagehide）：正看着的这台发 leave
+    const leavesBefore = t.mock.state.cloudOps.filter(o => o.op === "leave").length;
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await t.until(() => t.mock.state.cloudOps.filter(o => o.op === "leave" && o.id === TOKYO).length > leavesBefore, "pagehide 时发了 leave");
+  },
+
+  "云服务器外壳：设置里删掉以后胶囊和菜单马上更新，删光了胶囊收起": async t => {
+    const page = await t.open("#/settings/cloud", { host: true });
+    await page.waitForSelector(".sc-row");
+    await t.until(() => pillVisible(page), "胶囊出现", 5000);
+    for (const [id, name] of [[TOKYO, "东京 VPS"], ["e5f6a7b8", "杭州 VPS"]]) {
+      await page.click(`.sc-row[data-id="${id}"] .sc-more`);
+      await page.click('.k-menu .k-menu-it:has-text("删除…")');
+      await page.click("#dialogs .k-btn-dgr");
+      await t.until(() => page.evaluate(i => !document.querySelector(`.sc-row[data-id="${i}"]`), id), `${name} 从列表里删掉了`);
+      if (id === TOKYO) {
+        // 删掉一台以后：菜单里不再有它
+        await page.click(".cs-pill");
+        await page.waitForSelector(".cs-menu");
+        t.ok(await page.evaluate(() => ![...document.querySelectorAll(".cs-menu .cs-mi")].some(b => b.textContent.includes("东京 VPS"))), "菜单里没有删掉的那台");
+        await page.keyboard.press("Escape");
+      }
+    }
+    await t.until(async () => !(await pillVisible(page)), "删光以后胶囊收起", 5000);
+  },
+
+  "云服务器外壳：还在限流时切回本机再回来，直接给倒计时卡、不提前重连；胶囊里没有多余的 null": async t => {
+    await t.state({ cloudConn: { [TOKYO]: { state: "rateLimited", retryAfter: 120 } } });
+    const page = await openWithPill(t);
+    t.eq(await page.evaluate(() => document.querySelector(".cs-pill").textContent.trim()), "本机", "本机胶囊的文字只有「本机」");
+    await pickFromMenu(page, "东京 VPS");
+    await t.until(async () => (await cardTitle(page)) === "登录尝试过多", "直接给倒计时卡");
+    t.ok(!t.mock.state.cloudOps.some(o => o.op === "connect"), "限流中不重新连");
+  },
+
+  "云服务器外壳：密码错以后「记住访问密码」保留刚才拨的选择": async t => {
+    await t.state({ cloudConn: { [TOKYO]: { password: "pw-tokyo" } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "东京 VPS");
+    await page.waitForSelector(".cs-card .cs-in");
+    await page.click(".cs-card [role=switch]");
+    t.eq(await page.getAttribute(".cs-card [role=switch]", "aria-checked"), "false", "拨成不记住");
+    await page.fill(".cs-card .cs-in", "wrong");
+    await page.press(".cs-card .cs-in", "Enter");
+    await t.until(() => page.evaluate(() => document.querySelector(".cs-card .cs-in")?.classList.contains("is-bad")), "密码错的卡");
+    t.eq(await page.getAttribute(".cs-card [role=switch]", "aria-checked"), "false", "密码错以后仍是不记住");
+    const last = t.mock.state.cloudOps.filter(o => o.op === "connect").pop();
+    t.eq(last.remember, false, "提交时带的是不记住");
+  },
+
+  "云服务器外壳：台数多时菜单不出窗口、可以滚到最后一项": async t => {
+    const many = Array.from({ length: 24 }, (_, i) => ({ id: (0x10000000 + i).toString(16), name: `测试机 ${i + 1}`, method: "url", url: `https://203.0.113.${i + 30}:27333`, rememberPassword: true }));
+    await t.state({ cloudServers: many });
+    const page = await openWithPill(t);
+    await page.click(".cs-pill");
+    await page.waitForSelector(".cs-menu");
+    const m = await page.evaluate(() => { const el = document.querySelector(".cs-menu"); const r = el.getBoundingClientRect(); return { bottom: r.bottom, vh: innerHeight, scroll: el.scrollHeight > el.clientHeight, oy: getComputedStyle(el).overflowY }; });
+    t.ok(m.bottom <= m.vh, "菜单不出窗口");
+    t.ok(m.scroll && m.oy === "auto", "超出的部分可以滚动");
+    await page.evaluate(() => { const items = document.querySelectorAll(".cs-menu .cs-mi"); items[items.length - 1].scrollIntoView(); });
+    t.ok(await page.evaluate(() => { const items = document.querySelectorAll(".cs-menu .cs-mi"); const r = items[items.length - 1].getBoundingClientRect(); return r.bottom <= innerHeight; }), "能滚到「管理云服务器…」");
+  },
+
+  "云服务器外壳：连不上卡上点「重试」真的再连一次": async t => {
+    await t.state({ cloudConn: { [TOKYO]: { connect: "unreachable", message: "连接超时" } } });
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "东京 VPS");
+    await t.until(async () => (await cardTitle(page)).includes("无法连接"), "连不上卡");
+    const before = t.mock.state.cloudOps.filter(o => o.op === "connect").length;
+    await t.state({ cloudConn: { [TOKYO]: { connect: "connected" } } });
+    await page.click('.cs-card .k-btn:has-text("重试")');
+    await page.waitForSelector(".cs-iframe");
+    t.eq(t.mock.state.cloudOps.filter(o => o.op === "connect").length, before + 1, "重试又连了一次");
+  },
 };
