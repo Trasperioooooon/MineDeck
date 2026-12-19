@@ -26,7 +26,8 @@
 .cs-dot.warm { background: var(--warning); }
 .cs-dot.bad { background: var(--danger); }
 /* 看着云服务器时本机有对话框推迟着：胶囊上一个提醒小点（12-19） */
-.cs-pill-wait { width: 7px; height: 7px; border-radius: var(--r-hair); flex: none; background: var(--warning); }
+/* 空心圆圈：和实心方形的连接状态点（同样可能是黄色）一眼分开 */
+.cs-pill-wait { width: 8px; height: 8px; border-radius: var(--r-pill); flex: none; border: 2px solid var(--warning); background: none; }
 
 /* 看着云服务器时：本机新弹的对话框推迟到切回本机再显示（脚本给它加 cs-deferred 和 inert）；
    本机的提示不带可点的操作，文字前标「本机：」（外壳自己的错误写在状态卡上，不出提示） */
