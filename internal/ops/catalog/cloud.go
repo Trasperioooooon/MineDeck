@@ -59,7 +59,7 @@ func (c *cat) cloudOps() {
 	// 写操作也设 NoLog：ops.log 对局域网会话和 AI 可读，云服务器列表及其管理地址、本机私钥路径仅属本机窗口，不能经操作记录外泄。
 	c.reg.Register(&ops.Op{
 		Name: "cloud.servers.add", Title: "添加云服务器", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localMsg, NoLog: true,
-		Desc: "把一台装了 Linux 无界面版 MineDeck 的 VPS 登记进云服务器列表（仅本机；最多 32 台）。凭据（访问密码、SSH 密码）不在这儿存。",
+		Desc:   "把一台装了 Linux 无界面版 MineDeck 的 VPS 登记进云服务器列表（仅本机；最多 32 台）。凭据（访问密码、SSH 密码）不在这儿存。",
 		Params: ops.Object(inputParams()),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			if isLinuxHeadless() {

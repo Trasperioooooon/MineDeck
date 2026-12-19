@@ -336,6 +336,19 @@ func TestCloudServerUpdateClearsFingerprint(t *testing.T) {
 	if up.CertFingerprint != "" {
 		t.Fatalf("https://example.com 改成 http://example.com 端口从 443 变 80，应当清证书指纹，实际 %q", up.CertFingerprint)
 	}
+	// 同主机同端口只把 https 换成 http：指纹对 http 没有意义，也要清
+	schemeSrv, err := AddCloudServer(CloudServerInput{Name: "换协议服", Method: "url", URL: "https://example.net:27333"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setFP(schemeSrv.ID, "11:22", "")
+	up, err = UpdateCloudServer(schemeSrv.ID, CloudServerInput{Name: "换协议服", Method: "url", URL: "http://example.net:27333"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up.CertFingerprint != "" {
+		t.Fatalf("同主机同端口从 https 换成 http 应当清证书指纹，实际 %q", up.CertFingerprint)
+	}
 	// IPv6 主机和端口都变了但字符串拼出来一样（[2001:db8::1]:8443 → [2001:db8::1:8443]）：必须清指纹
 	v6Srv, err := AddCloudServer(CloudServerInput{Name: "IPv6服", Method: "url", URL: "https://[2001:db8::1]:8443"})
 	if err != nil {

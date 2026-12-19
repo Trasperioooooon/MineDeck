@@ -122,12 +122,15 @@ func UpdateCloudServer(id string, in CloudServerInput) (CloudServer, error) {
 		if in.RememberPassword == nil {
 			v.RememberPassword = old.RememberPassword
 		}
-		// 指纹只在连法没变、而且连的还是同一台机器（主机名和端口都没变）时留着；换了连法两种都不留（v 里本来就是空）
+		// 指纹只在连法没变、而且连的还是同一台机器（主机名和端口都没变）时留着；换了连法两种都不留（v 里本来就是空）。
+		// 证书指纹只对 https 有意义：前后有一边不是 https 就不留，免得 https 改成同端口的 http 以后还带着指纹，
+		// 让以后的连接流程当成降级拒掉（技术验证定的：带了指纹不许退回 HTTP）
 		if old.Method == v.Method {
 			if v.Method == CloudMethodURL {
 				oldHost, oldPort, oldOK := cloudURLHostPort(old.URL)
 				newHost, newPort, newOK := cloudURLHostPort(v.URL)
-				if oldOK && newOK && oldHost == newHost && oldPort == newPort {
+				bothHTTPS := strings.HasPrefix(old.URL, "https://") && strings.HasPrefix(v.URL, "https://")
+				if bothHTTPS && oldOK && newOK && oldHost == newHost && oldPort == newPort {
 					v.CertFingerprint = old.CertFingerprint
 				}
 			} else {
