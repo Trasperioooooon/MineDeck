@@ -152,6 +152,7 @@ body.h-embed .cl-chip { display: inline-flex; }
 .ib:hover { background: var(--hover); color: var(--text); }
 .ib .ico { width: 15px; height: 15px; }
 .ib.spin .ico { animation: nw-spin .6s linear; }
+.ib .ico.busy { animation: nw-spin .9s linear infinite; } /* 第一次取的时候栏底的转圈 */
 @keyframes nw-spin { to { transform: rotate(360deg); } }
 
 /* ---- 右上：封面条（同首页大卡、向导第三步：类别色 30% 的底，16 像素淡棋盘格，圆角 18）。图标 64、离封面边 8、圆角 10 ----
@@ -195,7 +196,8 @@ body.h-embed .cl-chip { display: inline-flex; }
 
 /* 专题里的成员：一行一个，48 高、圆角 10，次级卡片底（同模组卡片 --card-sub）；点一行跳到它自己的介绍 */
 .mems { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 12px; }
-.mem { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 10px 0 8px; border-radius: 10px; background: var(--nw-sub); cursor: pointer; transition: background-color .15s; }
+/* 图标离行边 10、不小于行的圆角 10，所以图标的圆角不受同心约束（同模组卡片，规范第四节） */
+.mem { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 10px; border-radius: 10px; background: var(--nw-sub); cursor: pointer; transition: background-color .15s; }
 .mem:hover { background: color-mix(in srgb, var(--text) 5%, var(--nw-sub)); }
 .mem .tx { flex: 1; min-width: 0; }
 .mem .t { font-size: 13px; line-height: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -225,7 +227,7 @@ body.h-embed .cl-chip { display: inline-flex; }
 .nw-menu.on { opacity: 1; transform: none; }
 .nw-menu .lwrap { flex: 1; }
 .nw-menu .list { display: flex; flex-direction: column; gap: 2px; }
-.mi { display: flex; align-items: center; gap: 10px; height: 44px; flex: none; padding: 0 10px 0 8px; border-radius: 10px; cursor: pointer; transition: background-color .15s; }
+.mi { display: flex; align-items: center; gap: 10px; height: 44px; flex: none; padding: 0 10px; border-radius: 10px; cursor: pointer; transition: background-color .15s; }
 .mi:hover:not(.off) { background: var(--hover); }
 .mi.off { opacity: .45; cursor: default; }
 .mi .av { width: 28px; height: 28px; border-radius: 8px; flex: none; display: grid; place-items: center; background: color-mix(in srgb, var(--c) 26%, var(--surface)); }

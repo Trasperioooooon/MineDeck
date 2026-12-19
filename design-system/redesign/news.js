@@ -147,7 +147,7 @@ function newsHTML() {
     ? Array.from({ length: 6 }, () => `<div class="nw-row skel"><span class="tile"></span><div class="tx"><div class="sk-bar" style="width:46%;height:12px"></div><div class="sk-bar" style="width:78%;height:10px;margin-top:7px"></div></div></div>`).join("")
     : (visible().map(rowHTML).join("") || noneHTML());
   const foot = loading
-    ? `<div class="nw-foot"><span class="upd">正在获取</span><span class="sp"></span><span class="ib" aria-hidden="true">${ic("spinner")}</span></div>`
+    ? `<div class="nw-foot"><span class="upd">正在获取</span><span class="sp"></span><span class="ib" aria-hidden="true">${ic("spinner", "busy")}</span></div>`
     : `<div class="nw-foot${S.st === "stale" ? " stale" : ""}"><span class="upd"${S.st === "stale" ? ` data-tip="这次没有取到最新内容（连不上 minedeck.cn 和 GitHub），显示的是本机缓存"` : ""}><span class="wd"></span>更新于 ${S.updated}</span>`
       + `<span class="sp"></span><button type="button" class="ib" data-act="refresh" data-tip="刷新" aria-label="刷新">${ic("refresh")}</button></div>`;
   const right = loading
@@ -338,7 +338,9 @@ function rebuildList(axis, dir) {
     olds.forEach(x => x.remove());
     box.insertAdjacentHTML("beforeend", items.length ? items.map(rowHTML).join("") : noneHTML());
     tileFallback(box);
-    l.scrollTop = 0;
+    // 选中的那一条还在列表里，就让它露在视野里（第二行的位置）；不在了从头看
+    const on = keep && box.querySelector(`.nw-row[data-id="${CSS.escape(S.sel)}"]`);
+    l.scrollTop = on && on.offsetTop + on.offsetHeight > l.clientHeight ? on.offsetTop - 62 : 0;
     placeSel(false);
     if (!reduced()) {
       const vis = [...box.querySelectorAll(".nw-row, .nw-none")].filter(x => x.offsetTop < l.clientHeight);
@@ -445,7 +447,13 @@ document.addEventListener("click", e => {
   const mem = e.target.closest(".mem[data-go]");
   if (mem) {
     const id = mem.dataset.go;
-    if (!visible().some(x => x.id === id)) { S.kind = "all"; S.q = ""; document.getElementById("srch").classList.remove("has"); for (const s of document.querySelectorAll("#seg span")) s.classList.toggle("on", s.dataset.k === "all"); placeSeg(true); rebuildList("X", -1); setTimeout(() => select(id), 200); }
+    // 成员不在当前列表里（筛着别的类、或者搜着别的字）：分类回「全部」、搜索框清空，再跳过去
+    if (!visible().some(x => x.id === id)) {
+      S.kind = "all"; S.q = ""; clearTimeout(qTimer);
+      document.getElementById("q").value = ""; document.getElementById("srch").classList.remove("has");
+      for (const s of document.querySelectorAll("#seg span")) s.classList.toggle("on", s.dataset.k === "all");
+      placeSeg(true); rebuildList("X", -1); setTimeout(() => select(id), 200);
+    }
     else select(id);
     return;
   }
@@ -458,8 +466,13 @@ document.addEventListener("click", e => {
     return;
   }
   if (act === "retry") { S.st = "loading"; render(); setTimeout(() => { S.st = ""; render(); }, 900); return; }
+  // 「前往安装」：程序里是 #/inst/<服务器名>/addons。详情页草图只有 paper、forge、vanilla、proxy 四台示例，按核心落到最接近的那台
   const go = e.target.closest("[data-goto]");
-  if (go) { location.href = `detail.html?kind=${encodeURIComponent(go.dataset.goto)}&tab=addons`; }
+  if (go) {
+    const c = go.dataset.goto, k = ["fabric", "neoforge", "forge", "quilt"].includes(c) ? "forge" : ["velocity", "waterfall"].includes(c) ? "proxy" : "paper";
+    const q = new URLSearchParams([...QS].filter(([x]) => ["theme", "scheme", "accent"].includes(x))); q.set("kind", k); q.set("tab", "addons");
+    location.href = "detail.html?" + q.toString();
+  }
 });
 let qTimer = 0;
 document.addEventListener("input", e => {
