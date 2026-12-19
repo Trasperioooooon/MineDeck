@@ -83,30 +83,35 @@ module.exports = {
   },
 
   "嵌入·iframe 里注入宿主函数（模拟 WebView2 把包装注入进框）仍不算窗口版：isWindow 为 false，不画三键、照常缩放、不报窗口底色": async t => {
-    const { page, frame } = await openFramed(t, "/next/?embed=cloud#/", { host: true });
+    const { page, frame } = await openFramed(t, "/next/?embed=cloud#/", { host: true, boot: "embed-boot-1" });
     await ready(frame);
     const r = await frame.evaluate(async () => {
       const { env } = await import("./js/core/env.js");
       return {
         hostFn: typeof window.hostWinClose === "function",
+        boot: window.__MD_BOOT || "",
         isWindow: env.isWindow, isEmbed: env.isEmbed,
         tb: !!document.getElementById("titlebar"),
         keys: document.querySelectorAll(".tb-wc").length,
         splashHidden: document.getElementById("splash").hidden,
+        splashAttr: document.documentElement.dataset.splash || "",
+        bootSeen: sessionStorage.getItem("md_boot"),
       };
     });
     t.eq(r.hostFn, true, "宿主函数确实注入进了框里");
+    t.eq(r.boot, "embed-boot-1", "冷启动编号确实注入进了框里");
     t.eq([r.isWindow, r.isEmbed], [false, true], "框里不算窗口版，进嵌入模式");
     t.eq([r.tb, r.keys], [false, 0], "不画标题栏和窗口三键（不画第二套窗口按钮）");
-    t.eq(r.splashHidden, true, "不播窗口版冷启动画面");
+    t.eq([r.splashHidden, r.splashAttr, r.bootSeen], [true, "", null], "即使注入了启动编号也不播窗口版冷启动画面");
 
     // 缩放照做（不会再以为自己是窗口而跳过整页缩放）：压小框按 760 的基准缩
     await page.evaluate(() => { const f = document.getElementById("f"); f.style.width = "1024px"; f.style.height = "608px"; });
     await t.until(() => frame.evaluate(() => document.documentElement.style.zoom === "0.8"), "注入了宿主函数也照常整页缩放");
 
-    // 不上报窗口底色（remote 的页面没有自己的窗口）
-    await frame.waitForTimeout(700); // 上报有 400 毫秒的合并
+    // 不上报窗口底色（remote 的页面没有自己的窗口），也不调用 hostReady 等宿主函数
+    await frame.waitForTimeout(700); // 上报有 400 毫秒的合并，同时也远超两帧 rAF
     t.eq(t.mock.state.config.chromeColor, "", "嵌入模式不上报窗口底色");
+    t.eq(await frame.evaluate(() => window.__host), [], "嵌入模式不调用 hostReady 等宿主函数");
   },
 
   "嵌入·框里点外部链接：外层页面收到 minedeck:open-url 且不开新窗口，非 http/https 的地址不发": async t => {
@@ -149,6 +154,92 @@ module.exports = {
     t.eq(popups, [], "仍然没有开新窗口");
   },
 
+  "嵌入·点带点击处理函数的真实外链（新建页 EULA 与卡片内外链）只发一条消息": async t => {
+    const { page, frame } = await openFramed(t, "/next/?embed=cloud#/new");
+    await ready(frame);
+    const popups = [];
+    t.ctx.on("page", p => popups.push(p.url()));
+
+    // 真实入口：新建服务器选择原版并走到配置步骤，点 EULA 链接（自身 onclick 也会调 openURL）
+    await frame.click('[data-core="vanilla"]');
+    await frame.waitForSelector("#wnav .wbtn-next");
+    for (let i = 0; i < 4; i++) {
+      if (await frame.$("#nw-eula a")) break;
+      await frame.click("#wnav .wbtn-next");
+      await frame.waitForTimeout(150);
+    }
+    await frame.waitForSelector("#nw-eula a");
+    await frame.click("#nw-eula a");
+    await page.waitForTimeout(150);
+    t.eq(await page.evaluate(() => window.__msgs), [
+      { type: "minedeck:open-url", url: "https://aka.ms/MinecraftEULA" },
+    ], "点击真实 EULA 链接只应发送一条消息");
+
+    // 模拟待装清单卡片内的 Modrinth 外链（外链自身绑定了 openURL，且位于可点击的卡片内）
+    await frame.evaluate(async () => {
+      const { openURL } = await import("./js/core/host.js");
+      window.__cardClicks = 0;
+      const card = document.createElement("div");
+      card.id = "test-mc-card";
+      card.style.cssText = "position:fixed;left:20px;top:20px;z-index:99;padding:8px;";
+      card.addEventListener("click", () => { window.__cardClicks++; });
+      const a = document.createElement("a");
+      a.id = "test-mc-ext";
+      a.href = "https://modrinth.com/mod/create";
+      a.target = "_blank";
+      a.textContent = "Modrinth";
+      a.addEventListener("click", e => {
+        e.preventDefault();
+        e.stopPropagation();
+        openURL(a.href);
+      });
+      card.append(a);
+      document.body.append(card);
+    });
+    await frame.click("#test-mc-ext");
+    await page.waitForTimeout(150);
+    t.eq(await page.evaluate(() => window.__msgs.slice(1)), [
+      { type: "minedeck:open-url", url: "https://modrinth.com/mod/create" },
+    ], "点击绑定了 openURL 的卡片外链也只应发送一条消息");
+    t.eq(await frame.evaluate(() => window.__cardClicks), 0, "点击卡片内外链不应触发外层卡片点击");
+    t.eq(popups, [], "没有开新窗口");
+  },
+
+  "嵌入·框内保留拖放保护：拦截空白处和输入框文件拖放，放行局部拖放区和输入框文字拖入": async t => {
+    const { frame } = await openFramed(t, "/next/?embed=cloud#/", { host: true });
+    await ready(frame);
+    const res = await frame.evaluate(() => {
+      const box = document.createElement("div");
+      const inp = document.createElement("input");
+      const zone = document.createElement("div");
+      zone.addEventListener("dragover", e => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+      box.append(inp, zone);
+      document.body.append(box);
+
+      const fire = (target, type, types) => {
+        const dt = { types, dropEffect: "move" };
+        const ev = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, "dataTransfer", { value: dt });
+        target.dispatchEvent(ev);
+        return { prevented: ev.defaultPrevented, effect: dt.dropEffect };
+      };
+      return {
+        bodyFileOver: fire(document.body, "dragover", ["Files"]),
+        bodyFileDrop: fire(document.body, "drop", ["Files"]),
+        bodyTextOver: fire(document.body, "dragover", ["text/plain"]),
+        inpFileOver: fire(inp, "dragover", ["Files"]),
+        inpTextOver: fire(inp, "dragover", ["text/plain"]),
+        zoneOver: fire(zone, "dragover", ["Files"]),
+      };
+    });
+    t.eq(res.bodyFileOver, { prevented: true, effect: "none" }, "空白处拖文件应拦截");
+    t.eq(res.bodyFileDrop, { prevented: true, effect: "none" }, "空白处放文件应拦截");
+    t.eq(res.bodyTextOver, { prevented: true, effect: "none" }, "空白处拖文字或链接应拦截");
+    t.eq(res.inpFileOver, { prevented: true, effect: "none" }, "文件拖入输入框应拦截");
+    t.eq(res.inpTextOver.prevented, false, "非文件文字拖入输入框应放行");
+    t.eq(res.zoneOver, { prevented: true, effect: "copy" }, "局部已接管的拖放区应放行且保留 dropEffect");
+  },
+
   "嵌入·根地址 /?embed=cloud 宽屏下跳到 /next/?embed=cloud 并保留 # 部分，不带 embed 时照旧不带查询串": async t => {
     let page = await t.open("#/settings/about", { path: "/", query: "?embed=cloud" });
     await page.waitForURL(u => new URL(u).pathname === "/next/");
@@ -178,14 +269,23 @@ module.exports = {
     let u = new URL(frame.url());
     t.eq([u.pathname, u.search, u.hash], ["/next/", "?embed=cloud", "#/settings/tunnels"], "换页只改 #，查询串留着");
 
-    // 刷新框里的页面：参数还在，仍是嵌入模式
-    await frame.goto(frame.url());
+    // 真正刷新框里的页面（用 location.reload 并确认旧文档已被替换）：参数还在，仍是嵌入模式
+    await frame.evaluate(() => { window.__beforeReload = true; });
+    const reloaded = frame.waitForNavigation({ waitUntil: "load" });
+    await frame.evaluate(() => { setTimeout(() => location.reload(), 0); });
+    await reloaded;
     await ready(frame);
     const r = await frame.evaluate(async () => {
       const { env } = await import("./js/core/env.js");
-      return { isEmbed: env.isEmbed, search: location.search, tb: !!document.getElementById("titlebar") };
+      return {
+        reloaded: !window.__beforeReload,
+        isEmbed: env.isEmbed,
+        search: location.search,
+        hash: location.hash,
+        tb: !!document.getElementById("titlebar"),
+      };
     });
-    t.eq([r.isEmbed, r.search, r.tb], [true, "?embed=cloud", false], "刷新以后仍是嵌入模式，地址上的参数没丢");
+    t.eq([r.reloaded, r.isEmbed, r.search, r.hash, r.tb], [true, true, "?embed=cloud", "#/settings/tunnels", false], "真正刷新以后文档已重建、仍是嵌入模式，地址上的参数和 # 没丢");
   },
 
   "嵌入·顶层窗口版行为不变：host: true 标题栏和三键照旧，带 ?embed=cloud 也仍是窗口版": async t => {

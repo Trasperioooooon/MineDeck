@@ -44,10 +44,10 @@ export const bootId = () => String(window.__MD_BOOT || "");
 
 /**
  * 冷启动时宿主先把窗口藏着，等页面真画出两帧（主题的底色已经上去）再叫它现身，不然现身那一下会白一两帧。
- * 万一一直不出帧，宿主过 3 秒自己现身。浏览器里没有这个函数，什么都不做。
+ * 万一一直不出帧，宿主过 3 秒自己现身。浏览器里和嵌入的框里什么都不做。
  */
 export function ready() {
-  if (typeof window.hostReady !== "function") return;
+  if (!isWindow || typeof window.hostReady !== "function") return;
   requestAnimationFrame(() => requestAnimationFrame(() => call("hostReady")));
 }
 
@@ -60,11 +60,11 @@ export function onCloseAsk(fn) {
 
 let dropsGuarded = false;
 /**
- * 窗口版里防拖放另开小窗：没地方接的文件和链接一律拦下并标为不可放置，避免 WebView2 另开窗口。
- * 局部拖放区先 e.preventDefault() 的放行；非文件拖入文本输入区（input / textarea / contenteditable）放行。非窗口版空操作。
+ * 窗口版和嵌入模式里防拖放另开小窗：没地方接的文件和链接一律拦下并标为不可放置，避免 WebView2 另开窗口。
+ * 局部拖放区先 e.preventDefault() 的放行；非文件拖入文本输入区（input / textarea / contenteditable）放行。普通浏览器里空操作。
  */
 export function guardDrops() {
-  if (!isWindow || dropsGuarded) return;
+  if (!(isWindow || isEmbed) || dropsGuarded) return;
   dropsGuarded = true;
   const intoText = e => {
     const types = e.dataTransfer && e.dataTransfer.types ? Array.from(e.dataTransfer.types) : [];
@@ -133,6 +133,7 @@ export function handOffLinks() {
     const url = href ? externalURL(href) : "";
     if (!url) return;
     e.preventDefault();
+    if (isEmbed) e.stopPropagation(); // 嵌入模式下不让链接自身的点击处理函数再调一次 openURL，免得外层收到两条消息
     send(url);
   };
   // 捕获阶段接：页面里别处 stopPropagation 也挡不住
