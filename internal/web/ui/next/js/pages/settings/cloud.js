@@ -1,7 +1,8 @@
 // 全局设置 → 云服务器（草图 design-system/redesign/settings-cloud.js，说明 docs/计划/2026-12-15-云服务器连接-草图说明.md 第二节）。
 // 这一类只在本机的 Windows 窗口里出现（分类表在 index.js 里控：Linux 无界面版、局域网设备打开都不出现）。
 // 内容面板一栏（同「手机远程管理」的栏）：第一行小标题「云服务器」和台数、右边一颗「添加」；下面一行一台
-// （云图标、名字、地址、连接方式，右边「···」菜单里「编辑…」「删除…」），整行不点。一台都没有时栏正中一颗「添加云服务器」。
+// （云图标、名字、地址、连接方式，右边「···」菜单里「编辑…」「删除…」），整行不点。一台都没有时栏正中一颗「添加云服务器」，
+// 下面一块推广卡片（数据见 cloud-promos.js：这是广告链接，只有 url 是合法 https:// 地址的项才显示，一项都没有整块不出）。
 // 添加 / 编辑用共用表单对话框（formDialog，600 宽）：「名称」（选填，留空保存时用地址里的主机名，SSH 用主机）、
 // 「连接方式」分段（网址与访问密码 / SSH 通道），下面按连接方式换：
 //   · 网址：「地址」。写 http:// 而主机不是局域网或本机地址时就地拦下（Linux 版在公网上只收 https）。
@@ -15,6 +16,7 @@
 
 import { isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
+import { openURL } from "../../core/host.js";
 import { play, reduced } from "../../core/motion.js";
 import { confirm } from "../../kit/confirm.js";
 import { createField } from "../../kit/field.js";
@@ -24,6 +26,7 @@ import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import { CLOUD_PROMOS } from "./cloud-promos.js";
 
 const VIA = { url: "网址与访问密码", ssh: "SSH 通道" };
 const TIP_LIST = "在 MineDeck 窗口中直接管理部署在云服务器（VPS）或其他设备上的 MineDeck";
@@ -115,7 +118,9 @@ function addrOf(s) {
 
 export function mount(ctx) {
   let alive = true;
-  const st = { list: [], conn: new Map() }; // conn：id → 最近一次 GET /api/cloud/conn 同步到的单台状态
+  // conn：id → 最近一次 GET /api/cloud/conn 同步到的单台状态；loaded：列表成功读回来过（推广卡片要等确认是空的才出，
+  // 不能在列表还没读回来、或读失败时先当成空的闪出来——已经登记了云服务器的用户不该看到，Codex 12-20 复审）
+  const st = { list: [], conn: new Map(), loaded: false };
   const rowEls = new Map();
   const openDlgs = new Set();
   function trackDlg(p) {
@@ -142,12 +147,38 @@ export function mount(ctx) {
     h("span", { class: "sp" }),
     addBtn,
   );
+  // 空态下面的推广卡片（数据见 cloud-promos.js）：只显示 url 是合法 https:// 地址的项，一项都没有整块不出。
+  // 整块放在 emptyEl 里，列表有内容时随 emptyEl 一起藏起来；点「前往了解」经 openURL 交给系统默认浏览器打开，不在这页跳转
+  const promos = CLOUD_PROMOS.filter(p => {
+    try {
+      const u = new URL(String((p && p.url) || ""));
+      return u.protocol === "https:" && !!u.hostname;
+    } catch { return false; }
+  });
+  const promoEl = promos.length ? h("div", { class: "sc-promo", hidden: true },
+    h("div", { class: "sc-promo-hd" },
+      h("span", { class: "sc-promo-title", text: "还没有云服务器？以下云厂商可供选择" }),
+      h("span", {
+        class: "sc-promo-ad", text: "广告",
+        "data-tip": "通过以下链接购买，MineDeck 作者可获得推广返佣，不影响你的购买价格",
+      }),
+    ),
+    h("div", { class: "sc-promo-cards" }, ...promos.map(p => h("div", { class: "sc-promo-card" },
+      h("div", { class: "sc-promo-name", text: p.name }),
+      h("div", { class: "sc-promo-desc", text: p.desc }),
+      h("button", {
+        type: "button", class: "k-btn k-btn-sm sc-promo-go", text: "前往了解",
+        onclick: () => openURL(p.url),
+      }),
+    ))),
+  ) : null;
   const emptyEl = h("div", { class: "sc-empty" },
     h("button", {
       type: "button",
       class: "k-btn k-btn-pri sc-add",
       onclick: () => ctx.run(() => addServer()),
     }, h("span", { html: icon("plus") }).firstElementChild, "添加云服务器"),
+    promoEl,
   );
   const col = h("section", { class: "sc-col", "aria-label": "云服务器" }, headEl, lwEl, emptyEl);
   const root = h("div", { class: "sc" }, col);
@@ -210,6 +241,7 @@ export function mount(ctx) {
     headEl.hidden = empty;
     lwEl.hidden = empty;
     emptyEl.hidden = !empty;
+    if (promoEl) promoEl.hidden = !(empty && st.loaded);
     countEl.textContent = String(L.length);
     if (empty) return;
     rowEls.clear();
@@ -221,6 +253,7 @@ export function mount(ctx) {
     const r = await ctx.api.get("/api/cloud/servers");
     if (!alive) return;
     st.list = Array.isArray(r && r.servers) ? r.servers : [];
+    st.loaded = true;
     paint();
     refreshConn();
     // 列表变了（添加、编辑、删除）也通知外壳，标题栏胶囊的菜单跟着更新

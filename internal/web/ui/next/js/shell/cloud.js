@@ -2,7 +2,8 @@
 // 标题栏的「现在管的是哪台」切换胶囊、点开的菜单、标题栏下面装远端界面的框、各种连接状态卡、切回本机、
 // 看着云服务器时的状态轮询，以及框里发来的 minedeck:open-url、minedeck:leave 消息。
 // 只在本机的 Windows 窗口里出现（程序信息到了、env.isWindow && env.isLocal && !env.isLinux、不是无界面版、平台是 Windows，
-// 同设置页「云服务器」这一类的可见条件），并且至少登记了一台云服务器；否则标题栏和现在完全一样。
+// 同设置页「云服务器」这一类的可见条件，判断共用 core/env.js 的 cloudEligible）；条件成立胶囊就一直显示
+// （一台都没登记时菜单里是「本机」和「添加云服务器…」），只有本机还没走完首次引导时不出。
 //
 // 接口见 docs/设计与参考/API.md 的 /api/cloud/… 与 conn 报告「状态和界面接入」「操作与 HTTP」两节，
 // SSH 连法的状态、字段、接口照 docs/计划/2026-12-19-云服务器SSH连法-契约.md：
@@ -25,7 +26,7 @@
 import { api } from "../core/api.js";
 import { appInfo } from "../core/data.js";
 import { h, viewH, viewW, zoomK } from "../core/dom.js";
-import { env } from "../core/env.js";
+import { cloudEligible, env } from "../core/env.js";
 import * as host from "../core/host.js";
 import * as router from "../core/router.js";
 import { icon } from "../lib/icons.js";
@@ -150,9 +151,8 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
   const hasDeferred = () => !!document.querySelector("#dialogs > .k-mask.cs-deferred");
   const stateOf = id => states.get(id) || null;
 
-  // 只在本机的 Windows 窗口里：程序信息到了、是本机、不是 Linux、不是无界面版、平台是 Windows（同设置页这一类的可见条件）
-  const eligible = () => !!appInfo.value && env.isWindow && env.isLocal && !env.isLinux &&
-    !appInfo.value.headless && (!appInfo.value.platform || appInfo.value.platform === "windows");
+  // 只在本机的 Windows 窗口里出现（判断共用 core/env.js 的 cloudEligible，新建向导第一步的入口也用它）
+  const eligible = cloudEligible;
 
   // 本机还没走完首次引导时不出胶囊（契约 12-19 第 3 条）：走没走完由 main.js 交进来的函数判断（同它自己决定出不出引导页的 needsWelcome）
   const welcomePending = () => (typeof needsWelcome === "function" ? !!needsWelcome() : false);
@@ -222,8 +222,9 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
 
   function paintPill() {
     if (!pill) return;
-    // 正看着云服务器时胶囊始终在：引导保存失败等情况下从设置里连过去，也要有切回本机的入口（12-19 Codex 审查）
-    const show = eligible() && servers.length > 0 && (cur !== "local" || !welcomePending());
+    // 条件成立胶囊就一直在（一台都没登记时菜单里是「本机」和「添加云服务器…」）；正看着云服务器时也始终在：
+    // 引导保存失败等情况下从设置里连过去，也要有切回本机的入口（12-19 Codex 审查）。本机还没走完首次引导时不出
+    const show = eligible() && (cur !== "local" || !welcomePending());
     pill.hidden = !show;
     if (!show) return;
     const s = cur === "local" ? null : serverOf(cur);
@@ -271,19 +272,18 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
         h("span", { class: "cs-mi-ck" + (here ? "" : " no"), html: icon("check") }),
       );
     };
-    m.append(
-      item("local", null),
-      h("div", { class: "cs-sep" }),
-      ...servers.map(s => item(s.id, s)),
-      h("div", { class: "cs-sep" }),
-      h("button", {
-        type: "button", class: "cs-mi", role: "menuitem",
-        onclick: () => { closeMenu(); openLocal().catch(reportError); router.go("/settings/cloud"); },
-      },
-        h("span", { class: "cs-mi-ic", html: icon("gear") }),
-        h("span", { class: "cs-mi-n", text: "管理云服务器…" }),
-      ),
-    );
+    // 最后一项：一台都没登记时是「添加云服务器…」（加号图标），有登记时照旧是「管理云服务器…」；
+    // 两种都先切回本机、关菜单，再去 #/settings/cloud
+    const items = [item("local", null), h("div", { class: "cs-sep" }), ...servers.map(s => item(s.id, s))];
+    if (servers.length) items.push(h("div", { class: "cs-sep" }));
+    items.push(h("button", {
+      type: "button", class: "cs-mi", role: "menuitem",
+      onclick: () => { closeMenu(); openLocal().catch(reportError); router.go("/settings/cloud"); },
+    },
+      h("span", { class: "cs-mi-ic", html: icon(servers.length ? "gear" : "plus") }),
+      h("span", { class: "cs-mi-n", text: servers.length ? "管理云服务器…" : "添加云服务器…" }),
+    ));
+    m.append(...items);
     (document.getElementById("menus") || document.body).append(m);
     // 摆在胶囊下面，左右不出窗口（整页缩放时按设计像素算，同共用菜单）
     const k = zoomK();

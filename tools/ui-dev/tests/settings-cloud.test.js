@@ -14,6 +14,14 @@ const cloudNavHidden = () => {
   return !b || b.hidden;
 };
 
+// 换掉 cloud-promos.js 的测试数据（不改产品代码）：开页前用 route 拦下这个模块的请求，回一份测试用的数据
+const promosSetup = list => async ctx => {
+  await ctx.route("**/cloud-promos.js", route => route.fulfill({
+    contentType: "text/javascript; charset=utf-8",
+    body: `export const CLOUD_PROMOS = ${JSON.stringify(list)};\n`,
+  }));
+};
+
 module.exports = {
   "云服务器：本机 Windows 窗口里这一类排在「手机远程管理」后面；Linux 和局域网设备看不到，直达地址回第一类": async t => {
     // 本机 Windows 窗口：九类，cloud 紧跟 remote，直达地址留在本类
@@ -266,5 +274,87 @@ module.exports = {
     await page.goBack();
     await t.until(() => page.evaluate(() => location.hash === "#/settings/about"), "再次后退应回到「关于与其他」");
     await page.waitForSelector(".k-mask", { state: "detached" });
+  },
+
+  "云服务器：空态推广卡片——只显示合法 https 链接的项，「广告」标签带悬停说明，点「前往了解」交给宿主打开": async t => {
+    await t.state({ cloudServers: [] });
+    const page = await t.open("#/settings/cloud", { host: true, setup: promosSetup([
+      { id: "a", name: "甲云", desc: "甲的介绍", url: "https://example.com/a" },
+      { id: "b", name: "乙云", desc: "乙的介绍", url: "https://example.com/b" },
+      { id: "c", name: "丙云", desc: "丙的介绍", url: "" },
+      { id: "d", name: "丁云", desc: "丁的介绍", url: "http://example.com/d" },
+    ]) });
+    await page.waitForSelector(".sc-empty");
+    // 两项 https、一项空链接、一项 http://：只出两张卡
+    await page.waitForSelector(".sc-promo-card");
+    t.eq(await page.$$eval(".sc-promo-card", els => els.length), 2, "一共两张卡");
+    t.eq(await page.$$eval(".sc-promo-card .sc-promo-name", els => els.map(e => e.textContent)), ["甲云", "乙云"], "只显示两项合法 https 链接的卡片");
+    t.ok(!(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)), "1280×800 下整页不出竖向滚动条");
+    // 小标题 + 右边「广告」标签
+    t.eq(await page.textContent(".sc-promo-title"), "还没有云服务器？以下云厂商可供选择", "小标题");
+    t.eq(await page.textContent(".sc-promo-ad"), "广告", "「广告」标签");
+    // 悬停「广告」标签：返佣说明
+    await page.hover(".sc-promo-ad");
+    await page.waitForSelector(".k-tip.is-on");
+    const tip = await page.textContent(".k-tip");
+    t.ok(tip.includes("推广返佣") && tip.includes("不影响你的购买价格"), "悬停写返佣说明：" + tip);
+    // 点「前往了解」：交给宿主打开（window.__host 记下 hostOpenURL），程序里不跳转
+    await page.click('.sc-promo-card:has-text("甲云") .sc-promo-go');
+    await t.until(() => page.evaluate(() => window.__host.includes("hostOpenURL https://example.com/a")), "「前往了解」交给宿主打开");
+    t.eq(await page.evaluate(() => location.hash), "#/settings/cloud", "程序里不跳转");
+    await page.click('.sc-promo-card:has-text("乙云") .sc-promo-go');
+    await t.until(() => page.evaluate(() => window.__host.includes("hostOpenURL https://example.com/b")), "第二张卡也交给宿主打开");
+  },
+
+  "云服务器：空态推广——列表还没读回来、或者读失败时不出（已经登记了云服务器的用户不该看到广告闪一下）": async t => {
+    // Codex 12-20 复审：页面先按空列表画一次，列表读得慢时推广卡片会闪出来，读失败时会一直留着
+    await t.state({ cloudServers: [{ id: "a1b2c3d4", name: "东京 VPS", method: "url", url: "https://203.0.113.10:27333", rememberPassword: true }] });
+    let release;
+    const gate = new Promise(r => { release = r; });
+    let page = await t.open("#/settings/cloud", { host: true, setup: async p => {
+      await promosSetup([{ id: "a", name: "甲云", desc: "甲的介绍", url: "https://example.com/a" }])(p);
+      await p.route("**/api/cloud/servers", async r => { if (r.request().method() === "GET") await gate; return r.continue(); });
+    } });
+    await page.waitForSelector(".sc-col");
+    await page.waitForTimeout(800); // 列表还卡着没回来
+    t.eq(await page.$$eval(".sc-promo-card", els => els.filter(e => e.offsetParent !== null).length), 0, "列表还没读回来时不出推广卡片");
+    release();
+    await page.waitForSelector(".sc-row");
+    t.eq(await page.$$eval(".sc-promo-card", els => els.filter(e => e.offsetParent !== null).length), 0, "读回来有云服务器，推广卡片不出");
+
+    // 列表读失败：也不出
+    t.allowErrors = true; // 读失败会在控制台记一条、弹一条提示
+    await t.state({ cloudServers: [] });
+    page = await t.open("#/settings/cloud", { host: true, setup: async p => {
+      await promosSetup([{ id: "a", name: "甲云", desc: "甲的介绍", url: "https://example.com/a" }])(p);
+      await p.route("**/api/cloud/servers", r => r.request().method() === "GET"
+        ? r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ ok: false, error: "模拟读失败" }) })
+        : r.continue());
+    } });
+    await page.waitForSelector(".sc-col");
+    await page.waitForTimeout(1200);
+    t.eq(await page.$$eval(".sc-promo-card", els => els.filter(e => e.offsetParent !== null).length), 0, "列表读失败时推广卡片不出");
+  },
+
+  "云服务器：空态推广——一项合法链接都没有时整块不出；加了一台云服务器以后这一块也不出": async t => {
+    // 空链接、http://、ftp:// 都不算：整块不出
+    await t.state({ cloudServers: [] });
+    let page = await t.open("#/settings/cloud", { host: true, setup: promosSetup([
+      { id: "a", name: "甲云", desc: "甲的介绍", url: "" },
+      { id: "b", name: "乙云", desc: "乙的介绍", url: "http://example.com/b" },
+      { id: "c", name: "丙云", desc: "丙的介绍", url: "ftp://example.com/c" },
+    ]) });
+    await page.waitForSelector(".sc-empty");
+    t.eq(await page.$$eval(".sc-promo", els => els.length), 0, "没有合法 https 链接时整块不出");
+    t.ok((await page.textContent(".sc-empty")).includes("添加云服务器"), "空态的「添加云服务器」键还在");
+
+    // 有合法链接、但列表里已经有一台云服务器：空态藏起来，推广块跟着不出
+    await t.state({ cloudServers: [{ id: "a1b2c3d4", name: "东京 VPS", method: "url", url: "https://203.0.113.10:27333", rememberPassword: true }] });
+    page = await t.open("#/settings/cloud", { host: true, setup: promosSetup([
+      { id: "a", name: "甲云", desc: "甲的介绍", url: "https://example.com/a" },
+    ]) });
+    await page.waitForSelector(".sc-row");
+    t.eq(await page.evaluate(() => document.querySelector(".sc-empty")?.hidden), true, "有云服务器时空态藏起来");
+    t.eq(await page.$$eval(".sc-promo-card", els => els.filter(e => e.offsetParent !== null).length), 0, "推广卡片不显示");
   },
 };

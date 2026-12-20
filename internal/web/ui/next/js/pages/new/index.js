@@ -5,7 +5,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
-import { localOnly } from "../../core/env.js";
+import { cloudEligible, localOnly } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
@@ -143,6 +143,15 @@ export function mount(ctx) {
   }
   globalFrps = readFrpsFromInfo(appInfo.value);
 
+  // 第一步（选核心）标题行右边的云服务器入口：只在本机的 Windows 窗口里出现（同标题栏胶囊的条件，共用 cloudEligible），
+  // 只在这一步出现；点它去「设置 → 云服务器」。淡色文字链接用共用的 k-link 样式。
+  // 定义放在 ctx.sub(appInfo) 之前：订阅已有值时会马上回调一次，不能引用还没初始化的 const
+  const cloudLinkEl = h("a", { class: "k-link s3-cloudlink", href: "#/settings/cloud", hidden: true },
+    h("span", { text: "不想在本机开服？不妨看看云服务器！" }),
+    h("span", { class: "s3-cloudlink-ic", html: icon("arrowRight") }),
+  );
+  const paintCloudLink = () => { cloudLinkEl.hidden = !(st.stepId === "core" && cloudEligible()); };
+
   ctx.sub(appInfo, info => {
     if (!info) return;
     if (typeof info.local === "boolean") isLocal = info.local;
@@ -158,6 +167,7 @@ export function mount(ctx) {
     globalFrps = readFrpsFromInfo(info);
     if (pathTxtEl) paintPathDisplay();
     syncAltHold();
+    paintCloudLink();
     if (netPanel) {
       netPanel.setFrps(globalFrps);
       netPanel.setLocal(canManage);
@@ -203,7 +213,8 @@ export function mount(ctx) {
   const qEl = h("h1", { class: "s3-q", id: "nw-q" });
   const qsubEl = h("div", { class: "s3-qsub", id: "nw-qsub", hidden: true });
   const stageEl = h("div", { class: "s3-stage", id: "nw-stage" });
-  const pageEl = h("div", { class: "s3-page" }, qEl, qsubEl, stageEl);
+  const qRowEl = h("div", { class: "s3-qrow" }, qEl, cloudLinkEl);
+  const pageEl = h("div", { class: "s3-page" }, qRowEl, qsubEl, stageEl);
   ctx.el.replaceChildren(pageEl);
 
   function stepOrder() {
@@ -755,6 +766,7 @@ export function mount(ctx) {
     else if (st.stepId === "cart") renderCartStep();
     else if (st.stepId === "config") renderConfigStep();
     else renderNetStep();
+    paintCloudLink();
     syncNav();
   }
 
