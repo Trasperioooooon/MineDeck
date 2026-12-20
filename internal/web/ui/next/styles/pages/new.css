@@ -33,6 +33,23 @@
   flex: none;
 }
 
+/* 步骤标题那一行：标题照旧居中；右边可摆一行文字链接（第一步的云服务器入口，绝对定位，不挤占版面、不出滚动条） */
+.s3-qrow {
+  position: relative;
+  width: 100%;
+  flex: none;
+  display: flex;
+  justify-content: center;
+}
+.s3-cloudlink {
+  position: absolute;
+  top: var(--sp-44);
+  right: 0;
+  height: var(--lh-h1);
+}
+.s3-cloudlink-ic { display: grid; place-items: center; }
+.s3-cloudlink-ic .ico { width: 12px; height: 12px; }
+
 .s3-stage {
   width: 100%;
   flex: 1;

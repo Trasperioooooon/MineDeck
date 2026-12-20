@@ -547,4 +547,51 @@ module.exports = {
     t.eq(await page.$eval(".imp-dz", el => el.getAttribute("aria-disabled")), null, "Linux 远程管理员下整合包上传区不应灰掉");
     t.eq(t.errors, [], "不应有页面报错");
   },
+
+  "新建向导：本机 Windows 窗口第一步标题行右边有云服务器链接（点了去 #/settings/cloud），切到第二步、局域网浏览器和 Linux 上没有": async t => {
+    const LINK = ".s3-cloudlink";
+    const linkShown = page => page.evaluate(() => {
+      const a = document.querySelector(".s3-cloudlink");
+      return !!a && !a.hidden;
+    });
+    // 等程序信息落定（链接是否出现要等 appInfo，负向断言不能等不到数据就当通过）
+    const appReady = page => page.evaluate(async () => {
+      const { appInfo } = await import("/next/js/core/data.js");
+      await appInfo.load();
+    });
+
+    // 本机 Windows 窗口版：第一步有这行链接
+    let page = await t.open("#/new", { host: true });
+    await page.waitForSelector(".s3-vrow.is-on");
+    await t.until(() => linkShown(page), "第一步出现云服务器链接", 5000);
+    t.ok((await page.textContent(LINK)).includes("不想在本机开服？不妨看看云服务器！"), "链接文字");
+    t.eq(await page.$$eval(`${LINK} .ico`, els => els.length), 1, "链接后面跟一个箭头图标");
+    t.ok(!(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)), "1280×800 下不出竖向滚动条");
+    // 点了去 #/settings/cloud
+    await page.click(LINK);
+    await t.until(() => page.evaluate(() => location.hash === "#/settings/cloud"), "点了去 #/settings/cloud");
+
+    // 切到第二步就没有：回向导、走一步
+    await page.evaluate(() => { location.hash = "#/new"; });
+    await page.waitForSelector(".s3-vrow.is-on");
+    await t.until(() => linkShown(page), "回第一步链接又在", 5000);
+    await page.waitForFunction(() => document.querySelector("#wnav .wbtn-next")?.getAttribute("aria-disabled") !== "true");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".mc-card");
+    t.ok(!(await linkShown(page)), "切到第二步链接没了");
+
+    // 局域网浏览器里（local: false，没有窗口宿主）：没有
+    await t.state({ local: false });
+    page = await t.open("#/new");
+    await page.waitForSelector(".s3-vrow.is-on");
+    await appReady(page);
+    t.ok(!(await linkShown(page)), "局域网浏览器里没有");
+
+    // Linux 无界面版（即使模拟窗口宿主）：没有
+    await t.state({ platform: "linux", headless: true });
+    page = await t.open("#/new", { host: true });
+    await page.waitForSelector(".s3-vrow.is-on");
+    await appReady(page);
+    t.ok(!(await linkShown(page)), "Linux 上没有");
+  },
 };

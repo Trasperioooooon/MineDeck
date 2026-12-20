@@ -39,6 +39,14 @@ async function pickFromMenu(page, name) {
   await page.click(`.cs-menu .cs-mi:has-text("${name}")`);
 }
 
+// 点开胶囊菜单、读出所有项的文字（先关掉可能开着的旧菜单，免得点胶囊变成收菜单；读完菜单留着开着）
+async function menuItems(page) {
+  if (await page.evaluate(() => !!document.querySelector(".cs-menu"))) await page.keyboard.press("Escape");
+  await page.click(".cs-pill");
+  await page.waitForSelector(".cs-menu");
+  return page.$$eval(".cs-menu .cs-mi .cs-mi-n", els => els.map(e => e.textContent));
+}
+
 // 开窗口版页面、等胶囊出现
 async function openWithPill(t, hash = "#/", o = {}) {
   const page = await t.open(hash, { host: true, ...o });
@@ -48,17 +56,10 @@ async function openWithPill(t, hash = "#/", o = {}) {
 }
 
 module.exports = {
-  "云服务器外壳：没登记云服务器时没有胶囊；Linux、局域网设备和普通浏览器上也没有": async t => {
-    // 一台都没登记：标题栏和现在完全一样
-    await t.state({ cloudServers: [] });
-    let page = await t.open("#/", { host: true });
-    await ready(page);
-    await page.waitForTimeout(400); // 等程序信息与列表请求落定
-    t.ok(await page.evaluate(() => { const p = document.querySelector(".cs-pill"); return !p || p.hidden; }), "一台都没登记时不应出现胶囊");
-
+  "云服务器外壳：一台都没登记时胶囊照样出现（菜单里是「本机」和「添加云服务器…」，点它去设置）；Linux、局域网设备和普通浏览器上没有": async t => {
     // Linux 无界面版（即使模拟窗口宿主）：不出现，也不该去请求接口（400 会进控制台报错，最后统一检查）
     await t.state({ cloudServers: SERVERS, platform: "linux", headless: true });
-    page = await t.open("#/", { host: true });
+    let page = await t.open("#/", { host: true });
     await ready(page);
     await page.waitForTimeout(400);
     t.ok(await page.evaluate(() => { const p = document.querySelector(".cs-pill"); return !p || p.hidden; }), "Linux 上不应出现胶囊");
@@ -76,6 +77,29 @@ module.exports = {
     await ready(page);
     await page.waitForTimeout(400);
     t.ok(await page.evaluate(() => !document.querySelector(".cs-pill")), "普通浏览器里不应出现胶囊");
+
+    // 一台都没登记：条件成立胶囊就一直显示，菜单里是「本机」（打勾）和「添加云服务器…」。
+    // 放在最后：点「添加云服务器…」会跳到设置页、那里还有列表请求在飞，之后不能再换仿真状态（会撞上 Linux 的 400）
+    await t.state({ cloudServers: [] });
+    page = await t.open("#/", { host: true });
+    await ready(page);
+    await t.until(() => pillVisible(page), "一台都没登记时胶囊出现", 5000);
+    t.eq(await pillName(page), "本机", "胶囊显示「本机」");
+    t.eq(await menuItems(page), ["本机", "添加云服务器…"], "菜单里是「本机」和「添加云服务器…」");
+    t.eq(await page.$$eval('.cs-menu .cs-mi[aria-checked="true"] .cs-mi-n', els => els.map(e => e.textContent)), ["本机"], "「本机」打勾");
+    // 点「添加云服务器…」：关菜单、切回本机，再去 #/settings/cloud
+    await page.click('.cs-menu .cs-mi:has-text("添加云服务器…")');
+    await t.until(() => page.evaluate(() => location.hash === "#/settings/cloud"), "点「添加云服务器…」去 #/settings/cloud");
+    await t.until(() => page.evaluate(() => !document.querySelector(".cs-menu")), "菜单关掉了");
+  },
+
+  "云服务器外壳：有云服务器时菜单照旧（「本机」、各台、「管理云服务器…」，没有「添加云服务器…」项）": async t => {
+    const page = await openWithPill(t);
+    t.eq(await pillName(page), "本机", "胶囊显示「本机」");
+    const items = await menuItems(page);
+    t.eq(items, ["本机", "东京 VPS", "杭州 VPS", "管理云服务器…"], "菜单照旧：本机、各台、管理云服务器…");
+    t.ok(!items.some(x => x.includes("添加云服务器")), "有云服务器时没有「添加云服务器…」项");
+    await page.keyboard.press("Escape");
   },
 
   "云服务器外壳：本机还没走完首次引导时不出胶囊，走完引导以后不用刷新页面就出现（契约 12-19 第 3 条）": async t => {
@@ -592,7 +616,7 @@ module.exports = {
     await t.until(() => t.mock.state.cloudOps.filter(o => o.op === "leave" && o.id === TOKYO).length > leavesBefore, "pagehide 时发了 leave");
   },
 
-  "云服务器外壳：设置里删掉以后胶囊和菜单马上更新，删光了胶囊收起": async t => {
+  "云服务器外壳：设置里删掉以后胶囊和菜单马上更新，删光了胶囊还在（菜单里只剩「本机」和「添加云服务器…」）": async t => {
     const page = await t.open("#/settings/cloud", { host: true });
     await page.waitForSelector(".sc-row");
     await t.until(() => pillVisible(page), "胶囊出现", 5000);
@@ -609,7 +633,16 @@ module.exports = {
         await page.keyboard.press("Escape");
       }
     }
-    await t.until(async () => !(await pillVisible(page)), "删光以后胶囊收起", 5000);
+    // 删光以后胶囊还在（条件成立就一直显示）；等外壳刷新完，菜单里只剩「本机」和「添加云服务器…」
+    await t.until(() => pillVisible(page), "删光以后胶囊还在", 5000);
+    t.eq(await pillName(page), "本机", "胶囊显示「本机」");
+    let items = [];
+    await t.until(async () => {
+      items = await menuItems(page);
+      return items.join("|") === "本机|添加云服务器…";
+    }, "删光以后菜单里只剩「本机」和「添加云服务器…」", 5000);
+    t.eq(items, ["本机", "添加云服务器…"], "删光以后菜单项");
+    await page.keyboard.press("Escape");
   },
 
   "云服务器外壳：还在限流时切回本机再回来，直接给倒计时卡、不提前重连；胶囊里没有多余的 null": async t => {
