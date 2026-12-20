@@ -111,15 +111,30 @@ func TestSSHSilentRetryWindow(t *testing.T) {
 	sshConnect(t, m, id, sshPasswordInput(), Connected)
 	ch := cloudEvents(id)
 
+	// 等不到事件时，在清理连接前看客户端有没有察觉这次断线。
+	var last *cloudssh.Client
+	defer func() {
+		if !t.Failed() || last == nil {
+			return
+		}
+		select {
+		case <-last.Done():
+			t.Logf("断线前的 SSH 客户端已退出，累计拨号 %d 次", peer.Accepts.Load())
+		default:
+			t.Logf("断线前的 SSH 客户端尚未退出，累计拨号 %d 次", peer.Accepts.Load())
+		}
+	}()
 	for i := range 3 {
 		if i > 0 {
 			advance(61 * time.Second)
 		}
+		last = currentSSH(m)
 		peer.Disconnect()
 		expectSSHEvent(t, ch, id, Connecting)
 		expectSSHEvent(t, ch, id, Connected)
 	}
 	advance(59 * time.Second)
+	last = currentSSH(m)
 	peer.Disconnect()
 	expectSSHEvent(t, ch, id, Unreachable)
 	s := m.Status()[0]
