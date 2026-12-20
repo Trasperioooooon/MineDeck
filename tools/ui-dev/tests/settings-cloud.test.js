@@ -291,13 +291,13 @@ module.exports = {
     t.eq(await page.$$eval(".sc-promo-card .sc-promo-name", els => els.map(e => e.textContent)), ["甲云", "乙云"], "只显示两项合法 https 链接的卡片");
     t.ok(!(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)), "1280×800 下整页不出竖向滚动条");
     // 小标题 + 右边「广告」标签
-    t.eq(await page.textContent(".sc-promo-title"), "还没有云服务器？以下云厂商可供选择", "小标题");
+    t.eq(await page.textContent(".sc-promo-title"), "云服务器提供商", "小标题");
     t.eq(await page.textContent(".sc-promo-ad"), "广告", "「广告」标签");
     // 悬停「广告」标签：返佣说明
     await page.hover(".sc-promo-ad");
     await page.waitForSelector(".k-tip.is-on");
     const tip = await page.textContent(".k-tip");
-    t.ok(tip.includes("推广返佣") && tip.includes("不影响你的购买价格"), "悬停写返佣说明：" + tip);
+    t.ok(tip.includes("推广返佣") && tip.includes("不影响购买价格"), "悬停写返佣说明：" + tip);
     // 点「前往了解」：交给宿主打开（window.__host 记下 hostOpenURL），程序里不跳转
     await page.click('.sc-promo-card:has-text("甲云") .sc-promo-go');
     await t.until(() => page.evaluate(() => window.__host.includes("hostOpenURL https://example.com/a")), "「前往了解」交给宿主打开");

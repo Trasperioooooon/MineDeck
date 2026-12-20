@@ -157,10 +157,10 @@ export function mount(ctx) {
   });
   const promoEl = promos.length ? h("div", { class: "sc-promo", hidden: true },
     h("div", { class: "sc-promo-hd" },
-      h("span", { class: "sc-promo-title", text: "还没有云服务器？以下云厂商可供选择" }),
+      h("span", { class: "sc-promo-title", text: "云服务器提供商" }),
       h("span", {
         class: "sc-promo-ad", text: "广告",
-        "data-tip": "通过以下链接购买，MineDeck 作者可获得推广返佣，不影响你的购买价格",
+        "data-tip": "通过以下链接购买，MineDeck 作者可获得推广返佣，不影响购买价格",
       }),
     ),
     h("div", { class: "sc-promo-cards" }, ...promos.map(p => h("div", { class: "sc-promo-card" },
