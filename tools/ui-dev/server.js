@@ -4847,7 +4847,7 @@ function handler(state, ui, portOf) {
         // 公网地址：校验同自建 frps 的服务器地址（去空白和方括号，再查域名或 IP），不许带协议、端口、路径；空串清除。只用来显示，不参与鉴权
         if ("publicHost" in b) {
           const a = String(b.publicHost || "").trim().replace(/^[[\]]+|[\]]+$/g, "");
-          if (a && !isIP(a) && !([...a].length <= 253 && TUNNEL_HOSTNAME.test(a))) return err(res, 400, "公网地址只能填域名或 IP，比如 mc.example.com，不要带协议、端口或路径");
+          if (a && !isIP(a) && !([...a].length <= 253 && TUNNEL_HOSTNAME.test(a))) return err(res, 400, "公网地址仅可填写域名或 IP（不含端口），如 mc.example.com，不可包含 http://、路径或空白");
           b.publicHost = a;
         }
         if ("frpsPort" in b && b.frpsPort != null) {

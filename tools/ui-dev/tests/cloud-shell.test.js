@@ -1046,8 +1046,8 @@ module.exports = {
     });
     t.eq(card.cmd, "sudo -u minedeck minedeck tls-fingerprint", "新命令排成带复制键的命令行");
     t.ok(card.hasCopy, "新命令右边有复制键");
-    t.ok(card.text.includes("可查看证书指纹，输出应与上方一致。"), "说明输出应与上方一致");
-    t.ok(card.faint.includes("较早的版本没有这条命令，可运行 sudo openssl x509 -in /var/lib/minedeck/data/tls-selfsigned.crt -noout -fingerprint -sha256"), "旧办法留一行淡字：" + card.faint);
+    t.ok(card.text.includes("运行上述命令可查看证书指纹，输出应与上方一致。"), "说明输出应与上方一致");
+    t.ok(card.faint.includes("较早版本无此命令，可运行 sudo openssl x509 -in /var/lib/minedeck/data/tls-selfsigned.crt -noout -fingerprint -sha256"), "旧办法留一行淡字：" + card.faint);
 
     // 复制键真的复制命令
     await page.evaluate(() => {

@@ -105,7 +105,7 @@ func TestTLSFingerprintCmd(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir2, "config.json"), []byte(`{"source":"auto"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if handled, code, _, errOut := runSubcmdWithAllIO(t, "", "tls-fingerprint", "--datadir", dir2); !handled || code == 0 || !strings.Contains(errOut, "当前没有启用内置 HTTPS") {
+	if handled, code, _, errOut := runSubcmdWithAllIO(t, "", "tls-fingerprint", "--datadir", dir2); !handled || code == 0 || !strings.Contains(errOut, "当前未启用内置 HTTPS") {
 		t.Fatalf("TLS 没开时不该读旧的自签证书: handled=%v code=%d err=%s", handled, code, errOut)
 	}
 
@@ -113,7 +113,7 @@ func TestTLSFingerprintCmd(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir2, "config.json")); err != nil {
 		t.Fatal(err)
 	}
-	if handled, code, _, errOut := runSubcmdWithAllIO(t, "", "tls-fingerprint", "--datadir", dir2); !handled || code == 0 || !strings.Contains(errOut, "当前没有启用内置 HTTPS") {
+	if handled, code, _, errOut := runSubcmdWithAllIO(t, "", "tls-fingerprint", "--datadir", dir2); !handled || code == 0 || !strings.Contains(errOut, "当前未启用内置 HTTPS") {
 		t.Fatalf("没有 config.json 时不该读旧的自签证书: handled=%v code=%d err=%s", handled, code, errOut)
 	}
 
@@ -121,7 +121,7 @@ func TestTLSFingerprintCmd(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir2, "config.json"), []byte(`{"tlsCertFile":`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if handled, code, _, errOut := runSubcmdWithAllIO(t, "", "tls-fingerprint", "--datadir", dir2); !handled || code == 0 || !strings.Contains(errOut, "读不出来") {
+	if handled, code, _, errOut := runSubcmdWithAllIO(t, "", "tls-fingerprint", "--datadir", dir2); !handled || code == 0 || !strings.Contains(errOut, "解析失败") {
 		t.Fatalf("配置损坏时应报错: handled=%v code=%d err=%s", handled, code, errOut)
 	}
 
@@ -151,7 +151,7 @@ func TestTLSFingerprintCmd(t *testing.T) {
 	if !handled || code == 0 {
 		t.Fatalf("tls-fingerprint without cert should fail: handled=%v code=%d", handled, code)
 	}
-	if !strings.Contains(errOut, "当前没有启用内置 HTTPS，没有证书指纹可查") {
+	if !strings.Contains(errOut, "当前未启用内置 HTTPS，无法查询证书指纹") {
 		t.Fatalf("tls-fingerprint without cert error = %q", errOut)
 	}
 	if entries, err := os.ReadDir(dir3); err != nil || len(entries) != 0 {
@@ -163,14 +163,14 @@ func TestTLSFingerprintCmd(t *testing.T) {
 		t.Fatalf("tls-fingerprint with positional arg should fail: handled=%v code=%d err=%s", handled, code, errOut)
 	}
 
-	// 证书文件里没有 CERTIFICATE 块：报「证书文件里没有找到证书」
+	// 证书文件里没有 CERTIFICATE 块：报「证书文件中未找到证书」
 	dir4 := t.TempDir()
 	notPEM := filepath.Join(dir4, "server.crt")
 	if err := os.WriteFile(notPEM, []byte("not a pem\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	writeCfg(dir4, map[string]any{"tlsCertFile": notPEM, "tlsKeyFile": filepath.Join(dir4, "server.key")})
-	if handled, code, _, errOut := runSubcmdWithAllIO(t, "", "tls-fingerprint", "--datadir", dir4); !handled || code == 0 || !strings.Contains(errOut, "证书文件里没有找到证书") {
+	if handled, code, _, errOut := runSubcmdWithAllIO(t, "", "tls-fingerprint", "--datadir", dir4); !handled || code == 0 || !strings.Contains(errOut, "证书文件中未找到证书") {
 		t.Fatalf("tls-fingerprint with non-cert file should fail: handled=%v code=%d err=%s", handled, code, errOut)
 	}
 }

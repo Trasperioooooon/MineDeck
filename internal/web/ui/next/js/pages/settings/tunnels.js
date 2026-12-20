@@ -359,7 +359,7 @@ export function mount(ctx) {
       pubMsgEl,
     ),
     h("div", { class: "stn-pub-row" }, pubHostWrap, pubSaveBtn),
-    h("div", { class: "stn-pub-note", text: "玩家直连本服务器时使用的地址，显示在各服务器「联机」页；留空时使用连接管理页时的地址" }),
+    h("div", { class: "stn-pub-note", text: "玩家直连本服务器时使用的地址，显示在各服务器「联机」页；留空时使用连接管理页的地址" }),
   );
   let pubCellOn = false;
   // 只在 Linux 无界面版出这一格；appInfo 比页面晚到时在 syncAppInfo 里补插
@@ -570,7 +570,7 @@ export function mount(ctx) {
     if (pubHostIn.value !== p.h) pubHostIn.value = p.h;
     const dirty = !ro && pubDirty() > 0;
     if (ro) {
-      setHold(pubSaveBtn, localOnly("公网地址仅支持在本机或由远程管理员修改"));
+      setHold(pubSaveBtn, localOnly("公网地址仅支持在本机修改，或由远程管理员修改"));
     } else if (p.saving) {
       setIdle(pubSaveBtn, true, "正在保存…");
     } else if (!dirty) {
