@@ -908,18 +908,18 @@ func runTLSFingerprintCmd(globalDir string, args []string) error {
 	b, err := os.ReadFile(filepath.Join(dataDir, "config.json"))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return errors.New("当前没有启用内置 HTTPS，没有证书指纹可查")
+		return errors.New("当前未启用内置 HTTPS，无法查询证书指纹")
 	case errors.Is(err, os.ErrPermission):
-		return fmt.Errorf("没有权限读取配置文件，请用 sudo -u minedeck minedeck tls-fingerprint 运行（%v）", err)
+		return fmt.Errorf("无权限读取配置文件，请运行 sudo -u minedeck minedeck tls-fingerprint（%v）", err)
 	case err != nil:
 		return fmt.Errorf("读取配置文件失败：%v", err)
 	}
 	var cfg app.Config
 	if err := json.Unmarshal(bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF}), &cfg); err != nil {
-		return fmt.Errorf("配置文件 config.json 读不出来，没法确定正在用的证书：%v", err)
+		return fmt.Errorf("配置文件 config.json 解析失败，无法确定当前使用的证书：%v", err)
 	}
 	if !cfg.HasTLS() {
-		return errors.New("当前没有启用内置 HTTPS，没有证书指纹可查")
+		return errors.New("当前未启用内置 HTTPS，无法查询证书指纹")
 	}
 	certPath := strings.TrimSpace(cfg.TLSCertFile)
 	if !filepath.IsAbs(certPath) {
@@ -930,7 +930,7 @@ func runTLSFingerprintCmd(globalDir string, args []string) error {
 	raw, err := os.ReadFile(certPath)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
-			return fmt.Errorf("没有权限读取证书文件 %s，请用 sudo -u minedeck minedeck tls-fingerprint 运行（%v）", certPath, err)
+			return fmt.Errorf("无权限读取证书文件 %s，请运行 sudo -u minedeck minedeck tls-fingerprint（%v）", certPath, err)
 		}
 		return fmt.Errorf("读取证书文件 %s 失败：%v", certPath, err)
 	}
@@ -949,7 +949,7 @@ func runTLSFingerprintCmd(globalDir string, args []string) error {
 		}
 	}
 	if der == nil {
-		return fmt.Errorf("证书文件里没有找到证书：%s", certPath)
+		return fmt.Errorf("证书文件中未找到证书：%s", certPath)
 	}
 	fmt.Printf("证书 SHA-256 指纹：\n  %s\n证书文件：%s\n", web.CertFingerprint(der), certPath)
 	return nil
@@ -972,7 +972,7 @@ func runConfigCmd(globalDir string, args []string) error {
 	trustedProxies := fs.String("trusted-proxies", "", "受信任反向代理 IP/CIDR（逗号分隔）")
 	allowedHosts := fs.String("allowed-hosts", "", "整份替换允许访问的 Host 列表（逗号分隔）")
 	addAllowedHost := fs.String("add-allowed-host", "", "向允许访问的 Host 列表追加一项或多项（逗号分隔，保留既有项）")
-	publicHost := fs.String("public-host", "", "玩家直连本服务器时使用的公网地址（域名或 IP，不含端口；仅用于显示；空串清除）")
+	publicHost := fs.String("public-host", "", "玩家直连本服务器时使用的公网地址（域名或 IP，不含端口；仅用于显示；空字符串清除）")
 
 	pos, err := parseInterspersedFlags(fs, args)
 	if err != nil {

@@ -145,7 +145,7 @@ func NormPublicHost(s string) (string, error) {
 		return "", nil
 	}
 	if err := tunnel.CheckServerAddr(h); err != nil {
-		return "", errors.New("公网地址只能填域名或 IP（不含端口），比如 mc.example.com，不要带 http://、路径或空白")
+		return "", errors.New("公网地址仅可填写域名或 IP（不含端口），如 mc.example.com，不可包含 http://、路径或空白")
 	}
 	return h, nil
 }

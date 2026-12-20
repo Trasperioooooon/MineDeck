@@ -39,7 +39,7 @@ const REMOTE_VIA_TIP = "仅可在运行 MineDeck 的本机配置内网穿透";
 // Linux 无界面版取到公网地址时，左边那张卡的名字、小字和悬停（草图 detail-net.js 的 VPS 版，做法说明 12-19 第二节）
 const DIRECT_VIA_NAME = "直连 / 自建 frps";
 const DIRECT_VIA_META = "公网直连 / 连接自有服务端";
-const DIRECT_VIA_TIP = "云服务器有公网地址，玩家可直接连接，通常无须内网穿透；需在云厂商控制台的安全组中放行游戏端口";
+const DIRECT_VIA_TIP = "云服务器有公网地址，玩家可直接连接，通常无需内网穿透；需在云厂商控制台的安全组中放行游戏端口";
 const FRPS_OFF_TIP = "适用于自有 frps 服务端，点击开启";
 const FRPS_NONE_TIP = "需先在「设置 → 内网穿透」中填写自建 frps 的地址与端口";
 const FRPS_PROXY_TIP = "代理端端口需在首次启动生成配置文件后确定，启动后可在服务器的「联机」页开启自建 frps";

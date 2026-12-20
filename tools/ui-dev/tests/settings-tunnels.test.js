@@ -359,7 +359,7 @@ module.exports = {
     await page.click('.stn-pub [data-a="pubsave"]');
     await t.until(() => page.evaluate(() => {
       const msg = document.querySelector(".stn-pub [data-fmsg]");
-      return !!(msg && msg.textContent.includes("公网地址只能填域名或 IP"));
+      return !!(msg && msg.textContent.includes("公网地址仅可填写域名或 IP"));
     }), "后端 400 应就地报错");
     t.ok(await page.evaluate(() => document.querySelector(".stn-pub .stn-iw").classList.contains("is-bad")), "输入框应标红");
     t.eq(t.mock.state.config.publicHost, "", "没存进去");
