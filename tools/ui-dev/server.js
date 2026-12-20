@@ -3002,10 +3002,13 @@ function spCreateSession(state, info, fileName, source) {
   return { session: id, taskId };
 }
 
-/* 每查一次任务往前走一步；走完按 what 记进会话。取消：再查两次按「已取消」结束（同 tasks.EndCancelled） */
+/* 每查一次任务往前走一步；走完按 what 记进会话。取消：再查两次按「已取消」结束（同 tasks.EndCancelled）。
+   测试可用 /__mock/state 的 { toolbox: { spHold: true } } 让转换任务原地不动（取消照常收尾），{ spHold: false } 放开：
+   要在任务进行中看页面的用例靠它，不跟页面查任务的频率赛跑（12-20 起本机上「生成中」常常一闪而过） */
 function spTick(state, t) {
   const tb = state.toolbox, s = tb.sp.sessions[t.spSession];
   if (t.ended) return;
+  if (tb.spHold && !t.cancelling) return;
   const finish = () => { if (s) { s.busy = ""; } };
   if (t.cancelling) {
     if (++t.cancelPolls >= 2) {
@@ -4471,7 +4474,7 @@ function handler(state, ui, portOf) {
       if (b.mcp) mcpMockState(state, b.mcp); // MCP 接口
       if (b.modCart) modCartMockState(state, b.modCart); // 自选模组 + 购物车
       if (b.world) worldMockState(state, b.world); // 地图导入
-      if (b.toolbox) toolboxMockState(state, b.toolbox); // 工具箱
+      if (b.toolbox) toolboxMockState(state, b.toolbox); // 工具箱（spHold: true 让整合包转换任务原地不动，见 spTick）
       if (b.accounts) accountsMockState(state, b.accounts); // 穿透平台账户
       if (b.files) filesMockState(state, b.files); // 文件管理（文件末尾那一段的说明）
       // v3.3.0 阶段 3 到 6 各自的测试开关：{ stage3: {...} } 这样传（文件末尾各阶段的分区）
