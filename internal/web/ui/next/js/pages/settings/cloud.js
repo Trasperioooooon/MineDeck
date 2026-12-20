@@ -118,7 +118,9 @@ function addrOf(s) {
 
 export function mount(ctx) {
   let alive = true;
-  const st = { list: [], conn: new Map() }; // conn：id → 最近一次 GET /api/cloud/conn 同步到的单台状态
+  // conn：id → 最近一次 GET /api/cloud/conn 同步到的单台状态；loaded：列表成功读回来过（推广卡片要等确认是空的才出，
+  // 不能在列表还没读回来、或读失败时先当成空的闪出来——已经登记了云服务器的用户不该看到，Codex 12-20 复审）
+  const st = { list: [], conn: new Map(), loaded: false };
   const rowEls = new Map();
   const openDlgs = new Set();
   function trackDlg(p) {
@@ -153,7 +155,7 @@ export function mount(ctx) {
       return u.protocol === "https:" && !!u.hostname;
     } catch { return false; }
   });
-  const promoEl = promos.length ? h("div", { class: "sc-promo" },
+  const promoEl = promos.length ? h("div", { class: "sc-promo", hidden: true },
     h("div", { class: "sc-promo-hd" },
       h("span", { class: "sc-promo-title", text: "还没有云服务器？以下云厂商可供选择" }),
       h("span", {
@@ -239,6 +241,7 @@ export function mount(ctx) {
     headEl.hidden = empty;
     lwEl.hidden = empty;
     emptyEl.hidden = !empty;
+    if (promoEl) promoEl.hidden = !(empty && st.loaded);
     countEl.textContent = String(L.length);
     if (empty) return;
     rowEls.clear();
@@ -250,6 +253,7 @@ export function mount(ctx) {
     const r = await ctx.api.get("/api/cloud/servers");
     if (!alive) return;
     st.list = Array.isArray(r && r.servers) ? r.servers : [];
+    st.loaded = true;
     paint();
     refreshConn();
     // 列表变了（添加、编辑、删除）也通知外壳，标题栏胶囊的菜单跟着更新

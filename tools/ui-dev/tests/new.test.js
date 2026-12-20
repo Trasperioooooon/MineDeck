@@ -588,7 +588,8 @@ module.exports = {
     t.ok(!(await linkShown(page)), "局域网浏览器里没有");
 
     // Linux 无界面版（即使模拟窗口宿主）：没有
-    await t.state({ platform: "linux", headless: true });
+    // local 要恢复成 true：上一段设了 false，不恢复的话这里测的其实还是「不是本机」（Codex 12-20 复审）
+    await t.state({ platform: "linux", headless: true, local: true });
     page = await t.open("#/new", { host: true });
     await page.waitForSelector(".s3-vrow.is-on");
     await appReady(page);
