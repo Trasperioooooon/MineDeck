@@ -212,17 +212,32 @@ func New(t *testing.T, o Options) *Server {
 	t.Cleanup(func() {
 		ln.Close()
 		<-stopped
-		s.Disconnect()
+		for _, raw := range s.connections() {
+			raw.Close()
+		}
 		s.wg.Wait()
 	})
 	return s
 }
 
-func (s *Server) Disconnect() {
-	s.active.Range(func(key, value any) bool {
-		key.(net.Conn).Close()
+// 先列完再断开。边遍历边关会触发客户端重拨，sync.Map.Range 可能又碰到刚接进来的新连接。
+func (s *Server) connections() []*net.TCPConn {
+	var conns []*net.TCPConn
+	s.active.Range(func(key, _ any) bool {
+		conns = append(conns, key.(*net.TCPConn))
 		return true
 	})
+	return conns
+}
+
+func (s *Server) Disconnect() {
+	for _, raw := range s.connections() {
+		// 核对令牌的转发通道可能还在收尾。先发 EOF，让客户端察觉断线，
+		// 等对端退出后由 serve 的调用方关掉整条连接，避免带着未读数据直接关闭。
+		if err := raw.CloseWrite(); err != nil {
+			raw.Close()
+		}
+	}
 }
 
 func (s *Server) Port() int       { return s.Listener.Addr().(*net.TCPAddr).Port }
