@@ -306,6 +306,24 @@ module.exports = {
     await t.until(() => page.evaluate(() => window.__host.includes("hostOpenURL https://example.com/b")), "第二张卡也交给宿主打开");
   },
 
+  "云服务器：空态推广——产品自带的推广数据每项都是合法 https 链接、编号不重复，空着时全部显示出来": async t => {
+    // 守住 cloud-promos.js：以后改链接时打错（http://、漏了协议、编号重复）这里就挡下来，不会悄悄少一张卡
+    await t.state({ cloudServers: [] });
+    const page = await t.open("#/settings/cloud", { host: true });
+    await page.waitForSelector(".sc-empty");
+    const data = await page.evaluate(async () => (await import("./js/pages/settings/cloud-promos.js")).CLOUD_PROMOS);
+    t.ok(Array.isArray(data) && data.length > 0, "推广数据不为空");
+    for (const p of data) {
+      let ok = false;
+      try { const u = new URL(p.url); ok = u.protocol === "https:" && !!u.hostname; } catch { ok = false; }
+      t.ok(ok, `${p.name} 的链接应是合法 https：${p.url}`);
+      t.ok(!!p.name && !!p.desc, `${p.id} 要有名字和介绍`);
+    }
+    t.eq(new Set(data.map(p => p.id)).size, data.length, "编号不重复");
+    await page.waitForSelector(".sc-promo:not([hidden])");
+    t.eq(await page.$$eval(".sc-promo-card", els => els.length), data.length, "每一项都出一张卡");
+  },
+
   "云服务器：空态推广——列表还没读回来、或者读失败时不出（已经登记了云服务器的用户不该看到广告闪一下）": async t => {
     // Codex 12-20 复审：页面先按空列表画一次，列表读得慢时推广卡片会闪出来，读失败时会一直留着
     await t.state({ cloudServers: [{ id: "a1b2c3d4", name: "东京 VPS", method: "url", url: "https://203.0.113.10:27333", rememberPassword: true }] });
