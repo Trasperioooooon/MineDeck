@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func TestCancelHandshake(t *testing.T) {
@@ -173,5 +175,95 @@ func TestConcurrentUseAndClose(t *testing.T) {
 	await(t, c.Done())
 	if ctx.Err() != nil {
 		t.Fatal("concurrent operations stalled")
+	}
+}
+
+// 模拟通道错过了 SSH 读循环退出时的清理。关闭连接不会再唤醒这次 OpenChannel。
+type blockedOpenConn struct {
+	ssh.Conn
+	started, release chan struct{}
+	late             *lateChannel
+}
+
+func (c *blockedOpenConn) OpenChannel(string, []byte) (ssh.Channel, <-chan *ssh.Request, error) {
+	close(c.started)
+	<-c.release
+	reqs := make(chan *ssh.Request)
+	close(reqs)
+	return c.late, reqs, nil
+}
+
+func (*blockedOpenConn) Close() error { return nil }
+
+type lateChannel struct {
+	ssh.Channel
+	once   sync.Once
+	closed chan struct{}
+}
+
+func (ch *lateChannel) Close() error {
+	ch.once.Do(func() { close(ch.closed) })
+	return nil
+}
+
+func TestInterruptChannelOpen(t *testing.T) {
+	u := LocalURL{Scheme: "http", Port: 27333, Token: testToken}
+	for _, op := range []string{"read", "dial", "check"} {
+		for _, action := range []string{"close", "disconnect", "cancel"} {
+			t.Run(op+"/"+action, func(t *testing.T) {
+				conn := &blockedOpenConn{
+					started: make(chan struct{}), release: make(chan struct{}),
+					late: &lateChannel{closed: make(chan struct{})},
+				}
+				release := sync.OnceFunc(func() { close(conn.release) })
+				defer release()
+				c := &Client{ssh: &ssh.Client{Conn: conn}, filter: newDetailFilter(Secret{}), done: make(chan struct{})}
+				defer c.Close()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				result := make(chan error, 1)
+				go func() {
+					var err error
+					switch op {
+					case "read":
+						_, err = c.ReadLocalURL(ctx)
+					case "dial":
+						_, err = c.DialLocal(ctx, u.Port)
+					case "check":
+						err = c.Check(ctx, u)
+					}
+					result <- err
+				}()
+				await(t, conn.started)
+				switch action {
+				case "close":
+					c.Close()
+				case "disconnect":
+					// 模拟底层已经读到 EOF，但 ssh.Wait 还没返回。
+					local, peer := net.Pipe()
+					defer local.Close()
+					peer.Close()
+					transport := &clientTransport{Conn: local, disconnected: c.disconnected}
+					if _, err := transport.Read(make([]byte, 1)); err != io.EOF {
+						t.Fatal("未读到对端断线")
+					}
+				case "cancel":
+					cancel()
+				}
+				select {
+				case err := <-result:
+					if action != "cancel" {
+						wantError[*SSHUnreachableError](t, err)
+					} else if !errors.Is(err, context.Canceled) {
+						t.Fatal("开通道时取消请求应保留取消原因")
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("仍在等 SSH 开通道")
+				}
+				// 调用方已收到错误。即使这时才开好通道，也必须收回。
+				release()
+				await(t, conn.late.closed)
+			})
+		}
 	}
 }
