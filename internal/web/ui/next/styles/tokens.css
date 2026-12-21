@@ -397,7 +397,6 @@ html[data-narrow] {
 
   /* 两边各留 12；平板竖着时不铺满，最宽 720 */
   --w-page: min(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px), 720px);
-  --w-side: 100%;
   --w-welcome: var(--w-page);
   --pad-col: 14px;
   --pad-page-bottom: calc(86px + env(safe-area-inset-bottom, 0px) + var(--kb, 0px));

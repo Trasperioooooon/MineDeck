@@ -130,10 +130,11 @@ function auditInPage({ root, minTap }) {
         const b = p.getBoundingClientRect();
         if (b.height >= minTap && b.width >= minTap && b.height < 400 && /pointer|text/.test(getComputedStyle(p).cursor)) { inBig = true; break; }
       }
-      const inText = st.display === "inline" || (inBig && (el.tagName === "A" || el.tagName === "INPUT")); // 正文里的链接也不算
+      const inText = st.display === "inline" || (inBig && /^(A|INPUT|TEXTAREA)$/.test(el.tagName)); // 正文里的链接也不算
       if (!inText && !el.closest("label, .k-field-box, .k-step") && (hh < minTap - 0.5 || w < minTap - 0.5)) put("太小", el, `${Math.round(w)}×${Math.round(hh)}`);
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
-      if (x > 0 && x < W && y > 0 && y < H && !c.slide && !c.cut) {
+      const sb = seenBox(el); // 在自己滚的框里、眼下滚到外面去的不算
+      if (x > 0 && x < W && y > 0 && y < H && x > sb.left && x < sb.right && y > sb.top && y < sb.bottom && !c.slide && !c.cut) {
         const hit = document.elementFromPoint(x, y);
         const dock = hit && hit.closest("#dock, #wnav, .k-sbar, .k-dlg-acts"); // 贴底的东西压着下面的内容是正常的，滚一下就出来
         if (hit && hit !== el && !el.contains(hit) && !hit.contains(el) && !dock) put("压住", el, `正中间点到的是 ${name(hit)}`);

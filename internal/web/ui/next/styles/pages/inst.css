@@ -1112,7 +1112,7 @@ html[data-narrow] .in-err,
 html[data-narrow] .in-skel { min-height: 60vh; height: auto; }
 html[data-narrow] .in-skel-head { height: 160px; }
 html[data-narrow] .in-skel-body { flex-direction: column; min-height: 50vh; }
-html[data-narrow] .in-skel-side { height: var(--h-bar); }
+html[data-narrow] .in-skel-side { width: auto; height: var(--h-bar); }
 
 /* 控制台：工具排放不下就折行，搜索另起一行；终端的高让整页（页头到命令行）在常见的手机上正好一屏，不用滚就看得到最新几行。
    打字时页头滚上去，终端占满标签条和键盘之间。打开文件夹那两颗只有本机能用，窄屏里不画 */
