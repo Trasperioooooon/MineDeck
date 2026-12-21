@@ -184,7 +184,7 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 	plan, err := planCoreSwap(newDir, s, staged.LaunchTarget)
 	checked := 0
 	if err == nil {
-		checked, err = verifyStagedLaunch(newDir, plan.stagedTarget, installer)
+		checked, err = verifyStagedLaunch(newDir, plan.stagedTarget, installer, launchTailReinstall)
 	}
 	if err != nil {
 		discard()
@@ -527,18 +527,24 @@ func cleanRelFile(p string) string {
 // argsLibRe @ 参数文件里写到的 libraries 下的 jar（模块路径 -p、-DlegacyClassPath 里用分号或冒号隔开的那些）。
 var argsLibRe = regexp.MustCompile(`libraries[\\/][^\s;"'=:]+?\.jar`)
 
-// verifyStagedLaunch 换进去以前核对临时文件夹里装出来的启动文件都在：@ 参数文件和它写到的每个 jar；
+const (
+	launchTailReinstall = "，没有替换服务器的核心" // 重新安装核心：没过就不替换，原有核心不动
+	launchTailInstall   = "，安装没有完成"     // 新建服务器、整合包导入、交接包导入、工具箱开服验证：任务失败
+)
+
+// verifyStagedLaunch 核对装出来的启动文件都在：@ 参数文件和它写到的每个 jar；
 // 直接启动的 jar 要打得开，安装器装的（老 Forge，1.16.5 以前）还要看它清单里 Class-Path 列的文件都在。
 // 别的核心的 jar 不看 Class-Path：有的启动器 jar 列的是第一次开服时才下载的库。
-// 安装器以 0 退出却没装完（老 Forge 连不上证书服务器那种）就在这里拦下，原有核心不动。返回核对了几个文件（任务日志里说一句）。
+// 安装器以 0 退出却没装完（老 Forge 连不上证书服务器那种）就在这里拦下：重新安装核心时传 launchTailReinstall（不替换原有核心），
+// 新建服务器与导入传 launchTailInstall（任务失败）。返回核对了几个文件（任务日志里说一句）。
 // 参数文件里的路径在 Windows 上可能写成反斜杠：一律换成斜杠再认（filepath.ToSlash 在 Mac 上不换反斜杠）。
-func verifyStagedLaunch(newDir, target string, byInstaller bool) (int, error) {
+func verifyStagedLaunch(newDir, target string, byInstaller bool, tail string) (int, error) {
 	checked := 0
 	if rest, ok := strings.CutPrefix(target, "args:"); ok {
 		argsPath := filepath.Join(newDir, filepath.FromSlash(rest))
 		b, err := os.ReadFile(argsPath)
 		if err != nil {
-			return 0, fmt.Errorf("安装器没有装出启动参数文件 %s，没有替换服务器的核心", rest)
+			return 0, fmt.Errorf("安装器没有装出启动参数文件 %s%s", rest, tail)
 		}
 		var missing, seen []string
 		for _, m := range argsLibRe.FindAllString(string(b), -1) {
@@ -552,21 +558,21 @@ func verifyStagedLaunch(newDir, target string, byInstaller bool) (int, error) {
 			}
 		}
 		if len(missing) > 0 {
-			return 0, fmt.Errorf("安装器装出的文件不全，缺少 %s 等 %d 个启动要用的文件，没有替换服务器的核心", missing[0], len(missing))
+			return 0, fmt.Errorf("安装器装出的文件不全，缺少 %s 等 %d 个启动要用的文件%s", missing[0], len(missing), tail)
 		}
 		if len(seen) == 0 { // 空的、半截的参数文件（正常的至少列着几十个依赖库）
-			return 0, fmt.Errorf("安装器装出的启动参数文件 %s 里一个依赖库都没有列出（没有装完整），没有替换服务器的核心", rest)
+			return 0, fmt.Errorf("安装器装出的启动参数文件 %s 里一个依赖库都没有列出（没有装完整）%s", rest, tail)
 		}
 		return len(seen) + 1, nil // 加上参数文件自己
 	}
 	jar, ok := strings.CutPrefix(target, "jar:")
 	if !ok || cleanRelFile(jar) == "" {
-		return 0, fmt.Errorf("认不出装好的核心怎么启动（%s），没有替换服务器的核心", target)
+		return 0, fmt.Errorf("认不出装好的核心怎么启动（%s）%s", target, tail)
 	}
 	jarPath := filepath.Join(newDir, filepath.FromSlash(cleanRelFile(jar)))
 	zr, err := zip.OpenReader(jarPath)
 	if err != nil {
-		return 0, fmt.Errorf("装好的核心文件 %s 打不开（%v），没有替换服务器的核心", jar, err)
+		return 0, fmt.Errorf("装好的核心文件 %s 打不开（%v）%s", jar, err, tail)
 	}
 	defer zr.Close()
 	if !byInstaller {
@@ -579,7 +585,7 @@ func verifyStagedLaunch(newDir, target string, byInstaller bool) (int, error) {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(newDir, filepath.FromSlash(rel))); err != nil {
-			return 0, fmt.Errorf("安装器装出的文件不全，缺少 %s，没有替换服务器的核心", rel)
+			return 0, fmt.Errorf("安装器装出的文件不全，缺少 %s%s", rel, tail)
 		}
 		checked++
 	}
