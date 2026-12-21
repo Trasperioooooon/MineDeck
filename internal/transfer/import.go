@@ -521,7 +521,7 @@ var runInstaller = inst.RunInstaller
 // installCore Forge / NeoForge：跑安装器，随后探测启动方式、核对启动文件，删掉安装器 jar。
 func installCore(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string, core mcsrc.Core, mc string) (string, string, error) {
 	t.StartStep(3)
-	t.Logf("运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）...")
+	t.Logf(inst.InstallerStartLog)
 	if err := runInstaller(ctx, t, javaExe, dir, installerJar); err != nil {
 		return "", "", err
 	}

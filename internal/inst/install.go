@@ -68,6 +68,9 @@ type CreateReq struct {
 	HaveJavaPath  string `json:"-"`
 }
 
+// InstallerStartLog 跑官方安装器前任务日志里的那句。依赖库已由 MineDeck 先下好（见 installer_libs.go），不再说从网络下载。
+const InstallerStartLog = "运行官方安装器..."
+
 // createSteps 创建流水线的步骤名（整合包导入在其后追加额外步骤）。
 var createSteps = []string{"解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本"}
 
@@ -430,7 +433,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 	// ---- 步骤 3：运行安装器（仅 Forge/NeoForge） ----
 	t.StartStep(3)
 	if needInstaller {
-		t.Logf("运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）...")
+		t.Logf(InstallerStartLog)
 		if err := runInstaller(ctx, t, javaPath, dir, installer); err != nil {
 			return nil, err
 		}

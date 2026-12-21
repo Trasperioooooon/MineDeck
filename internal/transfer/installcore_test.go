@@ -77,6 +77,9 @@ func TestInstallCoreVerify(t *testing.T) {
 			t.Errorf("安装完成后应删掉安装器 jar：%v", err)
 		}
 		logs := strings.Join(tk.Snapshot().Log, "\n")
+		if !strings.Contains(logs, "运行官方安装器...") || strings.Contains(logs, "将从网络下载依赖库") {
+			t.Errorf("安装器启动日志文案不符：%s", logs)
+		}
 		if !strings.Contains(logs, "已核对启动要用的") {
 			t.Errorf("日志应记录已核对启动文件：%s", logs)
 		}
