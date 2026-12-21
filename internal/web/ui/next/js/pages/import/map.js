@@ -5,7 +5,7 @@
 // → 配置服务器参数（从 level.dat 预填名称、模式、难度、极限模式与图标）
 // → 配置联机与访问 → POST /api/instances（附带 worldPlan / worldAck 与 B3-20 待装清单衔接）。
 
-import { isLeft } from "../../core/api.js";
+import { api as rawApi, isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
@@ -34,7 +34,6 @@ import { createCoverCard } from "../stage3-shared/cover-card.js";
 import {
   consumePendingDraft,
   saveFormDraft,
-  saveModCartHandoff,
   saveTaskMeta,
 } from "../stage3-shared/handoff.js";
 import {
@@ -43,6 +42,7 @@ import {
   rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
+import { handOffCart, submitTask } from "../stage3-shared/submit.js";
 import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
 import {
   bindArchiveDrop,
@@ -151,6 +151,7 @@ export function mountMap(ctx) {
   let planReqTok = 0;
   let cartClearSeq = 0;
   let cartClearPromise = null;
+  let cartBusy = false; // 正在等清单落定（leaveCart）
 
   function clearDraftCart() {
     const seq = ++cartClearSeq;
@@ -245,7 +246,8 @@ export function mountMap(ctx) {
 
   function discardScan(scan) {
     if (!scan || !scan.id) return;
-    ctx.api.post("/api/world/discard", { scanId: scan.id }, { keepalive: true }).catch(() => {});
+    // 离开以后才收拾的也走这里（建服请求失败），所以不用 ctx.api
+    rawApi.post("/api/world/discard", { scanId: scan.id }, { keepalive: true }).catch(() => {});
   }
 
   function endStepCtx() {
@@ -329,6 +331,9 @@ export function mountMap(ctx) {
       else if (st.planErr || !st.plan) { disabled = true; why = st.planErr || "尚未生成地图导入计划"; }
       else if (st.plan.blocked) { disabled = true; why = "当前核心或版本无法加载这张地图"; }
       else if (needAck && !st.worldAck) { disabled = true; why = "请先确认地图升级或兼容提醒"; }
+    } else if (st.stepId === "cart" && cartBusy) {
+      disabled = true;
+      why = "正在更新待装清单";
     } else if (st.stepId === "config") {
       const nameErr = validateServerName(st.name, servers.value);
       if (nameErr) { disabled = true; why = nameErr; }
@@ -386,8 +391,7 @@ export function mountMap(ctx) {
             return;
           }
           if (st.stepId === "cart") {
-            st.stepId = "config";
-            renderStep();
+            ctx.run(leaveCart);
             return;
           }
           if (st.stepId === "config") {
@@ -1363,6 +1367,18 @@ export function mountMap(ctx) {
     syncNav();
   }
 
+  // 刚点的「加入」「移除」还没回来：等落定再走，装哪些是按离开这一步时看到的清单算的（见 handOffCart）
+  async function leaveCart() {
+    if (cartBusy || !modCart) return;
+    const mc = modCart;
+    cartBusy = true;
+    syncNav();
+    try { await stepCtx.wait(mc.settled()); } finally { cartBusy = false; }
+    if (mc !== modCart) return;
+    st.stepId = "config";
+    renderStep();
+  }
+
   async function submitCreate() {
     if (st.submitting || !st.plan) return;
     if (netPanel) {
@@ -1380,13 +1396,11 @@ export function mountMap(ctx) {
     st.submitting = true;
     syncNav();
     try {
-      const build = await fetchLatestBuild(ctx.api, st.core, st.mc);
       const name = st.name.trim() || "导入的地图服";
       const body = {
         name,
         core: st.core,
         mc: st.mc,
-        ...(build ? { build } : {}),
         xmxMb: st.xmxMb || 4096,
         port: validPortNum(st.port) || 25565,
         motd: st.motd,
@@ -1404,48 +1418,27 @@ export function mountMap(ctx) {
         ...(st.icon ? { icon: st.icon } : {}),
         ...(st.tunnel ? { tunnel: st.tunnel } : {}),
       };
-      const res = await ctx.api.post("/api/instances", body);
-      const taskId = res && res.taskId;
-      if (!taskId) throw new Error("未返回建服任务编号");
-
-      if (st.core !== "vanilla") {
-        if (cartClearPromise) await cartClearPromise;
-        let cartTotal = st.cartSummary.total || 0;
-        let cartItems = st.cartSummary.items || [];
-        let cartLocal = st.cartSummary.local || [];
-        try {
-          const qs = new URLSearchParams({ core: st.core, mc: st.mc }).toString();
-          const curCart = await ctx.api.get(`/api/modcart?${qs}`);
-          if (curCart) {
-            cartTotal = curCart.total || 0;
-            cartItems = Array.isArray(curCart.items) ? curCart.items : [];
-            cartLocal = Array.isArray(curCart.local) ? curCart.local : [];
-            st.cartSummary = {
-              count: curCart.count || cartItems.length,
-              localCount: cartLocal.length,
-              total: cartTotal,
-              items: cartItems.slice(),
-              local: cartLocal.slice(),
-            };
-          }
-        } catch (e) { if (isLeft(e)) return; }
-        if (cartTotal > 0) {
-          try { await ctx.api.post("/api/modcart/draft/target", { inst: name }); } catch (e) { if (isLeft(e)) return; }
-          saveModCartHandoff(taskId, {
-            inst: name,
-            expect: cartItems.map(x => x.projectId).filter(Boolean),
-            expectLocal: cartLocal.map(x => x.sha1).filter(Boolean),
+      const taskId = await submitTask(ctx, {
+        send: async api => {
+          const build = await fetchLatestBuild(api, st.core, st.mc);
+          return api.post("/api/instances", build ? { ...body, build } : body);
+        },
+        record: async id => {
+          st.created = true;
+          saveFormDraft(id, {
+            route: "/import/map",
+            flow: "map",
+            state: { ...st, scan: null, plan: null, submitting: false, restoredDraft: true },
           });
-        }
-      }
-
-      st.created = true;
-      saveFormDraft(taskId, {
-        route: "/import/map",
-        flow: "map",
-        state: { ...st, scan: null, plan: null, submitting: false, restoredDraft: true },
+          saveTaskMeta(id, { name, core: st.core, mc: st.mc, icon: st.icon, from: "new" });
+          if (st.core !== "vanilla") {
+            if (cartClearPromise) await cartClearPromise;
+            await handOffCart(id, name, st.cartSummary);
+          }
+        },
+        failTitle: "用地图创建服务器失败",
+        onLeftFail: () => { if (!st.created) discardScan(st.scan); },
       });
-      saveTaskMeta(taskId, { name, core: st.core, mc: st.mc, icon: st.icon, from: "new" });
       go(`/task/${encodeURIComponent(taskId)}`);
     } catch (e) {
       if (isLeft(e)) return;
@@ -1467,7 +1460,8 @@ export function mountMap(ctx) {
   return {
     unmount() {
       if (uploadAc) uploadAc.abort();
-      if (!st.created && st.scan) discardScan(st.scan);
+      // 正在建的那一份不能丢：点了创建、请求还没回来就切走，后端正要用它
+      if (!st.created && !st.submitting && st.scan) discardScan(st.scan);
       endStepCtx();
     },
   };

@@ -182,6 +182,8 @@ export function mount(ctx) {
     sessionCount: 0,
     mcp: { enabled: false, local: true, url: "", tokenSet: false, clients: [] },
   };
+  let modelPop = null; // 开着的模型列表浮层：{ el, anchor, src, cleanup }
+  let modelsSeq = 0; // 第几次拉模型列表
 
   const presetOf = id => st.presets.find(p => p.id === (id ?? st.cur.preset)) || null;
   const isCustom = () => st.cur.preset === "custom";
@@ -763,6 +765,8 @@ export function mount(ctx) {
   }
 
   function paintForm() {
+    // 模型列表开着时服务商、地址、协议、Key 变了：列的、正在拉的都不是现在这一家的了
+    if (modelPop && modelPop.src !== modelsSrc()) closeModelsPop();
     const p = presetOf();
     const custom = isCustom();
     const effProto = protoOf(st.cur);
@@ -1191,6 +1195,7 @@ export function mount(ctx) {
       const data = await ctx.api.put("/api/ai/provider", body);
       if (!alive) return true;
       st.testResult = null;
+      if (typedKey || !data.keySet) st.modelsCache.clear(); // 换了 Key、清了 Key：以前那个 Key 拉到的不算了
       const now = { ...st.cur };
       ingestSettings(data, { resetDraft: true });
       st.cur = keepEdits(now, sent, st.cur); // 途中又改的几项（含新填的 Key）留着，仍算没保存
@@ -1244,11 +1249,15 @@ export function mount(ctx) {
   });
 
   // ---- 模型列表搜索浮层 ----
-  let modelPop = null;
+  const modelsProto = () => (isCustom() ? (st.cur.protocol || "openai") : protoOf(st.cur));
+  // 这份列表是照哪些设置拉的：缓存用它当键（不带 Key，见 fetchModels），开着的浮层拿它看还对不对得上
+  const modelsKey = () => [st.cur.preset, st.cur.baseUrl.trim(), modelsProto(), isCustom() ? st.cur.auth || "" : ""].join("|");
+  const modelsSrc = () => `${modelsKey()}|${st.cur.key.trim()}`;
   function closeModelsPop() {
     if (!modelPop) return;
     const p = modelPop;
     modelPop = null;
+    modelsSeq++; // 还没回来的不要了
     p.cleanup();
     p.anchor.classList.remove("is-open");
     p.el.remove();
@@ -1291,6 +1300,7 @@ export function mount(ctx) {
 
     let items = [];
     let warning = "";
+    let loading = false;
 
     const renderList = () => {
       const q = qIn.value.trim().toLowerCase();
@@ -1307,23 +1317,25 @@ export function mount(ctx) {
           modelIn.focus();
         },
       }, makeIcon("check"), h("span", { text: m.id }))));
-      msgEl.textContent = warning || (!items.length ? "未获取到模型列表，请直接输入模型名" : !rows.length ? "无匹配模型，可直接在输入框填写" : `共 ${items.length} 个模型，也可直接输入`);
+      msgEl.textContent = loading ? "正在获取模型列表…" : warning || (!items.length ? "未获取到模型列表，请直接输入模型名" : !rows.length ? "无匹配模型，可直接在输入框填写" : `共 ${items.length} 个模型，也可直接输入`);
       placeModelsPop(popEl, modelBox);
     };
 
     const fetchModels = async force => {
-      const protoKey = isCustom() ? (st.cur.protocol || "openai") : protoOf(st.cur);
-      const cacheKey = `${st.cur.preset}|${st.cur.baseUrl.trim()}|${protoKey}`;
-      if (!force && st.modelsCache.has(cacheKey)) {
+      const seq = ++modelsSeq; // 连点「重新获取」时只认最后一次，先发的晚到了不算
+      const cacheKey = modelsKey();
+      const typedKey = st.cur.key.trim(); // 框里还没存的 Key 拉到的不进缓存，也不拿已存的 Key 拉到的充数
+      if (!force && !typedKey && st.modelsCache.has(cacheKey)) {
         const cached = st.modelsCache.get(cacheKey);
         items = cached.items;
         warning = cached.warning;
         renderList();
         return;
       }
+      items = [];
       warning = "";
-      listEl.replaceChildren();
-      msgEl.textContent = "正在获取模型列表…";
+      loading = true;
+      renderList();
       const ico = reloadBtn.querySelector(".ico");
       if (ico) ico.classList.add("k-spin");
       try {
@@ -1333,21 +1345,22 @@ export function mount(ctx) {
           body.auth = st.cur.auth || "";
           body.echo = st.cur.echo || "auto";
         }
-        if (st.cur.key.trim()) body.key = st.cur.key.trim();
+        if (typedKey) body.key = typedKey;
         const res = await ctx.api.post("/api/ai/models", body);
-        if (!alive || !modelPop || modelPop.el !== popEl) return;
+        if (!alive || seq !== modelsSeq) return;
+        loading = false;
         items = Array.isArray(res && res.models) ? res.models.map(x => (typeof x === "string" ? { id: x } : x)) : [];
         warning = (res && res.warning) || "";
-        st.modelsCache.set(cacheKey, { items, warning });
+        if (!typedKey) st.modelsCache.set(cacheKey, { items, warning });
         renderList();
       } catch (e) {
-        if (!isLeft(e) && modelPop && modelPop.el === popEl) {
-          items = [];
+        if (!isLeft(e) && seq === modelsSeq) {
+          loading = false;
           warning = (e && e.message) || "获取模型列表失败，可直接输入模型名";
           renderList();
         }
       } finally {
-        if (ico) ico.classList.remove("k-spin");
+        if (ico && seq === modelsSeq) ico.classList.remove("k-spin");
       }
     };
 
@@ -1373,7 +1386,7 @@ export function mount(ctx) {
       document.removeEventListener("pointerdown", onDocDown, true);
       document.removeEventListener("keydown", onKey, true);
     };
-    modelPop = { el: popEl, anchor: modelsBtn, cleanup };
+    modelPop = { el: popEl, anchor: modelsBtn, src: modelsSrc(), cleanup };
     placeModelsPop(popEl, modelBox);
     if (!env.isNarrow) qIn.focus(); // 手机上一聚焦就弹键盘、挡掉半屏，让人先看清单，要搜再点
     ctx.run(() => fetchModels(false));
@@ -1426,6 +1439,7 @@ export function mount(ctx) {
         const data = await ctx.api.put("/api/ai/provider", { key: "", rev: st.rev });
         if (!alive) return;
         st.testResult = null;
+        st.modelsCache.clear();
         ingestSettings(data, { resetDraft: false });
       } catch (e) {
         if (!isLeft(e)) {
@@ -1741,7 +1755,9 @@ export function mount(ctx) {
             label: snipLabel(s),
             icon: s.transport === "stdio" ? "monitor" : "globe",
             onSelect: () => {
-              const pre = h("pre", { class: "sai-pre", text: s.text || "" });
+              // 令牌不摆在屏幕上，复制的才是全文
+              const text = s.text || "";
+              const pre = h("pre", { class: "sai-pre", text: cfg.token ? text.replaceAll(cfg.token, "<令牌，复制时自动带上>") : text });
               openModal({
                 title: `${s.name}${String(s.name || "").endsWith("）") ? "" : " "}配置`,
                 body: s.where || "",
@@ -1754,7 +1770,7 @@ export function mount(ctx) {
                     label: "复制配置",
                     tone: "primary",
                     onClick: async () => {
-                      await copyText(s.text || "", { trigger: mcpSnipsBtn });
+                      await copyText(text, { trigger: mcpSnipsBtn });
                       return true;
                     },
                   },

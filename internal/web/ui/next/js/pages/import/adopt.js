@@ -31,6 +31,7 @@ import {
   rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
+import { submitTask } from "../stage3-shared/submit.js";
 import {
   createJavaPicker,
   fmtBytes,
@@ -798,11 +799,14 @@ export function mountAdopt(ctx) {
         place: st.place,
         ...(st.place === "copy" && st.root ? { root: st.root } : {}),
       };
-      const res = await ctx.api.post("/api/adopt", body);
-      const taskId = res && res.taskId;
-      if (!taskId) throw new Error("未返回接管任务编号");
-      saveFormDraft(taskId, { route: "/import/adopt", flow: "adopt", state: { ...st, submitting: false } });
-      saveTaskMeta(taskId, { name, core: st.core, mc: st.mc, dir: s.dir, place: st.place, icon: s.icon || "", from: "new" });
+      const taskId = await submitTask(ctx, {
+        send: api => api.post("/api/adopt", body),
+        record: id => {
+          saveFormDraft(id, { route: "/import/adopt", flow: "adopt", state: { ...st, submitting: false } });
+          saveTaskMeta(id, { name, core: st.core, mc: st.mc, dir: s.dir, place: st.place, icon: s.icon || "", from: "new" });
+        },
+        failTitle: "接管服务器失败",
+      });
       go(`/task/${encodeURIComponent(taskId)}`);
     } catch (e) {
       if (isLeft(e)) return;

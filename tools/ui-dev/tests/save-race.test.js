@@ -262,4 +262,80 @@ module.exports = {
     await t.until(() => page.evaluate(() => location.hash === "#/"), "存完离开");
     t.eq(bodies.filter(b => "webhookUrl" in b).map(b => b.webhookUrl), ["https://a.example.com/hook", ""], "先存了填的，又存了清空的");
   },
+
+  "游戏内 AI：别的窗口刚收回的授权，这边存别的设置不会又存回去；保存途中收回的也一样，这边途中加的人还留着": async t => {
+    const path = `/api/instances/${encodeURIComponent(SURV)}/gameai`;
+    await t.state({ stage4: { active: true }, gc: { reset: true, inst: { [SURV]: { settings: { enabled: true, allowed: ["Steve", "Alex", "Notch_CN"] } } } } });
+    const page = await t.open(instUrl(SURV, "ext/gameai"));
+    await page.waitForSelector('.ex-pr[data-name="Steve"]');
+    const allowed = () => t.mock.state.gc.insts[SURV].settings.allowed;
+    const addName = async n => { await page.fill('input[aria-label="按名称授权"]', n); await page.press('input[aria-label="按名称授权"]', "Enter"); };
+    const on = n => page.getAttribute(`.ex-pr[data-name="${n}"] .k-sw`, "aria-checked");
+
+    // 别处收回 Steve、改了每人每天的次数；这边只改别名、收回 Alex
+    await elsewhere(t, path, { removeAllowed: ["Steve"], perPlayer: 7 });
+    await page.fill('input[aria-label="别名"]', "@小助手");
+    await page.click('.ex-pr[data-name="Alex"] .k-sw');
+    // 存的途中别处又收回 Notch_CN，这边又加了 Eve
+    const bodies = await holdPut(page, "**/gameai", () => page.click(".k-sbar-save"), async () => {
+      await elsewhere(t, path, { removeAllowed: ["Notch_CN"] });
+      await addName("Eve");
+    });
+    t.eq(bodies[0], { aliases: ["@小助手"], removeAllowed: ["Alex"] }, "只发改过的项，名单按名字收回");
+    await t.until(async () => (await saveOff(page)) !== "true", "存完，途中加的人还能存");
+    t.eq(allowed(), [], "别处收回的两个、这边收回的一个都没有回来");
+    t.eq(t.mock.state.gc.insts[SURV].settings.perPlayer, 7, "别处改的次数没被旧值盖回去");
+    t.eq([await on("Notch_CN"), await on("Eve")], ["false", "true"], "途中别处收回的跟着关上，这边途中加的还开着");
+    t.ok((await count(page)).includes("1 项修改未保存"), "只有途中加的那个人算没保存：" + await count(page));
+    await page.click(".k-sbar-save");
+    await t.until(() => bodies.length === 2, "再存一次");
+    t.eq(bodies[1], { addAllowed: ["Eve"] }, "第二次只发途中加的人");
+    await t.until(() => allowed().join() === "Eve", "名单里只有 Eve");
+  },
+
+  "AI 伙伴：别的窗口刚加、刚删的禁挖区域，这边存别的区域不会盖掉；保存途中加的留着、仍算没保存": async t => {
+    const path = `/api/instances/${encodeURIComponent(PACK)}/companion/settings`;
+    const zone = name => ({ name, dim: "minecraft:overworld", min: [0, 0, 0], max: [5, 5, 5] });
+    const mods = Object.fromEntries(["minedeck_companion", "playerengine", "architectury"].map(id => [id, { state: "ok", version: "1.0.0", files: [{ file: id + ".jar", version: "1.0.0", keep: true }] }]));
+    await t.state({ stage4: { active: true }, cp: { reset: true, inst: { [PACK]: { mods, settings: { enabled: true, exists: true, zones: ["farm", "home", "shop"].map(zone) } } } } });
+    const page = await t.open(instUrl(PACK, "ext/companion"));
+    await page.click('.ex-cpn .ex-top .k-seg-opt[data-value="set"]');
+    await page.waitForSelector('.ex-zr[data-zone="home"]');
+    const saved = () => t.mock.state.cp.insts[PACK].settings.zones.map(z => z.name).join();
+    const rows = () => page.$$eval(".ex-zr", els => els.map(e => e.dataset.zone).join());
+    const dlg = "#dialogs .k-mask:not(.is-leave) ";
+    const closed = () => t.until(async () => (await page.locator("#dialogs .k-mask").count()) === 0, "弹窗退场");
+    const addZone = async name => {
+      await page.click('[data-act="zone-add"]');
+      await page.fill(dlg + 'input[aria-label="区域名称"]', name);
+      for (const c of ["角 1", "角 2"]) for (const a of "xyz") await page.fill(dlg + `input[aria-label="${c} ${a}"]`, "1");
+      await page.click(dlg + '[data-key="ok"]');
+      await closed();
+    };
+
+    // 这边删掉 farm，算有改动，状态轮询不再换草稿；别处加了 mine、删了 shop
+    await page.click('button[aria-label="删除禁挖区域 farm"]');
+    await page.click(dlg + '[data-key="ok"]');
+    await closed();
+    await elsewhere(t, path, { addZones: [zone("mine")], removeZones: ["shop"] });
+    // 改一条：改名字算先删旧的、再加新的
+    await page.click('.ex-zr[data-zone="home"]');
+    await page.fill(dlg + 'input[aria-label="区域名称"]', "base");
+    await page.click(dlg + '[data-key="ok"]');
+    await closed();
+    const bodies = await holdPut(page, "**/companion/settings", () => page.click(".k-sbar-save"), () => addZone("late"));
+    t.eq(bodies[0], { removeZones: ["farm", "home"], addZones: [{ ...zone("base") }] }, "只发动过的区域");
+    await t.until(async () => (await saveOff(page)) !== "true", "存完，途中加的那条还能存");
+    t.eq(saved(), "base,mine", "别处加的还在、别处删的没有回来");
+    t.eq(await rows(), "base,mine,late", "页面上也跟着换，途中加的还在");
+    t.ok((await count(page)).includes("1 项修改未保存"), "途中加的算一项没保存：" + await count(page));
+    await page.click(".k-sbar-save");
+    await t.until(() => saved() === "base,late,mine", () => "途中加的也存上：" + saved());
+    t.eq(Object.keys(bodies[1]), ["addZones"], "第二次只发途中加的那条");
+
+    // 没有改动时别处改了，设置页跟着换，不用离开再回来
+    await t.until(async () => (await saveOff(page)) === "true", "都存上了");
+    await elsewhere(t, path, { removeZones: ["mine"] });
+    await t.until(async () => (await rows()) === "base,late", "轮询以后别处删的那条从页面上拿掉", 6000);
+  },
 };

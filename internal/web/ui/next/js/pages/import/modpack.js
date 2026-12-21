@@ -2,7 +2,7 @@
 // 支持 .mrpack / CurseForge .zip / 现成服务端 .zip（A6：hasServerProps 时 allowFlight 与 onlineMode 置灰）。
 // 切换文件或未提交离开时调用 POST /api/import/modpack/discard 清理服务端暂存。
 
-import { isLeft } from "../../core/api.js";
+import { api as rawApi, isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
@@ -28,6 +28,7 @@ import {
   rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
+import { submitTask } from "../stage3-shared/submit.js";
 import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
 import {
   bindArchiveDrop,
@@ -160,8 +161,8 @@ export function mountModpack(ctx) {
 
   function discardStaged(uploadId) {
     if (!uploadId) return;
-    // keepalive 确保切换页面时也能发到后端
-    ctx.api.post("/api/import/modpack/discard", { uploadId }, { keepalive: true }).catch(() => {});
+    // keepalive 确保切换页面时也能发到后端；离开以后才收拾的也走这里（导入请求失败），所以不用 ctx.api
+    rawApi.post("/api/import/modpack/discard", { uploadId }, { keepalive: true }).catch(() => {});
   }
 
   function endStepCtx() {
@@ -799,16 +800,20 @@ export function mountModpack(ctx) {
         ...(st.icon ? { icon: st.icon } : {}),
         ...(st.tunnel ? { tunnel: st.tunnel } : {}),
       };
-      const res = await ctx.api.post("/api/import/modpack/create", body);
-      const taskId = res && res.taskId;
-      if (!taskId) throw new Error("未返回导入任务编号");
-      st.created = true;
-      saveFormDraft(taskId, {
-        route: "/import/modpack",
-        flow: "modpack",
-        state: { ...st, scan: null, submitting: false, restoredDraft: true },
+      const taskId = await submitTask(ctx, {
+        send: api => api.post("/api/import/modpack/create", body),
+        record: id => {
+          st.created = true;
+          saveFormDraft(id, {
+            route: "/import/modpack",
+            flow: "modpack",
+            state: { ...st, scan: null, submitting: false, restoredDraft: true },
+          });
+          saveTaskMeta(id, { name, core: s.core, mc: s.mc, file: st.fileName, icon: st.icon, from: "new" });
+        },
+        failTitle: "导入整合包失败",
+        onLeftFail: () => { if (!st.created) discardStaged(s.uploadId); },
       });
-      saveTaskMeta(taskId, { name, core: s.core, mc: s.mc, file: st.fileName, icon: st.icon, from: "new" });
       go(`/task/${encodeURIComponent(taskId)}`);
     } catch (e) {
       if (isLeft(e)) return;
@@ -830,7 +835,8 @@ export function mountModpack(ctx) {
   return {
     unmount() {
       if (uploadAc) uploadAc.abort();
-      if (!st.created && st.scan?.uploadId) discardStaged(st.scan.uploadId);
+      // 正在建的那一份不能丢：点了创建、请求还没回来就切走，后端正要用它
+      if (!st.created && !st.submitting && st.scan?.uploadId) discardStaged(st.scan.uploadId);
       endStepCtx();
     },
   };

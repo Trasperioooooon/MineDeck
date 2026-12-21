@@ -1384,4 +1384,155 @@ module.exports = {
     const badErrs = t.errors.filter(e => !String(e).includes("409 (Conflict)"));
     t.eq(badErrs, [], "除预期 409 冲突外不应有其他页面报错");
   },
+
+  "草稿清单：建服请求还没回来就切走，目标服务器照样记上，不报创建失败": async t => {
+    await t.state({ instReset: true, modCart: { reset: true }, taskStage: 2 });
+    const page = await t.open("#/new");
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".mc-card .mc-add");
+    await page.click(".mc-card .mc-add");
+    await page.waitForSelector(".mc-crow");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".s3-cov");
+    await page.fill(".s3-ie.is-title", "在途切走服");
+    await page.click("#nw-eula .k-sw");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".np-root");
+
+    await holdPost(page, "**/api/instances", () => page.click("#wnav .wbtn-next"), async () => {
+      await page.evaluate(() => { location.hash = "#/"; });
+      await page.waitForSelector(".hm-hd");
+    });
+
+    await t.until(() => t.mock.state.modcart.draftInst === "在途切走服", "建服请求回来后仍应记下草稿清单目标服务器");
+    const toastTxt = await page.textContent("#toasts");
+    t.ok(!toastTxt.includes("创建服务器失败") && !toastTxt.includes("无法创建"), "切走不该误报创建失败：" + toastTxt);
+  },
+
+  "新建向导：点了创建请求还没回来就切走，服务器照常开始建、不误报失败，任务失败后返回修改填过的都在": async t => {
+    await t.state({
+      instReset: true,
+      modCart: { reset: true },
+      taskList: [{ id: "task-1", title: "创建服务器 切页建服", ended: true, cancelled: true, error: "已取消，没有创建服务器" }],
+    });
+    const page = await t.open("#/new");
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".mc-card");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".s3-cov");
+    await page.fill(".s3-ie.is-title", "切页建服");
+    await page.fill("#nw-port", "25604");
+    await page.fill(".s3-ie.is-sub", "切走也留着");
+    await page.click("#nw-eula .k-sw");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".np-root");
+
+    await holdPost(page, "**/api/instances", () => page.click("#wnav .wbtn-next"), async () => {
+      await page.evaluate(() => { location.hash = "#/"; });
+      await page.waitForSelector(".hm-hd");
+    });
+    await t.until(() => t.mock.state.lastCreate?.name === "切页建服", "后台应收到建服请求");
+    await page.waitForTimeout(300);
+    t.eq(await page.evaluate(() => location.hash), "#/", "切走后不应被拉去任务页");
+    t.ok(!(await page.textContent("#toasts")).includes("创建服务器失败"), "不该误报创建失败");
+
+    await page.evaluate(() => { location.hash = "#/task/task-1"; });
+    await page.waitForSelector("#t-back-edit");
+    await page.click("#t-back-edit");
+    await page.waitForFunction(() => location.hash === "#/new");
+    await page.click("#wnav .wbtn-back");
+    await page.waitForSelector("#nw-port");
+    t.eq(await page.inputValue(".s3-ie.is-title"), "切页建服", "返回修改应保留服务器名");
+    t.eq(await page.inputValue("#nw-port"), "25604", "返回修改应保留端口");
+    t.eq(await page.inputValue(".s3-ie.is-sub"), "切走也留着", "返回修改应保留简介");
+  },
+
+  "导入整合包：提交创建还没回来就切走，不误删暂存包、不误报失败，失败后返回修改填过的都在": async t => {
+    await t.state({ instReset: true });
+    const page = await t.open("#/import/modpack");
+    await page.waitForSelector(".imp-dz");
+    await page.setInputFiles('input[type="file"]', fakeZip("leave-mid.mrpack", "lm"));
+    await page.waitForSelector(".imp-cov");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector("#imp-port");
+    await page.fill(".s3-ie.is-title", "切页导入服");
+    await page.fill("#imp-port", "25603");
+    await page.click("#imp-eula .k-sw");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".s3-wt-wl .k-sw");
+    await page.click(".s3-wt-wl .k-sw");
+
+    let taskId = "";
+    await holdPost(page, "**/api/import/modpack/create", () => page.click("#wnav .wbtn-next"), async () => {
+      await page.evaluate(() => { location.hash = "#/"; });
+      await page.waitForSelector(".hm-hd");
+    });
+    await page.waitForTimeout(200);
+    t.eq(t.mock.state.stage3.modpackDiscards, [], "提交创建在途切走时 unmount 不应误发 discard 删除正在创建的暂存包");
+    await t.until(() => !!t.mock.state.stage3.lastModpackCreate, "后端应收到创建请求");
+    t.eq(await page.evaluate(() => location.hash), "#/", "切走后不应被拉去任务页");
+    t.ok(!(await page.textContent("#toasts")).includes("导入整合包失败"), "不该误报导入失败");
+
+    taskId = (t.mock.state.taskList.find(x => x.kind === "modpack") || {}).id || "task-mp-1";
+    await t.state({
+      stage3: {
+        tasks: {
+          [taskId]: {
+            id: taskId,
+            title: "导入整合包失败",
+            kind: "modpack",
+            steps: [{ name: "下载整合包文件", status: "error" }],
+            ended: true,
+            error: "下载超时",
+            canRetry: false,
+            log: ["❌ 下载超时"],
+          },
+        },
+      },
+    });
+    await page.evaluate(id => { location.hash = `#/task/${id}`; }, taskId);
+    await page.waitForSelector("#t-back-edit");
+    await page.click("#t-back-edit");
+    await page.waitForFunction(() => location.hash === "#/import/modpack");
+    await page.waitForSelector(".imp-dz");
+    await page.setInputFiles('input[type="file"]', fakeZip("leave-mid-2.mrpack", "lm2"));
+    await page.waitForSelector(".imp-cov");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector("#imp-port");
+    t.eq(await page.inputValue(".s3-ie.is-title"), "切页导入服", "返回修改应保留服务器名");
+    t.eq(await page.inputValue("#imp-port"), "25603", "返回修改应保留端口");
+  },
+
+  "新建向导：选模组步未见过的本地文件在提交前被别处塞进草稿清单，建服后不得静默装进新服务器": async t => {
+    t.allowErrors = true;
+    await t.state({ instReset: true, modCart: { reset: true }, taskStage: 4 });
+    const pWiz = await t.open("#/new");
+    await pWiz.waitForSelector(".s3-vrow.is-on");
+    await pWiz.click('.s3-play[data-play="mod"]');
+    await pWiz.waitForSelector('[data-core-pick="fabric"]');
+    await pWiz.click('[data-core-pick="fabric"]');
+    await pWiz.waitForSelector(".s3-vrow.is-on");
+    await pWiz.click("#wnav .wbtn-next");
+    await pWiz.waitForSelector('.mc-card[data-pid="jei"]');
+    await pWiz.click('.mc-card[data-pid="jei"] .mc-add');
+    await pWiz.waitForSelector('.mc-crow[data-rk="mr:jei"]');
+    await pWiz.click("#wnav .wbtn-next");
+    await pWiz.waitForSelector(".s3-cov");
+
+    await pWiz.evaluate(async () => {
+      const fd = new FormData();
+      fd.append("file", new Blob(["PK\x03\x04sneak"]), "leftover-from-last-time.jar");
+      await fetch("/api/modcart/local", { method: "POST", headers: { "X-Token": "mock" }, body: fd });
+    });
+    await pWiz.fill(".s3-ie.is-title", "不该装陌生文件的服");
+    await pWiz.click("#nw-eula .k-sw");
+    await pWiz.click("#wnav .wbtn-next");
+    await pWiz.waitForSelector(".np-root");
+    await pWiz.click("#wnav .wbtn-next");
+    await pWiz.waitForFunction(() => location.hash.startsWith("#/task/"));
+    await pWiz.waitForTimeout(800);
+    t.eq(t.mock.state.modcart.lastInstall, null, "选模组步未见过的本地文件不得被静默装进新服务器");
+  },
 };

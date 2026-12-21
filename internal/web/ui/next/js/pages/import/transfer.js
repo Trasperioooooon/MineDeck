@@ -24,6 +24,7 @@ import {
   rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
+import { submitTask } from "../stage3-shared/submit.js";
 import {
   bindArchiveDrop,
   createJavaPicker,
@@ -559,15 +560,18 @@ export function mountTransfer(ctx) {
         ...(st.javaMajor ? { javaMajor: st.javaMajor } : {}),
         ...(st.root ? { root: st.root } : {}),
       };
-      const res = await ctx.api.post("/api/transfer/import", body);
-      const taskId = res && res.taskId;
-      if (!taskId) throw new Error("未返回导入任务编号");
-      saveFormDraft(taskId, {
-        route: "/import/transfer",
-        flow: "transfer",
-        state: { ...st, summary: null, submitting: false, restoredDraft: true },
+      const taskId = await submitTask(ctx, {
+        send: api => api.post("/api/transfer/import", body),
+        record: id => {
+          saveFormDraft(id, {
+            route: "/import/transfer",
+            flow: "transfer",
+            state: { ...st, summary: null, submitting: false, restoredDraft: true },
+          });
+          saveTaskMeta(id, { name, core: s.core, mc: s.mc, file: st.fileName, icon: s.icon, from: "new" });
+        },
+        failTitle: "导入交接包失败",
       });
-      saveTaskMeta(taskId, { name, core: s.core, mc: s.mc, file: st.fileName, icon: s.icon, from: "new" });
       go(`/task/${encodeURIComponent(taskId)}`);
     } catch (e) {
       if (isLeft(e)) return;

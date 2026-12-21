@@ -257,44 +257,4 @@ module.exports = {
     t.ok((await page.textContent(".ex-mus")).includes("整机"), "界面默认切至整机录音并给出说明");
   },
 
-  // ext-companion.js refreshView({ inPlace: true }) + renderSetPane / openZoneDialog：
-  // 3 秒状态轮询在设置页干净时会重建 draft.zones 对象数组却不重绘设置页，导致页面行回调里捕获的 z 引用失效，
-  // 之后编辑同名区域会误报重名、改名静默丢失、确认删除也毫无反应。
-  "AI 伙伴：状态轮询触发后，删除已保存的禁挖区域仍能移除并可保存": async t => {
-    const CP_INSTALLED = {
-      minedeck_companion: { state: "ok", version: "0.1.0", files: [{ file: "minedeck-companion.jar", version: "0.1.0", keep: true }] },
-      baritone: { state: "ok", version: "1.10.2", files: [{ file: "baritone.jar", version: "1.10.2", keep: true }] },
-      architectury: { state: "ok", version: "9.2.14", files: [{ file: "architectury.jar", version: "9.2.14", keep: true }] },
-    };
-    await t.state({
-      inst: { name: PACK, status: "running" },
-      cp: {
-        reset: true,
-        inst: {
-          [PACK]: {
-            mods: CP_INSTALLED,
-            settings: {
-              enabled: true,
-              exists: true,
-              zones: [{ name: "home", dim: "minecraft:overworld", min: [-10, 0, -10], max: [10, 64, 10] }],
-            },
-          },
-        },
-      },
-    });
-    const page = await t.open(instUrl(PACK, "ext/companion"));
-    await page.waitForSelector(".ex-cpn .ex-top");
-    let polls = 0;
-    page.on("response", r => {
-      if (r.request().method() === "GET" && decodeURIComponent(new URL(r.url()).pathname).endsWith("/companion")) polls++;
-    });
-    await page.click('.ex-cpn .ex-top .k-seg-opt[data-value="set"]');
-    await page.waitForSelector('.ex-zr[data-zone="home"]');
-    await t.until(() => polls >= 1, "等待 3 秒后台状态轮询完成一次", 6000);
-
-    await page.click('.ex-zr[data-zone="home"] button[aria-label="删除禁挖区域 home"]');
-    await page.waitForSelector("#dialogs .k-mask:not(.is-leave) .k-dlg");
-    await page.click('#dialogs .k-mask:not(.is-leave) [data-key="ok"]');
-    await t.until(async () => (await page.locator('.ex-zr[data-zone="home"]').count()) === 0, "轮询后确认删除已保存禁挖区域应将其移除", 2000);
-  },
 };

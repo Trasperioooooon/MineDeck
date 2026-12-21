@@ -1401,7 +1401,7 @@ module.exports = {
     await pLive.waitForSelector('.ex-zr[data-zone="home"]');
     await t.until(async () => (await pLive.locator("#dialogs .k-mask").count()) === 0, "等待编辑区域弹窗退场");
 
-    // 再添一个临时区域并确认删除，最终保存只提交 home（已保存区域经轮询后删改失灵的缺陷单独记在 inst-moved.todo.js）
+    // 再添一个临时区域并确认删除，最终保存只提交 home
     await pLive.click('[data-act="zone-add"]');
     await pLive.waitForSelector("#dialogs .k-mask:not(.is-leave) .k-dlg");
     await pLive.fill('#dialogs .k-mask:not(.is-leave) input[aria-label="区域名称"]', "temp");
@@ -1418,7 +1418,7 @@ module.exports = {
 
     await pLive.click(".ex-cpn .k-sbar-save");
     await t.until(() => cpSetPuts.length === 1, "发出保存 AI 伙伴设置请求");
-    t.eq(cpSetPuts[0].body.zones, [{ name: "home", dim: "twilightforest:twilight_forest", min: [-10, -64, -10], max: [10, 320, 10] }], "保存提交编辑后的自定义维度区域且不含已删区域");
+    t.eq(cpSetPuts[0].body.addZones, [{ name: "home", dim: "twilightforest:twilight_forest", min: [-10, -64, -10], max: [10, 320, 10] }], "保存提交编辑后的自定义维度区域且不含已删区域");
     await t.until(async () => !(await pLive.locator(".ex-cpn .k-sbar").evaluate(el => el.classList.contains("is-dirty"))), "保存后保存条变干净");
     t.eq(t.errors.filter(e => !e.includes("Failed to load resource")), [], "不应有未捕获脚本错");
   },
@@ -1564,5 +1564,43 @@ module.exports = {
     await pSys.keyboard.press("ArrowRight");
     await t.until(() => setPuts.length === 1, "调音量即时发 PUT /music/settings");
     t.eq(setPuts[0].body, { volume: 105 }, "音量步进保存为 105");
+  },
+
+  "AI 伙伴：状态轮询触发后，删除已保存的禁挖区域仍能移除并可保存": async t => {
+    const CP_INSTALLED = {
+      minedeck_companion: { state: "ok", version: "0.1.0", files: [{ file: "minedeck-companion.jar", version: "0.1.0", keep: true }] },
+      baritone: { state: "ok", version: "1.10.2", files: [{ file: "baritone.jar", version: "1.10.2", keep: true }] },
+      architectury: { state: "ok", version: "9.2.14", files: [{ file: "architectury.jar", version: "9.2.14", keep: true }] },
+    };
+    await t.state({
+      inst: { name: PACK, status: "running" },
+      cp: {
+        reset: true,
+        inst: {
+          [PACK]: {
+            mods: CP_INSTALLED,
+            settings: {
+              enabled: true,
+              exists: true,
+              zones: [{ name: "home", dim: "minecraft:overworld", min: [-10, 0, -10], max: [10, 64, 10] }],
+            },
+          },
+        },
+      },
+    });
+    const page = await t.open(instUrl(PACK, "ext/companion"));
+    await page.waitForSelector(".ex-cpn .ex-top");
+    let polls = 0;
+    page.on("response", r => {
+      if (r.request().method() === "GET" && decodeURIComponent(new URL(r.url()).pathname).endsWith("/companion")) polls++;
+    });
+    await page.click('.ex-cpn .ex-top .k-seg-opt[data-value="set"]');
+    await page.waitForSelector('.ex-zr[data-zone="home"]');
+    await t.until(() => polls >= 1, "等待 3 秒后台状态轮询完成一次", 6000);
+
+    await page.click('.ex-zr[data-zone="home"] button[aria-label="删除禁挖区域 home"]');
+    await page.waitForSelector("#dialogs .k-mask:not(.is-leave) .k-dlg");
+    await page.click('#dialogs .k-mask:not(.is-leave) [data-key="ok"]');
+    await t.until(async () => (await page.locator('.ex-zr[data-zone="home"]').count()) === 0, "轮询后确认删除已保存禁挖区域应将其移除", 2000);
   },
 };

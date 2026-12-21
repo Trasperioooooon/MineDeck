@@ -167,6 +167,20 @@ export function createModCart(opts = {}) {
   const pendingLocals = new Set();
   let clearing = false;
 
+  // 点了「加入」「移除」「清空」、清单还没跟着变的有几下；settled() 等它们都落定（失败也算）
+  let changing = 0;
+  const whenSettled = [];
+  function beginChange() {
+    changing++;
+    let open = true;
+    return () => {
+      if (!open) return;
+      open = false;
+      if (--changing === 0) for (const f of whenSettled.splice(0)) f();
+    };
+  }
+  const settled = () => (changing ? new Promise(r => { whenSettled.push(r); }) : Promise.resolve());
+
   function queryParams(extra = {}) {
     const p = new URLSearchParams();
     if (mode === "instance" && st.inst) p.set("inst", st.inst);
@@ -870,6 +884,7 @@ export function createModCart(opts = {}) {
   async function addProjectById(projectId) {
     if (pendingProjects.has(projectId) || clearing) return;
     pendingProjects.add(projectId);
+    const done = beginChange();
     try {
       await awaitPendingClear();
       if (destroyed) return;
@@ -877,10 +892,12 @@ export function createModCart(opts = {}) {
       if (destroyed) return;
       st.cart = res || st.cart;
       paintCart(false);
+      done(); // 后面算前置要连 Modrinth，不用等
       await refreshDeps();
     } catch (e) {
       if (!isLeft(e) && !destroyed) toastErr(`加入待装清单失败`, e);
     } finally {
+      done();
       pendingProjects.delete(projectId);
     }
   }
@@ -888,6 +905,7 @@ export function createModCart(opts = {}) {
   async function removeEntry(pendingSet, key, rowEl, endpoint, payload, errMsg) {
     if (pendingSet.has(key) || clearing) return;
     pendingSet.add(key);
+    const done = beginChange();
     try {
       if (rowEl && !rowEl.classList.contains("is-out")) {
         rowEl.classList.add("is-out");
@@ -897,6 +915,7 @@ export function createModCart(opts = {}) {
       if (destroyed) return;
       st.cart = res || st.cart;
       paintCart(false);
+      done();
       await refreshDeps();
     } catch (e) {
       if (!isLeft(e) && !destroyed) {
@@ -905,6 +924,7 @@ export function createModCart(opts = {}) {
         paintCart(false);
       }
     } finally {
+      done();
       pendingSet.delete(key);
     }
   }
@@ -932,6 +952,7 @@ export function createModCart(opts = {}) {
   async function clearCart() {
     if (clearing) return;
     clearing = true;
+    const done = beginChange();
     try {
       await awaitPendingClear();
       if (destroyed) return;
@@ -943,6 +964,7 @@ export function createModCart(opts = {}) {
     } catch (e) {
       if (!isLeft(e) && !destroyed) toastErr("清空待装清单失败", e);
     } finally {
+      done();
       clearing = false;
     }
   }
@@ -1074,6 +1096,7 @@ export function createModCart(opts = {}) {
   return {
     el: rootEl,
     getSummary,
+    settled,
     setTarget({ core, mc, coreLabel, inst } = {}) {
       if (destroyed) return;
       const prevNoun = noun();

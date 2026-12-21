@@ -29,7 +29,6 @@ import { createCoverCard } from "../stage3-shared/cover-card.js";
 import {
   consumePendingDraft,
   saveFormDraft,
-  saveModCartHandoff,
   saveTaskMeta,
 } from "../stage3-shared/handoff.js";
 import {
@@ -38,6 +37,7 @@ import {
   rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
+import { handOffCart, submitTask } from "../stage3-shared/submit.js";
 import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
 
 export const styles = ["pages/new.css", ...memStyles, ...cartStyles, ...netStyles];
@@ -126,6 +126,7 @@ export function mount(ctx) {
   let portCheckSeq = 0;
   let cartClearSeq = 0;
   let cartClearPromise = null;
+  let cartBusy = false; // 正在等清单落定（leaveCart）
 
   let memInfo = memInfoFromApp(appInfo.value);
   let serversDir = resolveServersRoot(appInfo.value);
@@ -263,6 +264,9 @@ export function mount(ctx) {
         nextDisabled = true;
         nextWhy = "请先选择游戏版本";
       }
+    } else if (st.stepId === "cart" && cartBusy) {
+      nextDisabled = true;
+      nextWhy = "正在更新待装清单";
     } else if (st.stepId === "config") {
       const nameErr = validateServerName(st.name, servers.value);
       if (nameErr) {
@@ -307,8 +311,7 @@ export function mount(ctx) {
             return;
           }
           if (st.stepId === "cart") {
-            if (modCart) st.cartSummary = modCart.getSummary();
-            goStep(order[idx + 1]);
+            ctx.run(() => leaveCart(order[idx + 1]));
             return;
           }
           if (st.stepId === "config") {
@@ -332,7 +335,8 @@ export function mount(ctx) {
             // 点下一步小点走同一校验
             if (st.stepId === "config" && !validateConfigStep()) return;
             if (st.stepId === "core" && (st.verLoading || !st.mc)) return;
-            goStep(order[targetIdx]);
+            if (st.stepId === "cart") ctx.run(() => leaveCart(order[targetIdx]));
+            else goStep(order[targetIdx]);
           }
         },
       },
@@ -776,6 +780,16 @@ export function mount(ctx) {
     renderStep();
   }
 
+  // 刚点的「加入」「移除」还没回来：等落定再走，装哪些是按离开这一步时看到的清单算的（见 handOffCart）
+  async function leaveCart(nextId) {
+    if (cartBusy || !modCart) return;
+    const mc = modCart;
+    cartBusy = true;
+    syncNav();
+    try { await stepCtx.wait(mc.settled()); } finally { cartBusy = false; }
+    if (mc === modCart) goStep(nextId);
+  }
+
   async function submitCreate() {
     if (st.submitting) return;
     if (netPanel) {
@@ -801,13 +815,11 @@ export function mount(ctx) {
     syncNav();
     try {
       const proxy = isProxyCore(st.core);
-      const build = await fetchLatestBuild(ctx.api, st.core, st.mc);
       const name = st.name.trim() || defaultServerName();
       const body = {
         name,
         core: st.core,
         mc: st.mc,
-        ...(build ? { build } : {}),
         xmxMb: st.xmxMb || defaultMemForCore(),
         ...(proxy ? {} : { motd: st.motd }),
         lanBroadcast: st.lanBroadcast,
@@ -828,54 +840,22 @@ export function mount(ctx) {
         body.eula = true;
       }
 
-      const res = await ctx.api.post("/api/instances", body);
-      const taskId = res && res.taskId;
-      if (!taskId) throw new Error("未返回建服任务编号");
-
-      // B3-20：草稿待装清单非空时标记目标服务器并交给任务页自动衔接安装
-      if (st.core !== "vanilla") {
-        if (cartClearPromise) await cartClearPromise;
-        let cartTotal = st.cartSummary.total || 0;
-        let cartItems = st.cartSummary.items || [];
-        let cartLocal = st.cartSummary.local || [];
-        try {
-          const qs = new URLSearchParams({ core: st.core, mc: st.mc }).toString();
-          const curCart = await ctx.api.get(`/api/modcart?${qs}`);
-          if (curCart) {
-            cartTotal = curCart.total || 0;
-            cartItems = Array.isArray(curCart.items) ? curCart.items : [];
-            cartLocal = Array.isArray(curCart.local) ? curCart.local : [];
-            st.cartSummary = {
-              count: curCart.count || cartItems.length,
-              localCount: cartLocal.length,
-              total: cartTotal,
-              items: cartItems.slice(),
-              local: cartLocal.slice(),
-            };
+      const taskId = await submitTask(ctx, {
+        send: async api => {
+          const build = await fetchLatestBuild(api, st.core, st.mc);
+          return api.post("/api/instances", build ? { ...body, build } : body);
+        },
+        record: async id => {
+          saveFormDraft(id, { route: "/new", flow: "", state: { ...st, submitting: false } });
+          saveTaskMeta(id, { name, core: st.core, mc: st.mc, icon: st.icon, from: "new" });
+          // B3-20：草稿待装清单非空时标记目标服务器并交给任务页自动衔接安装
+          if (st.core !== "vanilla") {
+            if (cartClearPromise) await cartClearPromise;
+            await handOffCart(id, name, st.cartSummary);
           }
-        } catch (e) {
-          if (isLeft(e)) return;
-        }
-        if (cartTotal > 0) {
-          try {
-            await ctx.api.post("/api/modcart/draft/target", { inst: name });
-          } catch (e) {
-            if (isLeft(e)) return;
-          }
-          saveModCartHandoff(taskId, {
-            inst: name,
-            expect: cartItems.map(x => x.projectId).filter(Boolean),
-            expectLocal: cartLocal.map(x => x.sha1).filter(Boolean),
-          });
-        }
-      }
-
-      saveFormDraft(taskId, {
-        route: "/new",
-        flow: "",
-        state: { ...st, submitting: false },
+        },
+        failTitle: "创建服务器失败",
       });
-      saveTaskMeta(taskId, { name, core: st.core, mc: st.mc, icon: st.icon, from: "new" });
       go(`/task/${encodeURIComponent(taskId)}`);
     } catch (e) {
       if (isLeft(e)) return;
