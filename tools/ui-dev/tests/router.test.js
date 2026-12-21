@@ -330,6 +330,7 @@ module.exports = {
     await page.waitForFunction(() => window.T.pages.b);
     t.eq(await at(page), ["#/b", "B1"], "之后照常能换页");
     t.ok(t.errors.every(e => e.includes("保存炸了")), "不应有别的报错：" + JSON.stringify(t.errors));
+    t.errors.length = 0; // 这一条就是故意让脚本抛错的，跑完不再查
   },
 
   "刷新键：取消、保存失败、连发和带 Alt 都不刷新；不保存和保存成功真的刷新": async t => {

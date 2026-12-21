@@ -7,7 +7,7 @@ import { h } from "../../core/dom.js";
 import { localOnly } from "../../core/env.js";
 import * as router from "../../core/router.js";
 import { openModal } from "../../kit/confirm.js";
-import { createSavebar } from "../../kit/savebar.js";
+import { createSavebar, keepEdits } from "../../kit/savebar.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
@@ -854,11 +854,12 @@ export function mount(ctx, shell) {
       anyThread: draft.anyThread,
       pattern: draft.pattern.trim(),
     };
+    const sent = structuredClone(draft);
     try {
       view = await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/gameai`, payload);
-      extraPlayers = [];
-      draft = makeDraftFromSettings(view.settings);
-      base = JSON.parse(JSON.stringify(draft));
+      base = makeDraftFromSettings(view.settings);
+      draft = keepEdits(draft, sent, base);
+      if (!dirtyKeys().length) extraPlayers = []; // 途中又加了玩家的，那几行还得画出来
       renderPane();
       toast("已保存游戏内 AI 设置");
       return true;

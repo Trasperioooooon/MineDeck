@@ -16,8 +16,8 @@ const DELAY_MS = 400;
 const WARM_MS = 300;
 const GAP = 8;
 const PAD = 8;
-const PRESS_MS = 450; // 长按多久弹
-const PRESS_MOVE = 10; // 手指挪出这么多就不算按着（在滚动）
+export const PRESS_MS = 450; // 长按多久弹
+export const PRESS_MOVE = 10; // 手指挪出这么多就不算按着（在滚动）
 const EAT_MS = 400; // 长按弹过说明以后，松手跟着来的点击在这么久以内都不算
 
 const ACTIONABLE = 'button, a[href], input, textarea, select, summary, label, [role="button"], [role="switch"], [role="tab"], [role="radio"], [role="checkbox"], [role="menuitem"], [role="option"], [role="slider"], [contenteditable="true"]';

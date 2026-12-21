@@ -17,14 +17,29 @@ async function holdPut(page, glob, save, during) {
     await gate;
     return route.continue();
   });
-  await save();
-  await requested;
-  await during();
-  release();
+  try {
+    await save();
+    await Promise.race([requested, new Promise((_, no) => setTimeout(() => no(new Error("点了保存，5 秒没有发出 PUT " + glob)), 5000))]);
+    await during();
+  } finally { release(); }
   return bodies;
 }
 const count = page => page.textContent(".k-sbar-count");
 const saveOff = page => page.getAttribute(".k-sbar-save", "aria-disabled");
+const addAt = async (page, at) => {
+  await page.fill(".tk-at .tk-in", at);
+  await page.locator(".tk-at .tk-in").blur();
+  await page.click(".tk-addb");
+};
+const rowsOf = page => page.$$eval(".tk-row:not(.is-out)", els => els.map(el => el.textContent.replace(/\s+/g, " ")));
+const elsewhere = (t, path, body) => fetch(t.url(path), { method: "PUT", headers: { "X-Token": "mock", "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => { if (!r.ok) throw new Error("另一个窗口没存上：" + r.status); });
+const openTasks = async t => {
+  await t.state({ stage4: { active: true } });
+  const page = await t.open(instUrl(SURV, "tasks"));
+  await page.waitForSelector(".tk-row");
+  await page.click('.tk-add .k-seg[aria-label="任务类型"] .k-seg-opt[data-value="restart"]');
+  return page;
+};
 
 module.exports = {
   "定时任务：保存途中又加的一条仍标没保存，保存条算一项、离开时照样拦，途中不叠着再存一次": async t => {
@@ -70,6 +85,120 @@ module.exports = {
     const keys = (bodies[0].pairs || []).map(p => p.key);
     t.eq(keys, ["hardcore"], "只发了点保存时改的那项");
     t.ok((await count(page)).includes("1 项修改未保存"), "途中改的算一项没保存：" + await count(page));
+  },
+
+  "定时任务：保存还没回来又加了一条，马上离开选「保存」，两条都存上了才走": async t => {
+    const page = await openTasks(t);
+    await addAt(page, "05:00");
+    const bodies = await holdPut(page, "**/policies", () => page.click(".k-sbar-save"), async () => {
+      await addAt(page, "06:30");
+      await page.click('#dock [data-dock="settings"]');
+      await page.click('.k-dlg [data-key="save"]');
+      await page.waitForTimeout(100);
+    });
+    await t.until(() => page.evaluate(() => location.hash.startsWith("#/settings")), "存完离开");
+    t.eq(bodies.map(b => (b.addSchedules || []).map(s => s.at)), [["05:00"], ["06:30"]], "后加的那条也发出去了");
+    t.ok(t.mock.state.instances.find(i => i.name === SURV).policies.schedules.some(s => s.at === "06:30"), "后端有后加的那条");
+  },
+
+  "定时任务：保存途中别处也加了同样的一条，读回来以后不再算这一页的，不会存出两条一样的": async t => {
+    const page = await openTasks(t);
+    const had = (await rowsOf(page)).length;
+    await addAt(page, "05:00");
+    const bodies = await holdPut(page, "**/policies", () => page.click(".k-sbar-save"), async () => {
+      await addAt(page, "06:30");
+      await addAt(page, "07:45");
+      await elsewhere(t, `/api/instances/${encodeURIComponent(SURV)}/policies`, { addSchedules: [{ type: "restart", at: "06:30" }] });
+    });
+    await t.until(async () => (await saveOff(page)) !== "true", "保存完，只剩 07:45 没存");
+    t.ok((await count(page)).includes("1 项修改未保存"), "两条里有一条别处已经加过了：" + await count(page));
+    const rows = await rowsOf(page);
+    t.eq(["05:00", "06:30", "07:45"].map(at => rows.filter(r => r.includes(at)).length), [1, 1, 1], "清单上各一条：" + rows.join(" | "));
+    await page.click(".k-sbar-save");
+    await t.until(async () => bodies.length === 2 && (await saveOff(page)) === "true", "再存一次");
+    t.eq((bodies[1].addSchedules || []).map(s => s.at), ["07:45"], "只发剩下的那条");
+    const all = t.mock.state.instances.find(i => i.name === SURV).policies.schedules;
+    t.eq([all.length, all.filter(s => s.at === "06:30").length], [had + 3, 1], "后端没有重复的");
+  },
+
+  "定时任务：保存途中加的一条放弃以后，已经存上的那条照样能移、能删": async t => {
+    const page = await openTasks(t);
+    await addAt(page, "05:00");
+    await holdPut(page, "**/policies", () => page.click(".k-sbar-save"), () => addAt(page, "06:30"));
+    await t.until(async () => (await saveOff(page)) !== "true", "途中加的还没存");
+    await page.click(".k-sbar-discard");
+    await t.until(async () => (await rowsOf(page)).every(r => !r.includes("06:30")), "途中加的放弃了");
+    const more = async () => {
+      const row = page.locator(".tk-row:not(.is-out)", { hasText: "05:00" });
+      await row.hover();
+      await row.locator(".tk-more").click({ force: true });
+    };
+    const five = async () => (await rowsOf(page)).filter(r => r.includes("05:00")).length;
+    await more();
+    await page.locator("#menus button", { hasText: "新建文件夹" }).click();
+    await page.fill("#menus .tk-nf-in", "夜里");
+    await page.press("#menus .tk-nf-in", "Enter");
+    await t.until(async () => (await count(page)).includes("1 项修改未保存"), "移进新文件夹算一项");
+    t.eq(await five(), 1, "移过去还是一条，没有多出一份");
+    await more();
+    await page.locator("#menus button", { hasText: "删除" }).click();
+    await t.until(async () => (await five()) === 0, "删掉了");
+  },
+
+  "常用设置：保存途中把改的那项又改了回去，离开时照样拦，选「保存」存上改回去的样子": async t => {
+    await t.state({ stage4: { active: true } });
+    const page = await t.open(instUrl(SURV, "settings/common"));
+    const hard = page.getByRole("switch", { name: "极限模式" });
+    await hard.waitFor();
+    await hard.click();
+    const bodies = await holdPut(page, "**/properties", () => page.click(".k-sbar-save"), async () => {
+      await hard.click();
+      await page.click('#dock [data-dock="settings"]');
+      await page.click('.k-dlg [data-key="save"]');
+      await page.waitForTimeout(100);
+    });
+    await t.until(() => page.evaluate(() => location.hash.startsWith("#/settings")), "存完离开");
+    t.eq(bodies.map(b => b.pairs.map(p => [p.key, p.value])), [[["hardcore", "true"]], [["hardcore", "false"]]], "先存了开，又存了关");
+  },
+
+  "启动与内存：别处把参数清空了，这一页只存内存，参数跟着清空，不会以后又写回去": async t => {
+    await t.state({ stage4: { active: true }, legacy: { name: SURV, mc: "1.21.4", extraJvm: ["-XX:+UseG1GC"], forceFlags: [] } });
+    const page = await t.open(instUrl(SURV, "settings/jvm"));
+    await page.waitForSelector(".st-jr .st-jt");
+    await elsewhere(t, `/api/instances/${encodeURIComponent(SURV)}/settings`, { extraJvm: [] });
+    const bodies = [];
+    page.on("request", r => { if (r.method() === "PUT" && r.url().endsWith("/settings")) bodies.push(JSON.parse(r.postData())); });
+    await page.click('.mg-mp:not([disabled]):not(.is-on)');
+    await page.click(".k-sbar-save");
+    await t.until(async () => bodies.length === 1 && !(await page.$(".st-jr")), "参数清单跟着空了");
+    t.eq("extraJvm" in bodies[0], false, "只发了内存");
+    await page.fill(".st-jadd input", "-XX:+AlwaysPreTouch");
+    await page.press(".st-jadd input", "Enter");
+    await page.click(".k-sbar-save");
+    await t.until(() => bodies.length === 2, "再存参数");
+    t.eq(bodies[1].extraJvm, ["-XX:+AlwaysPreTouch"], "别处删掉的那条没有被带回去");
+  },
+
+  "启动与内存：存的结果补回参数时正在一行里打字，字和框都还在，接着能提交": async t => {
+    const FIX = ["-Dlog4j2.formatMsgNoLookups=true", "-Dlog4j.configurationFile=log4j2_112-116.xml"];
+    await t.state({ stage4: { active: true }, legacy: { name: PACK, mc: "1.16.5", extraJvm: ["-XX:+UseG1GC", ...FIX], forceFlags: FIX } });
+    const page = await t.open(instUrl(PACK, "settings/jvm"));
+    await page.waitForSelector(".st-jr .st-jt");
+    const args = () => page.$$eval(".st-jr .st-jt", els => els.map(el => el.textContent.trim()));
+    const first = page.locator(".st-jr", { hasText: "formatMsgNoLookups" });
+    await first.hover();
+    await first.locator(".st-jx").click();
+    await t.until(async () => (await args()).length === 2, "删掉一条防护参数");
+    await holdPut(page, "**/api/instances/*/settings", () => page.click(".k-sbar-save"), async () => {
+      await page.click('.st-jt:has-text("-XX:+UseG1GC")');
+      await page.fill(".st-jin", "-XX:+UseZGC");
+    });
+    await t.until(async () => (await args()).some(a => a.includes("formatMsgNoLookups")), "删掉的那条防护参数补回来了");
+    t.eq(await page.inputValue(".st-jin"), "-XX:+UseZGC", "正在打的字还在");
+    t.eq(await page.evaluate(() => document.activeElement.className), "st-jin", "光标还在那个框里");
+    await page.press(".st-jin", "Enter");
+    t.eq(await args(), ["-XX:+UseZGC", FIX[1], FIX[0]], "提交以后各一条");
+    t.ok((await count(page)).includes("1 项修改未保存"), "途中改的那行仍算没保存");
   },
 
   "启动与内存：保存途中又改了参数，后端补回来的参数不盖掉新填的，新填的仍算没保存；「放弃修改」回到存上的样子": async t => {

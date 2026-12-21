@@ -890,6 +890,26 @@ export async function mount(ctx, shell) {
     listEl.replaceChildren(...cur.args.map(makeArgRow));
   }
 
+  // 换成 list 这一份参数。原来就有的那几条连行一起留着、不挪动，只补上多的、拿掉少的：
+  // 保存的结果回来时可能正在某一行里打字，整份重画会把那个框连字一起弄没（挪一下也会让它失焦、当场提交）
+  function adoptArgs(list) {
+    const had = new Map();
+    for (const a of cur.args) had.set(a.t, [...(had.get(a.t) || []), a]);
+    cur.args = list.map(t => (had.get(t) || []).shift() || { id: ++seqId, t });
+    if (!listEl) return;
+    const rows = new Map([...listEl.children].map(el => [Number(el.dataset.aid), el]));
+    let prev = null;
+    for (const a of cur.args) {
+      let row = rows.get(a.id);
+      if (row) rows.delete(a.id);
+      else row = makeArgRow(a);
+      const ok = row.isConnected && (!prev || prev.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING);
+      if (!ok) { if (prev) prev.after(row); else listEl.prepend(row); }
+      prev = row;
+    }
+    for (const el of rows.values()) el.remove();
+  }
+
   function paintArgsUI() {
     const mod = !argsEqual(curArgs(), base.args);
     if (argHeadEl) argHeadEl.classList.toggle("is-mod", mod);
@@ -1112,13 +1132,12 @@ export async function mount(ctx, shell) {
         base.args = want.args;
         if (res && typeof res === "object") {
           if (Number(res.xmxMb) > 0) base.xmx = Number(res.xmxMb);
-          if (Array.isArray(res.extraJvm)) base.args = res.extraJvm;
+          if ("extraJvm" in res) base.args = Array.isArray(res.extraJvm) ? res.extraJvm : []; // 一条都没有时后端回的是 null
           if (res.note) toast(res.note);
         }
         if (cur.xmx === want.xmx) cur.xmx = base.xmx;
         if (argsEqual(curArgs(), want.args) && !argsEqual(want.args, base.args)) {
-          cur.args = base.args.map(t => ({ id: ++seqId, t }));
-          rebuildArgRows();
+          adoptArgs(base.args);
         }
         if (memGrid) {
           memGrid.setValue(cur.xmx, { silent: true });

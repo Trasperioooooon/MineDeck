@@ -4,7 +4,7 @@
 // 样式规则在 internal/web/ui/next/styles/pages/inst-tasks.css、inst-settings.css、parts/mem-grid.css 末尾「窄屏」一段；
 // 脚本只在 settings-common.js（分组片滚到整页、填错项滚到屏幕中间）和 settings-jvm.js（新加的参数行滚进视野）里按 env.isNarrow 分了支。
 "use strict";
-const { PHONES, SMALL, openNarrow, audit, checkPage } = require("./narrow");
+const { PHONES, SMALL, openNarrow, audit, checkPage, touch } = require("./narrow");
 
 const instUrl = (name, tail) => `#/inst/${encodeURIComponent(name)}/${tail}`;
 const SURV = "生存服 · 朋友"; // Paper 1.21.4，运行中，默认带两条定时任务
@@ -365,5 +365,28 @@ module.exports = {
     await hittable(t, page, ".px > .k-sbar .k-sbar-save", "保存键");
     await settle(page); // 计数和「放弃修改」的淡入走完再量
     await noBad(t, page, ".px", "打了字以后");
+  },
+
+  "窄屏·内存条：长按看说明、竖着划过都不改数值；点一下、横着拖才改": async t => {
+    const page = await openNarrow(t, instUrl(SURV, "settings/jvm"), { state: { stage4: { active: true } } });
+    await page.waitForSelector(".mg-bar .mg-cell");
+    const now = () => page.getAttribute(".mg-bar", "aria-valuenow");
+    const tip = () => page.evaluate(() => document.querySelector("#tips .k-tip.is-on")?.textContent || "");
+    const at = async f => { const b = await page.locator(".mg-bar").boundingBox(); return { x: b.x + b.width * f, y: b.y + b.height / 2 }; };
+    const was = await now();
+    await touch(t, page, await at(0.9), { hold: 700 });
+    t.ok((await tip()) !== "", "长按弹出说明");
+    t.eq(await now(), was, "长按不改数值");
+    const p = await at(0.9);
+    await touch(t, page, p, { path: [8, 20, 40, 70].map(d => ({ x: p.x, y: p.y - d })) });
+    t.eq(await now(), was, "竖着划过去是滚页面，不改数值");
+    await page.waitForTimeout(400);
+    const q = await at(0.62);
+    await page.touchscreen.tap(q.x, q.y);
+    const tapped = await now();
+    t.ok(tapped !== was, `点一下改到点的地方：${was} → ${tapped}`);
+    const r = await at(0.62), to = await at(0.7);
+    await touch(t, page, r, { path: [0.3, 0.6, 1].map(k => ({ x: r.x + (to.x - r.x) * k, y: r.y })) });
+    t.ok(Number(await now()) > Number(tapped), `横着拖跟着手指走：${tapped} → ${await now()}`);
   },
 };

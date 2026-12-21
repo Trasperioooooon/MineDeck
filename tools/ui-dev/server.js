@@ -713,6 +713,29 @@ function aiMatchURL(p, base) {
   const alt = (p.altUrls || []).find(x => same(base, x.url));
   return alt ? { protocol: alt.protocol || p.protocol, noModels: !!alt.noModels } : { protocol: p.protocol };
 }
+/* 保存、预览 JVM 参数时补回 log4shell 防护（同 inst.completeExtraJVM）：i.forceFlags 是这台老版本该有的那几条，缺的补在后面、
+   重复和写错值的去掉。文件夹里有一份自己改过的日志配置（customLog4jXml）又没引用时不补，note 说明等于没防。 */
+function forceJvm(i, args) {
+  let flags = (i.forceFlags || []).slice(), note = "";
+  if (i.customLog4jXml) flags = flags.filter(f => f !== "-Dlog4j.configurationFile=" + i.customLog4jXml);
+  const want = new Map(flags.map(f => [f.split("=")[0], f]));
+  const kept = new Set(), list = [];
+  for (const a of args) {
+    const k = String(a).split("=")[0];
+    if (want.has(k)) {
+      const wf = want.get(k);
+      if (a !== wf || kept.has(wf)) continue;
+      kept.add(wf);
+    }
+    list.push(a);
+  }
+  for (const f of flags) if (!kept.has(f)) list.push(f);
+  if (i.customLog4jXml && !list.includes("-Dlog4j.configurationFile=" + i.customLog4jXml)) {
+    note = `log4shell 防护：这台 ${i.mc} 的服务器没有套上 Mojang 的日志配置，等于没防。服务器文件夹里已经有一份 ${i.customLog4jXml}，内容和官方的不一样（可能是自己改过的），MineDeck 没有覆盖它，也没有替它补上引用。要用官方的那份，把这个文件改名或挪走以后重开 MineDeck；要用自己的，在「设置 → 启动与内存」里加上 -Dlog4j.configurationFile=${i.customLog4jXml}`;
+  }
+  return { list, note };
+}
+
 function aiSuggested(p) { return [...new Set([p.model, ...(p.models || [])].filter(Boolean))].map(id => ({ id })); }
 function aiView(a, req, state) {
   const auth = req && state ? authOf(state, req) : { local: true, remoteAdmin: false, canManage: true };
@@ -5565,27 +5588,7 @@ function handler(state, ui, portOf) {
             ? (b.xmsMb >= 128 && b.xmsMb <= nextXmx ? +b.xmsMb : Math.min(1024, nextXmx))
             : (i.xmsMb > 0 ? i.xmsMb : Math.min(1024, nextXmx));
           const nextEnc = b.consoleEncoding || i.consoleEncoding || "auto";
-          let nextJvm = (i.extraJvm || []).slice(), note = "";
-          if (Array.isArray(b.extraJvm)) {
-            let flags = (i.forceFlags || []).slice();
-            if (i.customLog4jXml) flags = flags.filter(f => f !== "-Dlog4j.configurationFile=" + i.customLog4jXml);
-            const want = new Map(flags.map(f => [f.split("=")[0], f]));
-            const kept = new Set();
-            nextJvm = [];
-            for (const a of b.extraJvm) {
-              const k = String(a).split("=")[0];
-              if (want.has(k)) {
-                const wf = want.get(k);
-                if (a !== wf || kept.has(wf)) continue;
-                kept.add(wf);
-              }
-              nextJvm.push(a);
-            }
-            for (const f of flags) if (!kept.has(f)) nextJvm.push(f);
-            if (i.customLog4jXml && !nextJvm.includes("-Dlog4j.configurationFile=" + i.customLog4jXml)) {
-              note = `log4shell 防护：这台 ${i.mc} 的服务器没有套上 Mojang 的日志配置，等于没防。服务器文件夹里已经有一份 ${i.customLog4jXml}，内容和官方的不一样（可能是自己改过的），MineDeck 没有覆盖它，也没有替它补上引用。要用官方的那份，把这个文件改名或挪走以后重开 MineDeck；要用自己的，在「设置 → 启动与内存」里加上 -Dlog4j.configurationFile=${i.customLog4jXml}`;
-            }
-          }
+          const { list: nextJvm, note } = Array.isArray(b.extraJvm) ? forceJvm(i, b.extraJvm) : { list: (i.extraJvm || []).slice(), note: "" };
           const launchArgs = [
             `-Xms${nextXms}M`, `-Xmx${nextXmx}M`, "-Dfile.encoding=UTF-8",
             ...(nextEnc !== "gbk" ? ["-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"] : []),
@@ -5596,7 +5599,8 @@ function handler(state, ui, portOf) {
             if (b.xmxMb > 0) { i.xmxMb = nextXmx; i.xmsMb = nextXms; }
             if (b.consoleEncoding) i.consoleEncoding = nextEnc;
           }
-          return ok(res, { xmxMb: nextXmx, xmsMb: nextXms, extraJvm: nextJvm, launchArgs, ...(note ? { note } : {}) });
+          // 一条参数都没有时真后端回的是 null（Go 的空切片，见 inst.go 的 SettingsSaveResult），这里照着来
+          return ok(res, { xmxMb: nextXmx, xmsMb: nextXms, extraJvm: nextJvm.length ? nextJvm : null, launchArgs, ...(note ? { note } : {}) });
         }
         // 启动（同 inst.Manager.Start）：inst 设了 startFail 的，报这句并记成上次启动失败（lastStartError），控制台多一行；
         // 起得来的清掉上次的原因。状态不变（别的用例按「停着」「运行中」的初始状态写的）
@@ -7626,14 +7630,14 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     }
     const nextXms = b.xmxMb > 0 ? (b.xmsMb >= 128 && b.xmsMb <= nextXmx ? +b.xmsMb : Math.min(1024, nextXmx)) : (i.xmsMb || 1024);
     const nextEnc = b.consoleEncoding || i.consoleEncoding || "auto";
+    const { list: nextJvm, note } = Array.isArray(b.extraJvm) ? forceJvm(i, b.extraJvm) : { list: i.extraJvm || [], note: "" };
     if (m === "PUT" && !seg[5]) {
-      if (Array.isArray(b.extraJvm)) i.extraJvm = b.extraJvm.slice();
+      if (Array.isArray(b.extraJvm)) i.extraJvm = nextJvm;
       if (b.xmxMb > 0) { i.xmxMb = nextXmx; i.xmsMb = nextXms; }
       if (b.consoleEncoding) i.consoleEncoding = nextEnc;
     }
-    const nextJvm = Array.isArray(b.extraJvm) ? b.extraJvm : (i.extraJvm || []);
     ok(res, {
-      xmxMb: nextXmx, xmsMb: nextXms, extraJvm: nextJvm,
+      xmxMb: nextXmx, xmsMb: nextXms, extraJvm: nextJvm.length ? nextJvm : null, ...(note ? { note } : {}),
       launchArgs: [`-Xms${nextXms}M`, `-Xmx${nextXmx}M`, "-Dfile.encoding=UTF-8", ...(nextEnc !== "gbk" ? ["-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"] : []), "-XX:-OmitStackTraceInFastThrow", ...nextJvm, "-jar", "server.jar", "nogui"],
     });
     return true;

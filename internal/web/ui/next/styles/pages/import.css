@@ -779,8 +779,12 @@
 
 html[data-narrow] .imp-srcp { height: auto; }
 html[data-narrow] .imp-zone { flex: none; }
-html[data-narrow] .imp-dz { flex: none; min-height: 220px; }
+html[data-narrow] .imp-dz { flex: none; min-height: 220px; grid-template-columns: minmax(0, 1fr); }
 html[data-narrow] .imp-dz-acts { flex-wrap: wrap; justify-content: center; row-gap: var(--sp-8); }
+/* 上传、识别时显示的是原文件名：没有空格的长名字要断行，不然把进度条和取消键一起撑出屏幕 */
+html[data-narrow] .imp-dzc { justify-self: center; min-width: 0; max-width: min(620px, 100%); }
+html[data-narrow] .imp-dzt,
+html[data-narrow] .imp-dzs { max-width: 100%; overflow-wrap: anywhere; }
 html[data-narrow] .imp-upr { width: 100%; }
 html[data-narrow] .imp-upbar { width: auto; flex: 1; min-width: 0; }
 

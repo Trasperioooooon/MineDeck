@@ -10,7 +10,7 @@ import { openModal } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
 import { closeMenu, createSelect } from "../../kit/menu.js";
-import { createSavebar } from "../../kit/savebar.js";
+import { createSavebar, keepEdits } from "../../kit/savebar.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
@@ -919,10 +919,11 @@ export function mount(ctx, shell) {
       attackDeny: [...draft.attackDeny],
       zones: draft.zones.map(z => ({ name: z.name, dim: z.dim, min: z.min, max: z.max })),
     };
+    const sent = structuredClone(draft);
     try {
       view = await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/companion/settings`, payload);
-      draft = makeDraftFromView(view);
-      base = JSON.parse(JSON.stringify(draft));
+      base = makeDraftFromView(view);
+      draft = keepEdits(draft, sent, base);
       paintTopStatus();
       renderPane();
       toast("已保存 AI 伙伴设置");

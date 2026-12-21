@@ -42,7 +42,7 @@ module.exports = {
     await t.until(() => t.mock.state.config.listenLan === false, "远程管理还是关着的");
   },
 
-  "访问密码：保存还没回来时接着打的字不清掉，再点一次保存能存上": async t => {
+  "访问密码：保存还没回来时接着打的字不清掉、不打勾，再点一下保存就存上": async t => {
     const page = await openRemote(t);
     const puts = watchPuts(page);
     let release;
@@ -61,9 +61,32 @@ module.exports = {
     await page.waitForTimeout(300);
     t.eq(await page.inputValue(".sr-in input"), "first-pw-12345-more", "途中接着打的还在框里");
     await t.until(async () => (await saveOff(page)) !== "true", "还能再存");
-    // 第一次存完还要刷新一遍程序信息，这期间点保存不理：点到发出去为止
-    await t.until(async () => { if (puts.length < 2) await page.click('[data-sr-act="save"]'); return puts.length === 2; }, "第二次保存");
+    t.ok(!(await page.$eval('[data-sr-act="save"]', el => el.classList.contains("is-done"))), "框里的还没存，保存键不打勾");
+    await page.click('[data-sr-act="save"]'); // 只点一下：第一次存完还在刷新程序信息时点的也算
+    await t.until(() => puts.length === 2, "第二次保存");
     t.eq(puts[1].lanPassword, "first-pw-12345-more", "存的是后来打的");
     await t.until(async () => (await page.inputValue(".sr-in input")) === "", "这回清空");
+  },
+
+  "访问密码：第一次存完还在刷新程序信息时点保存，等刷新完就存；连点两下不会报「请填写密码」": async t => {
+    const page = await openRemote(t);
+    const puts = watchPuts(page);
+    let release;
+    const gate = new Promise(r => { release = r; });
+    let hold = false;
+    await page.route("**/api/app", async route => { if (hold) await gate; return route.continue(); });
+    hold = true;
+    await page.fill(".sr-in input", "first-pw-12345");
+    await page.click('[data-sr-act="save"]');
+    await t.until(async () => puts.length === 1 && (await page.inputValue(".sr-in input")) === "", "第一次存上了，在刷新程序信息");
+    await page.fill(".sr-in input", "second-pw-67890");
+    await page.click('[data-sr-act="save"]');
+    await page.click('[data-sr-act="save"]');
+    release();
+    await t.until(() => puts.length === 2, "刷新完接着存第二个");
+    t.eq(puts[1].lanPassword, "second-pw-67890", "存的是第二个");
+    await t.until(async () => (await page.inputValue(".sr-in input")) === "", "清空");
+    await page.waitForTimeout(200);
+    t.eq([puts.length, await page.locator(".sr-in.is-bad").count()], [2, 0], "没有多存一次，也没有报错");
   },
 };

@@ -837,8 +837,10 @@ export function mount(ctx, shell) {
     }
   }
 
-  function moveTask(t, g) {
-    if ((t.group || "") === g) return;
+  // 行上的菜单记着的是建行那时的那一份；保存、放弃修改都会把清单换成新的一份，所以按编号去现在的清单里找
+  function moveTask({ id }, g) {
+    const t = state.list.find(x => x.id === id);
+    if (!t || (t.group || "") === g) return;
     state.list = state.list.filter(x => x !== t);
     if (g) t.group = g;
     else delete t.group;
@@ -847,8 +849,8 @@ export function mount(ctx, shell) {
     onDataChanged(t.id);
   }
 
-  function removeTask(t) {
-    state.list = state.list.filter(x => x !== t);
+  function removeTask({ id }) {
+    state.list = state.list.filter(x => x.id !== id);
     onDataChanged();
   }
 
@@ -1000,12 +1002,12 @@ export function mount(ctx, shell) {
     try {
       await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/policies`, payload);
       const fresh = await ctx.api.get(`/api/instances/${encodeURIComponent(inst.name)}/policies`).catch(() => null);
-      if (dirtyCount(sent)) {
-        // 保存途中这一页又改了：发出去的那些算存上了，途中改的留着、仍算没保存，不拿后端那份盖掉
+      if (fresh) {
+        applyServerPolicies(fresh, { keepOrder: true, sent });
+      } else if (dirtyCount(sent)) {
+        // 重新读没读出来，途中又改过：发出去的那些算存上了，途中改的留着、仍算没保存
         state.base = sent;
         onDataChanged();
-      } else if (fresh) {
-        applyServerPolicies(fresh, { keepOrder: true });
       } else {
         commitBase();
         syncList(0, { animate: false });
@@ -1032,23 +1034,64 @@ export function mount(ctx, shell) {
     onDataChanged();
   }
 
-  function applyServerPolicies(data, { keepOrder = false } = {}) {
+  // 后端那份换成这一页的清单。内容一样的接着用原来的编号：行不用重画，正开着的菜单也还认得自己那条
+  function rowsFrom(data) {
+    const ids = new Map();
+    for (const t of state.list) ids.set(fullKey(t), [...(ids.get(fullKey(t)) || []), t.id]);
+    return (Array.isArray(data.schedules) ? data.schedules : []).map(s => {
+      const t = {
+        type: s.type || "command",
+        at: s.every ? "" : (parseHM(s.at) || s.at || ""),
+        every: Number(s.every) || 0,
+        args: s.args || "",
+        group: (s.group || "").trim(),
+      };
+      const same = ids.get(fullKey(t));
+      return { id: same && same.length ? same.shift() : ++seq, ...t };
+    });
+  }
+
+  // 保存途中这一页又加、又删的（now 和发出去的 sent 比），照样加删到后端现在的 rows 上。
+  // 别处这时也做了同样的改动、rows 里已经是改完的样子，就不再重做一遍（再加会加出两条一样的，同一件事跑两次）
+  function replay(now, sent, rows) {
+    const count = list => list.reduce((m, t) => m.set(fullKey(t), (m.get(fullKey(t)) || 0) + 1), new Map());
+    const was = count(sent), cur = count(now), has = count(rows);
+    let out = rows;
+    for (const k of new Set([...was.keys(), ...cur.keys()])) {
+      const mine = (cur.get(k) || 0) - (was.get(k) || 0); // 这一页途中多了几条（负的是少了几条）
+      const theirs = (has.get(k) || 0) - (was.get(k) || 0); // 后端比发出去的多了几条
+      if (mine > 0) {
+        const used = new Set(out.map(t => t.id));
+        const extra = now.filter(t => fullKey(t) === k && !used.has(t.id));
+        out = [...out, ...extra.slice(0, Math.max(0, mine - Math.max(0, theirs)))];
+      } else if (mine < 0) {
+        let drop = Math.max(0, -mine - Math.max(0, -theirs));
+        out = out.filter(t => !(drop > 0 && fullKey(t) === k && drop--));
+      }
+    }
+    return out;
+  }
+
+  // sent：保存时传发出去的那一份。途中这一页又改过的接着摆在后端现在的样子上面，仍算没保存
+  function applyServerPolicies(data, { keepOrder = false, sent = null } = {}) {
+    const mine = { crash: state.crash, auto: state.auto, list: state.list };
     const prevOrder = keepOrder ? [...state.order] : [];
-    const prevShut = keepOrder ? new Set(state.shut) : new Set();
+    const prevShut = keepOrder ? [...state.shut] : [];
     state.crash = !!data.crashRestart;
     state.auto = !!data.autoStart;
-    state.list = (Array.isArray(data.schedules) ? data.schedules : []).map(s => ({
-      id: ++seq,
-      type: s.type || "command",
-      at: s.every ? "" : (parseHM(s.at) || s.at || ""),
-      every: Number(s.every) || 0,
-      args: s.args || "",
-      group: (s.group || "").trim(),
-    }));
-    state.order = prevOrder;
-    state.shut = prevShut;
+    state.list = rowsFrom(data);
+    state.order = [...prevOrder];
+    state.shut = new Set(prevShut);
     fixOrder();
     commitBase();
+    if (sent) {
+      if (mine.crash !== sent.crash) state.crash = mine.crash;
+      if (mine.auto !== sent.auto) state.auto = mine.auto;
+      state.list = replay(mine.list, sent.list, state.list);
+      state.order = [...prevOrder];
+      state.shut = new Set(prevShut);
+      fixOrder();
+    }
     if (crashSw) crashSw.setChecked(state.crash, { silent: true });
     if (autoSw) autoSw.setChecked(state.auto, { silent: true });
     paintAuto();

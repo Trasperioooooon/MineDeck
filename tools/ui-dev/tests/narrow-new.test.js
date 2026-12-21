@@ -2,7 +2,7 @@
 // 每页两种手机都量（checkPage 连滚到底一起量）；向导选玩法、选核心、选版本后一路点「下一步」走到第四步并点
 // 「创建服务器」，每一步都量一遍；四条导入路各走到有内容的步骤量一遍；局域网设备上做不了的看它灰着、点了说得出原因。
 "use strict";
-const { PHONES, openNarrow, audit, checkPage } = require("./narrow");
+const { PHONES, LANDSCAPE, openNarrow, audit, checkPage } = require("./narrow");
 
 const rects = (page, sel) => page.$$eval(sel, els => els.map(el => {
   const r = el.getBoundingClientRect();
@@ -248,5 +248,52 @@ module.exports = {
       const box = document.querySelector("#toasts");
       return !!box && box.textContent.includes("仅支持在本机操作");
     }), "点选文件夹的大块弹出「仅支持在本机操作」");
+  },
+
+  "窄屏·接管本地服：手机横过来开版本下拉，整块在屏幕里、列表能滚到最后一个": async t => {
+    const page = await openNarrow(t, "#/import/adopt", { viewport: LANDSCAPE, state: { headless: true } });
+    await page.waitForSelector("#imp-adopt-path");
+    await page.fill("#imp-adopt-path", "imports/MyServer");
+    await page.tap("#imp-adopt-scan-btn");
+    await page.waitForSelector(".imp-cov");
+    await page.tap("#imp-adopt-edit-core");
+    await page.waitForSelector(".s3-vcb-btn");
+    for (const block of ["center", "end", "start"]) {
+      await page.$eval(".s3-vcb-btn", (el, b) => el.scrollIntoView({ block: b }), block);
+      await page.waitForTimeout(100);
+      await page.$eval(".s3-vcb-btn", el => el.click());
+      await page.waitForSelector(".s3-vdm");
+      const r = await page.$eval(".s3-vdm", el => { const b = el.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom), innerHeight]; });
+      t.ok(r[0] >= 0 && r[1] <= r[2], `输入框滚到 ${block} 时整块在屏幕里：${r}`);
+      const last = page.locator(".s3-vdm .s3-vit").last();
+      await last.scrollIntoViewIfNeeded();
+      const b = await last.boundingBox();
+      t.ok(b.y >= r[0] && b.y + b.height <= r[1] + 1, "滚得到最后一个：" + JSON.stringify(b));
+      await page.$eval(".s3-vcb-btn", el => el.click());
+      await page.waitForSelector(".s3-vdm", { state: "detached" });
+    }
+  },
+
+  "窄屏·上传名字很长又没有空格的包：名字断行，进度条和取消键都在屏幕里、点得到": async t => {
+    for (const [hash, name] of [["#/import/map", "Survival".repeat(10) + "_2026.zip"], ["#/import/modpack", "BetterMinecraft".repeat(5) + "-1.20.1-v41.mrpack"]]) {
+      const page = await openNarrow(t, hash, { local: true });
+      await page.waitForSelector(".imp-dz");
+      let release;
+      const gate = new Promise(r => { release = r; });
+      await page.route("**/upload*", async route => { await gate; return route.abort().catch(() => {}); });
+      t.allowErrors = true; // 扣住的上传最后掐掉，控制台会记一条
+      await page.setInputFiles('input[type="file"]', { name, mimeType: "application/zip", buffer: Buffer.from("PK\x03\x04") });
+      await page.waitForSelector(".imp-upr");
+      await page.waitForTimeout(200);
+      t.eq(await audit(page, { root: ".imp-dz" }), [], "上传中排得下 " + hash);
+      const x = page.locator('.imp-upr [aria-label="取消上传"]');
+      if (await x.count()) {
+        const b = await x.boundingBox();
+        t.ok(b.x >= 0 && b.x + b.width <= 375, "取消键在屏幕里：" + JSON.stringify(b));
+        await x.tap();
+        await page.waitForSelector(".imp-upr", { state: "detached" });
+      }
+      release();
+    }
   },
 };

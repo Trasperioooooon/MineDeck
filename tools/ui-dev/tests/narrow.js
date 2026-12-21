@@ -31,6 +31,17 @@ const fakeKeyboard = ctx => ctx.addInitScript(() => {
   window.__setKb = n => { kb = n; vv.dispatchEvent(new Event("resize")); };
 });
 
+/* 手指：按下 at（{ x, y }），依次挪到 path 里的几处，按住 hold 毫秒再松开。page.touchscreen 只会点一下，长按和拖要自己发。 */
+async function touch(t, page, at, { path = [], hold = 40 } = {}) {
+  const cdp = await t.ctx.newCDPSession(page);
+  const send = (type, p) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: p ? [p] : [] });
+  await send("touchStart", at);
+  for (const p of path) { await page.waitForTimeout(16); await send("touchMove", p); }
+  await page.waitForTimeout(hold);
+  await send("touchEnd");
+  await cdp.detach();
+}
+
 async function openNarrow(t, hash = "#/", { local = false, state = {}, ...o } = {}) {
   await t.state({ local, ...state });
   const page = await t.open(hash, { viewport: PHONES[0], mobile: true, ...o });
@@ -210,4 +221,4 @@ async function checkPage(t, page, title, { root, minTap, ignore = null, scroll =
   await check("滚到底以后", true);
 }
 
-module.exports = { PHONES, SMALL, LANDSCAPE, TABLET, openNarrow, fakeKeyboard, settle, audit, checkPage };
+module.exports = { PHONES, SMALL, LANDSCAPE, TABLET, openNarrow, fakeKeyboard, settle, audit, checkPage, touch };

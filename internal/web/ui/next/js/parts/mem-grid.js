@@ -5,9 +5,10 @@
 // - 既有非 512 MB 整数倍或超上限的值原样显示，不动不算改动；一动则按方向落到 512 MB 档位或落回上限以内。
 
 import { h } from "../core/dom.js";
+import { env } from "../core/env.js";
 import { icon } from "../lib/icons.js";
 import { createStepper } from "../kit/stepper.js";
-import { setTip } from "../kit/tip.js";
+import { PRESS_MS, PRESS_MOVE, hideTip, setTip } from "../kit/tip.js";
 
 export const styles = ["parts/mem-grid.css"];
 
@@ -337,21 +338,36 @@ export function createMemGrid(opts = {}) {
   }
 
   let dragId = null;
+  // 窄屏里的手指：按下时还不知道是点、是拖、是长按看说明，还是想滚页面，先不改数值。
+  // 挪开了才算拖；没挪、很快松手的按点到的地方改；按着不动的只弹说明（见 kit/tip.js）
+  let press = null; // { x, at }
   function onPointerDown(e) {
     if (e.button !== 0) return;
     e.preventDefault();
     dragId = e.pointerId;
-    barEl.classList.add("is-drag");
     try { barEl.setPointerCapture(dragId); } catch { /* 忽略 */ }
     barEl.focus({ preventScroll: true });
+    if (e.pointerType === "touch" && env.isNarrow) {
+      press = { x: e.clientX, at: performance.now() };
+      return;
+    }
+    barEl.classList.add("is-drag");
     applyValue(pointerToMb(e.clientX));
   }
   function onPointerMove(e) {
     if (dragId === null || e.pointerId !== dragId) return;
+    if (press) {
+      if (Math.abs(e.clientX - press.x) <= PRESS_MOVE) return;
+      press = null;
+      hideTip();
+      barEl.classList.add("is-drag");
+    }
     applyValue(pointerToMb(e.clientX));
   }
   function onPointerUp(e) {
     if (dragId === null || e.pointerId !== dragId) return;
+    if (press && e.type === "pointerup" && performance.now() - press.at < PRESS_MS) applyValue(pointerToMb(press.x));
+    press = null;
     barEl.classList.remove("is-drag");
     try { barEl.releasePointerCapture(dragId); } catch { /* 忽略 */ }
     dragId = null;

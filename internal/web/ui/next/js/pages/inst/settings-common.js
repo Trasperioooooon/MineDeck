@@ -571,11 +571,11 @@ export function mount(ctx, shell) {
     const pairs = dirty.map(k => ({ key: k, value: cur[k] }));
     try {
       await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/properties`, { pairs });
-      for (const k of dirty) {
-        base[k] = cur[k];
+      for (const { key: k, value } of pairs) {
+        base[k] = value; // 存上的是发出去的那个值；途中这一项又改了的，仍算没保存
         missing.delete(k);
         const rec = controls.get(k);
-        if (rec && rec.wrapEl) rec.wrapEl.classList.remove("is-mod");
+        if (rec && rec.wrapEl) rec.wrapEl.classList.toggle("is-mod", cur[k] !== base[k]);
       }
       noFile = false;
       if (isLive()) pendingRestart = true;

@@ -277,4 +277,31 @@ module.exports = {
       t.ok((await page.textContent(".fm-list .k-state")).includes("重试"), "出错状态带重试键");
     }
   },
+
+  "窄屏·插件页：版本号很长、没认出来的插件名字就是长文件名，都折行显示全": async t => {
+    const from = "2.6.22+1.20.1-forge-build.4781", to = "2.6.31+1.20.1-forge-build.5102-beta";
+    const file = "some-private-integration-library-for-create-1.20.1-forge-0.5.1.f-all.jar";
+    const page = await openNarrow(t, instUrl(FORGE, "addons"), {
+      state: { stage4: { active: true, addons: { [FORGE]: [
+        { file: "voicechat-forge.jar", name: "Simple Voice Chat", version: from, projectId: "vc", update: { from, to }, missingDeps: ["architectury_api_extended"] },
+        { file, name: file },
+      ] } } },
+    });
+    await page.waitForSelector(".ad-row .ad-tag.is-acc");
+    const cut = await page.$$eval(".ad-tag, .ad-name", els => els.filter(el => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > innerWidth).map(el => el.textContent));
+    t.eq(cut, [], "都显示全");
+    t.eq(await audit(page, { root: ".ad-page" }), [], "排得下");
+  },
+
+  "窄屏·文件页：进几百个文件的文件夹，只有屏幕上那几行淡进来，后面的不会排着队透明好几秒": async t => {
+    const page = await openNarrow(t, instUrl(FORGE, "files"), { state: { files: { lanRead: true, lanWrite: true } } });
+    await page.waitForSelector(row("mods"));
+    const mods = t.mock.state.files.trees[FORGE].find(x => x.n === "mods");
+    for (let n = 0; n < 220; n++) mods.c.push({ n: `extra-${String(n).padStart(3, "0")}.jar`, size: 1000 + n });
+    await page.tap(`${row("mods")} .fm-nm`);
+    await page.waitForSelector(row("extra-150.jar"), { state: "attached" });
+    await page.waitForTimeout(30);
+    const n = await page.$$eval(".fm-list .fm-row", els => els.filter(el => el.getAnimations().length).length);
+    t.ok(n <= 30, `带着动画的行只有屏幕上那几行：${n}`);
+  },
 };

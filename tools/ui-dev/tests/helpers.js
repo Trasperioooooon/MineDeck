@@ -52,7 +52,7 @@ class Case {
     this.ctx = null;
     this.page = null;
     this.errors = []; // 页面报错（没接住的异常和 Promise）和控制台的 error
-    this.allowErrors = false; // 用例本来就要看报错时设 true，跑完不再统一查
+    this.allowErrors = false; // 用例故意摆出 400、500 这类响应时设 true：控制台里的那几条不算；脚本自己抛出来的错照样查
   }
 
   /** 起这条用例自己的仿真后端（open、state 会自动起）。 */
@@ -129,7 +129,8 @@ class Case {
     if (!util.isDeepStrictEqual(got, want)) throw new Error(`${msg}：是 ${util.inspect(got, { depth: 5 })}，应为 ${util.inspect(want, { depth: 5 })}`);
   }
   noErrors() {
-    if (!this.allowErrors && this.errors.length) throw new Error("页面报错：\n" + this.errors.join("\n"));
+    const errs = this.allowErrors ? this.errors.filter(e => !e.startsWith("控制台：")) : this.errors;
+    if (errs.length) throw new Error("页面报错：\n" + errs.join("\n"));
   }
 
   async close() {

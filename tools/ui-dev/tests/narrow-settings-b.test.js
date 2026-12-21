@@ -2,7 +2,7 @@
 // 每页一条「两种手机上排得下」（PHONES 两种都量，checkPage 连滚到底一起量），再加这一页要紧的一两件事走得通。
 // 样式规则在 internal/web/ui/next/styles/pages/settings.css 末尾「窄屏」一段。
 "use strict";
-const { PHONES, openNarrow, audit, checkPage, fakeKeyboard } = require("./narrow");
+const { PHONES, LANDSCAPE, openNarrow, audit, checkPage, fakeKeyboard } = require("./narrow");
 
 // 合法的 1×1 PNG 像素字节（通过后端魔数校验），外观页上传背景图用
 const PNG_1X1 = Buffer.from(
@@ -227,5 +227,28 @@ module.exports = {
     await page.tap('.sab-grp[aria-label="版本与更新"] .k-seg [data-value="latest"]');
     await t.until(async () => (await t.state()).config.updateChannel === "latest", "更新渠道写成 latest");
     t.eq(await audit(page, { root: ".sab" }), [], "换渠道以后");
+  },
+
+  "窄屏·模型列表：手机横过来、弹着键盘时整块都在看得见的地方；打开不抢焦点（不弹键盘）": async t => {
+    const page = await openNarrow(t, "#/settings/ai", { viewport: LANDSCAPE, local: true, state: AI_FULL, setup: fakeKeyboard });
+    await page.waitForSelector('[data-sai="models"]');
+    const where = () => page.$eval(".sai-pop", el => { const b = el.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom)]; });
+    for (const block of ["center", "end"]) {
+      await page.$eval('[data-sai="models"]', (el, b) => el.scrollIntoView({ block: b }), block);
+      await page.waitForTimeout(100);
+      await page.$eval('[data-sai="models"]', el => el.click());
+      await page.waitForSelector(".sai-pop .sai-mo");
+      const r = await where();
+      t.ok(r[0] >= 0 && r[1] <= LANDSCAPE.height, `滚到 ${block} 时整块在屏幕里：${r}`);
+      t.eq(await page.evaluate(() => !!document.activeElement.closest(".sai-pop")), false, "没有自动聚焦搜索框");
+      await page.tap(".sai-qq input");
+      await page.evaluate(() => window.__setKb(170));
+      await page.waitForTimeout(80);
+      const k = await where();
+      t.ok(k[0] >= 0 && k[1] <= LANDSCAPE.height - 170, `弹着键盘时在键盘上面：${k}`);
+      await page.evaluate(() => { document.activeElement.blur(); window.__setKb(0); });
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".sai-pop", { state: "detached" });
+    }
   },
 };
