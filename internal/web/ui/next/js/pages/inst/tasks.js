@@ -215,14 +215,15 @@ export function mount(ctx, shell) {
     }
   }
 
+  const snapshot = () => ({
+    crash: state.crash,
+    auto: state.auto,
+    list: state.list.map(t => ({ ...t })),
+    order: [...state.order],
+    map: new Map(keyedList(state.list)),
+  });
   function commitBase() {
-    state.base = {
-      crash: state.crash,
-      auto: state.auto,
-      list: state.list.map(t => ({ ...t })),
-      order: [...state.order],
-      map: new Map(keyedList(state.list)),
-    };
+    state.base = snapshot();
   }
 
   function draftIds() {
@@ -233,13 +234,13 @@ export function mount(ctx, shell) {
     return out;
   }
 
-  function dirtyCount() {
+  function dirtyCount(base = state.base) {
     if (!loaded) return 0;
     const now = new Map(keyedList(state.list));
-    let n = (state.crash !== state.base.crash ? 1 : 0) + (state.auto !== state.base.auto ? 1 : 0);
-    const all = new Set([...state.base.map.keys(), ...now.keys()]);
+    let n = (state.crash !== base.crash ? 1 : 0) + (state.auto !== base.auto ? 1 : 0);
+    const all = new Set([...base.map.keys(), ...now.keys()]);
     for (const k of all) {
-      if (state.base.map.get(k) !== now.get(k)) n++;
+      if (base.map.get(k) !== now.get(k)) n++;
     }
     return n;
   }
@@ -995,10 +996,15 @@ export function mount(ctx, shell) {
   async function savePolicies() {
     if (!dirtyCount()) return true;
     const payload = buildPatchPayload();
+    const sent = snapshot(); // 点保存那一刻的样子
     try {
       await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/policies`, payload);
       const fresh = await ctx.api.get(`/api/instances/${encodeURIComponent(inst.name)}/policies`).catch(() => null);
-      if (fresh) {
+      if (dirtyCount(sent)) {
+        // 保存途中这一页又改了：发出去的那些算存上了，途中改的留着、仍算没保存，不拿后端那份盖掉
+        state.base = sent;
+        onDataChanged();
+      } else if (fresh) {
         applyServerPolicies(fresh, { keepOrder: true });
       } else {
         commitBase();

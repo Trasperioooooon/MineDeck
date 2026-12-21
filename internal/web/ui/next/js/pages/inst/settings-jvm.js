@@ -1093,28 +1093,32 @@ export async function mount(ctx, shell) {
 
   async function saveAll() {
     const f = dirtyFlags();
+    // 点保存那一刻的值：发出去的、算作存上了的都是它。途中这一页又改了的留着、仍算没保存，不拿回来的结果盖掉
+    const want = { xmx: cur.xmx, args: curArgs(), javaKey: cur.javaKey, build: cur.build };
     const savedNames = [];
     let curStepName = "";
     try {
       if (f.xmx || f.args) {
         curStepName = f.xmx && f.args ? "内存与启动参数" : f.xmx ? "内存分配" : "JVM 参数";
         const body = {};
-        if (f.xmx) body.xmxMb = cur.xmx;
-        if (f.args) body.extraJvm = curArgs();
+        if (f.xmx) body.xmxMb = want.xmx;
+        if (f.args) body.extraJvm = want.args;
         const res = await ctx.api.put(`/api/instances/${encName}/settings`, body);
+        base.xmx = want.xmx;
+        base.args = want.args;
         if (res && typeof res === "object") {
-          if (Number(res.xmxMb) > 0) cur.xmx = Number(res.xmxMb);
-          if (Array.isArray(res.extraJvm)) {
-            cur.args = res.extraJvm.map(t => ({ id: ++seqId, t }));
-            rebuildArgRows();
-          }
+          if (Number(res.xmxMb) > 0) base.xmx = Number(res.xmxMb);
+          if (Array.isArray(res.extraJvm)) base.args = res.extraJvm;
           if (res.note) toast(res.note);
         }
-        base.xmx = cur.xmx;
-        base.args = curArgs();
+        if (cur.xmx === want.xmx) cur.xmx = base.xmx;
+        if (argsEqual(curArgs(), want.args) && !argsEqual(want.args, base.args)) {
+          cur.args = base.args.map(t => ({ id: ++seqId, t }));
+          rebuildArgRows();
+        }
         if (memGrid) {
           memGrid.setValue(cur.xmx, { silent: true });
-          memGrid.setModified(false);
+          memGrid.setModified(cur.xmx !== base.xmx);
         }
         paintArgsUI();
         savedNames.push(curStepName);
@@ -1122,8 +1126,9 @@ export async function mount(ctx, shell) {
 
       if (f.java) {
         curStepName = "Java 版本";
-        const sel = findJava(cur.javaKey);
+        const sel = findJava(want.javaKey);
         if (sel) {
+          let savedKey = want.javaKey;
           const payload = { major: sel.major };
           if (sel.path && !sel.download) payload.path = sel.path;
           const res = await ctx.api.put(`/api/instances/${encName}/java`, payload);
@@ -1140,9 +1145,10 @@ export async function mount(ctx, shell) {
             javasResp = await ctx.api.get("/api/javas");
             javaOptions = buildJavaOptions(inst, javasResp);
             const portableMatch = javaOptions.find(x => x.portable && x.major === sel.major);
-            if (portableMatch) cur.javaKey = portableMatch.key;
+            if (portableMatch) savedKey = portableMatch.key;
           }
-          base.javaKey = cur.javaKey;
+          if (cur.javaKey === want.javaKey) cur.javaKey = savedKey;
+          base.javaKey = savedKey;
           paintJava();
           savedNames.push("Java 版本");
         }
@@ -1150,9 +1156,9 @@ export async function mount(ctx, shell) {
 
       if (f.build) {
         curStepName = "核心构建";
-        const res = await ctx.api.put(`/api/instances/${encName}/build`, { build: cur.build });
+        const res = await ctx.api.put(`/api/instances/${encName}/build`, { build: want.build });
         if (res && res.taskId) await pollTask(res.taskId);
-        base.build = cur.build;
+        base.build = want.build;
         paintBuild();
         savedNames.push("核心构建");
       }
