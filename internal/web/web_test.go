@@ -177,7 +177,7 @@ func TestFontsServedWithETag(t *testing.T) {
 	if rec := get("/fonts/fonts.css", ""); rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/css") {
 		t.Errorf("fonts.css: HTTP %d, Content-Type %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
-	if cc := get("/app.css", "").Header().Get("Cache-Control"); cc != "no-store" {
+	if cc := get("/themes.css", "").Header().Get("Cache-Control"); cc != "no-store" {
 		t.Errorf("页面应保持 no-store，实际 %q", cc)
 	}
 }

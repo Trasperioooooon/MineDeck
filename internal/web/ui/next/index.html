@@ -8,7 +8,7 @@
 <meta name="color-scheme" content="light dark">
 <title>MineDeck</title>
 <script>
-/* 外观要在样式表生效以前落到 <html> 上，首帧才不闪（同旧界面 index.html）。三项偏好存在 localStorage，每台设备各记各的：
+/* 外观要在样式表生效以前落到 <html> 上，首帧才不闪。三项偏好存在 localStorage，每台设备各记各的：
    amh_theme = auto | light | dark（auto 按系统的明暗定）；amh_scheme = 配色方案；amh_accent = 强调色（auto 跟着方案）。
    先看地址里的参数，再看记下的，最后取默认；不认得的值回到默认。方案列表要和 themes.css 一致，internal/themes 的测试会核对。
    这里只做首帧以前非做不可的事，别的都在 js/main.js 里。 */

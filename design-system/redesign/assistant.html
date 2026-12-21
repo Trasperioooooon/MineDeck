@@ -48,7 +48,7 @@ window.EXTRA_ICONS = {
 };
 </script>
 <script src="kit.js"></script>
-<script src="../../internal/web/ui/md.js"></script>
+<script>window.MD_READY = import("../../internal/web/ui/next/js/lib/md.js").then(m => { window.MDMarkdown = m; });</script>
 <link rel="stylesheet" href="kit.css">
 <link rel="stylesheet" href="assistant.css">
 <style>

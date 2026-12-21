@@ -5,7 +5,7 @@ const { start } = require("../server");
 
 const VIEWPORT = { width: 1280, height: 800 }; // 基准窗口（MASTER 第 4.1 节），也是最小窗口
 
-// 宿主注入的窗口函数（测试里模拟，同 tests.js）：调过哪个按顺序记在 window.__host；window.__max 是窗口现在是不是最大化。
+// 宿主注入的窗口函数（测试里模拟）：调过哪个按顺序记在 window.__host；window.__max 是窗口现在是不是最大化。
 // 另外数一下 requestAnimationFrame 套了几层：hostReady 被调时记下当时在第几层回调里（window.__readyDepth）
 function hostStub(dbl) {
   window.__host = [];

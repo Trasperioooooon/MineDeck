@@ -1,6 +1,6 @@
 // MineDeck 前端仿真后端：静态托管 internal/web/ui，并以内存状态仿真 /api/*，不需要 Windows、Java 或 Go 后端。
 // 单独运行：node server.js [端口=27390] [前端目录=../../internal/web/ui]，然后用浏览器打开打印出的地址。
-// tests.js / shoot.js 通过 start() 各自启动一份全新的实例（随机空闲端口），互不干扰。
+// tests/ 里的用例和 narrow-look.js 通过 start() 各自启动一份全新的实例（随机空闲端口），互不干扰。
 // 数据全是假的：只用来看界面、跑交互回归，不代表后端的真实行为。
 "use strict";
 const http = require("http");
@@ -234,11 +234,11 @@ function updateCheck(state) {
     channel: ch, prerelease: pre, currentPrerelease: isPreVer(state.version), ahead: !!rel.tag && cmpVer(state.version, rel.tag) > 0 };
 }
 
-// props-catalog.js 在 Node 中求值，取默认值生成一份「已首启」的 server.properties
+// server.properties 的目录和界面用同一份（next/js/lib/props-catalog.js），取默认值生成一份「已首启」的 server.properties。
+// 它是 ES module、不引用别的文件，这里又要同步地拿到：去掉 export 当普通脚本求值，最后一个表达式就是那张表。
 function catalog(ui) {
-  const ctx = { window: {} };
-  vm.runInNewContext(fs.readFileSync(path.join(ui, "props-catalog.js"), "utf8"), ctx);
-  return ctx.window.PROPS_CATALOG || [];
+  const src = fs.readFileSync(path.join(ui, "next/js/lib/props-catalog.js"), "utf8").replace(/^export /gm, "");
+  return JSON.parse(vm.runInNewContext(src + "\n;JSON.stringify(PROPS_CATALOG)"));
 }
 
 const CORES = [
@@ -2317,7 +2317,7 @@ async function modcartHandler(state, req, res, p, m, u) {
 const VERSIONS = ["26.2", "26.1", "1.21.4", "1.21.3", "1.21.1", "1.21", "1.20.6", "1.20.4", "1.20.2", "1.20.1", "1.19.4", "1.19.2", "1.18.2", "1.17.1", "1.16.5", "1.12.2"];
 const SNAPS = ["26.3-snapshot-2", "26.3-snapshot-1", "26.2-rc1"];
 
-// ---------- 地图导入（仿 internal/worldimport 与 internal/web/worldimport.go，界面在 worldimport.js）----------
+// ---------- 地图导入（仿 internal/worldimport 与 internal/web/worldimport.go，界面在 next/js/pages/import/map.js 和 next/js/pages/inst/world-map.js）----------
 // 来源是按名字装样子的（本机路径的最后一段，或者上传的文件名），不分大小写：
 //   带 bedrock 或以 .mcworld 结尾 → 基岩版；.rar / .7z → 读不了的压缩包；带 schem → 建筑蓝图；带 resource → 资源包；
 //   带 modpack 或以 .mrpack 结尾 → 整合包；带 missing → 找不到这个文件夹（这几种都不能导入，只给原因）；
@@ -4528,7 +4528,7 @@ function handler(state, ui, portOf) {
     // ---- 静态 ----
     // 同 internal/web/server.go 挂 ui 的 http.FileServer（Go 的 net/http/fs.go serveFile）：
     //   文件夹回里面的 index.html；没有 index.html 的文件夹 Go 会列出里面的文件，这里也列（同 dirList 的样子）。
-    //   重定向一律 301、地址是相对的、带上原来的查询串：…/index.html（根上的也算）→ ./；文件夹不带斜杠（/next）→ next/；文件带了斜杠（/app.js/）→ ../app.js。
+    //   重定向一律 301、地址是相对的、带上原来的查询串：…/index.html（根上的也算）→ ./；文件夹不带斜杠（/next）→ next/；文件带了斜杠（/themes.css/）→ ../themes.css。
     //   找不到回 404「404 page not found」。类型表同 staticTypes，没登记的（字体的许可原文 .txt）同 Go 内置的表。
     if (!p.startsWith("/api/") && !p.startsWith("/bg/")) {
       const moved = to => { res.writeHead(301, { Location: to + u.search, "Cache-Control": "no-store" }); return res.end(); };
@@ -5782,16 +5782,10 @@ function backupsOf(i) {
 }
 
 // 启动一份全新的仿真后端。port=0 表示随机空闲端口。返回 { port, url, state, close() }。
-// before(req, res, state)：可选，在仿真接口之前先过一遍，返回 true 表示这个请求它已经答了（界面原型 proto.js 用它加自己的页面和场景接口）。
-function start({ port = 0, ui = UI_DEFAULT, before = null } = {}) {
+function start({ port = 0, ui = UI_DEFAULT } = {}) {
   ui = path.resolve(ui);
   const state = newState(ui);
-  const mock = handler(state, ui, () => server.address().port);
-  const server = http.createServer(async (req, res) => {
-    try { if (before && await before(req, res, state)) return; }
-    catch (e) { res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" }); return res.end(String(e && e.stack || e)); }
-    return mock(req, res);
-  });
+  const server = http.createServer(handler(state, ui, () => server.address().port));
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => {
@@ -7408,7 +7402,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     return true;
   }
 
-  // 7.5 命令接口（新界面连着 ?expand=1 或显式 s4.active 时照 Go 回显 "> cmd" 到 SSE，不干扰旧 tests.js）
+  // 7.5 命令接口（新界面连着 ?expand=1 或显式 s4.active 时照 Go 回显 "> cmd" 到 SSE）
   if (sub === "command" && m === "POST" && (s4.active || (stage4ConsoleSubSet(state, name, false)?.size || 0) > 0)) {
     const b = await readBody(req);
     const cmd = String(b.cmd || "").trim();
@@ -7565,7 +7559,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     }
   }
 
-  // 8. 仅当测试显式开启 stage4.active 时生效的有状态增强（不影响旧 tests.js）
+  // 8. 仅当测试显式开启 stage4.active 时生效的有状态增强
   if (!s4.active) return false;
 
   if (sub === "players" && !seg[5] && m === "GET") {
@@ -9498,7 +9492,7 @@ function fmMultipart(buf, contentType) {
 }
 // ==================== 文件管理结束 ====================
 
-module.exports = { start, newState, UI_DEFAULT, MOD_CATALOG, PLUGIN_CATALOG };
+module.exports = { start };
 
 if (require.main === module) {
   const port = +(process.argv[2] || PORT_DEFAULT);

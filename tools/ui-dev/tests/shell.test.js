@@ -99,7 +99,7 @@ module.exports = {
     await page.evaluate(() => { window.__max = true; dispatchEvent(new Event("resize")); });
     await t.until(() => page.$eval("#titlebar .tb-max", b => b.getAttribute("aria-label") === "还原"), "最大化键换成「还原」");
 
-    // 读到配置以后把 --bg 报给后端（旧界面报的是 --chrome）
+    // 读到配置以后把 --bg 报给后端
     const bg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim().toLowerCase());
     await t.until(() => t.mock.state.config.chromeColor === bg, () => `上报的窗口底色应为 ${bg}，实际是 ${t.mock.state.config.chromeColor}`);
   },

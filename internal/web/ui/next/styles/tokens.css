@@ -5,7 +5,7 @@
    - 派生色同时接进了对比度测试（internal/themes），测试从这里读混法，改了这里测试跟着算。 */
 
 :root {
-  /* 字体栈：同旧界面 app.css（字体文件在 ui/fonts/，由 index.html 挂 fonts.css） */
+  /* 字体栈（字体文件在 ui/fonts/，由 index.html 挂 fonts.css） */
   --font: "MD Geist", "MD Noto Sans SC", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
   --mono: "MD Geist Mono", "MD Noto Sans SC", "Cascadia Mono", Consolas, "Microsoft YaHei UI", "SF Mono", Menlo, monospace;
 
@@ -118,7 +118,7 @@
   --z-block: 70;
   --z-tip: 1000;
 
-  /* 不随方案变的固定色：窗口关闭键悬停时的系统红和上面的叉（同旧界面、同 Windows 11） */
+  /* 不随方案变的固定色：窗口关闭键悬停时的系统红和上面的叉（同 Windows 11） */
   --win-close: #c42b1c;
   --on-win-close: #ffffff;
 

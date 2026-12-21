@@ -2,7 +2,7 @@
 // 外壳和共用件用这里的 api；页面只用路由交给它的 ctx.api（router.js 用 bindApi 绑在这一页上）。
 // 要动界面的地方（回了 401 要弹登录框、离开以后才失败的保存要报出来）只调 main.js 经 configure 交进来的回调，这里不引用外面任何一层。
 
-const TOKEN_KEY = "amh_token"; // 和旧界面共用：同一个来源，换着打开 / 和 /next/ 不用重新拿令牌
+const TOKEN_KEY = "amh_token"; // 根地址的跳转页（ui/index.html）也往这里存
 let memToken = ""; // localStorage 存不下、读不出时用这一份（只有这一页能用）
 
 /** 写令牌（空串是清掉）。令牌只经这里写，别处不自己碰 amh_token；局域网的登录框登录以后也用它。 */
@@ -23,7 +23,7 @@ const token = () => {
 // 本机窗口打开时地址里带着这次启动的令牌（?token=）：记下来，再从地址里拿掉，免得被人看见、被书签带走。
 // 模块一加载就做，在第一个请求之前；用 replaceState，不多一条历史；路径和 # 后面的地址不动，别的查询参数（?theme= 这类）留着，
 // 只剩它一个时不留孤零零的 ?。?token= 只收长得像本机令牌的（32 或 64 位十六进制，同后端 isValidLocalTokenHex；
-// 同根地址 index.html 和旧界面 app.js）：别的站点引过来的乱值不存，照样从地址里拿掉；已经有令牌时不覆盖。
+// 同根地址 ui/index.html）：别的站点引过来的乱值不存，照样从地址里拿掉；已经有令牌时不覆盖。
 const LOCAL_TOKEN_RE = /^[0-9a-f]{32}(?:[0-9a-f]{32})?$/i;
 (function takeToken() {
   let changed = false;
@@ -187,7 +187,7 @@ async function request(method, path, { body, headers, signal, keepalive, full } 
       headers: hdr,
       body: body === undefined ? undefined : form ? body : JSON.stringify(body),
       signal,
-      keepalive: !!keepalive, // 页面关掉时还要送到的（同旧界面工具箱草稿的 pagehide）
+      keepalive: !!keepalive, // 页面关掉时还要送到的（工具箱的草稿）
     });
   } catch (e) {
     if (isAbort(e)) throw e;

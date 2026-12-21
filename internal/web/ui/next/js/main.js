@@ -146,7 +146,7 @@ function startApp() {
       { from: "/inst/:name/music", to: p => `/inst/${encodeURIComponent(p.name)}/ext/music` },
       { from: "/inst/:name/mods", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
       { from: "/inst/:name/plugins", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
-      // 旧界面 beta.3 以前的标签编号（旧界面 app.js 的 DETAIL_OLD_TABS 也认）：根地址宽屏分流过来的老书签落到 addons
+      // 旧界面 beta.3 以前的标签编号：老书签落到 addons
       { from: "/inst/:name/res", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
       { from: "/inst/:name/cart", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
       // ---- 阶段 4 结束 ----

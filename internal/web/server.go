@@ -534,7 +534,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 // writeErr 报错：error 是完整原文。报错链上有错误另给了一句给人看的话（Hint()，例如 AI 服务商的「Key 不对或已失效」）时，
-// 放进 hint：原文带着状态码和服务商的英文原话，界面的报错正文整句接不上，就接这一句（app.js 的 errSummary），原文照旧进「详情」。
+// 放进 hint：原文带着状态码和服务商的英文原话，界面的报错正文整句接不上，就接这一句（next/js/kit/toast.js 的 errSummary），原文照旧进「详情」。
 // 报错链上有错误另带了几项（ErrorFields()，比如穿透平台账户「平台上已经有了」的 alreadyOnPlatform）时一并合进来，
 // 界面靠它们分辨该怎么说；ok、error、hint 三项不被它盖掉。没有这几项的错误，响应和以前一字不差。
 func writeErr(w http.ResponseWriter, code int, err error) {

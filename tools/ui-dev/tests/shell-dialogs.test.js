@@ -1,9 +1,5 @@
 // 外壳弹窗、关窗确认、局域网 401 登录框、标题栏关闭拦截、防拖放另开小窗与仿真后端补齐测试
 "use strict";
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const { start } = require("../server");
 
 const ready = page => page.waitForSelector("#pages > .pg", { state: "attached" });
 
@@ -510,19 +506,7 @@ module.exports = {
     t.ok(Date.parse(list3[3].lastStartedAt) > Date.parse(prevProxy), "/__mock/state 切为 starting 应更新 lastStartedAt");
 
     // 验证静态托管对 .jpg 返回 image/jpeg
-    const tmpUi = fs.mkdtempSync(path.join(os.tmpdir(), "md-jpg-test-"));
-    try {
-      fs.writeFileSync(path.join(tmpUi, "props-catalog.js"), "window.PROPS_CATALOG = [];");
-      fs.writeFileSync(path.join(tmpUi, "demo.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
-      const m = await start({ ui: tmpUi });
-      try {
-        const r = await fetch(m.url + "demo.jpg");
-        t.eq([r.status, r.headers.get("content-type")], [200, "image/jpeg"], ".jpg 应返回 image/jpeg");
-      } finally {
-        await m.close();
-      }
-    } finally {
-      fs.rmSync(tmpUi, { recursive: true, force: true });
-    }
+    const jpg = await fetch(t.url("/next/img/donate/99.jpg"));
+    t.eq([jpg.status, jpg.headers.get("content-type")], [200, "image/jpeg"], ".jpg 应返回 image/jpeg");
   },
 };
