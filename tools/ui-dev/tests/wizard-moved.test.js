@@ -1029,7 +1029,7 @@ module.exports = {
     await page.waitForSelector(".hm-lc");
     const firstCard = page.locator(".hm-lc").first();
     const cardName = await firstCard.getAttribute("data-inst");
-    await firstCard.locator('button[aria-label="更多操作"]').click();
+    await firstCard.locator(".hm-more").click();
     await page.waitForSelector("#menus .k-menu-it");
     t.eq(await page.evaluate(() => location.hash), "#/", "点更多操作弹出菜单且停在首页");
     await page.keyboard.press("Escape");
@@ -1727,7 +1727,7 @@ module.exports = {
     });
     const page = await t.open("#/");
     await page.waitForSelector(`.hm-lc[data-inst="${PACK}"]`);
-    await page.click(`.hm-lc[data-inst="${PACK}"] button[aria-label="更多操作"]`);
+    await page.click(`.hm-lc[data-inst="${PACK}"] .hm-more`);
     await page.click('#menus .k-menu-it:has-text("删除")');
     await page.waitForSelector("#dialogs .k-dlg");
     await page.fill("#dialogs .k-field-in", PACK);

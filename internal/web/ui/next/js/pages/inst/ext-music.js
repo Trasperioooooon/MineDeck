@@ -71,6 +71,9 @@ export function mount(ctx, shell) {
   const scrolls = [];
   const destroyables = [];
 
+  // 这台电脑只能录整机（Windows 10）：不列程序，也不发单程序采集
+  const systemOnly = () => !!(view && view.capability && view.capability.mode === "system");
+
   function stopPolling() {
     if (stopLivePoll) {
       stopLivePoll();
@@ -482,7 +485,12 @@ export function mount(ctx, shell) {
       value: mode,
       disabled: !!live,
       options: [
-        { value: "process", label: "单程序采集" },
+        {
+          value: "process",
+          label: "单程序采集",
+          disabled: systemOnly(),
+          reason: systemOnly() ? `当前系统（${view.capability.os || "Windows 10"}）仅支持整机录音，单程序采集需要 Windows 11` : "",
+        },
         { value: "system", label: "整机录音" },
       ],
       onChange: v => ctx.run(() => {
@@ -844,6 +852,7 @@ export function mount(ctx, shell) {
       excludeDraft = "";
       excludeBase = "";
     }
+    if (systemOnly()) mode = "system";
     if (view.broadcast && view.broadcast.mode) mode = view.broadcast.mode;
     await refreshSources();
     if (loaded) renderPage();

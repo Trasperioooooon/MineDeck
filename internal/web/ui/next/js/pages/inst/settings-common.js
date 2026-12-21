@@ -26,6 +26,10 @@ import { defOf, gameruleOf, GROUPS, modeOf, optsOf, PROPS_CATALOG, verGte } from
 export const styles = ["pages/inst-settings.css"];
 
 let pendingFocusKey = "";
+
+// 运行中拨过的游戏规则：服务器名 → { 键: { val 拨成什么, disk 拨的时候存档里是什么 } }。
+// 存档几分钟才落一次盘，离开这一页再回来时读到的还是旧值，在它变之前按拨的显示；停服就清掉。
+const liveRules = new Map();
 /** 供「启动与内存」点击端口跳转后聚焦指定属性（如 server-port）。 */
 export function requestPropFocus(key) {
   pendingFocusKey = String(key || "");
@@ -211,6 +215,7 @@ export function mount(ctx, shell) {
   let palPop = null;
   const controls = new Map();
   const grControls = new Map();
+  let diskRules = {}; // 存档里的游戏规则，世界还没生成时是空的
   const destroyables = [];
 
   const isRunningOrStarting = () => !!inst && inst.status !== "stopped";
@@ -620,6 +625,9 @@ export function mount(ctx, shell) {
           await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/command`, {
             cmd: `gamerule ${ruleName} ${nextVal}`,
           });
+          const mine = liveRules.get(inst.name) || {};
+          mine[p.key] = { val: nextVal, disk: diskRules[p.key] ?? "" };
+          liveRules.set(inst.name, mine);
         } catch (e) {
           grVals[p.key] = prevVal;
           sw.setChecked(prevVal === "true", { silent: true });
@@ -1006,6 +1014,16 @@ export function mount(ctx, shell) {
     if (node) ctx.el.replaceChildren(h("div", { class: "st-state" }, node));
   }
 
+  // 一条游戏规则现在是开是关：刚拨过、存档还没落盘的按拨的算；否则看存档；世界还没生成时看 server.properties，建世界时用的就是它
+  function ruleNow(key, pairMap, defVal) {
+    const mine = liveRules.get(inst.name);
+    if (mine && mine[key]) {
+      if ((diskRules[key] ?? "") === mine[key].disk) return mine[key].val;
+      delete mine[key]; // 存档变了，改认存档的
+    }
+    return String(diskRules[key] ?? pairMap.get(key) ?? defVal);
+  }
+
   async function load() {
     renderLoading();
     try {
@@ -1014,6 +1032,8 @@ export function mount(ctx, shell) {
       const pairs = Array.isArray(data.pairs) ? data.pairs : [];
       const pairMap = new Map(pairs.map(kv => [kv.key, kv.value ?? ""]));
       noFile = pairs.length === 0;
+      diskRules = data.gamerules || {};
+      if (!isLive()) liveRules.delete(inst.name);
 
       items = [];
       itemMap = new Map();
@@ -1031,7 +1051,7 @@ export function mount(ctx, shell) {
         itemMap.set(p.key, p);
         const defVal = defOf(p, mc);
         if (mode === "gamerule") {
-          grVals[p.key] = (data.gamerules && data.gamerules[p.key] != null) ? String(data.gamerules[p.key]) : defVal;
+          grVals[p.key] = ruleNow(p.key, pairMap, defVal);
         } else if (pairMap.has(p.key)) {
           base[p.key] = pairMap.get(p.key);
           cur[p.key] = pairMap.get(p.key);
@@ -1060,6 +1080,7 @@ export function mount(ctx, shell) {
       if (prevStatus !== (inst && inst.status)) {
         if (!isLive()) pendingRestart = false;
         const liveNow = isLive();
+        if (!liveNow) liveRules.delete(inst.name);
         for (const rec of grControls.values()) {
           rec.sw.setDisabled(!liveNow, liveNow ? "" : "游戏规则：服务器运行后可切换");
           rec.sw.setTip(tipOf(rec.p));

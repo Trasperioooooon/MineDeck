@@ -1,6 +1,6 @@
 // 从旧界面 tests.js 挪过来的回归用例（第二批：工具箱、全局设置、AI 助手抽屉、外链与无障碍）。
 // 重点盯会丢改动、跨窗口互相覆盖、越权操作、发错请求体、看不到报错的行为；
-// 新界面存在真实缺陷、按预期断言过不了的条目已挪出至 app-moved.todo.js。
+// 挪的时候查出新界面自己的一些毛病，修好以后用例也并在这里（2026-12-21）。
 "use strict";
 
 const MR = "#/toolbox/mrpack";
@@ -1049,5 +1049,43 @@ Object.assign(module.exports, {
     await page.waitForSelector(".stn-row[data-t]");
     r = await rowText("t1");
     t.ok(r.includes("cn-sz-bgp-1.openfrp.top:23456") && !r.includes("连接中"), "连上以后应照常显示地址：" + r);
+  },
+
+  "无障碍：首页大卡上的收藏/更多操作/启动/停止/控制台名字带服务器名，整页没有指向不同对象的重名控件": async t => {
+    const page = await t.open("#/");
+    await page.waitForSelector(".hm-lc");
+    const cdp = await t.ctx.newCDPSession(page);
+    // 1. 整页 AX 巡检：没有无名控件、没有指向不同对象的重名控件
+    const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+    await cdp.detach();
+    const AX_CTRL = new Set(["button", "link", "textbox", "searchbox", "combobox", "spinbutton", "checkbox", "switch", "slider"]);
+    const seen = new Map(), out = [];
+    for (const n of nodes) {
+      if (n.ignored || !n.role) continue;
+      const role = n.role.value;
+      if (!AX_CTRL.has(role)) continue;
+      const name = ((n.name && n.name.value) || "").trim();
+      const prop = (n.properties || []).find(p => p.name === "url");
+      const url = prop && prop.value ? prop.value.value || "" : "";
+      if (!name) { out.push("没有名字的 " + role); continue; }
+      const k = role + "「" + name + "」";
+      const urls = seen.get(k) || [];
+      urls.push(url);
+      seen.set(k, urls);
+    }
+    for (const [k, urls] of seen) if (urls.length > 1 && !(k.startsWith("link") && urls.every(u => u && u === urls[0]))) out.push(k + "×" + urls.length);
+    t.eq(out, [], "首页不应有无名或重名控件：" + out.join("、"));
+    // 2. 每张大卡的按钮名字都带服务器名
+    const cards = await page.$$eval(".hm-lc", els => els.map(el => el.dataset.inst));
+    t.ok(cards.length >= 2, "默认数据应有多张大卡：" + JSON.stringify(cards));
+    for (const name of cards) {
+      const card = page.locator(`.hm-lc[data-inst="${name}"]`);
+      const labels = await card.locator("button, a").evaluateAll(bs => bs.map(b => b.getAttribute("aria-label") || b.textContent.trim()));
+      for (const lb of labels) {
+        if (["收藏", "取消收藏", "更多操作", "启动", "停止", "控制台"].includes(lb)) {
+          t.ok(false, `大卡「${name}」上有不带服务器名的按钮「${lb}」：${JSON.stringify(labels)}`);
+        }
+      }
+    }
   },
 });
