@@ -303,6 +303,20 @@ module.exports = {
       await page.waitForTimeout(150);
       t.eq(sent.length, 1, "清单空着时来回换不再发清空");
     }
+    // 点了「原版」马上又点回「模组」：清单还没读回来，前一次不算数，不清
+    await put("fabric");
+    const page = await t.open("#/new"), sent = clears(page);
+    await page.waitForSelector(".s3-vrow.is-on");
+    await pick(page, "mod");
+    let release = null;
+    await page.route("**/api/modcart", async route => { await new Promise(r => { release = r; }); await route.continue(); });
+    await page.click('.s3-play[data-play="vanilla"]');
+    await t.until(() => !!release, "正在读清单");
+    await page.click('.s3-play[data-play="mod"]');
+    await page.waitForSelector('[data-core-pick="fabric"]');
+    release();
+    await page.waitForTimeout(400);
+    t.eq(sent.length, 0, "很快换回来的不清");
   },
 
   "新建向导草稿清单边界：回头换原版不记不装、空清单不发记号、读清单偶发失败仍记目标、记号失败照常建服并安装": async t => {

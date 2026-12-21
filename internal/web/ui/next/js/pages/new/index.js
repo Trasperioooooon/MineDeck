@@ -370,10 +370,10 @@ export function mount(ctx) {
   function clearDraftCart(noun) {
     const seq = ++cartClearSeq;
     st.cartSummary = { count: 0, localCount: 0, total: 0, items: [], local: [] };
-    const p = (cartClearPromise || Promise.resolve()).then(() => clearUnfitDraft(ctx.api, noun))
+    const p = (cartClearPromise || Promise.resolve()).then(() => clearUnfitDraft(ctx.api, noun, () => seq === cartClearSeq))
       .catch(e => { if (!isLeft(e)) { /* 忽略清理偶发异常 */ } })
       .finally(() => {
-        if (cartClearSeq === seq && cartClearPromise === p) cartClearPromise = null;
+        if (cartClearPromise === p) cartClearPromise = null;
       });
     cartClearPromise = p;
     return p;
@@ -399,6 +399,8 @@ export function mount(ctx) {
         if (prevFamily && prevFamily !== nextFamily) {
           // 切换插件系与模组系，或切回原版时清理对不上的草稿待装清单
           clearDraftCart(nextFamily);
+        } else if (prevFamily !== nextFamily) {
+          cartClearSeq++; // 从原版换过来：还没清完的那次不算了
         }
         st.lastAddonFamily = nextFamily;
         syncNav();

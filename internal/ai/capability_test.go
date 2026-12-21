@@ -124,6 +124,23 @@ func TestProbeClearsStaleUnsupported(t *testing.T) {
 	}
 }
 
+// 「这个模型不认 reasoning_content」也是旧配置试出来的：换了 Key 就重新试，只改思考档不清。
+func TestNewKeyForgetsNoEcho(t *testing.T) {
+	s := NewService(Options{Dir: t.TempDir(), HTTP: (&noDial{}).client(), Keys: &memKeys{m: map[string]string{}}})
+	if err := s.SetProvider(ProviderPatch{Preset: strp(CustomID), BaseURL: strp("https://example.invalid/v1"), Model: strp("m"), Key: strp("旧的")}); err != nil {
+		t.Fatal(err)
+	}
+	dropped := func() bool { st, key := s.current(); return s.config(st, key, true).DropReasoning }
+	st, key := s.current()
+	s.config(st, key, true).OnDropReasoning()
+	if err := s.SetProvider(ProviderPatch{Effort: strp("low")}); err != nil || !dropped() {
+		t.Fatalf("只改思考档不用重新试：%v", err)
+	}
+	if err := s.SetProvider(ProviderPatch{Key: strp("新的")}); err != nil || dropped() {
+		t.Fatalf("换了 Key 应重新试：%v", err)
+	}
+}
+
 func TestExplicitToolsUnsupported(t *testing.T) {
 	for _, msg := range []string{"does not support tools", "Tools are not supported", "unsupported parameter: 'tools'", "模型不支持工具调用", "function calling is not supported"} {
 		if !ToolsUnsupported(fmt.Errorf("服务商：%w", &APIError{Status: 400, Message: msg})) {

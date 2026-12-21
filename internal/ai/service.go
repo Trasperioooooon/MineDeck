@@ -788,6 +788,9 @@ func (s *Service) commitLocked(st Settings, newKey *string) error {
 	if st.target().scope() != s.st.target().scope() || newKey != nil || st.Echo != s.st.Echo || st.Auth != s.st.Auth {
 		st.ToolCapability, st.ToolScope = ToolsUnknown, ""
 		st.toolRevision++
+		s.echoMu.Lock()
+		s.noEcho = nil // 不认 reasoning_content 也是旧配置试出来的，换了就重新试
+		s.echoMu.Unlock()
 	}
 	if newKey == nil {
 		if err := s.save(st); err != nil {
