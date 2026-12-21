@@ -231,6 +231,7 @@ func newFixture(t *testing.T) *fixture {
 	f.as = New(Options{Ops: f.reg, AI: svc, Dir: filepath.Join(f.dir, "sessions"),
 		Redact: &Redactor{Base: base, Home: `C:\Users\alice`, User: winUser, Computer: "DESKTOP-ALICE7", IPs: []string{lanIP},
 			Secrets: func() []string { return []string{aiSecret} }}})
+	f.reg.Register(DiagnosticPackOp(f.reg, f.as.redact))
 	t.Cleanup(f.idle) // 测试结束前等后台的回复跑完（先于临时目录的清理执行）
 	return f
 }

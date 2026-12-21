@@ -22,7 +22,7 @@ import (
 
 func TestVerificationPermissions(t *testing.T) {
 	reg, _ := newCatalog(t)
-	for _, name := range []string{"task.wait", "instance.verify"} {
+	for _, name := range []string{"task.wait", "instance.verify", "instance.diag.pack"} {
 		for _, c := range []ops.Caller{bot, {Source: ops.SrcAssistant}, {Source: ops.SrcMCP, Local: true}} {
 			if !slices.ContainsFunc(assistant.ToolOps(reg, c), func(op *ops.Op) bool {
 				return op.Name == name && op.Level == ops.Read

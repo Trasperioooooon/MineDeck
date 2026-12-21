@@ -823,6 +823,9 @@ func FormatResult(red *Redactor, v any) string {
 		}
 		body = body[:cut] + fmt.Sprintf("\n……（已截断：结果共 %d KB，只给出前 64 KB。需要后面的内容请缩小范围再查）", (len(body)+1023)/1024)
 	}
+	// 日志或配置中的同名标记不能提前结束数据段。
+	body = strings.ReplaceAll(body, dataBegin, "〔数据开始〕")
+	body = strings.ReplaceAll(body, dataEnd, "〔数据结束〕")
 	return dataBegin + "\n" + body + "\n" + dataEnd
 }
 
@@ -993,11 +996,11 @@ func (s *Service) Context(ctx context.Context, who ops.Caller, id string) (*Prev
 	if inst == "" {
 		return nil, ops.Errorf(400, "这个会话没有关联服务器")
 	}
-	text, err := s.pack(ctx, caller, inst)
+	out, err := s.reg.Do(ctx, caller, packOp, ops.ArgsOf(map[string]string{"inst": inst}))
 	if err != nil {
 		return nil, err
 	}
-	text = s.redact.Text(text)
+	text := s.content(out)
 	sess.mu.Lock()
 	sess.attach = &attachment{text: text, created: s.now()}
 	sess.mu.Unlock()
