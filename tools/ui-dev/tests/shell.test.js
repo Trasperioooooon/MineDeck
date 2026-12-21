@@ -168,8 +168,11 @@ module.exports = {
     const stored = page => page.evaluate(() => localStorage.getItem("amh_token"));
     for (const o of [{}, { viewport: { width: 390, height: 844 }, mobile: true }]) {
       const who = o.mobile ? "手机" : "电脑";
-      let page = await t.open("#/settings/about", { path: "/", query: `?token=${TOK64}&x=1`, token: null, ...o });
+      const refs = [];
+      let page = await t.open("#/settings/about", { path: "/", query: `?token=${TOK64}&x=1`, token: null, ...o,
+        setup: ctx => ctx.on("request", r => { refs.push(r.headers().referer || ""); }) });
       await toNext(page);
+      t.eq([await page.evaluate(() => document.referrer), refs.filter(x => x.includes("token"))], ["", []], who + "：来路里也不带令牌");
       t.eq([await stored(page), new URL(page.url()).search, new URL(page.url()).hash], [TOK64, "", "#/settings/about"], who + "：第一次收下，地址里不带令牌和别的参数");
 
       page = await t.open("#/", { path: "/", query: `?token=${TOK32}`, ...o });

@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<!-- 地址里可能带着 ?token=：从这一页发出的请求（图标、跳去 /next/）都不带来路，免得令牌再进一次访问日志、留在新页的 document.referrer 里 -->
+<meta name="referrer" content="no-referrer">
 <title>MineDeck</title>
 <link rel="icon" type="image/png" sizes="16x16" href="img/logo-16.png">
 <link rel="icon" type="image/png" sizes="32x32" href="img/logo-32.png">
