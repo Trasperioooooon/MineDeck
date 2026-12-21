@@ -471,7 +471,7 @@ export function mount(ctx) {
     const cp = h("div", { class: "in-cp" });
     const body = h("div", { class: "in-body" }, snav, cp);
     page.replaceChildren(head, body);
-    navSlider = createSlider(snav, { itemSelector: ".in-tab.is-on", axis: "y", narrowAxis: "x" });
+    navSlider = createSlider(snav, { itemSelector: ".in-tab.is-on", axis: "y", narrowAxis: "x", narrowFollow: ".in-sub.is-on" });
     shellNodes = { head, snav, cp };
     return shellNodes;
   }

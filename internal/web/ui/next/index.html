@@ -2,9 +2,9 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<!-- viewport-fit=cover：手机上页面铺到刘海和底部手势条下面，留白由样式里的 env(safe-area-inset-*) 自己算；
-     interactive-widget=resizes-content：安卓上软键盘弹出时把页面压矮，贴底的键才不会被盖住（iOS 不认这一条，见 js/shell/scale.js） -->
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<!-- viewport-fit=cover：手机上页面铺到刘海和底部手势条下面，留白由样式里的 env(safe-area-inset-*) 自己算。
+     不写 interactive-widget=resizes-content：那会在宽屏的安卓平板上让软键盘把页面压矮、整页跟着缩小；键盘让位由 js/shell/scale.js 管 -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>MineDeck</title>
 <script>

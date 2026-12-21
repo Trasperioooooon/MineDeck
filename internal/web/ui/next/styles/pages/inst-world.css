@@ -672,6 +672,8 @@ html[data-narrow] .wd-pa:empty { display: none; }
 html[data-narrow] .wd-flow { flex: none; }
 html[data-narrow] .wd-cov { height: auto; }
 html[data-narrow] .wd-rel { flex-wrap: wrap; height: auto; row-gap: var(--sp-4); padding: var(--sp-8) var(--sp-14); }
+html[data-narrow] .wd-facts dd,
+html[data-narrow] .wd-facts dd > * { min-width: 0; overflow-wrap: anywhere; }
 html[data-narrow] .wd-scols { flex: none; grid-template-columns: minmax(0, 1fr); }
 html[data-narrow] .wd-set-row { flex-wrap: wrap; row-gap: var(--sp-4); }
 html[data-narrow] .wd-strip { flex-wrap: wrap; height: auto; gap: var(--sp-8) var(--sp-14); padding: var(--sp-8) var(--sp-14); }

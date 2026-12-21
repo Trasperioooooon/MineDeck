@@ -4,7 +4,8 @@
 // 坐标除以 zoomK() 换算回逻辑设计像素，整页等比缩放（document.documentElement.style.zoom）下位置仍准确。
 // 窄屏（env.isNarrow）里手指没有悬停，换两个办法看同一份说明，各页不用另做：
 //   - 长按 0.45 秒：任何带 data-tip 的东西都弹，松手以后这一下不算点击；
-//   - 点一下：点了本来就没有动作的（名字旁的说明字、灰着的键和菜单项）直接弹。
+//   - 点一下：点了本来就没有动作的（名字旁的说明字、灰着的键和菜单项）直接弹。写成按键、其实点了什么也不做的，加 data-tip-tap。
+// 能打字的地方不管：长按留给系统的选字和粘贴。
 // 弹出来的停在那里，再碰别处、滚动时收起。灰着的键里「条件没满足」那种由 kit/hold.js 弹，这里不重复。
 
 import { viewH, viewW, zoomK } from "../core/dom.js";
@@ -17,8 +18,11 @@ const GAP = 8;
 const PAD = 8;
 const PRESS_MS = 450; // 长按多久弹
 const PRESS_MOVE = 10; // 手指挪出这么多就不算按着（在滚动）
+const EAT_MS = 400; // 长按弹过说明以后，松手跟着来的点击在这么久以内都不算
 
 const ACTIONABLE = 'button, a[href], input, textarea, select, summary, label, [role="button"], [role="switch"], [role="tab"], [role="radio"], [role="checkbox"], [role="menuitem"], [role="option"], [role="slider"], [contenteditable="true"]';
+
+const EDITABLE = 'input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, [contenteditable="true"]';
 
 let tipNode = null;
 let curEl = null;
@@ -166,7 +170,8 @@ export function installTip(root = document) {
     endPress();
     eatClick = false;
     if (e.pointerType !== "touch" || !e.isPrimary || !env.isNarrow) return;
-    const el = e.target instanceof Element ? e.target.closest("[data-tip]") : null;
+    const hit = e.target instanceof Element ? e.target : null;
+    const el = hit && !hit.closest(EDITABLE) ? hit.closest("[data-tip]") : null;
     if (!el || !el.dataset.tip) return;
     press = { el, x: e.clientX, y: e.clientY, shown: false };
     pressTimer = setTimeout(() => {
@@ -181,13 +186,15 @@ export function installTip(root = document) {
   const onTouchUp = e => {
     const p = press;
     endPress();
+    if (eatClick) setTimeout(() => { eatClick = false; }, EAT_MS); // 松手以后的点击马上就来；过后别的点击（键盘、脚本触发的）不拦
     if (!p || p.shown || !p.el.isConnected) return;
     // 点了有动作的不弹：离得最近的那个能点的东西没灰着。灰着的键带 data-hold 的由 hold.js 在 click 里弹
     const act = e.target instanceof Element ? e.target.closest(ACTIONABLE) : null;
     const off = act && (act.disabled || act.getAttribute("aria-disabled") === "true");
-    if (act && (!off || act.hasAttribute("data-hold"))) return;
+    if (act && !p.el.hasAttribute("data-tip-tap") && (!off || act.hasAttribute("data-hold"))) return;
     showTip(p.el);
   };
+  const onTouchCancel = () => { endPress(); eatClick = false; }; // 变成了滚动、被系统接走：后面不会有点击了
   const onClickAfterPress = e => {
     if (!eatClick) return;
     eatClick = false;
@@ -202,7 +209,7 @@ export function installTip(root = document) {
   root.addEventListener("pointerdown", onTouchDown, true);
   root.addEventListener("pointermove", onTouchMove, true);
   root.addEventListener("pointerup", onTouchUp, true);
-  root.addEventListener("pointercancel", endPress, true);
+  root.addEventListener("pointercancel", onTouchCancel, true);
   root.addEventListener("click", onClickAfterPress, true);
   root.addEventListener("contextmenu", onContextMenu, true);
   root.addEventListener("scroll", hideTip, true);
@@ -219,7 +226,7 @@ export function installTip(root = document) {
     root.removeEventListener("pointerdown", onTouchDown, true);
     root.removeEventListener("pointermove", onTouchMove, true);
     root.removeEventListener("pointerup", onTouchUp, true);
-    root.removeEventListener("pointercancel", endPress, true);
+    root.removeEventListener("pointercancel", onTouchCancel, true);
     root.removeEventListener("click", onClickAfterPress, true);
     root.removeEventListener("contextmenu", onContextMenu, true);
     endPress();

@@ -1179,6 +1179,7 @@ html[data-narrow] .as-dw {
 html[data-kb] .as-dw { padding-bottom: var(--sp-8); }
 html[data-narrow] .as-rz { display: none; }
 html[data-narrow] .as-u { max-width: 92%; }
+html[data-narrow] .as-sr-more { opacity: 1; }
 html[data-narrow] .as-dsc { min-height: var(--h-chip); }
 html[data-narrow] .as-ta { min-height: var(--h-chip); }
 /* 外部 AI 的待确认条：改动清单压矮一点，确认键不用往下翻就看得到 */

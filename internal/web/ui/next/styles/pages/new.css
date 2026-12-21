@@ -1037,6 +1037,8 @@ html[data-narrow] .s3-corecol > * { min-width: 0; }
 html[data-narrow] .s3-intro-body { flex: none; }
 html[data-narrow] .s3-lwrap { flex: none; max-height: none; overflow: visible; }
 html[data-narrow] .s3-list { flex: none; overflow: visible; }
+/* 版本有十几个，全铺开的话核心介绍和四颗导入入口要滚很久才到：这一列单独限高，自己滚 */
+html[data-narrow] .s3-vercol .s3-list { max-height: 330px; overflow-y: auto; overscroll-behavior: contain; }
 
 /* 底部四条导入捷径：两两一排 */
 html[data-narrow] .s3-alt { width: 100%; flex-wrap: wrap; justify-content: center; row-gap: var(--sp-6); }
@@ -1067,6 +1069,7 @@ html[data-narrow] .s3-nx::before { content: ""; position: absolute; inset: calc(
 html[data-narrow] .s3-eula { flex-wrap: wrap; row-gap: var(--sp-6); padding: var(--sp-8) var(--sp-14); }
 html[data-narrow] .s3-eula > span:not(.s3-eula-msg) { flex: 1 1 200px; min-width: 0; }
 html[data-narrow] .s3-eula > .s3-eula-msg { flex: 1 1 100%; margin-left: 0; }
+html[data-narrow] .s3-eula > .s3-eula-msg:empty { display: none; }
 
 /* 第四步「谁能进」：正版验证、白名单两块上下排；白名单那块放不下就折行，玩家名输入框占满一行 */
 html[data-narrow] .s3-who { grid-template-columns: minmax(0, 1fr); }

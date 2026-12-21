@@ -1124,6 +1124,12 @@ html[data-narrow] .in-term {
   flex: none;
   height: max(288px, 100dvh - var(--h-titlebar) - var(--pad-page-bottom) - 438px);
 }
+/* 真手机的浏览器自己还占着一截（地址栏、工具条），常见的只剩六七百高：控制台这一页的页头收成两行，把地方让给终端。
+   在线人数、联机地址在玩家和联机两页都有 */
+@media (max-height: 800px) {
+  html[data-narrow] .in-page:has(.in-con) :is(.in-kv, .in-acts > .in-addr) { display: none; }
+  html[data-narrow] .in-term { height: max(200px, 100dvh - var(--h-titlebar) - var(--pad-page-bottom) - 336px); }
+}
 html[data-kb] .in-term { height: max(200px, 100dvh - var(--h-titlebar) - var(--kb, 0px) - 96px); }
 html[data-narrow] .in-cin input { height: 100%; }
 html[data-narrow] .in-dgh { flex-wrap: wrap; height: auto; padding: var(--sp-8); }

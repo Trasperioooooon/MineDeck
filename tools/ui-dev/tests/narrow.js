@@ -8,6 +8,7 @@
 //   越界    有字、有图、能点的东西伸出屏幕左右两边（横着滑的条里面的不算；被外框截掉的算「截掉」）
 //   截掉    能点的东西或字被外框切掉了一截，又滑不过去
 //   竖条    字被挤成一两个字一行
+//   藏着    能点的东西是全透明的（多半只在鼠标悬停时才现身，手指没有悬停）
 //   太小    能点的东西按得到的地方不到 30 见方（整张卡片都能点、名字只是其中一处链接的不算）
 //   叠字    两处不相干的字画在了同一块地方（贴在屏幕上的胶囊、标签条、保存条不算）
 //   压住    能点的东西正中间那一点点不到（被别的东西盖着）。只查滚到看得见的那些
@@ -18,6 +19,18 @@ const SMALL = { width: 320, height: 640 };
 const LANDSCAPE = { width: 812, height: 375 };
 const TABLET = { width: 768, height: 1024 };
 
+/* 软键盘：无头浏览器里没有，用假的可视区域代替。传给 openNarrow 的 setup，之后 page.evaluate(() => __setKb(320)) 就是弹出 320 高的键盘
+   （只缩可视区域，同安卓 Chrome 108 起和 iOS Safari）；另一种「页面被压矮」的直接 page.setViewportSize。 */
+const fakeKeyboard = ctx => ctx.addInitScript(() => {
+  let kb = 0;
+  const vv = new EventTarget();
+  const get = fn => ({ get: fn, enumerable: true });
+  Object.defineProperties(vv, { height: get(() => innerHeight - kb), width: get(() => innerWidth), offsetTop: get(() => 0), offsetLeft: get(() => 0), scale: get(() => 1) });
+  Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
+  addEventListener("resize", () => vv.dispatchEvent(new Event("resize")));
+  window.__setKb = n => { kb = n; vv.dispatchEvent(new Event("resize")); };
+});
+
 async function openNarrow(t, hash = "#/", { local = false, state = {}, ...o } = {}) {
   await t.state({ local, ...state });
   const page = await t.open(hash, { viewport: PHONES[0], mobile: true, ...o });
@@ -27,7 +40,7 @@ async function openNarrow(t, hash = "#/", { local = false, state = {}, ...o } = 
 }
 
 /* 在页面里跑：返回 [{ kind, what, detail }]。root 只查这个选择器里面的（默认整个 body）。 */
-function auditInPage({ root, minTap }) {
+function auditInPage({ root, minTap, atEnd }) {
   const W = document.documentElement.clientWidth, H = document.documentElement.clientHeight;
   const out = [], seen = new Set();
   const TAP = 'button, a[href], input, textarea, select, [role="button"], [role="switch"], [role="tab"], [role="radio"], [role="checkbox"], [role="menuitem"], [role="option"]';
@@ -42,7 +55,7 @@ function auditInPage({ root, minTap }) {
     seen.add(key);
     out.push({ kind, what: name(el), detail });
   };
-  const shown = el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !el.closest("[inert]");
+  const shown = el => el.checkVisibility({ visibilityProperty: true }) && !el.closest("[inert]");
   const sr = el => el.closest(".k-sr") || getComputedStyle(el).clipPath === "inset(50%)";
   // 往外找：横着能滑的容器（里面伸出去是应该的），或者把它切掉的容器
   const clipOf = el => {
@@ -87,6 +100,12 @@ function auditInPage({ root, minTap }) {
     const pic = /^(img|canvas|svg|video)$/i.test(el.tagName);
     if (!own.length && !tap && !pic) continue;
     const st = getComputedStyle(el);
+
+    if (tap && !el.matches('[aria-hidden="true"]') && st.pointerEvents !== "none") {
+      let op = 1;
+      for (let p = el; p && p !== document.body; p = p.parentElement) op *= parseFloat(getComputedStyle(p).opacity);
+      if (op < 0.05) { put("藏着", el, "全透明，点得到却看不见"); continue; }
+    }
 
     const c = clipOf(el);
     if (!c.slide) {
@@ -136,7 +155,8 @@ function auditInPage({ root, minTap }) {
       const sb = seenBox(el); // 在自己滚的框里、眼下滚到外面去的不算
       if (x > 0 && x < W && y > 0 && y < H && x > sb.left && x < sb.right && y > sb.top && y < sb.bottom && !c.slide && !c.cut) {
         const hit = document.elementFromPoint(x, y);
-        const dock = hit && hit.closest("#dock, #wnav, .k-side, .k-sbar, .k-dlg-acts"); // 吸在上下两头的东西压着滚过去的内容是正常的，滚一下就出来
+        // 吸在上下两头的东西压着滚过去的内容是正常的，滚一下就出来。已经滚到底了还压在贴底的东西下面，那就永远点不到
+        const dock = hit && hit.closest(atEnd ? ".k-side" : "#dock, #wnav, .k-side, .k-sbar, .k-dlg-acts");
         if (hit && hit !== el && !el.contains(hit) && !hit.contains(el) && !dock) put("压住", el, `正中间点到的是 ${name(hit)}`);
       }
     }
@@ -152,17 +172,17 @@ function auditInPage({ root, minTap }) {
   return out;
 }
 
-const audit = (page, { root = "body", minTap = 30 } = {}) => page.evaluate(auditInPage, { root, minTap });
+const audit = (page, { root = "body", minTap = 30, atEnd = false } = {}) => page.evaluate(auditInPage, { root, minTap, atEnd });
 
 /** 查一页：没有越界、截掉、竖条、太小、压住；再滚到底看一遍（底下的内容不能永远藏在胶囊后面）。ignore：允许的毛病（对「类别 名字」匹配的正则）。 */
 async function checkPage(t, page, title, { root, minTap, ignore = null, scroll = true } = {}) {
   const v = page.viewportSize();
   const where = `${title}（${v.width}×${v.height}）`;
-  const check = async when => {
-    const bad = (await audit(page, { root, minTap })).filter(x => !ignore || !ignore.test(`${x.kind} ${x.what}`));
+  const check = async (when, atEnd) => {
+    const bad = (await audit(page, { root, minTap, atEnd })).filter(x => !ignore || !ignore.test(`${x.kind} ${x.what}`));
     t.ok(!bad.length, `${where}${when}有 ${bad.length} 处排不下：\n` + bad.map(x => `  ${x.kind}  ${x.what}  ${x.detail}`).join("\n"));
   };
-  await check("");
+  await check("", false);
   if (!scroll) return;
   const end = await page.evaluate(() => {
     const pg = document.querySelector("#pages > .pg:not([inert])");
@@ -172,7 +192,7 @@ async function checkPage(t, page, title, { root, minTap, ignore = null, scroll =
   });
   t.ok(!end, where + end);
   await page.waitForTimeout(80);
-  await check("滚到底以后");
+  await check("滚到底以后", true);
 }
 
-module.exports = { PHONES, SMALL, LANDSCAPE, TABLET, openNarrow, audit, checkPage };
+module.exports = { PHONES, SMALL, LANDSCAPE, TABLET, openNarrow, fakeKeyboard, audit, checkPage };

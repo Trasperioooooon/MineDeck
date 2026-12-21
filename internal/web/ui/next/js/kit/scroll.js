@@ -83,7 +83,8 @@ export function attachVScroll(target, { onMore = null, threshold = 160, fade = t
       ? ch > 0 && list.getBoundingClientRect().bottom <= viewH() + threshold
       : !fits && st + ch >= sh - threshold;
     if (!nearEnd) {
-      lastMoreSh = 0;
+      // 正在取下一批时不清：占位的骨架把列表撑长、暂时离开了底边，取失败骨架拿掉又回到底边，清了就会一遍遍地重发
+      if (!loadingMore) lastMoreSh = 0;
     } else if (onMore && !loadingMore && sh !== lastMoreSh) {
       // 记住本次触发时的内容高度：没新增数据时不重复触发，避免无更多数据时死循环
       lastMoreSh = sh;

@@ -147,6 +147,17 @@ module.exports = {
     await checkPage(t, page, "换地图页（有恢复点）");
   },
 
+  "换地图：手机上（远程）路径框灰着，点拖放区选压缩包上传，进度和识别结果都排得下": async t => {
+    const page = await openNarrow(t, instUrl(MODPACK, "world/map"), { state: { stage4: { active: true }, world: { reset: true, quick: true } } });
+    await page.waitForSelector(".wd-home");
+    t.ok(await page.$eval(".wd-prow input", el => el.disabled || el.readOnly), "远程不能填开服电脑上的路径");
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.tap(".wd-dz")]);
+    await chooser.setFiles({ name: "multi-很长的地图压缩包名字-with-a-long-english-name-v1.2.3.zip", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await page.waitForSelector(".wd-cand");
+    t.eq(await page.locator(".wd-cand").count(), 3, "压缩包里三张地图");
+    await checkPage(t, page, "换地图·上传以后选候选");
+  },
+
   "换地图向导：选候选、核对、进度三屏在窄屏里都排得下": async t => {
     for (const v of PHONES) {
       const page = await openNarrow(t, instUrl(MODPACK, "world/map"), {

@@ -13,8 +13,9 @@ import { reduced } from "../core/motion.js";
  *   axis          "x" | "y" | "both"，默认 "x"
  *   narrowAxis    窄屏（env.isNarrow）里改用的方向，不给就同 axis：左边竖着的一栏（.k-side）在窄屏里横过来排时用，
  *                 这时顺带把选中的那一项滚到条的正中，免得它在屏幕外面
+ *   narrowFollow  横过来时改跟着哪一项滚（选择器）：选中的标签下面还有选中的子页时，要看得见的是子页。找不到就跟选中的那一项
  */
-export function createSlider(box, { indicator = null, itemSelector = ".is-on", axis = "x", narrowAxis = axis } = {}) {
+export function createSlider(box, { indicator = null, itemSelector = ".is-on", axis = "x", narrowAxis = axis, narrowFollow = "" } = {}) {
   let hl = indicator || box.querySelector(":scope > .k-slide-hl");
   if (!hl) {
     hl = document.createElement("i");
@@ -68,7 +69,9 @@ export function createSlider(box, { indicator = null, itemSelector = ".is-on", a
     }
 
     if (ax !== axis) {
-      const mid = x - (box.clientWidth - w) / 2;
+      const sub = narrowFollow && box.querySelector(narrowFollow);
+      const fb = sub ? sub.getBoundingClientRect() : ob;
+      const mid = fb.left - bb.left + box.scrollLeft - box.clientLeft - (box.clientWidth - fb.width) / 2;
       box.scrollTo({ left: Math.max(0, mid), behavior: instant ? "instant" : "smooth" });
     }
 

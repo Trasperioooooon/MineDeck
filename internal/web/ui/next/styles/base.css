@@ -90,6 +90,8 @@ html[data-narrow] textarea,
 html[data-narrow] [contenteditable="true"] { font-size: var(--fs-input) !important; }
 /* 长按看说明（kit/tip.js）时不要弹系统的选字、存图菜单 */
 html[data-narrow] [data-tip] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+html[data-narrow] [data-tip] :is(input, textarea, [contenteditable="true"]),
+html[data-narrow] :is(input, textarea)[data-tip] { -webkit-touch-callout: default; -webkit-user-select: text; user-select: text; }
 html[data-narrow] #toasts {
   left: calc(var(--sp-12) + env(safe-area-inset-left, 0px));
   right: calc(var(--sp-12) + env(safe-area-inset-right, 0px));
