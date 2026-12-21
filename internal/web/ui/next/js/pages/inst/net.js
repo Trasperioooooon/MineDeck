@@ -92,8 +92,8 @@ function platIn(p, left = " ", right = " ") {
 function tunState(t) {
   if (!t) return { cls: "is-off", text: "已停止" };
   if (t.running && t.online) return { cls: "is-ok", text: "运行中" };
+  if (t.lastError) return { cls: "is-err", text: "连接失败" }; // 开着的也算：没连上就报错了，frpc 还在重试
   if (t.running) return { cls: "is-warn", text: "连接中" };
-  if (t.lastError) return { cls: "is-err", text: "连接失败" };
   return { cls: "is-off", text: "已停止" };
 }
 

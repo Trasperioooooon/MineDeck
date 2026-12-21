@@ -834,14 +834,220 @@ Object.assign(module.exports, {
     for (const tl of tiles) t.ok(tl.act && tl.act.includes(tl.name), `小卡「${tl.name}」的启停键名字应带服务器名：${tl.act}`);
   },
 
+  "工具箱整合包草稿：一个窗口有请求在途时改别的字段并离开，只补发改过的字段，不拿旧名称盖掉另一窗口刚存的": async t => {
+    const pa = await t.open(MR);
+    await pa.waitForSelector("#mp-name");
+    const pb = await openSecondPage(t, MR);
+    await pb.waitForSelector("#mp-name");
+    // A 的第一次 PUT：先送到后端存下，回给页面的响应扣住（模拟慢网络，客户端还以为在途）
+    let release, held = false;
+    const gate = new Promise(r => { release = r; });
+    await pa.route(DRAFT, async route => {
+      if (route.request().method() === "PUT" && !held) {
+        held = true;
+        const resp = await route.fetch();
+        await gate;
+        try { await route.fulfill({ response: resp }); } catch { /* 页面已经刷新了 */ }
+        return;
+      }
+      return route.continue();
+    });
+    await pa.fill("#mp-name", "A 的名称");
+    await t.until(async () => held && draftOf(t).name === "A 的名称", "A 的第一次应已存上、响应还扣着");
+    await pb.fill("#mp-name", "B 覆盖的名称");
+    await t.until(async () => draftOf(t).name === "B 覆盖的名称", "B 应已保存成功", 8000);
+    await pa.fill("#mp-sum", "A 补改的简介"); // A 在途，仅改简介
+    await pa.reload(); // 不等防抖立刻离开：pagehide 只应补发简介
+    await pa.waitForSelector("#mp-name");
+    await t.until(async () => draftOf(t).summary === "A 补改的简介", "A 离开页面补发的简介应已落盘");
+    await pa.waitForTimeout(300);
+    const d = draftOf(t);
+    t.ok(d.name === "B 覆盖的名称" && d.summary === "A 补改的简介", "A 补发简介时不能重发没变的名称盖掉 B：" + JSON.stringify(d));
+    release();
+  },
 
+  "设置→AI：MCP 配置预览里令牌是占位，点复制才拿到完整令牌": async t => {
+    await t.state({ ai: { reset: true, preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-mcp2" }, mcp: { reset: true, enabled: true } });
+    const page = await t.open("#/settings/ai");
+    await page.waitForSelector(".sai");
+    await t.until(() => page.locator(".sai-mcp").isVisible(), "MCP 详情应展开");
+    const tok = t.mock.state.mcp.token;
+    t.ok(tok, "开启时应已生成令牌");
+    await page.evaluate(() => { window.__copied = []; Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async t2 => { window.__copied.push(t2); } } }); });
+    await page.click('[data-sai="snips"]');
+    await page.waitForSelector('.k-menu .k-menu-it:has-text("Cherry Studio")');
+    await page.click('.k-menu .k-menu-it:has-text("Cherry Studio")');
+    await page.waitForSelector(".k-mask:not(.is-leave) .sai-pre");
+    const pre = await page.locator(".k-mask:not(.is-leave) .sai-pre").textContent();
+    t.ok(!pre.includes(tok), "预览里不应露出真实令牌：" + pre.slice(0, 200));
+    t.ok(pre.includes("streamableHttp"), "预览应展示配置结构：" + pre.slice(0, 120));
+    await page.click('.k-mask:not(.is-leave) .k-dlg button:has-text("复制配置")');
+    await t.until(() => page.evaluate(() => window.__copied.length === 1), "点复制应写入剪贴板");
+    const copied = await page.evaluate(() => window.__copied[0]);
+    t.ok(copied.includes("Bearer " + tok), "复制出来的才应带完整令牌");
+  },
 
+  "设置→AI：模型列表的请求乱序回来时只认最后一次，晚到的旧结果不盖页面也不盖缓存": async t => {
+    await t.state({ ai: { reset: true, preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-x" } });
+    let n = 0;
+    const fake = async route => {
+      const k = ++n; // 第一次慢、第二次快：第二次先回来
+      await new Promise(x => setTimeout(x, k === 1 ? 600 : 50));
+      await route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, data: { models: [{ id: k === 1 ? "old-model" : "new-model" }], source: "live" } }) });
+    };
+    const page = await t.open("#/settings/ai", { setup: async ctx => { await ctx.route("**/api/ai/models", fake); } });
+    await page.waitForSelector(".sai");
+    const ids = () => page.$$eval(".sai-pop .sai-mo", os => os.map(o => o.textContent.trim()).join());
+    await page.click('[data-sai="models"]');
+    await page.waitForSelector(".sai-pop");
+    await page.click('.sai-pop button[aria-label="重新获取模型列表"]'); // 第二次拉取（快）
+    await t.until(async () => (await ids()) === "new-model", "第二次先回来，应显示第二次的");
+    await page.waitForTimeout(700); // 第一次（旧的）这时才回来
+    t.eq(await ids(), "new-model", "晚到的旧结果不该显示：" + await ids());
+    await page.keyboard.press("Escape");
+    await page.click('[data-sai="models"]');
+    await page.waitForSelector(".sai-pop");
+    t.eq(await ids(), "new-model", "再展开用缓存，缓存不该被旧结果盖掉：" + await ids());
+    t.eq(n, 2, "再展开应走缓存不发请求（请求 " + n + " 次）");
+  },
 
+  "设置→AI：拉模型列表时改了接口地址或换了服务商，弹层应收起、箭头能点，在途的旧结果与旧报错不显示": async t => {
+    t.allowErrors = true; // 第 2 段故意回 502
+    await t.state({ ai: { reset: true, preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-x" } });
+    let mode = "slow-ok";
+    const fake = async route => {
+      await new Promise(x => setTimeout(x, 600));
+      if (mode === "slow-err") return route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ ok: false, error: "服务商出错（旧地址）" }) }).catch(() => {});
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, data: { models: [{ id: "old-model" }], source: "live" } }) }).catch(() => {});
+    };
+    const page = await t.open("#/settings/ai", { setup: async ctx => { await ctx.route("**/api/ai/models", fake); } });
+    await page.waitForSelector(".sai");
+    // 1. 拉的时候改了地址：弹层收起、箭头能点；旧地址的结果回来后不该再弹出来
+    await page.click('[data-sai="models"]');
+    await page.waitForSelector(".sai-pop");
+    await page.fill('input[data-in="baseUrl"]', "https://api.deepseek.com/v1");
+    await t.until(async () => (await page.locator(".sai-pop").count()) === 0, "改了地址弹层应收起");
+    t.eq(await page.locator('[data-sai="models"]').getAttribute("aria-disabled"), null, "改了地址后箭头应能点");
+    await page.waitForTimeout(700);
+    t.eq(await page.locator(".sai-pop").count(), 0, "旧地址的结果回来后不该再弹出来");
+    // 2. 拉的时候换服务商：弹层收起；旧服务商的报错回来也不显示
+    await page.fill('input[data-in="baseUrl"]', "https://api.deepseek.com");
+    mode = "slow-err";
+    await page.click('[data-sai="models"]');
+    await page.waitForSelector(".sai-pop");
+    await page.click('.sai-f[data-k="preset"] .k-select');
+    await page.click('.k-menu .k-menu-it:has-text("Kimi")');
+    await t.until(async () => (await page.locator(".sai-pop").count()) === 0, "换了服务商弹层应收起");
+    t.eq(await page.locator('[data-sai="models"]').getAttribute("aria-disabled"), null, "换了服务商后箭头应能点");
+    await page.waitForTimeout(700);
+    t.eq(await page.locator(".sai-pop").count(), 0, "旧服务商的报错回来后不该再弹出来");
+    t.eq(await page.locator(".sai-mmsg").count(), 0, "旧服务商的报错不该留在页面上");
+  },
 
+  "设置→AI：模型列表拉的时候在搜索框打字不翻旧列表，回来以后按打的字筛": async t => {
+    await t.state({ ai: { reset: true, preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-x" } });
+    let mode = "fast";
+    const fake = async route => {
+      if (mode === "fast") return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, data: { models: [{ id: "old-a" }, { id: "old-b" }], source: "live" } }) });
+      await new Promise(x => setTimeout(x, 600));
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, data: { models: [{ id: "new-a" }, { id: "new-old" }, { id: "new-b" }], source: "live" } }) }).catch(() => {});
+    };
+    const page = await t.open("#/settings/ai", { setup: async ctx => { await ctx.route("**/api/ai/models", fake); } });
+    await page.waitForSelector(".sai");
+    const ids = () => page.$$eval(".sai-pop .sai-mo", os => os.map(o => o.textContent.trim()).join());
+    await page.click('[data-sai="models"]');
+    await page.waitForSelector(".sai-pop");
+    await t.until(async () => (await ids()) === "old-a,old-b", "先拉到一次：" + await ids());
+    // 刷新（慢）：拉的时候在搜索框里打字，不拿旧列表搜；回来以后按打的字筛
+    mode = "slow";
+    await page.click('.sai-pop button[aria-label="重新获取模型列表"]');
+    await page.fill('.sai-pop input[aria-label="搜索模型"]', "old");
+    await page.waitForTimeout(150);
+    t.eq(await ids(), "", "拉的时候不该翻出旧列表：" + await ids());
+    await t.until(async () => (await ids()) === "new-old", "回来以后按打的字筛：" + await ids(), 5000);
+  },
 
+  "设置→AI：清除 Key 后模型列表缓存失效，再展开要重新拉": async t => {
+    await t.state({ ai: { reset: true, preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-x" } });
+    let n = 0;
+    const fake = async route => {
+      n++;
+      await route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, data: { models: [{ id: "old-a" }, { id: "old-b" }], source: "live" } }) });
+    };
+    const page = await t.open("#/settings/ai", { setup: async ctx => { await ctx.route("**/api/ai/models", fake); } });
+    await page.waitForSelector(".sai");
+    const ids = () => page.$$eval(".sai-pop .sai-mo", os => os.map(o => o.textContent.trim()).join());
+    await page.click('[data-sai="models"]');
+    await page.waitForSelector(".sai-pop");
+    await t.until(async () => (await ids()) === "old-a,old-b", "先拉到一次");
+    await page.keyboard.press("Escape");
+    await page.click('[data-sai="models"]');
+    await page.waitForSelector(".sai-pop");
+    t.eq(n, 1, "没清 Key 前再展开走缓存（请求 " + n + " 次）");
+    await page.keyboard.press("Escape");
+    // 清除 Key -> 缓存应作废
+    await page.click('[data-sai="clearkey"]');
+    await page.waitForSelector(".k-mask:not(.is-leave) .k-dlg");
+    await page.click('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
+    await page.waitForSelector(".k-mask", { state: "detached" });
+    await page.click('[data-sai="models"]');
+    await page.waitForSelector(".sai-pop");
+    await page.waitForTimeout(300);
+    t.eq(n, 2, "清除 Key 后再展开应重新拉（请求 " + n + " 次）");
+  },
 
+  "设置→AI：框里临时填的 Key 拉到的模型列表不进缓存，「放弃修改」以后再展开按已存的 Key 重新拉；用已存的 Key 拉到的照常缓存": async t => {
+    await t.state({ ai: { reset: true, preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-saved" } });
+    let n = 0;
+    const fake = async route => {
+      n++;
+      const temp = !!(JSON.parse(route.request().postData() || "{}").key || "").trim();
+      await route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, data: { models: [{ id: temp ? "temp-key-model" : "saved-key-model" }], source: "live" } }) });
+    };
+    const page = await t.open("#/settings/ai", { setup: async ctx => { await ctx.route("**/api/ai/models", fake); } });
+    await page.waitForSelector(".sai");
+    const ids = () => page.$$eval(".sai-pop .sai-mo", os => os.map(o => o.textContent.trim()).join());
+    await page.fill('input[data-in="key"]', "sk-temp-0123456789");
+    await page.click('[data-sai="models"]');
+    await page.waitForSelector(".sai-pop");
+    await t.until(async () => (await ids()) === "temp-key-model", "临时 Key 拉到的：" + await ids());
+    t.eq(n, 1, "临时 Key 拉了一次");
+    await page.keyboard.press("Escape");
+    await page.click(".k-sbar-discard");
+    await t.until(async () => (await page.locator('input[data-in="key"]').inputValue()) === "", "放弃修改后 Key 框应清空");
+    await page.click('[data-sai="models"]');
+    await page.waitForSelector(".sai-pop");
+    await t.until(async () => (await ids()) === "saved-key-model", "放弃修改后应按已存的 Key 重新拉：" + await ids(), 5000);
+    t.eq(n, 2, "放弃修改后应重新拉一次（请求 " + n + " 次）");
+    await page.keyboard.press("Escape");
+    await page.click('[data-sai="models"]');
+    await page.waitForSelector(".sai-pop");
+    await page.waitForTimeout(200);
+    t.eq(await ids(), "saved-key-model", "已存 Key 的列表照常缓存：" + await ids());
+    t.eq(n, 2, "再展开走缓存不发请求（请求 " + n + " 次）");
+  },
 
-
-
-
+  "隧道：新一次运行还没连上就报错，卡片显示这次的错误、不拿上次的公网地址充数；没报错时是「连接中」；连上以后照常显示地址": async t => {
+    await t.state({ tunnelsReset: true, tunnel: { id: "t1", boundInstance: "", running: true, online: false, lastError: "login to the server failed: dial tcp: i/o timeout" } });
+    let page = await t.open("#/settings/tunnels");
+    await page.waitForSelector(".stn-row[data-t]");
+    const rowText = id => page.locator(`.stn-row[data-t="${id}"]`).textContent();
+    let r = await rowText("t1");
+    t.ok(r.includes("i/o timeout"), "没连上就报错时应显示这次的错误：" + r);
+    t.ok(!r.includes("openfrp.top"), "没连上时报错时不应拿上次的公网地址充数：" + r);
+    t.eq(await page.locator('.stn-row[data-t="t1"] [data-a="copy"]').count(), 0, "没连上时不给复制上次的地址");
+    // 没报错：连接中，同样不拿上次地址充数
+    await t.state({ tunnel: { id: "t1", lastError: "" } });
+    page = await t.open("#/settings/tunnels");
+    await page.waitForSelector(".stn-row[data-t]");
+    r = await rowText("t1");
+    t.ok(r.includes("连接中"), "没连上、也没报错：应显示连接中：" + r);
+    t.ok(!r.includes("openfrp.top"), "连接中也不应拿上次的公网地址充数：" + r);
+    // 连上以后照常显示地址
+    await t.state({ tunnel: { id: "t1", online: true } });
+    page = await t.open("#/settings/tunnels");
+    await page.waitForSelector(".stn-row[data-t]");
+    r = await rowText("t1");
+    t.ok(r.includes("cn-sz-bgp-1.openfrp.top:23456") && !r.includes("连接中"), "连上以后应照常显示地址：" + r);
+  },
 });
