@@ -14,7 +14,8 @@ const has = name => args.includes(`--${name}`);
 const only = new RegExp(args.find(a => !a.startsWith("--")) || ".");
 const [width, height] = val("size", "375x812").split("x").map(Number);
 const theme = val("theme", "dark"), out = val("out", ""), INST = val("inst", "生存服 · 朋友");
-const I = sub => `#/inst/${encodeURIComponent(INST)}/${sub}`;
+const I = (sub, name = INST) => `#/inst/${encodeURIComponent(name)}/${sub}`;
+const MODDED = "机械动力整合包"; // 音乐共享、AI 伙伴只有模组端的服务器有
 
 const PAGES = {
   home: "#/", new: "#/new",
@@ -22,7 +23,7 @@ const PAGES = {
   "inst-console": I("console"), "inst-players": I("players"), "inst-addons": I("addons"), "inst-files": I("files"), "inst-net": I("net"),
   "inst-world": I("world/map"), "inst-backups": I("world/backups"), "inst-tasks": I("tasks"),
   "inst-common": I("settings/common"), "inst-jvm": I("settings/jvm"), "inst-raw": I("settings/raw"),
-  "inst-music": I("ext/music"), "inst-gameai": I("ext/gameai"), "inst-companion": I("ext/companion"),
+  "inst-music": I("ext/music", MODDED), "inst-gameai": I("ext/gameai"), "inst-companion": I("ext/companion", MODDED),
   "set-tunnels": "#/settings/tunnels", "set-download": "#/settings/download", "set-java": "#/settings/java", "set-storage": "#/settings/storage",
   "set-ai": "#/settings/ai", "set-remote": "#/settings/remote", "set-appearance": "#/settings/appearance", "set-about": "#/settings/about",
   toolbox: "#/toolbox", "toolbox-skin": "#/toolbox/skin", "toolbox-mrpack": "#/toolbox/mrpack", "toolbox-serverpack": "#/toolbox/serverpack",

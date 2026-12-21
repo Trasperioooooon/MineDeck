@@ -163,106 +163,99 @@ module.exports = {
     t.eq(await page.evaluate(() => [localStorage.getItem("amh_token"), location.search]), ["mock", ""], "已有令牌：不覆盖，地址里照样拿掉");
   },
 
-  "根地址收 ?token=：第一次收下、已有的不覆盖、格式不对的不存；1023 宽留在旧界面（旧界面也照这个规矩收、拿掉），1024 宽去新界面；?classic=0 取消": async t => {
+  "根地址收 ?token=：第一次收下、已有的不覆盖、格式不对的不存；手机和电脑一样": async t => {
     const toNext = page => page.waitForURL(u => new URL(u).pathname === "/next/");
     const stored = page => page.evaluate(() => localStorage.getItem("amh_token"));
+    for (const o of [{}, { viewport: { width: 390, height: 844 }, mobile: true }]) {
+      const who = o.mobile ? "手机" : "电脑";
+      let page = await t.open("#/settings/about", { path: "/", query: `?token=${TOK64}&x=1`, token: null, ...o });
+      await toNext(page);
+      t.eq([await stored(page), new URL(page.url()).search, new URL(page.url()).hash], [TOK64, "", "#/settings/about"], who + "：第一次收下，地址里不带令牌和别的参数");
 
-    let page = await t.open("#/settings/about", { path: "/", query: `?token=${TOK64}`, token: null });
-    await toNext(page);
-    t.eq([await stored(page), new URL(page.url()).search], [TOK64, ""], "第一次收下，地址里不带令牌");
+      page = await t.open("#/", { path: "/", query: `?token=${TOK32}`, ...o });
+      await toNext(page);
+      t.eq(await stored(page), "mock", who + "：已有令牌，不覆盖");
 
-    page = await t.open("#/", { path: "/", query: `?token=${TOK32}` });
-    await toNext(page);
-    t.eq(await stored(page), "mock", "已有令牌：不覆盖");
-
-    page = await t.open("#/", { path: "/", query: "?token=abc", token: null });
-    await toNext(page);
-    t.eq([await stored(page), new URL(page.url()).search], [null, ""], "格式不对：不存、也不带过去");
-
-    // 1023 宽：留在旧界面，令牌由旧界面收下、从地址里拿掉
-    page = await t.open("#/instances", { path: "/", query: `?token=${TOK64}&x=1`, token: null, viewport: { width: 1023, height: 800 } });
-    await page.waitForSelector('script[src="app.js"]', { state: "attached" });
-    await t.until(() => page.evaluate(() => !location.search.includes("token")), "旧界面把令牌从地址里拿掉");
-    t.eq([await stored(page), new URL(page.url()).pathname, new URL(page.url()).search], [TOK64, "/", "?x=1"], "1023 宽：旧界面收下令牌，别的参数留着");
-    t.ok(!(await page.$('script[src="js/main.js"]')), "1023 宽不去新界面");
-
-    page = await t.open("#/instances", { path: "/", query: "?token=abc", token: null, viewport: { width: 1023, height: 800 } });
-    await page.waitForSelector('script[src="app.js"]', { state: "attached" });
-    await t.until(() => page.evaluate(() => location.search === ""), "旧界面把格式不对的令牌也从地址里拿掉");
-    t.eq(await stored(page), null, "旧界面也不存格式不对的令牌");
-
-    page = await t.open("#/", { path: "/", viewport: { width: 1024, height: 800 } });
-    await toNext(page);
-
-    // ?classic=1 记在这个标签页里，?classic=0 取消
-    page = await t.open("", { path: "/", query: "?classic=1" });
-    await page.waitForSelector('script[src="app.js"]', { state: "attached" });
-    await page.goto(t.url("/?classic=0#/"));
-    await toNext(page);
-    t.eq(await page.evaluate(() => sessionStorage.getItem("amh_classic")), null, "?classic=0 清掉偏好");
+      page = await t.open("#/", { path: "/", query: "?token=abc", token: null, ...o });
+      await toNext(page);
+      t.eq([await stored(page), new URL(page.url()).search], [null, ""], who + "：格式不对，不存、也不带过去");
+    }
   },
 
-  "浏览器不让用 localStorage / sessionStorage：根地址照样按宽度分流，令牌放在 # 后面带去新界面（去 /next/ 的请求里没有）、记在这一页里，地址里拿掉": async t => {
-    const xTokens = [], navs = [];
-    const page = await t.open("#/settings/about", {
-      path: "/", query: `?token=${TOK64}`, token: null, theme: null,
-      setup: async ctx => {
-        await ctx.addInitScript(() => {
-          const deny = () => { throw new DOMException("denied", "SecurityError"); };
-          Object.defineProperty(window, "localStorage", { configurable: true, get: deny });
-          Object.defineProperty(window, "sessionStorage", { configurable: true, get: deny });
-        });
-        ctx.on("request", r => {
-          if (r.isNavigationRequest()) navs.push(r.url());
-          if (new URL(r.url()).pathname.startsWith("/api/")) xTokens.push(r.headers()["x-token"] || "");
-        });
-      },
-    });
-    await page.waitForURL(u => new URL(u).pathname === "/next/" && !new URL(u).hash.includes("token"));
-    await t.until(() => xTokens.length > 0, "新界面发出了请求");
-    t.eq(xTokens[0], TOK64, "令牌记在这一页里，请求照样带上");
-    const toNextNavs = navs.filter(u => new URL(u).pathname === "/next/");
-    t.ok(toNextNavs.length > 0 && toNextNavs.every(u => !u.includes(TOK64)), "去 /next/ 的请求不带令牌（Codex r3 第 3 条）：" + navs.join(" | "));
-    t.eq(new URL(page.url()).search, "", "地址里不留令牌");
-    t.eq(new URL(page.url()).hash, "#/settings/about", "原来要去的页面照样去");
-
-    // 窄屏留在旧界面：旧界面收令牌时存不下也不中断，照样从地址里拿掉，请求带上
-    const oldTokens = [];
-    const phone = await t.open("#/instances", {
-      path: "/", query: `?token=${TOK64}`, token: null, theme: null, viewport: { width: 390, height: 844 },
-      setup: async ctx => {
-        await ctx.addInitScript(() => {
-          const deny = () => { throw new DOMException("denied", "SecurityError"); };
-          Object.defineProperty(window, "localStorage", { configurable: true, get: deny });
-          Object.defineProperty(window, "sessionStorage", { configurable: true, get: deny });
-        });
-        ctx.on("request", r => { if (new URL(r.url()).pathname.startsWith("/api/")) oldTokens.push(r.headers()["x-token"] || ""); });
-      },
-    });
-    await phone.waitForSelector('script[src="app.js"]', { state: "attached" });
-    await t.until(() => phone.evaluate(() => location.search === ""), "旧界面把令牌从地址里拿掉");
-    await t.until(() => oldTokens.length > 0, "旧界面发出了请求");
-    t.eq(oldTokens[0], TOK64, "旧界面：令牌记在这一页里，请求照样带上");
+  "浏览器不让用 localStorage / sessionStorage：根地址照样跳，令牌放在 # 后面带去 /next/（请求里没有）、记在这一页里，地址里拿掉；手机和电脑一样": async t => {
+    for (const o of [{}, { viewport: { width: 390, height: 844 }, mobile: true }]) {
+      const who = o.mobile ? "手机" : "电脑";
+      const xTokens = [], navs = [];
+      const page = await t.open("#/settings/about", {
+        path: "/", query: `?token=${TOK64}`, token: null, theme: null, ...o,
+        setup: async ctx => {
+          await ctx.addInitScript(() => {
+            const deny = () => { throw new DOMException("denied", "SecurityError"); };
+            Object.defineProperty(window, "localStorage", { configurable: true, get: deny });
+            Object.defineProperty(window, "sessionStorage", { configurable: true, get: deny });
+          });
+          ctx.on("request", r => {
+            if (r.isNavigationRequest()) navs.push(r.url());
+            if (new URL(r.url()).pathname.startsWith("/api/")) xTokens.push(r.headers()["x-token"] || "");
+          });
+        },
+      });
+      await page.waitForURL(u => new URL(u).pathname === "/next/" && !new URL(u).hash.includes("token"));
+      await t.until(() => xTokens.length > 0, "新界面发出了请求");
+      t.eq(xTokens[0], TOK64, who + "：令牌记在这一页里，请求照样带上");
+      const toNextNavs = navs.filter(u => new URL(u).pathname === "/next/");
+      t.ok(toNextNavs.length > 0 && toNextNavs.every(u => !u.includes(TOK64)), who + "：去 /next/ 的请求不带令牌（Codex r3 第 3 条）：" + navs.join(" | "));
+      t.eq(new URL(page.url()).search, "", who + "：地址里不留令牌");
+      t.eq(new URL(page.url()).hash, "#/settings/about", who + "：原来要去的页面照样去");
+    }
   },
 
-  "根地址 / 按屏幕宽度分流（作者 12-16 定）：宽屏去新界面 /next/、只带 # 后面的地址；窄屏和 ?classic=1 留在旧界面": async t => {
-    const page = await t.open("#/settings/about", { path: "/", query: "?theme=light" });
+  "根地址 / 只做跳转：多宽都去 /next/，只带 # 后面的地址，?classic=1 不再有用，后退不会又回到根地址": async t => {
+    for (const viewport of [{ width: 1280, height: 800 }, { width: 1023, height: 800 }, { width: 390, height: 844 }]) {
+      for (const query of ["", "?theme=light", "?classic=1"]) {
+        const page = await t.open("#/settings/about", { path: "/", query, viewport });
+        await page.waitForURL(u => new URL(u).pathname === "/next/");
+        await page.waitForSelector('script[src="js/main.js"]', { state: "attached" });
+        t.eq([new URL(page.url()).search, new URL(page.url()).hash], ["", "#/settings/about"], `${viewport.width} 宽 ${query || "不带参数"}：`);
+        t.eq(await page.evaluate(() => history.length), 2, "根地址不留在历史里（about:blank 和这一页）");
+      }
+    }
+  },
+
+  "根地址带 embed=cloud：只认这一个值，addr 合格才带、不合格整个不带，手机宽度下也一样": async t => {
+    const table = [
+      ["?embed=cloud&addr=203.0.113.9&x=1", "?embed=cloud&addr=203.0.113.9"], ["?embed=cloud&addr=[2001:db8::1]", "?embed=cloud&addr=%5B2001%3Adb8%3A%3A1%5D"],
+      ["?embed=cloud&addr=" + encodeURIComponent("a\"><b>"), "?embed=cloud"], ["?embed=cloud&addr=" + "a".repeat(256), "?embed=cloud"],
+      ["?embed=other&addr=203.0.113.9", ""], ["?addr=203.0.113.9", ""],
+    ];
+    for (const viewport of [{ width: 1280, height: 760 }, { width: 390, height: 844 }]) {
+      for (const [query, want] of table) {
+        const page = await t.open("#/", { path: "/", query, viewport });
+        await page.waitForURL(u => new URL(u).pathname === "/next/");
+        t.eq([new URL(page.url()).search, new URL(page.url()).hash], [want, "#/"], `${viewport.width} 宽 ${query.slice(0, 60)}`);
+      }
+    }
+  },
+
+  "旧界面的老地址从根地址打开，落到新界面对应的页": async t => {
+    const I = "/inst/" + encodeURIComponent("生存服 · 朋友"), F = "/inst/" + encodeURIComponent("机械动力整合包"); // 后者是 Forge：伙伴和音乐只有模组端有
+    const table = [
+      ["#/instances", "/"], ["#/create", "/new"], ["#/create/new", "/new"], ["#/create/import", "/import/modpack"], ["#/create/world", "/import/map"],
+      ["#/create/transfer", "/import/transfer"], ["#/create/adopt", "/import/adopt"], ["#/tunnels", "/settings/tunnels"],
+      ["#/settings/startup", "/settings/about"], ["#/settings/notify", "/settings/about"], ["#/settings/storage", "/settings/storage"],
+      ["#/toolbox/skin-pack", "/toolbox/skin"], ["#/toolbox/mrpack-export", "/toolbox/mrpack"],
+      [`#${I}`, `${I}/console`], [`#${I}/backups`, `${I}/world/backups`], [`#${I}/res`, `${I}/addons`], [`#${I}/cart`, `${I}/addons`],
+      [`#${I}/common`, `${I}/settings/common`], [`#${I}/raw`, `${I}/settings/raw`], [`#${I}/jvm`, `${I}/settings/jvm`],
+      [`#${I}/gameai`, `${I}/ext/gameai`], [`#${F}/companion`, `${F}/ext/companion`], [`#${F}/music`, `${F}/ext/music`],
+    ];
+    const page = await t.open("#/", { path: "/" });
     await page.waitForURL(u => new URL(u).pathname === "/next/");
-    await page.waitForSelector('script[src="js/main.js"]', { state: "attached" });
-    t.eq(new URL(page.url()).search, "", "去新界面时不带查询参数");
-    t.ok(new URL(page.url()).hash.startsWith("#/settings"), "带上 # 后面的地址：" + page.url());
-
-    const classic = await t.open("", { path: "/", query: "?classic=1" });
-    await classic.waitForSelector("#sidebar");
-    t.ok(await classic.$('script[src="app.js"]'), "?classic=1 留在旧界面（加载 app.js）");
-    await classic.goto(t.url("/#/instances")); // 这个标签页里一直有效
-    await classic.waitForSelector("#sidebar");
-    t.eq(new URL(classic.url()).pathname, "/", "同一标签页再打开 / 仍是旧界面");
-
-    const phone = await t.open("", { path: "/", viewport: { width: 390, height: 844 } });
-    await phone.waitForSelector('script[src="app.js"]', { state: "attached" });
-    await phone.waitForTimeout(300); // 要跳的话这时已经跳了
-    t.ok(await phone.$('script[src="app.js"]') && !(await phone.$('script[src="js/main.js"]')), "窄屏留在旧界面");
+    for (const [from, to] of table) {
+      await page.goto("about:blank");
+      await page.goto(t.url("/" + from));
+      await t.until(() => page.evaluate(want => location.pathname === "/next/" && location.hash === "#" + want, to).catch(() => false),
+        async () => `${decodeURIComponent(from)} 应落到 ${decodeURIComponent(to)}，现在是 ${decodeURIComponent(page.url())}`);
+    }
   },
 
   "仿真后端：文件夹回 index.html，重定向和 Go 的 http.FileServer 一样，类型同 staticTypes": async t => {
@@ -271,7 +264,7 @@ module.exports = {
       const r = await fetch(t.url(p), { redirect: "manual" });
       return { s: r.status, loc: r.headers.get("location"), type: r.headers.get("content-type"), cc: r.headers.get("cache-control"), body: await r.text() };
     };
-    for (const [p, loc] of [["/next", "next/"], ["/next?theme=dark", "next/?theme=dark"], ["/next/index.html", "./"], ["/index.html", "./"], ["/next/js", "js/"], ["/app.js/", "../app.js"]]) {
+    for (const [p, loc] of [["/next", "next/"], ["/next?theme=dark", "next/?theme=dark"], ["/next/index.html", "./"], ["/index.html", "./"], ["/next/js", "js/"], ["/themes.css/", "../themes.css"]]) {
       const r = await get(p);
       t.eq([r.s, r.loc, r.cc], [301, loc, "no-store"], p + " 的重定向");
     }
