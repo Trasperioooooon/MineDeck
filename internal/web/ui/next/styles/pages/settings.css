@@ -4165,3 +4165,75 @@ html[data-narrow] .sj-main { flex: 1 1 100%; }
 html[data-narrow] .sj-sv { height: var(--h-chip); }
 html[data-narrow] .sj-use { margin-right: auto; }
 html[data-narrow] .sj-row > [data-sj-act="clean"] { margin-left: auto; }
+
+/* 外观：左右两栏改成上下排（主题与配色在上、背景图与界面显示在下）。配色方案卡片按宽度自己变列数；
+   强调色一排放不下就折行——选中框由脚本按「单行」定位（纵坐标写死 0），折行后会错到上一行，
+   窄屏里不画它，改用色块自己的描边表示选中；色块和移除背景图的键用 ::before 往外撑出按得到的地方 */
+html[data-narrow] .sa { flex: none; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12); }
+html[data-narrow] .sa-col { padding-left: var(--sp-12); padding-right: var(--sp-12); }
+html[data-narrow] .sa-lb { height: auto; min-height: 18px; flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .sa-schemes { grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr)); }
+html[data-narrow] .sa-acc { height: auto; flex-wrap: wrap; row-gap: var(--sp-8); padding-top: var(--sp-4); padding-bottom: var(--sp-4); }
+html[data-narrow] .sa-ring { display: none; }
+html[data-narrow] .sa-sw { position: relative; }
+html[data-narrow] .sa-sw::before { content: ""; position: absolute; inset: -4px; }
+html[data-narrow] .sa-sw.is-on { box-shadow: var(--ring-sw), var(--ring-acc); }
+html[data-narrow] .sa-auto.is-on { box-shadow: var(--ring-acc); }
+html[data-narrow] .sa-bgx::before { content: ""; position: absolute; inset: -4px; }
+html[data-narrow] .sa-tg-row { height: auto; min-height: var(--h-btn); }
+
+/* 手机远程管理：左右两栏改成上下排（开关与密码在上、扫码与设备列表在下）；两栏原来各自内部滚，
+   窄屏里都不限高、跟着整页滚。二维码下面的地址行放不下就折行，提示文字允许换行 */
+html[data-narrow] .sr { flex: none; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12); }
+html[data-narrow] .sr-lw { flex: none; }
+html[data-narrow] .sr-lw > .k-scroll { flex: none; }
+html[data-narrow] .sr-qrw { flex: none; padding-bottom: var(--sp-8); }
+html[data-narrow] .sr-under { height: auto; min-height: var(--h-btn); }
+html[data-narrow] .sr-url { flex-wrap: wrap; row-gap: var(--sp-4); justify-content: center; }
+html[data-narrow] .sr-note { white-space: normal; }
+html[data-narrow] .sr-lb { height: auto; min-height: 18px; flex-wrap: wrap; row-gap: var(--sp-2); white-space: normal; }
+html[data-narrow] .sr-tg-row,
+html[data-narrow] .sr-ftg { height: auto; min-height: var(--h-btn); }
+
+/* AI（可选）：原来「左栏表单 + 底部保存条 + 右栏四块」是两列两行的网格，窄屏里改成一栏往下排：
+   表单、右栏四块依次往下，保存条排在最后——kit.css 的保存条吸底要等它自然位置在整页末尾才接得上，
+   之后滚到哪都停在胶囊上面。表单字段全部一行一个；自填单价弹窗里的三列也改一栏。
+   自填单价行的删除键桌面上只在悬停时露出，窄屏里一直显示，并用 ::before 撑大按得到的地方 */
+html[data-narrow] .sai { flex: none; display: flex; flex-direction: column; gap: var(--sp-12); }
+html[data-narrow] .sai-pv { padding-left: var(--sp-12); padding-right: var(--sp-12); }
+html[data-narrow] .sai-grid { grid-template-columns: minmax(0, 1fr); }
+html[data-narrow] .sai-f.is-span { grid-column: auto; }
+html[data-narrow] .sai-bar-slot { display: contents; }
+html[data-narrow] .sai-bar-slot > .k-sbar { order: 1; flex: none; }
+/* 保存条脏了以后「N 项修改未保存 + 放弃修改 + 保存」在 320 宽放不下一行会撑出屏幕：允许折行、高度放开，
+   保存键自己那一行靠右（共用件 kit.css 里还没有这一条，别页有保存条时也会撞上，见汇报） */
+html[data-narrow] .sai-bar-slot > .k-sbar { flex-wrap: wrap; height: auto; min-height: var(--h-bar); row-gap: var(--sp-4); padding-top: var(--sp-4); padding-bottom: var(--sp-4); }
+html[data-narrow] .sai-bar-slot > .k-sbar .k-sbar-save { margin-left: auto; }
+html[data-narrow] .sai-lw { flex: none; }
+html[data-narrow] .sai-lw > .k-scroll { flex: none; }
+html[data-narrow] .sai-lb { height: auto; min-height: 18px; flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .sai-use { flex: 0 1 auto; }
+html[data-narrow] .sai-test { margin: var(--sp-8) 0 0; flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .sai-pr { height: auto; min-height: var(--h-pill); flex-wrap: wrap; row-gap: var(--sp-2); padding-top: var(--sp-4); padding-bottom: var(--sp-4); }
+html[data-narrow] .sai-pr .sai-px { opacity: 1; }
+html[data-narrow] .sai-px::before { content: ""; position: absolute; inset: -4px; }
+html[data-narrow] .sai-p3 { grid-template-columns: minmax(0, 1fr); }
+/* 模型列表浮层的搜索框：窄屏输入框字号被统一提到 16，输入框固有宽度变大，.sai-qq 不加 min-width: 0 就收不缩，
+   会把右边的刷新键挤出屏幕 */
+html[data-narrow] .sai-qq { min-width: 0; }
+
+/* 关于与其他：左右两栏改成上下排（版本与更新、启动与托盘、通知在上，「关于」在下）；右栏列表不限高、跟着整页滚。
+   版本卡片原来写死高，窄屏里放开、状态文字与按钮放不下一行时折成两行；开关行的名字允许换行 */
+html[data-narrow] .sab { flex: none; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12); }
+html[data-narrow] .sab-main { padding-left: var(--sp-12); padding-right: var(--sp-12); }
+html[data-narrow] .sab-ab { padding-left: var(--sp-12); padding-right: var(--sp-12); }
+html[data-narrow] .sab-lw { flex: none; }
+html[data-narrow] .sab-lw > .k-scroll { flex: none; }
+html[data-narrow] .sab-lb { height: auto; min-height: 18px; flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .sab-brand { height: auto; min-height: 48px; }
+html[data-narrow] .sab-up { height: auto; min-height: 64px; flex-wrap: wrap; row-gap: var(--sp-8); padding-top: var(--sp-8); padding-bottom: var(--sp-14); }
+html[data-narrow] .sab-txt { flex: 1 1 140px; }
+html[data-narrow] .sab-act { margin-left: auto; }
+html[data-narrow] .sab-s { height: auto; min-height: 18px; white-space: normal; flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .sab-sw-row { height: auto; min-height: var(--h-btn); }
+html[data-narrow] .sab-f .k-seg-opt { padding: 0 var(--sp-4); }
