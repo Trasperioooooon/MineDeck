@@ -1,4 +1,4 @@
-// 运行环境（前端结构第二节）：是不是窗口版、是不是嵌入模式、是不是本机、两套界面共用的东西在哪。
+// 运行环境（前端结构第二节）：是不是窗口版、是不是嵌入模式、是不是本机、ui 根下的图标字体配色在哪。
 // 窗口版和嵌入模式的判断都在 core/host.js 里（宿主的函数只在那里碰），这里转交。
 
 import { appInfo } from "./data.js";
@@ -11,12 +11,15 @@ import { isEmbed, isWindow } from "./host.js";
  *   env.isLocal   是不是本机：以 GET /api/app 的 local 为准；还没取到时，窗口版算本机，浏览器里先不算
  *   env.isLinux   MineDeck 跑在 Linux 上（GET /api/app 的 platform，同后端 runtime.GOOS）：启动脚本是 run.sh、路径举例放在数据目录下这类说法看它；
  *                 还没取到时算 false（照 Windows 的说法）
+ *   env.isNarrow  正用窄屏排法（浏览器里宽度小于 1024，见 shell/scale.js；窗口版和嵌入模式恒为 false）。会随窗口大小变：
+ *                 只在用到的那一刻读，别存起来；要跟着变的，挂 window 的 resize（scale.js 的监听最早装，轮到页面时已经更新过了）
  */
 export const env = {
   get isWindow() { return isWindow; },
   get isEmbed() { return isEmbed; },
   get isLocal() { return appInfo.value ? !!appInfo.value.local : isWindow; },
   get isLinux() { return !!appInfo.value && appInfo.value.platform === "linux"; },
+  get isNarrow() { return document.documentElement.hasAttribute("data-narrow"); },
 };
 
 /**
@@ -57,7 +60,7 @@ export function localOnly(text) {
 }
 
 /**
- * Linux 上放行端口的说法（作者 12-16 定，旧界面 app.js 的 linuxFirewall 同一句）：ufw 和 firewall-cmd 两条命令都给，
+ * Linux 上放行端口的说法（作者 12-16 定）：ufw 和 firewall-cmd 两条命令都给，
  * 再提醒云服务器的安全组。proto 是 tcp 或 udp；不带句号，调用处自己接。
  */
 export function linuxFirewall(port, proto = "tcp") {
@@ -65,5 +68,5 @@ export function linuxFirewall(port, proto = "tcp") {
   return `执行 sudo ufw allow ${p}，或 sudo firewall-cmd --permanent --add-port=${p} && sudo firewall-cmd --reload；云服务器还要在安全组里放行该端口`;
 }
 
-/** ui 根下两套界面共用的东西（img/、fonts/、themes.css）的地址，末尾带斜杠。切换那天新界面挪到 ui 根下，这里跟着改成 "../../"。 */
+/** 放在 ui 根下的东西（img/、fonts/、themes.css）的地址，末尾带斜杠。以后 next/ 挪到 ui 根下时，这里跟着改成 "../../"。 */
 export const SHARED = new URL("../../../", import.meta.url).href;

@@ -62,16 +62,6 @@ module.exports = {
       t.eq({ ...probe.data }, linux ? { needLogin: true, https: false, headless: true } : { needLogin: true, https: false }, "登录探测的 data");
       t.ok(!("headless" in probe), "登录探测的顶层不带 headless：" + JSON.stringify(probe));
       await page.close();
-
-      // 旧界面（手机上看到的那套）同样：新的上下文里第一次打开
-      const old = await t.open("#/", { token: null });
-      await old.evaluate(() => localStorage.removeItem("amh_headless")); // 新界面这一下可能已经记过，清掉，只看旧界面自己认 401
-      await old.goto(t.url("/?classic=1#/instances"));
-      await old.waitForSelector("#login-mask .m-body");
-      const oldNote = await old.textContent("#login-mask .m-body");
-      if (linux) t.ok(oldNote.includes("minedeck passwd"), "旧界面 Linux 第一次打开登录遮罩应说 minedeck passwd：" + oldNote);
-      else t.eq(oldNote.trim(), "请输入访问密码（在主机的「设置 → 手机远程管理」里设置）", "旧界面 Windows 第一次打开登录遮罩的字不变");
-      await old.close();
     }
     t.allowErrors = true; // 401 是预期的
   },
@@ -93,16 +83,6 @@ module.exports = {
       if (linux) t.ok(note.includes("minedeck passwd"), "新界面连 Linux：" + note);
       else t.eq(note, "在主机的「设置 → 手机远程管理」里设置", "新界面换成 Windows 主机以后照旧说去主机的设置页");
       t.eq(await page.evaluate(() => localStorage.getItem("amh_headless")), linux ? "1" : null, `新界面连 ${linux ? "Linux" : "Windows"} 以后的 amh_headless`);
-    }
-    // 旧界面同样（上面最后连的是 Linux，amh_headless 记着 1）
-    for (const linux of [true, false, true]) {
-      await host(linux);
-      await page.goto(t.url(`/?classic=1&step=${++n}#/instances`));
-      await page.waitForSelector("#login-mask .m-body");
-      const note = (await page.textContent("#login-mask .m-body")).trim();
-      if (linux) t.ok(note.includes("minedeck passwd"), "旧界面连 Linux：" + note);
-      else t.eq(note, "请输入访问密码（在主机的「设置 → 手机远程管理」里设置）", "旧界面换成 Windows 主机以后照旧说去主机的设置页");
-      t.eq(await page.evaluate(() => localStorage.getItem("amh_headless")), linux ? "1" : null, `旧界面连 ${linux ? "Linux" : "Windows"} 以后的 amh_headless`);
     }
     const unexpected = t.errors.filter(e => !e.includes("401"));
     t.eq(unexpected, [], "除 401 外不应有别的报错");
@@ -465,7 +445,7 @@ module.exports = {
     t.eq(unexpected, [], "除预期的 401/403 测试响应外不应有其他控制台报错");
   },
 
-  "Linux headless 远程开关锁定、secret.key 与证书区分、401 不清壁纸及全管理页与旧界面能力核对": async t => {
+  "Linux headless 远程开关锁定、secret.key 与证书区分、401 不清壁纸及全管理页能力核对": async t => {
     t.allowErrors = true;
     await t.state({
       platform: "linux",
@@ -735,29 +715,6 @@ module.exports = {
     await page.waitForSelector("#t-dl-transfer");
     t.ok((await page.textContent(".tk-qs")).includes("24 小时"), "导出任务页应展示 24 小时远程缓存提示");
 
-    // 4. 旧界面 / 核对（AI 可编辑、便携 Java 卸载可用、导出交接包、远程锁定行）
-    await t.state({ trustedProxies: ["127.0.0.1/32"], keyFileError: "secret.key err", listenMode: "lan" });
-    await page.goto(t.url("/?classic=1#/settings/ai"));
-    await page.waitForSelector("#ai-preset");
-    t.eq(await page.evaluate(() => !!document.querySelector("#ai-preset")?.disabled), false, "旧界面 AI 设置应对 RemoteAdmin 放开编辑");
-
-    await page.goto(t.url("/?classic=1#/settings/java"));
-    await page.waitForSelector('[data-rm-java]');
-    t.eq(await page.evaluate(() => ({
-      rmDisabled: !!document.querySelector('[data-rm-java]')?.disabled,
-      addDisabled: !!document.querySelector("#java-add")?.disabled,
-    })), { rmDisabled: false, addDisabled: true }, "旧界面便携 Java 卸载应放开、手动添加本机 Java 保持禁用");
-
-    await page.goto(t.url("/?classic=1#/task/t-exp-linux"));
-    await page.waitForSelector("#t-dl-transfer");
-    t.ok((await page.textContent("#t-foot")).includes("24 小时"), "旧界面导出任务页应显示下载按钮与 24 小时提示");
-
-    await page.goto(t.url("/?classic=1#/settings/remote"));
-    await page.waitForSelector("#lan-key-err");
-    const oldKeyTxt = await page.textContent("#lan-key-err");
-    t.ok(oldKeyTxt.includes("主密钥文件（secret.key）") && !oldKeyTxt.includes("data/secret.key"), "旧界面主密钥错误横幅应写 secret.key 而非 data/secret.key：" + oldKeyTxt);
-    t.ok((await page.textContent("main")).includes("由命令行管理") && !(await page.textContent("main")).includes("证书异常"), "旧界面远程页应显示命令行管理锁定与 secret.key 提示");
-
     const unexpected = t.errors.filter(e => !e.includes("401") && !e.includes("403") && !e.includes("400"));
     t.eq(unexpected, [], "除预期的鉴权校验外不应有其他控制台报错");
   },
@@ -814,10 +771,6 @@ module.exports = {
     await page.goto(t.url("/next/#/task/t-exp-win"));
     await page.waitForSelector('button[aria-label="打开所在文件夹"]');
     t.eq(await page.$("#t-dl-transfer"), null, "Windows 本机导出完成页不显示「下载交接包」");
-
-    await page.goto(t.url("/?classic=1#/settings/about"));
-    await page.waitForSelector("#up-silent");
-    t.ok((await page.textContent("main")).includes("（需已填写更新仓库）"), "Windows 旧界面关于页静默检查更新说明应保留（需已填写更新仓库）");
 
     // B. Windows 手机局域网会话
     await t.state({
@@ -938,7 +891,7 @@ module.exports = {
     t.eq(await page.locator('.hm-ncol-auth .hm-nrow[data-auth-kind="alert"]').count(), 1, "Windows 首页应保留封禁异常登录安全提醒");
     t.eq(await page.locator('.hm-ncol-auth .hm-nrow[data-auth-kind="weak"]').count(), 0, "Windows 手机短密码登录首页不得出现 12 位弱密码提醒");
 
-    // 2. W3：Windows 新旧远程设置页均隐藏「当前为局域网明文访问」黄色横幅，但保留在线设备与最近登录记录
+    // 2. W3：Windows 远程设置页隐藏「当前为局域网明文访问」黄色横幅，但保留在线设备与最近登录记录
     await page.goto(t.url("/next/#/settings/remote"));
     await page.waitForSelector(".sr");
     const winNextRemote = await page.evaluate(() => ({
@@ -948,11 +901,6 @@ module.exports = {
     }));
     t.eq(winNextRemote.visibleBanners.some(x => x.includes("当前为局域网明文访问")), false, "Windows 新界面远程管理页应隐藏局域网明文黄色横幅：" + JSON.stringify(winNextRemote.visibleBanners));
     t.eq({ sessionsVisible: winNextRemote.sessionsVisible, auditVisible: winNextRemote.auditVisible }, { sessionsVisible: true, auditVisible: true }, "Windows 远程管理页应保留在线设备与最近登录记录");
-
-    await page.goto(t.url("/?classic=1#/settings/remote"));
-    await page.waitForSelector("#lan-not-game");
-    const winOldTxt = (await page.textContent("main")) || "";
-    t.eq(winOldTxt.includes("当前为局域网明文 HTTP"), false, "Windows 旧界面远程管理页也应隐藏局域网明文 HTTP 横幅");
 
     // 3. 对比 Linux headless（headless: true）弱密码仍正常出首页横幅与明文横幅
     await t.state({

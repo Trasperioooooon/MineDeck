@@ -21,7 +21,7 @@ import { errorState, skeletonRows } from "../../kit/states.js";
 import { createStepper } from "../../kit/stepper.js";
 import { createSwitch } from "../../kit/switch.js";
 import { swapItems } from "../../kit/swap.js";
-import { hideTip, setTip } from "../../kit/tip.js";
+import { hideTip, setTip, showTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 
@@ -113,13 +113,31 @@ function keyOf(t) {
   return `t:${t.id}|${t.group || ""}`;
 }
 
-function keyedList(list) {
-  const counts = {};
-  return list.map(t => {
-    const k = whatKey(t);
-    counts[k] = (counts[k] || 0) + 1;
-    return [`${k}#${counts[k]}`, t.group || ""];
-  });
+/**
+ * 两份清单差在哪：n 是改了几项，ids 是 now 里算改过的那几条的编号。
+ * 内容一样的（可以分在不同文件夹里）先把文件夹也一样的对掉，剩下的两两配成「挪了文件夹」、算一项，配不上的是加的、删的。
+ */
+function diffTasks(base, now) {
+  const left = new Map(); // 内容 → base 里还没对上的几条的文件夹
+  for (const t of base) left.set(whatKey(t), [...(left.get(whatKey(t)) || []), t.group || ""]);
+  const ids = new Set(), extra = new Map();
+  for (const t of now) {
+    const k = whatKey(t), groups = left.get(k) || [], i = groups.indexOf(t.group || "");
+    if (i >= 0) { groups.splice(i, 1); continue; }
+    ids.add(t.id);
+    extra.set(k, (extra.get(k) || 0) + 1);
+  }
+  let n = 0;
+  for (const k of new Set([...left.keys(), ...extra.keys()])) n += Math.max((left.get(k) || []).length, extra.get(k) || 0);
+  return { n, ids };
+}
+
+// 文件夹名写得对不对（同后端 internal/inst/policy.go：最多 32 个字）
+function folderNameErr(v) {
+  if (!v) return "请填写名称";
+  if (/[\u0000-\u001f\u007f]/.test(v)) return "名称包含不可用的字符";
+  if ([...v].length > 32) return "名称最多 32 个字";
+  return "";
 }
 
 function toWire(t) {
@@ -166,7 +184,7 @@ export function mount(ctx, shell) {
     list: [],
     order: [],
     shut: new Set(),
-    base: { crash: false, auto: false, list: [], order: [], map: new Map() },
+    base: { crash: false, auto: false, list: [], order: [] },
     form: { type: "restart", mode: "at", at: "04:00", every: 60, args: "", group: "" },
   };
 
@@ -215,33 +233,21 @@ export function mount(ctx, shell) {
     }
   }
 
+  const snapshot = () => ({
+    crash: state.crash,
+    auto: state.auto,
+    list: state.list.map(t => ({ ...t })),
+    order: [...state.order],
+  });
   function commitBase() {
-    state.base = {
-      crash: state.crash,
-      auto: state.auto,
-      list: state.list.map(t => ({ ...t })),
-      order: [...state.order],
-      map: new Map(keyedList(state.list)),
-    };
+    state.base = snapshot();
   }
 
-  function draftIds() {
-    const out = new Set();
-    keyedList(state.list).forEach(([k, g], i) => {
-      if (state.base.map.get(k) !== g) out.add(state.list[i].id);
-    });
-    return out;
-  }
+  const draftIds = () => diffTasks(state.base.list, state.list).ids;
 
-  function dirtyCount() {
+  function dirtyCount(base = state.base) {
     if (!loaded) return 0;
-    const now = new Map(keyedList(state.list));
-    let n = (state.crash !== state.base.crash ? 1 : 0) + (state.auto !== state.base.auto ? 1 : 0);
-    const all = new Set([...state.base.map.keys(), ...now.keys()]);
-    for (const k of all) {
-      if (state.base.map.get(k) !== now.get(k)) n++;
-    }
-    return n;
+    return (state.crash !== base.crash ? 1 : 0) + (state.auto !== base.auto ? 1 : 0) + diffTasks(base.list, state.list).n;
   }
 
   function addWhy() {
@@ -354,9 +360,11 @@ export function mount(ctx, shell) {
           if (e.key === "Enter") {
             e.preventDefault();
             const v = inp.value.trim();
-            if (!v) {
+            const bad = folderNameErr(v);
+            if (bad) {
               box.classList.add("is-bad");
               shake(box);
+              showTip(box, bad);
               return;
             }
             closeFolderMenu({ restoreFocus: true });
@@ -836,8 +844,10 @@ export function mount(ctx, shell) {
     }
   }
 
-  function moveTask(t, g) {
-    if ((t.group || "") === g) return;
+  // 行上的菜单记着的是建行那时的那一份；保存、放弃修改都会把清单换成新的一份，所以按编号去现在的清单里找
+  function moveTask({ id }, g) {
+    const t = state.list.find(x => x.id === id);
+    if (!t || (t.group || "") === g) return;
     state.list = state.list.filter(x => x !== t);
     if (g) t.group = g;
     else delete t.group;
@@ -846,8 +856,8 @@ export function mount(ctx, shell) {
     onDataChanged(t.id);
   }
 
-  function removeTask(t) {
-    state.list = state.list.filter(x => x !== t);
+  function removeTask({ id }) {
+    state.list = state.list.filter(x => x.id !== id);
     onDataChanged();
   }
 
@@ -879,11 +889,7 @@ export function mount(ctx, shell) {
       const v = inp.value.trim();
       const bad = how === "esc" || v === g
         ? ""
-        : !v
-          ? "请填写名称"
-          : state.order.includes(v)
-            ? "已存在同名文件夹"
-            : "";
+        : folderNameErr(v) || (state.order.includes(v) ? "已存在同名文件夹" : "");
       if (bad && how === "enter") {
         box.classList.add("is-bad");
         msgEl.textContent = bad;
@@ -995,6 +1001,7 @@ export function mount(ctx, shell) {
   async function savePolicies() {
     if (!dirtyCount()) return true;
     const payload = buildPatchPayload();
+    const sent = snapshot(); // 点保存那一刻的样子
     try {
       // 编辑按删旧、加新提交。只核对本次将写入的命令，不因已有命令而拦下备份或开关。
       const commands = (payload.addSchedules || []).filter(t => t.type === "command");
@@ -1010,7 +1017,11 @@ export function mount(ctx, shell) {
       await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/policies`, payload);
       const fresh = await ctx.api.get(`/api/instances/${encodeURIComponent(inst.name)}/policies`).catch(() => null);
       if (fresh) {
-        applyServerPolicies(fresh, { keepOrder: true });
+        applyServerPolicies(fresh, { keepOrder: true, sent });
+      } else if (dirtyCount(sent)) {
+        // 重新读没读出来，途中又改过：发出去的那些算存上了，途中改的留着、仍算没保存
+        state.base = sent;
+        onDataChanged();
       } else {
         commitBase();
         syncList(0, { animate: false });
@@ -1037,23 +1048,64 @@ export function mount(ctx, shell) {
     onDataChanged();
   }
 
-  function applyServerPolicies(data, { keepOrder = false } = {}) {
+  // 后端那份换成这一页的清单。内容一样的接着用原来的编号：行不用重画，正开着的菜单也还认得自己那条
+  function rowsFrom(data) {
+    const ids = new Map();
+    for (const t of state.list) ids.set(fullKey(t), [...(ids.get(fullKey(t)) || []), t.id]);
+    return (Array.isArray(data.schedules) ? data.schedules : []).map(s => {
+      const t = {
+        type: s.type || "command",
+        at: s.every ? "" : (parseHM(s.at) || s.at || ""),
+        every: Number(s.every) || 0,
+        args: s.args || "",
+        group: (s.group || "").trim(),
+      };
+      const same = ids.get(fullKey(t));
+      return { id: same && same.length ? same.shift() : ++seq, ...t };
+    });
+  }
+
+  // 保存途中这一页又加、又删的（now 和发出去的 sent 比），照样加删到后端现在的 rows 上。
+  // 别处这时也做了同样的改动、rows 里已经是改完的样子，就不再重做一遍（再加会加出两条一样的，同一件事跑两次）
+  function replay(now, sent, rows) {
+    const count = list => list.reduce((m, t) => m.set(fullKey(t), (m.get(fullKey(t)) || 0) + 1), new Map());
+    const was = count(sent), cur = count(now), has = count(rows);
+    let out = rows;
+    for (const k of new Set([...was.keys(), ...cur.keys()])) {
+      const mine = (cur.get(k) || 0) - (was.get(k) || 0); // 这一页途中多了几条（负的是少了几条）
+      const theirs = (has.get(k) || 0) - (was.get(k) || 0); // 后端比发出去的多了几条
+      if (mine > 0) {
+        const used = new Set(out.map(t => t.id));
+        const extra = now.filter(t => fullKey(t) === k && !used.has(t.id));
+        out = [...out, ...extra.slice(0, Math.max(0, mine - Math.max(0, theirs)))];
+      } else if (mine < 0) {
+        let drop = Math.max(0, -mine - Math.max(0, -theirs));
+        out = out.filter(t => !(drop > 0 && fullKey(t) === k && drop--));
+      }
+    }
+    return out;
+  }
+
+  // sent：保存时传发出去的那一份。途中这一页又改过的接着摆在后端现在的样子上面，仍算没保存
+  function applyServerPolicies(data, { keepOrder = false, sent = null } = {}) {
+    const mine = { crash: state.crash, auto: state.auto, list: state.list };
     const prevOrder = keepOrder ? [...state.order] : [];
-    const prevShut = keepOrder ? new Set(state.shut) : new Set();
+    const prevShut = keepOrder ? [...state.shut] : [];
     state.crash = !!data.crashRestart;
     state.auto = !!data.autoStart;
-    state.list = (Array.isArray(data.schedules) ? data.schedules : []).map(s => ({
-      id: ++seq,
-      type: s.type || "command",
-      at: s.every ? "" : (parseHM(s.at) || s.at || ""),
-      every: Number(s.every) || 0,
-      args: s.args || "",
-      group: (s.group || "").trim(),
-    }));
-    state.order = prevOrder;
-    state.shut = prevShut;
+    state.list = rowsFrom(data);
+    state.order = [...prevOrder];
+    state.shut = new Set(prevShut);
     fixOrder();
     commitBase();
+    if (sent) {
+      if (mine.crash !== sent.crash) state.crash = mine.crash;
+      if (mine.auto !== sent.auto) state.auto = mine.auto;
+      state.list = replay(mine.list, sent.list, state.list);
+      state.order = [...prevOrder];
+      state.shut = new Set(prevShut);
+      fixOrder();
+    }
     if (crashSw) crashSw.setChecked(state.crash, { silent: true });
     if (autoSw) autoSw.setChecked(state.auto, { silent: true });
     paintAuto();

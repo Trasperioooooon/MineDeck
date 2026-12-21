@@ -877,13 +877,37 @@ export async function mount(ctx, shell) {
       listEl.appendChild(makeArgRow(a));
       addedAny = true;
     }
-    if (addedAny) listEl.scrollTop = listEl.scrollHeight;
+    if (addedAny) {
+      // 窄屏里列表不限高、整页自己滚：让新加的那行滚到屏幕中间（宽屏照旧把列表滚到底）
+      if (env.isNarrow) listEl.lastElementChild?.scrollIntoView({ block: "center", behavior: reduced() ? "auto" : "smooth" });
+      else listEl.scrollTop = listEl.scrollHeight;
+    }
     paintArgsUI();
   }
 
   function rebuildArgRows() {
     if (!listEl) return;
     listEl.replaceChildren(...cur.args.map(makeArgRow));
+  }
+
+  // 换成 list 这一份参数。原来就有的那几条连行一起留着、不挪动，只补上多的、拿掉少的：
+  // 保存的结果回来时可能正在某一行里打字，整份重画会把那个框连字一起弄没（挪一下也会让它失焦、当场提交）
+  function adoptArgs(list) {
+    const had = new Map();
+    for (const a of cur.args) had.set(a.t, [...(had.get(a.t) || []), a]);
+    cur.args = list.map(t => (had.get(t) || []).shift() || { id: ++seqId, t });
+    if (!listEl) return;
+    const rows = new Map([...listEl.children].map(el => [Number(el.dataset.aid), el]));
+    let prev = null;
+    for (const a of cur.args) {
+      let row = rows.get(a.id);
+      if (row) rows.delete(a.id);
+      else row = makeArgRow(a);
+      const ok = row.isConnected && (!prev || prev.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING);
+      if (!ok) { if (prev) prev.after(row); else listEl.prepend(row); }
+      prev = row;
+    }
+    for (const el of rows.values()) el.remove();
   }
 
   function paintArgsUI() {
@@ -909,25 +933,33 @@ export async function mount(ctx, shell) {
   }
 
   // ---- 实际启动参数预览浮层（三.10：失败时照实提示，绝不编造参数） ----
+  let previewSeq = 0;
   async function refreshPreviewPop() {
     if (!activePop || activePop.kind !== "preview") return;
     const txtBox = activePop.el.querySelector(".st-pvt");
     const copyBtn = activePop.el.querySelector(".st-pv-copy");
+    const noteEl = activePop.el.querySelector(".st-pvn");
     if (!txtBox) return;
+    const seq = ++previewSeq; // 一边改一边问，只认最后一次
     let args = null;
     let errMsg = "";
+    let note = "";
     try {
       const res = await ctx.api.post(`/api/instances/${encName}/settings/preview`, {
-        xmxMb: cur.xmx,
+        // 同保存（saveAll）：没改最大内存就不带，带了后端会把自己设过的最小内存重算掉，预览就和存上以后的不一样
+        ...(cur.xmx !== base.xmx ? { xmxMb: cur.xmx } : {}),
         extraJvm: curArgs(),
       });
+      note = (res && res.note) || "";
       if (res && Array.isArray(res.launchArgs)) args = ["java", ...res.launchArgs];
       else errMsg = "接口未返回有效的启动参数";
     } catch (e) {
       if (isLeft(e)) return;
       errMsg = (e && e.message) || "请稍后重试";
     }
-    if (!activePop || activePop.kind !== "preview") return;
+    if (seq !== previewSeq || !activePop || activePop.kind !== "preview") return;
+    noteEl.hidden = !note;
+    noteEl.textContent = note;
     if (!args) {
       activePop.el.dataset.cmdline = "";
       txtBox.classList.add("is-err");
@@ -969,6 +1001,7 @@ export async function mount(ctx, shell) {
         copyBtn,
       ),
       wrap,
+      h("div", { class: "st-pvn", hidden: true }),
     );
     mountPop("preview", previewBtnEl, pop, { align: "right" });
     ctx.run(() => refreshPreviewPop());
@@ -1093,28 +1126,31 @@ export async function mount(ctx, shell) {
 
   async function saveAll() {
     const f = dirtyFlags();
+    // 点保存那一刻的值：发出去的、算作存上了的都是它。途中这一页又改了的留着、仍算没保存，不拿回来的结果盖掉
+    const want = { xmx: cur.xmx, args: curArgs(), javaKey: cur.javaKey, build: cur.build };
     const savedNames = [];
     let curStepName = "";
     try {
       if (f.xmx || f.args) {
         curStepName = f.xmx && f.args ? "内存与启动参数" : f.xmx ? "内存分配" : "JVM 参数";
         const body = {};
-        if (f.xmx) body.xmxMb = cur.xmx;
-        if (f.args) body.extraJvm = curArgs();
+        if (f.xmx) body.xmxMb = want.xmx;
+        if (f.args) body.extraJvm = want.args;
         const res = await ctx.api.put(`/api/instances/${encName}/settings`, body);
+        base.xmx = want.xmx;
+        base.args = want.args;
         if (res && typeof res === "object") {
-          if (Number(res.xmxMb) > 0) cur.xmx = Number(res.xmxMb);
-          if (Array.isArray(res.extraJvm)) {
-            cur.args = res.extraJvm.map(t => ({ id: ++seqId, t }));
-            rebuildArgRows();
-          }
+          if (Number(res.xmxMb) > 0) base.xmx = Number(res.xmxMb);
+          if ("extraJvm" in res) base.args = Array.isArray(res.extraJvm) ? res.extraJvm : []; // 一条都没有时后端回的是 null
           if (res.note) toast(res.note);
         }
-        base.xmx = cur.xmx;
-        base.args = curArgs();
+        if (cur.xmx === want.xmx) cur.xmx = base.xmx;
+        if (argsEqual(curArgs(), want.args) && !argsEqual(want.args, base.args)) {
+          adoptArgs(base.args);
+        }
         if (memGrid) {
           memGrid.setValue(cur.xmx, { silent: true });
-          memGrid.setModified(false);
+          memGrid.setModified(cur.xmx !== base.xmx);
         }
         paintArgsUI();
         savedNames.push(curStepName);
@@ -1122,8 +1158,9 @@ export async function mount(ctx, shell) {
 
       if (f.java) {
         curStepName = "Java 版本";
-        const sel = findJava(cur.javaKey);
+        const sel = findJava(want.javaKey);
         if (sel) {
+          let savedKey = want.javaKey;
           const payload = { major: sel.major };
           if (sel.path && !sel.download) payload.path = sel.path;
           const res = await ctx.api.put(`/api/instances/${encName}/java`, payload);
@@ -1140,9 +1177,10 @@ export async function mount(ctx, shell) {
             javasResp = await ctx.api.get("/api/javas");
             javaOptions = buildJavaOptions(inst, javasResp);
             const portableMatch = javaOptions.find(x => x.portable && x.major === sel.major);
-            if (portableMatch) cur.javaKey = portableMatch.key;
+            if (portableMatch) savedKey = portableMatch.key;
           }
-          base.javaKey = cur.javaKey;
+          if (cur.javaKey === want.javaKey) cur.javaKey = savedKey;
+          base.javaKey = savedKey;
           paintJava();
           savedNames.push("Java 版本");
         }
@@ -1150,9 +1188,9 @@ export async function mount(ctx, shell) {
 
       if (f.build) {
         curStepName = "核心构建";
-        const res = await ctx.api.put(`/api/instances/${encName}/build`, { build: cur.build });
+        const res = await ctx.api.put(`/api/instances/${encName}/build`, { build: want.build });
         if (res && res.taskId) await pollTask(res.taskId);
-        base.build = cur.build;
+        base.build = want.build;
         paintBuild();
         savedNames.push("核心构建");
       }

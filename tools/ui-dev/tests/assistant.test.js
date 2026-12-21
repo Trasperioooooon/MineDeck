@@ -192,7 +192,7 @@ module.exports = {
     await t.until(async () => (await page.locator(".as-g1").textContent() || "").includes("局域网 AI 助手未开启"), "局域网禁用时应显示锁定门页");
     t.eq(await page.locator(".as-ta").count(), 0, "门页不应渲染对话输入框");
 
-    // 3. 局域网访问、AI 没配且局域网助手也关着：先说主机没配（同旧界面），不说开关关着
+    // 3. 局域网访问、AI 没配且局域网助手也关着：先说主机没配，不说开关关着
     await t.state({ local: false, ai: { reset: true, local: false }, asst: { lan: false } });
     page = await t.open("#/");
     await openDrawer(t);
@@ -617,7 +617,7 @@ module.exports = {
     t.ok(!rows.pending.some(c => c.includes("running")), "不应留下「执行中」的旧行");
   },
 
-  "PR #43 M5c：Linux 远程管理员在未配置 AI 与关闭远程使用开关时的抽屉门页、跳转按钮与接口边界（含旧界面）": async t => {
+  "PR #43 M5c：Linux 远程管理员在未配置 AI 与关闭远程使用开关时的抽屉门页、跳转按钮与接口边界": async t => {
     t.allowErrors = true;
 
     // 1. Linux 远程管理员 + 未配置 AI + lan=true：应显示「前往设置 AI」而非提示去运行 MineDeck 的电脑上配置
@@ -678,19 +678,7 @@ module.exports = {
     await goBtn2.click();
     await t.until(() => page.evaluate(() => location.hash === "#/settings/ai"), "点击入口按钮应跳转到 #/settings/ai");
 
-    // 3. 旧界面同步对齐：Linux 远程管理员在 lan=false 时打开抽屉也显示跳转设置按钮
-    await page.goto(t.url("/?classic=1#/instances"));
-    await page.waitForSelector("#ai-btn:not([hidden])");
-    await page.click("#ai-btn");
-    await page.waitForSelector("#ap-body .ap-gate");
-    const oldGateTxt = (await page.textContent("#ap-body .ap-gate")) || "";
-    t.ok(oldGateTxt.includes("设置 → AI") && !oldGateTxt.includes("可以在主机的"), "旧界面关闭门页应与远程管理员口径一致：" + oldGateTxt);
-    t.ok(oldGateTxt.includes("「局域网可用 AI 助手」") && !oldGateTxt.includes("远程浏览器"), "旧界面关闭门页也应直接点出开关的名字：" + oldGateTxt);
-    t.ok(await page.locator('#ap-body .ap-gate [data-x="setup"]').isVisible(), "旧界面关闭门页应对远程管理员提供「去设置」按钮");
-    await page.click('#ap-body .ap-gate [data-x="setup"]');
-    await t.until(() => page.evaluate(() => location.hash === "#/settings/ai"), "旧界面点击「去设置」应跳到 #/settings/ai");
-
-    // 4. Linux 远程管理员 + 未配置 AI + lan=false：新旧界面都先说 AI 没配，不先说开关关着
+    // 3. Linux 远程管理员 + 未配置 AI + lan=false：先说 AI 没配，不先说开关关着
     await t.state({
       platform: "linux",
       headless: true,
@@ -711,13 +699,6 @@ module.exports = {
     const bothTxt = ((await page.locator(".as-gt").textContent()) || "").trim();
     t.ok(!bothTxt.includes("局域网可用 AI 助手"), "AI 没配时新界面不应先说开关关着：" + bothTxt);
     t.ok(await page.locator('.as-gt button:has-text("前往设置 AI")').isVisible(), "AI 没配时新界面应提供「前往设置 AI」按钮");
-
-    await page.goto(t.url("/?classic=1#/instances"));
-    await page.waitForSelector("#ai-btn:not([hidden])");
-    await page.click("#ai-btn");
-    await page.waitForSelector("#ap-body .ap-gate");
-    const oldBothTxt = (await page.textContent("#ap-body .ap-gate")) || "";
-    t.ok(oldBothTxt.includes("AI 还没配置") && !oldBothTxt.includes("局域网可用 AI 助手"), "旧界面 AI 没配且开关关着时也应先说没配：" + oldBothTxt);
 
     const unexpected = t.errors.filter(e => !e.includes("403"));
     t.eq(unexpected, [], "除预期的 403 接口边界检查外不应有其他页面报错");

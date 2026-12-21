@@ -17,7 +17,7 @@ const LINGER_MS = 20000;
 const RESUME_MIN_MS = 4000;
 const MAX_VISIBLE = 4;
 
-// ---------- 报错正文汇总（照旧界面 app.js 规则并适配 ApiError 的 raw / hint / offline） ----------
+// ---------- 报错正文汇总（结论在前，后端给的人话接在后面，ApiError 的 raw / hint / offline） ----------
 const ERR_INLINE_MAX = 60;
 const ERR_TRACES = [
   /(?:^|[^A-Za-z0-9])[A-Za-z]:[\\/]/,

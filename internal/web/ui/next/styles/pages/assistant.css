@@ -1164,3 +1164,24 @@
   pointer-events: none;
 }
 .as-dock-dot[hidden] { display: none; }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 铺满整屏的一层，连底部胶囊一起盖住，右上角的 × 关掉；对话在中间自己滚，输入框贴底，键盘开着时在键盘上面。
+   宽度由拖宽手柄写在行内样式里，手机上不许拖，手柄不画。平板竖着时照样铺满，和手机一种样子 */
+html[data-narrow] .as-dw {
+  inset: var(--h-titlebar) 0 var(--kb, 0px) 0;
+  width: auto !important;
+  max-width: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: var(--sp-8) calc(var(--sp-8) + env(safe-area-inset-right, 0px)) calc(var(--sp-8) + env(safe-area-inset-bottom, 0px)) calc(var(--sp-8) + env(safe-area-inset-left, 0px));
+}
+html[data-kb] .as-dw { padding-bottom: var(--sp-8); }
+html[data-narrow] .as-rz { display: none; }
+html[data-narrow] .as-u { max-width: 92%; }
+html[data-narrow] .as-sr-more { opacity: 1; }
+html[data-narrow] .as-dsc { min-height: var(--h-chip); }
+html[data-narrow] .as-ta { min-height: var(--h-chip); }
+/* 外部 AI 的待确认条：改动清单压矮一点，确认键不用往下翻就看得到 */
+html[data-narrow] .as-ext { max-height: 72%; }
+html[data-narrow] .as-ext .as-cdc { max-height: 150px; }

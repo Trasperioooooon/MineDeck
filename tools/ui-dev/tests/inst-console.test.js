@@ -15,7 +15,7 @@ module.exports = {
       ["raw", "/settings/raw"],
       ["backups", "/world/backups"],
       ["mods", "/addons"],
-      ["res", "/addons"], // 旧界面 beta.3 以前的标签编号（旧界面 app.js 的 DETAIL_OLD_TABS 同样认）
+      ["res", "/addons"], // 旧界面 beta.3 以前的标签编号
       ["cart", "/addons"],
       ["gameai", "/ext/gameai"],
     ]) {

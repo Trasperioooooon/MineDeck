@@ -1689,7 +1689,7 @@
   // ===================================================================================================
   // 开始
   // ===================================================================================================
-  KIT_READY.then(() => {
+  Promise.all([KIT_READY, MD_READY]).then(() => {
     skBar(); seed(); build(); wire(); wireDrop();
     if (!PAGE && S.view === "list") { P.msgs.hidden = true; P.ss.hidden = false; renderList(); } else { renderList(); renderMsgs(); }
     paintHead(); paintFoot(); paintExt(false); paintCap();

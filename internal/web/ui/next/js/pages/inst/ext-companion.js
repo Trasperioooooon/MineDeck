@@ -10,7 +10,7 @@ import { openModal } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
 import { closeMenu, createSelect } from "../../kit/menu.js";
-import { createSavebar } from "../../kit/savebar.js";
+import { createSavebar, keepEdits, keepListEdits } from "../../kit/savebar.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
@@ -106,6 +106,8 @@ export function mount(ctx, shell) {
 
   let base = null;
   let draft = null;
+  let writes = 0; // 设置写进去过几次：轮询是在写之前发的，回来的还是旧设置，不能拿它盖
+  let paneStale = false; // 别处改了设置、draft 已经换成新的，但正在框里打字没有重画：等手离开了再画
 
   let root = null;
   let paneEl = null;
@@ -435,7 +437,9 @@ export function mount(ctx, shell) {
               nameIn.focus();
               return false;
             }
-            if (draft.zones.some(z => sameCI(z.name, zName) && z !== existing)) {
+            // 状态轮询会把 draft.zones 换成新的一批对象，弹窗开着的时候也会，所以认名字、不认引用
+            const isSelf = z => !!existing && sameCI(z.name, existing.name);
+            if (draft.zones.some(z => sameCI(z.name, zName) && !isSelf(z))) {
               errEl.textContent = `已存在名为「${zName}」的区域`;
               errEl.hidden = false;
               shake(nameWrap);
@@ -459,11 +463,8 @@ export function mount(ctx, shell) {
               max.push(Number(p2.inputs[axis].value.trim()));
             }
             const nextZone = { name: zName, dim: d, min, max };
-            if (existing) {
-              draft.zones = draft.zones.map(z => (z === existing ? nextZone : z));
-            } else {
-              draft.zones.push(nextZone);
-            }
+            if (draft.zones.some(isSelf)) draft.zones = draft.zones.map(z => (isSelf(z) ? nextZone : z));
+            else draft.zones.push(nextZone);
             return true;
           },
         },
@@ -740,7 +741,7 @@ export function mount(ctx, shell) {
             ],
           }).promise);
           if (ch !== "ok") return;
-          draft.zones = draft.zones.filter(x => x !== z);
+          draft.zones = draft.zones.filter(x => !sameCI(x.name, z.name));
           renderPane();
         });
       });
@@ -907,24 +908,39 @@ export function mount(ctx, shell) {
   function renderPane() {
     clearScrolls();
     compRefs = null;
+    paneStale = false;
     if (seg === "set") renderSetPane();
     else if (seg === "inst") renderInstPane();
     else renderCompsPane();
   }
 
+  // 只发改过的项，禁挖区域按条加删：整份发过去会把别的窗口刚加的区域删掉、刚删的又存回来
+  function changedFields(keys) {
+    const p = {};
+    if (keys.includes("max")) p.maxCompanions = draft.maxCompanions;
+    if (keys.some(k => k.startsWith("deny:"))) p.attackDeny = [...draft.attackDeny];
+    const touched = z => keys.includes("zone:" + z.name.toLowerCase());
+    const gone = base.zones.filter(touched), add = draft.zones.filter(touched); // 改过的一条是先删旧的、再加新的
+    if (gone.length) p.removeZones = gone.map(z => z.name);
+    if (add.length) p.addZones = add;
+    return p;
+  }
+
   async function saveDraft() {
-    if (!dirtyKeys().length) return true;
-    const payload = {
-      maxCompanions: draft.maxCompanions,
-      attackDeny: [...draft.attackDeny],
-      zones: draft.zones.map(z => ({ name: z.name, dim: z.dim, min: z.min, max: z.max })),
-    };
+    const keys = dirtyKeys();
+    if (!keys.length) return true;
+    const payload = changedFields(keys);
+    const sent = structuredClone(draft);
     try {
       view = await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/companion/settings`, payload);
-      draft = makeDraftFromView(view);
-      base = JSON.parse(JSON.stringify(draft));
+      writes++;
+      base = makeDraftFromView(view);
+      const now = draft;
+      draft = { ...keepEdits(now, sent, base), zones: keepListEdits(now.zones, sent.zones, base.zones, z => z.name.toLowerCase()) };
       paintTopStatus();
-      renderPane();
+      // 正在这一块的框里打字、存回来的又和页面上一样：不重画，免得把光标和还没添加的那几个字弄没
+      if (paneEl.contains(document.activeElement) && document.activeElement.matches("input, textarea") && JSON.stringify(draft) === JSON.stringify(now)) paintDraftIndicators();
+      else renderPane();
       toast("已保存 AI 伙伴设置");
       return true;
     } catch (e) {
@@ -941,8 +957,11 @@ export function mount(ctx, shell) {
   }
 
   async function refreshView({ inPlace = false } = {}) {
+    const at = writes;
     const v = await ctx.api.get(`/api/instances/${encodeURIComponent(inst.name)}/companion`);
-    const wasClean = dirtyKeys().length === 0;
+    if (at !== writes) v.settings = view.settings;
+    const wasClean = !savebar || savebar.dirty() === 0; // 正在存的时候也算有改动
+    const shown = JSON.stringify(draft);
     view = v;
     if (wasClean && view.install && view.install.supported) {
       draft = makeDraftFromView(view);
@@ -951,6 +970,11 @@ export function mount(ctx, shell) {
     paintTopStatus();
     if (inPlace) {
       if (seg === "comp" && compRefs) patchCompsPane();
+      else if (seg === "set") {
+        // 别处改了设置：设置页跟着重画。正在框里打字时先不画，免得把光标和没添加的那几个字弄没，下一次轮询再看
+        if (JSON.stringify(draft) !== shown) paneStale = true;
+        if (paneStale && !(paneEl.contains(document.activeElement) && document.activeElement.matches("input, textarea"))) renderPane();
+      }
       return;
     }
     renderPane();
@@ -995,6 +1019,7 @@ export function mount(ctx, shell) {
       onChange: on => ctx.run(async () => {
         try {
           view = await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/companion/settings`, { enabled: on });
+          writes++;
           paintTopStatus();
           applyOffOverlay();
           if (seg === "comp") patchCompsPane();

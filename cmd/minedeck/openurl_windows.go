@@ -4,7 +4,7 @@ package main
 //
 // 界面上的外部链接（Minecraft EULA、申请 CurseForge Key、「设置 → 更新与关于」里的 openfrp.net、AI 回答里的链接……）
 // 以前在窗口版里点开，弹出来的是 WebView2 自带的简易窗口：宿主没有接管 WebView2 的「开新窗口」请求，它就自己开一个，
-// 用不了用户自己浏览器里的密码管理器、扩展和登录状态。现在前端（app.js 的 initExternalLinks）拦下这些点击和 window.open，
+// 用不了用户自己浏览器里的密码管理器、扩展和登录状态。现在前端（next/js/core/host.js 的 handOffLinks）拦下这些点击和 window.open，
 // 调宿主函数 hostOpenURL（main.go 里 Bind），由这里交给系统默认浏览器。
 //
 // 宿主函数对页面里的任何脚本都开放（go-webview2 不查消息来自哪个页面），所以地址在这里自己把关：
@@ -174,7 +174,7 @@ func shellOpen(file string) error {
 	return errors.New("系统没能打开它（ShellExecuteEx 失败）")
 }
 
-// openURLFailedJS 拼出告诉页面「没打开」的脚本，app.js 的 window.__mdOpenURLFailed 接着弹报错提示。
+// openURLFailedJS 拼出告诉页面「没打开」的脚本，页面挂的 window.__mdOpenURLFailed（next/js/core/host.js）接着弹报错提示。
 // 报错原文用 JSON 转成 JS 的字符串字面量（引号、换行、U+2028 都转义了），拼不坏脚本。
 func openURLFailedJS(err error) string {
 	msg, _ := json.Marshal(err.Error())

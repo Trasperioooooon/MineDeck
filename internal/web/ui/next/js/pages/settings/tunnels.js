@@ -137,6 +137,7 @@ function tierTagClass(ov) {
 
 function displayAddrOf(t) {
   if (t.credBroken) return "";
+  if (t.running && !t.online) return ""; // 这次还没连上：上次的地址这时连不进来，不拿它充数
   if (t.publicAddr) return t.publicAddr;
   if (t.provider === "custom" && t.serverAddr && t.remotePort) {
     return `${t.serverAddr}:${t.remotePort}`;
@@ -147,10 +148,13 @@ function displayAddrOf(t) {
 function tunState(t) {
   if (t.credBroken) return ["is-warn", "凭据无法解密", env.isLinux ? "凭据无法解密，请删除此隧道后在服务器「联机」页中重新配置。\n凭据加密保存，换机器或 secret.key 丢失后无法解密。" : TIP.broken];
   if (t.running && t.online) return ["is-ok", "运行中", ""];
+  if (t.lastError) return ["is-bad", "连接失败", t.lastError]; // 开着的也算：没连上就报错了，frpc 还在重试
   if (t.running) return ["is-warm", "连接中", ""];
-  if (t.lastError) return ["is-bad", "连接失败", t.lastError];
   return ["is-off", "已停止", ""];
 }
+
+// 没连上的原因，写在行里（凭据解不开的另说）
+const tunErrOf = t => (!t.credBroken && !(t.running && t.online) && t.lastError) || "";
 
 function makePill([cls, label, tip]) {
   return h("span", {
@@ -1228,7 +1232,7 @@ export function mount(ctx) {
     const showLast = !eff.running && !!eff.publicAddr && eff.provider !== "custom";
     const pill = tunState(eff);
     return {
-      main: JSON.stringify([eff.name || "", eff.purpose || "", bound, eff.provider || "", eff.nodeName || "", eff.proxyId || "", eff.localPort || 0, !!eff.running]),
+      main: JSON.stringify([eff.name || "", eff.purpose || "", bound, eff.provider || "", eff.nodeName || "", eff.proxyId || "", eff.localPort || 0, !!eff.running, tunErrOf(eff)]),
       addr: JSON.stringify([addr, showLast]),
       state: JSON.stringify(pill),
       act: JSON.stringify([bound, !!eff.running, !!eff.credBroken, eff.name || "", pend]),
@@ -1266,7 +1270,10 @@ export function mount(ctx) {
       h("span", { class: "stn-tag is-plain", text: kindLbl }),
       bound ? null : h("span", { class: "stn-nb", text: "未绑定服务器" }),
     );
-    const r2 = h("div", { class: "stn-r2", text: meta });
+    const err = tunErrOf(eff);
+    const r2 = err
+      ? h("div", { class: "stn-r2 is-bad", "data-tip": `${meta}\n${err}`, text: err })
+      : h("div", { class: "stn-r2", text: meta });
     const cellMain = h("div", { class: "stn-rm" }, r1, r2);
 
     // 中左格：公网地址 + 上次 + 复制

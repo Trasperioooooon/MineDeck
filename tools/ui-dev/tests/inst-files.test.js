@@ -476,7 +476,8 @@ module.exports = {
     t.eq(up.mode, "skip", "同名的按选的跳过");
     t.eq(node(t.mock.state, FORGE, "eula.txt").text.includes("eula=true"), true, "跳过的那份没被盖掉");
     await t.until(async () => (await foot(page)).includes("已上传 1 个文件"), "底下说一句");
-    // 超过上限：上传键灰着，单子上那一句标红
+    // 超过上限：上传键灰着，单子上那一句标红。上一张单子还在淡出时标题一样，等它真没了再选文件
+    await page.waitForSelector("#dialogs .k-dlg", { state: "detached" });
     await t.state({ files: { uploadLimit: 4 } });
     await page.setInputFiles(".fm > input[type=file]:not([webkitdirectory])", [{ name: "big.txt", mimeType: "text/plain", buffer: Buffer.from("0123456789") }]);
     await waitDlg(page, "上传文件");

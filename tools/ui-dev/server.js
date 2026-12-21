@@ -1,6 +1,6 @@
 // MineDeck 前端仿真后端：静态托管 internal/web/ui，并以内存状态仿真 /api/*，不需要 Windows、Java 或 Go 后端。
 // 单独运行：node server.js [端口=27390] [前端目录=../../internal/web/ui]，然后用浏览器打开打印出的地址。
-// tests.js / shoot.js 通过 start() 各自启动一份全新的实例（随机空闲端口），互不干扰。
+// tests/ 里的用例和 narrow-look.js 通过 start() 各自启动一份全新的实例（随机空闲端口），互不干扰。
 // 数据全是假的：只用来看界面、跑交互回归，不代表后端的真实行为。
 "use strict";
 const http = require("http");
@@ -234,11 +234,11 @@ function updateCheck(state) {
     channel: ch, prerelease: pre, currentPrerelease: isPreVer(state.version), ahead: !!rel.tag && cmpVer(state.version, rel.tag) > 0 };
 }
 
-// props-catalog.js 在 Node 中求值，取默认值生成一份「已首启」的 server.properties
+// server.properties 的目录和界面用同一份（next/js/lib/props-catalog.js），取默认值生成一份「已首启」的 server.properties。
+// 它是 ES module、不引用别的文件，这里又要同步地拿到：去掉 export 当普通脚本求值，最后一个表达式就是那张表。
 function catalog(ui) {
-  const ctx = { window: {} };
-  vm.runInNewContext(fs.readFileSync(path.join(ui, "props-catalog.js"), "utf8"), ctx);
-  return ctx.window.PROPS_CATALOG || [];
+  const src = fs.readFileSync(path.join(ui, "next/js/lib/props-catalog.js"), "utf8").replace(/^export /gm, "");
+  return JSON.parse(vm.runInNewContext(src + "\n;JSON.stringify(PROPS_CATALOG)"));
 }
 
 const CORES = [
@@ -713,6 +713,29 @@ function aiMatchURL(p, base) {
   const alt = (p.altUrls || []).find(x => same(base, x.url));
   return alt ? { protocol: alt.protocol || p.protocol, noModels: !!alt.noModels } : { protocol: p.protocol };
 }
+/* 保存、预览 JVM 参数时补回 log4shell 防护（同 inst.completeExtraJVM）：i.forceFlags 是这台老版本该有的那几条，缺的补在后面、
+   重复和写错值的去掉。文件夹里有一份自己改过的日志配置（customLog4jXml）又没引用时不补，note 说明等于没防。 */
+function forceJvm(i, args) {
+  let flags = (i.forceFlags || []).slice(), note = "";
+  if (i.customLog4jXml) flags = flags.filter(f => f !== "-Dlog4j.configurationFile=" + i.customLog4jXml);
+  const want = new Map(flags.map(f => [f.split("=")[0], f]));
+  const kept = new Set(), list = [];
+  for (const a of args) {
+    const k = String(a).split("=")[0];
+    if (want.has(k)) {
+      const wf = want.get(k);
+      if (a !== wf || kept.has(wf)) continue;
+      kept.add(wf);
+    }
+    list.push(a);
+  }
+  for (const f of flags) if (!kept.has(f)) list.push(f);
+  if (i.customLog4jXml && !list.includes("-Dlog4j.configurationFile=" + i.customLog4jXml)) {
+    note = `log4shell 防护：这台 ${i.mc} 的服务器没有套上 Mojang 的日志配置，等于没防。服务器文件夹里已经有一份 ${i.customLog4jXml}，内容和官方的不一样（可能是自己改过的），MineDeck 没有覆盖它，也没有替它补上引用。要用官方的那份，把这个文件改名或挪走以后重开 MineDeck；要用自己的，在「设置 → 启动与内存」里加上 -Dlog4j.configurationFile=${i.customLog4jXml}`;
+  }
+  return { list, note };
+}
+
 function aiSuggested(p) { return [...new Set([p.model, ...(p.models || [])].filter(Boolean))].map(id => ({ id })); }
 function aiView(a, req, state) {
   const auth = req && state ? authOf(state, req) : { local: true, remoteAdmin: false, canManage: true };
@@ -2320,7 +2343,7 @@ async function modcartHandler(state, req, res, p, m, u) {
 const VERSIONS = ["26.2", "26.1", "1.21.4", "1.21.3", "1.21.1", "1.21", "1.20.6", "1.20.4", "1.20.2", "1.20.1", "1.19.4", "1.19.2", "1.18.2", "1.17.1", "1.16.5", "1.12.2"];
 const SNAPS = ["26.3-snapshot-2", "26.3-snapshot-1", "26.2-rc1"];
 
-// ---------- 地图导入（仿 internal/worldimport 与 internal/web/worldimport.go，界面在 worldimport.js）----------
+// ---------- 地图导入（仿 internal/worldimport 与 internal/web/worldimport.go，界面在 next/js/pages/import/map.js 和 next/js/pages/inst/world-map.js）----------
 // 来源是按名字装样子的（本机路径的最后一段，或者上传的文件名），不分大小写：
 //   带 bedrock 或以 .mcworld 结尾 → 基岩版；.rar / .7z → 读不了的压缩包；带 schem → 建筑蓝图；带 resource → 资源包；
 //   带 modpack 或以 .mrpack 结尾 → 整合包；带 missing → 找不到这个文件夹（这几种都不能导入，只给原因）；
@@ -4531,7 +4554,7 @@ function handler(state, ui, portOf) {
     // ---- 静态 ----
     // 同 internal/web/server.go 挂 ui 的 http.FileServer（Go 的 net/http/fs.go serveFile）：
     //   文件夹回里面的 index.html；没有 index.html 的文件夹 Go 会列出里面的文件，这里也列（同 dirList 的样子）。
-    //   重定向一律 301、地址是相对的、带上原来的查询串：…/index.html（根上的也算）→ ./；文件夹不带斜杠（/next）→ next/；文件带了斜杠（/app.js/）→ ../app.js。
+    //   重定向一律 301、地址是相对的、带上原来的查询串：…/index.html（根上的也算）→ ./；文件夹不带斜杠（/next）→ next/；文件带了斜杠（/themes.css/）→ ../themes.css。
     //   找不到回 404「404 page not found」。类型表同 staticTypes，没登记的（字体的许可原文 .txt）同 Go 内置的表。
     if (!p.startsWith("/api/") && !p.startsWith("/bg/")) {
       const moved = to => { res.writeHead(301, { Location: to + u.search, "Cache-Control": "no-store" }); return res.end(); };
@@ -5568,27 +5591,7 @@ function handler(state, ui, portOf) {
             ? (b.xmsMb >= 128 && b.xmsMb <= nextXmx ? +b.xmsMb : Math.min(1024, nextXmx))
             : (i.xmsMb > 0 ? i.xmsMb : Math.min(1024, nextXmx));
           const nextEnc = b.consoleEncoding || i.consoleEncoding || "auto";
-          let nextJvm = (i.extraJvm || []).slice(), note = "";
-          if (Array.isArray(b.extraJvm)) {
-            let flags = (i.forceFlags || []).slice();
-            if (i.customLog4jXml) flags = flags.filter(f => f !== "-Dlog4j.configurationFile=" + i.customLog4jXml);
-            const want = new Map(flags.map(f => [f.split("=")[0], f]));
-            const kept = new Set();
-            nextJvm = [];
-            for (const a of b.extraJvm) {
-              const k = String(a).split("=")[0];
-              if (want.has(k)) {
-                const wf = want.get(k);
-                if (a !== wf || kept.has(wf)) continue;
-                kept.add(wf);
-              }
-              nextJvm.push(a);
-            }
-            for (const f of flags) if (!kept.has(f)) nextJvm.push(f);
-            if (i.customLog4jXml && !nextJvm.includes("-Dlog4j.configurationFile=" + i.customLog4jXml)) {
-              note = `log4shell 防护：这台 ${i.mc} 的服务器没有套上 Mojang 的日志配置，等于没防。服务器文件夹里已经有一份 ${i.customLog4jXml}，内容和官方的不一样（可能是自己改过的），MineDeck 没有覆盖它，也没有替它补上引用。要用官方的那份，把这个文件改名或挪走以后重开 MineDeck；要用自己的，在「设置 → 启动与内存」里加上 -Dlog4j.configurationFile=${i.customLog4jXml}`;
-            }
-          }
+          const { list: nextJvm, note } = Array.isArray(b.extraJvm) ? forceJvm(i, b.extraJvm) : { list: (i.extraJvm || []).slice(), note: "" };
           const launchArgs = [
             `-Xms${nextXms}M`, `-Xmx${nextXmx}M`, "-Dfile.encoding=UTF-8",
             ...(nextEnc !== "gbk" ? ["-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"] : []),
@@ -5599,7 +5602,8 @@ function handler(state, ui, portOf) {
             if (b.xmxMb > 0) { i.xmxMb = nextXmx; i.xmsMb = nextXms; }
             if (b.consoleEncoding) i.consoleEncoding = nextEnc;
           }
-          return ok(res, { xmxMb: nextXmx, xmsMb: nextXms, extraJvm: nextJvm, launchArgs, ...(note ? { note } : {}) });
+          // 一条参数都没有时真后端回的是 null（Go 的空切片，见 inst.go 的 SettingsSaveResult），这里照着来
+          return ok(res, { xmxMb: nextXmx, xmsMb: nextXms, extraJvm: nextJvm.length ? nextJvm : null, launchArgs, ...(note ? { note } : {}) });
         }
         // 启动（同 inst.Manager.Start）：inst 设了 startFail 的，报这句并记成上次启动失败（lastStartError），控制台多一行；
         // 起得来的清掉上次的原因。状态不变（别的用例按「停着」「运行中」的初始状态写的）
@@ -5785,16 +5789,10 @@ function backupsOf(i) {
 }
 
 // 启动一份全新的仿真后端。port=0 表示随机空闲端口。返回 { port, url, state, close() }。
-// before(req, res, state)：可选，在仿真接口之前先过一遍，返回 true 表示这个请求它已经答了（界面原型 proto.js 用它加自己的页面和场景接口）。
-function start({ port = 0, ui = UI_DEFAULT, before = null } = {}) {
+function start({ port = 0, ui = UI_DEFAULT } = {}) {
   ui = path.resolve(ui);
   const state = newState(ui);
-  const mock = handler(state, ui, () => server.address().port);
-  const server = http.createServer(async (req, res) => {
-    try { if (before && await before(req, res, state)) return; }
-    catch (e) { res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" }); return res.end(String(e && e.stack || e)); }
-    return mock(req, res);
-  });
+  const server = http.createServer(handler(state, ui, () => server.address().port));
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => {
@@ -7411,7 +7409,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     return true;
   }
 
-  // 7.5 命令接口（新界面连着 ?expand=1 或显式 s4.active 时照 Go 回显 "> cmd" 到 SSE，不干扰旧 tests.js）
+  // 7.5 命令接口（新界面连着 ?expand=1 或显式 s4.active 时照 Go 回显 "> cmd" 到 SSE）
   if (sub === "command" && m === "POST" && (s4.active || (stage4ConsoleSubSet(state, name, false)?.size || 0) > 0)) {
     const b = await readBody(req);
     const cmd = String(b.cmd || "").trim();
@@ -7568,7 +7566,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     }
   }
 
-  // 8. 仅当测试显式开启 stage4.active 时生效的有状态增强（不影响旧 tests.js）
+  // 8. 仅当测试显式开启 stage4.active 时生效的有状态增强
   if (!s4.active) return false;
 
   if (sub === "players" && !seg[5] && m === "GET") {
@@ -7635,14 +7633,14 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     }
     const nextXms = b.xmxMb > 0 ? (b.xmsMb >= 128 && b.xmsMb <= nextXmx ? +b.xmsMb : Math.min(1024, nextXmx)) : (i.xmsMb || 1024);
     const nextEnc = b.consoleEncoding || i.consoleEncoding || "auto";
+    const { list: nextJvm, note } = Array.isArray(b.extraJvm) ? forceJvm(i, b.extraJvm) : { list: i.extraJvm || [], note: "" };
     if (m === "PUT" && !seg[5]) {
-      if (Array.isArray(b.extraJvm)) i.extraJvm = b.extraJvm.slice();
+      if (Array.isArray(b.extraJvm)) i.extraJvm = nextJvm;
       if (b.xmxMb > 0) { i.xmxMb = nextXmx; i.xmsMb = nextXms; }
       if (b.consoleEncoding) i.consoleEncoding = nextEnc;
     }
-    const nextJvm = Array.isArray(b.extraJvm) ? b.extraJvm : (i.extraJvm || []);
     ok(res, {
-      xmxMb: nextXmx, xmsMb: nextXms, extraJvm: nextJvm,
+      xmxMb: nextXmx, xmsMb: nextXms, extraJvm: nextJvm.length ? nextJvm : null, ...(note ? { note } : {}),
       launchArgs: [`-Xms${nextXms}M`, `-Xmx${nextXmx}M`, "-Dfile.encoding=UTF-8", ...(nextEnc !== "gbk" ? ["-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"] : []), "-XX:-OmitStackTraceInFastThrow", ...nextJvm, "-jar", "server.jar", "nogui"],
     });
     return true;
@@ -9501,7 +9499,7 @@ function fmMultipart(buf, contentType) {
 }
 // ==================== 文件管理结束 ====================
 
-module.exports = { start, newState, UI_DEFAULT, MOD_CATALOG, PLUGIN_CATALOG };
+module.exports = { start };
 
 if (require.main === module) {
   const port = +(process.argv[2] || PORT_DEFAULT);

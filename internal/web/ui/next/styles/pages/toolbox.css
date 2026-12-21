@@ -1420,3 +1420,84 @@
 }
 .tb-spfact-k { color: var(--muted); width: 88px; flex: none; }
 .tb-spfact-v { color: var(--text); font-weight: var(--fw-medium); }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 一栏往下排、整页自己滚：标题、面板（原来的多栏都改一栏）、底条，最后是上一步/下一步。浮动底栏原来吸在屏幕底边，
+   窄屏里会跟底部胶囊打架、还会盖住滚过去的内容，改排在面板下面跟着页面走。面板里写死的高全部放开、列表不限高；
+   只有转服务端包那几步边跑边出的日志限高 44vh 自己滚（脚本才能一直停在最新一行）。悬停才露出的「移除」键一直显示。 */
+
+html[data-narrow] .tb-page { width: var(--w-page); max-width: none; min-height: 0; padding: 0 0 var(--sp-16); }
+html[data-narrow] .tb-page.is-home { min-height: 100%; padding-bottom: var(--pad-page-bottom); }
+html[data-narrow] .tb-q { margin: var(--sp-20) 0 var(--sp-16); }
+html[data-narrow] .tb-page.is-home .tb-q { margin: var(--sp-20) 0; }
+
+/* 入口三卡：手机一张一行，平板竖着时两张（卡片格是 flex 项，不撑宽会缩成内容宽，这里让它占满版心） */
+html[data-narrow] .tb-cards { width: 100%; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--sp-12); }
+
+/* 上一步/下一步：不吸底，排在面板下面；两颗键放不下一行就折行 */
+html[data-narrow] .tb-nav { position: static; padding-bottom: var(--sp-8); }
+html[data-narrow] .tb-nav-in { width: var(--w-page); max-width: none; height: auto; min-height: var(--h-bar); flex-wrap: wrap; row-gap: var(--sp-8); }
+
+/* 栏头放不下一行就折行；分段选项内边距收一档，长标签少截点 */
+html[data-narrow] .tb-col-hd { flex-wrap: wrap; row-gap: var(--sp-4); height: auto; }
+html[data-narrow] .tb-panel .k-seg-opt { padding: 0 var(--sp-4); }
+
+/* 皮肤包：设置、列表、底条改成一栏往下排，520 高放开，列表不限高 */
+html[data-narrow] .tb-skp { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+html[data-narrow] .tb-set { padding: var(--sp-14); }
+html[data-narrow] .tb-rows { flex: none; max-height: none; overflow: visible; }
+
+/* 皮肤行：放不下就折行——缩略图和名字一行，槽位胶囊与移除键落到下一行靠右；玩家名输入框加高到手指按得到。
+   移除键原来只在悬停时出现，窄屏里一直显示（只剩一行时灰着，悬停说明里写着原因） */
+html[data-narrow] .tb-srow { height: auto; min-height: var(--h-bar); flex-wrap: wrap; row-gap: var(--sp-6); padding: var(--sp-6); }
+html[data-narrow] .tb-stx { flex: 1 1 140px; }
+html[data-narrow] .tb-pn { height: var(--h-chip); max-width: none; }
+html[data-narrow] .tb-slotw { margin-left: auto; }
+html[data-narrow] .tb-del { width: var(--h-chip); height: var(--h-chip); opacity: 1; }
+html[data-narrow] .tb-del:disabled { opacity: var(--op-disabled); }
+
+/* 面板底条：写死的高放开、允许折行；保存路径框、结果条、报错各占一行，中间的撑位不画 */
+html[data-narrow] .tb-strip { height: auto; min-height: var(--h-bar); flex-wrap: wrap; row-gap: var(--sp-6); padding: var(--sp-6) var(--sp-12); }
+html[data-narrow] .tb-strip > .tb-sp { display: none; }
+html[data-narrow] .tb-pathf { width: auto; flex: 1 1 100%; }
+html[data-narrow] .tb-res { flex: 1 1 100%; flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .tb-msg { flex: 1 1 100%; white-space: normal; }
+
+/* 弹出小面板（服务器列表、槽位选格）：不出屏幕，太宽的部分在框里横着滑；列表限高改成和共用菜单一样 */
+html[data-narrow] .tb-pop { max-width: calc(100vw - var(--sp-24)); overflow-x: auto; overscroll-behavior-x: contain; }
+html[data-narrow] .tb-pop-list { max-height: min(420px, 60vh); }
+
+/* 导出整合包第 1 步：信息、来源两栏改一栏往下排，452 高放开；游戏版本与加载器版本两个短输入框照旧两两一排。
+   服务器列表不限高，跟着整页滚 */
+html[data-narrow] .tb-mp1 { height: auto; grid-template-columns: minmax(0, 1fr); }
+html[data-narrow] .tb-det { flex: none; min-height: 0; }
+html[data-narrow] .tb-srvw { flex: none; min-height: 0; }
+html[data-narrow] .tb-srv-list { flex: none; max-height: none; overflow: visible; }
+html[data-narrow] .tb-mp1 input { text-overflow: ellipsis; }
+html[data-narrow] .tb-cfgrow { flex-wrap: wrap; row-gap: var(--sp-6); height: auto; }
+
+/* 第 2 步：外框 520 高放开（内部 mod-cart 自有窄屏规则）；前置开关那一行允许折行 */
+html[data-narrow] .tb-addon { height: auto; }
+html[data-narrow] .tb-addon .mc-root { flex: none; height: auto; }
+html[data-narrow] .tb-cdeps { flex-wrap: wrap; row-gap: var(--sp-6); height: auto; padding: var(--sp-6); }
+
+/* 第 3 步：封面、两个清单、底条改一栏往下排，520 高放开，清单不限高 */
+html[data-narrow] .tb-mp3 { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+html[data-narrow] .tb-mp3-list { flex: none; max-height: none; overflow: visible; }
+
+/* 转服务端包四步：多栏都改一栏往下排，520 高放开。分析、验证、生成的日志是边跑边出的：限高 44vh 自己滚 */
+html[data-narrow] .tb-sp1,
+html[data-narrow] .tb-sp2,
+html[data-narrow] .tb-sp3,
+html[data-narrow] .tb-sp4 { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+html[data-narrow] .tb-splogw { flex: none; }
+html[data-narrow] .tb-splog { flex: none; max-height: 44vh; }
+html[data-narrow] .tb-spdet { max-height: none; }
+
+/* 第 2、3 步的选项条、EULA 条、进度头、结果行、事实行都允许折行 */
+html[data-narrow] .tb-spopts { height: auto; min-height: var(--h-bar); flex-wrap: wrap; row-gap: var(--sp-6); padding: var(--sp-6) var(--sp-14); }
+html[data-narrow] .tb-speula { height: auto; min-height: var(--h-bar); flex-wrap: wrap; row-gap: var(--sp-6); padding: var(--sp-6) var(--sp-12); }
+html[data-narrow] .tb-spprog-hd { flex-wrap: wrap; row-gap: var(--sp-4); height: auto; }
+html[data-narrow] .tb-spres { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .tb-spfact { height: auto; min-height: var(--h-pill); flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .tb-spfact-v { min-width: 0; overflow-wrap: anywhere; }

@@ -4,6 +4,8 @@
 
 ## 重新出片
 
+这支片子拍的是当时的旧界面，旧界面 2026-12-21 已经从仓库里删了。要重新出片，先把仓库检出到标签 `v3.0.0`，在那份代码里跑；在现在的代码里 `capture.js` 会直接停下说明原因。
+
 双击 `make-video.bat` 就行，大约十分钟。它按顺序做五件事：检查上屏文字，拍界面截图，逐帧渲染，编码，合配乐。需要 Node 18 以上、PATH 里的 ffmpeg、`tools/ui-dev/node_modules` 里的 Playwright，以及本机装好的 Google Chrome（Playwright 自带的 Chromium 没装，脚本都用 `channel: "chrome"` 启动本机 Chrome）。
 
 想分步跑的话，在任意目录执行下面几条，先把 `NODE_PATH` 指到 `tools/ui-dev/node_modules`：

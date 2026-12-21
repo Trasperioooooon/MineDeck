@@ -208,18 +208,20 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       el._html = html;
     }
   }
+  // 几张卡片上的按键长得一样，读屏名字都带上是哪台，不然听着分不清
+  const named = (label, inst) => `${label} ${inst.name}`;
   function paintPin(btn, pinned) {
     const on = !!pinned;
     if (btn._pinned === on) return;
     btn._pinned = on;
     btn.classList.toggle("is-on", on);
     btn.setAttribute("aria-pressed", String(on));
-    btn.setAttribute("aria-label", on ? "取消收藏" : "收藏");
+    btn.setAttribute("aria-label", `${on ? "取消收藏" : "收藏"} ${btn._name}`);
     setTip(btn, on ? "取消收藏" : "收藏");
     btn.innerHTML = icon(on ? "starOn" : "star");
   }
   function pinButton(name) {
-    return h("button", {
+    const btn = h("button", {
       type: "button",
       class: "hm-pin",
       onclick: e => {
@@ -227,6 +229,8 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
         onTogglePin(name);
       },
     });
+    btn._name = name;
+    return btn;
   }
 
   /** 大卡里会随时间变的字（轮询时只改这些）。 */
@@ -268,7 +272,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       badges.push(h("button", {
         type: "button",
         class: "hm-warn-badge is-pending",
-        "aria-label": `整合包中有 ${pending} 个文件未装上`,
+        "aria-label": named(`整合包中有 ${pending} 个文件未装上`, inst),
         "data-tip": `整合包中有 ${pending} 个文件未装上，点击进入详情页处理`,
         html: `${icon("warn")}<span>${pending}</span>`,
         onclick: e => {
@@ -281,7 +285,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       badges.push(h("button", {
         type: "button",
         class: "hm-warn-badge is-java",
-        "aria-label": "找不到 Java",
+        "aria-label": named("找不到 Java", inst),
         "data-tip": "找不到这台服务器配置的 Java，点击前往设置更换",
         html: icon("warn"),
         onclick: e => {
@@ -294,7 +298,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       badges.push(h("button", {
         type: "button",
         class: "hm-warn-badge is-err",
-        "aria-label": "上次启动失败",
+        "aria-label": named("上次启动失败", inst),
         "data-tip": `上次未能启动：${inst.lastStartError}`,
         html: icon("warn"),
         onclick: e => {
@@ -308,7 +312,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     const moreBtn = h("button", {
       type: "button",
       class: "hm-more",
-      "aria-label": "更多操作",
+      "aria-label": named("更多操作", inst),
       "aria-haspopup": "menu",
       "aria-expanded": "false",
       "data-tip": "更多",
@@ -351,6 +355,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       powerBtn = h("button", {
         type: "button",
         class: "k-btn k-btn-sdg hm-act-btn",
+        "aria-label": named("停止", inst),
         html: `${icon("stop")}<span>停止</span>`,
         onclick: e => { e.stopPropagation(); ctx.run(() => stopServer(cur.inst)); },
       });
@@ -374,6 +379,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       powerBtn = h("button", {
         type: "button",
         class: "k-btn k-btn-sdg hm-act-btn",
+        "aria-label": named("停止", inst),
         html: `${icon("stop")}<span>停止</span>`,
         onclick: e => { e.stopPropagation(); ctx.run(() => stopServer(cur.inst)); },
       });
@@ -386,6 +392,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       powerBtn = h("button", {
         type: "button",
         class: "k-btn hm-act-btn hm-btn-go",
+        "aria-label": named("启动", inst),
         html: `${icon("play")}<span>启动</span>`,
         onclick: e => { e.stopPropagation(); ctx.run(() => startServer(cur.inst)); },
       });
@@ -394,13 +401,14 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     const consoleLink = h("a", {
       class: "k-btn hm-act-btn",
       href: consoleHref,
+      "aria-label": named("控制台", inst),
       html: `${icon("console")}<span>控制台</span>`,
     });
 
     const copyBtn = h("button", {
       type: "button",
       class: "k-btn k-btn-ghost k-btn-ico-round hm-act-copy",
-      "aria-label": addr.label,
+      "aria-label": named(addr.label, inst),
       "data-tip": addr.tip || undefined,
       html: icon(addr.kind === "public" ? "globe" : "link"),
       onclick: e => {
@@ -470,7 +478,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     const actBtn = h("button", {
       type: "button",
       class: "hm-rc-act" + (isStopped ? "" : " is-stop"),
-      "aria-label": isStopped ? `启动 ${inst.name}` : `停止 ${inst.name}`,
+      "aria-label": named(isStopped ? "启动" : "停止", inst),
       "data-tip": isStopped ? "启动" : (isStopping ? "服务器正在停止中" : "停止"),
       html: icon(isStopped ? "play" : "stop"),
       onclick: e => {

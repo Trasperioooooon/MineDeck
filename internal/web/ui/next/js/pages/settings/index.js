@@ -43,7 +43,7 @@ function hasUpdateDot(info) {
 
 export function mount(ctx) {
   const page = h("div", { class: "st-page" });
-  const nav = h("aside", { class: "st-nav", role: "navigation", "aria-label": "设置分类" });
+  const nav = h("aside", { class: "st-nav k-side", role: "navigation", "aria-label": "设置分类" });
   const cp = h("div", { class: "st-cp" });
   page.append(nav, cp);
   ctx.el.replaceChildren(page);
@@ -80,7 +80,7 @@ export function mount(ctx) {
     nav.append(btn);
   }
 
-  const slider = createSlider(nav, { itemSelector: ".st-nav-item.is-on", axis: "y" });
+  const slider = createSlider(nav, { itemSelector: ".st-nav-item.is-on", axis: "y", narrowAxis: "x" });
   requestAnimationFrame(() => { if (nav.isConnected) slider.place(false); });
 
   const syncDot = info => {

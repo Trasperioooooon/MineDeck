@@ -95,7 +95,7 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 	w.Bind("hostWinHide", func() { hideToTray(hwnd) })
 	w.Bind("hostWinQuit", func() { postTrayQuit(hwnd) })
 	// 外部链接（EULA、申请 CurseForge Key、openfrp.net 等）交给系统默认浏览器，不再弹 WebView2 自带的简易窗口：
-	// app.js 的 initExternalLinks 拦下点击和 window.open 后调它。页面里谁都能调宿主函数，地址由 openExternalURL 把关，
+	// next/js/core/host.js 的 handOffLinks 拦下点击和 window.open 后调它。页面里谁都能调宿主函数，地址由 openExternalURL 把关，
 	// 只认 http / https（见 openurl_windows.go）；后台打开失败时回头叫页面弹报错提示
 	w.Bind("hostOpenURL", func(raw string) error {
 		return openExternalURL(raw, func(err error) { w.Dispatch(func() { w.Eval(openURLFailedJS(err)) }) })
