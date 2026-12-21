@@ -6048,7 +6048,7 @@ function coreReinstallPoll(state, t) {
     if (!c.proxy || c.newJava) t.log.push(`Java 就绪：MineDeck\\runtimes\\java-${c.newJava || c.java}\\bin\\java.exe`);
     t.log.push("先在临时文件夹中安装，装好之前不改动服务器文件夹");
     Object.assign(t, { label: `下载 ${c.file}`, done: 20 * 1048576, total: 48 * 1048576 });
-  } else if (c.stage === 3) t.log.push(`已下载 ${c.file}`, c.installer ? "运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）..." : "该核心无需安装步骤，跳过");
+  } else if (c.stage === 3) t.log.push(`已下载 ${c.file}`, c.installer ? "运行官方安装器..." : "该核心无需安装步骤，跳过");
   // 后面几句同 inst.runReinstall 的任务日志（也同草图 task.js 的 coreOps）：跑安装器的才说核对了几个文件、重新生成了 user_jvm_args.txt
   else if (c.stage === 4) { t.canCancel = false; if (c.installer) t.log.push("已核对启动要用的 64 个文件，都在"); }
   else {
