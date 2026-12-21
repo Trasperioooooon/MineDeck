@@ -155,6 +155,10 @@ func (s *Service) proposalText(p *ops.Proposal) string {
 		var plan strings.Builder
 		fmt.Fprintf(&plan, "要做的事：%s\n", s.redact.Text(p.Plan.Summary))
 		for _, c := range p.Plan.Changes {
+			// 改之前的值是从配置里读出来的，还没经人确认：密钥类的键照读操作那样遮住（卡片上给人看的不变）
+			if ops.SecretName(c.What) {
+				c.Before, c.After = maskValue(c.Before), maskValue(c.After)
+			}
 			if c.Before == "" {
 				fmt.Fprintf(&plan, "改动：%s 设成 %s\n", s.redact.Text(c.What), s.redact.Text(c.After))
 			} else {
@@ -179,6 +183,14 @@ func (s *Service) proposalText(p *ops.Proposal) string {
 	fmt.Fprintf(&b, "要用户在 MineDeck 的界面上确认：底部导航里的「AI 助手」里会出现这张确认卡片。提案 %d 分钟内有效，过期或被拒绝就不会执行。\n", mins)
 	fmt.Fprintf(&b, "请告诉用户去 MineDeck 里确认，之后用 %s（id 填 %s）查结果；没收到执行结果之前，不要说已经改好了。", StatusTool, p.ID)
 	return b.String()
+}
+
+// maskValue 空值保留，看得出是新设还是清除（同 ops.Redact）。
+func maskValue(s string) string {
+	if s == "" {
+		return ""
+	}
+	return "***"
 }
 
 // ---------- 提案的记录和 proposal_status ----------
