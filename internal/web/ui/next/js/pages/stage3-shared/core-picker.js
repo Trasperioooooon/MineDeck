@@ -504,6 +504,9 @@ export function createCorePicker(opts = {}) {
       verLoading = false;
       mc = pickDefaultVersion(list);
       paintVersions(false);
+      // 选中的不一定是最新的（返回修改、照地图的版本选），滚到看得见
+      const picked = verListEl.querySelector(".s3-vrow.is-on");
+      if (picked) verListEl.scrollTop = picked.offsetTop - (verListEl.clientHeight - picked.offsetHeight) / 2;
       emit();
       if (pendingPickNext === tok) {
         pendingPickNext = 0;

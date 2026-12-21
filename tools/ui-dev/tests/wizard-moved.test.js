@@ -1866,6 +1866,25 @@ module.exports = {
     t.eq(t.mock.state.world.discards.length, before, "正在用的那次地图检测不能清");
   },
 
+  "用地图开服：照地图的版本选好的那一行滚到看得见，不停在列表最上面": async t => {
+    await t.state({ instReset: true });
+    const page = await t.open("#/import/map");
+    await page.waitForSelector("#imp-map-launchers");
+    await page.click("#imp-map-launchers");
+    await page.click('.imp-svr[data-save-folder="Survival3"]');
+    await page.waitForSelector(".imp-cov");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.click('.s3-play[data-play="vanilla"]');
+    await page.waitForSelector('.s3-vrow[data-ver="1.19.4"].is-on');
+    const seen = await page.evaluate(() => {
+      const row = document.querySelector(".s3-vrow.is-on"), list = row.closest(".s3-list");
+      const r = row.getBoundingClientRect(), l = list.getBoundingClientRect();
+      return { scrolls: list.scrollHeight > list.clientHeight + 1, top: r.top >= l.top - 1, bottom: r.bottom <= l.bottom + 1 };
+    });
+    t.eq(seen, { scrolls: true, top: true, bottom: true }, "列表长到要滚，选中的那一行在框里");
+  },
+
   "新建向导：刚进选插件这一步、清单还没读回来就点「加入」，晚到的旧清单不盖掉刚加的；没读回来就走的，不带没看过的": async t => {
     await t.state({ instReset: true, modCart: { reset: true }, taskStage: 4 });
     const page = await t.open("#/new");

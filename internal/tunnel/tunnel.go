@@ -1828,6 +1828,26 @@ func usablePublicAddrs(line string, mask func(string) string) []string {
 	return out
 }
 
+// frpcLineNoise frpc 每行日志里给终端看的东西：颜色码，还有开头的时间、级别、源码位置、连接编号。
+var (
+	frpcColorCode = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+	frpcLogPrefix = regexp.MustCompile(`^\s*\d{4}[-/]\d{2}[-/]\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?\s+(?:\[[A-Z]\]\s*)?(?:\[[\w./-]+\.go:\d+\]\s*)?(?:\[[0-9a-f]{16}\]\s*)?`)
+)
+
+// frpcReason 从 frpc 的一行日志里留下说明本身，给卡片上的失败原因用；控制台里照旧是整行原文。
+func frpcReason(line string) string {
+	s := frpcColorCode.ReplaceAllString(line, "")
+	if r := strings.TrimSpace(frpcLogPrefix.ReplaceAllString(s, "")); r != "" {
+		return r
+	}
+	return strings.TrimSpace(s)
+}
+
+// frpcLostServer 这一行是不是说和服务端断着：起来时没连上，或者连上以后断了、正在重连（标准 frpc 的说法）。
+func frpcLostServer(low string) bool {
+	return strings.Contains(low, "connect to server error") || strings.Contains(low, "login to server failed")
+}
+
 // handleLine 解析 frpc 输出：提取公网地址、自动应答服务条款确认。
 func (m *Manager) handleLine(t *Tunnel, rs *runState, line string) {
 	m.handleLineMasked(t, rs, line, func(s string) string { return s })
@@ -1861,6 +1881,11 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 	if success {
 		m.mu.Lock()
 		rs.online = true
+		m.mu.Unlock()
+	}
+	if !success && frpcLostServer(low) { // 连上以后又断了的，不能还写着运行中；重新连上时上面会再标回来
+		m.mu.Lock()
+		rs.online = false
 		m.mu.Unlock()
 	}
 	if t.Provider == "custom" && success {
@@ -1902,7 +1927,7 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 	} else if strings.Contains(low, "error") || strings.Contains(low, "fail") || strings.Contains(line, "失败") ||
 		strings.Contains(low, "shutdown") || strings.Contains(low, "rejected") || strings.Contains(low, "invalid") ||
 		strings.Contains(line, "错误") {
-		m.setLastErr(t.ID, strings.TrimSpace(mask(line)))
+		m.setLastErr(t.ID, mask(frpcReason(line)))
 	}
 }
 
