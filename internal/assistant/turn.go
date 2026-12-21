@@ -832,11 +832,18 @@ func dataBlock(body string) string {
 		}
 		body = body[:cut] + fmt.Sprintf("\n……（已截断：结果共 %d KB，只给出前 64 KB。需要后面的内容请缩小范围再查）", (len(body)+1023)/1024)
 	}
-	// 日志或配置中的同名标记不能提前结束数据段。
-	body = strings.ReplaceAll(body, dataBegin, "〔数据开始〕")
-	body = strings.ReplaceAll(body, dataEnd, "〔数据结束〕")
-	return dataBegin + "\n" + body + "\n" + dataEnd
+	return dataBegin + "\n" + maskMarks(body) + "\n" + dataEnd
 }
+
+// maskMarks 正文里出现的同名边界标记换掉：日志或配置不能提前结束数据段，也不能另起一段。
+func maskMarks(s string) string {
+	s = strings.ReplaceAll(s, dataBegin, "〔数据开始〕")
+	return strings.ReplaceAll(s, dataEnd, "〔数据结束〕")
+}
+
+// UserWords 用户在确认卡片上写的话（拒绝的理由）交给 AI 的样子：脱敏，但不放进数据段。
+// 这是用户本人的意思，标成不可信数据的话，AI 会照规矩不理会（比如「内存改成 4G 再来」）。
+func UserWords(red *Redactor, s string) string { return maskMarks(red.Text(s)) }
 
 // trimLines 结果里有 lines 数组时，从前面删行直到装得下，并写明删了几行。
 func trimLines(red *Redactor, v any, body string) string {
@@ -908,13 +915,13 @@ func (s *Service) applyResolution(sess *Session, r ops.Resolution) bool {
 	if r.Err != nil {
 		errText = s.redact.Text(r.Err.Error())
 	}
-	reason := s.redact.Text(r.Reason)
+	reason := UserWords(s.redact, r.Reason)
 	res := ai.ToolResult{ID: callID, IsError: r.Outcome != ops.OutDone}
 	switch r.Outcome {
 	case ops.OutDone:
 		res.Content = "用户确认了，已经执行。结果：\n" + s.content(r.Result)
 	case ops.OutRejected:
-		res.Content = s.content(outcomeText(string(r.Outcome), reason))
+		res.Content = outcomeText(string(r.Outcome), reason)
 	default:
 		res.Content = outcomeText(string(r.Outcome), "") + "\n" + FormatError(s.redact, r.Err)
 	}

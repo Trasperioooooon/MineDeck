@@ -137,7 +137,7 @@ func TestProposalRecheckErrorAndRejection(t *testing.T) {
 	checkErrorData(t, got, 409)
 	reason, err := f.as.Sent(local, id, v.Items[1].ID, "b")
 	if err != nil || strings.Contains(reason, aiSecret) || !strings.Contains(reason, "不执行 ***") ||
-		strings.Count(reason, dataEnd) != 1 || f.count("t.localw") != 0 {
-		t.Fatal("拒绝理由也应脱敏并限制在数据段内，作废或拒绝都不能执行")
+		strings.Contains(reason, dataBegin) || strings.Contains(reason, dataEnd) || f.count("t.localw") != 0 {
+		t.Fatalf("拒绝理由是用户自己说的话：要脱敏、换掉边界标记，但不标成不可信数据；作废或拒绝都不能执行：%s", reason)
 	}
 }

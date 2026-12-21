@@ -227,7 +227,7 @@ func (s *Service) onResolve(r ops.Resolution) {
 	case ops.OutRejected:
 		text = "用户拒绝了，没有执行。"
 		if r.Reason != "" {
-			text += "用户说：\n" + assistant.FormatResult(s.redact, r.Reason)
+			text += "用户说：" + assistant.UserWords(s.redact, r.Reason)
 		}
 	case ops.OutExpired:
 		text = "在有效期内没有被确认，已经过期，没有执行。需要的话可以重新提出。"

@@ -11,7 +11,11 @@ import (
 	"minedeck/internal/tunnel"
 )
 
-const maxTaskWait = 120 // 秒
+const (
+	maxTaskWait = 120 // 秒
+	// 外部 AI 的客户端自己有超时（常见的是 60 秒），等得比它久，它会当成调用失败。和 proposal_status 的上限一样。
+	mcpTaskWait = 30
+)
 
 func (c *cat) verifyOps() {
 	c.reg.Register(&ops.Op{
@@ -20,9 +24,9 @@ func (c *cat) verifyOps() {
 			"超时只结束本次等待，可继续等待；详细进度和日志用 task_get 查看。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"id":   ops.String("任务编号").Len(1, 64),
-			"wait": ops.Integer("最长等待秒数，默认 30 秒").Range(1, maxTaskWait),
+			"wait": ops.Integer("最长等待秒数，默认 30 秒；经 MCP 调用时一次最多等 30 秒").Range(1, maxTaskWait),
 		}, "id"),
-		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				ID   string `json:"id"`
 				Wait int    `json:"wait"`
@@ -37,7 +41,11 @@ func (c *cat) verifyOps() {
 			if p.Wait < 1 {
 				p.Wait = 30
 			}
-			timer := time.NewTimer(time.Duration(min(p.Wait, maxTaskWait)) * time.Second)
+			limit := maxTaskWait
+			if caller.Source == ops.SrcMCP {
+				limit = mcpTaskWait
+			}
+			timer := time.NewTimer(time.Duration(min(p.Wait, limit)) * time.Second)
 			defer timer.Stop()
 			select {
 			case <-ctx.Done():
@@ -86,9 +94,9 @@ func (c *cat) verifyOps() {
 			if err := c.Tun.LoadErr(); err != nil {
 				return nil, ops.Wrap(503, err)
 			}
-			port := i.ConnectPort()
-			owners := portprobe.PortOwners(port, false)
-			return verifyInstance(i.Name, i.Status(), port, i.PID(), owners, c.Tun.List()), nil
+			port, pid := i.ConnectPort(), i.PID()
+			owners := withLauncher(portprobe.PortOwners(port, false), pid, portprobe.ParentPID)
+			return verifyInstance(i.Name, i.Status(), port, pid, owners, c.Tun.List()), nil
 		},
 	})
 }
@@ -124,6 +132,15 @@ type tunnelCheck struct {
 	Running   bool   `json:"running"`
 	Online    bool   `json:"online"`
 	LastError string `json:"lastError,omitempty"`
+}
+
+// withLauncher 监听端口的是本实例进程的直接子进程时，把本实例的进程也算进去：PATH 里的 java.exe 可能只是转接程序
+// （Oracle 安装包放在 javapath 里的那个），真正开服的是它拉起来的另一个 java.exe。
+func withLauncher(owners []int, pid int, parent func(int) int) []int {
+	if pid <= 0 || slices.Contains(owners, pid) || !slices.ContainsFunc(owners, func(o int) bool { return parent(o) == pid }) {
+		return owners
+	}
+	return append(slices.Clone(owners), pid)
 }
 
 func verifyInstance(name, status string, port, pid int, owners []int, tunnels []tunnel.Status) verification {

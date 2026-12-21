@@ -94,6 +94,43 @@ func TestTaskWaitTimeoutAndContext(t *testing.T) {
 	})
 }
 
+// 外部 AI 的客户端自己有超时，一次等得太久它会当成调用失败：传 120 也只等 30 秒，应用内助手照传的等。
+func TestTaskWaitCapForMCP(t *testing.T) {
+	reg, mgr := newCatalogMgr(t)
+	synctest.Test(t, func(t *testing.T) {
+		task, _ := mgr.Tasks.New("部署", nil)
+		for _, tc := range []struct {
+			src  ops.Source
+			want time.Duration
+		}{{ops.SrcMCP, mcpTaskWait * time.Second}, {ops.SrcAssistant, maxTaskWait * time.Second}} {
+			start := time.Now()
+			out, err := reg.Do(t.Context(), ops.Caller{Source: tc.src, Local: true}, "task.wait",
+				ops.ArgsOf(map[string]any{"id": task.ID(), "wait": maxTaskWait}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r := out.(taskWaitResult); time.Since(start) != tc.want || !r.TimedOut || r.Status != "running" {
+				t.Errorf("%s 应等 %v 后报告仍在进行：等了 %v，%+v", tc.src, tc.want, time.Since(start), r)
+			}
+		}
+		task.Finish("")
+	})
+}
+
+// PATH 里的 java.exe 可能是转接程序，监听端口的是它的子进程；别的程序占着端口时照旧不算。
+func TestVerifyThroughLauncher(t *testing.T) {
+	parent := func(pid int) int { return map[int]int{20: 10, 30: 1}[pid] }
+	ready := func(owners []int, pid int) bool {
+		return verifyInstance("服", "running", 25565, pid, withLauncher(owners, pid, parent), nil).Ready
+	}
+	if !ready([]int{20}, 10) || !ready([]int{10}, 10) {
+		t.Error("本实例的进程或它拉起的子进程在监听，应通过验收")
+	}
+	if ready([]int{30}, 10) || ready([]int{20}, 0) || ready(nil, 10) {
+		t.Error("别的程序占着端口、实例没有进程或没人监听时不能通过验收")
+	}
+}
+
 func TestTaskWaitCompletion(t *testing.T) {
 	reg, mgr := newCatalogMgr(t)
 	synctest.Test(t, func(t *testing.T) {
