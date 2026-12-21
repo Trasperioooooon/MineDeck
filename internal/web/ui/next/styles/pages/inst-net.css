@@ -470,3 +470,45 @@
 .nt-err-bar[hidden] {
   display: none;
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 整页自己滚：页面、已绑卡片都不再定高。已绑的游戏隧道、语音隧道两张卡并排改成上下排。
+   卡头、卡脚放不下一行就折行——名字、状态、开关的标签都不许被挤成竖条（中文字符串 min-content
+   只有一个字宽，不拦着就会一个字一行）；报错原因不再最多截三行（卡片不再定高，放得下全文）。 */
+
+html[data-narrow] .nt-page { height: auto; }
+html[data-narrow] .nt-page > .np-root { flex: none; }
+
+/* 已绑两张卡：并排改一栏往下排（有语音卡时原来是 1.35fr + 1fr 两栏） */
+html[data-narrow] .nt-bound-wrap,
+html[data-narrow] .nt-bound { flex: none; }
+html[data-narrow] .nt-bound { grid-template-columns: minmax(0, 1fr); }
+
+/* 卡片内部随内容高；卡头、卡脚折行，操作键靠右；开关整块不许被挤，主键占满剩下的地方 */
+html[data-narrow] .nt-card-body { flex: none; justify-content: flex-start; }
+html[data-narrow] .nt-card-head { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .nt-card-title { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .nt-voice-nm { flex: none; white-space: nowrap; }
+html[data-narrow] .nt-card-acts { margin-left: auto; }
+html[data-narrow] .nt-card-foot { flex-wrap: wrap; row-gap: var(--sp-8); }
+html[data-narrow] .nt-card-foot .k-sw-row { flex: none; max-width: 100%; }
+html[data-narrow] .nt-card-foot .k-btn { flex: 1 1 auto; }
+
+/* 报错原因：卡片不再定高，放开三行截断，全文直接看得见（悬停里的全文也就不重复了） */
+html[data-narrow] .nt-err-txt { display: block; -webkit-line-clamp: none; overflow: visible; }
+
+/* 语音隧道还没建的虚线框：内容自己撑高，字和键离虚线留点气；
+   就地走步骤时右边「这一步用的是什么」原来因卡片窄藏起来，窄屏单栏卡片够宽，照旧显示 */
+html[data-narrow] .nt-voice-empty:not(.is-run) { padding: var(--sp-16) var(--sp-12); }
+html[data-narrow] .nt-voice-empty.is-run .vs-v { display: block; }
+
+/* 自建 frps 下面的几行都允许折行：老服务端提示的地址允许换行（原来省略号截掉又没有悬停全文），
+   状态行、「语音 UDP」那一行放不下时右边的内容换到下一行 */
+html[data-narrow] .nt-legacy-frps { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .nt-legacy-txt { flex: 1 1 auto; white-space: normal; overflow: visible; }
+html[data-narrow] .nt-frps-meta { flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .nt-fvoice { flex-wrap: wrap; height: auto; min-height: var(--h-chip); row-gap: var(--sp-4); }
+html[data-narrow] .nt-fv-st { white-space: normal; }
+
+/* 读取隧道失败的错误态整块不再撑满剩余高度 */
+html[data-narrow] .nt-err-state { flex: none; }
