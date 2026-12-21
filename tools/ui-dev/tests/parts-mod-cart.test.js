@@ -190,12 +190,18 @@ module.exports = {
     await t.until(() => page.evaluate(() => document.querySelectorAll(".mc-card[data-pid]").length >= 16), "首页应渲染 16 张过滤后的卡片");
 
     // 1. 滚到底部加载下一页：即使首页不足 20 条，下一页 offset 也应推进到 20（而非 16）
-    await page.evaluate(() => {
-      const sc = document.querySelector(".mc-lwrap");
-      sc.scrollTop = sc.scrollHeight;
-      sc.dispatchEvent(new Event("scroll"));
-    });
-    await t.until(() => offsets.includes(20), "过滤后下一页应按页大小请求 offset=20，实际：" + JSON.stringify(offsets));
+    // 首屏的卡片还在淡进来时算「正在加载」，这一下滚到底不会取；滚回去一截再滚下来，直到取到
+    await t.until(async () => {
+      if (offsets.includes(20)) return true;
+      await page.evaluate(async () => {
+        const sc = document.querySelector(".mc-lwrap");
+        sc.scrollTop = 0;
+        await new Promise(r => setTimeout(r, 60));
+        sc.scrollTop = sc.scrollHeight;
+        await new Promise(r => setTimeout(r, 60));
+      });
+      return offsets.includes(20);
+    }, () => "过滤后下一页应按页大小请求 offset=20，实际：" + JSON.stringify(offsets));
 
     // 2. 连点两次同一卡片只发一次 POST /api/modcart/items，且清单行副标题不显示 MIT 或 Modrinth
     await page.evaluate(() => {

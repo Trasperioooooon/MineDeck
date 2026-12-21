@@ -820,18 +820,18 @@ module.exports = {
 
     // 还没开始加载存档、秒数在走
     await t.state({ inst: { name: "原版快照测试", startStep: "", uptimeSec: 20 } });
-    await t.until(async () => (await steps("原版快照测试")).text.endsWith("20秒"), "启动秒数照后端更新");
+    await t.until(async () => (await steps("原版快照测试")).text.endsWith("20秒"), "启动秒数照后端更新", 8000); // 首页 3 秒轮询一次，等的时间要比它宽
     t.eq((await steps("原版快照测试")).bold, [], "还没开始加载存档时不加粗");
     // 走到加载存档：就地标出来，不为它重建卡片
     await page.evaluate(() => { window.__bootCard = document.querySelector('.hm-lc[data-inst="原版快照测试"]'); });
     await t.state({ inst: { name: "原版快照测试", startStep: "world", uptimeSec: 26 } });
-    await t.until(async () => (await steps("原版快照测试")).bold.join() === "加载存档", "开始加载存档以后就地加粗");
+    await t.until(async () => (await steps("原版快照测试")).bold.join() === "加载存档", "开始加载存档以后就地加粗", 8000);
     t.eq(await page.evaluate(() => document.querySelector('.hm-lc[data-inst="原版快照测试"]') === window.__bootCard), true, "走到加载存档不重建卡片");
 
     // 停止中：照运行中那张卡画，状态写「停止中」，停止键灰着
     const sel = '.hm-lc[data-inst="生存服 · 朋友"]';
     await t.state({ inst: { name: "生存服 · 朋友", status: "stopping" } });
-    await t.until(async () => (await page.$eval(`${sel} .hm-stbr`, el => el.textContent.trim())) === "停止中", "状态胶囊写「停止中」");
+    await t.until(async () => (await page.$eval(`${sel} .hm-stbr`, el => el.textContent.trim())) === "停止中", "状态胶囊写「停止中」", 8000);
     t.eq(await page.evaluate(s => {
       const c = document.querySelector(s);
       const stop = c.querySelector(".hm-act-btn.k-btn-sdg");
