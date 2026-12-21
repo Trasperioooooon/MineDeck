@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 	"net"
 	"path/filepath"
 	"strconv"
@@ -286,6 +287,18 @@ func TestPEMKeys(t *testing.T) {
 			_, err = loadSigner(path, "")
 			wantError[*NeedKeyPassphraseError](t, err)
 			_, err = loadSigner(path, "wrong")
+			wantError[*BadKeyPassphraseError](t, err)
+			// 大约每两百多个错口令里有一个，解开以后末尾碰巧像样，x509 认不出来（以前这时报的是「无法解析私钥」）
+			lucky := ""
+			for i := 0; i < 20000 && lucky == ""; i++ {
+				if p := fmt.Sprintf("wrong-%d", i); func() bool { _, err := x509.DecryptPEMBlock(block, []byte(p)); return err == nil }() {
+					lucky = p
+				}
+			}
+			if lucky == "" {
+				t.Fatal("no undetected wrong passphrase found")
+			}
+			_, err = loadSigner(path, lucky)
 			wantError[*BadKeyPassphraseError](t, err)
 			signer, err = loadSigner(path, pass)
 			if err != nil || fingerprint(signer) != fingerprint(tc.want) {
