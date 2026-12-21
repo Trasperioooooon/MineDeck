@@ -312,7 +312,46 @@ func TestInstallerSaid(t *testing.T) {
 	if err := feed("Failed to validate certificates for https://x/ this typically means you have an outdated java.", "The server installed successfully").err(); err != nil {
 		t.Errorf("提示过证书问题但最后装成了，不算失败：%v", err)
 	}
-	// 没见过成功那句话、也没有证书问题（不认识的安装器版本）：不拦，只由调用方提醒一句
+	// 报了安装出错、又没说装成功：算失败（Forge 2.0 / NeoForge）
+	if err := feed(
+		"Target Directory: .",
+		"These libraries failed to download. Try again.",
+		"There was an error during installation",
+	).err(); err == nil || !strings.Contains(err.Error(), "There was an error during installation") {
+		t.Errorf("报了安装出错又没说装成功，应算失败：%v", err)
+	}
+	// Forge 1.x 与其余几句官方出错/中止提示，没说成功时都算失败
+	for _, msg := range []string{
+		"There was an error during server installation",
+		"A problem installing was detected, install cannot continue",
+		"A problem installing the server was detected, server install cannot continue",
+		"Due to java limitation, please do not run this jar in a folder ending with !",
+	} {
+		if err := feed("Target Directory: .", msg).err(); err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("输出 %q 且没说成功，应算失败：%v", msg, err)
+		}
+	}
+	// 中途下载重试打了异常栈、校验失败，最后仍装成了：不算失败
+	if err := feed(
+		"java.net.SocketTimeoutException: connect timed out",
+		"\tat java.net.PlainSocketImpl.socketConnect(Native Method)",
+		"Download failed: Checksum invalid, deleting file:",
+		"The server installed successfully",
+	).err(); err != nil {
+		t.Errorf("中途有异常栈但最后装成功，不算失败：%v", err)
+	}
+	// 出现过失败句，但后面仍说了成功：以成功为准
+	if err := feed("There was an error during installation", "The server installed successfully").err(); err != nil {
+		t.Errorf("前面出过失败句但最后装成功，不算失败：%v", err)
+	}
+	// 带 Error 字样但不是安装出错总结句：不拦
+	if err := feed(
+		"Error checking https://files.minecraftforge.net/: Remote host terminated the handshake",
+		"Done.",
+	).err(); err != nil {
+		t.Errorf("仅带 Error 字样而非安装出错总结句，不应拦：%v", err)
+	}
+	// 没见过成功那句话、也没有已知报错（不认识的安装器版本）：不拦，只由调用方提醒一句
 	unknown := feed("Target Directory: .", "Done.")
 	if err := unknown.err(); err != nil || unknown.success {
 		t.Errorf("不认识的输出不该拦：%v %+v", err, unknown)
