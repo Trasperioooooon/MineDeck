@@ -4117,7 +4117,7 @@ html[data-narrow] .stn-fs { flex: 1 1 100%; overflow-x: auto; overscroll-behavio
 html[data-narrow] .stn-f { flex: none; }
 html[data-narrow] .stn-row { height: auto; flex-wrap: wrap; row-gap: var(--sp-4); padding: var(--sp-6) var(--sp-6) var(--sp-6) var(--sp-12); }
 /* 名字和状态一行，地址单独占一行（要给人抄的，留足地方），键多的再换一行 */
-html[data-narrow] .stn-rm { flex: 1 1 0; }
+html[data-narrow] .stn-rm { flex: 1 1 calc(100% - 104px); }
 html[data-narrow] .stn-rs { order: 1; width: auto; flex: none; }
 html[data-narrow] .stn-ra { order: 2; width: auto; flex: 1 1 210px; }
 html[data-narrow] .stn-rx { order: 3; width: auto; flex: 0 1 auto; margin-left: auto; }
