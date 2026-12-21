@@ -224,6 +224,13 @@ module.exports = {
     await page.keyboard.press("Enter");
     const cardC = page.locator('.as-cd.is-pending:has-text("新建服务器")');
     await t.until(() => cardC.isVisible(), "应出现 EULA 条款提案卡片");
+    t.eq(await cardC.locator(".as-dsc").getAttribute("aria-expanded"), "false", "具体参数仍应折叠");
+    const values = cardC.locator(".as-cdc");
+    t.ok(await values.isVisible(), "未展开具体参数时，建服实际设置应可见");
+    t.eq(await values.locator("dt, dd").allInnerTexts(), [
+      "正版验证", "开", "白名单", "关", "端口", "25565", "最大内存", "2048 MB", "局域网广播", "开",
+    ], "建服确认卡的五项设置");
+    t.ok(await values.evaluate(el => el.scrollHeight <= el.clientHeight), "五项设置应一次显示完整");
     const okC = cardC.locator('button:has-text("确认执行")');
     t.eq(await okC.getAttribute("aria-disabled"), "true", "未同意 EULA 时应灰着");
     await cardC.locator(".k-sw").click();

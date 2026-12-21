@@ -155,10 +155,10 @@ var createParams = map[string]*ops.Schema{
 	"core":             ops.String("核心 id（见 mc.cores），如 paper、neoforge、forge、fabric、vanilla"),
 	"mc":               ops.String("Minecraft 版本（见 mc.versions）"),
 	"build":            ops.String("构建号或加载器版本（见 mc.builds）；空则取推荐的"),
-	"xmxMb":            ops.Integer("最大内存（MB），低于 512 按 2048 算"),
+	"xmxMb":            ops.Integer("最大内存（MB），低于 512 时取 2048 与当前可用上限中的较小值"),
 	"port":             ops.Integer("端口，不在 1–65535 内按 25565 算"),
 	"eula":             ops.Boolean("是否同意 Minecraft EULA（必须由用户本人同意）"),
-	"onlineMode":       ops.Boolean("正版验证"),
+	"onlineMode":       ops.Boolean("正版验证。AI 新建游戏服时默认开启，关闭须明确传 false"),
 	"allowFlight":      ops.Boolean("允许飞行"),
 	"motd":             ops.String("服务器列表里显示的简介"),
 	"difficulty":       ops.String("难度：peaceful、easy、normal、hard；空则用服务端默认"),
@@ -177,6 +177,52 @@ var createParams = map[string]*ops.Schema{
 		"publicGame": ops.Boolean("樱花穿透是否公开招人（默认开）"),
 		"proxyId":    ops.String("导入平台上已有隧道的编号"),
 	}),
+}
+
+// createRequest 预览与执行共用同一套默认值。先设置初值再解码，显式的 false 会覆盖初值，省略或 null 则不会。
+func (c *cat) createRequest(caller ops.Caller, a ops.Args) (inst.CreateReq, error) {
+	req := inst.CreateReq{OnlineMode: caller.Source.AI()}
+	if err := a.Bind(&req); err != nil {
+		return req, ops.Wrap(400, err)
+	}
+	if caller.Source.AI() {
+		// 只认参数表里的拼写，避免结构体解码时大小写不同的同名字段覆盖确认值或带入人工专属参数。
+		fields, err := bind[map[string]json.RawMessage](a)
+		if err != nil {
+			return req, err
+		}
+		for key := range fields {
+			if createParams[key] == nil {
+				return req, ops.Errorf(400, "未知建服参数：%s", key)
+			}
+		}
+		if strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.MC) == "" {
+			return req, ops.Errorf(400, "服务器名称和版本不能为空")
+		}
+		if !mcsrc.ValidCore(req.Core) || req.Core == mcsrc.CoreOther {
+			return req, ops.Errorf(400, "请选择支持新建服务器的核心")
+		}
+	}
+	xmx, err := c.defaultOrCheckMem(req.XmxMB)
+	req.XmxMB = xmx
+	return req, err
+}
+
+// 确认卡直接展示变更清单。代理端不写 server.properties，不把未生效的参数当作实际设置。
+func createChanges(req inst.CreateReq) []ops.Change {
+	port, _ := inst.DefaultPort(nil, req.Port)
+	online, whitelist, listen := onOff(req.OnlineMode), onOff(req.Whitelist), strconv.Itoa(port)
+	if mcsrc.KindOf(req.Core) == mcsrc.KindProxy {
+		online, whitelist, listen = "由代理端配置", "不适用", "由代理端配置"
+	}
+	lan := inst.Settings{LanBroadcast: req.LanBroadcast}.LanBroadcastEnabled()
+	return []ops.Change{
+		{What: "正版验证", After: online},
+		{What: "白名单", After: whitelist},
+		{What: "端口", After: listen},
+		{What: "最大内存", After: fmt.Sprintf("%d MB", req.XmxMB)},
+		{What: "局域网广播", After: onOff(lan)},
+	}
 }
 
 func (c *cat) instanceOps() {
@@ -208,7 +254,7 @@ func (c *cat) instanceOps() {
 		Name: "instance.create", Title: "新建服务器", Level: ops.Write,
 		Desc: "在后台下载核心与 Java 并生成配置，返回任务编号（用 task_wait 等待结果）。Minecraft EULA 由用户在确认卡片上自己勾选同意，" +
 			"不用也不能替用户传；存放目录用默认的。",
-		Params: ops.Object(createParams),
+		Params: ops.Object(createParams, "name", "core", "mc"),
 		// EULA 只能由人同意（§5.1）、存放目录 / 图标 / 内网穿透隧道只能由人指定：AI 提出时这些项去掉，确认卡片上由用户自己勾选同意
 		HumanParams: []string{"eula", "root", "worldPlan", "worldAck", "icon", "tunnel"},
 		Consent: &ops.Consent{Param: "eula", Text: "我已阅读并同意 Minecraft EULA", URL: "https://aka.ms/MinecraftEULA",
@@ -216,12 +262,9 @@ func (c *cat) instanceOps() {
 				req, _ := bind[inst.CreateReq](a)
 				return mcsrc.KindOf(req.Core) != mcsrc.KindProxy // 代理端不运行 Minecraft 本体，不用同意 EULA
 			}},
-		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
-			req, err := bind[inst.CreateReq](a)
+		Preview: func(_ context.Context, caller ops.Caller, a ops.Args) (*ops.Plan, error) {
+			req, err := c.createRequest(caller, a)
 			if err != nil {
-				return nil, err
-			}
-			if _, err := c.defaultOrCheckMem(req.XmxMB); err != nil {
 				return nil, err
 			}
 			taken := "未占用"
@@ -229,18 +272,17 @@ func (c *cat) instanceOps() {
 				taken = "已占用"
 			}
 			return &ops.Plan{Summary: fmt.Sprintf("新建服务器「%s」（%s %s）", req.Name, req.Core, req.MC),
-				Pre: map[string]string{"服务器名称": taken}}, nil
+				Changes: createChanges(req),
+				Pre:     map[string]string{"服务器名称": taken, "最大内存": strconv.Itoa(req.XmxMB)}}, nil
 		},
-		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
-			req, err := bind[inst.CreateReq](a)
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			req, err := c.createRequest(caller, a)
 			if err != nil {
 				return nil, err
 			}
-			xmx, err := c.defaultOrCheckMem(req.XmxMB)
-			if err != nil {
-				return nil, err
+			if pre := ops.ConfirmedPre(ctx); pre != nil && pre["最大内存"] != strconv.Itoa(req.XmxMB) {
+				return nil, ops.Errorf(409, "可分配的内存已变化，请重新确认建服参数")
 			}
-			req.XmxMB = xmx
 			if err := checkInstancePortNonLocal(c, caller, req.Port); err != nil {
 				return nil, err
 			}
@@ -267,6 +309,10 @@ func (c *cat) instanceOps() {
 				return nil, err
 			}
 			retryArgs := json.RawMessage(a)
+			if caller.Source.AI() {
+				// 重试由人发起，须保留本次已确认的正版验证和内存，不能重新套用人工默认值。
+				retryArgs = json.RawMessage(ops.ArgsOf(req))
+			}
 			if !caller.Local || caller.Source.AI() {
 				retryArgs = stripJSONFields(retryArgs, "root")
 			}

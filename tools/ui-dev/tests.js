@@ -2316,6 +2316,28 @@ const assert = (c, msg) => { if (!c) throw new Error(msg); };
     } finally { await page.keyboard.press("Escape"); await mcpState({ reset: true }); await aiState({ reset: true }); await asstState({ reset: true }); }
   });
 
+  await run("MCP 接口：建服实际设置在具体参数折叠时可见，仍须本人同意 EULA", async () => {
+    await mcpState({ reset: true, enabled: true });
+    try {
+      await page.goto(url("#/instances")); await settle(700);
+      await mcpState({ propose: {
+        actor: "外部助手", op: "instance.create", title: "新建服务器", level: "W",
+        args: { name: "新服", core: "paper", mc: "1.21.4", onlineMode: false, whitelist: true, lanBroadcast: false },
+        plan: { summary: "新建服务器「新服」（paper 1.21.4）", changes: [
+          { what: "正版验证", after: "关" }, { what: "白名单", after: "开" }, { what: "端口", after: "25565" },
+          { what: "最大内存", after: "1024 MB" }, { what: "局域网广播", after: "关" },
+        ] }, consent: { param: "eula", text: "我已阅读并同意 Minecraft EULA" },
+      } });
+      await page.click(".toast.ext");
+      const card = page.locator("#ap-ext .ap-card.pending");
+      await card.locator(".pc-changes").waitFor({ state: "visible" });
+      assert(!await card.locator(".pc-args").evaluate(el => el.open), "具体参数应保持折叠");
+      const values = await card.locator(".pc-changes dt, .pc-changes dd").allInnerTexts();
+      assert(values.join("/") === "正版验证/关/白名单/开/端口/25565/最大内存/1024 MB/局域网广播/关", "实际设置：" + values);
+      assert(await card.locator('[data-x="ok"]').isDisabled(), "未同意 EULA 不能确认建服");
+    } finally { await page.keyboard.press("Escape"); await mcpState({ reset: true }); }
+  });
+
   await run("MCP 接口：局域网打开只能看——开关禁用，没有令牌和复制配置，不连事件流，也收不到外部 AI 的请求", async () => {
     await mcpState({ reset: true, enabled: true, clients: [{ name: "claude-ai", title: "Claude", version: "0.14.2", transport: "stdio", protocol: "2025-06-18",
       first: new Date().toISOString(), last: new Date().toISOString(), calls: 3 }] });

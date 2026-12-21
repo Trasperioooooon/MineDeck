@@ -1220,7 +1220,10 @@ function asstScript(s, text, attach) {
   if (/新建/.test(text)) return [
     { text: "可以，按你说的建一台 Paper 1.21.4：",
       propose: { op: "instance.create", title: "新建服务器", level: "W", args: { name: "新服", core: "paper", mc: "1.21.4" },
-        plan: { summary: "新建 Paper 1.21.4 服务器「新服」" }, consent: { param: "eula", text: "我已阅读并同意 Minecraft EULA", url: "https://aka.ms/MinecraftEULA" } },
+        plan: { summary: "新建服务器「新服」（paper 1.21.4）", changes: [
+          { what: "正版验证", after: "开" }, { what: "白名单", after: "关" }, { what: "端口", after: "25565" },
+          { what: "最大内存", after: "2048 MB" }, { what: "局域网广播", after: "开" },
+        ] }, consent: { param: "eula", text: "我已阅读并同意 Minecraft EULA", url: "https://aka.ms/MinecraftEULA" } },
       done: "开始创建了，可以在「新建服务器」里看进度。", rejected: () => "好的，不建了。" },
   ];
   if (/卡/.test(text)) return [
