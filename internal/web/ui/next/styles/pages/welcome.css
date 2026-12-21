@@ -574,7 +574,7 @@ html[data-narrow] .wl-steps { height: auto; min-height: var(--h-bar); flex-wrap:
 
 /* 底下操作键：不吸底，排在页面最后；沉下去的键（is-off）不占地方，剩下的键放不下一行就折行、各自撑满 */
 html[data-narrow] .wl-nav { position: static; padding: var(--sp-8) 0 var(--gap-bottom); }
-html[data-narrow] .wl-in { width: var(--w-page); max-width: none; height: auto; min-height: var(--h-bar); flex-wrap: wrap; row-gap: var(--sp-8); }
+html[data-narrow] .wl-in { width: var(--w-page); max-width: none; height: auto; min-height: var(--h-bar); flex-wrap: wrap; gap: var(--sp-8); }
 html[data-narrow] .wl-b { flex: 1 1 auto; }
 html[data-narrow] .wl-b-quit { position: static; }
 html[data-narrow] .wl-b.is-off { display: none; }

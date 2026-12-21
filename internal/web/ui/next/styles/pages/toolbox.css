@@ -1473,6 +1473,7 @@ html[data-narrow] .tb-mp1 { height: auto; grid-template-columns: minmax(0, 1fr);
 html[data-narrow] .tb-det { flex: none; min-height: 0; }
 html[data-narrow] .tb-srvw { flex: none; min-height: 0; }
 html[data-narrow] .tb-srv-list { flex: none; max-height: none; overflow: visible; }
+html[data-narrow] .tb-mp1 input { text-overflow: ellipsis; }
 html[data-narrow] .tb-cfgrow { flex-wrap: wrap; row-gap: var(--sp-6); height: auto; }
 
 /* 第 2 步：外框 520 高放开（内部 mod-cart 自有窄屏规则）；前置开关那一行允许折行 */

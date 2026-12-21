@@ -843,7 +843,7 @@
 
 html[data-narrow] .tk-page { height: auto; min-height: 100%; padding: var(--sp-16) 0 0; }
 html[data-narrow] .tk-qs { flex-wrap: wrap; row-gap: var(--sp-6); white-space: normal; }
-html[data-narrow] .tk-qs .tk-mono { max-width: 100%; white-space: nowrap; }
+html[data-narrow] .tk-qs .tk-mono { max-width: 100%; overflow-wrap: anywhere; white-space: normal; } /* 导出到哪的整串路径要看得全 */
 
 /* 操作键：不吸底，排在副标题和面板之间；空着的那一侧不占地方，键放不下一行就折行、各自撑满 */
 html[data-narrow] .tk-pills { position: static; order: 1; width: 100%; }

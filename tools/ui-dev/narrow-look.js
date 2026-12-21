@@ -26,17 +26,22 @@ const PAGES = {
   "inst-music": I("ext/music", MODDED), "inst-gameai": I("ext/gameai"), "inst-companion": I("ext/companion", MODDED),
   "set-tunnels": "#/settings/tunnels", "set-download": "#/settings/download", "set-java": "#/settings/java", "set-storage": "#/settings/storage",
   "set-ai": "#/settings/ai", "set-remote": "#/settings/remote", "set-appearance": "#/settings/appearance", "set-about": "#/settings/about",
+  // 要先摆好仿真状态才看得到的：{ hash, local, state }
+  welcome: { hash: "#/", local: true, state: { onboarded: false, stage5: { tosVersion: 0 } } },
+  "task-fail": { hash: "#/task/look", state: { stage3: { tasks: { look: { id: "look", title: "创建服务器 失败服（paper 1.21.4）", kind: "", steps: [{ name: "下载服务端核心", status: "error" }], ended: true, error: "下载 paper.jar 失败（超时）", errHint: "请检查网络或代理后重试", canRetry: true, log: ["❌ 下载 paper.jar 失败（超时）"] } } } } },
+  "task-export": { hash: "#/task/look", state: { stage3: { tasks: { look: { id: "look", title: "导出交接包 生存服 · 朋友", kind: "transfer-out", inst: "生存服 · 朋友", steps: [{ name: "打包交接包", status: "done" }], ended: true, result: "D:\\MineDeck\\exports\\生存服 · 朋友-20261221-153012.mdpack", log: ["交接包已生成"] } } } } },
   toolbox: "#/toolbox", "toolbox-skin": "#/toolbox/skin", "toolbox-mrpack": "#/toolbox/mrpack", "toolbox-serverpack": "#/toolbox/serverpack",
 };
 
 const JOBS = Math.max(1, Number(val("jobs", "4")) || 4); // 几页同时看
 
-async function look(browser, name, hash) {
+async function look(browser, name, what) {
+  const { hash, local = has("local"), state = {} } = typeof what === "string" ? { hash: what } : what;
   const lines = [];
   let count = 0;
   const t = new Case(browser);
   try {
-    const page = await openNarrow(t, hash, { theme, viewport: { width, height }, local: has("local") });
+    const page = await openNarrow(t, hash, { theme, viewport: { width, height }, local, state });
     await page.waitForTimeout(900);
     const bad = await audit(page);
     count = bad.length;
