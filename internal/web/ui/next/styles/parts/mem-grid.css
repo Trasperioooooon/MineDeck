@@ -278,3 +278,14 @@
   height: 14px;
   flex: none;
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 内存条独占一行铺满（手指拖着才准），步进器另起一行也铺满；标题和图例放不下折行；
+   快捷预设折行，「超过可用内存」之类的提示另起一行靠左。向导和详情页共用这一份，两处都成立 */
+html[data-narrow] .mg-head { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .mg-leg { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .mg-row { flex-wrap: wrap; row-gap: var(--sp-8); }
+html[data-narrow] .mg-bar { flex: 1 1 100%; }
+html[data-narrow] .mg-step-wrap { width: auto; flex: 1 1 100%; }
+html[data-narrow] .mg-pre { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .mg-low { margin-left: 0; flex: 1 1 100%; }

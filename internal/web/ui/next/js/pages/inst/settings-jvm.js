@@ -877,7 +877,11 @@ export async function mount(ctx, shell) {
       listEl.appendChild(makeArgRow(a));
       addedAny = true;
     }
-    if (addedAny) listEl.scrollTop = listEl.scrollHeight;
+    if (addedAny) {
+      // 窄屏里列表不限高、整页自己滚：让新加的那行滚到屏幕中间（宽屏照旧把列表滚到底）
+      if (env.isNarrow) listEl.lastElementChild?.scrollIntoView({ block: "center", behavior: reduced() ? "auto" : "smooth" });
+      else listEl.scrollTop = listEl.scrollHeight;
+    }
     paintArgsUI();
   }
 
