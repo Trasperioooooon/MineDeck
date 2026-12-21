@@ -30,6 +30,13 @@ import (
 // troubleshootOps 排错用的读操作（设计文档 §5.2、§5.3）：控制台、日志文件、崩溃报告、本地规则排错。
 func (c *cat) troubleshootOps() {
 	c.reg.Register(assistant.DiagnosticPackOp(c.reg, NewRedactor(c.Token)))
+	c.reg.Register(assistant.GuideOp(func(name string) bool {
+		if c.Mgr == nil {
+			return false
+		}
+		_, err := c.Mgr.Get(name)
+		return err == nil
+	}))
 	c.reg.Register(&ops.Op{
 		Name: "instance.console.tail", Title: "查看控制台输出", Level: ops.Read,
 		Desc: "实例控制台最近的输出（MineDeck 内存里最多保留 50000 行，自动展开 Java ... N more 省略堆栈）。可以只看 WARN / ERROR，按关键字过滤，或只看最近一次启动以来的。",

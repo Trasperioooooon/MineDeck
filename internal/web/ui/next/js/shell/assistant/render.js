@@ -675,7 +675,62 @@ function collapseReadCard(oldNode, nextNode) {
   anim.onfinish = anim.oncancel = () => { nextNode.style.overflow = ""; };
 }
 
-function renderToolNode(t, itemId, { onSent, onConfirm, onReject, onDecideRead }) {
+// 仅按固定页面编号拼内部地址。说明、参数里的路径和网址都不能成为跳转目标。
+const guidePages = new Set([
+  "new", "import.modpack", "import.map", "import.transfer", "import.adopt",
+  "settings.tunnels", "settings.download", "settings.java", "settings.storage", "settings.ai",
+  "settings.remote", "settings.cloud", "settings.appearance", "settings.about",
+  "instance.console", "instance.players", "instance.net", "instance.world.backups", "instance.world.map",
+  "instance.addons", "instance.tasks", "instance.files", "instance.settings.common", "instance.settings.jvm",
+  "instance.settings.raw", "instance.settings.proxy", "instance.ext.gameai", "instance.ext.companion", "instance.ext.music",
+]);
+
+function guideHref({ target, inst }) {
+  if (!guidePages.has(target)) return "";
+  if (!target.startsWith("instance.")) return inst ? "" : "#/" + target.replaceAll(".", "/");
+  if (typeof inst !== "string" || !inst || inst.trim() !== inst || inst === "." || inst === ".." || /[\\/:#?%\p{Cc}]/u.test(inst)) return "";
+  return `#/inst/${encodeURIComponent(inst)}/${target.slice("instance.".length).replaceAll(".", "/")}`;
+}
+
+function renderGuideCard(t, sessionId, onDecideGuide) {
+  const p = t.proposal;
+  const g = p.guide || {};
+  const pending = t.status === "pending" && !p.outcome;
+  const card = h("div", { class: "as-cd" + (pending ? " is-pending" : ""), "data-pid": p.id },
+    h("div", { class: "as-cdh" },
+      h("span", { class: "as-cdi", html: icon("info") }),
+      h("span", { class: "as-cdt", text: "需要手动操作" }),
+    ),
+    h("div", { class: "as-cds", text: g.label || "页面不可用" }),
+    h("div", { class: "as-cds", text: g.instruction || "" }),
+  );
+  if (!pending) {
+    const text = t.status === "done" ? "已反馈完成，尚未核实" : t.status === "skipped" ? "已跳过" : "引导已取消";
+    card.appendChild(h("div", { class: "as-out", text }));
+    return card;
+  }
+  const href = guideHref(g);
+  const skip = h("button", { type: "button", class: "k-btn k-btn-ghost", text: "跳过" });
+  const done = h("button", { type: "button", class: "k-btn k-btn-pri", text: "已完成" });
+  const decide = async decision => {
+    if (skip.disabled) return;
+    skip.disabled = done.disabled = true;
+    try {
+      await onDecideGuide(sessionId, p.id, decision);
+    } finally {
+      if (card.isConnected) skip.disabled = done.disabled = false;
+    }
+  };
+  skip.onclick = () => decide("skip");
+  done.onclick = () => decide("done");
+  card.appendChild(h("div", { class: "as-cf" },
+    h("div", { class: "as-acts as-rf" }, skip, href ? h("a", { class: "k-btn", href, text: "前往" }) : null, href ? done : null),
+  ));
+  return card;
+}
+
+function renderToolNode(t, itemId, { session, onSent, onConfirm, onReject, onDecideRead, onDecideGuide }) {
+  if (t.proposal?.kind === "guide") return renderGuideCard(t, session.id, onDecideGuide);
   if (t.proposal && t.proposal.kind === "read") {
     return t.status === "pending"
       ? renderReadCard(t, { onDecideRead })
@@ -686,7 +741,8 @@ function renderToolNode(t, itemId, { onSent, onConfirm, onReject, onDecideRead }
 }
 
 /** 增量同步一条助手回复（思考、正文、工具调用/确认卡片、状态行、用量）。 */
-export function syncAsstItem(el, it, { session, onSent, onConfirm, onReject, onDecideRead }) {
+export function syncAsstItem(el, it, handlers) {
+  const { session } = handlers;
   const isLast = !!(session && session.items[session.items.length - 1] === it);
   const busy = !!(session && session.busy);
 
@@ -746,11 +802,11 @@ export function syncAsstItem(el, it, { session, onSent, onConfirm, onReject, onD
       if (!node) node = tls.querySelector(`:scope > [data-t="${CSS.escape(t.id)}"]`);
       const sig = toolSig(t);
       if (!node) {
-        node = renderToolNode(t, it.id, { onSent, onConfirm, onReject, onDecideRead });
+        node = renderToolNode(t, it.id, handlers);
         node._sig = sig;
         tls.appendChild(node);
       } else if (node._sig !== sig) {
-        const nextNode = renderToolNode(t, it.id, { onSent, onConfirm, onReject, onDecideRead });
+        const nextNode = renderToolNode(t, it.id, handlers);
         if ((!t.proposal || t.proposal.kind === "read") && node.classList.contains("is-open")) {
           nextNode.classList.add("is-open");
           nextNode.querySelector(".as-trh")?.setAttribute("aria-expanded", "true");

@@ -33,6 +33,7 @@ func (s *Server) assistantRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/assistant/sessions/{id}/context", s.handleAssistantContext)
 	mux.HandleFunc("POST /api/assistant/sessions/{id}/stop", s.handleAssistantStop)
 	mux.HandleFunc("POST /api/assistant/sessions/{id}/continue", s.handleAssistantContinue)
+	mux.HandleFunc("POST /api/assistant/sessions/{id}/guide", s.handleAssistantGuide)
 	mux.HandleFunc("GET /api/assistant/sessions/{id}/events", s.handleAssistantEvents)
 	mux.HandleFunc("GET /api/assistant/sessions/{id}/sent", s.handleAssistantSent)
 
@@ -130,6 +131,18 @@ func (s *Server) handleAssistantStop(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAssistantContinue(w http.ResponseWriter, r *http.Request) {
 	reply(w, "ok", s.asst.Continue(callerOf(r), r.PathValue("id")))
+}
+
+func (s *Server) handleAssistantGuide(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		ID       string `json:"id"`
+		Decision string `json:"decision"`
+	}
+	if err := body(r, &b); err != nil {
+		reply(w, nil, err)
+		return
+	}
+	reply(w, "ok", s.asst.DecideGuide(callerOf(r), r.PathValue("id"), b.ID, b.Decision))
 }
 
 func (s *Server) handleAssistantSent(w http.ResponseWriter, r *http.Request) {

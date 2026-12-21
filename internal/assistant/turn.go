@@ -193,8 +193,17 @@ func (s *Service) Stop(who ops.Caller, id string) error {
 	sess.mu.Lock()
 	if sess.cancel != nil {
 		sess.cancel()
+	} else if w := sess.Wait; w != nil && len(w.Guides) > 0 {
+		// 引导已经暂停，没有运行中的请求可取消。只撤销未处理的引导，不代替用户处理其他卡片。
+		sess.cancelGuidesLocked(guideStopped)
+		if len(w.Results) == len(w.Calls) {
+			s.handBackLocked(sess)
+		}
+		sess.Updated = s.now()
+		_ = s.saveLocked(sess)
 	}
 	sess.mu.Unlock()
+	s.publishState(sess)
 	return nil
 }
 
@@ -254,7 +263,7 @@ func (s *Service) start(who ops.Caller, sess *Session, prepare func(ctx context.
 	return nil
 }
 
-// expiredAllLocked 没处理的提案是不是都过期了（过期的可以直接继续）；file.read 卡片永不过期。
+// expiredAllLocked 没处理的提案是不是都过期了（过期的可以直接继续）；文件读取和手动引导卡不过期。
 func (s *Service) expiredAllLocked(sess *Session) bool {
 	now := s.now()
 	for pid, callID := range sess.Wait.Props {
@@ -270,6 +279,11 @@ func (s *Service) expiredAllLocked(sess *Session) bool {
 			return false
 		}
 	}
+	for _, callID := range sess.Wait.Guides {
+		if _, ok := sess.Wait.Results[callID]; !ok {
+			return false
+		}
+	}
 	return true
 }
 
@@ -280,9 +294,12 @@ func (s *Service) turn(ctx context.Context, who ops.Caller, sess *Session, prepa
 		sess.busy, sess.cancel = false, nil
 		// 最后一张卡片可能恰好在 runTools 决定暂停后、清除 busy 前处理完。
 		resume := sess.Wait != nil && sess.Wait.resumePending
-		if resume && ctx.Err() != nil { // 用户点过停止：结果交回去就停下，要不要接着由用户点「继续回复」
+		if w := sess.Wait; w != nil && ctx.Err() != nil { // 用户点过停止：交还结果后由用户决定要不要继续
 			resume = false
-			s.handBackLocked(sess)
+			sess.cancelGuidesLocked(guideStopped)
+			if len(w.Results) == len(w.Calls) {
+				s.handBackLocked(sess)
+			}
 		}
 		sess.Updated = s.now()
 		_ = s.saveLocked(sess)
@@ -316,6 +333,7 @@ func (s *Service) settleWait(who ops.Caller, sess *Session) bool {
 	var open []string
 	var openReads []*PendingRead
 	if w != nil {
+		sess.cancelGuidesLocked(guideExpired)
 		for pid, callID := range w.Props {
 			if _, ok := w.Results[callID]; !ok {
 				open = append(open, pid)
@@ -738,6 +756,7 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 
 		var status, msg, content string
 		var prop *ops.Proposal
+		var guide *Guide
 		var readDone bool
 		switch {
 		case ctx.Err() != nil:
@@ -767,12 +786,17 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 				budget.Tools++
 			}
 			out, err := s.reg.Do(ctx, caller, opName, ops.Args(tc.Args))
-			switch p, ok := out.(*ops.Proposal); {
-			case ok:
-				status, prop = "pending", p
-			case err != nil:
+			if err != nil {
 				status, msg = "error", "执行失败："+s.redact.Text(err.Error())
 				content = "执行失败：\n" + FormatError(s.redact, err)
+				break
+			}
+			switch p := out.(type) {
+			case *ops.Proposal:
+				status, prop = "pending", p
+			case *Guide:
+				status, guide = "pending", p
+				guide.Instruction = s.redact.Text(guide.Instruction)
 			default:
 				status, content = "done", s.content(out)
 			}
@@ -790,6 +814,15 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 		case prop != nil:
 			ti.Proposal = proposalView(prop)
 			w.Props[prop.ID] = tc.ID
+		case guide != nil:
+			if w.Guides == nil {
+				w.Guides = make(map[string]string)
+			}
+			id := newID("gd_")
+			ti.Proposal = &ProposalView{ID: id, Kind: "guide", Op: opName, Title: ti.Title, Level: ti.Level, Guide: guide}
+			w.Guides[id] = tc.ID
+			w.turnBudget = *budget
+			_ = s.saveLocked(sess) // 同批后面可能还要等长任务，先保存可操作的卡片
 		case status == "done":
 			ti.Sent = content
 			w.Results[tc.ID] = ai.ToolResult{ID: tc.ID, Content: content}

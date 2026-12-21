@@ -144,6 +144,10 @@ func (s *Service) callTool(ctx context.Context, id identity, ver string, params 
 	if err != nil {
 		return toolResult(ver, "执行失败：\n"+assistant.FormatError(s.redact, err), true), nil
 	}
+	if g, ok := out.(*assistant.Guide); ok {
+		text := "请转告用户：前往「" + s.redact.Text(g.Label) + "」。\n" + s.redact.Text(g.Instruction)
+		return toolResult(ver, assistant.FormatResult(s.redact, text), false), nil
+	}
 	return toolResult(ver, assistant.FormatResult(s.redact, out), false), nil
 }
 

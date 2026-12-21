@@ -289,6 +289,15 @@ export function mountAssistant(shell) {
     }
   }
 
+  async function decideGuide(sessionId, id, decision) {
+    if (state.curId !== sessionId) return;
+    try {
+      await api.post(`/api/assistant/sessions/${encodeURIComponent(sessionId)}/guide`, { id, decision });
+    } catch (e) {
+      toastErr("提交手动操作结果失败", e);
+    }
+  }
+
   async function decideFileRead(readId, decision) {
     if (!state.curId) return false;
     if (decision === "always") {
@@ -1020,13 +1029,18 @@ export function mountAssistant(shell) {
     }
   }
 
+  function itemHandlers() {
+    return { session: state.cur, onSent: openSentPreview, onConfirm: confirmProposal, onReject: rejectProposal,
+      onDecideRead: decideFileRead, onDecideGuide: decideGuide };
+  }
+
   function renderItemNode(it) {
     if (it.kind === "user") {
       return renderUserItem(it, { onSent: openSentPreview, onReuse: reuseWithdrawn });
     }
     if (it.kind === "notice") return renderNoticeItem(it);
     const el = h("div", { class: "as-a", "data-item": it.id });
-    syncAsstItem(el, it, { session: state.cur, onSent: openSentPreview, onConfirm: confirmProposal, onReject: rejectProposal, onDecideRead: decideFileRead });
+    syncAsstItem(el, it, itemHandlers());
     return el;
   }
 
@@ -1036,7 +1050,7 @@ export function mountAssistant(shell) {
     msgsEl.querySelector(".as-gt")?.remove();
     const existing = msgsEl.querySelector(`:scope > [data-item="${CSS.escape(it.id)}"]`);
     if (existing && it.kind === "assistant") {
-      syncAsstItem(existing, it, { session: state.cur, onSent: openSentPreview, onConfirm: confirmProposal, onReject: rejectProposal, onDecideRead: decideFileRead });
+      syncAsstItem(existing, it, itemHandlers());
     } else if (existing) {
       existing.replaceWith(renderItemNode(it));
     } else {
@@ -1139,9 +1153,13 @@ export function mountAssistant(shell) {
     }
 
     if (s.waiting) {
+      const hasGuide = (s.items || []).some(it =>
+        (it.tools || []).some(t => t.status === "pending" && t.proposal?.kind === "guide"));
       const hasReadPending = (s.items || []).some(it =>
         (it.tools || []).some(t => t.status === "pending" && t.proposal && t.proposal.kind === "read"));
-      addLine("clock", hasReadPending
+      addLine("clock", hasGuide
+        ? "手动操作后请回到此处反馈；发送新消息将取消未处理的卡片"
+        : hasReadPending
         ? "有读取文件或操作请求待确认；直接发新消息会让未处理的卡片作废"
         : "有操作卡片待确认；直接发新消息会让未确认的卡片作废", { warn: true });
     }

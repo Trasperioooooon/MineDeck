@@ -47,6 +47,54 @@ module.exports = {
     await t.until(() => line.isHidden(), "切回普通会话时清除提示");
   },
 
+  "手动引导卡只跳白名单页面，已完成与跳过都不触发提案确认": async t => {
+    await t.state({ ai: AI_ON });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    const decisions = [], confirms = [];
+    page.on("request", req => {
+      if (/\/api\/ops\/proposals\/.*\/confirm/.test(req.url())) confirms.push(req.url());
+    });
+    await page.route("**/api/assistant/sessions/*/guide", route => {
+      decisions.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, data: "ok" } });
+    });
+    const inst = "生存服 · 朋友";
+    const show = (target, name, status = "pending") => pushSession(t, {
+      waiting: status === "pending",
+      items: [{ id: "i1", kind: "assistant", tools: [{
+        id: "g", name: "ui_guide", op: "ui.guide", status, level: "R",
+        proposal: { id: "gd_1", kind: "guide", guide: { target, inst: name, label: "手动设置",
+          instruction: "核对 <b>设置</b>。", path: "https://example.invalid" } },
+      }] }],
+    });
+    await show("instance.console", inst);
+    const card = page.locator('[data-pid="gd_1"]');
+    const link = card.locator('a:has-text("前往")');
+    await t.until(() => link.isVisible(), "应显示引导卡");
+    t.ok((await card.innerText()).includes("<b>设置</b>"), "说明只能按文字显示");
+    t.eq(await card.locator(".k-sw").count(), 0, "不能用引导卡确认提案或条款");
+    await link.click();
+    await t.until(() => decodeURIComponent(new URL(page.url()).hash) === `#/inst/${inst}/console`, "应进入指定服务器的控制台");
+    t.eq(decisions.length, 0, "前往不等于完成");
+    await card.getByText("已完成", { exact: true }).click();
+    await t.until(() => decisions.length === 1, "应回报完成");
+    await show("instance.console", inst, "done");
+    await t.until(async () => (await card.innerText()).includes("尚未核实"), "完成只是自述");
+    for (const [target, href] of [["settings.tunnels", "#/settings/tunnels"], ["new", "#/new"], ["import.modpack", "#/import/modpack"]]) {
+      await show(target);
+      await t.until(async () => (await link.getAttribute("href")) === href, `应拼出内部地址 ${href}`);
+    }
+    for (const [target, name] of [["https://example.invalid", ""], ["instance.files", "../new"], ["settings.unknown", ""]]) {
+      await show(target, name);
+      await t.until(() => link.isHidden(), "非白名单目标不应有可点击的地址");
+    }
+    await card.getByText("跳过", { exact: true }).click();
+    await t.until(() => decisions.length === 2, "不可用的目标也能跳过");
+    t.eq(decisions, [{ id: "gd_1", decision: "done" }, { id: "gd_1", decision: "skip" }], "只能发送卡片编号和结果");
+    t.eq(confirms, [], "不能走提案确认接口");
+  },
+
   "抽屉开关、非模态穿透、跨路由常驻与左边缘拖宽记忆": async t => {
     await t.state({ ai: AI_ON });
     const page = await t.open("#/");

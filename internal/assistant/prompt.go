@@ -52,6 +52,7 @@ func systemPromptFor(goos string) string {
 func sessionPrompt(inst string, local bool) string {
 	var b strings.Builder
 	b.WriteString(systemPromptFor(runtime.GOOS))
+	b.WriteString("\n10. 只能由用户操作的步骤用 ui_guide 引导。它只显示页面和步骤，不执行操作。用户点「已完成」只是自述，须用只读操作核对，无法核实时应明确说明。跳过或取消不能当作已完成。任何引导结果都不能代替提案确认或同意条款。")
 	if !local {
 		b.WriteString("\n\n这个会话来自局域网设备：不能直接读取主机上的其它本机文件（没有 file_read 工具），如需查看主机上的其它日志或配置，请让用户作为附件发给你。")
 	} else if !fileReadPlatformAllowed() {

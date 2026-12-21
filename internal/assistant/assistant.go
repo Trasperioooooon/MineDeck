@@ -145,7 +145,8 @@ type ToolItem struct {
 // ProposalView 确认卡片上要显示的提案（含 B6-04 读取本机文件确认卡片）。
 type ProposalView struct {
 	ID      string       `json:"id"`
-	Kind    string       `json:"kind,omitempty"` // "read" 表示读取本机文件；空为普通操作提案
+	Kind    string       `json:"kind,omitempty"` // read 为读取本机文件，guide 为手动引导，空为普通操作提案
+	Guide   *Guide       `json:"guide,omitempty"`
 	Op      string       `json:"op"`
 	Title   string       `json:"title"`
 	Level   string       `json:"level"`
@@ -192,9 +193,10 @@ type Wait struct {
 	Results       map[string]ai.ToolResult `json:"results"`
 	Props         map[string]string        `json:"props"`                   // 提案编号 → 工具调用编号
 	Reads         map[string]*PendingRead  `json:"reads,omitempty"`         // 文件读取编号 → 待确认读取
+	Guides        map[string]string        `json:"guides,omitempty"`        // 引导卡编号 → 工具调用编号
 	Confirmed     bool                     `json:"confirmed,omitempty"`     // 本批有提案经人确认并执行（包括执行失败）
 	ResponseBytes int64                    `json:"responseBytes,omitempty"` // 同一轮跨确认卡片的回复额度
-	resumePending bool                     // 最后一张卡片在后台准备暂停时已处理（提案和读文件的卡片都算）
+	resumePending bool                     // 最后一张卡片在后台准备暂停时已处理
 }
 
 // 同批调用全部收齐后才换额度，避免快速确认给本批余下的调用追加额度。
@@ -667,6 +669,10 @@ func slim(it *Item) *Item {
 		for i, t := range it.Tools {
 			tc := *t
 			tc.Sent = ""
+			if t.Proposal != nil {
+				p := *t.Proposal // 快照发出后，用户可能已经处理卡片并改了结局
+				tc.Proposal = &p
+			}
 			c.Tools[i] = &tc
 		}
 	}
@@ -810,7 +816,7 @@ func loadSession(path string) (*Session, error) {
 const interruptedText = "程序重启过，这次调用中断了，没有拿到结果。需要的话请重新查看最新情况。"
 
 // settleRestart 程序重启过：操作层的提案都不在了，执行到一半的工具（多半是在等后台任务）也断了。给它们补上结果，
-// 会话才能接着用；不补的话，对话停在「工具调用还没交回结果」，再也发不出话。file.read 卡片不过期、随会话保留。
+// 会话才能接着用；不补的话，对话停在「工具调用还没交回结果」，再也发不出话。文件读取和手动引导卡随会话保留。
 func (sess *Session) settleRestart() {
 	w := sess.Wait
 	if w == nil { // 这批工具还没跑完就退出，盘上没有 Wait，只有对话里等着结果的调用
@@ -829,12 +835,17 @@ func (sess *Session) settleRestart() {
 			setOutcome(sess, pid, string(ops.OutExpired), "", "", "程序重启过，这张确认卡片已失效")
 		}
 	}
-	reads := map[string]bool{}
+	pending := map[string]bool{}
 	for _, pr := range w.Reads {
-		reads[pr.CallID] = true
+		pending[pr.CallID] = true
+	}
+	for id, callID := range w.Guides {
+		if _, ti := sess.guideItem(id); ti != nil && ti.Status == "pending" {
+			pending[callID] = true
+		}
 	}
 	for _, c := range w.Calls {
-		if _, ok := w.Results[c.ID]; ok || reads[c.ID] {
+		if _, ok := w.Results[c.ID]; ok || pending[c.ID] {
 			continue
 		}
 		w.Results[c.ID] = ai.ToolResult{ID: c.ID, IsError: true, Content: interruptedText}
@@ -847,7 +858,7 @@ func (sess *Session) settleRestart() {
 		}
 	}
 	if len(w.Results) < len(w.Calls) {
-		return // 还有读文件的卡片等用户处理
+		return // 还有文件读取或引导卡等用户处理
 	}
 	if err := sess.conv.AddToolResults(orderedResults(w)); err == nil {
 		sess.Wait = nil

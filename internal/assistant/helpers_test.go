@@ -282,6 +282,7 @@ func (f *fixture) lastArgs(name string) string {
 
 func (f *fixture) register() {
 	inst := ops.Object(map[string]*ops.Schema{"inst": ops.String("实例名称")}, "inst")
+	f.reg.Register(GuideOp(func(name string) bool { return name == "生存服" }))
 	ok := func(v any) func(context.Context, ops.Caller, ops.Args) (any, error) {
 		return func(context.Context, ops.Caller, ops.Args) (any, error) { return v, nil }
 	}
