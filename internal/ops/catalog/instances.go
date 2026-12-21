@@ -181,6 +181,7 @@ var createParams = map[string]*ops.Schema{
 
 func (c *cat) instanceOps() {
 	c.taskCancelOps()
+	c.verifyOps()
 	c.reg.Register(&ops.Op{
 		Name: "instance.list", Title: "查看服务器列表", Level: ops.Read,
 		Desc: "所有实例：核心、版本、Java、内存、端口、状态、在线人数、运行时长、MOTD；connectPort 是玩家连进来用的端口（代理端以它为准），" +
@@ -205,7 +206,7 @@ func (c *cat) instanceOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "instance.create", Title: "新建服务器", Level: ops.Write,
-		Desc: "在后台下载核心与 Java 并生成配置，返回任务编号（进度见 task.get）。Minecraft EULA 由用户在确认卡片上自己勾选同意，" +
+		Desc: "在后台下载核心与 Java 并生成配置，返回任务编号（用 task_wait 等待结果）。Minecraft EULA 由用户在确认卡片上自己勾选同意，" +
 			"不用也不能替用户传；存放目录用默认的。",
 		Params: ops.Object(createParams),
 		// EULA 只能由人同意（§5.1）、存放目录 / 图标 / 内网穿透隧道只能由人指定：AI 提出时这些项去掉，确认卡片上由用户自己勾选同意
@@ -527,7 +528,7 @@ func (c *cat) instanceOps() {
 		run         func(name string) error
 		plan        func(i *inst.Instance) (summary, warning string)
 	}{
-		{"instance.start", "启动服务器", ops.Write, "启动实例；绑定在它上面、开了跟随启动的隧道会跟着拉起。",
+		{"instance.start", "启动服务器", ops.Write, "启动实例；绑定且开启跟随启动的隧道会随之启动。提交成功不表示已就绪，请用 instance_verify 验收。",
 			func(name string) error { return c.Mgr.Start(name) }, // 隧道跟随启停在 tunnel.FollowInstances 里（崩溃自动重启也算）
 			func(i *inst.Instance) (string, string) { return fmt.Sprintf("启动「%s」", i.Name), "" }},
 		{"instance.stop", "停止服务器", ops.Danger, "发送 stop 命令，保存世界后停止；30 秒没停下就强制结束。开了跟随启动的隧道随后跟着停。",

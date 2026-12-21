@@ -3,7 +3,7 @@
 //
 // 一轮对话：用户的话 → AI 回复（流式）→ AI 调用工具：读操作自动执行，写操作和危险操作在操作层生成提案、
 // 等人在确认卡片上确认（确认、拒绝、过期、作废都由操作层通知回来）→ 全部处理完一起交回给 AI → 直到 AI 不再调用工具。
-// 一轮最多 8 次工具调用；单个工具结果超过 64 KB 截断。会话在后台跑，界面经事件订阅收流式输出，关掉面板不影响。
+// 每次人工确认后重新计算工具和请求次数，等待任务单独计数。单个工具结果超过 64 KB 截断。
 //
 // 用 ai 接入层的顺序（见 docs/日志/2026-10-28-工作分支pensive-pascal-阶段一到四.md「第二阶段」）：Begin → Client → NewConversation → Chat → Record → AddResult / AddToolResults，
 // 出错、拒答、空回复、用户停止时 UndoUser；会话用 Save / LoadConversation 存盘读回。
@@ -104,8 +104,6 @@ type Session struct {
 	attach *attachment
 	early  map[string]ops.Resolution // 提案在记下对照之前就处理完了（极快的确认）：先存着
 	nextID int
-	rounds int // 这一轮已经请求了 AI 几次
-	used   int // 这一轮已经用了几次工具
 }
 
 // Item 会话里的一条（界面显示用）。
@@ -178,16 +176,32 @@ type PendingRead struct {
 	deciding bool
 }
 
+// turnBudget 从用户发消息或上次确认提案起累计。回复字节上限和每日用量不随确认重置。
+type turnBudget struct {
+	Tools  int `json:"tools"`
+	Waits  int `json:"waits,omitempty"`
+	Rounds int `json:"rounds"`
+}
+
 // Wait 等确认卡片时存下的这一轮：工具调用、已有的结果、提案与文件读取对照。
 type Wait struct {
+	turnBudget
 	Item          string                   `json:"item"`
 	Calls         []ai.ToolCall            `json:"calls"`
 	Results       map[string]ai.ToolResult `json:"results"`
-	Props         map[string]string        `json:"props"`           // 提案编号 → 工具调用编号
-	Reads         map[string]*PendingRead  `json:"reads,omitempty"` // 文件读取编号 → 待确认读取
-	Tools         int                      `json:"tools"`           // 这一轮已经用了几次工具
-	Rounds        int                      `json:"rounds"`
+	Props         map[string]string        `json:"props"`                   // 提案编号 → 工具调用编号
+	Reads         map[string]*PendingRead  `json:"reads,omitempty"`         // 文件读取编号 → 待确认读取
+	Confirmed     bool                     `json:"confirmed,omitempty"`     // 本批有提案经人确认并执行（包括执行失败）
 	ResponseBytes int64                    `json:"responseBytes,omitempty"` // 同一轮跨确认卡片的回复额度
+	resumePending bool                     // 最后一张卡片在后台准备暂停时已处理
+}
+
+// 同批调用全部收齐后才换额度，避免快速确认给本批余下的调用追加额度。
+func (w *Wait) nextBudget() turnBudget {
+	if w.Confirmed {
+		return turnBudget{}
+	}
+	return w.turnBudget
 }
 
 // attachment 「让 AI 分析」打包好、用户看过预览的排错资料：发送时原样附在用户的话后面。

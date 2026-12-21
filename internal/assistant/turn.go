@@ -15,8 +15,11 @@ import (
 	"minedeck/internal/ops"
 )
 
-// maxRounds 一轮最多请求 AI 几次（工具调用到上限后还要再问一次让它收尾）。
-const maxRounds = maxTools + 3
+// 等待任务单独限次，每次实际等待可多请求一次。普通调用仍保留原来的收尾轮数。
+const (
+	maxWaits  = 8
+	maxRounds = maxTools + 3
+)
 
 // attachTTL 打包好的排错资料多久内发送有效（过期了要重新预览，免得发出去的和看到的不一样）。
 const attachTTL = 30 * time.Minute
@@ -275,17 +278,22 @@ func (s *Service) turn(ctx context.Context, who ops.Caller, sess *Session, prepa
 	defer func() {
 		sess.mu.Lock()
 		sess.busy, sess.cancel = false, nil
+		// 最后一张卡片可能恰好在 runTools 决定暂停后、清除 busy 前处理完。
+		resume := sess.Wait != nil && sess.Wait.resumePending && ctx.Err() == nil
 		sess.Updated = s.now()
 		_ = s.saveLocked(sess)
 		sess.mu.Unlock()
 		s.publishState(sess)
+		if resume {
+			s.resume(sess)
+		}
 	}()
+	var budget turnBudget
 	sess.mu.Lock()
 	if w := sess.Wait; w != nil && prepare == nil { // 确认卡片处理完了，接着这一轮
-		sess.rounds, sess.used = w.Rounds, w.Tools
+		budget = w.nextBudget()
+		w.resumePending = false
 		ctx = ai.ResumeResponseBudget(ctx, w.ResponseBytes)
-	} else { // 用户的新消息：新的一轮
-		sess.rounds, sess.used = 0, 0
 	}
 	sess.mu.Unlock()
 	if !s.settleWait(who, sess) {
@@ -294,7 +302,7 @@ func (s *Service) turn(ctx context.Context, who ops.Caller, sess *Session, prepa
 	if prepare != nil && !prepare(ctx) {
 		return
 	}
-	s.loop(ctx, sess)
+	s.loop(ctx, sess, budget)
 }
 
 // settleWait 把等着的这一轮收尾：没处理的提案和文件读取卡片作废，全部结果一起交还给 AI。
@@ -513,17 +521,14 @@ func (s *Service) notice(sess *Session, level, text string) {
 }
 
 // loop 循环请求 AI、执行工具，直到 AI 不再调用工具、要等确认卡片，或者出错。
-func (s *Service) loop(ctx context.Context, sess *Session) {
+func (s *Service) loop(ctx context.Context, sess *Session, budget turnBudget) {
 	ctx = ai.WithResponseBudget(ctx)
 	for {
-		sess.mu.Lock()
-		if sess.rounds >= maxRounds {
-			sess.mu.Unlock()
+		if budget.Rounds >= maxRounds+min(budget.Waits, maxWaits) {
 			s.notice(sess, "warn", "这一轮请求 AI 的次数到上限了，先停在这里。可以点「继续回复」，或者换个问法。")
 			return
 		}
-		sess.rounds++
-		sess.mu.Unlock()
+		budget.Rounds++
 
 		if err := s.ai.Begin(ai.FeatAssistant); err != nil {
 			s.fail(sess, nil, err)
@@ -609,7 +614,7 @@ func (s *Service) loop(ctx context.Context, sess *Session) {
 		if len(res.ToolCalls) == 0 {
 			return
 		}
-		if !s.runTools(ctx, sess, it, res) {
+		if !s.runTools(ctx, sess, it, res, &budget) {
 			return // 等确认卡片
 		}
 	}
@@ -679,7 +684,7 @@ func removeItem(items []*Item, id string) []*Item {
 
 // runTools 执行这次回复里的工具调用：读操作直接执行，写操作和危险操作生成提案。返回 true 表示结果都有了
 // （已经交回，可以接着请求 AI），false 表示要等确认卡片（或者出错停下了）。
-func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai.Result) bool {
+func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai.Result, budget *turnBudget) bool {
 	sess.mu.Lock()
 	w := &Wait{Item: it.ID, Calls: res.ToolCalls, Results: map[string]ai.ToolResult{}, Props: map[string]string{}}
 	sess.Wait = w // 先挂上：确认得很快时，操作层的通知回来也找得到
@@ -688,6 +693,7 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 	for _, tc := range res.ToolCalls {
 		opName := sess.Tools[tc.Name]
 		isFileRead := opName == fileReadOp
+		isWait := opName == "task.wait"
 		var op *ops.Op
 		if !isFileRead {
 			op = s.reg.Op(opName)
@@ -700,7 +706,6 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 		}
 		sess.mu.Lock()
 		it.Tools = append(it.Tools, ti)
-		used := sess.used
 		sess.mu.Unlock()
 		s.publishItem(sess, it)
 
@@ -708,6 +713,8 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 		var prop *ops.Proposal
 		var readDone bool
 		switch {
+		case ctx.Err() != nil:
+			status, msg = "skipped", "已停止，本次调用未执行。"
 		case res.Stop == ai.StopMaxTokens:
 			status, msg = "skipped", "回复到了输出上限被截断，这次调用的参数可能不完整，没有执行。"
 		case tc.Bad != "":
@@ -718,18 +725,20 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 			status, msg = "error", "没有这个工具："+tc.Name
 		case isFileRead && (!caller.Local || caller.Source != ops.SrcAssistant):
 			status, msg = "error", "局域网会话不能读取主机上的其它文件。"
-		case used >= maxTools:
+		case isWait && budget.Waits >= maxWaits:
+			status, msg = "skipped", fmt.Sprintf("本轮等待任务已达 %d 次上限，本次未执行。请说明已知进度，不要假定任务已经结束。", maxWaits)
+		case !isWait && budget.Tools >= maxTools:
 			status, msg = "skipped", fmt.Sprintf("这一轮已经调用了 %d 次工具，到上限了，没有执行。请根据已经拿到的信息回答；需要的话请用户让你继续。", maxTools)
 		case isFileRead:
-			sess.mu.Lock()
-			sess.used++
-			sess.mu.Unlock()
+			budget.Tools++
 			s.runFileRead(sess, w, ti, tc)
 			readDone = true
 		default:
-			sess.mu.Lock()
-			sess.used++
-			sess.mu.Unlock()
+			if isWait {
+				budget.Waits++
+			} else {
+				budget.Tools++
+			}
 			out, err := s.reg.Do(ctx, caller, opName, ops.Args(tc.Args))
 			switch p, ok := out.(*ops.Proposal); {
 			case ok:
@@ -772,12 +781,13 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
-	w.Tools, w.Rounds = sess.used, sess.rounds
+	w.turnBudget = *budget
 	w.ResponseBytes = ai.ResponseBytes(ctx)
 	if len(w.Results) < len(w.Calls) {
 		_ = s.saveLocked(sess)
 		return false // 等确认卡片：处理完了由操作层的通知接着跑（resume）
 	}
+	*budget = w.nextBudget() // 本批提案在其他工具执行期间已全部处理
 	sess.Wait = nil
 	if err := sess.conv.AddToolResults(orderedResults(w)); err != nil {
 		s.noticeLocked(sess, "error", "结果没能交给 AI："+err.Error())
@@ -891,12 +901,16 @@ func (s *Service) applyResolution(sess *Session, r ops.Resolution) bool {
 	if r.Outcome == ops.OutDone {
 		res.Content = "用户确认了，已经执行。结果：\n" + s.content(r.Result)
 	}
+	if r.By.Source.Human() && (r.Outcome == ops.OutDone || r.Outcome == ops.OutFailed) {
+		w.Confirmed = true
+	}
 	w.Results[callID] = res
 	it := setOutcome(sess, r.Proposal.ID, string(r.Outcome), r.Reason, r.By.Actor, errText)
 	if it != nil {
 		setSent(it, callID, res.Content)
 	}
 	all := len(w.Results) == len(w.Calls)
+	w.resumePending = all && sess.busy
 	sess.Updated = s.now()
 	_ = s.saveLocked(sess)
 	busy := sess.busy
@@ -910,7 +924,7 @@ func (s *Service) applyResolution(sess *Session, r ops.Resolution) bool {
 // resume 这一轮的确认卡片都处理完了：接着请求 AI（人刚处理完，接着花 token 是预期之中的）。
 func (s *Service) resume(sess *Session) {
 	sess.mu.Lock()
-	if sess.busy || sess.Wait == nil {
+	if sess.busy || sess.Wait == nil || len(sess.Wait.Results) != len(sess.Wait.Calls) {
 		sess.mu.Unlock()
 		return
 	}
