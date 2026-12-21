@@ -338,6 +338,20 @@ export function mount(ctx) {
     }
   }
 
+  // 去一个标签；focus 是到了以后要落光标的那一项，已经在那一页上就当场落
+  async function goTab(t, s = "", { focus = "" } = {}) {
+    if (focus) {
+      if (activeTabKey === (s ? `${t}/${s}` : t) && activeTabHandle && typeof activeTabHandle.focusField === "function") {
+        activeTabHandle.focusField(focus);
+        return true;
+      }
+      if (!await router.confirmLeave()) return false;
+      pendingFocus = focus;
+    }
+    router.go(instPath(t, s));
+    return true;
+  }
+
   // ---- 常驻提示计算（决策 A3：importPending 全核心生效） ----
   function computeNotices() {
     if (!inst) return [];
@@ -351,7 +365,7 @@ export function mount(ctx) {
       const onFix = nextPort
         ? () => ctx.run(() => fixPortAndStart(nextPort))
         : (busy && busy.port > 0 && inst.kind !== "proxy"
-            ? () => { closeNtp({ instant: true }); router.go(instPath("settings", "common")); }
+            ? () => { closeNtp({ instant: true }); ctx.run(() => goTab("settings", "common", { focus: "server-port" })); }
             : null);
       list.push({
         id: "start-error",
@@ -826,15 +840,7 @@ export function mount(ctx) {
       // 不在控制台冒一条没人接的 PageLeft；别的错照旧冒出来。它不返回 Promise，要等就用 refresh()。
       refresh: () => fetchAll(),
       refreshNoWait: () => { ctx.run(fetchAll); },
-      goTab: async (t, s = "", opts = {}) => {
-        if (opts && opts.focus) {
-          const ok = await router.confirmLeave();
-          if (!ok) return false;
-          pendingFocus = String(opts.focus);
-        }
-        router.go(instPath(t, s));
-        return true;
-      },
+      goTab,
       consumeFocus: () => {
         const f = pendingFocus;
         pendingFocus = "";

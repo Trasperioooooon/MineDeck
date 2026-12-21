@@ -373,6 +373,20 @@ export async function mount(ctx, shell) {
     }
   }
 
+  // 清单在别处改过，后端核对不上、没有装：把现在的清单取回来，看过再点。不取的话每次都拿旧的去对，一直装不了
+  async function reloadLists() {
+    if (modCart) modCart.reload();
+    try {
+      const fresh = await ctx.api.get(`/api/instances/${encName}/addons?updates=0`);
+      if (!addonsData) return;
+      if (fresh && fresh.draft) addonsData.draft = fresh.draft;
+      else delete addonsData.draft;
+      paintDraftBox();
+    } catch (e) {
+      if (isLeft(e)) throw e; // 取不到就留着原来的，再点一次还会来取
+    }
+  }
+
   // ---- 待装清单「全部安装」/「一并安装」（A31） ----
   async function runInstall(summary, includeDraft = false) {
     if (installing) return;
@@ -456,6 +470,7 @@ export async function mount(ctx, shell) {
       }
     } catch (e) {
       if (!isLeft(e)) toastErr("安装待装清单失败", e);
+      if (e && e.status === 409) await reloadLists();
     } finally {
       installing = false;
       if (installBtn && installBtn.isConnected) {

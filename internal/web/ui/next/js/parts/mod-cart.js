@@ -1097,6 +1097,7 @@ export function createModCart(opts = {}) {
     el: rootEl,
     getSummary,
     settled,
+    reload: loadCart, // 只重取清单，不动搜索结果
     setTarget({ core, mc, coreLabel, inst } = {}) {
       if (destroyed) return;
       const prevNoun = noun();

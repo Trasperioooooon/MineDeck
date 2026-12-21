@@ -1067,6 +1067,10 @@ export function mount(ctx, shell) {
         paintSaveNote();
       }
     },
+    focusField(key) {
+      if (loaded) focusField(key);
+      else pendingFocusKey = key;
+    },
     destroy() {
       clearTimeout(spyTimer);
       closePalette({ instant: true });

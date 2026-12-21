@@ -15,7 +15,7 @@ import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
 import { createSwitch } from "../../kit/switch.js";
-import { setTip, showTip } from "../../kit/tip.js";
+import { showTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { createMemGrid } from "../../parts/mem-grid.js";
 import {
@@ -25,6 +25,7 @@ import {
 } from "../stage3-shared/core-picker.js";
 import { createCoverCard } from "../stage3-shared/cover-card.js";
 import { consumePendingDraft, saveFormDraft, saveTaskMeta } from "../stage3-shared/handoff.js";
+import { createPortField, validPortNum } from "../stage3-shared/port-field.js";
 import {
   renderPathDisplay,
   resolveServersRoot,
@@ -36,7 +37,6 @@ import {
   createJavaPicker,
   fmtBytes,
   memInfoFromApp,
-  validPortNum,
 } from "./index.js";
 
 const EULA_URL = "https://aka.ms/MinecraftEULA";
@@ -62,6 +62,7 @@ export function mountAdopt(ctx) {
     xmxMb: Number(restored?.xmxMb) || 4096,
     root: restored?.root || "",
     port: restored?.port ? String(restored.port) : "",
+    portMove: restored?.portMove || null, // 接管时替人换过端口：{ from, to, by }
     javaMajor: Number(restored?.javaMajor) || 0,
     javaPath: restored?.javaPath || "",
     eula: !!restored?.eula,
@@ -77,8 +78,7 @@ export function mountAdopt(ctx) {
   let javaPicker = null;
   let targetScroll = null;
   let infoScroll = null;
-  let portInp = null;
-  let portStEl = null;
+  let portField = null;
   let pathTxtEl = null;
   let pathBtnEl = null;
   let pathNoteEl = null;
@@ -147,7 +147,7 @@ export function mountAdopt(ctx) {
     if (javaPicker) { javaPicker.destroy(); javaPicker = null; }
     if (targetScroll) { targetScroll.destroy(); targetScroll = null; }
     if (infoScroll) { infoScroll.destroy(); infoScroll = null; }
-    coverCard = portInp = portStEl = pathTxtEl = pathBtnEl = pathNoteEl = eulaRowEl = null;
+    coverCard = portField = pathTxtEl = pathBtnEl = pathNoteEl = eulaRowEl = null;
     if (stepCtx) { stepCtx.end(); stepCtx = null; }
   }
 
@@ -157,7 +157,23 @@ export function mountAdopt(ctx) {
     return !st.scan.eula;
   }
 
-  function applyScan(scan) {
+  // 原来的端口被别的服务器用着就换一个没人用的；被别的程序占着不换，多半就是这台服务器自己还没停
+  async function dodgePort(scan) {
+    st.portMove = null;
+    const from = Number(scan.port) || 25565;
+    if (isProxyCore(scan.core)) return from;
+    try {
+      const res = await ctx.api.get(`/api/ports/suggest?from=${from}`);
+      if (!res || !res.usedBy || !validPortNum(res.port)) return from;
+      st.portMove = { from, to: Number(res.port), by: res.usedBy };
+      return st.portMove.to;
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      return from; // 问不到就照原来的，撞了端口框下面会说
+    }
+  }
+
+  function applyScan(scan, port) {
     st.scan = scan;
     st.dirInput = scan.dir || st.dirInput;
     st.launchTarget = scan.launchTarget || scan.targets?.[0]?.target || "";
@@ -168,7 +184,7 @@ export function mountAdopt(ctx) {
     st.place = scan.canCopy === false ? "inplace" : "copy";
     st.name = scan.name || "接管的服务器";
     st.xmxMb = Math.max(512, Math.min(Number(scan.xmxMb) || 4096, memInfo.capMb || 65536));
-    st.port = String(scan.port || 25565);
+    st.port = String(port);
     st.javaMajor = 0;
     st.javaPath = "";
     st.eula = !!scan.eula;
@@ -255,8 +271,9 @@ export function mountAdopt(ctx) {
     syncNav();
     try {
       const scan = await ctx.api.post("/api/adopt/scan", { dir, ...(st.root ? { root: st.root } : {}) });
+      const port = await dodgePort(scan);
       st.scanning = false;
-      applyScan(scan);
+      applyScan(scan, port);
       renderStep0();
       syncNav();
     } catch (e) {
@@ -375,10 +392,11 @@ export function mountAdopt(ctx) {
         : wlState === false
           ? "沿用原配置：知晓地址的任意玩家均可加入，如需限制可在接管后于「玩家」页开启"
           : "原 server.properties 未配置此项，将按服务端默认值生效";
+      // 代理端没有白名单
       const facts = h("dl", { class: "imp-facts" },
         h("dt", { text: "世界存档" }), h("dd", { text: worldsDesc }),
         h("dt", { text: "EULA" }), h("dd", { text: s.eula ? "已同意" : "未同意" }),
-        h("dt", { text: "白名单" }), h("dd", { text: wlText, "data-tip": wlTip }),
+        ...(isProxyCore(st.core) ? [] : [h("dt", { text: "白名单" }), h("dd", { text: wlText, "data-tip": wlTip })]),
       );
 
       const notes = [];
@@ -582,28 +600,6 @@ export function mountAdopt(ctx) {
     }
   }
 
-  function paintPortStatus() {
-    if (!portInp || !portStEl) return;
-    const n = validPortNum(st.port);
-    if (!n) {
-      portInp.classList.add("is-bad");
-      portStEl.className = "s3-ist is-bad";
-      portStEl.textContent = "1～65535";
-      return;
-    }
-    portInp.classList.remove("is-bad");
-    const orig = Number(st.scan?.port) || 0;
-    if (orig > 0 && n !== orig) {
-      portStEl.className = "s3-ist is-chg";
-      portStEl.innerHTML = icon("pencil");
-      setTip(portStEl, `端口已从原配置 ${orig} 改为 ${n}`);
-    } else {
-      portStEl.className = "s3-ist";
-      portStEl.innerHTML = icon("check");
-      setTip(portStEl, "");
-    }
-  }
-
   function renderStep1() {
     qEl.textContent = "配置服务器参数";
     const s = st.scan;
@@ -671,23 +667,16 @@ export function mountAdopt(ctx) {
       },
     }, h("span", { html: icon("folder") }), pathTxtEl);
 
-    let portFld = null;
     if (!proxy) {
-      portInp = h("input", {
-        type: "text",
+      const mv = st.portMove;
+      portField = createPortField({
+        ctx: stepCtx,
         id: "imp-port",
-        class: "s3-inp",
-        inputmode: "numeric",
         value: st.port,
-        "aria-label": "端口配置",
-        oninput: () => { st.port = portInp.value.trim(); paintPortStatus(); syncNav(); },
+        original: Number(s?.port) || 0,
+        hint: n => (mv && n === mv.to ? `${mv.from} 已被「${mv.by}」使用，已改为 ${n}` : ""),
+        onInput: raw => { st.port = raw; syncNav(); },
       });
-      portStEl = h("span", { class: "s3-ist" });
-      portFld = h("div", { class: "s3-fld s3-g-port" },
-        h("label", { class: "s3-fld-lb", for: "imp-port", text: "端口配置" }),
-        h("div", { class: "s3-iwrap" }, portInp, portStEl),
-      );
-      paintPortStatus();
     }
 
     const mcdrStepText = s?.mcdr
@@ -709,7 +698,7 @@ export function mountAdopt(ctx) {
       h("div", { class: "s3-lgrid" + (proxy ? " is-proxy" : "") },
         h("div", { class: "s3-g-mem" }, memGrid.el),
         h("div", { class: "s3-fld s3-g-path" }, h("span", { class: "s3-fld-lb", text: "存储路径" }), pathBtnEl, pathNoteEl),
-        portFld,
+        portField && portField.el,
       ),
     );
 
@@ -771,8 +760,7 @@ export function mountAdopt(ctx) {
       return;
     }
     if (!isProxyCore(st.core) && !validPortNum(st.port)) {
-      paintPortStatus();
-      if (portInp) { shake(portInp); portInp.focus(); }
+      if (portField) portField.reject();
       return;
     }
     if (needEula() && !st.eula) {
@@ -792,7 +780,7 @@ export function mountAdopt(ctx) {
         ...(st.build ? { build: st.build } : {}),
         launchTarget: st.launchTarget,
         xmxMb: st.xmxMb || 4096,
-        port: validPortNum(st.port) || 25565,
+        port: isProxyCore(st.core) ? 0 : validPortNum(st.port) || 25565, // 代理端的端口在它自己的配置里，这里不管
         javaMajor: st.javaMajor || 0,
         ...(st.javaPath ? { javaPath: st.javaPath } : {}),
         eula: true,

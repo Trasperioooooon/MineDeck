@@ -31,6 +31,7 @@ import {
   saveFormDraft,
   saveTaskMeta,
 } from "../stage3-shared/handoff.js";
+import { createPortField, validPortNum } from "../stage3-shared/port-field.js";
 import {
   renderPathDisplay,
   resolveServersRoot,
@@ -51,13 +52,6 @@ const ALT_LINKS = [
   { href: "#/import/transfer", ic: "archiveRestore", label: "导入交接包" },
   { href: "#/import/adopt", ic: "folderInput", label: "接管本地服" },
 ];
-
-function validPortNum(raw) {
-  const s = String(raw ?? "").trim();
-  if (!/^\d+$/.test(s)) return 0;
-  const n = Number(s);
-  return n >= 1 && n <= 65535 ? n : 0;
-}
 
 function memInfoFromApp(info) {
   const ramMb = Number(info?.ramMb) || 0;
@@ -115,15 +109,12 @@ export function mount(ctx) {
   let memGrid = null;
   let netPanel = null;
   let whoBar = null;
-  let portInp = null;
-  let portStEl = null;
-  let portNoteEl = null;
+  let portField = null;
   let pathTxtEl = null;
   let pathBtnEl = null;
   let pathNoteEl = null;
   let eulaRowEl = null;
   let eulaMsgEl = null;
-  let portCheckSeq = 0;
   let cartClearSeq = 0;
   let cartClearPromise = null;
   let cartBusy = false; // 正在等清单落定（leaveCart）
@@ -203,10 +194,7 @@ export function mount(ctx) {
     }
     if (portRes.status === "fulfilled" && portRes.value && !st.portTouched && !st.port) {
       st.port = String(portRes.value.port || 25565);
-      if (portInp) {
-        portInp.value = st.port;
-        paintPortStatus();
-      }
+      if (portField) portField.setValue(st.port);
       if (netPanel) netPanel.setPort(Number(st.port) || 25565);
     }
   });
@@ -245,7 +233,7 @@ export function mount(ctx) {
     if (memGrid) { memGrid.destroy(); memGrid = null; }
     if (netPanel) { netPanel.destroy(); netPanel = null; }
     if (whoBar) { whoBar.destroy(); whoBar = null; }
-    coverCard = portInp = portStEl = portNoteEl = pathTxtEl = pathBtnEl = pathNoteEl = eulaRowEl = eulaMsgEl = null;
+    coverCard = portField = pathTxtEl = pathBtnEl = pathNoteEl = eulaRowEl = eulaMsgEl = null;
     if (stepCtx) { stepCtx.end(); stepCtx = null; }
   }
 
@@ -353,55 +341,6 @@ export function mount(ctx) {
     });
   }
 
-  function paintPortStatus() {
-    if (!portInp || !portStEl || !portNoteEl) return;
-    const n = validPortNum(st.port);
-    if (!n) {
-      portInp.classList.add("is-bad");
-      portStEl.className = "s3-ist is-bad";
-      portStEl.textContent = "1～65535";
-      setTip(portStEl, "请输入 1～65535 的整数");
-      portNoteEl.textContent = "";
-      portNoteEl.className = "s3-fld-note";
-      return;
-    }
-    if (st.portBusyMsg) {
-      portInp.classList.add("is-bad");
-      portStEl.className = "s3-ist is-bad";
-      portStEl.innerHTML = icon("warn");
-      portNoteEl.textContent = st.portBusyMsg;
-      portNoteEl.className = "s3-fld-note is-bad";
-      return;
-    }
-    portInp.classList.remove("is-bad");
-    portStEl.className = "s3-ist";
-    portStEl.innerHTML = icon("check");
-    setTip(portStEl, "端口可用");
-    portNoteEl.textContent = "";
-    portNoteEl.className = "s3-fld-note";
-  }
-
-  async function checkPortLive(portNum) {
-    const seq = ++portCheckSeq;
-    try {
-      const res = await ctx.api.get(`/api/ports/${portNum}?proto=tcp`);
-      if (seq !== portCheckSeq || !portInp) return;
-      if (res && res.tcp && res.tcp.free === false) {
-        const owner = res.tcp.owners && res.tcp.owners[0];
-        st.portBusyMsg = owner?.instance
-          ? `端口 ${portNum} 已被「${owner.instance}」占用`
-          : owner?.process
-            ? `端口 ${portNum} 已被 ${owner.process} 占用`
-            : `端口 ${portNum} 已被占用`;
-      } else {
-        st.portBusyMsg = "";
-      }
-      paintPortStatus();
-    } catch (e) {
-      if (isLeft(e)) return;
-    }
-  }
-
   function validateConfigStep() {
     const nameErr = validateServerName(st.name, servers.value);
     if (nameErr) {
@@ -414,8 +353,7 @@ export function mount(ctx) {
     }
     if (!isProxyCore(st.core)) {
       if (!validPortNum(st.port)) {
-        paintPortStatus();
-        if (portInp) { shake(portInp); portInp.focus(); }
+        if (portField) portField.reject();
         return false;
       }
       if (!st.eula) {
@@ -596,40 +534,24 @@ export function mount(ctx) {
       pathNoteEl,
     );
 
-    let portFld = null;
     if (!proxy) {
-      portInp = h("input", {
-        type: "text",
+      portField = createPortField({
+        ctx: stepCtx,
         id: "nw-port",
-        class: "s3-inp",
-        inputmode: "numeric",
         value: st.port,
-        "aria-label": "端口配置",
-        oninput: () => {
-          st.port = portInp.value.trim();
+        busy: st.portBusyMsg,
+        onInput: raw => {
+          st.port = raw;
           st.portTouched = true;
           st.portBusyMsg = "";
-          paintPortStatus();
           syncNav();
         },
-        onblur: () => {
-          const n = validPortNum(st.port);
-          if (n) checkPortLive(n);
-        },
       });
-      portStEl = h("span", { class: "s3-ist" });
-      portNoteEl = h("div", { class: "s3-fld-note" });
-      portFld = h("div", { class: "s3-fld s3-g-port" },
-        h("label", { class: "s3-fld-lb", for: "nw-port", text: "端口配置" }),
-        h("div", { class: "s3-iwrap" }, portInp, portStEl),
-        portNoteEl,
-      );
-      paintPortStatus();
     }
 
     const leftCol = h("div", { class: "s3-col" },
       h("h3", { class: "s3-col-h", text: "服务器配置" }),
-      h("div", { class: "s3-lgrid" + (proxy ? " is-proxy" : "") }, memWrap, pathFld, portFld),
+      h("div", { class: "s3-lgrid" + (proxy ? " is-proxy" : "") }, memWrap, pathFld, portField && portField.el),
     );
 
     // 右栏：游戏规则
@@ -865,10 +787,7 @@ export function mount(ctx) {
         st.portBusyMsg = e.raw || `端口 ${st.port} 已被占用`;
         st.stepId = "config";
         renderStep();
-        if (portInp) {
-          shake(portInp);
-          portInp.focus({ preventScroll: true });
-        }
+        if (portField) portField.reject();
         return;
       }
       toastErr("创建服务器失败", e);
