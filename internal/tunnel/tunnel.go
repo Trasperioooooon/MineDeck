@@ -1843,7 +1843,7 @@ func frpcReason(line string) string {
 	return strings.TrimSpace(s)
 }
 
-// frpcLostServer 这一行是不是说和服务端断着：起来时没连上，或者连上以后断了、正在重连（标准 frpc 的说法）。
+// frpcLostServer 这一行是不是说和服务端断着：起来时没连上，或者连上以后断了、正在重连。只认标准 frpc 的说法，只用在自建 frps 上。
 func frpcLostServer(low string) bool {
 	return strings.Contains(low, "connect to server error") || strings.Contains(low, "login to server failed")
 }
@@ -1883,7 +1883,9 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 		rs.online = true
 		m.mu.Unlock()
 	}
-	if !success && frpcLostServer(low) { // 连上以后又断了的，不能还写着运行中；重新连上时上面会再标回来
+	// 连上以后又断了的，不能还写着运行中；重新连上时上面会再标回来。平台自己改过的 frpc 不这样做：没见过它们重连以后打什么，
+	// 要是不再打「启动成功」，隧道明明好着却会一直显示没连上
+	if t.Provider == "custom" && !success && frpcLostServer(low) {
 		m.mu.Lock()
 		rs.online = false
 		m.mu.Unlock()

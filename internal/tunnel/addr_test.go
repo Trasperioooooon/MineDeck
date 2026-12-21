@@ -464,6 +464,15 @@ func TestLostServerIsNotOnline(t *testing.T) {
 	if m.lastError(tun.ID) == "" {
 		t.Fatal("连着的时候报的错也要留着")
 	}
+	// 平台的 frpc 不照这句改状态：不知道它们重连以后会不会再打一次「启动成功」
+	for _, p := range []string{"openfrp", "natfrp"} {
+		m, tun := newBareTunnel(t, p)
+		rs := &runState{online: true}
+		m.handleLine(tun, rs, "[W] [client/service.go:298] connect to server error: dial tcp: refused")
+		if !rs.online || m.lastError(tun.ID) == "" {
+			t.Fatalf("%s：连着=%v，原因 %q", p, rs.online, m.lastError(tun.ID))
+		}
+	}
 }
 
 // 自建 frps 头一次没连上、frpc 重试以后连上了：上一次的失败原因要清掉，不然卡片一边写着运行中、一边挂着连接失败。
