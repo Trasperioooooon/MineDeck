@@ -383,6 +383,14 @@ button.wd-tag:hover { background: var(--hover); color: var(--text); }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 要人动手的恢复点：原因和要检查的文件夹，路径长，折行、能选中 */
+.wd-pw {
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 
 /* 换地图流程（选候选 / 核对 / 进度） */
 .wd-flow {

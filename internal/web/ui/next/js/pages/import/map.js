@@ -24,6 +24,7 @@ import { toastErr } from "../../kit/toast.js";
 import { createMemGrid } from "../../parts/mem-grid.js";
 import { createModCart } from "../../parts/mod-cart.js";
 import { createNetPanel } from "../../parts/net-panel.js";
+import { mapFileErr } from "../../parts/world-file.js";
 import {
   coreLabel,
   createCorePicker,
@@ -418,6 +419,13 @@ export function mountMap(ctx) {
   // ---- Step 0: 选择地图存档 ----
   async function uploadArchive(file) {
     if (!file || st.uploading || st.scanning) return;
+    const bad = mapFileErr(file, isLocal);
+    if (bad) {
+      st.sourceErr = bad;
+      renderStep0();
+      syncNav();
+      return;
+    }
     if (st.scan) { discardScan(st.scan); st.scan = null; }
     st.pickedSave = null;
     st.uploading = true;
@@ -844,7 +852,7 @@ export function mountMap(ctx) {
     const fileInp = h("input", {
       type: "file",
       class: "k-sr",
-      accept: ".zip,.tar.gz,.tgz,.mcworld",
+      accept: ".zip,.mcworld",
       "aria-label": "选择地图压缩包",
       onchange: () => {
         const f = fileInp.files && fileInp.files[0];

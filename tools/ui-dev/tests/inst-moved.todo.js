@@ -28,55 +28,6 @@ const WI_STUCK = {
 };
 
 module.exports = {
-  // settings-jvm.js refreshPreviewPop：总是传 xmxMb: cur.xmx，未改最大内存时后端把自定义 xmsMb 重算成默认 1024M，与 saveAll 不一致
-  "启动与内存：未改最大内存只改 JVM 参数时，预览与保存都保留原有最小内存": async t => {
-    await t.state({ inst: { name: PACK, xmsMb: 2048 } });
-    const page = await t.open(instUrl(PACK, "settings/jvm"));
-    await page.waitForSelector(".st-jv .st-jr");
-
-    await page.click('.st-jr:has-text("-XX:+UseG1GC") .st-jx');
-    await t.until(async () => (await page.locator(".st-jr").count()) === 0, "删除原参数");
-    await page.fill(".st-jadd input", "-XX:+UseZGC");
-    await page.press(".st-jadd input", "Enter");
-
-    await page.click('.st-hb[data-act="preview"]');
-    await page.waitForSelector(".st-pvp .st-pvt .st-a");
-    const pvBefore = await page.textContent(".st-pvp .st-pvt");
-    t.ok(pvBefore.includes("-XX:+UseZGC") && pvBefore.includes("-Xms2048M") && !pvBefore.includes("-Xms1024M"),
-      "未改最大内存时预览应保留原有 -Xms2048M：" + pvBefore);
-    await page.keyboard.press("Escape");
-
-    await page.click(".st-jv .k-sbar-save");
-    await t.until(async () => !(await page.locator(".st-jv .k-sbar").evaluate(el => el.classList.contains("is-dirty"))), "保存完成");
-    await page.click('.st-hb[data-act="preview"]');
-    await page.waitForSelector(".st-pvp .st-pvt .st-a");
-    const pvAfter = await page.textContent(".st-pvp .st-pvt");
-    t.eq(pvAfter, pvBefore, "保存后预览与保存前一致");
-  },
-
-  // settings-jvm.js refreshPreviewPop：忽略 /settings/preview 返回的 note 字段，预览浮层看不到非官方 log4j 配置「等于没防」警告
-  "启动与内存：同名非官方 log4j 配置在预览浮层里也写出等于没防及处理办法": async t => {
-    const FIX = ["-Dlog4j2.formatMsgNoLookups=true", "-Dlog4j.configurationFile=log4j2_112-116.xml"];
-    await t.state({
-      legacy: {
-        name: PACK, mc: "1.16.5",
-        extraJvm: ["-Dlog4j2.formatMsgNoLookups=true"],
-        forceFlags: FIX, customLog4jXml: "log4j2_112-116.xml",
-      },
-    });
-    const page = await t.open(instUrl(PACK, "settings/jvm"));
-    await page.waitForSelector(".st-jv .st-jr");
-    await page.fill(".st-jadd input", "-XX:+UseG1GC");
-    await page.press(".st-jadd input", "Enter");
-
-    await page.click('.st-hb[data-act="preview"]');
-    await page.waitForSelector(".st-pvp .st-pvt .st-a");
-    const cmdText = await page.textContent(".st-pvp .st-pvt");
-    const popText = await page.textContent(".st-pvp");
-    t.ok(cmdText.includes("-Dlog4j2.formatMsgNoLookups=true") && !cmdText.includes("-Dlog4j.configurationFile=log4j2_112-116.xml"), "预览命令行不强加引用：" + cmdText);
-    t.ok(popText.includes("等于没防") && popText.includes("log4j2_112-116.xml"), "预览浮层应展示后端返回的等于没防提示：" + popText);
-  },
-
   // tasks.js keyedList / draftIds / dirtyCount：仅按 whatKey 编号配对，删掉不同文件夹两条相同任务中的一条会误把另一条标未保存且计 2 项
   "定时任务：不同文件夹已有两条相同任务时删一条只算一项、另一条不标未保存、保存只删那一条": async t => {
     await t.startMock();
@@ -147,77 +98,6 @@ module.exports = {
     await page.press("#menus .tk-nf-in", "Enter");
     t.eq(await page.locator("#menus .k-menu:not(.is-leave) .tk-nf-in").count(), 1, "超过 32 字时不应关闭菜单输入框");
     t.ok(await page.locator("#menus .k-menu:not(.is-leave) .tk-nf").evaluate(el => el.classList.contains("is-bad")), "超过 32 字标红");
-  },
-
-  // world-map.js renderHome：完全未渲染 pt.stuck 文件夹列表（本机看不到要人工检查的路径，局域网看不到「在这台电脑上查看」）
-  "地图：换地图卡住时列出要检查的文件夹，局域网只显示在这台电脑上查看不露本机路径": async t => {
-    await t.state({ local: true, world: { reset: true, inst: { [PACK]: WI_STUCK } } });
-    const pLoc = await t.open(instUrl(PACK, "world/map"));
-    await pLoc.waitForSelector(".wd-dz.is-hold");
-    const locTxt = await pLoc.textContent(".wd-map");
-    t.ok(locTxt.includes("D:\\MineDeck\\servers\\create-pack\\world") && locTxt.includes("w9aa10001\\old\\world"),
-      "本机卡住时应列出需要检查的文件夹路径：" + locTxt);
-
-    await t.state({ local: false, world: { reset: true, inst: { [PACK]: WI_STUCK } } });
-    const pLan = await t.open(instUrl(PACK, "world/map"));
-    await pLan.waitForSelector(".wd-dz.is-hold");
-    const lanTxt = await pLan.textContent(".wd-map");
-    t.ok(lanTxt.includes("在这台电脑上查看") && !lanTxt.includes("D:\\MineDeck"),
-      "局域网卡住时不露本机路径并提示在这台电脑上查看：" + lanTxt);
-  },
-
-  // world-map.js fmtDate / renderHome：unreadable 恢复点把 0001-01-01 零值时间画成 1-01-01 并硬拼「导入 · 」，且未展示 error 与 stuck 路径
-  "地图：读不出来的恢复点不硬拼零值时间和空来源，且直接写出错误原因和文件夹路径": async t => {
-    const BAD = "D:\\MineDeck\\servers\\create-pack\\.minedeck\\world-import\\w0bad0001";
-    await t.state({
-      local: true,
-      world: {
-        reset: true,
-        inst: {
-          [PACK]: {
-            busy: "换地图的记录读不出来，已暂停启动",
-            points: [{
-              id: "w0bad0001", state: "unreadable", created: "0001-01-01T00:00:00Z",
-              source: "", candidate: "", levelName: "", hasOld: false, oldBytes: 5e8, keptBytes: 0,
-              error: "unexpected end of JSON input", stuck: [BAD],
-            }],
-          },
-        },
-      },
-    });
-    const page = await t.open(instUrl(PACK, "world/map"));
-    await page.waitForSelector('.wd-pt[data-pt-id="w0bad0001"]');
-    const rowTxt = await page.textContent('.wd-pt[data-pt-id="w0bad0001"]');
-    t.ok(!/\b0*1-01-01\b/.test(rowTxt) && !rowTxt.includes("导入 ·"), "读不出来的记录不应硬拼零值日期和「导入 ·」：" + rowTxt);
-    t.ok(rowTxt.includes("unexpected end of JSON input") && rowTxt.includes(BAD),
-      "读不出来的记录应展示错误原因与文件夹路径：" + rowTxt);
-  },
-
-  // world-map.js handleScanResult / renderPick：damaged-world 顶层 issues 为空、原因在 candidates[0].issues 里，页面完全未渲染 c.issues
-  "地图导入：像世界但一张都不能用（只有 level.dat_old）时，页面展示候选里的具体原因和修复办法": async t => {
-    await t.state({ world: { reset: true } });
-    const page = await t.open(instUrl(PACK, "world/map"));
-    await page.waitForSelector(".wd-home");
-    await page.fill(".wd-prow input", "D:\\Maps\\damaged-world");
-    await page.click('.wd-prow button[aria-label="检测地图路径"]');
-    await t.until(async () => (await page.locator(".wd-cand, .wd-dz.is-bad").count()) > 0, "扫描结束");
-    const body = await page.textContent(".wd-map");
-    t.ok(body.includes("level.dat_old") && body.includes("改名成 level.dat"),
-      "应把候选里的具体原因和解决办法展示给用户：" + body);
-  },
-
-  // world-map.js uploadZip：未在前端按扩展名预拦 .rar，直接把整个文件发往 POST /api/world/upload
-  "地图导入：选择 RAR 压缩包在上传前就地拦下，不发 /api/world/upload": async t => {
-    await t.state({ world: { reset: true } });
-    const page = await t.open(instUrl(PACK, "world/map"));
-    await page.waitForSelector(".wd-home");
-    const uploads = [];
-    page.on("request", r => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/world/upload") uploads.push(r.url()); });
-
-    await page.setInputFiles('.wd-dz input[type="file"]', { name: "map.rar", mimeType: "application/octet-stream", buffer: Buffer.from("Rar!") });
-    await page.waitForTimeout(300);
-    t.eq(uploads.length, 0, "RAR 应在上传前拦下，不应发 /api/world/upload");
-    t.ok((await page.textContent(".wd-dz")).includes("RAR"), "就地说明不支持 RAR");
   },
 
   // settings-common.js load / makeGameruleControl：世界未生成时未回退到 server.properties（直接用目录默认值），且运行中切换后存档未落盘时切页会还原成旧值
