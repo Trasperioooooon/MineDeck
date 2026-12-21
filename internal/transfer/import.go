@@ -418,7 +418,7 @@ func carriedWorldFrom(t *tasks.Task, wf *inst.WorldFrom, dir string) *inst.World
 }
 
 // downloadCore 瘦身模式：按 manifest 走创建流水线的同一条路把核心拉下来（含源切换与校验）。
-// 返回启动方式和（Fabric 特有）定下来的加载器版本。
+// 返回启动方式和定下来的加载器版本（Fabric 清单里没写时选的那个、Forge 补全了分支后缀的那个；别的核心是空串，用清单里的）。
 func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPath string) (launch, build string, err error) {
 	t.StartStep(2)
 	core, mc := mf.Core.Core, mf.Core.MC
@@ -469,6 +469,7 @@ func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPat
 		return "jar:" + art.FileName, loader, nil
 
 	case mcsrc.CoreForge:
+		build = mcsrc.ForgeFullBuild(ctx, mc, build) // 清单里的可能不带分支后缀（原服务器是接管来的）
 		art := mcsrc.ForgeInstallerArtifact(ctx, mc, build)
 		if err := inst.FetchArtifact(ctx, t, art, "forge", dir, art.FileName); err != nil {
 			return "", "", err
@@ -486,7 +487,8 @@ func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPat
 				return "", "", err
 			}
 		}
-		return installCore(ctx, t, javaPath, dir, fmt.Sprintf("forge-%s-%s-installer.jar", mc, build), core, mc)
+		target, _, err := installCore(ctx, t, javaPath, dir, art.FileName, core, mc)
+		return target, build, err
 
 	case mcsrc.CoreNeoForge:
 		_, paths, err := mcsrc.NeoBuilds(ctx, mc)

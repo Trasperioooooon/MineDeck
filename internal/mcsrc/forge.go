@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -19,15 +20,73 @@ const (
 	forgePromosURL     = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"
 )
 
+// forgeBuild 镜像构建列表里的一条。老版本（1.7.2 到 1.12.2）的一部分构建，官方的号后面还带一段分支后缀
+// （1.7.10-10.13.4.1614-1.7.10），镜像把它单独放在 Branch 里，没有的是空串或 null。
 type forgeBuild struct {
 	Build     int64  `json:"build"`
 	Version   string `json:"version"`
+	Branch    string `json:"branch"`
 	McVersion string `json:"mcversion"`
 	Files     []struct {
 		Format   string `json:"format"`
 		Category string `json:"category"`
 		Hash     string `json:"hash"`
 	} `json:"files"`
+}
+
+// id 官方写法的构建号，和官方 maven-metadata.xml 里去掉「<mc>-」以后的一样：有分支的带上后缀（10.13.4.1614-1.7.10）。
+// 分支照镜像给的原样用，它不总等于 Minecraft 版本（1.7.10 有 new、1710ls，1.10 是 1.10.0）。
+func (b forgeBuild) id() string {
+	if b.Version == "" || b.Branch == "" {
+		return b.Version
+	}
+	return b.Version + "-" + b.Branch
+}
+
+// ForgeBuildNumber Forge 构建号里数字的那一段，不带分支后缀（10.13.4.1614-1.7.10 → 10.13.4.1614）。
+// 官方的推荐表、整合包清单、别的启动器写的都是这一段。同一个 Minecraft 版本里它不会重复（2026-12-22 拿官方全部 5133 个版本核过）。
+func ForgeBuildNumber(build string) string {
+	n, _, _ := strings.Cut(build, "-")
+	return n
+}
+
+// reForgeBranched 哪些 Minecraft 版本的 Forge 构建号可能带分支后缀。1.12.2 以后官方没有再出过带后缀的（2026-12-22 核过）。
+var reForgeBranched = regexp.MustCompile(`^1\.(?:7|8|9|10|11|12)(?:\.|$)`)
+
+// ForgeFullBuild 把不带分支后缀的 Forge 构建号补成官方的写法（1.7.10 的 10.13.4.1614 → 10.13.4.1614-1.7.10）。
+// 整合包清单、接管来的服务器、以前的交接包、AI 助手给的通常不带。已经带着的、不会有后缀的版本、本来就没有后缀的原样返回；
+// 查不到（没联网、列表里没有）也原样返回，不报错。
+func ForgeFullBuild(ctx context.Context, mc, build string) string {
+	if build == "" || strings.Contains(build, "-") || !reForgeBranched.MatchString(mc) {
+		return build
+	}
+	full, _ := resolveForgeBuild(ctx, mc, build)
+	return full
+}
+
+// resolveForgeBuild 认构建号 build（带不带后缀都行）是哪个构建，返回官方写法的号和镜像列表里的那一条（校验值在里面）。
+// 镜像列表里没有时，不带后缀的再到官方 maven-metadata.xml 里找；都找不到就原样返回，那一条是空的。
+func resolveForgeBuild(ctx context.Context, mc, build string) (string, forgeBuild) {
+	if build == "" {
+		return build, forgeBuild{}
+	}
+	if builds, err := forgeBuildList(ctx, mc); err == nil {
+		for _, b := range builds {
+			if b.id() == build || b.Version == build {
+				return b.id(), b
+			}
+		}
+	}
+	if !strings.Contains(build, "-") && reForgeBranched.MatchString(mc) {
+		if vers, err := forgeMavenVersions(ctx, mc); err == nil {
+			for _, v := range vers {
+				if ForgeBuildNumber(v) == build {
+					return v, forgeBuild{}
+				}
+			}
+		}
+	}
+	return build, forgeBuild{}
 }
 
 // forgePromos 获取官方推荐/最新版本映射（best-effort，失败返回空表）。
@@ -66,15 +125,19 @@ func ForgeMCVersions(ctx context.Context) ([]string, error) {
 	return orderAndFloor(ctx, ids)
 }
 
-// ForgeBuilds 列出某 MC 版本的全部 Forge 构建（新在前）。
+// ForgeBuilds 列出某 MC 版本的全部 Forge 构建（新在前）。构建号是官方的写法，有分支后缀的带着，镜像和官方两条路给出的一样；
+// 推荐表里写的不带后缀，按数字的那一段比。
 func ForgeBuilds(ctx context.Context, mc string) ([]BuildInfo, error) {
-	recommended := forgePromos(ctx)[mc+"-recommended"]
+	recommended := ForgeBuildNumber(forgePromos(ctx)[mc+"-recommended"])
+	info := func(id string) BuildInfo {
+		return BuildInfo{ID: id, Recommended: recommended != "" && ForgeBuildNumber(id) == recommended}
+	}
 	builds, err := forgeBuildList(ctx, mc)
 	if err == nil && len(builds) > 0 {
 		sort.Slice(builds, func(a, b int) bool { return builds[a].Build > builds[b].Build })
 		out := make([]BuildInfo, 0, len(builds))
 		for _, b := range builds {
-			out = append(out, BuildInfo{ID: b.Version, Recommended: b.Version == recommended})
+			out = append(out, info(b.id()))
 		}
 		return out, nil
 	}
@@ -90,7 +153,7 @@ func ForgeBuilds(ctx context.Context, mc string) ([]BuildInfo, error) {
 	sort.SliceStable(vers, func(a, b int) bool { return forgeBuildNewer(vers[a], vers[b]) })
 	out := make([]BuildInfo, 0, len(vers))
 	for _, v := range vers {
-		out = append(out, BuildInfo{ID: v, Recommended: v == recommended})
+		out = append(out, info(v))
 	}
 	return out, nil
 }
@@ -199,29 +262,27 @@ func forgeMavenVersions(ctx context.Context, mc string) ([]string, error) {
 	return out, nil
 }
 
-// ForgeInstallerArtifact 解析 Forge 安装器下载信息（含 SHA-1，如镜像列表可用）。
+// ForgeInstallerArtifact 解析 Forge 安装器下载信息（含 SHA-1，如镜像列表可用）。ver 带不带分支后缀都行，下载地址一律按官方的写法；
+// 存下来的文件名照传进来的 ver 拼，调用方自己拼的那几份（inst 的 installerFile）才对得上。
 func ForgeInstallerArtifact(ctx context.Context, mc, ver string) Artifact {
+	full, hit := resolveForgeBuild(ctx, mc, ver)
 	sha1 := ""
-	if builds, err := forgeBuildList(ctx, mc); err == nil {
-		for _, b := range builds {
-			if b.Version != ver {
-				continue
-			}
-			for _, f := range b.Files {
-				if f.Category == "installer" && f.Format == "jar" {
-					sha1 = f.Hash
-				}
-			}
+	for _, f := range hit.Files {
+		if f.Category == "installer" && f.Format == "jar" {
+			sha1 = f.Hash
 		}
 	}
-	fname := fmt.Sprintf("forge-%s-%s-installer.jar", mc, ver)
-	official := fmt.Sprintf("%s/%s-%s/%s", forgeMavenOfficial, mc, ver, fname)
+	official := fmt.Sprintf("%s/%s-%s/forge-%s-%s-installer.jar", forgeMavenOfficial, mc, full, mc, full)
+	number, branch, _ := strings.Cut(full, "-")
 	mirror := fmt.Sprintf("%s/download?mcversion=%s&version=%s&category=installer&format=jar",
-		forgeBMCL, url.QueryEscape(mc), url.QueryEscape(ver))
+		forgeBMCL, url.QueryEscape(mc), url.QueryEscape(number))
+	if branch != "" { // 带分支的构建不写这一项，镜像回 404
+		mirror += "&branch=" + url.QueryEscape(branch)
+	}
 	return Artifact{
 		URLs:     Order2(mirror, official),
 		SHA1:     sha1,
-		FileName: fname,
+		FileName: fmt.Sprintf("forge-%s-%s-installer.jar", mc, ver),
 		MinSize:  512 * 1024,
 	}
 }
