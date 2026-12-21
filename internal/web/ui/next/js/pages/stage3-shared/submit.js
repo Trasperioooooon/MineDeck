@@ -4,6 +4,7 @@
 
 import { api, isLeft } from "../../core/api.js";
 import { toastErr } from "../../kit/toast.js";
+import { nounOfCore } from "./core-picker.js";
 import { saveModCartHandoff } from "./handoff.js";
 
 /**
@@ -32,6 +33,20 @@ export async function submitTask(ctx, { send, record, failTitle, onLeftFail = nu
     }
     throw e;
   }
+}
+
+/**
+ * 向导里换了核心大类：草稿清单和新选的对不上才清，合得上的留着（向导开头默认是插件核心，AI 可能刚按模组核心放好清单、
+ * 再引导人来这里建服）。noun 是新选的大类（「插件」「模组」），原版没有这一步，给空。
+ * 没记下挑的时候是什么核心的，按 Modrinth 的类型看；有从电脑添加的文件时照旧清掉。清单读不出来就不动它。
+ */
+export async function clearUnfitDraft(pageApi, noun) {
+  const cart = await pageApi.get("/api/modcart");
+  const items = cart?.items || [], local = cart?.local || [];
+  if (!items.length && !local.length) return;
+  const nounOf = it => (it.pickedCore ? nounOfCore(it.pickedCore) : it.kind === "plugin" ? "插件" : "模组");
+  if (noun && !local.length && items.every(it => nounOf(it) === noun)) return;
+  await pageApi.post("/api/modcart/clear", {});
 }
 
 /**

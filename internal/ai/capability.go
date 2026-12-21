@@ -30,10 +30,12 @@ func (c Current) scope() string {
 
 // NoteUnsupported 正式会话收到明确拒绝时，也让之后创建的会话使用建议模式。
 func (s *Service) NoteUnsupported(target Current) error {
-	return s.saveCapability(target, ToolsNone, nil, nil)
+	return s.saveCapability(target, ToolsNone, false, nil, nil)
 }
 
-func (s *Service) saveCapability(target Current, capability ToolCapability, eager, fallback *bool) error {
+// saveCapability 存下 target 这份配置的结论；配置已经换过的不存。
+// tested 表示结论来自「测试连接」带着工具测通的那次（capability 是 ToolsUnknown 时才看它）。
+func (s *Service) saveCapability(target Current, capability ToolCapability, tested bool, eager, fallback *bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.st
@@ -42,6 +44,10 @@ func (s *Service) saveCapability(target Current, capability ToolCapability, eage
 	}
 	if capability.known() {
 		next.ToolCapability, next.ToolScope = capability, target.scope()
+	} else if tested && next.ToolCapability == ToolsNone {
+		// 这次带着工具测通了、只是模型没去调用：说不准能不能用，但「不支持」肯定不对了。
+		// 不清掉的话，聊天时偶然被拒过一次的，点「测试连接」也恢复不了，新会话一直只能给建议
+		next.ToolCapability, next.ToolScope = ToolsUnknown, ""
 	} else if eager == nil {
 		return nil
 	}
@@ -69,7 +75,7 @@ func ToolsUnsupported(err error) bool {
 		return false
 	}
 	msg := e.lowerText()
-	if reasoningField.MatchString(msg) || containsAny(msg, contextWords) || containsAny(msg, []string{"eager_input_streaming", "tools[", "tools.0", "tool_choice"}) {
+	if reasoningField.MatchString(msg) || containsAny(msg, contextWords) || containsAny(msg, []string{"eager_input_streaming", "tools[", "tools.0", "tool_choice", "parallel_tool_calls"}) {
 		return false
 	}
 	return unsupportedTools.MatchString(strings.NewReplacer("'", "", `"`, "", "`", "", "_", " ").Replace(msg))

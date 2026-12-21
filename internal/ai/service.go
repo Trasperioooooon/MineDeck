@@ -784,7 +784,8 @@ func (s *Service) setProvider(pt ProviderPatch, saved *Settings) (err error) {
 // 现在 Key 要变时先清掉旧 Key，再写设置，最后存新 Key；退回时先写回旧设置，写回成功了才放回旧 Key。
 // 哪一步失败、退回时又失败，最坏也只是「某个地址 + 没有 Key」（要重填），不会是「新地址 + 旧 Key」。
 func (s *Service) commitLocked(st Settings, newKey *string) error {
-	if st.target().scope() != s.st.target().scope() {
+	// 换了 Key（可能是另一档套餐）、改了思考回传或鉴权方式，原来测的结论也不作数：第二轮失败时提示的就是去改「思考回传」
+	if st.target().scope() != s.st.target().scope() || newKey != nil || st.Echo != s.st.Echo || st.Auth != s.st.Auth {
 		st.ToolCapability, st.ToolScope = ToolsUnknown, ""
 		st.toolRevision++
 	}
@@ -1248,7 +1249,7 @@ func (s *Service) Test(ctx context.Context) (*TestResult, error) {
 			tr.Hint = "Key 和地址对不上：按量付费和套餐的 Key 不能混用"
 		}
 		if ctx.Err() == nil && tr.ToolCapability.known() {
-			if err := s.saveCapability(st.target(), tr.ToolCapability, nil, nil); err != nil {
+			if err := s.saveCapability(st.target(), tr.ToolCapability, false, nil, nil); err != nil {
 				return nil, err
 			}
 		}
@@ -1273,7 +1274,7 @@ func (s *Service) Test(ctx context.Context) (*TestResult, error) {
 			saveEager, saveFallback = &eager, &fb
 		}
 	}
-	if err := s.saveCapability(st.target(), out.ToolCapability, saveEager, saveFallback); err != nil {
+	if err := s.saveCapability(st.target(), out.ToolCapability, true, saveEager, saveFallback); err != nil {
 		return nil, err
 	}
 	out.Cost = s.estimate(st, res.result)

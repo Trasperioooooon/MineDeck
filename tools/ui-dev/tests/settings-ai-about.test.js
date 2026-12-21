@@ -33,9 +33,17 @@ module.exports = {
     await page.fill('input[data-in="model"]', "新模型");
     await page.click(".sai .k-sbar-save");
     await t.until(() => page.locator(".sai .k-sbar:not(.is-dirty)").isVisible(), "新模型已保存");
-    await pending.fulfill({ json: { ok: true, data: { ok: true, toolCapability: "none" } } });
-    await t.until(() => page.locator(".sai-tr .sai-tf").isHidden(), "旧请求已结束");
-    t.eq(await page.locator(".sai-tr").innerText(), "", "不能显示旧模型的能力");
+    // 旧的那次还没回来，新配置就能测
+    const old = pending;
+    pending = null;
+    await t.until(() => page.locator('[data-sai="test"]:not([aria-disabled="true"]):not(:disabled)').isVisible(), "旧测试没回来也能测新模型");
+    await page.click('[data-sai="test"]');
+    await t.until(() => !!pending, "新模型的测试已经发出");
+    await old.fulfill({ json: { ok: true, data: { ok: true, toolCapability: "none" } } });
+    await page.waitForTimeout(200);
+    t.eq((await page.locator(".sai-tr").innerText()).trim(), "测试中…", "旧结论回来不显示，也不结束新的这次");
+    await pending.fulfill({ json: { ok: true, data: { ok: true, toolCapability: "multi", tools: "yes" } } });
+    await t.until(async () => (await page.locator(".sai-tr").innerText()).includes("支持连续调用工具"), "显示新模型的结论");
   },
 
   "Linux：AI Key 的说法写数据目录里的 secret.key，不出现 Windows（Windows 照旧说换 Windows 用户）": async t => {

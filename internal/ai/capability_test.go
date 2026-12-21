@@ -63,6 +63,9 @@ func TestCapabilityInvalidation(t *testing.T) {
 		{"协议", ProviderPatch{Protocol: (*Protocol)(strp("anthropic"))}},
 		{"模型", ProviderPatch{Model: strp("n")}},
 		{"停用", ProviderPatch{Preset: strp("")}},
+		{"思考回传", ProviderPatch{Echo: strp("on")}},
+		{"鉴权方式", ProviderPatch{Auth: strp("bearer")}},
+		{"换 Key", ProviderPatch{Key: strp("另一把")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := Options{Dir: t.TempDir(), HTTP: (&noDial{}).client(), Keys: &memKeys{m: map[string]string{}}}
@@ -75,7 +78,7 @@ func TestCapabilityInvalidation(t *testing.T) {
 			if err := s.NoteUnsupported(target); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.SetProvider(ProviderPatch{Echo: strp("off")}); err != nil || s.Current().ToolCapability != ToolsNone {
+			if err := s.SetProvider(ProviderPatch{Effort: strp("low")}); err != nil || s.Current().ToolCapability != ToolsNone {
 				t.Fatalf("无关设置不应清除结论：%v", err)
 			}
 			if err := s.SetProvider(tc.edit); err != nil {
@@ -94,13 +97,40 @@ func TestCapabilityInvalidation(t *testing.T) {
 	}
 }
 
+// 聊天时偶然被拒过一次（中转临时没有能用工具的上游）记成了不支持：点「测试连接」带着工具测通了，
+// 哪怕模型没去调用，也不再按不支持算；测出过能用的，这样一次不改结论。
+func TestProbeClearsStaleUnsupported(t *testing.T) {
+	for before, want := range map[ToolCapability]ToolCapability{ToolsNone: ToolsUnknown, ToolsMulti: ToolsMulti, ToolsSingle: ToolsSingle} {
+		t.Run(string(before), func(t *testing.T) {
+			f := newFake(t, func(_ int, _ recorded, w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"好的\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			})
+			opts := Options{Dir: t.TempDir(), HTTP: f.srv.Client(), Keys: &memKeys{m: map[string]string{}}}
+			s := NewService(opts)
+			if err := s.SetProvider(ProviderPatch{Preset: strp(CustomID), BaseURL: strp(f.srv.URL), Model: strp("m"), Key: strp("k")}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.saveCapability(s.Current(), before, false, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if r, err := s.Test(t.Context()); err != nil || !r.OK || r.Tools != "unknown" {
+				t.Fatalf("应测通、工具能力未确认：%+v %v", r, err)
+			}
+			if got := NewService(opts).Current().ToolCapability; got != want {
+				t.Fatalf("原来是 %q，测通以后应是 %q，得到 %q", before, want, got)
+			}
+		})
+	}
+}
+
 func TestExplicitToolsUnsupported(t *testing.T) {
 	for _, msg := range []string{"does not support tools", "Tools are not supported", "unsupported parameter: 'tools'", "模型不支持工具调用", "function calling is not supported"} {
 		if !ToolsUnsupported(fmt.Errorf("服务商：%w", &APIError{Status: 400, Message: msg})) {
 			t.Errorf("应识别：%s", msg)
 		}
 	}
-	for _, msg := range []string{"invalid tools schema", "unsupported parameter: tools[0].name", "tool_calls must be followed by tool messages", "tool_choice is not supported", "too many tools", "reasoning_content is required for tool calls"} {
+	for _, msg := range []string{"invalid tools schema", "unsupported parameter: tools[0].name", "tool_calls must be followed by tool messages", "tool_choice is not supported", "parallel_tool_calls is not supported", "too many tools", "reasoning_content is required for tool calls"} {
 		if ToolsUnsupported(&APIError{Status: 400, Message: msg}) {
 			t.Errorf("不应降档：%s", msg)
 		}

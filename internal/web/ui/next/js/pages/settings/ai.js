@@ -1093,6 +1093,7 @@ export function mount(ctx) {
     if (st.rev !== (pv.rev || "") || st.keySet !== !!v.keySet) {
       providerSeq++;
       st.testResult = null;
+      st.testing = false; // 还没回来的那次测的是旧配置：不等它，新配置马上能测
     }
     st.rev = pv.rev || "";
     st.toolCapability = pv.toolCapability || "";
@@ -1209,6 +1210,7 @@ export function mount(ctx) {
       const data = await ctx.api.put("/api/ai/provider", body);
       if (!alive) return true;
       st.testResult = null;
+      if (typedKey) { providerSeq++; st.testing = false; } // 只换了 Key 时版本号不变，在途的那次测的是旧 Key
       if (typedKey || !data.keySet) st.modelsCache.clear(); // 换了 Key、清了 Key：以前那个 Key 拉到的不算了
       const now = { ...st.cur };
       ingestSettings(data, { resetDraft: true });
@@ -1481,8 +1483,10 @@ export function mount(ctx) {
       } catch (e) {
         if (!isLeft(e) && seq === providerSeq) st.testResult = { ok: false, error: (e && e.message) || "连接测试失败" };
       } finally {
-        st.testing = false;
-        if (alive) paintTest();
+        if (seq === providerSeq) {
+          st.testing = false;
+          if (alive) paintTest();
+        }
       }
     });
   });
