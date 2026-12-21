@@ -338,4 +338,44 @@ module.exports = {
     await elsewhere(t, path, { removeZones: ["mine"] });
     await t.until(async () => (await rows()) === "base,late", "轮询以后别处删的那条从页面上拿掉", 6000);
   },
+
+  "AI 伙伴：正在框里打字时别处删了禁挖区域，先不重画；手离开以后跟着拿掉，不会一直挂着": async t => {
+    const path = `/api/instances/${encodeURIComponent(PACK)}/companion/settings`;
+    const zone = name => ({ name, dim: "minecraft:overworld", min: [0, 0, 0], max: [5, 5, 5] });
+    const mods = Object.fromEntries(["minedeck_companion", "playerengine", "architectury"].map(id => [id, { state: "ok", version: "1.0.0", files: [{ file: id + ".jar", version: "1.0.0", keep: true }] }]));
+    await t.state({ stage4: { active: true }, cp: { reset: true, inst: { [PACK]: { mods, settings: { enabled: true, exists: true, zones: ["farm", "home"].map(zone) } } } } });
+    const page = await t.open(instUrl(PACK, "ext/companion"));
+    await page.click('.ex-cpn .ex-top .k-seg-opt[data-value="set"]');
+    await page.waitForSelector('.ex-zr[data-zone="farm"]');
+    const rows = () => page.$$eval(".ex-zr", els => els.map(e => e.dataset.zone).join());
+    const box = page.locator('.ex-cpn .ex-pane input:not([type="checkbox"]), .ex-cpn input[type="text"]').first();
+    await box.focus();
+    await box.pressSequentially("zom");
+    await elsewhere(t, path, { removeZones: ["farm"] });
+    const polled = () => page.waitForResponse(r => r.request().method() === "GET" && r.url().endsWith("/companion"));
+    await polled();
+    await page.waitForTimeout(100);
+    t.eq([await rows(), await box.inputValue()], ["farm,home", "zom"], "打字的时候不重画，打了一半的字还在");
+    await page.evaluate(() => document.activeElement.blur());
+    await t.until(async () => (await rows()) === "home", "手离开以后，别处删的那条拿掉", 5000);
+  },
+
+  "游戏内 AI：拨总开关时后端回的是最新设置，别处刚收回的授权跟着关上；有没存的改动时不动它": async t => {
+    const path = `/api/instances/${encodeURIComponent(SURV)}/gameai`;
+    await t.state({ stage4: { active: true }, gc: { reset: true, inst: { [SURV]: { settings: { enabled: false, allowed: ["Steve", "Alex"] } } } } });
+    const page = await t.open(instUrl(SURV, "ext/gameai"));
+    await page.waitForSelector('.ex-pr[data-name="Steve"]');
+    const on = n => page.getAttribute(`.ex-pr[data-name="${n}"] .k-sw`, "aria-checked");
+    const master = page.getByRole("switch", { name: "游戏内 AI" });
+    await elsewhere(t, path, { removeAllowed: ["Steve"] });
+    await master.click();
+    await t.until(async () => (await on("Steve")) === "false", "别处收回的跟着关上");
+    t.eq([await on("Alex"), await saveOff(page)], ["true", "true"], "没收回的还开着，不算有改动");
+    // 这边改了别名还没存：再拨总开关，填的字不能丢
+    await page.fill('input[aria-label="别名"]', "@小助手");
+    await master.click();
+    await t.until(() => t.mock.state.gc.insts[SURV].settings.enabled === false, "总开关存上了");
+    t.eq(await page.inputValue('input[aria-label="别名"]'), "@小助手", "没存的改动留着");
+    t.ok((await count(page)).includes("1 项修改未保存"), "仍算一项没保存：" + await count(page));
+  },
 };

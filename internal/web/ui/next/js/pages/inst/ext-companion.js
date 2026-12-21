@@ -107,6 +107,7 @@ export function mount(ctx, shell) {
   let base = null;
   let draft = null;
   let writes = 0; // 设置写进去过几次：轮询是在写之前发的，回来的还是旧设置，不能拿它盖
+  let paneStale = false; // 别处改了设置、draft 已经换成新的，但正在框里打字没有重画：等手离开了再画
 
   let root = null;
   let paneEl = null;
@@ -907,6 +908,7 @@ export function mount(ctx, shell) {
   function renderPane() {
     clearScrolls();
     compRefs = null;
+    paneStale = false;
     if (seg === "set") renderSetPane();
     else if (seg === "inst") renderInstPane();
     else renderCompsPane();
@@ -968,8 +970,11 @@ export function mount(ctx, shell) {
     paintTopStatus();
     if (inPlace) {
       if (seg === "comp" && compRefs) patchCompsPane();
-      // 别处改了设置：设置页跟着重画。正在框里打字时不画，免得把光标和没添加的那几个字弄没
-      else if (seg === "set" && JSON.stringify(draft) !== shown && !(paneEl.contains(document.activeElement) && document.activeElement.matches("input, textarea"))) renderPane();
+      else if (seg === "set") {
+        // 别处改了设置：设置页跟着重画。正在框里打字时先不画，免得把光标和没添加的那几个字弄没，下一次轮询再看
+        if (JSON.stringify(draft) !== shown) paneStale = true;
+        if (paneStale && !(paneEl.contains(document.activeElement) && document.activeElement.matches("input, textarea"))) renderPane();
+      }
       return;
     }
     renderPane();

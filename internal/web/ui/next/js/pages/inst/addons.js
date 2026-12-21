@@ -388,7 +388,7 @@ export async function mount(ctx, shell) {
   }
 
   // ---- 待装清单「全部安装」/「一并安装」（A31） ----
-  async function runInstall(summary, includeDraft = false) {
+  async function runInstall(includeDraft = false) {
     if (installing) return;
     const prevFiles = new Set(((addonsData && addonsData.items) || []).map(x => x.file));
     const installBtn = page.querySelector(".mc-install-btn");
@@ -401,6 +401,9 @@ export async function mount(ctx, shell) {
     setBtnBusy("正在安装…");
 
     try {
+      // 刚点的「加入」「移除」还没回来：等落定了按那时的清单装，不然拿旧清单去核对，会被当成别处改过
+      if (modCart) await ctx.wait(modCart.settled());
+      const summary = modCart ? modCart.getSummary() : { items: [], local: [] };
       const expectSet = new Set((summary.items || []).map(x => x.projectId).filter(Boolean));
       const expectLocalSet = new Set((summary.local || []).map(x => x.sha1).filter(Boolean));
       if (includeDraft && addonsData && addonsData.draft) {
@@ -511,11 +514,11 @@ export async function mount(ctx, shell) {
       return;
     }
     draftSlot.hidden = false;
-    const names = [
+    // 「一并安装」把这里的每一项都当成看过的交给后端核对，所以全部列出来，不能只写前几项
+    const preview = [
+      ...(draft.local || []).map(x => `${x.title || x.fileName}（本地文件）`),
       ...(draft.items || []).map(x => x.title || x.projectId),
-      ...(draft.local || []).map(x => x.title || x.fileName),
-    ];
-    const preview = names.slice(0, 3).join("、") + (names.length > 3 ? ` 等 ${names.length} 项` : "");
+    ].join("、");
     const box = h("div", { class: "ad-draft-box" },
       h("div", { class: "ad-draft-top" },
         h("span", { html: icon("warn") }),
@@ -527,7 +530,7 @@ export async function mount(ctx, shell) {
           type: "button",
           class: "k-btn k-btn-sm k-btn-pri",
           text: "一并安装",
-          onclick: () => ctx.run(() => runInstall(modCart ? modCart.getSummary() : { items: [], local: [] }, true)),
+          onclick: () => ctx.run(() => runInstall(true)),
         }),
         h("button", {
           type: "button",
@@ -952,7 +955,7 @@ export async function mount(ctx, shell) {
       installedIds: ((addonsData && addonsData.items) || []).map(x => x.projectId).filter(Boolean),
       browseHeadLeft: seg.el,
       cartHeadExtra: openDirBtn,
-      onInstall: summary => ctx.run(() => runInstall(summary, false)),
+      onInstall: () => ctx.run(() => runInstall()),
     });
 
     // 把已安装专用操作区插进左栏头、把已安装列表插进左栏主体

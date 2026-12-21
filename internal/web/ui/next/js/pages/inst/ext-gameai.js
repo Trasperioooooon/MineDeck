@@ -804,13 +804,23 @@ export function mount(ctx, shell) {
     }).promise);
     if (res !== "ok") return;
     try {
-      view = await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/gameai/whitelist`, { players: [...picked] });
+      adoptView(await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/gameai/whitelist`, { players: [...picked] }));
       toast("已开启白名单");
       renderPane();
     } catch (e) {
       if (isLeft(e)) throw e;
       toastErr("开启白名单失败", e);
     }
+  }
+
+  // 拨总开关、开白名单，后端回的也是整份最新的设置：这一页没有没存的改动就跟着换成新的，别处刚改的、刚收回的授权不再显示旧的
+  function adoptView(v) {
+    const clean = !savebar || savebar.dirty() === 0;
+    view = v;
+    if (!clean) return;
+    base = makeDraftFromSettings(view.settings);
+    draft = structuredClone(base);
+    extraPlayers = [];
   }
 
   function checkBeforeSave() {
@@ -899,7 +909,9 @@ export function mount(ctx, shell) {
       tip: `玩家在聊天中使用「${view.settings.prefix || "@AI"} 问题」提问；关闭后不监听聊天。`,
       onChange: on => ctx.run(async () => {
         try {
-          view = await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/gameai`, { enabled: on });
+          const shown = JSON.stringify(draft);
+          adoptView(await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/gameai`, { enabled: on }));
+          if (JSON.stringify(draft) !== shown) renderPane();
           applyOffOverlay();
         } catch (e) {
           masterSw.setChecked(!on, { silent: true });

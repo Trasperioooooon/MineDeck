@@ -125,9 +125,11 @@ module.exports = {
     await page.click("#imp-eula .k-sw");
     await page.click("#wnav .wbtn-next");
     await page.waitForSelector(".s3-link");
+    const asked = page.waitForResponse(r => r.url().includes("/import-pending"));
     await page.click("#wnav .wbtn-next");
     await page.waitForFunction(() => location.hash.startsWith("#/task/task-mp-"));
     t.eq(t.mock.state.stage3.lastModpackCreate.port, 25568, "导入整合包请求应带上默认端口 25568");
+    await asked; // 任务页还要问一次有没有没装上的文件；不等它就重置服务器列表，它会拿到 404
 
     // 2) 返回修改：填回来的端口不被 /api/ports/suggest 盖掉
     await t.state({
@@ -544,9 +546,11 @@ module.exports = {
     t.eq(await page.getAttribute(".s3-wt-wl .k-sw", "aria-checked"), "false", "导入整合包白名单默认应关闭");
     t.ok((await page.getAttribute(".s3-wt-wl .k-sw", "data-tip") || "").includes("任意玩家均可加入"), "白名单开关应提示关闭时任意玩家可加入");
     await page.click(".s3-wt-wl .k-sw");
+    const asked = page.waitForResponse(r => r.url().includes("/import-pending"));
     await page.click("#wnav .wbtn-next");
     await page.waitForFunction(() => location.hash.startsWith("#/task/task-mp-"));
     t.eq(t.mock.state.stage3.lastModpackCreate.whitelist, true, "导入整合包开启白名单应提交 whitelist: true");
+    await asked; // 同上：任务页问完没装上的文件再重置
 
     // 2) 接管：无效文件夹扫描就地提示、不出候选区
     t.allowErrors = true;
@@ -1860,5 +1864,92 @@ module.exports = {
     await t.until(() => t.mock.state.lastCreate?.name === "切走的地图服", "后端照样收到建服请求");
     await p2.waitForTimeout(200);
     t.eq(t.mock.state.world.discards.length, before, "正在用的那次地图检测不能清");
+  },
+
+  "新建向导：刚进选插件这一步、清单还没读回来就点「加入」，晚到的旧清单不盖掉刚加的；没读回来就走的，不带没看过的": async t => {
+    await t.state({ instReset: true, modCart: { reset: true }, taskStage: 4 });
+    const page = await t.open("#/new");
+    // 头一次读清单：后端当场答（那时还是空的），送到页面晚一步
+    let release, held = false;
+    const gate = new Promise(r => { release = r; });
+    await page.route("**/api/modcart?*", async route => {
+      if (held || route.request().method() !== "GET") return route.continue();
+      held = true;
+      const resp = await route.fetch();
+      await gate;
+      await route.fulfill({ response: resp });
+    });
+    await wizardToPaperCart(page);
+    await t.until(() => held, "读清单的请求扣住了");
+    await page.click(".mc-card .mc-add");
+    await page.waitForSelector(".mc-crow");
+    const again = page.waitForResponse(r => r.request().method() === "GET" && r.url().includes("/api/modcart?") && r.ok());
+    release();
+    await again;
+    await page.waitForTimeout(200);
+    t.eq(await page.locator(".mc-crow").count(), 1, "晚到的旧清单没有盖掉刚加的");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".s3-cov");
+    await page.fill(".s3-ie.is-title", "慢网的服");
+    await page.click("#nw-eula .k-sw");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".np-root");
+    await page.click("#wnav .wbtn-next");
+    await t.until(() => !!t.mock.state.modcart.lastInstall, "建好以后自动接着装", 6000);
+    t.eq(t.mock.state.modcart.lastInstall.expect.length, 1, "刚加的那一项在内");
+
+    // 清单里有别处留下的东西，还没读回来、人没看到就点了下一步：不等它读完，也不把里面的当成看过的
+    await t.state({ instReset: true, modCart: { reset: true, draft: [{ projectId: "vault", slug: "vault", title: "Vault", kind: "plugin", pickedCore: "paper", pickedMc: "1.21.4" }] }, taskStage: 4 });
+    const p2 = await t.ctx.newPage();
+    p2.setDefaultTimeout(5000);
+    await p2.route("**/api/modcart?*", () => {}); // 一直不回
+    await p2.goto(t.url("/next/#/new"));
+    await wizardToPaperCart(p2);
+    await p2.click("#wnav .wbtn-next");
+    await p2.waitForSelector(".s3-cov");
+    await p2.fill(".s3-ie.is-title", "没看过清单的服");
+    await p2.click("#nw-eula .k-sw");
+    await p2.click("#wnav .wbtn-next");
+    await p2.waitForSelector(".np-root");
+    await p2.click("#wnav .wbtn-next");
+    await p2.waitForFunction(() => location.hash.startsWith("#/task/"));
+    await p2.waitForTimeout(800);
+    t.eq(t.mock.state.modcart.lastInstall, null, "没看过的不自动装");
+  },
+
+  "插件页：刚点「加入」、清单还没回来就点「全部安装」，等它落定再装，不会当成别处改过被拦": async t => {
+    await t.state({ instReset: true, modCart: { reset: true, insts: { [PACK]: [{ projectId: "cloth-config", slug: "cloth-config", title: "Cloth Config API", kind: "mod" }] } } });
+    const page = await t.open(instUrl(PACK, "addons"));
+    const installs = watchReqs(page, (r, p) => r.method() === "POST" && p.endsWith("/modcart/install"));
+    await page.waitForSelector('.mc-crow[data-rk="mr:cloth-config"]');
+    await page.click('.k-seg[aria-label="视图切换"] .k-seg-opt[data-value="add"]');
+    await page.waitForSelector('.mc-card[data-pid="jei"]');
+    await holdPost(page, "**/api/modcart", async () => {
+      await page.click('.mc-card[data-pid="jei"] .mc-add');
+      await page.click(".mc-install-btn");
+    }, async () => {
+      await page.waitForTimeout(200);
+      t.eq(installs.length, 0, "没落定以前不发安装");
+    });
+    await t.until(() => installs.length === 1, "落定以后发安装");
+    t.eq(installs[0].body.expect.slice().sort(), ["cloth-config", "jei"], "带的是落定以后的清单");
+    await t.until(() => (t.mock.state.modcart.lastInstall || {}).inst === PACK, "后端核对得上、收下了这次安装");
+  },
+
+  "插件页：新建时没装上的草稿把每一项都列出来，本地文件写在前面并注明": async t => {
+    const mod = id => ({ projectId: id, slug: id, title: id, kind: "mod", pickedCore: "forge", pickedMc: "1.20.1" });
+    await t.state({ instReset: true, modCart: { reset: true, draft: ["jei", "create", "architectury", "cloth-config"].map(mod), draftInst: PACK } });
+    const page = await t.open(instUrl(PACK, "addons"));
+    // 别的窗口往草稿里塞了一个本地文件
+    const fd = new FormData();
+    fd.append("core", "forge");
+    fd.append("mc", "1.20.1");
+    fd.append("file", new Blob([Buffer.from("PK\x03\x04other", "latin1")]), "other-window.jar");
+    t.ok((await fetch(t.url("/api/modcart/local"), { method: "POST", headers: { "X-Token": "mock" }, body: fd })).ok, "另一个窗口加上了本地文件");
+    await page.reload();
+    await page.waitForSelector(".ad-draft-box");
+    const txt = await page.textContent(".ad-draft-sub");
+    for (const n of ["other-window", "（本地文件）", "jei", "create", "architectury", "cloth-config"]) t.ok(txt.includes(n), `「${n}」要写出来：${txt}`);
+    t.ok(txt.indexOf("other-window") < txt.indexOf("jei"), "本地文件写在最前面：" + txt);
   },
 };

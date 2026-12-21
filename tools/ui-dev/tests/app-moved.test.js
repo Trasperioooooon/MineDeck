@@ -866,6 +866,22 @@ Object.assign(module.exports, {
     release();
   },
 
+  "工具箱整合包草稿：自动保存失败以后马上离开这一页，改的内容补发一次，不会悄悄丢掉": async t => {
+    t.allowErrors = true; // 故意断掉一次
+    const page = await t.open(MR);
+    await page.waitForSelector("#mp-name");
+    let failed = false;
+    await page.route(DRAFT, route => {
+      if (route.request().method() !== "PUT" || failed) return route.continue();
+      failed = true;
+      return route.abort();
+    });
+    await page.fill("#mp-name", "断过一次的名称");
+    await t.until(() => failed, "头一次保存断掉了");
+    await page.click('#dock [data-dock="settings"]');
+    await t.until(() => draftOf(t).name === "断过一次的名称", () => "离开时补发：" + JSON.stringify(draftOf(t)));
+  },
+
   "设置→AI：MCP 配置预览里令牌是占位，点复制才拿到完整令牌": async t => {
     await t.state({ ai: { reset: true, preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-mcp2" }, mcp: { reset: true, enabled: true } });
     const page = await t.open("#/settings/ai");
