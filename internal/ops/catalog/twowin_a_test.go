@@ -35,7 +35,13 @@ func TestPoliciesPreviewUsesMerge(t *testing.T) {
 	if !slices.Equal(p.Plan.Changes, want) {
 		t.Fatalf("预览应按合并以后的样子列：%+v", p.Plan.Changes)
 	}
-	if _, err := reg.Confirm(ctx, ui, p.ID, false); err != nil {
+	if p.Level != ops.Danger {
+		t.Fatal("新增定时命令必须提升为危险操作")
+	}
+	if _, err := reg.Confirm(ctx, ui, p.ID, false); err == nil || ops.CodeOf(err) != 400 {
+		t.Fatalf("没有额外确认不能执行定时命令：%v", err)
+	}
+	if _, err := reg.Confirm(ctx, ui, p.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	i, _ := reg.Op("instance.policies.get").Run(ctx, ui, ops.Args(`{"inst":"生存服"}`))
@@ -45,7 +51,7 @@ func TestPoliciesPreviewUsesMerge(t *testing.T) {
 	}
 	// 只拨崩溃重启：预览里只有这一项，确认以后任务表一条不少（以前不给 schedules 等于清空）
 	p = do(asst, `{"inst":"生存服","crashRestart":false}`).(*ops.Proposal)
-	if len(p.Plan.Changes) != 1 || p.Plan.Changes[0].What != "崩溃自动重启" {
+	if p.Level != ops.Write || len(p.Plan.Changes) != 1 || p.Plan.Changes[0].What != "崩溃自动重启" {
 		t.Errorf("只拨崩溃重启：%+v", p.Plan.Changes)
 	}
 	if _, err := reg.Confirm(ctx, ui, p.ID, false); err != nil {

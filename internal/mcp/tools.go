@@ -78,8 +78,9 @@ func (s *Service) toolDefs(ver string) []toolDef {
 			switch op.Level {
 			case ops.Read:
 				d.Annotations = &annotations{ReadOnlyHint: boolp(true)}
-			case ops.Write:
-				d.Annotations = &annotations{ReadOnlyHint: boolp(false), DestructiveHint: boolp(false)}
+			case ops.Stage, ops.Write:
+				// 工具清单没有本次参数；可能提级的写操作按最高风险提示，实际确认看提案等级。
+				d.Annotations = &annotations{ReadOnlyHint: boolp(false), DestructiveHint: boolp(op.RiskPreview != nil)}
 			case ops.Danger:
 				d.Annotations = &annotations{ReadOnlyHint: boolp(false), DestructiveHint: boolp(true)}
 			}
@@ -112,7 +113,7 @@ func toolResult(ver, text string, isErr bool) map[string]any {
 	return res
 }
 
-// callTool 调用一个工具：读操作直接执行；写操作和危险操作由操作层生成提案，不执行；仅人工的不在清单里。
+// callTool 调用一个工具：读操作和暂存直接执行；写操作和危险操作由操作层生成提案，不执行；仅人工的不在清单里。
 // 参数不对、执行失败都按工具的错误（isError）交回，外部 AI 可以改了再试；没有这个工具才是协议错误。
 func (s *Service) callTool(ctx context.Context, id identity, ver string, params map[string]json.RawMessage) (map[string]any, *rpcError) {
 	var name string

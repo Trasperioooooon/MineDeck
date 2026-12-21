@@ -996,6 +996,17 @@ export function mount(ctx, shell) {
     if (!dirtyCount()) return true;
     const payload = buildPatchPayload();
     try {
+      // 编辑按删旧、加新提交。只核对本次将写入的命令，不因已有命令而拦下备份或开关。
+      const commands = (payload.addSchedules || []).filter(t => t.type === "command");
+      if (commands.length) {
+        const choice = await ctx.wait(confirm({
+          title: "确认定时执行以下命令？",
+          danger: true,
+          body: commands.map(t => h("div", null, h("b", { text: whenText(t) }), "：", document.createTextNode(t.args))),
+          okText: "确认保存",
+        }));
+        if (choice !== "ok") return false;
+      }
       await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/policies`, payload);
       const fresh = await ctx.api.get(`/api/instances/${encodeURIComponent(inst.name)}/policies`).catch(() => null);
       if (fresh) {

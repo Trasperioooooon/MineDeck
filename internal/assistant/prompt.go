@@ -116,6 +116,8 @@ func ToolDesc(op *ops.Op, n ToolNotes) string {
 	}
 	b.WriteString("。")
 	switch op.Level {
+	case ops.Stage:
+		b.WriteString("（暂存操作：立即修改待装清单并记录，不安装文件）")
 	case ops.Write:
 		b.WriteString(n.Write)
 	case ops.Danger:

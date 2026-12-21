@@ -134,7 +134,7 @@ type ToolItem struct {
 	Name     string          `json:"name"`
 	Op       string          `json:"op,omitempty"`
 	Title    string          `json:"title,omitempty"`
-	Level    string          `json:"level,omitempty"` // R / W / D
+	Level    string          `json:"level,omitempty"` // R / S / W / D
 	Args     json.RawMessage `json:"args,omitempty"`
 	Status   string          `json:"status"` // running / done / error / skipped / pending（等确认）/ confirmed / failed / rejected / expired / invalid / canceled
 	Error    string          `json:"error,omitempty"`

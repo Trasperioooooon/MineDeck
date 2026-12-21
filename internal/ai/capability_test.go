@@ -58,7 +58,7 @@ func TestCapabilityInvalidation(t *testing.T) {
 		name string
 		edit ProviderPatch
 	}{
-		{"服务商", ProviderPatch{Preset: strp("ollama"), Model: strp("m")}},
+		{"服务商", ProviderPatch{Preset: strp("ollama"), BaseURL: strp("https://example.invalid/v1"), Model: strp("m")}},
 		{"地址", ProviderPatch{BaseURL: strp("https://example.invalid/other")}},
 		{"协议", ProviderPatch{Protocol: (*Protocol)(strp("anthropic"))}},
 		{"模型", ProviderPatch{Model: strp("n")}},

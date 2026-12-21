@@ -18,7 +18,7 @@ import (
 	"minedeck/internal/ops"
 )
 
-// 2026-11-10 合并前审计查出来的：往购物车里加东西是读操作，AI 助手不用确认就能做；安装又是照「执行那一刻」的车来装，
+// 2026-11-10 合并前审计查出来的：往购物车里加东西是暂存操作，AI 助手不用确认就能做；安装又是照「执行那一刻」的车来装，
 // 不管人当时看到的是什么。两样叠起来，写操作要人确认这一层就空了。这里的用例守的是：装的必须是人看过、确认过的那些。
 
 func cartIDs(cart *modcart.Service, inst string) []string {
@@ -49,7 +49,7 @@ func TestModCartInstallBoundToSeen(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := cartIDs(cart, "模组服") // 人打开购物车标签时看到的：只有 Fabric API
-	// 之后 AI 又往车里加了一项（读操作，直接执行，不出卡片）
+	// 之后 AI 又往车里加了一项（暂存操作，直接执行，不出卡片）
 	if _, err := cartDo(t, reg, ai, "modcart.add", map[string]any{"inst": "模组服", "projectIds": []string{"aaa"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +410,20 @@ func TestModCartClearKeepsLocalForAI(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, src := range []ops.Source{ops.SrcAssistant, ops.SrcMCP} {
-		m, err := cartDo(t, reg, ops.Caller{Source: src, Session: "s1", Local: true}, "modcart.clear", map[string]any{"inst": "模组服"})
+		caller := ops.Caller{Source: src, Session: "s1", Local: true}
+		out, err := reg.Do(t.Context(), caller, "modcart.clear", ops.Args(`{"inst":"模组服"}`))
+		p, ok := out.(*ops.Proposal)
+		if err != nil || !ok || p.Level != ops.Write || len(cart.List("模组服")) != 1 || len(cart.Locals("模组服")) != 1 {
+			t.Fatalf("%s 清空前必须等人确认，原有项目和本地文件都应保留：%v", src, err)
+		}
+		if _, err := reg.Confirm(t.Context(), caller, p.ID, true); ops.CodeOf(err) != 403 || len(cart.List("模组服")) != 1 {
+			t.Fatal("AI 不能自行确认清空")
+		}
+		out, err = reg.Confirm(t.Context(), cartUI, p.ID, false)
+		var m map[string]any
+		if decodeErr := json.Unmarshal(mustJSON(out), &m); decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
 		if err != nil || m["count"].(float64) != 0 || len(m["local"].([]any)) != 1 || !strings.Contains(fmt.Sprint(m["note"]), "只有用户能") {
 			t.Fatalf("%s 清空：%v %v", src, m, err)
 		}

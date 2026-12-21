@@ -100,9 +100,25 @@ module.exports = {
     await page.locator('#dialogs .k-dlg .k-btn:has-text("取消")').click();
     await t.until(async () => (await page.locator("#dialogs .k-dlg").count()) === 0, "取消离开关闭确认框");
 
-    // 点击保存 -> 变干净且切标签再回来依然保留
+    // 本次新增了命令。取消额外确认时不能提交，草稿仍在。
+    let writes = 0;
+    page.on("request", r => {
+      if (r.method() === "PUT" && r.url().endsWith("/policies")) writes++;
+    });
     await page.locator(".tk .k-sbar-save").click();
+    const danger = page.locator("#dialogs .k-mask:not(.is-leave) .k-dlg");
+    await t.until(() => danger.isVisible(), "新增命令应当额外确认");
+    t.ok((await danger.innerText()).includes("每天 09:05：say 每日活动开始"), "显示完整的命令和时间");
+    await danger.getByText("取消", { exact: true }).click();
+    await t.until(() => danger.isHidden(), "取消后关闭确认框");
+    t.eq(writes, 0, "取消时不能保存");
+    t.ok(await page.locator(".tk .k-sbar.is-dirty").isVisible(), "取消后保留草稿");
+
+    // 确认保存 -> 变干净且切标签再回来依然保留
+    await page.locator(".tk .k-sbar-save").click();
+    await danger.locator(".k-btn-dgr").click();
     await t.until(async () => !(await page.locator(".tk .k-sbar").evaluate(el => el.classList.contains("is-dirty"))), "保存后保存条恢复干净");
+    t.eq(writes, 1, "只保存已确认的内容");
 
     await page.locator('.in-tab[data-tab="players"]').click();
     await page.waitForSelector(".pl");

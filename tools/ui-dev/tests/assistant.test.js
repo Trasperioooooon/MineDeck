@@ -33,6 +33,37 @@ async function pushSession(t, patch) {
 }
 
 module.exports = {
+  "定时命令提案不截断命令与执行时间，必须额外确认": async t => {
+    await t.state({ ai: AI_ON });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    const posted = [];
+    await page.route("**/api/ops/proposals/p_timer/confirm", route => {
+      posted.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, data: "ok" } });
+    });
+    const command = "say " + "内容".repeat(340) + "<b>结束</b>";
+    const after = `09:05 command：${command}；每隔 45 分钟 command：say 提示`;
+    await pushSession(t, { waiting: true, items: [{ id: "i1", kind: "assistant", tools: [{
+      id: "timer", name: "instance_policies_set", status: "pending", level: "D",
+      proposal: { id: "p_timer", op: "instance.policies.set", level: "D", title: "修改崩溃重启与定时任务",
+        args: { addSchedules: [{ type: "command", at: "9:05", args: command }] },
+        plan: { changes: [{ what: "定时任务", after }], warning: "请核对命令全文与执行时间。" } },
+    }] }] });
+    const card = page.locator('[data-pid="p_timer"].is-danger');
+    const ok = card.getByText("确认执行", { exact: true });
+    await t.until(() => card.isVisible(), "定时命令应显示危险卡片");
+    t.eq(await card.locator(".as-dsc").getAttribute("aria-expanded"), "false", "无需展开参数");
+    t.eq(await card.locator(".as-cdc ins").textContent(), after, "命令与时间按原文完整显示");
+    t.eq(await ok.getAttribute("aria-disabled"), "true", "未复核不能提交");
+    await ok.click({ force: true });
+    t.eq(posted.length, 0, "未确认不得发送");
+    await card.locator(".k-sw").click();
+    await ok.click();
+    await t.until(() => posted.length === 1, "确认后才可执行");
+    t.eq(posted[0], { ack: true, consent: false }, "危险确认不是条款同意");
+  },
+
   "仅建议模式在抽屉中说明限制，不锁定对话": async t => {
     await t.state({ ai: AI_ON });
     const page = await t.open("#/");

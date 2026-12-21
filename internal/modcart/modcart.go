@@ -570,10 +570,18 @@ func (s *Service) RemoveMany(inst string, ids []string) ([]Item, error) {
 // Clear 清空一辆车里的 Modrinth 项目。人从电脑上添加的本地文件不动（AI 也能调清空，不能把人放的文件清掉），
 // 连本地文件一起清用 ClearAll。
 func (s *Service) Clear(inst string) error {
+	return s.ClearIfUnchanged(inst, "")
+}
+
+// ClearIfUnchanged 清空前在同一把锁里核对人看到的项目，避免确认后又加入的项目被一并清空。
+func (s *Service) ClearIfUnchanged(inst, expected string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.retryLoadLocked(); err != nil {
 		return err
+	}
+	if expected != "" && Fingerprint(s.carts[inst]) != expected {
+		return errorf(409, "待装清单已变化，请重新预览并确认")
 	}
 	if len(s.carts[inst]) == 0 {
 		return nil

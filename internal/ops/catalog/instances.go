@@ -1060,6 +1060,7 @@ func (c *cat) instanceOps() {
 	c.reg.Register(&ops.Op{
 		Name: "instance.policies.set", Title: "修改崩溃重启与定时任务", Level: ops.Write,
 		Desc: "只改传了的：crashRestart、autoStart 给了才改；schedules 给了就整张替换定时任务（重启、命令、备份）；" +
+			"新增或修改定时命令属于危险操作，用户须额外确认完整命令与执行时间。" +
 			"removeSchedules、addSchedules 按条删、加（删的是类型、时刻或间隔、命令、文件夹都一样的那一条，找不到不算错；" +
 			"挪文件夹就是删掉原来那条、加一条换了 group 的）。先整张替换，再删，再加。" +
 			"每条任务填 at（每天几点）或 every（每隔多少分钟）其中一个；每隔多久的备份在服务器停着时不做。" +
@@ -1073,40 +1074,50 @@ func (c *cat) instanceOps() {
 			"removeSchedules": ops.Array("要删掉的定时任务，每项删一条完全相同的", schedItem()),
 			"addSchedules":    ops.Array("要加上的定时任务", schedItem()),
 		}),
-		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
+		RiskPreview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, bool, error) {
 			p, err := bind[policiesArgs](a)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			i, err := c.get(p.Inst)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			cur := i.PoliciesSnapshot()
 			// 和真正保存用同一个合并：预览里列的「改成」就是确认以后存进去的
 			next, err := p.ApplyForCore(cur, i.Core)
 			if err != nil {
-				return nil, ops.Wrap(400, err)
+				return nil, false, ops.Wrap(400, err)
 			}
-			fp, _ := json.Marshal(cur)
-			plan := &ops.Plan{Summary: fmt.Sprintf("修改「%s」的崩溃重启与定时任务", p.Inst), Pre: map[string]string{"运维策略": string(fp)}}
+			plan := &ops.Plan{Summary: fmt.Sprintf("修改「%s」的崩溃重启与定时任务", p.Inst), Pre: map[string]string{"运维策略": cur.Fingerprint()}}
 			if cur.CrashRestart != next.CrashRestart {
 				plan.Changes = append(plan.Changes, ops.Change{What: "崩溃自动重启", Before: onOff(cur.CrashRestart), After: onOff(next.CrashRestart)})
 			}
 			if cur.AutoStart != next.AutoStart {
 				plan.Changes = append(plan.Changes, ops.Change{What: "随 MineDeck 启动", Before: onOff(cur.AutoStart), After: onOff(next.AutoStart)})
 			}
-			if before, after := schedText(cur.Schedules), schedText(next.Schedules); before != after {
-				plan.Changes = append(plan.Changes, ops.Change{What: "定时任务", Before: before, After: after})
+			if !slices.Equal(cur.Schedules, next.Schedules) {
+				plan.Changes = append(plan.Changes, ops.Change{What: "定时任务", Before: schedText(cur.Schedules), After: schedText(next.Schedules)})
 			}
-			return plan, nil
+			danger := next.ChangesCommands(cur)
+			if danger {
+				plan.Warning = "服务器将按上述时间自动执行控制台命令。请核对命令全文与执行时间。"
+			}
+			return plan, danger, nil
 		},
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[policiesArgs](a)
 			if err != nil {
 				return nil, err
 			}
-			if _, err := c.Mgr.PatchPolicies(p.Inst, p.PolicyPatch); err != nil {
+			expected := ops.ConfirmedPre(ctx)["运维策略"]
+			if caller.Source.AI() && expected == "" {
+				return nil, ops.Errorf(409, "缺少确认过的运维策略，请重新预览")
+			}
+			if _, err := c.Mgr.PatchPoliciesIf(p.Inst, p.PolicyPatch, expected); err != nil {
+				if errors.Is(err, inst.ErrPoliciesChanged) {
+					return nil, ops.Wrap(409, err)
+				}
 				return nil, err
 			}
 			return "ok", nil

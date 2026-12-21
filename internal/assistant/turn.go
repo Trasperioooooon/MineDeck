@@ -812,6 +812,7 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 		ti.Status = status
 		switch {
 		case prop != nil:
+			ti.Level = prop.Level.String() // 预览可能按实际改动提高本次风险等级
 			ti.Proposal = proposalView(prop)
 			w.Props[prop.ID] = tc.ID
 		case guide != nil:

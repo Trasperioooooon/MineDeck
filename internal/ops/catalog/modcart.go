@@ -24,8 +24,8 @@ import (
 
 // 自选模组 + 购物车（界面和给人看的文字里叫「待装清单」，代码和注释沿用 cart / 购物车 / 车，见 internal/modcart 的包说明）。
 //
-// 风险等级：搜索、看车、加进车、拿出来、清空、查前置都是读操作——购物车只是一张暂存的清单，不动服务器里的任何文件，
-// AI 可以直接帮人挑；真正往服务器里放文件的 modcart.install 是写操作，AI 发起时生成提案卡片，卡片上逐个列出要下载的文件。
+// 风险等级：搜索、看清单、查前置只读；增减项目是暂存操作，直接执行并记录。
+// 清空和安装是写操作，AI 发起时都须由人确认。
 // 购物车按实例分开存；inst 不填是「草稿车」：新建服务器时实例还不存在，先挑好放这里，建好以后 install 带上 includeDraft 一起装。
 // 草稿车记下「是给哪台新服务器挑的」（modcart.draft.target）是仅人工：只有向导在人点了「创建」以后记，那台的详情页才会
 // 提示「新建时挑的 N 项还没装」；AI 能记的话，就能把这条提示挂到任意一台服务器上（A31）。
@@ -55,7 +55,7 @@ type modcartArgs struct {
 	WithDeps     *bool    `json:"withDeps"`
 	IncludeDraft bool     `json:"includeDraft"`
 	// Expect 发起安装的人当时看到的购物车（项目 ID）。给了就核对：和现在要装的不一样就不装。
-	// 往车里加东西是读操作，AI 不用确认就能做；人点「安装」时装的必须是他看见的那些。
+	// 往车里加东西是暂存操作，AI 不用确认就能做；人点「安装」时装的必须是他看见的那些。
 	Expect *[]string `json:"expect"`
 	// ExpectLocal 发起安装的人当时看到的本地文件（SHA-1）。车里有本地文件时必须给，而且要和现在的对得上：
 	// 上次向导半途放弃留下的文件、别的窗口加的文件，不能在人没看过的情况下装进服务器。
@@ -428,7 +428,7 @@ func (c *cat) modcartOps() {
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "modcart.add", Title: "把模组或插件加进待装清单", Level: ops.Read,
+		Name: "modcart.add", Title: "把模组或插件加进待装清单", Level: ops.Stage,
 		Desc: "把 Modrinth 项目加进待装清单（一次可以加多个），只是暂存，不下载、不改服务器。加入时会向 Modrinth 核对：" +
 			"查不到的、只在客户端用的模组不放进去，在 skipped 里说明原因；往草稿清单里加时可带 core 和 mc 记下挑的时候针对的核心和版本" +
 			"（核心认不出来就都不记）。返回整份清单。每份待装清单最多 " + fmt.Sprint(modcart.MaxItems) + " 项（连本地文件一起算）。",
@@ -495,7 +495,7 @@ func (c *cat) modcartOps() {
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "modcart.remove", Title: "从待装清单拿掉一项", Level: ops.Read,
+		Name: "modcart.remove", Title: "从待装清单拿掉一项", Level: ops.Stage,
 		Desc:   "把一个 Modrinth 项目从待装清单里拿掉（清单里没有它也不报错）。用户自己添加的本地文件拿不掉。返回整份清单。",
 		Params: ops.Object(map[string]*ops.Schema{"inst": cartInst, "cart": cartWhich, "projectId": projectID}, "projectId"),
 		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
@@ -511,11 +511,36 @@ func (c *cat) modcartOps() {
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "modcart.clear", Title: "清空待装清单", Level: ops.Read,
+		Name: "modcart.clear", Title: "清空待装清单", Level: ops.Write,
 		Desc: "清空待装清单里的 Modrinth 项目（只清这份清单，不动服务器里已经装上的文件）。" +
 			"用户自己从电脑上添加的本地文件不会被清掉，那部分只有用户在界面上能清。",
 		Params: ops.Object(map[string]*ops.Schema{"inst": cartInst, "cart": cartWhich}),
-		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
+			p, err := bindCart(a)
+			if err != nil {
+				return nil, err
+			}
+			if err := c.cartLoaded(); err != nil {
+				return nil, err
+			}
+			label := "「" + p.Inst + "」的待装清单"
+			switch p.key {
+			case modcart.Draft:
+				label = "新建服务器的草稿清单"
+			case modcart.Toolbox:
+				label = "工具箱的待装清单"
+			}
+			items := c.ModCart.List(p.key)
+			plan := &ops.Plan{
+				Summary: fmt.Sprintf("清空%s中的 %d 个 Modrinth 项目，保留本地文件", label, len(items)),
+				Pre:     map[string]string{"待装清单": modcart.Fingerprint(items)},
+			}
+			if len(items) > 0 {
+				plan.Changes = []ops.Change{{What: "待装项目", Before: itemTitles(items), After: "无"}}
+			}
+			return plan, nil
+		},
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bindCart(a)
 			if err != nil {
 				return nil, err
@@ -524,6 +549,12 @@ func (c *cat) modcartOps() {
 			// 本地文件是人放的，放和拿都只许人
 			if caller.Source.Human() {
 				err = c.ModCart.ClearAll(p.key)
+			} else if caller.Source.AI() {
+				expected := ops.ConfirmedPre(ctx)["待装清单"]
+				if expected == "" {
+					return nil, ops.Errorf(409, "缺少确认过的待装清单，请重新预览")
+				}
+				err = c.ModCart.ClearIfUnchanged(p.key, expected)
 			} else {
 				err = c.ModCart.Clear(p.key)
 			}

@@ -36,7 +36,7 @@ const MIN_W = 320;
 const MAX_W = 720;
 const DEF_W = 440;
 
-const AI_GUARANTEE_TIP = "AI 助手会先查看配置、日志与报错再给建议；所有修改都会先生成确认卡片，由你确认后才执行。\n发给 AI 前会自动替换路径用户名、局域网 IP、密钥与密码。";
+const AI_GUARANTEE_TIP = "待装项目的增减直接暂存并记录。清空清单、安装和其他写操作须由你确认，危险操作还需额外确认。\n发给 AI 前会自动替换路径用户名、局域网 IP、密钥与密码。";
 
 const PRESET_LABEL = {
   claude: "Claude",
