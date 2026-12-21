@@ -772,3 +772,64 @@
 .s3-ist.is-chg {
   color: var(--accent-text);
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 四条导入路一个排法：每一步一栏往下排、整页自己滚（页面骨架见 new.css 的窄屏段）。来源大面板放开写死的高，
+   拖放区留一个最小高度还能点；识别完的封面条折得下、两栏详情改一栏、底部提醒条折行；启动器存档一行改两行。 */
+
+html[data-narrow] .imp-srcp { height: auto; }
+html[data-narrow] .imp-zone { flex: none; }
+html[data-narrow] .imp-dz { flex: none; min-height: 220px; }
+html[data-narrow] .imp-dz-acts { flex-wrap: wrap; justify-content: center; row-gap: var(--sp-8); }
+html[data-narrow] .imp-upr { width: 100%; }
+html[data-narrow] .imp-upbar { width: auto; flex: 1; min-width: 0; }
+
+/* 路径行：「从启动器中查找」换到下面一行铺开；路径输入框整高都能点，占位符太长用省略号收尾 */
+html[data-narrow] .imp-srow { flex-wrap: wrap; row-gap: var(--sp-8); }
+html[data-narrow] .imp-lfind { flex: 1 1 100%; justify-content: center; }
+html[data-narrow] .imp-prow input { height: 100%; text-overflow: ellipsis; }
+
+/* 识别完成：封面条高交给内容（名字照旧省略号，标签放不下换行），两栏详情改一栏，文件清单一列 */
+html[data-narrow] .imp-cov { height: auto; min-height: 60px; flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .imp-ct { flex: 1 1 120px; }
+html[data-narrow] .imp-scols { flex: none; grid-template-columns: minmax(0, 1fr); }
+html[data-narrow] .imp-flist { grid-template-columns: minmax(0, 1fr); }
+
+/* 底部提醒条：放不下就折行，里面的键另起一行铺开 */
+html[data-narrow] .imp-strip { flex-wrap: wrap; row-gap: var(--sp-8); padding: var(--sp-10) var(--sp-14); }
+html[data-narrow] .imp-strip-t { flex: 1 1 200px; }
+html[data-narrow] .imp-strip > .k-btn { flex: 1 1 100%; }
+
+/* 接管「放在」条：标签、分段、空间说明各占一行；分段两项并排，长字在格子里折行 */
+html[data-narrow] .imp-astrip { grid-template-columns: minmax(0, 1fr); row-gap: var(--sp-8); padding: var(--sp-10) var(--sp-14); }
+html[data-narrow] .imp-astrip-t { white-space: normal; }
+html[data-narrow] .imp-astrip .k-seg { display: flex; width: 100%; height: auto; }
+html[data-narrow] .imp-astrip .k-seg-opt { flex: 1 1 0; min-width: 0; height: auto; padding: var(--sp-6) var(--sp-10); white-space: normal; text-align: left; justify-content: flex-start; }
+html[data-narrow] .imp-asz { justify-self: start; white-space: normal; }
+html[data-narrow] .imp-awhy { grid-column: 1 / -1; }
+
+/* 启动器存档列表：原来一行四列，窄屏改两行——名字和版本一行，最后游玩和大小一行；表头照同样位置排 */
+html[data-narrow] .imp-svh,
+html[data-narrow] .imp-svr { grid-template-columns: minmax(0, 1fr) 96px; row-gap: var(--sp-2); }
+html[data-narrow] .imp-svh > :nth-child(1), html[data-narrow] .imp-svr-nm { grid-area: 1 / 1; }
+html[data-narrow] .imp-svh > :nth-child(2), html[data-narrow] .imp-svr-v { grid-area: 1 / 2; }
+html[data-narrow] .imp-svh > :nth-child(3), html[data-narrow] .imp-svr-t { grid-area: 2 / 1; }
+html[data-narrow] .imp-svh > :nth-child(4), html[data-narrow] .imp-svr-sz { grid-area: 2 / 2; }
+html[data-narrow] .imp-svr { height: auto; min-height: var(--h-nav); padding-top: var(--sp-6); padding-bottom: var(--sp-6); }
+html[data-narrow] .imp-svr-v,
+html[data-narrow] .imp-svr-t,
+html[data-narrow] .imp-svr-sz { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 启动器列表：栏头标题放不下就折行；整个列表不限高，跟着整页滚；分组名不折行，路径让位给省略号 */
+html[data-narrow] .imp-svcol { flex: none; }
+html[data-narrow] .imp-sv-bar { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .imp-sv-bar .k-sp { display: none; }
+html[data-narrow] .imp-sv-title { flex: 1 1 120px; min-width: 0; }
+html[data-narrow] .imp-sgh > span:first-child { flex: none; }
+
+/* Java 运行时列表不限高，跟着整页滚 */
+html[data-narrow] .imp-jlist { max-height: none; overflow: visible; }
+
+/* 地图选核心那一步底部的核对条：放不下折行；确认开关的长标签占满一行、自己折 */
+html[data-narrow] .imp-mchk { flex-wrap: wrap; row-gap: var(--sp-8); }
+html[data-narrow] .imp-mchk .k-sw-row { width: auto; flex: 1 1 100%; }
