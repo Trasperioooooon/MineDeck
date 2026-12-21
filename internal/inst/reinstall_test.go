@@ -203,6 +203,30 @@ func TestVerifyStagedLaunch(t *testing.T) {
 		t.Errorf("参数文件里一个依赖库都没有应报错：%v", err)
 	}
 
+	// 新版 Forge（1.21.4 实物）：参数文件里只有「-jar …-shim.jar」，依赖库列在那个 jar 的 Class-Path 和 bootstrap-shim.list 里
+	const shimArgs = "args:libraries/net/minecraftforge/forge/1.21.4-54.1.22/win_args.txt"
+	shim := func(list string) string {
+		return "zip:META-INF/MANIFEST.MF=Manifest-Version: 1.0\r\nClass-Path: libraries/a/a.jar\r\nMain-Class: net.minecraftforge.bootstrap.shim.Main\r\n|bootstrap-shim.list=" + list
+	}
+	writeTree(t, d, map[string]string{
+		"libraries/net/minecraftforge/forge/1.21.4-54.1.22/win_args.txt": "-Djava.net.preferIPv6Addresses=system -jar forge-1.21.4-54.1.22-shim.jar\n",
+	})
+	if _, err := verifyStagedLaunch(d, shimArgs, true, launchTailInstall); err == nil || !strings.Contains(err.Error(), "shim.jar 打不开") {
+		t.Errorf("启动用的 shim.jar 不在应报错：%v", err)
+	}
+	writeTree(t, d, map[string]string{"forge-1.21.4-54.1.22-shim.jar": shim("00\tx:a:1\ta/a.jar\n00\tx:b:1\tb/b.jar\n")})
+	if n, err := verifyStagedLaunch(d, shimArgs, true, launchTailInstall); err != nil || n != 4 { // 参数文件、shim.jar、两个依赖库
+		t.Errorf("新版 Forge 装全了应通过、核对 4 个：%d %v", n, err)
+	}
+	writeTree(t, d, map[string]string{"forge-1.21.4-54.1.22-shim.jar": shim("00\tx:a:1\ta/a.jar\n00\tx:z:1\tz/z.jar\n")})
+	if _, err := verifyStagedLaunch(d, shimArgs, true, launchTailInstall); err == nil || !strings.Contains(err.Error(), "libraries/z/z.jar") {
+		t.Errorf("bootstrap-shim.list 里列的缺了应报出来：%v", err)
+	}
+	writeTree(t, d, map[string]string{"forge-1.21.4-54.1.22-shim.jar": "zip:META-INF/MANIFEST.MF=Manifest-Version: 1.0\r\n"})
+	if _, err := verifyStagedLaunch(d, shimArgs, true, launchTailInstall); err == nil || !strings.Contains(err.Error(), "没有列出") {
+		t.Errorf("shim.jar 里一个依赖库都没列应报错：%v", err)
+	}
+
 	// 老 Forge 的 jar：清单的 Class-Path 折了行也要认全
 	writeTree(t, d, map[string]string{
 		"forge.jar":  "zip:META-INF/MANIFEST.MF=Manifest-Version: 1.0\r\nClass-Path: libraries/a/a.jar libr\r\n aries/b/b.jar minecraft_server.1.12.2.jar\r\nMain-Class: net.minecraft.launchwrapper.Launch\r\n",

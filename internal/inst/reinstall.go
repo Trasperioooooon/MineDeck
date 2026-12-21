@@ -527,12 +527,16 @@ func cleanRelFile(p string) string {
 // argsLibRe @ 参数文件里写到的 libraries 下的 jar（模块路径 -p、-DlegacyClassPath 里用分号隔开的那些）。
 var argsLibRe = regexp.MustCompile(`libraries[\\/][^\s;"'=]+?\.jar`)
 
+// argsJarRe 参数文件里的「-jar 某个.jar」：新版 Forge（1.20.4 的 49.2.13 起到 26.3 的 66.1.13 都核过）参数文件里只有这一句，
+// 启动的是服务器根目录的 forge-…-shim.jar，依赖库列在那个 jar 里面（见 shimLibraries）。
+var argsJarRe = regexp.MustCompile(`(?:^|\s)-jar\s+"?([^\s"]+\.jar)`)
+
 const (
 	launchTailReinstall = "，没有替换服务器的核心" // 重新安装核心：没过就不替换，原有核心不动
 	launchTailInstall   = "，安装没有完成"     // 新建服务器、整合包导入、交接包导入、工具箱开服验证：任务失败
 )
 
-// verifyStagedLaunch 核对装出来的启动文件都在：@ 参数文件和它写到的每个 jar；
+// verifyStagedLaunch 核对装出来的启动文件都在：@ 参数文件和它写到的每个 jar（写的是「-jar 某个.jar」时，还有那个 jar 里列的依赖库）；
 // 直接启动的 jar 要打得开，安装器装的（老 Forge，1.16.5 以前）还要看它清单里 Class-Path 列的文件都在。
 // 别的核心的 jar 不看 Class-Path：有的启动器 jar 列的是第一次开服时才下载的库。
 // 安装器以 0 退出却没装完（老 Forge 连不上证书服务器那种）就在这里拦下：重新安装核心时传 launchTailReinstall（不替换原有核心），
@@ -546,8 +550,18 @@ func verifyStagedLaunch(newDir, target string, byInstaller bool, tail string) (i
 		if err != nil {
 			return 0, fmt.Errorf("安装器没有装出启动参数文件 %s%s", rest, tail)
 		}
+		libs := argsLibRe.FindAllString(string(b), -1)
+		if m := argsJarRe.FindStringSubmatch(string(b)); m != nil {
+			jar := cleanRelFile(m[1])
+			zr, err := zip.OpenReader(filepath.Join(newDir, filepath.FromSlash(jar)))
+			if jar == "" || err != nil {
+				return 0, fmt.Errorf("安装器装出的文件不全，启动用的 %s 打不开（%v）%s", m[1], err, tail)
+			}
+			defer zr.Close()
+			libs = append(append(libs, jar), shimLibraries(zr, jar)...)
+		}
 		var missing, seen []string
-		for _, m := range argsLibRe.FindAllString(string(b), -1) {
+		for _, m := range libs {
 			rel := strings.ReplaceAll(m, `\`, "/")
 			if slices.Contains(seen, rel) {
 				continue
@@ -560,7 +574,7 @@ func verifyStagedLaunch(newDir, target string, byInstaller bool, tail string) (i
 		if len(missing) > 0 {
 			return 0, fmt.Errorf("安装器装出的文件不全，缺少 %s 等 %d 个启动要用的文件%s", missing[0], len(missing), tail)
 		}
-		if len(seen) == 0 { // 空的、半截的参数文件（正常的至少列着几十个依赖库）
+		if !slices.ContainsFunc(seen, func(p string) bool { return strings.HasPrefix(p, "libraries/") }) { // 空的、半截的参数文件（正常的至少列着几十个依赖库）
 			return 0, fmt.Errorf("安装器装出的启动参数文件 %s 里一个依赖库都没有列出（没有装完整）%s", rest, tail)
 		}
 		return len(seen) + 1, nil // 加上参数文件自己
@@ -590,6 +604,31 @@ func verifyStagedLaunch(newDir, target string, byInstaller bool, tail string) (i
 		checked++
 	}
 	return checked, nil
+}
+
+// shimLibraries 新版 Forge 根目录的 forge-…-shim.jar 启动时要用的依赖库：清单的 Class-Path，加上 bootstrap-shim.list 里列的
+// （一行一个，制表符分开的三段：SHA-256、坐标、libraries 下的路径）。jar 是它在服务器文件夹里的相对路径。
+func shimLibraries(zr *zip.ReadCloser, jar string) []string {
+	var out []string
+	for _, cp := range manifestClassPath(zr) {
+		if rel := cleanRelFile(path.Join(path.Dir(jar), cp)); rel != "" {
+			out = append(out, rel)
+		}
+	}
+	rc, err := zr.Open("bootstrap-shim.list")
+	if err != nil {
+		return out
+	}
+	defer rc.Close()
+	sc := bufio.NewScanner(rc)
+	for sc.Scan() {
+		if f := strings.Split(strings.TrimSpace(sc.Text()), "\t"); len(f) == 3 {
+			if rel := cleanRelFile("libraries/" + f[2]); rel != "" {
+				out = append(out, rel)
+			}
+		}
+	}
+	return out
 }
 
 // manifestClassPath jar 的 META-INF/MANIFEST.MF 里 Class-Path 列的条目（相对 jar 所在的文件夹）。没有就是空的。
