@@ -193,3 +193,13 @@
 .pl-add.is-bad:focus-within { box-shadow: var(--ring-danger); }
 .pl-add.is-bad .pl-msg { display: block; }
 .pl-add.is-bad .pl-plus { display: none; }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 四栏改成一栏往下排（在线玩家、管理员 OP、封禁名单、白名单），列表不限高、跟着整页滚；
+   空栏留 --h-bar 高，把「空」「暂无玩家在线」居中显示。行尾的移出键原来只在悬停时出现，窄屏里一直显示 */
+html[data-narrow] .pl { flex: none; grid-template-columns: minmax(0, 1fr); }
+html[data-narrow] .pl-lw { flex: none; }
+html[data-narrow] .pl-lw.is-none { min-height: var(--h-bar); }
+html[data-narrow] .pl-col[data-pl-col="online"] .pl-none { bottom: 0; }
+html[data-narrow] .pl-list { flex: none; }
+html[data-narrow] .pl-row .pl-x { opacity: 1; }
