@@ -539,3 +539,42 @@
   opacity: 0;
   pointer-events: none;
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 一栏往下排、整页自己滚：页头、协议正文（不再在框里自己滚，跟着整页走）、下载源与存放文件夹（两格改一格）、
+   同意条，最后是底下操作键。操作键原来吸在屏幕底边，窄屏里改排在最后跟着页面走——引导页没有底部胶囊，
+   键下面用 --gap-bottom 留出手势条和键盘。搬家建议卡的「当前位置 → 移动到」也改成上下排。 */
+
+html[data-narrow] .wl-page { width: var(--w-page); max-width: none; height: auto; min-height: 0; padding: var(--sp-20) 0 var(--sp-16); }
+html[data-narrow] .wl-page.is-mv { padding-top: var(--sp-20); }
+html[data-narrow] .wl-head { height: auto; margin-bottom: var(--sp-16); flex-wrap: wrap; row-gap: var(--sp-8); }
+html[data-narrow] .wl-ht h1,
+html[data-narrow] .wl-q { white-space: normal; }
+
+/* 协议正文不限高，跟着整页滚 */
+html[data-narrow] .wl-pnl { flex: none; min-height: 0; }
+html[data-narrow] .wl-terms { flex: none; min-height: 0; }
+html[data-narrow] .wl-scroll-wrap { flex: none; min-height: 0; }
+html[data-narrow] .wl-tx { flex: none; max-height: none; overflow: visible; }
+
+/* 下载源与存放文件夹：两格改一格往下排；分段选项内边距收一档、按字数分宽，三个选项在手机上尽量完整放得下 */
+html[data-narrow] .wl-fields { grid-template-columns: minmax(0, 1fr); padding: var(--pad-col) var(--sp-12) var(--sp-16); }
+html[data-narrow] .wl-fields .k-seg-opt { flex: 1 1 auto; padding: 0 var(--sp-4); }
+
+/* 同意条：字放不下一行就折行；没同意时的提醒平时不占地方，标红时另起一行 */
+html[data-narrow] .wl-agree { height: auto; min-height: var(--h-bar); flex-wrap: wrap; row-gap: var(--sp-6); padding: var(--sp-8) var(--sp-16); }
+html[data-narrow] .wl-at { flex: 1 1 200px; }
+html[data-narrow] .wl-agree:not(.is-bad) .wl-msg { display: none; }
+html[data-narrow] .wl-agree.is-bad .wl-msg { flex: 1 1 100%; margin-left: 0; white-space: normal; }
+
+/* 搬家建议卡：当前位置、箭头、移动到上下排，箭头转向下；三步那一条放不下就折行 */
+html[data-narrow] .wl-mvc { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+html[data-narrow] .wl-arr { transform: rotate(90deg); }
+html[data-narrow] .wl-steps { height: auto; min-height: var(--h-bar); flex-wrap: wrap; row-gap: var(--sp-6); padding: var(--sp-6) var(--sp-14); }
+
+/* 底下操作键：不吸底，排在页面最后；沉下去的键（is-off）不占地方，剩下的键放不下一行就折行、各自撑满 */
+html[data-narrow] .wl-nav { position: static; padding: var(--sp-8) 0 var(--gap-bottom); }
+html[data-narrow] .wl-in { width: var(--w-page); max-width: none; height: auto; min-height: var(--h-bar); flex-wrap: wrap; row-gap: var(--sp-8); }
+html[data-narrow] .wl-b { flex: 1 1 auto; }
+html[data-narrow] .wl-b-quit { position: static; }
+html[data-narrow] .wl-b.is-off { display: none; }

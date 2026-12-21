@@ -835,3 +835,45 @@
   opacity: var(--op-disabled);
   cursor: not-allowed;
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 一栏往下排、整页自己滚：标题、副标题、操作键、封面、步骤、进度、内容。底部左右两颗浮动键原来吸在屏幕底边，
+   窄屏里会跟底部胶囊打架、还会盖住滚过去的内容，改用 order 提到副标题下面、面板上面，滚多长都够得着。
+   只有边跑边出的日志限高 44vh、在自己里面滚（脚本才能一直停在最新一行），其余列表一律不限高。 */
+
+html[data-narrow] .tk-page { height: auto; min-height: 100%; padding: var(--sp-16) 0 0; }
+html[data-narrow] .tk-qs { flex-wrap: wrap; row-gap: var(--sp-6); white-space: normal; }
+html[data-narrow] .tk-qs .tk-mono { max-width: 100%; white-space: nowrap; }
+
+/* 操作键：不吸底，排在副标题和面板之间；空着的那一侧不占地方，键放不下一行就折行、各自撑满 */
+html[data-narrow] .tk-pills { position: static; order: 1; width: 100%; }
+html[data-narrow] .tk-panel { order: 2; flex: none; }
+html[data-narrow] .tk-pills-in { width: var(--w-page); max-width: none; height: auto; flex-wrap: wrap; gap: var(--sp-8); margin: 0 auto var(--sp-12); }
+html[data-narrow] .tk-slot { flex: 1 1 auto; }
+html[data-narrow] .tk-slot:empty { display: none; }
+html[data-narrow] .tk-slot-r { margin-left: 0; }
+html[data-narrow] .tk-pill { flex: 1 1 auto; }
+
+/* 左步骤、右内容的两栏改成一栏往下排，都不限高 */
+html[data-narrow] .tk-col { grid-template-columns: minmax(0, 1fr); row-gap: var(--sp-12); flex: none; min-height: 0; }
+html[data-narrow] .tk-steps { overflow: visible; }
+html[data-narrow] .tk-body { flex: none; min-height: 0; }
+html[data-narrow] .tk-views,
+html[data-narrow] .tk-view,
+html[data-narrow] .tk-log-wrap { flex: none; min-height: 0; }
+
+/* 日志限高 44vh 自己滚；提示、待决清单不限高，跟着整页滚 */
+html[data-narrow] .tk-log-list { flex: none; max-height: 44vh; }
+html[data-narrow] .tk-warn-list { flex: none; max-height: none; overflow: visible; }
+html[data-narrow] .tk-pv { flex: none; }
+html[data-narrow] .tk-plist { flex: none; max-height: none; overflow: visible; }
+
+/* 放不下一行的条都允许折行：慢提示黄条、待决的工具条与底条；分段选项内边距收一档、按字数分宽，长标签少截点 */
+html[data-narrow] .tk-slow { flex-wrap: wrap; row-gap: var(--sp-4); height: auto; padding: var(--sp-6) var(--sp-12); }
+html[data-narrow] .tk-pbar { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .tk-pfoot { flex-wrap: wrap; row-gap: var(--sp-8); }
+html[data-narrow] .tk-pnd-seg { max-width: 100%; }
+html[data-narrow] .tk-pnd-seg .k-seg-opt,
+html[data-narrow] .tk-tabs-row .k-seg-opt { flex: 1 1 auto; padding: 0 var(--sp-4); }
+html[data-narrow] .tk-ck { max-width: 100%; min-height: var(--h-chip); flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .tk-pinp { max-width: 100%; }
