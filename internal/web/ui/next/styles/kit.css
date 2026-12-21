@@ -802,6 +802,9 @@ html[data-narrow] .k-sbar {
   background: var(--overlay); box-shadow: var(--ring-border), var(--elev-3);
 }
 html[data-narrow] .k-sbar:not(.is-dirty):not(:has(.k-sbar-note > *)) { position: static; box-shadow: var(--ring-border); }
+/* 左边有提醒、开关时它们独占一行，计数和键在下面一行靠右 */
+html[data-narrow] .k-sbar-note { flex-wrap: wrap; row-gap: var(--sp-2); white-space: normal; }
+html[data-narrow] .k-sbar-note:not(:empty) { flex: 1 1 100%; }
 html[data-narrow] .k-sbar-save { min-width: 72px; margin-left: auto; }
 
 /* 说明和报错放不下一行就折行，不截、不撑宽 */

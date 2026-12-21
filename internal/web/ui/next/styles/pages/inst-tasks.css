@@ -546,12 +546,6 @@ html[data-narrow] .tk-wrow .k-seg { width: auto; }
 html[data-narrow] .tk-whenv { flex: 1 1 120px; }
 html[data-narrow] .tk-foot .tk-addb { width: 100%; }
 
-/* 保存条：吸底见 kit.css，这里只允许条里的东西折成两行——两个开关、未保存计数和保存键
-   不叠在一起（注意只改这一页的条，别波及共用的 kit.css） */
-html[data-narrow] .tk > .k-sbar {
-  height: auto; min-height: var(--h-bar); flex-wrap: wrap; row-gap: var(--sp-4);
-  padding-top: var(--sp-4); padding-bottom: var(--sp-4);
-}
-html[data-narrow] .tk > .k-sbar > .k-sbar-note:not(:empty) { flex: 1 1 100%; }
-html[data-narrow] .tk .k-sbar-note { white-space: normal; }
+/* 保存条里一直放着两个开关：没有改动时照旧待在页尾，不因为它们浮着挡内容 */
+html[data-narrow] .tk > .k-sbar:not(.is-dirty) { position: static; box-shadow: var(--ring-border); }
 html[data-narrow] .tk-sws { flex-wrap: wrap; row-gap: var(--sp-4); column-gap: var(--sp-16); }

@@ -1385,18 +1385,12 @@
    注意 .px-edw / .px-acts 也被「文件」页共用（inst-files.css 没窄屏段），所以代理配置的规则都挂在 .px 下，
    不波及文件页；文件页的编辑框窄屏怎么排，留给 inst-files.css 的主人。 */
 
-/* 四页共有：根不再占满面板高；保存条允许折两行（有内容的提示独占一行，计数和键在下面一行靠右） */
+/* 四页共有：根不再占满面板高（保存条怎么折行、什么时候吸底见 kit.css） */
 html[data-narrow] .st-cm,
 html[data-narrow] .rw,
 html[data-narrow] .st-jv,
 html[data-narrow] .px { flex: none; }
 html[data-narrow] .st-state { min-height: 60vh; }
-html[data-narrow] :is(.st-cm, .rw, .st-jv, .px) > .k-sbar {
-  height: auto; min-height: var(--h-bar); flex-wrap: wrap; row-gap: var(--sp-4);
-  padding-top: var(--sp-4); padding-bottom: var(--sp-4);
-}
-html[data-narrow] :is(.st-cm, .rw, .st-jv, .px) > .k-sbar > .k-sbar-note:not(:empty) { flex: 1 1 100%; }
-html[data-narrow] :is(.st-cm, .rw, .st-jv, .px) .k-sbar-note { white-space: normal; flex-wrap: wrap; row-gap: var(--sp-2); }
 
 /* ---- 常用设置 ---- */
 /* 顶栏：分组片放进横着滑的条（选中的片由 slide.js 跟着滚），搜索框另起一行铺满 */
