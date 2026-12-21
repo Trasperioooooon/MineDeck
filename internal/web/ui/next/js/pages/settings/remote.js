@@ -814,6 +814,13 @@ export function mount(ctx) {
   }
 
   // ---- 交互：开关 / 保存密码 / 放弃 ----
+  // 密码存上了就把框清空；请求还没回来时框里又改过的不清，留着让人接着存（清了会以为存的是后来打的那个）
+  function clearSavedPw(saved) {
+    if (pwInput.value !== saved) return;
+    st.draft = "";
+    pwInput.value = "";
+  }
+
   async function handleToggle(turnOn) {
     if (st.saving || isSwitchLocked()) {
       sw.setChecked(st.on, { silent: true });
@@ -854,8 +861,7 @@ export function mount(ctx) {
       if (!alive) return;
       if (body.lanPassword) {
         st.set = true;
-        st.draft = "";
-        pwInput.value = "";
+        clearSavedPw(body.lanPassword);
         st.weakPassword = false;
         clearBad();
         tickSave();
@@ -920,8 +926,7 @@ export function mount(ctx) {
       await ctx.api.put("/api/config", body);
       if (!alive) return true;
       st.set = true;
-      st.draft = "";
-      pwInput.value = "";
+      clearSavedPw(v);
       st.weakPassword = false;
       curInput.value = "";
       clearBad();
