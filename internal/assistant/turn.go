@@ -335,7 +335,7 @@ func (s *Service) settleWait(who ops.Caller, sess *Session) bool {
 		}
 		sess.mu.Lock()
 		callID := w.Props[pid]
-		w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(out, "", "")}
+		w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(out, "")}
 		it := setOutcome(sess, pid, out, "", who.Actor, "")
 		if it != nil {
 			setSent(it, callID, w.Results[callID].Content)
@@ -718,11 +718,11 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 		case res.Stop == ai.StopMaxTokens:
 			status, msg = "skipped", "回复到了输出上限被截断，这次调用的参数可能不完整，没有执行。"
 		case tc.Bad != "":
-			status, msg = "error", "参数格式不对（"+tc.Bad+"），没有执行。请重新调用。"
+			status, msg = "error", "参数格式不对（"+s.redact.Text(tc.Bad)+"），没有执行。请重新调用。"
 		case (isFileRead || tc.Name == fileReadToolName) && !fileReadPlatformAllowed():
 			status, msg = "error", "Linux 服务端模式已禁用读取主机其它文件的 file_read 工具。"
 		case !isFileRead && op == nil:
-			status, msg = "error", "没有这个工具："+tc.Name
+			status, msg = "error", "没有这个工具："+s.redact.Text(tc.Name)
 		case isFileRead && (!caller.Local || caller.Source != ops.SrcAssistant):
 			status, msg = "error", "局域网会话不能读取主机上的其它文件。"
 		case isWait && budget.Waits >= maxWaits:
@@ -745,6 +745,7 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 				status, prop = "pending", p
 			case err != nil:
 				status, msg = "error", "执行失败："+s.redact.Text(err.Error())
+				content = "执行失败：\n" + FormatError(s.redact, err)
 			default:
 				status, content = "done", s.content(out)
 			}
@@ -752,6 +753,9 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 		if readDone {
 			s.publishItem(sess, it)
 			continue
+		}
+		if content == "" && msg != "" {
+			content = s.content(msg)
 		}
 		sess.mu.Lock()
 		ti.Status = status
@@ -763,8 +767,8 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 			ti.Sent = content
 			w.Results[tc.ID] = ai.ToolResult{ID: tc.ID, Content: content}
 		default:
-			ti.Error, ti.Sent = msg, msg
-			w.Results[tc.ID] = ai.ToolResult{ID: tc.ID, IsError: true, Content: msg}
+			ti.Error, ti.Sent = msg, content
+			w.Results[tc.ID] = ai.ToolResult{ID: tc.ID, IsError: true, Content: content}
 		}
 		var early *ops.Resolution
 		if prop != nil {
@@ -816,6 +820,11 @@ func FormatResult(red *Redactor, v any) string {
 			body = trimLines(red, v, body)
 		}
 	}
+	return dataBlock(body)
+}
+
+// dataBlock 为已脱敏的正文标出不可信数据边界。
+func dataBlock(body string) string {
 	if len(body) > maxResult {
 		cut := maxResult
 		for cut > 0 && !utf8.RuneStart(body[cut]) {
@@ -899,16 +908,21 @@ func (s *Service) applyResolution(sess *Session, r ops.Resolution) bool {
 	if r.Err != nil {
 		errText = s.redact.Text(r.Err.Error())
 	}
-	content := outcomeText(string(r.Outcome), r.Reason, errText)
-	res := ai.ToolResult{ID: callID, Content: content, IsError: r.Outcome != ops.OutDone}
-	if r.Outcome == ops.OutDone {
+	reason := s.redact.Text(r.Reason)
+	res := ai.ToolResult{ID: callID, IsError: r.Outcome != ops.OutDone}
+	switch r.Outcome {
+	case ops.OutDone:
 		res.Content = "用户确认了，已经执行。结果：\n" + s.content(r.Result)
+	case ops.OutRejected:
+		res.Content = s.content(outcomeText(string(r.Outcome), reason))
+	default:
+		res.Content = outcomeText(string(r.Outcome), "") + "\n" + FormatError(s.redact, r.Err)
 	}
 	if r.By.Source.Human() && (r.Outcome == ops.OutDone || r.Outcome == ops.OutFailed) {
 		w.Confirmed = true
 	}
 	w.Results[callID] = res
-	it := setOutcome(sess, r.Proposal.ID, string(r.Outcome), r.Reason, r.By.Actor, errText)
+	it := setOutcome(sess, r.Proposal.ID, string(r.Outcome), reason, r.By.Actor, errText)
 	if it != nil {
 		setSent(it, callID, res.Content)
 	}
@@ -960,10 +974,10 @@ func setOutcome(sess *Session, pid, outcome, reason, by, errText string) *Item {
 }
 
 // outcomeText 提案的结局交还给 AI 时怎么说。
-func outcomeText(outcome, reason, errText string) string {
+func outcomeText(outcome, reason string) string {
 	switch outcome {
 	case string(ops.OutFailed):
-		return "用户确认了，但执行失败：" + errText
+		return "用户确认了，但执行失败："
 	case string(ops.OutRejected):
 		if reason != "" {
 			return "用户拒绝了这个操作，没有执行。用户说：" + reason
@@ -972,7 +986,7 @@ func outcomeText(outcome, reason, errText string) string {
 	case string(ops.OutExpired):
 		return "提案在有效期内没有被确认，已经过期，没有执行。需要的话可以重新提出。"
 	case string(ops.OutInvalid):
-		return "提案作废了，没有执行（" + errText + "）。请先重新查看最新的情况，再决定要不要重新提出。"
+		return "提案作废了，没有执行。请先核对最新情况。"
 	case "canceled":
 		return "用户没有处理这张确认卡片，直接发了新消息，提案已取消，没有执行。"
 	}

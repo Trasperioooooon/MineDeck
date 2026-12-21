@@ -200,7 +200,7 @@ func (r *Registry) ConfirmWith(ctx context.Context, approver Caller, id string, 
 	if op.Preview != nil {
 		plan, err := op.Preview(ctx, p.Caller, p.Args)
 		if err != nil {
-			return void(OutInvalid, Errorf(409, "提案作废：%v。请让 AI 重新预览", err))
+			return void(OutInvalid, Errorf(409, "提案作废：%w。请让 AI 重新预览", err))
 		}
 		var pre map[string]string
 		if plan != nil {

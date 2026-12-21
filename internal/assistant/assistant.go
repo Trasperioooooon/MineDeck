@@ -793,7 +793,7 @@ func loadSession(path string) (*Session, error) {
 		}
 		for pid, callID := range w.Props {
 			if _, ok := w.Results[callID]; !ok {
-				w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(string(ops.OutExpired), "", "")}
+				w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(string(ops.OutExpired), "")}
 				setOutcome(sess, pid, string(ops.OutExpired), "", "", "程序重启过，这张确认卡片已失效")
 			}
 		}
