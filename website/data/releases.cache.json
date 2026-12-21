@@ -1,5 +1,52 @@
 [
  {
+  "tag_name": "v3.5.0-beta.4",
+  "name": "v3.5.0-beta.4",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-21T11:04:31Z",
+  "html_url": "https://github.com/Trasperioooooon/MineDeck/releases/tag/v3.5.0-beta.4",
+  "body": "> **这是测试版。** 正式版 v3.5.0 将在测试后发布。\n> - 使用正式版的用户默认不会收到测试版更新。如需试用，可在「设置 → 关于与其他」中将更新渠道改为「最新版（包括测试版）」后检查更新，或下载附件中的 `MineDeck.exe` 替换原文件。\n> - 试用前请备份整个 MineDeck 文件夹。\n\n本版为手机和平板启用新界面并移除旧界面，同时改进隧道状态提示与建服体验。此外，本版修复了多窗口同时使用、保存途中修改等情况下可能丢失或覆盖改动的问题。\n\n## 主要变化\n\n### 改进\n\n- **手机和平板用上新界面**：通过「设置 → 手机远程管理」在局域网打开 MineDeck 时，浏览器宽度较窄的手机和平板改用单栏排列的新界面，与电脑浏览器中打开的界面一致，仅支持在本机进行的操作仍然只能在电脑上进行。旧界面现已移除，以前收藏的地址和二维码照常可用，电脑窗口的排版不变。\n- **自建 frps 隧道状态与提示**：自建 frps 隧道的失败原因现在只显示说明本身，不再带时间和颜色代码；连上以后如果服务端断开，状态会改为「连接失败」，重新连上后自动恢复为「运行中」（此前一直显示「运行中」）。\n- **隧道列表展示**：在「设置 → 内网穿透」的隧道列表中，没连上的隧道直接写出原因；隧道处于正在连接、尚未连上时，列表中不再继续给出上次的公网地址。\n- **端口占用提醒与接管避让**：新建或导入服务器时，如果端口与已有服务器相同或被其他程序占用，会在「端口配置」栏下方提醒；接管本机服务器时，只有原端口被 MineDeck 里的其他服务器使用时才自动更换并说明，被其他程序占用时只做提醒。\n- **用地图创建自动定位版本**：用地图创建服务器时，版本列表会自动滚动到为该地图选好的版本。\n\n### 修复\n\n- **安全：MCP 配置与变更说明**：外部 AI 通过 MCP 提出修改服务器配置时，返回给它的说明中密码、密钥一类的值现在会遮住，界面中的确认卡片仍正常显示；「设置 → AI（可选）」中 MCP 配置预览不再直接显示访问令牌，点击「复制配置」复制的内容仍然完整。\n- **多窗口操作相互覆盖**：两个窗口（或者电脑与手机）同时打开时，一侧刚收回的「游戏内 AI」授权或刚删除的「AI 伙伴」禁挖区域，不再被另一侧保存其他设置时存回去。\n- **保存途中继续修改**：在「定时任务」、服务器「常用」「启动与内存」「全部配置」、「手机远程管理」中的访问密码以及「AI（可选）」等页面点击「保存」后，如果尚未存完时又改了内容，后改的部分不再丢失或被当成已经保存。\n- **提交创建或导入后立即切页**：点击「创建服务器」「导入并创建」「导入交接包」或「接管服务器」后马上切换到其他页面，不再影响正在进行的创建或接管过程；离开后如果发生失败，界面仍会弹出提示。\n- **预装插件与模组一致性**：新建或用地图创建服务器时，只自动安装在「选择预装插件」或「选择预装模组」这一步里看到过的内容；在服务器的「插件」「模组」或「插件和模组」页点击「一并安装」前，会列出每一项。\n- **其他问题修复**：修复「定时任务」点击「放弃修改」后「删除」没有反应的问题；「换地图」卡住时直接写出原因和要检查的文件夹（局域网查看时不显示本机路径）；在仅支持整机录音的系统（如 Windows 10）上，「音乐共享」不再列出程序并禁用「单程序采集」；更换「AI（可选）」中的服务商、接口地址或 API Key 后，「模型列表」不再显示旧结果。\n\n## 尚未实测的部分\n\n- **手机端真机体验**：手机新界面目前只在电脑上按手机尺寸检查过，还没有在真机上完整试过，特别是软键盘弹出时的位置、刘海与手势条留白和 iPhone 上的滚动；遇到显示不对的地方，欢迎附上手机型号和截图反馈。\n- **平台隧道断线恢复**：自建 frps 的断开和重连已经使用本机搭建的 frps 实际走过一遍，OpenFrp 和樱花穿透的断线恢复目前还没有单独实测，断开时的状态显示与之前的版本相同。\n\n\n## What's Changed\n* 手机用上新界面的窄屏排法，删掉旧界面和只测它的两套测试 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/66\n* 新界面：修挪旧用例时查出的 33 处毛病（授权名单、暂存包、待装清单等） by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/67\n\n\n**Full Changelog**: https://github.com/Trasperioooooon/MineDeck/compare/v3.5.0-beta.3...v3.5.0-beta.4",
+  "assets": [
+   {
+    "name": "minedeck-companion-forge-1.20.1-0.2.1.jar",
+    "size": 121733,
+    "digest": "sha256:06449d8836017a8c2d4ee22a2bcb19b034c08db9877d029bf4f48c0d25014474",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.4/minedeck-companion-forge-1.20.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-companion-neoforge-1.21.1-0.2.1.jar",
+    "size": 122991,
+    "digest": "sha256:6ea730abf3616d0853ca07eedd6d3681c741e06f185d4bc5c9595cd5fe8c690e",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.4/minedeck-companion-neoforge-1.21.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-linux-amd64.tar.gz",
+    "size": 11837188,
+    "digest": "sha256:c978b5323149bb040f793ab5ed726794d575ed7506dd91ae8701ca36a40e87ad",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.4/minedeck-linux-amd64.tar.gz"
+   },
+   {
+    "name": "minedeck-linux-arm64.tar.gz",
+    "size": 11110256,
+    "digest": "sha256:fca076748a4878d491e93a43e37d146f3d9ac38bb866c4227059bb1d50bad9a6",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.4/minedeck-linux-arm64.tar.gz"
+   },
+   {
+    "name": "MineDeck.exe",
+    "size": 26712064,
+    "digest": "sha256:b80d6bb453c9d83e242c77846e1459789b8c988064fe6dee6a3f25dfcc052664",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.4/MineDeck.exe"
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 491,
+    "digest": "sha256:a2616506fd760a2ad4f3ffd764ed3ee433b4403fe83151c2f452afe7afd5dad5",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.4/SHA256SUMS"
+   }
+  ]
+ },
+ {
   "tag_name": "v3.5.0-beta.3",
   "name": "v3.5.0-beta.3",
   "draft": false,
