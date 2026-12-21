@@ -662,10 +662,10 @@ html[data-narrow] .wd-go { flex: 1 1 100%; }
 html[data-narrow] .wd-home { flex: none; grid-template-columns: minmax(0, 1fr); }
 html[data-narrow] .wd-dz { flex: none; }
 
-/* 恢复点卡片：名字和状态标签一行，操作键换到下一行靠右 */
+/* 恢复点卡片：名字、状态标签、操作键一行，放不下时操作键换到下一行，都靠右 */
 html[data-narrow] .wd-pn { flex-wrap: wrap; row-gap: var(--sp-4); }
 html[data-narrow] .wd-pn .k-sp { display: none; }
-html[data-narrow] .wd-pa { flex: 1 1 100%; justify-content: flex-end; }
+html[data-narrow] .wd-pa { margin-left: auto; justify-content: flex-end; }
 html[data-narrow] .wd-pa:empty { display: none; }
 
 /* 向导各屏：封面、两栏、底部条放不下一行就折行 */
@@ -677,6 +677,7 @@ html[data-narrow] .wd-set-row { flex-wrap: wrap; row-gap: var(--sp-4); }
 html[data-narrow] .wd-strip { flex-wrap: wrap; height: auto; gap: var(--sp-8) var(--sp-14); padding: var(--sp-8) var(--sp-14); }
 html[data-narrow] .wd-foot { flex-wrap: wrap; height: auto; row-gap: var(--sp-8); }
 
-/* 进度页：步骤和日志上下排，日志随整页滚 */
+/* 进度页：步骤和日志上下排；日志限高、自己滚，脚本才能一直停在最新一行 */
 html[data-narrow] .wd-task { flex: none; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12) 0; }
 html[data-narrow] .wd-log { flex: none; }
+html[data-narrow] .wd-log-list { max-height: 44vh; }

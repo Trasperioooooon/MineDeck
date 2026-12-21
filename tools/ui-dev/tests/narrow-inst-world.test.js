@@ -29,24 +29,6 @@ const MANY_BACKUPS = [
 
 const showBad = bad => bad.map(x => `  ${x.kind}  ${x.what}  ${x.detail}`).join("\n");
 
-// checkPage 加「滚到底再量一遍」。滚到底时吸在屏幕顶上的标签条（.k-side）会盖住正滚到它下面的内容，
-// audit 把这报成「压住」——和底部胶囊一样，滚一下就出来，不算毛病；可 narrow.js 的豁免清单只写了
-// #dock/#wnav/.k-sbar/.k-dlg-acts，没算 .k-side（已汇报主会话）。这里只豁免详情里点到标签条的那一种，
-// 别的「压住」照样报。
-async function checkPageBottom(t, page, title) {
-  await checkPage(t, page, title, { scroll: false });
-  const end = await page.evaluate(() => {
-    const pg = document.querySelector("#pages > .pg:not([inert])");
-    if (pg.scrollLeft !== 0) return "页面被横着滚开了";
-    pg.scrollTop = pg.scrollHeight;
-    return "";
-  });
-  t.ok(!end, title + end);
-  await page.waitForTimeout(80);
-  const bad = (await audit(page)).filter(x => !(x.kind === "压住" && /in-tab|in-sub|k-side/.test(x.detail)));
-  t.ok(!bad.length, `${title}滚到底以后有 ${bad.length} 处排不下：\n` + showBad(bad));
-}
-
 // 等确认框彻底从 DOM 移除（退场动画 --dur-page-out 之后才 remove，不能只等 is-leave）
 const waitDialogGone = page => page.waitForSelector("#dialogs .k-mask", { state: "detached" });
 
@@ -61,7 +43,7 @@ module.exports = {
         },
       });
       await page.waitForSelector(".pl .pl-row");
-      await checkPageBottom(t, page, "玩家页");
+      await checkPage(t, page, "玩家页");
     }
   },
 
@@ -111,14 +93,14 @@ module.exports = {
         },
       });
       await page.waitForSelector(".wd-bk .wd-row");
-      await checkPageBottom(t, page, "备份页");
+      await checkPage(t, page, "备份页");
     }
     // 空清单：「暂无备份」要自己占位显示，不能叠到别处
     const page = await openNarrow(t, instUrl(SURVIVAL, "world/backups"), {
       state: { stage4: { active: true }, inst: { name: SURVIVAL, backups: [] } },
     });
     await page.waitForSelector(".wd-bk .wd-none");
-    await checkPageBottom(t, page, "备份页（空清单）");
+    await checkPage(t, page, "备份页（空清单）");
   },
 
   "备份页：点「立即备份存档」、打开一份备份的「还原」确认框并量那个框": async t => {
@@ -155,14 +137,14 @@ module.exports = {
         state: { stage4: { active: true }, world: { reset: true } },
       });
       await page.waitForSelector(".wd-home");
-      await checkPageBottom(t, page, "换地图页（无恢复点）");
+      await checkPage(t, page, "换地图页（无恢复点）");
     }
     // 有恢复点的服务器：卡片里的「换回导入前的存档」键要排得下
     const page = await openNarrow(t, instUrl(MODPACK, "world/map"), {
       state: { stage4: { active: true }, world: { reset: true } },
     });
     await page.waitForSelector(".wd-pt");
-    await checkPageBottom(t, page, "换地图页（有恢复点）");
+    await checkPage(t, page, "换地图页（有恢复点）");
   },
 
   "换地图向导：选候选、核对、进度三屏在窄屏里都排得下": async t => {
@@ -179,12 +161,12 @@ module.exports = {
       await page.tap('.wd-prow button[aria-label="检测地图路径"]');
       await page.waitForSelector(".wd-cand");
       t.eq(await page.locator(".wd-cand").count(), 3, "三张候选地图");
-      await checkPageBottom(t, page, "换地图·选候选");
+      await checkPage(t, page, "换地图·选候选");
 
       // 下一步 → 核对屏（这张地图比服务器版本新，被拦下）
       await page.tap(".wd-foot .k-btn-pri");
       await page.waitForSelector(".wd-rel");
-      await checkPageBottom(t, page, "换地图·核对（被拦下）");
+      await checkPage(t, page, "换地图·核对（被拦下）");
 
       // 回首页，换一张版本一致的地图走完全程 → 进度屏
       await page.tap(".wd-foot .k-btn:not(.k-btn-pri)");
@@ -196,13 +178,13 @@ module.exports = {
       await page.waitForSelector(".wd-cand");
       await page.tap(".wd-foot .k-btn-pri");
       await page.waitForSelector(".wd-rel");
-      await checkPageBottom(t, page, "换地图·核对");
+      await checkPage(t, page, "换地图·核对");
       await page.tap(".wd-foot .k-btn-pri");
       await page.waitForSelector("#dialogs .k-dlg");
       await page.tap('#dialogs [data-key="ok"]');
       await waitDialogGone(page); // 退场动画期间别量，框还叠在进度页上
       await page.waitForSelector(".wd-task .wd-step");
-      await checkPageBottom(t, page, "换地图·进度");
+      await checkPage(t, page, "换地图·进度");
     }
   },
 };

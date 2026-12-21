@@ -1104,7 +1104,7 @@ html[data-narrow] .in-ntc-t { flex: 1; text-align: left; line-height: var(--h-bt
 
 html[data-narrow] .in-body { display: block; }
 html[data-narrow] .in-tab { padding: 0 var(--sp-12); gap: var(--sp-6); }
-html[data-narrow] .in-subs { flex-direction: row; }
+html[data-narrow] .in-subs { flex: none; flex-direction: row; }
 html[data-narrow] .in-sub { height: var(--h-btn); padding: 0 var(--sp-10) 0 var(--sp-18); }
 html[data-narrow] .in-sub.is-on::before { left: 7px; top: 50%; margin-top: calc(0px - var(--sp-3)); }
 html[data-narrow] .in-cp-ph { min-height: 40vh; }
