@@ -67,6 +67,7 @@ export function mount(ctx) {
     save: async () => {
       s.saved++;
       if (s.saveThrow) throw new Error("保存炸了");
+      if (s.leftOver) { s.dirty = --s.leftOver; return true; } // 存上了，途中又改出来的还剩着
       if (s.saveOK) s.dirty = 0;
       return s.saveOK;
     },
@@ -331,6 +332,19 @@ module.exports = {
     t.eq(await at(page), ["#/b", "B1"], "之后照常能换页");
     t.ok(t.errors.every(e => e.includes("保存炸了")), "不应有别的报错：" + JSON.stringify(t.errors));
     t.errors.length = 0; // 这一条就是故意让脚本抛错的，跑完不再查
+  },
+
+  "离开时选「保存」：存完还有剩的接着存、存干净了才走；存了三遍还有剩的留在原页": async t => {
+    const page = await harness(t, "#/a");
+    await page.evaluate(() => { Object.assign(window.T.pages.a, { dirty: 1, leftOver: 9 }); window.T.answer = "save"; });
+    await page.click("#to-b");
+    await t.until(() => page.evaluate(() => window.T.pages.a.saved === 3), "存了三遍");
+    await page.waitForTimeout(100);
+    t.eq([await page.evaluate(() => window.T.pages.a.saved), ...await at(page)], [3, "#/a", "A1"], "还有剩的，留在原页，不会一直存下去");
+    await page.evaluate(() => { Object.assign(window.T.pages.a, { saved: 0, leftOver: 2 }); });
+    await page.click("#to-b");
+    await page.waitForFunction(() => window.T.pages.b);
+    t.eq([await page.evaluate(() => window.T.pages.a.saved), await page.evaluate(() => window.T.asks.length), ...await at(page)], [2, 2, "#/b", "B1"], "第二遍存干净，只问一次就走");
   },
 
   "刷新键：取消、保存失败、连发和带 Alt 都不刷新；不保存和保存成功真的刷新": async t => {

@@ -162,6 +162,7 @@ module.exports = {
     await page.click(valSel);
     await page.fill(".k-step-in", "99");
     await page.keyboard.press("Enter");
+    await page.waitForSelector(".k-tip.is-on"); // 说明下一帧才亮起来
     const errState = await page.evaluate(() => ({
       bad: window.K.stpSteps.el.classList.contains("is-bad"),
       stillEditing: !!document.querySelector(".k-step-in"),
