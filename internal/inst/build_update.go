@@ -195,6 +195,9 @@ func (m *Manager) runSwitchBuild(parent context.Context, t *tasks.Task, i *Insta
 
 	dir := i.Dir
 	oldTarget := i.LaunchTarget
+	if i.Core == mcsrc.CoreForge { // 老版本 Forge 的构建号可能带分支后缀，AI 助手、直接调接口的不一定写全；界面传来的本来就是全的
+		build = mcsrc.ForgeFullBuild(ctx, i.MC, build)
+	}
 	newTarget, err := switchBuildInstall(ctx, t, i, build, needInstaller)
 	if err != nil {
 		return err

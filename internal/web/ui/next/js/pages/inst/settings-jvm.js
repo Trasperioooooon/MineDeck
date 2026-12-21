@@ -85,7 +85,15 @@ function formatBuildName(core, id) {
   return s.startsWith("#") ? s : `#${s}`;
 }
 
-function normBuilds(raw, curBuild) {
+// 老版本 Forge 的一部分构建号带分支后缀（10.13.4.1614-1.7.10）。接管来的、旧版本记下的可能只有前面的数字，
+// 列表里没有一样的、只有一个「数字-后缀」时就是它；认不出的原样返回
+function fullBuildOf(core, id, list) {
+  if (core !== "forge" || !id || id.includes("-") || list.some(b => b.id === id)) return id;
+  const hits = list.filter(b => b.id.startsWith(`${id}-`));
+  return hits.length === 1 ? hits[0].id : id;
+}
+
+function normBuilds(raw, curBuild, core) {
   const arr = Array.isArray(raw) ? raw : [];
   const list = [];
   const seen = new Set();
@@ -100,7 +108,7 @@ function normBuilds(raw, curBuild) {
       recommended: typeof it === "object" && it ? !!it.recommended : idx === 0,
     });
   }
-  const cb = String(curBuild || "").trim();
+  const cb = fullBuildOf(core, String(curBuild || "").trim(), list);
   if (cb && list.length && !seen.has(cb)) {
     list.push({ id: cb, label: "", recommended: false });
   }
@@ -1464,7 +1472,9 @@ export async function mount(ctx, shell) {
     paintBuild();
     try {
       const bRes = await ctx.api.get(`/api/builds?core=${encodeURIComponent(inst.core)}&mc=${encodeURIComponent(inst.mc)}`);
-      builds = normBuilds(bRes, inst.build);
+      builds = normBuilds(bRes, inst.build, inst.core);
+      base.build = fullBuildOf(inst.core, base.build, builds);
+      cur.build = fullBuildOf(inst.core, cur.build, builds);
       buildsLoading = false;
       buildsErr = "";
       if (!builds.length) {

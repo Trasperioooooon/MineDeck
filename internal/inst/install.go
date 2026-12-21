@@ -330,6 +330,14 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 				t.Logf("没有指定构建，这个版本也没有推荐的，用最新的 %s", b)
 			}
 			req.Build = b
+		} else if req.Core == mcsrc.CoreForge && !req.CoreOnly {
+			// 整合包清单里的 Forge 版本通常不带分支后缀（1.7.10 的 10.13.4.1614）：记进 instance.json 的用官方的完整写法，
+			// 和构建列表里的一致。重新安装核心（CoreOnly）不改记录，照原来记的装；下载地址那边两种写法都认
+			t.StartStep(2) // 要查构建列表，同上算「下载核心」这一步
+			if full := mcsrc.ForgeFullBuild(ctx, req.MC, req.Build); full != req.Build {
+				t.Logf("Forge %s 的完整构建号是 %s", req.Build, full)
+				req.Build = full
+			}
 		}
 	}
 	installer, err := startCoreDownload(ctx, t, req, dir)
