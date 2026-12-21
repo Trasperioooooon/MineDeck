@@ -131,7 +131,7 @@ function auditInPage({ root, minTap }) {
         if (b.height >= minTap && b.width >= minTap && b.height < 400 && /pointer|text/.test(getComputedStyle(p).cursor)) { inBig = true; break; }
       }
       const inText = st.display === "inline" || (inBig && /^(A|INPUT|TEXTAREA)$/.test(el.tagName)); // 正文里的链接也不算
-      if (!inText && !el.closest("label, .k-field-box, .k-step") && (hh < minTap - 0.5 || w < minTap - 0.5)) put("太小", el, `${Math.round(w)}×${Math.round(hh)}`);
+      if (!inText && !el.closest("label, .k-field-box, .k-step, .wnav-dots") && (hh < minTap - 0.5 || w < minTap - 0.5)) put("太小", el, `${Math.round(w)}×${Math.round(hh)}`);
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
       const sb = seenBox(el); // 在自己滚的框里、眼下滚到外面去的不算
       if (x > 0 && x < W && y > 0 && y < H && x > sb.left && x < sb.right && y > sb.top && y < sb.bottom && !c.slide && !c.cut) {

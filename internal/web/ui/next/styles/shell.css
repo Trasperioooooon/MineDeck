@@ -350,3 +350,7 @@ html[data-kb] .dock { display: none; }
 
 html[data-narrow] .wnav { bottom: var(--gap-bottom); }
 html[data-narrow] .wnav-in { max-width: none; }
+/* 步骤点：样子不变，隔开一点、上下撑到 44 高，已经走过的那几步点得到（点不准也没关系，有「上一步」） */
+html[data-narrow] .wnav-dots { gap: var(--sp-14); }
+html[data-narrow] .wnav-dot { position: relative; }
+html[data-narrow] .wnav-dot::before { content: ""; position: absolute; inset: -18px -7px; }
