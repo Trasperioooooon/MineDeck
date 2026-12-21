@@ -1786,6 +1786,17 @@ module.exports = {
       t.eq(await page.getAttribute("#wnav .wbtn-next", "aria-disabled"), "true", "等的时候下一步灰着");
     });
     await page.waitForSelector(".s3-cov");
+    // 回去再拖一个本地文件，没传完就点下一步：同样等它落定
+    await page.click("#wnav .wbtn-back");
+    await page.waitForSelector(".mc-crow");
+    await holdPost(page, "**/api/modcart/local", async () => {
+      await page.setInputFiles('.mc-cart input[type="file"]', fakeJar("quick-1.0.jar"));
+      await page.click("#wnav .wbtn-next");
+    }, async () => {
+      await page.waitForTimeout(200);
+      t.eq(await page.locator(".s3-cov").count(), 0, "本地文件没传完以前还停在这一步");
+    });
+    await page.waitForSelector(".s3-cov");
     await page.fill(".s3-ie.is-title", "手快的服");
     await page.click("#nw-eula .k-sw");
     await page.click("#wnav .wbtn-next");
@@ -1793,6 +1804,7 @@ module.exports = {
     await page.click("#wnav .wbtn-next");
     await t.until(() => !!t.mock.state.modcart.lastInstall, "建好以后自动接着装", 6000);
     t.eq(t.mock.state.modcart.lastInstall.expect.length, 1, "刚加的那一项在内");
+    t.eq(t.mock.state.modcart.lastInstall.copied, 1, "刚传的本地文件也在内");
   },
 
   "导入整合包、导入地图：点了创建马上切走，后来失败了才清掉暂存的那一份，并报出来；地图成功时不清": async t => {

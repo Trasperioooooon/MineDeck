@@ -281,10 +281,10 @@ module.exports = {
       await elsewhere(t, path, { removeAllowed: ["Notch_CN"] });
       await addName("Eve");
     });
-    t.eq(bodies[0], { aliases: ["@小助手"], removeAllowed: ["Alex"] }, "只发改过的项，名单按名字收回");
     await t.until(async () => (await saveOff(page)) !== "true", "存完，途中加的人还能存");
     t.eq(allowed(), [], "别处收回的两个、这边收回的一个都没有回来");
     t.eq(t.mock.state.gc.insts[SURV].settings.perPlayer, 7, "别处改的次数没被旧值盖回去");
+    t.eq(bodies[0], { aliases: ["@小助手"], removeAllowed: ["Alex"] }, "只发改过的项，名单按名字收回");
     t.eq([await on("Notch_CN"), await on("Eve")], ["false", "true"], "途中别处收回的跟着关上，这边途中加的还开着");
     t.ok((await count(page)).includes("1 项修改未保存"), "只有途中加的那个人算没保存：" + await count(page));
     await page.click(".k-sbar-save");
@@ -324,9 +324,9 @@ module.exports = {
     await page.click(dlg + '[data-key="ok"]');
     await closed();
     const bodies = await holdPut(page, "**/companion/settings", () => page.click(".k-sbar-save"), () => addZone("late"));
-    t.eq(bodies[0], { removeZones: ["farm", "home"], addZones: [{ ...zone("base") }] }, "只发动过的区域");
     await t.until(async () => (await saveOff(page)) !== "true", "存完，途中加的那条还能存");
     t.eq(saved(), "base,mine", "别处加的还在、别处删的没有回来");
+    t.eq(bodies[0], { removeZones: ["farm", "home"], addZones: [{ ...zone("base") }] }, "只发动过的区域");
     t.eq(await rows(), "base,mine,late", "页面上也跟着换，途中加的还在");
     t.ok((await count(page)).includes("1 项修改未保存"), "途中加的算一项没保存：" + await count(page));
     await page.click(".k-sbar-save");

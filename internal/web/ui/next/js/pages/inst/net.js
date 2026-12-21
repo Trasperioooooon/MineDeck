@@ -929,7 +929,8 @@ export async function mount(ctx, shell) {
     refs.dotEl.className = `nt-dot ${st.cls}`;
     refs.stTxtEl.textContent = st.text;
 
-    const addr = t.publicAddr || "";
+    // 这次没连上就报错了：上次的地址连不进来，不给人复制。刚建好、正在连的照旧显示，地址是平台已经分好的
+    const addr = t.running && !t.online && t.lastError ? "" : t.publicAddr || "";
     refs.addrValEl.className = "nt-addr-val" + (isVoice ? " is-sm" : "") + (addr ? "" : " is-empty");
     refs.addrValEl.textContent = addr || emptyAddr;
     if (refs.addrSig !== addr) {

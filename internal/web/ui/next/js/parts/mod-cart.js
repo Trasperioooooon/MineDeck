@@ -167,7 +167,7 @@ export function createModCart(opts = {}) {
   const pendingLocals = new Set();
   let clearing = false;
 
-  // 点了「加入」「移除」「清空」、清单还没跟着变的有几下；settled() 等它们都落定（失败也算）
+  // 点了「加入」「移除」「清空」、选了本地文件，清单还没跟着变的有几下；settled() 等它们都落定（失败也算）
   let changing = 0;
   const whenSettled = [];
   function beginChange() {
@@ -977,9 +977,14 @@ export function createModCart(opts = {}) {
   }
 
   async function uploadLocalFiles(files) {
+    const done = beginChange();
+    try { await uploadEach(Array.from(files || [])); } finally { done(); }
+    if (!destroyed) await refreshDeps();
+  }
+
+  async function uploadEach(list) {
     await awaitPendingClear();
     if (destroyed) return;
-    const list = Array.from(files || []);
     for (let i = 0; i < list.length; i++) {
       const file = list[i];
       if (!file.name.toLowerCase().endsWith(".jar")) {
@@ -1012,7 +1017,6 @@ export function createModCart(opts = {}) {
         toastErr(`添加本地文件「${file.name}」失败`, e);
       }
     }
-    if (!destroyed) await refreshDeps();
   }
 
   // ---- 事件绑定 ----
