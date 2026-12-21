@@ -861,6 +861,7 @@ html[data-narrow] .fm-nmw { grid-column: 3; grid-row: 1; }
 html[data-narrow] .fm-more { grid-column: 4; grid-row: 1; opacity: 1; }
 html[data-narrow] .fm-sz { grid-column: 3; grid-row: 2; justify-self: start; text-align: left; }
 html[data-narrow] .fm-tm { grid-column: 3; grid-row: 2; justify-self: end; padding-left: 0; }
+html[data-narrow] .fm-sz:empty + .fm-tm { justify-self: start; } /* 文件夹没有大小：日期贴着名字，不孤零零挂在右边 */
 html[data-narrow] .fm-err { grid-column: 3 / span 2; grid-row: 2; padding-left: 0; }
 html[data-narrow] .fm-cb { position: relative; opacity: 1; }
 html[data-narrow] .fm-cb::before { content: ""; position: absolute; inset: -8px; }

@@ -101,10 +101,11 @@ function auditInPage({ root, minTap, atEnd }) {
     if (!own.length && !tap && !pic) continue;
     const st = getComputedStyle(el);
 
-    if (tap && !el.matches('[aria-hidden="true"]') && st.pointerEvents !== "none") {
-      let op = 1;
-      for (let p = el; p && p !== document.body; p = p.parentElement) op *= parseFloat(getComputedStyle(p).opacity);
-      if (op < 0.05) { put("藏着", el, "全透明，点得到却看不见"); continue; }
+    let op = 1;
+    for (let p = el; p && p !== document.body; p = p.parentElement) op *= parseFloat(getComputedStyle(p).opacity);
+    if (op < 0.05) {
+      if (tap && !el.matches('[aria-hidden="true"]') && st.pointerEvents !== "none") put("藏着", el, "全透明，点得到却看不见");
+      continue;
     }
 
     const c = clipOf(el);
@@ -172,7 +173,16 @@ function auditInPage({ root, minTap, atEnd }) {
   return out;
 }
 
-const audit = (page, { root = "body", minTap = 30, atEnd = false } = {}) => page.evaluate(auditInPage, { root, minTap, atEnd });
+/** 等进场、换页、滑动这些动效放完（转圈、骨架这种不停的不等），最多一秒半：放到一半的东西是半透明的、位置也不对。 */
+const settle = page => page.evaluate(() => {
+  const running = document.getAnimations().filter(a => a.playState === "running" && a.effect && a.effect.getComputedTiming().endTime < 5000);
+  return Promise.race([Promise.allSettled(running.map(a => a.finished)), new Promise(r => setTimeout(r, 1500))]).then(() => null);
+});
+
+const audit = async (page, { root = "body", minTap = 30, atEnd = false } = {}) => {
+  await settle(page);
+  return page.evaluate(auditInPage, { root, minTap, atEnd });
+};
 
 /** 查一页：没有越界、截掉、竖条、太小、压住；再滚到底看一遍（底下的内容不能永远藏在胶囊后面）。ignore：允许的毛病（对「类别 名字」匹配的正则）。 */
 async function checkPage(t, page, title, { root, minTap, ignore = null, scroll = true } = {}) {
@@ -184,15 +194,20 @@ async function checkPage(t, page, title, { root, minTap, ignore = null, scroll =
   };
   await check("", false);
   if (!scroll) return;
-  const end = await page.evaluate(() => {
-    const pg = document.querySelector("#pages > .pg:not([inert])");
-    if (pg.scrollLeft !== 0) return "页面被横着滚开了";
-    pg.scrollTop = pg.scrollHeight;
-    return "";
-  });
-  t.ok(!end, where + end);
-  await page.waitForTimeout(80);
+  // 滚到真的底：滚到底边会自动取下一批的列表，取完再接着滚
+  let tall = -1;
+  for (let i = 0; i < 12; i++) {
+    const r = await page.evaluate(() => {
+      const pg = document.querySelector("#pages > .pg:not([inert])");
+      pg.scrollTop = pg.scrollHeight;
+      return { left: pg.scrollLeft, h: pg.scrollHeight };
+    });
+    t.ok(r.left === 0, where + "页面被横着滚开了");
+    if (r.h === tall) break;
+    tall = r.h;
+    await page.waitForTimeout(250);
+  }
   await check("滚到底以后", true);
 }
 
-module.exports = { PHONES, SMALL, LANDSCAPE, TABLET, openNarrow, fakeKeyboard, audit, checkPage };
+module.exports = { PHONES, SMALL, LANDSCAPE, TABLET, openNarrow, fakeKeyboard, settle, audit, checkPage };

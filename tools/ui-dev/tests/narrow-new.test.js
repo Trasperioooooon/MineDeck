@@ -1,15 +1,8 @@
 // 窄屏（手机）下新建向导（#/new）与四条导入路（#/import/modpack | map | transfer | adopt）的用例。
 // 每页两种手机都量（checkPage 连滚到底一起量）；向导选玩法、选核心、选版本后一路点「下一步」走到第四步并点
 // 「创建服务器」，每一步都量一遍；四条导入路各走到有内容的步骤量一遍；局域网设备上做不了的看它灰着、点了说得出原因。
-//
-// 用例里放过的毛病（都在改动清单外的共用文件里，等主会话改，汇报里列着）：
-//   - 外壳向导底栏的步骤小点 .wnav-dot 只有 8×8，窄屏里按不到（shell.css 归主会话）；
-//   - 向导第二步 parts/mod-cart、第四步 parts/net-panel 内部的排法（parts/ 各自的样式表归别人改）：
-//     checkPartStep 把 .mc-root / .np-root 里面的元素（以及被它们切掉、压住的）挑出来只记数不算失败。
 "use strict";
 const { PHONES, openNarrow, audit, checkPage } = require("./narrow");
-
-const IGNORE_DOTS = /太小 button\.wnav-dot/;
 
 const rects = (page, sel) => page.$$eval(sel, els => els.map(el => {
   const r = el.getBoundingClientRect();
@@ -26,51 +19,6 @@ const tipText = page => page.evaluate(() => {
   return el ? el.textContent : "";
 });
 
-// 量一个里面套着别人部件的步骤（向导第 2、4 步、导入的联机步）：照 audit 量、滚到底再量一遍，
-// 但把部件内部的毛病挑出来只打 log 不算失败。判断分两路：元素自己在 .mc-root / .np-root 里面（按 audit 同款
-// 名字精确匹配），或报的详情里点名了部件的类（被 .mc-… 切掉、被 .np-… 压住）。
-async function checkPartStep(t, page, title) {
-  const v = page.viewportSize();
-  const where = `${title}（${v.width}×${v.height}）`;
-  const PART_DETAIL = /\.(mc|np)-[\w-]/;
-  const snap = async () => {
-    const names = await page.evaluate(() => {
-      const name = el => {
-        const cls = typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\s+/).join(".") : "";
-        const txt = (el.getAttribute("aria-label") || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 24);
-        return el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + cls + (txt ? `「${txt}」` : "");
-      };
-      const out = [];
-      for (const root of document.querySelectorAll(".mc-root, .np-root")) {
-        for (const el of root.querySelectorAll("*")) out.push(name(el));
-      }
-      return out;
-    });
-    const set = new Set(names);
-    const mine = [], parts = [];
-    for (const x of await audit(page)) {
-      if (IGNORE_DOTS.test(`${x.kind} ${x.what}`)) continue;
-      if (set.has(x.what) || PART_DETAIL.test(x.what) || PART_DETAIL.test(x.detail)) parts.push(x);
-      else mine.push(x);
-    }
-    return { mine, parts };
-  };
-  const show = list => list.map(x => `  ${x.kind}  ${x.what}  ${x.detail}`).join("\n");
-  const log = (when, parts) => {
-    if (!parts.length) return;
-    const head = parts.slice(0, 6).map(x => `${x.kind} ${x.what}`).join("；");
-    console.log(`  ${where}${when}部件内部 ${parts.length} 处（归 parts 样式表，不算本页）：${head}${parts.length > 6 ? "；…" : ""}`);
-  };
-  const first = await snap();
-  t.ok(!first.mine.length, `${where}有 ${first.mine.length} 处排不下：\n${show(first.mine)}`);
-  log("", first.parts);
-  await page.evaluate(() => { const pg = document.querySelector("#pages > .pg:not([inert])"); pg.scrollTop = pg.scrollHeight; });
-  await page.waitForTimeout(80);
-  const second = await snap();
-  t.ok(!second.mine.length, `${where}滚到底以后有 ${second.mine.length} 处排不下：\n${show(second.mine)}`);
-  log("滚到底后", second.parts);
-}
-
 module.exports = {
   "窄屏·新建向导：两种手机上四步都排得下，选玩法、选核心、选版本后一路点到「创建服务器」": async t => {
     for (const v of PHONES) {
@@ -86,7 +34,7 @@ module.exports = {
       t.ok(tops[0] < tops[1] && tops[1] < tops[2], "核心、版本依次往下，核心介绍在最后" + where + JSON.stringify(tops));
       const alts = await rects(page, ".s3-alt-link");
       t.ok(twoPerRow(alts), "四颗导入入口两两一排" + where + JSON.stringify(alts));
-      await checkPage(t, page, "新建第1步" + where, { ignore: IGNORE_DOTS });
+      await checkPage(t, page, "新建第1步" + where);
 
       // 选玩法（模组）、选核心（Fabric）、选版本（点另一行）
       await page.tap('.s3-play[data-play="mod"]');
@@ -96,27 +44,27 @@ module.exports = {
       await page.tap(".s3-vrow:not(.is-on):not(.is-dis) >> nth=0");
       await page.waitForTimeout(150);
       t.eq(await page.$$eval(".s3-vrow.is-on", els => els.length), 1, "选了版本以后只有一行选中" + where);
-      await checkPage(t, page, "新建第1步（选过玩法核心版本）" + where, { ignore: IGNORE_DOTS });
+      await checkPage(t, page, "新建第1步（选过玩法核心版本）" + where);
 
-      // 第 2 步：待装清单（parts/mod-cart 内部归别人改，这里只量外框）
+      // 第 2 步：待装清单
       await page.tap("#wnav .wbtn-next");
       await page.waitForSelector(".mc-card");
       await page.waitForTimeout(600);
-      await checkPartStep(t, page, "新建第2步（待装清单）");
+      await checkPage(t, page, "新建第2步（待装清单）");
 
       // 第 3 步：配置服务器参数（名字按屏宽取一个，两种手机跑在同一个仿真后端上，避免重名拦下一步）
       await page.tap("#wnav .wbtn-next");
       await page.waitForSelector(".s3-cov");
       await page.fill(".s3-ie.is-title", `窄屏向导服${v.width}`);
       await page.waitForTimeout(300);
-      await checkPage(t, page, "新建第3步（配置参数）" + where, { ignore: IGNORE_DOTS });
+      await checkPage(t, page, "新建第3步（配置参数）" + where);
       await page.tap("#nw-eula .k-sw");
 
-      // 第 4 步：配置联机与访问（parts/net-panel 内部归别人改）
+      // 第 4 步：配置联机与访问
       await page.tap("#wnav .wbtn-next");
       await page.waitForSelector(".np-root");
       await page.waitForTimeout(600);
-      await checkPartStep(t, page, "新建第4步（联机与访问）");
+      await checkPage(t, page, "新建第4步（联机与访问）");
 
       // 点「创建服务器」走到任务页
       await page.tap("#wnav .wbtn-next");
@@ -136,7 +84,7 @@ module.exports = {
         const page = await openNarrow(t, hash, { viewport: v });
         await page.waitForSelector(sel);
         await page.waitForTimeout(200);
-        await checkPage(t, page, name + "第1步" + where, { ignore: IGNORE_DOTS });
+        await checkPage(t, page, name + "第1步" + where);
       }
     }
   },
@@ -151,17 +99,17 @@ module.exports = {
       });
       await page.waitForSelector(".imp-cov");
       await page.waitForTimeout(300);
-      await checkPage(t, page, "整合包第1步（识别完）" + where, { ignore: IGNORE_DOTS });
+      await checkPage(t, page, "整合包第1步（识别完）" + where);
 
       await page.tap("#wnav .wbtn-next");
       await page.waitForSelector(".s3-cov");
       await page.waitForTimeout(300);
-      await checkPage(t, page, "整合包第2步（配置参数）" + where, { ignore: IGNORE_DOTS });
+      await checkPage(t, page, "整合包第2步（配置参数）" + where);
 
       await page.tap("#wnav .wbtn-next");
       await page.waitForSelector(".np-root");
       await page.waitForTimeout(600);
-      await checkPartStep(t, page, "整合包第3步（联机与访问）");
+      await checkPage(t, page, "整合包第3步（联机与访问）");
     }
   },
 
@@ -175,14 +123,14 @@ module.exports = {
       });
       await page.waitForSelector(".imp-cov");
       await page.waitForTimeout(300);
-      await checkPage(t, page, "地图第1步（识别完）" + where, { ignore: IGNORE_DOTS });
+      await checkPage(t, page, "地图第1步（识别完）" + where);
 
       await page.tap("#wnav .wbtn-next");
       await page.waitForSelector(".s3-vrow.is-on");
       // 等核对条出结果（版本完全匹配那句、要确认的开关，或核对失败的重试）
       await page.waitForSelector("#imp-map-chk .imp-nt, #imp-map-chk .k-sw-row, #imp-map-chk .imp-mchk-bad");
       await page.waitForTimeout(300);
-      await checkPage(t, page, "地图第2步（选核心）" + where, { ignore: IGNORE_DOTS });
+      await checkPage(t, page, "地图第2步（选核心）" + where);
     }
 
     // 启动器存档列表只有本机打开得了（local: true），列表行是一行四列改成两行的那处
@@ -193,7 +141,7 @@ module.exports = {
       await page.tap("#imp-map-launchers");
       await page.waitForSelector("#imp-launcher-list .imp-svr");
       await page.waitForTimeout(300);
-      await checkPage(t, page, "地图启动器存档列表" + where, { ignore: IGNORE_DOTS });
+      await checkPage(t, page, "地图启动器存档列表" + where);
     }
   },
 
@@ -207,12 +155,12 @@ module.exports = {
       });
       await page.waitForSelector("#imp-tr-addons");
       await page.waitForTimeout(300);
-      await checkPage(t, page, "交接包第1步（识别完）" + where, { ignore: IGNORE_DOTS });
+      await checkPage(t, page, "交接包第1步（识别完）" + where);
 
       await page.tap("#wnav .wbtn-next");
       await page.waitForSelector(".imp-jrow");
       await page.waitForTimeout(300);
-      await checkPage(t, page, "交接包第2步（配置参数）" + where, { ignore: IGNORE_DOTS });
+      await checkPage(t, page, "交接包第2步（配置参数）" + where);
     }
   },
 
@@ -225,13 +173,13 @@ module.exports = {
       await page.tap("#imp-adopt-scan-btn");
       await page.waitForSelector(".imp-cov");
       await page.waitForTimeout(300);
-      await checkPage(t, page, "接管第1步（识别完）" + where, { ignore: IGNORE_DOTS });
+      await checkPage(t, page, "接管第1步（识别完）" + where);
 
       // 展开紧凑核心编辑器（芯片 + 版本组合框）
       await page.tap("#imp-adopt-edit-core");
       await page.waitForSelector(".s3-cchip");
       await page.waitForTimeout(200);
-      await checkPage(t, page, "接管第1步（展开改核心）" + where, { ignore: IGNORE_DOTS });
+      await checkPage(t, page, "接管第1步（展开改核心）" + where);
 
       // 版本下拉菜单：弹层在屏幕里；列表自己滚，只量当前看得见的项（被列表裁掉的滚一下就出来，不算压住）
       await page.tap(".s3-vcb-btn");
@@ -270,7 +218,7 @@ module.exports = {
       await page.tap("#wnav .wbtn-next");
       await page.waitForSelector("#imp-port");
       await page.waitForTimeout(300);
-      await checkPage(t, page, "接管第2步（配置参数）" + where, { ignore: IGNORE_DOTS });
+      await checkPage(t, page, "接管第2步（配置参数）" + where);
     }
   },
 
