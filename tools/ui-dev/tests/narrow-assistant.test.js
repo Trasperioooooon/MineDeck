@@ -44,6 +44,27 @@ module.exports = {
     await t.until(async () => (await page.locator(".as-out.confirmed").count()) >= 1, "确认以后执行", 8000);
   },
 
+  "窄屏·AI 助手：引导卡点「前往」就收起抽屉，看得到要去的那一页": async t => {
+    const page = await openDrawer(t);
+    const push = async tool => {
+      const s = t.mock.state.asst.sessions[0];
+      const session = { ...(await (await fetch(t.url(`/api/assistant/sessions/${s.id}`), { headers: { "X-Token": "mock" } })).json()).data,
+        waiting: true, items: [{ id: "i1", kind: "assistant", tools: [tool] }] };
+      for (const stream of s.subs) stream.write(`data: ${JSON.stringify({ type: "session", session })}\n\n`);
+    };
+    await t.until(() => t.mock.state.asst.sessions[0]?.subs.size > 0, "会话事件流就绪");
+    await push({ id: "g", name: "ui_guide", op: "ui.guide", status: "pending", level: "R",
+      proposal: { id: "gd_1", kind: "guide", guide: { target: "new", label: "新建服务器", instruction: "请选好核心和版本。" } } });
+    const card = page.locator('[data-pid="gd_1"]');
+    await t.until(() => card.isVisible(), "引导卡");
+    await clean(t, page, "引导卡");
+    await card.getByText("前往", { exact: true }).tap();
+    await t.until(() => page.isHidden(".as-dw"), "抽屉收起来");
+    await t.until(async () => new URL(page.url()).hash === "#/new" && await page.isVisible(".s3-play"), "到了新建服务器");
+    await page.waitForTimeout(300);
+    t.ok(await page.isHidden(".as-dw"), "没有自己又打开");
+  },
+
   "窄屏·AI 助手：外部 AI 的长改动清单、历史对话列表和改名、没配 AI 的门页": async t => {
     let page = await openDrawer(t, { local: true, state: { ai: AI_ON } }); // 外部 AI 的待确认只有本机看得到，窄屏里是把浏览器窗口拖窄了
     const changes = Array.from({ length: 60 }, (_, i) => ({ what: `安装 Some Fairly Long Mod Name Number ${i} 1.2.${i}`, before: "未安装", after: `mods/some-long-mod-${i}-1.2.${i}.jar（许可证 MIT）` }));

@@ -147,9 +147,10 @@ export function mountAssistant(shell) {
   }, resizeHandle, headEl, extEl, mainEl);
   drawer.style.width = `${state.width}px`;
   root.appendChild(drawer);
-  // 抽屉里链到设置页的链接：跳过去的同时收起抽屉，不然会盖住设置页右栏
+  // 抽屉里链到设置页的链接：跳过去的同时收起抽屉，不然会盖住设置页右栏。窄屏抽屉铺满整屏，跳到哪一页都收
   drawer.addEventListener("click", e => {
-    if (e.target instanceof Element && e.target.closest('a[href^="#/settings"]')) closeAssistant();
+    const link = e.target instanceof Element && e.target.closest('a[href^="#/"]');
+    if (link && (env.isNarrow || link.getAttribute("href").startsWith("#/settings"))) closeAssistant();
   });
   document.body.appendChild(root);
 

@@ -40,7 +40,7 @@ func TestRedactText(t *testing.T) {
 		{"  \"apiKey\": \"abc123\",\n  \"enabled\": true", "  \"apiKey\": \"***\",\n  \"enabled\": true"},
 		{"rcon.password=hunter2\nmax-players=20", "rcon.password=***\nmax-players=20"},
 		{"requireToken = false\ntoken = \"\"\nsecretLength = 32", "requireToken = false\ntoken = \"\"\nsecretLength = 32"},
-		{"09:05 command：say accessKey=示例值\n下一行", "09:05 command：say accessKey=***\n下一行"},
+		{"09:05 命令：say accessKey=示例值\n下一行", "09:05 命令：say accessKey=***\n下一行"},
 		{"[日志] password=1234\nAuthorization: 示例值", "[日志] password=***\nAuthorization: ***"},
 		{`[mc] login --token="a b" --world=lobby apiKey=k1, next`, `[mc] login --token="***" --world=lobby apiKey=***, next`},
 		// 报错里的键名和冒号不是密钥：遮掉了 AI 就看不出是哪个注册项、哪个文件的问题

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1343,6 +1344,9 @@ func onOff(b bool) string {
 	return "关"
 }
 
+// 定时任务的类型在确认卡片上的叫法，同定时任务页。
+var schedTypeNames = map[string]string{"restart": "重启", "command": "命令", "backup": "备份"}
+
 func schedText(ss []inst.Schedule) string {
 	if len(ss) == 0 {
 		return "无"
@@ -1353,7 +1357,7 @@ func schedText(ss []inst.Schedule) string {
 		if every := s.Interval(); every > 0 { // 按实际怎么跑的写：手改的时刻、间隔都有的按时刻跑，间隔越界的按最短、最长跑
 			when = fmt.Sprintf("每隔 %d 分钟", every)
 		}
-		t := when + " " + s.Type
+		t := when + " " + cmp.Or(schedTypeNames[s.Type], s.Type)
 		if s.Args != "" {
 			t += "：" + s.Args
 		}

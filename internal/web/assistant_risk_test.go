@@ -18,7 +18,7 @@ func TestAssistantScheduledCommandNeedsAck(t *testing.T) {
 	}
 	tool := v.Items[1].Tools[0]
 	p := tool.Proposal
-	if tool.Level != "D" || p == nil || p.Level != "D" || !strings.Contains(p.Plan.Changes[0].After, "09:05 command：say 早安") {
+	if tool.Level != "D" || p == nil || p.Level != "D" || !strings.Contains(p.Plan.Changes[0].After, "09:05 命令：say 早安") {
 		t.Fatal("会话工具项和确认卡应同时显示提级结果与实际命令")
 	}
 	path := "/api/ops/proposals/" + p.ID + "/confirm"

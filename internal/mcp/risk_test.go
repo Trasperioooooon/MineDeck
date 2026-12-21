@@ -19,7 +19,7 @@ func TestMCPStageAndRaisedRisk(t *testing.T) {
 	f.reg.Register(&ops.Op{Name: name, Title: "定时任务", Level: ops.Write, Run: f.run(name),
 		RiskPreview: func(context.Context, ops.Caller, ops.Args) (*ops.Plan, bool, error) {
 			return &ops.Plan{Summary: "修改定时任务", Changes: []ops.Change{
-				{What: "定时任务", After: "08:00 command：say 早安"},
+				{What: "定时任务", After: "08:00 命令：say 早安"},
 			}}, true, nil
 		}})
 	list := f.modern(1, "tools/list", nil)
@@ -38,7 +38,7 @@ func TestMCPStageAndRaisedRisk(t *testing.T) {
 		t.Fatalf("工具列表应提示可能有危险：%s", got)
 	}
 	text, failed := f.call(sid, "instance_policies_set", nil).text()
-	if failed || !strings.Contains(text, "危险操作") || !strings.Contains(text, "08:00 command：say 早安") ||
+	if failed || !strings.Contains(text, "危险操作") || !strings.Contains(text, "08:00 命令：say 早安") ||
 		len(f.svc.Pending()) != 1 || f.svc.Pending()[0].Level != "D" {
 		t.Fatal("MCP 和待确认卡应显示同一危险等级、时间和完整命令")
 	}
@@ -57,7 +57,7 @@ func TestMCPStageAndRaisedRisk(t *testing.T) {
 
 func TestSchedulePreviewRedactsInlineValues(t *testing.T) {
 	f := newFixture(t)
-	change := ops.Change{What: "定时任务", Before: "08:00 command：say apiKey=示例旧值", After: "09:00 command：say token=示例新值"}
+	change := ops.Change{What: "定时任务", Before: "08:00 命令：say apiKey=示例旧值", After: "09:00 命令：say token=示例新值"}
 	p := &ops.Proposal{Op: "instance.policies.set", Level: ops.Danger, Plan: &ops.Plan{Changes: []ops.Change{change}}}
 	got := f.svc.proposalText(p)
 	if strings.Contains(got, "示例旧值") || strings.Contains(got, "示例新值") || !strings.Contains(got, "***") {

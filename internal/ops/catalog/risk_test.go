@@ -60,7 +60,7 @@ func TestCommandScheduleRisk(t *testing.T) {
 	}
 	p := out.(*ops.Proposal)
 	i, _ := mgr.Get("生存服")
-	if p.Level != ops.Danger || len(p.Plan.Changes) != 1 || !strings.Contains(p.Plan.Changes[0].After, "每隔 45 分钟 command："+command) {
+	if p.Level != ops.Danger || len(p.Plan.Changes) != 1 || !strings.Contains(p.Plan.Changes[0].After, "每隔 45 分钟 命令："+command) {
 		t.Fatal("提案应完整显示实际时间和长命令")
 	}
 	if _, err := reg.Confirm(t.Context(), human, p.ID, false); err == nil || len(i.PoliciesSnapshot().Schedules) != 1 {

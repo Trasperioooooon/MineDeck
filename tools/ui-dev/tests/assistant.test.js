@@ -43,7 +43,7 @@ module.exports = {
       return route.fulfill({ json: { ok: true, data: "ok" } });
     });
     const command = "say  " + "内容".repeat(340) + "<b>结束</b>";
-    const after = `09:05 command：${command}；每隔 45 分钟 command：say 提示`;
+    const after = `09:05 命令：${command}；每隔 45 分钟 命令：say 提示`;
     await pushSession(t, { waiting: true, items: [{ id: "i1", kind: "assistant", tools: [{
       id: "timer", name: "instance_policies_set", status: "pending", level: "D",
       proposal: { id: "p_timer", op: "instance.policies.set", level: "D", title: "修改崩溃重启与定时任务",

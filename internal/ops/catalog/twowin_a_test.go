@@ -30,7 +30,7 @@ func TestPoliciesPreviewUsesMerge(t *testing.T) {
 	p := do(asst, `{"inst":"生存服","crashRestart":true,"removeSchedules":[{"type":"restart","at":"04:00"}],"addSchedules":[{"type":"command","at":"05:00","args":"say hi"}]}`).(*ops.Proposal)
 	want := []ops.Change{
 		{What: "崩溃自动重启", Before: "关", After: "开"},
-		{What: "定时任务", Before: "04:00 restart；03:00 backup", After: "03:00 backup；05:00 command：say hi"},
+		{What: "定时任务", Before: "04:00 重启；03:00 备份", After: "03:00 备份；05:00 命令：say hi"},
 	}
 	if !slices.Equal(p.Plan.Changes, want) {
 		t.Fatalf("预览应按合并以后的样子列：%+v", p.Plan.Changes)
