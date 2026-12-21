@@ -864,6 +864,7 @@ func (s *Service) DecideFileRead(who ops.Caller, sessID, readID, decision string
 	w.Results[callID] = ai.ToolResult{ID: callID, IsError: isErr, Content: content}
 	it := setReadOutcome(sess, readID, status, content, errText)
 	all := len(w.Results) == len(w.Calls)
+	w.resumePending = all && sess.busy
 	sess.Updated = s.now()
 	_ = s.saveLocked(sess)
 	busy := sess.busy

@@ -193,7 +193,7 @@ type Wait struct {
 	Reads         map[string]*PendingRead  `json:"reads,omitempty"`         // 文件读取编号 → 待确认读取
 	Confirmed     bool                     `json:"confirmed,omitempty"`     // 本批有提案经人确认并执行（包括执行失败）
 	ResponseBytes int64                    `json:"responseBytes,omitempty"` // 同一轮跨确认卡片的回复额度
-	resumePending bool                     // 最后一张卡片在后台准备暂停时已处理
+	resumePending bool                     // 最后一张卡片在后台准备暂停时已处理（提案和读文件的卡片都算）
 }
 
 // 同批调用全部收齐后才换额度，避免快速确认给本批余下的调用追加额度。
@@ -787,16 +787,54 @@ func loadSession(path string) (*Session, error) {
 	if sess.Items == nil {
 		sess.Items = []*Item{}
 	}
-	if w := sess.Wait; w != nil { // 程序重启过：操作层提案都不在了；file.read 卡片不过期、随会话保留
-		if w.Results == nil {
-			w.Results = map[string]ai.ToolResult{}
+	sess.settleRestart()
+	return sess, nil
+}
+
+// interruptedText 工具执行到一半程序退出了，交还给 AI 的说明。
+const interruptedText = "程序重启过，这次调用中断了，没有拿到结果。需要的话请重新查看最新情况。"
+
+// settleRestart 程序重启过：操作层的提案都不在了，执行到一半的工具（多半是在等后台任务）也断了。给它们补上结果，
+// 会话才能接着用；不补的话，对话停在「工具调用还没交回结果」，再也发不出话。file.read 卡片不过期、随会话保留。
+func (sess *Session) settleRestart() {
+	w := sess.Wait
+	if w == nil { // 这批工具还没跑完就退出，盘上没有 Wait，只有对话里等着结果的调用
+		calls := sess.conv.Pending()
+		if len(calls) == 0 {
+			return
 		}
-		for pid, callID := range w.Props {
-			if _, ok := w.Results[callID]; !ok {
-				w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(string(ops.OutExpired), "")}
-				setOutcome(sess, pid, string(ops.OutExpired), "", "", "程序重启过，这张确认卡片已失效")
+		w = &Wait{Calls: calls}
+	}
+	if w.Results == nil {
+		w.Results = map[string]ai.ToolResult{}
+	}
+	for pid, callID := range w.Props {
+		if _, ok := w.Results[callID]; !ok {
+			w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(string(ops.OutExpired), "")}
+			setOutcome(sess, pid, string(ops.OutExpired), "", "", "程序重启过，这张确认卡片已失效")
+		}
+	}
+	reads := map[string]bool{}
+	for _, pr := range w.Reads {
+		reads[pr.CallID] = true
+	}
+	for _, c := range w.Calls {
+		if _, ok := w.Results[c.ID]; ok || reads[c.ID] {
+			continue
+		}
+		w.Results[c.ID] = ai.ToolResult{ID: c.ID, IsError: true, Content: interruptedText}
+		for _, it := range sess.Items {
+			for _, ti := range it.Tools {
+				if ti.ID == c.ID && ti.Status == "running" {
+					ti.Status, ti.Error, ti.Sent = "error", interruptedText, interruptedText
+				}
 			}
 		}
 	}
-	return sess, nil
+	if len(w.Results) < len(w.Calls) {
+		return // 还有读文件的卡片等用户处理
+	}
+	if err := sess.conv.AddToolResults(orderedResults(w)); err == nil {
+		sess.Wait = nil
+	}
 }

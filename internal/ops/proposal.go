@@ -28,6 +28,8 @@ type Proposal struct {
 
 const maxPending = 100 // 同时等确认的提案上限，超出时挤掉最早的
 
+const maxReason = 300 // 拒绝理由最多几个字，和界面输入框的 maxlength 一样
+
 func (p *Proposal) clone() *Proposal {
 	c := *p
 	c.Args = bytes.Clone(p.Args)
@@ -268,7 +270,8 @@ func (r *Registry) Reject(approver Caller, id, reason string) error {
 		r.notify(Resolution{Proposal: p.clone(), Outcome: OutExpired, Err: err, By: approver})
 		return err
 	}
-	reason = truncateRunes(strings.TrimSpace(reason), 200)
+	// 和界面输入框的上限一致：截在这里会把跨过边界的密钥切成半截，后面按整串脱敏就认不出来了
+	reason = truncateRunes(strings.TrimSpace(reason), maxReason)
 	if r.Log != nil {
 		rec := Record{T: r.now().Format(time.RFC3339), Op: p.Op, Src: p.Caller.Source, Actor: p.Caller.Actor, Session: p.Caller.Session,
 			Event: EvReject, Proposal: p.ID, ApprovedBy: approver.Actor, Reason: reason, OK: true}

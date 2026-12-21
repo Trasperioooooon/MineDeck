@@ -279,7 +279,11 @@ func (s *Service) turn(ctx context.Context, who ops.Caller, sess *Session, prepa
 		sess.mu.Lock()
 		sess.busy, sess.cancel = false, nil
 		// 最后一张卡片可能恰好在 runTools 决定暂停后、清除 busy 前处理完。
-		resume := sess.Wait != nil && sess.Wait.resumePending && ctx.Err() == nil
+		resume := sess.Wait != nil && sess.Wait.resumePending
+		if resume && ctx.Err() != nil { // 用户点过停止：结果交回去就停下，要不要接着由用户点「继续回复」
+			resume = false
+			s.handBackLocked(sess)
+		}
 		sess.Updated = s.now()
 		_ = s.saveLocked(sess)
 		sess.mu.Unlock()
@@ -361,7 +365,12 @@ func (s *Service) settleWait(who ops.Caller, sess *Session) bool {
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
-	if err := sess.conv.AddToolResults(orderedResults(w)); err != nil {
+	return s.handBackLocked(sess)
+}
+
+// handBackLocked 把等着的这一轮的全部结果交还给 AI（调用方持有 sess.mu，sess.Wait 不为 nil）。
+func (s *Service) handBackLocked(sess *Session) bool {
+	if err := sess.conv.AddToolResults(orderedResults(sess.Wait)); err != nil {
 		s.noticeLocked(sess, "error", "结果没能交给 AI："+err.Error())
 		return false
 	}
@@ -686,7 +695,8 @@ func removeItem(items []*Item, id string) []*Item {
 // （已经交回，可以接着请求 AI），false 表示要等确认卡片（或者出错停下了）。
 func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai.Result, budget *turnBudget) bool {
 	sess.mu.Lock()
-	w := &Wait{Item: it.ID, Calls: res.ToolCalls, Results: map[string]ai.ToolResult{}, Props: map[string]string{}}
+	w := &Wait{Item: it.ID, Calls: res.ToolCalls, Results: map[string]ai.ToolResult{}, Props: map[string]string{},
+		turnBudget: *budget, ResponseBytes: ai.ResponseBytes(ctx)} // 执行期间处理卡片会存盘，已用的次数要在里面
 	sess.Wait = w // 先挂上：确认得很快时，操作层的通知回来也找得到
 	caller := sess.caller()
 	sess.mu.Unlock()
