@@ -4,7 +4,11 @@
 
 const watchPuts = page => {
   const puts = [];
-  page.on("request", r => { if (r.method() === "PUT" && new URL(r.url()).pathname === "/api/config") puts.push(JSON.parse(r.postData())); });
+  page.on("request", r => {
+    if (r.method() !== "PUT" || new URL(r.url()).pathname !== "/api/config") return;
+    const body = JSON.parse(r.postData());
+    if (!("chromeColor" in body)) puts.push(body); // 窗口版自己会往同一个接口报窗口底色，不算
+  });
   return puts;
 };
 const saveOff = page => page.getAttribute('[data-sr-act="save"]', "aria-disabled");
