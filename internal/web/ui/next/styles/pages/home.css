@@ -1225,3 +1225,53 @@
   cursor: default;
 }
 .hm-tipi .ico { width: 14px; height: 14px; }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 单栏往下排：字标、三个数和搜索、大卡一张一行（平板竖着时两张）、「其他」一条一行。收藏多于三台时照旧横着滑 */
+html[data-narrow] .hm-page { width: var(--w-page); max-width: none; height: auto; min-height: 100%; padding: 0; }
+html[data-narrow] .hm-hd { gap: var(--sp-20); margin: var(--sp-32) 0 var(--sp-20); }
+html[data-narrow] .hm-mark > svg { width: min(250px, 64vw); height: auto; }
+html[data-narrow] .hm-tipcall,
+html[data-narrow] .hm-tipline { display: none; }
+
+html[data-narrow] .hm-strip { width: 100%; flex-wrap: wrap; }
+html[data-narrow] .hm-chip { flex: 1 1 auto; justify-content: center; gap: var(--sp-6); padding: 0 var(--sp-6); font-size: var(--fs-label); }
+html[data-narrow] .hm-strip-sp { display: none; }
+html[data-narrow] .hm-find { flex: 1 1 100%; width: auto; }
+html[data-narrow] .hm-find-clear { width: 34px; height: 34px; }
+
+html[data-narrow] .hm-ntc { position: static; order: -1; max-width: 100%; height: var(--h-btn); transform: none; }
+
+html[data-narrow] .hm-sec { flex-wrap: wrap; }
+html[data-narrow] .hm-sec h2 { white-space: nowrap; }
+html[data-narrow] .hm-seg-ic { display: none; }
+
+html[data-narrow] .hm-live,
+html[data-narrow] .hm-skel .k-skel-wrap { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--sp-12); }
+html[data-narrow] .hm-car.is-scroll > .hm-live { gap: var(--sp-12); }
+html[data-narrow] .hm-car.is-scroll > .hm-live > .hm-lc { flex-basis: min(300px, 86%); scroll-snap-align: start; }
+html[data-narrow] .hm-lc { height: auto; }
+html[data-narrow] .hm-pin,
+html[data-narrow] .hm-more,
+html[data-narrow] .hm-rc .hm-pin { width: var(--h-chip); height: var(--h-chip); }
+html[data-narrow] .hm-warn-badge { position: relative; height: 24px; }
+html[data-narrow] .hm-warn-badge::before { content: ""; position: absolute; inset: -8px; }
+
+html[data-narrow] .hm-rest-car > .hm-rest {
+  grid-template: none;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  grid-auto-flow: row;
+  grid-auto-columns: auto;
+  gap: var(--sp-8);
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+html[data-narrow] .hm-rc { height: 58px; }
+
+html[data-narrow] .hm-hero { min-height: calc(100dvh - var(--h-titlebar) - var(--pad-page-bottom)); }
+html[data-narrow] .hm-err { min-height: calc(100dvh - var(--h-titlebar) - var(--pad-page-bottom)); }
+html[data-narrow] .hm-skel { padding-top: var(--sp-32); }
+html[data-narrow] .hm-skel-mark { width: min(250px, 64vw); height: 50px; }

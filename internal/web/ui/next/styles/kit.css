@@ -735,3 +735,88 @@
   color: var(--muted); display: inline-flex; align-items: center; gap: var(--sp-8);
 }
 .k-page-t2 .ico { color: var(--accent-text); }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 尺寸和字号由 tokens.css 换档，这里只写排法不一样的。 */
+
+/* 开关大一号，滑块跟着大 */
+html[data-narrow] .k-sw::after { width: 22px; height: 22px; }
+html[data-narrow] .k-sw[aria-checked="true"]::after { transform: translateX(18px); }
+html[data-narrow] .k-sw::before { content: ""; position: absolute; inset: -9px -4px; }
+/* 小图标键画 36，手指按的地方四边各伸出 4 */
+html[data-narrow] .k-btn-ico { position: relative; }
+html[data-narrow] .k-btn-ico::before { content: ""; position: absolute; inset: -4px; }
+html[data-narrow] .k-link { min-height: var(--h-chip); }
+html[data-narrow] .k-check { min-height: var(--h-chip); }
+html[data-narrow] .k-check-box { width: 18px; height: 18px; }
+html[data-narrow] .k-check-box .ico { width: 12px; height: 12px; }
+html[data-narrow] .k-search-clear { width: 30px; height: 30px; }
+
+/* 点了才看得到说明的字：下面画一道点线（悬停提示在触屏上点一下、长按一下都会出来，见 kit/tip.js）。按键自己不画 */
+html[data-narrow] span[data-tip]:not([role]):not([tabindex]):not(:has(> .ico:only-child)) {
+  text-decoration: underline dotted var(--thumb);
+  text-underline-offset: 4px;
+}
+html[data-narrow] :is(button, a) span[data-tip] { text-decoration: none; }
+html[data-narrow] .k-tip { max-width: min(300px, 100vw - 24px); }
+
+/* 弹窗：居中，左右各留 12；内容比屏幕高时弹窗自己滚，最下面一排键贴住底边。键盘开着时整块让到键盘上面 */
+html[data-narrow] .k-mask {
+  padding: var(--sp-12) var(--sp-12) calc(var(--sp-12) + env(safe-area-inset-bottom, 0px) + var(--kb, 0px));
+}
+html[data-narrow] .k-dlg {
+  width: 100% !important;
+  max-width: 460px;
+  max-height: calc(100dvh - var(--h-titlebar) - var(--sp-24) - env(safe-area-inset-bottom, 0px) - var(--kb, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+html[data-narrow] .k-dlg-col { flex: 1 0 auto; padding: var(--sp-16); }
+html[data-narrow] .k-dlg-head.has-ico { margin: 0; }
+html[data-narrow] .k-dlg-acts { position: sticky; bottom: 0; z-index: var(--z-sticky); flex-wrap: wrap; background: var(--surface); }
+html[data-narrow] .k-dlg-acts > .k-btn { flex: 1 1 auto; height: var(--h-field); }
+html[data-narrow] .k-raw-text { max-height: 46vh; }
+
+/* 菜单：行高够手指点，太长的副标题截断，整块不出屏幕 */
+html[data-narrow] .k-menu { max-width: calc(100vw - var(--sp-16)); }
+html[data-narrow] .k-menu-list { max-height: min(420px, 60vh); }
+html[data-narrow] .k-menu-lbl { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* 两边的圆箭头只在有鼠标时才有用，触屏上直接用手指滑 */
+@media (hover: none) {
+  html[data-narrow] .k-rail-nav { display: none !important; }
+}
+html[data-narrow] .k-rail-track {
+  margin-left: calc(0px - var(--sp-12)); margin-right: calc(0px - var(--sp-12));
+  padding-left: var(--sp-12); padding-right: var(--sp-12);
+  scroll-snap-type: x proximity; scroll-padding: 0 var(--sp-12);
+}
+html[data-narrow] .k-rail.can-left > .k-rail-track { --fl: var(--sp-12); }
+html[data-narrow] .k-rail.can-right > .k-rail-track { --fr: var(--sp-12); }
+
+/* 保存条：吸在屏幕底边、胶囊上面，滚到哪都够得着 */
+html[data-narrow] .k-sbar {
+  position: sticky; bottom: 0; z-index: var(--z-sticky);
+  padding: 0 var(--sp-6) 0 var(--sp-14);
+  background: var(--overlay); box-shadow: var(--ring-border), var(--elev-3);
+}
+html[data-narrow] .k-sbar-save { min-width: 72px; }
+
+/* 说明和报错放不下一行就折行，不截、不撑宽 */
+html[data-narrow] .k-field-lb { flex-wrap: wrap; }
+html[data-narrow] .k-field-imsg { white-space: normal; }
+html[data-narrow] .k-state { min-height: 180px; }
+
+/* 左边竖着的一栏（详情页的标签、设置的分类，两处都带 .k-side）：窄屏里横过来，吸在屏幕顶上，手指左右滑。
+   选中的那一项由 kit/slide.js 滚到看得见的地方 */
+html[data-narrow] .k-side {
+  position: sticky; top: var(--sp-8); z-index: var(--z-sticky);
+  width: 100%; flex-direction: row; align-items: center; gap: var(--sp-2);
+  margin-bottom: var(--sp-12); padding: var(--sp-4);
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
+  border-radius: var(--r-pill); background: var(--overlay);
+  box-shadow: var(--ring-border), var(--elev-2);
+}
+html[data-narrow] .k-side > .k-slide-hl {
+  left: 0; right: auto; top: var(--sp-4); height: var(--h-btn); border-radius: var(--r-pill);
+}

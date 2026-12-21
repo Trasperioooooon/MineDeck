@@ -378,3 +378,45 @@
 
   /* ---- 阶段 6 结束 ---- */
 }
+
+/* ================= 窄屏 ================= */
+/* 浏览器里宽度小于 1024 时（js/shell/scale.js 在 <html> 上设 data-narrow）换的一档：手指点的东西大一号、字大半号，
+   版心跟着屏幕宽走。别的样式表照旧引用同一个名字，不用知道现在是哪一档。写窄屏规则的办法见 design-system/前端结构.md。 */
+html[data-narrow] {
+  /* 标题栏在窄屏里不画，只剩刘海那一条：弹窗遮罩、右上角提示、整页状态都从它下面算起 */
+  --h-titlebar: env(safe-area-inset-top, 0px);
+
+  --h-field: 44px;
+  --h-btn: 42px;
+  --h-pill: 38px;
+  --h-chip: 36px;
+  --h-nav: 48px;
+  --h-bar: 58px;
+  --w-switch: 44px;
+  --h-switch: 26px;
+
+  /* 两边各留 12；平板竖着时不铺满，最宽 720 */
+  --w-page: min(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px), 720px);
+  --w-side: 100%;
+  --w-welcome: var(--w-page);
+  --pad-col: 14px;
+  --pad-page-bottom: calc(86px + env(safe-area-inset-bottom, 0px) + var(--kb, 0px));
+
+  --fs-tag: 11px;
+  --fs-tiny: 11.5px;
+  --fs-mini: 12px;
+  --fs-small: 12.5px;
+  --fs-label: 13px;
+  --fs-text: 14px;
+  --fs-title: 14.5px;
+  --fs-body: 15px;
+  --fs-sub: 16px;
+  --fs-input: 16px; /* 能打字的地方：小于 16 时 iOS 一点就把整页放大 */
+  --fs-h3: 17px;
+  --fs-addr: 20px;
+  --fs-h1: 23px;
+  --lh-h1: 31px;
+
+  /* 离屏幕底边多远放贴底的东西（底部胶囊、向导的上一步下一步）：让开手势条，键盘开着时再让开键盘 */
+  --gap-bottom: calc(12px + env(safe-area-inset-bottom, 0px) + var(--kb, 0px));
+}

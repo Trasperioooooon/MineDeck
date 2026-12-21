@@ -1081,3 +1081,60 @@
 .in-rc-p + .in-rc-p { margin-top: var(--sp-6); }
 .in-rc-p.is-dim { color: var(--muted); }
 .in-rc-p.is-warn { color: var(--warning-text); }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 从上往下：页头（折成几行，跟着页面滚走）、标签（横过来吸在顶上，见 kit.css 的 .k-side）、这个标签的内容。
+   各标签的内容不再限高，跟着整页滚；控制台例外，它自己占满一屏、在里面滚 */
+html[data-narrow] .in-page { max-width: none; height: auto; padding-top: var(--sp-12); }
+html[data-narrow] .in-head { height: auto; }
+html[data-narrow] .in-cover { height: auto; flex-wrap: wrap; gap: var(--sp-8); }
+html[data-narrow] .in-title { flex: 1 1 120px; }
+html[data-narrow] .in-kv { order: 1; flex: 1 1 0; }
+html[data-narrow] .in-boot { order: 1; flex: 1 1 100%; width: auto; }
+html[data-narrow] .in-rb { width: var(--h-chip); height: var(--h-chip); }
+html[data-narrow] .in-acts { flex-wrap: wrap; height: auto; }
+html[data-narrow] .in-acts > .in-stbr { padding: 0 var(--sp-14); }
+html[data-narrow] .in-acts > .in-stbr,
+html[data-narrow] .in-acts > .k-btn { flex: 1 1 auto; justify-content: center; }
+html[data-narrow] .in-acts > .in-addr { flex: 1 1 100%; min-width: 0; }
+html[data-narrow] .in-addr-go { flex: 1; min-width: 0; }
+html[data-narrow] .in-addr-v { overflow: hidden; text-overflow: ellipsis; }
+html[data-narrow] .in-ntc { flex: 1 1 100%; }
+html[data-narrow] .in-ntc-t { flex: 1; text-align: left; line-height: var(--h-btn); }
+
+html[data-narrow] .in-body { display: block; }
+html[data-narrow] .in-tab { padding: 0 var(--sp-12); gap: var(--sp-6); }
+html[data-narrow] .in-subs { flex-direction: row; }
+html[data-narrow] .in-sub { height: var(--h-btn); padding: 0 var(--sp-10) 0 var(--sp-18); }
+html[data-narrow] .in-sub.is-on::before { left: 7px; top: 50%; margin-top: calc(0px - var(--sp-3)); }
+html[data-narrow] .in-cp-ph { min-height: 40vh; }
+html[data-narrow] .in-err,
+html[data-narrow] .in-skel { min-height: 60vh; height: auto; }
+html[data-narrow] .in-skel-head { height: 160px; }
+html[data-narrow] .in-skel-body { flex-direction: column; min-height: 50vh; }
+html[data-narrow] .in-skel-side { height: var(--h-bar); }
+
+/* 控制台：工具排放不下就折行，搜索另起一行；终端的高让整页（页头到命令行）在常见的手机上正好一屏，不用滚就看得到最新几行。
+   打字时页头滚上去，终端占满标签条和键盘之间。打开文件夹那两颗只有本机能用，窄屏里不画 */
+html[data-narrow] .in-ctb { flex-wrap: wrap; height: auto; }
+html[data-narrow] .in-ctb > .k-sp { display: none; }
+html[data-narrow] .in-ctb-sw { margin-left: auto; }
+html[data-narrow] .in-cs { flex: 1 1 100%; width: auto; }
+html[data-narrow] .in-term {
+  flex: none;
+  height: max(288px, 100dvh - var(--h-titlebar) - var(--pad-page-bottom) - 438px);
+}
+html[data-kb] .in-term { height: max(200px, 100dvh - var(--h-titlebar) - var(--kb, 0px) - 96px); }
+html[data-narrow] .in-cin input { height: 100%; }
+html[data-narrow] .in-dgh { flex-wrap: wrap; height: auto; padding: var(--sp-8); }
+html[data-narrow] .in-dgt { flex: 1 1 calc(100% - 90px); white-space: normal; }
+html[data-narrow] .in-dgb-list { max-height: 40vh; padding: 0 var(--sp-12) var(--sp-10); }
+html[data-narrow] .in-sg { right: 8px; min-width: 0; bottom: calc(var(--h-field) + var(--sp-14)); }
+html[data-narrow] .in-si { height: var(--h-field); }
+html[data-narrow] .in-cin { padding-right: var(--sp-4); }
+
+/* 未装上的文件清单：路径一行，下面一行放几颗键 */
+html[data-narrow] .in-pend-main { flex-wrap: wrap; }
+html[data-narrow] .in-pend-info { flex: 1 1 calc(100% - 40px); }
+html[data-narrow] .in-pend-list { max-height: none; }
+html[data-narrow] .in-pend-sub { flex-wrap: wrap; }

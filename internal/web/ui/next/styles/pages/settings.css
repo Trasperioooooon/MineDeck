@@ -4089,3 +4089,10 @@ html.sj-dragging * {
   line-height: var(--lh-tight);
   letter-spacing: .02em;
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 分类横过来吸在顶上（kit.css 的 .k-side），下面一块内容面板不限高、跟着整页滚 */
+html[data-narrow] .st-page { max-width: none; height: auto; padding-top: var(--sp-8); display: block; }
+html[data-narrow] .st-nav-item { gap: var(--sp-6); padding: 0 var(--sp-12); border-radius: var(--r-pill); white-space: nowrap; }
+html[data-narrow] .st-nav-dot { margin-left: 0; }
+html[data-narrow] .st-empty { min-height: 40vh; }

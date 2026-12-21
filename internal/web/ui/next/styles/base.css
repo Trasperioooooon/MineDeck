@@ -73,3 +73,27 @@ textarea:focus-visible,
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 地址栏收放时跟着变高（不认 dvh 的浏览器用上面的 100%）；左右让开横过来时的刘海 */
+html[data-narrow] body {
+  height: 100dvh;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+html[data-narrow] * { -webkit-tap-highlight-color: transparent; }
+/* iOS 碰到字小于 16px 的输入框会自己把整页放大：能打字的地方一律 16 */
+html[data-narrow] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-narrow] textarea,
+html[data-narrow] [contenteditable="true"] { font-size: var(--fs-input) !important; }
+/* 长按看说明（kit/tip.js）时不要弹系统的选字、存图菜单 */
+html[data-narrow] [data-tip] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+html[data-narrow] #toasts {
+  left: calc(var(--sp-12) + env(safe-area-inset-left, 0px));
+  right: calc(var(--sp-12) + env(safe-area-inset-right, 0px));
+  width: auto;
+  max-width: 420px;
+  margin: 0 auto;
+}

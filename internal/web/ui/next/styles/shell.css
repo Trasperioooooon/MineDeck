@@ -295,3 +295,58 @@ html[data-splash="play"] .splash-word {
   flex: none;
   image-rendering: pixelated;
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 标题栏只剩刘海那一条的高，里面的东西不画（浏览器里本来就只有一个小图标，胶囊的第一项就是它） */
+html[data-narrow] .tb > * { display: none; }
+/* 页面自己上下滚；底边让出胶囊和手势条。横向一律不许溢出：hidden 只是兜底，各页的内容本来就要排得下 */
+html[data-narrow] .pg {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 底部胶囊铺到版心宽，图标下面带字（触屏上没有悬停，字就是原来悬停提示里的那几个） */
+html[data-narrow] .dock {
+  bottom: var(--gap-bottom);
+  width: min(100vw - 24px, 440px);
+  padding: var(--sp-4);
+  gap: 0;
+}
+html[data-narrow] .dock-item {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  height: 100%;
+  flex-direction: column;
+  gap: var(--sp-2);
+  corner-shape: var(--corner);
+}
+html[data-narrow] .dock-tip,
+html[data-narrow] .dock-item:hover .dock-tip,
+html[data-narrow] .dock-item:focus-visible .dock-tip {
+  position: static;
+  transform: none;
+  opacity: 1;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font-size: var(--fs-tag);
+  line-height: var(--lh-tight);
+  transition: none;
+}
+html[data-narrow] .dock-ai,
+html[data-narrow] .dock-ai:hover { background: none; box-shadow: none; color: var(--muted); }
+html[data-narrow] .dock-ai .dock-ic { color: inherit; }
+html[data-narrow] .dock-ai.on { color: var(--accent-text); background: var(--accent-subtle); }
+html[data-narrow] .dock-new,
+html[data-narrow] .dock-new:hover { color: var(--accent-text); background: none; }
+html[data-narrow] .dock-new.on { background: var(--accent-subtle); }
+/* 打字时收起胶囊，地方留给输入框 */
+html[data-kb] .dock { display: none; }
+
+html[data-narrow] .wnav { bottom: var(--gap-bottom); }
+html[data-narrow] .wnav-in { max-width: none; }

@@ -11,12 +11,15 @@ import { isEmbed, isWindow } from "./host.js";
  *   env.isLocal   是不是本机：以 GET /api/app 的 local 为准；还没取到时，窗口版算本机，浏览器里先不算
  *   env.isLinux   MineDeck 跑在 Linux 上（GET /api/app 的 platform，同后端 runtime.GOOS）：启动脚本是 run.sh、路径举例放在数据目录下这类说法看它；
  *                 还没取到时算 false（照 Windows 的说法）
+ *   env.isNarrow  正用窄屏排法（浏览器里宽度小于 1024，见 shell/scale.js；窗口版和嵌入模式恒为 false）。会随窗口大小变：
+ *                 只在用到的那一刻读，别存起来；要跟着变的，挂 window 的 resize（scale.js 的监听最早装，轮到页面时已经更新过了）
  */
 export const env = {
   get isWindow() { return isWindow; },
   get isEmbed() { return isEmbed; },
   get isLocal() { return appInfo.value ? !!appInfo.value.local : isWindow; },
   get isLinux() { return !!appInfo.value && appInfo.value.platform === "linux"; },
+  get isNarrow() { return document.documentElement.hasAttribute("data-narrow"); },
 };
 
 /**
