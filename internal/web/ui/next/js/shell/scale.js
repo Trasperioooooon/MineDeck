@@ -67,7 +67,9 @@ function applyKeyboard() {
   const seen = vv.height * vv.scale; // 双指放大时可视区域也会变小，那不是键盘
   if (tallestW !== window.innerWidth) { tallestW = window.innerWidth; tallest = 0; }
   tallest = Math.max(tallest, seen);
-  const open = typing(document.activeElement) && tallest - seen > KB_MIN;
+  // 打开以后只看高度、不看焦点：键盘开着时点「发送」这类键，输入框先失焦、键盘随后才收，这时就把版面换回去的话，
+  // 手指底下的键挪走了，这一下点空
+  const open = tallest - seen > KB_MIN && (root.hasAttribute("data-kb") || typing(document.activeElement));
   root.toggleAttribute("data-kb", open);
   const cover = open ? Math.max(0, Math.round(window.innerHeight - (vv.offsetTop + vv.height) * vv.scale)) : 0;
   if (cover) root.style.setProperty("--kb", cover + "px");

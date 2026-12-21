@@ -1231,6 +1231,8 @@
 html[data-narrow] .hm-page { width: var(--w-page); max-width: none; height: auto; min-height: 100%; padding: 0; }
 html[data-narrow] .hm-hd { gap: var(--sp-20); margin: var(--sp-32) 0 var(--sp-20); }
 html[data-narrow] .hm-mark > svg { width: min(250px, 64vw); height: auto; }
+html[data-narrow] .hm-tipme { margin-left: var(--sp-6); }
+html[data-narrow] .hm-tipme svg { width: 34px; height: auto; }
 html[data-narrow] .hm-tipcall,
 html[data-narrow] .hm-tipline { display: none; }
 
@@ -1272,6 +1274,9 @@ html[data-narrow] .hm-rest-car > .hm-rest {
 html[data-narrow] .hm-rc { height: 58px; }
 
 html[data-narrow] .hm-hero { min-height: calc(100dvh - var(--h-titlebar) - var(--pad-page-bottom)); }
+html[data-narrow] .hm-hero-mark svg { width: min(300px, 82vw); height: auto; }
+html[data-narrow] .hm-hero-plus { position: relative; width: 24px; height: 24px; vertical-align: -6px; }
+html[data-narrow] .hm-hero-plus::before { content: ""; position: absolute; inset: -10px; }
 html[data-narrow] .hm-err { min-height: calc(100dvh - var(--h-titlebar) - var(--pad-page-bottom)); }
 html[data-narrow] .hm-skel { padding-top: var(--sp-32); }
 html[data-narrow] .hm-skel-mark { width: min(250px, 64vw); height: 50px; }
