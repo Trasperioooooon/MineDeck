@@ -794,13 +794,14 @@ html[data-narrow] .k-rail-track {
 html[data-narrow] .k-rail.can-left > .k-rail-track { --fl: var(--sp-12); }
 html[data-narrow] .k-rail.can-right > .k-rail-track { --fr: var(--sp-12); }
 
-/* 保存条：吸在屏幕底边、胶囊上面，滚到哪都够得着 */
+/* 保存条：有改动（或者有「重启后生效」这类提醒）时吸在屏幕底边、胶囊上面，滚到哪都够得着；没东西可存时就待在页尾，不浮着挡内容 */
 html[data-narrow] .k-sbar {
   position: sticky; bottom: 0; z-index: var(--z-sticky);
   flex-wrap: wrap; row-gap: var(--sp-4); height: auto; min-height: var(--h-bar); /* 窄到一行放不下时，保存键换到下一行靠右 */
   padding: var(--sp-4) var(--sp-6) var(--sp-4) var(--sp-14);
   background: var(--overlay); box-shadow: var(--ring-border), var(--elev-3);
 }
+html[data-narrow] .k-sbar:not(.is-dirty):not(:has(.k-sbar-note > *)) { position: static; box-shadow: var(--ring-border); }
 html[data-narrow] .k-sbar-save { min-width: 72px; margin-left: auto; }
 
 /* 说明和报错放不下一行就折行，不截、不撑宽 */

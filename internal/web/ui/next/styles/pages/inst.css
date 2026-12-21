@@ -1093,6 +1093,7 @@ html[data-narrow] .in-kv { order: 1; flex: 1 1 0; }
 html[data-narrow] .in-boot { order: 1; flex: 1 1 100%; width: auto; }
 html[data-narrow] .in-rb { width: var(--h-chip); height: var(--h-chip); }
 html[data-narrow] .in-acts { flex-wrap: wrap; height: auto; }
+html[data-narrow] .in-acts > .k-sp { display: none; }
 html[data-narrow] .in-acts > .in-stbr { padding: 0 var(--sp-14); }
 html[data-narrow] .in-acts > .in-stbr,
 html[data-narrow] .in-acts > .k-btn { flex: 1 1 auto; justify-content: center; }
