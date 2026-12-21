@@ -65,7 +65,7 @@ export function createPortField({ ctx, id, value = "", busy = "", original = 0, 
   function paint() {
     const n = validPortNum(raw);
     const own = n ? ownerOf(n) : null;
-    const clash = own ? `「${own.name}」也用 ${n}，两台不能同时开` : taken;
+    const clash = own ? `与「${own.name}」端口相同，不能同时运行` : taken;
     const bad = !n || !!busy;
     input.classList.toggle("is-bad", bad);
     mark.className = "s3-ist" + (bad ? " is-bad" : clash || (original > 0 && n !== original) ? " is-chg" : "");
@@ -83,6 +83,7 @@ export function createPortField({ ctx, id, value = "", busy = "", original = 0, 
       setTip(mark, "端口可用");
     }
     note.textContent = !n ? "" : busy || clash || (hint && hint(n)) || "";
+    setTip(note, note.textContent); // 框窄、服务器名又长时只显示三行，全文在悬停里
     note.className = "s3-fld-note" + (busy ? " is-bad" : clash ? " is-warn" : "");
   }
 

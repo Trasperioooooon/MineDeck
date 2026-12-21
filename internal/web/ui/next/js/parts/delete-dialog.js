@@ -99,7 +99,7 @@ export async function openDeleteDialog(ctx, inst, onDeleted) {
       const res = await ctx.api.del(`/api/instances/${encodeURIComponent(name)}?files=1`);
       removePin(name);
       // 服务器删了、待装清单里它的东西没清掉（下次建同名的会带上）：要让人看到原因，不能一闪就没
-      if (res && typeof res === "object" && res.note) toastErr("服务器已删除，它的待装清单没清掉", res.note);
+      if (res && typeof res === "object" && res.note) toastErr("服务器已删除，但待装清单未能清除", res.note);
       if (typeof onDeleted === "function") {
         try { await onDeleted(); } catch (err) { if (isLeft(err)) throw err; }
       }
