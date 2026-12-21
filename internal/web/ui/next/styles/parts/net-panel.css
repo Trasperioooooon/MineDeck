@@ -997,8 +997,8 @@ html[data-narrow] .np-lbody { flex: none; }
 /* 头一行放不下就折行；开关那整块不许被挤（标签挤成竖条就没法看了） */
 html[data-narrow] .np-lh { flex-wrap: wrap; row-gap: var(--sp-6); }
 html[data-narrow] .np-lh .k-sw-row { flex: none; max-width: 100%; }
-/* 大地址一行放不下就折行（复制键跟到下面） */
-html[data-narrow] .np-bigaddr { flex-wrap: wrap; row-gap: var(--sp-4); }
+/* 大地址是给人照着填的：放不下就在里面断开，整串都看得到，不用省略号 */
+html[data-narrow] .np-bigaddr-mono { min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 
 /* 块底下绝对定位的两行淡字改回文档流：面板不再定高，压在底边会盖住上面的内容；
    检测到虚拟局域网时那行藏起来，不占位 */

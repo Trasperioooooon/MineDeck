@@ -512,3 +512,6 @@ html[data-narrow] .nt-fv-st { white-space: normal; }
 
 /* 读取隧道失败的错误态整块不再撑满剩余高度 */
 html[data-narrow] .nt-err-state { flex: none; }
+
+/* 联机地址是给人照着填的：放不下就断开折行，整串都看得到，不用省略号 */
+html[data-narrow] .nt-addr-val { min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }

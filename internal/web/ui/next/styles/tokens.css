@@ -412,7 +412,7 @@ html[data-narrow] {
   --fs-sub: 16px;
   --fs-input: 16px; /* 能打字的地方：小于 16 时 iOS 一点就把整页放大 */
   --fs-h3: 17px;
-  --fs-addr: 20px;
+  --fs-addr: 17px; /* 局域网地址带端口正好一行放得下 */
   --fs-h1: 23px;
   --lh-h1: 31px;
 
