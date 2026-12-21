@@ -321,7 +321,7 @@ func TestVoiceSetupBlocked(t *testing.T) {
 // 经操作层：看状态是读操作（局域网、AI 都能看，局域网看到的 block 是「仅本机」、不问）；开启仅人工、仅本机；
 // 记「不需要」仅人工（局域网能记），记了以后点「启动」不再问。
 func TestVoiceOpsPermissions(t *testing.T) {
-	reg, _ := newCatalog(t)
+	reg, mgr := newCatalogMgr(t)
 	stubFrps(t, "frps.example.com")
 	ctx := context.Background()
 	ui := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
@@ -363,10 +363,13 @@ func TestVoiceOpsPermissions(t *testing.T) {
 			t.Fatalf("%s 开启远程语音应 403：%v", c.Source, err)
 		}
 	}
-	// 远程管理员调 instance.voice.setup 允许通过权限校验进入同步检查（无 SVC 时同步报错，不再 403）
-	if _, err := reg.Do(ctx, remoteAdmin, "instance.voice.setup", ops.Args(`{"inst":"生存服"}`)); ops.CodeOf(err) == 403 {
-		t.Fatalf("RemoteAdmin 开启远程语音不应回 403：%v", err)
+	// 远程管理员过得了权限这一关，任务起得来（成不成不管：测试里不联网，装不上 SVC）。
+	// 要等它结束：不等的话它还占着「生存服」，后面的用例开同名服务器的语音会撞上（12-22 CI 上碰到过）
+	res, err := reg.Do(ctx, remoteAdmin, "instance.voice.setup", ops.Args(`{"inst":"生存服"}`))
+	if err != nil {
+		t.Fatalf("RemoteAdmin 应能开启远程语音：%v", err)
 	}
+	waitTaskEnded(t, mgr.Tasks, res.(map[string]any)["taskId"].(string))
 	// 记「不需要」：AI 不行，局域网可以；记了不再问；清掉又问
 	if _, err := reg.Do(ctx, asst, "instance.voice.ask.set", ops.Args(`{"inst":"生存服","ask":"no"}`)); ops.CodeOf(err) != 403 {
 		t.Fatalf("AI 记不需要应 403：%v", err)
