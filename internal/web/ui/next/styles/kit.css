@@ -797,10 +797,11 @@ html[data-narrow] .k-rail.can-right > .k-rail-track { --fr: var(--sp-12); }
 /* 保存条：吸在屏幕底边、胶囊上面，滚到哪都够得着 */
 html[data-narrow] .k-sbar {
   position: sticky; bottom: 0; z-index: var(--z-sticky);
-  padding: 0 var(--sp-6) 0 var(--sp-14);
+  flex-wrap: wrap; row-gap: var(--sp-4); height: auto; min-height: var(--h-bar); /* 窄到一行放不下时，保存键换到下一行靠右 */
+  padding: var(--sp-4) var(--sp-6) var(--sp-4) var(--sp-14);
   background: var(--overlay); box-shadow: var(--ring-border), var(--elev-3);
 }
-html[data-narrow] .k-sbar-save { min-width: 72px; }
+html[data-narrow] .k-sbar-save { min-width: 72px; margin-left: auto; }
 
 /* 说明和报错放不下一行就折行，不截、不撑宽 */
 html[data-narrow] .k-field-lb { flex-wrap: wrap; }

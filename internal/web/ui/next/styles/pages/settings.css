@@ -4116,10 +4116,11 @@ html[data-narrow] .stn-th > .stn-sp { display: none; }
 html[data-narrow] .stn-fs { flex: 1 1 100%; overflow-x: auto; overscroll-behavior-x: contain; }
 html[data-narrow] .stn-f { flex: none; }
 html[data-narrow] .stn-row { height: auto; flex-wrap: wrap; row-gap: var(--sp-4); padding: var(--sp-6) var(--sp-6) var(--sp-6) var(--sp-12); }
-html[data-narrow] .stn-rm { flex: 1 1 100%; }
-html[data-narrow] .stn-ra { width: auto; flex: 1 1 104px; }
-html[data-narrow] .stn-rs { width: auto; flex: none; }
-html[data-narrow] .stn-rx { width: auto; flex: 0 1 auto; margin-left: auto; }
+/* 名字和状态一行，地址单独占一行（要给人抄的，留足地方），键多的再换一行 */
+html[data-narrow] .stn-rm { flex: 1 1 0; }
+html[data-narrow] .stn-rs { order: 1; width: auto; flex: none; }
+html[data-narrow] .stn-ra { order: 2; width: auto; flex: 1 1 210px; }
+html[data-narrow] .stn-rx { order: 3; width: auto; flex: 0 1 auto; margin-left: auto; }
 /* 就地改名的名字键只有一行字高：和 kit 的小图标键一样用 ::before 往外撑出按得到的一块 */
 html[data-narrow] .stn-rn[data-a="ren"] { position: relative; }
 html[data-narrow] .stn-rn[data-a="ren"]::before { content: ""; position: absolute; inset: -6px -4px; }
@@ -4175,7 +4176,7 @@ html[data-narrow] .sa-lb { height: auto; min-height: 18px; flex-wrap: wrap; row-
 html[data-narrow] .sa-schemes { grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr)); }
 html[data-narrow] .sa-acc { height: auto; flex-wrap: wrap; row-gap: var(--sp-8); padding-top: var(--sp-4); padding-bottom: var(--sp-4); }
 html[data-narrow] .sa-ring { display: none; }
-html[data-narrow] .sa-sw { position: relative; }
+html[data-narrow] .sa-sw { position: relative; width: var(--h-chip); }
 html[data-narrow] .sa-sw::before { content: ""; position: absolute; inset: -4px; }
 html[data-narrow] .sa-sw.is-on { box-shadow: var(--ring-sw), var(--ring-acc); }
 html[data-narrow] .sa-auto.is-on { box-shadow: var(--ring-acc); }
@@ -4205,10 +4206,9 @@ html[data-narrow] .sai-grid { grid-template-columns: minmax(0, 1fr); }
 html[data-narrow] .sai-f.is-span { grid-column: auto; }
 html[data-narrow] .sai-bar-slot { display: contents; }
 html[data-narrow] .sai-bar-slot > .k-sbar { order: 1; flex: none; }
-/* 保存条脏了以后「N 项修改未保存 + 放弃修改 + 保存」在 320 宽放不下一行会撑出屏幕：允许折行、高度放开，
-   保存键自己那一行靠右（共用件 kit.css 里还没有这一条，别页有保存条时也会撞上，见汇报） */
-html[data-narrow] .sai-bar-slot > .k-sbar { flex-wrap: wrap; height: auto; min-height: var(--h-bar); row-gap: var(--sp-4); padding-top: var(--sp-4); padding-bottom: var(--sp-4); }
-html[data-narrow] .sai-bar-slot > .k-sbar .k-sbar-save { margin-left: auto; }
+/* 状态胶囊「未启用 · 缺少：…」单独占一行，看得全 */
+html[data-narrow] .sai-hd:has(.sai-pill-st) { flex-wrap: wrap; height: auto; margin-top: 0; }
+html[data-narrow] .sai-stat:has(.sai-pill-st) { order: 1; flex: 1 1 100%; }
 html[data-narrow] .sai-lw { flex: none; }
 html[data-narrow] .sai-lw > .k-scroll { flex: none; }
 html[data-narrow] .sai-lb { height: auto; min-height: 18px; flex-wrap: wrap; row-gap: var(--sp-2); }
