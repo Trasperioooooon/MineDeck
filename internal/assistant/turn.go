@@ -543,12 +543,18 @@ func (s *Service) loop(ctx context.Context, sess *Session, budget turnBudget) {
 			s.fail(sess, nil, err)
 			return
 		}
-		cl, err := s.ai.Client(true)
+		cl, target, err := s.ai.ClientWithCurrent(true)
 		if err != nil {
 			s.fail(sess, nil, err)
 			return
 		}
 		sess.mu.Lock()
+		// 等卡片期间可能已经切换配置，不能把旧会话的工具清单发给只支持对话的新模型。
+		if stale := s.staleFor(sess, target); stale != "" {
+			s.noticeLocked(sess, "warn", stale)
+			sess.mu.Unlock()
+			return
+		}
 		it := sess.newItem("assistant", s.now())
 		conv := sess.conv
 		sess.mu.Unlock()
@@ -587,6 +593,12 @@ func (s *Service) loop(ctx context.Context, sess *Session, budget turnBudget) {
 		})
 		flushThink(true)
 		cost := s.ai.Record(ai.FeatAssistant, res) // 不管成没成功，花了的都要记
+		if ctx.Err() == nil && !sess.AdviceOnly && len(sess.Tools) > 0 && ai.ToolsUnsupported(err) {
+			if saveErr := s.ai.NoteUnsupported(target); saveErr != nil {
+				s.notice(sess, "warn", "未能保存模型能力，请在「设置 → AI」重新测试连接。")
+			}
+			err = errNoTools
+		}
 		sess.mu.Lock()
 		if res != nil {
 			u := res.Usage
@@ -601,6 +613,10 @@ func (s *Service) loop(ctx context.Context, sess *Session, budget turnBudget) {
 		}
 		if err == nil && res.Stop == ai.StopRefusal {
 			err = errRefused
+		}
+		if err == nil && sess.AdviceOnly && len(res.ToolCalls) != 0 {
+			// 即使服务商在无工具请求中返回了调用，也不能执行或写入等待队列。
+			err = errNoTools
 		}
 		if err == nil && conv.AddResult(res) != nil { // 空回复：Claude 空的 end_turn、OpenAI 兼容只给了思考内容
 			err = errEmpty
@@ -632,6 +648,7 @@ func (s *Service) loop(ctx context.Context, sess *Session, budget turnBudget) {
 var (
 	errRefused = errors.New("模型拒绝回答这个问题")
 	errEmpty   = errors.New("模型没有给出回复")
+	errNoTools = errors.New(adviceNotice)
 )
 
 // fail 这次请求没得到能用的回复：记账已经做了；最后一条是用户的话就撤回（界面把原话放回输入框，换个说法再问），
@@ -664,7 +681,7 @@ func (s *Service) fail(sess *Session, it *Item, err error) {
 	switch {
 	case errors.Is(err, context.Canceled):
 		msg = "已停止"
-	case errors.As(err, &qe), errors.Is(err, ai.ErrDisabled):
+	case errors.As(err, &qe), errors.Is(err, ai.ErrDisabled), errors.Is(err, errNoTools):
 		msg = err.Error()
 	case errors.Is(err, errRefused):
 		msg = "模型拒绝回答这个问题。可以换个说法再问，或者开一个新会话。"

@@ -22,7 +22,31 @@ async function openDrawer(t) {
   await t.until(() => page.locator(".as-dw:not([hidden])").isVisible(), "AI 助手抽屉应打开");
 }
 
+// 只给新界面推送测试会话，沿用抽屉实际订阅的事件流。
+async function pushSession(t, patch) {
+  await t.until(() => t.mock.state.asst.sessions[0]?.subs.size > 0, "会话事件流应就绪");
+  const s = t.mock.state.asst.sessions[0];
+  const r = await fetch(t.url(`/api/assistant/sessions/${s.id}`), { headers: { "X-Token": "mock" } });
+  const session = { ...(await r.json()).data, ...patch };
+  for (const stream of s.subs) stream.write(`data: ${JSON.stringify({ type: "session", session })}\n\n`);
+  return s.id;
+}
+
 module.exports = {
+  "仅建议模式在抽屉中说明限制，不锁定对话": async t => {
+    await t.state({ ai: AI_ON });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await pushSession(t, { adviceOnly: true });
+    const line = page.locator(".as-stl .as-sl").filter({ hasText: "当前模型只能提供建议" });
+    await t.until(() => line.isVisible(), "抽屉应显示建议模式");
+    t.ok((await line.innerText()).includes("设置 → AI"), "提示应说明如何更换模型");
+    await page.fill(".as-ta", "如何建服？");
+    t.eq(await page.locator(".as-snd").getAttribute("aria-disabled"), null, "仍可发送普通消息");
+    await pushSession(t, { adviceOnly: false });
+    await t.until(() => line.isHidden(), "切回普通会话时清除提示");
+  },
+
   "抽屉开关、非模态穿透、跨路由常驻与左边缘拖宽记忆": async t => {
     await t.state({ ai: AI_ON });
     const page = await t.open("#/");

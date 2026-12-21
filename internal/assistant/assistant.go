@@ -83,18 +83,19 @@ type Origin struct {
 
 // Session 一个会话。存盘的字段带 json 标签；会话历史（ai.Conversation）原样存在 Conv 里。
 type Session struct {
-	ID      string            `json:"id"`
-	Title   string            `json:"title"`
-	Inst    string            `json:"inst,omitempty"`
-	Created time.Time         `json:"created"`
-	Updated time.Time         `json:"updated"`
-	Origin  Origin            `json:"origin"`
-	AI      ai.Current        `json:"ai"`    // 开会话时的服务商和模型：换了就要开新会话
-	Tools   map[string]string `json:"tools"` // 工具名 → 操作名（创建时定下来，之后不增不减）
-	Items   []*Item           `json:"items"`
-	Wait    *Wait             `json:"wait,omitempty"` // 在等确认卡片
-	Long    bool              `json:"long,omitempty"` // 会话已经很长了，建议开新会话
-	Conv    json.RawMessage   `json:"conv"`
+	ID         string            `json:"id"`
+	Title      string            `json:"title"`
+	Inst       string            `json:"inst,omitempty"`
+	Created    time.Time         `json:"created"`
+	Updated    time.Time         `json:"updated"`
+	Origin     Origin            `json:"origin"`
+	AI         ai.Current        `json:"ai"`                   // 开会话时的服务商和模型：换了就要开新会话
+	Tools      map[string]string `json:"tools"`                // 工具名 → 操作名（创建时定下来，之后不增不减）
+	AdviceOnly bool              `json:"adviceOnly,omitempty"` // 建会话时固定，不能改写已发送的系统提示和工具清单
+	Items      []*Item           `json:"items"`
+	Wait       *Wait             `json:"wait,omitempty"` // 在等确认卡片
+	Long       bool              `json:"long,omitempty"` // 会话已经很长了，建议开新会话
+	Conv       json.RawMessage   `json:"conv"`
 
 	mu     sync.Mutex
 	conv   *ai.Conversation
@@ -421,14 +422,14 @@ func (s *Service) Create(who ops.Caller, inst string) (*View, error) {
 	if len([]rune(inst)) > 100 {
 		return nil, ops.Errorf(400, "服务器名称太长")
 	}
-	cl, err := s.ai.Client(true)
+	cl, cur, err := s.ai.ClientWithCurrent(true)
 	if err != nil {
 		return nil, ops.Wrap(400, err)
 	}
 	now := s.now()
 	sess := &Session{ID: newID("s_"), Inst: inst, Created: now, Updated: now,
 		Origin: Origin{Local: who.Local, RemoteAdmin: !who.Local && who.RemoteAdmin, Actor: who.Actor},
-		AI:     s.ai.Current(), Items: []*Item{}}
+		AI:     cur, AdviceOnly: cur.ToolCapability == ai.ToolsNone, Items: []*Item{}}
 	if sess.Origin.Actor == "" {
 		sess.Origin.Actor = "本机"
 	}
@@ -436,9 +437,15 @@ func (s *Service) Create(who ops.Caller, inst string) (*View, error) {
 	if inst != "" {
 		sess.Title = "新会话 · " + inst
 	}
-	tl, names := tools(s.reg, sess.caller())
-	sess.Tools = names
-	conv, err := cl.NewConversation(sessionPrompt(inst, who.Local), tl)
+	var tl []ai.Tool
+	var prompt string
+	if sess.AdviceOnly {
+		prompt = advicePrompt(s.redact.Text(inst))
+	} else {
+		tl, sess.Tools = tools(s.reg, sess.caller())
+		prompt = sessionPrompt(s.redact.Text(inst), who.Local)
+	}
+	conv, err := cl.NewConversation(prompt, tl)
 	if err != nil {
 		return nil, ops.Wrap(500, err)
 	}
@@ -563,22 +570,23 @@ func (s *Service) Clear(who ops.Caller) (int, error) {
 
 // View 一个会话的完整内容（工具交还给 AI 的原文不在里面，要看时用 Sent 取）。
 type View struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	Inst      string    `json:"inst,omitempty"`
-	Created   time.Time `json:"created"`
-	Updated   time.Time `json:"updated"`
-	Origin    string    `json:"origin"`
-	Actor     string    `json:"actor"`
-	Model     string    `json:"model"`
-	Preset    string    `json:"preset"`
-	Items     []*Item   `json:"items"`
-	Busy      bool      `json:"busy"`
-	Waiting   bool      `json:"waiting"`          // 有确认卡片还没处理
-	NeedReply bool      `json:"needReply"`        // 上一次回复没完成（停止、出错），可以「继续回复」
-	Stale     string    `json:"stale,omitempty"`  // AI 设置改过了，这个会话不能接着用（写明原因）
-	Long      bool      `json:"long,omitempty"`   // 会话很长了，建议开新会话
-	Attach    int       `json:"attach,omitempty"` // 打包好的排错资料有多少字（发送时会附上）
+	ID         string    `json:"id"`
+	Title      string    `json:"title"`
+	Inst       string    `json:"inst,omitempty"`
+	Created    time.Time `json:"created"`
+	Updated    time.Time `json:"updated"`
+	Origin     string    `json:"origin"`
+	Actor      string    `json:"actor"`
+	Model      string    `json:"model"`
+	Preset     string    `json:"preset"`
+	Items      []*Item   `json:"items"`
+	Busy       bool      `json:"busy"`
+	Waiting    bool      `json:"waiting"`         // 有确认卡片还没处理
+	NeedReply  bool      `json:"needReply"`       // 上一次回复没完成（停止、出错），可以「继续回复」
+	Stale      string    `json:"stale,omitempty"` // AI 设置改过了，这个会话不能接着用（写明原因）
+	AdviceOnly bool      `json:"adviceOnly,omitempty"`
+	Long       bool      `json:"long,omitempty"`   // 会话很长了，建议开新会话
+	Attach     int       `json:"attach,omitempty"` // 打包好的排错资料有多少字（发送时会附上）
 	// AttachTokens 排错资料大约多少 token、Images 对话历史里每一轮都会照发的图片张数：界面发送前估额度时用，和后端拦的时候
 	// 同一个算法（estimateSend）
 	AttachTokens int   `json:"attachTokens,omitempty"`
@@ -608,7 +616,10 @@ func historyImages(sess *Session) int {
 // 换成了不支持图片的模型、对话里又有图也不行（历史里的图每一轮都照发，服务商会报错，以后每一条都发不出去）。
 // 调用方持有 sess.mu。
 func (s *Service) stale(sess *Session) string {
-	cur := s.ai.Current()
+	return s.staleFor(sess, s.ai.Current())
+}
+
+func (s *Service) staleFor(sess *Session, cur ai.Current) string {
 	a := sess.AI
 	switch {
 	case cur.Preset == "":
@@ -617,6 +628,10 @@ func (s *Service) stale(sess *Session) string {
 		return "AI 的服务商或接口地址改过了，这个会话不能接着用，请开新会话"
 	case cur.Protocol == ai.Anthropic && cur.Model != a.Model:
 		return "Claude 的模型换过了，这个会话不能接着用，请开新会话"
+	case !sess.AdviceOnly && cur.ToolCapability == ai.ToolsNone:
+		return adviceNotice + "请新建会话继续。"
+	case sess.AdviceOnly && cur.ToolCapability != ai.ToolsNone:
+		return "模型或工具能力已变化，请新建会话使用当前设置。"
 	case !s.ai.SupportsVision() && historyImages(sess) > 0:
 		return "这个会话里有图片，当前模型不支持图片，请开新会话"
 	}
@@ -626,7 +641,7 @@ func (s *Service) stale(sess *Session) string {
 func (s *Service) viewLocked(sess *Session) *View {
 	v := &View{ID: sess.ID, Title: sess.Title, Inst: sess.Inst, Created: sess.Created, Updated: sess.Updated, Origin: origin(sess.Origin),
 		Actor: sess.Origin.Actor, Model: s.ai.Current().Model, Preset: sess.AI.Preset, Busy: sess.busy, Waiting: sess.Wait != nil,
-		Stale: s.stale(sess), Long: sess.Long, Vision: s.ai.SupportsVision(), Quota: s.quota()}
+		Stale: s.stale(sess), AdviceOnly: sess.AdviceOnly, Long: sess.Long, Vision: s.ai.SupportsVision(), Quota: s.quota()}
 	if v.Model == "" {
 		v.Model = sess.AI.Model
 	}

@@ -2,6 +2,21 @@
 "use strict";
 
 module.exports = {
+  "连接测试区分连续调用、第二轮失败和只提供建议": async t => {
+    await t.state({ ai: { preset: "custom", protocol: "openai", baseUrl: "https://example.invalid/v1", model: "示例" } });
+    const page = await t.open("#/settings/ai");
+    const results = [
+      { ok: true, toolCapability: "multi", tools: "yes" },
+      { ok: false, toolCapability: "single", tools: "yes", hint: "请检查设置" },
+      { ok: true, toolCapability: "none", tools: "no" },
+    ];
+    await page.route("**/api/ai/test", route => route.fulfill({ json: { ok: true, data: results.shift() } }));
+    for (const expected of ["支持连续调用工具", "第二轮失败", "只能提供建议"]) {
+      await page.click('[data-sai="test"]');
+      await t.until(async () => (await page.locator(".sai-tr").innerText()).includes(expected), `应显示${expected}`);
+    }
+  },
+
   "Linux：AI Key 的说法写数据目录里的 secret.key，不出现 Windows（Windows 照旧说换 Windows 用户）": async t => {
     const keyTip = p => p.getAttribute('.sai-f[data-k="key"] .sai-lt', "data-tip");
     await t.state({ ai: { preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-test" } });

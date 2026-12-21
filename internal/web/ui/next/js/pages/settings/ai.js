@@ -863,15 +863,20 @@ export function mount(ctx) {
       setTip(testBtn, "按已保存的配置发送轻量测试请求，检测延迟及工具调用能力（消耗少量 token，不计入每日额度）");
     }
 
+    const capability = {
+      multi: "支持连续调用工具",
+      single: "能调用工具，交回结果后第二轮失败",
+      none: "不支持工具调用，只能提供建议",
+    };
     if (!st.testResult) {
-      testResultEl.replaceChildren();
+      testResultEl.textContent = !dirty && st.enabled ? capability[st.toolCapability] || "" : "";
     } else if (st.testResult.ok) {
       const r = st.testResult;
       const totTok = (r.usage && ((Number(r.usage.input) || 0) + (Number(r.usage.output) || 0))) || 0;
       const parts = [
         "连接正常",
         r.latencyMs ? `首次响应 ${Number(r.latencyMs).toLocaleString("en-US")} ms` : "",
-        r.tools === "yes" ? "支持工具调用" : r.tools === "no" ? "不支持工具调用" : "",
+        capability[r.toolCapability] || (r.tools === "yes" ? "支持工具调用" : r.tools === "no" ? "不支持工具调用" : "工具能力未确认"),
         totTok ? `消耗 ${totTok.toLocaleString("en-US")} token` : "",
       ].filter(Boolean);
       const costStr = r.cost && r.cost.source === "local"
@@ -880,10 +885,11 @@ export function mount(ctx) {
           ? `（约 ${fmtMoney(r.cost.amount, r.cost.currency || "USD")}）`
           : "";
       testResultEl.replaceChildren(
-        h("span", { class: "sai-tok", "data-tip": "测试包含一轮工具调用" }, makeIcon("check"), parts.join(" · ") + costStr),
+        h("span", { class: "sai-tok" }, makeIcon("check"), parts.join(" · ") + costStr),
       );
     } else {
-      const msg = st.testResult.hint || st.testResult.error || "连接测试失败";
+      const label = capability[st.testResult.toolCapability];
+      const msg = (label ? label + "。 " : "") + (st.testResult.hint || st.testResult.error || "连接测试失败");
       testResultEl.replaceChildren(
         h("span", { class: "sai-terr", "data-tip": st.testResult.error || msg, text: msg }),
       );
@@ -1068,6 +1074,7 @@ export function mount(ctx) {
     st.headless = Boolean(appInfo.value?.headless || appInfo.value?.platform === "linux");
     const pv = v.provider || {};
     st.rev = pv.rev || "";
+    st.toolCapability = pv.toolCapability || "";
     const wasClean = dirtyProviderCount() === 0;
     st.saved = {
       preset: pv.preset || "",

@@ -1122,6 +1122,10 @@ export function mountAssistant(shell) {
 
     if (retryText) addLine("spinner", retryText, { warn: true });
 
+    if (s.adviceOnly && !s.stale) {
+      addLine("info", "当前模型只能提供建议，可在「设置 → AI」更换模型。");
+    }
+
     if (s.stale) {
       addLine("warn", s.stale, {
         warn: true,
