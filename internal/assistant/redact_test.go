@@ -42,6 +42,14 @@ func TestRedactText(t *testing.T) {
 		{"requireToken = false\ntoken = \"\"\nsecretLength = 32", "requireToken = false\ntoken = \"\"\nsecretLength = 32"},
 		{"09:05 command：say accessKey=示例值\n下一行", "09:05 command：say accessKey=***\n下一行"},
 		{"[日志] password=1234\nAuthorization: 示例值", "[日志] password=***\nAuthorization: ***"},
+		{`[mc] login --token="a b" --world=lobby apiKey=k1, next`, `[mc] login --token="***" --world=lobby apiKey=***, next`},
+		// 报错里的键名和冒号不是密钥：遮掉了 AI 就看不出是哪个注册项、哪个文件的问题
+		{"[ERROR]: Unknown registry key: minecraft:foo_bar", "[ERROR]: Unknown registry key: minecraft:foo_bar"},
+		{"IllegalStateException: Duplicate key: create:shaft", "IllegalStateException: Duplicate key: create:shaft"},
+		{"config/foo.json: Unexpected token: '}' at line 12", "config/foo.json: Unexpected token: '}' at line 12"},
+		{"Reference map key=mixins.create.json could not be read", "Reference map key=mixins.create.json could not be read"},
+		// 纯数字的密码要遮，token 上限这类数字留着
+		{"rcon.password=123456\nmax-tokens: 4096", "rcon.password=***\nmax-tokens: 4096"},
 		// 代理端的转发密钥：老写法的 velocity.toml 直接写在 forwarding-secret 里；Paper 子服写在 paper-global.yml 的 velocity.secret 里
 		{"bind = \"0.0.0.0:25577\"\nforwarding-secret = \"aB3dE5fG7hJ9\"\nmotd = \"lobby\"", "bind = \"0.0.0.0:25577\"\nforwarding-secret = \"***\"\nmotd = \"lobby\""},
 		{"forwarding-secret = 'aB3dE5fG7hJ9'\nforwarding_secret: aB3dE5fG7hJ9", "forwarding-secret = '***'\nforwarding_secret: ***"},

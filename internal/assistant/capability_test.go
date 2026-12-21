@@ -111,50 +111,28 @@ func TestAdviceOnlyChangeModel(t *testing.T) {
 	}
 }
 
-func TestAdviceOnlyDoesNotClaimExecution(t *testing.T) {
+// 只给建议的会话：服务商硬塞回来的工具调用不执行、不留下等确认的卡片；正常说明里带着「已启动」「已保存」这些字的照常显示。
+func TestAdviceOnlyIgnoresToolCalls(t *testing.T) {
 	f := newFixture(t)
 	if err := f.svc.NoteUnsupported(f.svc.Current()); err != nil {
 		t.Fatal(err)
 	}
 	id := f.open(local)
-	_, events, cancel, err := f.as.Subscribe(local, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cancel()
-	claims := []string{"我已经帮你改好了。", "我已将服务器端口改为默认值。", "已修改配置。"}
-	f.ai.queue(textReply(claims[0]), textReply(claims[1]), toolReply(claims[2], call{"fake", "t_localw", `{}`}),
-		textReply("如果已经改好了，请在控制台核对。"))
-	for _, claim := range claims {
-		if err := f.as.Send(local, id, "帮忙改配置", false); err != nil {
-			t.Fatal(err)
-		}
-		v := f.wait(id, nil)
-		if v.Waiting || strings.Contains(dump(v), claim) || !strings.Contains(notices(v), "没有执行任何操作") {
-			t.Fatal("不能留下自称已修改的回复")
-		}
-	}
-	for len(events) > 0 {
-		var e struct{ Type string }
-		if err := json.Unmarshal(<-events, &e); err != nil {
-			t.Fatal(err)
-		}
-		if e.Type == "delta" || e.Type == "tool_start" {
-			t.Fatal("不能先把虚假的操作结果推给界面")
-		}
-	}
-	if err := f.as.Send(local, id, "如何核对？", false); err != nil {
+	f.ai.queue(toolReply("", call{"fake", "t_localw", `{}`}))
+	if err := f.as.Send(local, id, "帮忙改配置", false); err != nil {
 		t.Fatal(err)
 	}
 	v := f.wait(id, nil)
-	requests := f.ai.requests()
-	if len(requests) != len(claims)+1 || v.Items[len(v.Items)-1].Text != "如果已经改好了，请在控制台核对。" {
-		t.Fatal("应保留正常建议")
+	if v.Waiting || len(f.reg.Pending(id)) != 0 || !strings.Contains(notices(v), adviceNotice) {
+		t.Fatalf("不能执行也不能留下提案：等待=%v，提示=%s", v.Waiting, notices(v))
 	}
-	for _, claim := range claims {
-		if strings.Contains(string(requests[len(claims)]), claim) {
-			t.Fatal("不能把虚假的操作结果写入会话历史")
-		}
+	advice := "打开「控制台」页。看到日志里出现 Done，服务器已启动就可以让朋友进来了。改端口的话，点「保存」后设置已保存，再重启。"
+	f.ai.queue(textReply(advice))
+	if err := f.as.Send(local, id, "怎么开服？", false); err != nil {
+		t.Fatal(err)
+	}
+	if v = f.wait(id, nil); v.Items[len(v.Items)-1].Text != advice {
+		t.Fatalf("正常的说明不能当成出错：%s", dump(v))
 	}
 }
 

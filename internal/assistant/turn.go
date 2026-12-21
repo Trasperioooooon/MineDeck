@@ -547,10 +547,6 @@ func (s *Service) notice(sess *Session, level, text string) {
 	sess.mu.Unlock()
 }
 
-// 建议模式下拦下直接声称已经代办的常见句式，避免误把模型的文字当作操作结果。
-var adviceClaim = regexp.MustCompile(`(?:^|[。！？!?，,：:\n])[\s>*#-]*(?:(?:我(?:这边)?|服务器|配置|设置)?已(?:经)?(?:[帮为替][你您])?|我[帮为替][你您])` +
-	`(?:[把将][^。！？!?，,\n]{1,60})?(?:改好|改为|改成|修改|更改|完成|执行|保存|启动|重启|关闭|安装|删除|创建|确认|同意)`)
-
 // loop 循环请求 AI、执行工具，直到 AI 不再调用工具、要等确认卡片，或者出错。
 func (s *Service) loop(ctx context.Context, sess *Session, budget turnBudget) {
 	ctx = ai.WithResponseBudget(ctx)
@@ -594,10 +590,6 @@ func (s *Service) loop(ctx context.Context, sess *Session, budget turnBudget) {
 			})
 		}
 		res, err := cl.Chat(ctx, conv, func(e ai.Event) {
-			// 建议模式等完整回复检查后再显示，不能先推送声称执行成功的片段。
-			if sess.AdviceOnly && e.Type != ai.EvRetry {
-				return
-			}
 			switch e.Type {
 			case ai.EvText:
 				flushThink(true)
@@ -629,7 +621,7 @@ func (s *Service) loop(ctx context.Context, sess *Session, budget turnBudget) {
 		if res != nil {
 			u := res.Usage
 			it.Usage, it.Cost, it.Model = &u, cost, res.Model
-			if !sess.AdviceOnly && res.Reasoning != "" {
+			if res.Reasoning != "" {
 				it.Think = res.Reasoning
 			}
 			it.Think = capThink(it.Think)
@@ -640,8 +632,9 @@ func (s *Service) loop(ctx context.Context, sess *Session, budget turnBudget) {
 		if err == nil && res.Stop == ai.StopRefusal {
 			err = errRefused
 		}
-		if err == nil && sess.AdviceOnly && (len(res.ToolCalls) != 0 || adviceClaim.MatchString(res.Text)) {
-			err = errors.New("当前会话只能提供建议，没有执行任何操作。请重新询问具体步骤。")
+		if err == nil && sess.AdviceOnly && len(res.ToolCalls) != 0 {
+			// 即使服务商在无工具请求中返回了调用，也不能执行或写入等待队列。
+			err = errNoTools
 		}
 		if err == nil && len(res.ToolCalls) > 0 {
 			// 本批卡片和结果按调用编号一一对应。写入历史前拦下无法交还结果的回复。
