@@ -19,16 +19,37 @@ export const env = {
   get isLinux() { return !!appInfo.value && appInfo.value.platform === "linux"; },
 };
 
+/**
+ * 「云服务器」这一类东西只在本机的 Windows 窗口里出现（标题栏胶囊 shell/cloud.js、新建向导第一步的入口共用这一个判断；
+ * 设置页分类的可见性在 pages/settings/index.js 里另有一份一样的写法）：程序信息到了、是窗口版、是本机、
+ * 不是 Linux、不是无界面版、平台是 Windows（或还没报平台）。
+ */
+export function cloudEligible() {
+  const info = appInfo.value;
+  return !!info && env.isWindow && env.isLocal && !env.isLinux &&
+    !info.headless && (!info.platform || info.platform === "windows");
+}
+
 const LOCAL_LINUX = "仅支持在经 SSH 转发打开的管理页里";
+const LOCAL_EMBED = "仅支持用 SSH 方式连接这台云服务器时";
 
 /**
  * 「仅本机」的操作去哪儿做（作者 12-16 定，同后端 ops.LocalOnlyMsg）：Windows 上原样返回。Linux 无界面版没有桌面窗口，
  * 「本机」指在服务器上经 SSH 转发打开的管理页（地址用 minedeck url 看）：「仅支持在本机」「仅支持在运行 MineDeck 的电脑上」
  * 换成那个说法，「仅限本机操作；通过手机远程管理时需在主机上…」「请在运行 MineDeck 的电脑上」整句换掉。渲染时调用（平台要等 appInfo）。
+ * 嵌入模式（env.isEmbed，远端界面装进本机 Windows 窗口的框里）下再说法要换（作者 12-19 定，做法说明第四节）：
+ * 「经 SSH 转发打开的管理页」对框里的用户太绕，他能做的其实是把这台云服务器改用 SSH 连法连接，所以改说
+ * 「仅支持用 SSH 方式连接这台云服务器时…」「请用 SSH 方式连接这台云服务器后…」。只是说法，不碰任何判断。
  */
 export function localOnly(text) {
   const s = String(text || "");
   if (!env.isLinux) return s;
+  if (env.isEmbed) {
+    return s
+      .replace(/仅限本机操作；通过手机远程管理时需在主机上(?:操作|更改)/, `${LOCAL_EMBED}操作`)
+      .replace(/仅支持在(?:本机|运行 MineDeck 的电脑上)/, LOCAL_EMBED)
+      .replace(/请在运行 MineDeck 的电脑上/, "请用 SSH 方式连接这台云服务器后");
+  }
   return s
     .replace(/仅限本机操作；通过手机远程管理时需在主机上(?:操作|更改)/, `${LOCAL_LINUX}操作（在服务器上运行 minedeck url 查看地址）`)
     .replace(/仅支持在(?:本机|运行 MineDeck 的电脑上)/, LOCAL_LINUX)

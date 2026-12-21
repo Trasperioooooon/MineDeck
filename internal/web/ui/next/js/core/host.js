@@ -19,6 +19,54 @@ export const isWindow = typeof window.hostWinClose === "function" && isTop();
  */
 export const isEmbed = !isTop() && new URLSearchParams(location.search).get("embed") === "cloud";
 
+// ---- 嵌入模式下本机给的连接地址（做法说明 2026-12-19 第五节）----
+// 中转口的一次性入口跳进远端界面时带 ?embed=cloud&addr=<主机>。只在嵌入模式下、页面加载时读一次：
+// 只收由字母、数字、点、横线组成的主机名（最长 253）或合法的 IPv4、IPv6（IPv6 去掉方括号再判），别的一律当没有；
+// 读到的存进 sessionStorage，整页刷新地址栏里没了也还在，地址栏里没有时从 sessionStorage 取。
+// 它和 isEmbed 一样只管显示（联机页「直连」的地址从哪来），绝不参与任何鉴权或权限判断。
+const EMBED_ADDR_KEY = "md_embed_addr";
+
+/** 是不是合法的 IPv4 地址：四段 0–255 的十进制，不带前导零。 */
+export function isIPv4(s) {
+  const parts = String(s ?? "").split(".");
+  if (parts.length !== 4) return false;
+  return parts.every(p => /^\d{1,3}$/.test(p) && (p.length === 1 || p[0] !== "0") && Number(p) <= 255);
+}
+
+/**
+ * 是不是合法的 IPv6 地址（不带方括号、不带区域标识）。交给浏览器的地址解析器判（它照标准严格解析，
+ * 「192.168.1.1::」这类半截写法会被拒），自己只先挡掉不该出现的字符。
+ */
+export function isIPv6(s) {
+  const v = String(s ?? "");
+  if (!v.includes(":") || !/^[0-9a-fA-F:.]+$/.test(v)) return false;
+  try { new URL(`http://[${v}]/`); return true; } catch { return false; }
+}
+
+// addr 合不合格：由字母、数字、点、横线组成的主机名（最长 253，IPv4 也长这样），或者合法的 IPv6（方括号先去掉）。
+// 合格的给出不带方括号的值，不合格给空串。地址栏里的和 sessionStorage 里存的都过这一道。
+const cleanAddr = raw => {
+  const s = String(raw ?? "");
+  if (/^[A-Za-z0-9.-]{1,253}$/.test(s)) return s;
+  const v = s.startsWith("[") && s.endsWith("]") ? s.slice(1, -1) : s;
+  return isIPv6(v) ? v : "";
+};
+
+// 取地址栏里的 addr：合格的收下（不 trim，前后带空白的也当不合格）；没有或不合格就从 sessionStorage 取（同样再核一遍），也没有就空串
+const readEmbedAddr = () => {
+  let raw = "";
+  try { raw = new URLSearchParams(location.search).get("addr") || ""; } catch { raw = ""; }
+  const v = cleanAddr(raw);
+  if (v) {
+    try { sessionStorage.setItem(EMBED_ADDR_KEY, v); } catch { /* 存不下就只用这一次 */ }
+    return v;
+  }
+  try { return cleanAddr(sessionStorage.getItem(EMBED_ADDR_KEY) || ""); } catch { return ""; }
+};
+
+/** 嵌入模式下本机给的连接地址（不带方括号；没有就空串）。只在 isEmbed 为真时读，别处恒为空串。 */
+export const embedAddr = isEmbed ? readEmbedAddr() : "";
+
 const call = (name, ...args) => {
   try { return typeof window[name] === "function" ? window[name](...args) : undefined; } catch { return undefined; }
 };

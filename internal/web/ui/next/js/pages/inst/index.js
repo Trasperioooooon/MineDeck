@@ -941,12 +941,11 @@ export function mount(ctx) {
     paintNavAndTab({ animateSlide: false });
   }
 
+  // 程序信息变了就重算页头的联机地址：局域网 IP 变了要换，Linux 无界面版的公网地址（publicHost、headless，见
+  // core/public-host.js）变了或比页面晚到也要换。paintHeader 自己按签名比对，地址没变什么都不动。
   ctx.sub(appInfo, info => {
-    const nextIP = pickLanIP(info && info.ips);
-    if (nextIP !== lanIP) {
-      lanIP = nextIP;
-      if (inst) paintHeader();
-    }
+    lanIP = pickLanIP(info && info.ips);
+    if (inst) paintHeader();
   });
 
   ctx.on(document, "click", e => {

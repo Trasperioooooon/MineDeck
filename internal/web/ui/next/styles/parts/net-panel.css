@@ -310,6 +310,35 @@
   margin-top: var(--sp-2);
 }
 
+/* 「直连」那块地址底下那行警告色的字（草图 detail-net.css 的 .vnone.vps，做法说明 12-19 第三节） */
+.np-vnone.np-vps {
+  color: var(--warning-text);
+}
+
+.np-vnone.np-vps > span {
+  cursor: default;
+}
+
+/* Linux 无界面版没取到公网地址时，局域网那块底下那行淡字（「设置 → 内网穿透」能点，做法说明 12-19 第二节） */
+.np-pubhint {
+  position: absolute;
+  left: var(--sp-20);
+  right: var(--sp-20);
+  bottom: var(--sp-20);
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--faint);
+}
+
+/* 有这行淡字时，「未检测到虚拟局域网」那行往上让一行，免得压在一起 */
+.np-lanp.has-pubhint .np-vnone {
+  bottom: calc(var(--sp-20) + var(--lh-small) + var(--sp-4));
+}
+
 /* 自建 frps 面板状态 */
 .np-frpp .np-lbody > * {
   transition: opacity var(--dur-state) var(--ease-std);

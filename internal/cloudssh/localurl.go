@@ -112,15 +112,19 @@ func (c *Client) ReadLocalURL(ctx context.Context) (LocalURL, error) {
 	done := make(chan error, 1)
 	// NewSession 和 Run 都没有 Context 接口，超时也覆盖通道打开和 exec 确认。
 	go func() {
+		if !c.canOpen(ctx) {
+			return
+		}
 		s, err := c.ssh.NewSession()
 		if err == nil {
 			defer s.Close()
 			stop := context.AfterFunc(ctx, func() { s.Close() })
 			defer stop()
-			if err = ctx.Err(); err == nil {
-				s.Stdout, s.Stderr = &stdout, &stderr
-				err = s.Run(cmd)
+			if !c.canOpen(ctx) {
+				return
 			}
+			s.Stdout, s.Stderr = &stdout, &stderr
+			err = s.Run(cmd)
 		}
 		done <- err
 	}()
@@ -131,6 +135,8 @@ func (c *Client) ReadLocalURL(ctx context.Context) (LocalURL, error) {
 		err = io.ErrShortWrite
 	case <-ctx.Done():
 		err = ctx.Err()
+	case <-c.done:
+		err = io.EOF
 	}
 	if ctx.Err() != nil {
 		err = ctx.Err()

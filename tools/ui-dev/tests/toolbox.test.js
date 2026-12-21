@@ -524,11 +524,14 @@ module.exports = {
     t.eq(await page.locator('.tb-sp3 .tb-wrow:has-text("验证结果不再对应")').count(), 0, "回来以后验证结果应仍对应刚才的选择");
     t.ok(((await page.locator(".tb-nav .wbtn-next").textContent()) || "").includes("下一步"), "验证有效，主键应是下一步");
 
+    // 生成任务先卡住（仿真后端的 spHold）：任务每被查一次走一步，页面查得快时「生成中」一闪而过，用例赶不上（12-20 起本机上稳定地挂）
+    await t.state({ toolbox: { spHold: true } });
     await next();
     await next();
     await t.until(() => page.locator(".tb-sp4 .tb-spprog").isVisible(), "生成中");
     // 生成时去任务页，在那里跑完，点「返回工具箱」回来：包还在，存文件夹、直接导入都能点
     await go("#/task/" + sess().taskId);
+    await t.state({ toolbox: { spHold: false } }); // 到了任务页再放开，让它在这里跑完
     await t.until(() => page.locator("#t-go").isVisible(), "任务页跑完应出「返回工具箱」", 15000);
     t.eq(((await page.textContent("#t-go")) || "").trim(), "返回工具箱", "任务页的主按钮");
     await page.click("#t-go");

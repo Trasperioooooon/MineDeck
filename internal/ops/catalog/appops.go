@@ -129,6 +129,25 @@ type configPatch struct {
 	FrpsPort       *int    `json:"frpsPort"`
 	FrpsToken      *string `json:"frpsToken"`
 	FrpsTokenClear *bool   `json:"frpsTokenClear"`
+
+	// PublicHost 玩家直连本服务器时使用的公网地址（仅用于显示；空串清除）
+	PublicHost *string `json:"publicHost"`
+}
+
+// NormPublicHost 规范化并校验「公网地址」设置（publicHost，仅用于显示）：先按自建 frps 服务器地址的规矩
+// 去首尾空白与 IPv6 方括号（tunnel.NormServerAddr），非空再交 tunnel.CheckServerAddr 校验。CheckServerAddr
+// 已经拦住带协议（http://）、带路径（/）、中间带空白、IPv4 和域名里带端口（:）的写法（域名正则不含这些字符，
+// IP 走 ParseIP 分支），这里不再重复检查，只把报错换成公网地址的说法。空串表示清除，返回 "" 且不报错。
+// 两处调用方（app.config.set 与命令行 minedeck config --public-host）都走它，校验只有一份。
+func NormPublicHost(s string) (string, error) {
+	h := tunnel.NormServerAddr(s)
+	if h == "" {
+		return "", nil
+	}
+	if err := tunnel.CheckServerAddr(h); err != nil {
+		return "", errors.New("公网地址仅可填写域名或 IP（不含端口），如 mc.example.com，不可包含 http://、路径或空白")
+	}
+	return h, nil
 }
 
 // pickFolder 弹选择文件夹的对话框；测试里换成不弹窗的。
@@ -260,6 +279,7 @@ func (c *cat) appOps() {
 			"frpsPort":            ops.Integer("全局自建 frps 连接端口（1–65535，仅本机；0 表示清除）"),
 			"frpsToken":           ops.String("全局自建 frps 认证令牌（只写不读，仅本机；空串表示不改）"),
 			"frpsTokenClear":      ops.Boolean("为 true 时清除已保存的全局自建 frps 认证令牌（仅本机）"),
+			"publicHost":          ops.String("玩家直连本服务器时使用的公网地址（域名或 IP，不含端口；仅用于显示；空串清除）"),
 		}),
 		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			var rawKeys map[string]json.RawMessage
@@ -281,6 +301,9 @@ func (c *cat) appOps() {
 			touchFrps := body.FrpsAddr != nil || body.FrpsPort != nil || body.FrpsToken != nil || body.FrpsTokenClear != nil
 			if touchFrps && !caller.Local && !caller.RemoteAdmin {
 				return nil, localOrRemoteAdminModifyErr("自建 frps 设置")
+			}
+			if body.PublicHost != nil && !caller.Local && !caller.RemoteAdmin {
+				return nil, localOrRemoteAdminModifyErr("公网地址设置")
 			}
 			if body.DefenderAsk != nil && !caller.Local {
 				return nil, ops.Errorf(403, "安全中心排除项设置仅支持在本机修改")
@@ -318,6 +341,14 @@ func (c *cat) appOps() {
 						return nil, ops.Errorf(400, "%s", err.Error())
 					}
 				}
+			}
+			var publicHost string
+			if body.PublicHost != nil {
+				h, err := NormPublicHost(*body.PublicHost)
+				if err != nil {
+					return nil, ops.Errorf(400, "%s", err.Error())
+				}
+				publicHost = h
 			}
 			if body.FrpsPort != nil && (*body.FrpsPort < 0 || *body.FrpsPort > 65535) {
 				return nil, ops.Errorf(400, "frps 端口需在 1–65535 之间")
@@ -464,6 +495,9 @@ func (c *cat) appOps() {
 				}
 				if touchFrps {
 					c.FrpsMigrated = true
+				}
+				if body.PublicHost != nil {
+					c.PublicHost = publicHost
 				}
 				return nil
 			}); err != nil {
