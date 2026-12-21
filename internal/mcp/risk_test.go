@@ -54,3 +54,16 @@ func TestMCPStageAndRaisedRisk(t *testing.T) {
 		t.Fatal("MCP 清空清单须等人确认")
 	}
 }
+
+func TestSchedulePreviewRedactsInlineValues(t *testing.T) {
+	f := newFixture(t)
+	change := ops.Change{What: "定时任务", Before: "08:00 command：say apiKey=示例旧值", After: "09:00 command：say token=示例新值"}
+	p := &ops.Proposal{Op: "instance.policies.set", Level: ops.Danger, Plan: &ops.Plan{Changes: []ops.Change{change}}}
+	got := f.svc.proposalText(p)
+	if strings.Contains(got, "示例旧值") || strings.Contains(got, "示例新值") || !strings.Contains(got, "***") {
+		t.Fatal("定时任务摘要中命令里的密钥类字段不能交给外部助手")
+	}
+	if p.Plan.Changes[0] != change {
+		t.Fatal("给用户核对的命令应保留原文")
+	}
+}

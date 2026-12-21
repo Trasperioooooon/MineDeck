@@ -53,8 +53,8 @@ var (
 		regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
 	}
 	longTokenRe = regexp.MustCompile(`[A-Za-z0-9_\-+=]{40,}`)
-	// 配置文本里像密码的那一行：「token = "…"」「"api_key": "…",」「password: …」
-	secretLineRe = regexp.MustCompile(`(?im)^(\s*["']?[\w.\-]*(?:password|passwd|passphrase|secret|token|api[_\-]?key|apikey|credential|webhook)[\w.\-]*["']?\s*[=:]\s*)(.*?)(,?)[ \t]*$`)
+	// 日志前缀、定时任务的时间和命令也可能排在密钥字段前面。只在本行内找键和值。
+	secretLineRe = regexp.MustCompile(`(?im)(["']?\b[\w.\-]*(?:(?:password|passwd|passphrase|secret|token|api[_\-]?key|credential|authorization|webhook)[\w.\-]*|key)["']?[ \t]*[=:][ \t]*)(.*?)(,?)[ \t]*$`)
 )
 
 // Text 处理一段文本。
@@ -130,7 +130,10 @@ func (r *Redactor) text(s string, secrets []string) string {
 	s = secretLineRe.ReplaceAllStringFunc(s, func(line string) string {
 		m := secretLineRe.FindStringSubmatch(line)
 		v := strings.TrimSpace(m[2])
-		if v == "" || v == `""` || v == "''" || v == "true" || v == "false" || isNumber(v) || v == "***" || v == `"***"` {
+		if v == "" || v == `""` || v == "''" || v == "true" || v == "false" || v == "***" || v == `"***"` {
+			return line
+		}
+		if isNumber(v) && strings.HasSuffix(strings.ToLower(strings.TrimRight(m[1], " \t:=\"'")), "length") {
 			return line
 		}
 		q := ""

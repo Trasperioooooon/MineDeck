@@ -85,6 +85,26 @@ func TestGuideRestart(t *testing.T) {
 	}
 }
 
+func TestGuideDuplicateCallID(t *testing.T) {
+	f := newFixture(t)
+	id := f.open(local)
+	f.ai.queue(toolReply("", guideCall, guideCall), textReply("可以继续"))
+	if err := f.as.Send(local, id, "换地图", false); err != nil {
+		t.Fatal(err)
+	}
+	v := f.wait(id, nil)
+	if v.Waiting || tool(v, "ui_guide") != nil || !strings.Contains(notices(v), "调用编号") {
+		t.Fatal("同批编号重复时不能挂出无法逐一处理的引导卡")
+	}
+	if err := f.as.Send(local, id, "先不换了", false); err != nil {
+		t.Fatal(err)
+	}
+	v = f.wait(id, nil)
+	if v.Waiting || len(f.ai.requests()) != 2 || v.Items[len(v.Items)-1].Text != "可以继续" {
+		t.Fatal("错误的调用不能留在历史中阻塞下一条消息")
+	}
+}
+
 func TestGuideStop(t *testing.T) {
 	f, id, g := startGuide(t)
 	if err := f.as.Stop(local, id); err != nil {

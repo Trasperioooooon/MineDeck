@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -33,6 +34,16 @@ const maxReason = 300 // 拒绝理由最多几个字，和界面输入框的 max
 func (p *Proposal) clone() *Proposal {
 	c := *p
 	c.Args = bytes.Clone(p.Args)
+	if p.Plan != nil {
+		plan := *p.Plan
+		plan.Pre = maps.Clone(p.Plan.Pre)
+		plan.Changes = slices.Clone(p.Plan.Changes)
+		c.Plan = &plan
+	}
+	if p.Consent != nil {
+		consent := *p.Consent
+		c.Consent = &consent
+	}
 	return &c
 }
 

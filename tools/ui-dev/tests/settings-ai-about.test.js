@@ -15,6 +15,27 @@ module.exports = {
       await page.click('[data-sai="test"]');
       await t.until(async () => (await page.locator(".sai-tr").innerText()).includes(expected), `应显示${expected}`);
     }
+    await page.click('.sai-f[data-k="preset"] .k-select');
+    await page.click('.k-menu .k-menu-it:has-text("DeepSeek")');
+    await t.until(() => page.locator(".sai .k-sbar.is-dirty").isVisible(), "新服务商尚未保存");
+    t.eq(await page.locator(".sai-tr").innerText(), "", "换服务商后不显示刚才的测试结论");
+    await page.click(".sai .k-sbar-discard");
+    await t.until(async () => (await page.locator(".sai-tr").innerText()).includes("只能提供建议"), "放弃修改后恢复原结论");
+  },
+
+  "测试途中换模型并保存，迟到的旧结论不能显示": async t => {
+    await t.state({ ai: { preset: "custom", protocol: "openai", baseUrl: "https://example.invalid/v1", model: "原模型" } });
+    const page = await t.open("#/settings/ai");
+    let pending;
+    await page.route("**/api/ai/test", route => { pending = route; });
+    await page.click('[data-sai="test"]');
+    await t.until(() => !!pending, "旧模型的测试已经发出");
+    await page.fill('input[data-in="model"]', "新模型");
+    await page.click(".sai .k-sbar-save");
+    await t.until(() => page.locator(".sai .k-sbar:not(.is-dirty)").isVisible(), "新模型已保存");
+    await pending.fulfill({ json: { ok: true, data: { ok: true, toolCapability: "none" } } });
+    await t.until(() => page.locator(".sai-tr .sai-tf").isHidden(), "旧请求已结束");
+    t.eq(await page.locator(".sai-tr").innerText(), "", "不能显示旧模型的能力");
   },
 
   "Linux：AI Key 的说法写数据目录里的 secret.key，不出现 Windows（Windows 照旧说换 Windows 用户）": async t => {

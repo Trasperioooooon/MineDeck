@@ -184,6 +184,7 @@ export function mount(ctx) {
   };
   let modelPop = null; // 开着的模型列表浮层：{ el, anchor, src, cleanup }
   let modelsSeq = 0; // 第几次拉模型列表
+  let providerSeq = 0; // 保存的配置换过后，旧测试即使迟到也不能覆盖当前结论
 
   const presetOf = id => st.presets.find(p => p.id === (id ?? st.cur.preset)) || null;
   const isCustom = () => st.cur.preset === "custom";
@@ -882,8 +883,10 @@ export function mount(ctx) {
       single: "能调用工具，交回结果后第二轮失败",
       none: "不支持工具调用，只能提供建议",
     };
-    if (!st.testResult) {
-      testResultEl.textContent = !dirty && st.enabled ? capability[st.toolCapability] || "" : "";
+    if (dirty || !st.enabled) {
+      testResultEl.replaceChildren();
+    } else if (!st.testResult) {
+      testResultEl.textContent = capability[st.toolCapability] || "";
     } else if (st.testResult.ok) {
       const r = st.testResult;
       const totTok = (r.usage && ((Number(r.usage.input) || 0) + (Number(r.usage.output) || 0))) || 0;
@@ -1087,6 +1090,10 @@ export function mount(ctx) {
     st.canManage = Boolean((v.canManage ?? appInfo.value?.canManage) ?? st.local);
     st.headless = Boolean(appInfo.value?.headless || appInfo.value?.platform === "linux");
     const pv = v.provider || {};
+    if (st.rev !== (pv.rev || "") || st.keySet !== !!v.keySet) {
+      providerSeq++;
+      st.testResult = null;
+    }
     st.rev = pv.rev || "";
     st.toolCapability = pv.toolCapability || "";
     const wasClean = dirtyProviderCount() === 0;
@@ -1462,16 +1469,17 @@ export function mount(ctx) {
 
   testBtn.addEventListener("click", () => {
     if (!st.canManage || st.testing || !st.enabled || dirtyProviderCount() > 0) return;
+    const seq = providerSeq;
     st.testing = true;
     st.testResult = null;
     paintTest();
     ctx.run(async () => {
       try {
         const res = await ctx.api.post("/api/ai/test", {});
-        if (!alive) return;
+        if (!alive || seq !== providerSeq) return;
         st.testResult = res || { ok: false, error: "无返回结果" };
       } catch (e) {
-        if (!isLeft(e)) st.testResult = { ok: false, error: (e && e.message) || "连接测试失败" };
+        if (!isLeft(e) && seq === providerSeq) st.testResult = { ok: false, error: (e && e.message) || "连接测试失败" };
       } finally {
         st.testing = false;
         if (alive) paintTest();

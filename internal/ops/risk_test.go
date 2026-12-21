@@ -90,3 +90,32 @@ func TestStageIsNotReadOrWrite(t *testing.T) {
 		t.Fatal("暂存不生成提案，每次都要记录")
 	}
 }
+
+func TestRiskPreviewSnapshot(t *testing.T) {
+	f := newFixture(t)
+	state := "原状态"
+	f.reg.Register(&Op{
+		Name: "test.snapshot", Level: Write,
+		RiskPreview: func(context.Context, Caller, Args) (*Plan, bool, error) {
+			return &Plan{Pre: map[string]string{"现状": state}, Changes: []Change{{After: "原命令"}}}, true, nil
+		},
+		Run: func(context.Context, Caller, Args) (any, error) {
+			t.Fatal("状态变化后不能执行")
+			return nil, nil
+		},
+	})
+	out, err := f.reg.Do(t.Context(), aiLocal, "test.snapshot", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := out.(*Proposal)
+	state = "后来改过"
+	p.Plan.Pre["现状"] = state
+	p.Plan.Changes[0].After = "另一条命令"
+	if got := f.reg.Proposal(p.ID); got.Plan.Changes[0].After != "原命令" || got.Plan.Pre["现状"] != "原状态" {
+		t.Fatal("外部拿到的副本不能改写确认卡或待复查的前置条件")
+	}
+	if _, err := f.reg.Confirm(t.Context(), ui, p.ID, true); CodeOf(err) != 409 {
+		t.Fatal("同等级的提案也必须复查原来的现状")
+	}
+}

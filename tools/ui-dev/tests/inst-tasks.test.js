@@ -4,6 +4,47 @@
 const instUrl = (name, tail) => `#/inst/${encodeURIComponent(name)}/${tail}`;
 
 module.exports = {
+  "定时命令：保存中追加的命令仍是草稿，离开选保存再取消确认应留在本页": async t => {
+    await t.state({ stage4: { active: true } });
+    const page = await t.open(instUrl("生存服 · 朋友", "tasks"));
+    await page.click('.tk-add .k-seg[aria-label="任务类型"] .k-seg-opt[data-value="command"]');
+    const add = async (at, cmd) => {
+      await page.fill(".tk-at .tk-in", at);
+      await page.fill(".tk-cmd .tk-in", cmd);
+      await page.click(".tk-addb");
+    };
+    const writes = [];
+    let first;
+    await page.route("**/policies", route => {
+      if (route.request().method() !== "PUT") return route.continue();
+      writes.push(route.request().postDataJSON());
+      if (writes.length === 1) first = route;
+      else return route.continue();
+    });
+    const dialog = page.locator("#dialogs .k-mask:not(.is-leave) .k-dlg");
+    await add("06:00", "say 早安");
+    await page.click(".tk .k-sbar-save");
+    await dialog.getByText("确认保存", { exact: true }).click();
+    await t.until(() => !!first, "第一条命令已提交");
+    await add("20:00", "say  晚安");
+    await first.continue();
+    await t.until(async () => (await page.locator(".tk .k-sbar-save").getAttribute("aria-disabled")) !== "true", "后加的命令仍可保存");
+    t.eq(writes[0].addSchedules.map(s => s.args), ["say 早安"], "只提交已确认的命令");
+    await page.click('.in-tab[data-tab="players"]');
+    await dialog.locator('[data-key="save"]').click();
+    await dialog.getByText("确认保存", { exact: true }).waitFor();
+    const body = await dialog.locator(".k-dlg-body").innerText();
+    t.ok(body.includes("每天 20:00：say  晚安") && !body.includes("早安"), "只确认后加的命令，保留原有空格");
+    await dialog.getByText("取消", { exact: true }).click();
+    await t.until(async () => (await dialog.isHidden()) && (await page.isVisible(".tk .k-sbar.is-dirty")), "取消后留在定时任务页");
+    t.ok((await page.textContent(".tk .k-sbar-count")).includes("1 项修改未保存"), "仍有一项未保存");
+    t.eq(writes.length, 1, "取消后没有再次提交");
+    await page.click(".tk .k-sbar-save");
+    await dialog.getByText("确认保存", { exact: true }).click();
+    await t.until(() => page.isVisible(".tk .k-sbar:not(.is-dirty)"), "重新确认后保存成功");
+    t.eq(writes[1].addSchedules.map(s => s.args), ["say  晚安"], "草稿原样保留");
+  },
+
   "定时任务：崩溃自动重启、一键预设、每天/每隔步进、文件夹操作与未保存拦截": async t => {
     await t.state({ stage4: { active: true } });
     const page = await t.open(instUrl("生存服 · 朋友", "tasks"));

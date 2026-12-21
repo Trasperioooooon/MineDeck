@@ -40,6 +40,8 @@ func TestRedactText(t *testing.T) {
 		{"  \"apiKey\": \"abc123\",\n  \"enabled\": true", "  \"apiKey\": \"***\",\n  \"enabled\": true"},
 		{"rcon.password=hunter2\nmax-players=20", "rcon.password=***\nmax-players=20"},
 		{"requireToken = false\ntoken = \"\"\nsecretLength = 32", "requireToken = false\ntoken = \"\"\nsecretLength = 32"},
+		{"09:05 command：say accessKey=示例值\n下一行", "09:05 command：say accessKey=***\n下一行"},
+		{"[日志] password=1234\nAuthorization: 示例值", "[日志] password=***\nAuthorization: ***"},
 		// 代理端的转发密钥：老写法的 velocity.toml 直接写在 forwarding-secret 里；Paper 子服写在 paper-global.yml 的 velocity.secret 里
 		{"bind = \"0.0.0.0:25577\"\nforwarding-secret = \"aB3dE5fG7hJ9\"\nmotd = \"lobby\"", "bind = \"0.0.0.0:25577\"\nforwarding-secret = \"***\"\nmotd = \"lobby\""},
 		{"forwarding-secret = 'aB3dE5fG7hJ9'\nforwarding_secret: aB3dE5fG7hJ9", "forwarding-secret = '***'\nforwarding_secret: ***"},

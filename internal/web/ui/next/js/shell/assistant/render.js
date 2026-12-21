@@ -241,6 +241,7 @@ export function renderProposalCard(p, status, { onConfirm, onReject }) {
     for (const c of plan.changes) {
       dl.appendChild(h("dt", { text: c.what || "" }));
       const dd = h("dd");
+      if (p.op === "instance.policies.set") dd.style.whiteSpace = "pre-wrap";
       if (c.before) {
         dd.appendChild(h("del", { text: c.before }));
         dd.appendChild(document.createTextNode(" "));

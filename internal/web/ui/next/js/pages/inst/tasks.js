@@ -1009,7 +1009,7 @@ export function mount(ctx, shell) {
         const choice = await ctx.wait(confirm({
           title: "确认定时执行以下命令？",
           danger: true,
-          body: commands.map(t => h("div", null, h("b", { text: whenText(t) }), "：", document.createTextNode(t.args))),
+          body: commands.map(t => h("div", { style: "white-space: pre-wrap" }, h("b", { text: whenText(t) }), "：", document.createTextNode(t.args))),
           okText: "确认保存",
         }));
         if (choice !== "ok") return false;

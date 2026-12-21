@@ -42,7 +42,7 @@ module.exports = {
       posted.push(route.request().postDataJSON());
       return route.fulfill({ json: { ok: true, data: "ok" } });
     });
-    const command = "say " + "内容".repeat(340) + "<b>结束</b>";
+    const command = "say  " + "内容".repeat(340) + "<b>结束</b>";
     const after = `09:05 command：${command}；每隔 45 分钟 command：say 提示`;
     await pushSession(t, { waiting: true, items: [{ id: "i1", kind: "assistant", tools: [{
       id: "timer", name: "instance_policies_set", status: "pending", level: "D",
@@ -55,6 +55,7 @@ module.exports = {
     await t.until(() => card.isVisible(), "定时命令应显示危险卡片");
     t.eq(await card.locator(".as-dsc").getAttribute("aria-expanded"), "false", "无需展开参数");
     t.eq(await card.locator(".as-cdc ins").textContent(), after, "命令与时间按原文完整显示");
+    t.eq(await card.locator(".as-cdc ins").innerText(), after, "命令中的连续空格不能合并");
     t.eq(await ok.getAttribute("aria-disabled"), "true", "未复核不能提交");
     await ok.click({ force: true });
     t.eq(posted.length, 0, "未确认不得发送");
@@ -340,6 +341,32 @@ module.exports = {
     await t.until(async () => (await okC.getAttribute("aria-disabled")) === null, "同意 EULA 后应解锁");
     await okC.click();
     await t.until(async () => (await page.locator(".as-out.confirmed").count()) >= 2, "EULA 提案确认后应执行成功");
+  },
+
+  "外部 MCP 建服：具体参数折叠时可见五项实际设置，仍须本人同意 EULA": async t => {
+    await t.state({ ai: AI_ON, mcp: { reset: true, enabled: true } });
+    const page = await t.open("#/");
+    await t.until(() => t.mock.state.mcp.subs.size > 0, "外部提案事件流应就绪");
+    await t.state({ mcp: { propose: {
+      actor: "外部助手", op: "instance.create", title: "新建服务器", level: "W",
+      args: { name: "新服", core: "paper", mc: "1.21.4", onlineMode: false, whitelist: true, lanBroadcast: false },
+      plan: { summary: "新建服务器「新服」（paper 1.21.4）", changes: [
+        { what: "正版验证", after: "关" }, { what: "白名单", after: "开" }, { what: "端口", after: "25565" },
+        { what: "最大内存", after: "1024 MB" }, { what: "局域网广播", after: "关" },
+      ] },
+      consent: { param: "eula", text: "我已阅读并同意 Minecraft EULA" },
+    } } });
+    await page.click('#toasts .k-toast button:has-text("去查看")');
+    const card = page.locator(".as-ext .as-cd.is-pending");
+    await t.until(() => card.locator(".as-cdc").isVisible(), "外部提案的建服设置应可见");
+    t.eq(await card.locator(".as-dsc").getAttribute("aria-expanded"), "false", "具体参数应保持折叠");
+    t.eq(await card.locator(".as-cdc dt, .as-cdc dd").allInnerTexts(), [
+      "正版验证", "关", "白名单", "开", "端口", "25565", "最大内存", "1024 MB", "局域网广播", "关",
+    ], "外部提案按实际值展示五项设置");
+    const ok = card.getByText("确认执行", { exact: true });
+    t.eq(await ok.getAttribute("aria-disabled"), "true", "未同意 EULA 不能确认建服");
+    await card.locator(".k-sw").click();
+    t.eq(await ok.getAttribute("aria-disabled"), null, "本人勾选后才能确认");
   },
 
   "外部 MCP 待确认栏、关闭态未读红点与右上角提示": async t => {
