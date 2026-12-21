@@ -823,3 +823,64 @@ button.fm-cs.is-cur:hover {
 .fm-to .fm-mono {
   color: var(--text);
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 整页自己滚：最上面一行折成两行（路径独占一行、长了横着滑；操作键一行放不下就折行），
+   中间一栏、列表和最底下一行都不限高（往下滚接着画下一批改看整页滚到哪，见 kit/scroll.js）。
+   列表的表头和行改成两行排：第一行勾选、图标、名字、「···」，第二行大小在左、修改时间在右；
+   勾选框和「···」原来悬停才露出，窄屏里一直显示，按的范围往外扩一圈。行内改名的报错换到第二行。
+   「打开服务器文件夹」只有本机能用，窄屏里不画。编辑区给固定高、在自己里面滚；
+   最近删除的行改成信息在上、操作键在下 */
+html[data-narrow] .fm { flex: none; }
+html[data-narrow] .fm-top { flex-wrap: wrap; height: auto; row-gap: var(--sp-6); padding-left: 0; }
+html[data-narrow] .fm-crumb { flex: 1 1 100%; overflow-x: auto; overflow-y: hidden; }
+html[data-narrow] .fm-acts { flex: 1 1 100%; flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .fm-q { flex: 1 1 100%; width: auto; margin-right: 0; }
+html[data-narrow] .fm-vr { display: none; }
+html[data-narrow] .fm-acts [aria-label="打开服务器文件夹"] { display: none; }
+html[data-narrow] .fm-col { flex: none; }
+html[data-narrow] .fm-lw { flex: none; }
+
+/* 表头和行同一套列：勾选 28、图标 24、名字、「···」；大小和时间掉到第二行名字下面 */
+html[data-narrow] .fm-hd,
+html[data-narrow] .fm-row {
+  grid-template-columns: 28px 24px minmax(0, 1fr) var(--h-chip);
+  height: auto;
+  row-gap: 0;
+}
+html[data-narrow] .fm-hd { padding: var(--sp-2) var(--sp-10) var(--sp-2) 0; }
+html[data-narrow] .fm-row { min-height: var(--h-btn); padding: var(--sp-2) var(--sp-10) var(--sp-2) 0; }
+html[data-narrow] .fm-hd > span:not(.fm-cbw) { display: none; }
+html[data-narrow] .fm-cbw { grid-column: 1; grid-row: 1 / span 2; }
+html[data-narrow] .fm-hd .fm-hb { height: var(--h-chip); }
+html[data-narrow] .fm-hd .fm-hb[data-k="n"] { grid-column: 3; grid-row: 1; }
+html[data-narrow] .fm-hd .fm-hb[data-k="s"] { grid-column: 3; grid-row: 2; justify-self: start; margin: 0; }
+html[data-narrow] .fm-hd .fm-hb[data-k="t"] { grid-column: 3; grid-row: 2; justify-self: end; margin: 0; }
+html[data-narrow] .fm-ic { grid-column: 2; grid-row: 1; }
+html[data-narrow] .fm-nmw { grid-column: 3; grid-row: 1; }
+html[data-narrow] .fm-more { grid-column: 4; grid-row: 1; opacity: 1; }
+html[data-narrow] .fm-sz { grid-column: 3; grid-row: 2; justify-self: start; text-align: left; }
+html[data-narrow] .fm-tm { grid-column: 3; grid-row: 2; justify-self: end; padding-left: 0; }
+html[data-narrow] .fm-err { grid-column: 3 / span 2; grid-row: 2; padding-left: 0; }
+html[data-narrow] .fm-cb { position: relative; opacity: 1; }
+html[data-narrow] .fm-cb::before { content: ""; position: absolute; inset: -8px; }
+html[data-narrow] .fm-nm.is-go { position: relative; }
+html[data-narrow] .fm-nm.is-go::before { content: ""; position: absolute; inset: -6px -4px; }
+
+/* 最底下一行：放不下一行就折行，进度条自己伸缩 */
+html[data-narrow] .fm-foot { flex-wrap: wrap; height: auto; min-height: var(--h-chip); row-gap: var(--sp-4); padding: var(--sp-4) var(--sp-8) var(--sp-4) var(--sp-14); }
+html[data-narrow] .fm-fl { white-space: normal; }
+html[data-narrow] .fm-prog { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .fm-bar { flex: 1 1 auto; width: auto; min-width: var(--sp-40); }
+
+/* 编辑区：整页滚，编辑框自己给固定高、在里面滚（内容可能很长，不能把整页撑开） */
+html[data-narrow] .fm-ed { flex: none; }
+html[data-narrow] .fm-ed > .k-state,
+html[data-narrow] .fm-ed > .k-skel-wrap { flex: none; }
+html[data-narrow] .fm-ed .px-edw { flex: none; height: max(240px, 50vh); }
+
+/* 最近删除：标题行不限高；每行名字独占一行，下面一行时间、大小、操作键靠右 */
+html[data-narrow] .fm-thd { flex-wrap: wrap; height: auto; min-height: var(--h-chip); padding: var(--sp-4) var(--sp-14); }
+html[data-narrow] .fm-tr { display: flex; flex-wrap: wrap; align-items: center; height: auto; min-height: var(--h-nav); gap: var(--sp-4) var(--sp-10); padding: var(--sp-6); }
+html[data-narrow] .fm-trw { flex: 1 1 100%; order: -1; }
+html[data-narrow] .fm-ta { margin-left: auto; }
