@@ -419,3 +419,9 @@ html[data-narrow] {
   /* 离屏幕底边多远放贴底的东西（底部胶囊、向导的上一步下一步）：让开手势条，键盘开着时再让开键盘 */
   --gap-bottom: calc(12px + env(safe-area-inset-bottom, 0px) + var(--kb, 0px));
 }
+
+/* 软键盘开着时底部胶囊已收起（shell.css 的 html[data-kb] .dock），页面底边不再给它留 86：
+   只留一点空再让开键盘，打字的地方正好贴在键盘上面 */
+html[data-narrow][data-kb] {
+  --pad-page-bottom: calc(var(--sp-12) + var(--kb, 0px));
+}
