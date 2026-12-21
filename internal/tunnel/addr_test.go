@@ -425,3 +425,20 @@ func TestCustomPublicAddrIgnoresLogNoise(t *testing.T) {
 		t.Fatalf("成功后应用配置里的地址：%q", tun.PublicAddr)
 	}
 }
+
+// 自建 frps 头一次没连上、frpc 重试以后连上了：上一次的失败原因要清掉，不然卡片一边写着运行中、一边挂着连接失败。
+func TestCustomReconnectClearsLastError(t *testing.T) {
+	m, tun := newBareTunnel(t, "custom")
+	tun.ServerAddr = "frp.example.com"
+	tun.ServerPort = 7000
+	tun.RemotePort = 25566
+	rs := &runState{}
+	m.handleLine(tun, rs, "[client/service.go:295] login to server failed: dial tcp: connection refused")
+	if m.lastError(tun.ID) == "" {
+		t.Fatal("没连上时应该记下原因")
+	}
+	m.handleLine(tun, rs, "[client/control.go:168] [mc] start proxy success")
+	if got := m.lastError(tun.ID); got != "" {
+		t.Fatalf("连上以后还挂着上一次的失败原因：%q", got)
+	}
+}

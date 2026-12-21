@@ -1869,6 +1869,7 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 			host = t.ServerAddr
 		}
 		m.setPublicAddr(t, net.JoinHostPort(host, strconv.Itoa(t.RemotePort)))
+		m.setLastErr(t.ID, "") // 头几次没连上、重连成功的：上次的失败原因不再挂着
 		return
 	}
 	if len(addrs) > 0 && (success || strings.Contains(line, "连接") || strings.Contains(low, "remote")) {

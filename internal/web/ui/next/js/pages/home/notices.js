@@ -392,11 +392,12 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
 
     try {
       await ctx.api.post("/api/creating-leftovers/discard", { id: item.id, confirm: true });
-      if (typeof onRefresh === "function") await onRefresh();
     } catch (e) {
       if (isLeft(e)) throw e;
       toastErr("无法删除文件夹", e);
     }
+    // 没删成也重取：多半是别处已经删掉了，这一行不该还留着
+    if (typeof onRefresh === "function") await onRefresh();
   }
 
   /** 浮层的结构：这些变了才重画浮层；进行中任务第二行的字（正在下的那一项）不算，轮询时就地改。 */

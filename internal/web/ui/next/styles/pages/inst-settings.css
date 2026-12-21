@@ -1218,6 +1218,14 @@
   font-family: var(--font);
   color: var(--danger-text);
 }
+/* 后端跟着参数回的提醒（日志漏洞防护没套上这类） */
+.st-pvn {
+  padding: var(--sp-6) var(--sp-8) 0;
+  font-size: var(--fs-small);
+  line-height: var(--lh-text);
+  color: var(--warning-text);
+  overflow-wrap: anywhere;
+}
 .st-pvt .st-a {
   display: inline-block;
   max-width: 100%;

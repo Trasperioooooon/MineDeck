@@ -639,6 +639,13 @@
   color: var(--faint);
   min-height: var(--lh-small);
 }
+.s3-g-port .s3-fld-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
 .s3-fld-note.is-warn { color: var(--warning-text); }
 .s3-fld-note.is-bad { color: var(--danger-text); }
 

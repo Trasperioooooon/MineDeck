@@ -53,13 +53,6 @@ export function fmtRelTime(ts) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export function validPortNum(raw) {
-  const s = String(raw ?? "").trim();
-  if (!/^\d+$/.test(s)) return 0;
-  const n = Number(s);
-  return n >= 1 && n <= 65535 ? n : 0;
-}
-
 export function readFrpsFromInfo(info) {
   const cfg = info && info.config;
   if (cfg && cfg.frpsAddr) {

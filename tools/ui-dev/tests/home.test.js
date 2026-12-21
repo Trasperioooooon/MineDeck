@@ -1004,7 +1004,7 @@ module.exports = {
 
     // 没绑隧道的（机械动力整合包）用公网地址
     const copy = await page.$eval('.hm-lc[data-inst="机械动力整合包"] .hm-act-copy', el => ({ label: el.getAttribute("aria-label"), tip: el.dataset.tip }));
-    t.eq(copy.label, "复制公网联机地址", "键名是「复制公网联机地址」");
+    t.eq(copy.label, "复制公网联机地址 机械动力整合包", "键名是「复制公网联机地址」，带上是哪台");
     t.eq(copy.tip, "复制公网联机地址 mc.example.com:25566", "悬停带公网地址");
 
     await page.evaluate(() => {

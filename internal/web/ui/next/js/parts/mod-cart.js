@@ -128,7 +128,7 @@ function safeModrinthURL(hit) {
  *   cartTitle?: string, emptyTitle?: string, emptySub?: string,
  *   allowLocal?: boolean,
  *   browseHeadLeft?: Node|null, cartHeadExtra?: Node|null,
- *   onInstall?: (summary) => void,
+ *   onInstall?: () => void,
  *   onChange?: (summary) => void,
  * }
  */
@@ -166,6 +166,23 @@ export function createModCart(opts = {}) {
   const pendingProjects = new Set();
   const pendingLocals = new Set();
   let clearing = false;
+
+  // 点了「加入」「移除」「清空」、选了本地文件，清单还没跟着变的有几下；settled() 等它们都落定（失败也算）。
+  // 正在读清单不算在内：等它读完就走，会把人没看过的也当成看过的带去装
+  let changing = 0;
+  let cartGen = 0; // 清单改成过几次
+  let loadSeq = 0; // 读过几次清单
+  const whenSettled = [];
+  function beginChange() {
+    changing++;
+    let open = true;
+    return () => {
+      if (!open) return;
+      open = false;
+      if (--changing === 0) for (const f of whenSettled.splice(0)) f();
+    };
+  }
+  const settled = () => (changing ? new Promise(r => { whenSettled.push(r); }) : Promise.resolve());
 
   function queryParams(extra = {}) {
     const p = new URLSearchParams();
@@ -854,11 +871,16 @@ export function createModCart(opts = {}) {
   }
 
   async function loadCart() {
+    const my = ++loadSeq;
     try {
       await awaitPendingClear();
       if (destroyed) return;
-      const res = await api.get(`/api/modcart?${queryParams()}`);
-      if (destroyed) return;
+      let res, at;
+      do {
+        at = cartGen;
+        res = await api.get(`/api/modcart?${queryParams()}`);
+        if (destroyed || my !== loadSeq) return;
+      } while (at !== cartGen); // 读的途中清单改成过：读回来的可能是改之前的，再读一遍
       st.cart = res || { count: 0, total: 0, items: [], local: [] };
       paintCart(false);
       await refreshDeps();
@@ -867,20 +889,29 @@ export function createModCart(opts = {}) {
     }
   }
 
+  // 改清单的接口回的是改完以后的整份
+  function cartChanged(res) {
+    cartGen++;
+    st.cart = res || st.cart;
+  }
+
   async function addProjectById(projectId) {
     if (pendingProjects.has(projectId) || clearing) return;
     pendingProjects.add(projectId);
+    const done = beginChange();
     try {
       await awaitPendingClear();
       if (destroyed) return;
       const res = await api.post("/api/modcart", bodyTarget({ projectIds: [projectId] }));
       if (destroyed) return;
-      st.cart = res || st.cart;
+      cartChanged(res);
       paintCart(false);
+      done(); // 后面算前置要连 Modrinth，不用等
       await refreshDeps();
     } catch (e) {
       if (!isLeft(e) && !destroyed) toastErr(`加入待装清单失败`, e);
     } finally {
+      done();
       pendingProjects.delete(projectId);
     }
   }
@@ -888,6 +919,7 @@ export function createModCart(opts = {}) {
   async function removeEntry(pendingSet, key, rowEl, endpoint, payload, errMsg) {
     if (pendingSet.has(key) || clearing) return;
     pendingSet.add(key);
+    const done = beginChange();
     try {
       if (rowEl && !rowEl.classList.contains("is-out")) {
         rowEl.classList.add("is-out");
@@ -895,8 +927,9 @@ export function createModCart(opts = {}) {
       }
       const res = await api.post(endpoint, bodyTarget(payload));
       if (destroyed) return;
-      st.cart = res || st.cart;
+      cartChanged(res);
       paintCart(false);
+      done();
       await refreshDeps();
     } catch (e) {
       if (!isLeft(e) && !destroyed) {
@@ -905,6 +938,7 @@ export function createModCart(opts = {}) {
         paintCart(false);
       }
     } finally {
+      done();
       pendingSet.delete(key);
     }
   }
@@ -932,17 +966,19 @@ export function createModCart(opts = {}) {
   async function clearCart() {
     if (clearing) return;
     clearing = true;
+    const done = beginChange();
     try {
       await awaitPendingClear();
       if (destroyed) return;
       const res = await api.post("/api/modcart/clear", bodyTarget());
       if (destroyed) return;
-      st.cart = res || { count: 0, total: 0, items: [], local: [] };
+      cartChanged(res || { count: 0, total: 0, items: [], local: [] });
       st.deps = { files: [], missing: [], optional: [], conflicts: [], unresolved: [] };
       paintCart(true);
     } catch (e) {
       if (!isLeft(e) && !destroyed) toastErr("清空待装清单失败", e);
     } finally {
+      done();
       clearing = false;
     }
   }
@@ -955,9 +991,14 @@ export function createModCart(opts = {}) {
   }
 
   async function uploadLocalFiles(files) {
+    const done = beginChange();
+    try { await uploadEach(Array.from(files || [])); } finally { done(); }
+    if (!destroyed) await refreshDeps();
+  }
+
+  async function uploadEach(list) {
     await awaitPendingClear();
     if (destroyed) return;
-    const list = Array.from(files || []);
     for (let i = 0; i < list.length; i++) {
       const file = list[i];
       if (!file.name.toLowerCase().endsWith(".jar")) {
@@ -978,7 +1019,7 @@ export function createModCart(opts = {}) {
       try {
         const res = await api.upload("/api/modcart/local", fd);
         if (destroyed) return;
-        st.cart = res || st.cart;
+        cartChanged(res);
         paintCart(false);
       } catch (e) {
         if (isLeft(e) || destroyed) return;
@@ -990,7 +1031,6 @@ export function createModCart(opts = {}) {
         toastErr(`添加本地文件「${file.name}」失败`, e);
       }
     }
-    if (!destroyed) await refreshDeps();
   }
 
   // ---- 事件绑定 ----
@@ -1031,7 +1071,7 @@ export function createModCart(opts = {}) {
   if (installBtn) {
     installBtn.addEventListener("click", () => {
       if (installBtn.getAttribute("aria-disabled") === "true") return;
-      opts.onInstall(getSummary());
+      opts.onInstall();
     });
   }
 
@@ -1074,6 +1114,8 @@ export function createModCart(opts = {}) {
   return {
     el: rootEl,
     getSummary,
+    settled,
+    reload: loadCart, // 只重取清单，不动搜索结果
     setTarget({ core, mc, coreLabel, inst } = {}) {
       if (destroyed) return;
       const prevNoun = noun();

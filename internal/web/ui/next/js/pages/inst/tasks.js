@@ -21,7 +21,7 @@ import { errorState, skeletonRows } from "../../kit/states.js";
 import { createStepper } from "../../kit/stepper.js";
 import { createSwitch } from "../../kit/switch.js";
 import { swapItems } from "../../kit/swap.js";
-import { hideTip, setTip } from "../../kit/tip.js";
+import { hideTip, setTip, showTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 
@@ -113,13 +113,31 @@ function keyOf(t) {
   return `t:${t.id}|${t.group || ""}`;
 }
 
-function keyedList(list) {
-  const counts = {};
-  return list.map(t => {
-    const k = whatKey(t);
-    counts[k] = (counts[k] || 0) + 1;
-    return [`${k}#${counts[k]}`, t.group || ""];
-  });
+/**
+ * 两份清单差在哪：n 是改了几项，ids 是 now 里算改过的那几条的编号。
+ * 内容一样的（可以分在不同文件夹里）先把文件夹也一样的对掉，剩下的两两配成「挪了文件夹」、算一项，配不上的是加的、删的。
+ */
+function diffTasks(base, now) {
+  const left = new Map(); // 内容 → base 里还没对上的几条的文件夹
+  for (const t of base) left.set(whatKey(t), [...(left.get(whatKey(t)) || []), t.group || ""]);
+  const ids = new Set(), extra = new Map();
+  for (const t of now) {
+    const k = whatKey(t), groups = left.get(k) || [], i = groups.indexOf(t.group || "");
+    if (i >= 0) { groups.splice(i, 1); continue; }
+    ids.add(t.id);
+    extra.set(k, (extra.get(k) || 0) + 1);
+  }
+  let n = 0;
+  for (const k of new Set([...left.keys(), ...extra.keys()])) n += Math.max((left.get(k) || []).length, extra.get(k) || 0);
+  return { n, ids };
+}
+
+// 文件夹名写得对不对（同后端 internal/inst/policy.go：最多 32 个字）
+function folderNameErr(v) {
+  if (!v) return "请填写名称";
+  if (/[\u0000-\u001f\u007f]/.test(v)) return "名称包含不可用的字符";
+  if ([...v].length > 32) return "名称最多 32 个字";
+  return "";
 }
 
 function toWire(t) {
@@ -166,7 +184,7 @@ export function mount(ctx, shell) {
     list: [],
     order: [],
     shut: new Set(),
-    base: { crash: false, auto: false, list: [], order: [], map: new Map() },
+    base: { crash: false, auto: false, list: [], order: [] },
     form: { type: "restart", mode: "at", at: "04:00", every: 60, args: "", group: "" },
   };
 
@@ -220,29 +238,16 @@ export function mount(ctx, shell) {
     auto: state.auto,
     list: state.list.map(t => ({ ...t })),
     order: [...state.order],
-    map: new Map(keyedList(state.list)),
   });
   function commitBase() {
     state.base = snapshot();
   }
 
-  function draftIds() {
-    const out = new Set();
-    keyedList(state.list).forEach(([k, g], i) => {
-      if (state.base.map.get(k) !== g) out.add(state.list[i].id);
-    });
-    return out;
-  }
+  const draftIds = () => diffTasks(state.base.list, state.list).ids;
 
   function dirtyCount(base = state.base) {
     if (!loaded) return 0;
-    const now = new Map(keyedList(state.list));
-    let n = (state.crash !== base.crash ? 1 : 0) + (state.auto !== base.auto ? 1 : 0);
-    const all = new Set([...base.map.keys(), ...now.keys()]);
-    for (const k of all) {
-      if (base.map.get(k) !== now.get(k)) n++;
-    }
-    return n;
+    return (state.crash !== base.crash ? 1 : 0) + (state.auto !== base.auto ? 1 : 0) + diffTasks(base.list, state.list).n;
   }
 
   function addWhy() {
@@ -355,9 +360,11 @@ export function mount(ctx, shell) {
           if (e.key === "Enter") {
             e.preventDefault();
             const v = inp.value.trim();
-            if (!v) {
+            const bad = folderNameErr(v);
+            if (bad) {
               box.classList.add("is-bad");
               shake(box);
+              showTip(box, bad);
               return;
             }
             closeFolderMenu({ restoreFocus: true });
@@ -882,11 +889,7 @@ export function mount(ctx, shell) {
       const v = inp.value.trim();
       const bad = how === "esc" || v === g
         ? ""
-        : !v
-          ? "请填写名称"
-          : state.order.includes(v)
-            ? "已存在同名文件夹"
-            : "";
+        : folderNameErr(v) || (state.order.includes(v) ? "已存在同名文件夹" : "");
       if (bad && how === "enter") {
         box.classList.add("is-bad");
         msgEl.textContent = bad;

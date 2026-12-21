@@ -22,6 +22,18 @@ export function keepEdits(now, sent, fresh) {
 }
 
 /**
+ * keepEdits 的列表版：名单、区域这类按条加删的，途中加的、删的、改的各算各的，不拿整份旧的盖掉后端回的
+ * （途中别处可能刚收回了一条）。keyOf 给每一条的编号，同一个编号的算同一条。
+ */
+export function keepListEdits(now, sent, fresh, keyOf) {
+  const index = list => new Map(list.map(x => [keyOf(x), x]));
+  const N = index(now), S = index(sent), out = index(fresh);
+  for (const k of S.keys()) if (!N.has(k)) out.delete(k);
+  for (const [k, x] of N) if (!S.has(k) || JSON.stringify(x) !== JSON.stringify(S.get(k))) out.set(k, x);
+  return [...out.values()];
+}
+
+/**
  * 建一条保存条并可选自动登记 ctx.guard。
  * opts：
  *   ctx          路由交给页面的 ctx（传了则自动调 ctx.guard 登记离开前拦）

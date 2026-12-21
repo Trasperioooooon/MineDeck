@@ -282,13 +282,14 @@
   height: 14px;
   flex: none;
 }
+/* 有哪些全列出来（「一并安装」装的就是这些），多了在框里滚 */
 .ad-draft-sub {
   font-size: var(--fs-mini);
   line-height: var(--lh-small);
   color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-height: calc(var(--lh-small) * 4);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 .ad-draft-acts {
   display: flex;

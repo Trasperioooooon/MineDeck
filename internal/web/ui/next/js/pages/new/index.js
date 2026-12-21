@@ -29,15 +29,16 @@ import { createCoverCard } from "../stage3-shared/cover-card.js";
 import {
   consumePendingDraft,
   saveFormDraft,
-  saveModCartHandoff,
   saveTaskMeta,
 } from "../stage3-shared/handoff.js";
+import { createPortField, validPortNum } from "../stage3-shared/port-field.js";
 import {
   renderPathDisplay,
   resolveServersRoot,
   rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
+import { handOffCart, submitTask } from "../stage3-shared/submit.js";
 import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
 
 export const styles = ["pages/new.css", ...memStyles, ...cartStyles, ...netStyles];
@@ -51,13 +52,6 @@ const ALT_LINKS = [
   { href: "#/import/transfer", ic: "archiveRestore", label: "导入交接包" },
   { href: "#/import/adopt", ic: "folderInput", label: "接管本地服" },
 ];
-
-function validPortNum(raw) {
-  const s = String(raw ?? "").trim();
-  if (!/^\d+$/.test(s)) return 0;
-  const n = Number(s);
-  return n >= 1 && n <= 65535 ? n : 0;
-}
 
 function memInfoFromApp(info) {
   const ramMb = Number(info?.ramMb) || 0;
@@ -115,17 +109,15 @@ export function mount(ctx) {
   let memGrid = null;
   let netPanel = null;
   let whoBar = null;
-  let portInp = null;
-  let portStEl = null;
-  let portNoteEl = null;
+  let portField = null;
   let pathTxtEl = null;
   let pathBtnEl = null;
   let pathNoteEl = null;
   let eulaRowEl = null;
   let eulaMsgEl = null;
-  let portCheckSeq = 0;
   let cartClearSeq = 0;
   let cartClearPromise = null;
+  let cartBusy = false; // 正在等清单落定（leaveCart）
 
   let memInfo = memInfoFromApp(appInfo.value);
   let serversDir = resolveServersRoot(appInfo.value);
@@ -202,10 +194,7 @@ export function mount(ctx) {
     }
     if (portRes.status === "fulfilled" && portRes.value && !st.portTouched && !st.port) {
       st.port = String(portRes.value.port || 25565);
-      if (portInp) {
-        portInp.value = st.port;
-        paintPortStatus();
-      }
+      if (portField) portField.setValue(st.port);
       if (netPanel) netPanel.setPort(Number(st.port) || 25565);
     }
   });
@@ -244,7 +233,7 @@ export function mount(ctx) {
     if (memGrid) { memGrid.destroy(); memGrid = null; }
     if (netPanel) { netPanel.destroy(); netPanel = null; }
     if (whoBar) { whoBar.destroy(); whoBar = null; }
-    coverCard = portInp = portStEl = portNoteEl = pathTxtEl = pathBtnEl = pathNoteEl = eulaRowEl = eulaMsgEl = null;
+    coverCard = portField = pathTxtEl = pathBtnEl = pathNoteEl = eulaRowEl = eulaMsgEl = null;
     if (stepCtx) { stepCtx.end(); stepCtx = null; }
   }
 
@@ -263,6 +252,9 @@ export function mount(ctx) {
         nextDisabled = true;
         nextWhy = "请先选择游戏版本";
       }
+    } else if (st.stepId === "cart" && cartBusy) {
+      nextDisabled = true;
+      nextWhy = "正在更新待装清单";
     } else if (st.stepId === "config") {
       const nameErr = validateServerName(st.name, servers.value);
       if (nameErr) {
@@ -307,8 +299,7 @@ export function mount(ctx) {
             return;
           }
           if (st.stepId === "cart") {
-            if (modCart) st.cartSummary = modCart.getSummary();
-            goStep(order[idx + 1]);
+            ctx.run(() => leaveCart(order[idx + 1]));
             return;
           }
           if (st.stepId === "config") {
@@ -332,7 +323,8 @@ export function mount(ctx) {
             // 点下一步小点走同一校验
             if (st.stepId === "config" && !validateConfigStep()) return;
             if (st.stepId === "core" && (st.verLoading || !st.mc)) return;
-            goStep(order[targetIdx]);
+            if (st.stepId === "cart") ctx.run(() => leaveCart(order[targetIdx]));
+            else goStep(order[targetIdx]);
           }
         },
       },
@@ -349,55 +341,6 @@ export function mount(ctx) {
     });
   }
 
-  function paintPortStatus() {
-    if (!portInp || !portStEl || !portNoteEl) return;
-    const n = validPortNum(st.port);
-    if (!n) {
-      portInp.classList.add("is-bad");
-      portStEl.className = "s3-ist is-bad";
-      portStEl.textContent = "1～65535";
-      setTip(portStEl, "请输入 1～65535 的整数");
-      portNoteEl.textContent = "";
-      portNoteEl.className = "s3-fld-note";
-      return;
-    }
-    if (st.portBusyMsg) {
-      portInp.classList.add("is-bad");
-      portStEl.className = "s3-ist is-bad";
-      portStEl.innerHTML = icon("warn");
-      portNoteEl.textContent = st.portBusyMsg;
-      portNoteEl.className = "s3-fld-note is-bad";
-      return;
-    }
-    portInp.classList.remove("is-bad");
-    portStEl.className = "s3-ist";
-    portStEl.innerHTML = icon("check");
-    setTip(portStEl, "端口可用");
-    portNoteEl.textContent = "";
-    portNoteEl.className = "s3-fld-note";
-  }
-
-  async function checkPortLive(portNum) {
-    const seq = ++portCheckSeq;
-    try {
-      const res = await ctx.api.get(`/api/ports/${portNum}?proto=tcp`);
-      if (seq !== portCheckSeq || !portInp) return;
-      if (res && res.tcp && res.tcp.free === false) {
-        const owner = res.tcp.owners && res.tcp.owners[0];
-        st.portBusyMsg = owner?.instance
-          ? `端口 ${portNum} 已被「${owner.instance}」占用`
-          : owner?.process
-            ? `端口 ${portNum} 已被 ${owner.process} 占用`
-            : `端口 ${portNum} 已被占用`;
-      } else {
-        st.portBusyMsg = "";
-      }
-      paintPortStatus();
-    } catch (e) {
-      if (isLeft(e)) return;
-    }
-  }
-
   function validateConfigStep() {
     const nameErr = validateServerName(st.name, servers.value);
     if (nameErr) {
@@ -410,8 +353,7 @@ export function mount(ctx) {
     }
     if (!isProxyCore(st.core)) {
       if (!validPortNum(st.port)) {
-        paintPortStatus();
-        if (portInp) { shake(portInp); portInp.focus(); }
+        if (portField) portField.reject();
         return false;
       }
       if (!st.eula) {
@@ -592,40 +534,24 @@ export function mount(ctx) {
       pathNoteEl,
     );
 
-    let portFld = null;
     if (!proxy) {
-      portInp = h("input", {
-        type: "text",
+      portField = createPortField({
+        ctx: stepCtx,
         id: "nw-port",
-        class: "s3-inp",
-        inputmode: "numeric",
         value: st.port,
-        "aria-label": "端口配置",
-        oninput: () => {
-          st.port = portInp.value.trim();
+        busy: st.portBusyMsg,
+        onInput: raw => {
+          st.port = raw;
           st.portTouched = true;
           st.portBusyMsg = "";
-          paintPortStatus();
           syncNav();
         },
-        onblur: () => {
-          const n = validPortNum(st.port);
-          if (n) checkPortLive(n);
-        },
       });
-      portStEl = h("span", { class: "s3-ist" });
-      portNoteEl = h("div", { class: "s3-fld-note" });
-      portFld = h("div", { class: "s3-fld s3-g-port" },
-        h("label", { class: "s3-fld-lb", for: "nw-port", text: "端口配置" }),
-        h("div", { class: "s3-iwrap" }, portInp, portStEl),
-        portNoteEl,
-      );
-      paintPortStatus();
     }
 
     const leftCol = h("div", { class: "s3-col" },
       h("h3", { class: "s3-col-h", text: "服务器配置" }),
-      h("div", { class: "s3-lgrid" + (proxy ? " is-proxy" : "") }, memWrap, pathFld, portFld),
+      h("div", { class: "s3-lgrid" + (proxy ? " is-proxy" : "") }, memWrap, pathFld, portField && portField.el),
     );
 
     // 右栏：游戏规则
@@ -776,6 +702,16 @@ export function mount(ctx) {
     renderStep();
   }
 
+  // 刚点的「加入」「移除」还没回来：等落定再走，装哪些是按离开这一步时看到的清单算的（见 handOffCart）
+  async function leaveCart(nextId) {
+    if (cartBusy || !modCart) return;
+    const mc = modCart;
+    cartBusy = true;
+    syncNav();
+    try { await stepCtx.wait(mc.settled()); } finally { cartBusy = false; }
+    if (mc === modCart) goStep(nextId);
+  }
+
   async function submitCreate() {
     if (st.submitting) return;
     if (netPanel) {
@@ -801,13 +737,11 @@ export function mount(ctx) {
     syncNav();
     try {
       const proxy = isProxyCore(st.core);
-      const build = await fetchLatestBuild(ctx.api, st.core, st.mc);
       const name = st.name.trim() || defaultServerName();
       const body = {
         name,
         core: st.core,
         mc: st.mc,
-        ...(build ? { build } : {}),
         xmxMb: st.xmxMb || defaultMemForCore(),
         ...(proxy ? {} : { motd: st.motd }),
         lanBroadcast: st.lanBroadcast,
@@ -828,54 +762,22 @@ export function mount(ctx) {
         body.eula = true;
       }
 
-      const res = await ctx.api.post("/api/instances", body);
-      const taskId = res && res.taskId;
-      if (!taskId) throw new Error("未返回建服任务编号");
-
-      // B3-20：草稿待装清单非空时标记目标服务器并交给任务页自动衔接安装
-      if (st.core !== "vanilla") {
-        if (cartClearPromise) await cartClearPromise;
-        let cartTotal = st.cartSummary.total || 0;
-        let cartItems = st.cartSummary.items || [];
-        let cartLocal = st.cartSummary.local || [];
-        try {
-          const qs = new URLSearchParams({ core: st.core, mc: st.mc }).toString();
-          const curCart = await ctx.api.get(`/api/modcart?${qs}`);
-          if (curCart) {
-            cartTotal = curCart.total || 0;
-            cartItems = Array.isArray(curCart.items) ? curCart.items : [];
-            cartLocal = Array.isArray(curCart.local) ? curCart.local : [];
-            st.cartSummary = {
-              count: curCart.count || cartItems.length,
-              localCount: cartLocal.length,
-              total: cartTotal,
-              items: cartItems.slice(),
-              local: cartLocal.slice(),
-            };
+      const taskId = await submitTask(ctx, {
+        send: async api => {
+          const build = await fetchLatestBuild(api, st.core, st.mc);
+          return api.post("/api/instances", build ? { ...body, build } : body);
+        },
+        record: async id => {
+          saveFormDraft(id, { route: "/new", flow: "", state: { ...st, submitting: false } });
+          saveTaskMeta(id, { name, core: st.core, mc: st.mc, icon: st.icon, from: "new" });
+          // B3-20：草稿待装清单非空时标记目标服务器并交给任务页自动衔接安装
+          if (st.core !== "vanilla") {
+            if (cartClearPromise) await cartClearPromise;
+            await handOffCart(id, name, st.cartSummary);
           }
-        } catch (e) {
-          if (isLeft(e)) return;
-        }
-        if (cartTotal > 0) {
-          try {
-            await ctx.api.post("/api/modcart/draft/target", { inst: name });
-          } catch (e) {
-            if (isLeft(e)) return;
-          }
-          saveModCartHandoff(taskId, {
-            inst: name,
-            expect: cartItems.map(x => x.projectId).filter(Boolean),
-            expectLocal: cartLocal.map(x => x.sha1).filter(Boolean),
-          });
-        }
-      }
-
-      saveFormDraft(taskId, {
-        route: "/new",
-        flow: "",
-        state: { ...st, submitting: false },
+        },
+        failTitle: "创建服务器失败",
       });
-      saveTaskMeta(taskId, { name, core: st.core, mc: st.mc, icon: st.icon, from: "new" });
       go(`/task/${encodeURIComponent(taskId)}`);
     } catch (e) {
       if (isLeft(e)) return;
@@ -885,10 +787,7 @@ export function mount(ctx) {
         st.portBusyMsg = e.raw || `端口 ${st.port} 已被占用`;
         st.stepId = "config";
         renderStep();
-        if (portInp) {
-          shake(portInp);
-          portInp.focus({ preventScroll: true });
-        }
+        if (portField) portField.reject();
         return;
       }
       toastErr("创建服务器失败", e);

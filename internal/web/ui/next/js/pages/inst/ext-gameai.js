@@ -7,7 +7,7 @@ import { h } from "../../core/dom.js";
 import { localOnly } from "../../core/env.js";
 import * as router from "../../core/router.js";
 import { openModal } from "../../kit/confirm.js";
-import { createSavebar, keepEdits } from "../../kit/savebar.js";
+import { createSavebar, keepEdits, keepListEdits } from "../../kit/savebar.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
@@ -804,13 +804,23 @@ export function mount(ctx, shell) {
     }).promise);
     if (res !== "ok") return;
     try {
-      view = await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/gameai/whitelist`, { players: [...picked] });
+      adoptView(await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/gameai/whitelist`, { players: [...picked] }));
       toast("已开启白名单");
       renderPane();
     } catch (e) {
       if (isLeft(e)) throw e;
       toastErr("开启白名单失败", e);
     }
+  }
+
+  // 拨总开关、开白名单，后端回的也是整份最新的设置：这一页没有没存的改动就跟着换成新的，别处刚改的、刚收回的授权不再显示旧的
+  function adoptView(v) {
+    const clean = !savebar || savebar.dirty() === 0;
+    view = v;
+    if (!clean) return;
+    base = makeDraftFromSettings(view.settings);
+    draft = structuredClone(base);
+    extraPlayers = [];
   }
 
   function checkBeforeSave() {
@@ -839,27 +849,36 @@ export function mount(ctx, shell) {
     return false;
   }
 
+  // 只发改过的项，授权名单按名字加删：没改的照旧值发过去，会把别的窗口刚收回的授权、刚改的额度又存回去
+  function changedFields(keys) {
+    const p = {};
+    for (const k of keys) {
+      if (k === "alias") p.aliases = aliasList(draft.alias);
+      else if (k.startsWith("tpl:")) (p.templates ||= {})[k.slice(4)] = !!draft.templates[k.slice(4)];
+      else if (k === "prefix" || k === "pattern") p[k] = draft[k].trim();
+      else if (!k.startsWith("allow:")) p[k] = draft[k];
+    }
+    const add = draft.allowed.filter(n => !hasCI(base.allowed, n));
+    const gone = base.allowed.filter(n => !hasCI(draft.allowed, n));
+    if (add.length) p.addAllowed = add;
+    if (gone.length) p.removeAllowed = gone;
+    return p;
+  }
+
   async function saveDraft() {
-    if (!dirtyKeys().length) return true;
-    const payload = {
-      prefix: draft.prefix.trim(),
-      aliases: aliasList(draft.alias),
-      cooldown: draft.cooldown,
-      perPlayer: draft.perPlayer,
-      perServer: draft.perServer,
-      budget: draft.budget,
-      templates: { ...draft.templates },
-      allowed: [...draft.allowed],
-      looseNames: draft.looseNames,
-      anyThread: draft.anyThread,
-      pattern: draft.pattern.trim(),
-    };
+    const keys = dirtyKeys();
+    if (!keys.length) return true;
+    const payload = changedFields(keys);
     const sent = structuredClone(draft);
     try {
       view = await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/gameai`, payload);
       base = makeDraftFromSettings(view.settings);
       const now = draft;
-      draft = keepEdits(now, sent, base);
+      draft = {
+        ...keepEdits(now, sent, base),
+        templates: keepEdits(now.templates, sent.templates, base.templates),
+        allowed: keepListEdits(now.allowed, sent.allowed, base.allowed, n => n.toLowerCase()),
+      };
       if (!dirtyKeys().length) extraPlayers = []; // 途中又加了玩家的，那几行还得画出来
       // 正在这一块的框里打字、存回来的又和页面上一样：不重画，免得把光标和还没添加的那几个字弄没
       if (paneEl.contains(document.activeElement) && document.activeElement.matches("input, textarea") && JSON.stringify(draft) === JSON.stringify(now)) paintDraftIndicators();
@@ -890,7 +909,9 @@ export function mount(ctx, shell) {
       tip: `玩家在聊天中使用「${view.settings.prefix || "@AI"} 问题」提问；关闭后不监听聊天。`,
       onChange: on => ctx.run(async () => {
         try {
-          view = await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/gameai`, { enabled: on });
+          const shown = JSON.stringify(draft);
+          adoptView(await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/gameai`, { enabled: on }));
+          if (JSON.stringify(draft) !== shown) renderPane();
           applyOffOverlay();
         } catch (e) {
           masterSw.setChecked(!on, { silent: true });

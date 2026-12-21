@@ -933,25 +933,33 @@ export async function mount(ctx, shell) {
   }
 
   // ---- 实际启动参数预览浮层（三.10：失败时照实提示，绝不编造参数） ----
+  let previewSeq = 0;
   async function refreshPreviewPop() {
     if (!activePop || activePop.kind !== "preview") return;
     const txtBox = activePop.el.querySelector(".st-pvt");
     const copyBtn = activePop.el.querySelector(".st-pv-copy");
+    const noteEl = activePop.el.querySelector(".st-pvn");
     if (!txtBox) return;
+    const seq = ++previewSeq; // 一边改一边问，只认最后一次
     let args = null;
     let errMsg = "";
+    let note = "";
     try {
       const res = await ctx.api.post(`/api/instances/${encName}/settings/preview`, {
-        xmxMb: cur.xmx,
+        // 同保存（saveAll）：没改最大内存就不带，带了后端会把自己设过的最小内存重算掉，预览就和存上以后的不一样
+        ...(cur.xmx !== base.xmx ? { xmxMb: cur.xmx } : {}),
         extraJvm: curArgs(),
       });
+      note = (res && res.note) || "";
       if (res && Array.isArray(res.launchArgs)) args = ["java", ...res.launchArgs];
       else errMsg = "接口未返回有效的启动参数";
     } catch (e) {
       if (isLeft(e)) return;
       errMsg = (e && e.message) || "请稍后重试";
     }
-    if (!activePop || activePop.kind !== "preview") return;
+    if (seq !== previewSeq || !activePop || activePop.kind !== "preview") return;
+    noteEl.hidden = !note;
+    noteEl.textContent = note;
     if (!args) {
       activePop.el.dataset.cmdline = "";
       txtBox.classList.add("is-err");
@@ -993,6 +1001,7 @@ export async function mount(ctx, shell) {
         copyBtn,
       ),
       wrap,
+      h("div", { class: "st-pvn", hidden: true }),
     );
     mountPop("preview", previewBtnEl, pop, { align: "right" });
     ctx.run(() => refreshPreviewPop());
