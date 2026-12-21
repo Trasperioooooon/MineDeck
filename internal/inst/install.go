@@ -433,13 +433,11 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 		if err := runInstaller(ctx, t, javaPath, dir, installer); err != nil {
 			return nil, err
 		}
-		target, err := locateLaunchTarget(dir, req.Core, ctx, req.MC, req.Build)
+		target, err := finishInstaller(ctx, t, req, dir, installer)
 		if err != nil {
 			return nil, err
 		}
 		inst.LaunchTarget = target
-		t.Logf("启动目标: %s", target)
-		os.Remove(filepath.Join(dir, installer))
 	} else {
 		t.Logf("该核心无需安装步骤，跳过")
 	}
@@ -738,6 +736,25 @@ func copyFileContext(ctx context.Context, src, dst string) error {
 		cerr = werr
 	}
 	return cerr
+}
+
+// finishInstaller 安装器跑完以后：找到启动方式，核对启动要用的文件都在（缺了就让任务失败，说清缺什么），再删掉安装器。
+// 重新安装核心（req.CoreOnly）这里不核对：runReinstall 换进去以前用同一个 verifyStagedLaunch 核对，不核对两遍。
+func finishInstaller(ctx context.Context, t *tasks.Task, req CreateReq, dir, installer string) (string, error) {
+	target, err := locateLaunchTarget(dir, req.Core, ctx, req.MC, req.Build)
+	if err != nil {
+		return "", err
+	}
+	t.Logf("启动目标: %s", target)
+	if !req.CoreOnly {
+		n, err := VerifyInstalledLaunch(dir, target)
+		if err != nil {
+			return "", err
+		}
+		t.Logf("已核对启动要用的 %d 个文件，都在", n)
+	}
+	os.Remove(filepath.Join(dir, installer))
+	return target, nil
 }
 
 // runInstaller 以匹配的 Java 运行 Forge/NeoForge 官方安装器（--installServer）。

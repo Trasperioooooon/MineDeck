@@ -515,11 +515,14 @@ func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPat
 	return "jar:server.jar", "", nil
 }
 
-// installCore Forge / NeoForge：跑安装器，随后探测启动方式，删掉安装器 jar。
+// runInstaller 是变量：测试里换成不跑 Java、直接放文件的。
+var runInstaller = inst.RunInstaller
+
+// installCore Forge / NeoForge：跑安装器，随后探测启动方式、核对启动文件，删掉安装器 jar。
 func installCore(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string, core mcsrc.Core, mc string) (string, string, error) {
 	t.StartStep(3)
 	t.Logf("运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）...")
-	if err := inst.RunInstaller(ctx, t, javaExe, dir, installerJar); err != nil {
+	if err := runInstaller(ctx, t, javaExe, dir, installerJar); err != nil {
 		return "", "", err
 	}
 	target, err := inst.LocateLaunchTarget(dir, core, ctx, mc)
@@ -527,6 +530,12 @@ func installCore(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar 
 		return "", "", err
 	}
 	t.Logf("启动目标: %s", target)
+	// 同新建服务器：核对启动要用的文件都在，没装完整就让导入失败，不等开服才崩
+	n, err := inst.VerifyInstalledLaunch(dir, target)
+	if err != nil {
+		return "", "", err
+	}
+	t.Logf("已核对启动要用的 %d 个文件，都在", n)
 	os.Remove(filepath.Join(dir, installerJar))
 	return target, "", nil
 }
