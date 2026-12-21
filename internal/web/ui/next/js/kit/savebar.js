@@ -78,6 +78,8 @@ export function createSavebar(opts = {}) {
   );
 
   const readDirty = () => Math.max(0, Number(dirty()) || 0);
+  // 离开前拦看的项数。正在存的时候至少算一项：途中把值改回了原样，看着没有改动，其实存上去的是改之前发出去的那个
+  const guardDirty = () => (saving ? Math.max(1, readDirty()) : readDirty());
 
   function update() {
     const n = readDirty();
@@ -175,8 +177,7 @@ export function createSavebar(opts = {}) {
   let offGuard = () => {};
   if (ctx && typeof ctx.guard === "function") {
     offGuard = ctx.guard({
-      // 正在存的时候至少算一项：途中把值改回了原样，看着没有改动，其实存上去的是改之前发出去的那个
-      dirty: () => (saving ? Math.max(1, readDirty()) : readDirty()),
+      dirty: guardDirty,
       save: doSave,
       discard: doDiscard,
     });
@@ -189,6 +190,7 @@ export function createSavebar(opts = {}) {
     saveBtn,
     discardBtn,
     update,
+    dirty: guardDirty, // 自己登记离开前拦的页面（和别的几处合在一起问的）用这个，别再拿 dirty 自己算
     save: doSave,
     discard: doDiscard,
     setNote,

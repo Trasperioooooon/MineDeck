@@ -219,4 +219,47 @@ module.exports = {
     const left = await args();
     t.ok(left.includes("-XX:+UseStringDeduplication") && !left.includes("-XX:+AlwaysPreTouch"), "回到存上的样子：" + left.join(" "));
   },
+
+  "AI 设置：服务商和每日额度都还没存完时改回原样、马上离开，照样拦；选「保存」把改回去的也存上": async t => {
+    await t.state({ ai: { reset: true, preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-chat", key: "sk-x" } });
+    const page = await t.open("#/settings/ai", { host: true });
+    const model = page.locator('input[data-in="model"]'), quota = page.locator('input[data-in="q"][data-q="assistant"]');
+    await model.waitFor();
+    const was = await model.inputValue();
+    const bodies = await holdPut(page, "**/api/ai/provider", async () => { await model.fill("deepseek-reasoner"); await page.click(".k-sbar-save"); }, async () => {
+      await model.fill(was);
+      await page.click('#dock [data-dock="home"]');
+      await page.click('.k-dlg [data-key="save"]');
+      await page.waitForTimeout(100);
+    });
+    await t.until(() => page.evaluate(() => location.hash === "#/"), "存完离开");
+    t.eq(bodies.map(b => b.model), ["deepseek-reasoner", was], "先存了改的，又存了改回去的");
+
+    // 每日额度：一项一项排着存，后改的不会被先发的那次盖掉
+    await page.click('#dock [data-dock="settings"]');
+    await page.evaluate(() => { location.hash = "#/settings/ai"; });
+    await quota.waitFor();
+    const q = await holdPut(page, "**/api/ai/quota", async () => { await quota.fill("5"); await quota.press("Enter"); }, async () => {
+      await quota.fill("8");
+      await quota.press("Enter");
+      await page.waitForTimeout(150);
+    });
+    await t.until(() => q.length === 2, "两次都存");
+    await t.until(async () => (await quota.inputValue()) === "8" && !(await quota.evaluate(el => !!el.closest(".is-dirty"))), "停在后改的那个、已保存");
+    t.eq(q.map(b => b.assistant), [50000, 80000], "按先后各存一次");
+  },
+
+  "Webhook：保存途中改回原样再离开，照样拦；选「保存」存上改回去的": async t => {
+    const page = await t.open("#/settings/about", { host: true });
+    const box = page.locator('input[placeholder^="https://example.com/hook"]');
+    await box.waitFor();
+    const bodies = await holdPut(page, "**/api/config", async () => { await box.fill("https://a.example.com/hook"); await box.press("Enter"); }, async () => {
+      await box.fill("");
+      await page.click('#dock [data-dock="home"]');
+      await page.click('.k-dlg [data-key="save"]');
+      await page.waitForTimeout(100);
+    });
+    await t.until(() => page.evaluate(() => location.hash === "#/"), "存完离开");
+    t.eq(bodies.filter(b => "webhookUrl" in b).map(b => b.webhookUrl), ["https://a.example.com/hook", ""], "先存了填的，又存了清空的");
+  },
 };

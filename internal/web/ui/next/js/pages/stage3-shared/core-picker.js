@@ -777,12 +777,16 @@ export function createCompactCoreEditor(opts = {}) {
     const wrapEl = h("div", { class: "s3-lwrap" }, listEl);
     menuEl = h("div", { class: "s3-vdm", role: "listbox" }, wrapEl);
     host.appendChild(menuEl);
-    const r = vcbBox.getBoundingClientRect();
-    menuEl.style.left = `${Math.round(r.left)}px`;
-    menuEl.style.width = `${Math.round(r.width)}px`;
+    const alignX = () => {
+      const r = vcbBox.getBoundingClientRect();
+      menuEl.style.left = `${Math.round(r.left)}px`;
+      menuEl.style.width = `${Math.round(r.width)}px`;
+      return r;
+    };
+    const r = alignX();
     const spaceBelow = window.innerHeight - r.bottom - 16;
     if (env.isNarrow) {
-      const place = () => { placeBox(menuEl, vcbBox, listEl, 6); if (menuScroll) menuScroll.paint(); };
+      const place = () => { alignX(); placeBox(menuEl, vcbBox, listEl, 6); if (menuScroll) menuScroll.paint(); };
       place();
       offPlace = keepPlaced(place);
     } else if (spaceBelow < 220 && r.top > 240) {

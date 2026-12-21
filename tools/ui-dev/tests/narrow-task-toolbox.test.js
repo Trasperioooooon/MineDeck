@@ -5,7 +5,7 @@
 // （照 welcome.test.js 摆，local: true 开——局域网设备不会进引导页）。
 "use strict";
 const zlib = require("node:zlib");
-const { PHONES, openNarrow, audit, checkPage } = require("./narrow");
+const { PHONES, LANDSCAPE, openNarrow, audit, checkPage } = require("./narrow");
 
 // 生成 64×64 有效 RGBA PNG（纯 Node，零外部依赖，同 toolbox.test.js）
 const CRC_TABLE = (() => {
@@ -380,10 +380,40 @@ module.exports = {
     await page.tap('[data-wl="next"]');
     await page.waitForSelector(".wl-mvc");
     await checkPage(t, page, "引导页·搬家建议卡");
+    // 一栏往下读得通：现在在哪、为什么不好，箭头，移到哪
+    const order = await page.$eval(".wl-mvc", box => [...box.children].filter(el => el.getClientRects().length)
+      .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+      .map(el => el.classList.contains("wl-arr") ? "↓" : el.textContent.replace(/\s+/g, "").slice(0, 32)));
+    t.eq([order[0], order[1].includes("Downloads"), order[3], order[4], order[5].includes("Downloads")], ["当前位置", true, "↓", "移动到", false], "从上到下：" + order.join(" | "));
+    t.ok(order[2].includes("下载"), "提醒跟在当前位置下面：" + order[2]);
     // 「留在这里」走得通：写配置进首页
     await page.waitForSelector('[data-wl="stay"]:not(.is-off)');
     await page.tap('[data-wl="stay"]');
     await page.waitForSelector("#dock:not([hidden])", { timeout: 8000 });
     t.eq(await page.evaluate(() => location.hash), "#/", "点「留在这里」进了首页");
+  },
+
+  "窄屏·工具箱·皮肤包：手机横过来，「从服务器读取」和选槽位的浮层都在屏幕里、能滚到最后一项": async t => {
+    const page = await openNarrow(t, "#/toolbox/skin", { viewport: LANDSCAPE });
+    await page.waitForSelector(".tb-skp");
+    await page.locator(".tb-set .k-seg-opt", { hasText: "按顺序" }).tap();
+    await page.waitForSelector(".tb-slotw button");
+    for (const anchor of [".tb-slotw button", 'button:has-text("从服务器读取")']) {
+      for (const block of ["center", "start", "end"]) {
+        await page.locator(anchor).first().evaluate((el, b) => el.scrollIntoView({ block: b }), block);
+        await page.waitForTimeout(120);
+        await page.locator(anchor).first().evaluate(el => el.click());
+        await page.waitForSelector(".tb-pop");
+        await page.waitForTimeout(250);
+        const r = await page.$eval(".tb-pop", el => { const b = el.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom), innerHeight]; });
+        t.ok(r[0] >= 0 && r[1] <= r[2], `${anchor} 滚到 ${block}：整块在屏幕里 ${r}`);
+        const last = page.locator(".tb-pop button").last();
+        await last.scrollIntoViewIfNeeded();
+        const b = await last.boundingBox();
+        t.ok(b.y >= r[0] - 1 && b.y + b.height <= r[1] + 1, `${anchor} 滚得到最后一项：${JSON.stringify(b)}`);
+        await page.keyboard.press("Escape");
+        await page.waitForSelector(".tb-pop", { state: "detached" });
+      }
+    }
   },
 };

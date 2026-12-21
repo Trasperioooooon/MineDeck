@@ -569,7 +569,13 @@ html[data-narrow] .wl-agree.is-bad .wl-msg { flex: 1 1 100%; margin-left: 0; whi
 
 /* 搬家建议卡：当前位置、箭头、移动到上下排，箭头转向下；三步那一条放不下就折行 */
 html[data-narrow] .wl-mvc { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
-html[data-narrow] .wl-arr { transform: rotate(90deg); }
+/* DOM 是照桌面一行三格写的（两个标签、两个框、两句说明），改成一栏时按「现在在哪」「移到哪」重新归拢，占位的空格不画 */
+html[data-narrow] .wl-mvc > i,
+html[data-narrow] .wl-mvc > .wl-nt:empty { display: none; }
+html[data-narrow] .wl-mvc > :nth-child(3n + 1) { order: 1; }
+html[data-narrow] .wl-mvc > .wl-arr { order: 2; }
+html[data-narrow] .wl-mvc > :nth-child(3n) { order: 3; }
+html[data-narrow] .wl-arr .ico { transform: rotate(90deg); } /* 只转图标：盒子是整行宽的，连它一起转会变成一条看不见的竖条压在上下两个框上 */
 html[data-narrow] .wl-steps { height: auto; min-height: var(--h-bar); flex-wrap: wrap; row-gap: var(--sp-6); padding: var(--sp-6) var(--sp-14); }
 
 /* 底下操作键：不吸底，排在页面最后；沉下去的键（is-off）不占地方，剩下的键放不下一行就折行、各自撑满 */

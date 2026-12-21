@@ -8,6 +8,7 @@ import { env } from "../../core/env.js";
 import * as router from "../../core/router.js";
 import { createCopyButton } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
+import { placeBox } from "../../kit/place.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { toast, toastErr } from "../../kit/toast.js";
@@ -178,6 +179,8 @@ export function mountSkin(ctx) {
     const left = Math.round(Math.min(Math.max(12, rawLeft), Math.max(12, vw - pw - 12)));
     pop.style.top = `${top}px`;
     pop.style.left = `${left}px`;
+    // 窄屏（横过来的手机最明显）上下都可能放不下：压矮、在自己里面滚，不伸出屏幕
+    if (env.isNarrow) placeBox(pop, anchor, pop.querySelector(".tb-pop-list") || pop, 6);
 
     const onDown = e => {
       if (pop.contains(e.target) || anchor.contains(e.target)) return;

@@ -24,9 +24,13 @@ export function placeBox(pop, anchor, list, gap = 4) {
   pop.style.top = Math.round(Math.max(top + PAD, Math.min(at, bottom - PAD - tall))) + "px";
 }
 
-/** 看得见的那一块变了（键盘弹出收起、转屏）就再摆一次。返回停下的函数。 */
+/** 看得见的那一块变了（键盘弹出收起、转屏；iOS 弹键盘时还会把看得见的那块往下挪）就再摆一次。返回停下的函数。 */
 export function keepPlaced(place) {
   const vv = window.visualViewport || window;
   vv.addEventListener("resize", place);
-  return () => vv.removeEventListener("resize", place);
+  if (vv !== window) vv.addEventListener("scroll", place);
+  return () => {
+    vv.removeEventListener("resize", place);
+    vv.removeEventListener("scroll", place);
+  };
 }

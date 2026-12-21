@@ -680,7 +680,7 @@ export function mount(ctx) {
 
   let hookRun = null; // 正在存的那一次
   async function saveHook() {
-    if (hookRun) await hookRun; // 离开时上一次还没存完：等它，途中又改了的接着存
+    while (hookRun) await hookRun; // 上一次还没存完：等它，途中又改了的接着存
     if (!hookDirty()) return true;
     hookRun = putHook();
     try { return await hookRun; } finally { hookRun = null; }
@@ -739,7 +739,7 @@ export function mount(ctx) {
   });
 
   ctx.guard({
-    dirty: () => (hookDirty() ? 1 : 0),
+    dirty: () => (hookRun || hookDirty() ? 1 : 0), // 正在存的也算：途中改回原样的，存上去的是改之前那个
     save: saveHook,
     discard: discardHook,
   });

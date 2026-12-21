@@ -258,6 +258,18 @@ module.exports = {
     await page.waitForSelector(".imp-cov");
     await page.tap("#imp-adopt-edit-core");
     await page.waitForSelector(".s3-vcb-btn");
+    // 开着列表转屏：跟着输入框换宽，不留着横屏那么宽
+    await page.$eval(".s3-vcb-btn", el => { el.scrollIntoView({ block: "center" }); el.click(); });
+    await page.waitForSelector(".s3-vdm");
+    await page.setViewportSize(PHONES[0]);
+    await page.waitForTimeout(200);
+    if (await page.$(".s3-vdm")) {
+      const w = await page.evaluate(() => [".s3-vdm", ".s3-vcb"].map(s => { const b = document.querySelector(s).getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right)]; }));
+      t.eq(w[0], w[1], "转成竖屏以后和输入框一样宽");
+      await page.$eval(".s3-vcb-btn", el => el.click());
+    }
+    await page.setViewportSize(LANDSCAPE);
+    await page.waitForTimeout(200);
     for (const block of ["center", "end", "start"]) {
       await page.$eval(".s3-vcb-btn", (el, b) => el.scrollIntoView({ block: b }), block);
       await page.waitForTimeout(100);
@@ -287,12 +299,10 @@ module.exports = {
       await page.waitForTimeout(200);
       t.eq(await audit(page, { root: ".imp-dz" }), [], "上传中排得下 " + hash);
       const x = page.locator('.imp-upr [aria-label="取消上传"]');
-      if (await x.count()) {
-        const b = await x.boundingBox();
-        t.ok(b.x >= 0 && b.x + b.width <= 375, "取消键在屏幕里：" + JSON.stringify(b));
-        await x.tap();
-        await page.waitForSelector(".imp-upr", { state: "detached" });
-      }
+      const b = await x.boundingBox();
+      t.ok(b.x >= 0 && b.x + b.width <= 375, "取消键在屏幕里：" + JSON.stringify(b));
+      await x.tap();
+      await page.waitForSelector(".imp-upr", { state: "detached" });
       release();
     }
   },

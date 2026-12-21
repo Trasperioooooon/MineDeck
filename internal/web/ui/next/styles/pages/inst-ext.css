@@ -1251,7 +1251,8 @@ html[data-narrow] .ex-mr.is-sm { min-height: var(--h-field); }
 /* 检查清单的行：标签不再写死宽度，值放不下就换行，操作键换到第二行靠右 */
 html[data-narrow] .ex-ck2 { height: auto; min-height: var(--h-btn); flex-wrap: wrap; row-gap: var(--sp-2); }
 html[data-narrow] .ex-ckl { width: auto; }
-html[data-narrow] .ex-ckv { flex: 1 1 auto; }
+html[data-narrow] .ex-ckv { flex: 1 1 auto; flex-wrap: wrap; white-space: normal; }
+html[data-narrow] .ex-host { overflow-wrap: anywhere; white-space: normal; }
 html[data-narrow] .ex-cka { margin-left: auto; }
 
 /* 开始/停止广播那一行：原因在上、键在下铺满，原因长了折行 */

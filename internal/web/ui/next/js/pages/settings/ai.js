@@ -242,7 +242,8 @@ export function mount(ctx) {
 
   const PV_FIELDS = ["preset", "model", "baseUrl", "key", "protocol", "auth", "echo", "effort"];
   const dirtyProviderCount = () => PV_FIELDS.filter(modOf).length;
-  const dirtyQuotaIds = () => FEATS.map(f => f.id).filter(id => st.quotaDraft[id] !== undefined && st.quotaDraft[id] !== st.quota[id]);
+  const quotaRuns = new Map(); // 正在存的那几项：id → 那一次的结果。同一项排着队存，正在存的也算没保存
+  const dirtyQuotaIds = () => FEATS.map(f => f.id).filter(id => quotaRuns.has(id) || (st.quotaDraft[id] !== undefined && st.quotaDraft[id] !== st.quota[id]));
 
   // =========================================================================
   // 左栏：AI 服务商表单 + 测试连接 + 保存条
@@ -564,6 +565,13 @@ export function mount(ctx) {
   }
 
   async function saveQuota(id) {
+    while (quotaRuns.has(id)) await quotaRuns.get(id);
+    const run = putQuota(id);
+    quotaRuns.set(id, run);
+    try { return await run; } finally { quotaRuns.delete(id); }
+  }
+
+  async function putQuota(id) {
     if (!st.canManage) return false;
     const ref = quotaRefs.get(id);
     if (!ref) return true;
@@ -1218,7 +1226,7 @@ export function mount(ctx) {
       const ok = await saveQuota(id);
       if (!ok) return false;
     }
-    if (dirtyProviderCount() > 0) return savebar.save();
+    if (savebar.dirty() > 0) return savebar.save();
     return true;
   }
 
@@ -1230,7 +1238,7 @@ export function mount(ctx) {
   }
 
   ctx.guard({
-    dirty: () => dirtyProviderCount() + dirtyQuotaIds().length,
+    dirty: () => savebar.dirty() + dirtyQuotaIds().length,
     save: saveAll,
     discard: discardAll,
   });

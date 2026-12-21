@@ -858,9 +858,12 @@ export function mount(ctx, shell) {
     try {
       view = await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/gameai`, payload);
       base = makeDraftFromSettings(view.settings);
-      draft = keepEdits(draft, sent, base);
+      const now = draft;
+      draft = keepEdits(now, sent, base);
       if (!dirtyKeys().length) extraPlayers = []; // 途中又加了玩家的，那几行还得画出来
-      renderPane();
+      // 正在这一块的框里打字、存回来的又和页面上一样：不重画，免得把光标和还没添加的那几个字弄没
+      if (paneEl.contains(document.activeElement) && document.activeElement.matches("input, textarea") && JSON.stringify(draft) === JSON.stringify(now)) paintDraftIndicators();
+      else renderPane();
       toast("已保存游戏内 AI 设置");
       return true;
     } catch (e) {
