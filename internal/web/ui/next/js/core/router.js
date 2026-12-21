@@ -211,9 +211,15 @@ async function ask(life) {
     if (choice === "discard") {
       try { await (g.discard && g.discard()); } catch (e) { reportError(e); }
     } else {
-      let ok;
-      try { ok = await (g.save && g.save()); } catch (e) { reportError(e); ok = false; }
-      if (ok === false) return false;
+      // 选「保存」时这一块可能正在存：点了保存、请求还没回来又改了一处，马上离开。等到的是上一次的结果，
+      // 后改的那处还没存，接着再存；存了几遍还有剩的就留在这页，不带着没存的走
+      for (let n = 0; ; n++) {
+        let ok;
+        try { ok = await (g.save && g.save()); } catch (e) { reportError(e); ok = false; }
+        if (ok === false) return false;
+        if (l.dead || !l.guards.has(g) || dirtyNow(g) <= 0) break;
+        if (n >= 2) return false;
+      }
     }
   }
   return true;

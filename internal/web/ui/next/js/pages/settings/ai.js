@@ -11,7 +11,8 @@ import { copyText } from "../../kit/copy.js";
 import { formDialog } from "../../kit/form-dialog.js";
 import { setHold, setIdle } from "../../kit/hold.js";
 import { closeMenu, createSelect, openMenu } from "../../kit/menu.js";
-import { createSavebar } from "../../kit/savebar.js";
+import { keepPlaced, placeBox } from "../../kit/place.js";
+import { createSavebar, keepEdits } from "../../kit/savebar.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
@@ -241,7 +242,8 @@ export function mount(ctx) {
 
   const PV_FIELDS = ["preset", "model", "baseUrl", "key", "protocol", "auth", "echo", "effort"];
   const dirtyProviderCount = () => PV_FIELDS.filter(modOf).length;
-  const dirtyQuotaIds = () => FEATS.map(f => f.id).filter(id => st.quotaDraft[id] !== undefined && st.quotaDraft[id] !== st.quota[id]);
+  const quotaRuns = new Map(); // 正在存的那几项：id → 那一次的结果。同一项排着队存，正在存的也算没保存
+  const dirtyQuotaIds = () => FEATS.map(f => f.id).filter(id => quotaRuns.has(id) || (st.quotaDraft[id] !== undefined && st.quotaDraft[id] !== st.quota[id]));
 
   // =========================================================================
   // 左栏：AI 服务商表单 + 测试连接 + 保存条
@@ -563,6 +565,13 @@ export function mount(ctx) {
   }
 
   async function saveQuota(id) {
+    while (quotaRuns.has(id)) await quotaRuns.get(id);
+    const run = putQuota(id);
+    quotaRuns.set(id, run);
+    try { return await run; } finally { quotaRuns.delete(id); }
+  }
+
+  async function putQuota(id) {
     if (!st.canManage) return false;
     const ref = quotaRefs.get(id);
     if (!ref) return true;
@@ -581,9 +590,10 @@ export function mount(ctx) {
     try {
       const data = await ctx.api.put("/api/ai/quota", { [id]: tokens });
       if (!alive) return true;
-      delete st.quotaDraft[id];
+      const same = ref.inp.value.trim() === raw; // 途中又改了数的留着，仍算没保存、不打勾
+      if (same) delete st.quotaDraft[id];
       ingestSettings(data);
-      tickQuota(id);
+      if (same) tickQuota(id);
       return true;
     } catch (e) {
       if (!isLeft(e)) toastErr("保存每日额度失败", e);
@@ -1176,11 +1186,17 @@ export function mount(ctx) {
     }
     if (typedKey) body.key = typedKey;
 
+    const sent = { ...st.cur };
     try {
       const data = await ctx.api.put("/api/ai/provider", body);
       if (!alive) return true;
       st.testResult = null;
+      const now = { ...st.cur };
       ingestSettings(data, { resetDraft: true });
+      st.cur = keepEdits(now, sent, st.cur); // 途中又改的几项（含新填的 Key）留着，仍算没保存
+      keyIn.value = st.cur.key;
+      paintForm();
+      paintBar();
       await appInfo.refresh().catch(() => {});
       return true;
     } catch (e) {
@@ -1210,7 +1226,7 @@ export function mount(ctx) {
       const ok = await saveQuota(id);
       if (!ok) return false;
     }
-    if (dirtyProviderCount() > 0) return savebar.save();
+    if (savebar.dirty() > 0) return savebar.save();
     return true;
   }
 
@@ -1222,7 +1238,7 @@ export function mount(ctx) {
   }
 
   ctx.guard({
-    dirty: () => dirtyProviderCount() + dirtyQuotaIds().length,
+    dirty: () => savebar.dirty() + dirtyQuotaIds().length,
     save: saveAll,
     discard: discardAll,
   });
@@ -1247,6 +1263,7 @@ export function mount(ctx) {
     const hgt = el.offsetHeight;
     const up = box.bottom + 4 + hgt > viewH() - 8 && box.top - 4 - hgt >= 8;
     el.style.left = Math.round(Math.max(8, Math.min(box.left, viewW() - w - 8))) + "px";
+    if (env.isNarrow) { placeBox(el, anchorBox, el.querySelector(".sai-ml")); return; }
     el.style.top = Math.round(up ? box.top - hgt - 4 : box.bottom + 4) + "px";
   }
 
@@ -1350,13 +1367,15 @@ export function mount(ctx) {
     const onKey = e => { if (e.key === "Escape") closeModelsPop(); };
     document.addEventListener("pointerdown", onDocDown, true);
     document.addEventListener("keydown", onKey, true);
+    const offPlace = env.isNarrow ? keepPlaced(() => placeModelsPop(popEl, modelBox)) : () => {};
     const cleanup = () => {
+      offPlace();
       document.removeEventListener("pointerdown", onDocDown, true);
       document.removeEventListener("keydown", onKey, true);
     };
     modelPop = { el: popEl, anchor: modelsBtn, cleanup };
     placeModelsPop(popEl, modelBox);
-    qIn.focus();
+    if (!env.isNarrow) qIn.focus(); // 手机上一聚焦就弹键盘、挡掉半屏，让人先看清单，要搜再点
     ctx.run(() => fetchModels(false));
   }
 

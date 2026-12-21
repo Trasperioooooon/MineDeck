@@ -467,11 +467,11 @@ export function mount(ctx) {
   function ensureShell() {
     if (shellNodes) return shellNodes;
     const head = h("section", { class: "in-head" });
-    const snav = h("aside", { class: "in-snav", "aria-label": "服务器功能导航" });
+    const snav = h("aside", { class: "in-snav k-side", "aria-label": "服务器功能导航" });
     const cp = h("div", { class: "in-cp" });
     const body = h("div", { class: "in-body" }, snav, cp);
     page.replaceChildren(head, body);
-    navSlider = createSlider(snav, { itemSelector: ".in-tab.is-on", axis: "y" });
+    navSlider = createSlider(snav, { itemSelector: ".in-tab.is-on", axis: "y", narrowAxis: "x", narrowFollow: ".in-sub.is-on" });
     shellNodes = { head, snav, cp };
     return shellNodes;
   }

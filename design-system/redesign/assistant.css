@@ -1,6 +1,6 @@
 /* 草图 · AI 助手（assistant.html，11-27 夜里第一稿，子代理照临时规范画的，等作者逐处看）。说明、草图参数、和程序的对照都写在 assistant.html 开头和 assistant.js 开头。
    这里的选择器都带 as- 前缀（标题栏 .tb、切换条 .sk、胶囊 .cap 照 settings.html 抄在页面自己的 <style> 里，和别的页一样）。
-   程序 Markdown 渲染器（internal/web/ui/md.js）吐出来的 .md-* 类名不能改，样式挂在 .as-md 下面。
+   程序 Markdown 渲染器（internal/web/ui/next/js/lib/md.js）吐出来的 .md-* 类名不能改，样式挂在 .as-md 下面。
 
    尺寸（1280 × 800 量过）：
      抽屉形态：浮在页面右边的一块大面板，右 16、上 56（标题栏 40 + 16，同各页面板的上沿）、下 86（同各页面板的下沿，胶囊压不到），默认 440 宽（拖左边 320–720，同程序）。

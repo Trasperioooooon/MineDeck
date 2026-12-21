@@ -51,7 +51,7 @@ type AdoptReq struct {
 	//（原来的端口和 MineDeck 里别的服务器撞了，界面默认换了一个）。代理端不看：它的端口在自己的配置文件里
 	Port         int    `json:"port"`
 	LanBroadcast *bool  `json:"lanBroadcast,omitempty"`
-	Place        string `json:"place,omitempty"` // "" | "inplace"（原地接管，兼容旧界面）| "copy"（复制到 MineDeck 目录接管，B3-15）
+	Place        string `json:"place,omitempty"` // "" | "inplace"（原地接管，同不传）| "copy"（复制到 MineDeck 目录接管，B3-15）
 	Root         string `json:"root,omitempty"`  // place == "copy" 时的目标存放根目录（空=全局默认）
 	Icon         string `json:"icon,omitempty"`  // 可选 64×64 PNG 图标（覆盖 server-icon.png，B3-02）
 	Trusted      *bool  `json:"-"`               // nil 或 *Trusted==true 表示本机受信调用；false 表示非本机（如远程管理）不可信目录接管

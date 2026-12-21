@@ -4,6 +4,7 @@
 
 import { isLeft } from "../../core/api.js";
 import { esc, h, viewH, viewW, zoomK } from "../../core/dom.js";
+import { env } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
 import { confirm } from "../../kit/confirm.js";
@@ -481,7 +482,7 @@ export function mount(ctx, shell) {
   }
 
   function syncSpy() {
-    if (!listEl || spyLock) return;
+    if (!listEl || spyLock || env.isNarrow) return; // 窄屏里列表不限高、跟着整页滚，listEl 自己不滚，这里不跟
     const gs = [...listEl.querySelectorAll(".st-g:not([hidden])")];
     if (!gs.length) return;
     let act = gs[0];
@@ -500,6 +501,11 @@ export function mount(ctx, shell) {
     const g = listEl.querySelector(`.st-g[data-g="${idx}"]`);
     if (!g || g.hidden) return;
     setActiveChip(idx, true);
+    if (env.isNarrow) {
+      // 窄屏里列表不限高、整页自己滚：让分组标题滚到吸顶标签条下面（让出的高见样式表 scroll-margin-top）
+      g.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" });
+      return;
+    }
     const firstVis = listEl.querySelector(".st-g:not([hidden])");
     const top = firstVis && Number(firstVis.dataset.g) === idx ? 0 : g.offsetTop;
     if (Math.abs(listEl.scrollTop - top) < 2) return;
@@ -518,8 +524,13 @@ export function mount(ctx, shell) {
       applySearch();
     }
     const el = rec.wrapEl;
-    const top = Math.max(0, el.offsetTop - listEl.clientHeight / 2 + el.offsetHeight / 2);
-    listEl.scrollTop = top;
+    if (env.isNarrow) {
+      // 窄屏里整页滚：让这一项滚到屏幕中间
+      el.scrollIntoView({ block: "center", behavior: reduced() ? "auto" : "smooth" });
+    } else {
+      const top = Math.max(0, el.offsetTop - listEl.clientHeight / 2 + el.offsetHeight / 2);
+      listEl.scrollTop = top;
+    }
     syncSpy();
     el.classList.remove("is-flash");
     void el.offsetWidth;
@@ -540,7 +551,10 @@ export function mount(ctx, shell) {
     }
     if (rec && rec.wrapEl && listEl) {
       const f = rec.wrapEl;
-      if (f.offsetTop < listEl.scrollTop || f.offsetTop + f.offsetHeight > listEl.scrollTop + listEl.clientHeight) {
+      if (env.isNarrow) {
+        // 窄屏里整页滚：让填错的那一项滚到屏幕中间
+        f.scrollIntoView({ block: "center", behavior: reduced() ? "auto" : "smooth" });
+      } else if (f.offsetTop < listEl.scrollTop || f.offsetTop + f.offsetHeight > listEl.scrollTop + listEl.clientHeight) {
         listEl.scrollTo({ top: Math.max(0, f.offsetTop - listEl.clientHeight / 2), behavior: reduced() ? "auto" : "smooth" });
       }
       const iw = f.querySelector(".st-iw");
@@ -557,11 +571,11 @@ export function mount(ctx, shell) {
     const pairs = dirty.map(k => ({ key: k, value: cur[k] }));
     try {
       await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/properties`, { pairs });
-      for (const k of dirty) {
-        base[k] = cur[k];
+      for (const { key: k, value } of pairs) {
+        base[k] = value; // 存上的是发出去的那个值；途中这一项又改了的，仍算没保存
         missing.delete(k);
         const rec = controls.get(k);
-        if (rec && rec.wrapEl) rec.wrapEl.classList.remove("is-mod");
+        if (rec && rec.wrapEl) rec.wrapEl.classList.toggle("is-mod", cur[k] !== base[k]);
       }
       noFile = false;
       if (isLive()) pendingRestart = true;

@@ -5,7 +5,7 @@ const { start } = require("../server");
 
 const VIEWPORT = { width: 1280, height: 800 }; // 基准窗口（MASTER 第 4.1 节），也是最小窗口
 
-// 宿主注入的窗口函数（测试里模拟，同 tests.js）：调过哪个按顺序记在 window.__host；window.__max 是窗口现在是不是最大化。
+// 宿主注入的窗口函数（测试里模拟）：调过哪个按顺序记在 window.__host；window.__max 是窗口现在是不是最大化。
 // 另外数一下 requestAnimationFrame 套了几层：hostReady 被调时记下当时在第几层回调里（window.__readyDepth）
 function hostStub(dbl) {
   window.__host = [];
@@ -52,7 +52,7 @@ class Case {
     this.ctx = null;
     this.page = null;
     this.errors = []; // 页面报错（没接住的异常和 Promise）和控制台的 error
-    this.allowErrors = false; // 用例本来就要看报错时设 true，跑完不再统一查
+    this.allowErrors = false; // 用例故意摆出 400、500 这类响应时设 true：控制台里的那几条不算；脚本自己抛出来的错照样查
   }
 
   /** 起这条用例自己的仿真后端（open、state 会自动起）。 */
@@ -69,12 +69,13 @@ class Case {
    *   defender  要加进排除项的几处（数组）：再注入排除项那两个宿主函数（见 defenderStub），要和 host 一起给才算窗口版
    *   boot    可选，注入 window.__MD_BOOT（窗口版冷启动编号）
    *   reducedMotion  可选，"reduce" | "no-preference"（模拟系统「减少动态」）
+   *   mobile  true 时照手机开：触屏、没有鼠标悬停、认 viewport 那行（窄屏用例用，见 narrow.js）
    *   path    默认 "/next/"；query 是查询串（"?theme=light"）
    *   setup   async (浏览器上下文) => {}：开页以前再做的事（比如用 route 托管夹具页）
    * 每次开都换一个全新的浏览器上下文。令牌和外观只在开之前写一次（页面里改了、清了再刷新，不会被刷回去）。
    */
   async open(hash = "#/", o = {}) {
-    const { theme = "dark", token = "mock", host = false, dbl = 500, defender = null, boot = "", reducedMotion = undefined, path = "/next/", query = "", setup = null, viewport = VIEWPORT } = o;
+    const { theme = "dark", token = "mock", host = false, dbl = 500, defender = null, boot = "", reducedMotion = undefined, path = "/next/", query = "", setup = null, viewport = VIEWPORT, mobile = false } = o;
     await this.startMock();
     if (this.ctx) await this.ctx.close();
     const origin = new URL(this.mock.url).origin;
@@ -85,6 +86,7 @@ class Case {
       viewport,
       locale: "zh-CN",
       ...(reducedMotion ? { reducedMotion } : {}),
+      ...(mobile ? { isMobile: true, hasTouch: true } : {}),
       storageState: { cookies: [], origins: [{ origin, localStorage }] },
     });
     if (host) await this.ctx.addInitScript(hostStub, dbl);
@@ -127,7 +129,8 @@ class Case {
     if (!util.isDeepStrictEqual(got, want)) throw new Error(`${msg}：是 ${util.inspect(got, { depth: 5 })}，应为 ${util.inspect(want, { depth: 5 })}`);
   }
   noErrors() {
-    if (!this.allowErrors && this.errors.length) throw new Error("页面报错：\n" + this.errors.join("\n"));
+    const errs = this.allowErrors ? this.errors.filter(e => !e.startsWith("控制台：")) : this.errors;
+    if (errs.length) throw new Error("页面报错：\n" + errs.join("\n"));
   }
 
   async close() {

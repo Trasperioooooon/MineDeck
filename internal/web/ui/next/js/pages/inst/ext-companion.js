@@ -10,7 +10,7 @@ import { openModal } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
 import { closeMenu, createSelect } from "../../kit/menu.js";
-import { createSavebar } from "../../kit/savebar.js";
+import { createSavebar, keepEdits } from "../../kit/savebar.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
@@ -919,12 +919,16 @@ export function mount(ctx, shell) {
       attackDeny: [...draft.attackDeny],
       zones: draft.zones.map(z => ({ name: z.name, dim: z.dim, min: z.min, max: z.max })),
     };
+    const sent = structuredClone(draft);
     try {
       view = await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/companion/settings`, payload);
-      draft = makeDraftFromView(view);
-      base = JSON.parse(JSON.stringify(draft));
+      base = makeDraftFromView(view);
+      const now = draft;
+      draft = keepEdits(now, sent, base);
       paintTopStatus();
-      renderPane();
+      // 正在这一块的框里打字、存回来的又和页面上一样：不重画，免得把光标和还没添加的那几个字弄没
+      if (paneEl.contains(document.activeElement) && document.activeElement.matches("input, textarea") && JSON.stringify(draft) === JSON.stringify(now)) paintDraftIndicators();
+      else renderPane();
       toast("已保存 AI 伙伴设置");
       return true;
     } catch (e) {

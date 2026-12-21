@@ -198,7 +198,7 @@ func (e *LoadError) Error() string {
 
 func (e *LoadError) Unwrap() error { return e.Err }
 
-// Hint 界面报错正文接的那句话（60 字以内，不带路径和英文句子，见 app.js 的 errSummary）。两种情况下一步不一样，分开说。
+// Hint 界面报错正文接的那句话（60 字以内，不带路径和英文句子，见 next/js/kit/toast.js 的 errSummary）。两种情况下一步不一样，分开说。
 func (e *LoadError) Hint() string {
 	if e.Corrupt {
 		return "清单的存档 cart.json 内容坏了。用记事本修好它，或者改名挪走后从空清单开始"

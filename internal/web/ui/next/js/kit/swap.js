@@ -159,7 +159,10 @@ export async function swapBatch(container, render, { dir = 0, axis = "x", shift 
   const visible = [...container.children].filter(el => {
     const h = el.offsetHeight;
     if (!h) return true;
-    return el.offsetTop < bot && el.offsetTop + h > top;
+    if (!(el.offsetTop < bot && el.offsetTop + h > top)) return false;
+    // 窄屏里列表不限高、跟着整页滚，它自己的高盖住了所有行，还得看是不是真在屏幕上
+    const r = el.getBoundingClientRect();
+    return r.bottom > 0 && r.top < innerHeight;
   });
 
   const inTf = dir ? shiftTf(axis, shift * dir) : `translateY(${shift}px)`;

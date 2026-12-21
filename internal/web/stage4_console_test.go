@@ -77,7 +77,7 @@ func TestStage4ConsoleExpandAndText(t *testing.T) {
 		t.Fatalf("展开后应含两处 a.B.second: %q", body)
 	}
 
-	// 2. SSE ?expand=1 以 \x01 标记展开行；不带 ?expand=1 保持原样兼容旧界面
+	// 2. SSE ?expand=1 以 \x01 标记展开行；不带 ?expand=1 保持原样
 	for _, expand := range []bool{false, true} {
 		ctx, cancel := context.WithCancel(context.Background())
 		sseURL := "/api/instances/" + url.PathEscape("生存服") + "/console"

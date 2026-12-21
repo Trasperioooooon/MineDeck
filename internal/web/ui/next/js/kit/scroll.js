@@ -5,7 +5,8 @@
 //   3. attachStrip：小的横排框（两头 28px 淡出 + 滚轮横滚 + 可选两头 44px 鼠标悬边自动滑）
 // 拖拽差值与悬边坐标全部除以 zoomK() 换算为设计像素。
 
-import { h, zoomK } from "../core/dom.js";
+import { h, viewH, zoomK } from "../core/dom.js";
+import { env } from "../core/env.js";
 import { reduced } from "../core/motion.js";
 import { icon } from "../lib/icons.js";
 
@@ -13,7 +14,8 @@ import { icon } from "../lib/icons.js";
  * 竖向细滚动条（兼容普通列表容器、代码块与 <textarea>）。
  * target：滚动元素（或 { wrap, list }）。若传入单个元素且未套 .k-scroll，会自动包一层 .k-scroll 并在右侧盖细条。
  * opts：
- *   onMore     离底不超过 threshold 时调用（支持返回 Promise，进行中防重入）
+ *   onMore     离底不超过 threshold 时调用（支持返回 Promise，进行中防重入）。窄屏里列表不限高、跟着整页滚的，
+ *              改看列表的底边离屏幕底边多远（外面那一页滚动时也算），页面不用管是谁在滚
  *   threshold  触发 onMore 的离底距离，默认 160（MASTER 第 6 节）
  *   fade       是否启用两头 28px 淡出，默认 true
  */
@@ -55,6 +57,9 @@ export function attachVScroll(target, { onMore = null, threshold = 160, fade = t
   let loadingMore = false;
   let lastMoreSh = 0;
   let destroyed = false;
+  let rafPage = 0;
+  // 窄屏里带着这个列表滚的那一页。只有要 onMore 的才问
+  const pageScroller = () => (onMore && env.isNarrow ? list.closest(".pg") : null);
 
   const paint = () => {
     if (destroyed) return;
@@ -73,9 +78,13 @@ export function attachVScroll(target, { onMore = null, threshold = 160, fade = t
       thumb.style.height = th + "px";
       thumb.style.top = pos + "px";
     }
-    const nearEnd = !fits && st + ch >= sh - threshold;
+    const byPage = fits && !!pageScroller(); // 列表自己不滚、跟着整页滚（只在窄屏里有）
+    const nearEnd = byPage
+      ? ch > 0 && list.getBoundingClientRect().bottom <= viewH() + threshold
+      : !fits && st + ch >= sh - threshold;
     if (!nearEnd) {
-      lastMoreSh = 0;
+      // 正在取下一批时不清：占位的骨架把列表撑长、暂时离开了底边，取失败骨架拿掉又回到底边，清了就会一遍遍地重发
+      if (!loadingMore) lastMoreSh = 0;
     } else if (onMore && !loadingMore && sh !== lastMoreSh) {
       // 记住本次触发时的内容高度：没新增数据时不重复触发，避免无更多数据时死循环
       lastMoreSh = sh;
@@ -95,6 +104,11 @@ export function attachVScroll(target, { onMore = null, threshold = 160, fade = t
   };
 
   const onInput = () => paint();
+
+  const onPageScroll = e => {
+    if (rafPage || e.target !== pageScroller()) return;
+    rafPage = requestAnimationFrame(() => { rafPage = 0; paint(); });
+  };
 
   const onThumbDown = e => {
     if (e.button !== 0) return;
@@ -133,6 +147,7 @@ export function attachVScroll(target, { onMore = null, threshold = 160, fade = t
   }
   const onWinResize = () => paint();
   addEventListener("resize", onWinResize);
+  if (onMore) document.addEventListener("scroll", onPageScroll, { capture: true, passive: true });
   paint();
 
   return {
@@ -151,6 +166,8 @@ export function attachVScroll(target, { onMore = null, threshold = 160, fade = t
       if (list.tagName === "TEXTAREA") list.removeEventListener("input", onInput);
       thumb.removeEventListener("pointerdown", onThumbDown);
       removeEventListener("resize", onWinResize);
+      document.removeEventListener("scroll", onPageScroll, true);
+      cancelAnimationFrame(rafPage);
       if (ro) ro.disconnect();
       if (wrappedByUs && wrap.parentNode) {
         wrap.parentNode.insertBefore(list, wrap);
@@ -214,6 +231,7 @@ export function attachRail(wrap, track, { step = 365, prevLabel = "向左滑动"
   };
   const onDown = e => {
     stopGlide();
+    if (e.pointerType === "touch" && env.isNarrow) return; // 手机上交给浏览器自己滑，不和它抢
     if (e.button !== 0 || (e.target instanceof Element && e.target.closest("button, a, input, select, textarea"))) return;
     drag = { x: e.clientX, left: track.scrollLeft, moved: false, id: e.pointerId, lastX: e.clientX, lastT: e.timeStamp, v: 0 };
   };

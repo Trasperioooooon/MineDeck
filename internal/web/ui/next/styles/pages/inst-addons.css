@@ -354,3 +354,28 @@
 .ad-ver[hidden] {
   display: none;
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 整页自己滚：页面和已安装列表都不限高。顶部操作区跟着栏目头折行（两栏变一栏见 mod-cart.css），
+   过滤框独占一行。已安装的行开关和图标、名字占满第一行，操作键换到第二行靠右；提示条放不下就折行。
+   「打开文件夹」只有本机能用、手机上没有意义又占地方，窄屏里不画（做法文档第二节） */
+html[data-narrow] .ad-page { height: auto; }
+html[data-narrow] .ad-head-acts { flex: 1 1 100%; flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .ad-filter { flex: 1 1 100%; width: auto; }
+html[data-narrow] .ad-list-wrap { flex: none; }
+html[data-narrow] .ad-notice-row { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .ad-row { flex-wrap: wrap; row-gap: var(--sp-4); padding: var(--sp-8) var(--sp-10); }
+html[data-narrow] .ad-acts { flex: 1 1 100%; justify-content: flex-end; }
+/* 「缺前置」标签是个键，只有 20 高，手指按不到：窄屏里把按的范围往外扩一圈，样子不变 */
+html[data-narrow] .ad-dep-chip { position: relative; }
+html[data-narrow] .ad-dep-chip::before { content: ""; position: absolute; inset: -6px -4px; }
+/* 版本号可以很长（带游戏版本、加载器、构建号），没认出来的插件名字就是文件名：都折行显示全，不裁、不省略 */
+html[data-narrow] .ad-name { overflow-wrap: anywhere; white-space: normal; }
+html[data-narrow] .ad-sub-line { flex-wrap: wrap; row-gap: 0; }
+html[data-narrow] .ad-ver { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+html[data-narrow] .ad-tag,
+html[data-narrow] .ad-dep-chip { flex: 0 1 auto; min-width: 0; border-radius: var(--r-tip); overflow-wrap: anywhere; white-space: normal; text-align: left; }
+html[data-narrow] .ad-page .mc-cart > .mc-head > .k-btn-ico { display: none; }
+html[data-narrow] .ad-other-col { flex: none; }
+html[data-narrow] .ad-other-head { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .ad-other-head > .k-btn-ico { display: none; }

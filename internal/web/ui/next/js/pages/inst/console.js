@@ -6,7 +6,7 @@
 // - 命令行（停服灰掉不能输入，支持 Tab/上下键命令与在线玩家补全、历史翻页、T / / 全局聚焦）。
 
 import { isLeft, streamURL } from "../../core/api.js";
-import { h, viewW, zoomK } from "../../core/dom.js";
+import { h, viewH, viewW, zoomK } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
@@ -661,8 +661,10 @@ export function mountConsole(ctx, shell) {
     const r = aaBtn.getBoundingClientRect();
     const w = cpop.offsetWidth || 296;
     const left = Math.min(Math.max(8, Math.round(r.left / k)), Math.max(8, viewW() - w - 8));
+    // 下面放不下（手机横着时）就往上收，整块留在屏幕里
+    const top = Math.min(Math.round(r.bottom / k + 6), Math.max(8, viewH() - cpop.offsetHeight - 8));
     cpop.style.left = `${left}px`;
-    cpop.style.top = `${Math.round(r.bottom / k + 6)}px`;
+    cpop.style.top = `${top}px`;
     aaBtn.classList.add("is-open");
     aaBtn.setAttribute("aria-expanded", "true");
     cpopSeg.place(false);

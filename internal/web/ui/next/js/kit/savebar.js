@@ -10,6 +10,18 @@ import { setHold, setIdle } from "./hold.js";
 import { swapItems } from "./swap.js";
 
 /**
+ * 保存的结果回来以后的草稿：途中又改过的那几项（now 和发出去那一刻的 sent 不一样的）留着、仍算没保存，其余换成后端回的 fresh。
+ * 三个都是一层的对象，值可以是数组、对象（整项比）。
+ */
+export function keepEdits(now, sent, fresh) {
+  const out = structuredClone(fresh);
+  for (const k of Object.keys(now)) {
+    if (JSON.stringify(now[k]) !== JSON.stringify(sent[k])) out[k] = now[k];
+  }
+  return out;
+}
+
+/**
  * 建一条保存条并可选自动登记 ctx.guard。
  * opts：
  *   ctx          路由交给页面的 ctx（传了则自动调 ctx.guard 登记离开前拦）
@@ -66,6 +78,8 @@ export function createSavebar(opts = {}) {
   );
 
   const readDirty = () => Math.max(0, Number(dirty()) || 0);
+  // 离开前拦看的项数。正在存的时候至少算一项：途中把值改回了原样，看着没有改动，其实存上去的是改之前发出去的那个
+  const guardDirty = () => (saving ? Math.max(1, readDirty()) : readDirty());
 
   function update() {
     const n = readDirty();
@@ -163,7 +177,7 @@ export function createSavebar(opts = {}) {
   let offGuard = () => {};
   if (ctx && typeof ctx.guard === "function") {
     offGuard = ctx.guard({
-      dirty: readDirty,
+      dirty: guardDirty,
       save: doSave,
       discard: doDiscard,
     });
@@ -176,6 +190,7 @@ export function createSavebar(opts = {}) {
     saveBtn,
     discardBtn,
     update,
+    dirty: guardDirty, // 自己登记离开前拦的页面（和别的几处合在一起问的）用这个，别再拿 dirty 自己算
     save: doSave,
     discard: doDiscard,
     setNote,

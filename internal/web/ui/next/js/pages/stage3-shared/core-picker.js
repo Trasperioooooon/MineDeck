@@ -4,9 +4,11 @@
 
 import { isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
+import { env } from "../../core/env.js";
 import { curve, ms, reduced } from "../../core/motion.js";
 import { icon } from "../../lib/icons.js";
 import { CORES as PIXEL_CORES, svg as pixelSvg } from "../../lib/pixel16.js";
+import { keepPlaced, placeBox } from "../../kit/place.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { shake } from "../../kit/shake.js";
 import { createSlider } from "../../kit/slide.js";
@@ -626,6 +628,7 @@ export function createCompactCoreEditor(opts = {}) {
   let mc = opts.mc || "";
   let menuEl = null;
   let menuScroll = null;
+  let offPlace = () => {}; // 窄屏里跟着键盘、转屏重新摆版本列表的监听
   let destroyed = false;
 
   const chipsEl = h("div", { class: "s3-cchips", role: "radiogroup", "aria-label": "选择服务端核心" });
@@ -721,6 +724,8 @@ export function createCompactCoreEditor(opts = {}) {
   }
 
   function closeMenu() {
+    offPlace();
+    offPlace = () => {};
     if (menuScroll) { menuScroll.destroy(); menuScroll = null; }
     if (menuEl) { menuEl.remove(); menuEl = null; }
     dropBtn.classList.remove("is-open");
@@ -772,11 +777,19 @@ export function createCompactCoreEditor(opts = {}) {
     const wrapEl = h("div", { class: "s3-lwrap" }, listEl);
     menuEl = h("div", { class: "s3-vdm", role: "listbox" }, wrapEl);
     host.appendChild(menuEl);
-    const r = vcbBox.getBoundingClientRect();
-    menuEl.style.left = `${Math.round(r.left)}px`;
-    menuEl.style.width = `${Math.round(r.width)}px`;
+    const alignX = () => {
+      const r = vcbBox.getBoundingClientRect();
+      menuEl.style.left = `${Math.round(r.left)}px`;
+      menuEl.style.width = `${Math.round(r.width)}px`;
+      return r;
+    };
+    const r = alignX();
     const spaceBelow = window.innerHeight - r.bottom - 16;
-    if (spaceBelow < 220 && r.top > 240) {
+    if (env.isNarrow) {
+      const place = () => { alignX(); placeBox(menuEl, vcbBox, listEl, 6); if (menuScroll) menuScroll.paint(); };
+      place();
+      offPlace = keepPlaced(place);
+    } else if (spaceBelow < 220 && r.top > 240) {
       menuEl.style.bottom = `${Math.round(window.innerHeight - r.top + 6)}px`;
     } else {
       menuEl.style.top = `${Math.round(r.bottom + 6)}px`;

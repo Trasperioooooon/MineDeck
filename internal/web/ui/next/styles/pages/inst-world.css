@@ -621,3 +621,65 @@ button.wd-tag:hover { background: var(--hover); color: var(--text); }
   align-items: center;
   gap: var(--gap-col);
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 备份、换地图两页都改成一栏往下排、整页自己滚：栏目和列表都不限高。
+   栏目头右上角的「打开文件夹」键只有本机能用、手机上没有意义，窄屏里不画（做法文档第二节）。
+   备份行原来悬停才露出的还原/下载/删除键一直显示；一行放不下就折成两行：上面是时间、标签，
+   下面操作键靠右（k-sp 撑满一行把操作键挤到下一行）。换地图向导各屏同样一栏往下排 */
+html[data-narrow] .wd-bk,
+html[data-narrow] .wd-map { flex: none; }
+html[data-narrow] .wd-bk > .wd-col { flex: none; }
+html[data-narrow] .wd-fd { display: none; }
+
+/* 栏目头：放不下一行就折行，「当前存档」提示条自己占一行 */
+html[data-narrow] .wd-hd { flex-wrap: wrap; height: auto; row-gap: var(--sp-4); padding: var(--sp-4) var(--sp-6); }
+html[data-narrow] .wd-hd .k-sp { display: none; }
+html[data-narrow] .wd-now { flex: 1 1 100%; }
+
+/* 列表不限高；空列表留 --h-bar 高，显示「暂无备份」「暂无恢复点」 */
+html[data-narrow] .wd-lw { flex: none; }
+html[data-narrow] .wd-lw:has(> .wd-none) { min-height: var(--h-bar); }
+html[data-narrow] .wd-list { flex: none; }
+
+/* 备份行：信息在上、操作键在下靠右 */
+html[data-narrow] .wd-row { flex-wrap: wrap; height: auto; min-height: var(--h-field); padding: var(--sp-4) var(--sp-8); row-gap: 0; }
+html[data-narrow] .wd-row .k-sp { flex: 0 0 100%; height: 0; }
+html[data-narrow] .wd-row .wd-act { opacity: 1; pointer-events: auto; }
+html[data-narrow] .wd-row [data-act="restore"] { margin: var(--sp-4) 0 0 auto; }
+
+/* 「位于原文件夹」标签是个键（本机点开原备份文件夹），只有 18 高，手指按不到：
+   窄屏里把按的范围往外扩一圈，样子不变（同 kit.css 给小图标键的办法） */
+html[data-narrow] button.wd-tag { position: relative; }
+html[data-narrow] button.wd-tag::before { content: ""; position: absolute; inset: -9px -4px; }
+
+/* 底部「标签 + 立即备份存档」：输入框一行，键占一行铺满 */
+html[data-narrow] .wd-mk { flex-wrap: wrap; }
+html[data-narrow] .wd-mk .k-field { flex: 1 1 100%; }
+html[data-narrow] .wd-go { flex: 1 1 100%; }
+
+/* 换地图首页：左右两栏改成一栏；拖放区整块都能点，点一下就选文件 */
+html[data-narrow] .wd-home { flex: none; grid-template-columns: minmax(0, 1fr); }
+html[data-narrow] .wd-dz { flex: none; }
+
+/* 恢复点卡片：名字、状态标签、操作键一行，放不下时操作键换到下一行，都靠右 */
+html[data-narrow] .wd-pn { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .wd-pn .k-sp { display: none; }
+html[data-narrow] .wd-pa { margin-left: auto; justify-content: flex-end; }
+html[data-narrow] .wd-pa:empty { display: none; }
+
+/* 向导各屏：封面、两栏、底部条放不下一行就折行 */
+html[data-narrow] .wd-flow { flex: none; }
+html[data-narrow] .wd-cov { height: auto; }
+html[data-narrow] .wd-rel { flex-wrap: wrap; height: auto; row-gap: var(--sp-4); padding: var(--sp-8) var(--sp-14); }
+html[data-narrow] .wd-facts dd,
+html[data-narrow] .wd-facts dd > * { min-width: 0; overflow-wrap: anywhere; }
+html[data-narrow] .wd-scols { flex: none; grid-template-columns: minmax(0, 1fr); }
+html[data-narrow] .wd-set-row { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .wd-strip { flex-wrap: wrap; height: auto; gap: var(--sp-8) var(--sp-14); padding: var(--sp-8) var(--sp-14); }
+html[data-narrow] .wd-foot { flex-wrap: wrap; height: auto; row-gap: var(--sp-8); }
+
+/* 进度页：步骤和日志上下排；日志限高、自己滚，脚本才能一直停在最新一行 */
+html[data-narrow] .wd-task { flex: none; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12) 0; }
+html[data-narrow] .wd-log { flex: none; }
+html[data-narrow] .wd-log-list { max-height: 44vh; }
