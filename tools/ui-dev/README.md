@@ -40,7 +40,9 @@ node tests/run.js --jobs=1          # 一条一条跑（查偶发、要看先后
 
 什么时候跑：`internal/web/ui/` 或 `tools/ui-dev/` 下只要有改动就跑全部；发版前在最终代码上必跑一次。只改了 Go、没碰这两处的不用跑。
 
-一页一个文件：`tests/<页面>.test.js` 导出 `{ "用例名": async t => { … } }`。每条用例都起一份自己的仿真后端、开一个全新的浏览器上下文（1280×800），跑完统一查页面报错。`t` 是 `tests/helpers.js` 里的 `Case`：`t.open(hash, { theme, host, mobile, query, setup })` 开页（`host: true` 模拟窗口版，宿主函数调过哪个记在 `window.__host`；`mobile: true` 照手机开，触屏、没有悬停），`t.state({...})` 摆仿真状态（同 `/__mock/state`），`t.mock.state` 直接读仿真后端的数据，`t.until`、`t.ok`、`t.eq` 等着和断言。`router.test.js` 用 Playwright 的 `route` 托管一张夹具页和几个夹具页面，直接引真的 `js/core/router.js` 测生命周期，夹具不落进 `internal/web/ui`。
+一页一个文件：`tests/<页面>.test.js` 导出 `{ "用例名": async t => { … } }`。每条用例都起一份自己的仿真后端、开一个全新的浏览器上下文（1280×800），跑完统一查页面报错。`t` 是 `tests/helpers.js` 里的 `Case`：`t.open(hash, { theme, host, mobile, query, setup })` 开页（`host: true` 模拟窗口版，宿主函数调过哪个记在 `window.__host`；`mobile: true` 照手机开，触屏、没有悬停），`t.state({...})` 摆仿真状态（同 `/__mock/state`），`t.mock.state` 直接读仿真后端的数据，`t.until`、`t.ok`、`t.eq` 等着和断言。用例故意摆出 400、500 这类响应时设 `t.allowErrors = true`：控制台里的那几条不算，页面脚本自己抛的错照样算失败。`router.test.js` 用 Playwright 的 `route` 托管一张夹具页和几个夹具页面，直接引真的 `js/core/router.js` 测生命周期，夹具不落进 `internal/web/ui`。
+
+`tests/<名字>.todo.js` 是写对了、现在还过不了的用例：删旧界面时把旧测试里有意义的挪过来，查出新界面自己的一些毛病，每条前面的注释写着毛病在哪个文件、怎么触发。运行器不跑它们；修好一处，就把那条剪到同名的 `.test.js` 里。清单和处理顺序见 `docs/待办.md`。
 
 测试不要和 `go test ./...` 同时跑，也尽量别紧跟着它跑：那种时候偶尔会有一两条用例因为页面报 `net::ERR_NO_BUFFER_SPACE` 没过（2026-12-07 碰上三次，原因没查明，当时本机的连接数并不多）。碰上了单独重跑那一条（`node tests/run.js "<用例名里的几个字>"`），单跑都过。
 
