@@ -177,7 +177,7 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	s.filesRoutes(mux) // 详情页「文件」（文件管理，2026-12-16）
 	s.cloudRoutes(mux) // 「云服务器」列表（2026-12-15 草图，见 cloud.go）
 
-	return guardUploads(guardRequestBody(secure(s, mux)))
+	return guardUploads(guardRequestBody(secure(s, readSmallBody(mux))))
 }
 
 var nonUploadBodyReadTimeout = 30 * time.Second
@@ -217,6 +217,34 @@ func guardRequestBody(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+const smallBody = 64 << 10
+
+// readSmallBody 先把小的请求体整个读进内存，再交给处理函数。放在 secure 之后：没通过检查的请求不在这里等。
+//
+// 有的处理函数不看请求体（界面的 POST 都带一个 {}）。回答超过 net/http 的缓冲时，它会自己收掉剩下的请求体，
+// 接着在后台盯着这条连接；guardRequestBody 不知道已经收完，把读期限设成现在，后台那次读就报超时，net/http 当作客户端断开，
+// 取消的是整条连接的 Context。浏览器会重复使用连接，之后的请求一上来就是已取消，事件流一开就断。
+func readSmallBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if uploadOf(r) == nil && r.ContentLength > 0 && r.ContentLength <= smallBody {
+			b, err := io.ReadAll(r.Body)
+			var rest io.Reader = bytes.NewReader(b)
+			if err != nil { // 没读全（太慢、断开）：让处理函数在读的时候照旧碰到这个错
+				rest = io.MultiReader(rest, errReader{err})
+			}
+			r.Body = struct {
+				io.Reader
+				io.Closer
+			}{rest, r.Body}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
 
 func effectiveSecureMode(cfg app.Config, r *http.Request) string {
 	if cfg.AccessPasswordHash == "" {
