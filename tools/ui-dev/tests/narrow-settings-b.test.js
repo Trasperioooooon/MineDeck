@@ -21,13 +21,12 @@ const settled = (t, page, sel) => t.until(() => page.evaluate(s => {
   return op >= 0.99;
 }, sel), `${sel} 淡入完成`);
 
-// AI 页右栏四块都展开的样子：配好服务商、有额度与自填单价、MCP 开着且连过客户端
+// AI 三个子页都展开的样子：连了两家服务商、有额度与自填单价、MCP 开着且连过客户端
 const AI_FULL = {
-  ai: {
-    preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash",
-    key: "sk-test-1234567890", quota: { assistant: 120000 },
-    prices: [{ model: "deepseek-v4-flash", currency: "CNY", input: 1.5, output: 3 }],
-  },
+  ai: { profiles: [
+    { id: "a", preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-test-1234567890" },
+    { id: "b", preset: "custom", protocol: "openai", baseUrl: "https://relay.example.com/v1", model: "my-model", key: "sk-custom-1" },
+  ], active: "a", quota: { assistant: 120000 }, prices: [{ model: "deepseek-v4-flash", currency: "CNY", input: 1.5, output: 3 }] },
   mcp: { reset: true, enabled: true, clients: [{ name: "Claude Desktop", transport: "stdio", protocol: "2025-06-18", calls: 5, last: new Date(Date.now() - 180 * 1000).toISOString() }] },
 };
 
@@ -38,114 +37,70 @@ const REMOTE_ON = { listenLan: true, lanActive: true, lanSet: true };
 const REMOTE_LINUX = { platform: "linux", headless: true, base: "/var/lib/minedeck", listenMode: "lan", listenLan: true, lanActive: true, lanSet: true, https: false };
 
 module.exports = {
-  "窄屏·AI（可选）：两种手机上排得下（右栏四块都展开，含自填单价与 MCP 客户端）": async t => {
+  "窄屏·AI 三个子页：两种手机上排得下（服务商两行、工具页清单与记录、用量页额度与单价）": async t => {
     for (const v of PHONES) {
-      const page = await openNarrow(t, "#/settings/ai", { viewport: v, local: true, state: AI_FULL });
-      await page.waitForSelector(".sai-pr");
-      await t.until(() => page.evaluate(() => document.querySelector(".sai-mcp")?.hidden === false), "MCP 详情展开");
-      await checkPage(t, page, "AI（可选）");
+      const p1 = await openNarrow(t, "#/settings/ai", { viewport: v, local: true, state: AI_FULL });
+      await p1.waitForSelector(".sap-row");
+      await checkPage(t, p1, "AI·服务商");
+      const p2 = await openNarrow(t, "#/settings/ai/tools", { viewport: v, local: true, state: AI_FULL });
+      await p2.waitForSelector(".sat-tr");
+      await checkPage(t, p2, "AI·外部 AI 工具");
+      const p3 = await openNarrow(t, "#/settings/ai/usage", { viewport: v, local: true, state: AI_FULL });
+      await p3.waitForSelector(".sau-q");
+      await checkPage(t, p3, "AI·用量与权限");
     }
   },
 
-  "窄屏·AI（可选）：选服务商、填 Key、保存条点得到；MCP、模型浮层、自填单价弹窗都走得通": async t => {
+  "窄屏·连接弹窗：选服务商、填 Key、选模型都点得到（320 宽）": async t => {
     // 交互放在最紧的 320 宽上走一遍
-    const page = await openNarrow(t, "#/settings/ai", { viewport: { width: 320, height: 640 }, local: true });
-    await page.waitForSelector(".sai");
+    const page = await openNarrow(t, "#/settings/ai", { viewport: { width: 320, height: 640 }, local: true, state: { ai: { reset: true } } });
+    await page.waitForSelector(".sap-empty");
 
-    // 选服务商：下拉菜单打得开，菜单里的项点得到
-    await page.tap('.sai-f[data-k="preset"] .k-select');
-    await page.waitForSelector(".k-menu .k-menu-it");
-    await settled(t, page, ".k-menu");
-    t.eq(await audit(page, { root: ".k-menu", minTap: 40 }), [], "服务商下拉菜单");
-    await page.tap('.k-menu .k-menu-it:has-text("DeepSeek")');
-    await t.until(() => page.evaluate(() => document.querySelector('.sai-f[data-k="preset"] .k-select-val')?.textContent.includes("DeepSeek")), "选中 DeepSeek");
+    await page.tap(".sap-empty .k-btn-pri");
+    await page.waitForSelector(".aic-dlg .aic-r");
+    await settled(t, page, ".aic-dlg");
+    t.eq(await audit(page, { root: ".aic-dlg" }), [], "选服务商一步");
 
-    // 填 Key -> 保存条变脏，保存键点得到，存完变「已启用」
-    await page.fill('input[data-in="key"]', "sk-test-1234567890");
-    await t.until(() => page.evaluate(() => document.querySelector(".k-sbar")?.classList.contains("is-dirty")), "保存条变脏");
-    await settled(t, page, ".k-sbar-discard"); // 「放弃修改」淡入结束再量
-    t.eq(await audit(page, { root: ".k-sbar" }), [], "保存条");
-    await page.tap(".k-sbar-save");
-    await t.until(() => page.evaluate(() => !!document.querySelector(".sai-pill-st.is-ok")), "保存后已启用");
-    // 存完保存条恢复干净：「放弃修改」淡出到 visibility hidden 才不算「藏着」，等它隐藏再量整页
-    await t.until(() => page.evaluate(() => {
-      const d = document.querySelector(".k-sbar-discard");
-      return !d || getComputedStyle(d).visibility === "hidden";
-    }), "保存条恢复干净");
-    t.eq(await audit(page, { root: ".sai" }), [], "保存以后整页");
+    await page.tap('.aic-dlg .aic-r:has-text("DeepSeek")');
+    await page.waitForSelector('.aic-dlg input[aria-label="API Key"]');
+    await page.fill('.aic-dlg input[aria-label="API Key"]', "sk-test-1234567890");
+    t.eq(await audit(page, { root: ".aic-dlg" }), [], "填 Key 一步");
 
-    // MCP：开着 -> 详情展开 -> 复制配置菜单打得开
-    await page.tap('.sai-sec:last-child [role="switch"]');
-    await t.until(() => page.evaluate(() => document.querySelector(".sai-mcp")?.hidden === false), "MCP 详情展开");
-    t.eq(await audit(page, { root: ".sai" }), [], "MCP 展开以后");
-    await page.tap('[data-sai="snips"]');
-    await page.waitForSelector(".k-menu .k-menu-it");
-    await settled(t, page, ".k-menu");
-    t.eq(await audit(page, { root: ".k-menu", minTap: 40 }), [], "复制配置菜单");
-    await page.keyboard.press("Escape");
-    await t.until(() => page.evaluate(() => !document.querySelector(".k-menu")), "菜单收起");
+    await page.tap(".aic-go");
+    await page.waitForSelector(".aic-dlg .aic-r-mono");
+    t.eq(await audit(page, { root: ".aic-dlg" }), [], "选模型一步");
 
-    // 模型列表浮层：打得开、列表回来、关掉
-    await page.tap('[data-sai="models"]');
-    await page.waitForSelector(".sai-pop .sai-mo");
-    t.eq(await audit(page, { root: ".sai-pop" }), [], "模型列表浮层");
-    await page.keyboard.press("Escape");
-    await t.until(() => page.evaluate(() => !document.querySelector(".sai-pop")), "模型浮层收起");
-
-    // 自填单价弹窗：三列输入框窄屏里改成一栏，键点得到
-    await page.tap('[data-sai="addprice"]');
-    await page.waitForSelector('.k-mask:not(.is-leave) [data-pf="in"] input');
-    await settled(t, page, ".k-mask:not(.is-leave) .k-dlg");
-    t.eq(await audit(page, { root: ".k-dlg" }), [], "自填单价弹窗");
-    await page.keyboard.press("Escape");
-    await page.waitForSelector(".k-mask", { state: "detached" });
-
-    // 接口地址填错：框下就地红字，整页仍然排得下
-    await page.fill('input[data-in="baseUrl"]', "ftp://bad.example.com");
-    await page.tap('input[data-in="model"]');
-    await t.until(() => page.evaluate(() => !document.querySelector(".sai-ferr")?.hidden), "接口地址就地报错");
-    t.eq(await audit(page, { root: ".sai" }), [], "地址报错以后");
+    await page.tap('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")');
+    await t.until(async () => (await page.locator(".sap-row").count()) === 1, "窄屏上也能走完连接");
+    t.eq(await audit(page, { root: ".sap" }), [], "连完以后整页");
   },
 
-  "窄屏·AI（可选）：软键盘弹出时保存条还在键盘上面、保存键点得到": async t => {
-    const page = await openNarrow(t, "#/settings/ai", { viewport: { width: 375, height: 812 }, local: true, setup: fakeKeyboard });
-    await page.waitForSelector(".sai");
-
-    // 选服务商、填 Key，让保存条变脏
-    await page.tap('.sai-f[data-k="preset"] .k-select');
-    await page.waitForSelector(".k-menu .k-menu-it");
-    await settled(t, page, ".k-menu");
-    await page.tap('.k-menu .k-menu-it:has-text("DeepSeek")');
-    await page.fill('input[data-in="key"]', "sk-test-1234567890");
-    await t.until(() => page.evaluate(() => document.querySelector(".k-sbar")?.classList.contains("is-dirty")), "保存条变脏");
-
-    // 聚焦输入框再把可视区域压矮 320，模拟软键盘弹出（scale.js 认「焦点在能打字的地方＋可视区域变矮」才算键盘）
-    await page.tap('input[data-in="key"]');
+  "窄屏·连接弹窗：软键盘弹出时「连接」键还在键盘上面、点得到": async t => {
+    const page = await openNarrow(t, "#/settings/ai", { viewport: { width: 375, height: 812 }, local: true, state: { ai: { reset: true } }, setup: fakeKeyboard });
+    await page.waitForSelector(".sap-empty");
+    await page.tap(".sap-empty .k-btn-pri");
+    await page.waitForSelector(".aic-dlg .aic-r");
+    await page.tap('.aic-dlg .aic-r:has-text("DeepSeek")');
+    await page.waitForSelector('.aic-dlg input[aria-label="API Key"]');
+    await page.fill('.aic-dlg input[aria-label="API Key"]', "sk-test-1234567890");
+    // 聚焦在输入框里，把可视区域压矮 320 模拟软键盘弹出（scale.js 认「焦点在能打字的地方＋可视区域变矮」才算键盘）
+    await page.tap('.aic-dlg input[aria-label="API Key"]');
     await page.evaluate(() => window.__setKb(320));
     await t.until(() => page.evaluate(() => document.documentElement.hasAttribute("data-kb")), "data-kb 置上");
-    await settled(t, page, ".k-sbar-discard");
 
     const r = await page.evaluate(() => {
-      const bar = document.querySelector(".k-sbar").getBoundingClientRect();
-      const save = document.querySelector(".k-sbar-save").getBoundingClientRect();
+      const go = document.querySelector(".aic-go").getBoundingClientRect();
       const kb = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--kb")) || 0;
-      const hit = document.elementFromPoint(save.left + save.width / 2, save.top + save.height / 2);
-      return {
-        kb, kbTop: Math.round(window.innerHeight - kb),
-        barBottom: Math.round(bar.bottom), saveBottom: Math.round(save.bottom),
-        dock: getComputedStyle(document.querySelector("#dock")).display,
-        hitInBar: !!(hit && hit.closest(".k-sbar")),
-      };
+      const hit = document.elementFromPoint(go.left + go.width / 2, go.top + go.height / 2);
+      return { kb, kbTop: Math.round(window.innerHeight - kb), goBottom: Math.round(go.bottom), hitGo: !!(hit && hit.closest(".aic-go")) };
     });
     t.ok(r.kb >= 300, "键盘高度记下来：" + JSON.stringify(r));
-    t.eq(r.dock, "none", "键盘开着时底部胶囊收起");
-    t.ok(r.barBottom <= r.kbTop + 1, `保存条在键盘上面：条底 ${r.barBottom}，键盘顶 ${r.kbTop}（${JSON.stringify(r)}）`);
-    t.ok(r.hitInBar, "保存键正中间点得到：" + JSON.stringify(r));
-    t.eq(await audit(page, { root: ".sai" }), [], "键盘开着时整页");
+    t.ok(r.goBottom <= r.kbTop + 1, `「连接」键在键盘上面：键底 ${r.goBottom}，键盘顶 ${r.kbTop}（${JSON.stringify(r)}）`);
+    t.ok(r.hitGo, "「连接」键正中间点得到：" + JSON.stringify(r));
 
-    // 键盘开着真保存一次
-    await page.tap(".k-sbar-save");
-    await t.until(() => page.evaluate(() => !!document.querySelector(".sai-pill-st.is-ok")), "键盘开着也能保存");
+    // 键盘开着真连一次
+    await page.tap(".aic-go");
+    await page.waitForSelector(".aic-dlg .aic-r-mono");
   },
 
   "窄屏·手机远程管理：关着、开着（二维码与地址行）、无 IP 三种都排得下": async t => {
@@ -229,26 +184,25 @@ module.exports = {
     t.eq(await audit(page, { root: ".sab" }), [], "换渠道以后");
   },
 
-  "窄屏·模型列表：手机横过来、弹着键盘时整块都在看得见的地方；打开不抢焦点（不弹键盘）": async t => {
-    const page = await openNarrow(t, "#/settings/ai", { viewport: LANDSCAPE, local: true, state: AI_FULL, setup: fakeKeyboard });
-    await page.waitForSelector('[data-sai="models"]');
-    const where = () => page.$eval(".sai-pop", el => { const b = el.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom)]; });
-    for (const block of ["center", "end"]) {
-      await page.$eval('[data-sai="models"]', (el, b) => el.scrollIntoView({ block: b }), block);
-      await page.waitForTimeout(100);
-      await page.$eval('[data-sai="models"]', el => el.click());
-      await page.waitForSelector(".sai-pop .sai-mo");
-      const r = await where();
-      t.ok(r[0] >= 0 && r[1] <= LANDSCAPE.height, `滚到 ${block} 时整块在屏幕里：${r}`);
-      t.eq(await page.evaluate(() => !!document.activeElement.closest(".sai-pop")), false, "没有自动聚焦搜索框");
-      await page.tap(".sai-qq input");
-      await page.evaluate(() => window.__setKb(170));
-      await page.waitForTimeout(80);
-      const k = await where();
-      t.ok(k[0] >= 0 && k[1] <= LANDSCAPE.height - 170, `弹着键盘时在键盘上面：${k}`);
-      await page.evaluate(() => { document.activeElement.blur(); window.__setKb(0); });
-      await page.keyboard.press("Escape");
-      await page.waitForSelector(".sai-pop", { state: "detached" });
-    }
+  "窄屏·连接弹窗的模型列表：手机横过来、弹着键盘时整块都在看得见的地方": async t => {
+    const page = await openNarrow(t, "#/settings/ai", { viewport: LANDSCAPE, local: true, state: { ai: { reset: true } }, setup: fakeKeyboard });
+    await page.waitForSelector(".sap-empty");
+    await page.tap(".sap-empty .k-btn-pri");
+    await page.waitForSelector(".aic-dlg .aic-r");
+    await page.tap('.aic-dlg .aic-r:has-text("OpenAI")'); // 10 个模型，列表要滚
+    await page.waitForSelector('.aic-dlg input[aria-label="API Key"]');
+    await page.fill('.aic-dlg input[aria-label="API Key"]', "sk-test-1234567890");
+    await page.tap(".aic-go");
+    await page.waitForSelector(".aic-dlg .aic-r-mono");
+    const where = () => page.$eval(".aic-dlg", el => { const b = el.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom)]; });
+    let r = await where();
+    t.ok(r[0] >= 0 && r[1] <= LANDSCAPE.height, `横屏时弹窗整块在屏幕里：${r}`);
+    // 弹着键盘：弹窗让开键盘，列表在自己里面滚
+    await page.tap('.aic-dlg input[aria-label="搜索模型"]');
+    await page.evaluate(() => window.__setKb(170));
+    await page.waitForTimeout(80);
+    r = await where();
+    t.ok(r[0] >= 0 && r[1] <= LANDSCAPE.height - 170, `弹着键盘时弹窗在键盘上面：${r}`);
+    t.eq(await page.locator(".aic-dlg .aic-r-mono").count(), 10, "列表还在，滚动看剩下的");
   },
 };

@@ -220,33 +220,24 @@ module.exports = {
     t.ok(left.includes("-XX:+UseStringDeduplication") && !left.includes("-XX:+AlwaysPreTouch"), "回到存上的样子：" + left.join(" "));
   },
 
-  "AI 设置：服务商和每日额度都还没存完时改回原样、马上离开，照样拦；选「保存」把改回去的也存上": async t => {
-    await t.state({ ai: { reset: true, preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-chat", key: "sk-x" } });
-    const page = await t.open("#/settings/ai", { host: true });
-    const model = page.locator('input[data-in="model"]'), quota = page.locator('input[data-in="q"][data-q="assistant"]');
-    await model.waitFor();
-    const was = await model.inputValue();
-    const bodies = await holdPut(page, "**/api/ai/provider", async () => { await model.fill("deepseek-reasoner"); await page.click(".k-sbar-save"); }, async () => {
-      await model.fill(was);
-      await page.click('#dock [data-dock="home"]');
-      await page.click('.k-dlg [data-key="save"]');
-      await page.waitForTimeout(100);
-    });
+  // 旧「AI 设置：服务商和每日额度都还没存完时…」按迁移表拆：服务商部分删除（换服务商不再清 Key、走连接弹窗），
+  // 额度部分迁移到用量页：正在改上限时离开，照样存上
+  "AI 用量与权限：正在改每日上限时马上离开，照样存上": async t => {
+    await t.state({ ai: { profiles: [{ id: "a", preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-x" }], active: "a" } });
+    const page = await t.open("#/settings/ai/usage", { host: true });
+    await page.waitForSelector('.sau-q[data-q="assistant"] .sau-lim');
+    const bodies = [];
+    page.on("request", r => { if (r.method() === "PUT" && new URL(r.url()).pathname === "/api/ai/quota") bodies.push(JSON.parse(r.postData() || "{}")); });
+    // 点数字进入编辑、填上新值还没收尾，马上点胶囊离开
+    await page.click('.sau-q[data-q="assistant"] .sau-lim');
+    await page.fill(".sau-lim-input", "8");
+    await page.click('#dock [data-dock="home"]');
+    // 失焦即存；若离开前拦弹出来（存的请求还在途），选「保存」
+    const saveBtn = page.locator('.k-mask:not(.is-leave) .k-dlg [data-key="save"]');
+    if (await saveBtn.count()) await saveBtn.click();
     await t.until(() => page.evaluate(() => location.hash === "#/"), "存完离开");
-    t.eq(bodies.map(b => b.model), ["deepseek-reasoner", was], "先存了改的，又存了改回去的");
-
-    // 每日额度：一项一项排着存，后改的不会被先发的那次盖掉
-    await page.click('#dock [data-dock="settings"]');
-    await page.evaluate(() => { location.hash = "#/settings/ai"; });
-    await quota.waitFor();
-    const q = await holdPut(page, "**/api/ai/quota", async () => { await quota.fill("5"); await quota.press("Enter"); }, async () => {
-      await quota.fill("8");
-      await quota.press("Enter");
-      await page.waitForTimeout(150);
-    });
-    await t.until(() => q.length === 2, "两次都存");
-    await t.until(async () => (await quota.inputValue()) === "8" && !(await quota.evaluate(el => !!el.closest(".is-dirty"))), "停在后改的那个、已保存");
-    t.eq(q.map(b => b.assistant), [50000, 80000], "按先后各存一次");
+    await t.until(() => bodies.length >= 1, "离开时正在改的上限照样存上");
+    t.eq(bodies[bodies.length - 1], { assistant: 80000 }, "存的是正在改的那个值（8 万 → 80000）");
   },
 
   "Webhook：保存途中改回原样再离开，照样拦；选「保存」存上改回去的": async t => {
