@@ -97,8 +97,11 @@ func TestAISettingsAPI(t *testing.T) {
 		t.Fatalf("存好之后：%+v", v.Data)
 	}
 	wantPrefix := "dpapi:"
-	if runtime.GOOS == "linux" {
+	switch runtime.GOOS {
+	case "linux":
 		wantPrefix = "keyfile:"
+	case "darwin":
+		wantPrefix = "keychain:"
 	}
 	var secrets map[string]string
 	b, _ := os.ReadFile(filepath.Join(app.Base, "secrets.json"))

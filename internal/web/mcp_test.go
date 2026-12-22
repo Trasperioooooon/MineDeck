@@ -113,8 +113,11 @@ func TestMCPRoutes(t *testing.T) {
 		t.Fatalf("配置：%+v", cfg.Data)
 	}
 	wantPrefix := `"mcp.token": "dpapi:`
-	if runtime.GOOS == "linux" {
+	switch runtime.GOOS {
+	case "linux":
 		wantPrefix = `"mcp.token": "keyfile:`
+	case "darwin":
+		wantPrefix = `"mcp.token": "keychain:`
 	}
 	if b, _ := os.ReadFile(filepath.Join(app.Base, "secrets.json")); !strings.Contains(string(b), wantPrefix) || strings.Contains(string(b), tok) {
 		t.Fatalf("令牌要加密存盘（前缀 %s）：%s", wantPrefix, b)

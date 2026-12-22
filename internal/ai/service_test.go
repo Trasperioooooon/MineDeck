@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -23,6 +24,8 @@ type memKeys struct {
 	mu     sync.Mutex
 	m      map[string]string
 	broken bool
+	// unusable 模拟钥匙串锁着、主密钥文件一时用不了：已有的读不出来、新的存不进去，删除不用解密，照样能删
+	unusable bool
 	// failSet 模拟写盘失败：返回非 nil 时这次 Set 什么都不改，原样报这个错
 	failSet func(name, v string) error
 	// beforeGet 每次 Get 读值之前调（不拿着 mu），测试用它卡住读 Key 的那一方
@@ -35,6 +38,9 @@ func (k *memKeys) Get(n string) (string, error) {
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.unusable && k.m[n] != "" {
+		return "", fmt.Errorf("读不出来：%w", secret.ErrKeyUnusable)
+	}
 	if k.broken && k.m[n] != "" {
 		return "", errors.New("解不开")
 	}
@@ -48,6 +54,9 @@ func (k *memKeys) Set(n, v string) error {
 		if err := k.failSet(n, v); err != nil {
 			return err
 		}
+	}
+	if k.unusable && v != "" {
+		return fmt.Errorf("加密失败：%w", secret.ErrKeyUnusable)
 	}
 	if v == "" {
 		delete(k.m, n)
@@ -63,7 +72,7 @@ func (k *memKeys) State(n string) (bool, bool) {
 	if k.m[n] == "" {
 		return false, false
 	}
-	if k.broken {
+	if k.broken || k.unusable {
 		return false, true
 	}
 	return true, false
@@ -252,6 +261,10 @@ func TestProviderSettingsAndKeyRules(t *testing.T) {
 	} else if runtime.GOOS == "windows" {
 		if v.Missing != "重新填写 Key（原来的 Key 解不开，可能换了电脑或 Windows 用户）" {
 			t.Fatal("Windows 的 Key 提示不应变化")
+		}
+	} else if runtime.GOOS == "darwin" {
+		if !strings.Contains(v.Missing, "钥匙串") || strings.Contains(v.Missing, "secret.key") || strings.Contains(v.Missing, "Windows 用户") {
+			t.Fatalf("macOS 应说明系统钥匙串中的主密钥可能丢失或不匹配：%q", v.Missing)
 		}
 	} else if !strings.Contains(v.Missing, "secret.key") || strings.Contains(v.Missing, "Windows 用户") {
 		t.Fatal("非 Windows 应说明主密钥文件可能丢失或被替换")

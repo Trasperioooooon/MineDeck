@@ -1514,7 +1514,7 @@ func (m *Manager) start(id, why string) error {
 		}
 		snap.ServerAddr = addr
 		snap.ServerPort = cfg.FrpsPort
-		if runtime.GOOS == "linux" {
+		if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 			// 启动时按这次实际读令牌的结果判断，不能用缓存的可读状态代替。
 			cred, err = app.ReadFrpsToken()
 		} else if _, broken := app.FrpsTokenState(); broken {
@@ -1526,9 +1526,12 @@ func (m *Manager) start(id, why string) error {
 		cred, err = secret.Unseal(snap.Credential)
 	}
 	if errors.Is(err, secret.ErrKeyUnusable) {
+		if runtime.GOOS == "darwin" {
+			return fail(fmt.Errorf("%w恢复后可直接重新启动隧道。", err))
+		}
 		return fail(fmt.Errorf("%w。请检查数据目录下的 secret.key，将权限改回 0600，属主改回运行 MineDeck 的用户。修复后可直接重新启动隧道", err))
 	}
-	if runtime.GOOS == "linux" && !global {
+	if (runtime.GOOS == "linux" || runtime.GOOS == "darwin") && !global {
 		// 读入时主密钥文件不可用的，可能到这里才知道凭据是否真的解不开。
 		m.mu.Lock()
 		if err != nil {

@@ -286,8 +286,8 @@ func TestConfigChromeColor(t *testing.T) {
 // CurseForge API Key 只能写、不能读：保存后任何响应都不含 Key，改由 cfKeySet 告知是否已设置；
 // config.json 里也没有明文（加密存在 secrets.json）。传空串仍是清除。
 func TestConfigResponsesHideCFKey(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	oldBase, oldKeyDir := app.Base, secret.KeyDir()
 	t.Cleanup(func() {

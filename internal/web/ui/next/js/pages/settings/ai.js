@@ -208,6 +208,12 @@ export function mount(ctx) {
     return (p && p.echo) || "auto";
   }
 
+  // 换了服务商或网站，又没填新 Key：保存会清掉旧 Key，要先问；换到不用 Key 的服务商（Ollama）也一样。
+  // 读不出来的也算有旧 Key：钥匙串锁着时后端只说「解不开」，用户解了锁、没刷新这一页再点保存，那把其实还是好的。
+  function dropsOldKey() {
+    return (st.keySet || st.keyBroken) && keyGone() && !st.cur.key.trim();
+  }
+
   function keyGone() {
     if (!st.saved.preset) return false;
     return st.cur.preset !== st.saved.preset || !siteOf(st.cur.baseUrl) || siteOf(st.cur.baseUrl) !== siteOf(st.saved.baseUrl);
@@ -904,15 +910,20 @@ export function mount(ctx) {
     }
   }
 
+  const clearNote = h("span", { text: "保存将清除旧 API Key" });
+
   function paintBar() {
     savebar.update();
     const p = presetOf();
-    const willClear = st.keySet && keyGone() && !st.cur.key.trim() && !(p && p.noKey) && !!st.cur.preset;
+    const willClear = dropsOldKey() && !!st.cur.preset;
     if (willClear) {
-      const tip = st.cur.preset !== st.saved.preset
-        ? "已更换服务商：保存后原有 API Key 将被清除（不会发送至新地址），需重新填写；也可先在上方填入新 API Key 后保存。"
-        : "接口地址已切换至其他域名：保存后原有 API Key 将被清除（不会发送至新地址），需重新填写。";
-      savebar.setNote([makeIcon("warn"), h("span", { "data-tip": tip, text: "保存将清除旧 API Key" })], "clear-key");
+      // 换着选服务商时字不变、提示会变：同一个元素只换提示，不重画
+      setTip(clearNote, st.cur.preset === st.saved.preset
+        ? "接口地址已切换至其他域名：保存后原有 API Key 将被清除（不会发送至新地址），需重新填写。"
+        : p && p.noKey
+          ? "已更换服务商：保存后原有 API Key 将被清除（不会发送至新地址），换回原服务商时需重新填写。"
+          : "已更换服务商：保存后原有 API Key 将被清除（不会发送至新地址），需重新填写；也可先在上方填入新 API Key 后保存。");
+      savebar.setNote([makeIcon("warn"), clearNote], "clear-key");
     } else {
       savebar.setNote("", "none");
     }
@@ -1159,16 +1170,18 @@ export function mount(ctx) {
 
     const p = presetOf();
     const typedKey = st.cur.key.trim();
-    if (st.keySet && keyGone() && !typedKey && !(p && p.noKey)) {
+    if (dropsOldKey()) {
       closeModelsPop();
       closeMenu({ instant: true });
       const ans = await confirm({
         icon: "key",
         danger: true,
         title: "清除旧 API Key 并保存？",
-        body: st.cur.preset !== st.saved.preset
-          ? `服务商已切换为「${p ? p.name : st.cur.preset}」，原有 API Key 不会迁移，保存后将被清除。可先在上方输入新 API Key 后再保存。`
-          : "接口地址已切换至新域名，原有 API Key 不会发送至新地址，保存后将被清除。可先在上方输入新 API Key 后再保存。",
+        body: st.cur.preset === st.saved.preset
+          ? "接口地址已切换至新域名，原有 API Key 不会发送至新地址，保存后将被清除。可先在上方输入新 API Key 后再保存。"
+          : p && p.noKey
+            ? `服务商已切换为「${p.name}」，无需 API Key。保存后原有 API Key 将被清除，换回原服务商时需重新填写。`
+            : `服务商已切换为「${p ? p.name : st.cur.preset}」，原有 API Key 不会迁移，保存后将被清除。可先在上方输入新 API Key 后再保存。`,
         okText: "清除 API Key 并保存",
       });
       if (ans !== "ok" || !alive) return false;

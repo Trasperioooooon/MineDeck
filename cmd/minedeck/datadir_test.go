@@ -93,7 +93,7 @@ func TestMCPBridgeOptionsAndBridgeUseUnifiedDataDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	const wantToken = "mcp-datadir-secret-token"
-	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		secret.SetKeyDir(flagDir)
 		if err := secret.NewStore(filepath.Join(flagDir, "secrets.json")).Set(mcp.KeyName, wantToken); err != nil {
 			t.Fatalf("写入 secrets.json 失败: %v", err)
