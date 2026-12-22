@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,5 +114,22 @@ func TestModelsDoNotInheritOtherProfile(t *testing.T) {
 	local, _ := PresetByID("ollama")
 	if m := s.modelDetails(local, []Model{{ID: "same-name"}})[0]; m.Price != nil || m.Tools != nil {
 		t.Errorf("本机模型标成了云端的：%+v", m)
+	}
+}
+
+// 只有对话接口、没有模型列表的中转：不算出错，给空的让界面改为手填；Key 不对仍要报出来。
+func TestModelsWithoutListEndpoint(t *testing.T) {
+	status := 404
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+	defer srv.Close()
+	s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: srv.Client()})
+	req := ModelsRequest{Preset: CustomID, Protocol: OpenAI, BaseURL: srv.URL + "/v1", Key: "sk-x"}
+	ml, err := s.Models(t.Context(), req)
+	if err != nil || ml.Models == nil || len(ml.Models) != 0 || ml.Source != "preset" || ml.Warning == "" {
+		t.Errorf("没有列表接口：%+v %v", ml, err)
+	}
+	status = 401
+	if _, err := s.Models(t.Context(), req); err == nil {
+		t.Error("鉴权失败要报出来，不能当成没有列表")
 	}
 }
