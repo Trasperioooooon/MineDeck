@@ -12,7 +12,7 @@
 //
 // 数据来源（程序里已经有的）：能力结论 provider.toolCapability（multi / single / none / 没测过）；图片看公开模型数据的 supports_vision；
 //   花费 today / month 的 cost，用量 tokens，上限 quota；工具清单 mcp.clients（name、transport、calls、last）；待确认 mcp.pending 和提案流；最近操作 GET /api/ops/log?src=mcp。
-// 要新加的（作者点头以后才写程序）：模型列表里每个模型的能力和单价（公开模型数据里有，现在只取了图片这一项）；各工具的一键添加链接。
+// 要新加的（作者点头以后才写程序）：模型列表里每个模型的工具能力（现在用的 LiteLLM 数据里有 supports_function_calling，没有读）；各工具的添加链接和命令。
 // 示例数据：DeepSeek 的用量、花费、单价、延迟，MCP 的次数和记录，都是草图编的。
 //
 // 草图专用参数：p=ollama|custom|none 看别的服务商；cap=single|none|unknown|fail 看能力的几种结论；mcp=off|wait 看关着、开着还没连过；pend=0 看没有待确认。
@@ -214,14 +214,16 @@
   // =====================================================================================================
   // 外部 AI 工具（MCP）
   // =====================================================================================================
-  // 每家工具一行。act：add 点了直接打开那个工具添加；cmd 复制一条命令；copy 复制配置（弹窗里写放到哪）。能不能一键添加以各家官方文档为准
+  // 每家工具一行。act：add 点了直接打开那个工具添加；cmd 复制一条命令；copy 复制配置（弹窗里写放到哪）。
+  // 添加链接和命令一律走本机桥（MineDeck.exe -mcp，stdio）：几家官方文档给的例子都是这一种，令牌也不用写进链接；换端口、重置令牌都不受影响。
+  // Cursor 2026-11-30 改名 Grok Build，安装链接仍是 cursor://。Cherry Studio 的链接只在它的源码里看到、文档没写，做之前每一家都要真机点一遍。
   const TOOLS = [
     { id: "claude", name: "Claude Desktop", ic: "monitor", act: "copy", mode: "stdio", last: "10:42", n: 12, where: "「设置 → 开发者 → 编辑配置」打开 claude_desktop_config.json，把 minedeck 一项合并进 mcpServers，保存后完全退出再打开。",
       text: `{\n  "mcpServers": {\n    "minedeck": {\n      "command": "D:\\\\Games\\\\MineDeck\\\\MineDeck.exe",\n      "args": ["-mcp"]\n    }\n  }\n}` },
-    { id: "cherry", name: "Cherry Studio", ic: "globe", act: "copy", mode: "HTTP", last: "09:15", n: 3, where: "「设置 → MCP 服务器 → 添加 → 从 JSON 导入」，粘贴后确定。",
-      text: `{\n  "mcpServers": {\n    "minedeck": {\n      "type": "streamableHttp",\n      "url": "http://127.0.0.1:27333/mcp",\n      "headers": { "Authorization": "Bearer ········" }\n    }\n  }\n}` },
-    { id: "cursor", name: "Cursor", ic: "globe", act: "add" },
-    { id: "vscode", name: "VS Code", ic: "globe", act: "add" },
+    { id: "cherry", name: "Cherry Studio", ic: "globe", act: "add", mode: "HTTP", last: "09:15", n: 3 },
+    { id: "cursor", name: "Grok Build（原 Cursor）", ic: "monitor", act: "add" },
+    { id: "vscode", name: "VS Code", ic: "monitor", act: "add" },
+    { id: "trae", name: "Trae", ic: "monitor", act: "add" },
     { id: "cc", name: "Claude Code", ic: "console", act: "cmd" },
     { id: "codex", name: "Codex", ic: "console", act: "cmd" },
     { id: "other", name: "其他工具", ic: "more", act: "copy", where: "支持 Streamable HTTP 的工具填写地址和请求头；仅支持 stdio 的工具填写命令和参数。",
