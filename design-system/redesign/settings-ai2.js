@@ -15,7 +15,7 @@
 // 要新加的（作者点头以后才写程序）：模型列表里每个模型的工具能力（现在用的 LiteLLM 数据里有 supports_function_calling，没有读）；各工具的添加链接和命令。
 // 示例数据：用量、花费、自填单价、延迟、公开价格的更新日期和条数，MCP 的次数和记录，都是草图编的。模型列表里的能力和单价是 LiteLLM 2026-12-22 那份里的真实值。
 //
-// 草图专用参数：p=ollama|custom|none 看别的服务商；cap=single|none|unknown|fail 看能力的几种结论；mcp=off|wait|port|token 看关着、开着还没连过、端口被占用换过、令牌解不开；pend=0 看没有待确认。
+// 草图专用参数：p=claude|mimo|ollama|custom|none 等看别的服务商（编号同 presets.go）；cap=single|none|unknown|fail 看能力的几种结论；mcp=off|wait|port|token 看关着、开着还没连过、端口被占用换过、令牌解不开；pend=0 看没有待确认。
 (() => {
   window.SETTINGS_SECS = window.SETTINGS_SECS || {};
   const Q = new URLSearchParams(location.search);
@@ -28,19 +28,21 @@
   // ---- 服务商（名字、地址、建议模型照 internal/ai/presets.go） ----
   // 能力和单价取自 LiteLLM 公开数据（2026-12-22 的那份）：1 有、0 没有、null 数据里没写；本机模型和数据里没有的一律写「未知」，不猜
   const M = (id, tools, img, price) => ({ id, tools, img, price });
-  const PRE = [
-    { id: "deepseek", name: "DeepSeek", url: "https://api.deepseek.com", model: "deepseek-v4-flash", proto: "openai", echo: "总是回传", models: [M("deepseek-v4-flash", 1, 1, "$0.30 / $1.20"), M("deepseek-v4-pro", 1, 0, "$1.32 / $3.96")] },
-    { id: "qwen", name: "通义千问（阿里云百炼）", url: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", proto: "openai", echo: "自动", alts: [["新加坡", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"]], models: [M("qwen-plus", 1, null, "")] },
-    { id: "kimi", name: "Kimi（月之暗面）", url: "https://api.moonshot.cn/v1", alts: [["国际站", "https://api.moonshot.ai/v1"]], model: "", proto: "openai", echo: "自动", models: [] },
-    { id: "zhipu", name: "智谱", url: "https://open.bigmodel.cn/api/paas/v4/", model: "", proto: "openai", echo: "自动", models: [] },
-    { id: "mimo", name: "小米 MiMo", url: "https://api.xiaomimimo.com/v1", model: "mimo-v2.6-pro", proto: "openai", echo: "总是回传", models: [M("mimo-v2.6-pro", 1, 1, "$0.44 / $0.87"), M("mimo-v2.6-flash", 1, 1, "$0.14 / $0.28"), M("mimo-v2.6-pro-ultraspeed", null, null, "")],
-      alts: [["按量 · Claude 协议", "https://api.xiaomimimo.com/anthropic"], ["Token Plan · 中国", "https://token-plan-cn.xiaomimimo.com/v1"], ["Token Plan · 中国 · Claude 协议", "https://token-plan-cn.xiaomimimo.com/anthropic"], ["Token Plan · 新加坡", "https://token-plan-sgp.xiaomimimo.com/v1"],
-        ["Token Plan · 新加坡 · Claude 协议", "https://token-plan-sgp.xiaomimimo.com/anthropic"], ["Token Plan · 欧洲", "https://token-plan-ams.xiaomimimo.com/v1"], ["Token Plan · 欧洲 · Claude 协议", "https://token-plan-ams.xiaomimimo.com/anthropic"]],
-      keyWarn: (k, u) => (/^sk-/.test(k) && !/\/\/api\./.test(u) ? "sk- 前缀为按量付费 Key，仅适用于 api.xiaomimimo.com" : /^t?tp-/.test(k) && !/token-plan/.test(u) ? "tp- / ttp- 前缀为 Token Plan Key，仅适用于 token-plan 系列地址" : "") },
-    { id: "openai", name: "OpenAI", url: "https://api.openai.com/v1", model: "", proto: "openai", echo: "自动", models: [] },
-    { id: "ollama", name: "Ollama（本机）", url: "http://localhost:11434/v1/", model: "", proto: "openai", echo: "自动", noKey: true, local: true, models: [M("qwen3:8b", null, null, "本机"), M("gemma3:4b", null, null, "本机")] },
-    { id: "custom", name: "自定义", url: "", model: "", proto: "openai", echo: "自动", models: [] },
-  ];
+  const MODELS = {
+    deepseek: [M("deepseek-v4-flash", 1, 1, "$0.30 / $1.20"), M("deepseek-v4-pro", 1, 0, "$1.32 / $3.96")],
+    qwen: [M("qwen-plus", 1, null, "")],
+    mimo: [M("mimo-v2.6-pro", 1, 1, "$0.44 / $0.87"), M("mimo-v2.6-flash", 1, 1, "$0.14 / $0.28"), M("mimo-v2.6-pro-ultraspeed", null, null, "")],
+    ollama: [M("qwen3:8b", null, null, "本机"), M("gemma3:4b", null, null, "本机")],
+    claude: [M("claude-fable-5-2", 1, 1, "$8.00 / $40.00"), M("claude-opus-5-6", 1, 1, "$4.00 / $20.00"), M("claude-opus-5-5", 1, 1, "$4.00 / $20.00"), M("claude-sonnet-5-6", 1, 1, "$2.00 / $10.00"), M("claude-haiku-5-5", 1, 1, "$0.10 / $0.50")],
+  };
+  // 服务商的名字、地址、说明、可选地址、Key 前缀都读原草图那一份（settings-ai.js 的 PRESETS，照 presets.go 抄的），这里只补模型
+  const PRE = window.SAI_PRESETS.map(p => ({ ...p, proto: p.proto || "openai", model: p.model || "", models: MODELS[p.id] || [] }));
+  const ECHO = { auto: "自动", on: "总是回传", off: "不回传" };
+  const EFFORTS = ["默认（由模型决定）", "低（最快、最省）", "中", "高", "很高", "最高（最慢、最贵）"];
+  // 现在实际走的协议：自定义看自己选的；预设看地址（MiMo 的可选地址里有走 Claude 协议的）
+  const protoOf = c => (c.preset === "custom" ? c.proto : pre(c.preset)?.alts?.find(x => x.u === c.url)?.p || pre(c.preset)?.proto || "openai");
+  // Key 前缀和地址对不上：只提醒，不拦
+  const keyWarn = (p, k, u) => { const h = p?.hints?.find(x => x.px.some(y => k.startsWith(y))); let host = ""; try { host = new URL(u).host; } catch {} return h && !h.hosts.includes(host) ? h.note : ""; };
   const pre = id => PRE.find(p => p.id === id) || null;
 
   let V = null;
@@ -105,6 +107,8 @@
   }
 
   const root = () => document.getElementById("sa2");
+  const setTipOf = (el, t) => { delete el.dataset.tip; el.title = t; };
+  const effort = () => cell("effort", "思考深度", sel("effort", V.cur.effort), "仅对 Claude 协议生效；深度越高响应越慢、消耗越高");
   const paintSeg = (box, animate) => { const on = box.querySelector("button.on"), hl = box.querySelector(".sai-sgl"); if (!on) return; if (!animate) hl.style.transition = "none"; hl.style.width = on.offsetWidth + "px"; hl.style.transform = `translateX(${on.offsetLeft}px)`; if (!animate) { void hl.offsetWidth; hl.style.transition = ""; } };
   function paintSvc(first) { // first：刚挂上去，条和选中块直接到位，不播动画
     const r = root(); if (!r) return; const p = pre(V.cur.preset), n = dirtyN(), custom = V.cur.preset === "custom";
@@ -114,17 +118,21 @@
     const ki = r.querySelector('[data-in="key"]'), gone = V.cur.preset !== V.saved.preset; ki.disabled = !!p?.noKey;
     ki.placeholder = p?.noKey ? "无需 API Key" : V.keySet && !gone ? "已设置（留空不修改）" : "粘贴 API Key"; r.querySelector('[data-a="clearkey"]').hidden = !V.keySet || gone || !!p?.noKey;
     r.querySelector('[data-a="alts"]').hidden = !p?.alts;
-    const kw = r.querySelector("#sa2-kw"), warn = p?.keyWarn?.(V.cur.key.trim(), V.cur.url) || ""; kw.hidden = !warn; delete kw.dataset.tip; kw.title = warn;
+    const kw = r.querySelector("#sa2-kw"), warn = keyWarn(p, V.cur.key.trim(), V.cur.url); kw.hidden = !warn; delete kw.dataset.tip; kw.title = warn;
     for (const k of ["preset", "model", "url", "key"]) r.querySelector(`[data-f="${k}"]`).classList.toggle("mod", k === "key" ? !!V.cur.key : V.cur[k] !== V.saved[k]);
     // 接口参数：预设写成一行，自定义换成四格
-    const adv = r.querySelector("#sa2-adv"), key = custom ? "c" : p ? "p" + p.id : "";
+    const adv = r.querySelector("#sa2-adv"), cl = protoOf(V.cur) === "anthropic", key = custom ? "c" : p ? "p" + p.id + cl : "";
     if (adv.dataset.k !== key) {
       adv.dataset.k = key;
       adv.innerHTML = custom ? `<div class="sai-grid">${cell("proto", "协议", seg("proto", [["openai", "OpenAI 兼容"], ["anthropic", "Claude"]], V.cur.proto))}${cell("auth", "鉴权", sel("auth", V.cur.auth), "指定 API Key 所在的请求头")}`
-          + `${cell("echo", "思考回传", seg("echo", [["auto", "自动"], ["on", "总是回传"], ["off", "不回传"]], V.cur.echo))}${cell("effort", "思考深度", sel("effort", V.cur.effort), "仅对 Claude 协议生效")}</div>`
-        : p ? `<div class="sa2-adv" title="由预设自动匹配；选择「自定义」时可修改">协议<b>OpenAI 兼容</b><i class="d"></i>思考回传<b>${p.echo}</b></div>` : "";
+          + `${cell("echo", "思考回传", seg("echo", [["auto", "自动"], ["on", "总是回传"], ["off", "不回传"]], V.cur.echo))}${effort()}</div>`
+        : p ? `<div class="sa2-adv" title="由预设自动匹配；选择「自定义」时可修改">协议<b>${cl ? "Claude" : "OpenAI 兼容"}</b>${cl ? "" : `<i class="d"></i>思考回传<b>${ECHO[p.echo || "auto"]}</b>`}</div>${cl ? `<div class="sai-grid" style="margin-top:16px">${effort()}</div>` : ""}` : "";
       C.KIT.hydrate(adv); adv.querySelectorAll(".sai-seg").forEach(s => paintSeg(s, false)); if (!first) [...adv.children].forEach((x, i) => rise(x, i));
     }
+    for (const k of ["auth", "effort"]) { const v = adv.querySelector(`[data-f="${k}"] .sai-selv`); if (v) v.textContent = V.cur[k]; } // 放弃修改后这几格也要换回去
+    adv.querySelectorAll(".sai-seg").forEach(sg => { const v = V.cur[sg.dataset.seg]; if (sg.querySelector("button.on")?.dataset.v !== v) { sg.querySelectorAll("button").forEach(x => x.classList.toggle("on", x.dataset.v === v)); paintSeg(sg, true); } });
+    const ef = adv.querySelector('[data-f="effort"]'); if (ef) { ef.classList.toggle("off", !cl); ef.classList.toggle("mod", V.cur.effort !== V.saved.effort); }
+    setTipOf(r.querySelector('[data-f="preset"] .sai-lb > span'), p?.note || "请选择 AI 服务商；预设仅为配置模板，不代表推荐");
     // 能力：有没保存的改动时，结论还是上一份配置的，整块淡掉、不能测
     const h = tiles(), tl = r.querySelector("#sa2-tl"); if (tl._h !== h) { tl._h = h; tl.innerHTML = h; if (!first) [...tl.children].forEach((x, i) => rise(x, i)); }
     tl.style.opacity = n ? ".45" : ""; tl.style.transition = "opacity .2s";
@@ -136,14 +144,15 @@
     const s = r.querySelector(".sai-save"); s.classList.toggle("on", n > 0); s.toggleAttribute("aria-disabled", !n); if (!n) s.setAttribute("aria-disabled", "true");
     // 用量
     const local = pre(V.saved.preset)?.local, off = !enabled();
-    r.querySelector("#sa2-cost").innerHTML = off ? `<span>配置后开始统计</span>` : local ? `<b>¥0</b><span>本机模型不计费</span>` : `<span>今日约</span><b title="按单价估算，以服务商账单为准">¥0.42</b><span>本月约 ¥8.16</span>`;
+    const own = V.saved.model === "deepseek-v4-flash", pub = pre(V.saved.preset)?.models.find(x => x.id === V.saved.model)?.price, cur = own ? "¥" : "$";
+    r.querySelector("#sa2-cost").innerHTML = off || (!local && !own && !pub) ? `<span>${off ? "配置后开始统计" : "单价未知，仅统计 token"}</span>` : local ? `<b>¥0</b><span>本机模型不计费</span>` : `<span>今日约</span><b title="按单价估算，以服务商账单为准">${cur}0.42</b><span>本月约 ${cur}8.16</span>`;
     for (const [id] of FEATS) {
       const q = r.querySelector(`[data-q="${id}"]`), lim = V.quota[id], u = off ? 0 : V.used[id];
       q.querySelector(".us").textContent = `${wan(u)} /`; const l = q.querySelector(".lim > span"); if (!l.querySelector("input")) l.textContent = lim ? `${lim} 万` : "不限";
       const f = lim ? Math.min(1, u / lim) : 0; q.querySelector(".bar i").style.transform = `scaleX(${f})`; const bar = q.querySelector(".bar"); bar.classList.toggle("full", f >= 1); bar.style.visibility = lim ? "" : "hidden";
       C.KIT.numEdit(l, { get: () => V.quota[id], set: x => { V.quota[id] = x; paintSvc(); }, min: 0, text: x => (x ? String(x) : ""), parse: s => (s === "" || s === "不限" ? 0 : /^\d+(\.\d+)?$/.test(s) ? +s : NaN), hint: "请输入每日上限（万 token），留空为不限", label: "每日上限" });
     }
-    r.querySelector("#sa2-price").textContent = local ? "本机" : off ? "—" : "输入 ¥1 · 输出 ¥2 · 自填";
+    r.querySelector("#sa2-price").textContent = local ? "本机" : off ? "—" : own ? "输入 ¥1 · 输出 ¥2 · 自填" : pub ? `输入 ${pub.split(" / ")[0]} · 输出 ${pub.split(" / ")[1]}` : "未知";
   }
 
   // 菜单、模型列表
@@ -211,13 +220,13 @@
       }
       const b = e.target.closest("[data-a]"); if (!b || b.disabled) return;
       switch (b.dataset.a) {
-        case "preset": menu(b, PRE.map(p => [p.id, p.name]), V.cur.preset, id => { const p = pre(id); Object.assign(V.cur, id === V.saved.preset ? V.saved : { preset: id, url: p.url, model: p.model }); paintSvc(); }); break;
+        case "preset": menu(b, PRE.map(p => [p.id, p.name]), V.cur.preset, id => { const p = pre(id); Object.assign(V.cur, id === V.saved.preset ? V.saved : { preset: id, url: p.url, model: p.model, effort: EFFORTS[0] }); paintSvc(); }); break;
         case "models": e.preventDefault(); models(b); break;
-        case "alts": { e.preventDefault(); const p = pre(V.cur.preset); menu(b, [[p.url, "默认"], ...p.alts.map(([l, u]) => [u, l])], V.cur.url, u => { V.cur.url = u; paintSvc(); }); break; }
+        case "alts": { e.preventDefault(); const p = pre(V.cur.preset); menu(b, [[p.url, "默认"], ...p.alts.map(x => [x.u, x.l])], V.cur.url, u => { V.cur.url = u; paintSvc(); }); break; }
         case "sess": if ((await C.KIT.confirm({ ic: "trash", tone: "dgr", title: "清空全部会话？", body: "将删除本机保存的全部 AI 助手会话记录（含局域网设备创建的会话），删除后无法恢复。", btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: "清空", tone: "dgr" }] })) === "ok") { b.disabled = true; b.previousElementSibling.textContent = "暂无会话"; } break;
         case "price": prices(); break;
-        case "auth": menu(b, [["默认", "默认"], ["Bearer", "Authorization: Bearer"], ["api-key", "api-key"], ["两者都发", "两者都发"]], V.cur.auth, v => { V.cur.auth = v; b.querySelector(".sai-selv").textContent = v; paintSvc(); }); break;
-        case "effort": menu(b, ["默认（由模型决定）", "低", "中", "高"].map(x => [x, x]), V.cur.effort, v => { V.cur.effort = v; b.querySelector(".sai-selv").textContent = v; paintSvc(); }); break;
+        case "auth": menu(b, ["默认", "仅 Bearer", "仅 api-key", "同时发送"].map(x => [x, x]), V.cur.auth, v => { V.cur.auth = v; b.querySelector(".sai-selv").textContent = v; paintSvc(); }); break;
+        case "effort": menu(b, EFFORTS.map(x => [x, x]), V.cur.effort, v => { V.cur.effort = v; b.querySelector(".sai-selv").textContent = v; paintSvc(); }); break;
         case "clearkey": e.preventDefault(); if ((await C.KIT.confirm({ ic: "trash", tone: "dgr", title: "清除 API Key？", body: "清除后 AI 功能将停用，需要时可重新填写。", btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: "清除", tone: "dgr" }] })) === "ok") { V.keySet = false; V.cap = "unknown"; paintSvc(); } break;
         case "off": if ((await C.KIT.confirm({ ic: "power", tone: "dgr", title: "停用 AI？", body: "将清除服务商配置与 API Key；用量记录、每日上限与自填单价会保留。", btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: "停用", tone: "dgr" }] })) === "ok") { V.saved = { ...V.saved, preset: "", url: "", model: "" }; V.cur = { ...V.saved, key: "" }; V.keySet = false; V.cap = "unknown"; V.test = ""; paintSvc(); } break;
         case "test": test(); break;
@@ -294,7 +303,7 @@
   window.SETTINGS_SECS["ai/svc"] = { html: svcHTML, mount: svcMount, dirty: () => (V ? dirtyN() : 0), save, discard: () => { V.cur = { ...V.saved, key: "" }; } };
   window.AI2_CNT = () => { st(); return V.pend ? `<span class="cnt" title="${V.pend} 项操作待确认">${V.pend}</span>` : ""; };
   window.AI2_SK = (sub, link, q) => `<i></i><b>状态</b>` + (sub === "svc"
-    ? [["p", null, "DeepSeek"], ["p", "ollama", "Ollama"], ["p", "custom", "自定义"], ["p", "none", "未配置"]].map(([k, v, l]) => link(k, v, l, (q.get(k) || null) === v)).join("")
+    ? [["p", null, "DeepSeek"], ["p", "claude", "Claude"], ["p", "ollama", "Ollama"], ["p", "custom", "自定义"], ["p", "none", "未配置"]].map(([k, v, l]) => link(k, v, l, (q.get(k) || null) === v)).join("")
       + `<i></i><b>能力</b>` + [[null, "支持"], ["single", "不稳定"], ["none", "仅建议"], ["unknown", "未测"], ["fail", "失败"]].map(([v, l]) => link("cap", v, l, (q.get("cap") || null) === v)).join("")
     : [[null, "已连接"], ["wait", "未连过"], ["off", "关着"], ["port", "端口更换"], ["token", "令牌失效"]].map(([v, l]) => link("mcp", v, l, (q.get("mcp") || null) === v)).join("") + link("pend", q.get("pend") === "0" ? null : "0", "无待确认", q.get("pend") === "0"));
 })();
