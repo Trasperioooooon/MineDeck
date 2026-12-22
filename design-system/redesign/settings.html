@@ -43,7 +43,8 @@ window.EXTRA_ICONS = {
 <!-- 12-15「云服务器」草图：地址带 cloud=1 才多出这一类（见 settings-cloud.js 开头）；不带时这一页和原来一样 -->
 <script src="cloud-data.js"></script>
 <script src="settings-cloud.js"></script><link rel="stylesheet" href="settings-cloud.css">
-<!-- 12-22「AI」拆成两个子页的草图：地址带 ai2=1 才换成新的（见 settings-ai2.js 开头）；不带时这一页和原来一样 -->
+<!-- 12-22「AI」拆成三个子页的草图：地址带 ai2=1 才换成新的（见 settings-ai2.js 开头）；不带时这一页和原来一样 -->
+<script src="ai-connect.js"></script><link rel="stylesheet" href="ai-connect.css">
 <script src="settings-ai2.js"></script><link rel="stylesheet" href="settings-ai2.css">
 <style>
   body { background: var(--bg); overflow: hidden; }
@@ -142,11 +143,11 @@ const SECS = [ // 按重要程度排（11-28 作者定），见文件开头
 ];
 // 12-15「云服务器」草图：带 cloud=1 时排在「手机远程管理」后面（放不放、放哪要作者定，见 docs/计划/2026-12-15-云服务器连接-草图说明.md）
 if (QS.get("cloud") === "1") SECS.splice(SECS.findIndex(s => s.id === "remote") + 1, 0, { id: "cloud", label: "云服务器", ic: "cloud" });
-// 12-22「AI」草图：带 ai2=1 时「AI（可选）」分成两个子页，做法同详情页的标签
+// 12-22「AI」草图：带 ai2=1 时「AI（可选）」分成三个子页，做法同详情页的标签
 const AI2 = QS.get("ai2") === "1";
-if (AI2) SECS.find(s => s.id === "ai").subs = [["svc", "AI 服务商"], ["mcp", "外部 AI 工具"]];
+if (AI2) SECS.find(s => s.id === "ai").subs = [["svc", "服务商"], ["mcp", "外部 AI 工具"], ["pref", "用量与权限"]];
 const subsOf = id => SECS.find(s => s.id === id)?.subs || null;
-let sub = QS.get("sub") === "mcp" ? "mcp" : "svc";
+let sub = ["mcp", "pref"].includes(QS.get("sub")) ? QS.get("sub") : "svc";
 const viewKey = () => (subsOf(sec) ? sec + "/" + sub : sec);
 const SEC_ALIAS = { startup: "about", notify: "about" }; // 合并以前的两个分类：老地址落到「关于与其他」
 const secOf = id => (Object.hasOwn(SEC_ALIAS, id) ? SEC_ALIAS[id] : id);
