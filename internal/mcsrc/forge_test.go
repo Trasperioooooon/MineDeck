@@ -24,7 +24,7 @@ func TestForgeBuildsOfficialFallbackNewestFirst(t *testing.T) {
 <version>1.7.10-10.13.4.1558-1.7.10</version><version>1.7.10-10.13.2.1291</version><version>1.7.10-10.13.4.1614-1.7.10</version>
 <version>1.16.4-35.1.37</version>
 </versions></versioning></metadata>`
-	const promos = `{"promos":{"1.16.5-recommended":"36.2.34","1.16.5-latest":"36.2.34","1.12.2-recommended":"14.23.5.2859"}}`
+	const promos = `{"promos":{"1.16.5-recommended":"36.2.34","1.16.5-latest":"36.2.34","1.12.2-recommended":"14.23.5.2859","1.7.10-recommended":"10.13.4.1614"}}`
 	old := dl.Client.Transport
 	dl.Client.Transport = forgeRoundTrip(func(r *http.Request) (*http.Response, error) {
 		body := ""
@@ -57,7 +57,7 @@ func TestForgeBuildsOfficialFallbackNewestFirst(t *testing.T) {
 	}{
 		{"1.16.5", []string{"36.2.34", "36.2.4", "36.1.0", "36.0.0"}, "36.2.34"},
 		{"1.12.2", []string{"14.23.5.2860", "14.23.5.2859", "14.23.0.2491"}, "14.23.5.2859"},
-		{"1.7.10", []string{"10.13.4.1614-1.7.10", "10.13.4.1558-1.7.10", "10.13.2.1291"}, ""},
+		{"1.7.10", []string{"10.13.4.1614-1.7.10", "10.13.4.1558-1.7.10", "10.13.2.1291"}, "10.13.4.1614-1.7.10"},
 	} {
 		builds, err := ForgeBuilds(context.Background(), c.mc)
 		if err != nil {

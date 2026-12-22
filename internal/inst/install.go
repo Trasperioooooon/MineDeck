@@ -331,6 +331,14 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 				t.Logf("没有指定构建，这个版本也没有推荐的，用最新的 %s", b)
 			}
 			req.Build = b
+		} else if req.Core == mcsrc.CoreForge && !req.CoreOnly {
+			// 整合包清单里的 Forge 版本通常不带分支后缀（1.7.10 的 10.13.4.1614）：记进 instance.json 的用官方的完整写法，
+			// 和构建列表里的一致。重新安装核心（CoreOnly）不改记录，照原来记的装；下载地址那边两种写法都认
+			t.StartStep(2) // 要查构建列表，同上算「下载核心」这一步
+			if full := mcsrc.ForgeFullBuild(ctx, req.MC, req.Build); full != req.Build {
+				t.Logf("Forge %s 的完整构建号是 %s", req.Build, full)
+				req.Build = full
+			}
 		}
 	}
 	installer, err := startCoreDownload(ctx, t, req, dir)
@@ -799,14 +807,21 @@ func runInstaller(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar
 	return errhint.Wrap(fmt.Errorf("安装器多次运行失败：%w。可在「设置 → 下载与网络」中切换下载源后重试，或展开任务日志查看输出。", lastErr), "可以在「设置 → 下载与网络」切换下载源重试，或查看安装日志")
 }
 
+// installerArgs 跑安装器的参数。--mirror 只给认它的：老式安装器（1.7.10 到 1.12.2 的 14.23.5.2847）没有这个选项，带上就报
+// 「'mirror' is not a recognized option」退出，这些版本用默认的下载源一直装不上。2026-12-22 抽查了 1.7.10 到 26.3 的 108 个
+// 安装器，老式的 44 个都不认，新的 64 个都认。
+func installerArgs(dir, installerJar string) []string {
+	args := []string{"-jar", installerJar, "--installServer", "."}
+	if !app.OfficialOnly() && !legacyInstaller(filepath.Join(dir, installerJar)) {
+		args = append(args, "--mirror", "https://bmclapi2.bangbang93.com/maven/")
+	}
+	return args
+}
+
 func runInstallerOnce(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string) error {
 	cctx, cancel := context.WithTimeout(ctx, 40*time.Minute)
 	defer cancel()
-	args := []string{"-jar", installerJar, "--installServer", "."}
-	if !app.OfficialOnly() {
-		args = append(args, "--mirror", "https://bmclapi2.bangbang93.com/maven/")
-	}
-	cmd := exec.CommandContext(cctx, javaExe, args...)
+	cmd := exec.CommandContext(cctx, javaExe, installerArgs(dir, installerJar)...)
 	cmd.Dir = dir
 	cmd.Env = cleanEnv()
 	hideWindow(cmd)

@@ -19,8 +19,10 @@ func TestDefaultLoaderBuild(t *testing.T) {
 <metadata><versioning><versions>
 <version>1.16.5-36.0.0</version><version>1.16.5-36.2.39</version><version>1.16.5-36.2.34</version>
 <version>1.7.10-10.13.4.1558-1.7.10</version><version>1.7.10-10.13.4.1614-1.7.10</version>
+<version>1.10-12.18.0.1981-1.10.0</version><version>1.10-12.18.0.2000-1.10.0</version>
 </versions></versioning></metadata>`
-	const promos = `{"promos":{"1.16.5-recommended":"36.2.34","1.16.5-latest":"36.2.39"}}`
+	const promos = `{"promos":{"1.16.5-recommended":"36.2.34","1.16.5-latest":"36.2.39",
+"1.7.10-recommended":"10.13.4.1558","1.7.10-latest":"10.13.4.1614","1.10-latest":"12.18.0.2000"}}`
 	const neoMeta = `<?xml version="1.0" encoding="UTF-8"?>
 <metadata><versioning><versions>
 <version>21.1.1</version><version>21.1.77</version><version>21.1.268</version><version>21.4.10-beta</version>
@@ -61,9 +63,10 @@ func TestDefaultLoaderBuild(t *testing.T) {
 		want string
 		rec  bool
 	}{
-		{CoreForge, "1.16.5", "36.2.34", true},              // 有推荐的取推荐的，不是最新的 36.2.39
-		{CoreForge, "1.7.10", "10.13.4.1614-1.7.10", false}, // 没有推荐的取最新的
-		{CoreNeoForge, "1.21.1", "21.1.268", true},          // NeoForge 取 21.1. 开头里最新的
+		{CoreForge, "1.16.5", "36.2.34", true},             // 有推荐的取推荐的，不是最新的 36.2.39
+		{CoreForge, "1.7.10", "10.13.4.1558-1.7.10", true}, // 推荐表里写的不带分支后缀，也认得出（真的推荐是 1614，这里换成 1558 才分得出和「取最新」的区别）
+		{CoreForge, "1.10", "12.18.0.2000-1.10.0", false},  // 没有推荐的取最新的
+		{CoreNeoForge, "1.21.1", "21.1.268", true},         // NeoForge 取 21.1. 开头里最新的
 	} {
 		got, rec, err := DefaultLoaderBuild(ctx, c.core, c.mc)
 		if err != nil {

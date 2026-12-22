@@ -285,4 +285,35 @@ module.exports = {
     t.ok(FIX.every(f => after.includes(f)) && after.includes("-XX:+UseG1GC"), "套用 Aikar 以后防护参数还在：" + JSON.stringify(after));
     t.ok(await page.evaluate(() => document.querySelector(".st-aik").classList.contains("is-has")), "防护参数不算在 Aikar 参数之外，按钮是已套用态");
   },
+
+  "老版本 Forge 记下的构建号不带分支后缀时，和列表里带后缀的当成同一个": async t => {
+    await t.state({
+      stage4: { active: true },
+      legacy: { name: "机械动力整合包", mc: "1.7.10", extraJvm: [] },
+      inst: { name: "机械动力整合包", build: "10.13.4.1614" },
+    });
+    const page = await t.open(jvmUrl("机械动力整合包"), {
+      setup: ctx => ctx.route("**/api/builds*", route => route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, data: [
+          { id: "10.13.4.1614-1.7.10", recommended: true },
+          { id: "10.13.4.1558-1.7.10", recommended: false },
+          { id: "10.13.2.1291", recommended: false },
+        ] }),
+      })),
+    });
+    await page.waitForSelector(".st-jv");
+    await t.until(async () => (await page.textContent(".st-build")).includes("10.13.4.1614-1.7.10"), "构建按钮显示带后缀的完整构建号");
+    t.eq(await page.locator(".st-build").evaluate(el => !!el.closest(".is-mod")), false, "换成完整写法不算改动");
+    await page.click(".st-build");
+    await page.waitForSelector("#menus .k-menu-it");
+    const items = await page.$$eval("#menus .k-menu-it", els => els.map(e => e.textContent.trim()));
+    t.eq(items.length, 3, "不多出一条只有数字的：" + JSON.stringify(items));
+    t.ok(items[0].includes("当前使用") && items[0].includes("最新"), "带后缀的那一条标「当前使用」：" + items[0]);
+    // 换到另一个构建照常提交
+    await page.click('#menus .k-menu-it:has-text("10.13.2.1291")');
+    await page.click(".k-sbar-save");
+    await t.until(() => t.mock.state.stage4.lastBuildSet && t.mock.state.stage4.lastBuildSet.build === "10.13.2.1291", "换构建照常提交");
+  },
 };

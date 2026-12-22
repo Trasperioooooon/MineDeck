@@ -108,6 +108,8 @@ func TestRecordedBuildFixedOnLoad(t *testing.T) {
 			files: map[string]string{fua("1.20.1-47.4.20"): forgeArgsBody("1.20.1", "47.4.20"), fua("1.20.1-47.4.29"): forgeArgsBody("1.20.1", "47.4.29")}},
 		{name: "对得上的老 Forge，jar 名后面带分支", core: mcsrc.CoreForge, mc: "1.7.10", build: "10.13.4.1614", target: "jar:forge-1.7.10-10.13.4.1614-1.7.10-universal.jar", want: "10.13.4.1614",
 			files: map[string]string{"forge-1.7.10-10.13.4.1614-1.7.10-universal.jar": "x"}},
+		{name: "对得上的老 Forge，记下的构建也带分支", core: mcsrc.CoreForge, mc: "1.7.10", build: "10.13.4.1614-1.7.10", target: "jar:forge-1.7.10-10.13.4.1614-1.7.10-universal.jar", want: "10.13.4.1614-1.7.10",
+			files: map[string]string{"forge-1.7.10-10.13.4.1558-1.7.10-universal.jar": "old", "forge-1.7.10-10.13.4.1614-1.7.10-universal.jar": "x"}},
 		{name: "构建号记成了带 Minecraft 版本的整段", core: mcsrc.CoreForge, mc: "1.20.1", build: "1.20.1-47.4.20", target: "args:" + fa("1.20.1-47.4.20"), want: "1.20.1-47.4.20",
 			files: map[string]string{fa("1.20.1-47.4.20"): forgeArgsBody("1.20.1", "47.4.20")}},
 		{name: "Paper", core: mcsrc.CorePaper, mc: "1.21.4", build: "196", target: "jar:server.jar", want: "196",
