@@ -176,13 +176,14 @@ export function mount(ctx) {
     }
     const tx = h("span", { class: "sap-tx" }, h("b", { text: name }), sub2);
 
-    // 右边：测试中的文字 / 使用中的花费、「使用中」或「使用」键、⋯ 菜单
+    // 中间：测试的进度和结论，没在测试时写使用中那一家今天的花费（窄屏另起一行）；右边：「使用中」或「使用」键、⋯ 菜单
     const rt = h("span", { class: "sap-rt" });
+    let ts = null;
     if (t) {
-      rt.append(h("span", { class: "sap-ts" + (t.isErr ? " is-err" : ""), text: t.text }));
+      ts = h("span", { class: "sap-ts" + (t.isErr ? " is-err" : ""), text: t.text });
     } else if (active) {
       const cost = fmtCost(sumCost(view.today));
-      if (cost) rt.append(h("span", { class: "sap-ts", "data-tip": "按单价估算，以服务商账单为准", text: `今日约 ${cost}` }));
+      if (cost) ts = h("span", { class: "sap-ts", "data-tip": "按单价估算，以服务商账单为准", text: `今日约 ${cost}` });
     }
     if (active) {
       rt.append(h("span", { class: "sap-us" }, h("i"), h("span", { text: "使用中" })));
@@ -199,7 +200,7 @@ export function mount(ctx) {
     if (!canManage) setHold(moreBtn, LOCAL_ONLY());
     rt.append(moreBtn);
 
-    r.el.replaceChildren(logo, tx, rt);
+    r.el.replaceChildren(...[logo, tx, ts, rt].filter(Boolean));
     r.refs.moreBtn = moreBtn;
   }
 

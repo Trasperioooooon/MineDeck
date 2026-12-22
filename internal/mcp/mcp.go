@@ -433,10 +433,22 @@ type identity struct {
 
 func (id identity) known() bool { return id.Name != "" }
 
+// clientTitles 有几家报的是程序内部的名字，确认卡片和操作记录里换成用户认得的。
+var clientTitles = map[string]string{
+	"claude-ai":          "Claude Desktop",
+	"claude-code":        "Claude Code",
+	"codex-mcp-client":   "Codex",
+	"cursor-vscode":      "Cursor",
+	"Visual Studio Code": "VS Code",
+}
+
 // actor 操作记录里的 actor：客户端报的名字（清理过、限长）；不知道就写「MCP 客户端」。
 func (id identity) actor() string {
 	if id.Name == "" {
 		return "MCP 客户端"
+	}
+	if t := clientTitles[id.Name]; t != "" {
+		return t
 	}
 	return id.Name
 }

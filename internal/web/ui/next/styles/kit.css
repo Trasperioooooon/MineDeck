@@ -778,10 +778,10 @@
 .aic-r-mono { height: var(--h-field); padding: 0 var(--sp-12); }
 .aic-r-mono .nm { font-family: var(--mono); font-size: var(--fs-label); font-weight: var(--fw-regular); }
 .aic-r-mono.on .nm { color: var(--accent-text); }
-.aic-r .ab { display: flex; align-items: center; gap: var(--sp-6); color: var(--muted); flex: none; }
-.aic-r .ab .ico { width: 14px; height: 14px; }
-.aic-r .ab em { font-style: normal; font-size: var(--fs-mini); color: var(--faint); }
-.aic-r .ab em.w { color: var(--warning-text); }
+.aic-ab { display: flex; align-items: center; gap: var(--sp-6); color: var(--muted); flex: none; }
+.aic-ab .ico { width: 14px; height: 14px; }
+.aic-ab em { font-style: normal; font-size: var(--fs-mini); color: var(--faint); }
+.aic-ab em.w { color: var(--warning-text); }
 .aic-r .pr {
   width: 92px; flex: none; text-align: right; font-size: var(--fs-small); color: var(--faint);
   font-variant-numeric: tabular-nums; white-space: nowrap;

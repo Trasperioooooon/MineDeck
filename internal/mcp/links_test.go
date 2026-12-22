@@ -135,6 +135,15 @@ func TestLinkOnlyWhenInstalled(t *testing.T) {
 	}
 }
 
+// 确认卡片和操作记录里写用户认得的名字，认不出的照客户端报的写。
+func TestActorName(t *testing.T) {
+	for name, want := range map[string]string{"claude-ai": "Claude Desktop", "cursor-vscode": "Cursor", "Zed": "Zed", "": "MCP 客户端"} {
+		if got := (identity{Name: name}).actor(); got != want {
+			t.Errorf("%q：得到 %q，应为 %q", name, got, want)
+		}
+	}
+}
+
 // 命令贴进终端后，程序路径必须原样到达对方。Windows 上做不到的路径改给配置，不给会被终端改写的命令。
 func TestAddCommands(t *testing.T) {
 	for _, c := range []struct {

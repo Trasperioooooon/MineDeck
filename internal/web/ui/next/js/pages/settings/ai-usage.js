@@ -138,7 +138,7 @@ export function mount(ctx) {
       h("div", { class: "sau-ln" },
         h("span", { class: "sau-name", "data-tip": f.tip, text: f.name }),
         useSpan,
-        h("span", { text: " /" }),
+        h("span", { class: "sau-of", text: "/" }),
         limSpan,
       ),
       bar,

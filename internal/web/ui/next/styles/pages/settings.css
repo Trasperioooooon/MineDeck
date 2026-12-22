@@ -3220,6 +3220,7 @@ html.sj-dragging * {
   flex: none;
 }
 .sap-ts {
+  flex: none;
   font-size: var(--fs-label);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -3283,7 +3284,7 @@ html.sj-dragging * {
   display: flex;
   flex-direction: column;
 }
-.sat-m { padding: var(--sp-14) var(--sp-20); }
+.sat-m { padding: var(--sp-4) var(--sp-20) var(--sp-14); } /* 上边距同右栏：两栏的标题在一条线上 */
 .sat-r { padding: var(--sp-4) var(--sp-20) var(--sp-12); }
 .sat-h {
   flex: none;
@@ -3580,7 +3581,7 @@ html.sj-dragging * {
   flex-direction: column;
 }
 .sau-m {
-  padding: var(--sp-14) var(--sp-20);
+  padding: var(--sp-4) var(--sp-20) var(--sp-14);
   gap: var(--sp-8);
 }
 .sau-r { padding: var(--sp-4) var(--sp-20) var(--sp-12); }
@@ -3636,6 +3637,7 @@ html.sj-dragging * {
   font-size: var(--fs-label);
   white-space: nowrap;
 }
+.sau-of { margin-left: var(--sp-6); font-size: var(--fs-label); color: var(--muted); }
 .sau-lim {
   display: inline-flex;
   align-items: center;
@@ -4331,14 +4333,15 @@ html[data-narrow] .sap-body > .k-scroll,
 html[data-narrow] .sat-offwrap > .k-scroll,
 html[data-narrow] .sat-logwrap > .k-scroll { flex: none; }
 html[data-narrow] .sap-row { height: auto; min-height: 64px; flex-wrap: wrap; row-gap: var(--sp-4); padding-top: var(--sp-8); padding-bottom: var(--sp-8); }
-html[data-narrow] .sap-rt { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .sap-ts { order: 1; flex: 1 1 100%; padding-left: calc(var(--h-field) + var(--sp-12)); box-sizing: border-box; white-space: normal; } /* 和上面的名字对齐 */
+html[data-narrow] .sap-model { flex-wrap: wrap; row-gap: var(--sp-2); }
 html[data-narrow] .sat-tr { height: auto; min-height: var(--h-nav); flex-wrap: wrap; row-gap: var(--sp-4); padding-top: var(--sp-4); padding-bottom: var(--sp-4); }
 html[data-narrow] .sat-nm { flex: 1 1 auto; white-space: normal; }
 html[data-narrow] .sat-st { flex: 1 1 100%; order: 3; }
 html[data-narrow] .sat-kv { height: auto; min-height: var(--h-btn); flex-wrap: wrap; row-gap: var(--sp-2); }
 html[data-narrow] .sat-v { white-space: normal; overflow-wrap: anywhere; }
 html[data-narrow] .sau-lb { height: auto; min-height: 18px; flex-wrap: wrap; row-gap: var(--sp-2); }
-html[data-narrow] .sau-kv { height: auto; min-height: var(--h-btn); flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .sau-kv { height: auto; min-height: var(--h-btn); } /* 字长了自己换行，键不掉到下一行 */
 html[data-narrow] .sau-v { white-space: normal; overflow-wrap: anywhere; }
 html[data-narrow] .sau-lim { height: var(--h-pill); min-width: 44px; } /* 窄屏里手指点的东西至少 30 见方，上限数字也要点得到 */
 html[data-narrow] .sau-lim-input { font-size: var(--fs-h3); }
