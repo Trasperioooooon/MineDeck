@@ -318,6 +318,39 @@ module.exports = {
     await t.until(() => puts.length === 1 && t.mock.state.ai.key === "", "确认以后才保存，旧 Key 清掉");
   },
 
+  "设置→AI：换到不用 Key 的 Ollama，保存也要先问再清旧 Key，说的是换回来要重填、不劝人填新 Key；旧 Key 读不出来时也一样": async t => {
+    const dlg = ".k-mask:not(.is-leave) .k-dlg";
+    for (const keyBroken of [false, true]) {
+      const at = keyBroken ? "旧 Key 读不出来：" : "旧 Key 好的：";
+      await t.state({ ai: { reset: true, preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-before-ollama", keyBroken } });
+      const page = await t.open("#/settings/ai");
+      await page.waitForSelector(".sai");
+      const puts = [];
+      page.on("request", r => { if (r.method() === "PUT" && new URL(r.url()).pathname === "/api/ai/provider") puts.push(1); });
+
+      const pick = async name => { await page.click('.sai-f[data-k="preset"] .k-select'); await page.click(`.k-menu .k-menu-it:has-text("${name}")`); };
+      const tip = () => page.evaluate(() => [...document.querySelectorAll(".k-sbar [data-tip]")].find(e => e.textContent === "保存将清除旧 API Key")?.dataset.tip || "");
+      await pick("通义千问");
+      await t.until(async () => (await tip()).includes("填入新 API Key"), at + "先选别家：保存条提示将清除旧 Key，可以先填新的");
+      await pick("Ollama");
+      await page.fill('input[data-in="model"]', "qwen3:8b");
+      await t.until(async () => (await tip()).includes("换回原服务商"), async () => at + "改选 Ollama：保存条的提示要跟着换，实际：" + await tip());
+      t.mock.state.ai.keyBroken = false; // 读不出来的那一轮：用户这时解了锁，页面还不知道
+      await page.click(".k-sbar-save");
+      await page.waitForSelector(dlg);
+      const text = (await page.locator(dlg).textContent()) || "";
+      t.ok(text.includes("Ollama") && text.includes("无需 API Key") && text.includes("重新填写") && !text.includes("输入新 API Key"), at + "确认框的说法：" + text);
+      await page.click(dlg + ' [data-key="cancel"]');
+      await page.waitForSelector(".k-mask", { state: "detached" });
+      t.eq([puts.length, t.mock.state.ai.preset, t.mock.state.ai.key], [0, "deepseek", "sk-before-ollama"], at + "取消以后什么都不动");
+
+      await page.click(".k-sbar-save");
+      await page.waitForSelector(dlg);
+      await page.click(dlg + ' [data-key="ok"]');
+      await t.until(() => puts.length === 1 && t.mock.state.ai.preset === "ollama" && t.mock.state.ai.key === "", at + "确认以后才换过去、清掉旧 Key");
+    }
+  },
+
   // ===== 设置 → AI 局域网助手开关（部分覆盖 L1502 的差口）=====
 
   "设置→AI：拨动「局域网可用 AI 助手」开关即时发 PUT /api/ai/assistant，关掉传 lan: false、打开传 lan: true": async t => {
