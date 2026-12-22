@@ -5,7 +5,7 @@
 // 迟到的结果不能覆盖新的（每次打开递增 seq），打字搜索时列表回来不重建搜索框、已打的字不丢。
 //
 // 选模型：PUT /api/ai/profiles {id, model, activate: true}。
-//   空会话直接切换；会话有内容、换了以后仍能接着用（同一家、不是 Claude 协议、能力和图片支持不冲突）直接切换；
+//   空会话直接切换；会话有内容、换了以后仍能接着用（同一家、Claude 未换模型、仅建议会话未换模型、有图时目标支持看图）直接切换；
 //   否则先确认「切换服务商并新建会话」，确认后切换并用同一台服务器新建会话。
 //   能不能接着用以后端返回的会话 stale 为准，这里的判断只决定要不要先问，判断错了也不能丢会话。
 
@@ -27,10 +27,14 @@ const BUSY_TIP = "AI 正在回复，请先停止或等待完成";
 
 // 模型列表缓存：profile id → { rev, keySet, models, error }。整页期间留着；rev 或 keySet 变了作废
 const modelCache = new Map();
+const cacheFor = prof => {
+  const c = modelCache.get(prof.id);
+  return c && c.rev === prof.rev && c.keySet === !!prof.keySet ? c : null;
+};
 // 取失败的不算：下次打开再试一次
 const isFresh = prof => {
-  const c = modelCache.get(prof.id);
-  return !!c && !c.error && c.rev === prof.rev && c.keySet === !!prof.keySet;
+  const c = cacheFor(prof);
+  return !!c && !c.error;
 };
 let popSeq = 0; // 每次打开浮层递增：关掉、重开以后，前一次请求回来的一律作废
 
@@ -138,7 +142,7 @@ export function createModels(ctx) {
   }
 
   // ---- 连接服务商弹窗（设置页共用 kit/ai-connect.js，不写第二份）----
-  async function openConnect() {
+  async function openConnect(id = "", step = "") {
     let s = settings();
     try {
       s = await api.get("/api/ai/settings");
@@ -147,7 +151,10 @@ export function createModels(ctx) {
     openAiConnect({
       api,
       settings: s,
-      onChange: view => { state.settings = view; },
+      id,
+      step,
+      // 只换 API Key 时 rev 和 keySet 都不变，保存成功就清空整个模型缓存
+      onChange: view => { modelCache.clear(); state.settings = view; },
       onDone: view => {
         if (view) state.settings = view;
         act.afterConnect();
@@ -161,7 +168,9 @@ export function createModels(ctx) {
     if (!info.canManage) return; // 局域网设备只读：芯片上悬停已经说明，点 不开
     if (info.busy) return; // 忙着时芯片是 hold 态，点由 hold 弹原因，这里不开
     const mySeq = ++popSeq;
-    const loading = new Set(); // 正在取列表的几家
+    const loading = new Map(); // profile id → `${rev}:${keySet}`，正在拉取的版本
+    const attempted = new Map(); // 这次打开已尝试拉取过的版本：快失败时不被同一次打开的 settings 回包重复发，配置变了仍会重拉
+    const profSig = prof => `${prof.rev || ""}:${!!prof.keySet}`;
 
     const input = h("input", {
       type: "text",
@@ -195,7 +204,12 @@ export function createModels(ctx) {
     api.get("/api/ai/settings").then(fresh => {
       if (mySeq !== popSeq || !pop) return;
       state.settings = fresh;
-      for (const prof of profiles()) if (!isFresh(prof) && !prof.missing && !loading.has(prof.id)) fetchModels(prof, mySeq);
+      const curProfs = profiles();
+      const validIds = new Set(curProfs.filter(x => !x.missing).map(x => x.id));
+      for (const id of [...loading.keys()]) if (!validIds.has(id)) loading.delete(id);
+      for (const prof of curProfs) {
+        if (!isFresh(prof) && !prof.missing && attempted.get(prof.id) !== profSig(prof)) fetchModels(prof, mySeq);
+      }
       paintList();
     }).catch(() => {});
 
@@ -203,17 +217,25 @@ export function createModels(ctx) {
     requestAnimationFrame(() => input.focus({ preventScroll: true }));
 
     async function fetchModels(prof, seq) {
-      loading.add(prof.id);
+      const sig = profSig(prof);
+      attempted.set(prof.id, sig);
+      loading.set(prof.id, sig);
       try {
         const res = await api.post("/api/ai/models", { id: prof.id });
-        if (seq !== popSeq || !pop) return; // 迟到的结果不覆盖新的
+        if (seq !== popSeq || !pop || loading.get(prof.id) !== sig) return; // 迟到或已被新配置顶替的结果作废
         modelCache.set(prof.id, { rev: prof.rev, keySet: !!prof.keySet, models: Array.isArray(res && res.models) ? res.models : [], error: "" });
       } catch (e) {
-        if (seq !== popSeq || !pop) return;
+        if (seq !== popSeq || !pop || loading.get(prof.id) !== sig) return;
         modelCache.set(prof.id, { rev: prof.rev, keySet: !!prof.keySet, models: null, error: (e && (e.hint || e.message)) || "请求失败" });
       }
       loading.delete(prof.id);
       if (seq === popSeq && pop) paintList();
+    }
+
+    function groupLabel(prof) {
+      const base = providerName(prof, presets()) || prof.preset;
+      const host = prof.preset === "custom" ? hostOf(prof.baseUrl) : "";
+      return host ? `${base} · ${host}` : base;
     }
 
     function paintList() {
@@ -222,7 +244,23 @@ export function createModels(ctx) {
       const activeId = settings().active || "";
       const rows = [];
       for (const prof of profiles()) {
-        const cached = modelCache.get(prof.id);
+        // 没配置完整的服务商不列模型、不能选；点一行直接打开连接弹窗补全
+        if (prof.missing) {
+          if (q) continue;
+          rows.push(h("div", { class: "as-pop-gp" },
+            providerLogo(prof.preset, "s"),
+            h("span", { text: groupLabel(prof) }),
+          ));
+          rows.push(h("button", {
+            type: "button",
+            class: "as-pop-miss",
+            text: prof.missing,
+            onclick: () => { closePop(); openConnect(prof.id, "key"); },
+          }));
+          continue;
+        }
+        const cached = cacheFor(prof);
+        const isLoading = loading.get(prof.id) === profSig(prof);
         let models = cached && cached.models ? cached.models.slice() : null;
         // 当前用的模型不在列表里也要能看见、能点（比如列表里没有的旧模型名）
         if (models && prof.model && !models.some(m => m.id === prof.model)) {
@@ -231,11 +269,11 @@ export function createModels(ctx) {
         const shown = (models || (prof.model ? [{ id: prof.model, tools: null, vision: null }] : []))
           .filter(m => !q || String(m.id).toLowerCase().includes(q));
         const failed = cached && cached.error;
-        if (!shown.length && !failed && !loading.has(prof.id)) continue;
+        if (!shown.length && !failed && !isLoading) continue;
         rows.push(h("div", { class: "as-pop-gp" },
           providerLogo(prof.preset, "s"),
           // 自定义接口可以有几份，名字都一样：带上主机名才分得清
-          h("span", { text: (providerName(prof, presets()) || prof.preset) + (prof.preset === "custom" ? ` · ${hostOf(prof.baseUrl)}` : "") }),
+          h("span", { text: groupLabel(prof) }),
         ));
         for (const m of shown) {
           const on = prof.id === activeId && m.id === prof.model;
@@ -250,7 +288,7 @@ export function createModels(ctx) {
             on ? h("span", { class: "as-pop-ck", html: icon("check") }) : null,
           ));
         }
-        if (loading.has(prof.id)) rows.push(h("div", { class: "as-pop-gp", text: "正在获取模型列表…" }));
+        if (isLoading) rows.push(h("div", { class: "as-pop-gp", text: "正在获取模型列表…" }));
         if (failed) {
           rows.push(h("div", { class: "as-pop-err", text: `模型列表获取失败：${cached.error}` }));
         }
@@ -261,20 +299,22 @@ export function createModels(ctx) {
     }
   }
 
-  /** 换模型：四种情况见文件头注释 */
+  /** 换模型：按后端 staleFor 判断要不要先问，最终以 stale 为准 */
   async function pickModel(profileId, model) {
     const prof = profiles().find(p => p.id === profileId);
-    if (!prof) return;
+    if (!prof || prof.missing) return;
     const cur = state.cur;
     if (cur && cur.busy) return; // 芯片 hold 着，这里再兜一道
     const empty = !cur || !(cur.items || []).length;
-    // 换了以后还能不能接着用（只决定要不要先问；最终以后端的 stale 为准）。认会话开的时候那一份配置的编号：
-    // 自定义接口可以有几份，服务商种类一样不等于同一家；换回原来那家的，旧会话又能接着用，不用新建
+    // 认会话开的时候那一份配置的编号：自定义接口可以有几份，服务商种类一样不等于同一家；
+    // 目标模型 tools===false 不先问（后端以实际测试为准），而仅建议会话换了模型会清空已测能力、需开新会话
     const sameHome = !!cur && prof.id === cur.profile;
-    const claude = prof.protocol === "anthropic" && !!model && model.id !== cur?.sessionModel;
-    const capOk = !model || model.tools !== false;
+    const targetModel = model ? model.id : prof.model;
+    const changedModel = !!cur && !!targetModel && targetModel !== cur.sessionModel;
+    const claude = prof.protocol === "anthropic" && changedModel;
+    const adviceChanged = !!cur?.adviceOnly && changedModel;
     const visionOk = !(cur && cur.images > 0) || !model || model.vision !== false;
-    const direct = empty || (sameHome && !claude && capOk && visionOk);
+    const direct = empty || (sameHome && !claude && !adviceChanged && visionOk);
 
     if (!direct) {
       const ans = await confirm({
@@ -368,5 +408,5 @@ export function createModels(ctx) {
     }
   }
 
-  return { chipInfo, openModelPicker, openServerPicker, openEffortPicker, openConnect, activeProfile, closePop };
+  return { chipInfo, openModelPicker, openServerPicker, openEffortPicker, openConnect, closePop };
 }

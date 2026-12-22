@@ -1,12 +1,15 @@
 // AI 助手底部确认框（第二稿）：当前会话等确认的提案、读取本机文件的请求和外部 AI 的提案排成一队，
-// 按提出的先后一件一件显示，多于一件时写「1 / 2」。确认框整块顶替输入框（composer 的 DOM 不动，
-// 字、附件、光标都留着，处理完原样回来）。没有连接服务商、局域网助手关闭、正在看会话记录时，
-// 外部 AI 的提案照样能在抽屉底部确认（仅本机）。
+// 按提出的先后一件一件显示，多于一件时写「1 / 2」；正在显示的那一件只要还有效就一直排第一，
+// 不被后来的挤走；换上下一件的头 400 毫秒键不可点，防止连点落到下一件上。确认框整块顶替输入框
+// （composer 的 DOM 不动，字、附件、光标都留着，处理完原样回来）。没有连接服务商、局域网助手关闭、
+// 正在看会话记录时，外部 AI 的提案照样能在抽屉底部确认（仅本机）。
 //
-// 改动清单、命令和执行时间完整显示：换行、不截断、不用省略号；清单长了在框里自己滚，底下的键一直看得见。
-// 参数的完整内容在标题右边的小图标键里（原来「具体参数」的内容）。危险操作先打开开关，要同意条款的
-// 先打开开关并能点开条款原文，没打开时主键看着灰、点了晃一下开关。拒绝：点「拒绝」出现理由框（选填），
-// 再点「确认拒绝」。有效期剩一分钟以内才显示倒计时；过期、被作废、在别的窗口处理掉了，换成下一件或输入框。
+// 标题和下面的开关、操作键固定，中间（谁提的、摘要、改动清单、警告、文件对比）合成一个区域一起滚，
+// 整个确认框最高占抽屉的七成。摘要和改动清单保留空白和换行、完整显示；参数的完整内容在标题右边的
+// 小图标键里（不截断，长了在弹窗里滚）。危险操作先打开开关，要同意条款的先打开开关并能点开条款原文，
+// 没打开时主键看着灰、点了晃一下开关。拒绝：点「拒绝」出现理由框（选填），再点「确认拒绝」。
+// 有效期剩一分钟以内才显示倒计时；后端不会主动推过期结局，提案到点时挪走它、把对话里那一条重画成
+// 「已过期」，并在输入框上方给出继续回复的入口。
 
 import { api } from "../../core/api.js";
 import { h } from "../../core/dom.js";
@@ -17,8 +20,8 @@ import { attachVScroll } from "../../kit/scroll.js";
 import { createSwitch } from "../../kit/switch.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
-import { fmtExpires } from "./attachments.js";
-import { renderKv } from "./render.js";
+import { fmtExpires, fmtSize } from "./attachments.js";
+import { executing, isDockPending, isExpiredProposal, renderKv } from "./render.js";
 
 const READ_TIP = "MineDeck 文件夹以外的文件，需经你允许后才会读取；MineDeck 文件夹里的服务器日志与配置无需询问。读取的内容发送前同样会替换 Windows 用户名、局域网 IP、API Key 与令牌。存放密钥与密码的文件始终不读取。";
 const ALWAYS_TIP = "以后 AI 读取本机文件不再询问（存放密钥与密码的文件除外），可在「设置 → AI → 用量与权限」改回";
@@ -38,14 +41,21 @@ function appendPathWithWbr(el, rawPath) {
   });
 }
 
+function isExpiredIso(iso) {
+  const exp = Date.parse(iso);
+  return Number.isFinite(exp) && exp <= Date.now();
+}
+
 export function createDock(ctx) {
   const { state, act } = ctx;
   const el = h("div", { class: "as-dock", role: "group", "aria-label": "等待确认", hidden: true });
 
   let currentKey = ""; // 正在显示的那一件的 key
-  const dismissed = new Set(); // 本地已经过期、先挪走的（等后端推送真正的结局）
   let timer = 0;
-  let vsList = null;
+  let guardTimer = 0; // 换上下一件的头 400 毫秒禁点，防连点误落下一件
+  let vsBody = null;
+  let expiredSid = "";
+  const expiredPainted = new Set(); // 已在对话里重画成「已过期」的提案 id
 
   // ---- 队列派生：当前会话等确认的 + 外部 AI 的，按提出的先后排 ----
   function rawQueue() {
@@ -54,8 +64,7 @@ export function createDock(ctx) {
     if (s) {
       for (const it of s.items || []) {
         for (const t of it.tools || []) {
-          if (t.status !== "pending" || !t.proposal) continue;
-          if (t.proposal.kind === "guide") continue; // 引导卡留在对话里，不进确认框
+          if (!isDockPending(t)) continue; // 排除已过期和引导卡
           out.push({
             key: t.proposal.id,
             src: "session",
@@ -70,6 +79,7 @@ export function createDock(ctx) {
     }
     if (env.isLocal) {
       for (const p of state.mcpPending) {
+        if (isExpiredIso(p.expires)) continue;
         out.push({ key: p.id, src: "mcp", p, time: p.created || p.expires || "" });
       }
     }
@@ -79,20 +89,26 @@ export function createDock(ctx) {
 
   function queue() {
     const q = rawQueue();
-    // 后端已经给出结局的，本地过期标记可以清掉
-    const live = new Set(q.map(x => x.key));
-    for (const k of [...dismissed]) if (!live.has(k)) dismissed.delete(k);
-    return q.filter(x => !dismissed.has(x.key));
+    // 正在显示的那一件只要还有效就一直排第一：会话提案按回复开始时间算，可能早于正在处理的外部提案
+    const idx = currentKey ? q.findIndex(x => x.key === currentKey) : -1;
+    if (idx > 0) {
+      const [cur] = q.splice(idx, 1);
+      q.unshift(cur);
+    }
+    return q;
   }
 
   // ---- 确认 / 拒绝 / 读文件的提交（走现在的接口）----
   async function confirmProposal(pid, { ack, consent }) {
+    executing.add(pid);
     try {
       await api.post(`/api/ops/proposals/${encodeURIComponent(pid)}/confirm`, { ack: !!ack, consent: !!consent });
       return true;
     } catch (e) {
       toastErr("确认执行失败", e);
       return false;
+    } finally {
+      executing.delete(pid);
     }
   }
 
@@ -106,8 +122,8 @@ export function createDock(ctx) {
     }
   }
 
-  async function decideFileRead(readId, decision) {
-    if (!state.curId) return false;
+  async function decideFileRead(sessionId, readId, decision) {
+    if (!sessionId) return false;
     if (decision === "always") {
       const ans = await confirm({
         title: "总是允许 AI 读取本机文件？",
@@ -119,7 +135,7 @@ export function createDock(ctx) {
       if (ans !== "ok") return false;
     }
     try {
-      await api.post(`/api/assistant/sessions/${encodeURIComponent(state.curId)}/fileread`, { id: readId, decision });
+      await api.post(`/api/assistant/sessions/${encodeURIComponent(sessionId)}/fileread`, { id: readId, decision });
       return true;
     } catch (e) {
       toastErr("处理读取请求失败", e);
@@ -144,7 +160,7 @@ export function createDock(ctx) {
     if (btn && doing) btn.textContent = old;
   }
 
-  /** 改动清单：完整显示，换行、不截断、不用省略号；长了在框里自己滚 */
+  /** 改动清单、摘要、警告、文件对比：完整显示，放进统一的滚动区里一起滚 */
   function renderChanges(p) {
     const plan = p.plan || {};
     const nodes = [];
@@ -161,14 +177,7 @@ export function createDock(ctx) {
         dd.appendChild(h("ins", { text: c.after || "" }));
         dl.appendChild(dd);
       }
-      const box = h("div", { class: "as-dk-clbox" }, dl);
-      nodes.push(box);
-      requestAnimationFrame(() => {
-        if (!box.isConnected) return;
-        if (vsList) { vsList.destroy(); vsList = null; }
-        vsList = attachVScroll(box);
-        vsList.paint();
-      });
+      nodes.push(h("div", { class: "as-dk-clbox" }, dl));
     }
     if (plan.warning) {
       nodes.push(h("div", { class: "as-dk-warn" },
@@ -187,17 +196,21 @@ export function createDock(ctx) {
     return nodes;
   }
 
-  /** 标题右边的小图标键：点开看参数的完整内容（原来「具体参数」里的东西） */
+  /** 标题右边的小图标键：点开看参数的完整内容，不截断，长了在弹窗里滚 */
   function openParams(p) {
-    openModal({
+    const kv = renderKv(p.args, { full: true });
+    let vs = null;
+    const { promise } = openModal({
       title: "具体参数",
       width: 560,
-      extra: h("div", { class: "as-dk-args" }, renderKv(p.args)),
+      extra: h("div", { class: "as-dk-args" }, kv),
       buttons: [{ key: "close", label: "关闭", tone: "primary" }],
       focus: "close",
       backdropClose: true,
       cancelValue: "close",
+      onMount: () => { vs = attachVScroll(kv); },
     });
+    promise.finally(() => { if (vs) vs.destroy(); });
   }
 
   /** 普通提案（会话内的或外部 AI 的） */
@@ -205,7 +218,10 @@ export function createDock(ctx) {
     const p = item.p;
     const danger = p.level === "D";
     const external = item.src === "mcp";
-    const inst = (p.args && typeof p.args === "object" && p.args.inst) || (state.cur && state.cur.inst) || "";
+    const args = p.args && typeof p.args === "object" ? p.args : null;
+    // 外部 AI 的提案只认它自己参数里的服务器（新建服务器认 args.name），不能带入当前会话的服务器
+    const ownInst = (args && (args.inst || (p.op === "instance.create" && args.name))) || "";
+    const inst = external ? ownInst : (ownInst || (state.cur && state.cur.inst) || "");
     const who = external
       ? `${p.actor || "外部 AI"} 提出${inst ? ` · ${inst}` : ""}`
       : (inst || "");
@@ -227,10 +243,15 @@ export function createDock(ctx) {
     const expEl = p.expires ? h("span", { class: "as-exp", "data-exp": p.expires, hidden: true }) : null;
     if (expEl) head.appendChild(expEl);
 
-    const box = h("div", { class: "as-dk" + (danger ? " is-danger" : "") , "data-pid": p.id },
-      head,
+    const bodyNodes = [
       who ? h("div", { class: "as-dk-who", text: who }) : null,
       ...renderChanges(p),
+    ].filter(Boolean);
+    const bodyEl = bodyNodes.length ? h("div", { class: "as-dk-body" }, ...bodyNodes) : null;
+
+    const box = h("div", { class: "as-dk" + (danger ? " is-danger" : ""), "data-pid": p.id },
+      head,
+      bodyEl,
     );
 
     // 开关：危险操作的确认开关、同意条款的开关，两样都要时两个都要开
@@ -335,33 +356,29 @@ export function createDock(ctx) {
     const pathEl = h("div", { class: "as-rdf" });
     appendPathWithWbr(pathEl, p.path || "");
     const pathBox = h("div", { class: "as-dk-rdp" }, pathEl);
-    if (p.size > 0) pathBox.appendChild(h("div", { class: "as-rdm", text: fmtSizeOf(p.size) }));
+    if (p.size > 0) pathBox.appendChild(h("div", { class: "as-rdm", text: fmtSize(p.size) }));
 
-    const box = h("div", { class: "as-dk as-dk-read", "data-pid": p.id },
-      head,
+    const bodyEl = h("div", { class: "as-dk-body" },
       pathBox,
       p.why ? h("div", { class: "as-dk-sum" },
         h("span", { class: "as-why", text: "原因" }),
         document.createTextNode(p.why),
       ) : null,
     );
+    const box = h("div", { class: "as-dk as-dk-read", "data-pid": p.id },
+      head,
+      bodyEl,
+    );
 
     const noBtn = h("button", { type: "button", class: "k-btn k-btn-ghost", "data-act": "rdno", "aria-label": `拒绝读取 ${name}`, text: "拒绝" });
     const allBtn = h("button", { type: "button", class: "k-btn", "data-act": "rdall", "data-tip": ALWAYS_TIP, text: "总是允许" });
     const okBtn = h("button", { type: "button", class: "k-btn k-btn-pri", "data-act": "rdok", "aria-label": `允许本次读取 ${name}`, text: "允许本次" });
-    const run = decision => submit(box, () => decideFileRead(p.id, decision));
+    const run = decision => submit(box, () => decideFileRead(item.sessionId, p.id, decision));
     noBtn.addEventListener("click", () => run("reject"));
     allBtn.addEventListener("click", () => run("always"));
     okBtn.addEventListener("click", () => run("once"));
     box.appendChild(h("div", { class: "as-dk-ft" }, h("div", { class: "as-acts as-rf" }, noBtn, allBtn, okBtn)));
     return box;
-  }
-
-  function fmtSizeOf(n) {
-    if (!Number.isFinite(n) || n < 0) return "0 B";
-    if (n < 1024) return `${n} B`;
-    if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
-    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
   }
 
   /** 队列变了：第一件还是原来那件就只改「1 / 2」，不重画——正在填的拒绝理由、打开了的开关不能丢 */
@@ -377,7 +394,10 @@ export function createDock(ctx) {
 
   /** 画队列里的第一件；currentKey 不在队列里了（处理掉、过期、被作废）就换成下一件 */
   function render(q) {
-    if (vsList) { vsList.destroy(); vsList = null; }
+    const prevKey = currentKey;
+    clearTimeout(guardTimer);
+    guardTimer = 0;
+    if (vsBody) { vsBody.destroy(); vsBody = null; }
     if (!q.length) {
       currentKey = "";
       el.replaceChildren();
@@ -389,26 +409,67 @@ export function createDock(ctx) {
       ? renderRead(item, q.length)
       : renderProposal(item, q.length);
     el.replaceChildren(node);
+    const bodyEl = node.querySelector(":scope > .as-dk-body");
+    if (bodyEl) {
+      vsBody = attachVScroll(bodyEl);
+      requestAnimationFrame(() => { if (vsBody) vsBody.paint(); });
+    }
+    // 换上下一件的头 400 毫秒禁点，防连点落到下一件上；第一件刚出现时不用
+    if (prevKey && prevKey !== currentKey) {
+      const btns = [...node.querySelectorAll("button")];
+      btns.forEach(b => { b.disabled = true; });
+      guardTimer = setTimeout(() => {
+        guardTimer = 0;
+        if (!node.isConnected || node.dataset.busy) return;
+        btns.forEach(b => { b.disabled = false; });
+      }, 400);
+    }
     tickExpiry(); // 倒计时：剩一分钟以内才显示
   }
 
-  // ---- 有效期倒计时：剩一分钟以内才显示；到点本地先挪到下一件 ----
+  // ---- 有效期倒计时：剩一分钟以内才显示；后端不会主动推过期结局，到点时挪走确认框、重画对话消息并刷新状态行 ----
   function tickExpiry() {
-    const q = queue();
-    const item = q[0];
-    const expEl = el.querySelector("[data-exp]");
-    if (!item || !expEl) return;
-    const f = fmtExpires(expEl.dataset.exp);
-    if (!Number.isFinite(f.left)) return;
-    if (f.left <= 0) {
-      // 过期了：本地先挪走，等后端推送「已过期」的结局；对话里的结果行由后端推送画
-      dismissed.add(item.key);
-      act.syncFoot();
-      return;
+    let changed = false;
+    const s = state.cur;
+    if (expiredSid !== state.curId) {
+      expiredSid = state.curId;
+      expiredPainted.clear();
     }
-    expEl.hidden = !f.soon; // 剩一分钟以内才显示
-    expEl.textContent = f.text;
-    expEl.classList.toggle("is-soon", f.soon);
+    if (s) {
+      for (const it of s.items || []) {
+        let hit = false;
+        for (const t of it.tools || []) {
+          if (isExpiredProposal(t) && !expiredPainted.has(t.proposal.id)) {
+            expiredPainted.add(t.proposal.id);
+            hit = true;
+          }
+        }
+        if (hit) {
+          changed = true;
+          if (state.view === "chat") ctx.ui.patchItemDom(it);
+        }
+      }
+    }
+    const expEl = el.querySelector("[data-exp]");
+    if (expEl) {
+      const f = fmtExpires(expEl.dataset.exp);
+      if (Number.isFinite(f.left)) {
+        if (f.left <= 0 && executing.has(currentKey)) {
+          expEl.hidden = true;
+        } else if (f.left <= 0) {
+          // 后端不会主动推过期结局：挪走这一件并刷新底部区，让对话里画成「已过期」、输入框给出「继续回复」
+          changed = true;
+        } else {
+          expEl.hidden = !f.soon; // 剩一分钟以内才显示
+          expEl.textContent = f.text;
+          expEl.classList.toggle("is-soon", f.soon);
+        }
+      }
+    }
+    if (changed) {
+      act.syncFoot();
+      ctx.composer.sync();
+    }
   }
 
   function startTimer() {

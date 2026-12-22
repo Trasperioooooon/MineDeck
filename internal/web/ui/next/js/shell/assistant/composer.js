@@ -12,12 +12,13 @@ import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { providerLogo } from "../../kit/ai-connect.js";
 import { estimateSendTokens, MAX_FILES, prepareAttachment } from "./attachments.js";
-import { renderFileCard } from "./render.js";
+import { isExpiredProposal, renderFileCard } from "./render.js";
 import { effortLabel } from "./models.js";
 
-const AI_GUARANTEE_TIP = "待装项目的增减直接暂存并记录。清空清单、安装和其他写操作须由你确认，危险操作还需额外确认。\n发给 AI 前会自动替换路径用户名、局域网 IP、密钥与密码。";
 const LAN_MODEL_TIP = "局域网设备不可更换模型，请在主机上修改";
 const BUSY_TIP = "AI 正在回复，请先停止或等待完成";
+
+const sentFileKey = (sid, itemId) => `${sid}:${itemId}`;
 
 export function createComposer(ctx) {
   const { state, act } = ctx;
@@ -47,20 +48,58 @@ export function createComposer(ctx) {
   }
 
   // ---- 附件 ----
+  let recheckSeq = 0;
+  let rechecking = null; // { sid, vision }
+
   async function addFiles(fileList) {
     const incoming = [...(fileList || [])];
     if (!incoming.length) return;
+    const sid = state.curId;
     const vision = currentVision();
     for (const f of incoming) {
+      if (state.curId !== sid) return;
       if (state.pendingFiles.length >= MAX_FILES) {
         toast(`一条消息最多附带 ${MAX_FILES} 个附件`);
         break;
       }
       const prep = await prepareAttachment(f, { vision });
+      if (state.curId !== sid) return;
+      if (prep.kind === "image") prep._vision = vision;
       state.pendingFiles.push(prep);
     }
+    if (state.curId !== sid) return;
     renderPendingFiles();
     sync();
+  }
+
+  /** 换了模型导致看图能力变化时，把待发图片重新走一遍校验与缩略图生成（文件自身的毛病照旧报） */
+  async function recheckImages(vision) {
+    const sid = state.curId;
+    if (rechecking && rechecking.sid === sid && rechecking.vision === vision) return;
+    const targets = state.pendingFiles.filter(f => f.kind === "image" && f.file && f._vision !== vision);
+    if (!targets.length) return;
+    const seq = ++recheckSeq;
+    rechecking = { sid, vision };
+    try {
+      const updates = new Map();
+      for (const old of targets) {
+        const prep = await prepareAttachment(old.file, { vision });
+        if (seq !== recheckSeq || state.curId !== sid) return;
+        prep._vision = vision;
+        updates.set(old.id, prep);
+      }
+      if (seq !== recheckSeq || state.curId !== sid) return;
+      state.pendingFiles = state.pendingFiles.map(f => updates.get(f.id) || f);
+      renderPendingFiles();
+      sync();
+    } finally {
+      if (seq === recheckSeq) rechecking = null;
+    }
+  }
+
+  function clearFiles() {
+    state.pendingFiles = [];
+    renderPendingFiles();
   }
 
   function renderPendingFiles() {
@@ -106,6 +145,17 @@ export function createComposer(ctx) {
     return s.images > 0 ? `（含对话里每轮都会重发的 ${s.images.toLocaleString("en-US")} 张图片）` : "";
   }
 
+  /** 统计当前会话里仍在等待的、以及已自己过期的提案（后端不主动推过期结局） */
+  function pendingSummary(s) {
+    const tools = (s.items || []).flatMap(it => (it.tools || []).filter(t => t.status === "pending"));
+    const hasGuide = tools.some(t => t.proposal?.kind === "guide");
+    const hasRead = tools.some(t => t.proposal?.kind === "read");
+    const hasLiveProp = tools.some(t => t.proposal && t.proposal.kind !== "guide" && t.proposal.kind !== "read" && !isExpiredProposal(t));
+    const hasExpiredProp = tools.some(t => isExpiredProposal(t));
+    const hasLivePending = hasGuide || hasRead || hasLiveProp || (!!s.waiting && !hasExpiredProp);
+    return { hasGuide, hasRead, hasExpiredProp, hasLivePending };
+  }
+
   // ---- 状态行（文字和行为照旧）----
   function paintStatusLines(retryText = "") {
     if (!statusLinesEl) return;
@@ -140,30 +190,29 @@ export function createComposer(ctx) {
       });
     }
 
-    if (s.waiting) {
-      const hasGuide = (s.items || []).some(it =>
-        (it.tools || []).some(t => t.status === "pending" && t.proposal?.kind === "guide"));
-      const hasReadPending = (s.items || []).some(it =>
-        (it.tools || []).some(t => t.status === "pending" && t.proposal && t.proposal.kind === "read"));
-      addLine("clock", hasGuide
+    const ps = pendingSummary(s);
+    const continueBtn = () => h("button", {
+      type: "button",
+      class: "k-btn k-btn-sm",
+      text: "继续回复",
+      onclick: async () => {
+        try { await api.post(`/api/assistant/sessions/${encodeURIComponent(s.id)}/continue`); }
+        catch (e) { toastErr("继续回复失败", e); }
+      },
+    });
+
+    if (ps.hasLivePending) {
+      addLine("clock", ps.hasGuide
         ? "手动操作后请回到此处反馈；发送新消息将取消未处理的卡片"
-        : hasReadPending
+        : ps.hasRead
         ? "有读取文件或操作请求待确认；直接发新消息会让未处理的卡片作废"
         : "有操作卡片待确认；直接发新消息会让未确认的卡片作废", { warn: true });
+    } else if (ps.hasExpiredProp && !s.busy && !s.stale) {
+      addLine("clock", "待确认的操作已过期", { warn: true, action: continueBtn() });
     }
 
     if (s.needReply && !s.busy && !s.stale) {
-      addLine("info", "上次回复未完成", {
-        action: h("button", {
-          type: "button",
-          class: "k-btn k-btn-sm",
-          text: "继续回复",
-          onclick: async () => {
-            try { await api.post(`/api/assistant/sessions/${encodeURIComponent(s.id)}/continue`); }
-            catch (e) { toastErr("继续回复失败", e); }
-          },
-        }),
-      });
+      addLine("info", "上次回复未完成", { action: continueBtn() });
     }
 
     if (s.long) {
@@ -245,6 +294,8 @@ export function createComposer(ctx) {
 
     paintStatusLines();
     syncChips();
+    const v = currentVision();
+    if (state.pendingFiles.some(f => f.kind === "image" && f.file && f._vision !== v)) recheckImages(v);
 
     // 排错资料 chip
     if (attachChipWrap) {
@@ -280,7 +331,8 @@ export function createComposer(ctx) {
       setHold(sendBtn, "");
       sendBtn.dataset.tip = "停止回复";
     } else {
-      sendBtn.className = "as-snd" + (s.waiting ? " is-plain" : "");
+      const liveWaiting = pendingSummary(s).hasLivePending;
+      sendBtn.className = "as-snd" + (liveWaiting ? " is-plain" : "");
       sendBtn.innerHTML = icon("arrowUp");
       sendBtn.setAttribute("aria-label", "发送消息");
 
@@ -306,7 +358,7 @@ export function createComposer(ctx) {
         setHold(sendBtn, "请输入内容或添加附件", { target: taEl });
       } else {
         setHold(sendBtn, "");
-        sendBtn.dataset.tip = s.waiting ? "发送（未处理的确认卡片将作废）" : "发送（Enter）";
+        sendBtn.dataset.tip = liveWaiting ? "发送（未处理的确认卡片将作废）" : "发送（Enter）";
       }
     }
   }
@@ -326,6 +378,7 @@ export function createComposer(ctx) {
     if (!text && !goodFiles.length && !attach) return;
 
     state.sending = true;
+    const sid = s.id;
     const savedRawFiles = goodFiles.map(f => f.file).filter(Boolean);
     const prevCount = s.items.length;
     try {
@@ -339,21 +392,24 @@ export function createComposer(ctx) {
           if (f.thumb) thumbs[String(i)] = f.thumb;
         });
         if (Object.keys(thumbs).length) form.append("thumbs", JSON.stringify(thumbs));
-        await api.post(`/api/assistant/sessions/${encodeURIComponent(s.id)}/messages`, form);
+        await api.post(`/api/assistant/sessions/${encodeURIComponent(sid)}/messages`, form);
       } else {
-        await api.post(`/api/assistant/sessions/${encodeURIComponent(s.id)}/messages`, { text, attach });
+        await api.post(`/api/assistant/sessions/${encodeURIComponent(sid)}/messages`, { text, attach });
       }
-      if (taEl) { taEl.value = ""; autoGrowTa(); }
-      state.pendingFiles = [];
-      renderPendingFiles();
-      sync();
-      act.scrollBottom(true);
+      if (state.curId === sid) {
+        if (taEl) { taEl.value = ""; autoGrowTa(); }
+        state.pendingFiles = [];
+        renderPendingFiles();
+        sync();
+        act.scrollBottom(true);
+      }
       // 记下这次发出去的原始 File 句柄：如果第一轮撤回，点「放回输入框」可以一并恢复
       if (savedRawFiles.length) {
         setTimeout(() => {
-          const curItems = state.cur && state.cur.items ? state.cur.items : [];
+          if (state.curId !== sid || !state.cur || state.cur.id !== sid) return;
+          const curItems = state.cur.items || [];
           const added = curItems.slice(prevCount).find(x => x.kind === "user");
-          if (added) state.lastSentFiles.set(added.id, savedRawFiles);
+          if (added) state.lastSentFiles.set(sentFileKey(sid, added.id), savedRawFiles);
         }, 200);
       }
     } catch (e) {
@@ -390,7 +446,7 @@ export function createComposer(ctx) {
       autoGrowTa();
       taEl.focus({ preventScroll: true });
     }
-    const saved = state.lastSentFiles.get(it.id);
+    const saved = state.curId ? state.lastSentFiles.get(sentFileKey(state.curId, it.id)) : null;
     if (saved && saved.length) {
       addFiles(saved);
     }
@@ -516,8 +572,8 @@ export function createComposer(ctx) {
     /** 接下来换会话是换服务器、换模型带来的：字留着 */
     carryDraft() { carry = true; },
     sync,
-    syncChips,
     addFiles,
+    clearFiles,
     recycle,
     doSend,
     paintStatusLines,
@@ -528,7 +584,5 @@ export function createComposer(ctx) {
       sync();
     },
     focus() { if (taEl) taEl.focus({ preventScroll: true }); },
-    getText() { return taEl ? taEl.value : ""; },
-    taEl: () => taEl,
   };
 }

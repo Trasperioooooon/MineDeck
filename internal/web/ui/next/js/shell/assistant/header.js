@@ -7,7 +7,7 @@ import { h } from "../../core/dom.js";
 import { icon } from "../../lib/icons.js";
 import { fmtTokens } from "./attachments.js";
 
-const AI_GUARANTEE_TIP = "待装项目的增减直接暂存并记录。清空清单、安装和其他写操作须由你确认，危险操作还需额外确认。\n发给 AI 前会自动替换路径用户名、局域网 IP、密钥与密码。";
+export const AI_GUARANTEE_TIP = "待装项目的增减直接暂存并记录。清空清单、安装和其他写操作须由你确认，危险操作还需额外确认。\n发给 AI 前会自动替换路径用户名、局域网 IP、密钥与密码。";
 
 const RING_C = 2 * Math.PI * 6; // 圆环半径 6，周长
 

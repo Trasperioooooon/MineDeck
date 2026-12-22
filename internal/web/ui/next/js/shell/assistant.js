@@ -59,7 +59,7 @@ export function mountAssistant(shell) {
     mcpKnown: new Set(),
     mcpReady: false,
     pendingFiles: [],
-    lastSentFiles: new Map(), // itemId -> File[]（撤回时「放回输入框」一并恢复）
+    lastSentFiles: new Map(), // "sessionId:itemId" -> File[]（撤回时「放回输入框」一并恢复）
     editingTitle: false,
     editingListId: "",
     confirmDelId: "",
@@ -446,8 +446,8 @@ export function mountAssistant(shell) {
   });
 
   // ---- ctx 装配：各块经这里调用外壳与彼此的动作 ----
-  // 连着的是不是当前这个会话：只看有没有连接的话，换了会话还当作连着旧的，新会话的内容不出来
-  ctx.isConnected = () => !!esSess && esSessId === state.curId;
+  // 连着的是不是当前这个会话，且连接还没永久断开（readyState === 2 时下次打开抽屉要能重连）
+  ctx.isConnected = () => !!esSess && esSess.readyState !== 2 && esSessId === state.curId;
   ctx.connectSession = connectSession;
   ctx.disconnectSession = disconnectSession;
   ctx.ui = {

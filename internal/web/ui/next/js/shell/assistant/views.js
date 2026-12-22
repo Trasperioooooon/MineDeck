@@ -6,9 +6,8 @@ import { localOnly } from "../../core/env.js";
 import * as router from "../../core/router.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { icon } from "../../lib/icons.js";
+import { AI_GUARANTEE_TIP } from "./header.js";
 import { renderItemNode, syncAsstItem } from "./render.js";
-
-const AI_GUARANTEE_TIP = "待装项目的增减直接暂存并记录。清空清单、安装和其他写操作须由你确认，危险操作还需额外确认。\n发给 AI 前会自动替换路径用户名、局域网 IP、密钥与密码。";
 
 const IDEAS = [
   "看看服务器现在的状态和配置",
@@ -71,6 +70,7 @@ export function createViews(ctx) {
     const show = q.length > 0;
     ctx.dock.el.hidden = !show;
     if (ctx.composer.el.isConnected) ctx.composer.el.hidden = show;
+    if (msgsEl) msgsEl.querySelectorAll(".as-ideas button").forEach(b => { b.disabled = show; });
     if (show) {
       if (sig !== lastDockSig) {
         lastDockSig = sig;
@@ -179,6 +179,7 @@ export function createViews(ctx) {
         class: "k-btn k-btn-chip",
         text: q,
         onclick: () => {
+          if (!ctx.dock.el.hidden) return;
           ctx.composer.setDraft(q);
           ctx.composer.doSend();
         },
@@ -230,5 +231,5 @@ export function createViews(ctx) {
     renderChatView();
   }
 
-  return { renderBody, patchItemDom, removeItemDom, syncFoot, scrollChatBottom, getMsgsEl: () => msgsEl };
+  return { renderBody, patchItemDom, removeItemDom, syncFoot, scrollChatBottom };
 }

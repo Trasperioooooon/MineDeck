@@ -25,6 +25,7 @@ export function createList(ctx) {
   const { state, act } = ctx;
   const el = h("div", { class: "as-list" });
   let vsList = null;
+  let clearing = false;
 
   /** 正在列表里改名时不重画（参见文件头） */
   function isRenaming() {
@@ -32,6 +33,7 @@ export function createList(ctx) {
   }
 
   async function clearAll() {
+    if (clearing) return;
     const ans = await confirm({
       title: "清空全部对话？",
       body: "将删除所有历史会话记录，正在回复中的对话会停止，待确认的操作也会一并作废。",
@@ -39,6 +41,7 @@ export function createList(ctx) {
       okText: "清空全部",
     });
     if (ans !== "ok") return;
+    clearing = true;
     try {
       const rows = [...el.querySelectorAll(".as-sr")];
       if (!reduced() && rows.length) {
@@ -49,6 +52,8 @@ export function createList(ctx) {
       act.afterClearAll();
     } catch (e) {
       toastErr("清空失败", e);
+    } finally {
+      clearing = false;
     }
   }
 

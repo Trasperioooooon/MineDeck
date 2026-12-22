@@ -76,6 +76,25 @@ export function createSession(ctx) {
   const { state } = ctx;
   const ui = () => ctx.ui; // 视图与外壳的动作，调用时才取（装配顺序无关）
 
+  let switchSeq = 0; // 换会话（新建、顶替、打开、删除当前、清空）共用：迟到的新建结果看到序号变了就丢弃并删掉
+  let inFlightCreate = null; // { key, seq }：请求途中再点同样的操作不重复发
+  let renewing = false; // 正在重建过期的空会话时不重入
+  let staleNewId = ""; // 新建回来的空会话自己就带 stale 时停手，避免反复重建
+  const deleting = new Set();
+
+  function bumpSwitch() {
+    switchSeq++;
+    inFlightCreate = null;
+    return switchSeq;
+  }
+
+  function dropSentFiles(sessionId) {
+    const prefix = `${sessionId}:`;
+    for (const k of [...state.lastSentFiles.keys()]) {
+      if (k.startsWith(prefix)) state.lastSentFiles.delete(k);
+    }
+  }
+
   // preset 是会话开的时候那家服务商（同后端的会话视图），不拿全局的盖
   function applyStatusToCur(st) {
     if (typeof st.vision === "boolean") state.cur.vision = st.vision;
@@ -114,6 +133,7 @@ export function createSession(ctx) {
   }
 
   async function loadStatusAndSessions({ autoOpenSession = true } = {}) {
+    const enterSeq = switchSeq;
     state.statusErr = null;
     try {
       const st = await api.get("/api/assistant");
@@ -128,17 +148,17 @@ export function createSession(ctx) {
         state.sessions = [];
       }
       syncCurStale();
-      if (autoOpenSession && st.allowed) {
+      // 不刷新页面、在设置页换了服务商再打开抽屉时事件流不会重连，补上 stale 后马上换掉空会话
+      if (state.cur && state.cur.stale && state.curId && state.sessions.some(x => x.id === state.curId)) {
+        await renewStaleEmpty();
+      }
+      if (autoOpenSession && st.allowed && switchSeq === enterSeq) {
         if (state.curId && state.sessions.some(x => x.id === state.curId)) {
           if (!ctx.isConnected()) ctx.connectSession(state.curId);
         } else if (state.sessions.length) {
           ctx.connectSession(state.sessions[0].id);
         } else {
-          const created = await api.post("/api/assistant/sessions", { inst: "" });
-          state.cur = created;
-          state.curId = created.id;
-          state.sessions = [{ id: created.id, title: created.title, inst: created.inst, updated: created.updated, origin: created.origin, actor: created.actor }];
-          ctx.connectSession(created.id);
+          await createNewSession("");
         }
       }
     } catch (e) {
@@ -151,13 +171,21 @@ export function createSession(ctx) {
 
   // keepDraft：换服务器、换模型带来的新会话，把打了一半的字和附件带过去；自己点「新会话」的从空的开始
   async function createNewSession(inst = "", { keepDraft = false } = {}) {
+    const key = `new:${inst}`;
+    if (inFlightCreate && inFlightCreate.key === key) return null;
+    const mySeq = bumpSwitch();
+    inFlightCreate = { key, seq: mySeq };
     try {
       const created = await api.post("/api/assistant/sessions", { inst });
+      if (mySeq !== switchSeq) {
+        api.del(`/api/assistant/sessions/${encodeURIComponent(created.id)}`).catch(() => {});
+        return null;
+      }
       state.cur = created;
       state.curId = created.id;
       state.view = "chat";
       if (keepDraft) ctx.composer.carryDraft();
-      else state.pendingFiles = [];
+      else ctx.composer.clearFiles();
       state.sessions = [
         { id: created.id, title: created.title, inst: created.inst, updated: created.updated, origin: created.origin, actor: created.actor },
         ...state.sessions.filter(x => x.id !== created.id),
@@ -166,16 +194,28 @@ export function createSession(ctx) {
       ui().renderBody();
       ui().syncDockBadge();
       requestAnimationFrame(() => ctx.composer.focus());
+      return created;
     } catch (e) {
-      toastErr("新建会话失败", e);
+      if (mySeq === switchSeq) toastErr("新建会话失败", e);
+      return null;
+    } finally {
+      if (inFlightCreate && inFlightCreate.seq === mySeq) inFlightCreate = null;
     }
   }
 
-  /** 会话开的时候就定下用哪一家、关联哪台服务器，之后改不了。空会话换这两样时重建一个，再删掉旧的，不留下多余的空会话 */
+  /** 会话开的时候就定下用哪一家、关联哪台服务器，之后改不了。空会话换这两样时带上 replace 让后端顶替旧空会话，不另发 DELETE */
   async function replaceEmptySession(inst) {
     const oldId = state.curId;
+    const key = `rep:${oldId}:${inst}`;
+    if (inFlightCreate && inFlightCreate.key === key) return null;
+    const mySeq = bumpSwitch();
+    inFlightCreate = { key, seq: mySeq };
     try {
-      const created = await api.post("/api/assistant/sessions", { inst });
+      const created = await api.post("/api/assistant/sessions", oldId ? { inst, replace: oldId } : { inst });
+      if (mySeq !== switchSeq) {
+        api.del(`/api/assistant/sessions/${encodeURIComponent(created.id)}`).catch(() => {});
+        return null;
+      }
       state.cur = created;
       state.curId = created.id;
       state.view = "chat";
@@ -187,32 +227,50 @@ export function createSession(ctx) {
       ctx.connectSession(created.id);
       ui().renderBody();
       ui().syncDockBadge();
-      if (oldId && oldId !== created.id) {
-        try { await api.del(`/api/assistant/sessions/${encodeURIComponent(oldId)}`); }
-        catch (e) { toastErr("旧的空会话删除失败", e); }
-      }
       requestAnimationFrame(() => ctx.composer.focus());
+      // 后端可能按 20 个的上限清理过旧会话，重新拉一次列表保持同步
+      try {
+        const list = await api.get("/api/assistant/sessions");
+        if (Array.isArray(list) && mySeq === switchSeq) {
+          state.sessions = list;
+          ui().syncDockBadge();
+          if (state.open && state.view === "list" && !ctx.list.isRenaming()) {
+            ctx.header.render();
+            ctx.list.render();
+          }
+        }
+      } catch { /* 拉不到列表先保留本地更新 */ }
+      return created;
     } catch (e) {
-      toastErr("新建会话失败", e);
+      if (mySeq === switchSeq) toastErr("新建会话失败", e);
+      return null;
+    } finally {
+      if (inFlightCreate && inFlightCreate.seq === mySeq) inFlightCreate = null;
     }
   }
 
-  // 换了服务商以后，空会话按旧的那一家算「不能接着用」。里面什么都没有，直接换一个新的，不用让人去点「开启新对话」
-  let renewed = ""; // 刚换上的那个：万一它也不能用，不反复重建
+  // 换了服务商以后，空会话按旧的那一家算「不能接着用」。里面什么都没有，直接换一个新的，不用让人去点「开启新对话」。
+  // 正在重建时不重入；只有新建回来的会话自己就带 stale 时才停手，连续换服务商空会话都能一直用
   async function renewStaleEmpty() {
     const cur = state.cur;
-    if (!cur || !cur.stale || (cur.items || []).length || cur.attach || cur.id === renewed || !(state.status && state.status.allowed)) return;
-    renewed = cur.id;
-    await replaceEmptySession(cur.inst || "");
-    renewed = state.curId;
+    if (renewing || !cur || !cur.stale || (cur.items || []).length || cur.attach || cur.id === staleNewId || !(state.status && state.status.allowed)) return;
+    renewing = true;
+    try {
+      const created = await replaceEmptySession(cur.inst || "");
+      staleNewId = created && created.stale ? created.id : "";
+    } finally {
+      renewing = false;
+    }
   }
 
   function openSession(id) {
+    bumpSwitch();
+    const changed = state.curId !== id;
     state.view = "chat";
-    state.pendingFiles = [];
+    if (changed) ctx.composer.clearFiles();
     state.confirmDelId = "";
     state.editingListId = "";
-    if (state.curId !== id || !ctx.isConnected()) ctx.connectSession(id);
+    if (changed || !ctx.isConnected()) ctx.connectSession(id);
     else ui().renderBody();
   }
 
@@ -253,13 +311,18 @@ export function createSession(ctx) {
   }
 
   async function deleteSession(id) {
+    if (deleting.has(id)) return false;
+    deleting.add(id);
     try {
       await api.del(`/api/assistant/sessions/${encodeURIComponent(id)}`);
       state.sessions = state.sessions.filter(x => x.id !== id);
+      dropSentFiles(id);
       if (state.curId === id) {
+        bumpSwitch();
         ctx.disconnectSession();
         state.cur = null;
         state.curId = "";
+        ctx.composer.clearFiles();
         if (state.sessions.length) ctx.connectSession(state.sessions[0].id);
       }
       ui().syncDockBadge();
@@ -268,14 +331,19 @@ export function createSession(ctx) {
     } catch (e) {
       toastErr("删除会话失败", e);
       return false;
+    } finally {
+      deleting.delete(id);
     }
   }
 
   function afterClearAll() {
+    bumpSwitch();
     ctx.disconnectSession();
     state.sessions = [];
     state.cur = null;
     state.curId = "";
+    state.lastSentFiles.clear();
+    ctx.composer.clearFiles();
     ui().renderBody();
     ui().syncDockBadge();
     ui().syncFoot();
@@ -319,10 +387,11 @@ export function createSession(ctx) {
         tokens: pv.tokens || 0,
       });
       if (!res.ok) return false;
+      bumpSwitch();
       state.cur = created;
       state.curId = created.id;
       state.view = "chat";
-      state.pendingFiles = [];
+      ctx.composer.clearFiles();
       await ctx.act.openAssistant({ view: "chat" });
       if (!ctx.isConnected()) ctx.connectSession(created.id);
       await api.post(`/api/assistant/sessions/${encodeURIComponent(created.id)}/messages`, {
@@ -336,9 +405,14 @@ export function createSession(ctx) {
     }
   }
 
-  /** 在助手里连好服务商以后：刷新状态与会话，马上能用，不跳设置页 */
+  /** 在助手里连好服务商以后：刷新状态与会话，马上能用；当前会话有内容且不能接着用时直接用同台服务器新建并带过草稿和附件 */
   async function afterConnect() {
     await loadStatusAndSessions({ autoOpenSession: true });
+    const cur = state.cur;
+    if (cur && cur.stale && state.status && state.status.allowed && ((cur.items || []).length || cur.attach)) {
+      await createNewSession(cur.inst || "", { keepDraft: true });
+      return;
+    }
     if (state.open) ui().renderBody();
   }
 

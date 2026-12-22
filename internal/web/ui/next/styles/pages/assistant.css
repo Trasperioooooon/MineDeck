@@ -384,6 +384,15 @@
   min-height: var(--h-pill);
   padding: 0 var(--sp-10);
 }
+button.as-tr.as-oc {
+  width: 100%;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+  transition: background-color var(--dur-hover) var(--ease-std);
+}
+button.as-tr.as-oc:hover { background: var(--hover); }
+button.as-tr.as-oc:active { background: var(--hover-act); }
 .as-tr.running > .ico, .as-tr.as-oc > .ico, .as-tr.skipped > .ico { width: 14px; height: 14px; flex: none; color: var(--muted); }
 .as-tr.running > .ico { color: var(--accent-text); animation: k-spin var(--dur-spin) linear infinite; }
 .as-tr.as-oc.confirmed > .ico, .as-tr.as-oc.done > .ico { color: var(--success-text); }
@@ -666,6 +675,11 @@
   gap: var(--gap-col);
   min-width: 0;
 }
+.as-ftwrap:has(> .as-dock:not([hidden])) {
+  flex: 0 1 auto;
+  max-height: 70%;
+  min-height: 0;
+}
 .as-ft {
   flex: none;
   display: flex;
@@ -913,8 +927,17 @@
 .as-snd[aria-disabled="true"]:hover { background: var(--control); }
 
 /* ================= 确认框（顶替输入框；队列一件一件来） ================= */
-.as-dock { flex: none; min-width: 0; }
+.as-dock {
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .as-dk {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: var(--sp-8);
@@ -928,7 +951,9 @@
   min-width: 0;
 }
 .as-dk.is-danger { box-shadow: inset 0 0 0 1px var(--line-danger), var(--ring-border); }
-.as-dk-hd { display: flex; align-items: center; gap: var(--sp-8); min-width: 0; padding: 0 var(--sp-4); }
+.as-dk-hd { flex: none; display: flex; align-items: center; gap: var(--sp-8); min-width: 0; padding: 0 var(--sp-4); }
+.as-dk > .k-scroll { flex: 1 1 auto; min-height: 0; }
+.as-dk-body { display: flex; flex-direction: column; gap: var(--sp-8); }
 .as-dk-ic {
   width: var(--h-chip);
   height: var(--h-chip);
@@ -970,7 +995,6 @@
 .as-exp.is-soon { color: var(--warning-text); }
 .as-dk-who {
   padding: 0 var(--sp-4) 0 var(--sp-32);
-  margin-top: calc(0px - var(--sp-6));
   font-size: var(--fs-label);
   line-height: var(--lh-small);
   color: var(--muted);
@@ -981,13 +1005,12 @@
   font-size: var(--fs-text);
   line-height: var(--lh-text);
   color: var(--text);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* 改动清单：完整显示——换行、不截断、不用省略号；长了在框里自己滚，底下的键一直看得见 */
+/* 改动清单：完整显示——换行、不截断、不用省略号；随确认框中间区域一起滚，不单独限高 */
 .as-dk-clbox {
   margin: 0 var(--sp-4) 0 var(--sp-32);
-  max-height: 190px;
-  overflow-y: auto;
   border-radius: var(--r-chip);
   background: var(--field);
 }
@@ -1022,8 +1045,6 @@
 .as-dk-diff {
   margin: 0 var(--sp-4) 0 var(--sp-32);
   padding: calc(var(--sp-8) - 1px) var(--sp-10);
-  max-height: 220px;
-  overflow: auto;
   border-radius: var(--r-chip);
   background: var(--field);
   font-family: var(--mono);
@@ -1045,8 +1066,9 @@
   border-radius: var(--r-chip);
   background: var(--field);
 }
-.as-dk-ft { margin-top: var(--sp-6); padding: 0 var(--sp-4); }
+.as-dk-ft { flex: none; margin-top: var(--sp-6); padding: 0 var(--sp-4); }
 .as-sw-wrap {
+  flex: none;
   display: flex;
   align-items: flex-start;
   gap: var(--sp-10);
@@ -1060,6 +1082,7 @@
 }
 .as-sw-txt a { color: var(--accent-text); text-decoration: underline; }
 .as-rs {
+  flex: none;
   display: flex;
   align-items: center;
   height: var(--h-field);
@@ -1082,7 +1105,9 @@
   color: var(--text);
 }
 .as-rs input::placeholder { color: var(--faint); }
-.as-dk-args { min-width: 0; }
+.as-dk-args { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.as-dk-args > .k-scroll { min-height: 0; }
+.as-dk-args .as-kv { max-height: 55vh; overflow-wrap: anywhere; }
 
 /* ================= 浮层：选模型（分组、可搜索、+ 连接服务商） ================= */
 .as-pop {
@@ -1188,6 +1213,23 @@
   color: var(--warning-text);
   overflow-wrap: anywhere;
 }
+.as-pop-miss {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--h-btn);
+  padding: var(--sp-4) var(--sp-10);
+  border-radius: var(--r-block);
+  background: none;
+  color: var(--warning-text);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition: background-color var(--dur-hover) var(--ease-std);
+}
+.as-pop-miss:hover { background: var(--hover); }
 
 /* ================= 拖入附件覆盖层 ================= */
 .as-drop {
@@ -1398,5 +1440,4 @@ html[data-narrow] .as-sr-more { opacity: 1; }
    键的可点区域不小于规范（窄屏下 --h-chip 是 36） */
 html[data-narrow] .as-bar { gap: var(--sp-2); padding: 0 var(--sp-4); }
 html[data-narrow] .as-ch { padding: 0 var(--sp-6); }
-html[data-narrow] .as-dk-clbox { max-height: 150px; }
 html[data-narrow] .as-pop { max-width: calc(100vw - var(--sp-24)); }

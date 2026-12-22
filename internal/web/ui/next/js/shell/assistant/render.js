@@ -136,8 +136,8 @@ export function renderNoticeItem(it) {
   return row;
 }
 
-/** 参数的键值展示（确认框的「具体参数」弹窗、读取行的展开内容共用）。 */
-export function renderKv(args) {
+/** 参数的键值展示（确认框的「具体参数」弹窗传 full: true 显示完整内容，读取行的展开内容照旧截到 600 字）。 */
+export function renderKv(args, { full = false } = {}) {
   let obj = args;
   if (typeof args === "string") {
     try { obj = JSON.parse(args); } catch { obj = null; }
@@ -149,7 +149,7 @@ export function renderKv(args) {
     if (idx > 0) pre.appendChild(document.createTextNode("\n"));
     pre.appendChild(h("b", { text: k }));
     const raw = typeof obj[k] === "string" ? obj[k] : JSON.stringify(obj[k], null, 1);
-    const val = raw.length > 600 ? raw.slice(0, 600) + `…（共 ${raw.length} 字）` : raw;
+    const val = !full && raw.length > 600 ? raw.slice(0, 600) + `…（共 ${raw.length} 字）` : raw;
     pre.appendChild(document.createTextNode(`: ${val}`));
   });
   return pre;
@@ -189,9 +189,20 @@ function paintMd(el, src) {
 // 连续的、已完成的 R 级查询合成一行「已查看 N 项」；正在跑的、失败的 R 各占一行；
 // S/W/D 各占一行写结局（已允许 / 已拒绝 / 已过期 / 已作废 / 执行失败）。
 
+/** 点了确认、还在执行的提案编号。执行完之前后端给的状态一直是 pending，执行可能比有效期还长，不能当成过期 */
+export const executing = new Set();
+
+/** 提案已经过了有效期（后端不会主动推过期结局，前端按 expires 认作已过期；读文件和引导卡不过期） */
+export function isExpiredProposal(t) {
+  const p = t && t.status === "pending" ? t.proposal : null;
+  if (!p || p.kind === "guide" || p.kind === "read" || executing.has(p.id)) return false;
+  const exp = Date.parse(p.expires);
+  return Number.isFinite(exp) && exp <= Date.now();
+}
+
 /** 这条工具等确认、该进底部确认框而不是画在对话里 */
 export function isDockPending(t) {
-  return t.status === "pending" && !!t.proposal && t.proposal.kind !== "guide";
+  return t.status === "pending" && !!t.proposal && t.proposal.kind !== "guide" && !isExpiredProposal(t);
 }
 
 function baseNameOf(p) {
@@ -232,9 +243,9 @@ const OUTCOME_ROW = {
   skipped: ["info", "未执行"],
 };
 
-/** S/W/D（以及其它带结局的工具）各占一行，写结局；拒绝和失败带上原因 */
-function renderOutcomeRow(t) {
-  const st = t.status || (t.proposal && t.proposal.outcome) || "done";
+/** S/W/D（以及其它带结局的工具）各占一行，写结局并可点开查看返回给 AI 的内容；拒绝、失败与作废带上原因 */
+function renderOutcomeRow(t, itemId, { onSent }) {
+  const st = isExpiredProposal(t) ? "expired" : (t.status || (t.proposal && t.proposal.outcome) || "done");
   const [icName, label0] = OUTCOME_ROW[st] || ["info", st];
   // 暂存（S）直接执行并记录，不经过确认，写「已暂存」而不是「已允许」
   const label = t.level === "S" && (st === "done" || st === "confirmed") ? "已暂存" : label0;
@@ -242,8 +253,15 @@ function renderOutcomeRow(t) {
   let extra = "";
   if (st === "rejected" && p.reason) extra = `（理由：${p.reason}）`;
   else if ((st === "failed" || st === "error") && (t.error || p.error)) extra = `：${t.error || p.error}`;
-  else if (p.reason && st !== "confirmed" && st !== "done") extra = `（${p.reason}）`;
-  return h("div", { class: `as-tr as-oc ${st}`, "data-t": t.id, "data-pid": p.id || undefined },
+  else if ((p.error || p.reason) && st !== "confirmed" && st !== "done") extra = `（${p.error || p.reason}）`;
+  const settled = t.status !== "pending"; // 自己过期、还没收尾的，没有返回给 AI 的内容可看
+  return h(settled ? "button" : "div", {
+    type: settled ? "button" : undefined,
+    class: `as-tr as-oc ${st}`,
+    "data-t": t.id,
+    "data-pid": p.id || undefined,
+    onclick: settled ? () => onSent(itemId, t.id) : undefined,
+  },
     h("span", { html: icon(icName) }).firstElementChild,
     h("span", { class: "as-trn", text: t.title || p.title || t.name }),
     h("span", { class: "as-trs", text: label + extra }),
@@ -434,49 +452,28 @@ function renderGuideCard(t, sessionId, onDecideGuide) {
 function renderTools(tools, itemId, handlers) {
   const frag = document.createDocumentFragment();
   const { session, onSent, onDecideGuide } = handlers;
-  let i = 0;
-  while (i < tools.length) {
+  for (let i = 0; i < tools.length; i++) {
     const t = tools[i];
-    if (isDockPending(t)) { i++; continue; }
-    if (t.proposal && t.proposal.kind === "guide") {
-      frag.appendChild(renderGuideCard(t, session.id, onDecideGuide));
-      i++;
-      continue;
-    }
-    if (t.proposal && t.proposal.kind === "read") {
-      frag.appendChild(renderReadRow(t, itemId, { onSent }));
-      i++;
-      continue;
-    }
-    if (t.status === "running") { // 暂存类也是直接执行的，同样会有「正在」
-      frag.appendChild(renderRunningRow(t));
-      i++;
-      continue;
-    }
-    if (isDoneR(t)) {
-      // 连续的已完成 R 级查询合成一组
-      let j = i;
-      const batch = [];
-      while (j < tools.length && isDoneR(tools[j])) { batch.push(tools[j]); j++; }
+    if (isDockPending(t)) continue;
+    if (t.proposal && t.proposal.kind === "guide") frag.appendChild(renderGuideCard(t, session.id, onDecideGuide));
+    else if (t.proposal && t.proposal.kind === "read") frag.appendChild(renderReadRow(t, itemId, { onSent }));
+    else if (t.status === "running") frag.appendChild(renderRunningRow(t)); // 暂存类直接执行，同样会有「正在」
+    else if (isDoneR(t)) {
+      const batch = [t];
+      while (i + 1 < tools.length && isDoneR(tools[i + 1])) batch.push(tools[++i]);
       frag.appendChild(renderRGroup(batch, itemId, { onSent }));
-      i = j;
-      continue;
+    } else if (!t.proposal && t.level === "R" && (t.status === "error" || t.status === "skipped")) {
+      frag.appendChild(renderFailedRow(t));
+    } else {
+      frag.appendChild(renderOutcomeRow(t, itemId, { onSent }));
     }
-    if (!t.proposal && t.level === "R") {
-      if (t.status === "error" || t.status === "skipped") frag.appendChild(renderFailedRow(t));
-      else frag.appendChild(renderOutcomeRow(t));
-      i++;
-      continue;
-    }
-    frag.appendChild(renderOutcomeRow(t));
-    i++;
   }
   return frag;
 }
 
 /** 工具形状签名：只有它变了才重画工具区（流式正文不触发，展开状态靠 key 恢复） */
 function toolsSig(tools) {
-  return tools.map(t => [t.id, t.status, (t.proposal && t.proposal.outcome) || "", (t.proposal && t.proposal.reason) || "", t.error || ""].join(":")).join("|");
+  return tools.map(t => [t.id, isExpiredProposal(t) ? "expired" : t.status, (t.proposal && t.proposal.outcome) || "", (t.proposal && t.proposal.reason) || "", (t.proposal && t.proposal.error) || t.error || ""].join(":")).join("|");
 }
 
 /** 增量同步一条助手回复（思考、正文、工具行、状态行）。用量行不再画在这条下面。 */
