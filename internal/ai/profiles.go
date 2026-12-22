@@ -523,19 +523,19 @@ func profileKey(pt ProfilePatch, old, st Settings) (*string, error) {
 	return nil, nil
 }
 
-// commitLocked 把新设置 st 和与它配对的 Key 一起存好，都存好了才换掉内存里的设置；newKey 为 nil 表示 Key 不动。
+// commitLocked 把新设置 f 和与它配对的 Key 一起存好，都存好了才换掉内存里的设置；newKey 为 nil 表示 Key 不动。
 // 调用时持有 s.mu，存完才放开：要发请求的从 selected 一起取设置和 Key，也要这把锁，看不到存到一半的样子。
 //
 // 中途写盘失败就退回原样（v3.1.0 正式版前检查 B-10）。以前先改内存再写盘：写设置失败的话，内存里已经是新地址、
 // Key 还是旧的，后面的请求会把旧 Key 发到新地址；设置存好了、新 Key 没存上的话，盘上也是这样，重启以后照旧。
 // 现在 Key 要变时先清掉旧 Key，再写设置，最后存新 Key；退回时先写回旧设置，写回成功了才放回旧 Key。
 // 哪一步失败、退回时又失败，最坏也只是「某个地址 + 没有 Key」（要重填），不会是「新地址 + 旧 Key」。
-func (s *Service) commitLocked(st settingsFile, id string, newKey *string, automatic bool) error {
+func (s *Service) commitLocked(f settingsFile, id string, newKey *string, automatic bool) error {
 	if newKey == nil {
-		if err := s.save(st); err != nil {
+		if err := s.save(f); err != nil {
 			return fmt.Errorf("保存设置失败：%w", err)
 		}
-		s.installLocked(st)
+		s.installLocked(f)
 		return nil
 	}
 	oldKey := ""
@@ -554,7 +554,7 @@ func (s *Service) commitLocked(st settingsFile, id string, newKey *string, autom
 	if err := s.setKey(id, ""); err != nil {
 		return err
 	}
-	if err := s.save(st); err != nil {
+	if err := s.save(f); err != nil {
 		if oldKey != "" {
 			_ = s.setKey(id, oldKey)
 		}
@@ -567,12 +567,12 @@ func (s *Service) commitLocked(st settingsFile, id string, newKey *string, autom
 					_ = s.setKey(id, oldKey)
 				}
 			} else {
-				s.installLocked(st) // 写不回旧设置时与磁盘一致，留空密钥，等待重填
+				s.installLocked(f) // 写不回旧设置时与磁盘一致，留空密钥，等待重填
 			}
 			return err
 		}
 	}
-	s.installLocked(st)
+	s.installLocked(f)
 	return nil
 }
 

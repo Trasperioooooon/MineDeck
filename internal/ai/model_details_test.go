@@ -80,3 +80,38 @@ func TestModelDetailsAndPriceCache(t *testing.T) {
 		}
 	}
 }
+
+// 连接第二家自定义接口时，不沿用使用中那一家的鉴权方式和 Key；同一个网站上没写的才沿用。本机模型不标云端的单价和能力。
+func TestModelsDoNotInheritOtherProfile(t *testing.T) {
+	a, b := twoSites(t)
+	s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: a.srv.Client()})
+	id := addCustom(t, s, a.srv.URL, commitOldKey, true)
+	if _, err := s.SaveProfile(ProfilePatch{ID: id, Auth: strp("api-key")}); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(f *fakeServer, req ModelsRequest) recorded {
+		t.Helper()
+		req.Preset, req.Protocol, req.BaseURL = CustomID, OpenAI, f.srv.URL
+		if _, err := s.Models(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+		return f.requests()[len(f.requests())-1]
+	}
+	if h := ask(b, ModelsRequest{Key: commitNewKey}).Header; h.Get("Authorization") != "Bearer "+commitNewKey || h.Get("Api-Key") != "" {
+		t.Errorf("另一家应按默认方式带自己的 Key：%v", h)
+	}
+	if h := ask(b, ModelsRequest{}).Header; h.Get("Authorization") != "" || h.Get("Api-Key") != "" {
+		t.Errorf("没填 Key 时不该带上别家的：%v", h)
+	}
+	if h := ask(a, ModelsRequest{}).Header; h.Get("Api-Key") != commitOldKey || h.Get("Authorization") != "" {
+		t.Errorf("同一个网站应沿用已存的 Key 和鉴权：%v", h)
+	}
+	s.prices.mu.Lock()
+	yes := true
+	s.prices.entries, s.prices.loaded = map[string]Price{"cloud/same-name": {Input: 1e-6, Output: 2e-6, Tools: &yes}}, true
+	s.prices.mu.Unlock()
+	local, _ := PresetByID("ollama")
+	if m := s.modelDetails(local, []Model{{ID: "same-name"}})[0]; m.Price != nil || m.Tools != nil {
+		t.Errorf("本机模型标成了云端的：%+v", m)
+	}
+}

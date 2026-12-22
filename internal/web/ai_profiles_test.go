@@ -92,7 +92,10 @@ func TestAIProfilesHTTP(t *testing.T) {
 	if v.Active != first.Active || v.Provider.Model != "another" || v.Provider.Rev == first.Provider.Rev {
 		t.Fatal("修改并启用失败")
 	}
-	if v = view("DELETE", "profiles/"+first.Active, ""); v.Active != id || len(v.Profiles) != 1 {
+	if call("DELETE", "profiles/"+first.Active+"?rev=bad", "", 409); len(svc.View().Profiles) != 2 {
+		t.Fatal("别的窗口改过以后，拿旧 rev 不该删得掉")
+	}
+	if v = view("DELETE", "profiles/"+first.Active+"?rev="+v.Provider.Rev, ""); v.Active != id || len(v.Profiles) != 1 {
 		t.Fatal("未顺序切换")
 	}
 	if v = view("DELETE", "profiles/"+id, ""); !v.Disabled || v.Enabled || v.Active != "" || len(v.Profiles) != 0 || len(svc.StoredKeys()) != 0 {

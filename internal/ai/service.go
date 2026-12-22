@@ -846,21 +846,23 @@ func (s *Service) Models(ctx context.Context, req ModelsRequest) (ModelList, err
 		return ModelList{Models: s.modelDetails(p, suggestedModels(p)), Source: "preset",
 			Warning: "这个地址的官方文档没有模型列表，下面是预设里的建议，也可以直接填写模型名。"}, nil
 	}
-	key := strings.TrimSpace(req.Key)
-	if key == "" {
-		if saved.Preset == p.ID && SameSite(saved.BaseURL, base) {
+	// 只有同一家、同一个网站才沿用已存的 Key、鉴权和回传：正在连接的是另一家自定义接口时，
+	// 拿使用中那一家的鉴权方式去问，Key 填对了也会被拒
+	key, auth, echo := strings.TrimSpace(req.Key), "", req.Echo
+	if saved.Preset == p.ID && SameSite(saved.BaseURL, base) {
+		if key == "" {
 			key = savedKey
 		}
+		if echo == "" {
+			echo = saved.Echo
+		}
+		auth = saved.Auth
 	}
 	if key == "" && !p.NoKey && p.ID != CustomID {
 		return ModelList{}, errors.New("先填写 Key")
 	}
-	auth, echo := saved.Auth, req.Echo
 	if req.Auth != nil {
 		auth = *req.Auth
-	}
-	if echo == "" {
-		echo = saved.Echo
 	}
 	st := Settings{Preset: p.ID, Protocol: proto, BaseURL: base, Auth: auth, Echo: echo}
 	cl, err := NewClient(s.config(st, key, false))
@@ -890,6 +892,9 @@ func (s *Service) Models(ctx context.Context, req ModelsRequest) (ModelList, err
 func (s *Service) modelDetails(p Preset, ms []Model) []Model {
 	if ms == nil {
 		return []Model{}
+	}
+	if p.Local { // 本机模型不计费；公开数据里同名的是云端的，能力也不一定一样
+		return ms
 	}
 	for i := range ms {
 		if pr, ok := s.prices.Lookup(p.litellm, ms[i].ID); ok {

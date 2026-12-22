@@ -86,14 +86,18 @@ func (c *cat) aiOps() {
 	})
 	c.reg.Register(&ops.Op{
 		Name: "ai.profile.remove", Title: "删除 AI 服务商", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, LocalMsg: localMsg,
-		Desc:   "按 id 删除服务商设置和 Key。删除使用中项后改用下一家，删除最后一家后停用 AI。",
-		Params: ops.Object(map[string]*ops.Schema{"id": id}, "id"),
+		Desc: "按 id 删除服务商设置和 Key。删除使用中项后改用后面第一家配置齐全的，删除最后一家后停用 AI。rev 不符（别的窗口刚改过这一家）报 409，什么都不删。",
+		Params: ops.Object(map[string]*ops.Schema{"id": id,
+			"rev": ops.String("读设置时拿到的 profiles 对应项的 rev，不给不检查")}, "id"),
 		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
-			req, err := bind[profileArgs](a)
+			req, err := bind[struct {
+				ID  string  `json:"id"`
+				Rev *string `json:"rev"`
+			}](a)
 			if err != nil {
 				return nil, err
 			}
-			v, err := c.AI.RemoveProfile(req.ID, nil)
+			v, err := c.AI.RemoveProfile(req.ID, req.Rev)
 			return c.profileResult(caller, v, err)
 		},
 	})

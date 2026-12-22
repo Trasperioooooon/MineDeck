@@ -18,7 +18,11 @@ func (s *Server) handleAIProfileUse(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAIProfileRemove(w http.ResponseWriter, r *http.Request) {
-	s.do(w, r, "ai.profile.remove", args(map[string]any{"id": r.PathValue("id")}))
+	a := map[string]any{"id": r.PathValue("id")}
+	if rev := r.URL.Query().Get("rev"); rev != "" {
+		a["rev"] = rev
+	}
+	s.do(w, r, "ai.profile.remove", args(a))
 }
 
 func (s *Server) handleAIModels(w http.ResponseWriter, r *http.Request) {
@@ -26,11 +30,7 @@ func (s *Server) handleAIModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {
-	if r.ContentLength == 0 { // 不带请求体：测使用中的那一家
-		s.do(w, r, "ai.test", nil)
-		return
-	}
-	s.do(w, r, "ai.test", bodyArgs(r))
+	s.do(w, r, "ai.test", optionalBodyArgs(r)) // 不带请求体：测使用中的那一家
 }
 
 func (s *Server) handleAIQuota(w http.ResponseWriter, r *http.Request) {
