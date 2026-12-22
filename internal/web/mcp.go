@@ -10,7 +10,7 @@ import (
 
 // MCP 接口（设计文档 §15）：
 //   - /mcp：外部 AI 工具连的 Streamable HTTP 端点，自己检查本机、Origin 和 MCP 令牌（不认网页令牌），见 internal/mcp；
-//   - /api/mcp*：「设置 → AI → MCP 接口」用的设置接口，走操作层（仅人工，修改类仅本机）；
+//   - /api/mcp*：「设置 → AI → 外部 AI 工具」用的设置接口，走操作层（仅人工，修改类仅本机）；
 //   - /api/mcp/events：等确认的外部 AI 提案（SSE），只给本机，界面据此弹提示、在助手面板里显示确认卡片。
 func (s *Server) mcpRoutes(mux *http.ServeMux) {
 	if s.mcp == nil {

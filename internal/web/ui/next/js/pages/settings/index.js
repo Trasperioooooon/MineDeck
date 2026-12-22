@@ -190,7 +190,6 @@ export function mount(ctx) {
 
   function syncPendPoll() {
     if (curSec === "ai" && !stopPendPoll) {
-      pollPend();
       stopPendPoll = ctx.poll(pollPend, 5000);
     } else if (curSec !== "ai" && stopPendPoll) {
       stopPendPoll();

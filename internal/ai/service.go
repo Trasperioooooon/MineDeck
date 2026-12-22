@@ -877,6 +877,8 @@ func (s *Service) Models(ctx context.Context, req ModelsRequest) (ModelList, err
 				return ModelList{Models: s.modelDetails(p, sug), Source: "preset",
 					Warning: "这个地址没有模型列表，下面是预设里的建议，也可以直接填写模型名。"}, nil
 			}
+			// 有的中转只有对话接口。不算出错：给空的，界面改为手填，Key 对不对由后面的测试连接来验
+			return ModelList{Models: []Model{}, Source: "preset", Warning: "这个地址没有模型列表。"}, nil
 		}
 		return ModelList{}, err
 	}

@@ -1,12 +1,9 @@
 // 设置 → AI 三个子页共用的小函数与文案（前端结构第二节：一页里东西多就拆文件，页内共用的放这里）。
-// 地址的小工具从 kit/ai-connect.js 取，不另写一份。
 
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
 import { icon } from "../../lib/icons.js";
-
-export { hostOf, siteOf, sameUrl, badUrl } from "../../kit/ai-connect.js";
 
 export const LOCAL_ONLY = () => localOnly("AI 设置仅支持在本机修改（含 Key 和接口地址）");
 export const MCP_LOCAL_ONLY = () => localOnly("MCP 接口设置仅支持在本机修改");
@@ -39,7 +36,7 @@ export const READ_TIP = "AI 回答时需要读取 MineDeck 文件夹以外的文
   + "仅对在本机使用的 AI 助手生效：从手机等局域网设备使用时，以及外部 AI（MCP），均不能读取本机其他文件。";
 export const READ_ALWAYS_BODY = "以后 AI 读取本机文件不再询问（存放密钥与密码的文件除外）。可在此处改回「每次询问」。";
 
-export const Q_BAD = ["需大于等于 0", "请填写不小于 0 的数值（单位：万 token）"];
+const Q_BAD = ["需大于等于 0", "请填写不小于 0 的数值（单位：万 token）"];
 
 export function makeIcon(name, cls = "") {
   return h("span", { html: icon(name, cls) }).firstElementChild;
@@ -50,7 +47,7 @@ export function fmtTokens(n) {
   return v >= 10000 ? `${Math.round(v / 1000) / 10} 万` : v.toLocaleString("en-US");
 }
 
-export function fmtMoney(amount, cur) {
+function fmtMoney(amount, cur) {
   const a = Number(amount) || 0;
   const sym = cur === "CNY" ? "¥" : "$";
   return sym + (a > 0 && a < 0.01 ? a.toFixed(4) : a.toFixed(2));
@@ -77,7 +74,7 @@ export function sumCost(today) {
   return sum;
 }
 
-export function fmtUnitPrice(x, cur) {
+function fmtUnitPrice(x, cur) {
   const sym = cur === "CNY" ? "¥" : "$";
   return sym + String(Math.round((Number(x) || 0) * 10000) / 10000);
 }
