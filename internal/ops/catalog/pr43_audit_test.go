@@ -8,12 +8,13 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/inst"
+	"minedeck/internal/mcp"
 	"minedeck/internal/ops"
 )
 
 func TestPR43Audit_Verified_RegistryMatrix(t *testing.T) {
 	reg, _ := newCatalog(t)
-	NewMCP(reg, "test-sentinel")
+	NewMCP(reg, "test-sentinel", nil, mcp.Links{})
 	levels := map[ops.Level]int{}
 	local, delegated := 0, 0
 	for _, op := range reg.List() {

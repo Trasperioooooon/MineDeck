@@ -82,7 +82,7 @@ func TestLevelsFollowDesign(t *testing.T) {
 			// beta.3 R10：插件 / 模组页「已安装」里的删除，同删除备份、删除服务器，只许人点
 			"instance.mods.delete",
 			// AI 设置（第二阶段）：AI 永远看不到、也改不了自己的设置和 Key（§3.3）
-			"ai.settings.get", "ai.provider.set", "ai.models.list", "ai.test", "ai.quota.set", "ai.prices.set", "ai.prices.refresh",
+			"ai.settings.get", "ai.profile.save", "ai.profile.use", "ai.profile.remove", "ai.models.list", "ai.test", "ai.quota.set", "ai.prices.set", "ai.prices.refresh",
 			"ai.assistant.set",
 			// 接管已有服务器：要读主机上任意一个文件夹，只许人在本机操作
 			"instance.adopt.scan", "instance.adopt",
@@ -180,7 +180,7 @@ func TestLevelsFollowDesign(t *testing.T) {
 	slices.Sort(local)
 	wantLocal := strings.Split("account.disconnect,account.natfrp.connect,account.nodes,account.openfrp.authorize,account.openfrp.cancel,"+
 		"account.overview,account.tunnel.create,account.tunnel.delete,account.tunnel.import,account.tunnels,"+ // 穿透平台账户
-		"ai.assistant.set,ai.models.list,ai.prices.refresh,ai.prices.set,ai.provider.set,ai.quota.set,ai.test,"+
+		"ai.assistant.set,ai.models.list,ai.prices.refresh,ai.prices.set,ai.profile.save,ai.profile.use,ai.profile.remove,ai.quota.set,ai.test,"+
 		"gameai.set,gameai.whitelist,"+ // 第四阶段：授权名单和命令模板只能在本机改（§3.3）
 		"host.openpath,host.pickdir,instance.adopt,instance.adopt.scan,instance.creating.discard,instance.creating.list,instance.import.pending,instance.import.pending.resolve,instance.opendir,java.add,java.remove"+
 		",music.sources,music.start,music.system.confirm"+ // 第五阶段

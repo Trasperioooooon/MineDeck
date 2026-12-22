@@ -623,10 +623,14 @@ func (s *Service) stale(sess *Session) string {
 
 func (s *Service) staleFor(sess *Session, cur ai.Current) string {
 	a := sess.AI
+	// 旧会话没有 id，只能随旧配置迁移到 main。两家自定义配置可能共用同一个地址。
+	if a.ID == "" {
+		a.ID = "main"
+	}
 	switch {
 	case cur.Preset == "":
 		return "AI 已停用"
-	case cur.Preset != a.Preset || cur.Protocol != a.Protocol || cur.BaseURL != a.BaseURL:
+	case cur.ID != a.ID || cur.Preset != a.Preset || cur.Protocol != a.Protocol || cur.BaseURL != a.BaseURL:
 		return "AI 的服务商或接口地址改过了，这个会话不能接着用，请开新会话"
 	case cur.Protocol == ai.Anthropic && cur.Model != a.Model:
 		return "Claude 的模型换过了，这个会话不能接着用，请开新会话"

@@ -190,7 +190,7 @@ func newGameEnv(t *testing.T) *gameEnv {
 	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: memKeys{}, HTTP: e.ai.srv.Client(), PriceURL: e.ai.srv.URL + "/prices.json"})
 	p := func(s string) *string { return &s }
 	proto := ai.OpenAI
-	if err := aiSvc.SetProvider(ai.ProviderPatch{Preset: p("custom"), Protocol: &proto, BaseURL: p(e.ai.srv.URL + "/v1"), Model: p("test-model")}); err != nil {
+	if _, err := aiSvc.SaveProfile(ai.ProfilePatch{Activate: true, Preset: p("custom"), Protocol: &proto, BaseURL: p(e.ai.srv.URL + "/v1"), Model: p("test-model")}); err != nil {
 		t.Fatal(err)
 	}
 	e.reg = New(Env{Mgr: e.mgr, Tun: tunnel.NewManager(), AI: aiSvc, Port: 27333, Token: "tok-0123456789"})

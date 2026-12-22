@@ -78,6 +78,18 @@ func (k *memKeys) State(n string) (bool, bool) {
 	return true, false
 }
 
+// 单配置用例始终编辑同一项，首次保存时启用，停用时删除该项。
+func saveActiveProfile(s *Service, pt ProfilePatch) error {
+	pt.ID = s.snapshot().ID
+	if pt.Preset != nil && *pt.Preset == "" {
+		_, err := s.RemoveProfile(pt.ID, pt.Rev)
+		return err
+	}
+	pt.Activate = true
+	_, err := s.SaveProfile(pt)
+	return err
+}
+
 // NoDial 一拨号就报错的 HTTP 客户端：记下想连的地址。
 type noDial struct {
 	mu    sync.Mutex
@@ -140,7 +152,7 @@ func TestNoNetworkUntilConfigured(t *testing.T) {
 	}
 
 	// 只配了 Ollama（本机，不用 Key）：启用了，但不取价格
-	if err := s.SetProvider(ProviderPatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err != nil {
 		t.Fatal(err)
 	}
 	s.Start()
@@ -162,7 +174,7 @@ func TestNoNetworkUntilConfigured(t *testing.T) {
 	}
 
 	// 配了要花钱的服务商：这时才去取价格（只会连到价格文件的镜像和 GitHub）
-	if err := s.SetProvider(ProviderPatch{Preset: strp("deepseek"), Key: strp("sk-deepseek-123456")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("deepseek"), Key: strp("sk-deepseek-123456")}); err != nil {
 		t.Fatal(err)
 	}
 	s.prices.wait()
@@ -178,19 +190,20 @@ func TestProviderSettingsAndKeyRules(t *testing.T) {
 	dir := t.TempDir()
 	keys := &memKeys{m: map[string]string{}}
 	s := NewService(Options{Dir: dir, Keys: keys, HTTP: (&noDial{}).client()})
-	if err := s.SetProvider(ProviderPatch{Key: strp("sk-x")}); err == nil {
+	if err := saveActiveProfile(s, ProfilePatch{Key: strp("sk-x")}); err == nil {
 		t.Error("没选服务商就存 Key")
 	}
 	const key = "sk-deepseek-secret-0123456789"
-	if err := s.SetProvider(ProviderPatch{Preset: strp("deepseek"), Key: strp("  " + key + "  ")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("deepseek"), Key: strp("  " + key + "  ")}); err != nil {
 		t.Fatal(err)
 	}
 	v := s.View()
 	if !v.Enabled || !v.KeySet || v.Provider.BaseURL != "https://api.deepseek.com" || v.Provider.Model != "deepseek-v4-flash" || v.Provider.Protocol != OpenAI {
 		t.Fatalf("选了预设应填好地址和建议模型：%+v", v)
 	}
-	if keys.m[KeyName] != key {
-		t.Errorf("Key 应去掉首尾空白后存进 KeyStore：%q", keys.m[KeyName])
+	slot := keyName(v.Active)
+	if keys.m[slot] != key {
+		t.Errorf("Key 应去掉首尾空白后存进 KeyStore：%q", keys.m[slot])
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "settings.json"))
 	vb, _ := json.Marshal(v)
@@ -198,63 +211,63 @@ func TestProviderSettingsAndKeyRules(t *testing.T) {
 		t.Error("settings.json 或给界面的状态里有 Key")
 	}
 	// 只改模型：Key 不动
-	if err := s.SetProvider(ProviderPatch{Model: strp("deepseek-v4-pro")}); err != nil || keys.m[KeyName] != key {
+	if err := saveActiveProfile(s, ProfilePatch{Model: strp("deepseek-v4-pro")}); err != nil || keys.m[slot] != key {
 		t.Fatalf("只改模型不该动 Key：%v", err)
 	}
 	// 同一个网站只改路径（大小写、默认端口不同也算同一个）：Key 不动
 	for _, u := range []string{"https://api.deepseek.com/nonexistent-path", "https://API.deepseek.com:443/v1"} {
-		if err := s.SetProvider(ProviderPatch{BaseURL: strp(u)}); err != nil || keys.m[KeyName] != key || !s.View().KeySet {
+		if err := saveActiveProfile(s, ProfilePatch{BaseURL: strp(u)}); err != nil || keys.m[slot] != key || !s.View().KeySet {
 			t.Fatalf("改成同一网站的 %s 不该动 Key：%v", u, err)
 		}
 	}
 	// 改到别的网站：旧 Key 清掉，要重填
-	if err := s.SetProvider(ProviderPatch{BaseURL: strp("https://evil.example/v1")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{BaseURL: strp("https://evil.example/v1")}); err != nil {
 		t.Fatal(err)
 	}
-	if v := s.View(); v.KeySet || v.Enabled || v.Missing != "填写 Key" || keys.m[KeyName] != "" {
+	if v := s.View(); v.KeySet || v.Enabled || v.Missing != "填写 Key" || keys.m[slot] != "" {
 		t.Errorf("改了地址，旧 Key 应清掉：%+v", v)
 	}
 	// 同一次请求里带了新 Key：用新的
-	if err := s.SetProvider(ProviderPatch{Preset: strp("kimi"), Key: strp("sk-kimi-1")}); err != nil || keys.m[KeyName] != "sk-kimi-1" {
-		t.Fatalf("换预设同时给了新 Key：%v %q", err, keys.m[KeyName])
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("kimi"), Key: strp("sk-kimi-1")}); err != nil || keys.m[slot] != "sk-kimi-1" {
+		t.Fatalf("换预设同时给了新 Key：%v %q", err, keys.m[slot])
 	}
 	if v := s.View(); v.Provider.BaseURL != "https://api.moonshot.cn/v1" || v.Provider.Model != "" || v.Missing != "选择模型" {
 		t.Errorf("Kimi 没有建议模型，要从列表里选：%+v", v)
 	}
 	// 换预设：旧 Key 清掉
-	if err := s.SetProvider(ProviderPatch{Preset: strp("claude"), Effort: strp("high")}); err != nil || keys.m[KeyName] != "" {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("claude"), Effort: strp("high")}); err != nil || keys.m[slot] != "" {
 		t.Fatalf("换预设应清掉旧 Key：%v", err)
 	}
 	if v := s.View(); v.Provider.Protocol != Anthropic || v.Provider.Effort != "high" || !v.Provider.Eager || !v.Provider.Fallback {
 		t.Errorf("Claude 官方地址默认开 eager 和服务端回退：%+v", v.Provider)
 	}
 	// 自定义：协议二选一，中转默认不开 Claude 的两个可选功能
-	if err := s.SetProvider(ProviderPatch{Preset: strp(CustomID), Protocol: (*Protocol)(strp("anthropic")), BaseURL: strp("https://relay.example"), Model: strp("claude-opus-5-5"), Key: strp("k-relay")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp(CustomID), Protocol: (*Protocol)(strp("anthropic")), BaseURL: strp("https://relay.example"), Model: strp("claude-opus-5-5"), Key: strp("k-relay")}); err != nil {
 		t.Fatal(err)
 	}
 	if v := s.View(); !v.Enabled || v.Provider.Eager || v.Provider.Fallback {
 		t.Errorf("中转默认不开 eager 和服务端回退：%+v", v.Provider)
 	}
-	for name, pt := range map[string]ProviderPatch{
+	for name, pt := range map[string]ProfilePatch{
 		"未知预设":    {Preset: strp("nope")},
 		"地址不对":    {BaseURL: strp("ftp://x")},
 		"地址带查询串":  {BaseURL: strp("https://x.example/v1?key=1")},
 		"Key 有空格": {Key: strp("sk a")},
 		"思考深度不对":  {Effort: strp("huge")},
 	} {
-		if err := s.SetProvider(pt); err == nil {
+		if err := saveActiveProfile(s, pt); err == nil {
 			t.Errorf("%s 应报错", name)
 		}
 	}
 	// 停用：清掉设置和 Key
-	if err := s.SetProvider(ProviderPatch{Preset: strp("")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("")}); err != nil {
 		t.Fatal(err)
 	}
-	if v := s.View(); v.Enabled || v.Provider.Preset != "" || keys.m[KeyName] != "" {
+	if v := s.View(); v.Enabled || v.Provider.Preset != "" || keys.m[slot] != "" {
 		t.Errorf("停用后：%+v", v)
 	}
 	// Key 解不开（换了电脑或 Windows 用户）：当作没设置，提示重填
-	_ = s.SetProvider(ProviderPatch{Preset: strp("openai"), Model: strp("gpt-5"), Key: strp("sk-openai-1")})
+	_ = saveActiveProfile(s, ProfilePatch{Preset: strp("openai"), Model: strp("gpt-5"), Key: strp("sk-openai-1")})
 	keys.broken = true
 	if v := s.View(); v.Enabled || !v.KeyBroken || !strings.Contains(v.Missing, "解不开") {
 		t.Errorf("Key 解不开时：%+v", v)
@@ -300,7 +313,7 @@ func TestModelsKeyRules(t *testing.T) {
 	f := newFake(t, func(_ int, r recorded, w http.ResponseWriter) { serve(t, w, "openai/models.json") })
 	keys := &memKeys{m: map[string]string{}}
 	s := NewService(Options{Dir: t.TempDir(), Keys: keys, HTTP: f.srv.Client()})
-	if err := s.SetProvider(ProviderPatch{Preset: strp("deepseek"), BaseURL: strp(f.srv.URL), Key: strp("sk-saved")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("deepseek"), BaseURL: strp(f.srv.URL), Key: strp("sk-saved")}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -343,7 +356,7 @@ func TestServiceTestConnection(t *testing.T) {
 				"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":4}}\n\ndata: [DONE]\n\n"))
 		})
 		s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client()})
-		_ = s.SetProvider(ProviderPatch{Preset: strp("openai"), BaseURL: strp(f.srv.URL), Model: strp("gpt-5"), Key: strp("sk-1")})
+		_ = saveActiveProfile(s, ProfilePatch{Preset: strp("openai"), BaseURL: strp(f.srv.URL), Model: strp("gpt-5"), Key: strp("sk-1")})
 		r, err := s.Test(context.Background())
 		if err != nil || !r.OK || r.Tools != "yes" || r.Rounds != 2 || r.Usage.Input != 140 || r.Usage.Output != 13 || r.Reply != "连接正常" || r.Model != "gpt-5" {
 			t.Fatalf("%v %+v", err, r)
@@ -368,7 +381,7 @@ func TestServiceTestConnection(t *testing.T) {
 			serve(t, w, "ollama/text.sse")
 		})
 		s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client()})
-		_ = s.SetProvider(ProviderPatch{Preset: strp("ollama"), BaseURL: strp(f.srv.URL + "/v1/"), Model: strp("gemma:2b")})
+		_ = saveActiveProfile(s, ProfilePatch{Preset: strp("ollama"), BaseURL: strp(f.srv.URL + "/v1/"), Model: strp("gemma:2b")})
 		r, err := s.Test(context.Background())
 		if err != nil || !r.OK || r.Tools != "no" || r.Reply == "" {
 			t.Fatalf("%v %+v", err, r)
@@ -380,7 +393,7 @@ func TestServiceTestConnection(t *testing.T) {
 	t.Run("连不上", func(t *testing.T) {
 		s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: (&noDial{}).client()})
 		s.retryDelay = time.Millisecond
-		_ = s.SetProvider(ProviderPatch{Preset: strp("openai"), Model: strp("gpt-5"), Key: strp("sk-1")})
+		_ = saveActiveProfile(s, ProfilePatch{Preset: strp("openai"), Model: strp("gpt-5"), Key: strp("sk-1")})
 		r, err := s.Test(context.Background())
 		if err != nil || r.OK || !strings.Contains(r.Error, "连不上服务商") || r.Hint != "连不上服务商，检查网络、代理和接口地址" {
 			t.Fatalf("%v %+v", err, r)
@@ -393,7 +406,7 @@ func TestServiceTestConnection(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}`))
 		})
 		s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client()})
-		_ = s.SetProvider(ProviderPatch{Preset: strp("openai"), BaseURL: strp(f.srv.URL), Model: strp("gpt-5"), Key: strp("sk-1")})
+		_ = saveActiveProfile(s, ProfilePatch{Preset: strp("openai"), BaseURL: strp(f.srv.URL), Model: strp("gpt-5"), Key: strp("sk-1")})
 		r, err := s.Test(context.Background())
 		if err != nil || r.OK || !strings.Contains(r.Error, "HTTP 401") || !strings.Contains(r.Error, "Incorrect API key provided") || r.Hint != "Key 不对或已失效" {
 			t.Fatalf("%v %+v", err, r)
@@ -409,7 +422,7 @@ func TestServiceTestConnection(t *testing.T) {
 			serve(t, w, "claude/tools.sse")
 		})
 		s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client()})
-		_ = s.SetProvider(ProviderPatch{Preset: strp(CustomID), Protocol: (*Protocol)(strp("anthropic")), BaseURL: strp(f.srv.URL), Model: strp("claude-opus-5-5"), Key: strp("k")})
+		_ = saveActiveProfile(s, ProfilePatch{Preset: strp(CustomID), Protocol: (*Protocol)(strp("anthropic")), BaseURL: strp(f.srv.URL), Model: strp("claude-opus-5-5"), Key: strp("k")})
 		r, err := s.Test(context.Background())
 		if err != nil || !r.OK || r.Eager == nil || *r.Eager || r.Fallback == nil || !*r.Fallback {
 			t.Fatalf("%v %+v", err, r)
@@ -433,7 +446,7 @@ func TestLedgerQuotaAndCost(t *testing.T) {
 	clock := func() time.Time { return now }
 	keys := &memKeys{m: map[string]string{}}
 	s := NewService(Options{Dir: dir, Keys: keys, HTTP: f.srv.Client(), Now: clock, PriceURL: f.srv.URL + "/m2/litellm.json"})
-	if err := s.SetProvider(ProviderPatch{Preset: strp("deepseek"), Key: strp("sk-1")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("deepseek"), Key: strp("sk-1")}); err != nil {
 		t.Fatal(err)
 	}
 	s.prices.wait() // 配好之后自动取了一次价格
@@ -480,7 +493,7 @@ func TestLedgerQuotaAndCost(t *testing.T) {
 		t.Errorf("当前模型的单价：%+v", mp)
 	}
 	// 查不到价格的模型：只记 token
-	_ = s.SetProvider(ProviderPatch{Model: strp("deepseek-unknown")})
+	_ = saveActiveProfile(s, ProfilePatch{Model: strp("deepseek-unknown")})
 	if c = s.Record(FeatAssistant, &Result{Usage: Usage{Input: 100}}); c != nil {
 		t.Errorf("查不到价格应返回 nil：%+v", c)
 	}
@@ -522,7 +535,7 @@ func TestCostWithFallbackAttempts(t *testing.T) {
 	ps := &priceServer{body: samplePrices(t)}
 	f := ps.serve(t)
 	s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client(), PriceURL: f.srv.URL + "/m2/litellm.json"})
-	_ = s.SetProvider(ProviderPatch{Preset: strp("claude"), Key: strp("k")})
+	_ = saveActiveProfile(s, ProfilePatch{Preset: strp("claude"), Key: strp("k")})
 	s.prices.wait()
 	r := &Result{Model: "claude-opus-5", Usage: Usage{Input: 947, Output: 264},
 		Attempts: []Attempt{{Model: "claude-opus-5-5", Usage: Usage{Input: 535}}, {Model: "claude-opus-5", Fallback: true, Usage: Usage{Input: 412, Output: 264}}}}
@@ -533,7 +546,7 @@ func TestCostWithFallbackAttempts(t *testing.T) {
 	if mp := s.View().ModelPrice; mp == nil || mp.Source != "litellm" || mp.Input != 4 || mp.Note != "" {
 		t.Errorf("Claude 的单价不带国内提示：%+v", mp)
 	}
-	_ = s.SetProvider(ProviderPatch{Preset: strp("qwen"), Key: strp("k")})
+	_ = saveActiveProfile(s, ProfilePatch{Preset: strp("qwen"), Key: strp("k")})
 	if mp := s.View().ModelPrice; mp == nil || mp.Note != DomesticNote {
 		t.Errorf("国内的服务商要注明按国际站美元价估算：%+v", mp)
 	}
@@ -555,13 +568,13 @@ func TestLANAssistantSetting(t *testing.T) {
 	if err := s.SetLANAssistant(false); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetProvider(ProviderPatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err != nil {
 		t.Fatal(err)
 	}
 	if c := s.Current(); c.Preset != "ollama" || c.Model != "qwen3:8b" || c.Protocol != OpenAI || c.BaseURL == "" {
 		t.Errorf("配置好之后：%+v", c)
 	}
-	if err := s.SetProvider(ProviderPatch{Preset: strp("")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("")}); err != nil {
 		t.Fatal(err)
 	}
 	s2 := NewService(Options{Dir: dir, Keys: keys, HTTP: nd.client()})
@@ -585,7 +598,7 @@ func TestQuotaOnlyCountsInputAndOutput(t *testing.T) {
 
 	// A. 新记账：Input + Output 计入额度，CacheRead / CacheWrite / Reasoning 不占额度，但 CacheRead 照常计费。
 	s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client(), Now: clock, PriceURL: f.srv.URL + "/m2/litellm.json"})
-	if err := s.SetProvider(ProviderPatch{Preset: strp("deepseek"), Key: strp("sk-1"), Model: strp("deepseek-v4-flash")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("deepseek"), Key: strp("sk-1"), Model: strp("deepseek-v4-flash")}); err != nil {
 		t.Fatal(err)
 	}
 	s.prices.wait()
@@ -642,7 +655,7 @@ func TestQuotaOnlyCountsInputAndOutput(t *testing.T) {
 	}
 	nd := &noDial{}
 	s2 := NewService(Options{Dir: dir, Keys: &memKeys{m: map[string]string{}}, HTTP: nd.client(), Now: clock})
-	if err := s2.SetProvider(ProviderPatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err != nil {
+	if err := saveActiveProfile(s2, ProfilePatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s2.SetQuota(map[Feature]int64{FeatAssistant: 400}); err != nil {

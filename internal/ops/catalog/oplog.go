@@ -34,7 +34,24 @@ func (c *cat) logOps() {
 			if err != nil {
 				return nil, err
 			}
-			return c.reg.Log.Query(ops.Query{Inst: q.Inst, Src: q.Src, Op: q.Op, Limit: q.Limit})
+			rows, err := c.reg.Log.Query(ops.Query{Inst: q.Inst, Src: q.Src, Op: q.Op, Limit: q.Limit})
+			if err != nil {
+				return nil, err
+			}
+			out := make([]loggedOp, len(rows))
+			for i, r := range rows {
+				out[i].Record = r
+				if op := c.reg.Op(r.Op); op != nil { // 以前版本有、现在没有了的操作没有名字，界面写编号
+					out[i].Title = op.Title
+				}
+			}
+			return out, nil
 		},
 	})
+}
+
+// loggedOp 一条操作记录，加上操作的中文名：界面照着列，不用另存一份编号和名字的对照。
+type loggedOp struct {
+	ops.Record
+	Title string `json:"title,omitempty"`
 }

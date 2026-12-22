@@ -65,7 +65,7 @@ func TestProviderRevTwoWindows(t *testing.T) {
 	dir := t.TempDir()
 	keys := &memKeys{m: map[string]string{}}
 	s := NewService(Options{Dir: dir, Keys: keys, HTTP: f.srv.Client()})
-	if err := s.SetProvider(ProviderPatch{Preset: strp(CustomID), Protocol: (*Protocol)(strp("anthropic")), BaseURL: strp(f.srv.URL), Model: strp("claude-opus-5-5"), Key: strp("k-relay")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp(CustomID), Protocol: (*Protocol)(strp("anthropic")), BaseURL: strp(f.srv.URL), Model: strp("claude-opus-5-5"), Key: strp("k-relay")}); err != nil {
 		t.Fatal(err)
 	}
 	rev := s.View().Provider.Rev
@@ -83,7 +83,7 @@ func TestProviderRevTwoWindows(t *testing.T) {
 	if err := s.SetLANAssistant(false); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetProvider(ProviderPatch{MaxOutput: ptrTo(8000)}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{MaxOutput: ptrTo(8000)}); err != nil {
 		t.Fatal(err)
 	}
 	if before := s.View().Provider; before.Fallback || before.MaxOutput != 8000 {
@@ -100,7 +100,7 @@ func TestProviderRevTwoWindows(t *testing.T) {
 	}
 
 	// 窗口 A 先存
-	if err := s.SetProvider(ProviderPatch{Model: strp("claude-sonnet-5"), Rev: &rev}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Model: strp("claude-sonnet-5"), Rev: &rev}); err != nil {
 		t.Fatalf("拿着当前的 rev 应能存：%v", err)
 	}
 	revA := s.View().Provider.Rev
@@ -109,29 +109,29 @@ func TestProviderRevTwoWindows(t *testing.T) {
 	}
 	settingsBefore, _ := os.ReadFile(filepath.Join(dir, "settings.json"))
 	// 窗口 B 拿着旧 rev，换模型还填了新 Key
-	err := s.SetProvider(ProviderPatch{Model: strp("claude-haiku-5"), Key: strp("k-new"), Rev: &rev})
+	err := saveActiveProfile(s, ProfilePatch{Model: strp("claude-haiku-5"), Key: strp("k-new"), Rev: &rev})
 	if !errors.Is(err, ErrStale) || err.Error() != "AI 设置刚在别的窗口改过，这一页显示的还是旧的。重新读取以后再改" {
 		t.Fatalf("拿旧 rev 保存应返回 ErrStale：%v", err)
 	}
 	if p := s.View().Provider; p.Model != "claude-sonnet-5" || p.Rev != revA {
 		t.Errorf("被拒的保存不该改设置：%+v", p)
 	}
-	if keys.m[KeyName] != "k-relay" {
-		t.Errorf("被拒的保存不该动 Key：%q", keys.m[KeyName])
+	if keys.m[keyName(s.snapshot().ID)] != "k-relay" {
+		t.Errorf("被拒的保存不该动 Key：%q", keys.m[keyName(s.snapshot().ID)])
 	}
 	if after, _ := os.ReadFile(filepath.Join(dir, "settings.json")); string(after) != string(settingsBefore) {
 		t.Errorf("被拒的保存不该写设置文件：\n%s\n→\n%s", settingsBefore, after)
 	}
 	// 停用也一样先比 rev：旧的不让停
-	if err := s.SetProvider(ProviderPatch{Preset: strp(""), Rev: &rev}); !errors.Is(err, ErrStale) || !s.View().Enabled {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp(""), Rev: &rev}); !errors.Is(err, ErrStale) || !s.View().Enabled {
 		t.Errorf("拿旧 rev 停用应被拒：%v", err)
 	}
 	// B 重新读取以后再存：成
-	if err := s.SetProvider(ProviderPatch{Model: strp("claude-haiku-5"), Rev: &revA}); err != nil || s.View().Provider.Model != "claude-haiku-5" {
+	if err := saveActiveProfile(s, ProfilePatch{Model: strp("claude-haiku-5"), Rev: &revA}); err != nil || s.View().Provider.Model != "claude-haiku-5" {
 		t.Fatalf("重新读取以后应能存：%v", err)
 	}
 	// 不带 rev 照旧（AI 设置的老写法、清 Key、停用）
-	if err := s.SetProvider(ProviderPatch{Key: strp("")}); err != nil || keys.m[KeyName] != "" {
+	if err := saveActiveProfile(s, ProfilePatch{Key: strp("")}); err != nil || keys.m[keyName(s.snapshot().ID)] != "" {
 		t.Errorf("不带 rev 清 Key：%v", err)
 	}
 }
