@@ -94,7 +94,8 @@ function openPop(anchor, content, { label = "", width = 320, onClose = null } = 
     closePop();
   };
   const onOuterScroll = e => {
-    if (e.target instanceof Node && el.contains(e.target)) return;
+    // 滚的那一块里没有触发按钮，位置就没变（对话在滚，按钮在输入框里），不关
+    if (e.target instanceof Node && !e.target.contains(anchor)) return;
     closePop();
   };
   const onWinResize = () => closePop();
