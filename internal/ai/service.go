@@ -770,7 +770,18 @@ func (s *Service) commitLocked(st Settings, newKey *string) error {
 		s.st = st
 		return nil
 	}
-	old, oldKey := s.st, s.key() // 旧 Key 解不开的按没有算：退回以后就是没填 Key
+	old, oldKey := s.st, ""
+	if s.keys != nil {
+		k, err := s.keys.Get(KeyName)
+		if *newKey != "" && errors.Is(err, secret.ErrKeyUnusable) {
+			// 钥匙串锁着、主密钥文件一时用不了：新 Key 这时也存不进去。趁旧 Key 和设置都没动就停下，恢复以后旧 Key 照样能用；
+			// 往下走会先删掉旧 Key，等新 Key 存不进去想放回来时，手里却没有它的原文
+			return fmt.Errorf("保存 Key 失败：%w", err)
+		}
+		if err == nil {
+			oldKey = k // 真解不开的按没有算：退回以后就是没填 Key
+		}
+	}
 	if err := s.setKey(""); err != nil {
 		return err
 	}

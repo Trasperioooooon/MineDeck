@@ -218,21 +218,25 @@ func ensureAndReadKey(dir string) ([]byte, error) {
 		return nil, fmt.Errorf("生成随机主密钥失败: %w", err)
 	}
 
-	if err := b.add(dir, svc, acct, cand); err != nil {
-		if errors.Is(err, errKeychainDuplicateItem) {
-			// 另一并发进程已抢先写入主密钥，绝不覆盖，改读已落盘的那把密钥。
-			got, rerr := b.get(dir, svc, acct)
-			if rerr != nil {
-				return nil, mapBackendError(rerr, true)
-			}
-			return got, nil
-		}
+	addErr := b.add(dir, svc, acct, cand)
+	if addErr != nil && !errors.Is(addErr, errKeychainDuplicateItem) {
+		return nil, mapBackendError(addErr, true)
+	}
+	// 自己新建的，还是另一个进程抢先写了（报重复，绝不覆盖），都以从钥匙串读回来的那把为准。
+	// 系统说存好了却读不回、或者读回来的不是刚写的那把，就当没存成：拿内存里那把去加密，下次启动就解不开了，
+	// 而启动时迁移 CurseForge 明文的那一步，存成以后会把原文清掉。
+	got, err := b.get(dir, svc, acct)
+	if err != nil {
 		return nil, mapBackendError(err, true)
 	}
-
-	out := make([]byte, keySize)
-	copy(out, cand)
-	return out, nil
+	if addErr == nil && !bytes.Equal(got, cand) {
+		clear(got)
+		return nil, &keychainUnavailableError{
+			msg:  "无法保存密钥：写入后从系统钥匙串读回的主密钥和写入的不一致，请检查系统钥匙串状态后再试。",
+			hint: hintKeychainUnexpectedFailed,
+		}
+	}
+	return got, nil
 }
 
 func mapBackendError(err error, writeOp bool) error {

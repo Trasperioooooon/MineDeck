@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -676,6 +677,74 @@ func TestDarwinConcurrentFirstSealAndDuplicateFallback(t *testing.T) {
 	}
 }
 
+// unfaithfulAddBackend 模拟系统说主密钥存好了，读回来却没有（stored 为空），或者是另外一把。
+type unfaithfulAddBackend struct {
+	*userScopedFakeBackend
+	stored []byte
+}
+
+func (u *unfaithfulAddBackend) add(dir, service, account string, _ []byte) error {
+	if u.stored == nil {
+		return nil
+	}
+	return u.userScopedFakeBackend.add(dir, service, account, u.stored)
+}
+
+// 新建的主密钥读不回来、或者读回来的不是刚写的那把，这次保存就要报错、不写盘：
+// 拿内存里那把加密的话界面上会显示保存成功，下次启动却解不开了。
+func TestDarwinNewMasterKeyMustReadBack(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stored []byte
+	}{
+		{"missing", nil},
+		{"different", bytes.Repeat([]byte{0x5e}, keySize)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withStubBackend(t, &unfaithfulAddBackend{userScopedFakeBackend: newUserScopedFakeBackend(), stored: tc.stored}, prodServiceName, prodAccountName)
+			dir := bindTempDir(t)
+			path := filepath.Join(dir, "secrets.json")
+			err := NewStore(path).Set("cf.key", "first-secret")
+			if !errors.Is(err, ErrKeyUnusable) {
+				t.Fatalf("应按钥匙串暂时不可用报错，实际: %v", err)
+			}
+			if hint := errhint.FromError(err); hintcheck.CheckUIHint(hint) != nil {
+				t.Fatalf("Hint 不合规: %q", hint)
+			}
+			if _, serr := os.Stat(path); !errors.Is(serr, fs.ErrNotExist) {
+				t.Fatalf("没存成就不该写出 secrets.json: %v", serr)
+			}
+		})
+	}
+}
+
+// 钥匙串锁着时查到的「读不出来」不能记下来：解锁以后同一份密文马上就能读，不用重启，也不用重填。
+func TestDarwinLockedStateIsNotCached(t *testing.T) {
+	fake := newUserScopedFakeBackend()
+	withStubBackend(t, fake, prodServiceName, prodAccountName)
+	dir := bindTempDir(t)
+	st := NewStore(filepath.Join(dir, "secrets.json"))
+	if err := st.Set("ai.key", "kept-secret"); err != nil {
+		t.Fatal(err)
+	}
+	setGetErr := func(err error) {
+		fake.mu.Lock()
+		fake.getErr = err
+		fake.mu.Unlock()
+	}
+	SetKeyDir(dir) // 清空可读缓存，和刚启动时一样
+	setGetErr(errKeychainLockedOrNoUI)
+	for i := 0; i < 2; i++ {
+		if set, unreadable := st.State("ai.key"); set || !unreadable {
+			t.Fatalf("锁着时应报读不出来: set=%v unreadable=%v", set, unreadable)
+		}
+	}
+	setGetErr(nil)
+	if set, unreadable := st.State("ai.key"); !set || unreadable {
+		t.Fatalf("解锁后应马上恢复: set=%v unreadable=%v", set, unreadable)
+	}
+}
+
 func TestDarwinSecurityCLIGuardsAndArgvZeroLeak(t *testing.T) {
 	// 1. 错误码解析验证
 	errCases := []struct {
@@ -765,6 +834,25 @@ func TestDarwinRealKeychainRoundTripAndDualByteDistributions(t *testing.T) {
 		clear(got)
 		t.Fatal("全新的随机测试条目在创建前不应已存在")
 	}
+
+	// 条目还不存在时直接 Seal：在真钥匙串上走一遍「第一次保存」，新建主密钥、读回核对、加密、解密。
+	t.Run("first-save", func(t *testing.T) {
+		withStubBackend(t, cli, svc, testAccountName)
+		bindTempDir(t)
+		sealed, err := Seal("real-keychain-first-save")
+		if err != nil {
+			if errhint.FromError(err) == hintKeychainLocked {
+				t.Skipf("新建主密钥时钥匙串已锁定或禁止交互，跳过")
+			}
+			t.Fatalf("真钥匙串第一次保存失败: %v", err)
+		}
+		if plain, err := Unseal(sealed); err != nil || plain != "real-keychain-first-save" {
+			t.Fatalf("真钥匙串第一次保存后解不开: err=%v", err)
+		}
+		if err := cli.delete("", svc, testAccountName); err != nil {
+			t.Fatalf("删除第一次保存新建的测试条目失败: %v", err)
+		}
+	})
 
 	// 第一组：32 字节全部落在可打印 ASCII 区间（0x41..0x60），覆盖 security -w 裸读双格式陷阱。
 	asciiKey := make([]byte, keySize)

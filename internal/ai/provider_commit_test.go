@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"minedeck/internal/secret"
 )
 
 const (
@@ -146,6 +148,34 @@ func TestProviderSwitchAllOrNothing(t *testing.T) {
 	if _, err := s.Models(ctx, ModelsRequest{Preset: "deepseek", BaseURL: newURL}); err != nil || len(newSrv.requests()) != n+1 ||
 		newSrv.requests()[n].Header.Get("Authorization") != "Bearer "+commitNewKey {
 		t.Errorf("正常切换以后新地址应收到新 Key：%v", err)
+	}
+}
+
+// 钥匙串锁着（Mac）、主密钥文件一时用不了（Linux）时保存新 Key：报错，旧 Key 和旧设置原样留着，恢复以后照旧能用。
+// 以前先删旧 Key、再存新 Key 时才失败，那时旧 Key 已经读不出来、放不回去，就真没了。
+func TestSaveKeyWhileKeyStoreUnusableKeepsOldKey(t *testing.T) {
+	keys := &memKeys{m: map[string]string{}}
+	s := NewService(Options{Dir: t.TempDir(), Keys: keys})
+	if err := s.SetProvider(ProviderPatch{Preset: strp("deepseek"), Model: strp("m"), Key: strp(commitOldKey)}); err != nil {
+		t.Fatal(err)
+	}
+	for name, pt := range map[string]ProviderPatch{
+		"只换 Key":       {Key: strp(commitNewKey)},
+		"换服务商，给了新 Key": {Preset: strp("openai"), Model: strp("m2"), Key: strp(commitNewKey)},
+	} {
+		keys.unusable = true
+		if err := s.SetProvider(pt); !errors.Is(err, secret.ErrKeyUnusable) {
+			t.Errorf("%s：应说明密钥暂时读写不了，实际 %v", name, err)
+		}
+		keys.unusable = false
+		if v := s.View(); keys.m[KeyName] != commitOldKey || v.Provider.Preset != "deepseek" || v.Provider.Model != "m" || !v.Enabled {
+			t.Fatalf("%s：没存成，恢复以后应还是旧设置配旧 Key：%+v，Key 还在=%v", name, v.Provider, keys.m[KeyName] == commitOldKey)
+		}
+	}
+	// 清掉 Key 不用加解密，锁着也照样能清
+	keys.unusable = true
+	if err := s.SetProvider(ProviderPatch{Key: strp("")}); err != nil || keys.m[KeyName] != "" {
+		t.Errorf("清除 Key 不该受影响：%v", err)
 	}
 }
 

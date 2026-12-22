@@ -57,6 +57,9 @@ jobs:
         run: go build ./...
       - name: go test
         run: go test ./... -count=1
+      # 真钥匙串那条用例在登录钥匙串锁着时会自己跳过，上面那步的输出看不出来。单独带 -v 跑一遍，日志里写明是过了还是跳过了
+      - name: go test -v（真钥匙串）
+        run: go test ./internal/secret -run RealKeychain -v -count=1
 
   # Linux 无界面版：守着 Linux 上 vet 干净、编得过、Go 测试都过。
   go-linux:

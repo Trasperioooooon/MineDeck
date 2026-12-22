@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -23,6 +24,8 @@ type memKeys struct {
 	mu     sync.Mutex
 	m      map[string]string
 	broken bool
+	// unusable 模拟钥匙串锁着、主密钥文件一时用不了：已有的读不出来、新的存不进去，删除不用解密，照样能删
+	unusable bool
 	// failSet 模拟写盘失败：返回非 nil 时这次 Set 什么都不改，原样报这个错
 	failSet func(name, v string) error
 	// beforeGet 每次 Get 读值之前调（不拿着 mu），测试用它卡住读 Key 的那一方
@@ -35,6 +38,9 @@ func (k *memKeys) Get(n string) (string, error) {
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.unusable && k.m[n] != "" {
+		return "", fmt.Errorf("读不出来：%w", secret.ErrKeyUnusable)
+	}
 	if k.broken && k.m[n] != "" {
 		return "", errors.New("解不开")
 	}
@@ -48,6 +54,9 @@ func (k *memKeys) Set(n, v string) error {
 		if err := k.failSet(n, v); err != nil {
 			return err
 		}
+	}
+	if k.unusable && v != "" {
+		return fmt.Errorf("加密失败：%w", secret.ErrKeyUnusable)
 	}
 	if v == "" {
 		delete(k.m, n)
@@ -63,7 +72,7 @@ func (k *memKeys) State(n string) (bool, bool) {
 	if k.m[n] == "" {
 		return false, false
 	}
-	if k.broken {
+	if k.broken || k.unusable {
 		return false, true
 	}
 	return true, false

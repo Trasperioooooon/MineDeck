@@ -1527,7 +1527,7 @@ func (m *Manager) start(id, why string) error {
 	}
 	if errors.Is(err, secret.ErrKeyUnusable) {
 		if runtime.GOOS == "darwin" {
-			return fail(fmt.Errorf("%w请先解锁系统钥匙串或在弹窗中允许访问，恢复后可直接重新启动隧道", err))
+			return fail(fmt.Errorf("%w恢复后可直接重新启动隧道。", err))
 		}
 		return fail(fmt.Errorf("%w。请检查数据目录下的 secret.key，将权限改回 0600，属主改回运行 MineDeck 的用户。修复后可直接重新启动隧道", err))
 	}
