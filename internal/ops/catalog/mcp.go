@@ -15,10 +15,10 @@ import (
 // 访问令牌：原样出现在要交给外部 AI 的内容里就换成 ***。
 //
 // 同时登记 MCP 接口的设置操作（mcp.*，都是仅人工；修改类的仅本机）：要用到 MCP 服务本身，所以不在 New 里登记。
-func NewMCP(reg *ops.Registry, token string, aiSvc *ai.Service) *mcp.Service {
+func NewMCP(reg *ops.Registry, token string, aiSvc *ai.Service, links mcp.Links) *mcp.Service {
 	exe, _ := os.Executable()
 	svc := mcp.New(mcp.Options{Ops: reg, Dir: mcp.DataDir(app.Base), Keys: app.Secrets(), Redact: NewRedactor(token, aiSvc),
-		Version: app.Version, Exe: exe})
+		Version: app.Version, Exe: exe, Links: links})
 	mcpOps(reg, svc)
 	return svc
 }
@@ -68,5 +68,20 @@ func mcpOps(reg *ops.Registry, svc *mcp.Service) {
 		Name: "mcp.config", Title: "复制 MCP 配置", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localMsg,
 		Desc: "各家客户端的配置（含令牌明文和 MineDeck.exe 的路径），给本机的界面复制用。",
 		Run:  func(context.Context, ops.Caller, ops.Args) (any, error) { return svc.Config() },
+	})
+
+	reg.Register(&ops.Op{
+		Name: "mcp.open", Title: "添加到外部 AI 工具", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localMsg,
+		Desc:   "打开指定的 AI 工具，由它自己添加 MineDeck（只限 mcp.config 里 kind 为 link 的）。链接只指向本机的 MineDeck 程序，不含令牌。",
+		Params: ops.Object(map[string]*ops.Schema{"id": ops.String("客户端的编号，见 mcp.config 的 snippets")}, "id"),
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			body, err := bind[struct {
+				ID string `json:"id"`
+			}](a)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{}, svc.OpenLink(body.ID)
+		},
 	})
 }

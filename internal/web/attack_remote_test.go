@@ -1140,7 +1140,7 @@ func TestAttack_T16_AIProposalPlaneAndPromptInjection(t *testing.T) {
 		"instance.adopt": true, "instance.adopt.scan": true,
 		"instance.import": true, "instance.transfer.import": true,
 		"app.config.set": true, "app.shutdown": true, "app.update.apply": true,
-		"ai.profile.save": true, "ai.profile.use": true, "ai.profile.remove": true, "ai.readfiles.set": true, "mcp.set": true, "java.add": true,
+		"ai.profile.save": true, "ai.profile.use": true, "ai.profile.remove": true, "ai.readfiles.set": true, "mcp.set": true, "mcp.open": true, "java.add": true,
 	}
 	for _, cl := range []ops.Caller{asstCaller, mcpCaller} {
 		for _, op := range e.reg.Available(cl) {

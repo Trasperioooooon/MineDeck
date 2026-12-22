@@ -27,6 +27,7 @@ import (
 	"minedeck/internal/frpacct"
 	"minedeck/internal/inst"
 	"minedeck/internal/java"
+	"minedeck/internal/mcp"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/ops"
 	"minedeck/internal/secret"
@@ -36,7 +37,7 @@ import (
 
 func TestRemoteAdminAllowlistMatrix(t *testing.T) {
 	reg, _ := newCatalog(t)
-	NewMCP(reg, "test-token", nil)
+	NewMCP(reg, "test-token", nil, mcp.Links{})
 	ctx := context.Background()
 
 	wantAllowed := []string{
@@ -58,7 +59,7 @@ func TestRemoteAdminAllowlistMatrix(t *testing.T) {
 		"files.lan.set",
 	}
 	wantStrictLocal := []string{
-		"mcp.set", "mcp.token.reset", "mcp.config",
+		"mcp.set", "mcp.token.reset", "mcp.config", "mcp.open",
 		"world.import.scanpath", "world.launchers.list", "world.launchers.add", "world.launchers.remove",
 		"java.add", "ai.readfiles.set", "toolbox.serverpack.save",
 		"app.relocate.execute", "host.pickdir", "host.openpath",

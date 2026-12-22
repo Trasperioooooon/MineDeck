@@ -133,7 +133,7 @@ func newFullEnv(t *testing.T) *fullEnv {
 	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: app.Secrets(), HTTP: nd.client(), Mirrors: dl.GHMirrors})
 	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: 27333})
 	asst := catalog.NewAssistant(reg, aiSvc, Token)
-	mcpSvc := catalog.NewMCP(reg, Token, aiSvc)
+	mcpSvc := catalog.NewMCP(reg, Token, aiSvc, mcp.Links{})
 	mcpSvc.Start(27333, 27333)
 	e := &fullEnv{h: New(mgr, tun, reg, asst, WithMCP(mcpSvc)), mgr: mgr, tunID: tt.ID, dials: nd, asst: asst, mcp: mcpSvc}
 	e.call(t, "PUT", "/api/config", `{"lanPassword":"`+lanPass+`","listenLan":true,"webhookUrl":"https://hook.example/x?access_token=`+hookToken+`"}`, 200)

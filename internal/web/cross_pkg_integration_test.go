@@ -172,7 +172,7 @@ func TestCrossPackageRemoteAdminFullChain(t *testing.T) {
 		},
 	})
 	asst := catalog.NewAssistant(reg, aiSvc, tok1)
-	mcpSvc := catalog.NewMCP(reg, tok1, aiSvc)
+	mcpSvc := catalog.NewMCP(reg, tok1, aiSvc, mcp.Links{})
 	mcpSvc.Start(localPort, localPort)
 	defer mcpSvc.Stop()
 

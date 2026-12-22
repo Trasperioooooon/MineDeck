@@ -82,6 +82,7 @@ type Options struct {
 	Redact  *assistant.Redactor // 交给外部 AI 之前的脱敏（和应用内助手共用）
 	Version string              // MineDeck 的版本号（serverInfo）
 	Exe     string              // MineDeck.exe 的完整路径（stdio 方式的配置用）
+	Links   Links               // 打开别家程序的安装链接，见 Links；没有时只能复制配置
 	Now     func() time.Time
 }
 
@@ -93,6 +94,7 @@ type Service struct {
 	redact  *assistant.Redactor
 	version string
 	exe     string
+	links   Links
 	now     func() time.Time
 
 	runtimeMu sync.Mutex
@@ -124,7 +126,7 @@ func New(o Options) *Service {
 	if o.Redact == nil {
 		o.Redact = &assistant.Redactor{}
 	}
-	s := &Service{reg: o.Ops, dir: o.Dir, keys: o.Keys, redact: o.Redact, version: o.Version, exe: o.Exe, now: o.Now,
+	s := &Service{reg: o.Ops, dir: o.Dir, keys: o.Keys, redact: o.Redact, version: o.Version, exe: o.Exe, links: o.Links, now: o.Now,
 		sessions: map[string]*session{}, props: map[string]*record{}, changed: make(chan struct{}), subs: map[chan struct{}]struct{}{}}
 	if b, err := os.ReadFile(s.settingsPath()); err == nil {
 		var st settings
