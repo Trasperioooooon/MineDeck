@@ -12,10 +12,21 @@ MineDeck 是 Minecraft 一键开服工具。Go 单文件程序，内嵌网页界
 
 ## 要作者明说才做
 
-- 合并 PR、打标签、发版、部署官网、强推、删远端分支、改仓库设置。
+- 打标签、发版、部署官网、强推、删远端分支、改仓库设置。
 - 界面怎么改：先出草图，作者点头再写程序。作者定了某一点，不等于可以开工。
 
-验证过的改动，提交和推送自己判断。推 `main` 之前先 `git fetch`，不止一台电脑在推。
+commit、push、合并 PR 由主会话自行决定，被派来的 worker 不做。推 `main` 之前先 `git fetch`，不止一台电脑在推。合并 PR 的前提：
+
+- CI 通过，改动对应的测试在本机跑过，包括 CI 不覆盖的界面测试。
+- 重要改动经过另一家模型的独立审查，没有未解决的 blocking 意见。
+- 作者没有说过暂缓。
+
+## Commit message 和文档
+
+- Commit message 采用 [Conventional Commits](https://www.conventionalcommits.org/)：`type(scope): 摘要`。`type` 取 `feat`、`fix`、`refactor`、`perf`、`test`、`docs`、`build`、`ci`、`chore`，`scope` 取包名或模块名，例如 `fix(tunnel): 修复并发启动时 frpc 替换的 race condition`。
+- 正文说明 what、why 和影响范围，有 breaking change 单独写明。动笔前核对实际 diff，不写代码里没有的内容。PR 描述另写验证方式和已知限制。
+- 文档、日志和 PR 描述使用正式、准确的工程语言，不用口语。术语可以保留英文，不必硬译。
+- 界面文案不适用本节，见「界面和文案」。
 
 ## 仓库是公开的
 
