@@ -266,9 +266,9 @@ func TestCloudOpsNoLogLeakToLAN(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recs, ok := raw.([]ops.Record)
+	recs, ok := raw.([]loggedOp)
 	if !ok {
-		t.Fatalf("ops.log 应当返回 []ops.Record，实际 %T", raw)
+		t.Fatalf("ops.log 应当返回 []loggedOp，实际 %T", raw)
 	}
 	if len(recs) != 0 {
 		t.Fatalf("云服务器操作不应当写进操作记录，局域网读到了 %d 条：%+v", len(recs), recs)

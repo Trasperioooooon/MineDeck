@@ -81,7 +81,7 @@ func TestCookieOnlyLoopbackIsNotLocalForWorldAndAI(t *testing.T) {
 	if !isRemoteAdminPlatformAllowed() {
 		for _, c := range []struct{ method, path, body string }{
 			{"POST", "/api/ai/models", `{}`},
-			{"PUT", "/api/ai/provider", `{}`},
+			{"PUT", "/api/ai/profiles", `{}`},
 		} {
 			if got := send(c.method, c.path, c.body, false); got.Code != http.StatusForbidden {
 				t.Errorf("%s %s：非 Linux 未授 RemoteAdmin 的会话应当 403，得到 %d：%s", c.method, c.path, got.Code, got.Body)
@@ -91,7 +91,7 @@ func TestCookieOnlyLoopbackIsNotLocalForWorldAndAI(t *testing.T) {
 	}
 	for _, c := range []struct{ method, path, body string }{
 		{"POST", "/api/ai/models", `{}`},
-		{"PUT", "/api/ai/provider", `{}`},
+		{"PUT", "/api/ai/profiles", `{}`},
 	} {
 		if got := send(c.method, c.path, c.body, false); got.Code != http.StatusBadRequest {
 			t.Errorf("%s %s：已登录远程管理员会话应放行至业务校验 400，得到 %d：%s", c.method, c.path, got.Code, got.Body)

@@ -89,7 +89,7 @@ func TestAdviceOnlyChangeModel(t *testing.T) {
 	}
 	old := f.open(local)
 	model := "可调用工具的模型"
-	if err := f.svc.SetProvider(ai.ProviderPatch{Model: &model}); err != nil {
+	if _, err := f.svc.SaveProfile(ai.ProfilePatch{ID: f.svc.View().Active, Model: &model}); err != nil {
 		t.Fatal(err)
 	}
 	if v, err := f.as.Get(local, old); err != nil || !v.AdviceOnly || !strings.Contains(v.Stale, "新建会话") {

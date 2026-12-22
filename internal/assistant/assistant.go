@@ -416,7 +416,8 @@ func origin(o Origin) string {
 
 // Create 开一个新会话（可以关联一个实例）。系统提示和工具清单在这里定下来，按开会话的人取：
 // 本机开的 Caller.Local 为 true，局域网开的为 false（「仅本机」的操作由操作层据此判断）。
-func (s *Service) Create(who ops.Caller, inst string) (*View, error) {
+// replace 是要被顶替的空会话（换服务器、换服务商时用），可以不给。
+func (s *Service) Create(who ops.Caller, inst, replace string) (*View, error) {
 	if err := s.allow(who); err != nil {
 		return nil, err
 	}
@@ -462,8 +463,21 @@ func (s *Service) Create(who ops.Caller, inst string) (*View, error) {
 	s.mu.Lock()
 	s.sessions[sess.ID] = sess
 	s.mu.Unlock()
+	// 先拿掉被顶替的再数个数：反过来的话，满 20 个时会多删一个有内容的
+	if replace != "" {
+		if old, err := s.get(who, replace); err == nil && old.blank() {
+			s.remove(old)
+		}
+	}
 	s.prune()
 	return v, nil
+}
+
+// blank 会话里还什么都没有：没说过话、没有打包好的排错资料，也没在回复。
+func (sess *Session) blank() bool {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return len(sess.Items) == 0 && sess.attach == nil && sess.Wait == nil && !sess.busy
 }
 
 // prune 只留最近的 MaxSessions 个会话。
@@ -572,23 +586,26 @@ func (s *Service) Clear(who ops.Caller) (int, error) {
 
 // View 一个会话的完整内容（工具交还给 AI 的原文不在里面，要看时用 Sent 取）。
 type View struct {
-	ID         string    `json:"id"`
-	Title      string    `json:"title"`
-	Inst       string    `json:"inst,omitempty"`
-	Created    time.Time `json:"created"`
-	Updated    time.Time `json:"updated"`
-	Origin     string    `json:"origin"`
-	Actor      string    `json:"actor"`
-	Model      string    `json:"model"`
-	Preset     string    `json:"preset"`
-	Items      []*Item   `json:"items"`
-	Busy       bool      `json:"busy"`
-	Waiting    bool      `json:"waiting"`         // 有确认卡片还没处理
-	NeedReply  bool      `json:"needReply"`       // 上一次回复没完成（停止、出错），可以「继续回复」
-	Stale      string    `json:"stale,omitempty"` // AI 设置改过了，这个会话不能接着用（写明原因）
-	AdviceOnly bool      `json:"adviceOnly,omitempty"`
-	Long       bool      `json:"long,omitempty"`   // 会话很长了，建议开新会话
-	Attach     int       `json:"attach,omitempty"` // 打包好的排错资料有多少字（发送时会附上）
+	ID      string    `json:"id"`
+	Title   string    `json:"title"`
+	Inst    string    `json:"inst,omitempty"`
+	Created time.Time `json:"created"`
+	Updated time.Time `json:"updated"`
+	Origin  string    `json:"origin"`
+	Actor   string    `json:"actor"`
+	Model   string    `json:"model"`
+	Preset  string    `json:"preset"`
+	// Profile、SessionModel 会话开的时候用的那一家和模型：界面换模型之前判断要不要先问「换了要开新会话」
+	Profile      string  `json:"profile"`
+	SessionModel string  `json:"sessionModel"`
+	Items        []*Item `json:"items"`
+	Busy         bool    `json:"busy"`
+	Waiting      bool    `json:"waiting"`         // 有确认卡片还没处理
+	NeedReply    bool    `json:"needReply"`       // 上一次回复没完成（停止、出错），可以「继续回复」
+	Stale        string  `json:"stale,omitempty"` // AI 设置改过了，这个会话不能接着用（写明原因）
+	AdviceOnly   bool    `json:"adviceOnly,omitempty"`
+	Long         bool    `json:"long,omitempty"`   // 会话很长了，建议开新会话
+	Attach       int     `json:"attach,omitempty"` // 打包好的排错资料有多少字（发送时会附上）
 	// AttachTokens 排错资料大约多少 token、Images 对话历史里每一轮都会照发的图片张数：界面发送前估额度时用，和后端拦的时候
 	// 同一个算法（estimateSend）
 	AttachTokens int   `json:"attachTokens,omitempty"`
@@ -623,10 +640,14 @@ func (s *Service) stale(sess *Session) string {
 
 func (s *Service) staleFor(sess *Session, cur ai.Current) string {
 	a := sess.AI
+	// 旧会话没有 id，只能随旧配置迁移到 main。两家自定义配置可能共用同一个地址。
+	if a.ID == "" {
+		a.ID = "main"
+	}
 	switch {
 	case cur.Preset == "":
 		return "AI 已停用"
-	case cur.Preset != a.Preset || cur.Protocol != a.Protocol || cur.BaseURL != a.BaseURL:
+	case cur.ID != a.ID || cur.Preset != a.Preset || cur.Protocol != a.Protocol || cur.BaseURL != a.BaseURL:
 		return "AI 的服务商或接口地址改过了，这个会话不能接着用，请开新会话"
 	case cur.Protocol == ai.Anthropic && cur.Model != a.Model:
 		return "Claude 的模型换过了，这个会话不能接着用，请开新会话"
@@ -646,6 +667,10 @@ func (s *Service) viewLocked(sess *Session) *View {
 		Stale: s.stale(sess), AdviceOnly: sess.AdviceOnly, Long: sess.Long, Vision: s.ai.SupportsVision(), Quota: s.quota()}
 	if v.Model == "" {
 		v.Model = sess.AI.Model
+	}
+	v.Profile, v.SessionModel = sess.AI.ID, sess.AI.Model
+	if v.Profile == "" { // 同 staleFor：以前的会话没有编号，算原来那一家的
+		v.Profile = "main"
 	}
 	v.NeedReply = sess.Wait == nil && !sess.busy && sess.conv != nil && sess.conv.NeedsReply()
 	v.Images = historyImages(sess)

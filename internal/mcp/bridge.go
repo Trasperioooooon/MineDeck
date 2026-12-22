@@ -42,16 +42,16 @@ var (
 
 func bridgeNotRunningMsg(goos string) string {
 	if goos == "linux" {
-		return "没有找到运行着的 MineDeck：先启动 MineDeck 服务（sudo systemctl start minedeck），在「设置 → AI（可选）→ MCP 接口」里打开 MCP 接口，再让 AI 重试。"
+		return "没有找到运行着的 MineDeck：先启动 MineDeck 服务（sudo systemctl start minedeck），在「设置 → AI（可选）→ 外部 AI 工具」里打开「允许外部 AI 工具连接」，再让 AI 重试。"
 	}
-	return "没有找到运行着的 MineDeck：先打开 MineDeck（就是这个 MineDeck.exe），在「设置 → AI（可选）→ MCP 接口」里打开 MCP 接口，再让 AI 重试。"
+	return "没有找到运行着的 MineDeck：先打开 MineDeck（就是这个 MineDeck.exe），在「设置 → AI（可选）→ 外部 AI 工具」里打开「允许外部 AI 工具连接」，再让 AI 重试。"
 }
 
 func bridgeNoSecretMsg(goos string) string {
 	if goos == "linux" {
-		return "读不出 MineDeck 的 MCP 令牌：这个 AI 工具要以运行 MineDeck 服务的用户启动，才能读到数据目录下的 secret.key；也可以在 MineDeck 的「设置 → AI（可选）→ MCP 接口」里重置令牌。"
+		return "读不出 MineDeck 的 MCP 令牌：这个 AI 工具要以运行 MineDeck 服务的用户启动，才能读到数据目录下的 secret.key；也可以在 MineDeck 的「设置 → AI（可选）→ 外部 AI 工具」里重置令牌。"
 	}
-	return "读不出 MineDeck 的 MCP 令牌：MineDeck 和这个 AI 工具要是同一个 Windows 用户在用；也可以在 MineDeck 的「设置 → AI（可选）→ MCP 接口」里重置令牌。"
+	return "读不出 MineDeck 的 MCP 令牌：MineDeck 和这个 AI 工具要是同一个 Windows 用户在用；也可以在 MineDeck 的「设置 → AI（可选）→ 外部 AI 工具」里重置令牌。"
 }
 
 // bridge 一次运行的桥：stdio 一行一条 ↔ 本机 HTTP 一个请求一条。请求可以同时在路上（各开一个协程），回复谁先到先写。

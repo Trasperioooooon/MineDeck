@@ -33,7 +33,7 @@ func TestCapabilityProbeAndPersistence(t *testing.T) {
 			opts := Options{Dir: t.TempDir(), HTTP: f.srv.Client(), Keys: &memKeys{m: map[string]string{}}}
 			s := NewService(opts)
 			key := strings.Repeat("a", 23)
-			if err := s.SetProvider(ProviderPatch{Preset: strp(CustomID), BaseURL: strp(f.srv.URL), Model: strp("m"), Key: &key}); err != nil {
+			if err := saveActiveProfile(s, ProfilePatch{Preset: strp(CustomID), BaseURL: strp(f.srv.URL), Model: strp("m"), Key: &key}); err != nil {
 				t.Fatal(err)
 			}
 			rev := s.View().Provider.Rev
@@ -56,38 +56,38 @@ func TestCapabilityProbeAndPersistence(t *testing.T) {
 func TestCapabilityInvalidation(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		edit ProviderPatch
+		edit ProfilePatch
 	}{
-		{"服务商", ProviderPatch{Preset: strp("ollama"), BaseURL: strp("https://example.invalid/v1"), Model: strp("m")}},
-		{"地址", ProviderPatch{BaseURL: strp("https://example.invalid/other")}},
-		{"协议", ProviderPatch{Protocol: (*Protocol)(strp("anthropic"))}},
-		{"模型", ProviderPatch{Model: strp("n")}},
-		{"停用", ProviderPatch{Preset: strp("")}},
-		{"思考回传", ProviderPatch{Echo: strp("on")}},
-		{"鉴权方式", ProviderPatch{Auth: strp("bearer")}},
-		{"换 Key", ProviderPatch{Key: strp("另一把")}},
+		{"服务商", ProfilePatch{Preset: strp("ollama"), BaseURL: strp("https://example.invalid/v1"), Model: strp("m")}},
+		{"地址", ProfilePatch{BaseURL: strp("https://example.invalid/other")}},
+		{"协议", ProfilePatch{Protocol: (*Protocol)(strp("anthropic"))}},
+		{"模型", ProfilePatch{Model: strp("n")}},
+		{"停用", ProfilePatch{Preset: strp("")}},
+		{"思考回传", ProfilePatch{Echo: strp("on")}},
+		{"鉴权方式", ProfilePatch{Auth: strp("bearer")}},
+		{"换 Key", ProfilePatch{Key: strp("另一把")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := Options{Dir: t.TempDir(), HTTP: (&noDial{}).client(), Keys: &memKeys{m: map[string]string{}}}
 			s := NewService(opts)
-			start := ProviderPatch{Preset: strp(CustomID), Protocol: (*Protocol)(strp("openai")), BaseURL: strp("https://example.invalid/v1"), Model: strp("m")}
-			if err := s.SetProvider(start); err != nil {
+			start := ProfilePatch{Preset: strp(CustomID), Protocol: (*Protocol)(strp("openai")), BaseURL: strp("https://example.invalid/v1"), Model: strp("m")}
+			if err := saveActiveProfile(s, start); err != nil {
 				t.Fatal(err)
 			}
 			target := s.Current()
 			if err := s.NoteUnsupported(target); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.SetProvider(ProviderPatch{Effort: strp("low")}); err != nil || s.Current().ToolCapability != ToolsNone {
+			if err := saveActiveProfile(s, ProfilePatch{Effort: strp("low")}); err != nil || s.Current().ToolCapability != ToolsNone {
 				t.Fatalf("无关设置不应清除结论：%v", err)
 			}
-			if err := s.SetProvider(tc.edit); err != nil {
+			if err := saveActiveProfile(s, tc.edit); err != nil {
 				t.Fatal(err)
 			}
 			if s.snapshot().ToolCapability != ToolsUnknown || NewService(opts).snapshot().ToolCapability != ToolsUnknown {
 				t.Fatal("切换配置后内存和磁盘上的结论均应失效")
 			}
-			if err := s.SetProvider(start); err != nil {
+			if err := saveActiveProfile(s, start); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.NoteUnsupported(target); err != nil || s.Current().ToolCapability != ToolsUnknown {
@@ -108,7 +108,7 @@ func TestProbeClearsStaleUnsupported(t *testing.T) {
 			})
 			opts := Options{Dir: t.TempDir(), HTTP: f.srv.Client(), Keys: &memKeys{m: map[string]string{}}}
 			s := NewService(opts)
-			if err := s.SetProvider(ProviderPatch{Preset: strp(CustomID), BaseURL: strp(f.srv.URL), Model: strp("m"), Key: strp("k")}); err != nil {
+			if err := saveActiveProfile(s, ProfilePatch{Preset: strp(CustomID), BaseURL: strp(f.srv.URL), Model: strp("m"), Key: strp("k")}); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.saveCapability(s.Current(), before, false, nil, nil); err != nil {
@@ -127,16 +127,16 @@ func TestProbeClearsStaleUnsupported(t *testing.T) {
 // 「这个模型不认 reasoning_content」也是旧配置试出来的：换了 Key 就重新试，只改思考档不清。
 func TestNewKeyForgetsNoEcho(t *testing.T) {
 	s := NewService(Options{Dir: t.TempDir(), HTTP: (&noDial{}).client(), Keys: &memKeys{m: map[string]string{}}})
-	if err := s.SetProvider(ProviderPatch{Preset: strp(CustomID), BaseURL: strp("https://example.invalid/v1"), Model: strp("m"), Key: strp("旧的")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp(CustomID), BaseURL: strp("https://example.invalid/v1"), Model: strp("m"), Key: strp("旧的")}); err != nil {
 		t.Fatal(err)
 	}
 	dropped := func() bool { st, key := s.current(); return s.config(st, key, true).DropReasoning }
 	st, key := s.current()
 	s.config(st, key, true).OnDropReasoning()
-	if err := s.SetProvider(ProviderPatch{Effort: strp("low")}); err != nil || !dropped() {
+	if err := saveActiveProfile(s, ProfilePatch{Effort: strp("low")}); err != nil || !dropped() {
 		t.Fatalf("只改思考档不用重新试：%v", err)
 	}
-	if err := s.SetProvider(ProviderPatch{Key: strp("新的")}); err != nil || dropped() {
+	if err := saveActiveProfile(s, ProfilePatch{Key: strp("新的")}); err != nil || dropped() {
 		t.Fatalf("换了 Key 应重新试：%v", err)
 	}
 }

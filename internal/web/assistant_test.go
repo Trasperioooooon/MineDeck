@@ -88,7 +88,7 @@ func (e *fullEnv) useFakeLLM(t *testing.T) *fakeLLM {
 	e.dials.mu.Lock()
 	e.dials.allow = strings.TrimPrefix(f.srv.URL, "http://")
 	e.dials.mu.Unlock()
-	e.call(t, "PUT", "/api/ai/provider", `{"preset":"custom","protocol":"openai","baseUrl":"`+f.srv.URL+`/v1","model":"test-model"}`, 200)
+	e.call(t, "PUT", "/api/ai/profiles", `{"activate":true,"preset":"custom","protocol":"openai","baseUrl":"`+f.srv.URL+`/v1","model":"test-model"}`, 200)
 	return f
 }
 

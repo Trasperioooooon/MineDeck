@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"minedeck/internal/ai"
 	"minedeck/internal/ops"
 )
 
@@ -601,7 +600,7 @@ func TestIgnoredAndDisabled(t *testing.T) {
 		t.Errorf("关着时不回复：%v", f.b.lines())
 	}
 	f.set(Patch{Enabled: ptr(true)})
-	if err := f.svc.SetProvider(ai.ProviderPatch{Preset: ptr("")}); err != nil {
+	if _, err := f.svc.RemoveProfile(f.svc.View().Active, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.say("Steve", "@AI 你好")

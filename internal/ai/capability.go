@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -33,15 +34,31 @@ func (s *Service) NoteUnsupported(target Current) error {
 	return s.saveCapability(target, ToolsNone, false, nil, nil)
 }
 
+// 切换使用中项不影响原配置的结论。换过 Key 或改过又改回也必须拒绝旧请求。
+func (s *Service) matchLocked(target Current) int {
+	i := s.file.index(target.ID)
+	if i < 0 || target.Preset == "" {
+		return -1
+	}
+	p := s.file.Profiles[i]
+	if p.toolRevision != target.revision || p.target().scope() != target.scope() {
+		return -1
+	}
+	return i
+}
+
 // saveCapability 存下 target 这份配置的结论；配置已经换过的不存。
 // tested 表示结论来自「测试连接」带着工具测通的那次（capability 是 ToolsUnknown 时才看它）。
 func (s *Service) saveCapability(target Current, capability ToolCapability, tested bool, eager, fallback *bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := s.st
-	if target.Preset == "" || next.toolRevision != target.revision || next.target().scope() != target.scope() {
+	i := s.matchLocked(target)
+	if i < 0 {
 		return nil
 	}
+	f := s.file
+	f.Profiles = slices.Clone(f.Profiles)
+	next := &f.Profiles[i]
 	if capability.known() {
 		next.ToolCapability, next.ToolScope = capability, target.scope()
 	} else if tested && next.ToolCapability == ToolsNone {
@@ -54,10 +71,10 @@ func (s *Service) saveCapability(target Current, capability ToolCapability, test
 	if eager != nil {
 		next.Eager, next.Fallback = eager, fallback
 	}
-	if err := s.save(next); err != nil {
+	if err := s.save(f); err != nil {
 		return fmt.Errorf("保存模型能力失败：%w", err)
 	}
-	s.st = next
+	s.installLocked(f)
 	return nil
 }
 

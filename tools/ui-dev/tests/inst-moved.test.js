@@ -1173,7 +1173,7 @@ module.exports = {
     await pNoAi.waitForSelector(".ex-gai .ex-gate");
     t.ok((await pNoAi.textContent(".ex-gai .ex-gate")).includes("AI 未配置"), "未配置 AI 时显示提示胶囊");
     await pNoAi.click('.ex-gai .ex-gate button:has-text("去设置")');
-    await pNoAi.waitForSelector(".sai-hd");
+    await pNoAi.waitForSelector(".sap-h");
 
     // 2) 配置好 AI 且开启总开关，白名单初始关闭
     await t.state({

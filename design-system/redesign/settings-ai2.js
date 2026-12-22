@@ -52,7 +52,7 @@
   const svcList = () => AIC.S.list.length ? `<div class="sa3-l">${AIC.S.list.map(rowHTML).join("")}</div>`
     : `<div class="sa3-e"><span><i data-ic="sparkle"></i></span><b>尚未连接服务商</b><button type="button" class="sa3-go" data-a="add"><i data-ic="plus"></i>连接服务商</button></div>`;
   function svcHTML() {
-    st(); return `<div class="sa2 one" id="sa3"><section class="sai-col sa3"><div class="sa3-h"><span class="sai-t">AI 服务商</span><span class="sai-hi" title="API Key 加密存储于本机。对话内容直接发送至所选服务商，不经过 MineDeck。"><i data-ic="lock"></i></span><span class="sai-sp"></span>
+    st(); return `<div class="sa2 one" id="sa3"><section class="sai-col sa3"><div class="sa3-h"><span class="sai-t">AI 服务商</span><span class="sai-hi" title="API Key 加密存储于本机。对话内容由本机直接发送至所选服务商。"><i data-ic="lock"></i></span><span class="sai-sp"></span>
       <button type="button" class="sa3-go" data-a="add"${AIC.S.list.length ? "" : " hidden"}><i data-ic="plus"></i>连接服务商</button></div><div id="sa3-b">${svcList()}</div></section></div>`;
   }
   function paintSvc() {
@@ -70,7 +70,7 @@
       if (b.dataset.a === "more") menu(b, [["model", "更换模型", "refresh"], ...(AIC.prov(id).noKey ? [] : [["key", "更换 API Key", "key"]]), ["test", "测试连接", "bolt"], ["del", "移除", "trash", 1]], async v => {
         if (v === "model" || v === "key") return AIC.open({ id, step: v });
         if (v === "test") { testing.set(id, "正在测试"); paintSvc(); setTimeout(() => { testing.set(id, "连接正常 · 820 ms"); paintSvc(); setTimeout(() => { testing.delete(id); paintSvc(); }, 3500); }, 900); return; }
-        const p = AIC.prov(id); if (!(await ask("trash", `移除 ${esc(p.short)}？`, S.active === id && S.list.length > 1 ? "将删除保存的 API Key，并切换到列表中的下一家。" : S.active === id ? "将删除保存的 API Key，AI 功能随之停用。" : "将删除保存的 API Key。", "移除"))) return;
+        const p = AIC.prov(id); if (!(await ask("trash", `移除 ${esc(p.short)}？`, S.active === id && S.list.length > 1 ? "将清除该服务商的配置与 API Key，并切换至其他服务商。" : S.active === id ? "将清除该服务商的配置与 API Key，AI 功能随之停用。" : "将清除该服务商的配置与 API Key。", "移除"))) return;
         S.list = S.list.filter(x => x.id !== id); if (S.active === id) S.active = S.list[0]?.id || ""; paintSvc();
       });
     });
@@ -79,7 +79,7 @@
   // =====================================================================================================
   // 用量与权限
   // =====================================================================================================
-  const FEATS = [["assistant", "AI 助手", "底部导航里的「AI 助手」"], ["game", "游戏内 AI", "玩家在游戏里用指令向 AI 提问"], ["buddy", "AI 伙伴", "游戏里能对话、跟随的 AI 角色"]];
+  const FEATS = [["assistant", "AI 助手", "底部导航中的「AI 助手」"], ["game", "游戏内 AI", "玩家在游戏聊天中向 AI 提问"], ["buddy", "AI 伙伴", "游戏内可对话、跟随的 AI 角色"]];
   const wan = n => (n >= 1 ? n + " 万" : Math.round(n * 10000).toLocaleString("en-US"));
   function prefHTML() {
     st(); return `<div class="sa2 one" id="sa4"><section class="sai-col sa2-m"><div class="sa2-sh" style="margin-top:-6px"><span>用量</span></div>
@@ -87,7 +87,7 @@
         ${FEATS.map(([id, n, t]) => `<div class="sa2-q" data-q="${id}"><div class="ln"><span${T(t)}>${n}</span><span class="us"></span><span class="lim"><span title="每日上限，点击修改"></span></span></div><div class="bar"><i></i></div></div>`).join("")}
         <div class="sa2-kv" style="margin-top:8px"><span title="每百万 token，按公开价格估算，可自填">单价</span><span class="v">输入 $0.30 · 输出 $1.20</span><button type="button" class="sai-hb" aria-label="自填单价" title="自填单价"><i data-ic="pencil"></i></button></div></section>
       <section class="sai-col sa2-r"><div class="sa2-sec"><div class="sa2-sh"><span>AI 助手</span></div>
-        ${swRow("lan", V.lan, "局域网可用 AI 助手", "通过手机等局域网设备登录后，也可以使用 AI 助手")}
+        ${swRow("lan", V.lan, "局域网可用 AI 助手", "允许局域网登录的设备（如手机）使用 AI 助手")}
         <div class="sai-f sai-rd"><div class="sai-lb"><span title="仅限本机的 AI 助手；局域网设备和外部 AI 工具不能读取。存放密钥与密码的文件始终不可读取">读取本机其他文件</span></div>${seg("rd", [["ask", "每次询问"], ["always", "总是允许"], ["never", "不允许"]], V.read)}</div>
         <div class="sa2-kv"><span>会话记录</span><span class="v">12 个会话</span><button type="button" class="sai-pill dgr" data-a="sess">清空</button></div></div></section></div>`;
   }
@@ -118,7 +118,7 @@
   // 添加链接和命令一律走本机桥（MineDeck.exe -mcp，stdio）：几家官方文档给的例子都是这一种，令牌也不用写进链接；换端口、重置令牌都不受影响。
   // Cursor 2026-11-30 改名 Grok Build，安装链接仍是 cursor://。Cherry Studio 的链接只在它的源码里看到、文档没写，做之前每一家都要真机点一遍。
   const TOOLS = [
-    { id: "claude", name: "Claude Desktop", ic: "monitor", act: "copy", mode: "stdio", last: "10:42", n: 12, where: "「设置 → 开发者 → 编辑配置」打开 claude_desktop_config.json，把 minedeck 一项合并进 mcpServers，保存后完全退出再打开。",
+    { id: "claude", name: "Claude Desktop", ic: "monitor", act: "copy", mode: "stdio", last: "10:42", n: 12, where: "在「设置 → 开发者 → 编辑配置」中打开 claude_desktop_config.json，将 minedeck 合并至 mcpServers，保存后完全退出并重新打开。",
       text: `{\n  "mcpServers": {\n    "minedeck": {\n      "command": "D:\\\\Games\\\\MineDeck\\\\MineDeck.exe",\n      "args": ["-mcp"]\n    }\n  }\n}` },
     { id: "cherry", name: "Cherry Studio", ic: "globe", act: "add", mode: "HTTP", last: "09:15", n: 3 },
     { id: "cursor", name: "Grok Build（原 Cursor）", ic: "monitor", act: "add" },
@@ -129,7 +129,7 @@
     { id: "other", name: "其他工具", ic: "more", act: "copy", mode: "HTTP", last: "昨天", n: 1, who: "Zed", where: "支持 Streamable HTTP 的工具填写地址和请求头；仅支持 stdio 的工具填写命令和参数。",
       text: `地址：http://127.0.0.1:27333/mcp\n请求头：Authorization: Bearer ········\n\n命令：D:\\Games\\MineDeck\\MineDeck.exe\n参数：-mcp` },
   ];
-  const ACT = { add: ["plus", "添加", "打开该工具并添加 MineDeck"], cmd: ["copy", "复制命令", "在终端里运行一次即可"], copy: ["copy", "复制配置", "查看并复制配置"] };
+  const ACT = { add: ["plus", "添加", "打开该工具并添加 MineDeck"], cmd: ["copy", "复制命令", "复制后在终端中运行一次"], copy: ["copy", "复制配置", "查看并复制配置"] };
   const PEND = [["修改服务器配置", "Cherry Studio · 生存服 · 朋友", "刚刚"], ["安装 3 个模组", "Claude Desktop · 机械动力整合包", "2 分钟前"]];
   const LOG = [["ok", "启动服务器", "Claude Desktop · 生存服 · 朋友", "10:42"], ["ok", "创建备份", "Claude Desktop · 生存服 · 朋友", "10:40"], ["no", "删除备份", "已拒绝 · Claude Desktop · 原版快照测试", "10:31"],
     ["bad", "安装模组", "下载失败 · Cherry Studio · 机械动力整合包", "09:15"], ["ok", "加入待装清单", "Cherry Studio · 机械动力整合包", "09:12"], ["ok", "修改定时任务", "Claude Desktop · 生存服 · 朋友", "昨天"], ["ok", "创建服务器", "Claude Desktop · 原版快照测试", "昨天"]];
@@ -144,7 +144,7 @@
         <div id="sa2-mb"${V.mcp ? "" : ` class="sa2-off" inert`}>
           <div class="sa2-mt">添加到</div>
           <div class="sa2-tl">${TOOLS.map(t => { const [ic, l, tip] = ACT[t.act], on = conn && t.last;
-            return `<div class="sa2-tr"><i data-ic="${t.ic}"></i><span class="nm">${t.name}</span><span class="st"${on ? T(`${t.mode} · 本次启动以来调用 ${t.n} 次`) : ""}>${on ? `<i></i>${t.who ? t.who + " · " : ""}${t.last} 用过` : ""}</span><button type="button" class="sai-pill" data-m="${t.id}"${T(tip)}><i data-ic="${ic}"></i>${l}</button></div>`; }).join("")}</div>
+            return `<div class="sa2-tr"><i data-ic="${t.ic}"></i><span class="nm">${t.name}</span><span class="st"${on ? T(`${t.mode} · 本次启动以来调用 ${t.n} 次`) : ""}>${on ? `<i></i>${t.who ? t.who + " · " : ""}最近调用：${t.last}` : ""}</span><button type="button" class="sai-pill" data-m="${t.id}"${T(tip)}><i data-ic="${ic}"></i>${l}</button></div>`; }).join("")}</div>
         </div>
         <div class="sa2-lk${V.mcp ? "" : " sa2-off"}" id="sa2-lk"${V.mcp ? "" : " inert"}>
           <div class="sa2-kv"><span title="stdio 方式不受端口变化影响">接口地址</span>${V.warn === "port" ? `<span class="sai-kw" title="原端口被占用，本次启动已更换端口；通过 HTTP 连接的 AI 工具需更新地址"><i data-ic="warn"></i></span>` : ""}<span class="v mono">http://127.0.0.1:${V.warn === "port" ? 27334 : 27333}/mcp</span><button type="button" class="sai-hb" data-m="url" aria-label="复制接口地址" title="复制"><i data-ic="copy"></i></button></div>
@@ -167,7 +167,7 @@
       }
       const b = e.target.closest("[data-m]"); if (!b) return; const t = TOOLS.find(x => x.id === b.dataset.m);
       if (b.dataset.m === "pend") { ctx.go("assistant.html?st=mcp"); return; }
-      if (b.dataset.m === "token") { if ((await ctx.KIT.confirm({ ic: "key", tone: "dgr", title: "重置访问令牌？", body: "旧令牌立即失效，通过 HTTP 连接的 AI 工具需重新添加；stdio 方式不受影响。", btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: "重置", tone: "dgr" }] })) === "ok") b.textContent = "已重置"; return; }
+      if (b.dataset.m === "token") { if ((await ctx.KIT.confirm({ ic: "key", tone: "dgr", title: "重置访问令牌？", body: "旧令牌立即失效，通过 HTTP 连接的 AI 工具需更新令牌；stdio 方式不受影响。", btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: "重置", tone: "dgr" }] })) === "ok") b.textContent = "已重置"; return; }
       if (t?.act === "copy") { const k = await ctx.KIT.confirm({ ic: t.ic, title: t.name, w: 520, body: `${esc(t.where)}<pre class="sai-pre">${esc(t.text)}</pre>`, btns: [{ k: "cancel", label: "关闭" }, { k: "ok", label: "复制配置", tone: "acc" }] }); if (k === "ok") done(b); return; }
       done(b);
     });

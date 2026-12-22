@@ -24,7 +24,7 @@ const (
 	fileReadToolName = "file_read"
 
 	fileReadSecretText   = "这个文件可能存放密钥、凭据或密码，出于安全原因 MineDeck 始终不允许读取（不受「总是允许」设置影响）。不要再尝试读取它。"
-	fileReadBlockedText  = "用户已在「设置 → AI」中将「读取本机其他文件」设为不允许，未读取该文件。不要反复尝试读取 MineDeck 文件夹以外的文件；如需查看，请让用户把该文件作为附件发给你。"
+	fileReadBlockedText  = "用户已在「设置 → AI（可选）→ 用量与权限」中将「读取本机其他文件」设为不允许，未读取该文件。不要反复尝试读取 MineDeck 文件夹以外的文件；如需查看，请让用户把该文件作为附件发给你。"
 	fileReadRejectedText = "用户拒绝了本次读取请求，没有读取该文件。不要反复请求读取同一个文件；如需其中的信息，请改用文字引导用户自行查看或作为附件发送。"
 	fileReadCanceledText = "用户没有处理这张读取文件确认卡片，直接发了新消息，本次读取已取消。"
 )
@@ -741,7 +741,7 @@ func setReadOutcome(sess *Session, readID, status, sent, errText string) *Item {
 	return nil
 }
 
-// hostReadBySetting 操作记录里 allow 的值：「设置 → AI」里「读取本机其他文件」设成了总是允许，AI 直接读的。
+// hostReadBySetting 操作记录里 allow 的值：「设置 → AI → 用量与权限」里「读取本机其他文件」设成了总是允许，AI 直接读的。
 const hostReadBySetting = "setting"
 
 // recordHostRead AI 读 MineDeck 文件夹以外的文件，记一条操作记录（作者 12-01 定）：只记脱敏后的路径、怎么放行的、成没成，
@@ -753,7 +753,7 @@ func (s *Service) recordHostRead(c ops.Caller, path, allow string, err error, d 
 	s.reg.Record(c, fileReadOp, ops.ArgsOf(map[string]string{"path": s.redact.Text(path), "allow": allow}), err, d)
 }
 
-// readFilesSetOp 「设置 → AI」里改「读取本机其他文件」那一项的操作（internal/ops/catalog/stage5.go）。卡片上点
+// readFilesSetOp 「设置 → AI → 用量与权限」里改「读取本机其他文件」那一项的操作（internal/ops/catalog/stage5.go）。卡片上点
 // 「总是允许读取」改的是同一项设置，不经操作层，照这个名字补一条操作记录，事后查得到是谁、在哪个会话里打开的。
 const readFilesSetOp = "ai.readfiles.set"
 

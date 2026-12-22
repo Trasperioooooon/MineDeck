@@ -193,7 +193,7 @@ func (e *env) setup() error {
 	e.aisv = ai.NewService(ai.Options{Dir: aiDir, Keys: memKeys{}, PriceURL: e.fake.URL() + "/prices.json"})
 	s := func(v string) *string { return &v }
 	proto := ai.OpenAI
-	if err := e.aisv.SetProvider(ai.ProviderPatch{Preset: s("custom"), Protocol: &proto, BaseURL: s(e.fake.URL() + "/v1"), Model: s("fake-model")}); err != nil {
+	if _, err := e.aisv.SaveProfile(ai.ProfilePatch{Activate: true, Preset: s("custom"), Protocol: &proto, BaseURL: s(e.fake.URL() + "/v1"), Model: s("fake-model")}); err != nil {
 		return err
 	}
 	opDir := filepath.Join(e.dir, "oplog")
