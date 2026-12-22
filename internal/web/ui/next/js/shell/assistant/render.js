@@ -261,7 +261,7 @@ function renderRunningRow(t) {
 /** 失败或跳过的 R 级查询：单独一行写结论，不并进去 */
 function renderFailedRow(t) {
   const bad = t.status === "error";
-  return h("div", { class: `as-tr ${bad ? "error" : "skipped"}`, "data-t": t.id },
+  return h("div", { class: `as-tr as-oc ${bad ? "error" : "skipped"}`, "data-t": t.id },
     h("span", { html: icon(bad ? "warn" : "info") }).firstElementChild,
     h("span", { class: "as-trn", text: t.title || t.name }),
     h("span", { class: "as-trs" + (bad ? " as-terr" : ""), text: t.error || (bad ? "执行失败" : "未执行") }),

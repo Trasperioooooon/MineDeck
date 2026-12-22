@@ -1045,11 +1045,11 @@ async function aiHandler(state, req, res, p, m) {
     }
     if (a.modelsMode === "preset") {
       const sug = aiSuggested(pr);
-      const list = sug.length ? sug : (AI_MODELS[pr.id] || []).slice(0, 3).map(x => (typeof x === "string" ? aiModelEntry(pr.id, x) : { tools: null, vision: null, price: null, ...x }));
+      const list = sug.length ? sug : (AI_MODELS[pr.id] || []).slice(0, 3).map(x => (typeof x === "string" ? aiModelEntry(pr.id, x) : { ...aiModelEntry(pr.id, x.id), ...x }));
       return ok(res, { models: list, source: "preset", warning: a.modelsWarning || "这个地址没有模型列表，下面是预设里的建议，也可以直接填写模型名。" });
     }
     const ids = AI_MODELS[pr.id] || [];
-    return ok(res, { models: ids.map(x => (typeof x === "string" ? aiModelEntry(pr.id, x) : { tools: null, vision: null, price: null, ...x })), source: "live" });
+    return ok(res, { models: ids.map(x => (typeof x === "string" ? aiModelEntry(pr.id, x) : { ...aiModelEntry(pr.id, x.id), ...x })), source: "live" });
   }
   if (p === "/api/ai/test" && m === "POST") {
     // 增加可选的 {id}，默认测试使用中的那一家；结果记到那一家的 toolCapability 上

@@ -881,7 +881,7 @@
 .as-ch .aic-lg .im { width: 14px; height: 14px; }
 .as-ch .aic-lg .ico { width: 14px; height: 14px; }
 .as-ch.is-warn { color: var(--warning-text); }
-.as-ch-sq { flex: none; }
+.as-ch-sq, .as-ch-effort { flex: none; } /* 思考深度只有一两个字，不缩；放不下时缩服务器和模型的名字 */
 .as-snd {
   width: var(--h-chip);
   height: var(--h-chip);
