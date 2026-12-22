@@ -781,20 +781,29 @@ func FetchJSONHTTPS(ctx context.Context, urls []string, out any) error {
 func FetchBytesHTTPS(ctx context.Context, urls []string) ([]byte, error) {
 	c := *Client
 	c.CheckRedirect = HTTPSRedirect
-	return fetchBytes(ctx, &c, urls)
+	return fetchBytes(ctx, &c, urls, nil)
 }
 
 // FetchBytes 依次尝试多个 URL 获取小体积响应（上限 64MB，单次 30 秒超时）。
 func FetchBytes(ctx context.Context, urls []string) ([]byte, error) {
-	return fetchBytes(ctx, Client, urls)
+	return fetchBytes(ctx, Client, urls, nil)
 }
 
-func fetchBytes(ctx context.Context, client *http.Client, urls []string) ([]byte, error) {
+// FetchBytesChecked 同 FetchBytes，但取回来的内容先给 check 看，通不过就当这个地址没取到，接着试下一个。
+// 给「回了 200、内容却可能不完整」的地方用：镜像把请求转给各处的节点，个别节点会给截断的文件，不带长度，传输上看不出来。
+func FetchBytesChecked(ctx context.Context, urls []string, check func([]byte) error) ([]byte, error) {
+	return fetchBytes(ctx, Client, urls, check)
+}
+
+func fetchBytes(ctx context.Context, client *http.Client, urls []string, check func([]byte) error) ([]byte, error) {
 	var lastErr error
 	for round := 0; round < 2; round++ {
 		// 最近连不上的下载站排到最后（见 route.go），连不上的这一次也记下来
 		for _, u := range demoteDown(urls) {
 			b, err := fetchBytesOne(ctx, client, u)
+			if err == nil && check != nil {
+				err = check(b)
+			}
 			if err == nil {
 				return b, nil
 			}
