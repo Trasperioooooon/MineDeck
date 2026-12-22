@@ -167,7 +167,7 @@ func readKeyForUnseal(dir string) ([]byte, error) {
 	return nil, mapBackendError(err, false)
 }
 
-// ensureAndReadKey 读主密钥；只有钥匙串明确回「没有这一项」（-25300）才新建一把。
+// ensureAndReadKey 读主密钥；只有钥匙串报找不到这一项（见 classifySecurityError）才新建一把。
 // 没有主密钥时，数据目录里可能还留着以前加密的内容：文件夹是从另一台 Mac 拷来的，或者钥匙串里那把被删了。
 // 那些在这台 Mac 上解不开，界面提示的是重新填写，所以照样新建，和 Windows、Linux 一致；没重填的旧密文不去动它。
 // 锁着、点了拒绝、超时、读出来的格式不对都不新建：主密钥可能还在，这时换一把，本来还能用的密钥就都解不开了。
@@ -218,6 +218,10 @@ func ensureAndReadKey(dir string) ([]byte, error) {
 				hint: hintKeychainUnexpectedFailed,
 			}
 		}
+		// 运行中主密钥被删、这里换了一把：以前查过「能解开」的都不作数，重新查
+		readableMu.Lock()
+		readable = map[string]bool{}
+		readableMu.Unlock()
 		log.Print("已在系统钥匙串中创建 MineDeck 主密钥。如果以前保存过密钥，而原来的主密钥已丢失或留在另一台 Mac 上，旧密钥已无法解开，请重新填写。")
 	}
 	return got, nil

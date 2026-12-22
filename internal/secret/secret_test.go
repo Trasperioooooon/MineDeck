@@ -102,6 +102,43 @@ func TestStoreCorruptJSONAndUnreadableHints(t *testing.T) {
 	}
 }
 
+// secrets.json 用编辑器存过可能带 BOM：照常读，再存一项时别的项都还在。
+// 以前当成坏文件，一存就从空的重建，别的密钥全没了。
+func TestStoreKeepsOtherItemsWhenFileHasBOM(t *testing.T) {
+	if prefix == "" {
+		t.Skip("这个系统上没有密钥存储")
+	}
+	oldDir := KeyDir()
+	dir := t.TempDir()
+	SetKeyDir(dir)
+	t.Cleanup(func() { SetKeyDir(oldDir) })
+	path := filepath.Join(dir, "secrets.json")
+	st := NewStore(path)
+	for _, n := range []string{"ai.key", "mcp.token"} {
+		if err := st.Set(n, "old "+n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append([]byte("\xef\xbb\xbf"), b...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if set, unreadable := st.State("mcp.token"); !set || unreadable {
+		t.Fatalf("带 BOM 时应照常读: set=%v unreadable=%v", set, unreadable)
+	}
+	if err := st.Set("ai.key", "new ai.key"); err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range map[string]string{"ai.key": "new ai.key", "mcp.token": "old mcp.token"} {
+		if got, err := st.Get(n); err != nil || got != want {
+			t.Fatalf("%s 读回来不对: got=%q err=%v", n, got, err)
+		}
+	}
+}
+
 func TestCrossPlatformSealedNeverReturnedAsPlaintext(t *testing.T) {
 	oldDir := KeyDir()
 	dir := t.TempDir()

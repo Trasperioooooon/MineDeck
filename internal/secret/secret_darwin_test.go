@@ -542,11 +542,13 @@ func TestDarwinRefillWithoutMasterKey(t *testing.T) {
 		}
 	}
 	old := rawSecrets(t, path)
+	if set, _ := st.State("mcp.token"); !set { // 查过一次，「能解开」就记下来了：下面换了主密钥要重新查
+		t.Fatal("主密钥还在时应能解开")
+	}
 
 	if err := fake.delete(dir, prodServiceName, prodAccountName); err != nil {
 		t.Fatal(err)
 	}
-	SetKeyDir(dir) // 清空可读缓存，和在新 Mac 上刚启动时一样
 	fake.addCalls.Store(0)
 
 	if err := st.Set("ai.key", "new ai.key"); err != nil {

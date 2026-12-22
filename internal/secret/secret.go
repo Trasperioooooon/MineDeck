@@ -10,6 +10,7 @@
 package secret
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -280,7 +281,8 @@ func (s *Store) load() (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(b, &m); err != nil {
+	// 用编辑器存过的可能带 BOM，json 不认：当成坏文件的话，下次保存会从空的重建，没重填的密钥就都没了
+	if err := json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &m); err != nil {
 		return nil, errhint.Wrap(fmt.Errorf("%s %w: %v", s.path, errCorrupt, err), "密钥存储文件坏了，重新填写并保存即可自动重建")
 	}
 	return m, nil

@@ -162,6 +162,7 @@ func TestSaveKeyWhileKeyStoreUnusableKeepsOldKey(t *testing.T) {
 	for name, pt := range map[string]ProviderPatch{
 		"只换 Key":       {Key: strp(commitNewKey)},
 		"换服务商，给了新 Key": {Preset: strp("openai"), Model: strp("m2"), Key: strp(commitNewKey)},
+		"换服务商，没填 Key":  {Preset: strp("openai"), Model: strp("m2")}, // 平时会清掉旧 Key，界面先问；这时界面不知道有 Key
 	} {
 		keys.unusable = true
 		if err := s.SetProvider(pt); !errors.Is(err, secret.ErrKeyUnusable) {
@@ -193,6 +194,11 @@ func TestRefillUnreadableKey(t *testing.T) {
 	keys.broken = false
 	if v := s.View(); keys.m[KeyName] != commitNewKey || !v.Enabled || v.KeyBroken {
 		t.Fatalf("重填以后应马上能用：Enabled=%v KeyBroken=%v，存的是新 Key=%v", v.Enabled, v.KeyBroken, keys.m[KeyName] == commitNewKey)
+	}
+	// 解不开的时候换服务商也不能被挡住：旧 Key 照旧清掉
+	keys.broken = true
+	if err := s.SetProvider(ProviderPatch{Preset: strp("openai"), Model: strp("m2")}); err != nil || keys.m[KeyName] != "" {
+		t.Fatalf("旧 Key 解不开时应能换服务商：%v，旧 Key 还在=%v", err, keys.m[KeyName] != "")
 	}
 }
 

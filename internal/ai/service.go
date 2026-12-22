@@ -749,6 +749,13 @@ func (s *Service) setProvider(pt ProviderPatch, saved *Settings) (err error) {
 	// 换了服务商，或者地址换到了别的网站：旧 Key 不能带过去（免得发给别人），清掉。
 	// 同一个网站只改路径或接口协议，Key 照旧（界面上写着「留空不修改」）。
 	if newKey == nil && (changedPreset || !SameSite(st.BaseURL, old.BaseURL)) {
+		// 旧 Key 一时读不出来（钥匙串锁着、主密钥文件用不了）就先停下：界面这时看不出存着 Key，没有先问过用户，
+		// 在这里清掉就找不回来了。恢复以后再换，界面会先问。用户自己点的清除、停用不走这里，锁着也照样能清。
+		if s.keys != nil {
+			if _, err := s.keys.Get(KeyName); errors.Is(err, secret.ErrKeyUnusable) {
+				return fmt.Errorf("保存设置失败：%w", err)
+			}
+		}
 		empty := ""
 		newKey = &empty
 	}
