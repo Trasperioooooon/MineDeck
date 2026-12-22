@@ -36,7 +36,7 @@ import (
 
 func TestRemoteAdminAllowlistMatrix(t *testing.T) {
 	reg, _ := newCatalog(t)
-	NewMCP(reg, "test-token")
+	NewMCP(reg, "test-token", nil)
 	ctx := context.Background()
 
 	wantAllowed := []string{
@@ -48,7 +48,7 @@ func TestRemoteAdminAllowlistMatrix(t *testing.T) {
 		"instance.import.pending", "instance.import.pending.resolve",
 		"toolbox.serverpack.import", "toolbox.serverpack.trust",
 		"app.trustedhost.remove",
-		"ai.provider.set", "ai.models.list", "ai.test", "ai.quota.set",
+		"ai.profile.save", "ai.profile.use", "ai.profile.remove", "ai.models.list", "ai.test", "ai.quota.set",
 		"ai.assistant.set", "ai.prices.set", "ai.prices.refresh",
 		"gameai.set", "gameai.whitelist",
 		"java.check", "java.redownload", "java.download", "java.remove",
@@ -1277,7 +1277,7 @@ func TestNonLinuxLANRestoresMainPermissionsAndLinuxAutoStartSplit(t *testing.T) 
 	}
 
 	// 40+ AllowRemoteAdmin 操作在非 Linux LAN 下必须维持 403
-	for _, opName := range []string{"ai.provider.set", "java.remove", "instance.creating.list", "instance.adopt.scan", "instance.voice.setup"} {
+	for _, opName := range []string{"ai.profile.save", "ai.profile.use", "ai.profile.remove", "java.remove", "instance.creating.list", "instance.adopt.scan", "instance.voice.setup"} {
 		if _, err := reg.Do(ctx, winLAN, opName, ops.Args(`{}`)); ops.CodeOf(err) != 403 {
 			t.Errorf("非 Linux 普通局域网会话调 %s 应维持 403，实际：%v", opName, err)
 		}
