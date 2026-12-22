@@ -47,6 +47,41 @@
   ]
  },
  {
+  "tag_name": "v3.3.5",
+  "name": "v3.3.5",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-22T05:22:21Z",
+  "html_url": "https://github.com/Trasperioooooon/MineDeck/releases/tag/v3.3.5",
+  "body": "这是 MineDeck v3.3.5 正式版。本版为补丁版本，只修复一个问题，没有新功能，也不包含测试版 v3.5.0-beta 系列的内容。修复了国内镜像个别节点返回不完整的 Minecraft 版本清单时，新建服务器可能失败或看不到最新 Minecraft 版本的问题。\n\n## 升级方法\n\n- **使用 v3.3.0 至 v3.3.4 的用户**：在「设置 → 关于与其他」中检查更新，下载完成后点击「重启并更新」。更新前先停止正在运行的服务器。\n- **使用 v3.2.x 及更早版本的用户**：可以直接在程序内更新到本版；升级前请先阅读 [v3.3.0 的发布说明](https://github.com/Trasperioooooon/MineDeck/blob/v3.3.0/docs/releases/v3.3.0.md)中的「怎么升级」和「升级前要知道的」两节（自 v3.3.0 起，平台账户凭据和自建 frps 设置会迁移到新的位置）。\n- **使用 v3.5.0 测试版的用户**：不需要安装本版，v3.5.0-beta.5 已经包含这项修复，更早的测试版请更新到 v3.5.0-beta.5。\n\n## 主要变化\n\n### 修复\n\n- **新建服务器时提示获取版本清单失败**：国内镜像的个别节点目前返回的 Minecraft 版本清单不完整。使用默认的下载源「自动（推荐）」时，此前的版本拿到不完整的清单后不会改用官方源：全新安装的 MineDeck 新建服务器可能失败，提示「获取 Minecraft 版本清单失败」；已经用过一段时间的会沿用本机保存的旧清单，可能看不到最新发布的 Minecraft 版本。本版会自动改用官方源；下载源为「仅国内镜像」时会重新获取一次。\n\n暂时不升级的用户，可以在「设置 → 下载与网络」中把「服务端核心与 Java」的下载源改为「仅官方源」，或者多试几次。\n\n## 尚未实测的部分\n\n- **中国大陆网络环境**：这项修复在中国大陆以外的网络环境下已用全新安装反复验证过，中国大陆网络环境下尚未实测。\n\n\n**Full Changelog**: https://github.com/Trasperioooooon/MineDeck/compare/v3.3.4...v3.3.5",
+  "assets": [
+   {
+    "name": "minedeck-companion-forge-1.20.1-0.2.1.jar",
+    "size": 121733,
+    "digest": "sha256:06449d8836017a8c2d4ee22a2bcb19b034c08db9877d029bf4f48c0d25014474",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.5/minedeck-companion-forge-1.20.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-companion-neoforge-1.21.1-0.2.1.jar",
+    "size": 122991,
+    "digest": "sha256:6ea730abf3616d0853ca07eedd6d3681c741e06f185d4bc5c9595cd5fe8c690e",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.5/minedeck-companion-neoforge-1.21.1-0.2.1.jar"
+   },
+   {
+    "name": "MineDeck.exe",
+    "size": 24919040,
+    "digest": "sha256:01b72c0ee605b947511e85f92f3206a2c7a491c7e69681f42e5a198774b4af6c",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.5/MineDeck.exe"
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 301,
+    "digest": "sha256:0843f966165ff2018f7c7f4e3d0b6f9c6538245ffa1ee57f4c2e1ad12fd3da75",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.5/SHA256SUMS"
+   }
+  ]
+ },
+ {
   "tag_name": "v3.3.4",
   "name": "v3.3.4",
   "draft": false,
