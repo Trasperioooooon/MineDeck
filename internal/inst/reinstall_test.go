@@ -188,20 +188,44 @@ func TestVerifyStagedLaunch(t *testing.T) {
 		"libraries/a/a.jar":            "a", "libraries/b/b.jar": "b", "libraries/c/c.jar": "c",
 	})
 	// 反斜杠写的路径也认（Mac 上 filepath.ToSlash 不换反斜杠，CI 的 Mac 作业挂过这种）；同一个 jar 写了两次只算一个，加上参数文件自己
-	if n, err := verifyStagedLaunch(d, "args:libraries/net/f/win_args.txt", true); err != nil || n != 4 {
+	if n, err := verifyStagedLaunch(d, "args:libraries/net/f/win_args.txt", true, launchTailReinstall); err != nil || n != 4 {
 		t.Errorf("都在时应通过、核对 4 个：%d %v", n, err)
 	}
 	os.Remove(filepath.Join(d, "libraries", "c", "c.jar"))
-	if _, err := verifyStagedLaunch(d, "args:libraries/net/f/win_args.txt", true); err == nil || !strings.Contains(err.Error(), "libraries/c/c.jar") {
-		t.Errorf("少了 c.jar 应报出来：%v", err)
+	if _, err := verifyStagedLaunch(d, "args:libraries/net/f/win_args.txt", true, launchTailReinstall); err == nil || !strings.Contains(err.Error(), "libraries/c/c.jar") || !strings.HasSuffix(err.Error(), "没有替换服务器的核心") {
+		t.Errorf("少了 c.jar 应报出来并保留重装说法：%v", err)
 	}
-	if _, err := verifyStagedLaunch(d, "args:libraries/net/f/missing.txt", true); err == nil {
+	if _, err := verifyStagedLaunch(d, "args:libraries/net/f/missing.txt", true, launchTailReinstall); err == nil {
 		t.Error("参数文件不在应报错")
 	}
 	// 参数文件是空的、半截的，一个依赖库都没列：算没装完整（正常的至少几十个）
 	writeTree(t, d, map[string]string{"libraries/net/g/win_args.txt": "--add-modules ALL-MODULE-PATH\n"})
-	if _, err := verifyStagedLaunch(d, "args:libraries/net/g/win_args.txt", true); err == nil || !strings.Contains(err.Error(), "没有列出") {
+	if _, err := verifyStagedLaunch(d, "args:libraries/net/g/win_args.txt", true, launchTailReinstall); err == nil || !strings.Contains(err.Error(), "没有列出") {
 		t.Errorf("参数文件里一个依赖库都没有应报错：%v", err)
+	}
+
+	// 新版 Forge（1.21.4 实物）：参数文件里只有「-jar …-shim.jar」，依赖库列在那个 jar 的 Class-Path 和 bootstrap-shim.list 里
+	const shimArgs = "args:libraries/net/minecraftforge/forge/1.21.4-54.1.22/win_args.txt"
+	shim := func(list string) string {
+		return "zip:META-INF/MANIFEST.MF=Manifest-Version: 1.0\r\nClass-Path: libraries/a/a.jar\r\nMain-Class: net.minecraftforge.bootstrap.shim.Main\r\n|bootstrap-shim.list=" + list
+	}
+	writeTree(t, d, map[string]string{
+		"libraries/net/minecraftforge/forge/1.21.4-54.1.22/win_args.txt": "-Djava.net.preferIPv6Addresses=system -jar forge-1.21.4-54.1.22-shim.jar\n",
+	})
+	if _, err := verifyStagedLaunch(d, shimArgs, true, launchTailInstall); err == nil || !strings.Contains(err.Error(), "shim.jar 打不开") {
+		t.Errorf("启动用的 shim.jar 不在应报错：%v", err)
+	}
+	writeTree(t, d, map[string]string{"forge-1.21.4-54.1.22-shim.jar": shim("00\tx:a:1\ta/a.jar\n00\tx:b:1\tb/b.jar\n")})
+	if n, err := verifyStagedLaunch(d, shimArgs, true, launchTailInstall); err != nil || n != 4 { // 参数文件、shim.jar、两个依赖库
+		t.Errorf("新版 Forge 装全了应通过、核对 4 个：%d %v", n, err)
+	}
+	writeTree(t, d, map[string]string{"forge-1.21.4-54.1.22-shim.jar": shim("00\tx:a:1\ta/a.jar\n00\tx:z:1\tz/z.jar\n")})
+	if _, err := verifyStagedLaunch(d, shimArgs, true, launchTailInstall); err == nil || !strings.Contains(err.Error(), "libraries/z/z.jar") {
+		t.Errorf("bootstrap-shim.list 里列的缺了应报出来：%v", err)
+	}
+	writeTree(t, d, map[string]string{"forge-1.21.4-54.1.22-shim.jar": "zip:META-INF/MANIFEST.MF=Manifest-Version: 1.0\r\n"})
+	if _, err := verifyStagedLaunch(d, shimArgs, true, launchTailInstall); err == nil || !strings.Contains(err.Error(), "没有列出") {
+		t.Errorf("shim.jar 里一个依赖库都没列应报错：%v", err)
 	}
 
 	// 老 Forge 的 jar：清单的 Class-Path 折了行也要认全
@@ -209,21 +233,21 @@ func TestVerifyStagedLaunch(t *testing.T) {
 		"forge.jar":  "zip:META-INF/MANIFEST.MF=Manifest-Version: 1.0\r\nClass-Path: libraries/a/a.jar libr\r\n aries/b/b.jar minecraft_server.1.12.2.jar\r\nMain-Class: net.minecraft.launchwrapper.Launch\r\n",
 		"broken.jar": "这不是 zip",
 	})
-	if _, err := verifyStagedLaunch(d, "jar:forge.jar", true); err == nil || !strings.Contains(err.Error(), "minecraft_server.1.12.2.jar") {
+	if _, err := verifyStagedLaunch(d, "jar:forge.jar", true, launchTailReinstall); err == nil || !strings.Contains(err.Error(), "minecraft_server.1.12.2.jar") {
 		t.Errorf("Class-Path 里的原版服务端不在应报出来：%v", err)
 	}
 	writeTree(t, d, map[string]string{"minecraft_server.1.12.2.jar": "v"})
-	if _, err := verifyStagedLaunch(d, "jar:forge.jar", true); err != nil {
+	if _, err := verifyStagedLaunch(d, "jar:forge.jar", true, launchTailReinstall); err != nil {
 		t.Errorf("Class-Path 都在时应通过：%v", err)
 	}
 	os.Remove(filepath.Join(d, "minecraft_server.1.12.2.jar"))
-	if _, err := verifyStagedLaunch(d, "jar:forge.jar", false); err != nil {
+	if _, err := verifyStagedLaunch(d, "jar:forge.jar", false, launchTailReinstall); err != nil {
 		t.Errorf("不是安装器装的核心不看 Class-Path：%v", err)
 	}
-	if _, err := verifyStagedLaunch(d, "jar:broken.jar", false); err == nil {
+	if _, err := verifyStagedLaunch(d, "jar:broken.jar", false, launchTailReinstall); err == nil {
 		t.Error("打不开的 jar 应报错")
 	}
-	if _, err := verifyStagedLaunch(d, "jar:../x.jar", false); err == nil {
+	if _, err := verifyStagedLaunch(d, "jar:../x.jar", false, launchTailReinstall); err == nil {
 		t.Error("出了临时文件夹的启动文件应报错")
 	}
 }

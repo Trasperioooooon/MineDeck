@@ -68,6 +68,9 @@ type CreateReq struct {
 	HaveJavaPath  string `json:"-"`
 }
 
+// InstallerStartLog 跑官方安装器前任务日志里的那句。依赖库已由 MineDeck 先下好（见 installer_libs.go），不再说从网络下载。
+const InstallerStartLog = "运行官方安装器..."
+
 // createSteps 创建流水线的步骤名（整合包导入在其后追加额外步骤）。
 var createSteps = []string{"解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本"}
 
@@ -430,17 +433,15 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 	// ---- 步骤 3：运行安装器（仅 Forge/NeoForge） ----
 	t.StartStep(3)
 	if needInstaller {
-		t.Logf("运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）...")
+		t.Logf(InstallerStartLog)
 		if err := runInstaller(ctx, t, javaPath, dir, installer); err != nil {
 			return nil, err
 		}
-		target, err := locateLaunchTarget(dir, req.Core, ctx, req.MC, req.Build)
+		target, err := finishInstaller(ctx, t, req, dir, installer)
 		if err != nil {
 			return nil, err
 		}
 		inst.LaunchTarget = target
-		t.Logf("启动目标: %s", target)
-		os.Remove(filepath.Join(dir, installer))
 	} else {
 		t.Logf("该核心无需安装步骤，跳过")
 	}
@@ -741,6 +742,25 @@ func copyFileContext(ctx context.Context, src, dst string) error {
 	return cerr
 }
 
+// finishInstaller 安装器跑完以后：找到启动方式，核对启动要用的文件都在（缺了就让任务失败，说清缺什么），再删掉安装器。
+// 重新安装核心（req.CoreOnly）这里不核对：runReinstall 换进去以前用同一个 verifyStagedLaunch 核对，不核对两遍。
+func finishInstaller(ctx context.Context, t *tasks.Task, req CreateReq, dir, installer string) (string, error) {
+	target, err := locateLaunchTarget(dir, req.Core, ctx, req.MC, req.Build)
+	if err != nil {
+		return "", err
+	}
+	t.Logf("启动目标: %s", target)
+	if !req.CoreOnly {
+		n, err := VerifyInstalledLaunch(dir, target)
+		if err != nil {
+			return "", err
+		}
+		t.Logf("已核对启动要用的 %d 个文件，都在", n)
+	}
+	os.Remove(filepath.Join(dir, installer))
+	return target, nil
+}
+
 // runInstaller 以匹配的 Java 运行 Forge/NeoForge 官方安装器（--installServer）。
 // 加固：共享库缓存复用 + 镜像参数（--mirror 指向 BMCLAPI）+ 网络抖动自动重试 + 失败时保留安装日志。
 func runInstaller(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string) error {
@@ -834,14 +854,36 @@ func runInstallerOnce(ctx context.Context, t *tasks.Task, javaExe, dir, installe
 	return nil
 }
 
-// installerSaid 安装器的输出里和「到底装成没有」有关的两句话。
+// installerFailSaid 官方安装器在安装失败或中止时输出的总结句。
+// 依据（对照官方安装器源码）：
+//   - Forge 2.0（MinecraftForge/Installer 2.0 分支 SimpleInstaller.java）与 NeoForge
+//     （neoforged/LegacyInstaller main 分支 SimpleInstaller.java）：动作返回失败时输出
+//     "There was an error during installation"，抛异常时输出 "A problem installing was detected, install cannot continue"
+//     （源码中这两处后接 System.exit(1)）；安装器路径含 "!/" 时输出
+//     "Due to java limitation, please do not run this jar in a folder ending with !" 后直接 return（以 0 退出）。
+//   - Forge 1.x（MinecraftForge/Installer 1.x 分支 SimpleInstaller.java）：对应为
+//     "There was an error during server installation"、"A problem installing the server was detected, server install cannot continue"
+//     及同一句 "Due to java limitation..."。
+//
+// 不匹配泛泛包含 error / Exception 的行：安装器下载重试时会打印异常栈，最后仍可能正常装完。
+var installerFailSaid = []string{
+	"There was an error during installation",
+	"There was an error during server installation",
+	"A problem installing was detected",
+	"A problem installing the server was detected",
+	"Due to java limitation, please do not run this jar in a folder ending with !",
+}
+
+// installerSaid 安装器的输出里和「到底装成没有」有关的几类总结句。
 // 进程以 0 退出不等于装好了：老版本 Forge 的安装器开头会先连一下 files.minecraftforge.net 验证书，
-// 这一步失败（网络一抖就会）它打两行提示就以 0 退出，什么都没装。第一次安装时这会在后面找启动文件的
-// 地方报出来；可要是发生在重试的那一次，上一次已经把启动文件解出来了，后几步要生成的库却没有，
-// 只看退出码就会把这半截安装当成装好的，服务器一开就崩（实测遇到过：Forge 1.16.5 的交接包导入）。
+// 这一步失败（网络一抖就会）它打两行提示就以 0 退出，什么都没装；路径含 "!/" 时也会打一句提示直接 return；
+// 其余情况即使输出里已经宣告安装失败，若进程因包装脚本或异常原因仍以 0 退出，同样不能当成装好了。
+// 第一次安装时这会在后面找启动文件的地方报出来；可要是发生在重试的那一次，上一次已经把启动文件解出来了，
+// 后几步要生成的库却没有，只看退出码就会把这半截安装当成装好的，服务器一开就崩（实测遇到过：Forge 1.16.5 的交接包导入）。
 type installerSaid struct {
-	success   bool // 说了「The server installed successfully」
-	certAbort bool // 说了证书校验没过
+	success   bool   // 说了「The server installed successfully」
+	certAbort bool   // 说了证书校验没过
+	failLine  string // 第一次见到的宣告安装出错的那一行
 }
 
 func (o *installerSaid) line(s string) {
@@ -851,13 +893,29 @@ func (o *installerSaid) line(s string) {
 	if strings.Contains(s, "Failed to validate certificates") {
 		o.certAbort = true
 	}
+	if o.failLine == "" {
+		for _, kw := range installerFailSaid {
+			if strings.Contains(s, kw) {
+				o.failLine = strings.TrimSpace(s)
+				break
+			}
+		}
+	}
 }
 
-// err 以 0 退出以后还要不要算失败。只认已经见过的那一种：证书校验没过、又没说装成功。
-// 别的情况不拦（没法保证每个版本的安装器成功时都说同一句话），调用方只记一行提醒。
+// err 以 0 退出以后还要不要算失败。分三种情况：
+//   - 说了装成功：不算失败（即使前面下载重试时打过异常栈或错误提示）；
+//   - 没说装成功，但输出了证书预检失败或安装出错总结句：算失败，交由 runInstaller 走现有重试与保留安装日志；
+//   - 既没说装成功、也没见到已知的出错总结句：不拦（没法保证每个版本的安装器成功时都说同一句话），调用方只记一行提醒。
 func (o installerSaid) err() error {
-	if o.certAbort && !o.success {
+	if o.success {
+		return nil
+	}
+	if o.certAbort {
 		return fmt.Errorf("安装器连不上 Forge 的服务器（证书校验没过），什么都没装就退出了")
+	}
+	if o.failLine != "" {
+		return fmt.Errorf("安装器以 0 退出，但输出里报了安装出错：%s", o.failLine)
 	}
 	return nil
 }

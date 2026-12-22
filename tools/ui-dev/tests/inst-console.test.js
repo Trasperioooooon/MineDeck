@@ -832,7 +832,37 @@ module.exports = {
     });
     const lanPage = await t.open(instUrl("机械动力整合包", "console"));
     await lanPage.waitForSelector(".in-dg .in-dgj");
-    t.eq(await lanPage.locator(".in-dg .in-dgj").getAttribute("aria-disabled"), "true", "Windows 局域网非管理员下「重新下载 Java 17」应保持置灰");
+    const lanBtn = lanPage.locator(".in-dg .in-dgj");
+    t.eq(await lanBtn.getAttribute("aria-disabled"), "true", "Windows 局域网非管理员下「重新下载 Java 17」应保持置灰");
+    const disStyle = await lanPage.evaluate(() => {
+      const el = document.querySelector(".in-dg .in-dgj");
+      const dg = document.querySelector(".in-dg");
+      const probe = document.createElement("span");
+      probe.style.background = "var(--term-field)";
+      dg.appendChild(probe);
+      try {
+        const cs = getComputedStyle(el);
+        return {
+          cursor: cs.cursor,
+          opacity: parseFloat(cs.opacity),
+          bg: cs.backgroundColor,
+          wantBg: getComputedStyle(probe).backgroundColor,
+        };
+      } finally {
+        probe.remove();
+      }
+    });
+    t.eq(disStyle.cursor, "not-allowed", "灰着时鼠标指针应为禁用态");
+    t.ok(disStyle.opacity < 1, `灰着时透明度应小于 1（实际 ${disStyle.opacity}）`);
+    t.eq(disStyle.bg, disStyle.wantBg, "灰着时底色应换为次要底而非强调色");
+    await lanBtn.click({ force: true });
+    await lanPage.waitForSelector(".k-tip.is-on");
+    t.ok(
+      (await lanPage.textContent(".k-tip")).includes("重新下载 Java 仅支持在运行 MineDeck 的电脑上操作"),
+      "灰着时点击仍应弹出不可操作原因",
+    );
+    t.ok(!(await lanBtn.evaluate(el => el.classList.contains("is-busy"))), "灰着时点击不应进入下载中状态");
+    t.eq(await lanPage.locator(".in-dg").count(), 1, "灰着时点击后横幅应保持显示");
   },
 };
 
