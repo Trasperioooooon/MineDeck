@@ -381,7 +381,8 @@ const snapMsgs = page => page.evaluate(() => [...document.querySelectorAll(".as-
   partial: !!el.querySelector(":scope > .as-pt"),
   typing: (el.querySelector(":scope > .as-ty") || {}).textContent || "",
 })));
-const busy = page => page.locator(".as-snd.is-stop").isVisible();
+// 回复中：发送键变成停止键。确认框顶替输入框时输入区隐藏、但键还在 DOM 里，所以按个数判断而不是按可见
+const busy = page => page.locator(".as-snd.is-stop").count().then(n => n > 0);
 const contBtn = page => page.locator(".as-stl button:has-text(\"继续回复\")");
 
 Object.assign(module.exports, {
@@ -429,7 +430,7 @@ Object.assign(module.exports, {
     t.eq(m[1].think.head, "思考", "有了正文之后摘要应是「思考」：" + JSON.stringify(m[1].think));
     // 回复结束：都不再是「思考中…」，第一条仍展开、第二条仍折叠
     await t.state({ asst: { slow: 0 } });
-    await t.until(() => page.locator(".as-cd.is-pending").isVisible(), "应停在确认卡片上", 8000);
+    await t.until(() => page.locator(".as-dock:not([hidden]) .as-dk").isVisible(), "应停在底部确认框上", 8000);
     await t.until(async () => !(await busy(page)), "回复应结束");
     m = await snapMsgs(page);
     t.ok(m.every(x => !x.think || x.think.head === "思考"), "结束后不应还留着「思考中…」：" + JSON.stringify(m.map(x => x.think)));
@@ -532,14 +533,22 @@ Object.assign(module.exports, {
     await t.until(async () => !(await busy(page)), "回复应结束", 8000);
   },
 
-  "AI 助手：确认卡片没处理就发了新消息、这句第一次请求就失败，撤回以后仍给「继续回复」（对话停在作废的工具结果上）": async t => {
+  "AI 助手：确认没处理就发了新消息、这句第一次请求就失败，撤回以后仍给「继续回复」（对话停在作废的工具结果上）": async t => {
     await t.state({ ai: AI_ON, asst: { reset: true } });
     const page = await t.open("#/");
     await openDrawer(t);
     await sendMsg(page, "重启");
-    await t.until(() => page.locator(".as-cd.is-pending").isVisible(), "应出现待确认卡片", 8000);
-    await sendMsg(page, "模拟报错");
+    await t.until(() => page.locator(".as-dock:not([hidden]) .as-dk").isVisible(), "应出现底部确认框", 8000);
+    // 第二稿确认框整块顶替输入框，等确认时输不进新消息；新消息改经界面发消息时用的同一个接口发，
+    // 后端「没处理就发新消息→未处理的确认作废」的行为不变
+    const sid = t.mock.state.asst.sessions[0].id;
+    await page.evaluate(async sid2 => {
+      await fetch(`/api/assistant/sessions/${encodeURIComponent(sid2)}/messages`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "模拟报错" }),
+      });
+    }, sid);
     await t.until(() => page.locator(".as-nt.error").isVisible(), "新消息应报错", 8000);
+    await t.until(() => page.locator(".as-oc.canceled").isVisible(), "没处理的确认应作废并在对话里留结局行", 8000);
     await t.until(async () => !(await busy(page)), "应结束");
     t.ok(await page.locator(".as-u.is-wd").isVisible(), "失败的新消息应撤回");
     t.ok(await contBtn(page).isVisible(), "撤回以后仍应给「继续回复」（对话停在作废的工具结果上）");
@@ -556,7 +565,7 @@ Object.assign(module.exports, {
     t.eq(await page.locator(".as-u.is-wd").count(), 0, "工具结果之后失败：提问不应撤回");
     t.ok(await contBtn(page).isVisible(), "工具结果之后失败：应给「继续回复」");
     // 2. 换新对话：第二次请求说到一半停 → 给继续回复；再发一句、第一次请求就停 → 撤回这句后仍给继续回复
-    await page.click('button[aria-label="新建对话"]');
+    await page.click('button[aria-label="新会话"]');
     await page.click('.k-menu .k-menu-it:has-text("通用问答")');
     await t.until(async () => (await snapMsgs(page)).length === 0, "新对话应是空的");
     await t.state({ asst: { slow: 120 } });
@@ -581,15 +590,15 @@ Object.assign(module.exports, {
     t.ok(await contBtn(page).isVisible(), "撤回这句以后，对话回到工具结果上，仍应给「继续回复」");
   },
 
-  "AI 助手：确认卡片处理后正文里代码块的横向滚动位置和展开的思考都留着": async t => {
+  "AI 助手：确认处理后正文里代码块的横向滚动位置和展开的思考都留着": async t => {
     await t.state({ ai: AI_ON, asst: { reset: true } });
     const page = await t.open("#/");
     await openDrawer(t);
     await sendMsg(page, "服务器有点卡");
-    await t.until(() => page.locator(".as-cd.is-pending").isVisible(), "应出现待确认卡片", 8000);
-    await t.until(async () => !(await busy(page)), "应停在卡片上等确认");
-    // 展开带卡片的那条消息的思考，记下代码块横向滚动位置
-    const item = page.locator(".as-msgs > .as-a:has(.as-cd.is-pending)").last();
+    await t.until(() => page.locator(".as-dock:not([hidden]) .as-dk").isVisible(), "应出现底部确认框", 8000);
+    await t.until(async () => !(await busy(page)), "应停在确认框上等确认");
+    // 展开那条消息的思考，记下代码块横向滚动位置（确认框在底部，不在消息里面）
+    const item = page.locator(".as-msgs > .as-a").last();
     const handle = await item.elementHandle();
     await item.locator(":scope > .as-thk .as-thh").click();
     const before = await handle.evaluate(el => {
@@ -600,9 +609,9 @@ Object.assign(module.exports, {
       return { left: pre.scrollLeft, room, open: el.querySelector(":scope > .as-thk").classList.contains("is-open") };
     });
     t.ok(before && before.room > 0 && before.left > 0 && before.open, "那行长代码应该能横向滚动、思考已展开：" + JSON.stringify(before));
-    // 处理确认卡片
-    await item.locator('.as-cd.is-pending button:has-text("确认执行")').click();
-    await t.until(() => page.locator(".as-out.confirmed").isVisible(), "确认后卡片应显示已确认", 8000);
+    // 在底部确认框里处理
+    await page.locator('.as-dock:not([hidden]) .as-dk button:has-text("确认执行")').click();
+    await t.until(() => page.locator(".as-oc.confirmed").isVisible(), "确认后对话里应出现已允许的结局行", 8000);
     const after = await handle.evaluate(el => {
       const pre = el.querySelector(".md-pre");
       return { connected: el.isConnected, left: pre ? pre.scrollLeft : -1, open: el.querySelector(":scope > .as-thk") ? el.querySelector(":scope > .as-thk").classList.contains("is-open") : false };

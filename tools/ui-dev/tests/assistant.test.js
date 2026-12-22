@@ -1,4 +1,5 @@
-// 新界面 AI 助手右侧悬浮抽屉测试（阶段 6：B6-01、B6-02、B6-03、B6-06 + MCP 待确认栏 + 让 AI 分析预览）。
+// 新界面 AI 助手右侧悬浮抽屉测试（第二稿：确认框顶替输入框、步骤合并、用量圆环、选模型/服务器/思考深度）。
+// 行为逻辑（会话流、提案、附件、改名、断线重连、迟到的结果）沿用第一稿，断言的意思不变，只换成新界面的操作。
 "use strict";
 const zlib = require("node:zlib");
 
@@ -22,14 +23,56 @@ async function openDrawer(t) {
   await t.until(() => page.locator(".as-dw:not([hidden])").isVisible(), "AI 助手抽屉应打开");
 }
 
+async function closeDrawer(t, page) {
+  await page.click('.as-hd button[aria-label="关闭 AI 助手"]');
+  await t.until(() => page.locator(".as-dw").isHidden(), "抽屉应先收起");
+}
+
+// 两家服务商：DeepSeek（OpenAI 协议）正在使用 + 通义千问（OpenAI 协议）候选
+const TWO_PROVIDERS = {
+  profiles: [
+    { id: "main", preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-ds" },
+    { id: "p2", preset: "qwen", protocol: "openai", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", key: "sk-qw" },
+  ],
+  active: "main",
+};
+
+const MCP_PROPOSE = {
+  actor: "Claude Desktop", op: "instance.props.set", title: "修改 server.properties", level: "W",
+  args: { inst: "生存服 · 朋友", pairs: [{ key: "pvp", value: "false" }] },
+  plan: { summary: "把 PvP 关闭", changes: [{ what: "pvp", before: "true", after: "false" }] },
+};
+
 // 只给新界面推送测试会话，沿用抽屉实际订阅的事件流。
+// 同时把 items / waiting 写进仿真后端的会话状态：guide、fileread 这些接口按后端状态找工具，
+// 只推事件流不改状态的话，点卡片上的键会找不到那条工具。
 async function pushSession(t, patch) {
   await t.until(() => t.mock.state.asst.sessions[0]?.subs.size > 0, "会话事件流应就绪");
   const s = t.mock.state.asst.sessions[0];
   const r = await fetch(t.url(`/api/assistant/sessions/${s.id}`), { headers: { "X-Token": "mock" } });
   const session = { ...(await r.json()).data, ...patch };
+  if (patch.items) {
+    s.items = session.items;
+    s.next = Math.max(s.next || 0, 1000); // 让开推来的编号，后面真回复生成的编号不撞
+  }
+  if ("waiting" in patch) s.waiting = !!patch.waiting;
+  if ("busy" in patch) s.busy = !!patch.busy;
   for (const stream of s.subs) stream.write(`data: ${JSON.stringify({ type: "session", session })}\n\n`);
   return s.id;
+}
+
+// 等底部确认框出现（确认框顶替输入框）
+async function waitDock(t, page, text = "") {
+  const dock = page.locator(".as-dock:not([hidden]) .as-dk").first();
+  await t.until(async () => (await dock.count()) > 0 && (!text || ((await dock.textContent()) || "").includes(text)),
+    `底部确认框应出现${text ? `（${text}）` : ""}`);
+  return dock;
+}
+
+// 等确认框收起、输入框连同草稿一起回来
+async function waitComposer(t, page) {
+  await t.until(() => page.locator(".as-dock").isHidden(), "确认框应收起");
+  await t.until(() => page.locator(".as-ta").isVisible(), "输入框应回来");
 }
 
 module.exports = {
@@ -48,18 +91,26 @@ module.exports = {
       id: "timer", name: "instance_policies_set", status: "pending", level: "D",
       proposal: { id: "p_timer", op: "instance.policies.set", level: "D", title: "修改崩溃重启与定时任务",
         args: { addSchedules: [{ type: "command", at: "9:05", args: command }] },
-        plan: { changes: [{ what: "定时任务", after }], warning: "请核对命令全文与执行时间。" } },
+        plan: { changes: [{ what: "定时任务", after }] , warning: "请核对命令全文与执行时间。" } },
     }] }] });
-    const card = page.locator('[data-pid="p_timer"].is-danger');
-    const ok = card.getByText("确认执行", { exact: true });
-    await t.until(() => card.isVisible(), "定时命令应显示危险卡片");
-    t.eq(await card.locator(".as-dsc").getAttribute("aria-expanded"), "false", "无需展开参数");
-    t.eq(await card.locator(".as-cdc ins").textContent(), after, "命令与时间按原文完整显示");
-    t.eq(await card.locator(".as-cdc ins").innerText(), after, "命令中的连续空格不能合并");
+    // 等确认的提案进底部确认框，整块顶替输入框
+    const dock = await waitDock(t, page, "修改崩溃重启与定时任务");
+    t.ok(await page.locator(".as-ft").isHidden(), "确认框顶替输入框时输入区应隐藏");
+    // 命令与执行时间按原文完整显示：换行、不截断、不用省略号
+    const ins = dock.locator(".as-dk-cl ins");
+    t.eq(await ins.textContent(), after, "命令与时间按原文完整显示");
+    t.eq(await ins.innerText(), after, "命令中的连续空格不能合并");
+    // 参数的完整内容在标题右边的小图标键里（原来「具体参数」折叠里的东西）
+    await dock.locator(".as-dk-args-btn").click();
+    await t.until(() => page.locator("#dialogs .k-dlg:has-text(\"具体参数\")").isVisible(), "点图标键应打开具体参数弹窗");
+    t.ok(((await page.locator("#dialogs .as-kv").textContent()) || "").includes("addSchedules"), "参数弹窗里应有完整内容");
+    await page.click('#dialogs button:has-text("关闭")');
+    await t.until(() => page.locator("#dialogs .k-dlg").isHidden(), "参数弹窗应关闭");
+    const ok = dock.getByText("确认执行", { exact: true });
     t.eq(await ok.getAttribute("aria-disabled"), "true", "未复核不能提交");
     await ok.click({ force: true });
     t.eq(posted.length, 0, "未确认不得发送");
-    await card.locator(".k-sw").click();
+    await dock.locator(".k-sw").click();
     await ok.click();
     await t.until(() => posted.length === 1, "确认后才可执行");
     t.eq(posted[0], { ack: true, consent: false }, "危险确认不是条款同意");
@@ -79,17 +130,13 @@ module.exports = {
     await t.until(() => line.isHidden(), "切回普通会话时清除提示");
   },
 
-  "手动引导卡只跳白名单页面，已完成与跳过都不触发提案确认": async t => {
+  "手动引导卡只跳白名单页面，已完成与跳过都走仿真后端的 guide 接口，不触发提案确认": async t => {
     await t.state({ ai: AI_ON });
     const page = await t.open("#/");
     await openDrawer(t);
-    const decisions = [], confirms = [];
+    const confirms = [];
     page.on("request", req => {
       if (/\/api\/ops\/proposals\/.*\/confirm/.test(req.url())) confirms.push(req.url());
-    });
-    await page.route("**/api/assistant/sessions/*/guide", route => {
-      decisions.push(route.request().postDataJSON());
-      return route.fulfill({ json: { ok: true, data: "ok" } });
     });
     const inst = "生存服 · 朋友";
     const show = (target, name, status = "pending") => pushSession(t, {
@@ -100,6 +147,11 @@ module.exports = {
           instruction: "核对 <b>设置</b>。", path: "https://example.invalid" } },
       }] }],
     });
+    const toolInMock = () => {
+      const s = t.mock.state.asst.sessions[0];
+      const it = s.items.find(x => (x.tools || []).some(t2 => t2.proposal && t2.proposal.id === "gd_1"));
+      return it && it.tools.find(t2 => t2.proposal && t2.proposal.id === "gd_1");
+    };
     await show("instance.console", inst);
     const card = page.locator('[data-pid="gd_1"]');
     const link = card.locator('a:has-text("前往")');
@@ -108,11 +160,12 @@ module.exports = {
     t.eq(await card.locator(".k-sw").count(), 0, "不能用引导卡确认提案或条款");
     await link.click();
     await t.until(() => decodeURIComponent(new URL(page.url()).hash) === `#/inst/${inst}/console`, "应进入指定服务器的控制台");
-    t.eq(decisions.length, 0, "前往不等于完成");
+    t.eq(toolInMock().status, "pending", "前往不等于完成");
+    // 引导卡留在对话里（跳 inst 页不收抽屉），直接点「已完成」
     await card.getByText("已完成", { exact: true }).click();
-    await t.until(() => decisions.length === 1, "应回报完成");
-    await show("instance.console", inst, "done");
     await t.until(async () => (await card.innerText()).includes("尚未核实"), "完成只是自述");
+    t.eq(toolInMock().status, "done", "已完成应走 guide 接口记下 done");
+    t.eq(toolInMock().proposal.outcome, "done", "结果只记卡片编号和 done");
     for (const [target, href] of [["settings.tunnels", "#/settings/tunnels"], ["new", "#/new"], ["import.modpack", "#/import/modpack"]]) {
       await show(target);
       await t.until(async () => (await link.getAttribute("href")) === href, `应拼出内部地址 ${href}`);
@@ -122,8 +175,8 @@ module.exports = {
       await t.until(() => link.isHidden(), "非白名单目标不应有可点击的地址");
     }
     await card.getByText("跳过", { exact: true }).click();
-    await t.until(() => decisions.length === 2, "不可用的目标也能跳过");
-    t.eq(decisions, [{ id: "gd_1", decision: "done" }, { id: "gd_1", decision: "skip" }], "只能发送卡片编号和结果");
+    await t.until(async () => (await card.innerText()).includes("已跳过"), "不可用的目标也能跳过");
+    t.eq(toolInMock().status, "skipped", "跳过应走 guide 接口记下 skip");
     t.eq(confirms, [], "不能走提案确认接口");
   },
 
@@ -140,8 +193,7 @@ module.exports = {
     await t.until(() => page.locator(".as-ta").isVisible(), "应进入对话视图并显示输入框");
     t.eq(await page.locator('[data-dock="ai"]').getAttribute("aria-expanded"), "true", "打开后 AI 胶囊应标 aria-expanded=true");
 
-    // 非模态：打开抽屉时仍可直接点底部胶囊切到 #/toolbox，且抽屉保持开启（跨路由常驻）
-    // （此时尚未建工具箱页也可以通过 hash 切换验证，先切回 #/ 即可）
+    // 非模态：打开抽屉时仍可直接点底部胶囊切到别处，且抽屉保持开启（跨路由常驻）
     await page.click('[data-dock="home"]');
     t.ok(await page.locator(".as-dw:not([hidden])").isVisible(), "点击底部主页胶囊不应关闭抽屉");
     await page.evaluate(() => { location.hash = "#/settings/ai"; });
@@ -179,12 +231,18 @@ module.exports = {
   },
 
   "未配置 AI 与局域网关闭门页": async t => {
-    // 1. 本机但未配置 AI
+    // 1. 本机但未配置 AI：门页给「连接服务商」，直接打开连接弹窗，不跳设置页
     await t.state({ ai: { reset: true } });
     let page = await t.open("#/");
     await openDrawer(t);
     await t.until(async () => (await page.locator(".as-g1").textContent() || "").includes("还没有配置 AI"), "未配置时应显示配置门页");
-    t.ok(await page.locator('.as-gt button:has-text("前往设置 AI")').isVisible(), "本机应提供前往设置 AI 按钮");
+    const connectBtn = page.locator('.as-gt button:has-text("连接服务商")');
+    t.ok(await connectBtn.isVisible(), "本机应提供「连接服务商」按钮");
+    await connectBtn.click();
+    await t.until(() => page.locator(".aic-dlg").isVisible(), "点「连接服务商」应直接打开连接弹窗");
+    t.ok(await page.evaluate(() => location.hash !== "#/settings/ai"), "不应跳到设置页");
+    await page.keyboard.press("Escape");
+    await t.until(() => page.locator(".aic-dlg").isHidden(), "Esc 应关掉连接弹窗");
 
     // 2. 局域网访问且关闭局域网助手
     await t.state({ local: false, ai: { ...AI_ON, local: false }, asst: { lan: false } });
@@ -211,7 +269,7 @@ module.exports = {
     await t.until(async () => (await page.locator(".as-g1").textContent() || "").includes("还没有配置 AI"), "应显示未配置门页");
     t.ok(!(await headText(page)).includes("null"), "门页顶栏不应出现「null」字样：" + await headText(page));
 
-    // 2. 先配好 AI 开一个会话，再停用 AI：门页有历史键，进历史列表时没有「新对话」键
+    // 2. 先配好 AI 开一个会话，再停用 AI：门页有会话记录键，进历史列表时没有「新对话」键
     await t.state({ ai: AI_ON, asst: { reset: true } });
     const r = await fetch(t.url("/api/assistant/sessions"), {
       method: "POST", headers: { "Content-Type": "application/json", "X-Token": "mock" }, body: "{}",
@@ -220,9 +278,9 @@ module.exports = {
     await t.state({ ai: { reset: true } });
     page = await t.open("#/");
     await openDrawer(t);
-    await t.until(() => page.locator('.as-hd [aria-label="历史对话"]').isVisible(), "停用 AI 以后门页顶栏仍应有历史对话键");
+    await t.until(() => page.locator('.as-hd [aria-label="会话记录"]').isVisible(), "停用 AI 以后门页顶栏仍应有会话记录键");
     t.ok(!(await headText(page)).includes("null"), "门页顶栏不应出现「null」字样：" + await headText(page));
-    await page.click('.as-hd [aria-label="历史对话"]');
+    await page.click('.as-hd [aria-label="会话记录"]');
     await t.until(async () => (await headText(page)).includes("历史对话"), "应进入历史列表");
     t.eq(await page.locator('.as-hd button:has-text("新对话")').count(), 0, "用不了助手时历史列表不应有「新对话」键");
     t.ok(!(await headText(page)).includes("null"), "历史列表顶栏不应出现「null」字样：" + await headText(page));
@@ -234,7 +292,7 @@ module.exports = {
     await openDrawer(t);
     await t.until(() => page.locator(".as-ta").isVisible(), "应自动建好首条会话");
 
-    // 1. 顶栏点击标题就地改名（B6-06）
+    // 1. 顶栏点击标题就地改名
     await page.click(".as-hd .as-tt.is-ed");
     const hdInp = page.locator(".as-hd .as-tt input");
     await t.until(() => hdInp.isVisible(), "点击顶栏标题应出现输入框");
@@ -242,14 +300,14 @@ module.exports = {
     await hdInp.press("Enter");
     await t.until(async () => (await page.locator(".as-hd .as-tn").textContent() || "").trim() === "排错会话 A", "顶栏标题应更新为新名字");
 
-    // 2. 点右上角 + 新建关联服务器会话
-    await page.click('.as-hd button[aria-label="新建对话"]');
+    // 2. 点右上角 + 新建关联服务器会话；服务器显示在输入框下面的服务器芯片里（标题下不再写）
+    await page.click('.as-hd button[aria-label="新会话"]');
     await t.until(() => page.locator('#menus .k-menu .k-menu-it:has-text("生存服 · 朋友")').isVisible(), "新建菜单应列出服务器");
     await page.click('#menus .k-menu .k-menu-it:has-text("生存服 · 朋友")');
-    await t.until(async () => (await page.locator(".as-hd .as-ts").textContent() || "").includes("生存服 · 朋友"), "新会话副标题应显示关联服务器");
+    await t.until(async () => ((await page.locator(".as-ch-srv .as-ch-n").textContent()) || "").includes("生存服 · 朋友"), "新会话的服务器芯片应显示关联服务器");
 
-    // 3. 切到历史对话列表，通过 ··· → 改名
-    await page.click('.as-hd button[aria-label="历史对话"]');
+    // 3. 切到会话记录，通过 ··· → 改名
+    await page.click('.as-hd button[aria-label="会话记录"]');
     await t.until(async () => (await page.locator(".as-sr").count()) === 2, "历史列表应有 2 条会话");
     await page.locator(".as-sr").first().locator(".as-sr-more").click();
     await t.until(() => page.locator('#menus .k-menu .k-menu-it:has-text("改名")').isVisible(), "菜单应出现改名项");
@@ -265,7 +323,7 @@ module.exports = {
     await t.until(async () => (await page.locator(".as-hd .as-tn").textContent() || "").trim() === "排错会话 A", "应切回排错会话 A");
 
     // 5. 回到列表做行内删除确认，再点清空全部
-    await page.click('.as-hd button[aria-label="历史对话"]');
+    await page.click('.as-hd button[aria-label="会话记录"]');
     await t.until(async () => (await page.locator(".as-sr").count()) === 2, "应显示 2 条会话");
     await page.locator('.as-sr:has-text("生存服排查 B") .as-sr-more').click();
     await page.click('#menus .k-menu .k-menu-it:has-text("删除会话")');
@@ -279,7 +337,7 @@ module.exports = {
     await t.until(async () => (await page.locator(".as-g1").textContent() || "").includes("还没有历史对话"), "清空后应显示空历史状态");
   },
 
-  "流式 Markdown、防 XSS、代码复制，以及写/危险/同意条款提案确认与拒绝": async t => {
+  "流式 Markdown、防 XSS、代码复制，以及写/危险/同意条款提案在底部确认框里确认与拒绝": async t => {
     await t.state({ ai: AI_ON });
     const page = await t.open("#/");
     await openDrawer(t);
@@ -295,55 +353,59 @@ module.exports = {
     await page.click(".as-md .md-copy");
     await t.until(async () => (await page.locator(".as-md .md-copy").getAttribute("aria-label")) !== "", "点复制不应报错");
 
-    // 2. 写操作提案（人数）+ 拒绝并填理由
+    // 2. 写操作提案（人数）：确认框顶替输入框；拒绝并填理由
     await page.fill(".as-ta", "把人数改成 10");
     await page.keyboard.press("Enter");
-    await t.until(() => page.locator('.as-cd.is-pending:has-text("修改 server.properties")').isVisible(), "应出现写操作待确认卡片");
-    const cardW = page.locator(".as-cd.is-pending").last();
-    await cardW.locator('button:has-text("拒绝…")').click();
-    await cardW.locator(".as-rs input").fill("先不改人数");
-    await cardW.locator('button:has-text("确认拒绝")').click();
-    await t.until(async () => (await page.locator(".as-out.rejected").last().textContent() || "").includes("先不改人数"), "拒绝理由应回显在结局里");
+    const dockW = await waitDock(t, page, "修改 server.properties");
+    t.ok(await page.locator(".as-ft").isHidden(), "等确认时确认框应顶替输入框");
+    await dockW.getByText("拒绝", { exact: true }).click();
+    await dockW.locator(".as-rs input").fill("先不改人数");
+    await dockW.getByText("确认拒绝", { exact: true }).click();
+    await t.until(async () => ((await page.locator(".as-oc.rejected").last().textContent()) || "").includes("先不改人数"), "拒绝理由应回显在对话的结局行里");
+    await waitComposer(t, page);
     await t.until(() => page.locator(".as-snd:not(.is-stop)").isVisible(), "拒绝后回复应完成");
 
-    // 3. 危险操作提案（重启）：未开确认开关时被 setHold 拦下，开开关后执行成功
+    // 3. 危险操作提案（重启）：未开确认开关时被 hold 拦下，开开关后执行成功
     await page.fill(".as-ta", "帮我重启服务器");
     await page.keyboard.press("Enter");
-    const cardD = page.locator('.as-cd.is-danger.is-pending:has-text("重启服务器")');
-    await t.until(() => cardD.isVisible(), "应出现危险操作待确认卡片");
-    const okD = cardD.locator('button:has-text("确认执行")');
+    const dockD = await waitDock(t, page, "重启服务器");
+    const okD = dockD.getByText("确认执行", { exact: true });
     t.eq(await okD.getAttribute("aria-disabled"), "true", "未开危险确认开关时确认执行应处于条件未满足灰态");
-    await okD.click({ force: true }); // 应被 hold 拦下，卡片仍在 pending
+    await okD.click({ force: true }); // 应被 hold 拦下，确认框仍在
     await page.waitForTimeout(80);
-    t.ok(await cardD.isVisible(), "未开开关点击确认不应直接提交");
-    await t.until(() => cardD.locator(".k-sw.k-held-bad").isVisible(), "hold 拦截应把确认开关标红晃动");
-    await cardD.locator(".k-sw").click();
+    t.ok(await dockD.isVisible(), "未开开关点击确认不应直接提交");
+    await t.until(() => dockD.locator(".k-sw.k-held-bad").isVisible(), "hold 拦截应把确认开关标红晃动");
+    await dockD.locator(".k-sw").click();
     await t.until(async () => (await okD.getAttribute("aria-disabled")) === null, "开启危险开关后按钮应解锁");
     await okD.click();
-    await t.until(() => page.locator('.as-out.confirmed').last().isVisible(), "危险提案确认后应显示已确认，已执行");
+    await t.until(() => page.locator(".as-oc.confirmed").last().isVisible(), "危险提案确认后对话里应出现已允许的结局行");
+    await waitComposer(t, page);
     await t.until(() => page.locator(".as-snd:not(.is-stop)").isVisible(), "危险提案回复应完成");
 
     // 4. 带同意条款提案（新建服务器 EULA）
     await page.fill(".as-ta", "帮我新建一台服");
     await page.keyboard.press("Enter");
-    const cardC = page.locator('.as-cd.is-pending:has-text("新建服务器")');
-    await t.until(() => cardC.isVisible(), "应出现 EULA 条款提案卡片");
-    t.eq(await cardC.locator(".as-dsc").getAttribute("aria-expanded"), "false", "具体参数仍应折叠");
-    const values = cardC.locator(".as-cdc");
-    t.ok(await values.isVisible(), "未展开具体参数时，建服实际设置应可见");
+    const dockC = await waitDock(t, page, "新建服务器");
+    // 改动清单直接摊开显示（不再有「具体参数」折叠挡住）；完整参数在标题右边的图标键里
+    const values = dockC.locator(".as-dk-cl");
+    t.ok(await values.isVisible(), "建服实际设置应直接可见");
     t.eq(await values.locator("dt, dd").allInnerTexts(), [
       "正版验证", "开", "白名单", "关", "端口", "25565", "最大内存", "2048 MB", "局域网广播", "开",
-    ], "建服确认卡的五项设置");
-    t.ok(await values.evaluate(el => el.scrollHeight <= el.clientHeight), "五项设置应一次显示完整");
-    const okC = cardC.locator('button:has-text("确认执行")');
+    ], "建服确认框的五项设置");
+    t.ok(await dockC.locator(".as-dk-clbox").evaluate(el => el.scrollHeight <= el.clientHeight + 2), "五项设置应一次显示完整");
+    await dockC.locator(".as-dk-args-btn").click();
+    await t.until(() => page.locator("#dialogs .k-dlg:has-text(\"具体参数\")").isVisible(), "点图标键应打开具体参数弹窗");
+    await page.click('#dialogs button:has-text("关闭")');
+    await t.until(() => page.locator("#dialogs .k-dlg").isHidden(), "参数弹窗应关闭");
+    const okC = dockC.getByText("确认执行", { exact: true });
     t.eq(await okC.getAttribute("aria-disabled"), "true", "未同意 EULA 时应灰着");
-    await cardC.locator(".k-sw").click();
+    await dockC.locator(".k-sw").click();
     await t.until(async () => (await okC.getAttribute("aria-disabled")) === null, "同意 EULA 后应解锁");
     await okC.click();
-    await t.until(async () => (await page.locator(".as-out.confirmed").count()) >= 2, "EULA 提案确认后应执行成功");
+    await t.until(async () => (await page.locator(".as-oc.confirmed").count()) >= 2, "EULA 提案确认后应执行成功");
   },
 
-  "外部 MCP 建服：具体参数折叠时可见五项实际设置，仍须本人同意 EULA": async t => {
+  "外部 MCP 建服：确认框里直接可见五项实际设置，仍须本人同意 EULA": async t => {
     await t.state({ ai: AI_ON, mcp: { reset: true, enabled: true } });
     const page = await t.open("#/");
     await t.until(() => t.mock.state.mcp.subs.size > 0, "外部提案事件流应就绪");
@@ -357,19 +419,23 @@ module.exports = {
       consent: { param: "eula", text: "我已阅读并同意 Minecraft EULA" },
     } } });
     await page.click('#toasts .k-toast button:has-text("去查看")');
-    const card = page.locator(".as-ext .as-cd.is-pending");
-    await t.until(() => card.locator(".as-cdc").isVisible(), "外部提案的建服设置应可见");
-    t.eq(await card.locator(".as-dsc").getAttribute("aria-expanded"), "false", "具体参数应保持折叠");
-    t.eq(await card.locator(".as-cdc dt, .as-cdc dd").allInnerTexts(), [
+    const dock = await waitDock(t, page, "新建服务器");
+    t.ok(((await dock.textContent()) || "").includes("外部助手 提出"), "外部 AI 的应写明是谁提的");
+    t.eq(await dock.locator(".as-dk-cl dt, .as-dk-cl dd").allInnerTexts(), [
       "正版验证", "关", "白名单", "开", "端口", "25565", "最大内存", "1024 MB", "局域网广播", "关",
     ], "外部提案按实际值展示五项设置");
-    const ok = card.getByText("确认执行", { exact: true });
+    await dock.locator(".as-dk-args-btn").click();
+    await t.until(() => page.locator("#dialogs .k-dlg:has-text(\"具体参数\")").isVisible(), "点图标键应打开具体参数弹窗");
+    t.ok(((await page.locator("#dialogs .as-kv").textContent()) || "").includes("新服"), "参数弹窗里应有完整参数");
+    await page.click('#dialogs button:has-text("关闭")');
+    await t.until(() => page.locator("#dialogs .k-dlg").isHidden(), "参数弹窗应关闭");
+    const ok = dock.getByText("确认执行", { exact: true });
     t.eq(await ok.getAttribute("aria-disabled"), "true", "未同意 EULA 不能确认建服");
-    await card.locator(".k-sw").click();
+    await dock.locator(".k-sw").click();
     t.eq(await ok.getAttribute("aria-disabled"), null, "本人勾选后才能确认");
   },
 
-  "外部 MCP 待确认栏、关闭态未读红点与右上角提示": async t => {
+  "外部 MCP 提案进底部确认框、关闭态未读红点与右上角提示": async t => {
     await t.state({ ai: AI_ON });
     const page = await t.open("#/");
     await t.until(() => page.locator('[data-dock="ai"]').isVisible(), "胶囊应渲染");
@@ -392,17 +458,18 @@ module.exports = {
     await t.until(() => page.locator(".as-dock-dot:not([hidden])").isVisible(), "抽屉关闭时 AI 胶囊应亮未读小方点");
     await t.until(() => page.locator('#toasts .k-toast:has-text("Claude Code")').isVisible(), "抽屉关闭时应弹外部 AI 待确认提示");
 
-    // 点提示里的「去查看」打开抽屉并看到 MCP 待确认条
+    // 点提示里的「去查看」打开抽屉，提案在底部确认框里
     await page.click('#toasts .k-toast button:has-text("去查看")');
-    await t.until(() => page.locator(".as-ext:not([hidden]) .as-cd.is-pending").isVisible(), "抽屉顶部应显示外部 MCP 待确认卡片");
+    const dock = await waitDock(t, page, "修改 server.properties");
+    t.ok(((await dock.textContent()) || "").includes("Claude Code 提出"), "应写明是哪个工具提的");
     t.ok(await page.locator(".as-dock-dot").isHidden(), "抽屉打开后未读小方点应隐藏");
 
-    // 确认执行外部提案后 MCP 条清空
-    await page.locator('.as-ext .as-cd button:has-text("确认执行")').click();
-    await t.until(() => page.locator(".as-ext").isHidden(), "外部待确认清空后顶条应隐藏");
+    // 确认执行外部提案后确认框收起、输入框回来
+    await dock.getByText("确认执行", { exact: true }).click();
+    await waitComposer(t, page);
   },
 
-  "改动很多的确认卡片（装满满一张待装清单）：改动清单限高、能滚到最后一行，确认键不用往下翻（#45）": async t => {
+  "改动很多的确认框（装满满一张待装清单）：改动清单在框里自己滚、完整显示，确认键一直看得见（#45）": async t => {
     await t.state({ ai: AI_ON });
     const page = await t.open("#/");
     await t.until(() => page.locator('[data-dock="ai"]').isVisible(), "胶囊应渲染");
@@ -418,24 +485,26 @@ module.exports = {
       },
     });
     await page.click('#toasts .k-toast button:has-text("去查看")');
-    const card = page.locator(".as-ext:not([hidden]) .as-cd.is-pending");
-    await t.until(() => card.isVisible(), "外部待确认卡片");
-    await t.until(() => card.locator(".as-cdc").evaluate(el => el.getBoundingClientRect().height > 0), "改动清单排好");
-    const box = await card.locator(".as-cdc").evaluate(el => ({ h: el.getBoundingClientRect().height, sh: el.scrollHeight, ch: el.clientHeight }));
+    const dock = await waitDock(t, page, "安装待装清单");
+    await t.until(() => dock.locator(".as-dk-clbox").evaluate(el => el.getBoundingClientRect().height > 0), "改动清单排好");
+    const box = await dock.locator(".as-dk-clbox").evaluate(el => ({ h: el.getBoundingClientRect().height, sh: el.scrollHeight, ch: el.clientHeight }));
     // 左边是长句（安装 名称 版本）时折行，右边不被挤成一个字一行
-    const rowH = await card.locator(".as-cdc dd").first().evaluate(el => el.getBoundingClientRect().height);
+    const rowH = await dock.locator(".as-dk-cl dd").first().evaluate(el => el.getBoundingClientRect().height);
     t.ok(rowH < 80, `每一行不该被挤得很高：${rowH}`);
-    t.ok(box.h <= 230 && box.sh > box.ch, `改动清单要限高、能滚：${JSON.stringify(box)}`);
-    t.eq(await card.locator(".as-cdc dt").count(), 300, "每个文件都列着");
-    await card.locator(".as-cdc").evaluate(el => { el.scrollTop = el.scrollHeight; });
-    t.ok(await card.locator(".as-cdc dt").last().isVisible(), "能滚到最后一行");
-    const ok = card.locator('button:has-text("确认执行")');
+    t.ok(box.h <= 200 && box.sh > box.ch, `改动清单要在框里自己滚：${JSON.stringify(box)}`);
+    t.eq(await dock.locator(".as-dk-cl dt").count(), 300, "每个文件都列着");
+    // 完整显示：最后一行的原文一个字不丢
+    const lastText = await dock.locator(".as-dk-cl dd").last().textContent();
+    t.ok(lastText.includes("mods/some-long-mod-299-1.2.299.jar（许可证 MIT）"), "最后一行应完整显示：" + lastText);
+    await dock.locator(".as-dk-clbox").evaluate(el => { el.scrollTop = el.scrollHeight; });
+    t.ok(await dock.locator(".as-dk-cl dt").last().isVisible(), "能滚到最后一行");
+    const ok = dock.getByText("确认执行", { exact: true });
     const ob = await ok.boundingBox();
     t.ok(ob && ob.y + ob.height <= 800, `确认键在窗口里：${JSON.stringify(ob)}`);
   },
 
   "附件上传（图片/.log/.log.gz 脱敏与发送内容弹窗）、不支持图片判断与额度预估拦截": async t => {
-    // 1. B6-03：模型不支持图片时，回形针菜单「上传图片」置灰
+    // 1. 模型不支持图片时，回形针菜单「上传图片」置灰
     await t.state({ ai: AI_ON, stage6: { vision: false } });
     const page = await t.open("#/");
     await openDrawer(t);
@@ -485,7 +554,7 @@ module.exports = {
     await page.click('#dialogs button:has-text("关闭")');
     await t.until(() => page.locator("#dialogs .as-pre").isHidden(), "发送内容弹窗应关闭");
 
-    // 3. B6-02：发送前 token 估算超今日剩余额度时告警并拦截发送
+    // 3. 发送前 token 估算超今日剩余额度时告警并拦截发送
     await t.state({
       ai: {
         ...AI_ON,
@@ -526,7 +595,7 @@ module.exports = {
     t.eq(ok, true, "确认预览后 analyze 应返回 true");
     await t.until(() => page.locator(".as-dw:not([hidden])").isVisible(), "确认后应自动打开抽屉");
     await t.until(() => page.locator('.as-u .as-chp:has-text("已附排错资料")').isVisible(), "用户消息应附带排错资料标记");
-    await t.until(() => page.locator('.as-cd.is-pending:has-text("启用 / 禁用模组")').isVisible(), "AI 应分析排错资料并给出禁用小地图提案");
+    await waitDock(t, page, "启用 / 禁用模组");
   },
 
   "B6-04 读取本机文件：ask 档拒绝/允许本次/总是允许确认、secret 始终拦截、never 与局域网拦截": async t => {
@@ -536,24 +605,26 @@ module.exports = {
     await t.until(() => page.locator(".as-ta").isVisible(), "输入框应就绪");
     const waitIdle = () => t.until(() => page.locator(".as-snd:not(.is-stop)").isVisible(), "应结束当前回复");
 
-    // 1. ask 档：触发读取本机文件确认卡片，点击「拒绝」
+    // 1. ask 档：读取请求进底部确认框，点击「拒绝」
     await page.fill(".as-ta", "我本机连不上自己的服务器");
     await page.keyboard.press("Enter");
-    await t.until(() => page.locator(".as-cd.as-rd.is-pending").isVisible(), "ask 档应展示读取本机文件确认卡片");
-    const cardTxt = await page.locator(".as-cd.as-rd.is-pending").textContent();
-    t.ok(cardTxt.includes("只读") && cardTxt.includes("latest.log") && cardTxt.includes("原因"), "读取卡片应包含只读标签、路径与原因");
-    await page.click('.as-cd.as-rd.is-pending button[data-act="rdno"]');
-    await t.until(() => page.locator('.as-tr.rejected:has-text("已拒绝读取")').isVisible(), "拒绝后应折叠为已拒绝读取行");
+    const dock1 = await waitDock(t, page, "读取本机文件");
+    const cardTxt = await dock1.textContent();
+    t.ok(cardTxt.includes("只读") && cardTxt.includes("latest.log") && cardTxt.includes("原因"), "读取确认框应包含只读标签、路径与原因");
+    await dock1.locator('button[data-act="rdno"]').click();
+    await t.until(() => page.locator('.as-tr.rejected:has-text("已拒绝读取")').isVisible(), "拒绝后对话里应折叠为已拒绝读取行");
+    await waitComposer(t, page);
     await t.until(() => page.locator('.as-md:has-text("未读取客户端日志")').isVisible(), "拒绝后 AI 应继续回复");
     await waitIdle();
 
     // 2. ask 档：再次请求并点击「允许本次」，展开并查看返回给 AI 的脱敏内容
     await page.fill(".as-ta", "还是帮我读取本机客户端日志吧");
     await page.keyboard.press("Enter");
-    await t.until(() => page.locator(".as-cd.as-rd.is-pending").isVisible(), "应再次出现读取本机文件确认卡片");
-    await page.click('.as-cd.as-rd.is-pending button[data-act="rdok"]');
-    await t.until(() => page.locator('.as-tr.done:has-text("已允许读取 latest.log")').isVisible(), "允许本次后应折叠为已允许读取行");
+    const dock2 = await waitDock(t, page, "读取本机文件");
+    await dock2.locator('button[data-act="rdok"]').click();
+    await t.until(() => page.locator('.as-tr.done:has-text("已允许读取 latest.log")').isVisible(), "允许本次后对话里应折叠为已允许读取行");
     t.ok((await page.locator('.as-tr.done:has-text("已允许读取 latest.log")').first().textContent()).includes("仅本次"), "允许本次右侧应显示「仅本次」");
+    await waitComposer(t, page);
     await waitIdle();
     await page.locator('.as-tr.done:has-text("已允许读取 latest.log") .as-trh').first().click();
     await t.until(() => page.locator('.as-tr.done.is-open button:has-text("查看返回给 AI 的内容")').isVisible(), "展开工具行应可见查看返回内容按钮");
@@ -564,31 +635,32 @@ module.exports = {
     await page.click('#dialogs button:has-text("关闭")');
     await t.until(() => page.locator("#dialogs .as-pre").isHidden(), "弹窗应关闭");
 
-    // 3. ask 档：点击「总是允许读取」-> 先弹危险确认框（取消保留卡片，确认后持久化 readFiles=always）
+    // 3. ask 档：点击「总是允许」-> 先弹危险确认框（取消保留确认框，确认后持久化 readFiles=always）
     await page.fill(".as-ta", "再读取本机日志核对一下");
     await page.keyboard.press("Enter");
-    await t.until(() => page.locator(".as-cd.as-rd.is-pending").isVisible(), "应出现待确认读取卡片");
-    await page.click('.as-cd.as-rd.is-pending button[data-act="rdall"]');
+    const dock3 = await waitDock(t, page, "读取本机文件");
+    await dock3.locator('button[data-act="rdall"]').click();
     await t.until(() => page.locator('#dialogs .k-dlg:has-text("总是允许 AI 读取本机文件")').isVisible(), "应弹出总是允许危险确认框");
     t.ok((await page.locator("#dialogs .k-dlg").textContent()).includes("存放密钥与密码的文件除外"), "确认框文案应注明存放密钥与密码的文件除外");
     await page.click('#dialogs button:has-text("取消")');
     await t.until(() => page.locator("#dialogs .k-dlg").isHidden(), "取消后确认框关闭");
-    t.ok(await page.locator(".as-cd.as-rd.is-pending").isVisible(), "取消确认后读取卡片应保持可点");
+    t.ok(await dock3.isVisible(), "取消确认后读取确认框应保持可点");
 
-    await page.click('.as-cd.as-rd.is-pending button[data-act="rdall"]');
+    await dock3.locator('button[data-act="rdall"]').click();
     await t.until(() => page.locator('#dialogs .k-dlg:has-text("总是允许 AI 读取本机文件")').isVisible(), "再次打开危险确认框");
     await page.click('#dialogs button:has-text("总是允许读取")');
-    await t.until(() => page.locator('.as-tr.done:has-text("已设为总是允许")').isVisible(), "确认后卡片应折叠为已设为总是允许");
+    await t.until(() => page.locator('.as-tr.done:has-text("已设为总是允许")').isVisible(), "确认后对话里应折叠为已设为总是允许");
+    await waitComposer(t, page);
     await waitIdle();
     const aiSet = await page.evaluate(() => fetch("/api/ai/settings").then(r => r.json()));
     t.eq(aiSet.data.readFiles, "always", "确认总是允许后 /api/ai/settings 应返回 readFiles=always");
 
-    // 4. always 档下请求 .ssh/config -> 不出确认卡片，直接始终拦截为 secret
+    // 4. always 档下请求 .ssh/config -> 不出确认框，直接始终拦截为 secret
     await page.fill(".as-ta", "顺便看看我电脑里的 SSH 配置地址对不对");
     await page.keyboard.press("Enter");
     await t.until(() => page.locator('.as-tr.secret:has-text("未读取 .ssh\\\\config")').isVisible(), "敏感文件即使在 always 档也应直接拦截为 secret");
     t.ok((await page.locator(".as-tr.secret").first().textContent()).includes("始终不读取"), "secret 行应显示「始终不读取」");
-    t.eq(await page.locator(".as-cd.as-rd.is-pending").count(), 0, "敏感文件不应弹出确认卡片");
+    t.eq(await page.locator(".as-dock:not([hidden])").count(), 0, "敏感文件不应弹出确认框");
     await waitIdle();
 
     // 5. never 档：直接拦截为 blocked，带「可在「设置 → AI」更改」链接指向 #/settings/ai
@@ -613,14 +685,14 @@ module.exports = {
     await page.fill(".as-ta", "我连不上自己的服务器，帮我读取本机日志");
     await page.keyboard.press("Enter");
     await t.until(() => page.locator('.as-md:has-text("无法读取主机上的文件")').isVisible(), "局域网会话应提示无法读取主机文件");
-    t.eq(await page.locator(".as-cd.as-rd").count(), 0, "局域网会话绝不应出现读取本机文件卡片");
+    t.eq(await page.locator(".as-dk-read").count(), 0, "局域网会话绝不应出现读取本机文件确认框");
   },
 
   "读文件工具从「执行中」变成被拦下或待确认时就地换掉那一行，不留下转圈的旧行": async t => {
     const page = await t.open("#/");
     const rows = await page.evaluate(async () => {
       const { syncAsstItem } = await import("/next/js/shell/assistant/render.js");
-      const cb = { onSent() {}, onConfirm() {}, onReject() {}, onDecideRead() {} };
+      const cb = { onSent() {}, onDecideGuide() {} };
       const args = { path: "D:\\x\\notes.txt", reason: "看看" };
       const run = (tool, busy) => {
         const it = { id: "a1", tools: [tool] };
@@ -630,9 +702,9 @@ module.exports = {
       for (const [k, status] of [["blocked", "blocked"], ["pending", "pending"]]) {
         const el = document.createElement("div");
         document.body.appendChild(el);
-        const r1 = run({ id: "call_1", name: "file_read", title: "读取本机文件", status: "running", args }, true);
+        const r1 = run({ id: "call_1", name: "file_read", title: "读取本机文件", status: "running", level: "R", args }, true);
         syncAsstItem(el, r1.it, { session: r1.session, ...cb });
-        const r2 = run({ id: "call_1", name: "file_read", status, args, proposal: { id: "rd_1", kind: "read", path: args.path, label: "notes.txt" } }, false);
+        const r2 = run({ id: "call_1", name: "file_read", status, level: "R", args, proposal: { id: "rd_1", kind: "read", path: args.path, label: "notes.txt" } }, false);
         syncAsstItem(el, r2.it, { session: r2.session, ...cb });
         out[k] = [...el.querySelectorAll(".as-tls > *")].map(e => e.className);
         el.remove();
@@ -640,14 +712,13 @@ module.exports = {
       return out;
     });
     t.eq(rows.blocked, ["as-tr blocked"], "被拦下以后只应剩被拦下的那一行");
-    t.eq(rows.pending.length, 1, "转成待确认卡片以后只应剩卡片一项：" + JSON.stringify(rows.pending));
-    t.ok(!rows.pending.some(c => c.includes("running")), "不应留下「执行中」的旧行");
+    t.eq(rows.pending, [], "等确认的进底部确认框，对话里不应留任何行（含「执行中」的旧行）：" + JSON.stringify(rows.pending));
   },
 
   "PR #43 M5c：Linux 远程管理员在未配置 AI 与关闭远程使用开关时的抽屉门页、跳转按钮与接口边界": async t => {
     t.allowErrors = true;
 
-    // 1. Linux 远程管理员 + 未配置 AI + lan=true：应显示「前往设置 AI」而非提示去运行 MineDeck 的电脑上配置
+    // 1. Linux 远程管理员 + 未配置 AI + lan=true：应给「连接服务商」直接打开连接弹窗
     await t.state({
       platform: "linux",
       headless: true,
@@ -669,10 +740,12 @@ module.exports = {
     await t.until(async () => (await page.locator(".as-g1").textContent() || "").includes("还没有配置 AI 服务商"), "Linux 远程管理员未配置 AI 时应提示可直接配置");
     const unconfSub = (await page.locator(".as-g2").textContent()) || "";
     t.ok(!unconfSub.includes("运行 MineDeck 的电脑上"), "不应提示远程管理员去运行 MineDeck 的电脑上配置：" + unconfSub);
-    const goBtn1 = page.locator('.as-gt button:has-text("前往设置 AI")');
-    t.ok(await goBtn1.isVisible(), "应显示「前往设置 AI」按钮");
+    const goBtn1 = page.locator('.as-gt button:has-text("连接服务商")');
+    t.ok(await goBtn1.isVisible(), "应显示「连接服务商」按钮");
     await goBtn1.click();
-    await t.until(() => page.evaluate(() => location.hash === "#/settings/ai"), "点击「前往设置 AI」应跳转到 AI 设置页");
+    await t.until(() => page.locator(".aic-dlg").isVisible(), "点击「连接服务商」应直接打开连接弹窗");
+    await page.keyboard.press("Escape");
+    await t.until(() => page.locator(".aic-dlg").isHidden(), "Esc 应关掉连接弹窗");
 
     // 2. Linux 远程管理员 + 已配置 AI + lan=false：allowed 必须为 false、会话接口回 403，抽屉冷静说明已关闭并提供跳转按钮
     await t.state({
@@ -725,9 +798,369 @@ module.exports = {
     await t.until(async () => (await page.locator(".as-g1").textContent() || "").includes("还没有配置 AI 服务商"), "AI 没配且开关关着时新界面应先说没配");
     const bothTxt = ((await page.locator(".as-gt").textContent()) || "").trim();
     t.ok(!bothTxt.includes("局域网可用 AI 助手"), "AI 没配时新界面不应先说开关关着：" + bothTxt);
-    t.ok(await page.locator('.as-gt button:has-text("前往设置 AI")').isVisible(), "AI 没配时新界面应提供「前往设置 AI」按钮");
+    t.ok(await page.locator('.as-gt button:has-text("连接服务商")').isVisible(), "AI 没配时新界面应提供「连接服务商」按钮");
 
     const unexpected = t.errors.filter(e => !e.includes("403"));
     t.eq(unexpected, [], "除预期的 403 接口边界检查外不应有其他页面报错");
+  },
+
+  // ================= 第二稿新增用例 =================
+
+  "确认框顶替输入框：处理完草稿、附件、光标位置原样回来": async t => {
+    await t.state({ ai: AI_ON, mcp: { reset: true, enabled: true } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator(".as-ta").isVisible(), "输入框应就绪");
+    await t.until(() => t.mock.state.mcp.subs.size > 0, "外部提案事件流应就绪");
+
+    // 打着一半的草稿 + 一个附件 + 光标停在中间
+    await page.fill(".as-ta", "还没发的草稿");
+    await page.locator('#assistant-root input[type="file"]').nth(1)
+      .setInputFiles({ name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("hello", "utf8") });
+    await t.until(async () => (await page.locator(".as-fl .as-fc").count()) === 1, "附件卡片应出现");
+    await page.locator(".as-ta").evaluate(el => { el.selectionStart = el.selectionEnd = 3; el.focus(); });
+
+    // 外部 AI 来了提案：确认框整块顶替输入框
+    await t.state({ mcp: { propose: MCP_PROPOSE } });
+    const dock = await waitDock(t, page, "修改 server.properties");
+    t.ok(await page.locator(".as-ft").isHidden(), "确认框应顶替输入框（输入区隐藏但 DOM 留着）");
+
+    // 处理掉这一件
+    await dock.getByText("确认执行", { exact: true }).click();
+    await waitComposer(t, page);
+    t.eq(await page.locator(".as-ta").inputValue(), "还没发的草稿", "草稿应原样回来");
+    t.eq(await page.locator(".as-fl .as-fc").count(), 1, "附件应原样回来");
+    const sel = await page.locator(".as-ta").evaluate(el => [el.selectionStart, el.selectionEnd]);
+    t.eq(sel, [3, 3], "光标位置应原样回来");
+  },
+
+  "会话的提案和外部 AI 的提案排成一队，按提出的先后一件一件处理": async t => {
+    await t.state({ ai: AI_ON, mcp: { reset: true, enabled: true } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator(".as-ta").isVisible(), "输入框应就绪");
+    await t.until(() => t.mock.state.mcp.subs.size > 0, "外部提案事件流应就绪");
+
+    // 先来会话里的提案（真发一条消息让 AI 提出）
+    await page.fill(".as-ta", "把人数改成 10");
+    await page.keyboard.press("Enter");
+    await waitDock(t, page, "修改 server.properties");
+    t.eq(await page.locator(".as-dk-pos").count(), 0, "只有一件时不写序号");
+
+    // 再来两件外部 AI 的
+    await t.state({ mcp: { propose: [MCP_PROPOSE, { ...MCP_PROPOSE, title: "重启服务器", op: "instance.restart", level: "D" }] } });
+    await t.until(async () => (await page.locator(".as-dk-pos").textContent() || "") === "1 / 3", "三件时应写 1 / 3");
+    // 按提出的先后：最先提出的（会话里那件）排在最前
+    t.ok(((await page.locator(".as-dock .as-dk").first().textContent()) || "").includes("修改 server.properties"), "先提出的排在前面");
+
+    // 处理掉第一件 → 换成下一件，写成 1 / 2
+    await page.locator(".as-dock .as-dk").first().getByText("确认执行", { exact: true }).click();
+    await t.until(async () => (await page.locator(".as-dk-pos").textContent() || "") === "1 / 2", "处理完一件应换成下一件并写 1 / 2");
+    t.ok(((await page.locator(".as-dock .as-dk").first().textContent()) || "").includes("Claude Desktop 提出"), "下一件是外部 AI 的");
+
+    // 第二件是外部 AI 的写操作，直接确认；处理完还剩一件，不写序号
+    await page.locator(".as-dock .as-dk").first().getByText("确认执行", { exact: true }).click();
+    await t.until(async () => (await page.locator(".as-dk-pos").count()) === 0, "还剩一件时不写序号");
+
+    // 第三件是外部 AI 的危险操作：要先开开关
+    const dock3 = page.locator(".as-dock .as-dk").first();
+    await t.until(async () => ((await dock3.textContent()) || "").includes("重启服务器"), "最后一件是危险操作");
+    const ok3 = dock3.getByText("确认执行", { exact: true });
+    t.eq(await ok3.getAttribute("aria-disabled"), "true", "危险操作未开开关不能提交");
+    await dock3.locator(".k-sw").click();
+    await ok3.click();
+    await waitComposer(t, page);
+    t.eq(t.mock.state.mcp.executed.length, 2, "两件外部 AI 的都应执行");
+  },
+
+  "没有连接服务商时，外部 AI 的提案照样能在抽屉底部确认": async t => {
+    await t.state({ ai: { reset: true }, mcp: { reset: true, enabled: true } });
+    const page = await t.open("#/");
+    await t.until(() => t.mock.state.mcp.subs.size > 0, "外部提案事件流应就绪");
+    await t.state({ mcp: { propose: MCP_PROPOSE } });
+    await openDrawer(t);
+    // 门页照旧（还没配置服务商），但底部确认框照样在
+    await t.until(async () => ((await page.locator(".as-g1").textContent()) || "").includes("还没有配置 AI"), "应显示未配置门页");
+    const dock = await waitDock(t, page, "修改 server.properties");
+    t.ok(((await dock.textContent()) || "").includes("Claude Desktop 提出"), "应写明是哪个工具提的");
+    await dock.getByText("确认执行", { exact: true }).click();
+    await t.until(() => page.locator(".as-dock").isHidden(), "处理完确认框应收起");
+    t.eq(t.mock.state.mcp.executed.length, 1, "没连服务商也应能确认外部 AI 的提案（仅本机）");
+  },
+
+  "长命令和长清单在确认框里完整显示、键一直看得见": async t => {
+    await t.state({ ai: AI_ON });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    const command = "say  " + "内容".repeat(300) + "<b>结束</b>";
+    const changes = [{ what: "定时任务", after: `09:05 命令：${command}；每隔 45 分钟 命令：say 提示` }]
+      .concat(Array.from({ length: 40 }, (_, i) => ({ what: `安装模组 Number ${i}`, before: "未安装", after: `mods/mod-${i}.jar` })));
+    await pushSession(t, { waiting: true, items: [{ id: "i1", kind: "assistant", tools: [{
+      id: "c1", name: "instance_policies_set", status: "pending", level: "D",
+      proposal: { id: "p_long", op: "instance.policies.set", level: "D", title: "修改崩溃重启与定时任务",
+        args: { addSchedules: [{ type: "command", at: "9:05", args: command }] },
+        plan: { changes, warning: "请核对命令全文与执行时间。" }, expires: new Date(Date.now() + 300e3).toISOString() },
+    }] }] });
+    const dock = await waitDock(t, page, "修改崩溃重启与定时任务");
+    // 命令原文一个字不丢、连续空格不合并
+    const first = dock.locator(".as-dk-cl ins").first();
+    t.eq(await first.textContent(), `09:05 命令：${command}；每隔 45 分钟 命令：say 提示`, "命令与执行时间按原文完整显示");
+    t.eq(await first.innerText(), `09:05 命令：${command}；每隔 45 分钟 命令：say 提示`, "连续空格不能合并");
+    // 清单在框里自己滚，能滚到最后一行
+    const box = await dock.locator(".as-dk-clbox").evaluate(el => ({ sh: el.scrollHeight, ch: el.clientHeight }));
+    t.ok(box.sh > box.ch, "长清单应在框里自己滚：" + JSON.stringify(box));
+    await dock.locator(".as-dk-clbox").evaluate(el => { el.scrollTop = el.scrollHeight; });
+    t.ok(await dock.locator(".as-dk-cl dt").last().isVisible(), "能滚到最后一行");
+    // 键一直看得见（不用往下翻）
+    const okBox = await dock.getByText("确认执行", { exact: true }).boundingBox();
+    t.ok(okBox && okBox.y + okBox.height <= 800, `确认键在窗口里：${JSON.stringify(okBox)}`);
+  },
+
+  "确认框里的提案过期时换成下一件，对话里写明结果": async t => {
+    await t.state({ ai: AI_ON });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    const soon = new Date(Date.now() + 2500).toISOString();
+    const later = new Date(Date.now() + 300e3).toISOString();
+    await pushSession(t, { waiting: true, items: [
+      { id: "i1", kind: "assistant", t: new Date(Date.now() - 2000).toISOString(), tools: [{
+        id: "c1", name: "instance_props_set", status: "pending", level: "W",
+        proposal: { id: "p_soon", op: "instance.props.set", level: "W", title: "马上过期的提案", args: {},
+          plan: { changes: [{ what: "pvp", after: "false" }] }, expires: soon },
+      }] },
+      { id: "i2", kind: "assistant", t: new Date(Date.now() - 1000).toISOString(), tools: [{
+        id: "c2", name: "instance_props_set", status: "pending", level: "W",
+        proposal: { id: "p_later", op: "instance.props.set", level: "W", title: "后面才过期的提案", args: {},
+          plan: { changes: [{ what: "max-players", after: "10" }] }, expires: later },
+      }] },
+    ] });
+    const dock = await waitDock(t, page, "马上过期的提案");
+    // 剩一分钟以内才显示倒计时
+    await t.until(() => dock.locator(".as-exp").isVisible(), "剩一分钟以内应显示倒计时");
+    // 过期了：确认框换成下一件
+    await t.until(async () => ((await page.locator(".as-dock .as-dk").first().textContent()) || "").includes("后面才过期的提案"),
+      "过期后应换成下一件", 8000);
+    // 后端推来「已过期」的结局：对话里写明结果
+    await pushSession(t, { waiting: true, items: [
+      { id: "i1", kind: "assistant", t: new Date(Date.now() - 2000).toISOString(), tools: [{
+        id: "c1", name: "instance_props_set", status: "expired", level: "W",
+        proposal: { id: "p_soon", op: "instance.props.set", level: "W", title: "马上过期的提案", args: {},
+          plan: { changes: [{ what: "pvp", after: "false" }] }, expires: soon, outcome: "expired" },
+      }] },
+      { id: "i2", kind: "assistant", t: new Date(Date.now() - 1000).toISOString(), tools: [{
+        id: "c2", name: "instance_props_set", status: "pending", level: "W",
+        proposal: { id: "p_later", op: "instance.props.set", level: "W", title: "后面才过期的提案", args: {},
+          plan: { changes: [{ what: "max-players", after: "10" }] }, expires: later },
+      }] },
+    ] });
+    await t.until(() => page.locator(".as-oc.expired").isVisible(), "对话里应出现已过期的结局行");
+    t.ok(((await page.locator(".as-oc.expired").textContent()) || "").includes("已过期"), "结局行应写「已过期」");
+    await waitDock(t, page, "后面才过期的提案");
+  },
+
+  "局域网设备：模型和思考深度只显示不能改，服务器照常能换": async t => {
+    await t.state({ local: false, ai: { ...AI_ON, local: false } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator(".as-ta").isVisible(), "局域网开着助手开关时应可对话");
+    const chip = page.locator(".as-ch-model");
+    t.eq(await chip.getAttribute("aria-disabled"), "true", "局域网设备模型芯片应只读");
+    t.eq(await chip.getAttribute("data-tip"), "局域网设备不可更换模型，请在主机上修改", "悬停应说明原因");
+    await chip.click({ force: true });
+    await page.waitForTimeout(100);
+    t.eq(await page.locator(".as-pop").count(), 0, "局域网设备点不开选模型浮层");
+    const eff = page.locator(".as-ch-effort");
+    t.ok(await eff.isVisible(), "Claude 协议应显示思考深度芯片");
+    t.eq(await eff.getAttribute("aria-disabled"), "true", "局域网设备思考深度也应只读");
+    const srv = page.locator(".as-ch-srv");
+    t.eq(await srv.getAttribute("aria-disabled"), null, "局域网设备服务器芯片照常能点");
+    await srv.click();
+    await t.until(() => page.locator("#menus .k-menu").isVisible(), "服务器菜单应能打开");
+  },
+
+  "空会话换服务器：用新服务器重建这个空会话，不留下多余的空会话": async t => {
+    await t.state({ ai: AI_ON, asst: { reset: true } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator(".as-ta").isVisible(), "应自动建好首条空会话");
+    t.eq(t.mock.state.asst.sessions.length, 1, "初始只有一个空会话");
+    await page.click(".as-ch-srv");
+    await t.until(() => page.locator("#menus .k-menu").isVisible(), "服务器菜单应打开");
+    await page.click('#menus .k-menu .k-menu-it:has-text("机械动力整合包")');
+    await t.until(() => t.mock.state.asst.sessions.length === 1 && t.mock.state.asst.sessions[0].inst === "机械动力整合包",
+      "应只留下一个关联新服务器的会话");
+    await t.until(async () => ((await page.locator(".as-ch-srv .as-ch-n").textContent()) || "").includes("机械动力整合包"), "服务器芯片应更新");
+    await page.click('.as-hd button[aria-label="会话记录"]');
+    await t.until(async () => (await page.locator(".as-sr").count()) === 1, "会话记录里不留下多余的空会话");
+  },
+
+  "查询步骤：连续已完成的 R 级工具合成一行「已查看 N 项」，失败的单独一行写结论": async t => {
+    await t.state({ ai: AI_ON });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await pushSession(t, { items: [{ id: "i1", kind: "assistant", text: "让我先看看。", tools: [
+      { id: "c1", name: "instance_console_tail", title: "查看控制台输出", level: "R", status: "done", args: { inst: "生存服 · 朋友", lines: 200 }, sent: "控制台内容" },
+      { id: "c2", name: "instance_props_get", title: "读取 server.properties", level: "R", status: "done", args: { inst: "生存服 · 朋友" }, sent: "配置内容" },
+      { id: "c3", name: "instance_mods_list", title: "查看模组清单", level: "R", status: "done", args: { inst: "生存服 · 朋友", q: "xaero" }, sent: "模组内容" },
+      { id: "c4", name: "file_read", title: "读取本机文件", level: "R", status: "error", error: "没有权限读取这个文件", args: { path: "D:\\x\\a.log" } },
+      { id: "c5", name: "instance_console_tail", title: "查看控制台输出", level: "R", status: "done", args: { inst: "生存服 · 朋友" }, sent: "又一段控制台内容" },
+    ] }] });
+    const groups = page.locator(".as-rg");
+    await t.until(async () => (await groups.count()) === 2, "应分成两组（失败的打断连续）");
+    const g1 = groups.first();
+    t.ok(((await g1.locator(".as-rgh").textContent()) || "").includes("已查看 3 项"), "前三个合成「已查看 3 项」");
+    await g1.locator(".as-rgh").click();
+    t.eq(await g1.locator(".as-rgi").count(), 3, "展开后应逐条列出");
+    const firstRow = await g1.locator(".as-rgi").first().textContent();
+    t.ok(firstRow.includes("查看控制台输出") && firstRow.includes("生存服 · 朋友"), "每条是「标题 + 对象」：" + firstRow);
+    await g1.locator(".as-rgi").first().click();
+    await t.until(() => page.locator("#dialogs .as-pre").isVisible(), "点开应显示发给 AI 的内容");
+    t.ok(((await page.locator("#dialogs .as-pre").textContent()) || "").includes("控制台内容"), "应显示这一条工具返回的内容");
+    await page.click('#dialogs button:has-text("关闭")');
+    const failRow = page.locator(".as-tr.error");
+    t.eq(await failRow.count(), 1, "失败的应单独一行");
+    t.ok(((await failRow.textContent()) || "").includes("没有权限读取这个文件"), "失败行应写结论");
+    t.ok(((await groups.last().locator(".as-rgh").textContent()) || "").includes("已查看 1 项"), "失败后面的自己成一组");
+  },
+
+  "用量圆环：有上限画比例弧、到上限变警告色、没有上限只画底圈、没有会话不显示": async t => {
+    // 1. 有上限、没到上限：弧长是已用的比例，悬停写今日已用和上限
+    await t.state({ ai: { ...AI_ON, quota: { assistant: 1000 }, today: { assistant: { requests: 1, tokens: 250 } } }, asst: { reset: true } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    const arc = page.locator(".as-ring-arc");
+    await t.until(async () => (await arc.count()) === 1, "有上限时应画弧");
+    const dash = await arc.getAttribute("stroke-dasharray");
+    const frac = parseFloat(dash.split(" ")[0]) / (2 * Math.PI * 6);
+    t.ok(Math.abs(frac - 0.25) < 0.02, `弧长应是已用比例 1/4：${dash}`);
+    const tip = await page.locator(".as-rib").getAttribute("data-tip");
+    t.ok(tip.includes("今日已用 250 / 1,000 token"), "悬停应写今日已用和上限：" + tip);
+    t.ok(!tip.includes("上下文"), "不写上下文长度（程序没有这个数）");
+
+    // 2. 到上限：变警告色
+    await t.state({ ai: { quota: { assistant: 1000 }, today: { assistant: { requests: 1, tokens: 1000 } } } });
+    await closeDrawer(t, page);
+    await openDrawer(t);
+    await t.until(async () => (await page.locator(".as-ring.is-full").count()) === 1, "到上限应变警告色");
+
+    // 3. 没有上限：只画底圈
+    await t.state({ ai: { quota: {}, today: { assistant: { requests: 1, tokens: 250 } } } });
+    await closeDrawer(t, page);
+    await openDrawer(t);
+    await t.until(async () => (await page.locator(".as-ring").count()) === 1, "底圈还在");
+    t.eq(await page.locator(".as-ring-arc").count(), 0, "没有上限时不画弧");
+    const tip3 = await page.locator(".as-rib").getAttribute("data-tip");
+    t.ok(tip3.includes("今日已用 250 token") && !tip3.includes("/"), "没有上限时悬停只写已用：" + tip3);
+
+    // 4. 没有会话（门页）：不显示圆环
+    await t.state({ ai: { reset: true } });
+    await closeDrawer(t, page);
+    await openDrawer(t);
+    await t.until(() => page.locator(".as-gt").isVisible(), "应显示门页");
+    t.eq(await page.locator(".as-rib").count(), 0, "没有会话时不显示圆环");
+  },
+
+  "在助手里连接第一家服务商后直接能发送，不跳设置页": async t => {
+    await t.state({ ai: { reset: true }, asst: { reset: true } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator('.as-gt button:has-text("连接服务商")').isVisible(), "门页应有「连接服务商」");
+    await page.click('.as-gt button:has-text("连接服务商")');
+    await t.until(() => page.locator(".aic-dlg .aic-r").first().isVisible(), "应直接打开连接弹窗");
+    t.ok(await page.evaluate(() => location.hash !== "#/settings/ai"), "不应跳到设置页");
+    await page.click('.aic-dlg .aic-r:has-text("DeepSeek")');
+    await page.fill('.aic-dlg input[aria-label="API Key"]', "sk-test-deepseek");
+    await page.click('.aic-dlg button:has-text("连接")');
+    await t.until(() => page.locator(".aic-dlg .aic-r-mono").first().isVisible(), "应到选模型一步", 8000);
+    await page.locator(".aic-dlg .aic-r-mono").first().click();
+    await t.until(() => page.locator(".aic-dlg").isHidden(), "连好后弹窗应关闭", 8000);
+    await t.until(() => page.locator(".as-ta").isVisible(), "连好以后马上能用");
+    await page.fill(".as-ta", "你好");
+    await page.keyboard.press("Enter");
+    await t.until(() => page.locator(".as-md").isVisible(), "应能正常对话", 8000);
+    const st = await page.evaluate(() => fetch("/api/ai/settings").then(r => r.json()));
+    t.eq(st.data.profiles.length, 1, "应保存这一家服务商");
+    t.ok(st.data.active, "应设为使用中");
+  },
+
+  "选模型：空会话直接切换、会话有内容同家换模型直接切换": async t => {
+    await t.state({ ai: TWO_PROVIDERS, asst: { reset: true } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator(".as-ta").isVisible(), "输入框应就绪");
+    // 1. 空会话：直接切换，不问、不新建会话
+    const curId1 = t.mock.state.asst.sessions[0].id;
+    await page.click(".as-ch-model");
+    await t.until(() => page.locator(".as-pop").isVisible(), "应打开选模型浮层");
+    await t.until(async () => (await page.locator(".as-pop-gp").count()) >= 2, "应按服务商分组");
+    await page.locator(".as-pop-it", { hasText: "qwen-plus" }).first().click();
+    await t.until(() => t.mock.state.ai.active === "p2", "空会话应直接切换使用中的服务商");
+    t.eq(t.mock.state.asst.sessions[0].id, curId1, "空会话直接切换不新建会话");
+    t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "空会话不弹确认框");
+    await t.until(async () => ((await page.locator(".as-ch-model .as-ch-n").textContent()) || "") === "qwen-plus", "模型芯片应更新");
+
+    // 2. 会话有内容、同家换模型（非 Claude 协议、能力和图片不冲突）：直接切换
+    await page.fill(".as-ta", "你好");
+    await page.keyboard.press("Enter");
+    await t.until(() => page.locator(".as-md").isVisible(), "先让会话有内容", 8000);
+    await t.until(() => page.locator(".as-snd:not(.is-stop)").isVisible(), "回复完", 8000);
+    await page.click(".as-ch-model");
+    await t.until(() => page.locator(".as-pop").isVisible(), "应打开选模型浮层");
+    await page.locator(".as-pop-it", { hasText: "qwen-flash" }).first().click();
+    await t.until(() => t.mock.state.ai.profiles.find(p => p.id === "p2").model === "qwen-flash", "同家换模型应直接生效");
+    t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "同家换模型不弹确认框");
+    t.eq(t.mock.state.asst.sessions.length, 1, "同家换模型不新建会话");
+  },
+
+  "选模型：会话有内容换到另一家，先确认「切换服务商并新建会话」，确认后切换并新建": async t => {
+    await t.state({ ai: TWO_PROVIDERS, asst: { reset: true } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator(".as-ta").isVisible(), "输入框应就绪");
+    await page.click('.as-hd button[aria-label="新会话"]');
+    await page.click('#menus .k-menu .k-menu-it:has-text("生存服 · 朋友")');
+    await t.until(async () => ((await page.locator(".as-ch-srv .as-ch-n").textContent()) || "").includes("生存服 · 朋友"), "应切到关联服务器的会话");
+    await page.fill(".as-ta", "你好");
+    await page.keyboard.press("Enter");
+    await t.until(() => page.locator(".as-snd:not(.is-stop)").isVisible(), "回复完", 8000);
+    const oldCount = t.mock.state.asst.sessions.length;
+    const oldCurId = t.mock.state.asst.sessions.find(s => s.inst === "生存服 · 朋友").id;
+
+    await page.click(".as-ch-model");
+    await t.until(() => page.locator(".as-pop").isVisible(), "应打开选模型浮层");
+    await page.locator(".as-pop-it", { hasText: "qwen-plus" }).first().click();
+    await t.until(() => page.locator('#dialogs .k-dlg:has-text("切换服务商并新建会话")').isVisible(), "换家应先弹确认框");
+    const dlgText = await page.locator("#dialogs .k-dlg").textContent();
+    t.ok(dlgText.includes("将切换至所选服务商并新建会话，当前会话保留在会话记录中。"), "确认框正文照定稿");
+    await page.click('#dialogs .k-dlg button:has-text("取消")');
+    await t.until(() => page.locator("#dialogs .k-dlg").isHidden(), "取消后确认框关闭");
+    t.eq(t.mock.state.ai.active, "main", "取消后不切换");
+
+    await page.click(".as-ch-model");
+    await t.until(() => page.locator(".as-pop").isVisible(), "应打开选模型浮层");
+    await page.locator(".as-pop-it", { hasText: "qwen-plus" }).first().click();
+    await t.until(() => page.locator('#dialogs .k-dlg:has-text("切换服务商并新建会话")').isVisible(), "应再次弹确认框");
+    await page.click('#dialogs .k-dlg button:has-text("切换并新建")');
+    await t.until(() => t.mock.state.ai.active === "p2", "确认后应切换使用中的服务商");
+    await t.until(() => t.mock.state.asst.sessions.length === oldCount + 1, "确认后应新建会话，旧会话保留");
+    const fresh = t.mock.state.asst.sessions.find(s => s.id !== oldCurId && s.inst === "生存服 · 朋友");
+    t.ok(fresh, "新会话应沿用同一台服务器");
+    t.ok(t.mock.state.asst.sessions.some(s => s.id === oldCurId), "旧会话保留在会话记录中");
+  },
+
+  "选模型：正在回复时模型芯片灰着，点了说「AI 正在回复，请先停止或等待完成」": async t => {
+    await t.state({ ai: AI_ON, asst: { reset: true, slow: 300 } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator(".as-ta").isVisible(), "输入框应就绪");
+    await page.fill(".as-ta", "服务器有点卡");
+    await page.keyboard.press("Enter");
+    const chip = page.locator(".as-ch-model");
+    await t.until(async () => (await chip.getAttribute("aria-disabled")) === "true", "回复中模型芯片应灰着");
+    t.eq(await chip.getAttribute("data-hold"), "AI 正在回复，请先停止或等待完成", "点的时候应说原因");
+    await chip.click({ force: true });
+    await page.waitForTimeout(100);
+    t.eq(await page.locator(".as-pop").count(), 0, "回复中点不开选模型浮层");
+    await t.state({ asst: { slow: 0 } });
   },
 };

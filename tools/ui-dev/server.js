@@ -8450,7 +8450,8 @@ async function stage6Handler(state, req, res, p, m, seg, u) {
   const isJsonMsg = isMsg && !isMultiMsg;
   const isFileRead = sub === "fileread" && m === "POST";
   const isSent = sub === "sent" && m === "GET";
-  if (!isRename && !isView && !isEvents && !isMultiMsg && !isJsonMsg && !isFileRead && !isSent) return false;
+  const isGuide = sub === "guide" && m === "POST";
+  if (!isRename && !isView && !isEvents && !isMultiMsg && !isJsonMsg && !isFileRead && !isSent && !isGuide) return false;
 
   if (!st.local && !S.lan) return err(res, 403, "主机关闭了「局域网可用 AI 助手」，局域网登录的设备不能用助手"), true;
   const vis = S.sessions.filter(s => st.local || s.origin === "lan");
@@ -8517,6 +8518,31 @@ async function stage6Handler(state, req, res, p, m, seg, u) {
           : "客户端日志显示连接的是 **25575** 端口，而服务器监听在 **25565**。在客户端「多人游戏」中把端口号改为 **25565** 即可。",
       }], true);
     }
+    return ok(res, { ...asstView(state, s), vision }), true;
+  }
+
+  if (isGuide) {
+    // 引导卡的结果（同后端 POST /api/assistant/sessions/{id}/guide）：只认卡片编号和 done / skip，
+    // 不走提案确认接口；处理完卡片收起成结局行，不再接着回复（用例自己推后续内容）
+    const b = await readBody(req);
+    const decision = String((b && b.decision) || "");
+    if (!["done", "skip"].includes(decision)) return err(res, 400, "未知的决定：" + decision), true;
+    let targetItem = null, targetTool = null;
+    for (const it of s.items) {
+      for (const t of (it.tools || [])) {
+        if (t.proposal && t.proposal.kind === "guide" && t.proposal.id === b.id && t.status === "pending") {
+          targetItem = it; targetTool = t; break;
+        }
+      }
+      if (targetTool) break;
+    }
+    if (!targetTool) return err(res, 404, "这张引导卡片不存在或已处理"), true;
+    targetTool.status = decision === "done" ? "done" : "skipped";
+    targetTool.proposal.outcome = decision;
+    s.waiting = s.items.some(it => (it.tools || []).some(t => t.status === "pending"));
+    s.updated = new Date().toISOString();
+    asstEmit(s, { type: "item", item: asstSlim(targetItem) });
+    asstState(state, s);
     return ok(res, { ...asstView(state, s), vision }), true;
   }
 
