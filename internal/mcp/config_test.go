@@ -125,12 +125,12 @@ func TestConfigBrokenTokenReason(t *testing.T) {
 
 // 桥的两句提示按平台：Windows 上一字不变；Linux 上不提 MineDeck.exe 和 Windows 用户。
 func TestBridgeMessagesByOS(t *testing.T) {
-	if bridgeNotRunningMsg("windows") != "没有找到运行着的 MineDeck：先打开 MineDeck（就是这个 MineDeck.exe），在「设置 → AI（可选）→ MCP 接口」里打开 MCP 接口，再让 AI 重试。" ||
-		bridgeNoSecretMsg("windows") != "读不出 MineDeck 的 MCP 令牌：MineDeck 和这个 AI 工具要是同一个 Windows 用户在用；也可以在 MineDeck 的「设置 → AI（可选）→ MCP 接口」里重置令牌。" {
+	if bridgeNotRunningMsg("windows") != "没有找到运行着的 MineDeck：先打开 MineDeck（就是这个 MineDeck.exe），在「设置 → AI（可选）→ 外部 AI 工具」里打开「允许外部 AI 工具连接」，再让 AI 重试。" ||
+		bridgeNoSecretMsg("windows") != "读不出 MineDeck 的 MCP 令牌：MineDeck 和这个 AI 工具要是同一个 Windows 用户在用；也可以在 MineDeck 的「设置 → AI（可选）→ 外部 AI 工具」里重置令牌。" {
 		t.Error("Windows 的说法变了")
 	}
 	for _, m := range []string{bridgeNotRunningMsg("linux"), bridgeNoSecretMsg("linux")} {
-		if strings.Contains(m, "MineDeck.exe") || strings.Contains(m, "Windows") || !strings.Contains(m, "MCP 接口") {
+		if strings.Contains(m, "MineDeck.exe") || strings.Contains(m, "Windows") || !strings.Contains(m, "外部 AI 工具") {
 			t.Errorf("Linux：%q", m)
 		}
 	}

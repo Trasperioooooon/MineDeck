@@ -374,7 +374,7 @@ func (s *Service) urlLocked() string {
 
 // ---------- 给界面看的状态 ----------
 
-// View 「设置 → AI → MCP 接口」显示的内容（GET /api/mcp）。不含令牌。
+// View 「设置 → AI → 外部 AI 工具」显示的内容（GET /api/mcp）。不含令牌。
 type View struct {
 	Enabled     bool     `json:"enabled"`
 	Local       bool     `json:"local"` // 请求来自本机（局域网的设备只能看）
