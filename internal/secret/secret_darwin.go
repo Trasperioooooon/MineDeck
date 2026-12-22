@@ -9,11 +9,10 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
+	"log"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -53,8 +52,6 @@ const (
 const (
 	hintKeychainDenied           = "已取消钥匙串授权，当前无法读写已保存的密钥；请在系统弹窗中允许访问后再试"
 	hintKeychainLocked           = "系统钥匙串已锁定或当前会话无法弹窗授权，请在本机桌面解锁登录钥匙串后再试，无需重填密钥"
-	hintKeychainExistingRefused  = "检测到已有加密密钥但钥匙串缺少主密钥；为防旧密钥作废已停止新建，请先恢复钥匙串或移走旧密钥文件"
-	hintKeychainCheckDirFailed   = "无法读取数据目录核对已有密钥，为防误换主密钥已停止保存；请检查数据目录读写权限后再试"
 	hintKeychainUnexpectedFailed = "访问系统钥匙串失败，已保存的密钥未受影响；请检查系统钥匙串状态后再试"
 )
 
@@ -74,7 +71,7 @@ var (
 	reReturnedOSStatus = regexp.MustCompile(`returned\s+(-?[0-9]+)`)
 )
 
-// keychainUnavailableError 表示系统钥匙串暂时无法访问（用户点拒绝、钥匙串锁死、无交互会话或目录防损核对受阻）。
+// keychainUnavailableError 表示系统钥匙串暂时无法访问（用户点拒绝、钥匙串锁死、无交互会话）。
 // 实现 Is(ErrKeyUnusable) 以复用不缓存负面结果、不删旧凭据的恢复链路，但不拼接 ErrKeyUnusable 的 Linux 文件文案。
 type keychainUnavailableError struct {
 	msg  string
@@ -91,22 +88,6 @@ type missingMasterKeyError struct{}
 func (missingMasterKeyError) Error() string { return "系统钥匙串中找不到 MineDeck 主密钥" }
 func (missingMasterKeyError) Is(target error) bool {
 	return target == ErrKeyUnusable || target == fs.ErrNotExist
-}
-
-// existingCiphertextError 用于写路径：磁盘已有 keychain: 密文但钥匙串缺少主密钥时拒绝自动新建主密钥。
-type existingCiphertextError struct {
-	msg  string
-	hint string
-}
-
-func (e *existingCiphertextError) Error() string { return e.msg }
-func (e *existingCiphertextError) Hint() string  { return e.hint }
-
-func errExistingMacCiphertext() error {
-	return &existingCiphertextError{
-		msg:  "无法保存新密钥：数据目录（secrets.json 或 tunnels.json）中已存在加密过的旧密钥，但系统钥匙串中找不到 MineDeck 主密钥（可能主密钥被误删，或数据目录是从另一台 Mac 复制过来的）。为防止覆盖后导致原有密钥永久无法恢复，程序未自动新建主密钥。若原钥匙串可从备份或迁移助理恢复，请先恢复钥匙串；若确认放弃旧密钥并在本机重新配置，请先备份或移走数据目录下的 secrets.json（及清理 tunnels.json 中的旧凭据）后再重新保存。",
-		hint: hintKeychainExistingRefused,
-	}
 }
 
 type keychainBackend interface {
@@ -186,6 +167,10 @@ func readKeyForUnseal(dir string) ([]byte, error) {
 	return nil, mapBackendError(err, false)
 }
 
+// ensureAndReadKey 读主密钥；只有钥匙串明确回「没有这一项」（-25300）才新建一把。
+// 没有主密钥时，数据目录里可能还留着以前加密的内容：文件夹是从另一台 Mac 拷来的，或者钥匙串里那把被删了。
+// 那些在这台 Mac 上解不开，界面提示的是重新填写，所以照样新建，和 Windows、Linux 一致；没重填的旧密文不去动它。
+// 锁着、点了拒绝、超时、读出来的格式不对都不新建：主密钥可能还在，这时换一把，本来还能用的密钥就都解不开了。
 func ensureAndReadKey(dir string) ([]byte, error) {
 	b, svc, acct := currentBackend()
 	key, err := b.get(dir, svc, acct)
@@ -208,10 +193,6 @@ func ensureAndReadKey(dir string) ([]byte, error) {
 		return nil, mapBackendError(err, true)
 	}
 
-	if err := checkNoExistingMacCiphertext(dir); err != nil {
-		return nil, err
-	}
-
 	cand := make([]byte, keySize)
 	defer clear(cand)
 	if _, err := rand.Read(cand); err != nil {
@@ -229,12 +210,15 @@ func ensureAndReadKey(dir string) ([]byte, error) {
 	if err != nil {
 		return nil, mapBackendError(err, true)
 	}
-	if addErr == nil && !bytes.Equal(got, cand) {
-		clear(got)
-		return nil, &keychainUnavailableError{
-			msg:  "无法保存密钥：写入后从系统钥匙串读回的主密钥和写入的不一致，请检查系统钥匙串状态后再试。",
-			hint: hintKeychainUnexpectedFailed,
+	if addErr == nil {
+		if !bytes.Equal(got, cand) {
+			clear(got)
+			return nil, &keychainUnavailableError{
+				msg:  "无法保存密钥：写入后从系统钥匙串读回的主密钥和写入的不一致，请检查系统钥匙串状态后再试。",
+				hint: hintKeychainUnexpectedFailed,
+			}
 		}
+		log.Print("已在系统钥匙串中创建 MineDeck 主密钥。如果以前保存过密钥，而原来的主密钥已丢失或留在另一台 Mac 上，旧密钥已无法解开，请重新填写。")
 	}
 	return got, nil
 }
@@ -283,119 +267,6 @@ func mapBackendError(err error, writeOp bool) error {
 			hint: hintKeychainUnexpectedFailed,
 		}
 	}
-}
-
-// checkNoExistingMacCiphertext 在新建主密钥前核查当前数据目录下是否已有 keychain: 密文。
-// 任何目录缺失、非文件夹、读文件权限错误或坏 JSON 含 keychain: 字节均故障闭合拒绝建钥。
-func checkNoExistingMacCiphertext(dir string) error {
-	dir = strings.TrimSpace(dir)
-	if dir == "" {
-		return &keychainUnavailableError{
-			msg:  "无法保存密钥：未设置数据目录，无法核对磁盘是否已有加密密钥，已停止自动新建钥匙串主密钥。",
-			hint: hintKeychainCheckDirFailed,
-		}
-	}
-	st, err := os.Stat(dir)
-	if err != nil {
-		return &keychainUnavailableError{
-			msg:  fmt.Sprintf("无法保存密钥：访问数据目录失败（%v），无法核对是否已有加密密钥，已停止自动新建钥匙串主密钥。", err),
-			hint: hintKeychainCheckDirFailed,
-		}
-	}
-	if !st.IsDir() {
-		return &keychainUnavailableError{
-			msg:  "无法保存密钥：数据目录位置不是文件夹，已停止自动新建钥匙串主密钥。",
-			hint: hintKeychainCheckDirFailed,
-		}
-	}
-
-	if err := checkSecretsFileNoMacCiphertext(filepath.Join(dir, "secrets.json")); err != nil {
-		return err
-	}
-	if err := checkTunnelsFileNoMacCiphertext(filepath.Join(dir, "tunnels.json")); err != nil {
-		return err
-	}
-	return nil
-}
-
-func checkSecretsFileNoMacCiphertext(path string) error {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return &keychainUnavailableError{
-			msg:  fmt.Sprintf("无法保存密钥：读取数据目录下的 secrets.json 失败（%v），无法确认其中是否已有加密密钥，已停止自动新建钥匙串主密钥。", err),
-			hint: hintKeychainCheckDirFailed,
-		}
-	}
-	defer clear(raw)
-
-	trimmed := bytes.TrimSpace(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")))
-	if len(trimmed) == 0 {
-		return nil
-	}
-	var m map[string]string
-	if err := json.Unmarshal(trimmed, &m); err != nil {
-		if bytes.Contains(trimmed, []byte(keychainPrefix)) {
-			return errExistingMacCiphertext()
-		}
-		return nil
-	}
-	for _, v := range m {
-		if strings.HasPrefix(v, keychainPrefix) {
-			return errExistingMacCiphertext()
-		}
-	}
-	return nil
-}
-
-func checkTunnelsFileNoMacCiphertext(path string) error {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return &keychainUnavailableError{
-			msg:  fmt.Sprintf("无法保存密钥：读取数据目录下的 tunnels.json 失败（%v），无法确认其中是否已有加密凭据，已停止自动新建钥匙串主密钥。", err),
-			hint: hintKeychainCheckDirFailed,
-		}
-	}
-	defer clear(raw)
-
-	trimmed := bytes.TrimSpace(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")))
-	if len(trimmed) == 0 {
-		return nil
-	}
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(trimmed, &top); err != nil {
-		if bytes.Contains(trimmed, []byte(keychainPrefix)) {
-			return errExistingMacCiphertext()
-		}
-		return nil
-	}
-	rawTunnels, hasTunnels := top["tunnels"]
-	if !hasTunnels {
-		if bytes.Contains(trimmed, []byte(keychainPrefix)) {
-			return errExistingMacCiphertext()
-		}
-		return nil
-	}
-	var tunnels []struct {
-		Credential string `json:"credential"`
-	}
-	if err := json.Unmarshal(rawTunnels, &tunnels); err != nil {
-		if bytes.Contains(trimmed, []byte(keychainPrefix)) {
-			return errExistingMacCiphertext()
-		}
-		return nil
-	}
-	for _, t := range tunnels {
-		if strings.HasPrefix(t.Credential, keychainPrefix) {
-			return errExistingMacCiphertext()
-		}
-	}
-	return nil
 }
 
 // securityCLIBackend 通过 /usr/bin/security -i 标准输入管道读写钥匙串，进程 argv 零密钥参数。

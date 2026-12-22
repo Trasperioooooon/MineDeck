@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -462,10 +463,12 @@ func TestDarwinFourErrorScenariosAndUIHints(t *testing.T) {
 	}
 
 	// 场景 ③ / ④-a：主密钥被删或拷到尚无主密钥的新 Mac（钥匙串返回 -25300，而磁盘已有 keychain: 密文）。
+	// 读的时候只报解不开，不新建主密钥，也不动旧密文；重新填写见 TestDarwinRefillWithoutMasterKey。
 	if err := fake.delete(dir, prodServiceName, prodAccountName); err != nil {
 		t.Fatal(err)
 	}
 	SetKeyDir(dir)
+	beforeAdds := fake.addCalls.Load()
 	_, rerr := st.Get("cf.key")
 	if !errors.Is(rerr, ErrUnreadable) || errors.Is(rerr, ErrKeyUnusable) {
 		t.Fatalf("主密钥缺失读路径应仅返回 ErrUnreadable: %v", rerr)
@@ -473,18 +476,9 @@ func TestDarwinFourErrorScenariosAndUIHints(t *testing.T) {
 	if herr := hintcheck.CheckUIHint(errhint.FromError(rerr)); herr != nil {
 		t.Fatalf("主密钥缺失读 Hint 不合规: %v", herr)
 	}
-	beforeAdds := fake.addCalls.Load()
-	werr := st.Set("mcp.token", "new-token-must-be-blocked")
-	if werr == nil || fake.addCalls.Load() != beforeAdds {
-		t.Fatalf("磁盘已有密文且缺少主密钥时，写操作必须拒绝自动新建主密钥: err=%v", werr)
-	}
-	whint := errhint.FromError(werr)
-	if herr := hintcheck.CheckUIHint(whint); herr != nil || !strings.Contains(whint, "停止新建") {
-		t.Fatalf("防换钥写拦截 Hint 不合规: hint=%q err=%v", whint, herr)
-	}
 	afterDisk, _ := os.ReadFile(filepath.Join(dir, "secrets.json"))
-	if !bytes.Equal(origDisk, afterDisk) {
-		t.Fatal("防换钥拦截后 secrets.json 必须保持原样")
+	if !bytes.Equal(origDisk, afterDisk) || fake.addCalls.Load() != beforeAdds {
+		t.Fatal("读路径不该新建主密钥，也不该改动 secrets.json")
 	}
 
 	// 场景 ④-b：拷到已有另一把主密钥的新 Mac（AES-256-GCM 认证标签校验失败）。
@@ -519,107 +513,102 @@ func TestDarwinFourErrorScenariosAndUIHints(t *testing.T) {
 	}
 }
 
-func TestDarwinColdStartAntiKeyReplacement(t *testing.T) {
-	t.Run("existing-secrets-json", func(t *testing.T) {
-		fake := newUserScopedFakeBackend()
-		withStubBackend(t, fake, prodServiceName, prodAccountName)
-		dir := bindTempDir(t)
-		p := filepath.Join(dir, "secrets.json")
-		orig := []byte(`{"ai.key":"keychain:ExistingEncryptedPayload"}`)
-		if err := os.WriteFile(p, orig, 0o600); err != nil {
+// rawSecrets 直接读 secrets.json 里的密文，不解密。
+func rawSecrets(t *testing.T, path string) map[string]string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]string{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// 主密钥不在了（数据文件夹拷到了新 Mac，或者钥匙串里那把被删了）：旧的解不开，界面提示重新填写，重填就要存得进去。
+// 没重填的密文原样留着：文件夹拿回原来那台 Mac，或者恢复了钥匙串，还能用。
+func TestDarwinRefillWithoutMasterKey(t *testing.T) {
+	fake := newUserScopedFakeBackend()
+	withStubBackend(t, fake, prodServiceName, prodAccountName)
+	dir := bindTempDir(t)
+	path := filepath.Join(dir, "secrets.json")
+	st := NewStore(path)
+	names := []string{"ai.key", "mcp.token"}
+	for _, n := range names {
+		if err := st.Set(n, "old "+n); err != nil {
 			t.Fatal(err)
 		}
-		err := NewStore(p).Set("cf.key", "cold-start-write")
-		if err == nil || fake.addCalls.Load() != 0 {
-			t.Fatalf("冷启动遇到已有 secrets.json 密文必须拒绝建钥: err=%v adds=%d", err, fake.addCalls.Load())
-		}
-		if herr := hintcheck.CheckUIHint(errhint.FromError(err)); herr != nil {
-			t.Fatal(herr)
-		}
-		got, _ := os.ReadFile(p)
-		if !bytes.Equal(orig, got) {
-			t.Fatal("secrets.json 原密文不应被改动")
-		}
-	})
+	}
+	old := rawSecrets(t, path)
 
-	t.Run("existing-tunnels-json-with-bom", func(t *testing.T) {
-		fake := newUserScopedFakeBackend()
-		withStubBackend(t, fake, prodServiceName, prodAccountName)
-		dir := bindTempDir(t)
-		p := filepath.Join(dir, "tunnels.json")
-		orig := append([]byte("\xef\xbb\xbf"), []byte(`{"seq":1,"tunnels":[{"id":"tun1","credential":"keychain:ExistingTunnelCred"}]}`)...)
-		if err := os.WriteFile(p, orig, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		_, err := Seal("cold-start-tunnel-write")
-		if err == nil || fake.addCalls.Load() != 0 {
-			t.Fatalf("冷启动遇到已有 tunnels.json 密文必须拒绝建钥: err=%v adds=%d", err, fake.addCalls.Load())
-		}
-		if herr := hintcheck.CheckUIHint(errhint.FromError(err)); herr != nil {
-			t.Fatal(herr)
-		}
-		got, _ := os.ReadFile(p)
-		if !bytes.Equal(orig, got) {
-			t.Fatal("tunnels.json 原密文不应被改动")
-		}
-	})
+	if err := fake.delete(dir, prodServiceName, prodAccountName); err != nil {
+		t.Fatal(err)
+	}
+	SetKeyDir(dir) // 清空可读缓存，和在新 Mac 上刚启动时一样
+	fake.addCalls.Store(0)
 
-	t.Run("corrupt-json-containing-keychain-prefix", func(t *testing.T) {
-		fake := newUserScopedFakeBackend()
-		withStubBackend(t, fake, prodServiceName, prodAccountName)
-		dir := bindTempDir(t)
-		p := filepath.Join(dir, "secrets.json")
-		orig := []byte(`{"ai.key": "keychain:HalfDamagedFile`)
-		if err := os.WriteFile(p, orig, 0o600); err != nil {
-			t.Fatal(err)
+	if err := st.Set("ai.key", "new ai.key"); err != nil {
+		t.Fatalf("没有主密钥时应能重新填写: %v", err)
+	}
+	if now := rawSecrets(t, path); now["mcp.token"] != old["mcp.token"] {
+		t.Fatal("没重填的那一项应原样留着")
+	}
+	if set, unreadable := st.State("mcp.token"); set || !unreadable {
+		t.Fatalf("没重填的那一项应仍标为解不开: set=%v unreadable=%v", set, unreadable)
+	}
+	if err := st.Set("mcp.token", "new mcp.token"); err != nil {
+		t.Fatalf("第二项也应能重新填写: %v", err)
+	}
+	for _, n := range names {
+		if got, err := st.Get(n); err != nil || got != "new "+n {
+			t.Fatalf("重填的 %s 读回来不对: got=%q err=%v", n, got, err)
 		}
-		err := NewStore(p).Set("cf.key", "cold-start-corrupt")
-		if err == nil || fake.addCalls.Load() != 0 {
-			t.Fatalf("坏 JSON 但含 keychain: 前缀时必须故障闭合拒绝建钥: err=%v adds=%d", err, fake.addCalls.Load())
-		}
-		got, _ := os.ReadFile(p)
-		if !bytes.Equal(orig, got) {
-			t.Fatal("原文件不应被改动")
-		}
-	})
+	}
+	if n := fake.addCalls.Load(); n != 1 {
+		t.Fatalf("只应新建一次主密钥，实际 %d 次", n)
+	}
+}
 
-	t.Run("unreadable-file-permission-fail-closed", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("root 用户不受 0000 权限限制")
-		}
-		fake := newUserScopedFakeBackend()
-		withStubBackend(t, fake, prodServiceName, prodAccountName)
-		dir := bindTempDir(t)
-		p := filepath.Join(dir, "secrets.json")
-		if err := os.WriteFile(p, []byte(`{}`), 0o000); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(p, 0o600) })
-
-		_, err := Seal("cold-start-unreadable")
-		if !errors.Is(err, ErrKeyUnusable) || fake.addCalls.Load() != 0 {
-			t.Fatalf("无法读取 secrets.json 时必须故障闭合拒绝建钥: err=%v adds=%d", err, fake.addCalls.Load())
-		}
-		if herr := hintcheck.CheckUIHint(errhint.FromError(err)); herr != nil {
-			t.Fatal(herr)
-		}
-	})
-
-	t.Run("empty-keydir-fail-closed", func(t *testing.T) {
-		fake := newUserScopedFakeBackend()
-		withStubBackend(t, fake, prodServiceName, prodAccountName)
-		old := KeyDir()
-		SetKeyDir("")
-		t.Cleanup(func() { SetKeyDir(old) })
-
-		_, err := Seal("no-dir-configured")
-		if !errors.Is(err, ErrKeyUnusable) || fake.addCalls.Load() != 0 {
-			t.Fatalf("未绑定数据目录时必须拒绝盲目新建主密钥: err=%v adds=%d", err, fake.addCalls.Load())
-		}
-		if herr := hintcheck.CheckUIHint(errhint.FromError(err)); herr != nil {
-			t.Fatal(herr)
-		}
-	})
+// 只有钥匙串明确说没有这一项才新建主密钥。锁着、点了拒绝、读出来的格式不对，主密钥都可能还在：这时换一把，
+// 本来还能用的密钥就都解不开了。说没有、新建时却被拦下的，也按暂时用不了报。哪一种都不能动磁盘上的文件。
+func TestDarwinNoNewMasterKeyUnlessMissing(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		getErr, addErr error
+		wantAdds       int32
+	}{
+		{"locked", errKeychainLockedOrNoUI, nil, 0},
+		{"denied", errKeychainUserCanceled, nil, 0},
+		{"malformed", errors.New("钥匙串主密钥十六进制格式异常"), nil, 0},
+		{"missing-then-add-locked", nil, errKeychainLockedOrNoUI, 1},
+		{"missing-then-add-denied", nil, errKeychainUserCanceled, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newUserScopedFakeBackend()
+			fake.getErr, fake.addErr = tc.getErr, tc.addErr
+			withStubBackend(t, fake, prodServiceName, prodAccountName)
+			path := filepath.Join(bindTempDir(t), "secrets.json")
+			orig := []byte(`{"ai.key":"keychain:ExistingEncryptedPayload"}`)
+			if err := os.WriteFile(path, orig, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := NewStore(path).Set("cf.key", "must-not-be-saved")
+			if !errors.Is(err, ErrKeyUnusable) {
+				t.Fatalf("应按钥匙串暂时不可用报错，实际: %v", err)
+			}
+			if herr := hintcheck.CheckUIHint(errhint.FromError(err)); herr != nil {
+				t.Fatal(herr)
+			}
+			if n := fake.addCalls.Load(); n != tc.wantAdds || len(fake.items) != 0 {
+				t.Fatalf("不该新建主密钥: 试了 %d 次（应为 %d 次），钥匙串里有 %d 把", n, tc.wantAdds, len(fake.items))
+			}
+			if got, _ := os.ReadFile(path); !bytes.Equal(got, orig) {
+				t.Fatal("secrets.json 不该被改动")
+			}
+		})
+	}
 }
 
 // raceDupBackend 模拟另一进程在 add 时抢先落盘返回 -25299 errSecDuplicateItem。
@@ -835,19 +824,27 @@ func TestDarwinRealKeychainRoundTripAndDualByteDistributions(t *testing.T) {
 		t.Fatal("全新的随机测试条目在创建前不应已存在")
 	}
 
-	// 条目还不存在时直接 Seal：在真钥匙串上走一遍「第一次保存」，新建主密钥、读回核对、加密、解密。
+	// 条目还不存在时直接保存，数据目录里还留着另一台 Mac 的旧密文：在真钥匙串上走一遍「换了新 Mac 重新填写」，
+	// 新建主密钥、读回核对、加密、解密，旧密文原样留着。
 	t.Run("first-save", func(t *testing.T) {
 		withStubBackend(t, cli, svc, testAccountName)
-		bindTempDir(t)
-		sealed, err := Seal("real-keychain-first-save")
-		if err != nil {
+		path := filepath.Join(bindTempDir(t), "secrets.json")
+		old := "keychain:" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x21}, 48))
+		if err := os.WriteFile(path, []byte(`{"mcp.token":"`+old+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		st := NewStore(path)
+		if err := st.Set("ai.key", "real-keychain-first-save"); err != nil {
 			if errhint.FromError(err) == hintKeychainLocked {
 				t.Skipf("新建主密钥时钥匙串已锁定或禁止交互，跳过")
 			}
 			t.Fatalf("真钥匙串第一次保存失败: %v", err)
 		}
-		if plain, err := Unseal(sealed); err != nil || plain != "real-keychain-first-save" {
+		if plain, err := st.Get("ai.key"); err != nil || plain != "real-keychain-first-save" {
 			t.Fatalf("真钥匙串第一次保存后解不开: err=%v", err)
+		}
+		if now := rawSecrets(t, path); now["mcp.token"] != old {
+			t.Fatal("没重填的旧密文应原样留着")
 		}
 		if err := cli.delete("", svc, testAccountName); err != nil {
 			t.Fatalf("删除第一次保存新建的测试条目失败: %v", err)

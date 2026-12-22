@@ -179,6 +179,23 @@ func TestSaveKeyWhileKeyStoreUnusableKeepsOldKey(t *testing.T) {
 	}
 }
 
+// 旧 Key 真的解不开（换了电脑、主密钥没了）时，重新填写照样存得进去；上一条里的停下只管「一时读不了」。
+func TestRefillUnreadableKey(t *testing.T) {
+	keys := &memKeys{m: map[string]string{}}
+	s := NewService(Options{Dir: t.TempDir(), Keys: keys})
+	if err := s.SetProvider(ProviderPatch{Preset: strp("deepseek"), Model: strp("m"), Key: strp(commitOldKey)}); err != nil {
+		t.Fatal(err)
+	}
+	keys.broken = true
+	if err := s.SetProvider(ProviderPatch{Key: strp(commitNewKey)}); err != nil {
+		t.Fatalf("旧 Key 解不开时应能重新填写：%v", err)
+	}
+	keys.broken = false
+	if v := s.View(); keys.m[KeyName] != commitNewKey || !v.Enabled || v.KeyBroken {
+		t.Fatalf("重填以后应马上能用：Enabled=%v KeyBroken=%v，存的是新 Key=%v", v.Enabled, v.KeyBroken, keys.m[KeyName] == commitNewKey)
+	}
+}
+
 // 读的一方也要一起取设置和 Key：以前先取设置、再取 Key，两步之间正好换完服务商的话，拿到的是旧地址配新 Key。
 // 这里把读 Key 的那一步卡住，趁这时去换服务商，看读到的是不是一对。
 func TestClientReadsSettingsAndKeyTogether(t *testing.T) {

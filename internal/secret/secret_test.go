@@ -159,15 +159,6 @@ func TestCrossPlatformSealedNeverReturnedAsPlaintext(t *testing.T) {
 		t.Fatalf("仅做 Unseal/Readable 检查不应自动创建 %s: %v", KeyFileName, err)
 	}
 
-	if runtime.GOOS == "darwin" {
-		// 首轮检查在 secrets.json 留下了 keychain:AAAA，尚无主密钥时直接 Seal 必须被防损机制拦截。
-		if _, err := Seal("seed-live-key"); err == nil {
-			t.Fatal("已有 keychain: 密文但缺少主密钥时，Seal 必须拒绝自动新建主密钥")
-		}
-		if err := os.Remove(filepath.Join(dir, "secrets.json")); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		if _, err := Seal("seed-live-key"); err != nil {
 			t.Fatalf("Seal failed: %v", err)
