@@ -23,7 +23,7 @@ func manifestSites(t *testing.T, source string, mirror, official []string) *[]st
 	t.Helper()
 	asked := &[]string{}
 	oldTr, oldBase, oldCache := dl.Client.Transport, app.Base, app.CacheDir
-	oldData, oldIdx, oldAt := maniData, maniIdx, maniAt
+	oldData, oldIdx, oldAt, oldSnap := maniData, maniIdx, maniAt, maniSnap.Load()
 	next := map[string]int{}
 	dl.Client.Transport = forgeRoundTrip(func(r *http.Request) (*http.Response, error) {
 		h := r.URL.Host
@@ -43,6 +43,7 @@ func manifestSites(t *testing.T, source string, mirror, official []string) *[]st
 		_, _ = app.UpdateConfig(func(c *app.Config) error { c.Source = "auto"; return nil })
 		dl.Client.Transport, app.Base, app.CacheDir = oldTr, oldBase, oldCache
 		maniData, maniIdx, maniAt = oldData, oldIdx, oldAt
+		maniSnap.Store(oldSnap)
 	})
 	if _, err := app.UpdateConfig(func(c *app.Config) error { c.Source = source; return nil }); err != nil {
 		t.Fatal(err)
