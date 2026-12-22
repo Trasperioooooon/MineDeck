@@ -98,10 +98,12 @@ func (s *Service) config(goos string) (*Config, error) {
 			Snippet{ID: "trae", Name: "Trae", Transport: "stdio", Kind: kind("trae"),
 				Where: "Trae：在 MCP 设置中选择手动配置，粘贴后保存。",
 				Text:  wrap("mcpServers", stdioEntry{Command: s.exe, Args: args})},
-			Snippet{ID: "claude-code", Name: "Claude Code", Transport: "stdio", Kind: KindCommand,
-				Where: "Claude Code：在终端中运行一次。", Text: addCommand("claude-code", s.exe, argText)},
-			Snippet{ID: "codex", Name: "Codex", Transport: "stdio", Kind: KindCommand,
-				Where: "Codex：在终端中运行一次。", Text: addCommand("codex", s.exe, argText)},
+			cliSnippet(goos, s.exe, args, Snippet{ID: "claude-code", Name: "Claude Code",
+				Where: "Claude Code：把 minedeck 合并进用户文件夹下 .claude.json 的 mcpServers。",
+				Text:  wrap("mcpServers", stdioEntry{Command: s.exe, Args: args})}),
+			cliSnippet(goos, s.exe, args, Snippet{ID: "codex", Name: "Codex",
+				Where: "Codex：加到用户文件夹下 .codex\\config.toml 的末尾。",
+				Text:  codexTOML(s.exe, args)}),
 		)
 	}
 	c.Snippets = append(c.Snippets,

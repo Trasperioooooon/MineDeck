@@ -3,9 +3,11 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
 	"minedeck/internal/mcp"
@@ -21,8 +23,25 @@ func schemeRegistered(scheme string) bool {
 		return false
 	}
 	defer k.Close()
-	_, _, err = k.GetStringValue("URL Protocol")
-	return err == nil
+	if _, _, err = k.GetStringValue("URL Protocol"); err != nil {
+		return false
+	}
+	cmd, err := registry.OpenKey(k, `shell\open\command`, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer cmd.Close()
+	line, _, err := cmd.GetStringValue("")
+	if err != nil {
+		return false
+	}
+	// 卸载以后登记常常还留着，所以再看一眼程序在不在
+	argv, err := windows.DecomposeCommandLine(line)
+	if err != nil || len(argv) == 0 {
+		return false
+	}
+	st, err := os.Stat(argv[0])
+	return err == nil && !st.IsDir()
 }
 
 // openAppLink 只打开清单里那几种协议：别的协议可能直接运行本机程序，不能什么链接都交出去。

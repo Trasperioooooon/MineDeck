@@ -80,6 +80,9 @@ func TestInstallLinks(t *testing.T) {
 		if err := json.Unmarshal([]byte(raw), &got); err != nil || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s 解回来是 %s（%v）", c.id, raw, err)
 		}
+		if strings.ContainsFunc(raw, func(r rune) bool { return r > 0x7E }) {
+			t.Errorf("%s 的链接里有未转义的中文：%s", c.id, raw)
+		}
 		if strings.Contains(link+raw, "secret-token") {
 			t.Errorf("%s 的链接里有令牌", c.id)
 		}
@@ -132,11 +135,45 @@ func TestLinkOnlyWhenInstalled(t *testing.T) {
 	}
 }
 
+// 命令贴进终端后，程序路径必须原样到达对方。Windows 上做不到的路径改给配置，不给会被终端改写的命令。
 func TestAddCommands(t *testing.T) {
-	if got := addCommand("claude-code", linkExe, "-mcp"); got != `claude mcp add --scope user minedeck -- "`+linkExe+`" -mcp` {
-		t.Error(got)
+	for _, c := range []struct {
+		goos, id, exe string
+		args          []string
+		want          string
+	}{
+		{"windows", "claude-code", linkExe, []string{"-mcp"}, `claude mcp add --scope user minedeck -- "` + linkExe + `" -mcp`},
+		{"windows", "codex", `D:\it's (1)\MineDeck.exe`, []string{"-mcp"}, `codex mcp add minedeck -- "D:\it's (1)\MineDeck.exe" -mcp`},
+		{"linux", "codex", "/srv/it's $HOME/minedeck", []string{"-mcp", "-datadir", "/srv/我的 `数据`"},
+			"codex mcp add minedeck -- '/srv/it'\\''s $HOME/minedeck' -mcp -datadir '/srv/我的 `数据`'"},
+	} {
+		if got, ok := addCommand(c.goos, c.id, c.exe, c.args); !ok || got != c.want {
+			t.Errorf("得到 %s（%v）\n应为 %s", got, ok, c.want)
+		}
 	}
-	if got := addCommand("codex", linkExe, "-mcp"); got != `codex mcp add minedeck -- "`+linkExe+`" -mcp` {
-		t.Error(got)
+	for _, dir := range []string{"$Games", "$(calc)", "`t", "50%OS%", "R&D", "a^b", "“我的”服务器"} {
+		exe := `D:\` + dir + `\MineDeck.exe`
+		s := &Service{enabled: true, exe: exe, dir: DataDir(t.TempDir()), keys: &memKeys{m: map[string]string{KeyName: "secret-token"}}}
+		cfg, err := s.config("windows")
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := 0
+		for _, sn := range cfg.Snippets {
+			if cliCommands[sn.ID] == "" {
+				continue
+			}
+			seen++
+			if sn.Kind != KindConfig || strings.Contains(sn.Text, " mcp add ") || strings.Contains(sn.Text, "secret-token") {
+				t.Errorf("%s 的 %s 应改给配置：%+v", dir, sn.ID, sn)
+			}
+			quoted, _ := json.Marshal(exe)
+			if plain := pretty(exe); !strings.Contains(sn.Text, plain) && !strings.Contains(sn.Text, string(quoted)) {
+				t.Errorf("%s 的 %s 配置里没有完整路径：%s", dir, sn.ID, sn.Text)
+			}
+		}
+		if seen != 2 {
+			t.Errorf("%s：命令行工具应有两个，得到 %d", dir, seen)
+		}
 	}
 }

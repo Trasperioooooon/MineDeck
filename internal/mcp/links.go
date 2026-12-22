@@ -3,8 +3,10 @@ package mcp
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"strings"
+	"unicode/utf16"
 
 	"minedeck/internal/ops"
 )
@@ -58,13 +60,13 @@ func (s *Service) OpenLink(id string) error {
 // Cherry Studio 是带 mcpServers 外壳的 JSON 做 base64。前三种见各家文档，Cherry Studio 的只在它的源码里有。
 func installLink(id, exe string, args []string) string {
 	entry := map[string]any{"command": exe, "args": args}
-	b64 := func(v any) string { return escapeComponent(base64.StdEncoding.EncodeToString(compactJSON(v))) }
+	b64 := func(v any) string { return escapeComponent(base64.StdEncoding.EncodeToString(asciiJSON(v))) }
 	switch id {
 	case "cursor":
 		return "cursor://anysphere.cursor-deeplink/mcp/install?name=minedeck&config=" + b64(entry)
 	case "vscode":
 		entry["name"] = "minedeck"
-		return "vscode:mcp/install?" + escapeComponent(string(compactJSON(entry)))
+		return "vscode:mcp/install?" + escapeComponent(string(asciiJSON(entry)))
 	case "trae":
 		return "trae-cn://trae.ai-ide/mcp-import?type=stdio&name=minedeck&config=" + b64(entry)
 	case "cherry":
@@ -74,9 +76,22 @@ func installLink(id, exe string, args []string) string {
 	return ""
 }
 
-func compactJSON(v any) []byte {
+// asciiJSON 中文写成 \uXXXX：对方若用 atob 解 base64，得到的是逐字节的文本，直接带中文会变成乱码。
+func asciiJSON(v any) []byte {
 	b, _ := json.Marshal(v)
-	return b
+	var out []byte
+	for _, r := range string(b) {
+		switch {
+		case r < 0x80:
+			out = append(out, byte(r))
+		case r > 0xFFFF:
+			hi, lo := utf16.EncodeRune(r)
+			out = fmt.Appendf(out, `\u%04x\u%04x`, hi, lo)
+		default:
+			out = fmt.Appendf(out, `\u%04x`, r)
+		}
+	}
+	return out
 }
 
 // escapeComponent 同浏览器的 encodeURIComponent：QueryEscape 会把空格写成「+」，对方按路径规则解码就读错了。
@@ -84,9 +99,47 @@ func escapeComponent(s string) string {
 	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
 }
 
-// addCommand 命令行工具的添加命令。路径加引号（常带空格），-- 之后的都交给 MineDeck；PowerShell 和 cmd 里写法一样。
-// Claude Code 默认只加到当前文件夹，--scope user 才是到处能用。
-func addCommand(id, exe, args string) string {
-	cmd := map[string]string{"claude-code": "claude mcp add --scope user minedeck", "codex": "codex mcp add minedeck"}[id]
-	return cmd + ` -- "` + exe + `" ` + args
+// cliCommands 命令行工具的添加命令，后面接程序和参数。Claude Code 默认只加到当前文件夹，--scope user 才是到处能用。
+var cliCommands = map[string]string{
+	"claude-code": "claude mcp add --scope user minedeck",
+	"codex":       "codex mcp add minedeck",
+}
+
+// cliSnippet 能写成一条命令的给命令，写不成的保留 sn 里的配置，由用户自己粘贴。
+func cliSnippet(goos, exe string, args []string, sn Snippet) Snippet {
+	sn.Transport, sn.Kind = "stdio", KindConfig
+	if cmd, ok := addCommand(goos, sn.ID, exe, args); ok {
+		sn.Kind, sn.Text = KindCommand, cmd
+		sn.Where = sn.Name + "：在终端中运行一次。"
+	}
+	return sn
+}
+
+// windowsShellSpecial 放在双引号里仍会被 PowerShell 或 cmd 改写的字符：变量和转义（$ 反引号 % ^）、
+// 转给 .cmd 包装脚本时丢了引号就成了分隔符的 &，还有 PowerShell 当成引号的弯引号。
+const windowsShellSpecial = "$`%^&“”„"
+
+// addCommand -- 之后的都交给 MineDeck。Windows 上不知道用户贴进 PowerShell 还是 cmd，两边的转义写法不通用，
+// 所以路径里有上面那些字符时不给命令，免得贴进去写错路径，或者运行了别的东西。
+func addCommand(goos, id, exe string, args []string) (string, bool) {
+	words := append([]string{exe}, args...)
+	for i, w := range words {
+		switch {
+		case goos != "windows":
+			if strings.HasPrefix(w, "-") {
+				continue
+			}
+			words[i] = "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
+		case strings.ContainsAny(w, windowsShellSpecial):
+			return "", false
+		case !strings.HasPrefix(w, "-"):
+			words[i] = `"` + w + `"`
+		}
+	}
+	return cliCommands[id] + " -- " + strings.Join(words, " "), true
+}
+
+// codexTOML JSON 的字符串写法在 TOML 里同样有效。
+func codexTOML(exe string, args []string) string {
+	return "[mcp_servers.minedeck]\ncommand = " + pretty(exe) + "\nargs = " + string(asciiJSON(args))
 }
