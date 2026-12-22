@@ -1172,7 +1172,7 @@ module.exports = {
   },
 
   "选模型：两份自定义接口是两家，换 Claude 模型也接不上，都要先问；取失败的列表下次打开再试": async t => {
-    const custom = (id, port, model, more) => ({ id, preset: "custom", protocol: "openai", baseUrl: `http://127.0.0.1:${port}/v1`, model, key: "sk-" + id, ...more });
+    const custom = (id, port, model, more) => ({ id, preset: "custom", protocol: "openai", baseUrl: `http://${id}.example.com:${port}/v1`, model, key: "sk-" + id, ...more });
     await t.state({ ai: { reset: true, profiles: [custom("c1", 7001, "one"), custom("c2", 7002, "two"),
       { id: "cl", preset: "claude", protocol: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-opus-5-5", key: "sk-cl" }], active: "c1" }, asst: { reset: true } });
     const page = await t.open("#/");
@@ -1201,6 +1201,7 @@ module.exports = {
     await page.click(".as-ch-model");
     await page.waitForSelector(".as-pop-err");
     t.eq(fails, 1, "第一次打开取一次");
+    t.eq((await page.locator(".as-pop-gp").allInnerTexts()).slice(0, 2), ["自定义接口 · c1.example.com", "自定义接口 · c2.example.com"], "两份自定义接口带主机名");
     await page.locator(".as-pop-it", { hasText: "two" }).first().click();
     await asked.waitFor();
     await page.click('#dialogs .k-dlg button:has-text("取消")');

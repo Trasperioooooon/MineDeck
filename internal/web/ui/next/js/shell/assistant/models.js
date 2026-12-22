@@ -13,7 +13,7 @@ import { api } from "../../core/api.js";
 import { servers } from "../../core/data.js";
 import { h, viewH, viewW, zoomK } from "../../core/dom.js";
 import { confirm } from "../../kit/confirm.js";
-import { openAiConnect, providerLogo, providerName } from "../../kit/ai-connect.js";
+import { hostOf, openAiConnect, providerLogo, providerName } from "../../kit/ai-connect.js";
 import { openMenu } from "../../kit/menu.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
@@ -234,7 +234,8 @@ export function createModels(ctx) {
         if (!shown.length && !failed && !loading.has(prof.id)) continue;
         rows.push(h("div", { class: "as-pop-gp" },
           providerLogo(prof.preset, "s"),
-          h("span", { text: providerName(prof, presets()) || prof.preset }),
+          // 自定义接口可以有几份，名字都一样：带上主机名才分得清
+          h("span", { text: (providerName(prof, presets()) || prof.preset) + (prof.preset === "custom" ? ` · ${hostOf(prof.baseUrl)}` : "") }),
         ));
         for (const m of shown) {
           const on = prof.id === activeId && m.id === prof.model;
