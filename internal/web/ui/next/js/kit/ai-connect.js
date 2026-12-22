@@ -1,7 +1,8 @@
 // 连接 AI 服务商的弹窗（设置页「服务商」和 AI 助手共用一份，前端结构第五节：kit 只引用 core、lib 和别的 kit）。
 // 流程照 docs/计划/2026-12-22-AI设置和助手-施工计划.md 的「连接流程」：
 //   选服务商 → 填 API Key（点「连接」时 POST /api/ai/models 验证 Key 并取模型列表）→ 选模型
-//   （PUT /api/ai/profiles 不带 activate → POST /api/ai/test {id} → 通过后 POST /api/ai/profiles/{id}/use）。
+//   （PUT /api/ai/profiles 不带 activate → POST /api/ai/test {id} → 通过后 POST /api/ai/profiles/{id}/use；
+//   从 ⋯ 菜单改一家没在用的，不调 use）。
 // 测试没通过留在弹窗里就地报错，能改 Key 再试（带上刚存好的 id，不会再建一份）；通过才启用，不会顶掉正在用的那一家。
 // 样式在 styles/kit.css 的 .aic-* 一段。弹窗建在共用 openModal 上，分段、输入框、滚动条、提示都用 kit 的。
 
@@ -128,6 +129,9 @@ export function openAiConnect({ api, settings, id = "", step = "", onDone = null
   let rev = (profile && profile.rev) || "";
   let lastUrl = (profile && profile.baseUrl) || ""; // 最近一次存上的地址，换网站的判断以它为准
 
+  // 从 ⋯ 菜单来改一家没在用的，改完不替换正在用的那一家；从「连接服务商」来的，连上就启用
+  const activeId = (settings && settings.active) || "";
+  const useAfter = !profile || !activeId || activeId === profile.id;
   const directModel = step === "model" && !!profile; // 打开方式就是「更换模型」：直接到选模型那一步
   let cameFromKey = false; // 选模型这步是不是从填 Key 那步走过来的（决定有没有返回键、存的时候带不带地址与 Key）
 
@@ -247,7 +251,10 @@ export function openAiConnect({ api, settings, id = "", step = "", onDone = null
   function openKey(existing, p, { fromPick = false } = {}) {
     profile = existing || null;
     preset = p;
-    if (existing) { profileId = existing.id; rev = existing.rev || ""; lastUrl = existing.baseUrl || ""; }
+    // 返回以后可能换了另一家：上一家的 id 不清掉，新填的 Key 和地址会存到上一家头上
+    profileId = existing ? existing.id : "";
+    rev = (existing && existing.rev) || "";
+    lastUrl = (existing && existing.baseUrl) || "";
     cameFromKey = true;
     // 草稿初值：更换时用存着的；新建时用预设的
     draft.url = existing ? existing.baseUrl || p.baseUrl || "" : (p.baseUrl || "");
@@ -629,7 +636,9 @@ export function openAiConnect({ api, settings, id = "", step = "", onDone = null
         renderKey({ fromPick: false, error: { text: (t && (t.hint || t.error)) || "连接测试失败", raw: (t && (t.error || t.hint)) || "连接测试失败" } });
         return;
       }
-      const view2 = await api.post(`/api/ai/profiles/${encodeURIComponent(profileId)}/use`, {});
+      const view2 = useAfter
+        ? await api.post(`/api/ai/profiles/${encodeURIComponent(profileId)}/use`, {})
+        : await api.get("/api/ai/settings"); // 测试刚记下这个模型的能力，重读一次
       if (!alive() || seq !== reqSeq) return;
       const cap = t.toolCapability || "";
       dlgApi.close("done");

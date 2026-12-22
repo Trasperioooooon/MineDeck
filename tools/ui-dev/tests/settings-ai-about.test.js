@@ -29,6 +29,12 @@ async function pickModel(t, page, modelId) {
   await page.waitForSelector(".aic-dlg", { state: "detached" });
 }
 
+// 仿真后端里现在的 AI 状态（含 Key，只在用例里看）
+async function aiState(t) {
+  const r = await fetch(t.url("/__mock/state"), { method: "POST", body: "{}" });
+  return (await r.json()).data.ai;
+}
+
 module.exports = {
   // 旧「连接测试区分连续调用、第二轮失败和只提供建议」迁移：能力现在看连接弹窗的模型行与列表行的测试结论
   "连接弹窗的模型行与列表行的测试结论区分三种工具能力": async t => {
@@ -358,16 +364,16 @@ module.exports = {
     // command：Claude Code 的「复制命令」直接复制命令文本
     await page.click('.sat-tr:has-text("Claude Code") button:has-text("复制命令")');
     await t.until(() => page.evaluate(() => window.__copied.length === 1), "command 键应直接复制");
-    t.ok((await page.evaluate(() => window.__copied[0])).includes("claude mcp add minedeck"), "复制的是命令：" + await page.evaluate(() => window.__copied[0]));
+    t.ok((await page.evaluate(() => window.__copied[0])).includes("claude mcp add --scope user minedeck"), "复制的是命令：" + await page.evaluate(() => window.__copied[0]));
 
-    // config：Claude Desktop 的「复制配置」打开预览弹窗（结构可见）；「其他（HTTP）」的预览里令牌是占位，点复制才拿到全文
+    // config：Claude Desktop 的「复制配置」打开预览弹窗（结构可见）；「其他工具」的预览里令牌是占位，点复制才拿到全文
     await page.click('.sat-tr:has-text("Claude Desktop") button:has-text("复制配置")');
     await page.waitForSelector(".k-mask:not(.is-leave) .sat-pre");
     t.ok((await page.locator(".k-mask:not(.is-leave) .sat-pre").innerText()).includes("mcpServers"), "预览应展示配置结构");
     await page.click('.k-mask:not(.is-leave) .k-dlg [data-key="close"]');
     await page.waitForSelector(".k-mask", { state: "detached" });
     const realTok = await page.evaluate(() => fetch("/__mock/state", { method: "POST", body: "{}" }).then(r => r.json()).then(j => j.data.mcp.token));
-    await page.click('.sat-tr:has-text("其他（HTTP）") button:has-text("复制配置")');
+    await page.click('.sat-tr:has-text("其他工具") button:has-text("复制配置")');
     await page.waitForSelector(".k-mask:not(.is-leave) .sat-pre");
     const pre = await page.locator(".k-mask:not(.is-leave) .sat-pre").innerText();
     t.ok(!pre.includes(realTok), "预览里不应露出真实令牌");
@@ -377,13 +383,129 @@ module.exports = {
     t.ok((await page.evaluate(() => window.__copied[1])).includes(realTok), "复制出来的才带完整令牌");
   },
 
+  "连接弹窗：点过已连接的一家再返回连另一家，原来那家不变": async t => {
+    await t.state({ ai: { reset: true, profiles: [DEEPSEEK], active: "a" } });
+    const page = await t.open("#/settings/ai");
+    await page.waitForSelector(".sap-row");
+    await openConnect(t, page, "DeepSeek");
+    await page.waitForSelector(".aic-form");
+    await page.click(".aic-back");
+    await page.click('.aic-dlg .aic-r:has-text("通义千问")');
+    await submitKey(t, page, "sk-qwen-new");
+    await page.click('.aic-dlg .aic-r-mono:has-text("qwen-plus")');
+    await page.waitForSelector(".aic-dlg", { state: "detached" });
+    const ai = await aiState(t);
+    t.eq(ai.profiles.length, 2, "应新增一家");
+    const [a, b] = ai.profiles;
+    t.eq([a.preset, a.baseUrl, a.key, a.model].join(), [DEEPSEEK.preset, DEEPSEEK.baseUrl, DEEPSEEK.key, DEEPSEEK.model].join(), "原来那家不该被改");
+    t.eq([b.preset, b.key, b.model].join(), "qwen,sk-qwen-new,qwen-plus", "新的一家存自己的");
+  },
+
+  "服务商页：给没在用的一家更换模型，不替换正在用的那一家": async t => {
+    await t.state({ ai: { reset: true, profiles: [DEEPSEEK, QWEN], active: "a" } });
+    const page = await t.open("#/settings/ai");
+    await page.click('.sap-row[data-id="b"] .sap-more');
+    await page.click('.k-menu .k-menu-it:has-text("更换模型")');
+    await page.click('.aic-dlg .aic-r-mono:has-text("qwen3-max")');
+    await page.waitForSelector(".aic-dlg", { state: "detached" });
+    const ai = await aiState(t);
+    t.eq(ai.active, "a", "正在用的那一家不变");
+    t.eq(ai.profiles.find(x => x.id === "b").model, "qwen3-max", "模型已更换");
+    await t.until(() => page.locator('.sap-row[data-id="b"]').innerText().then(x => x.includes("qwen3-max") && x.includes("使用")), "行上显示新模型");
+  },
+
+  "服务商页：测试没结束时「正在测试」一直留着；移除时发现别的窗口改过，不删并换成新的": async t => {
+    await t.state({ ai: { reset: true, profiles: [DEEPSEEK], active: "a" } });
+    const page = await t.open("#/settings/ai");
+    await page.waitForSelector(".sap-row");
+    let release;
+    await page.route("**/api/ai/test", async route => { await new Promise(r => { release = r; }); await route.continue(); });
+    await page.click(".sap-more");
+    await page.click('.k-menu .k-menu-it:has-text("测试连接")');
+    await t.until(() => !!release, "应发出测试请求");
+    await page.waitForTimeout(3900); // 比结论的停留时间（3.5 秒）长
+    t.ok((await page.textContent(".sap-row")).includes("正在测试"), "还没测完，字不该收掉");
+    release();
+    await t.until(() => page.textContent(".sap-row").then(x => x.includes("连接正常")), "测完显示结论");
+    await t.until(() => page.textContent(".sap-row").then(x => !x.includes("连接正常")), "结论停留一会儿收掉", 6000);
+
+    t.allowErrors = true; // 故意碰一次 409
+    await t.state({ ai: { profiles: [{ ...DEEPSEEK, model: "deepseek-v4-pro" }], active: "a" } });
+    await page.click(".sap-more");
+    await page.click('.k-menu .k-menu-it:has-text("移除")');
+    await page.click('.k-mask:not(.is-leave) .k-dlg button:has-text("移除")');
+    await page.waitForSelector(".k-toast.is-err");
+    await t.until(() => page.textContent(".sap-row").then(x => x.includes("deepseek-v4-pro")), "换成别的窗口存的那一份");
+    t.eq((await aiState(t)).profiles.length, 1, "不该删掉");
+  },
+
+  "工具页：重置令牌以后复制到的是新令牌；打不开的工具改给配置": async t => {
+    await t.state({ ai: { profiles: [DEEPSEEK], active: "a" }, mcp: { reset: true, enabled: true } });
+    const page = await t.open("#/settings/ai/tools");
+    await page.waitForSelector(".sat-tr");
+    await page.evaluate(() => { window.__copied = []; Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async x => { window.__copied.push(x); } } }); });
+    const token = () => page.evaluate(() => fetch("/__mock/state", { method: "POST", body: "{}" }).then(r => r.json()).then(j => j.data.mcp.token));
+    const old = await token();
+    // 重置后先不让新配置回来，这时点复制也不能拿到旧的
+    let release;
+    await page.route("**/api/mcp/config", async route => { if (!release) await new Promise(r => { release = r; }); await route.continue(); });
+    await page.click('.sat-kv button:has-text("重置令牌")');
+    await page.click('.k-mask:not(.is-leave) .k-dlg button:has-text("重置")');
+    await t.until(() => !!release, "重置后应重新读取配置");
+    const fresh = await token();
+    t.ok(fresh && fresh !== old, "令牌应已更换");
+    release();
+    await page.waitForSelector(".k-mask", { state: "detached" });
+    await page.click('.sat-tr[data-tool="other"] button');
+    const pre = await page.locator(".k-mask:not(.is-leave) .sat-pre").innerText();
+    t.ok(!pre.includes(old) && !pre.includes(fresh), "预览里新旧令牌都不露出");
+    await page.click('.k-mask:not(.is-leave) .k-dlg button:has-text("复制配置")');
+    await t.until(() => page.evaluate(() => window.__copied.length === 1), "应写入剪贴板");
+    const text = await page.evaluate(() => window.__copied[0]);
+    t.ok(text.includes(fresh) && !text.includes(old), "复制的应是新令牌");
+    await page.waitForSelector(".k-mask", { state: "detached" });
+
+    t.allowErrors = true; // 故意打不开
+    await t.state({ mcp: { openFail: true } });
+    await page.click('.sat-tr[data-tool="vscode"] button:has-text("添加")');
+    await page.waitForSelector(".k-toast.is-err");
+    await page.waitForSelector(".k-mask:not(.is-leave) .sat-pre");
+    t.ok((await page.locator(".k-mask:not(.is-leave) .sat-pre").innerText()).includes("servers"), "应改给这一家的配置");
+  },
+
+  "工具页：按客户端自己报的名字对到行上，认不出的归到其他工具": async t => {
+    const last = new Date(Date.now() - 180 * 1000).toISOString();
+    const names = { "claude-ai": "claude", "claude-code": "claude-code", "codex-mcp-client": "codex", "cursor-vscode": "cursor", "Visual Studio Code": "vscode", Zed: "other" };
+    await t.state({ ai: { profiles: [DEEPSEEK], active: "a" }, mcp: { reset: true, enabled: true, clients: Object.keys(names).map(name => ({ name, transport: "stdio", calls: 1, last })) } });
+    const page = await t.open("#/settings/ai/tools");
+    await page.waitForSelector('.sat-tr[data-tool="codex"]');
+    const rows = await page.$$eval(".sat-tr", els => Object.fromEntries(els.map(x => [x.dataset.tool, x.querySelector(".sat-st").innerText.trim()])));
+    for (const id of Object.values(names)) t.ok(rows[id].includes("3 分钟前"), id + " 应显示最近调用：" + rows[id]);
+    t.eq([rows.cherry, rows.trae].join(""), "", "没连过的不显示");
+    t.ok(rows.other.includes("Zed"), "认不出的写明名字：" + rows.other);
+    t.eq(Object.keys(rows).length, 8, "HTTP 和 stdio 合成「其他工具」一行");
+  },
+
+  "用量页：上限填错时点别处不抢回焦点，改对了照样存": async t => {
+    await t.state({ ai: { reset: true, profiles: [DEEPSEEK], active: "a", quota: { assistant: 500000 } } });
+    const page = await t.open("#/settings/ai/usage");
+    await page.click('.sau-q[data-q="assistant"] .sau-lim');
+    await page.fill(".sau-lim-input", "abc");
+    await page.click(".sau-cost");
+    await t.until(() => page.locator(".sau-lim-input").evaluate(x => x.classList.contains("is-bad") && document.activeElement !== x), "标红、不抢焦点");
+    await page.fill(".sau-lim-input", "80");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".sau-lim-input", { state: "detached" });
+    t.eq((await aiState(t)).quota.assistant, 800000, "应存上");
+  },
+
   // 新增：待确认数量与最近操作
   "工具页：待确认列表、最近操作（不列 propose）、侧栏待确认数量": async t => {
     const threeMinAgo = new Date(Date.now() - 180 * 1000).toISOString();
     await t.state({
       ai: { profiles: [DEEPSEEK], active: "a" },
       mcp: { reset: true, enabled: true, clients: [{ name: "Claude Desktop", transport: "stdio", protocol: "2025-06-18", calls: 5, last: threeMinAgo }],
-        propose: [{ op: "instance.props.set", title: "修改 server.properties", actor: "Claude Desktop" }, { op: "instance.backup.create", title: "创建备份", actor: "Cherry Studio" }] },
+        propose: [{ op: "instance.props.set", title: "修改 server.properties", actor: "claude-ai" }, { op: "instance.backup.create", title: "创建备份", actor: "Cherry Studio" }] },
     });
     const page = await t.open("#/settings/ai/tools");
     await page.waitForSelector(".sat-pend button");

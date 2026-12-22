@@ -923,7 +923,6 @@ function aiPutProfile(a, b) {
     }
     p = { id: aiNewProfileId(a), preset: presetId, protocol: preset.protocol || "openai", baseUrl: preset.baseUrl || "",
       model: preset.model || "", maxOutput: 0, effort: "", auth: "", echo: preset.echo || "auto", key: "", keyBroken: false, toolCapability: "" };
-    a.profiles.push(p);
   }
   const preset = AI_PRESETS.find(x => x.id === p.preset);
   if (!preset) return `未知的服务商："${p.preset}"`;
@@ -952,6 +951,7 @@ function aiPutProfile(a, b) {
   if (key === null && aiSiteOf(n.baseUrl) && p.baseUrl && aiSiteOf(n.baseUrl) !== aiSiteOf(p.baseUrl)) key = "";
   if (key !== null) { n.key = key; n.keyBroken = false; }
   Object.assign(p, n);
+  if (!b.id) a.profiles.push(p); // 前面哪一项不对都不留下半份
   if (b.activate) a.active = p.id;
   a.disabled = false; // 配好了就不算停用
   return null;
@@ -992,9 +992,14 @@ async function aiHandler(state, req, res, p, m) {
     const id = decodeURIComponent(delMatch[1]);
     const idx = (a.profiles || []).findIndex(x => x.id === id);
     if (idx < 0) return err(res, 404, "没有这一家服务商，可能已经被移除了");
-    a.profiles.splice(idx, 1); // 先删 Key 再写设置：这里内存里一起删
-    // 删的是使用中的那一家：改用列表里的下一家；没有就 AI 停用
-    if (a.active === id) a.active = a.profiles.length ? a.profiles[Math.min(idx, a.profiles.length - 1)].id : "";
+    const rev = new URL(req.url, "http://x").searchParams.get("rev");
+    if (rev && rev !== aiRevOf(a.profiles[idx])) return err(res, 409, "AI 设置刚在别的窗口改过，这一页显示的还是旧的。重新读取以后再改");
+    a.profiles.splice(idx, 1);
+    // 删的是使用中的那一家：改用后面第一家配置齐全的（绕回开头）；都不齐全就用紧跟着的那一家
+    if (a.active === id) {
+      const rest = [...a.profiles.slice(idx), ...a.profiles.slice(0, idx)];
+      a.active = ((rest.find(x => !aiMissingOf(x)) || rest[0]) || { id: "" }).id;
+    }
     if (!a.profiles.length) a.disabled = true; // 最后一家移除了：AI 停用，胶囊里的 AI 助手跟着藏起来
     return ok(res, aiView(a, req, state));
   }
@@ -1697,16 +1702,17 @@ function mcpPropose(state, x) {
 function mcpConfig(state) {
   const M = state.mcp, url = `http://127.0.0.1:${M.port}/mcp`, exe = "D:\\MineDeck\\MineDeck.exe";
   const wrap = (key, v) => JSON.stringify({ [key]: { minedeck: v } }, null, 2);
-  // snippets[].kind 决定界面上那颗键的动作：link 调 POST /api/mcp/open 由程序打开该工具并添加，
-  // command 直接复制命令，config 打开配置预览弹窗（没有 kind 的按 config 处理）。link 的地址不下发给页面。
+  const headers = { Authorization: "Bearer " + M.token };
+  // snippets[].kind 决定界面上那颗键的动作：link 调 POST /api/mcp/open 由程序打开该工具并添加（打不开时改给 text 里的配置），
+  // command 直接复制命令，config 打开配置预览弹窗。安装链接本身不下发给页面。
   return { url, token: M.token, exe, snippets: [
     { id: "claude", name: "Claude Desktop", transport: "stdio", kind: "config", where: "Claude Desktop：「设置 → 开发者 → 编辑配置」打开 claude_desktop_config.json，把 minedeck 这一项合并进 mcpServers，保存后完全退出 Claude Desktop 再打开。stdio 方式不用填令牌，MineDeck 换了端口也不受影响。", text: wrap("mcpServers", { command: exe, args: ["-mcp"] }) },
-    { id: "cherry", name: "Cherry Studio", transport: "http", kind: "link", where: "点「添加」由 MineDeck 打开 Cherry Studio 并带上安装参数；添加后需在 Cherry Studio 里手动启用。" },
-    { id: "cursor", name: "Grok Build（原 Cursor）", transport: "http", kind: "link", where: "点「添加」由 MineDeck 打开 Grok Build 并带上安装参数（2026-11-30 改名，安装链接仍是 cursor://）。" },
-    { id: "vscode", name: "VS Code", transport: "http", kind: "link", where: "点「添加」由 MineDeck 打开 VS Code 并带上安装参数。" },
-    { id: "trae", name: "Trae", transport: "http", kind: "link", where: "点「添加」由 MineDeck 打开 Trae 并带上安装参数（国际版为 trae://）。" },
-    { id: "cc", name: "Claude Code", transport: "stdio", kind: "command", where: "复制后在终端中运行一次。", text: "claude mcp add minedeck -- \"" + exe + "\" -mcp" },
-    { id: "codex", name: "Codex", transport: "stdio", kind: "command", where: "复制后在终端中运行一次。", text: "codex mcp add minedeck -- \"" + exe + "\" -mcp" },
+    { id: "cherry", name: "Cherry Studio", transport: "http", kind: "link", where: "Cherry Studio：「设置 → MCP 服务器 → 添加 → 从 JSON 导入」，粘贴后确定。", text: wrap("mcpServers", { type: "streamableHttp", url, headers }) },
+    { id: "cursor", name: "Grok Build（原 Cursor）", transport: "http", kind: "link", where: "Cursor：在 Cursor 的设置里打开 MCP，添加服务器会打开 mcp.json，把 minedeck 合并进 mcpServers。", text: wrap("mcpServers", { url, headers }) },
+    { id: "vscode", name: "VS Code", transport: "http", kind: "link", where: "VS Code：命令面板里运行「MCP: Open User Configuration」打开 mcp.json，把 minedeck 合并进 servers。", text: wrap("servers", { type: "http", url, headers }) },
+    { id: "trae", name: "Trae", transport: "stdio", kind: "link", where: "Trae：在 MCP 设置中选择手动配置，粘贴后保存。", text: wrap("mcpServers", { command: exe, args: ["-mcp"] }) },
+    { id: "claude-code", name: "Claude Code", transport: "stdio", kind: "command", where: "Claude Code：在终端中运行一次。", text: "claude mcp add --scope user minedeck -- \"" + exe + "\" -mcp" },
+    { id: "codex", name: "Codex", transport: "stdio", kind: "command", where: "Codex：在终端中运行一次。", text: "codex mcp add minedeck -- \"" + exe + "\" -mcp" },
     { id: "http", name: "其他（HTTP）", transport: "http", kind: "config", where: "其他支持 Streamable HTTP 的客户端：按下面填地址和请求头。", text: `地址：${url}\n请求头：Authorization: Bearer ${M.token}` },
     { id: "stdio", name: "其他（stdio）", transport: "stdio", kind: "config", where: "其他支持 stdio 的客户端：命令填 MineDeck.exe 的完整路径，参数填 -mcp。", text: `命令：${exe}\n参数：-mcp` },
   ] };
@@ -1716,6 +1722,7 @@ function mcpMockState(state, b) {
   if ("enabled" in b) { state.mcp.enabled = !!b.enabled; if (b.enabled && !state.mcp.token) mcpNewToken(state); }
   if ("portChanged" in b) { state.mcp.portChanged = !!b.portChanged; state.mcp.port = b.portChanged ? 51234 : 27333; }
   if (b.clients) state.mcp.clients = b.clients;
+  if ("openFail" in b) state.mcp.openFail = !!b.openFail; // 安装链接打不开
   if ("tokenBroken" in b) state.mcp.tokenBroken = !!b.tokenBroken; // 令牌解不开：界面显示「无法解密，请重置」
   if (b.propose) for (const x of [].concat(b.propose)) mcpPropose(state, x);
   mcpEmit(state);
@@ -1760,9 +1767,9 @@ async function mcpHandler(state, req, res, p, m) {
   if (p === "/api/mcp/open" && m === "POST") { // link 类型的安装链接：仅本机，由宿主打开；记下点过哪一个
     const b = await readBody(req), id = String(b.id || "");
     const snip = mcpConfig(state).snippets.find(s => s.id === id);
-    if (!snip || snip.kind !== "link") return err(res, 404, "没有这个安装链接"), true;
+    if (!snip || snip.kind !== "link" || M.openFail) return err(res, 400, "没有找到这个 AI 工具，请先安装，或复制配置后手动添加"), true;
     M.opened.push(id);
-    return ok(res, { ok: true, id }), true;
+    return ok(res, {}), true;
   }
   if (p === "/api/mcp/config" && m === "GET") {
     if (!M.enabled) return err(res, 400, "先打开 MCP 接口"), true;

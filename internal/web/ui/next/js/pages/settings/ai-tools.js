@@ -1,5 +1,5 @@
 // 设置 → AI → 外部 AI 工具（#/settings/ai/tools）。
-// 左栏：开关 +「添加到」清单（每行一个工具，键的动作由 snippets[].kind 决定：link 调 POST /api/mcp/open、
+// 左栏：开关 +「添加到」清单（每行一个工具，键的动作由 snippets[].kind 决定：link 由程序打开那个工具、
 // command 直接复制、config 打开配置预览弹窗）+ 接口地址与访问令牌；右栏：待确认（外部 AI 提的）与最近操作，
 // 两样都每 5 秒取一次，数据没变不重画，离开页面就停（ctx.poll）。
 
@@ -22,6 +22,20 @@ import {
 
 const POLL_MS = 5000;
 const DONE_MS = 1200; // 打开成功以后图标换成勾停留多久（MASTER 第 5 节「反馈」）
+const REST_IDS = ["http", "stdio"];
+
+// 连接时客户端自己报的名字（MCP 的 clientInfo.name），和界面上的叫法不一样，按编号对。
+// 名字取自各家的程序：Cursor 改名 Grok Build 以后报的仍是 cursor-vscode。
+const CLIENT_NAMES = {
+  claude: /^claude(-ai| desktop)?$/i,
+  "claude-code": /^claude[- ]code/i,
+  codex: /^codex/i,
+  cherry: /^cherry ?studio/i,
+  cursor: /^(cursor|grok build)/i,
+  vscode: /^(visual studio code|vs ?code)/i,
+  trae: /^trae/i,
+};
+const TOOL_ICONS = { "claude-code": "console", codex: "console", cherry: "globe", other: "more" };
 
 export function mount(ctx) {
   let alive = true;
@@ -143,83 +157,74 @@ export function mount(ctx) {
     else { setHold(tokenBtn, ""); setIdle(tokenBtn, false); setTip(tokenBtn, "重置后旧令牌立即失效"); }
   }
 
-  // 清单：snippet 一行一个工具；连过的按 clients[].name 对到行上，对不上的写在「其他工具」
+  // 清单：一行一个工具；「其他（HTTP）」「其他（stdio）」合成最后一行，对不上名字的客户端也写在那里
+  function tools() {
+    const list = config && Array.isArray(config.snippets) ? config.snippets : [];
+    const rest = list.filter(s => REST_IDS.includes(s.id));
+    const out = list.filter(s => !REST_IDS.includes(s.id));
+    if (rest.length) {
+      out.push({
+        id: "other", name: "其他工具", kind: "config",
+        where: "支持 Streamable HTTP 的工具填写地址和请求头；仅支持 stdio 的工具填写命令和参数。",
+        text: rest.map(s => s.text).join("\n\n"),
+      });
+    }
+    return out;
+  }
+
   function paintTools() {
     const on = !!(mcp && mcp.enabled);
-    const snippets = config && Array.isArray(config.snippets) ? config.snippets : [];
     const clients = mcp && Array.isArray(mcp.clients) ? mcp.clients : [];
-    const matched = new Set();
-    const rows = [];
-    for (const s of snippets) {
-      const client = clients.find(c => c && c.name === s.name);
-      if (client) matched.add(client);
-      rows.push(toolRow(s, client));
-    }
-    const others = clients.filter(c => c && !matched.has(c));
-    if (others.length) rows.push(otherRow(others, snippets));
-    if (!rows.length) {
+    const list = tools();
+    // 局域网设备和没开启时取不到清单，只列连过的
+    if (!list.length && clients.length) list.push({ id: "other", name: "其他工具" });
+    if (!list.length) {
       toolsEl.replaceChildren(h("div", { class: "sat-em", text: configErr ? "配置清单读取失败" : on ? "尚无外部 AI 工具连接" : "未开启" }));
       toolsScroll.paint();
       return;
     }
-    toolsEl.replaceChildren(...rows);
+    const known = id => clients.filter(c => c && CLIENT_NAMES[id] && CLIENT_NAMES[id].test(c.name || ""));
+    const matched = new Set(list.flatMap(s => known(s.id)));
+    toolsEl.replaceChildren(...list.map(s => toolRow(s, s.id === "other" ? clients.filter(c => c && !matched.has(c)) : known(s.id))));
     toolsScroll.paint();
   }
 
-  function toolRow(s, client) {
-    const kind = s.kind || "config"; // 没有 kind 的按 config 处理
-    const isStdio = s.transport === "stdio";
-    const status = client
-      ? h("span", { class: "sat-st", "data-tip": clientTip(client) },
-        h("i"),
-        h("span", { text: "最近调用：" + fmtAgo(client.last) }))
-      : h("span", { class: "sat-st" });
-    let actBtn = null;
-    if (kind === "link") {
-      actBtn = h("button", { type: "button", class: "k-btn k-btn-chip", "data-tip": "打开该工具并添加 MineDeck" },
-        makeIcon("plus"), h("span", { text: "添加" }));
-      actBtn.addEventListener("click", () => ctx.run(() => openTool(s, actBtn)));
-    } else if (kind === "command") {
-      actBtn = h("button", { type: "button", class: "k-btn k-btn-chip", "data-tip": "复制后在终端中运行一次" },
-        makeIcon("copy"), h("span", { text: "复制命令" }));
-      actBtn.addEventListener("click", () => {
-        if (!canEdit()) return;
-        copyText(s.text || "", { trigger: actBtn });
-      });
-    } else {
-      actBtn = h("button", { type: "button", class: "k-btn k-btn-chip", "data-tip": "查看并复制配置" },
-        makeIcon("copy"), h("span", { text: "复制配置" }));
-      actBtn.addEventListener("click", () => ctx.run(() => previewConfig(s, actBtn)));
+  // 同一个工具可能连了几次（换过连接方式）：显示最近的那一次，悬停列全。clients 由后端按最近的在前排好
+  function toolRow(s, clients) {
+    const st = h("span", { class: "sat-st" });
+    if (clients.length) {
+      const who = s.id === "other" ? (clients[0].name || "外部 AI") + " · " : "";
+      st.append(h("i"), h("span", { text: `${who}最近调用：${fmtAgo(clients[0].last)}` }));
+      setTip(st, clients.map(clientTip).join("\n"));
     }
-    if (!canEdit()) setHold(actBtn, MCP_LOCAL_ONLY());
-    return h("div", { class: "sat-tr" },
-      makeIcon(isStdio ? "monitor" : "globe", "sat-tr-ico"),
+    return h("div", { class: "sat-tr", "data-tool": s.id },
+      makeIcon(TOOL_ICONS[s.id] || "monitor", "sat-tr-ico"),
       h("span", { class: "sat-nm", text: s.name }),
-      status,
-      actBtn,
+      st,
+      s.text || s.kind ? actionBtn(s) : null,
     );
   }
 
-  function otherRow(others, snippets) {
-    const names = others.map(c => c.name || "外部 AI").join("、");
-    const lasts = others.map(c => fmtAgo(c.last)).filter(Boolean);
-    const status = h("span", { class: "sat-st", "data-tip": others.map(c => clientTip(c)).join("\n") },
-      h("i"),
-      h("span", { text: names + (lasts.length ? " · 最近调用：" + lasts[0] : "") }));
-    const http = snippets.find(s => s.transport !== "stdio" && (s.kind || "config") === "config");
-    let actBtn = null;
-    if (http) {
-      actBtn = h("button", { type: "button", class: "k-btn k-btn-chip", "data-tip": "查看并复制配置" },
-        makeIcon("copy"), h("span", { text: "复制配置" }));
-      actBtn.addEventListener("click", () => ctx.run(() => previewConfig(http, actBtn)));
-      if (!canEdit()) setHold(actBtn, MCP_LOCAL_ONLY());
-    }
-    return h("div", { class: "sat-tr" },
-      makeIcon("more", "sat-tr-ico"),
-      h("span", { class: "sat-nm", text: "其他工具" }),
-      status,
-      actBtn,
-    );
+  // 点的时候按 id 取最新的配置：重置令牌以后，画这一行时的那一份已经作废
+  function actionBtn(s) {
+    const [label, ic, tip, run] = {
+      link: ["添加", "plus", "打开该工具并添加 MineDeck", openTool],
+      command: ["复制命令", "copy", "复制后在终端中运行一次", async (x, btn) => { copyText(x.text, { trigger: btn }); }],
+      config: ["复制配置", "copy", "查看并复制配置", previewConfig],
+    }[s.kind || "config"];
+    const btn = h("button", { type: "button", class: "k-btn k-btn-chip", "data-tip": tip }, makeIcon(ic), h("span", { text: label }));
+    if (!canEdit()) setHold(btn, MCP_LOCAL_ONLY());
+    btn.addEventListener("click", () => {
+      if (!canEdit()) return;
+      if (config) return run(tools().find(x => x.id === s.id) || s, btn);
+      ctx.run(async () => {
+        await loadConfig();
+        const cur = tools().find(x => x.id === s.id);
+        if (cur) await run(cur, btn);
+        else toastErr("读取配置失败", configErr);
+      });
+    });
+    return btn;
   }
 
   function clientTip(c) {
@@ -242,25 +247,24 @@ export function mount(ctx) {
     }
   }
 
-  async function openTool(s, btn) {
-    if (!canEdit()) return;
-    try {
-      await ctx.api.post("/api/mcp/open", { id: s.id });
-      if (!alive) return;
-      flashDone(btn);
-    } catch (e) {
-      if (!isLeft(e)) toastErr("打开失败", e);
-    }
+  // 打不开时（工具刚卸载、系统拦下）改给配置，还能手动添加
+  function openTool(s, btn) {
+    return ctx.run(async () => {
+      try {
+        await ctx.api.post("/api/mcp/open", { id: s.id });
+        if (alive) flashDone(btn);
+      } catch (e) {
+        if (isLeft(e) || !alive) return;
+        toastErr("打开失败", e);
+        previewConfig(s, btn);
+      }
+    });
   }
 
   // 配置预览弹窗：令牌显示为占位，点「复制配置」才拿到完整的（同原来的做法）
-  async function previewConfig(s, trigger) {
-    if (!canEdit()) return;
-    let cfg = config;
-    if (!cfg) { await loadConfig(); cfg = config; }
-    if (!cfg) return;
+  function previewConfig(s, trigger) {
     const text = s.text || "";
-    const shown = cfg.token ? text.replaceAll(cfg.token, "<令牌，复制时自动带上>") : text;
+    const shown = config && config.token ? text.replaceAll(config.token, "<令牌，复制时自动带上>") : text;
     const pre = h("pre", { class: "sat-pre", text: shown });
     openModal({
       title: s.name + "配置",
@@ -289,15 +293,16 @@ export function mount(ctx) {
       icon: "key",
       danger: true,
       title: "重置 MCP 访问令牌？",
-      body: "重置后旧令牌立即失效。通过 HTTP 连接的 AI 工具（Cherry Studio、Cursor、VS Code 等）需更新为新令牌；stdio 方式（Claude Desktop）无需修改。",
+      body: "重置后旧令牌立即失效。通过 HTTP 连接的 AI 工具需更新为新令牌；通过「添加」、命令或 stdio 连接的无需修改。",
       okText: "重置",
     });
     if (ans !== "ok" || !alive) return;
     try {
       const v = await ctx.api.post("/api/mcp/token", {});
       if (!alive) return;
+      config = null; // 令牌换了，配置里的令牌也跟着换
       absorbMcp(v);
-      config = null; // 令牌换了，配置片段里的令牌也跟着换，下次打开重新取
+      await loadConfig();
     } catch (e) {
       if (!isLeft(e)) toastErr("重置 MCP 令牌失败", e);
     }

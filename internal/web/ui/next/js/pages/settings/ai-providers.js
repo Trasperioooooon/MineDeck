@@ -130,11 +130,9 @@ export function mount(ctx) {
         removeRow(r.el, { gap: 8 });
       }
     }
-    // 顺序以视图为准（appendChild 移动已有的节点，不变的不动画）
-    for (const p of list) {
-      const r = rows.get(p.id);
-      if (r && listEl.contains(r.el)) listEl.append(r.el);
-    }
+    // 顺序以视图为准。位置已经对的不挪：重新插入会让进场动画再放一遍
+    const live = [...listEl.children].filter(x => rows.has(x.dataset.id) && rows.get(x.dataset.id).el === x);
+    if (live.some((x, i) => x.dataset.id !== list[i].id)) for (const p of list) listEl.append(rows.get(p.id).el);
     vscroll.paint();
   }
 
@@ -181,7 +179,7 @@ export function mount(ctx) {
     // 右边：测试中的文字 / 使用中的花费、「使用中」或「使用」键、⋯ 菜单
     const rt = h("span", { class: "sap-rt" });
     if (t) {
-      rt.append(h("span", { class: "sap-ts", text: t.text }));
+      rt.append(h("span", { class: "sap-ts" + (t.isErr ? " is-err" : ""), text: t.text }));
     } else if (active) {
       const cost = fmtCost(sumCost(view.today));
       if (cost) rt.append(h("span", { class: "sap-ts", "data-tip": "按单价估算，以服务商账单为准", text: `今日约 ${cost}` }));
@@ -203,7 +201,6 @@ export function mount(ctx) {
 
     r.el.replaceChildren(logo, tx, rt);
     r.refs.moreBtn = moreBtn;
-    if (!r.el.isConnected) r.el.classList.add("sap-row-in"); // 还没挂上DOM的是新行：淡进来；已有的行只换内容
   }
 
   // ---- 行菜单 ----
@@ -236,41 +233,39 @@ export function mount(ctx) {
   async function testProfile(id) {
     if (!canManage) return;
     const p = profileOf(id);
-    if (!p) return;
-    setTesting(id, "正在测试…");
+    if (!p || (testing.get(id) || {}).busy) return;
+    setTesting(id, "正在测试…", { busy: true });
     try {
       const res = await ctx.api.post("/api/ai/test", { id });
       if (!alive) return;
       if (res && res.toolCapability && p) p.toolCapability = res.toolCapability;
       if (res && res.ok === false) {
-        setTesting(id, res.hint || res.error || "连接测试失败", true);
+        setTesting(id, res.hint || res.error || "连接测试失败", { isErr: true });
       } else {
         const cap = CAP_TEXT[res && res.toolCapability] || (res && res.tools === "yes" ? "支持工具调用" : res && res.tools === "no" ? "不支持工具调用" : "工具能力未确认");
         const ms = res && res.latencyMs ? ` · 首次响应 ${Number(res.latencyMs).toLocaleString("en-US")} ms` : "";
         setTesting(id, `连接正常 · ${cap}${ms}`);
       }
     } catch (e) {
-      if (!isLeft(e)) setTesting(id, (e && (e.hint || e.message)) || "连接测试失败", true);
+      if (!isLeft(e)) setTesting(id, (e && (e.hint || e.message)) || "连接测试失败", { isErr: true });
     }
   }
 
-  function setTesting(id, text, isErr = false) {
+  // busy 为真是还没测完，一直留着；测完的结论停留一会儿收掉
+  function setTesting(id, text, { busy = false, isErr = false } = {}) {
     const old = testing.get(id);
     if (old && old.timer) clearTimeout(old.timer);
-    testing.set(id, { text, timer: setTimeout(() => {
-      testing.delete(id);
-      if (!alive) return;
+    const repaint = () => {
       const p = profileOf(id);
       const r = rows.get(id);
       if (p && r) updateRow(r, p);
-    }, TEST_HOLD_MS) });
-    const p = profileOf(id);
-    const r = rows.get(id);
-    if (p && r) {
-      updateRow(r, p);
-      const ts = r.el.querySelector(".sap-ts");
-      if (ts && isErr) ts.classList.add("is-err");
-    }
+    };
+    const timer = busy ? 0 : setTimeout(() => {
+      testing.delete(id);
+      if (alive) repaint();
+    }, TEST_HOLD_MS);
+    testing.set(id, { text, busy, isErr, timer });
+    repaint();
   }
 
   async function removeProfile(p) {
@@ -292,13 +287,19 @@ export function mount(ctx) {
     });
     if (ans !== "ok" || !alive) return;
     try {
-      const v = await ctx.api.del(`/api/ai/profiles/${encodeURIComponent(p.id)}`);
+      const cur = profileOf(p.id) || p;
+      const v = await ctx.api.del(`/api/ai/profiles/${encodeURIComponent(p.id)}` + (cur.rev ? `?rev=${encodeURIComponent(cur.rev)}` : ""));
       if (!alive) return;
       testing.delete(p.id);
       absorb(v);
       await appInfo.refresh().catch(() => {});
     } catch (e) {
-      if (!isLeft(e)) toastErr("移除服务商失败", e);
+      if (isLeft(e)) return;
+      toastErr("移除服务商失败", e);
+      if (!e || e.status !== 409) return;
+      // 别的窗口刚改过这一家：换成新的再让用户看。重读也失败就留着原样，报错已经给了
+      const v = await ctx.api.get("/api/ai/settings").catch(() => null);
+      if (alive) absorb(v);
     }
   }
 

@@ -194,11 +194,11 @@ export function mount(ctx) {
     input.select();
     let done = false;
     let committing = false;
-    const finish = async commit => {
+    const finish = async (commit, opts) => {
       if (done || committing) return;
       if (!commit) { done = true; cancelEdit(); return; }
       committing = true;
-      const ended = await commitEdit();
+      const ended = await commitEdit(opts);
       committing = false;
       if (ended !== false) done = true; // 校验没通过返回 false：留在编辑态，还能改了再试
     };
@@ -207,7 +207,7 @@ export function mount(ctx) {
       if (e.key === "Enter") { e.preventDefault(); finish(true); }
       else if (e.key === "Escape") { e.preventDefault(); finish(false); }
     });
-    input.addEventListener("blur", () => { finish(true); });
+    input.addEventListener("blur", () => { finish(true, { refocus: false }); });
     input.addEventListener("input", () => {
       const err = quotaErr(input.value);
       input.classList.toggle("is-bad", !!err);
@@ -231,8 +231,8 @@ export function mount(ctx) {
     endEdit();
   }
 
-  // 改完即存；返回 true 表示存上了（或没什么可存）
-  async function commitEdit() {
+  // 改完即存；返回 true 表示存上了（或没什么可存）。refocus：校验没过时把光标放回去，点了别处失焦的不抢
+  async function commitEdit({ refocus = true } = {}) {
     if (!editing) return true;
     const { id, input } = editing;
     const raw = input.value.trim();
@@ -241,7 +241,7 @@ export function mount(ctx) {
       input.classList.add("is-bad");
       setTip(input, err[1]);
       shake(input);
-      input.focus();
+      if (refocus) input.focus();
       return false;
     }
     const limit = quotaOf(id);
@@ -309,7 +309,7 @@ export function mount(ctx) {
           ? "正在下载公开价格…"
           : meta.updated
             ? `公开价格 · ${meta.updated} 更新 · ${(meta.count || 0).toLocaleString("en-US")} 个模型`
-            : "公开价格尚未下载，点右边的键刷新";
+            : "公开价格尚未下载";
       const refreshBtn = h("button", {
         type: "button", class: "k-btn-ico", "aria-label": "刷新价格数据", "data-tip": "刷新价格数据", html: icon("refresh"),
       });
