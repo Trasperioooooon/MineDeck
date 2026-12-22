@@ -13,8 +13,8 @@ import (
 // 平台上的隧道名、节点编号和节点名（internal/frpacct 新建、导入时记下）：存得进 tunnels.json、列表里带出来；
 // 以前存下的没有这几项照常能读、能存；自定义 frps 的隧道不留这几项。
 func TestPlatformFieldsSavedAndOldFileStillWorks(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	old := `{"seq":1,"tunnels":[{"id":"tun1","provider":"natfrp","name":"老隧道","credential":"plain-old-fake-key","proxyId":"9","autoStart":false}]}`

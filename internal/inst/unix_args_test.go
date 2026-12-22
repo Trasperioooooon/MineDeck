@@ -380,11 +380,11 @@ func TestSameLaunchTargetPrevTrustAndReinstallCrossOS(t *testing.T) {
 	if err != nil || plan.launchTarget != unixTarget {
 		t.Fatalf("跨系统重装应顺利纠正 launchTarget：err=%v plan=%+v", err, plan)
 	}
-	if n, err := verifyStagedLaunch(stageDir, unixTarget, true); err != nil || n != 4 {
+	if n, err := verifyStagedLaunch(stageDir, unixTarget, true, launchTailReinstall); err != nil || n != 4 {
 		t.Fatalf("unix_args.txt（冒号分隔）应核对 4 个文件通过：n=%d err=%v", n, err)
 	}
 	_ = os.Remove(filepath.Join(stageDir, "libraries", "c", "c.jar"))
-	if _, err := verifyStagedLaunch(stageDir, unixTarget, true); err == nil || !strings.Contains(err.Error(), "libraries/c/c.jar") {
+	if _, err := verifyStagedLaunch(stageDir, unixTarget, true, launchTailReinstall); err == nil || !strings.Contains(err.Error(), "libraries/c/c.jar") {
 		t.Errorf("unix_args.txt 缺少依赖库时应精确报出缺失路径：%v", err)
 	}
 }

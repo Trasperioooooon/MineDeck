@@ -36,8 +36,8 @@ func resetMemConfig(t *testing.T) {
 }
 
 func TestGlobalFrpsAddUpdateAndPublicAddr(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	setupGlobalFrpsBase(t)
 	resetMemConfig(t)
@@ -86,8 +86,8 @@ func TestGlobalFrpsAddUpdateAndPublicAddr(t *testing.T) {
 }
 
 func TestMigrateGlobalFrps(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	dir := setupGlobalFrpsBase(t)
 	resetMemConfig(t)

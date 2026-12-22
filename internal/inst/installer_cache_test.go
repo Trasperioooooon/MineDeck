@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,6 +36,39 @@ func makeFakeInstallerJar(t *testing.T, path string, files map[string][]byte) {
 	}
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 老式安装器不认 --mirror，带上就退出（2026-12-22 真机：Forge 1.7.10、1.8.9、1.9.4 都装不上）；新的照旧带。
+func TestInstallerArgsMirror(t *testing.T) {
+	dir := t.TempDir()
+	const legacy, modern = "forge-1.7.10-10.13.4.1614-1.7.10-installer.jar", "forge-1.20.1-47.4.10-installer.jar"
+	makeFakeInstallerJar(t, filepath.Join(dir, legacy), map[string][]byte{
+		"install_profile.json": []byte(`{"install":{"filePath":"forge-1.7.10-10.13.4.1614-1.7.10-universal.jar","minecraft":"1.7.10"},"versionInfo":{"id":"1.7.10-Forge","libraries":[{"name":"lzma:lzma:0.0.1"}]}}`),
+	})
+	makeFakeInstallerJar(t, filepath.Join(dir, modern), map[string][]byte{
+		"install_profile.json": []byte(`{"spec":1,"version":"1.20.1-forge-47.4.10","libraries":[]}`),
+	})
+	oldBase := app.Base
+	app.Base = t.TempDir()
+	t.Cleanup(func() {
+		_, _ = app.UpdateConfig(func(c *app.Config) error { c.Source = "auto"; return nil })
+		app.Base = oldBase
+	})
+	for _, c := range []struct {
+		source, jar string
+		mirror      bool
+	}{{"auto", legacy, false}, {"mirror", legacy, false}, {"official", legacy, false}, {"auto", modern, true}, {"mirror", modern, true}, {"official", modern, false}} {
+		if _, err := app.UpdateConfig(func(cfg *app.Config) error { cfg.Source = c.source; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		args := installerArgs(dir, c.jar)
+		if want := []string{"-jar", c.jar, "--installServer", "."}; !slices.Equal(args[:4], want) {
+			t.Errorf("%s 的参数应以 %q 开头，实际 %q", c.jar, want, args)
+		}
+		if got := slices.Contains(args, "--mirror"); got != c.mirror {
+			t.Errorf("下载源 %s，%s 带 --mirror：应为 %v，实际 %q", c.source, c.jar, c.mirror, args)
+		}
 	}
 }
 

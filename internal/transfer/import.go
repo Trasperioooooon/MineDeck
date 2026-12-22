@@ -418,7 +418,7 @@ func carriedWorldFrom(t *tasks.Task, wf *inst.WorldFrom, dir string) *inst.World
 }
 
 // downloadCore 瘦身模式：按 manifest 走创建流水线的同一条路把核心拉下来（含源切换与校验）。
-// 返回启动方式和（Fabric 特有）定下来的加载器版本。
+// 返回启动方式和定下来的加载器版本（Fabric 清单里没写时选的那个、Forge 补全了分支后缀的那个；别的核心是空串，用清单里的）。
 func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPath string) (launch, build string, err error) {
 	t.StartStep(2)
 	core, mc := mf.Core.Core, mf.Core.MC
@@ -469,6 +469,7 @@ func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPat
 		return "jar:" + art.FileName, loader, nil
 
 	case mcsrc.CoreForge:
+		build = mcsrc.ForgeFullBuild(ctx, mc, build) // 清单里的可能不带分支后缀（原服务器是接管来的）
 		art := mcsrc.ForgeInstallerArtifact(ctx, mc, build)
 		if err := inst.FetchArtifact(ctx, t, art, "forge", dir, art.FileName); err != nil {
 			return "", "", err
@@ -486,7 +487,8 @@ func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPat
 				return "", "", err
 			}
 		}
-		return installCore(ctx, t, javaPath, dir, fmt.Sprintf("forge-%s-%s-installer.jar", mc, build), core, mc)
+		target, _, err := installCore(ctx, t, javaPath, dir, art.FileName, core, mc)
+		return target, build, err
 
 	case mcsrc.CoreNeoForge:
 		_, paths, err := mcsrc.NeoBuilds(ctx, mc)
@@ -515,11 +517,14 @@ func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPat
 	return "jar:server.jar", "", nil
 }
 
-// installCore Forge / NeoForge：跑安装器，随后探测启动方式，删掉安装器 jar。
+// runInstaller 是变量：测试里换成不跑 Java、直接放文件的。
+var runInstaller = inst.RunInstaller
+
+// installCore Forge / NeoForge：跑安装器，随后探测启动方式、核对启动文件，删掉安装器 jar。
 func installCore(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string, core mcsrc.Core, mc string) (string, string, error) {
 	t.StartStep(3)
-	t.Logf("运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）...")
-	if err := inst.RunInstaller(ctx, t, javaExe, dir, installerJar); err != nil {
+	t.Logf(inst.InstallerStartLog)
+	if err := runInstaller(ctx, t, javaExe, dir, installerJar); err != nil {
 		return "", "", err
 	}
 	target, err := inst.LocateLaunchTarget(dir, core, ctx, mc)
@@ -527,6 +532,12 @@ func installCore(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar 
 		return "", "", err
 	}
 	t.Logf("启动目标: %s", target)
+	// 同新建服务器：核对启动要用的文件都在，没装完整就让导入失败，不等开服才崩
+	n, err := inst.VerifyInstalledLaunch(dir, target)
+	if err != nil {
+		return "", "", err
+	}
+	t.Logf("已核对启动要用的 %d 个文件，都在", n)
 	os.Remove(filepath.Join(dir, installerJar))
 	return target, "", nil
 }

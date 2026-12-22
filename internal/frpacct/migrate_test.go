@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync"
 	"testing"
 
 	"minedeck/internal/app"
@@ -220,5 +222,67 @@ func TestExpireDropsLegacy(t *testing.T) {
 	}
 	if _, ok := k.m[oldNatFrpKey]; ok {
 		t.Fatalf("旧的应一起删掉：%v", k.m)
+	}
+}
+
+type tempUnusableErr struct{}
+
+func (tempUnusableErr) Error() string { return "系统钥匙串暂时锁定" }
+func (tempUnusableErr) Is(target error) bool {
+	return target == secret.ErrUnreadable || target == secret.ErrKeyUnusable
+}
+
+type lockableKeyStore struct {
+	*memKeys
+	mu         sync.Mutex
+	lockedKeys map[string]bool
+}
+
+func (l *lockableKeyStore) Get(name string) (string, error) {
+	l.mu.Lock()
+	locked := l.lockedKeys[name]
+	l.mu.Unlock()
+	if locked {
+		return "", tempUnusableErr{}
+	}
+	return l.memKeys.Get(name)
+}
+
+// macOS 下系统钥匙串暂时不可用（未解锁或用户点拒绝，同时满足 ErrUnreadable 与 ErrKeyUnusable）时，
+// 旧键名下的凭据绝不能被静默删除；解锁恢复后下一次访问自动完成迁移。
+func TestLegacyKeptWhenKeyTemporarilyUnusableOnDarwin(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("仅验证 macOS 钥匙串暂时不可用时的旧键防误删保护")
+	}
+	base := newMemKeys()
+	base.m[oldOpenFrpKey] = fakeAuth
+	base.m[oldNatFrpKey] = fakeKey
+	base.m[keyNatFrp] = fakeKey2
+	ks := &lockableKeyStore{
+		memKeys: base,
+		lockedKeys: map[string]bool{
+			oldOpenFrpKey: true, // L175：读旧键返回 ErrKeyUnusable
+			keyNatFrp:     true, // L181：旧键可读但读新键返回 ErrKeyUnusable
+		},
+	}
+
+	s, _ := newSvcWith(t, ks)
+	if base.get(oldOpenFrpKey) != fakeAuth || base.get(keyOpenFrp) != "" {
+		t.Fatalf("钥匙串锁定时不应删掉旧 OpenFrp 凭据：%v", base.m)
+	}
+	if base.get(oldNatFrpKey) != fakeKey || base.get(keyNatFrp) != fakeKey2 {
+		t.Fatalf("新键读取受阻时不应删掉旧樱花凭据：%v", base.m)
+	}
+
+	ks.mu.Lock()
+	ks.lockedKeys = nil
+	ks.mu.Unlock()
+
+	st := s.Status()
+	if st.OpenFrp.State != "connected" || st.NatFrp.State != "connected" {
+		t.Fatalf("钥匙串解锁后状态应恢复已连接：%+v", st)
+	}
+	if base.get(keyOpenFrp) != fakeAuth || base.get(oldOpenFrpKey) != "" || base.get(keyNatFrp) != fakeKey2 || base.get(oldNatFrpKey) != "" {
+		t.Fatalf("钥匙串解锁后应完成迁移并清理旧键：%v", base.m)
 	}
 }

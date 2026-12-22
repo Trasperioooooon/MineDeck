@@ -189,7 +189,7 @@ func (m *Manager) startInstance(i *Instance) error {
 	go func() {
 		sawLevel := false
 		readPipeLines(stdout, func(raw []byte) {
-			line := strings.TrimRight(decodeConsole(raw, i.consoleEnc()), "\r")
+			line := pipeLine(raw, i.consoleEnc())
 			i.Console.Append(line)
 			if !sawLevel && preparingLevel(line) {
 				sawLevel = true
@@ -704,6 +704,11 @@ func preparingLevel(line string) bool {
 		return false
 	}
 	return strings.Contains(s, `Preparing level "`)
+}
+
+// pipeLine 把服务器输出的一行原始字节变成控制台里显示、拿去识别的那一行：按编码解码，去掉行尾回车符和行首提示符的残迹（见 mclog.StripPrompt）。
+func pipeLine(raw []byte, enc string) string {
+	return mclog.StripPrompt(strings.TrimRight(decodeConsole(raw, enc), "\r"))
 }
 
 // decodeConsole 按实例配置解码服务器输出（解决老 Forge 包 GBK 中文乱码）。

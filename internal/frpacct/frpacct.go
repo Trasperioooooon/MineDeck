@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -172,13 +173,13 @@ func (s *Service) migrateLocked(p string) (fallback string) {
 		return ""
 	}
 	v, err := s.keys.Get(old)
-	if err != nil && !errors.Is(err, secret.ErrUnreadable) {
-		return "" // 存储本身读不了
+	if err != nil && (!errors.Is(err, secret.ErrUnreadable) || (runtime.GOOS == "darwin" && errors.Is(err, secret.ErrKeyUnusable))) {
+		return "" // 存储本身读不了，或钥匙串暂时未解锁/未授权时绝不删掉旧键
 	}
 	if v = strings.TrimSpace(v); v != "" { // 解不开的 v 是空的：不挪，下面直接删
 		cur, err := s.keys.Get(keyName(p))
 		switch {
-		case err != nil && !errors.Is(err, secret.ErrUnreadable):
+		case err != nil && (!errors.Is(err, secret.ErrUnreadable) || (runtime.GOOS == "darwin" && errors.Is(err, secret.ErrKeyUnusable))):
 			return ""
 		case err == nil && cur == "" && !(p == NatFrp && a.session != ""):
 			if err := s.keys.Set(keyName(p), v); err != nil {

@@ -33,8 +33,8 @@ func statusOf(t *testing.T, m *Manager, id string) Status {
 }
 
 func TestEditKeepsStoredCredential(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	for _, prov := range []string{"openfrp", "natfrp"} {
 		t.Run(prov, func(t *testing.T) {
@@ -67,8 +67,8 @@ func TestEditKeepsStoredCredential(t *testing.T) {
 }
 
 func TestEditKeepRules(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	m := NewManager()
@@ -119,8 +119,8 @@ func TestEditKeepRules(t *testing.T) {
 
 // 以前存下的、指向网页端口的自定义 frps 隧道：只改名称也不放行（编辑守住 PR #20 那道检查）
 func TestEditKeepsGuardPort(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	const web = 27333

@@ -173,10 +173,15 @@ func mrpackCoreSpec(core mcsrc.Core) (exportCore mcsrc.Core, mrLoader string, mo
 	return "", "", "", "", "", false
 }
 
+// cleanLoaderBuild 写进 .mrpack 的加载器版本。Forge 只留数字的那一段：前面的「<mc>-」、老版本后面的分支后缀都去掉，
+// Modrinth 和别的启动器认的是这种写法（1.7.10 写 10.13.4.1614，不写 10.13.4.1614-1.7.10）。
 func cleanLoaderBuild(core mcsrc.Core, mc, build string) string {
 	b := strings.TrimSpace(build)
-	if core == mcsrc.CoreForge && mc != "" {
-		b = strings.TrimPrefix(b, mc+"-")
+	if core == mcsrc.CoreForge {
+		if mc != "" {
+			b = strings.TrimPrefix(b, mc+"-")
+		}
+		b = mcsrc.ForgeBuildNumber(b)
 	}
 	return b
 }

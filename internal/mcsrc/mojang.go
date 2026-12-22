@@ -3,6 +3,7 @@ package mcsrc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -106,13 +107,18 @@ func getManifest(ctx context.Context) (*manifest, map[string]int, error) {
 	}
 	var m manifest
 	cachePath := manifestCachePath()
-	b, err := dl.FetchBytes(ctx, URLPair(officialManifestURL))
-	if err == nil {
-		if jerr := json.Unmarshal(b, &m); jerr == nil && len(m.Versions) > 0 {
-			_ = os.WriteFile(cachePath, b, 0o644)
-		} else {
-			err = fmt.Errorf("清单解析失败")
+	// 每个源取回来先看解析得了吗：镜像的几个节点给过截断的清单（2026-12-22，固定少最后 295 字节），状态码照样是 200。
+	// 不看内容的话官方源就轮不到了，没有旧缓存的新安装一台服务器都建不了
+	b, err := dl.FetchBytesChecked(ctx, URLPair(officialManifestURL), func(b []byte) error {
+		var got manifest
+		if json.Unmarshal(b, &got) != nil || len(got.Versions) == 0 {
+			return errors.New("清单解析失败")
 		}
+		m = got
+		return nil
+	})
+	if err == nil {
+		_ = os.WriteFile(cachePath, b, 0o644)
 	}
 	if err != nil {
 		if cb, cerr := os.ReadFile(cachePath); cerr == nil &&

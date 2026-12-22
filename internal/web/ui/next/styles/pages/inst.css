@@ -783,9 +783,9 @@
 }
 .in-dga.in-dgj:hover { background: var(--accent-solid-hov); }
 .in-dga.in-dgj.is-busy { opacity: var(--op-dim); cursor: default; }
-/* 「重新安装核心」（B5-34）没停时灰着也能点、点了弹原因：同共用件灰着的键，去掉强调色换次要底加淡字 */
-.in-dga.in-dgr[aria-disabled="true"],
-.in-dga.in-dgr[aria-disabled="true"]:hover {
+/* 横幅上的强调键（「重新下载 Java」、「重新安装核心」）不能点时灰着也能点、点了弹原因：同共用件灰着的键，去掉强调色换次要底加淡字 */
+.in-dga.in-dgj[aria-disabled="true"],
+.in-dga.in-dgj[aria-disabled="true"]:hover {
   background: var(--term-field);
   color: var(--term-muted);
   opacity: var(--op-disabled);

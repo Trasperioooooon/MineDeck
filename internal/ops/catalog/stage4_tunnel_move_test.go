@@ -201,7 +201,11 @@ func waitTaskEnded(t *testing.T, mgr *tasks.Manager, id string) tasks.Snapshot {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		snap := mgr.Get(id).Snapshot()
-		if snap.Ended {
+		// 任务先标成结束、紧接着才放开「正在迁移」的占用：等它也放开，不然下一条用例开同名的服务器会撞上（12-22 CI 上碰到过）
+		tunnelMoveMu.Lock()
+		held := len(tunnelMovingKeys)
+		tunnelMoveMu.Unlock()
+		if snap.Ended && held == 0 {
 			return snap
 		}
 		time.Sleep(10 * time.Millisecond)

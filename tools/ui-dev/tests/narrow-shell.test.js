@@ -111,6 +111,7 @@ module.exports = {
     await page.$eval("#pages > .pg", el => { el.scrollTop = el.scrollHeight; });
     const b = await box(page, ".in-cin");
     t.ok(b.t >= 0 && b.b <= 812 - 320, "命令行在键盘上面：" + JSON.stringify(b));
+    t.ok(812 - 320 - b.b <= 40, "命令行贴着键盘，中间不空一大截（离键盘 " + Math.round(812 - 320 - b.b) + "）");
     t.ok(parseFloat(await page.$eval(".in-cin input", el => getComputedStyle(el).fontSize)) >= 16, "输入框的字不小于 16，iOS 才不会一点就放大");
     await page.fill(".in-cin input", "say 手机上发的");
     await page.tap(".in-snd");

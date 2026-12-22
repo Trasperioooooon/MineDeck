@@ -95,8 +95,8 @@ func TestFrpcCacheGoneAfterDownload(t *testing.T) {
 
 // 启动隧道时 frpc 被拦下或转眼不见了：返回的错误和卡片上都是中文说明，系统给的原文记在日志里；别的启动错误照旧。
 func TestStartShowsAntivirusHint(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	old := startFrpc

@@ -770,6 +770,13 @@ func (s *Service) setProvider(pt ProviderPatch, saved *Settings) (err error) {
 	// 换了服务商，或者地址换到了别的网站：旧 Key 不能带过去（免得发给别人），清掉。
 	// 同一个网站只改路径或接口协议，Key 照旧（界面上写着「留空不修改」）。
 	if newKey == nil && (changedPreset || !SameSite(st.BaseURL, old.BaseURL)) {
+		// 旧 Key 一时读不出来（钥匙串锁着、主密钥文件用不了）就先停下：那把多半还是好的，在这里清掉就找不回来了，
+		// 恢复以后再换。用户自己点的清除、停用不走这里，锁着也照样能清。
+		if s.keys != nil {
+			if _, err := s.keys.Get(KeyName); errors.Is(err, secret.ErrKeyUnusable) {
+				return fmt.Errorf("保存设置失败：%w", err)
+			}
+		}
 		empty := ""
 		newKey = &empty
 	}
@@ -799,7 +806,18 @@ func (s *Service) commitLocked(st Settings, newKey *string) error {
 		s.st = st
 		return nil
 	}
-	old, oldKey := s.st, s.key() // 旧 Key 解不开的按没有算：退回以后就是没填 Key
+	old, oldKey := s.st, ""
+	if s.keys != nil {
+		k, err := s.keys.Get(KeyName)
+		if *newKey != "" && errors.Is(err, secret.ErrKeyUnusable) {
+			// 钥匙串锁着、主密钥文件一时用不了：新 Key 这时也存不进去。趁旧 Key 和设置都没动就停下，恢复以后旧 Key 照样能用；
+			// 往下走会先删掉旧 Key，等新 Key 存不进去想放回来时，手里却没有它的原文
+			return fmt.Errorf("保存 Key 失败：%w", err)
+		}
+		if err == nil {
+			oldKey = k // 真解不开的按没有算：退回以后就是没填 Key
+		}
+	}
 	if err := s.setKey(""); err != nil {
 		return err
 	}

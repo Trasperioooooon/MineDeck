@@ -547,10 +547,10 @@ func (e *env) connected() *env {
 	return e
 }
 
-// needDPAPI 隧道列表存凭据需要平台密钥存储，目前仅 Windows 与 Linux 支持。
+// needDPAPI 隧道列表存凭据需要平台密钥存储，目前支持 Windows、Linux 与 macOS。
 func needDPAPI(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 }
 
