@@ -1,0 +1,105 @@
+/* 全局设置 →「AI（可选）」拆成两个子页的草图（2026-12-22）。说明写在 settings-ai2.js 开头。
+   字段、下拉、分段、开关、菜单、弹窗、保存条沿用 settings-ai.css 的 sai-*，这里只写新加的，前缀 sa2-。
+   几何：内容面板里面 852 × 642，左 484、右 360、隔 8；栏圆角 18，栏里的块圆角 10，内边距 14 / 20（左）、16 / 20（右）。 */
+
+.sa2 { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: minmax(0, 1fr) 52px; gap: 8px; }
+.sa2.one { grid-template-rows: minmax(0, 1fr); }
+.sa2 [hidden] { display: none !important; }
+.sa2-l { grid-area: 1 / 1; padding: 14px 20px 8px; display: flex; flex-direction: column; gap: 16px; }
+.sa2-r { grid-area: 1 / 2 / -1 / 3; padding: 4px 20px 12px; display: flex; flex-direction: column; }
+
+/* 接口参数：预设已经配好的写成一行字；选「自定义」时这一行换成四个能改的格子。下面的「模型能力」钉在栏底，换来换去都不动 */
+.sa2-adv { display: flex; align-items: center; gap: 8px; min-height: 20px; font-size: 12.5px; line-height: 18px; color: var(--muted); cursor: default; }
+.sa2-adv b { font-weight: 500; color: var(--text); }
+.sa2-adv i.d { width: 3px; height: 3px; border-radius: 2px; background: var(--faint); }
+
+/* 模型能力：贴栏边 8、圆角 10 的一块。上面一行是名字、测试结果和「测试连接」，下面三格，一格一件事 */
+.sa2-cap { margin: auto -12px 0; padding: 8px; border-radius: 10px; box-sizing: border-box; background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
+.sa2-caph { height: 36px; display: flex; align-items: center; gap: 10px; padding-left: 8px; min-width: 0; }
+.sa2-caph > span:first-child { flex: none; font-size: 13px; font-weight: 600; }
+.sa2-capr { flex: 1; min-width: 0; font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; cursor: default; }
+.sa2-capr.bad { color: var(--danger-text); }
+.sa2-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sa2-tile { height: 60px; padding: 0 12px; border-radius: 10px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; cursor: default;
+            background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); }
+.sa2-tile > span { font-size: 12px; line-height: 18px; color: var(--muted); }
+.sa2-tile > b { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; line-height: 20px; font-weight: 600; white-space: nowrap; }
+.sa2-tile > b i { width: 7px; height: 7px; border-radius: 0; flex: none; background: var(--faint); }
+.sa2-tile > b em { font-style: normal; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sa2-tile.ok > b i { background: var(--success-text); }
+.sa2-tile.warn > b { color: var(--warning-text); } .sa2-tile.warn > b i { background: var(--warning-text); }
+.sa2-tile.bad > b { color: var(--danger-text); } .sa2-tile.bad > b i { background: var(--danger-text); }
+.sa2-tile.na > b { color: var(--muted); font-weight: 500; }
+
+/* 模型列表：一行 36 高，名字后面是能力的小图标，右边单价；上面一排筛选 */
+.sa2-fl { display: flex; gap: 4px; padding: 2px 2px 4px; }
+.sa2-fl button { height: 28px; padding: 0 12px; border-radius: 14px; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.sa2-fl button:hover { background: var(--hover); color: var(--text); }
+.sa2-fl button.on { background: var(--accent-subtle); color: var(--accent-text); font-weight: 500; }
+.sai-pop .sai-mo.sa2-mo { height: 36px; }
+.sa2-mo > span:nth-of-type(1) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sai-pop .sa2-mo .sa2-ab { display: flex; gap: 6px; flex: none; }
+.sai-pop .sa2-mo .sa2-ab .ico { opacity: 1; width: 14px; height: 14px; color: var(--muted); }
+.sa2-mo .sa2-pr { flex: none; width: 84px; text-align: right; font-family: var(--font); font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+
+/* 右栏：一段一段，段名 36 高，段之间一道细线 */
+.sa2-sec { padding-bottom: 14px; }
+.sa2-sec + .sa2-sec { border-top: 1px solid var(--border); padding-top: 4px; }
+.sa2-sec:last-child { padding-bottom: 0; }
+.sa2-sh { height: 36px; display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; }
+.sa2-sh .sai-hb { margin: 0 -6px 0 auto; }
+/* 花费：今天一个大数，本月跟在后面 */
+.sa2-cost { display: flex; align-items: baseline; gap: 10px; height: 32px; font-variant-numeric: tabular-nums; cursor: default; }
+.sa2-cost b { font-size: 20px; line-height: 28px; font-weight: 600; }
+.sa2-cost span { font-size: 12.5px; color: var(--muted); }
+/* 每个功能一行：名字、已用 / 上限（上限点了就能改），下面一条 4 像素的进度 */
+.sa2-q { padding: 8px 0 0; }
+.sa2-q .ln { height: 24px; display: flex; align-items: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+.sa2-q .ln > span:first-child { cursor: default; }
+.sa2-q .us { margin-left: auto; color: var(--muted); font-size: 12.5px; }
+.sa2-q .lim { display: inline-flex; align-items: center; height: 24px; margin-right: -6px; border-radius: 6px; }
+.sa2-q .lim > span { min-width: 20px; padding: 0 6px; font-size: 12.5px; font-weight: 500; color: var(--text); text-align: right; }
+.sa2-q .bar { height: 4px; margin-top: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text) 14%, transparent); overflow: hidden; }
+.sa2-q .bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); transform-origin: left; transition: transform .32s cubic-bezier(.3, .7, .2, 1); }
+.sa2.still .sa2-q .bar i { transition: none; }
+.sa2-q .bar.full i { background: var(--warning-text); }
+.sa2-kv { height: 36px; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.sa2-kv > span:first-child { flex: none; cursor: default; }
+.sa2-kv .v { margin-left: auto; min-width: 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.sa2-kv .v.mono { font-family: var(--mono); font-size: 12px; }
+.sa2-kv .sai-hb { margin-right: -6px; }
+
+/* ---- 外部 AI 工具 ---- */
+.sa2-m { padding: 14px 20px 14px; display: flex; flex-direction: column; gap: 0; grid-area: 1 / 1; }
+.sa2-m .sai-hd { margin-bottom: 8px; }
+.sa2-off { opacity: .45; }
+/* 一个工具一行：44 高、圆角 10，行的底往两边各伸 8。连着的带灯，右边是这个工具能用的最省事的办法 */
+.sa2-tl { display: flex; flex-direction: column; gap: 2px; margin: 0 -12px; }
+.sa2-tr { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 8px 0 12px; border-radius: 10px; min-width: 0; transition: background .15s; }
+.sa2-tr:hover { background: var(--hover); }
+.sa2-tr > .ico { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.sa2-tr .nm { flex: none; font-size: 13px; font-weight: 500; }
+.sa2-tr .st { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; cursor: default; }
+.sa2-tr .st i { width: 6px; height: 6px; flex: none; background: var(--success-text); }
+.sa2-lk { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border); }
+.sa2-mt { height: 36px; display: flex; align-items: center; font-size: 13.5px; font-weight: 600; }
+
+/* 待确认：一条提案一行，点了打开助手抽屉里的那张确认卡片 */
+.sa2-pd { display: flex; flex-direction: column; gap: 4px; margin: 0 -12px; }
+.sa2-pd button { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 8px 6px 12px; border: 0; border-radius: 10px; background: var(--warning-subtle); font: inherit; text-align: left; color: var(--text); cursor: pointer; }
+.sa2-pd button > span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sa2-pd b { font-size: 13px; line-height: 20px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sa2-pd small { font-size: 12px; line-height: 18px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sa2-pd .ico { width: 15px; height: 15px; flex: none; color: var(--warning-text); }
+/* 最近操作：一条 40 高，左边结果灯，中间做了什么，右边时间 */
+.sa2-lg { flex: 1; min-height: 0; margin: 0 -12px; }
+.sa2-lg .list { padding: 0 12px; box-sizing: border-box; }
+.sa2-lr { display: flex; align-items: center; gap: 10px; height: 44px; font-size: 13px; min-width: 0; cursor: default; }
+.sa2-lr > i { width: 7px; height: 7px; flex: none; background: var(--success-text); }
+.sa2-lr.no > i { background: var(--faint); } .sa2-lr.bad > i { background: var(--danger-text); }
+.sa2-lr > span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sa2-lr b { font-weight: 500; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sa2-lr small { font-size: 12px; line-height: 16px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sa2-lr time { flex: none; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.sa2-em { flex: 1; display: grid; place-items: center; font-size: 13px; color: var(--muted); }
+.sa2-em:has(+ *) { flex: none; }
