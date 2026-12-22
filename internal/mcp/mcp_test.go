@@ -22,7 +22,7 @@ func TestOffByDefaultAndToggle(t *testing.T) {
 		t.Fatal("默认应关闭，也没有令牌")
 	}
 	r := f.post(legacyReq(1, "initialize", map[string]any{"protocolVersion": "2025-06-18"}))
-	if r.status != http.StatusForbidden || r.code() != CodeDisabled || !strings.Contains(r.raw, "MCP 接口没有打开") || !strings.Contains(r.raw, "设置 → AI（可选）→ MCP 接口") {
+	if r.status != http.StatusForbidden || r.code() != CodeDisabled || !strings.Contains(r.raw, "MCP 接口没有打开") || !strings.Contains(r.raw, "设置 → AI（可选）→ 外部 AI 工具") {
 		t.Fatalf("关闭时：%d %s", r.status, r.raw)
 	}
 	if _, err := os.Stat(filepath.Join(f.dir, "mcp", RuntimeFile)); err == nil {

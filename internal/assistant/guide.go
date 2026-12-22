@@ -15,8 +15,9 @@ import (
 var guidePages = map[string]string{
 	"settings.tunnels": "设置 → 内网穿透", "settings.download": "设置 → 下载与网络",
 	"settings.java": "设置 → Java 运行时", "settings.storage": "设置 → 存储位置",
-	"settings.ai": "设置 → AI", "settings.remote": "设置 → 手机远程管理",
-	"settings.cloud": "设置 → 云服务器", "settings.appearance": "设置 → 外观",
+	"settings.ai": "设置 → AI → 服务商", "settings.ai.tools": "设置 → AI → 外部 AI 工具", "settings.ai.usage": "设置 → AI → 用量与权限",
+	"settings.remote": "设置 → 手机远程管理",
+	"settings.cloud":  "设置 → 云服务器", "settings.appearance": "设置 → 外观",
 	"settings.about":   "设置 → 关于与其他",
 	"instance.console": "控制台", "instance.players": "玩家", "instance.net": "联机",
 	"instance.world.backups": "世界与备份 → 备份", "instance.world.map": "世界与备份 → 换地图",
