@@ -601,20 +601,16 @@ module.exports = {
 
     // 3. /next/ 全部管理页按 canManage 放开、纯本机路径保持 local 限制
     await page.goto(t.url("/next/#/settings/ai"));
-    await page.waitForSelector(".sai");
-    const aiCheck = await page.evaluate(() => {
-      const readFilesRow = document.querySelector('[data-read-files]');
-      const modelIn = document.querySelector('input[aria-label="模型"]');
-      const mcpSw = [...document.querySelectorAll('.sai-sec')].find(s => s.textContent.includes("MCP 接口"))?.querySelector('[role="switch"]');
-      const asstSw = [...document.querySelectorAll('.sai-sec')].find(s => s.textContent.includes("AI 助手"))?.querySelector('[role="switch"]');
-      return {
-        readFilesHidden: !!readFilesRow?.hidden,
-        modelDisabled: !!modelIn?.disabled,
-        asstDisabled: asstSw?.getAttribute("aria-disabled") === "true",
-        mcpDisabled: mcpSw?.getAttribute("aria-disabled") === "true",
-      };
-    });
-    t.eq(aiCheck, { readFilesHidden: true, modelDisabled: false, asstDisabled: false, mcpDisabled: true }, "Linux headless 会话 AI 页应可编辑、隐藏读本机文件并保持 MCP 只读");
+    // AI 设置的三个子页：服务商和局域网开关能改，MCP 只读，读取本机文件那一项不出现
+    const held = sel => page.locator(sel).first().evaluate(x => x.getAttribute("aria-disabled") === "true");
+    await page.waitForSelector(".sap .k-btn-pri:visible");
+    const connectHeld = await held(".sap .k-btn-pri:visible");
+    await page.goto(t.url("/next/#/settings/ai/tools"));
+    await page.waitForSelector('.sat-sw [role="switch"][aria-disabled="true"]');
+    await page.goto(t.url("/next/#/settings/ai/usage"));
+    await page.waitForSelector(".sau-q");
+    const aiCheck = { connectHeld, readFilesHidden: await page.locator(".sau-rd").isHidden(), asstDisabled: await held('.sau-sw [role="switch"]') };
+    t.eq(aiCheck, { connectHeld: false, readFilesHidden: true, asstDisabled: false }, "Linux headless 会话 AI 页应可编辑、隐藏读本机文件并保持 MCP 只读");
     await page.mouse.move(0, 0);
     await page.waitForTimeout(120);
     await saveShot(page, "headless-ai-canmanage.png");
@@ -804,7 +800,7 @@ module.exports = {
     await t.until(() => phonePage.evaluate(() => document.querySelector('.sr-tg-row [role="switch"]')?.getAttribute("aria-checked") === "false"), "Windows 手机会话关闭远程管理不应要求 currentPassword");
 
     await phonePage.goto(t.url("/next/#/settings/ai"));
-    await phonePage.waitForSelector('.sai input[aria-label="模型"]:disabled');
+    await phonePage.waitForSelector('.sap .k-btn-pri[aria-disabled="true"]:visible');
 
     await phonePage.goto(t.url("/next/#/settings/java"));
     await phonePage.waitForSelector('.sj [data-sj-act="dl"][aria-disabled="true"]');
