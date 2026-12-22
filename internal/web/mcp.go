@@ -23,6 +23,7 @@ func (s *Server) mcpRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/mcp", func(w http.ResponseWriter, r *http.Request) { s.do(w, r, "mcp.get", nil) })
 	mux.HandleFunc("PUT /api/mcp", func(w http.ResponseWriter, r *http.Request) { s.do(w, r, "mcp.set", bodyArgs(r)) })
 	mux.HandleFunc("POST /api/mcp/token", func(w http.ResponseWriter, r *http.Request) { s.do(w, r, "mcp.token.reset", nil) })
+	mux.HandleFunc("POST /api/mcp/open", func(w http.ResponseWriter, r *http.Request) { s.do(w, r, "mcp.open", bodyArgs(r)) })
 	mux.HandleFunc("GET /api/mcp/config", func(w http.ResponseWriter, r *http.Request) { s.do(w, r, "mcp.config", nil) })
 	mux.HandleFunc("GET /api/mcp/events", s.handleMCPEvents)
 }
