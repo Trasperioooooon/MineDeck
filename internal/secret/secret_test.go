@@ -23,15 +23,22 @@ func TestKeyFileProblemByPlatform(t *testing.T) {
 	if problem := KeyFileProblem(); (problem != "") != (runtime.GOOS == "linux") {
 		t.Fatalf("%s 上检查主密钥文件的结果不符：%q", runtime.GOOS, problem)
 	}
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		if ErrUnreadable.Error() != "保存的密钥读不出来。可能换了电脑或 Windows 用户。请重新填写。" {
 			t.Fatal("Windows 的密钥报错不应变化")
 		}
-	} else if !strings.Contains(ErrUnreadable.Error(), "secret.key") || strings.Contains(ErrUnreadable.Error(), "Windows 用户") {
-		t.Fatal("非 Windows 应提示主密钥文件可能丢失或被替换")
+	case "darwin":
+		if !strings.Contains(ErrUnreadable.Error(), "钥匙串") || strings.Contains(ErrUnreadable.Error(), "secret.key") || strings.Contains(ErrUnreadable.Error(), "Windows 用户") {
+			t.Fatalf("macOS 应提示系统钥匙串中的主密钥可能丢失或不匹配：%q", ErrUnreadable.Error())
+		}
+	default:
+		if !strings.Contains(ErrUnreadable.Error(), "secret.key") || strings.Contains(ErrUnreadable.Error(), "Windows 用户") {
+			t.Fatal("非 Windows 应提示主密钥文件可能丢失或被替换")
+		}
 	}
 	// 密文格式错误或来自其他系统，不应被同时存在的文件问题盖掉。
-	for _, s := range []string{"dpapi:@@", "keyfile:@@"} {
+	for _, s := range []string{"dpapi:@@", "keyfile:@@", "keychain:@@"} {
 		_, err := Unseal(s)
 		for _, e := range []error{err, CheckReadable(s)} {
 			if !errors.Is(e, ErrUnreadable) || errors.Is(e, ErrKeyUnusable) {
@@ -69,7 +76,7 @@ func TestStoreCorruptJSONAndUnreadableHints(t *testing.T) {
 		t.Fatal(herr)
 	}
 
-	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		if err := st.Set("cf.key", "recovered-secret"); err != nil {
 			t.Fatalf("Set 遇到坏 JSON 应能自动重建：%v", err)
 		}
@@ -107,6 +114,9 @@ func TestCrossPlatformSealedNeverReturnedAsPlaintext(t *testing.T) {
 	if !IsSealed("keyfile:AAAA") {
 		t.Fatal("IsSealed 必须识别 keyfile: 前缀")
 	}
+	if !IsSealed("keychain:AAAA") {
+		t.Fatal("IsSealed 必须识别 keychain: 前缀")
+	}
 	if IsSealed("plain-api-key") {
 		t.Fatal("纯明文不应被识别为已加密")
 	}
@@ -118,6 +128,7 @@ func TestCrossPlatformSealedNeverReturnedAsPlaintext(t *testing.T) {
 	}{
 		{"dpapi", "dpapi:AAAA"},
 		{"keyfile", "keyfile:AAAA"},
+		{"keychain", "keychain:AAAA"},
 	}
 
 	checkRejects := func(stage string) {
@@ -148,7 +159,16 @@ func TestCrossPlatformSealedNeverReturnedAsPlaintext(t *testing.T) {
 		t.Fatalf("仅做 Unseal/Readable 检查不应自动创建 %s: %v", KeyFileName, err)
 	}
 
-	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
+	if runtime.GOOS == "darwin" {
+		// 首轮检查在 secrets.json 留下了 keychain:AAAA，尚无主密钥时直接 Seal 必须被防损机制拦截。
+		if _, err := Seal("seed-live-key"); err == nil {
+			t.Fatal("已有 keychain: 密文但缺少主密钥时，Seal 必须拒绝自动新建主密钥")
+		}
+		if err := os.Remove(filepath.Join(dir, "secrets.json")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		if _, err := Seal("seed-live-key"); err != nil {
 			t.Fatalf("Seal failed: %v", err)
 		}

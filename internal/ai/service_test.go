@@ -253,6 +253,10 @@ func TestProviderSettingsAndKeyRules(t *testing.T) {
 		if v.Missing != "重新填写 Key（原来的 Key 解不开，可能换了电脑或 Windows 用户）" {
 			t.Fatal("Windows 的 Key 提示不应变化")
 		}
+	} else if runtime.GOOS == "darwin" {
+		if !strings.Contains(v.Missing, "钥匙串") || strings.Contains(v.Missing, "secret.key") || strings.Contains(v.Missing, "Windows 用户") {
+			t.Fatalf("macOS 应说明系统钥匙串中的主密钥可能丢失或不匹配：%q", v.Missing)
+		}
 	} else if !strings.Contains(v.Missing, "secret.key") || strings.Contains(v.Missing, "Windows 用户") {
 		t.Fatal("非 Windows 应说明主密钥文件可能丢失或被替换")
 	}

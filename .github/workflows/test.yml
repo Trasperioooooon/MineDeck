@@ -42,7 +42,7 @@ jobs:
         run: go test ./...
 
   # Mac 版（PR #32 起同一套代码按平台分文件）：守着 macOS 上 vet 干净、编得过、Go 测试都过，免得 Windows 上的改动又让 Mac 坏掉。
-  # 只对 Windows 有意义的用例在 Mac 上按平台分开写或跳过；钥匙串还没做（D01），要加密存储的用例在 Mac 上跳过（A93）。
+  # Mac 版密钥存储已接入系统钥匙串（测试默认走隔离内存桩，真钥匙串集成测试用专用测试 Service）；只对 Windows 有意义的用例在 Mac 上按平台分开写或跳过。
   go-macos:
     runs-on: macos-latest
     steps:
