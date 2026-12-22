@@ -356,6 +356,7 @@ const AI_ON = { preset: "claude", protocol: "anthropic", baseUrl: "https://api.a
 
 async function openDrawer(t) {
   const page = t.page;
+  await page.waitForSelector("#assistant-root", { state: "attached" }); // 助手装好以前点了没有反应
   await page.click('[data-dock="ai"]');
   await t.until(() => page.locator(".as-dw:not([hidden])").isVisible(), "AI 助手抽屉应打开");
   await t.until(() => page.locator(".as-ta").isVisible(), "输入框应就绪");

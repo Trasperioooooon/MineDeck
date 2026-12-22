@@ -274,6 +274,15 @@ export function createSession(ctx) {
     else ui().renderBody();
   }
 
+  /** 从会话记录回到对话。会话可能刚被清空或删完：没有会话时打字、选服务器都没有着落，照第一次打开那样接上一个或新建 */
+  async function backToChat() {
+    state.view = "chat";
+    state.editingListId = "";
+    state.confirmDelId = "";
+    if (state.curId) ui().renderBody();
+    else await loadStatusAndSessions();
+  }
+
   async function openNewSessionMenu(anchor) {
     let list = [];
     try { list = (await servers.load()) || []; } catch { list = []; }
@@ -418,7 +427,7 @@ export function createSession(ctx) {
 
   return {
     applyStatusToCur, syncCurStale, refreshCurState, loadStatusAndSessions,
-    createNewSession, replaceEmptySession, renewStaleEmpty, openSession, openNewSessionMenu,
+    createNewSession, replaceEmptySession, renewStaleEmpty, openSession, backToChat, openNewSessionMenu,
     renameSession, deleteSession, afterClearAll, openSentPreview, decideGuide, analyze, afterConnect,
   };
 }

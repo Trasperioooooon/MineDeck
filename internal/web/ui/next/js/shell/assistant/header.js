@@ -173,7 +173,7 @@ export function createHeader(ctx) {
         "aria-label": "返回对话",
         "data-tip": "返回对话",
         html: icon("arrowLeft"),
-        onclick: () => { state.view = "chat"; state.editingListId = ""; state.confirmDelId = ""; act.renderBody(); },
+        onclick: () => act.backToChat(),
       });
       const title = h("div", { class: "as-tt" },
         h("div", { class: "as-tn", text: "历史对话" }),

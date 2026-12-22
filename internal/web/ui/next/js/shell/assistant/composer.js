@@ -290,7 +290,12 @@ export function createComposer(ctx) {
   // ---- 整体同步（状态事件来时调用，不重建输入框）----
   function sync() {
     const s = state.cur;
-    if (!s || !taEl || !sendBtn || !clipBtn) return;
+    if (!taEl || !sendBtn || !clipBtn) return;
+    if (!s) { // 会话刚删掉：输入区的 DOM 是留着用的，上一个会话的提示不能还挂着
+      statusLinesEl.replaceChildren();
+      attachChipWrap.replaceChildren();
+      return;
+    }
 
     paintStatusLines();
     syncChips();

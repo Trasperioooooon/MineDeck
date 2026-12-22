@@ -1480,6 +1480,35 @@ module.exports = {
     release();
   },
 
+  "清空全部、删掉最后一条以后点返回对话：接上新会话，能直接发送": async t => {
+    await t.state({ ai: AI_ON, asst: { reset: true } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    const back = async () => {
+      await page.click('.as-hd button[aria-label="返回对话"]');
+      await t.until(() => t.mock.state.asst.sessions.length === 1 && t.mock.state.asst.sessions[0].subs.size > 0, "应有一个连着的新会话");
+      t.eq(await page.locator(".as-sl").count(), 0, "上一个会话的提示不该留着");
+      await page.fill(".as-ta", "你好");
+      await page.keyboard.press("Enter");
+      await t.until(() => page.locator(".as-u").count(), "应能直接发送");
+      await t.until(() => page.locator(".as-snd:not(.is-stop)").isVisible(), "回复完", 8000);
+    };
+    await pushSession(t, { needReply: true, items: [{ id: "i1", kind: "user", text: "旧的" }] });
+    await t.until(() => page.locator(".as-sl").count(), "先有一条提示");
+    await page.click('.as-hd button[aria-label="会话记录"]');
+    await page.click('.as-lf button:has-text("清空全部")');
+    await page.click('.k-mask:not(.is-leave) .k-dlg button:has-text("清空全部")');
+    await t.until(() => t.mock.state.asst.sessions.length === 0, "应清空");
+    await page.waitForSelector(".k-mask", { state: "detached" });
+    await back();
+    await page.click('.as-hd button[aria-label="会话记录"]');
+    await page.click(".as-sr .as-sr-more");
+    await page.click('.k-menu .k-menu-it:has-text("删除会话")');
+    await page.click('.as-sr-del button:has-text("删除")');
+    await t.until(() => t.mock.state.asst.sessions.length === 0, "应删掉");
+    await back();
+  },
+
   "第一次打开时建会话失败：抽屉里有内容，不是空白": async t => {
     await t.state({ ai: AI_ON, asst: { reset: true } });
     const page = await t.open("#/");
