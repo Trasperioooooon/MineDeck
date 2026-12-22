@@ -1,0 +1,90 @@
+# MineDeck 工作约定
+
+给在这个仓库里干活的 AI 和人看，Claude、Codex、Gemini 等共用这一份。
+
+MineDeck 是 Minecraft 一键开服工具。Go 单文件程序，内嵌网页界面：Windows 上开自己的窗口，Linux 上是无界面服务、用浏览器管理，Mac 版还在做。
+
+## 开工和收工
+
+- 开工先读 [docs/现状.md](docs/现状.md)，要追来历再翻 `docs/日志/`。
+- 收工时写一份日志，再改写现状，写法见 [docs/日志/README.md](docs/日志/README.md)。以后再做的事放 [docs/待办.md](docs/待办.md)。
+- 现状只写眼下的情况，一页左右。了结的事拿掉，不堆历史。
+
+## 要作者明说才做
+
+- 合并 PR、打标签、发版、部署官网、强推、删远端分支、改仓库设置。
+- 界面怎么改：先出草图，作者点头再写程序。作者定了某一点，不等于可以开工。
+
+验证过的改动，提交和推送自己判断。推 `main` 之前先 `git fetch`，不止一台电脑在推。
+
+## 仓库是公开的
+
+- 不写本机绝对路径、用户名、服务器地址、密钥和令牌。仓库里的文件用相对路径，仓库外的测试目录只写文件夹名。
+- 不写作者私下说的话和内部原因，理由只写能公开的。
+- 提交前把要提交的内容搜一遍。
+
+## 代码在哪
+
+| 位置 | 内容 |
+|---|---|
+| `cmd/minedeck/` | 程序入口、窗口、托盘 |
+| `internal/inst/` | 服务器的创建、启停、备份 |
+| `internal/ops/` | 所有操作的目录和权限，界面、AI、MCP 都走这里 |
+| `internal/web/` | 接口；界面在 `internal/web/ui/next/`，无框架 |
+| `internal/dl/`、`internal/java/`、`internal/mcsrc/` | 下载、Java、各核心的版本来源 |
+| `internal/tunnel/`、`internal/frpacct/` | 内网穿透和平台账户 |
+| `internal/cloudconn/`、`internal/cloudssh/`、`internal/cloudrelay/` | 管理云服务器 |
+| `internal/secret/` | 密钥的加密存储 |
+| `tools/ui-dev/` | 仿真后端和界面测试 |
+| `companion/`、`bridge/voicechat/` | 游戏内的配套模组，MIT 许可，和主程序不同 |
+| `design-system/` | 界面规范 `MASTER.md` 和草图 |
+| `site/`、`website/` | 介绍页和官网 |
+
+## 构建和运行
+
+程序把自己所在的文件夹当数据目录，所以**要编到仓库外面再运行，不要在仓库里运行程序或 `go run`**：
+
+```powershell
+go build -o ..\MineDeck-dev\MineDeck.exe ./cmd/minedeck
+```
+
+界面是编进程序的，改完要重新编译才看得到。只看界面不用编译：在 `tools/ui-dev` 里 `npm run mock`。
+
+## 测试
+
+| 改了什么 | 跑什么 |
+|---|---|
+| Go 代码 | 先跑改过的包，收尾跑 `go vet ./...` 和 `go test ./...` |
+| `internal/web/ui/` 或 `tools/ui-dev/` | 在 `tools/ui-dev` 里 `node tests/run.js`，可以加正则只跑一部分 |
+| 样式 | 另跑 `go test ./internal/web -run TestNextStylesUseTokens` 和 `go test ./internal/themes` |
+| `companion/`、`bridge/voicechat/` | 对应的 `update-embedded.sh --check` |
+
+- **CI 不跑界面测试**，合并前和发版前要在本机跑全量。
+- Go 全量和界面全量不要同时跑，会互相拖到超时。
+- 跳过的用例不算通过。验收安全相关的包时加 `-v`，看有没有 SKIP。
+- 改安装、下载、校验的流程，要用全新文件夹把支持的几代版本真装一遍。读代码和跑用例看不出能不能装上。
+- 改并发、权限、路径校验、删文件、数据迁移时，把修复改回去，确认新用例会失败。
+- 没跑过的照实写没跑。
+
+## 写代码
+
+- 先找有没有现成的实现，不写第二份。函数太长就拆。
+- 注释写为什么这样做，不引用仓库里查不到的编号。测试文件按功能起名，不按评审轮次。
+- 产品代码里不再新增只给测试用的导出函数。
+- 修一处毛病时，先在全仓库找同类写法，一起处理。
+- 只修正常使用会碰上的问题。罕见的边角情况记下来，不顺手改。
+
+容易踩的：
+
+- Go 的空切片编成 JSON 是 `null`，前端会崩。后端给 `[]T{}`，前端也要兜底。
+- 接口的回答都包一层 `{ok, data}`，写假服务器时别漏。
+- 前端用 `h()` 建节点，用户和后端给的字走 `text`。非要拼 HTML 时先过 `esc()`。
+- 从 `server.properties` 读值做安全判断用 `inst.JavaProps`。外来文件落进服务器文件夹前过 `inst.IsControlFile`。
+- 检查路径有没有越界用 `inst.RealPathStrict` 和 `inst.InsideReal`。Windows 的目录联接，标准库解不开。
+- 服务器文件夹的路径只用英文字符，有的核心不认中文路径。
+
+## 界面和文案
+
+- 以 [design-system/MASTER.md](design-system/MASTER.md) 为准，动手前先读第 0 节，做完按第 10 节检查；前端代码怎么分见 [design-system/前端结构.md](design-system/前端结构.md)。
+- 界面上说「服务器」「文件夹」，给 AI 和 MCP 看的说明里说「实例」。
+- 文案书面、简短，不加解释性的句子。报错先给一句中文结论，原文收进详情。
