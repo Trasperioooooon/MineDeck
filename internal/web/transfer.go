@@ -199,15 +199,16 @@ func (s *Server) handleTransferUpload(w http.ResponseWriter, r *http.Request) {
 			return nil, fmt.Errorf("只支持 .mdpack 交接包（收到 %s）", string(shown))
 		}
 		dir := filepath.Join(app.CacheDir, "transfer", "import")
-		dest := filepath.Join(dir, fmt.Sprintf("%d.mdpack", time.Now().UnixNano()))
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, ops.Wrap(500, err)
 		}
 		sweepUploads(dir) // 顺手清掉很早以前传了没导入的：交接包动辄几个 GB，不能攒着
-		out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		// 名字交给系统挑一个没用过的：原来按时间起名，Windows 的时钟走得粗，两次上传赶在同一刻就重名，报 500
+		out, err := os.CreateTemp(dir, "*.mdpack")
 		if err != nil {
 			return nil, ops.Wrap(500, err)
 		}
+		dest := out.Name()
 		cerr := copyUpload(r, out, file, hdr.Size, transferTooLarge)
 		if werr := out.Close(); cerr == nil {
 			cerr = ops.Wrap(500, werr)
