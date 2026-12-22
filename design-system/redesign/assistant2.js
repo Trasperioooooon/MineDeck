@@ -16,7 +16,7 @@
   if (ST === "none") { AIC.S.list.length = 0; AIC.S.active = ""; }
   let srv = "生存服 · 朋友", effort = "默认", draft = "";
 
-  const steps = (n, rows, open) => `<div class="a2-g"><button type="button" data-g aria-expanded="${!!open}">查看了 ${n} 项${ic("chevronRight")}</button><ul${open ? "" : " hidden"}>${rows.map(([a, b]) => `<li>${a} <b>${b}</b></li>`).join("")}</ul></div>`;
+  const steps = (n, rows, open) => `<div class="a2-g"><button type="button" data-g aria-expanded="${!!open}">已查看 ${n} 项${ic("chevronRight")}</button><ul${open ? "" : " hidden"}>${rows.map(([a, b]) => `<li>${a} <b>${b}</b></li>`).join("")}</ul></div>`;
   const wrote = (t, s, no) => `<div class="a2-w${no ? " no" : ""}">${ic(no ? "x" : "check")}${t}<span>${s}</span></div>`;
   const TALK = `<div class="a2-u">服务器最近老是卡，帮我看看是怎么回事</div>`
     + steps(3, [["读取日志", "最近 200 行"], ["读取配置", "server.properties"], ["查看运行状态", "内存 3.6 / 4 GB"]])
@@ -28,7 +28,7 @@
   // 确认框：t 标题，w 哪台服务器（外部 AI 写明是谁提的），d 改动，sw 要先打开的开关
   const DOCK = {
     dock: [{ ic: "warn", t: "修改服务器配置", w: "生存服 · 朋友", mono: 1, d: [["view-distance", "<s>12</s>", "8"], ["simulation-distance", "<s>10</s>", "6"]], ok: "允许" }, { ic: "warn", t: "重启服务器", w: "生存服 · 朋友 · 3 人在线", d: [], ok: "允许" }],
-    danger: [{ ic: "trash", dg: 1, t: "删除备份", w: "生存服 · 朋友", d: [["2026-12-20 04:00", "", "1.2 GB"], ["2026-12-19 04:00", "", "1.2 GB"]], sw: "删除后无法恢复，确认删除", ok: "删除 2 个备份" }],
+    danger: [{ ic: "trash", dg: 1, t: "删除备份", w: "生存服 · 朋友", d: [["2026-12-20 04:00", "", "1.2 GB"], ["2026-12-19 04:00", "", "1.2 GB"]], sw: "删除后无法恢复，确认执行", ok: "删除 2 个备份" }],
     eula: [{ ic: "server", t: "新建服务器", w: "空岛生存 · Paper 1.21.4", d: [["正版验证", "", "开"], ["白名单", "", "关"], ["端口", "", "25565"], ["最大内存", "", "4096 MB"], ["局域网广播", "", "开"]], sw: `同意 <a href="#">Minecraft EULA</a>`, ok: "创建" }],
     read: [{ ic: "doc", t: "读取本机文件", w: "用于查看启动器报错", mono: 1, d: [["D:\\Games\\HMCL\\logs\\latest.log", "", "218 KB"]], always: 1, ok: "允许本次" }],
     ext: [{ ic: "warn", t: "安装 3 个模组", w: "Claude Desktop 提出 · 机械动力整合包", d: [["Sodium", "", "0.6.5"], ["Lithium", "", "0.14.3"], ["FerriteCore", "", "7.0.2"]], ok: "允许" }],
@@ -37,14 +37,14 @@
 
   function composer() {
     const a = AIC.S.list.find(x => x.id === AIC.S.active), p = a && AIC.prov(a.id), run = ST === "run";
-    return `<div class="a2-c"><textarea placeholder="${run ? "补充说明，或等待完成" : "向 AI 助手提问"}" aria-label="向 AI 助手提问">${draft}</textarea><div class="bt"><button type="button" class="a2-ch sq" aria-label="添加附件" title="添加附件，也可以直接拖入或粘贴">${ic("plus")}</button>
-      <button type="button" class="a2-ch" data-p="srv" title="提问的服务器">${ic("server")}<span class="n">${srv}</span></button><button type="button" class="a2-ch${a.advice ? " wn" : ""}" data-p="model" title="${a.advice ? "该模型只能提供建议，不能代为操作服务器" : p.name}">${AIC.logo(a.id, "t")}<span class="n">${a.model}</span></button>
+    return `<div class="a2-c"><textarea placeholder="${run ? "回复完成后可发送" : "向 AI 助手提问"}" aria-label="向 AI 助手提问">${draft}</textarea><div class="bt"><button type="button" class="a2-ch sq" aria-label="添加附件" title="添加附件，也可以直接拖入或粘贴">${ic("plus")}</button>
+      <button type="button" class="a2-ch" data-p="srv" title="指定服务器">${ic("server")}<span class="n">${srv}</span></button><button type="button" class="a2-ch${a.advice ? " wn" : ""}" data-p="model" title="${a.advice ? "该模型只能提供建议，不能代为操作服务器" : p.name}">${AIC.logo(a.id, "t")}<span class="n">${a.model}</span></button>
       ${a.id === "claude" ? `<button type="button" class="a2-ch" data-p="effort" title="思考深度"><span class="n">${effort}</span></button>` : ""}<button type="button" class="a2-go${run ? "" : draft ? "" : " off"}" data-go aria-label="${run ? "停止" : "发送"}" title="${run ? "停止" : "发送"}">${ic(run ? "stop" : "arrowUp")}</button></div></div>`;
   }
   function dock(q) {
     return `<div class="a2-d${q.dg ? " dg" : ""}" role="group" aria-label="等待确认"><div class="hd">${ic(q.ic)}${q.t}${total > 1 ? `<small>${total - queue.length + 1} / ${total}</small>` : ""}</div><div class="wh">${q.w}</div>
       ${q.d.length ? `<div class="df${q.mono ? " m" : ""}">${q.d.map(([k, o, v]) => `<div><span title="${k.replace(/"/g, "")}">${k}</span>${o}<b>${v}</b></div>`).join("")}</div>` : ""}${q.sw ? `<div class="a2-sw"><button type="button" role="switch" aria-checked="false" data-sw></button><span>${q.sw}</span></div>` : ""}
-      <textarea data-why hidden placeholder="拒绝的理由（可不填），AI 会据此调整"></textarea>
+      <textarea data-why hidden placeholder="拒绝理由（选填）"></textarea>
       <div class="ft"><button type="button" data-no>拒绝</button>${q.always ? `<button type="button" data-ok>总是允许</button>` : ""}<button type="button" class="${q.dg ? "x" : "p"}" data-ok data-main${q.sw ? ` aria-disabled="true"` : ""}>${q.ok}</button></div></div>`;
   }
   const none = () => !AIC.S.list.length;
@@ -54,7 +54,7 @@
   }
   function body() {
     if (none()) return `<div class="a2-e c"><span class="g">${ic("sparkle")}</span><h2>连接服务商后即可使用</h2><button type="button" class="a2-pri" data-connect>连接服务商</button></div>`;
-    if (ST === "empty" || ST === "eula") return ST === "eula" ? `<div class="a2-u">帮我开一个空岛生存服，最新的 Paper</div>` + steps(2, [["查询版本", "Paper 1.21.4"], ["检查端口", "25565 可用"]]) + `<div class="a2-m"><p>设置如下，确认后开始创建，完成后会自动启动并检查。</p></div>` : `<div class="a2-e"><h2>需要什么帮助？</h2>${EMPTYQ.map(x => `<button type="button" class="q">${x}</button>`).join("")}</div>`;
+    if (ST === "empty" || ST === "eula") return ST === "eula" ? `<div class="a2-u">帮我开一个空岛生存服，最新的 Paper</div>` + steps(2, [["查询版本", "Paper 1.21.4"], ["检查端口", "25565 可用"]]) + `<div class="a2-m"><p>设置如下，确认后开始创建，完成后会自动启动并检查。</p></div>` : `<div class="a2-e"><h2>开始提问</h2>${EMPTYQ.map(x => `<button type="button" class="q">${x}</button>`).join("")}</div>`;
     if (ST === "danger") return `<div class="a2-u">磁盘快满了，把最旧的两个备份删掉</div>` + steps(1, [["查看备份", "12 个，共 14.6 GB"]]) + `<div class="a2-m"><p>最旧的两个备份共 2.4 GB，其余 10 个保留。</p></div>`;
     if (ST === "read") return `<div class="a2-u">启动器里也报错了，日志在 HMCL 的文件夹里</div><div class="a2-m"><p>需要读取启动器的日志才能判断。</p></div>`;
     return TALK + (ST === "dock" ? `<div class="a2-m"><p>将写入以下两项，随后重启服务器使其生效。</p></div>` : ST === "run" ? wrote("已修改服务器配置", "2 项") + `<span class="a2-wk">正在重启服务器</span>` : DONE);

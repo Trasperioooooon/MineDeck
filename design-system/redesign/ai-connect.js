@@ -20,7 +20,7 @@
   // 获取 Key 的页面：取自 cc-switch 的预设，去掉了推广参数，做之前逐个点开核对
   const KEYURL = { deepseek: "https://platform.deepseek.com/api_keys", qwen: "https://bailian.console.aliyun.com/#/api-key", kimi: "https://platform.kimi.com/console/api-keys", zhipu: "https://open.bigmodel.cn",
     mimo: "https://platform.xiaomimimo.com/#/console/api-keys", openai: "https://platform.openai.com/api-keys", claude: "https://platform.claude.com/settings/keys" };
-  const NOTE = { openai: "国内通常无法直连", claude: "国内通常无法直连", ollama: "本机运行，无需 Key", custom: "OpenAI 兼容或 Claude 协议" };
+  const NOTE = { openai: "国内通常无法直连", claude: "国内通常无法直连", ollama: "无需 API Key", custom: "OpenAI 兼容或 Claude 协议" };
   const SHORT = { qwen: "通义千问", kimi: "Kimi", ollama: "Ollama" };
   const PROV = window.SAI_PRESETS.map(p => ({ ...p, short: SHORT[p.id] || p.name, note1: NOTE[p.id] || "", key: KEYURL[p.id], models: MODELS[p.id] || [] }));
   const prov = id => PROV.find(p => p.id === id);
@@ -69,12 +69,12 @@
           const bad = (el, s) => { el.classList.add("bad"); if (s) { er.textContent = s; er.hidden = false; } KIT.shake(el); el.querySelector("input").focus(); };
           if (ki && !ki.value.trim()) return bad(ki.parentElement); if (cu && !$("[data-u]").value.trim()) return bad($("[data-u]").parentElement);
           go.disabled = true; go.innerHTML = KIT.icon("spinner", "aic-spin") + "正在连接";
-          setTimeout(() => { if (mk !== m) return; go.disabled = false; go.textContent = "连接"; if (ki?.value.startsWith("bad")) return bad(ki.parentElement, "API Key 无效，请检查后重新粘贴"); if (only) { close(); changed(); } else model(id); }, 900);
+          setTimeout(() => { if (mk !== m) return; go.disabled = false; go.textContent = "连接"; if (ki?.value.startsWith("bad")) return bad(ki.parentElement, "API Key 无效，请核对后重新填写"); if (only) { close(); changed(); } else model(id); }, 900);
         } };
       b.onkeydown = e => { if (e.key === "Enter" && e.target.matches("input")) { e.preventDefault(); go.click(); } };
     }
     function model(id, only) {
-      const p = prov(id), cur = S.list.find(x => x.id === id)?.model; head(`${logo(id, "s")}${only ? esc(p.short) + " 的模型" : "已连接，选择一个模型"}`); b.onkeydown = null;
+      const p = prov(id), cur = S.list.find(x => x.id === id)?.model; head(`${logo(id, "s")}${only ? "更换模型" : "已连接，选择模型"}`); b.onkeydown = null;
       show(p.models.length ? `<div class="aic-l">${p.models.map(x => modelRow(x, only && x.id === cur)).join("")}</div>` : `<div class="aic-f"><div class="lb">未获取到模型列表，请填写模型名</div><label class="aic-in mono"><input data-mn spellcheck="false" placeholder="模型名"></label></div><div class="aic-ft"><button type="button" class="aic-go" data-done>完成</button></div>`);
       const fin = v => { const it = S.list.find(x => x.id === id), mo = p.models.find(x => x.id === v), n = { id, model: v, advice: mo?.tools === 0 }; if (it) Object.assign(it, n); else S.list.push(n); if (!only) S.active = id; close(); changed(); };
       b.onclick = e => { const r = e.target.closest("[data-model]"); if (r) return fin(r.dataset.model); if (e.target.closest("[data-done]")) { const i = $("[data-mn]"); i.value.trim() ? fin(i.value.trim()) : KIT.shake(i.parentElement); } };
