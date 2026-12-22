@@ -513,11 +513,12 @@ Object.assign(module.exports, {
       return { says: (el.textContent.match(/说/g) || []).length, table: !!(first && first.querySelector("table")), text: el.textContent.slice(0, 40) };
     });
     // 第一段正好是整张表：输出放大太多，按纯文字显示
+    // 断言用等到的那一次读数：再读一次时，机器忙的话后面的字已经到了
+    let v = null;
     await t.until(async () => {
-      const v = await lastMd();
+      v = await lastMd();
       return v && v.text.includes("|h|");
     }, "表格原文应先到", 8000);
-    let v = await lastMd();
     t.ok(!v.table, "表格刚写完时应按纯文字显示：" + JSON.stringify(v));
     t.ok(await busy(page), "此时还在流式输出中");
     // 后面的字够多、还在输出：同一张表（原文没变）应已经重画成表格
